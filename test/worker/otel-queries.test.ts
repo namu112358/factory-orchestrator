@@ -19,7 +19,7 @@ const event = (o: {
   name: string;
   at: number;
   issue?: number | null;
-  round?: number | null;
+  run?: number | null;
   session?: string;
   ccr?: string | null;
   tool?: string;
@@ -37,7 +37,7 @@ const event = (o: {
 }) =>
   env.DB.prepare(
     `INSERT INTO otel_events
-       (id, name, at, session_id, ccr_session_id, issue, round, tool_name, success, error_type,
+       (id, name, at, session_id, ccr_session_id, issue, run, tool_name, success, error_type,
         decision, decision_source,
         status_code, model, cost_usd, input_tokens, output_tokens, cache_read_tokens,
         cache_creation_tokens, attributes, attribute_keys, resource, resource_keys, received_at)
@@ -49,7 +49,7 @@ const event = (o: {
     o.session ?? "s1",
     o.ccr ?? null,
     o.issue ?? null,
-    o.round ?? null,
+    o.run ?? null,
     o.tool ?? null,
     o.success === undefined ? null : Number(o.success),
     o.errorType ?? null,
@@ -73,7 +73,7 @@ describe("queries/otel-stop-reasons.sql（止まった理由の種類）", () =>
         name: "claude_code.tool_result",
         at,
         issue: 7,
-        round: 1,
+        run: 1,
         ccr: "c1",
         tool: "Bash",
         success,
@@ -89,7 +89,7 @@ describe("queries/otel-stop-reasons.sql（止まった理由の種類）", () =>
         name: "claude_code.tool_decision",
         at: 10,
         issue: 7,
-        round: 1,
+        run: 1,
         ccr: "c1",
         tool: "Bash",
         decision: "reject",
@@ -99,7 +99,7 @@ describe("queries/otel-stop-reasons.sql（止まった理由の種類）", () =>
         name: "claude_code.tool_decision",
         at: 20,
         issue: 7,
-        round: 1,
+        run: 1,
         ccr: "c1",
         tool: "Bash",
         decision: "reject",
@@ -109,18 +109,18 @@ describe("queries/otel-stop-reasons.sql（止まった理由の種類）", () =>
         name: "claude_code.tool_decision",
         at: 30,
         issue: 7,
-        round: 1,
+        run: 1,
         ccr: "c1",
         tool: "Edit",
         decision: "accept",
         source: "config",
       }),
-      event({ name: "claude_code.api_error", at: 40, issue: 7, round: 1, ccr: "c1", status: 529 }),
+      event({ name: "claude_code.api_error", at: 40, issue: 7, run: 1, ccr: "c1", status: 529 }),
       event({
         name: "claude_code.api_refusal",
         at: 50,
         issue: 7,
-        round: 1,
+        run: 1,
         ccr: "c1",
         model: "model-x",
       }),
@@ -129,11 +129,11 @@ describe("queries/otel-stop-reasons.sql（止まった理由の種類）", () =>
         name: "claude_code.tool_result",
         at: 60,
         issue: 7,
-        round: 1,
+        run: 1,
         ccr: "c1",
         decision: "reject",
       }),
-      event({ name: "claude_code.api_request", at: 70, issue: 7, round: 1, ccr: "c1" }),
+      event({ name: "claude_code.api_request", at: 70, issue: 7, run: 1, ccr: "c1" }),
       // Issue の分からない手元のセッション s9
       event({ name: "claude_code.api_error", at: 80, session: "s9" }),
     ]);
@@ -141,7 +141,7 @@ describe("queries/otel-stop-reasons.sql（止まった理由の種類）", () =>
     expect(await run(stopReasons)).toEqual([
       {
         issue: null,
-        round: null,
+        run: null,
         session: "s9",
         reason: "api-error",
         detail: "-",
@@ -152,7 +152,7 @@ describe("queries/otel-stop-reasons.sql（止まった理由の種類）", () =>
       },
       {
         issue: 7,
-        round: 1,
+        run: 1,
         session: "c1",
         reason: "tool-failed",
         detail: "Bash / ShellError",
@@ -163,7 +163,7 @@ describe("queries/otel-stop-reasons.sql（止まった理由の種類）", () =>
       },
       {
         issue: 7,
-        round: 1,
+        run: 1,
         session: "c1",
         reason: "denied",
         detail: "Bash / config",
@@ -174,7 +174,7 @@ describe("queries/otel-stop-reasons.sql（止まった理由の種類）", () =>
       },
       {
         issue: 7,
-        round: 1,
+        run: 1,
         session: "c1",
         reason: "api-error",
         detail: "529",
@@ -185,7 +185,7 @@ describe("queries/otel-stop-reasons.sql（止まった理由の種類）", () =>
       },
       {
         issue: 7,
-        round: 1,
+        run: 1,
         session: "c1",
         reason: "refusal",
         detail: "model-x",
@@ -209,7 +209,7 @@ describe("queries/otel-cost-by-issue.sql（Issue と回ごとの費用とトー�
         name: "claude_code.api_request",
         at: 10,
         issue: 7,
-        round: 1,
+        run: 1,
         ccr: "c1",
         cost: 0.1,
         input: 100,
@@ -221,7 +221,7 @@ describe("queries/otel-cost-by-issue.sql（Issue と回ごとの費用とトー�
         name: "claude_code.api_request",
         at: 20,
         issue: 7,
-        round: 1,
+        run: 1,
         ccr: "c2",
         cost: 0.2,
         input: 200,
@@ -231,7 +231,7 @@ describe("queries/otel-cost-by-issue.sql（Issue と回ごとの費用とトー�
         name: "claude_code.api_request",
         at: 30,
         issue: 7,
-        round: 2,
+        run: 2,
         ccr: "c3",
         cost: 0.05,
         input: 50,
@@ -239,14 +239,14 @@ describe("queries/otel-cost-by-issue.sql（Issue と回ごとの費用とトー�
       }),
       event({ name: "claude_code.api_request", at: 40, session: "s9", cost: 1 }),
       // 数えないもの
-      event({ name: "claude_code.api_error", at: 50, issue: 7, round: 1, ccr: "c1" }),
-      event({ name: "claude_code.tool_result", at: 60, issue: 7, round: 1, ccr: "c1" }),
+      event({ name: "claude_code.api_error", at: 50, issue: 7, run: 1, ccr: "c1" }),
+      event({ name: "claude_code.tool_result", at: 60, issue: 7, run: 1, ccr: "c1" }),
     ]);
 
     expect(await run(costByIssue)).toEqual([
       {
         issue: null,
-        round: null,
+        run: null,
         sessions: 1,
         requests: 1,
         cost_usd: 1,
@@ -259,7 +259,7 @@ describe("queries/otel-cost-by-issue.sql（Issue と回ごとの費用とトー�
       },
       {
         issue: 7,
-        round: 1,
+        run: 1,
         sessions: 2,
         requests: 2,
         cost_usd: 0.3,
@@ -272,7 +272,7 @@ describe("queries/otel-cost-by-issue.sql（Issue と回ごとの費用とトー�
       },
       {
         issue: 7,
-        round: 2,
+        run: 2,
         sessions: 1,
         requests: 1,
         cost_usd: 0.05,

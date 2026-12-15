@@ -273,7 +273,7 @@ describe("POST /signal", () => {
       hook: "PostToolUse",
       tool: "Bash",
       issue: 7,
-      round: 2,
+      run: 2,
       at: Date.parse("2026-12-15T01:02:03.456Z"),
     });
   });
@@ -290,11 +290,11 @@ describe("POST /signal", () => {
 
     expect(response.status).toBe(200);
     const row = await env.DB.prepare(
-      "SELECT kind, tool, issue, round FROM session_signals WHERE session_id = ?",
+      "SELECT kind, tool, issue, run FROM session_signals WHERE session_id = ?",
     )
       .bind(s.session_id)
       .first();
-    expect(row).toEqual({ kind: "stop", tool: null, issue: null, round: null });
+    expect(row).toEqual({ kind: "stop", tool: null, issue: null, run: null });
   });
 
   it("鍵が合わない・無いときは 401 で、何も入れない", async () => {

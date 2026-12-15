@@ -4,14 +4,14 @@
 --   Claude Code の OpenTelemetry のイベント（otel_events）のうち、作業が止まる・進まない理由になる 4 つの種類を、
 --   Issue・回・セッションごとに数える。
 --
--- 読み方（列は issue・round・session・reason・detail・n・first_at・last_at・meaning）:
+-- 読み方（列は issue・run・session・reason・detail・n・first_at・last_at・meaning）:
 --   reason:
 --     tool-failed = 道具の失敗（claude_code.tool_result で success が false）。detail は「道具の名前 / 失敗の種類（error_type）」
 --     denied     = 断られた操作（claude_code.tool_decision で decision が 'reject'）。detail は「道具の名前 / 出どころ（source）」
 --     api-error  = API の失敗（claude_code.api_error）。detail は状態の番号（status_code。無ければ '-'）
 --     refusal    = 拒否（claude_code.api_refusal）。detail はモデルの名前（無ければ '-'）
 --   session は ccr.session.id（クラウドのセッション）があればそれ、無ければ session.id。
---   issue・round は resource の factory.issue・factory.round。届かなかった記録は NULL の行になる。
+--   issue・run は resource の factory.issue・factory.round（列 run）。届かなかった記録は NULL の行になる。
 --   n は件数、first_at・last_at は記録の時刻（UNIX 時刻のミリ秒）の最初と最後。件数のある組だけが行になる。
 --   並びは Issue・回・セッションの順（NULL が先）、同じ中では件数の多い順。
 --
@@ -23,7 +23,7 @@
 --   4. 同じ記録は受け口で 1 行にまとめてあるので、送り直しで件数は増えない。
 SELECT
   issue,
-  round,
+  run,
   session,
   reason,
   detail,
@@ -39,7 +39,7 @@ SELECT
 FROM (
   SELECT
     issue,
-    round,
+    run,
     COALESCE(ccr_session_id, session_id) AS session,
     CASE name
       WHEN 'claude_code.tool_result' THEN 'tool-failed'
@@ -61,5 +61,5 @@ FROM (
      OR (name = 'claude_code.tool_decision' AND decision = 'reject')
      OR name IN ('claude_code.api_error', 'claude_code.api_refusal')
 )
-GROUP BY issue, round, session, reason, detail
-ORDER BY issue, round, session, n DESC, reason, detail
+GROUP BY issue, run, session, reason, detail
+ORDER BY issue, run, session, n DESC, reason, detail

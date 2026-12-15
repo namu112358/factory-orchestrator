@@ -174,10 +174,16 @@ describe("起動の受け手（/fire）", () => {
     expect(await fireRow(stub, 2001, 1)).toEqual([
       { status: "fired", failures: 0, session_id: "session_fake_1" },
     ]);
-    const row = await env.DB.prepare("SELECT status, session_id FROM routine_fires WHERE id = ?")
-      .bind("2001:1:implement")
+    const row = await env.DB.prepare(
+      "SELECT fired_at IS NOT NULL AS fired, session_id, fire_failures FROM runs WHERE issue = ? AND run = ?",
+    )
+      .bind(2001, 1)
       .first();
-    expect(row, "D1 にも起動を残す").toEqual({ status: "fired", session_id: "session_fake_1" });
+    expect(row, "D1 の回（runs）にも起動を残す").toEqual({
+      fired: 1,
+      session_id: "session_fake_1",
+      fire_failures: 0,
+    });
     const attempts = await env.DB.prepare(
       `SELECT result, http_status, retry_after_seconds, session_id FROM routine_fire_attempts
        WHERE issue = ? ORDER BY called_at, rowid`,
@@ -275,10 +281,10 @@ describe("起動の受け手（/fire）", () => {
       .all();
     expect(recorded.results).toEqual([{ label_add: '["needs:help"]', reason: "fire-failed" }]);
     expect(
-      await env.DB.prepare("SELECT status, failures FROM routine_fires WHERE id = ?")
-        .bind("2005:1:implement")
+      await env.DB.prepare("SELECT end_kind, fire_failures FROM runs WHERE issue = ? AND run = ?")
+        .bind(2005, 1)
         .first(),
-    ).toEqual({ status: "failed", failures: MAX_FIRE_FAILURES });
+    ).toEqual({ end_kind: "fire-failed", fire_failures: MAX_FIRE_FAILURES });
   });
 
   it("やり直しても無駄な応答（401 など）は、すぐあきらめて人の番にする", async () => {

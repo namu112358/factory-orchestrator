@@ -85,7 +85,7 @@ ORDER BY c.issue, c.run, e.name;
 
 ## 3. Cloudflare の側ですること
 
-1. D1 のマイグレーションが当たっていることを確かめます（前提の表。まだなら、Worker をデプロイする前に当てる。今ある行は壊さない）。
+1. D1 のマイグレーションが当たっていることを確かめます（前提の表。まだなら、Worker をデプロイする前に当てる。今ある行は壊さない）。ただし `0019_runs.sql`（Issue #96）だけは逆で、**Worker を先にデプロイし、その後で当てます**（先に当てると、前の Worker の `/signal` と OTLP の logs が、回の列の名前が替わって落ち、生存の知らせが指揮に届かない。ファイルの頭と README の「回とセッション」を参照）。
 
    ```bash
    npx wrangler d1 migrations apply routines-metrics --remote
@@ -129,7 +129,7 @@ ORDER BY c.issue, c.run, e.name;
 | 順  | 起きること                 | 見るところ                                                                                                                                                                          |
 | --- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1   | 関門を通り、AI の番になる  | `GET /state`（`turn` が `ai`・`run` が 1）。D1 の `turn_transitions`（`ready`・`gate`）・`director_actions`（`fire` が `shadow = 0`）                                               |
-| 2   | Routine が起動する         | D1 の `routine_fire_attempts`（`result` が `fired`）・`routine_fires`（`status` が `fired`）                                                                                        |
+| 2   | Routine が起動する         | D1 の `routine_fire_attempts`（`result` が `fired`）・`runs`（`fired_at` が入る）                                                                                                   |
 | 3   | Routine が回を取る         | D1 の `routine_claims`（`claimed = 1`・`session_id` が入る）。GitHub の番のラベルが `status:in-progress` だけになる（`implement:auto` は残る）                                      |
 | 4   | 作業中の記録が届く         | D1 の `otel_events`（上の問い合わせで Issue と回に結べる）・`otel_spans`（トレースを出す設定のとき。`queries/otel-spans-by-issue.sql`）。フックを有効にしていれば `session_signals` |
 | 5   | Routine が終わりを知らせる | D1 の `routine_dones`（`result` が `accepted`）。`GET /state` の `turn` が `outside`（PR を作った）か `human`                                                                       |

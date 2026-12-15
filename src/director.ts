@@ -3,7 +3,6 @@ import { DurableObject } from "cloudflare:workers";
 import { expire, nextAlarm } from "./core/deadline.ts";
 import {
   backoffSeconds,
-  fireKey,
   MAX_FIRE_FAILURES,
   type FireRequest,
   type LabelSync,
@@ -30,6 +29,7 @@ import {
   type ReviewFact,
   type RunDone,
 } from "./core/pulls.ts";
+import { runEnd, type RunEnd, type RunEndKind } from "./core/runs.ts";
 import { combineOwner, ownerOf, type OwnerAnswer, type OwnerClaim } from "./core/owner.ts";
 import {
   awaitingFire,
@@ -177,6 +177,8 @@ type OutboxRecord =
       processedAt?: number;
       /** 移った後の次の仕事（無い古い記録は implement として扱う） */
       work?: Work;
+      /** この移りで終わった回（core/runs.ts の runEnd。D1 の runs に書く。無い古い記録は書かない） */
+      ended?: RunEnd;
     }
   | {
       kind: "action";
@@ -198,11 +200,17 @@ type OutboxRecord =
       sessionId: string | null;
       failures: number;
       at: number;
+      /** 起動したときの、/fire を呼んだ時刻（D1 の runs.fired_at。無い古い記録は at） */
+      firedAt?: number;
+      /** false: 起動の失敗の数を runs に書かない（あきらめたが、番が先へ進んでいた回。無ければ書く） */
+      countFailures?: boolean;
     }
   | {
       /**
        * `/fire` を 1 回呼んだ（やり直しも 1 回ずつ）。呼ぶ前に result を null で書き、結果を受けたら同じ id の行に書く。
-       * 結果が届かなかった（受け手が落ちた）試みは、null のまま残る
+       * 結果が届かなかった（受け手が落ちた）試みは、null のまま残る。
+       * at は、呼ぶ前は始めてよいと決めた時刻、結果を受けたら受け手が /fire を呼んだ時刻（D1 の called_at を書き直す。
+       * runs.fired_at と queries/rebuild-runs.sql の fired_at が同じ値になるように。Issue #96）
        */
       kind: "fire-attempt";
       id: string;
@@ -699,7 +707,15 @@ export class Director extends DurableObject<Env> {
       if (!row || row.status !== "pending") return { gaveUp: false, delaySeconds: null };
       const state = this.load(request.issue);
       if (result.kind === "fired") {
-        this.updateFire(request, "fired", row.failures, now, result.sessionId, result.sessionUrl);
+        this.updateFire(
+          request,
+          "fired",
+          row.failures,
+          now,
+          result.sessionId,
+          result.sessionUrl,
+          result.calledAt,
+        );
         // 着手の期限は、起動できた時刻から数える
         if (state) {
           const step = fireStarted(state, request.run, request.job, now);
@@ -1431,9 +1447,19 @@ export class Director extends DurableObject<Env> {
     failures: number,
     now: number,
   ): void {
-    this.updateFire(request, "failed", failures, now, null, null);
-    if (!state) return;
-    const step = fireFailed(state, request.run, request.job);
+    const step = state ? fireFailed(state, request.run, request.job) : null;
+    // 番が先へ進んでいた回（終わりは前の移りで書いた）には、起動の失敗の数を書かない（queries/rebuild-runs.sql と同じ）
+    this.updateFire(
+      request,
+      "failed",
+      failures,
+      now,
+      null,
+      null,
+      undefined,
+      step?.accepted ?? false,
+    );
+    if (!state || !step) return;
     if (step.accepted) this.apply(state, step, "fire-failed", null, now, now);
     this.runGate(now);
   }
@@ -1446,6 +1472,8 @@ export class Director extends DurableObject<Env> {
     now: number,
     sessionId: string | null,
     sessionUrl: string | null,
+    firedAt?: number,
+    countFailures = true,
   ): void {
     this.sql.exec(
       `UPDATE fires SET status = ?, lease_until = NULL, failures = ?, session_id = ?, session_url = ?,
@@ -1459,7 +1487,16 @@ export class Director extends DurableObject<Env> {
       r.run,
       r.job,
     );
-    this.enqueue({ kind: "fire", ...r, status, sessionId, failures, at: now });
+    this.enqueue({
+      kind: "fire",
+      ...r,
+      status,
+      sessionId,
+      failures,
+      at: now,
+      ...(firedAt === undefined ? {} : { firedAt }),
+      ...(countFailures ? {} : { countFailures }),
+    });
   }
 
   private loadClaim(issue: number, run: number): ClaimRow | null {
@@ -1494,6 +1531,7 @@ export class Director extends DurableObject<Env> {
       this.sql.exec("DELETE FROM human_entries WHERE issue = ?", after.issue);
     }
     if (before.turn !== after.turn || before.run !== after.run || before.work !== after.work) {
+      const ended = runEnd(before, after, reason);
       this.enqueue({
         kind: "transition",
         id: crypto.randomUUID(),
@@ -1506,6 +1544,7 @@ export class Director extends DurableObject<Env> {
         at,
         processedAt,
         work: after.work,
+        ...(ended ? { ended } : {}),
       });
     }
     // 影かどうかは、判定した時に決める（影の間に溜まった記録を、live に替えた後に送らない）
@@ -1708,8 +1747,8 @@ export class Director extends DurableObject<Env> {
           continue;
         }
         await this.env.DB.batch(
-          rows.map((row) =>
-            this.statement(JSON.parse(row.record) as OutboxRecord, row.dispatched !== 1),
+          rows.flatMap((row) =>
+            this.statements(JSON.parse(row.record) as OutboxRecord, row.dispatched !== 1),
           ),
         );
         this.sql.exec(
@@ -1773,7 +1812,16 @@ export class Director extends DurableObject<Env> {
     }
   }
 
-  private statement(record: OutboxRecord, shadow: boolean): D1PreparedStatement {
+  /** 記録 1 つを D1 に書く文。記録の表の文に、回の行（runs）を書き直す文を足す（Issue #96） */
+  private statements(record: OutboxRecord, shadow: boolean): D1PreparedStatement[] {
+    const patch = runPatch(record);
+    const own = this.statement(record, shadow);
+    if (!patch) return own === null ? [] : [own];
+    const run = runStatement(this.env.DB, patch);
+    return own === null ? [run] : [own, run];
+  }
+
+  private statement(record: OutboxRecord, shadow: boolean): D1PreparedStatement | null {
     if (
       record.kind === "pull" ||
       record.kind === "revision" ||
@@ -1816,7 +1864,8 @@ export class Director extends DurableObject<Env> {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET
            result = excluded.result, http_status = excluded.http_status,
-           retry_after_seconds = excluded.retry_after_seconds, session_id = excluded.session_id
+           retry_after_seconds = excluded.retry_after_seconds, session_id = excluded.session_id,
+           called_at = excluded.called_at
          WHERE excluded.result IS NOT NULL`,
       ).bind(
         record.id,
@@ -1865,24 +1914,8 @@ export class Director extends DurableObject<Env> {
         record.prereview?.blocking ?? null,
       );
     }
-    if (record.kind === "fire") {
-      return this.env.DB.prepare(
-        `INSERT INTO routine_fires (id, issue, run, job, status, session_id, failures, at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET
-           status = excluded.status, session_id = excluded.session_id,
-           failures = excluded.failures, at = excluded.at`,
-      ).bind(
-        fireKey(record),
-        record.issue,
-        record.run,
-        record.job,
-        record.status,
-        record.sessionId,
-        record.failures,
-        record.at,
-      );
-    }
+    // 起動の依頼の終わりの形は、runs だけに書く（routine_fires には書かない。Issue #96）
+    if (record.kind === "fire") return null;
     if (record.kind === "transition") {
       return this.env.DB.prepare(
         `INSERT INTO turn_transitions
@@ -2071,5 +2104,106 @@ function pullStatement(
       f.nonblocking,
       f.parsed,
       f.submittedAt,
+    );
+}
+
+/** 回の行（D1 の runs）に書く値。無い値は書き直さない（先に書いた値を残す。fire_failures だけは後の値で書き直す） */
+type RunPatch = {
+  issue: number;
+  run: number;
+  job?: Job | null;
+  requestedAt?: number;
+  firedAt?: number;
+  claimedAt?: number;
+  endedAt?: number;
+  endKind?: RunEndKind;
+  outcome?: DoneOutcome;
+  fireFailures?: number;
+  sessionId?: string | null;
+};
+
+/**
+ * 記録から、回の行に書く値を決める（queries/rebuild-runs.sql と同じ決め方）。回に関わらない記録は null。
+ * 起動の依頼（影の間のものも）・起動の依頼の終わりの形（起動した・あきらめた）・取れた /claim・受けた /done・回の終わりになる番の移り。
+ * 起動をあきらめた回の終わり（fire-failed）は、番の移り（fire-failed・fire-timeout）で書く（番が先へ進んでいた回は、先の終わりのまま）。
+ */
+function runPatch(record: OutboxRecord): RunPatch | null {
+  switch (record.kind) {
+    case "action": {
+      const a = record.action;
+      if (a.type !== "fire") return null;
+      return {
+        issue: a.issue,
+        run: a.run,
+        job: a.job,
+        requestedAt: record.processedAt ?? record.at,
+      };
+    }
+    case "fire":
+      return {
+        issue: record.issue,
+        run: record.run,
+        job: record.job,
+        ...(record.status === "fired"
+          ? { firedAt: record.firedAt ?? record.at, sessionId: record.sessionId }
+          : {}),
+        ...(record.countFailures === false ? {} : { fireFailures: record.failures }),
+      };
+    case "claim":
+      if (!record.claimed) return null;
+      return { issue: record.issue, run: record.run, job: record.job, claimedAt: record.at };
+    case "done":
+      if (record.result !== "accepted") return null;
+      return {
+        issue: record.issue,
+        run: record.run,
+        endedAt: record.at,
+        endKind: "done",
+        outcome: record.outcome,
+      };
+    case "transition":
+      if (!record.ended) return null;
+      return {
+        issue: record.issue,
+        run: record.ended.run,
+        endedAt: record.processedAt ?? record.at,
+        endKind: record.ended.kind,
+      };
+    default:
+      return null;
+  }
+}
+
+/** 回の行を書き直す文。終わりは、もう終わっていれば書き直さない（先の終わりを残す） */
+function runStatement(db: D1Database, p: RunPatch): D1PreparedStatement {
+  return db
+    .prepare(
+      `INSERT INTO runs
+         (issue, run, job, requested_at, fired_at, claimed_at, ended_at, end_kind, outcome,
+          fire_failures, session_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (issue, run) DO UPDATE SET
+         job = COALESCE(runs.job, excluded.job),
+         requested_at = COALESCE(runs.requested_at, excluded.requested_at),
+         fired_at = COALESCE(runs.fired_at, excluded.fired_at),
+         claimed_at = COALESCE(runs.claimed_at, excluded.claimed_at),
+         ended_at = CASE WHEN runs.end_kind IS NULL THEN excluded.ended_at ELSE runs.ended_at END,
+         outcome = CASE WHEN runs.end_kind IS NULL THEN excluded.outcome ELSE runs.outcome END,
+         end_kind = COALESCE(runs.end_kind, excluded.end_kind),
+         fire_failures = COALESCE(excluded.fire_failures, runs.fire_failures),
+         session_id = COALESCE(runs.session_id, excluded.session_id)`,
+    )
+    .bind(
+      p.issue,
+      p.run,
+      p.job ?? null,
+      p.requestedAt ?? null,
+      p.firedAt ?? null,
+      p.claimedAt ?? null,
+      p.endedAt ?? null,
+      p.endKind ?? null,
+      p.outcome ?? null,
+      p.fireFailures ?? null,
+      p.sessionId ?? null,
     );
 }
