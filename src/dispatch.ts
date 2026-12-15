@@ -500,7 +500,7 @@ async function syncLabels(
   const base = `${env.GITHUB_API_URL || "https://api.github.com"}/repos/${env.GITHUB_REPOSITORY}/issues/${sync.issue}/labels`;
   const headers = githubHeaders(token);
   let httpStatus: number | null = null;
-  // 付けた後に Issue に付いているラベル（POST の答え）。読めなければ null（外す一覧を絞らない）
+  // 付けた後に Issue に付いているラベル（POST の答え。付けるものが無ければ GET の答え）。読めなければ null（外す一覧を絞らない）
   let present: string[] | null = null;
   // 最後の呼び出しが成功の応答（2xx）だったか（外す呼び出しの 404 は false）
   let lastOk = false;
@@ -544,6 +544,11 @@ async function syncLabels(
       },
       false,
     );
+    if (verdict.kind !== "ok") return done(verdict);
+  } else if (sync.remove.length > 0) {
+    // 付けるものが無い写し（終わった Issue から番のラベルを外す。Issue #97）は、付いているラベルを先に読む
+    // （外す一覧は旧ラベルを含めて 8 つあり、付いていないものまで 1 つずつ呼ぶと書く手の印の期限を超えうる）
+    const verdict = await call(`${base}?per_page=100`, { method: "GET", headers }, false);
     if (verdict.kind !== "ok") return done(verdict);
   }
   // 外すのは、付けた後にまだ付いているものだけ（外す一覧は旧ラベルを含めて 7 つまであり、1 つずつ呼ぶと書く手の印の期限を超えうる）

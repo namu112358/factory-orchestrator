@@ -8,6 +8,7 @@ import {
 import { LABELS } from "./labels.ts";
 import {
   changed,
+  doneLabelsAction,
   fireAction,
   moved,
   NOT_PASSED,
@@ -321,14 +322,22 @@ function onResume(state: IssueState, event: EventOf<"resume">): Step {
   return moved(state, wait, [statusAction(state.issue, LABELS.ready)]);
 }
 
+/**
+ * マージされた・Issue が閉じた: 終わりの番にし、番のラベル（status:ready・status:in-progress・needs:answer・needs:help・
+ * refine と旧ラベル）を外す写しを出す（Issue #97。終わった Issue に、人の番などのラベルを残さない）
+ */
 function onFinished(state: IssueState): Step {
-  return moved(state, {
-    turn: "done",
-    claimed: false,
-    deadline: null,
-    waitingSince: null,
-    ...NOT_PASSED,
-  });
+  return moved(
+    state,
+    {
+      turn: "done",
+      claimed: false,
+      deadline: null,
+      waitingSince: null,
+      ...NOT_PASSED,
+    },
+    [doneLabelsAction(state.issue)],
+  );
 }
 
 const HANDLERS: Handlers = {

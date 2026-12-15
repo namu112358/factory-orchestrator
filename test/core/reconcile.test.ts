@@ -4,8 +4,11 @@ import { describe, it } from "node:test";
 import {
   ciConclusion,
   closeCandidates,
+  DONE_LABELS,
+  doneRelabels,
   type GithubView,
   isClosedIssue,
+  parseClosedIssues,
   parseIssues,
   parsePulls,
   type PrView,
@@ -15,6 +18,7 @@ import {
   reconcileEventTime,
   reconcileWindow,
 } from "../../src/core/reconcile.ts";
+import { STATUS_LABELS } from "../../src/core/rules.ts";
 import { initialState } from "../../src/core/turn.ts";
 import type { IssueState } from "../../src/core/types.ts";
 
@@ -337,5 +341,47 @@ describe("突き合わせ: 時刻と配送の ID", () => {
       reconcileDeliveryId(reconcileWindow(T + 60 * MIN), f),
       reconcileDeliveryId(w, f),
     );
+  });
+});
+
+describe("突き合わせ: 閉じた Issue に残った番のラベル（#97）", () => {
+  it("読むラベルは番のラベルの組（旧ラベルと refine も含む。implement:* は含まない）", () => {
+    assert.deepEqual(DONE_LABELS, STATUS_LABELS);
+    assert.ok(!DONE_LABELS.includes("implement:auto"));
+    assert.ok(!DONE_LABELS.includes("implement:interactive"));
+  });
+
+  it("閉じた行だけを読む（開いている行・state の無い行・PR は捨てる）", () => {
+    assert.deepEqual(
+      parseClosedIssues([
+        { number: 1, state: "closed", labels: [{ name: "needs:help" }] },
+        { number: 2, state: "open", labels: [{ name: "needs:help" }] },
+        { number: 3, labels: [{ name: "needs:help" }] },
+        { number: 4, state: "closed", pull_request: {}, labels: [{ name: "needs:help" }] },
+      ]),
+      [{ issue: 1, labels: ["needs:help"] }],
+    );
+    assert.deepEqual(parseClosedIssues({ message: "x" }), []);
+  });
+
+  it("終わりの番の Issue と指揮の知らない Issue から、番のラベルだけを外す（implement:* は残す。同じ Issue はまとめる）", () => {
+    const states = [
+      st(5, { turn: "done", run: 1 }),
+      st(6, { turn: "outside", run: 1 }),
+      st(8, { turn: "done", run: 1 }),
+    ];
+    const closed = [
+      { issue: 7, labels: ["status:ready", "implement:auto", "status:needs-human"] },
+      { issue: 5, labels: ["needs:help", "implement:auto", "status:in-progress"] },
+      { issue: 5, labels: ["needs:help", "implement:auto", "status:in-progress"] },
+      // 指揮がまだ終わりと知らない（閉じたの直しに任せる）
+      { issue: 6, labels: ["needs:help"] },
+      // 番のラベルが無い
+      { issue: 8, labels: ["implement:interactive", "type:feat"] },
+    ];
+    assert.deepEqual(doneRelabels(states, closed), [
+      { issue: 5, add: [], remove: ["status:in-progress", "needs:help"] },
+      { issue: 7, add: [], remove: ["status:ready", "status:needs-human"] },
+    ]);
   });
 });

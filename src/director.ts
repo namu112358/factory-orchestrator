@@ -871,18 +871,24 @@ export class Director extends DurableObject<Env> {
   /**
    * 旧ラベルを新しいラベルに写す（毎時の突き合わせが頼む。core/reconcile.ts の relabels）。写しの番号を付けて、GitHub への写しとして送る。
    * いちばん新しい写しをまだ書き終えていない Issue には送らない（番のラベルの写しを、旧ラベルの写しで追い越して捨てさせないため。次の回に頼み直す）。
+   * ただし終わりの番（done）の Issue には送る（終わった後の写しは番のラベルを外すものだけなので、追い越しても中身は変わらない。
+   * 終わったときの写しを受け手があきらめた Issue も、毎時の突き合わせで片付ける。Issue #97）。
+   * 閉じた Issue に残った番のラベルを外す頼み（core/reconcile.ts の doneRelabels）も、ここで送る（reason: done-labels）。
    * 番は動かさない。送った Issue の番号を返す。
    */
-  async relabel(requests: readonly Relabel[]): Promise<number[]> {
+  async relabel(
+    requests: readonly Relabel[],
+    reason: "relabel" | "done-labels" = "relabel",
+  ): Promise<number[]> {
     const now = this.now();
     const sent = this.ctx.storage.transactionSync((): number[] => {
       const shadow = isShadow(this.env.DIRECTOR_MODE);
       return requests.flatMap((r) => {
         const row = this.loadLabel(r.issue);
-        if (row && row.written_seq !== row.seq) return [];
         // 付けるラベルは、今の番に合うものだけにする（合わない写しは、書く前に捨てられ、旧ラベルも外れないため）。
         // 書く前に番が動いて捨てられても、指揮の次の写しが旧ラベルを外す（番のラベルの写しは、旧ラベルも外す）
         const state = this.load(r.issue) ?? initialState(r.issue);
+        if (row && row.written_seq !== row.seq && state.turn !== "done") return [];
         const add = r.add.filter((l) => labelsFit(state, [l]));
         // 付けられなかった新しいラベルの旧ラベルは、外さずに残す（人が付けた合図を黙って消さない。次の回に写し直す）
         const dropped = r.add.filter((l) => !add.includes(l));
@@ -899,7 +905,7 @@ export class Director extends DurableObject<Env> {
           kind: "action",
           id: crypto.randomUUID(),
           action,
-          reason: "relabel",
+          reason,
           deliveryId: null,
           at: now,
           shadow,

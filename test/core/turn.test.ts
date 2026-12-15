@@ -130,18 +130,21 @@ describe("番の移り（表の行ごと）", () => {
   });
 
   for (const type of ["merged", "closed"] as const) {
-    it(`マージされた・Issue が閉じた（${type}）: 終わりの番にし、期限を消す`, () => {
+    it(`マージされた・Issue が閉じた（${type}）: 終わりの番にし、期限を消し、番のラベルを外す（#97）`, () => {
       for (const s of [
         working(),
         outside(),
         fixWait(),
         state({ turn: "waiting", waitingSince: T }),
+        state({ turn: "human", run: 2, work: "implement" }),
       ]) {
         const r = decide(s, { type, at: T });
         assert.equal(r.state.turn, "done", `${s.turn} から終わりへ`);
         assert.equal(r.state.deadline, null);
         assert.equal(r.state.waitingSince, null);
-        assert.deepEqual(r.actions, []);
+        assert.deepEqual(r.actions, [
+          { type: "label", issue: s.issue, add: [], remove: [...STATUS_LABELS] },
+        ]);
       }
     });
   }
