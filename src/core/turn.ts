@@ -1,0 +1,118 @@
+import {
+  AI_DEADLINE_MS,
+  FIX_DEADLINE_MS,
+  OUTSIDE_DEADLINE_MS,
+  STOP_REMOVE_LABELS,
+} from "./rules.ts";
+import { changed, labelAction, moved, settle, unchanged } from "./step.ts";
+import type { IssueState, Step, TurnEvent } from "./types.ts";
+
+type EventOf<K extends TurnEvent["type"]> = Extract<TurnEvent, { type: K }>;
+type Handler<E extends TurnEvent> = (state: IssueState, event: E) => Step;
+type Handlers = { [K in TurnEvent["type"]]: Handler<EventOf<K>> };
+
+/** まだ番を持たない Issue の状態（人の番・期限なし。人が status:ready を付けるまで動かない） */
+export function initialState(issue: number): IssueState {
+  return {
+    issue,
+    turn: "human",
+    deadline: null,
+    expired: 0,
+    run: 0,
+    claimed: false,
+    waitingSince: null,
+  };
+}
+
+const isFixWait = (state: IssueState): boolean => state.turn === "human" && state.deadline !== null;
+
+function onReady(state: IssueState, event: EventOf<"ready">): Step {
+  if (state.turn !== "human" || isFixWait(state)) return unchanged(state);
+  return moved(state, { turn: "waiting", waitingSince: event.at, claimed: false });
+}
+
+function onUnready(state: IssueState): Step {
+  if (state.turn === "waiting") return moved(state, { turn: "human", waitingSince: null });
+  if (state.turn === "ai" && !state.claimed) {
+    return moved(state, { turn: "human", deadline: null });
+  }
+  return unchanged(state);
+}
+
+function onClaim(state: IssueState, event: EventOf<"claim">): Step {
+  if (state.turn !== "ai" || state.claimed || event.run !== state.run) return unchanged(state);
+  return changed(state, { claimed: true, deadline: event.at + AI_DEADLINE_MS }, [
+    labelAction(state.issue, ["status:in-progress"], ["status:ready"]),
+  ]);
+}
+
+function onHeartbeat(state: IssueState, event: EventOf<"heartbeat">): Step {
+  if (state.turn !== "ai" || !state.claimed || event.run !== state.run) return unchanged(state);
+  const deadline = Math.max(state.deadline ?? 0, event.at + AI_DEADLINE_MS);
+  return changed(state, { deadline });
+}
+
+function onPr(state: IssueState, event: { at: number }): Step {
+  return moved(state, {
+    turn: "outside",
+    deadline: event.at + OUTSIDE_DEADLINE_MS,
+    claimed: false,
+    waitingSince: null,
+  });
+}
+
+function onCiFailed(state: IssueState, event: EventOf<"ci-failed">): Step {
+  if (state.turn !== "outside") return unchanged(state);
+  return moved(state, { turn: "ai", claimed: true, deadline: event.at + AI_DEADLINE_MS });
+}
+
+function onReviewChanges(state: IssueState, event: EventOf<"review-changes">): Step {
+  if (state.turn !== "ai" && state.turn !== "outside") return unchanged(state);
+  return moved(state, { turn: "human", claimed: false, deadline: event.at + FIX_DEADLINE_MS });
+}
+
+function onReviewPassed(state: IssueState, event: EventOf<"review-passed">): Step {
+  if (state.turn !== "outside" && !isFixWait(state)) return unchanged(state);
+  return moved(state, {
+    turn: event.humanCheck ? "human" : "outside",
+    claimed: false,
+    deadline: null,
+  });
+}
+
+function onBlocked(state: IssueState): Step {
+  if (state.turn === "human") return unchanged(state);
+  return moved(state, { turn: "human", claimed: false, deadline: null, waitingSince: null }, [
+    labelAction(state.issue, ["status:blocked-question"], STOP_REMOVE_LABELS),
+  ]);
+}
+
+function onFinished(state: IssueState): Step {
+  return moved(state, { turn: "done", claimed: false, deadline: null, waitingSince: null });
+}
+
+const HANDLERS: Handlers = {
+  ready: onReady,
+  unready: onUnready,
+  claim: onClaim,
+  heartbeat: onHeartbeat,
+  "pr-opened": onPr,
+  "pr-ready": onPr,
+  "ci-failed": onCiFailed,
+  "review-changes": onReviewChanges,
+  "review-passed": onReviewPassed,
+  blocked: onBlocked,
+  merged: onFinished,
+  closed: onFinished,
+};
+
+/**
+ * 今の状態と出来事から、次の状態とすることを決める。時刻は出来事の at だけを使い、同じ入力にはいつも同じ答えを返す。
+ * 状態が変わらないとき（重複・終わった Issue・表に無い場面）は、accepted が false で、することも無い。
+ * 待ちの番になった Issue を AI の番にするのは、関門（gate.ts の admit）が受け持つ。
+ */
+export function decide(state: IssueState, event: TurnEvent): Step {
+  if (state.turn === "done") return unchanged(state);
+  const handler = HANDLERS[event.type] as Handler<TurnEvent>;
+  return settle(state, handler(state, event));
+}

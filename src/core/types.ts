@@ -1,0 +1,53 @@
+/** Issue の番。ai: Routine が実装する・外: PR のレビューや CI を待つ・人: 人が決める・待ち: 関門の前で空きを待つ・終わり: マージされたか閉じた */
+export type Turn = "ai" | "outside" | "human" | "waiting" | "done";
+
+/** Routine に頼む仕事。implement: 実装（出し直しも同じ）・rereview: レビューの起こし直し */
+export type Job = "implement" | "rereview";
+
+/** GitHub に写すラベル */
+export type StatusLabel =
+  | "status:ready"
+  | "status:in-progress"
+  | "status:blocked-question"
+  | "status:needs-human";
+
+/**
+ * Issue ごとの状態。保存しやすいよう、素の値だけで持つ。時刻は UNIX 時刻のミリ秒。
+ * deadline: 期限（無ければ null）。人の番で期限があるのは、Pullfrog の指摘（P0・P1）の直し待ちのときだけ。
+ * expired: 続いた期限切れの回数。出来事で番が移ったら 0 に戻す。
+ * run: 回の番号。関門を通るたびと、期限切れで出し直すたびに 1 つ上がる。
+ * claimed: AI の番で、Routine がその回を取ったか。
+ * waitingSince: 待ちの番になった時刻（待ちの番でなければ null）。
+ */
+export type IssueState = {
+  issue: number;
+  turn: Turn;
+  deadline: number | null;
+  expired: number;
+  run: number;
+  claimed: boolean;
+  waitingSince: number | null;
+};
+
+/** 指揮が受ける出来事。at は出来事の時刻（UNIX 時刻のミリ秒） */
+export type TurnEvent =
+  | { type: "ready"; at: number }
+  | { type: "unready"; at: number }
+  | { type: "claim"; run: number; at: number }
+  | { type: "heartbeat"; run: number; at: number }
+  | { type: "pr-opened"; at: number }
+  | { type: "pr-ready"; at: number }
+  | { type: "ci-failed"; at: number }
+  | { type: "review-changes"; at: number }
+  | { type: "review-passed"; humanCheck: boolean; at: number }
+  | { type: "blocked"; at: number }
+  | { type: "merged"; at: number }
+  | { type: "closed"; at: number };
+
+/** すること。fire: Routine の起動を頼む・label: GitHub のラベルを写す（外すのが先、付けるのが後） */
+export type Action =
+  | { type: "fire"; issue: number; run: number; job: Job }
+  | { type: "label"; issue: number; add: StatusLabel[]; remove: StatusLabel[] };
+
+/** 1 回の判定の答え。accepted が false なら状態は変わらず、することも無い（回を取る出来事では「取れない」） */
+export type Step = { state: IssueState; actions: Action[]; accepted: boolean };

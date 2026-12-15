@@ -1,0 +1,46 @@
+import type { Action, IssueState, Job, StatusLabel, Step } from "./types.ts";
+
+/** 状態を変えない答え */
+export function unchanged(state: IssueState): Step {
+  return { state, actions: [], accepted: false };
+}
+
+/** 状態を変える答え。続いた期限切れの回数は、next で渡したときだけ変わる */
+export function changed(
+  state: IssueState,
+  next: Partial<IssueState>,
+  actions: Action[] = [],
+): Step {
+  return { state: { ...state, ...next }, actions, accepted: true };
+}
+
+/** 出来事で番を移す答え。番が変わったら、続いた期限切れの回数を 0 に戻す */
+export function moved(state: IssueState, next: Partial<IssueState>, actions: Action[] = []): Step {
+  const turnChanged = next.turn !== undefined && next.turn !== state.turn;
+  return changed(state, { ...next, expired: turnChanged ? 0 : state.expired }, actions);
+}
+
+/** ラベルを写す */
+export function labelAction(
+  issue: number,
+  add: readonly StatusLabel[],
+  remove: readonly StatusLabel[],
+): Action {
+  return { type: "label", issue, add: [...add], remove: [...remove] };
+}
+
+/** Routine の起動を頼む */
+export function fireAction(issue: number, run: number, job: Job): Action {
+  return { type: "fire", issue, run, job };
+}
+
+/** 2 つの状態が同じか */
+export function sameState(a: IssueState, b: IssueState): boolean {
+  const keys = Object.keys(a) as (keyof IssueState)[];
+  return keys.every((key) => a[key] === b[key]);
+}
+
+/** 状態が変わらなかった答えは、することも出さない（同じ出来事を 2 回受けたときに、2 回めを何もしない形にそろえる） */
+export function settle(before: IssueState, step: Step): Step {
+  return sameState(before, step.state) ? unchanged(before) : step;
+}

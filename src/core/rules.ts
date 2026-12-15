@@ -1,0 +1,24 @@
+import type { StatusLabel } from "./types.ts";
+
+const MINUTE_MS = 60_000;
+
+/** 関門を通ってから、Routine が回を取るまでの期限 */
+export const START_DEADLINE_MS = 15 * MINUTE_MS;
+
+/** AI の番の期限。知らせ（生存）が届くたびに、届いた時刻からこの長さに延ばす */
+export const AI_DEADLINE_MS = 180 * MINUTE_MS;
+
+/** 外の番（PR のレビュー・CI を待つ）の期限 */
+export const OUTSIDE_DEADLINE_MS = 30 * MINUTE_MS;
+
+/** Pullfrog の指摘（P0・P1）が直されないまま、status:needs-human を写すまでの長さ */
+export const FIX_DEADLINE_MS = 30 * MINUTE_MS;
+
+/** AI の番と外の番を合わせた Issue の数の上限 */
+export const WIP_LIMIT = 3;
+
+/** この回数だけ期限切れが続いたら、人の番にする */
+export const MAX_EXPIRED = 2;
+
+/** 止まるときに外すラベル（.claude/routines/README.md の「止まるとき」） */
+export const STOP_REMOVE_LABELS: readonly StatusLabel[] = ["status:ready", "status:in-progress"];
