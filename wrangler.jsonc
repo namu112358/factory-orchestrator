@@ -1,0 +1,50 @@
+// Issue の番と期限を Cloudflare に持たせる基盤の PoC（Epic #2）の Worker の設定。
+// 「仮」と書いた値は、デプロイの前に人が置き換える（README の「デプロイの前に人がすること」）。
+// 秘密の値は、ここに書かない。`wrangler secret put` で Cloudflare の秘密の値の置き場に入れる。
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "routines-metrics",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // 仮: Cloudflare のアカウントの ID
+  "account_id": "00000000000000000000000000000000",
+  // wrangler の利用の記録を Cloudflare へ送らない
+  "send_metrics": false,
+
+  // 指揮の Durable Object（Issue ごとの番と期限を SQLite に持つ）
+  "durable_objects": {
+    "bindings": [{ "name": "DIRECTOR", "class_name": "Director" }],
+  },
+  "exports": {
+    "Director": { "type": "durable-object", "storage": "sqlite" },
+  },
+
+  "queues": {
+    "producers": [
+      // Routine の起動の依頼
+      { "binding": "FIRE_QUEUE", "queue": "routines-metrics-fire" },
+      // GitHub への写し（ラベル・コメント）
+      { "binding": "GITHUB_SYNC_QUEUE", "queue": "routines-metrics-github-sync" },
+    ],
+    "consumers": [
+      { "queue": "routines-metrics-fire" },
+      { "queue": "routines-metrics-github-sync" },
+    ],
+  },
+
+  // 分析のための出来事・知らせ・移り・回
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "routines-metrics",
+      // 仮: `wrangler d1 create routines-metrics` が返す ID
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations",
+    },
+  ],
+
+  // 毎時、GitHub と突き合わせる
+  "triggers": {
+    "crons": ["0 * * * *"],
+  },
+}
