@@ -1,0 +1,439 @@
+/**
+ * 壊す試験の台（部品をまたいで、端から端まで流す）。外へは出ない。
+ *
+ * - 受け口（`handleGithub`・`handleSignal`）・`/claim`・`/done`・毎時の Cron（渡し直しと突き合わせ）を、本物の関数のまま呼ぶ。
+ * - 指揮は、試験ごとに別の名前の Durable Object にし、受け口などが使う `DIRECTOR` をその指揮に向ける。
+ * - 指揮が「すること」を送る口（`dispatch`）を差し替え、本物のキューの代わりに、ここの箱（fireQueue・syncQueue）に入れる。
+ *   箱の中身は、`pump()` で本物の受け手（`handleFireBatch`・`handleGithubSyncBatch`）に渡す。受け直し（retry）は、
+ *   遅らせる秒数の後に、もう一度渡す。
+ * - 外は、偽の `/fire`（FakeFire）と偽の GitHub（FakeGithub）だけ。
+ * - 時刻は、Vitest の偽の時計（`vi.setSystemTime`）を進める。Worker の `Date.now()` も指揮の `now()` も同じ時計を読む。
+ *   アラームは、`advance()` が、掛かっている時刻が来た順に `runDurableObjectAlarm` で鳴らす。本物の待ちは入れない。
+ *   偽の時計は、手元の workerd が自分でアラームを鳴らさないよう、遠い先の時刻にする（T0）。
+ */
+import {
+  createExecutionContext,
+  createMessageBatch,
+  getQueueResult,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { vi } from "vitest";
+
+import type { FireRequest, LabelSync } from "../../../src/core/dispatch.ts";
+import type { Action } from "../../../src/core/types.ts";
+import type { Director, FireOutcome, FireResult } from "../../../src/director.ts";
+import {
+  FIRE_QUEUE_NAME,
+  GITHUB_SYNC_QUEUE_NAME,
+  handleFireBatch,
+  handleGithubSyncBatch,
+} from "../../../src/dispatch.ts";
+import { forwardPending } from "../../../src/forward.ts";
+import { handleGithub, handleSignal } from "../../../src/ingest.ts";
+import { recordReconcile, runReconcile, type ReconcileResult } from "../../../src/reconcile.ts";
+import { handleClaim, handleDone } from "../../../src/routine.ts";
+import { FakeFire } from "./fake-fire.ts";
+import { FakeGithub } from "./fake-github.ts";
+
+export const MIN = 60_000;
+export const HOUR = 60 * MIN;
+/** 試験の始まりの時刻（2031-01-06 09:05 UTC）。workerd が本物の時計でアラームを鳴らさない、遠い先にする */
+export const T0 = Date.UTC(2031, 0, 6, 9, 5);
+
+export type Mode = "live" | "shadow";
+type Queued<T> = { id: string; body: T; notBefore: number; attempts: number };
+type Patchable = { env: Env; dispatch: (actions: Action[]) => Promise<void> };
+
+const encoder = new TextEncoder();
+let seq = 0;
+
+async function sign(secret: string, body: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(body)));
+  return `sha256=${Array.from(mac, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+}
+
+const iso = (t: number) => new Date(t).toISOString();
+
+/** GitHub の Webhook の本文（Issue のラベル）。題・本文は入れない */
+export const issueLabel = (
+  issue: number,
+  label: string,
+  at: number,
+  action: "labeled" | "unlabeled" = "labeled",
+) => ({
+  event: "issues",
+  payload: {
+    action,
+    issue: { number: issue, updated_at: iso(at), labels: [{ name: label }] },
+    label: { name: label },
+    sender: { login: "someone" },
+  },
+});
+
+/** GitHub の Webhook の本文（PR を開いた・マージした）。ブランチは `claude/issue-<番号>` */
+export const pullRequest = (issue: number, pr: number, at: number, kind: "opened" | "merged") => ({
+  event: "pull_request",
+  payload: {
+    action: kind === "opened" ? "opened" : "closed",
+    pull_request: {
+      number: pr,
+      created_at: iso(at),
+      updated_at: iso(at),
+      merged: kind === "merged",
+      merged_at: kind === "merged" ? iso(at) : null,
+      head: { ref: `claude/issue-${issue}`, sha: `sha-${pr}` },
+    },
+    sender: { login: "someone" },
+  },
+});
+
+export class Factory {
+  mode: Mode;
+  readonly fire = new FakeFire("ok");
+  readonly github = new FakeGithub();
+  readonly fireQueue: Queued<FireRequest>[] = [];
+  readonly syncQueue: Queued<LabelSync>[] = [];
+  /** 指揮から D1 に書けない（batch が例外を投げる） */
+  directorDbDown = false;
+  /** 指揮からキューに送れない（送る口が例外を投げる） */
+  queueDown = false;
+  /** 受け口・Cron から指揮に届かない（指揮の呼び出しが例外を投げる） */
+  directorDown = false;
+  /** 起動の受け手が、/fire を呼んだ後、結果を指揮に渡す前に落ちる回数 */
+  crashAfterFire = 0;
+  stub: DurableObjectStub<Director>;
+  private readonly name: string;
+
+  private constructor(mode: Mode) {
+    this.mode = mode;
+    this.name = `chaos-${++seq}-${crypto.randomUUID()}`;
+    this.stub = env.DIRECTOR.getByName(this.name);
+  }
+
+  /** 指揮を作り、送る口と設定の値を差し替える。時計は T0 にする */
+  static async create(mode: Mode = "live"): Promise<Factory> {
+    vi.setSystemTime(T0);
+    const f = new Factory(mode);
+    await f.attach();
+    return f;
+  }
+
+  /** 指揮に差し替えを当てる（指揮を作り直した後も、これで当て直す） */
+  async attach(): Promise<void> {
+    await runInDurableObject(this.stub, (instance: Director) => {
+      const target = instance as unknown as Patchable;
+      Object.defineProperty(target, "env", {
+        configurable: true,
+        get: () => this.directorEnv(),
+      });
+      target.dispatch = async (actions) => {
+        if (this.queueDown) throw new Error("キューに送れない（試験）");
+        for (const a of actions) {
+          const common = { id: `msg-${++seq}`, notBefore: Date.now(), attempts: 1 };
+          if (a.type === "fire")
+            this.fireQueue.push({ ...common, body: { issue: a.issue, run: a.run, job: a.job } });
+          else
+            this.syncQueue.push({
+              ...common,
+              body: { issue: a.issue, add: a.add, remove: a.remove },
+            });
+        }
+      };
+    });
+  }
+
+  /**
+   * 指揮を落とし（中の物を捨てる）、同じ名前の指揮を作り直して、差し替えを当て直す。
+   * 落とすときに workerd が「uncaught exception ... outputGateBroken」をログに出すが、落とした印で、試験の失敗ではない。
+   */
+  async restart(): Promise<void> {
+    await runInDurableObject(this.stub, (_instance, state) => {
+      state.abort("試験で落とす");
+    }).catch(() => undefined);
+    this.stub = env.DIRECTOR.getByName(this.name);
+    await this.attach();
+  }
+
+  /** 受け口・受け手・突き合わせが使う env。DIRECTOR はこの試験の指揮に向ける */
+  workerEnv(): Env & { GITHUB_READ_TOKEN: string } {
+    const down = new Proxy(
+      {},
+      {
+        get: () => async () => {
+          throw new Error("指揮に届かない（試験）");
+        },
+      },
+    );
+    const director = {
+      getByName: () => (this.directorDown ? down : this.stub),
+    } as unknown as Env["DIRECTOR"];
+    return {
+      ...env,
+      DIRECTOR_MODE: this.mode,
+      DIRECTOR: director,
+      GITHUB_READ_TOKEN: "test-read-token",
+    } as Env & { GITHUB_READ_TOKEN: string };
+  }
+
+  private directorEnv(): Env {
+    const db = this.directorDbDown
+      ? ({
+          prepare: (sql: string) => env.DB.prepare(sql),
+          batch: async () => {
+            throw new Error("D1 に書けない（試験）");
+          },
+        } as unknown as D1Database)
+      : env.DB;
+    return { ...env, DIRECTOR_MODE: this.mode, DB: db } as Env;
+  }
+
+  // ---- 時刻 ----
+
+  get now(): number {
+    return Date.now();
+  }
+
+  /** 指揮に掛かっているアラームの時刻（無ければ null） */
+  alarmAt(): Promise<number | null> {
+    return runInDurableObject(this.stub, (_i, state) => state.storage.getAlarm());
+  }
+
+  /** 時計を target まで進める。途中で掛かっているアラームは、その時刻に鳴らす（鳴らした数を返す） */
+  async advanceTo(target: number): Promise<number> {
+    let rang = 0;
+    for (let i = 0; i < 10_000; i++) {
+      const alarm = await this.alarmAt();
+      if (alarm === null || alarm > target) break;
+      vi.setSystemTime(Math.max(alarm, Date.now()));
+      await runDurableObjectAlarm(this.stub);
+      rang++;
+    }
+    vi.setSystemTime(Math.max(target, Date.now()));
+    return rang;
+  }
+
+  advance(ms: number): Promise<number> {
+    return this.advanceTo(Date.now() + ms);
+  }
+
+  // ---- 外から届くもの ----
+
+  /** GitHub の Webhook を受け口に届ける（署名を付ける）。配送の ID を省くと新しい ID にする */
+  async webhook(
+    w: { event: string; payload: unknown },
+    delivery = `delivery-${++seq}`,
+  ): Promise<{ status: number; body: Record<string, unknown>; delivery: string }> {
+    const body = JSON.stringify(w.payload);
+    const request = new Request("https://worker.example/github", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-github-event": w.event,
+        "x-github-delivery": delivery,
+        "x-hub-signature-256": await sign(env.GITHUB_WEBHOOK_SECRET, body),
+      },
+      body,
+    });
+    const response = await handleGithub(request, this.workerEnv());
+    return { status: response.status, body: await response.json(), delivery };
+  }
+
+  /** フックの生存の知らせ（PostToolUse）を受け口に届ける。時刻は今の時計 */
+  async heartbeat(issue: number, round: number, sessionId: string): Promise<number> {
+    const request = new Request("https://worker.example/signal", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${env.SIGNAL_KEY}` },
+      body: JSON.stringify({
+        kind: "alive",
+        session_id: sessionId,
+        hook: "PostToolUse",
+        tool: "Bash",
+        at: iso(Date.now()),
+        issue,
+        round,
+      }),
+    });
+    return (await handleSignal(request, this.workerEnv())).status;
+  }
+
+  /** Routine のセッションが /claim を呼ぶ */
+  async claim(
+    issue: number,
+    run: number,
+  ): Promise<{ claimed: boolean; token?: string; job?: string }> {
+    const request = new Request("https://worker.example/claim", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${env.ROUTINE_CLAIM_KEY}`,
+      },
+      body: JSON.stringify({ issue, run }),
+    });
+    const response = await handleClaim(request, this.workerEnv());
+    return response.json();
+  }
+
+  /** Routine のセッションが /done を呼ぶ（合言葉は /claim が返したもの） */
+  async done(issue: number, run: number, outcome: string, token: string): Promise<number> {
+    const request = new Request("https://worker.example/done", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ issue, run, outcome }),
+    });
+    return (await handleDone(request, this.workerEnv())).status;
+  }
+
+  /** 毎時の Cron（src/index.ts の scheduled と同じ順: 渡し直し → 突き合わせ → 記録）。GitHub は偽の GitHub を読む */
+  async cron(): Promise<ReconcileResult> {
+    const scheduledTime = Date.now();
+    const workerEnv = this.workerEnv();
+    const forward = await forwardPending(workerEnv);
+    const result = await runReconcile(workerEnv, scheduledTime, this.github.fetch);
+    await recordReconcile(workerEnv, scheduledTime, scheduledTime, result, forward);
+    return result;
+  }
+
+  // ---- キュー ----
+
+  /** 起動の依頼の箱の中身を、そのまま 1 つ増やす（キューが同じ依頼を 2 回届ける） */
+  duplicateFire(index = 0): void {
+    const m = this.fireQueue[index];
+    if (!m) throw new Error("起動の依頼がありません");
+    this.fireQueue.push({ ...m, id: `msg-${++seq}` });
+  }
+
+  /** 時刻が来た依頼と写しを、本物の受け手に 1 つの batch ずつ渡す。受け直しは遅らせて箱に戻す。渡した数を返す */
+  async pump(): Promise<number> {
+    let delivered = 0;
+    for (let i = 0; i < 1000; i++) {
+      const fires = this.takeDue(this.fireQueue);
+      const syncs = this.takeDue(this.syncQueue);
+      if (fires.length === 0 && syncs.length === 0) return delivered;
+      delivered += fires.length + syncs.length;
+      if (fires.length > 0) {
+        await this.deliver(FIRE_QUEUE_NAME, fires, this.fireQueue, (batch) =>
+          handleFireBatch(batch, this.workerEnv(), {
+            fetch: this.fire.fetch,
+            director: this.fireDirector(),
+          }),
+        );
+      }
+      if (syncs.length > 0) {
+        await this.deliver(GITHUB_SYNC_QUEUE_NAME, syncs, this.syncQueue, (batch) =>
+          handleGithubSyncBatch(batch, this.workerEnv(), { fetch: this.github.fetch }),
+        );
+      }
+    }
+    throw new Error("キューが空になりません");
+  }
+
+  /** 起動の受け手が使う指揮。crashAfterFire の間は、結果を渡す前に落ちる（/fire は呼んだ後） */
+  private fireDirector() {
+    return {
+      beginFire: (r: FireRequest) => this.stub.beginFire(r),
+      dropFire: (r: FireRequest) => this.stub.dropFire(r),
+      fireResult: async (r: FireRequest, result: FireResult): Promise<FireOutcome> => {
+        if (this.crashAfterFire > 0) {
+          this.crashAfterFire--;
+          throw new Error("結果を渡す前に落ちた（試験）");
+        }
+        return this.stub.fireResult(r, result);
+      },
+    };
+  }
+
+  private takeDue<T>(queue: Queued<T>[]): Queued<T>[] {
+    const now = Date.now();
+    const due = queue.filter((m) => m.notBefore <= now);
+    for (const m of due) queue.splice(queue.indexOf(m), 1);
+    return due;
+  }
+
+  private async deliver<T>(
+    name: string,
+    items: Queued<T>[],
+    queue: Queued<T>[],
+    handle: (batch: MessageBatch<unknown>) => Promise<void>,
+  ): Promise<void> {
+    const batch = createMessageBatch(
+      name,
+      items.map((m) => ({ id: m.id, timestamp: new Date(), body: m.body, attempts: m.attempts })),
+    );
+    // getQueueResult は遅らせる秒数を返さないので、retry に渡した値をここで控える
+    const delays = new Map<string, number | undefined>();
+    for (const message of batch.messages) {
+      const retry = message.retry.bind(message);
+      Object.defineProperty(message, "retry", {
+        value: (options?: QueueRetryOptions) => {
+          delays.set(message.id, options?.delaySeconds);
+          retry(options);
+        },
+      });
+    }
+    const ctx = createExecutionContext();
+    await handle(batch);
+    const result = await getQueueResult(batch, ctx);
+    for (const r of result.retryMessages) {
+      const m = items.find((i) => i.id === r.msgId);
+      if (!m) continue;
+      const delay = delays.get(r.msgId) ?? 0;
+      queue.push({ ...m, notBefore: Date.now() + delay * 1000, attempts: m.attempts + 1 });
+    }
+  }
+
+  // ---- 読む ----
+
+  async stateOf(issue: number) {
+    return (await this.stub.snapshot()).find((s) => s.issue === issue);
+  }
+}
+
+/** D1 の数（1 つの値） */
+export async function count(sql: string, ...binds: unknown[]): Promise<number> {
+  const row = await env.DB.prepare(sql)
+    .bind(...binds)
+    .first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
+/** D1 の行 */
+export async function rows<T = Record<string, unknown>>(
+  sql: string,
+  ...binds: unknown[]
+): Promise<T[]> {
+  return (
+    await env.DB.prepare(sql)
+      .bind(...binds)
+      .all<T>()
+  ).results;
+}
+
+/** 試験ごとに空にする D1 の表（集計は表の全部を数えるため） */
+export async function clearRecords(): Promise<void> {
+  await env.DB.batch(
+    [
+      "tasks",
+      "session_signals",
+      "director_inbox",
+      "director_actions",
+      "director_stale_events",
+      "turn_transitions",
+      "reconcile_fixes",
+      "reconcile_runs",
+      "routine_fires",
+      "routine_fire_attempts",
+      "routine_claims",
+      "routine_dones",
+      "github_events",
+    ].map((table) => env.DB.prepare(`DELETE FROM ${table}`)),
+  );
+}

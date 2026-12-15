@@ -1,12 +1,15 @@
 -- 取りこぼし（director_inbox で、指揮へ渡せていない出来事の数と、いちばん古いもの）
 --
 -- 何が分かるか:
---   受け箱に入れたが、指揮に渡せた印（forwarded_at）がまだ無い出来事の数と、そのうちいちばん古いもの。
---   毎時の Cron が渡し直すので、いつも 0 に近く、古いものが 1 時間を超えて残っていないかを見る。
+--   受け箱に入れたが、指揮に渡せた印（forwarded_at）がまだ無く、渡し直しをあきらめてもいない（skipped_at が無い）出来事の数と、
+--   そのうちいちばん古いもの。毎時の Cron が渡し直すので、いつも 0 に近く、古いものが 1 時間を超えて残っていないかを見る。
+--   渡し直しをあきらめた出来事（失敗が決まった回数続いて飛ばしたもの）は、別に数える。
 --
 -- 読み方（1 行だけ返る。0 件でも 1 行）:
---   pending              渡せていない出来事の数
---   oldest_received_at   いちばん古いものを受けた時刻（UNIX 時刻のミリ秒）。0 件なら NULL
+--   pending              渡せていない（まだ渡し直す）出来事の数
+--   retrying             そのうち、渡すのに 1 回以上失敗したものの数（attempts が 1 以上）
+--   skipped              渡し直しをあきらめた出来事の数（skipped_at がある。毎時の Cron はもう渡さない）
+--   oldest_received_at   pending のうち、いちばん古いものを受けた時刻（UNIX 時刻のミリ秒）。0 件なら NULL
 --   oldest_delivery_id   そのものの配送の ID
 --   oldest_issue         その Issue の番号
 --   oldest_age_ms        いちばん古いものを受けてから、この問い合わせを流した時刻までの長さ（ミリ秒）。0 件なら NULL
@@ -14,21 +17,23 @@
 -- 前提:
 --   1. 流した時刻は SQLite の now（UTC）を使うので、oldest_age_ms は流すたびに変わる。
 --   2. これは「受け箱に残っているもの」だけ。Webhook が Worker に届かなかったもの（GitHub が送れなかったもの）は、
---      受け箱にも入らないので、この問い合わせでは見えない（GitHub の配送の履歴と突き合わせる別の手が要る）。
+--      受け箱にも入らないので、この問い合わせでは見えない（毎時の突き合わせが GitHub の今の姿から直す。reconcile_fixes を見る）。
 --   3. 同じ時刻のものは、配送の ID の小さい方を「いちばん古い」とする。
+--   4. skipped の出来事は、指揮には渡っていない。番が合っているかは、毎時の突き合わせの記録で確かめる。
+WITH pending AS (
+  SELECT delivery_id, issue, received_at, attempts
+  FROM director_inbox
+  WHERE forwarded_at IS NULL AND skipped_at IS NULL
+)
 SELECT
   COUNT(*) AS pending,
+  COALESCE(SUM(attempts > 0), 0) AS retrying,
+  (
+    SELECT COUNT(*) FROM director_inbox
+    WHERE forwarded_at IS NULL AND skipped_at IS NOT NULL
+  ) AS skipped,
   MIN(received_at) AS oldest_received_at,
-  (
-    SELECT delivery_id FROM director_inbox
-    WHERE forwarded_at IS NULL
-    ORDER BY received_at, delivery_id LIMIT 1
-  ) AS oldest_delivery_id,
-  (
-    SELECT issue FROM director_inbox
-    WHERE forwarded_at IS NULL
-    ORDER BY received_at, delivery_id LIMIT 1
-  ) AS oldest_issue,
+  (SELECT delivery_id FROM pending ORDER BY received_at, delivery_id LIMIT 1) AS oldest_delivery_id,
+  (SELECT issue FROM pending ORDER BY received_at, delivery_id LIMIT 1) AS oldest_issue,
   CAST(strftime('%s', 'now') AS INTEGER) * 1000 - MIN(received_at) AS oldest_age_ms
-FROM director_inbox
-WHERE forwarded_at IS NULL
+FROM pending

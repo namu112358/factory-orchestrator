@@ -19,6 +19,8 @@ beforeEach(async () => {
   // tasks は github_events を参照するので、先に消す
   await env.DB.batch(
     [
+      "routine_claims",
+      "routine_fire_attempts",
       "tasks",
       "session_signals",
       "director_inbox",
@@ -68,14 +70,14 @@ const githubEvent = (o: {
 
 /** 指揮が決めたすること。fire と label のどちらか */
 const action = (
-  o: { issue: number; at: number; reason: string } & (
+  o: { issue: number; at: number; reason: string; processedAt?: number } & (
     | { type: "fire"; run: number; job: string }
     | { type: "label" }
   ),
 ) =>
   env.DB.prepare(
-    `INSERT INTO director_actions (id, issue, type, run, job, shadow, reason, at)
-     VALUES (?, ?, ?, ?, ?, 1, ?, ?)`,
+    `INSERT INTO director_actions (id, issue, type, run, job, shadow, reason, at, processed_at)
+     VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)`,
   ).bind(
     nextId(),
     o.issue,
@@ -84,12 +86,25 @@ const action = (
     o.type === "fire" ? o.job : null,
     o.reason,
     o.at,
+    o.processedAt ?? null,
   );
 
 const fire = (issue: number, run: number, at: number, reason = "gate", job = "implement") =>
   action({ type: "fire", issue, run, job, reason, at });
 const claimLabel = (issue: number, at: number, reason = "claim") =>
   action({ type: "label", issue, reason, at });
+
+/** /claim を受けた記録（取れた・取れなかった） */
+const claimRow = (issue: number, run: number, at: number, claimed = true, job = "implement") =>
+  env.DB.prepare(
+    `INSERT INTO routine_claims (id, issue, run, job, claimed, received_at) VALUES (?, ?, ?, ?, ?, ?)`,
+  ).bind(nextId(), issue, run, claimed ? job : null, claimed ? 1 : 0, at);
+
+/** /fire を 1 回呼んだ記録 */
+const attempt = (issue: number, run: number, result = "fired", job = "implement", at = 0) =>
+  env.DB.prepare(
+    `INSERT INTO routine_fire_attempts (id, issue, run, job, result, called_at) VALUES (?, ?, ?, ?, ?, ?)`,
+  ).bind(nextId(), issue, run, job, result, at);
 
 const signal = (kind: string) =>
   env.DB.prepare(
@@ -378,52 +393,82 @@ describe("問い合わせ: フェーズ別の時間（種類・リスク・難�
 });
 
 describe("問い合わせ: 二重の着手の数", () => {
-  it("同じ Issue の同じ回で起動が 2 回以上あった組を数える", async () => {
+  it("同じ Issue の同じ回を 2 つ以上が取った組を数え、重なりの跡（帰した呼び出し・2 回めの起動・依頼の重なり）も数える", async () => {
     await env.DB.batch([
-      fire(20, 1, 0), // Issue 20 の回 1 は 3 回
-      fire(20, 1, MIN),
-      fire(20, 1, 2 * MIN),
-      fire(20, 2, 3 * MIN), // 回 2 は 1 回だけ
-      fire(21, 1, 0, "expire", "rereview"), // Issue 21 の回 1 は 2 回（仕事は分けない）
-      fire(21, 1, MIN),
-      fire(22, 1, 0), // Issue 22 は 1 回だけ
-      claimLabel(22, MIN), // label の行は数えない
-      claimLabel(22, MIN),
+      claimRow(20, 1, 0), // Issue 20 の回 1 は 3 つが取った（指揮の誤りがあったときの形）
+      claimRow(20, 1, MIN),
+      claimRow(20, 1, 2 * MIN),
+      claimRow(20, 2, 3 * MIN), // 回 2 は 1 つだけ
+      claimRow(21, 1, 0, true, "rereview"), // Issue 21 の回 1 は 2 つ（仕事は分けない）
+      claimRow(21, 1, MIN, true, "rereview"),
+      claimRow(22, 1, 0), // Issue 22 は 1 つが取り、後の 2 つは帰した
+      claimRow(22, 1, MIN, false),
+      claimRow(22, 1, MIN, false),
+      claimRow(23, 1, 0, false), // 取れた呼び出しの無い回の「取れない」は、帰した数に入れない
+      attempt(22, 1), // Issue 22 の回 1 は 2 回起動した
+      attempt(22, 1),
+      attempt(22, 2, "rate-limited"), // fired でない呼び出しは数えない
+      attempt(22, 2, "rate-limited"),
+      attempt(24, 1, "fired", "implement"), // 仕事が違えば別の依頼
+      attempt(24, 1, "fired", "rereview"),
+      fire(25, 1, 0), // Issue 25 の回 1 は、起動を 2 回頼んだ
+      fire(25, 1, MIN),
+      fire(25, 2, 2 * MIN),
+      claimLabel(26, MIN), // label の行は数えない
+      claimLabel(26, MIN),
     ]);
-    // 組は 2 つ（20 の回 1・21 の回 1）・余分な起動は 2 + 1 = 3・Issue は 2 つ
-    expect(await run(doubleLaunch)).toEqual([{ double_runs: 2, extra_fires: 3, issues: 2 }]);
+    // 組は 2 つ（20 の回 1・21 の回 1）・余分は 2 + 1 = 3・Issue は 2 つ・帰したのは 22 の 2 つ・2 回の起動は 22 の回 1・依頼の重なりは 25 の回 1
+    expect(await run(doubleLaunch)).toEqual([
+      {
+        double_runs: 2,
+        extra_claims: 3,
+        issues: 2,
+        turned_away: 2,
+        double_fired: 1,
+        double_requests: 1,
+      },
+    ]);
   });
 
   it("記録が 0 件のときは、どれも 0 の 1 行を返す", async () => {
-    expect(await run(doubleLaunch)).toEqual([{ double_runs: 0, extra_fires: 0, issues: 0 }]);
+    expect(await run(doubleLaunch)).toEqual([
+      {
+        double_runs: 0,
+        extra_claims: 0,
+        issues: 0,
+        turned_away: 0,
+        double_fired: 0,
+        double_requests: 0,
+      },
+    ]);
   });
 });
 
 describe("問い合わせ: 空振りの起動の割合", () => {
-  it("実装の起動のうち、次の起動までに claim のラベルが無いものの割合を出す", async () => {
+  it("実装の起動のうち、同じ Issue・同じ回で取れた /claim に結べないものの割合を出す", async () => {
     await env.DB.batch([
-      fire(10, 1, 0),
-      claimLabel(10, MIN), // 回 1 は着手あり
-      fire(10, 2, 20 * MIN, "expire"), // 回 2 は着手なし（次の起動も無い）
-      fire(11, 1, 0), // 着手なし
-      claimLabel(11, 2 * MIN, "blocked"), // claim ではないラベルは数えない
-      fire(12, 1, 0),
-      claimLabel(12, 2 * MIN), // 着手あり
-      fire(12, 2, 30 * MIN, "expire", "rereview"), // rereview は数えない
-      fire(13, 1, 10 * MIN),
-      claimLabel(13, 5 * MIN), // 起動より前の claim は、この起動のものではない → 着手なし
+      attempt(10, 1),
+      claimRow(10, 1, MIN), // 回 1 は着手あり
+      attempt(10, 2), // 回 2 は着手なし
+      attempt(11, 1),
+      claimRow(11, 1, MIN, false), // 取れなかった /claim は着手に数えない
+      attempt(12, 1), // 2 回起動して 1 つが取った → 空振りは 1
+      attempt(12, 1),
+      claimRow(12, 1, MIN),
+      claimRow(12, 1, MIN, false),
+      attempt(13, 1),
+      claimRow(13, 2, MIN), // 回が違う /claim は結ばない → 着手なし
+      attempt(14, 1, "fired", "rereview"), // rereview は数えない
+      attempt(14, 1, "rate-limited"), // 起動できなかった呼び出しは数えない
+      attempt(14, 1, "dropped-shadow"),
     ]);
-    // 起動は 5 つ（10 の回 1・2、11、12 の回 1、13）。空振りは 10 の回 2・11・13 の 3 つ
-    expect(await run(emptyLaunchRatio)).toEqual([{ fires: 5, empty_fires: 3, empty_ratio: 0.6 }]);
+    // 起動は 6 つ（10 の回 1・2、11、12 の 2 つ、13）。空振りは 10 の回 2・11・12 の 1 つ・13 の 4 つ
+    expect(await run(emptyLaunchRatio)).toEqual([{ fires: 6, empty_fires: 4, empty_ratio: 4 / 6 }]);
   });
 
-  it("次の起動の後の claim は、前の起動に数えない", async () => {
-    await env.DB.batch([
-      fire(10, 1, 0),
-      fire(10, 2, 20 * MIN, "expire"),
-      claimLabel(10, 25 * MIN), // 回 2 のもの
-    ]);
-    expect(await run(emptyLaunchRatio)).toEqual([{ fires: 2, empty_fires: 1, empty_ratio: 0.5 }]);
+  it("影の間の「頼むはずだった」起動（director_actions）は数えない", async () => {
+    await env.DB.batch([fire(10, 1, 0), claimLabel(10, MIN)]);
+    expect(await run(emptyLaunchRatio)).toEqual([{ fires: 0, empty_fires: 0, empty_ratio: null }]);
   });
 
   it("起動が 0 件のときは、割合を NULL にする", async () => {
@@ -432,49 +477,97 @@ describe("問い合わせ: 空振りの起動の割合", () => {
 });
 
 describe("問い合わせ: 合図から着手までの時間", () => {
-  it("status:ready の出来事から、関門の起動までの時間の中央値を出す", async () => {
+  it("status:ready の出来事から、その Issue の回を取るまでの時間の中央値を出す", async () => {
     await env.DB.batch([
-      // 1 分・3 分・2 分・10 分
+      // 着手まで 1 分・3 分・2 分・10 分
       ...githubEvent({ issue: 30, receivedAt: 0, label: "status:ready" }),
-      fire(30, 1, 1 * MIN),
+      claimRow(30, 1, 1 * MIN),
       ...githubEvent({ issue: 31, receivedAt: 0, label: "status:ready" }),
-      fire(31, 1, 3 * MIN),
+      claimRow(31, 1, 3 * MIN),
       ...githubEvent({ issue: 32, receivedAt: 0, label: "status:ready" }),
-      fire(32, 1, 2 * MIN),
+      claimRow(32, 1, 2 * MIN),
+      claimRow(32, 1, 2 * MIN + 1, false), // 取れなかった /claim は結ばない
       ...githubEvent({ issue: 33, receivedAt: 0, label: "status:ready" }),
-      fire(33, 1, 10 * MIN),
-      // まだ起動の記録が無い。期限切れの起動（reason が gate でない）は結ばない
+      claimRow(33, 2, 10 * MIN), // 出し直しの回で取った
+      // まだ着手の記録が無い（取れなかった /claim だけ）
       ...githubEvent({ issue: 34, receivedAt: 0, label: "status:ready" }),
-      fire(34, 2, 5 * MIN, "expire"),
-      // 2 回付けた Issue: 1 回めは次の合図より前に起動が無い。2 回めは 1 分
+      claimRow(34, 1, 5 * MIN, false),
+      // 2 回付けた Issue: 1 回めは次の合図より前に着手が無い。2 回めは 1 分
       ...githubEvent({ issue: 35, receivedAt: 0, label: "status:ready" }),
       ...githubEvent({ issue: 35, receivedAt: 10 * MIN, label: "status:ready" }),
-      fire(35, 1, 11 * MIN),
+      claimRow(35, 1, 11 * MIN),
       // status:ready 以外のラベル・外した出来事は数えない
       ...githubEvent({ issue: 36, receivedAt: 0, label: "status:in-progress" }),
       ...githubEvent({ issue: 36, receivedAt: 0, action: "unlabeled", label: "status:ready" }),
     ]);
-    // 合図は 7 つ・起動が出た 5 つ（1・3・2・10・1 分 → 中央値は 2 分）・まだ 2 つ（34 と 35 の 1 回め）
+    // 合図は 7 つ・着手が出た 5 つ（1・3・2・10・1 分 → 中央値は 2 分）・まだ 2 つ（34 と 35 の 1 回め）
     expect(await run(readyToLaunch)).toEqual([
-      { ready_events: 7, launched: 5, not_yet_launched: 2, median_ms: 2 * MIN, max_ms: 10 * MIN },
+      {
+        ready_events: 7,
+        launched: 5,
+        not_yet_launched: 2,
+        median_ms: 2 * MIN,
+        max_ms: 10 * MIN,
+        requested: 0,
+        request_median_ms: null,
+      },
+    ]);
+  });
+
+  it("関門で起動を頼むまでの時間も出す（処理した時刻で数え、期限切れの起動は結ばない）", async () => {
+    await env.DB.batch([
+      ...githubEvent({ issue: 30, receivedAt: 0, label: "status:ready" }),
+      fire(30, 1, 1 * MIN),
+      ...githubEvent({ issue: 31, receivedAt: 0, label: "status:ready" }),
+      // 出来事の時刻（at）は合図より前でも、処理した時刻（processed_at）で数える
+      action({
+        type: "fire",
+        issue: 31,
+        run: 1,
+        job: "implement",
+        reason: "gate",
+        at: -MIN,
+        processedAt: 4 * MIN,
+      }),
+      ...githubEvent({ issue: 34, receivedAt: 0, label: "status:ready" }),
+      fire(34, 2, 5 * MIN, "expire"),
+    ]);
+    expect(await run(readyToLaunch)).toEqual([
+      {
+        ready_events: 3,
+        launched: 0,
+        not_yet_launched: 3,
+        median_ms: null,
+        max_ms: null,
+        requested: 2,
+        request_median_ms: 2.5 * MIN,
+      },
     ]);
   });
 
   it("件数が偶数のときは、真ん中の 2 つの平均を出す", async () => {
     await env.DB.batch([
       ...githubEvent({ issue: 30, receivedAt: 0, label: "status:ready" }),
-      fire(30, 1, 1 * MIN),
+      claimRow(30, 1, 1 * MIN),
       ...githubEvent({ issue: 31, receivedAt: 0, label: "status:ready" }),
-      fire(31, 1, 4 * MIN),
+      claimRow(31, 1, 4 * MIN),
     ]);
-    expect(await run(readyToLaunch)).toEqual([
+    expect(await run(readyToLaunch)).toMatchObject([
       { ready_events: 2, launched: 2, not_yet_launched: 0, median_ms: 2.5 * MIN, max_ms: 4 * MIN },
     ]);
   });
 
   it("記録が 0 件のときは、件数 0・中央値 NULL の 1 行を返す", async () => {
     expect(await run(readyToLaunch)).toEqual([
-      { ready_events: 0, launched: 0, not_yet_launched: 0, median_ms: null, max_ms: null },
+      {
+        ready_events: 0,
+        launched: 0,
+        not_yet_launched: 0,
+        median_ms: null,
+        max_ms: null,
+        requested: 0,
+        request_median_ms: null,
+      },
     ]);
   });
 });
@@ -525,21 +618,30 @@ describe("問い合わせ: 止まった理由の内訳", () => {
 });
 
 describe("問い合わせ: 取りこぼし", () => {
-  const inbox = (id: string, issue: number, receivedAt: number, forwardedAt: number | null) =>
+  const inbox = (
+    id: string,
+    issue: number,
+    receivedAt: number,
+    forwardedAt: number | null,
+    o: { attempts?: number; skippedAt?: number } = {},
+  ) =>
     env.DB.prepare(
-      `INSERT INTO director_inbox (delivery_id, issue, event, received_at, forwarded_at)
-       VALUES (?, ?, '{}', ?, ?)`,
-    ).bind(id, issue, receivedAt, forwardedAt);
+      `INSERT INTO director_inbox (delivery_id, issue, event, received_at, forwarded_at, attempts, skipped_at)
+       VALUES (?, ?, '{}', ?, ?, ?, ?)`,
+    ).bind(id, issue, receivedAt, forwardedAt, o.attempts ?? 0, o.skippedAt ?? null);
 
-  it("渡せていない出来事の数と、いちばん古いものを出す", async () => {
+  it("渡せていない出来事の数と、いちばん古いものを出す。あきらめたものは別に数える", async () => {
     await env.DB.batch([
-      inbox("d1", 1, 5_000, null),
+      inbox("d1", 1, 5_000, null, { attempts: 2 }),
       inbox("d2", 2, 1_000, null), // いちばん古い
       inbox("d3", 3, 500, 600), // 渡せている
+      inbox("d4", 4, 100, null, { attempts: 5, skippedAt: 900 }), // あきらめた（いちばん古いが pending に入れない）
     ]);
     const [row] = await run<Record<string, number | string | null>>(inboxBacklog);
     expect(row).toMatchObject({
       pending: 2,
+      retrying: 1,
+      skipped: 1,
       oldest_received_at: 1_000,
       oldest_delivery_id: "d2",
       oldest_issue: 2,
@@ -557,10 +659,12 @@ describe("問い合わせ: 取りこぼし", () => {
   });
 
   it("渡せていないものが 0 件なら、数は 0 で、ほかは NULL", async () => {
-    await env.DB.batch([inbox("d3", 3, 500, 600)]);
+    await env.DB.batch([inbox("d3", 3, 500, 600), inbox("d5", 5, 700, null, { skippedAt: 800 })]);
     expect(await run(inboxBacklog)).toEqual([
       {
         pending: 0,
+        retrying: 0,
+        skipped: 1,
         oldest_received_at: null,
         oldest_delivery_id: null,
         oldest_issue: null,

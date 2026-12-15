@@ -33,7 +33,7 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 | `docs/routine-prompt.md` | 実装の Routine の指示文の案（`/claim` → 作業 → `/done`）                                                                                                                                                                       |
 | `test/core/*.test.ts`    | `src/core/` のテスト。Node の `node:test` で動かし、依存を使わない                                                                                                                                                             |
 | `test/worker/*.test.ts`  | Worker のテスト。Vitest で、Worker の実行環境（workerd）の中で動かす                                                                                                                                                           |
-| `test/worker/support/`   | テストの補助。偽の `/fire`（`fake-fire.ts`）と偽の GitHub（`fake-github.ts`）。後の壊す試験でも使い回す                                                                                                                        |
+| `test/worker/support/`   | テストの補助。偽の `/fire`（`fake-fire.ts`）と偽の GitHub（`fake-github.ts`。ラベルの書き込みと、突き合わせが読む Issue・PR）、壊す試験の台（`factory.ts`）                                                                    |
 | `queries/`               | 集計の SQL（1 つの問いに 1 ファイル）                                                                                                                                                                                          |
 | `migrations/`            | D1 のマイグレーション。`0001_ingest.sql` が出来事・知らせ・タスクの表、`0002_director.sql` が受け箱・移り・することの表、`0003_reconcile.sql` が古い出来事・突き合わせの表、`0004_dispatch.sql` が起動・着手・終わりの表を作る |
 
@@ -234,6 +234,8 @@ const row = await env.DB.prepare("SELECT 1 AS one").first();
 指揮のアラームは、`cloudflare:test` の `runDurableObjectAlarm(stub)` ですぐに動かします。指揮の時計（`now()`）は、`runInDurableObject` で差し替えます（期限が過ぎたことにする）。差し替える時刻は今より後にします（前にすると、掛けたアラームが勝手に動く）。
 
 D1 の表は、テストの前に作ります。`vitest.config.ts` で `@cloudflare/vitest-plugin` の `readD1Migrations` で読んでテスト用の結び付き（`TEST_MIGRATIONS`）に渡し、設定ファイル（`test/worker/setup.ts`）の中で `cloudflare:test` の `applyD1Migrations` で当てます。秘密の値（`GITHUB_WEBHOOK_SECRET`・`SIGNAL_KEY`・`STATE_READ_KEY`・`ROUTINE_FIRE_TOKEN`・`ROUTINE_CLAIM_KEY`・`GITHUB_WRITE_TOKEN`）は、`vitest.config.ts` でテストだけの値を渡します。`ROUTINE_FIRE_URL`・`GITHUB_API_URL` も、届かない名前（`.invalid`）に向けています。
+
+壊す試験（`test/worker/chaos.test.ts`）は、`test/worker/support/factory.ts` の台（`Factory`）で、受け口・指揮・キューの受け手・`/claim`・`/done`・毎時の Cron（渡し直しと突き合わせ）を、本物の関数のまま端から端まで流します。指揮は試験ごとに別の名前にし、受け口などが使う `DIRECTOR` をその指揮に向けます。指揮が送る「すること」は、台の箱（本物のキューの代わり）に入れ、`pump()` で本物の受け手に渡します。外は偽の `/fire` と偽の GitHub だけです。時刻は Vitest の偽の時計（`vi.useFakeTimers({ toFake: ["Date"] })`・`vi.setSystemTime`）で進めます。Worker の `Date.now()` も指揮の `now()` も同じ時計を読むので、テストのための口は足していません。アラームは、`advanceTo()` が、掛かっている時刻が来た順に `runDurableObjectAlarm` で鳴らします（偽の時計は、workerd が自分でアラームを鳴らさないよう、遠い先の時刻から始めます）。
 
 突き合わせのテスト（`test/worker/reconcile.test.ts`）は、`runReconcile` の第 3 引数に偽の `fetch` を渡し、GitHub の API を偽の応答にします（外へは出ない）。Cron の入り口（`scheduled`）は、`cloudflare:test` の `createScheduledController` で呼びます（テストでは `GITHUB_READ_TOKEN` を置かないので、突き合わせは飛ばす）。
 
