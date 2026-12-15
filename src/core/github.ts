@@ -1,4 +1,4 @@
-import { CI_CHECK_NAMES } from "./rules.ts";
+import { CI_CHECK_NAMES, REFINE_LABEL } from "./rules.ts";
 import type { TurnEvent } from "./types.ts";
 
 /**
@@ -126,11 +126,28 @@ export function issueOfBranch(ref: unknown): number | null {
   return match ? num(Number(match[1])) : null;
 }
 
+/** Issue に付いているラベルの名前（Issue の出来事の本文の issue.labels） */
+function issueLabelNames(p: Json): string[] {
+  const raw = at(p, "issue", "labels");
+  return Array.isArray(raw)
+    ? raw.map((label) => str(at(label, "name"))).filter((n): n is string => n !== null)
+    : [];
+}
+
 function fromIssues(p: Json, time: number): IssueTurnEvent | null {
   const issue = num(at(p, "issue", "number"));
   if (issue === null) return null;
   const action = p["action"];
   const label = str(at(p, "label", "name"));
+  if (action === "opened" && issueLabelNames(p).includes(REFINE_LABEL)) {
+    return { issue, event: { type: "refine", at: time } };
+  }
+  if (action === "labeled" && label === REFINE_LABEL) {
+    return { issue, event: { type: "refine", at: time } };
+  }
+  if (action === "unlabeled" && label === REFINE_LABEL) {
+    return { issue, event: { type: "unrefine", at: time } };
+  }
   if (action === "labeled" && label === READY_LABEL)
     return { issue, event: { type: "ready", at: time } };
   if (action === "unlabeled" && label === READY_LABEL) {
@@ -179,7 +196,8 @@ function fromReview(p: Json, time: number): IssueTurnEvent | null {
 
 /**
  * GitHub の出来事を、指揮が受ける番の出来事に直す。直せない出来事は null（「無し」）。time は出来事の時刻（UNIX 時刻のミリ秒。受け口は githubEventTime、読めなければ受けた時刻を渡す）。
- * - issues: status:ready を付けた → ready、外した → unready、status:blocked-question を付けた → blocked、閉じた → closed
+ * - issues: status:ready を付けた → ready、外した → unready、status:blocked-question を付けた → blocked、閉じた → closed、
+ *   refine:auto を付けた・付けて開いた → refine、外した → unrefine
  * - pull_request: 開いた → pr-opened、Ready にした → pr-ready、マージされた → merged
  * - check_run: CI のチェック（rules.ts の CI_CHECK_NAMES）が終わって failure か timed_out → ci-failed。ほかの名前のチェックは直さない
  * - pull_request_review: 変更を求めた → review-changes

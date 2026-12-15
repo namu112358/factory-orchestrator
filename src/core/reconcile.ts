@@ -1,5 +1,5 @@
 import { issueOfBranch } from "./github.ts";
-import { CI_CHECK_NAMES } from "./rules.ts";
+import { CI_CHECK_NAMES, REFINE_LABEL } from "./rules.ts";
 import { decide, initialState } from "./turn.ts";
 import type { IssueState, Turn, TurnEvent } from "./types.ts";
 
@@ -172,6 +172,13 @@ const record = (state: IssueState, reason: string): Finding => ({
 const neverStarted = (s: IssueState): boolean =>
   s.turn === "human" && s.run === 0 && s.deadline === null;
 
+/**
+ * 指揮が自分で写した status:ready（整え終えたとき）を、GitHub を読む前に書き終えていないか。
+ * ownReady の値は、その写しを書き終えた時刻（まだなら null）。指揮のいちばん新しい写しが status:ready でなければ、表に無い。
+ */
+const ownReadyUnwritten = (ownReadyAt: number | null | undefined, at: number): boolean =>
+  ownReadyAt !== undefined && (ownReadyAt === null || ownReadyAt > at);
+
 function judge(
   state: IssueState,
   known: boolean,
@@ -180,6 +187,7 @@ function judge(
   closed: boolean,
   at: number,
   settledAt: number | undefined,
+  ownReadyAt: number | null | undefined,
 ): Finding | null {
   if (state.turn === "done") return known && view ? record(state, "reopened") : null;
   if (known && prs.some((p) => p.merged)) return fix(state, "merged", { type: "merged", at });
@@ -188,13 +196,28 @@ function judge(
   }
   const ready = view.labels.includes(READY);
   const blocked = view.labels.includes(BLOCKED);
+  const refine = view.labels.includes(REFINE_LABEL);
   const openPrs = prs.filter((p) => p.open);
   switch (state.turn) {
     case "waiting":
       if (blocked) return fix(state, "blocked", { type: "blocked", at });
-      if (!ready) return fix(state, "unready", { type: "unready", at });
+      if (state.work === "refine") {
+        // 整えの待ち: status:ready があれば整えを飛ばす（出来事を落とした）、refine:auto が無ければ人の番に戻す
+        if (ready) return fix(state, "ready", { type: "ready", at });
+        if (!refine) return fix(state, "unrefine", { type: "unrefine", at });
+        return openPrs.length > 0 ? record(state, "waiting-with-pr") : null;
+      }
+      if (!ready) {
+        // 整え終えて指揮が写した status:ready が、まだ GitHub に書かれていない（影の間・キューの遅れ）。人が外したのと見分けられない
+        if (ownReadyUnwritten(ownReadyAt, at)) return record(state, "ready-unwritten");
+        return fix(state, "unready", { type: "unready", at });
+      }
       return openPrs.length > 0 ? record(state, "waiting-with-pr") : null;
     case "human":
+      // まだ一度も着手していない Issue に refine:auto があり、status:ready も確認事項も開いた PR も無い → 整えの待ちへ（出来事を落とした）
+      if (!ready && !blocked && refine && neverStarted(state) && openPrs.length === 0) {
+        return fix(state, "refine", { type: "refine", at });
+      }
       if (!ready || blocked) return null;
       if (openPrs.length > 0) return record(state, "ready-with-pr");
       if (neverStarted(state)) return fix(state, "ready", { type: "ready", at });
@@ -216,10 +239,14 @@ function judge(
 /**
  * GitHub の今の姿と指揮の状態を突き合わせ、食い違いを返す（食い違いの無い Issue は返さない）。at は直す出来事の時刻。
  * settled は、指揮のいちばん新しいラベルの写しを GitHub に書き終えた Issue と、その時刻（影の間は空）。
+ * ownReady は、指揮のいちばん新しい写しが status:ready（整え終えた）の Issue と、それを書き終えた時刻（まだなら null）。
  * 直すのは、指揮が古いと言い切れるものだけ:
  * - 紐づく PR がマージされた（指揮が知っている Issue で、終わりの番でない）→ merged
  * - Issue が閉じた（開いている一覧に無く、Issue ごとに読み直して閉じていると確かめたものだけ）→ closed
  * - 待ちの番で、status:blocked-question がある → blocked。status:ready が無い → unready
+ *   （ただし、整え終えて指揮が写した status:ready を、まだ書き終えていなければ記録だけ。ownReady）
+ * - 整えの待ちで、status:ready がある → ready（実装へ。整えを飛ばす）。refine:auto が無い → unrefine
+ * - まだ一度も着手していない人の番で、refine:auto があり、status:ready・status:blocked-question・開いた PR が無い → refine
  * - まだ一度も着手していない人の番（指揮が知らない Issue を含む）で、status:ready があり、開いた PR が無い → ready
  * - 着手したことのある人の番で、status:ready があり、開いた PR が無く、指揮のいちばん新しい写し（どの写しも status:ready を外す）を
  *   GitHub を読む前に書き終えている → ready-again（人が付け直した。Webhook を落としても 1 時間以内に番が合う）
@@ -232,6 +259,7 @@ export function reconcile(
   view: GithubView,
   at: number,
   settled: ReadonlyMap<number, number> = new Map(),
+  ownReady: ReadonlyMap<number, number | null> = new Map(),
 ): Finding[] {
   const byIssue = new Map(states.map((s) => [s.issue, s]));
   const openIssues = new Map(view.issues.map((v) => [v.issue, v]));
@@ -249,6 +277,7 @@ export function reconcile(
       closedIssues.has(issue),
       at,
       settled.get(issue),
+      ownReady.get(issue),
     );
     if (found) findings.push(found);
   }

@@ -1,7 +1,7 @@
 import { parseClaimInput, parseDoneInput } from "./core/run.ts";
 import { DIRECTOR_NAME } from "./director.ts";
 import { checkKey, credential } from "./ingest.ts";
-import { rejectJson } from "./rejection.ts";
+import { reject, rejectJson } from "./rejection.ts";
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 
@@ -53,8 +53,9 @@ export async function handleClaim(request: Request, env: Env): Promise<Response>
 /**
  * POST /done: Routine が終わり方を知らせる。合言葉（`/claim` が返した token）は `X-Factory-Done-Token` で受ける
  * （無ければ `Authorization: Bearer`）。
- * 本文は `{ "issue": 7, "run": 2, "outcome": "pr-created" | "blocked" | "failed" }`。
- * 合言葉が合わなければ 401、回が古い・前に違う終わり方を受けたときは 409。同じ `/done` を 2 回受けても、答えは同じ。
+ * 本文は `{ "issue": 7, "run": 2, "outcome": "pr-created" | "refined" | "blocked" | "failed" }`。
+ * 合言葉が合わなければ 401、回が古い・前に違う終わり方を受けた・終わり方が回の仕事に合わない（例: 整えの回の pr-created）ときは 409。
+ * 同じ `/done` を 2 回受けても、答えは同じ。
  */
 export async function handleDone(request: Request, env: Env): Promise<Response> {
   const token = credential(request, DONE_TOKEN_HEADER);
@@ -67,5 +68,10 @@ export async function handleDone(request: Request, env: Env): Promise<Response> 
     return json({ done: true, issue: input.issue, run: input.run, outcome: result.outcome });
   if (result.reason === "unauthorized") return rejectJson("認められません", 401, "bad-key");
   if (result.reason === "stale") return rejectJson("回が古いので受けません", 409, "stale");
+  if (result.reason === "mismatch") {
+    // Routine が見分けて failed で呼び直せるよう、理由を本文に入れる（ほかの 409 の本文は今までのまま）
+    const body = { error: "終わり方が、この回の仕事に合いません", reason: "mismatch" };
+    return reject(Response.json(body, { status: 409 }), "mismatch");
+  }
   return rejectJson("前に違う終わり方を受けています", 409, "conflict");
 }

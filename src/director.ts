@@ -21,13 +21,14 @@ import {
   holdForFire,
   jobOf,
   labelFits,
+  outcomeFits,
   postponeStart,
   type ClaimInput,
   type DoneOutcome,
 } from "./core/run.ts";
 import { sameState } from "./core/step.ts";
 import { decide, initialState } from "./core/turn.ts";
-import type { Action, IssueState, Job, Step, Turn, TurnEvent } from "./core/types.ts";
+import type { Action, IssueState, Job, Step, Turn, TurnEvent, Work } from "./core/types.ts";
 import { sendActions } from "./dispatch.ts";
 
 /** 指揮は 1 つだけ。受け口も `/state` も、この名前の指揮を使う */
@@ -77,12 +78,16 @@ export type BeginLabel =
   | { go: false; reason: "stale" }
   | { go: false; reason: "busy"; retryAfterSeconds: number };
 
-/** Issue ごとの写しの様子（突き合わせが読む）。writtenAt: いちばん新しい写しを GitHub に書き終えた時刻（まだなら null） */
+/**
+ * Issue ごとの写しの様子（突き合わせが読む）。writtenAt: いちばん新しい写しを GitHub に書き終えた時刻（まだなら null）。
+ * ready: いちばん新しい写しが status:ready を付けるもの（整え終えたときの写し）か
+ */
 export type LabelStatus = {
   issue: number;
   seq: number;
   writtenSeq: number;
   writtenAt: number | null;
+  ready: boolean;
 };
 
 /** 結果を受けた答え。gaveUp: 起動をあきらめて人の番にした・delaySeconds: やり直すまで待つ秒数（やり直さなければ null） */
@@ -91,10 +96,13 @@ export type FireOutcome = { gaveUp: boolean; delaySeconds: number | null };
 /** 回を取った答え。取れたときだけ、仕事の種類と、その回だけに効く合言葉を返す */
 export type ClaimResult = { claimed: false } | { claimed: true; job: Job; token: string };
 
-/** 終わりを受けた答え。unauthorized: 合言葉が合わない・stale: 回が古い・conflict: 前に違う終わり方を受けた */
+/**
+ * 終わりを受けた答え。unauthorized: 合言葉が合わない・stale: 回が古い・conflict: 前に違う終わり方を受けた・
+ * mismatch: 終わり方が、回を取ったときの仕事に合わない（例: 整えの回の pr-created。受けないので、Routine は failed で呼び直せる）
+ */
 export type FinishResult =
   | { ok: true; outcome: DoneOutcome }
-  | { ok: false; reason: "unauthorized" | "stale" | "conflict" };
+  | { ok: false; reason: "unauthorized" | "stale" | "conflict" | "mismatch" };
 
 /** 番の移り・することを D1 に書くまで、指揮の中に溜めておく記録 */
 type OutboxRecord =
@@ -110,6 +118,8 @@ type OutboxRecord =
       at: number;
       /** 指揮が処理した時刻（指揮の時計）。at は出来事の時刻なので、処理した順と食い違うことがある */
       processedAt?: number;
+      /** 移った後の次の仕事（無い古い記録は implement として扱う） */
+      work?: Work;
     }
   | {
       kind: "action";
@@ -167,7 +177,7 @@ type OutboxRecord =
       issue: number;
       run: number;
       outcome: DoneOutcome;
-      result: "accepted" | "duplicate" | "stale" | "conflict";
+      result: "accepted" | "duplicate" | "stale" | "conflict" | "mismatch";
       at: number;
     }
   | {
@@ -197,7 +207,7 @@ type LabelRow = {
   lease_until: number | null;
 };
 
-type ClaimRow = { token_hash: string; outcome: DoneOutcome | null };
+type ClaimRow = { token_hash: string; job: Job; outcome: DoneOutcome | null };
 
 type IssueRow = {
   issue: number;
@@ -208,6 +218,7 @@ type IssueRow = {
   run: number;
   claimed: number;
   waiting_since: number | null;
+  work: string | null;
 };
 
 /** 影かどうか。設定の値（`DIRECTOR_MODE`）が "live" のときだけ影でない。ほかの値・値が無いときは影 */
@@ -224,6 +235,8 @@ const toState = (row: IssueRow): IssueState => ({
   run: row.run,
   claimed: row.claimed === 1,
   waitingSince: row.waiting_since,
+  // 列を足す前からある行・知らない値は、実装として読む
+  work: row.work === "refine" ? "refine" : "implement",
 });
 
 /**
@@ -294,6 +307,8 @@ export class Director extends DurableObject<Env> {
     // fires.started_at: 最初に起動を試みた時刻（無い行は、次に起動を始めるときに埋める。それまでは updated_at で数える）
     // issues.stalled: 着手した後に黙った期限切れの回数（無い行は 0）
     // claims.session_id: 回を取ったセッションが名乗った ID（生存の知らせを、Issue と回に結ぶ）
+    // issues.work: 次に起動する仕事（refine・implement。無い行は implement）
+    // labels.ready: いちばん新しい写しが status:ready を付けるものか（整え終えたときの写し。無い行は 0）
     const addColumn = (table: string, column: string, type: string) => {
       const columns = ctx.storage.sql.exec(`SELECT * FROM ${table} LIMIT 0`).columnNames;
       if (!columns.includes(column)) {
@@ -303,6 +318,8 @@ export class Director extends DurableObject<Env> {
     addColumn("fires", "started_at", "INTEGER");
     addColumn("issues", "stalled", "INTEGER NOT NULL DEFAULT 0");
     addColumn("claims", "session_id", "TEXT");
+    addColumn("issues", "work", "TEXT NOT NULL DEFAULT 'implement'");
+    addColumn("labels", "ready", "INTEGER NOT NULL DEFAULT 0");
   }
 
   /** 今の時刻。指揮が時計を読むのはここだけ（テストで差し替える） */
@@ -615,15 +632,20 @@ export class Director extends DurableObject<Env> {
   /** Issue ごとの写しの様子（毎時の突き合わせが読む）。番号の小さい順 */
   async labelStatus(): Promise<LabelStatus[]> {
     return this.sql
-      .exec<{ issue: number; seq: number; written_seq: number; written_at: number | null }>(
-        "SELECT issue, seq, written_seq, written_at FROM labels ORDER BY issue",
-      )
+      .exec<{
+        issue: number;
+        seq: number;
+        written_seq: number;
+        written_at: number | null;
+        ready: number;
+      }>("SELECT issue, seq, written_seq, written_at, ready FROM labels ORDER BY issue")
       .toArray()
       .map((r) => ({
         issue: r.issue,
         seq: r.seq,
         writtenSeq: r.written_seq,
         writtenAt: r.written_at,
+        ready: r.ready === 1,
       }));
   }
 
@@ -687,7 +709,7 @@ export class Director extends DurableObject<Env> {
       if (!row || !crypto.subtle.timingSafeEqual(fromHex(row.token_hash), given)) {
         return { ok: false, reason: "unauthorized" };
       }
-      const log = (r: "accepted" | "duplicate" | "stale" | "conflict") =>
+      const log = (r: "accepted" | "duplicate" | "stale" | "conflict" | "mismatch") =>
         this.enqueue({
           kind: "done",
           id: crypto.randomUUID(),
@@ -706,6 +728,11 @@ export class Director extends DurableObject<Env> {
       if (!state || state.run !== input.run) {
         log("stale");
         return { ok: false, reason: "stale" };
+      }
+      // 終わり方が、回を取ったときの仕事に合わなければ受けない（終わり方を残さないので、合う終わり方で呼び直せる）
+      if (!outcomeFits(row.job, input.outcome)) {
+        log("mismatch");
+        return { ok: false, reason: "mismatch" };
       }
       log("accepted");
       const step = finishRun(state, input.run, input.outcome, now);
@@ -756,12 +783,12 @@ export class Director extends DurableObject<Env> {
 
   private save(state: IssueState): void {
     this.sql.exec(
-      `INSERT INTO issues (issue, turn, deadline, expired, stalled, run, claimed, waiting_since)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO issues (issue, turn, deadline, expired, stalled, run, claimed, waiting_since, work)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (issue) DO UPDATE SET
          turn = excluded.turn, deadline = excluded.deadline, expired = excluded.expired,
          stalled = excluded.stalled, run = excluded.run, claimed = excluded.claimed,
-         waiting_since = excluded.waiting_since`,
+         waiting_since = excluded.waiting_since, work = excluded.work`,
       state.issue,
       state.turn,
       state.deadline,
@@ -770,6 +797,7 @@ export class Director extends DurableObject<Env> {
       state.run,
       state.claimed ? 1 : 0,
       state.waitingSince,
+      state.work,
     );
   }
 
@@ -783,14 +811,18 @@ export class Director extends DurableObject<Env> {
     return rows[0] ?? null;
   }
 
-  /** ラベルの写しに、Issue ごとの番号を付ける（いちばん新しい写しが、いちばん大きい番号） */
-  private nextLabelSeq(issue: number): number {
+  /**
+   * ラベルの写しに、Issue ごとの番号を付ける（いちばん新しい写しが、いちばん大きい番号）。
+   * ready: その写しが status:ready を付けるものか（突き合わせが、書き終える前の status:ready を人が外したと見誤らないため）
+   */
+  private nextLabelSeq(issue: number, ready: boolean): number {
     return this.sql
       .exec<{ seq: number }>(
-        `INSERT INTO labels (issue, seq) VALUES (?, 1)
-         ON CONFLICT (issue) DO UPDATE SET seq = seq + 1
+        `INSERT INTO labels (issue, seq, ready) VALUES (?, 1, ?)
+         ON CONFLICT (issue) DO UPDATE SET seq = seq + 1, ready = excluded.ready
          RETURNING seq`,
         issue,
+        ready ? 1 : 0,
       )
       .one().seq;
   }
@@ -849,7 +881,7 @@ export class Director extends DurableObject<Env> {
   private loadClaim(issue: number, run: number): ClaimRow | null {
     const rows = this.sql
       .exec<ClaimRow>(
-        "SELECT token_hash, outcome FROM claims WHERE issue = ? AND run = ?",
+        "SELECT token_hash, job, outcome FROM claims WHERE issue = ? AND run = ?",
         issue,
         run,
       )
@@ -861,7 +893,7 @@ export class Director extends DurableObject<Env> {
     this.sql.exec("INSERT INTO outbox (record) VALUES (?)", JSON.stringify(record));
   }
 
-  /** 判定の答えを保存し、番か回の番号が変わったら移りを、することがあればそれを、記録に積む */
+  /** 判定の答えを保存し、番か回の番号か次の仕事が変わったら移りを、することがあればそれを、記録に積む */
   private apply(
     before: IssueState,
     step: Step,
@@ -872,7 +904,7 @@ export class Director extends DurableObject<Env> {
   ): void {
     const after = step.state;
     this.save(after);
-    if (before.turn !== after.turn || before.run !== after.run) {
+    if (before.turn !== after.turn || before.run !== after.run || before.work !== after.work) {
       this.enqueue({
         kind: "transition",
         id: crypto.randomUUID(),
@@ -884,13 +916,19 @@ export class Director extends DurableObject<Env> {
         deliveryId,
         at,
         processedAt,
+        work: after.work,
       });
     }
     // 影かどうかは、判定した時に決める（影の間に溜まった記録を、live に替えた後に送らない）
     const shadow = isShadow(this.env.DIRECTOR_MODE);
     for (const decided of step.actions) {
       const action =
-        decided.type === "label" ? { ...decided, seq: this.nextLabelSeq(decided.issue) } : decided;
+        decided.type === "label"
+          ? {
+              ...decided,
+              seq: this.nextLabelSeq(decided.issue, decided.add.includes("status:ready")),
+            }
+          : decided;
       this.enqueue({
         kind: "action",
         id: crypto.randomUUID(),
@@ -1066,8 +1104,8 @@ export class Director extends DurableObject<Env> {
     if (record.kind === "transition") {
       return this.env.DB.prepare(
         `INSERT INTO turn_transitions
-           (id, issue, from_turn, to_turn, reason, run, delivery_id, at, processed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           (id, issue, from_turn, to_turn, reason, run, delivery_id, at, processed_at, work)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO NOTHING`,
       ).bind(
         record.id,
@@ -1079,6 +1117,7 @@ export class Director extends DurableObject<Env> {
         record.deliveryId,
         record.at,
         record.processedAt ?? null,
+        record.work ?? "implement",
       );
     }
     const a = record.action;

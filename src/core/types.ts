@@ -1,8 +1,18 @@
 /** Issue の番。ai: Routine が実装する・外: PR のレビューや CI を待つ・人: 人が決める・待ち: 関門の前で空きを待つ・終わり: マージされたか閉じた */
 export type Turn = "ai" | "outside" | "human" | "waiting" | "done";
 
-/** Routine に頼む仕事。implement: 実装（出し直しも同じ）・rereview: レビューの起こし直し */
-export type Job = "implement" | "rereview";
+/**
+ * AI の番で Routine に頼む仕事（台帳に持つ「次に起動する仕事」）。
+ * refine: Issue の本文を着手できる形に整える（ラベル refine:auto で始まる）・implement: 実装する（今までの流れ）。
+ * 前からある台帳の行は、implement として読む。
+ */
+export type Work = "refine" | "implement";
+
+/**
+ * Routine に頼む仕事。implement: 実装（出し直しも同じ）・refine: Issue を整える（出し直しも同じ）・
+ * rereview: レビューの起こし直し（外の番の期限切れ）。仕事を足すときは、ここと docs/jobs/ に手順のファイルを足す
+ */
+export type Job = Work | "rereview";
 
 /** GitHub に写すラベル */
 export type StatusLabel =
@@ -20,6 +30,8 @@ export type StatusLabel =
  * run: 回の番号。関門を通るたびと、期限切れで出し直すたびに 1 つ上がる。
  * claimed: AI の番で、Routine がその回を取ったか。
  * waitingSince: 待ちの番になった時刻（待ちの番でなければ null）。
+ * work: 待ちの番・AI の番で、関門を通ったとき（と期限切れの出し直し）に起動する仕事。人が status:ready を付けると implement に、
+ *   refine:auto を付けると refine になる。refine の回が refined で終わると implement に替わる。
  */
 export type IssueState = {
   issue: number;
@@ -30,12 +42,15 @@ export type IssueState = {
   run: number;
   claimed: boolean;
   waitingSince: number | null;
+  work: Work;
 };
 
 /** 指揮が受ける出来事。at は出来事の時刻（UNIX 時刻のミリ秒） */
 export type TurnEvent =
   | { type: "ready"; at: number }
   | { type: "unready"; at: number }
+  | { type: "refine"; at: number }
+  | { type: "unrefine"; at: number }
   | { type: "claim"; run: number; at: number }
   | { type: "heartbeat"; run: number; at: number }
   | { type: "pr-opened"; at: number }

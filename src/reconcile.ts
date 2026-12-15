@@ -185,12 +185,19 @@ export async function runReconcile(
 
   const states = await director.snapshot();
   // 指揮のいちばん新しいラベルの写しを書き終えた Issue と、その時刻（着手したことのある Issue の status:ready の付け直しを見分ける）
+  const labelStatus = await director.labelStatus();
   const settled = new Map(
-    (await director.labelStatus())
+    labelStatus
       .filter((l) => l.writtenSeq === l.seq && l.writtenAt !== null)
       .map((l) => [l.issue, l.writtenAt as number] as const),
   );
-  const findings = reconcile(states, view, reconcileEventTime(readStartedAt), settled);
+  // 指揮のいちばん新しい写しが status:ready（整え終えた）の Issue と、書き終えた時刻（まだなら null）
+  const ownReady = new Map(
+    labelStatus
+      .filter((l) => l.ready)
+      .map((l) => [l.issue, l.writtenSeq === l.seq ? l.writtenAt : null] as const),
+  );
+  const findings = reconcile(states, view, reconcileEventTime(readStartedAt), settled, ownReady);
   for (const finding of findings) {
     if (finding.kind !== "fix" || finding.event === null) continue;
     const deliveryId = reconcileDeliveryId(window, finding);
