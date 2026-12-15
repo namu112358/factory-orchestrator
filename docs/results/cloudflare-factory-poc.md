@@ -57,7 +57,7 @@ Issue の番（だれの番か）と期限を Cloudflare（Worker・Durable Obje
 
 計画の「壊す試験（P4）」を、本物の Cloudflare・GitHub・Routine につながずに、手元で端から端まで流した結果です（`test/worker/chaos.test.ts`。台は `test/worker/support/factory.ts`）。受け口（`POST /github`・`POST /signal`）・指揮・キューの受け手・`/claim`・`/done`・毎時の Cron（渡し直しと突き合わせ）は本物の関数のまま呼び、外は偽の `/fire`（`fake-fire.ts`）と偽の GitHub（`fake-github.ts`）だけです。時刻は偽の時計で進め、アラームは掛かった時刻の順に鳴らします（本物の待ちは入れていません）。特に書いていない場面は live（影でない）で流しています。
 
-手元で流した数（`npm ci` の後、`npm test`）: core 158 件・フック 9 件・Worker 114 件（うち壊す試験 22 件・問い合わせ 20 件）が pass・0 fail。
+手元で流した数（`npm ci` の後、`npm test`）: core 177 件・フック 9 件・Worker 133 件（うち壊す試験 22 件・問い合わせ 20 件。OTLP の受け口の PR #11 を取り込んだ後）が pass・0 fail。
 
 ### 場面ごとの結果
 
