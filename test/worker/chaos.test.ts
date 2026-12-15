@@ -587,7 +587,7 @@ describe("9. 影", () => {
 });
 
 describe("10. 指揮が落ちて戻る", () => {
-  it("D1 に書けない: 状態は進み、記録は次のアラームで書く。送り直した起動の依頼は重なっても 1 回だけ起動", async () => {
+  it("D1 に書けない: 状態は進み、記録は次のアラームで書く。送った依頼は送り直さず、重なっても 1 回だけ起動", async () => {
     const f = await Factory.create("live");
     f.directorDbDown = true;
     await f.webhook(issueLabel(1001, "status:ready", T0));
@@ -603,7 +603,11 @@ describe("10. 指揮が落ちて戻る", () => {
     await f.advance(RETRY_MS);
     expect(await transitions(1001)).toHaveLength(2);
     expect(await fireActions(1001), "D1 には 1 行").toBe(1);
-    expect(f.fireQueue.length, "書けるまで、同じ依頼を送り直した").toBe(3);
+    expect(f.fireQueue.length, "送る口に渡せた依頼は、D1 に書けなくても送り直さない（#79）").toBe(
+      1,
+    );
+    // キューが同じ依頼を 2 回届けても、/fire は 1 回
+    f.duplicateFire();
 
     await f.pump();
     expect(f.fire.calls, "/fire は 1 回").toHaveLength(1);

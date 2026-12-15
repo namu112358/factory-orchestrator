@@ -469,26 +469,19 @@ describe("送る口と、影から切り替えるときの穴", () => {
     ]);
   });
 
-  it("live で送った後に D1 に書けず同じものをもう一度送っても、受け手で重複を捨てる（/fire は 1 回・ラベルは同じ）", async () => {
+  it("live で送る口に渡した後に例外が出て同じものをもう一度送っても、受け手で重複を捨てる（/fire は 1 回・ラベルは同じ）", async () => {
     const stub = newDirector();
     const t = Date.now();
     const { sent, env: queueEnv } = capturingEnv();
     let failures = 1;
     await patch(stub, (instance) => {
       instance.now = () => t;
-      const db = instance.env.DB;
-      instance.env = {
-        ...instance.env,
-        DIRECTOR_MODE: "live",
-        DB: {
-          prepare: (q: string) => db.prepare(q),
-          batch: (s: D1PreparedStatement[]) =>
-            failures-- > 0
-              ? Promise.reject(new Error("D1 に書けない（テストで起こす）"))
-              : db.batch(s),
-        },
-      } as unknown as Env;
-      instance.dispatch = (a) => sendActions(queueEnv, a);
+      instance.env = { ...instance.env, DIRECTOR_MODE: "live" } as unknown as Env;
+      // 送る口がキューに渡した後で例外を投げる（渡せたかが分からないので、指揮は次に送り直す）
+      instance.dispatch = async (a) => {
+        await sendActions(queueEnv, a);
+        if (failures-- > 0) throw new Error("渡した後に送る口が落ちた（テストで起こす）");
+      };
     });
     await stub.receive({
       deliveryId: `live-ready-${t}`,

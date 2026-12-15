@@ -1,13 +1,29 @@
 import type { LabelChange } from "./core/echo.ts";
-import type { IssueTurnEvent } from "./core/github.ts";
+import type { PrFact } from "./core/pulls.ts";
 import { afterForwardFailure, FORWARD_MAX_PER_RUN, FORWARD_PAGE_SIZE } from "./core/retry.ts";
 import type { TurnEvent } from "./core/types.ts";
 import { DIRECTOR_NAME } from "./director.ts";
 
-type InboxRow = { delivery_id: string; issue: number; event: string; change: string | null };
+type InboxRow = {
+  delivery_id: string;
+  issue: number;
+  event: string;
+  change: string | null;
+  pull: string | null;
+  received_at: number;
+};
 
-/** 受け箱に入れる出来事。change: Issue のラベルの出来事の中身（指揮が、係の書き込みのこだまかを見分ける。core/echo.ts） */
-export type InboxInput = IssueTurnEvent & { change?: LabelChange };
+/**
+ * 受け箱に入れる出来事。change: Issue のラベルの出来事の中身（指揮が、係の書き込みのこだまかを見分ける。core/echo.ts）。
+ * pull: PR・チェック・レビューの事実（core/pulls.ts。指揮が台帳の pulls と D1 の実体・事実の表に書く）。
+ * event が null の行は、事実だけを渡す（番の出来事にならない出来事。issue は、引けなければ 0）
+ */
+export type InboxInput = {
+  issue: number;
+  event: TurnEvent | null;
+  change?: LabelChange;
+  pull?: PrFact;
+};
 
 /**
  * 受け箱（`director_inbox`）に、指揮へ渡す出来事を入れる文。受け口は、出来事・知らせと同じ batch で流す。
@@ -22,8 +38,8 @@ export function inboxStatement(
   const id = deliveryId === null ? "'signal:' || last_insert_rowid()" : "?";
   const binds = deliveryId === null ? [] : [deliveryId];
   return env.DB.prepare(
-    `INSERT INTO director_inbox (delivery_id, issue, event, change, received_at)
-     VALUES (${id}, ?, ?, ?, ?)
+    `INSERT INTO director_inbox (delivery_id, issue, event, change, pull, received_at)
+     VALUES (${id}, ?, ?, ?, ?, ?)
      ON CONFLICT (delivery_id) DO NOTHING
      RETURNING delivery_id`,
   ).bind(
@@ -31,6 +47,7 @@ export function inboxStatement(
     input.issue,
     JSON.stringify(input.event),
     input.change ? JSON.stringify(input.change) : null,
+    input.pull ? JSON.stringify(input.pull) : null,
     receivedAt,
   );
 }
@@ -39,8 +56,10 @@ async function forwardRow(env: Env, row: InboxRow): Promise<void> {
   await env.DIRECTOR.getByName(DIRECTOR_NAME).receive({
     deliveryId: row.delivery_id,
     issue: row.issue,
-    event: JSON.parse(row.event) as TurnEvent,
+    event: JSON.parse(row.event) as TurnEvent | null,
     ...(row.change === null ? {} : { change: JSON.parse(row.change) as LabelChange }),
+    ...(row.pull === null ? {} : { pull: JSON.parse(row.pull) as PrFact }),
+    receivedAt: row.received_at,
   });
   await env.DB.prepare("UPDATE director_inbox SET forwarded_at = ? WHERE delivery_id = ?")
     .bind(Date.now(), row.delivery_id)
@@ -54,7 +73,7 @@ async function forwardRow(env: Env, row: InboxRow): Promise<void> {
  */
 export async function forwardDelivery(env: Env, deliveryId: string): Promise<boolean> {
   const row = await env.DB.prepare(
-    `SELECT delivery_id, issue, event, change FROM director_inbox
+    `SELECT delivery_id, issue, event, change, pull, received_at FROM director_inbox
      WHERE delivery_id = ? AND forwarded_at IS NULL`,
   )
     .bind(deliveryId)
@@ -67,7 +86,7 @@ export async function forwardDelivery(env: Env, deliveryId: string): Promise<boo
 /** 毎時の渡し直しの答え。forwarded: 渡せた・failed: 失敗した（次の回に試す）・skipped: 失敗が続いて飛ばした・more: 上限で止め、残りがある */
 export type ForwardResult = { forwarded: number; failed: number; skipped: number; more: boolean };
 
-type PendingRow = InboxRow & { received_at: number; attempts: number };
+type PendingRow = InboxRow & { attempts: number };
 
 /** 渡すのに失敗した回数を 1 つ上げ、決まった回数（core/retry.ts）に達したら飛ばした印を付ける。飛ばしたら true */
 async function noteFailure(env: Env, row: PendingRow, error: unknown): Promise<boolean> {
@@ -104,7 +123,7 @@ export async function forwardPending(
       return result;
     }
     const { results }: D1Result<PendingRow> = await env.DB.prepare(
-      `SELECT delivery_id, issue, event, change, received_at, attempts FROM director_inbox
+      `SELECT delivery_id, issue, event, change, pull, received_at, attempts FROM director_inbox
        WHERE forwarded_at IS NULL AND skipped_at IS NULL
          AND (? IS NULL OR received_at > ? OR (received_at = ? AND delivery_id > ?))
        ORDER BY received_at, delivery_id LIMIT ?`,

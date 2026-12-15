@@ -20,6 +20,16 @@ import {
 import { admit } from "./core/gate.ts";
 import { LABELS, OLD_LABELS } from "./core/labels.ts";
 import { checkOrder } from "./core/order.ts";
+import {
+  isCurrentPull,
+  revisionOf,
+  revisionRun,
+  type CheckFact,
+  type PrFact,
+  type PullFact,
+  type ReviewFact,
+  type RunDone,
+} from "./core/pulls.ts";
 import { combineOwner, ownerOf, type OwnerAnswer, type OwnerClaim } from "./core/owner.ts";
 import {
   awaitingFire,
@@ -64,17 +74,25 @@ export const RETRY_MS = 60_000;
 
 /**
  * 指揮に渡す出来事。deliveryId で重複を捨てる。
- * change: Issue のラベルの出来事の中身（ラベルと向き）。係が写すと覚えた書き込みと同じ中身なら、こだまとして受け流す（core/echo.ts）
+ * change: Issue のラベルの出来事の中身（ラベルと向き）。係が写すと覚えた書き込みと同じ中身なら、こだまとして受け流す（core/echo.ts）。
+ * pull: PR・チェック・レビューの事実（core/pulls.ts）。台帳の pulls と、D1 の実体・事実の表に書く（番の判定より先に）。
+ * event が null のときは、事実だけを書き、番は動かさない（番の出来事にならない出来事。issue は、引けなければ 0）。
+ * receivedAt: 受け口が受けた時刻（PR の版を最初に見た時刻に使う。無ければ指揮の時刻）
  */
 export type Delivery = {
   deliveryId: string;
   issue: number;
-  event: TurnEvent;
+  event: TurnEvent | null;
   change?: LabelChange;
+  pull?: PrFact;
+  receivedAt?: number;
 };
 
 /** 出来事を受けた答え。duplicate: 同じ配送の ID を前に受けた・accepted: 状態が変わった */
 export type ReceiveResult = { duplicate: boolean; accepted: boolean };
+
+/** 送り待ちの「すること」を送る 1 区切りの行の数（キューの sendBatch は 1 回に 100 件まで） */
+const DISPATCH_CHUNK = 50;
 
 /** 起動の手が空いた時間。この間に同じ依頼が来たら、後で受け直す（同じ依頼で `/fire` を 2 回呼ばない） */
 export const FIRE_LEASE_MS = 2 * 60_000;
@@ -219,6 +237,34 @@ type OutboxRecord =
       /** 係の書き込みのこだまとして受け流した（D1 の github_events.ignored を echo にする） */
       kind: "echo";
       deliveryId: string;
+    }
+  | {
+      /** PR の今の姿（D1 の pull_requests。updated_at が新しいときだけ書き直す） */
+      kind: "pull";
+      fact: PullFact;
+    }
+  | {
+      /** PR の版（D1 の pr_revisions。差分の大きさは、分かったときに埋める） */
+      kind: "revision";
+      pr: number;
+      sha: string;
+      seq: number;
+      issue: number | null;
+      run: number | null;
+      additions: number | null;
+      deletions: number | null;
+      changedFiles: number | null;
+      firstSeenAt: number;
+    }
+  | {
+      /** 終わったチェック（D1 の check_results。足すだけ） */
+      kind: "check";
+      fact: CheckFact;
+    }
+  | {
+      /** 出したレビュー（D1 の reviews。足すだけ） */
+      kind: "review";
+      fact: ReviewFact;
     }
   | {
       kind: "stale";
@@ -382,6 +428,27 @@ export class Director extends DurableObject<Env> {
         labels TEXT NOT NULL,
         at INTEGER NOT NULL
       );
+      -- PR ごとの台帳（Issue #79）。issue: ブランチから引いた Issue（引けなければ NULL）・head_sha: 頭の commit・
+      -- open: 開いているか（1・0）・at: 書き直しに使った出来事の updated_at（古い出来事では書き直さない）。
+      -- Issue の今の PR は、いちばん新しい（番号の大きい）開いた PR。今の PR でない PR が閉じても、番は動かさない。
+      -- 直しの回数・合否の通った commit（issues の fixes・ci_sha・review_sha・passed）は、まだ issues の行にある（移すのは別の Issue）
+      CREATE TABLE IF NOT EXISTS pulls (
+        pr INTEGER PRIMARY KEY,
+        issue INTEGER,
+        head_sha TEXT,
+        open INTEGER NOT NULL,
+        at INTEGER
+      );
+      -- 指揮が見た PR の版（D1 の pr_revisions の seq・run・最初に見た時刻を、ここで 1 度だけ決める）
+      CREATE TABLE IF NOT EXISTS pull_revisions (
+        pr INTEGER NOT NULL,
+        sha TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        issue INTEGER,
+        run INTEGER,
+        first_seen_at INTEGER NOT NULL,
+        PRIMARY KEY (pr, sha)
+      );
     `);
     // 前からある指揮の表に、列を足す（行は壊さない）。
     // fires.started_at: 最初に起動を試みた時刻（無い行は、次に起動を始めるときに埋める。それまでは updated_at で数える）
@@ -410,6 +477,9 @@ export class Director extends DurableObject<Env> {
     // labels.gave_up_seq・gave_up_at: 受け手が書くのをあきらめた、いちばん新しい写しの番号と時刻（無い行は NULL）
     addColumn("labels", "gave_up_seq", "INTEGER");
     addColumn("labels", "gave_up_at", "INTEGER");
+    // outbox.dispatched: 「すること」を送ったか（1: 送った・0: 送らない記録・NULL: まだ決めていない。前からある行は NULL）。
+    // 送るのを D1 に書くのより先に、送り待ちの量に依らず済ませる（Issue #79。flush）
+    addColumn("outbox", "dispatched", "INTEGER");
   }
 
   /** 今の時刻。指揮が時計を読むのはここだけ（テストで差し替える） */
@@ -437,25 +507,36 @@ export class Director extends DurableObject<Env> {
         delivery.deliveryId,
         now,
       );
-      if (delivery.change) this.noteLabel(delivery, delivery.change);
+      if (delivery.pull) this.notePull(delivery.pull, delivery.receivedAt ?? now);
+      // 事実だけの出来事（番の出来事にならない）は、番を動かさない
+      const event = delivery.event;
+      if (event === null) return { duplicate: false, accepted: false };
+      if (delivery.change) this.noteLabel(delivery, delivery.change, event.at);
       // 係が写したラベルのこだまは、順の決まりより先に受け流す（遅れて届いても、状態を変えない。lastAt も動かさない）
-      if (delivery.change && this.takeEcho(delivery, delivery.change)) {
+      if (delivery.change && this.takeEcho(delivery, delivery.change, event.at)) {
         this.enqueue({ kind: "echo", deliveryId: delivery.deliveryId });
         return { duplicate: false, accepted: false };
       }
       // 人の操作として通す。同じラベルで向きの逆の、まだこだまの来ていない覚えの間を、この出来事の時刻までに縮める
-      if (delivery.change)
-        this.cutEchoes(delivery.issue, cutByOpposite(delivery.change, delivery.event.at));
+      if (delivery.change) this.cutEchoes(delivery.issue, cutByOpposite(delivery.change, event.at));
+      // 前の PR が閉じても、今の（いちばん新しい開いた）PR が開いていれば、番を動かさない（Issue #79）
+      if (
+        event.type === "pr-closed" &&
+        delivery.pull?.kind === "pull" &&
+        !this.isCurrentPull(delivery.pull)
+      ) {
+        return { duplicate: false, accepted: false };
+      }
       // 順に意味のある出来事は、Issue ごとの最後の時刻より古ければ、状態を変えずに記録だけ残す（core/order.ts）
       const lastAt = this.lastAt(delivery.issue);
-      const order = checkOrder(lastAt, delivery.event);
+      const order = checkOrder(lastAt, event);
       if (order.stale) {
         this.enqueue({
           kind: "stale",
           id: crypto.randomUUID(),
           issue: delivery.issue,
-          eventType: delivery.event.type,
-          eventAt: delivery.event.at,
+          eventType: event.type,
+          eventAt: event.at,
           lastAt: lastAt ?? 0,
           deliveryId: delivery.deliveryId,
           at: now,
@@ -471,9 +552,9 @@ export class Director extends DurableObject<Env> {
         );
       }
       const before = this.load(delivery.issue) ?? initialState(delivery.issue);
-      const step = decide(before, delivery.event);
+      const step = decide(before, event);
       if (step.accepted) {
-        this.apply(before, step, delivery.event.type, delivery.deliveryId, delivery.event.at, now);
+        this.apply(before, step, event.type, delivery.deliveryId, event.at, now);
       }
       this.runGate(now);
       return { duplicate: false, accepted: step.accepted };
@@ -1082,10 +1163,144 @@ export class Director extends DurableObject<Env> {
   }
 
   /**
+   * PR・チェック・レビューの事実を、台帳の pulls・pull_revisions に書き、D1 に書く記録を積む（Issue #79）。
+   * PR の今の姿は、覚えた出来事より古い（updated_at が前の）ものでは書き直さない（順が入れ替わって届いても、閉じた PR を開き直さない）。
+   * PR の版は、その commit を最初に見たときに、何番めの版か（seq）と、積んだ回（core の revisionRun）を決める。
+   * Issue を事実から引けなければ、台帳の PR の Issue を使う（チェックが付いた PR が fork でないかは、受け口が見た）
+   */
+  private notePull(fact: PrFact, seenAt: number): void {
+    const known = fact.pr === null ? undefined : this.loadPull(fact.pr);
+    const issue = fact.issue ?? known?.issue ?? null;
+    if (fact.kind === "pull") {
+      if (!known || known.at === null || fact.updatedAt === null || fact.updatedAt >= known.at) {
+        this.sql.exec(
+          `INSERT INTO pulls (pr, issue, head_sha, open, at) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT (pr) DO UPDATE SET
+             issue = COALESCE(excluded.issue, pulls.issue), head_sha = excluded.head_sha,
+             open = excluded.open, at = COALESCE(excluded.at, pulls.at)`,
+          fact.pr,
+          issue,
+          fact.headSha,
+          fact.open ? 1 : 0,
+          fact.updatedAt,
+        );
+      }
+      this.enqueue({ kind: "pull", fact });
+    } else {
+      this.enqueue(fact.kind === "check" ? { kind: "check", fact } : { kind: "review", fact });
+    }
+    const key = revisionOf(fact);
+    if (key === null) return;
+    let revision = this.sql
+      .exec<{ seq: number; issue: number | null; run: number | null; first_seen_at: number }>(
+        "SELECT seq, issue, run, first_seen_at FROM pull_revisions WHERE pr = ? AND sha = ?",
+        key.pr,
+        key.sha,
+      )
+      .toArray()[0];
+    const created = !revision;
+    if (!revision) {
+      const seq =
+        this.sql
+          .exec<{ n: number | null }>(
+            "SELECT MAX(seq) AS n FROM pull_revisions WHERE pr = ?",
+            key.pr,
+          )
+          .one().n ?? 0;
+      revision = {
+        seq: seq + 1,
+        issue,
+        run:
+          issue === null
+            ? null
+            : revisionRun(this.load(issue), this.lastDone(issue), seenAt, this.claimedAt(issue)),
+        first_seen_at: seenAt,
+      };
+      this.sql.exec(
+        `INSERT INTO pull_revisions (pr, sha, seq, issue, run, first_seen_at) VALUES (?, ?, ?, ?, ?, ?)`,
+        key.pr,
+        key.sha,
+        revision.seq,
+        revision.issue,
+        revision.run,
+        revision.first_seen_at,
+      );
+    }
+    const sized = fact.kind === "pull" && fact.additions !== null ? fact : null;
+    // 前から知っている版で、足す中身（差分の大きさ）も無ければ、記録を積まない（送り待ちを、事実の記録で膨らませない）
+    if (!created && sized === null) return;
+    this.enqueue({
+      kind: "revision",
+      pr: key.pr,
+      sha: key.sha,
+      seq: revision.seq,
+      issue: revision.issue ?? issue,
+      run: revision.run,
+      additions: sized?.additions ?? null,
+      deletions: sized?.deletions ?? null,
+      changedFiles: sized?.changedFiles ?? null,
+      firstSeenAt: revision.first_seen_at,
+    });
+  }
+
+  /** Issue の今の回を取った時刻（取られていなければ null。版を積んだ回を決めるのに使う。core の revisionRun） */
+  private claimedAt(issue: number): number | null {
+    const state = this.load(issue);
+    if (!state) return null;
+    const row = this.sql
+      .exec<{ claimed_at: number }>(
+        "SELECT claimed_at FROM claims WHERE issue = ? AND run = ?",
+        issue,
+        state.run,
+      )
+      .toArray()[0];
+    return row?.claimed_at ?? null;
+  }
+
+  /** Issue のいちばん新しい、終わりを受けた回（版を積んだ回を決めるのに使う。core の revisionRun） */
+  private lastDone(issue: number): RunDone | null {
+    const row = this.sql
+      .exec<{ run: number; outcome: string; done_at: number }>(
+        `SELECT run, outcome, done_at FROM claims
+         WHERE issue = ? AND outcome IS NOT NULL AND done_at IS NOT NULL
+         ORDER BY run DESC LIMIT 1`,
+        issue,
+      )
+      .toArray()[0];
+    return row ? { run: row.run, outcome: row.outcome, at: row.done_at } : null;
+  }
+
+  private loadPull(
+    pr: number,
+  ): { issue: number | null; open: number; at: number | null } | undefined {
+    return this.sql
+      .exec<{ issue: number | null; open: number; at: number | null }>(
+        "SELECT issue, open, at FROM pulls WHERE pr = ?",
+        pr,
+      )
+      .toArray()[0];
+  }
+
+  /** 閉じた PR が、その Issue の今の（いちばん新しい開いた）PR か（core の isCurrentPull。台帳の pulls で決める） */
+  private isCurrentPull(fact: PullFact): boolean {
+    const issue = fact.issue ?? this.loadPull(fact.pr)?.issue ?? null;
+    if (issue === null) return true;
+    const open = this.sql
+      .exec<{ pr: number }>(
+        "SELECT pr FROM pulls WHERE issue = ? AND open = 1 AND pr != ?",
+        issue,
+        fact.pr,
+      )
+      .toArray()
+      .map((row) => row.pr);
+    return isCurrentPull(fact.pr, open);
+  }
+
+  /**
    * ラベルの出来事から、Issue に付いているラベルの一覧を覚え直す（GitHub で起きた時刻が、覚えた時刻より古ければ上書きしない）。
    * 一覧ごと書き直すので、番の出来事にならずに指揮に届かなかったラベルの出来事の分も、次に届いた出来事で直る
    */
-  private noteLabel(delivery: Delivery, change: LabelChange): void {
+  private noteLabel(delivery: Delivery, change: LabelChange, at: number): void {
     if (!change.labels) return;
     this.sql.exec(
       `INSERT INTO issue_labels (issue, labels, at) VALUES (?, ?, ?)
@@ -1093,12 +1308,12 @@ export class Director extends DurableObject<Env> {
        WHERE excluded.at >= issue_labels.at`,
       delivery.issue,
       JSON.stringify(change.labels.map((l) => l.toLowerCase())),
-      delivery.event.at,
+      at,
     );
   }
 
   /** 出来事が、覚えた変更のこだまなら、その覚えを使い済みにして true を返す（core の findEcho。時刻は出来事の時刻） */
-  private takeEcho(delivery: Delivery, change: LabelChange): boolean {
+  private takeEcho(delivery: Delivery, change: LabelChange, at: number): boolean {
     const rows = this.sql
       .exec<EchoRow>(
         `SELECT id, label, action, from_at, until_at FROM echo_expected
@@ -1112,7 +1327,7 @@ export class Director extends DurableObject<Env> {
       from: r.from_at,
       until: r.until_at,
     }));
-    const index = findEcho(expected, change, delivery.event.at);
+    const index = findEcho(expected, change, at);
     if (index === null) return false;
     this.sql.exec(
       "UPDATE echo_expected SET matched_delivery = ? WHERE id = ?",
@@ -1321,31 +1536,86 @@ export class Director extends DurableObject<Env> {
   }
 
   /**
-   * 積んだ記録を D1 に書く。送るのは、判定した時も今も影でない「すること」だけで、D1 より先に送る口に渡す。書けた分だけ消す。
-   * 送った後に D1 に書けないと、次の書き直しで同じものをもう一度送る（受け手が Issue・回・仕事で重複を捨てる。ラベルの写しは何度しても同じ）。
+   * 積んだ記録を送り、D1 に書く。2 段に分ける（Issue #79）。
+   * 1. まだ決めていない記録（dispatched が NULL）を 50 行ずつ全部読み、判定した時も今も影でない「すること」を送る口に渡し、
+   *    送ったものに dispatched = 1、ほかに 0 を付ける。D1 より先に、送り待ちの量に依らず送る
+   *    （D1 に書けない間に記録が溜まっても、起動・ラベルの写し・Ready が待たされない）。
+   * 2. 決めた記録を 50 件ずつ D1 に書き、書けた分だけ消す（影の印は dispatched が 1 でないもの）。
+   * 送った「すること」は、D1 に書けなくても送り直さない（送る口に渡せたので）。送る口に渡せなければ例外を投げ、次に送り直す
+   * （受け手が Issue・回・仕事で重複を捨てる。ラベルの写しは何度しても同じ）。
    */
   private async flush(): Promise<void> {
     if (this.flushing) return;
     this.flushing = true;
     try {
       for (;;) {
+        await this.dispatchPending();
         const rows = this.sql
-          .exec<{ seq: number; record: string }>(
-            "SELECT seq, record FROM outbox ORDER BY seq LIMIT 50",
+          .exec<{ seq: number; record: string; dispatched: number }>(
+            `SELECT seq, record, dispatched FROM outbox
+             WHERE dispatched IS NOT NULL ORDER BY seq LIMIT 50`,
           )
           .toArray();
-        if (rows.length === 0) return;
-        const records = rows.map((row) => JSON.parse(row.record) as OutboxRecord);
-        const live = !isShadow(this.env.DIRECTOR_MODE);
-        const sent = (r: OutboxRecord) => live && r.kind === "action" && r.shadow === false;
-        const actions = records.flatMap((r) => (r.kind === "action" && sent(r) ? [r.action] : []));
-        if (actions.length > 0) await this.dispatch(actions);
-        await this.env.DB.batch(records.map((record) => this.statement(record, !sent(record))));
-        this.sql.exec("DELETE FROM outbox WHERE seq <= ?", rows[rows.length - 1].seq);
+        if (rows.length === 0) {
+          // 送っている間に積まれた記録があれば、もう 1 周する
+          if (this.undispatchedCount() === 0) return;
+          continue;
+        }
+        await this.env.DB.batch(
+          rows.map((row) =>
+            this.statement(JSON.parse(row.record) as OutboxRecord, row.dispatched !== 1),
+          ),
+        );
+        this.sql.exec(
+          "DELETE FROM outbox WHERE seq <= ? AND dispatched IS NOT NULL",
+          rows[rows.length - 1].seq,
+        );
       }
     } finally {
       this.flushing = false;
     }
+  }
+
+  /**
+   * flush の 1 段め。まだ決めていない記録を DISPATCH_CHUNK 行ずつ読み、その中の「すること」を送り、送ったかの印を付ける
+   * （区切りごとに印を付けるので、キューの sendBatch の上限（100 件）に当たらず、送れた区切りは送り直さない）
+   */
+  private async dispatchPending(): Promise<void> {
+    while (await this.dispatchChunk());
+  }
+
+  /** まだ決めていない記録の 1 区切りを送り、印を付ける。区切りがあれば true */
+  private async dispatchChunk(): Promise<boolean> {
+    const rows = this.sql
+      .exec<{ seq: number; record: string }>(
+        "SELECT seq, record FROM outbox WHERE dispatched IS NULL ORDER BY seq LIMIT ?",
+        DISPATCH_CHUNK,
+      )
+      .toArray();
+    if (rows.length === 0) return false;
+    const live = !isShadow(this.env.DIRECTOR_MODE);
+    const sent: number[] = [];
+    const actions: Action[] = [];
+    for (const row of rows) {
+      const r = JSON.parse(row.record) as OutboxRecord;
+      if (live && r.kind === "action" && r.shadow === false) {
+        actions.push(r.action);
+        sent.push(row.seq);
+      }
+    }
+    if (actions.length > 0) await this.dispatch(actions);
+    for (const seq of sent) this.sql.exec("UPDATE outbox SET dispatched = 1 WHERE seq = ?", seq);
+    this.sql.exec(
+      "UPDATE outbox SET dispatched = 0 WHERE dispatched IS NULL AND seq <= ?",
+      rows[rows.length - 1].seq,
+    );
+    return true;
+  }
+
+  private undispatchedCount(): number {
+    return this.sql
+      .exec<{ n: number }>("SELECT COUNT(*) AS n FROM outbox WHERE dispatched IS NULL")
+      .one().n;
   }
 
   /** 出来事を受けたときの書き込み。書けなくても出来事は受けたことにし、記録は残してアラームで書き直す */
@@ -1358,6 +1628,14 @@ export class Director extends DurableObject<Env> {
   }
 
   private statement(record: OutboxRecord, shadow: boolean): D1PreparedStatement {
+    if (
+      record.kind === "pull" ||
+      record.kind === "revision" ||
+      record.kind === "check" ||
+      record.kind === "review"
+    ) {
+      return pullStatement(this.env.DB, record);
+    }
     if (record.kind === "echo") {
       return this.env.DB.prepare(
         "UPDATE github_events SET ignored = 'echo' WHERE delivery_id = ?",
@@ -1520,4 +1798,107 @@ function fromHex(hex: string): ArrayBuffer {
   for (let i = 0; i < bytes.length; i++)
     bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
   return bytes.buffer;
+}
+
+/** PR・PR の版・チェック・レビューの記録を D1 に書く文（Issue #79）。どれも、同じ記録を 2 回書いても行は 1 つ */
+function pullStatement(
+  db: D1Database,
+  record: Extract<OutboxRecord, { kind: "pull" | "revision" | "check" | "review" }>,
+): D1PreparedStatement {
+  if (record.kind === "pull") {
+    const f = record.fact;
+    // 今の姿は、updated_at が前より新しい（か同じ）出来事だけで書き直す。作った時刻・最初に Ready になった時刻は、早いほうを残す
+    return db
+      .prepare(
+        `INSERT INTO pull_requests
+           (pr, issue, head_ref, author, opened_at, ready_at, merged_at, closed_at, merge_sha, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (pr) DO UPDATE SET
+           ready_at = CASE
+             WHEN pull_requests.ready_at IS NULL THEN excluded.ready_at
+             WHEN excluded.ready_at IS NULL THEN pull_requests.ready_at
+             ELSE MIN(pull_requests.ready_at, excluded.ready_at) END,
+           issue = CASE WHEN fresh THEN COALESCE(excluded.issue, pull_requests.issue) ELSE pull_requests.issue END,
+           head_ref = CASE WHEN fresh THEN excluded.head_ref ELSE pull_requests.head_ref END,
+           author = CASE WHEN fresh THEN COALESCE(excluded.author, pull_requests.author) ELSE pull_requests.author END,
+           opened_at = CASE
+             WHEN pull_requests.opened_at IS NULL THEN excluded.opened_at
+             WHEN excluded.opened_at IS NULL THEN pull_requests.opened_at
+             ELSE MIN(pull_requests.opened_at, excluded.opened_at) END,
+           merged_at = CASE WHEN fresh THEN excluded.merged_at ELSE pull_requests.merged_at END,
+           closed_at = CASE WHEN fresh THEN excluded.closed_at ELSE pull_requests.closed_at END,
+           merge_sha = CASE WHEN fresh THEN excluded.merge_sha ELSE pull_requests.merge_sha END,
+           updated_at = CASE WHEN fresh THEN excluded.updated_at ELSE pull_requests.updated_at END`.replaceAll(
+          "fresh",
+          "(pull_requests.updated_at IS NULL OR excluded.updated_at >= pull_requests.updated_at)",
+        ),
+      )
+      .bind(
+        f.pr,
+        f.issue,
+        f.headRef,
+        f.author,
+        f.openedAt,
+        f.readyAt,
+        f.mergedAt,
+        f.closedAt,
+        f.mergeSha,
+        f.updatedAt,
+      );
+  }
+  if (record.kind === "revision") {
+    // seq・run・最初に見た時刻は、指揮が 1 度だけ決めたもの。差分の大きさは、分かったときに埋める（後の出来事の値で書き直す）
+    return db
+      .prepare(
+        `INSERT INTO pr_revisions
+           (pr, sha, seq, issue, run, additions, deletions, changed_files, first_seen_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (pr, sha) DO UPDATE SET
+           issue = COALESCE(pr_revisions.issue, excluded.issue),
+           additions = COALESCE(excluded.additions, pr_revisions.additions),
+           deletions = COALESCE(excluded.deletions, pr_revisions.deletions),
+           changed_files = COALESCE(excluded.changed_files, pr_revisions.changed_files)`,
+      )
+      .bind(
+        record.pr,
+        record.sha,
+        record.seq,
+        record.issue,
+        record.run,
+        record.additions,
+        record.deletions,
+        record.changedFiles,
+        record.firstSeenAt,
+      );
+  }
+  if (record.kind === "check") {
+    const f = record.fact;
+    return db
+      .prepare(
+        `INSERT INTO check_results (id, pr, sha, name, app_slug, conclusion, started_at, completed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO NOTHING`,
+      )
+      .bind(f.id, f.pr, f.sha, f.name, f.appSlug, f.conclusion, f.startedAt, f.completedAt);
+  }
+  const f = record.fact;
+  return db
+    .prepare(
+      `INSERT INTO reviews
+         (id, pr, sha, reviewer, reviewer_kind, state, blocking_count, nonblocking_count, parsed, submitted_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO NOTHING`,
+    )
+    .bind(
+      f.id,
+      f.pr,
+      f.sha,
+      f.reviewer,
+      f.reviewerKind,
+      f.state,
+      f.blocking,
+      f.nonblocking,
+      f.parsed,
+      f.submittedAt,
+    );
 }

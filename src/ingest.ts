@@ -7,6 +7,7 @@ import {
   taskLabels,
   toTurnEvent,
 } from "./core/github.ts";
+import { eventDiffSize, eventSha, prFact } from "./core/pulls.ts";
 import { parseSignal, signalToTurnEvent, type Signal } from "./core/signal.ts";
 import { keyReason, type RejectReason } from "./core/rejection.ts";
 import { DIRECTOR_NAME } from "./director.ts";
@@ -105,7 +106,8 @@ function parsePayload(raw: ArrayBuffer, contentType: string | null): unknown {
  * 送り手（sender）では捨てない（人も係も同じアカウントで動く。Issue #70）。ラベルの出来事は、中身（ラベルと向き）も受け箱に入れ、
  * 指揮が係の書き込みのこだまかを見分ける（core/echo.ts）。受け口で決まる捨てる理由（core/github.ts の ignoredReason）は、
  * `ignored` に残す（`own` は残さない。NULL）。
- * 指揮へ渡せなければ 500 を返す。送り直し（2 回め）でも、まだ渡せていなければ渡し直す。
+ * 番の出来事を指揮へ渡せなければ 500 を返す。事実だけの出来事（PR・チェック・レビューの事実。番は動かさない）は、
+ * 渡せなくても 200 を返す（受け箱に残り、毎時の Cron が渡し直す。#79）。送り直し（2 回め）でも、まだ渡せていなければ渡し直す。
  */
 export async function handleGithub(request: Request, env: Env): Promise<Response> {
   const raw = await request.arrayBuffer();
@@ -123,12 +125,15 @@ export async function handleGithub(request: Request, env: Env): Promise<Response
 
   const receivedAt = Date.now();
   const r = githubRecord(event, payload);
+  const fact = prFact(event, payload);
+  const diff = eventDiffSize(event, payload);
   const statements = [
     env.DB.prepare(
       `INSERT INTO github_events
          (delivery_id, event, action, issue, pr, label, check_name, check_conclusion,
-          review_state, merged, sender, ignored, received_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          review_state, merged, sender, ignored, received_at,
+          sha, additions, deletions, changed_files, fact)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (delivery_id) DO NOTHING`,
     ).bind(
       delivery,
@@ -144,6 +149,11 @@ export async function handleGithub(request: Request, env: Env): Promise<Response
       r.sender,
       ignoredReason(event, payload),
       receivedAt,
+      eventSha(event, payload),
+      diff.additions,
+      diff.deletions,
+      diff.changedFiles,
+      fact === null ? null : JSON.stringify(fact),
     ),
   ];
   const task = taskLabels(event, payload);
@@ -158,14 +168,36 @@ export async function handleGithub(request: Request, env: Env): Promise<Response
   }
   // 番の出来事の時刻は GitHub で起きた時刻（読めなければ受けた時刻）。古い出来事で番が巻き戻らないため
   const turn = toTurnEvent(event, payload, githubEventTime(event, payload) ?? receivedAt);
+  // PR・チェック・レビューの事実は、番の出来事と同じ道（受け箱 → 指揮 → 指揮の記録）で D1 の表に書く。
+  // 番の出来事にならない出来事（PR に commit を積んだ・数えないチェックなど）も、事実だけを渡す（Issue を引けなければ 0）
+  const pull = fact === null ? {} : { pull: fact };
   if (turn) {
     const change = labelChange(event, payload);
-    statements.push(inboxStatement(env, delivery, change ? { ...turn, change } : turn, receivedAt));
+    statements.push(
+      inboxStatement(
+        env,
+        delivery,
+        { ...turn, ...(change ? { change } : {}), ...pull },
+        receivedAt,
+      ),
+    );
+  } else if (fact) {
+    statements.push(
+      inboxStatement(
+        env,
+        delivery,
+        { issue: fact.issue ?? 0, event: null, pull: fact },
+        receivedAt,
+      ),
+    );
   }
   const [inserted] = await env.DB.batch(statements);
   const duplicate = inserted.meta.changes === 0;
 
-  if (!(await tryForward(env, delivery))) return json({ error: "指揮へ渡せませんでした" }, 500);
+  // 事実だけの出来事は、指揮へ渡せなくても 200 を返す（番は動かさない。受け箱に残り、毎時の Cron が渡し直す）
+  if (!(await tryForward(env, delivery)) && turn) {
+    return json({ error: "指揮へ渡せませんでした" }, 500);
+  }
   return duplicate ? json({ stored: false, duplicate: true }) : json({ stored: true });
 }
 

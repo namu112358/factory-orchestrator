@@ -46,8 +46,9 @@ const CALL_TIMEOUT_MS = 30_000;
 /**
  * 影でないとき（`DIRECTOR_MODE` が "live"）に、指揮が決めた「すること」をキューに送る口。
  * Routine の起動の依頼は FIRE_QUEUE へ、ラベルの写しと PR を Ready にする頼みは GITHUB_SYNC_QUEUE へ送る。
- * 指揮は、送った後に D1 に書けなかったとき同じ「すること」をもう一度渡す。受け手が重複を捨てる
- * （起動は Issue・回・仕事で 1 回だけ。ラベルの写しは何度しても結果が同じ）。
+ * 指揮は、ここが例外を投げたとき（キューに渡せたかが分からない）同じ「すること」をもう一度渡す。受け手が重複を捨てる
+ * （起動は Issue・回・仕事で 1 回だけ。ラベルの写しは何度しても結果が同じ）。D1 に書けないだけなら、送り直さない（#79）。
+ * 指揮は 1 回に 50 行の記録から集めて渡すので、sendBatch の上限（100 件）に当たらない。
  */
 export async function sendActions(env: Env, actions: readonly Action[]): Promise<void> {
   const fires: MessageSendRequest<FireRequest>[] = [];

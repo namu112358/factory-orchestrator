@@ -134,6 +134,8 @@ export class Factory {
   readonly syncQueue: Queued<LabelSync>[] = [];
   /** PR を Ready にする頼み（本物では syncQueue と同じキュー。受け手も同じ handleGithubSyncBatch） */
   readonly readyQueue: Queued<ReadyRequest>[] = [];
+  /** 指揮が送る口に 1 回に渡した「すること」の数（送れたものだけ） */
+  readonly dispatchSizes: number[] = [];
   /** 指揮から D1 に書けない（batch が例外を投げる） */
   directorDbDown = false;
   /** 指揮からキューに送れない（送る口が例外を投げる） */
@@ -174,6 +176,7 @@ export class Factory {
       });
       target.dispatch = async (actions) => {
         if (this.queueDown) throw new Error("キューに送れない（試験）");
+        this.dispatchSizes.push(actions.length);
         for (const a of actions) {
           const common = { id: `msg-${++seq}`, notBefore: Date.now(), attempts: 1 };
           if (a.type === "fire")
@@ -541,6 +544,10 @@ export async function clearRecords(): Promise<void> {
       "routine_dones",
       "github_events",
       "github_writes",
+      "pull_requests",
+      "pr_revisions",
+      "check_results",
+      "reviews",
     ].map((table) => env.DB.prepare(`DELETE FROM ${table}`)),
   );
 }
