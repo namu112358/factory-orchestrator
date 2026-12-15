@@ -232,6 +232,23 @@ describe.each(SETTINGS)("同じアカウントの操作を見分ける（$name�
     expect((await firedJobs(7006)).map((b) => b.run)).toEqual([1, 2]);
   });
 
+  it("人が付けた needs:answer を係が写し直した後に、人が外して付け直す → 付け直しも人の操作（こだまにしない）", async () => {
+    const f = await create();
+    await implementing(f, 7010);
+    // 作業中に人が needs:answer を付ける → 人の番。係は needs:answer を写すが、もう付いているので GitHub は変わらない
+    await human(f, 7010, "needs:answer");
+    expect(await f.stateOf(7010)).toMatchObject({ turn: "human", run: 1 });
+    expect((await write(f, 7010)).map((e) => `${e.action}:${e.label}`)).toEqual([
+      "unlabeled:status:in-progress",
+    ]);
+    // 書き終えたすぐ後に、人が外して付け直す
+    await human(f, 7010, "needs:answer", "unlabeled");
+    expect(await f.stateOf(7010)).toMatchObject({ turn: "ai", run: 2 });
+    const again = await human(f, 7010, "needs:answer");
+    expect(await f.stateOf(7010)).toMatchObject({ turn: "human", run: 2 });
+    expect(await ignoredOf([again])).toEqual([null]);
+  });
+
   it("人が PR を閉じる → 人の番（needs:help）。人が外した後に needs:help のこだまが届いても、待ちに戻ったまま", async () => {
     const f = await create();
     f.github.pulls.push({

@@ -38,6 +38,18 @@ describe("係の書き込みのこだまを、中身で見分ける（core/echo.
     );
   });
 
+  it("付いていると知っているラベルを付ける変更は覚えない（こだまは来ない）", () => {
+    const known = expectedChanges(
+      { add: ["needs:answer", "status:ready"], remove: [] },
+      T,
+      new Set(["needs:answer"]),
+    );
+    assert.deepEqual(
+      known.map((e) => `${e.action}:${e.label}`),
+      ["labeled:status:ready"],
+    );
+  });
+
   it("向きの逆の出来事（係が付けたラベルを人が外した）は、こだまにしない", () => {
     assert.equal(findEcho(expected, { label: "status:ready", action: "unlabeled" }, T), null);
     assert.equal(findEcho(expected, { label: "needs:help", action: "labeled" }, T), null);
@@ -119,6 +131,51 @@ describe("受け口で決まる、捨てる理由（core/github.ts の ignoredRe
     assert.equal(ignoredReason("check_run", run(PULLFROG_CHECK_NAME, "someone-else")), "wrong-app");
     assert.equal(ignoredReason("check_run", run(PULLFROG_CHECK_NAME, PULLFROG_APP_SLUG)), null);
     assert.equal(ignoredReason("check_run", run("check", "github-actions")), null);
+  });
+
+  it("見分けが無くても番の出来事にならない出来事には、理由を付けない（toTurnEvent と同じ判定）", () => {
+    assert.equal(
+      ignoredReason("pull_request", { action: "synchronize", pull_request: pull(true) }),
+      null,
+      "fork の PR の synchronize は、もともと読まない",
+    );
+    assert.equal(
+      ignoredReason("pull_request", { action: "opened", pull_request: pull(true, "feature/x") }),
+      null,
+      "Issue のブランチでない fork の PR",
+    );
+    assert.equal(
+      ignoredReason("pull_request", {
+        action: "opened",
+        pull_request: { ...pull(true), created_at: new Date(T).toISOString() },
+      }),
+      "fork",
+    );
+    const otherBranch = {
+      action: "completed",
+      check_run: {
+        name: PULLFROG_CHECK_NAME,
+        conclusion: "success",
+        head_sha: SHA,
+        app: { slug: "someone-else" },
+        pull_requests: [
+          {
+            number: 30,
+            head: { ref: "feature/x", sha: SHA, repo: { id: 1 } },
+            base: { repo: { id: 1 } },
+          },
+        ],
+      },
+    };
+    assert.equal(
+      ignoredReason("check_run", otherBranch),
+      null,
+      "Issue のブランチでない PR のチェック",
+    );
+    assert.equal(
+      ignoredReason("pull_request_review", { ...review("NONE", "stranger"), action: "edited" }),
+      null,
+    );
   });
 
   it("Issue のラベルの出来事は、受け口では捨てない（送り手がだれでも）", () => {

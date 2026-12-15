@@ -373,6 +373,16 @@ export class Director extends DurableObject<Env> {
         confirmed INTEGER NOT NULL DEFAULT 0,
         UNIQUE (issue, seq, label, action)
       );
+      -- 届いたラベルの出来事（人の操作もこだまも）から知っている、Issue のラベルの今の有無（Issue #70）。
+      -- label は小文字。at は、その出来事が GitHub で起きた時刻（古い出来事では上書きしない）。
+      -- 付いていると知っているラベルを付ける写しは、こだまを覚えない（core/echo.ts の expectedChanges）
+      CREATE TABLE IF NOT EXISTS issue_labels (
+        issue INTEGER NOT NULL,
+        label TEXT NOT NULL,
+        present INTEGER NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (issue, label)
+      );
     `);
     // 前からある指揮の表に、列を足す（行は壊さない）。
     // fires.started_at: 最初に起動を試みた時刻（無い行は、次に起動を始めるときに埋める。それまでは updated_at で数える）
@@ -428,6 +438,7 @@ export class Director extends DurableObject<Env> {
         delivery.deliveryId,
         now,
       );
+      if (delivery.change) this.noteLabel(delivery, delivery.change);
       // 係が写したラベルのこだまは、順の決まりより先に受け流す（遅れて届いても、状態を変えない。lastAt も動かさない）
       if (delivery.change && this.takeEcho(delivery, delivery.change)) {
         this.enqueue({ kind: "echo", deliveryId: delivery.deliveryId });
@@ -1009,7 +1020,16 @@ export class Director extends DurableObject<Env> {
    */
   private expectEchoes(sync: LabelSync, now: number): void {
     this.sql.exec("DELETE FROM echo_expected WHERE until_at < ?", now - ECHO_KEEP_MS);
-    for (const e of expectedChanges(sync, now)) {
+    const present = new Set(
+      this.sql
+        .exec<{ label: string }>(
+          "SELECT label FROM issue_labels WHERE issue = ? AND present = 1",
+          sync.issue,
+        )
+        .toArray()
+        .map((r) => r.label),
+    );
+    for (const e of expectedChanges(sync, now, present)) {
       this.sql.exec(
         `INSERT INTO echo_expected (issue, seq, label, action, from_at, until_at)
          VALUES (?, ?, ?, ?, ?, ?)
@@ -1062,6 +1082,19 @@ export class Director extends DurableObject<Env> {
         sync.seq,
       );
     }
+  }
+
+  /** ラベルの出来事から、そのラベルの今の有無を覚える（GitHub で起きた時刻が、覚えた時刻より古ければ上書きしない） */
+  private noteLabel(delivery: Delivery, change: LabelChange): void {
+    this.sql.exec(
+      `INSERT INTO issue_labels (issue, label, present, at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (issue, label) DO UPDATE SET present = excluded.present, at = excluded.at
+       WHERE excluded.at >= issue_labels.at`,
+      delivery.issue,
+      change.label.toLowerCase(),
+      change.action === "labeled" ? 1 : 0,
+      delivery.event.at,
+    );
   }
 
   /** 出来事が、覚えた変更のこだまなら、その覚えを使い済みにして true を返す（core の findEcho。時刻は出来事の時刻） */

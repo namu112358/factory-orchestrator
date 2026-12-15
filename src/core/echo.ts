@@ -7,7 +7,8 @@
  * 届いたラベルの出来事が、覚えた書き込みと同じ中身で、書き込みの間（の前後の少しのずれ）に GitHub で起きたものなら、
  * こだまとして受け流す（findEcho）。1 つの書き込みが受け流すのは、1 つの出来事だけ。
  * 書き終えたら、外すと覚えたのに外していない（付いていなかった）ラベルの覚えを消し、認める間を書き終えた少し後までに縮める
- * （echoUntil。指揮の endLabel）。付けるラベルは、もう付いていたかを受け手が知らないので、間を縮めるだけ。
+ * （echoUntil。指揮の endLabel）。付けるラベルは、届いたラベルの出来事から付いていると知っているものを覚えない
+ * （それ以外は、もう付いていたかを受け手が知らないので、間を縮めるだけ）。
  * 向きの逆の出来事（係が付けたラベルを外した・外したラベルを付けた）は、こだまにしない（人の操作として扱う）。
  *
  * 時刻は、出来事が GitHub で起きた時刻（core/github.ts の githubEventTime）で比べる。届いた時刻ではないので、
@@ -45,16 +46,21 @@ export const ECHO_KEEP_MS = 7 * 24 * 60 * 60_000;
 
 /**
  * 写し（付けるラベル・外すラベル）を、書き始める時刻 at に覚える変更に直す。
- * 付けるのは labeled、外すのは unlabeled。ラベルが付いていなければ GitHub は出来事を送らないので、覚えた変更のうち
- * こだまが来ないものもある（期限まで残るだけ）。
+ * 付けるのは labeled、外すのは unlabeled。もう付いているラベルを付けても、付いていないラベルを外しても、GitHub は出来事を
+ * 送らないので、覚えた変更のうちこだまが来ないものもある。present は、届いたラベルの出来事から指揮が知っている「付いている」
+ * ラベル（小文字）。付いていると知っているラベルを付ける変更は覚えない（こだまは来ない。覚えると、間のうちに人が外して
+ * 付け直した操作を、こだまと取り違える）。外す変更は、書き終えたときに受け手が本当に外したものに絞る（指揮の endLabel）。
  */
 export function expectedChanges(
   sync: { add: readonly StatusLabel[]; remove: readonly StatusLabel[] },
   at: number,
+  present: ReadonlySet<string> = new Set(),
 ): ExpectedChange[] {
   const window = { from: at - ECHO_SKEW_MS, until: at + ECHO_WINDOW_MS };
   return [
-    ...sync.add.map((label) => ({ label, action: "labeled" as const, ...window })),
+    ...sync.add
+      .filter((label) => !present.has(label.toLowerCase()))
+      .map((label) => ({ label, action: "labeled" as const, ...window })),
     ...sync.remove.map((label) => ({ label, action: "unlabeled" as const, ...window })),
   ];
 }

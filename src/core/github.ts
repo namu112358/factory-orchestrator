@@ -226,14 +226,25 @@ function fromIssues(p: Json, time: number): IssueTurnEvent | null {
   return null;
 }
 
-/** 出来事の PR から Issue を引く。このリポジトリのブランチから出た PR（isOwnPull）でなければ null */
-function ownPullIssue(p: Json): number | null {
-  const pull = at(p, "pull_request");
-  return isOwnPull(pull) ? issueOfBranch(at(pull, "head", "ref")) : null;
+/**
+ * だれの操作か・どこから来たかの見分けのうち、外して読むもの（ignoredReason が「見分けが無ければ番の出来事になったか」を
+ * 同じ判定で確かめるため。toTurnEvent は、どれも外さない）。
+ * fork: fork から出た PR も読む・anyReviewer: 書き込みの権限の無い書き手のレビューも読む・anyApp: 合否のチェックの名前なら、どの App のものも読む
+ */
+type Loosen = { fork?: boolean; anyReviewer?: boolean; anyApp?: boolean };
+
+/** PR から Issue を引く。このリポジトリのブランチから出た PR（isOwnPull）でなければ null（loose.fork のときは fork も読む） */
+function pullIssue(pull: unknown, loose: Loosen): number | null {
+  return loose.fork || isOwnPull(pull) ? issueOfBranch(at(pull, "head", "ref")) : null;
 }
 
-function fromPullRequest(p: Json, time: number): IssueTurnEvent | null {
-  const issue = ownPullIssue(p);
+/** 出来事の PR から Issue を引く */
+function ownPullIssue(p: Json, loose: Loosen = {}): number | null {
+  return pullIssue(at(p, "pull_request"), loose);
+}
+
+function fromPullRequest(p: Json, time: number, loose: Loosen = {}): IssueTurnEvent | null {
+  const issue = ownPullIssue(p, loose);
   if (issue === null) return null;
   const action = p["action"];
   if (action === "opened") return { issue, event: { type: "pr-opened", at: time } };
@@ -251,11 +262,12 @@ function fromPullRequest(p: Json, time: number): IssueTurnEvent | null {
  */
 function checkPull(
   run: Json | null,
+  loose: Loosen = {},
 ): { issue: number; pr: number | null; headSha: string | null } | null {
   const prs = run?.["pull_requests"];
   if (!Array.isArray(prs)) return null;
   for (const pr of prs) {
-    const issue = isOwnPull(pr) ? issueOfBranch(at(pr, "head", "ref")) : null;
+    const issue = pullIssue(pr, loose);
     if (issue !== null) {
       return { issue, pr: num(at(pr, "number")), headSha: str(at(pr, "head", "sha")) };
     }
@@ -280,6 +292,7 @@ function checkEvent(
   run: Json | null,
   pull: { pr: number | null; headSha: string | null },
   time: number,
+  loose: Loosen = {},
 ): TurnEvent | null {
   const conclusion = str(run?.["conclusion"]) ?? "";
   const sha = str(run?.["head_sha"]);
@@ -288,7 +301,10 @@ function checkEvent(
   const head = sha !== null && pull.pr !== null ? { pr: pull.pr, sha } : null;
   const passed = conclusion === "success" && head !== null;
   const ci = CI_CHECK_NAMES.includes(str(run?.["name"]) ?? "");
-  if (!ci && !isPullfrogApproval(run)) return null;
+  const approval = loose.anyApp
+    ? str(run?.["name"]) === PULLFROG_CHECK_NAME
+    : isPullfrogApproval(run);
+  if (!ci && !approval) return null;
   if (HALTED_CONCLUSIONS.has(conclusion)) return { type: "check-halted", at: time };
   if (ci) {
     if (failed) return { type: "ci-failed", at: time };
@@ -298,11 +314,11 @@ function checkEvent(
   return passed ? { type: "review-passed", humanCheck: false, head, at: time } : null;
 }
 
-function fromCheckRun(p: Json, time: number): IssueTurnEvent | null {
+function fromCheckRun(p: Json, time: number, loose: Loosen = {}): IssueTurnEvent | null {
   if (p["action"] !== "completed") return null;
   const run = obj(p["check_run"]);
-  const pull = checkPull(run);
-  const event = pull === null ? null : checkEvent(run, pull, time);
+  const pull = checkPull(run, loose);
+  const event = pull === null ? null : checkEvent(run, pull, time, loose);
   return pull === null || event === null ? null : { issue: pull.issue, event };
 }
 
@@ -321,11 +337,12 @@ function countedReviewer(review: unknown): boolean {
  * 変更を求めるレビューを番の出来事に直す。数えるのは、このリポジトリのブランチから出た PR で、書き手が countedReviewer で、
  * レビューの対象の commit（review.commit_id）がその時の PR の頭（pull_request.head.sha）と同じものだけ（どちらかが無ければ数えない）
  */
-function fromReview(p: Json, time: number): IssueTurnEvent | null {
-  const issue = ownPullIssue(p);
+function fromReview(p: Json, time: number, loose: Loosen = {}): IssueTurnEvent | null {
+  const issue = ownPullIssue(p, loose);
   if (issue === null || p["action"] !== "submitted") return null;
   const review = at(p, "review");
-  if (at(review, "state") !== "changes_requested" || !countedReviewer(review)) return null;
+  if (at(review, "state") !== "changes_requested") return null;
+  if (!loose.anyReviewer && !countedReviewer(review)) return null;
   const commit = str(at(review, "commit_id"));
   if (commit === null || commit !== str(at(p, "pull_request", "head", "sha"))) return null;
   return { issue, event: { type: "review-changes", at: time } };
@@ -352,17 +369,26 @@ function fromReview(p: Json, time: number): IssueTurnEvent | null {
  * fork から出た PR（isOwnPull でない）は、どの出来事も直さない（他人が、名前の合うブランチで番を動かせないように）。
  */
 export function toTurnEvent(event: string, payload: unknown, time: number): IssueTurnEvent | null {
+  return turnEventWith(event, payload, time, {});
+}
+
+function turnEventWith(
+  event: string,
+  payload: unknown,
+  time: number,
+  loose: Loosen,
+): IssueTurnEvent | null {
   const p = obj(payload);
   if (p === null) return null;
   switch (event) {
     case "issues":
       return fromIssues(p, time);
     case "pull_request":
-      return fromPullRequest(p, time);
+      return fromPullRequest(p, time, loose);
     case "check_run":
-      return fromCheckRun(p, time);
+      return fromCheckRun(p, time, loose);
     case "pull_request_review":
-      return fromReview(p, time);
+      return fromReview(p, time, loose);
     default:
       return null;
   }
@@ -380,39 +406,21 @@ export function labelChange(event: string, payload: unknown): LabelChange | null
   return { label, action };
 }
 
-/** 出来事の PR（pull_request・check_run の pull_requests）のうち、ブランチの名前から Issue を引けて、fork から出たものがあるか */
-function forkIssuePull(pulls: unknown[]): boolean {
-  return pulls.some((pr) => issueOfBranch(at(pr, "head", "ref")) !== null && !isOwnPull(pr));
-}
-
 /**
  * 番の出来事に直さずに捨てる理由のうち、受け口で決まるもの（Issue #70。github_events.ignored に残し、理由ごとに数える）。
- * こだま（echo）は指揮が決めるので、ここでは返さない。番の出来事に直せる・捨てる理由が「だれの操作か」で無いときは null。
- * - pull_request・pull_request_review: Issue のブランチの名前の PR が、fork から出た → fork
- * - pull_request_review: 変更を求めるレビューの書き手に、書き込みの権限が無い（Pullfrog でもない） → no-permission
- * - check_run: CI か合否のチェックが付いた Issue のブランチの PR が、fork から出たものだけ → fork。
- *   合否のチェックの名前でも、決めた App（PULLFROG_APP_SLUG）が付けたものでない → wrong-app
+ * こだま（echo）は指揮が決めるので、ここでは返さない。
+ * toTurnEvent と同じ判定で、「その見分けが無ければ番の出来事になった」ものだけに理由を付ける（もともと読まない出来事
+ * （fork の PR の synchronize・Issue のブランチでない PR のチェックなど）には付けない）。
+ * - fork: fork から出た PR の出来事（PR を開いた・閉じた・チェック・変更を求めるレビュー）
+ * - no-permission: 書き込みの権限の無い書き手（Pullfrog でもない）の、変更を求めるレビュー
+ * - wrong-app: 合否のチェックの名前（PULLFROG_CHECK_NAME）でも、決めた App（PULLFROG_APP_SLUG）が付けたものでない
  */
 export function ignoredReason(event: string, payload: unknown): IgnoredReason | null {
-  const p = obj(payload);
-  if (p === null) return null;
-  if (event === "pull_request" || event === "pull_request_review") {
-    if (forkIssuePull([at(p, "pull_request")])) return "fork";
-    if (event !== "pull_request_review" || p["action"] !== "submitted") return null;
-    if (ownPullIssue(p) === null) return null;
-    const review = at(p, "review");
-    if (at(review, "state") !== "changes_requested") return null;
-    return countedReviewer(review) ? null : "no-permission";
-  }
-  if (event === "check_run" && p["action"] === "completed") {
-    const run = obj(p["check_run"]);
-    const name = str(run?.["name"]) ?? "";
-    if (name === PULLFROG_CHECK_NAME && !isPullfrogApproval(run)) return "wrong-app";
-    if (!CI_CHECK_NAMES.includes(name) && name !== PULLFROG_CHECK_NAME) return null;
-    const prs = run?.["pull_requests"];
-    if (!Array.isArray(prs) || checkPull(run) !== null) return null;
-    return forkIssuePull(prs) ? "fork" : null;
-  }
+  const would = (loose: Loosen) => turnEventWith(event, payload, 0, loose) !== null;
+  if (would({})) return null;
+  if (would({ fork: true })) return "fork";
+  if (would({ anyReviewer: true })) return "no-permission";
+  if (would({ anyApp: true })) return "wrong-app";
   return null;
 }
 
