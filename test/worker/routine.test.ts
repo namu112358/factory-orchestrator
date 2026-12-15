@@ -207,4 +207,25 @@ describe("POST /done", () => {
   it("本文の形が合わなければ 400", async () => {
     expect((await done(4105, 1, "merged", "token")).status).toBe(400);
   });
+
+  it("/claim・/done が作る出来事は、Issue ごとの最後の時刻（古い出来事の決まり）より前でも捨てられない", async () => {
+    await seed(4106);
+    // GitHub の出来事の時刻が指揮の時計より進んでいる形（最後の時刻を 1 時間先にする）
+    await runInDurableObject(main(), (_i, state) => {
+      state.storage.sql.exec(
+        "INSERT INTO issue_clock (issue, last_at) VALUES (4106, ?)",
+        Date.now() + 3_600_000,
+      );
+    });
+    const token = await claimToken(4106, 1);
+    expect((await stateOf(4106))?.claimed, "回を取れる").toBe(true);
+    expect((await done(4106, 1, "blocked", token)).status).toBe(200);
+    expect((await stateOf(4106))?.turn, "終わりも受ける").toBe("human");
+    const stale = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM director_stale_events WHERE issue = ?",
+    )
+      .bind(4106)
+      .first<{ n: number }>();
+    expect(stale?.n, "古い出来事として残らない").toBe(0);
+  });
 });

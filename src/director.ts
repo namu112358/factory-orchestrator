@@ -3,6 +3,7 @@ import { DurableObject } from "cloudflare:workers";
 import { expire, nextAlarm } from "./core/deadline.ts";
 import { backoffSeconds, fireKey, MAX_FIRE_FAILURES, type FireRequest } from "./core/dispatch.ts";
 import { admit } from "./core/gate.ts";
+import { checkOrder } from "./core/order.ts";
 import {
   awaitingFire,
   claimRun,
@@ -72,6 +73,8 @@ type OutboxRecord =
       run: number;
       deliveryId: string | null;
       at: number;
+      /** 指揮が処理した時刻（指揮の時計）。at は出来事の時刻なので、処理した順と食い違うことがある */
+      processedAt?: number;
     }
   | {
       kind: "action";
@@ -80,6 +83,7 @@ type OutboxRecord =
       reason: string;
       deliveryId: string | null;
       at: number;
+      processedAt?: number;
       /** 判定した時に影だったか（無い古い記録は影として扱い、送らない） */
       shadow?: boolean;
     }
@@ -124,6 +128,16 @@ type OutboxRecord =
       run: number;
       outcome: DoneOutcome;
       result: "accepted" | "duplicate" | "stale" | "conflict";
+      at: number;
+    }
+  | {
+      kind: "stale";
+      id: string;
+      issue: number;
+      eventType: TurnEvent["type"];
+      eventAt: number;
+      lastAt: number;
+      deliveryId: string;
       at: number;
     };
 
@@ -185,6 +199,10 @@ export class Director extends DurableObject<Env> {
         delivery_id TEXT PRIMARY KEY,
         received_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS issue_clock (
+        issue INTEGER PRIMARY KEY,
+        last_at INTEGER NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS outbox (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
         record TEXT NOT NULL
@@ -221,6 +239,7 @@ export class Director extends DurableObject<Env> {
 
   /**
    * 出来事を受ける。同じ配送の ID は 2 回めを捨てる（状態もすることも変えない）。
+   * Issue ごとの最後の時刻より古い出来事（core/order.ts）は、状態を変えずに記録（director_stale_events）だけ残す。
    * 番を決めた後、関門を回し、いちばん近い期限にアラームを掛け直す。
    */
   async receive(delivery: Delivery): Promise<ReceiveResult> {
@@ -236,10 +255,34 @@ export class Director extends DurableObject<Env> {
         delivery.deliveryId,
         now,
       );
+      // 順に意味のある出来事は、Issue ごとの最後の時刻より古ければ、状態を変えずに記録だけ残す（core/order.ts）
+      const lastAt = this.lastAt(delivery.issue);
+      const order = checkOrder(lastAt, delivery.event);
+      if (order.stale) {
+        this.enqueue({
+          kind: "stale",
+          id: crypto.randomUUID(),
+          issue: delivery.issue,
+          eventType: delivery.event.type,
+          eventAt: delivery.event.at,
+          lastAt: lastAt ?? 0,
+          deliveryId: delivery.deliveryId,
+          at: now,
+        });
+        return { duplicate: false, accepted: false };
+      }
+      if (order.lastAt !== null && order.lastAt !== lastAt) {
+        this.sql.exec(
+          `INSERT INTO issue_clock (issue, last_at) VALUES (?, ?)
+           ON CONFLICT (issue) DO UPDATE SET last_at = excluded.last_at`,
+          delivery.issue,
+          order.lastAt,
+        );
+      }
       const before = this.load(delivery.issue) ?? initialState(delivery.issue);
       const step = decide(before, delivery.event);
       if (step.accepted) {
-        this.apply(before, step, delivery.event.type, delivery.deliveryId, delivery.event.at);
+        this.apply(before, step, delivery.event.type, delivery.deliveryId, delivery.event.at, now);
       }
       this.runGate(now);
       return { duplicate: false, accepted: step.accepted };
@@ -338,7 +381,7 @@ export class Director extends DurableObject<Env> {
         this.updateFire(request, "failed", failures, now, null, null);
         if (state) {
           const step = fireFailed(state, request.run, request.job);
-          if (step.accepted) this.apply(state, step, "fire-failed", null, now);
+          if (step.accepted) this.apply(state, step, "fire-failed", null, now, now);
           this.runGate(now);
         }
         return { gaveUp: true, delaySeconds: null };
@@ -358,7 +401,7 @@ export class Director extends DurableObject<Env> {
       );
       if (state) {
         const step = postponeStart(state, request.run, request.job, now + delaySeconds * 1000);
-        if (step.accepted) this.apply(state, step, "fire-delayed", null, now);
+        if (step.accepted) this.apply(state, step, "fire-delayed", null, now, now);
       }
       return { gaveUp: false, delaySeconds };
     });
@@ -430,7 +473,7 @@ export class Director extends DurableObject<Env> {
       tokenHash,
       now,
     );
-    this.apply(state, step, "claim", null, now);
+    this.apply(state, step, "claim", null, now, now);
     return { claimed: true, job, token };
   }
 
@@ -468,7 +511,7 @@ export class Director extends DurableObject<Env> {
       }
       log("accepted");
       const step = finishRun(state, input.run, input.outcome, now);
-      if (step.accepted) this.apply(state, step, `done:${input.outcome}`, null, now);
+      if (step.accepted) this.apply(state, step, `done:${input.outcome}`, null, now, now);
       this.sql.exec(
         "UPDATE claims SET outcome = ?, done_at = ? WHERE issue = ? AND run = ?",
         input.outcome,
@@ -491,6 +534,13 @@ export class Director extends DurableObject<Env> {
 
   private get sql(): SqlStorage {
     return this.ctx.storage.sql;
+  }
+
+  private lastAt(issue: number): number | null {
+    const rows = this.sql
+      .exec<{ last_at: number }>("SELECT last_at FROM issue_clock WHERE issue = ?", issue)
+      .toArray();
+    return rows.length > 0 ? rows[0].last_at : null;
   }
 
   private load(issue: number): IssueState | null {
@@ -581,6 +631,7 @@ export class Director extends DurableObject<Env> {
     reason: string,
     deliveryId: string | null,
     at: number,
+    processedAt: number,
   ): void {
     const after = step.state;
     this.save(after);
@@ -595,6 +646,7 @@ export class Director extends DurableObject<Env> {
         run: after.run,
         deliveryId,
         at,
+        processedAt,
       });
     }
     // 影かどうかは、判定した時に決める（影の間に溜まった記録を、live に替えた後に送らない）
@@ -608,6 +660,7 @@ export class Director extends DurableObject<Env> {
         deliveryId,
         at,
         shadow,
+        processedAt,
       });
     }
   }
@@ -620,7 +673,7 @@ export class Director extends DurableObject<Env> {
       const before = states[i];
       if (sameState(before, after)) return;
       const actions = admitted.actions.filter((action) => action.issue === after.issue);
-      this.apply(before, { state: after, actions, accepted: true }, "gate", null, now);
+      this.apply(before, { state: after, actions, accepted: true }, "gate", null, now, now);
     });
   }
 
@@ -628,7 +681,7 @@ export class Director extends DurableObject<Env> {
     for (const state of this.loadActive()) {
       if (state.deadline === null || state.deadline > now) continue;
       const step = expire(state, now);
-      if (step.accepted) this.apply(state, step, "expire", null, now);
+      if (step.accepted) this.apply(state, step, "expire", null, now, now);
     }
   }
 
@@ -674,6 +727,21 @@ export class Director extends DurableObject<Env> {
   }
 
   private statement(record: OutboxRecord, shadow: boolean): D1PreparedStatement {
+    if (record.kind === "stale") {
+      return this.env.DB.prepare(
+        `INSERT INTO director_stale_events (id, issue, event_type, event_at, last_at, delivery_id, at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO NOTHING`,
+      ).bind(
+        record.id,
+        record.issue,
+        record.eventType,
+        record.eventAt,
+        record.lastAt,
+        record.deliveryId,
+        record.at,
+      );
+    }
     if (record.kind === "fire-attempt") {
       return this.env.DB.prepare(
         `INSERT INTO routine_fire_attempts
@@ -726,8 +794,9 @@ export class Director extends DurableObject<Env> {
     }
     if (record.kind === "transition") {
       return this.env.DB.prepare(
-        `INSERT INTO turn_transitions (id, issue, from_turn, to_turn, reason, run, delivery_id, at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO turn_transitions
+           (id, issue, from_turn, to_turn, reason, run, delivery_id, at, processed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO NOTHING`,
       ).bind(
         record.id,
@@ -738,13 +807,15 @@ export class Director extends DurableObject<Env> {
         record.run,
         record.deliveryId,
         record.at,
+        record.processedAt ?? null,
       );
     }
     const a = record.action;
     return this.env.DB.prepare(
       `INSERT INTO director_actions
-         (id, issue, type, run, job, label_add, label_remove, shadow, reason, delivery_id, at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         (id, issue, type, run, job, label_add, label_remove, shadow, reason, delivery_id, at,
+          processed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO NOTHING`,
     ).bind(
       record.id,
@@ -758,6 +829,7 @@ export class Director extends DurableObject<Env> {
       record.reason,
       record.deliveryId,
       record.at,
+      record.processedAt ?? null,
     );
   }
 

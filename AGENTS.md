@@ -23,6 +23,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `src/director.ts`      | 指揮の Durable Object（判定は `src/core/` を呼ぶだけ）                 |
 | `src/ingest.ts`        | 受け口（`POST /github`・`POST /signal`）                               |
 | `src/forward.ts`       | 受け箱から指揮へ渡す・渡し直す                                         |
+| `src/reconcile.ts`     | 毎時の突き合わせ（GitHub を読み、食い違いを指揮へ渡す）                |
 | `src/dispatch.ts`      | 「すること」をキューに送る・キューの受け手（`/fire`・GitHub のラベル） |
 | `src/routine.ts`       | `POST /claim`・`POST /done`                                            |
 | `src/core/`            | 番の移りと関門を決める関数・出来事を番の出来事に直す関数               |

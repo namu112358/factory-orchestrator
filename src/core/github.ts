@@ -178,7 +178,7 @@ function fromReview(p: Json, time: number): IssueTurnEvent | null {
 }
 
 /**
- * GitHub の出来事を、指揮が受ける番の出来事に直す。直せない出来事は null（「無し」）。time は受けた時刻（UNIX 時刻のミリ秒）。
+ * GitHub の出来事を、指揮が受ける番の出来事に直す。直せない出来事は null（「無し」）。time は出来事の時刻（UNIX 時刻のミリ秒。受け口は githubEventTime、読めなければ受けた時刻を渡す）。
  * - issues: status:ready を付けた → ready、外した → unready、status:blocked-question を付けた → blocked、閉じた → closed
  * - pull_request: 開いた → pr-opened、Ready にした → pr-ready、マージされた → merged
  * - check_run: CI のチェック（rules.ts の CI_CHECK_NAMES）が終わって failure か timed_out → ci-failed。ほかの名前のチェックは直さない
@@ -198,6 +198,49 @@ export function toTurnEvent(event: string, payload: unknown, time: number): Issu
       return fromCheckRun(p, time);
     case "pull_request_review":
       return fromReview(p, time);
+    default:
+      return null;
+  }
+}
+
+const isoTime = (v: unknown): number | null => {
+  if (typeof v !== "string") return null;
+  const t = Date.parse(v);
+  return Number.isFinite(t) ? t : null;
+};
+
+/**
+ * GitHub で出来事が起きた時刻（UNIX 時刻のミリ秒。GitHub の本文の時刻なので秒の精度）。読めなければ null。
+ * 受けた時刻ではなくこちらを番の出来事の時刻に使うのは、送り直し（GitHub の再配送を含む）・届く順の入れ替わりでも、
+ * 出来事の前後が変わらないようにするため（src/core/order.ts の決まりで、古い出来事を捨てる）。
+ * - issues: 閉じた → issue.closed_at、ほか → issue.updated_at
+ * - pull_request: 開いた → pull_request.created_at、マージされた → merged_at、ほか → updated_at
+ * - check_run: check_run.completed_at
+ * - pull_request_review: review.submitted_at
+ */
+export function githubEventTime(event: string, payload: unknown): number | null {
+  const p = obj(payload);
+  if (p === null) return null;
+  const action = p["action"];
+  switch (event) {
+    case "issues":
+      return (
+        (action === "closed" ? isoTime(at(p, "issue", "closed_at")) : null) ??
+        isoTime(at(p, "issue", "updated_at"))
+      );
+    case "pull_request": {
+      const key =
+        action === "opened"
+          ? "created_at"
+          : action === "closed" && at(p, "pull_request", "merged") === true
+            ? "merged_at"
+            : "updated_at";
+      return isoTime(at(p, "pull_request", key)) ?? isoTime(at(p, "pull_request", "updated_at"));
+    }
+    case "check_run":
+      return isoTime(at(p, "check_run", "completed_at"));
+    case "pull_request_review":
+      return isoTime(at(p, "review", "submitted_at"));
     default:
       return null;
   }

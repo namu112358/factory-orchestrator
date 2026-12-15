@@ -1,4 +1,5 @@
 import type { IssueTurnEvent } from "./core/github.ts";
+import { afterForwardFailure, FORWARD_MAX_PER_RUN, FORWARD_PAGE_SIZE } from "./core/retry.ts";
 import type { TurnEvent } from "./core/types.ts";
 import { DIRECTOR_NAME } from "./director.ts";
 
@@ -52,29 +53,72 @@ export async function forwardDelivery(env: Env, deliveryId: string): Promise<boo
   return true;
 }
 
+/** 毎時の渡し直しの答え。forwarded: 渡せた・failed: 失敗した（次の回に試す）・skipped: 失敗が続いて飛ばした・more: 上限で止め、残りがある */
+export type ForwardResult = { forwarded: number; failed: number; skipped: number; more: boolean };
+
+type PendingRow = InboxRow & { received_at: number; attempts: number };
+
+/** 渡すのに失敗した回数を 1 つ上げ、決まった回数（core/retry.ts）に達したら飛ばした印を付ける。飛ばしたら true */
+async function noteFailure(env: Env, row: PendingRow, error: unknown): Promise<boolean> {
+  const next = afterForwardFailure(row.attempts);
+  const message = (error instanceof Error ? error.message : String(error)).slice(0, 200);
+  await env.DB.prepare(
+    `UPDATE director_inbox SET attempts = ?, last_error = ?, skipped_at = ?
+     WHERE delivery_id = ? AND forwarded_at IS NULL`,
+  )
+    .bind(next.attempts, message, next.skip ? Date.now() : null, row.delivery_id)
+    .run();
+  return next.skip;
+}
+
 /**
  * まだ指揮に渡していない出来事を、受けた順に渡す（毎時の Cron から呼ぶ）。
- * 1 つ渡せなければ、順を崩さないよう、そこで止める。
+ * 1 つ渡せなくても止めずに次へ進む（指揮は古い出来事を捨てるので、順が入れ替わっても番は巻き戻らない）。
+ * 失敗した出来事は失敗の回数を数え、決まった回数（MAX_FORWARD_ATTEMPTS）に達したら飛ばして記録に残す（skipped_at・last_error）。
+ * ページ（pageSize 行）ずつ読み進め、1 回に試すのは maxRows 行まで。残りは次の回に渡す。
  */
 export async function forwardPending(
   env: Env,
-  limit = 100,
-): Promise<{ forwarded: number; failed: boolean }> {
-  const { results } = await env.DB.prepare(
-    `SELECT delivery_id, issue, event FROM director_inbox
-     WHERE forwarded_at IS NULL ORDER BY received_at, delivery_id LIMIT ?`,
-  )
-    .bind(limit)
-    .all<InboxRow>();
-  let forwarded = 0;
-  for (const row of results) {
-    try {
-      await forwardRow(env, row);
-    } catch (error) {
-      console.error("指揮へ渡し直せませんでした", row.delivery_id, error);
-      return { forwarded, failed: true };
+  o: { pageSize?: number; maxRows?: number } = {},
+): Promise<ForwardResult> {
+  const pageSize = o.pageSize ?? FORWARD_PAGE_SIZE;
+  const maxRows = o.maxRows ?? FORWARD_MAX_PER_RUN;
+  const result: ForwardResult = { forwarded: 0, failed: 0, skipped: 0, more: false };
+  let cursor: { receivedAt: number; deliveryId: string } | null = null;
+  let tried = 0;
+  for (;;) {
+    const limit = Math.min(pageSize, maxRows - tried);
+    if (limit <= 0) {
+      result.more = true;
+      return result;
     }
-    forwarded++;
+    const { results }: D1Result<PendingRow> = await env.DB.prepare(
+      `SELECT delivery_id, issue, event, received_at, attempts FROM director_inbox
+       WHERE forwarded_at IS NULL AND skipped_at IS NULL
+         AND (? IS NULL OR received_at > ? OR (received_at = ? AND delivery_id > ?))
+       ORDER BY received_at, delivery_id LIMIT ?`,
+    )
+      .bind(
+        cursor?.receivedAt ?? null,
+        cursor?.receivedAt ?? null,
+        cursor?.receivedAt ?? null,
+        cursor?.deliveryId ?? null,
+        limit,
+      )
+      .all<PendingRow>();
+    for (const row of results) {
+      tried++;
+      try {
+        await forwardRow(env, row);
+        result.forwarded++;
+      } catch (error) {
+        console.error("指揮へ渡し直せませんでした", row.delivery_id, error);
+        if (await noteFailure(env, row, error)) result.skipped++;
+        else result.failed++;
+      }
+    }
+    if (results.length < limit) return result;
+    const last: PendingRow = results[results.length - 1];
+    cursor = { receivedAt: last.received_at, deliveryId: last.delivery_id };
   }
-  return { forwarded, failed: false };
 }
