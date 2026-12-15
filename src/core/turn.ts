@@ -159,7 +159,7 @@ function onPr(state: IssueState, event: { at: number }): Step {
 /**
  * PR を Ready にした。マージ待ち（頭の commit で両方が通り、指揮が Ready を頼んだ後）なら何もしない
  * （指揮が自分で Ready にした `ready_for_review` が戻ってきた。commit は変わらず、CI も流れ直さないので、待ち直すものが無い。
- * 送り手で見分けると、GITHUB_WRITE_LOGIN が空のときに効かないので、ここで受け流す）。ほかは PR ができたときと同じ。
+ * 人も係も同じアカウントで動くので、送り手では見分けない。Issue #70）。ほかは PR ができたときと同じ。
  */
 function onPrReady(state: IssueState, event: EventOf<"pr-ready">): Step {
   if (state.turn === "outside" && state.passed) return unchanged(state);

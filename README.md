@@ -160,13 +160,24 @@ AI の番・外の番は、GitHub の姿だけを根拠に巻き戻しません�
 
 `"live"` のときの「ラベルを写す」は、写しのキュー（`routines-metrics-github-sync`）に `{ "issue": 7, "add": [...], "remove": [...], "seq": 3 }` を入れます。受け手（`handleGithubSyncBatch`）は、GitHub の REST API で外してから付けます（`DELETE /repos/{owner}/{repo}/issues/{n}/labels/{name}` → `POST /repos/{owner}/{repo}/issues/{n}/labels`）。
 
-- 写しは、いつも「この Issue の番のラベルはこれ 1 つ」という形です（付ける 1 つのほかの `refine`・`status:ready`・`status:in-progress`・`needs:answer`・`needs:help` と旧ラベルを、すべて外す。`src/core/step.ts` の `statusAction`。整え終えたときだけ `implement:auto`・`implement:interactive` も一緒に付ける。`implement:*` は外さない）。だから、いちばん新しい写しだけを書けば足ります。付けるのが先、外すのが後です（Issue #66。外した瞬間に人の番のラベルが無くなると、`GITHUB_WRITE_LOGIN` が空のときに、人が外したと読まれるため）。外すのは、付けた後の答え（POST が返すラベルの一覧）でまだ付いているものだけです。
+- 写しは、いつも「この Issue の番のラベルはこれ 1 つ」という形です（付ける 1 つのほかの `refine`・`status:ready`・`status:in-progress`・`needs:answer`・`needs:help` と旧ラベルを、すべて外す。`src/core/step.ts` の `statusAction`。整え終えたときだけ `implement:auto`・`implement:interactive` も一緒に付ける。`implement:*` は外さない）。だから、いちばん新しい写しだけを書けば足ります。付けるのが先、外すのが後です（Issue #66。外した瞬間に人の番のラベルが無くなると、こだまを見分ける前の出来事が、人が外したと読まれるため）。外すのは、付けた後の答え（POST が返すラベルの一覧）でまだ付いているものだけです。
 - `seq` は、指揮が Issue ごとに付ける写しの番号です。受け手は書く前に指揮に聞き（`beginLabel`）、もっと新しい写しがある・もう書いた写し・今の番に合わない写し（例: 人の番の写しが遅れている間に、人が付け直して AI の番になった）は捨てます（`src/core/run.ts` の `labelFits`）。同じ Issue の別の写しを書いている間（3 分）は、後で受け直します。書き終えたら（書けなくても）指揮に知らせます（`endLabel`）。5xx で遅れた古い写しが、新しい写しの後に GitHub を上書きすることはありません。
 
 - 外すときの 404（もう付いていない）は成功に数え、付けるのは付いていても同じ結果なので、同じ写しを 2 回受けても結果は同じです。
 - 上限（429、または残りが 0 か `Retry-After` 付きの 403）は `Retry-After` か上限が戻る時刻まで、5xx は間を空けて受け直します。ほかの失敗は記録して受け取ります。`max_retries` は 10 です。
 - 受け取るたびに、結果を D1 の `github_writes` に残します（下の「GitHub への書き込みの結果」）。
 - トークンは `GITHUB_WRITE_TOKEN`（書き込みの権限が要るのはここだけ）。リポジトリは `vars` の `GITHUB_REPOSITORY`（`owner/repo`）です。
+
+### だれの操作か・係の書き込みのこだま（Issue #70）
+
+この PoC では、持ち主（人）・Routine のセッション・係の書き込みが同じ GitHub のアカウントで動きます。出来事の送り手（`sender`）は 3 つとも同じなので、送り手では出来事を捨てません（捨てると、人の操作まで捨てる）。前の設定 `GITHUB_WRITE_LOGIN`（送り手が書き込みのアカウントなら、係が書くラベルの出来事を捨てた）は、人と同じアカウントを入れると人の指示を捨てる形しか作れないので、無くしました。
+
+- 係の書き込みのこだまは、中身で見分けます（`src/core/echo.ts`）。写しの受け手が書き始めるとき（`beginLabel`）に、指揮が「どの Issue に・どのラベルを・付けるか外すか・いつ」を覚えます。届いたラベルの出来事が、覚えた変更と同じ Issue・ラベル・向きで、書いている間（前後に 1 分のずれ）に GitHub で起きたものなら、こだまとして受け流します（1 つの変更で 1 つの出来事だけ。番も、順の決まりの時刻も動かさない）。
+- 書き終えたら（`endLabel`）、受け手が本当に外したラベルを知らせ、外すと覚えたのに外していない（付いていなかった）ラベルの覚えを消し、認める間を書き終えた 1 分後までに縮めます。
+- 向きの逆の操作（係が付けた `status:ready` を人が外した、など）は、こだまと重なっても人の操作として扱います。人が係より先に同じラベルを付けたときは、係の書き込みが GitHub を変えないので、こだまは来ません（2 重に数えない）。
+- 時刻は GitHub で起きた時刻（`githubEventTime`）で比べるので、受け箱の渡し直しで遅れて届いたこだまも見分けます。
+- 捨てた出来事は、`github_events.ignored` に理由を残します（`migrations/0015_actor.sql`）。`echo`（こだま。指揮が後から埋める）・`no-permission`（書き込みの権限の無い人の、変更を求めるレビュー）・`fork`（fork から出た PR）・`wrong-app`（合否のチェックの名前でも、決めた App のものでない）。理由ごとの数は `queries/ignored-events.sql` で見ます。テストは `test/worker/actor.test.ts`（送り手はすべて同じログイン名）です。
+- 送り手を見ないまま残る見分け: PR を Ready にした `ready_for_review` のこだまは、マージ待ちの印で受け流します（`src/core/turn.ts` の `onPrReady`）。Pullfrog のレビューの書き手は login（`pullfrog[bot]`）、合否のチェックは App の slug で見ます。`.mergify.yml` の `author=`（`ROUTINE_PR_AUTHOR`）は Mergify の条件で、係は出来事を捨てません。
 
 ### `POST /claim`・`POST /done`
 
@@ -304,7 +315,7 @@ npx wrangler d1 execute routines-metrics --remote --file=queries/phase-durations
 ```
 
 - 手元の D1 に流すときは、`--remote` を `--local` に替えます（既定は手元です）。
-- 問い合わせは `phase-durations`（フェーズ別の時間）・`phase-durations-by-task`（種類・リスク・難しさ別）・`double-launch`・`empty-launch-ratio`・`ready-to-launch`・`stop-reasons`・`inbox-backlog`・`rejections`（断ったリクエストの、口・状態・理由ごとの回数）です。結果の使い方は `docs/results/cloudflare-factory-poc.md` にあります。
+- 問い合わせは `phase-durations`（フェーズ別の時間）・`phase-durations-by-task`（種類・リスク・難しさ別）・`double-launch`・`empty-launch-ratio`・`ready-to-launch`・`stop-reasons`・`inbox-backlog`・`rejections`（断ったリクエストの、口・状態・理由ごとの回数）・`ignored-events`（だれの操作かで捨てた出来事の、理由ごとの数。#70）です。結果の使い方は `docs/results/cloudflare-factory-poc.md` にあります。
 - テストは `test/worker/queries.test.ts` で、同じ SQL のファイルを読んで、見本の行に流します。
 
 ### デプロイの前に人がすること
@@ -313,14 +324,13 @@ npx wrangler d1 execute routines-metrics --remote --file=queries/phase-durations
 
 #### `wrangler.jsonc` の仮の値を置き換える
 
-| 項目                          | 今の値                | 置き換える値                                                                                                              |
-| ----------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `account_id`                  | 0 が 32 個            | Cloudflare のアカウントの ID                                                                                              |
-| `d1_databases[0].database_id` | 0 の UUID             | `npx wrangler d1 create routines-metrics` が返す ID                                                                       |
-| `vars.ROUTINE_FIRE_URL`       | `trig_` の後ろが 0    | 実装の Routine の `/fire` の URL（壊す試験では偽の `/fire` の URL）                                                       |
-| `vars.WORKER_PUBLIC_URL`      | `example.workers.dev` | この Worker の URL（`/fire` の本文に `/claim` の送り先として入れる）                                                      |
-| `vars.GITHUB_REPOSITORY`      | 空                    | 突き合わせで読み、ラベルを写すリポジトリ（`owner/name`）                                                                  |
-| `vars.GITHUB_WRITE_LOGIN`     | 空                    | `GITHUB_WRITE_TOKEN` の持ち主の login。送り手がこれの、指揮が書くラベルの出来事を、番の出来事にしない（空なら見分けない） |
+| 項目                          | 今の値                | 置き換える値                                                         |
+| ----------------------------- | --------------------- | -------------------------------------------------------------------- |
+| `account_id`                  | 0 が 32 個            | Cloudflare のアカウントの ID                                         |
+| `d1_databases[0].database_id` | 0 の UUID             | `npx wrangler d1 create routines-metrics` が返す ID                  |
+| `vars.ROUTINE_FIRE_URL`       | `trig_` の後ろが 0    | 実装の Routine の `/fire` の URL（壊す試験では偽の `/fire` の URL）  |
+| `vars.WORKER_PUBLIC_URL`      | `example.workers.dev` | この Worker の URL（`/fire` の本文に `/claim` の送り先として入れる） |
+| `vars.GITHUB_REPOSITORY`      | 空                    | 突き合わせで読み、ラベルを写すリポジトリ（`owner/name`）             |
 
 `vars.ROUTINE_FIRE_BETA`（`/fire` に付ける beta のヘッダ。空にすると付けない）と `vars.GITHUB_API_URL` は、そのままで使えます。
 

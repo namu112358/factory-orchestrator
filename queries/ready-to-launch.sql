@@ -22,8 +22,8 @@
 --   3. status:ready が付いても番が動かなかった場合（人が直し待ちの間など）は、後の着手に結ばれて長めに出ることがある。
 --   4. 始まりは受けた時刻（Worker が受けた時刻）で、GitHub 側でラベルを付けた時刻ではない。Webhook を取りこぼして
 --      毎時の突き合わせで直した合図は、github_events に無いので数えない。時刻は UNIX 時刻のミリ秒。
---   5. 指揮が写した status:ready（送り手が設定の GITHUB_WRITE_LOGIN。github_events.own = 1）は数えない。
---      own の列を足す前の行と、GITHUB_WRITE_LOGIN が空の間の行は、見分けられないので数える。
+--   5. 指揮が写した status:ready のこだま（github_events.ignored = 'echo'。Issue #70・0015_actor.sql）は数えない。
+--      前の設定 GITHUB_WRITE_LOGIN で見分けた行（own = 1。0011_fix_job.sql）も数えない。どちらの列も無かった間の行は、見分けられないので数える。
 WITH readies AS (
   SELECT
     issue,
@@ -31,7 +31,9 @@ WITH readies AS (
     LEAD(received_at) OVER (PARTITION BY issue ORDER BY received_at, rowid) AS next_ready_at
   FROM github_events
   WHERE event = 'issues' AND action = 'labeled' AND label = 'status:ready'
-    -- 指揮が写した status:ready（整え終えたとき）は、人の合図ではないので数えない（own は 0011_fix_job.sql で足した列）
+    -- 指揮が写した status:ready（整え終えたとき）は、人の合図ではないので数えない
+    -- （ignored は 0015_actor.sql、own は 0011_fix_job.sql で足した列）
+    AND COALESCE(ignored, '') <> 'echo'
     AND COALESCE(own, 0) = 0
 ),
 paired AS (

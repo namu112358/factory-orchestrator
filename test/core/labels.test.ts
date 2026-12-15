@@ -56,7 +56,6 @@ const labelEvent = (
       sender: { login },
     },
     T,
-    { selfLogin: "factory-writer" },
   )?.event ?? null;
 
 describe("ラベルの読み方（core/labels.ts）", () => {
@@ -162,10 +161,15 @@ describe("GitHub の出来事 → 番の出来事（ラベル）", () => {
     assert.equal(labelEvent("unlabeled", "refine", [])?.type, "unrefine");
   });
 
-  it("指揮が書くラベル（implement:* と旧ラベルを含む）の出来事は、送り手が指揮なら直さない", () => {
+  it("指揮が書くラベル（implement:* と旧ラベルを含む）の出来事は、送り手で捨てない（こだまは指揮が中身で見分ける。#70）", () => {
     for (const label of WRITTEN_LABELS) {
       for (const action of ["labeled", "unlabeled"] as const) {
-        assert.equal(labelEvent(action, label, [], "factory-writer"), null, `${action}:${label}`);
+        const labels = action === "labeled" ? [label, "implement:auto"] : ["implement:auto"];
+        assert.deepEqual(
+          labelEvent(action, label, labels, "shared-account"),
+          labelEvent(action, label, labels, "someone"),
+          `${action}:${label}`,
+        );
       }
     }
   });

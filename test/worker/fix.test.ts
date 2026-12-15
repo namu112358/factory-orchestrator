@@ -289,34 +289,30 @@ describe("指摘 → 直し → 通過 → Ready → マージ", () => {
   });
 });
 
-describe("指揮が写した status:* の出来事（GITHUB_WRITE_LOGIN）", () => {
-  it("送り手が指揮のアカウントなら、github_events に own = 1 で残し、番の出来事にしない", async () => {
+describe("送り手では捨てない（#70。前は GITHUB_WRITE_LOGIN の送り手を捨てていた）", () => {
+  it("GITHUB_WRITE_LOGIN を人と同じアカウントにしても、係が頼んでいない status:ready は人の合図として受ける", async () => {
     const f = await Factory.create("live");
-    f.selfLogin = "factory-writer";
-    const own = issueLabel(6005, "status:ready", T0);
-    const echo = { ...own, payload: { ...own.payload, sender: { login: "factory-writer" } } };
-    expect((await f.webhook(echo)).status).toBe(200);
-    expect(await f.stateOf(6005)).toBeUndefined();
-    expect(await f.webhook(issueLabel(6005, "status:ready", T0 + 1000))).toMatchObject({
-      status: 200,
-    });
+    f.extraVars = { GITHUB_WRITE_LOGIN: "factory-writer" };
+    const ready = issueLabel(6005, "status:ready", T0);
+    const byShared = {
+      ...ready,
+      payload: { ...ready.payload, sender: { login: "factory-writer" } },
+    };
+    expect((await f.webhook(byShared)).status).toBe(200);
     expect(await f.stateOf(6005)).toMatchObject({ turn: "ai", run: 1 });
-    expect(
-      await rows(
-        "SELECT sender, own FROM github_events WHERE issue = 6005 AND label = 'status:ready' ORDER BY received_at, sender",
-      ),
-    ).toEqual([
-      { sender: "factory-writer", own: 1 },
-      { sender: "someone", own: 0 },
-    ]);
+    expect(await rows("SELECT sender, own, ignored FROM github_events WHERE issue = 6005")).toEqual(
+      [{ sender: "factory-writer", own: null, ignored: null }],
+    );
   });
 
-  it("着手の合図の数（queries/ready-to-launch.sql）は、指揮が写した status:ready を数えない", async () => {
-    const f = await Factory.create("live");
-    f.selfLogin = "factory-writer";
-    const own = issueLabel(6006, "status:ready", T0);
-    await f.webhook({ ...own, payload: { ...own.payload, sender: { login: "factory-writer" } } });
-    await f.webhook(issueLabel(6007, "status:ready", T0));
+  it("着手の合図の数（queries/ready-to-launch.sql）は、前の設定で見分けた行（own = 1）を今も数えない", async () => {
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO github_events (delivery_id, event, action, issue, label, sender, own, received_at)
+         VALUES ('old-own', 'issues', 'labeled', 6006, 'status:ready', 'factory-writer', 1, ?)`,
+      ).bind(T0),
+    ]);
+    await (await Factory.create("live")).webhook(issueLabel(6007, "status:ready", T0));
     const result = await env.DB.prepare(readyToLaunch).first<{ ready_events: number }>();
     expect(result?.ready_events).toBe(1);
   });

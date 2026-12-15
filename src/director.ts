@@ -9,6 +9,13 @@ import {
   type LabelSync,
   type ReadyRequest,
 } from "./core/dispatch.ts";
+import {
+  ECHO_KEEP_MS,
+  echoUntil,
+  expectedChanges,
+  findEcho,
+  type LabelChange,
+} from "./core/echo.ts";
 import { admit } from "./core/gate.ts";
 import { LABELS, OLD_LABELS } from "./core/labels.ts";
 import { checkOrder } from "./core/order.ts";
@@ -54,8 +61,16 @@ export const DIRECTOR_NAME = "main";
 /** 記録を D1 に書けなかったとき・アラームの処理が失敗したときに、次のアラームを掛ける間 */
 export const RETRY_MS = 60_000;
 
-/** 指揮に渡す出来事。deliveryId で重複を捨てる */
-export type Delivery = { deliveryId: string; issue: number; event: TurnEvent };
+/**
+ * 指揮に渡す出来事。deliveryId で重複を捨てる。
+ * change: Issue のラベルの出来事の中身（ラベルと向き）。係が写すと覚えた書き込みと同じ中身なら、こだまとして受け流す（core/echo.ts）
+ */
+export type Delivery = {
+  deliveryId: string;
+  issue: number;
+  event: TurnEvent;
+  change?: LabelChange;
+};
 
 /** 出来事を受けた答え。duplicate: 同じ配送の ID を前に受けた・accepted: 状態が変わった */
 export type ReceiveResult = { duplicate: boolean; accepted: boolean };
@@ -200,6 +215,11 @@ type OutboxRecord =
       at: number;
     }
   | {
+      /** 係の書き込みのこだまとして受け流した（D1 の github_events.ignored を echo にする） */
+      kind: "echo";
+      deliveryId: string;
+    }
+  | {
       kind: "stale";
       id: string;
       issue: number;
@@ -227,6 +247,14 @@ type LabelRow = {
 };
 
 type ClaimRow = { token_hash: string; job: Job; outcome: DoneOutcome | null };
+
+type EchoRow = {
+  id: number;
+  label: string;
+  action: "labeled" | "unlabeled";
+  from_at: number;
+  until_at: number;
+};
 
 type IssueRow = {
   issue: number;
@@ -330,6 +358,21 @@ export class Director extends DurableObject<Env> {
         lease_seq INTEGER,
         lease_until INTEGER
       );
+      -- 係が写すと覚えたラベルの変更（Issue #70。こだまを中身で見分ける。core/echo.ts）。
+      -- from_at〜until_at の間に GitHub で起きた、同じ Issue・ラベル・向きの出来事を、1 つだけこだまとして受け流す
+      -- （受け流したら matched_delivery を埋める）。confirmed: 受け手が本当に外したと知らせた（外す変更だけ）
+      CREATE TABLE IF NOT EXISTS echo_expected (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        issue INTEGER NOT NULL,
+        seq INTEGER NOT NULL,
+        label TEXT NOT NULL,
+        action TEXT NOT NULL,
+        from_at INTEGER NOT NULL,
+        until_at INTEGER NOT NULL,
+        matched_delivery TEXT,
+        confirmed INTEGER NOT NULL DEFAULT 0,
+        UNIQUE (issue, seq, label, action)
+      );
     `);
     // 前からある指揮の表に、列を足す（行は壊さない）。
     // fires.started_at: 最初に起動を試みた時刻（無い行は、次に起動を始めるときに埋める。それまでは updated_at で数える）
@@ -367,6 +410,8 @@ export class Director extends DurableObject<Env> {
 
   /**
    * 出来事を受ける。同じ配送の ID は 2 回めを捨てる（状態もすることも変えない）。
+   * 係が写したラベルのこだま（覚えた書き込みと同じ中身の出来事。core/echo.ts）は、状態を変えずに受け流し、D1 の
+   * github_events.ignored を echo にする（送り手では見分けない。Issue #70）。
    * Issue ごとの最後の時刻より古い出来事（core/order.ts）は、状態を変えずに記録（director_stale_events）だけ残す。
    * 番を決めた後、関門を回し、いちばん近い期限にアラームを掛け直す。
    */
@@ -383,6 +428,11 @@ export class Director extends DurableObject<Env> {
         delivery.deliveryId,
         now,
       );
+      // 係が写したラベルのこだまは、順の決まりより先に受け流す（遅れて届いても、状態を変えない。lastAt も動かさない）
+      if (delivery.change && this.takeEcho(delivery, delivery.change)) {
+        this.enqueue({ kind: "echo", deliveryId: delivery.deliveryId });
+        return { duplicate: false, accepted: false };
+      }
       // 順に意味のある出来事は、Issue ごとの最後の時刻より古ければ、状態を変えずに記録だけ残す（core/order.ts）
       const lastAt = this.lastAt(delivery.issue);
       const order = checkOrder(lastAt, delivery.event);
@@ -622,17 +672,25 @@ export class Director extends DurableObject<Env> {
         now + LABEL_LEASE_MS,
         sync.issue,
       );
+      this.expectEchoes(sync, now);
       return { go: true };
     });
   }
 
   /**
    * ラベルの写しを書き終えた（written: 書けた。書けなかったときは、書く手を空けるだけ）。
-   * gaveUp: 受け手が、その写しを書くのをあきらめた（番号と時刻を残し、`GET /state` に出す。番は動かさない）
+   * gaveUp: 受け手が、その写しを書くのをあきらめた（番号と時刻を残し、`GET /state` に出す。番は動かさない）。
+   * removed: 受け手が本当に外したラベル。こだまを認める覚えを、本当に変えたものに絞る（narrowEchoes）
    */
-  async endLabel(sync: LabelSync, written: boolean, gaveUp = false): Promise<void> {
+  async endLabel(
+    sync: LabelSync,
+    written: boolean,
+    gaveUp = false,
+    removed: readonly string[] = [],
+  ): Promise<void> {
     const now = this.now();
     this.ctx.storage.transactionSync(() => {
+      this.narrowEchoes(sync, written, removed, now);
       if (gaveUp && !written) {
         this.sql.exec(
           `UPDATE labels SET gave_up_seq = ?, gave_up_at = ?
@@ -945,6 +1003,92 @@ export class Director extends DurableObject<Env> {
     );
   }
 
+  /**
+   * これから書く写しの変更を覚える（こだまを中身で見分ける。core/echo.ts）。同じ写しを受け直したときは、認める間を延ばす。
+   * 残す長さ（ECHO_KEEP_MS）を過ぎた覚えは消す
+   */
+  private expectEchoes(sync: LabelSync, now: number): void {
+    this.sql.exec("DELETE FROM echo_expected WHERE until_at < ?", now - ECHO_KEEP_MS);
+    for (const e of expectedChanges(sync, now)) {
+      this.sql.exec(
+        `INSERT INTO echo_expected (issue, seq, label, action, from_at, until_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (issue, seq, label, action) DO UPDATE SET until_at = excluded.until_at`,
+        sync.issue,
+        sync.seq,
+        e.label,
+        e.action,
+        e.from,
+        e.until,
+      );
+    }
+  }
+
+  /**
+   * 写しを書き終えた（書けなくても）ので、こだまを認める覚えを絞る（core/echo.ts の echoUntil）。
+   * - 本当に外したラベルの覚えに、印（confirmed）を付ける（受け直しの前の試みで外したものも、印が残る）。
+   * - まだこだまの来ていない覚えの間を、書き終えた時刻の少し後までに縮める（その後に起きた出来事は、この写しのこだまではない）。
+   * - 書けたら、外すと覚えたのに、どの試みでも外していないラベルの覚えを消す（付いていなかったので、こだまは来ない。
+   *   残すと、間のうちに人が同じラベルを外した操作を、こだまと取り違える）
+   */
+  private narrowEchoes(
+    sync: LabelSync,
+    written: boolean,
+    removed: readonly string[],
+    now: number,
+  ): void {
+    for (const label of removed) {
+      this.sql.exec(
+        `UPDATE echo_expected SET confirmed = 1
+         WHERE issue = ? AND seq = ? AND action = 'unlabeled' AND label = ?`,
+        sync.issue,
+        sync.seq,
+        label,
+      );
+    }
+    this.sql.exec(
+      `UPDATE echo_expected SET until_at = MIN(until_at, ?)
+       WHERE issue = ? AND seq = ? AND matched_delivery IS NULL`,
+      echoUntil(now),
+      sync.issue,
+      sync.seq,
+    );
+    if (written) {
+      this.sql.exec(
+        `DELETE FROM echo_expected
+         WHERE issue = ? AND seq = ? AND action = 'unlabeled' AND confirmed = 0
+           AND matched_delivery IS NULL`,
+        sync.issue,
+        sync.seq,
+      );
+    }
+  }
+
+  /** 出来事が、覚えた変更のこだまなら、その覚えを使い済みにして true を返す（core の findEcho。時刻は出来事の時刻） */
+  private takeEcho(delivery: Delivery, change: LabelChange): boolean {
+    const rows = this.sql
+      .exec<EchoRow>(
+        `SELECT id, label, action, from_at, until_at FROM echo_expected
+         WHERE issue = ? AND matched_delivery IS NULL ORDER BY id`,
+        delivery.issue,
+      )
+      .toArray();
+    const expected = rows.map((r) => ({
+      label: r.label,
+      action: r.action,
+      from: r.from_at,
+      until: r.until_at,
+    }));
+    const index = findEcho(expected, change, delivery.event.at);
+    if (index === null) return false;
+    this.sql.exec(
+      "UPDATE echo_expected SET matched_delivery = ? WHERE id = ?",
+      delivery.deliveryId,
+      rows[index].id,
+    );
+    return true;
+  }
+
   private loadLabel(issue: number): LabelRow | null {
     const rows = this.sql
       .exec<LabelRow>(
@@ -1169,6 +1313,11 @@ export class Director extends DurableObject<Env> {
   }
 
   private statement(record: OutboxRecord, shadow: boolean): D1PreparedStatement {
+    if (record.kind === "echo") {
+      return this.env.DB.prepare(
+        "UPDATE github_events SET ignored = 'echo' WHERE delivery_id = ?",
+      ).bind(record.deliveryId);
+    }
     if (record.kind === "stale") {
       return this.env.DB.prepare(
         `INSERT INTO director_stale_events (id, issue, event_type, event_at, last_at, delivery_id, at)

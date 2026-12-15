@@ -1,8 +1,9 @@
 import {
   githubEventTime,
   githubRecord,
-  isOwnSender,
+  ignoredReason,
   type IssueTurnEvent,
+  labelChange,
   taskLabels,
   toTurnEvent,
 } from "./core/github.ts";
@@ -101,7 +102,9 @@ function parsePayload(raw: ArrayBuffer, contentType: string | null): unknown {
  * POST /github: 署名が合えば、出来事の残す項目だけを D1 に入れる。
  * 署名が合わなければ 401 で、何も入れない。同じ配送の ID は、2 回めは入れずに 200 を返す。
  * 番の出来事に直せるものは、同じ batch で受け箱（`director_inbox`）にも入れ、その後で指揮へ渡す。
- * 送り手が、指揮のラベルの書き込みに使うアカウント（`GITHUB_WRITE_LOGIN`）なら、`own` を 1 にして残し、指揮が書くラベル（core/rules.ts の WRITTEN_LABELS）の出来事を番の出来事にしない。
+ * 送り手（sender）では捨てない（人も係も同じアカウントで動く。Issue #70）。ラベルの出来事は、中身（ラベルと向き）も受け箱に入れ、
+ * 指揮が係の書き込みのこだまかを見分ける（core/echo.ts）。受け口で決まる捨てる理由（core/github.ts の ignoredReason）は、
+ * `ignored` に残す（`own` は残さない。NULL）。
  * 指揮へ渡せなければ 500 を返す。送り直し（2 回め）でも、まだ渡せていなければ渡し直す。
  */
 export async function handleGithub(request: Request, env: Env): Promise<Response> {
@@ -120,12 +123,11 @@ export async function handleGithub(request: Request, env: Env): Promise<Response
 
   const receivedAt = Date.now();
   const r = githubRecord(event, payload);
-  const selfLogin = env.GITHUB_WRITE_LOGIN;
   const statements = [
     env.DB.prepare(
       `INSERT INTO github_events
          (delivery_id, event, action, issue, pr, label, check_name, check_conclusion,
-          review_state, merged, sender, own, received_at)
+          review_state, merged, sender, ignored, received_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (delivery_id) DO NOTHING`,
     ).bind(
@@ -140,7 +142,7 @@ export async function handleGithub(request: Request, env: Env): Promise<Response
       r.reviewState,
       r.merged === null ? null : Number(r.merged),
       r.sender,
-      isOwnSender(r.sender, selfLogin) ? 1 : 0,
+      ignoredReason(event, payload),
       receivedAt,
     ),
   ];
@@ -155,10 +157,11 @@ export async function handleGithub(request: Request, env: Env): Promise<Response
     );
   }
   // 番の出来事の時刻は GitHub で起きた時刻（読めなければ受けた時刻）。古い出来事で番が巻き戻らないため
-  const turn = toTurnEvent(event, payload, githubEventTime(event, payload) ?? receivedAt, {
-    selfLogin,
-  });
-  if (turn) statements.push(inboxStatement(env, delivery, turn, receivedAt));
+  const turn = toTurnEvent(event, payload, githubEventTime(event, payload) ?? receivedAt);
+  if (turn) {
+    const change = labelChange(event, payload);
+    statements.push(inboxStatement(env, delivery, change ? { ...turn, change } : turn, receivedAt));
+  }
   const [inserted] = await env.DB.batch(statements);
   const duplicate = inserted.meta.changes === 0;
 

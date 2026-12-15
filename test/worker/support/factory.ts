@@ -142,8 +142,11 @@ export class Factory {
   directorDown = false;
   /** 起動の受け手が、/fire を呼んだ後、結果を指揮に渡す前に落ちる回数 */
   crashAfterFire = 0;
-  /** 受け口の設定 GITHUB_WRITE_LOGIN（指揮がラベルを写すアカウント）。空なら見分けない */
-  selfLogin = "";
+  /**
+   * 受け口・受け手・突き合わせの env に足す値。無くした設定 GITHUB_WRITE_LOGIN（#70）を、人と同じアカウントの login にして置いても、
+   * 結果が変わらないことを確かめる
+   */
+  extraVars: Record<string, string> = {};
   stub: DurableObjectStub<Director>;
   private readonly name: string;
 
@@ -220,7 +223,7 @@ export class Factory {
       DIRECTOR_MODE: this.mode,
       DIRECTOR: director,
       GITHUB_READ_TOKEN: "test-read-token",
-      GITHUB_WRITE_LOGIN: this.selfLogin,
+      ...this.extraVars,
     } as Env & { GITHUB_READ_TOKEN: string };
   }
 

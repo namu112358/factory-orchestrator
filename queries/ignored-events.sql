@@ -1,0 +1,29 @@
+-- 番の出来事にせずに捨てた GitHub の出来事の数（理由ごと。Issue #70）
+--
+-- 何が分かるか:
+--   受け口・指揮が「だれの操作か」で捨てた出来事を、理由ごとに数える（github_events.ignored。migrations/0015_actor.sql）。
+--   送り手（sender）では捨てない（持ち主・Routine のセッション・係の書き込みが同じアカウントで動くため）。
+--
+-- 読み方（理由ごとに 1 行。捨てた出来事が無ければ 0 行）:
+--   reason    理由。echo: 係の書き込みのこだまとして受け流した（指揮が、頼んだ書き込みと同じ中身かで決める。src/core/echo.ts）・
+--             no-permission: 書き込みの権限の無い人の、変更を求めるレビュー・fork: fork から出た PR の出来事・
+--             wrong-app: 合否のチェックの名前でも、決めた App が付けたものでない
+--   events    出来事の数
+--   issues    出来事が指す Issue・PR の数（どちらも無い出来事は数えない）
+--   first_at  最初に受けた時刻（UNIX 時刻のミリ秒）
+--   last_at   最後に受けた時刻
+--
+-- 前提:
+--   1. echo は、指揮が受け流した後に埋める（指揮から D1 に書けていない間は、まだ NULL）。
+--   2. 番の出来事に関わらないこだま（status:in-progress を付けた・外したなど）は、指揮に渡らないので数えない。
+--   3. 0015_actor.sql より前の行は NULL（数えない）。
+SELECT
+  ignored AS reason,
+  COUNT(*) AS events,
+  COUNT(DISTINCT COALESCE(issue, -pr)) AS issues,
+  MIN(received_at) AS first_at,
+  MAX(received_at) AS last_at
+FROM github_events
+WHERE ignored IS NOT NULL
+GROUP BY ignored
+ORDER BY ignored

@@ -14,6 +14,8 @@
  * - `GET /repos/{owner}/{repo}/commits/{sha}/check-runs`: チェック（`checks` に置いたもの。無ければ空）
  *
  * Issue の開閉・ラベル・PR は、テストが人の手の代わりに変える（`addLabel`・`close`・`pulls`）。
+ * 書く口で本当に変わったラベル（付いていなかったものを付けた・付いていたものを外した）は、`echoes` に積む
+ * （本物の GitHub は、そのたびに Webhook を送る。送るかと、いつ送るかはテストが決める。#70）。
  * failNext に数を置くと、その回数だけ status を返して失敗する（読む口も書く口も）。
  */
 export type FakePull = {
@@ -31,7 +33,18 @@ export type FakePull = {
 /** 偽の GitHub のリポジトリの名前（本物の名前ではない） */
 export const FAKE_REPOSITORY = "owner/repo";
 
+/** 書く口で変わったラベル（本物なら Webhook が届く）。labels は変えた後のラベルの一覧、at は変えた時刻 */
+export type FakeLabelChange = {
+  issue: number;
+  label: string;
+  action: "labeled" | "unlabeled";
+  labels: string[];
+  at: number;
+};
+
 export class FakeGithub {
+  /** 書く口で変わったラベル（こだまの元）。テストが取り出して、Webhook として届ける */
+  readonly echoes: FakeLabelChange[] = [];
   readonly labels = new Map<number, Set<string>>();
   /** 閉じた Issue の番号（labels にある Issue で、ここに無いものは開いている） */
   readonly closed = new Set<number>();
@@ -95,15 +108,24 @@ export class FakeGithub {
       const name = decodeURIComponent(match[2]);
       if (!set.delete(name))
         return Response.json({ message: "Label does not exist" }, { status: 404 });
+      this.echo(issue, name, "unlabeled");
       return Response.json([...set].map((n) => ({ name: n })));
     }
     if (request.method === "POST" && !match[2]) {
       const body = await request.json<{ labels: string[] }>();
-      for (const name of body.labels) set.add(name);
+      for (const name of body.labels) {
+        if (set.has(name)) continue;
+        set.add(name);
+        this.echo(issue, name, "labeled");
+      }
       return Response.json([...set].map((n) => ({ name: n })));
     }
     return new Response(null, { status: 405 });
   };
+
+  private echo(issue: number, label: string, action: "labeled" | "unlabeled"): void {
+    this.echoes.push({ issue, label, action, labels: this.labelsOf(issue), at: Date.now() });
+  }
 
   private async graphql(request: Request): Promise<Response> {
     const body = await request.json<{ query: string; variables: { id: string } }>();
