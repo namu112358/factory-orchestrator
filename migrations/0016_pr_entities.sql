@@ -46,7 +46,8 @@ CREATE INDEX pull_requests_issue ON pull_requests (issue, pr);
 CREATE TABLE pr_revisions (
   pr INTEGER NOT NULL,
   sha TEXT NOT NULL,
-  seq INTEGER NOT NULL,              -- この PR の何番めの版か（1 から。指揮が見た順）
+  seq INTEGER NOT NULL,              -- この PR の何番めの版か（1 から。指揮が見た順で、積んだ順ではない。
+                                     -- 後の commit のチェックが、その commit の synchronize より先に届くと、順が入れ替わりうる）
   issue INTEGER,                     -- Issue（引けなければ NULL）
   run INTEGER,                       -- この版を積んだ回（最初に見たときに、Issue の今の回が AI の番で取られていれば、その回。
                                      -- その回が pr-created・fixed で終わった後 10 分の内も、その回。ほかは NULL。src/core/pulls.ts の revisionRun）
@@ -86,14 +87,16 @@ CREATE TABLE reviews (
   blocking_count INTEGER,            -- 止める指摘の数の近い値（Pullfrog だけ。本文の頭の要約の行の数で数える。行の指摘（P1 など）
                                      -- そのものは数えないので、要約 1 行に 2 つの指摘がまとまるとずれる。読めない書式・ほかの書き手は NULL）
   nonblocking_count INTEGER,         -- 止めない指摘の数（同じ）
-  parsed INTEGER CHECK (parsed IN (0, 1)), -- 1: 本文の書式を読めた・0: 読めない（件数は NULL）・NULL: 数えない書き手
+  parsed INTEGER CHECK (parsed IN (0, 1)), -- 1: 本文の書式を読めた・0: 読めない（件数は NULL）・
+                                     -- NULL: 数えない（ほかの書き手・本文の無い Pullfrog のレビュー（スレッドへの返事））
   submitted_at INTEGER
 );
 
 CREATE INDEX reviews_pr ON reviews (pr, sha);
 
 -- 5. ビュー: 1 行 = PR の版。差分の大きさ・CI のチェック（check）の結論と時間・Pullfrog の合否と指摘の件数。
---    同じ版で同じチェックが何度か終わったとき（流し直し）・レビューが何度か出たときは、いちばん後のものを出す。
+--    同じ版で同じチェックが何度か終わったとき（流し直し）・レビューが何度か出たときは、いちばん後のものを出す
+--    （レビューは、数えたもの（parsed が NULL でない）だけ。本文の無い返事は飛ばす）。
 --    チェックは名前と App で縛る（src/core/rules.ts の CI_CHECK_NAMES と github-actions・PULLFROG_CHECK_NAME と PULLFROG_APP_SLUG）。
 CREATE VIEW review_rounds AS
 WITH ci AS (
@@ -112,7 +115,7 @@ review AS (
   SELECT pr, sha, state, blocking_count, nonblocking_count, parsed,
          ROW_NUMBER() OVER (PARTITION BY pr, sha ORDER BY submitted_at DESC, id DESC) AS n
   FROM reviews
-  WHERE reviewer_kind = 'pullfrog'
+  WHERE reviewer_kind = 'pullfrog' AND parsed IS NOT NULL
 )
 SELECT
   r.pr,

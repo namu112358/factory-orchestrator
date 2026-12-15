@@ -474,6 +474,9 @@ export class Director extends DurableObject<Env> {
     // labels.gave_up_seq・gave_up_at: 受け手が書くのをあきらめた、いちばん新しい写しの番号と時刻（無い行は NULL）
     addColumn("labels", "gave_up_seq", "INTEGER");
     addColumn("labels", "gave_up_at", "INTEGER");
+    // outbox.dispatched: 「すること」を送ったか（1: 送った・0: 送らない記録・NULL: まだ決めていない。前からある行は NULL）。
+    // 送るのを D1 に書くのより先に、送り待ちの量に依らず済ませる（Issue #79。flush）
+    addColumn("outbox", "dispatched", "INTEGER");
   }
 
   /** 今の時刻。指揮が時計を読むのはここだけ（テストで差し替える） */
@@ -1192,6 +1195,7 @@ export class Director extends DurableObject<Env> {
         key.sha,
       )
       .toArray()[0];
+    const created = !revision;
     if (!revision) {
       const seq =
         this.sql
@@ -1203,7 +1207,10 @@ export class Director extends DurableObject<Env> {
       revision = {
         seq: seq + 1,
         issue,
-        run: issue === null ? null : revisionRun(this.load(issue), this.lastDone(issue), seenAt),
+        run:
+          issue === null
+            ? null
+            : revisionRun(this.load(issue), this.lastDone(issue), seenAt, this.claimedAt(issue)),
         first_seen_at: seenAt,
       };
       this.sql.exec(
@@ -1216,7 +1223,9 @@ export class Director extends DurableObject<Env> {
         revision.first_seen_at,
       );
     }
-    const sized = fact.kind === "pull" ? fact : null;
+    const sized = fact.kind === "pull" && fact.additions !== null ? fact : null;
+    // 前から知っている版で、足す中身（差分の大きさ）も無ければ、記録を積まない（送り待ちを、事実の記録で膨らませない）
+    if (!created && sized === null) return;
     this.enqueue({
       kind: "revision",
       pr: key.pr,
@@ -1229,6 +1238,20 @@ export class Director extends DurableObject<Env> {
       changedFiles: sized?.changedFiles ?? null,
       firstSeenAt: revision.first_seen_at,
     });
+  }
+
+  /** Issue の今の回を取った時刻（取られていなければ null。版を積んだ回を決めるのに使う。core の revisionRun） */
+  private claimedAt(issue: number): number | null {
+    const state = this.load(issue);
+    if (!state) return null;
+    const row = this.sql
+      .exec<{ claimed_at: number }>(
+        "SELECT claimed_at FROM claims WHERE issue = ? AND run = ?",
+        issue,
+        state.run,
+      )
+      .toArray()[0];
+    return row?.claimed_at ?? null;
   }
 
   /** Issue のいちばん新しい、終わりを受けた回（版を積んだ回を決めるのに使う。core の revisionRun） */
@@ -1510,31 +1533,76 @@ export class Director extends DurableObject<Env> {
   }
 
   /**
-   * 積んだ記録を D1 に書く。送るのは、判定した時も今も影でない「すること」だけで、D1 より先に送る口に渡す。書けた分だけ消す。
-   * 送った後に D1 に書けないと、次の書き直しで同じものをもう一度送る（受け手が Issue・回・仕事で重複を捨てる。ラベルの写しは何度しても同じ）。
+   * 積んだ記録を送り、D1 に書く。2 段に分ける（Issue #79）。
+   * 1. まだ決めていない記録（dispatched が NULL）を全部読み、判定した時も今も影でない「すること」を送る口に渡し、
+   *    送ったものに dispatched = 1、ほかに 0 を付ける。D1 より先に、送り待ちの量に依らず送る
+   *    （D1 に書けない間に記録が溜まっても、起動・ラベルの写し・Ready が待たされない）。
+   * 2. 決めた記録を 50 件ずつ D1 に書き、書けた分だけ消す（影の印は dispatched が 1 でないもの）。
+   * 送った「すること」は、D1 に書けなくても送り直さない（送る口に渡せたので）。送る口に渡せなければ例外を投げ、次に送り直す
+   * （受け手が Issue・回・仕事で重複を捨てる。ラベルの写しは何度しても同じ）。
    */
   private async flush(): Promise<void> {
     if (this.flushing) return;
     this.flushing = true;
     try {
       for (;;) {
+        await this.dispatchPending();
         const rows = this.sql
-          .exec<{ seq: number; record: string }>(
-            "SELECT seq, record FROM outbox ORDER BY seq LIMIT 50",
+          .exec<{ seq: number; record: string; dispatched: number }>(
+            `SELECT seq, record, dispatched FROM outbox
+             WHERE dispatched IS NOT NULL ORDER BY seq LIMIT 50`,
           )
           .toArray();
-        if (rows.length === 0) return;
-        const records = rows.map((row) => JSON.parse(row.record) as OutboxRecord);
-        const live = !isShadow(this.env.DIRECTOR_MODE);
-        const sent = (r: OutboxRecord) => live && r.kind === "action" && r.shadow === false;
-        const actions = records.flatMap((r) => (r.kind === "action" && sent(r) ? [r.action] : []));
-        if (actions.length > 0) await this.dispatch(actions);
-        await this.env.DB.batch(records.map((record) => this.statement(record, !sent(record))));
-        this.sql.exec("DELETE FROM outbox WHERE seq <= ?", rows[rows.length - 1].seq);
+        if (rows.length === 0) {
+          // 送っている間に積まれた記録があれば、もう 1 周する
+          if (this.undispatchedCount() === 0) return;
+          continue;
+        }
+        await this.env.DB.batch(
+          rows.map((row) =>
+            this.statement(JSON.parse(row.record) as OutboxRecord, row.dispatched !== 1),
+          ),
+        );
+        this.sql.exec(
+          "DELETE FROM outbox WHERE seq <= ? AND dispatched IS NOT NULL",
+          rows[rows.length - 1].seq,
+        );
       }
     } finally {
       this.flushing = false;
     }
+  }
+
+  /** flush の 1 段め。まだ決めていない記録の「すること」を送り、送ったかの印を付ける */
+  private async dispatchPending(): Promise<void> {
+    const rows = this.sql
+      .exec<{ seq: number; record: string }>(
+        "SELECT seq, record FROM outbox WHERE dispatched IS NULL ORDER BY seq",
+      )
+      .toArray();
+    if (rows.length === 0) return;
+    const live = !isShadow(this.env.DIRECTOR_MODE);
+    const sent: number[] = [];
+    const actions: Action[] = [];
+    for (const row of rows) {
+      const r = JSON.parse(row.record) as OutboxRecord;
+      if (live && r.kind === "action" && r.shadow === false) {
+        actions.push(r.action);
+        sent.push(row.seq);
+      }
+    }
+    if (actions.length > 0) await this.dispatch(actions);
+    for (const seq of sent) this.sql.exec("UPDATE outbox SET dispatched = 1 WHERE seq = ?", seq);
+    this.sql.exec(
+      "UPDATE outbox SET dispatched = 0 WHERE dispatched IS NULL AND seq <= ?",
+      rows[rows.length - 1].seq,
+    );
+  }
+
+  private undispatchedCount(): number {
+    return this.sql
+      .exec<{ n: number }>("SELECT COUNT(*) AS n FROM outbox WHERE dispatched IS NULL")
+      .one().n;
   }
 
   /** 出来事を受けたときの書き込み。書けなくても出来事は受けたことにし、記録は残してアラームで書き直す */

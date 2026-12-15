@@ -271,6 +271,12 @@ describe("prFact（出来事から事実を取り出す）", () => {
     );
     assert.equal(reviewerKind({ login: "other[bot]", type: "Bot" }), "other");
     assert.equal(reviewerKind({ login: "Pullfrog[bot]", type: "Bot" }), "pullfrog");
+    const reply = prFact("pull_request_review", review("pullfrog[bot]", "Bot", "  "));
+    assert.deepEqual(
+      reply?.kind === "review" && [reply.reviewerKind, reply.blocking, reply.parsed],
+      ["pullfrog", null, null],
+      "本文の無い返事は数えない（読めない書式の 0 と分ける）",
+    );
     assert.equal(
       prFact("pull_request_review", { ...review("someone", "User", ""), action: "dismissed" }),
       null,
@@ -350,6 +356,13 @@ describe("revisionRun・isCurrentPull（台帳の決まり）", () => {
       "次の回が始まっている",
     );
     assert.equal(revisionRun(outside, { run: 2, outcome: "pr-created", at: T }, T + 1000), 2);
+  });
+
+  it("受け箱の渡し直しで遅れ、出来事を受けた後に今の回が取られていたら、今の回の版にしない", () => {
+    const ai = state({ turn: "ai", run: 3, claimed: true });
+    assert.equal(revisionRun(ai, null, T, T - 1), 3);
+    assert.equal(revisionRun(ai, null, T, T), 3);
+    assert.equal(revisionRun(ai, null, T, T + 1), null);
   });
 
   it("閉じた PR より番号の大きい開いた PR があれば、今の PR ではない", () => {

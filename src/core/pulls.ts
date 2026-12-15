@@ -51,7 +51,7 @@ export type ReviewerKind = "pullfrog" | "human" | "other";
 
 /**
  * 出したレビュー 1 つ（pull_request_review の submitted だけ）。id は GitHub のレビューの ID。
- * blocking・nonblocking・parsed は countFindings の答え（Pullfrog のレビューだけ。ほかは null）
+ * blocking・nonblocking・parsed は countFindings の答え（本文のある Pullfrog のレビューだけ。ほかは null）
  */
 export type ReviewFact = {
   kind: "review";
@@ -200,7 +200,10 @@ function reviewFact(p: Json): ReviewFact | null {
   const pr = id(pull?.["number"]);
   if (review === null || reviewId === null || pr === null) return null;
   const kind = reviewerKind(review["user"]);
-  const findings = kind === "pullfrog" ? countFindings(review["body"]) : null;
+  // 本文の無い Pullfrog のレビュー（スレッドへの返事）は、判定のレビューではないので数えない（null。読めない書式と分ける）
+  const body = review["body"];
+  const blank = typeof body !== "string" || body.trim() === "";
+  const findings = kind === "pullfrog" && !blank ? countFindings(body) : null;
   const state = str(review["state"]);
   return {
     kind: "review",
@@ -260,7 +263,7 @@ const PUSHING_OUTCOMES = new Set(["pr-created", "fixed"]);
 
 /**
  * 版を積んだ回。その commit を最初に見た（seenAt）ときに、
- * 1. Issue の今の回が AI の番で取られていれば、その回。
+ * 1. Issue の今の回が AI の番で取られていれば、その回（claimedAt が分かり、seenAt より後に取られたなら null）。
  * 2. そうでなくても、Issue の今の回が `pr-created`・`fixed` で終わり、その `/done` から REVISION_GRACE_MS の内なら、その回
  *    （Routine が送った commit の Webhook が `/done` の後に届いた。次の回が始まっていれば数えない）。
  * それ以外は null（Issue を引けない・指揮の知らない Issue・取られる前・人が後から積んだ commit）
@@ -269,9 +272,13 @@ export function revisionRun(
   state: IssueState | null,
   done: RunDone | null = null,
   seenAt = 0,
+  claimedAt: number | null = null,
 ): number | null {
   if (state === null) return null;
-  if (state.turn === "ai" && state.claimed) return state.run;
+  // 受け箱の渡し直しで遅れて届き、その出来事を受けた後に今の回が取られたなら、今の回の版ではない
+  if (state.turn === "ai" && state.claimed) {
+    return claimedAt === null || claimedAt <= seenAt ? state.run : null;
+  }
   if (
     done !== null &&
     done.run === state.run &&

@@ -193,7 +193,10 @@ export async function handleGithub(request: Request, env: Env): Promise<Response
   const [inserted] = await env.DB.batch(statements);
   const duplicate = inserted.meta.changes === 0;
 
-  if (!(await tryForward(env, delivery))) return json({ error: "指揮へ渡せませんでした" }, 500);
+  // 事実だけの出来事は、指揮へ渡せなくても 200 を返す（番は動かさない。受け箱に残り、毎時の Cron が渡し直す）
+  if (!(await tryForward(env, delivery)) && turn) {
+    return json({ error: "指揮へ渡せませんでした" }, 500);
+  }
   return duplicate ? json({ stored: false, duplicate: true }) : json({ stored: true });
 }
 

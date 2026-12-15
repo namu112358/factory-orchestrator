@@ -468,4 +468,35 @@ describe("D1 への書き込みが失敗しても", () => {
     ]);
     expect(await rows("SELECT pr, seq, run FROM pr_revisions")).toEqual([{ pr, seq: 1, run: 1 }]);
   });
+
+  it("事実の記録が送り待ちに 50 件より多く溜まっても、後ろの起動の依頼は送られる", async () => {
+    const f = await Factory.create("live");
+    const issue = 7906;
+    const pr = 7917;
+    const token = await implementing(f, issue);
+    await f.webhook(pullEvent(issue, pr, "opened", f.now + 1000));
+    expect(await f.done(issue, 1, "pr-created", token)).toBe(200);
+
+    f.directorDbDown = true;
+    // 数えないチェック（番の出来事にならない）の完了が 60 件届く。どれも事実の記録を送り待ちに積む
+    for (let i = 0; i < 60; i++) {
+      await f.advance(1000);
+      await f.webhook(checkEvent(issue, pr, `lint-${i}`, "other-app", "success", f.now, SHA1));
+    }
+    const backlog = await rowsInDirector(f, "SELECT COUNT(*) AS n FROM outbox");
+    expect((backlog[0] as { n: number }).n, "送り待ちが 50 件を超える").toBeGreaterThan(50);
+
+    await f.advance(MIN);
+    await f.webhook(ci(issue, pr, "failure", f.now, SHA1));
+    expect(await f.stateOf(issue)).toMatchObject({ turn: "ai", run: 2, work: "fix" });
+    await f.advance(2 * MIN);
+    expect(f.fireQueue.map((m) => m.body)).toContainEqual({ issue, run: 2, job: "fix" });
+    await f.pump();
+    expect(f.fire.calls, "実装と直しの 2 回、起動した").toHaveLength(2);
+
+    f.directorDbDown = false;
+    await f.advance(2 * MIN);
+    expect(await rows("SELECT COUNT(*) AS n FROM check_results")).toEqual([{ n: 61 }]);
+    expect(await rowsInDirector(f, "SELECT COUNT(*) AS n FROM outbox")).toEqual([{ n: 0 }]);
+  });
 });
