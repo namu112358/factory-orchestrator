@@ -1,0 +1,150 @@
+import type { Job, StatusLabel } from "./types.ts";
+
+/** 起動の依頼（キューの中身）。Issue・回・仕事の 3 つで一意 */
+export type FireRequest = { issue: number; run: number; job: Job };
+
+/** GitHub への写し（キューの中身）。外すのが先、付けるのが後 */
+export type LabelSync = { issue: number; add: StatusLabel[]; remove: StatusLabel[] };
+
+/** Queues で遅らせられるのは 24 時間まで */
+export const MAX_DELAY_SECONDS = 24 * 60 * 60;
+
+/** 429 に Retry-After が無い・読めないときに待つ秒数 */
+export const DEFAULT_RETRY_AFTER_SECONDS = 60;
+
+/** 5xx・通信の失敗が、この回数続いたら起動をあきらめ、人の番にする */
+export const MAX_FIRE_FAILURES = 5;
+
+/** 失敗の後に待つ秒数の上限 */
+export const MAX_BACKOFF_SECONDS = 15 * 60;
+
+/** `/fire` の本文（text）の上限 */
+export const MAX_FIRE_TEXT = 65_536;
+
+const STATUS_LABELS: readonly string[] = [
+  "status:ready",
+  "status:in-progress",
+  "status:blocked-question",
+  "status:needs-human",
+];
+const JOBS: readonly string[] = ["implement", "rereview"];
+
+const positiveInt = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v >= 1;
+const asRecord = (v: unknown): Record<string, unknown> | null =>
+  typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+const labels = (v: unknown): v is StatusLabel[] =>
+  Array.isArray(v) && v.every((l) => typeof l === "string" && STATUS_LABELS.includes(l));
+
+/** 起動の依頼の鍵（指揮と D1 で 1 行にまとめる） */
+export function fireKey(r: FireRequest): string {
+  return `${r.issue}:${r.run}:${r.job}`;
+}
+
+/** キューから受けた中身が、起動の依頼の形か */
+export function isFireRequest(v: unknown): v is FireRequest {
+  const r = asRecord(v);
+  return !!r && positiveInt(r.issue) && positiveInt(r.run) && JOBS.includes(r.job as string);
+}
+
+/** キューから受けた中身が、ラベルの写しの形か */
+export function isLabelSync(v: unknown): v is LabelSync {
+  const r = asRecord(v);
+  return !!r && positiveInt(r.issue) && labels(r.add) && labels(r.remove);
+}
+
+/**
+ * `/fire` に渡す本文（text）。Issue の番号・回・`/claim` の送り先だけを入れ、指示の文は入れない
+ * （起動したセッションでは、渡した中身は信頼できないデータとして扱われる。何をするかは Routine の指示文に書く）。
+ */
+export function fireText(issue: number, run: number, claimUrl: string): string {
+  return JSON.stringify({ issue, run, claim_url: claimUrl });
+}
+
+const clampDelay = (seconds: number): number =>
+  Math.min(MAX_DELAY_SECONDS, Math.max(1, Math.ceil(seconds)));
+
+/**
+ * Retry-After を、待つ秒数に直す。1 秒から 24 時間に収める。
+ * - 0 以上の数（`120`・`1.5`）: その秒数（端数は切り上げ。24 時間より長ければ 24 時間）
+ * - HTTP の日付（英字を含む。`Wed, 21 Oct 2026 07:28:00 GMT`）: その時刻までの秒数（過ぎていれば 1 秒）
+ * - 無い・負の数（`-5`）・数でも日付でもない: 既定の秒数（DEFAULT_RETRY_AFTER_SECONDS）
+ */
+export function retryAfterSeconds(header: string | null, now: number): number {
+  const value = header?.trim() ?? "";
+  if (/^\d+(?:\.\d+)?$/.test(value)) return clampDelay(Number(value));
+  if (!/[A-Za-z]/.test(value)) return DEFAULT_RETRY_AFTER_SECONDS;
+  const at = Date.parse(value);
+  if (!Number.isFinite(at)) return DEFAULT_RETRY_AFTER_SECONDS;
+  return clampDelay((at - now) / 1000);
+}
+
+/** 失敗が failures 回続いた後に待つ秒数（30 秒から倍に延ばし、15 分で止める） */
+export function backoffSeconds(failures: number): number {
+  return Math.min(MAX_BACKOFF_SECONDS, 30 * 2 ** Math.max(0, failures - 1));
+}
+
+/** `/fire` の応答の分け方。fired: 起動した・rate-limited: 上限（待ってやり直す）・retry: 間を空けてやり直す・fatal: やり直しても無駄 */
+export type FireStatusKind = "fired" | "rate-limited" | "retry" | "fatal";
+
+export function classifyFireStatus(status: number): FireStatusKind {
+  if (status >= 200 && status < 300) return "fired";
+  if (status === 429) return "rate-limited";
+  if (status >= 500 || status === 408) return "retry";
+  return "fatal";
+}
+
+/** `/fire` の応答から、セッションの ID と URL を取り出す（無ければ null） */
+export function parseFireResponse(body: unknown): {
+  sessionId: string | null;
+  sessionUrl: string | null;
+} {
+  const r = asRecord(body);
+  const text = (v: unknown) => (typeof v === "string" && v.length > 0 ? v : null);
+  return {
+    sessionId: text(r?.claude_code_session_id),
+    sessionUrl: text(r?.claude_code_session_url),
+  };
+}
+
+/** GitHub の応答の読むところ */
+export type GithubResponse = {
+  status: number;
+  retryAfter: string | null;
+  rateLimitRemaining: string | null;
+  rateLimitReset: string | null;
+};
+
+export type GithubVerdict =
+  | { kind: "ok" }
+  | { kind: "retry"; delaySeconds: number }
+  | { kind: "fatal" };
+
+/**
+ * GitHub の応答を分ける。ラベルを外すときの 404 は「もう付いていない」なので成功に数える（同じ写しを 2 回受けても結果を同じにする）。
+ * 上限（429、残りが 0 か Retry-After 付きの 403）は Retry-After か上限が戻る時刻まで待つ。5xx は間を空けてやり直す。ほかはやり直しても無駄。
+ */
+export function classifyGithubResponse(
+  r: GithubResponse,
+  removing: boolean,
+  attempts: number,
+  now: number,
+): GithubVerdict {
+  if ((r.status >= 200 && r.status < 300) || (removing && r.status === 404)) return { kind: "ok" };
+  // 403 は、残りが 0（1 つめの上限）か、Retry-After が付いた（2 つめの上限）ときだけ上限として待つ
+  const limited =
+    r.status === 429 ||
+    (r.status === 403 && (r.rateLimitRemaining === "0" || r.retryAfter !== null));
+  if (limited) {
+    if (r.retryAfter !== null)
+      return { kind: "retry", delaySeconds: retryAfterSeconds(r.retryAfter, now) };
+    const reset = Number(r.rateLimitReset);
+    const delaySeconds =
+      Number.isFinite(reset) && reset > 0
+        ? clampDelay(reset - now / 1000)
+        : DEFAULT_RETRY_AFTER_SECONDS;
+    return { kind: "retry", delaySeconds };
+  }
+  if (r.status >= 500) return { kind: "retry", delaySeconds: backoffSeconds(attempts) };
+  return { kind: "fatal" };
+}
