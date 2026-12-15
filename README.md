@@ -243,3 +243,14 @@ Queues は、`npx wrangler queues create <名前>` で先に作ります。名�
 | `ROUTINE_FIRE_TOKEN`    | 実装の Routine を `/fire` で起動するトークン（Routine ごと）                                                                     | P3             |
 | `ROUTINE_CLAIM_KEY`     | `/claim` の鍵。Routine の環境にも同じ値を置く（指示文の案では `FACTORY_CLAIM_KEY` で読む）                                       | P3             |
 | `GITHUB_WRITE_TOKEN`    | GitHub へラベルを写すトークン（Issues の書き込み）。書き込みの権限が要るのはこれだけ。突き合わせ用の読むだけのトークンとは分ける | P3             |
+
+#### フックの知らせを有効にする（持ち主の作業）
+
+受け口をデプロイした後に、持ち主が行います。計画の文書は `docs/plans/cloudflare-factory-poc.md` です。
+
+1. Routine の環境に、環境変数 `FACTORY_SIGNAL_URL`（受け口の URL）と `FACTORY_SIGNAL_KEY`（`SIGNAL_KEY` と同じ値）を置きます。任意で `FACTORY_ISSUE`・`FACTORY_ROUND` も置けます。
+2. `.claude/settings.json` の `PostToolUse`・`Notification`・`Stop`・`SessionEnd` のそれぞれに、今ある `probe.mjs` のフックと並べて、次のコマンドのフック（`type` は `command`）を足します。
+
+```text
+node "$CLAUDE_PROJECT_DIR/.claude/hooks/notify.mjs"
+```
