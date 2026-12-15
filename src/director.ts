@@ -373,15 +373,13 @@ export class Director extends DurableObject<Env> {
         confirmed INTEGER NOT NULL DEFAULT 0,
         UNIQUE (issue, seq, label, action)
       );
-      -- 届いたラベルの出来事（人の操作もこだまも）から知っている、Issue のラベルの今の有無（Issue #70）。
-      -- label は小文字。at は、その出来事が GitHub で起きた時刻（古い出来事では上書きしない）。
+      -- 指揮に届いたいちばん新しいラベルの出来事（人の操作もこだまも）の、Issue に付いているラベルの一覧（Issue #70）。
+      -- labels は小文字の名前の JSON の配列。at は、その出来事が GitHub で起きた時刻（古い出来事では上書きしない）。
       -- 付いていると知っているラベルを付ける写しは、こだまを覚えない（core/echo.ts の expectedChanges）
       CREATE TABLE IF NOT EXISTS issue_labels (
-        issue INTEGER NOT NULL,
-        label TEXT NOT NULL,
-        present INTEGER NOT NULL,
-        at INTEGER NOT NULL,
-        PRIMARY KEY (issue, label)
+        issue INTEGER PRIMARY KEY,
+        labels TEXT NOT NULL,
+        at INTEGER NOT NULL
       );
     `);
     // 前からある指揮の表に、列を足す（行は壊さない）。
@@ -1020,15 +1018,10 @@ export class Director extends DurableObject<Env> {
    */
   private expectEchoes(sync: LabelSync, now: number): void {
     this.sql.exec("DELETE FROM echo_expected WHERE until_at < ?", now - ECHO_KEEP_MS);
-    const present = new Set(
-      this.sql
-        .exec<{ label: string }>(
-          "SELECT label FROM issue_labels WHERE issue = ? AND present = 1",
-          sync.issue,
-        )
-        .toArray()
-        .map((r) => r.label),
-    );
+    const known = this.sql
+      .exec<{ labels: string }>("SELECT labels FROM issue_labels WHERE issue = ?", sync.issue)
+      .toArray()[0];
+    const present = new Set<string>(known ? (JSON.parse(known.labels) as string[]) : []);
     for (const e of expectedChanges(sync, now, present)) {
       this.sql.exec(
         `INSERT INTO echo_expected (issue, seq, label, action, from_at, until_at)
@@ -1084,15 +1077,18 @@ export class Director extends DurableObject<Env> {
     }
   }
 
-  /** ラベルの出来事から、そのラベルの今の有無を覚える（GitHub で起きた時刻が、覚えた時刻より古ければ上書きしない） */
+  /**
+   * ラベルの出来事から、Issue に付いているラベルの一覧を覚え直す（GitHub で起きた時刻が、覚えた時刻より古ければ上書きしない）。
+   * 一覧ごと書き直すので、番の出来事にならずに指揮に届かなかったラベルの出来事の分も、次に届いた出来事で直る
+   */
   private noteLabel(delivery: Delivery, change: LabelChange): void {
+    if (!change.labels) return;
     this.sql.exec(
-      `INSERT INTO issue_labels (issue, label, present, at) VALUES (?, ?, ?, ?)
-       ON CONFLICT (issue, label) DO UPDATE SET present = excluded.present, at = excluded.at
+      `INSERT INTO issue_labels (issue, labels, at) VALUES (?, ?, ?)
+       ON CONFLICT (issue) DO UPDATE SET labels = excluded.labels, at = excluded.at
        WHERE excluded.at >= issue_labels.at`,
       delivery.issue,
-      change.label.toLowerCase(),
-      change.action === "labeled" ? 1 : 0,
+      JSON.stringify(change.labels.map((l) => l.toLowerCase())),
       delivery.event.at,
     );
   }

@@ -16,11 +16,19 @@
  */
 import type { StatusLabel } from "./types.ts";
 
-/** ラベルの出来事の中身（Issue の出来事の label.name と action） */
-export type LabelChange = { label: string; action: "labeled" | "unlabeled" };
+/**
+ * ラベルの出来事の中身（Issue の出来事の label.name と action）。labels は、その出来事の後に Issue に付いている
+ * ラベルの一覧（issue.labels。指揮が、付いているラベルを知るのに使う。前からある受け箱の行には無い）
+ */
+export type LabelChange = { label: string; action: "labeled" | "unlabeled"; labels?: string[] };
 
 /** 係が書くと覚えたラベルの変更。from〜until の間に GitHub で起きた、同じ中身の出来事を、こだまとして受け流す */
-export type ExpectedChange = LabelChange & { from: number; until: number };
+export type ExpectedChange = {
+  label: string;
+  action: "labeled" | "unlabeled";
+  from: number;
+  until: number;
+};
 
 /**
  * 写しを書き始めた時刻より前に、こだまと認める長さ（GitHub の時計と Worker の時計のずれ。GitHub の時刻は秒の精度）
@@ -47,8 +55,8 @@ export const ECHO_KEEP_MS = 7 * 24 * 60 * 60_000;
 /**
  * 写し（付けるラベル・外すラベル）を、書き始める時刻 at に覚える変更に直す。
  * 付けるのは labeled、外すのは unlabeled。もう付いているラベルを付けても、付いていないラベルを外しても、GitHub は出来事を
- * 送らないので、覚えた変更のうちこだまが来ないものもある。present は、届いたラベルの出来事から指揮が知っている「付いている」
- * ラベル（小文字）。付いていると知っているラベルを付ける変更は覚えない（こだまは来ない。覚えると、間のうちに人が外して
+ * 送らないので、覚えた変更のうちこだまが来ないものもある。present は、指揮に届いたいちばん新しいラベルの出来事の
+ * ラベルの一覧（LabelChange の labels。小文字）。付いていると知っているラベルを付ける変更は覚えない（こだまは来ない。覚えると、間のうちに人が外して
  * 付け直した操作を、こだまと取り違える）。外す変更は、書き終えたときに受け手が本当に外したものに絞る（指揮の endLabel）。
  */
 export function expectedChanges(

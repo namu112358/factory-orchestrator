@@ -249,6 +249,32 @@ describe.each(SETTINGS)("同じアカウントの操作を見分ける（$name�
     expect(await ignoredOf([again])).toEqual([null]);
   });
 
+  it("人の番のラベルの片方だけを人が外した後でも、係が後で同じラベルを写したこだまを見分ける", async () => {
+    const f = await create();
+    await implementing(f, 7011);
+    await human(f, 7011, "needs:answer");
+    await writeAndEcho(f, 7011);
+    await human(f, 7011, "needs:help");
+    // needs:answer が残るので、needs:help を外した出来事は番の出来事にならない（指揮に届かない）
+    await human(f, 7011, "needs:help", "unlabeled");
+    await human(f, 7011, "needs:answer", "unlabeled");
+    expect(await f.stateOf(7011)).toMatchObject({ turn: "ai", run: 2 });
+    await writeAndEcho(f, 7011);
+    const won = await f.claim(7011, 2);
+    await writeAndEcho(f, 7011);
+    await f.advance(5 * MIN);
+    // 回 2 が失敗で終わる → 係が needs:help を写す。そのこだまを、こだまとして見分ける
+    expect(await f.done(7011, 2, "failed", won.token as string)).toBe(200);
+    const echoes = await write(f, 7011);
+    expect(echoes.map((e) => `${e.action}:${e.label}`)).toContain("labeled:needs:help");
+    const deliveries = await deliver(
+      f,
+      echoes.filter((e) => e.label === "needs:help"),
+    );
+    expect(await ignoredOf(deliveries)).toEqual(["echo"]);
+    expect(await f.stateOf(7011)).toMatchObject({ turn: "human", run: 2 });
+  });
+
   it("人が PR を閉じる → 人の番（needs:help）。人が外した後に needs:help のこだまが届いても、待ちに戻ったまま", async () => {
     const f = await create();
     f.github.pulls.push({

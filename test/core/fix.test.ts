@@ -580,10 +580,15 @@ describe("送り手（sender）では、出来事を捨てない（#70。#53 の
     assert.deepEqual(labelChange("issues", labeled("status:ready", "shared-account")), {
       label: "status:ready",
       action: "labeled",
+      labels: ["status:ready", "implement:auto"],
     });
     assert.deepEqual(
       labelChange("issues", labeled("status:needs-human", "someone", "unlabeled")),
-      { label: "status:needs-human", action: "unlabeled" },
+      {
+        label: "status:needs-human",
+        action: "unlabeled",
+        labels: ["status:needs-human", "implement:auto"],
+      },
       "旧ラベルも名前のまま",
     );
     assert.equal(labelChange("issues", labeled("status:ready", "someone", "closed")), null);

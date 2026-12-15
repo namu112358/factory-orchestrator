@@ -396,14 +396,15 @@ function turnEventWith(
 
 /**
  * Issue のラベルの出来事の中身（付けた・外したラベルの名前と向き）。ほかの出来事は null。
- * 指揮が、係の書き込みのこだまかを見分けるのに使う（core/echo.ts）。名前は GitHub の名前のまま（旧ラベルも直さない）
+ * 指揮が、係の書き込みのこだまかを見分けるのに使う（core/echo.ts）。名前は GitHub の名前のまま（旧ラベルも直さない）。
+ * labels は、出来事の後に Issue に付いているラベルの一覧（指揮が、付いているラベルを知るのに使う）
  */
 export function labelChange(event: string, payload: unknown): LabelChange | null {
   if (event !== "issues") return null;
   const action = at(payload, "action");
   const label = str(at(payload, "label", "name"));
   if (label === null || (action !== "labeled" && action !== "unlabeled")) return null;
-  return { label, action };
+  return { label, action, labels: issueLabelNames(obj(payload) ?? {}) };
 }
 
 /**
