@@ -9,7 +9,8 @@
 --             no-permission: 書き込みの権限の無い人の、変更を求めるレビュー・fork: fork から出た PR の出来事・
 --             wrong-app: 合否のチェックの名前でも、決めた App が付けたものでない
 --   events    出来事の数
---   issues    出来事が指す Issue・PR の数（どちらも無い出来事は数えない）
+--   issues    出来事が指す Issue の数（Issue の出来事。番号の無い出来事は数えない）
+--   prs       出来事が指す PR の数（PR・チェック・レビューの出来事。Issue と PR の番号は混ぜない）
 --   first_at  最初に受けた時刻（UNIX 時刻のミリ秒）
 --   last_at   最後に受けた時刻
 --
@@ -20,7 +21,8 @@
 SELECT
   ignored AS reason,
   COUNT(*) AS events,
-  COUNT(DISTINCT COALESCE(issue, -pr)) AS issues,
+  COUNT(DISTINCT issue) AS issues,
+  COUNT(DISTINCT pr) AS prs,
   MIN(received_at) AS first_at,
   MAX(received_at) AS last_at
 FROM github_events

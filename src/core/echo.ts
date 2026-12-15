@@ -10,6 +10,8 @@
  * （echoUntil。指揮の endLabel）。付けるラベルは、届いたラベルの出来事から付いていると知っているものを覚えない
  * （それ以外は、もう付いていたかを受け手が知らないので、間を縮めるだけ）。
  * 向きの逆の出来事（係が付けたラベルを外した・外したラベルを付けた）は、こだまにしない（人の操作として扱う）。
+ * そのときは、まだこだまの来ていない覚えの間を、その出来事の時刻までに縮める（cutByOpposite。こだまが遅れた・落ちた後の
+ * 人の付け直しを、こだまと取り違えない）。
  *
  * 時刻は、出来事が GitHub で起きた時刻（core/github.ts の githubEventTime）で比べる。届いた時刻ではないので、
  * 受け箱の渡し直しで遅れて届いたこだまも見分けられる。
@@ -47,6 +49,23 @@ export const ECHO_WINDOW_MS = 3 * 60_000 + ECHO_SKEW_MS;
  */
 export function echoUntil(at: number): number {
   return at + ECHO_SKEW_MS;
+}
+
+/**
+ * 人の操作として通した出来事（こだまでない）の後に、こだまと認める間を縮める覚え。
+ * 同じラベルで向きの逆の操作が時刻 at に GitHub で起きたなら、まだこだまの来ていない係の変更は、それより前に起きている。
+ * そこで、その向きの覚えの終わりを at までにする（こだまが遅れた・落ちたときに、人の付け直しを、こだまと取り違えない）。
+ * 遅れて届く本物のこだまは、at より前に起きているので、縮めた後の間にまだ入る
+ */
+export function cutByOpposite(
+  change: LabelChange,
+  at: number,
+): { label: string; action: "labeled" | "unlabeled"; until: number } {
+  return {
+    label: change.label.toLowerCase(),
+    action: change.action === "labeled" ? "unlabeled" : "labeled",
+    until: at,
+  };
 }
 
 /** 覚えた書き込みを残す長さ（受け箱の渡し直しで遅れて届くこだまも見分けるため。こだまの時刻は GitHub で起きた時刻） */

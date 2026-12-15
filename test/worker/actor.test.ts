@@ -275,6 +275,45 @@ describe.each(SETTINGS)("同じアカウントの操作を見分ける（$name�
     expect(await f.stateOf(7011)).toMatchObject({ turn: "human", run: 2 });
   });
 
+  it("係の needs:answer のこだまが遅れている間に、人が外して付け直す → 付け直しは人の止め（実装を起動しない）", async () => {
+    const f = await create();
+    const token = await implementing(f, 7012);
+    await f.advance(5 * MIN);
+    expect(await f.done(7012, 1, "blocked", token)).toBe(200);
+    // 係が needs:answer を付ける。こだまはまだ届かない（受け箱の渡し直しに回った、など）
+    const late = await write(f, 7012);
+    expect(late.map((e) => `${e.action}:${e.label}`)).toContain("labeled:needs:answer");
+    await f.advance(10_000);
+    await human(f, 7012, "needs:answer", "unlabeled");
+    expect(await f.stateOf(7012)).toMatchObject({ turn: "ai", run: 2, claimed: false });
+    await f.advance(10_000);
+    const again = await human(f, 7012, "needs:answer");
+    expect(await ignoredOf([again])).toEqual([null]);
+    expect(await f.stateOf(7012)).toMatchObject({ turn: "human", run: 2 });
+    // 遅れたこだまが後から届いても、人の番のまま
+    const deliveries = await deliver(f, late);
+    expect(await f.stateOf(7012)).toMatchObject({ turn: "human", run: 2 });
+    expect(await ignoredOf(deliveries.slice(0, 1))).toEqual(["echo"]);
+  });
+
+  it("係の status:ready のこだまが遅れている間に、人が外して付け直す → 付け直しは人の合図（待ちに戻る）", async () => {
+    const f = await create();
+    const token = await refining(f, 7013);
+    expect(await f.done(7013, 1, "refined", token)).toBe(200);
+    const late = await write(f, 7013);
+    await f.advance(10_000);
+    await human(f, 7013, "status:ready", "unlabeled");
+    expect(await f.stateOf(7013)).toMatchObject({ turn: "human", run: 2 });
+    await f.advance(10_000);
+    const again = await human(f, 7013, "status:ready");
+    expect(await ignoredOf([again])).toEqual([null]);
+    expect(await f.stateOf(7013)).toMatchObject({ turn: "ai", run: 3, work: "implement" });
+    // 遅れたこだまは、こだまとして受け流す（番は動かない）
+    const deliveries = await deliver(f, late);
+    expect(await f.stateOf(7013)).toMatchObject({ turn: "ai", run: 3, work: "implement" });
+    expect(await ignoredOf(deliveries)).toEqual(["echo", "echo", null]);
+  });
+
   it("人が PR を閉じる → 人の番（needs:help）。人が外した後に needs:help のこだまが届いても、待ちに戻ったまま", async () => {
     const f = await create();
     f.github.pulls.push({

@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { ECHO_SKEW_MS, ECHO_WINDOW_MS, expectedChanges, findEcho } from "../../src/core/echo.ts";
+import {
+  cutByOpposite,
+  ECHO_SKEW_MS,
+  ECHO_WINDOW_MS,
+  expectedChanges,
+  findEcho,
+} from "../../src/core/echo.ts";
 import { ignoredReason } from "../../src/core/github.ts";
 import { PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME } from "../../src/core/rules.ts";
 
@@ -53,6 +59,15 @@ describe("係の書き込みのこだまを、中身で見分ける（core/echo.
   it("向きの逆の出来事（係が付けたラベルを人が外した）は、こだまにしない", () => {
     assert.equal(findEcho(expected, { label: "status:ready", action: "unlabeled" }, T), null);
     assert.equal(findEcho(expected, { label: "needs:help", action: "labeled" }, T), null);
+  });
+
+  it("向きの逆の人の操作の後は、まだこだまの来ていない覚えの間を、その時刻までに縮める", () => {
+    assert.deepEqual(cutByOpposite({ label: "Needs:Answer", action: "unlabeled" }, T + 10_000), {
+      label: "needs:answer",
+      action: "labeled",
+      until: T + 10_000,
+    });
+    assert.equal(cutByOpposite({ label: "x", action: "labeled" }, T).action, "unlabeled");
   });
 
   it("ほかのラベル・間の外で起きた出来事は、こだまにしない", () => {

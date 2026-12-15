@@ -10,6 +10,7 @@ import {
   type ReadyRequest,
 } from "./core/dispatch.ts";
 import {
+  cutByOpposite,
   ECHO_KEEP_MS,
   echoUntil,
   expectedChanges,
@@ -442,6 +443,9 @@ export class Director extends DurableObject<Env> {
         this.enqueue({ kind: "echo", deliveryId: delivery.deliveryId });
         return { duplicate: false, accepted: false };
       }
+      // 人の操作として通す。同じラベルで向きの逆の、まだこだまの来ていない覚えの間を、この出来事の時刻までに縮める
+      if (delivery.change)
+        this.cutEchoes(delivery.issue, cutByOpposite(delivery.change, delivery.event.at));
       // 順に意味のある出来事は、Issue ごとの最後の時刻より古ければ、状態を変えずに記録だけ残す（core/order.ts）
       const lastAt = this.lastAt(delivery.issue);
       const order = checkOrder(lastAt, delivery.event);
@@ -1116,6 +1120,18 @@ export class Director extends DurableObject<Env> {
       rows[index].id,
     );
     return true;
+  }
+
+  /** まだこだまの来ていない覚えのうち、ラベルと向きの合うものの終わりを、cut.until より後にしない（core の cutByOpposite） */
+  private cutEchoes(issue: number, cut: ReturnType<typeof cutByOpposite>): void {
+    this.sql.exec(
+      `UPDATE echo_expected SET until_at = MIN(until_at, ?)
+       WHERE issue = ? AND matched_delivery IS NULL AND action = ? AND lower(label) = ?`,
+      cut.until,
+      issue,
+      cut.action,
+      cut.label,
+    );
   }
 
   private loadLabel(issue: number): LabelRow | null {
