@@ -16,23 +16,24 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 
 ## 置き場
 
-| 場所                   | 置くもの                                                               |
-| ---------------------- | ---------------------------------------------------------------------- |
-| `wrangler.jsonc`       | Worker・Durable Object・Queues・D1・Cron の設定                        |
-| `src/index.ts`         | Worker の入り口（Durable Object を書き出す）                           |
-| `src/director.ts`      | 指揮の Durable Object（判定は `src/core/` を呼ぶだけ）                 |
-| `src/ingest.ts`        | 受け口（`POST /github`・`POST /signal`）                               |
-| `src/forward.ts`       | 受け箱から指揮へ渡す・渡し直す                                         |
-| `src/reconcile.ts`     | 毎時の突き合わせ（GitHub を読み、食い違いを指揮へ渡す）                |
-| `src/dispatch.ts`      | 「すること」をキューに送る・キューの受け手（`/fire`・GitHub のラベル） |
-| `src/routine.ts`       | `POST /claim`・`POST /done`                                            |
-| `src/core/`            | 番の移りと関門を決める関数・出来事を番の出来事に直す関数               |
-| `test/core/`           | `src/core/` のテスト（`node:test`）                                    |
-| `test/worker/`         | Worker のテスト（Vitest。Worker の実行環境の中で動く）                 |
-| `test/worker/support/` | 偽の `/fire`・偽の GitHub・壊す試験の台（テストと壊す試験で使い回す）  |
-| `docs/`                | 計画の文書（`plans/cloudflare-factory-poc.md`）・Routine の指示文の案  |
-| `migrations/`          | D1 のマイグレーション                                                  |
-| `test/hooks/`          | `.claude/hooks/notify.mjs` のテスト（`node:test`）                     |
+| 場所                   | 置くもの                                                                |
+| ---------------------- | ----------------------------------------------------------------------- |
+| `wrangler.jsonc`       | Worker・Durable Object・Queues・D1・Cron の設定                         |
+| `src/index.ts`         | Worker の入り口（Durable Object を書き出す）                            |
+| `src/director.ts`      | 指揮の Durable Object（判定は `src/core/` を呼ぶだけ）                  |
+| `src/ingest.ts`        | 受け口（`POST /github`・`POST /signal`）                                |
+| `src/forward.ts`       | 受け箱から指揮へ渡す・渡し直す                                          |
+| `src/reconcile.ts`     | 毎時の突き合わせ（GitHub を読み、食い違いを指揮へ渡す）                 |
+| `src/dispatch.ts`      | 「すること」をキューに送る・キューの受け手（`/fire`・GitHub のラベル）  |
+| `src/routine.ts`       | `POST /claim`・`POST /done`                                             |
+| `src/core/`            | 番の移りと関門を決める関数・出来事を番の出来事に直す関数                |
+| `test/core/`           | `src/core/` のテスト（`node:test`）                                     |
+| `test/worker/`         | Worker のテスト（Vitest。Worker の実行環境の中で動く）                  |
+| `test/worker/support/` | 偽の `/fire`・偽の GitHub・壊す試験の台（テストと壊す試験で使い回す）   |
+| `docs/`                | 計画の文書（`plans/cloudflare-factory-poc.md`）・Routine の指示文の案   |
+| `docs/jobs/`           | Routine の仕事（`job`）ごとの手順（指示文が読む。仕事を足すときはここ） |
+| `migrations/`          | D1 のマイグレーション                                                   |
+| `test/hooks/`          | `.claude/hooks/notify.mjs` のテスト（`node:test`）                      |
 
 ## 決まり
 

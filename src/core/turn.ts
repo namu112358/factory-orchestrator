@@ -6,7 +6,7 @@ type EventOf<K extends TurnEvent["type"]> = Extract<TurnEvent, { type: K }>;
 type Handler<E extends TurnEvent> = (state: IssueState, event: E) => Step;
 type Handlers = { [K in TurnEvent["type"]]: Handler<EventOf<K>> };
 
-/** まだ番を持たない Issue の状態（人の番・期限なし。人が status:ready を付けるまで動かない） */
+/** まだ番を持たない Issue の状態（人の番・期限なし。人が status:ready か refine:auto を付けるまで動かない。次の仕事は実装） */
 export function initialState(issue: number): IssueState {
   return {
     issue,
@@ -17,17 +17,70 @@ export function initialState(issue: number): IssueState {
     run: 0,
     claimed: false,
     waitingSince: null,
+    work: "implement",
   };
 }
 
 const isFixWait = (state: IssueState): boolean => state.turn === "human" && state.deadline !== null;
 
+/**
+ * 人が status:ready を付けた: 待ちの番にし、次の仕事を実装にする（整えを飛ばす）。
+ * 整えの途中で付いたとき:
+ * - 整えの待ち: 待ちの番のまま、仕事だけを実装に替える（待ち始めの時刻は変えず、並びの順を保つ）。
+ * - 整えの回が起動を待っている（まだ取られていない）: その回をやめて、実装の待ちに戻す（回は関門で上がるので、古い回の起動は受け流す）。
+ * - 整えの回を取った後: 何もしない（整えを最後まで進め、終わり方に従う。refined なら実装へ進む）。
+ */
 function onReady(state: IssueState, event: EventOf<"ready">): Step {
+  if (state.work === "refine" && state.turn === "waiting") {
+    return changed(state, { work: "implement" });
+  }
+  if (state.work === "refine" && state.turn === "ai" && !state.claimed) {
+    return moved(state, {
+      turn: "waiting",
+      work: "implement",
+      deadline: null,
+      waitingSince: event.at,
+    });
+  }
   if (state.turn !== "human" || isFixWait(state)) return unchanged(state);
-  return moved(state, { turn: "waiting", waitingSince: event.at, claimed: false });
+  return moved(state, {
+    turn: "waiting",
+    waitingSince: event.at,
+    claimed: false,
+    work: "implement",
+  });
 }
 
+/** 人が status:ready を外した。整えの待ち・整えの回には効かない（整えを止めるのは refine:auto を外したとき） */
 function onUnready(state: IssueState): Step {
+  if (state.work === "refine") return unchanged(state);
+  if (state.turn === "waiting") return moved(state, { turn: "human", waitingSince: null });
+  if (state.turn === "ai" && !state.claimed) {
+    return moved(state, { turn: "human", deadline: null });
+  }
+  return unchanged(state);
+}
+
+/**
+ * 人が refine:auto を付けた（付けて Issue を開いたときも）: 整えの待ちにする。動くのは、status:ready と同じく人の番から
+ * （直し待ちは除く）。status:ready が先に付いて実装の待ち・AI の番にあるときは何もしない（status:ready が勝つ）。
+ */
+function onRefine(state: IssueState, event: EventOf<"refine">): Step {
+  if (state.turn !== "human" || isFixWait(state)) return unchanged(state);
+  return moved(state, {
+    turn: "waiting",
+    waitingSince: event.at,
+    claimed: false,
+    work: "refine",
+  });
+}
+
+/**
+ * 人が refine:auto を外した: 整えの待ち・まだ取られていない整えの回なら、人の番に戻す（status:ready を外したときと同じ）。
+ * 整えの回を取った後は何もしない（その回は最後まで進め、終わり方に従う）。実装の仕事には効かない。
+ */
+function onUnrefine(state: IssueState): Step {
+  if (state.work !== "refine") return unchanged(state);
   if (state.turn === "waiting") return moved(state, { turn: "human", waitingSince: null });
   if (state.turn === "ai" && !state.claimed) {
     return moved(state, { turn: "human", deadline: null });
@@ -59,6 +112,8 @@ function onHeartbeat(state: IssueState, event: EventOf<"heartbeat">): Step {
  */
 function onPr(state: IssueState, event: { at: number }): Step {
   if (state.turn !== "ai" && state.turn !== "outside") return unchanged(state);
+  // 整えの仕事は PR を作らない。整えの間に開いた PR では、番を動かさない
+  if (state.work === "refine") return unchanged(state);
   return moved(state, {
     turn: "outside",
     deadline: event.at + OUTSIDE_DEADLINE_MS,
@@ -74,6 +129,7 @@ function onCiFailed(state: IssueState, event: EventOf<"ci-failed">): Step {
 
 function onReviewChanges(state: IssueState, event: EventOf<"review-changes">): Step {
   if (state.turn !== "ai" && state.turn !== "outside") return unchanged(state);
+  if (state.work === "refine") return unchanged(state);
   return moved(state, { turn: "human", claimed: false, deadline: event.at + FIX_DEADLINE_MS });
 }
 
@@ -100,6 +156,8 @@ function onFinished(state: IssueState): Step {
 const HANDLERS: Handlers = {
   ready: onReady,
   unready: onUnready,
+  refine: onRefine,
+  unrefine: onUnrefine,
   claim: onClaim,
   heartbeat: onHeartbeat,
   "pr-opened": onPr,

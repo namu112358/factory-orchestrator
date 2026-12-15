@@ -12,13 +12,13 @@ function reissue(state: IssueState, now: number, counts: Counts): Step {
     ]);
   }
   return changed(state, { run, ...counts, claimed: false, deadline: now + START_DEADLINE_MS }, [
-    fireAction(state.issue, run, "implement"),
+    fireAction(state.issue, run, state.work),
   ]);
 }
 
 /**
  * 期限切れを判定する。期限が無いか、まだ来ていなければ何もしない（accepted が false）。
- * AI の番・外の番: 同じ仕事の出し直し（回の番号を 1 つ上げる）。期限切れは 2 つに分けて数える:
+ * AI の番・外の番: 同じ仕事の出し直し（回の番号を 1 つ上げる。AI の番は台帳の次の仕事＝整えか実装、外の番はレビューの起こし直し）。期限切れは 2 つに分けて数える:
  * - 着手した後に黙った（AI の番で回を取った後の期限）: stalled。回を取っても 0 に戻らない。
  * - 着手しない（着手までの期限・外の番の期限）: expired。回を取ると 0 に戻る。
  * どちらかが続けて MAX_EXPIRED 回になったら、人の番にして status:needs-human を写す。

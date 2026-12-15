@@ -38,5 +38,11 @@ export const STATUS_LABELS: readonly StatusLabel[] = [
  */
 export const MAX_FIRE_WAIT_MS = 60 * MINUTE_MS;
 
+/**
+ * 人が付けるラベル。これが付いた Issue は、指揮が「整える仕事（refine）」から進める（Issue を開いたときに付いていても、後から付けても）。
+ * 外すと、まだ整えに着手していなければ人の番に戻す。指揮はこのラベルを写さない（付けるのも外すのも人）
+ */
+export const REFINE_LABEL = "refine:auto";
+
 /** CI のチェックの名前（.github/workflows/ci.yml のジョブ）。これらが失敗したときだけ、外の番から AI の番に戻す */
 export const CI_CHECK_NAMES: readonly string[] = ["check"];

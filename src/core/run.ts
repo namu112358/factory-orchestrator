@@ -3,10 +3,27 @@ import { changed, moved, statusAction, unchanged } from "./step.ts";
 import { decide } from "./turn.ts";
 import type { IssueState, Job, StatusLabel, Step } from "./types.ts";
 
-/** Routine の 1 回の終わり方。pr-created: PR を作った・blocked: 確認事項で止まった・failed: 失敗した */
-export type DoneOutcome = "pr-created" | "blocked" | "failed";
+/**
+ * Routine の 1 回の終わり方。pr-created: PR を作った・refined: Issue を整え終えた・blocked: 確認事項で止まった・failed: 失敗した
+ */
+export type DoneOutcome = "pr-created" | "refined" | "blocked" | "failed";
 
-export const DONE_OUTCOMES: readonly DoneOutcome[] = ["pr-created", "blocked", "failed"];
+export const DONE_OUTCOMES: readonly DoneOutcome[] = ["pr-created", "refined", "blocked", "failed"];
+
+/**
+ * 仕事ごとに受ける終わり方。blocked・failed はどの仕事でも受ける。pr-created は実装とレビューの起こし直し、refined は整えだけ。
+ * 仕事を足すときは、ここに足す（足さないと、その仕事の終わり方は合わないとして断る）。
+ */
+const OUTCOMES_BY_JOB: Readonly<Record<Job, readonly DoneOutcome[]>> = {
+  implement: ["pr-created", "blocked", "failed"],
+  rereview: ["pr-created", "blocked", "failed"],
+  refine: ["refined", "blocked", "failed"],
+};
+
+/** 終わり方が、回を取ったときの仕事に合うか（合わない `/done` は受けずに断る。Routine は failed で呼び直せる） */
+export function outcomeFits(job: Job, outcome: DoneOutcome): boolean {
+  return OUTCOMES_BY_JOB[job].includes(outcome);
+}
 
 /** `/claim` の本文。sessionId は任意（Routine のセッションの ID。OpenTelemetry の記録を回に結ぶ） */
 export type ClaimInput = { issue: number; run: number; sessionId?: string };
@@ -45,20 +62,20 @@ export function parseDoneInput(input: unknown): DoneInput | null {
   return { issue: r.issue, run: r.run, outcome: outcome as DoneOutcome };
 }
 
-/** 今の回の仕事。AI の番は実装、外の番はレビューの起こし直し。ほかの番には、Routine の仕事が無い */
+/** 今の回の仕事。AI の番は台帳の次の仕事（整えか実装）、外の番はレビューの起こし直し。ほかの番には、Routine の仕事が無い */
 export function jobOf(state: IssueState): Job | null {
-  if (state.turn === "ai") return "implement";
+  if (state.turn === "ai") return state.work;
   if (state.turn === "outside") return "rereview";
   return null;
 }
 
 /**
- * 回を取る。実装は core の `claim`（AI の番・まだ取られていない・回が今のもの）で決める。
+ * 回を取る。実装と整えは core の `claim`（AI の番・まだ取られていない・回が今のもの）で決める。
  * レビューの起こし直しは、外の番で回が今のものなら取れる（状態は変えない）。先の 1 つに絞るのは、呼ぶ側が回ごとに 1 行だけ持つことで行う。
  */
 export function claimRun(state: IssueState, run: number, at: number): Step {
   const job = jobOf(state);
-  if (job === "implement") return decide(state, { type: "claim", run, at });
+  if (job === "implement" || job === "refine") return decide(state, { type: "claim", run, at });
   if (job === "rereview" && run === state.run) return { state, actions: [], accepted: true };
   return unchanged(state);
 }
@@ -71,12 +88,26 @@ function toNeedsHuman(state: IssueState): Step {
 }
 
 /**
+ * 整え終えた: 実装の待ちにする（待ち始めは今。次の仕事を実装にし、status:ready を写す）。整えの回を取っている AI の番からだけ
+ */
+function toImplementWait(state: IssueState, at: number): Step {
+  if (state.turn !== "ai" || state.work !== "refine") return unchanged(state);
+  return moved(
+    state,
+    { turn: "waiting", work: "implement", claimed: false, deadline: null, waitingSince: at },
+    [statusAction(state.issue, "status:ready")],
+  );
+}
+
+/**
  * Routine の終わりを受ける。回が今のものでなければ何もしない。
- * PR を作った: まだ AI の番なら外の番にする（PR の出来事が先に届いていれば何もしない）。
+ * PR を作った: まだ AI の番で、仕事が実装なら外の番にする（PR の出来事が先に届いていれば何もしない）。
+ * 整え終えた: 整えの回なら、実装の待ちにする（status:ready を写す。後は今までの流れ）。
  * 確認事項で止まった: core の `blocked` と同じ。失敗した: 人の番にして status:needs-human を写す。
  */
 export function finishRun(state: IssueState, run: number, outcome: DoneOutcome, at: number): Step {
   if (run !== state.run || state.turn === "done") return unchanged(state);
+  if (outcome === "refined") return toImplementWait(state, at);
   if (outcome === "pr-created") {
     return state.turn === "ai" ? decide(state, { type: "pr-opened", at }) : unchanged(state);
   }
@@ -85,7 +116,7 @@ export function finishRun(state: IssueState, run: number, outcome: DoneOutcome, 
   return toNeedsHuman(state);
 }
 
-/** その回の起動を待っている（回が今のもの・仕事が合う・実装ならまだ取られていない）か */
+/** その回の起動を待っている（回が今のもの・仕事が合う・実装と整えならまだ取られていない）か */
 export function awaitingFire(state: IssueState, run: number, job: Job): boolean {
   if (run !== state.run || jobOf(state) !== job) return false;
   return job === "rereview" || !state.claimed;
@@ -97,14 +128,14 @@ export function fireFailed(state: IssueState, run: number, job: Job): Step {
 }
 
 const waitFor = (job: Job): number =>
-  job === "implement" ? START_DEADLINE_MS : OUTSIDE_DEADLINE_MS;
+  job === "rereview" ? OUTSIDE_DEADLINE_MS : START_DEADLINE_MS;
 
 /**
- * 起動できた（/fire が成功した）。実装の回で、まだ取られていなければ、着手の期限を起動できた時刻から数え直す
+ * 起動できた（/fire が成功した）。実装・整えの回で、まだ取られていなければ、着手の期限を起動できた時刻から数え直す
  * （起動が遅れた分だけ、セッションの持ち時間が減らないため）。
  */
 export function fireStarted(state: IssueState, run: number, job: Job, at: number): Step {
-  if (job !== "implement" || !awaitingFire(state, run, job)) return unchanged(state);
+  if (job === "rereview" || !awaitingFire(state, run, job)) return unchanged(state);
   const deadline = at + START_DEADLINE_MS;
   return deadline === state.deadline ? unchanged(state) : changed(state, { deadline });
 }
@@ -142,7 +173,8 @@ export function holdForFire(state: IssueState, job: Job, wait: FireWait, now: nu
  * ラベルの写し（付ける status:*）が、今の番に合うか。合わない写しは、書く前に古くなったもの（人が番を動かした後など）。
  * - status:in-progress: AI の番で回を取っている・外の番（PR を作った後も、着手の写しが遅れて届くことがある）
  * - status:blocked-question・status:needs-human: 人の番
- * - status:ready は、指揮が付けることは無い（人が付ける）
+ * - status:ready: 整え終えた後の、実装の待ち（関門を通った後も、まだ取られていなければ合う）。
+ *   指揮が status:ready を付けるのは、整え終えたときだけ（ほかは人が付ける）
  */
 export function labelFits(state: IssueState, label: StatusLabel): boolean {
   if (label === "status:in-progress") {
@@ -150,6 +182,12 @@ export function labelFits(state: IssueState, label: StatusLabel): boolean {
   }
   if (label === "status:blocked-question" || label === "status:needs-human") {
     return state.turn === "human";
+  }
+  if (label === "status:ready") {
+    return (
+      state.work === "implement" &&
+      (state.turn === "waiting" || (state.turn === "ai" && !state.claimed))
+    );
   }
   return false;
 }
