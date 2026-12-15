@@ -1,6 +1,8 @@
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
+import { handleGithub, handleSignal } from "../../src/ingest.ts";
+
 const URL_BASE = "https://worker.example";
 const encoder = new TextEncoder();
 
@@ -296,5 +298,48 @@ describe("POST /signal", () => {
 
     expect(response.status).toBe(400);
     expect(await countSignals(s.session_id)).toBe(0);
+  });
+});
+
+describe("秘密の値が置かれていないとき", () => {
+  it("POST /github も POST /signal も 401 で、何も入れない", async () => {
+    const unset = { ...env, GITHUB_WEBHOOK_SECRET: "", SIGNAL_KEY: "" };
+    const delivery = newDelivery();
+    const body = JSON.stringify(labeledIssue(106));
+    const github = await handleGithub(
+      new Request(`${URL_BASE}/github`, {
+        method: "POST",
+        headers: {
+          "x-github-event": "issues",
+          "x-github-delivery": delivery,
+          // 置かれているときなら通る署名でも通さない
+          "x-hub-signature-256": await sign(env.GITHUB_WEBHOOK_SECRET, body),
+        },
+        body,
+      }),
+      unset,
+    );
+    expect(github.status, "/github が 401").toBe(401);
+    expect(await countEvents(delivery), "出来事の行が無い").toBe(0);
+
+    const sessionId = `session-unset-${Date.now()}`;
+    const signal = await handleSignal(
+      new Request(`${URL_BASE}/signal`, {
+        method: "POST",
+        headers: { authorization: "Bearer ", "content-type": "application/json" },
+        body: JSON.stringify({
+          kind: "stop",
+          session_id: sessionId,
+          hook: "Stop",
+          at: "2026-12-15T01:02:03Z",
+        }),
+      }),
+      unset,
+    );
+    expect(signal.status, "/signal が 401").toBe(401);
+    const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM session_signals WHERE session_id = ?")
+      .bind(sessionId)
+      .first<{ n: number }>();
+    expect(n?.n, "知らせの行が無い").toBe(0);
   });
 });

@@ -215,6 +215,26 @@ describe("toTurnEvent（GitHub の出来事 → 番の出来事）", () => {
     }
   });
 
+  it("CI でない名前のチェックが失敗しても直さない", () => {
+    for (const name of ["review-gate", "risk", "Socket Security: Pull Request Alerts", ""]) {
+      const payload = checkPayload("failure");
+      payload.check_run.name = name;
+      assert.equal(toTurnEvent("check_run", payload, T), null, name);
+    }
+  });
+
+  it("チェックが付いた PR のうち、Issue を引けた最初のものを使う", () => {
+    const payload = checkPayload("failure");
+    payload.check_run.pull_requests = [
+      { number: 11, head: { ref: "feat/other" } },
+      { number: 12, head: { ref: "claude/issue-9-x" } },
+    ];
+    assert.deepEqual(toTurnEvent("check_run", payload, T), {
+      issue: 9,
+      event: { type: "ci-failed", at: T },
+    });
+  });
+
   it("変更を求めるレビュー → review-changes", () => {
     assert.deepEqual(toTurnEvent("pull_request_review", reviewPayload("changes_requested"), T), {
       issue: 7,

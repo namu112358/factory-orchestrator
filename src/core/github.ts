@@ -1,3 +1,4 @@
+import { CI_CHECK_NAMES } from "./rules.ts";
 import type { TurnEvent } from "./types.ts";
 
 /**
@@ -159,8 +160,11 @@ function fromCheckRun(p: Json, time: number): IssueTurnEvent | null {
   if (p["action"] !== "completed" || !FAILED_CONCLUSIONS.has(str(run?.["conclusion"]) ?? "")) {
     return null;
   }
+  if (!CI_CHECK_NAMES.includes(str(run?.["name"]) ?? "")) return null;
   const prs = run?.["pull_requests"];
-  const issue = Array.isArray(prs) ? issueOfBranch(at(prs[0], "head", "ref")) : null;
+  const issue = Array.isArray(prs)
+    ? (prs.map((pr) => issueOfBranch(at(pr, "head", "ref"))).find((n) => n !== null) ?? null)
+    : null;
   return issue === null ? null : { issue, event: { type: "ci-failed", at: time } };
 }
 
@@ -177,9 +181,9 @@ function fromReview(p: Json, time: number): IssueTurnEvent | null {
  * GitHub の出来事を、指揮が受ける番の出来事に直す。直せない出来事は null（「無し」）。time は受けた時刻（UNIX 時刻のミリ秒）。
  * - issues: status:ready を付けた → ready、外した → unready、status:blocked-question を付けた → blocked、閉じた → closed
  * - pull_request: 開いた → pr-opened、Ready にした → pr-ready、マージされた → merged
- * - check_run: 終わって failure か timed_out → ci-failed
+ * - check_run: CI のチェック（rules.ts の CI_CHECK_NAMES）が終わって failure か timed_out → ci-failed。ほかの名前のチェックは直さない
  * - pull_request_review: 変更を求めた → review-changes
- * PR から Issue は、PR のブランチの名前（`claude/issue-<番号>`）で引く。引けなければ null。
+ * PR から Issue は、PR のブランチの名前（`claude/issue-<番号>`）で引く（チェックは、付いた PR のうち引けた最初のもの）。引けなければ null。
  * 通ったレビュー（review-passed）は、人が確かめる PR かを出来事だけでは決められないので、直さない。
  */
 export function toTurnEvent(event: string, payload: unknown, time: number): IssueTurnEvent | null {
