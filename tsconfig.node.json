@@ -13,5 +13,5 @@
     "erasableSyntaxOnly": true,
     "types": ["node"]
   },
-  "include": ["vitest.config.ts", "src/core/**/*.ts", "test/core/**/*.ts"]
+  "include": ["vitest.config.ts", "src/core/**/*.ts", "test/core/**/*.ts", "test/hooks/**/*.ts"]
 }
