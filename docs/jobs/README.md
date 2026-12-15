@@ -8,6 +8,7 @@
 | ----------- | ---------------------------- | ----------------------------------------------------------------- | -------------------------------------- |
 | `refine`    | [refine.md](refine.md)       | `refine:auto` の付いた Issue が関門を通った（期限切れの出し直し） | `refined`・`blocked`・`failed`         |
 | `implement` | [implement.md](implement.md) | `status:ready` の付いた Issue が関門を通った・整え終えた後        | `pr-created`・`blocked`・`failed`      |
+| `fix`       | [fix.md](fix.md)             | 外の番で、Pullfrog の合否か CI が失敗した（期限切れの出し直し）   | `fixed`・`blocked`・`failed`           |
 | `rereview`  | [rereview.md](rereview.md)   | PR を作った後（外の番）の期限が切れた                             | `pr-created`・`blocked`・`failed`      |
 
 仕事に合わない終わり方（例: `refine` の回の `pr-created`）は、Worker が 409 で受けません。そのときは、同じ合言葉で `failed` を送り直せます。
@@ -36,6 +37,26 @@
 - 整えの AI の番の間に、PR やレビューの出来事が来ても、番を動かしません（整えは PR を作らない）。
 - 指揮が写した `status:ready` の Webhook が戻ってきても、実装の待ち・実装の AI の番は動きません。
 - 毎時の突き合わせは、Webhook を落としたときのために、`refine:auto` を見ます。まだ着手していない人の番の Issue に `refine:auto` があれば整えの待ちへ、整えの待ちで `refine:auto` が無ければ人の番へ、`status:ready` があれば実装の待ちへ直します。整え終えて指揮が写した `status:ready` を GitHub にまだ書いていない間（影の間・キューの遅れ）は、`status:ready` が無くても人の番に戻さず、記録（`ready-unwritten`）だけにします。
+
+## 直す仕事の流れ（Issue #51）
+
+1. 実装の Routine が、draft でない PR を作り、`/done` を `pr-created` で呼ぶ（PR を開いた出来事が先なら、それで）。指揮は外の番にする（期限 30 分。切れたらレビューを起こし直す `rereview`）。
+2. Pullfrog がレビューし、チェック `pullfrog-approval` を付ける。CI のチェック `check` も流れる。
+3. どちらかが失敗する（変更を求めるレビューが付いたときも）と、指揮は AI の番にし、仕事を `fix` にして、回を 1 つ上げて Routine を起動する（関門は通さない。外の番も AI の番も同じ枠を使う）。
+4. Routine（[fix.md](fix.md)）は、PR のブランチを取り、指摘と落ちた検査を直してブランチに送り、指摘のスレッドに返事を書いて、`/done` を `fixed` で呼ぶ。指揮は外の番に戻す（期限 30 分）。
+5. 2〜4 をくり返す。直しが 3 回（`MAX_FIXES`）続いた後に、また失敗したら、指揮は人の番にし、`status:needs-human` を写す。
+6. `pullfrog-approval` が成功したら、指揮は外の番のまま、マージを待つ（期限 60 分。`MERGE_DEADLINE_MS`）。Mergify（`.mergify.yml`）が、`check` と `pullfrog-approval` の成功を見て squash でマージする。マージされると、指揮は「終わり」にし、関門が次の Issue を通す。マージ待ちの期限が切れたら（Mergify が入れない・CI が終わらない）、起こし直さずに人の番にして `status:needs-human` を写す。
+
+決めたこと:
+
+- 合否は `pullfrog-approval`（Pullfrog の App、slug `pullfrog` が付けたものだけ）で読む。名前と slug は `src/core/rules.ts` にある。`pullfrog`（実行そのもののチェック）は数えない。`pullfrog-approval` が無く `pullfrog` だけが成功したときは、通ったとしない（外の番の期限で起こし直し、2 回で人の番）。
+- 「指摘あり」は、`pullfrog-approval` の失敗（`failure`・`timed_out`）と、変更を求めるレビュー（`changes_requested`）の両方で受ける。指摘が無いときのレビューの種類（`APPROVED`・`COMMENTED`）は、どちらも番を動かさない。
+- 直しの回数（台帳の `fixes`）は、関門を通って新しく着手するときに 0 に戻す。直した後に通っても戻さない（1 つの PR で 3 回まで）。
+- 古い回の `fixed`（期限切れで出し直した後に届いた）は、回の番号が合わないので受け流す。
+- 直しの AI の番の間に届いた、もう 1 つの失敗・PR の出来事は受け流す（その回の直しが読む・自分の `fixed` で外の番に戻す）。
+- 直しの期限は、実装と同じ値（着手まで 15 分・取った後は 3 時間で、生存の知らせで延びる。黙ったら出し直し、2 回で人の番）。
+
+分かっていないこと: Pullfrog が止める指摘を出したときに、`pullfrog-approval` が `failure` になるか、レビューの種類が `CHANGES_REQUESTED` になるか（両方を受ける形にしてある）。直しの前の結果（古いコミットの検査）が、`fixed` の後に遅れて届くと、それで動く（失敗なら直しがもう 1 回、成功ならマージ待ちになり Mergify が入れなければ期限で人の番）。通しの試しで確かめてから絞る。
 
 ## 仕事を足すとき
 

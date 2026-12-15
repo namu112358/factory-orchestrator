@@ -58,6 +58,9 @@
     "WORKER_PUBLIC_URL": "https://routines-metrics.example.workers.dev",
     // 仮: 突き合わせで読み、ラベルを写すリポジトリ（owner/name）
     "GITHUB_REPOSITORY": "",
+    // 仮: 指揮がラベルを写すアカウント（GITHUB_WRITE_TOKEN の持ち主）の login。Webhook の送り手がこれなら、指揮の書き込みとして
+    // 番の出来事にしない（遅れて届いた status:ready で、人の番に戻った Issue を待ちに戻さない）。空のときは見分けない
+    "GITHUB_WRITE_LOGIN": "",
     "GITHUB_API_URL": "https://api.github.com",
   },
 

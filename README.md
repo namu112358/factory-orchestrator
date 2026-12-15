@@ -93,19 +93,20 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 - GitHub の API が失敗した・上限に当たった（429、または 403 で `x-ratelimit-remaining` が 0）ときは、その回を諦め、指揮には何も渡しません（`reconcile_runs` の `status` が `failed`・`rate-limited`）。
 - `GITHUB_READ_TOKEN` か `GITHUB_REPOSITORY` が無いときは、GitHub を読まずに飛ばし、`status` を `skipped` にして残します。
 
-| 指揮の番                                   | GitHub の姿                                                                                                  | 扱い     | 渡す出来事                      |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------ | -------- | ------------------------------- |
-| 終わりでない（指揮が知っている Issue）     | 紐づく PR がマージされた                                                                                     | 直す     | `merged`                        |
-| 終わりでない（指揮が知っている Issue）     | Issue が閉じた（1 件ずつ読み直して確かめたもの）                                                             | 直す     | `closed`                        |
-| 待ち                                       | `status:blocked-question` がある                                                                             | 直す     | `blocked`                       |
-| 待ち                                       | `status:ready` が無い                                                                                        | 直す     | `unready`                       |
-| 人（一度も着手していない）・指揮が知らない | `status:ready` があり、開いた PR が無い                                                                      | 直す     | `ready`                         |
-| 人（着手したことがある）                   | `status:ready` があり、開いた PR が無く、指揮のいちばん新しいラベルの写しを、GitHub を読む前に書き終えている | 直す     | `ready`（理由は `ready-again`） |
-| 人（着手したことがある・直し待ち）         | `status:ready` がある（上のほか。影の間・写しを書き終える前）                                                | 記録だけ | —                               |
-| 人・指揮が知らない・待ち                   | `status:ready` があり、開いた PR がある                                                                      | 記録だけ | —                               |
-| AI・外                                     | `status:blocked-question` がある                                                                             | 記録だけ | —                               |
-| 外                                         | 開いた PR が無い／CI のチェックが失敗した                                                                    | 記録だけ | —                               |
-| 終わり                                     | Issue が開いている                                                                                           | 記録だけ | —                               |
+| 指揮の番                                   | GitHub の姿                                                                                                  | 扱い     | 渡す出来事                        |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------ | -------- | --------------------------------- |
+| 終わりでない（指揮が知っている Issue）     | 紐づく PR がマージされた                                                                                     | 直す     | `merged`                          |
+| 終わりでない（指揮が知っている Issue）     | Issue が閉じた（1 件ずつ読み直して確かめたもの）                                                             | 直す     | `closed`                          |
+| 待ち                                       | `status:blocked-question` がある                                                                             | 直す     | `blocked`                         |
+| 待ち                                       | `status:ready` が無い                                                                                        | 直す     | `unready`                         |
+| 人（一度も着手していない）・指揮が知らない | `status:ready` があり、開いた PR が無い                                                                      | 直す     | `ready`                           |
+| 人（着手したことがある）                   | `status:ready` があり、開いた PR が無く、指揮のいちばん新しいラベルの写しを、GitHub を読む前に書き終えている | 直す     | `ready`（理由は `ready-again`）   |
+| 人（着手したことがある・直し待ち）         | `status:ready` がある（上のほか。影の間・写しを書き終える前）                                                | 記録だけ | —                                 |
+| 人（整えが止まった後）                     | `refine:auto` があり、`status:*` も開いた PR も無く、指揮のいちばん新しい写しを書き終えている（#51）         | 直す     | `refine`（理由は `refine-again`） |
+| 人・指揮が知らない・待ち                   | `status:ready` があり、開いた PR がある                                                                      | 記録だけ | —                                 |
+| AI・外                                     | `status:blocked-question` がある                                                                             | 記録だけ | —                                 |
+| 外                                         | 開いた PR が無い／CI のチェックが失敗した                                                                    | 記録だけ | —                                 |
+| 終わり                                     | Issue が開いている                                                                                           | 記録だけ | —                                 |
 
 着手したことのある Issue の `status:ready` は、指揮の写し（どれも `status:ready` を外す）を書き終えた後に残っていれば、人が付け直したものです。そうでないもの（影の間はラベルを写さない・写しをまだ書けていない）は、前から残っているものと見分けられないので、記録だけにします。
 
@@ -276,13 +277,14 @@ npx wrangler d1 execute routines-metrics --remote --file=queries/phase-durations
 
 #### `wrangler.jsonc` の仮の値を置き換える
 
-| 項目                          | 今の値                | 置き換える値                                                         |
-| ----------------------------- | --------------------- | -------------------------------------------------------------------- |
-| `account_id`                  | 0 が 32 個            | Cloudflare のアカウントの ID                                         |
-| `d1_databases[0].database_id` | 0 の UUID             | `npx wrangler d1 create routines-metrics` が返す ID                  |
-| `vars.ROUTINE_FIRE_URL`       | `trig_` の後ろが 0    | 実装の Routine の `/fire` の URL（壊す試験では偽の `/fire` の URL）  |
-| `vars.WORKER_PUBLIC_URL`      | `example.workers.dev` | この Worker の URL（`/fire` の本文に `/claim` の送り先として入れる） |
-| `vars.GITHUB_REPOSITORY`      | 空                    | 突き合わせで読み、ラベルを写すリポジトリ（`owner/name`）             |
+| 項目                          | 今の値                | 置き換える値                                                                                                      |
+| ----------------------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `account_id`                  | 0 が 32 個            | Cloudflare のアカウントの ID                                                                                      |
+| `d1_databases[0].database_id` | 0 の UUID             | `npx wrangler d1 create routines-metrics` が返す ID                                                               |
+| `vars.ROUTINE_FIRE_URL`       | `trig_` の後ろが 0    | 実装の Routine の `/fire` の URL（壊す試験では偽の `/fire` の URL）                                               |
+| `vars.WORKER_PUBLIC_URL`      | `example.workers.dev` | この Worker の URL（`/fire` の本文に `/claim` の送り先として入れる）                                              |
+| `vars.GITHUB_REPOSITORY`      | 空                    | 突き合わせで読み、ラベルを写すリポジトリ（`owner/name`）                                                          |
+| `vars.GITHUB_WRITE_LOGIN`     | 空                    | `GITHUB_WRITE_TOKEN` の持ち主の login。送り手がこれの status:* の出来事を、番の出来事にしない（空なら見分けない） |
 
 `vars.ROUTINE_FIRE_BETA`（`/fire` に付ける beta のヘッダ。空にすると付けない）と `vars.GITHUB_API_URL` は、そのままで使えます。
 

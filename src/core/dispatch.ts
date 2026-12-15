@@ -30,7 +30,7 @@ const STATUS_LABELS: readonly string[] = [
   "status:blocked-question",
   "status:needs-human",
 ];
-const JOBS: readonly string[] = ["implement", "refine", "rereview"];
+const JOBS: readonly string[] = ["implement", "refine", "fix", "rereview"];
 
 const positiveInt = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v >= 1;

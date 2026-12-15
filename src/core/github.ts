@@ -1,4 +1,10 @@
-import { CI_CHECK_NAMES, REFINE_LABEL } from "./rules.ts";
+import {
+  CI_CHECK_NAMES,
+  PULLFROG_APP_SLUG,
+  PULLFROG_CHECK_NAME,
+  REFINE_LABEL,
+  STATUS_LABELS,
+} from "./rules.ts";
 import type { TurnEvent } from "./types.ts";
 
 /**
@@ -30,6 +36,12 @@ export type TaskLabels = {
 
 /** 番の出来事と、それが指す Issue の番号 */
 export type IssueTurnEvent = { issue: number; event: TurnEvent };
+
+/**
+ * 出来事の読み方の設定。selfLogin: 指揮がラベルを写すときの GitHub のアカウント（GITHUB_WRITE_TOKEN の持ち主）の login。
+ * 空・無いときは、指揮の書き込みを見分けない。
+ */
+export type TurnEventOptions = { selfLogin?: string | null };
 
 const READY_LABEL = "status:ready";
 const BLOCKED_LABEL = "status:blocked-question";
@@ -126,6 +138,15 @@ export function issueOfBranch(ref: unknown): number | null {
   return match ? num(Number(match[1])) : null;
 }
 
+/**
+ * 出来事の送り手（sender.login）が、指揮の書き込みに使うアカウントか。selfLogin が空なら、いつも false。
+ * GitHub の login は大文字と小文字を区別しないので、そろえて比べる。
+ */
+export function isOwnSender(sender: string | null, selfLogin: string | null | undefined): boolean {
+  if (!selfLogin || sender === null) return false;
+  return sender.toLowerCase() === selfLogin.toLowerCase();
+}
+
 /** Issue に付いているラベルの名前（Issue の出来事の本文の issue.labels） */
 function issueLabelNames(p: Json): string[] {
   const raw = at(p, "issue", "labels");
@@ -134,11 +155,14 @@ function issueLabelNames(p: Json): string[] {
     : [];
 }
 
-function fromIssues(p: Json, time: number): IssueTurnEvent | null {
+function fromIssues(p: Json, time: number, options: TurnEventOptions): IssueTurnEvent | null {
   const issue = num(at(p, "issue", "number"));
   if (issue === null) return null;
   const action = p["action"];
   const label = str(at(p, "label", "name"));
+  // 指揮が写した status:* の出来事は、番の出来事にしない（指揮はもう知っている。遅れて届くと、人の番に戻った Issue を待ちに戻す）
+  const own = isOwnSender(str(at(p, "sender", "login")), options.selfLogin);
+  if (own && label !== null && (STATUS_LABELS as readonly string[]).includes(label)) return null;
   if (action === "opened" && issueLabelNames(p).includes(REFINE_LABEL)) {
     return { issue, event: { type: "refine", at: time } };
   }
@@ -172,17 +196,40 @@ function fromPullRequest(p: Json, time: number): IssueTurnEvent | null {
   return null;
 }
 
-function fromCheckRun(p: Json, time: number): IssueTurnEvent | null {
-  const run = obj(p["check_run"]);
-  if (p["action"] !== "completed" || !FAILED_CONCLUSIONS.has(str(run?.["conclusion"]) ?? "")) {
-    return null;
-  }
-  if (!CI_CHECK_NAMES.includes(str(run?.["name"]) ?? "")) return null;
+/** チェックが付いた PR のうち、ブランチの名前から Issue を引けた最初のもの */
+function checkIssue(run: Json | null): number | null {
   const prs = run?.["pull_requests"];
-  const issue = Array.isArray(prs)
+  return Array.isArray(prs)
     ? (prs.map((pr) => issueOfBranch(at(pr, "head", "ref"))).find((n) => n !== null) ?? null)
     : null;
-  return issue === null ? null : { issue, event: { type: "ci-failed", at: time } };
+}
+
+/** Pullfrog の合否のチェック（名前が PULLFROG_CHECK_NAME で、App の slug が PULLFROG_APP_SLUG）か */
+export function isPullfrogApproval(run: unknown): boolean {
+  return (
+    str(at(run, "name")) === PULLFROG_CHECK_NAME &&
+    str(at(run, "app", "slug")) === PULLFROG_APP_SLUG
+  );
+}
+
+/** 終わったチェックを番の出来事に直す（時刻と Issue は後で足す）。数えないチェック・結論なら null */
+function checkEvent(run: Json | null, time: number): TurnEvent | null {
+  const conclusion = str(run?.["conclusion"]) ?? "";
+  const failed = FAILED_CONCLUSIONS.has(conclusion);
+  if (CI_CHECK_NAMES.includes(str(run?.["name"]) ?? "")) {
+    return failed ? { type: "ci-failed", at: time } : null;
+  }
+  if (!isPullfrogApproval(run)) return null;
+  if (failed) return { type: "review-changes", at: time };
+  return conclusion === "success" ? { type: "review-passed", humanCheck: false, at: time } : null;
+}
+
+function fromCheckRun(p: Json, time: number): IssueTurnEvent | null {
+  if (p["action"] !== "completed") return null;
+  const run = obj(p["check_run"]);
+  const event = checkEvent(run, time);
+  const issue = event === null ? null : checkIssue(run);
+  return event === null || issue === null ? null : { issue, event };
 }
 
 function fromReview(p: Json, time: number): IssueTurnEvent | null {
@@ -197,19 +244,27 @@ function fromReview(p: Json, time: number): IssueTurnEvent | null {
 /**
  * GitHub の出来事を、指揮が受ける番の出来事に直す。直せない出来事は null（「無し」）。time は出来事の時刻（UNIX 時刻のミリ秒。受け口は githubEventTime、読めなければ受けた時刻を渡す）。
  * - issues: status:ready を付けた → ready、外した → unready、status:blocked-question を付けた → blocked、閉じた → closed、
- *   refine:auto を付けた・付けて開いた → refine、外した → unrefine
+ *   refine:auto を付けた・付けて開いた → refine、外した → unrefine。
+ *   ただし、指揮が写した status:* の出来事（送り手が options.selfLogin）は直さない
  * - pull_request: 開いた → pr-opened、Ready にした → pr-ready、マージされた → merged
- * - check_run: CI のチェック（rules.ts の CI_CHECK_NAMES）が終わって failure か timed_out → ci-failed。ほかの名前のチェックは直さない
- * - pull_request_review: 変更を求めた → review-changes
+ * - check_run: CI のチェック（rules.ts の CI_CHECK_NAMES）が終わって failure か timed_out → ci-failed。
+ *   Pullfrog の合否（rules.ts の PULLFROG_CHECK_NAME。App の slug が PULLFROG_APP_SLUG のものだけ）が終わって success → review-passed
+ *   （人が確かめる PR ではない、として読む）、failure か timed_out → review-changes。ほかのチェック（Pullfrog の実行そのものの
+ *   `pullfrog` を含む）は直さない
+ * - pull_request_review: 変更を求めた → review-changes（承認・コメントだけのレビューは直さない。合否はチェックで読む）
  * PR から Issue は、PR のブランチの名前（`claude/issue-<番号>`）で引く（チェックは、付いた PR のうち引けた最初のもの）。引けなければ null。
- * 通ったレビュー（review-passed）は、人が確かめる PR かを出来事だけでは決められないので、直さない。
  */
-export function toTurnEvent(event: string, payload: unknown, time: number): IssueTurnEvent | null {
+export function toTurnEvent(
+  event: string,
+  payload: unknown,
+  time: number,
+  options: TurnEventOptions = {},
+): IssueTurnEvent | null {
   const p = obj(payload);
   if (p === null) return null;
   switch (event) {
     case "issues":
-      return fromIssues(p, time);
+      return fromIssues(p, time, options);
     case "pull_request":
       return fromPullRequest(p, time);
     case "check_run":

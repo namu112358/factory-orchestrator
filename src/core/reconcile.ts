@@ -42,6 +42,7 @@ export type Finding = {
 
 const READY = "status:ready";
 const BLOCKED = "status:blocked-question";
+const NEEDS_HUMAN = "status:needs-human";
 const FAILED = new Set(["failure", "timed_out"]);
 
 type Json = Record<string, unknown>;
@@ -173,6 +174,26 @@ const neverStarted = (s: IssueState): boolean =>
   s.turn === "human" && s.run === 0 && s.deadline === null;
 
 /**
+ * 指揮のいちばん新しいラベルの写しを、GitHub を読む前に書き終えているか（settledAt はその時刻。影の間・まだなら undefined）。
+ * 書き終えた後に残っているラベルは、人が付けた（付け直した）ものと読める。
+ */
+const settledBefore = (settledAt: number | undefined, at: number): boolean =>
+  settledAt !== undefined && settledAt <= at;
+
+/**
+ * 整えが止まった後（人の番・前の仕事が整え）に、人が refine:auto を付け直したと読めるか。
+ * refine:auto は指揮が外さないので、付いていることだけでは付け直しと見分けられない。指揮が止めたときに写した
+ * status:blocked-question・status:needs-human を人が外していて（質問に答えた）、status:ready も無いときだけ、付け直したと読む。
+ */
+const refineAgain = (state: IssueState, labels: readonly string[]): boolean =>
+  state.work === "refine" &&
+  state.run > 0 &&
+  labels.includes(REFINE_LABEL) &&
+  !labels.includes(READY) &&
+  !labels.includes(BLOCKED) &&
+  !labels.includes(NEEDS_HUMAN);
+
+/**
  * 指揮が自分で写した status:ready（整え終えたとき）を、GitHub を読む前に書き終えていないか。
  * ownReady の値は、その写しを書き終えた時刻（まだなら null）。指揮のいちばん新しい写しが status:ready でなければ、表に無い。
  */
@@ -218,12 +239,18 @@ function judge(
       if (!ready && !blocked && refine && neverStarted(state) && openPrs.length === 0) {
         return fix(state, "refine", { type: "refine", at });
       }
+      // 整えが止まった後に、人が refine:auto を付け直した（ready-again と同じく、指揮のいちばん新しい写しを書き終えた後だけ）
+      if (refineAgain(state, view.labels) && openPrs.length === 0 && state.deadline === null) {
+        return settledBefore(settledAt, at)
+          ? fix(state, "refine-again", { type: "refine", at })
+          : record(state, "refine-after-start");
+      }
       if (!ready || blocked) return null;
       if (openPrs.length > 0) return record(state, "ready-with-pr");
       if (neverStarted(state)) return fix(state, "ready", { type: "ready", at });
       // 着手したことがある Issue は、指揮のいちばん新しい写し（status:ready を外す）を GitHub に書き終えた後に、
       // 人が付け直した status:ready だけを直す（書く前・影の間に残っている status:ready は、付け直しと見分けられない）
-      if (settledAt !== undefined && settledAt <= at) {
+      if (settledBefore(settledAt, at)) {
         return fix(state, "ready-again", { type: "ready", at });
       }
       return record(state, "ready-after-start");
@@ -248,8 +275,12 @@ function judge(
  * - 整えの待ちで、status:ready がある → ready（実装へ。整えを飛ばす）。refine:auto が無い → unrefine
  * - まだ一度も着手していない人の番で、refine:auto があり、status:ready・status:blocked-question・開いた PR が無い → refine
  * - まだ一度も着手していない人の番（指揮が知らない Issue を含む）で、status:ready があり、開いた PR が無い → ready
- * - 着手したことのある人の番で、status:ready があり、開いた PR が無く、指揮のいちばん新しい写し（どの写しも status:ready を外す）を
- *   GitHub を読む前に書き終えている → ready-again（人が付け直した。Webhook を落としても 1 時間以内に番が合う）
+ * - 着手したことのある人の番で、status:ready があり、開いた PR が無く、指揮のいちばん新しい写し（人の番にするときの写し
+ *   status:blocked-question・status:needs-human は、どれも status:ready を外す）を GitHub を読む前に書き終えている
+ *   → ready-again（人が付け直した。Webhook を落としても 1 時間以内に番が合う）
+ * - 整えが止まった後の人の番（前の仕事が整え）で、refine:auto があり、status:ready・status:blocked-question・
+ *   status:needs-human・開いた PR が無く、指揮のいちばん新しい写しを GitHub を読む前に書き終えている → refine-again
+ *   （人が質問に答えて refine:auto を付け直した。書き終える前は記録 refine-after-start だけ）
  * AI の番・外の番は、GitHub の姿だけを根拠に巻き戻さない（指揮のほうが新しいことがある。影の間はラベルを写さないので、
  * ラベルが指揮の番に追いつかないこともある）。食い違いは記録だけにする。
  * 直す出来事が decide で受けられないときも、記録だけにする（理由に `:not-accepted` を付ける）。

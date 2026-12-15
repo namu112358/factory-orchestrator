@@ -47,6 +47,14 @@
 
    本文がもうこの形で、直すところが無ければ、書き換えずに終えてかまいません。
 
+   本文の書き換えは、`gh api` の PATCH で行います（`gh issue edit` は使えないことがあります）。本文は、ファイルに書いてから渡すと、改行や記号が崩れません。題・ラベルは渡しません（本文だけを変える）。
+
+   ```bash
+   gh api -X PATCH "repos/{owner}/{repo}/issues/$ISSUE" -F "body=@/tmp/issue-body.md"
+   ```
+
+   `-F` の `@` はファイルの中身を渡します。答えの `body` が、書いた中身と同じことを確かめます。質問のコメントは `gh api -X POST "repos/{owner}/{repo}/issues/$ISSUE/comments" -F "body=@/tmp/questions.md"` で書きます。
+
 5. 書き換えたら、`refined` で終えます。
 
 ## 終わり方

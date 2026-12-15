@@ -3,14 +3,15 @@ export type Turn = "ai" | "outside" | "human" | "waiting" | "done";
 
 /**
  * AI の番で Routine に頼む仕事（台帳に持つ「次に起動する仕事」）。
- * refine: Issue の本文を着手できる形に整える（ラベル refine:auto で始まる）・implement: 実装する（今までの流れ）。
+ * refine: Issue の本文を着手できる形に整える（ラベル refine:auto で始まる）・implement: 実装する（今までの流れ）・
+ * fix: PR の指摘と落ちた検査を直す（外の番で Pullfrog の合否か CI が失敗したとき）。
  * 前からある台帳の行は、implement として読む。
  */
-export type Work = "refine" | "implement";
+export type Work = "refine" | "implement" | "fix";
 
 /**
  * Routine に頼む仕事。implement: 実装（出し直しも同じ）・refine: Issue を整える（出し直しも同じ）・
- * rereview: レビューの起こし直し（外の番の期限切れ）。仕事を足すときは、ここと docs/jobs/ に手順のファイルを足す
+ * fix: 指摘と落ちた検査の直し（出し直しも同じ）・rereview: レビューの起こし直し（外の番の期限切れ）。仕事を足すときは、ここと docs/jobs/ に手順のファイルを足す
  */
 export type Job = Work | "rereview";
 
@@ -23,7 +24,7 @@ export type StatusLabel =
 
 /**
  * Issue ごとの状態。保存しやすいよう、素の値だけで持つ。時刻は UNIX 時刻のミリ秒。
- * deadline: 期限（無ければ null）。人の番で期限があるのは、Pullfrog の指摘（P0・P1）の直し待ちのときだけ。
+ * deadline: 期限（無ければ null）。人の番で期限があるのは、前の決まり（#51 より前）で作った直し待ちの行だけ（今の決まりは作らない）。
  * expired: 続いた「着手しない」期限切れの回数（着手までの期限・外の番の期限）。回を取ったとき・出来事で番が移ったときに 0 に戻す。
  * stalled: 続いた「着手した後に黙った」期限切れの回数（AI の番で回を取った後の期限）。回を取っても 0 に戻さず、番が移ったときだけ戻す
  *   （取る → 黙る → 出し直し → 取る → 黙る、の輪を 2 回で止めるため）。
@@ -31,7 +32,9 @@ export type StatusLabel =
  * claimed: AI の番で、Routine がその回を取ったか。
  * waitingSince: 待ちの番になった時刻（待ちの番でなければ null）。
  * work: 待ちの番・AI の番で、関門を通ったとき（と期限切れの出し直し）に起動する仕事。人が status:ready を付けると implement に、
- *   refine:auto を付けると refine になる。refine の回が refined で終わると implement に替わる。
+ *   refine:auto を付けると refine になる。refine の回が refined で終わると implement に替わる。外の番で指摘か CI の失敗を受けると fix になる。
+ * fixes: 今の PR で起動した直し（fix）の回数。関門を通って新しく着手するときに 0 に戻す。上限（rules.ts の MAX_FIXES）を超えたら人の番にする。
+ * passed: 外の番で、Pullfrog の合否（pullfrog-approval）が通り、Mergify のマージを待っているか。外の番を出るときに false に戻す。
  */
 export type IssueState = {
   issue: number;
@@ -43,6 +46,8 @@ export type IssueState = {
   claimed: boolean;
   waitingSince: number | null;
   work: Work;
+  fixes: number;
+  passed: boolean;
 };
 
 /** 指揮が受ける出来事。at は出来事の時刻（UNIX 時刻のミリ秒） */

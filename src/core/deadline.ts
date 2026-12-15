@@ -18,16 +18,22 @@ function reissue(state: IssueState, now: number, counts: Counts): Step {
 
 /**
  * 期限切れを判定する。期限が無いか、まだ来ていなければ何もしない（accepted が false）。
- * AI の番・外の番: 同じ仕事の出し直し（回の番号を 1 つ上げる。AI の番は台帳の次の仕事＝整えか実装、外の番はレビューの起こし直し）。期限切れは 2 つに分けて数える:
+ * 外の番のマージ待ち（Pullfrog の合否が通った後）: 起こし直しても無駄なので、人の番にして status:needs-human を写す。
+ * AI の番・外の番: 同じ仕事の出し直し（回の番号を 1 つ上げる。AI の番は台帳の次の仕事＝整え・実装・直し、外の番はレビューの起こし直し）。期限切れは 2 つに分けて数える:
  * - 着手した後に黙った（AI の番で回を取った後の期限）: stalled。回を取っても 0 に戻らない。
  * - 着手しない（着手までの期限・外の番の期限）: expired。回を取ると 0 に戻る。
  * どちらかが続けて MAX_EXPIRED 回になったら、人の番にして status:needs-human を写す。
- * 人の番（Pullfrog の指摘の直し待ち）: 番は変えずに期限を消し、status:needs-human を写す。
+ * 人の番（前の決まりで作った、Pullfrog の指摘の直し待ちの古い行）: 番は変えずに期限を消し、status:needs-human を写す。
  */
 export function expire(state: IssueState, now: number): Step {
   if (state.deadline === null || now < state.deadline) return unchanged(state);
   if (state.turn === "human") {
     return changed(state, { deadline: null }, [statusAction(state.issue, "status:needs-human")]);
+  }
+  if (state.turn === "outside" && state.passed) {
+    return changed(state, { turn: "human", claimed: false, deadline: null, passed: false }, [
+      statusAction(state.issue, "status:needs-human"),
+    ]);
   }
   if (state.turn !== "ai" && state.turn !== "outside") return changed(state, { deadline: null });
   const working = state.turn === "ai" && state.claimed;

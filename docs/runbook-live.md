@@ -111,12 +111,13 @@ ORDER BY c.issue, c.run, e.name;
 
 4. `wrangler.jsonc` の `vars` を置き換えます。
 
-   | 名前                | 置き換える値                     |
-   | ------------------- | -------------------------------- |
-   | `ROUTINE_FIRE_URL`  | Routine のトリガーの URL         |
-   | `WORKER_PUBLIC_URL` | この Worker の URL               |
-   | `GITHUB_REPOSITORY` | 対象のリポジトリ（`owner/name`） |
-   | `DIRECTOR_MODE`     | `live`                           |
+   | 名前                 | 置き換える値                                                                                                                                                              |
+   | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | `ROUTINE_FIRE_URL`   | Routine のトリガーの URL                                                                                                                                                  |
+   | `WORKER_PUBLIC_URL`  | この Worker の URL                                                                                                                                                        |
+   | `GITHUB_REPOSITORY`  | 対象のリポジトリ（`owner/name`）                                                                                                                                          |
+   | `GITHUB_WRITE_LOGIN` | `GITHUB_WRITE_TOKEN` の持ち主の login（指揮が写したラベルの Webhook を見分ける。人と同じアカウントのトークンでは見分けられないので、書き込み用のアカウントか App を使う） |
+   | `DIRECTOR_MODE`      | `live`                                                                                                                                                                    |
 
 5. デプロイします（`npx wrangler deploy`）。
 

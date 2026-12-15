@@ -6,7 +6,9 @@ import { openSlots } from "../../src/core/gate.ts";
 import {
   AI_DEADLINE_MS,
   FIX_DEADLINE_MS,
+  MERGE_DEADLINE_MS,
   OUTSIDE_DEADLINE_MS,
+  START_DEADLINE_MS,
   WIP_LIMIT,
 } from "../../src/core/rules.ts";
 import { STATUS_LABELS } from "../../src/core/rules.ts";
@@ -70,20 +72,24 @@ describe("番の移り（表の行ごと）", () => {
     });
   }
 
-  it("CI が落ちた: 外の番から AI の番に戻し、3 時間の期限にする（同じ回が直す）", () => {
+  it("CI が落ちた: AI の番にし、仕事を直し（fix）にして、回を上げて起動を頼む（#51 から。前は同じ回が直した）", () => {
     const r = decide(outside(), { type: "ci-failed", at: T + 3 * MIN });
     assert.equal(r.state.turn, "ai");
-    assert.equal(r.state.claimed, true);
-    assert.equal(r.state.run, 1, "回の番号は変えない");
-    assert.equal(r.state.deadline, T + 3 * MIN + AI_DEADLINE_MS);
-    assert.deepEqual(r.actions, []);
+    assert.equal(r.state.work, "fix");
+    assert.equal(r.state.claimed, false);
+    assert.equal(r.state.run, 2, "新しい回として起動する");
+    assert.equal(r.state.fixes, 1);
+    assert.equal(r.state.deadline, T + 3 * MIN + START_DEADLINE_MS);
+    assert.deepEqual(r.actions, [{ type: "fire", issue: 7, run: 2, job: "fix" }]);
   });
 
-  it("Pullfrog が P0・P1 を出した: 人の番にし、直し待ちの 30 分の期限を付ける（写すものは無い）", () => {
+  it("Pullfrog が指摘を出した: CI の失敗と同じく直し（fix）を起動する（#51 から。前は人の番の直し待ちにした）", () => {
     const r = decide(outside(), { type: "review-changes", at: T + 20 * MIN });
-    assert.equal(r.state.turn, "human");
-    assert.equal(r.state.deadline, T + 20 * MIN + FIX_DEADLINE_MS);
-    assert.deepEqual(r.actions, []);
+    assert.equal(r.state.turn, "ai");
+    assert.equal(r.state.work, "fix");
+    assert.equal(r.state.run, 2);
+    assert.equal(r.state.deadline, T + 20 * MIN + START_DEADLINE_MS);
+    assert.deepEqual(r.actions, [{ type: "fire", issue: 7, run: 2, job: "fix" }]);
   });
 
   it("Pullfrog が通し、人が確かめる PR だった: 人の番にし、期限は無い", () => {
@@ -243,17 +249,19 @@ describe("表に無い場面は、人の番にするか、何もしない", () =
     }
   });
 
-  it("Pullfrog が通した（人が確かめない PR）: 外の番のまま期限を消す（Mergify のマージを待ち、出し直さない）", () => {
+  it("Pullfrog が通した（人が確かめない PR）: 外の番のまま、マージ待ちの期限にする（#51 から。前は期限を消した）", () => {
     const r = decide(outside(), { type: "review-passed", humanCheck: false, at: T });
     assert.equal(r.state.turn, "outside");
-    assert.equal(r.state.deadline, null);
+    assert.equal(r.state.passed, true);
+    assert.equal(r.state.deadline, T + MERGE_DEADLINE_MS);
     assert.deepEqual(r.actions, []);
   });
 
-  it("直し待ちのあいだに直されて Pullfrog が通した: 外の番に戻し、期限を消す", () => {
+  it("前の決まりの直し待ち（古い行）のあいだに直されて Pullfrog が通した: 外の番のマージ待ちに戻す", () => {
     const r = decide(fixWait(), { type: "review-passed", humanCheck: false, at: T });
     assert.equal(r.state.turn, "outside");
-    assert.equal(r.state.deadline, null);
+    assert.equal(r.state.passed, true);
+    assert.equal(r.state.deadline, T + MERGE_DEADLINE_MS);
   });
 
   it("直し待ちで P0・P1 がまた出た: 最初の期限のまま（延ばさない）", () => {

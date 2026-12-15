@@ -219,6 +219,8 @@ type IssueRow = {
   claimed: number;
   waiting_since: number | null;
   work: string | null;
+  fixes: number | null;
+  passed: number | null;
 };
 
 /** 影かどうか。設定の値（`DIRECTOR_MODE`）が "live" のときだけ影でない。ほかの値・値が無いときは影 */
@@ -236,7 +238,10 @@ const toState = (row: IssueRow): IssueState => ({
   claimed: row.claimed === 1,
   waitingSince: row.waiting_since,
   // 列を足す前からある行・知らない値は、実装として読む
-  work: row.work === "refine" ? "refine" : "implement",
+  work: row.work === "refine" || row.work === "fix" ? row.work : "implement",
+  // 列を足す前からある行は、直しの回数 0・マージ待ちでない
+  fixes: row.fixes ?? 0,
+  passed: row.passed === 1,
 });
 
 /**
@@ -307,8 +312,10 @@ export class Director extends DurableObject<Env> {
     // fires.started_at: 最初に起動を試みた時刻（無い行は、次に起動を始めるときに埋める。それまでは updated_at で数える）
     // issues.stalled: 着手した後に黙った期限切れの回数（無い行は 0）
     // claims.session_id: 回を取ったセッションが名乗った ID（生存の知らせを、Issue と回に結ぶ）
-    // issues.work: 次に起動する仕事（refine・implement。無い行は implement）
+    // issues.work: 次に起動する仕事（refine・implement・fix。無い行は implement）
     // labels.ready: いちばん新しい写しが status:ready を付けるものか（整え終えたときの写し。無い行は 0）
+    // issues.fixes: 今の PR で起動した直しの回数（無い行は 0）
+    // issues.passed: 外の番で Pullfrog の合否が通り、マージを待っているか（無い行は 0）
     const addColumn = (table: string, column: string, type: string) => {
       const columns = ctx.storage.sql.exec(`SELECT * FROM ${table} LIMIT 0`).columnNames;
       if (!columns.includes(column)) {
@@ -320,6 +327,8 @@ export class Director extends DurableObject<Env> {
     addColumn("claims", "session_id", "TEXT");
     addColumn("issues", "work", "TEXT NOT NULL DEFAULT 'implement'");
     addColumn("labels", "ready", "INTEGER NOT NULL DEFAULT 0");
+    addColumn("issues", "fixes", "INTEGER NOT NULL DEFAULT 0");
+    addColumn("issues", "passed", "INTEGER NOT NULL DEFAULT 0");
   }
 
   /** 今の時刻。指揮が時計を読むのはここだけ（テストで差し替える） */
@@ -783,12 +792,14 @@ export class Director extends DurableObject<Env> {
 
   private save(state: IssueState): void {
     this.sql.exec(
-      `INSERT INTO issues (issue, turn, deadline, expired, stalled, run, claimed, waiting_since, work)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO issues
+         (issue, turn, deadline, expired, stalled, run, claimed, waiting_since, work, fixes, passed)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (issue) DO UPDATE SET
          turn = excluded.turn, deadline = excluded.deadline, expired = excluded.expired,
          stalled = excluded.stalled, run = excluded.run, claimed = excluded.claimed,
-         waiting_since = excluded.waiting_since, work = excluded.work`,
+         waiting_since = excluded.waiting_since, work = excluded.work, fixes = excluded.fixes,
+         passed = excluded.passed`,
       state.issue,
       state.turn,
       state.deadline,
@@ -798,6 +809,8 @@ export class Director extends DurableObject<Env> {
       state.claimed ? 1 : 0,
       state.waitingSince,
       state.work,
+      state.fixes,
+      state.passed ? 1 : 0,
     );
   }
 

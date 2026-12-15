@@ -30,13 +30,22 @@ export function selectToStart(states: readonly IssueState[]): number[] {
 /**
  * 待ちの番の Issue を AI の番にする（回の番号を 1 つ上げ、着手までの期限を付け、Routine の起動を頼む）。待ちの番でなければ何もしない。
  * 起動する仕事は、台帳の次の仕事（work。整えか実装）。整えも実装も、同じ枠（WIP_LIMIT）を分け合う。
+ * 新しく着手するので、直しの回数（fixes）を 0 に戻す。
  */
 export function startWork(state: IssueState, now: number): Step {
   if (state.turn !== "waiting") return unchanged(state);
   const run = state.run + 1;
   return moved(
     state,
-    { turn: "ai", run, claimed: false, deadline: now + START_DEADLINE_MS, waitingSince: null },
+    {
+      turn: "ai",
+      run,
+      claimed: false,
+      deadline: now + START_DEADLINE_MS,
+      waitingSince: null,
+      fixes: 0,
+      passed: false,
+    },
     [fireAction(state.issue, run, state.work)],
   );
 }
