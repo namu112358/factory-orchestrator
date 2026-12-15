@@ -1,0 +1,317 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import {
+  fingerprint,
+  heartbeatsFrom,
+  MAX_TEXT,
+  nanosToMillis,
+  parseLogs,
+  parseMetrics,
+  UNKNOWN_EVENT,
+} from "../../src/core/otlp.ts";
+
+const T = Date.UTC(2026, 11, 15, 1, 0, 0);
+const NANOS = `${T}000000`;
+const SECRET = "プロンプトに書いた秘密の文-ZQX81";
+
+const str = (key: string, v: string) => ({ key, value: { stringValue: v } });
+const int = (key: string, v: number) => ({ key, value: { intValue: String(v) } });
+const dbl = (key: string, v: number) => ({ key, value: { doubleValue: v } });
+
+/** opentelemetry-proto の examples/logs.json の形に、Claude Code の名前と属性を入れたもの */
+function logs(
+  records: unknown[],
+  resource: unknown[] = [int("factory.issue", 7), int("factory.round", 2)],
+) {
+  return {
+    resourceLogs: [
+      {
+        resource: { attributes: [str("service.name", "claude-code"), ...resource] },
+        scopeLogs: [{ scope: { name: "com.anthropic.claude_code.events" }, logRecords: records }],
+      },
+    ],
+  };
+}
+
+const record = (name: string, attributes: unknown[], o: Record<string, unknown> = {}) => ({
+  timeUnixNano: NANOS,
+  observedTimeUnixNano: NANOS,
+  body: { stringValue: `claude_code.${name}` },
+  attributes: [
+    str("event.name", name),
+    str("session.id", "session-1"),
+    str("prompt.id", "prompt-1"),
+    int("event.sequence", 3),
+    ...attributes,
+  ],
+  ...o,
+});
+
+describe("parseLogs（OTLP の logs を残す形に直す）", () => {
+  it("tool_result の名前・時刻・セッション・Issue と回・道具・成功・所要時間を読む", () => {
+    const [e] = parseLogs(
+      logs([
+        record("tool_result", [
+          str("tool_name", "Bash"),
+          str("success", "true"),
+          int("duration_ms", 1234),
+          str("tool_parameters", SECRET),
+          str("decision_type", "accept"),
+          str("decision_source", "config"),
+        ]),
+      ]),
+      0,
+    )!;
+    assert.equal(e.name, "claude_code.tool_result");
+    assert.equal(e.at, T);
+    assert.equal(e.sessionId, "session-1");
+    assert.equal(e.promptId, "prompt-1");
+    assert.equal(e.sequence, 3);
+    assert.equal(e.key, "session-1:3:claude_code.tool_result");
+    assert.deepEqual([e.issue, e.round], [7, 2]);
+    assert.deepEqual([e.toolName, e.success, e.durationMs], ["Bash", true, 1234]);
+    assert.deepEqual([e.decision, e.decisionSource], ["accept", "config"]);
+    assert.ok(e.attributeKeys.includes("tool_parameters"), "名前は残る");
+    assert.ok(!JSON.stringify(e).includes(SECRET), "値は残らない");
+  });
+
+  it("api_request の費用とトークン、tool_decision の判定と出どころを読む", () => {
+    const [api, decision] = parseLogs(
+      logs([
+        record("api_request", [
+          str("model", "model-x"),
+          dbl("cost_usd", 0.0123),
+          int("input_tokens", 100),
+          int("output_tokens", 20),
+          int("cache_read_tokens", 5),
+          int("cache_creation_tokens", 1),
+        ]),
+        record("tool_decision", [
+          str("tool_name", "Edit"),
+          str("decision", "reject"),
+          str("source", "user_reject"),
+          str("permission_mode", "default"),
+        ]),
+      ]),
+      0,
+    )!;
+    assert.deepEqual(
+      [
+        api.model,
+        api.costUsd,
+        api.inputTokens,
+        api.outputTokens,
+        api.cacheReadTokens,
+        api.cacheCreationTokens,
+      ],
+      ["model-x", 0.0123, 100, 20, 5, 1],
+    );
+    assert.deepEqual(
+      [decision.toolName, decision.decision, decision.decisionSource, decision.permissionMode],
+      ["Edit", "reject", "user_reject", "default"],
+    );
+  });
+
+  it("プロンプトの本文・本文（body）・メールアドレスは残さない", () => {
+    const [e] = parseLogs(
+      logs([
+        record(
+          "user_prompt",
+          [str("prompt", SECRET), str("user.email", "x@example.com"), int("prompt_length", 9)],
+          {
+            body: { stringValue: SECRET },
+          },
+        ),
+      ]),
+      0,
+    )!;
+    assert.equal(e.name, "claude_code.user_prompt");
+    assert.deepEqual(e.attributes["prompt_length"], 9);
+    const text = JSON.stringify(e);
+    assert.ok(!text.includes(SECRET));
+    assert.ok(!text.includes("x@example.com"));
+  });
+
+  it("名前は eventName → event.name → claude_code.* の本文の順に読み、接頭辞の無い知った名前には付ける", () => {
+    const events = parseLogs(
+      logs([
+        { eventName: "claude_code.api_error", attributes: [str("event.name", "x")] },
+        { attributes: [str("event.name", "api_refusal")] },
+        { body: { stringValue: "claude_code.something_new" } },
+        { body: { stringValue: SECRET } },
+      ]),
+      T,
+    )!;
+    assert.deepEqual(
+      events.map((e) => e.name),
+      [
+        "claude_code.api_error",
+        "claude_code.api_refusal",
+        "claude_code.something_new",
+        UNKNOWN_EVENT,
+      ],
+    );
+    assert.equal(events[3].at, T, "時刻が無ければ受けた時刻");
+    assert.equal(events[3].key, null, "セッションと順が無ければ鍵は無い");
+  });
+
+  it("知らない属性の形（配列・kvlist）や長い文字列でも落とさない", () => {
+    const [e] = parseLogs(
+      logs([
+        record("tool_result", [
+          { key: "tool_name", value: { stringValue: "x".repeat(500) } },
+          { key: "weird", value: { arrayValue: { values: [{ stringValue: SECRET }] } } },
+          { key: "success", value: { kvlistValue: { values: [] } } },
+          { nokey: true },
+        ]),
+      ]),
+      0,
+    )!;
+    assert.equal(e.toolName?.length, MAX_TEXT);
+    assert.equal(e.success, null);
+    assert.ok(e.attributeKeys.includes("weird"));
+    assert.ok(!JSON.stringify(e).includes(SECRET));
+  });
+
+  it("Issue と回が無ければ null。セッションの ID は resource からも読む", () => {
+    const [e] = parseLogs(
+      logs(
+        [{ attributes: [str("event.name", "tool_result"), int("event.sequence", 1)] }],
+        [str("ccr.session.id", "ccr-1"), str("factory.issue", "0")],
+      ),
+      0,
+    )!;
+    assert.deepEqual([e.issue, e.round, e.ccrSessionId], [null, null, "ccr-1"]);
+    assert.equal(e.key, "ccr-1:1:claude_code.tool_result");
+  });
+
+  it("空の要求は空の一覧。形の合わないものは null", () => {
+    assert.deepEqual(parseLogs({}, 0), []);
+    assert.deepEqual(parseLogs({ resourceLogs: [] }, 0), []);
+    assert.equal(parseLogs([], 0), null);
+    assert.equal(parseLogs({ resourceLogs: {} }, 0), null);
+    assert.equal(parseLogs({ resourceLogs: [1] }, 0), null);
+    assert.equal(parseLogs({ resourceLogs: [{ scopeLogs: [{ logRecords: ["x"] }] }] }, 0), null);
+  });
+});
+
+describe("nanosToMillis", () => {
+  it("ナノ秒の文字列をミリ秒に直し、0 と読めないものは null", () => {
+    assert.equal(nanosToMillis("1544712660300000000"), 1544712660300);
+    assert.equal(nanosToMillis("0"), null);
+    assert.equal(nanosToMillis("abc"), null);
+    assert.equal(nanosToMillis(undefined), null);
+  });
+});
+
+describe("parseMetrics（OTLP の metrics を残す形に直す）", () => {
+  it("sum・gauge は値、histogram は合計と件数。知らない種類も値の無い 1 行で残す", () => {
+    const points = parseMetrics(
+      {
+        resourceMetrics: [
+          {
+            resource: { attributes: [int("factory.issue", 7), int("factory.round", 1)] },
+            scopeMetrics: [
+              {
+                metrics: [
+                  {
+                    name: "claude_code.token.usage",
+                    unit: "tokens",
+                    sum: {
+                      aggregationTemporality: 1,
+                      isMonotonic: true,
+                      dataPoints: [
+                        {
+                          asInt: "120",
+                          startTimeUnixNano: NANOS,
+                          timeUnixNano: NANOS,
+                          attributes: [
+                            str("session.id", "s1"),
+                            str("type", "input"),
+                            str("user.email", "x@example.com"),
+                          ],
+                        },
+                      ],
+                    },
+                  },
+                  { name: "g", gauge: { dataPoints: [{ asDouble: 1.5, timeUnixNano: NANOS }] } },
+                  {
+                    name: "h",
+                    histogram: { dataPoints: [{ count: "2", sum: 3, timeUnixNano: NANOS }] },
+                  },
+                  { name: "new.kind", somethingElse: {} },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      T + 1,
+    )!;
+    assert.equal(points.length, 4);
+    assert.deepEqual(
+      points.map((p) => [p.name, p.kind, p.value, p.count]),
+      [
+        ["claude_code.token.usage", "sum", 120, null],
+        ["g", "gauge", 1.5, null],
+        ["h", "histogram", 3, 2],
+        ["new.kind", "unknown", null, null],
+      ],
+    );
+    assert.deepEqual(points[0].attributes, { "session.id": "s1", type: "input" });
+    assert.deepEqual(
+      [points[0].sessionId, points[0].issue, points[0].round, points[0].temporality],
+      ["s1", 7, 1, 1],
+    );
+    assert.ok(points[0].attributeKeys.includes("user.email"));
+    assert.equal(points[3].at, T + 1);
+  });
+
+  it("形の合わないものは null", () => {
+    assert.deepEqual(parseMetrics({}, 0), []);
+    assert.equal(parseMetrics({ resourceMetrics: "x" }, 0), null);
+    assert.equal(
+      parseMetrics({ resourceMetrics: [{ scopeMetrics: [{ metrics: [1] }] }] }, 0),
+      null,
+    );
+  });
+});
+
+describe("fingerprint", () => {
+  it("同じ中身なら同じ、違えば違う", () => {
+    const [a] = parseLogs(logs([{ body: { stringValue: "claude_code.x" } }]), T)!;
+    const [b] = parseLogs(logs([{ body: { stringValue: "claude_code.x" } }]), T)!;
+    const [c] = parseLogs(logs([{ body: { stringValue: "claude_code.y" } }]), T)!;
+    assert.equal(fingerprint(a), fingerprint(b));
+    assert.notEqual(fingerprint(a), fingerprint(c));
+  });
+});
+
+describe("heartbeatsFrom（tool_result を生存に直す）", () => {
+  const parse = (records: unknown[], resource?: unknown[]) =>
+    parseLogs(logs(records, resource), 0)!;
+
+  it("Issue と回のある tool_result だけを、受けた分ごとに 1 つの heartbeat にする", () => {
+    const events = parse([
+      record("tool_result", [str("tool_name", "Bash")]),
+      record("tool_result", [str("tool_name", "Edit")]),
+      record("api_request", []),
+    ]);
+    const received = T + 30_000;
+    assert.deepEqual(heartbeatsFrom(events, received), [
+      {
+        deliveryId: `otlp:7:2:${Math.floor(received / 60_000)}`,
+        turn: { issue: 7, event: { type: "heartbeat", run: 2, at: received } },
+      },
+    ]);
+  });
+
+  it("Issue か回が無ければ渡さない", () => {
+    assert.deepEqual(heartbeatsFrom(parse([record("tool_result", [])], []), T), []);
+    assert.deepEqual(
+      heartbeatsFrom(parse([record("tool_result", [])], [int("factory.issue", 7)]), T),
+      [],
+    );
+  });
+});

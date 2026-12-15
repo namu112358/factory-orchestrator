@@ -1,5 +1,6 @@
 import { forwardPending } from "./forward.ts";
 import { handleGithub, handleSignal } from "./ingest.ts";
+import { handleOtlpLogs, handleOtlpMetrics } from "./otlp.ts";
 import { recordReconcile, runReconcile } from "./reconcile.ts";
 import { handleState } from "./state.ts";
 
@@ -13,6 +14,8 @@ const ROUTES: Record<
   "/github": { method: "POST", handle: handleGithub },
   "/signal": { method: "POST", handle: handleSignal },
   "/state": { method: "GET", handle: handleState },
+  "/otlp/v1/logs": { method: "POST", handle: handleOtlpLogs },
+  "/otlp/v1/metrics": { method: "POST", handle: handleOtlpMetrics },
 };
 
 export default {

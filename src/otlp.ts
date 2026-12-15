@@ -1,0 +1,190 @@
+import {
+  fingerprint,
+  heartbeatsFrom,
+  type OtelEvent,
+  type OtelMetricPoint,
+  parseLogs,
+  parseMetrics,
+} from "./core/otlp.ts";
+import { forwardDelivery, inboxStatement } from "./forward.ts";
+import { sameKey } from "./ingest.ts";
+
+/** OTLP の受け口が読む設定。OTLP_KEY は任意の秘密の値なので、生成した Env の型には無い（無ければすべて断る） */
+export type OtlpEnv = Env & { OTLP_KEY?: string };
+
+/** 本文の大きさの上限（バイト）。超えたら 413 */
+export const MAX_OTLP_BODY = 1024 * 1024;
+/** 1 つの batch に入れる文の数（D1 に一度に流しすぎないため。重複は主キーで捨てるので、分けても結果は同じ） */
+const BATCH_SIZE = 50;
+
+const json = (body: unknown, status = 200) => Response.json(body, { status });
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * 鍵・本文の種類・大きさを確かめ、JSON を読む。断るときは答え（Response）を返す。
+ * 鍵: `Authorization: Bearer <OTLP_KEY>`（合わない・無い・OTLP_KEY が空なら 401）。
+ * 本文の種類: application/json だけ（protobuf などは 415）。圧縮（Content-Encoding）も 415。
+ */
+async function readOtlp(
+  request: Request,
+  env: OtlpEnv,
+): Promise<{ input: unknown } | { response: Response }> {
+  const auth = request.headers.get("authorization");
+  const given = auth?.startsWith("Bearer ") ? auth.slice("Bearer ".length) : null;
+  if (!(await sameKey(env.OTLP_KEY, given))) {
+    return { response: json({ error: "認められません" }, 401) };
+  }
+  const type = (request.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+  const encoding = (request.headers.get("content-encoding") ?? "identity").trim().toLowerCase();
+  if (type !== "application/json" || encoding !== "identity") {
+    return { response: json({ error: "JSON（application/json、圧縮なし）だけを受けます" }, 415) };
+  }
+  const tooLarge = { response: json({ error: "本文が大きすぎます" }, 413) };
+  const length = Number(request.headers.get("content-length") ?? "0");
+  if (length > MAX_OTLP_BODY) return tooLarge;
+  const raw = await request.arrayBuffer();
+  if (raw.byteLength > MAX_OTLP_BODY) return tooLarge;
+  try {
+    return { input: JSON.parse(new TextDecoder().decode(raw)) };
+  } catch {
+    return { response: json({ error: "本文が JSON ではありません" }, 400) };
+  }
+}
+
+async function runInBatches(env: Env, statements: D1PreparedStatement[]): Promise<void> {
+  for (let i = 0; i < statements.length; i += BATCH_SIZE) {
+    await env.DB.batch(statements.slice(i, i + BATCH_SIZE));
+  }
+}
+
+const jsonText = (v: unknown) => JSON.stringify(v);
+const bit = (v: boolean | null) => (v === null ? null : Number(v));
+
+async function eventStatement(
+  env: Env,
+  e: OtelEvent,
+  receivedAt: number,
+): Promise<D1PreparedStatement> {
+  const id = e.key ?? `h:${await sha256Hex(fingerprint(e))}`;
+  return env.DB.prepare(
+    `INSERT INTO otel_events
+       (id, name, at, session_id, ccr_session_id, prompt_id, sequence, issue, round,
+        tool_name, success, duration_ms, error_type, decision, decision_source, permission_mode,
+        status_code, model, cost_usd, input_tokens, output_tokens, cache_read_tokens,
+        cache_creation_tokens, attributes, attribute_keys, resource, resource_keys, received_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (id) DO NOTHING`,
+  ).bind(
+    id,
+    e.name,
+    e.at,
+    e.sessionId,
+    e.ccrSessionId,
+    e.promptId,
+    e.sequence,
+    e.issue,
+    e.round,
+    e.toolName,
+    bit(e.success),
+    e.durationMs,
+    e.errorType,
+    e.decision,
+    e.decisionSource,
+    e.permissionMode,
+    e.statusCode,
+    e.model,
+    e.costUsd,
+    e.inputTokens,
+    e.outputTokens,
+    e.cacheReadTokens,
+    e.cacheCreationTokens,
+    jsonText(e.attributes),
+    jsonText(e.attributeKeys),
+    jsonText(e.resource),
+    jsonText(e.resourceKeys),
+    receivedAt,
+  );
+}
+
+async function metricStatement(
+  env: Env,
+  p: OtelMetricPoint,
+  receivedAt: number,
+): Promise<D1PreparedStatement> {
+  return env.DB.prepare(
+    `INSERT INTO otel_metrics
+       (id, name, unit, kind, temporality, value, count, start_at, at, session_id, issue, round,
+        attributes, attribute_keys, resource, received_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (id) DO NOTHING`,
+  ).bind(
+    await sha256Hex(fingerprint(p)),
+    p.name,
+    p.unit,
+    p.kind,
+    p.temporality,
+    p.value,
+    p.count,
+    p.startAt,
+    p.at,
+    p.sessionId,
+    p.issue,
+    p.round,
+    jsonText(p.attributes),
+    jsonText(p.attributeKeys),
+    jsonText(p.resource),
+    receivedAt,
+  );
+}
+
+/**
+ * POST /otlp/v1/logs: Claude Code のイベントを D1 の otel_events に 1 行ずつ残す（同じ記録の 2 回めは捨てる）。
+ * claude_code.tool_result で Issue と回の分かるものは、受け箱を通して指揮へ heartbeat として渡す（1 分に 1 回まで）。
+ * 指揮へ渡せなければ 503（OTLP の送り手が送り直す。記録は重複として捨て、受け箱の行は渡し直す。毎時の Cron も渡し直す）。
+ */
+export async function handleOtlpLogs(request: Request, env: OtlpEnv): Promise<Response> {
+  const read = await readOtlp(request, env);
+  if ("response" in read) return read.response;
+  const receivedAt = Date.now();
+  const events = parseLogs(read.input, receivedAt);
+  if (events === null) return json({ error: "OTLP の logs の形が合いません" }, 400);
+
+  const heartbeats = heartbeatsFrom(events, receivedAt);
+  const statements = await Promise.all(events.map((e) => eventStatement(env, e, receivedAt)));
+  for (const h of heartbeats) {
+    statements.push(inboxStatement(env, h.deliveryId, h.turn, receivedAt));
+  }
+  await runInBatches(env, statements);
+
+  let forwarded = true;
+  for (const h of heartbeats) {
+    try {
+      // 同じ分の heartbeat がもう受け箱にあっても、まだ渡せていなければ渡す
+      await forwardDelivery(env, h.deliveryId);
+    } catch (error) {
+      console.error("指揮へ渡せませんでした", h.deliveryId, error);
+      forwarded = false;
+    }
+  }
+  if (!forwarded) return json({ error: "指揮へ渡せませんでした" }, 503);
+  // ExportLogsServiceResponse（全部受けたので partialSuccess は無し）
+  return json({});
+}
+
+/** POST /otlp/v1/metrics: メトリクスの点を D1 の otel_metrics に残す（同じ点の 2 回めは捨てる） */
+export async function handleOtlpMetrics(request: Request, env: OtlpEnv): Promise<Response> {
+  const read = await readOtlp(request, env);
+  if ("response" in read) return read.response;
+  const receivedAt = Date.now();
+  const points = parseMetrics(read.input, receivedAt);
+  if (points === null) return json({ error: "OTLP の metrics の形が合いません" }, 400);
+  await runInBatches(
+    env,
+    await Promise.all(points.map((p) => metricStatement(env, p, receivedAt))),
+  );
+  return json({});
+}
