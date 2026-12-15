@@ -46,7 +46,7 @@
 4. Routine（[fix.md](fix.md)）は、PR のブランチを取り、指摘と落ちた検査を直して（draft のまま）ブランチに送り、指摘のスレッドに返事を書いて、`/done` を `fixed` で呼ぶ。指揮は外の番に戻す（期限 30 分。直す前に通った commit は忘れる）。
 5. 2〜4 をくり返す。直しが 3 回（`MAX_FIXES`）続いた後に、また失敗したら、指揮は人の番にし、`needs:help` を写す。
 6. PR の頭の commit で、`check` と `pullfrog-approval` がどちらも成功したら、指揮が PR を Ready for Review にする（Routine は起動しない）。GraphQL の `markPullRequestReadyForReview` を、GitHub への写しのキュー（github-sync）の受け手が呼ぶ。受け手は、呼ぶ前に PR を読み、まだ開いていて、頭がその commit で、draft のときだけ呼ぶ。影のときは呼ばない。指揮は外の番のまま、マージを待つ（期限 60 分。`MERGE_DEADLINE_MS`）。
-7. Mergify（`.mergify.yml`）は draft を入れない（`-draft`）。Ready になった PR を、`check` と `pullfrog-approval` の成功で列に入れ、squash でマージする。マージされると、指揮は「終わり」にし、関門が次の Issue を通す。マージ待ちの期限が切れたら（Mergify が入れない・CI が終わらない）、起こし直さずに人の番にして `needs:help` を写す。
+7. Mergify（`.mergify.yml`）は draft を入れない（`-draft`）。Ready になった PR を、Mergify が自分で列に入れ（`merge_protections_settings` の `auto_merge_conditions`。Issue #76）、`queue_rules` の条件（`check` と `pullfrog-approval` の成功・変更を求めるレビューが 0）が通ったら squash でマージする。`auto_merge_conditions` は `merge_protections` の規則が無いと効かないので、係の PR に当たる規則を 1 つ置く（成功の条件は `check` と `pullfrog-approval`）。チェックは付けた App まで縛る（`@github-actions/check`・`@pullfrog/pullfrog-approval`）。列に入れるのは、このリポジトリの `claude/issue-` のブランチから、係の Routine のアカウントが出した PR だけ。bot 向けのコマンドで列に入れることはしない。マージされると、指揮は「終わり」にし、関門が次の Issue を通す。マージ待ちの期限が切れたら（Mergify が入れない・CI が終わらない）、起こし直さずに人の番にして `needs:help` を写す。
 8. Ready の後に push があり、チェックが失敗に変わったら、直す仕事を起動する（draft には戻さない）。
 
 決めたこと:
