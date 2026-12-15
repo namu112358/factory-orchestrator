@@ -1,6 +1,7 @@
 import { parseClaimInput, parseDoneInput } from "./core/run.ts";
 import { DIRECTOR_NAME } from "./director.ts";
-import { credential, sameKey } from "./ingest.ts";
+import { checkKey, credential } from "./ingest.ts";
+import { rejectJson } from "./rejection.ts";
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 
@@ -8,13 +9,19 @@ const json = (body: unknown, status = 200) => Response.json(body, { status });
 export const CLAIM_KEY_HEADER = "x-factory-claim-key";
 export const DONE_TOKEN_HEADER = "x-factory-done-token";
 
+/** 本文を JSON として読む。読めなければ BAD_BODY */
+const BAD_BODY = Symbol("bad-body");
 async function readJson(request: Request): Promise<unknown> {
   try {
     return await request.json();
   } catch {
-    return undefined;
+    return BAD_BODY;
   }
 }
+
+/** 本文の形が合わないときの 400。JSON として読めなければ bad-body、読めたが形が違えば bad-shape */
+const badInput = (raw: unknown) =>
+  rejectJson("本文の形が合いません", 400, raw === BAD_BODY ? "bad-body" : "bad-shape");
 
 /**
  * POST /claim: Routine が回を取る。鍵（ROUTINE_CLAIM_KEY）は `X-Factory-Claim-Key` で受ける（無ければ `Authorization: Bearer`）。
@@ -25,11 +32,11 @@ async function readJson(request: Request): Promise<unknown> {
  * 取れなければ「何もせずに終える」を返す（どちらも 200）。
  */
 export async function handleClaim(request: Request, env: Env): Promise<Response> {
-  if (!(await sameKey(env.ROUTINE_CLAIM_KEY, credential(request, CLAIM_KEY_HEADER)))) {
-    return json({ error: "認められません" }, 401);
-  }
-  const input = parseClaimInput(await readJson(request));
-  if (!input) return json({ error: "本文の形が合いません" }, 400);
+  const keyFailure = await checkKey(env.ROUTINE_CLAIM_KEY, credential(request, CLAIM_KEY_HEADER));
+  if (keyFailure) return rejectJson("認められません", 401, keyFailure);
+  const raw = await readJson(request);
+  const input = parseClaimInput(raw);
+  if (!input) return badInput(raw);
   const result = await env.DIRECTOR.getByName(DIRECTOR_NAME).claim(input);
   if (!result.claimed) return json({ claimed: false, action: "exit" });
   return json({
@@ -51,13 +58,14 @@ export async function handleClaim(request: Request, env: Env): Promise<Response>
  */
 export async function handleDone(request: Request, env: Env): Promise<Response> {
   const token = credential(request, DONE_TOKEN_HEADER);
-  if (!token) return json({ error: "認められません" }, 401);
-  const input = parseDoneInput(await readJson(request));
-  if (!input) return json({ error: "本文の形が合いません" }, 400);
+  if (!token) return rejectJson("認められません", 401, "no-key");
+  const raw = await readJson(request);
+  const input = parseDoneInput(raw);
+  if (!input) return badInput(raw);
   const result = await env.DIRECTOR.getByName(DIRECTOR_NAME).finish({ ...input, token });
   if (result.ok)
     return json({ done: true, issue: input.issue, run: input.run, outcome: result.outcome });
-  if (result.reason === "unauthorized") return json({ error: "認められません" }, 401);
-  if (result.reason === "stale") return json({ error: "回が古いので受けません" }, 409);
-  return json({ error: "前に違う終わり方を受けています" }, 409);
+  if (result.reason === "unauthorized") return rejectJson("認められません", 401, "bad-key");
+  if (result.reason === "stale") return rejectJson("回が古いので受けません", 409, "stale");
+  return rejectJson("前に違う終わり方を受けています", 409, "conflict");
 }

@@ -8,6 +8,7 @@ import { forwardPending } from "./forward.ts";
 import { handleGithub, handleSignal } from "./ingest.ts";
 import { handleOtlpLogs, handleOtlpMetrics } from "./otlp.ts";
 import { recordReconcile, runReconcile } from "./reconcile.ts";
+import { recordRejection, reject, rejectJson } from "./rejection.ts";
 import { handleClaim, handleDone } from "./routine.ts";
 import { handleState } from "./state.ts";
 
@@ -27,18 +28,30 @@ const ROUTES: Record<
   "/otlp/v1/metrics": { method: "POST", handle: handleOtlpMetrics },
 };
 
-export default {
-  async fetch(request, env): Promise<Response> {
-    const { pathname } = new URL(request.url);
-    const route = Object.hasOwn(ROUTES, pathname) ? ROUTES[pathname] : undefined;
-    if (!route) return Response.json({ error: "見つかりません" }, { status: 404 });
-    if (request.method !== route.method) {
-      return Response.json(
+async function respond(request: Request, env: Env): Promise<Response> {
+  const { pathname } = new URL(request.url);
+  const route = Object.hasOwn(ROUTES, pathname) ? ROUTES[pathname] : undefined;
+  if (!route) return rejectJson("見つかりません", 404, "not-found");
+  if (request.method !== route.method) {
+    return reject(
+      Response.json(
         { error: "その方法は受けません" },
         { status: 405, headers: { allow: route.method } },
-      );
-    }
-    return route.handle(request, env);
+      ),
+      "bad-method",
+    );
+  }
+  return route.handle(request, env);
+}
+
+export default {
+  /**
+   * 断った応答（4xx）は、返した後で rejected_requests に数を残す（`src/rejection.ts`。書き込みの失敗は応答を変えない）。
+   */
+  async fetch(request, env, ctx): Promise<Response> {
+    const response = await respond(request, env);
+    ctx.waitUntil(recordRejection(env, request, response, Date.now()));
+    return response;
   },
 
   /** 毎時: まだ指揮に渡せていない出来事を渡し直し、GitHub の今の姿と指揮の番を突き合わせて直す（src/reconcile.ts） */
