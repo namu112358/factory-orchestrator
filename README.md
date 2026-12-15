@@ -382,7 +382,7 @@ Queues は、`npx wrangler queues create <名前>` で先に作ります。名�
 
 #### D1 の表を作る
 
-`npx wrangler d1 migrations apply routines-metrics --remote` で、`migrations/` を当てます。**Worker をデプロイする前に当てます**（表が無いと指揮の記録が D1 に書けず先へ進まないので、`"live"` のときは同じ依頼を毎分キューへ送り直す）。
+`npx wrangler d1 migrations apply routines-metrics --remote` で、`migrations/` を当てます。初めて置くときは、Worker をデプロイする前に当てます（表が無いと、受け口が出来事・知らせ・記録を D1 に書けない）。動いている Worker に後から足したマイグレーションを当てるときは、そのファイルの頭に書いた配る順に従います（`0018_runs.sql` は **Worker を先に配り、その後で当てる**。先に当てると、配るまでの間、前の Worker の `/signal` が 500 を返し、OTel の記録の書き込みも 5xx で落ちる）。
 
 #### GitHub の Webhook を置く
 

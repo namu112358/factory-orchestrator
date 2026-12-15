@@ -200,6 +200,8 @@ type OutboxRecord =
       at: number;
       /** 起動したときの、/fire を呼んだ時刻（D1 の runs.fired_at。無い古い記録は at） */
       firedAt?: number;
+      /** false: 起動の失敗の数を runs に書かない（あきらめたが、番が先へ進んでいた回。無ければ書く） */
+      countFailures?: boolean;
     }
   | {
       /**
@@ -1418,9 +1420,19 @@ export class Director extends DurableObject<Env> {
     failures: number,
     now: number,
   ): void {
-    this.updateFire(request, "failed", failures, now, null, null);
-    if (!state) return;
-    const step = fireFailed(state, request.run, request.job);
+    const step = state ? fireFailed(state, request.run, request.job) : null;
+    // 番が先へ進んでいた回（終わりは前の移りで書いた）には、起動の失敗の数を書かない（queries/rebuild-runs.sql と同じ）
+    this.updateFire(
+      request,
+      "failed",
+      failures,
+      now,
+      null,
+      null,
+      undefined,
+      step?.accepted ?? false,
+    );
+    if (!state || !step) return;
     if (step.accepted) this.apply(state, step, "fire-failed", null, now, now);
     this.runGate(now);
   }
@@ -1434,6 +1446,7 @@ export class Director extends DurableObject<Env> {
     sessionId: string | null,
     sessionUrl: string | null,
     firedAt?: number,
+    countFailures = true,
   ): void {
     this.sql.exec(
       `UPDATE fires SET status = ?, lease_until = NULL, failures = ?, session_id = ?, session_url = ?,
@@ -1455,6 +1468,7 @@ export class Director extends DurableObject<Env> {
       failures,
       at: now,
       ...(firedAt === undefined ? {} : { firedAt }),
+      ...(countFailures ? {} : { countFailures }),
     });
   }
 
@@ -1983,7 +1997,7 @@ function runPatch(record: OutboxRecord): RunPatch | null {
         ...(record.status === "fired"
           ? { firedAt: record.firedAt ?? record.at, sessionId: record.sessionId }
           : {}),
-        fireFailures: record.failures,
+        ...(record.countFailures === false ? {} : { fireFailures: record.failures }),
       };
     case "claim":
       if (!record.claimed) return null;
