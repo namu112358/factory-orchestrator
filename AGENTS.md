@@ -35,7 +35,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `migrations/`          | D1 のマイグレーション                                                                          |
 | `.mergify.yml`         | Mergify のマージの条件（チェックの名前・PR を作るアカウントは `src/core/rules.ts` に合わせる） |
 | `.pullfrog/review.md`  | Pullfrog のレビューの基準（止める指摘・止めない指摘）                                          |
-| `test/hooks/`          | `.claude/hooks/notify.mjs` のテスト（`node:test`）                                             |
+| `test/hooks/`          | `.claude/hooks/` のフック（`notify.mjs`・`owner-guard.mjs`）のテスト（`node:test`）            |
 
 ## 決まり
 

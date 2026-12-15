@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { mkdtempSync, symlinkSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
@@ -62,10 +64,10 @@ function fakeFactory(
   };
 }
 
-function runHook(input: unknown, hookEnv: Record<string, string>) {
+function runHook(input: unknown, hookEnv: Record<string, string>, script = HOOK) {
   return new Promise<{ code: number | null; out: string; err: string; ms: number }>((resolve) => {
     const started = Date.now();
-    const child = spawn(process.execPath, [HOOK], {
+    const child = spawn(process.execPath, [script], {
       env: {
         ...process.env,
         FACTORY_WORKER_URL: "",
@@ -113,6 +115,15 @@ describe("外へ送るコマンドの見分け（isOutward）", () => {
       "gh api --method=POST repos/o/r/issues/3/comments --input body.json",
       "gh api -XPUT repos/o/r/pulls/3/ccr/auto_merge",
       "gh api graphql -f query='mutation { x }'",
+      // シェルの予約語の後ろ・値を取る包む語の選択肢の後ろ
+      "if npm test; then git push origin HEAD; fi",
+      "for id in 1 2; do gh api -X POST repos/o/r/pulls/3/comments/1/replies -f body=x; done",
+      "while true; do git push && break; done",
+      "{ git push; }",
+      "! git push",
+      "env -u X git push",
+      "timeout -s KILL 30 git push",
+      "nice -n 10 git push",
       // ヒアドキュメントの中身も、行ごとのコマンドとして見る（多めに見つけるほうに倒す）
       "bash <<'X'\ngit push\nX",
       "cat <<'X'\ngit push\nX",
@@ -283,6 +294,18 @@ describe("フックをプロセスとして動かす（偽の係を HTTP で立�
       });
       assert.deepEqual({ code: r.code, out: r.out, err: r.err }, { code: 0, out: "", err: "" });
     }
+  });
+
+  it("シンボリックリンクを通して動かしても、判定が効く（stale を断る）", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "owner-guard-link-"));
+    const link = join(dir, "owner guard.mjs");
+    symlinkSync(HOOK, link);
+    const r = await runHook(
+      bash("git push", { session_id: "old-session" }),
+      { FACTORY_WORKER_URL: url, FACTORY_CLAIM_KEY: KEY },
+      link,
+    );
+    assert.equal(r.code, 2);
   });
 
   it("ls などは、係に聞かずに 0 で通す（stale のセッションでも）", async () => {

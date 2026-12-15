@@ -6,6 +6,9 @@
 // 外へ送るコマンド（git push・PR を作る・変える gh・書き込みの gh api）のときだけ、係の `POST /owner` に聞く。
 // stale なら断る。current・unknown・環境変数が無い・係に届かない・答えが遅い（2 秒）なら通す（係の仕事ではないセッションを止めない）。
 
+import { realpathSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+
 const TIMEOUT_MS = 2_000;
 const SESSION_ID = /^[A-Za-z0-9_.:-]{1,200}$/;
 const MAX_DEPTH = 3;
@@ -112,17 +115,29 @@ export function splitCommands(text) {
   return commands;
 }
 
-/** 前に付く変数の代入（X=1）と、包む語（env・nohup など。その選択肢も）を外す */
+/** コマンドの頭に来る、シェルの予約語（後ろのコマンドを見る） */
+const RESERVED = new Set(["if", "then", "else", "elif", "while", "until", "do", "{", "!"]);
+/** 包む語ごとの、値を 1 つ取る選択肢 */
+const WRAPPER_VALUE_OPTIONS = {
+  env: new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]),
+  timeout: new Set(["-s", "--signal", "-k", "--kill-after"]),
+  nice: new Set(["-n", "--adjustment"]),
+  sudo: new Set(["-u", "--user", "-g", "--group", "-C", "-D", "--chdir"]),
+};
+
+/** 前に付く変数の代入（X=1）・予約語（then・do など）・包む語（env・nohup など。その選択肢と値も）を外す */
 function unwrap(words) {
   let i = 0;
   while (i < words.length) {
     const w = words[i];
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) i++;
-    else if (WRAPPERS.has(w.replace(/^.*\//, ""))) {
+    const name = w.replace(/^.*\//, "");
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) || RESERVED.has(w)) i++;
+    else if (WRAPPERS.has(name)) {
+      const valued = WRAPPER_VALUE_OPTIONS[name] ?? new Set();
       i++;
-      while (i < words.length && words[i].startsWith("-")) i++;
+      while (i < words.length && words[i].startsWith("-")) i += valued.has(words[i]) ? 2 : 1;
       // timeout は、選択肢の後に時間を 1 つ取る
-      if (w.replace(/^.*\//, "") === "timeout") i++;
+      if (name === "timeout") i++;
     } else break;
   }
   return words.slice(i);
@@ -284,7 +299,16 @@ async function main() {
   return 2;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+/** node で直に動かされたか（シンボリックリンク・符号化の要る文字のあるパスでも合うよう、実体のパスの URL で比べる） */
+function isMain() {
+  try {
+    return import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
+  } catch {
+    return false;
+  }
+}
+
+if (isMain()) {
   const code = await main().catch(() => 0);
   process.exit(code);
 }
