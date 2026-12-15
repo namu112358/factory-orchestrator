@@ -1,7 +1,14 @@
+import {
+  FIRE_QUEUE_NAME,
+  GITHUB_SYNC_QUEUE_NAME,
+  handleFireBatch,
+  handleGithubSyncBatch,
+} from "./dispatch.ts";
 import { forwardPending } from "./forward.ts";
 import { handleGithub, handleSignal } from "./ingest.ts";
 import { handleOtlpLogs, handleOtlpMetrics } from "./otlp.ts";
 import { recordReconcile, runReconcile } from "./reconcile.ts";
+import { handleClaim, handleDone } from "./routine.ts";
 import { handleState } from "./state.ts";
 
 export { Director } from "./director.ts";
@@ -14,6 +21,8 @@ const ROUTES: Record<
   "/github": { method: "POST", handle: handleGithub },
   "/signal": { method: "POST", handle: handleSignal },
   "/state": { method: "GET", handle: handleState },
+  "/claim": { method: "POST", handle: handleClaim },
+  "/done": { method: "POST", handle: handleDone },
   "/otlp/v1/logs": { method: "POST", handle: handleOtlpLogs },
   "/otlp/v1/metrics": { method: "POST", handle: handleOtlpMetrics },
 };
@@ -40,5 +49,12 @@ export default {
     if (result.status !== "ok")
       console.error("突き合わせをしませんでした", result.status, result.detail);
     await recordReconcile(env, controller.scheduledTime, startedAt, result, forward);
+  },
+
+  /** キューの受け手: 起動の依頼は `/fire` を呼び、GitHub への写しはラベルを付け外しする */
+  async queue(batch, env): Promise<void> {
+    if (batch.queue === FIRE_QUEUE_NAME) return handleFireBatch(batch, env);
+    if (batch.queue === GITHUB_SYNC_QUEUE_NAME) return handleGithubSyncBatch(batch, env);
+    throw new Error(`知らないキューです: ${batch.queue}`);
   },
 } satisfies ExportedHandler<Env>;
