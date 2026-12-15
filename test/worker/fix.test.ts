@@ -134,6 +134,24 @@ describe("指摘 → 直し → 通過 → Ready → マージ", () => {
     expect(pullOf(f, 6001)?.draft, "指揮が Ready にした").toBe(false);
     expect(f.github.writes.filter((w) => w.path === "/graphql")).toHaveLength(1);
 
+    // Ready にしたので、GitHub が ready_for_review を送ってくる。マージ待ちは消えない
+    const readyAt = new Date(f.now + 2000).toISOString();
+    await f.webhook({
+      event: "pull_request",
+      payload: {
+        action: "ready_for_review",
+        pull_request: {
+          number: 901,
+          created_at: readyAt,
+          updated_at: readyAt,
+          merged: false,
+          head: { ref: "claude/issue-6001", sha: SHA2 },
+        },
+        sender: { login: "factory-writer" },
+      },
+    });
+    expect(await f.stateOf(6001)).toMatchObject({ turn: "outside", passed: true, ciSha: SHA2 });
+
     await f.advance(5 * MIN);
     await f.webhook(pullRequest(6001, 901, f.now, "merged"));
     expect(await f.stateOf(6001)).toMatchObject({ turn: "done", passed: false });

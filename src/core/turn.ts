@@ -138,6 +138,16 @@ function onPr(state: IssueState, event: { at: number }): Step {
 }
 
 /**
+ * PR を Ready にした。マージ待ち（頭の commit で両方が通り、指揮が Ready を頼んだ後）なら何もしない
+ * （指揮が自分で Ready にした `ready_for_review` が戻ってきた。commit は変わらず、CI も流れ直さないので、待ち直すものが無い。
+ * 送り手で見分けると、GITHUB_WRITE_LOGIN が空のときに効かないので、ここで受け流す）。ほかは PR ができたときと同じ。
+ */
+function onPrReady(state: IssueState, event: EventOf<"pr-ready">): Step {
+  if (state.turn === "outside" && state.passed) return unchanged(state);
+  return onPr(state, event);
+}
+
+/**
  * 外の番で、PR が通らなかった（CI のチェックの失敗・Pullfrog の合否の失敗・変更を求めるレビュー）: 直す。
  * 直しの回数（fixes）が上限（MAX_FIXES）未満なら、AI の番にして仕事を fix にし、回を 1 つ上げて Routine の起動を頼む
  * （関門は通さない。外の番も AI の番も同じ枠を使うので、枠の数は変わらない）。
@@ -240,7 +250,7 @@ const HANDLERS: Handlers = {
   claim: onClaim,
   heartbeat: onHeartbeat,
   "pr-opened": onPr,
-  "pr-ready": onPr,
+  "pr-ready": onPrReady,
   "ci-failed": onNotPassed,
   "ci-passed": onCiPassed,
   "review-changes": onNotPassed,

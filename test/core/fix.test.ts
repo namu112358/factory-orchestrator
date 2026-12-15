@@ -296,6 +296,15 @@ describe("通った → Ready → マージ待ち → マージ", () => {
     assert.deepEqual(r.actions, [{ type: "fire", issue: 7, run: 2, job: "fix" }]);
   });
 
+  it("指揮が Ready にした ready_for_review（pr-ready）が戻ってきても、マージ待ちを消さない", () => {
+    const waiting = both().state;
+    const r = decide(waiting, { type: "pr-ready", at: T + 8 * MIN });
+    assert.equal(r.accepted, false);
+    assert.deepEqual(r.state, waiting);
+    const notYet = decide(outside(), { type: "pr-ready", at: T + 8 * MIN });
+    assert.equal(notYet.state.deadline, T + 8 * MIN + OUTSIDE_DEADLINE_MS, "通る前は今までどおり");
+  });
+
   it("マージされた: 終わり（関門が次を通せる）", () => {
     const r = decide(both().state, { type: "merged", at: T + 10 * MIN });
     assert.equal(r.state.turn, "done");
