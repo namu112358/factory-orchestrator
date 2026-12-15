@@ -45,16 +45,20 @@
 
   // 設定の値。DIRECTOR_MODE が "live" のときだけ、指揮が決めた「すること」を送る口（src/dispatch.ts）に渡す。
   // ほかの値（既定の "shadow"）のときは影で、するはずだったことを D1 の director_actions に残すだけ
+  // GITHUB_REPOSITORY は、毎時の突き合わせで読むリポジトリ（owner/name）。空のときは突き合わせを飛ばす
   "vars": {
     "DIRECTOR_MODE": "shadow",
+    // 仮: 突き合わせで読むリポジトリ（owner/name）
+    "GITHUB_REPOSITORY": "",
   },
 
-  // 秘密の値の名前だけを書く（値は `wrangler secret put` で入れる。README の「秘密の値を置く」）
+  // 秘密の値の名前だけを書く（値は `wrangler secret put` で入れる。README の「秘密の値を置く」）。
+  // 突き合わせの GITHUB_READ_TOKEN は任意（無ければ突き合わせを飛ばして記録に残す）なので、ここには書かない
   "secrets": {
     "required": ["GITHUB_WEBHOOK_SECRET", "SIGNAL_KEY", "STATE_READ_KEY"],
   },
 
-  // 毎時、まだ指揮に渡せていない出来事を渡し直す（GitHub との突き合わせは、後の段で足す）
+  // 毎時、まだ指揮に渡せていない出来事を渡し直し、GitHub の今の姿と指揮の番を突き合わせる
   "triggers": {
     "crons": ["0 * * * *"],
   },

@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 
 import { expire, nextAlarm } from "./core/deadline.ts";
 import { admit } from "./core/gate.ts";
+import { checkOrder } from "./core/order.ts";
 import { sameState } from "./core/step.ts";
 import { decide, initialState } from "./core/turn.ts";
 import type { Action, IssueState, Step, Turn, TurnEvent } from "./core/types.ts";
@@ -38,6 +39,16 @@ type OutboxRecord =
       action: Action;
       reason: string;
       deliveryId: string | null;
+      at: number;
+    }
+  | {
+      kind: "stale";
+      id: string;
+      issue: number;
+      eventType: TurnEvent["type"];
+      eventAt: number;
+      lastAt: number;
+      deliveryId: string;
       at: number;
     };
 
@@ -91,6 +102,10 @@ export class Director extends DurableObject<Env> {
         delivery_id TEXT PRIMARY KEY,
         received_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS issue_clock (
+        issue INTEGER PRIMARY KEY,
+        last_at INTEGER NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS outbox (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
         record TEXT NOT NULL
@@ -105,6 +120,7 @@ export class Director extends DurableObject<Env> {
 
   /**
    * 出来事を受ける。同じ配送の ID は 2 回めを捨てる（状態もすることも変えない）。
+   * Issue ごとの最後の時刻より古い出来事（core/order.ts）は、状態を変えずに記録（director_stale_events）だけ残す。
    * 番を決めた後、関門を回し、いちばん近い期限にアラームを掛け直す。
    */
   async receive(delivery: Delivery): Promise<ReceiveResult> {
@@ -120,6 +136,30 @@ export class Director extends DurableObject<Env> {
         delivery.deliveryId,
         now,
       );
+      // 順に意味のある出来事は、Issue ごとの最後の時刻より古ければ、状態を変えずに記録だけ残す（core/order.ts）
+      const lastAt = this.lastAt(delivery.issue);
+      const order = checkOrder(lastAt, delivery.event);
+      if (order.stale) {
+        this.enqueue({
+          kind: "stale",
+          id: crypto.randomUUID(),
+          issue: delivery.issue,
+          eventType: delivery.event.type,
+          eventAt: delivery.event.at,
+          lastAt: lastAt ?? 0,
+          deliveryId: delivery.deliveryId,
+          at: now,
+        });
+        return { duplicate: false, accepted: false };
+      }
+      if (order.lastAt !== null && order.lastAt !== lastAt) {
+        this.sql.exec(
+          `INSERT INTO issue_clock (issue, last_at) VALUES (?, ?)
+           ON CONFLICT (issue) DO UPDATE SET last_at = excluded.last_at`,
+          delivery.issue,
+          order.lastAt,
+        );
+      }
       const before = this.load(delivery.issue) ?? initialState(delivery.issue);
       const step = decide(before, delivery.event);
       if (step.accepted) {
@@ -166,6 +206,13 @@ export class Director extends DurableObject<Env> {
 
   private get sql(): SqlStorage {
     return this.ctx.storage.sql;
+  }
+
+  private lastAt(issue: number): number | null {
+    const rows = this.sql
+      .exec<{ last_at: number }>("SELECT last_at FROM issue_clock WHERE issue = ?", issue)
+      .toArray();
+    return rows.length > 0 ? rows[0].last_at : null;
   }
 
   private load(issue: number): IssueState | null {
@@ -288,6 +335,21 @@ export class Director extends DurableObject<Env> {
   }
 
   private statement(record: OutboxRecord, shadow: boolean): D1PreparedStatement {
+    if (record.kind === "stale") {
+      return this.env.DB.prepare(
+        `INSERT INTO director_stale_events (id, issue, event_type, event_at, last_at, delivery_id, at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO NOTHING`,
+      ).bind(
+        record.id,
+        record.issue,
+        record.eventType,
+        record.eventAt,
+        record.lastAt,
+        record.deliveryId,
+        record.at,
+      );
+    }
     if (record.kind === "transition") {
       return this.env.DB.prepare(
         `INSERT INTO turn_transitions (id, issue, from_turn, to_turn, reason, run, delivery_id, at)

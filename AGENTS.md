@@ -16,19 +16,20 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 
 ## 置き場
 
-| 場所              | 置くもの                                                 |
-| ----------------- | -------------------------------------------------------- |
-| `wrangler.jsonc`  | Worker・Durable Object・Queues・D1・Cron の設定          |
-| `src/index.ts`    | Worker の入り口（Durable Object を書き出す）             |
-| `src/director.ts` | 指揮の Durable Object（判定は `src/core/` を呼ぶだけ）   |
-| `src/ingest.ts`   | 受け口（`POST /github`・`POST /signal`）                 |
-| `src/forward.ts`  | 受け箱から指揮へ渡す・渡し直す                           |
-| `src/core/`       | 番の移りと関門を決める関数・出来事を番の出来事に直す関数 |
-| `test/core/`      | `src/core/` のテスト（`node:test`）                      |
-| `test/worker/`    | Worker のテスト（Vitest。Worker の実行環境の中で動く）   |
-| `migrations/`     | D1 のマイグレーション                                    |
-| `docs/plans/`     | 計画の文書（`cloudflare-factory-poc.md`）                |
-| `test/hooks/`     | `.claude/hooks/notify.mjs` のテスト（`node:test`）       |
+| 場所               | 置くもの                                                 |
+| ------------------ | -------------------------------------------------------- |
+| `wrangler.jsonc`   | Worker・Durable Object・Queues・D1・Cron の設定          |
+| `src/index.ts`     | Worker の入り口（Durable Object を書き出す）             |
+| `src/director.ts`  | 指揮の Durable Object（判定は `src/core/` を呼ぶだけ）   |
+| `src/ingest.ts`    | 受け口（`POST /github`・`POST /signal`）                 |
+| `src/forward.ts`   | 受け箱から指揮へ渡す・渡し直す                           |
+| `src/reconcile.ts` | 毎時の突き合わせ（GitHub を読み、食い違いを指揮へ渡す）  |
+| `src/core/`        | 番の移りと関門を決める関数・出来事を番の出来事に直す関数 |
+| `test/core/`       | `src/core/` のテスト（`node:test`）                      |
+| `test/worker/`     | Worker のテスト（Vitest。Worker の実行環境の中で動く）   |
+| `migrations/`      | D1 のマイグレーション                                    |
+| `docs/plans/`      | 計画の文書（`cloudflare-factory-poc.md`）                |
+| `test/hooks/`      | `.claude/hooks/notify.mjs` のテスト（`node:test`）       |
 
 ## 決まり
 

@@ -440,22 +440,35 @@ describe("指揮へ渡す", () => {
     expect(failed.status).toBe(500);
 
     const result = await forwardPending(env);
-    expect(result.failed).toBe(false);
+    expect(result.failed).toBe(0);
     expect(result.forwarded).toBeGreaterThanOrEqual(1);
     expect((await inbox(delivery))?.forwarded_at).not.toBeNull();
     expect((await stateOf(1204))?.turn).toMatch(/^(ai|waiting)$/);
     expect(await forwardPending(env), "渡すものが残っていない").toEqual({
       forwarded: 0,
-      failed: false,
+      failed: 0,
+      skipped: 0,
+      more: false,
     });
   });
 
-  it("渡し直しで指揮に届かなければ、そこで止め、印を付けない", async () => {
+  it("渡し直しで指揮に届かなければ、印を付けず、失敗の回数を数える", async () => {
     const delivery = newDelivery();
     await handleGithub(await signedRequest(delivery, labeledIssue(1205)), brokenDirector);
 
-    expect(await forwardPending(brokenDirector)).toEqual({ forwarded: 0, failed: true });
+    expect(await forwardPending(brokenDirector)).toEqual({
+      forwarded: 0,
+      failed: 1,
+      skipped: 0,
+      more: false,
+    });
     expect((await inbox(delivery))?.forwarded_at).toBeNull();
+    const attempts = await env.DB.prepare(
+      "SELECT attempts FROM director_inbox WHERE delivery_id = ?",
+    )
+      .bind(delivery)
+      .first<{ attempts: number }>();
+    expect(attempts?.attempts).toBe(1);
     await forwardPending(env);
   });
 

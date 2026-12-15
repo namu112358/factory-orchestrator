@@ -11,26 +11,32 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 
 ### 置き場
 
-| 場所                    | 置くもの                                                                                                                       |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `wrangler.jsonc`        | Worker・Durable Object（SQLite）・Queues・D1・Cron の設定                                                                      |
-| `src/index.ts`          | Worker の入り口（`GET /health`・`POST /github`・`POST /signal`・`GET /state`・毎時の Cron）。`Director` を書き出す             |
-| `src/ingest.ts`         | 受け口。署名と鍵を確かめ、出来事と知らせを D1 に入れる                                                                         |
-| `src/forward.ts`        | 受け箱（`director_inbox`）に入れた出来事を指揮へ渡し、渡せた印を付ける。毎時、渡せていないものを渡し直す                       |
-| `src/director.ts`       | 指揮の Durable Object（`Director`）。Issue ごとの番と期限を SQLite に持ち、関門とアラームを回す。判定は `src/core/` を呼ぶだけ |
-| `src/dispatch.ts`       | 影でないときに「すること」を送る口（`sendActions`）。中身は次の PR                                                             |
-| `src/state.ts`          | `GET /state`。読むだけの鍵を確かめ、Issue ごとの番と期限を返す                                                                 |
-| `src/core/`             | 番の移り（`turn.ts`）・期限切れ（`deadline.ts`）・空きの枠の関門（`gate.ts`）を決める関数。Cloudflare にも GitHub にも触らない |
-| `src/core/github.ts`    | GitHub の出来事から残す項目を取り出し、番の出来事（`TurnEvent`）に直す関数                                                     |
-| `src/core/signal.ts`    | フックの知らせを確かめ、番の出来事に直す関数                                                                                   |
-| `test/core/*.test.ts`   | `src/core/` のテスト。Node の `node:test` で動かし、依存を使わない                                                             |
-| `test/worker/*.test.ts` | Worker のテスト。Vitest で、Worker の実行環境（workerd）の中で動かす                                                           |
-| `queries/`              | 集計の SQL（1 つの問いに 1 ファイル）                                                                                          |
-| `migrations/`           | D1 のマイグレーション。`0001_ingest.sql` が出来事・知らせ・タスクの表、`0002_director.sql` が受け箱・移り・することの表を作る  |
+| 場所                    | 置くもの                                                                                                                                                                         |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `wrangler.jsonc`        | Worker・Durable Object（SQLite）・Queues・D1・Cron の設定                                                                                                                        |
+| `src/index.ts`          | Worker の入り口（`GET /health`・`POST /github`・`POST /signal`・`GET /state`・毎時の Cron）。`Director` を書き出す                                                               |
+| `src/ingest.ts`         | 受け口。署名と鍵を確かめ、出来事と知らせを D1 に入れる                                                                                                                           |
+| `src/forward.ts`        | 受け箱（`director_inbox`）に入れた出来事を指揮へ渡し、渡せた印を付ける。毎時、渡せていないものを渡し直す                                                                         |
+| `src/reconcile.ts`      | 毎時の突き合わせ。GitHub の API を読み、指揮の番と食い違う所を出来事として渡し、D1 に書く                                                                                        |
+| `src/director.ts`       | 指揮の Durable Object（`Director`）。Issue ごとの番と期限を SQLite に持ち、関門とアラームを回す。判定は `src/core/` を呼ぶだけ                                                   |
+| `src/dispatch.ts`       | 影でないときに「すること」を送る口（`sendActions`）。中身は次の PR                                                                                                               |
+| `src/state.ts`          | `GET /state`。読むだけの鍵を確かめ、Issue ごとの番と期限を返す                                                                                                                   |
+| `src/core/`             | 番の移り（`turn.ts`）・期限切れ（`deadline.ts`）・空きの枠の関門（`gate.ts`）を決める関数。Cloudflare にも GitHub にも触らない                                                   |
+| `src/core/github.ts`    | GitHub の出来事から残す項目を取り出し、番の出来事（`TurnEvent`）に直す関数                                                                                                       |
+| `src/core/signal.ts`    | フックの知らせを確かめ、番の出来事に直す関数                                                                                                                                     |
+| `src/core/order.ts`     | 出来事の順の決まり（Issue ごとの最後の時刻より古い出来事を捨てる）                                                                                                               |
+| `src/core/retry.ts`     | 渡し直しの失敗の回数と、1 回に渡す件数の上限                                                                                                                                     |
+| `src/core/reconcile.ts` | GitHub の今の姿と指揮の状態から、直す食い違い・記録だけにする食い違いを決める関数                                                                                                |
+| `test/core/*.test.ts`   | `src/core/` のテスト。Node の `node:test` で動かし、依存を使わない                                                                                                               |
+| `test/worker/*.test.ts` | Worker のテスト。Vitest で、Worker の実行環境（workerd）の中で動かす                                                                                                             |
+| `queries/`              | 集計の SQL（1 つの問いに 1 ファイル）                                                                                                                                            |
+| `migrations/`           | D1 のマイグレーション。`0001_ingest.sql` が出来事・知らせ・タスクの表、`0002_director.sql` が受け箱・移り・することの表、`0003_reconcile.sql` が古い出来事・突き合わせの表を作る |
 
 ### 受け口
 
 どちらも、本文そのもの（Issue・PR の本文、コメントの文、タイトル）は残さず、番号・種類・時刻だけを D1 に残します。時刻は UNIX 時刻のミリ秒です。
+
+指揮へ渡す番の出来事の時刻（`at`）は、GitHub で起きた時刻（本文の `updated_at`・`closed_at`・`created_at`・`merged_at`・`completed_at`・`submitted_at`。`src/core/github.ts` の `githubEventTime`）です。読めなければ受けた時刻を使います。送り直し・届く順の入れ替わりでも前後が変わらないようにするためです（下の「古い出来事」）。`github_events` などの `received_at` は、受けた時刻のままです。
 
 | 道             | 確かめること                                                                      | 残す先                                         |
 | -------------- | --------------------------------------------------------------------------------- | ---------------------------------------------- |
@@ -58,6 +64,40 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 
 - 受けた出来事のうち番の出来事に直せるもの（`src/core/github.ts` の `toTurnEvent`・`src/core/signal.ts` の `signalToTurnEvent`）は、出来事・知らせと同じ batch で受け箱（`director_inbox`）にも入れ、その後で指揮へ渡します。配送の ID は、GitHub は `X-GitHub-Delivery`、知らせは `signal:<session_signals の id>` です。
 - 指揮へ渡せなかったら 500 を返し、受け箱の行は「渡せていない」（`forwarded_at` が NULL）のまま残ります。同じ配送の ID が送り直されたら、重複として 200 を返しつつ、まだ渡せていなければ渡し直します。送り直しが来なくても、毎時の Cron（`scheduled`）が、受けた順に渡し直します。指揮は配送の ID で重複を捨てるので、渡し直しても状態は 2 回変わりません。
+- 毎時の渡し直しは、1 つ渡せなくても止めずに次へ進みます。失敗した行は失敗の回数（`attempts`）と理由（`last_error`）を数え、5 回（`src/core/retry.ts`）続いたら飛ばして印（`skipped_at`）を付けます。100 行ずつ読み進め、1 回に試すのは 1000 行までです（残りは次の回）。
+
+### 古い出来事
+
+指揮は、Issue ごとに「最後に受けた、順に意味のある出来事の時刻」を持ち、それより古い出来事は状態を変えずに D1 の `director_stale_events` に記録だけ残します（`src/core/order.ts`）。たとえば、`ready`（t0）を指揮へ渡せず 500 になり、`unready`（t1）が先に届いた後で、毎時の渡し直しが `ready` を渡しても、番は巻き戻りません。
+
+- 生存の知らせ（`heartbeat`）と回を取る出来事（`claim`）は、順に依りません（回の番号で受けるかを決め、期限は縮めない）。古くても受け、最後の時刻も動かしません。
+- 時刻が同じ出来事は古いとみなさず、届いた順に判定します。
+
+### 毎時の突き合わせ
+
+毎時の Cron は、渡し直しの後で、GitHub の今の姿と指揮の番を突き合わせます（`src/reconcile.ts`。判定は `src/core/reconcile.ts`）。
+
+- 読むもの: 開いている Issue のラベル（100 件ずつ 5 ページまで）、PR（更新の新しい順に 100 件。開いているか・draft・マージされたか）、外の番の Issue の開いた PR の CI のチェック（`check`）の結論（10 件まで）。本文・題は読みません。
+- 直すものは、ふだんの出来事と同じ口（受け箱 → 指揮）で、番の出来事として渡します。配送の ID は `reconcile:<時間帯>:<Issue>:<理由>` で、同じ時間帯（時）に同じ食い違いを 2 回直しません。
+- 出来事の時刻は、GitHub を読み始めた時刻を秒に切り捨てた 1 秒前です。指揮の状態は GitHub を読んだ後に読むので、読んでいる間に指揮が受けた出来事のほうが新しく、突き合わせの出来事は古いとして捨てられます。
+- 食い違い（Issue・前の番・後の番・理由）は D1 の `reconcile_fixes` に書きます。食い違いの無い Issue には書きません。1 回ごとの記録（状態・API を呼んだ回数・直した数・渡し直しの数）は `reconcile_runs` に書きます。
+- GitHub の API が失敗した・上限に当たった（429、または 403 で `x-ratelimit-remaining` が 0）ときは、その回を諦め、指揮には何も渡しません（`reconcile_runs` の `status` が `failed`・`rate-limited`）。
+- `GITHUB_READ_TOKEN` か `GITHUB_REPOSITORY` が無いときは、GitHub を読まずに飛ばし、`status` を `skipped` にして残します。
+
+| 指揮の番                                   | GitHub の姿                                           | 扱い     | 渡す出来事 |
+| ------------------------------------------ | ----------------------------------------------------- | -------- | ---------- |
+| 終わりでない（指揮が知っている Issue）     | 紐づく PR がマージされた                              | 直す     | `merged`   |
+| 終わりでない（指揮が知っている Issue）     | Issue が開いていない（開いた Issue を全部読めたとき） | 直す     | `closed`   |
+| 待ち                                       | `status:blocked-question` がある                      | 直す     | `blocked`  |
+| 待ち                                       | `status:ready` が無い                                 | 直す     | `unready`  |
+| 人（一度も着手していない）・指揮が知らない | `status:ready` があり、開いた PR が無い               | 直す     | `ready`    |
+| 人（着手したことがある・直し待ち）         | `status:ready` がある                                 | 記録だけ | —          |
+| 人・指揮が知らない・待ち                   | `status:ready` があり、開いた PR がある               | 記録だけ | —          |
+| AI・外                                     | `status:blocked-question` がある                      | 記録だけ | —          |
+| 外                                         | 開いた PR が無い／CI のチェックが失敗した             | 記録だけ | —          |
+| 終わり                                     | Issue が開いている                                    | 記録だけ | —          |
+
+AI の番・外の番は、GitHub の姿だけを根拠に巻き戻しません（指揮のほうが新しいことがあり、影の間は指揮がラベルを写さない）。直す出来事を `decide` が受けないときも、記録だけにします（理由に `:not-accepted` を付ける）。
 
 ### 指揮（影）
 
@@ -134,6 +174,8 @@ const row = await env.DB.prepare("SELECT 1 AS one").first();
 
 D1 の表は、テストの前に作ります。`vitest.config.ts` で `@cloudflare/vitest-plugin` の `readD1Migrations` で読んでテスト用の結び付き（`TEST_MIGRATIONS`）に渡し、設定ファイル（`test/worker/setup.ts`）の中で `cloudflare:test` の `applyD1Migrations` で当てます。秘密の値（`GITHUB_WEBHOOK_SECRET`・`SIGNAL_KEY`・`STATE_READ_KEY`）は、`vitest.config.ts` でテストだけの値を渡します。
 
+突き合わせのテスト（`test/worker/reconcile.test.ts`）は、`runReconcile` の第 3 引数に偽の `fetch` を渡し、GitHub の API を偽の応答にします（外へは出ない）。Cron の入り口（`scheduled`）は、`cloudflare:test` の `createScheduledController` で呼びます（テストでは `GITHUB_READ_TOKEN` を置かないので、突き合わせは飛ばす）。
+
 ### 集計の問い合わせ（`queries/`）
 
 `queries/` に、D1 の記録から集計を出す SQL を 1 つの問いに 1 つずつ置いています（SQLite の方言。各ファイルの先頭に、分かること・読み方・前提を書いています）。`wrangler d1 execute` で、そのまま流せます。
@@ -155,6 +197,7 @@ npx wrangler d1 execute routines-metrics --remote --file=queries/phase-durations
 | 項目                          | 今の値     | 置き換える値                                        |
 | ----------------------------- | ---------- | --------------------------------------------------- |
 | `account_id`                  | 0 が 32 個 | Cloudflare のアカウントの ID                        |
+| `vars.GITHUB_REPOSITORY`      | 空         | 突き合わせで読むリポジトリ（`owner/name`）          |
 | `d1_databases[0].database_id` | 0 の UUID  | `npx wrangler d1 create routines-metrics` が返す ID |
 
 Queues は、`npx wrangler queues create <名前>` で先に作ります。名前は `routines-metrics-fire`（起動の依頼）と `routines-metrics-github-sync`（GitHub への写し）です。
@@ -171,13 +214,14 @@ Queues は、`npx wrangler queues create <名前>` で先に作ります。名�
 
 秘密の値は、ファイルに書きません。`wrangler.jsonc` の `secrets.required` には名前だけを書きます。`npx wrangler secret put <名前>` で、Cloudflare の秘密の値の置き場に入れます。手元で試すときは `.dev.vars` に書きます（`.gitignore` 済み。commit しない）。
 
-| 名前                    | 中身                                                                                                                       | 使い始める段階 |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------- | -------------- |
-| `GITHUB_WEBHOOK_SECRET` | GitHub の Webhook の秘密の値。署名（HMAC）を確かめる                                                                       | P1             |
-| `SIGNAL_KEY`            | フックの知らせの鍵。Routine の環境にも同じ値を置く（フックは `FACTORY_SIGNAL_KEY` で読み、`Authorization: Bearer` で送る） | P1             |
-| `STATE_READ_KEY`        | 今の番と期限を読むだけの鍵。`GET /state` に `Authorization: Bearer` で送る                                                 | P2             |
-| `ROUTINE_FIRE_TOKEN`    | 実装の Routine を `/fire` で起動するトークン                                                                               | P3             |
-| `GITHUB_TOKEN`          | GitHub へラベルとコメントを写すトークン                                                                                    | P3             |
+| 名前                    | 中身                                                                                                                                                                                | 使い始める段階 |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| `GITHUB_WEBHOOK_SECRET` | GitHub の Webhook の秘密の値。署名（HMAC）を確かめる                                                                                                                                | P1             |
+| `SIGNAL_KEY`            | フックの知らせの鍵。Routine の環境にも同じ値を置く（フックは `FACTORY_SIGNAL_KEY` で読み、`Authorization: Bearer` で送る）                                                          | P1             |
+| `STATE_READ_KEY`        | 今の番と期限を読むだけの鍵。`GET /state` に `Authorization: Bearer` で送る                                                                                                          | P2             |
+| `ROUTINE_FIRE_TOKEN`    | 実装の Routine を `/fire` で起動するトークン                                                                                                                                        | P3             |
+| `GITHUB_TOKEN`          | GitHub へラベルとコメントを写すトークン                                                                                                                                             | P3             |
+| `GITHUB_READ_TOKEN`     | 毎時の突き合わせで GitHub を読むトークン。読むだけの権限で足りる（Issues・Pull requests・Checks の read）。無ければ突き合わせを飛ばす（任意なので `secrets.required` には書かない） | P2             |
 
 #### フックの知らせを有効にする（持ち主の作業）
 
