@@ -6,6 +6,7 @@ import {
 } from "./dispatch.ts";
 import { forwardPending } from "./forward.ts";
 import { handleGithub, handleSignal } from "./ingest.ts";
+import { handleOtlpLogs, handleOtlpMetrics } from "./otlp.ts";
 import { recordReconcile, runReconcile } from "./reconcile.ts";
 import { handleClaim, handleDone } from "./routine.ts";
 import { handleState } from "./state.ts";
@@ -22,6 +23,8 @@ const ROUTES: Record<
   "/state": { method: "GET", handle: handleState },
   "/claim": { method: "POST", handle: handleClaim },
   "/done": { method: "POST", handle: handleDone },
+  "/otlp/v1/logs": { method: "POST", handle: handleOtlpLogs },
+  "/otlp/v1/metrics": { method: "POST", handle: handleOtlpMetrics },
 };
 
 export default {
