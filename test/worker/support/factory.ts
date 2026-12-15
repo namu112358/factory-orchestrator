@@ -541,6 +541,10 @@ export async function clearRecords(): Promise<void> {
       "routine_dones",
       "github_events",
       "github_writes",
+      "pull_requests",
+      "pr_revisions",
+      "check_results",
+      "reviews",
     ].map((table) => env.DB.prepare(`DELETE FROM ${table}`)),
   );
 }
