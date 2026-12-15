@@ -26,6 +26,9 @@ const HUMAN_REASONS: Record<string, HumanReason | null> = {
   "done:failed": "help",
   "check-halted": "help",
   "ready-failed": "help",
+  // 直しの回数が上限に達して人の番になった（turn.ts の onNotPassed）
+  "ci-failed": "help",
+  "review-changes": "help",
   expire: "expired",
   "fire-timeout": "fire",
   "fire-failed": "fire",

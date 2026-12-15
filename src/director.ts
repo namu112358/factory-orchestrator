@@ -1577,7 +1577,7 @@ export class Director extends DurableObject<Env> {
       .map((r) => ({ issue: r.issue, reason: r.reason, since: r.since }));
   }
 
-  /** 影でないときに、DM の知らせを送る口（中身は dispatch.ts。テストで差し替える） */
+  /** 影でないときに、DM の知らせを送る口（中身は slack.ts の sendNotices。テストで差し替える） */
   protected async notify(notices: DmNotice[]): Promise<void> {
     await sendNotices(this.env, notices);
   }

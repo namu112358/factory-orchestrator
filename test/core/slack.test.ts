@@ -38,6 +38,8 @@ describe("知らせる理由", () => {
     assert.equal(humanReason("done:failed"), "help");
     assert.equal(humanReason("check-halted"), "help");
     assert.equal(humanReason("ready-failed"), "help");
+    assert.equal(humanReason("ci-failed"), "help");
+    assert.equal(humanReason("review-changes"), "help");
     assert.equal(humanReason("expire"), "expired");
     assert.equal(humanReason("fire-timeout"), "fire");
     assert.equal(humanReason("fire-failed"), "fire");
