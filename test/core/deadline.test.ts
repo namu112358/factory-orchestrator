@@ -55,19 +55,28 @@ describe("期限切れ（expire）", () => {
         type: "label",
         issue: 7,
         add: ["status:needs-human"],
-        remove: ["status:ready", "status:in-progress"],
+        remove: ["status:ready", "status:in-progress", "status:blocked-question"],
       },
     ]);
   });
 
-  it("出し直した回が取り、知らせを送ったあとに期限が切れても、続いた 2 回めとして人の番にする", () => {
+  it("出し直した回が取ると、続いた期限切れは 0 に戻る。その回が黙って期限が切れたら、1 回めとして出し直す", () => {
     const reissued = expire(working(), T).state;
+    assert.equal(reissued.expired, 1);
     const claimed = decide(reissued, { type: "claim", run: 2, at: T + MIN }).state;
+    assert.equal(claimed.expired, 0, "着手したので 0 に戻る");
     const alive = decide(claimed, { type: "heartbeat", run: 2, at: T + 2 * MIN }).state;
     assert.equal(alive.deadline, T + 2 * MIN + AI_DEADLINE_MS, "知らせで期限が延びる");
     assert.equal(expire(alive, T + 3 * MIN).accepted, false, "延びた期限の前は切れない");
     const r = expire(alive, alive.deadline ?? 0);
-    assert.equal(r.state.turn, "human");
+    assert.equal(r.state.turn, "ai");
+    assert.equal(r.state.run, 3);
+    assert.equal(r.state.expired, 1);
+    assert.equal(
+      expire(r.state, r.state.deadline ?? 0).state.turn,
+      "human",
+      "続けて 2 回めで人の番",
+    );
   });
 
   it("PR ができて外の番に移れば、続いた期限切れの数は 0 に戻る", () => {
@@ -89,7 +98,7 @@ describe("期限切れ（expire）", () => {
       type: "label",
       issue: 7,
       add: ["status:needs-human"],
-      remove: ["status:ready", "status:in-progress"],
+      remove: ["status:ready", "status:in-progress", "status:blocked-question"],
     });
   });
 
@@ -108,7 +117,12 @@ describe("期限切れ（expire）", () => {
     assert.equal(r.state.turn, "human");
     assert.equal(r.state.deadline, null);
     assert.deepEqual(r.actions, [
-      { type: "label", issue: 7, add: ["status:needs-human"], remove: [] },
+      {
+        type: "label",
+        issue: 7,
+        add: ["status:needs-human"],
+        remove: ["status:ready", "status:in-progress", "status:blocked-question"],
+      },
     ]);
     assert.equal(expire(r.state, T + 2 * FIX_DEADLINE_MS).accepted, false, "2 回は写さない");
   });

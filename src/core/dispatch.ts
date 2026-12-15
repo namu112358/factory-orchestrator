@@ -3,8 +3,11 @@ import type { Job, StatusLabel } from "./types.ts";
 /** 起動の依頼（キューの中身）。Issue・回・仕事の 3 つで一意 */
 export type FireRequest = { issue: number; run: number; job: Job };
 
-/** GitHub への写し（キューの中身）。外すのが先、付けるのが後 */
-export type LabelSync = { issue: number; add: StatusLabel[]; remove: StatusLabel[] };
+/**
+ * GitHub への写し（キューの中身）。外すのが先、付けるのが後。
+ * seq は、指揮が Issue ごとに付けた写しの番号。受け手は、書く前に指揮に聞き、いちばん新しい写しだけを書く。
+ */
+export type LabelSync = { issue: number; add: StatusLabel[]; remove: StatusLabel[]; seq: number };
 
 /** Queues で遅らせられるのは 24 時間まで */
 export const MAX_DELAY_SECONDS = 24 * 60 * 60;
@@ -50,7 +53,7 @@ export function isFireRequest(v: unknown): v is FireRequest {
 /** キューから受けた中身が、ラベルの写しの形か */
 export function isLabelSync(v: unknown): v is LabelSync {
   const r = asRecord(v);
-  return !!r && positiveInt(r.issue) && labels(r.add) && labels(r.remove);
+  return !!r && positiveInt(r.issue) && labels(r.add) && labels(r.remove) && positiveInt(r.seq);
 }
 
 /**

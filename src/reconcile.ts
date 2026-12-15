@@ -183,7 +183,13 @@ export async function runReconcile(
   }
 
   const states = await director.snapshot();
-  const findings = reconcile(states, view, reconcileEventTime(readStartedAt));
+  // 指揮のいちばん新しいラベルの写しを書き終えた Issue と、その時刻（着手したことのある Issue の status:ready の付け直しを見分ける）
+  const settled = new Map(
+    (await director.labelStatus())
+      .filter((l) => l.writtenSeq === l.seq && l.writtenAt !== null)
+      .map((l) => [l.issue, l.writtenAt as number] as const),
+  );
+  const findings = reconcile(states, view, reconcileEventTime(readStartedAt), settled);
   for (const finding of findings) {
     if (finding.kind !== "fix" || finding.event === null) continue;
     const deliveryId = reconcileDeliveryId(window, finding);

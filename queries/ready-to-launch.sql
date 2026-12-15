@@ -1,8 +1,8 @@
 -- 合図から着手までの時間（status:ready が付いた出来事から、Routine がその Issue の回を取るまで）の中央値
 --
 -- 何が分かるか:
---   status:ready が付いた出来事（github_events）の受けた時刻から、Routine がその Issue の回を取った
---   （routine_claims の claimed = 1）時刻までの時間。合格の線は中央値で 2 分以内（120000 ミリ秒）。
+--   status:ready が付いた出来事（github_events）の受けた時刻から、Routine がその Issue の実装の回を取った
+--   （routine_claims の claimed = 1・job = 'implement'）時刻までの時間（レビューの起こし直しの回は結ばない）。合格の線は中央値で 2 分以内（120000 ミリ秒）。
 --   あわせて、関門を通って指揮が起動を頼んだ（director_actions の fire・reason = 'gate'）時刻までの時間も出す
 --   （影の間は着手が起きないので、こちらだけが数字になる）。
 --
@@ -38,6 +38,7 @@ paired AS (
       FROM routine_claims c
       WHERE c.issue = r.issue
         AND c.claimed = 1
+        AND c.job = 'implement'
         AND c.received_at >= r.ready_at
         AND (r.next_ready_at IS NULL OR c.received_at < r.next_ready_at)
     ) AS claim_at,

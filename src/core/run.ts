@@ -1,5 +1,5 @@
-import { OUTSIDE_DEADLINE_MS, START_DEADLINE_MS, STOP_REMOVE_LABELS } from "./rules.ts";
-import { changed, labelAction, moved, unchanged } from "./step.ts";
+import { MAX_FIRE_WAIT_MS, OUTSIDE_DEADLINE_MS, START_DEADLINE_MS } from "./rules.ts";
+import { changed, moved, statusAction, unchanged } from "./step.ts";
 import { decide } from "./turn.ts";
 import type { IssueState, Job, Step } from "./types.ts";
 
@@ -59,7 +59,7 @@ export function claimRun(state: IssueState, run: number, at: number): Step {
 /** 止めて人の番にする（status:needs-human を写す） */
 function toNeedsHuman(state: IssueState): Step {
   return moved(state, { turn: "human", claimed: false, deadline: null, waitingSince: null }, [
-    labelAction(state.issue, ["status:needs-human"], STOP_REMOVE_LABELS),
+    statusAction(state.issue, "status:needs-human"),
   ]);
 }
 
@@ -89,13 +89,45 @@ export function fireFailed(state: IssueState, run: number, job: Job): Step {
   return awaitingFire(state, run, job) ? toNeedsHuman(state) : unchanged(state);
 }
 
+const waitFor = (job: Job): number =>
+  job === "implement" ? START_DEADLINE_MS : OUTSIDE_DEADLINE_MS;
+
+/**
+ * 起動できた（/fire が成功した）。実装の回で、まだ取られていなければ、着手の期限を起動できた時刻から数え直す
+ * （起動が遅れた分だけ、セッションの持ち時間が減らないため）。
+ */
+export function fireStarted(state: IssueState, run: number, job: Job, at: number): Step {
+  if (job !== "implement" || !awaitingFire(state, run, job)) return unchanged(state);
+  const deadline = at + START_DEADLINE_MS;
+  return deadline === state.deadline ? unchanged(state) : changed(state, { deadline });
+}
+
+/** 起動を待った長さが上限（MAX_FIRE_WAIT_MS）に達したか。since: その回の起動を最初に試みた時刻 */
+export function fireWaitedTooLong(since: number, now: number): boolean {
+  return now - since >= MAX_FIRE_WAIT_MS;
+}
+
+/** 起動を待っている回（起動の上限・5xx で /fire を遅らせている）。notBefore: 次に試せる時刻・since: 最初に試みた時刻 */
+export type FireWait = { notBefore: number | null; since: number };
+
+/**
+ * 期限が来たが、その回はまだ起動を待っている（/fire を遅らせている）。起動が遅れただけなので、期限切れに数えない。
+ * 最初に試みてから MAX_FIRE_WAIT_MS を過ぎていれば、起動をあきらめて人の番にする（status:needs-human を写す）。
+ * そうでなければ、期限を「次に試せる時刻（過ぎていれば今）+ 着手までの期限（外の番は外の番の期限）」に延ばす。
+ */
+export function holdForFire(state: IssueState, job: Job, wait: FireWait, now: number): Step {
+  if (!awaitingFire(state, state.run, job)) return unchanged(state);
+  if (fireWaitedTooLong(wait.since, now)) return toNeedsHuman(state);
+  const deadline = Math.max(wait.notBefore ?? now, now) + waitFor(job);
+  return deadline === state.deadline ? unchanged(state) : changed(state, { deadline });
+}
+
 /**
  * 起動を notBefore まで遅らせたので、その回の期限を延ばす（起動の上限で待つ間に、期限切れで出し直さないため）。
  * 期限は「起動できる時刻 + 着手までの期限（外の番は外の番の期限）」より短くしない。
  */
 export function postponeStart(state: IssueState, run: number, job: Job, notBefore: number): Step {
   if (!awaitingFire(state, run, job)) return unchanged(state);
-  const wait = job === "implement" ? START_DEADLINE_MS : OUTSIDE_DEADLINE_MS;
-  const deadline = Math.max(state.deadline ?? 0, notBefore + wait);
+  const deadline = Math.max(state.deadline ?? 0, notBefore + waitFor(job));
   return deadline === state.deadline ? unchanged(state) : changed(state, { deadline });
 }

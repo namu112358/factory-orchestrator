@@ -44,10 +44,13 @@ export type TurnEvent =
   | { type: "merged"; at: number }
   | { type: "closed"; at: number };
 
-/** すること。fire: Routine の起動を頼む・label: GitHub のラベルを写す（外すのが先、付けるのが後） */
+/**
+ * すること。fire: Routine の起動を頼む・label: GitHub のラベルを写す（外すのが先、付けるのが後）。
+ * label の seq は、指揮が Issue ごとに付ける写しの番号（判定の関数は付けない）。受け手は、いちばん新しい写しだけを書く。
+ */
 export type Action =
   | { type: "fire"; issue: number; run: number; job: Job }
-  | { type: "label"; issue: number; add: StatusLabel[]; remove: StatusLabel[] };
+  | { type: "label"; issue: number; add: StatusLabel[]; remove: StatusLabel[]; seq?: number };
 
 /** 1 回の判定の答え。accepted が false なら状態は変わらず、することも無い（回を取る出来事では「取れない」） */
 export type Step = { state: IssueState; actions: Action[]; accepted: boolean };

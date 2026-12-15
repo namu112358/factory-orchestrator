@@ -144,7 +144,7 @@ export class Factory {
           else
             this.syncQueue.push({
               ...common,
-              body: { issue: a.issue, add: a.add, remove: a.remove },
+              body: { issue: a.issue, add: a.add, remove: a.remove, seq: a.seq ?? 0 },
             });
         }
       };
@@ -329,7 +329,10 @@ export class Factory {
       }
       if (syncs.length > 0) {
         await this.deliver(GITHUB_SYNC_QUEUE_NAME, syncs, this.syncQueue, (batch) =>
-          handleGithubSyncBatch(batch, this.workerEnv(), { fetch: this.github.fetch }),
+          handleGithubSyncBatch(batch, this.workerEnv(), {
+            fetch: this.github.fetch,
+            director: this.stub,
+          }),
         );
       }
     }

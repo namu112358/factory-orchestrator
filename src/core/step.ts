@@ -1,3 +1,4 @@
+import { STATUS_LABELS } from "./rules.ts";
 import type { Action, IssueState, Job, StatusLabel, Step } from "./types.ts";
 
 /** 状態を変えない答え */
@@ -20,13 +21,9 @@ export function moved(state: IssueState, next: Partial<IssueState>, actions: Act
   return changed(state, { ...next, expired: turnChanged ? 0 : state.expired }, actions);
 }
 
-/** ラベルを写す */
-export function labelAction(
-  issue: number,
-  add: readonly StatusLabel[],
-  remove: readonly StatusLabel[],
-): Action {
-  return { type: "label", issue, add: [...add], remove: [...remove] };
+/** status:* のラベルを、label の 1 つにする（ほかの status:* はすべて外す。rules.ts の STATUS_LABELS） */
+export function statusAction(issue: number, label: StatusLabel): Action {
+  return { type: "label", issue, add: [label], remove: STATUS_LABELS.filter((l) => l !== label) };
 }
 
 /** Routine の起動を頼む */

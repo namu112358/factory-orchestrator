@@ -150,6 +150,35 @@ describe("突き合わせ: 記録だけにする食い違い（指揮を変え�
     assert.deepEqual([f.kind, f.reason, f.event], ["record", "ready-after-start", null]);
   });
 
+  it("着手したことのある人の番でも、指揮のいちばん新しい写しを読む前に書き終えていれば、付け直しとして直す", () => {
+    const stopped = st(7, { run: 2, expired: 2 });
+    const settled = new Map([[7, T - MIN]]);
+    const [f] = reconcile([stopped], view({ issues: [ready(7)] }), T, settled);
+    assert.deepEqual(
+      [f.kind, f.reason, f.from, f.to, f.event],
+      ["fix", "ready-again", "human", "waiting", { type: "ready", at: T }],
+    );
+    const late = reconcile([stopped], view({ issues: [ready(7)] }), T, new Map([[7, T + 1]]));
+    assert.deepEqual(
+      late.map((x) => [x.kind, x.reason]),
+      [["record", "ready-after-start"]],
+      "読んだ後に書き終えた写しは、読んだ姿に入っていない",
+    );
+    const pr7 = reconcile([stopped], view({ issues: [ready(7)], prs: [pr(7)] }), T, settled);
+    assert.deepEqual(
+      pr7.map((x) => x.reason),
+      ["ready-with-pr"],
+      "開いた PR があれば記録だけ",
+    );
+    const fixWait = st(7, { run: 2, deadline: T + MIN });
+    const [w] = reconcile([fixWait], view({ issues: [ready(7)] }), T, settled);
+    assert.deepEqual(
+      [w.kind, w.reason],
+      ["record", "ready-again:not-accepted"],
+      "直し待ちは動かさない",
+    );
+  });
+
   it("status:ready があっても開いた PR があれば、記録だけ", () => {
     const [f] = reconcile([], view({ issues: [ready(7)], prs: [pr(7)] }), T);
     assert.deepEqual([f.kind, f.reason], ["record", "ready-with-pr"]);

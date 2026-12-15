@@ -9,6 +9,7 @@ import doubleLaunch from "../../queries/double-launch.sql?raw";
 import emptyLaunchRatio from "../../queries/empty-launch-ratio.sql?raw";
 import inboxBacklog from "../../queries/inbox-backlog.sql?raw";
 import readyToLaunch from "../../queries/ready-to-launch.sql?raw";
+import wranglerConfig from "../../wrangler.jsonc?raw";
 import { AI_DEADLINE_MS, START_DEADLINE_MS, WIP_LIMIT } from "../../src/core/rules.ts";
 import { RETRY_MS } from "../../src/director.ts";
 import {
@@ -126,7 +127,8 @@ describe("2. /fire を 2 回呼んでしまう", () => {
     await f.advance(MIN);
     await f.pump();
     expect(f.fire.fired, "印が切れた後の受け直しで、2 つめのセッションが起動した").toBe(2);
-    expect(await attempts(202), "残るのは、結果を渡せた 2 回めだけ").toEqual([
+    expect(await attempts(202), "1 回めは結果の分からない試みとして残る").toEqual([
+      { run: 1, result: null },
       { run: 1, result: "fired" },
     ]);
 
@@ -141,7 +143,7 @@ describe("2. /fire を 2 回呼んでしまう", () => {
       extra_claims: 0,
       issues: 0,
       turned_away: 1,
-      double_fired: 0,
+      double_fired: 1,
       double_requests: 0,
     });
   });
@@ -210,6 +212,8 @@ describe("3. 起動したのに着手しない（/claim が来ない）", () => 
     expect(await query(emptyLaunchRatio), "2 回起動して、どちらも空振り").toEqual({
       fires: 2,
       empty_fires: 2,
+      unknown_fires: 0,
+      open_fires: 0,
       empty_ratio: 1,
     });
   });
@@ -230,7 +234,13 @@ describe("3. 起動したのに着手しない（/claim が来ない）", () => 
     expect(await f.stateOf(302)).toMatchObject({ turn: "ai", run: 2, claimed: true });
     expect(await f.done(302, 2, "pr-created", won.token!)).toBe(200);
     expect((await f.stateOf(302))?.turn).toBe("outside");
-    expect(await query(emptyLaunchRatio)).toEqual({ fires: 2, empty_fires: 1, empty_ratio: 0.5 });
+    expect(await query(emptyLaunchRatio)).toEqual({
+      fires: 2,
+      empty_fires: 1,
+      unknown_fires: 0,
+      open_fires: 0,
+      empty_ratio: 0.5,
+    });
   });
 });
 
@@ -290,6 +300,9 @@ describe("5. Webhook を落とす", () => {
     f.github.addLabel(501, "status:ready");
     expect(await f.stateOf(501)).toBeUndefined();
 
+    // 毎時の Cron（wrangler.jsonc）は毎時 0 分に動く。ラベルの後の最初の Cron で直れば、1 時間以内に番が合う
+    const crons = /"crons":\s*(\[[^\]]*\])/.exec(wranglerConfig)?.[1];
+    expect(JSON.parse(crons ?? "null"), "Cron は毎時 0 分").toEqual(["0 * * * *"]);
     const nextHour = Math.ceil(T0 / HOUR) * HOUR;
     await f.advanceTo(nextHour);
     const result = await f.cron();
@@ -297,7 +310,6 @@ describe("5. Webhook を落とす", () => {
     expect(result.findings.map((x) => [x.issue, x.kind, x.reason])).toEqual([
       [501, "fix", "ready"],
     ]);
-    expect(f.now - T0, "ラベルから 1 時間以内").toBeLessThanOrEqual(HOUR);
     expect(await f.stateOf(501)).toMatchObject({ turn: "ai", run: 1 });
     await f.pump();
     expect(f.fire.fired).toBe(1);
@@ -480,29 +492,6 @@ describe("8. 起動の上限（429）", () => {
     // 起動した後に着手しなければ、起動できた時刻から 15 分で出し直す
     await f.advanceTo(T0 + 30 * MIN + START_DEADLINE_MS);
     expect(await f.stateOf(801)).toMatchObject({ turn: "ai", run: 2, expired: 1 });
-  });
-
-  it("待ち時間を過ぎても受け手が来ないまま期限が切れたら、出し直しに数え、古い回の依頼は呼ばずに捨てる", async () => {
-    const f = await Factory.create("live");
-    f.fire.mode = "rate-limited-once";
-    f.fire.retryAfterSeconds = 60;
-    await f.webhook(issueLabel(802, "status:ready", T0));
-    await f.pump();
-    const deadline = T0 + MIN + START_DEADLINE_MS;
-    expect((await f.stateOf(802))?.deadline).toBe(deadline);
-
-    // キューが詰まり、受け直しが期限より後になった
-    await f.advanceTo(deadline);
-    expect(
-      await f.stateOf(802),
-      "1 度もセッションが起動しないまま、出し直しに数えた",
-    ).toMatchObject({ turn: "ai", run: 2, expired: 1 });
-    await f.pump();
-    expect(f.fire.calls.map((c) => JSON.parse((c.body as { text: string }).text).run)).toEqual([
-      1, 2,
-    ]);
-    expect(f.fire.fired, "回 1 の依頼は呼ばずに捨て、回 2 だけ起動").toBe(1);
-    expect(f.fireQueue).toHaveLength(0);
   });
 });
 
@@ -811,5 +800,90 @@ describe("live の前に直したこと（Issue #13）", () => {
       run: 3,
       expired: 1,
     });
+  });
+
+  it("1. 同じ Issue の写しは 1 つずつ書く（古い写しを書いている間に新しい写しが来たら、書き終えるまで待たせる）", async () => {
+    const f = await Factory.create("live");
+    await f.webhook(issueLabel(1306, "status:ready", T0));
+    await f.pump();
+    const won = await f.claim(1306, 1);
+    const claimSync = f.syncQueue[0].body;
+    expect(await f.stub.beginLabel(claimSync), "着手の写しを書き始める").toEqual({ go: true });
+
+    expect(await f.done(1306, 1, "failed", won.token!)).toBe(200);
+    const stopSync = f.syncQueue[1].body;
+    expect(stopSync.seq).toBe(claimSync.seq + 1);
+    expect(await f.stub.beginLabel(stopSync), "古い写しを書いている間は待たせる").toMatchObject({
+      go: false,
+      reason: "busy",
+    });
+    await f.stub.endLabel(claimSync, true);
+    expect(await f.stub.beginLabel(stopSync), "書き終えたら書ける").toEqual({ go: true });
+    await f.stub.endLabel(stopSync, true);
+    expect(await f.stub.beginLabel(claimSync), "古い写しは捨てる").toEqual({
+      go: false,
+      reason: "stale",
+    });
+    expect(await f.stub.beginLabel(stopSync), "書いた写しの 2 通めも捨てる").toEqual({
+      go: false,
+      reason: "stale",
+    });
+  });
+
+  it("5. 着手したことのある Issue に人が status:ready を付け直した Webhook を落としても、次の毎時の突き合わせで番が合う", async () => {
+    const f = await Factory.create("live");
+    f.github.addLabel(1307, "status:ready");
+    await f.webhook(issueLabel(1307, "status:ready", T0));
+    await f.pump();
+    const won = await f.claim(1307, 1);
+    expect(await f.done(1307, 1, "failed", won.token!)).toBe(200);
+    await f.pump();
+    expect(f.github.labelsOf(1307), "指揮の写しが status:ready を外した").toEqual([
+      "status:needs-human",
+    ]);
+    expect(await f.stateOf(1307)).toMatchObject({ turn: "human", run: 1 });
+
+    // 人が status:ready を付け直したが、Webhook は届かない
+    await f.advance(10 * MIN);
+    f.github.addLabel(1307, "status:ready");
+    await f.advanceTo(Math.ceil(f.now / HOUR) * HOUR);
+    const result = await f.cron();
+    expect(result.findings.map((x) => [x.issue, x.kind, x.reason])).toEqual([
+      [1307, "fix", "ready-again"],
+    ]);
+    expect(await f.stateOf(1307)).toMatchObject({ turn: "ai", run: 2 });
+    await f.pump();
+    expect(f.fire.fired).toBe(2);
+  });
+
+  it("5. 指揮の写しを書き終える前・影の間に残っている status:ready は、付け直しと見分けられないので記録だけにする", async () => {
+    // 影: ラベルを写さないので、指揮が人の番にしても status:ready が残る
+    const shadow = await Factory.create("shadow");
+    shadow.github.addLabel(1308, "status:ready");
+    await shadow.webhook(issueLabel(1308, "status:ready", T0));
+    await shadow.advanceTo(T0 + 2 * START_DEADLINE_MS);
+    expect(await shadow.stateOf(1308)).toMatchObject({ turn: "human", run: 2 });
+    await shadow.advanceTo(Math.ceil(shadow.now / HOUR) * HOUR);
+    expect((await shadow.cron()).findings.map((x) => [x.issue, x.kind, x.reason])).toEqual([
+      [1308, "record", "ready-after-start"],
+    ]);
+    expect((await shadow.stateOf(1308))?.turn).toBe("human");
+
+    // live でも、止めた写し（status:ready を外す）をまだ書けていなければ記録だけ
+    const live = await Factory.create("live");
+    live.github.addLabel(1309, "status:ready");
+    await live.webhook(issueLabel(1309, "status:ready", T0));
+    await live.pump();
+    const won = await live.claim(1309, 1);
+    live.github.failNext = { count: 10, status: 502 };
+    await live.pump();
+    expect(await live.done(1309, 1, "failed", won.token!)).toBe(200);
+    await live.pump();
+    live.github.failNext = { count: 0, status: 502 };
+    await live.advanceTo(Math.ceil(live.now / HOUR) * HOUR);
+    expect((await live.cron()).findings.map((x) => [x.issue, x.kind, x.reason])).toEqual([
+      [1309, "record", "ready-after-start"],
+    ]);
+    expect((await live.stateOf(1309))?.turn).toBe("human");
   });
 });

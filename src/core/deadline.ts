@@ -1,10 +1,5 @@
-import {
-  MAX_EXPIRED,
-  OUTSIDE_DEADLINE_MS,
-  START_DEADLINE_MS,
-  STOP_REMOVE_LABELS,
-} from "./rules.ts";
-import { changed, fireAction, labelAction, unchanged } from "./step.ts";
+import { MAX_EXPIRED, OUTSIDE_DEADLINE_MS, START_DEADLINE_MS } from "./rules.ts";
+import { changed, fireAction, statusAction, unchanged } from "./step.ts";
 import type { IssueState, Step } from "./types.ts";
 
 function reissue(state: IssueState, now: number, expired: number): Step {
@@ -27,15 +22,13 @@ function reissue(state: IssueState, now: number, expired: number): Step {
 export function expire(state: IssueState, now: number): Step {
   if (state.deadline === null || now < state.deadline) return unchanged(state);
   if (state.turn === "human") {
-    return changed(state, { deadline: null }, [
-      labelAction(state.issue, ["status:needs-human"], []),
-    ]);
+    return changed(state, { deadline: null }, [statusAction(state.issue, "status:needs-human")]);
   }
   if (state.turn !== "ai" && state.turn !== "outside") return changed(state, { deadline: null });
   const expired = state.expired + 1;
   if (expired < MAX_EXPIRED) return reissue(state, now, expired);
   return changed(state, { turn: "human", claimed: false, deadline: null, expired }, [
-    labelAction(state.issue, ["status:needs-human"], STOP_REMOVE_LABELS),
+    statusAction(state.issue, "status:needs-human"),
   ]);
 }
 

@@ -1,10 +1,5 @@
-import {
-  AI_DEADLINE_MS,
-  FIX_DEADLINE_MS,
-  OUTSIDE_DEADLINE_MS,
-  STOP_REMOVE_LABELS,
-} from "./rules.ts";
-import { changed, labelAction, moved, settle, unchanged } from "./step.ts";
+import { AI_DEADLINE_MS, FIX_DEADLINE_MS, OUTSIDE_DEADLINE_MS } from "./rules.ts";
+import { changed, moved, settle, statusAction, unchanged } from "./step.ts";
 import type { IssueState, Step, TurnEvent } from "./types.ts";
 
 type EventOf<K extends TurnEvent["type"]> = Extract<TurnEvent, { type: K }>;
@@ -39,10 +34,14 @@ function onUnready(state: IssueState): Step {
   return unchanged(state);
 }
 
+/**
+ * 回を取った。着手したので、続いた期限切れの回数を 0 に戻す（前の回が空振りでも、着手した回が後で黙ったときは、
+ * 1 回めの期限切れとして出し直す）。
+ */
 function onClaim(state: IssueState, event: EventOf<"claim">): Step {
   if (state.turn !== "ai" || state.claimed || event.run !== state.run) return unchanged(state);
-  return changed(state, { claimed: true, deadline: event.at + AI_DEADLINE_MS }, [
-    labelAction(state.issue, ["status:in-progress"], ["status:ready"]),
+  return changed(state, { claimed: true, deadline: event.at + AI_DEADLINE_MS, expired: 0 }, [
+    statusAction(state.issue, "status:in-progress"),
   ]);
 }
 
@@ -89,7 +88,7 @@ function onReviewPassed(state: IssueState, event: EventOf<"review-passed">): Ste
 function onBlocked(state: IssueState): Step {
   if (state.turn === "human") return unchanged(state);
   return moved(state, { turn: "human", claimed: false, deadline: null, waitingSince: null }, [
-    labelAction(state.issue, ["status:blocked-question"], STOP_REMOVE_LABELS),
+    statusAction(state.issue, "status:blocked-question"),
   ]);
 }
 

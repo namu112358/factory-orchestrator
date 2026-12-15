@@ -101,7 +101,13 @@ const claimRow = (issue: number, run: number, at: number, claimed = true, job = 
   ).bind(nextId(), issue, run, claimed ? job : null, claimed ? 1 : 0, at);
 
 /** /fire を 1 回呼んだ記録 */
-const attempt = (issue: number, run: number, result = "fired", job = "implement", at = 0) =>
+const attempt = (
+  issue: number,
+  run: number,
+  result: string | null = "fired",
+  job = "implement",
+  at = 0,
+) =>
   env.DB.prepare(
     `INSERT INTO routine_fire_attempts (id, issue, run, job, result, called_at) VALUES (?, ?, ?, ?, ?, ?)`,
   ).bind(nextId(), issue, run, job, result, at);
@@ -411,20 +417,23 @@ describe("問い合わせ: 二重の着手の数", () => {
       attempt(22, 2, "rate-limited"),
       attempt(24, 1, "fired", "implement"), // 仕事が違えば別の依頼
       attempt(24, 1, "fired", "rereview"),
+      attempt(27, 1, null), // 結果の分からない試みと起動 → 2 回起動したかもしれない
+      attempt(27, 1),
       fire(25, 1, 0), // Issue 25 の回 1 は、起動を 2 回頼んだ
       fire(25, 1, MIN),
       fire(25, 2, 2 * MIN),
       claimLabel(26, MIN), // label の行は数えない
       claimLabel(26, MIN),
     ]);
-    // 組は 2 つ（20 の回 1・21 の回 1）・余分は 2 + 1 = 3・Issue は 2 つ・帰したのは 22 の 2 つ・2 回の起動は 22 の回 1・依頼の重なりは 25 の回 1
+    // 組は 2 つ（20 の回 1・21 の回 1）・余分は 2 + 1 = 3・Issue は 2 つ・帰したのは 22 の 2 つ・
+    // 2 回の起動は 22 の回 1 と 27 の回 1（結果の分からない試みも数える）・依頼の重なりは 25 の回 1
     expect(await run(doubleLaunch)).toEqual([
       {
         double_runs: 2,
         extra_claims: 3,
         issues: 2,
         turned_away: 2,
-        double_fired: 1,
+        double_fired: 2,
         double_requests: 1,
       },
     ]);
@@ -463,16 +472,49 @@ describe("問い合わせ: 空振りの起動の割合", () => {
       attempt(14, 1, "dropped-shadow"),
     ]);
     // 起動は 6 つ（10 の回 1・2、11、12 の 2 つ、13）。空振りは 10 の回 2・11・12 の 1 つ・13 の 4 つ
-    expect(await run(emptyLaunchRatio)).toEqual([{ fires: 6, empty_fires: 4, empty_ratio: 4 / 6 }]);
+    expect(await run(emptyLaunchRatio)).toEqual([
+      { fires: 6, empty_fires: 4, unknown_fires: 0, open_fires: 0, empty_ratio: 4 / 6 },
+    ]);
+  });
+
+  it("結果の分からない試み（result が NULL）も起動に数え、別に数を出す", async () => {
+    await env.DB.batch([
+      attempt(15, 1, null), // 落ちた試みと、結果を渡せた試み。1 つが取った → 空振りは 1
+      attempt(15, 1),
+      claimRow(15, 1, MIN),
+      attempt(16, 1, null), // 結果が分からず、着手も無い → 空振り
+    ]);
+    expect(await run(emptyLaunchRatio)).toEqual([
+      { fires: 3, empty_fires: 2, unknown_fires: 2, open_fires: 0, empty_ratio: 2 / 3 },
+    ]);
+  });
+
+  it("まだ着手の期限の中にある起動は、割合に入れずに別に数える", async () => {
+    const now = Date.now();
+    await env.DB.batch([
+      attempt(17, 1, "fired", "implement", now - MIN), // 1 分前に起動し、まだ何も起きていない → 期限の中
+      attempt(18, 1, "fired", "implement", now - MIN), // 1 分前に起動し、その後に番が移った → 判定済み（空振り）
+      transition(18, "ai", "human", "unready", now),
+      attempt(19, 1, "fired", "implement", now - 20 * MIN), // 20 分前に起動 → 判定済み（空振り）
+      attempt(20, 1, "fired", "implement", now - MIN), // 1 分前に起動して取った → 判定済み（着手あり）
+      claimRow(20, 1, now),
+    ]);
+    expect(await run(emptyLaunchRatio)).toEqual([
+      { fires: 3, empty_fires: 2, unknown_fires: 0, open_fires: 1, empty_ratio: 2 / 3 },
+    ]);
   });
 
   it("影の間の「頼むはずだった」起動（director_actions）は数えない", async () => {
     await env.DB.batch([fire(10, 1, 0), claimLabel(10, MIN)]);
-    expect(await run(emptyLaunchRatio)).toEqual([{ fires: 0, empty_fires: 0, empty_ratio: null }]);
+    expect(await run(emptyLaunchRatio)).toEqual([
+      { fires: 0, empty_fires: 0, unknown_fires: 0, open_fires: 0, empty_ratio: null },
+    ]);
   });
 
   it("起動が 0 件のときは、割合を NULL にする", async () => {
-    expect(await run(emptyLaunchRatio)).toEqual([{ fires: 0, empty_fires: 0, empty_ratio: null }]);
+    expect(await run(emptyLaunchRatio)).toEqual([
+      { fires: 0, empty_fires: 0, unknown_fires: 0, open_fires: 0, empty_ratio: null },
+    ]);
   });
 });
 
@@ -499,13 +541,16 @@ describe("問い合わせ: 合図から着手までの時間", () => {
       // status:ready 以外のラベル・外した出来事は数えない
       ...githubEvent({ issue: 36, receivedAt: 0, label: "status:in-progress" }),
       ...githubEvent({ issue: 36, receivedAt: 0, action: "unlabeled", label: "status:ready" }),
+      // レビューの起こし直しの回を取ったのは、実装の着手ではない
+      ...githubEvent({ issue: 37, receivedAt: 0, label: "status:ready" }),
+      claimRow(37, 1, MIN, true, "rereview"),
     ]);
-    // 合図は 7 つ・着手が出た 5 つ（1・3・2・10・1 分 → 中央値は 2 分）・まだ 2 つ（34 と 35 の 1 回め）
+    // 合図は 8 つ・着手が出た 5 つ（1・3・2・10・1 分 → 中央値は 2 分）・まだ 3 つ（34 と 35 の 1 回めと 37）
     expect(await run(readyToLaunch)).toEqual([
       {
-        ready_events: 7,
+        ready_events: 8,
         launched: 5,
-        not_yet_launched: 2,
+        not_yet_launched: 3,
         median_ms: 2 * MIN,
         max_ms: 10 * MIN,
         requested: 0,

@@ -17,6 +17,7 @@ import {
   handleFireBatch,
   handleGithubSyncBatch,
   sendActions,
+  type LabelDirector,
 } from "../../src/dispatch.ts";
 import { RETRY_MS, type Director } from "../../src/director.ts";
 import { FakeFire } from "./support/fake-fire.ts";
@@ -107,16 +108,22 @@ const fireBatch = (
     (b) => handleFireBatch(b, workerEnv, { fetch: fake.fetch, director: stub }),
     attempts,
   );
+/** 写しの受け手が聞く指揮。いつも「書いてよい」と答える（GitHub への書き方だけを確かめるとき） */
+const alwaysWrite: LabelDirector = {
+  beginLabel: async () => ({ go: true }),
+  endLabel: async () => {},
+};
 const labelBatch = (
   fake: FakeGithub,
   bodies: LabelSync[],
   attempts = 1,
   workerEnv: Env = liveEnv,
+  director: LabelDirector = alwaysWrite,
 ) =>
   deliver(
     GITHUB_SYNC_QUEUE_NAME,
     bodies,
-    (b) => handleGithubSyncBatch(b, workerEnv, { fetch: fake.fetch }),
+    (b) => handleGithubSyncBatch(b, workerEnv, { fetch: fake.fetch, director }),
     attempts,
   );
 
@@ -326,7 +333,7 @@ describe("影へ戻した後に届いた依頼", () => {
     const github = new FakeGithub({ 2202: ["status:ready"] });
     const r = await labelBatch(
       github,
-      [{ issue: 2202, add: ["status:in-progress"], remove: ["status:ready"] }],
+      [{ issue: 2202, add: ["status:in-progress"], remove: ["status:ready"], seq: 1 }],
       1,
       env,
     );
@@ -339,7 +346,12 @@ describe("影へ戻した後に届いた依頼", () => {
 describe("GitHub への写し", () => {
   it("外してから付ける。同じ写しを 2 回受けても結果は同じ", async () => {
     const github = new FakeGithub({ 3001: ["status:ready", "type:feature"] });
-    const sync: LabelSync = { issue: 3001, add: ["status:in-progress"], remove: ["status:ready"] };
+    const sync: LabelSync = {
+      issue: 3001,
+      add: ["status:in-progress"],
+      remove: ["status:ready"],
+      seq: 1,
+    };
 
     const first = await labelBatch(github, [sync]);
     expect(first.explicitAcks).toEqual(first.ids);
@@ -357,7 +369,7 @@ describe("GitHub への写し", () => {
   it("5xx は間を空けて受け直し、やり直しても無駄な失敗は受け取って終える", async () => {
     const github = new FakeGithub();
     github.failNext = { count: 1, status: 502 };
-    const sync: LabelSync = { issue: 3002, add: ["status:needs-human"], remove: [] };
+    const sync: LabelSync = { issue: 3002, add: ["status:needs-human"], remove: [], seq: 1 };
     const r = await labelBatch(github, [sync], 2);
     expect(r.retryMessages).toEqual([{ msgId: r.ids[0], delaySeconds: 60 }]);
 
@@ -369,17 +381,18 @@ describe("GitHub への写し", () => {
 });
 
 describe("送る口と、影から切り替えるときの穴", () => {
-  it("起動の依頼は起動のキューへ、ラベルは写しのキューへ送る", async () => {
+  it("起動の依頼は起動のキューへ、ラベルは写しのキューへ送る（写しの番号が無いものは送らない）", async () => {
     const { sent, env: fakeEnv } = capturingEnv();
     await sendActions(fakeEnv, [
       { type: "fire", issue: 7, run: 2, job: "implement" },
-      { type: "label", issue: 7, add: ["status:in-progress"], remove: ["status:ready"] },
+      { type: "label", issue: 7, add: ["status:in-progress"], remove: ["status:ready"], seq: 3 },
+      { type: "label", issue: 7, add: ["status:needs-human"], remove: [] },
     ]);
     expect(sent).toEqual([
       { queue: "fire", body: { issue: 7, run: 2, job: "implement" } },
       {
         queue: "github",
-        body: { issue: 7, add: ["status:in-progress"], remove: ["status:ready"] },
+        body: { issue: 7, add: ["status:in-progress"], remove: ["status:ready"], seq: 3 },
       },
     ]);
   });
@@ -428,7 +441,15 @@ describe("送る口と、影から切り替えるときの穴", () => {
       event: { type: "claim", run: 1, at: t + RETRY_MS },
     });
     expect(sent).toEqual([
-      [{ type: "label", issue: 2101, add: ["status:in-progress"], remove: ["status:ready"] }],
+      [
+        {
+          type: "label",
+          issue: 2101,
+          add: ["status:in-progress"],
+          remove: ["status:ready", "status:blocked-question", "status:needs-human"],
+          seq: 1,
+        },
+      ],
     ]);
   });
 
@@ -482,7 +503,11 @@ describe("送る口と、影から切り替えるときの穴", () => {
     const labels = sent.filter((s) => s.queue === "github").map((s) => s.body as LabelSync);
     expect(labels).toHaveLength(2);
     const github = new FakeGithub({ 2102: ["status:ready"] });
-    for (const l of labels) await labelBatch(github, [l]);
+    for (const l of labels) await labelBatch(github, [l], 1, liveEnv, stub);
     expect(github.labelsOf(2102)).toEqual(["status:in-progress"]);
+    expect(
+      github.writes.filter((c) => c.method === "POST"),
+      "2 通めは、もう書いた写しなので書かない",
+    ).toHaveLength(1);
   });
 });
