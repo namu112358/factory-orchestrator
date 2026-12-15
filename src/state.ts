@@ -5,13 +5,17 @@ import { rejectJson } from "./rejection.ts";
 /**
  * GET /state: 読むだけの鍵（`Authorization: Bearer <鍵>`。`STATE_READ_KEY`）が合えば、
  * Issue ごとの番・期限・回の番号などを JSON で返す。合わなければ 401。時刻は UNIX 時刻のミリ秒。
+ * labelGaveUp: ラベルの写しの受け手が書くのをあきらめ、まだ後の写しで書き直していない写し（番号と時刻。無ければ null）。
+ * GitHub のラベルが、指揮の番と食い違っているかもしれない印（書き込みの結果は D1 の github_writes にもある）。
  */
 export async function handleState(request: Request, env: Env): Promise<Response> {
   const auth = request.headers.get("authorization");
   const given = auth?.startsWith("Bearer ") ? auth.slice("Bearer ".length) : null;
   const keyFailure = await checkKey(env.STATE_READ_KEY, given);
   if (keyFailure) return rejectJson("認められません", 401, keyFailure);
-  const states = await env.DIRECTOR.getByName(DIRECTOR_NAME).snapshot();
+  const director = env.DIRECTOR.getByName(DIRECTOR_NAME);
+  const states = await director.snapshot();
+  const gaveUp = new Map((await director.labelStatus()).map((l) => [l.issue, l.gaveUp]));
   return Response.json({
     issues: states.map((s) => ({
       issue: s.issue,
@@ -21,6 +25,7 @@ export async function handleState(request: Request, env: Env): Promise<Response>
       expired: s.expired,
       claimed: s.claimed,
       waitingSince: s.waitingSince,
+      labelGaveUp: gaveUp.get(s.issue) ?? null,
     })),
   });
 }

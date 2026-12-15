@@ -7,10 +7,11 @@ import type { TurnEvent } from "./types.ts";
  * 順に依らない出来事（回の番号で受けるかを決めるもの）は、この決まりの外に置く:
  * - heartbeat（生存）: 期限は「今の期限」と「知らせの時刻 + 長さ」の大きいほうにするので、古い知らせが後から届いても縮まない。
  * - claim（回を取る）: 回の番号が今の回と合うときだけ受け、1 回しか受けない。
- * どちらも lastAt を動かさない（Routine の知らせの時刻は Worker の時計で、GitHub の時計と混ぜないため）。
+ * - ready-failed（Ready にする書き込みをあきらめた）: 頼んだ commit が今のマージ待ちの commit と合うときだけ受ける。
+ * どれも lastAt を動かさない（Routine の知らせ・受け手の時刻は Worker の時計で、GitHub の時計と混ぜないため）。
  * 時刻が同じ出来事は古いとみなさず、届いた順に判定する。
  */
-const ORDER_FREE: ReadonlySet<TurnEvent["type"]> = new Set(["heartbeat", "claim"]);
+const ORDER_FREE: ReadonlySet<TurnEvent["type"]> = new Set(["heartbeat", "claim", "ready-failed"]);
 
 /** 出来事が順に意味を持つか（lastAt と比べるか） */
 export function isOrdered(event: TurnEvent): boolean {

@@ -2,7 +2,9 @@ import {
   CI_CHECK_NAMES,
   PULLFROG_APP_SLUG,
   PULLFROG_CHECK_NAME,
+  PULLFROG_REVIEWER,
   REFINE_LABEL,
+  REVIEW_WRITERS,
   STATUS_LABELS,
 } from "./rules.ts";
 import type { TurnEvent } from "./types.ts";
@@ -47,7 +49,14 @@ const READY_LABEL = "status:ready";
 const BLOCKED_LABEL = "status:blocked-question";
 /** 割り当ての Routine が切るブランチ（`claude/issue-<番号>` で始まる）。PR から Issue を引くのに使う */
 const ISSUE_BRANCH = /^claude\/issue-(\d+)(?:[-/]|$)/;
+/** 失敗として読むチェックの結論（直す仕事を起動する） */
 const FAILED_CONCLUSIONS = new Set(["failure", "timed_out"]);
+/**
+ * 止まったとして読むチェックの結論（人の番にする）。cancelled: 人か仕組みが取り消した・action_required: 人の承認を待つ。
+ * どちらも、コードを直しても通らない（直す仕事を起動しても、同じ commit で流し直されない）ので、失敗とは分ける。
+ * neutral・skipped は読まない（失敗ではない。通ってもいないので、Mergify は入れず、外の番の期限で起こし直してから人の番になる）
+ */
+const HALTED_CONCLUSIONS = new Set(["cancelled", "action_required"]);
 
 type Json = Record<string, unknown>;
 
@@ -59,6 +68,24 @@ const num = (v: unknown): number | null =>
 const bool = (v: unknown): boolean | null => (typeof v === "boolean" ? v : null);
 const at = (v: unknown, ...keys: string[]): unknown =>
   keys.reduce<unknown>((cur, key) => obj(cur)?.[key], v);
+
+/**
+ * PR が、このリポジトリのブランチから出たものか（fork から出た PR でない）。PR の頭と元のリポジトリを比べる。
+ * - Webhook の pull_request・REST の pulls: head.repo.full_name と base.repo.full_name（大文字と小文字は区別しない）
+ * - check_run の pull_requests（full_name が無い）: head.repo.id と base.repo.id
+ * どちらも読めない（head.repo が null の、消えた fork を含む）なら false（数えない側に倒す）。
+ */
+export function isOwnPull(pull: unknown): boolean {
+  const head = at(pull, "head", "repo");
+  const base = at(pull, "base", "repo");
+  const headName = str(at(head, "full_name"));
+  const baseName = str(at(base, "full_name"));
+  if (headName !== null && baseName !== null) {
+    return headName.toLowerCase() === baseName.toLowerCase();
+  }
+  const headId = num(at(head, "id"));
+  return headId !== null && headId === num(at(base, "id"));
+}
 
 /** チェック（check_run・check_suite）が付いた PR の番号（最初の 1 つ） */
 function checkPr(check: Json | null): number | null {
@@ -184,26 +211,36 @@ function fromIssues(p: Json, time: number, options: TurnEventOptions): IssueTurn
   return null;
 }
 
+/** 出来事の PR から Issue を引く。このリポジトリのブランチから出た PR（isOwnPull）でなければ null */
+function ownPullIssue(p: Json): number | null {
+  const pull = at(p, "pull_request");
+  return isOwnPull(pull) ? issueOfBranch(at(pull, "head", "ref")) : null;
+}
+
 function fromPullRequest(p: Json, time: number): IssueTurnEvent | null {
-  const issue = issueOfBranch(at(p, "pull_request", "head", "ref"));
+  const issue = ownPullIssue(p);
   if (issue === null) return null;
   const action = p["action"];
   if (action === "opened") return { issue, event: { type: "pr-opened", at: time } };
   if (action === "ready_for_review") return { issue, event: { type: "pr-ready", at: time } };
-  if (action === "closed" && at(p, "pull_request", "merged") === true) {
-    return { issue, event: { type: "merged", at: time } };
+  if (action === "closed") {
+    const merged = at(p, "pull_request", "merged") === true;
+    return { issue, event: { type: merged ? "merged" : "pr-closed", at: time } };
   }
   return null;
 }
 
-/** チェックが付いた PR のうち、ブランチの名前から Issue を引けた最初のもの（PR の番号と、その時の PR の頭の commit も） */
+/**
+ * チェックが付いた PR のうち、このリポジトリのブランチから出て（isOwnPull）、ブランチの名前から Issue を引けた最初のもの
+ * （PR の番号と、その時の PR の頭の commit も）
+ */
 function checkPull(
   run: Json | null,
 ): { issue: number; pr: number | null; headSha: string | null } | null {
   const prs = run?.["pull_requests"];
   if (!Array.isArray(prs)) return null;
   for (const pr of prs) {
-    const issue = issueOfBranch(at(pr, "head", "ref"));
+    const issue = isOwnPull(pr) ? issueOfBranch(at(pr, "head", "ref")) : null;
     if (issue !== null) {
       return { issue, pr: num(at(pr, "number")), headSha: str(at(pr, "head", "sha")) };
     }
@@ -235,11 +272,13 @@ function checkEvent(
   const failed = FAILED_CONCLUSIONS.has(conclusion);
   const head = sha !== null && pull.pr !== null ? { pr: pull.pr, sha } : null;
   const passed = conclusion === "success" && head !== null;
-  if (CI_CHECK_NAMES.includes(str(run?.["name"]) ?? "")) {
+  const ci = CI_CHECK_NAMES.includes(str(run?.["name"]) ?? "");
+  if (!ci && !isPullfrogApproval(run)) return null;
+  if (HALTED_CONCLUSIONS.has(conclusion)) return { type: "check-halted", at: time };
+  if (ci) {
     if (failed) return { type: "ci-failed", at: time };
     return passed ? { type: "ci-passed", head, at: time } : null;
   }
-  if (!isPullfrogApproval(run)) return null;
   if (failed) return { type: "review-changes", at: time };
   return passed ? { type: "review-passed", humanCheck: false, head, at: time } : null;
 }
@@ -252,13 +291,29 @@ function fromCheckRun(p: Json, time: number): IssueTurnEvent | null {
   return pull === null || event === null ? null : { issue: pull.issue, event };
 }
 
+/**
+ * レビューの書き手を数えるか。書き込みの権限のある人（author_association が REVIEW_WRITERS）か、Pullfrog（PULLFROG_REVIEWER）だけ。
+ * login は大文字と小文字を区別しないので、そろえて比べる
+ */
+function countedReviewer(review: unknown): boolean {
+  const association = str(at(review, "author_association"));
+  if (association !== null && REVIEW_WRITERS.includes(association)) return true;
+  const login = str(at(review, "user", "login"));
+  return login !== null && login.toLowerCase() === PULLFROG_REVIEWER;
+}
+
+/**
+ * 変更を求めるレビューを番の出来事に直す。数えるのは、このリポジトリのブランチから出た PR で、書き手が countedReviewer で、
+ * レビューの対象の commit（review.commit_id）がその時の PR の頭（pull_request.head.sha）と同じものだけ（どちらかが無ければ数えない）
+ */
 function fromReview(p: Json, time: number): IssueTurnEvent | null {
-  const issue = issueOfBranch(at(p, "pull_request", "head", "ref"));
+  const issue = ownPullIssue(p);
   if (issue === null || p["action"] !== "submitted") return null;
-  if (at(p, "review", "state") === "changes_requested") {
-    return { issue, event: { type: "review-changes", at: time } };
-  }
-  return null;
+  const review = at(p, "review");
+  if (at(review, "state") !== "changes_requested" || !countedReviewer(review)) return null;
+  const commit = str(at(review, "commit_id"));
+  if (commit === null || commit !== str(at(p, "pull_request", "head", "sha"))) return null;
+  return { issue, event: { type: "review-changes", at: time } };
 }
 
 /**
@@ -266,14 +321,17 @@ function fromReview(p: Json, time: number): IssueTurnEvent | null {
  * - issues: status:ready を付けた → ready、外した → unready、status:blocked-question を付けた → blocked、閉じた → closed、
  *   refine:auto を付けた・付けて開いた → refine、外した → unrefine。
  *   ただし、指揮が写した status:* の出来事（送り手が options.selfLogin）は直さない
- * - pull_request: 開いた → pr-opened、Ready にした → pr-ready、マージされた → merged
- * - check_run: CI のチェック（rules.ts の CI_CHECK_NAMES）が終わって failure か timed_out → ci-failed、success → ci-passed。
+ * - pull_request: 開いた → pr-opened、Ready にした → pr-ready、マージされた → merged、マージせずに閉じた → pr-closed
+ * - check_run: CI のチェック・Pullfrog の合否が cancelled か action_required で終わった → check-halted（人の番にする）。
+ *   CI のチェック（rules.ts の CI_CHECK_NAMES）が終わって failure か timed_out → ci-failed、success → ci-passed。
  *   Pullfrog の合否（rules.ts の PULLFROG_CHECK_NAME。App の slug が PULLFROG_APP_SLUG のものだけ）が終わって success → review-passed
  *   （人が確かめる PR ではない、として読む）、failure か timed_out → review-changes。ほかのチェック（Pullfrog の実行そのものの
  *   `pullfrog` を含む）は直さない。成功には、PR の番号とチェックの commit（head）を添える（無ければ直さない）。
  *   チェックの commit が、その時の PR の頭と違えば（古い commit の結果）、直さない
- * - pull_request_review: 変更を求めた → review-changes（承認・コメントだけのレビューは直さない。合否はチェックで読む）
+ * - pull_request_review: 変更を求めた → review-changes（承認・コメントだけのレビューは直さない。合否はチェックで読む）。
+ *   書き込みの権限のある人か Pullfrog のレビューで、対象の commit が PR の頭のものだけ
  * PR から Issue は、PR のブランチの名前（`claude/issue-<番号>`）で引く（チェックは、付いた PR のうち引けた最初のもの）。引けなければ null。
+ * fork から出た PR（isOwnPull でない）は、どの出来事も直さない（他人が、名前の合うブランチで番を動かせないように）。
  */
 export function toTurnEvent(
   event: string,
@@ -308,7 +366,7 @@ const isoTime = (v: unknown): number | null => {
  * 受けた時刻ではなくこちらを番の出来事の時刻に使うのは、送り直し（GitHub の再配送を含む）・届く順の入れ替わりでも、
  * 出来事の前後が変わらないようにするため（src/core/order.ts の決まりで、古い出来事を捨てる）。
  * - issues: 閉じた → issue.closed_at、ほか → issue.updated_at
- * - pull_request: 開いた → pull_request.created_at、マージされた → merged_at、ほか → updated_at
+ * - pull_request: 開いた → pull_request.created_at、マージされた → merged_at、マージせずに閉じた → closed_at、ほか → updated_at
  * - check_run: check_run.completed_at
  * - pull_request_review: review.submitted_at
  */
@@ -326,8 +384,10 @@ export function githubEventTime(event: string, payload: unknown): number | null 
       const key =
         action === "opened"
           ? "created_at"
-          : action === "closed" && at(p, "pull_request", "merged") === true
-            ? "merged_at"
+          : action === "closed"
+            ? at(p, "pull_request", "merged") === true
+              ? "merged_at"
+              : "closed_at"
             : "updated_at";
       return isoTime(at(p, "pull_request", key)) ?? isoTime(at(p, "pull_request", "updated_at"));
     }

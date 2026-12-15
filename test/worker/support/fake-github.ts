@@ -24,7 +24,12 @@ export type FakePull = {
   state: "open" | "closed";
   draft: boolean;
   mergedAt: string | null;
+  /** fork から出た PR（頭のリポジトリが、このリポジトリでない） */
+  fork?: boolean;
 };
+
+/** 偽の GitHub のリポジトリの名前（本物の名前ではない） */
+export const FAKE_REPOSITORY = "owner/repo";
 
 export class FakeGithub {
   readonly labels = new Map<number, Set<string>>();
@@ -37,6 +42,8 @@ export class FakeGithub {
   >();
   readonly calls: { method: string; path: string }[] = [];
   failNext: { count: number; status: number } = { count: 0, status: 502 };
+  /** 置くと、markPullRequestReadyForReview に、200 でこの誤りを返す（draft は外さない） */
+  graphqlErrors: { type?: string; message: string }[] | null = null;
 
   constructor(initial: Record<number, string[]> = {}) {
     for (const [issue, names] of Object.entries(initial))
@@ -101,6 +108,7 @@ export class FakeGithub {
   private async graphql(request: Request): Promise<Response> {
     const body = await request.json<{ query: string; variables: { id: string } }>();
     const pull = this.pulls.find((p) => `PR_${p.number}` === body.variables.id);
+    if (this.graphqlErrors) return Response.json({ data: null, errors: this.graphqlErrors });
     if (!body.query.includes("markPullRequestReadyForReview") || !pull) {
       return Response.json({ data: null, errors: [{ message: "Could not resolve to a node" }] });
     }
@@ -117,7 +125,19 @@ export class FakeGithub {
       state: p.state,
       draft: p.draft,
       merged_at: p.mergedAt,
-      head: { ref: p.ref, sha: p.sha },
+      ...this.repos(p),
+    };
+  }
+
+  /** PR の頭と元のリポジトリ（fork の PR は、頭が別のリポジトリ） */
+  private repos(p: FakePull) {
+    return {
+      head: {
+        ref: p.ref,
+        sha: p.sha,
+        repo: { full_name: p.fork ? "stranger/repo" : FAKE_REPOSITORY },
+      },
+      base: { ref: "probe/setup", repo: { full_name: FAKE_REPOSITORY } },
     };
   }
 
@@ -154,7 +174,7 @@ export class FakeGithub {
           state: p.state,
           draft: p.draft,
           merged_at: p.mergedAt,
-          head: { ref: p.ref, sha: p.sha },
+          ...this.repos(p),
         })),
       );
     }

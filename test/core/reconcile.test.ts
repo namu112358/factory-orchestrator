@@ -230,23 +230,33 @@ describe("突き合わせ: GitHub の API の答えを読む", () => {
     assert.deepEqual(parseIssues({ message: "Not Found" }), []);
   });
 
-  it("PR: ブランチから Issue を引き、開いているか・draft・マージされたかを読む", () => {
+  it("PR: ブランチから Issue を引き、開いているか・draft・マージされたかを読む（fork から出た PR は捨てる）", () => {
     const json = [
       {
         number: 11,
         state: "open",
         draft: true,
         merged_at: null,
-        head: { ref: "claude/issue-7-x", sha: "s1" },
+        head: { ref: "claude/issue-7-x", sha: "s1", repo: { full_name: "owner/repo" } },
+        base: { repo: { full_name: "owner/repo" } },
       },
       {
         number: 12,
         state: "closed",
         draft: false,
         merged_at: "2026-12-15T01:00:00Z",
-        head: { ref: "claude/issue-8", sha: "s2" },
+        head: { ref: "claude/issue-8", sha: "s2", repo: { full_name: "owner/repo" } },
+        base: { repo: { full_name: "owner/repo" } },
       },
       { number: 13, state: "open", head: { ref: "feature/other", sha: "s3" } },
+      {
+        number: 14,
+        state: "open",
+        draft: true,
+        merged_at: null,
+        head: { ref: "claude/issue-9", sha: "s4", repo: { full_name: "stranger/repo" } },
+        base: { repo: { full_name: "owner/repo" } },
+      },
     ];
     assert.deepEqual(parsePulls(json), [
       { pr: 11, issue: 7, open: true, draft: true, merged: false, sha: "s1", ci: "unknown" },

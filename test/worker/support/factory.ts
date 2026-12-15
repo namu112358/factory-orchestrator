@@ -37,7 +37,7 @@ import { handleOtlpLogs, type OtlpEnv } from "../../../src/otlp.ts";
 import { recordReconcile, runReconcile, type ReconcileResult } from "../../../src/reconcile.ts";
 import { handleClaim, handleDone } from "../../../src/routine.ts";
 import { FakeFire } from "./fake-fire.ts";
-import { FakeGithub } from "./fake-github.ts";
+import { FAKE_REPOSITORY, FakeGithub } from "./fake-github.ts";
 
 export const MIN = 60_000;
 /** テストだけの OTLP の鍵（本物ではない） */
@@ -83,22 +83,42 @@ export const issueLabel = (
   },
 });
 
-/** GitHub の Webhook の本文（PR を開いた・マージした）。ブランチは `claude/issue-<番号>` */
-export const pullRequest = (issue: number, pr: number, at: number, kind: "opened" | "merged") => ({
-  event: "pull_request",
-  payload: {
-    action: kind === "opened" ? "opened" : "closed",
-    pull_request: {
-      number: pr,
-      created_at: iso(at),
-      updated_at: iso(at),
-      merged: kind === "merged",
-      merged_at: kind === "merged" ? iso(at) : null,
-      head: { ref: `claude/issue-${issue}`, sha: `sha-${pr}` },
-    },
-    sender: { login: "someone" },
-  },
+/** PR の頭と元のリポジトリ（Webhook の pull_request の head.repo・base.repo）。fork なら頭が別のリポジトリ */
+export const pullRepos = (fork = false) => ({
+  headRepo: { id: fork ? 2 : 1, full_name: fork ? "stranger/repo" : FAKE_REPOSITORY },
+  base: { ref: "probe/setup", repo: { id: 1, full_name: FAKE_REPOSITORY } },
 });
+
+/**
+ * GitHub の Webhook の本文（PR を開いた・マージした・マージせずに閉じた）。ブランチは `claude/issue-<番号>`。
+ * fork: fork から出た PR にする
+ */
+export const pullRequest = (
+  issue: number,
+  pr: number,
+  at: number,
+  kind: "opened" | "merged" | "closed",
+  fork = false,
+) => {
+  const { headRepo, base } = pullRepos(fork);
+  return {
+    event: "pull_request",
+    payload: {
+      action: kind === "opened" ? "opened" : "closed",
+      pull_request: {
+        number: pr,
+        created_at: iso(at),
+        updated_at: iso(at),
+        closed_at: kind === "opened" ? null : iso(at),
+        merged: kind === "merged",
+        merged_at: kind === "merged" ? iso(at) : null,
+        head: { ref: `claude/issue-${issue}`, sha: `sha-${pr}`, repo: headRepo },
+        base,
+      },
+      sender: { login: "someone" },
+    },
+  };
+};
 
 export class Factory {
   mode: Mode;
@@ -511,6 +531,7 @@ export async function clearRecords(): Promise<void> {
       "routine_claims",
       "routine_dones",
       "github_events",
+      "github_writes",
     ].map((table) => env.DB.prepare(`DELETE FROM ${table}`)),
   );
 }

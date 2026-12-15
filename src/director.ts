@@ -7,6 +7,7 @@ import {
   MAX_FIRE_FAILURES,
   type FireRequest,
   type LabelSync,
+  type ReadyRequest,
 } from "./core/dispatch.ts";
 import { admit } from "./core/gate.ts";
 import { checkOrder } from "./core/order.ts";
@@ -80,7 +81,8 @@ export type BeginLabel =
 
 /**
  * Issue ごとの写しの様子（突き合わせが読む）。writtenAt: いちばん新しい写しを GitHub に書き終えた時刻（まだなら null）。
- * ready: いちばん新しい写しが status:ready を付けるもの（整え終えたときの写し）か
+ * ready: いちばん新しい写しが status:ready を付けるもの（整え終えたときの写し）か。
+ * gaveUp: 受け手が書くのをあきらめた写しのうち、まだ後の写しで書き直していないもの（番号とあきらめた時刻。無ければ null）
  */
 export type LabelStatus = {
   issue: number;
@@ -88,6 +90,7 @@ export type LabelStatus = {
   writtenSeq: number;
   writtenAt: number | null;
   ready: boolean;
+  gaveUp: { seq: number; at: number } | null;
 };
 
 /** 結果を受けた答え。gaveUp: 起動をあきらめて人の番にした・delaySeconds: やり直すまで待つ秒数（やり直さなければ null） */
@@ -336,6 +339,9 @@ export class Director extends DurableObject<Env> {
     addColumn("issues", "ci_sha", "TEXT");
     addColumn("issues", "review_sha", "TEXT");
     addColumn("issues", "passed", "INTEGER NOT NULL DEFAULT 0");
+    // labels.gave_up_seq・gave_up_at: 受け手が書くのをあきらめた、いちばん新しい写しの番号と時刻（無い行は NULL）
+    addColumn("labels", "gave_up_seq", "INTEGER");
+    addColumn("labels", "gave_up_at", "INTEGER");
   }
 
   /** 今の時刻。指揮が時計を読むのはここだけ（テストで差し替える） */
@@ -603,10 +609,23 @@ export class Director extends DurableObject<Env> {
     });
   }
 
-  /** ラベルの写しを書き終えた（written: 書けた。書けなかったときは、書く手を空けるだけ） */
-  async endLabel(sync: LabelSync, written: boolean): Promise<void> {
+  /**
+   * ラベルの写しを書き終えた（written: 書けた。書けなかったときは、書く手を空けるだけ）。
+   * gaveUp: 受け手が、その写しを書くのをあきらめた（番号と時刻を残し、`GET /state` に出す。番は動かさない）
+   */
+  async endLabel(sync: LabelSync, written: boolean, gaveUp = false): Promise<void> {
     const now = this.now();
     this.ctx.storage.transactionSync(() => {
+      if (gaveUp && !written) {
+        this.sql.exec(
+          `UPDATE labels SET gave_up_seq = ?, gave_up_at = ?
+           WHERE issue = ? AND (gave_up_seq IS NULL OR gave_up_seq < ?)`,
+          sync.seq,
+          now,
+          sync.issue,
+          sync.seq,
+        );
+      }
       this.sql.exec(
         `UPDATE labels SET lease_seq = NULL, lease_until = NULL
          WHERE issue = ? AND lease_seq = ?`,
@@ -623,6 +642,18 @@ export class Director extends DurableObject<Env> {
           sync.seq,
         );
       }
+    });
+  }
+
+  /**
+   * PR を Ready にする書き込みを、受け手があきらめた。マージ待ちで、頼んだ commit が今の通った commit なら、人の番にして
+   * status:needs-human を写す（core の decide。古い知らせなら何もしない）。同じ知らせを 2 回受けても、1 回しか番を変えない。
+   */
+  async readyFailed(request: ReadyRequest): Promise<void> {
+    await this.receive({
+      deliveryId: `ready-failed:${request.issue}:${request.pr}:${request.sha}`,
+      issue: request.issue,
+      event: { type: "ready-failed", sha: request.sha, at: this.now() },
     });
   }
 
@@ -654,7 +685,12 @@ export class Director extends DurableObject<Env> {
         written_seq: number;
         written_at: number | null;
         ready: number;
-      }>("SELECT issue, seq, written_seq, written_at, ready FROM labels ORDER BY issue")
+        gave_up_seq: number | null;
+        gave_up_at: number | null;
+      }>(
+        `SELECT issue, seq, written_seq, written_at, ready, gave_up_seq, gave_up_at
+         FROM labels ORDER BY issue`,
+      )
       .toArray()
       .map((r) => ({
         issue: r.issue,
@@ -662,6 +698,11 @@ export class Director extends DurableObject<Env> {
         writtenSeq: r.written_seq,
         writtenAt: r.written_at,
         ready: r.ready === 1,
+        // 後の写しを書けたら、前にあきらめた写しは今の姿に関わらない
+        gaveUp:
+          r.gave_up_seq !== null && r.gave_up_at !== null && r.gave_up_seq > r.written_seq
+            ? { seq: r.gave_up_seq, at: r.gave_up_at }
+            : null,
       }));
   }
 

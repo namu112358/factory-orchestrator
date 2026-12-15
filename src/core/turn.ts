@@ -223,6 +223,46 @@ function onReviewPassed(state: IssueState, event: EventOf<"review-passed">): Ste
   return event.head ? onCheckPassed(state, event.head, event.at, "review") : unchanged(state);
 }
 
+/** 人の番にして status:needs-human を写す（期限なし。通った commit とマージ待ちの印も消す） */
+function toNeedsHuman(state: IssueState): Step {
+  return moved(
+    state,
+    { turn: "human", claimed: false, deadline: null, waitingSince: null, ...NOT_PASSED },
+    [statusAction(state.issue, "status:needs-human")],
+  );
+}
+
+/**
+ * 外の番で、CI か Pullfrog の合否のチェックが、取り消し（cancelled）か人の承認待ち（action_required）で終わった: 人の番にする。
+ * コードを直しても同じ commit で流し直されないので、直す仕事は起動しない。外の番でなければ何もしない
+ * （直しの AI の番の間なら、直しの回が新しい commit を送り、チェックが流れ直す）。
+ */
+function onCheckHalted(state: IssueState): Step {
+  return state.turn === "outside" ? toNeedsHuman(state) : unchanged(state);
+}
+
+/**
+ * PR がマージされずに閉じた: 外の番か、直しの AI の番なら、人の番にする（閉じた PR に、レビューの起こし直しも直しも起動しない）。
+ * 実装・整えの AI の番・待ちの番・人の番では何もしない（実装の回は、新しい PR を作りうる。前の回の PR を人が閉じたときなど）。
+ */
+function onPrClosed(state: IssueState): Step {
+  if (state.turn === "outside") return toNeedsHuman(state);
+  if (state.turn === "ai" && state.work === "fix") return toNeedsHuman(state);
+  return unchanged(state);
+}
+
+/**
+ * 指揮が頼んだ「PR を Ready にする」書き込みを、受け手があきらめた: マージ待ち（passed）で、頼んだ commit が今の通った commit なら、
+ * 人の番にする（Mergify は draft を入れないので、待ってもマージされない。マージ待ちの期限を待たずに、人に渡す）。
+ * もう別の commit を待っている・マージ待ちでないなら、古い知らせなので何もしない。
+ */
+function onReadyFailed(state: IssueState, event: EventOf<"ready-failed">): Step {
+  if (state.turn !== "outside" || !state.passed || state.ciSha !== event.sha) {
+    return unchanged(state);
+  }
+  return toNeedsHuman(state);
+}
+
 function onBlocked(state: IssueState): Step {
   if (state.turn === "human") return unchanged(state);
   return moved(
@@ -255,6 +295,9 @@ const HANDLERS: Handlers = {
   "ci-passed": onCiPassed,
   "review-changes": onNotPassed,
   "review-passed": onReviewPassed,
+  "check-halted": onCheckHalted,
+  "pr-closed": onPrClosed,
+  "ready-failed": onReadyFailed,
   blocked: onBlocked,
   merged: onFinished,
   closed: onFinished,

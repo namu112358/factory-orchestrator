@@ -57,7 +57,12 @@ export type IssueState = {
 /** チェックが付いた PR と、そのチェックの commit（PR の頭と同じと確かめたもの） */
 export type PrHead = { pr: number; sha: string };
 
-/** 指揮が受ける出来事。at は出来事の時刻（UNIX 時刻のミリ秒） */
+/**
+ * 指揮が受ける出来事。at は出来事の時刻（UNIX 時刻のミリ秒）。
+ * check-halted: CI か Pullfrog の合否のチェックが、取り消し（cancelled）か人の承認待ち（action_required）で終わった。
+ * pr-closed: PR がマージされずに閉じた。
+ * ready-failed: 指揮が頼んだ「PR を Ready にする」書き込みを、受け手があきらめた（sha は頼んだ PR の頭の commit）。
+ */
 export type TurnEvent =
   | { type: "ready"; at: number }
   | { type: "unready"; at: number }
@@ -71,6 +76,9 @@ export type TurnEvent =
   | { type: "ci-passed"; head: PrHead; at: number }
   | { type: "review-changes"; at: number }
   | { type: "review-passed"; humanCheck: boolean; head?: PrHead; at: number }
+  | { type: "check-halted"; at: number }
+  | { type: "pr-closed"; at: number }
+  | { type: "ready-failed"; sha: string; at: number }
   | { type: "blocked"; at: number }
   | { type: "merged"; at: number }
   | { type: "closed"; at: number };
