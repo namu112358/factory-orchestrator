@@ -502,3 +502,37 @@ describe("指揮へ渡す", () => {
     expect((await stateOf(1206))!.deadline!, "期限が延びた").toBeGreaterThan(before);
   });
 });
+
+describe("POST /signal の鍵のヘッダ", () => {
+  const OTLP_KEY = "test-otlp-key-injected-by-proxy";
+  const send = (headers: Record<string, string>) =>
+    exports.default.fetch(`${URL_BASE}/signal`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify({
+        kind: "stop",
+        session_id: `session-header-${Date.now()}-${++deliverySeq}`,
+        hook: "Stop",
+        at: new Date().toISOString(),
+      }),
+    });
+
+  it("X-Factory-Signal-Key があれば、それだけで決まる（Authorization に別の口の鍵があっても通り、正しい鍵があっても断る）", async () => {
+    expect(
+      (await send({ "x-factory-signal-key": env.SIGNAL_KEY, authorization: `Bearer ${OTLP_KEY}` }))
+        .status,
+    ).toBe(200);
+    expect(
+      (await send({ "x-factory-signal-key": OTLP_KEY, authorization: `Bearer ${env.SIGNAL_KEY}` }))
+        .status,
+    ).toBe(401);
+    expect(
+      (await send({ "x-factory-signal-key": "", authorization: `Bearer ${env.SIGNAL_KEY}` }))
+        .status,
+    ).toBe(401);
+    expect(
+      (await send({ authorization: `Bearer ${env.SIGNAL_KEY}` })).status,
+      "無ければ Authorization",
+    ).toBe(200);
+  });
+});

@@ -229,3 +229,73 @@ describe("POST /done", () => {
     expect(stale?.n, "古い出来事として残らない").toBe(0);
   });
 });
+
+describe("口ごとの鍵のヘッダ（同じホストへの Authorization に、プロキシが OTLP の鍵を差し込む環境）", () => {
+  const OTLP_KEY = "test-otlp-key-injected-by-proxy";
+  const call = (path: string, body: unknown, headers: Record<string, string>) =>
+    exports.default.fetch(`https://worker.example${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    });
+
+  it("/claim は X-Factory-Claim-Key だけで決まる（Authorization に別の口の鍵があっても通り、正しい鍵があっても断る）", async () => {
+    await seed(4201);
+    const ok = await call(
+      "/claim",
+      { issue: 4201, run: 1, session_id: "session-uuid-4201" },
+      { "x-factory-claim-key": env.ROUTINE_CLAIM_KEY, authorization: `Bearer ${OTLP_KEY}` },
+    );
+    expect(ok.status).toBe(200);
+    const body = await ok.json<Claimed>();
+    expect(body.claimed).toBe(true);
+    expect(JSON.stringify(body), "鍵を応答に出さない").not.toContain(env.ROUTINE_CLAIM_KEY);
+    const row = await env.DB.prepare(
+      "SELECT session_id FROM routine_claims WHERE issue = ? AND claimed = 1",
+    )
+      .bind(4201)
+      .first();
+    expect(row, "名乗ったセッションの ID を残す").toEqual({ session_id: "session-uuid-4201" });
+
+    await seed(4202);
+    for (const headers of [
+      { "x-factory-claim-key": OTLP_KEY, authorization: `Bearer ${env.ROUTINE_CLAIM_KEY}` },
+      { "x-factory-claim-key": "", authorization: `Bearer ${env.ROUTINE_CLAIM_KEY}` },
+    ]) {
+      const r = await call("/claim", { issue: 4202, run: 1 }, headers);
+      expect(r.status, JSON.stringify(Object.keys(headers))).toBe(401);
+    }
+    expect((await stateOf(4202))?.claimed).toBe(false);
+  });
+
+  it("/claim の session_id は任意。形が合わなければ 400", async () => {
+    await seed(4203);
+    const headers = { "x-factory-claim-key": env.ROUTINE_CLAIM_KEY };
+    for (const sessionId of ["", "a b", "x".repeat(201), 7]) {
+      const r = await call("/claim", { issue: 4203, run: 1, session_id: sessionId }, headers);
+      expect(r.status, `session_id ${JSON.stringify(sessionId)}`).toBe(400);
+    }
+    expect((await call("/claim", { issue: 4203, run: 1 }, headers)).status).toBe(200);
+  });
+
+  it("/done は X-Factory-Done-Token だけで決まる", async () => {
+    await seed(4204);
+    const token = await claimToken(4204, 1);
+    const body = { issue: 4204, run: 1, outcome: "pr-created" };
+    const wrong = await call("/done", body, {
+      "x-factory-done-token": OTLP_KEY,
+      authorization: `Bearer ${token}`,
+    });
+    expect(wrong.status, "Authorization に正しい合言葉があっても、口のヘッダが違えば断る").toBe(
+      401,
+    );
+    expect((await stateOf(4204))?.turn).toBe("ai");
+    const ok = await call("/done", body, {
+      "x-factory-done-token": token,
+      authorization: `Bearer ${OTLP_KEY}`,
+    });
+    expect(ok.status).toBe(200);
+    expect(await ok.text(), "合言葉を応答に出さない").not.toContain(token);
+    expect((await stateOf(4204))?.turn).toBe("outside");
+  });
+});

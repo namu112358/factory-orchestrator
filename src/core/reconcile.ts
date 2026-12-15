@@ -179,6 +179,7 @@ function judge(
   prs: readonly PrView[],
   closed: boolean,
   at: number,
+  settledAt: number | undefined,
 ): Finding | null {
   if (state.turn === "done") return known && view ? record(state, "reopened") : null;
   if (known && prs.some((p) => p.merged)) return fix(state, "merged", { type: "merged", at });
@@ -196,8 +197,13 @@ function judge(
     case "human":
       if (!ready || blocked) return null;
       if (openPrs.length > 0) return record(state, "ready-with-pr");
-      if (!neverStarted(state)) return record(state, "ready-after-start");
-      return fix(state, "ready", { type: "ready", at });
+      if (neverStarted(state)) return fix(state, "ready", { type: "ready", at });
+      // 着手したことがある Issue は、指揮のいちばん新しい写し（status:ready を外す）を GitHub に書き終えた後に、
+      // 人が付け直した status:ready だけを直す（書く前・影の間に残っている status:ready は、付け直しと見分けられない）
+      if (settledAt !== undefined && settledAt <= at) {
+        return fix(state, "ready-again", { type: "ready", at });
+      }
+      return record(state, "ready-after-start");
     case "ai":
     case "outside":
       if (blocked) return record(state, "blocked-label");
@@ -209,16 +215,24 @@ function judge(
 
 /**
  * GitHub の今の姿と指揮の状態を突き合わせ、食い違いを返す（食い違いの無い Issue は返さない）。at は直す出来事の時刻。
+ * settled は、指揮のいちばん新しいラベルの写しを GitHub に書き終えた Issue と、その時刻（影の間は空）。
  * 直すのは、指揮が古いと言い切れるものだけ:
  * - 紐づく PR がマージされた（指揮が知っている Issue で、終わりの番でない）→ merged
  * - Issue が閉じた（開いている一覧に無く、Issue ごとに読み直して閉じていると確かめたものだけ）→ closed
  * - 待ちの番で、status:blocked-question がある → blocked。status:ready が無い → unready
  * - まだ一度も着手していない人の番（指揮が知らない Issue を含む）で、status:ready があり、開いた PR が無い → ready
+ * - 着手したことのある人の番で、status:ready があり、開いた PR が無く、指揮のいちばん新しい写し（どの写しも status:ready を外す）を
+ *   GitHub を読む前に書き終えている → ready-again（人が付け直した。Webhook を落としても 1 時間以内に番が合う）
  * AI の番・外の番は、GitHub の姿だけを根拠に巻き戻さない（指揮のほうが新しいことがある。影の間はラベルを写さないので、
  * ラベルが指揮の番に追いつかないこともある）。食い違いは記録だけにする。
  * 直す出来事が decide で受けられないときも、記録だけにする（理由に `:not-accepted` を付ける）。
  */
-export function reconcile(states: readonly IssueState[], view: GithubView, at: number): Finding[] {
+export function reconcile(
+  states: readonly IssueState[],
+  view: GithubView,
+  at: number,
+  settled: ReadonlyMap<number, number> = new Map(),
+): Finding[] {
   const byIssue = new Map(states.map((s) => [s.issue, s]));
   const openIssues = new Map(view.issues.map((v) => [v.issue, v]));
   const closedIssues = new Set(view.closed);
@@ -234,6 +248,7 @@ export function reconcile(states: readonly IssueState[], view: GithubView, at: n
       prs,
       closedIssues.has(issue),
       at,
+      settled.get(issue),
     );
     if (found) findings.push(found);
   }

@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { AI_DEADLINE_MS, OUTSIDE_DEADLINE_MS, START_DEADLINE_MS } from "../../src/core/rules.ts";
+import {
+  AI_DEADLINE_MS,
+  MAX_FIRE_WAIT_MS,
+  OUTSIDE_DEADLINE_MS,
+  START_DEADLINE_MS,
+} from "../../src/core/rules.ts";
 import {
   awaitingFire,
   claimRun,
@@ -10,6 +15,10 @@ import {
   jobOf,
   parseClaimInput,
   parseDoneInput,
+  fireStarted,
+  fireWaitedTooLong,
+  holdForFire,
+  labelFits,
   postponeStart,
 } from "../../src/core/run.ts";
 import { initialState } from "../../src/core/turn.ts";
@@ -25,7 +34,7 @@ const needsHuman = {
   type: "label",
   issue: 7,
   add: ["status:needs-human"],
-  remove: ["status:ready", "status:in-progress"],
+  remove: ["status:ready", "status:in-progress", "status:blocked-question"],
 };
 
 describe("本文の確かめ", () => {
@@ -54,7 +63,12 @@ describe("回を取る（claimRun）", () => {
     assert.equal(r.state.claimed, true);
     assert.equal(r.state.deadline, T + AI_DEADLINE_MS);
     assert.deepEqual(r.actions, [
-      { type: "label", issue: 7, add: ["status:in-progress"], remove: ["status:ready"] },
+      {
+        type: "label",
+        issue: 7,
+        add: ["status:in-progress"],
+        remove: ["status:ready", "status:blocked-question", "status:needs-human"],
+      },
     ]);
   });
 
@@ -99,7 +113,7 @@ describe("終わりを受ける（finishRun）", () => {
         type: "label",
         issue: 7,
         add: ["status:blocked-question"],
-        remove: ["status:ready", "status:in-progress"],
+        remove: ["status:ready", "status:in-progress", "status:needs-human"],
       },
     ]);
   });
@@ -147,5 +161,76 @@ describe("起動の失敗と遅れ", () => {
       postponeStart(outside, 1, "rereview", later).state.deadline,
       later + OUTSIDE_DEADLINE_MS,
     );
+  });
+});
+
+describe("起動を待つ回の期限（holdForFire・fireStarted）", () => {
+  it("起動できたら、着手の期限を起動できた時刻から数え直す（実装の、まだ取られていない回だけ）", () => {
+    const at = T + 20 * MIN;
+    assert.equal(fireStarted(started(), 1, "implement", at).state.deadline, at + START_DEADLINE_MS);
+    assert.equal(fireStarted(started({ claimed: true }), 1, "implement", at).accepted, false);
+    assert.equal(fireStarted(started(), 2, "implement", at).accepted, false, "前の回");
+    const outside = state({ turn: "outside", run: 1, deadline: T });
+    assert.equal(fireStarted(outside, 1, "rereview", at).accepted, false, "外の番は変えない");
+  });
+
+  it("起動を待っている回は、期限切れにせず期限を延ばす（次に試せる時刻、過ぎていれば今から）", () => {
+    const due = started({ deadline: T });
+    const wait = { notBefore: T + 5 * MIN, since: T - 10 * MIN };
+    const r = holdForFire(due, "implement", wait, T);
+    assert.equal(r.state.deadline, T + 5 * MIN + START_DEADLINE_MS);
+    assert.equal(r.state.run, 1);
+    assert.equal(r.state.expired, 0);
+    assert.deepEqual(r.actions, []);
+    const late = holdForFire(due, "implement", { notBefore: T - MIN, since: T - 10 * MIN }, T);
+    assert.equal(late.state.deadline, T + START_DEADLINE_MS, "受け直しが遅れているときは今から");
+    const outside = state({ turn: "outside", run: 1, deadline: T });
+    assert.equal(
+      holdForFire(outside, "rereview", wait, T).state.deadline,
+      T + 5 * MIN + OUTSIDE_DEADLINE_MS,
+    );
+  });
+
+  it("最初に試みてから上限を過ぎたら、起動をあきらめて人の番にする", () => {
+    const due = started({ deadline: T });
+    const since = T - MAX_FIRE_WAIT_MS;
+    const r = holdForFire(due, "implement", { notBefore: T + MIN, since }, T);
+    assert.equal(r.state.turn, "human");
+    assert.deepEqual(r.actions, [needsHuman]);
+    assert.equal(fireWaitedTooLong(since, T), true);
+    assert.equal(fireWaitedTooLong(since + 1, T), false);
+  });
+
+  it("その回をもう待っていない（取られた・回が古い）なら何もしない", () => {
+    const wait = { notBefore: T, since: T - MAX_FIRE_WAIT_MS };
+    assert.equal(holdForFire(started({ claimed: true }), "implement", wait, T).accepted, false);
+    assert.equal(holdForFire(state({ turn: "human" }), "implement", wait, T).accepted, false);
+  });
+});
+
+describe("起動を待つ長さの上限（頭打ち）とラベルの写しの合い方", () => {
+  it("待つ間の期限は、最初に試みた時刻 + 上限より先にしない", () => {
+    const due = started({ deadline: T });
+    const since = T - 10 * MIN;
+    const r = holdForFire(due, "implement", { notBefore: T + 2 * 60 * MIN, since }, T);
+    assert.equal(r.state.deadline, since + MAX_FIRE_WAIT_MS);
+    const p = postponeStart(started(), 1, "implement", T + 2 * 60 * MIN, since + MAX_FIRE_WAIT_MS);
+    assert.equal(p.state.deadline, since + MAX_FIRE_WAIT_MS);
+  });
+
+  it("写しのラベルが今の番に合うか", () => {
+    assert.equal(labelFits(started({ claimed: true }), "status:in-progress"), true);
+    assert.equal(labelFits(started(), "status:in-progress"), false, "まだ取っていない");
+    assert.equal(labelFits(state({ turn: "outside" }), "status:in-progress"), true);
+    assert.equal(labelFits(state({ turn: "human" }), "status:needs-human"), true);
+    assert.equal(labelFits(state({ turn: "human" }), "status:blocked-question"), true);
+    assert.equal(
+      labelFits(started(), "status:needs-human"),
+      false,
+      "人の番の写しは、AI の番では古い",
+    );
+    assert.equal(labelFits(state({ turn: "waiting" }), "status:needs-human"), false);
+    assert.equal(labelFits(state({ turn: "done" }), "status:in-progress"), false);
+    assert.equal(labelFits(state({ turn: "human" }), "status:ready"), false);
   });
 });

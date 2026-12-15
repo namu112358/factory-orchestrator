@@ -32,12 +32,15 @@ import {
 } from "../../../src/dispatch.ts";
 import { forwardPending } from "../../../src/forward.ts";
 import { handleGithub, handleSignal } from "../../../src/ingest.ts";
+import { handleOtlpLogs, type OtlpEnv } from "../../../src/otlp.ts";
 import { recordReconcile, runReconcile, type ReconcileResult } from "../../../src/reconcile.ts";
 import { handleClaim, handleDone } from "../../../src/routine.ts";
 import { FakeFire } from "./fake-fire.ts";
 import { FakeGithub } from "./fake-github.ts";
 
 export const MIN = 60_000;
+/** テストだけの OTLP の鍵（本物ではない） */
+const OTLP_KEY = "test-otlp-key";
 export const HOUR = 60 * MIN;
 /** 試験の始まりの時刻（2031-01-06 09:05 UTC）。workerd が本物の時計でアラームを鳴らさない、遠い先にする */
 export const T0 = Date.UTC(2031, 0, 6, 9, 5);
@@ -144,7 +147,7 @@ export class Factory {
           else
             this.syncQueue.push({
               ...common,
-              body: { issue: a.issue, add: a.add, remove: a.remove },
+              body: { issue: a.issue, add: a.add, remove: a.remove, seq: a.seq ?? 0 },
             });
         }
       };
@@ -247,8 +250,44 @@ export class Factory {
     return { status: response.status, body: await response.json(), delivery };
   }
 
-  /** フックの生存の知らせ（PostToolUse）を受け口に届ける。時刻は今の時計 */
-  async heartbeat(issue: number, round: number, sessionId: string): Promise<number> {
+  /** OpenTelemetry の道具の記録（claude_code.tool_result）を受け口に届ける。Issue と回の属性は付けない（Routine と同じ） */
+  async toolResult(sessionId: string): Promise<number> {
+    const str = (key: string, v: string) => ({ key, value: { stringValue: v } });
+    const body = {
+      resourceLogs: [
+        {
+          resource: { attributes: [str("service.name", "claude-code")] },
+          scopeLogs: [
+            {
+              scope: { name: "com.anthropic.claude_code.events" },
+              logRecords: [
+                {
+                  timeUnixNano: `${Date.now()}000000`,
+                  body: { stringValue: "claude_code.tool_result" },
+                  attributes: [
+                    str("event.name", "tool_result"),
+                    str("session.id", sessionId),
+                    { key: "event.sequence", value: { intValue: String(++seq) } },
+                    str("tool_name", "Bash"),
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const request = new Request("https://worker.example/otlp/v1/logs", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${OTLP_KEY}` },
+      body: JSON.stringify(body),
+    });
+    const otlpEnv: OtlpEnv = { ...this.workerEnv(), OTLP_KEY };
+    return (await handleOtlpLogs(request, otlpEnv)).status;
+  }
+
+  /** フックの生存の知らせ（PostToolUse）を受け口に届ける。時刻は今の時計。issue・round を null にすると付けない */
+  async heartbeat(issue: number | null, round: number | null, sessionId: string): Promise<number> {
     const request = new Request("https://worker.example/signal", {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${env.SIGNAL_KEY}` },
@@ -258,8 +297,8 @@ export class Factory {
         hook: "PostToolUse",
         tool: "Bash",
         at: iso(Date.now()),
-        issue,
-        round,
+        ...(issue === null ? {} : { issue }),
+        ...(round === null ? {} : { round }),
       }),
     });
     return (await handleSignal(request, this.workerEnv())).status;
@@ -269,6 +308,7 @@ export class Factory {
   async claim(
     issue: number,
     run: number,
+    sessionId?: string,
   ): Promise<{ claimed: boolean; token?: string; job?: string }> {
     const request = new Request("https://worker.example/claim", {
       method: "POST",
@@ -276,7 +316,7 @@ export class Factory {
         "content-type": "application/json",
         authorization: `Bearer ${env.ROUTINE_CLAIM_KEY}`,
       },
-      body: JSON.stringify({ issue, run }),
+      body: JSON.stringify({ issue, run, ...(sessionId ? { session_id: sessionId } : {}) }),
     });
     const response = await handleClaim(request, this.workerEnv());
     return response.json();
@@ -329,7 +369,10 @@ export class Factory {
       }
       if (syncs.length > 0) {
         await this.deliver(GITHUB_SYNC_QUEUE_NAME, syncs, this.syncQueue, (batch) =>
-          handleGithubSyncBatch(batch, this.workerEnv(), { fetch: this.github.fetch }),
+          handleGithubSyncBatch(batch, this.workerEnv(), {
+            fetch: this.github.fetch,
+            director: this.stub,
+          }),
         );
       }
     }

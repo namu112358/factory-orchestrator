@@ -17,11 +17,26 @@ export const FIX_DEADLINE_MS = 30 * MINUTE_MS;
 /** AI の番と外の番を合わせた Issue の数の上限 */
 export const WIP_LIMIT = 3;
 
-/** この回数だけ期限切れが続いたら、人の番にする */
+/** この回数だけ期限切れが続いたら、人の番にする（着手しない期限切れ・着手した後に黙った期限切れを、それぞれ数える） */
 export const MAX_EXPIRED = 2;
 
-/** 止まるときに外すラベル（元の PoC の手順書 https://github.com/namu112358/poc-software-factory-20261112/blob/main/.claude/routines/README.md の「止まるとき」） */
-export const STOP_REMOVE_LABELS: readonly StatusLabel[] = ["status:ready", "status:in-progress"];
+/**
+ * 指揮が写す status:* のラベル（GitHub の今の番を表すもの）。写すときは、付ける 1 つのほかを、すべて外す。
+ * 写しは「この Issue の status:* はこれ 1 つ」という形なので、新しい写しだけを書けば足り、古い写しは捨ててよい
+ * （元の PoC の手順書の「止まるとき」で外す status:ready・status:in-progress を含む）。
+ */
+export const STATUS_LABELS: readonly StatusLabel[] = [
+  "status:ready",
+  "status:in-progress",
+  "status:blocked-question",
+  "status:needs-human",
+];
+
+/**
+ * 起動を待つ長さの上限。起動の上限（429）や 5xx で /fire を遅らせている回は、着手の期限で出し直さずに待つが、
+ * 最初に起動を試みてからこの長さを過ぎたら、起動をあきらめて人の番にする
+ */
+export const MAX_FIRE_WAIT_MS = 60 * MINUTE_MS;
 
 /** CI のチェックの名前（.github/workflows/ci.yml のジョブ）。これらが失敗したときだけ、外の番から AI の番に戻す */
 export const CI_CHECK_NAMES: readonly string[] = ["check"];

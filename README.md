@@ -31,7 +31,7 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 | `src/core/reconcile.ts`  | GitHub の今の姿と指揮の状態から、直す食い違い・記録だけにする食い違いを決める関数                                                                                                                                                                                           |
 | `src/core/run.ts`        | 回を取る・終わりを受ける・起動できなかった・起動を遅らせた、を決める関数                                                                                                                                                                                                    |
 | `src/core/dispatch.ts`   | 起動の依頼とラベルの写しの形、`/fire` の本文、`/fire` と GitHub の応答の分け方、待つ秒数を決める関数                                                                                                                                                                        |
-| `docs/routine-prompt.md` | 実装の Routine の指示文の案（`/claim` → 作業 → `/done`）                                                                                                                                                                                                                    |
+| `docs/routine-prompt.md` | 実装の Routine の指示文の案（`/claim` → 作業 → `/done`）。影から live に替える手順は `docs/runbook-live.md`                                                                                                                                                                 |
 | `test/core/*.test.ts`    | `src/core/` のテスト。Node の `node:test` で動かし、依存を使わない                                                                                                                                                                                                          |
 | `test/worker/*.test.ts`  | Worker のテスト。Vitest で、Worker の実行環境（workerd）の中で動かす                                                                                                                                                                                                        |
 | `test/worker/support/`   | テストの補助。偽の `/fire`（`fake-fire.ts`）と偽の GitHub（`fake-github.ts`。ラベルの書き込みと、突き合わせが読む Issue・PR）、壊す試験の台（`factory.ts`）                                                                                                                 |
@@ -44,10 +44,10 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 
 指揮へ渡す番の出来事の時刻（`at`）は、GitHub で起きた時刻（本文の `updated_at`・`closed_at`・`created_at`・`merged_at`・`completed_at`・`submitted_at`。`src/core/github.ts` の `githubEventTime`）です。読めなければ受けた時刻を使います。送り直し・届く順の入れ替わりでも前後が変わらないようにするためです（下の「古い出来事」）。`github_events` などの `received_at` は、受けた時刻のままです。
 
-| 道             | 確かめること                                                                      | 残す先                                         |
-| -------------- | --------------------------------------------------------------------------------- | ---------------------------------------------- |
-| `POST /github` | `X-Hub-Signature-256`（`GITHUB_WEBHOOK_SECRET` の HMAC-SHA256）。合わなければ 401 | `github_events`・`tasks`（Issue の出来事だけ） |
-| `POST /signal` | `Authorization: Bearer <鍵>`（`SIGNAL_KEY`）。合わなければ 401                    | `session_signals`                              |
+| 道             | 確かめること                                                                                          | 残す先                                         |
+| -------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `POST /github` | `X-Hub-Signature-256`（`GITHUB_WEBHOOK_SECRET` の HMAC-SHA256）。合わなければ 401                     | `github_events`・`tasks`（Issue の出来事だけ） |
+| `POST /signal` | `X-Factory-Signal-Key: <鍵>`（`SIGNAL_KEY`。無ければ `Authorization: Bearer <鍵>`）。合わなければ 401 | `session_signals`                              |
 
 - `POST /github` は、`X-GitHub-Delivery`（配送の ID）と `X-GitHub-Event`（出来事の種類）を読みます。同じ配送の ID が 2 回届いたら、2 回めは入れずに 200（`{"stored":false,"duplicate":true}`）を返します。本文は JSON（`application/json`）と form（`payload=`）のどちらも受けます。
 - `github_events` に残すのは、配送の ID・出来事の種類と action・Issue と PR の番号・ラベルの名前・チェックの名前と結論・レビューの種類・マージされたか・送った人のログイン名・受けた時刻です。
@@ -92,18 +92,21 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 - GitHub の API が失敗した・上限に当たった（429、または 403 で `x-ratelimit-remaining` が 0）ときは、その回を諦め、指揮には何も渡しません（`reconcile_runs` の `status` が `failed`・`rate-limited`）。
 - `GITHUB_READ_TOKEN` か `GITHUB_REPOSITORY` が無いときは、GitHub を読まずに飛ばし、`status` を `skipped` にして残します。
 
-| 指揮の番                                   | GitHub の姿                                      | 扱い     | 渡す出来事 |
-| ------------------------------------------ | ------------------------------------------------ | -------- | ---------- |
-| 終わりでない（指揮が知っている Issue）     | 紐づく PR がマージされた                         | 直す     | `merged`   |
-| 終わりでない（指揮が知っている Issue）     | Issue が閉じた（1 件ずつ読み直して確かめたもの） | 直す     | `closed`   |
-| 待ち                                       | `status:blocked-question` がある                 | 直す     | `blocked`  |
-| 待ち                                       | `status:ready` が無い                            | 直す     | `unready`  |
-| 人（一度も着手していない）・指揮が知らない | `status:ready` があり、開いた PR が無い          | 直す     | `ready`    |
-| 人（着手したことがある・直し待ち）         | `status:ready` がある                            | 記録だけ | —          |
-| 人・指揮が知らない・待ち                   | `status:ready` があり、開いた PR がある          | 記録だけ | —          |
-| AI・外                                     | `status:blocked-question` がある                 | 記録だけ | —          |
-| 外                                         | 開いた PR が無い／CI のチェックが失敗した        | 記録だけ | —          |
-| 終わり                                     | Issue が開いている                               | 記録だけ | —          |
+| 指揮の番                                   | GitHub の姿                                                                                                  | 扱い     | 渡す出来事                      |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------ | -------- | ------------------------------- |
+| 終わりでない（指揮が知っている Issue）     | 紐づく PR がマージされた                                                                                     | 直す     | `merged`                        |
+| 終わりでない（指揮が知っている Issue）     | Issue が閉じた（1 件ずつ読み直して確かめたもの）                                                             | 直す     | `closed`                        |
+| 待ち                                       | `status:blocked-question` がある                                                                             | 直す     | `blocked`                       |
+| 待ち                                       | `status:ready` が無い                                                                                        | 直す     | `unready`                       |
+| 人（一度も着手していない）・指揮が知らない | `status:ready` があり、開いた PR が無い                                                                      | 直す     | `ready`                         |
+| 人（着手したことがある）                   | `status:ready` があり、開いた PR が無く、指揮のいちばん新しいラベルの写しを、GitHub を読む前に書き終えている | 直す     | `ready`（理由は `ready-again`） |
+| 人（着手したことがある・直し待ち）         | `status:ready` がある（上のほか。影の間・写しを書き終える前）                                                | 記録だけ | —                               |
+| 人・指揮が知らない・待ち                   | `status:ready` があり、開いた PR がある                                                                      | 記録だけ | —                               |
+| AI・外                                     | `status:blocked-question` がある                                                                             | 記録だけ | —                               |
+| 外                                         | 開いた PR が無い／CI のチェックが失敗した                                                                    | 記録だけ | —                               |
+| 終わり                                     | Issue が開いている                                                                                           | 記録だけ | —                               |
+
+着手したことのある Issue の `status:ready` は、指揮の写し（どれも `status:ready` を外す）を書き終えた後に残っていれば、人が付け直したものです。そうでないもの（影の間はラベルを写さない・写しをまだ書けていない）は、前から残っているものと見分けられないので、記録だけにします。
 
 AI の番・外の番は、GitHub の姿だけを根拠に巻き戻しません（指揮のほうが新しいことがあり、影の間は指揮がラベルを写さない）。直す出来事を `decide` が受けないときも、記録だけにします（理由に `:not-accepted` を付ける）。
 
@@ -118,6 +121,10 @@ AI の番・外の番は、GitHub の姿だけを根拠に巻き戻しません�
 | `alarm()`（Cloudflare が呼ぶ）          | 期限が来た Issue を `expire` し、関門を回す。例外はここで受け、必ず次のアラームを掛ける（失敗したときは 1 分後）                                                             |
 
 - アラームは 1 つだけなので、いつも、いちばん近い期限（`nextAlarm`）に掛け直します。期限が無ければ外します。
+- 期限切れ（AI の番・外の番）は、同じ仕事を回を上げて出し直します。期限切れは 2 つに分けて数え、どちらかが続けて 2 回になったら人の番にして `status:needs-human` を写します（`src/core/deadline.ts`）。
+  - 着手しない期限切れ（着手までの 15 分・外の番の 30 分）: `expired`。回を取ると 0 に戻ります（前の回が空振りでも、着手した回が後で黙ったときは出し直す）。
+  - 着手した後に黙った期限切れ（回を取った後の 3 時間）: `stalled`。回を取っても 0 に戻りません（取っては黙る輪を、2 回で止める）。
+  - どちらも、出来事で番が移ったら 0 に戻ります。
 - 番か回の番号が変わるたびに、移り（Issue・前の番・後の番・理由・回の番号・時刻）を D1 の `turn_transitions` に書きます。時刻は 2 つあります。`at` は出来事の時刻（関門・期限切れは指揮の時刻）、`processed_at` は指揮が処理した時刻（指揮の時計。`director_actions` にもある）です。受け箱から遅れて渡された出来事では `at` の並びが処理した順と食い違うので、処理した順に並べるときは `processed_at` を使います（`0003_reconcile.sql` より前の行は NULL）。理由は、番の出来事の種類・`gate`（関門）・`expire`（期限切れ）です。
 - core が返す「すること」（Routine の起動を頼む・ラベルを写す）は、D1 の `director_actions` に書きます。影の間（既定）は書くだけで、どこにも送りません（`shadow` = 1）。
 - 影かどうかは、`wrangler.jsonc` の `vars` の `DIRECTOR_MODE` で切り替えます。`"live"` のときだけ、することを `src/dispatch.ts` の `sendActions` に渡し、Queues に送ります。ほかの値は影です。
@@ -132,27 +139,37 @@ AI の番・外の番は、GitHub の姿だけを根拠に巻き戻しません�
 - **依頼は Issue・回・仕事の 3 つで一意**です。指揮が依頼ごとに、起動したか・あきらめたか・セッションの ID を SQLite に持ち、終わりの形になったら D1 の `routine_fires` にも書きます。もう起動した依頼・その回をもう待っていない依頼（回が進んだ・回が取られた）は、呼ばずに受け取ります。別の受け手が起動している間（2 分）と、429・失敗で遅らせて待っている間は、依頼に印を付けたままにし、同じ依頼が来たら印が切れる時刻まで後へ回します。だから、同じ依頼を 2 回受けても `/fire` は 1 回です（指揮が送った後に D1 に書けず、同じ依頼をもう一度送ったときも同じ）。
 - `/fire` の本文の `text` は、`{"issue":7,"run":2,"claim_url":"https://<Worker の URL>/claim"}` だけです。指示の文は入れません（起動したセッションでは、信頼できないデータとして扱われる。何をするかは Routine の指示文に書く。案は `docs/routine-prompt.md`）。
 - ヘッダは `Authorization: Bearer <ROUTINE_FIRE_TOKEN>`・`anthropic-version: 2023-06-01`・`anthropic-beta: <ROUTINE_FIRE_BETA>`（空なら付けない）です。
-- **429** は、`Retry-After`（秒数か日付。無ければ 60 秒。24 時間まで）だけ遅らせて受け直します。依頼は消しません。待つ間に着手までの期限が切れて出し直さないよう、指揮が期限を「起動できる時刻 + 15 分」まで延ばします。429 は失敗に数えません。
+- 指揮は、始めてよいと答えるときに、その試みを D1 の `routine_fire_attempts` に結果の分からない行（`result` が NULL）として書いてから返し、結果を受けたら同じ行に結果を書きます。`/fire` の後、結果を渡す前に受け手が落ちた試みは、NULL のまま残ります（空振りの割合で、起動に数える）。
+- **429** は、`Retry-After`（秒数か日付。無ければ 60 秒。24 時間まで）だけ遅らせて受け直します。依頼は消しません。429 は失敗に数えません。
+  - 待つ間に着手までの期限が切れて出し直さないよう、指揮が期限を「起動できる時刻 + 15 分」まで延ばします。
+  - キューの受け直しがそれより遅れて期限が来ても、その回の起動を待っている（429・5xx で遅らせている）間は期限切れに数えず、期限を「次に試せる時刻（過ぎていれば今）+ 15 分」に延ばします（`director_actions`・`turn_transitions` の理由は `fire-wait`）。
+  - 最初に起動を試みてから 1 時間（`MAX_FIRE_WAIT_MS`）を過ぎたら、起動をあきらめて人の番にし、`status:needs-human` を写します（理由は `fire-timeout`）。待つ間の期限は「最初の試み + 1 時間」で頭打ちにし、429 の結果を受けたとき・始めてよいかを聞かれたとき（`beginFire`）にも上限を見ます（Retry-After が長くても、上限の後には呼ばない）。
+- 起動できたら、着手の期限（15 分）を、起動できた時刻から数え直します（起動が遅れた分だけ、セッションの持ち時間が減らないため）。
 - **5xx・408・通信の失敗**は、30 秒から倍に延ばして（15 分まで）受け直します。5 回続いたら起動をあきらめ、指揮が人の番にして `status:needs-human` を写します（`director_actions` の理由は `fire-failed`）。ほかの 4xx（401 など）は、やり直しても無駄なので、すぐにあきらめます。送り先・トークン・`WORKER_PUBLIC_URL` が置かれていないときも同じです。
 - 受け直すたびに Queues のやり直しの回数が増えるので、起動のキューの `max_retries` は上限の 100 にしています。
 
 ### GitHub への写し（`GITHUB_SYNC_QUEUE`）
 
-`"live"` のときの「ラベルを写す」は、写しのキュー（`routines-metrics-github-sync`）に `{ "issue": 7, "add": [...], "remove": [...] }` を入れます。受け手（`handleGithubSyncBatch`）は、GitHub の REST API で外してから付けます（`DELETE /repos/{owner}/{repo}/issues/{n}/labels/{name}` → `POST /repos/{owner}/{repo}/issues/{n}/labels`）。
+`"live"` のときの「ラベルを写す」は、写しのキュー（`routines-metrics-github-sync`）に `{ "issue": 7, "add": [...], "remove": [...], "seq": 3 }` を入れます。受け手（`handleGithubSyncBatch`）は、GitHub の REST API で外してから付けます（`DELETE /repos/{owner}/{repo}/issues/{n}/labels/{name}` → `POST /repos/{owner}/{repo}/issues/{n}/labels`）。
+
+- 写しは、いつも「この Issue の `status:*` はこれ 1 つ」という形です（付ける 1 つのほかの `status:ready`・`status:in-progress`・`status:blocked-question`・`status:needs-human` を、すべて外す。`src/core/step.ts` の `statusAction`）。だから、いちばん新しい写しだけを書けば足ります。
+- `seq` は、指揮が Issue ごとに付ける写しの番号です。受け手は書く前に指揮に聞き（`beginLabel`）、もっと新しい写しがある・もう書いた写し・今の番に合わない写し（例: 人の番の写しが遅れている間に、人が付け直して AI の番になった）は捨てます（`src/core/run.ts` の `labelFits`）。同じ Issue の別の写しを書いている間（3 分）は、後で受け直します。書き終えたら（書けなくても）指揮に知らせます（`endLabel`）。5xx で遅れた古い写しが、新しい写しの後に GitHub を上書きすることはありません。
 
 - 外すときの 404（もう付いていない）は成功に数え、付けるのは付いていても同じ結果なので、同じ写しを 2 回受けても結果は同じです。
 - 上限（429、または残りが 0 か `Retry-After` 付きの 403）は `Retry-After` か上限が戻る時刻まで、5xx は間を空けて受け直します。ほかの失敗は記録して受け取ります。`max_retries` は 10 です。
-- 写しの順は守りません（後の写しが先に当たることがある）。食い違いは、毎時の突き合わせ（`src/reconcile.ts`）が直します。
 - トークンは `GITHUB_WRITE_TOKEN`（書き込みの権限が要るのはここだけ）。リポジトリは `vars` の `GITHUB_REPOSITORY`（`owner/repo`）です。
 
 ### `POST /claim`・`POST /done`
 
 起動した Routine のセッションが呼びます。手順の案は `docs/routine-prompt.md` にあります。
 
-| 道            | 確かめること                                                                | 本文                                         |
-| ------------- | --------------------------------------------------------------------------- | -------------------------------------------- |
-| `POST /claim` | `Authorization: Bearer <鍵>`（`ROUTINE_CLAIM_KEY`。時間の差が出ない比べ方） | `{ "issue": 7, "run": 2 }`                   |
-| `POST /done`  | `Authorization: Bearer <合言葉>`（`/claim` が返した `token`）               | `{ "issue": 7, "run": 2, "outcome": "..." }` |
+| 道            | 確かめること                                                               | 本文                                               |
+| ------------- | -------------------------------------------------------------------------- | -------------------------------------------------- |
+| `POST /claim` | `X-Factory-Claim-Key: <鍵>`（`ROUTINE_CLAIM_KEY`。時間の差が出ない比べ方） | `{ "issue": 7, "run": 2, "session_id": "<任意>" }` |
+| `POST /done`  | `X-Factory-Done-Token: <合言葉>`（`/claim` が返した `token`）              | `{ "issue": 7, "run": 2, "outcome": "..." }`       |
+
+- 3 つの口（`/claim`・`/done`・`/signal`）は、口ごとのヘッダがあれば、それだけで通す・断るを決めます。無いときだけ `Authorization: Bearer` を見ます。クラウドの環境では、ネットワークの秘密の値を置いたホストへの `Authorization` を、プロキシが OTLP の鍵で上書きするので、Routine のセッションとフックは口ごとのヘッダで送ります（`Authorization` に別の口の鍵が入っていても、口のヘッダだけで決まる）。
+- `/claim` の `session_id` は任意です（Routine のセッションの ID。英数字と `_`・`-`・`.`・`:` の 200 文字まで。形が合わなければ 400）。`routine_claims.session_id` に残し、OpenTelemetry の記録（`otel_events.session_id`）を Issue と回に結ぶのに使います。
 
 `/claim` は、その回を取れたのが先の 1 つなら、仕事の中身と、その回だけに効く合言葉を返します（指揮のトランザクションの中で、core の `claim` と、回ごとに 1 行の記録で決める）。取れなければ「何もせずに終える」を返します。どちらも 200 です。鍵が合わない・空なら 401、本文の形が合わなければ 400 です。
 
@@ -170,12 +187,12 @@ AI の番・外の番は、GitHub の姿だけを根拠に巻き戻しません�
 
 集計のために、指揮が次の表に書きます（`migrations/0004_dispatch.sql`。時刻は UNIX 時刻のミリ秒）。
 
-| 表                      | 1 行になるとき                                               | 列                                                                                                                                                              |
-| ----------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `routine_fire_attempts` | `/fire` を 1 回呼んだ（429・失敗のやり直しも 1 回ずつ）      | `issue`・`run`・`job`・`result`（`fired`・`rate-limited`・`error`・`fatal`・`dropped-shadow`）・`http_status`・`retry_after_seconds`・`session_id`・`called_at` |
-| `routine_fires`         | 起動の依頼が終わりの形になった（起動した・あきらめた）       | `id`（`<issue>:<run>:<job>`）・`issue`・`run`・`job`・`status`（`fired`・`failed`）・`session_id`・`failures`・`at`                                             |
-| `routine_claims`        | 鍵と本文の形が合った `/claim` を受けた（取れなかったものも） | `issue`・`run`・`job`（取れなければ NULL）・`claimed`（1・0）・`received_at`                                                                                    |
-| `routine_dones`         | 合言葉が合った `/done` を受けた                              | `issue`・`run`・`outcome`・`result`（`accepted`・`duplicate`・`stale`・`conflict`）・`received_at`                                                              |
+| 表                      | 1 行になるとき                                                                      | 列                                                                                                                                                                                                                         |
+| ----------------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `routine_fire_attempts` | `/fire` を 1 回呼ぶ前（429・失敗のやり直しも 1 回ずつ）。結果を受けたら同じ行に書く | `issue`・`run`・`job`・`result`（`fired`・`rate-limited`・`error`・`fatal`・`dropped-shadow`。結果が分からなければ NULL。`migrations/0006_pre_live.sql`）・`http_status`・`retry_after_seconds`・`session_id`・`called_at` |
+| `routine_fires`         | 起動の依頼が終わりの形になった（起動した・あきらめた）                              | `id`（`<issue>:<run>:<job>`）・`issue`・`run`・`job`・`status`（`fired`・`failed`）・`session_id`・`failures`・`at`                                                                                                        |
+| `routine_claims`        | 鍵と本文の形が合った `/claim` を受けた（取れなかったものも）                        | `issue`・`run`・`job`（取れなければ NULL）・`claimed`（1・0）・`session_id`（名乗ったセッションの ID。`0006_pre_live.sql`）・`received_at`                                                                                 |
+| `routine_dones`         | 合言葉が合った `/done` を受けた                                                     | `issue`・`run`・`outcome`・`result`（`accepted`・`duplicate`・`stale`・`conflict`）・`received_at`                                                                                                                         |
 
 ### `GET /state`
 
@@ -285,7 +302,7 @@ Queues は、`npx wrangler queues create <名前>` で先に作ります。名�
 | 名前                    | 中身                                                                                                                                                                                | 使い始める段階 |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
 | `GITHUB_WEBHOOK_SECRET` | GitHub の Webhook の秘密の値。署名（HMAC）を確かめる                                                                                                                                | P1             |
-| `SIGNAL_KEY`            | フックの知らせの鍵。Routine の環境にも同じ値を置く（フックは `FACTORY_SIGNAL_KEY` で読み、`Authorization: Bearer` で送る）                                                          | P1             |
+| `SIGNAL_KEY`            | フックの知らせの鍵。Routine の環境にも同じ値を置く（フックは `FACTORY_SIGNAL_KEY` で読み、`X-Factory-Signal-Key` で送る）                                                           | P1             |
 | `STATE_READ_KEY`        | 今の番と期限を読むだけの鍵。`GET /state` に `Authorization: Bearer` で送る                                                                                                          | P2             |
 | `ROUTINE_FIRE_TOKEN`    | 実装の Routine を `/fire` で起動するトークン（Routine ごと）                                                                                                                        | P3             |
 | `ROUTINE_CLAIM_KEY`     | `/claim` の鍵。Routine の環境にも同じ値を置く（指示文の案では `FACTORY_CLAIM_KEY` で読む）                                                                                          | P3             |
@@ -318,7 +335,7 @@ Claude Code の OpenTelemetry（OTLP/HTTP の JSON）を受け、D1 に残しま
 - 残す属性は、許した名前だけです（`src/core/otlp.ts` の `EVENT_ATTRIBUTES`・`METRIC_ATTRIBUTES`・`RESOURCE_ATTRIBUTES`）。プロンプトの本文・道具の入力・API の本文・エラーの文は、届いても残しません。人と組織を指す属性（`user.*`・`organization.*`。`user.id`・`user.email`・`user.account_uuid`・`user.account_id`・`organization.id` など）は、値だけでなく属性の名前の一覧にも入れません。`anthropic.custom_base_url` は真偽値のときだけ残します（文字列なら URL や秘密の値になりうるので捨てる）。記録の本文（`body`）は、`claude_code.*` の形の名前のときだけ名前として読み、ほかは捨てます。
 - 知らない名前のイベント・知らない属性でも落としません。許した属性の JSON（`attributes`）と、受けた属性の名前の一覧（`attribute_keys`・`resource_keys`。値は無し）を残すので、後から形を調べられます。名前は、記録の属性 `event.name`（試しでは接頭辞の無い `tool_result` などで届いた）などから読み、接頭辞の無い名前には `claude_code.` を付けてそろえます。名前の分からないイベントは `(unknown)` になります。数は、文字列でも数でも読みます。
 - Issue と回は、`OTEL_RESOURCE_ATTRIBUTES` の `factory.issue`・`factory.round` で読みます（記録の属性を先に見て、無ければ resource の属性。文字列の数も受ける）。
-- `claude_code.tool_result` のうち Issue と回の分かるものは、受け箱を通して指揮へ生存（`heartbeat`）として渡します（`/signal` の `alive` と同じ道）。配送の ID は `otlp:<Issue>:<回>:<受けた分>` で、Issue と回ごとに 1 分に 1 回までに間引きます。指揮へ渡せなければ 503 を返します（記録は残り、送り直しと毎時の Cron で渡し直す）。
+- `claude_code.tool_result` のうち Issue と回の分かるものは、受け箱を通して指揮へ生存（`heartbeat`）として渡します（`/signal` の `alive` と同じ道）。Issue と回の属性が無いもの（Routine では起動ごとに付けられない）は、セッションの ID（`session.id`、次に `ccr.session.id`）で指揮に聞き（`sessionRun`）、`/claim` で名乗ったセッションが今その回を取っていれば、その回の生存にします。`/signal` の `alive` も、`issue`・`round` が無ければ同じに結びます。配送の ID は `otlp:<Issue>:<回>:<受けた分>` で、Issue と回ごとに 1 分に 1 回までに間引きます。指揮へ渡せなければ 503 を返します（記録は残り、送り直しと毎時の Cron で渡し直す）。
 - 問い合わせは `queries/otel-stop-reasons.sql`（道具の失敗・断られた操作・API の失敗・拒否を、Issue・回・セッションごとに）と `queries/otel-cost-by-issue.sql`（Issue と回ごとの費用とトークン）です。テストは `test/worker/otel-queries.test.ts` です。
 
 #### OTLP の受け口を使う（持ち主の作業）

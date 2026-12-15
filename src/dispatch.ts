@@ -16,6 +16,7 @@ import {
   DIRECTOR_NAME,
   isShadow,
   type BeginFire,
+  type BeginLabel,
   type FireOutcome,
   type FireResult,
 } from "./director.ts";
@@ -43,7 +44,8 @@ export async function sendActions(env: Env, actions: readonly Action[]): Promise
   const labels: MessageSendRequest<LabelSync>[] = [];
   for (const a of actions) {
     if (a.type === "fire") fires.push({ body: { issue: a.issue, run: a.run, job: a.job } });
-    else labels.push({ body: { issue: a.issue, add: a.add, remove: a.remove } });
+    else if (a.seq === undefined) console.error("番号の無いラベルの写しは送りません", a);
+    else labels.push({ body: { issue: a.issue, add: a.add, remove: a.remove, seq: a.seq } });
   }
   if (fires.length > 0) await env.FIRE_QUEUE.sendBatch(fires);
   if (labels.length > 0) await env.GITHUB_SYNC_QUEUE.sendBatch(labels);
@@ -54,6 +56,12 @@ export type FireDirector = {
   beginFire(request: FireRequest): Promise<BeginFire>;
   dropFire(request: FireRequest): Promise<void>;
   fireResult(request: FireRequest, result: FireResult): Promise<FireOutcome>;
+};
+
+/** 写しの受け手が指揮に聞く口（テストで、別の名前の指揮に差し替える） */
+export type LabelDirector = {
+  beginLabel(sync: LabelSync): Promise<BeginLabel>;
+  endLabel(sync: LabelSync, written: boolean): Promise<void>;
 };
 
 /** 受け手が外に出るときに使うもの（テストで、偽の `/fire`・偽の GitHub に差し替える） */
@@ -113,7 +121,7 @@ async function fireOne(
     return;
   }
   const result = await callFire(env, request, d);
-  const outcome = await director.fireResult(request, result);
+  const outcome = await director.fireResult(request, { ...result, attemptId: begin.attemptId });
   if (outcome.delaySeconds === null) message.ack();
   else message.retry({ delaySeconds: outcome.delaySeconds });
 }
@@ -163,6 +171,9 @@ async function callFire(env: Env, request: FireRequest, d: Deps): Promise<FireRe
 
 /**
  * GitHub への写しの受け手。ラベルを外してから付ける（GitHub の REST API）。
+ * 書く前に指揮に聞き（beginLabel）、もっと新しい写しがある・もう書いた写しは捨てる。同じ Issue の別の写しを書いている間は後で受け直す。
+ * 書き終えたら（書けなくても）指揮に知らせる（endLabel）。写しは「status:* をこれ 1 つにする」形なので、
+ * 5xx で遅れた古い写しが、新しい写しの後に GitHub を上書きすることはない。
  * 影のときは、live の間に積まれて遅れて届いた写しでも GitHub に書かず、捨てたことを記録（ログ）に残して受け取る。
  * 外すときの 404（もう付いていない）は成功に数え、付けるのは付いていても同じ結果なので、同じ写しを 2 回受けても結果は同じ。
  * 上限と 5xx は遅らせて受け直す。ほかの失敗はやり直しても無駄なので、記録して受け取る（毎時の突き合わせが直す）。
@@ -170,9 +181,10 @@ async function callFire(env: Env, request: FireRequest, d: Deps): Promise<FireRe
 export async function handleGithubSyncBatch(
   batch: MessageBatch<unknown>,
   env: Env,
-  deps: Partial<Deps> = {},
+  deps: Partial<Deps> & { director?: LabelDirector } = {},
 ): Promise<void> {
   const d = { ...defaultDeps(), ...deps };
+  const director = deps.director ?? env.DIRECTOR.getByName(DIRECTOR_NAME);
   for (const message of batch.messages) {
     if (!isLabelSync(message.body)) {
       console.error("ラベルの写しの形が合いません", message.id);
@@ -184,12 +196,32 @@ export async function handleGithubSyncBatch(
       message.ack();
       continue;
     }
+    const sync = message.body;
+    let begin: BeginLabel;
+    try {
+      begin = await director.beginLabel(sync);
+    } catch (error) {
+      console.error("指揮に写してよいかを聞けませんでした", message.id, error);
+      message.retry({ delaySeconds: DEFAULT_RETRY_AFTER_SECONDS });
+      continue;
+    }
+    if (!begin.go) {
+      if (begin.reason === "busy") message.retry({ delaySeconds: begin.retryAfterSeconds });
+      else message.ack();
+      continue;
+    }
     let verdict: GithubVerdict;
     try {
-      verdict = await syncLabels(env, message.body, message.attempts, d);
+      verdict = await syncLabels(env, sync, message.attempts, d);
     } catch (error) {
       console.error("GitHub に写せませんでした", message.id, error);
       verdict = { kind: "retry", delaySeconds: DEFAULT_RETRY_AFTER_SECONDS };
+    }
+    try {
+      await director.endLabel(sync, verdict.kind === "ok");
+    } catch (error) {
+      // 書く手の印は LABEL_LEASE_MS で切れる。書けた印が残らないだけなので、写しは受け取ってよい
+      console.error("書き終えたことを指揮に知らせられませんでした", message.id, error);
     }
     if (verdict.kind === "retry") message.retry({ delaySeconds: verdict.delaySeconds });
     else {

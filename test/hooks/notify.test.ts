@@ -80,7 +80,12 @@ describe("知らせの中身", () => {
     assert.equal(await run(post(), { env: e, send, stateDir: newDir(), now: () => 1_000 }), "sent");
     const [call] = calls;
     assert.equal(call.url, "http://example.invalid/signal");
-    assert.equal(call.init.headers.authorization, `Bearer ${KEY}`);
+    assert.equal(call.init.headers["x-factory-signal-key"], KEY);
+    assert.equal(
+      call.init.headers.authorization,
+      undefined,
+      "Authorization は使わない（プロキシが差し込むため）",
+    );
     const body = JSON.parse(call.init.body);
     assert.deepEqual(body, {
       kind: "alive",
@@ -174,7 +179,7 @@ describe("失敗してもセッションを止めない", () => {
         req.on("end", () => {
           res.end("ok");
           server.close();
-          resolve({ path: req.url, auth: req.headers.authorization, body });
+          resolve({ path: req.url, auth: req.headers["x-factory-signal-key"] as string, body });
         });
       });
       server.listen(0, "127.0.0.1", () => {
@@ -186,7 +191,7 @@ describe("失敗してもセッションを止めない", () => {
       });
     });
     assert.equal(got.path, "/signal");
-    assert.equal(got.auth, `Bearer ${KEY}`);
+    assert.equal(got.auth, KEY);
     assert.equal(JSON.parse(got.body).kind, "stop");
     assert.ok(!got.body.includes(KEY));
   });

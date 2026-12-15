@@ -1,6 +1,16 @@
-import { githubEventTime, githubRecord, taskLabels, toTurnEvent } from "./core/github.ts";
-import { parseSignal, signalToTurnEvent } from "./core/signal.ts";
+import {
+  githubEventTime,
+  githubRecord,
+  type IssueTurnEvent,
+  taskLabels,
+  toTurnEvent,
+} from "./core/github.ts";
+import { parseSignal, signalToTurnEvent, type Signal } from "./core/signal.ts";
+import { DIRECTOR_NAME } from "./director.ts";
 import { forwardDelivery, inboxStatement } from "./forward.ts";
+
+/** フックの知らせの鍵を受けるヘッダ（無ければ `Authorization: Bearer` を見る） */
+export const SIGNAL_KEY_HEADER = "x-factory-signal-key";
 
 const encoder = new TextEncoder();
 const SIGNATURE = /^sha256=([0-9a-f]{64})$/;
@@ -41,6 +51,18 @@ export async function sameKey(
     [expected, given].map((v) => crypto.subtle.digest("SHA-256", encoder.encode(v))),
   );
   return crypto.subtle.timingSafeEqual(a, b);
+}
+
+/**
+ * 鍵・合言葉を読む。口ごとのヘッダ（name）があれば、それだけを見る。無いときだけ `Authorization: Bearer` を見る。
+ * クラウドの環境では、プロキシが同じホストへの `Authorization` に別の口の鍵（OTLP の鍵）を差し込むので、
+ * Routine のセッションは口ごとのヘッダで送る（`docs/routine-prompt.md`）。
+ */
+export function credential(request: Request, name: string): string | null {
+  const own = request.headers.get(name);
+  if (own !== null) return own;
+  const auth = request.headers.get("authorization");
+  return auth?.startsWith("Bearer ") ? auth.slice("Bearer ".length) : null;
 }
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
@@ -135,13 +157,36 @@ async function tryForward(env: Env, deliveryId: string): Promise<boolean> {
 }
 
 /**
- * POST /signal: 鍵（`Authorization: Bearer <鍵>`）が合えば、知らせを D1 に入れる。合わなければ 401。
+ * 生存の知らせに Issue と回が無いとき（Routine では起動ごとに付けられない）、セッションの ID から、指揮が知っている回の
+ * heartbeat にする（`/claim` で名乗ったセッションが、今その回を取っているときだけ）。指揮に聞けなければ heartbeat にしない。
+ */
+async function sessionTurn(
+  env: Env,
+  signal: Signal,
+  receivedAt: number,
+): Promise<IssueTurnEvent | null> {
+  if (signal.kind !== "alive" || (signal.issue !== null && signal.round !== null)) return null;
+  try {
+    const found = await env.DIRECTOR.getByName(DIRECTOR_NAME).sessionRun(signal.sessionId);
+    if (!found) return null;
+    return {
+      issue: found.issue,
+      event: { type: "heartbeat", run: found.run, at: receivedAt },
+    };
+  } catch (error) {
+    console.error("セッションの回を指揮に聞けませんでした", error);
+    return null;
+  }
+}
+
+/**
+ * POST /signal: 鍵（`X-Factory-Signal-Key`。無ければ `Authorization: Bearer <鍵>`）が合えば、知らせを D1 に入れる。合わなければ 401。
  * Issue と回のある生存の知らせは、受け箱にも入れて指揮へ渡す（AI の番の期限を延ばす）。渡せなければ 500。
  */
 export async function handleSignal(request: Request, env: Env): Promise<Response> {
-  const auth = request.headers.get("authorization");
-  const given = auth?.startsWith("Bearer ") ? auth.slice("Bearer ".length) : null;
-  if (!(await sameKey(env.SIGNAL_KEY, given))) return unauthorized();
+  if (!(await sameKey(env.SIGNAL_KEY, credential(request, SIGNAL_KEY_HEADER)))) {
+    return unauthorized();
+  }
 
   let input: unknown;
   try {
@@ -166,7 +211,8 @@ export async function handleSignal(request: Request, env: Env): Promise<Response
     signal.at,
     receivedAt,
   );
-  const turn = signalToTurnEvent(signal, receivedAt);
+  const turn =
+    signalToTurnEvent(signal, receivedAt) ?? (await sessionTurn(env, signal, receivedAt));
   if (!turn) {
     await insertSignal.run();
     return json({ stored: true });

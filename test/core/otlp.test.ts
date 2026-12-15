@@ -5,6 +5,7 @@ import {
   fingerprint,
   heartbeatsFrom,
   MAX_TEXT,
+  sessionsToResolve,
   nanosToMillis,
   parseLogs,
   parseMetrics,
@@ -442,5 +443,22 @@ describe("heartbeatsFrom（tool_result を生存に直す）", () => {
       heartbeatsFrom(parse([record("tool_result", [])], [int("factory.issue", 7)]), T),
       [],
     );
+  });
+
+  it("Issue か回が無い tool_result は、セッションの ID（session.id、次に ccr.session.id）を、指揮に聞く並びにする", () => {
+    const events = parse(
+      [
+        record("tool_result", []),
+        record("tool_result", [], { timeUnixNano: `${T + 5}000000` }),
+        record("api_request", []),
+      ],
+      [str("ccr.session.id", "ccr-1")],
+    );
+    assert.deepEqual(sessionsToResolve(events), [["session-1", "ccr-1"]], "同じ並びは 1 つ");
+    const withRun = parse(
+      [record("tool_result", [])],
+      [int("factory.issue", 7), int("factory.round", 2)],
+    );
+    assert.deepEqual(sessionsToResolve(withRun), [], "Issue と回があれば聞かない");
   });
 });

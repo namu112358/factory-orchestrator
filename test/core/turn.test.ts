@@ -9,6 +9,8 @@ import {
   OUTSIDE_DEADLINE_MS,
   WIP_LIMIT,
 } from "../../src/core/rules.ts";
+import { STATUS_LABELS } from "../../src/core/rules.ts";
+import { statusAction } from "../../src/core/step.ts";
 import { decide, initialState } from "../../src/core/turn.ts";
 import type { IssueState, TurnEvent } from "../../src/core/types.ts";
 
@@ -40,7 +42,12 @@ describe("番の移り（表の行ごと）", () => {
     assert.equal(r.state.claimed, true);
     assert.equal(r.state.deadline, T + 5 * MIN + AI_DEADLINE_MS);
     assert.deepEqual(r.actions, [
-      { type: "label", issue: 7, add: ["status:in-progress"], remove: ["status:ready"] },
+      {
+        type: "label",
+        issue: 7,
+        add: ["status:in-progress"],
+        remove: ["status:ready", "status:blocked-question", "status:needs-human"],
+      },
     ]);
   });
 
@@ -95,7 +102,7 @@ describe("番の移り（表の行ごと）", () => {
         type: "label",
         issue: 7,
         add: ["status:blocked-question"],
-        remove: ["status:ready", "status:in-progress"],
+        remove: ["status:ready", "status:in-progress", "status:needs-human"],
       },
     ]);
   });
@@ -308,7 +315,12 @@ describe("PR の出来事で外の番に移るのは、AI の番と外の番か�
       assert.deepEqual(r.state, fixWait());
       const late = expire(r.state, T + FIX_DEADLINE_MS);
       assert.deepEqual(late.actions, [
-        { type: "label", issue: 7, add: ["status:needs-human"], remove: [] },
+        {
+          type: "label",
+          issue: 7,
+          add: ["status:needs-human"],
+          remove: ["status:ready", "status:in-progress", "status:blocked-question"],
+        },
       ]);
     });
   }
@@ -342,5 +354,17 @@ describe("判定の性質", () => {
   it("状態は素の値だけで、JSON にしても戻せる", () => {
     const r = decide(starting(), { type: "claim", run: 1, at: T });
     assert.deepEqual(JSON.parse(JSON.stringify(r.state)), r.state);
+  });
+});
+
+describe("ラベルの写しの形（statusAction）", () => {
+  it("status:* を 1 つにする（付ける 1 つのほかの status:* は、すべて外す）", () => {
+    for (const label of STATUS_LABELS) {
+      const a = statusAction(7, label);
+      assert.equal(a.type, "label");
+      if (a.type !== "label") continue;
+      assert.deepEqual(a.add, [label]);
+      assert.deepEqual([...a.add, ...a.remove].toSorted(), [...STATUS_LABELS].toSorted(), label);
+    }
   });
 });

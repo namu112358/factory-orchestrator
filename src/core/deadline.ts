@@ -1,41 +1,45 @@
-import {
-  MAX_EXPIRED,
-  OUTSIDE_DEADLINE_MS,
-  START_DEADLINE_MS,
-  STOP_REMOVE_LABELS,
-} from "./rules.ts";
-import { changed, fireAction, labelAction, unchanged } from "./step.ts";
+import { MAX_EXPIRED, OUTSIDE_DEADLINE_MS, START_DEADLINE_MS } from "./rules.ts";
+import { changed, fireAction, statusAction, unchanged } from "./step.ts";
 import type { IssueState, Step } from "./types.ts";
 
-function reissue(state: IssueState, now: number, expired: number): Step {
+type Counts = { expired: number; stalled: number };
+
+function reissue(state: IssueState, now: number, counts: Counts): Step {
   const run = state.run + 1;
   if (state.turn === "outside") {
-    return changed(state, { run, expired, deadline: now + OUTSIDE_DEADLINE_MS }, [
+    return changed(state, { run, ...counts, deadline: now + OUTSIDE_DEADLINE_MS }, [
       fireAction(state.issue, run, "rereview"),
     ]);
   }
-  return changed(state, { run, expired, claimed: false, deadline: now + START_DEADLINE_MS }, [
+  return changed(state, { run, ...counts, claimed: false, deadline: now + START_DEADLINE_MS }, [
     fireAction(state.issue, run, "implement"),
   ]);
 }
 
 /**
  * 期限切れを判定する。期限が無いか、まだ来ていなければ何もしない（accepted が false）。
- * AI の番・外の番: 1 回めは同じ仕事の出し直し（回の番号を 1 つ上げる）。続けて 2 回めなら、人の番にして status:needs-human を写す。
+ * AI の番・外の番: 同じ仕事の出し直し（回の番号を 1 つ上げる）。期限切れは 2 つに分けて数える:
+ * - 着手した後に黙った（AI の番で回を取った後の期限）: stalled。回を取っても 0 に戻らない。
+ * - 着手しない（着手までの期限・外の番の期限）: expired。回を取ると 0 に戻る。
+ * どちらかが続けて MAX_EXPIRED 回になったら、人の番にして status:needs-human を写す。
  * 人の番（Pullfrog の指摘の直し待ち）: 番は変えずに期限を消し、status:needs-human を写す。
  */
 export function expire(state: IssueState, now: number): Step {
   if (state.deadline === null || now < state.deadline) return unchanged(state);
   if (state.turn === "human") {
-    return changed(state, { deadline: null }, [
-      labelAction(state.issue, ["status:needs-human"], []),
-    ]);
+    return changed(state, { deadline: null }, [statusAction(state.issue, "status:needs-human")]);
   }
   if (state.turn !== "ai" && state.turn !== "outside") return changed(state, { deadline: null });
-  const expired = state.expired + 1;
-  if (expired < MAX_EXPIRED) return reissue(state, now, expired);
-  return changed(state, { turn: "human", claimed: false, deadline: null, expired }, [
-    labelAction(state.issue, ["status:needs-human"], STOP_REMOVE_LABELS),
+  const working = state.turn === "ai" && state.claimed;
+  const counts = {
+    expired: working ? state.expired : state.expired + 1,
+    stalled: working ? state.stalled + 1 : state.stalled,
+  };
+  if (counts.expired < MAX_EXPIRED && counts.stalled < MAX_EXPIRED) {
+    return reissue(state, now, counts);
+  }
+  return changed(state, { turn: "human", claimed: false, deadline: null, ...counts }, [
+    statusAction(state.issue, "status:needs-human"),
   ]);
 }
 

@@ -95,7 +95,7 @@ describe("指揮: 出来事で番を移す", () => {
         run: null,
         job: null,
         label_add: '["status:in-progress"]',
-        label_remove: '["status:ready"]',
+        label_remove: '["status:ready","status:blocked-question","status:needs-human"]',
         shadow: 1,
         reason: "claim",
       },

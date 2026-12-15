@@ -1,15 +1,18 @@
-import { OUTSIDE_DEADLINE_MS, START_DEADLINE_MS, STOP_REMOVE_LABELS } from "./rules.ts";
-import { changed, labelAction, moved, unchanged } from "./step.ts";
+import { MAX_FIRE_WAIT_MS, OUTSIDE_DEADLINE_MS, START_DEADLINE_MS } from "./rules.ts";
+import { changed, moved, statusAction, unchanged } from "./step.ts";
 import { decide } from "./turn.ts";
-import type { IssueState, Job, Step } from "./types.ts";
+import type { IssueState, Job, StatusLabel, Step } from "./types.ts";
 
 /** Routine の 1 回の終わり方。pr-created: PR を作った・blocked: 確認事項で止まった・failed: 失敗した */
 export type DoneOutcome = "pr-created" | "blocked" | "failed";
 
 export const DONE_OUTCOMES: readonly DoneOutcome[] = ["pr-created", "blocked", "failed"];
 
-/** `/claim` の本文 */
-export type ClaimInput = { issue: number; run: number };
+/** `/claim` の本文。sessionId は任意（Routine のセッションの ID。OpenTelemetry の記録を回に結ぶ） */
+export type ClaimInput = { issue: number; run: number; sessionId?: string };
+
+/** セッションの ID の形（英数字と `_`・`-`・`.`・`:`。200 文字まで） */
+const SESSION_ID = /^[A-Za-z0-9_.:-]{1,200}$/;
 
 /** `/done` の本文（合言葉はヘッダで受ける） */
 export type DoneInput = { issue: number; run: number; outcome: DoneOutcome };
@@ -22,20 +25,24 @@ const asRecord = (input: unknown): Record<string, unknown> | null =>
     ? (input as Record<string, unknown>)
     : null;
 
-/** `/claim` の本文を確かめる。Issue と回は 1 以上の整数。形が合わなければ null */
+/** `/claim` の本文を確かめる。Issue と回は 1 以上の整数。session_id は任意で、あれば SESSION_ID の形。形が合わなければ null */
 export function parseClaimInput(input: unknown): ClaimInput | null {
   const r = asRecord(input);
   if (!r || !positiveInt(r.issue) || !positiveInt(r.run)) return null;
-  return { issue: r.issue, run: r.run };
+  const sessionId = r.session_id;
+  if (sessionId === undefined) return { issue: r.issue, run: r.run };
+  if (typeof sessionId !== "string" || !SESSION_ID.test(sessionId)) return null;
+  return { issue: r.issue, run: r.run, sessionId };
 }
 
 /** `/done` の本文を確かめる。終わり方は DONE_OUTCOMES のどれか。形が合わなければ null */
 export function parseDoneInput(input: unknown): DoneInput | null {
-  const claim = parseClaimInput(input);
-  const outcome = asRecord(input)?.outcome;
-  if (!claim || typeof outcome !== "string") return null;
+  const r = asRecord(input);
+  const outcome = r?.outcome;
+  if (!r || !positiveInt(r.issue) || !positiveInt(r.run) || typeof outcome !== "string")
+    return null;
   if (!(DONE_OUTCOMES as readonly string[]).includes(outcome)) return null;
-  return { ...claim, outcome: outcome as DoneOutcome };
+  return { issue: r.issue, run: r.run, outcome: outcome as DoneOutcome };
 }
 
 /** 今の回の仕事。AI の番は実装、外の番はレビューの起こし直し。ほかの番には、Routine の仕事が無い */
@@ -59,7 +66,7 @@ export function claimRun(state: IssueState, run: number, at: number): Step {
 /** 止めて人の番にする（status:needs-human を写す） */
 function toNeedsHuman(state: IssueState): Step {
   return moved(state, { turn: "human", claimed: false, deadline: null, waitingSince: null }, [
-    labelAction(state.issue, ["status:needs-human"], STOP_REMOVE_LABELS),
+    statusAction(state.issue, "status:needs-human"),
   ]);
 }
 
@@ -89,13 +96,77 @@ export function fireFailed(state: IssueState, run: number, job: Job): Step {
   return awaitingFire(state, run, job) ? toNeedsHuman(state) : unchanged(state);
 }
 
+const waitFor = (job: Job): number =>
+  job === "implement" ? START_DEADLINE_MS : OUTSIDE_DEADLINE_MS;
+
 /**
+ * 起動できた（/fire が成功した）。実装の回で、まだ取られていなければ、着手の期限を起動できた時刻から数え直す
+ * （起動が遅れた分だけ、セッションの持ち時間が減らないため）。
+ */
+export function fireStarted(state: IssueState, run: number, job: Job, at: number): Step {
+  if (job !== "implement" || !awaitingFire(state, run, job)) return unchanged(state);
+  const deadline = at + START_DEADLINE_MS;
+  return deadline === state.deadline ? unchanged(state) : changed(state, { deadline });
+}
+
+/** 起動を待った長さが上限（MAX_FIRE_WAIT_MS）に達したか。since: その回の起動を最初に試みた時刻 */
+export function fireWaitedTooLong(since: number, now: number): boolean {
+  return now - since >= MAX_FIRE_WAIT_MS;
+}
+
+/** 起動を待っている回（起動の上限・5xx で /fire を遅らせている）。notBefore: 次に試せる時刻・since: 最初に試みた時刻 */
+export type FireWait = { notBefore: number | null; since: number };
+
+/** 起動を待つ回の期限の頭打ち（最初に試みた時刻 + MAX_FIRE_WAIT_MS）。その時刻のアラームで、起動をあきらめる */
+export function fireWaitLimit(since: number): number {
+  return since + MAX_FIRE_WAIT_MS;
+}
+
+/**
+ * 期限が来たが、その回はまだ起動を待っている（/fire を遅らせている）。起動が遅れただけなので、期限切れに数えない。
+ * 最初に試みてから MAX_FIRE_WAIT_MS を過ぎていれば、起動をあきらめて人の番にする（status:needs-human を写す）。
+ * そうでなければ、期限を「次に試せる時刻（過ぎていれば今）+ 着手までの期限（外の番は外の番の期限）」に延ばす。
+ * ただし「最初に試みた時刻 + MAX_FIRE_WAIT_MS」より先にはしない（Retry-After が長くても、上限で人の番にする）。
+ */
+export function holdForFire(state: IssueState, job: Job, wait: FireWait, now: number): Step {
+  if (!awaitingFire(state, state.run, job)) return unchanged(state);
+  if (fireWaitedTooLong(wait.since, now)) return toNeedsHuman(state);
+  const deadline = Math.min(
+    Math.max(wait.notBefore ?? now, now) + waitFor(job),
+    fireWaitLimit(wait.since),
+  );
+  return deadline === state.deadline ? unchanged(state) : changed(state, { deadline });
+}
+
+/**
+ * ラベルの写し（付ける status:*）が、今の番に合うか。合わない写しは、書く前に古くなったもの（人が番を動かした後など）。
+ * - status:in-progress: AI の番で回を取っている・外の番（PR を作った後も、着手の写しが遅れて届くことがある）
+ * - status:blocked-question・status:needs-human: 人の番
+ * - status:ready は、指揮が付けることは無い（人が付ける）
+ */
+export function labelFits(state: IssueState, label: StatusLabel): boolean {
+  if (label === "status:in-progress") {
+    return (state.turn === "ai" && state.claimed) || state.turn === "outside";
+  }
+  if (label === "status:blocked-question" || label === "status:needs-human") {
+    return state.turn === "human";
+  }
+  return false;
+}
+
+/**
+ * cap を渡すと、期限をそれより先にしない（起動を待つ長さの上限。fireWaitLimit）。
  * 起動を notBefore まで遅らせたので、その回の期限を延ばす（起動の上限で待つ間に、期限切れで出し直さないため）。
  * 期限は「起動できる時刻 + 着手までの期限（外の番は外の番の期限）」より短くしない。
  */
-export function postponeStart(state: IssueState, run: number, job: Job, notBefore: number): Step {
+export function postponeStart(
+  state: IssueState,
+  run: number,
+  job: Job,
+  notBefore: number,
+  cap: number = Number.POSITIVE_INFINITY,
+): Step {
   if (!awaitingFire(state, run, job)) return unchanged(state);
-  const wait = job === "implement" ? START_DEADLINE_MS : OUTSIDE_DEADLINE_MS;
-  const deadline = Math.max(state.deadline ?? 0, notBefore + wait);
+  const deadline = Math.min(Math.max(state.deadline ?? 0, notBefore + waitFor(job)), cap);
   return deadline === state.deadline ? unchanged(state) : changed(state, { deadline });
 }
