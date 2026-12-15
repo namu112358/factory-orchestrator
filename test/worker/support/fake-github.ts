@@ -1,11 +1,38 @@
 /**
- * 偽の GitHub（Issue のラベルの付け外しだけ）。外へは出ない。
- * `DELETE /repos/{owner}/{repo}/issues/{n}/labels/{name}`: 付いていれば外して 200、無ければ 404（本物と同じ）。
- * `POST /repos/{owner}/{repo}/issues/{n}/labels`（`{ labels: [...] }`）: 足して 200。付いていても同じ。
- * failNext に数を置くと、その回数だけ status を返して失敗する。
+ * 偽の GitHub。外へは出ない。テストと壊す試験で使い回す。
+ *
+ * 書く口（ラベルの写しの受け手が呼ぶ）:
+ * - `DELETE /repos/{owner}/{repo}/issues/{n}/labels/{name}`: 付いていれば外して 200、無ければ 404（本物と同じ）。
+ * - `POST /repos/{owner}/{repo}/issues/{n}/labels`（`{ labels: [...] }`）: 足して 200。付いていても同じ。
+ *
+ * 読む口（毎時の突き合わせが呼ぶ。ラベルは書く口と同じものを返す）:
+ * - `GET /repos/{owner}/{repo}/issues?state=open&per_page=&page=`: 開いている Issue とラベル
+ * - `GET /repos/{owner}/{repo}/issues/{n}`: 1 つの Issue の開閉（知らない番号は 404）
+ * - `GET /repos/{owner}/{repo}/pulls`: PR（`pulls` に置いたもの）
+ * - `GET /repos/{owner}/{repo}/commits/{sha}/check-runs`: チェック（`checks` に置いたもの。無ければ空）
+ *
+ * Issue の開閉・ラベル・PR は、テストが人の手の代わりに変える（`addLabel`・`close`・`pulls`）。
+ * failNext に数を置くと、その回数だけ status を返して失敗する（読む口も書く口も）。
  */
+export type FakePull = {
+  number: number;
+  /** PR のブランチ（`claude/issue-<番号>` なら、その Issue の PR になる） */
+  ref: string;
+  sha: string;
+  state: "open" | "closed";
+  draft: boolean;
+  mergedAt: string | null;
+};
+
 export class FakeGithub {
   readonly labels = new Map<number, Set<string>>();
+  /** 閉じた Issue の番号（labels にある Issue で、ここに無いものは開いている） */
+  readonly closed = new Set<number>();
+  readonly pulls: FakePull[] = [];
+  readonly checks = new Map<
+    string,
+    { name: string; status: string; conclusion: string | null }[]
+  >();
   readonly calls: { method: string; path: string }[] = [];
   failNext: { count: number; status: number } = { count: 0, status: 502 };
 
@@ -18,14 +45,37 @@ export class FakeGithub {
     return [...(this.labels.get(issue) ?? [])].sort();
   }
 
+  /** 書き込みの呼び出し（GET でないもの） */
+  get writes(): { method: string; path: string }[] {
+    return this.calls.filter((c) => c.method !== "GET");
+  }
+
+  /** 人が GitHub の画面でラベルを付けた（Webhook は送らない。送るかはテストが決める） */
+  addLabel(issue: number, name: string): void {
+    const set = this.labels.get(issue) ?? new Set<string>();
+    set.add(name);
+    this.labels.set(issue, set);
+  }
+
+  removeLabel(issue: number, name: string): void {
+    this.labels.get(issue)?.delete(name);
+  }
+
+  close(issue: number): void {
+    if (!this.labels.has(issue)) this.labels.set(issue, new Set());
+    this.closed.add(issue);
+  }
+
   fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const request = new Request(input, init);
-    const { pathname } = new URL(request.url);
+    const url = new URL(request.url);
+    const { pathname } = url;
     this.calls.push({ method: request.method, path: decodeURIComponent(pathname) });
     if (this.failNext.count > 0) {
       this.failNext.count--;
       return new Response(null, { status: this.failNext.status });
     }
+    if (request.method === "GET") return this.read(pathname, url.searchParams);
     const match = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/labels(?:\/(.+))?$/.exec(pathname);
     if (!match) return new Response(null, { status: 404 });
     const issue = Number(match[1]);
@@ -44,4 +94,46 @@ export class FakeGithub {
     }
     return new Response(null, { status: 405 });
   };
+
+  private issueJson(issue: number) {
+    return {
+      number: issue,
+      state: this.closed.has(issue) ? "closed" : "open",
+      labels: this.labelsOf(issue).map((name) => ({ name })),
+    };
+  }
+
+  private read(pathname: string, query: URLSearchParams): Response {
+    const path = pathname.replace(/^\/repos\/[^/]+\/[^/]+/, "");
+    if (path === "/issues") {
+      const perPage = Number(query.get("per_page") ?? 30);
+      const page = Number(query.get("page") ?? 1);
+      const open = [...this.labels.keys()]
+        .filter((issue) => !this.closed.has(issue))
+        .toSorted((a, b) => b - a);
+      return Response.json(
+        open.slice((page - 1) * perPage, page * perPage).map((n) => this.issueJson(n)),
+      );
+    }
+    const one = /^\/issues\/(\d+)$/.exec(path);
+    if (one) {
+      const issue = Number(one[1]);
+      if (!this.labels.has(issue)) return Response.json({ message: "Not Found" }, { status: 404 });
+      return Response.json(this.issueJson(issue));
+    }
+    if (path === "/pulls") {
+      return Response.json(
+        this.pulls.map((p) => ({
+          number: p.number,
+          state: p.state,
+          draft: p.draft,
+          merged_at: p.mergedAt,
+          head: { ref: p.ref, sha: p.sha },
+        })),
+      );
+    }
+    const checks = /^\/commits\/([^/]+)\/check-runs$/.exec(path);
+    if (checks) return Response.json({ check_runs: this.checks.get(checks[1]) ?? [] });
+    return Response.json({ message: "Not Found" }, { status: 404 });
+  }
 }

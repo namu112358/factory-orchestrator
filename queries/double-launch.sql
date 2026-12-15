@@ -1,30 +1,51 @@
--- 二重の着手の数（同じ Issue の同じ回で、起動が 2 回以上記録されたもの）
+-- 二重の着手の数（同じ Issue の同じ回を、2 つ以上のセッションが取ったもの）
 --
 -- 何が分かるか:
---   director_actions の fire（Routine の起動を頼む）が、同じ Issue・同じ回（run）で 2 回以上あった組の数。
---   合格の線は 0 件。
+--   routine_claims（/claim を受けるたびに 1 行）で、同じ Issue・同じ回（run）を取れた（claimed = 1）呼び出しが
+--   2 つ以上あった組の数。合格の線は 0 件。あわせて、重なりが起きかけた跡（取れずに帰したセッション・
+--   同じ依頼での 2 回めの起動・同じ回の起動の依頼の重なり）を数える。
 --
 -- 読み方（1 行だけ返る。記録が 0 件でも 1 行で、どれも 0）:
---   double_runs  2 回以上起動が記録された（Issue, 回）の組の数
---   extra_fires  余分な起動の数（各組の起動の数 − 1 の合計）
---   issues       その組がある Issue の数
---   どの Issue・どの回かを見るときは、下の最後の SELECT を `SELECT issue, run, fires FROM dup` に替えて流す。
+--   double_runs      2 つ以上が取れた（Issue, 回）の組の数（合格の線は 0）
+--   extra_claims     余分に取れた数（各組の取れた数 − 1 の合計）
+--   issues           その組がある Issue の数
+--   turned_away      取れた回に、後から /claim して取れずに帰した呼び出しの数（2 つめのセッションが起動していた跡）
+--   double_fired     同じ依頼（Issue・回・仕事）で、/fire が 2 回以上セッションを起動した数（routine_fire_attempts の fired）
+--   double_requests  同じ Issue・同じ回で、指揮が起動を 2 回以上頼んだ組の数（director_actions の fire。影の間も数えられる）
+--   どの Issue・どの回かを見るときは、下の最後の SELECT を `SELECT issue, run, won, lost FROM claims` に替えて流す。
 --
 -- 前提:
---   1. 今は指揮が影なので、fire は「起動を頼むはずだった」記録（shadow = 1）で、実際に Routine は起動していない。
---      この数字は、指揮が同じ回を 2 度出していないかを見るもので、Routine が 2 つ実際に着手した数ではない。
---      実際の二重の着手（2 つのセッションが同じ回を取った）は、claim（回を取る）を回ごとに残す列か表が無いと数えられない。
---   2. 仕事（job）は分けない。出し直し（implement）も起こし直し（rereview）も同じ数え方。
---   3. 指揮は id で重複を捨てて書くので、D1 に書き直しただけでは増えない。
-WITH dup AS (
-  SELECT issue, run, COUNT(*) AS fires
+--   1. 取れるのは回ごとに 1 つ（指揮が回ごとに 1 行だけ持つ）なので、double_runs は 0 のはず。0 でなければ指揮の誤り。
+--   2. /fire の後、結果を指揮に渡す前に受け手が落ちると、その起動は routine_fire_attempts に残らない。
+--      double_fired はその分を数えないので、2 つめのセッションの跡は turned_away で見る。
+--   3. 仕事（job）は分けない。出し直し（implement）も起こし直し（rereview）も同じ数え方。
+--   4. 指揮は id で重複を捨てて書くので、D1 に書き直しただけでは増えない。
+WITH claims AS (
+  SELECT issue, run, SUM(claimed) AS won, SUM(1 - claimed) AS lost
+  FROM routine_claims
+  GROUP BY issue, run
+),
+dup AS (
+  SELECT issue, run, won FROM claims WHERE won >= 2
+),
+fired AS (
+  SELECT issue, run, job
+  FROM routine_fire_attempts
+  WHERE result = 'fired'
+  GROUP BY issue, run, job
+  HAVING COUNT(*) >= 2
+),
+requested AS (
+  SELECT issue, run
   FROM director_actions
   WHERE type = 'fire'
   GROUP BY issue, run
   HAVING COUNT(*) >= 2
 )
 SELECT
-  COUNT(*) AS double_runs,
-  COALESCE(SUM(fires - 1), 0) AS extra_fires,
-  COUNT(DISTINCT issue) AS issues
-FROM dup
+  (SELECT COUNT(*) FROM dup) AS double_runs,
+  (SELECT COALESCE(SUM(won - 1), 0) FROM dup) AS extra_claims,
+  (SELECT COUNT(DISTINCT issue) FROM dup) AS issues,
+  (SELECT COALESCE(SUM(lost), 0) FROM claims WHERE won >= 1) AS turned_away,
+  (SELECT COUNT(*) FROM fired) AS double_fired,
+  (SELECT COUNT(*) FROM requested) AS double_requests

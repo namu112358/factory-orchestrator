@@ -29,7 +29,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `src/core/`            | 番の移りと関門を決める関数・出来事を番の出来事に直す関数               |
 | `test/core/`           | `src/core/` のテスト（`node:test`）                                    |
 | `test/worker/`         | Worker のテスト（Vitest。Worker の実行環境の中で動く）                 |
-| `test/worker/support/` | 偽の `/fire`・偽の GitHub（テストと壊す試験で使い回す）                |
+| `test/worker/support/` | 偽の `/fire`・偽の GitHub・壊す試験の台（テストと壊す試験で使い回す）  |
 | `docs/`                | 計画の文書（`plans/cloudflare-factory-poc.md`）・Routine の指示文の案  |
 | `migrations/`          | D1 のマイグレーション                                                  |
 | `test/hooks/`          | `.claude/hooks/notify.mjs` のテスト（`node:test`）                     |

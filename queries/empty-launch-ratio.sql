@@ -1,47 +1,42 @@
--- 空振りの起動の割合（起動の記録のうち、その回で着手（claim）が起きなかったものの割合）
+-- 空振りの起動の割合（起動したセッションのうち、その回を取れなかったものの割合）
 --
 -- 何が分かるか:
---   実装の起動（director_actions の fire で job = 'implement'）のうち、その後に claim が起きなかったものの割合。
---   合格の線は 5% 以下。
+--   実装の起動（routine_fire_attempts の result = 'fired'・job = 'implement'）のうち、
+--   その回（Issue・回）を取れた /claim（routine_claims の claimed = 1）に結べなかった起動の割合。合格の線は 5% 以下。
 --
 -- 読み方（1 行だけ返る。起動が 0 件でも 1 行）:
---   fires        実装の起動の記録の数
---   empty_fires  その回の間に claim の記録が無かった起動の数
+--   fires        実装の起動の数（セッションを起動できた /fire の数。同じ回で 2 回起動したら 2）
+--   empty_fires  空振りの数。回ごとに「起動の数 − 取れた回なら 1」の合計（2 回起動して 1 つが取れたら 1 つが空振り）
 --   empty_ratio  empty_fires / fires（0 から 1。fires が 0 のときは NULL）
 --
--- 前提（今の表では、近い数字しか出せない）:
---   1. claim の記録が、回の番号付きでは表に無い。claim を受けた指揮は、ラベルを写す「すること」だけを
---      director_actions に書く（type = 'label'・reason = 'claim'。run 列は label では NULL）。
---      そこで、ある起動の「その回の間」を、起動の時刻から、同じ Issue の次の起動の時刻まで
---      （次が無ければ最後まで）とみなし、その間に同じ Issue の claim のラベルがあれば着手あり、とする。
---   2. 足りない列: claim の記録に回の番号（run）を持つ列（例: director_actions の label 行の run、または claim 専用の表）。
---      あれば、時刻の幅で当てずに、回の番号で 1 対 1 に結べる。
---   3. 今は影（shadow = 1）で、起動は「頼むはずだった」記録。実際に Routine は起動しないので、
---      claim も起きず、割合は 1 に近くなる。割合が意味を持つのは、影を外して起動と claim の両方が流れてから。
---   4. rereview の起動は、回を取らない仕事なので数えない。
-WITH fires AS (
-  SELECT
-    issue,
-    at,
-    LEAD(at) OVER (PARTITION BY issue ORDER BY at, rowid) AS next_fire_at
-  FROM director_actions
-  WHERE type = 'fire' AND job = 'implement'
+-- 前提:
+--   1. 起動と着手を、Issue と回の番号で 1 対 1 に結ぶ（時刻の幅では当てない）。
+--   2. 影の間は /fire を呼ばないので、起動は 0 件で、割合は NULL。影の間に「頼むはずだった」起動は
+--      director_actions の fire にあるが、着手が起きないので、この割合には入れない。
+--   3. /fire の後、結果を指揮に渡す前に受け手が落ちると、その起動は残らない（fires が少なめに出る）。
+--      その跡は double-launch.sql の turned_away で見る。
+--   4. rereview の起動は数えない（外の番の起こし直しで、回を取らないこともある仕事のため）。
+WITH launches AS (
+  SELECT issue, run, COUNT(*) AS fires
+  FROM routine_fire_attempts
+  WHERE result = 'fired' AND job = 'implement'
+  GROUP BY issue, run
 ),
 judged AS (
   SELECT
+    l.fires AS fires,
     EXISTS (
       SELECT 1
-      FROM director_actions c
-      WHERE c.issue = f.issue
-        AND c.type = 'label'
-        AND c.reason = 'claim'
-        AND c.at >= f.at
-        AND (f.next_fire_at IS NULL OR c.at < f.next_fire_at)
+      FROM routine_claims c
+      WHERE c.issue = l.issue AND c.run = l.run AND c.claimed = 1 AND c.job = 'implement'
     ) AS claimed
-  FROM fires f
+  FROM launches l
 )
 SELECT
-  COUNT(*) AS fires,
-  COALESCE(SUM(1 - claimed), 0) AS empty_fires,
-  CASE WHEN COUNT(*) = 0 THEN NULL ELSE SUM(1 - claimed) * 1.0 / COUNT(*) END AS empty_ratio
+  COALESCE(SUM(fires), 0) AS fires,
+  COALESCE(SUM(fires - claimed), 0) AS empty_fires,
+  CASE
+    WHEN COALESCE(SUM(fires), 0) = 0 THEN NULL
+    ELSE SUM(fires - claimed) * 1.0 / SUM(fires)
+  END AS empty_ratio
 FROM judged
