@@ -3,6 +3,7 @@ import { env, exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DIRECTOR_NAME } from "../../src/director.ts";
+import { MAX_RECORDS } from "../../src/core/otlp.ts";
 import { handleOtlpLogs, handleOtlpMetrics, MAX_OTLP_BODY, type OtlpEnv } from "../../src/otlp.ts";
 
 const URL_BASE = "https://worker.example";
@@ -114,6 +115,22 @@ describe("POST /otlp/v1/logs・/otlp/v1/metrics の鍵と形", () => {
     expect((await postMetrics({ resourceMetrics: [1] })).status).toBe(400);
     const big = JSON.stringify({ resourceLogs: [], pad: "x".repeat(MAX_OTLP_BODY) });
     expect((await handleOtlpLogs(request("/otlp/v1/logs", big), otlpEnv)).status).toBe(413);
+  });
+
+  it("記録・点の数が上限を超えたら 413 で、何も入れない", async () => {
+    const session = newSession();
+    const many = logs(
+      Array.from({ length: MAX_RECORDS + 1 }, (_, i) => record("tool_result", session, i, [])),
+    );
+    expect((await postLogs(many)).status).toBe(413);
+    expect(await eventsOf(session)).toEqual([]);
+    const points = Array.from({ length: MAX_RECORDS + 1 }, () => ({}));
+    const metrics = {
+      resourceMetrics: [
+        { scopeMetrics: [{ metrics: [{ name: "g", gauge: { dataPoints: points } }] }] },
+      ],
+    };
+    expect((await postMetrics(metrics)).status).toBe(413);
   });
 });
 
@@ -299,6 +316,64 @@ describe("POST /otlp/v1/logs の残し方", () => {
       "SELECT COUNT(*) AS n FROM director_inbox WHERE delivery_id LIKE 'otlp:1320:1:%'",
     ).first<{ n: number }>();
     expect(inbox?.n, "接頭辞の無い tool_result でも指揮へ渡す").toBe(1);
+  });
+
+  it("文字列の anthropic.custom_base_url は、行のどこにも残らない", async () => {
+    const session = newSession();
+    const url = "https://someone:token-GATEWAY@gateway.example/v1";
+    await postLogs(
+      logs(
+        [
+          record("api_request", session, 1, [str("anthropic.custom_base_url", url)]),
+          record("api_request", session, 2, [
+            { key: "anthropic.custom_base_url", value: { boolValue: true } },
+          ]),
+        ],
+        [str("anthropic.custom_base_url", url)],
+      ),
+    );
+    const rows = await eventsOf(session);
+    expect(rows).toHaveLength(2);
+    expect(JSON.stringify(rows)).not.toContain("token-GATEWAY");
+    expect(JSON.stringify(rows)).not.toContain("gateway.example");
+    expect(JSON.parse(rows[1].attributes as string)).toMatchObject({
+      "anthropic.custom_base_url": true,
+    });
+  });
+
+  it("時刻もセッションも無い記録・点は、受けた時刻が違っても 2 回めで増えない", async () => {
+    const marker = newSession();
+    const payload = logs([{ attributes: [str("event.name", "timeless"), str("note", marker)] }]);
+    const spy = vi.spyOn(Date, "now");
+    spy.mockReturnValue(T + 1_000);
+    expect((await postLogs(payload)).status).toBe(200);
+    spy.mockReturnValue(T + 90_000);
+    expect((await postLogs(payload)).status).toBe(200);
+    // note の値は残さないので、受けた時刻で探す
+    const n = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM otel_events WHERE name = 'claude_code.timeless' AND received_at IN (?, ?)",
+    )
+      .bind(T + 1_000, T + 90_000)
+      .first<{ n: number }>();
+    expect(n?.n).toBe(1);
+
+    const metric = {
+      resourceMetrics: [
+        {
+          scopeMetrics: [
+            { metrics: [{ name: `timeless.${marker}`, gauge: { dataPoints: [{ asDouble: 1 }] } }] },
+          ],
+        },
+      ],
+    };
+    spy.mockReturnValue(T + 1_000);
+    await postMetrics(metric);
+    spy.mockReturnValue(T + 90_000);
+    await postMetrics(metric);
+    const m = await env.DB.prepare("SELECT COUNT(*) AS n FROM otel_metrics WHERE name = ?")
+      .bind(`timeless.${marker}`)
+      .first<{ n: number }>();
+    expect(m?.n).toBe(1);
   });
 
   it("同じ記録を 2 回受けても行が増えない", async () => {
@@ -490,5 +565,9 @@ describe("POST /otlp/v1/metrics の残し方", () => {
       "session.id": session,
     });
     expect(JSON.stringify(rows[0])).not.toContain("x@example.com");
+    const keys = JSON.parse(rows[0].attribute_keys as string) as string[];
+    expect(keys, "属性の名前の列にも人を指す名前が無い").not.toContain("user.email");
+    expect(keys.some((k) => k.startsWith("user."))).toBe(false);
+    expect(keys).toContain("model");
   });
 });

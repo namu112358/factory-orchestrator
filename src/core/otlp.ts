@@ -17,6 +17,8 @@ export type OtelEvent = {
   key: string | null;
   name: string;
   at: number;
+  /** 時刻が記録にあったか（false なら at は受けた時刻。重複の鍵に受けた時刻を入れないため） */
+  timeKnown: boolean;
   sessionId: string | null;
   ccrSessionId: string | null;
   promptId: string | null;
@@ -67,6 +69,8 @@ export type OtelMetricPoint = {
   count: number | null;
   startAt: number | null;
   at: number;
+  /** 時刻が点にあったか（false なら at は受けた時刻） */
+  timeKnown: boolean;
   sessionId: string | null;
   issue: number | null;
   round: number | null;
@@ -74,6 +78,11 @@ export type OtelMetricPoint = {
   attributeKeys: string[];
   resource: Attributes;
 };
+
+/** 1 回に受ける記録（logs の記録・metrics の点）の数の上限。超えたら受け口は 413 */
+export const MAX_RECORDS = 2000;
+/** 記録の数が上限を超えた */
+export const TOO_MANY = "too-many";
 
 /** 文字列の値は 200 文字で切る */
 export const MAX_TEXT = 200;
@@ -116,6 +125,12 @@ export const EVENT_ATTRIBUTES: ReadonlySet<string> = new Set([
   "anthropic.provider",
   "anthropic.custom_base_url",
 ]);
+
+/**
+ * 真偽値のときだけ残す属性。anthropic.custom_base_url は試しでは真偽値で届いたが、文字列で届くと
+ * ゲートウェイの URL（`https://user:token@…` なら秘密の値も）になりうるので、文字列は捨てる
+ */
+const BOOLEAN_ONLY: ReadonlySet<string> = new Set(["anthropic.custom_base_url"]);
 
 /** メトリクスの点で残す属性の名前 */
 export const METRIC_ATTRIBUTES: ReadonlySet<string> = new Set([
@@ -208,7 +223,9 @@ function attributesOf(list: unknown): { all: Map<string, Scalar | undefined>; ke
 function pick(all: Map<string, Scalar | undefined>, allowed: ReadonlySet<string>): Attributes {
   const kept: Attributes = {};
   for (const [key, value] of [...all].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-    if (allowed.has(key) && value !== undefined) kept[key] = value;
+    if (!allowed.has(key) || value === undefined) continue;
+    if (BOOLEAN_ONLY.has(key) && typeof value !== "boolean") continue;
+    kept[key] = value;
   }
   return kept;
 }
@@ -272,12 +289,12 @@ function toEvent(record: Json, res: ReturnType<typeof resourceOf>, receivedAt: n
   const get = (key: string) => (all.has(key) ? all.get(key) : res.all.get(key));
   const name = eventNameOf(record, all);
   const isoTime = get("event.timestamp");
-  const at =
+  const recorded =
     nanosToMillis(record.timeUnixNano) ??
     nanosToMillis(record.observedTimeUnixNano) ??
     (typeof isoTime === "string" && Number.isFinite(Date.parse(isoTime))
       ? Date.parse(isoTime)
-      : receivedAt);
+      : null);
   const sessionId = textOf(get("session.id"));
   const ccrSessionId = textOf(get("ccr.session.id"));
   const sequence = intAtLeast(get("event.sequence"), 0);
@@ -285,7 +302,8 @@ function toEvent(record: Json, res: ReturnType<typeof resourceOf>, receivedAt: n
   return {
     key: session !== null && sequence !== null ? `${session}:${sequence}:${name}` : null,
     name,
-    at,
+    at: recorded ?? receivedAt,
+    timeKnown: recorded !== null,
     sessionId,
     ccrSessionId,
     promptId: textOf(get("prompt.id")),
@@ -317,9 +335,13 @@ function toEvent(record: Json, res: ReturnType<typeof resourceOf>, receivedAt: n
 /**
  * ExportLogsServiceRequest（JSON）を、残すイベントの一覧に直す。形が合わなければ null。
  * resourceLogs・scopeLogs・logRecords が配列（か無し）で、要素がオブジェクトであることだけを確かめる。
- * 中身（名前・属性）が知らない形でも、イベントとして残す。
+ * 中身（名前・属性）が知らない形でも、イベントとして残す。記録が maxRecords を超えたら TOO_MANY（そこで読むのをやめる）。
  */
-export function parseLogs(input: unknown, receivedAt: number): OtelEvent[] | null {
+export function parseLogs(
+  input: unknown,
+  receivedAt: number,
+  maxRecords = MAX_RECORDS,
+): OtelEvent[] | typeof TOO_MANY | null {
   if (!isObject(input)) return null;
   const resourceLogs = listOf(input, "resourceLogs");
   if (resourceLogs === null) return null;
@@ -335,6 +357,7 @@ export function parseLogs(input: unknown, receivedAt: number): OtelEvent[] | nul
       if (records === null) return null;
       for (const record of records) {
         if (!isObject(record)) return null;
+        if (events.length >= maxRecords) return TOO_MANY;
         events.push(toEvent(record, res, receivedAt));
       }
     }
@@ -359,9 +382,13 @@ function pointValue(kind: MetricKind, p: Json): { value: number | null; count: n
 
 /**
  * ExportMetricsServiceRequest（JSON）を、残す点の一覧に直す。形が合わなければ null。
- * 知らない種類のメトリクス（データの欄が分からない）も、値の無い 1 行として残す。
+ * 知らない種類のメトリクス（データの欄が分からない）も、値の無い 1 行として残す。点が maxRecords を超えたら TOO_MANY。
  */
-export function parseMetrics(input: unknown, receivedAt: number): OtelMetricPoint[] | null {
+export function parseMetrics(
+  input: unknown,
+  receivedAt: number,
+  maxRecords = MAX_RECORDS,
+): OtelMetricPoint[] | typeof TOO_MANY | null {
   if (!isObject(input)) return null;
   const resourceMetrics = listOf(input, "resourceMetrics");
   if (resourceMetrics === null) return null;
@@ -389,12 +416,14 @@ export function parseMetrics(input: unknown, receivedAt: number): OtelMetricPoin
           textOf(all.get("session.id") ?? res.all.get("session.id")) ??
           textOf(all.get("ccr.session.id") ?? res.all.get("ccr.session.id"));
         if (dataPoints === null || dataPoints.length === 0) {
+          if (points.length >= maxRecords) return TOO_MANY;
           points.push({
             ...base,
             value: null,
             count: null,
             startAt: null,
             at: receivedAt,
+            timeKnown: false,
             sessionId: sessionOf(new Map()),
             issue: res.issue,
             round: res.round,
@@ -405,12 +434,15 @@ export function parseMetrics(input: unknown, receivedAt: number): OtelMetricPoin
         }
         for (const p of dataPoints) {
           if (!isObject(p)) return null;
+          if (points.length >= maxRecords) return TOO_MANY;
           const { all, keys } = attributesOf(p.attributes);
+          const time = nanosToMillis(p.timeUnixNano);
           points.push({
             ...base,
             ...pointValue(kind, p),
             startAt: nanosToMillis(p.startTimeUnixNano),
-            at: nanosToMillis(p.timeUnixNano) ?? receivedAt,
+            at: time ?? receivedAt,
+            timeKnown: time !== null,
             sessionId: sessionOf(all),
             issue: res.issue,
             round: res.round,
@@ -424,10 +456,15 @@ export function parseMetrics(input: unknown, receivedAt: number): OtelMetricPoin
   return points;
 }
 
-/** 重複を捨てる鍵を作るための、中身の決まった並びの文字列（受け口が SHA-256 にする）。残す項目だけから作る */
+/**
+ * 重複を捨てる鍵を作るための、中身の決まった並びの文字列（受け口が SHA-256 にする）。残す項目だけから作る。
+ * 時刻が記録に無かった（at が受けた時刻の）ときは at を入れない（送り直すたびに行が増えないため）
+ */
 export function fingerprint(value: OtelEvent | OtelMetricPoint): string {
   // 中の属性の表は、名前の順に入れてある（pick）。上の段だけ名前の順に並べ直す
-  const entries = Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const entries = Object.entries(value)
+    .filter(([key]) => value.timeKnown || key !== "at")
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return JSON.stringify(Object.fromEntries(entries));
 }
 

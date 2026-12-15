@@ -5,6 +5,7 @@ import {
   type OtelMetricPoint,
   parseLogs,
   parseMetrics,
+  TOO_MANY,
 } from "./core/otlp.ts";
 import { forwardDelivery, inboxStatement } from "./forward.ts";
 import { sameKey } from "./ingest.ts";
@@ -152,6 +153,7 @@ export async function handleOtlpLogs(request: Request, env: OtlpEnv): Promise<Re
   const receivedAt = Date.now();
   const events = parseLogs(read.input, receivedAt);
   if (events === null) return json({ error: "OTLP の logs の形が合いません" }, 400);
+  if (events === TOO_MANY) return json({ error: "記録が多すぎます" }, 413);
 
   const heartbeats = heartbeatsFrom(events, receivedAt);
   const statements = await Promise.all(events.map((e) => eventStatement(env, e, receivedAt)));
@@ -182,6 +184,7 @@ export async function handleOtlpMetrics(request: Request, env: OtlpEnv): Promise
   const receivedAt = Date.now();
   const points = parseMetrics(read.input, receivedAt);
   if (points === null) return json({ error: "OTLP の metrics の形が合いません" }, 400);
+  if (points === TOO_MANY) return json({ error: "点が多すぎます" }, 413);
   await runInBatches(
     env,
     await Promise.all(points.map((p) => metricStatement(env, p, receivedAt))),

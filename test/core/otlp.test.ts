@@ -8,8 +8,21 @@ import {
   nanosToMillis,
   parseLogs,
   parseMetrics,
+  TOO_MANY,
   UNKNOWN_EVENT,
 } from "../../src/core/otlp.ts";
+
+/** 形の合う要求を直し、配列であることを確かめる */
+function eventsOf(input: unknown, receivedAt: number) {
+  const events = parseLogs(input, receivedAt);
+  assert.ok(Array.isArray(events), "記録の一覧になる");
+  return events;
+}
+function pointsOf(input: unknown, receivedAt: number) {
+  const points = parseMetrics(input, receivedAt);
+  assert.ok(Array.isArray(points), "点の一覧になる");
+  return points;
+}
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 const NANOS = `${T}000000`;
@@ -50,7 +63,7 @@ const record = (name: string, attributes: unknown[], o: Record<string, unknown> 
 
 describe("parseLogs（OTLP の logs を残す形に直す）", () => {
   it("tool_result の名前・時刻・セッション・Issue と回・道具・成功・所要時間を読む", () => {
-    const [e] = parseLogs(
+    const [e] = eventsOf(
       logs([
         record("tool_result", [
           str("tool_name", "Bash"),
@@ -62,7 +75,7 @@ describe("parseLogs（OTLP の logs を残す形に直す）", () => {
         ]),
       ]),
       0,
-    )!;
+    );
     assert.equal(e.name, "claude_code.tool_result");
     assert.equal(e.at, T);
     assert.equal(e.sessionId, "session-1");
@@ -77,7 +90,7 @@ describe("parseLogs（OTLP の logs を残す形に直す）", () => {
   });
 
   it("api_request の費用とトークン、tool_decision の判定と出どころを読む", () => {
-    const [api, decision] = parseLogs(
+    const [api, decision] = eventsOf(
       logs([
         record("api_request", [
           str("model", "model-x"),
@@ -95,7 +108,7 @@ describe("parseLogs（OTLP の logs を残す形に直す）", () => {
         ]),
       ]),
       0,
-    )!;
+    );
     assert.deepEqual(
       [
         api.model,
@@ -114,7 +127,7 @@ describe("parseLogs（OTLP の logs を残す形に直す）", () => {
   });
 
   it("プロンプトの本文・本文（body）・メールアドレスは残さない", () => {
-    const [e] = parseLogs(
+    const [e] = eventsOf(
       logs([
         record(
           "user_prompt",
@@ -125,7 +138,7 @@ describe("parseLogs（OTLP の logs を残す形に直す）", () => {
         ),
       ]),
       0,
-    )!;
+    );
     assert.equal(e.name, "claude_code.user_prompt");
     assert.deepEqual(e.attributes["prompt_length"], 9);
     const text = JSON.stringify(e);
@@ -134,7 +147,7 @@ describe("parseLogs（OTLP の logs を残す形に直す）", () => {
   });
 
   it("名前は eventName → event.name → claude_code.* の本文の順に読み、接頭辞の無い名前には付ける", () => {
-    const events = parseLogs(
+    const events = eventsOf(
       logs([
         { eventName: "claude_code.api_error", attributes: [str("event.name", "x")] },
         { attributes: [str("event.name", "api_refusal")] },
@@ -144,7 +157,7 @@ describe("parseLogs（OTLP の logs を残す形に直す）", () => {
         { body: { stringValue: SECRET } },
       ]),
       T,
-    )!;
+    );
     assert.deepEqual(
       events.map((e) => e.name),
       [
@@ -161,7 +174,7 @@ describe("parseLogs（OTLP の logs を残す形に直す）", () => {
   });
 
   it("知らない属性の形（配列・kvlist）や長い文字列でも落とさない", () => {
-    const [e] = parseLogs(
+    const [e] = eventsOf(
       logs([
         record("tool_result", [
           { key: "tool_name", value: { stringValue: "x".repeat(500) } },
@@ -171,7 +184,7 @@ describe("parseLogs（OTLP の logs を残す形に直す）", () => {
         ]),
       ]),
       0,
-    )!;
+    );
     assert.equal(e.toolName?.length, MAX_TEXT);
     assert.equal(e.success, null);
     assert.ok(e.attributeKeys.includes("weird"));
@@ -179,19 +192,19 @@ describe("parseLogs（OTLP の logs を残す形に直す）", () => {
   });
 
   it("Issue と回が無ければ null。セッションの ID は resource からも読む", () => {
-    const [e] = parseLogs(
+    const [e] = eventsOf(
       logs(
         [{ attributes: [str("event.name", "tool_result"), int("event.sequence", 1)] }],
         [str("ccr.session.id", "ccr-1"), str("factory.issue", "0")],
       ),
       0,
-    )!;
+    );
     assert.deepEqual([e.issue, e.round, e.ccrSessionId], [null, null, "ccr-1"]);
     assert.equal(e.key, "ccr-1:1:claude_code.tool_result");
   });
 
   it("試しで届いた形: 数は文字列、factory.* は記録の属性にも文字列で届き、人と組織を指す属性は名前も残さない", () => {
-    const [e] = parseLogs(
+    const [e] = eventsOf(
       logs(
         [
           {
@@ -218,7 +231,7 @@ describe("parseLogs（OTLP の logs を残す形に直す）", () => {
         [str("factory.issue", "10"), str("factory.round", "1"), str("user.id", "uid-secret")],
       ),
       0,
-    )!;
+    );
     assert.equal(e.name, "claude_code.tool_result");
     assert.deepEqual(
       [e.issue, e.round, e.sequence, e.key],
@@ -234,13 +247,13 @@ describe("parseLogs（OTLP の logs を残す形に直す）", () => {
   });
 
   it("Issue と回は、記録の属性に無ければ resource から読む", () => {
-    const [e] = parseLogs(
+    const [e] = eventsOf(
       logs(
         [{ attributes: [str("event.name", "tool_result"), str("factory.round", "3")] }],
         [str("factory.issue", "10"), str("factory.round", "1")],
       ),
       0,
-    )!;
+    );
     assert.deepEqual([e.issue, e.round], [10, 3]);
   });
 
@@ -251,6 +264,45 @@ describe("parseLogs（OTLP の logs を残す形に直す）", () => {
     assert.equal(parseLogs({ resourceLogs: {} }, 0), null);
     assert.equal(parseLogs({ resourceLogs: [1] }, 0), null);
     assert.equal(parseLogs({ resourceLogs: [{ scopeLogs: [{ logRecords: ["x"] }] }] }, 0), null);
+  });
+});
+
+describe("記録の数の上限", () => {
+  it("上限を超えたら TOO_MANY、上限ちょうどは受ける", () => {
+    const records = (n: number) => logs(Array.from({ length: n }, () => ({})));
+    assert.equal(parseLogs(records(3), 0, 2), TOO_MANY);
+    assert.equal((parseLogs(records(2), 0, 2) as unknown[]).length, 2);
+    const metrics = (n: number) => ({
+      resourceMetrics: [
+        {
+          scopeMetrics: [
+            {
+              metrics: [
+                { name: "g", gauge: { dataPoints: Array.from({ length: n }, () => ({})) } },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    assert.equal(parseMetrics(metrics(3), 0, 2), TOO_MANY);
+    assert.equal((parseMetrics(metrics(2), 0, 2) as unknown[]).length, 2);
+  });
+});
+
+describe("anthropic.custom_base_url", () => {
+  it("真偽値のときだけ残し、文字列（URL）は捨てる", () => {
+    const url = "https://someone:token-XYZ@gateway.example";
+    const [asBool, asText] = eventsOf(
+      logs([
+        { attributes: [{ key: "anthropic.custom_base_url", value: { boolValue: true } }] },
+        { attributes: [str("anthropic.custom_base_url", url)] },
+      ]),
+      0,
+    );
+    assert.equal(asBool.attributes["anthropic.custom_base_url"], true);
+    assert.equal(asText.attributes["anthropic.custom_base_url"], undefined);
+    assert.ok(!JSON.stringify(asText).includes("token-XYZ"));
   });
 });
 
@@ -265,7 +317,7 @@ describe("nanosToMillis", () => {
 
 describe("parseMetrics（OTLP の metrics を残す形に直す）", () => {
   it("sum・gauge は値、histogram は合計と件数。知らない種類も値の無い 1 行で残す", () => {
-    const points = parseMetrics(
+    const points = pointsOf(
       {
         resourceMetrics: [
           {
@@ -306,7 +358,7 @@ describe("parseMetrics（OTLP の metrics を残す形に直す）", () => {
         ],
       },
       T + 1,
-    )!;
+    );
     assert.equal(points.length, 4);
     assert.deepEqual(
       points.map((p) => [p.name, p.kind, p.value, p.count]),
@@ -337,18 +389,37 @@ describe("parseMetrics（OTLP の metrics を残す形に直す）", () => {
 });
 
 describe("fingerprint", () => {
+  it("時刻の無い記録・点は、受けた時刻が違っても同じ", () => {
+    const [a] = eventsOf(logs([{ body: { stringValue: "claude_code.x" } }]), T);
+    const [b] = eventsOf(logs([{ body: { stringValue: "claude_code.x" } }]), T + 5000);
+    assert.equal(a.timeKnown, false);
+    assert.equal(fingerprint(a), fingerprint(b));
+    const metric = {
+      resourceMetrics: [
+        { scopeMetrics: [{ metrics: [{ name: "g", gauge: { dataPoints: [{ asDouble: 1 }] } }] }] },
+      ],
+    };
+    const [p] = pointsOf(metric, T);
+    const [q] = pointsOf(metric, T + 5000);
+    assert.equal(fingerprint(p), fingerprint(q));
+  });
+
+  it("時刻のある記録は、時刻が違えば違う", () => {
+    const at = (nanos: string) => eventsOf(logs([{ timeUnixNano: nanos }]), 0)[0];
+    assert.notEqual(fingerprint(at(`${T}000000`)), fingerprint(at(`${T + 1}000000`)));
+  });
+
   it("同じ中身なら同じ、違えば違う", () => {
-    const [a] = parseLogs(logs([{ body: { stringValue: "claude_code.x" } }]), T)!;
-    const [b] = parseLogs(logs([{ body: { stringValue: "claude_code.x" } }]), T)!;
-    const [c] = parseLogs(logs([{ body: { stringValue: "claude_code.y" } }]), T)!;
+    const [a] = eventsOf(logs([{ body: { stringValue: "claude_code.x" } }]), T);
+    const [b] = eventsOf(logs([{ body: { stringValue: "claude_code.x" } }]), T);
+    const [c] = eventsOf(logs([{ body: { stringValue: "claude_code.y" } }]), T);
     assert.equal(fingerprint(a), fingerprint(b));
     assert.notEqual(fingerprint(a), fingerprint(c));
   });
 });
 
 describe("heartbeatsFrom（tool_result を生存に直す）", () => {
-  const parse = (records: unknown[], resource?: unknown[]) =>
-    parseLogs(logs(records, resource), 0)!;
+  const parse = (records: unknown[], resource?: unknown[]) => eventsOf(logs(records, resource), 0);
 
   it("Issue と回のある tool_result だけを、受けた分ごとに 1 つの heartbeat にする", () => {
     const events = parse([
