@@ -1,8 +1,8 @@
-import { DurableObject } from "cloudflare:workers";
-
+import { forwardPending } from "./forward.ts";
 import { handleGithub, handleSignal } from "./ingest.ts";
+import { handleState } from "./state.ts";
 
-export class Director extends DurableObject<Env> {}
+export { Director } from "./director.ts";
 
 const ROUTES: Record<
   string,
@@ -11,6 +11,7 @@ const ROUTES: Record<
   "/health": { method: "GET", handle: () => Response.json({ status: "ok" }) },
   "/github": { method: "POST", handle: handleGithub },
   "/signal": { method: "POST", handle: handleSignal },
+  "/state": { method: "GET", handle: handleState },
 };
 
 export default {
@@ -25,5 +26,11 @@ export default {
       );
     }
     return route.handle(request, env);
+  },
+
+  /** 毎時: まだ指揮に渡せていない出来事を渡し直す（GitHub との突き合わせは、まだ無い） */
+  async scheduled(_controller, env): Promise<void> {
+    const result = await forwardPending(env);
+    if (result.failed) throw new Error("まだ指揮に渡せていない出来事が残っています");
   },
 } satisfies ExportedHandler<Env>;
