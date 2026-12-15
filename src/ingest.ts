@@ -121,6 +121,7 @@ export async function handleGithub(
   request: Request,
   env: Env,
   fetcher: typeof fetch = fetch,
+  permissionTimeoutMs = PERMISSION_TIMEOUT_MS,
 ): Promise<Response> {
   const raw = await request.arrayBuffer();
   const signature = request.headers.get("x-hub-signature-256");
@@ -138,7 +139,8 @@ export async function handleGithub(
   const receivedAt = Date.now();
   // author_association で数えなかったレビューの書き手は、書き込みの権限を確かめる（Issue #118）
   const reviewer = reviewerToAsk(event, payload);
-  const writer = reviewer === null ? null : await askWriter(env, reviewer, fetcher);
+  const writer =
+    reviewer === null ? null : await askWriter(env, reviewer, fetcher, permissionTimeoutMs);
   const check: PermissionCheck | null =
     reviewer === null ? null : writer === null ? "unverified" : writer ? "write" : "denied";
   const ignored = writer === true ? null : ignoredReason(event, payload);
@@ -227,11 +229,22 @@ const DEFAULT_GITHUB_API = "https://api.github.com";
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 /**
+ * 書き手の権限を GitHub に聞くのを待つ長さ（ミリ秒）。GitHub の Webhook は 10 秒で切れるので、返らない問い合わせで
+ * 出来事ごと落とさないよう、その前に諦めて「聞けなかった（unverified）」にする
+ */
+export const PERMISSION_TIMEOUT_MS = 5_000;
+
+/**
  * レビューの書き手に、このリポジトリへの書き込みの権限があるか（Issue #118）。true・false、聞けなければ null。
  * まず指揮が覚えている答え（人ごとに PERMISSION_CACHE_MS の間）を使い、無ければ GitHub に聞いて、聞けた答えを指揮に覚えさせる。
  * 指揮に届かなくても、GitHub には聞く（覚えられないだけ）。
  */
-async function askWriter(env: Env, login: string, fetcher: typeof fetch): Promise<boolean | null> {
+async function askWriter(
+  env: Env,
+  login: string,
+  fetcher: typeof fetch,
+  timeoutMs: number,
+): Promise<boolean | null> {
   const director = env.DIRECTOR.getByName(DIRECTOR_NAME);
   try {
     const cached = await director.reviewerPermission(login);
@@ -239,7 +252,7 @@ async function askWriter(env: Env, login: string, fetcher: typeof fetch): Promis
   } catch (error) {
     console.error("覚えている書き手の権限を指揮に聞けませんでした", error);
   }
-  const writer = await fetchWriter(env as unknown as ReconcileEnv, login, fetcher);
+  const writer = await fetchWriter(env as unknown as ReconcileEnv, login, fetcher, timeoutMs);
   if (writer === null) return null;
   try {
     await director.rememberPermission(login, writer);
@@ -251,12 +264,14 @@ async function askWriter(env: Env, login: string, fetcher: typeof fetch): Promis
 
 /**
  * `GET /repos/{owner}/{repo}/collaborators/{username}/permission` を、読み取りのトークン（GITHUB_READ_TOKEN）で 1 回だけ呼ぶ。
- * トークン・リポジトリの名前が無い・届かない・2xx でない（上限の 403・429 を含む）・答えが読めないときは null（数えない側に倒す）。
+ * トークン・リポジトリの名前が無い・届かない・timeoutMs の間に返らない・2xx でない（上限の 403・429 を含む）・
+ * 答えが読めないときは null（数えない側に倒す）。
  */
 async function fetchWriter(
   env: ReconcileEnv,
   login: string,
   fetcher: typeof fetch,
+  timeoutMs: number,
 ): Promise<boolean | null> {
   const token = env.GITHUB_READ_TOKEN;
   const repository = env.GITHUB_REPOSITORY ?? "";
@@ -266,6 +281,7 @@ async function fetchWriter(
     const response = await fetcher(
       `${api}/repos/${repository}/collaborators/${encodeURIComponent(login)}/permission`,
       {
+        signal: AbortSignal.timeout(timeoutMs),
         headers: {
           accept: "application/vnd.github+json",
           authorization: `Bearer ${token}`,

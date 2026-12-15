@@ -22,6 +22,7 @@
  * 書く口で本当に変わったラベル（付いていなかったものを付けた・付いていたものを外した）は、`echoes` に積む
  * （本物の GitHub は、そのたびに Webhook を送る。送るかと、いつ送るかはテストが決める。#70）。
  * failNext に数を置くと、その回数だけ status を返して失敗する（読む口も書く口も）。
+ * hangNext に数を置くと、その回数だけ答えを返さない（呼んだ側が signal で取り消すまで待つ）。
  */
 export type FakePull = {
   number: number;
@@ -62,6 +63,7 @@ export class FakeGithub {
   readonly permissions = new Map<string, string>();
   readonly calls: { method: string; path: string }[] = [];
   failNext: { count: number; status: number } = { count: 0, status: 502 };
+  hangNext = 0;
   /** 置くと、markPullRequestReadyForReview に、200 でこの誤りを返す（draft は外さない） */
   graphqlErrors: { type?: string; message: string }[] | null = null;
 
@@ -100,6 +102,13 @@ export class FakeGithub {
     const url = new URL(request.url);
     const { pathname } = url;
     this.calls.push({ method: request.method, path: decodeURIComponent(pathname) });
+    if (this.hangNext > 0) {
+      this.hangNext--;
+      const { signal } = request;
+      return new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    }
     if (this.failNext.count > 0) {
       this.failNext.count--;
       return new Response(null, { status: this.failNext.status });

@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import ignoredEvents from "../../queries/ignored-events.sql?raw";
 import { PERMISSION_CACHE_MS } from "../../src/core/rules.ts";
+import { PERMISSION_TIMEOUT_MS } from "../../src/ingest.ts";
 import { clearRecords, Factory, issueLabel, MIN, pullRequest, rows } from "./support/factory.ts";
 
 beforeEach(async () => {
@@ -192,6 +193,28 @@ describe("author_association で数えなかったレビューの書き手に、
     expect(asked(f, "hidden-member")).toBe(3);
     expect(await recorded(retried.delivery)).toEqual({ ignored: null, permission_check: "write" });
     expect(await f.stateOf(8108)).toMatchObject({ turn: "ai", work: "fix" });
+  });
+
+  it("GitHub が答えを返さないときは、時間切れで聞けなかったとして残し、受け口は 200 を返す", async () => {
+    const f = await Factory.create("live");
+    await opened(f, 8110);
+    f.github.permissions.set("hidden-member", "write");
+    f.permissionTimeoutMs = 50;
+    f.github.hangNext = 1;
+
+    const sent = await f.webhook(review(8110, "hidden-member", "NONE", f.now + 2 * MIN));
+
+    expect(sent.status).toBe(200);
+    expect(await recorded(sent.delivery)).toEqual({
+      ignored: "no-permission",
+      permission_check: "unverified",
+    });
+    expect(asked(f, "hidden-member")).toBe(1);
+    expect(await f.stateOf(8110)).toMatchObject({ turn: "outside", run: 1 });
+  });
+
+  it("受け口の既定の待ち時間は、GitHub の Webhook が切れる 10 秒より短い", () => {
+    expect(PERMISSION_TIMEOUT_MS).toBe(5_000);
   });
 
   it("読み取りのトークンが無いときは、GitHub に聞かずに聞けなかったとして残す", async () => {
