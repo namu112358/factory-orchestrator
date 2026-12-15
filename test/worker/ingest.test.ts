@@ -3,6 +3,7 @@ import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
 import { DIRECTOR_NAME } from "../../src/director.ts";
+import { AI_DEADLINE_MS } from "../../src/core/rules.ts";
 import { forwardPending } from "../../src/forward.ts";
 import { handleGithub, handleSignal } from "../../src/ingest.ts";
 
@@ -481,7 +482,8 @@ describe("指揮へ渡す", () => {
   it("生存の知らせを指揮へ渡し、AI の番の期限を延ばす", async () => {
     const t = Date.now();
     // 指揮 main はほかのテストと共有で、関門の枠が埋まっていることがあるので、回を取った AI の番を直に置く
-    const before = t + 60 * 60_000;
+    // 今の期限は、知らせで延びた後の期限（受けた時刻 + AI_DEADLINE_MS）より前に置く
+    const before = t + AI_DEADLINE_MS / 2;
     await runInDurableObject(director(), (_instance, state) => {
       state.storage.sql.exec(
         `INSERT INTO issues (issue, turn, deadline, expired, run, claimed, waiting_since)

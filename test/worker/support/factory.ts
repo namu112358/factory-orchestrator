@@ -22,6 +22,7 @@ import { env } from "cloudflare:workers";
 import { vi } from "vitest";
 
 import type { FireRequest, LabelSync, ReadyRequest } from "../../../src/core/dispatch.ts";
+import { AI_DEADLINE_MS } from "../../../src/core/rules.ts";
 import type { Action } from "../../../src/core/types.ts";
 import type { Director, FireOutcome, FireResult } from "../../../src/director.ts";
 import {
@@ -258,6 +259,17 @@ export class Factory {
     return this.advanceTo(Date.now() + ms);
   }
 
+  /**
+   * 作業中のセッションが生存を知らせ続ける間に、時計を target まで進める（AI の番の期限の半分ごとに、
+   * 回ごとのフックの生存の知らせを届ける）。AI の番の期限より長く待つ場面で、作業中の回を期限切れにしないため
+   */
+  async advanceWorking(target: number, working: readonly [issue: number, run: number][]) {
+    while (Date.now() < target) {
+      await this.advanceTo(Math.min(target, Date.now() + AI_DEADLINE_MS / 2));
+      for (const [issue, run] of working) await this.heartbeat(issue, run, `session-${issue}`);
+    }
+  }
+
   // ---- 外から届くもの ----
 
   /** GitHub の Webhook を受け口に届ける（署名を付ける）。配送の ID を省くと新しい ID にする */
@@ -280,8 +292,11 @@ export class Factory {
     return { status: response.status, body: await response.json(), delivery };
   }
 
-  /** OpenTelemetry の道具の記録（claude_code.tool_result）を受け口に届ける。Issue と回の属性は付けない（Routine と同じ） */
-  async toolResult(sessionId: string): Promise<number> {
+  /**
+   * OpenTelemetry の記録を受け口に届ける。既定は道具の記録（tool_result）。name に api_request などを渡せる。
+   * Issue と回の属性は付けない（Routine と同じ）
+   */
+  async toolResult(sessionId: string, name = "tool_result"): Promise<number> {
     const str = (key: string, v: string) => ({ key, value: { stringValue: v } });
     const body = {
       resourceLogs: [
@@ -293,9 +308,9 @@ export class Factory {
               logRecords: [
                 {
                   timeUnixNano: `${Date.now()}000000`,
-                  body: { stringValue: "claude_code.tool_result" },
+                  body: { stringValue: `claude_code.${name}` },
                   attributes: [
-                    str("event.name", "tool_result"),
+                    str("event.name", name),
                     str("session.id", sessionId),
                     { key: "event.sequence", value: { intValue: String(++seq) } },
                     str("tool_name", "Bash"),

@@ -5,8 +5,13 @@ const MINUTE_MS = 60_000;
 /** 関門を通ってから、Routine が回を取るまでの期限 */
 export const START_DEADLINE_MS = 15 * MINUTE_MS;
 
-/** AI の番の期限。知らせ（生存）が届くたびに、届いた時刻からこの長さに延ばす */
-export const AI_DEADLINE_MS = 180 * MINUTE_MS;
+/**
+ * AI の番の期限（回を取った後）。知らせ（生存）が届くたびに、届いた時刻からこの長さに延ばす。
+ * 20 分にした根拠（#48）: 本物の otel_events で、同じセッションの道具の結果と API の呼び出しの間隔は、
+ * 中央値約 2 秒・99% 点約 42 秒・作業中の最大約 135 秒だった。前景の道具 1 回の長さの上限（Bash の 10 分）に、
+ * 生存の間引き（1 分に 1 回）と OTLP の送りの遅れを足しても収まる長さにした（docs/results/cloudflare-factory-poc.md）
+ */
+export const AI_DEADLINE_MS = 20 * MINUTE_MS;
 
 /** 外の番（PR のレビュー・CI を待つ）の期限 */
 export const OUTSIDE_DEADLINE_MS = 30 * MINUTE_MS;
