@@ -1,23 +1,32 @@
 import { MAX_FIRE_WAIT_MS, OUTSIDE_DEADLINE_MS, START_DEADLINE_MS } from "./rules.ts";
-import { changed, moved, statusAction, unchanged } from "./step.ts";
+import { changed, moved, NOT_PASSED, statusAction, unchanged } from "./step.ts";
 import { decide } from "./turn.ts";
 import type { IssueState, Job, StatusLabel, Step } from "./types.ts";
 
 /**
- * Routine の 1 回の終わり方。pr-created: PR を作った・refined: Issue を整え終えた・blocked: 確認事項で止まった・failed: 失敗した
+ * Routine の 1 回の終わり方。pr-created: PR を作った・refined: Issue を整え終えた・fixed: 指摘と落ちた検査を直してブランチを更新した・
+ * blocked: 確認事項で止まった・failed: 失敗した
  */
-export type DoneOutcome = "pr-created" | "refined" | "blocked" | "failed";
+export type DoneOutcome = "pr-created" | "refined" | "fixed" | "blocked" | "failed";
 
-export const DONE_OUTCOMES: readonly DoneOutcome[] = ["pr-created", "refined", "blocked", "failed"];
+export const DONE_OUTCOMES: readonly DoneOutcome[] = [
+  "pr-created",
+  "refined",
+  "fixed",
+  "blocked",
+  "failed",
+];
 
 /**
- * 仕事ごとに受ける終わり方。blocked・failed はどの仕事でも受ける。pr-created は実装とレビューの起こし直し、refined は整えだけ。
+ * 仕事ごとに受ける終わり方。blocked・failed はどの仕事でも受ける。pr-created は実装とレビューの起こし直し、refined は整えだけ、
+ * fixed は直しだけ。
  * 仕事を足すときは、ここに足す（足さないと、その仕事の終わり方は合わないとして断る）。
  */
 const OUTCOMES_BY_JOB: Readonly<Record<Job, readonly DoneOutcome[]>> = {
   implement: ["pr-created", "blocked", "failed"],
   rereview: ["pr-created", "blocked", "failed"],
   refine: ["refined", "blocked", "failed"],
+  fix: ["fixed", "blocked", "failed"],
 };
 
 /** 終わり方が、回を取ったときの仕事に合うか（合わない `/done` は受けずに断る。Routine は failed で呼び直せる） */
@@ -62,7 +71,7 @@ export function parseDoneInput(input: unknown): DoneInput | null {
   return { issue: r.issue, run: r.run, outcome: outcome as DoneOutcome };
 }
 
-/** 今の回の仕事。AI の番は台帳の次の仕事（整えか実装）、外の番はレビューの起こし直し。ほかの番には、Routine の仕事が無い */
+/** 今の回の仕事。AI の番は台帳の次の仕事（整え・実装・直し）、外の番はレビューの起こし直し。ほかの番には、Routine の仕事が無い */
 export function jobOf(state: IssueState): Job | null {
   if (state.turn === "ai") return state.work;
   if (state.turn === "outside") return "rereview";
@@ -70,21 +79,40 @@ export function jobOf(state: IssueState): Job | null {
 }
 
 /**
- * 回を取る。実装と整えは core の `claim`（AI の番・まだ取られていない・回が今のもの）で決める。
+ * 回を取る。実装・整え・直しは core の `claim`（AI の番・まだ取られていない・回が今のもの）で決める。
  * レビューの起こし直しは、外の番で回が今のものなら取れる（状態は変えない）。先の 1 つに絞るのは、呼ぶ側が回ごとに 1 行だけ持つことで行う。
  */
 export function claimRun(state: IssueState, run: number, at: number): Step {
   const job = jobOf(state);
-  if (job === "implement" || job === "refine") return decide(state, { type: "claim", run, at });
+  if (job === "implement" || job === "refine" || job === "fix") {
+    return decide(state, { type: "claim", run, at });
+  }
   if (job === "rereview" && run === state.run) return { state, actions: [], accepted: true };
   return unchanged(state);
 }
 
 /** 止めて人の番にする（status:needs-human を写す） */
 function toNeedsHuman(state: IssueState): Step {
-  return moved(state, { turn: "human", claimed: false, deadline: null, waitingSince: null }, [
-    statusAction(state.issue, "status:needs-human"),
-  ]);
+  return moved(
+    state,
+    { turn: "human", claimed: false, deadline: null, waitingSince: null, ...NOT_PASSED },
+    [statusAction(state.issue, "status:needs-human")],
+  );
+}
+
+/**
+ * 直し終えた（ブランチを更新した）: 外の番に戻し、レビューと CI を待ち直す（外の番の期限。マージ待ちの印は外す）。
+ * 直しの回を取っている AI の番からだけ。直しの回数（fixes）は戻さない（上限まで数える）。
+ */
+function toOutsideAfterFix(state: IssueState, at: number): Step {
+  if (state.turn !== "ai" || state.work !== "fix") return unchanged(state);
+  return moved(state, {
+    turn: "outside",
+    claimed: false,
+    deadline: at + OUTSIDE_DEADLINE_MS,
+    waitingSince: null,
+    ...NOT_PASSED,
+  });
 }
 
 /**
@@ -103,11 +131,13 @@ function toImplementWait(state: IssueState, at: number): Step {
  * Routine の終わりを受ける。回が今のものでなければ何もしない。
  * PR を作った: まだ AI の番で、仕事が実装なら外の番にする（PR の出来事が先に届いていれば何もしない）。
  * 整え終えた: 整えの回なら、実装の待ちにする（status:ready を写す。後は今までの流れ）。
+ * 直し終えた: 直しの回なら、外の番に戻す（レビューと CI を待ち直す）。
  * 確認事項で止まった: core の `blocked` と同じ。失敗した: 人の番にして status:needs-human を写す。
  */
 export function finishRun(state: IssueState, run: number, outcome: DoneOutcome, at: number): Step {
   if (run !== state.run || state.turn === "done") return unchanged(state);
   if (outcome === "refined") return toImplementWait(state, at);
+  if (outcome === "fixed") return toOutsideAfterFix(state, at);
   if (outcome === "pr-created") {
     return state.turn === "ai" ? decide(state, { type: "pr-opened", at }) : unchanged(state);
   }
@@ -116,7 +146,7 @@ export function finishRun(state: IssueState, run: number, outcome: DoneOutcome, 
   return toNeedsHuman(state);
 }
 
-/** その回の起動を待っている（回が今のもの・仕事が合う・実装と整えならまだ取られていない）か */
+/** その回の起動を待っている（回が今のもの・仕事が合う・実装・整え・直しならまだ取られていない）か */
 export function awaitingFire(state: IssueState, run: number, job: Job): boolean {
   if (run !== state.run || jobOf(state) !== job) return false;
   return job === "rereview" || !state.claimed;
@@ -131,7 +161,7 @@ const waitFor = (job: Job): number =>
   job === "rereview" ? OUTSIDE_DEADLINE_MS : START_DEADLINE_MS;
 
 /**
- * 起動できた（/fire が成功した）。実装・整えの回で、まだ取られていなければ、着手の期限を起動できた時刻から数え直す
+ * 起動できた（/fire が成功した）。実装・整え・直しの回で、まだ取られていなければ、着手の期限を起動できた時刻から数え直す
  * （起動が遅れた分だけ、セッションの持ち時間が減らないため）。
  */
 export function fireStarted(state: IssueState, run: number, job: Job, at: number): Step {

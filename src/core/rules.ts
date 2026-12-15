@@ -11,8 +11,21 @@ export const AI_DEADLINE_MS = 180 * MINUTE_MS;
 /** 外の番（PR のレビュー・CI を待つ）の期限 */
 export const OUTSIDE_DEADLINE_MS = 30 * MINUTE_MS;
 
-/** Pullfrog の指摘（P0・P1）が直されないまま、status:needs-human を写すまでの長さ */
+/**
+ * 前の決まり（#51 より前）の直し待ち（人の番で期限のある行）が、直されないまま status:needs-human を写すまでの長さ。
+ * 今の決まりは直し待ちを作らない（指摘は AI の番の直し fix にする）。前から台帳にある行のためだけに残す
+ */
 export const FIX_DEADLINE_MS = 30 * MINUTE_MS;
+
+/**
+ * Pullfrog の合否が通った後、Mergify のマージを待つ期限。切れたら人の番にして status:needs-human を写す
+ * （通った後に起こし直しても無駄なので、外の番の期限 OUTSIDE_DEADLINE_MS の出し直しはしない）。
+ * Mergify は待ち行列で CI を流し直すことがあるので、外の番の期限より長くする
+ */
+export const MERGE_DEADLINE_MS = 60 * MINUTE_MS;
+
+/** 1 つの PR で起動する直し（fix）の回数の上限。これだけ直しても、また失敗したら人の番にして status:needs-human を写す */
+export const MAX_FIXES = 3;
 
 /** AI の番と外の番を合わせた Issue の数の上限 */
 export const WIP_LIMIT = 3;
@@ -46,3 +59,11 @@ export const REFINE_LABEL = "refine:auto";
 
 /** CI のチェックの名前（.github/workflows/ci.yml のジョブ）。これらが失敗したときだけ、外の番から AI の番に戻す */
 export const CI_CHECK_NAMES: readonly string[] = ["check"];
+
+/**
+ * Pullfrog の合否のチェックの名前と、それを付ける GitHub App の slug。この名前のチェックでも、この App が付けたものでなければ数えない。
+ * 成功 → 通った（CI の check も同じ commit で通ったら、PR を Ready にしてマージ待ち）、失敗 → 指摘あり（直す）。同じ App の実行そのもののチェック（`pullfrog`）は数えない。
+ * `.mergify.yml` の条件のチェックの名前も、これに合わせる（test/core/fix.test.ts が確かめる）
+ */
+export const PULLFROG_CHECK_NAME = "pullfrog-approval";
+export const PULLFROG_APP_SLUG = "pullfrog";

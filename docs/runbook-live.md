@@ -93,12 +93,12 @@ ORDER BY c.issue, c.run, e.name;
 
 2. 秘密の値を本物にします（値は対話で入れる。コマンドの履歴にも残さない）。
 
-   | 名前                 | 中身                                                         |
-   | -------------------- | ------------------------------------------------------------ |
-   | `ROUTINE_FIRE_TOKEN` | 2-1 で控えた Routine のトリガーのトークン                    |
-   | `GITHUB_WRITE_TOKEN` | Issue のラベルを書けるトークン（対象のリポジトリだけ）       |
-   | `ROUTINE_CLAIM_KEY`  | `/claim` の鍵（Routine の環境の `FACTORY_CLAIM_KEY` と同じ） |
-   | `OTLP_KEY`           | OpenTelemetry の鍵（ネットワークの秘密の値と同じ）           |
+   | 名前                 | 中身                                                                                                           |
+   | -------------------- | -------------------------------------------------------------------------------------------------------------- |
+   | `ROUTINE_FIRE_TOKEN` | 2-1 で控えた Routine のトリガーのトークン                                                                      |
+   | `GITHUB_WRITE_TOKEN` | Issue のラベルを書け、PR を Ready にできるトークン（対象のリポジトリだけ。Issues と Pull requests の書き込み） |
+   | `ROUTINE_CLAIM_KEY`  | `/claim` の鍵（Routine の環境の `FACTORY_CLAIM_KEY` と同じ）                                                   |
+   | `OTLP_KEY`           | OpenTelemetry の鍵（ネットワークの秘密の値と同じ）                                                             |
 
    ```bash
    npx wrangler secret put ROUTINE_FIRE_TOKEN
@@ -111,12 +111,13 @@ ORDER BY c.issue, c.run, e.name;
 
 4. `wrangler.jsonc` の `vars` を置き換えます。
 
-   | 名前                | 置き換える値                     |
-   | ------------------- | -------------------------------- |
-   | `ROUTINE_FIRE_URL`  | Routine のトリガーの URL         |
-   | `WORKER_PUBLIC_URL` | この Worker の URL               |
-   | `GITHUB_REPOSITORY` | 対象のリポジトリ（`owner/name`） |
-   | `DIRECTOR_MODE`     | `live`                           |
+   | 名前                 | 置き換える値                                                                                                                                                              |
+   | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | `ROUTINE_FIRE_URL`   | Routine のトリガーの URL                                                                                                                                                  |
+   | `WORKER_PUBLIC_URL`  | この Worker の URL                                                                                                                                                        |
+   | `GITHUB_REPOSITORY`  | 対象のリポジトリ（`owner/name`）                                                                                                                                          |
+   | `GITHUB_WRITE_LOGIN` | `GITHUB_WRITE_TOKEN` の持ち主の login（指揮が写したラベルの Webhook を見分ける。人と同じアカウントのトークンでは見分けられないので、書き込み用のアカウントか App を使う） |
+   | `DIRECTOR_MODE`      | `live`                                                                                                                                                                    |
 
 5. デプロイします（`npx wrangler deploy`）。
 

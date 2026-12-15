@@ -1,3 +1,4 @@
+import { issueOfBranch } from "./github.ts";
 import type { Job, StatusLabel } from "./types.ts";
 
 /** 起動の依頼（キューの中身）。Issue・回・仕事の 3 つで一意 */
@@ -8,6 +9,12 @@ export type FireRequest = { issue: number; run: number; job: Job };
  * seq は、指揮が Issue ごとに付けた写しの番号。受け手は、書く前に指揮に聞き、いちばん新しい写しだけを書く。
  */
 export type LabelSync = { issue: number; add: StatusLabel[]; remove: StatusLabel[]; seq: number };
+
+/**
+ * draft の PR を Ready for Review にする頼み（GitHub への写しのキューの中身）。kind で、ラベルの写しと分ける。
+ * 受け手は、PR がまだ Issue のブランチで開いていて、頭の commit が sha のときだけ Ready にする（古い commit の成功では Ready にしない）。
+ */
+export type ReadyRequest = { kind: "ready"; issue: number; pr: number; sha: string };
 
 /** Queues で遅らせられるのは 24 時間まで */
 export const MAX_DELAY_SECONDS = 24 * 60 * 60;
@@ -30,7 +37,7 @@ const STATUS_LABELS: readonly string[] = [
   "status:blocked-question",
   "status:needs-human",
 ];
-const JOBS: readonly string[] = ["implement", "refine", "rereview"];
+const JOBS: readonly string[] = ["implement", "refine", "fix", "rereview"];
 
 const positiveInt = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v >= 1;
@@ -48,6 +55,53 @@ export function fireKey(r: FireRequest): string {
 export function isFireRequest(v: unknown): v is FireRequest {
   const r = asRecord(v);
   return !!r && positiveInt(r.issue) && positiveInt(r.run) && JOBS.includes(r.job as string);
+}
+
+/** commit の SHA の形（16 進の 40 文字か 64 文字） */
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/** キューから受けた中身が、Ready にする頼みの形か */
+export function isReadyRequest(v: unknown): v is ReadyRequest {
+  const r = asRecord(v);
+  return (
+    !!r &&
+    r.kind === "ready" &&
+    positiveInt(r.issue) &&
+    positiveInt(r.pr) &&
+    typeof r.sha === "string" &&
+    SHA.test(r.sha)
+  );
+}
+
+/**
+ * `GET /repos/{owner}/{repo}/pulls/{n}` の答えから、Ready にしてよいかを決める。
+ * go: Ready にする（node_id を返す）・done: もう Ready（何もしない）・stale: 閉じた・ブランチが違う・頭が sha でない（古い頼み）
+ */
+export type ReadyCheck = { kind: "go"; nodeId: string } | { kind: "done" } | { kind: "stale" };
+
+export function readyCheck(request: ReadyRequest, pull: unknown): ReadyCheck {
+  const r = asRecord(pull);
+  const head = asRecord(r?.head);
+  if (!r || r.state !== "open" || issueOfBranch(head?.ref) !== request.issue) {
+    return { kind: "stale" };
+  }
+  if (head?.sha !== request.sha) return { kind: "stale" };
+  if (r.draft !== true) return { kind: "done" };
+  return typeof r.node_id === "string" && r.node_id.length > 0
+    ? { kind: "go", nodeId: r.node_id }
+    : { kind: "stale" };
+}
+
+/** draft を外す GraphQL の mutation（REST には無い）。変数 id は PR の node_id */
+export const MARK_READY_MUTATION =
+  "mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } } }";
+
+/** GraphQL の答え（200 でも errors があれば失敗）が、Ready にできたか */
+export function markedReady(body: unknown): boolean {
+  const r = asRecord(body);
+  if (!r || (Array.isArray(r.errors) && r.errors.length > 0)) return false;
+  const pr = asRecord(asRecord(asRecord(r.data)?.markPullRequestReadyForReview)?.pullRequest);
+  return pr?.isDraft === false;
 }
 
 /** キューから受けた中身が、ラベルの写しの形か */

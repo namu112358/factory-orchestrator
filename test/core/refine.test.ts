@@ -302,7 +302,11 @@ describe("起動の遅れ（整えの回は実装と同じに扱う）", () => {
 
   it("整えの起動の依頼はキューの中身の形として受ける", () => {
     assert.equal(isFireRequest({ issue: 7, run: 1, job: "refine" }), true);
-    assert.equal(isFireRequest({ issue: 7, run: 1, job: "fix" }), false, "知らない仕事は受けない");
+    assert.equal(
+      isFireRequest({ issue: 7, run: 1, job: "deploy" }),
+      false,
+      "知らない仕事は受けない",
+    );
   });
 });
 

@@ -145,9 +145,9 @@ describe("期限切れ（expire）", () => {
     assert.equal(expire(first.state, T + START_DEADLINE_MS).state.turn, "human");
   });
 
-  it("Pullfrog の指摘が 30 分直されない: 人の番のまま期限を消し、status:needs-human を写す", () => {
-    const changes = state({ turn: "outside", run: 1, deadline: T + OUTSIDE_DEADLINE_MS });
-    const fix = decide(changes, { type: "review-changes", at: T }).state;
+  it("前の決まりの直し待ち（古い行）が 30 分直されない: 人の番のまま期限を消し、status:needs-human を写す", () => {
+    // #51 から、指摘は直しの AI の番（fix）にするので、直し待ちは前から台帳にある行だけ
+    const fix = state({ turn: "human", run: 1, deadline: T + FIX_DEADLINE_MS });
     assert.equal(expire(fix, T + FIX_DEADLINE_MS - 1).accepted, false);
     const r = expire(fix, T + FIX_DEADLINE_MS);
     assert.equal(r.state.turn, "human");

@@ -1,6 +1,12 @@
-import { AI_DEADLINE_MS, FIX_DEADLINE_MS, OUTSIDE_DEADLINE_MS } from "./rules.ts";
-import { changed, moved, settle, statusAction, unchanged } from "./step.ts";
-import type { IssueState, Step, TurnEvent } from "./types.ts";
+import {
+  AI_DEADLINE_MS,
+  MAX_FIXES,
+  MERGE_DEADLINE_MS,
+  OUTSIDE_DEADLINE_MS,
+  START_DEADLINE_MS,
+} from "./rules.ts";
+import { changed, fireAction, moved, NOT_PASSED, settle, statusAction, unchanged } from "./step.ts";
+import type { IssueState, PrHead, Step, TurnEvent } from "./types.ts";
 
 type EventOf<K extends TurnEvent["type"]> = Extract<TurnEvent, { type: K }>;
 type Handler<E extends TurnEvent> = (state: IssueState, event: E) => Step;
@@ -18,9 +24,14 @@ export function initialState(issue: number): IssueState {
     claimed: false,
     waitingSince: null,
     work: "implement",
+    fixes: 0,
+    ciSha: null,
+    reviewSha: null,
+    passed: false,
   };
 }
 
+/** 前の決まり（#51 より前）で作った直し待ち（人の番で期限がある）。今の決まりは作らないが、台帳に残る行のために見分ける */
 const isFixWait = (state: IssueState): boolean => state.turn === "human" && state.deadline !== null;
 
 /**
@@ -106,51 +117,129 @@ function onHeartbeat(state: IssueState, event: EventOf<"heartbeat">): Step {
 }
 
 /**
- * PR ができた・Ready にした: 外の番にする。外の番に移るのは、AI の番と外の番からだけ。
+ * PR ができた・Ready にした: 外の番にする（レビューと CI を待ち直すので、通った commit とマージ待ちの印は消す）。外の番に移るのは、AI の番と外の番からだけ。
  * 待ちの番から移すと、関門を通らずに枠を使い、上限を超える。人の番（直し待ちを含む）から移すと、人が決める前に動く。
  * どちらも番を変えない（直し待ちの期限も残し、切れたら status:needs-human を写す）。
  */
 function onPr(state: IssueState, event: { at: number }): Step {
   if (state.turn !== "ai" && state.turn !== "outside") return unchanged(state);
-  // 整えの仕事は PR を作らない。整えの間に開いた PR では、番を動かさない
-  if (state.work === "refine") return unchanged(state);
+  // 整えの仕事は PR を作らない。整えの間に開いた PR では、番を動かさない。
+  // 直しの回は、自分の終わり（/done の fixed）で外の番に戻す。直しの間の PR の出来事では、番を動かさない
+  if (state.turn === "ai" && (state.work === "refine" || state.work === "fix")) {
+    return unchanged(state);
+  }
   return moved(state, {
     turn: "outside",
     deadline: event.at + OUTSIDE_DEADLINE_MS,
     claimed: false,
     waitingSince: null,
+    ...NOT_PASSED,
   });
 }
 
-function onCiFailed(state: IssueState, event: EventOf<"ci-failed">): Step {
+/**
+ * PR を Ready にした。マージ待ち（頭の commit で両方が通り、指揮が Ready を頼んだ後）なら何もしない
+ * （指揮が自分で Ready にした `ready_for_review` が戻ってきた。commit は変わらず、CI も流れ直さないので、待ち直すものが無い。
+ * 送り手で見分けると、GITHUB_WRITE_LOGIN が空のときに効かないので、ここで受け流す）。ほかは PR ができたときと同じ。
+ */
+function onPrReady(state: IssueState, event: EventOf<"pr-ready">): Step {
+  if (state.turn === "outside" && state.passed) return unchanged(state);
+  return onPr(state, event);
+}
+
+/**
+ * 外の番で、PR が通らなかった（CI のチェックの失敗・Pullfrog の合否の失敗・変更を求めるレビュー）: 直す。
+ * 直しの回数（fixes）が上限（MAX_FIXES）未満なら、AI の番にして仕事を fix にし、回を 1 つ上げて Routine の起動を頼む
+ * （関門は通さない。外の番も AI の番も同じ枠を使うので、枠の数は変わらない）。
+ * 上限に達していれば、人の番にして status:needs-human を写す。
+ * 外の番でなければ何もしない（直しの AI の番の間に届いた、もう 1 つの失敗は、その回の直しが読む）。
+ * Ready にした後（マージ待ち）の失敗も同じに直す（draft には戻さない）。古い commit の失敗は、出来事に直すときに捨てている（github.ts）。
+ */
+function onNotPassed(state: IssueState, event: { at: number }): Step {
   if (state.turn !== "outside") return unchanged(state);
-  return moved(state, { turn: "ai", claimed: true, deadline: event.at + AI_DEADLINE_MS });
+  if (state.fixes >= MAX_FIXES) {
+    return moved(
+      state,
+      { turn: "human", claimed: false, deadline: null, waitingSince: null, ...NOT_PASSED },
+      [statusAction(state.issue, "status:needs-human")],
+    );
+  }
+  const run = state.run + 1;
+  return moved(
+    state,
+    {
+      turn: "ai",
+      work: "fix",
+      run,
+      fixes: state.fixes + 1,
+      claimed: false,
+      deadline: event.at + START_DEADLINE_MS,
+      waitingSince: null,
+      ...NOT_PASSED,
+    },
+    [fireAction(state.issue, run, "fix")],
+  );
 }
 
-function onReviewChanges(state: IssueState, event: EventOf<"review-changes">): Step {
-  if (state.turn !== "ai" && state.turn !== "outside") return unchanged(state);
-  if (state.work === "refine") return unchanged(state);
-  return moved(state, { turn: "human", claimed: false, deadline: event.at + FIX_DEADLINE_MS });
+/**
+ * 外の番で、PR の頭の commit で CI（check）か Pullfrog の合否（pullfrog-approval）が通った。通った commit を覚え、
+ * 両方が同じ commit で通ったら、PR を Ready にする（ready を頼む）。外の番のまま、マージ待ちの印（passed）と
+ * マージ待ちの期限（MERGE_DEADLINE_MS）を付ける（切れたら、起こし直さずに人の番。deadline.ts）。
+ * もうマージ待ちなら何もしない（期限を延ばさず、Ready も頼み直さない）。
+ */
+function onCheckPassed(state: IssueState, head: PrHead, at: number, kind: "ci" | "review"): Step {
+  if (state.turn !== "outside" || state.passed) return unchanged(state);
+  const ciSha = kind === "ci" ? head.sha : state.ciSha;
+  const reviewSha = kind === "review" ? head.sha : state.reviewSha;
+  if (ciSha !== reviewSha) return changed(state, { ciSha, reviewSha });
+  return changed(state, { ciSha, reviewSha, passed: true, deadline: at + MERGE_DEADLINE_MS }, [
+    { type: "ready", issue: state.issue, pr: head.pr, sha: head.sha },
+  ]);
 }
 
+function onCiPassed(state: IssueState, event: EventOf<"ci-passed">): Step {
+  return onCheckPassed(state, event.head, event.at, "ci");
+}
+
+/**
+ * Pullfrog の合否が通った。人が確かめる PR なら人の番にする（期限なし）。
+ * そうでなければ、通った commit を覚え、CI も同じ commit で通っていれば Ready にする（onCheckPassed）。commit の分からない
+ * 知らせ（head が無い）では、何もしない（どの commit で通ったか分からないので、Ready にしない）。
+ * 前の決まりの直し待ち（古い行）で通ったときは、外の番に戻し、CI と合否を待ち直す（外の番の期限）。
+ */
 function onReviewPassed(state: IssueState, event: EventOf<"review-passed">): Step {
   if (state.turn !== "outside" && !isFixWait(state)) return unchanged(state);
-  return moved(state, {
-    turn: event.humanCheck ? "human" : "outside",
-    claimed: false,
-    deadline: null,
-  });
+  if (event.humanCheck) {
+    return moved(state, { turn: "human", claimed: false, deadline: null, ...NOT_PASSED });
+  }
+  if (isFixWait(state)) {
+    return moved(state, {
+      turn: "outside",
+      claimed: false,
+      deadline: event.at + OUTSIDE_DEADLINE_MS,
+      ...NOT_PASSED,
+    });
+  }
+  return event.head ? onCheckPassed(state, event.head, event.at, "review") : unchanged(state);
 }
 
 function onBlocked(state: IssueState): Step {
   if (state.turn === "human") return unchanged(state);
-  return moved(state, { turn: "human", claimed: false, deadline: null, waitingSince: null }, [
-    statusAction(state.issue, "status:blocked-question"),
-  ]);
+  return moved(
+    state,
+    { turn: "human", claimed: false, deadline: null, waitingSince: null, ...NOT_PASSED },
+    [statusAction(state.issue, "status:blocked-question")],
+  );
 }
 
 function onFinished(state: IssueState): Step {
-  return moved(state, { turn: "done", claimed: false, deadline: null, waitingSince: null });
+  return moved(state, {
+    turn: "done",
+    claimed: false,
+    deadline: null,
+    waitingSince: null,
+    ...NOT_PASSED,
+  });
 }
 
 const HANDLERS: Handlers = {
@@ -161,9 +250,10 @@ const HANDLERS: Handlers = {
   claim: onClaim,
   heartbeat: onHeartbeat,
   "pr-opened": onPr,
-  "pr-ready": onPr,
-  "ci-failed": onCiFailed,
-  "review-changes": onReviewChanges,
+  "pr-ready": onPrReady,
+  "ci-failed": onNotPassed,
+  "ci-passed": onCiPassed,
+  "review-changes": onNotPassed,
   "review-passed": onReviewPassed,
   blocked: onBlocked,
   merged: onFinished,

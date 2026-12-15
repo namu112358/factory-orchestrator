@@ -264,5 +264,7 @@ describe("前からある台帳の行", () => {
     });
     const s = (await main.snapshot()).find((x) => x.issue === 5201);
     expect(s).toMatchObject({ turn: "ai", work: "implement" });
+    // 後から足した列（着手した後に黙った回数・直しの回数・マージ待ちの印）も、既定の値で読む
+    expect(s).toMatchObject({ stalled: 0, fixes: 0, passed: false });
   });
 });
