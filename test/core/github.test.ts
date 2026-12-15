@@ -1,0 +1,269 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import { githubRecord, issueOfBranch, taskLabels, toTurnEvent } from "../../src/core/github.ts";
+
+const T = Date.UTC(2026, 11, 15, 1, 0, 0);
+const BODY = "本文-ZQX81";
+
+const issuePayload = (action: string, label?: string, labels: string[] = []) => ({
+  action,
+  issue: { number: 7, title: BODY, body: BODY, labels: labels.map((name) => ({ name })) },
+  ...(label ? { label: { name: label } } : {}),
+  sender: { login: "someone" },
+});
+const prPayload = (action: string, ref: string, extra: Record<string, unknown> = {}) => ({
+  action,
+  pull_request: { number: 12, title: BODY, body: BODY, head: { ref }, ...extra },
+  sender: { login: "someone" },
+});
+const checkPayload = (
+  conclusion: string | null,
+  ref = "claude/issue-7-x",
+  action = "completed",
+) => ({
+  action,
+  check_run: {
+    name: "check",
+    conclusion,
+    output: { summary: BODY },
+    pull_requests: [{ number: 12, head: { ref } }],
+  },
+  sender: { login: "ci-bot" },
+});
+const reviewPayload = (state: string, ref = "claude/issue-7-x") => ({
+  action: "submitted",
+  review: { state, body: BODY },
+  pull_request: { number: 12, head: { ref } },
+  sender: { login: "reviewer" },
+});
+
+describe("githubRecord（残す項目だけを取り出す）", () => {
+  it("Issue のラベルの出来事: 番号・action・ラベル・送った人", () => {
+    assert.deepEqual(githubRecord("issues", issuePayload("labeled", "status:ready")), {
+      event: "issues",
+      action: "labeled",
+      issue: 7,
+      pr: null,
+      label: "status:ready",
+      checkName: null,
+      checkConclusion: null,
+      reviewState: null,
+      merged: null,
+      sender: "someone",
+    });
+  });
+
+  it("PR を閉じた出来事: PR の番号とマージされたか", () => {
+    const r = githubRecord("pull_request", prPayload("closed", "x", { merged: true }));
+    assert.equal(r.pr, 12);
+    assert.equal(r.issue, null);
+    assert.equal(r.merged, true);
+  });
+
+  it("PR を開いた出来事では、マージされたかを持たない", () => {
+    assert.equal(githubRecord("pull_request", prPayload("opened", "x")).merged, null);
+  });
+
+  it("PR へのコメントは PR の番号、Issue へのコメントは Issue の番号にする", () => {
+    const onPr = githubRecord("issue_comment", {
+      action: "created",
+      issue: { number: 12, pull_request: { url: "u" } },
+      comment: { body: BODY },
+    });
+    const onIssue = githubRecord("issue_comment", {
+      action: "created",
+      issue: { number: 7 },
+      comment: { body: BODY },
+    });
+    assert.deepEqual([onPr.issue, onPr.pr], [null, 12]);
+    assert.deepEqual([onIssue.issue, onIssue.pr], [7, null]);
+  });
+
+  it("チェックの名前と結論、チェックが付いた PR の番号", () => {
+    const r = githubRecord("check_run", checkPayload("failure"));
+    assert.deepEqual([r.checkName, r.checkConclusion, r.pr], ["check", "failure", 12]);
+    const suite = githubRecord("check_suite", {
+      action: "completed",
+      check_suite: { conclusion: "success", app: { slug: "github-actions" }, pull_requests: [] },
+    });
+    assert.deepEqual(
+      [suite.checkName, suite.checkConclusion, suite.pr],
+      ["github-actions", "success", null],
+    );
+  });
+
+  it("レビューの種類を持つ", () => {
+    assert.equal(
+      githubRecord("pull_request_review", reviewPayload("approved")).reviewState,
+      "approved",
+    );
+  });
+
+  it("本文・タイトル・コメントの文を持たない", () => {
+    const records = [
+      githubRecord("issues", issuePayload("opened")),
+      githubRecord("pull_request", prPayload("opened", "x")),
+      githubRecord("check_run", checkPayload("failure")),
+      githubRecord("pull_request_review", reviewPayload("commented")),
+    ];
+    for (const r of records) assert.ok(!JSON.stringify(r).includes("ZQX81"));
+  });
+
+  it("形が合わない本文では、項目を null にする（投げない）", () => {
+    for (const payload of [null, "x", [], { issue: { number: "7" }, sender: 1, action: 2 }]) {
+      const r = githubRecord("issues", payload);
+      assert.deepEqual([r.action, r.issue, r.pr, r.sender], [null, null, null, null]);
+    }
+  });
+});
+
+describe("taskLabels（タスクのラベルを写す）", () => {
+  it("Issue の出来事: 種類・リスク・難しさの値を、接頭辞を外して写す", () => {
+    const labels = ["type:feat", "risk:mid", "difficulty:high", "status:ready"];
+    assert.deepEqual(taskLabels("issues", issuePayload("labeled", "status:ready", labels)), {
+      issue: 7,
+      type: "feat",
+      risk: "mid",
+      difficulty: "high",
+    });
+  });
+
+  it("無いラベルは null、同じ接頭辞が 2 つあれば並べて「,」でつなぐ", () => {
+    assert.deepEqual(
+      taskLabels("issues", issuePayload("opened", undefined, ["type:test", "type:fix"])),
+      {
+        issue: 7,
+        type: "fix,test",
+        risk: null,
+        difficulty: null,
+      },
+    );
+  });
+
+  it("Issue の出来事でなければ null", () => {
+    assert.equal(taskLabels("pull_request", prPayload("opened", "x")), null);
+    assert.equal(taskLabels("issue_comment", issuePayload("created")), null);
+  });
+});
+
+describe("issueOfBranch（PR のブランチから Issue を引く）", () => {
+  it("claude/issue-<番号> で始まれば、その番号", () => {
+    assert.equal(issueOfBranch("claude/issue-7"), 7);
+    assert.equal(issueOfBranch("claude/issue-7-add-ingest"), 7);
+  });
+
+  it("そうでなければ null", () => {
+    for (const ref of [
+      "feat/issue-7",
+      "claude/issue-",
+      "claude/issue-0",
+      "claude/issue-7x",
+      7,
+      null,
+    ]) {
+      assert.equal(issueOfBranch(ref), null, String(ref));
+    }
+  });
+});
+
+describe("toTurnEvent（GitHub の出来事 → 番の出来事）", () => {
+  it("status:ready を付けた → ready、外した → unready", () => {
+    assert.deepEqual(toTurnEvent("issues", issuePayload("labeled", "status:ready"), T), {
+      issue: 7,
+      event: { type: "ready", at: T },
+    });
+    assert.deepEqual(toTurnEvent("issues", issuePayload("unlabeled", "status:ready"), T), {
+      issue: 7,
+      event: { type: "unready", at: T },
+    });
+  });
+
+  it("status:blocked-question を付けた → blocked、Issue を閉じた → closed", () => {
+    assert.deepEqual(toTurnEvent("issues", issuePayload("labeled", "status:blocked-question"), T), {
+      issue: 7,
+      event: { type: "blocked", at: T },
+    });
+    assert.deepEqual(toTurnEvent("issues", issuePayload("closed"), T), {
+      issue: 7,
+      event: { type: "closed", at: T },
+    });
+  });
+
+  it("PR を開いた → pr-opened、Ready にした → pr-ready、マージされた → merged（Issue はブランチから引く）", () => {
+    const ref = "claude/issue-7-x";
+    assert.deepEqual(toTurnEvent("pull_request", prPayload("opened", ref), T), {
+      issue: 7,
+      event: { type: "pr-opened", at: T },
+    });
+    assert.deepEqual(toTurnEvent("pull_request", prPayload("ready_for_review", ref), T), {
+      issue: 7,
+      event: { type: "pr-ready", at: T },
+    });
+    assert.deepEqual(toTurnEvent("pull_request", prPayload("closed", ref, { merged: true }), T), {
+      issue: 7,
+      event: { type: "merged", at: T },
+    });
+  });
+
+  it("チェックが failure か timed_out で終わった → ci-failed", () => {
+    for (const conclusion of ["failure", "timed_out"]) {
+      assert.deepEqual(toTurnEvent("check_run", checkPayload(conclusion), T), {
+        issue: 7,
+        event: { type: "ci-failed", at: T },
+      });
+    }
+  });
+
+  it("CI でない名前のチェックが失敗しても直さない", () => {
+    for (const name of ["review-gate", "risk", "Socket Security: Pull Request Alerts", ""]) {
+      const payload = checkPayload("failure");
+      payload.check_run.name = name;
+      assert.equal(toTurnEvent("check_run", payload, T), null, name);
+    }
+  });
+
+  it("チェックが付いた PR のうち、Issue を引けた最初のものを使う", () => {
+    const payload = checkPayload("failure");
+    payload.check_run.pull_requests = [
+      { number: 11, head: { ref: "feat/other" } },
+      { number: 12, head: { ref: "claude/issue-9-x" } },
+    ];
+    assert.deepEqual(toTurnEvent("check_run", payload, T), {
+      issue: 9,
+      event: { type: "ci-failed", at: T },
+    });
+  });
+
+  it("変更を求めるレビュー → review-changes", () => {
+    assert.deepEqual(toTurnEvent("pull_request_review", reviewPayload("changes_requested"), T), {
+      issue: 7,
+      event: { type: "review-changes", at: T },
+    });
+  });
+
+  it("直せない出来事は null", () => {
+    const cases: [string, unknown][] = [
+      ["issues", issuePayload("labeled", "type:feat")],
+      ["issues", issuePayload("unlabeled", "status:blocked-question")],
+      ["issues", issuePayload("opened")],
+      ["issues", { action: "labeled", label: { name: "status:ready" } }],
+      ["pull_request", prPayload("opened", "feat/ingest")],
+      ["pull_request", prPayload("closed", "claude/issue-7-x", { merged: false })],
+      ["pull_request", prPayload("synchronize", "claude/issue-7-x")],
+      ["check_run", checkPayload("success")],
+      ["check_run", checkPayload("cancelled")],
+      ["check_run", checkPayload(null, "claude/issue-7-x", "created")],
+      ["check_run", checkPayload("failure", "feat/ingest")],
+      ["pull_request_review", reviewPayload("approved")],
+      ["pull_request_review", reviewPayload("commented")],
+      ["pull_request_review", reviewPayload("changes_requested", "feat/ingest")],
+      ["issue_comment", issuePayload("created")],
+      ["ping", { zen: "z" }],
+      ["issues", null],
+    ];
+    for (const [event, payload] of cases) {
+      assert.equal(toTurnEvent(event, payload, T), null, `${event} ${JSON.stringify(payload)}`);
+    }
+  });
+});
