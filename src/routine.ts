@@ -1,3 +1,4 @@
+import { parseOwnerInput } from "./core/owner.ts";
 import { parseClaimInput, parseDoneInput } from "./core/run.ts";
 import { DIRECTOR_NAME } from "./director.ts";
 import { checkKey, credential } from "./ingest.ts";
@@ -74,4 +75,20 @@ export async function handleDone(request: Request, env: Env): Promise<Response> 
     return reject(Response.json(body, { status: 409 }), "mismatch");
   }
   return rejectJson("前に違う終わり方を受けています", 409, "conflict");
+}
+
+/**
+ * POST /owner: セッションが、回の持ち主として、まだ外へ送ってよいかを答える（Issue #65。`.claude/hooks/owner-guard.mjs` が聞く）。
+ * 鍵は `/claim` と同じ（`X-Factory-Claim-Key`。無ければ `Authorization: Bearer`）。
+ * 本文は `{ "session_id": "...", "env_session_id": "<任意>" }`。`/claim` で名乗った session_id で引く（読むだけ。番は動かさない）。
+ * 答えは `{ "owner": "current" | "stale" | "unknown" }`（いずれも 200）。
+ */
+export async function handleOwner(request: Request, env: Env): Promise<Response> {
+  const keyFailure = await checkKey(env.ROUTINE_CLAIM_KEY, credential(request, CLAIM_KEY_HEADER));
+  if (keyFailure) return rejectJson("認められません", 401, keyFailure);
+  const raw = await readJson(request);
+  const input = parseOwnerInput(raw);
+  if (!input) return badInput(raw);
+  const owner = await env.DIRECTOR.getByName(DIRECTOR_NAME).owner(input.sessionIds);
+  return json({ owner });
 }

@@ -1,0 +1,314 @@
+#!/usr/bin/env node
+// 古い回のセッションに、外へ送る前に自分で降りさせる（Issue #65）。PreToolUse の Bash で動く。
+// 入力（session_id・tool_name・tool_input.command）と、断り方（hookSpecificOutput.permissionDecision の "deny" と終了コード 2）は
+// https://code.claude.com/docs/en/hooks.md による。終了コード 2 なら、JSON が読めなくても標準エラーを理由にして断られる。
+//
+// 外へ送るコマンド（git push・PR を作る・変える gh・書き込みの gh api）のときだけ、係の `POST /owner` に聞く。
+// stale なら断る。current・unknown・環境変数が無い・係に届かない・答えが遅い（2 秒）なら通す（係の仕事ではないセッションを止めない）。
+
+import { realpathSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+
+const TIMEOUT_MS = 2_000;
+const SESSION_ID = /^[A-Za-z0-9_.:-]{1,200}$/;
+const MAX_DEPTH = 3;
+
+export const DENY_REASON =
+  "この回は古い（係が回を進めた）。何も送らずに終える。push・PR の作成と変更・/done をしない。";
+
+/** PR を作る・変える `gh pr` の動作 */
+const PR_WRITES = new Set(["create", "edit", "merge", "ready", "close", "reopen", "comment", "review"]);
+/** 前に付いても、後ろのコマンドをそのまま動かす語（後ろを見る） */
+const WRAPPERS = new Set([
+  "command",
+  "builtin",
+  "exec",
+  "nohup",
+  "time",
+  "timeout",
+  "env",
+  "sudo",
+  "nice",
+]);
+/** 値を 1 つ取る git の全体の選択肢 */
+const GIT_VALUE_OPTIONS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"]);
+/** 値を 1 つ取る gh の全体の選択肢 */
+const GH_VALUE_OPTIONS = new Set(["-R", "--repo", "--hostname"]);
+/** 本文を付ける gh api の選択肢（-X が無ければ POST になる） */
+const GH_API_BODY = /^(-f|-F|--field|--raw-field|--input)(=|$)|^-[fF]./;
+
+/**
+ * シェルのコマンドを、単純なコマンドの語の並びに分ける。ヒアドキュメントの中身も、行ごとのコマンドとして見る
+ * （多めに見つけても、係に 1 回聞くだけで、断るのは stale のときだけ。見落とすほうを避ける）。引用符（' と "）・\ の逃がしを解く。
+ * ; & | 改行 ( ) と、"…" の中でも動く $( と ` は区切りにする（置き換えの中のコマンドも 1 つのコマンドとして見る）。
+ * '…' の中は区切らない（シェルは動かさない）。シェルの完全な読み手ではない（外へ送る語を見つけるための目安）。
+ * @param {string} text
+ * @returns {string[][]}
+ */
+export function splitCommands(text) {
+  const commands = [];
+  // 開いている $( … )・` … `・( … ) と、開く前の引用符（閉じたら戻す）
+  const open = [];
+  let words = [];
+  let word = "";
+  let inWord = false;
+  let quote = null;
+  const endWord = () => {
+    if (inWord) words.push(word);
+    word = "";
+    inWord = false;
+  };
+  const endCommand = () => {
+    endWord();
+    if (words.length > 0) commands.push(words);
+    words = [];
+  };
+  const enter = (close) => {
+    endCommand();
+    open.push({ close, quote });
+    quote = null;
+  };
+  const leave = () => {
+    endCommand();
+    quote = open.pop()?.quote ?? null;
+    inWord = quote !== null;
+  };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quote === "'") {
+      if (c === "'") quote = null;
+      else word += c;
+    } else if (c === "`") {
+      if (open.at(-1)?.close === "`") leave();
+      else enter("`");
+    } else if (c === "$" && text[i + 1] === "(") {
+      enter(")");
+      i++;
+    } else if (quote === '"') {
+      if (c === '"') quote = null;
+      else if (c === "\\" && i + 1 < text.length) word += text[++i];
+      else word += c;
+    } else if (c === "'" || c === '"') {
+      quote = c;
+      inWord = true;
+    } else if (c === "\\" && i + 1 < text.length) {
+      if (text[i + 1] !== "\n") {
+        word += text[i + 1];
+        inWord = true;
+      }
+      i++;
+    } else if (c === "(") {
+      enter(")");
+    } else if (c === ")") {
+      if (open.at(-1)?.close === ")") leave();
+      else endCommand();
+    } else if (";&|\n".includes(c)) {
+      endCommand();
+    } else if (c === " " || c === "\t") {
+      endWord();
+    } else {
+      word += c;
+      inWord = true;
+    }
+  }
+  endCommand();
+  return commands;
+}
+
+/** コマンドの頭に来る、シェルの予約語（後ろのコマンドを見る） */
+const RESERVED = new Set(["if", "then", "else", "elif", "while", "until", "do", "{", "!"]);
+/** 包む語ごとの、値を 1 つ取る選択肢 */
+const WRAPPER_VALUE_OPTIONS = {
+  env: new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]),
+  timeout: new Set(["-s", "--signal", "-k", "--kill-after"]),
+  nice: new Set(["-n", "--adjustment"]),
+  sudo: new Set(["-u", "--user", "-g", "--group", "-C", "-D", "--chdir"]),
+};
+
+/** 前に付く変数の代入（X=1）・予約語（then・do など）・包む語（env・nohup など。その選択肢と値も）を外す */
+function unwrap(words) {
+  let i = 0;
+  while (i < words.length) {
+    const w = words[i];
+    const name = w.replace(/^.*\//, "");
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) || RESERVED.has(w)) i++;
+    else if (WRAPPERS.has(name)) {
+      const valued = WRAPPER_VALUE_OPTIONS[name] ?? new Set();
+      i++;
+      while (i < words.length && words[i].startsWith("-")) i += valued.has(words[i]) ? 2 : 1;
+      // timeout は、選択肢の後に時間を 1 つ取る
+      if (name === "timeout") i++;
+    } else break;
+  }
+  return words.slice(i);
+}
+
+/** 値を取る選択肢を飛ばして、最初の選択肢でない語の位置を返す（無ければ -1） */
+function firstArg(words, from, valueOptions) {
+  for (let i = from; i < words.length; i++) {
+    const w = words[i];
+    if (valueOptions.has(w)) i++;
+    else if (!w.startsWith("-")) return i;
+  }
+  return -1;
+}
+
+function isGhApiWrite(args) {
+  let method = null;
+  let body = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "-X" || a === "--method") method = (args[++i] ?? "").toUpperCase();
+    else if (a.startsWith("--method=")) method = a.slice(9).toUpperCase();
+    else if (a.startsWith("-X")) method = a.slice(2).toUpperCase();
+    else if (GH_API_BODY.test(a)) body = true;
+  }
+  if (method !== null) return method !== "GET" && method !== "HEAD";
+  const endpoint = args.find((a) => !a.startsWith("-"));
+  return body || endpoint === "graphql";
+}
+
+/**
+ * 1 つの単純なコマンドが、外へ送るものか。
+ * git push・gh pr の create/edit/merge/ready/close/reopen/comment/review・書き込みの gh api（-X が GET 以外、
+ * -X 無しで -f/-F/--field/--raw-field/--input がある、graphql）。bash -c・sh -c・eval の中も見る。
+ * @param {string[]} raw
+ * @param {number} depth
+ */
+function isOutwardCommand(raw, depth) {
+  const words = unwrap(raw);
+  if (words.length === 0) return false;
+  const name = words[0].replace(/^.*\//, "");
+  if (name === "git") {
+    const i = firstArg(words, 1, GIT_VALUE_OPTIONS);
+    return i >= 0 && words[i] === "push";
+  }
+  if (name === "gh") {
+    const i = firstArg(words, 1, GH_VALUE_OPTIONS);
+    if (i < 0) return false;
+    if (words[i] === "api") return isGhApiWrite(words.slice(i + 1));
+    if (words[i] !== "pr") return false;
+    const j = firstArg(words, i + 1, GH_VALUE_OPTIONS);
+    return j >= 0 && PR_WRITES.has(words[j]);
+  }
+  if (depth >= MAX_DEPTH) return false;
+  if (["bash", "sh", "zsh", "dash"].includes(name)) {
+    const c = words.indexOf("-c");
+    return c > 0 && c + 1 < words.length && isOutward(words[c + 1], depth + 1);
+  }
+  if (name === "eval") return isOutward(words.slice(1).join(" "), depth + 1);
+  return false;
+}
+
+/**
+ * コマンドの文字列が、外へ送るコマンドを含むか。語が引数や文字列の中にあるだけ（echo "git push"、
+ * git commit -m "git push する"、grep 'gh pr create'）は含まない。$(…)・`…`・bash -c "…" の中で動くものは含む。
+ * @param {string} command
+ */
+export function isOutward(command, depth = 0) {
+  if (typeof command !== "string" || command.length === 0) return false;
+  return splitCommands(command).some((words) => isOutwardCommand(words, depth));
+}
+
+/**
+ * 係に聞くセッションの ID（フックの入力の session_id と、環境変数 CLAUDE_CODE_SESSION_ID）。形が合わないものは使わない
+ * @param {any} input
+ * @param {Record<string, string | undefined>} env
+ */
+export function ownerBody(input, env) {
+  const fromInput = SESSION_ID.test(input?.session_id ?? "") ? input.session_id : undefined;
+  const fromEnv = SESSION_ID.test(env.CLAUDE_CODE_SESSION_ID ?? "")
+    ? env.CLAUDE_CODE_SESSION_ID
+    : undefined;
+  const first = fromInput ?? fromEnv;
+  if (!first) return null;
+  return fromEnv && fromEnv !== first
+    ? { session_id: first, env_session_id: fromEnv }
+    : { session_id: first };
+}
+
+async function ask(send, url, key, body) {
+  try {
+    const res = await send(`${url.replace(/\/+$/, "")}/owner`, {
+      method: "POST",
+      // 鍵は口ごとのヘッダで送る（同じホストへの Authorization には、プロキシが別の鍵を差し込むことがある）
+      headers: { "content-type": "application/json", "x-factory-claim-key": key },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      redirect: "error",
+    });
+    if (!res?.ok) return { error: `係が ${res?.status ?? "?"} で答えました` };
+    const owner = (await res.json())?.owner;
+    return ["current", "stale", "unknown"].includes(owner)
+      ? { owner }
+      : { error: "係の答えの形が合いません" };
+  } catch (error) {
+    const timedOut = error?.name === "TimeoutError" || error?.name === "AbortError";
+    return { error: timedOut ? "係の答えが遅いです" : "係に届きません" };
+  }
+}
+
+/**
+ * フックの判定。外へ送らないコマンド・環境変数が無いときは、係に聞かない。
+ * @param {any} input フックの標準入力の JSON
+ * @param {{ env?: Record<string, string | undefined>, send?: (url: string, init: any) => Promise<any> }} deps
+ * @returns {Promise<{ decision: "pass" | "deny", asked: boolean, note?: string }>}
+ */
+export async function decide(input, deps = {}) {
+  const env = deps.env ?? process.env;
+  const send = deps.send ?? fetch;
+  if (input?.tool_name !== "Bash" || !isOutward(input?.tool_input?.command)) {
+    return { decision: "pass", asked: false };
+  }
+  const { FACTORY_WORKER_URL: url, FACTORY_CLAIM_KEY: key } = env;
+  if (!url || !key) return { decision: "pass", asked: false };
+  const body = ownerBody(input, env);
+  if (!body) return { decision: "pass", asked: false, note: "セッションの ID が無いので、係に聞かずに通します" };
+  const answer = await ask(send, url, key, body);
+  if (answer.error) return { decision: "pass", asked: true, note: `${answer.error}。通します` };
+  return { decision: answer.owner === "stale" ? "deny" : "pass", asked: true };
+}
+
+/** 断るときの標準出力（PreToolUse の決まりの JSON） */
+export function denyOutput() {
+  return {
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: DENY_REASON,
+    },
+  };
+}
+
+async function readInput() {
+  let raw = "";
+  for await (const chunk of process.stdin) raw += chunk;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+async function main() {
+  const result = await decide(await readInput());
+  if (result.note) process.stderr.write(`owner-guard: ${result.note}\n`);
+  if (result.decision !== "deny") return 0;
+  process.stdout.write(`${JSON.stringify(denyOutput())}\n`);
+  process.stderr.write(`${DENY_REASON}\n`);
+  return 2;
+}
+
+/** node で直に動かされたか（シンボリックリンク・符号化の要る文字のあるパスでも合うよう、実体のパスの URL で比べる） */
+function isMain() {
+  try {
+    return import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
+  } catch {
+    return false;
+  }
+}
+
+if (isMain()) {
+  const code = await main().catch(() => 0);
+  process.exit(code);
+}

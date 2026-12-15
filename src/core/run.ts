@@ -38,7 +38,7 @@ export function outcomeFits(job: Job, outcome: DoneOutcome): boolean {
 export type ClaimInput = { issue: number; run: number; sessionId?: string };
 
 /** セッションの ID の形（英数字と `_`・`-`・`.`・`:`。200 文字まで） */
-const SESSION_ID = /^[A-Za-z0-9_.:-]{1,200}$/;
+export const SESSION_ID = /^[A-Za-z0-9_.:-]{1,200}$/;
 
 /** `/done` の本文（合言葉はヘッダで受ける） */
 export type DoneInput = { issue: number; run: number; outcome: DoneOutcome };
