@@ -17,6 +17,7 @@ import {
   noticeResult,
   parseSlackUsers,
   SLACK_MAX_ATTEMPTS,
+  slackUsersBroken,
   type SlackNotice,
   type SlackVerdict,
   slackError,
@@ -39,10 +40,11 @@ const CALL_TIMEOUT_MS = 30_000;
 const REPOSITORY = /^[\w.-]+\/[\w.-]+$/;
 
 /**
- * 知らせが読む設定。SLACK_BOT_TOKEN（秘密の値）と GITHUB_READ_TOKEN は任意なので、生成した Env の型には無い。
- * SLACK_USERS・SLACK_DIGEST_CHANNEL・GITHUB_REPOSITORY は、仮の値（空）の型になるので、文字列として読み直す
+ * 知らせが読む設定。SLACK_BOT_TOKEN・SLACK_USERS・SLACK_DIGEST_CHANNEL（どれも秘密の値。利用者・チャンネルの ID とログイン名を
+ * public のリポジトリに書かないため）と GITHUB_READ_TOKEN は任意なので、生成した Env の型には無い。
+ * GITHUB_REPOSITORY は、仮の値（空）の型になるので、文字列として読み直す
  */
-export type SlackEnv = Omit<Env, "SLACK_USERS" | "SLACK_DIGEST_CHANNEL" | "GITHUB_REPOSITORY"> & {
+export type SlackEnv = Omit<Env, "GITHUB_REPOSITORY"> & {
   SLACK_USERS?: string;
   SLACK_DIGEST_CHANNEL?: string;
   GITHUB_REPOSITORY?: string;
@@ -266,9 +268,14 @@ async function readIssue(env: SlackEnv, issue: number, attempts: number, d: Slac
   return (meta ? { kind: "ok", meta } : { kind: "fatal" }) as IssueRead;
 }
 
+/** DM の受け手が、送る前に指揮に聞く口（テストで、別の名前の指揮に差し替える） */
+export type NoticeDirector = { isHumanEntry(issue: number, id: string): Promise<boolean> };
+
 /**
  * 人の番に入った Issue の DM（Issue #71）。
  * - 影・トークン（SLACK_BOT_TOKEN）が無いときは、Slack も GitHub も呼ばず、送るはずだった中身（宛先の種類・Issue・理由）だけを残す。
+ * - 送る前に指揮に聞き、その入りがもう今の人の番でない（人の番から出た・入り直した）なら送らない（skipped: left）。
+ * - SLACK_USERS が設定の誤り（読めない JSON・形の合わない組）なら送らない（skipped: bad-slack-users）。
  * - GitHub の Issue を読み、対応する人（担当者。いなければ作った人）を決める。SLACK_USERS に対応の無い人には送らない。
  * - 宛先ごとに 1 通・1 行。行の id（知らせの ID と宛先）で、配り直しでも 2 通にしない。
  * - 429 は Retry-After を待って受け直す。5xx・通信の失敗は間を空けて受け直す。受け直しの上限であきらめる。
@@ -278,6 +285,7 @@ async function handleDm(
   notice: DmNotice,
   env: SlackEnv,
   d: SlackDeps,
+  director: NoticeDirector,
 ): Promise<void> {
   const base = { id: notice.id, kind: "dm" as const, issue: notice.issue, reason: notice.reason };
   const skip = async (detail: string) => {
@@ -287,6 +295,11 @@ async function handleDm(
   if (isShadow(env.DIRECTOR_MODE)) return skip("not-live");
   const token = env.SLACK_BOT_TOKEN;
   if (!token) return skip("no-token");
+  if (slackUsersBroken(env.SLACK_USERS)) {
+    console.error("SLACK_USERS が読めません（設定の誤り）。DM を送りません");
+    return skip("bad-slack-users");
+  }
+  if (!(await director.isHumanEntry(notice.issue, notice.id))) return skip("left");
   const read = await readIssue(env, notice.issue, message.attempts, d);
   if (read.kind === "retry") {
     if (message.attempts >= SLACK_MAX_ATTEMPTS) return skip("github");
@@ -352,9 +365,10 @@ async function handleDigest(
 export async function handleSlackBatch(
   batch: MessageBatch<unknown>,
   env: SlackEnv,
-  deps: Partial<SlackDeps> = {},
+  deps: Partial<SlackDeps> & { director?: NoticeDirector } = {},
 ): Promise<void> {
   const d = { ...defaultDeps(), ...deps };
+  const director = deps.director ?? env.DIRECTOR.getByName(DIRECTOR_NAME);
   for (const message of batch.messages) {
     const notice = message.body;
     if (!isSlackNotice(notice)) {
@@ -363,9 +377,25 @@ export async function handleSlackBatch(
       continue;
     }
     try {
-      if (notice.kind === "dm") await handleDm(message, notice, env, d);
+      if (notice.kind === "dm") await handleDm(message, notice, env, d, director);
       else await handleDigest(message, notice, env, d);
     } catch (error) {
+      // D1・指揮に届かない。受け直しの上限なら、キューが黙って捨てる前に、何を捨てたかをログに残して受け取る
+      // （D1 に書けないので、記録はログだけになる。配るときはマイグレーションを先に当てる）
+      if (message.attempts >= SLACK_MAX_ATTEMPTS) {
+        console.error(
+          "知らせをあきらめました（D1・指揮に届かない）",
+          JSON.stringify({
+            kind: notice.kind,
+            id: notice.id,
+            issue: notice.kind === "dm" ? notice.issue : null,
+            count: notice.kind === "digest" ? notice.count : null,
+          }),
+          error,
+        );
+        message.ack();
+        continue;
+      }
       console.error("知らせを処理できませんでした", message.id, error);
       message.retry({ delaySeconds: DEFAULT_RETRY_AFTER_SECONDS });
     }

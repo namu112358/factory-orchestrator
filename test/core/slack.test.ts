@@ -23,6 +23,7 @@ import {
   parseSlackUsers,
   SLACK_MAX_ATTEMPTS,
   slackError,
+  slackUsersBroken,
   type HumanEntry,
   type IssueMeta,
 } from "../../src/core/slack.ts";
@@ -33,7 +34,6 @@ const REPO = "test-owner/test-repo";
 
 describe("知らせる理由", () => {
   it("係が人の番に移した理由は、知らせる理由に直す", () => {
-    assert.equal(humanReason("blocked"), "answer");
     assert.equal(humanReason("done:blocked"), "answer");
     assert.equal(humanReason("done:failed"), "help");
     assert.equal(humanReason("check-halted"), "help");
@@ -49,6 +49,7 @@ describe("知らせる理由", () => {
   });
 
   it("人が自分で人の番に移したときは知らせない", () => {
+    assert.equal(humanReason("blocked"), null);
     assert.equal(humanReason("unready"), null);
     assert.equal(humanReason("unrefine"), null);
     assert.equal(humanReason("hold"), null);
@@ -79,6 +80,15 @@ describe("設定の読み方", () => {
     assert.equal(parseSlackUsers(undefined).size, 0);
     assert.equal(parseSlackUsers("{").size, 0);
     assert.equal(parseSlackUsers('["U0AAAAAAA"]').size, 0);
+  });
+
+  it("SLACK_USERS の設定の誤り（読めない・object でない・形の合わない組）を見分ける", () => {
+    assert.equal(slackUsersBroken(undefined), false);
+    assert.equal(slackUsersBroken(""), false);
+    assert.equal(slackUsersBroken(JSON.stringify({ alice: "U0AAAAAAA" })), false);
+    assert.equal(slackUsersBroken("{"), true);
+    assert.equal(slackUsersBroken("[]"), true);
+    assert.equal(slackUsersBroken(JSON.stringify({ alice: "alice" })), true);
   });
 
   it("SLACK_DIGEST_CHANNEL は、チャンネルの ID の形のときだけ使う", () => {

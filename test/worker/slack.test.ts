@@ -13,6 +13,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   digestId,
+  SLACK_MAX_ATTEMPTS,
   type DigestNotice,
   type DmNotice,
   type SlackNotice,
@@ -24,6 +25,7 @@ import {
   runDigest,
   SLACK_POST_URL,
   SLACK_QUEUE_NAME,
+  type NoticeDirector,
   type SlackEnv,
 } from "../../src/slack.ts";
 
@@ -87,13 +89,17 @@ let delivery = 0;
 const send = (stub: Stub, issue: number, event: Parameters<Stub["receive"]>[0]["event"]) =>
   stub.receive({ deliveryId: `d-${++delivery}`, issue, event });
 
-/** 待ちを経て AI の番にし、問いで止めて人の番にする */
-async function toAnswerWait(stub: Stub, issue: number, t: number) {
+/** 待ちを経て AI の番にし、PR を出して外の番にし、チェックが止まって（係が）人の番にする（理由は「助けが要る」） */
+async function toHelpWait(stub: Stub, issue: number, t: number) {
   await setClock(stub, t);
   await send(stub, issue, { type: "ready", at: t });
+  await send(stub, issue, { type: "pr-opened", at: t + 1 });
   await setClock(stub, t + MIN);
-  await send(stub, issue, { type: "blocked", at: t + MIN });
+  await send(stub, issue, { type: "check-halted", at: t + MIN });
 }
+
+/** 受け手が聞く指揮の代わり（その入りはいつも今の人の番。受け手だけを確かめるとき） */
+const alwaysCurrent = { isHumanEntry: async () => true };
 
 /** 偽の Slack と偽の GitHub。Slack への POST と GitHub の読みを数え、決めた答えを返す */
 class FakeSlack {
@@ -136,7 +142,13 @@ class FakeSlack {
 
 let messageSeq = 0;
 /** 知らせのキューの受け手に 1 つの batch を渡し、受け取り・受け直しの結果を返す */
-async function deliver(fake: FakeSlack, bodies: SlackNotice[], workerEnv: SlackEnv, attempts = 1) {
+async function deliver(
+  fake: FakeSlack,
+  bodies: SlackNotice[],
+  workerEnv: SlackEnv,
+  attempts = 1,
+  director: NoticeDirector = alwaysCurrent,
+) {
   const messages = bodies.map((body) => ({
     id: `m-${++messageSeq}`,
     timestamp: new Date(),
@@ -155,7 +167,7 @@ async function deliver(fake: FakeSlack, bodies: SlackNotice[], workerEnv: SlackE
     });
   }
   const ctx = createExecutionContext();
-  await handleSlackBatch(batch, workerEnv, { fetch: fake.fetch, now: () => T0 });
+  await handleSlackBatch(batch, workerEnv, { fetch: fake.fetch, now: () => T0, director });
   const result = await getQueueResult(batch, ctx);
   return {
     ...result,
@@ -176,25 +188,23 @@ const rows = async (where: string, ...binds: unknown[]) =>
 describe("人の番に入ったときの DM", () => {
   it("人の番に入ると、DM の知らせが 1 つ送られ、宛先に 1 通届く（本文は入れない）", async () => {
     const { stub, box } = await liveDirector();
-    await toAnswerWait(stub, 101, T0);
+    await toHelpWait(stub, 101, T0);
     expect(box.notices).toEqual([
-      { kind: "dm", id: expect.any(String), issue: 101, reason: "answer", pr: null },
+      { kind: "dm", id: expect.any(String), issue: 101, reason: "help", pr: null },
     ]);
     // 番の移りとラベルの写しは、知らせと別に進む
     expect((await stub.snapshot()).find((s) => s.issue === 101)?.turn).toBe("human");
-    expect(box.actions.some((a) => a.type === "label" && a.add.includes("needs:answer"))).toBe(
-      true,
-    );
+    expect(box.actions.some((a) => a.type === "label" && a.add.includes("needs:help"))).toBe(true);
 
     const fake = new FakeSlack();
     fake.issue(101, { assignees: ["Alice"] });
-    const result = await deliver(fake, box.notices, slackEnv());
+    const result = await deliver(fake, box.notices, slackEnv(), 1, stub);
     expect(result.explicitAcks).toHaveLength(1);
     expect(fake.posts).toHaveLength(1);
     expect(fake.posts[0].channel).toBe("U0AAAAAAA");
     expect(fake.posts[0].auth).toBe(`Bearer ${TOKEN}`);
     expect(fake.posts[0].text).toContain("#101 題 101");
-    expect(fake.posts[0].text).toContain("問いへの答え待ち");
+    expect(fake.posts[0].text).toContain("助けが要る");
     expect(fake.posts[0].text).toContain("https://github.com/test-owner/test-repo/issues/101");
     expect(fake.posts[0].text).not.toContain("本文");
     const id = box.notices[0].id;
@@ -203,7 +213,7 @@ describe("人の番に入ったときの DM", () => {
         kind: "dm",
         issue: 101,
         slack_id: "U0AAAAAAA",
-        reason: "answer",
+        reason: "help",
         result: "sent",
         http_status: 200,
         attempts: 1,
@@ -215,37 +225,91 @@ describe("人の番に入ったときの DM", () => {
     const { stub, box } = await liveDirector();
     await setClock(stub, T0);
     await send(stub, 102, { type: "ready", at: T0 });
-    const blocked = {
+    await send(stub, 102, { type: "pr-opened", at: T0 + 1 });
+    const halted = {
       deliveryId: "same-102",
       issue: 102,
-      event: { type: "blocked" as const, at: T0 + MIN },
+      event: { type: "check-halted" as const, at: T0 + MIN },
     };
-    await stub.receive(blocked);
-    await stub.receive(blocked);
+    await stub.receive(halted);
+    await stub.receive(halted);
     expect(box.notices).toHaveLength(1);
 
     const fake = new FakeSlack();
     fake.issue(102, { author: "bob" });
-    await deliver(fake, [box.notices[0], box.notices[0]], slackEnv());
-    await deliver(fake, box.notices, slackEnv(), 2);
+    await deliver(fake, [box.notices[0], box.notices[0]], slackEnv(), 1, stub);
+    await deliver(fake, box.notices, slackEnv(), 2, stub);
     expect(fake.posts.map((p) => p.channel)).toEqual(["U0BBBBBBB"]);
   });
 
   it("人の番から出て、また入ると 2 通め", async () => {
     const { stub, box } = await liveDirector();
-    await toAnswerWait(stub, 103, T0);
+    const fake = new FakeSlack();
+    fake.issue(103, { assignees: ["alice"] });
+    await toHelpWait(stub, 103, T0);
+    await deliver(fake, box.notices, slackEnv(), 1, stub);
     await setClock(stub, T0 + 2 * MIN);
     await send(stub, 103, { type: "resume", auto: true, ready: true, at: T0 + 2 * MIN });
     expect((await stub.snapshot()).find((s) => s.issue === 103)?.turn).not.toBe("human");
+    // 直しの回の間に PR が閉じた: 係がまた人の番にする
     await setClock(stub, T0 + 3 * MIN);
-    await send(stub, 103, { type: "blocked", at: T0 + 3 * MIN });
+    await send(stub, 103, { type: "pr-closed", at: T0 + 3 * MIN });
     expect(box.notices).toHaveLength(2);
     expect(box.notices[0].id).not.toBe(box.notices[1].id);
-
-    const fake = new FakeSlack();
-    fake.issue(103, { assignees: ["alice"] });
-    await deliver(fake, box.notices, slackEnv());
+    expect(box.notices[1].reason).toBe("pr-closed");
+    await deliver(fake, [box.notices[1]], slackEnv(), 1, stub);
     expect(fake.posts).toHaveLength(2);
+  });
+
+  it("人の番から出た後に届いた古い知らせは送らず、left として残す", async () => {
+    const { stub, box } = await liveDirector();
+    await toHelpWait(stub, 114, T0);
+    await setClock(stub, T0 + 2 * MIN);
+    await send(stub, 114, { type: "resume", auto: true, ready: true, at: T0 + 2 * MIN });
+    const fake = new FakeSlack();
+    fake.issue(114, { assignees: ["alice"] });
+    const result = await deliver(fake, box.notices, slackEnv(), 1, stub);
+    expect(result.explicitAcks).toHaveLength(1);
+    expect(fake.posts).toEqual([]);
+    expect(fake.githubReads).toBe(0);
+    expect(await rows("id = ?", box.notices[0].id)).toEqual([
+      expect.objectContaining({ result: "skipped", detail: "left" }),
+    ]);
+  });
+
+  it("人が needs:answer を付けて人の番にしたときは知らせない", async () => {
+    const { stub, box } = await liveDirector();
+    await setClock(stub, T0);
+    await send(stub, 115, { type: "ready", at: T0 });
+    await send(stub, 115, { type: "blocked", at: T0 + MIN });
+    expect((await stub.snapshot()).find((s) => s.issue === 115)?.turn).toBe("human");
+    expect(box.notices).toEqual([]);
+  });
+
+  it("SLACK_USERS が読めないときは、設定の誤りとして残し、送らない", async () => {
+    const fake = new FakeSlack();
+    fake.issue(116, { assignees: ["alice"] });
+    const notice: DmNotice = { kind: "dm", id: "n-116", issue: 116, reason: "help", pr: null };
+    await deliver(fake, [notice], slackEnv({ SLACK_USERS: "{alice: U0AAAAAAA" }));
+    expect(fake.posts).toEqual([]);
+    expect(await rows("id = ?", "n-116")).toEqual([
+      expect.objectContaining({ result: "skipped", detail: "bad-slack-users" }),
+    ]);
+  });
+
+  it("指揮・D1 に届かないまま受け直しの上限になったら、受け取って終える（キューに積み続けない）", async () => {
+    const fake = new FakeSlack();
+    const notice: DmNotice = { kind: "dm", id: "n-117", issue: 117, reason: "help", pr: null };
+    const broken = {
+      isHumanEntry: async () => {
+        throw new Error("指揮に届かない（試験）");
+      },
+    };
+    const early = await deliver(fake, [notice], slackEnv(), 1, broken);
+    expect(early.retryMessages).toHaveLength(1);
+    const last = await deliver(fake, [notice], slackEnv(), SLACK_MAX_ATTEMPTS, broken);
+    expect(last.explicitAcks).toHaveLength(1);
+    expect(fake.posts).toEqual([]);
   });
 
   it("人が自分で人の番に移したとき（needs:help を付けた）は知らせない", async () => {
@@ -344,22 +408,20 @@ describe("人の番に入ったときの DM", () => {
         notified++;
       };
     });
-    await toAnswerWait(stub, 110, T0);
+    await toHelpWait(stub, 110, T0);
     expect(notified).toBe(0);
     expect(await rows("issue = ? AND kind = 'dm'", 110)).toEqual([
-      expect.objectContaining({ reason: "answer", result: "skipped", detail: "not-live" }),
+      expect.objectContaining({ reason: "help", result: "skipped", detail: "not-live" }),
     ]);
   });
 
   it("知らせのキューに渡せなくても、番の移り・起動・ラベルの写しは進み、知らせは後で渡し直す", async () => {
     const { stub, box } = await liveDirector();
     box.failNotify = true;
-    await toAnswerWait(stub, 111, T0);
+    await toHelpWait(stub, 111, T0);
     expect((await stub.snapshot()).find((s) => s.issue === 111)?.turn).toBe("human");
     expect(box.actions.some((a) => a.type === "fire")).toBe(true);
-    expect(box.actions.some((a) => a.type === "label" && a.add.includes("needs:answer"))).toBe(
-      true,
-    );
+    expect(box.actions.some((a) => a.type === "label" && a.add.includes("needs:help"))).toBe(true);
     expect(box.notices).toEqual([]);
     // ほかの Issue は、知らせが渡せない間も起動する
     await setClock(stub, T0 + 2 * MIN);
@@ -371,7 +433,7 @@ describe("人の番に入ったときの DM", () => {
     // 渡せるようになったら、次の書き込みで渡す
     box.failNotify = false;
     await send(stub, 112, { type: "heartbeat", run: 1, at: T0 + 3 * MIN });
-    expect(box.notices).toEqual([expect.objectContaining({ issue: 111, reason: "answer" })]);
+    expect(box.notices).toEqual([expect.objectContaining({ issue: 111, reason: "help" })]);
   });
 
   it("Slack が落ちていても、受け手は受け直すだけで、指揮には触れない", async () => {
@@ -408,9 +470,9 @@ describe("毎時のまとめ", () => {
 
   it("人ごとにまとめ、人の中は古い順。同じ時間帯は 1 通", async () => {
     const { stub } = await liveDirector();
-    await toAnswerWait(stub, 201, T0 + 2 * HOUR);
-    await toAnswerWait(stub, 202, T0);
-    await toAnswerWait(stub, 203, T0 + HOUR);
+    await toHelpWait(stub, 201, T0 + 2 * HOUR);
+    await toHelpWait(stub, 202, T0);
+    await toHelpWait(stub, 203, T0 + HOUR);
     const { sent, env: cronEnv } = capture();
     const metas = [meta(201, ["alice"]), meta(202, ["alice"]), meta(203, ["bob"])].map((m) => ({
       issue: m.number,
@@ -450,10 +512,10 @@ describe("毎時のまとめ", () => {
 
   it("対応の要る Issue が 0 件なら出さない（人の番から出た Issue・閉じた Issue は入れない）", async () => {
     const { stub } = await liveDirector();
-    await toAnswerWait(stub, 211, T0);
+    await toHelpWait(stub, 211, T0);
     await setClock(stub, T0 + 2 * MIN);
     await send(stub, 211, { type: "resume", auto: true, ready: true, at: T0 + 2 * MIN });
-    await toAnswerWait(stub, 212, T0);
+    await toHelpWait(stub, 212, T0);
     const { sent, env: cronEnv } = capture();
     const run = await runDigest(
       cronEnv,

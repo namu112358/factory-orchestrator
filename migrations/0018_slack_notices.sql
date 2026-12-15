@@ -15,7 +15,7 @@ CREATE TABLE slack_notices (
   result TEXT CHECK (result IN ('sent', 'skipped', 'retry', 'gave-up')),
                                      -- sent: 送った・skipped: 送らなかった（detail に理由）・retry: 遅らせてやり直す・
                                      -- gave-up: あきらめた（やり直しても無駄な答え・受け直しの上限）。NULL: 送っている途中
-  detail TEXT,                       -- skipped の理由（not-live・no-token・no-slack-user・no-channel・closed・github）
+  detail TEXT,                       -- skipped の理由（not-live・no-token・left・bad-slack-users・no-slack-user・no-channel・closed・github）
   http_status INTEGER,               -- 最後に受けた Slack の応答の状態（呼ばなかった・通信の失敗は NULL）
   slack_error TEXT,                  -- Slack の答えの error の語（無ければ NULL）
   attempts INTEGER NOT NULL DEFAULT 0, -- Slack を呼んだ回数

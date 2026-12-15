@@ -4,10 +4,11 @@ Issue が人の番に入ったら、対応する人に DM を送ります。1 �
 
 ## 仕組み
 
-- 対応する人は、Issue の担当者（assignees）です。いなければ、Issue を作った人です。GitHub のログイン名と Slack の利用者の ID の対応は、変数 `SLACK_USERS` で持ちます。対応の無い人には DM を送らず、まとめの中ではログイン名のまま出します。
+- 対応する人は、Issue の担当者（assignees）です。いなければ、Issue を作った人です。GitHub のログイン名と Slack の利用者の ID の対応は、秘密の値 `SLACK_USERS` で持ちます。対応の無い人には DM を送らず、まとめの中ではログイン名のまま出します。
 - **DM**: 指揮（`src/director.ts`）が番を人の番に移すと、その「入り」を指揮の台帳（`human_entries`）に書き、知らせの依頼を知らせのキュー（`routines-metrics-slack`）に渡します（先に台帳、あとで外へ）。キューに渡せなくても、番の移り・起動・ラベルの写しは止めず、次の書き込みかアラームで渡し直します。受け手（`src/slack.ts`）は、GitHub の Issue を 1 件読んで宛先を決め、`chat.postMessage` で送ります。
   - 入りごとに ID を付け、宛先ごとに D1 の 1 行（`slack_notices`）で送ったかを持つので、配り直しでも 2 通になりません。人の番から出て、また入ると、新しい ID でもう 1 通送ります。
-  - 知らせるのは、係が人の番に移したときです（問いへの答え待ち・助けが要る・期限切れが続いた・起動できなかった・PR が閉じた・Approve 待ち・対話のセッションで進める）。人が自分で人の番に移したとき（着手の合図を崩した・`refine` を外した・`needs:help` を付けた）は知らせません。
+  - 知らせるのは、係が人の番に移したときです（Routine が問いで止めた・助けが要る（直しの回数の上限を含む）・期限切れが続いた・起動できなかった・PR が閉じた・Approve 待ち・対話のセッションで進める）。人が自分で人の番に移したとき（着手の合図を崩した・`refine` を外した・`needs:answer` か `needs:help` を付けた）は知らせません。
+  - 受け手は、送る前に指揮へ「その入りが、まだ今の人の番か」を聞きます。人の番から出た・入り直した後に届いた古い知らせは送らず、`left` として残します。
 - **毎時のまとめ**: 毎時の Cron の突き合わせが読んだ、開いている Issue の一覧（題・担当者・作った人。API を余計に呼ばない）と、指揮の人の番の一覧から、人ごとのまとめ（メンション・件数・番号・題・理由・人の番に入ってからの時間。古い順）を作り、知らせのキューに渡します。0 件なら出しません。まとめの ID は時間帯で決まるので、同じ時間帯に 2 通出しません。突き合わせが GitHub を読めなかった回（トークンが無いときも）は出しません。
 - 文面に入れるのは、Issue の番号・題・理由・Issue と PR の URL だけです（本文・コードは入れない。題の `<`・`>`・`&` は逃がし、メンションを効かせない）。
 - Slack が 429 を返したら `Retry-After` を待って受け直します。5xx・通信の失敗は間を空けて受け直します。やり直しても無駄な答え（`channel_not_found`・`not_in_channel`・`invalid_auth` など）と、受け直しの上限（20 回）では、あきらめて D1 に残します。
@@ -17,19 +18,19 @@ Issue が人の番に入ったら、対応する人に DM を送ります。1 �
 
 1 通を 1 行に残します。文面・題・トークンは残しません。
 
-| 列            | 中身                                                                                             |
-| ------------- | ------------------------------------------------------------------------------------------------ |
-| `kind`        | `dm`・`digest`                                                                                   |
-| `issue`       | DM の Issue の番号                                                                               |
-| `count`       | まとめの件数                                                                                     |
-| `slack_id`    | 宛先の Slack の ID（DM は利用者・まとめはチャンネル。送らなかったときは NULL）                   |
-| `reason`      | DM の理由（`answer`・`help`・`expired`・`fire`・`pr-closed`・`approve`・`interactive`・`other`） |
-| `result`      | `sent`・`skipped`・`retry`・`gave-up`（NULL は送っている途中）                                   |
-| `detail`      | `skipped` の理由（`not-live`・`no-token`・`no-slack-user`・`no-channel`・`closed`・`github`）    |
-| `http_status` | 最後に受けた Slack の応答の状態                                                                  |
-| `slack_error` | Slack の答えの `error` の語                                                                      |
-| `attempts`    | Slack を呼んだ回数                                                                               |
-| `at`          | 結果が決まった時刻                                                                               |
+| 列            | 中身                                                                                                                     |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `kind`        | `dm`・`digest`                                                                                                           |
+| `issue`       | DM の Issue の番号                                                                                                       |
+| `count`       | まとめの件数                                                                                                             |
+| `slack_id`    | 宛先の Slack の ID（DM は利用者・まとめはチャンネル。送らなかったときは NULL）                                           |
+| `reason`      | DM の理由（`answer`・`help`・`expired`・`fire`・`pr-closed`・`approve`・`interactive`・`other`）                         |
+| `result`      | `sent`・`skipped`・`retry`・`gave-up`（NULL は送っている途中）                                                           |
+| `detail`      | `skipped` の理由（`not-live`・`no-token`・`left`・`bad-slack-users`・`no-slack-user`・`no-channel`・`closed`・`github`） |
+| `http_status` | 最後に受けた Slack の応答の状態                                                                                          |
+| `slack_error` | Slack の答えの `error` の語                                                                                              |
+| `attempts`    | Slack を呼んだ回数                                                                                                       |
+| `at`          | 結果が決まった時刻                                                                                                       |
 
 ## 持ち主がすること
 
@@ -41,19 +42,23 @@ Issue が人の番に入ったら、対応する人に DM を送ります。1 �
    ```
 
 3. まとめを出すチャンネルに App を招きます（チャンネルで `/invite @<App の名前>`）。
-4. `wrangler.jsonc` の `vars` に、次の 2 つを入れます（秘密ではない）。
+4. 次の 2 つも、秘密の値として入れます（`npx wrangler secret put <名前>`）。人のログイン名と Slack の ID を、public のリポジトリ（`wrangler.jsonc`）に書かないためです。
 
-   | 変数                   | 形                                                                  | 例（作り物）                    |
-   | ---------------------- | ------------------------------------------------------------------- | ------------------------------- |
-   | `SLACK_USERS`          | GitHub のログイン名 → Slack の利用者の ID の JSON（文字列で入れる） | `"{\"octocat\":\"U0123ABCD\"}"` |
-   | `SLACK_DIGEST_CHANNEL` | まとめを出すチャンネルの ID（`C` か `G` で始まる。名前ではなく ID） | `"C0123ABCD"`                   |
+   | 名前                   | 形                                                                  | 例（作り物）              |
+   | ---------------------- | ------------------------------------------------------------------- | ------------------------- |
+   | `SLACK_USERS`          | GitHub のログイン名 → Slack の利用者の ID の JSON                   | `{"octocat":"U0123ABCD"}` |
+   | `SLACK_DIGEST_CHANNEL` | まとめを出すチャンネルの ID（`C` か `G` で始まる。名前ではなく ID） | `C0123ABCD`               |
+
+   `SLACK_USERS` が JSON として読めない・形の合わない組があるときは、DM を送らず `bad-slack-users` として残します（設定を直す）。
 
    利用者の ID は、Slack のプロフィールの「︙」→「メンバー ID をコピー」で、チャンネルの ID はチャンネルの詳細の下にあります。
 
 5. 知らせのキューを作ります: `npx wrangler queues create routines-metrics-slack`。
-6. D1 のマイグレーション（`0018_slack_notices.sql`）を当ててから、Worker をデプロイします。
+6. D1 のマイグレーション（`0018_slack_notices.sql`）を当ててから、Worker をデプロイします（順を逆にすると、表が無い間の知らせは受け直しの上限の後に捨てられ、Worker のログにだけ残ります）。
 
 DM の宛先を決めるために、受け手は GitHub の Issue を 1 件読みます（`GITHUB_READ_TOKEN`。無ければ `GITHUB_WRITE_TOKEN`）。毎時のまとめは、突き合わせ（`GITHUB_READ_TOKEN` が要る）が読んだ一覧を使います。
+
+D1 か指揮に届かない状態が受け直しの上限（20 回）まで続いた知らせは、D1 に書けないので、Worker のログ（「知らせをあきらめました」と、種類・ID・Issue・件数）にだけ残して受け取ります。
 
 ## 確かめ方
 

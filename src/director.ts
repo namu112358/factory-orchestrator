@@ -457,6 +457,7 @@ export class Director extends DurableObject<Env> {
         at INTEGER
       );
       -- 指揮が見た PR の版（D1 の pr_revisions の seq・run・最初に見た時刻を、ここで 1 度だけ決める）
+      -- 指揮が見た PR の版（D1 の pr_revisions の seq・run・最初に見た時刻を、ここで 1 度だけ決める）
       -- 人の番の入り（Issue #71）。人の番にいる Issue ごとに 1 行。人の番に入るたびに作り直し、出たら消す。
       -- id: 入りごとの ID（DM の知らせの ID。配り直しでも同じ）・reason: 知らせる理由（core/slack.ts。NULL は知らせない）・
       -- since: 入った時刻（指揮の時計）・pr: 入った時の Issue の PR（無ければ NULL）・
@@ -1575,6 +1576,22 @@ export class Director extends DurableObject<Env> {
       )
       .toArray()
       .map((r) => ({ issue: r.issue, reason: r.reason, since: r.since }));
+  }
+
+  /**
+   * その入り（id）が、まだ人の番の今の入りか（Issue #71。DM の受け手が送る前に聞く）。人の番から出た・入り直した後の古い知らせは送らない
+   */
+  async isHumanEntry(issue: number, id: string): Promise<boolean> {
+    return (
+      this.sql
+        .exec(
+          `SELECT 1 FROM human_entries h JOIN issues i ON i.issue = h.issue
+           WHERE h.issue = ? AND h.id = ? AND i.turn = 'human'`,
+          issue,
+          id,
+        )
+        .toArray().length > 0
+    );
   }
 
   /** 影でないときに、DM の知らせを送る口（中身は slack.ts の sendNotices。テストで差し替える） */

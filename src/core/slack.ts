@@ -21,7 +21,6 @@ export type HumanReason =
   | "other";
 
 const HUMAN_REASONS: Record<string, HumanReason | null> = {
-  blocked: "answer",
   "done:blocked": "answer",
   "done:failed": "help",
   "check-halted": "help",
@@ -35,7 +34,10 @@ const HUMAN_REASONS: Record<string, HumanReason | null> = {
   "pr-closed": "pr-closed",
   "review-passed": "approve",
   "done:refined-interactive": "interactive",
-  // 人が自分で人の番に移した（着手の合図を崩した・refine を外した・needs:help を付けた）。本人が知っているので知らせない
+  // 人が自分で人の番に移した（着手の合図を崩した・refine を外した・needs:answer か needs:help を付けた）。本人が知っているので知らせない。
+  // blocked は、ラベルの出来事（係の書き込みのこだまは指揮が受け流す）と突き合わせ（GitHub に付いていた needs:answer）からだけ来る。
+  // Routine が問いで止めたときは done:blocked
+  blocked: null,
   unready: null,
   unrefine: null,
   hold: null,
@@ -70,7 +72,7 @@ const SLACK_USER = /^[UW][A-Z0-9]{2,}$/;
 const SLACK_CHANNEL = /^[CG][A-Z0-9]{2,}$/;
 
 /**
- * 変数 SLACK_USERS（GitHub のログイン名 → Slack の利用者の ID の JSON。例: `{"octocat":"U0123ABCD"}`）を読む。
+ * 秘密の値 SLACK_USERS（GitHub のログイン名 → Slack の利用者の ID の JSON。例: `{"octocat":"U0123ABCD"}`）を読む。
  * ログイン名は小文字にそろえる。形の合わない組・読めない JSON は捨てる（読めなければ空）
  */
 export function parseSlackUsers(text: string | undefined): Map<string, string> {
@@ -91,7 +93,25 @@ export function parseSlackUsers(text: string | undefined): Map<string, string> {
   return users;
 }
 
-/** 変数 SLACK_DIGEST_CHANNEL がチャンネルの ID の形なら返す（無い・形が合わなければ null） */
+/**
+ * SLACK_USERS が設定の誤りか（空でなく、JSON の object として読めない・形の合わない組がある）。
+ * 誤りのときは、対応の無い人と分けて記録する（設定を直す手がかり）
+ */
+export function slackUsersBroken(text: string | undefined): boolean {
+  if (!text) return false;
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    return true;
+  }
+  if (typeof json !== "object" || json === null || Array.isArray(json)) return true;
+  return Object.entries(json).some(
+    ([login, id]) => login.length === 0 || typeof id !== "string" || !SLACK_USER.test(id),
+  );
+}
+
+/** 秘密の値 SLACK_DIGEST_CHANNEL がチャンネルの ID の形なら返す（無い・形が合わなければ null） */
 export function digestChannel(text: string | undefined): string | null {
   const value = text?.trim() ?? "";
   return SLACK_CHANNEL.test(value) ? value : null;
