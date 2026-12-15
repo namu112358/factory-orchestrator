@@ -247,11 +247,41 @@ export function revisionOf(fact: PrFact): RevisionKey | null {
 }
 
 /**
- * 版を積んだ回。その commit を最初に見たときに、Issue の今の回が AI の番で取られていれば、その回。それ以外は null
- * （Issue を引けない・指揮の知らない Issue・待ちや外の番・取られる前）
+ * `/done` を受けた後も、その回が積んだ版として数える長さ。Routine は commit を送ってすぐに `/done` を呼ぶ
+ * （docs/jobs/fix.md の 7）ので、PR の出来事（opened・synchronize）の Webhook は `/done` の後に届くことが多い
  */
-export function revisionRun(state: IssueState | null): number | null {
-  return state !== null && state.turn === "ai" && state.claimed ? state.run : null;
+export const REVISION_GRACE_MS = 10 * 60_000;
+
+/** 回の終わり（`/done` を受けた回・終わり方・受けた時刻） */
+export type RunDone = { run: number; outcome: string; at: number };
+
+/** 版を積む終わり方（PR を作った・直して送った） */
+const PUSHING_OUTCOMES = new Set(["pr-created", "fixed"]);
+
+/**
+ * 版を積んだ回。その commit を最初に見た（seenAt）ときに、
+ * 1. Issue の今の回が AI の番で取られていれば、その回。
+ * 2. そうでなくても、Issue の今の回が `pr-created`・`fixed` で終わり、その `/done` から REVISION_GRACE_MS の内なら、その回
+ *    （Routine が送った commit の Webhook が `/done` の後に届いた。次の回が始まっていれば数えない）。
+ * それ以外は null（Issue を引けない・指揮の知らない Issue・取られる前・人が後から積んだ commit）
+ */
+export function revisionRun(
+  state: IssueState | null,
+  done: RunDone | null = null,
+  seenAt = 0,
+): number | null {
+  if (state === null) return null;
+  if (state.turn === "ai" && state.claimed) return state.run;
+  if (
+    done !== null &&
+    done.run === state.run &&
+    PUSHING_OUTCOMES.has(done.outcome) &&
+    seenAt >= done.at &&
+    seenAt - done.at <= REVISION_GRACE_MS
+  ) {
+    return done.run;
+  }
+  return null;
 }
 
 /**
@@ -291,6 +321,7 @@ const IMPORTANT = /^\[!(?:IMPORTANT|CAUTION|WARNING)\]/i;
 
 /**
  * Pullfrog のレビューの本文から、止める指摘と止めない指摘の件数を数える（本文は残さない）。
+ * 止める指摘の件数は、本文の頭の要約の行の数で近く数えたもの（行の指摘そのものは数えない。下の書式）。
  * 書式（このリポジトリの PR の本物のレビューを見て決めた）:
  * - 本文は、頭の引用（`> `）で始まる。1 行めが `✅`・`ℹ️` なら、止める指摘は 0。
  *   `[!IMPORTANT]`（`CAUTION`・`WARNING` も）なら、止める指摘がある。指摘そのものは行の指摘（P1 など）に書かれ、本文には、

@@ -13,6 +13,7 @@ import {
   prFact,
   reviewerKind,
   revisionOf,
+  REVISION_GRACE_MS,
   revisionRun,
 } from "../../src/core/pulls.ts";
 import { initialState } from "../../src/core/turn.ts";
@@ -329,6 +330,26 @@ describe("revisionRun・isCurrentPull（台帳の決まり）", () => {
     assert.equal(revisionRun(state({ turn: "ai", run: 2, claimed: false })), null);
     assert.equal(revisionRun(state({ turn: "outside", run: 2, claimed: true })), null);
     assert.equal(revisionRun(null), null);
+  });
+
+  it("回が pr-created・fixed で終わった後 10 分の内に見た commit は、その回の版（Webhook が /done の後に届く）", () => {
+    const outside = state({ turn: "outside", run: 2, claimed: false });
+    const fixed = { run: 2, outcome: "fixed", at: T };
+    assert.equal(revisionRun(outside, fixed, T + 1000), 2);
+    assert.equal(revisionRun(outside, fixed, T + REVISION_GRACE_MS), 2);
+    assert.equal(
+      revisionRun(outside, fixed, T + REVISION_GRACE_MS + 1),
+      null,
+      "後から積んだ commit",
+    );
+    assert.equal(revisionRun(outside, fixed, T - 1), null, "/done より前は 1 で決まる");
+    assert.equal(revisionRun(outside, { ...fixed, outcome: "blocked" }, T + 1000), null);
+    assert.equal(
+      revisionRun(state({ turn: "outside", run: 3 }), fixed, T + 1000),
+      null,
+      "次の回が始まっている",
+    );
+    assert.equal(revisionRun(outside, { run: 2, outcome: "pr-created", at: T }, T + 1000), 2);
   });
 
   it("閉じた PR より番号の大きい開いた PR があれば、今の PR ではない", () => {

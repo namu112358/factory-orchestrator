@@ -48,7 +48,8 @@ CREATE TABLE pr_revisions (
   sha TEXT NOT NULL,
   seq INTEGER NOT NULL,              -- この PR の何番めの版か（1 から。指揮が見た順）
   issue INTEGER,                     -- Issue（引けなければ NULL）
-  run INTEGER,                       -- この版を積んだ回（最初に見たときに、Issue の今の回が AI の番で取られていれば、その回。ほかは NULL）
+  run INTEGER,                       -- この版を積んだ回（最初に見たときに、Issue の今の回が AI の番で取られていれば、その回。
+                                     -- その回が pr-created・fixed で終わった後 10 分の内も、その回。ほかは NULL。src/core/pulls.ts の revisionRun）
   additions INTEGER,                 -- この版での PR の差分の大きさ（pull_request の出来事で分かったときだけ）
   deletions INTEGER,
   changed_files INTEGER,
@@ -82,7 +83,8 @@ CREATE TABLE reviews (
   reviewer TEXT,                     -- 書き手のログイン名
   reviewer_kind TEXT NOT NULL CHECK (reviewer_kind IN ('pullfrog', 'human', 'other')),
   state TEXT,                        -- approved・changes_requested・commented（小文字）
-  blocking_count INTEGER,            -- 止める指摘の数（Pullfrog だけ。読めない書式・ほかの書き手は NULL）
+  blocking_count INTEGER,            -- 止める指摘の数の近い値（Pullfrog だけ。本文の頭の要約の行の数で数える。行の指摘（P1 など）
+                                     -- そのものは数えないので、要約 1 行に 2 つの指摘がまとまるとずれる。読めない書式・ほかの書き手は NULL）
   nonblocking_count INTEGER,         -- 止めない指摘の数（同じ）
   parsed INTEGER CHECK (parsed IN (0, 1)), -- 1: 本文の書式を読めた・0: 読めない（件数は NULL）・NULL: 数えない書き手
   submitted_at INTEGER

@@ -28,6 +28,7 @@ import {
   type PrFact,
   type PullFact,
   type ReviewFact,
+  type RunDone,
 } from "./core/pulls.ts";
 import { combineOwner, ownerOf, type OwnerAnswer, type OwnerClaim } from "./core/owner.ts";
 import {
@@ -1202,7 +1203,7 @@ export class Director extends DurableObject<Env> {
       revision = {
         seq: seq + 1,
         issue,
-        run: revisionRun(issue === null ? null : this.load(issue)),
+        run: issue === null ? null : revisionRun(this.load(issue), this.lastDone(issue), seenAt),
         first_seen_at: seenAt,
       };
       this.sql.exec(
@@ -1228,6 +1229,19 @@ export class Director extends DurableObject<Env> {
       changedFiles: sized?.changedFiles ?? null,
       firstSeenAt: revision.first_seen_at,
     });
+  }
+
+  /** Issue のいちばん新しい、終わりを受けた回（版を積んだ回を決めるのに使う。core の revisionRun） */
+  private lastDone(issue: number): RunDone | null {
+    const row = this.sql
+      .exec<{ run: number; outcome: string; done_at: number }>(
+        `SELECT run, outcome, done_at FROM claims
+         WHERE issue = ? AND outcome IS NOT NULL AND done_at IS NOT NULL
+         ORDER BY run DESC LIMIT 1`,
+        issue,
+      )
+      .toArray()[0];
+    return row ? { run: row.run, outcome: row.outcome, at: row.done_at } : null;
   }
 
   private loadPull(

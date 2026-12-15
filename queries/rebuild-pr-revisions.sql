@@ -9,10 +9,12 @@
 --   2. first_seen_at は、その版の出来事を最初に受けた時刻。seq は、PR ごとに first_seen_at の順（同じなら配送の ID の順）。
 --      指揮は受け口が受けた時刻で決めるので、同じ値になる（受け口が受けた順と、指揮が処理した順が違うときだけ、seq がずれうる）。
 --   3. 差分の大きさは、その版の pull_request の出来事のうち、受けた時刻がいちばん後のもの。
---   4. run（版を積んだ回）は、指揮の台帳が無いので記録から近い値を出す: その Issue で、最初に見た時刻までに取られた
---      （routine_claims の claimed = 1）いちばん新しい回で、その時刻より前に、その回の AI の番を出た移り
---      （turn_transitions の from_turn = 'ai'。processed_at で比べる）が無いもの。ほかは NULL。
---      指揮は「最初に見たときに、Issue の今の回が AI の番で取られていれば」で決める。同じミリ秒の前後は見分けない。
+--   4. run（版を積んだ回）は、指揮の台帳が無いので記録から近い値を出す（指揮の決め方は src/core/pulls.ts の revisionRun）:
+--      a. その Issue で、最初に見た時刻までに取られた（routine_claims の claimed = 1）いちばん新しい回で、その時刻より前に、
+--         その回の AI の番を出た移り（turn_transitions の from_turn = 'ai'。processed_at で比べる）が無いもの。
+--      b. a が無ければ、最初に見た時刻の前 10 分（REVISION_GRACE_MS）の内に pr-created・fixed で受けた /done
+--         （routine_dones の accepted）の回で、その時刻までに、もっと新しい回への移りが無いもの。
+--      ほかは NULL。同じミリ秒の前後は見分けない。
 --   5. 時刻は UNIX 時刻のミリ秒。
 WITH facts AS (
   SELECT
@@ -62,7 +64,7 @@ SELECT
   r.sha,
   ROW_NUMBER() OVER (PARTITION BY r.pr ORDER BY r.first_seen_at, r.first_delivery) AS seq,
   r.issue,
-  (
+  COALESCE((
     SELECT c.run FROM routine_claims AS c
     WHERE c.issue = r.issue AND c.claimed = 1 AND c.received_at <= r.first_seen_at
       AND NOT EXISTS (
@@ -71,7 +73,16 @@ SELECT
           AND t.processed_at < r.first_seen_at
       )
     ORDER BY c.received_at DESC LIMIT 1
-  ) AS run,
+  ), (
+    SELECT d.run FROM routine_dones AS d
+    WHERE d.issue = r.issue AND d.result = 'accepted' AND d.outcome IN ('pr-created', 'fixed')
+      AND d.received_at <= r.first_seen_at AND r.first_seen_at - d.received_at <= 600000
+      AND NOT EXISTS (
+        SELECT 1 FROM turn_transitions AS t
+        WHERE t.issue = d.issue AND t.run > d.run AND t.processed_at <= r.first_seen_at
+      )
+    ORDER BY d.received_at DESC LIMIT 1
+  )) AS run,
   s.additions,
   s.deletions,
   s.changed_files,

@@ -192,19 +192,20 @@ describe("起票 → 実装 → PR → チェックが落ちる → 直し → �
     const fix = await f.claim(issue, 2, "session-fix");
     expect(fix).toMatchObject({ claimed: true, job: "fix" });
 
-    // 直しの Routine が commit を積んだ（synchronize は番の出来事にならないが、版として残る）
+    // 直しの Routine が commit を送り、すぐに fixed で終えた（docs/jobs/fix.md の 7）。synchronize の Webhook は
+    // fixed の後に届く（番の出来事にならないが、版として残り、/done の後 10 分の内なので直しの回の版になる）
     await f.advanceWorking(f.now + 10 * MIN, [[issue, 2]]);
     const pull = f.github.pulls.find((p) => p.number === pr);
     if (pull) pull.sha = SHA2;
+    expect(await f.done(issue, 2, "fixed", fix.token as string)).toBe(200);
+    expect(await f.stateOf(issue)).toMatchObject({ turn: "outside", run: 2, claimed: false });
     await f.webhook(
-      pullEvent(issue, pr, "synchronize", f.now, {
+      pullEvent(issue, pr, "synchronize", f.now + 2000, {
         sha: SHA2,
         size: [130, 9, 6],
         created: openedAt,
       }),
     );
-    expect(await f.done(issue, 2, "fixed", fix.token as string)).toBe(200);
-    expect(await f.stateOf(issue)).toMatchObject({ turn: "outside", run: 2 });
 
     // 頭の commit で両方が通る → Ready → マージ
     await f.advance(5 * MIN);
