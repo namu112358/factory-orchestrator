@@ -2,6 +2,7 @@ import { createScheduledController, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { DONE_LABELS } from "../../src/core/reconcile.ts";
 import { MAX_FORWARD_ATTEMPTS } from "../../src/core/retry.ts";
 import type { TurnEvent } from "../../src/core/types.ts";
 import { DIRECTOR_NAME } from "../../src/director.ts";
@@ -181,7 +182,10 @@ describe("毎時の突き合わせ", () => {
 
     const result = await runReconcile(reconcileEnv, Date.now(), github.fetcher);
     expect(result.findings).toEqual([]);
-    expect(result.apiCalls, "Issue の 1 ページと PR の 1 ページ").toBe(2);
+    expect(
+      result.apiCalls,
+      "Issue の 1 ページと PR の 1 ページと、閉じた Issue をラベルごとに 1 ページ（#97）",
+    ).toBe(2 + DONE_LABELS.length);
     const runId = await recordReconcile(env, Date.now(), Date.now(), result, NO_FORWARD);
     expect(await director().snapshot()).toEqual(before);
     const fixes = await env.DB.prepare("SELECT COUNT(*) AS n FROM reconcile_fixes WHERE run_id = ?")
@@ -193,7 +197,14 @@ describe("毎時の突き合わせ", () => {
     )
       .bind(runId)
       .first();
-    expect(run).toEqual({ status: "ok", api_calls: 2, issues: 2, prs: 0, fixes: 0, records: 0 });
+    expect(run).toEqual({
+      status: "ok",
+      api_calls: 2 + DONE_LABELS.length,
+      issues: 2,
+      prs: 0,
+      fixes: 0,
+      records: 0,
+    });
   });
 
   it("外の番は、CI の結論を読んで、失敗していても記録だけにする（巻き戻さない）", async () => {
@@ -310,7 +321,10 @@ describe("毎時の突き合わせ", () => {
     expect((await stateOf(2511))?.turn, "開いているので閉じない").toBe("outside");
     expect((await stateOf(2512))?.turn).toBe("done");
     expect((await stateOf(2513))?.turn, "読めなければ閉じない").toBe("outside");
-    expect(result.apiCalls, "一覧 2 回と読み直し 3 回").toBe(5);
+    expect(
+      result.apiCalls,
+      "一覧 2 回と読み直し 3 回と、閉じた Issue をラベルごとに 1 ページ（#97）",
+    ).toBe(5 + DONE_LABELS.length);
   });
 
   it("読み直しが上限に当たったら、その回を諦める", async () => {
@@ -533,10 +547,11 @@ describe("毎時の突き合わせの既定の fetch", () => {
     expect(result.status).toBe("ok");
     expect(
       calls.map((c) => new URL(c).pathname),
-      "Issue の 1 ページと PR の 1 ページ",
+      "Issue の 1 ページと PR の 1 ページと、閉じた Issue をラベルごとに 1 ページ（#97）",
     ).toEqual([
       "/repos/example-owner/example-repo/issues",
       "/repos/example-owner/example-repo/pulls",
+      ...DONE_LABELS.map(() => "/repos/example-owner/example-repo/issues"),
     ]);
   });
 });
