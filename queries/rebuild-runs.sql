@@ -2,7 +2,7 @@
 --
 -- 何が分かるか:
 --   指揮が書いた runs と同じ形の行。`INSERT OR REPLACE INTO runs SELECT * FROM (この問い合わせ)` の形で使う。
---   migrations/0018_runs.sql は、この問い合わせ（WITH から最後まで）で、今ある記録から runs を埋める。
+--   migrations/0019_runs.sql は、この問い合わせ（WITH から最後まで）で、今ある記録から runs を埋める。
 --
 -- 前提（指揮の決め方は src/director.ts の runStatements と src/core/runs.ts の runEnd）:
 --   1. 回の行は、次のどれかがある回: 起動の依頼（director_actions の fire。影の間のものも）・起動した試み

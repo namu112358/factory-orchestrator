@@ -216,7 +216,7 @@ export async function handleOtlpLogs(request: Request, env: OtlpEnv): Promise<Re
     for (const h of heartbeats) {
       statements.push(inboxStatement(env, h.deliveryId, h.turn, receivedAt));
     }
-    // セッションの行は、記録を入れた後に otel_events から書き直す（マイグレーション 0018 の前の D1 には表が無い）
+    // セッションの行は、記録を入れた後に otel_events から書き直す（マイグレーション 0019 の前の D1 には表が無い）
     if (column === "run") statements.push(...sessionIds.map((id) => sessionStatement(env, id)));
     await runInBatches(env, statements);
   });

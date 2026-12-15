@@ -33,7 +33,7 @@ export function runEnd(before: TurnRun, after: TurnRun, reason: string): RunEnd 
 }
 
 /**
- * D1 の誤りが、マイグレーション 0018（migrations/0018_runs.sql）を当てる前の表に、新しい列・表で書こうとしたものか。
+ * D1 の誤りが、マイグレーション 0019（migrations/0019_runs.sql）を当てる前の表に、新しい列・表で書こうとしたものか。
  * Worker を先に配り、マイグレーションを後で当てる間（短い間）だけ起きる。受け口は、回の列を round にして書き直す（src/run-column.ts）。
  */
 export function beforeRunsMigration(message: string): boolean {

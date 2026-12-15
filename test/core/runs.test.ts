@@ -54,7 +54,7 @@ describe("runEnd（番の移りで終わった回）", () => {
   });
 });
 
-describe("beforeRunsMigration（マイグレーション 0018 の前の D1 か）", () => {
+describe("beforeRunsMigration（マイグレーション 0019 の前の D1 か）", () => {
   it("run の列・runs と sessions の表が無いという誤りだけを見分ける", () => {
     assert.equal(
       beforeRunsMigration("D1_ERROR: table otel_events has no column named run: SQLITE_ERROR"),

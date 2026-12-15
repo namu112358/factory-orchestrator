@@ -6,7 +6,7 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import migration from "../../migrations/0018_runs.sql?raw";
+import migration from "../../migrations/0019_runs.sql?raw";
 import rebuildRuns from "../../queries/rebuild-runs.sql?raw";
 import rebuildSessions from "../../queries/rebuild-sessions.sql?raw";
 import { PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME, START_DEADLINE_MS } from "../../src/core/rules.ts";
@@ -500,7 +500,7 @@ describe("sessions（セッションの表）と run_costs", () => {
 });
 
 describe("回の列を run にそろえた後も、外から届く round を受ける", () => {
-  it("マイグレーション 0018 の前の D1（列が round・sessions が無い）でも、受け口は落ちずに round の列へ書く", async () => {
+  it("マイグレーション 0019 の前の D1（列が round・sessions が無い）でも、受け口は落ちずに round の列へ書く", async () => {
     await env.DB.batch([
       env.DB.prepare("ALTER TABLE session_signals RENAME COLUMN run TO round"),
       env.DB.prepare("ALTER TABLE otel_events RENAME COLUMN run TO round"),
