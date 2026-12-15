@@ -1,42 +1,43 @@
-# Mergify の設定（Issue #51）。係（指揮）が進める PR を、CI と Pullfrog の合否が通ったら squash でマージする。
+# Mergify の設定（Issue #51・#76）。係（指揮）が進める PR を、CI と Pullfrog の合否が通ったら squash でマージする。
 # 実装の Routine は draft の PR を作る。頭の commit で両方が通ったら、係が Ready for Review にする。Mergify は draft を入れない。
 # マージは Mergify だけが行う。指揮は、マージされた出来事（pull_request の closed・merged）を受けて Issue を終わりにする。
-# チェックの名前は src/core/rules.ts の CI_CHECK_NAMES・PULLFROG_CHECK_NAME に合わせる（test/core/fix.test.ts が確かめる）。
+#
+# 列に入れる形（Issue #76）。pull_request_rules の queue の動作では、Mergify は列に入れなかった（「列に入れられる」と出るだけ）。
+# merge_protections_settings の auto_merge_conditions に合う PR を、Mergify が自分で列に入れる。列に入るのは、
+# queue_rules の queue_conditions にも合うときだけで、マージの前に merge_conditions を確かめ直す。
+#
 # 門を縛る（Issue #62 の A）。列に入れるのは、このリポジトリのブランチから出た PR（fork を除く）で、
 # 係の Routine が PR を作るアカウント（src/core/rules.ts の ROUTINE_PR_AUTHOR。今は持ち主のアカウント、本番では bot）が作ったものだけ。
 # Mergify の設定は変数を読めないので、アカウントは rules.ts と両方に書く（test/core/harden.test.ts が確かめる）。
-# チェックを付けた App までは、Mergify の条件では縛れない（check-success は名前だけを見る）。
-# App まで縛るのは、GitHub のルールセットの「必要なチェック」で、チェックごとに付ける App を選ぶ（持ち主の作業）。
+# チェックは、付けた App まで縛る（`@<App の slug>/<チェックの名前>`）。同じ名前のチェックを別の App が付けても数えない。
+# チェックの名前と Pullfrog の slug は src/core/rules.ts の CI_CHECK_NAMES・PULLFROG_CHECK_NAME・PULLFROG_APP_SLUG に合わせる
+# （test/core/fix.test.ts が確かめる）。CI の check は GitHub Actions（slug は github-actions）が付ける。
+merge_protections_settings:
+  auto_merge_conditions:
+    - base=probe/setup
+    - -draft
+    # 係の Routine が作る PR だけ（ブランチの名前で Issue に結ぶ。人の PR は人がマージする）
+    - head~=^claude/issue-
+    # このリポジトリのブランチから出た PR だけ（fork から同じ名前のブランチで出した PR を入れない）
+    - head-repo-full-name=namu112358/poc-routines-metrics-20261215
+    # 係の Routine が PR を作るアカウントが作った PR だけ
+    - author=namu112358
+
 queue_rules:
   - name: default
     merge_method: squash
     queue_conditions:
       - base=probe/setup
       - -draft
-      # 係の Routine が作る PR だけ（ブランチの名前で Issue に結ぶ。人の PR は人がマージする）
       - head~=^claude/issue-
-      # このリポジトリのブランチから出た PR だけ（fork から同じ名前のブランチで出した PR を入れない）
       - head-repo-full-name=namu112358/poc-routines-metrics-20261215
-      # 係の Routine が PR を作るアカウントが作った PR だけ
       - author=namu112358
-      - check-success=check
-      - check-success=pullfrog-approval
+      - check-success=@github-actions/check
+      - check-success=@pullfrog/pullfrog-approval
       # 人が変更を求めたレビューがあれば入れない
       - "#changes-requested-reviews-by=0"
     merge_conditions:
       - head-repo-full-name=namu112358/poc-routines-metrics-20261215
       - author=namu112358
-      - check-success=check
-      - check-success=pullfrog-approval
-
-pull_request_rules:
-  - name: 係の PR を、通ったらマージの待ち行列に入れる
-    conditions:
-      - base=probe/setup
-      - -draft
-      - head~=^claude/issue-
-      - head-repo-full-name=namu112358/poc-routines-metrics-20261215
-      - author=namu112358
-    actions:
-      queue:
-        name: default
+      - check-success=@github-actions/check
+      - check-success=@pullfrog/pullfrog-approval
