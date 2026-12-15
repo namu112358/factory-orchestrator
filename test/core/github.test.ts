@@ -18,10 +18,30 @@ const issuePayload = (action: string, label?: string, labels: string[] = []) => 
   ...(label ? { label: { name: label } } : {}),
   sender: { login: "someone" },
 });
-const prPayload = (action: string, ref: string, extra: Record<string, unknown> = {}) => ({
+/** このリポジトリ（PR の元）。PR の頭と元が同じリポジトリなら、このリポジトリのブランチから出た PR（fork は harden.test.ts） */
+const REPO = { id: 1, full_name: "owner/repo" };
+const prPayload = (
+  action: string,
+  ref: string,
+  extra: Record<string, unknown> = {},
+  headRepo: unknown = REPO,
+) => ({
   action,
-  pull_request: { number: 12, title: BODY, body: BODY, head: { ref }, ...extra },
+  pull_request: {
+    number: 12,
+    title: BODY,
+    body: BODY,
+    head: { ref, sha: "abc", repo: headRepo },
+    base: { ref: "probe/setup", repo: REPO },
+    ...extra,
+  },
   sender: { login: "someone" },
+});
+/** check_run の pull_requests の 1 つ（本物では repo に full_name が無く、id で比べる） */
+const checkPull = (ref: string, number = 12, headRepo: unknown = { id: REPO.id }) => ({
+  number,
+  head: { ref, repo: headRepo },
+  base: { ref: "probe/setup", repo: { id: REPO.id } },
 });
 const checkPayload = (
   conclusion: string | null,
@@ -33,14 +53,23 @@ const checkPayload = (
     name: "check",
     conclusion,
     output: { summary: BODY },
-    pull_requests: [{ number: 12, head: { ref } }],
+    pull_requests: [checkPull(ref)],
   },
   sender: { login: "ci-bot" },
 });
-const reviewPayload = (state: string, ref = "claude/issue-7-x") => ({
+const reviewPayload = (
+  state: string,
+  ref = "claude/issue-7-x",
+  review: Record<string, unknown> = {},
+  headRepo: unknown = REPO,
+) => ({
   action: "submitted",
-  review: { state, body: BODY },
-  pull_request: { number: 12, head: { ref } },
+  review: { state, body: BODY, author_association: "MEMBER", commit_id: "abc", ...review },
+  pull_request: {
+    number: 12,
+    head: { ref, sha: "abc", repo: headRepo },
+    base: { ref: "probe/setup", repo: REPO },
+  },
   sender: { login: "reviewer" },
 });
 
@@ -231,10 +260,7 @@ describe("toTurnEvent（GitHub の出来事 → 番の出来事）", () => {
 
   it("チェックが付いた PR のうち、Issue を引けた最初のものを使う", () => {
     const payload = checkPayload("failure");
-    payload.check_run.pull_requests = [
-      { number: 11, head: { ref: "feat/other" } },
-      { number: 12, head: { ref: "claude/issue-9-x" } },
-    ];
+    payload.check_run.pull_requests = [checkPull("feat/other", 11), checkPull("claude/issue-9-x")];
     assert.deepEqual(toTurnEvent("check_run", payload, T), {
       issue: 9,
       event: { type: "ci-failed", at: T },
@@ -255,10 +281,10 @@ describe("toTurnEvent（GitHub の出来事 → 番の出来事）", () => {
       ["issues", issuePayload("opened")],
       ["issues", { action: "labeled", label: { name: "status:ready" } }],
       ["pull_request", prPayload("opened", "feat/ingest")],
-      ["pull_request", prPayload("closed", "claude/issue-7-x", { merged: false })],
       ["pull_request", prPayload("synchronize", "claude/issue-7-x")],
       ["check_run", checkPayload("success")],
-      ["check_run", checkPayload("cancelled")],
+      ["check_run", checkPayload("neutral")],
+      ["check_run", checkPayload("skipped")],
       ["check_run", checkPayload(null, "claude/issue-7-x", "created")],
       ["check_run", checkPayload("failure", "feat/ingest")],
       ["pull_request_review", reviewPayload("approved")],
