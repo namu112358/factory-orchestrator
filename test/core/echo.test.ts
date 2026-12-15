@@ -66,7 +66,14 @@ describe("係の書き込みのこだまを、中身で見分ける（core/echo.
       label: "needs:answer",
       action: "labeled",
       until: T + 10_000,
+      fromAtMost: T + 10_000 - ECHO_SKEW_MS,
     });
+    // 縮めるのは、人の操作より前に書き始めた写しの覚えだけ（from は書き始めの ECHO_SKEW_MS 前）
+    const [before] = expectedChanges({ add: [], remove: ["needs:help"] }, T);
+    const [after] = expectedChanges({ add: [], remove: ["needs:help"] }, T + 20_000);
+    const cut = cutByOpposite({ label: "needs:help", action: "labeled" }, T + 10_000);
+    assert.equal(before.from <= cut.fromAtMost, true, "人の操作の前に書き始めた写しは縮める");
+    assert.equal(after.from <= cut.fromAtMost, false, "人の操作の後に書き始めた写しは縮めない");
     assert.equal(cutByOpposite({ label: "x", action: "labeled" }, T).action, "unlabeled");
   });
 

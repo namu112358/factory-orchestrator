@@ -55,16 +55,19 @@ export function echoUntil(at: number): number {
  * 人の操作として通した出来事（こだまでない）の後に、こだまと認める間を縮める覚え。
  * 同じラベルで向きの逆の操作が時刻 at に GitHub で起きたなら、まだこだまの来ていない係の変更は、それより前に起きている。
  * そこで、その向きの覚えの終わりを at までにする（こだまが遅れた・落ちたときに、人の付け直しを、こだまと取り違えない）。
- * 遅れて届く本物のこだまは、at より前に起きているので、縮めた後の間にまだ入る
+ * 遅れて届く本物のこだまは、at より前に起きているので、縮めた後の間にまだ入る。
+ * この理屈が成り立つのは、at より前に書き始めた写しの覚えだけ（from が fromAtMost 以下。from は書き始めの ECHO_SKEW_MS 前）。
+ * 書き始める前に起きた人の操作が、書き始めた後に届いたときは、その写しの覚えを縮めない
  */
 export function cutByOpposite(
   change: LabelChange,
   at: number,
-): { label: string; action: "labeled" | "unlabeled"; until: number } {
+): { label: string; action: "labeled" | "unlabeled"; until: number; fromAtMost: number } {
   return {
     label: change.label.toLowerCase(),
     action: change.action === "labeled" ? "unlabeled" : "labeled",
     until: at,
+    fromAtMost: at - ECHO_SKEW_MS,
   };
 }
 

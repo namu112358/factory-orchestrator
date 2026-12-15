@@ -1122,15 +1122,20 @@ export class Director extends DurableObject<Env> {
     return true;
   }
 
-  /** まだこだまの来ていない覚えのうち、ラベルと向きの合うものの終わりを、cut.until より後にしない（core の cutByOpposite） */
+  /**
+   * まだこだまの来ていない覚えのうち、ラベルと向きの合い、人の操作より前に書き始めたものの終わりを、cut.until より後にしない
+   * （core の cutByOpposite）
+   */
   private cutEchoes(issue: number, cut: ReturnType<typeof cutByOpposite>): void {
     this.sql.exec(
       `UPDATE echo_expected SET until_at = MIN(until_at, ?)
-       WHERE issue = ? AND matched_delivery IS NULL AND action = ? AND lower(label) = ?`,
+       WHERE issue = ? AND matched_delivery IS NULL AND action = ? AND lower(label) = ?
+         AND from_at <= ?`,
       cut.until,
       issue,
       cut.action,
       cut.label,
+      cut.fromAtMost,
     );
   }
 
