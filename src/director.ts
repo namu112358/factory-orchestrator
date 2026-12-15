@@ -10,7 +10,7 @@ import {
   type ReadyRequest,
 } from "./core/dispatch.ts";
 import { admit } from "./core/gate.ts";
-import { LABELS } from "./core/labels.ts";
+import { LABELS, OLD_LABELS } from "./core/labels.ts";
 import { checkOrder } from "./core/order.ts";
 import { combineOwner, ownerOf, type OwnerAnswer, type OwnerClaim } from "./core/owner.ts";
 import {
@@ -32,7 +32,16 @@ import {
 import { sameState } from "./core/step.ts";
 import { decide, initialState } from "./core/turn.ts";
 import type { Relabel } from "./core/reconcile.ts";
-import type { Action, IssueState, Job, Step, Turn, TurnEvent, Work } from "./core/types.ts";
+import type {
+  Action,
+  IssueState,
+  Job,
+  StatusLabel,
+  Step,
+  Turn,
+  TurnEvent,
+  Work,
+} from "./core/types.ts";
 import { sendActions } from "./dispatch.ts";
 
 /** 写しが待ちのラベル（status:ready か refine）を付けるものか */
@@ -719,12 +728,16 @@ export class Director extends DurableObject<Env> {
         // 書く前に番が動いて捨てられても、指揮の次の写しが旧ラベルを外す（番のラベルの写しは、旧ラベルも外す）
         const state = this.load(r.issue) ?? initialState(r.issue);
         const add = r.add.filter((l) => labelsFit(state, [l]));
+        // 付けられなかった新しいラベルの旧ラベルは、外さずに残す（人が付けた合図を黙って消さない。次の回に写し直す）
+        const dropped = r.add.filter((l) => !add.includes(l));
+        const remove = r.remove.filter((old) => !dropped.includes(OLD_LABELS[old] as StatusLabel));
+        if (add.length === 0 && remove.length === 0) return [];
         const action: Action = {
           type: "label",
           issue: r.issue,
           add,
-          remove: r.remove,
-          seq: this.nextLabelSeq(r.issue, waitLabel(r.add)),
+          remove,
+          seq: this.nextLabelSeq(r.issue, waitLabel(add)),
         };
         this.enqueue({
           kind: "action",

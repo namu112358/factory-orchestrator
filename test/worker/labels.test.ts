@@ -370,10 +370,18 @@ describe("旧ラベル（refine:auto・status:blocked-question・status:needs-hu
     // 6673: 指揮の知らない Issue に、人が旧ラベルを直に付けた（まだ番を持たない人の番として写す）
     f.github.addLabel(6673, "status:needs-human");
 
+    // 6674: まだ着手していない Issue の refine:auto と needs:answer（整えの待ちに入れられないので、refine:auto は外さずに残す）
+    f.github.addLabel(6674, "refine:auto");
+    f.github.addLabel(6674, "needs:answer");
+
     await f.advance(MIN);
-    expect((await f.cron()).relabeled).toEqual([6673]);
+    expect((await f.cron()).relabeled, "6674 は書くものが無いので送らない").toEqual([6673]);
     await f.pump();
     expect(f.github.labelsOf(6673)).toEqual(["needs:help"]);
+    expect(f.github.labelsOf(6674), "人が付けた整えの合図を消さない").toEqual([
+      "needs:answer",
+      "refine:auto",
+    ]);
 
     // 写した後は、もう頼まない
     await f.advance(MIN);
