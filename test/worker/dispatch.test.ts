@@ -92,18 +92,31 @@ async function deliver<T>(
   }));
   return { ids: messages.map((m) => m.id), ...result, retryMessages };
 }
-const fireBatch = (stub: Stub, fake: FakeFire, bodies: FireRequest[], attempts = 1) =>
+/** 受け手は、live のときだけ外へ出る（既定の env は影） */
+const liveEnv = { ...env, DIRECTOR_MODE: "live" } as unknown as Env;
+const fireBatch = (
+  stub: Stub,
+  fake: FakeFire,
+  bodies: FireRequest[],
+  attempts = 1,
+  workerEnv: Env = liveEnv,
+) =>
   deliver(
     FIRE_QUEUE_NAME,
     bodies,
-    (b) => handleFireBatch(b, env, { fetch: fake.fetch, director: stub }),
+    (b) => handleFireBatch(b, workerEnv, { fetch: fake.fetch, director: stub }),
     attempts,
   );
-const labelBatch = (fake: FakeGithub, bodies: LabelSync[], attempts = 1) =>
+const labelBatch = (
+  fake: FakeGithub,
+  bodies: LabelSync[],
+  attempts = 1,
+  workerEnv: Env = liveEnv,
+) =>
   deliver(
     GITHUB_SYNC_QUEUE_NAME,
     bodies,
-    (b) => handleGithubSyncBatch(b, env, { fetch: fake.fetch }),
+    (b) => handleGithubSyncBatch(b, workerEnv, { fetch: fake.fetch }),
     attempts,
   );
 
@@ -140,6 +153,12 @@ describe("起動の受け手（/fire）", () => {
     await runDurableObjectAlarm(stub);
     expect(await stateOf(stub, 2001)).toMatchObject({ turn: "ai", run: 1, expired: 0 });
 
+    // 待つ間に同じ依頼の 2 通めが届いても、/fire を呼ばずに、待ち終わりまで後へ回す
+    const copy = await fireBatch(stub, fake, [request]);
+    expect(copy.retryMessages).toEqual([{ msgId: copy.ids[0], delaySeconds: 1800 - 16 * 60 }]);
+    expect(fake.calls, "待つ間は呼ばない").toHaveLength(1);
+
+    await setClock(stub, t + 1800_000);
     const second = await fireBatch(stub, fake, [request], 2);
     expect(second.explicitAcks, "2 回めで起動して受け取る").toEqual(second.ids);
     expect(fake.calls).toHaveLength(2);
@@ -221,14 +240,19 @@ describe("起動の受け手（/fire）", () => {
 
   it("5xx が続くと間を空けて受け直し、決まった回数で起動をあきらめて人の番にする", async () => {
     const stub = newDirector();
-    await started(stub, 2005, Date.now());
+    let now = Date.now();
+    await started(stub, 2005, now);
     const fake = new FakeFire("server-error");
     const request: FireRequest = { issue: 2005, run: 1, job: "implement" };
 
     const delays: number[] = [];
     for (let attempt = 1; attempt < MAX_FIRE_FAILURES; attempt++) {
       const r = await fireBatch(stub, fake, [request], attempt);
-      delays.push(...r.retryMessages.map((m) => m.delaySeconds ?? 0));
+      const delay = r.retryMessages[0]?.delaySeconds ?? 0;
+      delays.push(delay);
+      // 遅らせた時間が過ぎてから受け直す（それより前は、待っている印で後へ回される）
+      now += delay * 1000;
+      await setClock(stub, now);
     }
     expect(delays, "30 秒から倍に延ばす").toEqual([30, 60, 120, 240]);
     expect((await stateOf(stub, 2005))?.turn).toBe("ai");
@@ -277,6 +301,38 @@ describe("起動の受け手（/fire）", () => {
     ]);
     expect(r.explicitAcks).toEqual(r.ids);
     expect(fake.calls).toHaveLength(0);
+  });
+});
+
+describe("影へ戻した後に届いた依頼", () => {
+  it("起動の依頼は /fire を呼ばずに受け取り、捨てたことを D1 に残す", async () => {
+    const stub = newDirector();
+    await started(stub, 2201, Date.now());
+    const fake = new FakeFire("ok");
+    const r = await fireBatch(stub, fake, [{ issue: 2201, run: 1, job: "implement" }], 3, env);
+    expect(r.explicitAcks).toEqual(r.ids);
+    expect(r.retryMessages).toEqual([]);
+    expect(fake.calls, "影なので外へ出ない").toHaveLength(0);
+    const rows = await env.DB.prepare(
+      "SELECT result, http_status FROM routine_fire_attempts WHERE issue = ?",
+    )
+      .bind(2201)
+      .all();
+    expect(rows.results).toEqual([{ result: "dropped-shadow", http_status: null }]);
+    expect(await stateOf(stub, 2201), "依頼の状態は変えない").toMatchObject({ turn: "ai", run: 1 });
+  });
+
+  it("ラベルの写しは GitHub に書かずに受け取る", async () => {
+    const github = new FakeGithub({ 2202: ["status:ready"] });
+    const r = await labelBatch(
+      github,
+      [{ issue: 2202, add: ["status:in-progress"], remove: ["status:ready"] }],
+      1,
+      env,
+    );
+    expect(r.explicitAcks).toEqual(r.ids);
+    expect(github.calls, "影なので外へ出ない").toHaveLength(0);
+    expect(github.labelsOf(2202)).toEqual(["status:ready"]);
   });
 });
 

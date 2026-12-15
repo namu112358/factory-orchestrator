@@ -13,14 +13,15 @@ CREATE TABLE routine_fires (
 
 CREATE INDEX routine_fires_issue ON routine_fires (issue, run);
 
--- /fire を 1 回呼ぶたびに 1 行（429・失敗のやり直しも 1 回ずつ）。呼ばずに捨てた重複の依頼は残らない
+-- /fire を 1 回呼ぶたびに 1 行（429・失敗のやり直しも 1 回ずつ）。重複として呼ばずに捨てた依頼は残らない。影なので捨てた依頼は dropped-shadow で残す
 CREATE TABLE routine_fire_attempts (
   id TEXT PRIMARY KEY,
   issue INTEGER NOT NULL,
   run INTEGER NOT NULL,              -- 回の番号
   job TEXT NOT NULL,                 -- implement・rereview
-  result TEXT NOT NULL CHECK (result IN ('fired', 'rate-limited', 'error', 'fatal')),
+  result TEXT NOT NULL CHECK (result IN ('fired', 'rate-limited', 'error', 'fatal', 'dropped-shadow')),
                                      -- fired: 起動した・rate-limited: 429・error: 5xx・408・通信の失敗（やり直す）・fatal: やり直しても無駄な応答・設定の欠け
+                                     -- dropped-shadow: 影へ戻した後に届いた依頼を、呼ばずに捨てた（http_status は NULL）
   http_status INTEGER,               -- 応答の状態（通信の失敗・設定の欠けは NULL）
   retry_after_seconds INTEGER,       -- 429 のときに待った秒数（Retry-After を読んだもの）
   session_id TEXT,                   -- 起動したときに返ってきたセッションの ID

@@ -64,11 +64,17 @@ export function fireText(issue: number, run: number, claimUrl: string): string {
 const clampDelay = (seconds: number): number =>
   Math.min(MAX_DELAY_SECONDS, Math.max(1, Math.ceil(seconds)));
 
-/** Retry-After（秒数か HTTP の日付）を、待つ秒数に直す。無い・読めないときは既定の秒数。1 秒から 24 時間に収める */
+/**
+ * Retry-After を、待つ秒数に直す。1 秒から 24 時間に収める。
+ * - 0 以上の数（`120`・`1.5`）: その秒数（端数は切り上げ。24 時間より長ければ 24 時間）
+ * - HTTP の日付（英字を含む。`Wed, 21 Oct 2026 07:28:00 GMT`）: その時刻までの秒数（過ぎていれば 1 秒）
+ * - 無い・負の数（`-5`）・数でも日付でもない: 既定の秒数（DEFAULT_RETRY_AFTER_SECONDS）
+ */
 export function retryAfterSeconds(header: string | null, now: number): number {
   const value = header?.trim() ?? "";
-  if (/^\d+$/.test(value)) return clampDelay(Number(value));
-  const at = value === "" ? Number.NaN : Date.parse(value);
+  if (/^\d+(?:\.\d+)?$/.test(value)) return clampDelay(Number(value));
+  if (!/[A-Za-z]/.test(value)) return DEFAULT_RETRY_AFTER_SECONDS;
+  const at = Date.parse(value);
   if (!Number.isFinite(at)) return DEFAULT_RETRY_AFTER_SECONDS;
   return clampDelay((at - now) / 1000);
 }
@@ -116,7 +122,7 @@ export type GithubVerdict =
 
 /**
  * GitHub の応答を分ける。ラベルを外すときの 404 は「もう付いていない」なので成功に数える（同じ写しを 2 回受けても結果を同じにする）。
- * 上限（429、または残りが 0 の 403）は Retry-After か上限が戻る時刻まで待つ。5xx は間を空けてやり直す。ほかはやり直しても無駄。
+ * 上限（429、残りが 0 か Retry-After 付きの 403）は Retry-After か上限が戻る時刻まで待つ。5xx は間を空けてやり直す。ほかはやり直しても無駄。
  */
 export function classifyGithubResponse(
   r: GithubResponse,
@@ -125,7 +131,10 @@ export function classifyGithubResponse(
   now: number,
 ): GithubVerdict {
   if ((r.status >= 200 && r.status < 300) || (removing && r.status === 404)) return { kind: "ok" };
-  const limited = r.status === 429 || (r.status === 403 && r.rateLimitRemaining === "0");
+  // 403 は、残りが 0（1 つめの上限）か、Retry-After が付いた（2 つめの上限）ときだけ上限として待つ
+  const limited =
+    r.status === 429 ||
+    (r.status === 403 && (r.rateLimitRemaining === "0" || r.retryAfter !== null));
   if (limited) {
     if (r.retryAfter !== null)
       return { kind: "retry", delaySeconds: retryAfterSeconds(r.retryAfter, now) };

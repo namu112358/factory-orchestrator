@@ -79,13 +79,14 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 - core が返す「すること」（Routine の起動を頼む・ラベルを写す）は、D1 の `director_actions` に書きます。影の間（既定）は書くだけで、どこにも送りません（`shadow` = 1）。
 - 影かどうかは、`wrangler.jsonc` の `vars` の `DIRECTOR_MODE` で切り替えます。`"live"` のときだけ、することを `src/dispatch.ts` の `sendActions` に渡し、Queues に送ります。ほかの値は影です。
 - 影かどうかは、**判定した時**に「すること」ごとに持ちます。送るのは、判定した時も送る時も `"live"` のものだけです。影の間に溜まった記録（D1 に書けずに残ったもの）は、`"live"` に替えた後に書き直しても送りません。`"live"` で判定した後に影へ戻したものも送りません（戻すときに止まるように）。
+- キューの受け手も、届いた時に影かどうかを読みます。`"live"` の間にキューへ入り、429 などで遅れて届いた依頼でも、影へ戻した後なら `/fire` も GitHub も呼ばずに受け取ります（起動の依頼は `routine_fire_attempts` に `dropped-shadow` として残し、ラベルの写しはログに残す）。
 - 状態と書くはずの記録は、1 つのトランザクションで SQLite に入れてから D1 に書きます。D1 に書けなかった記録は SQLite に残り、1 分後のアラームか次の出来事で書き直します。
 
 ### Routine の起動（`FIRE_QUEUE`）
 
 `"live"` のときの「Routine の起動を頼む」は、起動のキュー（`routines-metrics-fire`）に `{ "issue": 7, "run": 2, "job": "implement" }` を入れます。受け手（`handleFireBatch`）は、指揮に始めてよいかを聞いてから `/fire` を呼びます。
 
-- **依頼は Issue・回・仕事の 3 つで一意**です。指揮が依頼ごとに、起動したか・あきらめたか・セッションの ID を SQLite に持ち、終わりの形になったら D1 の `routine_fires` にも書きます。もう起動した依頼・その回をもう待っていない依頼（回が進んだ・回が取られた）は、呼ばずに受け取ります。別の受け手が起動している間（2 分）に同じ依頼が来たら、1 分後に受け直します。だから、同じ依頼を 2 回受けても `/fire` は 1 回です（指揮が送った後に D1 に書けず、同じ依頼をもう一度送ったときも同じ）。
+- **依頼は Issue・回・仕事の 3 つで一意**です。指揮が依頼ごとに、起動したか・あきらめたか・セッションの ID を SQLite に持ち、終わりの形になったら D1 の `routine_fires` にも書きます。もう起動した依頼・その回をもう待っていない依頼（回が進んだ・回が取られた）は、呼ばずに受け取ります。別の受け手が起動している間（2 分）と、429・失敗で遅らせて待っている間は、依頼に印を付けたままにし、同じ依頼が来たら印が切れる時刻まで後へ回します。だから、同じ依頼を 2 回受けても `/fire` は 1 回です（指揮が送った後に D1 に書けず、同じ依頼をもう一度送ったときも同じ）。
 - `/fire` の本文の `text` は、`{"issue":7,"run":2,"claim_url":"https://<Worker の URL>/claim"}` だけです。指示の文は入れません（起動したセッションでは、信頼できないデータとして扱われる。何をするかは Routine の指示文に書く。案は `docs/routine-prompt.md`）。
 - ヘッダは `Authorization: Bearer <ROUTINE_FIRE_TOKEN>`・`anthropic-version: 2023-06-01`・`anthropic-beta: <ROUTINE_FIRE_BETA>`（空なら付けない）です。
 - **429** は、`Retry-After`（秒数か日付。無ければ 60 秒。24 時間まで）だけ遅らせて受け直します。依頼は消しません。待つ間に着手までの期限が切れて出し直さないよう、指揮が期限を「起動できる時刻 + 15 分」まで延ばします。429 は失敗に数えません。
@@ -97,7 +98,8 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 `"live"` のときの「ラベルを写す」は、写しのキュー（`routines-metrics-github-sync`）に `{ "issue": 7, "add": [...], "remove": [...] }` を入れます。受け手（`handleGithubSyncBatch`）は、GitHub の REST API で外してから付けます（`DELETE /repos/{owner}/{repo}/issues/{n}/labels/{name}` → `POST /repos/{owner}/{repo}/issues/{n}/labels`）。
 
 - 外すときの 404（もう付いていない）は成功に数え、付けるのは付いていても同じ結果なので、同じ写しを 2 回受けても結果は同じです。
-- 上限（429、または残りが 0 の 403）は `Retry-After` か上限が戻る時刻まで、5xx は間を空けて受け直します。ほかの失敗は記録して受け取ります（毎時の突き合わせが直す）。`max_retries` は 10 です。
+- 上限（429、または残りが 0 か `Retry-After` 付きの 403）は `Retry-After` か上限が戻る時刻まで、5xx は間を空けて受け直します。ほかの失敗は記録して受け取ります。`max_retries` は 10 です。
+- 写しの順は守りません（後の写しが先に当たることがある）。食い違いは、毎時の突き合わせ（PR #8。まだ入っていない）が直す前提です。入るまでは、直す仕組みがありません。
 - トークンは `GITHUB_WRITE_TOKEN`（書き込みの権限が要るのはここだけ）。リポジトリは `vars` の `GITHUB_REPOSITORY`（`owner/repo`）です。
 
 ### `POST /claim`・`POST /done`
@@ -125,12 +127,12 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 
 集計のために、指揮が次の表に書きます（`migrations/0003_dispatch.sql`。時刻は UNIX 時刻のミリ秒）。
 
-| 表                      | 1 行になるとき                                               | 列                                                                                                                                            |
-| ----------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `routine_fire_attempts` | `/fire` を 1 回呼んだ（429・失敗のやり直しも 1 回ずつ）      | `issue`・`run`・`job`・`result`（`fired`・`rate-limited`・`error`・`fatal`）・`http_status`・`retry_after_seconds`・`session_id`・`called_at` |
-| `routine_fires`         | 起動の依頼が終わりの形になった（起動した・あきらめた）       | `id`（`<issue>:<run>:<job>`）・`issue`・`run`・`job`・`status`（`fired`・`failed`）・`session_id`・`failures`・`at`                           |
-| `routine_claims`        | 鍵と本文の形が合った `/claim` を受けた（取れなかったものも） | `issue`・`run`・`job`（取れなければ NULL）・`claimed`（1・0）・`received_at`                                                                  |
-| `routine_dones`         | 合言葉が合った `/done` を受けた                              | `issue`・`run`・`outcome`・`result`（`accepted`・`duplicate`・`stale`・`conflict`）・`received_at`                                            |
+| 表                      | 1 行になるとき                                               | 列                                                                                                                                                              |
+| ----------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `routine_fire_attempts` | `/fire` を 1 回呼んだ（429・失敗のやり直しも 1 回ずつ）      | `issue`・`run`・`job`・`result`（`fired`・`rate-limited`・`error`・`fatal`・`dropped-shadow`）・`http_status`・`retry_after_seconds`・`session_id`・`called_at` |
+| `routine_fires`         | 起動の依頼が終わりの形になった（起動した・あきらめた）       | `id`（`<issue>:<run>:<job>`）・`issue`・`run`・`job`・`status`（`fired`・`failed`）・`session_id`・`failures`・`at`                                             |
+| `routine_claims`        | 鍵と本文の形が合った `/claim` を受けた（取れなかったものも） | `issue`・`run`・`job`（取れなければ NULL）・`claimed`（1・0）・`received_at`                                                                                    |
+| `routine_dones`         | 合言葉が合った `/done` を受けた                              | `issue`・`run`・`outcome`・`result`（`accepted`・`duplicate`・`stale`・`conflict`）・`received_at`                                                              |
 
 ### `GET /state`
 
@@ -223,7 +225,7 @@ Queues は、`npx wrangler queues create <名前>` で先に作ります。名�
 
 #### D1 の表を作る
 
-`npx wrangler d1 migrations apply routines-metrics --remote` で、`migrations/` を当てます。
+`npx wrangler d1 migrations apply routines-metrics --remote` で、`migrations/` を当てます。**Worker をデプロイする前に当てます**（表が無いと指揮の記録が D1 に書けず先へ進まないので、`"live"` のときは同じ依頼を毎分キューへ送り直す）。
 
 #### GitHub の Webhook を置く
 

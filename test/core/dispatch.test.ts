@@ -67,6 +67,16 @@ describe("待つ秒数", () => {
     assert.equal(retryAfterSeconds("200000", T), MAX_DELAY_SECONDS);
     assert.equal(retryAfterSeconds(null, T), DEFAULT_RETRY_AFTER_SECONDS);
     assert.equal(retryAfterSeconds("soon", T), DEFAULT_RETRY_AFTER_SECONDS);
+    assert.equal(retryAfterSeconds("1.5", T), 2, "端数は切り上げ");
+    assert.equal(
+      retryAfterSeconds("-5", T),
+      DEFAULT_RETRY_AFTER_SECONDS,
+      "負の数は日付として読まない",
+    );
+    assert.equal(retryAfterSeconds("-1.5", T), DEFAULT_RETRY_AFTER_SECONDS);
+    assert.equal(retryAfterSeconds("1e9", T), DEFAULT_RETRY_AFTER_SECONDS);
+    assert.equal(retryAfterSeconds("99999999999999999999", T), MAX_DELAY_SECONDS);
+    assert.equal(retryAfterSeconds(new Date(T - 60_000).toUTCString(), T), 1, "過ぎた日付は 1 秒");
   });
 
   it("失敗の後は 30 秒から倍に延ばし、15 分で止める", () => {
@@ -104,6 +114,11 @@ describe("GitHub への写し", () => {
       { kind: "retry", delaySeconds: 600 },
     );
     assert.deepEqual(classifyGithubResponse(gh(403), false, 1, T), { kind: "fatal" });
+    assert.deepEqual(
+      classifyGithubResponse(gh(403, { retryAfter: "90" }), false, 1, T),
+      { kind: "retry", delaySeconds: 90 },
+      "2 つめの上限（Retry-After 付きの 403）も待つ",
+    );
     assert.deepEqual(classifyGithubResponse(gh(502), false, 3, T), {
       kind: "retry",
       delaySeconds: 120,

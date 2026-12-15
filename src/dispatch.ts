@@ -12,7 +12,13 @@ import {
   type LabelSync,
 } from "./core/dispatch.ts";
 import type { Action } from "./core/types.ts";
-import { DIRECTOR_NAME, type BeginFire, type FireOutcome, type FireResult } from "./director.ts";
+import {
+  DIRECTOR_NAME,
+  isShadow,
+  type BeginFire,
+  type FireOutcome,
+  type FireResult,
+} from "./director.ts";
 
 /** 起動の依頼のキューの名前（wrangler.jsonc の queues） */
 export const FIRE_QUEUE_NAME = "routines-metrics-fire";
@@ -25,8 +31,6 @@ export const ANTHROPIC_VERSION = "2023-06-01";
 export const GITHUB_API_VERSION = "2022-11-28";
 /** 外への 1 回の呼び出しを待つ長さ */
 const CALL_TIMEOUT_MS = 30_000;
-/** 別の受け手が起動している依頼を、受け直すまで待つ秒数 */
-const BUSY_RETRY_SECONDS = 60;
 
 /**
  * 影でないとき（`DIRECTOR_MODE` が "live"）に、指揮が決めた「すること」をキューに送る口。
@@ -48,6 +52,7 @@ export async function sendActions(env: Env, actions: readonly Action[]): Promise
 /** 起動の受け手が指揮に聞く口（テストで、別の名前の指揮に差し替える） */
 export type FireDirector = {
   beginFire(request: FireRequest): Promise<BeginFire>;
+  dropFire(request: FireRequest): Promise<void>;
   fireResult(request: FireRequest, result: FireResult): Promise<FireOutcome>;
 };
 
@@ -61,6 +66,8 @@ const defaultDeps = (): Deps => ({ fetch: (input, init) => fetch(input, init), n
 
 /**
  * 起動の依頼の受け手。指揮に始めてよいかを聞き、`/fire` を呼び、結果を指揮に渡す。
+ * 影（`DIRECTOR_MODE` が "live" でない）のときは、live の間に積まれて遅れて届いた依頼でも `/fire` を呼ばず、
+ * 捨てたことを指揮に残して受け取る（止めるつもりで影へ戻したときに、外へ出さないため）。
  * 429 は Retry-After の時間だけ遅らせて受け直す（依頼は消さない）。5xx・通信の失敗は、指揮が決める間を空けて受け直す。
  * 指揮が起動をあきらめた（人の番にした）・もう起動した・その回をもう待っていない依頼は、受け取って終える。
  */
@@ -78,6 +85,12 @@ export async function handleFireBatch(
       continue;
     }
     try {
+      if (isShadow(env.DIRECTOR_MODE)) {
+        console.warn("影なので、起動の依頼を呼ばずに捨てます", message.body);
+        await director.dropFire(message.body);
+        message.ack();
+        continue;
+      }
       await fireOne(message as Message<FireRequest>, env, director, d);
     } catch (error) {
       console.error("起動の依頼を処理できませんでした", message.id, error);
@@ -95,7 +108,7 @@ async function fireOne(
   const request = message.body;
   const begin = await director.beginFire(request);
   if (!begin.go) {
-    if (begin.reason === "busy") message.retry({ delaySeconds: BUSY_RETRY_SECONDS });
+    if (begin.reason === "busy") message.retry({ delaySeconds: begin.retryAfterSeconds });
     else message.ack();
     return;
   }
@@ -150,6 +163,7 @@ async function callFire(env: Env, request: FireRequest, d: Deps): Promise<FireRe
 
 /**
  * GitHub への写しの受け手。ラベルを外してから付ける（GitHub の REST API）。
+ * 影のときは、live の間に積まれて遅れて届いた写しでも GitHub に書かず、捨てたことを記録（ログ）に残して受け取る。
  * 外すときの 404（もう付いていない）は成功に数え、付けるのは付いていても同じ結果なので、同じ写しを 2 回受けても結果は同じ。
  * 上限と 5xx は遅らせて受け直す。ほかの失敗はやり直しても無駄なので、記録して受け取る（毎時の突き合わせが直す）。
  */
@@ -162,6 +176,11 @@ export async function handleGithubSyncBatch(
   for (const message of batch.messages) {
     if (!isLabelSync(message.body)) {
       console.error("ラベルの写しの形が合いません", message.id);
+      message.ack();
+      continue;
+    }
+    if (isShadow(env.DIRECTOR_MODE)) {
+      console.warn("影なので、ラベルの写しを GitHub に書かずに捨てます", message.body);
       message.ack();
       continue;
     }

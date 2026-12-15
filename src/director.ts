@@ -33,8 +33,14 @@ export type ReceiveResult = { duplicate: boolean; accepted: boolean };
 /** 起動の手が空いた時間。この間に同じ依頼が来たら、後で受け直す（同じ依頼で `/fire` を 2 回呼ばない） */
 export const FIRE_LEASE_MS = 2 * 60_000;
 
-/** 起動を始めてよいか。fired: もう起動した・failed: あきらめた・stale: その回はもう待っていない・busy: 別の受け手が起動している */
-export type BeginFire = { go: true } | { go: false; reason: "fired" | "failed" | "stale" | "busy" };
+/**
+ * 起動を始めてよいか。fired: もう起動した・failed: あきらめた・stale: その回はもう待っていない・
+ * busy: 別の受け手が起動している・待っている（retryAfterSeconds 秒後に受け直す）
+ */
+export type BeginFire =
+  | { go: true }
+  | { go: false; reason: "fired" | "failed" | "stale" }
+  | { go: false; reason: "busy"; retryAfterSeconds: number };
 
 /** `/fire` を呼んだ結果（受け手が渡す）。calledAt: 呼んだ時刻・httpStatus: 応答の状態（通信の失敗は null） */
 export type FireResult = (
@@ -94,7 +100,7 @@ type OutboxRecord =
       issue: number;
       run: number;
       job: Job;
-      result: "fired" | "rate-limited" | "error" | "fatal";
+      result: "fired" | "rate-limited" | "error" | "fatal" | "dropped-shadow";
       httpStatus: number | null;
       retryAfterSeconds: number | null;
       sessionId: string | null;
@@ -284,7 +290,8 @@ export class Director extends DurableObject<Env> {
         return { go: false, reason: "stale" };
       }
       if (row && row.lease_until !== null && row.lease_until > now) {
-        return { go: false, reason: "busy" };
+        const retryAfterSeconds = Math.max(1, Math.ceil((row.lease_until - now) / 1000));
+        return { go: false, reason: "busy", retryAfterSeconds };
       }
       this.sql.exec(
         `INSERT INTO fires (issue, run, job, status, lease_until, failures, updated_at)
@@ -338,9 +345,11 @@ export class Director extends DurableObject<Env> {
       }
       const delaySeconds =
         result.kind === "rate-limited" ? result.delaySeconds : backoffSeconds(failures);
+      // 遅らせる間は印を持ったままにする（待つ間に同じ依頼の 2 通めが届いても、/fire を呼ばずに後へ回す）
       this.sql.exec(
-        `UPDATE fires SET lease_until = NULL, failures = ?, updated_at = ?
+        `UPDATE fires SET lease_until = ?, failures = ?, updated_at = ?
          WHERE issue = ? AND run = ? AND job = ?`,
+        now + delaySeconds * 1000,
         failures,
         now,
         request.issue,
@@ -356,6 +365,28 @@ export class Director extends DurableObject<Env> {
     await this.flushSafely();
     await this.scheduleAlarm(now, false);
     return outcome;
+  }
+
+  /**
+   * 影のときに届いた起動の依頼を、呼ばずに捨てたことを残す（live の間に積まれ、影へ戻した後に届いた依頼）。
+   * 依頼の状態は変えない（live に戻した後は、期限切れの出し直しが新しい回で頼み直す）。
+   */
+  async dropFire(request: FireRequest): Promise<void> {
+    const now = this.now();
+    this.ctx.storage.transactionSync(() => {
+      this.enqueue({
+        kind: "fire-attempt",
+        id: crypto.randomUUID(),
+        ...request,
+        result: "dropped-shadow",
+        httpStatus: null,
+        retryAfterSeconds: null,
+        sessionId: null,
+        at: now,
+      });
+    });
+    await this.flushSafely();
+    await this.scheduleAlarm(now, false);
   }
 
   /**
