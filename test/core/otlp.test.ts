@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 
 import {
   fingerprint,
+  HEARTBEAT_EVENTS,
   heartbeatsFrom,
   MAX_TEXT,
   sessionsToResolve,
@@ -421,10 +422,17 @@ describe("fingerprint", () => {
   });
 });
 
-describe("heartbeatsFrom（tool_result を生存に直す）", () => {
+describe("heartbeatsFrom（tool_result・api_request を生存に直す）", () => {
   const parse = (records: unknown[], resource?: unknown[]) => eventsOf(logs(records, resource), 0);
 
-  it("Issue と回のある tool_result だけを、受けた分ごとに 1 つの heartbeat にする", () => {
+  it("生存にする記録は、道具の結果と API の呼び出しの 2 つ（#48）", () => {
+    assert.deepEqual([...HEARTBEAT_EVENTS].sort(), [
+      "claude_code.api_request",
+      "claude_code.tool_result",
+    ]);
+  });
+
+  it("Issue と回のある tool_result・api_request を、受けた分ごとに 1 つの heartbeat にする", () => {
     const events = parse([
       record("tool_result", [str("tool_name", "Bash")]),
       record("tool_result", [str("tool_name", "Edit")]),
@@ -437,6 +445,32 @@ describe("heartbeatsFrom（tool_result を生存に直す）", () => {
         turn: { issue: 7, event: { type: "heartbeat", run: 2, at: received } },
       },
     ]);
+  });
+
+  it("道具を使わない間も、api_request だけで heartbeat にする。分が変われば別の heartbeat", () => {
+    const events = parse([record("api_request", [])]);
+    const first = T + 10_000;
+    const next = T + 70_000;
+    assert.deepEqual(heartbeatsFrom(events, first), [
+      {
+        deliveryId: `otlp:7:2:${Math.floor(first / 60_000)}`,
+        turn: { issue: 7, event: { type: "heartbeat", run: 2, at: first } },
+      },
+    ]);
+    assert.notEqual(
+      heartbeatsFrom(events, next)[0]?.deliveryId,
+      heartbeatsFrom(events, first)[0]?.deliveryId,
+    );
+  });
+
+  it("生存にしない記録（user_prompt・tool_decision・hook_execution_start など）では渡さない", () => {
+    const events = parse([
+      record("user_prompt", []),
+      record("tool_decision", []),
+      record("hook_execution_start", []),
+      record("assistant_response", []),
+    ]);
+    assert.deepEqual(heartbeatsFrom(events, T), []);
   });
 
   it("Issue か回が無ければ渡さない", () => {
@@ -457,6 +491,16 @@ describe("heartbeatsFrom（tool_result を生存に直す）", () => {
       [str("ccr.session.id", "ccr-1")],
     );
     assert.deepEqual(sessionsToResolve(events), [["session-1", "ccr-1"]], "同じ並びは 1 つ");
+    assert.deepEqual(
+      sessionsToResolve(parse([record("api_request", [])], [str("ccr.session.id", "ccr-1")])),
+      [["session-1", "ccr-1"]],
+      "api_request だけでも聞く（#48）",
+    );
+    assert.deepEqual(
+      sessionsToResolve(parse([record("user_prompt", [])], [str("ccr.session.id", "ccr-1")])),
+      [],
+      "生存にしない記録では聞かない",
+    );
     const withRun = parse(
       [record("tool_result", [])],
       [int("factory.issue", 7), int("factory.round", 2)],

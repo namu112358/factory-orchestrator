@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DIRECTOR_NAME } from "../../src/director.ts";
 import { MAX_RECORDS } from "../../src/core/otlp.ts";
+import { AI_DEADLINE_MS } from "../../src/core/rules.ts";
 import { handleOtlpLogs, handleOtlpMetrics, MAX_OTLP_BODY, type OtlpEnv } from "../../src/otlp.ts";
 
 const URL_BASE = "https://worker.example";
@@ -417,7 +418,8 @@ describe("POST /otlp/v1/logs の残し方", () => {
   it("tool_result が指揮の期限を延ばす。同じ分の 2 回めは受け箱に入れない", async () => {
     const issue = 1301;
     const now = freezeNow();
-    const before = now + 60 * 60_000;
+    // 今の期限は、知らせで延びた後の期限（受けた時刻 + AI_DEADLINE_MS）より前に置く
+    const before = now + AI_DEADLINE_MS / 2;
     // 指揮 main はほかのテストと共有なので、回を取った AI の番を直に置く（ingest.test.ts と同じ）
     await runInDurableObject(director(), (_instance, state) => {
       state.storage.sql.exec(
@@ -434,7 +436,7 @@ describe("POST /otlp/v1/logs の残し方", () => {
     );
     expect(first.status).toBe(200);
     expect((await eventsOf(session))[0]).toMatchObject({ issue, round: 1 });
-    expect((await stateOf(issue))!.deadline!, "期限が延びた").toBeGreaterThan(before);
+    expect((await stateOf(issue))!.deadline!, "期限が延びた").toBe(now + AI_DEADLINE_MS);
 
     await postLogs(logs([record("tool_result", session, 2, [str("tool_name", "Edit")])], resource));
     const inbox = await env.DB.prepare(
@@ -448,13 +450,40 @@ describe("POST /otlp/v1/logs の残し方", () => {
     expect(await eventsOf(session)).toHaveLength(2);
   });
 
-  it("Issue と回の無い tool_result・ほかのイベントは、指揮へ渡さない", async () => {
+  it("api_request（API の呼び出し）も、指揮の期限を延ばす（#48）", async () => {
+    const issue = 1351;
+    const now = freezeNow();
+    const before = now + AI_DEADLINE_MS / 2;
+    await runInDurableObject(director(), (_instance, state) => {
+      state.storage.sql.exec(
+        `INSERT INTO issues (issue, turn, deadline, expired, run, claimed, waiting_since)
+         VALUES (?, 'ai', ?, 0, 1, 1, NULL)`,
+        issue,
+        before,
+      );
+    });
+    const session = newSession();
+    const response = await postLogs(
+      logs(
+        [record("api_request", session, 1, [])],
+        [int("factory.issue", issue), int("factory.round", 1)],
+      ),
+    );
+    expect(response.status).toBe(200);
+    expect((await stateOf(issue))!.deadline!, "期限が延びた").toBe(now + AI_DEADLINE_MS);
+  });
+
+  it("Issue と回の無い tool_result・生存にしないイベントは、指揮へ渡さない", async () => {
     const issue = 1302;
     const session = newSession();
     await postLogs(logs([record("tool_result", session, 1, [])], [int("factory.issue", issue)]));
     await postLogs(
       logs(
-        [record("api_request", session, 2, [])],
+        [
+          record("user_prompt", session, 2, []),
+          record("tool_decision", session, 3, []),
+          record("hook_execution_start", session, 4, []),
+        ],
         [int("factory.issue", issue), int("factory.round", 1)],
       ),
     );

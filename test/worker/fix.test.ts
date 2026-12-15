@@ -6,7 +6,12 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import readyToLaunch from "../../queries/ready-to-launch.sql?raw";
-import { MAX_FIXES, PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME } from "../../src/core/rules.ts";
+import {
+  AI_DEADLINE_MS,
+  MAX_FIXES,
+  PULLFROG_APP_SLUG,
+  PULLFROG_CHECK_NAME,
+} from "../../src/core/rules.ts";
 import {
   clearRecords,
   Factory,
@@ -104,8 +109,8 @@ describe("指摘 → 直し → 通過 → Ready → マージ", () => {
     await f.webhook(ci(6001, "failure", f.now));
     expect(await f.stateOf(6001)).toMatchObject({ turn: "ai", run: 2, claimed: true });
 
-    // 直しの Routine が、draft のまま新しい commit を送った
-    await f.advance(20 * MIN);
+    // 直しの Routine が、生存を知らせながら作業し、draft のまま新しい commit を送った
+    await f.advanceWorking(f.now + 20 * MIN, [[6001, 2]]);
     const pull = pullOf(f, 6001);
     if (pull) pull.sha = SHA2;
     expect(await f.done(6001, 2, "fixed", fix.token as string)).toBe(200);
@@ -259,7 +264,7 @@ describe("指摘 → 直し → 通過 → Ready → マージ", () => {
     await f.pump();
     const fix = await f.claim(6003, 2);
     // 取った後に黙り、期限切れで直しの回 3 を出し直す
-    await f.advance(181 * MIN);
+    await f.advance(AI_DEADLINE_MS + MIN);
     expect(await f.stateOf(6003)).toMatchObject({ turn: "ai", run: 3, work: "fix" });
     expect(await f.done(6003, 2, "fixed", fix.token as string)).toBe(409);
     expect(await f.stateOf(6003)).toMatchObject({ turn: "ai", run: 3, work: "fix" });

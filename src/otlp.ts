@@ -153,7 +153,7 @@ async function metricStatement(
 
 /**
  * POST /otlp/v1/logs: Claude Code のイベントを D1 の otel_events に 1 行ずつ残す（同じ記録の 2 回めは捨てる）。
- * claude_code.tool_result で Issue と回の分かるものは、受け箱を通して指揮へ heartbeat として渡す（1 分に 1 回まで）。
+ * 生存にする記録（claude_code.tool_result・claude_code.api_request）で Issue と回の分かるものは、受け箱を通して指揮へ heartbeat として渡す（1 分に 1 回まで）。
  * Issue と回の属性が無い記録（Routine では起動ごとに付けられない）は、セッションの ID（session.id、次に ccr.session.id）で
  * 指揮に「今その回を取っているセッションか」を聞き、取っていれば、その回の heartbeat にする（sessionHeartbeats）。
  * 指揮へ渡せなければ 503（OTLP の送り手が送り直す。記録は重複として捨て、受け箱の行は渡し直す。毎時の Cron も渡し直す）。
@@ -192,8 +192,8 @@ export async function handleOtlpLogs(request: Request, env: OtlpEnv): Promise<Re
 }
 
 /**
- * Issue と回の属性が無い道具の記録を、セッションの ID から、指揮が知っている回の heartbeat にする。
- * 指揮に聞けなかった記録は、heartbeat にしない（記録は残す。次の道具の記録で、また聞く）。
+ * Issue と回の属性が無い、生存にする記録（道具の結果・API の呼び出し）を、セッションの ID から、指揮が知っている回の heartbeat にする。
+ * 指揮に聞けなかった記録は、heartbeat にしない（記録は残す。次の記録で、また聞く）。
  */
 async function sessionHeartbeats(
   env: Env,
