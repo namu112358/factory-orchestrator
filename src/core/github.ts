@@ -14,8 +14,8 @@ import {
   PULLFROG_CHECK_NAME,
   PULLFROG_REVIEWER,
   REVIEW_WRITERS,
-  WRITTEN_LABELS,
 } from "./rules.ts";
+import type { LabelChange } from "./echo.ts";
 import type { TurnEvent } from "./types.ts";
 
 /**
@@ -49,10 +49,13 @@ export type TaskLabels = {
 export type IssueTurnEvent = { issue: number; event: TurnEvent };
 
 /**
- * 出来事の読み方の設定。selfLogin: 指揮がラベルを写すときの GitHub のアカウント（GITHUB_WRITE_TOKEN の持ち主）の login。
- * 空・無いときは、指揮の書き込みを見分けない。
+ * 数えずに捨てた出来事の理由（github_events.ignored。Issue #70）。
+ * echo: 係の書き込みのこだまとして受け流した（指揮が決める。core/echo.ts）・
+ * no-permission: 書き手に書き込みの権限が無いので数えなかった（変更を求めるレビュー）・
+ * fork: fork から出た PR の出来事なので数えなかった・
+ * wrong-app: 合否のチェックの名前でも、決めた App が付けたものでないので数えなかった
  */
-export type TurnEventOptions = { selfLogin?: string | null };
+export type IgnoredReason = "echo" | "no-permission" | "fork" | "wrong-app";
 
 /** 割り当ての Routine が切るブランチ（`claude/issue-<番号>` で始まる）。PR から Issue を引くのに使う */
 const ISSUE_BRANCH = /^claude\/issue-(\d+)(?:[-/]|$)/;
@@ -172,15 +175,6 @@ export function issueOfBranch(ref: unknown): number | null {
   return match ? num(Number(match[1])) : null;
 }
 
-/**
- * 出来事の送り手（sender.login）が、指揮の書き込みに使うアカウントか。selfLogin が空なら、いつも false。
- * GitHub の login は大文字と小文字を区別しないので、そろえて比べる。
- */
-export function isOwnSender(sender: string | null, selfLogin: string | null | undefined): boolean {
-  if (!selfLogin || sender === null) return false;
-  return sender.toLowerCase() === selfLogin.toLowerCase();
-}
-
 /** Issue に付いているラベルの名前（Issue の出来事の本文の issue.labels） */
 function issueLabelNames(p: Json): string[] {
   const raw = at(p, "issue", "labels");
@@ -193,14 +187,12 @@ function issueLabelNames(p: Json): string[] {
  * Issue の出来事を番の出来事に直す。ラベルは、旧ラベルを新しいラベルとして読む（core/labels.ts）。
  * issue.labels は、ラベルを付けた・外した後のラベルの一覧（GitHub の出来事の本文）。
  */
-function fromIssues(p: Json, time: number, options: TurnEventOptions): IssueTurnEvent | null {
+function fromIssues(p: Json, time: number): IssueTurnEvent | null {
   const issue = num(at(p, "issue", "number"));
   if (issue === null) return null;
   const action = p["action"];
   const raw = str(at(p, "label", "name"));
-  // 指揮が写したラベルの出来事は、番の出来事にしない（指揮はもう知っている。遅れて届くと、人の番に戻った Issue を待ちに戻す）
-  const own = isOwnSender(str(at(p, "sender", "login")), options.selfLogin);
-  if (own && raw !== null && (WRITTEN_LABELS as readonly string[]).includes(raw)) return null;
+  // 送り手（sender）では捨てない。人も係も同じアカウントで動くので、係の書き込みのこだまは、指揮が中身で見分ける（core/echo.ts）
   if (action === "closed") return { issue, event: { type: "closed", at: time } };
   const flags = labelFlags(issueLabelNames(p));
   const label = raw === null ? null : normalizeLabel(raw);
@@ -234,14 +226,25 @@ function fromIssues(p: Json, time: number, options: TurnEventOptions): IssueTurn
   return null;
 }
 
-/** 出来事の PR から Issue を引く。このリポジトリのブランチから出た PR（isOwnPull）でなければ null */
-function ownPullIssue(p: Json): number | null {
-  const pull = at(p, "pull_request");
-  return isOwnPull(pull) ? issueOfBranch(at(pull, "head", "ref")) : null;
+/**
+ * だれの操作か・どこから来たかの見分けのうち、外して読むもの（ignoredReason が「見分けが無ければ番の出来事になったか」を
+ * 同じ判定で確かめるため。toTurnEvent は、どれも外さない）。
+ * fork: fork から出た PR も読む・anyReviewer: 書き込みの権限の無い書き手のレビューも読む・anyApp: 合否のチェックの名前なら、どの App のものも読む
+ */
+type Loosen = { fork?: boolean; anyReviewer?: boolean; anyApp?: boolean };
+
+/** PR から Issue を引く。このリポジトリのブランチから出た PR（isOwnPull）でなければ null（loose.fork のときは fork も読む） */
+function pullIssue(pull: unknown, loose: Loosen): number | null {
+  return loose.fork || isOwnPull(pull) ? issueOfBranch(at(pull, "head", "ref")) : null;
 }
 
-function fromPullRequest(p: Json, time: number): IssueTurnEvent | null {
-  const issue = ownPullIssue(p);
+/** 出来事の PR から Issue を引く */
+function ownPullIssue(p: Json, loose: Loosen = {}): number | null {
+  return pullIssue(at(p, "pull_request"), loose);
+}
+
+function fromPullRequest(p: Json, time: number, loose: Loosen = {}): IssueTurnEvent | null {
+  const issue = ownPullIssue(p, loose);
   if (issue === null) return null;
   const action = p["action"];
   if (action === "opened") return { issue, event: { type: "pr-opened", at: time } };
@@ -259,11 +262,12 @@ function fromPullRequest(p: Json, time: number): IssueTurnEvent | null {
  */
 function checkPull(
   run: Json | null,
+  loose: Loosen = {},
 ): { issue: number; pr: number | null; headSha: string | null } | null {
   const prs = run?.["pull_requests"];
   if (!Array.isArray(prs)) return null;
   for (const pr of prs) {
-    const issue = isOwnPull(pr) ? issueOfBranch(at(pr, "head", "ref")) : null;
+    const issue = pullIssue(pr, loose);
     if (issue !== null) {
       return { issue, pr: num(at(pr, "number")), headSha: str(at(pr, "head", "sha")) };
     }
@@ -288,6 +292,7 @@ function checkEvent(
   run: Json | null,
   pull: { pr: number | null; headSha: string | null },
   time: number,
+  loose: Loosen = {},
 ): TurnEvent | null {
   const conclusion = str(run?.["conclusion"]) ?? "";
   const sha = str(run?.["head_sha"]);
@@ -296,7 +301,10 @@ function checkEvent(
   const head = sha !== null && pull.pr !== null ? { pr: pull.pr, sha } : null;
   const passed = conclusion === "success" && head !== null;
   const ci = CI_CHECK_NAMES.includes(str(run?.["name"]) ?? "");
-  if (!ci && !isPullfrogApproval(run)) return null;
+  const approval = loose.anyApp
+    ? str(run?.["name"]) === PULLFROG_CHECK_NAME
+    : isPullfrogApproval(run);
+  if (!ci && !approval) return null;
   if (HALTED_CONCLUSIONS.has(conclusion)) return { type: "check-halted", at: time };
   if (ci) {
     if (failed) return { type: "ci-failed", at: time };
@@ -306,11 +314,11 @@ function checkEvent(
   return passed ? { type: "review-passed", humanCheck: false, head, at: time } : null;
 }
 
-function fromCheckRun(p: Json, time: number): IssueTurnEvent | null {
+function fromCheckRun(p: Json, time: number, loose: Loosen = {}): IssueTurnEvent | null {
   if (p["action"] !== "completed") return null;
   const run = obj(p["check_run"]);
-  const pull = checkPull(run);
-  const event = pull === null ? null : checkEvent(run, pull, time);
+  const pull = checkPull(run, loose);
+  const event = pull === null ? null : checkEvent(run, pull, time, loose);
   return pull === null || event === null ? null : { issue: pull.issue, event };
 }
 
@@ -329,11 +337,12 @@ function countedReviewer(review: unknown): boolean {
  * 変更を求めるレビューを番の出来事に直す。数えるのは、このリポジトリのブランチから出た PR で、書き手が countedReviewer で、
  * レビューの対象の commit（review.commit_id）がその時の PR の頭（pull_request.head.sha）と同じものだけ（どちらかが無ければ数えない）
  */
-function fromReview(p: Json, time: number): IssueTurnEvent | null {
-  const issue = ownPullIssue(p);
+function fromReview(p: Json, time: number, loose: Loosen = {}): IssueTurnEvent | null {
+  const issue = ownPullIssue(p, loose);
   if (issue === null || p["action"] !== "submitted") return null;
   const review = at(p, "review");
-  if (at(review, "state") !== "changes_requested" || !countedReviewer(review)) return null;
+  if (at(review, "state") !== "changes_requested") return null;
+  if (!loose.anyReviewer && !countedReviewer(review)) return null;
   const commit = str(at(review, "commit_id"));
   if (commit === null || commit !== str(at(p, "pull_request", "head", "sha"))) return null;
   return { issue, event: { type: "review-changes", at: time } };
@@ -346,7 +355,7 @@ function fromReview(p: Json, time: number): IssueTurnEvent | null {
  *   そろわなければ unready。needs:answer を付けた → blocked、needs:help を付けた → hold、
  *   needs:answer・needs:help を外して、もう残っていない → resume（refine が付いていれば refine）、閉じた → closed、
  *   refine を付けた・付けて開いた → refine（人の番のラベルが残っていれば直さない）、外した → unrefine。
- *   ただし、指揮が書いたラベルの出来事（送り手が options.selfLogin。rules.ts の WRITTEN_LABELS）は直さない
+ *   送り手（sender）では捨てない（係の書き込みのこだまは、指揮が中身で見分ける。core/echo.ts・labelChange）
  * - pull_request: 開いた → pr-opened、Ready にした → pr-ready、マージされた → merged、マージせずに閉じた → pr-closed
  * - check_run: CI のチェック・Pullfrog の合否が cancelled か action_required で終わった → check-halted（人の番にする）。
  *   CI のチェック（rules.ts の CI_CHECK_NAMES）が終わって failure か timed_out → ci-failed、success → ci-passed。
@@ -359,26 +368,61 @@ function fromReview(p: Json, time: number): IssueTurnEvent | null {
  * PR から Issue は、PR のブランチの名前（`claude/issue-<番号>`）で引く（チェックは、付いた PR のうち引けた最初のもの）。引けなければ null。
  * fork から出た PR（isOwnPull でない）は、どの出来事も直さない（他人が、名前の合うブランチで番を動かせないように）。
  */
-export function toTurnEvent(
+export function toTurnEvent(event: string, payload: unknown, time: number): IssueTurnEvent | null {
+  return turnEventWith(event, payload, time, {});
+}
+
+function turnEventWith(
   event: string,
   payload: unknown,
   time: number,
-  options: TurnEventOptions = {},
+  loose: Loosen,
 ): IssueTurnEvent | null {
   const p = obj(payload);
   if (p === null) return null;
   switch (event) {
     case "issues":
-      return fromIssues(p, time, options);
+      return fromIssues(p, time);
     case "pull_request":
-      return fromPullRequest(p, time);
+      return fromPullRequest(p, time, loose);
     case "check_run":
-      return fromCheckRun(p, time);
+      return fromCheckRun(p, time, loose);
     case "pull_request_review":
-      return fromReview(p, time);
+      return fromReview(p, time, loose);
     default:
       return null;
   }
+}
+
+/**
+ * Issue のラベルの出来事の中身（付けた・外したラベルの名前と向き）。ほかの出来事は null。
+ * 指揮が、係の書き込みのこだまかを見分けるのに使う（core/echo.ts）。名前は GitHub の名前のまま（旧ラベルも直さない）。
+ * labels は、出来事の後に Issue に付いているラベルの一覧（指揮が、付いているラベルを知るのに使う）
+ */
+export function labelChange(event: string, payload: unknown): LabelChange | null {
+  if (event !== "issues") return null;
+  const action = at(payload, "action");
+  const label = str(at(payload, "label", "name"));
+  if (label === null || (action !== "labeled" && action !== "unlabeled")) return null;
+  return { label, action, labels: issueLabelNames(obj(payload) ?? {}) };
+}
+
+/**
+ * 番の出来事に直さずに捨てる理由のうち、受け口で決まるもの（Issue #70。github_events.ignored に残し、理由ごとに数える）。
+ * こだま（echo）は指揮が決めるので、ここでは返さない。
+ * toTurnEvent と同じ判定で、「その見分けが無ければ番の出来事になった」ものだけに理由を付ける（もともと読まない出来事
+ * （fork の PR の synchronize・Issue のブランチでない PR のチェックなど）には付けない）。
+ * - fork: fork から出た PR の出来事（PR を開いた・閉じた・チェック・変更を求めるレビュー）
+ * - no-permission: 書き込みの権限の無い書き手（Pullfrog でもない）の、変更を求めるレビュー
+ * - wrong-app: 合否のチェックの名前（PULLFROG_CHECK_NAME）でも、決めた App（PULLFROG_APP_SLUG）が付けたものでない
+ */
+export function ignoredReason(event: string, payload: unknown): IgnoredReason | null {
+  const would = (loose: Loosen) => turnEventWith(event, payload, 0, loose) !== null;
+  if (would({})) return null;
+  if (would({ fork: true })) return "fork";
+  if (would({ anyReviewer: true })) return "no-permission";
+  if (would({ anyApp: true })) return "wrong-app";
+  return null;
 }
 
 const isoTime = (v: unknown): number | null => {

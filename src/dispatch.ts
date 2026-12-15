@@ -72,11 +72,17 @@ export type FireDirector = {
 
 /**
  * 写しの受け手が指揮に聞く口（テストで、別の名前の指揮に差し替える）。
- * endLabel の gaveUp: 写しをあきらめた（`GET /state` に出す）。readyFailed: PR を Ready にするのをあきらめた（人の番にする）
+ * endLabel の gaveUp: 写しをあきらめた（`GET /state` に出す）。removed: 本当に外したラベル（こだまを見分ける。core/echo.ts）。
+ * readyFailed: PR を Ready にするのをあきらめた（人の番にする）
  */
 export type LabelDirector = {
   beginLabel(sync: LabelSync): Promise<BeginLabel>;
-  endLabel(sync: LabelSync, written: boolean, gaveUp?: boolean): Promise<void>;
+  endLabel(
+    sync: LabelSync,
+    written: boolean,
+    gaveUp?: boolean,
+    removed?: readonly string[],
+  ): Promise<void>;
   readyFailed(request: ReadyRequest): Promise<void>;
 };
 
@@ -309,14 +315,16 @@ export async function handleGithubSyncBatch(
       continue;
     }
     let outcome: WriteOutcome;
+    // 本当に外したラベル（外す呼び出しが成功したもの）。指揮が、こだまを見分けるのに使う（core/echo.ts）
+    const removed: string[] = [];
     try {
-      outcome = await syncLabels(env, sync, message.attempts, d);
+      outcome = await syncLabels(env, sync, message.attempts, d, removed);
     } catch (error) {
       outcome = failedCall(error, "GitHub に写せませんでした");
     }
     const result = writeResult(outcome.verdict, outcome.detail, message.attempts);
     try {
-      await director.endLabel(sync, result === "written", result === "gave-up");
+      await director.endLabel(sync, result === "written", result === "gave-up", removed);
     } catch (error) {
       // 書く手の印は LABEL_LEASE_MS で切れる。書けた印が残らないだけなので、写しは受け取ってよい
       console.error("書き終えたことを指揮に知らせられませんでした", message.id, error);
@@ -484,6 +492,7 @@ async function syncLabels(
   sync: LabelSync,
   attempts: number,
   d: Deps,
+  removed: string[] = [],
 ): Promise<WriteOutcome> {
   const token = env.GITHUB_WRITE_TOKEN;
   if (!token || !REPOSITORY.test(env.GITHUB_REPOSITORY ?? "")) return notConfigured();
@@ -492,8 +501,11 @@ async function syncLabels(
   let httpStatus: number | null = null;
   // 付けた後に Issue に付いているラベル（POST の答え）。読めなければ null（外す一覧を絞らない）
   let present: string[] | null = null;
+  // 最後の呼び出しが成功の応答（2xx）だったか（外す呼び出しの 404 は false）
+  let lastOk = false;
   const call = async (url: string, init: RequestInit, removing: boolean) => {
     const response = await d.fetch(url, { ...init, signal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
+    lastOk = response.ok;
     if (!removing && response.ok) {
       present = labelNames(await response.json().catch(() => null));
     } else {
@@ -542,6 +554,8 @@ async function syncLabels(
       true,
     );
     if (verdict.kind !== "ok") return done(verdict);
+    // 404（もう付いていない）は外していない（こだまは来ない）
+    if (lastOk) removed.push(label);
   }
   return done({ kind: "ok" });
 }

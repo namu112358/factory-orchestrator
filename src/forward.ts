@@ -1,9 +1,13 @@
+import type { LabelChange } from "./core/echo.ts";
 import type { IssueTurnEvent } from "./core/github.ts";
 import { afterForwardFailure, FORWARD_MAX_PER_RUN, FORWARD_PAGE_SIZE } from "./core/retry.ts";
 import type { TurnEvent } from "./core/types.ts";
 import { DIRECTOR_NAME } from "./director.ts";
 
-type InboxRow = { delivery_id: string; issue: number; event: string };
+type InboxRow = { delivery_id: string; issue: number; event: string; change: string | null };
+
+/** 受け箱に入れる出来事。change: Issue のラベルの出来事の中身（指揮が、係の書き込みのこだまかを見分ける。core/echo.ts） */
+export type InboxInput = IssueTurnEvent & { change?: LabelChange };
 
 /**
  * 受け箱（`director_inbox`）に、指揮へ渡す出来事を入れる文。受け口は、出来事・知らせと同じ batch で流す。
@@ -12,17 +16,23 @@ type InboxRow = { delivery_id: string; issue: number; event: string };
 export function inboxStatement(
   env: Env,
   deliveryId: string | null,
-  input: IssueTurnEvent,
+  input: InboxInput,
   receivedAt: number,
 ): D1PreparedStatement {
   const id = deliveryId === null ? "'signal:' || last_insert_rowid()" : "?";
   const binds = deliveryId === null ? [] : [deliveryId];
   return env.DB.prepare(
-    `INSERT INTO director_inbox (delivery_id, issue, event, received_at)
-     VALUES (${id}, ?, ?, ?)
+    `INSERT INTO director_inbox (delivery_id, issue, event, change, received_at)
+     VALUES (${id}, ?, ?, ?, ?)
      ON CONFLICT (delivery_id) DO NOTHING
      RETURNING delivery_id`,
-  ).bind(...binds, input.issue, JSON.stringify(input.event), receivedAt);
+  ).bind(
+    ...binds,
+    input.issue,
+    JSON.stringify(input.event),
+    input.change ? JSON.stringify(input.change) : null,
+    receivedAt,
+  );
 }
 
 async function forwardRow(env: Env, row: InboxRow): Promise<void> {
@@ -30,6 +40,7 @@ async function forwardRow(env: Env, row: InboxRow): Promise<void> {
     deliveryId: row.delivery_id,
     issue: row.issue,
     event: JSON.parse(row.event) as TurnEvent,
+    ...(row.change === null ? {} : { change: JSON.parse(row.change) as LabelChange }),
   });
   await env.DB.prepare("UPDATE director_inbox SET forwarded_at = ? WHERE delivery_id = ?")
     .bind(Date.now(), row.delivery_id)
@@ -43,7 +54,7 @@ async function forwardRow(env: Env, row: InboxRow): Promise<void> {
  */
 export async function forwardDelivery(env: Env, deliveryId: string): Promise<boolean> {
   const row = await env.DB.prepare(
-    `SELECT delivery_id, issue, event FROM director_inbox
+    `SELECT delivery_id, issue, event, change FROM director_inbox
      WHERE delivery_id = ? AND forwarded_at IS NULL`,
   )
     .bind(deliveryId)
@@ -93,7 +104,7 @@ export async function forwardPending(
       return result;
     }
     const { results }: D1Result<PendingRow> = await env.DB.prepare(
-      `SELECT delivery_id, issue, event, received_at, attempts FROM director_inbox
+      `SELECT delivery_id, issue, event, change, received_at, attempts FROM director_inbox
        WHERE forwarded_at IS NULL AND skipped_at IS NULL
          AND (? IS NULL OR received_at > ? OR (received_at = ? AND delivery_id > ?))
        ORDER BY received_at, delivery_id LIMIT ?`,

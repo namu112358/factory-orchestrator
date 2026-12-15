@@ -7,7 +7,7 @@ export type FireRequest = { issue: number; run: number; job: Job };
 
 /**
  * GitHub への写し（キューの中身）。付けるのが先、外すのが後（Issue #66。外した瞬間に人の番のラベルが無くなると、
- * 送り手を見分けられないとき（GITHUB_WRITE_LOGIN が空）に、人が外したと読まれて前の仕事の待ちに戻るため）。
+ * その出来事が人が外したと読まれて、前の仕事の待ちに戻るため。こだまは中身で見分ける（core/echo.ts）が、書き方でも避ける）。
  * seq は、指揮が Issue ごとに付けた写しの番号。受け手は、書く前に指揮に聞き、いちばん新しい写しだけを書く。
  */
 export type LabelSync = { issue: number; add: StatusLabel[]; remove: StatusLabel[]; seq: number };

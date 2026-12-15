@@ -8,7 +8,7 @@ import { describe, it } from "node:test";
 import { expire } from "../../src/core/deadline.ts";
 import { isFireRequest, isReadyRequest, markedReady, readyCheck } from "../../src/core/dispatch.ts";
 import { startWork } from "../../src/core/gate.ts";
-import { isOwnSender, toTurnEvent } from "../../src/core/github.ts";
+import { labelChange, toTurnEvent } from "../../src/core/github.ts";
 import { reconcile, type GithubView } from "../../src/core/reconcile.ts";
 import {
   CI_CHECK_NAMES,
@@ -545,7 +545,7 @@ describe("GitHub の出来事の読み方（Pullfrog の合否・CI）", () => {
   });
 });
 
-describe("指揮が写した status:* の出来事（#53 の宿題 1）", () => {
+describe("送り手（sender）では、出来事を捨てない（#70。#53 の宿題 1 の見分けを替えた）", () => {
   // implement:auto は人が付けたもの（着手の合図は status:ready と implement:auto がそろうこと。#66）
   const labeled = (label: string, login: string, action = "labeled") => ({
     action,
@@ -557,61 +557,44 @@ describe("指揮が写した status:* の出来事（#53 の宿題 1）", () => 
     label: { name: label },
     sender: { login },
   });
-  const self = { selfLogin: "factory-writer" };
 
-  it("送り手が指揮の書き込みのアカウントなら、status:* の出来事を番の出来事にしない", () => {
-    for (const label of ["status:ready", "needs:answer", "status:in-progress"]) {
+  it("同じラベルの出来事は、送り手がだれでも同じ番の出来事になる（人も係も同じアカウントで動く）", () => {
+    for (const label of ["status:ready", "needs:answer", REFINE_LABEL]) {
       for (const action of ["labeled", "unlabeled"]) {
-        assert.equal(
-          toTurnEvent("issues", labeled(label, "factory-writer", action), T, self),
-          null,
-          `${action}:${label}`,
-        );
+        const byHuman = toTurnEvent("issues", labeled(label, "someone", action), T);
+        for (const login of ["shared-account", "Shared-Account", "factory-writer"]) {
+          assert.deepEqual(
+            toTurnEvent("issues", labeled(label, login, action), T),
+            byHuman,
+            `${action}:${label}:${login}`,
+          );
+        }
       }
     }
-    assert.equal(
-      toTurnEvent("issues", labeled("status:ready", "Factory-Writer"), T, self),
-      null,
-      "login は大文字と小文字を区別しない",
-    );
-  });
-
-  it("人が付けた status:ready・refine は、今までどおり直す。指揮のアカウントの refine は直さない（#66 で指揮も書く）", () => {
-    assert.deepEqual(toTurnEvent("issues", labeled("status:ready", "someone"), T, self), {
+    assert.deepEqual(toTurnEvent("issues", labeled("status:ready", "shared-account"), T), {
       issue: 7,
       event: { type: "ready", at: T },
     });
-    assert.deepEqual(toTurnEvent("issues", labeled(REFINE_LABEL, "someone"), T, self), {
-      issue: 7,
-      event: { type: "refine", at: T },
+  });
+
+  it("こだまかを見分けるための中身（ラベルと向き）は、Issue のラベルの出来事だけから読む", () => {
+    assert.deepEqual(labelChange("issues", labeled("status:ready", "shared-account")), {
+      label: "status:ready",
+      action: "labeled",
+      labels: ["status:ready", "implement:auto"],
     });
-    assert.equal(toTurnEvent("issues", labeled(REFINE_LABEL, "factory-writer"), T, self), null);
-  });
-
-  it("設定が空・無いときは見分けない（今までどおり）", () => {
-    for (const options of [{}, { selfLogin: "" }, { selfLogin: null }]) {
-      assert.deepEqual(
-        toTurnEvent("issues", labeled("status:ready", "factory-writer"), T, options),
-        {
-          issue: 7,
-          event: { type: "ready", at: T },
-        },
-      );
-    }
-    assert.equal(isOwnSender(null, "factory-writer"), false);
-    assert.equal(isOwnSender("factory-writer", ""), false);
-  });
-
-  it("遅れて届いた指揮の status:ready で、人の番に戻った Issue を待ちに戻さない", () => {
-    // 整え終えて status:ready を写した後、起動をあきらめて人の番になった Issue に、写しの Webhook が遅れて届いた
-    const human = state({ turn: "human", run: 2 });
-    const event = toTurnEvent("issues", labeled("status:ready", "factory-writer"), T, self);
-    assert.equal(event, null);
-    assert.equal(
-      decide(human, { type: "ready", at: T }).state.turn,
-      "waiting",
-      "人が付けたなら待ちへ",
+    assert.deepEqual(
+      labelChange("issues", labeled("status:needs-human", "someone", "unlabeled")),
+      {
+        label: "status:needs-human",
+        action: "unlabeled",
+        labels: ["status:needs-human", "implement:auto"],
+      },
+      "旧ラベルも名前のまま",
     );
+    assert.equal(labelChange("issues", labeled("status:ready", "someone", "closed")), null);
+    assert.equal(labelChange("pull_request", labeled("status:ready", "someone")), null);
+    assert.equal(labelChange("issues", { action: "labeled" }), null);
   });
 });
 
