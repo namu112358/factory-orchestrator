@@ -7,7 +7,7 @@ import {
   OLD_LABELS,
   startSignal,
 } from "./labels.ts";
-import { CI_CHECK_NAMES } from "./rules.ts";
+import { CI_CHECK_NAMES, STATUS_LABELS } from "./rules.ts";
 import { decide, initialState } from "./turn.ts";
 import type { IssueState, StatusLabel, Turn, TurnEvent } from "./types.ts";
 
@@ -380,5 +380,49 @@ export function relabels(states: readonly IssueState[], issues: readonly IssueVi
         (l) => fits(l) && !view.labels.includes(l),
       );
       return [{ issue: view.issue, add, remove }];
+    });
+}
+
+/**
+ * 閉じた Issue に残った番のラベルを探すときに読むラベル（Issue #97。rules.ts の STATUS_LABELS と同じ。旧ラベルと refine も含む）。
+ * GitHub の一覧の labels はすべてを持つ Issue に絞る（どれかでなく）ので、ラベルごとに 1 回読む
+ */
+export const DONE_LABELS: readonly StatusLabel[] = STATUS_LABELS;
+
+/**
+ * `GET /repos/{owner}/{repo}/issues?state=closed&labels=...` の答え（配列）を、閉じた Issue の姿に直す。
+ * 閉じていると書かれた行（state が closed）だけを残す（PR と形の合わない行は parseIssues と同じく捨てる）
+ */
+export function parseClosedIssues(json: unknown): IssueView[] {
+  if (!Array.isArray(json)) return [];
+  return parseIssues(json.filter((row) => obj(row)?.["state"] === "closed"));
+}
+
+/**
+ * 閉じた Issue に残った番のラベル（status:ready・status:in-progress・needs:answer・needs:help・refine と旧ラベル）を外す頼みを決める
+ * （Issue #97。終わったときの写しを落とした・あきらめた Issue や、決まりより前に終わった Issue の残りを片付ける）。
+ * 付けるものは無い。implement:auto・implement:interactive は残す。
+ * 指揮が終わりの番（done）と知っている Issue と、指揮の知らない Issue だけを返す。指揮がまだ終わりと知らない Issue は、
+ * 突き合わせの「閉じた」の直し（指揮が終わりの番にするときに、同じラベルを外す写しを出す）に任せる。
+ * 同じ Issue が何度出てきても 1 つにまとめる（番号の小さい順）。
+ */
+export function doneRelabels(
+  states: readonly IssueState[],
+  closed: readonly IssueView[],
+): Relabel[] {
+  const byIssue = new Map(states.map((s) => [s.issue, s]));
+  const labels = new Map<number, Set<string>>();
+  for (const view of closed) {
+    const set = labels.get(view.issue) ?? new Set<string>();
+    for (const l of view.labels) set.add(l);
+    labels.set(view.issue, set);
+  }
+  return [...labels]
+    .toSorted(([a], [b]) => a - b)
+    .flatMap(([issue, names]): Relabel[] => {
+      const state = byIssue.get(issue);
+      if (state !== undefined && state.turn !== "done") return [];
+      const remove = DONE_LABELS.filter((l) => names.has(l));
+      return remove.length === 0 ? [] : [{ issue, add: [], remove }];
     });
 }

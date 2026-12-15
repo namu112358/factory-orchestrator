@@ -8,7 +8,10 @@
  *
  * 読む口（毎時の突き合わせが呼ぶ。ラベルは書く口と同じものを返す）:
  * - `GET /repos/{owner}/{repo}/issues?state=open&per_page=&page=`: 開いている Issue とラベル
+ * - `GET /repos/{owner}/{repo}/issues?state=closed&labels=&per_page=&page=`: 閉じた Issue のうち、labels（`,` 区切り）を
+ *   すべて持つもの（本物と同じ。labels が無ければ閉じた Issue のすべて）
  * - `GET /repos/{owner}/{repo}/issues/{n}`: 1 つの Issue の開閉（知らない番号は 404）
+ * - `GET /repos/{owner}/{repo}/issues/{n}/labels`: 1 つの Issue に付いているラベル（ラベルの写しの受け手も呼ぶ）
  * - `GET /repos/{owner}/{repo}/pulls`: PR（`pulls` に置いたもの）
  * - `GET /repos/{owner}/{repo}/pulls/{n}`: 1 つの PR（知らない番号は 404）
  * - `GET /repos/{owner}/{repo}/commits/{sha}/check-runs`: チェック（`checks` に置いたもの。無ければ空）
@@ -176,12 +179,20 @@ export class FakeGithub {
     if (path === "/issues") {
       const perPage = Number(query.get("per_page") ?? 30);
       const page = Number(query.get("page") ?? 1);
-      const open = [...this.labels.keys()]
-        .filter((issue) => !this.closed.has(issue))
+      const closed = query.get("state") === "closed";
+      const wanted = (query.get("labels") ?? "").split(",").filter((l) => l !== "");
+      const found = [...this.labels.keys()]
+        .filter((issue) => this.closed.has(issue) === closed)
+        .filter((issue) => wanted.every((l) => this.labels.get(issue)?.has(l)))
         .toSorted((a, b) => b - a);
       return Response.json(
-        open.slice((page - 1) * perPage, page * perPage).map((n) => this.issueJson(n)),
+        found.slice((page - 1) * perPage, page * perPage).map((n) => this.issueJson(n)),
       );
+    }
+    const issueLabels = /^\/issues\/(\d+)\/labels$/.exec(path);
+    if (issueLabels) {
+      const issue = Number(issueLabels[1]);
+      return Response.json(this.labelsOf(issue).map((name) => ({ name })));
     }
     const one = /^\/issues\/(\d+)$/.exec(path);
     if (one) {

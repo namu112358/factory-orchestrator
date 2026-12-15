@@ -46,6 +46,15 @@ export function statusAction(issue: number, label: StatusLabel, also: StatusLabe
 }
 
 /**
+ * 終わった Issue（番が done）から、番のラベルをすべて外す（Issue #97。rules.ts の STATUS_LABELS。旧ラベルと refine も外す）。
+ * 付けるものは無い。implement:auto・implement:interactive は、どう作ったかの記録として残す（外さない）。
+ * 受け手は、付いているラベルを読んでから、まだ付いているものだけを外す
+ */
+export function doneLabelsAction(issue: number): Action {
+  return { type: "label", issue, add: [], remove: [...STATUS_LABELS] };
+}
+
+/**
  * 人の番にするときに残す「前の仕事」（人が needs:* を外したときに戻す待ち）。
  * 外の番からなら fix（今ある PR の直しとして起動し、新しい PR を作らない）。ほかは今の仕事のまま
  */

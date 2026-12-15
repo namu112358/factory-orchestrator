@@ -153,7 +153,8 @@ export function writeResult(
 }
 
 /**
- * `POST /repos/{owner}/{repo}/issues/{n}/labels` の答え（付けた後に Issue に付いているラベルの配列）から、ラベルの名前を取り出す。
+ * `POST /repos/{owner}/{repo}/issues/{n}/labels` の答え（付けた後に Issue に付いているラベルの配列）と、同じパスの GET の答え
+ * （付いているラベルの配列）から、ラベルの名前を取り出す。
  * 配列でない・名前の無い行があるときは null（読めないので、外す一覧を絞らない）
  */
 export function labelNames(body: unknown): string[] | null {

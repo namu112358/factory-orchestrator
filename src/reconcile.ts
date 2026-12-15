@@ -1,9 +1,13 @@
 import {
   ciConclusion,
   closeCandidates,
+  DONE_LABELS,
+  doneRelabels,
   type Finding,
   type GithubView,
   isClosedIssue,
+  type IssueView,
+  parseClosedIssues,
   parseIssues,
   parsePulls,
   prsNeedingCi,
@@ -56,6 +60,8 @@ export type ReconcileResult = {
   findings: Finding[];
   /** 旧ラベルを新しいラベルに写す写しを送った Issue（Issue #66。指揮のいちばん新しい写しを書き終えていない Issue は、次の回に） */
   relabeled?: number[];
+  /** 閉じた Issue に残った番のラベルを外す写しを送った Issue（Issue #97） */
+  doneRelabeled?: number[];
   /** 開いている Issue の題・担当者・作った人（毎時の人の番のまとめが使う。Issue #71。GitHub を読めた回だけ） */
   issueMeta?: IssueMeta[];
 };
@@ -149,12 +155,40 @@ async function readGithub(
 }
 
 /**
+ * 閉じた Issue のうち、番のラベル（core/reconcile.ts の DONE_LABELS）が残っているものを読む（Issue #97）。
+ * GitHub の一覧の labels は「すべてを持つ」に絞るので、ラベルごとに 1 ページ（100 件）ずつ読む（残りは次の回）。
+ * 読めない（上限を含む）ときは、そこまでに読んだ分だけを返す（片付けは急がないので、突き合わせの回は止めない）
+ */
+async function readClosedLeftovers(reader: GithubReader): Promise<IssueView[]> {
+  const closed: IssueView[] = [];
+  for (const label of DONE_LABELS) {
+    try {
+      const json = await getList(
+        reader,
+        `/issues?state=closed&labels=${encodeURIComponent(label)}&per_page=100`,
+      );
+      closed.push(...parseClosedIssues(json));
+    } catch (error) {
+      if (!(error instanceof GithubApiError)) throw error;
+      console.error(
+        "閉じた Issue のラベルを読めませんでした（残りは次の回）",
+        label,
+        error.message,
+      );
+      break;
+    }
+  }
+  return closed;
+}
+
+/**
  * 毎時の突き合わせ。GitHub の今の姿（開いている Issue のラベル・PR の draft・CI の結論・マージ）を読み、
  * 指揮の番と突き合わせ（判定は core/reconcile.ts）、直すものは指揮に出来事として渡し、食い違いを D1 に書く。
  * - 秘密の値（GITHUB_READ_TOKEN）かリポジトリの名前（GITHUB_REPOSITORY）が無ければ、GitHub を読まずに飛ばす。
  * - GitHub の API が失敗した・上限に当たったら、その回を諦める（指揮には何も渡さない）。
  * - 開いている Issue に残った旧ラベル（refine:auto・status:blocked-question・status:needs-human）は、新しいラベルに写す
  *   （core/reconcile.ts の relabels。写しは指揮が番号を付けて、GitHub への写しのキューに送る）。
+ * - 閉じた Issue に残った番のラベルは外す（core/reconcile.ts の doneRelabels。Issue #97。開いている Issue のラベルには触らない）。
  * - 指揮の状態は GitHub を読んだ後に読む。読んでいる間に指揮が受けた出来事のほうが新しいので、
  *   直す出来事の時刻（reconcileEventTime）を GitHub を読み始めた時刻より前にして、指揮が古い出来事として捨てる。
  */
@@ -195,6 +229,8 @@ export async function runReconcile(
     };
   }
 
+  const closedLeftovers = await readClosedLeftovers(reader);
+
   const states = await director.snapshot();
   // 指揮のいちばん新しいラベルの写しを書き終えた Issue と、その時刻（着手したことのある Issue の status:ready の付け直しを見分ける）
   const labelStatus = await director.labelStatus();
@@ -229,6 +265,10 @@ export async function runReconcile(
   // 開いている Issue に残った旧ラベルを、新しいラベルに写す（係は新しいラベルだけを書く。Issue #66）
   const relabelRequests = relabels(states, view.issues);
   const relabeled = relabelRequests.length > 0 ? await director.relabel(relabelRequests) : [];
+  // 閉じた Issue に残った番のラベルを外す（Issue #97）
+  const doneRequests = doneRelabels(states, closedLeftovers);
+  const doneRelabeled =
+    doneRequests.length > 0 ? await director.relabel(doneRequests, "done-labels") : [];
   return {
     status: "ok",
     detail: null,
@@ -237,6 +277,7 @@ export async function runReconcile(
     prs: view.prs.length,
     findings,
     relabeled,
+    doneRelabeled,
     issueMeta,
   };
 }
