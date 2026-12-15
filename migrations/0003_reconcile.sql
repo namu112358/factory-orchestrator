@@ -10,6 +10,12 @@ DROP INDEX director_inbox_pending;
 CREATE INDEX director_inbox_pending ON director_inbox (received_at, delivery_id)
   WHERE forwarded_at IS NULL AND skipped_at IS NULL;
 
+-- 移り・することに、指揮が処理した時刻（指揮の時計）を足す。at は出来事の時刻（出来事の行）か指揮の時刻（関門・期限切れ）で、
+-- 受け箱から遅れて渡された出来事では、処理した順と並びが食い違う。処理した順に並べるときは processed_at を使う（前の行は NULL）
+ALTER TABLE turn_transitions ADD COLUMN processed_at INTEGER;
+ALTER TABLE director_actions ADD COLUMN processed_at INTEGER;
+CREATE INDEX turn_transitions_processed ON turn_transitions (issue, processed_at);
+
 -- 指揮が、Issue ごとの最後の時刻より古いので、状態を変えずに捨てた出来事（src/core/order.ts）
 CREATE TABLE director_stale_events (
   id TEXT PRIMARY KEY,

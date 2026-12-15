@@ -343,6 +343,33 @@ describe("古い出来事と渡し直し", () => {
     ]);
   });
 
+  it("移りとすることに、指揮が処理した時刻（processed_at）を残す。遅れて渡された出来事でも処理した順に並ぶ", async () => {
+    const late = Date.now() - 60 * MIN;
+    const before = Date.now();
+    await send(2401, { type: "ready", at: late });
+    const after = Date.now();
+    const rows = (
+      await env.DB.prepare(
+        "SELECT reason, at, processed_at FROM turn_transitions WHERE issue = ? ORDER BY processed_at, rowid",
+      )
+        .bind(2401)
+        .all<{ reason: string; at: number; processed_at: number }>()
+    ).results;
+    expect(rows.map((r) => r.reason)).toEqual(["ready", "gate"]);
+    expect(rows[0].at, "出来事の行の at は出来事の時刻").toBe(late);
+    for (const r of rows) {
+      expect(r.processed_at).toBeGreaterThanOrEqual(before);
+      expect(r.processed_at).toBeLessThanOrEqual(after);
+    }
+    expect(rows[0].processed_at, "出来事と関門は同じ処理").toBe(rows[1].processed_at);
+    const action = await env.DB.prepare(
+      "SELECT processed_at FROM director_actions WHERE issue = ? AND reason = 'gate'",
+    )
+      .bind(2401)
+      .first<{ processed_at: number }>();
+    expect(action?.processed_at).toBe(rows[1].processed_at);
+  });
+
   it("いつも失敗する 1 件があっても後の出来事が渡り、失敗が続いたものは飛ばして記録に残す", async () => {
     const t = Date.now();
     const broken = `broken-${t}`;
