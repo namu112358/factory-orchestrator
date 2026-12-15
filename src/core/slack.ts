@@ -1,0 +1,387 @@
+import { backoffSeconds, DEFAULT_RETRY_AFTER_SECONDS, retryAfterSeconds } from "./dispatch.ts";
+
+/**
+ * 人の番を Slack で知らせる（Issue #71）。判定と文面だけを持つ（Slack も GitHub も読まない。時刻は引数で受ける）。
+ * 文面には、Issue の番号・題・人の番の理由・Issue と PR の URL だけを入れる（本文・コードは入れない）。
+ */
+
+/**
+ * 人の番の理由。answer: 問いへの答え待ち・help: 助けが要る（失敗・チェックが止まった・Ready にできない）・
+ * expired: 期限切れが続いた・fire: 起動できなかった・pr-closed: PR が閉じた・approve: Approve 待ち（人が確かめる PR）・
+ * interactive: 人と対話するセッションで進める・other: ほかの理由
+ */
+export type HumanReason =
+  | "answer"
+  | "help"
+  | "expired"
+  | "fire"
+  | "pr-closed"
+  | "approve"
+  | "interactive"
+  | "other";
+
+const HUMAN_REASONS: Record<string, HumanReason | null> = {
+  blocked: "answer",
+  "done:blocked": "answer",
+  "done:failed": "help",
+  "check-halted": "help",
+  "ready-failed": "help",
+  expire: "expired",
+  "fire-timeout": "fire",
+  "fire-failed": "fire",
+  "pr-closed": "pr-closed",
+  "review-passed": "approve",
+  "done:refined-interactive": "interactive",
+  // 人が自分で人の番に移した（着手の合図を崩した・refine を外した・needs:help を付けた）。本人が知っているので知らせない
+  unready: null,
+  unrefine: null,
+  hold: null,
+};
+
+/**
+ * 指揮が人の番に移したときの理由（指揮の移りの reason。出来事の種類か expire・fire-timeout・done:<終わり方> など）から、
+ * 知らせる理由を決める。null なら知らせない（人が自分で移した）。知らない理由は other として知らせる。
+ */
+export function humanReason(reason: string): HumanReason | null {
+  return Object.hasOwn(HUMAN_REASONS, reason) ? HUMAN_REASONS[reason] : "other";
+}
+
+/** 理由の文（Slack の文面に入れる） */
+export const REASON_TEXT: Record<HumanReason, string> = {
+  answer: "問いへの答え待ち",
+  help: "助けが要る",
+  expired: "期限切れが続いた",
+  fire: "起動できなかった",
+  "pr-closed": "PR が閉じた",
+  approve: "Approve 待ち",
+  interactive: "対話のセッションで進める",
+  other: "人の番になった",
+};
+
+const isReason = (v: unknown): v is HumanReason =>
+  typeof v === "string" && Object.hasOwn(REASON_TEXT, v);
+
+/** Slack の利用者の ID の形（U か W で始まる英大文字と数字） */
+const SLACK_USER = /^[UW][A-Z0-9]{2,}$/;
+/** Slack のチャンネルの ID の形（C か G で始まる英大文字と数字） */
+const SLACK_CHANNEL = /^[CG][A-Z0-9]{2,}$/;
+
+/**
+ * 変数 SLACK_USERS（GitHub のログイン名 → Slack の利用者の ID の JSON。例: `{"octocat":"U0123ABCD"}`）を読む。
+ * ログイン名は小文字にそろえる。形の合わない組・読めない JSON は捨てる（読めなければ空）
+ */
+export function parseSlackUsers(text: string | undefined): Map<string, string> {
+  const users = new Map<string, string>();
+  if (!text) return users;
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    return users;
+  }
+  if (typeof json !== "object" || json === null || Array.isArray(json)) return users;
+  for (const [login, id] of Object.entries(json)) {
+    if (login.length > 0 && typeof id === "string" && SLACK_USER.test(id)) {
+      users.set(login.toLowerCase(), id);
+    }
+  }
+  return users;
+}
+
+/** 変数 SLACK_DIGEST_CHANNEL がチャンネルの ID の形なら返す（無い・形が合わなければ null） */
+export function digestChannel(text: string | undefined): string | null {
+  const value = text?.trim() ?? "";
+  return SLACK_CHANNEL.test(value) ? value : null;
+}
+
+type Json = Record<string, unknown>;
+const obj = (v: unknown): Json | null =>
+  typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Json) : null;
+const pos = (v: unknown): number | null =>
+  typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : null;
+
+/** Issue の題の長さの上限（文面に入れるとき） */
+export const MAX_TITLE = 100;
+
+/**
+ * Issue の姿のうち、知らせに使うもの。people: 対応する人（担当者。いなければ作った人）のログイン名。
+ * 本文は読まない。
+ */
+export type IssueMeta = { issue: number; title: string; people: string[]; open: boolean };
+
+/** GitHub の Issue（`GET /repos/{owner}/{repo}/issues/{n}` の答え・一覧の 1 行）から、知らせに使うものを読む。PR・形の合わない行は null */
+export function issueMeta(json: unknown): IssueMeta | null {
+  const r = obj(json);
+  const issue = pos(r?.["number"]);
+  if (r === null || issue === null || r["pull_request"] !== undefined) return null;
+  const login = (u: unknown) => {
+    const name = obj(u)?.["login"];
+    return typeof name === "string" && name.length > 0 ? name : null;
+  };
+  const assignees = Array.isArray(r["assignees"])
+    ? r["assignees"].flatMap((a) => login(a) ?? [])
+    : [];
+  const author = login(r["user"]);
+  const people = assignees.length > 0 ? [...new Set(assignees)] : author ? [author] : [];
+  const title = typeof r["title"] === "string" ? r["title"] : "";
+  return { issue, title, people, open: r["state"] !== "closed" };
+}
+
+/** GitHub の Issue の一覧（配列）から、知らせに使うものを読む（PR・形の合わない行は捨てる） */
+export function issueMetas(json: unknown): IssueMeta[] {
+  return Array.isArray(json) ? json.flatMap((row) => issueMeta(row) ?? []) : [];
+}
+
+/** Slack の文面に入れる文を、そのまま出す形にする（`&`・`<`・`>` を逃がす。題に書かれたメンションを効かせない） */
+export function escapeSlack(text: string): string {
+  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
+const shortTitle = (title: string): string => {
+  const one = title.replace(/\s+/g, " ").trim();
+  return escapeSlack(one.length > MAX_TITLE ? `${one.slice(0, MAX_TITLE)}…` : one);
+};
+
+/** Issue と PR の URL */
+export const issueUrl = (repository: string, issue: number): string =>
+  `https://github.com/${repository}/issues/${issue}`;
+export const pullUrl = (repository: string, pr: number): string =>
+  `https://github.com/${repository}/pull/${pr}`;
+
+/** DM の文面（Issue の番号と題・理由・Issue と PR の URL） */
+export function dmText(input: {
+  repository: string;
+  issue: number;
+  title: string;
+  reason: HumanReason;
+  pr: number | null;
+}): string {
+  const lines = [
+    `#${input.issue} ${shortTitle(input.title)}`,
+    `人の番です（${REASON_TEXT[input.reason]}）`,
+    `Issue: ${issueUrl(input.repository, input.issue)}`,
+  ];
+  if (input.pr !== null) lines.push(`PR: ${pullUrl(input.repository, input.pr)}`);
+  return lines.join("\n");
+}
+
+/** 人の番に入ってからの時間（分・時間・日） */
+export function formatAge(ms: number): string {
+  const minutes = Math.max(0, Math.floor(ms / 60_000));
+  if (minutes < 60) return `${minutes} 分`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours} 時間`;
+  return `${Math.floor(hours / 24)} 日`;
+}
+
+/** 指揮が持つ人の番の 1 件（知らせる理由のもの）。since: 人の番に入った時刻 */
+export type HumanEntry = { issue: number; reason: HumanReason; since: number };
+
+/** まとめの 1 件 */
+export type DigestItem = { issue: number; title: string; reason: HumanReason; since: number };
+/**
+ * まとめの 1 人分（login: GitHub のログイン名・total: その人の件数・items: Issue の古い順。MAX_DIGEST_ITEMS 件まで。
+ * キューの 1 通の大きさを抑えるため、出さない分は持たない）
+ */
+export type DigestGroup = { login: string; total: number; items: DigestItem[] };
+
+/** まとめで 1 人に出す Issue の数の上限（超えた分は件数だけ） */
+export const MAX_DIGEST_ITEMS = 20;
+
+/** まとめ。count: 入れた Issue の件数（何人に入っていても 1 件） */
+export type Digest = { count: number; groups: DigestGroup[] };
+
+/**
+ * 人の番の一覧と、開いている Issue の姿から、まとめを人ごとに作る。
+ * 開いている一覧に無い Issue（閉じた・読めなかった）・対応する人のいない Issue は入れない。担当者が何人もいれば、それぞれの人に入れる。
+ * 人の中では人の番に入った古い順（同じなら番号の小さい順）。人の並びは、いちばん古い Issue の順（同じならログイン名の順）。
+ */
+export function digest(entries: readonly HumanEntry[], metas: readonly IssueMeta[]): Digest {
+  const byIssue = new Map(metas.filter((m) => m.open).map((m) => [m.issue, m] as const));
+  const groups = new Map<string, { login: string; items: DigestItem[] }>();
+  const issues = new Set<number>();
+  for (const entry of entries) {
+    const meta = byIssue.get(entry.issue);
+    if (!meta) continue;
+    for (const login of meta.people) {
+      const key = login.toLowerCase();
+      const group = groups.get(key) ?? { login, items: [] };
+      group.items.push({ ...entry, title: meta.title.slice(0, MAX_TITLE + 1) });
+      groups.set(key, group);
+      issues.add(entry.issue);
+    }
+  }
+  const older = (a: DigestItem, b: DigestItem) => a.since - b.since || a.issue - b.issue;
+  const list = [...groups.values()];
+  for (const g of list) g.items.sort(older);
+  list.sort(
+    (a, b) => older(a.items[0], b.items[0]) || (a.login < b.login ? -1 : a.login > b.login ? 1 : 0),
+  );
+  return {
+    count: issues.size,
+    groups: list.map((g) => ({
+      login: g.login,
+      total: g.items.length,
+      items: g.items.slice(0, MAX_DIGEST_ITEMS),
+    })),
+  };
+}
+
+/**
+ * まとめの文面。人ごとに、メンション（Slack の ID が無ければログイン名）・件数・Issue の一覧
+ * （番号・題・理由・人の番に入ってからの時間。古い順）。now はまとめを作った時刻。
+ */
+export function digestText(
+  d: Digest,
+  users: ReadonlyMap<string, string>,
+  repository: string,
+  now: number,
+): string {
+  const lines = [`人の番の Issue（${d.count} 件）`];
+  for (const g of d.groups) {
+    const id = users.get(g.login.toLowerCase());
+    const who = id ? `<@${id}>` : escapeSlack(g.login);
+    lines.push("", `${who}（${g.total} 件）`);
+    for (const item of g.items) {
+      lines.push(
+        `• <${issueUrl(repository, item.issue)}|#${item.issue}> ${shortTitle(item.title)}` +
+          `（${REASON_TEXT[item.reason]}・${formatAge(now - item.since)}）`,
+      );
+    }
+    if (g.total > g.items.length) lines.push(`• ほか ${g.total - g.items.length} 件`);
+  }
+  return lines.join("\n");
+}
+
+/**
+ * Slack の知らせのキュー（routines-metrics-slack）の中身。
+ * dm: 人の番に入った 1 回の知らせ（id は指揮が入りごとに付ける。配り直しでも同じ）。pr: その時の Issue の PR（無ければ null）。
+ * digest: 毎時のまとめ（id は時間帯で決まる。at はまとめを作った時刻）。
+ */
+export type DmNotice = {
+  kind: "dm";
+  id: string;
+  issue: number;
+  reason: HumanReason;
+  pr: number | null;
+};
+export type DigestNotice = { kind: "digest"; id: string; at: number } & Digest;
+export type SlackNotice = DmNotice | DigestNotice;
+
+/** まとめの知らせの ID（時間帯ごとに 1 つ。同じ時間帯に 2 通出さない） */
+export function digestId(window: number): string {
+  return `digest:${new Date(window).toISOString()}`;
+}
+
+const text = (v: unknown): v is string => typeof v === "string" && v.length > 0;
+const isItem = (v: unknown): v is DigestItem => {
+  const r = obj(v);
+  return (
+    !!r &&
+    pos(r.issue) !== null &&
+    typeof r.title === "string" &&
+    isReason(r.reason) &&
+    typeof r.since === "number" &&
+    Number.isFinite(r.since)
+  );
+};
+const isGroup = (v: unknown): v is DigestGroup => {
+  const r = obj(v);
+  return (
+    !!r &&
+    text(r.login) &&
+    pos(r.total) !== null &&
+    Array.isArray(r.items) &&
+    r.items.length > 0 &&
+    r.items.every(isItem)
+  );
+};
+
+/** キューから受けた中身が、知らせの形か */
+export function isSlackNotice(v: unknown): v is SlackNotice {
+  const r = obj(v);
+  if (!r || !text(r.id)) return false;
+  if (r.kind === "dm") {
+    return pos(r.issue) !== null && isReason(r.reason) && (r.pr === null || pos(r.pr) !== null);
+  }
+  return (
+    r.kind === "digest" &&
+    typeof r.at === "number" &&
+    Number.isFinite(r.at) &&
+    pos(r.count) !== null &&
+    Array.isArray(r.groups) &&
+    r.groups.every(isGroup)
+  );
+}
+
+/**
+ * 知らせのキューで、受け直しをあきらめる受け取りの回数（wrangler.jsonc の routines-metrics-slack の max_retries と同じ。
+ * test/core/slack.test.ts が確かめる）。この回数めの受け取りでまだ受け直すなら、あきらめたとして残す
+ */
+export const SLACK_MAX_ATTEMPTS = 20;
+
+/** Slack の答えのうち、やり直せる `error` の語（Slack の側の一時の失敗） */
+const SLACK_RETRYABLE = new Set([
+  "ratelimited",
+  "internal_error",
+  "fatal_error",
+  "service_unavailable",
+  "request_timeout",
+]);
+
+/** Slack の答え。sent: 送れた・retry: 遅らせてやり直す・fatal: やり直しても無駄 */
+export type SlackVerdict =
+  | { kind: "sent" }
+  | { kind: "retry"; delaySeconds: number }
+  | { kind: "fatal" };
+
+/** Slack の答えの `error` の語（ok が false のとき）。無ければ null。英小文字と `_` の 64 文字までだけを残す */
+export function slackError(body: unknown): string | null {
+  const r = obj(body);
+  if (!r || r.ok === true) return null;
+  const e = r.error;
+  return typeof e === "string" && /^[a-z0-9_]{1,64}$/.test(e) ? e : null;
+}
+
+/**
+ * `chat.postMessage` の答えを分ける。429 は Retry-After を待つ（読めなければ既定の秒数）。5xx・408 は間を空けてやり直す。
+ * 200 でも ok が false なら失敗（`error` の語が一時の失敗ならやり直す。ほかはやり直しても無駄）。
+ */
+export function classifySlack(
+  status: number,
+  body: unknown,
+  retryAfter: string | null,
+  attempts: number,
+  now: number,
+): SlackVerdict {
+  if (status === 429) return { kind: "retry", delaySeconds: retryAfterSeconds(retryAfter, now) };
+  if (status >= 500 || status === 408) {
+    return { kind: "retry", delaySeconds: backoffSeconds(attempts) };
+  }
+  if (status < 200 || status >= 300) return { kind: "fatal" };
+  if (obj(body)?.ok === true) return { kind: "sent" };
+  const error = slackError(body);
+  if (error === "ratelimited") {
+    return { kind: "retry", delaySeconds: retryAfterSeconds(retryAfter, now) };
+  }
+  if (error !== null && SLACK_RETRYABLE.has(error)) {
+    return { kind: "retry", delaySeconds: backoffSeconds(attempts) };
+  }
+  return { kind: "fatal" };
+}
+
+/** 通信の失敗（Slack に届かない）の答え */
+export const unreachable = (attempts: number): SlackVerdict => ({
+  kind: "retry",
+  delaySeconds: Math.max(DEFAULT_RETRY_AFTER_SECONDS, backoffSeconds(attempts)),
+});
+
+/** 知らせの結果（D1 の slack_notices に残す）。sent: 送った・skipped: 送らなかった・retry: 遅らせてやり直す・gave-up: あきらめた */
+export type NoticeResult = "sent" | "skipped" | "retry" | "gave-up";
+
+/** 答えと受け取りの回数から、残す結果を決める（やり直す答えでも、受け取りの回数が上限なら、あきらめた） */
+export function noticeResult(verdict: SlackVerdict, attempts: number): NoticeResult {
+  if (verdict.kind === "sent") return "sent";
+  if (verdict.kind === "fatal") return "gave-up";
+  return attempts >= SLACK_MAX_ATTEMPTS ? "gave-up" : "retry";
+}

@@ -1,0 +1,404 @@
+import { backoffSeconds, DEFAULT_RETRY_AFTER_SECONDS } from "./core/dispatch.ts";
+import { reconcileWindow } from "./core/reconcile.ts";
+import {
+  classifySlack,
+  digest,
+  digestChannel,
+  digestId,
+  digestText,
+  dmText,
+  type DigestNotice,
+  type DmNotice,
+  type HumanEntry,
+  issueMeta,
+  type IssueMeta,
+  isSlackNotice,
+  type NoticeResult,
+  noticeResult,
+  parseSlackUsers,
+  SLACK_MAX_ATTEMPTS,
+  type SlackNotice,
+  type SlackVerdict,
+  slackError,
+  unreachable,
+} from "./core/slack.ts";
+import { DIRECTOR_NAME, isShadow } from "./director.ts";
+
+/** 人の番の知らせのキューの名前（wrangler.jsonc の queues） */
+export const SLACK_QUEUE_NAME = "routines-metrics-slack";
+
+/** Slack の `chat.postMessage` */
+export const SLACK_POST_URL = "https://slack.com/api/chat.postMessage";
+
+/** 1 通を送っている受け手の印の長さ。この間に同じ知らせが来たら、後で受け直す（同じ知らせを 2 通送らない） */
+export const SLACK_LEASE_MS = 2 * 60_000;
+
+/** 外への 1 回の呼び出しを待つ長さ */
+const CALL_TIMEOUT_MS = 30_000;
+
+const REPOSITORY = /^[\w.-]+\/[\w.-]+$/;
+
+/**
+ * 知らせが読む設定。SLACK_BOT_TOKEN（秘密の値）と GITHUB_READ_TOKEN は任意なので、生成した Env の型には無い。
+ * SLACK_USERS・SLACK_DIGEST_CHANNEL・GITHUB_REPOSITORY は、仮の値（空）の型になるので、文字列として読み直す
+ */
+export type SlackEnv = Omit<Env, "SLACK_USERS" | "SLACK_DIGEST_CHANNEL" | "GITHUB_REPOSITORY"> & {
+  SLACK_USERS?: string;
+  SLACK_DIGEST_CHANNEL?: string;
+  GITHUB_REPOSITORY?: string;
+  SLACK_BOT_TOKEN?: string;
+  GITHUB_READ_TOKEN?: string;
+};
+
+/** DM の知らせを、知らせのキューに送る（指揮が、人の番に入った Issue の知らせを渡す。影のときは呼ばない） */
+export async function sendNotices(env: Env, notices: readonly DmNotice[]): Promise<void> {
+  if (notices.length > 0) await env.SLACK_QUEUE.sendBatch(notices.map((body) => ({ body })));
+}
+
+/** 受け手が外に出るときに使うもの（テストで、偽の Slack・偽の GitHub に差し替える） */
+export type SlackDeps = {
+  fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+  now: () => number;
+};
+
+const defaultDeps = (): SlackDeps => ({
+  fetch: (input, init) => fetch(input, init),
+  now: Date.now,
+});
+
+/** D1 の slack_notices の 1 行の中身（文面は持たない） */
+type NoticeRow = {
+  id: string;
+  kind: "dm" | "digest";
+  issue?: number | null;
+  count?: number | null;
+  slackId?: string | null;
+  reason?: string | null;
+};
+
+/**
+ * 送らなかった知らせを 1 行残す（影・トークンが無い・宛先が無い など）。同じ id の行があれば何もしない（配り直しで行を増やさない）。
+ * 書けなくても受け手は止めない（ログに残すだけ）
+ */
+async function recordSkipped(env: SlackEnv, row: NoticeRow, detail: string, at: number) {
+  try {
+    await env.DB.prepare(
+      `INSERT INTO slack_notices (id, kind, issue, count, slack_id, reason, result, detail, at)
+       VALUES (?, ?, ?, ?, ?, ?, 'skipped', ?, ?)
+       ON CONFLICT (id) DO NOTHING`,
+    )
+      .bind(
+        row.id,
+        row.kind,
+        row.issue ?? null,
+        row.count ?? null,
+        row.slackId ?? null,
+        row.reason ?? null,
+        detail,
+        at,
+      )
+      .run();
+  } catch (error) {
+    console.error("送らなかった知らせを D1 に残せませんでした", row.kind, row.id, error);
+  }
+}
+
+/**
+ * 1 通を送る印を取る。go: 送ってよい・final: もう送った・送らない・あきらめた（受け取って終える）・busy: 別の受け手が送っている。
+ * 行が無ければ、送っている途中（result が NULL）の行を作る。やり直し（retry）の行と、印の切れた途中の行は、印を取り直せる。
+ */
+async function claimRow(
+  env: SlackEnv,
+  row: NoticeRow,
+  now: number,
+): Promise<"go" | "final" | "busy"> {
+  const taken = await env.DB.prepare(
+    `INSERT INTO slack_notices (id, kind, issue, count, slack_id, reason, result, attempts, lease_until, at)
+     VALUES (?, ?, ?, ?, ?, ?, NULL, 0, ?, ?)
+     ON CONFLICT (id) DO UPDATE SET lease_until = excluded.lease_until
+     WHERE (slack_notices.result IS NULL OR slack_notices.result = 'retry')
+       AND (slack_notices.lease_until IS NULL OR slack_notices.lease_until <= ?)
+     RETURNING id`,
+  )
+    .bind(
+      row.id,
+      row.kind,
+      row.issue ?? null,
+      row.count ?? null,
+      row.slackId ?? null,
+      row.reason ?? null,
+      now + SLACK_LEASE_MS,
+      now,
+      now,
+    )
+    .first<{ id: string }>();
+  if (taken) return "go";
+  const current = await env.DB.prepare("SELECT result FROM slack_notices WHERE id = ?")
+    .bind(row.id)
+    .first<{ result: NoticeResult | null }>();
+  return current?.result === null || current?.result === "retry" ? "busy" : "final";
+}
+
+/** 1 通の結果を書き、印を外す。書けなくても受け手は止めない（送った後に書けないとき、送り直さないため） */
+async function finishRow(
+  env: SlackEnv,
+  id: string,
+  result: NoticeResult,
+  httpStatus: number | null,
+  error: string | null,
+  at: number,
+) {
+  try {
+    await env.DB.prepare(
+      `UPDATE slack_notices SET result = ?, http_status = ?, slack_error = ?,
+         attempts = attempts + 1, lease_until = NULL, at = ?
+       WHERE id = ?`,
+    )
+      .bind(result, httpStatus, error, at, id)
+      .run();
+  } catch (e) {
+    console.error("知らせの結果を D1 に残せませんでした", id, result, e);
+  }
+}
+
+/** `chat.postMessage` を 1 回呼ぶ。本文は残さない */
+async function postMessage(
+  token: string,
+  channel: string,
+  text: string,
+  attempts: number,
+  d: SlackDeps,
+): Promise<{ verdict: SlackVerdict; httpStatus: number | null; error: string | null }> {
+  let response: Response;
+  try {
+    response = await d.fetch(SLACK_POST_URL, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json; charset=utf-8",
+      },
+      body: JSON.stringify({ channel, text, unfurl_links: false, unfurl_media: false }),
+      signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+    });
+  } catch (error) {
+    console.error("Slack に届きませんでした", error);
+    return { verdict: unreachable(attempts), httpStatus: null, error: null };
+  }
+  const body: unknown = response.ok ? await response.json().catch(() => null) : null;
+  if (!response.ok) await response.body?.cancel();
+  const verdict = classifySlack(
+    response.status,
+    body,
+    response.headers.get("retry-after"),
+    attempts,
+    d.now(),
+  );
+  return { verdict, httpStatus: response.status, error: slackError(body) };
+}
+
+/** 1 通を送った答え。done: 終えた（送った・もう送った・あきらめた）・retry: delaySeconds 秒後に受け直す */
+type SendOne = { kind: "done" } | { kind: "retry"; delaySeconds: number };
+
+/** 1 通を、印を取ってから送り、結果を残す */
+async function sendOne(
+  env: SlackEnv,
+  token: string,
+  row: NoticeRow & { slackId: string },
+  text: string,
+  attempts: number,
+  d: SlackDeps,
+): Promise<SendOne> {
+  const claim = await claimRow(env, row, d.now());
+  if (claim === "final") return { kind: "done" };
+  if (claim === "busy") return { kind: "retry", delaySeconds: SLACK_LEASE_MS / 1000 };
+  const sent = await postMessage(token, row.slackId, text, attempts, d);
+  const result = noticeResult(sent.verdict, attempts);
+  await finishRow(env, row.id, result, sent.httpStatus, sent.error, d.now());
+  if (result === "gave-up") console.error("Slack の知らせをあきらめました", row.kind, row.id);
+  return result === "retry" && sent.verdict.kind === "retry"
+    ? { kind: "retry", delaySeconds: sent.verdict.delaySeconds }
+    : { kind: "done" };
+}
+
+/** GitHub の Issue を読んだ答え */
+type IssueRead =
+  | { kind: "ok"; meta: IssueMeta }
+  | { kind: "retry"; delaySeconds: number }
+  | { kind: "fatal" };
+
+/** DM の宛先を決めるために、GitHub の Issue を 1 件読む（担当者・作った人・題・開いているか。本文は使わない） */
+async function readIssue(env: SlackEnv, issue: number, attempts: number, d: SlackDeps) {
+  const token = env.GITHUB_READ_TOKEN || env.GITHUB_WRITE_TOKEN;
+  const repository = env.GITHUB_REPOSITORY ?? "";
+  if (!token || !REPOSITORY.test(repository)) return { kind: "fatal" } as IssueRead;
+  let response: Response;
+  try {
+    response = await d.fetch(
+      `${env.GITHUB_API_URL || "https://api.github.com"}/repos/${repository}/issues/${issue}`,
+      {
+        headers: {
+          accept: "application/vnd.github+json",
+          authorization: `Bearer ${token}`,
+          "x-github-api-version": "2022-11-28",
+          "user-agent": "routines-metrics-slack",
+        },
+        signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+      },
+    );
+  } catch (error) {
+    console.error("GitHub の Issue を読めませんでした", issue, error);
+    return { kind: "retry", delaySeconds: backoffSeconds(attempts) } as IssueRead;
+  }
+  if (!response.ok) {
+    await response.body?.cancel();
+    const limited =
+      response.status === 429 ||
+      (response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0");
+    if (limited || response.status >= 500) {
+      return {
+        kind: "retry",
+        delaySeconds: Math.max(DEFAULT_RETRY_AFTER_SECONDS, backoffSeconds(attempts)),
+      } as IssueRead;
+    }
+    return { kind: "fatal" } as IssueRead;
+  }
+  const meta = issueMeta(await response.json().catch(() => null));
+  return (meta ? { kind: "ok", meta } : { kind: "fatal" }) as IssueRead;
+}
+
+/**
+ * 人の番に入った Issue の DM（Issue #71）。
+ * - 影・トークン（SLACK_BOT_TOKEN）が無いときは、Slack も GitHub も呼ばず、送るはずだった中身（宛先の種類・Issue・理由）だけを残す。
+ * - GitHub の Issue を読み、対応する人（担当者。いなければ作った人）を決める。SLACK_USERS に対応の無い人には送らない。
+ * - 宛先ごとに 1 通・1 行。行の id（知らせの ID と宛先）で、配り直しでも 2 通にしない。
+ * - 429 は Retry-After を待って受け直す。5xx・通信の失敗は間を空けて受け直す。受け直しの上限であきらめる。
+ */
+async function handleDm(
+  message: Message<unknown>,
+  notice: DmNotice,
+  env: SlackEnv,
+  d: SlackDeps,
+): Promise<void> {
+  const base = { id: notice.id, kind: "dm" as const, issue: notice.issue, reason: notice.reason };
+  const skip = async (detail: string) => {
+    await recordSkipped(env, base, detail, d.now());
+    message.ack();
+  };
+  if (isShadow(env.DIRECTOR_MODE)) return skip("not-live");
+  const token = env.SLACK_BOT_TOKEN;
+  if (!token) return skip("no-token");
+  const read = await readIssue(env, notice.issue, message.attempts, d);
+  if (read.kind === "retry") {
+    if (message.attempts >= SLACK_MAX_ATTEMPTS) return skip("github");
+    message.retry({ delaySeconds: read.delaySeconds });
+    return;
+  }
+  if (read.kind === "fatal") return skip("github");
+  if (!read.meta.open) return skip("closed");
+  const users = parseSlackUsers(env.SLACK_USERS);
+  const ids = [
+    ...new Set(read.meta.people.flatMap((login) => users.get(login.toLowerCase()) ?? [])),
+  ];
+  if (ids.length === 0) return skip("no-slack-user");
+  const text = dmText({
+    repository: env.GITHUB_REPOSITORY ?? "",
+    issue: notice.issue,
+    title: read.meta.title,
+    reason: notice.reason,
+    pr: notice.pr,
+  });
+  let delay: number | null = null;
+  for (const slackId of ids) {
+    const row = { ...base, id: `${notice.id}:${slackId}`, slackId };
+    const sent = await sendOne(env, token, row, text, message.attempts, d);
+    if (sent.kind === "retry") delay = Math.max(delay ?? 0, sent.delaySeconds);
+  }
+  if (delay === null) message.ack();
+  else message.retry({ delaySeconds: delay });
+}
+
+/** 毎時のまとめを、決めたチャンネルに 1 通で出す。影・トークンかチャンネルが無いときは、送らずに件数だけを残す */
+async function handleDigest(
+  message: Message<unknown>,
+  notice: DigestNotice,
+  env: SlackEnv,
+  d: SlackDeps,
+): Promise<void> {
+  const base = { id: notice.id, kind: "digest" as const, count: notice.count };
+  const skip = async (detail: string) => {
+    await recordSkipped(env, base, detail, d.now());
+    message.ack();
+  };
+  if (isShadow(env.DIRECTOR_MODE)) return skip("not-live");
+  const token = env.SLACK_BOT_TOKEN;
+  if (!token) return skip("no-token");
+  const channel = digestChannel(env.SLACK_DIGEST_CHANNEL);
+  if (!channel) return skip("no-channel");
+  const text = digestText(
+    notice,
+    parseSlackUsers(env.SLACK_USERS),
+    env.GITHUB_REPOSITORY ?? "",
+    notice.at,
+  );
+  const sent = await sendOne(env, token, { ...base, slackId: channel }, text, message.attempts, d);
+  if (sent.kind === "retry") message.retry({ delaySeconds: sent.delaySeconds });
+  else message.ack();
+}
+
+/**
+ * 人の番の知らせのキューの受け手（DM と毎時のまとめ）。Slack に書けなくても、番の移り・起動・ラベルの写しには関わらない
+ * （別のキュー。指揮は知らせを渡すだけ）。D1 に書けない（印を取れない）ときは、後で受け直す。
+ */
+export async function handleSlackBatch(
+  batch: MessageBatch<unknown>,
+  env: SlackEnv,
+  deps: Partial<SlackDeps> = {},
+): Promise<void> {
+  const d = { ...defaultDeps(), ...deps };
+  for (const message of batch.messages) {
+    const notice = message.body;
+    if (!isSlackNotice(notice)) {
+      console.error("知らせの形が合いません", message.id);
+      message.ack();
+      continue;
+    }
+    try {
+      if (notice.kind === "dm") await handleDm(message, notice, env, d);
+      else await handleDigest(message, notice, env, d);
+    } catch (error) {
+      console.error("知らせを処理できませんでした", message.id, error);
+      message.retry({ delaySeconds: DEFAULT_RETRY_AFTER_SECONDS });
+    }
+  }
+}
+
+/** まとめを作る口（テストで、別の名前の指揮に差し替える） */
+export type DigestDirector = { humanEntries(): Promise<HumanEntry[]> };
+
+/** 毎時のまとめの答え。queued: キューに渡した・empty: 0 件なので出さない・no-github: Issue の姿を読めなかったので出さない */
+export type DigestRun = { status: "queued" | "empty" | "no-github"; count: number };
+
+/**
+ * 毎時のまとめ（Issue #71）。指揮の人の番の一覧と、突き合わせが読んだ開いている Issue の姿（題・担当者・作った人）から、
+ * 人ごとのまとめを作り、知らせのキューに渡す（送るのは受け手）。0 件なら出さない。
+ * Issue の姿が無い（突き合わせが GitHub を読めなかった）ときは出さない（その時間帯はまとめない）。
+ * 知らせの ID は時間帯で決まるので、Cron が同じ時間帯に 2 回動いても、受け手が 2 通めを出さない。
+ */
+export async function runDigest(
+  env: Env,
+  scheduledTime: number,
+  metas: readonly IssueMeta[] | null,
+  director: DigestDirector = env.DIRECTOR.getByName(DIRECTOR_NAME),
+): Promise<DigestRun> {
+  if (metas === null) return { status: "no-github", count: 0 };
+  const made = digest(await director.humanEntries(), metas);
+  if (made.count === 0) return { status: "empty", count: 0 };
+  const notice: DigestNotice = {
+    kind: "digest",
+    id: digestId(reconcileWindow(scheduledTime)),
+    at: scheduledTime,
+    ...made,
+  };
+  await env.SLACK_QUEUE.send(notice satisfies SlackNotice);
+  return { status: "queued", count: made.count };
+}

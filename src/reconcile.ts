@@ -13,6 +13,7 @@ import {
   reconcileWindow,
   relabels,
 } from "./core/reconcile.ts";
+import { issueMetas, type IssueMeta } from "./core/slack.ts";
 import type { IssueState } from "./core/types.ts";
 import { DIRECTOR_NAME } from "./director.ts";
 import { type ForwardResult, forwardDelivery, inboxStatement } from "./forward.ts";
@@ -55,6 +56,8 @@ export type ReconcileResult = {
   findings: Finding[];
   /** 旧ラベルを新しいラベルに写す写しを送った Issue（Issue #66。指揮のいちばん新しい写しを書き終えていない Issue は、次の回に） */
   relabeled?: number[];
+  /** 開いている Issue の題・担当者・作った人（毎時の人の番のまとめが使う。Issue #71。GitHub を読めた回だけ） */
+  issueMeta?: IssueMeta[];
 };
 
 /** GitHub の API を読むだけの小さな口。呼んだ回数を数える。fetcher はテストで偽の応答に差し替える */
@@ -116,11 +119,14 @@ async function getList(reader: GithubReader, path: string): Promise<unknown[]> {
 async function readGithub(
   reader: GithubReader,
   states: readonly IssueState[],
+  metas: IssueMeta[] = [],
 ): Promise<GithubView> {
   const issues: GithubView["issues"] = [];
   for (let page = 1; page <= MAX_ISSUE_PAGES; page++) {
     const json = await getList(reader, `/issues?state=open&per_page=100&page=${page}`);
     issues.push(...parseIssues(json));
+    // 同じ一覧から、人の番のまとめに使う題・担当者・作った人を読む（API を余計に呼ばない。本文は読まない）
+    metas.push(...issueMetas(json));
     if (json.length < 100) break;
   }
   // 開いている PR と、最近閉じた・マージされた PR（更新の新しい順に 100 件）
@@ -176,8 +182,9 @@ export async function runReconcile(
   const reader = new GithubReader(token, repository, fetcher);
   const readStartedAt = Date.now();
   let view: GithubView;
+  const issueMeta: IssueMeta[] = [];
   try {
-    view = await readGithub(reader, await director.snapshot());
+    view = await readGithub(reader, await director.snapshot(), issueMeta);
   } catch (error) {
     if (!(error instanceof GithubApiError)) throw error;
     return {
@@ -230,6 +237,7 @@ export async function runReconcile(
     prs: view.prs.length,
     findings,
     relabeled,
+    issueMeta,
   };
 }
 
