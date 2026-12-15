@@ -112,6 +112,7 @@ const fireBatch = (
 const alwaysWrite: LabelDirector = {
   beginLabel: async () => ({ go: true }),
   endLabel: async () => {},
+  readyFailed: async () => {},
 };
 const labelBatch = (
   fake: FakeGithub,

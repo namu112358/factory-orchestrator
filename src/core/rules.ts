@@ -67,3 +67,18 @@ export const CI_CHECK_NAMES: readonly string[] = ["check"];
  */
 export const PULLFROG_CHECK_NAME = "pullfrog-approval";
 export const PULLFROG_APP_SLUG = "pullfrog";
+
+/**
+ * 係の Routine が PR を作る GitHub のアカウントの login（今は持ち主のアカウント。本番では bot にする）。
+ * `.mergify.yml` の `author=` を、これに合わせる（test/core/harden.test.ts が確かめる）。Mergify の設定は変数を読めないので、両方に書く
+ */
+export const ROUTINE_PR_AUTHOR = "namu112358";
+
+/** Pullfrog のレビューの書き手の login。この書き手の「変更を求める」レビューは、書き込みの権限の有無にかかわらず数える */
+export const PULLFROG_REVIEWER = "pullfrog[bot]";
+
+/**
+ * 「変更を求める」レビューを数える書き手の、リポジトリとの関わり（レビューの author_association）。
+ * 書き込みの権限のある人だけ（ほかの人のレビューで、直す仕事を起動しない）
+ */
+export const REVIEW_WRITERS: readonly string[] = ["OWNER", "MEMBER", "COLLABORATOR"];

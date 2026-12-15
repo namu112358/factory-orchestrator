@@ -348,7 +348,8 @@ describe("Ready にする頼み（受け手が確かめること）", () => {
     state: "open",
     draft: true,
     node_id: "PR_node",
-    head: { ref: "claude/issue-7", sha: A },
+    head: { ref: "claude/issue-7", sha: A, repo: { full_name: "owner/repo" } },
+    base: { repo: { full_name: "owner/repo" } },
     ...o,
   });
 
@@ -366,15 +367,24 @@ describe("Ready にする頼み（受け手が確かめること）", () => {
   it("もう Ready なら何もしない。頭が違う・閉じた・ブランチが違うなら古い頼み", () => {
     assert.deepEqual(readyCheck(request, pull({ draft: false })), { kind: "done" });
     assert.deepEqual(
-      readyCheck(request, pull({ head: { ref: "claude/issue-7", sha: "b".repeat(40) } })),
+      readyCheck(
+        request,
+        pull({
+          head: { ref: "claude/issue-7", sha: "b".repeat(40), repo: { full_name: "owner/repo" } },
+        }),
+      ),
       {
         kind: "stale",
       },
     );
     assert.deepEqual(readyCheck(request, pull({ state: "closed" })), { kind: "stale" });
-    assert.deepEqual(readyCheck(request, pull({ head: { ref: "claude/issue-8", sha: A } })), {
-      kind: "stale",
-    });
+    assert.deepEqual(
+      readyCheck(
+        request,
+        pull({ head: { ref: "claude/issue-8", sha: A, repo: { full_name: "owner/repo" } } }),
+      ),
+      { kind: "stale" },
+    );
     assert.deepEqual(readyCheck(request, null), { kind: "stale" });
   });
 
@@ -404,7 +414,12 @@ describe("GitHub の出来事の読み方（Pullfrog の合否・CI）", () => {
       pull_requests: [
         {
           number: 30,
-          head: { ref: "claude/issue-7", ...(o.prHead === null ? {} : { sha: o.prHead ?? A }) },
+          head: {
+            ref: "claude/issue-7",
+            repo: { id: 1 },
+            ...(o.prHead === null ? {} : { sha: o.prHead ?? A }),
+          },
+          base: { repo: { id: 1 } },
         },
       ],
     },
@@ -490,7 +505,7 @@ describe("GitHub の出来事の読み方（Pullfrog の合否・CI）", () => {
       ),
       null,
     );
-    for (const conclusion of ["neutral", "cancelled", "skipped"]) {
+    for (const conclusion of ["neutral", "skipped"]) {
       assert.equal(toTurnEvent("check_run", checkRun(PULLFROG_CHECK_NAME, conclusion), T), null);
     }
   });
@@ -498,8 +513,18 @@ describe("GitHub の出来事の読み方（Pullfrog の合否・CI）", () => {
   it("レビュー: 変更を求めた → review-changes。承認・コメントだけ（指摘が無いときの形）は直さない", () => {
     const review = (state: string) => ({
       action: "submitted",
-      review: { state, submitted_at: new Date(T).toISOString() },
-      pull_request: { number: 30, head: { ref: "claude/issue-7" } },
+      review: {
+        state,
+        submitted_at: new Date(T).toISOString(),
+        commit_id: A,
+        user: { login: `${PULLFROG_APP_SLUG}[bot]`, type: "Bot" },
+        author_association: "NONE",
+      },
+      pull_request: {
+        number: 30,
+        head: { ref: "claude/issue-7", sha: A, repo: { full_name: "owner/repo" } },
+        base: { repo: { full_name: "owner/repo" } },
+      },
       sender: { login: `${PULLFROG_APP_SLUG}[bot]` },
     });
     assert.deepEqual(toTurnEvent("pull_request_review", review("changes_requested"), T), {

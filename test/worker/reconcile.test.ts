@@ -146,7 +146,8 @@ describe("毎時の突き合わせ", () => {
           state: "closed",
           draft: false,
           merged_at: new Date(t + 2 * MIN).toISOString(),
-          head: { ref: "claude/issue-2003", sha: "sha-2003" },
+          head: { ref: "claude/issue-2003", sha: "sha-2003", repo: { full_name: "o/r" } },
+          base: { repo: { full_name: "o/r" } },
         },
       ],
     });
@@ -200,7 +201,13 @@ describe("毎時の突き合わせ", () => {
     const github = fakeGithub({
       issues: [{ number: 2006, labels: [] }],
       pulls: [
-        { number: 60, state: "open", draft: false, head: { ref: "claude/issue-2006", sha: "s6" } },
+        {
+          number: 60,
+          state: "open",
+          draft: false,
+          head: { ref: "claude/issue-2006", sha: "s6", repo: { full_name: "o/r" } },
+          base: { repo: { full_name: "o/r" } },
+        },
       ],
       checks: { check_runs: [{ name: "check", status: "completed", conclusion: "failure" }] },
     });
@@ -222,7 +229,8 @@ describe("毎時の突き合わせ", () => {
           number: 70,
           state: "closed",
           merged_at: new Date(t).toISOString(),
-          head: { ref: "claude/issue-2007", sha: "s7" },
+          head: { ref: "claude/issue-2007", sha: "s7", repo: { full_name: "o/r" } },
+          base: { repo: { full_name: "o/r" } },
         },
       ],
     };

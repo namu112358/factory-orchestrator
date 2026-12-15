@@ -113,7 +113,13 @@ describe("POST /github", () => {
           name: "check",
           conclusion: "failure",
           output: { summary: SECRET_TEXT },
-          pull_requests: [{ number: 12, head: { ref: "claude/issue-101-x" } }],
+          pull_requests: [
+            {
+              number: 12,
+              head: { ref: "claude/issue-101-x", repo: { id: 1 } },
+              base: { repo: { id: 1 } },
+            },
+          ],
         },
         sender: { login: "ci-bot" },
       },

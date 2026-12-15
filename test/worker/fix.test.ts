@@ -13,6 +13,7 @@ import {
   issueLabel,
   MIN,
   pullRequest,
+  pullRepos,
   rows,
   T0,
 } from "./support/factory.ts";
@@ -53,7 +54,13 @@ const checkRun = (
       head_sha: sha,
       completed_at: new Date(at).toISOString(),
       app: { slug },
-      pull_requests: [{ number: prOf(issue), head: { ref: `claude/issue-${issue}`, sha: prHead } }],
+      pull_requests: [
+        {
+          number: prOf(issue),
+          head: { ref: `claude/issue-${issue}`, sha: prHead, repo: { id: 1 } },
+          base: { repo: { id: 1 } },
+        },
+      ],
     },
     sender: { login: `${slug}[bot]` },
   },
@@ -145,7 +152,8 @@ describe("指摘 → 直し → 通過 → Ready → マージ", () => {
           created_at: readyAt,
           updated_at: readyAt,
           merged: false,
-          head: { ref: "claude/issue-6001", sha: SHA2 },
+          head: { ref: "claude/issue-6001", sha: SHA2, repo: pullRepos().headRepo },
+          base: pullRepos().base,
         },
         sender: { login: "factory-writer" },
       },

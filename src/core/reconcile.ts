@@ -1,4 +1,4 @@
-import { issueOfBranch } from "./github.ts";
+import { isOwnPull, issueOfBranch } from "./github.ts";
 import { CI_CHECK_NAMES, REFINE_LABEL } from "./rules.ts";
 import { decide, initialState } from "./turn.ts";
 import type { IssueState, Turn, TurnEvent } from "./types.ts";
@@ -74,7 +74,7 @@ export function parseIssues(json: unknown): IssueView[] {
 
 /**
  * `GET /repos/{owner}/{repo}/pulls?state=all` の答え（配列）を、PR の姿に直す。
- * ブランチの名前から Issue を引けない PR は捨てる。CI の結論は、ここでは unknown（別に読む）。
+ * ブランチの名前から Issue を引けない PR・fork から出た PR（isOwnPull でない）は捨てる。CI の結論は、ここでは unknown（別に読む）。
  */
 export function parsePulls(json: unknown): PrView[] {
   if (!Array.isArray(json)) return [];
@@ -83,7 +83,7 @@ export function parsePulls(json: unknown): PrView[] {
     const pr = pos(r?.["number"]);
     const head = obj(r?.["head"]);
     const issue = issueOfBranch(head?.["ref"]);
-    if (r === null || pr === null || issue === null) return [];
+    if (r === null || pr === null || issue === null || !isOwnPull(r)) return [];
     const sha = head?.["sha"];
     return [
       {

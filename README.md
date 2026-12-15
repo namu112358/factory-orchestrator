@@ -22,7 +22,7 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 | `src/director.ts`        | 指揮の Durable Object（`Director`）。Issue ごとの番と期限を SQLite に持ち、関門とアラームを回す。判定は `src/core/` を呼ぶだけ                                                                                                                                                                                                                                                                              |
 | `src/dispatch.ts`        | 影でないときに「すること」をキューに送る口（`sendActions`）と、キューの受け手（`/fire` を呼ぶ・GitHub のラベルを写す）                                                                                                                                                                                                                                                                                      |
 | `src/routine.ts`         | `POST /claim`（Routine が回を取る）・`POST /done`（Routine が終わりを知らせる）                                                                                                                                                                                                                                                                                                                             |
-| `src/state.ts`           | `GET /state`。読むだけの鍵を確かめ、Issue ごとの番と期限を返す                                                                                                                                                                                                                                                                                                                                              |
+| `src/state.ts`           | `GET /state`。読むだけの鍵を確かめ、Issue ごとの番と期限（とあきらめたラベルの写し）を返す                                                                                                                                                                                                                                                                                                                  |
 | `src/core/`              | 番の移り（`turn.ts`）・期限切れ（`deadline.ts`）・空きの枠の関門（`gate.ts`）を決める関数。Cloudflare にも GitHub にも触らない                                                                                                                                                                                                                                                                              |
 | `src/core/github.ts`     | GitHub の出来事から残す項目を取り出し、番の出来事（`TurnEvent`）に直す関数                                                                                                                                                                                                                                                                                                                                  |
 | `src/core/signal.ts`     | フックの知らせを確かめ、番の出来事に直す関数                                                                                                                                                                                                                                                                                                                                                                |
@@ -69,6 +69,8 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 `kind` と `hook` の組は、`alive`＝`PostToolUse`・`waiting`＝`Notification`・`denied`＝`PermissionDenied`・`stop`＝`Stop`・`end`＝`SessionEnd` です。`tool` は `PostToolUse` と `PermissionDenied` だけ、`issue`（1 以上）と `round`（0 以上）は Routine の環境に番号があるときだけ付きます。形が合わなければ 400 を返し、何も入れません。
 
 - 受けた出来事のうち番の出来事に直せるもの（`src/core/github.ts` の `toTurnEvent`・`src/core/signal.ts` の `signalToTurnEvent`）は、出来事・知らせと同じ batch で受け箱（`director_inbox`）にも入れ、その後で指揮へ渡します。配送の ID は、GitHub は `X-GitHub-Delivery`、知らせは `signal:<session_signals の id>` です。
+- 他人が番を動かせないよう、次のものは番の出来事にしません（#62）: fork から出た PR の出来事・チェック（PR の頭と元のリポジトリが違う）、書き込みの権限の無い人（`author_association` が `OWNER`・`MEMBER`・`COLLABORATOR` でない）の「変更を求める」レビュー（Pullfrog の `pullfrog[bot]` は数える）、対象の commit が PR の頭でないレビュー。
+- マージせずに閉じた PR は `pr-closed`、CI か Pullfrog の合否が `cancelled`・`action_required` で終わったチェックは `check-halted` にし、外の番なら人の番にして `status:needs-human` を写します（閉じた PR は、直しの AI の番でも人の番へ。レビューの起こし直しは起動しない）。`neutral`・`skipped` は直しません（失敗ではなく、通ってもいないので Mergify は入れない。外の番の期限で起こし直した後、人の番になる）。
 - 指揮へ渡せなかったら 500 を返し、受け箱の行は「渡せていない」（`forwarded_at` が NULL）のまま残ります。同じ配送の ID が送り直されたら、重複として 200 を返しつつ、まだ渡せていなければ渡し直します。送り直しが来なくても、毎時の Cron（`scheduled`）が、受けた順に渡し直します。指揮は配送の ID で重複を捨てるので、渡し直しても状態は 2 回変わりません。
 - 毎時の渡し直しは、1 つ渡せなくても止めずに次へ進みます。失敗した行は失敗の回数（`attempts`）と理由（`last_error`）を数え、5 回（`src/core/retry.ts`）続いたら飛ばして印（`skipped_at`）を付けます。100 行ずつ読み進め、1 回に試すのは 1000 行までです（残りは次の回）。
 - 受け口が断ったリクエスト（4xx）は、`rejected_requests`（`migrations/0007_rejections.sql`。口 `otlp-traces` は `0009_rejections_traces.sql` で足した）に、1 分ごと・口・メソッド・状態・理由（`no-key`・`bad-key`・`bad-signature`・`bad-body`・`bad-type`・`too-large` など。`src/core/rejection.ts`）・鍵の来方（専用のヘッダ・`Authorization: Bearer`・それ以外・無し）ごとの数として残します。ヘッダ・鍵・本文・クエリ・IP・User-Agent の値は残さず、書き込みに失敗しても応答は変えません。内訳は `queries/rejections.sql` で見ます（テストは `test/worker/rejections.test.ts`）。
@@ -159,6 +161,7 @@ AI の番・外の番は、GitHub の姿だけを根拠に巻き戻しません�
 
 - 外すときの 404（もう付いていない）は成功に数え、付けるのは付いていても同じ結果なので、同じ写しを 2 回受けても結果は同じです。
 - 上限（429、または残りが 0 か `Retry-After` 付きの 403）は `Retry-After` か上限が戻る時刻まで、5xx は間を空けて受け直します。ほかの失敗は記録して受け取ります。`max_retries` は 10 です。
+- 受け取るたびに、結果を D1 の `github_writes` に残します（下の「GitHub への書き込みの結果」）。
 - トークンは `GITHUB_WRITE_TOKEN`（書き込みの権限が要るのはここだけ）。リポジトリは `vars` の `GITHUB_REPOSITORY`（`owner/repo`）です。
 
 ### `POST /claim`・`POST /done`
@@ -210,11 +213,30 @@ AI の番・外の番は、GitHub の姿だけを根拠に巻き戻しません�
       "run": 1,
       "expired": 0,
       "claimed": true,
-      "waitingSince": null
+      "waitingSince": null,
+      "labelGaveUp": null
     }
   ]
 }
 ```
+
+`labelGaveUp` は、ラベルの写しの受け手が書くのをあきらめ、まだ後の写しで書き直していない写しの番号と時刻（`{ "seq": 3, "at": 1797303723456 }`）です。GitHub のラベルが、指揮の番と食い違っているかもしれない印です。
+
+### GitHub への書き込みの結果（D1、#62）
+
+写しのキューの受け手（`src/dispatch.ts`）は、ラベルの写し・PR を Ready にする書き込みを 1 回受け取るたびに、D1 の `github_writes`（`migrations/0013_github_writes.sql`）に 1 行を書きます。本文・秘密の値は残しません。記録は要の道に入れないので、D1 に書けなくても受け手は止まりません（ログだけ）。
+
+| 列                                            | 中身                                                                                                                                       |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `kind`                                        | `label`（`status:*` の写し）・`ready`（PR を Ready for Review にする）                                                                     |
+| `seq`・`pr`・`sha`                            | 写しの番号（`label`）・PR の番号と頭の commit（`ready`）                                                                                   |
+| `result`                                      | `written`（書いた）・`unchanged`（もう Ready）・`stale`（古い頼み・古い写し）・`retry`（上限・5xx で受け直す）・`gave-up`（あきらめた）    |
+| `http_status`                                 | 最後に受けた GitHub の応答の状態（呼ぶ前に決まった・通信の失敗は NULL）                                                                    |
+| `graphql_error_type`・`graphql_error_message` | Ready の GraphQL の答えの最初の誤りの `type` と、`message` の先頭 200 文字（200 でも誤りが返ることがある）                                 |
+| `attempts`                                    | キューから受け取った回数。10 回め（`wrangler.jsonc` の `max_retries` と同じ）でまだ受け直すなら、キューが黙って捨てる前に `gave-up` にする |
+
+- あきらめた Ready は、指揮に知らせ（`readyFailed`）、マージ待ちでその commit を待っていれば人の番にして `status:needs-human` を写します（Mergify は draft を入れないので、待ってもマージされない）。
+- あきらめたラベルの写しは、番を動かさず、`GET /state` の `labelGaveUp` に出します（人の番の写しも、同じ理由で書けないことが多いため）。
 
 ### コマンド
 

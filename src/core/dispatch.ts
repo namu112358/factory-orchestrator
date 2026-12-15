@@ -1,4 +1,4 @@
-import { issueOfBranch } from "./github.ts";
+import { isOwnPull, issueOfBranch } from "./github.ts";
 import type { Job, StatusLabel } from "./types.ts";
 
 /** 起動の依頼（キューの中身）。Issue・回・仕事の 3 つで一意 */
@@ -75,14 +75,15 @@ export function isReadyRequest(v: unknown): v is ReadyRequest {
 
 /**
  * `GET /repos/{owner}/{repo}/pulls/{n}` の答えから、Ready にしてよいかを決める。
- * go: Ready にする（node_id を返す）・done: もう Ready（何もしない）・stale: 閉じた・ブランチが違う・頭が sha でない（古い頼み）
+ * go: Ready にする（node_id を返す）・done: もう Ready（何もしない）・
+ * stale: 閉じた・fork から出た PR・ブランチが違う・頭が sha でない（古い頼み）
  */
 export type ReadyCheck = { kind: "go"; nodeId: string } | { kind: "done" } | { kind: "stale" };
 
 export function readyCheck(request: ReadyRequest, pull: unknown): ReadyCheck {
   const r = asRecord(pull);
   const head = asRecord(r?.head);
-  if (!r || r.state !== "open" || issueOfBranch(head?.ref) !== request.issue) {
+  if (!r || r.state !== "open" || !isOwnPull(r) || issueOfBranch(head?.ref) !== request.issue) {
     return { kind: "stale" };
   }
   if (head?.sha !== request.sha) return { kind: "stale" };
@@ -102,6 +103,55 @@ export function markedReady(body: unknown): boolean {
   if (!r || (Array.isArray(r.errors) && r.errors.length > 0)) return false;
   const pr = asRecord(asRecord(asRecord(r.data)?.markPullRequestReadyForReview)?.pullRequest);
   return pr?.isDraft === false;
+}
+
+/** GraphQL の誤りのうち残すもの。message は先頭の MAX_GRAPHQL_MESSAGE 文字まで */
+export type GraphqlError = { type: string | null; message: string | null };
+
+/** 残す GraphQL の誤りの文の長さの上限 */
+export const MAX_GRAPHQL_MESSAGE = 200;
+
+/**
+ * GraphQL の答えから、最初の誤りの種類（type）と文の先頭を取り出す。誤りが無ければ null。
+ * 文は PR の node_id などを含みうるが、本文・秘密の値は含まない（GitHub が返す誤りの文）。長さだけ切る。
+ */
+export function graphqlError(body: unknown): GraphqlError | null {
+  const errors = asRecord(body)?.errors;
+  if (!Array.isArray(errors) || errors.length === 0) return null;
+  const first = asRecord(errors[0]);
+  const text = (v: unknown) => (typeof v === "string" && v.length > 0 ? v : null);
+  return {
+    type: text(first?.type),
+    message: text(first?.message)?.slice(0, MAX_GRAPHQL_MESSAGE) ?? null,
+  };
+}
+
+/**
+ * GitHub への写しのキューで、受け直しをあきらめる受け取りの回数（wrangler.jsonc の routines-metrics-github-sync の
+ * max_retries と同じ。test/core/harden.test.ts が確かめる）。この回数めの受け取りでまだ受け直すなら、あきらめたとして残す
+ * （キューが黙って捨てる前に、結果を残すため）
+ */
+export const GITHUB_SYNC_MAX_ATTEMPTS = 10;
+
+/**
+ * GitHub への書き込みの結果（D1 の github_writes に残す。0013_github_writes.sql）。
+ * written: 書いた・unchanged: 書くまでもなかった（もう Ready）・stale: 古い頼みなので何もしなかった・
+ * retry: 遅らせて受け直す（上限・5xx・通信の失敗）・gave-up: あきらめた
+ */
+export type WriteResult = "written" | "unchanged" | "stale" | "retry" | "gave-up";
+
+/**
+ * 書き込みの答え（verdict）と、書く前に分かったこと（detail）と、受け取りの回数から、残す結果を決める。
+ * 受け直す答えでも、受け取りの回数が GITHUB_SYNC_MAX_ATTEMPTS に達していれば、あきらめたとする。
+ */
+export function writeResult(
+  verdict: GithubVerdict,
+  detail: "written" | "unchanged" | "stale",
+  attempts: number,
+): WriteResult {
+  if (verdict.kind === "fatal") return "gave-up";
+  if (verdict.kind === "retry") return attempts >= GITHUB_SYNC_MAX_ATTEMPTS ? "gave-up" : "retry";
+  return detail;
 }
 
 /** キューから受けた中身が、ラベルの写しの形か */

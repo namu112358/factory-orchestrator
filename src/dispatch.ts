@@ -3,6 +3,7 @@ import {
   classifyGithubResponse,
   DEFAULT_RETRY_AFTER_SECONDS,
   fireText,
+  graphqlError,
   isFireRequest,
   isLabelSync,
   isReadyRequest,
@@ -11,10 +12,13 @@ import {
   parseFireResponse,
   readyCheck,
   retryAfterSeconds,
+  writeResult,
   type FireRequest,
   type GithubVerdict,
+  type GraphqlError,
   type LabelSync,
   type ReadyRequest,
+  type WriteResult,
 } from "./core/dispatch.ts";
 import type { Action } from "./core/types.ts";
 import {
@@ -65,11 +69,79 @@ export type FireDirector = {
   fireResult(request: FireRequest, result: FireResult): Promise<FireOutcome>;
 };
 
-/** 写しの受け手が指揮に聞く口（テストで、別の名前の指揮に差し替える） */
+/**
+ * 写しの受け手が指揮に聞く口（テストで、別の名前の指揮に差し替える）。
+ * endLabel の gaveUp: 写しをあきらめた（`GET /state` に出す）。readyFailed: PR を Ready にするのをあきらめた（人の番にする）
+ */
 export type LabelDirector = {
   beginLabel(sync: LabelSync): Promise<BeginLabel>;
-  endLabel(sync: LabelSync, written: boolean): Promise<void>;
+  endLabel(sync: LabelSync, written: boolean, gaveUp?: boolean): Promise<void>;
+  readyFailed(request: ReadyRequest): Promise<void>;
 };
+
+/** 書き込みを 1 回試した答え。detail: 書いた・書くまでもなかった・古い頼み。httpStatus: 最後に受けた応答の状態 */
+type WriteOutcome = {
+  verdict: GithubVerdict;
+  detail: "written" | "unchanged" | "stale";
+  httpStatus: number | null;
+  graphql: GraphqlError | null;
+};
+
+const failedCall = (error: unknown, what: string): WriteOutcome => {
+  console.error(what, error);
+  return {
+    verdict: { kind: "retry", delaySeconds: DEFAULT_RETRY_AFTER_SECONDS },
+    detail: "written",
+    httpStatus: null,
+    graphql: null,
+  };
+};
+
+/**
+ * 書き込みの結果を D1 の github_writes に 1 行残す。書けなくても、写しの受け手は止めない（記録は要の道に入れない。ログに残すだけ）。
+ * 本文・秘密の値は残さない。
+ */
+async function recordWrite(
+  env: Env,
+  row: {
+    issue: number;
+    kind: "label" | "ready";
+    seq?: number;
+    pr?: number;
+    sha?: string;
+    result: WriteResult;
+    httpStatus: number | null;
+    graphql: GraphqlError | null;
+    attempts: number;
+    at: number;
+  },
+): Promise<void> {
+  try {
+    await env.DB.prepare(
+      `INSERT INTO github_writes
+         (id, issue, kind, seq, pr, sha, result, http_status, graphql_error_type,
+          graphql_error_message, attempts, at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        crypto.randomUUID(),
+        row.issue,
+        row.kind,
+        row.seq ?? null,
+        row.pr ?? null,
+        row.sha ?? null,
+        row.result,
+        row.httpStatus,
+        row.graphql?.type ?? null,
+        row.graphql?.message ?? null,
+        row.attempts,
+        row.at,
+      )
+      .run();
+  } catch (error) {
+    console.error("書き込みの結果を D1 に残せませんでした", row.kind, row.issue, error);
+  }
+}
 
 /** 受け手が外に出るときに使うもの（テストで、偽の `/fire`・偽の GitHub に差し替える） */
 export type Deps = {
@@ -183,7 +255,9 @@ async function callFire(env: Env, request: FireRequest, d: Deps): Promise<FireRe
  * 5xx で遅れた古い写しが、新しい写しの後に GitHub を上書きすることはない。
  * 影のときは、live の間に積まれて遅れて届いた写しでも GitHub に書かず、捨てたことを記録（ログ）に残して受け取る。
  * 外すときの 404（もう付いていない）は成功に数え、付けるのは付いていても同じ結果なので、同じ写しを 2 回受けても結果は同じ。
- * 上限と 5xx は遅らせて受け直す。ほかの失敗はやり直しても無駄なので、記録して受け取る（毎時の突き合わせが直す）。
+ * 上限と 5xx は遅らせて受け直す。ほかの失敗はやり直しても無駄なので、記録して受け取る。
+ * あきらめた写しは、指揮に知らせて `GET /state` に出す（人の番にはしない。人の番の写しも、同じ理由で書けないことが多いため）。
+ * 結果は、受け取るたびに D1 の github_writes に残す（後回しにした受け取りは残さない）。
  */
 export async function handleGithubSyncBatch(
   batch: MessageBatch<unknown>,
@@ -194,7 +268,7 @@ export async function handleGithubSyncBatch(
   const director = deps.director ?? env.DIRECTOR.getByName(DIRECTOR_NAME);
   for (const message of batch.messages) {
     if (isReadyRequest(message.body)) {
-      await handleReady(message, message.body, env, d);
+      await handleReady(message, message.body, env, director, d);
       continue;
     }
     if (!isLabelSync(message.body)) {
@@ -216,27 +290,48 @@ export async function handleGithubSyncBatch(
       message.retry({ delaySeconds: DEFAULT_RETRY_AFTER_SECONDS });
       continue;
     }
+    const record = { issue: sync.issue, kind: "label" as const, seq: sync.seq };
     if (!begin.go) {
-      if (begin.reason === "busy") message.retry({ delaySeconds: begin.retryAfterSeconds });
-      else message.ack();
+      if (begin.reason === "busy") {
+        message.retry({ delaySeconds: begin.retryAfterSeconds });
+        continue;
+      }
+      await recordWrite(env, {
+        ...record,
+        result: "stale",
+        httpStatus: null,
+        graphql: null,
+        attempts: message.attempts,
+        at: d.now(),
+      });
+      message.ack();
       continue;
     }
-    let verdict: GithubVerdict;
+    let outcome: WriteOutcome;
     try {
-      verdict = await syncLabels(env, sync, message.attempts, d);
+      outcome = await syncLabels(env, sync, message.attempts, d);
     } catch (error) {
-      console.error("GitHub に写せませんでした", message.id, error);
-      verdict = { kind: "retry", delaySeconds: DEFAULT_RETRY_AFTER_SECONDS };
+      outcome = failedCall(error, "GitHub に写せませんでした");
     }
+    const result = writeResult(outcome.verdict, outcome.detail, message.attempts);
     try {
-      await director.endLabel(sync, verdict.kind === "ok");
+      await director.endLabel(sync, result === "written", result === "gave-up");
     } catch (error) {
       // 書く手の印は LABEL_LEASE_MS で切れる。書けた印が残らないだけなので、写しは受け取ってよい
       console.error("書き終えたことを指揮に知らせられませんでした", message.id, error);
     }
-    if (verdict.kind === "retry") message.retry({ delaySeconds: verdict.delaySeconds });
-    else {
-      if (verdict.kind === "fatal") console.error("GitHub への写しをあきらめました", message.id);
+    await recordWrite(env, {
+      ...record,
+      result,
+      httpStatus: outcome.httpStatus,
+      graphql: null,
+      attempts: message.attempts,
+      at: d.now(),
+    });
+    if (result === "retry" && outcome.verdict.kind === "retry") {
+      message.retry({ delaySeconds: outcome.verdict.delaySeconds });
+    } else {
+      if (result === "gave-up") console.error("GitHub への写しをあきらめました", message.id);
       message.ack();
     }
   }
@@ -246,15 +341,17 @@ const REPOSITORY = /^[\w.-]+\/[\w.-]+$/;
 
 /**
  * PR を Ready for Review にする頼みを受ける（GitHub への写しのキュー）。影のときは書かずに捨てる。
- * PR を読み、まだ Issue のブランチで開いていて、頭の commit が頼みの sha で、draft のときだけ、GraphQL の
+ * PR を読み、まだ Issue のブランチ（このリポジトリのもの）で開いていて、頭の commit が頼みの sha で、draft のときだけ、GraphQL の
  * markPullRequestReadyForReview を呼ぶ（REST では draft を外せない）。もう Ready・古い頼みは、何もせずに受け取る。
- * 上限と 5xx は遅らせて受け直す。ほかの失敗はやり直しても無駄なので、記録して受け取る（Mergify は draft を入れないので、
- * マージ待ちの期限が切れて人の番になる）。
+ * 上限と 5xx は遅らせて受け直す。ほかの失敗はやり直しても無駄なので、あきらめる。あきらめたら指揮に知らせ、人の番にする
+ * （Mergify は draft を入れないので、待ってもマージされない）。結果は、受け取るたびに D1 の github_writes に残す
+ * （GraphQL の誤りの種類と文の先頭も）。
  */
 async function handleReady(
   message: Message<unknown>,
   request: ReadyRequest,
   env: Env,
+  director: LabelDirector,
   d: Deps,
 ): Promise<void> {
   if (isShadow(env.DIRECTOR_MODE)) {
@@ -262,18 +359,38 @@ async function handleReady(
     message.ack();
     return;
   }
-  let verdict: GithubVerdict;
+  let outcome: WriteOutcome;
   try {
-    verdict = await markReady(env, request, message.attempts, d);
+    outcome = await markReady(env, request, message.attempts, d);
   } catch (error) {
-    console.error("PR を Ready にできませんでした", message.id, error);
-    verdict = { kind: "retry", delaySeconds: DEFAULT_RETRY_AFTER_SECONDS };
+    outcome = failedCall(error, "PR を Ready にできませんでした");
   }
-  if (verdict.kind === "retry") message.retry({ delaySeconds: verdict.delaySeconds });
-  else {
-    if (verdict.kind === "fatal") console.error("PR を Ready にするのをあきらめました", request);
-    message.ack();
+  const result = writeResult(outcome.verdict, outcome.detail, message.attempts);
+  await recordWrite(env, {
+    issue: request.issue,
+    kind: "ready",
+    pr: request.pr,
+    sha: request.sha,
+    result,
+    httpStatus: outcome.httpStatus,
+    graphql: outcome.graphql,
+    attempts: message.attempts,
+    at: d.now(),
+  });
+  if (result === "retry" && outcome.verdict.kind === "retry") {
+    message.retry({ delaySeconds: outcome.verdict.delaySeconds });
+    return;
   }
+  if (result === "gave-up") {
+    console.error("PR を Ready にするのをあきらめました", request);
+    try {
+      await director.readyFailed(request);
+    } catch (error) {
+      // 知らせられなくても、マージ待ちの期限（MERGE_DEADLINE_MS）が切れたら人の番になる
+      console.error("Ready にするのをあきらめたことを指揮に知らせられませんでした", error);
+    }
+  }
+  message.ack();
 }
 
 function githubHeaders(token: string): Record<string, string> {
@@ -290,7 +407,7 @@ async function githubCall(
   url: string,
   init: RequestInit,
   attempts: number,
-): Promise<{ verdict: GithubVerdict; body: unknown }> {
+): Promise<{ verdict: GithubVerdict; body: unknown; status: number }> {
   const response = await d.fetch(url, { ...init, signal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
   const body: unknown = response.ok ? await response.json().catch(() => null) : null;
   if (!response.ok) await response.body?.cancel();
@@ -306,20 +423,22 @@ async function githubCall(
     attempts,
     d.now(),
   );
-  return { verdict, body };
+  return { verdict, body, status: response.status };
 }
+
+const notConfigured = (): WriteOutcome => {
+  console.error("GitHub の書き込みのトークンかリポジトリの名前が置かれていません");
+  return { verdict: { kind: "fatal" }, detail: "written", httpStatus: null, graphql: null };
+};
 
 async function markReady(
   env: Env,
   request: ReadyRequest,
   attempts: number,
   d: Deps,
-): Promise<GithubVerdict> {
+): Promise<WriteOutcome> {
   const token = env.GITHUB_WRITE_TOKEN;
-  if (!token || !REPOSITORY.test(env.GITHUB_REPOSITORY ?? "")) {
-    console.error("GitHub の書き込みのトークンかリポジトリの名前が置かれていません");
-    return { kind: "fatal" };
-  }
+  if (!token || !REPOSITORY.test(env.GITHUB_REPOSITORY ?? "")) return notConfigured();
   const api = env.GITHUB_API_URL || "https://api.github.com";
   const headers = githubHeaders(token);
   const read = await githubCall(
@@ -328,11 +447,17 @@ async function markReady(
     { method: "GET", headers },
     attempts,
   );
-  if (read.verdict.kind !== "ok") return read.verdict;
+  const answer = (detail: WriteOutcome["detail"], verdict: GithubVerdict, status: number) => ({
+    verdict,
+    detail,
+    httpStatus: status,
+    graphql: null,
+  });
+  if (read.verdict.kind !== "ok") return answer("written", read.verdict, read.status);
   const check = readyCheck(request, read.body);
   if (check.kind !== "go") {
     if (check.kind === "stale") console.warn("古い頼みなので、PR を Ready にしません", request);
-    return { kind: "ok" };
+    return answer(check.kind === "stale" ? "stale" : "unchanged", { kind: "ok" }, read.status);
   }
   const write = await githubCall(
     d,
@@ -344,12 +469,13 @@ async function markReady(
     },
     attempts,
   );
-  if (write.verdict.kind !== "ok") return write.verdict;
+  if (write.verdict.kind !== "ok") return answer("written", write.verdict, write.status);
   if (!markedReady(write.body)) {
-    console.error("GraphQL の答えが、Ready になったことを示しません", request);
-    return { kind: "fatal" };
+    const graphql = graphqlError(write.body);
+    console.error("GraphQL の答えが、Ready になったことを示しません", request, graphql?.type);
+    return { verdict: { kind: "fatal" }, detail: "written", httpStatus: write.status, graphql };
   }
-  return { kind: "ok" };
+  return answer("written", { kind: "ok" }, write.status);
 }
 
 async function syncLabels(
@@ -357,22 +483,16 @@ async function syncLabels(
   sync: LabelSync,
   attempts: number,
   d: Deps,
-): Promise<GithubVerdict> {
+): Promise<WriteOutcome> {
   const token = env.GITHUB_WRITE_TOKEN;
-  if (!token || !REPOSITORY.test(env.GITHUB_REPOSITORY ?? "")) {
-    console.error("GitHub の書き込みのトークンかリポジトリの名前が置かれていません");
-    return { kind: "fatal" };
-  }
+  if (!token || !REPOSITORY.test(env.GITHUB_REPOSITORY ?? "")) return notConfigured();
   const base = `${env.GITHUB_API_URL || "https://api.github.com"}/repos/${env.GITHUB_REPOSITORY}/issues/${sync.issue}/labels`;
-  const headers = {
-    accept: "application/vnd.github+json",
-    authorization: `Bearer ${token}`,
-    "x-github-api-version": GITHUB_API_VERSION,
-    "user-agent": "routines-metrics",
-  };
+  const headers = githubHeaders(token);
+  let httpStatus: number | null = null;
   const call = async (url: string, init: RequestInit, removing: boolean) => {
     const response = await d.fetch(url, { ...init, signal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
     await response.body?.cancel();
+    httpStatus = response.status;
     const h = response.headers;
     return classifyGithubResponse(
       {
@@ -386,22 +506,30 @@ async function syncLabels(
       d.now(),
     );
   };
+  const done = (verdict: GithubVerdict): WriteOutcome => ({
+    verdict,
+    detail: "written",
+    httpStatus,
+    graphql: null,
+  });
   for (const label of sync.remove) {
     const verdict = await call(
       `${base}/${encodeURIComponent(label)}`,
       { method: "DELETE", headers },
       true,
     );
-    if (verdict.kind !== "ok") return verdict;
+    if (verdict.kind !== "ok") return done(verdict);
   }
-  if (sync.add.length === 0) return { kind: "ok" };
-  return call(
-    base,
-    {
-      method: "POST",
-      headers: { ...headers, "content-type": "application/json" },
-      body: JSON.stringify({ labels: sync.add }),
-    },
-    false,
+  if (sync.add.length === 0) return done({ kind: "ok" });
+  return done(
+    await call(
+      base,
+      {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ labels: sync.add }),
+      },
+      false,
+    ),
   );
 }
