@@ -4,9 +4,9 @@
 --   トレースのスパン（otel_spans）を、/claim で回を取れたセッション（routine_claims の claimed = 1）に結び、
 --   Issue・回・スパンの名前ごとに、数・かかった時間・トークン・失敗を足し合わせる。
 --
--- 読み方（列は issue・round・name・spans・traces・duration_ms・max_duration_ms・input_tokens・output_tokens・
+-- 読み方（列は issue・run・name・spans・traces・duration_ms・max_duration_ms・input_tokens・output_tokens・
 --         cache_read_tokens・cache_creation_tokens・errors・first_at・last_at）:
---   issue・round は /claim で取った Issue と回（routine_claims の issue・run）。
+--   issue・run は /claim で取った Issue と回（routine_claims の issue・run）。
 --   name はスパンの名前（claude_code.interaction・claude_code.llm_request・claude_code.tool など）。
 --   spans はスパンの数。traces はトレースの数（trace_id の重ならない数）。
 --   duration_ms はかかった時間（ミリ秒）の合計、max_duration_ms はいちばん長いもの。親のスパンは子を含むので、名前をまたいで足さない。
@@ -22,7 +22,7 @@
 --   3. 同じスパンは受け口で 1 行にまとめてあるので、送り直しで足し過ぎない。
 SELECT
   c.issue,
-  c.run AS round,
+  c.run,
   s.name,
   COUNT(*) AS spans,
   COUNT(DISTINCT s.trace_id) AS traces,

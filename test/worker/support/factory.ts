@@ -548,6 +548,9 @@ export async function clearRecords(): Promise<void> {
       "pr_revisions",
       "check_results",
       "reviews",
+      "runs",
+      "sessions",
+      "otel_events",
     ].map((table) => env.DB.prepare(`DELETE FROM ${table}`)),
   );
 }

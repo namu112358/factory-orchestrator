@@ -196,7 +196,7 @@ describe("POST /otlp/v1/logs の残し方", () => {
       decision: "accept",
       decision_source: "config",
       issue: null,
-      round: null,
+      run: null,
     });
     expect(rows[1]).toMatchObject({
       name: "claude_code.tool_decision",
@@ -302,13 +302,13 @@ describe("POST /otlp/v1/logs の残し方", () => {
       name: "claude_code.tool_result",
       at: T,
       issue: 1320,
-      round: 1,
+      run: 1,
       sequence: 7,
       success: 0,
       duration_ms: 321,
       error_type: "ShellError",
     });
-    expect(rows[1]).toMatchObject({ name: "claude_code.user_prompt", issue: 1320, round: 1 });
+    expect(rows[1]).toMatchObject({ name: "claude_code.user_prompt", issue: 1320, run: 1 });
     const text = JSON.stringify(rows);
     for (const word of ["PERSON", "x@example.com", "user.", "organization.", SECRET]) {
       expect(text, `${word} が残らない`).not.toContain(word);
@@ -435,7 +435,7 @@ describe("POST /otlp/v1/logs の残し方", () => {
       logs([record("tool_result", session, 1, [str("tool_name", "Bash")])], resource),
     );
     expect(first.status).toBe(200);
-    expect((await eventsOf(session))[0]).toMatchObject({ issue, round: 1 });
+    expect((await eventsOf(session))[0]).toMatchObject({ issue, run: 1 });
     expect((await stateOf(issue))!.deadline!, "期限が延びた").toBe(now + AI_DEADLINE_MS);
 
     await postLogs(logs([record("tool_result", session, 2, [str("tool_name", "Edit")])], resource));
@@ -587,7 +587,7 @@ describe("POST /otlp/v1/metrics の残し方", () => {
       start_at: T,
       at: T + 60_000,
       issue: 1310,
-      round: 2,
+      run: 2,
     });
     expect(JSON.parse(rows[0].attributes as string)).toEqual({
       model: "model-x",

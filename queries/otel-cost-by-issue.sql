@@ -3,8 +3,8 @@
 -- 何が分かるか:
 --   claude_code.api_request のイベント（otel_events）を、Issue と回ごとに足し合わせる。
 --
--- 読み方（列は issue・round・sessions・requests・cost_usd・input_tokens・output_tokens・cache_read_tokens・cache_creation_tokens・first_at・last_at）:
---   issue・round は resource の factory.issue・factory.round。届かなかった記録は NULL の行にまとめる。
+-- 読み方（列は issue・run・sessions・requests・cost_usd・input_tokens・output_tokens・cache_read_tokens・cache_creation_tokens・first_at・last_at）:
+--   issue・run は resource の factory.issue・factory.round（列 run）。届かなかった記録は NULL の行にまとめる。
 --   sessions はセッションの数（ccr.session.id、無ければ session.id）。requests は API を呼んだ回数。
 --   cost_usd は費用（米ドル）の合計。トークンは種類ごとの合計（値の無い記録は 0 として足す）。
 --   first_at・last_at は記録の時刻（UNIX 時刻のミリ秒）の最初と最後。
@@ -16,7 +16,7 @@
 --   3. 同じ記録は受け口で 1 行にまとめてあるので、送り直しで足し過ぎない。
 SELECT
   issue,
-  round,
+  run,
   COUNT(DISTINCT COALESCE(ccr_session_id, session_id)) AS sessions,
   COUNT(*) AS requests,
   ROUND(COALESCE(SUM(cost_usd), 0), 6) AS cost_usd,
@@ -28,5 +28,5 @@ SELECT
   MAX(at) AS last_at
 FROM otel_events
 WHERE name = 'claude_code.api_request'
-GROUP BY issue, round
-ORDER BY issue, round
+GROUP BY issue, run
+ORDER BY issue, run

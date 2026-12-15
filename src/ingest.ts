@@ -13,6 +13,7 @@ import { keyReason, type RejectReason } from "./core/rejection.ts";
 import { DIRECTOR_NAME } from "./director.ts";
 import { forwardDelivery, inboxStatement } from "./forward.ts";
 import { rejectJson } from "./rejection.ts";
+import { withRunColumn } from "./run-column.ts";
 
 /** フックの知らせの鍵を受けるヘッダ（無ければ `Authorization: Bearer` を見る） */
 export const SIGNAL_KEY_HEADER = "x-factory-signal-key";
@@ -236,7 +237,7 @@ async function sessionTurn(
 }
 
 /**
- * POST /signal: 鍵（`X-Factory-Signal-Key`。無ければ `Authorization: Bearer <鍵>`）が合えば、知らせを D1 に入れる。合わなければ 401。
+ * POST /signal: 鍵（`X-Factory-Signal-Key`。無ければ `Authorization: Bearer <鍵>`）が合えば、知らせを D1 に入れる（本文の round は列 run へ）。合わなければ 401。
  * Issue と回のある生存の知らせは、受け箱にも入れて指揮へ渡す（AI の番の期限を延ばす）。渡せなければ 500。
  */
 export async function handleSignal(request: Request, env: Env): Promise<Response> {
@@ -253,27 +254,31 @@ export async function handleSignal(request: Request, env: Env): Promise<Response
   if (!signal) return badRequest("知らせの形が合いません", "bad-shape");
 
   const receivedAt = Date.now();
-  const insertSignal = env.DB.prepare(
-    `INSERT INTO session_signals (kind, session_id, hook, tool, issue, round, at, received_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(
-    signal.kind,
-    signal.sessionId,
-    signal.hook,
-    signal.tool,
-    signal.issue,
-    signal.round,
-    signal.at,
-    receivedAt,
-  );
+  // 知らせの round（外から届く名前。指示文と環境変数を替えないため変えない）は、回の列 run に入れる（Issue #96）
+  const insertSignal = (column: "run" | "round") =>
+    env.DB.prepare(
+      `INSERT INTO session_signals (kind, session_id, hook, tool, issue, ${column}, at, received_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(
+      signal.kind,
+      signal.sessionId,
+      signal.hook,
+      signal.tool,
+      signal.issue,
+      signal.round,
+      signal.at,
+      receivedAt,
+    );
   const turn =
     signalToTurnEvent(signal, receivedAt) ?? (await sessionTurn(env, signal, receivedAt));
   if (!turn) {
-    await insertSignal.run();
+    await withRunColumn((column) => insertSignal(column).run());
     return json({ stored: true });
   }
   // 知らせの行の id から配送の ID（`signal:<id>`）を作り、同じ batch で受け箱に入れる
-  const [, inbox] = await env.DB.batch([insertSignal, inboxStatement(env, null, turn, receivedAt)]);
+  const [, inbox] = await withRunColumn((column) =>
+    env.DB.batch([insertSignal(column), inboxStatement(env, null, turn, receivedAt)]),
+  );
   const deliveryId = (inbox.results[0] as { delivery_id: string } | undefined)?.delivery_id;
   if (deliveryId && !(await tryForward(env, deliveryId))) {
     return json({ error: "指揮へ渡せませんでした" }, 500);
