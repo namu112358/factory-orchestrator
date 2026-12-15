@@ -689,3 +689,127 @@ describe("10. 指揮が落ちて戻る", () => {
     expect(f.fire.fired).toBe(2);
   });
 });
+
+describe("live の前に直したこと（Issue #13）", () => {
+  it("1. ラベルの写しが GitHub の 5xx で遅れても、後の番の写しを古い写しで上書きしない", async () => {
+    const f = await Factory.create("live");
+    f.github.addLabel(1301, "status:ready");
+    await f.webhook(issueLabel(1301, "status:ready", T0));
+    await f.pump();
+    await f.advance(MIN);
+    const won = await f.claim(1301, 1);
+    expect(won.claimed).toBe(true);
+    // 着手の写し（status:in-progress）は、GitHub の 502 で遅らせて受け直す
+    f.github.failNext = { count: 1, status: 502 };
+    await f.pump();
+    expect(f.syncQueue, "着手の写しは受け直し待ち").toHaveLength(1);
+
+    // その間に失敗で終わり、人の番の写し（status:needs-human）が先に GitHub に書かれる
+    expect(await f.done(1301, 1, "failed", won.token!)).toBe(200);
+    await f.pump();
+    expect(f.github.labelsOf(1301)).toEqual(["status:needs-human"]);
+
+    // 遅れた着手の写しが後から届いても、古いので書かない
+    await f.advance(10 * MIN);
+    await f.pump();
+    expect(f.syncQueue).toHaveLength(0);
+    expect(f.github.labelsOf(1301), "番（人）と合うラベルのまま").toEqual(["status:needs-human"]);
+  });
+
+  it("2. /fire の後、結果を渡す前に受け手が落ちた起動も、結果の分からない試みとして残す", async () => {
+    const f = await Factory.create("live");
+    await f.webhook(issueLabel(1302, "status:ready", T0));
+    f.crashAfterFire = 1;
+    await f.pump();
+    await f.advance(2 * MIN);
+    await f.pump();
+    expect(f.fire.fired, "2 つのセッションが起動した").toBe(2);
+    expect(await attempts(1302), "1 回めは結果が分からない").toEqual([
+      { run: 1, result: null },
+      { run: 1, result: "fired" },
+    ]);
+    const claims = await Promise.all([f.claim(1302, 1), f.claim(1302, 1)]);
+    expect(claims.filter((c) => c.claimed)).toHaveLength(1);
+    expect(
+      await query(emptyLaunchRatio),
+      "結果の分からない試みも起動に数え、空振りは 1 つ",
+    ).toMatchObject({
+      fires: 2,
+      empty_fires: 1,
+      unknown_fires: 1,
+    });
+  });
+
+  it("3. 429 の待ちの後、受け直しが期限より後になっても、期限切れに数えず、起動できた時刻から 15 分を数える", async () => {
+    const f = await Factory.create("live");
+    f.fire.mode = "rate-limited-once";
+    f.fire.retryAfterSeconds = 60;
+    await f.webhook(issueLabel(1303, "status:ready", T0));
+    await f.pump();
+    const deadline = T0 + MIN + START_DEADLINE_MS;
+    expect((await f.stateOf(1303))?.deadline).toBe(deadline);
+
+    // キューが詰まり、受け直しが期限より後になった
+    await f.advanceTo(deadline);
+    expect(await f.stateOf(1303), "起動を待っている回は、期限切れにしない").toMatchObject({
+      turn: "ai",
+      run: 1,
+      expired: 0,
+    });
+    expect(f.fireQueue).toHaveLength(1);
+
+    await f.advance(5 * MIN);
+    await f.pump();
+    expect(f.fire.fired).toBe(1);
+    const firedAt = f.now;
+    expect((await f.stateOf(1303))?.deadline, "起動できた時刻から 15 分").toBe(
+      firedAt + START_DEADLINE_MS,
+    );
+    await f.advanceTo(firedAt + START_DEADLINE_MS);
+    expect(await f.stateOf(1303), "起動した後に着手しなければ、出し直す").toMatchObject({
+      run: 2,
+      expired: 1,
+    });
+  });
+
+  it("3. 429 が続いて、起動を待つ長さが上限を超えたら、人の番にする", async () => {
+    const f = await Factory.create("live");
+    f.fire.mode = "rate-limited";
+    f.fire.retryAfterSeconds = 10 * 60;
+    f.github.addLabel(1304, "status:ready");
+    await f.webhook(issueLabel(1304, "status:ready", T0));
+    for (let i = 0; i < 12 && (await f.stateOf(1304))?.turn === "ai"; i++) {
+      await f.pump();
+      await f.advance(10 * MIN);
+    }
+    expect(await f.stateOf(1304)).toMatchObject({ turn: "human", run: 1 });
+    expect(f.fire.fired, "1 度も起動していない").toBe(0);
+    expect(f.fire.calls.length, "待つ間は 10 分ごとに試した").toBeGreaterThanOrEqual(6);
+    expect(f.now - T0, "上限（1 時間）の後、次のアラームで人の番").toBeLessThanOrEqual(
+      HOUR + 10 * MIN,
+    );
+    const callsBefore = f.fire.calls.length;
+    await f.pump();
+    expect(f.fire.calls, "あきらめた後は呼ばない").toHaveLength(callsBefore);
+    expect(f.github.labelsOf(1304)).toEqual(["status:needs-human"]);
+  });
+
+  it("4. 前の回が空振りでも、出し直した回が着手した後に黙ったら、人の番ではなく出し直す", async () => {
+    const f = await Factory.create("live");
+    await f.webhook(issueLabel(1305, "status:ready", T0));
+    await f.pump();
+    await f.advanceTo(T0 + START_DEADLINE_MS);
+    expect(await f.stateOf(1305)).toMatchObject({ run: 2, expired: 1 });
+    await f.pump();
+
+    await f.advance(MIN);
+    expect((await f.claim(1305, 2)).claimed).toBe(true);
+    expect((await f.stateOf(1305))?.expired, "着手したので、続いた期限切れは 0 に戻る").toBe(0);
+    await f.advance(AI_DEADLINE_MS);
+    expect(await f.stateOf(1305), "黙ったのは 1 回めなので出し直す").toMatchObject({
+      turn: "ai",
+      run: 3,
+      expired: 1,
+    });
+  });
+});
