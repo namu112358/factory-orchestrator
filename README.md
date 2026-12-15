@@ -11,32 +11,32 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 
 ### 置き場
 
-| 場所                     | 置くもの                                                                                                                                                                                                                                                                    |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `wrangler.jsonc`         | Worker・Durable Object（SQLite）・Queues・D1・Cron の設定                                                                                                                                                                                                                   |
-| `src/index.ts`           | Worker の入り口（`GET /health`・`POST /github`・`POST /signal`・`GET /state`・毎時の Cron）。`Director` を書き出す                                                                                                                                                          |
-| `src/ingest.ts`          | 受け口。署名と鍵を確かめ、出来事と知らせを D1 に入れる                                                                                                                                                                                                                      |
-| `src/otlp.ts`            | OpenTelemetry（OTLP/HTTP の JSON）の受け口。鍵を確かめ、記録を D1 に入れ、`tool_result` を生存として指揮へ渡す（形の直しは `src/core/otlp.ts`）                                                                                                                             |
-| `src/forward.ts`         | 受け箱（`director_inbox`）に入れた出来事を指揮へ渡し、渡せた印を付ける。毎時、渡せていないものを渡し直す                                                                                                                                                                    |
-| `src/reconcile.ts`       | 毎時の突き合わせ。GitHub の API を読み、指揮の番と食い違う所を出来事として渡し、D1 に書く                                                                                                                                                                                   |
-| `src/director.ts`        | 指揮の Durable Object（`Director`）。Issue ごとの番と期限を SQLite に持ち、関門とアラームを回す。判定は `src/core/` を呼ぶだけ                                                                                                                                              |
-| `src/dispatch.ts`        | 影でないときに「すること」をキューに送る口（`sendActions`）と、キューの受け手（`/fire` を呼ぶ・GitHub のラベルを写す）                                                                                                                                                      |
-| `src/routine.ts`         | `POST /claim`（Routine が回を取る）・`POST /done`（Routine が終わりを知らせる）                                                                                                                                                                                             |
-| `src/state.ts`           | `GET /state`。読むだけの鍵を確かめ、Issue ごとの番と期限を返す                                                                                                                                                                                                              |
-| `src/core/`              | 番の移り（`turn.ts`）・期限切れ（`deadline.ts`）・空きの枠の関門（`gate.ts`）を決める関数。Cloudflare にも GitHub にも触らない                                                                                                                                              |
-| `src/core/github.ts`     | GitHub の出来事から残す項目を取り出し、番の出来事（`TurnEvent`）に直す関数                                                                                                                                                                                                  |
-| `src/core/signal.ts`     | フックの知らせを確かめ、番の出来事に直す関数                                                                                                                                                                                                                                |
-| `src/core/order.ts`      | 出来事の順の決まり（Issue ごとの最後の時刻より古い出来事を捨てる）                                                                                                                                                                                                          |
-| `src/core/retry.ts`      | 渡し直しの失敗の回数と、1 回に渡す件数の上限                                                                                                                                                                                                                                |
-| `src/core/reconcile.ts`  | GitHub の今の姿と指揮の状態から、直す食い違い・記録だけにする食い違いを決める関数                                                                                                                                                                                           |
-| `src/core/run.ts`        | 回を取る・終わりを受ける・起動できなかった・起動を遅らせた、を決める関数                                                                                                                                                                                                    |
-| `src/core/dispatch.ts`   | 起動の依頼とラベルの写しの形、`/fire` の本文、`/fire` と GitHub の応答の分け方、待つ秒数を決める関数                                                                                                                                                                        |
-| `docs/routine-prompt.md` | 実装の Routine の指示文の案（`/claim` → 作業 → `/done`）。影から live に替える手順は `docs/runbook-live.md`                                                                                                                                                                 |
-| `test/core/*.test.ts`    | `src/core/` のテスト。Node の `node:test` で動かし、依存を使わない                                                                                                                                                                                                          |
-| `test/worker/*.test.ts`  | Worker のテスト。Vitest で、Worker の実行環境（workerd）の中で動かす                                                                                                                                                                                                        |
-| `test/worker/support/`   | テストの補助。偽の `/fire`（`fake-fire.ts`）と偽の GitHub（`fake-github.ts`。ラベルの書き込みと、突き合わせが読む Issue・PR）、壊す試験の台（`factory.ts`）                                                                                                                 |
-| `queries/`               | 集計の SQL（1 つの問いに 1 ファイル）                                                                                                                                                                                                                                       |
-| `migrations/`            | D1 のマイグレーション。`0001_ingest.sql` が出来事・知らせ・タスクの表、`0002_director.sql` が受け箱・移り・することの表、`0003_reconcile.sql` が古い出来事・突き合わせの表、`0004_dispatch.sql` が起動・着手・終わりの表、`0005_otel.sql` が OpenTelemetry の記録の表を作る |
+| 場所                     | 置くもの                                                                                                                                                                                                                                                                                                                  |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `wrangler.jsonc`         | Worker・Durable Object（SQLite）・Queues・D1・Cron の設定                                                                                                                                                                                                                                                                 |
+| `src/index.ts`           | Worker の入り口（`GET /health`・`POST /github`・`POST /signal`・`GET /state`・毎時の Cron）。`Director` を書き出す                                                                                                                                                                                                        |
+| `src/ingest.ts`          | 受け口。署名と鍵を確かめ、出来事と知らせを D1 に入れる                                                                                                                                                                                                                                                                    |
+| `src/otlp.ts`            | OpenTelemetry（OTLP/HTTP の JSON）の受け口（ログ・メトリクス・トレース）。鍵を確かめ、記録を D1 に入れ、`tool_result` を生存として指揮へ渡す（形の直しは `src/core/otlp.ts`）                                                                                                                                             |
+| `src/forward.ts`         | 受け箱（`director_inbox`）に入れた出来事を指揮へ渡し、渡せた印を付ける。毎時、渡せていないものを渡し直す                                                                                                                                                                                                                  |
+| `src/reconcile.ts`       | 毎時の突き合わせ。GitHub の API を読み、指揮の番と食い違う所を出来事として渡し、D1 に書く                                                                                                                                                                                                                                 |
+| `src/director.ts`        | 指揮の Durable Object（`Director`）。Issue ごとの番と期限を SQLite に持ち、関門とアラームを回す。判定は `src/core/` を呼ぶだけ                                                                                                                                                                                            |
+| `src/dispatch.ts`        | 影でないときに「すること」をキューに送る口（`sendActions`）と、キューの受け手（`/fire` を呼ぶ・GitHub のラベルを写す）                                                                                                                                                                                                    |
+| `src/routine.ts`         | `POST /claim`（Routine が回を取る）・`POST /done`（Routine が終わりを知らせる）                                                                                                                                                                                                                                           |
+| `src/state.ts`           | `GET /state`。読むだけの鍵を確かめ、Issue ごとの番と期限を返す                                                                                                                                                                                                                                                            |
+| `src/core/`              | 番の移り（`turn.ts`）・期限切れ（`deadline.ts`）・空きの枠の関門（`gate.ts`）を決める関数。Cloudflare にも GitHub にも触らない                                                                                                                                                                                            |
+| `src/core/github.ts`     | GitHub の出来事から残す項目を取り出し、番の出来事（`TurnEvent`）に直す関数                                                                                                                                                                                                                                                |
+| `src/core/signal.ts`     | フックの知らせを確かめ、番の出来事に直す関数                                                                                                                                                                                                                                                                              |
+| `src/core/order.ts`      | 出来事の順の決まり（Issue ごとの最後の時刻より古い出来事を捨てる）                                                                                                                                                                                                                                                        |
+| `src/core/retry.ts`      | 渡し直しの失敗の回数と、1 回に渡す件数の上限                                                                                                                                                                                                                                                                              |
+| `src/core/reconcile.ts`  | GitHub の今の姿と指揮の状態から、直す食い違い・記録だけにする食い違いを決める関数                                                                                                                                                                                                                                         |
+| `src/core/run.ts`        | 回を取る・終わりを受ける・起動できなかった・起動を遅らせた、を決める関数                                                                                                                                                                                                                                                  |
+| `src/core/dispatch.ts`   | 起動の依頼とラベルの写しの形、`/fire` の本文、`/fire` と GitHub の応答の分け方、待つ秒数を決める関数                                                                                                                                                                                                                      |
+| `docs/routine-prompt.md` | 実装の Routine の指示文の案（`/claim` → 作業 → `/done`）。影から live に替える手順は `docs/runbook-live.md`                                                                                                                                                                                                               |
+| `test/core/*.test.ts`    | `src/core/` のテスト。Node の `node:test` で動かし、依存を使わない                                                                                                                                                                                                                                                        |
+| `test/worker/*.test.ts`  | Worker のテスト。Vitest で、Worker の実行環境（workerd）の中で動かす                                                                                                                                                                                                                                                      |
+| `test/worker/support/`   | テストの補助。偽の `/fire`（`fake-fire.ts`）と偽の GitHub（`fake-github.ts`。ラベルの書き込みと、突き合わせが読む Issue・PR）、壊す試験の台（`factory.ts`）                                                                                                                                                               |
+| `queries/`               | 集計の SQL（1 つの問いに 1 ファイル）                                                                                                                                                                                                                                                                                     |
+| `migrations/`            | D1 のマイグレーション。`0001_ingest.sql` が出来事・知らせ・タスクの表、`0002_director.sql` が受け箱・移り・することの表、`0003_reconcile.sql` が古い出来事・突き合わせの表、`0004_dispatch.sql` が起動・着手・終わりの表、`0005_otel.sql` が OpenTelemetry の記録の表、`0008_otel_spans.sql` がトレースのスパンの表を作る |
 
 ### 受け口
 
@@ -71,7 +71,7 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 - 受けた出来事のうち番の出来事に直せるもの（`src/core/github.ts` の `toTurnEvent`・`src/core/signal.ts` の `signalToTurnEvent`）は、出来事・知らせと同じ batch で受け箱（`director_inbox`）にも入れ、その後で指揮へ渡します。配送の ID は、GitHub は `X-GitHub-Delivery`、知らせは `signal:<session_signals の id>` です。
 - 指揮へ渡せなかったら 500 を返し、受け箱の行は「渡せていない」（`forwarded_at` が NULL）のまま残ります。同じ配送の ID が送り直されたら、重複として 200 を返しつつ、まだ渡せていなければ渡し直します。送り直しが来なくても、毎時の Cron（`scheduled`）が、受けた順に渡し直します。指揮は配送の ID で重複を捨てるので、渡し直しても状態は 2 回変わりません。
 - 毎時の渡し直しは、1 つ渡せなくても止めずに次へ進みます。失敗した行は失敗の回数（`attempts`）と理由（`last_error`）を数え、5 回（`src/core/retry.ts`）続いたら飛ばして印（`skipped_at`）を付けます。100 行ずつ読み進め、1 回に試すのは 1000 行までです（残りは次の回）。
-- 受け口が断ったリクエスト（4xx）は、`rejected_requests`（`migrations/0007_rejections.sql`）に、1 分ごと・口・メソッド・状態・理由（`no-key`・`bad-key`・`bad-signature`・`bad-body`・`bad-type`・`too-large` など。`src/core/rejection.ts`）・鍵の来方（専用のヘッダ・`Authorization: Bearer`・それ以外・無し）ごとの数として残します。ヘッダ・鍵・本文・クエリ・IP・User-Agent の値は残さず、書き込みに失敗しても応答は変えません。内訳は `queries/rejections.sql` で見ます（テストは `test/worker/rejections.test.ts`）。
+- 受け口が断ったリクエスト（4xx）は、`rejected_requests`（`migrations/0007_rejections.sql`。口 `otlp-traces` は `0009_rejections_traces.sql` で足した）に、1 分ごと・口・メソッド・状態・理由（`no-key`・`bad-key`・`bad-signature`・`bad-body`・`bad-type`・`too-large` など。`src/core/rejection.ts`）・鍵の来方（専用のヘッダ・`Authorization: Bearer`・それ以外・無し）ごとの数として残します。ヘッダ・鍵・本文・クエリ・IP・User-Agent の値は残さず、書き込みに失敗しても応答は変えません。内訳は `queries/rejections.sql` で見ます（テストは `test/worker/rejections.test.ts`）。
 
 ### 古い出来事
 
@@ -321,14 +321,15 @@ Queues は、`npx wrangler queues create <名前>` で先に作ります。名�
 node "$CLAUDE_PROJECT_DIR/.claude/hooks/notify.mjs"
 ```
 
-### OpenTelemetry の受け口（`POST /otlp/v1/logs`・`POST /otlp/v1/metrics`）
+### OpenTelemetry の受け口（`POST /otlp/v1/logs`・`POST /otlp/v1/metrics`・`POST /otlp/v1/traces`）
 
-Claude Code の OpenTelemetry（OTLP/HTTP の JSON）を受け、D1 に残します（Issue #10）。受け口は `src/otlp.ts`、形の直しと間引きは `src/core/otlp.ts`、表は `migrations/0005_otel.sql` です。
+Claude Code の OpenTelemetry（OTLP/HTTP の JSON）を受け、D1 に残します（Issue #10）。受け口は `src/otlp.ts`、形の直しと間引きは `src/core/otlp.ts`、表は `migrations/0005_otel.sql`（トレースは `migrations/0008_otel_spans.sql`。Issue #47）です。
 
 | 道                      | 残す先         | 1 行の単位                                                                                               |
 | ----------------------- | -------------- | -------------------------------------------------------------------------------------------------------- |
 | `POST /otlp/v1/logs`    | `otel_events`  | イベント（記録）1 つ。主キーは `<セッションの ID>:<event.sequence>:<名前>`（無ければ残す項目の SHA-256） |
 | `POST /otlp/v1/metrics` | `otel_metrics` | メトリクスの点 1 つ。主キーは残す項目の SHA-256。ヒストグラムなどは合計と件数だけ（粗く残す）            |
+| `POST /otlp/v1/traces`  | `otel_spans`   | スパン 1 つ。主キーは `<traceId>:<spanId>`（形が合わなければ残す項目の SHA-256）                         |
 
 - 鍵: `Authorization: Bearer <OTLP_KEY>`。合わない・無い・`OTLP_KEY` が置かれていないときは 401 です（`/signal` と同じ比べ方）。
 - 本文: `application/json` だけを受けます。protobuf（`application/x-protobuf`）と圧縮（`Content-Encoding`）は 415、JSON でない・形が合わないものは 400、1 MiB を超えるもの・記録（点）が 2000 を超えるものは 413 です。受けたら 200 で `{}`（`ExportLogsServiceResponse`・`ExportMetricsServiceResponse`）を返します。
@@ -337,20 +338,24 @@ Claude Code の OpenTelemetry（OTLP/HTTP の JSON）を受け、D1 に残しま
 - 知らない名前のイベント・知らない属性でも落としません。許した属性の JSON（`attributes`）と、受けた属性の名前の一覧（`attribute_keys`・`resource_keys`。値は無し）を残すので、後から形を調べられます。名前は、記録の属性 `event.name`（試しでは接頭辞の無い `tool_result` などで届いた）などから読み、接頭辞の無い名前には `claude_code.` を付けてそろえます。名前の分からないイベントは `(unknown)` になります。数は、文字列でも数でも読みます。
 - Issue と回は、`OTEL_RESOURCE_ATTRIBUTES` の `factory.issue`・`factory.round` で読みます（記録の属性を先に見て、無ければ resource の属性。文字列の数も受ける）。
 - `claude_code.tool_result` のうち Issue と回の分かるものは、受け箱を通して指揮へ生存（`heartbeat`）として渡します（`/signal` の `alive` と同じ道）。Issue と回の属性が無いもの（Routine では起動ごとに付けられない）は、セッションの ID（`session.id`、次に `ccr.session.id`）で指揮に聞き（`sessionRun`）、`/claim` で名乗ったセッションが今その回を取っていれば、その回の生存にします。`/signal` の `alive` も、`issue`・`round` が無ければ同じに結びます。配送の ID は `otlp:<Issue>:<回>:<受けた分>` で、Issue と回ごとに 1 分に 1 回までに間引きます。指揮へ渡せなければ 503 を返します（記録は残り、送り直しと毎時の Cron で渡し直す）。
-- 問い合わせは `queries/otel-stop-reasons.sql`（道具の失敗・断られた操作・API の失敗・拒否を、Issue・回・セッションごとに）と `queries/otel-cost-by-issue.sql`（Issue と回ごとの費用とトークン）です。テストは `test/worker/otel-queries.test.ts` です。
+- トレース（`claude_code.interaction`・`claude_code.llm_request`・`claude_code.tool`・`claude_code.tool.blocked_on_user`・`claude_code.tool.execution`）は、鍵・本文の種類・大きさをログと同じに確かめ、スパンが 2000 を超えれば 413、受けたら 200 で `{}`（`ExportTraceServiceResponse`）を返します。列は、トレースの ID・スパンの ID・親のスパンの ID・名前・始まり（`start_at`）と終わり（`end_at`）・かかった時間（`duration_ms`。終わり − 始まり）・状態（`status`。`unset`・`ok`・`error`。状態のメッセージは残さない）・セッションの ID・Issue と回・道具の名前・モデル・トークン 4 種・成功か（`success`）です。
+- スパンで残す属性は `SPAN_ATTRIBUTES`（`model`・トークン・`stop_reason`・`ttft_ms`・`success`・`tool_name`・`duration_ms`・`error_class`・`user_prompt_length` など）だけです。本文に当たる属性（`user_prompt`・`tool_input`・`full_command`・`file_path` など）と知らない属性は、名前だけを `attribute_keys` に残します。スパンの events（道具の出力が入りうる）は、名前だけを `event_names` に残し、events の属性は値も名前も残しません。スパンからは、指揮へ生存を渡しません（生存はログから渡す）。
+- 問い合わせは `queries/otel-stop-reasons.sql`（道具の失敗・断られた操作・API の失敗・拒否を、Issue・回・セッションごとに）と `queries/otel-cost-by-issue.sql`（Issue と回ごとの費用とトークン）、`queries/otel-spans-by-issue.sql`（スパンを `routine_claims.session_id` に結び、Issue・回・名前ごとに）です。テストは `test/worker/otel-queries.test.ts`・`test/worker/otlp-traces.test.ts` です。
 
 #### OTLP の受け口を使う（持ち主の作業）
 
 1. `npx wrangler secret put OTLP_KEY` で鍵を置きます（任意の秘密の値なので `secrets.required` には書かない。置かなければ受け口はすべて断る）。
 2. Routine の環境に、次の環境変数を置きます。
 
-| 環境変数                       | 値                                                                          |
-| ------------------------------ | --------------------------------------------------------------------------- |
-| `CLAUDE_CODE_ENABLE_TELEMETRY` | `1`                                                                         |
-| `OTEL_LOGS_EXPORTER`           | `otlp`                                                                      |
-| `OTEL_METRICS_EXPORTER`        | `otlp`                                                                      |
-| `OTEL_EXPORTER_OTLP_PROTOCOL`  | `http/json`                                                                 |
-| `OTEL_EXPORTER_OTLP_ENDPOINT`  | `https://<Worker の URL>/otlp`（送り手が `/v1/logs`・`/v1/metrics` を足す） |
-| `OTEL_RESOURCE_ATTRIBUTES`     | 任意。`factory.issue=<Issue の番号>,factory.round=<回>`                     |
+| 環境変数                              | 値                                                                                        |
+| ------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `CLAUDE_CODE_ENABLE_TELEMETRY`        | `1`                                                                                       |
+| `OTEL_LOGS_EXPORTER`                  | `otlp`                                                                                    |
+| `OTEL_METRICS_EXPORTER`               | `otlp`                                                                                    |
+| `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA` | `1`（トレースを出す。ベータ）                                                             |
+| `OTEL_TRACES_EXPORTER`                | `otlp`（トレースを `/v1/traces` へ送る）                                                  |
+| `OTEL_EXPORTER_OTLP_PROTOCOL`         | `http/json`                                                                               |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`         | `https://<Worker の URL>/otlp`（送り手が `/v1/logs`・`/v1/metrics`・`/v1/traces` を足す） |
+| `OTEL_RESOURCE_ATTRIBUTES`            | 任意。`factory.issue=<Issue の番号>,factory.round=<回>`                                   |
 
 3. 鍵は環境変数（`OTEL_EXPORTER_OTLP_HEADERS` など）に書きません。環境のネットワークの秘密の値として、Worker の URL のホストに `Authorization: Bearer <OTLP_KEY>` を置きます（ネットワークの代理が送るときに付ける）。Worker のホストをネットワークの許可にも足します。

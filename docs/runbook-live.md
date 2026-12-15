@@ -37,17 +37,19 @@
 2. **ネットワークの秘密の値**: Worker のホストに、`Authorization: Bearer <OTLP の鍵>` を置きます。OpenTelemetry の送り手は、鍵を環境変数に持ちません（プロキシが送るときに付ける）。
 3. **環境変数**: 下の表の名前を置きます。
 
-| 名前                           | 値                                                       | 読むもの                                |
-| ------------------------------ | -------------------------------------------------------- | --------------------------------------- |
-| `FACTORY_WORKER_URL`           | Worker の URL（`https://` から、末尾の `/` なし）        | 指示文（`/claim`・`/done` の送り先）    |
-| `FACTORY_CLAIM_KEY`            | `/claim` の鍵（下の「値の対応」）                        | 指示文（`X-Factory-Claim-Key` で送る）  |
-| `FACTORY_SIGNAL_URL`           | Worker の URL（フックを有効にするときだけ）              | フック（`.claude/hooks/notify.mjs`）    |
-| `FACTORY_SIGNAL_KEY`           | フックの知らせの鍵（フックを有効にするときだけ）         | フック（`X-Factory-Signal-Key` で送る） |
-| `CLAUDE_CODE_ENABLE_TELEMETRY` | `1`                                                      | Claude Code（OpenTelemetry）            |
-| `OTEL_LOGS_EXPORTER`           | `otlp`                                                   | 同上                                    |
-| `OTEL_METRICS_EXPORTER`        | `otlp`                                                   | 同上                                    |
-| `OTEL_EXPORTER_OTLP_PROTOCOL`  | `http/json`                                              | 同上                                    |
-| `OTEL_EXPORTER_OTLP_ENDPOINT`  | `<Worker の URL>/otlp`（送り手が `/v1/logs` などを足す） | 同上                                    |
+| 名前                                  | 値                                                       | 読むもの                                |
+| ------------------------------------- | -------------------------------------------------------- | --------------------------------------- |
+| `FACTORY_WORKER_URL`                  | Worker の URL（`https://` から、末尾の `/` なし）        | 指示文（`/claim`・`/done` の送り先）    |
+| `FACTORY_CLAIM_KEY`                   | `/claim` の鍵（下の「値の対応」）                        | 指示文（`X-Factory-Claim-Key` で送る）  |
+| `FACTORY_SIGNAL_URL`                  | Worker の URL（フックを有効にするときだけ）              | フック（`.claude/hooks/notify.mjs`）    |
+| `FACTORY_SIGNAL_KEY`                  | フックの知らせの鍵（フックを有効にするときだけ）         | フック（`X-Factory-Signal-Key` で送る） |
+| `CLAUDE_CODE_ENABLE_TELEMETRY`        | `1`                                                      | Claude Code（OpenTelemetry）            |
+| `OTEL_LOGS_EXPORTER`                  | `otlp`                                                   | 同上                                    |
+| `OTEL_METRICS_EXPORTER`               | `otlp`                                                   | 同上                                    |
+| `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA` | `1`（トレースを出す。ベータ）                            | 同上                                    |
+| `OTEL_TRACES_EXPORTER`                | `otlp`（トレースを `/v1/traces` へ送る）                 | 同上                                    |
+| `OTEL_EXPORTER_OTLP_PROTOCOL`         | `http/json`                                              | 同上                                    |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`         | `<Worker の URL>/otlp`（送り手が `/v1/logs` などを足す） | 同上                                    |
 
 - 指示文が読む送り先の名前は `FACTORY_WORKER_URL` です（`/claim` の URL は、指示文が `$FACTORY_WORKER_URL/claim` と組み立て、`/fire` の本文の `claim_url` と同じかを確かめる）。
 - フックの知らせは、`.claude/settings.json` に `notify.mjs` を足すまで送られません（足すのは、受け口をデプロイした後に持ち主が行う。`AGENTS.md`）。
@@ -69,7 +71,7 @@
 
 - `OTEL_RESOURCE_ATTRIBUTES` は、環境に固定の値しか置けません。起動ごとに変わる Issue の番号と回（`factory.issue`・`factory.round`）は、付けられません。
 - そこで、Routine は `/claim` の本文に、自分のセッションの ID（環境変数 `CLAUDE_CODE_SESSION_ID`）を `session_id` として添えます（`docs/routine-prompt.md`）。Worker は `routine_claims.session_id` に残します（Issue #13 の PR で作った）。
-- OpenTelemetry の記録は、`otel_events.session_id`（Claude Code の `session.id`）と `routine_claims.session_id` を結んで、Issue と回に当てます。
+- OpenTelemetry の記録は、`otel_events.session_id`（Claude Code の `session.id`）と `routine_claims.session_id` を結んで、Issue と回に当てます。トレースのスパン（`otel_spans.session_id`）も同じに結びます（`queries/otel-spans-by-issue.sql`）。
 
 ```sql
 SELECT c.issue, c.run, e.name, COUNT(*) AS events, SUM(e.cost_usd) AS cost_usd
@@ -122,13 +124,13 @@ ORDER BY c.issue, c.run, e.name;
 
 試しの Issue を 1 つ作り、`status:ready` を付けて、次の順に見ます。
 
-| 順  | 起きること                 | 見るところ                                                                                                                            |
-| --- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | 関門を通り、AI の番になる  | `GET /state`（`turn` が `ai`・`run` が 1）。D1 の `turn_transitions`（`ready`・`gate`）・`director_actions`（`fire` が `shadow = 0`） |
-| 2   | Routine が起動する         | D1 の `routine_fire_attempts`（`result` が `fired`）・`routine_fires`（`status` が `fired`）                                          |
-| 3   | Routine が回を取る         | D1 の `routine_claims`（`claimed = 1`・`session_id` が入る）。GitHub のラベルが `status:in-progress` だけになる                       |
-| 4   | 作業中の記録が届く         | D1 の `otel_events`（上の問い合わせで Issue と回に結べる）。フックを有効にしていれば `session_signals`                                |
-| 5   | Routine が終わりを知らせる | D1 の `routine_dones`（`result` が `accepted`）。`GET /state` の `turn` が `outside`（PR を作った）か `human`                         |
+| 順  | 起きること                 | 見るところ                                                                                                                                                                          |
+| --- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | 関門を通り、AI の番になる  | `GET /state`（`turn` が `ai`・`run` が 1）。D1 の `turn_transitions`（`ready`・`gate`）・`director_actions`（`fire` が `shadow = 0`）                                               |
+| 2   | Routine が起動する         | D1 の `routine_fire_attempts`（`result` が `fired`）・`routine_fires`（`status` が `fired`）                                                                                        |
+| 3   | Routine が回を取る         | D1 の `routine_claims`（`claimed = 1`・`session_id` が入る）。GitHub のラベルが `status:in-progress` だけになる                                                                     |
+| 4   | 作業中の記録が届く         | D1 の `otel_events`（上の問い合わせで Issue と回に結べる）・`otel_spans`（トレースを出す設定のとき。`queries/otel-spans-by-issue.sql`）。フックを有効にしていれば `session_signals` |
+| 5   | Routine が終わりを知らせる | D1 の `routine_dones`（`result` が `accepted`）。`GET /state` の `turn` が `outside`（PR を作った）か `human`                                                                       |
 
 - 起動から着手まで 15 分を過ぎても `routine_claims` に行が無ければ、指揮は回 2 で出し直します（`turn_transitions` の `expire`）。2 回続くと人の番になり、`status:needs-human` を写します。
 - 集計は `queries/` の SQL で見ます（`README.md` の「集計の問い合わせ」）。

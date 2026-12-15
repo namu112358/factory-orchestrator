@@ -27,12 +27,14 @@ describe("portOf", () => {
     assert.equal(portOf("/state"), "state");
     assert.equal(portOf("/otlp/v1/logs"), "otlp-logs");
     assert.equal(portOf("/otlp/v1/metrics"), "otlp-metrics");
+    assert.equal(portOf("/otlp/v1/traces"), "otlp-traces");
     for (const p of [
       "/",
       "/health",
       "/claim/",
       "/CLAIM",
-      "/otlp/v1/traces",
+      "/otlp/v1/traces/",
+      "/otlp/v2/traces",
       "/constructor",
       "/__proto__",
     ]) {

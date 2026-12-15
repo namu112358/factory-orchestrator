@@ -7,6 +7,7 @@ import { REJECTION_BUCKET_MS } from "../../src/core/rejection.ts";
 import worker from "../../src/index.ts";
 import { MAX_OTLP_BODY, type OtlpEnv } from "../../src/otlp.ts";
 import rejections from "../../queries/rejections.sql?raw";
+import rebuildForTraces from "../../migrations/0009_rejections_traces.sql?raw";
 
 const URL_BASE = "https://worker.example";
 /** テストだけの鍵（本物ではない） */
@@ -355,6 +356,59 @@ const CASES: Case[] = [
       key_kind: "bearer",
     },
   },
+  // POST /otlp/v1/traces
+  {
+    name: "/otlp/v1/traces 鍵が無い",
+    request: () => post("/otlp/v1/traces", "{}"),
+    env: otlpEnv,
+    expect: {
+      port: "otlp-traces",
+      method: "POST",
+      status: 401,
+      reason: "no-key",
+      key_kind: "none",
+    },
+  },
+  {
+    name: "/otlp/v1/traces 鍵が違う",
+    request: () => post("/otlp/v1/traces", "{}", bearer("wrong")),
+    env: otlpEnv,
+    expect: {
+      port: "otlp-traces",
+      method: "POST",
+      status: 401,
+      reason: "bad-key",
+      key_kind: "bearer",
+    },
+  },
+  {
+    name: "/otlp/v1/traces protobuf",
+    request: () =>
+      post("/otlp/v1/traces", "x", {
+        ...bearer(OTLP_KEY),
+        "content-type": "application/x-protobuf",
+      }),
+    env: otlpEnv,
+    expect: {
+      port: "otlp-traces",
+      method: "POST",
+      status: 415,
+      reason: "bad-type",
+      key_kind: "bearer",
+    },
+  },
+  {
+    name: "/otlp/v1/traces 形が合わない",
+    request: () => post("/otlp/v1/traces", '{"resourceSpans":{}}', bearer(OTLP_KEY)),
+    env: otlpEnv,
+    expect: {
+      port: "otlp-traces",
+      method: "POST",
+      status: 400,
+      reason: "bad-shape",
+      key_kind: "bearer",
+    },
+  },
   // 口・メソッドの外れ
   {
     name: "知らないパス",
@@ -567,5 +621,40 @@ describe("queries/rejections.sql", () => {
         last_at: T + 3_000,
       },
     ]);
+  });
+});
+
+describe("migrations/0009_rejections_traces.sql（口に otlp-traces を足す作り替え）", () => {
+  /** マイグレーションの文を 1 つずつに分ける（行の頭の -- の注釈を外し、; で区切る） */
+  const statements = (sql: string) =>
+    sql
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("--"))
+      .join("\n")
+      .split(";")
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+
+  it("今ある行を保ったまま作り替え、otlp-traces を受け、知らない口は CHECK で断る", async () => {
+    const insert = (minute: number, port: string, count: number) =>
+      env.DB.prepare(
+        `INSERT INTO rejected_requests
+           (minute, port, method, status, reason, key_kind, count, first_at, last_at)
+         VALUES (?, ?, 'POST', 401, 'bad-key', 'bearer', ?, ?, ?)`,
+      ).bind(minute, port, count, minute, minute + 1);
+    await env.DB.batch([insert(T, "claim", 3), insert(T + REJECTION_BUCKET_MS, "otlp-logs", 5)]);
+    const before = await rows();
+
+    // テストの前にもう当ててあるので、同じ作り替えをもう一度流しても行が変わらないことを見る
+    await env.DB.batch(statements(rebuildForTraces).map((s) => env.DB.prepare(s)));
+    expect(await rows()).toEqual(before);
+    const index = await env.DB.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'rejected_requests_port'",
+    ).first<{ name: string }>();
+    expect(index?.name).toBe("rejected_requests_port");
+
+    await insert(T, "otlp-traces", 1).run();
+    expect((await rows()).map((r) => r.port)).toEqual(["claim", "otlp-traces", "otlp-logs"]);
+    await expect(insert(T, "otlp-unknown", 1).run()).rejects.toThrow(/CHECK/);
   });
 });

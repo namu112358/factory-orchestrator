@@ -6,7 +6,7 @@ import {
 } from "./dispatch.ts";
 import { forwardPending } from "./forward.ts";
 import { handleGithub, handleSignal } from "./ingest.ts";
-import { handleOtlpLogs, handleOtlpMetrics } from "./otlp.ts";
+import { handleOtlpLogs, handleOtlpMetrics, handleOtlpTraces } from "./otlp.ts";
 import { recordReconcile, runReconcile } from "./reconcile.ts";
 import { recordRejection, reject, rejectJson } from "./rejection.ts";
 import { handleClaim, handleDone } from "./routine.ts";
@@ -26,6 +26,7 @@ const ROUTES: Record<
   "/done": { method: "POST", handle: handleDone },
   "/otlp/v1/logs": { method: "POST", handle: handleOtlpLogs },
   "/otlp/v1/metrics": { method: "POST", handle: handleOtlpMetrics },
+  "/otlp/v1/traces": { method: "POST", handle: handleOtlpTraces },
 };
 
 async function respond(request: Request, env: Env): Promise<Response> {

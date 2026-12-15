@@ -2,7 +2,7 @@ import type { IssueTurnEvent } from "./github.ts";
 
 /**
  * OpenTelemetry（OTLP/HTTP の JSON）で Claude Code が送る記録を、残す形に直す関数。
- * 形は opentelemetry-proto の examples（logs.json・metrics.json）による。
+ * 形は opentelemetry-proto の examples（logs.json・metrics.json・trace.json）による。
  * 残す属性は、許した名前だけに絞る（プロンプトの本文・道具の入力・API の本文・メールアドレスは残さない）。
  * 知らない名前のイベント・知らない属性でも落とさず、名前と（許した）属性の JSON、受けた属性の名前の一覧を残す。
  */
@@ -456,11 +456,208 @@ export function parseMetrics(
   return points;
 }
 
+/** スパンの状態（OTLP の Status.code。無ければ unset） */
+export type SpanStatus = "unset" | "ok" | "error";
+
+/** トレースの 1 つのスパンを残す形 */
+export type OtelSpan = {
+  /** 重複を捨てる鍵（`<traceId>:<spanId>`）。どちらかが形に合わなければ null（受け口が中身から作る） */
+  key: string | null;
+  traceId: string | null;
+  spanId: string | null;
+  parentSpanId: string | null;
+  name: string;
+  /** 始まりの時刻（startTimeUnixNano。無ければ受けた時刻） */
+  at: number;
+  /** 始まりの時刻がスパンにあったか（false なら at は受けた時刻） */
+  timeKnown: boolean;
+  endAt: number | null;
+  /** 終わり − 始まり（ミリ秒。小数あり）。時刻が無ければ属性の duration_ms */
+  durationMs: number | null;
+  status: SpanStatus;
+  sessionId: string | null;
+  ccrSessionId: string | null;
+  issue: number | null;
+  round: number | null;
+  toolName: string | null;
+  model: string | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  cacheReadTokens: number | null;
+  cacheCreationTokens: number | null;
+  success: boolean | null;
+  /** スパンの events の名前（重ならない・名前の順。events の属性は値も名前も残さない） */
+  eventNames: string[];
+  /** 許したスパンの属性だけ */
+  attributes: Attributes;
+  /** 受けたスパンの属性の名前（値は残さない） */
+  attributeKeys: string[];
+  resource: Attributes;
+  resourceKeys: string[];
+};
+
+/**
+ * スパンで残す属性の名前（本文を含まないもの）。
+ * user_prompt・tool_input・full_command・file_path・道具の出力などの本文は、ここに入れない（名前だけ残る）
+ */
+export const SPAN_ATTRIBUTES: ReadonlySet<string> = new Set([
+  "session.id",
+  "ccr.session.id",
+  "prompt.id",
+  "app.version",
+  "terminal.type",
+  "span.type",
+  "model",
+  "speed",
+  "attempt",
+  "request_id",
+  "input_tokens",
+  "output_tokens",
+  "cache_read_tokens",
+  "cache_creation_tokens",
+  "stop_reason",
+  "ttft_ms",
+  "success",
+  "tool_name",
+  "tool_use_id",
+  "duration_ms",
+  "error_class",
+  "error_type",
+  "status_code",
+  "decision",
+  "decision_type",
+  "source",
+  "decision_source",
+  "permission_mode",
+  "user_prompt_length",
+  "prompt_length",
+  "tool_input_size_bytes",
+  "tool_result_size_bytes",
+  "anthropic.provider",
+  "anthropic.custom_base_url",
+]);
+
+/** トレースの ID（16 バイト）とスパンの ID（8 バイト）の形。OTLP の JSON では 16 進の文字列 */
+const TRACE_ID = /^[0-9a-f]{32}$/;
+const SPAN_ID = /^[0-9a-f]{16}$/;
+const ZERO = /^0+$/;
+
+function idOf(v: unknown, shape: RegExp): string | null {
+  if (typeof v !== "string") return null;
+  const id = v.toLowerCase();
+  return shape.test(id) && !ZERO.test(id) ? id : null;
+}
+
+/** Status.code（数か、STATUS_CODE_* の名前）を、短い語に直す。無い・知らないものは unset */
+function statusOf(status: unknown): SpanStatus {
+  const code = isObject(status) ? status.code : undefined;
+  if (code === 1 || code === "1" || code === "STATUS_CODE_OK") return "ok";
+  if (code === 2 || code === "2" || code === "STATUS_CODE_ERROR") return "error";
+  return "unset";
+}
+
+/** 始まりと終わり（ナノ秒）から、かかった時間（ミリ秒）。読めない・終わりが前なら null */
+function spanMillis(start: unknown, end: unknown): number | null {
+  const nanos = (v: unknown) =>
+    typeof v === "string" && /^\d{1,20}$/.test(v)
+      ? BigInt(v)
+      : typeof v === "number" && Number.isSafeInteger(v) && v > 0
+        ? BigInt(v)
+        : null;
+  const s = nanos(start);
+  const e = nanos(end);
+  if (s === null || e === null || s === 0n || e < s) return null;
+  return Number(e - s) / 1_000_000;
+}
+
+/** スパンの events の名前（値・属性は読まない） */
+function eventNamesOf(events: unknown): string[] {
+  if (!Array.isArray(events)) return [];
+  const names = new Set<string>();
+  for (const e of events) {
+    if (isObject(e) && typeof e.name === "string" && e.name.length > 0) {
+      names.add(e.name.slice(0, MAX_TEXT));
+    }
+  }
+  return [...names].sort().slice(0, MAX_KEYS);
+}
+
+function toSpan(span: Json, res: ReturnType<typeof resourceOf>, receivedAt: number): OtelSpan {
+  const { all, keys } = attributesOf(span.attributes);
+  const get = (key: string) => (all.has(key) ? all.get(key) : res.all.get(key));
+  const traceId = idOf(span.traceId, TRACE_ID);
+  const spanId = idOf(span.spanId, SPAN_ID);
+  const start = nanosToMillis(span.startTimeUnixNano);
+  const name = typeof span.name === "string" && span.name ? span.name.slice(0, MAX_TEXT) : "";
+  return {
+    key: traceId !== null && spanId !== null ? `${traceId}:${spanId}` : null,
+    traceId,
+    spanId,
+    parentSpanId: idOf(span.parentSpanId, SPAN_ID),
+    name: name || UNKNOWN_EVENT,
+    at: start ?? receivedAt,
+    timeKnown: start !== null,
+    endAt: nanosToMillis(span.endTimeUnixNano),
+    durationMs:
+      spanMillis(span.startTimeUnixNano, span.endTimeUnixNano) ?? numOf(all.get("duration_ms")),
+    status: statusOf(span.status),
+    sessionId: textOf(get("session.id")),
+    ccrSessionId: textOf(get("ccr.session.id")),
+    issue: intAtLeast(all.get("factory.issue"), 1) ?? res.issue,
+    round: intAtLeast(all.get("factory.round"), 0) ?? res.round,
+    toolName: textOf(all.get("tool_name")),
+    model: textOf(all.get("model")),
+    inputTokens: numOf(all.get("input_tokens")),
+    outputTokens: numOf(all.get("output_tokens")),
+    cacheReadTokens: numOf(all.get("cache_read_tokens")),
+    cacheCreationTokens: numOf(all.get("cache_creation_tokens")),
+    success: boolOf(all.get("success")),
+    eventNames: eventNamesOf(span.events),
+    attributes: pick(all, SPAN_ATTRIBUTES),
+    attributeKeys: keys,
+    resource: res.kept,
+    resourceKeys: res.keys,
+  };
+}
+
+/**
+ * ExportTraceServiceRequest（JSON）を、残すスパンの一覧に直す。形が合わなければ null。
+ * resourceSpans・scopeSpans・spans が配列（か無し）で、要素がオブジェクトであることだけを確かめる。
+ * 知らない名前・属性のスパンも残す。スパンが maxRecords を超えたら TOO_MANY（そこで読むのをやめる）。
+ */
+export function parseTraces(
+  input: unknown,
+  receivedAt: number,
+  maxRecords = MAX_RECORDS,
+): OtelSpan[] | typeof TOO_MANY | null {
+  if (!isObject(input)) return null;
+  const resourceSpans = listOf(input, "resourceSpans");
+  if (resourceSpans === null) return null;
+  const spans: OtelSpan[] = [];
+  for (const rs of resourceSpans) {
+    if (!isObject(rs)) return null;
+    const res = resourceOf(rs.resource);
+    const scopeSpans = listOf(rs, "scopeSpans");
+    if (scopeSpans === null) return null;
+    for (const ss of scopeSpans) {
+      if (!isObject(ss)) return null;
+      const list = listOf(ss, "spans");
+      if (list === null) return null;
+      for (const span of list) {
+        if (!isObject(span)) return null;
+        if (spans.length >= maxRecords) return TOO_MANY;
+        spans.push(toSpan(span, res, receivedAt));
+      }
+    }
+  }
+  return spans;
+}
+
 /**
  * 重複を捨てる鍵を作るための、中身の決まった並びの文字列（受け口が SHA-256 にする）。残す項目だけから作る。
  * 時刻が記録に無かった（at が受けた時刻の）ときは at を入れない（送り直すたびに行が増えないため）
  */
-export function fingerprint(value: OtelEvent | OtelMetricPoint): string {
+export function fingerprint(value: OtelEvent | OtelMetricPoint | OtelSpan): string {
   // 中の属性の表は、名前の順に入れてある（pick）。上の段だけ名前の順に並べ直す
   const entries = Object.entries(value)
     .filter(([key]) => value.timeKnown || key !== "at")

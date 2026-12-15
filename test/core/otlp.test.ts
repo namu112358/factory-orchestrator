@@ -9,6 +9,8 @@ import {
   nanosToMillis,
   parseLogs,
   parseMetrics,
+  parseTraces,
+  SPAN_ATTRIBUTES,
   TOO_MANY,
   UNKNOWN_EVENT,
 } from "../../src/core/otlp.ts";
@@ -460,5 +462,239 @@ describe("heartbeatsFrom（tool_result を生存に直す）", () => {
       [int("factory.issue", 7), int("factory.round", 2)],
     );
     assert.deepEqual(sessionsToResolve(withRun), [], "Issue と回があれば聞かない");
+  });
+});
+
+const TRACE = "5b8efff798038103d269b633813fc60c";
+const ROOT = "eee19b7ec3c1b174";
+const CHILD = "eee19b7ec3c1b173";
+
+/** opentelemetry-proto の examples/trace.json の形に、Claude Code の名前と属性を入れたもの */
+function traces(
+  spans: unknown[],
+  resource: unknown[] = [int("factory.issue", 7), int("factory.round", 2)],
+) {
+  return {
+    resourceSpans: [
+      {
+        resource: { attributes: [str("service.name", "claude-code"), ...resource] },
+        scopeSpans: [{ scope: { name: "com.anthropic.claude_code.tracing" }, spans }],
+      },
+    ],
+  };
+}
+
+const span = (name: string, attributes: unknown[], o: Record<string, unknown> = {}) => ({
+  traceId: TRACE,
+  spanId: CHILD,
+  parentSpanId: ROOT,
+  name,
+  kind: 1,
+  startTimeUnixNano: NANOS,
+  endTimeUnixNano: `${T + 1500}250000`,
+  attributes: [str("session.id", "session-1"), ...attributes],
+  status: {},
+  ...o,
+});
+
+function spansOf(input: unknown, receivedAt: number) {
+  const spans = parseTraces(input, receivedAt);
+  assert.ok(Array.isArray(spans), "スパンの一覧になる");
+  return spans;
+}
+
+describe("parseTraces", () => {
+  it("ID・親・名前・時刻・かかった時間・状態・Issue と回・道具・モデル・トークン・成功を読む", () => {
+    const [llm, tool] = spansOf(
+      traces([
+        span(
+          "claude_code.llm_request",
+          [
+            str("model", "model-x"),
+            int("input_tokens", 1000),
+            str("output_tokens", "200"),
+            int("cache_read_tokens", 50),
+            int("cache_creation_tokens", 10),
+            str("stop_reason", "end_turn"),
+            dbl("ttft_ms", 321.5),
+            str("success", "true"),
+          ],
+          { status: { code: 1 } },
+        ),
+        span(
+          "claude_code.tool",
+          [str("tool_name", "Bash"), { key: "success", value: { boolValue: false } }],
+          { spanId: "AAAABBBBCCCCDDDD", status: { code: "STATUS_CODE_ERROR", message: SECRET } },
+        ),
+      ]),
+      T + 99_000,
+    );
+    assert.deepEqual(
+      {
+        key: llm.key,
+        traceId: llm.traceId,
+        spanId: llm.spanId,
+        parentSpanId: llm.parentSpanId,
+        name: llm.name,
+        at: llm.at,
+        timeKnown: llm.timeKnown,
+        endAt: llm.endAt,
+        durationMs: llm.durationMs,
+        status: llm.status,
+        sessionId: llm.sessionId,
+        issue: llm.issue,
+        round: llm.round,
+        model: llm.model,
+        inputTokens: llm.inputTokens,
+        outputTokens: llm.outputTokens,
+        cacheReadTokens: llm.cacheReadTokens,
+        cacheCreationTokens: llm.cacheCreationTokens,
+        success: llm.success,
+      },
+      {
+        key: `${TRACE}:${CHILD}`,
+        traceId: TRACE,
+        spanId: CHILD,
+        parentSpanId: ROOT,
+        name: "claude_code.llm_request",
+        at: T,
+        timeKnown: true,
+        endAt: T + 1500,
+        durationMs: 1500.25,
+        status: "ok",
+        sessionId: "session-1",
+        issue: 7,
+        round: 2,
+        model: "model-x",
+        inputTokens: 1000,
+        outputTokens: 200,
+        cacheReadTokens: 50,
+        cacheCreationTokens: 10,
+        success: true,
+      },
+    );
+    assert.equal(llm.attributes.stop_reason, "end_turn");
+    assert.equal(llm.attributes.ttft_ms, 321.5);
+    assert.equal(tool.spanId, "aaaabbbbccccdddd", "ID は小文字にそろえる");
+    assert.equal(tool.status, "error");
+    assert.equal(tool.toolName, "Bash");
+    assert.equal(tool.success, false);
+    assert.ok(!JSON.stringify(tool).includes(SECRET), "状態のメッセージは残さない");
+  });
+
+  it("本文に当たる属性と events の中身は値を残さず、属性の名前と events の名前だけ残す", () => {
+    const [s] = spansOf(
+      traces([
+        span(
+          "claude_code.tool.execution",
+          [
+            str("tool_name", "Bash"),
+            str("user_prompt", SECRET),
+            str("tool_input", SECRET),
+            str("full_command", SECRET),
+            str("file_path", `/home/${SECRET}`),
+            str("new.attribute", SECRET),
+            str("user.email", "x@example.com"),
+            int("user_prompt_length", 30),
+          ],
+          {
+            events: [
+              {
+                name: "tool.output",
+                timeUnixNano: NANOS,
+                attributes: [str("output", SECRET), str("bash_output", SECRET)],
+              },
+              { name: "tool.output", attributes: [] },
+              { name: "", attributes: [str("x", SECRET)] },
+            ],
+          },
+        ),
+      ]),
+      T,
+    );
+    assert.ok(!JSON.stringify(s).includes(SECRET));
+    assert.ok(!JSON.stringify(s).includes("x@example.com"));
+    for (const key of ["user_prompt", "tool_input", "full_command", "file_path", "new.attribute"]) {
+      assert.ok(s.attributeKeys.includes(key), `${key} の名前は残る`);
+      assert.ok(!(key in s.attributes), `${key} の値は残らない`);
+      assert.ok(!SPAN_ATTRIBUTES.has(key), `${key} は許していない`);
+    }
+    assert.ok(!s.attributeKeys.includes("user.email"), "人を指す属性は名前も残さない");
+    assert.equal(s.attributes.user_prompt_length, 30);
+    assert.deepEqual(s.eventNames, ["tool.output"]);
+  });
+
+  it("ID の形が合わないスパンは鍵が無く、時刻が無ければ受けた時刻で、名前が無ければ (unknown)", () => {
+    const [s] = spansOf(
+      traces([
+        {
+          traceId: "00000000000000000000000000000000",
+          spanId: "not-hex",
+          parentSpanId: "",
+          attributes: [int("duration_ms", 42)],
+        },
+      ]),
+      T + 5,
+    );
+    assert.equal(s.key, null);
+    assert.equal(s.traceId, null);
+    assert.equal(s.spanId, null);
+    assert.equal(s.parentSpanId, null);
+    assert.equal(s.name, UNKNOWN_EVENT);
+    assert.equal(s.at, T + 5);
+    assert.equal(s.timeKnown, false);
+    assert.equal(s.endAt, null);
+    assert.equal(s.durationMs, 42, "時刻が無ければ属性の duration_ms");
+    assert.equal(s.status, "unset");
+    assert.equal(s.sessionId, null);
+  });
+
+  it("終わりが始まりより前なら、かかった時間は無し。Issue と回はスパンの属性を先に見る", () => {
+    const [s] = spansOf(
+      traces(
+        [
+          span("claude_code.interaction", [str("factory.issue", "9"), str("factory.round", "0")], {
+            endTimeUnixNano: `${T - 1}000000`,
+          }),
+        ],
+        [int("factory.issue", 7), int("factory.round", 2), str("ccr.session.id", "ccr-1")],
+      ),
+      T,
+    );
+    assert.equal(s.durationMs, null);
+    assert.equal(s.issue, 9);
+    assert.equal(s.round, 0);
+    assert.equal(s.ccrSessionId, "ccr-1", "resource のセッションの ID も読む");
+  });
+
+  it("形が合わなければ null。空の要求は空の一覧。数が上限を超えたら TOO_MANY", () => {
+    for (const bad of [
+      null,
+      [],
+      "x",
+      { resourceSpans: {} },
+      { resourceSpans: [1] },
+      { resourceSpans: [{ scopeSpans: {} }] },
+      { resourceSpans: [{ scopeSpans: [null] }] },
+      { resourceSpans: [{ scopeSpans: [{ spans: {} }] }] },
+      { resourceSpans: [{ scopeSpans: [{ spans: ["x"] }] }] },
+    ]) {
+      assert.equal(parseTraces(bad, T), null, JSON.stringify(bad));
+    }
+    assert.deepEqual(parseTraces({}, T), []);
+    assert.deepEqual(parseTraces({ resourceSpans: [{}] }, T), []);
+    const three = traces([span("a", []), span("b", []), span("c", [])]);
+    assert.equal(parseTraces(three, T, 2), TOO_MANY);
+    assert.equal(spansOf(three, T).length, 3);
+  });
+
+  it("時刻の無いスパンの fingerprint は、受けた時刻が違っても同じ", () => {
+    const input = traces([{ name: "timeless", attributes: [str("tool_name", "Bash")] }]);
+    const [a] = spansOf(input, T);
+    const [b] = spansOf(input, T + 90_000);
+    assert.equal(fingerprint(a), fingerprint(b));
+    const [c] = spansOf(traces([span("timed", [])]), T);
+    const [d] = spansOf(traces([span("timed", [])]), T + 90_000);
+    assert.equal(fingerprint(c), fingerprint(d));
   });
 });
