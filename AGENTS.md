@@ -16,14 +16,15 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 
 ## 置き場
 
-| 場所             | 置くもの                                               |
-| ---------------- | ------------------------------------------------------ |
-| `wrangler.jsonc` | Worker・Durable Object・Queues・D1・Cron の設定        |
-| `src/index.ts`   | Worker の入り口と Durable Object                       |
-| `src/core/`      | 番の移りと関門を決める関数                             |
-| `test/core/`     | `src/core/` のテスト（`node:test`）                    |
-| `test/worker/`   | Worker のテスト（Vitest。Worker の実行環境の中で動く） |
-| `migrations/`    | D1 のマイグレーション（使う Issue で足す）             |
+| 場所             | 置くもの                                                 |
+| ---------------- | -------------------------------------------------------- |
+| `wrangler.jsonc` | Worker・Durable Object・Queues・D1・Cron の設定          |
+| `src/index.ts`   | Worker の入り口と Durable Object                         |
+| `src/ingest.ts`  | 受け口（`POST /github`・`POST /signal`）                 |
+| `src/core/`      | 番の移りと関門を決める関数・出来事を番の出来事に直す関数 |
+| `test/core/`     | `src/core/` のテスト（`node:test`）                      |
+| `test/worker/`   | Worker のテスト（Vitest。Worker の実行環境の中で動く）   |
+| `migrations/`    | D1 のマイグレーション                                    |
 
 ## 決まり
 
