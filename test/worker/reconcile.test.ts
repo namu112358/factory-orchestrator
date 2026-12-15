@@ -105,6 +105,8 @@ describe("毎時の突き合わせ", () => {
     expect(result.findings.map((f) => [f.issue, f.kind, f.reason])).toEqual([
       [2001, "fix", "ready"],
     ]);
+    // 同じ一覧から、人の番のまとめ（Issue #71）に使う題と対応する人を読む（本文は読まない）
+    expect(result.issueMeta).toEqual([{ issue: 2001, title: "題", people: [], open: true }]);
     expect((await stateOf(2001))?.turn, "指揮に ready が届き、関門を通った").toBe("ai");
     expect(await transitionsOf(2001)).toEqual([
       { from_turn: "human", to_turn: "waiting", reason: "ready" },

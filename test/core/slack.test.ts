@@ -1,0 +1,302 @@
+/**
+ * 人の番を Slack で知らせる（Issue #71）の判定と文面。値はすべて作り物（本物の ID・ログイン名ではない）。
+ */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { describe, it } from "node:test";
+
+import {
+  classifySlack,
+  digest,
+  digestChannel,
+  digestId,
+  digestText,
+  dmText,
+  escapeSlack,
+  formatAge,
+  humanReason,
+  issueMeta,
+  issueMetas,
+  isSlackNotice,
+  MAX_DIGEST_ITEMS,
+  noticeResult,
+  parseSlackUsers,
+  SLACK_MAX_ATTEMPTS,
+  slackError,
+  slackUsersBroken,
+  type HumanEntry,
+  type IssueMeta,
+} from "../../src/core/slack.ts";
+
+const HOUR = 3_600_000;
+const T = Date.UTC(2031, 0, 6, 9, 0);
+const REPO = "test-owner/test-repo";
+
+describe("知らせる理由", () => {
+  it("係が人の番に移した理由は、知らせる理由に直す", () => {
+    assert.equal(humanReason("done:blocked"), "answer");
+    assert.equal(humanReason("done:failed"), "help");
+    assert.equal(humanReason("check-halted"), "help");
+    assert.equal(humanReason("ready-failed"), "help");
+    assert.equal(humanReason("ci-failed"), "help");
+    assert.equal(humanReason("review-changes"), "help");
+    assert.equal(humanReason("expire"), "expired");
+    assert.equal(humanReason("fire-timeout"), "fire");
+    assert.equal(humanReason("fire-failed"), "fire");
+    assert.equal(humanReason("pr-closed"), "pr-closed");
+    assert.equal(humanReason("review-passed"), "approve");
+    assert.equal(humanReason("done:refined-interactive"), "interactive");
+  });
+
+  it("人が自分で人の番に移したときは知らせない", () => {
+    assert.equal(humanReason("blocked"), null);
+    assert.equal(humanReason("unready"), null);
+    assert.equal(humanReason("unrefine"), null);
+    assert.equal(humanReason("hold"), null);
+  });
+
+  it("知らない理由は other として知らせる（Object の持ち物の名前も知らない理由）", () => {
+    assert.equal(humanReason("something-new"), "other");
+    assert.equal(humanReason("toString"), "other");
+  });
+});
+
+describe("設定の読み方", () => {
+  it("SLACK_USERS は、ログイン名を小文字にそろえ、形の合う ID だけを残す", () => {
+    const users = parseSlackUsers(
+      JSON.stringify({ Alice: "U0AAAAAAA", bob: "W0BBBBBBB", carol: "not-an-id", dave: 5 }),
+    );
+    assert.deepEqual(
+      [...users],
+      [
+        ["alice", "U0AAAAAAA"],
+        ["bob", "W0BBBBBBB"],
+      ],
+    );
+  });
+
+  it("SLACK_USERS が空・読めない・配列なら、対応は無い", () => {
+    assert.equal(parseSlackUsers("").size, 0);
+    assert.equal(parseSlackUsers(undefined).size, 0);
+    assert.equal(parseSlackUsers("{").size, 0);
+    assert.equal(parseSlackUsers('["U0AAAAAAA"]').size, 0);
+  });
+
+  it("SLACK_USERS の設定の誤り（読めない・object でない・形の合わない組）を見分ける", () => {
+    assert.equal(slackUsersBroken(undefined), false);
+    assert.equal(slackUsersBroken(""), false);
+    assert.equal(slackUsersBroken(JSON.stringify({ alice: "U0AAAAAAA" })), false);
+    assert.equal(slackUsersBroken("{"), true);
+    assert.equal(slackUsersBroken("[]"), true);
+    assert.equal(slackUsersBroken(JSON.stringify({ alice: "alice" })), true);
+  });
+
+  it("SLACK_DIGEST_CHANNEL は、チャンネルの ID の形のときだけ使う", () => {
+    assert.equal(digestChannel("C0CCCCCCC"), "C0CCCCCCC");
+    assert.equal(digestChannel(" G0CCCCCCC "), "G0CCCCCCC");
+    assert.equal(digestChannel(""), null);
+    assert.equal(digestChannel("#general"), null);
+    assert.equal(digestChannel(undefined), null);
+  });
+});
+
+describe("Issue の姿", () => {
+  it("担当者がいれば担当者、いなければ作った人を対応する人にする", () => {
+    const assigned = issueMeta({
+      number: 7,
+      title: "題",
+      state: "open",
+      user: { login: "author" },
+      assignees: [{ login: "alice" }, { login: "bob" }, { login: "alice" }],
+      body: "本文は読まない",
+    });
+    assert.deepEqual(assigned, { issue: 7, title: "題", people: ["alice", "bob"], open: true });
+    const unassigned = issueMeta({
+      number: 8,
+      title: "t",
+      user: { login: "author" },
+      assignees: [],
+    });
+    assert.deepEqual(unassigned?.people, ["author"]);
+  });
+
+  it("PR と、形の合わない行は捨てる。閉じた Issue は open が false", () => {
+    assert.equal(issueMeta({ number: 9, pull_request: {} }), null);
+    assert.equal(issueMeta({ title: "番号が無い" }), null);
+    assert.equal(issueMeta({ number: 10, state: "closed" })?.open, false);
+    assert.deepEqual(
+      issueMetas([{ number: 1, title: "a" }, { number: 2, pull_request: {} }, null]).map(
+        (m) => m.issue,
+      ),
+      [1],
+    );
+  });
+});
+
+describe("文面", () => {
+  it("DM は、番号と題・理由・Issue と PR の URL だけを入れる", () => {
+    const text = dmText({ repository: REPO, issue: 12, title: "直す", reason: "answer", pr: 34 });
+    assert.equal(
+      text,
+      [
+        "#12 直す",
+        "人の番です（問いへの答え待ち）",
+        `Issue: https://github.com/${REPO}/issues/12`,
+        `PR: https://github.com/${REPO}/pull/34`,
+      ].join("\n"),
+    );
+    assert.ok(
+      !dmText({ repository: REPO, issue: 12, title: "t", reason: "help", pr: null }).includes(
+        "PR:",
+      ),
+    );
+  });
+
+  it("題のメンションや記号は効かせない。長い題は切る", () => {
+    assert.equal(
+      escapeSlack("<!channel> & <@U0AAAAAAA>"),
+      "&lt;!channel&gt; &amp; &lt;@U0AAAAAAA&gt;",
+    );
+    const text = dmText({
+      repository: REPO,
+      issue: 1,
+      title: "x".repeat(300),
+      reason: "other",
+      pr: null,
+    });
+    assert.ok(text.split("\n")[0].length < 120);
+  });
+
+  it("人の番に入ってからの時間", () => {
+    assert.equal(formatAge(5 * 60_000), "5 分");
+    assert.equal(formatAge(3 * HOUR), "3 時間");
+    assert.equal(formatAge(72 * HOUR), "3 日");
+    assert.equal(formatAge(-1), "0 分");
+  });
+});
+
+describe("毎時のまとめ", () => {
+  const metas: IssueMeta[] = [
+    { issue: 1, title: "一", people: ["alice"], open: true },
+    { issue: 2, title: "二", people: ["bob"], open: true },
+    { issue: 3, title: "三", people: ["alice", "bob"], open: true },
+    { issue: 4, title: "四", people: ["alice"], open: false },
+  ];
+  const entries: HumanEntry[] = [
+    { issue: 1, reason: "answer", since: T - 1 * HOUR },
+    { issue: 2, reason: "help", since: T - 5 * HOUR },
+    { issue: 3, reason: "approve", since: T - 3 * HOUR },
+    { issue: 4, reason: "help", since: T - 9 * HOUR },
+    { issue: 5, reason: "help", since: T - 9 * HOUR },
+  ];
+
+  it("人ごとにまとめ、人の中は古い順、人の並びはいちばん古い Issue の順。閉じた・姿の無い Issue は入れない", () => {
+    const d = digest(entries, metas);
+    assert.equal(d.count, 3);
+    assert.deepEqual(
+      d.groups.map((g) => [g.login, g.total, g.items.map((i) => i.issue)]),
+      [
+        ["bob", 2, [2, 3]],
+        ["alice", 2, [3, 1]],
+      ],
+    );
+  });
+
+  it("0 件（人の番が無い・どれも閉じた）なら、件数は 0", () => {
+    assert.equal(digest([], metas).count, 0);
+    assert.equal(digest([entries[3]], metas).count, 0);
+  });
+
+  it("文面は、Slack の ID があればメンション、無ければログイン名。件数・番号・題・理由・時間", () => {
+    const d = digest(entries, metas);
+    const text = digestText(d, new Map([["alice", "U0AAAAAAA"]]), REPO, T);
+    const lines = text.split("\n");
+    assert.equal(lines[0], "人の番の Issue（3 件）");
+    assert.ok(lines.includes("bob（2 件）"));
+    assert.ok(lines.includes("<@U0AAAAAAA>（2 件）"));
+    assert.ok(
+      lines.includes(`• <https://github.com/${REPO}/issues/2|#2> 二（助けが要る・5 時間）`),
+    );
+    assert.ok(lines.indexOf("bob（2 件）") < lines.indexOf("<@U0AAAAAAA>（2 件）"));
+  });
+
+  it("1 人に出す Issue は上限まで。残りは件数だけ", () => {
+    const many = Array.from({ length: MAX_DIGEST_ITEMS + 3 }, (_, i) => i + 1);
+    const d = digest(
+      many.map((issue) => ({ issue, reason: "help" as const, since: T - issue })),
+      many.map((issue) => ({ issue, title: `t${issue}`, people: ["alice"], open: true })),
+    );
+    assert.equal(d.groups[0].total, MAX_DIGEST_ITEMS + 3);
+    assert.equal(d.groups[0].items.length, MAX_DIGEST_ITEMS);
+    assert.ok(digestText(d, new Map(), REPO, T).endsWith("• ほか 3 件"));
+  });
+
+  it("まとめの ID は時間帯で決まる", () => {
+    assert.equal(digestId(T), "digest:2031-01-06T09:00:00.000Z");
+  });
+});
+
+describe("キューの中身", () => {
+  it("DM とまとめの形を見分ける", () => {
+    assert.ok(isSlackNotice({ kind: "dm", id: "x", issue: 1, reason: "help", pr: null }));
+    assert.ok(isSlackNotice({ kind: "dm", id: "x", issue: 1, reason: "help", pr: 3 }));
+    assert.ok(!isSlackNotice({ kind: "dm", id: "x", issue: 1, reason: "nope", pr: null }));
+    assert.ok(!isSlackNotice({ kind: "dm", id: "", issue: 1, reason: "help", pr: null }));
+    const d = digest(
+      [{ issue: 1, reason: "help", since: T }],
+      [{ issue: 1, title: "t", people: ["alice"], open: true }],
+    );
+    assert.ok(isSlackNotice({ kind: "digest", id: digestId(T), at: T, ...d }));
+    assert.ok(!isSlackNotice({ kind: "digest", id: digestId(T), at: T, count: 0, groups: [] }));
+  });
+});
+
+describe("Slack の答え", () => {
+  it("429 は Retry-After を待つ（読めなければ既定の秒数）", () => {
+    assert.deepEqual(classifySlack(429, null, "30", 1, T), { kind: "retry", delaySeconds: 30 });
+    assert.deepEqual(classifySlack(429, null, null, 1, T), { kind: "retry", delaySeconds: 60 });
+  });
+
+  it("5xx はやり直す。ほかの 4xx はやり直さない", () => {
+    assert.equal(classifySlack(503, null, null, 1, T).kind, "retry");
+    assert.equal(classifySlack(400, null, null, 1, T).kind, "fatal");
+  });
+
+  it("200 でも ok が false なら失敗。一時の失敗の語はやり直す", () => {
+    assert.deepEqual(classifySlack(200, { ok: true }, null, 1, T), { kind: "sent" });
+    assert.equal(
+      classifySlack(200, { ok: false, error: "channel_not_found" }, null, 1, T).kind,
+      "fatal",
+    );
+    assert.deepEqual(classifySlack(200, { ok: false, error: "ratelimited" }, "7", 1, T), {
+      kind: "retry",
+      delaySeconds: 7,
+    });
+    assert.equal(
+      classifySlack(200, { ok: false, error: "internal_error" }, null, 1, T).kind,
+      "retry",
+    );
+    assert.equal(classifySlack(200, null, null, 1, T).kind, "fatal");
+  });
+
+  it("error の語は、形の合うものだけを残す", () => {
+    assert.equal(slackError({ ok: false, error: "not_in_channel" }), "not_in_channel");
+    assert.equal(slackError({ ok: false, error: "x".repeat(100) }), null);
+    assert.equal(slackError({ ok: true }), null);
+  });
+
+  it("受け直しの上限で、やり直す答えもあきらめたとする", () => {
+    const retry = { kind: "retry" as const, delaySeconds: 1 };
+    assert.equal(noticeResult(retry, SLACK_MAX_ATTEMPTS - 1), "retry");
+    assert.equal(noticeResult(retry, SLACK_MAX_ATTEMPTS), "gave-up");
+    assert.equal(noticeResult({ kind: "fatal" }, 1), "gave-up");
+    assert.equal(noticeResult({ kind: "sent" }, SLACK_MAX_ATTEMPTS), "sent");
+  });
+
+  it("受け直しの上限は、wrangler.jsonc の知らせのキューの max_retries と同じ", () => {
+    const wrangler = readFileSync(new URL("../../wrangler.jsonc", import.meta.url), "utf8");
+    const match = /"queue": "routines-metrics-slack", "max_retries": (\d+)/.exec(wrangler);
+    assert.ok(match);
+    assert.equal(Number(match[1]), SLACK_MAX_ATTEMPTS);
+  });
+});

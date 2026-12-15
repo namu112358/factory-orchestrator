@@ -10,6 +10,7 @@ import { handleOtlpLogs, handleOtlpMetrics, handleOtlpTraces } from "./otlp.ts";
 import { recordReconcile, runReconcile } from "./reconcile.ts";
 import { recordRejection, reject, rejectJson } from "./rejection.ts";
 import { handleClaim, handleDone, handleOwner } from "./routine.ts";
+import { handleSlackBatch, runDigest, SLACK_QUEUE_NAME } from "./slack.ts";
 import { handleState } from "./state.ts";
 
 export { Director } from "./director.ts";
@@ -56,20 +57,32 @@ export default {
     return response;
   },
 
-  /** 毎時: まだ指揮に渡せていない出来事を渡し直し、GitHub の今の姿と指揮の番を突き合わせて直す（src/reconcile.ts） */
+  /**
+   * 毎時: まだ指揮に渡せていない出来事を渡し直し、GitHub の今の姿と指揮の番を突き合わせて直す（src/reconcile.ts）。
+   * 続けて、人の番の Issue を人ごとにまとめて Slack に出す（src/slack.ts。失敗しても突き合わせの記録は残す）
+   */
   async scheduled(controller, env): Promise<void> {
     const startedAt = Date.now();
     const forward = await forwardPending(env);
     const result = await runReconcile(env, controller.scheduledTime);
     if (result.status !== "ok")
       console.error("突き合わせをしませんでした", result.status, result.detail);
+    try {
+      const metas = result.status === "ok" ? (result.issueMeta ?? []) : null;
+      const made = await runDigest(env, controller.scheduledTime, metas);
+      if (made.status === "no-github")
+        console.warn("Issue の姿を読めなかったので、まとめを出しません");
+    } catch (error) {
+      console.error("人の番のまとめを出せませんでした", error);
+    }
     await recordReconcile(env, controller.scheduledTime, startedAt, result, forward);
   },
 
-  /** キューの受け手: 起動の依頼は `/fire` を呼び、GitHub への写しはラベルを付け外しする */
+  /** キューの受け手: 起動の依頼は `/fire` を呼び、GitHub への写しはラベルを付け外しし、人の番の知らせは Slack に送る */
   async queue(batch, env): Promise<void> {
     if (batch.queue === FIRE_QUEUE_NAME) return handleFireBatch(batch, env);
     if (batch.queue === GITHUB_SYNC_QUEUE_NAME) return handleGithubSyncBatch(batch, env);
+    if (batch.queue === SLACK_QUEUE_NAME) return handleSlackBatch(batch, env);
     throw new Error(`知らないキューです: ${batch.queue}`);
   },
 } satisfies ExportedHandler<Env>;
