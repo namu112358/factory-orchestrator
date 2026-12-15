@@ -22,3 +22,6 @@ export const MAX_EXPIRED = 2;
 
 /** 止まるときに外すラベル（元の PoC の手順書 https://github.com/namu112358/poc-software-factory-20261112/blob/main/.claude/routines/README.md の「止まるとき」） */
 export const STOP_REMOVE_LABELS: readonly StatusLabel[] = ["status:ready", "status:in-progress"];
+
+/** CI のチェックの名前（.github/workflows/ci.yml のジョブ）。これらが失敗したときだけ、外の番から AI の番に戻す */
+export const CI_CHECK_NAMES: readonly string[] = ["check"];

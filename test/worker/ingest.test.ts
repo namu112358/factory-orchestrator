@@ -1,0 +1,345 @@
+import { env, exports } from "cloudflare:workers";
+import { describe, expect, it } from "vitest";
+
+import { handleGithub, handleSignal } from "../../src/ingest.ts";
+
+const URL_BASE = "https://worker.example";
+const encoder = new TextEncoder();
+
+async function sign(secret: string, body: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(body)));
+  return `sha256=${Array.from(mac, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+}
+
+let deliverySeq = 0;
+const newDelivery = () => `delivery-${Date.now()}-${++deliverySeq}`;
+
+async function postGithub(
+  event: string,
+  payload: unknown,
+  o: { delivery?: string; secret?: string; signature?: string | null } = {},
+) {
+  const body = JSON.stringify(payload);
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+    "x-github-event": event,
+    "x-github-delivery": o.delivery ?? newDelivery(),
+  };
+  const signature =
+    o.signature === undefined
+      ? await sign(o.secret ?? env.GITHUB_WEBHOOK_SECRET, body)
+      : o.signature;
+  if (signature !== null) headers["x-hub-signature-256"] = signature;
+  return exports.default.fetch(`${URL_BASE}/github`, { method: "POST", headers, body });
+}
+
+function postSignal(payload: unknown, key: string | null = env.SIGNAL_KEY) {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (key !== null) headers.authorization = `Bearer ${key}`;
+  return exports.default.fetch(`${URL_BASE}/signal`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload),
+  });
+}
+
+const countEvents = async (delivery: string) =>
+  (await env.DB.prepare("SELECT COUNT(*) AS n FROM github_events WHERE delivery_id = ?")
+    .bind(delivery)
+    .first<{ n: number }>())!.n;
+
+const SECRET_TEXT = "本文に書いた秘密の文-ZQX81";
+
+const labeledIssue = (issue: number) => ({
+  action: "labeled",
+  issue: {
+    number: issue,
+    title: `題-${SECRET_TEXT}`,
+    body: SECRET_TEXT,
+    labels: [{ name: "status:ready" }, { name: "type:feat" }, { name: "risk:low" }],
+  },
+  label: { name: "status:ready", description: SECRET_TEXT },
+  sender: { login: "someone" },
+});
+
+describe("POST /github", () => {
+  it("署名が合えば、残す項目だけを 1 行入れ、タスクのラベルを写す", async () => {
+    const delivery = newDelivery();
+    const response = await postGithub("issues", labeledIssue(101), { delivery });
+
+    expect(response.status, "状態が 200 である").toBe(200);
+    expect(await response.json()).toEqual({ stored: true });
+    const row = await env.DB.prepare("SELECT * FROM github_events WHERE delivery_id = ?")
+      .bind(delivery)
+      .first();
+    expect(row, "出来事の行").toMatchObject({
+      delivery_id: delivery,
+      event: "issues",
+      action: "labeled",
+      issue: 101,
+      pr: null,
+      label: "status:ready",
+      sender: "someone",
+    });
+    expect(typeof row?.received_at, "受けた時刻がある").toBe("number");
+    const task = await env.DB.prepare("SELECT * FROM tasks WHERE delivery_id = ?")
+      .bind(delivery)
+      .first();
+    expect(task, "タスクの行").toMatchObject({
+      issue: 101,
+      type: "feat",
+      risk: "low",
+      difficulty: null,
+    });
+  });
+
+  it("チェックの名前と結論、PR の番号を残す", async () => {
+    const delivery = newDelivery();
+    const response = await postGithub(
+      "check_run",
+      {
+        action: "completed",
+        check_run: {
+          name: "check",
+          conclusion: "failure",
+          output: { summary: SECRET_TEXT },
+          pull_requests: [{ number: 12, head: { ref: "claude/issue-101-x" } }],
+        },
+        sender: { login: "ci-bot" },
+      },
+      { delivery },
+    );
+
+    expect(response.status).toBe(200);
+    const row = await env.DB.prepare(
+      "SELECT pr, check_name, check_conclusion FROM github_events WHERE delivery_id = ?",
+    )
+      .bind(delivery)
+      .first();
+    expect(row).toEqual({ pr: 12, check_name: "check", check_conclusion: "failure" });
+  });
+
+  it("署名が合わなければ 401 で、何も入れない", async () => {
+    const delivery = newDelivery();
+    const response = await postGithub("issues", labeledIssue(102), {
+      delivery,
+      secret: "another-secret",
+    });
+
+    expect(response.status, "状態が 401 である").toBe(401);
+    expect(await countEvents(delivery), "出来事の行が無い").toBe(0);
+    const tasks = await env.DB.prepare("SELECT COUNT(*) AS n FROM tasks WHERE delivery_id = ?")
+      .bind(delivery)
+      .first<{ n: number }>();
+    expect(tasks?.n, "タスクの行が無い").toBe(0);
+  });
+
+  it("署名が無い・形が違うときも 401 で、何も入れない", async () => {
+    for (const signature of [null, "sha256=00", "sha1=abc", `sha256=${"0".repeat(64)}`]) {
+      const delivery = newDelivery();
+      const response = await postGithub("issues", labeledIssue(103), { delivery, signature });
+
+      expect(response.status, `署名 ${signature} で 401`).toBe(401);
+      expect(await countEvents(delivery), `署名 ${signature} で行が無い`).toBe(0);
+    }
+  });
+
+  it("同じ配送の ID が 2 回届いたら、2 回めは入れずに 200 を返す", async () => {
+    const delivery = newDelivery();
+    const first = await postGithub("issues", labeledIssue(104), { delivery });
+    const second = await postGithub("issues", labeledIssue(104), { delivery });
+
+    expect(first.status).toBe(200);
+    expect(second.status, "2 回めも 200").toBe(200);
+    expect(await second.json(), "2 回めは入れない").toEqual({ stored: false, duplicate: true });
+    expect(await countEvents(delivery), "行は 1 つ").toBe(1);
+  });
+
+  it("本文・タイトル・コメントの文を残さない", async () => {
+    const deliveries = [newDelivery(), newDelivery(), newDelivery()];
+    await postGithub("issues", labeledIssue(105), { delivery: deliveries[0] });
+    await postGithub(
+      "issue_comment",
+      {
+        action: "created",
+        issue: { number: 105, title: SECRET_TEXT, body: SECRET_TEXT, labels: [] },
+        comment: { body: SECRET_TEXT },
+        sender: { login: "someone" },
+      },
+      { delivery: deliveries[1] },
+    );
+    await postGithub(
+      "pull_request_review",
+      {
+        action: "submitted",
+        review: { state: "changes_requested", body: SECRET_TEXT },
+        pull_request: { number: 13, title: SECRET_TEXT, body: SECRET_TEXT, head: { ref: "x" } },
+        sender: { login: "reviewer" },
+      },
+      { delivery: deliveries[2] },
+    );
+
+    for (const table of ["github_events", "tasks", "session_signals"]) {
+      const { results } = await env.DB.prepare(`SELECT * FROM ${table}`).all();
+      expect(JSON.stringify(results), `${table} に本文が無い`).not.toContain("ZQX81");
+    }
+    expect(await countEvents(deliveries[1]), "コメントの出来事も 1 行ある").toBe(1);
+    const review = await env.DB.prepare(
+      "SELECT pr, review_state FROM github_events WHERE delivery_id = ?",
+    )
+      .bind(deliveries[2])
+      .first();
+    expect(review).toEqual({ pr: 13, review_state: "changes_requested" });
+  });
+
+  it("署名が合っても、配送の ID が無ければ 400 で、本文が JSON でなければ 400", async () => {
+    const body = "{";
+    const response = await exports.default.fetch(`${URL_BASE}/github`, {
+      method: "POST",
+      headers: {
+        "x-github-event": "issues",
+        "x-github-delivery": newDelivery(),
+        "x-hub-signature-256": await sign(env.GITHUB_WEBHOOK_SECRET, body),
+      },
+      body,
+    });
+    expect(response.status, "JSON でない本文").toBe(400);
+
+    const noDelivery = await exports.default.fetch(`${URL_BASE}/github`, {
+      method: "POST",
+      headers: {
+        "x-github-event": "issues",
+        "x-hub-signature-256": await sign(env.GITHUB_WEBHOOK_SECRET, "{}"),
+      },
+      body: "{}",
+    });
+    expect(noDelivery.status, "配送の ID が無い").toBe(400);
+  });
+
+  it("GET は 405 を返す", async () => {
+    const response = await exports.default.fetch(`${URL_BASE}/github`);
+    expect(response.status).toBe(405);
+  });
+});
+
+describe("POST /signal", () => {
+  const signal = (o: Record<string, unknown> = {}) => ({
+    kind: "alive",
+    session_id: `session-${Date.now()}-${++deliverySeq}`,
+    hook: "PostToolUse",
+    tool: "Bash",
+    at: "2026-12-15T01:02:03.456Z",
+    issue: 7,
+    round: 2,
+    ...o,
+  });
+  const countSignals = async (sessionId: string) =>
+    (await env.DB.prepare("SELECT COUNT(*) AS n FROM session_signals WHERE session_id = ?")
+      .bind(sessionId)
+      .first<{ n: number }>())!.n;
+
+  it("鍵が合えば、知らせを 1 行入れる", async () => {
+    const s = signal();
+    const response = await postSignal(s);
+
+    expect(response.status, "状態が 200 である").toBe(200);
+    const row = await env.DB.prepare("SELECT * FROM session_signals WHERE session_id = ?")
+      .bind(s.session_id)
+      .first();
+    expect(row).toMatchObject({
+      kind: "alive",
+      hook: "PostToolUse",
+      tool: "Bash",
+      issue: 7,
+      round: 2,
+      at: Date.parse("2026-12-15T01:02:03.456Z"),
+    });
+  });
+
+  it("Issue と回が無い知らせも入れる", async () => {
+    const s = signal({
+      kind: "stop",
+      hook: "Stop",
+      tool: undefined,
+      issue: undefined,
+      round: undefined,
+    });
+    const response = await postSignal(s);
+
+    expect(response.status).toBe(200);
+    const row = await env.DB.prepare(
+      "SELECT kind, tool, issue, round FROM session_signals WHERE session_id = ?",
+    )
+      .bind(s.session_id)
+      .first();
+    expect(row).toEqual({ kind: "stop", tool: null, issue: null, round: null });
+  });
+
+  it("鍵が合わない・無いときは 401 で、何も入れない", async () => {
+    for (const key of ["wrong-key", "", null]) {
+      const s = signal();
+      const response = await postSignal(s, key);
+
+      expect(response.status, `鍵 ${key} で 401`).toBe(401);
+      expect(await countSignals(s.session_id), `鍵 ${key} で行が無い`).toBe(0);
+    }
+  });
+
+  it("形が合わない知らせは 400 で、何も入れない", async () => {
+    const s = signal({ kind: "stop" });
+    const response = await postSignal(s);
+
+    expect(response.status).toBe(400);
+    expect(await countSignals(s.session_id)).toBe(0);
+  });
+});
+
+describe("秘密の値が置かれていないとき", () => {
+  it("POST /github も POST /signal も 401 で、何も入れない", async () => {
+    const unset = { ...env, GITHUB_WEBHOOK_SECRET: "", SIGNAL_KEY: "" };
+    const delivery = newDelivery();
+    const body = JSON.stringify(labeledIssue(106));
+    const github = await handleGithub(
+      new Request(`${URL_BASE}/github`, {
+        method: "POST",
+        headers: {
+          "x-github-event": "issues",
+          "x-github-delivery": delivery,
+          // 置かれているときなら通る署名でも通さない
+          "x-hub-signature-256": await sign(env.GITHUB_WEBHOOK_SECRET, body),
+        },
+        body,
+      }),
+      unset,
+    );
+    expect(github.status, "/github が 401").toBe(401);
+    expect(await countEvents(delivery), "出来事の行が無い").toBe(0);
+
+    const sessionId = `session-unset-${Date.now()}`;
+    const signal = await handleSignal(
+      new Request(`${URL_BASE}/signal`, {
+        method: "POST",
+        headers: { authorization: "Bearer ", "content-type": "application/json" },
+        body: JSON.stringify({
+          kind: "stop",
+          session_id: sessionId,
+          hook: "Stop",
+          at: "2026-12-15T01:02:03Z",
+        }),
+      }),
+      unset,
+    );
+    expect(signal.status, "/signal が 401").toBe(401);
+    const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM session_signals WHERE session_id = ?")
+      .bind(sessionId)
+      .first<{ n: number }>();
+    expect(n?.n, "知らせの行が無い").toBe(0);
+  });
+});

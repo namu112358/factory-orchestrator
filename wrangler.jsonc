@@ -43,6 +43,11 @@
     },
   ],
 
+  // 秘密の値の名前だけを書く（値は `wrangler secret put` で入れる。README の「秘密の値を置く」）
+  "secrets": {
+    "required": ["GITHUB_WEBHOOK_SECRET", "SIGNAL_KEY"],
+  },
+
   // 毎時、GitHub と突き合わせる
   "triggers": {
     "crons": ["0 * * * *"],

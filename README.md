@@ -14,11 +14,45 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 | 場所                    | 置くもの                                                                                                                       |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `wrangler.jsonc`        | Worker・Durable Object（SQLite）・Queues・D1・Cron の設定                                                                      |
-| `src/index.ts`          | Worker の入り口。今は `GET /health` に 200 を返すだけ。指揮の Durable Object（`Director`）の中身はまだ無い                     |
+| `src/index.ts`          | Worker の入り口（`GET /health`・`POST /github`・`POST /signal`）。指揮の Durable Object（`Director`）の中身はまだ無い          |
+| `src/ingest.ts`         | 受け口。署名と鍵を確かめ、出来事と知らせを D1 に入れる                                                                         |
+| `src/director.ts`       | 受けた出来事を指揮へ渡す口（`forwardToDirector`）。指揮ができるまでは何もしない                                                |
 | `src/core/`             | 番の移り（`turn.ts`）・期限切れ（`deadline.ts`）・空きの枠の関門（`gate.ts`）を決める関数。Cloudflare にも GitHub にも触らない |
+| `src/core/github.ts`    | GitHub の出来事から残す項目を取り出し、番の出来事（`TurnEvent`）に直す関数                                                     |
+| `src/core/signal.ts`    | フックの知らせを確かめ、番の出来事に直す関数                                                                                   |
 | `test/core/*.test.ts`   | `src/core/` のテスト。Node の `node:test` で動かし、依存を使わない                                                             |
 | `test/worker/*.test.ts` | Worker のテスト。Vitest で、Worker の実行環境（workerd）の中で動かす                                                           |
-| `migrations/`           | D1 のマイグレーション（使う Issue で足す）                                                                                     |
+| `migrations/`           | D1 のマイグレーション。`0001_ingest.sql` が出来事・知らせ・タスクの表を作る                                                    |
+
+### 受け口
+
+どちらも、本文そのもの（Issue・PR の本文、コメントの文、タイトル）は残さず、番号・種類・時刻だけを D1 に残します。時刻は UNIX 時刻のミリ秒です。
+
+| 道             | 確かめること                                                                      | 残す先                                         |
+| -------------- | --------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `POST /github` | `X-Hub-Signature-256`（`GITHUB_WEBHOOK_SECRET` の HMAC-SHA256）。合わなければ 401 | `github_events`・`tasks`（Issue の出来事だけ） |
+| `POST /signal` | `Authorization: Bearer <鍵>`（`SIGNAL_KEY`）。合わなければ 401                    | `session_signals`                              |
+
+- `POST /github` は、`X-GitHub-Delivery`（配送の ID）と `X-GitHub-Event`（出来事の種類）を読みます。同じ配送の ID が 2 回届いたら、2 回めは入れずに 200（`{"stored":false,"duplicate":true}`）を返します。本文は JSON（`application/json`）と form（`payload=`）のどちらも受けます。
+- `github_events` に残すのは、配送の ID・出来事の種類と action・Issue と PR の番号・ラベルの名前・チェックの名前と結論・レビューの種類・マージされたか・送った人のログイン名・受けた時刻です。
+- `tasks` は、Issue の出来事を受けるたびに、その時点の `type:*`・`risk:*`・`difficulty:*` のラベルの値を写します。
+- `POST /signal` の本文は、`.claude/hooks/notify.mjs` が送る JSON です。
+
+```json
+{
+  "kind": "alive",
+  "session_id": "<セッションの ID>",
+  "hook": "PostToolUse",
+  "tool": "Bash",
+  "at": "2026-12-15T01:02:03.456Z",
+  "issue": 7,
+  "round": 2
+}
+```
+
+`kind` と `hook` の組は、`alive`＝`PostToolUse`・`waiting`＝`Notification`・`denied`＝`PermissionDenied`・`stop`＝`Stop`・`end`＝`SessionEnd` です。`tool` は `PostToolUse` と `PermissionDenied` だけ、`issue`（1 以上）と `round`（0 以上）は Routine の環境に番号があるときだけ付きます。形が合わなければ 400 を返し、何も入れません。
+
+- 受けた出来事のうち番の出来事に直せるもの（`src/core/github.ts` の `toTurnEvent`・`src/core/signal.ts` の `signalToTurnEvent`）は、`forwardToDirector` に渡します。今は何もしません。
 
 ### コマンド
 
@@ -55,7 +89,7 @@ const one = await runInDurableObject(stub, (_instance, state) =>
 const row = await env.DB.prepare("SELECT 1 AS one").first();
 ```
 
-D1 の表は、テストの前に作ります。`vitest.config.ts` で `@cloudflare/vitest-plugin` の `readD1Migrations` で読んでテスト用の結び付きに渡し、設定ファイル（`setupFiles`）の中で `cloudflare:test` の `applyD1Migrations` で当てます。
+D1 の表は、テストの前に作ります。`vitest.config.ts` で `@cloudflare/vitest-plugin` の `readD1Migrations` で読んでテスト用の結び付き（`TEST_MIGRATIONS`）に渡し、設定ファイル（`test/worker/setup.ts`）の中で `cloudflare:test` の `applyD1Migrations` で当てます。秘密の値（`GITHUB_WEBHOOK_SECRET`・`SIGNAL_KEY`）は、`vitest.config.ts` でテストだけの値を渡します。
 
 ### デプロイの前に人がすること
 
@@ -70,14 +104,22 @@ D1 の表は、テストの前に作ります。`vitest.config.ts` で `@cloudfl
 
 Queues は、`npx wrangler queues create <名前>` で先に作ります。名前は `routines-metrics-fire`（起動の依頼）と `routines-metrics-github-sync`（GitHub への写し）です。
 
+#### D1 の表を作る
+
+`npx wrangler d1 migrations apply routines-metrics --remote` で、`migrations/` を当てます。
+
+#### GitHub の Webhook を置く
+
+リポジトリの Webhook の送り先を `https://<Worker の URL>/github`、Content type を `application/json`、Secret を `GITHUB_WEBHOOK_SECRET` と同じ値にします。出来事は、Issues・Pull requests・Pull request reviews・Issue comments・Check runs・Check suites を選びます。
+
 #### 秘密の値を置く
 
-秘密の値は、ファイルに書きません。`npx wrangler secret put <名前>` で、Cloudflare の秘密の値の置き場に入れます。手元で試すときは `.dev.vars` に書きます（`.gitignore` 済み。commit しない）。
+秘密の値は、ファイルに書きません。`wrangler.jsonc` の `secrets.required` には名前だけを書きます。`npx wrangler secret put <名前>` で、Cloudflare の秘密の値の置き場に入れます。手元で試すときは `.dev.vars` に書きます（`.gitignore` 済み。commit しない）。
 
-| 名前                    | 中身                                                 | 使い始める段階 |
-| ----------------------- | ---------------------------------------------------- | -------------- |
-| `GITHUB_WEBHOOK_SECRET` | GitHub の Webhook の秘密の値。署名（HMAC）を確かめる | P1             |
-| `SIGNAL_KEY`            | フックの知らせの鍵。Routine の環境にも同じ値を置く   | P1             |
-| `STATE_READ_KEY`        | 今の番と期限を読むだけの鍵                           | P2             |
-| `ROUTINE_FIRE_TOKEN`    | 実装の Routine を `/fire` で起動するトークン         | P3             |
-| `GITHUB_TOKEN`          | GitHub へラベルとコメントを写すトークン              | P3             |
+| 名前                    | 中身                                                                                                                       | 使い始める段階 |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| `GITHUB_WEBHOOK_SECRET` | GitHub の Webhook の秘密の値。署名（HMAC）を確かめる                                                                       | P1             |
+| `SIGNAL_KEY`            | フックの知らせの鍵。Routine の環境にも同じ値を置く（フックは `FACTORY_SIGNAL_KEY` で読み、`Authorization: Bearer` で送る） | P1             |
+| `STATE_READ_KEY`        | 今の番と期限を読むだけの鍵                                                                                                 | P2             |
+| `ROUTINE_FIRE_TOKEN`    | 実装の Routine を `/fire` で起動するトークン                                                                               | P3             |
+| `GITHUB_TOKEN`          | GitHub へラベルとコメントを写すトークン                                                                                    | P3             |
