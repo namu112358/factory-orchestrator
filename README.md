@@ -121,6 +121,17 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 
 `/done` の `outcome` は `pr-created`（PR を作った。まだ AI の番なら外の番にする）・`blocked`（確認事項で止まった。人の番にして `status:blocked-question`）・`failed`（失敗した。人の番にして `status:needs-human`）です。答えは 200 の `{ "done": true, "issue": 7, "run": 2, "outcome": "..." }` で、同じ `/done` を 2 回受けても答えも状態も同じです。合言葉が合わなければ 401、回が古い（期限切れで出し直した後）か前に違う終わり方を受けていれば 409、本文の形が合わなければ 400 です。
 
+### 起動・着手・終わりの記録（D1）
+
+集計のために、指揮が次の表に書きます（`migrations/0003_dispatch.sql`。時刻は UNIX 時刻のミリ秒）。
+
+| 表                      | 1 行になるとき                                               | 列                                                                                                                                            |
+| ----------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `routine_fire_attempts` | `/fire` を 1 回呼んだ（429・失敗のやり直しも 1 回ずつ）      | `issue`・`run`・`job`・`result`（`fired`・`rate-limited`・`error`・`fatal`）・`http_status`・`retry_after_seconds`・`session_id`・`called_at` |
+| `routine_fires`         | 起動の依頼が終わりの形になった（起動した・あきらめた）       | `id`（`<issue>:<run>:<job>`）・`issue`・`run`・`job`・`status`（`fired`・`failed`）・`session_id`・`failures`・`at`                           |
+| `routine_claims`        | 鍵と本文の形が合った `/claim` を受けた（取れなかったものも） | `issue`・`run`・`job`（取れなければ NULL）・`claimed`（1・0）・`received_at`                                                                  |
+| `routine_dones`         | 合言葉が合った `/done` を受けた                              | `issue`・`run`・`outcome`・`result`（`accepted`・`duplicate`・`stale`・`conflict`）・`received_at`                                            |
+
 ### `GET /state`
 
 `Authorization: Bearer <鍵>`（`STATE_READ_KEY`）が合えば、Issue ごとの番・期限・回の番号を返します。合わなければ 401 です。時刻は UNIX 時刻のミリ秒です。

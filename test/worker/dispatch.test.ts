@@ -151,6 +151,21 @@ describe("起動の受け手（/fire）", () => {
       .bind("2001:1:implement")
       .first();
     expect(row, "D1 にも起動を残す").toEqual({ status: "fired", session_id: "session_fake_1" });
+    const attempts = await env.DB.prepare(
+      `SELECT result, http_status, retry_after_seconds, session_id FROM routine_fire_attempts
+       WHERE issue = ? ORDER BY called_at, rowid`,
+    )
+      .bind(2001)
+      .all();
+    expect(attempts.results, "/fire を呼ぶたびに 1 行（やり直しも残す）").toEqual([
+      { result: "rate-limited", http_status: 429, retry_after_seconds: 1800, session_id: null },
+      {
+        result: "fired",
+        http_status: 200,
+        retry_after_seconds: null,
+        session_id: "session_fake_1",
+      },
+    ]);
   });
 
   it("/fire には、トークン・版・beta のヘッダと、Issue の番号・回・/claim の送り先だけの本文を渡す", async () => {

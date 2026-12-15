@@ -36,11 +36,12 @@ export const FIRE_LEASE_MS = 2 * 60_000;
 /** 起動を始めてよいか。fired: もう起動した・failed: あきらめた・stale: その回はもう待っていない・busy: 別の受け手が起動している */
 export type BeginFire = { go: true } | { go: false; reason: "fired" | "failed" | "stale" | "busy" };
 
-/** `/fire` を呼んだ結果（受け手が渡す） */
-export type FireResult =
+/** `/fire` を呼んだ結果（受け手が渡す）。calledAt: 呼んだ時刻・httpStatus: 応答の状態（通信の失敗は null） */
+export type FireResult = (
   | { kind: "fired"; sessionId: string | null; sessionUrl: string | null }
   | { kind: "rate-limited"; delaySeconds: number }
-  | { kind: "error"; retryable: boolean };
+  | { kind: "error"; retryable: boolean }
+) & { calledAt: number; httpStatus: number | null };
 
 /** 結果を受けた答え。gaveUp: 起動をあきらめて人の番にした・delaySeconds: やり直すまで待つ秒数（やり直さなければ null） */
 export type FireOutcome = { gaveUp: boolean; delaySeconds: number | null };
@@ -84,6 +85,39 @@ type OutboxRecord =
       status: "fired" | "failed";
       sessionId: string | null;
       failures: number;
+      at: number;
+    }
+  | {
+      /** `/fire` を 1 回呼んだ（やり直しも 1 回ずつ） */
+      kind: "fire-attempt";
+      id: string;
+      issue: number;
+      run: number;
+      job: Job;
+      result: "fired" | "rate-limited" | "error" | "fatal";
+      httpStatus: number | null;
+      retryAfterSeconds: number | null;
+      sessionId: string | null;
+      at: number;
+    }
+  | {
+      /** `/claim` を受けた（取れなかった呼び出しも残す） */
+      kind: "claim";
+      id: string;
+      issue: number;
+      run: number;
+      job: Job | null;
+      claimed: boolean;
+      at: number;
+    }
+  | {
+      /** 合言葉が合った `/done` を受けた */
+      kind: "done";
+      id: string;
+      issue: number;
+      run: number;
+      outcome: DoneOutcome;
+      result: "accepted" | "duplicate" | "stale" | "conflict";
       at: number;
     };
 
@@ -275,6 +309,16 @@ export class Director extends DurableObject<Env> {
   async fireResult(request: FireRequest, result: FireResult): Promise<FireOutcome> {
     const now = this.now();
     const outcome = this.ctx.storage.transactionSync((): FireOutcome => {
+      this.enqueue({
+        kind: "fire-attempt",
+        id: crypto.randomUUID(),
+        ...request,
+        result: result.kind === "error" && !result.retryable ? "fatal" : result.kind,
+        httpStatus: result.httpStatus,
+        retryAfterSeconds: result.kind === "rate-limited" ? result.delaySeconds : null,
+        sessionId: result.kind === "fired" ? result.sessionId : null,
+        at: result.calledAt,
+      });
       const row = this.loadFire(request);
       if (!row || row.status !== "pending") return { gaveUp: false, delaySeconds: null };
       if (result.kind === "fired") {
@@ -323,26 +367,40 @@ export class Director extends DurableObject<Env> {
     const tokenHash = toHex(await sha256(token));
     const now = this.now();
     const result = this.ctx.storage.transactionSync((): ClaimResult => {
-      if (this.loadClaim(input.issue, input.run)) return { claimed: false };
-      const state = this.load(input.issue);
-      const job = state ? jobOf(state) : null;
-      if (!state || !job) return { claimed: false };
-      const step = claimRun(state, input.run, now);
-      if (!step.accepted) return { claimed: false };
-      this.sql.exec(
-        `INSERT INTO claims (issue, run, job, token_hash, claimed_at) VALUES (?, ?, ?, ?, ?)`,
-        input.issue,
-        input.run,
-        job,
-        tokenHash,
-        now,
-      );
-      this.apply(state, step, "claim", null, now);
-      return { claimed: true, job, token };
+      const r = this.claimSync(input, token, tokenHash, now);
+      this.enqueue({
+        kind: "claim",
+        id: crypto.randomUUID(),
+        ...input,
+        job: r.claimed ? r.job : null,
+        claimed: r.claimed,
+        at: now,
+      });
+      return r;
     });
     await this.flushSafely();
     await this.scheduleAlarm(now, false);
     return result;
+  }
+
+  /** 回を取れるかを決め、取れたら記録する（claim のトランザクションの中で呼ぶ） */
+  private claimSync(input: ClaimInput, token: string, tokenHash: string, now: number): ClaimResult {
+    if (this.loadClaim(input.issue, input.run)) return { claimed: false };
+    const state = this.load(input.issue);
+    const job = state ? jobOf(state) : null;
+    if (!state || !job) return { claimed: false };
+    const step = claimRun(state, input.run, now);
+    if (!step.accepted) return { claimed: false };
+    this.sql.exec(
+      `INSERT INTO claims (issue, run, job, token_hash, claimed_at) VALUES (?, ?, ?, ?, ?)`,
+      input.issue,
+      input.run,
+      job,
+      tokenHash,
+      now,
+    );
+    this.apply(state, step, "claim", null, now);
+    return { claimed: true, job, token };
   }
 
   /**
@@ -357,13 +415,27 @@ export class Director extends DurableObject<Env> {
       if (!row || !crypto.subtle.timingSafeEqual(fromHex(row.token_hash), given)) {
         return { ok: false, reason: "unauthorized" };
       }
+      const log = (r: "accepted" | "duplicate" | "stale" | "conflict") =>
+        this.enqueue({
+          kind: "done",
+          id: crypto.randomUUID(),
+          issue: input.issue,
+          run: input.run,
+          outcome: input.outcome,
+          result: r,
+          at: now,
+        });
       if (row.outcome !== null) {
-        return row.outcome === input.outcome
-          ? { ok: true, outcome: row.outcome }
-          : { ok: false, reason: "conflict" };
+        const same = row.outcome === input.outcome;
+        log(same ? "duplicate" : "conflict");
+        return same ? { ok: true, outcome: row.outcome } : { ok: false, reason: "conflict" };
       }
       const state = this.load(input.issue);
-      if (!state || state.run !== input.run) return { ok: false, reason: "stale" };
+      if (!state || state.run !== input.run) {
+        log("stale");
+        return { ok: false, reason: "stale" };
+      }
+      log("accepted");
       const step = finishRun(state, input.run, input.outcome, now);
       if (step.accepted) this.apply(state, step, `done:${input.outcome}`, null, now);
       this.sql.exec(
@@ -571,6 +643,38 @@ export class Director extends DurableObject<Env> {
   }
 
   private statement(record: OutboxRecord, shadow: boolean): D1PreparedStatement {
+    if (record.kind === "fire-attempt") {
+      return this.env.DB.prepare(
+        `INSERT INTO routine_fire_attempts
+           (id, issue, run, job, result, http_status, retry_after_seconds, session_id, called_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO NOTHING`,
+      ).bind(
+        record.id,
+        record.issue,
+        record.run,
+        record.job,
+        record.result,
+        record.httpStatus,
+        record.retryAfterSeconds,
+        record.sessionId,
+        record.at,
+      );
+    }
+    if (record.kind === "claim") {
+      return this.env.DB.prepare(
+        `INSERT INTO routine_claims (id, issue, run, job, claimed, received_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO NOTHING`,
+      ).bind(record.id, record.issue, record.run, record.job, record.claimed ? 1 : 0, record.at);
+    }
+    if (record.kind === "done") {
+      return this.env.DB.prepare(
+        `INSERT INTO routine_dones (id, issue, run, outcome, result, received_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO NOTHING`,
+      ).bind(record.id, record.issue, record.run, record.outcome, record.result, record.at);
+    }
     if (record.kind === "fire") {
       return this.env.DB.prepare(
         `INSERT INTO routine_fires (id, issue, run, job, status, session_id, failures, at)

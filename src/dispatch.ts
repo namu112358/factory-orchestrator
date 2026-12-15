@@ -109,9 +109,10 @@ async function fireOne(
 async function callFire(env: Env, request: FireRequest, d: Deps): Promise<FireResult> {
   const url = env.ROUTINE_FIRE_URL;
   const token = env.ROUTINE_FIRE_TOKEN;
+  const calledAt = d.now();
   if (!url || !token || !env.WORKER_PUBLIC_URL) {
     console.error("`/fire` の送り先・トークン・Worker の URL のどれかが置かれていません");
-    return { kind: "error", retryable: false };
+    return { kind: "error", retryable: false, calledAt, httpStatus: null };
   }
   const headers: Record<string, string> = {
     authorization: `Bearer ${token}`,
@@ -130,20 +131,21 @@ async function callFire(env: Env, request: FireRequest, d: Deps): Promise<FireRe
     });
   } catch (error) {
     console.error("`/fire` を呼べませんでした", error);
-    return { kind: "error", retryable: true };
+    return { kind: "error", retryable: true, calledAt, httpStatus: null };
   }
   const kind = classifyFireStatus(response.status);
+  const httpStatus = response.status;
   if (kind === "fired") {
     const body: unknown = await response.json().catch(() => null);
-    return { kind: "fired", ...parseFireResponse(body) };
+    return { kind: "fired", ...parseFireResponse(body), calledAt, httpStatus };
   }
   await response.body?.cancel();
   if (kind === "rate-limited") {
     const delaySeconds = retryAfterSeconds(response.headers.get("retry-after"), d.now());
-    return { kind: "rate-limited", delaySeconds };
+    return { kind: "rate-limited", delaySeconds, calledAt, httpStatus };
   }
   console.error("`/fire` が失敗を返しました", response.status);
-  return { kind: "error", retryable: kind === "retry" };
+  return { kind: "error", retryable: kind === "retry", calledAt, httpStatus };
 }
 
 /**

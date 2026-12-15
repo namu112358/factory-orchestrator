@@ -73,6 +73,15 @@ describe("POST /claim", () => {
     );
     expect(stored.token_hash, "合言葉そのものは持たず、ハッシュだけを持つ").not.toBe(won[0].token);
     expect(stored.token_hash).toMatch(/^[0-9a-f]{64}$/);
+    const logged = await env.DB.prepare(
+      "SELECT run, job, claimed FROM routine_claims WHERE issue = ? ORDER BY claimed DESC",
+    )
+      .bind(4001)
+      .all();
+    expect(logged.results, "取れなかった呼び出しも D1 に残す").toEqual([
+      { run: 1, job: "implement", claimed: 1 },
+      { run: 1, job: null, claimed: 0 },
+    ]);
   });
 
   it("古い回・新しすぎる回・番の無い Issue は「何もせずに終える」", async () => {
@@ -135,6 +144,16 @@ describe("POST /done", () => {
     const other = await done(4101, 1, "failed", token);
     expect(other.status, "前と違う終わり方は断る").toBe(409);
     expect(await stateOf(4101)).toEqual(after);
+    const logged = await env.DB.prepare(
+      "SELECT run, outcome, result FROM routine_dones WHERE issue = ? ORDER BY received_at, rowid",
+    )
+      .bind(4101)
+      .all();
+    expect(logged.results, "合言葉が合った /done を 1 回ずつ D1 に残す").toEqual([
+      { run: 1, outcome: "pr-created", result: "accepted" },
+      { run: 1, outcome: "pr-created", result: "duplicate" },
+      { run: 1, outcome: "failed", result: "conflict" },
+    ]);
   });
 
   it("確認事項で止まった: 人の番にして status:blocked-question を写す（影なので記録だけ）", async () => {
@@ -174,6 +193,9 @@ describe("POST /done", () => {
     });
     const stale = await done(4104, 1, "failed", old);
     expect(stale.status, "回が古い").toBe(409);
+    expect(
+      await env.DB.prepare("SELECT result FROM routine_dones WHERE issue = ?").bind(4104).first(),
+    ).toEqual({ result: "stale" });
 
     const fresh = await claimToken(4104, 2);
     expect((await done(4104, 2, "failed", old)).status, "古い合言葉は新しい回に効かない").toBe(401);
