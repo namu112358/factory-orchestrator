@@ -45,8 +45,10 @@ import {
   outcomeFits,
   postponeStart,
   type ClaimInput,
+  type DoneInput,
   type DoneOutcome,
 } from "./core/run.ts";
+import type { PreReview } from "./core/prereview.ts";
 import { sameState } from "./core/step.ts";
 import { decide, initialState } from "./core/turn.ts";
 import type { Relabel } from "./core/reconcile.ts";
@@ -231,6 +233,8 @@ type OutboxRecord =
       run: number;
       outcome: DoneOutcome;
       result: "accepted" | "duplicate" | "stale" | "conflict" | "mismatch";
+      /** push の前のレビューの結果（Issue #68。形の合う項目だけ。無ければ持たない。前に積んだ記録にも無い） */
+      prereview?: PreReview;
       at: number;
     }
   | {
@@ -990,7 +994,7 @@ export class Director extends DurableObject<Env> {
    * 終わりを受ける（`POST /done`）。合言葉が、その回に渡したものと合うかを、時間の差が出ない比べ方で確かめる。
    * 同じ終わり方を 2 回受けても答えは同じ（状態は 1 回しか変えない）。前に違う終わり方を受けていたら断る。回が古ければ断る。
    */
-  async finish(input: ClaimInput & { outcome: DoneOutcome; token: string }): Promise<FinishResult> {
+  async finish(input: DoneInput & { token: string }): Promise<FinishResult> {
     const given = await sha256(input.token);
     const now = this.now();
     const result = this.ctx.storage.transactionSync((): FinishResult => {
@@ -1006,6 +1010,7 @@ export class Director extends DurableObject<Env> {
           run: input.run,
           outcome: input.outcome,
           result: r,
+          ...(input.prereview ? { prereview: input.prereview } : {}),
           at: now,
         });
       if (row.outcome !== null) {
@@ -1694,10 +1699,23 @@ export class Director extends DurableObject<Env> {
     }
     if (record.kind === "done") {
       return this.env.DB.prepare(
-        `INSERT INTO routine_dones (id, issue, run, outcome, result, received_at)
-         VALUES (?, ?, ?, ?, ?, ?)
+        `INSERT INTO routine_dones
+           (id, issue, run, outcome, result, received_at,
+            prereview_rounds, prereview_rejections, prereview_result, prereview_blocking)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO NOTHING`,
-      ).bind(record.id, record.issue, record.run, record.outcome, record.result, record.at);
+      ).bind(
+        record.id,
+        record.issue,
+        record.run,
+        record.outcome,
+        record.result,
+        record.at,
+        record.prereview?.rounds ?? null,
+        record.prereview?.rejections ?? null,
+        record.prereview?.result ?? null,
+        record.prereview?.blocking ?? null,
+      );
     }
     if (record.kind === "fire") {
       return this.env.DB.prepare(

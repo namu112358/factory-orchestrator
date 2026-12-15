@@ -13,6 +13,8 @@
 
 仕事に合わない終わり方（例: `refine` の回の `pr-created`）は、Worker が 409 で受けません。そのときは、同じ合言葉で `failed` を送り直せます。
 
+`implement` と `fix` は、commit の後・push の前に、差分を別の文脈のサブエージェントに見せます（[prereview.md](prereview.md)。Issue #68）。3 回続けて差し戻されたら、push せずに `blocked` で終えます。回数と結果は `/done` の任意の項目 `prereview` で知らせ、係は D1 の `routine_dones` の `prereview_*` の列に残します（項目が無い `/done` も、今までどおり受けます）。
+
 ## 整える仕事の流れ（Issue #50）
 
 1. 人が、ラベル `refine` を付けて Issue を作る（後から付けてもよい。旧ラベル `refine:auto` も同じに読む）。
