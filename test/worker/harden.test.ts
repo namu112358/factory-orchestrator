@@ -305,6 +305,8 @@ describe("D. 書き込みの結果を残す", () => {
     for (let i = 0; i < 20 && f.syncQueue.length > 0; i++) {
       await f.pump();
       await f.advance(15 * MIN);
+      // 待つ間に AI の番の期限（生存で延びる）が切れて回が進まないよう、生存を知らせる
+      expect(await f.heartbeat(6211, 1, "session-6211")).toBe(200);
     }
     f.github.failNext = { count: 0, status: 503 };
     const writes = await writesOf(6211);

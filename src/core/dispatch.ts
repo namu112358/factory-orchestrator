@@ -134,7 +134,7 @@ export function graphqlError(body: unknown): GraphqlError | null {
 export const GITHUB_SYNC_MAX_ATTEMPTS = 10;
 
 /**
- * GitHub への書き込みの結果（D1 の github_writes に残す。0013_github_writes.sql）。
+ * GitHub への書き込みの結果（D1 の github_writes に残す。0012_github_writes.sql）。
  * written: 書いた・unchanged: 書くまでもなかった（もう Ready）・stale: 古い頼みなので何もしなかった・
  * retry: 遅らせて受け直す（上限・5xx・通信の失敗）・gave-up: あきらめた
  */
