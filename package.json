@@ -10,8 +10,9 @@
     "lint": "oxlint --deny-warnings",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
-    "test": "npm run test:core && npm run test:worker",
+    "test": "npm run test:core && npm run test:hooks && npm run test:worker",
     "test:core": "node --experimental-strip-types --no-warnings --test \"test/core/*.test.ts\"",
+    "test:hooks": "node --experimental-strip-types --no-warnings --test \"test/hooks/*.test.ts\"",
     "test:worker": "vitest run"
   },
   "devDependencies": {
