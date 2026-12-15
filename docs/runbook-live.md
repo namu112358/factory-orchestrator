@@ -136,6 +136,28 @@ ORDER BY c.issue, c.run, e.name;
 - 起動から着手まで 15 分を過ぎても `routine_claims` に行が無ければ、指揮は回 2 で出し直します（`turn_transitions` の `expire`）。2 回続くと人の番になり、`status:needs-human` を写します。
 - 集計は `queries/` の SQL で見ます（`README.md` の「集計の問い合わせ」）。
 
+### 4-1. 古い回のセッションが降りるか（Issue #65）
+
+`.claude/settings.json` の PreToolUse に、`owner-guard.mjs` が登録されています。環境変数は、指示文と同じ `FACTORY_WORKER_URL`・`FACTORY_CLAIM_KEY` を読みます（足す値は無い）。`/owner` の入った版の Worker をデプロイする前は、`/owner` が 404 を返し、フックは通します。マイグレーション `0013_rejections_owner.sql` は、その版のデプロイの前に当てます（後だと、`/owner` で断った記録が書けない。応答は変わらない）。
+
+1. 鍵で `/owner` を呼び、答えの形を見ます（鍵は対話で入れ、コマンドの履歴に残さない）。
+
+   ```bash
+   read -rs KEY
+   curl -sS -X POST "$FACTORY_WORKER_URL/owner" -H "x-factory-claim-key: $KEY" \
+     -H 'content-type: application/json' -d '{"session_id":"never-claimed"}'
+   # → {"owner":"unknown"}
+   ```
+
+2. 試しの Issue で、Routine が回を取った後に、その回を古くします（`GET /state` で回を見て、着手までの期限を過ぎさせる。または、試しの Issue のラベルを人の番に戻す）。
+3. 前のセッションが、次に `git push` か `gh pr create` を呼んだときに、道具の結果が「この回は古い」になり、セッションが何も送らずに終えることを、そのセッションの記録で見ます。D1 の `routine_dones` に、前の回の行が増えないことも見ます。
+4. 今の回のセッション（出し直した後のもの）は、push と PR を作れることを見ます。
+
+まだ確かめていないこと（試しで見る）:
+
+- 本物の Routine のセッションで、PreToolUse のフックが呼ばれるか。
+- フックの入力の `session_id` か、環境変数 `CLAUDE_CODE_SESSION_ID` が、`/claim` で名乗った値と合うか（どちらも合わなければ、答えは `unknown` で、フックは通す。D1 の `routine_claims.session_id` と、セッションの記録の ID を見比べる）。
+
 ## 5. 気を付けること
 
 - **生存の知らせは、セッションの ID で回に結びます。** Routine では、起動ごとの Issue と回を、OpenTelemetry の属性（`factory.issue`・`factory.round`）にもフックの環境変数（`FACTORY_ISSUE`・`FACTORY_ROUND`）にも置けません。そこで受け口は、道具の結果と API の呼び出しの記録（`claude_code.tool_result`・`claude_code.api_request`。#48）とフックの `alive` について、セッションの ID から「今その回を取っているセッションか」を指揮に聞き、その回の生存にします（`/claim` で `session_id` を名乗ったセッションだけ）。

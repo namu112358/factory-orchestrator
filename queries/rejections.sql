@@ -1,4 +1,4 @@
--- 断ったリクエストの内訳（rejected_requests。migrations/0007_rejections.sql・0009_rejections_traces.sql）
+-- 断ったリクエストの内訳（rejected_requests。migrations/0007_rejections.sql・0009_rejections_traces.sql・0013_rejections_owner.sql）
 --
 -- 何が分かるか:
 --   受け口が断ったリクエスト（4xx）の回数を、口・状態・理由・鍵の来方ごとに。
@@ -8,7 +8,7 @@
 --   401 が not-configured なら、受け口の側に秘密の値が置かれていない。
 --
 -- 読み方（列は port・status・reason・key_kind・n・minutes・first_at・last_at）:
---   port      口（github・signal・claim・done・state・otlp-logs・otlp-metrics・otlp-traces。知らないパスは other）
+--   port      口（github・signal・claim・done・owner・state・otlp-logs・otlp-metrics・otlp-traces。知らないパスは other）
 --   status    返した状態（400・401・404・405・409・413・415）
 --   reason    理由の短い語（src/core/rejection.ts の RejectReason）
 --   key_kind  鍵の来方（header: 口の専用のヘッダ・bearer: Authorization: Bearer・authorization-other: Bearer 以外の

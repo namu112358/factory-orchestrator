@@ -21,7 +21,7 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 | `src/reconcile.ts`       | 毎時の突き合わせ。GitHub の API を読み、指揮の番と食い違う所を出来事として渡し、D1 に書く                                                                                                                                                                                                                                                                                                                   |
 | `src/director.ts`        | 指揮の Durable Object（`Director`）。Issue ごとの番と期限を SQLite に持ち、関門とアラームを回す。判定は `src/core/` を呼ぶだけ                                                                                                                                                                                                                                                                              |
 | `src/dispatch.ts`        | 影でないときに「すること」をキューに送る口（`sendActions`）と、キューの受け手（`/fire` を呼ぶ・GitHub のラベルを写す）                                                                                                                                                                                                                                                                                      |
-| `src/routine.ts`         | `POST /claim`（Routine が回を取る）・`POST /done`（Routine が終わりを知らせる）                                                                                                                                                                                                                                                                                                                             |
+| `src/routine.ts`         | `POST /claim`（Routine が回を取る）・`POST /done`（Routine が終わりを知らせる）・`POST /owner`（古い回か）                                                                                                                                                                                                                                                                                                  |
 | `src/state.ts`           | `GET /state`。読むだけの鍵を確かめ、Issue ごとの番と期限を返す                                                                                                                                                                                                                                                                                                                                              |
 | `src/core/`              | 番の移り（`turn.ts`）・期限切れ（`deadline.ts`）・空きの枠の関門（`gate.ts`）を決める関数。Cloudflare にも GitHub にも触らない                                                                                                                                                                                                                                                                              |
 | `src/core/github.ts`     | GitHub の出来事から残す項目を取り出し、番の出来事（`TurnEvent`）に直す関数                                                                                                                                                                                                                                                                                                                                  |
@@ -71,7 +71,7 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 - 受けた出来事のうち番の出来事に直せるもの（`src/core/github.ts` の `toTurnEvent`・`src/core/signal.ts` の `signalToTurnEvent`）は、出来事・知らせと同じ batch で受け箱（`director_inbox`）にも入れ、その後で指揮へ渡します。配送の ID は、GitHub は `X-GitHub-Delivery`、知らせは `signal:<session_signals の id>` です。
 - 指揮へ渡せなかったら 500 を返し、受け箱の行は「渡せていない」（`forwarded_at` が NULL）のまま残ります。同じ配送の ID が送り直されたら、重複として 200 を返しつつ、まだ渡せていなければ渡し直します。送り直しが来なくても、毎時の Cron（`scheduled`）が、受けた順に渡し直します。指揮は配送の ID で重複を捨てるので、渡し直しても状態は 2 回変わりません。
 - 毎時の渡し直しは、1 つ渡せなくても止めずに次へ進みます。失敗した行は失敗の回数（`attempts`）と理由（`last_error`）を数え、5 回（`src/core/retry.ts`）続いたら飛ばして印（`skipped_at`）を付けます。100 行ずつ読み進め、1 回に試すのは 1000 行までです（残りは次の回）。
-- 受け口が断ったリクエスト（4xx）は、`rejected_requests`（`migrations/0007_rejections.sql`。口 `otlp-traces` は `0009_rejections_traces.sql` で足した）に、1 分ごと・口・メソッド・状態・理由（`no-key`・`bad-key`・`bad-signature`・`bad-body`・`bad-type`・`too-large` など。`src/core/rejection.ts`）・鍵の来方（専用のヘッダ・`Authorization: Bearer`・それ以外・無し）ごとの数として残します。ヘッダ・鍵・本文・クエリ・IP・User-Agent の値は残さず、書き込みに失敗しても応答は変えません。内訳は `queries/rejections.sql` で見ます（テストは `test/worker/rejections.test.ts`）。
+- 受け口が断ったリクエスト（4xx）は、`rejected_requests`（`migrations/0007_rejections.sql`。口 `otlp-traces` は `0009_rejections_traces.sql`、口 `owner` は `0013_rejections_owner.sql` で足した）に、1 分ごと・口・メソッド・状態・理由（`no-key`・`bad-key`・`bad-signature`・`bad-body`・`bad-type`・`too-large` など。`src/core/rejection.ts`）・鍵の来方（専用のヘッダ・`Authorization: Bearer`・それ以外・無し）ごとの数として残します。ヘッダ・鍵・本文・クエリ・IP・User-Agent の値は残さず、書き込みに失敗しても応答は変えません。内訳は `queries/rejections.sql` で見ます（テストは `test/worker/rejections.test.ts`）。
 
 ### 古い出来事
 
@@ -184,6 +184,16 @@ AI の番・外の番は、GitHub の姿だけを根拠に巻き戻しません�
 - 合言葉は 32 バイトの乱数（base64url）です。指揮は SHA-256 だけを持ちます。
 
 `/done` の `outcome` は `pr-created`（PR を作った。まだ AI の番なら外の番にする）・`blocked`（確認事項で止まった。人の番にして `status:blocked-question`）・`failed`（失敗した。人の番にして `status:needs-human`）です。答えは 200 の `{ "done": true, "issue": 7, "run": 2, "outcome": "..." }` で、同じ `/done` を 2 回受けても答えも状態も同じです。合言葉が合わなければ 401、回が古い（期限切れで出し直した後）か前に違う終わり方を受けていれば 409、本文の形が合わなければ 400 です。
+
+### `POST /owner`（古い回のセッションが降りる。Issue #65）
+
+`.claude/hooks/owner-guard.mjs`（PreToolUse の Bash）が、外へ送るコマンド（`git push`・PR を作る・変える `gh pr`・書き込みの `gh api`）の前に呼びます。鍵は `/claim` と同じ（`X-Factory-Claim-Key`）。本文は `{ "session_id": "...", "env_session_id": "<任意>" }`（形は `/claim` の `session_id` と同じ。合わなければ 400）。`/claim` で名乗った ID で引き、読むだけで番は動かしません。答えは 200 の `{ "owner": "current" | "stale" | "unknown" }` です（判定は `src/core/owner.ts`）。
+
+- `current`: その ID がいちばん新しく取った回の終わりをまだ受けておらず、回が今のもので、番が AI（取ったまま）か外（PR を作った後、`/done` の前）。
+- `stale`: その ID は回を取ったが、回が進んだ（出し直した）・終わりを受けた・人の番や待ちや終わりに戻った。
+- `unknown`: その ID は回を取ったことが無い。ID が 2 つ来たら、どちらかが `current` なら `current`、次に `stale`。
+
+フックは `stale` のときだけ、そのコマンドを断ります（標準出力に PreToolUse の `permissionDecision: "deny"` の JSON、終了コード 2）。環境変数（`FACTORY_WORKER_URL`・`FACTORY_CLAIM_KEY`）が無い・係に届かない・答えが遅い（2 秒）ときは通し、届かなかったことを標準エラーに 1 行出します。断られたセッションの終わり方は `docs/jobs/README.md` にあります。断った要求（401・400）は、口 `owner` として `rejected_requests` に残します（`migrations/0013_rejections_owner.sql`）。
 
 ### 起動・着手・終わりの記録（D1）
 

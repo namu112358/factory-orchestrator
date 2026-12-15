@@ -1,0 +1,346 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { after, before, describe, it } from "node:test";
+
+// @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
+import { decide, DENY_REASON, isOutward, ownerBody } from "../../.claude/hooks/owner-guard.mjs";
+
+const HOOK = join(import.meta.dirname, "..", "..", ".claude", "hooks", "owner-guard.mjs");
+const KEY = "test-claim-key-not-real";
+
+const bash = (command: string, extra: Record<string, unknown> = {}) => ({
+  hook_event_name: "PreToolUse",
+  session_id: "hook-session-1",
+  tool_name: "Bash",
+  tool_input: { command, description: "x" },
+  tool_use_id: "toolu_test",
+  ...extra,
+});
+
+/** 偽の係。session_id ごとに答えを決める。slow: 答えるまで待つミリ秒 */
+type Seen = { path: string; key: string | undefined; auth: string | undefined; body: unknown };
+function fakeFactory(
+  answers: Record<string, string>,
+  opts: { slow?: number; status?: number } = {},
+) {
+  const seen: Seen[] = [];
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    let raw = "";
+    req.on("data", (d) => (raw += d));
+    req.on("end", () => {
+      const body = JSON.parse(raw) as { session_id: string; env_session_id?: string };
+      seen.push({
+        path: req.url ?? "",
+        key: req.headers["x-factory-claim-key"] as string | undefined,
+        auth: req.headers.authorization,
+        body,
+      });
+      const ids = [body.session_id, body.env_session_id].filter(Boolean) as string[];
+      const found = ids.map((id) => answers[id]).find(Boolean) ?? "unknown";
+      setTimeout(() => {
+        if (res.destroyed) return;
+        res.writeHead(opts.status ?? 200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ owner: found }));
+      }, opts.slow ?? 0);
+    });
+  });
+  return {
+    seen,
+    start: () =>
+      new Promise<string>((resolve) =>
+        server.listen(0, "127.0.0.1", () =>
+          resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`),
+        ),
+      ),
+    stop: () => {
+      server.closeAllConnections();
+      return new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+function runHook(input: unknown, hookEnv: Record<string, string>) {
+  return new Promise<{ code: number | null; out: string; err: string; ms: number }>((resolve) => {
+    const started = Date.now();
+    const child = spawn(process.execPath, [HOOK], {
+      env: {
+        ...process.env,
+        FACTORY_WORKER_URL: "",
+        FACTORY_CLAIM_KEY: "",
+        CLAUDE_CODE_SESSION_ID: "",
+        ...hookEnv,
+      },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (err += d));
+    child.on("close", (code) => resolve({ code, out, err, ms: Date.now() - started }));
+    child.stdin.end(JSON.stringify(input));
+  });
+}
+
+describe("外へ送るコマンドの見分け（isOutward）", () => {
+  it("git push・PR を作る・変える gh・書き込みの gh api は、外へ送るもの", () => {
+    for (const c of [
+      "git push",
+      "git push -u origin issue-65-owner-guard",
+      "/usr/bin/git push origin HEAD",
+      "git -C ../repo -c push.default=current push",
+      "cd x && git push",
+      "npm test; git push origin a",
+      "GIT_TRACE=1 git push",
+      "env GIT_TRACE=1 timeout 30 git push",
+      "(cd x; git push)",
+      'echo "$(git push 2>&1)"',
+      "echo `git push`",
+      "bash -c 'git push origin a'",
+      'sh -c "cd x && git push"',
+      "eval git push",
+      "gh pr create --draft --title t --body b",
+      "gh pr edit 3 --body b",
+      "gh pr ready 3",
+      "gh pr merge 3",
+      "gh pr comment 3 --body b",
+      "gh -R o/r pr create",
+      "gh api repos/o/r/pulls -f title=t -f head=a -f base=b",
+      "gh api repos/o/r/pulls -Ftitle=t",
+      "gh api -X PATCH repos/o/r/pulls/3 -f body=b",
+      "gh api --method=POST repos/o/r/issues/3/comments --input body.json",
+      "gh api -XPUT repos/o/r/pulls/3/ccr/auto_merge",
+      "gh api graphql -f query='mutation { x }'",
+      // ヒアドキュメントの中身も、行ごとのコマンドとして見る（多めに見つけるほうに倒す）
+      "bash <<'X'\ngit push\nX",
+      "cat <<'X'\ngit push\nX",
+    ]) {
+      assert.equal(isOutward(c), true, c);
+    }
+  });
+
+  it("語を引数や文字列の中に含むだけのコマンド・読むだけのコマンドは、外へ送らない（係に聞かない）", () => {
+    for (const c of [
+      "ls",
+      "",
+      "git status",
+      "git log --grep=push",
+      "git commit -m 'then git push'",
+      'git commit -m "git push する前に gh pr create"',
+      'echo "git push"',
+      "echo git push",
+      "grep -rn 'gh pr create' docs",
+      'rg "git push" .claude',
+      "gh pr view 3",
+      "gh pr list",
+      "gh pr checks 3",
+      "gh api repos/o/r/pulls/3",
+      "gh api -X GET search/issues -f q=x",
+      "npm run push",
+      "git-push",
+      "gitpush",
+    ]) {
+      assert.equal(isOutward(c), false, c);
+    }
+  });
+});
+
+describe("係に聞く ID（ownerBody）", () => {
+  it("フックの入力の session_id と、環境変数 CLAUDE_CODE_SESSION_ID を送る。同じなら 1 つ", () => {
+    assert.deepEqual(ownerBody({ session_id: "a" }, {}), { session_id: "a" });
+    assert.deepEqual(ownerBody({ session_id: "a" }, { CLAUDE_CODE_SESSION_ID: "a" }), {
+      session_id: "a",
+    });
+    assert.deepEqual(ownerBody({ session_id: "a" }, { CLAUDE_CODE_SESSION_ID: "b" }), {
+      session_id: "a",
+      env_session_id: "b",
+    });
+    assert.deepEqual(ownerBody({}, { CLAUDE_CODE_SESSION_ID: "b" }), { session_id: "b" });
+    assert.equal(ownerBody({ session_id: "a b" }, {}), null);
+  });
+});
+
+describe("フックの判定（偽の係を関数で渡す）", () => {
+  const env = { FACTORY_WORKER_URL: "http://factory.invalid/", FACTORY_CLAIM_KEY: KEY };
+  const answering = (owner: string) => {
+    const calls: { url: string; init: { headers: Record<string, string>; body: string } }[] = [];
+    const send = async (url: string, init: (typeof calls)[number]["init"]) => {
+      calls.push({ url, init });
+      return { ok: true, status: 200, json: async () => ({ owner }) };
+    };
+    return { calls, send };
+  };
+
+  it("stale なら断る。current・unknown なら通す。鍵は口のヘッダで送る", async () => {
+    for (const [owner, decision] of [
+      ["stale", "deny"],
+      ["current", "pass"],
+      ["unknown", "pass"],
+    ]) {
+      const { calls, send } = answering(owner);
+      const r = await decide(bash("git push"), { env, send });
+      assert.deepEqual(r, { decision, asked: true }, owner);
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].url, "http://factory.invalid/owner");
+      assert.equal(calls[0].init.headers["x-factory-claim-key"], KEY);
+      assert.equal(calls[0].init.headers.authorization, undefined);
+      assert.deepEqual(JSON.parse(calls[0].init.body), { session_id: "hook-session-1" });
+    }
+  });
+
+  it("外へ送らないコマンド・Bash でない道具は、係に聞かずに通す", async () => {
+    for (const input of [
+      bash("ls -la"),
+      bash('echo "git push"'),
+      { ...bash("git push"), tool_name: "Read" },
+      null,
+    ]) {
+      const { calls, send } = answering("stale");
+      assert.deepEqual(await decide(input, { env, send }), { decision: "pass", asked: false });
+      assert.equal(calls.length, 0);
+    }
+  });
+
+  it("環境変数が片方でも無ければ、係に聞かずに通す", async () => {
+    for (const e of [{}, { FACTORY_WORKER_URL: "http://x" }, { FACTORY_CLAIM_KEY: KEY }]) {
+      const { calls, send } = answering("stale");
+      assert.deepEqual(await decide(bash("git push"), { env: e, send }), {
+        decision: "pass",
+        asked: false,
+      });
+      assert.equal(calls.length, 0);
+    }
+  });
+
+  it("係が落ちている・4xx/5xx・答えの形が違うときは通し、その旨を note に残す（鍵は出さない）", async () => {
+    const sends = [
+      async () => {
+        throw new TypeError("fetch failed");
+      },
+      async () => ({ ok: false, status: 503, json: async () => ({}) }),
+      async () => ({ ok: true, status: 200, json: async () => ({ owner: "maybe" }) }),
+    ];
+    for (const send of sends) {
+      const r = await decide(bash("git push"), { env, send });
+      assert.equal(r.decision, "pass");
+      assert.equal(r.asked, true);
+      assert.match(r.note, /通します/);
+      assert.doesNotMatch(r.note, new RegExp(KEY));
+    }
+  });
+});
+
+describe("フックをプロセスとして動かす（偽の係を HTTP で立てる）", () => {
+  const factory = fakeFactory({ "old-session": "stale", "live-session": "current" });
+  let url = "";
+  before(async () => {
+    url = await factory.start();
+  });
+  after(() => factory.stop());
+
+  it("stale: 終了コード 2、標準出力に PreToolUse の deny の JSON、標準エラーに理由。鍵は出さない", async () => {
+    for (const command of ["git push -u origin a", "gh pr create --draft --title t --body b"]) {
+      const r = await runHook(bash(command, { session_id: "old-session" }), {
+        FACTORY_WORKER_URL: url,
+        FACTORY_CLAIM_KEY: KEY,
+      });
+      assert.equal(r.code, 2, command);
+      assert.deepEqual(JSON.parse(r.out), {
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason: DENY_REASON,
+        },
+      });
+      assert.equal(r.err.trim(), DENY_REASON);
+      assert.doesNotMatch(r.out + r.err, new RegExp(KEY));
+    }
+    const last = factory.seen.at(-1);
+    assert.equal(last?.path, "/owner");
+    assert.equal(last?.key, KEY);
+  });
+
+  it("環境変数の ID（CLAUDE_CODE_SESSION_ID）のほうが stale でも断る", async () => {
+    const r = await runHook(bash("git push", { session_id: "other" }), {
+      FACTORY_WORKER_URL: url,
+      FACTORY_CLAIM_KEY: KEY,
+      CLAUDE_CODE_SESSION_ID: "old-session",
+    });
+    assert.equal(r.code, 2);
+    assert.deepEqual(factory.seen.at(-1)?.body, {
+      session_id: "other",
+      env_session_id: "old-session",
+    });
+  });
+
+  it("current・unknown は、何も出さずに 0 で通す", async () => {
+    for (const sessionId of ["live-session", "never-claimed"]) {
+      const r = await runHook(bash("git push", { session_id: sessionId }), {
+        FACTORY_WORKER_URL: url,
+        FACTORY_CLAIM_KEY: KEY,
+      });
+      assert.deepEqual({ code: r.code, out: r.out, err: r.err }, { code: 0, out: "", err: "" });
+    }
+  });
+
+  it("ls などは、係に聞かずに 0 で通す（stale のセッションでも）", async () => {
+    const before = factory.seen.length;
+    const r = await runHook(bash("ls -la", { session_id: "old-session" }), {
+      FACTORY_WORKER_URL: url,
+      FACTORY_CLAIM_KEY: KEY,
+    });
+    assert.deepEqual({ code: r.code, out: r.out, err: r.err }, { code: 0, out: "", err: "" });
+    assert.equal(factory.seen.length, before);
+  });
+
+  it("環境変数が無ければ、何も出さずに 0 で通す（このリポジトリを開発するセッション）", async () => {
+    const before = factory.seen.length;
+    const r = await runHook(bash("git push", { session_id: "old-session" }), {});
+    assert.deepEqual({ code: r.code, out: r.out, err: r.err }, { code: 0, out: "", err: "" });
+    assert.equal(factory.seen.length, before);
+  });
+
+  it("係が落ちている・4xx を返すときは、標準エラーに 1 行出して 0 で通す", async () => {
+    const down = await runHook(bash("git push", { session_id: "old-session" }), {
+      FACTORY_WORKER_URL: "http://127.0.0.1:9",
+      FACTORY_CLAIM_KEY: KEY,
+    });
+    assert.equal(down.code, 0);
+    assert.equal(down.out, "");
+    assert.equal(down.err.trim().split("\n").length, 1);
+    assert.match(down.err, /owner-guard: .*通します/);
+
+    const refusing = fakeFactory({ "old-session": "stale" }, { status: 401 });
+    const refusingUrl = await refusing.start();
+    try {
+      const r = await runHook(bash("git push", { session_id: "old-session" }), {
+        FACTORY_WORKER_URL: refusingUrl,
+        FACTORY_CLAIM_KEY: KEY,
+      });
+      assert.equal(r.code, 0);
+      assert.match(r.err, /401/);
+      assert.doesNotMatch(r.err, new RegExp(KEY));
+    } finally {
+      await refusing.stop();
+    }
+  });
+
+  it("答えが遅い（2 秒を超える）ときは、待ちきらずに 0 で通す", async () => {
+    const slow = fakeFactory({ "old-session": "stale" }, { slow: 5_000 });
+    const slowUrl = await slow.start();
+    try {
+      const r = await runHook(bash("git push", { session_id: "old-session" }), {
+        FACTORY_WORKER_URL: slowUrl,
+        FACTORY_CLAIM_KEY: KEY,
+      });
+      assert.equal(r.code, 0);
+      assert.equal(r.out, "");
+      assert.match(r.err, /遅い/);
+      assert.ok(r.ms < 4_500, `${r.ms} ms`);
+    } finally {
+      await slow.stop();
+    }
+  });
+});

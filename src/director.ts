@@ -10,6 +10,7 @@ import {
 } from "./core/dispatch.ts";
 import { admit } from "./core/gate.ts";
 import { checkOrder } from "./core/order.ts";
+import { combineOwner, ownerOf, type OwnerAnswer, type OwnerClaim } from "./core/owner.ts";
 import {
   awaitingFire,
   claimRun,
@@ -643,6 +644,25 @@ export class Director extends DurableObject<Env> {
     const state = this.load(claim.issue);
     if (!state || state.turn !== "ai" || !state.claimed || state.run !== claim.run) return null;
     return claim;
+  }
+
+  /**
+   * セッションが、回の持ち主として、まだ外へ送ってよいかを答える（`POST /owner`。読むだけで、番は動かさない）。
+   * ID ごとに、`/claim` で名乗った回のうち、いちばん新しく取ったものと、その Issue の今の状態から決める（core の ownerOf）。
+   */
+  async owner(sessionIds: readonly string[]): Promise<OwnerAnswer> {
+    const answers = sessionIds.map((id) => {
+      const claim =
+        this.sql
+          .exec<OwnerClaim>(
+            `SELECT issue, run, job, outcome FROM claims WHERE session_id = ?
+             ORDER BY claimed_at DESC, run DESC LIMIT 1`,
+            id,
+          )
+          .toArray()[0] ?? null;
+      return ownerOf(claim, claim ? this.load(claim.issue) : null);
+    });
+    return combineOwner(answers);
   }
 
   /** Issue ごとの写しの様子（毎時の突き合わせが読む）。番号の小さい順 */

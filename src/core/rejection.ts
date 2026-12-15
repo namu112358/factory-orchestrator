@@ -9,6 +9,7 @@ export type Port =
   | "signal"
   | "claim"
   | "done"
+  | "owner"
   | "state"
   | "otlp-logs"
   | "otlp-metrics"
@@ -49,6 +50,7 @@ const PORTS: Record<string, Port> = {
   "/signal": "signal",
   "/claim": "claim",
   "/done": "done",
+  "/owner": "owner",
   "/state": "state",
   "/otlp/v1/logs": "otlp-logs",
   "/otlp/v1/metrics": "otlp-metrics",
@@ -61,6 +63,7 @@ const KEY_HEADERS: Partial<Record<Port, string>> = {
   signal: "x-factory-signal-key",
   claim: "x-factory-claim-key",
   done: "x-factory-done-token",
+  owner: "x-factory-claim-key",
 };
 
 const METHODS = new Set<string>(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);

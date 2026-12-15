@@ -9,7 +9,7 @@ import { handleGithub, handleSignal } from "./ingest.ts";
 import { handleOtlpLogs, handleOtlpMetrics, handleOtlpTraces } from "./otlp.ts";
 import { recordReconcile, runReconcile } from "./reconcile.ts";
 import { recordRejection, reject, rejectJson } from "./rejection.ts";
-import { handleClaim, handleDone } from "./routine.ts";
+import { handleClaim, handleDone, handleOwner } from "./routine.ts";
 import { handleState } from "./state.ts";
 
 export { Director } from "./director.ts";
@@ -24,6 +24,7 @@ const ROUTES: Record<
   "/state": { method: "GET", handle: handleState },
   "/claim": { method: "POST", handle: handleClaim },
   "/done": { method: "POST", handle: handleDone },
+  "/owner": { method: "POST", handle: handleOwner },
   "/otlp/v1/logs": { method: "POST", handle: handleOtlpLogs },
   "/otlp/v1/metrics": { method: "POST", handle: handleOtlpMetrics },
   "/otlp/v1/traces": { method: "POST", handle: handleOtlpTraces },
