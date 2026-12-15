@@ -106,6 +106,7 @@ ORDER BY c.issue, c.run, e.name;
 
 3. live に替える前に、次を確かめます。
 
+   - **待っている Issue に `implement:auto` を付ける（Issue #66）。** 着手の合図は `status:ready` と `implement:auto` がそろうことになったので、`status:ready` だけで待ち・AI の番に入っている Issue は、デプロイ後の毎時の突き合わせで人の番に戻ります（待ち・まだ取られていない回）。動かし続けたい Issue には、デプロイの前に `implement:auto` を付けておきます。
    - **ラベルを作る。** 係が付けるラベル（`refine`・`status:ready`・`implement:auto`・`implement:interactive`・`needs:answer`・`needs:help`・`status:in-progress`）を、[labels.md](labels.md) のコマンドで作っておきます（無いと、GitHub が既定の色で作ってしまう）。
    - **ラベルで起動する古い Routine を止める。** `status:ready` のラベルで起動する Routine（前の PoC の形）が残っていると、指揮の起動と重なって、同じ Issue に 2 つのセッションが着手します。トリガーを無効にします。
    - **`GET /state` で、待ち・AI の番・外の番の Issue を確かめる。** 影の間に AI の番・外の番になっている Issue は、live に替えた後、次の期限切れ（着手までの 15 分・外の番の 30 分）で出し直すときに、本物の Routine を起動します。待ちの Issue は、枠が空いたときに起動します。動かしたくない Issue は、先に `status:ready` か `implement:auto` を外しておきます。

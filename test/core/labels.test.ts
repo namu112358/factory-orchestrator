@@ -264,6 +264,24 @@ describe("番の移り（resume・hold・人の番の前の仕事）", () => {
     assert.equal(refined.state.work, "implement", "整えの途中からは、今までどおり実装へ");
   });
 
+  it("人の番（前の仕事が fix）の間に PR が閉じたら、前の仕事を implement にし、resume で実装の待ちに戻す", () => {
+    const human = state({ turn: "human", run: 3, work: "fix" });
+    const closed = decide(human, { type: "pr-closed", at: T });
+    assert.equal(closed.accepted, true);
+    assert.equal(closed.state.turn, "human");
+    assert.equal(closed.state.work, "implement");
+    assert.deepEqual(closed.actions, [], "ラベルは写さない");
+    const resumed = decide(closed.state, { type: "resume", auto: true, ready: false, at: T + MIN });
+    assert.equal(resumed.state.turn, "waiting");
+    assert.equal(resumed.state.work, "implement");
+    const fixWait = state({ turn: "human", run: 1, work: "fix", deadline: T + MIN });
+    assert.equal(
+      decide(fixWait, { type: "pr-closed", at: T }).accepted,
+      false,
+      "前の決まりの直し待ちは変えない",
+    );
+  });
+
   it("blocked は needs:answer、失敗・上限は needs:help を写す", () => {
     const working = state({ turn: "ai", run: 1, claimed: true, deadline: T + MIN });
     assert.deepEqual(finishRun(working, 1, "blocked", T).actions, [

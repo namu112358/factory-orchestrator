@@ -54,6 +54,8 @@ gh api "repos/$REPO/labels" -f name='status:in-progress' -f color='fbca04' -f de
 gh api -X PATCH "repos/$REPO/labels/status%3Aready" -f color='0e8a16' -f description='整った（着手してよい条件を満たした）'
 ```
 
+デプロイの前に、`status:ready` だけで待っている Issue に `implement:auto` を付けておきます（付けないと、デプロイ後の毎時の突き合わせが人の番に戻す。`docs/runbook-live.md`）。
+
 旧ラベルは、開いている Issue から無くなった（毎時の突き合わせが写し終えた）後に、人が消します。
 
 ```bash

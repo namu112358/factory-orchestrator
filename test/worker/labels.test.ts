@@ -288,6 +288,19 @@ describe("人の番の出口: 人が needs:* を外すと、前の仕事の待�
     expect(firedJobs(f, 6655).at(-1)).toEqual({ issue: 6655, run: 2, job: "implement" });
   });
 
+  it("直しの途中で needs:help になった後に、人が PR を閉じたら、外すと実装からやり直す", async () => {
+    const f = await Factory.create("live");
+    await opened(f, 6657);
+    await f.advance(31 * MIN);
+    await f.advance(31 * MIN);
+    expect(await f.stateOf(6657)).toMatchObject({ turn: "human", work: "fix" });
+    await f.pump();
+    await f.webhook(pullRequest(6657, prOf(6657), f.now, "closed"));
+    expect(await f.stateOf(6657)).toMatchObject({ turn: "human", work: "implement" });
+    await human(f, 6657, "needs:help", "unlabeled");
+    expect(firedJobs(f, 6657).at(-1)?.job).toBe("implement");
+  });
+
   it("外の番の期限切れが続いて needs:help になったときも、外すと直しとして起動する", async () => {
     const f = await Factory.create("live");
     await opened(f, 6656);
@@ -353,6 +366,14 @@ describe("旧ラベル（refine:auto・status:blocked-question・status:needs-hu
     expect(f.github.labelsOf(6672)).toEqual(["status:in-progress"]);
     expect(await f.stateOf(6671)).toMatchObject({ turn: "human" });
     expect(await f.stateOf(6672)).toMatchObject({ turn: "ai", claimed: true });
+
+    // 6673: 指揮の知らない Issue に、人が旧ラベルを直に付けた（まだ番を持たない人の番として写す）
+    f.github.addLabel(6673, "status:needs-human");
+
+    await f.advance(MIN);
+    expect((await f.cron()).relabeled).toEqual([6673]);
+    await f.pump();
+    expect(f.github.labelsOf(6673)).toEqual(["needs:help"]);
 
     // 写した後は、もう頼まない
     await f.advance(MIN);

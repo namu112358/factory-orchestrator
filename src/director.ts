@@ -598,8 +598,9 @@ export class Director extends DurableObject<Env> {
         return { go: false, reason: "stale" };
       }
       // いちばん新しい写しでも、今の番に合わなければ古い（書く前に人が番を動かした。例: 人の番の写しの後に、人が付け直して AI の番）
-      const state = this.load(sync.issue);
-      if (!state || !labelsFit(state, sync.add)) {
+      // 指揮の知らない Issue（旧ラベルの写しだけが作る写し）は、まだ番を持たない人の番として確かめる
+      const state = this.load(sync.issue) ?? initialState(sync.issue);
+      if (!labelsFit(state, sync.add)) {
         return { go: false, reason: "stale" };
       }
       if (row.lease_until !== null && row.lease_until > now && row.lease_seq !== sync.seq) {
@@ -714,10 +715,14 @@ export class Director extends DurableObject<Env> {
       return requests.flatMap((r) => {
         const row = this.loadLabel(r.issue);
         if (row && row.written_seq !== row.seq) return [];
+        // 付けるラベルは、今の番に合うものだけにする（合わない写しは、書く前に捨てられ、旧ラベルも外れないため）。
+        // 書く前に番が動いて捨てられても、指揮の次の写しが旧ラベルを外す（番のラベルの写しは、旧ラベルも外す）
+        const state = this.load(r.issue) ?? initialState(r.issue);
+        const add = r.add.filter((l) => labelsFit(state, [l]));
         const action: Action = {
           type: "label",
           issue: r.issue,
-          add: r.add,
+          add,
           remove: r.remove,
           seq: this.nextLabelSeq(r.issue, waitLabel(r.add)),
         };

@@ -254,8 +254,13 @@ function onCheckHalted(state: IssueState): Step {
  * PR がマージされずに閉じた: 外の番か、直しの AI の番なら、人の番にする（閉じた PR に、レビューの起こし直しも直しも起動しない）。
  * 実装・整えの AI の番・待ちの番・人の番では何もしない（実装の回は、新しい PR を作りうる。前の回の PR を人が閉じたときなど）。
  * PR が無くなったので、前の仕事は implement にする（人が needs:help を外すと、実装からやり直して新しい PR を作る）。
+ * 人の番（前の仕事が fix）の間に閉じたときも、前の仕事だけを implement に替える（番は人の番のまま。ラベルは写さない。
+ * 前の決まりの直し待ち（期限のある人の番）は除く）。
  */
 function onPrClosed(state: IssueState): Step {
+  if (state.turn === "human" && state.work === "fix" && !isFixWait(state)) {
+    return changed(state, { work: "implement" });
+  }
   const fixing = state.turn === "ai" && state.work === "fix";
   if (state.turn !== "outside" && !fixing) return unchanged(state);
   return toHuman(state, LABELS.help, "implement");
