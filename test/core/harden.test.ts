@@ -17,6 +17,7 @@ import { githubEventTime, isOwnPull, issueOfBranch, toTurnEvent } from "../../sr
 import { isOrdered } from "../../src/core/order.ts";
 import { parsePulls } from "../../src/core/reconcile.ts";
 import {
+  CI_CHECK_NAMES,
   PULLFROG_APP_SLUG,
   PULLFROG_CHECK_NAME,
   PULLFROG_REVIEWER,
@@ -25,6 +26,8 @@ import {
 import { statusAction } from "../../src/core/step.ts";
 import { decide, initialState } from "../../src/core/turn.ts";
 import type { IssueState } from "../../src/core/types.ts";
+
+import { parseYaml, readMergify, type MergifyConfig } from "./mergify.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 const A = "a".repeat(40);
@@ -87,32 +90,104 @@ const outside = (o: Partial<IssueState> = {}) =>
   state({ turn: "outside", run: 1, deadline: T + 30 * 60_000, ...o });
 const NEEDS_HUMAN = statusAction(7, "needs:help");
 
-describe("A. Mergify の門を縛る（.mergify.yml）", () => {
-  const mergify = read(".mergify.yml");
-  const sections = {
-    queue: mergify.slice(
-      mergify.indexOf("queue_conditions:"),
-      mergify.indexOf("merge_conditions:"),
-    ),
-    merge: mergify.slice(
-      mergify.indexOf("merge_conditions:"),
-      mergify.indexOf("pull_request_rules:"),
-    ),
-    rules: mergify.slice(mergify.indexOf("pull_request_rules:")),
-  };
+/** CI のチェック（check）を付ける App（GitHub Actions）の slug */
+const CI_APP_SLUG = "github-actions";
 
-  it("列に入れる・マージする・列に入れる規則の、どれにも作った人の条件があり、rules.ts の ROUTINE_PR_AUTHOR に合う", () => {
-    for (const [name, text] of Object.entries(sections)) {
-      assert.match(text, new RegExp(`^\\s+- author=${ROUTINE_PR_AUTHOR}$`, "m"), name);
+/** .mergify.yml の門の条件をすべて確かめる（1 つでも欠ければ投げる） */
+function checkGates(c: MergifyConfig): void {
+  const sections = {
+    protect: c.protection.if,
+    auto: c.autoMerge,
+    queue: c.queue.queue,
+    merge: c.queue.merge,
+  };
+  assert.deepEqual(
+    c.top.toSorted(),
+    ["merge_protections", "merge_protections_settings", "queue_rules"],
+    "一番上の鍵",
+  );
+  assert.equal(c.protectionCount, 1, "merge_protections の規則は 1 つ");
+  assert.equal(c.queueCount, 1, "列は 1 つ");
+  assert.equal(c.queue.mergeMethod, "squash");
+  // 作った人と、このリポジトリのブランチ（fork を除く）は、どの区画にも 1 つずつ
+  for (const [name, conditions] of Object.entries(sections)) {
+    const authors = conditions.filter((x) => /^-?author\b/.test(x));
+    assert.deepEqual(authors, [`author=${ROUTINE_PR_AUTHOR}`], `${name}: 作った人`);
+    const repos = conditions.filter((x) => x.startsWith("head-repo-full-name"));
+    assert.equal(repos.length, 1, `${name}: リポジトリ`);
+    assert.match(repos[0], /^head-repo-full-name=[\w.-]+\/[\w.-]+$/, name);
+  }
+  const repos = new Set(
+    Object.values(sections)
+      .flat()
+      .filter((x) => x.startsWith("head-repo-")),
+  );
+  assert.equal(repos.size, 1, "リポジトリの名前は 1 つ");
+  // 規則の対象・自分で列に入れる・列に入れる: 元のブランチ・係のブランチの名前（列に入れる 2 つは draft を除く）
+  for (const name of ["protect", "auto", "queue"] as const) {
+    for (const gate of ["base=probe/setup", "head~=^claude/issue-"]) {
+      assert.ok(sections[name].includes(gate), `${name}: ${gate}`);
+    }
+  }
+  for (const name of ["auto", "queue"] as const) assert.ok(sections[name].includes("-draft"), name);
+  assert.ok(c.queue.queue.includes("#changes-requested-reviews-by=0"), "変更を求めるレビューが 0");
+  // チェックは、付けた App まで縛る（列に入れる・マージする）
+  const checks = [
+    ...CI_CHECK_NAMES.map((name) => `check-success=@${CI_APP_SLUG}/${name}`),
+    `check-success=@${PULLFROG_APP_SLUG}/${PULLFROG_CHECK_NAME}`,
+  ].toSorted();
+  const checked = { queue: c.queue.queue, merge: c.queue.merge, success: c.protection.success };
+  for (const [name, conditions] of Object.entries(checked)) {
+    const found = conditions.filter((x) => x.startsWith("check-")).toSorted();
+    assert.deepEqual(found, checks, `${name}: チェック`);
+  }
+}
+
+describe("A. Mergify の門を縛る（.mergify.yml）", () => {
+  const source = read(".mergify.yml");
+
+  it("規則（merge_protections）・自分で列に入れる（auto_merge_conditions）・列に入れる・マージする条件に、門がすべてそろう", () => {
+    checkGates(readMergify(source));
+  });
+
+  it("pull_request_rules の queue の動作は使わない（列に入らなかった形。Issue #76）", () => {
+    assert.doesNotMatch(source, /^pull_request_rules:/m);
+  });
+
+  it("どの条件の行を 1 つ消しても、確かめが落ちる", () => {
+    const lines = source.split("\n");
+    const conditions = lines.flatMap((l, i) => (/^\s+- (?!name:)/.test(l) ? [i] : []));
+    assert.ok(conditions.length >= 23, "条件の行を数えている");
+    for (const at of conditions) {
+      const cut = lines.filter((_, i) => i !== at).join("\n");
+      assert.throws(() => checkGates(readMergify(cut)), assert.AssertionError, lines[at]);
     }
   });
 
-  it("どれにも、このリポジトリのブランチから出た PR だけの条件がある（fork を除く）", () => {
-    for (const [name, text] of Object.entries(sections)) {
-      assert.match(text, /^\s+- head-repo-full-name=[\w.-]+\/[\w.-]+$/m, name);
+  it("App で縛らないチェック・別のリポジトリ・別の作った人に書き換えると、確かめが落ちる", () => {
+    const swaps: [string, string][] = [
+      [`@${PULLFROG_APP_SLUG}/${PULLFROG_CHECK_NAME}`, PULLFROG_CHECK_NAME],
+      [`@${CI_APP_SLUG}/check`, "check"],
+      [`author=${ROUTINE_PR_AUTHOR}`, "author=someone-else"],
+      ["head-repo-full-name=", "head-repo-full-name=stranger/"],
+    ];
+    for (const [from, to] of swaps) {
+      const at = source.lastIndexOf(from);
+      const cut = source.slice(0, at) + to + source.slice(at + from.length);
+      assert.throws(() => checkGates(readMergify(cut)), assert.AssertionError, from);
     }
-    const repos = new Set([...mergify.matchAll(/head-repo-full-name=(\S+)/g)].map((m) => m[1]));
-    assert.equal(repos.size, 1, "リポジトリの名前は 1 つ");
+  });
+
+  it("読み手は、読めない形を投げる（流れの形・タブ・字下げの崩れ・同じ鍵・区画が無い）", () => {
+    assert.throws(() => parseYaml("a: [b, c]"));
+    assert.throws(() => parseYaml("a:\n\t- b"));
+    assert.throws(() => parseYaml("a:\n  - b\n - c"));
+    assert.throws(() => parseYaml("a: b\na: c"));
+    assert.throws(() => readMergify("queue_rules:\n  - name: default\n"));
+    assert.deepEqual(parseYaml('a:\n  - b\n  - "#c"\nd:\n  - e: f\n    g:\n      - h'), {
+      a: ["b", "#c"],
+      d: [{ e: "f", g: ["h"] }],
+    });
   });
 });
 
