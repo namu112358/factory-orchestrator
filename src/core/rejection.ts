@@ -12,6 +12,7 @@ export type Port =
   | "state"
   | "otlp-logs"
   | "otlp-metrics"
+  | "otlp-traces"
   | "other";
 
 /** 断った理由の短い語 */
@@ -51,6 +52,7 @@ const PORTS: Record<string, Port> = {
   "/state": "state",
   "/otlp/v1/logs": "otlp-logs",
   "/otlp/v1/metrics": "otlp-metrics",
+  "/otlp/v1/traces": "otlp-traces",
 };
 
 /** 口ごとの、鍵を受ける専用のヘッダ（無い口は Authorization だけを見る）。小文字 */

@@ -5,8 +5,10 @@ import {
   sessionsToResolve,
   type OtelEvent,
   type OtelMetricPoint,
+  type OtelSpan,
   parseLogs,
   parseMetrics,
+  parseTraces,
   TOO_MANY,
 } from "./core/otlp.ts";
 import type { IssueTurnEvent } from "./core/github.ts";
@@ -235,5 +237,65 @@ export async function handleOtlpMetrics(request: Request, env: OtlpEnv): Promise
     env,
     await Promise.all(points.map((p) => metricStatement(env, p, receivedAt))),
   );
+  return json({});
+}
+
+async function spanStatement(
+  env: Env,
+  s: OtelSpan,
+  receivedAt: number,
+): Promise<D1PreparedStatement> {
+  const id = s.key ?? `h:${await sha256Hex(fingerprint(s))}`;
+  return env.DB.prepare(
+    `INSERT INTO otel_spans
+       (id, trace_id, span_id, parent_span_id, name, start_at, end_at, duration_ms, status,
+        session_id, ccr_session_id, issue, round, tool_name, model, input_tokens, output_tokens,
+        cache_read_tokens, cache_creation_tokens, success, event_names, attributes, attribute_keys,
+        resource, resource_keys, received_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (id) DO NOTHING`,
+  ).bind(
+    id,
+    s.traceId,
+    s.spanId,
+    s.parentSpanId,
+    s.name,
+    s.at,
+    s.endAt,
+    s.durationMs,
+    s.status,
+    s.sessionId,
+    s.ccrSessionId,
+    s.issue,
+    s.round,
+    s.toolName,
+    s.model,
+    s.inputTokens,
+    s.outputTokens,
+    s.cacheReadTokens,
+    s.cacheCreationTokens,
+    bit(s.success),
+    jsonText(s.eventNames),
+    jsonText(s.attributes),
+    jsonText(s.attributeKeys),
+    jsonText(s.resource),
+    jsonText(s.resourceKeys),
+    receivedAt,
+  );
+}
+
+/**
+ * POST /otlp/v1/traces: スパンを D1 の otel_spans に 1 行ずつ残す（同じスパンの 2 回めは捨てる）。
+ * 鍵・本文の種類・大きさの確かめ方は logs と同じ。スパンから指揮へは何も渡さない（生存は logs から渡す）。
+ */
+export async function handleOtlpTraces(request: Request, env: OtlpEnv): Promise<Response> {
+  const read = await readOtlp(request, env);
+  if ("response" in read) return read.response;
+  const receivedAt = Date.now();
+  const spans = parseTraces(read.input, receivedAt);
+  if (spans === null) return rejectJson("OTLP の traces の形が合いません", 400, "bad-shape");
+  if (spans === TOO_MANY) return rejectJson("スパンが多すぎます", 413, "too-many");
+  await runInBatches(env, await Promise.all(spans.map((s) => spanStatement(env, s, receivedAt))));
+  // ExportTraceServiceResponse（全部受けたので partialSuccess は無し）
   return json({});
 }
