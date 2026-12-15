@@ -1,6 +1,6 @@
 import { createScheduledController, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MAX_FORWARD_ATTEMPTS } from "../../src/core/retry.ts";
 import type { TurnEvent } from "../../src/core/types.ts";
@@ -486,5 +486,38 @@ describe("古い出来事と渡し直し", () => {
     });
     expect((await inboxOf(ids[2]))?.forwarded_at, "残りは次の回").toBeNull();
     expect(await forwardPending(env)).toMatchObject({ forwarded: 1, more: false });
+  });
+});
+
+describe("毎時の突き合わせの既定の fetch", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("既定の fetch を、this に依らない形で呼ぶ（Workers の fetch は、別の this で呼ぶと Illegal invocation になる）", async () => {
+    // workerd のグローバルの fetch は、別の this（オブジェクトのプロパティとして呼ぶなど）で呼ぶと、外へ出る前に
+    // 「TypeError: Illegal invocation」を投げる。本物の GitHub に出ないよう、同じ確かめをする偽の fetch に置き換える
+    const calls: string[] = [];
+    function strictFetch(this: unknown, input: RequestInfo | URL): Promise<Response> {
+      if (this !== undefined && this !== globalThis) {
+        return Promise.reject(
+          new TypeError("Illegal invocation: function called with incorrect `this` reference."),
+        );
+      }
+      calls.push(String(input));
+      return Promise.resolve(Response.json([]));
+    }
+    vi.stubGlobal("fetch", strictFetch);
+
+    const result = await runReconcile(reconcileEnv, Date.now());
+    expect(result.detail).toBeNull();
+    expect(result.status).toBe("ok");
+    expect(
+      calls.map((c) => new URL(c).pathname),
+      "Issue の 1 ページと PR の 1 ページ",
+    ).toEqual([
+      "/repos/example-owner/example-repo/issues",
+      "/repos/example-owner/example-repo/pulls",
+    ]);
   });
 });

@@ -64,7 +64,8 @@ class GithubReader {
   constructor(token: string, repository: string, fetcher: typeof fetch) {
     this.token = token;
     this.repository = repository;
-    this.fetcher = fetcher;
+    // this に依らない形で持つ（Workers のグローバルの fetch は、別の this で呼ぶと Illegal invocation になる）
+    this.fetcher = (input, init) => fetcher(input, init);
   }
 
   async get(path: string): Promise<unknown> {
@@ -149,7 +150,7 @@ async function readGithub(
 export async function runReconcile(
   env: ReconcileEnv,
   scheduledTime: number,
-  fetcher: typeof fetch = fetch,
+  fetcher: typeof fetch = (input, init) => fetch(input, init),
 ): Promise<ReconcileResult> {
   const window = reconcileWindow(scheduledTime);
   const token = env.GITHUB_READ_TOKEN;
