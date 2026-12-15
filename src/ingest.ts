@@ -6,8 +6,10 @@ import {
   toTurnEvent,
 } from "./core/github.ts";
 import { parseSignal, signalToTurnEvent, type Signal } from "./core/signal.ts";
+import { keyReason, type RejectReason } from "./core/rejection.ts";
 import { DIRECTOR_NAME } from "./director.ts";
 import { forwardDelivery, inboxStatement } from "./forward.ts";
+import { rejectJson } from "./rejection.ts";
 
 /** フックの知らせの鍵を受けるヘッダ（無ければ `Authorization: Bearer` を見る） */
 export const SIGNAL_KEY_HEADER = "x-factory-signal-key";
@@ -54,6 +56,17 @@ export async function sameKey(
 }
 
 /**
+ * 鍵を確かめ、断るなら理由（not-configured・no-key・bad-key）を返す。合っていれば null。
+ * 比べ方は sameKey と同じ（時間の差が出ない）。
+ */
+export async function checkKey(
+  expected: string | undefined,
+  given: string | null,
+): Promise<RejectReason | null> {
+  return keyReason(expected, given, await sameKey(expected, given));
+}
+
+/**
  * 鍵・合言葉を読む。口ごとのヘッダ（name）があれば、それだけを見る。無いときだけ `Authorization: Bearer` を見る。
  * クラウドの環境では、プロキシが同じホストへの `Authorization` に別の口の鍵（OTLP の鍵）を差し込むので、
  * Routine のセッションは口ごとのヘッダで送る（`docs/routine-prompt.md`）。
@@ -66,8 +79,8 @@ export function credential(request: Request, name: string): string | null {
 }
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
-const unauthorized = () => json({ error: "認められません" }, 401);
-const badRequest = (error: string) => json({ error }, 400);
+const unauthorized = (reason: RejectReason) => rejectJson("認められません", 401, reason);
+const badRequest = (error: string, reason: RejectReason) => rejectJson(error, 400, reason);
 
 /** 本文を JSON として読む。GitHub の form 形式（payload=...）も受ける。読めなければ undefined */
 function parsePayload(raw: ArrayBuffer, contentType: string | null): unknown {
@@ -93,13 +106,15 @@ export async function handleGithub(request: Request, env: Env): Promise<Response
   const raw = await request.arrayBuffer();
   const signature = request.headers.get("x-hub-signature-256");
   if (!(await verifyGithubSignature(env.GITHUB_WEBHOOK_SECRET, raw, signature))) {
-    return unauthorized();
+    if (!env.GITHUB_WEBHOOK_SECRET) return unauthorized("not-configured");
+    return unauthorized(signature === null ? "no-signature" : "bad-signature");
   }
   const delivery = request.headers.get("x-github-delivery");
   const event = request.headers.get("x-github-event");
-  if (!delivery || !event) return badRequest("配送の ID か出来事の種類がありません");
+  if (!delivery || !event)
+    return badRequest("配送の ID か出来事の種類がありません", "missing-header");
   const payload = parsePayload(raw, request.headers.get("content-type"));
-  if (payload === undefined) return badRequest("本文が JSON ではありません");
+  if (payload === undefined) return badRequest("本文が JSON ではありません", "bad-body");
 
   const receivedAt = Date.now();
   const r = githubRecord(event, payload);
@@ -184,18 +199,17 @@ async function sessionTurn(
  * Issue と回のある生存の知らせは、受け箱にも入れて指揮へ渡す（AI の番の期限を延ばす）。渡せなければ 500。
  */
 export async function handleSignal(request: Request, env: Env): Promise<Response> {
-  if (!(await sameKey(env.SIGNAL_KEY, credential(request, SIGNAL_KEY_HEADER)))) {
-    return unauthorized();
-  }
+  const keyFailure = await checkKey(env.SIGNAL_KEY, credential(request, SIGNAL_KEY_HEADER));
+  if (keyFailure) return unauthorized(keyFailure);
 
   let input: unknown;
   try {
     input = await request.json();
   } catch {
-    return badRequest("本文が JSON ではありません");
+    return badRequest("本文が JSON ではありません", "bad-body");
   }
   const signal = parseSignal(input);
-  if (!signal) return badRequest("知らせの形が合いません");
+  if (!signal) return badRequest("知らせの形が合いません", "bad-shape");
 
   const receivedAt = Date.now();
   const insertSignal = env.DB.prepare(

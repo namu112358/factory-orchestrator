@@ -12,7 +12,8 @@ import {
 import type { IssueTurnEvent } from "./core/github.ts";
 import { DIRECTOR_NAME } from "./director.ts";
 import { forwardDelivery, inboxStatement } from "./forward.ts";
-import { sameKey } from "./ingest.ts";
+import { checkKey } from "./ingest.ts";
+import { rejectJson } from "./rejection.ts";
 
 /** OTLP の受け口が読む設定。OTLP_KEY は任意の秘密の値なので、生成した Env の型には無い（無ければすべて断る） */
 export type OtlpEnv = Env & { OTLP_KEY?: string };
@@ -40,23 +41,25 @@ async function readOtlp(
 ): Promise<{ input: unknown } | { response: Response }> {
   const auth = request.headers.get("authorization");
   const given = auth?.startsWith("Bearer ") ? auth.slice("Bearer ".length) : null;
-  if (!(await sameKey(env.OTLP_KEY, given))) {
-    return { response: json({ error: "認められません" }, 401) };
-  }
+  const keyFailure = await checkKey(env.OTLP_KEY, given);
+  if (keyFailure) return { response: rejectJson("認められません", 401, keyFailure) };
   const type = (request.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
   const encoding = (request.headers.get("content-encoding") ?? "identity").trim().toLowerCase();
   if (type !== "application/json" || encoding !== "identity") {
-    return { response: json({ error: "JSON（application/json、圧縮なし）だけを受けます" }, 415) };
+    const error = "JSON（application/json、圧縮なし）だけを受けます";
+    return {
+      response: rejectJson(error, 415, type !== "application/json" ? "bad-type" : "bad-encoding"),
+    };
   }
-  const tooLarge = { response: json({ error: "本文が大きすぎます" }, 413) };
+  const tooLarge = () => ({ response: rejectJson("本文が大きすぎます", 413, "too-large") });
   const length = Number(request.headers.get("content-length") ?? "0");
-  if (length > MAX_OTLP_BODY) return tooLarge;
+  if (length > MAX_OTLP_BODY) return tooLarge();
   const raw = await request.arrayBuffer();
-  if (raw.byteLength > MAX_OTLP_BODY) return tooLarge;
+  if (raw.byteLength > MAX_OTLP_BODY) return tooLarge();
   try {
     return { input: JSON.parse(new TextDecoder().decode(raw)) };
   } catch {
-    return { response: json({ error: "本文が JSON ではありません" }, 400) };
+    return { response: rejectJson("本文が JSON ではありません", 400, "bad-body") };
   }
 }
 
@@ -158,8 +161,8 @@ export async function handleOtlpLogs(request: Request, env: OtlpEnv): Promise<Re
   if ("response" in read) return read.response;
   const receivedAt = Date.now();
   const events = parseLogs(read.input, receivedAt);
-  if (events === null) return json({ error: "OTLP の logs の形が合いません" }, 400);
-  if (events === TOO_MANY) return json({ error: "記録が多すぎます" }, 413);
+  if (events === null) return rejectJson("OTLP の logs の形が合いません", 400, "bad-shape");
+  if (events === TOO_MANY) return rejectJson("記録が多すぎます", 413, "too-many");
 
   const heartbeats = heartbeatsFrom(events, receivedAt);
   for (const h of await sessionHeartbeats(env, events, receivedAt)) {
@@ -226,8 +229,8 @@ export async function handleOtlpMetrics(request: Request, env: OtlpEnv): Promise
   if ("response" in read) return read.response;
   const receivedAt = Date.now();
   const points = parseMetrics(read.input, receivedAt);
-  if (points === null) return json({ error: "OTLP の metrics の形が合いません" }, 400);
-  if (points === TOO_MANY) return json({ error: "点が多すぎます" }, 413);
+  if (points === null) return rejectJson("OTLP の metrics の形が合いません", 400, "bad-shape");
+  if (points === TOO_MANY) return rejectJson("点が多すぎます", 413, "too-many");
   await runInBatches(
     env,
     await Promise.all(points.map((p) => metricStatement(env, p, receivedAt))),

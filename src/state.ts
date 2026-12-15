@@ -1,5 +1,6 @@
 import { DIRECTOR_NAME } from "./director.ts";
-import { sameKey } from "./ingest.ts";
+import { checkKey } from "./ingest.ts";
+import { rejectJson } from "./rejection.ts";
 
 /**
  * GET /state: 読むだけの鍵（`Authorization: Bearer <鍵>`。`STATE_READ_KEY`）が合えば、
@@ -8,9 +9,8 @@ import { sameKey } from "./ingest.ts";
 export async function handleState(request: Request, env: Env): Promise<Response> {
   const auth = request.headers.get("authorization");
   const given = auth?.startsWith("Bearer ") ? auth.slice("Bearer ".length) : null;
-  if (!(await sameKey(env.STATE_READ_KEY, given))) {
-    return Response.json({ error: "認められません" }, { status: 401 });
-  }
+  const keyFailure = await checkKey(env.STATE_READ_KEY, given);
+  if (keyFailure) return rejectJson("認められません", 401, keyFailure);
   const states = await env.DIRECTOR.getByName(DIRECTOR_NAME).snapshot();
   return Response.json({
     issues: states.map((s) => ({
