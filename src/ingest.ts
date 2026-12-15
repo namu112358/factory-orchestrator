@@ -1,4 +1,4 @@
-import { githubRecord, taskLabels, toTurnEvent } from "./core/github.ts";
+import { githubEventTime, githubRecord, taskLabels, toTurnEvent } from "./core/github.ts";
 import { parseSignal, signalToTurnEvent } from "./core/signal.ts";
 import { forwardDelivery, inboxStatement } from "./forward.ts";
 
@@ -113,7 +113,8 @@ export async function handleGithub(request: Request, env: Env): Promise<Response
       ).bind(delivery, task.issue, task.type, task.risk, task.difficulty, receivedAt),
     );
   }
-  const turn = toTurnEvent(event, payload, receivedAt);
+  // 番の出来事の時刻は GitHub で起きた時刻（読めなければ受けた時刻）。古い出来事で番が巻き戻らないため
+  const turn = toTurnEvent(event, payload, githubEventTime(event, payload) ?? receivedAt);
   if (turn) statements.push(inboxStatement(env, delivery, turn, receivedAt));
   const [inserted] = await env.DB.batch(statements);
   const duplicate = inserted.meta.changes === 0;

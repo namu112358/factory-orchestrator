@@ -1,0 +1,256 @@
+import { issueOfBranch } from "./github.ts";
+import { CI_CHECK_NAMES } from "./rules.ts";
+import { decide, initialState } from "./turn.ts";
+import type { IssueState, Turn, TurnEvent } from "./types.ts";
+
+/** 開いている Issue の姿（GitHub の API から読んだ素の値） */
+export type IssueView = { issue: number; labels: string[] };
+
+/** CI のチェック（rules.ts の CI_CHECK_NAMES）の結論。unknown: 読んでいない・チェックが無い */
+export type CiConclusion = "success" | "failure" | "pending" | "unknown";
+
+/** PR の姿。issue は PR のブランチの名前（`claude/issue-<番号>`）から引いた Issue の番号 */
+export type PrView = {
+  pr: number;
+  issue: number;
+  open: boolean;
+  draft: boolean;
+  merged: boolean;
+  sha: string | null;
+  ci: CiConclusion;
+};
+
+/**
+ * GitHub の今の姿。closed: Issue ごとに読み直して、閉じていると確かめた Issue の番号。
+ * 開いている一覧に無いことだけでは「閉じた」とみなさない（ページ送りの途中で 1 件繰り上がると、
+ * 開いている Issue がどのページでも読まれないことがある）。
+ */
+export type GithubView = { issues: IssueView[]; closed: number[]; prs: PrView[] };
+
+/**
+ * 食い違い。fix: 指揮に出来事として渡して直す・record: 記録だけ（指揮を変えない）。
+ * from は今の番（指揮が知らない Issue は人の番）、to は直した後の番（記録だけなら null）。
+ */
+export type Finding = {
+  issue: number;
+  kind: "fix" | "record";
+  reason: string;
+  from: Turn;
+  to: Turn | null;
+  event: TurnEvent | null;
+};
+
+const READY = "status:ready";
+const BLOCKED = "status:blocked-question";
+const FAILED = new Set(["failure", "timed_out"]);
+
+type Json = Record<string, unknown>;
+const obj = (v: unknown): Json | null =>
+  typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Json) : null;
+const pos = (v: unknown): number | null =>
+  typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : null;
+
+/**
+ * `GET /repos/{owner}/{repo}/issues?state=open` の答え（配列）を、開いている Issue の姿に直す。
+ * PR（`pull_request` を持つ行）と、形の合わない行は捨てる。ラベルの名前だけを読む（本文・題は読まない）。
+ */
+export function parseIssues(json: unknown): IssueView[] {
+  if (!Array.isArray(json)) return [];
+  return json.flatMap((row): IssueView[] => {
+    const r = obj(row);
+    const issue = pos(r?.["number"]);
+    if (r === null || issue === null || r["pull_request"] !== undefined) return [];
+    const raw = r["labels"];
+    const labels = Array.isArray(raw)
+      ? raw.flatMap((l) => {
+          const name = obj(l)?.["name"];
+          return typeof name === "string" ? [name] : [];
+        })
+      : [];
+    return [{ issue, labels }];
+  });
+}
+
+/**
+ * `GET /repos/{owner}/{repo}/pulls?state=all` の答え（配列）を、PR の姿に直す。
+ * ブランチの名前から Issue を引けない PR は捨てる。CI の結論は、ここでは unknown（別に読む）。
+ */
+export function parsePulls(json: unknown): PrView[] {
+  if (!Array.isArray(json)) return [];
+  return json.flatMap((row): PrView[] => {
+    const r = obj(row);
+    const pr = pos(r?.["number"]);
+    const head = obj(r?.["head"]);
+    const issue = issueOfBranch(head?.["ref"]);
+    if (r === null || pr === null || issue === null) return [];
+    const sha = head?.["sha"];
+    return [
+      {
+        pr,
+        issue,
+        open: r["state"] === "open",
+        draft: r["draft"] === true,
+        merged: typeof r["merged_at"] === "string",
+        sha: typeof sha === "string" ? sha : null,
+        ci: "unknown",
+      },
+    ];
+  });
+}
+
+/**
+ * `GET /repos/{owner}/{repo}/commits/{ref}/check-runs` の答えから、CI のチェックの結論を決める。
+ * CI のチェックが 1 つでも failure か timed_out なら failure、全部が終わって success なら success、
+ * 終わっていないものがあれば pending、CI のチェックが無ければ unknown。
+ */
+export function ciConclusion(json: unknown): CiConclusion {
+  const runs = obj(json)?.["check_runs"];
+  if (!Array.isArray(runs)) return "unknown";
+  const ci = runs.flatMap((run) => {
+    const r = obj(run);
+    return r !== null && CI_CHECK_NAMES.includes(String(r["name"])) ? [r] : [];
+  });
+  if (ci.length === 0) return "unknown";
+  if (ci.some((r) => FAILED.has(String(r["conclusion"])))) return "failure";
+  if (ci.every((r) => r["status"] === "completed" && r["conclusion"] === "success")) {
+    return "success";
+  }
+  return "pending";
+}
+
+/**
+ * `GET /repos/{owner}/{repo}/issues/{n}` の答えから、Issue が閉じているか。
+ * 閉じた Issue なら true、開いている・PR・形が合わないなら false（読めないものは閉じたとしない）。
+ */
+export function isClosedIssue(json: unknown): boolean {
+  const r = obj(json);
+  return r !== null && r["pull_request"] === undefined && r["state"] === "closed";
+}
+
+/** 閉じたかを読み直す Issue: 指揮が知っている終わりでない Issue のうち、開いている一覧に無いもの（番号の小さい順） */
+export function closeCandidates(
+  states: readonly IssueState[],
+  issues: readonly IssueView[],
+): number[] {
+  const open = new Set(issues.map((v) => v.issue));
+  return states
+    .filter((s) => s.turn !== "done" && !open.has(s.issue))
+    .map((s) => s.issue)
+    .toSorted((a, b) => a - b);
+}
+
+/** CI の結論を読む PR（指揮が外の番としている Issue の、開いている PR だけ。CI の結論は外の番の記録にしか使わない） */
+export function prsNeedingCi(states: readonly IssueState[], prs: readonly PrView[]): PrView[] {
+  const outside = new Set(states.filter((s) => s.turn === "outside").map((s) => s.issue));
+  return prs.filter((p) => p.open && p.sha !== null && outside.has(p.issue));
+}
+
+const fix = (state: IssueState, reason: string, event: TurnEvent): Finding => {
+  const step = decide(state, event);
+  if (!step.accepted) {
+    return {
+      issue: state.issue,
+      kind: "record",
+      reason: `${reason}:not-accepted`,
+      from: state.turn,
+      to: null,
+      event: null,
+    };
+  }
+  return { issue: state.issue, kind: "fix", reason, from: state.turn, to: step.state.turn, event };
+};
+const record = (state: IssueState, reason: string): Finding => ({
+  issue: state.issue,
+  kind: "record",
+  reason,
+  from: state.turn,
+  to: null,
+  event: null,
+});
+
+/** まだ一度も着手していない人の番（関門を通ったことが無く、直し待ちの期限も無い） */
+const neverStarted = (s: IssueState): boolean =>
+  s.turn === "human" && s.run === 0 && s.deadline === null;
+
+function judge(
+  state: IssueState,
+  known: boolean,
+  view: IssueView | undefined,
+  prs: readonly PrView[],
+  closed: boolean,
+  at: number,
+): Finding | null {
+  if (state.turn === "done") return known && view ? record(state, "reopened") : null;
+  if (known && prs.some((p) => p.merged)) return fix(state, "merged", { type: "merged", at });
+  if (!view) {
+    return known && closed ? fix(state, "closed", { type: "closed", at }) : null;
+  }
+  const ready = view.labels.includes(READY);
+  const blocked = view.labels.includes(BLOCKED);
+  const openPrs = prs.filter((p) => p.open);
+  switch (state.turn) {
+    case "waiting":
+      if (blocked) return fix(state, "blocked", { type: "blocked", at });
+      if (!ready) return fix(state, "unready", { type: "unready", at });
+      return openPrs.length > 0 ? record(state, "waiting-with-pr") : null;
+    case "human":
+      if (!ready || blocked) return null;
+      if (openPrs.length > 0) return record(state, "ready-with-pr");
+      if (!neverStarted(state)) return record(state, "ready-after-start");
+      return fix(state, "ready", { type: "ready", at });
+    case "ai":
+    case "outside":
+      if (blocked) return record(state, "blocked-label");
+      if (state.turn === "ai") return null;
+      if (openPrs.length === 0) return record(state, "outside-without-pr");
+      return openPrs.some((p) => p.ci === "failure") ? record(state, "ci-failed") : null;
+  }
+}
+
+/**
+ * GitHub の今の姿と指揮の状態を突き合わせ、食い違いを返す（食い違いの無い Issue は返さない）。at は直す出来事の時刻。
+ * 直すのは、指揮が古いと言い切れるものだけ:
+ * - 紐づく PR がマージされた（指揮が知っている Issue で、終わりの番でない）→ merged
+ * - Issue が閉じた（開いている一覧に無く、Issue ごとに読み直して閉じていると確かめたものだけ）→ closed
+ * - 待ちの番で、status:blocked-question がある → blocked。status:ready が無い → unready
+ * - まだ一度も着手していない人の番（指揮が知らない Issue を含む）で、status:ready があり、開いた PR が無い → ready
+ * AI の番・外の番は、GitHub の姿だけを根拠に巻き戻さない（指揮のほうが新しいことがある。影の間はラベルを写さないので、
+ * ラベルが指揮の番に追いつかないこともある）。食い違いは記録だけにする。
+ * 直す出来事が decide で受けられないときも、記録だけにする（理由に `:not-accepted` を付ける）。
+ */
+export function reconcile(states: readonly IssueState[], view: GithubView, at: number): Finding[] {
+  const byIssue = new Map(states.map((s) => [s.issue, s]));
+  const openIssues = new Map(view.issues.map((v) => [v.issue, v]));
+  const closedIssues = new Set(view.closed);
+  const issues = new Set([...byIssue.keys(), ...openIssues.keys()]);
+  const findings: Finding[] = [];
+  for (const issue of [...issues].toSorted((a, b) => a - b)) {
+    const known = byIssue.get(issue);
+    const prs = view.prs.filter((p) => p.issue === issue);
+    const found = judge(
+      known ?? initialState(issue),
+      known !== undefined,
+      openIssues.get(issue),
+      prs,
+      closedIssues.has(issue),
+      at,
+    );
+    if (found) findings.push(found);
+  }
+  return findings;
+}
+
+/** 突き合わせの出来事の時刻。GitHub を読み始めた時刻を秒に切り捨て、さらに 1 秒前にする */
+export function reconcileEventTime(readStartedAt: number): number {
+  return Math.floor(readStartedAt / 1000) * 1000 - 1000;
+}
+
+/** 突き合わせの時間帯（毎時。Cron の予定の時刻を時に切り捨てた時刻） */
+export function reconcileWindow(scheduledTime: number): number {
+  return Math.floor(scheduledTime / 3_600_000) * 3_600_000;
+}
+
+/** 突き合わせで直す出来事の配送の ID。同じ時間帯・同じ Issue・同じ理由なら同じ ID になり、指揮が 2 回めを捨てる */
+export function reconcileDeliveryId(window: number, finding: Finding): string {
+  return `reconcile:${new Date(window).toISOString()}:${finding.issue}:${finding.reason}`;
+}

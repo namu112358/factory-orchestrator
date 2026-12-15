@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { githubRecord, issueOfBranch, taskLabels, toTurnEvent } from "../../src/core/github.ts";
+import {
+  githubEventTime,
+  githubRecord,
+  issueOfBranch,
+  taskLabels,
+  toTurnEvent,
+} from "../../src/core/github.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 const BODY = "本文-ZQX81";
@@ -265,5 +271,53 @@ describe("toTurnEvent（GitHub の出来事 → 番の出来事）", () => {
     for (const [event, payload] of cases) {
       assert.equal(toTurnEvent(event, payload, T), null, `${event} ${JSON.stringify(payload)}`);
     }
+  });
+});
+
+describe("githubEventTime（GitHub で出来事が起きた時刻）", () => {
+  const t = (iso: string) => Date.parse(iso);
+
+  it("Issue のラベルの出来事は updated_at、閉じた出来事は closed_at", () => {
+    const issue = { updated_at: "2026-12-15T01:00:00Z", closed_at: "2026-12-15T02:00:00Z" };
+    assert.equal(githubEventTime("issues", { action: "labeled", issue }), t(issue.updated_at));
+    assert.equal(githubEventTime("issues", { action: "closed", issue }), t(issue.closed_at));
+  });
+
+  it("PR は、開いた → created_at、マージされた → merged_at、Ready にした → updated_at", () => {
+    const pull_request = {
+      created_at: "2026-12-15T01:00:00Z",
+      updated_at: "2026-12-15T03:00:00Z",
+      merged_at: "2026-12-15T02:00:00Z",
+      merged: true,
+    };
+    const time = (action: string) => githubEventTime("pull_request", { action, pull_request });
+    assert.equal(time("opened"), t(pull_request.created_at));
+    assert.equal(time("closed"), t(pull_request.merged_at));
+    assert.equal(time("ready_for_review"), t(pull_request.updated_at));
+  });
+
+  it("チェックは completed_at、レビューは submitted_at", () => {
+    const iso = "2026-12-15T04:05:06Z";
+    assert.equal(
+      githubEventTime("check_run", { action: "completed", check_run: { completed_at: iso } }),
+      t(iso),
+    );
+    assert.equal(
+      githubEventTime("pull_request_review", {
+        action: "submitted",
+        review: { submitted_at: iso },
+      }),
+      t(iso),
+    );
+  });
+
+  it("時刻が無い・読めない・知らない出来事は null（受け口は受けた時刻を使う）", () => {
+    assert.equal(githubEventTime("issues", { action: "labeled", issue: {} }), null);
+    assert.equal(
+      githubEventTime("issues", { action: "labeled", issue: { updated_at: "x" } }),
+      null,
+    );
+    assert.equal(githubEventTime("ping", { zen: "z" }), null);
+    assert.equal(githubEventTime("issues", null), null);
   });
 });

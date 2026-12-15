@@ -1,0 +1,267 @@
+import {
+  ciConclusion,
+  closeCandidates,
+  type Finding,
+  type GithubView,
+  isClosedIssue,
+  parseIssues,
+  parsePulls,
+  prsNeedingCi,
+  reconcile,
+  reconcileDeliveryId,
+  reconcileEventTime,
+  reconcileWindow,
+} from "./core/reconcile.ts";
+import type { IssueState } from "./core/types.ts";
+import { DIRECTOR_NAME } from "./director.ts";
+import { type ForwardResult, forwardDelivery, inboxStatement } from "./forward.ts";
+
+/** 開いている Issue を読むページの上限（1 ページ 100 件） */
+export const MAX_ISSUE_PAGES = 5;
+/** 閉じたかを読み直す Issue の数の上限（残りは次の回） */
+export const MAX_CLOSE_CHECKS = 20;
+/** CI の結論を読む PR の数の上限（1 回の突き合わせで API を呼びすぎないため） */
+export const MAX_CI_READS = 10;
+
+const API = "https://api.github.com";
+const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+/** 突き合わせが読む設定。GITHUB_READ_TOKEN は任意の秘密の値なので、生成した Env の型には無い（GITHUB_REPOSITORY は仮の値の型になる） */
+export type ReconcileEnv = Omit<Env, "GITHUB_REPOSITORY"> & {
+  GITHUB_REPOSITORY?: string;
+  GITHUB_READ_TOKEN?: string;
+};
+
+/** GitHub の API が失敗した・上限に当たった（その回を諦める） */
+class GithubApiError extends Error {
+  readonly rateLimited: boolean;
+
+  constructor(message: string, rateLimited: boolean) {
+    super(message);
+    this.rateLimited = rateLimited;
+  }
+}
+
+type RunStatus = "ok" | "skipped" | "failed" | "rate-limited";
+
+/** 1 回の突き合わせの答え（reconcile_runs に書く中身） */
+export type ReconcileResult = {
+  status: RunStatus;
+  detail: string | null;
+  apiCalls: number;
+  issues: number | null;
+  prs: number | null;
+  findings: Finding[];
+};
+
+/** GitHub の API を読むだけの小さな口。呼んだ回数を数える。fetcher はテストで偽の応答に差し替える */
+class GithubReader {
+  calls = 0;
+  private readonly token: string;
+  private readonly repository: string;
+  private readonly fetcher: typeof fetch;
+
+  constructor(token: string, repository: string, fetcher: typeof fetch) {
+    this.token = token;
+    this.repository = repository;
+    this.fetcher = fetcher;
+  }
+
+  async get(path: string): Promise<unknown> {
+    this.calls++;
+    let response: Response;
+    try {
+      response = await this.fetcher(`${API}/repos/${this.repository}${path}`, {
+        headers: {
+          accept: "application/vnd.github+json",
+          authorization: `Bearer ${this.token}`,
+          "user-agent": "routines-metrics-reconcile",
+          "x-github-api-version": "2022-11-28",
+        },
+      });
+    } catch (error) {
+      throw new GithubApiError(`GitHub の API に届きません: ${String(error)}`, false);
+    }
+    if (!response.ok) {
+      const rateLimited =
+        response.status === 429 ||
+        (response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0");
+      await response.body?.cancel();
+      throw new GithubApiError(`GitHub の API が ${response.status} を返しました`, rateLimited);
+    }
+    return response.json();
+  }
+}
+
+/** 一覧の答えを配列として読む。200 でも配列でなければ、API の失敗としてその回を諦める */
+async function getList(reader: GithubReader, path: string): Promise<unknown[]> {
+  const json = await reader.get(path);
+  if (!Array.isArray(json))
+    throw new GithubApiError(
+      `GitHub の API の答えが一覧ではありません: ${path.split("?")[0]}`,
+      false,
+    );
+  return json;
+}
+
+/**
+ * GitHub の今の姿を読む。一覧が読めない・上限に当たったら例外（読んだ分は使わない）。
+ * 閉じたかは、開いている一覧に無い指揮の Issue を 1 件ずつ読み直して確かめる（MAX_CLOSE_CHECKS 件まで）。
+ * 1 件が読めない（上限でない失敗）ときは、その Issue を閉じたとしないだけで、回は続ける。
+ */
+async function readGithub(
+  reader: GithubReader,
+  states: readonly IssueState[],
+): Promise<GithubView> {
+  const issues: GithubView["issues"] = [];
+  for (let page = 1; page <= MAX_ISSUE_PAGES; page++) {
+    const json = await getList(reader, `/issues?state=open&per_page=100&page=${page}`);
+    issues.push(...parseIssues(json));
+    if (json.length < 100) break;
+  }
+  // 開いている PR と、最近閉じた・マージされた PR（更新の新しい順に 100 件）
+  const prs = parsePulls(
+    await getList(reader, "/pulls?state=all&sort=updated&direction=desc&per_page=100"),
+  );
+  for (const pr of prsNeedingCi(states, prs).slice(0, MAX_CI_READS)) {
+    pr.ci = ciConclusion(await reader.get(`/commits/${pr.sha}/check-runs?per_page=100`));
+  }
+  const closed: number[] = [];
+  for (const issue of closeCandidates(states, issues).slice(0, MAX_CLOSE_CHECKS)) {
+    try {
+      if (isClosedIssue(await reader.get(`/issues/${issue}`))) closed.push(issue);
+    } catch (error) {
+      if (!(error instanceof GithubApiError) || error.rateLimited) throw error;
+      console.error("Issue を読み直せませんでした（閉じたとしない）", issue, error.message);
+    }
+  }
+  return { issues, closed, prs };
+}
+
+/**
+ * 毎時の突き合わせ。GitHub の今の姿（開いている Issue のラベル・PR の draft・CI の結論・マージ）を読み、
+ * 指揮の番と突き合わせ（判定は core/reconcile.ts）、直すものは指揮に出来事として渡し、食い違いを D1 に書く。
+ * - 秘密の値（GITHUB_READ_TOKEN）かリポジトリの名前（GITHUB_REPOSITORY）が無ければ、GitHub を読まずに飛ばす。
+ * - GitHub の API が失敗した・上限に当たったら、その回を諦める（指揮には何も渡さない）。
+ * - 指揮の状態は GitHub を読んだ後に読む。読んでいる間に指揮が受けた出来事のほうが新しいので、
+ *   直す出来事の時刻（reconcileEventTime）を GitHub を読み始めた時刻より前にして、指揮が古い出来事として捨てる。
+ */
+export async function runReconcile(
+  env: ReconcileEnv,
+  scheduledTime: number,
+  fetcher: typeof fetch = fetch,
+): Promise<ReconcileResult> {
+  const window = reconcileWindow(scheduledTime);
+  const token = env.GITHUB_READ_TOKEN;
+  const repository = env.GITHUB_REPOSITORY;
+  const base = { apiCalls: 0, issues: null, prs: null, findings: [] };
+  if (!token) return { ...base, status: "skipped", detail: "GITHUB_READ_TOKEN がありません" };
+  if (!repository || !REPOSITORY.test(repository)) {
+    return {
+      ...base,
+      status: "skipped",
+      detail: "GITHUB_REPOSITORY が owner/name の形ではありません",
+    };
+  }
+
+  // 受け箱・指揮は DB と DIRECTOR だけを使う（GITHUB_REPOSITORY の型の違いは関わらない）
+  const workerEnv = env as unknown as Env;
+  const director = env.DIRECTOR.getByName(DIRECTOR_NAME);
+  const reader = new GithubReader(token, repository, fetcher);
+  const readStartedAt = Date.now();
+  let view: GithubView;
+  try {
+    view = await readGithub(reader, await director.snapshot());
+  } catch (error) {
+    if (!(error instanceof GithubApiError)) throw error;
+    return {
+      ...base,
+      apiCalls: reader.calls,
+      status: error.rateLimited ? "rate-limited" : "failed",
+      detail: error.message,
+    };
+  }
+
+  const states = await director.snapshot();
+  const findings = reconcile(states, view, reconcileEventTime(readStartedAt));
+  for (const finding of findings) {
+    if (finding.kind !== "fix" || finding.event === null) continue;
+    const deliveryId = reconcileDeliveryId(window, finding);
+    // ふだんの出来事と同じ口: 受け箱に入れてから指揮へ渡す。渡せなければ受け箱に残り、次の回に渡し直す
+    await inboxStatement(
+      workerEnv,
+      deliveryId,
+      { issue: finding.issue, event: finding.event },
+      Date.now(),
+    ).run();
+    try {
+      await forwardDelivery(workerEnv, deliveryId);
+    } catch (error) {
+      console.error("突き合わせの出来事を指揮へ渡せませんでした", deliveryId, error);
+    }
+  }
+  return {
+    status: "ok",
+    detail: null,
+    apiCalls: reader.calls,
+    issues: view.issues.length,
+    prs: view.prs.length,
+    findings,
+  };
+}
+
+/** 1 回の突き合わせ（と渡し直し）の記録を D1 に書く。食い違いの無い Issue には書かない */
+export async function recordReconcile(
+  env: Env,
+  scheduledTime: number,
+  startedAt: number,
+  result: ReconcileResult,
+  forward: ForwardResult,
+): Promise<string> {
+  const window = reconcileWindow(scheduledTime);
+  const runId = crypto.randomUUID();
+  const now = Date.now();
+  const fixes = result.findings.filter((f) => f.kind === "fix").length;
+  const statements = [
+    env.DB.prepare(
+      `INSERT INTO reconcile_runs
+         (id, window_at, started_at, finished_at, status, detail, api_calls, issues, prs,
+          fixes, records, forwarded, forward_failed, forward_skipped)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(
+      runId,
+      window,
+      startedAt,
+      now,
+      result.status,
+      result.detail,
+      result.apiCalls,
+      result.issues,
+      result.prs,
+      fixes,
+      result.findings.length - fixes,
+      forward.forwarded,
+      forward.failed,
+      forward.skipped,
+    ),
+    ...result.findings.map((f) =>
+      env.DB.prepare(
+        `INSERT INTO reconcile_fixes (id, run_id, issue, kind, from_turn, to_turn, reason, event, at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO NOTHING`,
+      ).bind(
+        reconcileDeliveryId(window, f),
+        runId,
+        f.issue,
+        f.kind,
+        f.from,
+        f.to,
+        f.reason,
+        f.event === null ? null : JSON.stringify(f.event),
+        now,
+      ),
+    ),
+  ];
+  await env.DB.batch(statements);
+  return runId;
+}

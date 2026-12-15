@@ -1,5 +1,6 @@
 import { forwardPending } from "./forward.ts";
 import { handleGithub, handleSignal } from "./ingest.ts";
+import { recordReconcile, runReconcile } from "./reconcile.ts";
 import { handleState } from "./state.ts";
 
 export { Director } from "./director.ts";
@@ -28,9 +29,13 @@ export default {
     return route.handle(request, env);
   },
 
-  /** 毎時: まだ指揮に渡せていない出来事を渡し直す（GitHub との突き合わせは、まだ無い） */
-  async scheduled(_controller, env): Promise<void> {
-    const result = await forwardPending(env);
-    if (result.failed) throw new Error("まだ指揮に渡せていない出来事が残っています");
+  /** 毎時: まだ指揮に渡せていない出来事を渡し直し、GitHub の今の姿と指揮の番を突き合わせて直す（src/reconcile.ts） */
+  async scheduled(controller, env): Promise<void> {
+    const startedAt = Date.now();
+    const forward = await forwardPending(env);
+    const result = await runReconcile(env, controller.scheduledTime);
+    if (result.status !== "ok")
+      console.error("突き合わせをしませんでした", result.status, result.detail);
+    await recordReconcile(env, controller.scheduledTime, startedAt, result, forward);
   },
 } satisfies ExportedHandler<Env>;
