@@ -2,7 +2,7 @@
  * PR・PR の版・チェック・レビューの表（Issue #79）を、受け口から指揮・D1 まで、端から端まで流す。
  * 外は偽の /fire と偽の GitHub だけ（test/worker/support/factory.ts）。Pullfrog の本文は短い作り物。
  */
-import { runInDurableObject } from "cloudflare:test";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -498,5 +498,39 @@ describe("D1 への書き込みが失敗しても", () => {
     await f.advance(2 * MIN);
     expect(await rows("SELECT COUNT(*) AS n FROM check_results")).toEqual([{ n: 61 }]);
     expect(await rowsInDirector(f, "SELECT COUNT(*) AS n FROM outbox")).toEqual([{ n: 0 }]);
+  });
+
+  it("送り待ちの「すること」が 100 件を超えても、区切って送る（キューの sendBatch は 1 回に 100 件まで）", async () => {
+    const f = await Factory.create("live");
+    // キューに送れない間に溜まった形を作る: 送り待ちに、まだ送っていないラベルの写しを 120 件入れる
+    await runInDurableObject(f.stub, async (_i, state) => {
+      await state.storage.setAlarm(f.now);
+      for (let n = 0; n < 120; n++) {
+        const action = {
+          type: "label",
+          issue: 7950 + n,
+          add: ["status:ready"],
+          remove: [],
+          seq: 1,
+        };
+        const record = {
+          kind: "action",
+          id: `bulk-${n}`,
+          action,
+          reason: "test",
+          deliveryId: null,
+          at: f.now,
+          shadow: false,
+        };
+        state.storage.sql.exec("INSERT INTO outbox (record) VALUES (?)", JSON.stringify(record));
+      }
+    });
+    await runDurableObjectAlarm(f.stub);
+    expect(f.syncQueue).toHaveLength(120);
+    expect(Math.max(...f.dispatchSizes), "1 回に渡す数は 100 件まで").toBeLessThanOrEqual(100);
+    expect(await rowsInDirector(f, "SELECT COUNT(*) AS n FROM outbox")).toEqual([{ n: 0 }]);
+    expect(await rows("SELECT COUNT(*) AS n FROM director_actions WHERE reason = 'test'")).toEqual([
+      { n: 120 },
+    ]);
   });
 });

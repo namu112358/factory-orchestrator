@@ -91,6 +91,9 @@ export type Delivery = {
 /** 出来事を受けた答え。duplicate: 同じ配送の ID を前に受けた・accepted: 状態が変わった */
 export type ReceiveResult = { duplicate: boolean; accepted: boolean };
 
+/** 送り待ちの「すること」を送る 1 区切りの行の数（キューの sendBatch は 1 回に 100 件まで） */
+const DISPATCH_CHUNK = 50;
+
 /** 起動の手が空いた時間。この間に同じ依頼が来たら、後で受け直す（同じ依頼で `/fire` を 2 回呼ばない） */
 export const FIRE_LEASE_MS = 2 * 60_000;
 
@@ -1534,7 +1537,7 @@ export class Director extends DurableObject<Env> {
 
   /**
    * 積んだ記録を送り、D1 に書く。2 段に分ける（Issue #79）。
-   * 1. まだ決めていない記録（dispatched が NULL）を全部読み、判定した時も今も影でない「すること」を送る口に渡し、
+   * 1. まだ決めていない記録（dispatched が NULL）を 50 行ずつ全部読み、判定した時も今も影でない「すること」を送る口に渡し、
    *    送ったものに dispatched = 1、ほかに 0 を付ける。D1 より先に、送り待ちの量に依らず送る
    *    （D1 に書けない間に記録が溜まっても、起動・ラベルの写し・Ready が待たされない）。
    * 2. 決めた記録を 50 件ずつ D1 に書き、書けた分だけ消す（影の印は dispatched が 1 でないもの）。
@@ -1573,14 +1576,23 @@ export class Director extends DurableObject<Env> {
     }
   }
 
-  /** flush の 1 段め。まだ決めていない記録の「すること」を送り、送ったかの印を付ける */
+  /**
+   * flush の 1 段め。まだ決めていない記録を DISPATCH_CHUNK 行ずつ読み、その中の「すること」を送り、送ったかの印を付ける
+   * （区切りごとに印を付けるので、キューの sendBatch の上限（100 件）に当たらず、送れた区切りは送り直さない）
+   */
   private async dispatchPending(): Promise<void> {
+    while (await this.dispatchChunk());
+  }
+
+  /** まだ決めていない記録の 1 区切りを送り、印を付ける。区切りがあれば true */
+  private async dispatchChunk(): Promise<boolean> {
     const rows = this.sql
       .exec<{ seq: number; record: string }>(
-        "SELECT seq, record FROM outbox WHERE dispatched IS NULL ORDER BY seq",
+        "SELECT seq, record FROM outbox WHERE dispatched IS NULL ORDER BY seq LIMIT ?",
+        DISPATCH_CHUNK,
       )
       .toArray();
-    if (rows.length === 0) return;
+    if (rows.length === 0) return false;
     const live = !isShadow(this.env.DIRECTOR_MODE);
     const sent: number[] = [];
     const actions: Action[] = [];
@@ -1597,6 +1609,7 @@ export class Director extends DurableObject<Env> {
       "UPDATE outbox SET dispatched = 0 WHERE dispatched IS NULL AND seq <= ?",
       rows[rows.length - 1].seq,
     );
+    return true;
   }
 
   private undispatchedCount(): number {

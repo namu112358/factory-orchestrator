@@ -106,7 +106,8 @@ function parsePayload(raw: ArrayBuffer, contentType: string | null): unknown {
  * 送り手（sender）では捨てない（人も係も同じアカウントで動く。Issue #70）。ラベルの出来事は、中身（ラベルと向き）も受け箱に入れ、
  * 指揮が係の書き込みのこだまかを見分ける（core/echo.ts）。受け口で決まる捨てる理由（core/github.ts の ignoredReason）は、
  * `ignored` に残す（`own` は残さない。NULL）。
- * 指揮へ渡せなければ 500 を返す。送り直し（2 回め）でも、まだ渡せていなければ渡し直す。
+ * 番の出来事を指揮へ渡せなければ 500 を返す。事実だけの出来事（PR・チェック・レビューの事実。番は動かさない）は、
+ * 渡せなくても 200 を返す（受け箱に残り、毎時の Cron が渡し直す。#79）。送り直し（2 回め）でも、まだ渡せていなければ渡し直す。
  */
 export async function handleGithub(request: Request, env: Env): Promise<Response> {
   const raw = await request.arrayBuffer();
