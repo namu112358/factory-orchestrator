@@ -1,6 +1,9 @@
+import { runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
+import { DIRECTOR_NAME } from "../../src/director.ts";
+import { forwardPending } from "../../src/forward.ts";
 import { handleGithub, handleSignal } from "../../src/ingest.ts";
 
 const URL_BASE = "https://worker.example";
@@ -341,5 +344,148 @@ describe("秘密の値が置かれていないとき", () => {
       .bind(sessionId)
       .first<{ n: number }>();
     expect(n?.n, "知らせの行が無い").toBe(0);
+  });
+});
+
+describe("指揮へ渡す", () => {
+  const director = () => env.DIRECTOR.getByName(DIRECTOR_NAME);
+  const stateOf = async (issue: number) =>
+    (await director().snapshot()).find((s) => s.issue === issue);
+  const inbox = (delivery: string) =>
+    env.DB.prepare("SELECT issue, event, forwarded_at FROM director_inbox WHERE delivery_id = ?")
+      .bind(delivery)
+      .first<{ issue: number; event: string; forwarded_at: number | null }>();
+  const transitionCount = async (issue: number) =>
+    (await env.DB.prepare("SELECT COUNT(*) AS n FROM turn_transitions WHERE issue = ?")
+      .bind(issue)
+      .first<{ n: number }>())!.n;
+
+  /** 指揮へ渡す所だけが失敗する env（D1 はそのまま） */
+  const brokenDirector = {
+    ...env,
+    DIRECTOR: {
+      getByName: () => ({
+        receive: async () => {
+          throw new Error("指揮に届かない（テストで起こす）");
+        },
+      }),
+    } as unknown as Env["DIRECTOR"],
+  };
+  async function signedRequest(delivery: string, payload: unknown) {
+    const body = JSON.stringify(payload);
+    return new Request(`${URL_BASE}/github`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-github-event": "issues",
+        "x-github-delivery": delivery,
+        "x-hub-signature-256": await sign(env.GITHUB_WEBHOOK_SECRET, body),
+      },
+      body,
+    });
+  }
+
+  it("番の出来事を受け箱に入れて指揮へ渡し、渡せた印を付ける", async () => {
+    const delivery = newDelivery();
+    const response = await postGithub("issues", labeledIssue(1201), { delivery });
+
+    expect(response.status).toBe(200);
+    const row = await inbox(delivery);
+    expect(row?.issue).toBe(1201);
+    expect(JSON.parse(row!.event)).toMatchObject({ type: "ready" });
+    expect(row?.forwarded_at, "渡せた印").not.toBeNull();
+    expect((await stateOf(1201))?.turn, "指揮で番が移った").toMatch(/^(ai|waiting)$/);
+  });
+
+  it("番の出来事に直せない出来事は、受け箱に入れない", async () => {
+    const delivery = newDelivery();
+    await postGithub(
+      "issue_comment",
+      { action: "created", issue: { number: 1202, labels: [] }, comment: { body: "x" } },
+      { delivery },
+    );
+    expect(await inbox(delivery)).toBeNull();
+  });
+
+  it("保存の後に指揮へ渡せなければ 500。送り直しが重複でも渡し直し、状態は 1 回だけ変わる", async () => {
+    const delivery = newDelivery();
+    const failed = await handleGithub(
+      await signedRequest(delivery, labeledIssue(1203)),
+      brokenDirector,
+    );
+
+    expect(failed.status, "指揮に届かないので 500").toBe(500);
+    expect(await countEvents(delivery), "出来事は保存できた").toBe(1);
+    expect((await inbox(delivery))?.forwarded_at, "まだ渡せていない").toBeNull();
+    expect(await stateOf(1203), "指揮は知らない").toBeUndefined();
+
+    const resent = await postGithub("issues", labeledIssue(1203), { delivery });
+    expect(resent.status, "送り直しは 200").toBe(200);
+    expect(await resent.json(), "重複として答える").toEqual({ stored: false, duplicate: true });
+    expect((await inbox(delivery))?.forwarded_at, "渡せた印").not.toBeNull();
+    expect((await stateOf(1203))?.turn, "指揮に届いた").toMatch(/^(ai|waiting)$/);
+    const count = await transitionCount(1203);
+
+    const third = await postGithub("issues", labeledIssue(1203), { delivery });
+    expect(await third.json()).toEqual({ stored: false, duplicate: true });
+    expect(await transitionCount(1203), "3 回めでは移らない").toBe(count);
+  });
+
+  it("送り直しが来なくても、毎時の渡し直しで指揮に届く", async () => {
+    const delivery = newDelivery();
+    const failed = await handleGithub(
+      await signedRequest(delivery, labeledIssue(1204)),
+      brokenDirector,
+    );
+    expect(failed.status).toBe(500);
+
+    const result = await forwardPending(env);
+    expect(result.failed).toBe(false);
+    expect(result.forwarded).toBeGreaterThanOrEqual(1);
+    expect((await inbox(delivery))?.forwarded_at).not.toBeNull();
+    expect((await stateOf(1204))?.turn).toMatch(/^(ai|waiting)$/);
+    expect(await forwardPending(env), "渡すものが残っていない").toEqual({
+      forwarded: 0,
+      failed: false,
+    });
+  });
+
+  it("渡し直しで指揮に届かなければ、そこで止め、印を付けない", async () => {
+    const delivery = newDelivery();
+    await handleGithub(await signedRequest(delivery, labeledIssue(1205)), brokenDirector);
+
+    expect(await forwardPending(brokenDirector)).toEqual({ forwarded: 0, failed: true });
+    expect((await inbox(delivery))?.forwarded_at).toBeNull();
+    await forwardPending(env);
+  });
+
+  it("生存の知らせを指揮へ渡し、AI の番の期限を延ばす", async () => {
+    const t = Date.now();
+    // 指揮 main はほかのテストと共有で、関門の枠が埋まっていることがあるので、回を取った AI の番を直に置く
+    const before = t + 60 * 60_000;
+    await runInDurableObject(director(), (_instance, state) => {
+      state.storage.sql.exec(
+        `INSERT INTO issues (issue, turn, deadline, expired, run, claimed, waiting_since)
+         VALUES (1206, 'ai', ?, 0, 1, 1, NULL)`,
+        before,
+      );
+    });
+
+    const response = await postSignal({
+      kind: "alive",
+      session_id: `session-heartbeat-${t}`,
+      hook: "PostToolUse",
+      tool: "Bash",
+      at: new Date(t).toISOString(),
+      issue: 1206,
+      round: 1,
+    });
+    expect(response.status).toBe(200);
+    const signal = await env.DB.prepare("SELECT id FROM session_signals WHERE session_id = ?")
+      .bind(`session-heartbeat-${t}`)
+      .first<{ id: number }>();
+    const row = await inbox(`signal:${signal!.id}`);
+    expect(row?.forwarded_at, "知らせの行の id で受け箱に入り、渡せた").not.toBeNull();
+    expect((await stateOf(1206))!.deadline!, "期限が延びた").toBeGreaterThan(before);
   });
 });

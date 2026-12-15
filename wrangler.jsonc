@@ -43,12 +43,18 @@
     },
   ],
 
-  // 秘密の値の名前だけを書く（値は `wrangler secret put` で入れる。README の「秘密の値を置く」）
-  "secrets": {
-    "required": ["GITHUB_WEBHOOK_SECRET", "SIGNAL_KEY"],
+  // 設定の値。DIRECTOR_MODE が "live" のときだけ、指揮が決めた「すること」を送る口（src/dispatch.ts）に渡す。
+  // ほかの値（既定の "shadow"）のときは影で、するはずだったことを D1 の director_actions に残すだけ
+  "vars": {
+    "DIRECTOR_MODE": "shadow",
   },
 
-  // 毎時、GitHub と突き合わせる
+  // 秘密の値の名前だけを書く（値は `wrangler secret put` で入れる。README の「秘密の値を置く」）
+  "secrets": {
+    "required": ["GITHUB_WEBHOOK_SECRET", "SIGNAL_KEY", "STATE_READ_KEY"],
+  },
+
+  // 毎時、まだ指揮に渡せていない出来事を渡し直す（GitHub との突き合わせは、後の段で足す）
   "triggers": {
     "crons": ["0 * * * *"],
   },

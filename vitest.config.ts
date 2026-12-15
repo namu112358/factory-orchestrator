@@ -16,6 +16,7 @@ export default defineConfig({
           // テストだけで使う値。本物の秘密の値ではない
           GITHUB_WEBHOOK_SECRET: "test-webhook-secret",
           SIGNAL_KEY: "test-signal-key",
+          STATE_READ_KEY: "test-state-read-key",
         },
       },
     })),

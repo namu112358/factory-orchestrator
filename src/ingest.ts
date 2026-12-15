@@ -1,6 +1,6 @@
 import { githubRecord, taskLabels, toTurnEvent } from "./core/github.ts";
 import { parseSignal, signalToTurnEvent } from "./core/signal.ts";
-import { forwardToDirector } from "./director.ts";
+import { forwardDelivery, inboxStatement } from "./forward.ts";
 
 const encoder = new TextEncoder();
 const SIGNATURE = /^sha256=([0-9a-f]{64})$/;
@@ -64,6 +64,8 @@ function parsePayload(raw: ArrayBuffer, contentType: string | null): unknown {
 /**
  * POST /github: 署名が合えば、出来事の残す項目だけを D1 に入れる。
  * 署名が合わなければ 401 で、何も入れない。同じ配送の ID は、2 回めは入れずに 200 を返す。
+ * 番の出来事に直せるものは、同じ batch で受け箱（`director_inbox`）にも入れ、その後で指揮へ渡す。
+ * 指揮へ渡せなければ 500 を返す。送り直し（2 回め）でも、まだ渡せていなければ渡し直す。
  */
 export async function handleGithub(request: Request, env: Env): Promise<Response> {
   const raw = await request.arrayBuffer();
@@ -111,15 +113,30 @@ export async function handleGithub(request: Request, env: Env): Promise<Response
       ).bind(delivery, task.issue, task.type, task.risk, task.difficulty, receivedAt),
     );
   }
-  const [inserted] = await env.DB.batch(statements);
-  if (inserted.meta.changes === 0) return json({ stored: false, duplicate: true });
-
   const turn = toTurnEvent(event, payload, receivedAt);
-  if (turn) await forwardToDirector(env, turn);
-  return json({ stored: true });
+  if (turn) statements.push(inboxStatement(env, delivery, turn, receivedAt));
+  const [inserted] = await env.DB.batch(statements);
+  const duplicate = inserted.meta.changes === 0;
+
+  if (!(await tryForward(env, delivery))) return json({ error: "指揮へ渡せませんでした" }, 500);
+  return duplicate ? json({ stored: false, duplicate: true }) : json({ stored: true });
 }
 
-/** POST /signal: 鍵（`Authorization: Bearer <鍵>`）が合えば、知らせを D1 に入れる。合わなければ 401 */
+/** 受け箱の出来事を指揮へ渡す。渡せなければ false（受け箱には残り、送り直しか毎時の Cron で渡し直す） */
+async function tryForward(env: Env, deliveryId: string): Promise<boolean> {
+  try {
+    await forwardDelivery(env, deliveryId);
+    return true;
+  } catch (error) {
+    console.error("指揮へ渡せませんでした", deliveryId, error);
+    return false;
+  }
+}
+
+/**
+ * POST /signal: 鍵（`Authorization: Bearer <鍵>`）が合えば、知らせを D1 に入れる。合わなければ 401。
+ * Issue と回のある生存の知らせは、受け箱にも入れて指揮へ渡す（AI の番の期限を延ばす）。渡せなければ 500。
+ */
 export async function handleSignal(request: Request, env: Env): Promise<Response> {
   const auth = request.headers.get("authorization");
   const given = auth?.startsWith("Bearer ") ? auth.slice("Bearer ".length) : null;
@@ -135,23 +152,29 @@ export async function handleSignal(request: Request, env: Env): Promise<Response
   if (!signal) return badRequest("知らせの形が合いません");
 
   const receivedAt = Date.now();
-  await env.DB.prepare(
+  const insertSignal = env.DB.prepare(
     `INSERT INTO session_signals (kind, session_id, hook, tool, issue, round, at, received_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-  )
-    .bind(
-      signal.kind,
-      signal.sessionId,
-      signal.hook,
-      signal.tool,
-      signal.issue,
-      signal.round,
-      signal.at,
-      receivedAt,
-    )
-    .run();
-
+  ).bind(
+    signal.kind,
+    signal.sessionId,
+    signal.hook,
+    signal.tool,
+    signal.issue,
+    signal.round,
+    signal.at,
+    receivedAt,
+  );
   const turn = signalToTurnEvent(signal, receivedAt);
-  if (turn) await forwardToDirector(env, turn);
+  if (!turn) {
+    await insertSignal.run();
+    return json({ stored: true });
+  }
+  // 知らせの行の id から配送の ID（`signal:<id>`）を作り、同じ batch で受け箱に入れる
+  const [, inbox] = await env.DB.batch([insertSignal, inboxStatement(env, null, turn, receivedAt)]);
+  const deliveryId = (inbox.results[0] as { delivery_id: string } | undefined)?.delivery_id;
+  if (deliveryId && !(await tryForward(env, deliveryId))) {
+    return json({ error: "指揮へ渡せませんでした" }, 500);
+  }
   return json({ stored: true });
 }

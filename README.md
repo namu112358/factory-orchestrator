@@ -14,15 +14,18 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 | 場所                    | 置くもの                                                                                                                       |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `wrangler.jsonc`        | Worker・Durable Object（SQLite）・Queues・D1・Cron の設定                                                                      |
-| `src/index.ts`          | Worker の入り口（`GET /health`・`POST /github`・`POST /signal`）。指揮の Durable Object（`Director`）の中身はまだ無い          |
+| `src/index.ts`          | Worker の入り口（`GET /health`・`POST /github`・`POST /signal`・`GET /state`・毎時の Cron）。`Director` を書き出す             |
 | `src/ingest.ts`         | 受け口。署名と鍵を確かめ、出来事と知らせを D1 に入れる                                                                         |
-| `src/director.ts`       | 受けた出来事を指揮へ渡す口（`forwardToDirector`）。指揮ができるまでは何もしない                                                |
+| `src/forward.ts`        | 受け箱（`director_inbox`）に入れた出来事を指揮へ渡し、渡せた印を付ける。毎時、渡せていないものを渡し直す                       |
+| `src/director.ts`       | 指揮の Durable Object（`Director`）。Issue ごとの番と期限を SQLite に持ち、関門とアラームを回す。判定は `src/core/` を呼ぶだけ |
+| `src/dispatch.ts`       | 影でないときに「すること」を送る口（`sendActions`）。中身は次の PR                                                             |
+| `src/state.ts`          | `GET /state`。読むだけの鍵を確かめ、Issue ごとの番と期限を返す                                                                 |
 | `src/core/`             | 番の移り（`turn.ts`）・期限切れ（`deadline.ts`）・空きの枠の関門（`gate.ts`）を決める関数。Cloudflare にも GitHub にも触らない |
 | `src/core/github.ts`    | GitHub の出来事から残す項目を取り出し、番の出来事（`TurnEvent`）に直す関数                                                     |
 | `src/core/signal.ts`    | フックの知らせを確かめ、番の出来事に直す関数                                                                                   |
 | `test/core/*.test.ts`   | `src/core/` のテスト。Node の `node:test` で動かし、依存を使わない                                                             |
 | `test/worker/*.test.ts` | Worker のテスト。Vitest で、Worker の実行環境（workerd）の中で動かす                                                           |
-| `migrations/`           | D1 のマイグレーション。`0001_ingest.sql` が出来事・知らせ・タスクの表を作る                                                    |
+| `migrations/`           | D1 のマイグレーション。`0001_ingest.sql` が出来事・知らせ・タスクの表、`0002_director.sql` が受け箱・移り・することの表を作る  |
 
 ### 受け口
 
@@ -52,7 +55,44 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 
 `kind` と `hook` の組は、`alive`＝`PostToolUse`・`waiting`＝`Notification`・`denied`＝`PermissionDenied`・`stop`＝`Stop`・`end`＝`SessionEnd` です。`tool` は `PostToolUse` と `PermissionDenied` だけ、`issue`（1 以上）と `round`（0 以上）は Routine の環境に番号があるときだけ付きます。形が合わなければ 400 を返し、何も入れません。
 
-- 受けた出来事のうち番の出来事に直せるもの（`src/core/github.ts` の `toTurnEvent`・`src/core/signal.ts` の `signalToTurnEvent`）は、`forwardToDirector` に渡します。今は何もしません。
+- 受けた出来事のうち番の出来事に直せるもの（`src/core/github.ts` の `toTurnEvent`・`src/core/signal.ts` の `signalToTurnEvent`）は、出来事・知らせと同じ batch で受け箱（`director_inbox`）にも入れ、その後で指揮へ渡します。配送の ID は、GitHub は `X-GitHub-Delivery`、知らせは `signal:<session_signals の id>` です。
+- 指揮へ渡せなかったら 500 を返し、受け箱の行は「渡せていない」（`forwarded_at` が NULL）のまま残ります。同じ配送の ID が送り直されたら、重複として 200 を返しつつ、まだ渡せていなければ渡し直します。送り直しが来なくても、毎時の Cron（`scheduled`）が、受けた順に渡し直します。指揮は配送の ID で重複を捨てるので、渡し直しても状態は 2 回変わりません。
+
+### 指揮（影）
+
+指揮（`Director`。名前 `main` の 1 つだけ）は、Issue ごとの状態（`src/core/types.ts` の `IssueState`）を SQLite に持ちます。判定は `src/core/` の関数を呼ぶだけです。
+
+| 外に見せる口（RPC）                     | すること                                                                                                                                                                     |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `receive({ deliveryId, issue, event })` | 番の出来事（`TurnEvent`）を受け、`decide` で番を決め、関門（`admit`）を回し、アラームを掛け直す。答えは `{ duplicate, accepted }`。同じ `deliveryId` の 2 回めは何も変えない |
+| `snapshot()`                            | Issue ごとの状態の一覧（`GET /state` が使う）                                                                                                                                |
+| `alarm()`（Cloudflare が呼ぶ）          | 期限が来た Issue を `expire` し、関門を回す。例外はここで受け、必ず次のアラームを掛ける（失敗したときは 1 分後）                                                             |
+
+- アラームは 1 つだけなので、いつも、いちばん近い期限（`nextAlarm`）に掛け直します。期限が無ければ外します。
+- 番か回の番号が変わるたびに、移り（Issue・前の番・後の番・理由・回の番号・時刻）を D1 の `turn_transitions` に書きます。理由は、番の出来事の種類・`gate`（関門）・`expire`（期限切れ）です。
+- core が返す「すること」（Routine の起動を頼む・ラベルを写す）は、D1 の `director_actions` に書きます。影の間（既定）は書くだけで、どこにも送りません（`shadow` = 1）。
+- 影かどうかは、`wrangler.jsonc` の `vars` の `DIRECTOR_MODE` で切り替えます。`"live"` のときだけ、することを `src/dispatch.ts` の `sendActions` に渡します（中身は次の PR で、Queues に送る）。ほかの値は影です。
+- 状態と書くはずの記録は、1 つのトランザクションで SQLite に入れてから D1 に書きます。D1 に書けなかった記録は SQLite に残り、1 分後のアラームか次の出来事で書き直します。
+
+### `GET /state`
+
+`Authorization: Bearer <鍵>`（`STATE_READ_KEY`）が合えば、Issue ごとの番・期限・回の番号を返します。合わなければ 401 です。時刻は UNIX 時刻のミリ秒です。
+
+```json
+{
+  "issues": [
+    {
+      "issue": 7,
+      "turn": "ai",
+      "deadline": 1797303723456,
+      "run": 1,
+      "expired": 0,
+      "claimed": true,
+      "waitingSince": null
+    }
+  ]
+}
+```
 
 ### コマンド
 
@@ -89,7 +129,9 @@ const one = await runInDurableObject(stub, (_instance, state) =>
 const row = await env.DB.prepare("SELECT 1 AS one").first();
 ```
 
-D1 の表は、テストの前に作ります。`vitest.config.ts` で `@cloudflare/vitest-plugin` の `readD1Migrations` で読んでテスト用の結び付き（`TEST_MIGRATIONS`）に渡し、設定ファイル（`test/worker/setup.ts`）の中で `cloudflare:test` の `applyD1Migrations` で当てます。秘密の値（`GITHUB_WEBHOOK_SECRET`・`SIGNAL_KEY`）は、`vitest.config.ts` でテストだけの値を渡します。
+指揮のアラームは、`cloudflare:test` の `runDurableObjectAlarm(stub)` ですぐに動かします。指揮の時計（`now()`）は、`runInDurableObject` で差し替えます（期限が過ぎたことにする）。差し替える時刻は今より後にします（前にすると、掛けたアラームが勝手に動く）。
+
+D1 の表は、テストの前に作ります。`vitest.config.ts` で `@cloudflare/vitest-plugin` の `readD1Migrations` で読んでテスト用の結び付き（`TEST_MIGRATIONS`）に渡し、設定ファイル（`test/worker/setup.ts`）の中で `cloudflare:test` の `applyD1Migrations` で当てます。秘密の値（`GITHUB_WEBHOOK_SECRET`・`SIGNAL_KEY`・`STATE_READ_KEY`）は、`vitest.config.ts` でテストだけの値を渡します。
 
 ### デプロイの前に人がすること
 
@@ -120,6 +162,6 @@ Queues は、`npx wrangler queues create <名前>` で先に作ります。名�
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------- | -------------- |
 | `GITHUB_WEBHOOK_SECRET` | GitHub の Webhook の秘密の値。署名（HMAC）を確かめる                                                                       | P1             |
 | `SIGNAL_KEY`            | フックの知らせの鍵。Routine の環境にも同じ値を置く（フックは `FACTORY_SIGNAL_KEY` で読み、`Authorization: Bearer` で送る） | P1             |
-| `STATE_READ_KEY`        | 今の番と期限を読むだけの鍵                                                                                                 | P2             |
+| `STATE_READ_KEY`        | 今の番と期限を読むだけの鍵。`GET /state` に `Authorization: Bearer` で送る                                                 | P2             |
 | `ROUTINE_FIRE_TOKEN`    | 実装の Routine を `/fire` で起動するトークン                                                                               | P3             |
 | `GITHUB_TOKEN`          | GitHub へラベルとコメントを写すトークン                                                                                    | P3             |
