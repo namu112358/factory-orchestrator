@@ -25,6 +25,7 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 | `src/core/signal.ts`    | フックの知らせを確かめ、番の出来事に直す関数                                                                                   |
 | `test/core/*.test.ts`   | `src/core/` のテスト。Node の `node:test` で動かし、依存を使わない                                                             |
 | `test/worker/*.test.ts` | Worker のテスト。Vitest で、Worker の実行環境（workerd）の中で動かす                                                           |
+| `queries/`              | 集計の SQL（1 つの問いに 1 ファイル）                                                                                          |
 | `migrations/`           | D1 のマイグレーション。`0001_ingest.sql` が出来事・知らせ・タスクの表、`0002_director.sql` が受け箱・移り・することの表を作る  |
 
 ### 受け口
@@ -132,6 +133,18 @@ const row = await env.DB.prepare("SELECT 1 AS one").first();
 指揮のアラームは、`cloudflare:test` の `runDurableObjectAlarm(stub)` ですぐに動かします。指揮の時計（`now()`）は、`runInDurableObject` で差し替えます（期限が過ぎたことにする）。差し替える時刻は今より後にします（前にすると、掛けたアラームが勝手に動く）。
 
 D1 の表は、テストの前に作ります。`vitest.config.ts` で `@cloudflare/vitest-plugin` の `readD1Migrations` で読んでテスト用の結び付き（`TEST_MIGRATIONS`）に渡し、設定ファイル（`test/worker/setup.ts`）の中で `cloudflare:test` の `applyD1Migrations` で当てます。秘密の値（`GITHUB_WEBHOOK_SECRET`・`SIGNAL_KEY`・`STATE_READ_KEY`）は、`vitest.config.ts` でテストだけの値を渡します。
+
+### 集計の問い合わせ（`queries/`）
+
+`queries/` に、D1 の記録から集計を出す SQL を 1 つの問いに 1 つずつ置いています（SQLite の方言。各ファイルの先頭に、分かること・読み方・前提を書いています）。`wrangler d1 execute` で、そのまま流せます。
+
+```bash
+npx wrangler d1 execute routines-metrics --remote --file=queries/phase-durations.sql
+```
+
+- 手元の D1 に流すときは、`--remote` を `--local` に替えます（既定は手元です）。
+- 問い合わせは `phase-durations`（フェーズ別の時間）・`phase-durations-by-task`（種類・リスク・難しさ別）・`double-launch`・`empty-launch-ratio`・`ready-to-launch`・`stop-reasons`・`inbox-backlog` です。結果の使い方は `docs/results/cloudflare-factory-poc.md` にあります。
+- テストは `test/worker/queries.test.ts` で、同じ SQL のファイルを読んで、見本の行に流します。
 
 ### デプロイの前に人がすること
 
