@@ -4,14 +4,19 @@ import {
   ignoredReason,
   type IssueTurnEvent,
   labelChange,
+  type PermissionCheck,
+  reviewerToAsk,
   taskLabels,
   toTurnEvent,
+  writerFromPermission,
 } from "./core/github.ts";
 import { eventDiffSize, eventSha, prFact } from "./core/pulls.ts";
 import { parseSignal, signalToTurnEvent, type Signal } from "./core/signal.ts";
 import { keyReason, type RejectReason } from "./core/rejection.ts";
 import { DIRECTOR_NAME } from "./director.ts";
+import { GITHUB_API_VERSION } from "./dispatch.ts";
 import { forwardDelivery, inboxStatement } from "./forward.ts";
+import type { ReconcileEnv } from "./reconcile.ts";
 import { rejectJson } from "./rejection.ts";
 import { withRunColumn } from "./run-column.ts";
 
@@ -107,10 +112,16 @@ function parsePayload(raw: ArrayBuffer, contentType: string | null): unknown {
  * 送り手（sender）では捨てない（人も係も同じアカウントで動く。Issue #70）。ラベルの出来事は、中身（ラベルと向き）も受け箱に入れ、
  * 指揮が係の書き込みのこだまかを見分ける（core/echo.ts）。受け口で決まる捨てる理由（core/github.ts の ignoredReason）は、
  * `ignored` に残す（`own` は残さない。NULL）。
+ * author_association で数えなかった「変更を求める」レビューは、書き手の書き込みの権限を確かめる（askWriter。Issue #118）。
+ * 権限があれば番の出来事にし、無い・聞けなければ no-permission のまま残す（結果は `permission_check` に書く）。
  * 番の出来事を指揮へ渡せなければ 500 を返す。事実だけの出来事（PR・チェック・レビューの事実。番は動かさない）は、
  * 渡せなくても 200 を返す（受け箱に残り、毎時の Cron が渡し直す。#79）。送り直し（2 回め）でも、まだ渡せていなければ渡し直す。
  */
-export async function handleGithub(request: Request, env: Env): Promise<Response> {
+export async function handleGithub(
+  request: Request,
+  env: Env,
+  fetcher: typeof fetch = fetch,
+): Promise<Response> {
   const raw = await request.arrayBuffer();
   const signature = request.headers.get("x-hub-signature-256");
   if (!(await verifyGithubSignature(env.GITHUB_WEBHOOK_SECRET, raw, signature))) {
@@ -125,6 +136,12 @@ export async function handleGithub(request: Request, env: Env): Promise<Response
   if (payload === undefined) return badRequest("本文が JSON ではありません", "bad-body");
 
   const receivedAt = Date.now();
+  // author_association で数えなかったレビューの書き手は、書き込みの権限を確かめる（Issue #118）
+  const reviewer = reviewerToAsk(event, payload);
+  const writer = reviewer === null ? null : await askWriter(env, reviewer, fetcher);
+  const check: PermissionCheck | null =
+    reviewer === null ? null : writer === null ? "unverified" : writer ? "write" : "denied";
+  const ignored = writer === true ? null : ignoredReason(event, payload);
   const r = githubRecord(event, payload);
   const fact = prFact(event, payload);
   const diff = eventDiffSize(event, payload);
@@ -148,7 +165,7 @@ export async function handleGithub(request: Request, env: Env): Promise<Response
       r.reviewState,
       r.merged === null ? null : Number(r.merged),
       r.sender,
-      ignoredReason(event, payload),
+      ignored,
       receivedAt,
       eventSha(event, payload),
       diff.additions,
@@ -168,7 +185,9 @@ export async function handleGithub(request: Request, env: Env): Promise<Response
     );
   }
   // 番の出来事の時刻は GitHub で起きた時刻（読めなければ受けた時刻）。古い出来事で番が巻き戻らないため
-  const turn = toTurnEvent(event, payload, githubEventTime(event, payload) ?? receivedAt);
+  const turn = toTurnEvent(event, payload, githubEventTime(event, payload) ?? receivedAt, {
+    writer: writer === true,
+  });
   // PR・チェック・レビューの事実は、番の出来事と同じ道（受け箱 → 指揮 → 指揮の記録）で D1 の表に書く。
   // 番の出来事にならない出来事（PR に commit を積んだ・数えないチェックなど）も、事実だけを渡す（Issue を引けなければ 0）
   const pull = fact === null ? {} : { pull: fact };
@@ -194,12 +213,95 @@ export async function handleGithub(request: Request, env: Env): Promise<Response
   }
   const [inserted] = await env.DB.batch(statements);
   const duplicate = inserted.meta.changes === 0;
+  if (check !== null && !duplicate) await writePermissionCheck(env, delivery, check);
 
   // 事実だけの出来事は、指揮へ渡せなくても 200 を返す（番は動かさない。受け箱に残り、毎時の Cron が渡し直す）
   if (!(await tryForward(env, delivery)) && turn) {
     return json({ error: "指揮へ渡せませんでした" }, 500);
   }
   return duplicate ? json({ stored: false, duplicate: true }) : json({ stored: true });
+}
+
+/** GitHub の API の口（GITHUB_API_URL が無ければ本物の口） */
+const DEFAULT_GITHUB_API = "https://api.github.com";
+const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+/**
+ * レビューの書き手に、このリポジトリへの書き込みの権限があるか（Issue #118）。true・false、聞けなければ null。
+ * まず指揮が覚えている答え（人ごとに PERMISSION_CACHE_MS の間）を使い、無ければ GitHub に聞いて、聞けた答えを指揮に覚えさせる。
+ * 指揮に届かなくても、GitHub には聞く（覚えられないだけ）。
+ */
+async function askWriter(env: Env, login: string, fetcher: typeof fetch): Promise<boolean | null> {
+  const director = env.DIRECTOR.getByName(DIRECTOR_NAME);
+  try {
+    const cached = await director.reviewerPermission(login);
+    if (cached !== null) return cached;
+  } catch (error) {
+    console.error("覚えている書き手の権限を指揮に聞けませんでした", error);
+  }
+  const writer = await fetchWriter(env as unknown as ReconcileEnv, login, fetcher);
+  if (writer === null) return null;
+  try {
+    await director.rememberPermission(login, writer);
+  } catch (error) {
+    console.error("書き手の権限を指揮に覚えさせられませんでした", error);
+  }
+  return writer;
+}
+
+/**
+ * `GET /repos/{owner}/{repo}/collaborators/{username}/permission` を、読み取りのトークン（GITHUB_READ_TOKEN）で 1 回だけ呼ぶ。
+ * トークン・リポジトリの名前が無い・届かない・2xx でない（上限の 403・429 を含む）・答えが読めないときは null（数えない側に倒す）。
+ */
+async function fetchWriter(
+  env: ReconcileEnv,
+  login: string,
+  fetcher: typeof fetch,
+): Promise<boolean | null> {
+  const token = env.GITHUB_READ_TOKEN;
+  const repository = env.GITHUB_REPOSITORY ?? "";
+  if (!token || !REPOSITORY.test(repository)) return null;
+  const api = env.GITHUB_API_URL || DEFAULT_GITHUB_API;
+  try {
+    const response = await fetcher(
+      `${api}/repos/${repository}/collaborators/${encodeURIComponent(login)}/permission`,
+      {
+        headers: {
+          accept: "application/vnd.github+json",
+          authorization: `Bearer ${token}`,
+          "user-agent": "routines-metrics",
+          "x-github-api-version": GITHUB_API_VERSION,
+        },
+      },
+    );
+    if (!response.ok) {
+      console.warn("書き手の権限を GitHub に聞けませんでした", response.status);
+      await response.body?.cancel();
+      return null;
+    }
+    return writerFromPermission(await response.json());
+  } catch (error) {
+    console.warn("書き手の権限を GitHub に聞けませんでした", error);
+    return null;
+  }
+}
+
+/**
+ * 権限を聞いた結果を github_events.permission_check に書く（migrations/0020_reviewer_permission.sql）。
+ * 出来事の行とは別に書き、書けなくても（マイグレーションを当てる前の D1 など）受け口は落とさない
+ */
+async function writePermissionCheck(
+  env: Env,
+  delivery: string,
+  check: PermissionCheck,
+): Promise<void> {
+  try {
+    await env.DB.prepare("UPDATE github_events SET permission_check = ? WHERE delivery_id = ?")
+      .bind(check, delivery)
+      .run();
+  } catch (error) {
+    console.warn("権限を聞いた結果を D1 に書けませんでした", delivery, check, error);
+  }
 }
 
 /** 受け箱の出来事を指揮へ渡す。渡せなければ false（受け箱には残り、送り直しか毎時の Cron で渡し直す） */

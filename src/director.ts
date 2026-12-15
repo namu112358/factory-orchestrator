@@ -17,6 +17,7 @@ import {
   type LabelChange,
 } from "./core/echo.ts";
 import { admit } from "./core/gate.ts";
+import { permissionFresh } from "./core/github.ts";
 import { LABELS, OLD_LABELS } from "./core/labels.ts";
 import { checkOrder } from "./core/order.ts";
 import {
@@ -517,6 +518,16 @@ export class Director extends DurableObject<Env> {
     // outbox.dispatched: 「すること」を送ったか（1: 送った・0: 送らない記録・NULL: まだ決めていない。前からある行は NULL）。
     // 送るのを D1 に書くのより先に、送り待ちの量に依らず済ませる（Issue #79。flush）
     addColumn("outbox", "dispatched", "INTEGER");
+    // 変更を求めるレビューの書き手について、GitHub に聞いた書き込みの権限（Issue #118）。login は小文字。
+    // writer: 書き込みの権限があるか（1・0）・asked_at: 聞いた時刻（指揮の時計）。PERMISSION_CACHE_MS の間は聞き直さない。
+    // 聞けなかった（上限・誤り）ことは覚えない（次のレビューで聞き直す）
+    ctx.storage.sql.exec(`
+      CREATE TABLE IF NOT EXISTS reviewer_permissions (
+        login TEXT PRIMARY KEY,
+        writer INTEGER NOT NULL,
+        asked_at INTEGER NOT NULL
+      );
+    `);
   }
 
   /** 今の時刻。指揮が時計を読むのはここだけ（テストで差し替える） */
@@ -888,6 +899,32 @@ export class Director extends DurableObject<Env> {
     const state = this.load(claim.issue);
     if (!state || state.turn !== "ai" || !state.claimed || state.run !== claim.run) return null;
     return claim;
+  }
+
+  /**
+   * 覚えている書き手の書き込みの権限（Issue #118。受け口が、GitHub に聞く前に聞く）。
+   * 聞いてから PERMISSION_CACHE_MS の間（core の permissionFresh）なら true・false、覚えていない・古ければ null。
+   */
+  async reviewerPermission(login: string): Promise<boolean | null> {
+    const row = this.sql
+      .exec<{ writer: number; asked_at: number }>(
+        "SELECT writer, asked_at FROM reviewer_permissions WHERE login = ?",
+        login.toLowerCase(),
+      )
+      .toArray()[0];
+    if (!row || !permissionFresh(row.asked_at, this.now())) return null;
+    return row.writer === 1;
+  }
+
+  /** GitHub に聞けた書き手の書き込みの権限を覚える（Issue #118。聞いた時刻は指揮の時計） */
+  async rememberPermission(login: string, writer: boolean): Promise<void> {
+    this.sql.exec(
+      `INSERT INTO reviewer_permissions (login, writer, asked_at) VALUES (?, ?, ?)
+       ON CONFLICT (login) DO UPDATE SET writer = excluded.writer, asked_at = excluded.asked_at`,
+      login.toLowerCase(),
+      writer ? 1 : 0,
+      this.now(),
+    );
   }
 
   /**

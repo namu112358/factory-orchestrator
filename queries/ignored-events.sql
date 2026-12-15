@@ -9,6 +9,8 @@
 --             no-permission: 書き込みの権限の無い人の、変更を求めるレビュー・fork: fork から出た PR の出来事・
 --             wrong-app: 合否のチェックの名前でも、決めた App が付けたものでない
 --   events    出来事の数
+--   unverified  そのうち、書き手の書き込みの権限を GitHub に聞けなかった（上限・誤り）ので数えなかった出来事の数
+--               （no-permission だけ。github_events.permission_check。migrations/0020_reviewer_permission.sql。Issue #118）
 --   issues    出来事が指す Issue の数（Issue の出来事。番号の無い出来事は数えない）
 --   prs       出来事が指す PR の数（PR・チェック・レビューの出来事。Issue と PR の番号は混ぜない）
 --   first_at  最初に受けた時刻（UNIX 時刻のミリ秒）
@@ -18,9 +20,12 @@
 --   1. echo は、指揮が受け流した後に埋める（指揮から D1 に書けていない間は、まだ NULL）。
 --   2. 番の出来事に関わらないこだま（status:in-progress を付けた・外したなど）は、指揮に渡らないので数えない。
 --   3. 0015_actor.sql より前の行は NULL（数えない）。
+--   4. no-permission は、author_association で数えなかった書き手のうち、GitHub に聞いても書き込みの権限が無かった・
+--      聞けなかった人のもの（聞いて権限があった人のレビューは数えるので、ここには入らない。0020 より前の行は聞いていない）。
 SELECT
   ignored AS reason,
   COUNT(*) AS events,
+  SUM(CASE WHEN permission_check = 'unverified' THEN 1 ELSE 0 END) AS unverified,
   COUNT(DISTINCT issue) AS issues,
   COUNT(DISTINCT pr) AS prs,
   MIN(received_at) AS first_at,

@@ -1,0 +1,13 @@
+-- 内の人のレビューを、author_association の見え方で捨てない（Issue #118）。
+--
+-- 組織のリポジトリでは、籍を非公開にした内の人の author_association が CONTRIBUTOR・NONE で届くことがある。
+-- 受け口は、author_association で数えなかった「変更を求める」レビューの書き手について、書き込みの権限を GitHub に聞く
+-- （GET /repos/{owner}/{repo}/collaborators/{username}/permission。答えは指揮が人ごとに 1 時間覚える）。
+-- その結果を残す列を足す。新しい列を足すだけなので、今ある行には触らない（足した列は NULL）。
+--
+-- permission_check（NULL: 聞いていない）:
+--   write: 書き込みの権限があったので数えた（ignored は NULL）・
+--   denied: 書き込みの権限が無かった（ignored は no-permission）・
+--   unverified: 聞けなかった（上限・誤り・読むトークンが無い。数えず、ignored は no-permission）
+-- 受け口は、この列を出来事の行を入れた後に別に書く（このマイグレーションを当てる前の D1 でも、出来事は落とさない）。
+ALTER TABLE github_events ADD COLUMN permission_check TEXT CHECK (permission_check IN ('write', 'denied', 'unverified'));

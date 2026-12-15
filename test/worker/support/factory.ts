@@ -300,7 +300,7 @@ export class Factory {
       },
       body,
     });
-    const response = await handleGithub(request, this.workerEnv());
+    const response = await handleGithub(request, this.workerEnv(), this.github.fetch);
     return { status: response.status, body: await response.json(), delivery };
   }
 
