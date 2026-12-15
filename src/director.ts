@@ -457,7 +457,15 @@ export class Director extends DurableObject<Env> {
         at INTEGER
       );
       -- 指揮が見た PR の版（D1 の pr_revisions の seq・run・最初に見た時刻を、ここで 1 度だけ決める）
-      -- 指揮が見た PR の版（D1 の pr_revisions の seq・run・最初に見た時刻を、ここで 1 度だけ決める）
+      CREATE TABLE IF NOT EXISTS pull_revisions (
+        pr INTEGER NOT NULL,
+        sha TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        issue INTEGER,
+        run INTEGER,
+        first_seen_at INTEGER NOT NULL,
+        PRIMARY KEY (pr, sha)
+      );
       -- 人の番の入り（Issue #71）。人の番にいる Issue ごとに 1 行。人の番に入るたびに作り直し、出たら消す。
       -- id: 入りごとの ID（DM の知らせの ID。配り直しでも同じ）・reason: 知らせる理由（core/slack.ts。NULL は知らせない）・
       -- since: 入った時刻（指揮の時計）・pr: 入った時の Issue の PR（無ければ NULL）・
@@ -469,15 +477,6 @@ export class Director extends DurableObject<Env> {
         since INTEGER NOT NULL,
         pr INTEGER,
         queued INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS pull_revisions (
-        pr INTEGER NOT NULL,
-        sha TEXT NOT NULL,
-        seq INTEGER NOT NULL,
-        issue INTEGER,
-        run INTEGER,
-        first_seen_at INTEGER NOT NULL,
-        PRIMARY KEY (pr, sha)
       );
     `);
     // 前からある指揮の表に、列を足す（行は壊さない）。
