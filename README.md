@@ -360,7 +360,9 @@ npx wrangler d1 execute routines-metrics --remote --file=queries/phase-durations
 
 `vars.ROUTINE_FIRE_BETA`（`/fire` に付ける beta のヘッダ。空にすると付けない）と `vars.GITHUB_API_URL` は、そのままで使えます。
 
-Queues は、`npx wrangler queues create <名前>` で先に作ります。名前は `routines-metrics-fire`（起動の依頼）と `routines-metrics-github-sync`（GitHub への写し）です。
+Queues は、`npx wrangler queues create <名前>` で先に作ります。名前は `routines-metrics-fire`（起動の依頼）と `routines-metrics-github-sync`（GitHub への写し）と `routines-metrics-slack`（人の番の Slack の知らせ）です。
+
+人の番の Slack の知らせ（DM と毎時のまとめ。Issue #71）の App の作り方・`SLACK_BOT_TOKEN`・`SLACK_USERS`・`SLACK_DIGEST_CHANNEL`（どれも秘密の値）の入れ方は、`docs/slack.md` にあります。トークンが無い間は Slack を呼ばず、送るはずだった中身を D1 の `slack_notices` に残します。
 
 #### D1 の表を作る
 

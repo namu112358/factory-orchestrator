@@ -25,12 +25,16 @@
       { "binding": "FIRE_QUEUE", "queue": "routines-metrics-fire" },
       // GitHub への写し（ラベル・コメント）
       { "binding": "GITHUB_SYNC_QUEUE", "queue": "routines-metrics-github-sync" },
+      // 人の番の Slack の知らせ（DM と毎時のまとめ。Issue #71）
+      { "binding": "SLACK_QUEUE", "queue": "routines-metrics-slack" },
     ],
     "consumers": [
       // 429 で遅らせて受け直すたびに数えるので、上限（100）まで上げる（依頼を消さない）
       { "queue": "routines-metrics-fire", "max_retries": 100 },
       // 写しをあきらめても、毎時の突き合わせが直す
       { "queue": "routines-metrics-github-sync", "max_retries": 10 },
+      // 429 は Retry-After を待って受け直す。上限で、あきらめたとして D1 に残す（番の移りには関わらない）
+      { "queue": "routines-metrics-slack", "max_retries": 20 },
     ],
   },
 
@@ -62,7 +66,10 @@
   },
 
   // 秘密の値の名前だけを書く（値は `wrangler secret put` で入れる。README の「秘密の値を置く」）。
-  // 突き合わせの GITHUB_READ_TOKEN は任意（無ければ突き合わせを飛ばして記録に残す）なので、ここには書かない
+  // 突き合わせの GITHUB_READ_TOKEN は任意（無ければ突き合わせを飛ばして記録に残す）なので、ここには書かない。
+  // 人の番の Slack の知らせ（Issue #71。docs/slack.md）の SLACK_BOT_TOKEN・SLACK_USERS（ログイン名 → 利用者の ID の JSON）・
+  // SLACK_DIGEST_CHANNEL（まとめのチャンネルの ID）も任意なので、ここには書かない。ID とログイン名を public のリポジトリに
+  // 書かないよう、どれも秘密の値として入れる（トークンが無ければ Slack を呼ばず、送るはずだった中身を D1 に残す）
   "secrets": {
     "required": [
       "GITHUB_WEBHOOK_SECRET",

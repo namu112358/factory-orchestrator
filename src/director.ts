@@ -49,6 +49,7 @@ import {
   type DoneOutcome,
 } from "./core/run.ts";
 import type { PreReview } from "./core/prereview.ts";
+import { humanReason, type DmNotice, type HumanEntry, type HumanReason } from "./core/slack.ts";
 import { sameState } from "./core/step.ts";
 import { decide, initialState } from "./core/turn.ts";
 import type { Relabel } from "./core/reconcile.ts";
@@ -63,6 +64,7 @@ import type {
   Work,
 } from "./core/types.ts";
 import { sendActions } from "./dispatch.ts";
+import { sendNotices } from "./slack.ts";
 
 /** 写しが待ちのラベル（status:ready か refine）を付けるものか */
 const waitLabel = (add: readonly string[]): boolean =>
@@ -271,6 +273,17 @@ type OutboxRecord =
       fact: ReviewFact;
     }
   | {
+      /**
+       * 影の間に人の番に入った Issue の、送らなかった知らせ（Issue #71。D1 の slack_notices に skipped で残す）。
+       * live のときは積まない（知らせは human_entries から送り、結果はキューの受け手が残す）
+       */
+      kind: "notice";
+      id: string;
+      issue: number;
+      reason: HumanReason;
+      at: number;
+    }
+  | {
       kind: "stale";
       id: string;
       issue: number;
@@ -452,6 +465,18 @@ export class Director extends DurableObject<Env> {
         run INTEGER,
         first_seen_at INTEGER NOT NULL,
         PRIMARY KEY (pr, sha)
+      );
+      -- 人の番の入り（Issue #71）。人の番にいる Issue ごとに 1 行。人の番に入るたびに作り直し、出たら消す。
+      -- id: 入りごとの ID（DM の知らせの ID。配り直しでも同じ）・reason: 知らせる理由（core/slack.ts。NULL は知らせない）・
+      -- since: 入った時刻（指揮の時計）・pr: 入った時の Issue の PR（無ければ NULL）・
+      -- queued: DM の知らせをキューに渡したか（1: 渡した・送らないと決めた。0: まだ。渡せなければ次の書き込みで渡し直す）
+      CREATE TABLE IF NOT EXISTS human_entries (
+        issue INTEGER PRIMARY KEY,
+        id TEXT NOT NULL,
+        reason TEXT,
+        since INTEGER NOT NULL,
+        pr INTEGER,
+        queued INTEGER NOT NULL
       );
     `);
     // 前からある指揮の表に、列を足す（行は壊さない）。
@@ -1463,6 +1488,11 @@ export class Director extends DurableObject<Env> {
   ): void {
     const after = step.state;
     this.save(after);
+    if (before.turn !== "human" && after.turn === "human")
+      this.enterHuman(after.issue, reason, processedAt);
+    if (before.turn === "human" && after.turn !== "human") {
+      this.sql.exec("DELETE FROM human_entries WHERE issue = ?", after.issue);
+    }
     if (before.turn !== after.turn || before.run !== after.run || before.work !== after.work) {
       this.enqueue({
         kind: "transition",
@@ -1499,6 +1529,110 @@ export class Director extends DurableObject<Env> {
         processedAt,
       });
     }
+  }
+
+  /**
+   * 人の番に入った（Issue #71）。入りを human_entries に書き直す（同じトランザクションの中。先に台帳、あとで外へ）。
+   * 知らせる理由（core/slack.ts の humanReason）なら、DM の知らせを送り待ちにする。影のときは送らず、送るはずだった中身を
+   * D1 に残す記録を積む（送り待ちにしない）。
+   */
+  private enterHuman(issue: number, reason: string, now: number): void {
+    const why = humanReason(reason);
+    const id = crypto.randomUUID();
+    const shadow = isShadow(this.env.DIRECTOR_MODE);
+    // その Issue の PR（いちばん新しいもの。閉じた PR も。PR が閉じて人の番になったときに、その PR を示す）
+    const pr =
+      this.sql
+        .exec<{ pr: number }>(
+          "SELECT pr FROM pulls WHERE issue = ? ORDER BY pr DESC LIMIT 1",
+          issue,
+        )
+        .toArray()[0]?.pr ?? null;
+    this.sql.exec(
+      `INSERT INTO human_entries (issue, id, reason, since, pr, queued) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (issue) DO UPDATE SET
+         id = excluded.id, reason = excluded.reason, since = excluded.since, pr = excluded.pr,
+         queued = excluded.queued`,
+      issue,
+      id,
+      why,
+      now,
+      pr,
+      why === null || shadow ? 1 : 0,
+    );
+    if (why !== null && shadow) this.enqueue({ kind: "notice", id, issue, reason: why, at: now });
+  }
+
+  /**
+   * 人の番の Issue のうち、知らせる理由のもの（毎時のまとめが読む）。人の番に入った古い順。
+   * 影のときも返す（まとめの受け手が、影なら送らずに記録だけ残す）
+   */
+  async humanEntries(): Promise<HumanEntry[]> {
+    return this.sql
+      .exec<{ issue: number; reason: HumanReason; since: number }>(
+        `SELECT h.issue, h.reason, h.since FROM human_entries h JOIN issues i ON i.issue = h.issue
+         WHERE h.reason IS NOT NULL AND i.turn = 'human' ORDER BY h.since, h.issue`,
+      )
+      .toArray()
+      .map((r) => ({ issue: r.issue, reason: r.reason, since: r.since }));
+  }
+
+  /**
+   * その入り（id）が、まだ人の番の今の入りか（Issue #71。DM の受け手が送る前に聞く）。人の番から出た・入り直した後の古い知らせは送らない
+   */
+  async isHumanEntry(issue: number, id: string): Promise<boolean> {
+    return (
+      this.sql
+        .exec(
+          `SELECT 1 FROM human_entries h JOIN issues i ON i.issue = h.issue
+           WHERE h.issue = ? AND h.id = ? AND i.turn = 'human'`,
+          issue,
+          id,
+        )
+        .toArray().length > 0
+    );
+  }
+
+  /** 影でないときに、DM の知らせを送る口（中身は slack.ts の sendNotices。テストで差し替える） */
+  protected async notify(notices: DmNotice[]): Promise<void> {
+    await sendNotices(this.env, notices);
+  }
+
+  /**
+   * まだキューに渡していない DM の知らせを渡す（Issue #71）。渡せなくても例外を投げない（番の移り・起動・ラベルの写しを
+   * 止めない。送り待ちのまま残り、次の書き込みかアラームで渡し直す。受け手が知らせの ID で重複を捨てる）
+   */
+  private async sendPendingNotices(): Promise<void> {
+    const rows = this.sql
+      .exec<{ issue: number; id: string; reason: HumanReason; pr: number | null }>(
+        "SELECT issue, id, reason, pr FROM human_entries WHERE queued = 0 ORDER BY since LIMIT ?",
+        DISPATCH_CHUNK,
+      )
+      .toArray();
+    if (rows.length === 0) return;
+    if (isShadow(this.env.DIRECTOR_MODE)) return;
+    try {
+      await this.notify(
+        rows.map((r) => ({ kind: "dm", id: r.id, issue: r.issue, reason: r.reason, pr: r.pr })),
+      );
+    } catch (error) {
+      console.error("人の番の知らせをキューに渡せませんでした", error);
+      return;
+    }
+    for (const r of rows) {
+      // 渡している間に入り直した（id が替わった）行は、新しい入りなので印を付けない
+      this.sql.exec(
+        "UPDATE human_entries SET queued = 1 WHERE issue = ? AND id = ?",
+        r.issue,
+        r.id,
+      );
+    }
+  }
+
+  private unsentNoticeCount(): number {
+    return this.sql
+      .exec<{ n: number }>("SELECT COUNT(*) AS n FROM human_entries WHERE queued = 0")
+      .one().n;
   }
 
   /** 関門。空きの数だけ、待ちの番の Issue を AI の番にする */
@@ -1559,6 +1693,7 @@ export class Director extends DurableObject<Env> {
     if (this.flushing) return;
     this.flushing = true;
     try {
+      await this.sendPendingNotices();
       for (;;) {
         await this.dispatchPending();
         const rows = this.sql
@@ -1651,6 +1786,13 @@ export class Director extends DurableObject<Env> {
       return this.env.DB.prepare(
         "UPDATE github_events SET ignored = 'echo' WHERE delivery_id = ?",
       ).bind(record.deliveryId);
+    }
+    if (record.kind === "notice") {
+      return this.env.DB.prepare(
+        `INSERT INTO slack_notices (id, kind, issue, reason, result, detail, at)
+         VALUES (?, 'dm', ?, ?, 'skipped', 'not-live', ?)
+         ON CONFLICT (id) DO NOTHING`,
+      ).bind(record.id, record.issue, record.reason, record.at);
     }
     if (record.kind === "stale") {
       return this.env.DB.prepare(
@@ -1792,7 +1934,12 @@ export class Director extends DurableObject<Env> {
   private async scheduleAlarm(now: number, failed: boolean): Promise<void> {
     const retry = now + RETRY_MS;
     let next = failed ? retry : nextAlarm(this.loadActive());
-    if (this.pendingCount() > 0) next = next === null ? retry : Math.min(next, retry);
+    if (
+      this.pendingCount() > 0 ||
+      (!isShadow(this.env.DIRECTOR_MODE) && this.unsentNoticeCount() > 0)
+    ) {
+      next = next === null ? retry : Math.min(next, retry);
+    }
     if (next === null) await this.ctx.storage.deleteAlarm();
     else await this.ctx.storage.setAlarm(next);
   }
