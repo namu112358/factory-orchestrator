@@ -57,8 +57,16 @@ describe("期限切れ（expire）", () => {
       {
         type: "label",
         issue: 7,
-        add: ["status:needs-human"],
-        remove: ["status:ready", "status:in-progress", "status:blocked-question"],
+        add: ["needs:help"],
+        remove: [
+          "status:ready",
+          "status:in-progress",
+          "needs:answer",
+          "refine",
+          "refine:auto",
+          "status:blocked-question",
+          "status:needs-human",
+        ],
       },
     ]);
   });
@@ -133,8 +141,16 @@ describe("期限切れ（expire）", () => {
     assert.deepEqual(second.actions[0], {
       type: "label",
       issue: 7,
-      add: ["status:needs-human"],
-      remove: ["status:ready", "status:in-progress", "status:blocked-question"],
+      add: ["needs:help"],
+      remove: [
+        "status:ready",
+        "status:in-progress",
+        "needs:answer",
+        "refine",
+        "refine:auto",
+        "status:blocked-question",
+        "status:needs-human",
+      ],
     });
   });
 
@@ -156,8 +172,16 @@ describe("期限切れ（expire）", () => {
       {
         type: "label",
         issue: 7,
-        add: ["status:needs-human"],
-        remove: ["status:ready", "status:in-progress", "status:blocked-question"],
+        add: ["needs:help"],
+        remove: [
+          "status:ready",
+          "status:in-progress",
+          "needs:answer",
+          "refine",
+          "refine:auto",
+          "status:blocked-question",
+          "status:needs-human",
+        ],
       },
     ]);
     assert.equal(expire(r.state, T + 2 * FIX_DEADLINE_MS).accepted, false, "2 回は写さない");

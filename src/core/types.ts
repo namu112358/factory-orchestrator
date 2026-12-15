@@ -3,7 +3,7 @@ export type Turn = "ai" | "outside" | "human" | "waiting" | "done";
 
 /**
  * AI の番で Routine に頼む仕事（台帳に持つ「次に起動する仕事」）。
- * refine: Issue の本文を着手できる形に整える（ラベル refine:auto で始まる）・implement: 実装する（今までの流れ）・
+ * refine: Issue の本文を着手できる形に整える（ラベル refine で始まる）・implement: 実装する（今までの流れ）・
  * fix: PR の指摘と落ちた検査を直す（外の番で Pullfrog の合否か CI が失敗したとき）。
  * 前からある台帳の行は、implement として読む。
  */
@@ -15,10 +15,19 @@ export type Work = "refine" | "implement" | "fix";
  */
 export type Job = Work | "rereview";
 
-/** GitHub に写すラベル */
+/**
+ * 指揮が GitHub に写す・外すラベル（Issue #66 の組。core/labels.ts）。
+ * 旧ラベル（refine:auto・status:blocked-question・status:needs-human）は、外すときと、突き合わせで新しいラベルに写すときだけ使う（付けない）
+ */
 export type StatusLabel =
+  | "refine"
   | "status:ready"
   | "status:in-progress"
+  | "implement:auto"
+  | "implement:interactive"
+  | "needs:answer"
+  | "needs:help"
+  | "refine:auto"
   | "status:blocked-question"
   | "status:needs-human";
 
@@ -31,8 +40,10 @@ export type StatusLabel =
  * run: 回の番号。関門を通るたびと、期限切れで出し直すたびに 1 つ上がる。
  * claimed: AI の番で、Routine がその回を取ったか。
  * waitingSince: 待ちの番になった時刻（待ちの番でなければ null）。
- * work: 待ちの番・AI の番で、関門を通ったとき（と期限切れの出し直し）に起動する仕事。人が status:ready を付けると implement に、
- *   refine:auto を付けると refine になる。refine の回が refined で終わると implement に替わる。外の番で指摘か CI の失敗を受けると fix になる。
+ * work: 待ちの番・AI の番で、関門を通ったとき（と期限切れの出し直し）に起動する仕事。着手の合図（status:ready と implement:auto）が
+ *   そろうと implement に、refine を付けると refine になる。refine の回が refined で終わると implement に替わる。外の番で指摘か CI の失敗を
+ *   受けると fix になる。人の番では「前の仕事」（人が needs:* を外したときに戻す待ち）を表す。外の番から人の番にしたときは fix
+ *   （今ある PR の直し）にする。PR が閉じたときだけ implement（新しい PR を作る）。
  * fixes: 今の PR で起動した直し（fix）の回数。関門を通って新しく着手するときに 0 に戻す。上限（rules.ts の MAX_FIXES）を超えたら人の番にする。
  * ciSha・reviewSha: 外の番で、CI のチェック（check）・Pullfrog の合否（pullfrog-approval）が成功した PR の頭の commit（無ければ null）。
  *   両方が同じ commit になったら、PR を Ready にする（draft を外す）。PR ができた・直しを起動した・直し終えたときに null に戻す。
@@ -62,6 +73,9 @@ export type PrHead = { pr: number; sha: string };
  * check-halted: CI か Pullfrog の合否のチェックが、取り消し（cancelled）か人の承認待ち（action_required）で終わった。
  * pr-closed: PR がマージされずに閉じた。
  * ready-failed: 指揮が頼んだ「PR を Ready にする」書き込みを、受け手があきらめた（sha は頼んだ PR の頭の commit）。
+ * hold: 人が人の番のラベル（needs:help）を付けた。待ちの番・まだ取られていない回を、人の番に戻す（ラベルは写さない）。
+ * resume: 人が人の番のラベル（needs:answer・needs:help）を外し、もう残っていない。前の仕事の待ちに戻す。
+ *   auto: implement:auto があり implement:interactive が無いか・ready: status:ready があるか（どちらも外した後のラベルで読む）。
  */
 export type TurnEvent =
   | { type: "ready"; at: number }
@@ -80,11 +94,13 @@ export type TurnEvent =
   | { type: "pr-closed"; at: number }
   | { type: "ready-failed"; sha: string; at: number }
   | { type: "blocked"; at: number }
+  | { type: "hold"; at: number }
+  | { type: "resume"; auto: boolean; ready: boolean; at: number }
   | { type: "merged"; at: number }
   | { type: "closed"; at: number };
 
 /**
- * すること。fire: Routine の起動を頼む・label: GitHub のラベルを写す（外すのが先、付けるのが後）・
+ * すること。fire: Routine の起動を頼む・label: GitHub のラベルを写す（付けるのが先、外すのが後）・
  * ready: draft の PR を Ready for Review にする（PR の頭が sha のときだけ。受け手が確かめる）。
  * label の seq は、指揮が Issue ごとに付ける写しの番号（判定の関数は付けない）。受け手は、いちばん新しい写しだけを書く。
  */

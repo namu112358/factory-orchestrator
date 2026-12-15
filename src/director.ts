@@ -10,6 +10,7 @@ import {
   type ReadyRequest,
 } from "./core/dispatch.ts";
 import { admit } from "./core/gate.ts";
+import { LABELS } from "./core/labels.ts";
 import { checkOrder } from "./core/order.ts";
 import { combineOwner, ownerOf, type OwnerAnswer, type OwnerClaim } from "./core/owner.ts";
 import {
@@ -22,7 +23,7 @@ import {
   fireWaitLimit,
   holdForFire,
   jobOf,
-  labelFits,
+  labelsFit,
   outcomeFits,
   postponeStart,
   type ClaimInput,
@@ -30,8 +31,13 @@ import {
 } from "./core/run.ts";
 import { sameState } from "./core/step.ts";
 import { decide, initialState } from "./core/turn.ts";
+import type { Relabel } from "./core/reconcile.ts";
 import type { Action, IssueState, Job, Step, Turn, TurnEvent, Work } from "./core/types.ts";
 import { sendActions } from "./dispatch.ts";
+
+/** 写しが待ちのラベル（status:ready か refine）を付けるものか */
+const waitLabel = (add: readonly string[]): boolean =>
+  add.includes(LABELS.ready) || add.includes(LABELS.refine);
 
 /** 指揮は 1 つだけ。受け口も `/state` も、この名前の指揮を使う */
 export const DIRECTOR_NAME = "main";
@@ -82,7 +88,7 @@ export type BeginLabel =
 
 /**
  * Issue ごとの写しの様子（突き合わせが読む）。writtenAt: いちばん新しい写しを GitHub に書き終えた時刻（まだなら null）。
- * ready: いちばん新しい写しが status:ready を付けるもの（整え終えたときの写し）か。
+ * ready: いちばん新しい写しが待ちのラベル（status:ready か refine）を付けるもの（整え終えたとき・人の番から待ちに戻したときの写し）か。
  * gaveUp: 受け手が書くのをあきらめた写しのうち、まだ後の写しで書き直していないもの（番号とあきらめた時刻。無ければ null）
  */
 export type LabelStatus = {
@@ -321,7 +327,7 @@ export class Director extends DurableObject<Env> {
     // issues.stalled: 着手した後に黙った期限切れの回数（無い行は 0）
     // claims.session_id: 回を取ったセッションが名乗った ID（生存の知らせを、Issue と回に結ぶ）
     // issues.work: 次に起動する仕事（refine・implement・fix。無い行は implement）
-    // labels.ready: いちばん新しい写しが status:ready を付けるものか（整え終えたときの写し。無い行は 0）
+    // labels.ready: いちばん新しい写しが待ちのラベル（status:ready か refine）を付けるものか（整え終えたとき・人の番から待ちに戻したときの写し。無い行は 0）
     // issues.fixes: 今の PR で起動した直しの回数（無い行は 0）
     // issues.ci_sha・review_sha: 外の番で CI・Pullfrog の合否が通った PR の頭の commit（無い行は NULL）
     // issues.passed: 外の番で両方が同じ commit で通り、PR を Ready にしてマージを待っているか（無い行は 0）
@@ -581,7 +587,7 @@ export class Director extends DurableObject<Env> {
 
   /**
    * ラベルの写しを書いてよいかを決める（写しの受け手が GitHub に書く前に聞く）。
-   * 写しは「status:* をこれ 1 つにする」形（core/step.ts の statusAction）なので、いちばん新しい写しだけを書けばよい。
+   * 写しは「番のラベルをこれ 1 つにする」形（core/step.ts の statusAction）なので、いちばん新しい写しだけを書けばよい。
    * もっと新しい写しがある・もう書いた写しは捨てさせる。同じ Issue の別の写しを書いている間（LABEL_LEASE_MS）は、後で受け直させる。
    */
   async beginLabel(sync: LabelSync): Promise<BeginLabel> {
@@ -593,7 +599,7 @@ export class Director extends DurableObject<Env> {
       }
       // いちばん新しい写しでも、今の番に合わなければ古い（書く前に人が番を動かした。例: 人の番の写しの後に、人が付け直して AI の番）
       const state = this.load(sync.issue);
-      if (!state || !sync.add.every((label) => labelFits(state, label))) {
+      if (!state || !labelsFit(state, sync.add)) {
         return { go: false, reason: "stale" };
       }
       if (row.lease_until !== null && row.lease_until > now && row.lease_seq !== sync.seq) {
@@ -648,7 +654,7 @@ export class Director extends DurableObject<Env> {
 
   /**
    * PR を Ready にする書き込みを、受け手があきらめた。マージ待ちで、頼んだ commit が今の通った commit なら、人の番にして
-   * status:needs-human を写す（core の decide。古い知らせなら何もしない）。同じ知らせを 2 回受けても、1 回しか番を変えない。
+   * needs:help を写す（core の decide。古い知らせなら何もしない）。同じ知らせを 2 回受けても、1 回しか番を変えない。
    */
   async readyFailed(request: ReadyRequest): Promise<void> {
     await this.receive({
@@ -694,6 +700,42 @@ export class Director extends DurableObject<Env> {
       return ownerOf(claim, claim ? this.load(claim.issue) : null);
     });
     return combineOwner(answers);
+  }
+
+  /**
+   * 旧ラベルを新しいラベルに写す（毎時の突き合わせが頼む。core/reconcile.ts の relabels）。写しの番号を付けて、GitHub への写しとして送る。
+   * いちばん新しい写しをまだ書き終えていない Issue には送らない（番のラベルの写しを、旧ラベルの写しで追い越して捨てさせないため。次の回に頼み直す）。
+   * 番は動かさない。送った Issue の番号を返す。
+   */
+  async relabel(requests: readonly Relabel[]): Promise<number[]> {
+    const now = this.now();
+    const sent = this.ctx.storage.transactionSync((): number[] => {
+      const shadow = isShadow(this.env.DIRECTOR_MODE);
+      return requests.flatMap((r) => {
+        const row = this.loadLabel(r.issue);
+        if (row && row.written_seq !== row.seq) return [];
+        const action: Action = {
+          type: "label",
+          issue: r.issue,
+          add: r.add,
+          remove: r.remove,
+          seq: this.nextLabelSeq(r.issue, waitLabel(r.add)),
+        };
+        this.enqueue({
+          kind: "action",
+          id: crypto.randomUUID(),
+          action,
+          reason: "relabel",
+          deliveryId: null,
+          at: now,
+          shadow,
+          processedAt: now,
+        });
+        return [r.issue];
+      });
+    });
+    await this.flushSafely();
+    return sent;
   }
 
   /** Issue ごとの写しの様子（毎時の突き合わせが読む）。番号の小さい順 */
@@ -897,7 +939,7 @@ export class Director extends DurableObject<Env> {
 
   /**
    * ラベルの写しに、Issue ごとの番号を付ける（いちばん新しい写しが、いちばん大きい番号）。
-   * ready: その写しが status:ready を付けるものか（突き合わせが、書き終える前の status:ready を人が外したと見誤らないため）
+   * ready: その写しが待ちのラベル（status:ready か refine）を付けるものか（突き合わせが、書き終える前の待ちのラベルを人が外したと見誤らないため）
    */
   private nextLabelSeq(issue: number, ready: boolean): number {
     return this.sql
@@ -1010,7 +1052,7 @@ export class Director extends DurableObject<Env> {
         decided.type === "label"
           ? {
               ...decided,
-              seq: this.nextLabelSeq(decided.issue, decided.add.includes("status:ready")),
+              seq: this.nextLabelSeq(decided.issue, waitLabel(decided.add)),
             }
           : decided;
       this.enqueue({

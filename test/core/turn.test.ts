@@ -48,7 +48,15 @@ describe("番の移り（表の行ごと）", () => {
         type: "label",
         issue: 7,
         add: ["status:in-progress"],
-        remove: ["status:ready", "status:blocked-question", "status:needs-human"],
+        remove: [
+          "status:ready",
+          "needs:answer",
+          "needs:help",
+          "refine",
+          "refine:auto",
+          "status:blocked-question",
+          "status:needs-human",
+        ],
       },
     ]);
   });
@@ -107,8 +115,16 @@ describe("番の移り（表の行ごと）", () => {
       {
         type: "label",
         issue: 7,
-        add: ["status:blocked-question"],
-        remove: ["status:ready", "status:in-progress", "status:needs-human"],
+        add: ["needs:answer"],
+        remove: [
+          "status:ready",
+          "status:in-progress",
+          "needs:help",
+          "refine",
+          "refine:auto",
+          "status:blocked-question",
+          "status:needs-human",
+        ],
       },
     ]);
   });
@@ -339,8 +355,16 @@ describe("PR の出来事で外の番に移るのは、AI の番と外の番か�
         {
           type: "label",
           issue: 7,
-          add: ["status:needs-human"],
-          remove: ["status:ready", "status:in-progress", "status:blocked-question"],
+          add: ["needs:help"],
+          remove: [
+            "status:ready",
+            "status:in-progress",
+            "needs:answer",
+            "refine",
+            "refine:auto",
+            "status:blocked-question",
+            "status:needs-human",
+          ],
         },
       ]);
     });

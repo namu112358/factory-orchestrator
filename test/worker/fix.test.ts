@@ -87,6 +87,7 @@ async function opened(f: Factory, issue: number): Promise<void> {
     mergedAt: null,
   });
   f.github.addLabel(issue, "status:ready");
+  f.github.addLabel(issue, "implement:auto");
   await f.webhook(issueLabel(issue, "status:ready", f.now));
   await f.pump();
   const implement = await f.claim(issue, 1);
@@ -260,7 +261,7 @@ describe("指摘 → 直し → 通過 → Ready → マージ", () => {
     await f.webhook(ci(6002, "failure", f.now));
     expect(await f.stateOf(6002)).toMatchObject({ turn: "human", run: 1 + MAX_FIXES });
     await f.pump();
-    expect(f.github.labelsOf(6002)).toEqual(["status:needs-human"]);
+    expect(f.github.labelsOf(6002)).toEqual(["implement:auto", "needs:help"]);
   });
 
   it("古い回の fixed は 409 で受けない（期限切れで出し直した後）", async () => {

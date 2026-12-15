@@ -54,7 +54,7 @@ export async function handleClaim(request: Request, env: Env): Promise<Response>
 /**
  * POST /done: Routine が終わり方を知らせる。合言葉（`/claim` が返した token）は `X-Factory-Done-Token` で受ける
  * （無ければ `Authorization: Bearer`）。
- * 本文は `{ "issue": 7, "run": 2, "outcome": "pr-created" | "refined" | "blocked" | "failed" }`。
+ * 本文は `{ "issue": 7, "run": 2, "outcome": "pr-created" | "refined" | "refined-interactive" | "fixed" | "blocked" | "failed" }`。
  * 合言葉が合わなければ 401、回が古い・前に違う終わり方を受けた・終わり方が回の仕事に合わない（例: 整えの回の pr-created）ときは 409。
  * 同じ `/done` を 2 回受けても、答えは同じ。
  */

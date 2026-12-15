@@ -81,6 +81,9 @@ const inboxOf = (deliveryId: string) =>
       skipped_at: number | null;
     }>();
 
+/** 着手の合図（status:ready と implement:auto がそろう。#66） */
+const READY_LABELS = [{ name: "status:ready" }, { name: "implement:auto" }];
+
 // 指揮 main はファイルの中で共有される。突き合わせは指揮の Issue を全部見るので、テストごとに空にする
 beforeEach(async () => {
   await runInDurableObject(director(), (_instance, state) => {
@@ -93,7 +96,7 @@ describe("毎時の突き合わせ", () => {
   it("取りこぼした status:ready が戻る。同じ時間帯にもう一度回しても 2 回は直さない", async () => {
     const t = Date.now();
     const github = fakeGithub({
-      issues: [{ number: 2001, labels: [{ name: "status:ready" }], title: "題", body: "本文" }],
+      issues: [{ number: 2001, labels: READY_LABELS, title: "題", body: "本文" }],
     });
 
     const result = await runReconcile(reconcileEnv, t, github.fetcher);
@@ -119,7 +122,7 @@ describe("毎時の突き合わせ", () => {
 
   it("同じ食い違いの出来事を同じ時間帯に 2 回渡しても、指揮は 2 回めを捨てる", async () => {
     const t = Date.now();
-    const github = fakeGithub({ issues: [{ number: 2002, labels: [{ name: "status:ready" }] }] });
+    const github = fakeGithub({ issues: [{ number: 2002, labels: READY_LABELS }] });
     await runReconcile(reconcileEnv, t, github.fetcher);
     // 指揮の状態を巻き戻して（直したことが伝わっていないことにする）、同じ時間帯にもう一度
     await runInDurableObject(director(), (_instance, state) => {
@@ -358,7 +361,15 @@ async function issueLabelRequest(
 ) {
   const body = JSON.stringify({
     action,
-    issue: { number: issue, labels: [], updated_at: new Date(updatedAt).toISOString() },
+    // 付けた後のラベル（人が先に付けた implement:auto と、付けたなら status:ready。着手の合図はそろうこと。#66）
+    issue: {
+      number: issue,
+      labels: [
+        { name: "implement:auto" },
+        ...(action === "labeled" ? [{ name: "status:ready" }] : []),
+      ],
+      updated_at: new Date(updatedAt).toISOString(),
+    },
     label: { name: "status:ready" },
   });
   return new Request("https://worker.example/github", {

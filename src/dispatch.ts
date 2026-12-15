@@ -251,7 +251,7 @@ async function callFire(env: Env, request: FireRequest, d: Deps): Promise<FireRe
 /**
  * GitHub への写しの受け手。ラベルを外してから付ける（GitHub の REST API）。
  * 書く前に指揮に聞き（beginLabel）、もっと新しい写しがある・もう書いた写しは捨てる。同じ Issue の別の写しを書いている間は後で受け直す。
- * 書き終えたら（書けなくても）指揮に知らせる（endLabel）。写しは「status:* をこれ 1 つにする」形なので、
+ * 書き終えたら（書けなくても）指揮に知らせる（endLabel）。写しは「番のラベルをこれ 1 つにする」形なので、
  * 5xx で遅れた古い写しが、新しい写しの後に GitHub を上書きすることはない。
  * 影のときは、live の間に積まれて遅れて届いた写しでも GitHub に書かず、捨てたことを記録（ログ）に残して受け取る。
  * 外すときの 404（もう付いていない）は成功に数え、付けるのは付いていても同じ結果なので、同じ写しを 2 回受けても結果は同じ。
@@ -492,7 +492,8 @@ async function syncLabels(
   const call = async (url: string, init: RequestInit, removing: boolean) => {
     const response = await d.fetch(url, { ...init, signal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
     await response.body?.cancel();
-    httpStatus = response.status;
+    // 外すラベルが無い 404 は成功に数えるので、残す状態は前の呼び出し（付けたとき）のものにする
+    if (!(removing && response.status === 404) || httpStatus === null) httpStatus = response.status;
     const h = response.headers;
     return classifyGithubResponse(
       {
@@ -512,6 +513,19 @@ async function syncLabels(
     httpStatus,
     graphql: null,
   });
+  // 付けるのが先、外すのが後（core/dispatch.ts の LabelSync）
+  if (sync.add.length > 0) {
+    const verdict = await call(
+      base,
+      {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ labels: sync.add }),
+      },
+      false,
+    );
+    if (verdict.kind !== "ok") return done(verdict);
+  }
   for (const label of sync.remove) {
     const verdict = await call(
       `${base}/${encodeURIComponent(label)}`,
@@ -520,16 +534,5 @@ async function syncLabels(
     );
     if (verdict.kind !== "ok") return done(verdict);
   }
-  if (sync.add.length === 0) return done({ kind: "ok" });
-  return done(
-    await call(
-      base,
-      {
-        method: "POST",
-        headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify({ labels: sync.add }),
-      },
-      false,
-    ),
-  );
+  return done({ kind: "ok" });
 }

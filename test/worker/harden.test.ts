@@ -103,6 +103,7 @@ async function opened(f: Factory, issue: number): Promise<void> {
     mergedAt: null,
   });
   f.github.addLabel(issue, "status:ready");
+  f.github.addLabel(issue, "implement:auto");
   await f.webhook(issueLabel(issue, "status:ready", f.now));
   await f.pump();
   const implement = await f.claim(issue, 1);
@@ -143,6 +144,7 @@ describe("B. 他人が番を動かせない", () => {
   it("fork から出た同じ名前のブランチの PR を開いても、実装の AI の番から外の番に移らない", async () => {
     const f = await Factory.create("live");
     f.github.addLabel(6201, "status:ready");
+    f.github.addLabel(6201, "implement:auto");
     await f.webhook(issueLabel(6201, "status:ready", f.now));
     await f.pump();
     expect(await f.claim(6201, 1)).toMatchObject({ claimed: true });
@@ -205,7 +207,7 @@ describe("H. マージせずに閉じた PR・止まったチェック", () => {
     await f.webhook(pullRequest(6204, prOf(6204), f.now, "closed"));
     expect(await f.stateOf(6204)).toMatchObject({ turn: "human", deadline: null });
     await f.pump();
-    expect(f.github.labelsOf(6204)).toEqual(["status:needs-human"]);
+    expect(f.github.labelsOf(6204)).toEqual(["implement:auto", "needs:help"]);
 
     const fires = f.fire.calls.length;
     await f.advance(3 * 60 * MIN);
@@ -233,7 +235,7 @@ describe("H. マージせずに閉じた PR・止まったチェック", () => {
       expect(await f.stateOf(issue), conclusion).toMatchObject({ turn: "human", run: 1 });
       expect(f.fireQueue).toHaveLength(0);
       await f.pump();
-      expect(f.github.labelsOf(issue)).toEqual(["status:needs-human"]);
+      expect(f.github.labelsOf(issue)).toEqual(["implement:auto", "needs:help"]);
     }
   });
 
@@ -262,6 +264,7 @@ describe("D. 書き込みの結果を残す", () => {
   it("ラベルの写しをあきらめたら、gave-up を残し、GET /state に出す（後の写しを書けたら消える）", async () => {
     const f = await Factory.create("live");
     f.github.addLabel(6210, "status:ready");
+    f.github.addLabel(6210, "implement:auto");
     await f.webhook(issueLabel(6210, "status:ready", f.now));
     await f.pump();
     expect(await f.claim(6210, 1)).toMatchObject({ claimed: true });
@@ -286,7 +289,7 @@ describe("D. 書き込みの結果を残す", () => {
       payload: {
         action: "labeled",
         issue: { number: 6210, updated_at: iso(f.now + 1000), labels: [] },
-        label: { name: "status:blocked-question" },
+        label: { name: "needs:answer" },
         sender: { login: "someone" },
       },
     });
@@ -298,6 +301,7 @@ describe("D. 書き込みの結果を残す", () => {
   it("5xx は retry を残して受け直し、受け直しの上限であきらめたら gave-up を残す", async () => {
     const f = await Factory.create("live");
     f.github.addLabel(6211, "status:ready");
+    f.github.addLabel(6211, "implement:auto");
     await f.webhook(issueLabel(6211, "status:ready", f.now));
     await f.pump();
     expect(await f.claim(6211, 1)).toMatchObject({ claimed: true });
@@ -356,7 +360,7 @@ describe("D. 書き込みの結果を残す", () => {
     expect(ready.graphql_error_message).toHaveLength(200);
     expect(ready.graphql_error_message?.startsWith("Resource not accessible")).toBe(true);
     expect(await f.stateOf(6213)).toMatchObject({ turn: "human", passed: false, deadline: null });
-    expect(f.github.labelsOf(6213)).toEqual(["status:needs-human"]);
+    expect(f.github.labelsOf(6213)).toEqual(["implement:auto", "needs:help"]);
     expect(
       await rows(
         "SELECT from_turn, to_turn FROM turn_transitions WHERE issue = 6213 AND reason = 'ready-failed'",

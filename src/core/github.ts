@@ -1,11 +1,20 @@
 import {
+  autoImplement,
+  humanHeld,
+  isHumanLabel,
+  isSignalLabel,
+  LABELS,
+  labelFlags,
+  normalizeLabel,
+  startSignal,
+} from "./labels.ts";
+import {
   CI_CHECK_NAMES,
   PULLFROG_APP_SLUG,
   PULLFROG_CHECK_NAME,
   PULLFROG_REVIEWER,
-  REFINE_LABEL,
   REVIEW_WRITERS,
-  STATUS_LABELS,
+  WRITTEN_LABELS,
 } from "./rules.ts";
 import type { TurnEvent } from "./types.ts";
 
@@ -45,8 +54,6 @@ export type IssueTurnEvent = { issue: number; event: TurnEvent };
  */
 export type TurnEventOptions = { selfLogin?: string | null };
 
-const READY_LABEL = "status:ready";
-const BLOCKED_LABEL = "status:blocked-question";
 /** 割り当ての Routine が切るブランチ（`claude/issue-<番号>` で始まる）。PR から Issue を引くのに使う */
 const ISSUE_BRANCH = /^claude\/issue-(\d+)(?:[-/]|$)/;
 /** 失敗として読むチェックの結論（直す仕事を起動する） */
@@ -182,32 +189,48 @@ function issueLabelNames(p: Json): string[] {
     : [];
 }
 
+/**
+ * Issue の出来事を番の出来事に直す。ラベルは、旧ラベルを新しいラベルとして読む（core/labels.ts）。
+ * issue.labels は、ラベルを付けた・外した後のラベルの一覧（GitHub の出来事の本文）。
+ */
 function fromIssues(p: Json, time: number, options: TurnEventOptions): IssueTurnEvent | null {
   const issue = num(at(p, "issue", "number"));
   if (issue === null) return null;
   const action = p["action"];
-  const label = str(at(p, "label", "name"));
-  // 指揮が写した status:* の出来事は、番の出来事にしない（指揮はもう知っている。遅れて届くと、人の番に戻った Issue を待ちに戻す）
+  const raw = str(at(p, "label", "name"));
+  // 指揮が写したラベルの出来事は、番の出来事にしない（指揮はもう知っている。遅れて届くと、人の番に戻った Issue を待ちに戻す）
   const own = isOwnSender(str(at(p, "sender", "login")), options.selfLogin);
-  if (own && label !== null && (STATUS_LABELS as readonly string[]).includes(label)) return null;
-  if (action === "opened" && issueLabelNames(p).includes(REFINE_LABEL)) {
-    return { issue, event: { type: "refine", at: time } };
+  if (own && raw !== null && (WRITTEN_LABELS as readonly string[]).includes(raw)) return null;
+  if (action === "closed") return { issue, event: { type: "closed", at: time } };
+  const flags = labelFlags(issueLabelNames(p));
+  const label = raw === null ? null : normalizeLabel(raw);
+  // refine を付けた（付けて開いた）: 整えの待ちへ。人の番のラベルが残っていれば、待ちに入れない
+  if ((action === "opened" && flags.refine) || (action === "labeled" && label === LABELS.refine)) {
+    return humanHeld(flags) ? null : { issue, event: { type: "refine", at: time } };
   }
-  if (action === "labeled" && label === REFINE_LABEL) {
-    return { issue, event: { type: "refine", at: time } };
+  if (action === "unlabeled" && label === LABELS.refine) {
+    // 旧ラベルと新しいラベルの両方が付いていて、片方だけを外したときは、まだ付いている
+    return flags.refine ? null : { issue, event: { type: "unrefine", at: time } };
   }
-  if (action === "unlabeled" && label === REFINE_LABEL) {
-    return { issue, event: { type: "unrefine", at: time } };
-  }
-  if (action === "labeled" && label === READY_LABEL)
-    return { issue, event: { type: "ready", at: time } };
-  if (action === "unlabeled" && label === READY_LABEL) {
-    return { issue, event: { type: "unready", at: time } };
-  }
-  if (action === "labeled" && label === BLOCKED_LABEL) {
+  if (action === "labeled" && label === LABELS.answer) {
     return { issue, event: { type: "blocked", at: time } };
   }
-  if (action === "closed") return { issue, event: { type: "closed", at: time } };
+  if (action === "labeled" && label === LABELS.help) {
+    return { issue, event: { type: "hold", at: time } };
+  }
+  if (action === "unlabeled" && raw !== null && isHumanLabel(raw)) {
+    // 人の番のラベルが、もう残っていない: 人の番の出口。refine が付いていれば整えから、ほかは前の仕事の待ちに戻す
+    if (humanHeld(flags)) return null;
+    if (flags.refine) return { issue, event: { type: "refine", at: time } };
+    return {
+      issue,
+      event: { type: "resume", auto: autoImplement(flags), ready: flags.ready, at: time },
+    };
+  }
+  if ((action === "labeled" || action === "unlabeled") && raw !== null && isSignalLabel(raw)) {
+    // 着手の合図（status:ready と implement:auto がそろい、implement:interactive と人の番のラベルが無い）を読み直す
+    return { issue, event: { type: startSignal(flags) ? "ready" : "unready", at: time } };
+  }
   return null;
 }
 
@@ -318,9 +341,12 @@ function fromReview(p: Json, time: number): IssueTurnEvent | null {
 
 /**
  * GitHub の出来事を、指揮が受ける番の出来事に直す。直せない出来事は null（「無し」）。time は出来事の時刻（UNIX 時刻のミリ秒。受け口は githubEventTime、読めなければ受けた時刻を渡す）。
- * - issues: status:ready を付けた → ready、外した → unready、status:blocked-question を付けた → blocked、閉じた → closed、
- *   refine:auto を付けた・付けて開いた → refine、外した → unrefine。
- *   ただし、指揮が写した status:* の出来事（送り手が options.selfLogin）は直さない
+ * - issues（ラベルは Issue #66 の組。旧ラベルは新しいラベルとして読む）:
+ *   status:ready・implement:auto・implement:interactive を付けた・外した → 着手の合図（core/labels.ts の startSignal）がそろえば ready、
+ *   そろわなければ unready。needs:answer を付けた → blocked、needs:help を付けた → hold、
+ *   needs:answer・needs:help を外して、もう残っていない → resume（refine が付いていれば refine）、閉じた → closed、
+ *   refine を付けた・付けて開いた → refine（人の番のラベルが残っていれば直さない）、外した → unrefine。
+ *   ただし、指揮が書いたラベルの出来事（送り手が options.selfLogin。rules.ts の WRITTEN_LABELS）は直さない
  * - pull_request: 開いた → pr-opened、Ready にした → pr-ready、マージされた → merged、マージせずに閉じた → pr-closed
  * - check_run: CI のチェック・Pullfrog の合否が cancelled か action_required で終わった → check-halted（人の番にする）。
  *   CI のチェック（rules.ts の CI_CHECK_NAMES）が終わって failure か timed_out → ci-failed、success → ci-passed。
