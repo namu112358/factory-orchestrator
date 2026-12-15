@@ -4,19 +4,21 @@
 
 ## 先に結論
 
-- 替えるのは、Cloudflare の 1 つの値（`DIRECTOR_MODE` を `live`）です。その前に、Routine・Routine 用の環境・Cloudflare の秘密の値をそろえ、D1 のマイグレーション（`0006_pre_live.sql`）を当てます。
+- 替えるのは、Cloudflare の 1 つの値（`DIRECTOR_MODE` を `live`）です。その前に、Routine・Routine 用の環境・Cloudflare の秘密の値をそろえます。
+- D1 のマイグレーション（`0006_pre_live.sql`）は、Issue #13 の版の Worker を（影でも）デプロイする**前**に当てます。後だと、新しい列に書けず、指揮の記録が溜まります。
 - 同じ値を 2 か所に置く鍵が 4 つあります（下の「値の対応」）。値そのものは、この文書にもファイルにも書きません。
 - 試しの Issue を 1 つ流し、`GET /state` と D1 の 6 つの表で、起動・着手・終わり・OpenTelemetry の記録がそろうことを確かめます。
 - 止めるときは、`DIRECTOR_MODE` を `shadow` に戻してデプロイします。キューに残った依頼と写しは、外へ出ません。
 
 ## 1. 前提
 
-| 確かめること                             | どう確かめるか                                                                                                                                                    |
-| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Issue #13 の直しが入っている             | `probe/setup` に `migrations/0006_pre_live.sql` がある                                                                                                            |
-| 影でデプロイ済みで、Webhook を受けている | D1 の `github_events` に、本物の Webhook の行がある                                                                                                               |
-| 試しで作った記録を消してある             | D1 の `routine_*`・`director_actions`・`turn_transitions` に、作り物の行が無い                                                                                    |
-| 指揮の SQLite に新しい表と列がある       | 影のまま、Issue #13 の版をデプロイした後に、何か 1 つ出来事を受けている（指揮は作られるときに `labels` の表と `fires.started_at` の列を足す。今ある行は壊さない） |
+| 確かめること                             | どう確かめるか                                                                                                                                                                                            |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Issue #13 の直しが入っている             | `probe/setup` に `migrations/0006_pre_live.sql` がある                                                                                                                                                    |
+| マイグレーションを、デプロイの前に当てた | `npx wrangler d1 migrations list routines-metrics --remote` で `0006_pre_live.sql` が当たっている（当ててから、Issue #13 の版を影でデプロイする）                                                         |
+| 影でデプロイ済みで、Webhook を受けている | D1 の `github_events` に、本物の Webhook の行がある                                                                                                                                                       |
+| 試しで作った記録を消してある             | D1 の `routine_*`・`director_actions`・`turn_transitions` に、作り物の行が無い                                                                                                                            |
+| 指揮の SQLite に新しい表と列がある       | 影のまま、Issue #13 の版をデプロイした後に、何か 1 つ出来事を受けている（指揮は作られるときに `labels` の表と、`fires.started_at`・`issues.stalled`・`claims.session_id` の列を足す。今ある行は壊さない） |
 
 ## 2. 持ち主が画面ですること
 
@@ -81,7 +83,7 @@ ORDER BY c.issue, c.run, e.name;
 
 ## 3. Cloudflare の側ですること
 
-1. D1 のマイグレーションを当てます（`0006_pre_live.sql`。今ある行は壊さない）。
+1. D1 のマイグレーションが当たっていることを確かめます（前提の表。まだなら、Worker をデプロイする前に当てる。今ある行は壊さない）。
 
    ```bash
    npx wrangler d1 migrations apply routines-metrics --remote
@@ -100,7 +102,12 @@ ORDER BY c.issue, c.run, e.name;
    npx wrangler secret put ROUTINE_FIRE_TOKEN
    ```
 
-3. `wrangler.jsonc` の `vars` を置き換えます。
+3. live に替える前に、次を確かめます。
+
+   - **ラベルで起動する古い Routine を止める。** `status:ready` のラベルで起動する Routine（前の PoC の形）が残っていると、指揮の起動と重なって、同じ Issue に 2 つのセッションが着手します。トリガーを無効にします。
+   - **`GET /state` で、待ち・AI の番・外の番の Issue を確かめる。** 影の間に AI の番・外の番になっている Issue は、live に替えた後、次の期限切れ（着手までの 15 分・外の番の 30 分）で出し直すときに、本物の Routine を起動します。待ちの Issue は、枠が空いたときに起動します。動かしたくない Issue は、先に `status:ready` を外しておきます。
+
+4. `wrangler.jsonc` の `vars` を置き換えます。
 
    | 名前                | 置き換える値                     |
    | ------------------- | -------------------------------- |
@@ -109,7 +116,7 @@ ORDER BY c.issue, c.run, e.name;
    | `GITHUB_REPOSITORY` | 対象のリポジトリ（`owner/name`） |
    | `DIRECTOR_MODE`     | `live`                           |
 
-4. デプロイします（`npx wrangler deploy`）。
+5. デプロイします（`npx wrangler deploy`）。
 
 ## 4. 確かめ方
 
@@ -126,7 +133,13 @@ ORDER BY c.issue, c.run, e.name;
 - 起動から着手まで 15 分を過ぎても `routine_claims` に行が無ければ、指揮は回 2 で出し直します（`turn_transitions` の `expire`）。2 回続くと人の番になり、`status:needs-human` を写します。
 - 集計は `queries/` の SQL で見ます（`README.md` の「集計の問い合わせ」）。
 
-## 5. 止め方
+## 5. 気を付けること
+
+- **生存の知らせは、セッションの ID で回に結びます。** Routine では、起動ごとの Issue と回を、OpenTelemetry の属性（`factory.issue`・`factory.round`）にもフックの環境変数（`FACTORY_ISSUE`・`FACTORY_ROUND`）にも置けません。そこで受け口は、道具の記録（`claude_code.tool_result`）とフックの `alive` について、セッションの ID から「今その回を取っているセッションか」を指揮に聞き、その回の生存にします（`/claim` で `session_id` を名乗ったセッションだけ）。
+- **`/claim` で `session_id` を名乗れないと、生存が届きません。** その場合、作業中でも、回を取ってから 3 時間で期限切れになり、回を上げて出し直します（前の回のセッションは動き続けるので、2 つが並ぶことがある。前の回の `/done` は 409 で断る）。着手した後に黙った期限切れが 2 回続くと、人の番になります。試しの Issue で、`routine_claims.session_id` に値が入り、作業中に `GET /state` の期限が延びることを確かめます。
+- **起動を待つのは 1 時間までです。** `/fire` が 429・5xx を返し続けると、最初の試みから 1 時間で起動をあきらめ、人の番にします（`status:needs-human`）。
+
+## 6. 止め方
 
 1. `wrangler.jsonc` の `vars.DIRECTOR_MODE` を `shadow` に戻し、デプロイします。
 2. 戻した後に起きること:

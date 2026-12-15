@@ -277,7 +277,7 @@ describe("4. 着手した後に黙る（heartbeat も /done も来ない）", ()
     await f.advanceTo(lastBeat + AI_DEADLINE_MS - 1);
     expect((await f.stateOf(401))?.run).toBe(1);
     await f.advanceTo(lastBeat + AI_DEADLINE_MS);
-    const reissued = { turn: "ai", run: 2, expired: 1, claimed: false };
+    const reissued = { turn: "ai", run: 2, expired: 0, stalled: 1, claimed: false };
     expect(await f.stateOf(401)).toMatchObject(reissued);
     expect(f.fireQueue.map((m) => m.body)).toEqual([{ issue: 401, run: 2, job: "implement" }]);
 
@@ -798,8 +798,22 @@ describe("live の前に直したこと（Issue #13）", () => {
     expect(await f.stateOf(1305), "黙ったのは 1 回めなので出し直す").toMatchObject({
       turn: "ai",
       run: 3,
-      expired: 1,
+      expired: 0,
+      stalled: 1,
     });
+
+    // 出し直した回も取った後に黙ったら（取る → 黙る の 2 回め）、人の番にする
+    await f.pump();
+    await f.advance(MIN);
+    expect((await f.claim(1305, 3)).claimed).toBe(true);
+    await f.advance(AI_DEADLINE_MS);
+    expect(await f.stateOf(1305), "取っては黙る輪を 2 回で止める").toMatchObject({
+      turn: "human",
+      run: 3,
+      stalled: 2,
+    });
+    await f.advance(START_DEADLINE_MS);
+    expect(f.fireQueue, "もう出し直さない").toHaveLength(0);
   });
 
   it("1. 同じ Issue の写しは 1 つずつ書く（古い写しを書いている間に新しい写しが来たら、書き終えるまで待たせる）", async () => {
@@ -885,5 +899,106 @@ describe("live の前に直したこと（Issue #13）", () => {
       [1309, "record", "ready-after-start"],
     ]);
     expect((await live.stateOf(1309))?.turn).toBe("human");
+  });
+});
+
+describe("レビューで直したこと（Issue #13 の PR）", () => {
+  it("Retry-After が上限より長くても、最初の試みから 1 時間で人の番にし、待ちの後も呼ばない", async () => {
+    const f = await Factory.create("live");
+    f.fire.mode = "rate-limited";
+    f.fire.retryAfterSeconds = 2 * 60 * 60;
+    await f.webhook(issueLabel(1310, "status:ready", T0));
+    await f.pump();
+    expect((await f.stateOf(1310))?.deadline, "期限は、最初の試みから 1 時間で頭打ち").toBe(
+      T0 + HOUR,
+    );
+    await f.advanceTo(T0 + HOUR);
+    expect(await f.stateOf(1310)).toMatchObject({ turn: "human", run: 1 });
+    await f.advanceTo(T0 + 2 * HOUR);
+    await f.pump();
+    expect(f.fire.calls, "あきらめた後は呼ばない").toHaveLength(1);
+  });
+
+  it("アラームより先に依頼が届いても、起動を待つ長さが上限を過ぎていれば、呼ばずに人の番にする", async () => {
+    const f = await Factory.create("live");
+    f.fire.mode = "rate-limited";
+    f.fire.retryAfterSeconds = 30 * 60;
+    await f.webhook(issueLabel(1311, "status:ready", T0));
+    await f.pump();
+    // アラームを鳴らさずに、上限の後まで進める（アラームが遅れた）
+    vi.setSystemTime(T0 + HOUR + MIN);
+    await f.pump();
+    expect(f.fire.calls, "上限の後は呼ばない").toHaveLength(1);
+    expect(await f.stateOf(1311)).toMatchObject({ turn: "human", run: 1 });
+  });
+
+  it("人の番の写しが遅れている間に、人が付け直して AI の番になったら、古い写しは書かない", async () => {
+    const f = await Factory.create("live");
+    f.github.addLabel(1312, "status:ready");
+    await f.webhook(issueLabel(1312, "status:ready", T0));
+    await f.pump();
+    await f.advance(MIN);
+    const won = await f.claim(1312, 1);
+    await f.pump();
+    expect(f.github.labelsOf(1312)).toEqual(["status:in-progress"]);
+
+    // 失敗で人の番。その写し（status:needs-human）は GitHub の 502 で遅れる
+    f.github.failNext = { count: 1, status: 502 };
+    expect(await f.done(1312, 1, "failed", won.token!)).toBe(200);
+    await f.pump();
+    expect(f.syncQueue).toHaveLength(1);
+
+    // 写しが書かれる前に、人が status:ready を付け直し、関門を通って AI の番（回 2）になる
+    f.github.addLabel(1312, "status:ready");
+    await f.webhook(issueLabel(1312, "status:ready", f.now));
+    expect(await f.stateOf(1312)).toMatchObject({ turn: "ai", run: 2, claimed: false });
+    await f.advance(10 * MIN);
+    await f.pump();
+    expect(f.github.labelsOf(1312), "人の付け直しを、古い写しで消さない").toEqual([
+      "status:in-progress",
+      "status:ready",
+    ]);
+  });
+
+  it("Issue と回の属性が無い OpenTelemetry の記録でも、/claim で名乗ったセッションなら、その回の期限を延ばす", async () => {
+    const f = await Factory.create("live");
+    await f.webhook(issueLabel(1313, "status:ready", T0));
+    await f.pump();
+    await f.advance(MIN);
+    expect((await f.claim(1313, 1, "sess-1313-a")).claimed).toBe(true);
+    const claimedAt = f.now;
+
+    await f.advanceTo(claimedAt + 2 * HOUR);
+    expect(await f.toolResult("sess-unknown"), "知らないセッションの記録も受ける").toBe(200);
+    expect((await f.stateOf(1313))?.deadline, "知らないセッションでは延びない").toBe(
+      claimedAt + AI_DEADLINE_MS,
+    );
+    expect(await f.toolResult("sess-1313-a")).toBe(200);
+    expect((await f.stateOf(1313))?.deadline).toBe(f.now + AI_DEADLINE_MS);
+    await f.advanceTo(claimedAt + AI_DEADLINE_MS + MIN);
+    expect(await f.stateOf(1313), "延びたので、最初の期限では切れない").toMatchObject({
+      run: 1,
+      stalled: 0,
+    });
+  });
+
+  it("フックの知らせに Issue と回が無くても、/claim で名乗ったセッションなら延ばす。出し直した後の前の回のセッションでは延ばさない", async () => {
+    const f = await Factory.create("live");
+    await f.webhook(issueLabel(1314, "status:ready", T0));
+    await f.pump();
+    await f.advance(MIN);
+    expect((await f.claim(1314, 1, "sess-1314-a")).claimed).toBe(true);
+    const claimedAt = f.now;
+    await f.advanceTo(claimedAt + HOUR);
+    expect(await f.heartbeat(null, null, "sess-1314-a")).toBe(200);
+    expect((await f.stateOf(1314))?.deadline).toBe(f.now + AI_DEADLINE_MS);
+
+    // 黙って出し直し（回 2）。前の回のセッションの知らせでは延ばさない
+    await f.advanceTo(claimedAt + HOUR + AI_DEADLINE_MS);
+    expect(await f.stateOf(1314)).toMatchObject({ run: 2, claimed: false });
+    const deadline = (await f.stateOf(1314))?.deadline;
+    expect(await f.heartbeat(null, null, "sess-1314-a")).toBe(200);
+    expect(await f.toolResult("sess-1314-a")).toBe(200);
+    expect((await f.stateOf(1314))?.deadline).toBe(deadline);
   });
 });

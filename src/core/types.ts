@@ -14,7 +14,9 @@ export type StatusLabel =
 /**
  * Issue ごとの状態。保存しやすいよう、素の値だけで持つ。時刻は UNIX 時刻のミリ秒。
  * deadline: 期限（無ければ null）。人の番で期限があるのは、Pullfrog の指摘（P0・P1）の直し待ちのときだけ。
- * expired: 続いた期限切れの回数。出来事で番が移ったら 0 に戻す。
+ * expired: 続いた「着手しない」期限切れの回数（着手までの期限・外の番の期限）。回を取ったとき・出来事で番が移ったときに 0 に戻す。
+ * stalled: 続いた「着手した後に黙った」期限切れの回数（AI の番で回を取った後の期限）。回を取っても 0 に戻さず、番が移ったときだけ戻す
+ *   （取る → 黙る → 出し直し → 取る → 黙る、の輪を 2 回で止めるため）。
  * run: 回の番号。関門を通るたびと、期限切れで出し直すたびに 1 つ上がる。
  * claimed: AI の番で、Routine がその回を取ったか。
  * waitingSince: 待ちの番になった時刻（待ちの番でなければ null）。
@@ -24,6 +26,7 @@ export type IssueState = {
   turn: Turn;
   deadline: number | null;
   expired: number;
+  stalled: number;
   run: number;
   claimed: boolean;
   waitingSince: number | null;

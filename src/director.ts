@@ -17,8 +17,10 @@ import {
   fireFailed,
   fireStarted,
   fireWaitedTooLong,
+  fireWaitLimit,
   holdForFire,
   jobOf,
+  labelFits,
   postponeStart,
   type ClaimInput,
   type DoneOutcome,
@@ -202,6 +204,7 @@ type IssueRow = {
   turn: Turn;
   deadline: number | null;
   expired: number;
+  stalled: number | null;
   run: number;
   claimed: number;
   waiting_since: number | null;
@@ -217,6 +220,7 @@ const toState = (row: IssueRow): IssueState => ({
   turn: row.turn,
   deadline: row.deadline,
   expired: row.expired,
+  stalled: row.stalled ?? 0,
   run: row.run,
   claimed: row.claimed === 1,
   waitingSince: row.waiting_since,
@@ -286,11 +290,19 @@ export class Director extends DurableObject<Env> {
         lease_until INTEGER
       );
     `);
-    // 前からある指揮の fires に、最初に起動を試みた時刻の列を足す（行は壊さない。無い行は updated_at で数える）
-    const fireColumns = ctx.storage.sql.exec("SELECT * FROM fires LIMIT 0").columnNames;
-    if (!fireColumns.includes("started_at")) {
-      ctx.storage.sql.exec("ALTER TABLE fires ADD COLUMN started_at INTEGER");
-    }
+    // 前からある指揮の表に、列を足す（行は壊さない）。
+    // fires.started_at: 最初に起動を試みた時刻（無い行は、次に起動を始めるときに埋める。それまでは updated_at で数える）
+    // issues.stalled: 着手した後に黙った期限切れの回数（無い行は 0）
+    // claims.session_id: 回を取ったセッションが名乗った ID（生存の知らせを、Issue と回に結ぶ）
+    const addColumn = (table: string, column: string, type: string) => {
+      const columns = ctx.storage.sql.exec(`SELECT * FROM ${table} LIMIT 0`).columnNames;
+      if (!columns.includes(column)) {
+        ctx.storage.sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+      }
+    };
+    addColumn("fires", "started_at", "INTEGER");
+    addColumn("issues", "stalled", "INTEGER NOT NULL DEFAULT 0");
+    addColumn("claims", "session_id", "TEXT");
   }
 
   /** 今の時刻。指揮が時計を読むのはここだけ（テストで差し替える） */
@@ -393,6 +405,11 @@ export class Director extends DurableObject<Env> {
       if (!state || !awaitingFire(state, request.run, request.job)) {
         return { go: false, reason: "stale" };
       }
+      // 起動を待つ長さの上限を過ぎていれば、呼ばずにあきらめて人の番にする（アラームより先に依頼が届いたとき）
+      if (row && fireWaitedTooLong(row.started_at ?? row.updated_at, now)) {
+        this.giveUpFire(request, state, row.failures, now);
+        return { go: false, reason: "failed" };
+      }
       if (row && row.lease_until !== null && row.lease_until > now) {
         const retryAfterSeconds = Math.max(1, Math.ceil((row.lease_until - now) / 1000));
         return { go: false, reason: "busy", retryAfterSeconds };
@@ -401,7 +418,8 @@ export class Director extends DurableObject<Env> {
         `INSERT INTO fires (issue, run, job, status, lease_until, failures, updated_at, started_at)
          VALUES (?, ?, ?, 'pending', ?, 0, ?, ?)
          ON CONFLICT (issue, run, job) DO UPDATE SET
-           lease_until = excluded.lease_until, updated_at = excluded.updated_at`,
+           lease_until = excluded.lease_until, updated_at = excluded.updated_at,
+           started_at = COALESCE(fires.started_at, excluded.started_at)`,
         request.issue,
         request.run,
         request.job,
@@ -423,7 +441,7 @@ export class Director extends DurableObject<Env> {
       });
       return { go: true, attemptId };
     });
-    if (begin.go) {
+    if (begin.go || begin.reason === "failed") {
       await this.flushSafely();
       await this.scheduleAlarm(now, false);
     }
@@ -462,14 +480,10 @@ export class Director extends DurableObject<Env> {
         return { gaveUp: false, delaySeconds: null };
       }
       const failures = result.kind === "error" ? row.failures + 1 : row.failures;
+      const since = row.started_at ?? row.updated_at;
       const fatal = result.kind === "error" && (!result.retryable || failures >= MAX_FIRE_FAILURES);
-      if (fatal || fireWaitedTooLong(row.started_at ?? row.updated_at, now)) {
-        this.updateFire(request, "failed", failures, now, null, null);
-        if (state) {
-          const step = fireFailed(state, request.run, request.job);
-          if (step.accepted) this.apply(state, step, "fire-failed", null, now, now);
-          this.runGate(now);
-        }
+      if (fatal || fireWaitedTooLong(since, now)) {
+        this.giveUpFire(request, state, failures, now);
         return { gaveUp: true, delaySeconds: null };
       }
       const delaySeconds =
@@ -486,7 +500,14 @@ export class Director extends DurableObject<Env> {
         request.job,
       );
       if (state) {
-        const step = postponeStart(state, request.run, request.job, now + delaySeconds * 1000);
+        const notBefore = now + delaySeconds * 1000;
+        const step = postponeStart(
+          state,
+          request.run,
+          request.job,
+          notBefore,
+          fireWaitLimit(since),
+        );
         if (step.accepted) this.apply(state, step, "fire-delayed", null, now, now);
       }
       return { gaveUp: false, delaySeconds };
@@ -530,6 +551,11 @@ export class Director extends DurableObject<Env> {
       if (!row || sync.seq < row.seq || sync.seq <= row.written_seq) {
         return { go: false, reason: "stale" };
       }
+      // いちばん新しい写しでも、今の番に合わなければ古い（書く前に人が番を動かした。例: 人の番の写しの後に、人が付け直して AI の番）
+      const state = this.load(sync.issue);
+      if (!state || !sync.add.every((label) => labelFits(state, label))) {
+        return { go: false, reason: "stale" };
+      }
       if (row.lease_until !== null && row.lease_until > now && row.lease_seq !== sync.seq) {
         const retryAfterSeconds = Math.max(1, Math.ceil((row.lease_until - now) / 1000));
         return { go: false, reason: "busy", retryAfterSeconds };
@@ -565,6 +591,25 @@ export class Director extends DurableObject<Env> {
         );
       }
     });
+  }
+
+  /**
+   * セッションの ID から、そのセッションが今取っている回を引く（生存の知らせに Issue と回が無いとき、受け口が聞く）。
+   * `/claim` で名乗った ID で、まだ終わりを受けておらず、その Issue が AI の番で、その回を取っているときだけ返す。
+   */
+  async sessionRun(sessionId: string): Promise<{ issue: number; run: number } | null> {
+    const rows = this.sql
+      .exec<{ issue: number; run: number }>(
+        `SELECT issue, run FROM claims WHERE session_id = ? AND outcome IS NULL
+         ORDER BY claimed_at DESC LIMIT 1`,
+        sessionId,
+      )
+      .toArray();
+    const claim = rows[0];
+    if (!claim) return null;
+    const state = this.load(claim.issue);
+    if (!state || state.turn !== "ai" || !state.claimed || state.run !== claim.run) return null;
+    return claim;
   }
 
   /** Issue ごとの写しの様子（毎時の突き合わせが読む）。番号の小さい順 */
@@ -618,12 +663,13 @@ export class Director extends DurableObject<Env> {
     const step = claimRun(state, input.run, now);
     if (!step.accepted) return { claimed: false };
     this.sql.exec(
-      `INSERT INTO claims (issue, run, job, token_hash, claimed_at) VALUES (?, ?, ?, ?, ?)`,
+      `INSERT INTO claims (issue, run, job, token_hash, claimed_at, session_id) VALUES (?, ?, ?, ?, ?, ?)`,
       input.issue,
       input.run,
       job,
       tokenHash,
       now,
+      input.sessionId ?? null,
     );
     this.apply(state, step, "claim", null, now, now);
     return { claimed: true, job, token };
@@ -710,15 +756,17 @@ export class Director extends DurableObject<Env> {
 
   private save(state: IssueState): void {
     this.sql.exec(
-      `INSERT INTO issues (issue, turn, deadline, expired, run, claimed, waiting_since)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO issues (issue, turn, deadline, expired, stalled, run, claimed, waiting_since)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (issue) DO UPDATE SET
          turn = excluded.turn, deadline = excluded.deadline, expired = excluded.expired,
-         run = excluded.run, claimed = excluded.claimed, waiting_since = excluded.waiting_since`,
+         stalled = excluded.stalled, run = excluded.run, claimed = excluded.claimed,
+         waiting_since = excluded.waiting_since`,
       state.issue,
       state.turn,
       state.deadline,
       state.expired,
+      state.stalled,
       state.run,
       state.claimed ? 1 : 0,
       state.waitingSince,
@@ -758,6 +806,20 @@ export class Director extends DurableObject<Env> {
       )
       .toArray();
     return rows[0] ?? null;
+  }
+
+  /** 起動をあきらめる（依頼を failed にし、その回をまだ待っていれば人の番にして、関門を回す） */
+  private giveUpFire(
+    request: FireRequest,
+    state: IssueState | null,
+    failures: number,
+    now: number,
+  ): void {
+    this.updateFire(request, "failed", failures, now, null, null);
+    if (!state) return;
+    const step = fireFailed(state, request.run, request.job);
+    if (step.accepted) this.apply(state, step, "fire-failed", null, now, now);
+    this.runGate(now);
   }
 
   /** 起動の依頼を終わりの形（起動した・あきらめた）にし、D1 に書く記録を積む */

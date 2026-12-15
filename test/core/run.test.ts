@@ -18,6 +18,7 @@ import {
   fireStarted,
   fireWaitedTooLong,
   holdForFire,
+  labelFits,
   postponeStart,
 } from "../../src/core/run.ts";
 import { initialState } from "../../src/core/turn.ts";
@@ -204,5 +205,32 @@ describe("起動を待つ回の期限（holdForFire・fireStarted）", () => {
     const wait = { notBefore: T, since: T - MAX_FIRE_WAIT_MS };
     assert.equal(holdForFire(started({ claimed: true }), "implement", wait, T).accepted, false);
     assert.equal(holdForFire(state({ turn: "human" }), "implement", wait, T).accepted, false);
+  });
+});
+
+describe("起動を待つ長さの上限（頭打ち）とラベルの写しの合い方", () => {
+  it("待つ間の期限は、最初に試みた時刻 + 上限より先にしない", () => {
+    const due = started({ deadline: T });
+    const since = T - 10 * MIN;
+    const r = holdForFire(due, "implement", { notBefore: T + 2 * 60 * MIN, since }, T);
+    assert.equal(r.state.deadline, since + MAX_FIRE_WAIT_MS);
+    const p = postponeStart(started(), 1, "implement", T + 2 * 60 * MIN, since + MAX_FIRE_WAIT_MS);
+    assert.equal(p.state.deadline, since + MAX_FIRE_WAIT_MS);
+  });
+
+  it("写しのラベルが今の番に合うか", () => {
+    assert.equal(labelFits(started({ claimed: true }), "status:in-progress"), true);
+    assert.equal(labelFits(started(), "status:in-progress"), false, "まだ取っていない");
+    assert.equal(labelFits(state({ turn: "outside" }), "status:in-progress"), true);
+    assert.equal(labelFits(state({ turn: "human" }), "status:needs-human"), true);
+    assert.equal(labelFits(state({ turn: "human" }), "status:blocked-question"), true);
+    assert.equal(
+      labelFits(started(), "status:needs-human"),
+      false,
+      "人の番の写しは、AI の番では古い",
+    );
+    assert.equal(labelFits(state({ turn: "waiting" }), "status:needs-human"), false);
+    assert.equal(labelFits(state({ turn: "done" }), "status:in-progress"), false);
+    assert.equal(labelFits(state({ turn: "human" }), "status:ready"), false);
   });
 });

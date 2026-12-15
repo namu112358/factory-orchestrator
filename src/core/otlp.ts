@@ -468,6 +468,25 @@ export function fingerprint(value: OtelEvent | OtelMetricPoint): string {
   return JSON.stringify(Object.fromEntries(entries));
 }
 
+/** 生存の配送の ID（`otlp:<Issue>:<回>:<受けた分>`）。同じ分のものは 1 つにまとめる */
+export function heartbeatDeliveryId(issue: number, run: number, receivedAt: number): string {
+  return `otlp:${issue}:${run}:${Math.floor(receivedAt / HEARTBEAT_INTERVAL_MS)}`;
+}
+
+/**
+ * 道具を使った記録のうち、Issue と回が無く、セッションの ID があるもの（受け口が指揮に聞いて回に結ぶ）。
+ * 1 つの記録につき、聞く ID の並び（session.id、次に ccr.session.id）を返す。同じ並びは 1 つにまとめる。
+ */
+export function sessionsToResolve(events: readonly OtelEvent[]): string[][] {
+  const seen = new Map<string, string[]>();
+  for (const e of events) {
+    if (e.name !== TOOL_RESULT || (e.issue !== null && e.round !== null)) continue;
+    const ids = [e.sessionId, e.ccrSessionId].filter((id): id is string => id !== null);
+    if (ids.length > 0) seen.set(ids.join("\n"), ids);
+  }
+  return [...seen.values()];
+}
+
 /** 指揮へ heartbeat を渡すのは、Issue と回ごとに 1 分に 1 回まで */
 export const HEARTBEAT_INTERVAL_MS = 60_000;
 
@@ -480,11 +499,10 @@ export function heartbeatsFrom(
   events: readonly OtelEvent[],
   receivedAt: number,
 ): { deliveryId: string; turn: IssueTurnEvent }[] {
-  const minute = Math.floor(receivedAt / HEARTBEAT_INTERVAL_MS);
   const seen = new Map<string, { deliveryId: string; turn: IssueTurnEvent }>();
   for (const e of events) {
     if (e.name !== TOOL_RESULT || e.issue === null || e.round === null) continue;
-    const deliveryId = `otlp:${e.issue}:${e.round}:${minute}`;
+    const deliveryId = heartbeatDeliveryId(e.issue, e.round, receivedAt);
     if (seen.has(deliveryId)) continue;
     seen.set(deliveryId, {
       deliveryId,

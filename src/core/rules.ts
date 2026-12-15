@@ -17,7 +17,7 @@ export const FIX_DEADLINE_MS = 30 * MINUTE_MS;
 /** AI の番と外の番を合わせた Issue の数の上限 */
 export const WIP_LIMIT = 3;
 
-/** この回数だけ期限切れが続いたら、人の番にする */
+/** この回数だけ期限切れが続いたら、人の番にする（着手しない期限切れ・着手した後に黙った期限切れを、それぞれ数える） */
 export const MAX_EXPIRED = 2;
 
 /**

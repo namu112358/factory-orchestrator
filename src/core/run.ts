@@ -1,7 +1,7 @@
 import { MAX_FIRE_WAIT_MS, OUTSIDE_DEADLINE_MS, START_DEADLINE_MS } from "./rules.ts";
 import { changed, moved, statusAction, unchanged } from "./step.ts";
 import { decide } from "./turn.ts";
-import type { IssueState, Job, Step } from "./types.ts";
+import type { IssueState, Job, StatusLabel, Step } from "./types.ts";
 
 /** Routine の 1 回の終わり方。pr-created: PR を作った・blocked: 確認事項で止まった・failed: 失敗した */
 export type DoneOutcome = "pr-created" | "blocked" | "failed";
@@ -117,24 +117,56 @@ export function fireWaitedTooLong(since: number, now: number): boolean {
 /** 起動を待っている回（起動の上限・5xx で /fire を遅らせている）。notBefore: 次に試せる時刻・since: 最初に試みた時刻 */
 export type FireWait = { notBefore: number | null; since: number };
 
+/** 起動を待つ回の期限の頭打ち（最初に試みた時刻 + MAX_FIRE_WAIT_MS）。その時刻のアラームで、起動をあきらめる */
+export function fireWaitLimit(since: number): number {
+  return since + MAX_FIRE_WAIT_MS;
+}
+
 /**
  * 期限が来たが、その回はまだ起動を待っている（/fire を遅らせている）。起動が遅れただけなので、期限切れに数えない。
  * 最初に試みてから MAX_FIRE_WAIT_MS を過ぎていれば、起動をあきらめて人の番にする（status:needs-human を写す）。
  * そうでなければ、期限を「次に試せる時刻（過ぎていれば今）+ 着手までの期限（外の番は外の番の期限）」に延ばす。
+ * ただし「最初に試みた時刻 + MAX_FIRE_WAIT_MS」より先にはしない（Retry-After が長くても、上限で人の番にする）。
  */
 export function holdForFire(state: IssueState, job: Job, wait: FireWait, now: number): Step {
   if (!awaitingFire(state, state.run, job)) return unchanged(state);
   if (fireWaitedTooLong(wait.since, now)) return toNeedsHuman(state);
-  const deadline = Math.max(wait.notBefore ?? now, now) + waitFor(job);
+  const deadline = Math.min(
+    Math.max(wait.notBefore ?? now, now) + waitFor(job),
+    fireWaitLimit(wait.since),
+  );
   return deadline === state.deadline ? unchanged(state) : changed(state, { deadline });
 }
 
 /**
+ * ラベルの写し（付ける status:*）が、今の番に合うか。合わない写しは、書く前に古くなったもの（人が番を動かした後など）。
+ * - status:in-progress: AI の番で回を取っている・外の番（PR を作った後も、着手の写しが遅れて届くことがある）
+ * - status:blocked-question・status:needs-human: 人の番
+ * - status:ready は、指揮が付けることは無い（人が付ける）
+ */
+export function labelFits(state: IssueState, label: StatusLabel): boolean {
+  if (label === "status:in-progress") {
+    return (state.turn === "ai" && state.claimed) || state.turn === "outside";
+  }
+  if (label === "status:blocked-question" || label === "status:needs-human") {
+    return state.turn === "human";
+  }
+  return false;
+}
+
+/**
+ * cap を渡すと、期限をそれより先にしない（起動を待つ長さの上限。fireWaitLimit）。
  * 起動を notBefore まで遅らせたので、その回の期限を延ばす（起動の上限で待つ間に、期限切れで出し直さないため）。
  * 期限は「起動できる時刻 + 着手までの期限（外の番は外の番の期限）」より短くしない。
  */
-export function postponeStart(state: IssueState, run: number, job: Job, notBefore: number): Step {
+export function postponeStart(
+  state: IssueState,
+  run: number,
+  job: Job,
+  notBefore: number,
+  cap: number = Number.POSITIVE_INFINITY,
+): Step {
   if (!awaitingFire(state, run, job)) return unchanged(state);
-  const deadline = Math.max(state.deadline ?? 0, notBefore + waitFor(job));
+  const deadline = Math.min(Math.max(state.deadline ?? 0, notBefore + waitFor(job)), cap);
   return deadline === state.deadline ? unchanged(state) : changed(state, { deadline });
 }

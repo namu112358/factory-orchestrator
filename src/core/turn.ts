@@ -13,6 +13,7 @@ export function initialState(issue: number): IssueState {
     turn: "human",
     deadline: null,
     expired: 0,
+    stalled: 0,
     run: 0,
     claimed: false,
     waitingSince: null,
@@ -35,8 +36,8 @@ function onUnready(state: IssueState): Step {
 }
 
 /**
- * 回を取った。着手したので、続いた期限切れの回数を 0 に戻す（前の回が空振りでも、着手した回が後で黙ったときは、
- * 1 回めの期限切れとして出し直す）。
+ * 回を取った。着手したので、続いた「着手しない」期限切れの回数（expired）を 0 に戻す（前の回が空振りでも、着手した回が
+ * 後で黙ったときは、出し直す）。「着手した後に黙った」回数（stalled）は戻さない（取っては黙る輪を、2 回で人の番にする）。
  */
 function onClaim(state: IssueState, event: EventOf<"claim">): Step {
   if (state.turn !== "ai" || state.claimed || event.run !== state.run) return unchanged(state);
