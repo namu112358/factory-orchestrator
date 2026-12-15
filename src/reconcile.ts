@@ -1,7 +1,9 @@
 import {
   ciConclusion,
+  closeCandidates,
   type Finding,
   type GithubView,
+  isClosedIssue,
   parseIssues,
   parsePulls,
   prsNeedingCi,
@@ -14,8 +16,10 @@ import type { IssueState } from "./core/types.ts";
 import { DIRECTOR_NAME } from "./director.ts";
 import { type ForwardResult, forwardDelivery, inboxStatement } from "./forward.ts";
 
-/** 開いている Issue を読むページの上限（1 ページ 100 件）。超えたら「全部読めていない」として、閉じた判定をしない */
+/** 開いている Issue を読むページの上限（1 ページ 100 件） */
 export const MAX_ISSUE_PAGES = 5;
+/** 閉じたかを読み直す Issue の数の上限（残りは次の回） */
+export const MAX_CLOSE_CHECKS = 20;
 /** CI の結論を読む PR の数の上限（1 回の突き合わせで API を呼びすぎないため） */
 export const MAX_CI_READS = 10;
 
@@ -89,29 +93,49 @@ class GithubReader {
   }
 }
 
-/** GitHub の今の姿を読む。1 つでも失敗したら例外（読んだ分は使わない） */
+/** 一覧の答えを配列として読む。200 でも配列でなければ、API の失敗としてその回を諦める */
+async function getList(reader: GithubReader, path: string): Promise<unknown[]> {
+  const json = await reader.get(path);
+  if (!Array.isArray(json))
+    throw new GithubApiError(
+      `GitHub の API の答えが一覧ではありません: ${path.split("?")[0]}`,
+      false,
+    );
+  return json;
+}
+
+/**
+ * GitHub の今の姿を読む。一覧が読めない・上限に当たったら例外（読んだ分は使わない）。
+ * 閉じたかは、開いている一覧に無い指揮の Issue を 1 件ずつ読み直して確かめる（MAX_CLOSE_CHECKS 件まで）。
+ * 1 件が読めない（上限でない失敗）ときは、その Issue を閉じたとしないだけで、回は続ける。
+ */
 async function readGithub(
   reader: GithubReader,
-  states: () => Promise<readonly IssueState[]>,
+  states: readonly IssueState[],
 ): Promise<GithubView> {
   const issues: GithubView["issues"] = [];
-  let complete = false;
   for (let page = 1; page <= MAX_ISSUE_PAGES; page++) {
-    const json = await reader.get(`/issues?state=open&per_page=100&page=${page}`);
+    const json = await getList(reader, `/issues?state=open&per_page=100&page=${page}`);
     issues.push(...parseIssues(json));
-    if (!Array.isArray(json) || json.length < 100) {
-      complete = true;
-      break;
-    }
+    if (json.length < 100) break;
   }
   // 開いている PR と、最近閉じた・マージされた PR（更新の新しい順に 100 件）
   const prs = parsePulls(
-    await reader.get("/pulls?state=all&sort=updated&direction=desc&per_page=100"),
+    await getList(reader, "/pulls?state=all&sort=updated&direction=desc&per_page=100"),
   );
-  for (const pr of prsNeedingCi(await states(), prs).slice(0, MAX_CI_READS)) {
+  for (const pr of prsNeedingCi(states, prs).slice(0, MAX_CI_READS)) {
     pr.ci = ciConclusion(await reader.get(`/commits/${pr.sha}/check-runs?per_page=100`));
   }
-  return { issues, complete, prs };
+  const closed: number[] = [];
+  for (const issue of closeCandidates(states, issues).slice(0, MAX_CLOSE_CHECKS)) {
+    try {
+      if (isClosedIssue(await reader.get(`/issues/${issue}`))) closed.push(issue);
+    } catch (error) {
+      if (!(error instanceof GithubApiError) || error.rateLimited) throw error;
+      console.error("Issue を読み直せませんでした（閉じたとしない）", issue, error.message);
+    }
+  }
+  return { issues, closed, prs };
 }
 
 /**
@@ -147,7 +171,7 @@ export async function runReconcile(
   const readStartedAt = Date.now();
   let view: GithubView;
   try {
-    view = await readGithub(reader, () => director.snapshot());
+    view = await readGithub(reader, await director.snapshot());
   } catch (error) {
     if (!(error instanceof GithubApiError)) throw error;
     return {

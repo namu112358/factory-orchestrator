@@ -26,7 +26,13 @@ const NO_FORWARD = { forwarded: 0, failed: 0, skipped: 0, more: false };
 
 type Route = (url: URL) => Response | undefined;
 /** 偽の GitHub の API。外へは出ない。呼ばれた URL を残す */
-function fakeGithub(o: { issues?: unknown; pulls?: unknown; checks?: unknown; fail?: Route }) {
+function fakeGithub(o: {
+  issues?: unknown;
+  pulls?: unknown;
+  checks?: unknown;
+  issue?: Record<number, Response>;
+  fail?: Route;
+}) {
   const calls: string[] = [];
   const fetcher = (async (input: RequestInfo | URL) => {
     const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
@@ -37,6 +43,8 @@ function fakeGithub(o: { issues?: unknown; pulls?: unknown; checks?: unknown; fa
     if (path === "/issues") return Response.json(o.issues ?? []);
     if (path === "/pulls") return Response.json(o.pulls ?? []);
     if (path.endsWith("/check-runs")) return Response.json(o.checks ?? { check_runs: [] });
+    const one = /^\/issues\/(\d+)$/.exec(path);
+    if (one && o.issue?.[Number(one[1])]) return o.issue[Number(one[1])];
     return Response.json({ message: "Not Found" }, { status: 404 });
   }) as typeof fetch;
   return { fetcher, calls };
@@ -247,6 +255,61 @@ describe("毎時の突き合わせ", () => {
     }
     expect(await director().snapshot(), "指揮の状態が変わらない").toEqual(before);
     expect(await stateOf(2008), "直す出来事を渡していない").toBeUndefined();
+  });
+
+  it("200 でも答えが一覧（配列）でなければ、その回を諦め、何も閉じず、状態を変えない", async () => {
+    const t = Date.now() - 10 * MIN;
+    await send(2501, { type: "ready", at: t });
+    await send(2501, { type: "pr-opened", at: t + MIN });
+    const before = await director().snapshot();
+    for (const github of [
+      fakeGithub({ issues: { message: "何か" } }),
+      fakeGithub({ issues: [], pulls: { message: "何か" } }),
+    ]) {
+      const result = await runReconcile(reconcileEnv, Date.now(), github.fetcher);
+      expect(result.status).toBe("failed");
+      expect(result.findings).toEqual([]);
+      expect(
+        github.calls.some((c) => c.startsWith("/repos/example-owner/example-repo/issues/")),
+      ).toBe(false);
+    }
+    expect(await director().snapshot(), "閉じていない").toEqual(before);
+  });
+
+  it("開いている一覧に無いだけでは閉じない。Issue ごとに読み直して、閉じていると確かめたものだけを閉じる", async () => {
+    const t = Date.now() - 10 * MIN;
+    for (const issue of [2511, 2512, 2513]) {
+      await send(issue, { type: "ready", at: t });
+      await send(issue, { type: "pr-opened", at: t + MIN });
+    }
+    // 2511 はページ送りで一覧から抜けた（開いている）、2512 は閉じた、2513 は読み直しに失敗した
+    const github = fakeGithub({
+      issues: [],
+      issue: {
+        2511: Response.json({ number: 2511, state: "open" }),
+        2512: Response.json({ number: 2512, state: "closed" }),
+        2513: new Response("x", { status: 502 }),
+      },
+    });
+    const result = await runReconcile(reconcileEnv, Date.now(), github.fetcher);
+    expect(result.status, "1 件の読み直しの失敗では、回を諦めない").toBe("ok");
+    expect(result.findings.map((f) => [f.issue, f.kind, f.reason])).toEqual([
+      [2512, "fix", "closed"],
+    ]);
+    expect((await stateOf(2511))?.turn, "開いているので閉じない").toBe("outside");
+    expect((await stateOf(2512))?.turn).toBe("done");
+    expect((await stateOf(2513))?.turn, "読めなければ閉じない").toBe("outside");
+    expect(result.apiCalls, "一覧 2 回と読み直し 3 回").toBe(5);
+  });
+
+  it("読み直しが上限に当たったら、その回を諦める", async () => {
+    const t = Date.now() - 10 * MIN;
+    await send(2521, { type: "ready", at: t });
+    const before = await director().snapshot();
+    const github = fakeGithub({ issues: [], issue: { 2521: new Response("x", { status: 429 }) } });
+    const result = await runReconcile(reconcileEnv, Date.now(), github.fetcher);
+    expect(result.status).toBe("rate-limited");
+    expect(await director().snapshot()).toEqual(before);
   });
 
   it("秘密の値が無いときは、GitHub を読まずに飛ばし、記録に残す（Cron の入り口から）", async () => {

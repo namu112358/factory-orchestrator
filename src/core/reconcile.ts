@@ -21,10 +21,11 @@ export type PrView = {
 };
 
 /**
- * GitHub の今の姿。complete: 開いている Issue を全部読めたか（ページの上限で切ったら false）。
- * 全部読めていないときは「一覧に無い ＝ 閉じた」とみなさない。
+ * GitHub の今の姿。closed: Issue ごとに読み直して、閉じていると確かめた Issue の番号。
+ * 開いている一覧に無いことだけでは「閉じた」とみなさない（ページ送りの途中で 1 件繰り上がると、
+ * 開いている Issue がどのページでも読まれないことがある）。
  */
-export type GithubView = { issues: IssueView[]; complete: boolean; prs: PrView[] };
+export type GithubView = { issues: IssueView[]; closed: number[]; prs: PrView[] };
 
 /**
  * 食い違い。fix: 指揮に出来事として渡して直す・record: 記録だけ（指揮を変えない）。
@@ -117,6 +118,27 @@ export function ciConclusion(json: unknown): CiConclusion {
   return "pending";
 }
 
+/**
+ * `GET /repos/{owner}/{repo}/issues/{n}` の答えから、Issue が閉じているか。
+ * 閉じた Issue なら true、開いている・PR・形が合わないなら false（読めないものは閉じたとしない）。
+ */
+export function isClosedIssue(json: unknown): boolean {
+  const r = obj(json);
+  return r !== null && r["pull_request"] === undefined && r["state"] === "closed";
+}
+
+/** 閉じたかを読み直す Issue: 指揮が知っている終わりでない Issue のうち、開いている一覧に無いもの（番号の小さい順） */
+export function closeCandidates(
+  states: readonly IssueState[],
+  issues: readonly IssueView[],
+): number[] {
+  const open = new Set(issues.map((v) => v.issue));
+  return states
+    .filter((s) => s.turn !== "done" && !open.has(s.issue))
+    .map((s) => s.issue)
+    .toSorted((a, b) => a - b);
+}
+
 /** CI の結論を読む PR（指揮が外の番としている Issue の、開いている PR だけ。CI の結論は外の番の記録にしか使わない） */
 export function prsNeedingCi(states: readonly IssueState[], prs: readonly PrView[]): PrView[] {
   const outside = new Set(states.filter((s) => s.turn === "outside").map((s) => s.issue));
@@ -155,13 +177,13 @@ function judge(
   known: boolean,
   view: IssueView | undefined,
   prs: readonly PrView[],
-  complete: boolean,
+  closed: boolean,
   at: number,
 ): Finding | null {
   if (state.turn === "done") return known && view ? record(state, "reopened") : null;
   if (known && prs.some((p) => p.merged)) return fix(state, "merged", { type: "merged", at });
   if (!view) {
-    return known && complete ? fix(state, "closed", { type: "closed", at }) : null;
+    return known && closed ? fix(state, "closed", { type: "closed", at }) : null;
   }
   const ready = view.labels.includes(READY);
   const blocked = view.labels.includes(BLOCKED);
@@ -189,7 +211,7 @@ function judge(
  * GitHub の今の姿と指揮の状態を突き合わせ、食い違いを返す（食い違いの無い Issue は返さない）。at は直す出来事の時刻。
  * 直すのは、指揮が古いと言い切れるものだけ:
  * - 紐づく PR がマージされた（指揮が知っている Issue で、終わりの番でない）→ merged
- * - Issue が閉じた（開いている Issue を全部読めたときだけ）→ closed
+ * - Issue が閉じた（開いている一覧に無く、Issue ごとに読み直して閉じていると確かめたものだけ）→ closed
  * - 待ちの番で、status:blocked-question がある → blocked。status:ready が無い → unready
  * - まだ一度も着手していない人の番（指揮が知らない Issue を含む）で、status:ready があり、開いた PR が無い → ready
  * AI の番・外の番は、GitHub の姿だけを根拠に巻き戻さない（指揮のほうが新しいことがある。影の間はラベルを写さないので、
@@ -199,6 +221,7 @@ function judge(
 export function reconcile(states: readonly IssueState[], view: GithubView, at: number): Finding[] {
   const byIssue = new Map(states.map((s) => [s.issue, s]));
   const openIssues = new Map(view.issues.map((v) => [v.issue, v]));
+  const closedIssues = new Set(view.closed);
   const issues = new Set([...byIssue.keys(), ...openIssues.keys()]);
   const findings: Finding[] = [];
   for (const issue of [...issues].toSorted((a, b) => a - b)) {
@@ -209,7 +232,7 @@ export function reconcile(states: readonly IssueState[], view: GithubView, at: n
       known !== undefined,
       openIssues.get(issue),
       prs,
-      view.complete,
+      closedIssues.has(issue),
       at,
     );
     if (found) findings.push(found);

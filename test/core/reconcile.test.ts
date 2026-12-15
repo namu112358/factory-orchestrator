@@ -3,7 +3,9 @@ import { describe, it } from "node:test";
 
 import {
   ciConclusion,
+  closeCandidates,
   type GithubView,
+  isClosedIssue,
   parseIssues,
   parsePulls,
   type PrView,
@@ -35,7 +37,7 @@ const pr = (issue: number, o: Partial<PrView> = {}): PrView => ({
 });
 const view = (o: Partial<GithubView> = {}): GithubView => ({
   issues: [],
-  complete: true,
+  closed: [],
   prs: [],
   ...o,
 });
@@ -74,11 +76,21 @@ describe("突き合わせ: 直す食い違い", () => {
     }
   });
 
-  it("開いている Issue を全部読めて、指揮の Issue が無い → closed。全部読めていなければ何もしない", () => {
-    const [f] = reconcile([st(7, { turn: "outside", run: 1 })], view(), T);
+  it("読み直して閉じていると確かめた Issue → closed。開いている一覧に無いだけでは何もしない", () => {
+    const [f] = reconcile([st(7, { turn: "outside", run: 1 })], view({ closed: [7] }), T);
     assert.equal(f.kind, "fix");
     assert.equal(f.reason, "closed");
-    assert.deepEqual(reconcile([st(7, { turn: "outside" })], view({ complete: false }), T), []);
+    assert.equal(f.to, "done");
+    assert.deepEqual(
+      reconcile([st(7, { turn: "outside", run: 1 })], view(), T),
+      [],
+      "ページ送りで一覧から抜けた・読み直せなかった Issue は閉じない",
+    );
+    assert.deepEqual(
+      reconcile([], view({ closed: [8] }), T),
+      [],
+      "指揮が知らない Issue は直さない",
+    );
   });
 
   it("待ちの番で status:ready が無い → unready、status:blocked-question がある → blocked", () => {
@@ -244,6 +256,26 @@ describe("突き合わせ: GitHub の API の答えを読む", () => {
       prsNeedingCi(states, prs).map((p) => p.issue),
       [7],
     );
+  });
+});
+
+describe("突き合わせ: 閉じたかを読み直す", () => {
+  it("読み直すのは、指揮が知っている終わりでない Issue のうち、開いている一覧に無いもの", () => {
+    const states = [
+      st(9, { turn: "ai" }),
+      st(3),
+      st(5, { turn: "done" }),
+      st(7, { turn: "waiting" }),
+    ];
+    assert.deepEqual(closeCandidates(states, [{ issue: 7, labels: [] }]), [3, 9]);
+  });
+
+  it("閉じた Issue だけを閉じたとする（開いている・PR・形が合わないものは閉じたとしない）", () => {
+    assert.equal(isClosedIssue({ number: 7, state: "closed" }), true);
+    assert.equal(isClosedIssue({ number: 7, state: "open" }), false);
+    assert.equal(isClosedIssue({ number: 7, state: "closed", pull_request: {} }), false);
+    assert.equal(isClosedIssue({ message: "Not Found" }), false);
+    assert.equal(isClosedIssue([]), false);
   });
 });
 
