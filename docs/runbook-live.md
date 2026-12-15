@@ -85,7 +85,7 @@ ORDER BY c.issue, c.run, e.name;
 
 ## 3. Cloudflare の側ですること
 
-1. D1 のマイグレーションが当たっていることを確かめます（前提の表。まだなら、Worker をデプロイする前に当てる。今ある行は壊さない）。
+1. D1 のマイグレーションが当たっていることを確かめます（前提の表。まだなら、Worker をデプロイする前に当てる。今ある行は壊さない）。ただし `0019_runs.sql`（Issue #96）だけは逆で、**Worker を先にデプロイし、その後で当てます**（先に当てると、前の Worker の `/signal` と OTLP の logs が、回の列の名前が替わって落ち、生存の知らせが指揮に届かない。ファイルの頭と README の「回とセッション」を参照）。
 
    ```bash
    npx wrangler d1 migrations apply routines-metrics --remote

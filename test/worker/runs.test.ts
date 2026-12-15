@@ -293,6 +293,35 @@ describe("runs（回の表）", () => {
     await expectRebuildMatches();
   });
 
+  it("受け手が /fire を呼んだ時刻が、指揮が始めてよいと決めた時刻より後でも、fired_at は作り直しと同じ（呼んだ時刻）", async () => {
+    const f = await Factory.create("live");
+    f.github.addLabel(9606, "status:ready");
+    await f.webhook(issueLabel(9606, "status:ready", f.now));
+    const request = { issue: 9606, run: 1, job: "implement" as const };
+    const begin = await f.stub.beginFire(request);
+    expect(begin).toMatchObject({ go: true });
+    const begunAt = f.now;
+    // 受け手が /fire を呼ぶのは、始めてよいと答えを受けた少し後（本物では Worker と指揮の時計も違う）
+    vi.setSystemTime(begunAt + 1000);
+    const calledAt = begunAt + 700;
+    await f.stub.fireResult(request, {
+      kind: "fired",
+      sessionId: "session-skew",
+      sessionUrl: null,
+      calledAt,
+      httpStatus: 200,
+      attemptId: begin.go ? begin.attemptId : undefined,
+    });
+    expect(await runsOf(9606)).toEqual([
+      expect.objectContaining({ run: 1, fired_at: calledAt, session_id: "session-skew" }),
+    ]);
+    expect(
+      await rows("SELECT result, called_at FROM routine_fire_attempts WHERE issue = 9606"),
+      "結果を受けたら、試みの行の called_at も呼んだ時刻に書き直す",
+    ).toEqual([{ result: "fired", called_at: calledAt }]);
+    await expectRebuildMatches();
+  });
+
   it("D1 に書けない間も起動は送り、書けるようになったら回の行を書く（記録が「すること」を待たせない）", async () => {
     const f = await Factory.create("live");
     f.directorDbDown = true;
@@ -547,5 +576,31 @@ describe("回の列を run にそろえた後も、外から届く round を受�
     expect(await rows("SELECT run FROM otel_events WHERE session_id = 'old-schema-otel'")).toEqual([
       { run: 3 },
     ]);
+  });
+});
+
+describe("withRunColumn", () => {
+  it("round での書き直しも落ちたら、両方の誤りを残す", async () => {
+    const { withRunColumn } = await import("../../src/run-column.ts");
+    const first = new Error("D1_ERROR: table otel_events has no column named run: SQLITE_ERROR");
+    const second = new Error("D1_ERROR: network connection lost");
+    const thrown = await withRunColumn(async (column) => {
+      throw column === "run" ? first : second;
+    }).catch((e: unknown) => e);
+    expect(thrown).toBeInstanceOf(AggregateError);
+    expect((thrown as AggregateError).errors).toEqual([first, second]);
+  });
+
+  it("マイグレーションの前の誤りでなければ、書き直さずにそのまま投げる", async () => {
+    const { withRunColumn } = await import("../../src/run-column.ts");
+    const other = new Error("D1_ERROR: network connection lost");
+    const columns: string[] = [];
+    await expect(
+      withRunColumn(async (column) => {
+        columns.push(column);
+        throw other;
+      }),
+    ).rejects.toBe(other);
+    expect(columns).toEqual(["run"]);
   });
 });

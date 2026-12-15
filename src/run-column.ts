@@ -19,6 +19,14 @@ export async function withRunColumn<T>(write: (column: RunColumn) => Promise<T>)
     console.warn(
       "D1 にマイグレーション 0019 がまだ当たっていないので、回の列を round として書きます",
     );
-    return write("round");
+    try {
+      return await write("round");
+    } catch (retryError) {
+      // 書き直しも落ちたら、両方の誤りを残す（run の列で落ちた理由も、調べるときに要る）
+      throw new AggregateError(
+        [error, retryError],
+        "D1 に回の列を run でも round でも書けませんでした",
+      );
+    }
   }
 }

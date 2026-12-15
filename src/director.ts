@@ -208,7 +208,9 @@ type OutboxRecord =
   | {
       /**
        * `/fire` を 1 回呼んだ（やり直しも 1 回ずつ）。呼ぶ前に result を null で書き、結果を受けたら同じ id の行に書く。
-       * 結果が届かなかった（受け手が落ちた）試みは、null のまま残る
+       * 結果が届かなかった（受け手が落ちた）試みは、null のまま残る。
+       * at は、呼ぶ前は始めてよいと決めた時刻、結果を受けたら受け手が /fire を呼んだ時刻（D1 の called_at を書き直す。
+       * runs.fired_at と queries/rebuild-runs.sql の fired_at が同じ値になるように。Issue #96）
        */
       kind: "fire-attempt";
       id: string;
@@ -1862,7 +1864,8 @@ export class Director extends DurableObject<Env> {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET
            result = excluded.result, http_status = excluded.http_status,
-           retry_after_seconds = excluded.retry_after_seconds, session_id = excluded.session_id
+           retry_after_seconds = excluded.retry_after_seconds, session_id = excluded.session_id,
+           called_at = excluded.called_at
          WHERE excluded.result IS NOT NULL`,
       ).bind(
         record.id,
