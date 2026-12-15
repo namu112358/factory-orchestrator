@@ -66,7 +66,8 @@ describe("refine:auto から実装まで", () => {
     await f.pump();
     expect(f.github.labelsOf(5001)).toEqual([REFINE_LABEL, "status:in-progress"]);
 
-    await f.advance(20 * MIN);
+    // 整えの Routine が、生存を知らせながら作業する
+    await f.advanceWorking(f.now + 20 * MIN, [[5001, 1]]);
     expect(await f.done(5001, 1, "refined", refine.token as string)).toBe(200);
     // 整えの枠が空いたので、関門がすぐに実装の回 2 を通す
     expect(await f.stateOf(5001)).toMatchObject({

@@ -245,7 +245,7 @@ describe("3. 起動したのに着手しない（/claim が来ない）", () => 
 });
 
 describe("4. 着手した後に黙る（heartbeat も /done も来ない）", () => {
-  it("heartbeat が来ている間は延び、黙ってから 3 時間で期限切れ。前の回の遅い heartbeat・/done は断る", async () => {
+  it("heartbeat が来ている間は延び、黙ってから AI の番の期限で切れる。前の回の遅い heartbeat・/done は断る", async () => {
     const f = await Factory.create("live");
     await f.webhook(issueLabel(401, "status:ready", T0));
     await f.pump();
@@ -255,12 +255,13 @@ describe("4. 着手した後に黙る（heartbeat も /done も来ない）", ()
     const claimedAt = f.now;
     expect((await f.stateOf(401))?.deadline).toBe(claimedAt + AI_DEADLINE_MS);
 
-    // 1 時間ごとに heartbeat。最初の期限（着手から 3 時間）を過ぎても切れない
-    for (const hour of [1, 2, 3, 4]) {
-      await f.advanceTo(claimedAt + hour * HOUR);
+    // 期限の半分ごとに heartbeat。最初の期限（着手から AI_DEADLINE_MS）を過ぎても切れない
+    const step = AI_DEADLINE_MS / 2;
+    for (const n of [1, 2, 3, 4]) {
+      await f.advanceTo(claimedAt + n * step);
       expect(await f.heartbeat(401, 1, "session-a")).toBe(200);
     }
-    const lastBeat = claimedAt + 4 * HOUR;
+    const lastBeat = claimedAt + 4 * step;
     expect(await f.stateOf(401)).toMatchObject({
       turn: "ai",
       run: 1,
@@ -273,7 +274,7 @@ describe("4. 着手した後に黙る（heartbeat も /done も来ない）", ()
       expired: 0,
     });
 
-    // 黙る: 最後の heartbeat から 3 時間で切れ、回を上げて出し直す
+    // 黙る: 最後の heartbeat から AI_DEADLINE_MS で切れ、回を上げて出し直す
     await f.advanceTo(lastBeat + AI_DEADLINE_MS - 1);
     expect((await f.stateOf(401))?.run).toBe(1);
     await f.advanceTo(lastBeat + AI_DEADLINE_MS);
@@ -346,11 +347,19 @@ describe("5. Webhook を落とす", () => {
     const won = await f.claim(511, 1);
     for (const issue of [512, 513]) expect((await f.claim(issue, 1)).claimed).toBe(true);
     await f.pump();
-    await f.advance(10 * MIN);
+    // 着手した 3 つは、作業中に生存を知らせる（AI の番の期限より長く待っても、期限切れにしない）
+    await f.advanceWorking(f.now + 10 * MIN, [
+      [511, 1],
+      [512, 1],
+      [513, 1],
+    ]);
     await f.webhook(pullRequest(511, 91, f.now, "opened"));
     expect(await f.done(511, 1, "pr-created", won.token!)).toBe(200);
     expect((await f.stateOf(511))?.turn).toBe("outside");
-    await f.advance(10 * MIN);
+    await f.advanceWorking(f.now + 10 * MIN, [
+      [512, 1],
+      [513, 1],
+    ]);
     f.github.pulls.push({
       number: 91,
       ref: "claude/issue-511",
@@ -362,7 +371,10 @@ describe("5. Webhook を落とす", () => {
     f.github.close(511);
     expect((await f.stateOf(514))?.turn, "まだ枠が空かない").toBe("waiting");
 
-    await f.advanceTo(Math.ceil(f.now / HOUR) * HOUR);
+    await f.advanceWorking(Math.ceil(f.now / HOUR) * HOUR, [
+      [512, 1],
+      [513, 1],
+    ]);
     const result = await f.cron();
     expect(result.findings.filter((x) => x.kind === "fix").map((x) => [x.issue, x.reason])).toEqual(
       [[511, "merged"]],
@@ -968,7 +980,7 @@ describe("レビューで直したこと（Issue #13 の PR）", () => {
     expect((await f.claim(1313, 1, "sess-1313-a")).claimed).toBe(true);
     const claimedAt = f.now;
 
-    await f.advanceTo(claimedAt + 2 * HOUR);
+    await f.advanceTo(claimedAt + AI_DEADLINE_MS / 2);
     expect(await f.toolResult("sess-unknown"), "知らないセッションの記録も受ける").toBe(200);
     expect((await f.stateOf(1313))?.deadline, "知らないセッションでは延びない").toBe(
       claimedAt + AI_DEADLINE_MS,
@@ -980,6 +992,25 @@ describe("レビューで直したこと（Issue #13 の PR）", () => {
       run: 1,
       stalled: 0,
     });
+
+    // 道具を使わずに考えている間も、API の呼び出しの記録で延びる（#48）
+    expect(await f.toolResult("sess-1313-a", "api_request")).toBe(200);
+    const thinking = f.now;
+    expect((await f.stateOf(1313))?.deadline).toBe(thinking + AI_DEADLINE_MS);
+    await f.advanceTo(thinking + AI_DEADLINE_MS - 1);
+    expect((await f.stateOf(1313))?.run, "延びた期限の前は切れない").toBe(1);
+    await f.advanceTo(thinking + AI_DEADLINE_MS);
+    expect(await f.stateOf(1313), "黙れば短い期限で切れ、出し直す").toMatchObject({
+      run: 2,
+      claimed: false,
+      stalled: 1,
+    });
+
+    // 期限切れの回のセッションが後から動き出しても、回が古いので受け流す（延ばさない）
+    const deadline = (await f.stateOf(1313))?.deadline;
+    expect(await f.toolResult("sess-1313-a", "api_request")).toBe(200);
+    expect(await f.toolResult("sess-1313-a")).toBe(200);
+    expect(await f.stateOf(1313)).toMatchObject({ run: 2, claimed: false, deadline });
   });
 
   it("フックの知らせに Issue と回が無くても、/claim で名乗ったセッションなら延ばす。出し直した後の前の回のセッションでは延ばさない", async () => {
@@ -989,12 +1020,12 @@ describe("レビューで直したこと（Issue #13 の PR）", () => {
     await f.advance(MIN);
     expect((await f.claim(1314, 1, "sess-1314-a")).claimed).toBe(true);
     const claimedAt = f.now;
-    await f.advanceTo(claimedAt + HOUR);
+    await f.advanceTo(claimedAt + AI_DEADLINE_MS / 2);
     expect(await f.heartbeat(null, null, "sess-1314-a")).toBe(200);
     expect((await f.stateOf(1314))?.deadline).toBe(f.now + AI_DEADLINE_MS);
 
     // 黙って出し直し（回 2）。前の回のセッションの知らせでは延ばさない
-    await f.advanceTo(claimedAt + HOUR + AI_DEADLINE_MS);
+    await f.advanceTo(claimedAt + AI_DEADLINE_MS / 2 + AI_DEADLINE_MS);
     expect(await f.stateOf(1314)).toMatchObject({ run: 2, claimed: false });
     const deadline = (await f.stateOf(1314))?.deadline;
     expect(await f.heartbeat(null, null, "sess-1314-a")).toBe(200);

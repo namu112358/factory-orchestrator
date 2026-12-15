@@ -37,7 +37,7 @@ describe("番の移り（表の行ごと）", () => {
     assert.deepEqual(r.actions, [], "写すものは無い");
   });
 
-  it("Routine が回を取った: AI の番のまま 3 時間の期限にし、status:in-progress を写す", () => {
+  it("Routine が回を取った: AI の番のまま AI の番の期限（20 分）にし、status:in-progress を写す", () => {
     const r = decide(starting(), { type: "claim", run: 1, at: T + 5 * MIN });
     assert.equal(r.accepted, true);
     assert.equal(r.state.turn, "ai");
@@ -53,10 +53,10 @@ describe("番の移り（表の行ごと）", () => {
     ]);
   });
 
-  it("知らせ（生存）が届いた: AI の番の期限を、届いた時刻から 3 時間に延ばす", () => {
-    const r = decide(working(), { type: "heartbeat", run: 1, at: T + 60 * MIN });
+  it("知らせ（生存）が届いた: AI の番の期限を、届いた時刻から AI の番の期限（20 分）に延ばす", () => {
+    const r = decide(working(), { type: "heartbeat", run: 1, at: T + 10 * MIN });
     assert.equal(r.accepted, true);
-    assert.equal(r.state.deadline, T + 60 * MIN + AI_DEADLINE_MS);
+    assert.equal(r.state.deadline, T + 10 * MIN + AI_DEADLINE_MS);
     assert.deepEqual(r.actions, []);
     const late = decide(working(), { type: "heartbeat", run: 1, at: T - 60 * MIN });
     assert.equal(late.accepted, false, "遅れて届いた古い知らせでは、期限を縮めない");

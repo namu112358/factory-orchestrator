@@ -138,8 +138,8 @@ ORDER BY c.issue, c.run, e.name;
 
 ## 5. 気を付けること
 
-- **生存の知らせは、セッションの ID で回に結びます。** Routine では、起動ごとの Issue と回を、OpenTelemetry の属性（`factory.issue`・`factory.round`）にもフックの環境変数（`FACTORY_ISSUE`・`FACTORY_ROUND`）にも置けません。そこで受け口は、道具の記録（`claude_code.tool_result`）とフックの `alive` について、セッションの ID から「今その回を取っているセッションか」を指揮に聞き、その回の生存にします（`/claim` で `session_id` を名乗ったセッションだけ）。
-- **`/claim` で `session_id` を名乗れないと、生存が届きません。** その場合、作業中でも、回を取ってから 3 時間で期限切れになり、回を上げて出し直します（前の回のセッションは動き続けるので、2 つが並ぶことがある。前の回の `/done` は 409 で断る）。着手した後に黙った期限切れが 2 回続くと、人の番になります。試しの Issue で、`routine_claims.session_id` に値が入り、作業中に `GET /state` の期限が延びることを確かめます。
+- **生存の知らせは、セッションの ID で回に結びます。** Routine では、起動ごとの Issue と回を、OpenTelemetry の属性（`factory.issue`・`factory.round`）にもフックの環境変数（`FACTORY_ISSUE`・`FACTORY_ROUND`）にも置けません。そこで受け口は、道具の結果と API の呼び出しの記録（`claude_code.tool_result`・`claude_code.api_request`。#48）とフックの `alive` について、セッションの ID から「今その回を取っているセッションか」を指揮に聞き、その回の生存にします（`/claim` で `session_id` を名乗ったセッションだけ）。
+- **`/claim` で `session_id` を名乗れないと、生存が届きません。** その場合、作業中でも、回を取ってから 20 分（`AI_DEADLINE_MS`）で期限切れになり、回を上げて出し直します（前の回のセッションは動き続けるので、2 つが並ぶことがある。前の回の `/done` は 409 で断る）。着手した後に黙った期限切れが 2 回続くと、人の番になります。試しの Issue で、`routine_claims.session_id` に値が入り、作業中に `GET /state` の期限が延びることを確かめます。
 - **起動を待つのは 1 時間までです。** `/fire` が 429・5xx を返し続けると、最初の試みから 1 時間で起動をあきらめ、人の番にします（`status:needs-human`）。
 
 ## 6. 止め方

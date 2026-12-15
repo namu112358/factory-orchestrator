@@ -169,6 +169,85 @@ describe("期限切れ（expire）", () => {
   });
 });
 
+describe("AI の番の期限と生存（#48）", () => {
+  const claimAt = T;
+  const claimed = () =>
+    decide(state({ turn: "ai", run: 1, claimed: false, deadline: T + START_DEADLINE_MS }), {
+      type: "claim",
+      run: 1,
+      at: claimAt,
+    }).state;
+
+  it("期限の長さは 20 分（目安の 15〜30 分の中。本物の記録の間隔から決めた）", () => {
+    assert.equal(AI_DEADLINE_MS, 20 * MIN);
+    assert.ok(AI_DEADLINE_MS >= 15 * MIN && AI_DEADLINE_MS <= 30 * MIN);
+  });
+
+  it("延びる: 生存が届くたびに、届いた時刻から AI_DEADLINE_MS に延び、期限の前は切れない", () => {
+    let s = claimed();
+    assert.equal(s.deadline, claimAt + AI_DEADLINE_MS);
+    // 期限の半分ごとに知らせる。最初の期限を過ぎても切れない
+    for (let at = claimAt + AI_DEADLINE_MS / 2; at <= claimAt + 3 * AI_DEADLINE_MS;) {
+      assert.equal(expire(s, at).accepted, false, "期限の前は切れない");
+      const r = decide(s, { type: "heartbeat", run: 1, at });
+      assert.equal(r.accepted, true);
+      assert.equal(r.state.deadline, at + AI_DEADLINE_MS);
+      s = r.state;
+      at += AI_DEADLINE_MS / 2;
+    }
+    assert.deepEqual([s.turn, s.run, s.stalled], ["ai", 1, 0]);
+  });
+
+  it("延びない: 古い知らせ・別の回・まだ取っていない回・ほかの番では、期限を変えない", () => {
+    const s = claimed();
+    const before = s.deadline;
+    assert.equal(before, claimAt + AI_DEADLINE_MS);
+    for (const [label, from, run, at] of [
+      ["今の期限より前に効く古い知らせ", s, 1, claimAt - MIN],
+      ["別の回（新しすぎる）", s, 2, claimAt + MIN],
+      ["別の回（古い）", s, 0, claimAt + MIN],
+      ["まだ取っていない回", state({ turn: "ai", run: 1, claimed: false, deadline: T }), 1, T],
+      ["外の番", state({ turn: "outside", run: 1, deadline: T }), 1, T + MIN],
+      ["人の番", state({ turn: "human", run: 1 }), 1, T + MIN],
+    ] as const) {
+      const r = decide(from, { type: "heartbeat", run, at });
+      assert.equal(r.accepted, false, label);
+      assert.equal(r.state.deadline, from.deadline, label);
+    }
+  });
+
+  it("短い期限での期限切れ: 最後の生存から AI_DEADLINE_MS で切れ、回を上げて出し直す", () => {
+    const lastBeat = claimAt + 7 * MIN;
+    const alive = decide(claimed(), { type: "heartbeat", run: 1, at: lastBeat }).state;
+    assert.equal(expire(alive, lastBeat + AI_DEADLINE_MS - 1).accepted, false);
+    const r = expire(alive, lastBeat + AI_DEADLINE_MS);
+    assert.equal(r.accepted, true);
+    assert.deepEqual(
+      [r.state.turn, r.state.run, r.state.claimed, r.state.stalled, r.state.deadline],
+      ["ai", 2, false, 1, lastBeat + AI_DEADLINE_MS + START_DEADLINE_MS],
+    );
+    assert.deepEqual(
+      r.actions.map((a) => a.type),
+      ["fire"],
+    );
+  });
+
+  it("古い回: 期限切れになった回が後から動き出しても、受け流す（延ばさない・取れない）", () => {
+    const lastBeat = claimAt + 3 * MIN;
+    const alive = decide(claimed(), { type: "heartbeat", run: 1, at: lastBeat }).state;
+    const reissued = expire(alive, lastBeat + AI_DEADLINE_MS).state;
+    const later = lastBeat + AI_DEADLINE_MS + MIN;
+    const beat = decide(reissued, { type: "heartbeat", run: 1, at: later });
+    assert.equal(beat.accepted, false, "前の回の生存では延ばさない");
+    assert.deepEqual(beat.state, reissued);
+    assert.equal(decide(reissued, { type: "claim", run: 1, at: later }).accepted, false);
+    // 前の回の /done が 409 になることは、Worker のテスト（chaos.test.ts の 4.）で確かめる
+    // 出し直した回は、取れば同じ短い期限で動く
+    const next = decide(reissued, { type: "claim", run: 2, at: later });
+    assert.equal(next.state.deadline, later + AI_DEADLINE_MS);
+  });
+});
+
 describe("次のアラームの時刻（nextAlarm）", () => {
   it("期限を持つ Issue のうち、いちばん近い期限を返す", () => {
     assert.equal(

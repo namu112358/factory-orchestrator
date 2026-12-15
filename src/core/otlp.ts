@@ -174,6 +174,14 @@ const NAME_IN_BODY = /^claude_code\.[a-z0-9_.]{1,100}$/;
 export const UNKNOWN_EVENT = "(unknown)";
 
 export const TOOL_RESULT = "claude_code.tool_result";
+export const API_REQUEST = "claude_code.api_request";
+
+/**
+ * 指揮への生存（heartbeat）にする記録の名前。道具の結果に加えて、API の呼び出しでも期限を延ばす
+ * （道具を使わずに長く考えている間に、期限が切れないようにする。#48）。
+ * スパン（otel_spans）は数えない（ログの記録だけで足りるかを先に測る）
+ */
+export const HEARTBEAT_EVENTS: ReadonlySet<string> = new Set([TOOL_RESULT, API_REQUEST]);
 
 type Json = Record<string, unknown>;
 
@@ -671,13 +679,13 @@ export function heartbeatDeliveryId(issue: number, run: number, receivedAt: numb
 }
 
 /**
- * 道具を使った記録のうち、Issue と回が無く、セッションの ID があるもの（受け口が指揮に聞いて回に結ぶ）。
+ * 生存にする記録（HEARTBEAT_EVENTS）のうち、Issue と回が無く、セッションの ID があるもの（受け口が指揮に聞いて回に結ぶ）。
  * 1 つの記録につき、聞く ID の並び（session.id、次に ccr.session.id）を返す。同じ並びは 1 つにまとめる。
  */
 export function sessionsToResolve(events: readonly OtelEvent[]): string[][] {
   const seen = new Map<string, string[]>();
   for (const e of events) {
-    if (e.name !== TOOL_RESULT || (e.issue !== null && e.round !== null)) continue;
+    if (!HEARTBEAT_EVENTS.has(e.name) || (e.issue !== null && e.round !== null)) continue;
     const ids = [e.sessionId, e.ccrSessionId].filter((id): id is string => id !== null);
     if (ids.length > 0) seen.set(ids.join("\n"), ids);
   }
@@ -688,8 +696,8 @@ export function sessionsToResolve(events: readonly OtelEvent[]): string[][] {
 export const HEARTBEAT_INTERVAL_MS = 60_000;
 
 /**
- * 道具を使った記録（claude_code.tool_result）のうち、Issue と回の分かるものを、指揮への生存（heartbeat）に直す。
- * 配送の ID は `otlp:<Issue>:<回>:<受けた分>` で、同じ分のものは 1 つにまとめる（受け箱が同じ ID の 2 回めを捨てるので、
+ * 生存にする記録（HEARTBEAT_EVENTS: claude_code.tool_result・claude_code.api_request）のうち、Issue と回の分かるものを、
+ * 指揮への生存（heartbeat）に直す。配送の ID は `otlp:<Issue>:<回>:<受けた分>` で、同じ分のものは 1 つにまとめる（受け箱が同じ ID の 2 回めを捨てるので、
  * 別々の送信でも 1 分に 1 回まで）。時刻は受けた時刻を使う（フックの知らせの生存と同じ）。
  */
 export function heartbeatsFrom(
@@ -698,7 +706,7 @@ export function heartbeatsFrom(
 ): { deliveryId: string; turn: IssueTurnEvent }[] {
   const seen = new Map<string, { deliveryId: string; turn: IssueTurnEvent }>();
   for (const e of events) {
-    if (e.name !== TOOL_RESULT || e.issue === null || e.round === null) continue;
+    if (!HEARTBEAT_EVENTS.has(e.name) || e.issue === null || e.round === null) continue;
     const deliveryId = heartbeatDeliveryId(e.issue, e.round, receivedAt);
     if (seen.has(deliveryId)) continue;
     seen.set(deliveryId, {
