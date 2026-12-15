@@ -1,5 +1,6 @@
 import { MAX_FIRE_WAIT_MS, OUTSIDE_DEADLINE_MS, START_DEADLINE_MS } from "./rules.ts";
 import { LABELS } from "./labels.ts";
+import { parsePreReview, type PreReview } from "./prereview.ts";
 import { changed, moved, NOT_PASSED, statusAction, toHuman, unchanged } from "./step.ts";
 import { decide } from "./turn.ts";
 import type { IssueState, Job, StatusLabel, Step } from "./types.ts";
@@ -49,8 +50,16 @@ export type ClaimInput = { issue: number; run: number; sessionId?: string };
 /** セッションの ID の形（英数字と `_`・`-`・`.`・`:`。200 文字まで） */
 export const SESSION_ID = /^[A-Za-z0-9_.:-]{1,200}$/;
 
-/** `/done` の本文（合言葉はヘッダで受ける） */
-export type DoneInput = { issue: number; run: number; outcome: DoneOutcome };
+/**
+ * `/done` の本文（合言葉はヘッダで受ける）。prereview は任意（push の前のレビューの結果。Issue #68。形の合う項目だけ）。
+ * 無い・合う項目が 1 つも無いときは、キーごと持たない
+ */
+export type DoneInput = {
+  issue: number;
+  run: number;
+  outcome: DoneOutcome;
+  prereview?: PreReview;
+};
 
 const positiveInt = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v >= 1;
@@ -70,14 +79,19 @@ export function parseClaimInput(input: unknown): ClaimInput | null {
   return { issue: r.issue, run: r.run, sessionId };
 }
 
-/** `/done` の本文を確かめる。終わり方は DONE_OUTCOMES のどれか。形が合わなければ null */
+/**
+ * `/done` の本文を確かめる。終わり方は DONE_OUTCOMES のどれか。形が合わなければ null。
+ * prereview（任意）は形の合う項目だけを拾い、合わない値は捨てる（prereview の形で `/done` を断らない）
+ */
 export function parseDoneInput(input: unknown): DoneInput | null {
   const r = asRecord(input);
   const outcome = r?.outcome;
   if (!r || !positiveInt(r.issue) || !positiveInt(r.run) || typeof outcome !== "string")
     return null;
   if (!(DONE_OUTCOMES as readonly string[]).includes(outcome)) return null;
-  return { issue: r.issue, run: r.run, outcome: outcome as DoneOutcome };
+  const done: DoneInput = { issue: r.issue, run: r.run, outcome: outcome as DoneOutcome };
+  const prereview = parsePreReview(r.prereview);
+  return prereview ? { ...done, prereview } : done;
 }
 
 /** 今の回の仕事。AI の番は台帳の次の仕事（整え・実装・直し）、外の番はレビューの起こし直し。ほかの番には、Routine の仕事が無い */
