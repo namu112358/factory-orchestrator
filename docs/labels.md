@@ -22,9 +22,12 @@ PoC のラベルを、本番のリポジトリの新しいラベルの組にそ�
   - 整えの途中なら、整えの待ち（係が `refine` を付け直す）。
   - 実装・直しの途中なら、その続きの待ち（係が `status:ready` を付ける）。`implement:auto` が無い・`implement:interactive` があるときは戻さない。直しの途中（外の番から人の番になったとき）は、新しい PR を作らず、今ある PR の直し（`fix`）として起動する。PR が閉じて人の番になったときだけ、実装からやり直す。
   - 外すときに `refine` が付いていれば、整えからやり直す。
+  - 外すときに着手の合図（`status:ready` と `implement:auto`）がそろっていれば、整えの途中でも実装の待ちにする（合図と `needs:*` の外しの、どちらが先でも同じ結果）。
+  - 着手したことのある Issue では、外すときに `status:ready` の有無は見ない（係が人の番にするときに `status:ready` を外しているため）。AI に任せるかは `implement:auto` の有無で決める。人が `status:ready` を外して止めた Issue でも、後で `needs:*` を付けて外せば、それを「続けてよい」の合図として係が戻す。
+  - 直しの待ち・人の番（前の仕事が `fix`）の間に PR が閉じたら、仕事を `implement` に替える（閉じた PR に直しを起動しない）。閉じた Webhook を落としても、毎時の突き合わせが直す（開いた PR が無く、マージされずに閉じた PR があるとき）。
   - 直しの途中で人の番になった Issue に、人が着手の合図をそろえ直したとき（`needs:*` を外した Webhook を落とした後など）も、実装ではなく直しの待ちにする（2 つめの PR を作らない）。
 - 整える仕事は、終わり方で `refined`（`implement:auto` を勧める）か `refined-interactive`（`implement:interactive` にする）を返す。線の引き方は [jobs/refine.md](jobs/refine.md)。
-- 係が写す「番のラベル」（`refine`・`status:ready`・`status:in-progress`・`needs:answer`・`needs:help`）は、いつも 1 つだけにする（付ける 1 つのほかを外す）。写すときは、付けるのが先、外すのが後（外した瞬間に人の番のラベルが無くなると、人が外したと読まれるため）。`implement:*` は、係は付けるだけで外さない。
+- 係が写す「番のラベル」（`refine`・`status:ready`・`status:in-progress`・`needs:answer`・`needs:help`）は、いつも 1 つだけにする（付ける 1 つのほかを外す）。写すときは、付けるのが先、外すのが後（外した瞬間に人の番のラベルが無くなると、人が外したと読まれるため）。外すのは、付けた後の答えでまだ付いているものだけ（外す一覧は旧ラベルを含めて 7 つまであり、1 つずつ呼ぶと書く手の印の期限を超えうるため）。`implement:*` は、係は付けるだけで外さない。
 - 旧ラベル（`refine:auto`・`status:blocked-question`・`status:needs-human`）は、読むときだけ新しいラベルと同じに扱い、係は新しいラベルだけを書く。開いている Issue に残った旧ラベルは、毎時の突き合わせが新しいラベルに写す（番に合わない旧ラベルは外すだけ）。
 
 本番と違えたままにする所:
@@ -54,7 +57,7 @@ gh api "repos/$REPO/labels" -f name='status:in-progress' -f color='fbca04' -f de
 gh api -X PATCH "repos/$REPO/labels/status%3Aready" -f color='0e8a16' -f description='整った（着手してよい条件を満たした）'
 ```
 
-デプロイの前に、`status:ready` だけで待っている Issue に `implement:auto` を付けておきます（付けないと、デプロイ後の毎時の突き合わせが人の番に戻す。`docs/runbook-live.md`）。
+デプロイの前に、`status:ready` だけで待っている Issue に `implement:auto` を付けておきます（付けないと、デプロイ後の毎時の突き合わせが人の番に戻す。`docs/runbook-live.md`）。AI の番・外の番にいる Issue も、後で人の番になってから `needs:*` を外して戻すには `implement:auto` が要るので、AI に続けさせたい Issue には付けておきます。
 
 旧ラベルは、開いている Issue から無くなった（毎時の突き合わせが写し終えた）後に、人が消します。
 

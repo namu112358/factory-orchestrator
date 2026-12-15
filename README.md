@@ -160,7 +160,7 @@ AI の番・外の番は、GitHub の姿だけを根拠に巻き戻しません�
 
 `"live"` のときの「ラベルを写す」は、写しのキュー（`routines-metrics-github-sync`）に `{ "issue": 7, "add": [...], "remove": [...], "seq": 3 }` を入れます。受け手（`handleGithubSyncBatch`）は、GitHub の REST API で外してから付けます（`DELETE /repos/{owner}/{repo}/issues/{n}/labels/{name}` → `POST /repos/{owner}/{repo}/issues/{n}/labels`）。
 
-- 写しは、いつも「この Issue の番のラベルはこれ 1 つ」という形です（付ける 1 つのほかの `refine`・`status:ready`・`status:in-progress`・`needs:answer`・`needs:help` と旧ラベルを、すべて外す。`src/core/step.ts` の `statusAction`。整え終えたときだけ `implement:auto`・`implement:interactive` も一緒に付ける。`implement:*` は外さない）。だから、いちばん新しい写しだけを書けば足ります。付けるのが先、外すのが後です（Issue #66。外した瞬間に人の番のラベルが無くなると、`GITHUB_WRITE_LOGIN` が空のときに、人が外したと読まれるため）。
+- 写しは、いつも「この Issue の番のラベルはこれ 1 つ」という形です（付ける 1 つのほかの `refine`・`status:ready`・`status:in-progress`・`needs:answer`・`needs:help` と旧ラベルを、すべて外す。`src/core/step.ts` の `statusAction`。整え終えたときだけ `implement:auto`・`implement:interactive` も一緒に付ける。`implement:*` は外さない）。だから、いちばん新しい写しだけを書けば足ります。付けるのが先、外すのが後です（Issue #66。外した瞬間に人の番のラベルが無くなると、`GITHUB_WRITE_LOGIN` が空のときに、人が外したと読まれるため）。外すのは、付けた後の答え（POST が返すラベルの一覧）でまだ付いているものだけです。
 - `seq` は、指揮が Issue ごとに付ける写しの番号です。受け手は書く前に指揮に聞き（`beginLabel`）、もっと新しい写しがある・もう書いた写し・今の番に合わない写し（例: 人の番の写しが遅れている間に、人が付け直して AI の番になった）は捨てます（`src/core/run.ts` の `labelFits`）。同じ Issue の別の写しを書いている間（3 分）は、後で受け直します。書き終えたら（書けなくても）指揮に知らせます（`endLabel`）。5xx で遅れた古い写しが、新しい写しの後に GitHub を上書きすることはありません。
 
 - 外すときの 404（もう付いていない）は成功に数え、付けるのは付いていても同じ結果なので、同じ写しを 2 回受けても結果は同じです。

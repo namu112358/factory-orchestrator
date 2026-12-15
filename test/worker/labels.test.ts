@@ -301,6 +301,24 @@ describe("人の番の出口: 人が needs:* を外すと、前の仕事の待�
     expect(firedJobs(f, 6657).at(-1)?.job).toBe("implement");
   });
 
+  it("直しの待ちの間に人が PR を閉じたら、閉じた PR に直しを起動せず、実装の回を起動する", async () => {
+    const f = await Factory.create("live");
+    await opened(f, 6658);
+    await f.advance(31 * MIN);
+    await f.advance(31 * MIN);
+    expect(await f.stateOf(6658)).toMatchObject({ turn: "human", work: "fix" });
+    await f.pump();
+    // 枠を埋めて、needs:help を外した 6658 を直しの待ちにする
+    for (let i = 0; i < 3; i++) {
+      await human(f, 6690 + i, "implement:auto");
+      await human(f, 6690 + i, "status:ready");
+    }
+    await human(f, 6658, "needs:help", "unlabeled");
+    expect(await f.stateOf(6658)).toMatchObject({ turn: "waiting", work: "fix" });
+    await f.webhook(pullRequest(6658, prOf(6658), f.now, "closed"));
+    expect(await f.stateOf(6658)).toMatchObject({ turn: "waiting", work: "implement" });
+  });
+
   it("外の番の期限切れが続いて needs:help になったときも、外すと直しとして起動する", async () => {
     const f = await Factory.create("live");
     await opened(f, 6656);

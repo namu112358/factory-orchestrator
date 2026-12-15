@@ -6,6 +6,7 @@ import {
   graphqlError,
   isFireRequest,
   isLabelSync,
+  labelNames,
   isReadyRequest,
   MARK_READY_MUTATION,
   markedReady,
@@ -489,9 +490,15 @@ async function syncLabels(
   const base = `${env.GITHUB_API_URL || "https://api.github.com"}/repos/${env.GITHUB_REPOSITORY}/issues/${sync.issue}/labels`;
   const headers = githubHeaders(token);
   let httpStatus: number | null = null;
+  // 付けた後に Issue に付いているラベル（POST の答え）。読めなければ null（外す一覧を絞らない）
+  let present: string[] | null = null;
   const call = async (url: string, init: RequestInit, removing: boolean) => {
     const response = await d.fetch(url, { ...init, signal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
-    await response.body?.cancel();
+    if (!removing && response.ok) {
+      present = labelNames(await response.json().catch(() => null));
+    } else {
+      await response.body?.cancel();
+    }
     // 外すラベルが無い 404 は成功に数えるので、残す状態は前の呼び出し（付けたとき）のものにする
     if (!(removing && response.status === 404) || httpStatus === null) httpStatus = response.status;
     const h = response.headers;
@@ -526,7 +533,9 @@ async function syncLabels(
     );
     if (verdict.kind !== "ok") return done(verdict);
   }
-  for (const label of sync.remove) {
+  // 外すのは、付けた後にまだ付いているものだけ（外す一覧は旧ラベルを含めて 7 つまであり、1 つずつ呼ぶと書く手の印の期限を超えうる）
+  const remove = present === null ? sync.remove : sync.remove.filter((l) => present?.includes(l));
+  for (const label of remove) {
     const verdict = await call(
       `${base}/${encodeURIComponent(label)}`,
       { method: "DELETE", headers },

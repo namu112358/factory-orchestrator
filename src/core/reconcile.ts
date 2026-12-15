@@ -218,6 +218,12 @@ function judge(
   const f = labelFlags(view.labels);
   const go = startSignal(f);
   const openPrs = prs.filter((p) => p.open);
+  // 前の仕事・次の仕事が直し（fix）の人の番・待ちの番で、開いた PR が無く、マージされずに閉じた PR がある → pr-closed
+  // （PR が閉じた Webhook を落とした。閉じた PR に直しを起動しないよう、仕事を implement に替える）
+  const idle = (state.turn === "human" && state.deadline === null) || state.turn === "waiting";
+  if (idle && state.work === "fix" && openPrs.length === 0 && prs.some((p) => !p.merged)) {
+    return fix(state, "pr-closed", { type: "pr-closed", at });
+  }
   switch (state.turn) {
     case "waiting":
       if (f.answer) return fix(state, "blocked", { type: "blocked", at });
@@ -289,6 +295,8 @@ function judge(
  * - 整えが止まった後の人の番（前の仕事が整え）で、refine があり、status:ready・人の番のラベル・開いた PR が無く、
  *   指揮のいちばん新しい写しを GitHub を読む前に書き終えている → refine-again
  *   （人が質問に答えて refine を付け直した。書き終える前は記録 refine-after-start だけ）
+ * - 前の仕事・次の仕事が直し（fix）の人の番・待ちの番で、開いた PR が無く、マージされずに閉じた PR がある → pr-closed
+ *   （仕事を implement に替える。閉じた PR に直しを起動しない）
  * 人が needs:* を外したこと（resume）は直さない（人の番のまま。外したことを、ラベルの今の姿だけからは見分けられない）。
  * AI の番・外の番は、GitHub の姿だけを根拠に巻き戻さない（指揮のほうが新しいことがある。影の間はラベルを写さないので、
  * ラベルが指揮の番に追いつかないこともある）。食い違いは記録だけにする。

@@ -360,6 +360,15 @@ describe("GitHub への写し", () => {
       "付けるのが先",
     ).toEqual(["POST", "DELETE"]);
 
+    // 付けた後にもう付いていないラベルは、外しに行かない（POST の答えで絞る）
+    github.calls.length = 0;
+    const wide: LabelSync = { ...sync, remove: ["status:ready", "needs:help", "refine"], seq: 2 };
+    await labelBatch(github, [wide]);
+    expect(
+      github.calls.map((c) => c.method),
+      "付いていないものは DELETE しない",
+    ).toEqual(["POST"]);
+
     const second = await labelBatch(github, [sync, sync]);
     expect(second.explicitAcks, "外すラベルが無い 404 も成功").toEqual(second.ids);
     expect(github.labelsOf(3001)).toEqual(["status:in-progress", "type:feature"]);

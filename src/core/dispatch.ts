@@ -152,6 +152,16 @@ export function writeResult(
   return detail;
 }
 
+/**
+ * `POST /repos/{owner}/{repo}/issues/{n}/labels` の答え（付けた後に Issue に付いているラベルの配列）から、ラベルの名前を取り出す。
+ * 配列でない・名前の無い行があるときは null（読めないので、外す一覧を絞らない）
+ */
+export function labelNames(body: unknown): string[] | null {
+  if (!Array.isArray(body)) return null;
+  const names = body.map((row) => asRecord(row)?.name);
+  return names.every((n): n is string => typeof n === "string") ? names : null;
+}
+
 /** キューから受けた中身が、ラベルの写しの形か */
 export function isLabelSync(v: unknown): v is LabelSync {
   const r = asRecord(v);
