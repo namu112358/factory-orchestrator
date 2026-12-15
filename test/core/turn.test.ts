@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { AI_DEADLINE_MS, FIX_DEADLINE_MS, OUTSIDE_DEADLINE_MS } from "../../src/core/rules.ts";
+import { expire } from "../../src/core/deadline.ts";
+import { openSlots } from "../../src/core/gate.ts";
+import {
+  AI_DEADLINE_MS,
+  FIX_DEADLINE_MS,
+  OUTSIDE_DEADLINE_MS,
+  WIP_LIMIT,
+} from "../../src/core/rules.ts";
 import { decide, initialState } from "../../src/core/turn.ts";
 import type { IssueState, TurnEvent } from "../../src/core/types.ts";
 
@@ -263,6 +270,63 @@ describe("表に無い場面は、人の番にするか、何もしない", () =
     const r = decide(outside({ expired: 1 }), { type: "pr-ready", at: T + 40 * MIN });
     assert.equal(r.state.expired, 1);
     assert.equal(r.state.deadline, T + 40 * MIN + OUTSIDE_DEADLINE_MS);
+  });
+});
+
+describe("PR の出来事で外の番に移るのは、AI の番と外の番からだけ", () => {
+  const prEvents = ["pr-opened", "pr-ready"] as const;
+
+  for (const type of prEvents) {
+    it(`待ちの番に ${type} が届いても、番を変えない（関門を通らずに枠を使わない）`, () => {
+      const waiting = state({ turn: "waiting", waitingSince: T });
+      const r = decide(waiting, { type, at: T + MIN });
+      assert.equal(r.accepted, false);
+      assert.deepEqual(r.state, waiting);
+      assert.deepEqual(r.actions, []);
+    });
+
+    it(`人の番に遅れて ${type} が届いても、番を変えない（人が決める前に動かない）`, () => {
+      const needsHuman = state({ turn: "human", run: 2, expired: 2 });
+      const blocked = decide(working(), { type: "blocked", at: T }).state;
+      const humanCheck = decide(outside(), {
+        type: "review-passed",
+        humanCheck: true,
+        at: T,
+      }).state;
+      for (const s of [needsHuman, blocked, humanCheck]) {
+        assert.equal(s.turn, "human");
+        const r = decide(s, { type, at: T + 10 * MIN });
+        assert.equal(r.accepted, false);
+        assert.deepEqual(r.state, s);
+        assert.deepEqual(r.actions, []);
+      }
+    });
+
+    it(`直し待ちに ${type} が届いても、番も期限も変えず、期限が切れたら status:needs-human を写す`, () => {
+      const r = decide(fixWait(), { type, at: T + 10 * MIN });
+      assert.equal(r.accepted, false);
+      assert.deepEqual(r.state, fixWait());
+      const late = expire(r.state, T + FIX_DEADLINE_MS);
+      assert.deepEqual(late.actions, [
+        { type: "label", issue: 7, add: ["status:needs-human"], remove: [] },
+      ]);
+    });
+  }
+
+  it("枠が埋まっているときに、待ちの番の Issue に PR の出来事が届いても、上限を超えない", () => {
+    const full = [
+      state({ issue: 1, turn: "ai", run: 1, claimed: true, deadline: T + AI_DEADLINE_MS }),
+      state({ issue: 2, turn: "ai", run: 1, claimed: true, deadline: T + AI_DEADLINE_MS }),
+      state({ issue: 3, turn: "outside", run: 1, deadline: T + OUTSIDE_DEADLINE_MS }),
+      state({ issue: 4, turn: "waiting", waitingSince: T }),
+    ];
+    assert.equal(openSlots(full), 0);
+    for (const type of prEvents) {
+      const after = full.map((s) => (s.issue === 4 ? decide(s, { type, at: T + MIN }).state : s));
+      const busy = after.filter((s) => s.turn === "ai" || s.turn === "outside").length;
+      assert.equal(busy, WIP_LIMIT, type);
+      assert.equal(after[3]?.turn, "waiting", type);
+    }
   });
 });
 

@@ -52,7 +52,13 @@ function onHeartbeat(state: IssueState, event: EventOf<"heartbeat">): Step {
   return changed(state, { deadline });
 }
 
+/**
+ * PR ができた・Ready にした: 外の番にする。外の番に移るのは、AI の番と外の番からだけ。
+ * 待ちの番から移すと、関門を通らずに枠を使い、上限を超える。人の番（直し待ちを含む）から移すと、人が決める前に動く。
+ * どちらも番を変えない（直し待ちの期限も残し、切れたら status:needs-human を写す）。
+ */
 function onPr(state: IssueState, event: { at: number }): Step {
+  if (state.turn !== "ai" && state.turn !== "outside") return unchanged(state);
   return moved(state, {
     turn: "outside",
     deadline: event.at + OUTSIDE_DEADLINE_MS,

@@ -20,5 +20,5 @@ export const WIP_LIMIT = 3;
 /** この回数だけ期限切れが続いたら、人の番にする */
 export const MAX_EXPIRED = 2;
 
-/** 止まるときに外すラベル（.claude/routines/README.md の「止まるとき」） */
+/** 止まるときに外すラベル（元の PoC の手順書 https://github.com/namu112358/poc-software-factory-20261112/blob/main/.claude/routines/README.md の「止まるとき」） */
 export const STOP_REMOVE_LABELS: readonly StatusLabel[] = ["status:ready", "status:in-progress"];
