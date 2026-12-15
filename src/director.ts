@@ -154,6 +154,8 @@ type OutboxRecord =
       run: number;
       job: Job | null;
       claimed: boolean;
+      /** 呼んだセッションが名乗った ID（無ければ null） */
+      sessionId?: string | null;
       at: number;
     }
   | {
@@ -593,9 +595,11 @@ export class Director extends DurableObject<Env> {
       this.enqueue({
         kind: "claim",
         id: crypto.randomUUID(),
-        ...input,
+        issue: input.issue,
+        run: input.run,
         job: r.claimed ? r.job : null,
         claimed: r.claimed,
+        sessionId: input.sessionId ?? null,
         at: now,
       });
       return r;
@@ -959,10 +963,18 @@ export class Director extends DurableObject<Env> {
     }
     if (record.kind === "claim") {
       return this.env.DB.prepare(
-        `INSERT INTO routine_claims (id, issue, run, job, claimed, received_at)
-         VALUES (?, ?, ?, ?, ?, ?)
+        `INSERT INTO routine_claims (id, issue, run, job, claimed, session_id, received_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO NOTHING`,
-      ).bind(record.id, record.issue, record.run, record.job, record.claimed ? 1 : 0, record.at);
+      ).bind(
+        record.id,
+        record.issue,
+        record.run,
+        record.job,
+        record.claimed ? 1 : 0,
+        record.sessionId ?? null,
+        record.at,
+      );
     }
     if (record.kind === "done") {
       return this.env.DB.prepare(

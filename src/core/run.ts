@@ -8,8 +8,11 @@ export type DoneOutcome = "pr-created" | "blocked" | "failed";
 
 export const DONE_OUTCOMES: readonly DoneOutcome[] = ["pr-created", "blocked", "failed"];
 
-/** `/claim` の本文 */
-export type ClaimInput = { issue: number; run: number };
+/** `/claim` の本文。sessionId は任意（Routine のセッションの ID。OpenTelemetry の記録を回に結ぶ） */
+export type ClaimInput = { issue: number; run: number; sessionId?: string };
+
+/** セッションの ID の形（英数字と `_`・`-`・`.`・`:`。200 文字まで） */
+const SESSION_ID = /^[A-Za-z0-9_.:-]{1,200}$/;
 
 /** `/done` の本文（合言葉はヘッダで受ける） */
 export type DoneInput = { issue: number; run: number; outcome: DoneOutcome };
@@ -22,20 +25,24 @@ const asRecord = (input: unknown): Record<string, unknown> | null =>
     ? (input as Record<string, unknown>)
     : null;
 
-/** `/claim` の本文を確かめる。Issue と回は 1 以上の整数。形が合わなければ null */
+/** `/claim` の本文を確かめる。Issue と回は 1 以上の整数。session_id は任意で、あれば SESSION_ID の形。形が合わなければ null */
 export function parseClaimInput(input: unknown): ClaimInput | null {
   const r = asRecord(input);
   if (!r || !positiveInt(r.issue) || !positiveInt(r.run)) return null;
-  return { issue: r.issue, run: r.run };
+  const sessionId = r.session_id;
+  if (sessionId === undefined) return { issue: r.issue, run: r.run };
+  if (typeof sessionId !== "string" || !SESSION_ID.test(sessionId)) return null;
+  return { issue: r.issue, run: r.run, sessionId };
 }
 
 /** `/done` の本文を確かめる。終わり方は DONE_OUTCOMES のどれか。形が合わなければ null */
 export function parseDoneInput(input: unknown): DoneInput | null {
-  const claim = parseClaimInput(input);
-  const outcome = asRecord(input)?.outcome;
-  if (!claim || typeof outcome !== "string") return null;
+  const r = asRecord(input);
+  const outcome = r?.outcome;
+  if (!r || !positiveInt(r.issue) || !positiveInt(r.run) || typeof outcome !== "string")
+    return null;
   if (!(DONE_OUTCOMES as readonly string[]).includes(outcome)) return null;
-  return { ...claim, outcome: outcome as DoneOutcome };
+  return { issue: r.issue, run: r.run, outcome: outcome as DoneOutcome };
 }
 
 /** 今の回の仕事。AI の番は実装、外の番はレビューの起こし直し。ほかの番には、Routine の仕事が無い */

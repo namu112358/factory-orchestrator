@@ -1,4 +1,6 @@
--- /fire の試みを、呼ぶ前に「結果が分からない」（result が NULL）で書けるようにする。
+-- live の前の直し（Issue #13）。
+--
+-- 1. /fire の試みを、呼ぶ前に「結果が分からない」（result が NULL）で書けるようにする。
 -- 指揮は /fire を呼ぶ前に行を書き、結果を受けたら同じ id の行に結果を書く。結果を渡す前に受け手が落ちた試みは NULL のまま残る。
 --
 -- SQLite は CHECK を変えられないので、表を作り直す。今ある行は、そのまま写す（列・値・索引は前と同じ）。
@@ -27,3 +29,7 @@ DROP TABLE routine_fire_attempts;
 ALTER TABLE routine_fire_attempts_next RENAME TO routine_fire_attempts;
 
 CREATE INDEX routine_fire_attempts_issue ON routine_fire_attempts (issue, run, called_at);
+
+-- /claim を呼んだセッションが名乗った ID（任意）。OpenTelemetry の記録（otel_events.session_id）を、Issue と回に結ぶのに使う。
+-- 今ある行は NULL のまま（名乗っていない）。
+ALTER TABLE routine_claims ADD COLUMN session_id TEXT;

@@ -100,7 +100,8 @@ async function post(send, url, key, signal) {
   try {
     const res = await send(`${url.replace(/\/+$/, "")}/signal`, {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+      // 鍵は口ごとのヘッダで送る（クラウドの環境では、プロキシが同じホストへの Authorization に OTLP の鍵を差し込むため）
+      headers: { "content-type": "application/json", "x-factory-signal-key": key },
       body: JSON.stringify(signal),
       signal: AbortSignal.timeout(timeout),
       redirect: "error",
