@@ -309,7 +309,7 @@ Queues は、`npx wrangler queues create <名前>` で先に作ります。名�
 | `STATE_READ_KEY`        | 今の番と期限を読むだけの鍵。`GET /state` に `Authorization: Bearer` で送る                                                                                                          | P2             |
 | `ROUTINE_FIRE_TOKEN`    | 実装の Routine を `/fire` で起動するトークン（Routine ごと）                                                                                                                        | P3             |
 | `ROUTINE_CLAIM_KEY`     | `/claim` の鍵。Routine の環境にも同じ値を置く（指示文の案では `FACTORY_CLAIM_KEY` で読む）                                                                                          | P3             |
-| `GITHUB_WRITE_TOKEN`    | GitHub へラベルを写すトークン（Issues の書き込み）。書き込みの権限が要るのはこれだけ。突き合わせ用の読むだけのトークンとは分ける                                                    | P3             |
+| `GITHUB_WRITE_TOKEN`    | GitHub へラベルを写し、draft の PR を Ready にするトークン（Issues と Pull requests の書き込み）。書き込みの権限が要るのはこれだけ。突き合わせ用の読むだけのトークンとは分ける      | P3             |
 | `GITHUB_READ_TOKEN`     | 毎時の突き合わせで GitHub を読むトークン。読むだけの権限で足りる（Issues・Pull requests・Checks の read）。無ければ突き合わせを飛ばす（任意なので `secrets.required` には書かない） | P2             |
 
 #### フックの知らせを有効にする（持ち主の作業）

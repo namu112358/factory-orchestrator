@@ -5,11 +5,16 @@ import {
   fireText,
   isFireRequest,
   isLabelSync,
+  isReadyRequest,
+  MARK_READY_MUTATION,
+  markedReady,
   parseFireResponse,
+  readyCheck,
   retryAfterSeconds,
   type FireRequest,
   type GithubVerdict,
   type LabelSync,
+  type ReadyRequest,
 } from "./core/dispatch.ts";
 import type { Action } from "./core/types.ts";
 import {
@@ -35,16 +40,18 @@ const CALL_TIMEOUT_MS = 30_000;
 
 /**
  * 影でないとき（`DIRECTOR_MODE` が "live"）に、指揮が決めた「すること」をキューに送る口。
- * Routine の起動の依頼は FIRE_QUEUE へ、ラベルの写しは GITHUB_SYNC_QUEUE へ送る。
+ * Routine の起動の依頼は FIRE_QUEUE へ、ラベルの写しと PR を Ready にする頼みは GITHUB_SYNC_QUEUE へ送る。
  * 指揮は、送った後に D1 に書けなかったとき同じ「すること」をもう一度渡す。受け手が重複を捨てる
  * （起動は Issue・回・仕事で 1 回だけ。ラベルの写しは何度しても結果が同じ）。
  */
 export async function sendActions(env: Env, actions: readonly Action[]): Promise<void> {
   const fires: MessageSendRequest<FireRequest>[] = [];
-  const labels: MessageSendRequest<LabelSync>[] = [];
+  const labels: MessageSendRequest<LabelSync | ReadyRequest>[] = [];
   for (const a of actions) {
     if (a.type === "fire") fires.push({ body: { issue: a.issue, run: a.run, job: a.job } });
-    else if (a.seq === undefined) console.error("番号の無いラベルの写しは送りません", a);
+    else if (a.type === "ready") {
+      labels.push({ body: { kind: "ready", issue: a.issue, pr: a.pr, sha: a.sha } });
+    } else if (a.seq === undefined) console.error("番号の無いラベルの写しは送りません", a);
     else labels.push({ body: { issue: a.issue, add: a.add, remove: a.remove, seq: a.seq } });
   }
   if (fires.length > 0) await env.FIRE_QUEUE.sendBatch(fires);
@@ -186,6 +193,10 @@ export async function handleGithubSyncBatch(
   const d = { ...defaultDeps(), ...deps };
   const director = deps.director ?? env.DIRECTOR.getByName(DIRECTOR_NAME);
   for (const message of batch.messages) {
+    if (isReadyRequest(message.body)) {
+      await handleReady(message, message.body, env, d);
+      continue;
+    }
     if (!isLabelSync(message.body)) {
       console.error("ラベルの写しの形が合いません", message.id);
       message.ack();
@@ -232,6 +243,114 @@ export async function handleGithubSyncBatch(
 }
 
 const REPOSITORY = /^[\w.-]+\/[\w.-]+$/;
+
+/**
+ * PR を Ready for Review にする頼みを受ける（GitHub への写しのキュー）。影のときは書かずに捨てる。
+ * PR を読み、まだ Issue のブランチで開いていて、頭の commit が頼みの sha で、draft のときだけ、GraphQL の
+ * markPullRequestReadyForReview を呼ぶ（REST では draft を外せない）。もう Ready・古い頼みは、何もせずに受け取る。
+ * 上限と 5xx は遅らせて受け直す。ほかの失敗はやり直しても無駄なので、記録して受け取る（Mergify は draft を入れないので、
+ * マージ待ちの期限が切れて人の番になる）。
+ */
+async function handleReady(
+  message: Message<unknown>,
+  request: ReadyRequest,
+  env: Env,
+  d: Deps,
+): Promise<void> {
+  if (isShadow(env.DIRECTOR_MODE)) {
+    console.warn("影なので、PR を Ready にせずに捨てます", request);
+    message.ack();
+    return;
+  }
+  let verdict: GithubVerdict;
+  try {
+    verdict = await markReady(env, request, message.attempts, d);
+  } catch (error) {
+    console.error("PR を Ready にできませんでした", message.id, error);
+    verdict = { kind: "retry", delaySeconds: DEFAULT_RETRY_AFTER_SECONDS };
+  }
+  if (verdict.kind === "retry") message.retry({ delaySeconds: verdict.delaySeconds });
+  else {
+    if (verdict.kind === "fatal") console.error("PR を Ready にするのをあきらめました", request);
+    message.ack();
+  }
+}
+
+function githubHeaders(token: string): Record<string, string> {
+  return {
+    accept: "application/vnd.github+json",
+    authorization: `Bearer ${token}`,
+    "x-github-api-version": GITHUB_API_VERSION,
+    "user-agent": "routines-metrics",
+  };
+}
+
+async function githubCall(
+  d: Deps,
+  url: string,
+  init: RequestInit,
+  attempts: number,
+): Promise<{ verdict: GithubVerdict; body: unknown }> {
+  const response = await d.fetch(url, { ...init, signal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
+  const body: unknown = response.ok ? await response.json().catch(() => null) : null;
+  if (!response.ok) await response.body?.cancel();
+  const h = response.headers;
+  const verdict = classifyGithubResponse(
+    {
+      status: response.status,
+      retryAfter: h.get("retry-after"),
+      rateLimitRemaining: h.get("x-ratelimit-remaining"),
+      rateLimitReset: h.get("x-ratelimit-reset"),
+    },
+    false,
+    attempts,
+    d.now(),
+  );
+  return { verdict, body };
+}
+
+async function markReady(
+  env: Env,
+  request: ReadyRequest,
+  attempts: number,
+  d: Deps,
+): Promise<GithubVerdict> {
+  const token = env.GITHUB_WRITE_TOKEN;
+  if (!token || !REPOSITORY.test(env.GITHUB_REPOSITORY ?? "")) {
+    console.error("GitHub の書き込みのトークンかリポジトリの名前が置かれていません");
+    return { kind: "fatal" };
+  }
+  const api = env.GITHUB_API_URL || "https://api.github.com";
+  const headers = githubHeaders(token);
+  const read = await githubCall(
+    d,
+    `${api}/repos/${env.GITHUB_REPOSITORY}/pulls/${request.pr}`,
+    { method: "GET", headers },
+    attempts,
+  );
+  if (read.verdict.kind !== "ok") return read.verdict;
+  const check = readyCheck(request, read.body);
+  if (check.kind !== "go") {
+    if (check.kind === "stale") console.warn("古い頼みなので、PR を Ready にしません", request);
+    return { kind: "ok" };
+  }
+  const write = await githubCall(
+    d,
+    `${api}/graphql`,
+    {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ query: MARK_READY_MUTATION, variables: { id: check.nodeId } }),
+    },
+    attempts,
+  );
+  if (write.verdict.kind !== "ok") return write.verdict;
+  if (!markedReady(write.body)) {
+    console.error("GraphQL の答えが、Ready になったことを示しません", request);
+    return { kind: "fatal" };
+  }
+  return { kind: "ok" };
+}
 
 async function syncLabels(
   env: Env,

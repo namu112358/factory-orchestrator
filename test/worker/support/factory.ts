@@ -21,7 +21,7 @@ import {
 import { env } from "cloudflare:workers";
 import { vi } from "vitest";
 
-import type { FireRequest, LabelSync } from "../../../src/core/dispatch.ts";
+import type { FireRequest, LabelSync, ReadyRequest } from "../../../src/core/dispatch.ts";
 import type { Action } from "../../../src/core/types.ts";
 import type { Director, FireOutcome, FireResult } from "../../../src/director.ts";
 import {
@@ -105,6 +105,8 @@ export class Factory {
   readonly github = new FakeGithub();
   readonly fireQueue: Queued<FireRequest>[] = [];
   readonly syncQueue: Queued<LabelSync>[] = [];
+  /** PR を Ready にする頼み（本物では syncQueue と同じキュー。受け手も同じ handleGithubSyncBatch） */
+  readonly readyQueue: Queued<ReadyRequest>[] = [];
   /** 指揮から D1 に書けない（batch が例外を投げる） */
   directorDbDown = false;
   /** 指揮からキューに送れない（送る口が例外を投げる） */
@@ -146,6 +148,11 @@ export class Factory {
           const common = { id: `msg-${++seq}`, notBefore: Date.now(), attempts: 1 };
           if (a.type === "fire")
             this.fireQueue.push({ ...common, body: { issue: a.issue, run: a.run, job: a.job } });
+          else if (a.type === "ready")
+            this.readyQueue.push({
+              ...common,
+              body: { kind: "ready", issue: a.issue, pr: a.pr, sha: a.sha },
+            });
           else
             this.syncQueue.push({
               ...common,
@@ -360,8 +367,9 @@ export class Factory {
     for (let i = 0; i < 1000; i++) {
       const fires = this.takeDue(this.fireQueue);
       const syncs = this.takeDue(this.syncQueue);
-      if (fires.length === 0 && syncs.length === 0) return delivered;
-      delivered += fires.length + syncs.length;
+      const readies = this.takeDue(this.readyQueue);
+      if (fires.length === 0 && syncs.length === 0 && readies.length === 0) return delivered;
+      delivered += fires.length + syncs.length + readies.length;
       if (fires.length > 0) {
         await this.deliver(FIRE_QUEUE_NAME, fires, this.fireQueue, (batch) =>
           handleFireBatch(batch, this.workerEnv(), {
@@ -372,6 +380,14 @@ export class Factory {
       }
       if (syncs.length > 0) {
         await this.deliver(GITHUB_SYNC_QUEUE_NAME, syncs, this.syncQueue, (batch) =>
+          handleGithubSyncBatch(batch, this.workerEnv(), {
+            fetch: this.github.fetch,
+            director: this.stub,
+          }),
+        );
+      }
+      if (readies.length > 0) {
+        await this.deliver(GITHUB_SYNC_QUEUE_NAME, readies, this.readyQueue, (batch) =>
           handleGithubSyncBatch(batch, this.workerEnv(), {
             fetch: this.github.fetch,
             director: this.stub,

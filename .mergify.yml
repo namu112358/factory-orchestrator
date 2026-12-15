@@ -1,4 +1,5 @@
 # Mergify の設定（Issue #51）。係（指揮）が進める PR を、CI と Pullfrog の合否が通ったら squash でマージする。
+# 実装の Routine は draft の PR を作る。頭の commit で両方が通ったら、係が Ready for Review にする。Mergify は draft を入れない。
 # マージは Mergify だけが行う。指揮は、マージされた出来事（pull_request の closed・merged）を受けて Issue を終わりにする。
 # チェックの名前は src/core/rules.ts の CI_CHECK_NAMES・PULLFROG_CHECK_NAME に合わせる（test/core/fix.test.ts が確かめる）。
 queue_rules:

@@ -62,8 +62,8 @@ export const CI_CHECK_NAMES: readonly string[] = ["check"];
 
 /**
  * Pullfrog の合否のチェックの名前と、それを付ける GitHub App の slug。この名前のチェックでも、この App が付けたものでなければ数えない。
- * 成功 → 通った（マージ待ち）、失敗 → 指摘あり（直す）。同じ App の実行そのもののチェック（`pullfrog`）は数えない。
- * `.mergify.yml` の条件のチェックの名前も、これに合わせる（test/core/mergify.test.ts が確かめる）
+ * 成功 → 通った（CI の check も同じ commit で通ったら、PR を Ready にしてマージ待ち）、失敗 → 指摘あり（直す）。同じ App の実行そのもののチェック（`pullfrog`）は数えない。
+ * `.mergify.yml` の条件のチェックの名前も、これに合わせる（test/core/fix.test.ts が確かめる）
  */
 export const PULLFROG_CHECK_NAME = "pullfrog-approval";
 export const PULLFROG_APP_SLUG = "pullfrog";

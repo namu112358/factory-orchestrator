@@ -249,19 +249,32 @@ describe("表に無い場面は、人の番にするか、何もしない", () =
     }
   });
 
-  it("Pullfrog が通した（人が確かめない PR）: 外の番のまま、マージ待ちの期限にする（#51 から。前は期限を消した）", () => {
-    const r = decide(outside(), { type: "review-passed", humanCheck: false, at: T });
+  it("Pullfrog が通した（人が確かめない PR）: 外の番のまま、通った commit を覚えて CI を待つ（#51 から。前は期限を消した）", () => {
+    const head = { pr: 30, sha: "a".repeat(40) };
+    const r = decide(outside(), { type: "review-passed", humanCheck: false, head, at: T });
     assert.equal(r.state.turn, "outside");
-    assert.equal(r.state.passed, true);
-    assert.equal(r.state.deadline, T + MERGE_DEADLINE_MS);
+    assert.equal(r.state.reviewSha, head.sha);
+    assert.equal(r.state.passed, false, "CI がまだなので、マージ待ちにしない");
+    assert.equal(r.state.deadline, T + OUTSIDE_DEADLINE_MS, "期限は外の番のまま");
     assert.deepEqual(r.actions, []);
+    const both = decide(r.state, { type: "ci-passed", head, at: T + MIN });
+    assert.equal(
+      both.state.deadline,
+      T + MIN + MERGE_DEADLINE_MS,
+      "両方が通ったらマージ待ちの期限",
+    );
+    assert.equal(
+      decide(outside(), { type: "review-passed", humanCheck: false, at: T }).accepted,
+      false,
+      "commit の分からない知らせでは何もしない",
+    );
   });
 
-  it("前の決まりの直し待ち（古い行）のあいだに直されて Pullfrog が通した: 外の番のマージ待ちに戻す", () => {
+  it("前の決まりの直し待ち（古い行）のあいだに直されて Pullfrog が通した: 外の番に戻し、CI と合否を待ち直す", () => {
     const r = decide(fixWait(), { type: "review-passed", humanCheck: false, at: T });
     assert.equal(r.state.turn, "outside");
-    assert.equal(r.state.passed, true);
-    assert.equal(r.state.deadline, T + MERGE_DEADLINE_MS);
+    assert.equal(r.state.passed, false);
+    assert.equal(r.state.deadline, T + OUTSIDE_DEADLINE_MS);
   });
 
   it("直し待ちで P0・P1 がまた出た: 最初の期限のまま（延ばさない）", () => {

@@ -1,5 +1,5 @@
 import { MAX_EXPIRED, OUTSIDE_DEADLINE_MS, START_DEADLINE_MS } from "./rules.ts";
-import { changed, fireAction, statusAction, unchanged } from "./step.ts";
+import { changed, fireAction, NOT_PASSED, statusAction, unchanged } from "./step.ts";
 import type { IssueState, Step } from "./types.ts";
 
 type Counts = { expired: number; stalled: number };
@@ -31,7 +31,7 @@ export function expire(state: IssueState, now: number): Step {
     return changed(state, { deadline: null }, [statusAction(state.issue, "status:needs-human")]);
   }
   if (state.turn === "outside" && state.passed) {
-    return changed(state, { turn: "human", claimed: false, deadline: null, passed: false }, [
+    return changed(state, { turn: "human", claimed: false, deadline: null, ...NOT_PASSED }, [
       statusAction(state.issue, "status:needs-human"),
     ]);
   }

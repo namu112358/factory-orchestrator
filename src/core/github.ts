@@ -196,12 +196,19 @@ function fromPullRequest(p: Json, time: number): IssueTurnEvent | null {
   return null;
 }
 
-/** チェックが付いた PR のうち、ブランチの名前から Issue を引けた最初のもの */
-function checkIssue(run: Json | null): number | null {
+/** チェックが付いた PR のうち、ブランチの名前から Issue を引けた最初のもの（PR の番号と、その時の PR の頭の commit も） */
+function checkPull(
+  run: Json | null,
+): { issue: number; pr: number | null; headSha: string | null } | null {
   const prs = run?.["pull_requests"];
-  return Array.isArray(prs)
-    ? (prs.map((pr) => issueOfBranch(at(pr, "head", "ref"))).find((n) => n !== null) ?? null)
-    : null;
+  if (!Array.isArray(prs)) return null;
+  for (const pr of prs) {
+    const issue = issueOfBranch(at(pr, "head", "ref"));
+    if (issue !== null) {
+      return { issue, pr: num(at(pr, "number")), headSha: str(at(pr, "head", "sha")) };
+    }
+  }
+  return null;
 }
 
 /** Pullfrog の合否のチェック（名前が PULLFROG_CHECK_NAME で、App の slug が PULLFROG_APP_SLUG）か */
@@ -212,24 +219,37 @@ export function isPullfrogApproval(run: unknown): boolean {
   );
 }
 
-/** 終わったチェックを番の出来事に直す（時刻と Issue は後で足す）。数えないチェック・結論なら null */
-function checkEvent(run: Json | null, time: number): TurnEvent | null {
+/**
+ * 終わったチェックを番の出来事に直す。数えないチェック・結論なら null。
+ * チェックの commit（head_sha）と、その時の PR の頭（pull_requests の head.sha）が両方あって違えば、古い commit の結果なので null。
+ * 成功は、どの commit で通ったかが要るので、チェックの commit と PR の番号が無ければ null。
+ */
+function checkEvent(
+  run: Json | null,
+  pull: { pr: number | null; headSha: string | null },
+  time: number,
+): TurnEvent | null {
   const conclusion = str(run?.["conclusion"]) ?? "";
+  const sha = str(run?.["head_sha"]);
+  if (sha !== null && pull.headSha !== null && sha !== pull.headSha) return null;
   const failed = FAILED_CONCLUSIONS.has(conclusion);
+  const head = sha !== null && pull.pr !== null ? { pr: pull.pr, sha } : null;
+  const passed = conclusion === "success" && head !== null;
   if (CI_CHECK_NAMES.includes(str(run?.["name"]) ?? "")) {
-    return failed ? { type: "ci-failed", at: time } : null;
+    if (failed) return { type: "ci-failed", at: time };
+    return passed ? { type: "ci-passed", head, at: time } : null;
   }
   if (!isPullfrogApproval(run)) return null;
   if (failed) return { type: "review-changes", at: time };
-  return conclusion === "success" ? { type: "review-passed", humanCheck: false, at: time } : null;
+  return passed ? { type: "review-passed", humanCheck: false, head, at: time } : null;
 }
 
 function fromCheckRun(p: Json, time: number): IssueTurnEvent | null {
   if (p["action"] !== "completed") return null;
   const run = obj(p["check_run"]);
-  const event = checkEvent(run, time);
-  const issue = event === null ? null : checkIssue(run);
-  return event === null || issue === null ? null : { issue, event };
+  const pull = checkPull(run);
+  const event = pull === null ? null : checkEvent(run, pull, time);
+  return pull === null || event === null ? null : { issue: pull.issue, event };
 }
 
 function fromReview(p: Json, time: number): IssueTurnEvent | null {
@@ -247,10 +267,11 @@ function fromReview(p: Json, time: number): IssueTurnEvent | null {
  *   refine:auto を付けた・付けて開いた → refine、外した → unrefine。
  *   ただし、指揮が写した status:* の出来事（送り手が options.selfLogin）は直さない
  * - pull_request: 開いた → pr-opened、Ready にした → pr-ready、マージされた → merged
- * - check_run: CI のチェック（rules.ts の CI_CHECK_NAMES）が終わって failure か timed_out → ci-failed。
+ * - check_run: CI のチェック（rules.ts の CI_CHECK_NAMES）が終わって failure か timed_out → ci-failed、success → ci-passed。
  *   Pullfrog の合否（rules.ts の PULLFROG_CHECK_NAME。App の slug が PULLFROG_APP_SLUG のものだけ）が終わって success → review-passed
  *   （人が確かめる PR ではない、として読む）、failure か timed_out → review-changes。ほかのチェック（Pullfrog の実行そのものの
- *   `pullfrog` を含む）は直さない
+ *   `pullfrog` を含む）は直さない。成功には、PR の番号とチェックの commit（head）を添える（無ければ直さない）。
+ *   チェックの commit が、その時の PR の頭と違えば（古い commit の結果）、直さない
  * - pull_request_review: 変更を求めた → review-changes（承認・コメントだけのレビューは直さない。合否はチェックで読む）
  * PR から Issue は、PR のブランチの名前（`claude/issue-<番号>`）で引く（チェックは、付いた PR のうち引けた最初のもの）。引けなければ null。
  */

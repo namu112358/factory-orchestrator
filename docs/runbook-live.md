@@ -93,12 +93,12 @@ ORDER BY c.issue, c.run, e.name;
 
 2. 秘密の値を本物にします（値は対話で入れる。コマンドの履歴にも残さない）。
 
-   | 名前                 | 中身                                                         |
-   | -------------------- | ------------------------------------------------------------ |
-   | `ROUTINE_FIRE_TOKEN` | 2-1 で控えた Routine のトリガーのトークン                    |
-   | `GITHUB_WRITE_TOKEN` | Issue のラベルを書けるトークン（対象のリポジトリだけ）       |
-   | `ROUTINE_CLAIM_KEY`  | `/claim` の鍵（Routine の環境の `FACTORY_CLAIM_KEY` と同じ） |
-   | `OTLP_KEY`           | OpenTelemetry の鍵（ネットワークの秘密の値と同じ）           |
+   | 名前                 | 中身                                                                                                           |
+   | -------------------- | -------------------------------------------------------------------------------------------------------------- |
+   | `ROUTINE_FIRE_TOKEN` | 2-1 で控えた Routine のトリガーのトークン                                                                      |
+   | `GITHUB_WRITE_TOKEN` | Issue のラベルを書け、PR を Ready にできるトークン（対象のリポジトリだけ。Issues と Pull requests の書き込み） |
+   | `ROUTINE_CLAIM_KEY`  | `/claim` の鍵（Routine の環境の `FACTORY_CLAIM_KEY` と同じ）                                                   |
+   | `OTLP_KEY`           | OpenTelemetry の鍵（ネットワークの秘密の値と同じ）                                                             |
 
    ```bash
    npx wrangler secret put ROUTINE_FIRE_TOKEN

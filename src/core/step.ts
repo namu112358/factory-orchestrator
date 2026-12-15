@@ -1,6 +1,9 @@
 import { STATUS_LABELS } from "./rules.ts";
 import type { Action, IssueState, Job, StatusLabel, Step } from "./types.ts";
 
+/** 外の番を待ち直すとき・外の番を出るときに戻す値。通った commit とマージ待ちの印を消す */
+export const NOT_PASSED = { ciSha: null, reviewSha: null, passed: false } as const;
+
 /** 状態を変えない答え */
 export function unchanged(state: IssueState): Step {
   return { state, actions: [], accepted: false };

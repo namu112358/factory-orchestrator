@@ -40,12 +40,14 @@
 
 ## 直す仕事の流れ（Issue #51）
 
-1. 実装の Routine が、draft でない PR を作り、`/done` を `pr-created` で呼ぶ（PR を開いた出来事が先なら、それで）。指揮は外の番にする（期限 30 分。切れたらレビューを起こし直す `rereview`）。
-2. Pullfrog がレビューし、チェック `pullfrog-approval` を付ける。CI のチェック `check` も流れる。
+1. 実装の Routine が、draft の PR を作り、`/done` を `pr-created` で呼ぶ（PR を開いた出来事が先なら、それで）。指揮は外の番にする（期限 30 分。切れたらレビューを起こし直す `rereview`）。
+2. draft のまま、Pullfrog がレビューしてチェック `pullfrog-approval` を付け、CI のチェック `check` も流れる。
 3. どちらかが失敗する（変更を求めるレビューが付いたときも）と、指揮は AI の番にし、仕事を `fix` にして、回を 1 つ上げて Routine を起動する（関門は通さない。外の番も AI の番も同じ枠を使う）。
-4. Routine（[fix.md](fix.md)）は、PR のブランチを取り、指摘と落ちた検査を直してブランチに送り、指摘のスレッドに返事を書いて、`/done` を `fixed` で呼ぶ。指揮は外の番に戻す（期限 30 分）。
+4. Routine（[fix.md](fix.md)）は、PR のブランチを取り、指摘と落ちた検査を直して（draft のまま）ブランチに送り、指摘のスレッドに返事を書いて、`/done` を `fixed` で呼ぶ。指揮は外の番に戻す（期限 30 分。直す前に通った commit は忘れる）。
 5. 2〜4 をくり返す。直しが 3 回（`MAX_FIXES`）続いた後に、また失敗したら、指揮は人の番にし、`status:needs-human` を写す。
-6. `pullfrog-approval` が成功したら、指揮は外の番のまま、マージを待つ（期限 60 分。`MERGE_DEADLINE_MS`）。Mergify（`.mergify.yml`）が、`check` と `pullfrog-approval` の成功を見て squash でマージする。マージされると、指揮は「終わり」にし、関門が次の Issue を通す。マージ待ちの期限が切れたら（Mergify が入れない・CI が終わらない）、起こし直さずに人の番にして `status:needs-human` を写す。
+6. PR の頭の commit で、`check` と `pullfrog-approval` がどちらも成功したら、指揮が PR を Ready for Review にする（Routine は起動しない）。GraphQL の `markPullRequestReadyForReview` を、GitHub への写しのキュー（github-sync）の受け手が呼ぶ。受け手は、呼ぶ前に PR を読み、まだ開いていて、頭がその commit で、draft のときだけ呼ぶ。影のときは呼ばない。指揮は外の番のまま、マージを待つ（期限 60 分。`MERGE_DEADLINE_MS`）。
+7. Mergify（`.mergify.yml`）は draft を入れない（`-draft`）。Ready になった PR を、`check` と `pullfrog-approval` の成功で列に入れ、squash でマージする。マージされると、指揮は「終わり」にし、関門が次の Issue を通す。マージ待ちの期限が切れたら（Mergify が入れない・CI が終わらない）、起こし直さずに人の番にして `status:needs-human` を写す。
+8. Ready の後に push があり、チェックが失敗に変わったら、直す仕事を起動する（draft には戻さない）。
 
 決めたこと:
 
@@ -55,8 +57,14 @@
 - 古い回の `fixed`（期限切れで出し直した後に届いた）は、回の番号が合わないので受け流す。
 - 直しの AI の番の間に届いた、もう 1 つの失敗・PR の出来事は受け流す（その回の直しが読む・自分の `fixed` で外の番に戻す）。
 - 直しの期限は、実装と同じ値（着手まで 15 分・取った後は 3 時間で、生存の知らせで延びる。黙ったら出し直し、2 回で人の番）。
+- 古い commit の結果は数えない。チェックの `head_sha` が、出来事の `pull_requests[].head.sha`（その時の PR の頭）と違えば、成功も失敗も番の出来事にしない。成功は、どの commit で通ったか（`head_sha`）が分からなければ数えない。指揮は、`check` と `pullfrog-approval` が通った commit を台帳（`ciSha`・`reviewSha`）に持ち、同じ commit になったときだけ Ready を頼む。
 
-分かっていないこと: Pullfrog が止める指摘を出したときに、`pullfrog-approval` が `failure` になるか、レビューの種類が `CHANGES_REQUESTED` になるか（両方を受ける形にしてある）。直しの前の結果（古いコミットの検査）が、`fixed` の後に遅れて届くと、それで動く（失敗なら直しがもう 1 回、成功ならマージ待ちになり Mergify が入れなければ期限で人の番）。通しの試しで確かめてから絞る。
+直しが止まった後（人の番。`blocked`・`failed`・上限・マージ待ちの期限切れ）の続け方:
+
+- 人が PR のブランチを直す。draft なら人が Ready にすると、Mergify が `check` と `pullfrog-approval` の成功でマージし、指揮は `merged` で終わりにする。
+- `status:ready` は付けない。付けると、指揮は実装（`implement`）からやり直し、PR が開いたまま 2 つめの PR を作ることになる（直しの回を起動し直す合図は、まだ決めていない）。
+
+分かっていないこと: Pullfrog が止める指摘を出したときに、`pullfrog-approval` が `failure` になるか、レビューの種類が `CHANGES_REQUESTED` になるか（両方を受ける形にしてある）。通しの試しで確かめてから絞る。
 
 ## 仕事を足すとき
 

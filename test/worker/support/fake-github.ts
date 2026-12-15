@@ -4,11 +4,13 @@
  * 書く口（ラベルの写しの受け手が呼ぶ）:
  * - `DELETE /repos/{owner}/{repo}/issues/{n}/labels/{name}`: 付いていれば外して 200、無ければ 404（本物と同じ）。
  * - `POST /repos/{owner}/{repo}/issues/{n}/labels`（`{ labels: [...] }`）: 足して 200。付いていても同じ。
+ * - `POST /graphql`（`markPullRequestReadyForReview`。変数 id は PR の node_id `PR_<番号>`）: その PR の draft を外す。
  *
  * 読む口（毎時の突き合わせが呼ぶ。ラベルは書く口と同じものを返す）:
  * - `GET /repos/{owner}/{repo}/issues?state=open&per_page=&page=`: 開いている Issue とラベル
  * - `GET /repos/{owner}/{repo}/issues/{n}`: 1 つの Issue の開閉（知らない番号は 404）
  * - `GET /repos/{owner}/{repo}/pulls`: PR（`pulls` に置いたもの）
+ * - `GET /repos/{owner}/{repo}/pulls/{n}`: 1 つの PR（知らない番号は 404）
  * - `GET /repos/{owner}/{repo}/commits/{sha}/check-runs`: チェック（`checks` に置いたもの。無ければ空）
  *
  * Issue の開閉・ラベル・PR は、テストが人の手の代わりに変える（`addLabel`・`close`・`pulls`）。
@@ -76,6 +78,7 @@ export class FakeGithub {
       return new Response(null, { status: this.failNext.status });
     }
     if (request.method === "GET") return this.read(pathname, url.searchParams);
+    if (request.method === "POST" && pathname === "/graphql") return this.graphql(request);
     const match = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/labels(?:\/(.+))?$/.exec(pathname);
     if (!match) return new Response(null, { status: 404 });
     const issue = Number(match[1]);
@@ -94,6 +97,29 @@ export class FakeGithub {
     }
     return new Response(null, { status: 405 });
   };
+
+  private async graphql(request: Request): Promise<Response> {
+    const body = await request.json<{ query: string; variables: { id: string } }>();
+    const pull = this.pulls.find((p) => `PR_${p.number}` === body.variables.id);
+    if (!body.query.includes("markPullRequestReadyForReview") || !pull) {
+      return Response.json({ data: null, errors: [{ message: "Could not resolve to a node" }] });
+    }
+    pull.draft = false;
+    return Response.json({
+      data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } },
+    });
+  }
+
+  private pullJson(p: FakePull) {
+    return {
+      number: p.number,
+      node_id: `PR_${p.number}`,
+      state: p.state,
+      draft: p.draft,
+      merged_at: p.mergedAt,
+      head: { ref: p.ref, sha: p.sha },
+    };
+  }
 
   private issueJson(issue: number) {
     return {
@@ -131,6 +157,12 @@ export class FakeGithub {
           head: { ref: p.ref, sha: p.sha },
         })),
       );
+    }
+    const pull = /^\/pulls\/(\d+)$/.exec(path);
+    if (pull) {
+      const found = this.pulls.find((p) => p.number === Number(pull[1]));
+      if (!found) return Response.json({ message: "Not Found" }, { status: 404 });
+      return Response.json(this.pullJson(found));
     }
     const checks = /^\/commits\/([^/]+)\/check-runs$/.exec(path);
     if (checks) return Response.json({ check_runs: this.checks.get(checks[1]) ?? [] });

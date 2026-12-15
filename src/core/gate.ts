@@ -1,5 +1,5 @@
 import { START_DEADLINE_MS, WIP_LIMIT } from "./rules.ts";
-import { fireAction, moved, unchanged } from "./step.ts";
+import { fireAction, moved, NOT_PASSED, unchanged } from "./step.ts";
 import type { Action, IssueState, Step } from "./types.ts";
 
 const occupiesSlot = (state: IssueState): boolean =>
@@ -44,7 +44,7 @@ export function startWork(state: IssueState, now: number): Step {
       deadline: now + START_DEADLINE_MS,
       waitingSince: null,
       fixes: 0,
-      passed: false,
+      ...NOT_PASSED,
     },
     [fireAction(state.issue, run, state.work)],
   );

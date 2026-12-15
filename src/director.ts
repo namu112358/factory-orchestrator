@@ -220,6 +220,8 @@ type IssueRow = {
   waiting_since: number | null;
   work: string | null;
   fixes: number | null;
+  ci_sha: string | null;
+  review_sha: string | null;
   passed: number | null;
 };
 
@@ -241,6 +243,8 @@ const toState = (row: IssueRow): IssueState => ({
   work: row.work === "refine" || row.work === "fix" ? row.work : "implement",
   // 列を足す前からある行は、直しの回数 0・マージ待ちでない
   fixes: row.fixes ?? 0,
+  ciSha: row.ci_sha ?? null,
+  reviewSha: row.review_sha ?? null,
   passed: row.passed === 1,
 });
 
@@ -315,7 +319,8 @@ export class Director extends DurableObject<Env> {
     // issues.work: 次に起動する仕事（refine・implement・fix。無い行は implement）
     // labels.ready: いちばん新しい写しが status:ready を付けるものか（整え終えたときの写し。無い行は 0）
     // issues.fixes: 今の PR で起動した直しの回数（無い行は 0）
-    // issues.passed: 外の番で Pullfrog の合否が通り、マージを待っているか（無い行は 0）
+    // issues.ci_sha・review_sha: 外の番で CI・Pullfrog の合否が通った PR の頭の commit（無い行は NULL）
+    // issues.passed: 外の番で両方が同じ commit で通り、PR を Ready にしてマージを待っているか（無い行は 0）
     const addColumn = (table: string, column: string, type: string) => {
       const columns = ctx.storage.sql.exec(`SELECT * FROM ${table} LIMIT 0`).columnNames;
       if (!columns.includes(column)) {
@@ -328,6 +333,8 @@ export class Director extends DurableObject<Env> {
     addColumn("issues", "work", "TEXT NOT NULL DEFAULT 'implement'");
     addColumn("labels", "ready", "INTEGER NOT NULL DEFAULT 0");
     addColumn("issues", "fixes", "INTEGER NOT NULL DEFAULT 0");
+    addColumn("issues", "ci_sha", "TEXT");
+    addColumn("issues", "review_sha", "TEXT");
     addColumn("issues", "passed", "INTEGER NOT NULL DEFAULT 0");
   }
 
@@ -793,13 +800,14 @@ export class Director extends DurableObject<Env> {
   private save(state: IssueState): void {
     this.sql.exec(
       `INSERT INTO issues
-         (issue, turn, deadline, expired, stalled, run, claimed, waiting_since, work, fixes, passed)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         (issue, turn, deadline, expired, stalled, run, claimed, waiting_since, work, fixes,
+          ci_sha, review_sha, passed)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (issue) DO UPDATE SET
          turn = excluded.turn, deadline = excluded.deadline, expired = excluded.expired,
          stalled = excluded.stalled, run = excluded.run, claimed = excluded.claimed,
          waiting_since = excluded.waiting_since, work = excluded.work, fixes = excluded.fixes,
-         passed = excluded.passed`,
+         ci_sha = excluded.ci_sha, review_sha = excluded.review_sha, passed = excluded.passed`,
       state.issue,
       state.turn,
       state.deadline,
@@ -810,6 +818,8 @@ export class Director extends DurableObject<Env> {
       state.waitingSince,
       state.work,
       state.fixes,
+      state.ciSha,
+      state.reviewSha,
       state.passed ? 1 : 0,
     );
   }
@@ -1136,9 +1146,9 @@ export class Director extends DurableObject<Env> {
     const a = record.action;
     return this.env.DB.prepare(
       `INSERT INTO director_actions
-         (id, issue, type, run, job, label_add, label_remove, shadow, reason, delivery_id, at,
-          processed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         (id, issue, type, run, job, label_add, label_remove, pr, sha, shadow, reason, delivery_id,
+          at, processed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO NOTHING`,
     ).bind(
       record.id,
@@ -1148,6 +1158,8 @@ export class Director extends DurableObject<Env> {
       a.type === "fire" ? a.job : null,
       a.type === "label" ? JSON.stringify(a.add) : null,
       a.type === "label" ? JSON.stringify(a.remove) : null,
+      a.type === "ready" ? a.pr : null,
+      a.type === "ready" ? a.sha : null,
       shadow ? 1 : 0,
       record.reason,
       record.deliveryId,

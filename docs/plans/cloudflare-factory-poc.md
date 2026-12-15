@@ -133,7 +133,7 @@ docs/results/cloudflare-factory-poc.md  結果
 | CI か Pullfrog の合否が落ちた（#51）     | AI（仕事は直し。回を上げて起動）          | 着手まで 15 分                   | なし                          |
 | 直しが 3 回の後に、また落ちた（#51）     | 人                                        | なし                             | `status:needs-human`          |
 | Routine が直し終えた（`fixed`。#51）     | 外                                        | 30 分                            | なし                          |
-| Pullfrog の合否が通った（#51）           | 外（マージ待ち）                          | 60 分。切れたら人                | 切れたら `status:needs-human` |
+| 頭の commit で CI と合否が通った（#51）  | 外（係が PR を Ready にし、マージ待ち）   | 60 分。切れたら人                | 切れたら `status:needs-human` |
 | Pullfrog が通し、人が確かめる PR だった  | 人                                        | なし                             | なし                          |
 | Routine が、確認事項で止まった           | 人                                        | なし                             | `status:blocked-question`     |
 | 期限切れが 2 回続いた                    | 人                                        | なし                             | `status:needs-human`          |

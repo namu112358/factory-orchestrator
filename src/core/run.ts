@@ -1,5 +1,5 @@
 import { MAX_FIRE_WAIT_MS, OUTSIDE_DEADLINE_MS, START_DEADLINE_MS } from "./rules.ts";
-import { changed, moved, statusAction, unchanged } from "./step.ts";
+import { changed, moved, NOT_PASSED, statusAction, unchanged } from "./step.ts";
 import { decide } from "./turn.ts";
 import type { IssueState, Job, StatusLabel, Step } from "./types.ts";
 
@@ -95,7 +95,7 @@ export function claimRun(state: IssueState, run: number, at: number): Step {
 function toNeedsHuman(state: IssueState): Step {
   return moved(
     state,
-    { turn: "human", claimed: false, deadline: null, waitingSince: null, passed: false },
+    { turn: "human", claimed: false, deadline: null, waitingSince: null, ...NOT_PASSED },
     [statusAction(state.issue, "status:needs-human")],
   );
 }
@@ -111,7 +111,7 @@ function toOutsideAfterFix(state: IssueState, at: number): Step {
     claimed: false,
     deadline: at + OUTSIDE_DEADLINE_MS,
     waitingSince: null,
-    passed: false,
+    ...NOT_PASSED,
   });
 }
 

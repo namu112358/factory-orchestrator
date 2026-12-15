@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import { expire } from "../../src/core/deadline.ts";
-import { isFireRequest } from "../../src/core/dispatch.ts";
+import { isFireRequest, isReadyRequest, markedReady, readyCheck } from "../../src/core/dispatch.ts";
 import { startWork } from "../../src/core/gate.ts";
 import { isOwnSender, toTurnEvent } from "../../src/core/github.ts";
 import { reconcile, type GithubView } from "../../src/core/reconcile.ts";
@@ -226,82 +226,186 @@ describe("直しの回数の上限", () => {
   });
 });
 
-describe("通った → マージ待ち → マージ", () => {
-  const passed = { type: "review-passed", humanCheck: false, at: T + 5 * MIN } as const;
+describe("通った → Ready → マージ待ち → マージ", () => {
+  const A = "a".repeat(40);
+  const B = "b".repeat(40);
+  const ciPassed = (sha: string, at = T + 5 * MIN): TurnEvent => ({
+    type: "ci-passed",
+    head: { pr: 30, sha },
+    at,
+  });
+  const reviewPassed = (sha: string, at = T + 6 * MIN): TurnEvent => ({
+    type: "review-passed",
+    humanCheck: false,
+    head: { pr: 30, sha },
+    at,
+  });
+  const both = () => decide(decide(outside(), ciPassed(A)).state, reviewPassed(A));
 
-  it("Pullfrog の合否が通った: 外の番のまま、マージ待ちの印と期限を付ける", () => {
-    const r = decide(outside(), passed);
-    assert.equal(r.state.turn, "outside");
-    assert.equal(r.state.passed, true);
-    assert.equal(r.state.deadline, T + 5 * MIN + MERGE_DEADLINE_MS);
-    assert.deepEqual(r.actions, []);
+  it("片方だけが通った: 通った commit を覚えるだけ（Ready にしない・期限は外の番のまま）", () => {
+    for (const event of [ciPassed(A), reviewPassed(A)]) {
+      const r = decide(outside(), event);
+      assert.equal(r.accepted, true);
+      assert.equal(r.state.passed, false);
+      assert.equal(r.state.deadline, T + OUTSIDE_DEADLINE_MS);
+      assert.deepEqual(r.actions, []);
+    }
   });
 
-  it("直した後に通った: マージ待ち（直しの回数はそのまま）", () => {
-    const fixed = fixOnce(outside(), failures[0], T);
-    const r = decide(fixed, { ...passed, at: T + 40 * MIN });
+  it("両方が同じ commit で通った: PR を Ready にする頼みを出し、マージ待ちの印と期限を付ける（どちらが先でも）", () => {
+    const r = both();
+    assert.equal(r.state.turn, "outside");
+    assert.equal(r.state.passed, true);
+    assert.equal(r.state.deadline, T + 6 * MIN + MERGE_DEADLINE_MS);
+    assert.deepEqual(r.actions, [{ type: "ready", issue: 7, pr: 30, sha: A }]);
+    const reversed = decide(decide(outside(), reviewPassed(A, T)).state, ciPassed(A, T + MIN));
+    assert.deepEqual(reversed.actions, [{ type: "ready", issue: 7, pr: 30, sha: A }]);
+  });
+
+  it("違う commit で通っても Ready にしない（古い commit の成功で Ready にしない）。新しい commit で両方がそろえば Ready", () => {
+    const ciOnA = decide(outside(), ciPassed(A)).state;
+    const mixed = decide(ciOnA, reviewPassed(B));
+    assert.equal(mixed.state.passed, false);
+    assert.deepEqual(mixed.actions, []);
+    const r = decide(mixed.state, ciPassed(B, T + 7 * MIN));
+    assert.deepEqual(r.actions, [{ type: "ready", issue: 7, pr: 30, sha: B }]);
+  });
+
+  it("直した後に通った: Ready にする（直しの回数はそのまま。直す前の通った commit は忘れている）", () => {
+    const ciOnA = decide(outside(), ciPassed(A)).state;
+    const fixed = fixOnce(ciOnA, failures[1], T + 10 * MIN);
+    assert.equal(fixed.ciSha, null);
+    assert.equal(decide(fixed, reviewPassed(A, T + 40 * MIN)).state.passed, false);
+    const r = decide(decide(fixed, ciPassed(B, T + 41 * MIN)).state, reviewPassed(B, T + 42 * MIN));
     assert.equal(r.state.passed, true);
     assert.equal(r.state.fixes, 1);
   });
 
-  it("マージ待ちで、また通った知らせが来ても、期限を延ばさない", () => {
-    const waiting = decide(outside(), passed).state;
-    assert.equal(decide(waiting, { ...passed, at: T + 30 * MIN }).accepted, false);
+  it("マージ待ちで、また通った知らせが来ても、期限を延ばさず Ready も頼み直さない", () => {
+    const waiting = both().state;
+    assert.equal(decide(waiting, ciPassed(A, T + 30 * MIN)).accepted, false);
+    assert.equal(decide(waiting, reviewPassed(B, T + 30 * MIN)).accepted, false);
   });
 
-  it("マージ待ちで CI が落ちた: 直しを起動する（マージ待ちの印は外す）", () => {
-    const waiting = decide(outside(), passed).state;
-    const r = decide(waiting, { type: "ci-failed", at: T + 10 * MIN });
+  it("Ready の後に CI が落ちた（新しい push）: 直しを起動する（draft には戻さない。マージ待ちの印は外す）", () => {
+    const r = decide(both().state, { type: "ci-failed", at: T + 10 * MIN });
     assert.equal(r.state.turn, "ai");
     assert.equal(r.state.work, "fix");
     assert.equal(r.state.passed, false);
+    assert.equal(r.state.ciSha, null);
+    assert.deepEqual(r.actions, [{ type: "fire", issue: 7, run: 2, job: "fix" }]);
   });
 
   it("マージされた: 終わり（関門が次を通せる）", () => {
-    const waiting = decide(outside(), passed).state;
-    const r = decide(waiting, { type: "merged", at: T + 10 * MIN });
+    const r = decide(both().state, { type: "merged", at: T + 10 * MIN });
     assert.equal(r.state.turn, "done");
     assert.equal(r.state.deadline, null);
     assert.equal(r.state.passed, false);
   });
 
   it("マージ待ちの期限が切れた: 起こし直さずに、人の番にして status:needs-human を写す", () => {
-    const waiting = decide(outside(), passed).state;
-    assert.equal(expire(waiting, T + 5 * MIN + MERGE_DEADLINE_MS - 1).accepted, false);
-    const r = expire(waiting, T + 5 * MIN + MERGE_DEADLINE_MS);
+    const waiting = both().state;
+    assert.equal(expire(waiting, T + 6 * MIN + MERGE_DEADLINE_MS - 1).accepted, false);
+    const r = expire(waiting, T + 6 * MIN + MERGE_DEADLINE_MS);
     assert.equal(r.state.turn, "human");
     assert.equal(r.state.passed, false);
     assert.equal(r.state.run, 1, "レビューの起こし直しの回を起動しない");
     assert.deepEqual(r.actions, [needsHuman]);
   });
 
-  it("通る前の外の番の期限切れは、今までどおりレビューを起こし直す", () => {
-    const r = expire(outside(), T + OUTSIDE_DEADLINE_MS);
+  it("通る前の外の番の期限切れは、今までどおりレビューを起こし直す（通った commit は覚えたまま）", () => {
+    const ciOnA = decide(outside(), ciPassed(A)).state;
+    const r = expire(ciOnA, T + OUTSIDE_DEADLINE_MS);
     assert.deepEqual(r.actions, [{ type: "fire", issue: 7, run: 2, job: "rereview" }]);
+    assert.equal(r.state.ciSha, A);
+  });
+
+  it("外の番でない通過は、何もしない", () => {
+    for (const s of [
+      state({ turn: "ai", run: 2, claimed: true, work: "fix" }),
+      state({ turn: "human", run: 1 }),
+      state({ turn: "waiting", waitingSince: T }),
+    ]) {
+      assert.equal(decide(s, ciPassed(A)).accepted, false, s.turn);
+      assert.equal(decide(s, reviewPassed(A)).accepted, false, s.turn);
+    }
+  });
+});
+
+describe("Ready にする頼み（受け手が確かめること）", () => {
+  const A = "a".repeat(40);
+  const request = { kind: "ready", issue: 7, pr: 30, sha: A } as const;
+  const pull = (o: Record<string, unknown> = {}) => ({
+    state: "open",
+    draft: true,
+    node_id: "PR_node",
+    head: { ref: "claude/issue-7", sha: A },
+    ...o,
+  });
+
+  it("キューの中身の形", () => {
+    assert.equal(isReadyRequest(request), true);
+    assert.equal(isReadyRequest({ ...request, sha: "abc" }), false);
+    assert.equal(isReadyRequest({ ...request, kind: "label" }), false);
+    assert.equal(isReadyRequest({ ...request, pr: 0 }), false);
+  });
+
+  it("開いていて、Issue のブランチで、頭が頼みの commit で、draft なら Ready にする", () => {
+    assert.deepEqual(readyCheck(request, pull()), { kind: "go", nodeId: "PR_node" });
+  });
+
+  it("もう Ready なら何もしない。頭が違う・閉じた・ブランチが違うなら古い頼み", () => {
+    assert.deepEqual(readyCheck(request, pull({ draft: false })), { kind: "done" });
+    assert.deepEqual(
+      readyCheck(request, pull({ head: { ref: "claude/issue-7", sha: "b".repeat(40) } })),
+      {
+        kind: "stale",
+      },
+    );
+    assert.deepEqual(readyCheck(request, pull({ state: "closed" })), { kind: "stale" });
+    assert.deepEqual(readyCheck(request, pull({ head: { ref: "claude/issue-8", sha: A } })), {
+      kind: "stale",
+    });
+    assert.deepEqual(readyCheck(request, null), { kind: "stale" });
+  });
+
+  it("GraphQL の答え: errors があれば失敗、isDraft が false なら成功", () => {
+    const ok = { data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } } };
+    assert.equal(markedReady(ok), true);
+    assert.equal(markedReady({ data: null, errors: [{ message: "x" }] }), false);
+    assert.equal(markedReady({ data: { markPullRequestReadyForReview: null } }), false);
   });
 });
 
 describe("GitHub の出来事の読み方（Pullfrog の合否・CI）", () => {
+  const A = "a".repeat(40);
   const checkRun = (
     name: string,
     conclusion: string,
     slug = PULLFROG_APP_SLUG,
-    action = "completed",
+    o: { action?: string; sha?: string | null; prHead?: string | null } = {},
   ) => ({
-    action,
+    action: o.action ?? "completed",
     check_run: {
       name,
       conclusion,
       completed_at: new Date(T).toISOString(),
+      ...(o.sha === null ? {} : { head_sha: o.sha ?? A }),
       app: { slug },
-      pull_requests: [{ number: 30, head: { ref: "claude/issue-7" } }],
+      pull_requests: [
+        {
+          number: 30,
+          head: { ref: "claude/issue-7", ...(o.prHead === null ? {} : { sha: o.prHead ?? A }) },
+        },
+      ],
     },
   });
+  const head = { pr: 30, sha: A };
 
-  it("pullfrog-approval が success → review-passed（人が確かめない）、failure・timed_out → review-changes", () => {
+  it("pullfrog-approval が success → review-passed（人が確かめない・commit 付き）、failure・timed_out → review-changes", () => {
     assert.deepEqual(toTurnEvent("check_run", checkRun(PULLFROG_CHECK_NAME, "success"), T), {
       issue: 7,
-      event: { type: "review-passed", humanCheck: false, at: T },
+      event: { type: "review-passed", humanCheck: false, head, at: T },
     });
     for (const conclusion of ["failure", "timed_out"]) {
       assert.deepEqual(toTurnEvent("check_run", checkRun(PULLFROG_CHECK_NAME, conclusion), T), {
@@ -309,6 +413,54 @@ describe("GitHub の出来事の読み方（Pullfrog の合否・CI）", () => {
         event: { type: "review-changes", at: T },
       });
     }
+  });
+
+  it("CI のチェック: 失敗は ci-failed、成功は ci-passed（commit 付き）", () => {
+    const ci = CI_CHECK_NAMES[0];
+    assert.deepEqual(toTurnEvent("check_run", checkRun(ci, "failure", "github-actions"), T), {
+      issue: 7,
+      event: { type: "ci-failed", at: T },
+    });
+    assert.deepEqual(toTurnEvent("check_run", checkRun(ci, "success", "github-actions"), T), {
+      issue: 7,
+      event: { type: "ci-passed", head, at: T },
+    });
+  });
+
+  it("チェックの commit が、その時の PR の頭と違えば（古い commit の結果）、成功も失敗も直さない", () => {
+    const old = { sha: "b".repeat(40), prHead: A };
+    for (const conclusion of ["success", "failure"]) {
+      assert.equal(
+        toTurnEvent(
+          "check_run",
+          checkRun(PULLFROG_CHECK_NAME, conclusion, PULLFROG_APP_SLUG, old),
+          T,
+        ),
+        null,
+      );
+      assert.equal(
+        toTurnEvent("check_run", checkRun("check", conclusion, "github-actions", old), T),
+        null,
+      );
+    }
+  });
+
+  it("成功は、チェックの commit が無ければ直さない（どの commit で通ったか分からない）", () => {
+    const noSha = { sha: null };
+    assert.equal(
+      toTurnEvent("check_run", checkRun("check", "success", "github-actions", noSha), T),
+      null,
+    );
+    assert.deepEqual(
+      toTurnEvent("check_run", checkRun("check", "failure", "github-actions", noSha), T),
+      { issue: 7, event: { type: "ci-failed", at: T } },
+      "失敗は今までどおり直す",
+    );
+    assert.deepEqual(
+      toTurnEvent("check_run", checkRun("check", "success", "github-actions", { prHead: null }), T),
+      { issue: 7, event: { type: "ci-passed", head, at: T } },
+      "PR の頭が無いときは、チェックの commit で読む",
+    );
   });
 
   it("Pullfrog の App でないものが付けた pullfrog-approval は数えない", () => {
@@ -324,7 +476,7 @@ describe("GitHub の出来事の読み方（Pullfrog の合否・CI）", () => {
     assert.equal(
       toTurnEvent(
         "check_run",
-        checkRun(PULLFROG_CHECK_NAME, "success", PULLFROG_APP_SLUG, "created"),
+        checkRun(PULLFROG_CHECK_NAME, "success", PULLFROG_APP_SLUG, { action: "created" }),
         T,
       ),
       null,
@@ -332,15 +484,6 @@ describe("GitHub の出来事の読み方（Pullfrog の合否・CI）", () => {
     for (const conclusion of ["neutral", "cancelled", "skipped"]) {
       assert.equal(toTurnEvent("check_run", checkRun(PULLFROG_CHECK_NAME, conclusion), T), null);
     }
-  });
-
-  it("CI のチェックの失敗は ci-failed、成功は直さない（今までどおり）", () => {
-    const ci = CI_CHECK_NAMES[0];
-    assert.deepEqual(toTurnEvent("check_run", checkRun(ci, "failure", "github-actions"), T), {
-      issue: 7,
-      event: { type: "ci-failed", at: T },
-    });
-    assert.equal(toTurnEvent("check_run", checkRun(ci, "success", "github-actions"), T), null);
   });
 
   it("レビュー: 変更を求めた → review-changes。承認・コメントだけ（指摘が無いときの形）は直さない", () => {

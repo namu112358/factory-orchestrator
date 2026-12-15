@@ -34,7 +34,9 @@ export type StatusLabel =
  * work: 待ちの番・AI の番で、関門を通ったとき（と期限切れの出し直し）に起動する仕事。人が status:ready を付けると implement に、
  *   refine:auto を付けると refine になる。refine の回が refined で終わると implement に替わる。外の番で指摘か CI の失敗を受けると fix になる。
  * fixes: 今の PR で起動した直し（fix）の回数。関門を通って新しく着手するときに 0 に戻す。上限（rules.ts の MAX_FIXES）を超えたら人の番にする。
- * passed: 外の番で、Pullfrog の合否（pullfrog-approval）が通り、Mergify のマージを待っているか。外の番を出るときに false に戻す。
+ * ciSha・reviewSha: 外の番で、CI のチェック（check）・Pullfrog の合否（pullfrog-approval）が成功した PR の頭の commit（無ければ null）。
+ *   両方が同じ commit になったら、PR を Ready にする（draft を外す）。PR ができた・直しを起動した・直し終えたときに null に戻す。
+ * passed: 外の番で、PR の頭の commit で両方が通り、Ready にして Mergify のマージを待っているか。外の番を出るときに false に戻す。
  */
 export type IssueState = {
   issue: number;
@@ -47,8 +49,13 @@ export type IssueState = {
   waitingSince: number | null;
   work: Work;
   fixes: number;
+  ciSha: string | null;
+  reviewSha: string | null;
   passed: boolean;
 };
+
+/** チェックが付いた PR と、そのチェックの commit（PR の頭と同じと確かめたもの） */
+export type PrHead = { pr: number; sha: string };
 
 /** 指揮が受ける出来事。at は出来事の時刻（UNIX 時刻のミリ秒） */
 export type TurnEvent =
@@ -61,19 +68,22 @@ export type TurnEvent =
   | { type: "pr-opened"; at: number }
   | { type: "pr-ready"; at: number }
   | { type: "ci-failed"; at: number }
+  | { type: "ci-passed"; head: PrHead; at: number }
   | { type: "review-changes"; at: number }
-  | { type: "review-passed"; humanCheck: boolean; at: number }
+  | { type: "review-passed"; humanCheck: boolean; head?: PrHead; at: number }
   | { type: "blocked"; at: number }
   | { type: "merged"; at: number }
   | { type: "closed"; at: number };
 
 /**
- * すること。fire: Routine の起動を頼む・label: GitHub のラベルを写す（外すのが先、付けるのが後）。
+ * すること。fire: Routine の起動を頼む・label: GitHub のラベルを写す（外すのが先、付けるのが後）・
+ * ready: draft の PR を Ready for Review にする（PR の頭が sha のときだけ。受け手が確かめる）。
  * label の seq は、指揮が Issue ごとに付ける写しの番号（判定の関数は付けない）。受け手は、いちばん新しい写しだけを書く。
  */
 export type Action =
   | { type: "fire"; issue: number; run: number; job: Job }
-  | { type: "label"; issue: number; add: StatusLabel[]; remove: StatusLabel[]; seq?: number };
+  | { type: "label"; issue: number; add: StatusLabel[]; remove: StatusLabel[]; seq?: number }
+  | { type: "ready"; issue: number; pr: number; sha: string };
 
 /** 1 回の判定の答え。accepted が false なら状態は変わらず、することも無い（回を取る出来事では「取れない」） */
 export type Step = { state: IssueState; actions: Action[]; accepted: boolean };
