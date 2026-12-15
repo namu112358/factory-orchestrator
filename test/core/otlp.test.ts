@@ -133,11 +133,13 @@ describe("parseLogs（OTLP の logs を残す形に直す）", () => {
     assert.ok(!text.includes("x@example.com"));
   });
 
-  it("名前は eventName → event.name → claude_code.* の本文の順に読み、接頭辞の無い知った名前には付ける", () => {
+  it("名前は eventName → event.name → claude_code.* の本文の順に読み、接頭辞の無い名前には付ける", () => {
     const events = parseLogs(
       logs([
         { eventName: "claude_code.api_error", attributes: [str("event.name", "x")] },
         { attributes: [str("event.name", "api_refusal")] },
+        { attributes: [str("event.name", "brand_new_event")] },
+        { attributes: [str("event.name", "other.vendor.event")] },
         { body: { stringValue: "claude_code.something_new" } },
         { body: { stringValue: SECRET } },
       ]),
@@ -148,12 +150,14 @@ describe("parseLogs（OTLP の logs を残す形に直す）", () => {
       [
         "claude_code.api_error",
         "claude_code.api_refusal",
+        "claude_code.brand_new_event",
+        "other.vendor.event",
         "claude_code.something_new",
         UNKNOWN_EVENT,
       ],
     );
-    assert.equal(events[3].at, T, "時刻が無ければ受けた時刻");
-    assert.equal(events[3].key, null, "セッションと順が無ければ鍵は無い");
+    assert.equal(events[5].at, T, "時刻が無ければ受けた時刻");
+    assert.equal(events[5].key, null, "セッションと順が無ければ鍵は無い");
   });
 
   it("知らない属性の形（配列・kvlist）や長い文字列でも落とさない", () => {
@@ -184,6 +188,60 @@ describe("parseLogs（OTLP の logs を残す形に直す）", () => {
     )!;
     assert.deepEqual([e.issue, e.round, e.ccrSessionId], [null, null, "ccr-1"]);
     assert.equal(e.key, "ccr-1:1:claude_code.tool_result");
+  });
+
+  it("試しで届いた形: 数は文字列、factory.* は記録の属性にも文字列で届き、人と組織を指す属性は名前も残さない", () => {
+    const [e] = parseLogs(
+      logs(
+        [
+          {
+            attributes: [
+              str("event.name", "tool_result"),
+              str("session.id", "s1"),
+              str("ccr.session.id", "c1"),
+              { key: "event.sequence", value: { intValue: 4 } },
+              str("success", "false"),
+              str("duration_ms", "250"),
+              str("tool_input_size_bytes", "12"),
+              str("error_type", "ShellError"),
+              str("factory.issue", "10"),
+              str("factory.round", "1"),
+              str("user.id", "uid-secret"),
+              str("user.email", "x@example.com"),
+              str("user.account_uuid", "acct-secret"),
+              str("user.account_id", "acct-id-secret"),
+              str("organization.id", "org-secret"),
+              { key: "anthropic.custom_base_url", value: { boolValue: false } },
+            ],
+          },
+        ],
+        [str("factory.issue", "10"), str("factory.round", "1"), str("user.id", "uid-secret")],
+      ),
+      0,
+    )!;
+    assert.equal(e.name, "claude_code.tool_result");
+    assert.deepEqual(
+      [e.issue, e.round, e.sequence, e.key],
+      [10, 1, 4, "s1:4:claude_code.tool_result"],
+    );
+    assert.deepEqual([e.success, e.durationMs, e.errorType], [false, 250, "ShellError"]);
+    assert.equal(e.attributes["tool_input_size_bytes"], "12");
+    assert.equal(e.attributes["anthropic.custom_base_url"], false);
+    const text = JSON.stringify(e);
+    for (const word of ["secret", "x@example.com", "user.", "organization."]) {
+      assert.ok(!text.includes(word), `${word} が残らない`);
+    }
+  });
+
+  it("Issue と回は、記録の属性に無ければ resource から読む", () => {
+    const [e] = parseLogs(
+      logs(
+        [{ attributes: [str("event.name", "tool_result"), str("factory.round", "3")] }],
+        [str("factory.issue", "10"), str("factory.round", "1")],
+      ),
+      0,
+    )!;
+    assert.deepEqual([e.issue, e.round], [10, 3]);
   });
 
   it("空の要求は空の一覧。形の合わないものは null", () => {
@@ -264,7 +322,7 @@ describe("parseMetrics（OTLP の metrics を残す形に直す）", () => {
       [points[0].sessionId, points[0].issue, points[0].round, points[0].temporality],
       ["s1", 7, 1, 1],
     );
-    assert.ok(points[0].attributeKeys.includes("user.email"));
+    assert.ok(!points[0].attributeKeys.includes("user.email"), "人を指す属性は名前も残さない");
     assert.equal(points[3].at, T + 1);
   });
 

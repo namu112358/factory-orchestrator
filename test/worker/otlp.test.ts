@@ -227,6 +227,80 @@ describe("POST /otlp/v1/logs の残し方", () => {
     expect(JSON.parse(rows[1].attribute_keys as string)).toContain("tool_parameters");
   });
 
+  it("試しで届いた形（接頭辞の無い名前・文字列の数と Issue）を読み、人と組織を指す属性は名前も残さない", async () => {
+    freezeNow();
+    const session = newSession();
+    const factory = [str("factory.issue", "1320"), str("factory.round", "1")];
+    const person = [
+      str("user.id", "uid-PERSON"),
+      str("user.email", "x@example.com"),
+      str("user.account_uuid", "acct-PERSON"),
+      str("user.account_id", "acctid-PERSON"),
+      str("organization.id", "org-PERSON"),
+    ];
+    const response = await postLogs(
+      logs(
+        [
+          {
+            attributes: [
+              str("event.name", "tool_result"),
+              str("session.id", session),
+              str("ccr.session.id", `ccr-${session}`),
+              str("prompt.id", "prompt-1"),
+              str("tool_name", "Bash"),
+              str("tool_use_id", "toolu-1"),
+              str("request_id", "req-1"),
+              str("event.timestamp", new Date(T).toISOString()),
+              { key: "event.sequence", value: { intValue: 7 } },
+              str("success", "false"),
+              str("duration_ms", "321"),
+              str("tool_input_size_bytes", "40"),
+              str("tool_result_size_bytes", "80"),
+              str("error_type", "ShellError"),
+              str("anthropic.provider", "firstParty"),
+              ...factory,
+              ...person,
+            ],
+          },
+          {
+            attributes: [
+              str("event.name", "user_prompt"),
+              str("session.id", session),
+              { key: "event.sequence", value: { intValue: 8 } },
+              str("prompt", SECRET),
+              ...factory,
+              ...person,
+            ],
+          },
+        ],
+        [...factory, ...person],
+      ),
+    );
+    expect(response.status).toBe(200);
+    const rows = await eventsOf(session);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      id: `${session}:7:claude_code.tool_result`,
+      name: "claude_code.tool_result",
+      at: T,
+      issue: 1320,
+      round: 1,
+      sequence: 7,
+      success: 0,
+      duration_ms: 321,
+      error_type: "ShellError",
+    });
+    expect(rows[1]).toMatchObject({ name: "claude_code.user_prompt", issue: 1320, round: 1 });
+    const text = JSON.stringify(rows);
+    for (const word of ["PERSON", "x@example.com", "user.", "organization.", SECRET]) {
+      expect(text, `${word} が残らない`).not.toContain(word);
+    }
+    const inbox = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM director_inbox WHERE delivery_id LIKE 'otlp:1320:1:%'",
+    ).first<{ n: number }>();
+    expect(inbox?.n, "接頭辞の無い tool_result でも指揮へ渡す").toBe(1);
+  });
+
   it("同じ記録を 2 回受けても行が増えない", async () => {
     const session = newSession();
     const payload = logs([
@@ -241,7 +315,7 @@ describe("POST /otlp/v1/logs の残し方", () => {
     expect((await postLogs(payload)).status).toBe(200);
     expect(await eventsOf(session)).toHaveLength(1);
     const hashed = await env.DB.prepare(
-      "SELECT COUNT(*) AS n FROM otel_events WHERE name = 'no_session' AND attribute_keys LIKE '%note%' AND at = ?",
+      "SELECT COUNT(*) AS n FROM otel_events WHERE name = 'claude_code.no_session' AND attribute_keys LIKE '%note%' AND at = ?",
     )
       .bind(T)
       .first<{ n: number }>();
@@ -258,7 +332,10 @@ describe("POST /otlp/v1/logs の残し方", () => {
     );
     expect(response.status).toBe(200);
     const rows = await eventsOf(session);
-    expect(rows.map((r) => r.name)).toEqual(["something_new", "(unknown)"]);
+    expect(
+      rows.map((r) => r.name),
+      "接頭辞の無い名前には付ける",
+    ).toEqual(["claude_code.something_new", "(unknown)"]);
     expect(JSON.parse(rows[0].attribute_keys as string)).toContain("new.attribute");
   });
 

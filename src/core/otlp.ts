@@ -111,6 +111,10 @@ export const EVENT_ATTRIBUTES: ReadonlySet<string> = new Set([
   "cache_creation_tokens",
   "prompt_length",
   "tool_result_size_bytes",
+  "tool_input_size_bytes",
+  "request_id",
+  "anthropic.provider",
+  "anthropic.custom_base_url",
 ]);
 
 /** メトリクスの点で残す属性の名前 */
@@ -139,15 +143,16 @@ export const RESOURCE_ATTRIBUTES: ReadonlySet<string> = new Set([
   "host.arch",
 ]);
 
-/** 接頭辞の無い名前で届いたときに claude_code. を付ける、知っているイベントの名前 */
-const KNOWN_SHORT_NAMES: ReadonlySet<string> = new Set([
-  "tool_result",
-  "tool_decision",
-  "api_request",
-  "api_error",
-  "api_refusal",
-  "user_prompt",
-]);
+/**
+ * 接頭辞の無い名前（点を含まない小文字・数字・_）には claude_code. を付ける。
+ * 試し（クラウドのセッション）では、event.name に接頭辞の無い名前（tool_result など）が届いた。文書の名前は接頭辞付き。
+ */
+const SHORT_NAME = /^[a-z0-9_]{1,100}$/;
+/**
+ * 人と組織を指す属性（user.id・user.email・user.account_uuid・user.account_id・organization.id など）。
+ * 値を残さないだけでなく、属性の名前の一覧にも入れない
+ */
+const PERSON_KEY = /^(?:user|organization)\./;
 /** 本文（body）を名前として使ってよい形。これ以外の本文は読まずに捨てる */
 const NAME_IN_BODY = /^claude_code\.[a-z0-9_.]{1,100}$/;
 /** 名前が分からないイベントの名前 */
@@ -196,7 +201,8 @@ function attributesOf(list: unknown): { all: Map<string, Scalar | undefined>; ke
       all.set(kv.key.slice(0, MAX_TEXT), scalarOf(kv.value));
     }
   }
-  return { all, keys: [...all.keys()].sort().slice(0, MAX_KEYS) };
+  const keys = [...all.keys()].filter((k) => !PERSON_KEY.test(k));
+  return { all, keys: keys.sort().slice(0, MAX_KEYS) };
 }
 
 function pick(all: Map<string, Scalar | undefined>, allowed: ReadonlySet<string>): Attributes {
@@ -243,7 +249,7 @@ function eventNameOf(record: Json, attrs: Map<string, Scalar | undefined>): stri
   for (const c of candidates) {
     if (typeof c !== "string" || c.length === 0) continue;
     const name = c.slice(0, MAX_TEXT);
-    return KNOWN_SHORT_NAMES.has(name) ? `claude_code.${name}` : name;
+    return SHORT_NAME.test(name) ? `claude_code.${name}` : name;
   }
   return UNKNOWN_EVENT;
 }
@@ -284,8 +290,9 @@ function toEvent(record: Json, res: ReturnType<typeof resourceOf>, receivedAt: n
     ccrSessionId,
     promptId: textOf(get("prompt.id")),
     sequence,
-    issue: res.issue,
-    round: res.round,
+    // Issue と回は resource の属性にも記録の属性にも届く（試しでは両方に文字列で届いた）。記録の属性を先に見る
+    issue: intAtLeast(all.get("factory.issue"), 1) ?? res.issue,
+    round: intAtLeast(all.get("factory.round"), 0) ?? res.round,
     toolName: textOf(all.get("tool_name")),
     success: boolOf(all.get("success")),
     durationMs: numOf(all.get("duration_ms")),

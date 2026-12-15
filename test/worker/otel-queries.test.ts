@@ -23,6 +23,8 @@ const event = (o: {
   session?: string;
   ccr?: string | null;
   tool?: string;
+  success?: boolean;
+  errorType?: string;
   decision?: string;
   source?: string;
   status?: number;
@@ -35,10 +37,11 @@ const event = (o: {
 }) =>
   env.DB.prepare(
     `INSERT INTO otel_events
-       (id, name, at, session_id, ccr_session_id, issue, round, tool_name, decision, decision_source,
+       (id, name, at, session_id, ccr_session_id, issue, round, tool_name, success, error_type,
+        decision, decision_source,
         status_code, model, cost_usd, input_tokens, output_tokens, cache_read_tokens,
         cache_creation_tokens, attributes, attribute_keys, resource, resource_keys, received_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', '[]', '{}', '[]', ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', '[]', '{}', '[]', ?)`,
   ).bind(
     `e-${++seq}`,
     o.name,
@@ -48,6 +51,8 @@ const event = (o: {
     o.issue ?? null,
     o.round ?? null,
     o.tool ?? null,
+    o.success === undefined ? null : Number(o.success),
+    o.errorType ?? null,
     o.decision ?? null,
     o.source ?? null,
     o.status ?? null,
@@ -61,8 +66,24 @@ const event = (o: {
   );
 
 describe("queries/otel-stop-reasons.sql（止まった理由の種類）", () => {
-  it("断られた操作・API の失敗・拒否を、Issue・回・セッションごとに数える", async () => {
+  it("道具の失敗・断られた操作・API の失敗・拒否を、Issue・回・セッションごとに数える", async () => {
+    // 道具の失敗（試しで届いた形: Bash の失敗は error_type が ShellError）。成功は数えない
+    const toolResult = (at: number, success: boolean) =>
+      event({
+        name: "claude_code.tool_result",
+        at,
+        issue: 7,
+        round: 1,
+        ccr: "c1",
+        tool: "Bash",
+        success,
+        errorType: success ? undefined : "ShellError",
+      });
     await env.DB.batch([
+      toolResult(1, false),
+      toolResult(2, false),
+      toolResult(3, false),
+      toolResult(4, true),
       // Issue 7・回 1・クラウドのセッション c1
       event({
         name: "claude_code.tool_decision",
@@ -128,6 +149,17 @@ describe("queries/otel-stop-reasons.sql（止まった理由の種類）", () =>
         first_at: 80,
         last_at: 80,
         meaning: "API の失敗",
+      },
+      {
+        issue: 7,
+        round: 1,
+        session: "c1",
+        reason: "tool-failed",
+        detail: "Bash / ShellError",
+        n: 3,
+        first_at: 1,
+        last_at: 3,
+        meaning: "道具の失敗",
       },
       {
         issue: 7,
