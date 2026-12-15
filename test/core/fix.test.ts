@@ -690,6 +690,7 @@ describe(".mergify.yml の条件は、決まりの値に合う", () => {
     for (const [section, conditions] of Object.entries({
       queue: mergify.queue.queue,
       merge: mergify.queue.merge,
+      protection: mergify.protection.success,
     })) {
       for (const condition of required)
         assert.ok(conditions.includes(condition), `${section}: ${condition}`);
@@ -703,7 +704,11 @@ describe(".mergify.yml の条件は、決まりの値に合う", () => {
   });
 
   it("自分で列に入れる形（auto_merge_conditions と queue_rules）で、squash でマージし、draft を入れない", () => {
-    assert.deepEqual(mergify.top.toSorted(), ["merge_protections_settings", "queue_rules"]);
+    assert.deepEqual(mergify.top.toSorted(), [
+      "merge_protections",
+      "merge_protections_settings",
+      "queue_rules",
+    ]);
     assert.equal(mergify.queueCount, 1);
     assert.equal(mergify.queue.mergeMethod, "squash");
     assert.ok(mergify.autoMerge.includes("-draft"), "auto_merge_conditions");

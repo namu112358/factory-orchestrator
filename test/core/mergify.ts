@@ -107,6 +107,9 @@ function strings(v: Yaml | undefined, what: string): string[] {
 export type MergifyConfig = {
   /** 設定の一番上の鍵 */
   top: string[];
+  /** merge_protections の規則（係の PR に当たるもの）の if と success_conditions */
+  protection: { if: string[]; success: string[] };
+  protectionCount: number;
   /** merge_protections_settings.auto_merge_conditions */
   autoMerge: string[];
   /** queue_rules の default */
@@ -120,12 +123,22 @@ export function readMergify(source: string): MergifyConfig {
   if (!isMap(root)) throw new Error("一番上が対応でない");
   const settings = root.merge_protections_settings;
   if (!isMap(settings)) throw new Error("merge_protections_settings が無い");
+  const protections = root.merge_protections;
+  if (!Array.isArray(protections) || protections.length === 0 || !isMap(protections[0])) {
+    throw new Error("merge_protections の規則が無い");
+  }
+  const protection = protections[0];
   const rules = root.queue_rules;
   if (!Array.isArray(rules)) throw new Error("queue_rules が並びでない");
   const rule = rules.find((r) => isMap(r) && r.name === "default");
   if (!isMap(rule)) throw new Error("queue_rules に default が無い");
   return {
     top: Object.keys(root),
+    protection: {
+      if: strings(protection.if, "merge_protections[0].if"),
+      success: strings(protection.success_conditions, "merge_protections[0].success_conditions"),
+    },
+    protectionCount: protections.length,
     autoMerge: strings(settings.auto_merge_conditions, "auto_merge_conditions"),
     queue: {
       name: String(rule.name),

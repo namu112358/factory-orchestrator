@@ -5,6 +5,8 @@
 # 列に入れる形（Issue #76）。pull_request_rules の queue の動作では、Mergify は列に入れなかった（「列に入れられる」と出るだけ）。
 # merge_protections_settings の auto_merge_conditions に合う PR を、Mergify が自分で列に入れる。列に入るのは、
 # queue_rules の queue_conditions にも合うときだけで、マージの前に merge_conditions を確かめ直す。
+# auto_merge_conditions は、merge_protections の規則が 1 つも無いと効かない（PR #77 のレビュー）。
+# 係の PR に当たる規則を 1 つ置き、CI と Pullfrog の合否の成功を求める（if で係の PR に絞り、人の PR は止めない）。
 #
 # 門を縛る（Issue #62 の A）。列に入れるのは、このリポジトリのブランチから出た PR（fork を除く）で、
 # 係の Routine が PR を作るアカウント（src/core/rules.ts の ROUTINE_PR_AUTHOR。今は持ち主のアカウント、本番では bot）が作ったものだけ。
@@ -12,6 +14,17 @@
 # チェックは、付けた App まで縛る（`@<App の slug>/<チェックの名前>`）。同じ名前のチェックを別の App が付けても数えない。
 # チェックの名前と Pullfrog の slug は src/core/rules.ts の CI_CHECK_NAMES・PULLFROG_CHECK_NAME・PULLFROG_APP_SLUG に合わせる
 # （test/core/fix.test.ts が確かめる）。CI の check は GitHub Actions（slug は github-actions）が付ける。
+merge_protections:
+  - name: 係の PR は CI と Pullfrog の合否を通す
+    if:
+      - base=probe/setup
+      - head~=^claude/issue-
+      - head-repo-full-name=namu112358/poc-routines-metrics-20261215
+      - author=namu112358
+    success_conditions:
+      - check-success=@github-actions/check
+      - check-success=@pullfrog/pullfrog-approval
+
 merge_protections_settings:
   auto_merge_conditions:
     - base=probe/setup

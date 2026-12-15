@@ -95,8 +95,18 @@ const CI_APP_SLUG = "github-actions";
 
 /** .mergify.yml の門の条件をすべて確かめる（1 つでも欠ければ投げる） */
 function checkGates(c: MergifyConfig): void {
-  const sections = { auto: c.autoMerge, queue: c.queue.queue, merge: c.queue.merge };
-  assert.deepEqual(c.top.toSorted(), ["merge_protections_settings", "queue_rules"], "一番上の鍵");
+  const sections = {
+    protect: c.protection.if,
+    auto: c.autoMerge,
+    queue: c.queue.queue,
+    merge: c.queue.merge,
+  };
+  assert.deepEqual(
+    c.top.toSorted(),
+    ["merge_protections", "merge_protections_settings", "queue_rules"],
+    "一番上の鍵",
+  );
+  assert.equal(c.protectionCount, 1, "merge_protections の規則は 1 つ");
   assert.equal(c.queueCount, 1, "列は 1 つ");
   assert.equal(c.queue.mergeMethod, "squash");
   // 作った人と、このリポジトリのブランチ（fork を除く）は、どの区画にも 1 つずつ
@@ -113,20 +123,22 @@ function checkGates(c: MergifyConfig): void {
       .filter((x) => x.startsWith("head-repo-")),
   );
   assert.equal(repos.size, 1, "リポジトリの名前は 1 つ");
-  // 自分で列に入れる・列に入れる: 元のブランチ・draft を除く・係のブランチの名前
-  for (const name of ["auto", "queue"] as const) {
-    for (const gate of ["base=probe/setup", "-draft", "head~=^claude/issue-"]) {
+  // 規則の対象・自分で列に入れる・列に入れる: 元のブランチ・係のブランチの名前（列に入れる 2 つは draft を除く）
+  for (const name of ["protect", "auto", "queue"] as const) {
+    for (const gate of ["base=probe/setup", "head~=^claude/issue-"]) {
       assert.ok(sections[name].includes(gate), `${name}: ${gate}`);
     }
   }
+  for (const name of ["auto", "queue"] as const) assert.ok(sections[name].includes("-draft"), name);
   assert.ok(c.queue.queue.includes("#changes-requested-reviews-by=0"), "変更を求めるレビューが 0");
   // チェックは、付けた App まで縛る（列に入れる・マージする）
   const checks = [
     ...CI_CHECK_NAMES.map((name) => `check-success=@${CI_APP_SLUG}/${name}`),
     `check-success=@${PULLFROG_APP_SLUG}/${PULLFROG_CHECK_NAME}`,
   ].toSorted();
-  for (const name of ["queue", "merge"] as const) {
-    const found = sections[name].filter((x) => x.startsWith("check-")).toSorted();
+  const checked = { queue: c.queue.queue, merge: c.queue.merge, success: c.protection.success };
+  for (const [name, conditions] of Object.entries(checked)) {
+    const found = conditions.filter((x) => x.startsWith("check-")).toSorted();
     assert.deepEqual(found, checks, `${name}: チェック`);
   }
 }
@@ -134,7 +146,7 @@ function checkGates(c: MergifyConfig): void {
 describe("A. Mergify の門を縛る（.mergify.yml）", () => {
   const source = read(".mergify.yml");
 
-  it("自分で列に入れる（auto_merge_conditions）・列に入れる・マージする条件に、門がすべてそろう", () => {
+  it("規則（merge_protections）・自分で列に入れる（auto_merge_conditions）・列に入れる・マージする条件に、門がすべてそろう", () => {
     checkGates(readMergify(source));
   });
 
@@ -145,7 +157,7 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
   it("どの条件の行を 1 つ消しても、確かめが落ちる", () => {
     const lines = source.split("\n");
     const conditions = lines.flatMap((l, i) => (/^\s+- (?!name:)/.test(l) ? [i] : []));
-    assert.ok(conditions.length >= 17, "条件の行を数えている");
+    assert.ok(conditions.length >= 23, "条件の行を数えている");
     for (const at of conditions) {
       const cut = lines.filter((_, i) => i !== at).join("\n");
       assert.throws(() => checkGates(readMergify(cut)), assert.AssertionError, lines[at]);
