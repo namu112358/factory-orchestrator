@@ -1,9 +1,235 @@
+import {
+  classifyFireStatus,
+  classifyGithubResponse,
+  DEFAULT_RETRY_AFTER_SECONDS,
+  fireText,
+  isFireRequest,
+  isLabelSync,
+  parseFireResponse,
+  retryAfterSeconds,
+  type FireRequest,
+  type GithubVerdict,
+  type LabelSync,
+} from "./core/dispatch.ts";
 import type { Action } from "./core/types.ts";
+import { DIRECTOR_NAME, type BeginFire, type FireOutcome, type FireResult } from "./director.ts";
+
+/** 起動の依頼のキューの名前（wrangler.jsonc の queues） */
+export const FIRE_QUEUE_NAME = "routines-metrics-fire";
+/** GitHub への写しのキューの名前（wrangler.jsonc の queues） */
+export const GITHUB_SYNC_QUEUE_NAME = "routines-metrics-github-sync";
+
+/** `/fire` に付ける API の版 */
+export const ANTHROPIC_VERSION = "2023-06-01";
+/** GitHub の REST API の版 */
+export const GITHUB_API_VERSION = "2022-11-28";
+/** 外への 1 回の呼び出しを待つ長さ */
+const CALL_TIMEOUT_MS = 30_000;
+/** 別の受け手が起動している依頼を、受け直すまで待つ秒数 */
+const BUSY_RETRY_SECONDS = 60;
 
 /**
- * 影でないとき（`DIRECTOR_MODE` が "live"）に、指揮が決めた「すること」を送る口。
- * Routine の起動の依頼は FIRE_QUEUE へ、ラベルの写しは GITHUB_SYNC_QUEUE へ送る。中身は次の PR で作る。
- * 指揮は、送った後に D1 に書けなかったとき同じ「すること」をもう一度渡すので、受け手は id ではなく
- * （Issue・回・仕事）で重複を捨てる必要がある。
+ * 影でないとき（`DIRECTOR_MODE` が "live"）に、指揮が決めた「すること」をキューに送る口。
+ * Routine の起動の依頼は FIRE_QUEUE へ、ラベルの写しは GITHUB_SYNC_QUEUE へ送る。
+ * 指揮は、送った後に D1 に書けなかったとき同じ「すること」をもう一度渡す。受け手が重複を捨てる
+ * （起動は Issue・回・仕事で 1 回だけ。ラベルの写しは何度しても結果が同じ）。
  */
-export async function sendActions(_env: Env, _actions: readonly Action[]): Promise<void> {}
+export async function sendActions(env: Env, actions: readonly Action[]): Promise<void> {
+  const fires: MessageSendRequest<FireRequest>[] = [];
+  const labels: MessageSendRequest<LabelSync>[] = [];
+  for (const a of actions) {
+    if (a.type === "fire") fires.push({ body: { issue: a.issue, run: a.run, job: a.job } });
+    else labels.push({ body: { issue: a.issue, add: a.add, remove: a.remove } });
+  }
+  if (fires.length > 0) await env.FIRE_QUEUE.sendBatch(fires);
+  if (labels.length > 0) await env.GITHUB_SYNC_QUEUE.sendBatch(labels);
+}
+
+/** 起動の受け手が指揮に聞く口（テストで、別の名前の指揮に差し替える） */
+export type FireDirector = {
+  beginFire(request: FireRequest): Promise<BeginFire>;
+  fireResult(request: FireRequest, result: FireResult): Promise<FireOutcome>;
+};
+
+/** 受け手が外に出るときに使うもの（テストで、偽の `/fire`・偽の GitHub に差し替える） */
+export type Deps = {
+  fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+  now: () => number;
+};
+
+const defaultDeps = (): Deps => ({ fetch: (input, init) => fetch(input, init), now: Date.now });
+
+/**
+ * 起動の依頼の受け手。指揮に始めてよいかを聞き、`/fire` を呼び、結果を指揮に渡す。
+ * 429 は Retry-After の時間だけ遅らせて受け直す（依頼は消さない）。5xx・通信の失敗は、指揮が決める間を空けて受け直す。
+ * 指揮が起動をあきらめた（人の番にした）・もう起動した・その回をもう待っていない依頼は、受け取って終える。
+ */
+export async function handleFireBatch(
+  batch: MessageBatch<unknown>,
+  env: Env,
+  deps: Partial<Deps> & { director?: FireDirector } = {},
+): Promise<void> {
+  const d = { ...defaultDeps(), ...deps };
+  const director = deps.director ?? env.DIRECTOR.getByName(DIRECTOR_NAME);
+  for (const message of batch.messages) {
+    if (!isFireRequest(message.body)) {
+      console.error("起動の依頼の形が合いません", message.id);
+      message.ack();
+      continue;
+    }
+    try {
+      await fireOne(message as Message<FireRequest>, env, director, d);
+    } catch (error) {
+      console.error("起動の依頼を処理できませんでした", message.id, error);
+      message.retry({ delaySeconds: DEFAULT_RETRY_AFTER_SECONDS });
+    }
+  }
+}
+
+async function fireOne(
+  message: Message<FireRequest>,
+  env: Env,
+  director: FireDirector,
+  d: Deps,
+): Promise<void> {
+  const request = message.body;
+  const begin = await director.beginFire(request);
+  if (!begin.go) {
+    if (begin.reason === "busy") message.retry({ delaySeconds: BUSY_RETRY_SECONDS });
+    else message.ack();
+    return;
+  }
+  const result = await callFire(env, request, d);
+  const outcome = await director.fireResult(request, result);
+  if (outcome.delaySeconds === null) message.ack();
+  else message.retry({ delaySeconds: outcome.delaySeconds });
+}
+
+/** `/fire` を 1 回呼ぶ。送り先・トークン・`/claim` の送り先が置かれていなければ、やり直しても無駄な失敗にする */
+async function callFire(env: Env, request: FireRequest, d: Deps): Promise<FireResult> {
+  const url = env.ROUTINE_FIRE_URL;
+  const token = env.ROUTINE_FIRE_TOKEN;
+  if (!url || !token || !env.WORKER_PUBLIC_URL) {
+    console.error("`/fire` の送り先・トークン・Worker の URL のどれかが置かれていません");
+    return { kind: "error", retryable: false };
+  }
+  const headers: Record<string, string> = {
+    authorization: `Bearer ${token}`,
+    "anthropic-version": ANTHROPIC_VERSION,
+    "content-type": "application/json",
+  };
+  if (env.ROUTINE_FIRE_BETA) headers["anthropic-beta"] = env.ROUTINE_FIRE_BETA;
+  const claimUrl = new URL("/claim", env.WORKER_PUBLIC_URL).href;
+  let response: Response;
+  try {
+    response = await d.fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ text: fireText(request.issue, request.run, claimUrl) }),
+      signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+    });
+  } catch (error) {
+    console.error("`/fire` を呼べませんでした", error);
+    return { kind: "error", retryable: true };
+  }
+  const kind = classifyFireStatus(response.status);
+  if (kind === "fired") {
+    const body: unknown = await response.json().catch(() => null);
+    return { kind: "fired", ...parseFireResponse(body) };
+  }
+  await response.body?.cancel();
+  if (kind === "rate-limited") {
+    const delaySeconds = retryAfterSeconds(response.headers.get("retry-after"), d.now());
+    return { kind: "rate-limited", delaySeconds };
+  }
+  console.error("`/fire` が失敗を返しました", response.status);
+  return { kind: "error", retryable: kind === "retry" };
+}
+
+/**
+ * GitHub への写しの受け手。ラベルを外してから付ける（GitHub の REST API）。
+ * 外すときの 404（もう付いていない）は成功に数え、付けるのは付いていても同じ結果なので、同じ写しを 2 回受けても結果は同じ。
+ * 上限と 5xx は遅らせて受け直す。ほかの失敗はやり直しても無駄なので、記録して受け取る（毎時の突き合わせが直す）。
+ */
+export async function handleGithubSyncBatch(
+  batch: MessageBatch<unknown>,
+  env: Env,
+  deps: Partial<Deps> = {},
+): Promise<void> {
+  const d = { ...defaultDeps(), ...deps };
+  for (const message of batch.messages) {
+    if (!isLabelSync(message.body)) {
+      console.error("ラベルの写しの形が合いません", message.id);
+      message.ack();
+      continue;
+    }
+    let verdict: GithubVerdict;
+    try {
+      verdict = await syncLabels(env, message.body, message.attempts, d);
+    } catch (error) {
+      console.error("GitHub に写せませんでした", message.id, error);
+      verdict = { kind: "retry", delaySeconds: DEFAULT_RETRY_AFTER_SECONDS };
+    }
+    if (verdict.kind === "retry") message.retry({ delaySeconds: verdict.delaySeconds });
+    else {
+      if (verdict.kind === "fatal") console.error("GitHub への写しをあきらめました", message.id);
+      message.ack();
+    }
+  }
+}
+
+const REPOSITORY = /^[\w.-]+\/[\w.-]+$/;
+
+async function syncLabels(
+  env: Env,
+  sync: LabelSync,
+  attempts: number,
+  d: Deps,
+): Promise<GithubVerdict> {
+  const token = env.GITHUB_WRITE_TOKEN;
+  if (!token || !REPOSITORY.test(env.GITHUB_REPOSITORY ?? "")) {
+    console.error("GitHub の書き込みのトークンかリポジトリの名前が置かれていません");
+    return { kind: "fatal" };
+  }
+  const base = `${env.GITHUB_API_URL || "https://api.github.com"}/repos/${env.GITHUB_REPOSITORY}/issues/${sync.issue}/labels`;
+  const headers = {
+    accept: "application/vnd.github+json",
+    authorization: `Bearer ${token}`,
+    "x-github-api-version": GITHUB_API_VERSION,
+    "user-agent": "routines-metrics",
+  };
+  const call = async (url: string, init: RequestInit, removing: boolean) => {
+    const response = await d.fetch(url, { ...init, signal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
+    await response.body?.cancel();
+    const h = response.headers;
+    return classifyGithubResponse(
+      {
+        status: response.status,
+        retryAfter: h.get("retry-after"),
+        rateLimitRemaining: h.get("x-ratelimit-remaining"),
+        rateLimitReset: h.get("x-ratelimit-reset"),
+      },
+      removing,
+      attempts,
+      d.now(),
+    );
+  };
+  for (const label of sync.remove) {
+    const verdict = await call(
+      `${base}/${encodeURIComponent(label)}`,
+      { method: "DELETE", headers },
+      true,
+    );
+    if (verdict.kind !== "ok") return verdict;
+  }
+  if (sync.add.length === 0) return { kind: "ok" };
+  return call(
+    base,
+    {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ labels: sync.add }),
+    },
+    false,
+  );
+}

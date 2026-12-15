@@ -1,5 +1,12 @@
+import {
+  FIRE_QUEUE_NAME,
+  GITHUB_SYNC_QUEUE_NAME,
+  handleFireBatch,
+  handleGithubSyncBatch,
+} from "./dispatch.ts";
 import { forwardPending } from "./forward.ts";
 import { handleGithub, handleSignal } from "./ingest.ts";
+import { handleClaim, handleDone } from "./routine.ts";
 import { handleState } from "./state.ts";
 
 export { Director } from "./director.ts";
@@ -12,6 +19,8 @@ const ROUTES: Record<
   "/github": { method: "POST", handle: handleGithub },
   "/signal": { method: "POST", handle: handleSignal },
   "/state": { method: "GET", handle: handleState },
+  "/claim": { method: "POST", handle: handleClaim },
+  "/done": { method: "POST", handle: handleDone },
 };
 
 export default {
@@ -32,5 +41,12 @@ export default {
   async scheduled(_controller, env): Promise<void> {
     const result = await forwardPending(env);
     if (result.failed) throw new Error("まだ指揮に渡せていない出来事が残っています");
+  },
+
+  /** キューの受け手: 起動の依頼は `/fire` を呼び、GitHub への写しはラベルを付け外しする */
+  async queue(batch, env): Promise<void> {
+    if (batch.queue === FIRE_QUEUE_NAME) return handleFireBatch(batch, env);
+    if (batch.queue === GITHUB_SYNC_QUEUE_NAME) return handleGithubSyncBatch(batch, env);
+    throw new Error(`知らないキューです: ${batch.queue}`);
   },
 } satisfies ExportedHandler<Env>;

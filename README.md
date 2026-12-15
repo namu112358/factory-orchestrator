@@ -11,22 +11,27 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 
 ### 置き場
 
-| 場所                    | 置くもの                                                                                                                       |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `wrangler.jsonc`        | Worker・Durable Object（SQLite）・Queues・D1・Cron の設定                                                                      |
-| `src/index.ts`          | Worker の入り口（`GET /health`・`POST /github`・`POST /signal`・`GET /state`・毎時の Cron）。`Director` を書き出す             |
-| `src/ingest.ts`         | 受け口。署名と鍵を確かめ、出来事と知らせを D1 に入れる                                                                         |
-| `src/forward.ts`        | 受け箱（`director_inbox`）に入れた出来事を指揮へ渡し、渡せた印を付ける。毎時、渡せていないものを渡し直す                       |
-| `src/director.ts`       | 指揮の Durable Object（`Director`）。Issue ごとの番と期限を SQLite に持ち、関門とアラームを回す。判定は `src/core/` を呼ぶだけ |
-| `src/dispatch.ts`       | 影でないときに「すること」を送る口（`sendActions`）。中身は次の PR                                                             |
-| `src/state.ts`          | `GET /state`。読むだけの鍵を確かめ、Issue ごとの番と期限を返す                                                                 |
-| `src/core/`             | 番の移り（`turn.ts`）・期限切れ（`deadline.ts`）・空きの枠の関門（`gate.ts`）を決める関数。Cloudflare にも GitHub にも触らない |
-| `src/core/github.ts`    | GitHub の出来事から残す項目を取り出し、番の出来事（`TurnEvent`）に直す関数                                                     |
-| `src/core/signal.ts`    | フックの知らせを確かめ、番の出来事に直す関数                                                                                   |
-| `test/core/*.test.ts`   | `src/core/` のテスト。Node の `node:test` で動かし、依存を使わない                                                             |
-| `test/worker/*.test.ts` | Worker のテスト。Vitest で、Worker の実行環境（workerd）の中で動かす                                                           |
-| `queries/`              | 集計の SQL（1 つの問いに 1 ファイル）                                                                                          |
-| `migrations/`           | D1 のマイグレーション。`0001_ingest.sql` が出来事・知らせ・タスクの表、`0002_director.sql` が受け箱・移り・することの表を作る  |
+| 場所                     | 置くもの                                                                                                                                                      |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `wrangler.jsonc`         | Worker・Durable Object（SQLite）・Queues・D1・Cron の設定                                                                                                     |
+| `src/index.ts`           | Worker の入り口（`GET /health`・`POST /github`・`POST /signal`・`GET /state`・毎時の Cron）。`Director` を書き出す                                            |
+| `src/ingest.ts`          | 受け口。署名と鍵を確かめ、出来事と知らせを D1 に入れる                                                                                                        |
+| `src/forward.ts`         | 受け箱（`director_inbox`）に入れた出来事を指揮へ渡し、渡せた印を付ける。毎時、渡せていないものを渡し直す                                                      |
+| `src/director.ts`        | 指揮の Durable Object（`Director`）。Issue ごとの番と期限を SQLite に持ち、関門とアラームを回す。判定は `src/core/` を呼ぶだけ                                |
+| `src/dispatch.ts`        | 影でないときに「すること」をキューに送る口（`sendActions`）と、キューの受け手（`/fire` を呼ぶ・GitHub のラベルを写す）                                        |
+| `src/routine.ts`         | `POST /claim`（Routine が回を取る）・`POST /done`（Routine が終わりを知らせる）                                                                               |
+| `src/state.ts`           | `GET /state`。読むだけの鍵を確かめ、Issue ごとの番と期限を返す                                                                                                |
+| `src/core/`              | 番の移り（`turn.ts`）・期限切れ（`deadline.ts`）・空きの枠の関門（`gate.ts`）を決める関数。Cloudflare にも GitHub にも触らない                                |
+| `src/core/github.ts`     | GitHub の出来事から残す項目を取り出し、番の出来事（`TurnEvent`）に直す関数                                                                                    |
+| `src/core/signal.ts`     | フックの知らせを確かめ、番の出来事に直す関数                                                                                                                  |
+| `src/core/run.ts`        | 回を取る・終わりを受ける・起動できなかった・起動を遅らせた、を決める関数                                                                                      |
+| `src/core/dispatch.ts`   | 起動の依頼とラベルの写しの形、`/fire` の本文、`/fire` と GitHub の応答の分け方、待つ秒数を決める関数                                                          |
+| `docs/routine-prompt.md` | 実装の Routine の指示文の案（`/claim` → 作業 → `/done`）                                                                                                      |
+| `test/core/*.test.ts`    | `src/core/` のテスト。Node の `node:test` で動かし、依存を使わない                                                                                            |
+| `test/worker/*.test.ts`  | Worker のテスト。Vitest で、Worker の実行環境（workerd）の中で動かす                                                                                          |
+| `test/worker/support/`   | テストの補助。偽の `/fire`（`fake-fire.ts`）と偽の GitHub（`fake-github.ts`）。後の壊す試験でも使い回す                                                       |
+| `queries/`               | 集計の SQL（1 つの問いに 1 ファイル）                                                                                                                         |
+| `migrations/`            | D1 のマイグレーション。`0001_ingest.sql` が出来事・知らせ・タスクの表、`0002_director.sql` が受け箱・移り・することの表、`0003_dispatch.sql` が起動の表を作る |
 
 ### 受け口
 
@@ -72,8 +77,49 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 - アラームは 1 つだけなので、いつも、いちばん近い期限（`nextAlarm`）に掛け直します。期限が無ければ外します。
 - 番か回の番号が変わるたびに、移り（Issue・前の番・後の番・理由・回の番号・時刻）を D1 の `turn_transitions` に書きます。理由は、番の出来事の種類・`gate`（関門）・`expire`（期限切れ）です。
 - core が返す「すること」（Routine の起動を頼む・ラベルを写す）は、D1 の `director_actions` に書きます。影の間（既定）は書くだけで、どこにも送りません（`shadow` = 1）。
-- 影かどうかは、`wrangler.jsonc` の `vars` の `DIRECTOR_MODE` で切り替えます。`"live"` のときだけ、することを `src/dispatch.ts` の `sendActions` に渡します（中身は次の PR で、Queues に送る）。ほかの値は影です。
+- 影かどうかは、`wrangler.jsonc` の `vars` の `DIRECTOR_MODE` で切り替えます。`"live"` のときだけ、することを `src/dispatch.ts` の `sendActions` に渡し、Queues に送ります。ほかの値は影です。
+- 影かどうかは、**判定した時**に「すること」ごとに持ちます。送るのは、判定した時も送る時も `"live"` のものだけです。影の間に溜まった記録（D1 に書けずに残ったもの）は、`"live"` に替えた後に書き直しても送りません。`"live"` で判定した後に影へ戻したものも送りません（戻すときに止まるように）。
 - 状態と書くはずの記録は、1 つのトランザクションで SQLite に入れてから D1 に書きます。D1 に書けなかった記録は SQLite に残り、1 分後のアラームか次の出来事で書き直します。
+
+### Routine の起動（`FIRE_QUEUE`）
+
+`"live"` のときの「Routine の起動を頼む」は、起動のキュー（`routines-metrics-fire`）に `{ "issue": 7, "run": 2, "job": "implement" }` を入れます。受け手（`handleFireBatch`）は、指揮に始めてよいかを聞いてから `/fire` を呼びます。
+
+- **依頼は Issue・回・仕事の 3 つで一意**です。指揮が依頼ごとに、起動したか・あきらめたか・セッションの ID を SQLite に持ち、終わりの形になったら D1 の `routine_fires` にも書きます。もう起動した依頼・その回をもう待っていない依頼（回が進んだ・回が取られた）は、呼ばずに受け取ります。別の受け手が起動している間（2 分）に同じ依頼が来たら、1 分後に受け直します。だから、同じ依頼を 2 回受けても `/fire` は 1 回です（指揮が送った後に D1 に書けず、同じ依頼をもう一度送ったときも同じ）。
+- `/fire` の本文の `text` は、`{"issue":7,"run":2,"claim_url":"https://<Worker の URL>/claim"}` だけです。指示の文は入れません（起動したセッションでは、信頼できないデータとして扱われる。何をするかは Routine の指示文に書く。案は `docs/routine-prompt.md`）。
+- ヘッダは `Authorization: Bearer <ROUTINE_FIRE_TOKEN>`・`anthropic-version: 2023-06-01`・`anthropic-beta: <ROUTINE_FIRE_BETA>`（空なら付けない）です。
+- **429** は、`Retry-After`（秒数か日付。無ければ 60 秒。24 時間まで）だけ遅らせて受け直します。依頼は消しません。待つ間に着手までの期限が切れて出し直さないよう、指揮が期限を「起動できる時刻 + 15 分」まで延ばします。429 は失敗に数えません。
+- **5xx・408・通信の失敗**は、30 秒から倍に延ばして（15 分まで）受け直します。5 回続いたら起動をあきらめ、指揮が人の番にして `status:needs-human` を写します（`director_actions` の理由は `fire-failed`）。ほかの 4xx（401 など）は、やり直しても無駄なので、すぐにあきらめます。送り先・トークン・`WORKER_PUBLIC_URL` が置かれていないときも同じです。
+- 受け直すたびに Queues のやり直しの回数が増えるので、起動のキューの `max_retries` は上限の 100 にしています。
+
+### GitHub への写し（`GITHUB_SYNC_QUEUE`）
+
+`"live"` のときの「ラベルを写す」は、写しのキュー（`routines-metrics-github-sync`）に `{ "issue": 7, "add": [...], "remove": [...] }` を入れます。受け手（`handleGithubSyncBatch`）は、GitHub の REST API で外してから付けます（`DELETE /repos/{owner}/{repo}/issues/{n}/labels/{name}` → `POST /repos/{owner}/{repo}/issues/{n}/labels`）。
+
+- 外すときの 404（もう付いていない）は成功に数え、付けるのは付いていても同じ結果なので、同じ写しを 2 回受けても結果は同じです。
+- 上限（429、または残りが 0 の 403）は `Retry-After` か上限が戻る時刻まで、5xx は間を空けて受け直します。ほかの失敗は記録して受け取ります（毎時の突き合わせが直す）。`max_retries` は 10 です。
+- トークンは `GITHUB_WRITE_TOKEN`（書き込みの権限が要るのはここだけ）。リポジトリは `vars` の `GITHUB_REPOSITORY`（`owner/repo`）です。
+
+### `POST /claim`・`POST /done`
+
+起動した Routine のセッションが呼びます。手順の案は `docs/routine-prompt.md` にあります。
+
+| 道            | 確かめること                                                                | 本文                                         |
+| ------------- | --------------------------------------------------------------------------- | -------------------------------------------- |
+| `POST /claim` | `Authorization: Bearer <鍵>`（`ROUTINE_CLAIM_KEY`。時間の差が出ない比べ方） | `{ "issue": 7, "run": 2 }`                   |
+| `POST /done`  | `Authorization: Bearer <合言葉>`（`/claim` が返した `token`）               | `{ "issue": 7, "run": 2, "outcome": "..." }` |
+
+`/claim` は、その回を取れたのが先の 1 つなら、仕事の中身と、その回だけに効く合言葉を返します（指揮のトランザクションの中で、core の `claim` と、回ごとに 1 行の記録で決める）。取れなければ「何もせずに終える」を返します。どちらも 200 です。鍵が合わない・空なら 401、本文の形が合わなければ 400 です。
+
+```json
+{ "claimed": true, "action": "work", "issue": 7, "run": 2, "job": "implement", "token": "<43 文字>", "done_url": "https://<Worker の URL>/done" }
+{ "claimed": false, "action": "exit" }
+```
+
+- 実装（`implement`）は AI の番で、まだ取られていない今の回だけが取れます。取ると `status:in-progress` を写し、期限を 3 時間にします。レビューの起こし直し（`rereview`）は外の番の今の回が取れます。
+- 合言葉は 32 バイトの乱数（base64url）です。指揮は SHA-256 だけを持ちます。
+
+`/done` の `outcome` は `pr-created`（PR を作った。まだ AI の番なら外の番にする）・`blocked`（確認事項で止まった。人の番にして `status:blocked-question`）・`failed`（失敗した。人の番にして `status:needs-human`）です。答えは 200 の `{ "done": true, "issue": 7, "run": 2, "outcome": "..." }` で、同じ `/done` を 2 回受けても答えも状態も同じです。合言葉が合わなければ 401、回が古い（期限切れで出し直した後）か前に違う終わり方を受けていれば 409、本文の形が合わなければ 400 です。
 
 ### `GET /state`
 
@@ -116,7 +162,7 @@ npm ci
 
 ### Worker のテストの書き方
 
-`cloudflare:workers` の `exports` で Worker を呼び、`env` で設定の結び付き（`DIRECTOR`・`DB`・`FIRE_QUEUE`・`GITHUB_SYNC_QUEUE`）を使います。Durable Object の中を確かめるときは、`cloudflare:test` の `runInDurableObject` を使います。
+`cloudflare:workers` の `exports` で Worker を呼び、`env` で設定の結び付き（`DIRECTOR`・`DB`・`FIRE_QUEUE`・`GITHUB_SYNC_QUEUE`）を使います。キューの受け手は、`cloudflare:test` の `createMessageBatch` で作った batch を `handleFireBatch`・`handleGithubSyncBatch` に渡し、`getQueueResult` で受け取り・受け直しを確かめます（遅らせる秒数は `getQueueResult` に出ないので、テストの中で `retry` の引数を控える）。外への呼び出しは、`deps.fetch` に偽の `/fire`（`test/worker/support/fake-fire.ts` の `FakeFire`）か偽の GitHub（`fake-github.ts`）を渡し、外へは出しません。`FakeFire` は答え方（`ok`・`rate-limited`・`rate-limited-once`・`server-error`・`network-error`）を途中で切り替えられ、`handle(request)` はそのまま偽の Worker の `fetch` にも使えます。Durable Object の中を確かめるときは、`cloudflare:test` の `runInDurableObject` を使います。
 
 ```ts
 import { runInDurableObject } from "cloudflare:test";
@@ -132,7 +178,7 @@ const row = await env.DB.prepare("SELECT 1 AS one").first();
 
 指揮のアラームは、`cloudflare:test` の `runDurableObjectAlarm(stub)` ですぐに動かします。指揮の時計（`now()`）は、`runInDurableObject` で差し替えます（期限が過ぎたことにする）。差し替える時刻は今より後にします（前にすると、掛けたアラームが勝手に動く）。
 
-D1 の表は、テストの前に作ります。`vitest.config.ts` で `@cloudflare/vitest-plugin` の `readD1Migrations` で読んでテスト用の結び付き（`TEST_MIGRATIONS`）に渡し、設定ファイル（`test/worker/setup.ts`）の中で `cloudflare:test` の `applyD1Migrations` で当てます。秘密の値（`GITHUB_WEBHOOK_SECRET`・`SIGNAL_KEY`・`STATE_READ_KEY`）は、`vitest.config.ts` でテストだけの値を渡します。
+D1 の表は、テストの前に作ります。`vitest.config.ts` で `@cloudflare/vitest-plugin` の `readD1Migrations` で読んでテスト用の結び付き（`TEST_MIGRATIONS`）に渡し、設定ファイル（`test/worker/setup.ts`）の中で `cloudflare:test` の `applyD1Migrations` で当てます。秘密の値（`GITHUB_WEBHOOK_SECRET`・`SIGNAL_KEY`・`STATE_READ_KEY`・`ROUTINE_FIRE_TOKEN`・`ROUTINE_CLAIM_KEY`・`GITHUB_WRITE_TOKEN`）は、`vitest.config.ts` でテストだけの値を渡します。`ROUTINE_FIRE_URL`・`GITHUB_API_URL` も、届かない名前（`.invalid`）に向けています。
 
 ### 集計の問い合わせ（`queries/`）
 
@@ -152,10 +198,15 @@ npx wrangler d1 execute routines-metrics --remote --file=queries/phase-durations
 
 #### `wrangler.jsonc` の仮の値を置き換える
 
-| 項目                          | 今の値     | 置き換える値                                        |
-| ----------------------------- | ---------- | --------------------------------------------------- |
-| `account_id`                  | 0 が 32 個 | Cloudflare のアカウントの ID                        |
-| `d1_databases[0].database_id` | 0 の UUID  | `npx wrangler d1 create routines-metrics` が返す ID |
+| 項目                          | 今の値                | 置き換える値                                                         |
+| ----------------------------- | --------------------- | -------------------------------------------------------------------- |
+| `account_id`                  | 0 が 32 個            | Cloudflare のアカウントの ID                                         |
+| `d1_databases[0].database_id` | 0 の UUID             | `npx wrangler d1 create routines-metrics` が返す ID                  |
+| `vars.ROUTINE_FIRE_URL`       | `trig_` の後ろが 0    | 実装の Routine の `/fire` の URL（壊す試験では偽の `/fire` の URL）  |
+| `vars.WORKER_PUBLIC_URL`      | `example.workers.dev` | この Worker の URL（`/fire` の本文に `/claim` の送り先として入れる） |
+| `vars.GITHUB_REPOSITORY`      | `owner/repo`          | ラベルを写すリポジトリ                                               |
+
+`vars.ROUTINE_FIRE_BETA`（`/fire` に付ける beta のヘッダ。空にすると付けない）と `vars.GITHUB_API_URL` は、そのままで使えます。
 
 Queues は、`npx wrangler queues create <名前>` で先に作ります。名前は `routines-metrics-fire`（起動の依頼）と `routines-metrics-github-sync`（GitHub への写し）です。
 
@@ -171,10 +222,11 @@ Queues は、`npx wrangler queues create <名前>` で先に作ります。名�
 
 秘密の値は、ファイルに書きません。`wrangler.jsonc` の `secrets.required` には名前だけを書きます。`npx wrangler secret put <名前>` で、Cloudflare の秘密の値の置き場に入れます。手元で試すときは `.dev.vars` に書きます（`.gitignore` 済み。commit しない）。
 
-| 名前                    | 中身                                                                                                                       | 使い始める段階 |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------- | -------------- |
-| `GITHUB_WEBHOOK_SECRET` | GitHub の Webhook の秘密の値。署名（HMAC）を確かめる                                                                       | P1             |
-| `SIGNAL_KEY`            | フックの知らせの鍵。Routine の環境にも同じ値を置く（フックは `FACTORY_SIGNAL_KEY` で読み、`Authorization: Bearer` で送る） | P1             |
-| `STATE_READ_KEY`        | 今の番と期限を読むだけの鍵。`GET /state` に `Authorization: Bearer` で送る                                                 | P2             |
-| `ROUTINE_FIRE_TOKEN`    | 実装の Routine を `/fire` で起動するトークン                                                                               | P3             |
-| `GITHUB_TOKEN`          | GitHub へラベルとコメントを写すトークン                                                                                    | P3             |
+| 名前                    | 中身                                                                                                                             | 使い始める段階 |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| `GITHUB_WEBHOOK_SECRET` | GitHub の Webhook の秘密の値。署名（HMAC）を確かめる                                                                             | P1             |
+| `SIGNAL_KEY`            | フックの知らせの鍵。Routine の環境にも同じ値を置く（フックは `FACTORY_SIGNAL_KEY` で読み、`Authorization: Bearer` で送る）       | P1             |
+| `STATE_READ_KEY`        | 今の番と期限を読むだけの鍵。`GET /state` に `Authorization: Bearer` で送る                                                       | P2             |
+| `ROUTINE_FIRE_TOKEN`    | 実装の Routine を `/fire` で起動するトークン（Routine ごと）                                                                     | P3             |
+| `ROUTINE_CLAIM_KEY`     | `/claim` の鍵。Routine の環境にも同じ値を置く（指示文の案では `FACTORY_CLAIM_KEY` で読む）                                       | P3             |
+| `GITHUB_WRITE_TOKEN`    | GitHub へラベルを写すトークン（Issues の書き込み）。書き込みの権限が要るのはこれだけ。突き合わせ用の読むだけのトークンとは分ける | P3             |

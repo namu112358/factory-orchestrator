@@ -27,8 +27,10 @@
       { "binding": "GITHUB_SYNC_QUEUE", "queue": "routines-metrics-github-sync" },
     ],
     "consumers": [
-      { "queue": "routines-metrics-fire" },
-      { "queue": "routines-metrics-github-sync" },
+      // 429 で遅らせて受け直すたびに数えるので、上限（100）まで上げる（依頼を消さない）
+      { "queue": "routines-metrics-fire", "max_retries": 100 },
+      // 写しをあきらめても、毎時の突き合わせが直す
+      { "queue": "routines-metrics-github-sync", "max_retries": 10 },
     ],
   },
 
@@ -47,11 +49,27 @@
   // ほかの値（既定の "shadow"）のときは影で、するはずだったことを D1 の director_actions に残すだけ
   "vars": {
     "DIRECTOR_MODE": "shadow",
+    // Routine の起動の送り先（壊す試験では偽の /fire に向ける）。仮: trig_ の後ろを、実装の Routine の ID に置き換える
+    "ROUTINE_FIRE_URL": "https://api.anthropic.com/v1/claude_code/routines/trig_00000000000000000000000000/fire",
+    // /fire に付ける beta のヘッダ。空にすると付けない
+    "ROUTINE_FIRE_BETA": "experimental-cc-routine-2026-04-01",
+    // 仮: この Worker の URL（/fire の本文に、/claim の送り先として入れる）
+    "WORKER_PUBLIC_URL": "https://routines-metrics.example.workers.dev",
+    // 仮: ラベルを写すリポジトリ（owner/repo）
+    "GITHUB_REPOSITORY": "owner/repo",
+    "GITHUB_API_URL": "https://api.github.com",
   },
 
   // 秘密の値の名前だけを書く（値は `wrangler secret put` で入れる。README の「秘密の値を置く」）
   "secrets": {
-    "required": ["GITHUB_WEBHOOK_SECRET", "SIGNAL_KEY", "STATE_READ_KEY"],
+    "required": [
+      "GITHUB_WEBHOOK_SECRET",
+      "SIGNAL_KEY",
+      "STATE_READ_KEY",
+      "ROUTINE_FIRE_TOKEN",
+      "ROUTINE_CLAIM_KEY",
+      "GITHUB_WRITE_TOKEN",
+    ],
   },
 
   // 毎時、まだ指揮に渡せていない出来事を渡し直す（GitHub との突き合わせは、後の段で足す）

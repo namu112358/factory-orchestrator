@@ -1,10 +1,21 @@
 import { DurableObject } from "cloudflare:workers";
 
 import { expire, nextAlarm } from "./core/deadline.ts";
+import { backoffSeconds, fireKey, MAX_FIRE_FAILURES, type FireRequest } from "./core/dispatch.ts";
 import { admit } from "./core/gate.ts";
+import {
+  awaitingFire,
+  claimRun,
+  finishRun,
+  fireFailed,
+  jobOf,
+  postponeStart,
+  type ClaimInput,
+  type DoneOutcome,
+} from "./core/run.ts";
 import { sameState } from "./core/step.ts";
 import { decide, initialState } from "./core/turn.ts";
-import type { Action, IssueState, Step, Turn, TurnEvent } from "./core/types.ts";
+import type { Action, IssueState, Job, Step, Turn, TurnEvent } from "./core/types.ts";
 import { sendActions } from "./dispatch.ts";
 
 /** 指揮は 1 つだけ。受け口も `/state` も、この名前の指揮を使う */
@@ -18,6 +29,29 @@ export type Delivery = { deliveryId: string; issue: number; event: TurnEvent };
 
 /** 出来事を受けた答え。duplicate: 同じ配送の ID を前に受けた・accepted: 状態が変わった */
 export type ReceiveResult = { duplicate: boolean; accepted: boolean };
+
+/** 起動の手が空いた時間。この間に同じ依頼が来たら、後で受け直す（同じ依頼で `/fire` を 2 回呼ばない） */
+export const FIRE_LEASE_MS = 2 * 60_000;
+
+/** 起動を始めてよいか。fired: もう起動した・failed: あきらめた・stale: その回はもう待っていない・busy: 別の受け手が起動している */
+export type BeginFire = { go: true } | { go: false; reason: "fired" | "failed" | "stale" | "busy" };
+
+/** `/fire` を呼んだ結果（受け手が渡す） */
+export type FireResult =
+  | { kind: "fired"; sessionId: string | null; sessionUrl: string | null }
+  | { kind: "rate-limited"; delaySeconds: number }
+  | { kind: "error"; retryable: boolean };
+
+/** 結果を受けた答え。gaveUp: 起動をあきらめて人の番にした・delaySeconds: やり直すまで待つ秒数（やり直さなければ null） */
+export type FireOutcome = { gaveUp: boolean; delaySeconds: number | null };
+
+/** 回を取った答え。取れたときだけ、仕事の種類と、その回だけに効く合言葉を返す */
+export type ClaimResult = { claimed: false } | { claimed: true; job: Job; token: string };
+
+/** 終わりを受けた答え。unauthorized: 合言葉が合わない・stale: 回が古い・conflict: 前に違う終わり方を受けた */
+export type FinishResult =
+  | { ok: true; outcome: DoneOutcome }
+  | { ok: false; reason: "unauthorized" | "stale" | "conflict" };
 
 /** 番の移り・することを D1 に書くまで、指揮の中に溜めておく記録 */
 type OutboxRecord =
@@ -39,7 +73,27 @@ type OutboxRecord =
       reason: string;
       deliveryId: string | null;
       at: number;
+      /** 判定した時に影だったか（無い古い記録は影として扱い、送らない） */
+      shadow?: boolean;
+    }
+  | {
+      kind: "fire";
+      issue: number;
+      run: number;
+      job: Job;
+      status: "fired" | "failed";
+      sessionId: string | null;
+      failures: number;
+      at: number;
     };
+
+type FireRow = {
+  status: "pending" | "fired" | "failed";
+  lease_until: number | null;
+  failures: number;
+};
+
+type ClaimRow = { token_hash: string; outcome: DoneOutcome | null };
 
 type IssueRow = {
   issue: number;
@@ -94,6 +148,28 @@ export class Director extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS outbox (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
         record TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS fires (
+        issue INTEGER NOT NULL,
+        run INTEGER NOT NULL,
+        job TEXT NOT NULL,
+        status TEXT NOT NULL,
+        lease_until INTEGER,
+        failures INTEGER NOT NULL,
+        session_id TEXT,
+        session_url TEXT,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (issue, run, job)
+      );
+      CREATE TABLE IF NOT EXISTS claims (
+        issue INTEGER NOT NULL,
+        run INTEGER NOT NULL,
+        job TEXT NOT NULL,
+        token_hash TEXT NOT NULL,
+        claimed_at INTEGER NOT NULL,
+        outcome TEXT,
+        done_at INTEGER,
+        PRIMARY KEY (issue, run)
       );
     `);
   }
@@ -159,6 +235,152 @@ export class Director extends DurableObject<Env> {
     return this.sql.exec<IssueRow>("SELECT * FROM issues ORDER BY issue").toArray().map(toState);
   }
 
+  /**
+   * 起動を始めてよいかを決める（キューの受け手が `/fire` を呼ぶ前に聞く）。依頼は Issue・回・仕事の 3 つで一意。
+   * もう起動した・あきらめた・その回をもう待っていない依頼は始めない。別の受け手が起動している間（FIRE_LEASE_MS）は後で受け直させる。
+   */
+  async beginFire(request: FireRequest): Promise<BeginFire> {
+    const now = this.now();
+    return this.ctx.storage.transactionSync((): BeginFire => {
+      const row = this.loadFire(request);
+      if (row?.status === "fired" || row?.status === "failed")
+        return { go: false, reason: row.status };
+      const state = this.load(request.issue);
+      if (!state || !awaitingFire(state, request.run, request.job)) {
+        return { go: false, reason: "stale" };
+      }
+      if (row && row.lease_until !== null && row.lease_until > now) {
+        return { go: false, reason: "busy" };
+      }
+      this.sql.exec(
+        `INSERT INTO fires (issue, run, job, status, lease_until, failures, updated_at)
+         VALUES (?, ?, ?, 'pending', ?, 0, ?)
+         ON CONFLICT (issue, run, job) DO UPDATE SET
+           lease_until = excluded.lease_until, updated_at = excluded.updated_at`,
+        request.issue,
+        request.run,
+        request.job,
+        now + FIRE_LEASE_MS,
+        now,
+      );
+      return { go: true };
+    });
+  }
+
+  /**
+   * `/fire` を呼んだ結果を受ける。起動したら、セッションの ID を持つ。
+   * 上限（429）なら、待つ間に期限切れで出し直さないよう期限を延ばす（失敗には数えない）。
+   * 5xx・通信の失敗は数え、MAX_FIRE_FAILURES 回でやり直しても無駄な応答と同じく起動をあきらめ、人の番にする。
+   */
+  async fireResult(request: FireRequest, result: FireResult): Promise<FireOutcome> {
+    const now = this.now();
+    const outcome = this.ctx.storage.transactionSync((): FireOutcome => {
+      const row = this.loadFire(request);
+      if (!row || row.status !== "pending") return { gaveUp: false, delaySeconds: null };
+      if (result.kind === "fired") {
+        this.updateFire(request, "fired", row.failures, now, result.sessionId, result.sessionUrl);
+        return { gaveUp: false, delaySeconds: null };
+      }
+      const failures = result.kind === "error" ? row.failures + 1 : row.failures;
+      const state = this.load(request.issue);
+      if (result.kind === "error" && (!result.retryable || failures >= MAX_FIRE_FAILURES)) {
+        this.updateFire(request, "failed", failures, now, null, null);
+        if (state) {
+          const step = fireFailed(state, request.run, request.job);
+          if (step.accepted) this.apply(state, step, "fire-failed", null, now);
+          this.runGate(now);
+        }
+        return { gaveUp: true, delaySeconds: null };
+      }
+      const delaySeconds =
+        result.kind === "rate-limited" ? result.delaySeconds : backoffSeconds(failures);
+      this.sql.exec(
+        `UPDATE fires SET lease_until = NULL, failures = ?, updated_at = ?
+         WHERE issue = ? AND run = ? AND job = ?`,
+        failures,
+        now,
+        request.issue,
+        request.run,
+        request.job,
+      );
+      if (state) {
+        const step = postponeStart(state, request.run, request.job, now + delaySeconds * 1000);
+        if (step.accepted) this.apply(state, step, "fire-delayed", null, now);
+      }
+      return { gaveUp: false, delaySeconds };
+    });
+    await this.flushSafely();
+    await this.scheduleAlarm(now, false);
+    return outcome;
+  }
+
+  /**
+   * 回を取る（`POST /claim`）。取れるのは、その回の先の 1 つだけ（core の claim と、回ごとに 1 行の記録で決める）。
+   * 取れたら、その回だけに効く合言葉を返す。指揮には、比べるための形（SHA-256）だけを持つ。
+   */
+  async claim(input: ClaimInput): Promise<ClaimResult> {
+    const token = newToken();
+    const tokenHash = toHex(await sha256(token));
+    const now = this.now();
+    const result = this.ctx.storage.transactionSync((): ClaimResult => {
+      if (this.loadClaim(input.issue, input.run)) return { claimed: false };
+      const state = this.load(input.issue);
+      const job = state ? jobOf(state) : null;
+      if (!state || !job) return { claimed: false };
+      const step = claimRun(state, input.run, now);
+      if (!step.accepted) return { claimed: false };
+      this.sql.exec(
+        `INSERT INTO claims (issue, run, job, token_hash, claimed_at) VALUES (?, ?, ?, ?, ?)`,
+        input.issue,
+        input.run,
+        job,
+        tokenHash,
+        now,
+      );
+      this.apply(state, step, "claim", null, now);
+      return { claimed: true, job, token };
+    });
+    await this.flushSafely();
+    await this.scheduleAlarm(now, false);
+    return result;
+  }
+
+  /**
+   * 終わりを受ける（`POST /done`）。合言葉が、その回に渡したものと合うかを、時間の差が出ない比べ方で確かめる。
+   * 同じ終わり方を 2 回受けても答えは同じ（状態は 1 回しか変えない）。前に違う終わり方を受けていたら断る。回が古ければ断る。
+   */
+  async finish(input: ClaimInput & { outcome: DoneOutcome; token: string }): Promise<FinishResult> {
+    const given = await sha256(input.token);
+    const now = this.now();
+    const result = this.ctx.storage.transactionSync((): FinishResult => {
+      const row = this.loadClaim(input.issue, input.run);
+      if (!row || !crypto.subtle.timingSafeEqual(fromHex(row.token_hash), given)) {
+        return { ok: false, reason: "unauthorized" };
+      }
+      if (row.outcome !== null) {
+        return row.outcome === input.outcome
+          ? { ok: true, outcome: row.outcome }
+          : { ok: false, reason: "conflict" };
+      }
+      const state = this.load(input.issue);
+      if (!state || state.run !== input.run) return { ok: false, reason: "stale" };
+      const step = finishRun(state, input.run, input.outcome, now);
+      if (step.accepted) this.apply(state, step, `done:${input.outcome}`, null, now);
+      this.sql.exec(
+        "UPDATE claims SET outcome = ?, done_at = ? WHERE issue = ? AND run = ?",
+        input.outcome,
+        now,
+        input.issue,
+        input.run,
+      );
+      this.runGate(now);
+      return { ok: true, outcome: input.outcome };
+    });
+    await this.flushSafely();
+    await this.scheduleAlarm(now, false);
+    return result;
+  }
+
   /** 影でないときに、することを送る口（中身は dispatch.ts。テストで差し替える） */
   protected async dispatch(actions: Action[]): Promise<void> {
     await sendActions(this.env, actions);
@@ -198,6 +420,53 @@ export class Director extends DurableObject<Env> {
     );
   }
 
+  private loadFire(r: FireRequest): FireRow | null {
+    const rows = this.sql
+      .exec<FireRow>(
+        "SELECT status, lease_until, failures FROM fires WHERE issue = ? AND run = ? AND job = ?",
+        r.issue,
+        r.run,
+        r.job,
+      )
+      .toArray();
+    return rows[0] ?? null;
+  }
+
+  /** 起動の依頼を終わりの形（起動した・あきらめた）にし、D1 に書く記録を積む */
+  private updateFire(
+    r: FireRequest,
+    status: "fired" | "failed",
+    failures: number,
+    now: number,
+    sessionId: string | null,
+    sessionUrl: string | null,
+  ): void {
+    this.sql.exec(
+      `UPDATE fires SET status = ?, lease_until = NULL, failures = ?, session_id = ?, session_url = ?,
+         updated_at = ? WHERE issue = ? AND run = ? AND job = ?`,
+      status,
+      failures,
+      sessionId,
+      sessionUrl,
+      now,
+      r.issue,
+      r.run,
+      r.job,
+    );
+    this.enqueue({ kind: "fire", ...r, status, sessionId, failures, at: now });
+  }
+
+  private loadClaim(issue: number, run: number): ClaimRow | null {
+    const rows = this.sql
+      .exec<ClaimRow>(
+        "SELECT token_hash, outcome FROM claims WHERE issue = ? AND run = ?",
+        issue,
+        run,
+      )
+      .toArray();
+    return rows[0] ?? null;
+  }
+
   private enqueue(record: OutboxRecord): void {
     this.sql.exec("INSERT INTO outbox (record) VALUES (?)", JSON.stringify(record));
   }
@@ -225,8 +494,18 @@ export class Director extends DurableObject<Env> {
         at,
       });
     }
+    // 影かどうかは、判定した時に決める（影の間に溜まった記録を、live に替えた後に送らない）
+    const shadow = isShadow(this.env.DIRECTOR_MODE);
     for (const action of step.actions) {
-      this.enqueue({ kind: "action", id: crypto.randomUUID(), action, reason, deliveryId, at });
+      this.enqueue({
+        kind: "action",
+        id: crypto.randomUUID(),
+        action,
+        reason,
+        deliveryId,
+        at,
+        shadow,
+      });
     }
   }
 
@@ -254,7 +533,10 @@ export class Director extends DurableObject<Env> {
     return this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM outbox").one().n;
   }
 
-  /** 積んだ記録を D1 に書く。影でなければ、することを先に送る口に渡す。書けた分だけ消す */
+  /**
+   * 積んだ記録を D1 に書く。送るのは、判定した時も今も影でない「すること」だけで、D1 より先に送る口に渡す。書けた分だけ消す。
+   * 送った後に D1 に書けないと、次の書き直しで同じものをもう一度送る（受け手が Issue・回・仕事で重複を捨てる。ラベルの写しは何度しても同じ）。
+   */
   private async flush(): Promise<void> {
     if (this.flushing) return;
     this.flushing = true;
@@ -267,10 +549,11 @@ export class Director extends DurableObject<Env> {
           .toArray();
         if (rows.length === 0) return;
         const records = rows.map((row) => JSON.parse(row.record) as OutboxRecord);
-        const shadow = isShadow(this.env.DIRECTOR_MODE);
-        const actions = records.flatMap((r) => (r.kind === "action" ? [r.action] : []));
-        if (!shadow && actions.length > 0) await this.dispatch(actions);
-        await this.env.DB.batch(records.map((record) => this.statement(record, shadow)));
+        const live = !isShadow(this.env.DIRECTOR_MODE);
+        const sent = (r: OutboxRecord) => live && r.kind === "action" && r.shadow === false;
+        const actions = records.flatMap((r) => (r.kind === "action" && sent(r) ? [r.action] : []));
+        if (actions.length > 0) await this.dispatch(actions);
+        await this.env.DB.batch(records.map((record) => this.statement(record, !sent(record))));
         this.sql.exec("DELETE FROM outbox WHERE seq <= ?", rows[rows.length - 1].seq);
       }
     } finally {
@@ -288,6 +571,24 @@ export class Director extends DurableObject<Env> {
   }
 
   private statement(record: OutboxRecord, shadow: boolean): D1PreparedStatement {
+    if (record.kind === "fire") {
+      return this.env.DB.prepare(
+        `INSERT INTO routine_fires (id, issue, run, job, status, session_id, failures, at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET
+           status = excluded.status, session_id = excluded.session_id,
+           failures = excluded.failures, at = excluded.at`,
+      ).bind(
+        fireKey(record),
+        record.issue,
+        record.run,
+        record.job,
+        record.status,
+        record.sessionId,
+        record.failures,
+        record.at,
+      );
+    }
     if (record.kind === "transition") {
       return this.env.DB.prepare(
         `INSERT INTO turn_transitions (id, issue, from_turn, to_turn, reason, run, delivery_id, at)
@@ -336,4 +637,30 @@ export class Director extends DurableObject<Env> {
     if (next === null) await this.ctx.storage.deleteAlarm();
     else await this.ctx.storage.setAlarm(next);
   }
+}
+
+const encoder = new TextEncoder();
+
+/** 推し量れない合言葉（32 バイトの乱数を base64url にしたもの） */
+function newToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...bytes))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/, "");
+}
+
+async function sha256(text: string): Promise<ArrayBuffer> {
+  return crypto.subtle.digest("SHA-256", encoder.encode(text));
+}
+
+function toHex(buffer: ArrayBuffer): string {
+  return [...new Uint8Array(buffer)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function fromHex(hex: string): ArrayBuffer {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++)
+    bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return bytes.buffer;
 }
