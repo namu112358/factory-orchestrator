@@ -1,31 +1,40 @@
 import { MAX_FIRE_WAIT_MS, OUTSIDE_DEADLINE_MS, START_DEADLINE_MS } from "./rules.ts";
-import { changed, moved, NOT_PASSED, statusAction, unchanged } from "./step.ts";
+import { LABELS } from "./labels.ts";
+import { changed, moved, NOT_PASSED, statusAction, toHuman, unchanged } from "./step.ts";
 import { decide } from "./turn.ts";
 import type { IssueState, Job, StatusLabel, Step } from "./types.ts";
 
 /**
- * Routine の 1 回の終わり方。pr-created: PR を作った・refined: Issue を整え終えた・fixed: 指摘と落ちた検査を直してブランチを更新した・
- * blocked: 確認事項で止まった・failed: 失敗した
+ * Routine の 1 回の終わり方。pr-created: PR を作った・refined: Issue を整え終え、AI の実装を勧める（implement:auto）・
+ * refined-interactive: Issue を整え終え、人と対話するセッションで進める（implement:interactive。仕組みのファイルに触るときなど）・
+ * fixed: 指摘と落ちた検査を直してブランチを更新した・blocked: 確認事項で止まった・failed: 失敗した
  */
-export type DoneOutcome = "pr-created" | "refined" | "fixed" | "blocked" | "failed";
+export type DoneOutcome =
+  | "pr-created"
+  | "refined"
+  | "refined-interactive"
+  | "fixed"
+  | "blocked"
+  | "failed";
 
 export const DONE_OUTCOMES: readonly DoneOutcome[] = [
   "pr-created",
   "refined",
+  "refined-interactive",
   "fixed",
   "blocked",
   "failed",
 ];
 
 /**
- * 仕事ごとに受ける終わり方。blocked・failed はどの仕事でも受ける。pr-created は実装とレビューの起こし直し、refined は整えだけ、
+ * 仕事ごとに受ける終わり方。blocked・failed はどの仕事でも受ける。pr-created は実装とレビューの起こし直し、refined・refined-interactive は整えだけ、
  * fixed は直しだけ。
  * 仕事を足すときは、ここに足す（足さないと、その仕事の終わり方は合わないとして断る）。
  */
 const OUTCOMES_BY_JOB: Readonly<Record<Job, readonly DoneOutcome[]>> = {
   implement: ["pr-created", "blocked", "failed"],
   rereview: ["pr-created", "blocked", "failed"],
-  refine: ["refined", "blocked", "failed"],
+  refine: ["refined", "refined-interactive", "blocked", "failed"],
   fix: ["fixed", "blocked", "failed"],
 };
 
@@ -91,13 +100,9 @@ export function claimRun(state: IssueState, run: number, at: number): Step {
   return unchanged(state);
 }
 
-/** 止めて人の番にする（status:needs-human を写す） */
+/** 止めて人の番にする（needs:help を写す。外の番からなら、前の仕事は fix） */
 function toNeedsHuman(state: IssueState): Step {
-  return moved(
-    state,
-    { turn: "human", claimed: false, deadline: null, waitingSince: null, ...NOT_PASSED },
-    [statusAction(state.issue, "status:needs-human")],
-  );
+  return toHuman(state, LABELS.help);
 }
 
 /**
@@ -116,27 +121,44 @@ function toOutsideAfterFix(state: IssueState, at: number): Step {
 }
 
 /**
- * 整え終えた: 実装の待ちにする（待ち始めは今。次の仕事を実装にし、status:ready を写す）。整えの回を取っている AI の番からだけ
+ * 整え終え、AI の実装を勧めた（refined）: 実装の待ちにする（待ち始めは今。次の仕事を実装にし、status:ready と implement:auto を写す）。
+ * 整えの回を取っている AI の番からだけ
  */
 function toImplementWait(state: IssueState, at: number): Step {
   if (state.turn !== "ai" || state.work !== "refine") return unchanged(state);
   return moved(
     state,
     { turn: "waiting", work: "implement", claimed: false, deadline: null, waitingSince: at },
-    [statusAction(state.issue, "status:ready")],
+    [statusAction(state.issue, LABELS.ready, [LABELS.auto])],
+  );
+}
+
+/**
+ * 整え終え、人と対話するセッションで進めると決めた（refined-interactive）: 人の番にする（次の仕事は実装。status:ready と
+ * implement:interactive を写す。係は起動しない）。整えの回を取っている AI の番からだけ。
+ * 人が implement:interactive を implement:auto に替えると、着手の合図がそろい、実装の待ちに入る
+ */
+function toInteractive(state: IssueState): Step {
+  if (state.turn !== "ai" || state.work !== "refine") return unchanged(state);
+  return moved(
+    state,
+    { turn: "human", work: "implement", claimed: false, deadline: null, waitingSince: null },
+    [statusAction(state.issue, LABELS.ready, [LABELS.interactive])],
   );
 }
 
 /**
  * Routine の終わりを受ける。回が今のものでなければ何もしない。
  * PR を作った: まだ AI の番で、仕事が実装なら外の番にする（PR の出来事が先に届いていれば何もしない）。
- * 整え終えた: 整えの回なら、実装の待ちにする（status:ready を写す。後は今までの流れ）。
+ * 整え終えた: 整えの回なら、refined は実装の待ちにする（status:ready と implement:auto を写す。後は今までの流れ）。
+ * refined-interactive は人の番にする（status:ready と implement:interactive を写す。起動しない）。
  * 直し終えた: 直しの回なら、外の番に戻す（レビューと CI を待ち直す）。
- * 確認事項で止まった: core の `blocked` と同じ。失敗した: 人の番にして status:needs-human を写す。
+ * 確認事項で止まった: core の `blocked` と同じ（needs:answer）。失敗した: 人の番にして needs:help を写す。
  */
 export function finishRun(state: IssueState, run: number, outcome: DoneOutcome, at: number): Step {
   if (run !== state.run || state.turn === "done") return unchanged(state);
   if (outcome === "refined") return toImplementWait(state, at);
+  if (outcome === "refined-interactive") return toInteractive(state);
   if (outcome === "fixed") return toOutsideAfterFix(state, at);
   if (outcome === "pr-created") {
     return state.turn === "ai" ? decide(state, { type: "pr-opened", at }) : unchanged(state);
@@ -152,7 +174,7 @@ export function awaitingFire(state: IssueState, run: number, job: Job): boolean 
   return job === "rereview" || !state.claimed;
 }
 
-/** 起動できなかった（やり直しの回数を超えた・やり直しても無駄な応答）。その回をまだ待っていれば、人の番にする */
+/** 起動できなかった（やり直しの回数を超えた・やり直しても無駄な応答）。その回をまだ待っていれば、人の番にする（needs:help） */
 export function fireFailed(state: IssueState, run: number, job: Job): Step {
   return awaitingFire(state, run, job) ? toNeedsHuman(state) : unchanged(state);
 }
@@ -185,7 +207,7 @@ export function fireWaitLimit(since: number): number {
 
 /**
  * 期限が来たが、その回はまだ起動を待っている（/fire を遅らせている）。起動が遅れただけなので、期限切れに数えない。
- * 最初に試みてから MAX_FIRE_WAIT_MS を過ぎていれば、起動をあきらめて人の番にする（status:needs-human を写す）。
+ * 最初に試みてから MAX_FIRE_WAIT_MS を過ぎていれば、起動をあきらめて人の番にする（needs:help を写す）。
  * そうでなければ、期限を「次に試せる時刻（過ぎていれば今）+ 着手までの期限（外の番は外の番の期限）」に延ばす。
  * ただし「最初に試みた時刻 + MAX_FIRE_WAIT_MS」より先にはしない（Retry-After が長くても、上限で人の番にする）。
  */
@@ -200,26 +222,45 @@ export function holdForFire(state: IssueState, job: Job, wait: FireWait, now: nu
 }
 
 /**
- * ラベルの写し（付ける status:*）が、今の番に合うか。合わない写しは、書く前に古くなったもの（人が番を動かした後など）。
+ * ラベルの写しの 1 つ（付けるラベル）が、今の番に合うか。合わない写しは、書く前に古くなったもの（人が番を動かした後など）。
  * - status:in-progress: AI の番で回を取っている・外の番（PR を作った後も、着手の写しが遅れて届くことがある）
- * - status:blocked-question・status:needs-human: 人の番
- * - status:ready: 整え終えた後の、実装の待ち（関門を通った後も、まだ取られていなければ合う）。
- *   指揮が status:ready を付けるのは、整え終えたときだけ（ほかは人が付ける）
+ * - needs:answer・needs:help（旧ラベルも）: 人の番
+ * - status:ready・implement:auto: 実装・直しの待ち（関門を通った後も、まだ取られていなければ合う）。
+ *   指揮が status:ready を付けるのは、整え終えたときと、人が needs:* を外して実装・直しの待ちに戻したときだけ（ほかは人が付ける）
+ * - refine: 整えの待ち（まだ取られていない整えの回も）。指揮が付けるのは、人が needs:* を外して整えの待ちに戻したときだけ
+ * - implement:interactive: 人の番で、次の仕事が実装（整え終えて、人と対話するセッションで進めると決めた後）
  */
 export function labelFits(state: IssueState, label: StatusLabel): boolean {
-  if (label === "status:in-progress") {
-    return (state.turn === "ai" && state.claimed) || state.turn === "outside";
+  const waitingOrUnclaimed = state.turn === "waiting" || (state.turn === "ai" && !state.claimed);
+  switch (label) {
+    case LABELS.inProgress:
+      return (state.turn === "ai" && state.claimed) || state.turn === "outside";
+    case LABELS.answer:
+    case LABELS.help:
+    case "status:blocked-question":
+    case "status:needs-human":
+      return state.turn === "human";
+    case LABELS.ready:
+    case LABELS.auto:
+      return state.work !== "refine" && waitingOrUnclaimed;
+    case LABELS.refine:
+      return state.work === "refine" && waitingOrUnclaimed;
+    case LABELS.interactive:
+      return state.turn === "human" && state.work === "implement";
+    default:
+      return false;
   }
-  if (label === "status:blocked-question" || label === "status:needs-human") {
-    return state.turn === "human";
+}
+
+/**
+ * ラベルの写し（付けるラベルのすべて）が、今の番に合うか。implement:interactive と一緒に付ける status:ready は、人の番で合う
+ * （整え終えて、人と対話するセッションで進めると決めた写し）。ほかは 1 つずつ labelFits で確かめる
+ */
+export function labelsFit(state: IssueState, add: readonly StatusLabel[]): boolean {
+  if (add.includes(LABELS.interactive)) {
+    return add.every((l) => l === LABELS.ready || labelFits(state, l));
   }
-  if (label === "status:ready") {
-    return (
-      state.work === "implement" &&
-      (state.turn === "waiting" || (state.turn === "ai" && !state.claimed))
-    );
-  }
-  return false;
+  return add.every((l) => labelFits(state, l));
 }
 
 /**

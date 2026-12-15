@@ -41,7 +41,11 @@ const view = (o: Partial<GithubView> = {}): GithubView => ({
   prs: [],
   ...o,
 });
-const ready = (issue: number, ...more: string[]) => ({ issue, labels: ["status:ready", ...more] });
+/** 着手の合図（status:ready と implement:auto がそろう。#66）の付いた Issue */
+const ready = (issue: number, ...more: string[]) => ({
+  issue,
+  labels: ["status:ready", "implement:auto", ...more],
+});
 
 describe("突き合わせ: 直す食い違い", () => {
   it("指揮が知らない Issue に status:ready があり、開いた PR が無い → ready（取りこぼした status:ready）", () => {
@@ -98,7 +102,7 @@ describe("突き合わせ: 直す食い違い", () => {
     const [a] = reconcile([waiting], view({ issues: [{ issue: 7, labels: [] }] }), T);
     assert.equal(a.reason, "unready");
     assert.equal(a.to, "human");
-    const [b] = reconcile([waiting], view({ issues: [ready(7, "status:blocked-question")] }), T);
+    const [b] = reconcile([waiting], view({ issues: [ready(7, "needs:answer")] }), T);
     assert.equal(b.reason, "blocked");
     assert.equal(b.to, "human");
   });
@@ -110,7 +114,7 @@ describe("突き合わせ: 記録だけにする食い違い（指揮を変え�
       const state = st(7, { turn, run: 1, deadline: T + MIN });
       const blocked = reconcile(
         [state],
-        view({ issues: [{ issue: 7, labels: ["status:blocked-question"] }], prs: [pr(7)] }),
+        view({ issues: [{ issue: 7, labels: ["needs:answer"] }], prs: [pr(7)] }),
         T,
       );
       assert.deepEqual(

@@ -203,19 +203,20 @@ describe("issueOfBranch（PR のブランチから Issue を引く）", () => {
 });
 
 describe("toTurnEvent（GitHub の出来事 → 番の出来事）", () => {
-  it("status:ready を付けた → ready、外した → unready", () => {
-    assert.deepEqual(toTurnEvent("issues", issuePayload("labeled", "status:ready"), T), {
+  it("status:ready を付けて implement:auto とそろった → ready、外した → unready", () => {
+    const both = ["status:ready", "implement:auto"];
+    assert.deepEqual(toTurnEvent("issues", issuePayload("labeled", "status:ready", both), T), {
       issue: 7,
       event: { type: "ready", at: T },
     });
-    assert.deepEqual(toTurnEvent("issues", issuePayload("unlabeled", "status:ready"), T), {
-      issue: 7,
-      event: { type: "unready", at: T },
-    });
+    assert.deepEqual(
+      toTurnEvent("issues", issuePayload("unlabeled", "status:ready", ["implement:auto"]), T),
+      { issue: 7, event: { type: "unready", at: T } },
+    );
   });
 
   it("status:blocked-question を付けた → blocked、Issue を閉じた → closed", () => {
-    assert.deepEqual(toTurnEvent("issues", issuePayload("labeled", "status:blocked-question"), T), {
+    assert.deepEqual(toTurnEvent("issues", issuePayload("labeled", "needs:answer"), T), {
       issue: 7,
       event: { type: "blocked", at: T },
     });
@@ -277,7 +278,7 @@ describe("toTurnEvent（GitHub の出来事 → 番の出来事）", () => {
   it("直せない出来事は null", () => {
     const cases: [string, unknown][] = [
       ["issues", issuePayload("labeled", "type:feat")],
-      ["issues", issuePayload("unlabeled", "status:blocked-question")],
+      ["issues", issuePayload("unlabeled", "needs:answer", ["needs:help"])],
       ["issues", issuePayload("opened")],
       ["issues", { action: "labeled", label: { name: "status:ready" } }],
       ["pull_request", prPayload("opened", "feat/ingest")],

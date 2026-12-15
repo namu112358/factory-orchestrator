@@ -95,7 +95,8 @@ describe("指揮: 出来事で番を移す", () => {
         run: null,
         job: null,
         label_add: '["status:in-progress"]',
-        label_remove: '["status:ready","status:blocked-question","status:needs-human"]',
+        label_remove:
+          '["status:ready","needs:answer","needs:help","refine","refine:auto","status:blocked-question","status:needs-human"]',
         shadow: 1,
         reason: "claim",
       },
@@ -179,7 +180,7 @@ describe("指揮: アラーム", () => {
     expect(recorded.map((a) => [a.type, a.run, a.job, a.label_add, a.reason])).toEqual([
       ["fire", 1, "implement", null, "gate"],
       ["fire", 2, "implement", null, "expire"],
-      ["label", null, null, '["status:needs-human"]', "expire"],
+      ["label", null, null, '["needs:help"]', "expire"],
     ]);
   });
 

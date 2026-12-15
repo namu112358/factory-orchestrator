@@ -46,8 +46,16 @@ const failures: TurnEvent[] = [
 const needsHuman = {
   type: "label",
   issue: 7,
-  add: ["status:needs-human"],
-  remove: ["status:ready", "status:in-progress", "status:blocked-question"],
+  add: ["needs:help"],
+  remove: [
+    "status:ready",
+    "status:in-progress",
+    "needs:answer",
+    "refine",
+    "refine:auto",
+    "status:blocked-question",
+    "status:needs-human",
+  ],
 };
 
 /** 直しの回を 1 回まわす（失敗 → 回を取る → fixed）。外の番に戻った状態を返す */
@@ -158,7 +166,7 @@ describe("直しの回", () => {
     assert.equal(blocked.state.turn, "human");
     assert.deepEqual(
       blocked.actions.map((a) => a.type === "label" && a.add),
-      [["status:blocked-question"]],
+      [["needs:answer"]],
     );
     const failed = finishRun(claimed, 2, "failed", T + 5 * MIN);
     assert.equal(failed.state.turn, "human");
@@ -537,16 +545,21 @@ describe("GitHub の出来事の読み方（Pullfrog の合否・CI）", () => {
 });
 
 describe("指揮が写した status:* の出来事（#53 の宿題 1）", () => {
+  // implement:auto は人が付けたもの（着手の合図は status:ready と implement:auto がそろうこと。#66）
   const labeled = (label: string, login: string, action = "labeled") => ({
     action,
-    issue: { number: 7, updated_at: new Date(T).toISOString(), labels: [{ name: label }] },
+    issue: {
+      number: 7,
+      updated_at: new Date(T).toISOString(),
+      labels: [{ name: label }, { name: "implement:auto" }],
+    },
     label: { name: label },
     sender: { login },
   });
   const self = { selfLogin: "factory-writer" };
 
   it("送り手が指揮の書き込みのアカウントなら、status:* の出来事を番の出来事にしない", () => {
-    for (const label of ["status:ready", "status:blocked-question", "status:in-progress"]) {
+    for (const label of ["status:ready", "needs:answer", "status:in-progress"]) {
       for (const action of ["labeled", "unlabeled"]) {
         assert.equal(
           toTurnEvent("issues", labeled(label, "factory-writer", action), T, self),
@@ -562,15 +575,16 @@ describe("指揮が写した status:* の出来事（#53 の宿題 1）", () => 
     );
   });
 
-  it("人が付けた status:ready・指揮のアカウントでも refine:auto は、今までどおり直す", () => {
+  it("人が付けた status:ready・refine は、今までどおり直す。指揮のアカウントの refine は直さない（#66 で指揮も書く）", () => {
     assert.deepEqual(toTurnEvent("issues", labeled("status:ready", "someone"), T, self), {
       issue: 7,
       event: { type: "ready", at: T },
     });
-    assert.deepEqual(toTurnEvent("issues", labeled(REFINE_LABEL, "factory-writer"), T, self), {
+    assert.deepEqual(toTurnEvent("issues", labeled(REFINE_LABEL, "someone"), T, self), {
       issue: 7,
       event: { type: "refine", at: T },
     });
+    assert.equal(toTurnEvent("issues", labeled(REFINE_LABEL, "factory-writer"), T, self), null);
   });
 
   it("設定が空・無いときは見分けない（今までどおり）", () => {
@@ -637,8 +651,8 @@ describe("毎時の突き合わせ: 整えが止まった後の refine:auto の�
       ci: "unknown" as const,
     };
     for (const [labels, prs] of [
-      [[REFINE_LABEL, "status:blocked-question"], []],
-      [[REFINE_LABEL, "status:needs-human"], []],
+      [[REFINE_LABEL, "needs:answer"], []],
+      [[REFINE_LABEL, "needs:help"], []],
       [[REFINE_LABEL], [pr]],
     ] as const) {
       const findings = reconcile([blockedRefine], view([...labels], [...prs]), at, settled);
@@ -647,8 +661,13 @@ describe("毎時の突き合わせ: 整えが止まった後の refine:auto の�
         `${labels.join(",")}:${prs.length}`,
       );
     }
-    const [ready] = reconcile([blockedRefine], view([REFINE_LABEL, "status:ready"]), at, settled);
-    assert.equal(ready.reason, "ready-again", "status:ready があれば、今までどおり実装へ");
+    const [ready] = reconcile(
+      [blockedRefine],
+      view([REFINE_LABEL, "status:ready", "implement:auto"]),
+      at,
+      settled,
+    );
+    assert.equal(ready.reason, "ready-again", "着手の合図がそろえば、今までどおり実装へ");
   });
 
   it("前の仕事が実装（整え終えた後）なら、refine:auto が残っていても整えに戻さない", () => {

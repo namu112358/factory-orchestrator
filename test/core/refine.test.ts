@@ -155,7 +155,7 @@ describe("整えの回を取る", () => {
 });
 
 describe("/done refined（整え終えた）", () => {
-  it("実装の待ちにし（待ち始めは今）、status:ready を写す", () => {
+  it("実装の待ちにし（待ち始めは今）、status:ready と implement:auto を写す", () => {
     const r = finishRun(refining(), 1, "refined", T + 30 * MIN);
     assert.equal(r.accepted, true);
     assert.deepEqual(r.state, {
@@ -166,7 +166,7 @@ describe("/done refined（整え終えた）", () => {
       deadline: null,
       waitingSince: T + 30 * MIN,
     });
-    assert.deepEqual(r.actions, [statusAction(7, "status:ready")]);
+    assert.deepEqual(r.actions, [statusAction(7, "status:ready", ["implement:auto"])]);
   });
 
   it("その後の関門で、回を上げて実装の仕事で起動を頼む（後は今までの流れ）", () => {
@@ -217,13 +217,13 @@ describe("/done blocked・failed（整えの回）", () => {
     assert.equal(r.accepted, true);
     assert.equal(r.state.turn, "human");
     assert.equal(r.state.work, "refine");
-    assert.deepEqual(r.actions, [statusAction(7, "status:blocked-question")]);
+    assert.deepEqual(r.actions, [statusAction(7, "needs:answer")]);
   });
 
   it("failed: 人の番にし、status:needs-human を写す", () => {
     const r = finishRun(refining(), 1, "failed", T);
     assert.equal(r.state.turn, "human");
-    assert.deepEqual(r.actions, [statusAction(7, "status:needs-human")]);
+    assert.deepEqual(r.actions, [statusAction(7, "needs:help")]);
   });
 
   it("整えの回の pr-created は番を動かさない（整えは PR を作らない）", () => {
@@ -232,9 +232,9 @@ describe("/done blocked・failed（整えの回）", () => {
 });
 
 describe("仕事と終わり方", () => {
-  it("整えは refined・blocked・failed、実装とレビューの起こし直しは pr-created・blocked・failed", () => {
+  it("整えは refined・refined-interactive・blocked・failed、実装とレビューの起こし直しは pr-created・blocked・failed", () => {
     const table: [Job, string[]][] = [
-      ["refine", ["refined", "blocked", "failed"]],
+      ["refine", ["refined", "refined-interactive", "blocked", "failed"]],
       ["implement", ["pr-created", "blocked", "failed"]],
       ["rereview", ["pr-created", "blocked", "failed"]],
     ];
@@ -266,7 +266,7 @@ describe("期限切れ（整えの回）", () => {
     const once = expire(refineStarting(), T + START_DEADLINE_MS).state;
     const r = expire(once, (once.deadline ?? 0) + 1);
     assert.equal(r.state.turn, "human");
-    assert.deepEqual(r.actions, [statusAction(7, "status:needs-human")]);
+    assert.deepEqual(r.actions, [statusAction(7, "needs:help")]);
   });
 
   it("出し直した後に古い回の起動・取る・終わりが来ても、受け流す", () => {
@@ -440,8 +440,8 @@ describe("突き合わせ（refine:auto）", () => {
 
   it("着手したことのある人の番・確認事項がある・status:ready もあるときは、refine で直さない", () => {
     assert.deepEqual(reasons([state({ run: 1 })], [REFINE_LABEL]), []);
-    assert.deepEqual(reasons([state()], [REFINE_LABEL, "status:blocked-question"]), []);
-    assert.deepEqual(reasons([state()], [REFINE_LABEL, "status:ready"]), [
+    assert.deepEqual(reasons([state()], [REFINE_LABEL, "needs:answer"]), []);
+    assert.deepEqual(reasons([state()], [REFINE_LABEL, "status:ready", "implement:auto"]), [
       ["fix", "ready", "waiting"],
     ]);
   });
@@ -449,7 +449,7 @@ describe("突き合わせ（refine:auto）", () => {
   it("整えの待ちで refine:auto がある → 食い違い無し。無い → unrefine。status:ready がある → ready", () => {
     assert.deepEqual(reasons([refineWaiting()], [REFINE_LABEL]), []);
     assert.deepEqual(reasons([refineWaiting()], []), [["fix", "unrefine", "human"]]);
-    assert.deepEqual(reasons([refineWaiting()], [REFINE_LABEL, "status:ready"]), [
+    assert.deepEqual(reasons([refineWaiting()], [REFINE_LABEL, "status:ready", "implement:auto"]), [
       ["fix", "ready", "waiting"],
     ]);
   });

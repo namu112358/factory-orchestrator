@@ -1,11 +1,13 @@
 import { isOwnPull, issueOfBranch } from "./github.ts";
+import { WRITTEN_LABELS } from "./rules.ts";
 import type { Job, StatusLabel } from "./types.ts";
 
 /** 起動の依頼（キューの中身）。Issue・回・仕事の 3 つで一意 */
 export type FireRequest = { issue: number; run: number; job: Job };
 
 /**
- * GitHub への写し（キューの中身）。外すのが先、付けるのが後。
+ * GitHub への写し（キューの中身）。付けるのが先、外すのが後（Issue #66。外した瞬間に人の番のラベルが無くなると、
+ * 送り手を見分けられないとき（GITHUB_WRITE_LOGIN が空）に、人が外したと読まれて前の仕事の待ちに戻るため）。
  * seq は、指揮が Issue ごとに付けた写しの番号。受け手は、書く前に指揮に聞き、いちばん新しい写しだけを書く。
  */
 export type LabelSync = { issue: number; add: StatusLabel[]; remove: StatusLabel[]; seq: number };
@@ -31,12 +33,8 @@ export const MAX_BACKOFF_SECONDS = 15 * 60;
 /** `/fire` の本文（text）の上限 */
 export const MAX_FIRE_TEXT = 65_536;
 
-const STATUS_LABELS: readonly string[] = [
-  "status:ready",
-  "status:in-progress",
-  "status:blocked-question",
-  "status:needs-human",
-];
+/** 写しに入ってよいラベル（指揮が書くラベルのすべて。旧ラベルは外すときだけ） */
+const STATUS_LABELS: readonly string[] = WRITTEN_LABELS;
 const JOBS: readonly string[] = ["implement", "refine", "fix", "rereview"];
 
 const positiveInt = (v: unknown): v is number =>
@@ -152,6 +150,16 @@ export function writeResult(
   if (verdict.kind === "fatal") return "gave-up";
   if (verdict.kind === "retry") return attempts >= GITHUB_SYNC_MAX_ATTEMPTS ? "gave-up" : "retry";
   return detail;
+}
+
+/**
+ * `POST /repos/{owner}/{repo}/issues/{n}/labels` の答え（付けた後に Issue に付いているラベルの配列）から、ラベルの名前を取り出す。
+ * 配列でない・名前の無い行があるときは null（読めないので、外す一覧を絞らない）
+ */
+export function labelNames(body: unknown): string[] | null {
+  if (!Array.isArray(body)) return null;
+  const names = body.map((row) => asRecord(row)?.name);
+  return names.every((n): n is string => typeof n === "string") ? names : null;
 }
 
 /** キューから受けた中身が、ラベルの写しの形か */

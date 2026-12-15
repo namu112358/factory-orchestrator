@@ -64,7 +64,9 @@ describe("refine:auto から実装まで", () => {
     const refine = await f.claim(5001, 1, "session-refine");
     expect(refine).toMatchObject({ claimed: true, job: "refine" });
     await f.pump();
-    expect(f.github.labelsOf(5001)).toEqual([REFINE_LABEL, "status:in-progress"]);
+    expect(f.github.labelsOf(5001), "回を取ったら refine を外す（#66）").toEqual([
+      "status:in-progress",
+    ]);
 
     // 整えの Routine が、生存を知らせながら作業する
     await f.advanceWorking(f.now + 20 * MIN, [[5001, 1]]);
@@ -78,8 +80,8 @@ describe("refine:auto から実装まで", () => {
     });
     expect(f.fireQueue.map((m) => m.body)).toEqual([{ issue: 5001, run: 2, job: "implement" }]);
     await f.pump();
-    expect(f.github.labelsOf(5001), "status:ready を写した").toEqual([
-      REFINE_LABEL,
+    expect(f.github.labelsOf(5001), "status:ready と implement:auto を写した").toEqual([
+      "implement:auto",
       "status:ready",
     ]);
 
@@ -132,17 +134,20 @@ describe("refine:auto から実装まで", () => {
 });
 
 describe("整えの終わり方", () => {
-  it("blocked: 人の番にし、status:blocked-question を写す。付け直した refine:auto で、もう一度整える", async () => {
+  it("blocked: 人の番にし、needs:answer を写す。refine を付けて needs:answer を外すと、もう一度整える", async () => {
     const f = await Factory.create("live");
     const token = await refining(f, 5003);
     expect(await f.done(5003, 1, "blocked", token)).toBe(200);
     await f.pump();
     expect(await f.stateOf(5003)).toMatchObject({ turn: "human", work: "refine" });
-    expect(f.github.labelsOf(5003)).toEqual([REFINE_LABEL, "status:blocked-question"]);
+    // refine は回を取ったときに外した（#66）
+    expect(f.github.labelsOf(5003)).toEqual(["needs:answer"]);
 
     await f.advance(MIN);
-    await f.webhook(issueLabel(5003, REFINE_LABEL, f.now, "unlabeled"));
-    await f.webhook(issueLabel(5003, REFINE_LABEL, f.now + 1000));
+    // needs:answer が残っている間は、refine を付けても待ちに入れない
+    await f.webhook(issueLabel(5003, REFINE_LABEL, f.now, "labeled", ["needs:answer"]));
+    expect(await f.stateOf(5003)).toMatchObject({ turn: "human", run: 1 });
+    await f.webhook(issueLabel(5003, "needs:answer", f.now + 1000, "unlabeled", [REFINE_LABEL]));
     expect(await f.stateOf(5003)).toMatchObject({ turn: "ai", run: 2, work: "refine" });
   });
 
@@ -230,6 +235,7 @@ describe("毎時の突き合わせ", () => {
     const f = await Factory.create("shadow");
     for (const issue of [5101, 5102]) {
       f.github.addLabel(issue, "status:ready");
+      f.github.addLabel(issue, "implement:auto");
       await f.webhook(issueLabel(issue, "status:ready", T0));
     }
     f.github.addLabel(5009, REFINE_LABEL);
@@ -238,6 +244,7 @@ describe("毎時の突き合わせ", () => {
     expect(claimed).toMatchObject({ claimed: true, job: "refine" });
     // 枠が埋まった後に待つ Issue。refined で空いた枠は、先に待ったこちらが使う
     f.github.addLabel(5103, "status:ready");
+    f.github.addLabel(5103, "implement:auto");
     await f.webhook(issueLabel(5103, "status:ready", T0 + 2000));
     await f.advance(MIN);
     expect(await f.done(5009, 1, "refined", claimed.token as string)).toBe(200);

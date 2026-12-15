@@ -73,11 +73,17 @@ export const issueLabel = (
   label: string,
   at: number,
   action: "labeled" | "unlabeled" = "labeled",
+  // ほかに付いているラベル。既定は、人が先に付けた implement:auto（着手の合図は status:ready と implement:auto がそろうこと。#66）
+  others: string[] = ["implement:auto"],
 ) => ({
   event: "issues",
   payload: {
     action,
-    issue: { number: issue, updated_at: iso(at), labels: [{ name: label }] },
+    issue: {
+      number: issue,
+      updated_at: iso(at),
+      labels: (action === "labeled" ? [label, ...others] : others).map((name) => ({ name })),
+    },
     label: { name: label },
     sender: { login: "someone" },
   },

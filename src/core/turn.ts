@@ -5,14 +5,27 @@ import {
   OUTSIDE_DEADLINE_MS,
   START_DEADLINE_MS,
 } from "./rules.ts";
-import { changed, fireAction, moved, NOT_PASSED, settle, statusAction, unchanged } from "./step.ts";
+import { LABELS } from "./labels.ts";
+import {
+  changed,
+  fireAction,
+  moved,
+  NOT_PASSED,
+  settle,
+  statusAction,
+  toHuman,
+  unchanged,
+} from "./step.ts";
 import type { IssueState, PrHead, Step, TurnEvent } from "./types.ts";
 
 type EventOf<K extends TurnEvent["type"]> = Extract<TurnEvent, { type: K }>;
 type Handler<E extends TurnEvent> = (state: IssueState, event: E) => Step;
 type Handlers = { [K in TurnEvent["type"]]: Handler<EventOf<K>> };
 
-/** まだ番を持たない Issue の状態（人の番・期限なし。人が status:ready か refine:auto を付けるまで動かない。次の仕事は実装） */
+/**
+ * まだ番を持たない Issue の状態（人の番・期限なし。人が着手の合図（status:ready と implement:auto）をそろえるか、refine を付けるまで
+ * 動かない。次の仕事は実装）
+ */
 export function initialState(issue: number): IssueState {
   return {
     issue,
@@ -35,11 +48,13 @@ export function initialState(issue: number): IssueState {
 const isFixWait = (state: IssueState): boolean => state.turn === "human" && state.deadline !== null;
 
 /**
- * 人が status:ready を付けた: 待ちの番にし、次の仕事を実装にする（整えを飛ばす）。
+ * 着手の合図がそろった（人が status:ready と implement:auto をそろえた。core/labels.ts の startSignal）: 待ちの番にし、
+ * 次の仕事を実装にする（整えを飛ばす）。
  * 整えの途中で付いたとき:
  * - 整えの待ち: 待ちの番のまま、仕事だけを実装に替える（待ち始めの時刻は変えず、並びの順を保つ）。
  * - 整えの回が起動を待っている（まだ取られていない）: その回をやめて、実装の待ちに戻す（回は関門で上がるので、古い回の起動は受け流す）。
  * - 整えの回を取った後: 何もしない（整えを最後まで進め、終わり方に従う。refined なら実装へ進む）。
+ * 直しの途中で人の番になった Issue（前の仕事が fix）では、直しの待ちにする（今ある PR の直しを続け、2 つめの PR を作らない。#66）。
  */
 function onReady(state: IssueState, event: EventOf<"ready">): Step {
   if (state.work === "refine" && state.turn === "waiting") {
@@ -58,11 +73,14 @@ function onReady(state: IssueState, event: EventOf<"ready">): Step {
     turn: "waiting",
     waitingSince: event.at,
     claimed: false,
-    work: "implement",
+    work: state.work === "fix" ? "fix" : "implement",
   });
 }
 
-/** 人が status:ready を外した。整えの待ち・整えの回には効かない（整えを止めるのは refine:auto を外したとき） */
+/**
+ * 着手の合図が崩れた（人が status:ready か implement:auto を外した・implement:interactive を付けた）。
+ * 整えの待ち・整えの回には効かない（整えを止めるのは refine を外したとき）
+ */
 function onUnready(state: IssueState): Step {
   if (state.work === "refine") return unchanged(state);
   if (state.turn === "waiting") return moved(state, { turn: "human", waitingSince: null });
@@ -73,8 +91,8 @@ function onUnready(state: IssueState): Step {
 }
 
 /**
- * 人が refine:auto を付けた（付けて Issue を開いたときも）: 整えの待ちにする。動くのは、status:ready と同じく人の番から
- * （直し待ちは除く）。status:ready が先に付いて実装の待ち・AI の番にあるときは何もしない（status:ready が勝つ）。
+ * 人が refine を付けた（付けて Issue を開いたときも）: 整えの待ちにする。動くのは、着手の合図と同じく人の番から
+ * （直し待ちは除く）。合図が先にそろって実装の待ち・AI の番にあるときは何もしない（合図が勝つ）。
  */
 function onRefine(state: IssueState, event: EventOf<"refine">): Step {
   if (state.turn !== "human" || isFixWait(state)) return unchanged(state);
@@ -87,7 +105,7 @@ function onRefine(state: IssueState, event: EventOf<"refine">): Step {
 }
 
 /**
- * 人が refine:auto を外した: 整えの待ち・まだ取られていない整えの回なら、人の番に戻す（status:ready を外したときと同じ）。
+ * 人が refine を外した: 整えの待ち・まだ取られていない整えの回なら、人の番に戻す（status:ready を外したときと同じ）。
  * 整えの回を取った後は何もしない（その回は最後まで進め、終わり方に従う）。実装の仕事には効かない。
  */
 function onUnrefine(state: IssueState): Step {
@@ -105,8 +123,9 @@ function onUnrefine(state: IssueState): Step {
  */
 function onClaim(state: IssueState, event: EventOf<"claim">): Step {
   if (state.turn !== "ai" || state.claimed || event.run !== state.run) return unchanged(state);
+  // status:in-progress だけにする（整えの回なら、ここで refine も外れる。「回を取ったら係が外す」）
   return changed(state, { claimed: true, deadline: event.at + AI_DEADLINE_MS, expired: 0 }, [
-    statusAction(state.issue, "status:in-progress"),
+    statusAction(state.issue, LABELS.inProgress),
   ]);
 }
 
@@ -119,7 +138,7 @@ function onHeartbeat(state: IssueState, event: EventOf<"heartbeat">): Step {
 /**
  * PR ができた・Ready にした: 外の番にする（レビューと CI を待ち直すので、通った commit とマージ待ちの印は消す）。外の番に移るのは、AI の番と外の番からだけ。
  * 待ちの番から移すと、関門を通らずに枠を使い、上限を超える。人の番（直し待ちを含む）から移すと、人が決める前に動く。
- * どちらも番を変えない（直し待ちの期限も残し、切れたら status:needs-human を写す）。
+ * どちらも番を変えない（直し待ちの期限も残し、切れたら needs:help を写す）。
  */
 function onPr(state: IssueState, event: { at: number }): Step {
   if (state.turn !== "ai" && state.turn !== "outside") return unchanged(state);
@@ -151,19 +170,13 @@ function onPrReady(state: IssueState, event: EventOf<"pr-ready">): Step {
  * 外の番で、PR が通らなかった（CI のチェックの失敗・Pullfrog の合否の失敗・変更を求めるレビュー）: 直す。
  * 直しの回数（fixes）が上限（MAX_FIXES）未満なら、AI の番にして仕事を fix にし、回を 1 つ上げて Routine の起動を頼む
  * （関門は通さない。外の番も AI の番も同じ枠を使うので、枠の数は変わらない）。
- * 上限に達していれば、人の番にして status:needs-human を写す。
+ * 上限に達していれば、人の番にして needs:help を写す（前の仕事は fix。人が外すと、今ある PR の直しから続ける）。
  * 外の番でなければ何もしない（直しの AI の番の間に届いた、もう 1 つの失敗は、その回の直しが読む）。
  * Ready にした後（マージ待ち）の失敗も同じに直す（draft には戻さない）。古い commit の失敗は、出来事に直すときに捨てている（github.ts）。
  */
 function onNotPassed(state: IssueState, event: { at: number }): Step {
   if (state.turn !== "outside") return unchanged(state);
-  if (state.fixes >= MAX_FIXES) {
-    return moved(
-      state,
-      { turn: "human", claimed: false, deadline: null, waitingSince: null, ...NOT_PASSED },
-      [statusAction(state.issue, "status:needs-human")],
-    );
-  }
+  if (state.fixes >= MAX_FIXES) return toHuman(state, LABELS.help);
   const run = state.run + 1;
   return moved(
     state,
@@ -223,13 +236,9 @@ function onReviewPassed(state: IssueState, event: EventOf<"review-passed">): Ste
   return event.head ? onCheckPassed(state, event.head, event.at, "review") : unchanged(state);
 }
 
-/** 人の番にして status:needs-human を写す（期限なし。通った commit とマージ待ちの印も消す） */
+/** 人の番にして needs:help を写す（期限なし。通った commit とマージ待ちの印も消す。外の番からなら前の仕事は fix） */
 function toNeedsHuman(state: IssueState): Step {
-  return moved(
-    state,
-    { turn: "human", claimed: false, deadline: null, waitingSince: null, ...NOT_PASSED },
-    [statusAction(state.issue, "status:needs-human")],
-  );
+  return toHuman(state, LABELS.help);
 }
 
 /**
@@ -244,11 +253,16 @@ function onCheckHalted(state: IssueState): Step {
 /**
  * PR がマージされずに閉じた: 外の番か、直しの AI の番なら、人の番にする（閉じた PR に、レビューの起こし直しも直しも起動しない）。
  * 実装・整えの AI の番・待ちの番・人の番では何もしない（実装の回は、新しい PR を作りうる。前の回の PR を人が閉じたときなど）。
+ * PR が無くなったので、前の仕事は implement にする（人が needs:help を外すと、実装からやり直して新しい PR を作る）。
+ * 人の番・待ちの番（前の仕事・次の仕事が fix）の間に閉じたときも、仕事だけを implement に替える（番はそのまま。ラベルは写さない。
+ * 閉じた PR に直しを起動しないため。前の決まりの直し待ち（期限のある人の番）は除く）。
  */
 function onPrClosed(state: IssueState): Step {
-  if (state.turn === "outside") return toNeedsHuman(state);
-  if (state.turn === "ai" && state.work === "fix") return toNeedsHuman(state);
-  return unchanged(state);
+  const idle = (state.turn === "human" && !isFixWait(state)) || state.turn === "waiting";
+  if (idle && state.work === "fix") return changed(state, { work: "implement" });
+  const fixing = state.turn === "ai" && state.work === "fix";
+  if (state.turn !== "outside" && !fixing) return unchanged(state);
+  return toHuman(state, LABELS.help, "implement");
 }
 
 /**
@@ -263,13 +277,48 @@ function onReadyFailed(state: IssueState, event: EventOf<"ready-failed">): Step 
   return toNeedsHuman(state);
 }
 
+/** 確認事項で止まった（仕事が blocked で終えた・人が needs:answer を付けた）: 人の番にして needs:answer を写す */
 function onBlocked(state: IssueState): Step {
   if (state.turn === "human") return unchanged(state);
-  return moved(
-    state,
-    { turn: "human", claimed: false, deadline: null, waitingSince: null, ...NOT_PASSED },
-    [statusAction(state.issue, "status:blocked-question")],
-  );
+  return toHuman(state, LABELS.answer);
+}
+
+/**
+ * 人が needs:help を付けた: 待ちの番・まだ取られていない回なら、人の番に戻す（どの仕事でも。ラベルは写さない。人が付けたものが残る）。
+ * 回を取った後・外の番では何もしない（その回は最後まで進める。止めたいときは needs:answer を付ける）。
+ */
+function onHold(state: IssueState): Step {
+  if (state.turn === "waiting") return moved(state, { turn: "human", waitingSince: null });
+  if (state.turn === "ai" && !state.claimed) {
+    return moved(state, { turn: "human", deadline: null });
+  }
+  return unchanged(state);
+}
+
+/**
+ * 人が人の番のラベル（needs:answer・needs:help）を外した（もう残っていない）: 前の仕事の待ちに戻す（人の番の出口。#61）。
+ * - 整えの途中（前の仕事が refine）: 整えの待ちにし、refine を写す（整えの回を取ったときに外したので、付け直す）。
+ * - 実装・直しの途中（implement・fix）: implement:auto があり implement:interactive が無ければ、その仕事の待ちにし、status:ready を写す
+ *   （直しは、新しい PR を作らず、今ある PR の直しとして起動する）。無ければ何もしない（人が AI に任せないと決めた）。
+ * - まだ一度も着手していない: 着手の合図がそろっていれば（needs:* だけが邪魔をしていた）、実装の待ちにする（合図のラベルは人が付けたもの）。
+ * - 整えの途中でも、着手の合図がそろっていれば、実装の待ちにする（合図と refine の両方があれば合図が勝つ、と同じ。
+ *   人が合図をそろえるのと needs:* を外すのと、どちらが先でも同じ結果にする）。
+ * 人の番でないとき・前の決まりの直し待ち（期限のある人の番）では何もしない。
+ */
+function onResume(state: IssueState, event: EventOf<"resume">): Step {
+  if (state.turn !== "human" || isFixWait(state)) return unchanged(state);
+  const wait = { turn: "waiting" as const, waitingSince: event.at, claimed: false, deadline: null };
+  if (state.run === 0) {
+    return event.ready && event.auto
+      ? moved(state, { ...wait, work: "implement" })
+      : unchanged(state);
+  }
+  if (state.work === "refine") {
+    if (event.ready && event.auto) return moved(state, { ...wait, work: "implement" });
+    return moved(state, wait, [statusAction(state.issue, LABELS.refine)]);
+  }
+  if (!event.auto) return unchanged(state);
+  return moved(state, wait, [statusAction(state.issue, LABELS.ready)]);
 }
 
 function onFinished(state: IssueState): Step {
@@ -299,6 +348,8 @@ const HANDLERS: Handlers = {
   "pr-closed": onPrClosed,
   "ready-failed": onReadyFailed,
   blocked: onBlocked,
+  hold: onHold,
+  resume: onResume,
   merged: onFinished,
   closed: onFinished,
 };

@@ -198,7 +198,7 @@ describe("3. 起動したのに着手しない（/claim が来ない）", () => 
     });
     expect(f.fireQueue, "もう出し直さない").toHaveLength(0);
     await f.pump();
-    expect(f.github.labelsOf(301), "status:needs-human を写した").toEqual(["status:needs-human"]);
+    expect(f.github.labelsOf(301), "status:needs-human を写した").toEqual(["needs:help"]);
     for (const run of [1, 2]) {
       expect((await f.claim(301, run)).claimed, `回 ${run} の遅い /claim`).toBe(false);
     }
@@ -299,6 +299,7 @@ describe("5. Webhook を落とす", () => {
     const f = await Factory.create("live");
     // 人が 09:05 に status:ready を付けたが、Webhook は届かない
     f.github.addLabel(501, "status:ready");
+    f.github.addLabel(501, "implement:auto");
     expect(await f.stateOf(501)).toBeUndefined();
 
     // 毎時の Cron（wrangler.jsonc）は毎時 0 分に動く。ラベルの後の最初の Cron で直れば、1 時間以内に番が合う
@@ -336,6 +337,7 @@ describe("5. Webhook を落とす", () => {
     const f = await Factory.create("live");
     for (const issue of [511, 512, 513, 514]) {
       f.github.addLabel(issue, "status:ready");
+      f.github.addLabel(issue, "implement:auto");
       await f.webhook(issueLabel(issue, "status:ready", T0));
     }
     expect(await occupied(f)).toBe(WIP_LIMIT);
@@ -658,6 +660,7 @@ describe("10. 指揮が落ちて戻る", () => {
 
     f.directorDown = false;
     f.github.addLabel(1004, "status:ready");
+    f.github.addLabel(1004, "implement:auto");
     await f.advanceTo(Math.ceil(T0 / HOUR) * HOUR);
     const result = await f.cron();
     expect(result.findings, "渡し直しで先に合ったので、突き合わせは直さない").toEqual([]);
@@ -695,6 +698,7 @@ describe("live の前に直したこと（Issue #13）", () => {
   it("1. ラベルの写しが GitHub の 5xx で遅れても、後の番の写しを古い写しで上書きしない", async () => {
     const f = await Factory.create("live");
     f.github.addLabel(1301, "status:ready");
+    f.github.addLabel(1301, "implement:auto");
     await f.webhook(issueLabel(1301, "status:ready", T0));
     await f.pump();
     await f.advance(MIN);
@@ -708,13 +712,16 @@ describe("live の前に直したこと（Issue #13）", () => {
     // その間に失敗で終わり、人の番の写し（status:needs-human）が先に GitHub に書かれる
     expect(await f.done(1301, 1, "failed", won.token!)).toBe(200);
     await f.pump();
-    expect(f.github.labelsOf(1301)).toEqual(["status:needs-human"]);
+    expect(f.github.labelsOf(1301)).toEqual(["implement:auto", "needs:help"]);
 
     // 遅れた着手の写しが後から届いても、古いので書かない
     await f.advance(10 * MIN);
     await f.pump();
     expect(f.syncQueue).toHaveLength(0);
-    expect(f.github.labelsOf(1301), "番（人）と合うラベルのまま").toEqual(["status:needs-human"]);
+    expect(f.github.labelsOf(1301), "番（人）と合うラベルのまま").toEqual([
+      "implement:auto",
+      "needs:help",
+    ]);
   });
 
   it("2. /fire の後、結果を渡す前に受け手が落ちた起動も、結果の分からない試みとして残す", async () => {
@@ -778,6 +785,7 @@ describe("live の前に直したこと（Issue #13）", () => {
     f.fire.mode = "rate-limited";
     f.fire.retryAfterSeconds = 10 * 60;
     f.github.addLabel(1304, "status:ready");
+    f.github.addLabel(1304, "implement:auto");
     await f.webhook(issueLabel(1304, "status:ready", T0));
     for (let i = 0; i < 12 && (await f.stateOf(1304))?.turn === "ai"; i++) {
       await f.pump();
@@ -792,7 +800,7 @@ describe("live の前に直したこと（Issue #13）", () => {
     const callsBefore = f.fire.calls.length;
     await f.pump();
     expect(f.fire.calls, "あきらめた後は呼ばない").toHaveLength(callsBefore);
-    expect(f.github.labelsOf(1304)).toEqual(["status:needs-human"]);
+    expect(f.github.labelsOf(1304)).toEqual(["implement:auto", "needs:help"]);
   });
 
   it("4. 前の回が空振りでも、出し直した回が着手した後に黙ったら、人の番ではなく出し直す", async () => {
@@ -859,18 +867,21 @@ describe("live の前に直したこと（Issue #13）", () => {
   it("5. 着手したことのある Issue に人が status:ready を付け直した Webhook を落としても、次の毎時の突き合わせで番が合う", async () => {
     const f = await Factory.create("live");
     f.github.addLabel(1307, "status:ready");
+    f.github.addLabel(1307, "implement:auto");
     await f.webhook(issueLabel(1307, "status:ready", T0));
     await f.pump();
     const won = await f.claim(1307, 1);
     expect(await f.done(1307, 1, "failed", won.token!)).toBe(200);
     await f.pump();
     expect(f.github.labelsOf(1307), "指揮の写しが status:ready を外した").toEqual([
-      "status:needs-human",
+      "implement:auto",
+      "needs:help",
     ]);
     expect(await f.stateOf(1307)).toMatchObject({ turn: "human", run: 1 });
 
-    // 人が status:ready を付け直したが、Webhook は届かない
+    // 人が needs:help を外して status:ready を付け直したが、Webhook は届かない（needs:help が残る間は、合図がそろわない。#66）
     await f.advance(10 * MIN);
+    f.github.removeLabel(1307, "needs:help");
     f.github.addLabel(1307, "status:ready");
     await f.advanceTo(Math.ceil(f.now / HOUR) * HOUR);
     const result = await f.cron();
@@ -886,6 +897,7 @@ describe("live の前に直したこと（Issue #13）", () => {
     // 影: ラベルを写さないので、指揮が人の番にしても status:ready が残る
     const shadow = await Factory.create("shadow");
     shadow.github.addLabel(1308, "status:ready");
+    shadow.github.addLabel(1308, "implement:auto");
     await shadow.webhook(issueLabel(1308, "status:ready", T0));
     await shadow.advanceTo(T0 + 2 * START_DEADLINE_MS);
     expect(await shadow.stateOf(1308)).toMatchObject({ turn: "human", run: 2 });
@@ -898,6 +910,7 @@ describe("live の前に直したこと（Issue #13）", () => {
     // live でも、止めた写し（status:ready を外す）をまだ書けていなければ記録だけ
     const live = await Factory.create("live");
     live.github.addLabel(1309, "status:ready");
+    live.github.addLabel(1309, "implement:auto");
     await live.webhook(issueLabel(1309, "status:ready", T0));
     await live.pump();
     const won = await live.claim(1309, 1);
@@ -947,12 +960,13 @@ describe("レビューで直したこと（Issue #13 の PR）", () => {
   it("人の番の写しが遅れている間に、人が付け直して AI の番になったら、古い写しは書かない", async () => {
     const f = await Factory.create("live");
     f.github.addLabel(1312, "status:ready");
+    f.github.addLabel(1312, "implement:auto");
     await f.webhook(issueLabel(1312, "status:ready", T0));
     await f.pump();
     await f.advance(MIN);
     const won = await f.claim(1312, 1);
     await f.pump();
-    expect(f.github.labelsOf(1312)).toEqual(["status:in-progress"]);
+    expect(f.github.labelsOf(1312)).toEqual(["implement:auto", "status:in-progress"]);
 
     // 失敗で人の番。その写し（status:needs-human）は GitHub の 502 で遅れる
     f.github.failNext = { count: 1, status: 502 };
@@ -962,11 +976,13 @@ describe("レビューで直したこと（Issue #13 の PR）", () => {
 
     // 写しが書かれる前に、人が status:ready を付け直し、関門を通って AI の番（回 2）になる
     f.github.addLabel(1312, "status:ready");
+    f.github.addLabel(1312, "implement:auto");
     await f.webhook(issueLabel(1312, "status:ready", f.now));
     expect(await f.stateOf(1312)).toMatchObject({ turn: "ai", run: 2, claimed: false });
     await f.advance(10 * MIN);
     await f.pump();
     expect(f.github.labelsOf(1312), "人の付け直しを、古い写しで消さない").toEqual([
+      "implement:auto",
       "status:in-progress",
       "status:ready",
     ]);

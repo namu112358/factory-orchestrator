@@ -33,8 +33,16 @@ const started = (o: Partial<IssueState> = {}) =>
 const needsHuman = {
   type: "label",
   issue: 7,
-  add: ["status:needs-human"],
-  remove: ["status:ready", "status:in-progress", "status:blocked-question"],
+  add: ["needs:help"],
+  remove: [
+    "status:ready",
+    "status:in-progress",
+    "needs:answer",
+    "refine",
+    "refine:auto",
+    "status:blocked-question",
+    "status:needs-human",
+  ],
 };
 
 describe("本文の確かめ", () => {
@@ -67,7 +75,15 @@ describe("回を取る（claimRun）", () => {
         type: "label",
         issue: 7,
         add: ["status:in-progress"],
-        remove: ["status:ready", "status:blocked-question", "status:needs-human"],
+        remove: [
+          "status:ready",
+          "needs:answer",
+          "needs:help",
+          "refine",
+          "refine:auto",
+          "status:blocked-question",
+          "status:needs-human",
+        ],
       },
     ]);
   });
@@ -112,8 +128,16 @@ describe("終わりを受ける（finishRun）", () => {
       {
         type: "label",
         issue: 7,
-        add: ["status:blocked-question"],
-        remove: ["status:ready", "status:in-progress", "status:needs-human"],
+        add: ["needs:answer"],
+        remove: [
+          "status:ready",
+          "status:in-progress",
+          "needs:help",
+          "refine",
+          "refine:auto",
+          "status:blocked-question",
+          "status:needs-human",
+        ],
       },
     ]);
   });
@@ -222,14 +246,10 @@ describe("起動を待つ長さの上限（頭打ち）とラベルの写しの�
     assert.equal(labelFits(started({ claimed: true }), "status:in-progress"), true);
     assert.equal(labelFits(started(), "status:in-progress"), false, "まだ取っていない");
     assert.equal(labelFits(state({ turn: "outside" }), "status:in-progress"), true);
-    assert.equal(labelFits(state({ turn: "human" }), "status:needs-human"), true);
-    assert.equal(labelFits(state({ turn: "human" }), "status:blocked-question"), true);
-    assert.equal(
-      labelFits(started(), "status:needs-human"),
-      false,
-      "人の番の写しは、AI の番では古い",
-    );
-    assert.equal(labelFits(state({ turn: "waiting" }), "status:needs-human"), false);
+    assert.equal(labelFits(state({ turn: "human" }), "needs:help"), true);
+    assert.equal(labelFits(state({ turn: "human" }), "needs:answer"), true);
+    assert.equal(labelFits(started(), "needs:help"), false, "人の番の写しは、AI の番では古い");
+    assert.equal(labelFits(state({ turn: "waiting" }), "needs:help"), false);
     assert.equal(labelFits(state({ turn: "done" }), "status:in-progress"), false);
     assert.equal(labelFits(state({ turn: "human" }), "status:ready"), false);
   });

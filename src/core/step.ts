@@ -1,5 +1,5 @@
 import { STATUS_LABELS } from "./rules.ts";
-import type { Action, IssueState, Job, StatusLabel, Step } from "./types.ts";
+import type { Action, IssueState, Job, StatusLabel, Step, Work } from "./types.ts";
 
 /** 外の番を待ち直すとき・外の番を出るときに戻す値。通った commit とマージ待ちの印を消す */
 export const NOT_PASSED = { ciSha: null, reviewSha: null, passed: false } as const;
@@ -32,9 +32,38 @@ export function moved(state: IssueState, next: Partial<IssueState>, actions: Act
   );
 }
 
-/** status:* のラベルを、label の 1 つにする（ほかの status:* はすべて外す。rules.ts の STATUS_LABELS） */
-export function statusAction(issue: number, label: StatusLabel): Action {
-  return { type: "label", issue, add: [label], remove: STATUS_LABELS.filter((l) => l !== label) };
+/**
+ * 番のラベルを、label の 1 つにする（ほかの番のラベルと旧ラベルはすべて外す。rules.ts の STATUS_LABELS）。
+ * also は、一緒に付けるラベル（整え終えたときの implement:auto・implement:interactive）。外すものには入れない
+ */
+export function statusAction(issue: number, label: StatusLabel, also: StatusLabel[] = []): Action {
+  return {
+    type: "label",
+    issue,
+    add: [label, ...also],
+    remove: STATUS_LABELS.filter((l) => l !== label && !also.includes(l)),
+  };
+}
+
+/**
+ * 人の番にするときに残す「前の仕事」（人が needs:* を外したときに戻す待ち）。
+ * 外の番からなら fix（今ある PR の直しとして起動し、新しい PR を作らない）。ほかは今の仕事のまま
+ */
+export function humanWork(state: IssueState): Work {
+  return state.turn === "outside" ? "fix" : state.work;
+}
+
+/** 人の番にして、人の番のラベル（needs:answer・needs:help）を写す（期限なし。通った commit とマージ待ちの印も消す） */
+export function toHuman(
+  state: IssueState,
+  label: StatusLabel,
+  work: Work = humanWork(state),
+): Step {
+  return moved(
+    state,
+    { turn: "human", claimed: false, deadline: null, waitingSince: null, work, ...NOT_PASSED },
+    [statusAction(state.issue, label)],
+  );
 }
 
 /** Routine の起動を頼む */

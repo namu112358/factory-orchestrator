@@ -273,9 +273,7 @@ describe("起動の受け手（/fire）", () => {
     )
       .bind(2005)
       .all();
-    expect(recorded.results).toEqual([
-      { label_add: '["status:needs-human"]', reason: "fire-failed" },
-    ]);
+    expect(recorded.results).toEqual([{ label_add: '["needs:help"]', reason: "fire-failed" }]);
     expect(
       await env.DB.prepare("SELECT status, failures FROM routine_fires WHERE id = ?")
         .bind("2005:1:implement")
@@ -345,7 +343,7 @@ describe("影へ戻した後に届いた依頼", () => {
 });
 
 describe("GitHub への写し", () => {
-  it("外してから付ける。同じ写しを 2 回受けても結果は同じ", async () => {
+  it("付けてから外す（#66）。同じ写しを 2 回受けても結果は同じ", async () => {
     const github = new FakeGithub({ 3001: ["status:ready", "type:feature"] });
     const sync: LabelSync = {
       issue: 3001,
@@ -359,8 +357,17 @@ describe("GitHub への写し", () => {
     expect(github.labelsOf(3001)).toEqual(["status:in-progress", "type:feature"]);
     expect(
       github.calls.map((c) => c.method),
-      "外すのが先",
-    ).toEqual(["DELETE", "POST"]);
+      "付けるのが先",
+    ).toEqual(["POST", "DELETE"]);
+
+    // 付けた後にもう付いていないラベルは、外しに行かない（POST の答えで絞る）
+    github.calls.length = 0;
+    const wide: LabelSync = { ...sync, remove: ["status:ready", "needs:help", "refine"], seq: 2 };
+    await labelBatch(github, [wide]);
+    expect(
+      github.calls.map((c) => c.method),
+      "付いていないものは DELETE しない",
+    ).toEqual(["POST"]);
 
     const second = await labelBatch(github, [sync, sync]);
     expect(second.explicitAcks, "外すラベルが無い 404 も成功").toEqual(second.ids);
@@ -370,7 +377,7 @@ describe("GitHub への写し", () => {
   it("5xx は間を空けて受け直し、やり直しても無駄な失敗は受け取って終える", async () => {
     const github = new FakeGithub();
     github.failNext = { count: 1, status: 502 };
-    const sync: LabelSync = { issue: 3002, add: ["status:needs-human"], remove: [], seq: 1 };
+    const sync: LabelSync = { issue: 3002, add: ["needs:help"], remove: [], seq: 1 };
     const r = await labelBatch(github, [sync], 2);
     expect(r.retryMessages).toEqual([{ msgId: r.ids[0], delaySeconds: 60 }]);
 
@@ -387,7 +394,7 @@ describe("送る口と、影から切り替えるときの穴", () => {
     await sendActions(fakeEnv, [
       { type: "fire", issue: 7, run: 2, job: "implement" },
       { type: "label", issue: 7, add: ["status:in-progress"], remove: ["status:ready"], seq: 3 },
-      { type: "label", issue: 7, add: ["status:needs-human"], remove: [] },
+      { type: "label", issue: 7, add: ["needs:help"], remove: [] },
     ]);
     expect(sent).toEqual([
       { queue: "fire", body: { issue: 7, run: 2, job: "implement" } },
@@ -447,7 +454,15 @@ describe("送る口と、影から切り替えるときの穴", () => {
           type: "label",
           issue: 2101,
           add: ["status:in-progress"],
-          remove: ["status:ready", "status:blocked-question", "status:needs-human"],
+          remove: [
+            "status:ready",
+            "needs:answer",
+            "needs:help",
+            "refine",
+            "refine:auto",
+            "status:blocked-question",
+            "status:needs-human",
+          ],
           seq: 1,
         },
       ],

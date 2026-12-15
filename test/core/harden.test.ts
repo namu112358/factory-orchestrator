@@ -85,7 +85,7 @@ const review = (
 const state = (o: Partial<IssueState> = {}): IssueState => ({ ...initialState(7), ...o });
 const outside = (o: Partial<IssueState> = {}) =>
   state({ turn: "outside", run: 1, deadline: T + 30 * 60_000, ...o });
-const NEEDS_HUMAN = statusAction(7, "status:needs-human");
+const NEEDS_HUMAN = statusAction(7, "needs:help");
 
 describe("A. Mergify の門を縛る（.mergify.yml）", () => {
   const mergify = read(".mergify.yml");

@@ -167,7 +167,7 @@ describe("POST /done", () => {
       .bind(4102)
       .all();
     expect(rows.results.at(-1)).toEqual({
-      label_add: '["status:blocked-question"]',
+      label_add: '["needs:answer"]',
       shadow: 1,
       reason: "done:blocked",
     });
