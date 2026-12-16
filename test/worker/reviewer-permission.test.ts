@@ -12,7 +12,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ignoredEvents from "../../queries/ignored-events.sql?raw";
 import { PERMISSION_CACHE_MS } from "../../src/core/rules.ts";
 import { PERMISSION_TIMEOUT_MS } from "../../src/ingest.ts";
-import { clearRecords, Factory, issueLabel, MIN, pullRequest, rows } from "./support/factory.ts";
+import { clearRecords, Factory, MIN, rows } from "./support/factory.ts";
+import { fires, implemented, PR, SHA } from "./support/plan-flow.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -23,41 +24,61 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const SHA1 = "1".repeat(40);
-const prOf = (issue: number) => 600 + (issue % 100);
+const SHA1 = SHA(1);
 
-/** 変更を求めるレビューの Webhook（このリポジトリのブランチから出た PR の、頭の commit へのレビュー） */
-const review = (issue: number, login: string, association: string, at: number) => ({
-  event: "pull_request_review",
-  payload: {
-    action: "submitted",
-    review: {
-      state: "changes_requested",
+/**
+ * 変更を求めるレビュー（このリポジトリのブランチから出た PR の、頭の commit へのレビュー）。偽の GitHub のレビューに足し
+ * （指揮の見直しが読む今の姿）、同じレビューの Webhook を返す
+ */
+const review = (f: Factory, issue: number, login: string, association: string, at: number) => {
+  const submittedAt = new Date(at).toISOString();
+  f.github.reviews.set(PR(issue), [
+    ...(f.github.reviews.get(PR(issue)) ?? []),
+    {
+      state: "CHANGES_REQUESTED",
       commit_id: SHA1,
-      submitted_at: new Date(at).toISOString(),
+      submitted_at: submittedAt,
       author_association: association,
       user: { login },
     },
-    pull_request: {
-      number: prOf(issue),
-      head: { ref: `claude/issue-${issue}`, sha: SHA1, repo: { full_name: "owner/repo" } },
-      base: { repo: { full_name: "owner/repo" } },
+  ]);
+  return {
+    event: "pull_request_review",
+    payload: {
+      action: "submitted",
+      review: {
+        state: "changes_requested",
+        commit_id: SHA1,
+        submitted_at: submittedAt,
+        author_association: association,
+        user: { login },
+      },
+      pull_request: {
+        number: PR(issue),
+        head: { ref: `claude/issue-${issue}`, sha: SHA1, repo: { full_name: "owner/repo" } },
+        base: { repo: { full_name: "owner/repo" } },
+      },
+      sender: { login },
     },
-    sender: { login },
-  },
-});
+  };
+};
 
-/** status:ready から実装の回 1 を取り、PR を作って外の番にする */
-async function opened(f: Factory, issue: number): Promise<void> {
-  f.github.addLabel(issue, "status:ready");
-  f.github.addLabel(issue, "implement:auto");
-  await f.webhook(issueLabel(issue, "status:ready", f.now));
-  await f.pump();
-  const implement = await f.claim(issue, 1);
-  expect(implement).toMatchObject({ claimed: true, job: "implement" });
-  await f.webhook(pullRequest(issue, prOf(issue), f.now + 1000, "opened"));
-  expect(await f.done(issue, 1, "pr-created", implement.token as string)).toBe(200);
-  expect(await f.stateOf(issue)).toMatchObject({ turn: "outside", run: 1 });
+/** 合図から実装の回 1 を取り、PR を作ってレビュー待ちにする */
+const opened = (f: Factory, issue: number) => implemented(f, issue, SHA1);
+
+/** 直しを起動した（直しの待ちから回 2 を起動し、取れる回の仕事が直し） */
+async function expectFix(f: Factory, issue: number): Promise<void> {
+  await f.settle();
+  expect(await f.planOf(issue)).toMatchObject({ turn: "ai", run: 2 });
+  expect(fires(f, issue)).toHaveLength(2);
+  expect(await f.claim(issue, 2)).toMatchObject({ claimed: true, job: "fix" });
+}
+
+/** 直しを起動しない（レビュー待ちのまま） */
+async function expectNoFix(f: Factory, issue: number): Promise<void> {
+  await f.settle();
+  expect(await f.planOf(issue)).toMatchObject({ phase: "review-wait", run: null });
+  expect(fires(f, issue)).toHaveLength(1);
 }
 
 /** 偽の GitHub に、書き手の権限を聞いた回数 */
@@ -78,16 +99,15 @@ async function recorded(delivery: string) {
 
 describe("author_association で数えなかったレビューの書き手に、書き込みの権限を聞く（Issue #118）", () => {
   for (const association of ["CONTRIBUTOR", "NONE"]) {
-    it(`${association} でも、書き込みの権限のある人の変更を求めるレビューで、番が AI に移る`, async () => {
+    it(`${association} でも、書き込みの権限のある人の変更を求めるレビューは、受け口が書き手として数える`, async () => {
       const f = await Factory.create("live");
       const issue = association === "NONE" ? 8101 : 8102;
       await opened(f, issue);
       f.github.permissions.set("hidden-member", "write");
 
-      const sent = await f.webhook(review(issue, "hidden-member", association, f.now + 2 * MIN));
+      const sent = await f.webhook(review(f, issue, "hidden-member", association, f.now + 2 * MIN));
 
       expect(sent.status).toBe(200);
-      expect(await f.stateOf(issue)).toMatchObject({ turn: "ai", run: 2, work: "fix" });
       expect(await recorded(sent.delivery)).toEqual({ ignored: null, permission_check: "write" });
       expect(asked(f, "hidden-member")).toBe(1);
     });
@@ -100,11 +120,16 @@ describe("author_association で数えなかったレビューの書き手に、
     f.github.permissions.set("org-admin", "admin");
     f.github.permissions.set("maintainer", "maintain");
 
-    await f.webhook(review(8103, "Org-Admin", "NONE", f.now + 2 * MIN));
-    await f.webhook(review(8104, "maintainer", "CONTRIBUTOR", f.now + 2 * MIN));
+    const admin = await f.webhook(review(f, 8103, "Org-Admin", "NONE", f.now + 2 * MIN));
+    const maintainer = await f.webhook(
+      review(f, 8104, "maintainer", "CONTRIBUTOR", f.now + 2 * MIN),
+    );
 
-    expect(await f.stateOf(8103)).toMatchObject({ turn: "ai", work: "fix" });
-    expect(await f.stateOf(8104)).toMatchObject({ turn: "ai", work: "fix" });
+    for (const sent of [admin, maintainer]) {
+      expect(await recorded(sent.delivery)).toEqual({ ignored: null, permission_check: "write" });
+    }
+    expect(asked(f, "org-admin")).toBe(1);
+    expect(asked(f, "maintainer")).toBe(1);
   });
 
   it("書き込みの権限の無い人のレビューは、今までどおり数えず、no-permission が D1 に残る", async () => {
@@ -112,10 +137,10 @@ describe("author_association で数えなかったレビューの書き手に、
     await opened(f, 8105);
     f.github.permissions.set("triager", "triage");
 
-    const stranger = await f.webhook(review(8105, "stranger", "NONE", f.now + 2 * MIN));
-    const triager = await f.webhook(review(8105, "triager", "CONTRIBUTOR", f.now + 3 * MIN));
+    const stranger = await f.webhook(review(f, 8105, "stranger", "NONE", f.now + 2 * MIN));
+    const triager = await f.webhook(review(f, 8105, "triager", "CONTRIBUTOR", f.now + 3 * MIN));
 
-    expect(await f.stateOf(8105)).toMatchObject({ turn: "outside", run: 1 });
+    await expectNoFix(f, 8105);
     expect(await recorded(stranger.delivery)).toEqual({
       ignored: "no-permission",
       permission_check: "denied",
@@ -126,13 +151,13 @@ describe("author_association で数えなかったレビューの書き手に、
     });
   });
 
-  it("author_association が内の人なら、GitHub に聞かずに数える", async () => {
+  it("author_association が内の人なら、GitHub に聞かずに数え、直しを起動する", async () => {
     const f = await Factory.create("live");
     await opened(f, 8106);
 
-    const sent = await f.webhook(review(8106, "owner-person", "OWNER", f.now + 2 * MIN));
+    const sent = await f.webhook(review(f, 8106, "owner-person", "OWNER", f.now + 2 * MIN));
 
-    expect(await f.stateOf(8106)).toMatchObject({ turn: "ai", work: "fix" });
+    await expectFix(f, 8106);
     expect(await recorded(sent.delivery)).toEqual({ ignored: null, permission_check: null });
     expect(asked(f, "owner-person")).toBe(0);
   });
@@ -142,7 +167,7 @@ describe("author_association で数えなかったレビューの書き手に、
     await opened(f, 8107);
 
     for (let i = 0; i < 3; i++) {
-      const sent = await f.webhook(review(8107, "stranger", "NONE", f.now + i * MIN));
+      const sent = await f.webhook(review(f, 8107, "stranger", "NONE", f.now + i * MIN));
       expect(await recorded(sent.delivery)).toEqual({
         ignored: "no-permission",
         permission_check: "denied",
@@ -151,16 +176,16 @@ describe("author_association で数えなかったレビューの書き手に、
     expect(asked(f, "stranger")).toBe(1);
 
     // 覚えた答えは人ごと（別の人には聞く）
-    await f.webhook(review(8107, "someone-else", "NONE", f.now));
+    await f.webhook(review(f, 8107, "someone-else", "NONE", f.now));
     expect(asked(f, "someone-else")).toBe(1);
 
     // 決めた時間の間は、権限が変わっても覚えた答えを使う。過ぎたら聞き直し、新しい答えで数える
     f.github.permissions.set("stranger", "write");
     await f.advance(PERMISSION_CACHE_MS - 2 * MIN);
-    await f.webhook(review(8107, "stranger", "NONE", f.now));
+    await f.webhook(review(f, 8107, "stranger", "NONE", f.now));
     expect(asked(f, "stranger")).toBe(1);
     await f.advance(2 * MIN);
-    const late = await f.webhook(review(8107, "stranger", "NONE", f.now));
+    const late = await f.webhook(review(f, 8107, "stranger", "NONE", f.now));
     expect(asked(f, "stranger")).toBe(2);
     expect(await recorded(late.delivery)).toEqual({ ignored: null, permission_check: "write" });
   });
@@ -171,12 +196,11 @@ describe("author_association で数えなかったレビューの書き手に、
     f.github.permissions.set("hidden-member", "write");
 
     f.github.failNext = { count: 1, status: 403 };
-    const limited = await f.webhook(review(8108, "hidden-member", "NONE", f.now + 2 * MIN));
+    const limited = await f.webhook(review(f, 8108, "hidden-member", "NONE", f.now + 2 * MIN));
     f.github.failNext = { count: 1, status: 502 };
-    const broken = await f.webhook(review(8108, "hidden-member", "NONE", f.now + 3 * MIN));
+    const broken = await f.webhook(review(f, 8108, "hidden-member", "NONE", f.now + 3 * MIN));
 
     expect(limited.status).toBe(200);
-    expect(await f.stateOf(8108)).toMatchObject({ turn: "outside", run: 1 });
     for (const sent of [limited, broken]) {
       expect(await recorded(sent.delivery)).toEqual({
         ignored: "no-permission",
@@ -189,10 +213,9 @@ describe("author_association で数えなかったレビューの書き手に、
     ).toEqual([{ reason: "no-permission", events: 2, unverified: 2 }]);
 
     // 聞けなかったことは覚えないので、次のレビューで聞き直して数える
-    const retried = await f.webhook(review(8108, "hidden-member", "NONE", f.now + 4 * MIN));
+    const retried = await f.webhook(review(f, 8108, "hidden-member", "NONE", f.now + 4 * MIN));
     expect(asked(f, "hidden-member")).toBe(3);
     expect(await recorded(retried.delivery)).toEqual({ ignored: null, permission_check: "write" });
-    expect(await f.stateOf(8108)).toMatchObject({ turn: "ai", work: "fix" });
   });
 
   it("GitHub が答えを返さないときは、時間切れで聞けなかったとして残し、受け口は 200 を返す", async () => {
@@ -202,7 +225,7 @@ describe("author_association で数えなかったレビューの書き手に、
     f.permissionTimeoutMs = 50;
     f.github.hangNext = 1;
 
-    const sent = await f.webhook(review(8110, "hidden-member", "NONE", f.now + 2 * MIN));
+    const sent = await f.webhook(review(f, 8110, "hidden-member", "NONE", f.now + 2 * MIN));
 
     expect(sent.status).toBe(200);
     expect(await recorded(sent.delivery)).toEqual({
@@ -210,7 +233,7 @@ describe("author_association で数えなかったレビューの書き手に、
       permission_check: "unverified",
     });
     expect(asked(f, "hidden-member")).toBe(1);
-    expect(await f.stateOf(8110)).toMatchObject({ turn: "outside", run: 1 });
+    await expectNoFix(f, 8110);
   });
 
   it("受け口の既定の待ち時間は、GitHub の Webhook が切れる 10 秒より短い", () => {
@@ -222,13 +245,12 @@ describe("author_association で数えなかったレビューの書き手に、
     await opened(f, 8109);
     f.extraVars = { GITHUB_READ_TOKEN: "" };
 
-    const sent = await f.webhook(review(8109, "hidden-member", "NONE", f.now + 2 * MIN));
+    const sent = await f.webhook(review(f, 8109, "hidden-member", "NONE", f.now + 2 * MIN));
 
     expect(await recorded(sent.delivery)).toEqual({
       ignored: "no-permission",
       permission_check: "unverified",
     });
     expect(asked(f, "hidden-member")).toBe(0);
-    expect(await f.stateOf(8109)).toMatchObject({ turn: "outside", run: 1 });
   });
 });

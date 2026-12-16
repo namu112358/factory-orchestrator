@@ -1,24 +1,42 @@
 /**
- * 試しの前の手当て（Issue #62）を、受け口から指揮・キュー・受け手まで、端から端まで流す。
- * B: fork の PR・外の人のレビュー・古い commit へのレビューで、番が動かない。
- * D: GitHub への書き込みの結果が D1（github_writes）と `GET /state` に残り、Ready をあきらめたら人の番になる。
- * H: マージせずに閉じた PR・取り消したチェックで、人の番になる（閉じた PR にレビューの起こし直しを起動しない）。
+ * 試しの前の手当て（Issue #62）を、受け口から指揮・キュー・受け手まで、端から端まで流す。指揮は今の姿を読んで決める（plan）ので、
+ * 偽の GitHub の今の姿を変えてから、Webhook（見直しの合図）を届ける。
+ * B: fork の PR・外の人のレビュー・古い commit へのレビューで、直しを起動しない。
+ * D: GitHub への書き込みの結果が D1（github_writes）と `GET /state` に残り、Ready をあきらめたら人待ちになる。
+ * H: マージせずに閉じた PR・取り消したチェックで、人待ちになる（閉じた PR にレビューの起こし直しを起動しない）。
  * 外は偽の /fire と偽の GitHub だけ（test/worker/support/factory.ts）。
  */
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME, PULLFROG_REVIEWER } from "../../src/core/rules.ts";
+import {
+  OUTSIDE_DEADLINE_MS,
+  PULLFROG_APP_SLUG,
+  PULLFROG_CHECK_NAME,
+  PULLFROG_REVIEWER,
+} from "../../src/core/rules.ts";
 import { handleState } from "../../src/state.ts";
 import {
   clearRecords,
+  count,
   Factory,
-  issueLabel,
   MIN,
+  PLAN_COALESCE_MS,
   pullRepos,
   pullRequest,
   rows,
 } from "./support/factory.ts";
+import {
+  checks,
+  fires,
+  GO,
+  implemented,
+  label,
+  poke,
+  PR,
+  pullOf,
+  SHA,
+} from "./support/plan-flow.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -29,18 +47,19 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const SHA1 = "1".repeat(40);
-const SHA2 = "2".repeat(40);
-const prOf = (issue: number) => 700 + (issue % 100);
+const SHA1 = SHA(1);
+const SHA2 = SHA(2);
+/** fork から出た PR の頭の commit */
+const FORK_SHA = "f".repeat(40);
 const iso = (t: number) => new Date(t).toISOString();
 
-/** チェックが終わった Webhook。fork: fork から出た PR に付いたチェック */
+/** チェックが終わった Webhook（見直しの合図。今の姿は偽の GitHub に置く）。fork: fork から出た PR に付いたチェック */
 const checkRun = (
   issue: number,
   name: string,
   conclusion: string,
   at: number,
-  o: { slug?: string; sha?: string; fork?: boolean } = {},
+  o: { slug?: string; sha?: string; fork?: boolean; pr?: number } = {},
 ) => ({
   event: "check_run",
   payload: {
@@ -54,7 +73,7 @@ const checkRun = (
       app: { slug: o.slug ?? "github-actions" },
       pull_requests: [
         {
-          number: prOf(issue),
+          number: o.pr ?? PR(issue),
           head: { ref: `claude/issue-${issue}`, sha: o.sha ?? SHA1, repo: { id: o.fork ? 2 : 1 } },
           base: { ref: "probe/setup", repo: { id: 1 } },
         },
@@ -64,13 +83,38 @@ const checkRun = (
   },
 });
 
-/** 変更を求めるレビューの Webhook。commit はレビューの対象、head はその時の PR の頭 */
+/**
+ * 変更を求めるレビュー。偽の GitHub のレビュー（指揮が読む今の姿）に足し、同じレビューの Webhook を返す。
+ * commit はレビューの対象、head はその時の PR の頭。pr を渡すと、その PR（fork の PR など）へのレビューにする
+ */
 const changesRequested = (
+  f: Factory,
   issue: number,
   at: number,
-  o: { association?: string; login?: string; commit?: string; head?: string; fork?: boolean } = {},
+  o: {
+    association?: string;
+    login?: string;
+    commit?: string;
+    head?: string;
+    fork?: boolean;
+    pr?: number;
+  } = {},
 ) => {
   const { headRepo, base } = pullRepos(o.fork);
+  const pr = o.pr ?? PR(issue);
+  const login = o.login ?? "maintainer";
+  const association = o.association ?? "OWNER";
+  const commit = o.commit ?? SHA1;
+  f.github.reviews.set(pr, [
+    ...(f.github.reviews.get(pr) ?? []),
+    {
+      state: "CHANGES_REQUESTED",
+      submitted_at: iso(at),
+      commit_id: commit,
+      author_association: association,
+      user: { login },
+    },
+  ]);
   return {
     event: "pull_request_review",
     payload: {
@@ -78,40 +122,45 @@ const changesRequested = (
       review: {
         state: "changes_requested",
         submitted_at: iso(at),
-        commit_id: o.commit ?? SHA1,
-        author_association: o.association ?? "OWNER",
-        user: { login: o.login ?? "maintainer" },
+        commit_id: commit,
+        author_association: association,
+        user: { login },
       },
       pull_request: {
-        number: prOf(issue),
+        number: pr,
         head: { ref: `claude/issue-${issue}`, sha: o.head ?? SHA1, repo: headRepo },
         base,
       },
-      sender: { login: o.login ?? "maintainer" },
+      sender: { login },
     },
   };
 };
 
-/** status:ready から実装の回 1 を取り、draft の PR を作って外の番にする（ラベルの写しも書き終える） */
-async function opened(f: Factory, issue: number): Promise<void> {
+/** fork から出た、同じ名前のブランチの PR を開く（偽の GitHub に置く） */
+function openForkPull(f: Factory, issue: number, pr: number): void {
   f.github.pulls.push({
-    number: prOf(issue),
+    number: pr,
     ref: `claude/issue-${issue}`,
-    sha: SHA1,
+    sha: FORK_SHA,
     state: "open",
-    draft: true,
+    draft: false,
     mergedAt: null,
+    fork: true,
   });
-  f.github.addLabel(issue, "status:ready");
-  f.github.addLabel(issue, "implement:auto");
-  await f.webhook(issueLabel(issue, "status:ready", f.now));
-  await f.pump();
-  const implement = await f.claim(issue, 1);
-  expect(implement).toMatchObject({ claimed: true, job: "implement" });
-  await f.webhook(pullRequest(issue, prOf(issue), f.now + 1000, "opened"));
-  expect(await f.done(issue, 1, "pr-created", implement.token as string)).toBe(200);
-  await f.pump();
-  expect(await f.stateOf(issue)).toMatchObject({ turn: "outside", run: 1 });
+}
+
+/** 合図から実装の回 1 を取り、draft の PR を作ってレビュー待ちにする（ラベルの写しも書き終える） */
+const opened = (f: Factory, issue: number) => implemented(f, issue, SHA1);
+
+/** 合図から実装の回 1 を起動し、取る。取った後の見直し（status:in-progress の写し）を、キューに積むところまで流す */
+async function claimed(f: Factory, issue: number): Promise<string> {
+  await label(f, issue, GO);
+  await f.settle();
+  const claim = await f.claim(issue, 1);
+  expect(claim).toMatchObject({ claimed: true });
+  await f.advance(PLAN_COALESCE_MS);
+  expect(f.syncQueue.length, "status:in-progress の写し").toBeGreaterThan(0);
+  return claim.token as string;
 }
 
 type WriteRow = {
@@ -136,56 +185,86 @@ async function stateView(f: Factory, issue: number) {
     }),
     f.workerEnv(),
   );
-  const body = await response.json<{ issues: Record<string, unknown>[] }>();
-  return body.issues.find((s) => s.issue === issue);
+  const body = await response.json<{ plan: Record<string, unknown>[] }>();
+  return body.plan.find((s) => s.issue === issue);
+}
+
+/** 頭の commit の CI のチェックだけを置く（Pullfrog の合否は無い） */
+function ciOnly(f: Factory, sha: string, conclusion: string): void {
+  f.github.checks.set(sha, [{ name: "check", status: "completed", conclusion }]);
 }
 
 describe("B. 他人が番を動かせない", () => {
-  it("fork から出た同じ名前のブランチの PR を開いても、実装の AI の番から外の番に移らない", async () => {
+  it("fork から出た同じ名前のブランチの PR を開いても、実装の回に任せたまま（レビュー待ちにならない）", async () => {
     const f = await Factory.create("live");
-    f.github.addLabel(6201, "status:ready");
-    f.github.addLabel(6201, "implement:auto");
-    await f.webhook(issueLabel(6201, "status:ready", f.now));
-    await f.pump();
+    await label(f, 6201, GO);
+    await f.settle();
     expect(await f.claim(6201, 1)).toMatchObject({ claimed: true });
+    await f.settle();
+    openForkPull(f, 6201, 777);
     await f.webhook(pullRequest(6201, 777, f.now + 1000, "opened", true));
-    expect(await f.stateOf(6201)).toMatchObject({ turn: "ai", run: 1, claimed: true });
-    expect(await rows("SELECT 1 FROM director_inbox WHERE issue = 6201")).toHaveLength(1);
+    await f.settle();
+    expect(await f.planOf(6201)).toMatchObject({ phase: "implementing", turn: "ai", run: 1 });
+    expect(
+      await rows("SELECT 1 FROM director_inbox WHERE issue = 6201"),
+      "fork の PR の出来事は、この Issue の出来事にしない",
+    ).toHaveLength(1);
   });
 
-  it("外の番で、fork の PR のチェックの失敗・外の人のレビュー・古い commit へのレビューでは、直す仕事を起動しない", async () => {
+  it("レビュー待ちで、fork の PR のチェックの失敗・外の人のレビュー・古い commit へのレビューでは、直す仕事を起動しない", async () => {
     const f = await Factory.create("live");
     await opened(f, 6202);
-    const fires = f.fire.calls.length;
+    const inbox = () =>
+      count(
+        "SELECT COUNT(*) AS n FROM director_inbox WHERE issue = 6202 AND delivery_id LIKE 'delivery-%'",
+      );
+    const before = await inbox();
 
     await f.advance(MIN);
-    await f.webhook(checkRun(6202, "check", "failure", f.now, { fork: true }));
+    // fork の PR（同じ名前のブランチ）のチェックが落ち、fork の PR に変更を求めるレビューが付いた
+    openForkPull(f, 6202, 778);
+    f.github.checks.set(FORK_SHA, [
+      { name: "check", status: "completed", conclusion: "failure" },
+      {
+        name: PULLFROG_CHECK_NAME,
+        status: "completed",
+        conclusion: "failure",
+        app: { slug: PULLFROG_APP_SLUG },
+      },
+    ]);
+    const forkCheck = { sha: FORK_SHA, fork: true, pr: 778 };
+    await f.webhook(checkRun(6202, "check", "failure", f.now, forkCheck));
     await f.webhook(
       checkRun(6202, PULLFROG_CHECK_NAME, "failure", f.now, {
+        ...forkCheck,
         slug: PULLFROG_APP_SLUG,
-        fork: true,
       }),
     );
-    await f.webhook(changesRequested(6202, f.now, { fork: true }));
+    await f.webhook(changesRequested(f, 6202, f.now, { fork: true, pr: 778, commit: FORK_SHA }));
+    // 外の人の、頭の commit への変更を求めるレビュー
     for (const association of ["CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", "NONE"]) {
-      await f.webhook(changesRequested(6202, f.now, { association, login: "stranger" }));
+      await f.webhook(changesRequested(f, 6202, f.now, { association, login: "stranger" }));
     }
-    // 頭が SHA2 に進んだ後に届いた、SHA1 へのレビュー
-    await f.webhook(changesRequested(6202, f.now, { commit: SHA1, head: SHA2 }));
-    expect(await f.stateOf(6202)).toMatchObject({ turn: "outside", run: 1, fixes: 0 });
-    expect(f.fireQueue).toHaveLength(0);
-    await f.pump();
-    expect(f.fire.calls).toHaveLength(fires);
-    expect(
-      await rows(
-        "SELECT 1 FROM director_inbox WHERE issue = 6202 AND delivery_id LIKE 'delivery-%'",
-      ),
-      "数えない出来事は受け箱に入れない（PR を開いた・ラベルの 2 つだけ）",
-    ).toHaveLength(2);
+    await f.settle();
+    expect(await f.planOf(6202)).toMatchObject({ phase: "review-wait", run: null });
+    expect(fires(f, 6202)).toHaveLength(1);
+    expect(await inbox(), "数えない出来事は受け箱に入れない").toBe(before);
+
+    // 書き込みの権限のある人の SHA1 へのレビューの後で、頭が SHA2 に進んだ（古い commit へのレビュー）
+    const old = changesRequested(f, 6202, f.now, { commit: SHA1, head: SHA2 });
+    const pull = pullOf(f, 6202);
+    if (pull) pull.sha = SHA2;
+    await f.webhook(old);
+    await f.settle();
+    expect(await f.planOf(6202)).toMatchObject({ phase: "review-wait", run: null });
+    expect(fires(f, 6202)).toHaveLength(1);
 
     // 書き込みの権限のある人の、頭の commit へのレビューは数える
-    await f.webhook(changesRequested(6202, f.now + 1000));
-    expect(await f.stateOf(6202)).toMatchObject({ turn: "ai", run: 2, work: "fix", fixes: 1 });
+    await f.webhook(changesRequested(f, 6202, f.now + 1000, { commit: SHA2, head: SHA2 }));
+    await f.settle();
+    expect(await f.planOf(6202)).toMatchObject({ turn: "ai", run: 2 });
+    expect(fires(f, 6202)).toHaveLength(2);
+    expect(await f.claim(6202, 2)).toMatchObject({ claimed: true, job: "fix" });
   });
 
   it("Pullfrog のレビュー（関わりが NONE）は、変更を求めたら直す仕事を起動する", async () => {
@@ -193,37 +272,55 @@ describe("B. 他人が番を動かせない", () => {
     await opened(f, 6203);
     await f.advance(MIN);
     await f.webhook(
-      changesRequested(6203, f.now, { association: "NONE", login: PULLFROG_REVIEWER }),
+      changesRequested(f, 6203, f.now, { association: "NONE", login: PULLFROG_REVIEWER }),
     );
-    expect(await f.stateOf(6203)).toMatchObject({ turn: "ai", run: 2, work: "fix" });
+    await f.settle();
+    expect(await f.planOf(6203)).toMatchObject({ turn: "ai", run: 2 });
+    expect(await f.claim(6203, 2)).toMatchObject({ claimed: true, job: "fix" });
   });
 });
 
 describe("H. マージせずに閉じた PR・止まったチェック", () => {
-  it("外の番で PR が閉じたら人の番にして status:needs-human を写し、期限が過ぎてもレビューの起こし直しを起動しない", async () => {
+  it("レビュー待ちで PR が閉じたら人待ちにして needs:help を写し、期限が過ぎてもレビューの起こし直しを起動しない", async () => {
     const f = await Factory.create("live");
     await opened(f, 6204);
     await f.advance(5 * MIN);
-    await f.webhook(pullRequest(6204, prOf(6204), f.now, "closed"));
-    expect(await f.stateOf(6204)).toMatchObject({ turn: "human", deadline: null });
-    await f.pump();
-    expect(f.github.labelsOf(6204)).toEqual(["implement:auto", "needs:help"]);
+    const pull = pullOf(f, 6204);
+    if (pull) pull.state = "closed";
+    await f.webhook(pullRequest(6204, PR(6204), f.now, "closed"));
+    await f.settle();
+    expect(await f.planOf(6204)).toMatchObject({
+      phase: "human-wait",
+      wait: "pr-closed",
+      turn: "human",
+    });
+    expect(f.github.labelsOf(6204)).toEqual(["implement:auto", "needs:help", "status:ready"]);
 
-    const fires = f.fire.calls.length;
-    await f.advance(3 * 60 * MIN);
-    await f.pump();
-    expect(f.fire.calls, "閉じた PR に、起こし直しも直しも起動しない").toHaveLength(fires);
-    expect(await f.stateOf(6204)).toMatchObject({ turn: "human" });
+    const before = fires(f, 6204).length;
+    await f.advance(OUTSIDE_DEADLINE_MS + MIN);
+    await f.settle();
+    expect(fires(f, 6204), "閉じた PR に、起こし直しも直しも起動しない").toHaveLength(before);
+    expect(await f.planOf(6204)).toMatchObject({ phase: "human-wait", wait: "pr-closed" });
   });
 
-  it("fork の PR が閉じても、番は動かない", async () => {
+  it("fork の PR が閉じても、レビュー待ちのまま", async () => {
     const f = await Factory.create("live");
     await opened(f, 6205);
-    await f.webhook(pullRequest(6205, 778, f.now + MIN, "closed", true));
-    expect(await f.stateOf(6205)).toMatchObject({ turn: "outside" });
+    f.github.pulls.push({
+      number: 779,
+      ref: "claude/issue-6205",
+      sha: FORK_SHA,
+      state: "closed",
+      draft: false,
+      mergedAt: null,
+      fork: true,
+    });
+    await f.webhook(pullRequest(6205, 779, f.now + MIN, "closed", true));
+    await f.settle();
+    expect(await f.planOf(6205)).toMatchObject({ phase: "review-wait", turn: "outside" });
   });
 
-  it("CI が取り消された（cancelled）・承認待ち（action_required）なら、人の番にする（直す仕事は起動しない）", async () => {
+  it("CI が取り消された（cancelled）・承認待ち（action_required）なら、人待ちにする（直す仕事は起動しない）", async () => {
     for (const [issue, conclusion] of [
       [6206, "cancelled"],
       [6207, "action_required"],
@@ -231,21 +328,31 @@ describe("H. マージせずに閉じた PR・止まったチェック", () => {
       const f = await Factory.create("live");
       await opened(f, issue);
       await f.advance(MIN);
+      ciOnly(f, SHA1, conclusion);
       await f.webhook(checkRun(issue, "check", conclusion, f.now));
-      expect(await f.stateOf(issue), conclusion).toMatchObject({ turn: "human", run: 1 });
-      expect(f.fireQueue).toHaveLength(0);
-      await f.pump();
-      expect(f.github.labelsOf(issue)).toEqual(["implement:auto", "needs:help"]);
+      await f.settle();
+      expect(await f.planOf(issue), conclusion).toMatchObject({
+        phase: "human-wait",
+        wait: "check-halted",
+      });
+      expect(fires(f, issue)).toHaveLength(1);
+      expect(f.github.labelsOf(issue)).toEqual(["implement:auto", "needs:help", "status:ready"]);
     }
   });
 
-  it("neutral・skipped は番を動かさない（外の番のまま）", async () => {
+  it("neutral・skipped は番を動かさない（レビュー待ちのまま）", async () => {
     const f = await Factory.create("live");
     await opened(f, 6208);
     await f.advance(MIN);
+    ciOnly(f, SHA1, "neutral");
     await f.webhook(checkRun(6208, "check", "neutral", f.now));
+    await f.settle();
+    expect(await f.planOf(6208)).toMatchObject({ phase: "review-wait", run: null });
+    ciOnly(f, SHA1, "skipped");
     await f.webhook(checkRun(6208, "check", "skipped", f.now + 1000));
-    expect(await f.stateOf(6208)).toMatchObject({ turn: "outside", run: 1 });
+    await f.settle();
+    expect(await f.planOf(6208)).toMatchObject({ phase: "review-wait", run: null });
+    expect(fires(f, 6208)).toHaveLength(1);
   });
 });
 
@@ -263,11 +370,7 @@ describe("D. 書き込みの結果を残す", () => {
 
   it("ラベルの写しをあきらめたら、gave-up を残し、GET /state に出す（後の写しを書けたら消える）", async () => {
     const f = await Factory.create("live");
-    f.github.addLabel(6210, "status:ready");
-    f.github.addLabel(6210, "implement:auto");
-    await f.webhook(issueLabel(6210, "status:ready", f.now));
-    await f.pump();
-    expect(await f.claim(6210, 1)).toMatchObject({ claimed: true });
+    const token = await claimed(f, 6210);
     // status:in-progress の写しを、やり直しても無駄な応答で断る
     f.github.failNext = { count: 1, status: 422 };
     await f.pump();
@@ -279,37 +382,28 @@ describe("D. 書き込みの結果を残す", () => {
       graphql_error_type: null,
     });
     expect(await stateView(f, 6210)).toMatchObject({
+      phase: "implementing",
       turn: "ai",
       labelGaveUp: { seq: gaveUp.seq },
     });
 
-    // 次の写し（人の番）を書けたら、/state の印は消える
-    await f.webhook({
-      event: "issues",
-      payload: {
-        action: "labeled",
-        issue: { number: 6210, updated_at: iso(f.now + 1000), labels: [] },
-        label: { name: "needs:answer" },
-        sender: { login: "someone" },
-      },
-    });
-    await f.pump();
+    // 次の写し（人待ちの needs:help）を書けたら、/state の印は消える
+    expect(await f.done(6210, 1, "failed", token)).toBe(200);
+    await f.settle();
+    expect(await f.planOf(6210)).toMatchObject({ phase: "human-wait", wait: "routine-failed" });
     expect((await writesOf(6210)).at(-1)).toMatchObject({ result: "written" });
+    expect(f.github.labelsOf(6210)).toContain("needs:help");
     expect(await stateView(f, 6210)).toMatchObject({ turn: "human", labelGaveUp: null });
   });
 
   it("5xx は retry を残して受け直し、受け直しの上限であきらめたら gave-up を残す", async () => {
     const f = await Factory.create("live");
-    f.github.addLabel(6211, "status:ready");
-    f.github.addLabel(6211, "implement:auto");
-    await f.webhook(issueLabel(6211, "status:ready", f.now));
-    await f.pump();
-    expect(await f.claim(6211, 1)).toMatchObject({ claimed: true });
+    await claimed(f, 6211);
     f.github.failNext = { count: 100, status: 503 };
     for (let i = 0; i < 20 && f.syncQueue.length > 0; i++) {
       await f.pump();
       await f.advance(15 * MIN);
-      // 待つ間に AI の番の期限（生存で延びる）が切れて回が進まないよう、生存を知らせる
+      // 待つ間に生存の期限が切れて回が進まないよう、生存を知らせる
       expect(await f.heartbeat(6211, 1, "session-6211")).toBe(200);
     }
     f.github.failNext = { count: 0, status: 503 };
@@ -322,15 +416,17 @@ describe("D. 書き込みの結果を残す", () => {
   it("Ready にできたら written を残す", async () => {
     const f = await Factory.create("live");
     await opened(f, 6212);
+    checks(f, SHA1, "success");
     await f.webhook(checkRun(6212, "check", "success", f.now + MIN));
     await f.webhook(
       checkRun(6212, PULLFROG_CHECK_NAME, "success", f.now + 2 * MIN, { slug: PULLFROG_APP_SLUG }),
     );
-    await f.pump();
+    await f.settle();
+    expect(await f.planOf(6212)).toMatchObject({ phase: "approve-wait" });
     const ready = (await writesOf(6212)).filter((w) => w.kind === "ready");
     expect(ready).toEqual([
       expect.objectContaining({
-        pr: prOf(6212),
+        pr: PR(6212),
         sha: SHA1,
         result: "written",
         http_status: 200,
@@ -339,18 +435,18 @@ describe("D. 書き込みの結果を残す", () => {
     ]);
   });
 
-  it("Ready を GraphQL の誤りであきらめたら、誤りの種類と文の先頭を残し、人の番にして status:needs-human を写す", async () => {
+  it("Ready を GraphQL の誤りであきらめたら、誤りの種類と文の先頭を残し、人待ちにして needs:help を写す", async () => {
     const f = await Factory.create("live");
     await opened(f, 6213);
     f.github.graphqlErrors = [
       { type: "FORBIDDEN", message: `Resource not accessible by integration ${"x".repeat(300)}` },
     ];
+    checks(f, SHA1, "success");
     await f.webhook(checkRun(6213, "check", "success", f.now + MIN));
     await f.webhook(
       checkRun(6213, PULLFROG_CHECK_NAME, "success", f.now + 2 * MIN, { slug: PULLFROG_APP_SLUG }),
     );
-    expect(await f.stateOf(6213)).toMatchObject({ turn: "outside", passed: true });
-    await f.pump();
+    await f.settle();
     const [ready] = (await writesOf(6213)).filter((w) => w.kind === "ready");
     expect(ready).toMatchObject({
       result: "gave-up",
@@ -359,27 +455,38 @@ describe("D. 書き込みの結果を残す", () => {
     });
     expect(ready.graphql_error_message).toHaveLength(200);
     expect(ready.graphql_error_message?.startsWith("Resource not accessible")).toBe(true);
-    expect(await f.stateOf(6213)).toMatchObject({ turn: "human", passed: false, deadline: null });
-    expect(f.github.labelsOf(6213)).toEqual(["implement:auto", "needs:help"]);
+    expect(await f.planOf(6213)).toMatchObject({
+      phase: "human-wait",
+      wait: "ready-failed",
+      turn: "human",
+    });
+    expect(pullOf(f, 6213)?.draft, "Ready にはなっていない").toBe(true);
+    expect(f.github.labelsOf(6213)).toContain("needs:help");
     expect(
-      await rows(
-        "SELECT from_turn, to_turn FROM turn_transitions WHERE issue = 6213 AND reason = 'ready-failed'",
-      ),
-    ).toEqual([{ from_turn: "outside", to_turn: "human" }]);
+      (
+        await rows<{ from_turn: string; to_turn: string }>(
+          "SELECT from_turn, to_turn FROM turn_transitions WHERE issue = 6213 ORDER BY rowid",
+        )
+      ).at(-1),
+    ).toEqual({ from_turn: "outside", to_turn: "human" });
   });
 
-  it("古い頼み（PR の頭が進んだ）は stale を残し、番は動かさない", async () => {
+  it("古い頼み（PR の頭が進んだ）は stale を残し、新しい頭で決め直す", async () => {
     const f = await Factory.create("live");
     await opened(f, 6214);
-    await f.webhook(checkRun(6214, "check", "success", f.now + MIN));
-    await f.webhook(
-      checkRun(6214, PULLFROG_CHECK_NAME, "success", f.now + 2 * MIN, { slug: PULLFROG_APP_SLUG }),
-    );
-    const pull = f.github.pulls.find((p) => p.number === prOf(6214));
+    checks(f, SHA1, "success");
+    await poke(f, 6214);
+    // 見直しで Ready を頼んだ後、受け手が書く前に頭が進んだ
+    await f.advance(PLAN_COALESCE_MS);
+    expect(f.readyQueue).toHaveLength(1);
+    const pull = pullOf(f, 6214);
     if (pull) pull.sha = SHA2;
     await f.pump();
     const [ready] = (await writesOf(6214)).filter((w) => w.kind === "ready");
     expect(ready).toMatchObject({ result: "stale", http_status: 200 });
-    expect(await f.stateOf(6214)).toMatchObject({ turn: "outside", passed: true });
+    expect(pull?.draft, "Ready にしない").toBe(true);
+    await poke(f, 6214);
+    await f.settle();
+    expect(await f.planOf(6214)).toMatchObject({ phase: "review-wait", turn: "outside" });
   });
 });

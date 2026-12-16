@@ -1,33 +1,50 @@
-import { runInDurableObject } from "cloudflare:test";
-import { env, exports } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DIRECTOR_NAME } from "../../src/director.ts";
+import worker from "../../src/index.ts";
+import { clearRecords, Factory } from "./support/factory.ts";
+import { GO, label, openPull, SHA } from "./support/plan-flow.ts";
 
 // push の前のレビューの結果（/done の任意の項目 prereview。Issue #68）
-const main = () => env.DIRECTOR.getByName(DIRECTOR_NAME);
 
-/** 指揮 main に、関門を通った直後（AI の番・回 1・まだ取られていない）の Issue を置く */
-async function seed(issue: number) {
-  await runInDurableObject(main(), (_instance, state) => {
-    state.storage.sql.exec(
-      `INSERT INTO issues (issue, turn, deadline, expired, run, claimed, waiting_since)
-       VALUES (?, 'ai', ?, 0, 1, 0, NULL)`,
-      issue,
-      Date.now() + 15 * 60_000,
-    );
-  });
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  await clearRecords();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+/** 合図から実装の回 1 を起動する（まだ取られていない）。指揮は試験ごとの指揮 */
+async function seed(issue: number): Promise<Factory> {
+  const f = await Factory.create("live");
+  await label(f, issue, GO);
+  await f.settle();
+  expect(await f.planOf(issue)).toMatchObject({ phase: "implement-wait", run: 1 });
+  return f;
 }
 
-const post = (path: string, body: unknown, header: Record<string, string>) =>
-  exports.default.fetch(`https://worker.example${path}`, {
-    method: "POST",
-    headers: { "content-type": "application/json", ...header },
-    body: JSON.stringify(body),
-  });
+/** Worker の入り口を、試験の指揮に向けた env で呼ぶ */
+async function post(f: Factory, path: string, body: unknown, header: Record<string, string>) {
+  const ctx = createExecutionContext();
+  const response = await worker.fetch(
+    new Request(`https://worker.example${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...header },
+      body: JSON.stringify(body),
+    }) as Request<unknown, IncomingRequestCfProperties>,
+    f.workerEnv(),
+    ctx,
+  );
+  await waitOnExecutionContext(ctx);
+  return response;
+}
 
-async function claimToken(issue: number): Promise<string> {
+async function claimToken(f: Factory, issue: number): Promise<string> {
   const response = await post(
+    f,
     "/claim",
     { issue, run: 1 },
     { "x-factory-claim-key": env.ROUTINE_CLAIM_KEY },
@@ -37,8 +54,9 @@ async function claimToken(issue: number): Promise<string> {
   return body.token;
 }
 
-const done = (issue: number, token: string, extra: Record<string, unknown> = {}) =>
+const done = (f: Factory, issue: number, token: string, extra: Record<string, unknown> = {}) =>
   post(
+    f,
     "/done",
     { issue, run: 1, outcome: "pr-created", ...extra },
     { "x-factory-done-token": token },
@@ -62,9 +80,10 @@ const none = {
 
 describe("POST /done の prereview", () => {
   it("項目があれば 200 で受け、D1 に残す", async () => {
-    await seed(6801);
-    const token = await claimToken(6801);
-    const response = await done(6801, token, {
+    const f = await seed(6801);
+    const token = await claimToken(f, 6801);
+    openPull(f, 6801, SHA(6801));
+    const response = await done(f, 6801, token, {
       prereview: { rounds: 2, rejections: 1, result: "passed", blocking: 3 },
     });
     expect(response.status).toBe(200);
@@ -74,7 +93,8 @@ describe("POST /done の prereview", () => {
       run: 1,
       outcome: "pr-created",
     });
-    expect((await main().snapshot()).find((s) => s.issue === 6801)?.turn).toBe("outside");
+    await f.settle();
+    expect(await f.planOf(6801)).toMatchObject({ phase: "review-wait", run: null });
     expect(await logged(6801)).toEqual([
       {
         result: "accepted",
@@ -87,16 +107,16 @@ describe("POST /done の prereview", () => {
   });
 
   it("項目が無ければ 200 で受け、列は NULL のまま", async () => {
-    await seed(6802);
-    const token = await claimToken(6802);
-    expect((await done(6802, token)).status).toBe(200);
+    const f = await seed(6802);
+    const token = await claimToken(f, 6802);
+    expect((await done(f, 6802, token)).status).toBe(200);
     expect(await logged(6802)).toEqual([{ result: "accepted", ...none }]);
   });
 
   it("形の合わない値は捨てて 200 で受け、合う値だけを残す", async () => {
-    await seed(6803);
-    const token = await claimToken(6803);
-    const response = await done(6803, token, {
+    const f = await seed(6803);
+    const token = await claimToken(f, 6803);
+    const response = await done(f, 6803, token, {
       prereview: { rounds: 3, rejections: -1, result: "ok", blocking: 1.5, findings: ["本文"] },
     });
     expect(response.status).toBe(200);
@@ -104,20 +124,26 @@ describe("POST /done の prereview", () => {
   });
 
   it("prereview がオブジェクトでなくても 200 で受け、何も残さない", async () => {
-    await seed(6804);
-    const token = await claimToken(6804);
-    expect((await done(6804, token, { prereview: "passed" })).status).toBe(200);
-    expect((await main().snapshot()).find((s) => s.issue === 6804)?.turn).toBe("outside");
+    const f = await seed(6804);
+    const token = await claimToken(f, 6804);
+    openPull(f, 6804, SHA(6804));
+    expect((await done(f, 6804, token, { prereview: "passed" })).status).toBe(200);
+    await f.settle();
+    expect(await f.planOf(6804)).toMatchObject({ phase: "review-wait", run: null });
     expect(await logged(6804)).toEqual([{ result: "accepted", ...none }]);
   });
 
   it("レビューを飛ばした・あきらめた結果も残す（2 回めの /done は duplicate として、その時の値で残す）", async () => {
-    await seed(6805);
-    const token = await claimToken(6805);
+    const f = await seed(6805);
+    const token = await claimToken(f, 6805);
     const skipped = { rounds: 0, rejections: 0, result: "skipped", blocking: 0 };
-    expect((await done(6805, token, { outcome: "blocked", prereview: skipped })).status).toBe(200);
+    expect((await done(f, 6805, token, { outcome: "blocked", prereview: skipped })).status).toBe(
+      200,
+    );
     const gaveUp = { rounds: 3, rejections: 3, result: "gave-up", blocking: 7 };
-    expect((await done(6805, token, { outcome: "blocked", prereview: gaveUp })).status).toBe(200);
+    expect((await done(f, 6805, token, { outcome: "blocked", prereview: gaveUp })).status).toBe(
+      200,
+    );
     expect(await logged(6805)).toEqual([
       {
         result: "accepted",
