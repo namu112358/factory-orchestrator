@@ -561,8 +561,8 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
   if (pull !== null) {
     // 係の回が作った PR がマージされ、Issue が開いたまま（PR の本文が Refs など）: 仕事のまとまりを終える（Issue #147）。
     // 起動はしない。status:ready と status:in-progress を外し、status:ready が今の姿から外れたのを見てから、台帳のまとまりを
-    // 閉じる（外れる前に閉じると、残った合図を新しいまとまりの着手の合図と読んでしまう）。閉じた後に人が合図を付け直したら、
-    // 新しいまとまりとして始める
+    // 閉じる（外れる前に閉じると、残った合図を新しいまとまりの着手の合図と読んでしまう）。係が外し終えたときは、写しを書き終えた
+    // ところで閉じる（plan-ledger.ts の readyCleared。外し終えた後に人が付け直した合図は、新しいまとまりとして始める。Issue #155）
     if (pull.state === "merged") {
       return result({
         phase: "human-driven",
