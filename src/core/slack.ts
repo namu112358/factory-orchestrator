@@ -1,5 +1,5 @@
 import { backoffSeconds, DEFAULT_RETRY_AFTER_SECONDS, retryAfterSeconds } from "./dispatch.ts";
-import { APPROVAL_REMIND_MS } from "./rules.ts";
+import { APPROVAL_REMIND_MS, HUMAN_REMIND_MS } from "./rules.ts";
 
 /**
  * 人の番を Slack で知らせる（Issue #71）。判定と文面だけを持つ（Slack も GitHub も読まない。時刻は引数で受ける）。
@@ -9,7 +9,7 @@ import { APPROVAL_REMIND_MS } from "./rules.ts";
 /**
  * 人の番の理由。answer: 問いへの答え待ち・help: 助けが要る（失敗・チェックが止まった・Ready にできない）・
  * expired: 期限切れが続いた・fire: 起動できなかった・pr-closed: PR が閉じた・approve: Approve 待ち（人が確かめる PR）・
- * interactive: 人と対話するセッションで進める・missing: 続けるのに要る合図が足りない（plan のとき。Issue #136）・other: ほかの理由。
+ * interactive: 人と対話するセッションで進める・missing: 続けるのに要る合図が足りない（Issue #136）・other: ほかの理由。
  * approval は人の番の理由ではなく、Approve 待ちが APPROVAL_REMIND_MS 動かないときの DM の理由（Issue #122。番は外の番のまま）
  */
 export type HumanReason =
@@ -23,37 +23,6 @@ export type HumanReason =
   | "interactive"
   | "missing"
   | "other";
-
-const HUMAN_REASONS: Record<string, HumanReason | null> = {
-  "done:blocked": "answer",
-  "done:failed": "help",
-  "check-halted": "help",
-  "ready-failed": "help",
-  // 直しの回数が上限に達して人の番になった（turn.ts の onNotPassed）
-  "ci-failed": "help",
-  "review-changes": "help",
-  expire: "expired",
-  "fire-timeout": "fire",
-  "fire-failed": "fire",
-  "pr-closed": "pr-closed",
-  "review-passed": "approve",
-  "done:refined-interactive": "interactive",
-  // 人が自分で人の番に移した（着手の合図を崩した・refine を外した・needs:answer か needs:help を付けた）。本人が知っているので知らせない。
-  // blocked は、ラベルの出来事（係の書き込みのこだまは指揮が受け流す）と突き合わせ（GitHub に付いていた needs:answer）からだけ来る。
-  // Routine が問いで止めたときは done:blocked
-  blocked: null,
-  unready: null,
-  unrefine: null,
-  hold: null,
-};
-
-/**
- * 指揮が人の番に移したときの理由（指揮の移りの reason。出来事の種類か expire・fire-timeout・done:<終わり方> など）から、
- * 知らせる理由を決める。null なら知らせない（人が自分で移した）。知らない理由は other として知らせる。
- */
-export function humanReason(reason: string): HumanReason | null {
-  return Object.hasOwn(HUMAN_REASONS, reason) ? HUMAN_REASONS[reason] : "other";
-}
 
 /** 理由の文（Slack の文面に入れる） */
 export const REASON_TEXT: Record<HumanReason, string> = {
@@ -180,17 +149,31 @@ export const pullUrl = (repository: string, pr: number): string =>
 /** Approve 待ちの DM の 2 行め（番は人の番でなく、外の番のまま） */
 export const APPROVAL_DM_LINE = `Approve を待っています（Ready から ${APPROVAL_REMIND_MS / 3_600_000} 時間、動きがありません）`;
 
-/** DM の文面（Issue の番号と題・理由・Issue と PR の URL）。Approve 待ちの DM は、人の番とは別の文にする */
+/** 人待ちの再通知の DM の 2 行め（Issue #197。人待ちに入ってから HUMAN_REMIND_MS たった） */
+export const humanRemindLine = (reason: HumanReason): string =>
+  `人の番のまま ${HUMAN_REMIND_MS / 3_600_000} 時間たちました（${REASON_TEXT[reason]}）`;
+
+/**
+ * DM の文面（Issue の番号と題・理由・Issue と PR の URL）。Approve 待ちの DM は、人の番とは別の文にする。
+ * remind: 人待ちの再通知（Issue #197）なら true
+ */
 export function dmText(input: {
   repository: string;
   issue: number;
   title: string;
   reason: HumanReason;
   pr: number | null;
+  remind?: boolean;
 }): string {
+  const second =
+    input.reason === "approval"
+      ? APPROVAL_DM_LINE
+      : input.remind
+        ? humanRemindLine(input.reason)
+        : `人の番です（${REASON_TEXT[input.reason]}）`;
   const lines = [
     `#${input.issue} ${shortTitle(input.title)}`,
-    input.reason === "approval" ? APPROVAL_DM_LINE : `人の番です（${REASON_TEXT[input.reason]}）`,
+    second,
     `Issue: ${issueUrl(input.repository, input.issue)}`,
   ];
   if (input.pr !== null) lines.push(`PR: ${pullUrl(input.repository, input.pr)}`);
@@ -346,6 +329,8 @@ export function digestText(
  * Slack の知らせのキュー（routines-metrics-slack）の中身。
  * dm: 人の番に入った 1 回の知らせ（id は指揮が入りごとに付ける。配り直しでも同じ）。pr: その時の Issue の PR（無ければ null）。
  *   Approve 待ちが APPROVAL_REMIND_MS 動かないときの 1 回の知らせも dm（reason は approval。id は Approve 待ちの入りごと）。
+ *   remind: 人待ちが HUMAN_REMIND_MS 続いたときの再通知なら true（Issue #197。id は入りの id に `:remind` を付けたもの。
+ *   項目が無ければ 1 通め）。
  * digest: 毎時のまとめ（id は時間帯で決まる。at はまとめを作った時刻）。
  */
 export type DmNotice = {
@@ -354,9 +339,20 @@ export type DmNotice = {
   issue: number;
   reason: HumanReason;
   pr: number | null;
+  remind?: true;
 };
 export type DigestNotice = { kind: "digest"; id: string; at: number } & Digest;
 export type SlackNotice = DmNotice | DigestNotice;
+
+/** 人待ちの再通知の ID に付ける印（入りの id の後ろに付ける。1 通めと別の ID にする） */
+export const REMIND_SUFFIX = ":remind";
+
+/** 人待ちの再通知の ID（入りの id に REMIND_SUFFIX を付ける） */
+export const remindId = (id: string): string => `${id}${REMIND_SUFFIX}`;
+
+/** 知らせの ID から、人待ちの入りの id を取り出す（再通知の印があれば外す） */
+export const entryIdOf = (id: string): string =>
+  id.endsWith(REMIND_SUFFIX) ? id.slice(0, -REMIND_SUFFIX.length) : id;
 
 /** まとめの知らせの ID（時間帯ごとに 1 つ。同じ時間帯に 2 通出さない） */
 export function digestId(window: number): string {
@@ -416,7 +412,12 @@ export function isSlackNotice(v: unknown): v is SlackNotice {
   const r = obj(v);
   if (!r || !text(r.id)) return false;
   if (r.kind === "dm") {
-    return pos(r.issue) !== null && isReason(r.reason) && (r.pr === null || pos(r.pr) !== null);
+    return (
+      pos(r.issue) !== null &&
+      isReason(r.reason) &&
+      (r.pr === null || pos(r.pr) !== null) &&
+      (r.remind === undefined || r.remind === true)
+    );
   }
   const human = count(r.count);
   const approvals = approvalsOk(r.approvals);

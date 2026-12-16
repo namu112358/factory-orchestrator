@@ -9,7 +9,7 @@ import {
   runInDurableObject,
 } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   digestId,
@@ -18,7 +18,6 @@ import {
   type DmNotice,
   type SlackNotice,
 } from "../../src/core/slack.ts";
-import type { Action } from "../../src/core/types.ts";
 import type { Director } from "../../src/director.ts";
 import {
   handleSlackBatch,
@@ -28,25 +27,34 @@ import {
   type NoticeDirector,
   type SlackEnv,
 } from "../../src/slack.ts";
+import { clearRecords, Factory, HOUR, issueLabel, MIN, type Mode, T0 } from "./support/factory.ts";
+import {
+  checks,
+  fires,
+  GO,
+  implemented,
+  label,
+  poke,
+  pullOf,
+  SHA,
+  start,
+} from "./support/plan-flow.ts";
 
-const MIN = 60_000;
-const HOUR = 60 * MIN;
-const T0 = Date.UTC(2031, 0, 6, 9, 5);
 const TOKEN = "xoxb-test-not-a-real-token";
 const USERS = JSON.stringify({ alice: "U0AAAAAAA", bob: "U0BBBBBBB" });
 const CHANNEL = "C0CCCCCCC";
 
-let seq = 0;
-const newDirector = () => env.DIRECTOR.getByName(`slack-${Date.now()}-${++seq}`);
-type Stub = ReturnType<typeof newDirector>;
-type Patchable = {
-  now: () => number;
-  env: Env;
-  dispatch: (actions: Action[]) => Promise<void>;
-  notify: (notices: DmNotice[]) => Promise<void>;
-};
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  await clearRecords();
+});
 
-const liveEnv = { ...env, DIRECTOR_MODE: "live" } as unknown as Env;
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+type Patchable = { notify: (notices: DmNotice[]) => Promise<void> };
+
 const slackEnv = (extra: Partial<SlackEnv> = {}): SlackEnv =>
   ({
     ...env,
@@ -57,45 +65,42 @@ const slackEnv = (extra: Partial<SlackEnv> = {}): SlackEnv =>
     ...extra,
   }) as SlackEnv;
 
-/** 指揮を live にし、送る口を差し替える（「すること」と知らせを箱に入れる。notify は失敗させられる） */
-async function liveDirector(t = T0) {
-  const stub = newDirector();
-  const box = {
-    actions: [] as Action[],
-    notices: [] as DmNotice[],
-    failNotify: false,
-  };
-  await runInDurableObject(stub, (instance: Director) => {
-    const p = instance as unknown as Patchable;
-    p.env = liveEnv;
-    p.now = () => t;
-    p.dispatch = async (actions) => {
-      box.actions.push(...actions);
-    };
-    p.notify = async (notices) => {
+/**
+ * 試験の指揮を作り、DM の知らせを送る口を差し替える（知らせを箱に入れる。notify は失敗させられる）。
+ * 起動・ラベルの写しは試験の台の箱と偽の GitHub に流れる
+ */
+async function director(mode: Mode = "live") {
+  const f = await Factory.create(mode);
+  const box = { notices: [] as DmNotice[], failNotify: false, notified: 0 };
+  await runInDurableObject(f.stub, (instance: Director) => {
+    (instance as unknown as Patchable).notify = async (notices) => {
+      box.notified++;
       if (box.failNotify) throw new Error("知らせのキューに渡せない（試験）");
       box.notices.push(...notices);
     };
   });
-  return { stub, box };
+  return { f, box };
 }
 
-const setClock = (stub: Stub, t: number) =>
-  runInDurableObject(stub, (instance: Director) => {
-    (instance as unknown as Patchable).now = () => t;
+/** 実装の回が PR を作ってレビュー待ちにし、チェックが取り消されて、係が人待ちにする（理由は「助けが要る」） */
+async function toHelpWait(f: Factory, issue: number) {
+  await implemented(f, issue);
+  checks(f, SHA(issue), "cancelled", "pending");
+  await poke(f, issue);
+  await f.settle();
+  expect(await f.planOf(issue)).toMatchObject({
+    phase: "human-wait",
+    wait: "check-halted",
+    turn: "human",
   });
+}
 
-let delivery = 0;
-const send = (stub: Stub, issue: number, event: Parameters<Stub["receive"]>[0]["event"]) =>
-  stub.receive({ deliveryId: `d-${++delivery}`, issue, event });
-
-/** 待ちを経て AI の番にし、PR を出して外の番にし、チェックが止まって（係が）人の番にする（理由は「助けが要る」） */
-async function toHelpWait(stub: Stub, issue: number, t: number) {
-  await setClock(stub, t);
-  await send(stub, issue, { type: "ready", at: t });
-  await send(stub, issue, { type: "pr-opened", at: t + 1 });
-  await setClock(stub, t + MIN);
-  await send(stub, issue, { type: "check-halted", at: t + MIN });
+/** 人が needs:help を外して、人待ちから出す（チェックは取り消されたままなので、レビュー待ちに戻る） */
+async function leaveHelpWait(f: Factory, issue: number) {
+  f.github.removeLabel(issue, "needs:help");
+  await poke(f, issue);
+  await f.settle();
+  expect(await f.planOf(issue)).toMatchObject({ phase: "review-wait", wait: null });
 }
 
 /** 受け手が聞く指揮の代わり（その入りはいつも今の人の番。受け手だけを確かめるとき） */
@@ -186,19 +191,18 @@ const rows = async (where: string, ...binds: unknown[]) =>
   ).results;
 
 describe("人の番に入ったときの DM", () => {
-  it("人の番に入ると、DM の知らせが 1 つ送られ、宛先に 1 通届く（本文は入れない）", async () => {
-    const { stub, box } = await liveDirector();
-    await toHelpWait(stub, 101, T0);
+  it("人待ちに入ると、DM の知らせが 1 つ送られ、宛先に 1 通届く（本文は入れない）", async () => {
+    const { f, box } = await director();
+    await toHelpWait(f, 101);
     expect(box.notices).toEqual([
       { kind: "dm", id: expect.any(String), issue: 101, reason: "help", pr: null },
     ]);
-    // 番の移りとラベルの写しは、知らせと別に進む
-    expect((await stub.snapshot()).find((s) => s.issue === 101)?.turn).toBe("human");
-    expect(box.actions.some((a) => a.type === "label" && a.add.includes("needs:help"))).toBe(true);
+    // 人待ちとラベルの写しは、知らせと別に進む
+    expect(f.github.labelsOf(101)).toContain("needs:help");
 
     const fake = new FakeSlack();
     fake.issue(101, { assignees: ["Alice"] });
-    const result = await deliver(fake, box.notices, slackEnv(), 1, stub);
+    const result = await deliver(fake, box.notices, slackEnv(), 1, f.stub);
     expect(result.explicitAcks).toHaveLength(1);
     expect(fake.posts).toHaveLength(1);
     expect(fake.posts[0].channel).toBe("U0AAAAAAA");
@@ -222,53 +226,53 @@ describe("人の番に入ったときの DM", () => {
   });
 
   it("配り直し（同じ配送・同じ知らせを 2 回受ける）でも 1 通", async () => {
-    const { stub, box } = await liveDirector();
-    await setClock(stub, T0);
-    await send(stub, 102, { type: "ready", at: T0 });
-    await send(stub, 102, { type: "pr-opened", at: T0 + 1 });
-    const halted = {
-      deliveryId: "same-102",
-      issue: 102,
-      event: { type: "check-halted" as const, at: T0 + MIN },
-    };
-    await stub.receive(halted);
-    await stub.receive(halted);
+    const { f, box } = await director();
+    await implemented(f, 102);
+    checks(f, SHA(102), "cancelled", "pending");
+    // 合図の同じ配送が 2 回届く。続けて見直しをもう 1 回流しても、知らせは 1 つ
+    const signal = issueLabel(102, "status:ready", f.now, "labeled", f.github.labelsOf(102));
+    expect((await f.webhook(signal, "same-102")).status).toBe(200);
+    expect((await f.webhook(signal, "same-102")).status).toBe(200);
+    await f.settle();
+    expect(await f.planOf(102)).toMatchObject({ phase: "human-wait", wait: "check-halted" });
+    await poke(f, 102);
+    await f.settle();
     expect(box.notices).toHaveLength(1);
 
     const fake = new FakeSlack();
     fake.issue(102, { author: "bob" });
-    await deliver(fake, [box.notices[0], box.notices[0]], slackEnv(), 1, stub);
-    await deliver(fake, box.notices, slackEnv(), 2, stub);
+    await deliver(fake, [box.notices[0], box.notices[0]], slackEnv(), 1, f.stub);
+    await deliver(fake, box.notices, slackEnv(), 2, f.stub);
     expect(fake.posts.map((p) => p.channel)).toEqual(["U0BBBBBBB"]);
   });
 
-  it("人の番から出て、また入ると 2 通め", async () => {
-    const { stub, box } = await liveDirector();
+  it("人待ちから出て、また入ると 2 通め", async () => {
+    const { f, box } = await director();
     const fake = new FakeSlack();
     fake.issue(103, { assignees: ["alice"] });
-    await toHelpWait(stub, 103, T0);
-    await deliver(fake, box.notices, slackEnv(), 1, stub);
-    await setClock(stub, T0 + 2 * MIN);
-    await send(stub, 103, { type: "resume", auto: true, ready: true, at: T0 + 2 * MIN });
-    expect((await stub.snapshot()).find((s) => s.issue === 103)?.turn).not.toBe("human");
-    // 直しの回の間に PR が閉じた: 係がまた人の番にする
-    await setClock(stub, T0 + 3 * MIN);
-    await send(stub, 103, { type: "pr-closed", at: T0 + 3 * MIN });
+    await toHelpWait(f, 103);
+    await deliver(fake, box.notices, slackEnv(), 1, f.stub);
+    await leaveHelpWait(f, 103);
+    // レビュー待ちの間に PR がマージされずに閉じた: 係がまた人待ちにする
+    const pull = pullOf(f, 103);
+    if (pull) pull.state = "closed";
+    await poke(f, 103);
+    await f.settle();
+    expect(await f.planOf(103)).toMatchObject({ phase: "human-wait", wait: "pr-closed" });
     expect(box.notices).toHaveLength(2);
     expect(box.notices[0].id).not.toBe(box.notices[1].id);
     expect(box.notices[1].reason).toBe("pr-closed");
-    await deliver(fake, [box.notices[1]], slackEnv(), 1, stub);
+    await deliver(fake, [box.notices[1]], slackEnv(), 1, f.stub);
     expect(fake.posts).toHaveLength(2);
   });
 
-  it("人の番から出た後に届いた古い知らせは送らず、left として残す", async () => {
-    const { stub, box } = await liveDirector();
-    await toHelpWait(stub, 114, T0);
-    await setClock(stub, T0 + 2 * MIN);
-    await send(stub, 114, { type: "resume", auto: true, ready: true, at: T0 + 2 * MIN });
+  it("人待ちから出た後に届いた古い知らせは送らず、left として残す", async () => {
+    const { f, box } = await director();
+    await toHelpWait(f, 114);
+    await leaveHelpWait(f, 114);
     const fake = new FakeSlack();
     fake.issue(114, { assignees: ["alice"] });
-    const result = await deliver(fake, box.notices, slackEnv(), 1, stub);
+    const result = await deliver(fake, box.notices, slackEnv(), 1, f.stub);
     expect(result.explicitAcks).toHaveLength(1);
     expect(fake.posts).toEqual([]);
     expect(fake.githubReads).toBe(0);
@@ -277,13 +281,15 @@ describe("人の番に入ったときの DM", () => {
     ]);
   });
 
-  it("人が needs:answer を付けて人の番にしたときは知らせない", async () => {
-    const { stub, box } = await liveDirector();
-    await setClock(stub, T0);
-    await send(stub, 115, { type: "ready", at: T0 });
-    await send(stub, 115, { type: "blocked", at: T0 + MIN });
-    expect((await stub.snapshot()).find((s) => s.issue === 115)?.turn).toBe("human");
+  it("人が needs:answer を付けて人待ちにしたときは知らせない", async () => {
+    const { f, box } = await director();
+    await start(f, 115);
+    f.github.addLabel(115, "needs:answer");
+    await poke(f, 115);
+    await f.settle();
+    expect(await f.planOf(115)).toMatchObject({ phase: "human-wait", wait: "human" });
     expect(box.notices).toEqual([]);
+    expect(await f.stub.humanEntries()).toEqual([]);
   });
 
   it("SLACK_USERS が読めないときは、設定の誤りとして残し、送らない", async () => {
@@ -312,15 +318,15 @@ describe("人の番に入ったときの DM", () => {
     expect(fake.posts).toEqual([]);
   });
 
-  it("人が自分で人の番に移したとき（needs:help を付けた）は知らせない", async () => {
-    const { stub, box } = await liveDirector();
-    await setClock(stub, T0);
-    await send(stub, 104, { type: "ready", at: T0 });
-    // 関門の空きが無いと待ちのまま。どちらでも hold で人の番になる
-    await send(stub, 104, { type: "hold", at: T0 + MIN });
-    expect((await stub.snapshot()).find((s) => s.issue === 104)?.turn).toBe("human");
+  it("人が自分で人待ちに移したとき（レビュー待ちに needs:help を付けた）は知らせない", async () => {
+    const { f, box } = await director();
+    await implemented(f, 104);
+    f.github.addLabel(104, "needs:help");
+    await poke(f, 104);
+    await f.settle();
+    expect(await f.planOf(104)).toMatchObject({ phase: "human-wait", wait: "human" });
     expect(box.notices).toEqual([]);
-    expect(await stub.humanEntries()).toEqual([]);
+    expect(await f.stub.humanEntries()).toEqual([]);
   });
 
   it("対応の無いログイン名には DM を送らず、送らなかったことを残す", async () => {
@@ -400,39 +406,31 @@ describe("人の番に入ったときの DM", () => {
   });
 
   it("影の指揮は知らせを送らず、送るはずだった中身を D1 に残す", async () => {
-    const stub = newDirector();
-    let notified = 0;
-    await runInDurableObject(stub, (instance: Director) => {
-      const p = instance as unknown as Patchable;
-      p.notify = async () => {
-        notified++;
-      };
-    });
-    await toHelpWait(stub, 110, T0);
-    expect(notified).toBe(0);
+    const { f, box } = await director("shadow");
+    const token = await start(f, 110);
+    expect(await f.done(110, 1, "failed", token)).toBe(200);
+    await f.settle();
+    expect(await f.planOf(110)).toMatchObject({ phase: "human-wait", wait: "routine-failed" });
+    expect(box.notified).toBe(0);
     expect(await rows("issue = ? AND kind = 'dm'", 110)).toEqual([
       expect.objectContaining({ reason: "help", result: "skipped", detail: "not-live" }),
     ]);
   });
 
-  it("知らせのキューに渡せなくても、番の移り・起動・ラベルの写しは進み、知らせは後で渡し直す", async () => {
-    const { stub, box } = await liveDirector();
+  it("知らせのキューに渡せなくても、人待ち・起動・ラベルの写しは進み、知らせは後で渡し直す", async () => {
+    const { f, box } = await director();
     box.failNotify = true;
-    await toHelpWait(stub, 111, T0);
-    expect((await stub.snapshot()).find((s) => s.issue === 111)?.turn).toBe("human");
-    expect(box.actions.some((a) => a.type === "fire")).toBe(true);
-    expect(box.actions.some((a) => a.type === "label" && a.add.includes("needs:help"))).toBe(true);
+    await toHelpWait(f, 111);
+    expect(fires(f, 111)).toHaveLength(1);
+    expect(f.github.labelsOf(111)).toContain("needs:help");
     expect(box.notices).toEqual([]);
     // ほかの Issue は、知らせが渡せない間も起動する
-    await setClock(stub, T0 + 2 * MIN);
-    await send(stub, 112, { type: "ready", at: T0 + 2 * MIN });
-    const fires = box.actions.filter(
-      (a): a is Extract<Action, { type: "fire" }> => a.type === "fire",
-    );
-    expect(fires.map((f) => f.issue)).toContain(112);
+    await label(f, 112, GO);
+    await f.settle();
+    expect(fires(f, 112)).toHaveLength(1);
     // 渡せるようになったら、次の書き込みで渡す
     box.failNotify = false;
-    await send(stub, 112, { type: "heartbeat", run: 1, at: T0 + 3 * MIN });
+    expect(await f.heartbeat(112, 1, "session-112")).toBe(200);
     expect(box.notices).toEqual([expect.objectContaining({ issue: 111, reason: "help" })]);
   });
 
@@ -446,6 +444,126 @@ describe("人の番に入ったときの DM", () => {
     expect(await rows("id = ?", "n-113:U0AAAAAAA")).toEqual([
       expect.objectContaining({ result: "retry", http_status: 503 }),
     ]);
+  });
+});
+
+/** 人待ちの再通知（Issue #197）の知らせだけ */
+const reminders = (notices: DmNotice[]) => notices.filter((n) => n.remind === true);
+
+describe("人待ちの再通知（Issue #197）", () => {
+  it("理由のある人待ちが 24 時間続くと、再通知を 1 回だけ渡し、持ち主に 1 通届く", async () => {
+    const { f, box } = await director();
+    await toHelpWait(f, 151);
+    const first = box.notices[0];
+    await f.advance(23 * HOUR);
+    expect(reminders(box.notices)).toEqual([]);
+    await f.advance(2 * HOUR);
+    expect(reminders(box.notices)).toEqual([
+      { kind: "dm", id: `${first.id}:remind`, issue: 151, reason: "help", pr: null, remind: true },
+    ]);
+    // その後は送らない（毎時のまとめだけ）
+    await f.advance(72 * HOUR);
+    expect(reminders(box.notices)).toHaveLength(1);
+
+    const fake = new FakeSlack();
+    fake.issue(151, { assignees: ["alice"] });
+    await deliver(fake, box.notices, slackEnv(), 1, f.stub);
+    expect(fake.posts.map((p) => p.text.split("\n")[1])).toEqual([
+      "人の番です（助けが要る）",
+      "人の番のまま 24 時間たちました（助けが要る）",
+    ]);
+    // 配り直し（同じ再通知を 2 回受ける）でも 1 通
+    const remind = reminders(box.notices)[0];
+    await deliver(fake, [remind, remind], slackEnv(), 2, f.stub);
+    expect(fake.posts).toHaveLength(2);
+    expect(await rows("id = ?", `${remind.id}:U0AAAAAAA`)).toEqual([
+      expect.objectContaining({ kind: "dm", issue: 151, reason: "help", result: "sent" }),
+    ]);
+  });
+
+  it("24 時間たつ前に人待ちを出たら、前の入りの再通知は送らない。入り直したら、新しい入りから 24 時間で送る", async () => {
+    const { f, box } = await director();
+    await toHelpWait(f, 152);
+    const first = box.notices[0];
+    await f.advance(10 * HOUR);
+    await leaveHelpWait(f, 152);
+    // PR が閉じて、また人待ちに入る（入りから 10 時間）
+    const pull = pullOf(f, 152);
+    if (pull) pull.state = "closed";
+    await poke(f, 152);
+    await f.settle();
+    expect(await f.planOf(152)).toMatchObject({ phase: "human-wait", wait: "pr-closed" });
+    const second = box.notices.at(-1);
+    expect(second?.reason).toBe("pr-closed");
+    expect(second?.id).not.toBe(first.id);
+    // 前の入りから 24 時間を過ぎても、前の入りの再通知は渡さない
+    await f.advance(20 * HOUR);
+    expect(reminders(box.notices)).toEqual([]);
+    // 新しい入りから 24 時間で 1 回
+    await f.advance(5 * HOUR);
+    expect(reminders(box.notices)).toEqual([
+      expect.objectContaining({ id: `${second?.id}:remind`, issue: 152, reason: "pr-closed" }),
+    ]);
+    // 前の入りの再通知が届いても送らない（left）
+    const fake = new FakeSlack();
+    fake.issue(152, { assignees: ["alice"] });
+    const stale: DmNotice = { ...first, id: `${first.id}:remind`, remind: true };
+    await deliver(fake, [stale], slackEnv(), 1, f.stub);
+    expect(fake.posts).toEqual([]);
+    expect(await rows("id = ?", stale.id)).toEqual([
+      expect.objectContaining({ result: "skipped", detail: "left" }),
+    ]);
+  });
+
+  it("24 時間たつ前に人待ちを出たまま（外の番）なら、再通知しない", async () => {
+    const { f, box } = await director();
+    await toHelpWait(f, 156);
+    await f.advance(HOUR);
+    // 人が needs:help を外し、チェックも通って、係が先へ進める
+    f.github.removeLabel(156, "needs:help");
+    checks(f, SHA(156), "success", "success");
+    await poke(f, 156);
+    await f.settle();
+    expect((await f.planOf(156))?.phase).not.toBe("human-wait");
+    await f.advance(30 * HOUR);
+    expect(reminders(box.notices)).toEqual([]);
+  });
+
+  it("理由の無い人待ち（人が needs:answer を付けた）は再通知しない", async () => {
+    const { f, box } = await director();
+    await start(f, 153);
+    f.github.addLabel(153, "needs:answer");
+    await poke(f, 153);
+    await f.settle();
+    expect(await f.planOf(153)).toMatchObject({ phase: "human-wait", wait: "human" });
+    await f.advance(30 * HOUR);
+    expect(box.notices).toEqual([]);
+  });
+
+  it("前からある人待ちの行（再通知の時刻が無い）は再通知しない", async () => {
+    const { f, box } = await director();
+    await toHelpWait(f, 154);
+    await runInDurableObject(f.stub, (_: Director, state: DurableObjectState) => {
+      state.storage.sql.exec("UPDATE human_entries SET remind_at = NULL WHERE issue = 154");
+    });
+    await f.advance(30 * HOUR);
+    expect(reminders(box.notices)).toEqual([]);
+  });
+
+  it("影の指揮は再通知を送らず、送らないと決めた記録を D1 に残す", async () => {
+    const { f, box } = await director("shadow");
+    const token = await start(f, 155);
+    expect(await f.done(155, 1, "failed", token)).toBe(200);
+    await f.settle();
+    expect(await f.planOf(155)).toMatchObject({ phase: "human-wait", wait: "routine-failed" });
+    await f.advance(25 * HOUR);
+    expect(box.notified).toBe(0);
+    const remind = await rows("issue = ? AND kind = 'dm' AND id LIKE '%:remind'", 155);
+    expect(remind).toEqual([
+      expect.objectContaining({ reason: "help", result: "skipped", detail: "not-live" }),
+    ]);
+    const first = await rows("issue = ? AND kind = 'dm' AND id NOT LIKE '%:remind'", 155);
+    expect(remind[0].id).toBe(`${first[0].id}:remind`);
   });
 });
 
@@ -469,10 +587,12 @@ describe("毎時のまとめ", () => {
   });
 
   it("人ごとにまとめ、人の中は古い順。同じ時間帯は 1 通", async () => {
-    const { stub } = await liveDirector();
-    await toHelpWait(stub, 201, T0 + 2 * HOUR);
-    await toHelpWait(stub, 202, T0);
-    await toHelpWait(stub, 203, T0 + HOUR);
+    const { f } = await director();
+    await toHelpWait(f, 202);
+    await f.advance(HOUR);
+    await toHelpWait(f, 203);
+    await f.advance(HOUR);
+    await toHelpWait(f, 201);
     const { sent, env: cronEnv } = capture();
     const metas = [meta(201, ["alice"]), meta(202, ["alice"]), meta(203, ["bob"])].map((m) => ({
       issue: m.number,
@@ -481,7 +601,7 @@ describe("毎時のまとめ", () => {
       open: true,
     }));
     const scheduled = T0 + 3 * HOUR;
-    const run = await runDigest(cronEnv, scheduled, metas, stub);
+    const run = await runDigest(cronEnv, scheduled, metas, f.stub);
     expect(run).toEqual({ status: "queued", count: 3 });
     const notice = sent[0] as DigestNotice;
     expect(notice.id).toBe(digestId(Date.UTC(2031, 0, 6, 12)));
@@ -491,7 +611,7 @@ describe("毎時のまとめ", () => {
     ]);
 
     // Cron が同じ時間帯にもう 1 回動いても、受け手は 2 通めを出さない
-    await runDigest(cronEnv, scheduled + 10 * MIN, metas, stub);
+    await runDigest(cronEnv, scheduled + 10 * MIN, metas, f.stub);
     const fake = new FakeSlack();
     await deliver(fake, sent as SlackNotice[], slackEnv());
     expect(fake.posts).toHaveLength(1);
@@ -510,12 +630,11 @@ describe("毎時のまとめ", () => {
     ]);
   });
 
-  it("対応の要る Issue が 0 件なら出さない（人の番から出た Issue・閉じた Issue は入れない）", async () => {
-    const { stub } = await liveDirector();
-    await toHelpWait(stub, 211, T0);
-    await setClock(stub, T0 + 2 * MIN);
-    await send(stub, 211, { type: "resume", auto: true, ready: true, at: T0 + 2 * MIN });
-    await toHelpWait(stub, 212, T0);
+  it("対応の要る Issue が 0 件なら出さない（人待ちから出た Issue・閉じた Issue は入れない）", async () => {
+    const { f } = await director();
+    await toHelpWait(f, 211);
+    await leaveHelpWait(f, 211);
+    await toHelpWait(f, 212);
     const { sent, env: cronEnv } = capture();
     const run = await runDigest(
       cronEnv,
@@ -524,7 +643,7 @@ describe("毎時のまとめ", () => {
         { issue: 211, title: "t", people: ["alice"], open: true },
         { issue: 212, title: "t", people: ["alice"], open: false },
       ],
-      stub,
+      f.stub,
     );
     expect(run).toEqual({ status: "empty", count: 0 });
     expect(sent).toEqual([]);

@@ -1,3 +1,4 @@
+import { parseFireBudget, type FireBudget, type FireBudgetVars } from "./core/fire-budget.ts";
 import {
   DEFAULT_PORTS_NAME,
   parseLimits,
@@ -21,6 +22,7 @@ import {
 let bookMemo: { key: string; book: PortBook } | null = null;
 let limitsMemo: { key: string; limits: Limits } | null = null;
 let refineMemo: { key: string | undefined; limit: number } | null = null;
+let budgetMemo: { key: string; budget: FireBudget } | null = null;
 
 /** 環境の値から、起動の口の設定を集める */
 export function portVarsOf(env: object): PortVars {
@@ -76,6 +78,26 @@ export function refineLimitOf(env: object): number {
   for (const problem of problems) console.error(`枠の設定: ${problem}。既定を使います`);
   refineMemo = { key: raw, limit };
   return limit;
+}
+
+/**
+ * 起動の回数の設定（FIRE_LIMIT・FIRE_LIMIT_WINDOW_MINUTES・FIRE_HOLD_REFINE_AT・FIRE_HOLD_IMPLEMENT_AT。Issue #238。
+ * 無ければ 1 時間に 30 回・残り 10 回でリファインメントを、残り 4 回で実装を待たせる）
+ */
+export function fireBudgetOf(env: object): FireBudget {
+  const vars = env as Record<string, unknown>;
+  const input: FireBudgetVars = {
+    FIRE_LIMIT: str(vars["FIRE_LIMIT"]),
+    FIRE_LIMIT_WINDOW_MINUTES: str(vars["FIRE_LIMIT_WINDOW_MINUTES"]),
+    FIRE_HOLD_REFINE_AT: str(vars["FIRE_HOLD_REFINE_AT"]),
+    FIRE_HOLD_IMPLEMENT_AT: str(vars["FIRE_HOLD_IMPLEMENT_AT"]),
+  };
+  const key = JSON.stringify(input);
+  if (budgetMemo && budgetMemo.key === key) return budgetMemo.budget;
+  const { budget, problems } = parseFireBudget(input);
+  for (const problem of problems) console.error(`起動の回数の設定: ${problem}。既定を使います`);
+  budgetMemo = { key, budget };
+  return budget;
 }
 
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);

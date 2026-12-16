@@ -9,15 +9,13 @@ import {
   countFindings,
   eventDiffSize,
   eventSha,
-  isCurrentPull,
   prFact,
   reviewerKind,
   revisionOf,
-  REVISION_GRACE_MS,
   revisionRun,
+  REVISION_GRACE_MS,
+  type CurrentRun,
 } from "../../src/core/pulls.ts";
-import { initialState } from "../../src/core/turn.ts";
-import type { IssueState } from "../../src/core/types.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 const iso = (t: number) => new Date(t).toISOString();
@@ -328,47 +326,48 @@ describe("eventSha・eventDiffSize（github_events の列）", () => {
   });
 });
 
-describe("revisionRun・isCurrentPull（台帳の決まり）", () => {
-  const state = (o: Partial<IssueState>): IssueState => ({ ...initialState(7), ...o });
+describe("revisionRun（PR の版を積んだ回。台帳のいちばん新しい回で決める）", () => {
+  const run = (o: Partial<CurrentRun> = {}): CurrentRun => ({
+    run: 2,
+    claimedAt: T - 1000,
+    open: true,
+    pushes: true,
+    ...o,
+  });
 
-  it("AI の番で取られた回だけを、版を積んだ回にする", () => {
-    assert.equal(revisionRun(state({ turn: "ai", run: 2, claimed: true })), 2);
-    assert.equal(revisionRun(state({ turn: "ai", run: 2, claimed: false })), null);
-    assert.equal(revisionRun(state({ turn: "outside", run: 2, claimed: true })), null);
+  it("まだ終わらず取られている回だけを、版を積んだ回にする", () => {
+    assert.equal(revisionRun(run(), null, T), 2);
+    assert.equal(revisionRun(run({ claimedAt: null }), null, T), null, "取られていない");
+    assert.equal(revisionRun(run({ open: false }), null, T), null, "終わった（/done が無い）");
     assert.equal(revisionRun(null), null);
   });
 
   it("回が pr-created・fixed で終わった後 10 分の内に見た commit は、その回の版（Webhook が /done の後に届く）", () => {
-    const outside = state({ turn: "outside", run: 2, claimed: false });
+    const ended = run({ open: false });
     const fixed = { run: 2, outcome: "fixed", at: T };
-    assert.equal(revisionRun(outside, fixed, T + 1000), 2);
-    assert.equal(revisionRun(outside, fixed, T + REVISION_GRACE_MS), 2);
+    assert.equal(revisionRun(ended, fixed, T + 1000), 2);
+    assert.equal(revisionRun(ended, fixed, T + REVISION_GRACE_MS), 2);
+    assert.equal(revisionRun(ended, fixed, T + REVISION_GRACE_MS + 1), null, "後から積んだ commit");
+    assert.equal(revisionRun(ended, fixed, T - 1), null, "/done より前");
+    assert.equal(revisionRun(ended, { ...fixed, outcome: "blocked" }, T + 1000), null);
     assert.equal(
-      revisionRun(outside, fixed, T + REVISION_GRACE_MS + 1),
-      null,
-      "後から積んだ commit",
-    );
-    assert.equal(revisionRun(outside, fixed, T - 1), null, "/done より前は 1 で決まる");
-    assert.equal(revisionRun(outside, { ...fixed, outcome: "blocked" }, T + 1000), null);
-    assert.equal(
-      revisionRun(state({ turn: "outside", run: 3 }), fixed, T + 1000),
+      revisionRun(run({ run: 3, claimedAt: null }), fixed, T + 1000),
       null,
       "次の回が始まっている",
     );
-    assert.equal(revisionRun(outside, { run: 2, outcome: "pr-created", at: T }, T + 1000), 2);
+    assert.equal(revisionRun(ended, { run: 2, outcome: "pr-created", at: T }, T + 1000), 2);
   });
 
   it("受け箱の渡し直しで遅れ、出来事を受けた後に今の回が取られていたら、今の回の版にしない", () => {
-    const ai = state({ turn: "ai", run: 3, claimed: true });
-    assert.equal(revisionRun(ai, null, T, T - 1), 3);
-    assert.equal(revisionRun(ai, null, T, T), 3);
-    assert.equal(revisionRun(ai, null, T, T + 1), null);
+    assert.equal(revisionRun(run({ run: 3, claimedAt: T - 1 }), null, T), 3);
+    assert.equal(revisionRun(run({ run: 3, claimedAt: T }), null, T), 3);
+    assert.equal(revisionRun(run({ run: 3, claimedAt: T + 1 }), null, T), null);
   });
 
-  it("閉じた PR より番号の大きい開いた PR があれば、今の PR ではない", () => {
-    assert.equal(isCurrentPull(10, [11]), false);
-    assert.equal(isCurrentPull(11, [10]), true, "新しいほうが閉じたら、今の PR");
-    assert.equal(isCurrentPull(10, []), true, "知らない・ほかに開いていない");
-    assert.equal(isCurrentPull(10, [10]), true);
+  it("レビューの起こし直しの回の間に積まれた commit は、その回の版にしない（起こし直しは commit を積まない）", () => {
+    assert.equal(revisionRun(run({ run: 3, pushes: false }), null, T), null);
+    // 起こし直しの回が終わった後も、前の pr-created・fixed の猶予には数えない（回が違う）
+    const fixed = { run: 2, outcome: "fixed", at: T };
+    assert.equal(revisionRun(run({ run: 3, pushes: false, open: false }), fixed, T + 1000), null);
   });
 });

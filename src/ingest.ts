@@ -1,27 +1,25 @@
 import {
+  baseAdvanced,
   githubEventTime,
   githubRecord,
   ignoredReason,
   type IssueTurnEvent,
-  labelChange,
   type PermissionCheck,
   reviewerToAsk,
   taskLabels,
   toTurnEvent,
-  writerFromPermission,
 } from "./core/github.ts";
 import { eventDiffSize, eventSha, prFact } from "./core/pulls.ts";
 import { parseSignal, signalToTurnEvent, type Signal } from "./core/signal.ts";
 import { keyReason, type RejectReason } from "./core/rejection.ts";
-import { DIRECTOR_NAME } from "./director.ts";
-import { GITHUB_API_VERSION } from "./dispatch.ts";
-import { forwardDelivery, inboxStatement } from "./forward.ts";
+import { DIRECTOR_NAME, type RecordStatement } from "./director.ts";
+import { handOver, type InboxInput, prepareRecord } from "./forward.ts";
 import { peopleOf } from "./core/person.ts";
 import { namingOf } from "./naming.ts";
-import type { ReconcileEnv } from "./reconcile.ts";
 import { rejectJson } from "./rejection.ts";
 import { repositoryOf } from "./repository.ts";
 import { withRunColumn } from "./run-column.ts";
+import { fetchWriter } from "./writer.ts";
 
 /** フックの知らせの鍵を受けるヘッダ（無ければ `Authorization: Bearer` を見る） */
 export const SIGNAL_KEY_HEADER = "x-factory-signal-key";
@@ -111,14 +109,16 @@ function parsePayload(raw: ArrayBuffer, contentType: string | null): unknown {
 /**
  * POST /github: 署名が合えば、出来事の残す項目だけを D1 に入れる。
  * 署名が合わなければ 401 で、何も入れない。同じ配送の ID は、2 回めは入れずに 200 を返す。
- * 番の出来事に直せるものは、同じ batch で受け箱（`director_inbox`）にも入れ、その後で指揮へ渡す。
- * 送り手（sender）では捨てない（人も係も同じアカウントで動く。Issue #70）。ラベルの出来事は、中身（ラベルと向き）も受け箱に入れ、
- * 指揮が係の書き込みのこだまかを見分ける（core/echo.ts）。受け口で決まる捨てる理由（core/github.ts の ignoredReason）は、
+ * 番の出来事に直せるもの・PR の事実は、指揮へ直に渡す（Issue #249。重複は指揮が配送の ID で捨てる）。
+ * 送り手（sender）では捨てない（人も係も同じアカウントで動く。Issue #70。出来事は指揮の見直しの合図にするだけ）。
+ * 受け口で決まる捨てる理由（core/github.ts の ignoredReason）は、
  * `ignored` に残す（`own` は残さない。NULL）。
  * author_association で数えなかった「変更を求める」レビューは、書き手の書き込みの権限を確かめる（askWriter。Issue #118）。
  * 権限があれば番の出来事にし、無い・聞けなければ no-permission のまま残す（結果は `permission_check` に書く）。
- * 番の出来事を指揮へ渡せなければ 500 を返す。事実だけの出来事（PR・チェック・レビューの事実。番は動かさない）は、
- * 渡せなくても 200 を返す（受け箱に残り、毎時の Cron が渡し直す。#79）。送り直し（2 回め）でも、まだ渡せていなければ渡し直す。
+ * D1 に書けなければ、記録は指揮の送り待ちに積み（D1 が戻ったら書く）、出来事はそのまま指揮へ渡す（`deferred: true` を返す）。
+ * 指揮に届かなければ受け箱（`director_inbox`）に入れ、毎時の Cron が渡し直す（#79）。番の出来事を指揮へ渡せなければ 500。
+ * 事実だけの出来事（PR・チェック・レビューの事実。番は動かさない）は、受け箱に入れられれば 200 を返す。
+ * 記録を D1 にも指揮にも残せなければ 500。
  */
 export async function handleGithub(
   request: Request,
@@ -151,44 +151,44 @@ export async function handleGithub(
   const r = githubRecord(event, payload);
   const fact = prFact(event, payload, naming);
   const diff = eventDiffSize(event, payload);
-  const statements = [
-    env.DB.prepare(
-      `INSERT INTO github_events
+  const records: RecordStatement[] = [
+    {
+      sql: `INSERT INTO github_events
          (delivery_id, event, action, issue, pr, label, check_name, check_conclusion,
           review_state, merged, sender, ignored, received_at,
           sha, additions, deletions, changed_files, fact, repository)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (delivery_id) DO NOTHING`,
-    ).bind(
-      delivery,
-      r.event,
-      r.action,
-      r.issue,
-      r.pr,
-      r.label,
-      r.checkName,
-      r.checkConclusion,
-      r.reviewState,
-      r.merged === null ? null : Number(r.merged),
-      r.sender,
-      ignored,
-      receivedAt,
-      eventSha(event, payload),
-      diff.additions,
-      diff.deletions,
-      diff.changedFiles,
-      fact === null ? null : JSON.stringify(fact),
-      repositoryOf(env),
-    ),
+      params: [
+        delivery,
+        r.event,
+        r.action,
+        r.issue,
+        r.pr,
+        r.label,
+        r.checkName,
+        r.checkConclusion,
+        r.reviewState,
+        r.merged === null ? null : Number(r.merged),
+        r.sender,
+        ignored,
+        receivedAt,
+        eventSha(event, payload),
+        diff.additions,
+        diff.deletions,
+        diff.changedFiles,
+        fact === null ? null : JSON.stringify(fact),
+        repositoryOf(env),
+      ],
+    },
   ];
   const task = taskLabels(event, payload);
   if (task) {
-    statements.push(
-      env.DB.prepare(
-        `INSERT INTO tasks (delivery_id, issue, type, risk, difficulty, received_at, repository)
+    records.push({
+      sql: `INSERT INTO tasks (delivery_id, issue, type, risk, difficulty, received_at, repository)
          VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (delivery_id) DO NOTHING`,
-      ).bind(
+      params: [
         delivery,
         task.issue,
         task.type,
@@ -196,8 +196,8 @@ export async function handleGithub(
         task.difficulty,
         receivedAt,
         repositoryOf(env),
-      ),
-    );
+      ],
+    });
   }
   // 番の出来事の時刻は GitHub で起きた時刻（読めなければ受けた時刻）。古い出来事で番が巻き戻らないため
   const turn = toTurnEvent(
@@ -207,45 +207,52 @@ export async function handleGithub(
     { writer: writer === true },
     naming,
   );
-  // PR・チェック・レビューの事実は、番の出来事と同じ道（受け箱 → 指揮 → 指揮の記録）で D1 の表に書く。
+  // PR・チェック・レビューの事実は、番の出来事と同じ道（指揮 → 指揮の記録）で D1 の表に書く。
   // 番の出来事にならない出来事（PR に commit を積んだ・数えないチェックなど）も、事実だけを渡す（Issue を引けなければ 0）
   const pull = fact === null ? {} : { pull: fact };
-  if (turn) {
-    const change = labelChange(event, payload);
-    // Issue の出来事の人（送り手・担当者・作った人）。指揮が回の持ち主を決める（Issue #125。core/person.ts）
-    const people = peopleOf(event, payload);
-    statements.push(
-      inboxStatement(
-        env,
-        delivery,
-        { ...turn, ...(change ? { change } : {}), ...(people ? { people } : {}), ...pull },
-        receivedAt,
-      ),
-    );
-  } else if (fact) {
-    statements.push(
-      inboxStatement(
-        env,
-        delivery,
-        { issue: fact.issue ?? 0, event: null, pull: fact },
-        receivedAt,
-      ),
-    );
-  }
-  const [inserted] = await env.DB.batch(statements);
-  const duplicate = inserted.meta.changes === 0;
-  if (check !== null && !duplicate) await writePermissionCheck(env, delivery, check);
+  // Issue の出来事の人（送り手・担当者・作った人）。指揮が回の持ち主を決める（Issue #125。core/person.ts）
+  const people = turn ? peopleOf(event, payload) : null;
+  // 土台のブランチが進んだ（土台へ向けた PR のマージ・土台への送り）。指揮が、開いた PR のある Issue を見直す（Issue #270）
+  const moved = baseAdvanced(event, payload, naming);
+  const base = moved ? { baseMoved: true as const } : {};
+  const input: InboxInput | null = turn
+    ? { ...turn, ...(people ? { people } : {}), ...pull, ...base }
+    : fact
+      ? { issue: fact.issue ?? 0, event: null, pull: fact, ...base }
+      : moved
+        ? { issue: 0, event: null, ...base }
+        : null;
 
-  // 事実だけの出来事は、指揮へ渡せなくても 200 を返す（番は動かさない。受け箱に残り、毎時の Cron が渡し直す）
-  if (!(await tryForward(env, delivery)) && turn) {
-    return json({ error: "指揮へ渡せませんでした" }, 500);
+  // 記録は D1 に書く。書けなければ指揮の送り待ちに積む（Issue #249）
+  let duplicate = false;
+  let deferred = false;
+  try {
+    const [inserted] = await env.DB.batch(records.map((x) => prepareRecord(env.DB, x)));
+    duplicate = inserted.meta.changes === 0;
+    if (check !== null && !duplicate) await writePermissionCheck(env, delivery, check);
+  } catch (error) {
+    console.error("出来事の記録を D1 に書けないので、指揮の送り待ちに積みます", delivery, error);
+    deferred = true;
+    if (check !== null) records.push(permissionRecord(delivery, check));
+    try {
+      await env.DIRECTOR.getByName(DIRECTOR_NAME).defer(records);
+    } catch (deferError) {
+      console.error("出来事の記録を D1 にも指揮にも残せませんでした", delivery, deferError);
+      return json({ error: "記録を残せませんでした" }, 500);
+    }
   }
-  return duplicate ? json({ stored: false, duplicate: true }) : json({ stored: true });
+
+  if (input) {
+    const handed = await handOver(env, delivery, input, receivedAt);
+    if (handed === "duplicate") duplicate = true;
+    // 事実だけの出来事は、受け箱に入れられれば 200 を返す（番は動かさない。毎時の Cron が渡し直す）
+    if (handed === "failed" || (handed === "inbox" && turn)) {
+      return json({ error: "指揮へ渡せませんでした" }, 500);
+    }
+  }
+  if (duplicate) return json({ stored: false, duplicate: true });
+  return json(deferred ? { stored: true, deferred: true } : { stored: true });
 }
-
-/** GitHub の API の口（GITHUB_API_URL が無ければ本物の口） */
-const DEFAULT_GITHUB_API = "https://api.github.com";
-const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 /**
  * 書き手の権限を GitHub に聞くのを待つ長さ（ミリ秒）。GitHub の Webhook は 10 秒で切れるので、返らない問い合わせで
@@ -271,7 +278,7 @@ async function askWriter(
   } catch (error) {
     console.error("覚えている書き手の権限を指揮に聞けませんでした", error);
   }
-  const writer = await fetchWriter(env as unknown as ReconcileEnv, login, fetcher, timeoutMs);
+  const writer = await fetchWriter(env, login, fetcher, timeoutMs);
   if (writer === null) return null;
   try {
     await director.rememberPermission(login, writer);
@@ -279,46 +286,6 @@ async function askWriter(
     console.error("書き手の権限を指揮に覚えさせられませんでした", error);
   }
   return writer;
-}
-
-/**
- * `GET /repos/{owner}/{repo}/collaborators/{username}/permission` を、読み取りのトークン（GITHUB_READ_TOKEN）で 1 回だけ呼ぶ。
- * トークン・リポジトリの名前が無い・届かない・timeoutMs の間に返らない・2xx でない（上限の 403・429 を含む）・
- * 答えが読めないときは null（数えない側に倒す）。
- */
-async function fetchWriter(
-  env: ReconcileEnv,
-  login: string,
-  fetcher: typeof fetch,
-  timeoutMs: number,
-): Promise<boolean | null> {
-  const token = env.GITHUB_READ_TOKEN;
-  const repository = env.GITHUB_REPOSITORY ?? "";
-  if (!token || !REPOSITORY.test(repository)) return null;
-  const api = env.GITHUB_API_URL || DEFAULT_GITHUB_API;
-  try {
-    const response = await fetcher(
-      `${api}/repos/${repository}/collaborators/${encodeURIComponent(login)}/permission`,
-      {
-        signal: AbortSignal.timeout(timeoutMs),
-        headers: {
-          accept: "application/vnd.github+json",
-          authorization: `Bearer ${token}`,
-          "user-agent": "routines-metrics",
-          "x-github-api-version": GITHUB_API_VERSION,
-        },
-      },
-    );
-    if (!response.ok) {
-      console.warn("書き手の権限を GitHub に聞けませんでした", response.status);
-      await response.body?.cancel();
-      return null;
-    }
-    return writerFromPermission(await response.json());
-  } catch (error) {
-    console.warn("書き手の権限を GitHub に聞けませんでした", error);
-    return null;
-  }
 }
 
 /**
@@ -330,24 +297,21 @@ async function writePermissionCheck(
   delivery: string,
   check: PermissionCheck,
 ): Promise<void> {
+  const record = permissionRecord(delivery, check);
   try {
-    await env.DB.prepare("UPDATE github_events SET permission_check = ? WHERE delivery_id = ?")
-      .bind(check, delivery)
+    await env.DB.prepare(record.sql)
+      .bind(...record.params)
       .run();
   } catch (error) {
     console.warn("権限を聞いた結果を D1 に書けませんでした", delivery, check, error);
   }
 }
 
-/** 受け箱の出来事を指揮へ渡す。渡せなければ false（受け箱には残り、送り直しか毎時の Cron で渡し直す） */
-async function tryForward(env: Env, deliveryId: string): Promise<boolean> {
-  try {
-    await forwardDelivery(env, deliveryId);
-    return true;
-  } catch (error) {
-    console.error("指揮へ渡せませんでした", deliveryId, error);
-    return false;
-  }
+function permissionRecord(delivery: string, check: PermissionCheck): RecordStatement {
+  return {
+    sql: "UPDATE github_events SET permission_check = ? WHERE delivery_id = ?",
+    params: [check, delivery],
+  };
 }
 
 /**
@@ -375,7 +339,9 @@ async function sessionTurn(
 
 /**
  * POST /signal: 鍵（`X-Factory-Signal-Key`。無ければ `Authorization: Bearer <鍵>`）が合えば、知らせを D1 に入れる（本文の round は列 run へ）。合わなければ 401。
- * Issue と回のある生存の知らせは、受け箱にも入れて指揮へ渡す（AI の番の期限を延ばす）。渡せなければ 500。
+ * Issue と回のある生存の知らせは、指揮へ直に渡す（AI の番の期限を延ばす。配送の ID は `signal:<乱数>`）。
+ * 指揮に届かなければ受け箱に入れ（毎時の Cron が渡し直す）、500 を返す。
+ * D1 に書けなければ、知らせの記録は指揮の送り待ちに積む（Issue #249）。D1 にも指揮にも残せなければ 500。
  */
 export async function handleSignal(request: Request, env: Env): Promise<Response> {
   const keyFailure = await checkKey(env.SIGNAL_KEY, credential(request, SIGNAL_KEY_HEADER));
@@ -391,13 +357,19 @@ export async function handleSignal(request: Request, env: Env): Promise<Response
   if (!signal) return badRequest("知らせの形が合いません", "bad-shape");
 
   const receivedAt = Date.now();
-  // 知らせの round（外から届く名前。指示文と環境変数を替えないため変えない）は、回の列 run に入れる（Issue #96）
-  const insertSignal = (column: "run" | "round") =>
-    env.DB.prepare(
-      `INSERT INTO session_signals
+  // 知らせの round（外から届く名前。指示文と環境変数を替えないため変えない）は、回の列 run に入れる（Issue #96）。
+  // 指揮の送り待ちから 2 回書いても 1 行になるよう、同じセッション・時刻・受けた時刻・種類・フック・道具の行があれば入れない
+  // （Issue #249。索引 session_signals_session で引く）
+  const signalRecord = (column: "run" | "round"): RecordStatement => ({
+    sql: `INSERT INTO session_signals
          (kind, session_id, hook, tool, issue, ${column}, at, received_at, repository)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
+       WHERE NOT EXISTS (
+         SELECT 1 FROM session_signals
+         WHERE session_id = ?2 AND at = ?7 AND received_at = ?8 AND kind = ?1 AND hook = ?3
+           AND tool IS ?4 AND repository = ?9
+       )`,
+    params: [
       signal.kind,
       signal.sessionId,
       signal.hook,
@@ -407,20 +379,31 @@ export async function handleSignal(request: Request, env: Env): Promise<Response
       signal.at,
       receivedAt,
       repositoryOf(env),
-    );
+    ],
+  });
+  try {
+    await withRunColumn((column) => {
+      const record = signalRecord(column);
+      return env.DB.prepare(record.sql)
+        .bind(...record.params)
+        .run();
+    });
+  } catch (error) {
+    console.error("知らせを D1 に書けないので、指揮の送り待ちに積みます", error);
+    try {
+      await env.DIRECTOR.getByName(DIRECTOR_NAME).defer([signalRecord("run")]);
+    } catch (deferError) {
+      console.error("知らせを D1 にも指揮にも残せませんでした", deferError);
+      return json({ error: "記録を残せませんでした" }, 500);
+    }
+  }
   const turn =
     signalToTurnEvent(signal, receivedAt) ?? (await sessionTurn(env, signal, receivedAt));
-  if (!turn) {
-    await withRunColumn((column) => insertSignal(column).run());
-    return json({ stored: true });
-  }
-  // 知らせの行の id から配送の ID（`signal:<id>`）を作り、同じ batch で受け箱に入れる
-  const [, inbox] = await withRunColumn((column) =>
-    env.DB.batch([insertSignal(column), inboxStatement(env, null, turn, receivedAt)]),
-  );
-  const deliveryId = (inbox.results[0] as { delivery_id: string } | undefined)?.delivery_id;
-  if (deliveryId && !(await tryForward(env, deliveryId))) {
-    return json({ error: "指揮へ渡せませんでした" }, 500);
+  if (turn) {
+    const handed = await handOver(env, `signal:${crypto.randomUUID()}`, turn, receivedAt);
+    if (handed !== "delivered" && handed !== "duplicate") {
+      return json({ error: "指揮へ渡せませんでした" }, 500);
+    }
   }
   return json({ stored: true });
 }

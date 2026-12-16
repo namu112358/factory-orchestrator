@@ -3,12 +3,15 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import doubleLaunch from "../../queries/double-launch.sql?raw";
 import emptyLaunchRatio from "../../queries/empty-launch-ratio.sql?raw";
+import fireRateLimit from "../../queries/fire-rate-limit.sql?raw";
+import fireRateLimits from "../../queries/fire-rate-limits.sql?raw";
 import inboxBacklog from "../../queries/inbox-backlog.sql?raw";
 import phaseDurationsByTask from "../../queries/phase-durations-by-task.sql?raw";
 import phaseDurations from "../../queries/phase-durations.sql?raw";
 import planDurationsByIssue from "../../queries/plan-durations-by-issue.sql?raw";
 import planDurationsByPhase from "../../queries/plan-durations-by-phase.sql?raw";
 import readyToLaunch from "../../queries/ready-to-launch.sql?raw";
+import reviewDurations from "../../queries/review-durations.sql?raw";
 import stopReasons from "../../queries/stop-reasons.sql?raw";
 
 // 問い合わせは queries/*.sql をそのまま流す（ここには書き写さない）。期待の値は、下の見本の行から手で計算したもの。
@@ -528,6 +531,111 @@ describe("問い合わせ: 空振りの起動の割合", () => {
   });
 });
 
+describe("問い合わせ: 起動の API の上限の余裕（1 時間ごと）", () => {
+  const H = 60 * MIN;
+  const base = Date.UTC(2026, 11, 16, 5, 0, 0);
+  const call = (o: {
+    result: string | null;
+    at: number;
+    httpStatus?: number | null;
+    remaining?: number | null;
+    headers?: string | null;
+  }) =>
+    env.DB.prepare(
+      `INSERT INTO routine_fire_attempts
+         (id, issue, run, job, result, http_status, called_at, rate_limit_headers, rate_limit_remaining)
+       VALUES (?, 1, 1, 'implement', ?, ?, ?, ?, ?)`,
+    ).bind(nextId(), o.result, o.httpStatus ?? null, o.at, o.headers ?? null, o.remaining ?? null);
+
+  it("時間帯ごとの呼んだ数・起動・429・いちばん小さい残りを、新しい時間帯から返す（残りが全部 NULL なら NULL）", async () => {
+    await env.DB.batch([
+      // 05 時台: 起動 2（残り 9・3）、429 1（残り 0）、通信の失敗 1、結果の分からない試み（数えない）
+      call({ result: "fired", httpStatus: 200, at: base + 1 * MIN, remaining: 9, headers: "{}" }),
+      call({ result: "fired", httpStatus: 200, at: base + 20 * MIN, remaining: 3 }),
+      call({ result: "rate-limited", httpStatus: 429, at: base + 59 * MIN, remaining: 0 }),
+      call({ result: "error", at: base + 30 * MIN }),
+      call({ result: null, at: base + 40 * MIN }),
+      // 06 時台: 起動 1・やり直しても無駄な応答 1（呼んだ）。残りは返らない
+      call({ result: "fired", httpStatus: 200, at: base + H }),
+      call({ result: "fatal", httpStatus: 401, at: base + H + 5 * MIN }),
+      // 07 時台: 呼ばずに決めたもの（設定の欠け・影で捨てた）だけ → 行に出ない
+      call({ result: "fatal", at: base + 2 * H }),
+      call({ result: "dropped-shadow", at: base + 2 * H + MIN }),
+      // 08 時台: 429 だけ
+      call({ result: "rate-limited", httpStatus: 429, at: base + 3 * H + 10 * MIN, remaining: 2 }),
+    ]);
+    expect(await run(fireRateLimit)).toEqual([
+      { hour: "2026-12-16 08:00", calls: 1, fired: 0, rate_limited: 1, min_remaining: 2 },
+      { hour: "2026-12-16 06:00", calls: 2, fired: 1, rate_limited: 0, min_remaining: null },
+      { hour: "2026-12-16 05:00", calls: 4, fired: 2, rate_limited: 1, min_remaining: 0 },
+    ]);
+  });
+
+  it("呼んだ試みが無ければ、行を返さない", async () => {
+    expect(await run(fireRateLimit)).toEqual([]);
+  });
+});
+
+describe("問い合わせ: 上限（429）で待った回数と長さ（日ごと・口ごと。Issue #201）", () => {
+  const day = Date.UTC(2026, 11, 16);
+  const attempt = (o: {
+    result: string | null;
+    at: number;
+    port: string | null;
+    retryAfter?: number | null;
+  }) =>
+    env.DB.prepare(
+      `INSERT INTO routine_fire_attempts
+         (id, issue, run, job, result, http_status, retry_after_seconds, called_at, port)
+       VALUES (?, 1, 1, 'implement', ?, ?, ?, ?, ?)`,
+    ).bind(
+      nextId(),
+      o.result,
+      o.result === "rate-limited" ? 429 : null,
+      o.retryAfter ?? null,
+      o.at,
+      o.port,
+    );
+
+  it("日ごと（UTC）・口ごとに、429 の回数と待つ長さの合計を返す。NULL の秒数は数えて合計から外し、NULL の口は 1 つにまとめる", async () => {
+    await env.DB.batch([
+      // 12-15 の最後のミリ秒（日の境目の手前）
+      attempt({ result: "rate-limited", at: day - 1, port: "default", retryAfter: 60 }),
+      // 12-16 の最初のミリ秒から
+      attempt({ result: "rate-limited", at: day, port: "default", retryAfter: 120 }),
+      attempt({ result: "rate-limited", at: day + 5 * MIN, port: "default", retryAfter: null }),
+      attempt({ result: "rate-limited", at: day + 6 * MIN, port: "default#2", retryAfter: 300 }),
+      attempt({
+        result: "rate-limited",
+        at: day + 7 * MIN,
+        port: "login:dev-a/refine#2",
+        retryAfter: 30,
+      }),
+      // 口を知らない古い行（2 つで 1 つのまとまり。秒数が全部 NULL のまとまりも作る）
+      attempt({ result: "rate-limited", at: day + 8 * MIN, port: null, retryAfter: 45 }),
+      attempt({ result: "rate-limited", at: day + 9 * MIN, port: null, retryAfter: null }),
+      attempt({ result: "rate-limited", at: day - 2, port: "default#2", retryAfter: null }),
+      // 429 でない行は数えない
+      attempt({ result: "fired", at: day + 10 * MIN, port: "default" }),
+      attempt({ result: "error", at: day + 11 * MIN, port: "default" }),
+      attempt({ result: null, at: day + 12 * MIN, port: "default" }),
+    ]);
+    expect(await run(fireRateLimits)).toEqual([
+      { day: "2026-12-16", port: "default", rate_limited: 2, wait_seconds: 120 },
+      { day: "2026-12-16", port: "default#2", rate_limited: 1, wait_seconds: 300 },
+      { day: "2026-12-16", port: "login:dev-a/refine#2", rate_limited: 1, wait_seconds: 30 },
+      { day: "2026-12-16", port: null, rate_limited: 2, wait_seconds: 45 },
+      { day: "2026-12-15", port: "default", rate_limited: 1, wait_seconds: 60 },
+      { day: "2026-12-15", port: "default#2", rate_limited: 1, wait_seconds: null },
+    ]);
+  });
+
+  it("429 を受けた行が無ければ、行を返さない", async () => {
+    await env.DB.batch([attempt({ result: "fired", at: day, port: "default" })]);
+    expect(await run(fireRateLimits)).toEqual([]);
+  });
+});
+
 describe("問い合わせ: 合図から着手までの時間", () => {
   it("status:ready の出来事から、その Issue の回を取るまでの時間の中央値を出す", async () => {
     await env.DB.batch([
@@ -945,5 +1053,76 @@ describe("問い合わせ: plan の工程の時間（Issue ごと）", () => {
         total_ms: m(40),
       },
     ]);
+  });
+});
+
+describe("問い合わせ: 見直しにかかった時間（Issue #196）", () => {
+  const H5 = Date.UTC(2026, 11, 16, 5);
+  const H6 = Date.UTC(2026, 11, 16, 6);
+  /** 見直しの記録の 1 行（engine の既定は plan） */
+  const reviewRow = (
+    repository: string,
+    at: number,
+    readMs: number | null,
+    totalMs: number | null,
+    engine: string | null = "plan",
+  ) =>
+    env.DB.prepare(
+      `INSERT INTO plan_shadow (repository, id, issue, at, cause, outcome, api_calls, engine, read_ms, total_ms)
+       VALUES (?, ?, 1, ?, 'reconcile', 'ok', 1, ?, ?, ?)`,
+    ).bind(repository, nextId(), at, engine, readMs, totalMs);
+
+  it("リポジトリと時間帯ごとに、件数・中央値（偶数件は真ん中の 2 つの平均）・最大を出す", async () => {
+    await env.DB.batch([
+      // a/x の 05 時: 奇数件（3 件）。read 10・20・30 → 中央値 20、total 25・40・100 → 中央値 40
+      reviewRow("a/x", H5 + 1 * MIN, 30, 40),
+      reviewRow("a/x", H5 + 2 * MIN, 10, 100),
+      reviewRow("a/x", H5 + 59 * MIN, 20, 25),
+      // 数えない: engine が NULL の行・時間の列が NULL の行（0028 を当てる前）
+      reviewRow("a/x", H5 + 3 * MIN, 999, 999, null),
+      reviewRow("a/x", H5 + 4 * MIN, null, null),
+      // a/x の 06 時: 偶数件（4 件）。read 1・2・5・8 → 中央値 3.5、total 3・4・9・10 → 中央値 6.5
+      reviewRow("a/x", H6, 5, 9),
+      reviewRow("a/x", H6 + 1 * MIN, 1, 3),
+      reviewRow("a/x", H6 + 2 * MIN, 8, 10),
+      reviewRow("a/x", H6 + 3 * MIN, 2, 4),
+      // b/y の 05 時: 別のリポジトリ（2 件）
+      reviewRow("b/y", H5 + 5 * MIN, 50, 60),
+      reviewRow("b/y", H5 + 6 * MIN, 70, 80),
+    ]);
+    expect(await run(reviewDurations)).toEqual([
+      {
+        repository: "a/x",
+        hour: "2026-12-16 06:00",
+        reviews: 4,
+        read_median: 3.5,
+        read_max: 8,
+        total_median: 6.5,
+        total_max: 10,
+      },
+      {
+        repository: "a/x",
+        hour: "2026-12-16 05:00",
+        reviews: 3,
+        read_median: 20,
+        read_max: 30,
+        total_median: 40,
+        total_max: 100,
+      },
+      {
+        repository: "b/y",
+        hour: "2026-12-16 05:00",
+        reviews: 2,
+        read_median: 60,
+        read_max: 70,
+        total_median: 70,
+        total_max: 80,
+      },
+    ]);
+  });
+
+  it("時間の入った plan の行が無ければ、行を返さない", async () => {
+    await env.DB.batch([reviewRow("a/x", H5, null, null), reviewRow("a/x", H5, 5, 5, null)]);
+    expect(await run(reviewDurations)).toEqual([]);
   });
 });

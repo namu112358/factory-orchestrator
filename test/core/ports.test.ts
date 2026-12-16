@@ -10,6 +10,8 @@ import {
   DEFAULT_REFINE_LIMIT,
   DEFAULT_PORT,
   fireRetryDelay,
+  fireWaitOf,
+  fireWaitPort,
   loginOfVarSuffix,
   parseLimits,
   parseRefineLimit,
@@ -468,5 +470,33 @@ describe("口の種類（refine・implement。Issue #129）", () => {
     assert.deepEqual(candidatePorts("dev-b", "implement", b), ["default"]);
     assert.deepEqual(portOf("default/refine#2", b), port(URL_C, "tok-r2"));
     assert.deepEqual(portOf("default", b), port(URL_A, "tok-1"));
+  });
+});
+
+describe("上限（429）の待ちの見え方（Issue #201）", () => {
+  it("待たせた口: 使い切っていない口が 1 つだけならその名前、2 つ以上・0 なら null", () => {
+    assert.equal(fireWaitPort(["default"], new Set()), "default");
+    assert.equal(
+      fireWaitPort(["login:dev-a", "login:dev-a#2"], new Set(["login:dev-a"])),
+      "login:dev-a#2",
+    );
+    assert.equal(fireWaitPort(["login:dev-a", "login:dev-a#2"], new Set()), null);
+    assert.equal(fireWaitPort([], new Set()), null);
+  });
+
+  it("印が立ち、借りの終わりが今より後のときだけ fireWait を返す", () => {
+    const now = 1_000_000;
+    assert.deepEqual(fireWaitOf({ rateLimited: true, leaseUntil: now + 1, port: "default" }, now), {
+      until: now + 1,
+      port: "default",
+    });
+    assert.deepEqual(fireWaitOf({ rateLimited: true, leaseUntil: now + 5, port: null }, now), {
+      until: now + 5,
+      port: null,
+    });
+    // 起動中の借り（印が無い）・時刻が過ぎた・借りが無い
+    assert.equal(fireWaitOf({ rateLimited: false, leaseUntil: now + 1, port: null }, now), null);
+    assert.equal(fireWaitOf({ rateLimited: true, leaseUntil: now, port: "default" }, now), null);
+    assert.equal(fireWaitOf({ rateLimited: true, leaseUntil: null, port: null }, now), null);
   });
 });

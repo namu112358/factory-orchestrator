@@ -1,550 +1,470 @@
-import { createScheduledController, runInDurableObject } from "cloudflare:test";
+/**
+ * 毎時の突き合わせ（src/reconcile.ts）と、受け箱の渡し直し（src/forward.ts）。
+ * 突き合わせは開いている Issue の一覧だけを読み、合図か係のラベルがある Issue と台帳の Issue を、指揮の見直しに積む。
+ * 見直しの中身（今の姿を読んで決める）は test/worker/plan-engine.test.ts で確かめる。
+ */
+import { createScheduledController } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DONE_LABELS } from "../../src/core/reconcile.ts";
+import { NET_LIMIT } from "../../src/core/reconcile.ts";
 import { MAX_FORWARD_ATTEMPTS } from "../../src/core/retry.ts";
-import type { TurnEvent } from "../../src/core/types.ts";
-import { DIRECTOR_NAME } from "../../src/director.ts";
 import { forwardPending } from "../../src/forward.ts";
 import worker from "../../src/index.ts";
-import { handleGithub } from "../../src/ingest.ts";
-import { type ReconcileEnv, recordReconcile, runReconcile } from "../../src/reconcile.ts";
+import {
+  MAX_ISSUE_PAGES,
+  type ReconcileResult,
+  recordReconcile,
+  runReconcile,
+  sweepIssues,
+} from "../../src/reconcile.ts";
+import { clearRecords, count, Factory, HOUR, issueLabel, rows } from "./support/factory.ts";
+import { FAKE_REPOSITORY } from "./support/fake-github.ts";
+import { GO, label, start } from "./support/plan-flow.ts";
 
-const MIN = 60_000;
-const encoder = new TextEncoder();
-const director = () => env.DIRECTOR.getByName(DIRECTOR_NAME);
-const stateOf = async (issue: number) =>
-  (await director().snapshot()).find((s) => s.issue === issue);
-
-/** テストだけの秘密の値とリポジトリの名前（本物ではない） */
-const reconcileEnv: ReconcileEnv = {
-  ...env,
-  GITHUB_READ_TOKEN: "test-read-token",
-  GITHUB_REPOSITORY: "example-owner/example-repo",
-};
 const NO_FORWARD = { forwarded: 0, failed: 0, skipped: 0, more: false };
 
-type Route = (url: URL) => Response | undefined;
-/** 偽の GitHub の API。外へは出ない。呼ばれた URL を残す */
-function fakeGithub(o: {
-  issues?: unknown;
-  pulls?: unknown;
-  checks?: unknown;
-  issue?: Record<number, Response>;
-  fail?: Route;
-}) {
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  await clearRecords();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+type Row = { number: number; labels?: { name: string }[]; title?: string; pull_request?: object };
+/** 開いている Issue の一覧の 1 行（題は作り物） */
+const issueRow = (n: number, labels: string[] = []): Row => ({
+  number: n,
+  labels: labels.map((name) => ({ name })),
+  title: `題 ${n}`,
+});
+
+/** 一覧のページごとの答えを返す偽の GitHub。外へは出ない。呼ばれた URL（パスと問い）を残す */
+function pagedGithub(page: (n: number) => Response | Promise<Response>) {
   const calls: string[] = [];
   const fetcher = (async (input: RequestInfo | URL) => {
     const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
     calls.push(`${url.pathname}${url.search}`);
-    const failed = o.fail?.(url);
-    if (failed) return failed;
-    const path = url.pathname.replace("/repos/example-owner/example-repo", "");
-    if (path === "/issues") return Response.json(o.issues ?? []);
-    if (path === "/pulls") return Response.json(o.pulls ?? []);
-    if (path.endsWith("/check-runs")) return Response.json(o.checks ?? { check_runs: [] });
-    const one = /^\/issues\/(\d+)$/.exec(path);
-    if (one && o.issue?.[Number(one[1])]) return o.issue[Number(one[1])];
-    return Response.json({ message: "Not Found" }, { status: 404 });
+    return page(Number(url.searchParams.get("page") ?? 1));
   }) as typeof fetch;
   return { fetcher, calls };
 }
 
-let deliverySeq = 0;
-const send = (issue: number, event: TurnEvent) =>
-  director().receive({ deliveryId: `rc-${Date.now()}-${++deliverySeq}`, issue, event });
-const fixesOf = async (issue: number) =>
-  (
-    await env.DB.prepare(
-      "SELECT kind, from_turn, to_turn, reason FROM reconcile_fixes WHERE issue = ? ORDER BY at",
-    )
-      .bind(issue)
-      .all()
-  ).results;
-const transitionsOf = async (issue: number) =>
-  (
-    await env.DB.prepare(
-      "SELECT from_turn, to_turn, reason FROM turn_transitions WHERE issue = ? ORDER BY rowid",
-    )
-      .bind(issue)
-      .all()
-  ).results;
-const inboxOf = (deliveryId: string) =>
-  env.DB.prepare(
-    "SELECT forwarded_at, attempts, last_error, skipped_at FROM director_inbox WHERE delivery_id = ?",
-  )
-    .bind(deliveryId)
-    .first<{
-      forwarded_at: number | null;
-      attempts: number;
-      last_error: string | null;
-      skipped_at: number | null;
-    }>();
+/** 台帳に、ラベルが外れても見直しに積む Issue を 1 つ作る（実装中の回がある） */
+async function ledgerIssue(f: Factory, issue: number): Promise<void> {
+  await start(f, issue);
+  // 人が画面でラベルを全部外した（Webhook は届かなかった）。一覧からは積まれない
+  f.github.labels.set(issue, new Set());
+}
 
-/** 着手の合図（status:ready と implement:auto がそろう。#66） */
-const READY_LABELS = [{ name: "status:ready" }, { name: "implement:auto" }];
+/** 指揮の見直しの答えに出てくる Issue の番号 */
+const planned = async (f: Factory) => (await f.stub.planSnapshot()).map((v) => v.issue);
 
-// 指揮 main はファイルの中で共有される。突き合わせは指揮の Issue を全部見るので、テストごとに空にする
-beforeEach(async () => {
-  await runInDurableObject(director(), (_instance, state) => {
-    state.storage.sql.exec("DELETE FROM issues");
-    state.storage.sql.exec("DELETE FROM issue_clock");
+describe("見直しに積む Issue（sweepIssues）", () => {
+  it("合図のラベル（refine、status:ready と implement:auto）か係のラベル（status:in-progress・needs:*）がある Issue だけ", () => {
+    expect(
+      sweepIssues([
+        { issue: 1, labels: ["refine"] },
+        { issue: 2, labels: ["status:ready", "implement:auto"] },
+        { issue: 3, labels: ["status:ready"] },
+        { issue: 4, labels: ["implement:auto"] },
+        { issue: 5, labels: ["needs:answer"] },
+        { issue: 6, labels: ["needs:help"] },
+        { issue: 7, labels: ["status:in-progress"] },
+        { issue: 8, labels: ["type:feat"] },
+        { issue: 9, labels: [] },
+      ]),
+    ).toEqual([1, 2, 5, 6, 7]);
   });
 });
 
 describe("毎時の突き合わせ", () => {
-  it("取りこぼした status:ready が戻る。同じ時間帯にもう一度回しても 2 回は直さない", async () => {
-    const t = Date.now();
-    const github = fakeGithub({
-      issues: [{ number: 2001, labels: READY_LABELS, title: "題", body: "本文" }],
-    });
+  it("一覧を 1 回読み、合図のラベルがある Issue と台帳の Issue を見直しに積む。積んだ Issue は見直しで起動する", async () => {
+    const f = await Factory.create("live");
+    await ledgerIssue(f, 2010);
+    // 2011 は合図のラベルを付けた Webhook が落ちた。2012 は合図のラベルが無い
+    f.github.labels.set(2011, new Set(GO));
+    f.github.labels.set(2012, new Set(["type:feat"]));
+    const firedBefore = f.fire.fired;
 
-    const result = await runReconcile(reconcileEnv, t, github.fetcher);
-    expect(result.status).toBe("ok");
-    expect(result.findings.map((f) => [f.issue, f.kind, f.reason])).toEqual([
-      [2001, "fix", "ready"],
-    ]);
-    // 同じ一覧から、人の番のまとめ（Issue #71）に使う題と対応する人を読む（本文は読まない）
-    expect(result.issueMeta).toEqual([{ issue: 2001, title: "題", people: [], open: true }]);
-    expect((await stateOf(2001))?.turn, "指揮に ready が届き、関門を通った").toBe("ai");
-    expect(await transitionsOf(2001)).toEqual([
-      { from_turn: "human", to_turn: "waiting", reason: "ready" },
-      { from_turn: "waiting", to_turn: "ai", reason: "gate" },
-    ]);
-    await recordReconcile(env, t, t, result, NO_FORWARD);
-    expect(await fixesOf(2001)).toEqual([
-      { kind: "fix", from_turn: "human", to_turn: "waiting", reason: "ready" },
-    ]);
-
-    // 同じ時間帯にもう一度（AI の番なので、食い違いは無い）
-    const again = await runReconcile(reconcileEnv, t + MIN, github.fetcher);
-    expect(again.findings).toEqual([]);
-    expect(await transitionsOf(2001), "移りは増えない").toHaveLength(2);
-  });
-
-  it("同じ食い違いの出来事を同じ時間帯に 2 回渡しても、指揮は 2 回めを捨てる", async () => {
-    const t = Date.now();
-    const github = fakeGithub({ issues: [{ number: 2002, labels: READY_LABELS }] });
-    await runReconcile(reconcileEnv, t, github.fetcher);
-    // 指揮の状態を巻き戻して（直したことが伝わっていないことにする）、同じ時間帯にもう一度
-    await runInDurableObject(director(), (_instance, state) => {
-      state.storage.sql.exec("DELETE FROM issues WHERE issue = 2002");
-      state.storage.sql.exec("DELETE FROM issue_clock WHERE issue = 2002");
-    });
-    const again = await runReconcile(reconcileEnv, t, github.fetcher);
-    expect(again.findings.map((f) => f.reason)).toEqual(["ready"]);
-    expect(await stateOf(2002), "同じ配送の ID なので、指揮は受けない").toBeUndefined();
-    expect(await transitionsOf(2002)).toHaveLength(2);
-  });
-
-  it("取りこぼしたマージが戻る（外の番 → 終わり）", async () => {
-    const t = Date.now() - 10 * MIN;
-    await send(2003, { type: "ready", at: t });
-    await send(2003, { type: "pr-opened", at: t + MIN });
-    expect((await stateOf(2003))?.turn).toBe("outside");
-
-    const github = fakeGithub({
-      issues: [{ number: 2003, labels: [] }],
-      pulls: [
-        {
-          number: 31,
-          state: "closed",
-          draft: false,
-          merged_at: new Date(t + 2 * MIN).toISOString(),
-          head: { ref: "claude/issue-2003", sha: "sha-2003", repo: { full_name: "o/r" } },
-          base: { repo: { full_name: "o/r" } },
-        },
-      ],
-    });
-    const result = await runReconcile(reconcileEnv, Date.now(), github.fetcher);
-    expect(result.findings.map((f) => [f.kind, f.reason, f.from, f.to])).toEqual([
-      ["fix", "merged", "outside", "done"],
-    ]);
-    expect((await stateOf(2003))?.turn).toBe("done");
-    expect((await transitionsOf(2003)).at(-1)).toEqual({
-      from_turn: "outside",
-      to_turn: "done",
-      reason: "merged",
-    });
-  });
-
-  it("食い違いが無ければ、Issue ごとの記録を何も書かない（回の記録だけ）", async () => {
-    const t = Date.now() - 10 * MIN;
-    await send(2004, { type: "ready", at: t });
-    expect((await stateOf(2004))?.turn).toBe("ai");
-    const before = await director().snapshot();
-    const github = fakeGithub({
-      issues: [
-        { number: 2004, labels: [{ name: "status:ready" }] },
-        { number: 2005, labels: [{ name: "type:feat" }] },
-      ],
-      pulls: [{ number: 40, state: "open", draft: true, head: { ref: "feature/x", sha: "s" } }],
-    });
-
-    const result = await runReconcile(reconcileEnv, Date.now(), github.fetcher);
-    expect(result.findings).toEqual([]);
-    expect(
-      result.apiCalls,
-      "Issue の 1 ページと PR の 1 ページと、閉じた Issue をラベルごとに 1 ページ（#97）",
-    ).toBe(2 + DONE_LABELS.length);
-    const runId = await recordReconcile(env, Date.now(), Date.now(), result, NO_FORWARD);
-    expect(await director().snapshot()).toEqual(before);
-    const fixes = await env.DB.prepare("SELECT COUNT(*) AS n FROM reconcile_fixes WHERE run_id = ?")
-      .bind(runId)
-      .first<{ n: number }>();
-    expect(fixes?.n).toBe(0);
-    const run = await env.DB.prepare(
-      "SELECT status, api_calls, issues, prs, fixes, records FROM reconcile_runs WHERE id = ?",
-    )
-      .bind(runId)
-      .first();
-    expect(run).toEqual({
+    const result = await runReconcile(f.workerEnv(), f.github.fetch);
+    expect(result).toMatchObject({
       status: "ok",
-      api_calls: 2 + DONE_LABELS.length,
-      issues: 2,
-      prs: 0,
-      fixes: 0,
-      records: 0,
+      detail: null,
+      apiCalls: 1,
+      issues: 3,
+      swept: 2,
     });
+    expect(
+      result.issueMeta?.map((m) => m.issue).toSorted(),
+      "同じ一覧から、人待ちのまとめに使う題などを読む",
+    ).toEqual([2010, 2011, 2012]);
+
+    await f.settle();
+    expect(await planned(f), "合図の無い Issue は見直さない").toEqual([2010, 2011]);
+    expect(f.fire.fired - firedBefore, "2011 だけを起動する").toBe(1);
+    expect(await f.planOf(2011)).toMatchObject({ run: 1 });
   });
 
-  it("外の番は、CI の結論を読んで、失敗していても記録だけにする（巻き戻さない）", async () => {
-    const t = Date.now() - 10 * MIN;
-    await send(2006, { type: "ready", at: t });
-    await send(2006, { type: "pr-opened", at: t + MIN });
-    const before = await director().snapshot();
-    const github = fakeGithub({
-      issues: [{ number: 2006, labels: [] }],
-      pulls: [
-        {
-          number: 60,
-          state: "open",
-          draft: false,
-          head: { ref: "claude/issue-2006", sha: "s6", repo: { full_name: "o/r" } },
-          base: { repo: { full_name: "o/r" } },
-        },
-      ],
-      checks: { check_runs: [{ name: "check", status: "completed", conclusion: "failure" }] },
-    });
-    const result = await runReconcile(reconcileEnv, Date.now(), github.fetcher);
-    expect(github.calls.some((c) => c.includes("/commits/s6/check-runs"))).toBe(true);
-    expect(result.findings.map((f) => [f.kind, f.reason])).toEqual([["record", "ci-failed"]]);
-    expect(await director().snapshot(), "指揮は変わらない").toEqual(before);
+  it("一覧の題・担当者・作った人を issueMeta に返し、PR の行は Issue として数えない", async () => {
+    const f = await Factory.create("live");
+    const github = pagedGithub(() =>
+      Response.json([
+        { ...issueRow(2021, GO), body: "本文" },
+        { ...issueRow(2022), pull_request: {} },
+      ]),
+    );
+    const result = await runReconcile(f.workerEnv(), github.fetcher);
+    expect(result).toMatchObject({ status: "ok", issues: 1, swept: 1 });
+    expect(result.issueMeta).toEqual([{ issue: 2021, title: "題 2021", people: [], open: true }]);
+    expect(github.calls).toEqual([
+      `/repos/${FAKE_REPOSITORY}/issues?state=open&per_page=100&page=1`,
+    ]);
   });
 
-  it("GitHub の API が失敗した・上限に当たったら、その回を諦め、指揮の状態を変えない", async () => {
-    const t = Date.now() - 10 * MIN;
-    await send(2007, { type: "ready", at: t });
-    await send(2007, { type: "pr-opened", at: t + MIN });
-    const before = await director().snapshot();
-    const merged = {
-      issues: [{ number: 2008, labels: [{ name: "status:ready" }] }],
-      pulls: [
+  it("一覧が 100 件ちょうどなら次のページを読み、MAX_ISSUE_PAGES ページで止める", async () => {
+    const f = await Factory.create("live");
+    const full = (page: number) =>
+      Response.json(Array.from({ length: 100 }, (_, i) => issueRow(page * 1000 + i)));
+
+    const two = pagedGithub((page) => (page === 1 ? full(1) : Response.json([issueRow(9999)])));
+    expect(await runReconcile(f.workerEnv(), two.fetcher)).toMatchObject({
+      status: "ok",
+      apiCalls: 2,
+      issues: 101,
+      swept: 0,
+    });
+
+    const endless = pagedGithub(full);
+    const result = await runReconcile(f.workerEnv(), endless.fetcher);
+    expect(result).toMatchObject({
+      status: "ok",
+      apiCalls: MAX_ISSUE_PAGES,
+      issues: 100 * MAX_ISSUE_PAGES,
+    });
+    expect(endless.calls.map((c) => new URL(c, "https://x").searchParams.get("page"))).toEqual(
+      Array.from({ length: MAX_ISSUE_PAGES }, (_, i) => String(i + 1)),
+    );
+  });
+
+  it("GitHub の API が失敗した・上限に当たったら、その回を諦め、台帳の Issue だけを見直しに積む", async () => {
+    const f = await Factory.create("live");
+    await ledgerIssue(f, 2030);
+    const cases: { status: ReconcileResult["status"]; respond: () => Response; detail: string }[] =
+      [
+        { status: "failed", respond: () => new Response("x", { status: 502 }), detail: "502" },
         {
-          number: 70,
-          state: "closed",
-          merged_at: new Date(t).toISOString(),
-          head: { ref: "claude/issue-2007", sha: "s7", repo: { full_name: "o/r" } },
-          base: { repo: { full_name: "o/r" } },
+          status: "rate-limited",
+          respond: () =>
+            new Response("x", { status: 403, headers: { "x-ratelimit-remaining": "0" } }),
+          detail: "403",
         },
-      ],
-    };
+        { status: "failed", respond: () => new Response("x", { status: 403 }), detail: "403" },
+        {
+          status: "rate-limited",
+          respond: () => new Response("x", { status: 429 }),
+          detail: "429",
+        },
+        {
+          status: "failed",
+          respond: () => {
+            throw new Error("つながらない（試験）");
+          },
+          detail: "届きません",
+        },
+      ];
+    for (const c of cases) {
+      const github = pagedGithub(c.respond);
+      const result = await runReconcile(f.workerEnv(), github.fetcher);
+      expect(result, c.detail).toMatchObject({
+        status: c.status,
+        apiCalls: 1,
+        issues: null,
+        swept: 1,
+      });
+      expect(result.detail).toContain(c.detail);
+      expect(result.issueMeta, "読めなかった回は題を返さない").toBeUndefined();
+    }
+    await f.settle();
+    expect(await planned(f)).toEqual([2030]);
+  });
+
+  it("2 ページめで失敗したら、1 ページめで読んだ Issue も積まない（台帳の Issue だけ）", async () => {
+    const f = await Factory.create("live");
+    await ledgerIssue(f, 2040);
+    const github = pagedGithub((page) =>
+      page === 1
+        ? Response.json(Array.from({ length: 100 }, (_, i) => issueRow(4000 + i, GO)))
+        : new Response("x", { status: 502 }),
+    );
+    const result = await runReconcile(f.workerEnv(), github.fetcher);
+    expect(result).toMatchObject({ status: "failed", apiCalls: 2, issues: null, swept: 1 });
+    await f.settle();
+    expect(await planned(f)).toEqual([2040]);
+  });
+
+  it("200 でも答えが一覧（配列）でなければ、その回を諦め、台帳の Issue だけを積む", async () => {
+    const f = await Factory.create("live");
+    await ledgerIssue(f, 2050);
+    const github = pagedGithub(() => Response.json({ message: "何か" }));
+    const result = await runReconcile(f.workerEnv(), github.fetcher);
+    expect(result).toMatchObject({ status: "failed", apiCalls: 1, issues: null, swept: 1 });
+    expect(result.detail).toContain("一覧ではありません");
+  });
+
+  it("秘密の値かリポジトリの名前が無いときは、GitHub も指揮も読まずに飛ばす", async () => {
+    const f = await Factory.create("live");
+    const github = pagedGithub(() => Response.json([issueRow(2061, GO)]));
+    const base = f.workerEnv();
     const cases = [
-      {
-        status: "failed",
-        fail: (url: URL) =>
-          url.pathname.endsWith("/pulls") ? new Response("x", { status: 502 }) : undefined,
-      },
-      {
-        status: "rate-limited",
-        fail: (url: URL) =>
-          url.pathname.endsWith("/pulls")
-            ? new Response("x", { status: 403, headers: { "x-ratelimit-remaining": "0" } })
-            : undefined,
-      },
-      { status: "rate-limited", fail: () => new Response("x", { status: 429 }) },
+      { env: { ...base, GITHUB_READ_TOKEN: "" }, detail: "GITHUB_READ_TOKEN" },
+      { env: { ...base, GITHUB_REPOSITORY: "" }, detail: "GITHUB_REPOSITORY" },
+      { env: { ...base, GITHUB_REPOSITORY: "not-a-repository" }, detail: "GITHUB_REPOSITORY" },
     ];
     for (const c of cases) {
-      const github = fakeGithub({ ...merged, fail: c.fail });
-      const result = await runReconcile(reconcileEnv, Date.now(), github.fetcher);
-      expect(result.status).toBe(c.status);
-      expect(result.findings).toEqual([]);
-      expect(result.apiCalls, "呼んだ回数を数える").toBe(github.calls.length);
-      const runId = await recordReconcile(env, Date.now(), Date.now(), result, NO_FORWARD);
-      const run = await env.DB.prepare("SELECT status, api_calls FROM reconcile_runs WHERE id = ?")
-        .bind(runId)
-        .first();
-      expect(run).toEqual({ status: c.status, api_calls: github.calls.length });
+      const result = await runReconcile(c.env, github.fetcher);
+      expect(result).toEqual({
+        status: "skipped",
+        detail: expect.stringContaining(c.detail),
+        apiCalls: 0,
+        issues: null,
+      });
     }
-    expect(await director().snapshot(), "指揮の状態が変わらない").toEqual(before);
-    expect(await stateOf(2008), "直す出来事を渡していない").toBeUndefined();
+    expect(github.calls, "GitHub を読まない").toEqual([]);
+    expect(await f.alarmAt(), "見直しを積まない").toBeNull();
   });
 
-  it("200 でも答えが一覧（配列）でなければ、その回を諦め、何も閉じず、状態を変えない", async () => {
-    const t = Date.now() - 10 * MIN;
-    await send(2501, { type: "ready", at: t });
-    await send(2501, { type: "pr-opened", at: t + MIN });
-    const before = await director().snapshot();
-    for (const github of [
-      fakeGithub({ issues: { message: "何か" } }),
-      fakeGithub({ issues: [], pulls: { message: "何か" } }),
-    ]) {
-      const result = await runReconcile(reconcileEnv, Date.now(), github.fetcher);
-      expect(result.status).toBe("failed");
-      expect(result.findings).toEqual([]);
-      expect(
-        github.calls.some((c) => c.startsWith("/repos/example-owner/example-repo/issues/")),
-      ).toBe(false);
-    }
-    expect(await director().snapshot(), "閉じていない").toEqual(before);
-  });
-
-  it("開いている一覧に無いだけでは閉じない。Issue ごとに読み直して、閉じていると確かめたものだけを閉じる", async () => {
-    const t = Date.now() - 10 * MIN;
-    for (const issue of [2511, 2512, 2513]) {
-      await send(issue, { type: "ready", at: t });
-      await send(issue, { type: "pr-opened", at: t + MIN });
-    }
-    // 2511 はページ送りで一覧から抜けた（開いている）、2512 は閉じた、2513 は読み直しに失敗した
-    const github = fakeGithub({
-      issues: [],
-      issue: {
-        2511: Response.json({ number: 2511, state: "open" }),
-        2512: Response.json({ number: 2512, state: "closed" }),
-        2513: new Response("x", { status: 502 }),
-      },
-    });
-    const result = await runReconcile(reconcileEnv, Date.now(), github.fetcher);
-    expect(result.status, "1 件の読み直しの失敗では、回を諦めない").toBe("ok");
-    expect(result.findings.map((f) => [f.issue, f.kind, f.reason])).toEqual([
-      [2512, "fix", "closed"],
-    ]);
-    expect((await stateOf(2511))?.turn, "開いているので閉じない").toBe("outside");
-    expect((await stateOf(2512))?.turn).toBe("done");
-    expect((await stateOf(2513))?.turn, "読めなければ閉じない").toBe("outside");
-    expect(
-      result.apiCalls,
-      "一覧 2 回と読み直し 3 回と、閉じた Issue をラベルごとに 1 ページ（#97）",
-    ).toBe(5 + DONE_LABELS.length);
-  });
-
-  it("読み直しが上限に当たったら、その回を諦める", async () => {
-    const t = Date.now() - 10 * MIN;
-    await send(2521, { type: "ready", at: t });
-    const before = await director().snapshot();
-    const github = fakeGithub({ issues: [], issue: { 2521: new Response("x", { status: 429 }) } });
-    const result = await runReconcile(reconcileEnv, Date.now(), github.fetcher);
-    expect(result.status).toBe("rate-limited");
-    expect(await director().snapshot()).toEqual(before);
-  });
-
-  it("秘密の値が無いときは、GitHub を読まずに飛ばし、記録に残す（Cron の入り口から）", async () => {
-    const before = await env.DB.prepare("SELECT COUNT(*) AS n FROM reconcile_runs").first<{
-      n: number;
-    }>();
+  it("秘密の値が無いときは、Cron の入り口からも飛ばし、reconcile_runs に記録を残す", async () => {
     const controller = createScheduledController({ scheduledTime: new Date(), cron: "0 * * * *" });
     await worker.scheduled(controller, env);
 
-    const rows = await env.DB.prepare(
-      "SELECT status, detail, api_calls FROM reconcile_runs ORDER BY started_at DESC, rowid DESC",
-    ).all<{ status: string; detail: string; api_calls: number }>();
-    expect(rows.results.length).toBe(before!.n + 1);
-    expect(rows.results[0]).toMatchObject({ status: "skipped", api_calls: 0 });
-    expect(rows.results[0].detail).toContain("GITHUB_READ_TOKEN");
-
-    const noRepo = await runReconcile({ ...reconcileEnv, GITHUB_REPOSITORY: "" }, Date.now());
-    expect(noRepo).toMatchObject({ status: "skipped", apiCalls: 0 });
+    const recorded = await rows<{ status: string; detail: string; api_calls: number }>(
+      "SELECT status, detail, api_calls FROM reconcile_runs",
+    );
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({ status: "skipped", api_calls: 0 });
+    expect(recorded[0].detail).toContain("GITHUB_READ_TOKEN");
   });
 });
 
-async function sign(body: string): Promise<string> {
-  const key = await crypto.subtle.importKey(
-    "raw",
-    encoder.encode(env.GITHUB_WEBHOOK_SECRET),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(body)));
-  return `sha256=${Array.from(mac, (b) => b.toString(16).padStart(2, "0")).join("")}`;
-}
-async function issueLabelRequest(
-  delivery: string,
+/** D1 の github_events に、Issue の出来事を 1 つ直に書く（受け口を通さない。値は作り物） */
+async function eventRow(
   issue: number,
-  action: string,
-  updatedAt: number,
-) {
-  const body = JSON.stringify({
-    action,
-    // 付けた後のラベル（人が先に付けた implement:auto と、付けたなら status:ready。着手の合図はそろうこと。#66）
-    issue: {
-      number: issue,
-      labels: [
-        { name: "implement:auto" },
-        ...(action === "labeled" ? [{ name: "status:ready" }] : []),
-      ],
-      updated_at: new Date(updatedAt).toISOString(),
-    },
-    label: { name: "status:ready" },
-  });
-  return new Request("https://worker.example/github", {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-github-event": "issues",
-      "x-github-delivery": delivery,
-      "x-hub-signature-256": await sign(body),
-    },
-    body,
-  });
+  at: number,
+  options: { repository?: string; ignored?: string | null } = {},
+): Promise<void> {
+  await env.DB.prepare(
+    `INSERT INTO github_events (delivery_id, event, action, issue, received_at, repository, ignored)
+     VALUES (?, 'issues', 'labeled', ?, ?, ?, ?)`,
+  )
+    .bind(
+      crypto.randomUUID(),
+      issue,
+      at,
+      options.repository ?? FAKE_REPOSITORY,
+      options.ignored ?? null,
+    )
+    .run();
 }
-const brokenDirector = {
-  ...env,
-  DIRECTOR: {
-    getByName: () => ({
-      receive: async () => {
-        throw new Error("指揮に届かない（テストで起こす）");
+
+/** D1 の plan_shadow に、見直しの記録を 1 つ直に書く */
+async function reviewRow(
+  issue: number,
+  at: number,
+  options: { repository?: string; engine?: string | null } = {},
+): Promise<void> {
+  await env.DB.prepare(
+    `INSERT INTO plan_shadow (id, issue, at, cause, outcome, api_calls, engine, repository)
+     VALUES (?, ?, ?, 'labeled', 'ok', 1, ?, ?)`,
+  )
+    .bind(
+      crypto.randomUUID(),
+      issue,
+      at,
+      options.engine === undefined ? "plan" : options.engine,
+      options.repository ?? FAKE_REPOSITORY,
+    )
+    .run();
+}
+
+/** 突き合わせの env。指揮の planSweep に渡った Issue を控える（見直しはしない） */
+function sweepSpy(f: Factory) {
+  const swept: number[][] = [];
+  const director = {
+    planSweep: async (issues: readonly number[]) => {
+      swept.push([...issues]);
+      return issues.length;
+    },
+  };
+  const workerEnv = {
+    ...f.workerEnv(),
+    DIRECTOR: { getByName: () => director } as unknown as Env["DIRECTOR"],
+  };
+  return { workerEnv, swept };
+}
+
+describe("毎時の突き合わせの網（Issue #202）", () => {
+  it("直近 1 時間に出来事があり、その後の見直しの記録が無い Issue は、ラベルで拾われなくても planSweep に渡る", async () => {
+    const f = await Factory.create("live");
+    const now = Date.now();
+    // 拾う: 係のラベルが無い（人が進めている）Issue の、見直されていない出来事
+    await eventRow(4001, now - 10 * 60_000);
+    // 拾う: 見直しの記録はあるが、その後にまた出来事がある
+    await reviewRow(4002, now - 30 * 60_000);
+    await eventRow(4002, now - 20 * 60_000);
+    // 拾わない: 出来事の後に見直しの記録がある
+    await eventRow(4003, now - 20 * 60_000);
+    await reviewRow(4003, now - 19 * 60_000);
+    // 拾わない: 1 時間より古い出来事
+    await eventRow(4004, now - HOUR - 1);
+    // 拾わない: ほかのリポジトリの出来事・ほかのリポジトリの記録は数えない
+    await eventRow(4005, now - 10 * 60_000, { repository: "other/repo" });
+    await eventRow(4006, now - 10 * 60_000);
+    await reviewRow(4006, now - 5 * 60_000, { repository: "other/repo" });
+    // 拾う: 後の記録が plan のものでない
+    await eventRow(4007, now - 10 * 60_000);
+    await reviewRow(4007, now - 5 * 60_000, { engine: null });
+    // 拾わない: 受け口で捨てた出来事・Issue の無い出来事
+    await eventRow(4008, now - 10 * 60_000, { ignored: "fork" });
+    await eventRow(0, now - 10 * 60_000);
+    const { workerEnv, swept } = sweepSpy(f);
+    const github = pagedGithub(() =>
+      Response.json([issueRow(4001, []), issueRow(4010, GO), issueRow(4003, [])]),
+    );
+    const result = await runReconcile(workerEnv, github.fetcher);
+    expect(result).toMatchObject({ status: "ok", detail: null, swept: 5 });
+    // ラベルで拾った Issue が先、網の Issue は古い出来事の順に後ろへ
+    expect(swept).toEqual([[4010, 4002, 4001, 4006, 4007]]);
+  });
+
+  it("網から足す数は上限で切り、超えた分は記録して次の回へ回す", async () => {
+    const f = await Factory.create("live");
+    const now = Date.now();
+    for (let i = 0; i < NET_LIMIT + 5; i++) await eventRow(5000 + i, now - 50 * 60_000 + i);
+    const { workerEnv, swept } = sweepSpy(f);
+    const result = await runReconcile(
+      workerEnv,
+      pagedGithub(() => Response.json([issueRow(4999, GO)])).fetcher,
+    );
+    expect(swept[0]?.length, "ラベルの 1 件と網の上限まで").toBe(1 + NET_LIMIT);
+    expect(swept[0]?.slice(0, 3), "古い出来事から").toEqual([4999, 5000, 5001]);
+    expect(swept[0]).toContain(5000 + NET_LIMIT - 1);
+    expect(swept[0]).not.toContain(5000 + NET_LIMIT);
+    expect(result.status).toBe("ok");
+    expect(result.detail).toContain("5 件");
+  });
+
+  it("GitHub の一覧を読めなかったときも、網の Issue は渡す", async () => {
+    const f = await Factory.create("live");
+    await eventRow(4101, Date.now() - 60_000);
+    const { workerEnv, swept } = sweepSpy(f);
+    const result = await runReconcile(
+      workerEnv,
+      pagedGithub(() => new Response("x", { status: 502 })).fetcher,
+    );
+    expect(result).toMatchObject({ status: "failed", swept: 1 });
+    expect(swept).toEqual([[4101]]);
+  });
+
+  it("受け口に届いたのに見直されなかった Issue を、毎時の突き合わせで見直す（端から端まで）", async () => {
+    const f = await Factory.create("live");
+    // 人が自動に戻した（implement:auto を付けた）出来事は届いて D1 に残ったが、指揮に届かなかった
+    f.directorDown = true;
+    await label(f, 4201, GO);
+    f.directorDown = false;
+    // 受け箱の渡し直しが無い形にする（網だけで拾うことを確かめる）
+    await env.DB.prepare("DELETE FROM director_inbox").run();
+    // 一覧からは拾われない（ラベルを読めない一覧の答え）
+    const github = pagedGithub(() => Response.json([]));
+    await runReconcile(f.workerEnv(), github.fetcher);
+    await f.settle();
+    expect(await f.planOf(4201)).toMatchObject({ turn: "ai", run: 1 });
+    expect(f.fire.fired).toBe(1);
+  });
+});
+
+describe("突き合わせの記録（recordReconcile）", () => {
+  it("reconcile_runs に 1 行だけ書く（prs は NULL・fixes と records は 0）。reconcile_fixes には書かない", async () => {
+    const scheduled = Date.UTC(2031, 0, 6, 10, 0, 30);
+    const started = scheduled + 1_000;
+    vi.setSystemTime(started + 5_000);
+    const result: ReconcileResult = {
+      status: "ok",
+      detail: null,
+      apiCalls: 2,
+      issues: 150,
+      swept: 4,
+      issueMeta: [],
+    };
+    const forward = { forwarded: 3, failed: 1, skipped: 2, more: false };
+
+    const runId = await recordReconcile(env, scheduled, started, result, forward);
+    expect(await rows("SELECT * FROM reconcile_runs")).toEqual([
+      expect.objectContaining({
+        id: runId,
+        window_at: Date.UTC(2031, 0, 6, 10),
+        started_at: started,
+        finished_at: started + 5_000,
+        status: "ok",
+        detail: null,
+        api_calls: 2,
+        issues: 150,
+        prs: null,
+        fixes: 0,
+        records: 0,
+        forwarded: 3,
+        forward_failed: 1,
+        forward_skipped: 2,
+      }),
+    ]);
+    expect(await count("SELECT COUNT(*) AS n FROM reconcile_fixes")).toBe(0);
+  });
+
+  it("諦めた回も、状態と理由と呼んだ回数を書く（issues は NULL）", async () => {
+    const f = await Factory.create("live");
+    const github = pagedGithub(() => new Response("x", { status: 429 }));
+    const result = await runReconcile(f.workerEnv(), github.fetcher);
+    const runId = await recordReconcile(env, f.now, f.now, result, NO_FORWARD);
+    expect(
+      await rows(
+        "SELECT status, detail, api_calls, issues, prs FROM reconcile_runs WHERE id = ?",
+        runId,
+      ),
+    ).toEqual([
+      {
+        status: "rate-limited",
+        detail: "GitHub の API が 429 を返しました",
+        api_calls: 1,
+        issues: null,
+        prs: null,
       },
-    }),
-  } as unknown as Env["DIRECTOR"],
-};
-
-describe("古い出来事と渡し直し", () => {
-  it("ready（t0）を渡せず、unready（t1）が先に届いても、渡し直した ready で番が巻き戻らない", async () => {
-    const t0 = Date.now() - 10 * MIN;
-    const ready = `stale-ready-${t0}`;
-    const failed = await handleGithub(
-      await issueLabelRequest(ready, 2101, "labeled", t0),
-      brokenDirector,
-    );
-    expect(failed.status, "指揮へ渡せず 500").toBe(500);
-
-    const unready = await handleGithub(
-      await issueLabelRequest(`stale-unready-${t0}`, 2101, "unlabeled", t0 + MIN),
-      env,
-    );
-    expect(unready.status).toBe(200);
-
-    await forwardPending(env);
-    expect((await inboxOf(ready))?.forwarded_at, "渡し直した").not.toBeNull();
-    const state = await stateOf(2101);
-    expect(state?.turn ?? "human", "待ちにも AI の番にもならない").toBe("human");
-    expect(await transitionsOf(2101), "移りが無い").toEqual([]);
-    const stale = await env.DB.prepare(
-      "SELECT event_type, event_at, last_at, delivery_id FROM director_stale_events WHERE issue = ?",
-    )
-      .bind(2101)
-      .all();
-    expect(stale.results, "古い出来事として記録だけ残す").toEqual([
-      { event_type: "ready", event_at: t0, last_at: t0 + MIN, delivery_id: ready },
     ]);
   });
 
-  it("移りとすることに、指揮が処理した時刻（processed_at）を残す。遅れて渡された出来事でも処理した順に並ぶ", async () => {
-    const late = Date.now() - 60 * MIN;
-    const before = Date.now();
-    await send(2401, { type: "ready", at: late });
-    const after = Date.now();
-    const rows = (
-      await env.DB.prepare(
-        "SELECT reason, at, processed_at FROM turn_transitions WHERE issue = ? ORDER BY processed_at, rowid",
-      )
-        .bind(2401)
-        .all<{ reason: string; at: number; processed_at: number }>()
-    ).results;
-    expect(rows.map((r) => r.reason)).toEqual(["ready", "gate"]);
-    expect(rows[0].at, "出来事の行の at は出来事の時刻").toBe(late);
-    for (const r of rows) {
-      expect(r.processed_at).toBeGreaterThanOrEqual(before);
-      expect(r.processed_at).toBeLessThanOrEqual(after);
-    }
-    expect(rows[0].processed_at, "出来事と関門は同じ処理").toBe(rows[1].processed_at);
-    const action = await env.DB.prepare(
-      "SELECT processed_at FROM director_actions WHERE issue = ? AND reason = 'gate'",
-    )
-      .bind(2401)
-      .first<{ processed_at: number }>();
-    expect(action?.processed_at).toBe(rows[1].processed_at);
-  });
+  it("毎時の Cron（渡し直し → 突き合わせ → 記録）で、読んだ Issue の数と渡し直した数を残す", async () => {
+    const f = await Factory.create("live");
+    f.github.labels.set(2071, new Set(GO));
+    f.github.labels.set(2072, new Set());
+    f.directorDown = true;
+    expect((await f.webhook(issueLabel(2071, "status:ready", f.now))).status).toBe(500);
+    f.directorDown = false;
 
-  it("いつも失敗する 1 件があっても後の出来事が渡り、失敗が続いたものは飛ばして記録に残す", async () => {
-    const t = Date.now();
-    const broken = `broken-${t}`;
-    const good = [`good-${t}-1`, `good-${t}-2`];
-    await env.DB.batch([
-      env.DB.prepare(
-        `INSERT INTO director_inbox (repository, delivery_id, issue, event, received_at)
-         VALUES (?, ?, 2201, '{', ?)`,
-      ).bind(env.GITHUB_REPOSITORY, broken, 1),
-      ...good.map((id, i) =>
-        env.DB.prepare(
-          `INSERT INTO director_inbox (repository, delivery_id, issue, event, received_at)
-           VALUES (?, ?, ?, ?, ?)`,
-        ).bind(
-          env.GITHUB_REPOSITORY,
-          id,
-          2202 + i,
-          JSON.stringify({ type: "ready", at: t }),
-          2 + i,
-        ),
-      ),
-    ]);
-
-    // 1 ページ 1 行でも、失敗した行の先のページへ進む
-    const first = await forwardPending(env, { pageSize: 1 });
-    expect(first).toMatchObject({ failed: 1, skipped: 0 });
-    for (const id of good) expect((await inboxOf(id))?.forwarded_at, id).not.toBeNull();
-    expect(await inboxOf(broken)).toMatchObject({
-      forwarded_at: null,
-      attempts: 1,
-      skipped_at: null,
-    });
-
-    for (let i = 2; i < MAX_FORWARD_ATTEMPTS; i++) await forwardPending(env);
-    const last = await forwardPending(env);
-    expect(last).toMatchObject({ failed: 0, skipped: 1 });
-    const row = await inboxOf(broken);
-    expect(row).toMatchObject({ forwarded_at: null, attempts: MAX_FORWARD_ATTEMPTS });
-    expect(row?.skipped_at, "飛ばした印").not.toBeNull();
-    expect(row?.last_error, "失敗の理由").toBeTruthy();
-    expect(await forwardPending(env), "飛ばしたものはもう試さない").toEqual(NO_FORWARD);
-  });
-
-  it("1 回に試す行の数の上限で止め、残りがあることを返す", async () => {
-    const t = Date.now();
-    const ids = [1, 2, 3].map((i) => `limit-${t}-${i}`);
-    await env.DB.batch(
-      ids.map((id, i) =>
-        env.DB.prepare(
-          `INSERT INTO director_inbox (repository, delivery_id, issue, event, received_at)
-           VALUES (?, ?, ?, ?, ?)`,
-        ).bind(
-          env.GITHUB_REPOSITORY,
-          id,
-          2301 + i,
-          JSON.stringify({ type: "ready", at: t }),
-          10 + i,
-        ),
-      ),
-    );
-    expect(await forwardPending(env, { pageSize: 1, maxRows: 2 })).toEqual({
-      forwarded: 2,
-      failed: 0,
-      skipped: 0,
-      more: true,
-    });
-    expect((await inboxOf(ids[2]))?.forwarded_at, "残りは次の回").toBeNull();
-    expect(await forwardPending(env)).toMatchObject({ forwarded: 1, more: false });
+    const result = await f.cron();
+    expect(result).toMatchObject({ status: "ok", issues: 2, swept: 1 });
+    expect(
+      await rows("SELECT status, api_calls, issues, forwarded, forward_failed FROM reconcile_runs"),
+    ).toEqual([{ status: "ok", api_calls: 1, issues: 2, forwarded: 1, forward_failed: 0 }]);
+    await f.settle();
+    expect(f.fire.fired, "渡し直しと突き合わせが同じ Issue でも、起動は 1 回").toBe(1);
   });
 });
 
 describe("毎時の突き合わせの既定の fetch", () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   it("既定の fetch を、this に依らない形で呼ぶ（Workers の fetch は、別の this で呼ぶと Illegal invocation になる）", async () => {
+    const f = await Factory.create("live");
     // workerd のグローバルの fetch は、別の this（オブジェクトのプロパティとして呼ぶなど）で呼ぶと、外へ出る前に
     // 「TypeError: Illegal invocation」を投げる。本物の GitHub に出ないよう、同じ確かめをする偽の fetch に置き換える
     const calls: string[] = [];
@@ -559,16 +479,128 @@ describe("毎時の突き合わせの既定の fetch", () => {
     }
     vi.stubGlobal("fetch", strictFetch);
 
-    const result = await runReconcile(reconcileEnv, Date.now());
-    expect(result.detail).toBeNull();
-    expect(result.status).toBe("ok");
+    const result = await runReconcile(f.workerEnv());
+    expect(result).toMatchObject({ status: "ok", detail: null, apiCalls: 1, issues: 0 });
+    expect(calls.map((c) => new URL(c).pathname)).toEqual([`/repos/${FAKE_REPOSITORY}/issues`]);
+  });
+});
+
+const inboxOf = (deliveryId: string) =>
+  env.DB.prepare(
+    "SELECT forwarded_at, attempts, last_error, skipped_at FROM director_inbox WHERE delivery_id = ?",
+  )
+    .bind(deliveryId)
+    .first<{
+      forwarded_at: number | null;
+      attempts: number;
+      last_error: string | null;
+      skipped_at: number | null;
+    }>();
+
+describe("古い出来事と渡し直し", () => {
+  it("ready の合図を指揮へ渡せず、人が status:ready を外した後で渡し直しても、今の姿で決めるので起動しない", async () => {
+    const f = await Factory.create("live");
+    f.github.labels.set(2101, new Set(GO));
+    f.directorDown = true;
+    const ready = await f.webhook(issueLabel(2101, "status:ready", f.now));
+    expect(ready.status, "指揮へ渡せず 500").toBe(500);
+    f.directorDown = false;
+
+    // 人が status:ready を外した（その Webhook は先に指揮へ届く）
+    await label(f, 2101, ["implement:auto"]);
+    await f.settle();
+
+    expect(await forwardPending(f.workerEnv())).toEqual({ ...NO_FORWARD, forwarded: 1 });
+    expect((await inboxOf(ready.delivery))?.forwarded_at, "渡し直した").not.toBeNull();
+    await f.settle();
+    expect(f.fire.fired, "古い合図で起動しない").toBe(0);
+    expect((await f.planOf(2101))?.run ?? null, "回が無い").toBeNull();
     expect(
-      calls.map((c) => new URL(c).pathname),
-      "Issue の 1 ページと PR の 1 ページと、閉じた Issue をラベルごとに 1 ページ（#97）",
-    ).toEqual([
-      "/repos/example-owner/example-repo/issues",
-      "/repos/example-owner/example-repo/pulls",
-      ...DONE_LABELS.map(() => "/repos/example-owner/example-repo/issues"),
+      await rows("SELECT * FROM director_actions WHERE issue = 2101 AND type = 'fire'"),
+    ).toEqual([]);
+  });
+
+  it("遅れて渡された合図でも、することの記録の時刻（at・processed_at）は見直した時刻", async () => {
+    const f = await Factory.create("live");
+    f.github.labels.set(2401, new Set(GO));
+    f.directorDown = true;
+    const received = f.now;
+    expect((await f.webhook(issueLabel(2401, "status:ready", received))).status).toBe(500);
+    f.directorDown = false;
+
+    await f.advance(HOUR);
+    const forwardedAt = f.now;
+    expect(await forwardPending(f.workerEnv())).toMatchObject({ forwarded: 1 });
+    await f.settle();
+    const [fire] = await rows<{ at: number; processed_at: number }>(
+      "SELECT at, processed_at FROM director_actions WHERE issue = 2401 AND type = 'fire'",
+    );
+    expect(fire.at, "受けた時刻ではない").toBeGreaterThan(received + HOUR - 1);
+    expect(fire.at).toBeGreaterThanOrEqual(forwardedAt);
+    expect(fire.processed_at).toBe(fire.at);
+    expect(f.fire.fired).toBe(1);
+  });
+
+  it("いつも失敗する 1 件があっても後の出来事が渡り、失敗が続いたものは飛ばして記録に残す", async () => {
+    const f = await Factory.create("live");
+    const workerEnv = f.workerEnv();
+    const t = f.now;
+    const broken = `broken-${t}`;
+    const good = [`good-${t}-1`, `good-${t}-2`];
+    for (const issue of [2202, 2203]) f.github.labels.set(issue, new Set(GO));
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO director_inbox (repository, delivery_id, issue, event, received_at) VALUES (?, ?, 2201, '{', ?)",
+      ).bind(FAKE_REPOSITORY, broken, 1),
+      ...good.map((id, i) =>
+        env.DB.prepare(
+          "INSERT INTO director_inbox (repository, delivery_id, issue, event, received_at) VALUES (?, ?, ?, ?, ?)",
+        ).bind(FAKE_REPOSITORY, id, 2202 + i, JSON.stringify({ type: "ready", at: t }), 2 + i),
+      ),
     ]);
+
+    // 1 ページ 1 行でも、失敗した行の先のページへ進む
+    const first = await forwardPending(workerEnv, { pageSize: 1 });
+    expect(first).toMatchObject({ forwarded: 2, failed: 1, skipped: 0 });
+    for (const id of good) expect((await inboxOf(id))?.forwarded_at, id).not.toBeNull();
+    expect(await inboxOf(broken)).toMatchObject({
+      forwarded_at: null,
+      attempts: 1,
+      skipped_at: null,
+    });
+    await f.settle();
+    expect(await planned(f), "渡した合図で見直した").toEqual([2202, 2203]);
+    expect(f.fire.fired, "渡した 2 つを起動した").toBe(2);
+
+    for (let i = 2; i < MAX_FORWARD_ATTEMPTS; i++) await forwardPending(workerEnv);
+    const last = await forwardPending(workerEnv);
+    expect(last).toMatchObject({ failed: 0, skipped: 1 });
+    const row = await inboxOf(broken);
+    expect(row).toMatchObject({ forwarded_at: null, attempts: MAX_FORWARD_ATTEMPTS });
+    expect(row?.skipped_at, "飛ばした印").not.toBeNull();
+    expect(row?.last_error, "失敗の理由").toBeTruthy();
+    expect(await forwardPending(workerEnv), "飛ばしたものはもう試さない").toEqual(NO_FORWARD);
+  });
+
+  it("1 回に試す行の数の上限で止め、残りがあることを返す", async () => {
+    const f = await Factory.create("live");
+    const workerEnv = f.workerEnv();
+    const t = f.now;
+    const ids = [1, 2, 3].map((i) => `limit-${t}-${i}`);
+    await env.DB.batch(
+      ids.map((id, i) =>
+        env.DB.prepare(
+          "INSERT INTO director_inbox (repository, delivery_id, issue, event, received_at) VALUES (?, ?, ?, ?, ?)",
+        ).bind(FAKE_REPOSITORY, id, 2301 + i, JSON.stringify({ type: "ready", at: t }), 10 + i),
+      ),
+    );
+    expect(await forwardPending(workerEnv, { pageSize: 1, maxRows: 2 })).toEqual({
+      forwarded: 2,
+      failed: 0,
+      skipped: 0,
+      more: true,
+    });
+    expect((await inboxOf(ids[2]))?.forwarded_at, "残りは次の回").toBeNull();
+    expect(await forwardPending(workerEnv)).toMatchObject({ forwarded: 1, more: false });
   });
 });

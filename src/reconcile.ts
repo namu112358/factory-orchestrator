@@ -1,40 +1,19 @@
 import {
-  ciConclusion,
-  closeCandidates,
-  DONE_LABELS,
-  doneRelabels,
-  type Finding,
-  type GithubView,
-  isClosedIssue,
-  type IssueView,
-  parseClosedIssues,
+  NET_LIMIT,
+  NET_WINDOW_MS,
   parseIssues,
-  parsePulls,
-  prsNeedingCi,
-  reconcile,
-  reconcileDeliveryId,
-  reconcileEventTime,
   reconcileWindow,
-  relabels,
+  withNet,
+  type IssueView,
 } from "./core/reconcile.ts";
-import { DEFAULT_NAMING, type Naming } from "./core/naming.ts";
 import { issueMetas, type IssueMeta } from "./core/slack.ts";
-import type { IssueState } from "./core/types.ts";
 import { DIRECTOR_NAME } from "./director.ts";
-import { type ForwardResult, forwardDelivery, inboxStatement } from "./forward.ts";
-import { namingOf } from "./naming.ts";
-import { shadowBatch } from "./core/plan-shadow.ts";
-import { MAX_SHADOW_ISSUES, planShadowOn } from "./plan-shadow.ts";
-import { engineOf } from "./core/plan-ledger.ts";
+import type { ForwardResult } from "./forward.ts";
 import { labelFlags } from "./core/labels.ts";
 import { repositoryOf } from "./repository.ts";
 
 /** 開いている Issue を読むページの上限（1 ページ 100 件） */
 export const MAX_ISSUE_PAGES = 5;
-/** 閉じたかを読み直す Issue の数の上限（残りは次の回） */
-export const MAX_CLOSE_CHECKS = 20;
-/** CI の結論を読む PR の数の上限（1 回の突き合わせで API を呼びすぎないため） */
-export const MAX_CI_READS = 10;
 
 const API = "https://api.github.com";
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -43,14 +22,10 @@ const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 export type ReconcileEnv = Omit<Env, "GITHUB_REPOSITORY"> & {
   GITHUB_REPOSITORY?: string;
   GITHUB_READ_TOKEN?: string;
-  /** "1" のときだけ、今の姿を読んで決める形の影を残す（Issue #133。docs/plan-shadow.md） */
-  PLAN_SHADOW?: string;
-  /** "plan" のときは、今の姿を読んで決める形で指揮が決める（Issue #136。docs/plan-engine.md） */
-  DIRECTOR_ENGINE?: string;
 };
 
 /**
- * plan のときの毎時の見直しに積む Issue（開いていて、合図のラベル（refine、または status:ready と implement:auto）か、
+ * 毎時の見直しに積む Issue（開いていて、合図のラベル（refine、または status:ready と implement:auto）か、
  * 係が書くラベル（status:in-progress・needs:*）が付いている）。Issue #136
  */
 export function sweepIssues(issues: readonly IssueView[]): number[] {
@@ -68,6 +43,55 @@ export function sweepIssues(issues: readonly IssueView[]): number[] {
     .map((v) => v.issue);
 }
 
+/** 網の Issue を D1 から読む行数の上限（足すのは core/reconcile.ts の NET_LIMIT まで。超えた分を数えるため、少し多めに読む） */
+const NET_READ_LIMIT = NET_LIMIT * 4;
+
+/**
+ * 網（Issue #202）: 自分のリポジトリで、since 以後に Issue の出来事（捨てた出来事を除く）を受けたのに、その Issue の最後の
+ * 出来事より後の見直しの記録（plan_shadow の engine = plan）が無い Issue。古い出来事の順。読めなければ空（突き合わせは止めない）
+ */
+export async function readNetIssues(
+  db: D1Database,
+  repository: string,
+  since: number,
+): Promise<number[]> {
+  try {
+    const result = await db
+      .prepare(
+        `SELECT e.issue AS issue FROM (
+           SELECT issue, MAX(received_at) AS last FROM github_events
+           WHERE repository = ? AND issue > 0 AND received_at >= ? AND ignored IS NULL
+           GROUP BY issue
+         ) e
+         WHERE NOT EXISTS (
+           SELECT 1 FROM plan_shadow s
+           WHERE s.repository = ? AND s.issue = e.issue AND s.engine = 'plan' AND s.at > e.last
+         )
+         ORDER BY e.last, e.issue LIMIT ?`,
+      )
+      .bind(repository, since, repository, NET_READ_LIMIT)
+      .all<{ issue: number }>();
+    return result.results.map((r) => r.issue);
+  } catch (error) {
+    console.error("突き合わせの網を D1 から読めませんでした", error);
+    return [];
+  }
+}
+
+/** 網の Issue を足した見直しの一覧と、上限で次の回へ回した数の控え（無ければ null） */
+async function sweepWithNet(
+  env: ReconcileEnv,
+  swept: readonly number[],
+  now: number,
+): Promise<{ issues: number[]; note: string | null }> {
+  const net = await readNetIssues(env.DB, repositoryOf(env), now - NET_WINDOW_MS);
+  const merged = withNet(swept, net);
+  if (merged.deferred === 0) return { issues: merged.issues, note: null };
+  const note = `網の Issue のうち ${merged.deferred} 件は上限（${NET_LIMIT} 件）を超えたので次の回へ回しました`;
+  console.warn(note);
+  return { issues: merged.issues, note };
+}
+
 /** GitHub の API が失敗した・上限に当たった（その回を諦める） */
 class GithubApiError extends Error {
   readonly rateLimited: boolean;
@@ -80,22 +104,18 @@ class GithubApiError extends Error {
 
 type RunStatus = "ok" | "skipped" | "failed" | "rate-limited";
 
-/** 1 回の突き合わせの答え（reconcile_runs に書く中身） */
+/**
+ * 1 回の突き合わせの答え（reconcile_runs に書く中身）。issues: 読んだ開いている Issue の数・swept: 見直しに積んだ Issue の数
+ * （台帳の Issue を含む。GitHub を読めなかった回も積む）
+ */
 export type ReconcileResult = {
   status: RunStatus;
   detail: string | null;
   apiCalls: number;
   issues: number | null;
-  prs: number | null;
-  findings: Finding[];
-  /** 旧ラベルを新しいラベルに写す写しを送った Issue（Issue #66。指揮のいちばん新しい写しを書き終えていない Issue は、次の回に） */
-  relabeled?: number[];
-  /** 閉じた Issue に残った番のラベルを外す写しを送った Issue（Issue #97） */
-  doneRelabeled?: number[];
-  /** 開いている Issue の題・担当者・作った人（毎時の人の番のまとめが使う。Issue #71。GitHub を読めた回だけ） */
+  swept?: number;
+  /** 開いている Issue の題・担当者・作った人（毎時の人待ちのまとめが使う。Issue #71。GitHub を読めた回だけ） */
   issueMeta?: IssueMeta[];
-  /** 影（Issue #133）で見直す Issue（PLAN_SHADOW が "1" のときだけ。runReconcileShadow が使う） */
-  shadowIssues?: number[];
 };
 
 /** GitHub の API を読むだけの小さな口。呼んだ回数を数える。fetcher はテストで偽の応答に差し替える */
@@ -150,91 +170,35 @@ async function getList(reader: GithubReader, path: string): Promise<unknown[]> {
 }
 
 /**
- * GitHub の今の姿を読む。一覧が読めない・上限に当たったら例外（読んだ分は使わない）。
- * 閉じたかは、開いている一覧に無い指揮の Issue を 1 件ずつ読み直して確かめる（MAX_CLOSE_CHECKS 件まで）。
- * 1 件が読めない（上限でない失敗）ときは、その Issue を閉じたとしないだけで、回は続ける。
+ * 開いている Issue の一覧を読む（MAX_ISSUE_PAGES ページまで）。読めない・上限に当たったら例外（読んだ分は使わない）。
+ * 同じ一覧から、人待ちのまとめに使う題・担当者・作った人を読む（API を余計に呼ばない。本文は読まない）
  */
-async function readGithub(
-  reader: GithubReader,
-  states: readonly IssueState[],
-  metas: IssueMeta[] = [],
-  naming: Naming = DEFAULT_NAMING,
-): Promise<GithubView> {
-  const issues: GithubView["issues"] = [];
+async function readOpenIssues(reader: GithubReader, metas: IssueMeta[]): Promise<IssueView[]> {
+  const issues: IssueView[] = [];
   for (let page = 1; page <= MAX_ISSUE_PAGES; page++) {
     const json = await getList(reader, `/issues?state=open&per_page=100&page=${page}`);
     issues.push(...parseIssues(json));
-    // 同じ一覧から、人の番のまとめに使う題・担当者・作った人を読む（API を余計に呼ばない。本文は読まない）
     metas.push(...issueMetas(json));
     if (json.length < 100) break;
   }
-  // 開いている PR と、最近閉じた・マージされた PR（更新の新しい順に 100 件）
-  const prs = parsePulls(
-    await getList(reader, "/pulls?state=all&sort=updated&direction=desc&per_page=100"),
-    naming,
-  );
-  for (const pr of prsNeedingCi(states, prs).slice(0, MAX_CI_READS)) {
-    pr.ci = ciConclusion(await reader.get(`/commits/${pr.sha}/check-runs?per_page=100`), naming);
-  }
-  const closed: number[] = [];
-  for (const issue of closeCandidates(states, issues).slice(0, MAX_CLOSE_CHECKS)) {
-    try {
-      if (isClosedIssue(await reader.get(`/issues/${issue}`))) closed.push(issue);
-    } catch (error) {
-      if (!(error instanceof GithubApiError) || error.rateLimited) throw error;
-      console.error("Issue を読み直せませんでした（閉じたとしない）", issue, error.message);
-    }
-  }
-  return { issues, closed, prs };
+  return issues;
 }
 
 /**
- * 閉じた Issue のうち、番のラベル（core/reconcile.ts の DONE_LABELS）が残っているものを読む（Issue #97）。
- * GitHub の一覧の labels は「すべてを持つ」に絞るので、ラベルごとに 1 ページ（100 件）ずつ読む（残りは次の回）。
- * 読めない（上限を含む）ときは、そこまでに読んだ分だけを返す（片付けは急がないので、突き合わせの回は止めない）
- */
-async function readClosedLeftovers(reader: GithubReader): Promise<IssueView[]> {
-  const closed: IssueView[] = [];
-  for (const label of DONE_LABELS) {
-    try {
-      const json = await getList(
-        reader,
-        `/issues?state=closed&labels=${encodeURIComponent(label)}&per_page=100`,
-      );
-      closed.push(...parseClosedIssues(json));
-    } catch (error) {
-      if (!(error instanceof GithubApiError)) throw error;
-      console.error(
-        "閉じた Issue のラベルを読めませんでした（残りは次の回）",
-        label,
-        error.message,
-      );
-      break;
-    }
-  }
-  return closed;
-}
-
-/**
- * 毎時の突き合わせ。GitHub の今の姿（開いている Issue のラベル・PR の draft・CI の結論・マージ）を読み、
- * 指揮の番と突き合わせ（判定は core/reconcile.ts）、直すものは指揮に出来事として渡し、食い違いを D1 に書く。
+ * 毎時の突き合わせ。開いている Issue の一覧を読み、見直しに積む（docs/director.md の「毎時の突き合わせ」）。
+ * 積むのは、開いていて合図のラベルか係が書くラベルがある Issue（sweepIssues）と、直近 1 時間に出来事があったのに見直しの記録が
+ * 無い Issue（網。readNetIssues。Issue #202）と、指揮の台帳に終わっていない回・解いていない
+ * 人待ちがある Issue・前の見直しで係が進めている状態だった Issue（指揮の planSweep）。落ちた Webhook は、ここで拾う。
  * - 秘密の値（GITHUB_READ_TOKEN）かリポジトリの名前（GITHUB_REPOSITORY）が無ければ、GitHub を読まずに飛ばす。
- * - GitHub の API が失敗した・上限に当たったら、その回を諦める（指揮には何も渡さない）。
- * - 開いている Issue に残った旧ラベル（refine:auto・status:blocked-question・status:needs-human）は、新しいラベルに写す
- *   （core/reconcile.ts の relabels。写しは指揮が番号を付けて、GitHub への写しのキューに送る）。
- * - 閉じた Issue に残った番のラベルは外す（core/reconcile.ts の doneRelabels。Issue #97。開いている Issue のラベルには触らない）。
- * - 指揮の状態は GitHub を読んだ後に読む。読んでいる間に指揮が受けた出来事のほうが新しいので、
- *   直す出来事の時刻（reconcileEventTime）を GitHub を読み始めた時刻より前にして、指揮が古い出来事として捨てる。
+ * - 一覧を読めなかった・上限に当たったときも、台帳の Issue と網の Issue は見直しに積む（見直しは 1 本ずつ読む）。
  */
 export async function runReconcile(
   env: ReconcileEnv,
-  scheduledTime: number,
   fetcher: typeof fetch = (input, init) => fetch(input, init),
 ): Promise<ReconcileResult> {
-  const window = reconcileWindow(scheduledTime);
   const token = env.GITHUB_READ_TOKEN;
   const repository = env.GITHUB_REPOSITORY;
-  const base = { apiCalls: 0, issues: null, prs: null, findings: [] };
+  const base = { apiCalls: 0, issues: null };
   if (!token) return { ...base, status: "skipped", detail: "GITHUB_READ_TOKEN がありません" };
   if (!repository || !REPOSITORY.test(repository)) {
     return {
@@ -243,132 +207,41 @@ export async function runReconcile(
       detail: "GITHUB_REPOSITORY が owner/name の形ではありません",
     };
   }
-
-  // 受け箱・指揮は DB と DIRECTOR だけを使う（GITHUB_REPOSITORY の型の違いは関わらない）
-  const workerEnv = env as unknown as Env;
   const director = env.DIRECTOR.getByName(DIRECTOR_NAME);
   const reader = new GithubReader(token, repository, fetcher);
-  const readStartedAt = Date.now();
-  let view: GithubView;
   const issueMeta: IssueMeta[] = [];
-  const plan = engineOf(env.DIRECTOR_ENGINE) === "plan";
+  let issues: IssueView[];
   try {
-    view = await readGithub(reader, await director.snapshot(), issueMeta, namingOf(env));
+    issues = await readOpenIssues(reader, issueMeta);
   } catch (error) {
     if (!(error instanceof GithubApiError)) throw error;
-    // plan: 一覧を読めなくても、台帳に終わっていない回・人待ちがある Issue は見直す（1 本ずつ読む）
-    if (plan) await director.planSweep([]);
+    // 一覧を読めなくても、網の Issue は積む（Issue #202）
+    const net = await sweepWithNet(env, [], Date.now());
+    const swept = await director.planSweep(net.issues);
     return {
       ...base,
       apiCalls: reader.calls,
       status: error.rateLimited ? "rate-limited" : "failed",
-      detail: error.message,
+      detail: net.note === null ? error.message : `${error.message}。${net.note}`,
+      swept,
     };
   }
-
-  if (plan) {
-    // plan: 今の決まりの突き合わせ（番を直す出来事・旧ラベル・閉じた Issue のラベル）はせず、見直しに積む（Issue #136）。
-    // 落ちた Webhook は、ここで拾う。開いている Issue の題・担当者は、毎時のまとめのために返す
-    await director.planSweep(sweepIssues(view.issues));
-    return {
-      status: "ok",
-      detail: null,
-      apiCalls: reader.calls,
-      issues: view.issues.length,
-      prs: view.prs.length,
-      findings: [],
-      relabeled: [],
-      doneRelabeled: [],
-      issueMeta,
-      shadowIssues: [],
-    };
-  }
-
-  const closedLeftovers = await readClosedLeftovers(reader);
-
-  const states = await director.snapshot();
-  // 指揮のいちばん新しいラベルの写しを書き終えた Issue と、その時刻（着手したことのある Issue の status:ready の付け直しを見分ける）
-  const labelStatus = await director.labelStatus();
-  const settled = new Map(
-    labelStatus
-      .filter((l) => l.writtenSeq === l.seq && l.writtenAt !== null)
-      .map((l) => [l.issue, l.writtenAt as number] as const),
-  );
-  // 指揮のいちばん新しい写しが待ちのラベル（status:ready か refine）の Issue と、書き終えた時刻（まだなら null）
-  const ownReady = new Map(
-    labelStatus
-      .filter((l) => l.ready)
-      .map((l) => [l.issue, l.writtenSeq === l.seq ? l.writtenAt : null] as const),
-  );
-  const findings = reconcile(states, view, reconcileEventTime(readStartedAt), settled, ownReady);
-  for (const finding of findings) {
-    if (finding.kind !== "fix" || finding.event === null) continue;
-    const deliveryId = reconcileDeliveryId(window, finding);
-    // ふだんの出来事と同じ口: 受け箱に入れてから指揮へ渡す。渡せなければ受け箱に残り、次の回に渡し直す
-    await inboxStatement(
-      workerEnv,
-      deliveryId,
-      { issue: finding.issue, event: finding.event },
-      Date.now(),
-    ).run();
-    try {
-      await forwardDelivery(workerEnv, deliveryId);
-    } catch (error) {
-      console.error("突き合わせの出来事を指揮へ渡せませんでした", deliveryId, error);
-    }
-  }
-  // 開いている Issue に残った旧ラベルを、新しいラベルに写す（係は新しいラベルだけを書く。Issue #66）
-  const relabelRequests = relabels(states, view.issues);
-  const relabeled = relabelRequests.length > 0 ? await director.relabel(relabelRequests) : [];
-  // 閉じた Issue に残った番のラベルを外す（Issue #97）
-  const doneRequests = doneRelabels(states, closedLeftovers);
-  const doneRelabeled =
-    doneRequests.length > 0 ? await director.relabel(doneRequests, "done-labels") : [];
-  // 今の姿を読んで決める形の影（Issue #133）で見直す Issue（影は、この回の記録を D1 に書いた後に流す。runReconcileShadow）
-  const shadowIssues = planShadowOn(env)
-    ? shadowBatch(
-        [
-          ...view.issues.map((v) => v.issue),
-          ...states.filter((s) => s.turn !== "done").map((s) => s.issue),
-        ],
-        Math.floor(window / 3_600_000),
-        MAX_SHADOW_ISSUES,
-      )
-    : [];
+  const net = await sweepWithNet(env, sweepIssues(issues), Date.now());
+  const swept = await director.planSweep(net.issues);
   return {
     status: "ok",
-    detail: null,
+    detail: net.note,
     apiCalls: reader.calls,
-    issues: view.issues.length,
-    prs: view.prs.length,
-    findings,
-    relabeled,
-    doneRelabeled,
+    issues: issues.length,
+    swept,
     issueMeta,
-    shadowIssues,
   };
 }
 
 /**
- * 今の姿を読んで決める形の影（Issue #133。docs/plan-shadow.md）を、毎時の突き合わせの後に流す。突き合わせの記録
- * （recordReconcile）を先に済ませてから呼ぶ。PLAN_SHADOW が無い・突き合わせが GitHub を読めなかったときは何もしない。
- * 書いた行の数を返す（失敗しても例外にしない）
+ * 1 回の突き合わせ（と渡し直し）の記録を D1 の reconcile_runs に書く。前の決まりの列（prs・fixes・records）は書かない
+ * （prs は NULL、fixes・records は 0。reconcile_fixes にも書かない。列と表は残す）
  */
-export async function runReconcileShadow(
-  env: ReconcileEnv,
-  result: ReconcileResult,
-): Promise<number> {
-  const issues = result.shadowIssues ?? [];
-  if (!planShadowOn(env) || issues.length === 0) return 0;
-  try {
-    return await env.DIRECTOR.getByName(DIRECTOR_NAME).planShadow(issues, "reconcile");
-  } catch (error) {
-    console.error("影の見直しができませんでした", error);
-    return 0;
-  }
-}
-
-/** 1 回の突き合わせ（と渡し直し）の記録を D1 に書く。食い違いの無い Issue には書かない */
 export async function recordReconcile(
   env: Env,
   scheduledTime: number,
@@ -379,14 +252,13 @@ export async function recordReconcile(
   const window = reconcileWindow(scheduledTime);
   const runId = crypto.randomUUID();
   const now = Date.now();
-  const fixes = result.findings.filter((f) => f.kind === "fix").length;
-  const statements = [
-    env.DB.prepare(
-      `INSERT INTO reconcile_runs
+  await env.DB.prepare(
+    `INSERT INTO reconcile_runs
          (id, window_at, started_at, finished_at, status, detail, api_calls, issues, prs,
           fixes, records, forwarded, forward_failed, forward_skipped, repository)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 0, ?, ?, ?, ?)`,
+  )
+    .bind(
       runId,
       window,
       startedAt,
@@ -395,34 +267,11 @@ export async function recordReconcile(
       result.detail,
       result.apiCalls,
       result.issues,
-      result.prs,
-      fixes,
-      result.findings.length - fixes,
       forward.forwarded,
       forward.failed,
       forward.skipped,
       repositoryOf(env),
-    ),
-    ...result.findings.map((f) =>
-      env.DB.prepare(
-        `INSERT INTO reconcile_fixes
-           (id, run_id, issue, kind, from_turn, to_turn, reason, event, at, repository)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO NOTHING`,
-      ).bind(
-        reconcileDeliveryId(window, f),
-        runId,
-        f.issue,
-        f.kind,
-        f.from,
-        f.to,
-        f.reason,
-        f.event === null ? null : JSON.stringify(f.event),
-        now,
-        repositoryOf(env),
-      ),
-    ),
-  ];
-  await env.DB.batch(statements);
+    )
+    .run();
   return runId;
 }

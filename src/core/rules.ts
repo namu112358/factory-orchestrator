@@ -22,15 +22,9 @@ const HOUR_MS = 60 * MINUTE_MS;
  * いちばん長い間は中央値 160 分・最大 764 分、最初のレビューまでは中央値 5 分・最大 182 分だった。前の 30 分では、ふつうに
  * 待っている PR を起こし直し、2 回（1 時間）で人の番にしていた。4 時間なら、最初のレビューの最大（約 3 時間）を 1 回で待て、
  * 2 回（8 時間）は、何も起きない間の中央値（160 分）の 3 倍になる。最大（約 13 時間）の PR は、2 回めで人の番になりうるが、
- * 頭の commit でチェックが両方通れば、係が Approve 待ちに戻す（deadline.ts・turn.ts）
+ * 頭の commit でチェックが両方通れば、係が人待ちを解いて Approve 待ちに進める（core/plan.ts）
  */
 export const OUTSIDE_DEADLINE_MS = 4 * HOUR_MS;
-
-/**
- * 前の決まり（#51 より前）の直し待ち（人の番で期限のある行）が、直されないまま needs:help を写すまでの長さ。
- * 今の決まりは直し待ちを作らない（指摘は AI の番の直し fix にする）。前から台帳にある行のためだけに残す
- */
-export const FIX_DEADLINE_MS = 30 * MINUTE_MS;
 
 /**
  * Approve 待ち（PR の頭の commit で CI と Pullfrog の合否が通り、Ready にした後）が、動かないまま担当者に DM を 1 回送るまでの長さ
@@ -38,6 +32,12 @@ export const FIX_DEADLINE_MS = 30 * MINUTE_MS;
  * マージ待ちの期限 60 分では、ほぼすべての PR が人の番になっていた）。人が忘れていないかを、Approve 待ちに入るごとに 1 回だけ知らせる
  */
 export const APPROVAL_REMIND_MS = 24 * HOUR_MS;
+
+/**
+ * 理由のある人待ちが続いたとき、持ち主に Slack の DM をもう一度だけ送るまでの長さ（Issue #197）。暦の 24 時間（土日も数える）。
+ * 人待ちに入るごとに 1 回だけ。その後は毎時のまとめだけ
+ */
+export const HUMAN_REMIND_MS = 24 * HOUR_MS;
 
 /** 1 つの PR で起動する直し（fix）の回数の上限。これだけ直しても、また失敗したら人の番にして needs:help を写す */
 export const MAX_FIXES = 3;
@@ -107,6 +107,15 @@ export const PULLFROG_APP_SLUG = "pullfrog";
  * これは既定で、環境変数 ROUTINE_PR_AUTHOR で替えられる（core/naming.ts。docs/naming.md）
  */
 export const ROUTINE_PR_AUTHOR = "namu112358";
+
+/**
+ * マージの列のチェックの名前（Mergify が PR の頭の commit に付ける。Issue #270）と、「列のテストで落ちて外れた」と読む題
+ * （チェックの `output.title` の頭）。どちらも既定で、環境変数 MERGE_QUEUE_CHECK・MERGE_QUEUE_FAILED_TITLES で替えられる
+ * （core/naming.ts。docs/naming.md）。待っているだけ（「Waiting for queue conditions to match」）・人が外した
+ * （「Dequeued — pull request dequeued」）・条件が外れた（「Dequeued — queue conditions no longer match」）は、落ちたと読まない
+ */
+export const MERGE_QUEUE_CHECK = "Mergify Merge Queue";
+export const MERGE_QUEUE_FAILED_TITLES: readonly string[] = ["Dequeued — checks failed"];
 
 /** Pullfrog のレビューの書き手の login。この書き手の「変更を求める」レビューは、書き込みの権限の有無にかかわらず数える */
 export const PULLFROG_REVIEWER = "pullfrog[bot]";
