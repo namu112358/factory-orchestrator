@@ -479,6 +479,8 @@ export class Director extends DurableObject<Env> {
   private shadowing: Promise<void> = Promise.resolve();
   /** 今の姿を読んで決める形（Issue #136。DIRECTOR_ENGINE が "plan" のときだけ使う） */
   private readonly planner: PlanEngine;
+  /** 決め方を切り替えた直後（アラームを掛け直す） */
+  private switched = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -719,13 +721,19 @@ export class Director extends DurableObject<Env> {
       if (engine === "plan") this.planner.enterPlan(this.now());
       else if (last === "plan") this.planner.leavePlan();
       this.planner.noteEngine(engine);
+      this.switched = true;
     }
     return engine;
   }
 
-  /** plan のときか（トランザクションを開いて確かめる） */
+  /** plan のときか（トランザクションを開いて確かめる）。切り替えた直後なら、アラームを掛け直す（見直しを流すため） */
   private planning(): boolean {
-    return this.ctx.storage.transactionSync(() => this.engine() === "plan");
+    const plan = this.ctx.storage.transactionSync(() => this.engine() === "plan");
+    if (this.switched) {
+      this.switched = false;
+      this.ctx.waitUntil(this.scheduleAlarm(this.now(), false));
+    }
+    return plan;
   }
 
   /**

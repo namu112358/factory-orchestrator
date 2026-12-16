@@ -9,7 +9,7 @@
  */
 import type { FireRequest, LabelSync, ReadyRequest } from "./core/dispatch.ts";
 import { LABELS } from "./core/labels.ts";
-import { WRITTEN_LABELS } from "./core/rules.ts";
+import { MAX_FIRE_WAIT_MS, START_DEADLINE_MS, WRITTEN_LABELS } from "./core/rules.ts";
 import type { Observed } from "./core/observe.ts";
 import type { OwnerAnswer } from "./core/owner.ts";
 import { combineOwner } from "./core/owner.ts";
@@ -356,7 +356,18 @@ export class PlanEngine {
     if (found) return found;
     const rows = this.host.directorRows(issue);
     const state = rows.state;
-    const ledger = state === null ? emptyLedger(issue) : ledgerOf(rows);
+    const imported = state === null ? emptyLedger(issue) : ledgerOf(rows);
+    // 今の人待ちの行に、入ったときの回を持たせる（今の決まりの台帳は持たない。持たないと、人が解いた後に、同じ回の終わり方から
+    // plan が同じ人待ちを出し直す）。回の終わり方から入った理由だけ
+    const byRun = new Set<WaitReason>(["answer", "routine-failed", "expired", "fire-failed"]);
+    const ledger: Ledger = {
+      ...imported,
+      waits: imported.waits.map((w) =>
+        w.run === null && byRun.has(w.reason) && (state?.run ?? 0) > 0
+          ? { ...w, run: state?.run ?? null }
+          : w,
+      ),
+    };
     const turn: Turn = state?.turn ?? "human";
     this.sql.exec(
       `INSERT INTO plan_issues (issue, closed_at, run_floor, turn, waiting_since, passed)
@@ -494,8 +505,9 @@ export class PlanEngine {
   }
 
   /**
-   * 毎時の突き合わせ: 台帳に終わっていない回・解いていない人待ちがある Issue と、渡された Issue（開いていて合図のラベルがある）を、
-   * 急がない見直しに積む。積んだ数を返す
+   * 毎時の突き合わせ: 台帳に終わっていない回・解いていない人待ちがある Issue、前の見直しで係が進めている状態（終わり・人が
+   * 進めている、のほか。レビュー待ち・Approve 待ちなど。マージ・閉じたの Webhook が落ちても拾う）だった Issue と、渡された Issue
+   * （開いていて合図のラベルがある）を、急がない見直しに積む。積んだ数を返す
    */
   sweep(issues: readonly number[], now: number): number {
     const open = this.sql
@@ -503,7 +515,8 @@ export class PlanEngine {
         `SELECT DISTINCT r.issue FROM plan_runs r JOIN plan_issues i ON i.issue = r.issue
          WHERE r.end IS NULL AND r.requested_at > COALESCE(i.closed_at, -1)
          UNION SELECT DISTINCT w.issue FROM plan_waits w JOIN plan_issues i ON i.issue = w.issue
-         WHERE w.released_at IS NULL AND w.since > COALESCE(i.closed_at, -1)`,
+         WHERE w.released_at IS NULL AND w.since > COALESCE(i.closed_at, -1)
+         UNION SELECT issue FROM plan_issues WHERE phase NOT IN ('done', 'human-driven')`,
       )
       .toArray()
       .map((r) => r.issue);
@@ -754,8 +767,9 @@ export class PlanEngine {
       modeAdd,
       issue,
     );
-    // 次に見直す時刻（期限）
+    // 次に見直す時刻（期限）。起動を頼んだら、起動を待つ上限で見直す（起動できたら、取るまでの期限に早める）
     if (p.nextAt !== null) this.signal(issue, "deadline", true, now, p.nextAt);
+    if (fire) this.signal(issue, "deadline", true, now, now + MAX_FIRE_WAIT_MS);
     // 枠が空いたら、待ちの Issue を見直す（関門を回す）
     if (occupies(head.turn, head.passed === 1) && !occupies(turn, passed)) {
       const waitingIssues = this.sql
@@ -871,6 +885,8 @@ export class PlanEngine {
   /** 起動した（/fire が受けた） */
   fired(r: FireRequest, at: number): void {
     this.update(r.issue, (l) => fired(l, r.run, r.job, at));
+    // 取るまでの期限で見直す（取らなければ、plan が出し直す）
+    this.signal(r.issue, "fired", true, at, at + START_DEADLINE_MS);
   }
 
   /** 起動をあきらめた: 回を起動の失敗で終え、見直す（plan が人待ちを決める）。終えたら true */
