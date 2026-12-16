@@ -18,7 +18,6 @@ import {
 import { handleState } from "../../src/state.ts";
 import {
   clearRecords,
-  count,
   Factory,
   MIN,
   PLAN_COALESCE_MS,
@@ -206,7 +205,7 @@ describe("B. 他人が番を動かせない", () => {
     await f.settle();
     expect(await f.planOf(6201)).toMatchObject({ phase: "implementing", turn: "ai", run: 1 });
     expect(
-      await rows("SELECT 1 FROM director_inbox WHERE issue = 6201"),
+      f.received.filter((d) => d.issue === 6201),
       "fork の PR の出来事は、この Issue の出来事にしない",
     ).toHaveLength(1);
   });
@@ -214,10 +213,9 @@ describe("B. 他人が番を動かせない", () => {
   it("レビュー待ちで、fork の PR のチェックの失敗・外の人のレビュー・古い commit へのレビューでは、直す仕事を起動しない", async () => {
     const f = await Factory.create("live");
     await opened(f, 6202);
-    const inbox = () =>
-      count(
-        "SELECT COUNT(*) AS n FROM director_inbox WHERE issue = 6202 AND delivery_id LIKE 'delivery-%'",
-      );
+    // 指揮に渡した、この Issue の出来事（受け口が渡したもの）
+    const inbox = async () =>
+      f.received.filter((d) => d.issue === 6202 && d.deliveryId.startsWith("delivery-")).length;
     const before = await inbox();
 
     await f.advance(MIN);
@@ -248,7 +246,7 @@ describe("B. 他人が番を動かせない", () => {
     await f.settle();
     expect(await f.planOf(6202)).toMatchObject({ phase: "review-wait", run: null });
     expect(fires(f, 6202)).toHaveLength(1);
-    expect(await inbox(), "数えない出来事は受け箱に入れない").toBe(before);
+    expect(await inbox(), "数えない出来事は、この Issue の出来事として渡さない").toBe(before);
 
     // 書き込みの権限のある人の SHA1 へのレビューの後で、頭が SHA2 に進んだ（古い commit へのレビュー）
     const old = changesRequested(f, 6202, f.now, { commit: SHA1, head: SHA2 });

@@ -1,7 +1,7 @@
 import { handleBoard } from "./board.ts";
 import { queueKind } from "./core/queues.ts";
 import { handleFireBatch, handleGithubSyncBatch } from "./dispatch.ts";
-import { forwardPending } from "./forward.ts";
+import { forwardPendingSafely } from "./forward.ts";
 import { handleGithub, handleSignal } from "./ingest.ts";
 import { handleOtlpLogs, handleOtlpMetrics, handleOtlpTraces } from "./otlp.ts";
 import { recordReconcile, runReconcile } from "./reconcile.ts";
@@ -61,7 +61,8 @@ export default {
    */
   async scheduled(controller, env): Promise<void> {
     const startedAt = Date.now();
-    const forward = await forwardPending(env);
+    // 渡し直しが落ちても（受け箱を読めないなど）、突き合わせは続ける（Issue #249）
+    const forward = await forwardPendingSafely(env);
     const result = await runReconcile(env);
     if (result.status !== "ok")
       console.error("突き合わせをしませんでした", result.status, result.detail);
@@ -73,7 +74,12 @@ export default {
     } catch (error) {
       console.error("人待ちのまとめを出せませんでした", error);
     }
-    await recordReconcile(env, controller.scheduledTime, startedAt, result, forward);
+    try {
+      await recordReconcile(env, controller.scheduledTime, startedAt, result, forward);
+    } catch (error) {
+      // D1 に書けなくても、突き合わせ（見直しに積む）は済んでいる。記録は落とす（Issue #249）
+      console.error("突き合わせの記録を D1 に書けませんでした", error);
+    }
   },
 
   /**

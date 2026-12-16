@@ -16,7 +16,7 @@ Issue ごとに、だれの Routine に頼むかを決めます。上から順�
 
 - 係が自分で付けた札（リファインメントの完了で書く `implement:auto`）も、指揮は係の書き込みと見分けないので、その Webhook の送り手（書き込みのトークンのアカウント）を札を付けた人として覚えます（前の決まりは、こだまとして受け流していました。Issue #154 で消した）。書き込みのトークンのアカウントが人のアカウントなら、その人の Routine で実装を起動します。
 - bot（ログイン名が `[bot]` で終わるアカウント）は、持ち主にしません。
-- 読むのは Webhook の Issue の出来事の送り手（`sender`）・担当者（`issue.assignees`）・作った人（`issue.user`）だけです。受け箱（`director_inbox.people`）を通って指揮に届き、指揮が台帳（`issue_owners`）に覚えます。番の出来事にならない Issue の出来事（担当者を替えただけなど）は、次の番の出来事のときに読みます。
+- 読むのは Webhook の Issue の出来事の送り手（`sender`）・担当者（`issue.assignees`）・作った人（`issue.user`）だけです。出来事と一緒に指揮に届き（指揮に届かなければ受け箱 `director_inbox.people` を通る）、指揮が台帳（`issue_owners`）に覚えます。番の出来事にならない Issue の出来事（担当者を替えただけなど）は、次の番の出来事のときに読みます。
 - 回を起動するとき（関門を通った・直しを起動した・期限切れで出し直した）に、その時の持ち主を「その回の持ち主」として決めます。D1 の `director_actions.owner`（起動の依頼）と `runs.owner`（回）にも残します（人ごとの集計に使う。`queries/rebuild-run-owners.sql` で作り直せる）。
 
 ## 人ごとの枠
@@ -97,6 +97,19 @@ Routine の起動の API は、1 つの口で 1 時間に約 30 回までです�
 | `FIRE_LIMIT_WINDOW_MINUTES` | 数える時間の幅（分。1〜1440）                                                                                                                                             | 60   |
 | `FIRE_HOLD_REFINE_AT`       | 残りがこの回数以下ならリファインメントを待たせる（上限未満）                                                                                                              | 10   |
 | `FIRE_HOLD_IMPLEMENT_AT`    | 残りがこの回数以下なら実装も待たせる（上限未満で、`FIRE_HOLD_REFINE_AT` 以下。大きければ 2 つとも既定。置いていなければ、既定の 4 と `FIRE_HOLD_REFINE_AT` の小さいほう） | 4    |
+
+### 上限（429）で待っている間を見る（Issue #201）
+
+上限（429）で起動を待っている口と Issue を、`GET /state` と D1 の問い合わせで見られます。どちらも読むだけです（`GET /state` は指揮の SQLite に書き込みません。過ぎた口の覚え（`fire_ports` の行）も、`/state` では消しません）。
+
+- `GET /state` の `ports`（`plan` と並ぶ）: 今 429 で待っている口ごとに `{ port, limitedUntil }` が出ます。`port` は D1 の `routine_fire_attempts.port` と同じ口の名前（`default`・`default#2`・`login:<ログイン名>/refine#2` など）で、突き合わせられます。`limitedUntil` は、その口を呼ばずに待つ終わりの時刻（UNIX 時刻のミリ秒）です。時刻を過ぎた口は出ません。口の URL・起動の ID（URL の中のもの）・トークンは出ません（ログイン名は出ます）。
+- `GET /state` の `plan` の各行の `fireWait`: その Issue の今の回の起動が、上限で待たされている間だけ `{ until, port }` が入ります。`until` は起動の依頼を受け直す時刻（UNIX 時刻のミリ秒）です。`port` は待たせた口が 1 つに決まるならその口の名前、決まらなければ `null` です（試す口がどれも 429 で待っていて、いちばん早く空く時刻まで待たせたとき・口を知らない古い受け手の 429 のとき）。起動中の借り（`FIRE_LEASE_MS`）の間・待っていない・`until` を過ぎた後は `null` です。
+  - 指揮は、起動の依頼の行（`fires`）に上限の印（`rate_limited`・`wait_port`）を持ちます。借りの終わり（`lease_until`）は起動中の借りにも使うので、印で見分けます。印を立てるのは、どの口も上限で待っていて依頼を遅らせたとき（`beginFire` で口を選べなかった・`fireResult` で 429 の後に次の口が無かった）です。借りを取った・起動した・あきらめた・5xx の間を空ける・すぐ次の口に移るときは下ろします。
+  - 起動の回数を数えて絞った待ち（上の Issue #238。待ちの番 `waiting`）は、起動の依頼の前なので `fireWait` には出ません。`firePorts` の `holding` で見ます。
+- D1 の問い合わせ `queries/fire-rate-limits.sql`: 日ごと（UTC）・口ごとに、429 を受けた回数（`rate_limited`）と、`retry_after_seconds` の合計（`wait_seconds`）を出します。
+  - `wait_seconds` は、上限の答え（Retry-After）が示した待つ長さの合計で、実際に待った長さの目安です（別の口がすぐ空いて待たなかった分・同じ口で重なって待った分も、そのまま足します）。
+  - `retry_after_seconds` が NULL の行は、回数には数え、合計からは外します（まとまりの全部が NULL なら `wait_seconds` も NULL）。`port` が NULL の古い行（口を知る前の受け手が書いた行）は、1 つのまとまり（`port` が NULL）として出ます。
+  - 1 時間ごとの呼んだ数と残りの回数は、別の問い合わせ `queries/fire-rate-limit.sql`（Issue #186）で見ます。
 
 ### 口を登録する手順（人の作業）
 

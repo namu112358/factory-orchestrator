@@ -8,7 +8,9 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MAX_FIRE_FAILURES } from "../../src/core/dispatch.ts";
+import { FIRE_LEASE_MS } from "../../src/director.ts";
 import { portBookOf, portVarsOf } from "../../src/ports.ts";
+import { handleState } from "../../src/state.ts";
 import { clearRecords, count, Factory, rows } from "./support/factory.ts";
 import { FakeFire } from "./support/fake-fire.ts";
 
@@ -360,5 +362,147 @@ describe("口ごとの失敗の後始末", () => {
     expect(await tries()).toBe(0);
     expect(p1.calls).toHaveLength(1);
     expect(p2.calls).toHaveLength(0);
+  });
+});
+
+describe("GET /state の上限（429）の待ち（Issue #201）", () => {
+  type FireWait = { until: number; port: string | null } | null;
+  type StateBody = {
+    plan: { issue: number; run: number | null; fireWait: FireWait }[];
+    ports: { port: string; limitedUntil: number }[];
+  };
+
+  /** GET /state の答え（本文の文字列と、読んだ値） */
+  async function state(f: Factory): Promise<{ text: string; body: StateBody }> {
+    const response = await handleState(
+      new Request("https://worker.example/state", {
+        headers: { authorization: `Bearer ${env.STATE_READ_KEY}` },
+      }),
+      f.workerEnv(),
+    );
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    return { text, body: JSON.parse(text) as StateBody };
+  }
+
+  const fireWaitOf = (body: StateBody, issue: number) =>
+    body.plan.find((row) => row.issue === issue)?.fireWait;
+
+  /** 指揮の SQLite の行（口の待ちと、起動の依頼の借りの終わり） */
+  const director = (f: Factory) =>
+    runInDurableObject(f.stub, (_instance, s) => ({
+      ports: s.storage.sql
+        .exec<{ port: string; limited_until: number }>(
+          "SELECT port, limited_until FROM fire_ports ORDER BY port",
+        )
+        .toArray(),
+      fires: s.storage.sql
+        .exec<{ issue: number; lease_until: number | null }>(
+          "SELECT issue, lease_until FROM fires WHERE status = 'pending' ORDER BY issue",
+        )
+        .toArray(),
+    }));
+
+  /** 口の URL・トークン・起動の ID が答えに無い */
+  const expectNoSecrets = (text: string) => {
+    for (const secret of [
+      URL_DEFAULT,
+      URL_1,
+      URL_2,
+      URL_3,
+      "fire.invalid",
+      "fire-1.invalid",
+      "trig_",
+      "test-token",
+      "Bearer",
+    ]) {
+      expect(text, `答えに ${secret} が無い`).not.toContain(secret);
+    }
+  };
+
+  it("429 の後、口の名前と limitedUntil・Issue の fireWait が出る。時刻が過ぎると消え、/state を読んでも fire_ports の行は消えない", async () => {
+    const f = await Factory.create("live");
+    f.fire.mode = "rate-limited";
+    f.fire.retryAfterSeconds = 600;
+    // 2 つの Issue の起動の依頼が、同じ口へ同時に積まれる
+    await start(f, 13001, "dev-a");
+    await start(f, 13002, "dev-a");
+    await f.settle();
+    // 先に呼んだ依頼が 429 を受け（fireResult が待たせた）、後の依頼は呼ばずに口の待ちで待つ（beginFire が待たせた）
+    expect(f.fire.calls).toHaveLength(1);
+
+    const before = await director(f);
+    expect(before.ports).toHaveLength(1);
+    const until = before.ports[0]?.limited_until ?? 0;
+    expect(until).toBeGreaterThan(Date.now());
+    expect(before.fires).toEqual([
+      { issue: 13001, lease_until: until },
+      { issue: 13002, lease_until: until },
+    ]);
+
+    const first = await state(f);
+    expect(first.body.ports).toEqual([{ port: "default", limitedUntil: until }]);
+    expect(fireWaitOf(first.body, 13001)).toEqual({ until, port: "default" });
+    expect(fireWaitOf(first.body, 13002)).toEqual({ until, port: "default" });
+    expectNoSecrets(first.text);
+
+    // 時刻が過ぎると出ない（受け手には渡さず、時刻だけを進める）。/state は fire_ports の行を消さない
+    vi.setSystemTime(until);
+    const after = await state(f);
+    expect(after.body.ports).toEqual([]);
+    expect(fireWaitOf(after.body, 13001)).toBeNull();
+    expect(fireWaitOf(after.body, 13002)).toBeNull();
+    expect((await director(f)).ports).toEqual(before.ports);
+  });
+
+  it("起動中の借り（FIRE_LEASE_MS）の間・起動した後は、fireWait が null", async () => {
+    const f = await Factory.create("live");
+    f.fire.mode = "rate-limited";
+    f.fire.retryAfterSeconds = 300;
+    await start(f, 13011, "dev-a");
+    await f.settle();
+    const until = (await director(f)).ports[0]?.limited_until ?? 0;
+    expect(fireWaitOf((await state(f)).body, 13011)).toEqual({ until, port: "default" });
+
+    // 待ちが過ぎた後に依頼を受け直すと、起動中の借りを取る（上限の印は下りる）
+    vi.setSystemTime(until);
+    const begin = await f.stub.beginFire({ issue: 13011, run: 1, job: "implement" });
+    expect(begin).toMatchObject({ go: true, port: "default" });
+    expect((await director(f)).fires).toEqual([
+      { issue: 13011, lease_until: until + FIRE_LEASE_MS },
+    ]);
+    const leased = await state(f);
+    expect(fireWaitOf(leased.body, 13011)).toBeNull();
+
+    // 起動した後も null
+    f.fire.mode = "ok";
+    await f.advance(FIRE_LEASE_MS);
+    await f.pump();
+    expect(await f.planOf(13011)).toMatchObject({ turn: "ai", run: 1 });
+    expect(fireWaitOf((await state(f)).body, 13011)).toBeNull();
+  });
+
+  it("どの口も 429 なら、ports に全部の口が出て、fireWait の口は決まらず null（いちばん早く空く時刻まで待つ）", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = { ...THREE };
+    const p1 = new FakeFire("rate-limited", { retryAfterSeconds: 900 });
+    const p2 = new FakeFire("rate-limited", { retryAfterSeconds: 120 });
+    const p3 = new FakeFire("rate-limited", { retryAfterSeconds: 600 });
+    ports(f, [URL_1, p1], [URL_2, p2], [URL_3, p3]);
+    await start(f, 13021, "dev-a");
+    await f.settle();
+    const rowsNow = await director(f);
+    const limited = new Map(rowsNow.ports.map((r) => [r.port, r.limited_until]));
+    const { text, body } = await state(f);
+    expect(body.ports.map((p) => p.port)).toEqual([
+      "login:dev-a",
+      "login:dev-a#2",
+      "login:dev-a#3",
+    ]);
+    for (const p of body.ports) expect(p.limitedUntil).toBe(limited.get(p.port));
+    const earliest = Math.min(...limited.values());
+    expect(fireWaitOf(body, 13021)).toEqual({ until: earliest, port: null });
+    expect(rowsNow.fires).toEqual([{ issue: 13021, lease_until: earliest }]);
+    expectNoSecrets(text);
   });
 });

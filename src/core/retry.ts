@@ -12,3 +12,17 @@ export function afterForwardFailure(attempts: number): { attempts: number; skip:
   const next = attempts + 1;
   return { attempts: next, skip: next >= MAX_FORWARD_ATTEMPTS };
 }
+
+/** 指揮の送り待ちの先頭の記録が、D1 の一時的でない誤りで、この回数だけ続けて落ちたら、別の表へ移して先へ進む（Issue #249） */
+export const D1_DEAD_AFTER = 5;
+
+/**
+ * D1 の誤りが、同じ記録を何度書いても落ちるもの（制約に合わない・表や列が無い・文の誤り・値の型や数が合わない）か。
+ * ここに無い誤り（1 日の書き込みの上限・つながらない・時間切れ・混んでいる・知らない言い回し）は、待てば通るとみなし、
+ * 記録を別の表へ移さない（Issue #249。知らない一時的な誤りで、記録を移してしまわないため）
+ */
+export function isPermanentD1Error(message: string): boolean {
+  return /SQLITE_CONSTRAINT|constraint failed|no such (table|column)|has no column named|syntax error|SQLITE_MISMATCH|datatype mismatch|too many SQL variables|SQLITE_RANGE/i.test(
+    message,
+  );
+}
