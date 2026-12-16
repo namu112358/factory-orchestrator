@@ -17,7 +17,7 @@ import {
   type ReviewFact,
   type RunDone,
 } from "./core/pulls.ts";
-import { D1_DEAD_AFTER, isTransientD1Error } from "./core/retry.ts";
+import { D1_DEAD_AFTER, isPermanentD1Error } from "./core/retry.ts";
 import type { RunEndKind } from "./core/runs.ts";
 import type { OwnerAnswer } from "./core/owner.ts";
 import {
@@ -665,7 +665,8 @@ export class Director extends DurableObject<Env> {
       console.error("指揮のアラームの見直しが失敗しました", error);
     }
     try {
-      await this.flushSafely();
+      // 何度書いても落ちる記録の回数は、アラームのときだけ数える（出来事のたびの flush では数えない）
+      await this.flushSafely({ countFailures: true });
     } finally {
       await this.scheduleAlarm(this.now(), failed);
     }
@@ -1766,8 +1767,9 @@ export class Director extends DurableObject<Env> {
    * （受け手が Issue・回・仕事で重複を捨てる。ラベルの写しは何度しても同じ）。
    * 読むのは、送り待ちの先頭の行と、まだ決めていない行だけ（索引 outbox_dispatched）。送り待ちが溜まっても、
    * 1 回に読む行の数は増えない（Issue #249）。
+   * countFailures: 何度書いても落ちる誤りのとき、先頭の記録の落ちた回数を数える（アラームのときだけ。Issue #249）。
    */
-  private async flush(): Promise<void> {
+  private async flush(o: { countFailures?: boolean } = {}): Promise<void> {
     if (this.flushing) return;
     this.flushing = true;
     this.draining = false;
@@ -1800,7 +1802,11 @@ export class Director extends DurableObject<Env> {
           await this.env.DB.batch(rows.flatMap((row) => this.rowStatements(row)));
         } catch (error) {
           // 一時的でない誤りなら、先頭の記録だけを書いてみて、何度書いても落ちる記録なら別の表へ移す（後ろを止めない）
-          if (!isTransientD1Error(errorMessage(error)) && (await this.isolateHead(rows[0]))) {
+          if (
+            o.countFailures === true &&
+            isPermanentD1Error(errorMessage(error)) &&
+            (await this.isolateHead(rows[0]))
+          ) {
             continue;
           }
           this.noteD1(error);
@@ -1837,7 +1843,7 @@ export class Director extends DurableObject<Env> {
       if (statements.length > 0) await this.env.DB.batch(statements);
     } catch (error) {
       const message = errorMessage(error);
-      if (isTransientD1Error(message)) return false;
+      if (!isPermanentD1Error(message)) return false;
       const failures = (row.failures ?? 0) + 1;
       if (failures < D1_DEAD_AFTER) {
         this.sql.exec("UPDATE outbox SET failures = ? WHERE seq = ?", failures, row.seq);
@@ -1943,9 +1949,9 @@ export class Director extends DurableObject<Env> {
    * 積んだ記録を送り、D1 に書く。書けなくても例外を投げない（出来事は受けたことにし、記録は残してアラームで書き直す）。
    * D1 に書けないときのログは noteD1 が間隔を置いて出す。ほか（送る口に渡せないなど）は、ここで出す
    */
-  private async flushSafely(): Promise<void> {
+  private async flushSafely(o: { countFailures?: boolean } = {}): Promise<void> {
     try {
-      await this.flush();
+      await this.flush(o);
     } catch (error) {
       if (!(error instanceof D1WriteError)) console.error("指揮の記録を送れませんでした", error);
     }
