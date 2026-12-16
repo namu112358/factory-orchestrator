@@ -1,286 +1,125 @@
+/**
+ * 指揮（src/director.ts）の、決め方に依らない性質。重複の捨て方・アラームの掛け直し・D1 に書けないとき・影・GET /state。
+ * 決め方（今の姿を読んで決める形）の場面は test/worker/plan-engine.test.ts で確かめる。
+ */
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AI_DEADLINE_MS, START_DEADLINE_MS } from "../../src/core/rules.ts";
-import type { Action, TurnEvent } from "../../src/core/types.ts";
-import { DIRECTOR_NAME, isShadow, RETRY_MS, type Director } from "../../src/director.ts";
+import type { TurnEvent } from "../../src/core/types.ts";
+import { isShadow, RETRY_MS, type Director } from "../../src/director.ts";
+import { handleState } from "../../src/state.ts";
+import { clearRecords, count, Factory, rows } from "./support/factory.ts";
+import { GO, label, start } from "./support/plan-flow.ts";
 
-const MIN = 60_000;
-let seq = 0;
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  await clearRecords();
+});
 
-/** テストごとに別の指揮を使う（関門の枠を、ほかのテストと分ける） */
-const newDirector = () => env.DIRECTOR.getByName(`test-${Date.now()}-${++seq}`);
-type Stub = ReturnType<typeof newDirector>;
+afterEach(() => {
+  vi.useRealTimers();
+});
 
-/** 指揮の中を差し替える（protected・private のメソッドと env） */
-type Patchable = {
-  now: () => number;
-  flush: () => Promise<void>;
-  dispatch: (actions: Action[]) => Promise<void>;
-  env: Env;
-};
-const patch = (stub: Stub, change: (instance: Patchable) => void) =>
-  runInDurableObject(stub, (instance: Director) => change(instance as unknown as Patchable));
+/** 指揮の中を差し替える（private の flush） */
+type Patchable = { flush?: () => Promise<void> };
+const patch = (f: Factory, change: (instance: Patchable) => void) =>
+  runInDurableObject(f.stub, (instance: Director) => change(instance as unknown as Patchable));
 
-/** 指揮の時計を t に合わせる。アラームが勝手に動かないよう、t は今より後にする */
-const setClock = (stub: Stub, t: number) =>
-  patch(stub, (instance) => {
-    instance.now = () => t;
+const reviews = (issue: number) =>
+  count("SELECT COUNT(*) AS n FROM plan_shadow WHERE issue = ? AND engine = 'plan'", issue);
+const actions = (issue: number) =>
+  rows<{ type: string; run: number | null; job: string | null; shadow: number }>(
+    "SELECT type, run, job, shadow FROM director_actions WHERE issue = ? ORDER BY at, rowid",
+    issue,
+  );
+
+describe("指揮: 出来事を受ける", () => {
+  it("同じ配送の ID を 2 回受けても、2 回めは見直しの合図にせず、状態も記録も変えない", async () => {
+    const f = await Factory.create("live");
+    f.github.labels.set(1002, new Set(GO));
+    const ready = (): TurnEvent => ({ type: "ready", at: f.now });
+
+    expect(
+      await f.stub.receive({ deliveryId: "same-delivery", issue: 1002, event: ready() }),
+    ).toEqual({ duplicate: false, accepted: true });
+    await f.settle();
+    expect(f.fire.fired, "1 回めの合図で起動した").toBe(1);
+    const before = await f.stub.planSnapshot();
+    const recorded = { reviews: await reviews(1002), actions: await actions(1002) };
+
+    expect(
+      await f.stub.receive({ deliveryId: "same-delivery", issue: 1002, event: ready() }),
+    ).toEqual({ duplicate: true, accepted: false });
+    await f.settle();
+    expect(await f.stub.planSnapshot(), "見直さないので答えが同じ").toEqual(before);
+    expect(await reviews(1002), "見直しの記録が増えない").toBe(recorded.reviews);
+    expect(await actions(1002), "することの記録が増えない").toEqual(recorded.actions);
+    expect(f.fire.fired, "起動は 1 回のまま").toBe(1);
   });
-const alarmAt = (stub: Stub) =>
-  runInDurableObject(stub, (_instance, state) => state.storage.getAlarm());
 
-let deliverySeq = 0;
-const send = (stub: Stub, issue: number, event: TurnEvent, deliveryId?: string) =>
-  stub.receive({ deliveryId: deliveryId ?? `d-${Date.now()}-${++deliverySeq}`, issue, event });
-const stateOf = async (stub: Stub, issue: number) =>
-  (await stub.snapshot()).find((s) => s.issue === issue);
+  it("出来事を受けたときに D1 に書けなくても、出来事は受けて見直し、記録は残して近くのアラームで書き直す", async () => {
+    const f = await Factory.create("live");
+    f.directorDbDown = true;
+    f.github.labels.set(1014, new Set(GO));
 
-const transitions = async (issue: number) =>
-  (
-    await env.DB.prepare(
-      "SELECT from_turn, to_turn, reason, run FROM turn_transitions WHERE issue = ? ORDER BY at, rowid",
-    )
-      .bind(issue)
-      .all()
-  ).results;
-const actions = async (issue: number) =>
-  (
-    await env.DB.prepare(
-      `SELECT type, run, job, label_add, label_remove, shadow, reason
-       FROM director_actions WHERE issue = ? ORDER BY at, rowid`,
-    )
-      .bind(issue)
-      .all()
-  ).results;
+    expect(
+      await f.stub.receive({
+        deliveryId: "db-down",
+        issue: 1014,
+        event: { type: "ready", at: f.now },
+      }),
+    ).toEqual({ duplicate: false, accepted: true });
+    await f.settle();
+    expect(f.fire.fired, "送るのは D1 より先なので、起動は出る").toBe(1);
+    expect(await f.planOf(1014)).toMatchObject({ phase: "implement-wait", run: 1 });
+    expect(await reviews(1014), "まだ D1 に書けていない").toBe(0);
+    expect(await actions(1014)).toEqual([]);
+    const alarm = await f.alarmAt();
+    expect(alarm, "記録を書き直すアラームが掛かる").not.toBeNull();
+    expect(alarm as number, "RETRY_MS 後より遅くしない").toBeLessThanOrEqual(f.now + RETRY_MS);
 
-describe("指揮: 出来事で番を移す", () => {
-  it("出来事の並びで番が移り、移りとするはずだったことを D1 に残す", async () => {
-    const stub = newDirector();
-    const t = Date.now();
-    await setClock(stub, t);
-
-    expect(await send(stub, 1001, { type: "ready", at: t })).toEqual({
-      duplicate: false,
-      accepted: true,
-    });
-    expect(await stateOf(stub, 1001), "関門を通って AI の番").toMatchObject({
-      turn: "ai",
-      run: 1,
-      claimed: false,
-      deadline: t + START_DEADLINE_MS,
-    });
-    await send(stub, 1001, { type: "claim", run: 1, at: t + MIN });
-    await send(stub, 1001, { type: "pr-opened", at: t + 2 * MIN });
-
-    expect(await stateOf(stub, 1001), "外の番").toMatchObject({ turn: "outside", run: 1 });
-    expect(await transitions(1001)).toEqual([
-      { from_turn: "human", to_turn: "waiting", reason: "ready", run: 0 },
-      { from_turn: "waiting", to_turn: "ai", reason: "gate", run: 1 },
-      { from_turn: "ai", to_turn: "outside", reason: "pr-opened", run: 1 },
+    f.directorDbDown = false;
+    await f.advance(RETRY_MS);
+    expect(await reviews(1014), "溜めておいた見直しの記録が書かれる").toBeGreaterThan(0);
+    expect(await actions(1014), "起動の記録は 1 回だけ").toEqual([
+      { type: "fire", run: 1, job: "implement", shadow: 0 },
     ]);
-    expect(await actions(1001), "影なので shadow = 1").toEqual([
-      {
-        type: "fire",
-        run: 1,
-        job: "implement",
-        label_add: null,
-        label_remove: null,
-        shadow: 1,
-        reason: "gate",
-      },
-      {
-        type: "label",
-        run: null,
-        job: null,
-        label_add: '["status:in-progress"]',
-        label_remove:
-          '["status:ready","needs:answer","needs:help","refine","refine:auto","status:blocked-question","status:needs-human"]',
-        shadow: 1,
-        reason: "claim",
-      },
-    ]);
-  });
-
-  it("同じ配送の ID を 2 回受けても、2 回めは状態も記録も変えない", async () => {
-    const stub = newDirector();
-    const t = Date.now();
-    await send(stub, 1002, { type: "ready", at: t }, "same-delivery");
-    const before = await stub.snapshot();
-    const recorded = await transitions(1002);
-
-    expect(await send(stub, 1002, { type: "ready", at: t + MIN }, "same-delivery")).toEqual({
-      duplicate: true,
-      accepted: false,
-    });
-    expect(await stub.snapshot(), "状態が同じ").toEqual(before);
-    expect(await transitions(1002), "移りが増えない").toEqual(recorded);
-  });
-
-  it("生存の知らせで AI の番の期限を延ばし、アラームをいちばん近い期限に掛け直す", async () => {
-    const stub = newDirector();
-    const t = Date.now();
-    await setClock(stub, t);
-    await send(stub, 1003, { type: "ready", at: t });
-    expect(await alarmAt(stub), "着手までの期限").toBe(t + START_DEADLINE_MS);
-
-    await send(stub, 1003, { type: "claim", run: 1, at: t });
-    expect(await alarmAt(stub), "回を取った後の期限").toBe(t + AI_DEADLINE_MS);
-
-    await send(stub, 1003, { type: "heartbeat", run: 1, at: t + 60 * MIN });
-    expect((await stateOf(stub, 1003))?.deadline, "知らせの時刻から延びる").toBe(
-      t + 60 * MIN + AI_DEADLINE_MS,
-    );
-    expect(await alarmAt(stub)).toBe(t + 60 * MIN + AI_DEADLINE_MS);
-
-    await send(stub, 1003, { type: "heartbeat", run: 0, at: t + 90 * MIN });
-    expect((await stateOf(stub, 1003))?.deadline, "違う回の知らせでは延びない").toBe(
-      t + 60 * MIN + AI_DEADLINE_MS,
-    );
+    expect(f.fire.fired, "書き直しで送り直さない").toBe(1);
   });
 });
 
 describe("指揮: アラーム", () => {
-  it("期限切れの 1 回めは出し直し、2 回めは人の番にする", async () => {
-    const stub = newDirector();
-    const t = Date.now();
-    await setClock(stub, t);
-    await send(stub, 1011, { type: "ready", at: t });
+  it("アラームの処理が例外を出しても、次のアラームを RETRY_MS 後に掛け、記録は後で書く", async () => {
+    const f = await Factory.create("live");
+    await label(f, 1013, GO);
+    const due = await f.alarmAt();
+    expect(due, "合図で見直しのアラームが掛かる").not.toBeNull();
 
-    const t1 = t + START_DEADLINE_MS + MIN;
-    await setClock(stub, t1);
-    expect(await runDurableObjectAlarm(stub), "アラームが動いた").toBe(true);
-    expect(await stateOf(stub, 1011), "出し直し").toMatchObject({
-      turn: "ai",
-      run: 2,
-      expired: 1,
-      deadline: t1 + START_DEADLINE_MS,
-    });
-    expect(await alarmAt(stub), "次の期限に掛け直す").toBe(t1 + START_DEADLINE_MS);
-
-    const t2 = t1 + START_DEADLINE_MS + MIN;
-    await setClock(stub, t2);
-    expect(await runDurableObjectAlarm(stub)).toBe(true);
-    expect(await stateOf(stub, 1011), "人の番").toMatchObject({
-      turn: "human",
-      run: 2,
-      expired: 2,
-      deadline: null,
-    });
-    expect(await alarmAt(stub), "期限が無いのでアラームを外す").toBeNull();
-
-    expect(await transitions(1011)).toEqual([
-      { from_turn: "human", to_turn: "waiting", reason: "ready", run: 0 },
-      { from_turn: "waiting", to_turn: "ai", reason: "gate", run: 1 },
-      { from_turn: "ai", to_turn: "ai", reason: "expire", run: 2 },
-      { from_turn: "ai", to_turn: "human", reason: "expire", run: 2 },
-    ]);
-    const recorded = await actions(1011);
-    expect(recorded.map((a) => [a.type, a.run, a.job, a.label_add, a.reason])).toEqual([
-      ["fire", 1, "implement", null, "gate"],
-      ["fire", 2, "implement", null, "expire"],
-      ["label", null, null, '["needs:help"]', "expire"],
-    ]);
-  });
-
-  it("期限がまだ来ていなければ、アラームが動いても何も変えない", async () => {
-    const stub = newDirector();
-    const t = Date.now();
-    await setClock(stub, t);
-    await send(stub, 1012, { type: "ready", at: t });
-    const before = await stub.snapshot();
-
-    await setClock(stub, t + MIN);
-    expect(await runDurableObjectAlarm(stub)).toBe(true);
-    expect(await stub.snapshot()).toEqual(before);
-    expect(await alarmAt(stub)).toBe(t + START_DEADLINE_MS);
-  });
-
-  it("アラームの処理が例外を出しても、次のアラームを掛け、記録は後で書く", async () => {
-    const stub = newDirector();
-    const t = Date.now();
-    await setClock(stub, t);
-    await send(stub, 1013, { type: "ready", at: t });
-
-    const t1 = t + START_DEADLINE_MS + MIN;
-    await patch(stub, (instance) => {
-      instance.now = () => t1;
+    vi.setSystemTime(due as number);
+    await patch(f, (instance) => {
       instance.flush = async () => {
         throw new Error("D1 に書けない（テストで起こす）");
       };
     });
-    expect(await runDurableObjectAlarm(stub), "アラームが動いた").toBe(true);
-    expect(await alarmAt(stub), "失敗しても次のアラームが掛かる").toBe(t1 + RETRY_MS);
-    expect(await transitions(1013), "まだ D1 に書けていない").toHaveLength(2);
+    expect(await runDurableObjectAlarm(f.stub), "アラームが動いた").toBe(true);
+    expect(await f.alarmAt(), "失敗しても次のアラームが掛かる").toBe((due as number) + RETRY_MS);
+    expect(await f.planOf(1013), "見直しは済んでいる").toMatchObject({ phase: "implement-wait" });
+    expect(await reviews(1013), "まだ D1 に書けていない").toBe(0);
+    expect(f.fireQueue, "まだ送れていない").toHaveLength(0);
 
-    // 直った後のアラームで、溜めておいた記録を書く
-    await patch(stub, (instance) => {
-      delete (instance as Partial<Patchable>).flush;
-      instance.now = () => t1 + RETRY_MS;
+    // 直った後のアラームで、溜めておいた記録を書き、することを送る
+    await patch(f, (instance) => {
+      delete instance.flush;
     });
-    expect(await runDurableObjectAlarm(stub)).toBe(true);
-    expect((await transitions(1013)).at(-1), "期限切れの移りが書かれる").toEqual({
-      from_turn: "ai",
-      to_turn: "ai",
-      reason: "expire",
-      run: 2,
-    });
-    expect(await alarmAt(stub), "記録が書けたら、期限に戻す").toBe(t1 + START_DEADLINE_MS);
-  });
-
-  it("出来事を受けたときに D1 に書けなくても、出来事は受け、記録は残してアラームを近くに掛ける", async () => {
-    const stub = newDirector();
-    const t = Date.now();
-    await patch(stub, (instance) => {
-      instance.now = () => t;
-      instance.flush = async () => {
-        throw new Error("D1 に書けない（テストで起こす）");
-      };
-    });
-    expect(await send(stub, 1014, { type: "ready", at: t })).toEqual({
-      duplicate: false,
-      accepted: true,
-    });
-    expect((await stateOf(stub, 1014))?.turn).toBe("ai");
-    expect(await alarmAt(stub), "記録を書き直すアラーム").toBe(t + RETRY_MS);
-    expect(await transitions(1014)).toHaveLength(0);
-  });
-});
-
-describe("指揮: 関門", () => {
-  it("上限 3 を超えない。待ちが 2 つあっても、空きが 1 つなら、待ち始めの早い 1 つだけを通す", async () => {
-    const stub = newDirector();
-    const t = Date.now();
-    await setClock(stub, t);
-    const occupied = async () =>
-      (await stub.snapshot()).filter((s) => s.turn === "ai" || s.turn === "outside").length;
-
-    for (const issue of [1021, 1022, 1023]) await send(stub, issue, { type: "ready", at: t });
-    expect(await occupied(), "3 つが AI の番").toBe(3);
-    await send(stub, 1024, { type: "ready", at: t + MIN });
-    await send(stub, 1025, { type: "ready", at: t + 2 * MIN });
-    expect((await stateOf(stub, 1024))?.turn, "枠が無いので待ち").toBe("waiting");
-    expect((await stateOf(stub, 1025))?.turn, "枠が無いので待ち").toBe("waiting");
-
-    // 1 つ終わり、空きが 1 つになる。待ちの 2 つが着手できる状態でも、通るのは 1 つだけ
-    await send(stub, 1021, { type: "closed", at: t + 3 * MIN });
-    expect(await occupied(), "上限を超えない").toBe(3);
-    expect((await stateOf(stub, 1024))?.turn, "先に待った方が通る").toBe("ai");
-    expect((await stateOf(stub, 1025))?.turn, "もう 1 つは待ちのまま").toBe("waiting");
-
-    // アラームでも関門を回す: 1023・1024 は回を取って期限が先に延び、1022 だけが期限切れを 2 回して人の番になると、1025 が通る
-    await send(stub, 1023, { type: "claim", run: 1, at: t });
-    await send(stub, 1024, { type: "claim", run: 1, at: t + 3 * MIN });
-    for (const n of [1, 2]) {
-      const now = t + n * (START_DEADLINE_MS + 5 * MIN);
-      await setClock(stub, now);
-      expect(await runDurableObjectAlarm(stub)).toBe(true);
-      expect(await occupied(), `アラーム ${n} 回めの後も上限を超えない`).toBeLessThanOrEqual(3);
-    }
-    expect((await stateOf(stub, 1022))?.turn).toBe("human");
-    expect((await stateOf(stub, 1025))?.turn, "アラームの関門で通る").toBe("ai");
-    expect(await occupied()).toBe(3);
+    expect(await f.advanceTo((due as number) + RETRY_MS), "アラームが鳴った").toBeGreaterThan(0);
+    expect(await reviews(1013)).toBe(1);
+    expect(await actions(1013)).toEqual([{ type: "fire", run: 1, job: "implement", shadow: 0 }]);
+    expect(f.fireQueue, "することを送った").toHaveLength(1);
+    expect(
+      (await f.alarmAt()) ?? Infinity,
+      "記録が書けたら、RETRY_MS ごとに詰めて回さず、先の見直しの時刻に戻す",
+    ).toBeGreaterThan((due as number) + 2 * RETRY_MS);
   });
 });
 
@@ -295,22 +134,29 @@ describe("指揮: 影", () => {
   });
 
   it("影でないときは、することを送る口に渡し、shadow = 0 で残す", async () => {
-    const stub = newDirector();
-    const t = Date.now();
-    const sent: Action[][] = [];
-    await patch(stub, (instance) => {
-      instance.now = () => t;
-      instance.env = { ...instance.env, DIRECTOR_MODE: "live" } as unknown as Env;
-      instance.dispatch = async (a) => {
-        sent.push(a);
-      };
-    });
-    await send(stub, 1031, { type: "ready", at: t });
+    const f = await Factory.create("live");
+    await label(f, 1031, GO);
+    await f.advance(2_000);
 
-    expect(sent, "送る口に渡した").toEqual([
-      [{ type: "fire", issue: 1031, run: 1, job: "implement" }],
-    ]);
-    expect((await actions(1031)).map((a) => a.shadow)).toEqual([0]);
+    expect(f.dispatchSizes, "送る口に 1 回渡した").toEqual([1]);
+    expect(f.fireQueue.map((m) => m.body)).toEqual([{ issue: 1031, run: 1, job: "implement" }]);
+    expect(await actions(1031)).toEqual([{ type: "fire", run: 1, job: "implement", shadow: 0 }]);
+  });
+
+  it("影のときは、送る口に渡さず、shadow = 1 で残す", async () => {
+    const f = await Factory.create("shadow");
+    await label(f, 1032, GO);
+    await f.settle();
+
+    expect(f.dispatchSizes, "送る口に渡さない").toEqual([]);
+    expect(f.fire.fired).toBe(0);
+    const recorded = await actions(1032);
+    expect(recorded.length, "頼むはずだった起動は残す").toBeGreaterThan(0);
+    expect(recorded[0]).toEqual({ type: "fire", run: 1, job: "implement", shadow: 1 });
+    expect(
+      recorded.every((a) => a.shadow === 1),
+      "みな影の印",
+    ).toBe(true);
   });
 });
 
@@ -320,20 +166,39 @@ describe("GET /state", () => {
       headers: key === null ? {} : { authorization: `Bearer ${key}` },
     });
 
-  it("読むだけの鍵が合えば、Issue ごとの番・期限・回の番号を返す", async () => {
-    const t = Date.now();
-    await env.DIRECTOR.getByName(DIRECTOR_NAME).receive({
-      deliveryId: `state-${t}`,
-      issue: 1041,
-      event: { type: "ready", at: t },
-    });
-
+  it("読むだけの鍵が合えば、plan（Issue ごとの見直しの答え）だけを返す", async () => {
     const response = await getState(env.STATE_READ_KEY);
     expect(response.status).toBe(200);
-    const body = await response.json<{ issues: Record<string, unknown>[] }>();
-    const issue = body.issues.find((s) => s.issue === 1041);
-    expect(issue).toMatchObject({ turn: "ai", run: 1, expired: 0, claimed: false });
-    expect(typeof issue?.deadline, "期限がある").toBe("number");
+    const body = await response.json<Record<string, unknown>>();
+    expect(Object.keys(body)).toEqual(["plan"]);
+    expect(Array.isArray(body.plan)).toBe(true);
+  });
+
+  it("Issue ごとに、状態の名前・待ち・仕事・動いている回・番・見直した時刻と labelGaveUp を返す", async () => {
+    const f = await Factory.create("live");
+    await start(f, 1041);
+
+    const response = await handleState(
+      new Request("https://worker.example/state", {
+        headers: { authorization: `Bearer ${env.STATE_READ_KEY}` },
+      }),
+      f.workerEnv(),
+    );
+    expect(response.status).toBe(200);
+    const body = await response.json<{ plan: Record<string, unknown>[] }>();
+    const issue = body.plan.find((s) => s.issue === 1041);
+    expect(issue).toMatchObject({
+      phase: "implementing",
+      wait: null,
+      job: null,
+      run: 1,
+      turn: "ai",
+      labelGaveUp: null,
+    });
+    expect(typeof issue?.reviewedAt, "見直した時刻がある").toBe("number");
+    expect(body.plan, "指揮の planSnapshot と同じ").toEqual(
+      JSON.parse(JSON.stringify(await f.stub.planSnapshot())),
+    );
   });
 
   it("鍵が合わない・無いときは 401", async () => {
@@ -344,7 +209,6 @@ describe("GET /state", () => {
   });
 
   it("鍵が置かれていないときは、どの鍵でも 401", async () => {
-    const { handleState } = await import("../../src/state.ts");
     const response = await handleState(
       new Request("https://worker.example/state", { headers: { authorization: "Bearer " } }),
       { ...env, STATE_READ_KEY: "" },
