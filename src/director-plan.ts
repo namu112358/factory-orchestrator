@@ -47,7 +47,7 @@ import { initialState } from "./core/gate.ts";
 import type { CurrentRun } from "./core/pulls.ts";
 import type { Action, IssueState, Job, StatusLabel, Turn, Work } from "./core/types.ts";
 import type { Naming } from "./core/naming.ts";
-import { readObserved, type ObservedRead, type ReadEnv } from "./observe.ts";
+import { readObserved, type ObservedRead, type ReadEnv, type WriterAnswer } from "./observe.ts";
 import { refineLimitOf } from "./ports.ts";
 
 /** 読めなかった見直しを、やり直す回数の上限（超えたら記録して、毎時の突き合わせに任せる） */
@@ -165,6 +165,8 @@ export type PlanHost = {
   runFloor(issue: number): number;
   enterHuman(issue: number, why: HumanReason | null, now: number): void;
   githubFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+  /** レビューの書き手の書き込みの権限（Issue #216。覚え → 無ければ GitHub に聞く。asked は GitHub に聞いたか） */
+  isWriter(login: string): Promise<WriterAnswer>;
 };
 
 /** Issue ごとの見直しの答えの控え（決めるのには使わない。関門のほかの Issue の数え・GET /state・テストが読む） */
@@ -602,6 +604,7 @@ export class PlanEngine {
         {
           logins: [this.host.runOwner(issue)].flatMap((l) => (l === null ? [] : [l])),
           knownRefs: this.host.knownRefs(issue),
+          isWriter: (login) => this.host.isWriter(login),
         },
       );
     } catch (error) {

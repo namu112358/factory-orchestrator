@@ -63,6 +63,8 @@ import {
 } from "./director-plan.ts";
 import type { BoardSnapshot } from "./core/board.ts";
 import { namingOf } from "./naming.ts";
+import { READ_TIMEOUT_MS, type ReadEnv, type WriterAnswer } from "./observe.ts";
+import { fetchWriter } from "./writer.ts";
 import { fireBudgetOf, limitsOf, portBookOf, refineLimitOf } from "./ports.ts";
 import { repositoryOf } from "./repository.ts";
 import { sendNotices } from "./slack.ts";
@@ -427,6 +429,7 @@ export class Director extends DurableObject<Env> {
       runFloor: (issue) => this.runFloor(issue),
       enterHuman: (issue, why, now) => this.enterHuman(issue, why, now),
       githubFetch: (input, init) => this.githubFetch(input, init),
+      isWriter: (login) => this.isWriter(login),
     });
     // 前の決まり（Issue #154 で消した）だけが使っていた表（issues・issue_clock・echo_expected・issue_labels・approval_entries・
     // director_meta）は、作らず、読み書きもしない（今ある表は残る。落とすマイグレーションは別にする）
@@ -1193,6 +1196,23 @@ export class Director extends DurableObject<Env> {
       .exec<{ head_ref: string | null }>("SELECT head_ref FROM pulls WHERE issue = ?", issue)
       .toArray()
       .flatMap((r) => (r.head_ref === null ? [] : [r.head_ref]));
+  }
+
+  /**
+   * 見直しが、レビューの書き手の書き込みの権限を知る（Issue #216）。覚え（reviewerPermission）があればそれを使い（GitHub に聞かない）、
+   * 無ければ読み取りのトークンで GitHub に聞き（fetchWriter。READ_TIMEOUT_MS）、聞けた答えを覚える。聞けなければ writer は null
+   */
+  private async isWriter(login: string): Promise<WriterAnswer> {
+    const cached = await this.reviewerPermission(login);
+    if (cached !== null) return { writer: cached, asked: false };
+    const writer = await fetchWriter(
+      this.env as unknown as ReadEnv,
+      login,
+      (input, init) => this.githubFetch(input, init),
+      READ_TIMEOUT_MS,
+    );
+    if (writer !== null) await this.rememberPermission(login, writer);
+    return { writer, asked: true };
   }
 
   /** 見直しが GitHub を読む口（テストで偽の GitHub に差し替える） */
