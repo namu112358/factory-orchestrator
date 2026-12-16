@@ -6,7 +6,6 @@
 import { isOwnPull } from "./github.ts";
 import { DEFAULT_NAMING, matchBranch, type Naming } from "./naming.ts";
 import { PULLFROG_REVIEWER } from "./rules.ts";
-import type { IssueState } from "./types.ts";
 
 /**
  * PR の今の姿（pull_request の出来事 1 つから）。updatedAt（本文の updated_at）が新しいものだけで書き直す。
@@ -279,26 +278,30 @@ export type RunDone = { run: number; outcome: string; at: number };
 const PUSHING_OUTCOMES = new Set(["pr-created", "fixed"]);
 
 /**
+ * Issue のいちばん新しい回（指揮の台帳の回の行）。claimedAt: 取った時刻（取られていなければ null）・open: まだ終わっていないか
+ */
+export type CurrentRun = { run: number; claimedAt: number | null; open: boolean };
+
+/**
  * 版を積んだ回。その commit を最初に見た（seenAt）ときに、
- * 1. Issue の今の回が AI の番で取られていれば、その回（claimedAt が分かり、seenAt より後に取られたなら null）。
- * 2. そうでなくても、Issue の今の回が `pr-created`・`fixed` で終わり、その `/done` から REVISION_GRACE_MS の内なら、その回
+ * 1. Issue のいちばん新しい回がまだ終わらず取られていれば、その回（seenAt より後に取られたなら null）。
+ * 2. そうでなくても、いちばん新しい回が `pr-created`・`fixed` で終わり、その `/done` から REVISION_GRACE_MS の内なら、その回
  *    （Routine が送った commit の Webhook が `/done` の後に届いた。次の回が始まっていれば数えない）。
  * それ以外は null（Issue を引けない・指揮の知らない Issue・取られる前・人が後から積んだ commit）
  */
 export function revisionRun(
-  state: IssueState | null,
+  current: CurrentRun | null,
   done: RunDone | null = null,
   seenAt = 0,
-  claimedAt: number | null = null,
 ): number | null {
-  if (state === null) return null;
+  if (current === null) return null;
   // 受け箱の渡し直しで遅れて届き、その出来事を受けた後に今の回が取られたなら、今の回の版ではない
-  if (state.turn === "ai" && state.claimed) {
-    return claimedAt === null || claimedAt <= seenAt ? state.run : null;
+  if (current.open && current.claimedAt !== null) {
+    return current.claimedAt <= seenAt ? current.run : null;
   }
   if (
     done !== null &&
-    done.run === state.run &&
+    done.run === current.run &&
     PUSHING_OUTCOMES.has(done.outcome) &&
     seenAt >= done.at &&
     seenAt - done.at <= REVISION_GRACE_MS

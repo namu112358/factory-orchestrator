@@ -80,17 +80,12 @@ export type FireDirector = {
 
 /**
  * 写しの受け手が指揮に聞く口（テストで、別の名前の指揮に差し替える）。
- * endLabel の gaveUp: 写しをあきらめた（`GET /state` に出す）。removed: 本当に外したラベル（こだまを見分ける。core/echo.ts）。
- * readyFailed: PR を Ready にするのをあきらめた（人の番にする）
+ * endLabel の gaveUp: 写しをあきらめた（`GET /state` に出す）。
+ * readyFailed: PR を Ready にするのをあきらめた（人待ちにする）
  */
 export type LabelDirector = {
   beginLabel(sync: LabelSync): Promise<BeginLabel>;
-  endLabel(
-    sync: LabelSync,
-    written: boolean,
-    gaveUp?: boolean,
-    removed?: readonly string[],
-  ): Promise<void>;
+  endLabel(sync: LabelSync, written: boolean, gaveUp?: boolean): Promise<void>;
   readyFailed(request: ReadyRequest): Promise<void>;
 };
 
@@ -171,7 +166,7 @@ const defaultDeps = (): Deps => ({ fetch: (input, init) => fetch(input, init), n
  * 影（`DIRECTOR_MODE` が "live" でない）のときは、live の間に積まれて遅れて届いた依頼でも `/fire` を呼ばず、
  * 捨てたことを指揮に残して受け取る（止めるつもりで影へ戻したときに、外へ出さないため）。
  * 429 は Retry-After の時間だけ遅らせて受け直す（依頼は消さない）。5xx・通信の失敗は、指揮が決める間を空けて受け直す。
- * 指揮が起動をあきらめた（人の番にした）・もう起動した・その回をもう待っていない依頼は、受け取って終える。
+ * 指揮が起動をあきらめた・もう起動した・その回をもう待っていない依頼は、受け取って終える。
  */
 export async function handleFireBatch(
   batch: MessageBatch<unknown>,
@@ -279,12 +274,13 @@ async function callFire(
 /**
  * GitHub への写しの受け手。ラベルを外してから付ける（GitHub の REST API）。
  * 書く前に指揮に聞き（beginLabel）、もっと新しい写しがある・もう書いた写しは捨てる。同じ Issue の別の写しを書いている間は後で受け直す。
- * 書き終えたら（書けなくても）指揮に知らせる（endLabel）。写しは「番のラベルをこれ 1 つにする」形なので、
+ * 書き終えたら（書けなくても）指揮に知らせる（endLabel）。いちばん新しい写しだけを書くので、
  * 5xx で遅れた古い写しが、新しい写しの後に GitHub を上書きすることはない。
  * 影のときは、live の間に積まれて遅れて届いた写しでも GitHub に書かず、捨てたことを記録（ログ）に残して受け取る。
  * 外すときの 404（もう付いていない）は成功に数え、付けるのは付いていても同じ結果なので、同じ写しを 2 回受けても結果は同じ。
  * 上限と 5xx は遅らせて受け直す。ほかの失敗はやり直しても無駄なので、記録して受け取る。
- * あきらめた写しは、指揮に知らせて `GET /state` に出す（人の番にはしない。人の番の写しも、同じ理由で書けないことが多いため）。
+ * あきらめた写しは、指揮に知らせて `GET /state` に出す（人待ちにはしない。人待ちの写しも、同じ理由で書けないことが多いため）。
+ * 書き終えないまま時間が過ぎた写しは、次の見直しで送り直す。
  * 結果は、受け取るたびに D1 の github_writes に残す（後回しにした受け取りは残さない）。
  */
 export async function handleGithubSyncBatch(
@@ -340,16 +336,14 @@ export async function handleGithubSyncBatch(
       continue;
     }
     let outcome: WriteOutcome;
-    // 本当に外したラベル（外す呼び出しが成功したもの）。指揮が、こだまを見分けるのに使う（core/echo.ts）
-    const removed: string[] = [];
     try {
-      outcome = await syncLabels(env, sync, message.attempts, d, removed);
+      outcome = await syncLabels(env, sync, message.attempts, d);
     } catch (error) {
       outcome = failedCall(error, "GitHub に写せませんでした");
     }
     const result = writeResult(outcome.verdict, outcome.detail, message.attempts);
     try {
-      await director.endLabel(sync, result === "written", result === "gave-up", removed);
+      await director.endLabel(sync, result === "written", result === "gave-up");
     } catch (error) {
       // 書く手の印は LABEL_LEASE_MS で切れる。書けた印が残らないだけなので、写しは受け取ってよい
       console.error("書き終えたことを指揮に知らせられませんでした", message.id, error);
@@ -377,7 +371,7 @@ const REPOSITORY = /^[\w.-]+\/[\w.-]+$/;
  * PR を Ready for Review にする頼みを受ける（GitHub への写しのキュー）。影のときは書かずに捨てる。
  * PR を読み、まだ Issue のブランチ（このリポジトリのもの）で開いていて、頭の commit が頼みの sha で、draft のときだけ、GraphQL の
  * markPullRequestReadyForReview を呼ぶ（REST では draft を外せない）。もう Ready・古い頼みは、何もせずに受け取る。
- * 上限と 5xx は遅らせて受け直す。ほかの失敗はやり直しても無駄なので、あきらめる。あきらめたら指揮に知らせ、人の番にする
+ * 上限と 5xx は遅らせて受け直す。ほかの失敗はやり直しても無駄なので、あきらめる。あきらめたら指揮に知らせ、人待ちにする
  * （Mergify は draft を入れないので、待ってもマージされない）。結果は、受け取るたびに D1 の github_writes に残す
  * （GraphQL の誤りの種類と文の先頭も）。
  */
@@ -420,7 +414,7 @@ async function handleReady(
     try {
       await director.readyFailed(request);
     } catch (error) {
-      // 知らせられなくても、Approve 待ちが動かなければ 24 時間で担当者に DM が届く（Issue #122。期限で人の番にはしない）
+      // 知らせられなくても、あきらめたことは D1 の github_writes に残る（人待ちには入らない）
       console.error("Ready にするのをあきらめたことを指揮に知らせられませんでした", error);
     }
   }
@@ -583,7 +577,6 @@ async function syncLabels(
   sync: LabelSync,
   attempts: number,
   d: Deps,
-  removed: string[] = [],
 ): Promise<WriteOutcome> {
   const token = env.GITHUB_WRITE_TOKEN;
   if (!token || !REPOSITORY.test(env.GITHUB_REPOSITORY ?? "")) return notConfigured();
@@ -592,11 +585,8 @@ async function syncLabels(
   let httpStatus: number | null = null;
   // 付けた後に Issue に付いているラベル（POST の答え。付けるものが無ければ GET の答え）。読めなければ null（外す一覧を絞らない）
   let present: string[] | null = null;
-  // 最後の呼び出しが成功の応答（2xx）だったか（外す呼び出しの 404 は false）
-  let lastOk = false;
   const call = async (url: string, init: RequestInit, removing: boolean) => {
     const response = await d.fetch(url, { ...init, signal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
-    lastOk = response.ok;
     if (!removing && response.ok) {
       present = labelNames(await response.json().catch(() => null));
     } else {
@@ -650,8 +640,6 @@ async function syncLabels(
       true,
     );
     if (verdict.kind !== "ok") return done(verdict);
-    // 404（もう付いていない）は外していない（こだまは来ない）
-    if (lastOk) removed.push(label);
   }
   return done({ kind: "ok" });
 }
