@@ -16,8 +16,8 @@ import { rejectJson } from "./rejection.ts";
  * （Issue #201。過ぎた口は出さない。口の URL・起動の ID・トークンは出さない）。
  * plan の各行の fireWait: 上限で起動を待っている間だけ、受け直す時刻（until）と待たせた口（port。決まらなければ null）。
  * 起動中の借り・待っていないときは null（Issue #201）。読むだけで、指揮には書き込まない。
- * sqlUsage: 指揮の SQLite の今日（UTC）の読み・書きの行・上限・上限に対する割合・しきい値（Issue #285。docs/director.md）。
- * 読んだこと自体も、指揮の今日の数えに入る（合図の終わりに sql_usage の 1 行を書く）。
+ * sqlUsage: 指揮の SQLite の今日（UTC）の読み・書きの行・上限・上限に対する割合・しきい値と、動きごとの読み・書きの行
+ * （byOp。Issue #285・#309。docs/director.md）。読んだこと自体も、指揮の今日の数えに入る（合図の終わりに sql_usage_ops の行を書く）。
  * unavailable: 配り直しの直後で、指揮が前の版のまま動き、呼んだ関数が無かった（Issue #272）項目の名前。その項目は答えから抜く
  * （fireLimits が無ければ ports を抜き、plan の各行の fireWait は null）。抜いていなければ空の配列。
  * 「関数が無い」以外の誤りは、そのまま落とす（500）。
