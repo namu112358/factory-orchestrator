@@ -21,7 +21,13 @@ import {
 import { env } from "cloudflare:workers";
 import { vi } from "vitest";
 
-import type { FireRequest, LabelSync, ReadyRequest } from "../../../src/core/dispatch.ts";
+import type {
+  FireRequest,
+  LabelSync,
+  ReadyRequest,
+  StatusRequest,
+} from "../../../src/core/dispatch.ts";
+import type { Engine } from "../../../src/core/plan-ledger.ts";
 import { AI_DEADLINE_MS } from "../../../src/core/rules.ts";
 import type { Action } from "../../../src/core/types.ts";
 import type { Director, FireOutcome, FireResult } from "../../../src/director.ts";
@@ -48,7 +54,14 @@ export const T0 = Date.UTC(2031, 0, 6, 9, 5);
 
 export type Mode = "live" | "shadow";
 type Queued<T> = { id: string; body: T; notBefore: number; attempts: number };
-type Patchable = { env: Env; dispatch: (actions: Action[]) => Promise<void> };
+type Patchable = {
+  env: Env;
+  dispatch: (actions: Action[]) => Promise<void>;
+  githubFetch: typeof fetch;
+};
+
+/** plan のときに、合図から見直すまで待つ長さ（試験の値。PLAN_COALESCE_MS） */
+export const PLAN_COALESCE_MS = 2_000;
 
 const encoder = new TextEncoder();
 let seq = 0;
@@ -136,6 +149,8 @@ export class Factory {
   readonly github = new FakeGithub();
   readonly fireQueue: Queued<FireRequest>[] = [];
   readonly syncQueue: Queued<LabelSync>[] = [];
+  /** Issue のステータスを書く頼み（plan で PLAN_WRITE_STATUS が "1" のとき。本物では syncQueue と同じキュー。Issue #136） */
+  readonly statusQueue: Queued<StatusRequest>[] = [];
   /** PR を Ready にする頼み（本物では syncQueue と同じキュー。受け手も同じ handleGithubSyncBatch） */
   readonly readyQueue: Queued<ReadyRequest>[] = [];
   /** 指揮が送る口に 1 回に渡した「すること」の数（送れたものだけ） */
@@ -156,18 +171,24 @@ export class Factory {
   /** 受け口が書き手の権限を GitHub に聞くのを待つ長さ（省くと受け口の既定。時間切れの試験で短くする） */
   permissionTimeoutMs: number | undefined = undefined;
   stub: DurableObjectStub<Director>;
+  /**
+   * 指揮の決め方（DIRECTOR_ENGINE。Issue #136）。plan のときは、指揮が偽の GitHub を読んで決める（読み取りのトークン・
+   * リポジトリの名前・見直しをまとめる長さも置く）。途中で替えると、次の呼び出しから切り替わる（切り替えの試験）
+   */
+  engine: Engine;
   private readonly name: string;
 
-  private constructor(mode: Mode) {
+  private constructor(mode: Mode, engine: Engine) {
     this.mode = mode;
+    this.engine = engine;
     this.name = `chaos-${++seq}-${crypto.randomUUID()}`;
     this.stub = env.DIRECTOR.getByName(this.name);
   }
 
   /** 指揮を作り、送る口と設定の値を差し替える。時計は T0 にする */
-  static async create(mode: Mode = "live"): Promise<Factory> {
+  static async create(mode: Mode = "live", engine: Engine = "rules"): Promise<Factory> {
     vi.setSystemTime(T0);
-    const f = new Factory(mode);
+    const f = new Factory(mode, engine);
     await f.attach();
     return f;
   }
@@ -180,6 +201,8 @@ export class Factory {
         configurable: true,
         get: () => this.directorEnv(),
       });
+      // plan のとき（と影の PLAN_SHADOW）に、指揮が GitHub を読む口を偽の GitHub に向ける
+      target.githubFetch = this.github.fetch;
       target.dispatch = async (actions) => {
         if (this.queueDown) throw new Error("キューに送れない（試験）");
         this.dispatchSizes.push(actions.length);
@@ -191,6 +214,11 @@ export class Factory {
             this.readyQueue.push({
               ...common,
               body: { kind: "ready", issue: a.issue, pr: a.pr, sha: a.sha },
+            });
+          else if (a.type === "status")
+            this.statusQueue.push({
+              ...common,
+              body: { kind: "status", issue: a.issue, name: a.name },
             });
           else
             this.syncQueue.push({
@@ -232,6 +260,7 @@ export class Factory {
       DIRECTOR_MODE: this.mode,
       DIRECTOR: director,
       GITHUB_READ_TOKEN: "test-read-token",
+      ...this.engineVars(),
       ...this.extraVars,
     } as Env & { GITHUB_READ_TOKEN: string };
   }
@@ -245,7 +274,24 @@ export class Factory {
           },
         } as unknown as D1Database)
       : env.DB;
-    return { ...env, DIRECTOR_MODE: this.mode, DB: db, ...this.extraVars } as Env;
+    return {
+      ...env,
+      DIRECTOR_MODE: this.mode,
+      DB: db,
+      ...this.engineVars(),
+      ...this.extraVars,
+    } as Env;
+  }
+
+  /** 決め方の設定（plan のときだけ。テストだけの値） */
+  private engineVars(): Record<string, string> {
+    if (this.engine !== "plan") return {};
+    return {
+      DIRECTOR_ENGINE: "plan",
+      PLAN_COALESCE_MS: String(PLAN_COALESCE_MS),
+      GITHUB_READ_TOKEN: "test-read-token",
+      GITHUB_REPOSITORY: FAKE_REPOSITORY,
+    };
   }
 
   // ---- 時刻 ----
@@ -426,8 +472,17 @@ export class Factory {
       const fires = this.takeDue(this.fireQueue);
       const syncs = this.takeDue(this.syncQueue);
       const readies = this.takeDue(this.readyQueue);
-      if (fires.length === 0 && syncs.length === 0 && readies.length === 0) return delivered;
-      delivered += fires.length + syncs.length + readies.length;
+      const statuses = this.takeDue(this.statusQueue);
+      if (fires.length + syncs.length + readies.length + statuses.length === 0) return delivered;
+      delivered += fires.length + syncs.length + readies.length + statuses.length;
+      if (statuses.length > 0) {
+        await this.deliver(GITHUB_SYNC_QUEUE_NAME, statuses, this.statusQueue, (batch) =>
+          handleGithubSyncBatch(batch, this.workerEnv(), {
+            fetch: this.github.fetch,
+            director: this.stub,
+          }),
+        );
+      }
       if (fires.length > 0) {
         await this.deliver(FIRE_QUEUE_NAME, fires, this.fireQueue, (batch) =>
           handleFireBatch(batch, this.workerEnv(), {
@@ -516,10 +571,32 @@ export class Factory {
     }
   }
 
+  /**
+   * plan のとき: 見直しが落ち着くまで流す（見直しをまとめる長さずつ時計を進め、アラームとキューを流す。外の番の期限など、
+   * 遠い先の見直しまでは進めない）。進めた回数を返す
+   */
+  async settle(rounds = 20): Promise<number> {
+    let n = 0;
+    for (; n < rounds; n++) {
+      const rang = await this.advance(PLAN_COALESCE_MS);
+      const pumped = await this.pump();
+      if (rang === 0 && pumped === 0) break;
+    }
+    return n;
+  }
+
   // ---- 読む ----
 
   async stateOf(issue: number) {
     return (await this.stub.snapshot()).find((s) => s.issue === issue);
+  }
+
+  /**
+   * plan のときの Issue ごとの答え（状態の名前・人待ちの理由・待ちの仕事・動いている回・関門で数える番。`snapshot()` に当たる口。
+   * Issue #136）
+   */
+  async planOf(issue: number) {
+    return (await this.stub.planSnapshot()).find((s) => s.issue === issue);
   }
 }
 

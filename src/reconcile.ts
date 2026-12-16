@@ -25,6 +25,8 @@ import { type ForwardResult, forwardDelivery, inboxStatement } from "./forward.t
 import { namingOf } from "./naming.ts";
 import { shadowBatch } from "./core/plan-shadow.ts";
 import { MAX_SHADOW_ISSUES, planShadowOn } from "./plan-shadow.ts";
+import { engineOf } from "./core/plan-ledger.ts";
+import { labelFlags } from "./core/labels.ts";
 
 /** 開いている Issue を読むページの上限（1 ページ 100 件） */
 export const MAX_ISSUE_PAGES = 5;
@@ -42,7 +44,28 @@ export type ReconcileEnv = Omit<Env, "GITHUB_REPOSITORY"> & {
   GITHUB_READ_TOKEN?: string;
   /** "1" のときだけ、今の姿を読んで決める形の影を残す（Issue #133。docs/plan-shadow.md） */
   PLAN_SHADOW?: string;
+  /** "plan" のときは、今の姿を読んで決める形で指揮が決める（Issue #136。docs/plan-engine.md） */
+  DIRECTOR_ENGINE?: string;
 };
+
+/**
+ * plan のときの毎時の見直しに積む Issue（開いていて、合図のラベル（refine、または status:ready と implement:auto）か、
+ * 係が書くラベル（status:in-progress・needs:*）が付いている）。Issue #136
+ */
+export function sweepIssues(issues: readonly IssueView[]): number[] {
+  return issues
+    .filter((v) => {
+      const f = labelFlags(v.labels);
+      return (
+        f.refine ||
+        (f.ready && f.auto) ||
+        f.answer ||
+        f.help ||
+        v.labels.includes("status:in-progress")
+      );
+    })
+    .map((v) => v.issue);
+}
 
 /** GitHub の API が失敗した・上限に当たった（その回を諦める） */
 class GithubApiError extends Error {
@@ -227,15 +250,36 @@ export async function runReconcile(
   const readStartedAt = Date.now();
   let view: GithubView;
   const issueMeta: IssueMeta[] = [];
+  const plan = engineOf(env.DIRECTOR_ENGINE) === "plan";
   try {
     view = await readGithub(reader, await director.snapshot(), issueMeta, namingOf(env));
   } catch (error) {
     if (!(error instanceof GithubApiError)) throw error;
+    // plan: 一覧を読めなくても、台帳に終わっていない回・人待ちがある Issue は見直す（1 本ずつ読む）
+    if (plan) await director.planSweep([]);
     return {
       ...base,
       apiCalls: reader.calls,
       status: error.rateLimited ? "rate-limited" : "failed",
       detail: error.message,
+    };
+  }
+
+  if (plan) {
+    // plan: 今の決まりの突き合わせ（番を直す出来事・旧ラベル・閉じた Issue のラベル）はせず、見直しに積む（Issue #136）。
+    // 落ちた Webhook は、ここで拾う。開いている Issue の題・担当者は、毎時のまとめのために返す
+    await director.planSweep(sweepIssues(view.issues));
+    return {
+      status: "ok",
+      detail: null,
+      apiCalls: reader.calls,
+      issues: view.issues.length,
+      prs: view.prs.length,
+      findings: [],
+      relabeled: [],
+      doneRelabeled: [],
+      issueMeta,
+      shadowIssues: [],
     };
   }
 

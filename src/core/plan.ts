@@ -9,9 +9,11 @@
  * 3. implement:interactive がある → 人が進めている（動いている回は、次の生存の知らせで降ろす）。
  * 4. 人待ち: 台帳の人待ちが、理由ごとの述語（UNLOCKS。今の姿で原因が消えたか。時刻は使わない）か、人がラベルを外した
  *    （係が書き終えた後）なら解く。解けなければ人待ち。台帳が人待ちでないのに needs:* があれば、人が止めたとして人待ちにする。
+ *    ただし、そのラベルが、最後に終わった回の終わり方が求める人待ちのもの（Routine が自分で付けて止まった）なら、その理由の
+ *    人待ちにする（Issue #136）。解いた人待ちの理由のラベルが今の姿に無ければ、外し終えたとして記録する。
  * 5. 進行中の回があれば、その仕事の「中」（実装の回は、PR が開いていれば PR の事実に任せる）。
  * 6. 最後に終わった回の終わり方から、係が出す人待ち（問いで止まった・失敗・期限切れが続いた・起動の失敗）。期限切れが 1 回目なら出し直す。
- * 7. PR の事実: 今の PR（このまとまりで最後に PR を作った実装の回に結んだ番号の PR）→ チェックの取り消し・落ちた
+ * 7. PR の事実（PR を開いた実装の回が、まだ終わりを知らせず生きている間は、その回に任せてレビュー待ち。Issue #136）: 今の PR（このまとまりで最後に PR を作った実装の回に結んだ番号の PR）→ チェックの取り消し・落ちた
  *    （直しの上限）・通った・まだ。マージされずに閉じた → 人待ち。マージされた → 閉じるのを待つ（人が進めている）。
  *    作ったと終えた PR がまだ見えない → 外の番の期限まで待ち、過ぎたら人待ち。係の回が無いのに開いた PR → 人が進めている。
  * 8. 次の仕事: 合図（今の姿のラベルだけ。refine → リファインメントの待ち、status:ready と implement:auto → 実装の待ち）と、
@@ -179,7 +181,8 @@ const humanReleasable = (reason: WaitReason): boolean => reason !== "missing";
  * fire: Routine の起動を頼む（台帳に回の行を作る）・end-run: 回を期限切れ・起動の失敗で終える（台帳）・
  * stop-run: 動いている回を、次の生存の知らせで降ろす（台帳の回を「止めた」で終え、生存の返事で伝える）・
  * bind-pr: PR を作って終えた回に、作った PR の番号を結ぶ（/done が渡さなかったとき。台帳）・
- * wait: 人待ちに入る（台帳）・unwait: 人待ちを解く（台帳。labelCleared: 理由のラベルがもう無い）・see-head: PR の頭の commit を初めて見た（台帳）・
+ * wait: 人待ちに入る（台帳）・unwait: 人待ちを解く（台帳。labelCleared: 理由のラベルがもう無い）・
+ * label-cleared: 解いた人待ち（入った時刻 since）の理由のラベルが、今の姿にもう無い（外し終えた。台帳）・see-head: PR の頭の commit を初めて見た（台帳）・
  * close: 仕事のまとまりを閉じる（台帳）・ready: PR を Ready にする・tell: 足りないものを知らせる（1 回だけ）・
  * labels・status・field: GitHub に書く差分（label-of.ts）
  */
@@ -203,6 +206,7 @@ export type PlanAction =
       sha: string | null;
     }
   | { type: "unwait"; issue: number; labelCleared: boolean }
+  | { type: "label-cleared"; issue: number; since: number }
   | { type: "see-head"; issue: number; pr: number; sha: string }
   | { type: "close"; issue: number }
   | { type: "ready"; issue: number; pr: number; sha: string }
@@ -329,6 +333,14 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
 
   // 2. 進行中の回の期限
   const handedOver = (r: RunRow) => r.job === "implement" && openPull !== null;
+  // PR を開いた実装の回が、まだ終わりを知らせず生きている間（取った・最後の生存から AI_DEADLINE_MS）は、PR をその回に任せる
+  // （直しも Ready もしない。黙ったら PR の事実で決める）
+  const lastRow = runs.at(-1) ?? null;
+  const holdingDue =
+    lastRow !== null && lastRow.end === null && handedOver(lastRow)
+      ? (max(lastRow.claimedAt, lastRow.aliveAt) ?? lastRow.requestedAt) + AI_DEADLINE_MS
+      : null;
+  const holding = holdingDue !== null && now < holdingDue;
   let active = runs.at(-1) ?? null;
   if (active !== null && (active.end !== null || active.job === "rereview" || handedOver(active))) {
     active = null;
@@ -345,10 +357,16 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
       runNextAt = due.at;
     }
   }
-  /** 人が止めたときに、動いている回を「止めた」で終え、次の生存の知らせで降ろす（終えたので 1 度だけ） */
+  /**
+   * 人が止めたときに、動いている回を「止めた」で終え、次の生存の知らせで降ろす（終えたので 1 度だけ）。PR を開いて /done の前の
+   * 実装の回（PR をその回に任せている）も降ろす
+   */
   const stop = (): PlanAction[] => {
-    if (active === null) return [];
-    const run = active.run;
+    const target =
+      active ?? (lastRow !== null && lastRow.end === null && handedOver(lastRow) ? lastRow : null);
+    if (target === null) return [];
+    const run = target.run;
+    target.end = "stopped";
     active = null;
     runNextAt = null;
     return [
@@ -378,12 +396,16 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
   // 3. 人が引き取った
   if (f.interactive) return result({ phase: "human-driven", ledger: stop() });
 
-  // 4. 人待ち。解いた後に係がまだ外し終えていない理由のラベルは、係のものとして読む（人が止めたと読まない）
-  const clearing = new Set(
-    waits
-      .filter((w) => w.releasedAt !== null && w.labelClearedAt === null)
-      .map((w) => WAIT_KIND[w.reason]),
-  );
+  // 4. 人待ち。解いた後に係がまだ外し終えていない理由のラベルは、係のものとして読む（人が止めたと読まない）。
+  // 今の姿にもう無ければ、外し終えたとして記録する（係の写しが捨てられても、後で人が付けたラベルを係のものと読まない）
+  const present = (kind: WaitKind | null) =>
+    kind !== null && (kind === "answer" ? f.answer : f.help);
+  const clearing = new Set<WaitKind | null>();
+  for (const w of waits) {
+    if (w.releasedAt === null || w.labelClearedAt !== null) continue;
+    if (present(WAIT_KIND[w.reason])) clearing.add(WAIT_KIND[w.reason]);
+    else acts.push({ type: "label-cleared", issue, since: w.since });
+  }
   const held = (f.answer && !clearing.has("answer")) || (f.help && !clearing.has("help"));
   let releasedNow = false;
   if (current !== null) {
@@ -406,6 +428,37 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
     acts.push({ type: "unwait", issue, labelCleared });
     releasedNow = true;
   } else if (held) {
+    // 理由のラベルが、最後に終わった回の終わり方が求める人待ちのもの（Routine が自分で付けて止まった）なら、その理由の人待ち
+    // として記録する（ラベルは書き終えたもの。人が外したら答えたと読んで解く）。同じ理由・回・頭で解いたものは、人が止めたと読む
+    const ended = runs.at(-1) ?? null;
+    const endReason = ended?.end ? WAIT_OF_END[ended.end] : undefined;
+    if (
+      ended !== null &&
+      endReason !== undefined &&
+      present(WAIT_KIND[endReason]) &&
+      !waits.some(
+        (w) =>
+          w.reason === endReason &&
+          w.run === ended.run &&
+          w.sha === ended.sha &&
+          w.releasedAt !== null,
+      )
+    ) {
+      return result({
+        phase: "human-wait",
+        wait: endReason,
+        ledger: [
+          {
+            type: "wait",
+            issue,
+            reason: endReason,
+            labelWritten: true,
+            run: ended.run,
+            sha: ended.sha,
+          },
+        ],
+      });
+    }
     return result({
       phase: "human-wait",
       wait: "human",
@@ -438,7 +491,20 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
       phase: "human-wait",
       wait: reason,
       nextAt: runNextAt,
-      ledger: [{ type: "wait", issue, reason, labelWritten: reason === "missing", run, sha }],
+      // 理由のラベルがもう付いていれば（Routine が先に付けた）、書き終えたものとする（係は書かないので、書き終えた時刻が来ない）
+      ledger: [
+        {
+          type: "wait",
+          issue,
+          reason,
+          // 外す途中（前の人待ちの消し残し）のラベルは、新しい人待ちの書き終えに数えない
+          labelWritten:
+            reason === "missing" ||
+            (present(WAIT_KIND[reason]) && !clearing.has(WAIT_KIND[reason])),
+          run,
+          sha,
+        },
+      ],
     };
   };
 
@@ -476,6 +542,7 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
 
   // 7. PR の事実
   if (obs.pull?.state === "open" && !mine) return result({ phase: "human-driven" });
+  if (openPull !== null && holding) return result({ phase: "review-wait", nextAt: holdingDue });
   if (openPull !== null) return result(pullPhase(runs, waits, openPull, headSeenAt, now, raise));
   if (pull !== null) {
     if (pull.state === "merged") return result({ phase: "human-driven" });

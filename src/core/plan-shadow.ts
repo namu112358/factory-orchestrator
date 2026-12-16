@@ -67,6 +67,7 @@ const WAIT_OF_HUMAN: Readonly<Record<HumanReason, WaitReason>> = {
   approval: "human",
   approve: "human",
   interactive: "human",
+  missing: "missing",
   other: "human",
 };
 
