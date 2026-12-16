@@ -287,16 +287,27 @@ export type PlanVars = {
   PLAN_COALESCE_MS?: string;
   PLAN_READS_PER_HOUR?: string;
   PLAN_WRITE_STATUS?: string;
+  PLAN_CONFLICT_RECHECK_MS?: string;
 };
 
 /**
  * plan の設定の値。coalesceMs: 合図から見直すまで待つ長さ（同じ Issue の合図を 1 回の見直しにまとめる）・
  * readsPerHour: 1 時間に GitHub を読む回数の上限（超えたら、急がない見直しを次の時間帯に回す。急ぐ見直しは、この 2 倍で止める）・
- * writeStatus: Issue のステータスを書くか
+ * writeStatus: Issue のステータスを書くか・
+ * conflictRecheckMs: 衝突を読んだら GitHub が計算中だったとき、もう一度見直すまでの間（Issue #270）
  */
-export type PlanSettings = { coalesceMs: number; readsPerHour: number; writeStatus: boolean };
+export type PlanSettings = {
+  coalesceMs: number;
+  readsPerHour: number;
+  writeStatus: boolean;
+  conflictRecheckMs: number;
+};
 
 export const DEFAULT_COALESCE_MS = 3_000;
+/** 衝突が計算中だったとき、もう一度見直すまでの既定の間（Issue #270） */
+export const DEFAULT_CONFLICT_RECHECK_MS = 45_000;
+/** 衝突が計算中で続けて読み直す回数の上限（超えたら、毎時の突き合わせに任せる。Issue #270） */
+export const MAX_CONFLICT_RECHECKS = 5;
 export const DEFAULT_READS_PER_HOUR = 1_200;
 
 const nonNegative = (raw: string | undefined, fallback: number): number => {
@@ -312,5 +323,25 @@ export function planSettings(vars: PlanVars): PlanSettings {
     coalesceMs: nonNegative(vars.PLAN_COALESCE_MS, DEFAULT_COALESCE_MS),
     readsPerHour: Math.max(1, nonNegative(vars.PLAN_READS_PER_HOUR, DEFAULT_READS_PER_HOUR)),
     writeStatus: vars.PLAN_WRITE_STATUS === "1",
+    conflictRecheckMs: Math.max(
+      1_000,
+      nonNegative(vars.PLAN_CONFLICT_RECHECK_MS, DEFAULT_CONFLICT_RECHECK_MS),
+    ),
   };
+}
+
+/**
+ * 衝突が計算中だったときの読み直し（Issue #270）。pending: この見直しで衝突が計算中だった・done: 続けて読み直した回数。
+ * 計算中でなければ数えを 0 に戻す。計算中なら、上限（MAX_CONFLICT_RECHECKS）までは delayMs 後にもう一度見直す（at）。
+ * 上限に達したら読み直さない（毎時の突き合わせに任せる）
+ */
+export function conflictRecheck(
+  pending: boolean,
+  done: number,
+  now: number,
+  delayMs: number,
+): { count: number; at: number | null } {
+  if (!pending) return { count: 0, at: null };
+  if (done >= MAX_CONFLICT_RECHECKS) return { count: done, at: null };
+  return { count: done + 1, at: now + delayMs };
 }

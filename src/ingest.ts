@@ -1,4 +1,5 @@
 import {
+  baseAdvanced,
   githubEventTime,
   githubRecord,
   ignoredReason,
@@ -211,11 +212,16 @@ export async function handleGithub(
   const pull = fact === null ? {} : { pull: fact };
   // Issue の出来事の人（送り手・担当者・作った人）。指揮が回の持ち主を決める（Issue #125。core/person.ts）
   const people = turn ? peopleOf(event, payload) : null;
+  // 土台のブランチが進んだ（土台へ向けた PR のマージ・土台への送り）。指揮が、開いた PR のある Issue を見直す（Issue #270）
+  const moved = baseAdvanced(event, payload, naming);
+  const base = moved ? { baseMoved: true as const } : {};
   const input: InboxInput | null = turn
-    ? { ...turn, ...(people ? { people } : {}), ...pull }
+    ? { ...turn, ...(people ? { people } : {}), ...pull, ...base }
     : fact
-      ? { issue: fact.issue ?? 0, event: null, pull: fact }
-      : null;
+      ? { issue: fact.issue ?? 0, event: null, pull: fact, ...base }
+      : moved
+        ? { issue: 0, event: null, ...base }
+        : null;
 
   // 記録は D1 に書く。書けなければ指揮の送り待ちに積む（Issue #249）
   let duplicate = false;

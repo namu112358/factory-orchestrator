@@ -1,10 +1,15 @@
 /**
  * 名前の設定（Issue #121）。PR のブランチから Issue を引く形・係の Routine が PR を作るアカウント・
- * PR の向き先（元のブランチ）・CI のチェックの名前。
+ * PR の向き先（元のブランチ）・CI のチェックの名前・マージの列のチェックの名前と、落ちたと読む題（Issue #270）。
  * core は環境変数を読まない。Worker が環境変数の文字列を parseNaming に渡し、できた Naming を core の関数に引数で渡す。
  * 既定（DEFAULT_NAMING）は、設定を足す前の値（`claude/issue-<番号>`・rules.ts の ROUTINE_PR_AUTHOR・`probe/setup`・`check`）。
  */
-import { CI_CHECK_NAMES, ROUTINE_PR_AUTHOR } from "./rules.ts";
+import {
+  CI_CHECK_NAMES,
+  MERGE_QUEUE_CHECK,
+  MERGE_QUEUE_FAILED_TITLES,
+  ROUTINE_PR_AUTHOR,
+} from "./rules.ts";
 
 /** 名前の設定（parseNaming が作る） */
 export type Naming = {
@@ -16,6 +21,10 @@ export type Naming = {
   baseBranch: string;
   /** CI のチェックの名前。これらが失敗したときだけ、外の番から AI の番に戻す */
   ciChecks: readonly string[];
+  /** マージの列のチェックの名前（Issue #270）。頭の commit にこのチェックが無ければ、列では何もしない */
+  queueCheck: string;
+  /** 列のチェックの題（`output.title`）がこれらのどれかで始まれば、「列のテストで落ちて外れた」と読む */
+  queueFailedTitles: readonly string[];
 };
 
 /** 設定の環境変数（どれも秘密でない。空・無しなら既定） */
@@ -24,6 +33,8 @@ export type NamingVars = {
   ROUTINE_PR_AUTHOR?: string;
   BASE_BRANCH?: string;
   CI_CHECK_NAMES?: string;
+  MERGE_QUEUE_CHECK?: string;
+  MERGE_QUEUE_FAILED_TITLES?: string;
 };
 
 /** 既定のブランチの形 */
@@ -36,6 +47,8 @@ export const DEFAULT_NAMING: Naming = {
   prAuthor: ROUTINE_PR_AUTHOR,
   baseBranch: DEFAULT_BASE_BRANCH,
   ciChecks: CI_CHECK_NAMES,
+  queueCheck: MERGE_QUEUE_CHECK,
+  queueFailedTitles: MERGE_QUEUE_FAILED_TITLES,
 };
 
 /** ブランチの名前から読んだもの。login は `{login}` の部分（形に無ければ null）・remake は作り直しの末尾 `-r<n>` の n（無ければ null） */
@@ -103,6 +116,8 @@ const list = (raw: string | undefined): string[] =>
  * - ROUTINE_PR_AUTHOR: 係の Routine が PR を作るアカウントの login
  * - BASE_BRANCH: PR の向き先
  * - CI_CHECK_NAMES: CI のチェックの名前（「,」で区切って複数）
+ * - MERGE_QUEUE_CHECK: マージの列のチェックの名前（Issue #270）
+ * - MERGE_QUEUE_FAILED_TITLES: 列のチェックの題のうち、落ちたと読む頭（「,」で区切って複数）
  */
 export function parseNaming(vars: NamingVars): { naming: Naming; problems: string[] } {
   const problems: string[] = [];
@@ -117,6 +132,8 @@ export function parseNaming(vars: NamingVars): { naming: Naming; problems: strin
   const base = (vars.BASE_BRANCH ?? "").trim();
   if (base !== "" && !BRANCH_VALUE.test(base)) problems.push("BASE_BRANCH が合いません");
   const checks = list(vars.CI_CHECK_NAMES).filter((c) => CHECK_VALUE.test(c));
+  const queue = (vars.MERGE_QUEUE_CHECK ?? "").trim();
+  const titles = list(vars.MERGE_QUEUE_FAILED_TITLES);
   return {
     naming: {
       branches:
@@ -128,6 +145,8 @@ export function parseNaming(vars: NamingVars): { naming: Naming; problems: strin
       prAuthor: author !== "" && LOGIN_VALUE.test(author) ? author : DEFAULT_NAMING.prAuthor,
       baseBranch: base !== "" && BRANCH_VALUE.test(base) ? base : DEFAULT_NAMING.baseBranch,
       ciChecks: checks.length > 0 ? checks : DEFAULT_NAMING.ciChecks,
+      queueCheck: queue !== "" ? queue : DEFAULT_NAMING.queueCheck,
+      queueFailedTitles: titles.length > 0 ? titles : DEFAULT_NAMING.queueFailedTitles,
     },
     problems,
   };
@@ -203,4 +222,16 @@ export function claimBranch(
 /** CI のチェック（設定の名前）か */
 export function isCiCheck(name: unknown, naming: Naming = DEFAULT_NAMING): boolean {
   return typeof name === "string" && naming.ciChecks.includes(name);
+}
+
+/** マージの列のチェック（設定の名前）か（Issue #270） */
+export function isQueueCheck(name: unknown, naming: Naming = DEFAULT_NAMING): boolean {
+  return typeof name === "string" && name === naming.queueCheck;
+}
+
+/** 列のチェックの題が、「列のテストで落ちて外れた」を示すか（設定の題のどれかで始まる。Issue #270） */
+export function isQueueFailedTitle(title: unknown, naming: Naming = DEFAULT_NAMING): boolean {
+  return (
+    typeof title === "string" && naming.queueFailedTitles.some((t) => title.trim().startsWith(t))
+  );
 }
