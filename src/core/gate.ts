@@ -85,7 +85,7 @@ export function selectToStart(
 
 /**
  * 待ちの番の Issue を AI の番にする（回の番号を 1 つ上げ、着手までの期限を付け、Routine の起動を頼む）。待ちの番でなければ何もしない。
- * 起動する仕事は、台帳の次の仕事（work。整えか実装）。整えも実装も、同じ枠（人ごとの作業中の上限）を分け合う。
+ * 起動する仕事は、台帳の次の仕事（work。リファインメントか実装）。リファインメントも実装も、同じ枠（人ごとの作業中の上限）を分け合う。
  * 新しく着手するので、直しの回数（fixes）を 0 に戻す。
  */
 export function startWork(state: IssueState, now: number): Step {

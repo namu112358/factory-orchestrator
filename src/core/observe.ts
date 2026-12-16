@@ -216,6 +216,21 @@ function combine(runs: Json[]): Check {
   return { state, completedAt: done.length === 0 ? null : Math.max(...done) };
 }
 
+const isReviewCheck = (name: unknown, appSlug: string | null): boolean =>
+  name === PULLFROG_CHECK_NAME && appSlug === PULLFROG_APP_SLUG;
+
+/**
+ * 終わったチェックの出来事が、見直しの答えを変えうるか（Issue #155）。readChecks が読むチェック（CI のまとめの名前と、
+ * Pullfrog の App が付けた合否）だけが変えうる。ほかのチェック（Pullfrog の実行そのもの・ほかの App のチェック）は、
+ * 届いても見直さない（GitHub を読まない）
+ */
+export function readsCheck(
+  check: { name: string; appSlug: string | null },
+  naming: Naming = DEFAULT_NAMING,
+): boolean {
+  return isCiCheck(check.name, naming) || isReviewCheck(check.name, check.appSlug);
+}
+
 /**
  * `GET /repos/{owner}/{repo}/commits/{sha}/check-runs` の答えから、CI のまとめ（設定の名前のチェック）と Pullfrog の合否
  * （名前が pullfrog-approval で、Pullfrog の App が付けたもの）を読む。同じ名前のチェックが何度も流れたら、いちばん新しく
@@ -240,12 +255,7 @@ export function readChecks(
     return [...byName.values()];
   };
   const ci = latest(runs.filter((r) => isCiCheck(r["name"], naming)));
-  const review = latest(
-    runs.filter(
-      (r) =>
-        r["name"] === PULLFROG_CHECK_NAME && str(obj(r["app"])?.["slug"]) === PULLFROG_APP_SLUG,
-    ),
-  );
+  const review = latest(runs.filter((r) => isReviewCheck(r["name"], str(obj(r["app"])?.["slug"]))));
   return { ci: combine(ci), review: combine(review) };
 }
 
