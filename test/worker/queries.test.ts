@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import doubleLaunch from "../../queries/double-launch.sql?raw";
 import emptyLaunchRatio from "../../queries/empty-launch-ratio.sql?raw";
+import humanHolds from "../../queries/human-holds.sql?raw";
 import inboxBacklog from "../../queries/inbox-backlog.sql?raw";
 import phaseDurationsByTask from "../../queries/phase-durations-by-task.sql?raw";
 import phaseDurations from "../../queries/phase-durations.sql?raw";
@@ -714,6 +715,58 @@ describe("問い合わせ: 取りこぼし", () => {
         oldest_delivery_id: null,
         oldest_issue: null,
         oldest_age_ms: null,
+      },
+    ]);
+  });
+});
+
+describe("問い合わせ: 人待ちの理由ごとの戻り（Issue #126）", () => {
+  const move = (issue: number, from: string, to: string, at: number, hold: string | null = null) =>
+    env.DB.prepare(
+      `INSERT INTO turn_transitions (id, issue, from_turn, to_turn, reason, run, at, hold)
+       VALUES (?, ?, ?, ?, 'test', 1, ?, ?)`,
+    ).bind(nextId(), issue, from, to, at, hold);
+
+  it("理由ごとに、入った回数・戻った回数・終わった回数・まだ人の番の回数と、戻るまでの平均の分を出す", async () => {
+    await env.DB.batch([
+      // 1: 取り消しで人の番 → 30 分で Approve 待ちに戻る → もう一度取り消し → まだ人の番
+      move(1, "outside", "human", 0, "halted"),
+      move(1, "human", "outside", 30 * MIN),
+      move(1, "outside", "human", 40 * MIN, "halted"),
+      // 2: 取り消しで人の番 → 人の番のまま仕事が替わる（数えない）→ 90 分で待ちに戻る
+      move(2, "outside", "human", 0, "halted"),
+      move(2, "human", "human", 10 * MIN, "halted"),
+      move(2, "human", "waiting", 90 * MIN),
+      // 3: 問いで止まる → 閉じて終わり
+      move(3, "ai", "human", 0, "answer"),
+      move(3, "human", "done", 5 * MIN),
+      // 4: 理由の列が無い前の行
+      move(4, "outside", "human", 0),
+    ]);
+    expect(await run(humanHolds)).toEqual([
+      {
+        hold: "halted",
+        entries: 3,
+        returned: 2,
+        finished: 0,
+        still_human: 1,
+        avg_return_minutes: 60,
+      },
+      {
+        hold: "(unknown)",
+        entries: 1,
+        returned: 0,
+        finished: 0,
+        still_human: 1,
+        avg_return_minutes: null,
+      },
+      {
+        hold: "answer",
+        entries: 1,
+        returned: 0,
+        finished: 1,
+        still_human: 0,
+        avg_return_minutes: null,
       },
     ]);
   });

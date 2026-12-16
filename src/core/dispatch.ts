@@ -1,7 +1,7 @@
 import { isOwnPull, issueOfBranch } from "./github.ts";
 import { DEFAULT_NAMING, type Naming } from "./naming.ts";
 import { WRITTEN_LABELS } from "./rules.ts";
-import type { Job, StatusLabel } from "./types.ts";
+import type { CommentNote, Job, StatusLabel } from "./types.ts";
 
 /** 起動の依頼（キューの中身）。Issue・回・仕事の 3 つで一意 */
 export type FireRequest = { issue: number; run: number; job: Job };
@@ -18,6 +18,39 @@ export type LabelSync = { issue: number; add: StatusLabel[]; remove: StatusLabel
  * 受け手は、PR がまだ Issue のブランチで開いていて、頭の commit が sha のときだけ Ready にする（古い commit の成功では Ready にしない）。
  */
 export type ReadyRequest = { kind: "ready"; issue: number; pr: number; sha: string };
+
+/**
+ * Issue にコメントを書く頼み（GitHub への写しのキューの中身。Issue #126 の R7）。kind で、ラベルの写しと分ける。
+ * 本文は note から受け手が決める（commentBody。キューにも D1 にも本文を持たない）
+ */
+export type CommentRequest = { kind: "comment"; issue: number; note: CommentNote };
+
+const COMMENT_NOTES: readonly string[] = ["no-auto", "no-signal"];
+
+/** キューから受けた中身が、コメントを書く頼みの形か */
+export function isCommentRequest(v: unknown): v is CommentRequest {
+  const r = asRecord(v);
+  return (
+    !!r && r.kind === "comment" && positiveInt(r.issue) && COMMENT_NOTES.includes(r.note as string)
+  );
+}
+
+/**
+ * コメントの本文（人が needs:* を外しても、自動の流れに戻らなかった理由。Issue #126 の R7）。
+ * 公開のリポジトリに書くので、ログイン名・ID などを入れない
+ */
+export function commentBody(note: CommentNote): string {
+  const why =
+    note === "no-auto"
+      ? "`implement:auto` が無い（か `implement:interactive` がある）ため、AI の作業には戻しませんでした。"
+      : "着手の合図（`status:ready` と `implement:auto`）がそろっていないため、着手の待ちに入れませんでした。";
+  return [
+    "人の番のラベル（`needs:*`）が外れましたが、自動の流れには戻っていません。",
+    "",
+    why,
+    "AI に任せるときは、`status:ready` と `implement:auto` をそろえてください（整えからなら `refine`）。",
+  ].join("\n");
+}
 
 /** Queues で遅らせられるのは 24 時間まで */
 export const MAX_DELAY_SECONDS = 24 * 60 * 60;

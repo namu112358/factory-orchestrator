@@ -1,9 +1,18 @@
 import { patchState, TURN_OF, type Patch } from "./phase.ts";
 import { STATUS_LABELS } from "./rules.ts";
-import type { Action, HoldReason, IssueState, Job, StatusLabel, Step, Work } from "./types.ts";
+import type {
+  Action,
+  CommentNote,
+  HoldReason,
+  IssueState,
+  Job,
+  StatusLabel,
+  Step,
+  Work,
+} from "./types.ts";
 
 /** 外の番を待ち直すとき・外の番を出るときに戻す値。通った commit を消す（Approve 待ちは、名前のある状態を替えて出る） */
-export const NOT_PASSED = { ciSha: null, reviewSha: null } as const;
+export const NOT_PASSED = { ciSha: null, reviewSha: null, pr: null } as const;
 
 /** 状態を変えない答え */
 export function unchanged(state: IssueState): Step {
@@ -63,20 +72,37 @@ export function humanWork(state: IssueState): Work {
 }
 
 /**
- * 人待ちにして、人の番のラベル（needs:answer・needs:help）を写す（期限なし。通った commit も消す）。
- * hold は人待ちの理由（出口の名前。core/hold.ts の表で、戻る条件を決める）
+ * 人待ちにして、人の番のラベル（needs:answer・needs:help）を写す（期限なし）。
+ * hold は人待ちの理由（出口の名前。core/hold.ts の表で、戻る条件を決める）。
+ * 通った commit は、片方だけ通っている（両方が同じ commit でない）なら残す（Issue #126。人が流し直して、もう片方が同じ commit で
+ * 通ったら、係が Approve 待ちに戻す）。両方が同じ commit で通っている（Approve 待ちから出た）・passed が "clear"（頭の commit が
+ * 通らなかった・PR が閉じた）なら消す（古い commit で戻さない）
  */
 export function toHuman(
   state: IssueState,
   label: StatusLabel,
   hold: HoldReason,
   work: Work = humanWork(state),
+  passed: "keep" | "clear" = "keep",
 ): Step {
+  const keep = passed === "keep" && state.ciSha !== state.reviewSha;
   return moved(
     state,
-    { phase: "human", hold, deadline: null, waitingSince: null, work, ...NOT_PASSED },
+    {
+      phase: "human",
+      hold,
+      deadline: null,
+      waitingSince: null,
+      work,
+      ...(keep ? {} : NOT_PASSED),
+    },
     [statusAction(state.issue, label)],
   );
+}
+
+/** Issue にコメントを書く（Issue #126 の R7） */
+export function commentAction(issue: number, note: CommentNote): Action {
+  return { type: "comment", issue, note };
 }
 
 /** Routine の起動を頼む */

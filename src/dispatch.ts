@@ -7,7 +7,10 @@ import {
   isFireRequest,
   isLabelSync,
   labelNames,
+  isCommentRequest,
   isReadyRequest,
+  commentBody,
+  type CommentRequest,
   MARK_READY_MUTATION,
   markedReady,
   parseFireResponse,
@@ -55,11 +58,13 @@ const CALL_TIMEOUT_MS = 30_000;
  */
 export async function sendActions(env: Env, actions: readonly Action[]): Promise<void> {
   const fires: MessageSendRequest<FireRequest>[] = [];
-  const labels: MessageSendRequest<LabelSync | ReadyRequest>[] = [];
+  const labels: MessageSendRequest<LabelSync | ReadyRequest | CommentRequest>[] = [];
   for (const a of actions) {
     if (a.type === "fire") fires.push({ body: { issue: a.issue, run: a.run, job: a.job } });
     else if (a.type === "ready") {
       labels.push({ body: { kind: "ready", issue: a.issue, pr: a.pr, sha: a.sha } });
+    } else if (a.type === "comment") {
+      labels.push({ body: { kind: "comment", issue: a.issue, note: a.note } });
     } else if (a.seq === undefined) console.error("番号の無いラベルの写しは送りません", a);
     else labels.push({ body: { issue: a.issue, add: a.add, remove: a.remove, seq: a.seq } });
   }
@@ -116,7 +121,7 @@ async function recordWrite(
   env: Env,
   row: {
     issue: number;
-    kind: "label" | "ready";
+    kind: "label" | "ready" | "comment";
     seq?: number;
     pr?: number;
     sha?: string;
@@ -297,6 +302,10 @@ export async function handleGithubSyncBatch(
       await handleReady(message, message.body, env, director, d);
       continue;
     }
+    if (isCommentRequest(message.body)) {
+      await handleComment(message, message.body, env, d);
+      continue;
+    }
     if (!isLabelSync(message.body)) {
       console.error("ラベルの写しの形が合いません", message.id);
       message.ack();
@@ -419,6 +428,68 @@ async function handleReady(
     }
   }
   message.ack();
+}
+
+/**
+ * Issue にコメントを書く頼みを受ける（GitHub への写しのキュー。Issue #126 の R7）。影のときは書かずに捨てる。
+ * 上限と 5xx は遅らせて受け直す。ほかの失敗はやり直しても無駄なので、あきらめる（人の番は変えない）。
+ * 結果は、受け取るたびに D1 の github_writes に残す（本文は残さない）
+ */
+async function handleComment(
+  message: Message<unknown>,
+  request: CommentRequest,
+  env: Env,
+  d: Deps,
+): Promise<void> {
+  if (isShadow(env.DIRECTOR_MODE)) {
+    console.warn("影なので、Issue にコメントを書かずに捨てます", request);
+    message.ack();
+    return;
+  }
+  let outcome: WriteOutcome;
+  try {
+    outcome = await postComment(env, request, message.attempts, d);
+  } catch (error) {
+    outcome = failedCall(error, "Issue にコメントを書けませんでした");
+  }
+  const result = writeResult(outcome.verdict, outcome.detail, message.attempts);
+  await recordWrite(env, {
+    issue: request.issue,
+    kind: "comment",
+    result,
+    httpStatus: outcome.httpStatus,
+    graphql: null,
+    attempts: message.attempts,
+    at: d.now(),
+  });
+  if (result === "retry" && outcome.verdict.kind === "retry") {
+    message.retry({ delaySeconds: outcome.verdict.delaySeconds });
+    return;
+  }
+  if (result === "gave-up") console.error("Issue にコメントを書くのをあきらめました", request);
+  message.ack();
+}
+
+async function postComment(
+  env: Env,
+  request: CommentRequest,
+  attempts: number,
+  d: Deps,
+): Promise<WriteOutcome> {
+  const token = env.GITHUB_WRITE_TOKEN;
+  if (!token || !REPOSITORY.test(env.GITHUB_REPOSITORY ?? "")) return notConfigured();
+  const api = env.GITHUB_API_URL || "https://api.github.com";
+  const write = await githubCall(
+    d,
+    `${api}/repos/${env.GITHUB_REPOSITORY}/issues/${request.issue}/comments`,
+    {
+      method: "POST",
+      headers: { ...githubHeaders(token), "content-type": "application/json" },
+      body: JSON.stringify({ body: commentBody(request.note) }),
+    },
+    attempts,
+  );
+  return { verdict: write.verdict, detail: "written", httpStatus: write.status, graphql: null };
 }
 
 function githubHeaders(token: string): Record<string, string> {

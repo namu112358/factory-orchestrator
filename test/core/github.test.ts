@@ -247,6 +247,28 @@ describe("toTurnEvent（GitHub の出来事 → 番の出来事）", () => {
     });
   });
 
+  it("閉じた PR・Issue を開き直した → pr-reopened・reopened（Issue #126 の R5・R6）", () => {
+    assert.deepEqual(toTurnEvent("pull_request", prPayload("reopened", "claude/issue-7-x"), T), {
+      issue: 7,
+      event: { type: "pr-reopened", at: T },
+    });
+    const both = ["status:ready", "implement:auto"];
+    const cases: [string[], boolean, boolean][] = [
+      [both, true, false],
+      [["refine"], false, true],
+      [[], false, false],
+      [[...both, "needs:help"], false, false],
+      [["refine", "needs:answer"], false, false],
+    ];
+    for (const [labels, go, refine] of cases) {
+      assert.deepEqual(
+        toTurnEvent("issues", issuePayload("reopened", undefined, labels), T),
+        { issue: 7, event: { type: "reopened", go, refine, at: T } },
+        labels.join(","),
+      );
+    }
+  });
+
   it("チェックが failure か timed_out で終わった → ci-failed", () => {
     for (const conclusion of ["failure", "timed_out"]) {
       assert.deepEqual(toTurnEvent("check_run", checkPayload(conclusion), T), {

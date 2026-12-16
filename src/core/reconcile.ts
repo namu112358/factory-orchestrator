@@ -211,7 +211,20 @@ function judge(
   settledAt: number | undefined,
   ownReadyAt: number | null | undefined,
 ): Finding | null {
-  if (state.turn === "done") return known && view ? record(state, "reopened") : null;
+  if (state.turn === "done") {
+    if (!known || !view) return null;
+    // 終わった Issue が開いている（開き直した Webhook を落とした。Issue #126 の R6）。マージされた PR がある Issue は、
+    // 開き直しとマージを見分けられないので記録だけ（下の merged の直しと行き来しないため）
+    if (prs.some((p) => p.merged)) return record(state, "reopened");
+    const flags = labelFlags(view.labels);
+    const held = humanHeld(flags);
+    return fix(state, "reopened", {
+      type: "reopened",
+      go: !held && startSignal(flags),
+      refine: !held && flags.refine,
+      at,
+    });
+  }
   if (known && prs.some((p) => p.merged)) return fix(state, "merged", { type: "merged", at });
   if (!view) {
     return known && closed ? fix(state, "closed", { type: "closed", at }) : null;
@@ -281,6 +294,8 @@ function judge(
  * ラベルは Issue #66 の組で読む（旧ラベルは新しいラベルとして読む。core/labels.ts）。「着手の合図」は、status:ready と implement:auto が
  * そろい、implement:interactive と人の番のラベル（needs:answer・needs:help）が無いこと。
  * 直すのは、指揮が古いと言い切れるものだけ:
+ * - 終わりの番の Issue が開いていて、マージされた PR が無い → reopened（開き直した Webhook を落とした。Issue #126 の R6。
+ *   マージされた PR があれば記録 reopened だけ）
  * - 紐づく PR がマージされた（指揮が知っている Issue で、終わりの番でない）→ merged
  * - Issue が閉じた（開いている一覧に無く、Issue ごとに読み直して閉じていると確かめたものだけ）→ closed
  * - 待ちの番で、needs:answer がある → blocked。needs:help がある → hold

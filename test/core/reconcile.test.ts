@@ -189,8 +189,19 @@ describe("突き合わせ: 記録だけにする食い違い（指揮を変え�
     assert.deepEqual([f.kind, f.reason], ["record", "ready-with-pr"]);
   });
 
-  it("終わりの番の Issue が開いている → 記録だけ", () => {
+  it("終わりの番の Issue が開いている → reopened で終わりの番を出る（開き直した Webhook を落とした。Issue #126 の R6）", () => {
     const [f] = reconcile([st(7, { turn: "done", run: 1 })], view({ issues: [ready(7)] }), T);
+    assert.deepEqual([f.kind, f.reason, f.from, f.to], ["fix", "reopened", "done", "waiting"]);
+    assert.deepEqual(f.event, { type: "reopened", go: true, refine: false, at: T });
+  });
+
+  it("終わりの番の Issue が開いていても、マージされた PR があれば記録だけ（マージと開き直しを見分けられない）", () => {
+    const merged = pr(7, { open: false, merged: true });
+    const [f] = reconcile(
+      [st(7, { turn: "done", run: 1 })],
+      view({ issues: [ready(7)], prs: [merged] }),
+      T,
+    );
     assert.deepEqual([f.kind, f.reason, f.from], ["record", "reopened", "done"]);
   });
 

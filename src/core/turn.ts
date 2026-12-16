@@ -1,8 +1,9 @@
 import { AI_DEADLINE_MS, MAX_FIXES, OUTSIDE_DEADLINE_MS, START_DEADLINE_MS } from "./rules.ts";
 import { LABELS } from "./labels.ts";
-import { isExpiredHold } from "./phase.ts";
+import { holdRule, returnsOnPass, tracksChecks } from "./hold.ts";
 import {
   changed,
+  commentAction,
   doneLabelsAction,
   fireAction,
   moved,
@@ -12,7 +13,7 @@ import {
   toHuman,
   unchanged,
 } from "./step.ts";
-import type { HoldReason, IssueState, PrHead, Step, TurnEvent } from "./types.ts";
+import type { CommentNote, HoldReason, IssueState, PrHead, Step, TurnEvent } from "./types.ts";
 
 type EventOf<K extends TurnEvent["type"]> = Extract<TurnEvent, { type: K }>;
 type Handler<E extends TurnEvent> = (state: IssueState, event: E) => Step;
@@ -37,6 +38,7 @@ export function initialState(issue: number): IssueState {
     fixes: 0,
     ciSha: null,
     reviewSha: null,
+    pr: null,
   };
 }
 
@@ -65,11 +67,36 @@ function onReady(state: IssueState, event: EventOf<"ready">): Step {
     });
   }
   if (state.turn !== "human" || isFixWait(state)) return unchanged(state);
-  return moved(state, {
-    phase: "waiting",
-    waitingSince: event.at,
-    work: state.work === "fix" ? "fix" : "implement",
-  });
+  return leaveHuman({ ...state, work: state.work === "fix" ? "fix" : "implement" }, event.at, []);
+}
+
+/** PR の頭の commit で、CI と Pullfrog の合否の両方が通っているか（覚えている通った commit が同じで、PR が分かる） */
+const passing = (state: IssueState): boolean =>
+  state.ciSha !== null && state.ciSha === state.reviewSha && state.pr !== null;
+
+/**
+ * 人待ちを出て、自動の流れに戻る（Issue #126）。行き先は、前の仕事ではなく PR の今の事実で決める。
+ * - 今ある PR の直しの途中（前の仕事が fix）で、PR の頭の commit で両方が通っている: Approve 待ち（status:in-progress を写し、
+ *   PR を Ready にする。直すものの無い直しの回を起動しない。R3）
+ * - ほか: 前の仕事の待ち（直し・実装。待ち始めは今）。waitLabels は、待ちに戻すときに写すラベル
+ */
+function leaveHuman(
+  state: IssueState,
+  at: number,
+  waitLabels: ReturnType<typeof statusAction>[],
+): Step {
+  if (state.work === "fix" && passing(state) && state.pr !== null && state.ciSha !== null) {
+    const ready = { type: "ready" as const, issue: state.issue, pr: state.pr, sha: state.ciSha };
+    return moved(state, { phase: "approval", deadline: null, waitingSince: null }, [
+      statusAction(state.issue, LABELS.inProgress),
+      ready,
+    ]);
+  }
+  return moved(
+    state,
+    { phase: "waiting", waitingSince: at, deadline: null, work: state.work },
+    waitLabels,
+  );
 }
 
 /**
@@ -78,7 +105,7 @@ function onReady(state: IssueState, event: EventOf<"ready">): Step {
  */
 function onUnready(state: IssueState): Step {
   // 期限切れで係が人の番にした後に、人が AI に任せないと決めた（implement:interactive を付けた・implement:auto を外した）
-  if (state.turn === "human") return humanTookOver(state, "signal");
+  if (state.turn === "human") return humanTookOver(state, "signal", "system");
   if (state.work === "refine") return unchanged(state);
   if (state.phase === "waiting") {
     return moved(state, { phase: "human", hold: "signal", waitingSince: null });
@@ -174,8 +201,16 @@ function onPrReady(state: IssueState, event: EventOf<"pr-ready">): Step {
  * Ready にした後（Approve 待ち）の失敗・変更を求めるレビューも同じに直す（draft には戻さない。Approve 待ちを出る）。古い commit の失敗は、出来事に直すときに捨てている（github.ts）。
  */
 function onNotPassed(state: IssueState, event: { at: number }): Step {
-  if (state.turn !== "outside") return unchanged(state);
-  if (state.fixes >= MAX_FIXES) return toHuman(state, LABELS.help, "fix-limit");
+  // 人が確かめる PR（Pullfrog の判定）は、Approve 待ちと同じに直しへ進める（Issue #126 の R4）
+  const humanCheck = state.phase === "human" && state.hold === "human-check";
+  // ほかの人待ち: 頭の commit が通らなかったので、覚えている通った commit を消す（古い commit で Approve 待ちに戻さない）
+  if (state.phase === "human" && !humanCheck) {
+    return tracksChecks(state) ? changed(state, NOT_PASSED) : unchanged(state);
+  }
+  if (state.turn !== "outside" && !humanCheck) return unchanged(state);
+  if (state.fixes >= MAX_FIXES) {
+    return toHuman(state, LABELS.help, "fix-limit", "fix", "clear");
+  }
   const run = state.run + 1;
   return moved(
     state,
@@ -192,9 +227,6 @@ function onNotPassed(state: IssueState, event: { at: number }): Step {
   );
 }
 
-/** 期限切れで係が人の番にした Issue か（この間にチェックが両方通ったら、係が Approve 待ちに戻す。Issue #122） */
-const expiredHuman = (state: IssueState): boolean => isExpiredHold(state) && !isFixWait(state);
-
 /**
  * 外の番で、PR の頭の commit で CI（check）か Pullfrog の合否（pullfrog-approval）が通った。通った commit を覚え、
  * 両方が同じ commit で通ったら、PR を Ready にする（ready を頼む）。外の番のまま、Approve 待ちの印（passed）を付ける
@@ -204,19 +236,24 @@ const expiredHuman = (state: IssueState): boolean => isExpiredHold(state) && !is
  * needs:help を外して（番のラベルを status:in-progress に戻す）、外の番の Approve 待ちに戻す（Issue #122）。
  */
 function onCheckPassed(state: IssueState, head: PrHead, kind: "ci" | "review"): Step {
-  const returning = expiredHuman(state);
-  if (state.phase !== "reviewing" && !returning) return unchanged(state);
+  const returning = returnsOnPass(state);
+  const tracking = tracksChecks(state);
+  if (state.phase !== "reviewing" && !tracking) return unchanged(state);
   const ciSha = kind === "ci" ? head.sha : state.ciSha;
   const reviewSha = kind === "review" ? head.sha : state.reviewSha;
-  if (ciSha !== reviewSha) return changed(state, { ciSha, reviewSha });
+  const pr = head.pr;
+  // 人が止めた人待ちでは、通った commit を覚えるだけ（人が needs:* を外したときに、Approve 待ちへ戻す。leaveHuman）
+  if (ciSha !== reviewSha || (state.phase === "human" && !returning)) {
+    return changed(state, { ciSha, reviewSha, pr });
+  }
   const ready = { type: "ready" as const, issue: state.issue, pr: head.pr, sha: head.sha };
   if (returning) {
-    return moved(state, { phase: "approval", deadline: null, ciSha, reviewSha }, [
+    return moved(state, { phase: "approval", deadline: null, ciSha, reviewSha, pr }, [
       statusAction(state.issue, LABELS.inProgress),
       ready,
     ]);
   }
-  return changed(state, { phase: "approval", ciSha, reviewSha, deadline: null }, [ready]);
+  return changed(state, { phase: "approval", ciSha, reviewSha, pr, deadline: null }, [ready]);
 }
 
 function onCiPassed(state: IssueState, event: EventOf<"ci-passed">): Step {
@@ -231,7 +268,7 @@ function onCiPassed(state: IssueState, event: EventOf<"ci-passed">): Step {
  * 期限切れで係が人の番にした Issue では、外の番と同じに覚える（onCheckPassed。両方が通ったら Approve 待ちに戻す）。
  */
 function onReviewPassed(state: IssueState, event: EventOf<"review-passed">): Step {
-  if (expiredHuman(state)) {
+  if (tracksChecks(state)) {
     return event.head && !event.humanCheck
       ? onCheckPassed(state, event.head, "review")
       : unchanged(state);
@@ -276,7 +313,7 @@ function onPrClosed(state: IssueState): Step {
   if (idle && state.work === "fix") return changed(state, { work: "implement" });
   const fixing = state.turn === "ai" && state.work === "fix";
   if (state.turn !== "outside" && !fixing) return unchanged(state);
-  return toHuman(state, LABELS.help, "pr-closed", "implement");
+  return toHuman(state, LABELS.help, "pr-closed", "implement", "clear");
 }
 
 /**
@@ -290,11 +327,15 @@ function onReadyFailed(state: IssueState, event: EventOf<"ready-failed">): Step 
 }
 
 /**
- * 人が人の番を引き取った: 期限切れで係が人の番にした人待ち（理由 expired）を、人の理由 hold に替える（Issue #122。人が付けた
- * needs:* は、チェックが通っても係が外さない）。期限切れの人待ちでなければ何もしない
+ * 人が人の番を引き取った: 人待ちの理由を、人の理由 hold に替える（Issue #122・#126。人が付けた needs:* は、チェックが通っても
+ * 係が外さない）。from が "system" なら係が出した人待ち（core/hold.ts の by）だけを、"any" なら人の理由（answer・held）でない
+ * 人待ちを替える（問いで止まった answer は、needs:help を足しても answer のまま）。替えるものが無ければ何もしない
  */
-function humanTookOver(state: IssueState, hold: HoldReason): Step {
-  return isExpiredHold(state) ? changed(state, { phase: "human", hold }) : unchanged(state);
+function humanTookOver(state: IssueState, hold: HoldReason, from: "system" | "any"): Step {
+  if (state.phase !== "human" || state.hold === hold) return unchanged(state);
+  const rule = holdRule(state.hold);
+  const takes = from === "system" ? rule.by === "system" : state.hold !== "answer";
+  return takes ? changed(state, { phase: "human", hold }) : unchanged(state);
 }
 
 /**
@@ -302,7 +343,7 @@ function humanTookOver(state: IssueState, hold: HoldReason): Step {
  * もう人の番なら、番は変えない（期限切れで係が人の番にした印は消す。humanTookOver）
  */
 function onBlocked(state: IssueState): Step {
-  if (state.turn === "human") return humanTookOver(state, "answer");
+  if (state.turn === "human") return humanTookOver(state, "answer", "any");
   return toHuman(state, LABELS.answer, "answer");
 }
 
@@ -312,7 +353,7 @@ function onBlocked(state: IssueState): Step {
  * 人の番なら、期限切れで係が人の番にした印を消す（humanTookOver。人が付け直した needs:help は、チェックが通っても外さない）。
  */
 function onHold(state: IssueState): Step {
-  if (state.turn === "human") return humanTookOver(state, "held");
+  if (state.turn === "human") return humanTookOver(state, "held", "any");
   if (state.phase === "waiting") {
     return moved(state, { phase: "human", hold: "held", waitingSince: null });
   }
@@ -323,11 +364,22 @@ function onHold(state: IssueState): Step {
 }
 
 /**
- * 人が人の番のラベル（needs:answer・needs:help）を外した（もう残っていない）: 前の仕事の待ちに戻す（人の番の出口。#61）。
+ * 人が needs:* を外しても戻らない: 人待ちの理由を着手の合図待ち（signal）にし、戻らない理由を Issue にコメントで 1 回書く
+ * （Issue #126 の R7。もう合図待ちなら書かない。合図をそろえれば ready で戻る）
+ */
+function stayForSignal(state: IssueState, note: CommentNote): Step {
+  if (state.phase !== "human" || state.hold === "signal") return unchanged(state);
+  return changed(state, { phase: "human", hold: "signal" }, [commentAction(state.issue, note)]);
+}
+
+/**
+ * 人が人の番のラベル（needs:answer・needs:help）を外した（もう残っていない）: 自動の流れに戻す（人の番の出口。#61・#126）。
  * - 整えの途中（前の仕事が refine）: 整えの待ちにし、refine を写す（整えの回を取ったときに外したので、付け直す）。
- * - 実装・直しの途中（implement・fix）: implement:auto があり implement:interactive が無ければ、その仕事の待ちにし、status:ready を写す
- *   （直しは、新しい PR を作らず、今ある PR の直しとして起動する）。無ければ何もしない（人が AI に任せないと決めた）。
+ * - 実装・直しの途中（implement・fix）: implement:auto があり implement:interactive が無ければ、PR の今の事実で決めた待ちに戻す
+ *   （leaveHuman。PR の頭の commit で両方が通っていれば Approve 待ち、ほかは前の仕事の待ちにし status:ready を写す。直しは、新しい PR を
+ *   作らず、今ある PR の直しとして起動する）。無ければ戻らず、理由をコメントで書く（人が AI に任せないと決めた。R7）。
  * - まだ一度も着手していない: 着手の合図がそろっていれば（needs:* だけが邪魔をしていた）、実装の待ちにする（合図のラベルは人が付けたもの）。
+ *   そろっていなければ、理由をコメントで書く（R7）。
  * - 整えの途中でも、着手の合図がそろっていれば、実装の待ちにする（合図と refine の両方があれば合図が勝つ、と同じ。
  *   人が合図をそろえるのと needs:* を外すのと、どちらが先でも同じ結果にする）。
  * 人の番でないとき・前の決まりの直し待ち（期限のある人の番）では何もしない。
@@ -338,15 +390,57 @@ function onResume(state: IssueState, event: EventOf<"resume">): Step {
   if (state.run === 0) {
     return event.ready && event.auto
       ? moved(state, { ...wait, work: "implement" })
-      : unchanged(state);
+      : stayForSignal(state, "no-signal");
   }
   if (state.work === "refine") {
     if (event.ready && event.auto) return moved(state, { ...wait, work: "implement" });
     return moved(state, wait, [statusAction(state.issue, LABELS.refine)]);
   }
-  // implement:auto が無いまま外した: 人が AI に任せないと決めたので、期限切れで係が人の番にした印も消す（humanTookOver）
-  if (!event.auto) return humanTookOver(state, "signal");
-  return moved(state, wait, [statusAction(state.issue, LABELS.ready)]);
+  if (!event.auto) return stayForSignal(state, "no-auto");
+  return leaveHuman(state, event.at, [statusAction(state.issue, LABELS.ready)]);
+}
+
+/**
+ * 閉じた PR を人が開き直した（Issue #126 の R5）。
+ * - PR が閉じて人待ちになった Issue（理由 pr-closed）: 外の番にし、レビューと CI を待ち直す（外の番の期限。status:in-progress を写す。
+ *   次の仕事は今ある PR の直し）。
+ * - ほかの人待ち・待ちの番で、PR が閉じて仕事を implement に替えていた（着手したことがある）: 仕事を fix に戻す（今ある PR の直しから続け、
+ *   2 つめの PR を作らない）。
+ * ほかは何もしない（外の番・AI の番は、その回が PR の出来事を読む）。
+ */
+function onPrReopened(state: IssueState, event: EventOf<"pr-reopened">): Step {
+  if (isFixWait(state)) return unchanged(state);
+  if (state.phase === "human" && state.hold === "pr-closed") {
+    return moved(
+      state,
+      {
+        phase: "reviewing",
+        work: "fix",
+        deadline: event.at + OUTSIDE_DEADLINE_MS,
+        waitingSince: null,
+        ...NOT_PASSED,
+      },
+      [statusAction(state.issue, LABELS.inProgress)],
+    );
+  }
+  const idle = state.phase === "human" || state.phase === "waiting";
+  if (idle && state.run > 0 && state.work === "implement") return changed(state, { work: "fix" });
+  return unchanged(state);
+}
+
+/**
+ * 閉じた Issue を人が開き直した（Issue #126 の R6）: 終わりの番から出す。着手の合図がそろっていれば実装の待ち、refine があれば
+ * 整えの待ち、どちらも無ければ人待ち（着手の合図待ち）にする。前の PR は使わない（次の仕事は実装。直しの回数・通った commit は消す）。
+ * 終わりの番でなければ何もしない。
+ */
+function onReopened(state: IssueState, event: EventOf<"reopened">): Step {
+  if (state.phase !== "done") return unchanged(state);
+  const base = { deadline: null, fixes: 0, work: "implement" as const, ...NOT_PASSED };
+  if (event.go) return moved(state, { ...base, phase: "waiting", waitingSince: event.at });
+  if (event.refine) {
+    return moved(state, { ...base, phase: "waiting", work: "refine", waitingSince: event.at });
+  }
+  return moved(state, { ...base, phase: "human", hold: "signal", waitingSince: null });
 }
 
 /**
@@ -381,12 +475,14 @@ const HANDLERS: Handlers = {
   "review-passed": onReviewPassed,
   "check-halted": onCheckHalted,
   "pr-closed": onPrClosed,
+  "pr-reopened": onPrReopened,
   "ready-failed": onReadyFailed,
   blocked: onBlocked,
   hold: onHold,
   resume: onResume,
   merged: onFinished,
   closed: onFinished,
+  reopened: onReopened,
 };
 
 /**
@@ -395,7 +491,8 @@ const HANDLERS: Handlers = {
  * 待ちの番になった Issue を AI の番にするのは、関門（gate.ts の admit）が受け持つ。
  */
 export function decide(state: IssueState, event: TurnEvent): Step {
-  if (state.turn === "done") return unchanged(state);
+  // 終わりの番を出るのは、閉じた Issue を人が開き直したときだけ（Issue #126 の R6）
+  if (state.turn === "done" && event.type !== "reopened") return unchanged(state);
   const handler = HANDLERS[event.type] as Handler<TurnEvent>;
   return settle(state, handler(state, event));
 }

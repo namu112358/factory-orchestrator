@@ -194,14 +194,16 @@ describe("番の移り（resume・hold・人の番の前の仕事）", () => {
     assert.deepEqual(r.actions, [statusAction(7, "refine")]);
   });
 
-  it("実装・直しの途中の人の番: implement:auto があれば、その仕事の待ちにし、status:ready を写す。無ければ何もしない", () => {
+  it("実装・直しの途中の人の番: implement:auto があれば、その仕事の待ちにし、status:ready を写す。無ければ戻らず、理由をコメントで書く", () => {
     for (const work of ["implement", "fix"] as const) {
       const human = state({ turn: "human", run: 2, work });
       const r = decide(human, resume());
       assert.equal(r.state.turn, "waiting", work);
       assert.equal(r.state.work, work, "前の仕事のまま");
       assert.deepEqual(r.actions, [statusAction(7, "status:ready")]);
-      assert.equal(decide(human, resume({ auto: false })).accepted, false, work);
+      const stay = decide(human, resume({ auto: false }));
+      assert.equal(stay.state.turn, "human", work);
+      assert.deepEqual(stay.actions, [{ type: "comment", issue: 7, note: "no-auto" }], work);
     }
   });
 

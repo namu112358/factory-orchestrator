@@ -72,6 +72,7 @@ import { decide, initialState } from "./core/turn.ts";
 import type { Relabel } from "./core/reconcile.ts";
 import type {
   Action,
+  HoldReason,
   IssueState,
   Job,
   StatusLabel,
@@ -215,6 +216,8 @@ type OutboxRecord =
       work?: Work;
       /** この移りで終わった回（core/runs.ts の runEnd。D1 の runs に書く。無い古い記録は書かない） */
       ended?: RunEnd;
+      /** 人待ちに入った移りの理由（Issue #126。core/hold.ts。人待ちでない・無い古い記録は NULL） */
+      hold?: HoldReason;
     }
   | {
       kind: "action";
@@ -409,6 +412,7 @@ type IssueRow = {
   expired_human: number | null;
   phase: string | null;
   hold: string | null;
+  pr: number | null;
 };
 
 /** Approve 待ち（外の番で、頭の commit で両方が通り、Ready にした後。Issue #122）か */
@@ -444,6 +448,7 @@ const toState = (row: IssueRow): IssueState =>
     expiredHuman: row.expired_human === 1,
     phase: row.phase ?? null,
     hold: row.hold ?? null,
+    pr: row.pr ?? null,
   });
 
 /**
@@ -610,6 +615,8 @@ export class Director extends DurableObject<Env> {
     // issues.phase・hold: 名前のある状態と人待ちの理由（Issue #126。core/phase.ts）。無い行は、すぐ下で前の形の印から読み替えて書く
     addColumn("issues", "phase", "TEXT");
     addColumn("issues", "hold", "TEXT");
+    // issues.pr: 通った commit（ci_sha・review_sha）の PR の番号（Issue #126。無い行は NULL）
+    addColumn("issues", "pr", "INTEGER");
     // 前の形の行（phase の無い行）を、名前のある状態に読み替えて書き直す（Issue #126。起動のたびに、まだの行だけ。
     // 前の形の印も同じ値で書き直すので、前の版の Worker に戻しても読める）
     for (const row of ctx.storage.sql
@@ -1340,14 +1347,15 @@ export class Director extends DurableObject<Env> {
     this.sql.exec(
       `INSERT INTO issues
          (issue, turn, deadline, expired, stalled, run, claimed, waiting_since, work, fixes,
-          ci_sha, review_sha, passed, expired_human, phase, hold)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ci_sha, review_sha, passed, expired_human, phase, hold, pr)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (issue) DO UPDATE SET
          turn = excluded.turn, deadline = excluded.deadline, expired = excluded.expired,
          stalled = excluded.stalled, run = excluded.run, claimed = excluded.claimed,
          waiting_since = excluded.waiting_since, work = excluded.work, fixes = excluded.fixes,
          ci_sha = excluded.ci_sha, review_sha = excluded.review_sha, passed = excluded.passed,
-         expired_human = excluded.expired_human, phase = excluded.phase, hold = excluded.hold`,
+         expired_human = excluded.expired_human, phase = excluded.phase, hold = excluded.hold,
+         pr = excluded.pr`,
       row.issue,
       row.turn,
       row.deadline,
@@ -1364,6 +1372,7 @@ export class Director extends DurableObject<Env> {
       row.expiredHuman ? 1 : 0,
       row.phase,
       row.hold,
+      row.pr,
     );
   }
 
@@ -1876,6 +1885,7 @@ export class Director extends DurableObject<Env> {
         processedAt,
         work: after.work,
         ...(ended ? { ended } : {}),
+        ...(after.phase === "human" ? { hold: after.hold } : {}),
       });
     }
     // 影かどうかは、判定した時に決める（影の間に溜まった記録を、live に替えた後に送らない）
@@ -2402,8 +2412,8 @@ export class Director extends DurableObject<Env> {
     if (record.kind === "transition") {
       return this.env.DB.prepare(
         `INSERT INTO turn_transitions
-           (id, issue, from_turn, to_turn, reason, run, delivery_id, at, processed_at, work)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           (id, issue, from_turn, to_turn, reason, run, delivery_id, at, processed_at, work, hold)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO NOTHING`,
       ).bind(
         record.id,
@@ -2416,14 +2426,15 @@ export class Director extends DurableObject<Env> {
         record.at,
         record.processedAt ?? null,
         record.work ?? "implement",
+        record.hold ?? null,
       );
     }
     const a = record.action;
     return this.env.DB.prepare(
       `INSERT INTO director_actions
          (id, issue, type, run, job, label_add, label_remove, pr, sha, shadow, reason, delivery_id,
-          at, processed_at, owner)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          at, processed_at, owner, note)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO NOTHING`,
     ).bind(
       record.id,
@@ -2441,6 +2452,7 @@ export class Director extends DurableObject<Env> {
       record.at,
       record.processedAt ?? null,
       record.owner ?? null,
+      a.type === "comment" ? a.note : null,
     );
   }
 

@@ -54,6 +54,7 @@ export function baseOf(state: IssueState): StateBase {
     fixes: state.fixes,
     ciSha: state.ciSha,
     reviewSha: state.reviewSha,
+    pr: state.pr,
   };
 }
 
@@ -99,7 +100,8 @@ export const isExpiredHold = (state: IssueState): boolean =>
  * 台帳の 1 行（指揮の SQLite の issues の行を素の値にしたもの）。前の形（Issue #126 より前）の印 claimed・passed・expiredHuman と、
  * 今の形の phase・hold の両方を持ちうる。phase が無い・知らない値の行は、前の形の行として印から読み替える
  */
-export type StoredState = StateBase & {
+export type StoredState = Omit<StateBase, "pr"> & {
+  pr?: number | null;
   turn: Turn;
   claimed?: boolean;
   passed?: boolean;
@@ -148,6 +150,7 @@ export function readState(row: StoredState): IssueState {
     fixes: row.fixes,
     ciSha: row.ciSha,
     reviewSha: row.reviewSha,
+    pr: row.pr ?? null,
   };
   if (isPhase(row.phase)) {
     return withPhase(base, row.phase, isHold(row.hold) ? row.hold : undefined);
@@ -161,6 +164,7 @@ export function readState(row: StoredState): IssueState {
  * （前の形の印を読む問い合わせと、前の版の Worker に戻したときのため）
  */
 export function toStored(state: IssueState): Required<StoredState> & {
+  pr: number | null;
   phase: Phase;
   hold: HoldReason | null;
   work: Work;

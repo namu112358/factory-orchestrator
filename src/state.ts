@@ -7,6 +7,7 @@ import { rejectJson } from "./rejection.ts";
  * Issue ごとの番・期限・回の番号などを JSON で返す。合わなければ 401。時刻は UNIX 時刻のミリ秒。
  * labelGaveUp: ラベルの写しの受け手が書くのをあきらめ、まだ後の写しで書き直していない写し（番号と時刻。無ければ null）。
  * GitHub のラベルが、指揮の番と食い違っているかもしれない印（書き込みの結果は D1 の github_writes にもある）。
+ * phase・hold: 名前のある状態と、人の番の理由（人の番でなければ null。Issue #126。docs/holds.md）。
  */
 export async function handleState(request: Request, env: Env): Promise<Response> {
   const auth = request.headers.get("authorization");
@@ -24,6 +25,8 @@ export async function handleState(request: Request, env: Env): Promise<Response>
       run: s.run,
       expired: s.expired,
       claimed: s.phase === "working",
+      phase: s.phase,
+      hold: s.phase === "human" ? s.hold : null,
       waitingSince: s.waitingSince,
       labelGaveUp: gaveUp.get(s.issue) ?? null,
     })),

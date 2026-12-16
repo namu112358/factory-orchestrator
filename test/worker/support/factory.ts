@@ -139,6 +139,8 @@ export class Factory {
   readonly syncQueue: Queued<LabelSync>[] = [];
   /** PR を Ready にする頼み（本物では syncQueue と同じキュー。受け手も同じ handleGithubSyncBatch） */
   readonly readyQueue: Queued<ReadyRequest>[] = [];
+  /** 指揮が頼んだ Issue へのコメント（Issue #126 の R7。中身は note だけ。受け手には渡さない） */
+  readonly comments: { issue: number; note: string }[] = [];
   /** 指揮が送る口に 1 回に渡した「すること」の数（送れたものだけ） */
   readonly dispatchSizes: number[] = [];
   /** 指揮から D1 に書けない（batch が例外を投げる） */
@@ -193,6 +195,7 @@ export class Factory {
               ...common,
               body: { kind: "ready", issue: a.issue, pr: a.pr, sha: a.sha },
             });
+          else if (a.type === "comment") this.comments.push({ issue: a.issue, note: a.note });
           else
             this.syncQueue.push({
               ...common,

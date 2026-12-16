@@ -211,6 +211,19 @@ function fromIssues(p: Json, time: number): IssueTurnEvent | null {
   // 送り手（sender）では捨てない。人も係も同じアカウントで動くので、係の書き込みのこだまは、指揮が中身で見分ける（core/echo.ts）
   if (action === "closed") return { issue, event: { type: "closed", at: time } };
   const flags = labelFlags(issueLabelNames(p));
+  if (action === "reopened") {
+    // 閉じた Issue を開き直した（Issue #126 の R6）。人の番のラベルが残っていれば、合図も refine も無いとして人待ちに戻す
+    const held = humanHeld(flags);
+    return {
+      issue,
+      event: {
+        type: "reopened",
+        go: !held && startSignal(flags),
+        refine: !held && flags.refine,
+        at: time,
+      },
+    };
+  }
   const label = raw === null ? null : normalizeLabel(raw);
   // refine を付けた（付けて開いた）: 整えの待ちへ。人の番のラベルが残っていれば、待ちに入れない
   if ((action === "opened" && flags.refine) || (action === "labeled" && label === LABELS.refine)) {
@@ -267,6 +280,8 @@ function fromPullRequest(p: Json, time: number, loose: Loosen = {}): IssueTurnEv
   const action = p["action"];
   if (action === "opened") return { issue, event: { type: "pr-opened", at: time } };
   if (action === "ready_for_review") return { issue, event: { type: "pr-ready", at: time } };
+  // 閉じた PR を開き直した（Issue #126 の R5）
+  if (action === "reopened") return { issue, event: { type: "pr-reopened", at: time } };
   if (action === "closed") {
     const merged = at(p, "pull_request", "merged") === true;
     return { issue, event: { type: merged ? "merged" : "pr-closed", at: time } };

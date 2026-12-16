@@ -169,11 +169,9 @@ describe("期限切れの人の番からの戻り", () => {
     }
   });
 
-  it("期限切れでない人の番（blocked・直しの上限・取り消されたチェック・人が外の番から止めた）は戻さない", () => {
+  it("人が止めた人の番（問いで止まった blocked・理由の分からない前の形の行）は戻さない（係が出した人の番は Issue #126 で戻す）", () => {
     const humans = [
       decide(outside(), { type: "blocked", at: T }).state,
-      decide(outside(), { type: "check-halted", at: T }).state,
-      decide(outside({ fixes: 3 }), { type: "ci-failed", at: T }).state,
       state({ turn: "human", run: 1, work: "fix" }),
     ];
     for (const h of humans) {
@@ -194,7 +192,9 @@ describe("期限切れの人の番からの戻り", () => {
       assert.equal(r.accepted, true, event.type);
       assert.equal(r.state.turn, "human");
       assert.equal(view(r.state).expiredHuman, false);
-      assert.deepEqual(r.actions, []);
+      // auto の無いまま needs:help を外したときは、戻らない理由を Issue にコメントで書く（Issue #126 の R7）
+      const note = event.type === "resume" ? [{ type: "comment", issue: 7, note: "no-auto" }] : [];
+      assert.deepEqual(r.actions, note);
       const ci = decide(r.state, ciPassed(A, T + 10 * HOUR));
       const both = decide(ci.state, reviewPassed(A, T + 10 * HOUR));
       assert.equal(both.state.turn, "human");

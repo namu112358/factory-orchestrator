@@ -62,6 +62,8 @@ export class FakeGithub {
   /** 書き手の login（小文字）→ role_name（admin・maintain・write・triage・read）。無い人は read */
   readonly permissions = new Map<string, string>();
   readonly calls: { method: string; path: string }[] = [];
+  /** Issue に書いたコメント（Issue #126 の R7） */
+  readonly comments: { issue: number; body: string }[] = [];
   failNext: { count: number; status: number } = { count: 0, status: 502 };
   hangNext = 0;
   /** 置くと、markPullRequestReadyForReview に、200 でこの誤りを返す（draft は外さない） */
@@ -115,6 +117,12 @@ export class FakeGithub {
     }
     if (request.method === "GET") return this.read(pathname, url.searchParams);
     if (request.method === "POST" && pathname === "/graphql") return this.graphql(request);
+    const comment = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/comments$/.exec(pathname);
+    if (request.method === "POST" && comment) {
+      const body = await request.json<{ body?: string }>();
+      this.comments.push({ issue: Number(comment[1]), body: body.body ?? "" });
+      return Response.json({ id: this.comments.length }, { status: 201 });
+    }
     const match = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/labels(?:\/(.+))?$/.exec(pathname);
     if (!match) return new Response(null, { status: 404 });
     const issue = Number(match[1]);

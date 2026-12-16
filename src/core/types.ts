@@ -89,6 +89,8 @@ export type HoldReason =
  * fixes: 今の PR で起動した直し（fix）の回数。関門を通って新しく着手するときに 0 に戻す。上限（rules.ts の MAX_FIXES）を超えたら人の番にする。
  * ciSha・reviewSha: 外の番で、CI のチェック（check）・Pullfrog の合否（pullfrog-approval）が成功した PR の頭の commit（無ければ null）。
  *   両方が同じ commit になったら、PR を Ready にする（draft を外す）。PR ができた・直しを起動した・直し終えたときに null に戻す。
+ *   係が出した人待ち（core/hold.ts）でも覚え続け、両方が同じ commit になったら係が Approve 待ちに戻す（Issue #126）。
+ * pr: 通った commit（ciSha・reviewSha）の PR の番号（無ければ null）。人が needs:* を外したときに、通った PR を Ready にする。
  */
 export type StateBase = {
   issue: number;
@@ -101,6 +103,7 @@ export type StateBase = {
   fixes: number;
   ciSha: string | null;
   reviewSha: string | null;
+  pr: number | null;
 };
 
 /**
@@ -124,8 +127,11 @@ export type PrHead = { pr: number; sha: string };
  * pr-closed: PR がマージされずに閉じた。
  * ready-failed: 指揮が頼んだ「PR を Ready にする」書き込みを、受け手があきらめた（sha は頼んだ PR の頭の commit）。
  * hold: 人が人の番のラベル（needs:help）を付けた。待ちの番・まだ取られていない回を、人の番に戻す（ラベルは写さない）。
- * resume: 人が人の番のラベル（needs:answer・needs:help）を外し、もう残っていない。前の仕事の待ちに戻す。
+ * resume: 人が人の番のラベル（needs:answer・needs:help）を外し、もう残っていない。PR の今の事実で決めた待ちに戻す（Issue #126）。
  *   auto: implement:auto があり implement:interactive が無いか・ready: status:ready があるか（どちらも外した後のラベルで読む）。
+ * pr-reopened: 閉じた PR を人が開き直した（Issue #126）。
+ * reopened: 閉じた Issue を人が開き直した（Issue #126）。go: 着手の合図がそろっているか・refine: refine が付いているか
+ *   （どちらも人の番のラベルが無いときだけ true）。
  */
 export type TurnEvent =
   | { type: "ready"; at: number }
@@ -142,22 +148,33 @@ export type TurnEvent =
   | { type: "review-passed"; humanCheck: boolean; head?: PrHead; at: number }
   | { type: "check-halted"; at: number }
   | { type: "pr-closed"; at: number }
+  | { type: "pr-reopened"; at: number }
   | { type: "ready-failed"; sha: string; at: number }
   | { type: "blocked"; at: number }
   | { type: "hold"; at: number }
   | { type: "resume"; auto: boolean; ready: boolean; at: number }
   | { type: "merged"; at: number }
-  | { type: "closed"; at: number };
+  | { type: "closed"; at: number }
+  | { type: "reopened"; go: boolean; refine: boolean; at: number };
+
+/**
+ * Issue に書くコメントの種類（Issue #126 の R7。人が needs:* を外しても戻らなかった理由）。
+ * no-auto: implement:auto が無い（か implement:interactive がある）・no-signal: まだ着手していない Issue に、着手の合図
+ * （status:ready と implement:auto）がそろっていない
+ */
+export type CommentNote = "no-auto" | "no-signal";
 
 /**
  * すること。fire: Routine の起動を頼む・label: GitHub のラベルを写す（付けるのが先、外すのが後）・
  * ready: draft の PR を Ready for Review にする（PR の頭が sha のときだけ。受け手が確かめる）。
+ * comment: Issue にコメントを書く（本文は note から決める。core/comment.ts）。
  * label の seq は、指揮が Issue ごとに付ける写しの番号（判定の関数は付けない）。受け手は、いちばん新しい写しだけを書く。
  */
 export type Action =
   | { type: "fire"; issue: number; run: number; job: Job }
   | { type: "label"; issue: number; add: StatusLabel[]; remove: StatusLabel[]; seq?: number }
-  | { type: "ready"; issue: number; pr: number; sha: string };
+  | { type: "ready"; issue: number; pr: number; sha: string }
+  | { type: "comment"; issue: number; note: CommentNote };
 
 /** 1 回の判定の答え。accepted が false なら状態は変わらず、することも無い（回を取る出来事では「取れない」） */
 export type Step = { state: IssueState; actions: Action[]; accepted: boolean };
