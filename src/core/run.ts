@@ -120,7 +120,7 @@ function toNeedsHuman(state: IssueState): Step {
 }
 
 /**
- * 直し終えた（ブランチを更新した）: 外の番に戻し、レビューと CI を待ち直す（外の番の期限。マージ待ちの印は外す）。
+ * 直し終えた（ブランチを更新した）: 外の番に戻し、レビューと CI を待ち直す（外の番の期限。Approve 待ちの印は外す）。
  * 直しの回を取っている AI の番からだけ。直しの回数（fixes）は戻さない（上限まで数える）。
  */
 function toOutsideAfterFix(state: IssueState, at: number): Step {

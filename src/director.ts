@@ -50,7 +50,14 @@ import {
   type DoneOutcome,
 } from "./core/run.ts";
 import type { PreReview } from "./core/prereview.ts";
-import { humanReason, type DmNotice, type HumanEntry, type HumanReason } from "./core/slack.ts";
+import { APPROVAL_REMIND_MS } from "./core/rules.ts";
+import {
+  humanReason,
+  type ApprovalEntry,
+  type DmNotice,
+  type HumanEntry,
+  type HumanReason,
+} from "./core/slack.ts";
 import { sameState } from "./core/step.ts";
 import { decide, initialState } from "./core/turn.ts";
 import type { Relabel } from "./core/reconcile.ts";
@@ -293,6 +300,28 @@ type OutboxRecord =
       at: number;
     }
   | {
+      /**
+       * Approve 待ちに入った（Issue #122。D1 の approval_waits に 1 行を作る）。from: 入る前の番（outside か、期限切れの人の番から戻した human）。
+       * at は出来事の時刻（期限は持たないので、待ち時間は出来事の時刻どうしで数える）
+       */
+      kind: "approval-enter";
+      id: string;
+      issue: number;
+      pr: number | null;
+      sha: string | null;
+      from: Turn;
+      reason: string;
+      at: number;
+    }
+  | {
+      /** Approve 待ちを出た（D1 の approval_waits の同じ行に、出た時刻・理由・出た先の番を書く） */
+      kind: "approval-leave";
+      id: string;
+      to: Turn;
+      reason: string;
+      at: number;
+    }
+  | {
       kind: "stale";
       id: string;
       issue: number;
@@ -343,7 +372,11 @@ type IssueRow = {
   ci_sha: string | null;
   review_sha: string | null;
   passed: number | null;
+  expired_human: number | null;
 };
+
+/** Approve 待ち（外の番で、頭の commit で両方が通り、Ready にした後。Issue #122）か */
+const awaitingApproval = (state: IssueState): boolean => state.turn === "outside" && state.passed;
 
 /** 影かどうか。設定の値（`DIRECTOR_MODE`）が "live" のときだけ影でない。ほかの値・値が無いときは影 */
 export function isShadow(mode: string | undefined): boolean {
@@ -361,11 +394,13 @@ const toState = (row: IssueRow): IssueState => ({
   waitingSince: row.waiting_since,
   // 列を足す前からある行・知らない値は、実装として読む
   work: row.work === "refine" || row.work === "fix" ? row.work : "implement",
-  // 列を足す前からある行は、直しの回数 0・マージ待ちでない
+  // 列を足す前からある行は、直しの回数 0・Approve 待ちでない
   fixes: row.fixes ?? 0,
   ciSha: row.ci_sha ?? null,
   reviewSha: row.review_sha ?? null,
   passed: row.passed === 1,
+  // 列を足す前からある行は、足すときに人の番の入りの理由から埋める（constructor）
+  expiredHuman: row.expired_human === 1,
 });
 
 /**
@@ -487,6 +522,19 @@ export class Director extends DurableObject<Env> {
         pr INTEGER,
         queued INTEGER NOT NULL
       );
+      -- Approve 待ちの入り（Issue #122）。Approve 待ち（外の番で passed）にいる Issue ごとに 1 行。入るたびに作り直し、出たら消す。
+      -- id: 入りごとの ID（D1 の approval_waits の行と、24 時間の DM の知らせの ID）・since: 入った時刻（指揮の時計）・
+      -- pr・sha: Ready にした PR と頭の commit・remind_at: DM を送る時刻（since + APPROVAL_REMIND_MS）・
+      -- queued: DM の知らせをキューに渡したか（1: 渡した・影なので送らないと決めた。0: まだ）
+      CREATE TABLE IF NOT EXISTS approval_entries (
+        issue INTEGER PRIMARY KEY,
+        id TEXT NOT NULL,
+        since INTEGER NOT NULL,
+        pr INTEGER,
+        sha TEXT,
+        remind_at INTEGER NOT NULL,
+        queued INTEGER NOT NULL
+      );
     `);
     // 前からある指揮の表に、列を足す（行は壊さない）。
     // fires.started_at: 最初に起動を試みた時刻（無い行は、次に起動を始めるときに埋める。それまでは updated_at で数える）
@@ -496,7 +544,7 @@ export class Director extends DurableObject<Env> {
     // labels.ready: いちばん新しい写しが待ちのラベル（status:ready か refine）を付けるものか（整え終えたとき・人の番から待ちに戻したときの写し。無い行は 0）
     // issues.fixes: 今の PR で起動した直しの回数（無い行は 0）
     // issues.ci_sha・review_sha: 外の番で CI・Pullfrog の合否が通った PR の頭の commit（無い行は NULL）
-    // issues.passed: 外の番で両方が同じ commit で通り、PR を Ready にしてマージを待っているか（無い行は 0）
+    // issues.passed: 外の番で両方が同じ commit で通り、PR を Ready にして Approve を待っているか（無い行は 0）
     const addColumn = (table: string, column: string, type: string) => {
       const columns = ctx.storage.sql.exec(`SELECT * FROM ${table} LIMIT 0`).columnNames;
       if (!columns.includes(column)) {
@@ -512,6 +560,20 @@ export class Director extends DurableObject<Env> {
     addColumn("issues", "ci_sha", "TEXT");
     addColumn("issues", "review_sha", "TEXT");
     addColumn("issues", "passed", "INTEGER NOT NULL DEFAULT 0");
+    // issues.expired_human: 係が期限切れで人の番にしたか（Issue #122。チェックが通れば係が Approve 待ちに戻す）。
+    // 足すときに、今の人の番のうち、入りの理由が期限切れ（human_entries の reason が expired）の行を 1 にする
+    if (
+      !ctx.storage.sql.exec("SELECT * FROM issues LIMIT 0").columnNames.includes("expired_human")
+    ) {
+      ctx.storage.sql.exec(
+        "ALTER TABLE issues ADD COLUMN expired_human INTEGER NOT NULL DEFAULT 0",
+      );
+      ctx.storage.sql.exec(
+        `UPDATE issues SET expired_human = 1
+         WHERE turn = 'human' AND deadline IS NULL
+           AND issue IN (SELECT issue FROM human_entries WHERE reason = 'expired')`,
+      );
+    }
     // labels.gave_up_seq・gave_up_at: 受け手が書くのをあきらめた、いちばん新しい写しの番号と時刻（無い行は NULL）
     addColumn("labels", "gave_up_seq", "INTEGER");
     addColumn("labels", "gave_up_at", "INTEGER");
@@ -623,6 +685,7 @@ export class Director extends DurableObject<Env> {
       this.ctx.storage.transactionSync(() => {
         this.expireDue(now);
         this.runGate(now);
+        this.skipDueReminders(now);
       });
       await this.flush();
     } catch (error) {
@@ -871,7 +934,7 @@ export class Director extends DurableObject<Env> {
   }
 
   /**
-   * PR を Ready にする書き込みを、受け手があきらめた。マージ待ちで、頼んだ commit が今の通った commit なら、人の番にして
+   * PR を Ready にする書き込みを、受け手があきらめた。Approve 待ちで、頼んだ commit が今の通った commit なら、人の番にして
    * needs:help を写す（core の decide。古い知らせなら何もしない）。同じ知らせを 2 回受けても、1 回しか番を変えない。
    */
   async readyFailed(request: ReadyRequest): Promise<void> {
@@ -1163,13 +1226,14 @@ export class Director extends DurableObject<Env> {
     this.sql.exec(
       `INSERT INTO issues
          (issue, turn, deadline, expired, stalled, run, claimed, waiting_since, work, fixes,
-          ci_sha, review_sha, passed)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ci_sha, review_sha, passed, expired_human)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (issue) DO UPDATE SET
          turn = excluded.turn, deadline = excluded.deadline, expired = excluded.expired,
          stalled = excluded.stalled, run = excluded.run, claimed = excluded.claimed,
          waiting_since = excluded.waiting_since, work = excluded.work, fixes = excluded.fixes,
-         ci_sha = excluded.ci_sha, review_sha = excluded.review_sha, passed = excluded.passed`,
+         ci_sha = excluded.ci_sha, review_sha = excluded.review_sha, passed = excluded.passed,
+         expired_human = excluded.expired_human`,
       state.issue,
       state.turn,
       state.deadline,
@@ -1183,6 +1247,7 @@ export class Director extends DurableObject<Env> {
       state.ciSha,
       state.reviewSha,
       state.passed ? 1 : 0,
+      state.expiredHuman ? 1 : 0,
     );
   }
 
@@ -1567,6 +1632,12 @@ export class Director extends DurableObject<Env> {
     if (before.turn === "human" && after.turn !== "human") {
       this.sql.exec("DELETE FROM human_entries WHERE issue = ?", after.issue);
     }
+    if (!awaitingApproval(before) && awaitingApproval(after)) {
+      this.enterApproval(before, step, reason, at, processedAt);
+    }
+    if (awaitingApproval(before) && !awaitingApproval(after)) {
+      this.leaveApproval(after, reason, at);
+    }
     if (before.turn !== after.turn || before.run !== after.run || before.work !== after.work) {
       const ended = runEnd(before, after, reason);
       this.enqueue({
@@ -1640,6 +1711,89 @@ export class Director extends DurableObject<Env> {
   }
 
   /**
+   * Approve 待ちに入った（Issue #122）。入りを approval_entries に書き直し、D1 の approval_waits に 1 行を作る記録を積む。
+   * PR と commit は、この判定で頼んだ Ready から読む（無ければ台帳のいちばん新しい開いた PR と、通った commit）。
+   */
+  private enterApproval(
+    before: IssueState,
+    step: Step,
+    reason: string,
+    at: number,
+    now: number,
+  ): void {
+    const issue = step.state.issue;
+    const ready = step.actions.find((a) => a.type === "ready");
+    const pr =
+      ready?.pr ??
+      this.sql
+        .exec<{ pr: number }>(
+          "SELECT pr FROM pulls WHERE issue = ? AND open = 1 ORDER BY pr DESC LIMIT 1",
+          issue,
+        )
+        .toArray()[0]?.pr ??
+      null;
+    const sha = ready?.sha ?? step.state.ciSha;
+    const id = crypto.randomUUID();
+    this.sql.exec(
+      `INSERT INTO approval_entries (issue, id, since, pr, sha, remind_at, queued)
+       VALUES (?, ?, ?, ?, ?, ?, 0)
+       ON CONFLICT (issue) DO UPDATE SET
+         id = excluded.id, since = excluded.since, pr = excluded.pr, sha = excluded.sha,
+         remind_at = excluded.remind_at, queued = 0`,
+      issue,
+      id,
+      now,
+      pr,
+      sha,
+      now + APPROVAL_REMIND_MS,
+    );
+    this.enqueue({ kind: "approval-enter", id, issue, pr, sha, from: before.turn, reason, at });
+  }
+
+  /** Approve 待ちを出た（Issue #122）。入りを消し、D1 の approval_waits の行に出た時刻を書く記録を積む */
+  private leaveApproval(after: IssueState, reason: string, at: number): void {
+    const entry = this.sql
+      .exec<{ id: string }>("SELECT id FROM approval_entries WHERE issue = ?", after.issue)
+      .toArray()[0];
+    this.sql.exec("DELETE FROM approval_entries WHERE issue = ?", after.issue);
+    // 入りの無い Approve 待ち（この台帳の形より前に入った行）は、D1 に入りの行が無いので書かない
+    if (entry) this.enqueue({ kind: "approval-leave", id: entry.id, to: after.turn, reason, at });
+  }
+
+  /** Approve 待ちの Issue（毎時のまとめが読む）。入った古い順 */
+  async approvalEntries(): Promise<ApprovalEntry[]> {
+    return this.sql
+      .exec<ApprovalEntry>(
+        `SELECT a.issue, a.pr, a.since FROM approval_entries a JOIN issues i ON i.issue = a.issue
+         WHERE i.turn = 'outside' AND i.passed = 1 ORDER BY a.since, a.issue`,
+      )
+      .toArray()
+      .map((r) => ({ issue: r.issue, pr: r.pr, since: r.since }));
+  }
+
+  /**
+   * Approve 待ちのうち、DM を送る時刻（remind_at）が来て、まだ知らせを渡していないもの（影のとき）を、送らないと決める
+   * （送るはずだった中身を D1 に残す記録を積む）。live のときは sendPendingNotices が渡す
+   */
+  private skipDueReminders(now: number): void {
+    if (!isShadow(this.env.DIRECTOR_MODE)) return;
+    const rows = this.sql
+      .exec<{ issue: number; id: string }>(
+        "SELECT issue, id FROM approval_entries WHERE queued = 0 AND remind_at <= ?",
+        now,
+      )
+      .toArray();
+    for (const r of rows) {
+      this.enqueue({ kind: "notice", id: r.id, issue: r.issue, reason: "approval", at: now });
+      this.sql.exec(
+        "UPDATE approval_entries SET queued = 1 WHERE issue = ? AND id = ?",
+        r.issue,
+        r.id,
+      );
+    }
+  }
+
+  /**
    * 人の番の Issue のうち、知らせる理由のもの（毎時のまとめが読む）。人の番に入った古い順。
    * 影のときも返す（まとめの受け手が、影なら送らずに記録だけ残す）
    */
@@ -1654,14 +1808,24 @@ export class Director extends DurableObject<Env> {
   }
 
   /**
-   * その入り（id）が、まだ人の番の今の入りか（Issue #71。DM の受け手が送る前に聞く）。人の番から出た・入り直した後の古い知らせは送らない
+   * その入り（id）が、まだ人の番の今の入りか、Approve 待ちの今の入りか（Issue #71・#122。DM の受け手が送る前に聞く）。
+   * 人の番・Approve 待ちから出た・入り直した後の古い知らせは送らない
    */
   async isHumanEntry(issue: number, id: string): Promise<boolean> {
+    const human = this.sql
+      .exec(
+        `SELECT 1 FROM human_entries h JOIN issues i ON i.issue = h.issue
+         WHERE h.issue = ? AND h.id = ? AND i.turn = 'human'`,
+        issue,
+        id,
+      )
+      .toArray();
+    if (human.length > 0) return true;
     return (
       this.sql
         .exec(
-          `SELECT 1 FROM human_entries h JOIN issues i ON i.issue = h.issue
-           WHERE h.issue = ? AND h.id = ? AND i.turn = 'human'`,
+          `SELECT 1 FROM approval_entries a JOIN issues i ON i.issue = a.issue
+           WHERE a.issue = ? AND a.id = ? AND i.turn = 'outside' AND i.passed = 1`,
           issue,
           id,
         )
@@ -1679,14 +1843,24 @@ export class Director extends DurableObject<Env> {
    * 止めない。送り待ちのまま残り、次の書き込みかアラームで渡し直す。受け手が知らせの ID で重複を捨てる）
    */
   private async sendPendingNotices(): Promise<void> {
-    const rows = this.sql
+    const human = this.sql
       .exec<{ issue: number; id: string; reason: HumanReason; pr: number | null }>(
         "SELECT issue, id, reason, pr FROM human_entries WHERE queued = 0 ORDER BY since LIMIT ?",
         DISPATCH_CHUNK,
       )
       .toArray();
-    if (rows.length === 0) return;
+    // Approve 待ちが APPROVAL_REMIND_MS 動かない Issue の DM（Issue #122。入りごとに 1 回）
+    const approval = this.sql
+      .exec<{ issue: number; id: string; pr: number | null }>(
+        `SELECT issue, id, pr FROM approval_entries WHERE queued = 0 AND remind_at <= ?
+         ORDER BY remind_at LIMIT ?`,
+        this.now(),
+        DISPATCH_CHUNK,
+      )
+      .toArray();
+    if (human.length + approval.length === 0) return;
     if (isShadow(this.env.DIRECTOR_MODE)) return;
+    const rows = [...human, ...approval.map((r) => ({ ...r, reason: "approval" as const }))];
     try {
       await this.notify(
         rows.map((r) => ({ kind: "dm", id: r.id, issue: r.issue, reason: r.reason, pr: r.pr })),
@@ -1697,18 +1871,38 @@ export class Director extends DurableObject<Env> {
     }
     for (const r of rows) {
       // 渡している間に入り直した（id が替わった）行は、新しい入りなので印を付けない
-      this.sql.exec(
-        "UPDATE human_entries SET queued = 1 WHERE issue = ? AND id = ?",
-        r.issue,
-        r.id,
-      );
+      const table = r.reason === "approval" ? "approval_entries" : "human_entries";
+      this.sql.exec(`UPDATE ${table} SET queued = 1 WHERE issue = ? AND id = ?`, r.issue, r.id);
     }
   }
 
-  private unsentNoticeCount(): number {
-    return this.sql
+  /** まだキューに渡していない、送る時の来た知らせの数（人の番の入り・時刻の来た Approve 待ち） */
+  private unsentNoticeCount(now: number): number {
+    const human = this.sql
       .exec<{ n: number }>("SELECT COUNT(*) AS n FROM human_entries WHERE queued = 0")
       .one().n;
+    const approval = this.sql
+      .exec<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM approval_entries WHERE queued = 0 AND remind_at <= ?",
+        now,
+      )
+      .one().n;
+    return human + approval;
+  }
+
+  /**
+   * まだ渡していない Approve 待ちの DM のうち、いちばん近い時刻（無ければ null）。live のときは、時刻の来たものを除く
+   * （渡せなかったものは unsentNoticeCount で RETRY_MS 後に渡し直す。過ぎた時刻でアラームを詰めて回さない）。
+   * 影のときは、時刻の来たものも含める（アラームが送らないと決めて印を付けるので、詰めて回らない）
+   */
+  private nextReminder(now: number): number | null {
+    const after = isShadow(this.env.DIRECTOR_MODE) ? Number.MIN_SAFE_INTEGER : now;
+    return this.sql
+      .exec<{ at: number | null }>(
+        "SELECT MIN(remind_at) AS at FROM approval_entries WHERE queued = 0 AND remind_at > ?",
+        after,
+      )
+      .one().at;
   }
 
   /** 関門。空きの数だけ、待ちの番の Issue を AI の番にする */
@@ -1879,6 +2073,19 @@ export class Director extends DurableObject<Env> {
          ON CONFLICT (id) DO NOTHING`,
       ).bind(record.id, record.issue, record.reason, record.at);
     }
+    if (record.kind === "approval-enter") {
+      return this.env.DB.prepare(
+        `INSERT INTO approval_waits (id, issue, pr, sha, from_turn, entered_reason, entered_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO NOTHING`,
+      ).bind(record.id, record.issue, record.pr, record.sha, record.from, record.reason, record.at);
+    }
+    if (record.kind === "approval-leave") {
+      return this.env.DB.prepare(
+        `UPDATE approval_waits SET left_at = ?, left_reason = ?, left_turn = ?
+         WHERE id = ? AND left_at IS NULL`,
+      ).bind(record.at, record.reason, record.to, record.id);
+    }
     if (record.kind === "stale") {
       return this.env.DB.prepare(
         `INSERT INTO director_stale_events (id, issue, event_type, event_at, last_at, delivery_id, at)
@@ -2004,9 +2211,12 @@ export class Director extends DurableObject<Env> {
   private async scheduleAlarm(now: number, failed: boolean): Promise<void> {
     const retry = now + RETRY_MS;
     let next = failed ? retry : nextAlarm(this.loadActive());
+    // Approve 待ちの DM の時刻（影でも、送らないと決めた記録を残すために起きる）
+    const reminder = failed ? null : this.nextReminder(now);
+    if (reminder !== null) next = next === null ? reminder : Math.min(next, reminder);
     if (
       this.pendingCount() > 0 ||
-      (!isShadow(this.env.DIRECTOR_MODE) && this.unsentNoticeCount() > 0)
+      (!isShadow(this.env.DIRECTOR_MODE) && this.unsentNoticeCount(now) > 0)
     ) {
       next = next === null ? retry : Math.min(next, retry);
     }

@@ -396,7 +396,7 @@ async function handleReady(
     try {
       await director.readyFailed(request);
     } catch (error) {
-      // 知らせられなくても、マージ待ちの期限（MERGE_DEADLINE_MS）が切れたら人の番になる
+      // 知らせられなくても、Approve 待ちが動かなければ 24 時間で担当者に DM が届く（Issue #122。期限で人の番にはしない）
       console.error("Ready にするのをあきらめたことを指揮に知らせられませんでした", error);
     }
   }

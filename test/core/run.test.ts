@@ -210,8 +210,9 @@ describe("起動を待つ回の期限（holdForFire・fireStarted）", () => {
     assert.equal(late.state.deadline, T + START_DEADLINE_MS, "受け直しが遅れているときは今から");
     const outside = state({ turn: "outside", run: 1, deadline: T });
     assert.equal(
-      holdForFire(outside, "rereview", wait, T).state.deadline,
-      T + 5 * MIN + OUTSIDE_DEADLINE_MS,
+      holdForFire(outside, "rereview", { notBefore: T + 5 * MIN, since: T }, T).state.deadline,
+      Math.min(T + 5 * MIN + OUTSIDE_DEADLINE_MS, T + MAX_FIRE_WAIT_MS),
+      "外の番の期限（4 時間）は、起動を待つ長さの上限で切る",
     );
   });
 

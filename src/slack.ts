@@ -2,8 +2,10 @@ import { backoffSeconds, DEFAULT_RETRY_AFTER_SECONDS } from "./core/dispatch.ts"
 import { reconcileWindow } from "./core/reconcile.ts";
 import {
   classifySlack,
+  type ApprovalEntry,
   digest,
   digestChannel,
+  digestCount,
   digestId,
   digestText,
   dmText,
@@ -337,7 +339,7 @@ async function handleDigest(
   env: SlackEnv,
   d: SlackDeps,
 ): Promise<void> {
-  const base = { id: notice.id, kind: "digest" as const, count: notice.count };
+  const base = { id: notice.id, kind: "digest" as const, count: digestCount(notice) };
   const skip = async (detail: string) => {
     await recordSkipped(env, base, detail, d.now());
     message.ack();
@@ -403,14 +405,17 @@ export async function handleSlackBatch(
 }
 
 /** まとめを作る口（テストで、別の名前の指揮に差し替える） */
-export type DigestDirector = { humanEntries(): Promise<HumanEntry[]> };
+export type DigestDirector = {
+  humanEntries(): Promise<HumanEntry[]>;
+  approvalEntries(): Promise<ApprovalEntry[]>;
+};
 
 /** 毎時のまとめの答え。queued: キューに渡した・empty: 0 件なので出さない・no-github: Issue の姿を読めなかったので出さない */
 export type DigestRun = { status: "queued" | "empty" | "no-github"; count: number };
 
 /**
- * 毎時のまとめ（Issue #71）。指揮の人の番の一覧と、突き合わせが読んだ開いている Issue の姿（題・担当者・作った人）から、
- * 人ごとのまとめを作り、知らせのキューに渡す（送るのは受け手）。0 件なら出さない。
+ * 毎時のまとめ（Issue #71）。指揮の人の番の一覧・Approve 待ちの一覧（Issue #122。別の見出し）と、突き合わせが読んだ開いている
+ * Issue の姿（題・担当者・作った人）から、人ごとのまとめを作り、知らせのキューに渡す（送るのは受け手）。両方 0 件なら出さない。
  * Issue の姿が無い（突き合わせが GitHub を読めなかった）ときは出さない（その時間帯はまとめない）。
  * 知らせの ID は時間帯で決まるので、Cron が同じ時間帯に 2 回動いても、受け手が 2 通めを出さない。
  */
@@ -421,8 +426,9 @@ export async function runDigest(
   director: DigestDirector = env.DIRECTOR.getByName(DIRECTOR_NAME),
 ): Promise<DigestRun> {
   if (metas === null) return { status: "no-github", count: 0 };
-  const made = digest(await director.humanEntries(), metas);
-  if (made.count === 0) return { status: "empty", count: 0 };
+  const made = digest(await director.humanEntries(), metas, await director.approvalEntries());
+  const count = digestCount(made);
+  if (count === 0) return { status: "empty", count: 0 };
   const notice: DigestNotice = {
     kind: "digest",
     id: digestId(reconcileWindow(scheduledTime)),
@@ -430,5 +436,5 @@ export async function runDigest(
     ...made,
   };
   await env.SLACK_QUEUE.send(notice satisfies SlackNotice);
-  return { status: "queued", count: made.count };
+  return { status: "queued", count };
 }

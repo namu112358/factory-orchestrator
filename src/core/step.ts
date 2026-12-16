@@ -1,7 +1,7 @@
 import { STATUS_LABELS } from "./rules.ts";
 import type { Action, IssueState, Job, StatusLabel, Step, Work } from "./types.ts";
 
-/** 外の番を待ち直すとき・外の番を出るときに戻す値。通った commit とマージ待ちの印を消す */
+/** 外の番を待ち直すとき・外の番を出るときに戻す値。通った commit と Approve 待ちの印を消す */
 export const NOT_PASSED = { ciSha: null, reviewSha: null, passed: false } as const;
 
 /** 状態を変えない答え */
@@ -18,7 +18,10 @@ export function changed(
   return { state: { ...state, ...next }, actions, accepted: true };
 }
 
-/** 出来事で番を移す答え。番が変わったら、続いた期限切れの回数（expired・stalled）を 0 に戻す */
+/**
+ * 出来事で番を移す答え。番が変わったら、続いた期限切れの回数（expired・stalled）を 0 に戻し、期限切れで人の番にした印
+ * （expiredHuman）も消す（係が期限切れで人の番にするのは deadline.ts の expire だけで、そこで付ける）
+ */
 export function moved(state: IssueState, next: Partial<IssueState>, actions: Action[] = []): Step {
   const turnChanged = next.turn !== undefined && next.turn !== state.turn;
   return changed(
@@ -27,6 +30,7 @@ export function moved(state: IssueState, next: Partial<IssueState>, actions: Act
       ...next,
       expired: turnChanged ? 0 : state.expired,
       stalled: turnChanged ? 0 : state.stalled,
+      expiredHuman: turnChanged ? false : state.expiredHuman,
     },
     actions,
   );
@@ -62,7 +66,7 @@ export function humanWork(state: IssueState): Work {
   return state.turn === "outside" ? "fix" : state.work;
 }
 
-/** 人の番にして、人の番のラベル（needs:answer・needs:help）を写す（期限なし。通った commit とマージ待ちの印も消す） */
+/** 人の番にして、人の番のラベル（needs:answer・needs:help）を写す（期限なし。通った commit と Approve 待ちの印も消す） */
 export function toHuman(
   state: IssueState,
   label: StatusLabel,
