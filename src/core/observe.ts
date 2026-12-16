@@ -1,0 +1,335 @@
+/**
+ * GitHub の今の姿（Issue #133 の試作）。Issue 1 つを見直すときに読むものと、REST の答えからの読み。
+ * 出来事は使わない（出来事は「この Issue を見直せ」という合図だけにする）。GitHub も Cloudflare も読まない（答えの JSON を受ける）。
+ * 本文・題・コメントの文は読まない。
+ */
+import { isOwnPull } from "./github.ts";
+import { DEFAULT_NAMING, isCiCheck, matchBranch, type Naming } from "./naming.ts";
+import {
+  PULLFROG_CHECK_NAME,
+  PULLFROG_APP_SLUG,
+  PULLFROG_REVIEWER,
+  REVIEW_WRITERS,
+} from "./rules.ts";
+
+/**
+ * チェックの今の結果（頭の commit の、CI のまとめか Pullfrog の合否）。
+ * success: 通った・failure: 落ちた（failure・timed_out）・pending: まだ（流れている・待っている）・
+ * cancelled: 取り消し・action_required: 人の承認待ち・none: チェックが無い
+ */
+export type CheckState =
+  | "success"
+  | "failure"
+  | "pending"
+  | "cancelled"
+  | "action_required"
+  | "none";
+
+/** チェックの結果と、いちばん新しく終わった時刻（終わったものが無ければ null） */
+export type Check = { state: CheckState; completedAt: number | null };
+
+/** Issue のステータスの分類（GitHub の Issue の `status.category`） */
+export type StatusCategory = "backlog" | "planned" | "started" | "completed" | "not_planned";
+
+/** Issue のステータス（名前は表示のため。比べるのは分類） */
+export type IssueStatus = { name: string; category: StatusCategory };
+
+/** 組織で決めるフィールドの値（`issue_field_values`。名前 → 値。個人のリポジトリでは空） */
+export type FieldValues = Readonly<Record<string, string | number | null>>;
+
+/**
+ * その Issue のブランチの PR の今の姿。
+ * changesRequestedAt: 頭の commit に対する、書き込みの権限のある人（と Pullfrog）の「変更を求める」レビューの、いちばん新しい時刻
+ * （無ければ null。後の Approve で消えたものも数えない）。
+ * closedAt: 閉じた・マージされた時刻（開いていれば null）
+ */
+export type ObservedPull = {
+  number: number;
+  state: "open" | "closed" | "merged";
+  draft: boolean;
+  headSha: string;
+  closedAt: number | null;
+  ci: Check;
+  review: Check;
+  changesRequestedAt: number | null;
+};
+
+/**
+ * Issue の今の姿。labels は付いているラベルの名前そのまま（旧ラベルは、読むときに新しいラベルとして読む。labels.ts の labelFlags）。
+ * pull は Issue のブランチの PR のうち、いちばん新しい（番号の大きい）開いた PR。開いた PR が無ければ、いちばん新しい PR（無ければ null）
+ */
+export type Observed = {
+  issue: number;
+  open: boolean;
+  closedAt: number | null;
+  labels: readonly string[];
+  assignees: readonly string[];
+  status: IssueStatus | null;
+  fields: FieldValues;
+  pull: ObservedPull | null;
+};
+
+type Json = Record<string, unknown>;
+const obj = (v: unknown): Json | null =>
+  typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Json) : null;
+const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
+const pos = (v: unknown): number | null =>
+  typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : null;
+const time = (v: unknown): number | null => {
+  if (typeof v !== "string") return null;
+  const t = Date.parse(v);
+  return Number.isFinite(t) ? t : null;
+};
+const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+
+const CATEGORIES: readonly StatusCategory[] = [
+  "backlog",
+  "planned",
+  "started",
+  "completed",
+  "not_planned",
+];
+
+/** Issue の答えの `status` を読む（形が合わなければ null） */
+export function readStatus(v: unknown): IssueStatus | null {
+  const s = obj(v);
+  const name = str(s?.["name"]);
+  const category = str(s?.["category"]);
+  if (name === null || category === null) return null;
+  return CATEGORIES.includes(category as StatusCategory)
+    ? { name, category: category as StatusCategory }
+    : null;
+}
+
+/**
+ * `issue_field_values` を読む。形は組織ごとに確かめていない（このリポジトリには無い）ので、
+ * 名前（`field.name` か `name`）と値（`value`・`single_select_option.name`・`text`・`number`・`date` のどれか）を広く読む
+ */
+export function readFields(v: unknown): FieldValues {
+  const out: Record<string, string | number | null> = {};
+  for (const row of list(v)) {
+    const r = obj(row);
+    const name = str(obj(r?.["field"])?.["name"]) ?? str(r?.["name"]);
+    if (r === null || name === null) continue;
+    const option = str(obj(r["single_select_option"])?.["name"]);
+    const raw = option ?? r["value"] ?? r["text"] ?? r["number"] ?? r["date"] ?? null;
+    out[name] = typeof raw === "string" || typeof raw === "number" ? raw : null;
+  }
+  return out;
+}
+
+/**
+ * `GET /repos/{owner}/{repo}/issues/{n}` の答え（一覧の 1 行でもよい）を、Issue の今の姿（PR を除く）に直す。
+ * PR の行・形の合わない答えは null
+ */
+export function readIssue(json: unknown): Omit<Observed, "pull"> | null {
+  const r = obj(json);
+  const issue = pos(r?.["number"]);
+  if (r === null || issue === null || r["pull_request"] !== undefined) return null;
+  const labels = list(r["labels"]).flatMap((l) => {
+    const name = str(obj(l)?.["name"]) ?? str(l);
+    return name === null ? [] : [name];
+  });
+  const assignees = list(r["assignees"]).flatMap((a) => {
+    const login = str(obj(a)?.["login"]);
+    return login === null ? [] : [login];
+  });
+  return {
+    issue,
+    open: r["state"] === "open",
+    closedAt: time(r["closed_at"]),
+    labels: [...new Set(labels)],
+    assignees,
+    status: readStatus(r["status"]),
+    fields: readFields(r["issue_field_values"]),
+  };
+}
+
+/** PR の一覧の 1 行（チェックとレビューは別に読む） */
+export type PullRow = Omit<ObservedPull, "ci" | "review" | "changesRequestedAt">;
+
+/**
+ * `GET /repos/{owner}/{repo}/pulls?state=all` の答えから、Issue のブランチ（設定の形。naming.ts）の PR を選ぶ。
+ * fork から出た PR は数えない。いちばん新しい開いた PR、無ければいちばん新しい PR（無ければ null）
+ */
+export function pickPull(
+  json: unknown,
+  issue: number,
+  naming: Naming = DEFAULT_NAMING,
+): PullRow | null {
+  const rows = list(json).flatMap((row): PullRow[] => {
+    const r = obj(row);
+    const number = pos(r?.["number"]);
+    const head = obj(r?.["head"]);
+    const sha = str(head?.["sha"]);
+    if (r === null || number === null || sha === null || !isOwnPull(r)) return [];
+    if (matchBranch(head?.["ref"], naming)?.issue !== issue) return [];
+    const mergedAt = time(r["merged_at"]);
+    const state = r["state"] === "open" ? "open" : mergedAt !== null ? "merged" : "closed";
+    return [
+      {
+        number,
+        state,
+        draft: r["draft"] === true,
+        headSha: sha,
+        closedAt: state === "open" ? null : (time(r["closed_at"]) ?? mergedAt),
+      },
+    ];
+  });
+  const newest = (a: PullRow, b: PullRow) => b.number - a.number;
+  return (
+    rows.filter((p) => p.state === "open").toSorted(newest)[0] ?? rows.toSorted(newest)[0] ?? null
+  );
+}
+
+const FAILED = new Set(["failure", "timed_out"]);
+
+/** チェックの 1 つを結果に直す */
+function stateOf(run: Json): CheckState {
+  if (run["status"] !== "completed") return "pending";
+  const c = str(run["conclusion"]);
+  if (c === "success") return "success";
+  if (c !== null && FAILED.has(c)) return "failure";
+  if (c === "cancelled") return "cancelled";
+  if (c === "action_required") return "action_required";
+  // neutral・skipped・stale は、通ったとも落ちたとも読まない（まだ）
+  return "pending";
+}
+
+/** 結果のまとめ（強い順: 落ちた・取り消し・承認待ち・まだ・通った） */
+const ORDER: readonly CheckState[] = [
+  "failure",
+  "cancelled",
+  "action_required",
+  "pending",
+  "success",
+];
+
+function combine(runs: Json[]): Check {
+  if (runs.length === 0) return { state: "none", completedAt: null };
+  const states = runs.map(stateOf);
+  const state = ORDER.find((s) => states.includes(s)) ?? "pending";
+  const done = runs.flatMap((r) => {
+    const t = time(r["completed_at"]);
+    return t === null ? [] : [t];
+  });
+  return { state, completedAt: done.length === 0 ? null : Math.max(...done) };
+}
+
+/**
+ * `GET /repos/{owner}/{repo}/commits/{sha}/check-runs` の答えから、CI のまとめ（設定の名前のチェック）と Pullfrog の合否
+ * （名前が pullfrog-approval で、Pullfrog の App が付けたもの）を読む。同じ名前のチェックが何度も流れたら、いちばん新しく
+ * 始まったものだけを読む（流し直しで前の結果を上書きする）
+ */
+export function readChecks(
+  json: unknown,
+  naming: Naming = DEFAULT_NAMING,
+): { ci: Check; review: Check } {
+  const runs = list(obj(json)?.["check_runs"]).flatMap((r) => {
+    const o = obj(r);
+    return o === null ? [] : [o];
+  });
+  const latest = (rows: Json[]): Json[] => {
+    const byName = new Map<string, Json>();
+    for (const r of rows) {
+      const name = str(r["name"]) ?? "";
+      const prev = byName.get(name);
+      const t = time(r["started_at"]) ?? 0;
+      if (!prev || (time(prev["started_at"]) ?? 0) <= t) byName.set(name, r);
+    }
+    return [...byName.values()];
+  };
+  const ci = latest(runs.filter((r) => isCiCheck(r["name"], naming)));
+  const review = latest(
+    runs.filter(
+      (r) =>
+        r["name"] === PULLFROG_CHECK_NAME && str(obj(r["app"])?.["slug"]) === PULLFROG_APP_SLUG,
+    ),
+  );
+  return { ci: combine(ci), review: combine(review) };
+}
+
+/**
+ * `GET /repos/{owner}/{repo}/pulls/{n}/reviews` の答えから、頭の commit に対する「変更を求める」レビューの時刻を読む。
+ * 数えるのは、書き込みの権限のある人（author_association が REVIEW_WRITERS。ほかの人は writers で渡す。Issue #118）と Pullfrog。
+ * 同じ人が後で同じ commit に Approve したら、その人の「変更を求める」は数えない。無ければ null
+ */
+export function readChangesRequested(
+  json: unknown,
+  headSha: string,
+  writers: ReadonlySet<string> = new Set(),
+): number | null {
+  const last = new Map<string, { state: string; at: number }>();
+  for (const row of list(json)) {
+    const r = obj(row);
+    const login = str(obj(r?.["user"])?.["login"]);
+    const state = str(r?.["state"]);
+    const at = time(r?.["submitted_at"]);
+    if (r === null || login === null || state === null || at === null) continue;
+    if (r["commit_id"] !== headSha) continue;
+    const writer =
+      login === PULLFROG_REVIEWER ||
+      REVIEW_WRITERS.includes(String(r["author_association"])) ||
+      writers.has(login.toLowerCase());
+    if (!writer || (state !== "CHANGES_REQUESTED" && state !== "APPROVED")) continue;
+    const prev = last.get(login);
+    if (!prev || prev.at <= at) last.set(login, { state, at });
+  }
+  const times = [...last.values()].filter((v) => v.state === "CHANGES_REQUESTED").map((v) => v.at);
+  return times.length === 0 ? null : Math.max(...times);
+}
+
+/** 1 回の見直しで読んだ答え（読まなかったものは undefined） */
+export type Reads = {
+  issue: unknown;
+  pulls: unknown;
+  checks?: unknown;
+  reviews?: unknown;
+  /** author_association では数えなかった書き手のうち、書き込みの権限があると分かった人（小文字） */
+  writers?: ReadonlySet<string>;
+};
+
+/**
+ * 読んだ答えを、Issue の今の姿にまとめる（observe）。Issue が読めなければ null。
+ * 開いた PR の頭の commit のチェックとレビューは、読んだときだけ入れる（読まなければ none・null）。
+ * 閉じた・マージされた PR のチェックとレビューは読まない（決めるのに使わない）
+ */
+export function observe(reads: Reads, naming: Naming = DEFAULT_NAMING): Observed | null {
+  const issue = readIssue(reads.issue);
+  if (issue === null) return null;
+  const row = pickPull(reads.pulls, issue.issue, naming);
+  if (row === null) return { ...issue, pull: null };
+  const none: Check = { state: "none", completedAt: null };
+  const checks =
+    reads.checks === undefined ? { ci: none, review: none } : readChecks(reads.checks, naming);
+  const changesRequestedAt =
+    reads.reviews === undefined
+      ? null
+      : readChangesRequested(reads.reviews, row.headSha, reads.writers);
+  return { ...issue, pull: { ...row, ...checks, changesRequestedAt } };
+}
+
+/** 開いた PR のチェックとレビューを読むか（閉じた・マージされた PR では読まない） */
+export function needsPullDetail(row: PullRow | null): row is PullRow {
+  return row !== null && row.state === "open";
+}
+
+/**
+ * PR を `head=` で絞って読むブランチの名前（Issue #133）。設定の形（naming.ts）に Issue の番号を入れたもの。`{login}` を含む形は、
+ * 渡された人（回の持ち主・担当者）ごとに作る。known は、係がもう知っているその Issue の PR のブランチ（作り直しの `-r<n>` など、
+ * 形から作れないもの）。重ねない
+ */
+export function candidateRefs(
+  issue: number,
+  naming: Naming = DEFAULT_NAMING,
+  logins: readonly string[] = [],
+  known: readonly string[] = [],
+): string[] {
+  const refs = naming.branches.flatMap((pattern) => {
+    const named = pattern.replace("{issue}", String(issue));
+    return pattern.includes("{login}") ? logins.map((l) => named.replace("{login}", l)) : [named];
+  });
+  return [...new Set([...refs, ...known])].filter(
+    (ref) => matchBranch(ref, naming)?.issue === issue,
+  );
+}

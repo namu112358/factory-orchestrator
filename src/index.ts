@@ -7,7 +7,7 @@ import {
 import { forwardPending } from "./forward.ts";
 import { handleGithub, handleSignal } from "./ingest.ts";
 import { handleOtlpLogs, handleOtlpMetrics, handleOtlpTraces } from "./otlp.ts";
-import { recordReconcile, runReconcile } from "./reconcile.ts";
+import { recordReconcile, runReconcile, runReconcileShadow } from "./reconcile.ts";
 import { recordRejection, reject, rejectJson } from "./rejection.ts";
 import { handleClaim, handleDone, handleOwner } from "./routine.ts";
 import { handleSlackBatch, runDigest, SLACK_QUEUE_NAME } from "./slack.ts";
@@ -76,6 +76,8 @@ export default {
       console.error("人の番のまとめを出せませんでした", error);
     }
     await recordReconcile(env, controller.scheduledTime, startedAt, result, forward);
+    // 今の姿を読んで決める形の影（Issue #133。PLAN_SHADOW が "1" のときだけ）。今の記録を済ませた後に流す
+    await runReconcileShadow(env, result);
   },
 
   /** キューの受け手: 起動の依頼は `/fire` を呼び、GitHub への写しはラベルを付け外しし、人の番の知らせは Slack に送る */

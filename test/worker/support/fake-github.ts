@@ -15,6 +15,7 @@
  * - `GET /repos/{owner}/{repo}/pulls`: PR（`pulls` に置いたもの）
  * - `GET /repos/{owner}/{repo}/pulls/{n}`: 1 つの PR（知らない番号は 404）
  * - `GET /repos/{owner}/{repo}/commits/{sha}/check-runs`: チェック（`checks` に置いたもの。無ければ空）
+ * - `GET /repos/{owner}/{repo}/pulls/{n}/reviews`: レビュー（`reviews` に置いたもの。無ければ空。Issue #133 の影が読む）
  * - `GET /repos/{owner}/{repo}/collaborators/{username}/permission`: 書き手の権限（`permissions` に置いた role_name。
  *   無ければ read。受け口が、author_association で数えなかったレビューの書き手について聞く。Issue #118）
  *
@@ -57,8 +58,19 @@ export class FakeGithub {
   readonly pulls: FakePull[] = [];
   readonly checks = new Map<
     string,
-    { name: string; status: string; conclusion: string | null }[]
+    {
+      name: string;
+      status: string;
+      conclusion: string | null;
+      app?: { slug: string };
+      started_at?: string;
+      completed_at?: string;
+    }[]
   >();
+  /** Issue のステータス（置いた Issue だけ、Issue の答えに status が入る。Issue #133） */
+  readonly statuses = new Map<number, { id: number; name: string; category: string }>();
+  /** PR のレビュー（PR の番号 → `GET /pulls/{n}/reviews` の答え。Issue #133） */
+  readonly reviews = new Map<number, unknown[]>();
   /** 書き手の login（小文字）→ role_name（admin・maintain・write・triage・read）。無い人は read */
   readonly permissions = new Map<string, string>();
   readonly calls: { method: string; path: string }[] = [];
@@ -184,6 +196,7 @@ export class FakeGithub {
       number: issue,
       state: this.closed.has(issue) ? "closed" : "open",
       labels: this.labelsOf(issue).map((name) => ({ name })),
+      ...(this.statuses.has(issue) ? { status: this.statuses.get(issue) } : {}),
     };
   }
 
@@ -224,6 +237,8 @@ export class FakeGithub {
         })),
       );
     }
+    const reviews = /^\/pulls\/(\d+)\/reviews$/.exec(path);
+    if (reviews) return Response.json(this.reviews.get(Number(reviews[1])) ?? []);
     const pull = /^\/pulls\/(\d+)$/.exec(path);
     if (pull) {
       const found = this.pulls.find((p) => p.number === Number(pull[1]));

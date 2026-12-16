@@ -1,0 +1,259 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import {
+  DEFAULT_STATUS_NAMES,
+  LABEL_SINK,
+  labelDiff,
+  labelOf,
+  PHASES,
+  type Sink,
+  statusOf,
+  writesOf,
+} from "../../src/core/label-of.ts";
+import {
+  observe,
+  pickPull,
+  readChangesRequested,
+  readChecks,
+  readFields,
+  readIssue,
+} from "../../src/core/observe.ts";
+import { LABELS } from "../../src/core/labels.ts";
+import { parseNaming } from "../../src/core/naming.ts";
+
+const repo = { full_name: "owner/repo", id: 1 };
+const pr = (number: number, ref: string, o: Record<string, unknown> = {}) => ({
+  number,
+  state: "open",
+  draft: true,
+  merged_at: null,
+  closed_at: null,
+  head: { ref, sha: `sha${number}`, repo },
+  base: { repo },
+  ...o,
+});
+const checkRun = (
+  name: string,
+  status: string,
+  conclusion: string | null,
+  o: Record<string, unknown> = {},
+) => ({
+  name,
+  status,
+  conclusion,
+  started_at: "2026-12-16T00:00:00Z",
+  completed_at: status === "completed" ? "2026-12-16T00:10:00Z" : null,
+  app: { slug: name === "pullfrog-approval" ? "pullfrog" : "github-actions" },
+  ...o,
+});
+
+describe("今の姿の読み（observe）", () => {
+  it("Issue の開閉・ラベル・担当者・ステータス・フィールドを、Issue を読む 1 回の答えから読む", () => {
+    const issue = readIssue({
+      number: 7,
+      state: "closed",
+      closed_at: "2026-12-16T01:00:00Z",
+      labels: [{ name: "status:needs-human" }, { name: "implement:auto" }],
+      assignees: [{ login: "someone" }],
+      status: { id: 3, name: "Todo", category: "planned" },
+      issue_field_values: [
+        { field: { name: "Priority" }, single_select_option: { name: "High" } },
+        { name: "Estimate", value: 3 },
+      ],
+    });
+    assert.deepEqual(issue, {
+      issue: 7,
+      open: false,
+      closedAt: Date.parse("2026-12-16T01:00:00Z"),
+      labels: ["status:needs-human", "implement:auto"],
+      assignees: ["someone"],
+      status: { name: "Todo", category: "planned" },
+      fields: { Priority: "High", Estimate: 3 },
+    });
+    assert.equal(readIssue({ number: 8, pull_request: {} }), null);
+    assert.equal(
+      readIssue({ number: 9, state: "open", status: { name: "X", category: "weird" } })?.status,
+      null,
+    );
+    assert.deepEqual(readFields(null), {});
+  });
+
+  it("Issue のブランチの PR を選ぶ（開いたもののいちばん新しいもの。無ければいちばん新しいもの。fork と別の Issue は数えない）", () => {
+    const pulls = [
+      pr(10, "claude/issue-7", {
+        state: "closed",
+        merged_at: "2026-12-16T00:00:00Z",
+        closed_at: "2026-12-16T00:00:00Z",
+      }),
+      pr(11, "claude/issue-7"),
+      pr(12, "claude/issue-70"),
+      pr(13, "claude/issue-7", {
+        head: { ref: "claude/issue-7", sha: "x", repo: { full_name: "fork/repo" } },
+      }),
+    ];
+    assert.equal(pickPull(pulls, 7)?.number, 11);
+    assert.equal(pickPull(pulls.slice(0, 1), 7)?.state, "merged");
+    assert.equal(pickPull([pr(10, "claude/issue-7", { state: "closed" })], 7)?.state, "closed");
+    assert.equal(pickPull([], 7), null);
+    // 設定のブランチの形で引く
+    const naming = parseNaming({ ISSUE_BRANCH: "{login}/issue-{issue}" }).naming;
+    assert.equal(pickPull([pr(14, "someone/issue-7")], 7, naming)?.number, 14);
+  });
+
+  it("CI のまとめと Pullfrog の合否を、頭の commit のチェックから読む（流し直しは新しいものだけ）", () => {
+    const checks = {
+      check_runs: [
+        checkRun("check", "completed", "failure", { started_at: "2026-12-16T00:00:00Z" }),
+        checkRun("check", "completed", "success", { started_at: "2026-12-16T00:05:00Z" }),
+        checkRun("pullfrog-approval", "in_progress", null),
+        checkRun("pullfrog-approval", "completed", "success", { app: { slug: "other" } }),
+      ],
+    };
+    const read = readChecks(checks);
+    assert.equal(read.ci.state, "success");
+    assert.equal(read.ci.completedAt, Date.parse("2026-12-16T00:10:00Z"));
+    assert.equal(read.review.state, "pending");
+    assert.equal(readChecks({ check_runs: [] }).ci.state, "none");
+    assert.equal(
+      readChecks({ check_runs: [checkRun("check", "completed", "cancelled")] }).ci.state,
+      "cancelled",
+    );
+    assert.equal(
+      readChecks({ check_runs: [checkRun("check", "completed", "action_required")] }).ci.state,
+      "action_required",
+    );
+    assert.equal(
+      readChecks({ check_runs: [checkRun("check", "completed", "timed_out")] }).ci.state,
+      "failure",
+    );
+  });
+
+  it("頭の commit への「変更を求める」レビューを読む（書き込みの権限のある人と Pullfrog。後の Approve で消える）", () => {
+    const review = (login: string, state: string, at: string, o: Record<string, unknown> = {}) => ({
+      user: { login },
+      state,
+      submitted_at: at,
+      commit_id: "head",
+      author_association: "COLLABORATOR",
+      ...o,
+    });
+    assert.equal(
+      readChangesRequested([review("a", "CHANGES_REQUESTED", "2026-12-16T00:00:00Z")], "head"),
+      Date.parse("2026-12-16T00:00:00Z"),
+    );
+    assert.equal(
+      readChangesRequested(
+        [
+          review("a", "CHANGES_REQUESTED", "2026-12-16T00:00:00Z"),
+          review("a", "APPROVED", "2026-12-16T01:00:00Z"),
+        ],
+        "head",
+      ),
+      null,
+    );
+    // 古い commit へのレビュー・権限の無い人は数えない（権限があると分かった人は数える）
+    assert.equal(
+      readChangesRequested(
+        [review("a", "CHANGES_REQUESTED", "2026-12-16T00:00:00Z", { commit_id: "old" })],
+        "head",
+      ),
+      null,
+    );
+    const outsider = review("b", "CHANGES_REQUESTED", "2026-12-16T00:00:00Z", {
+      author_association: "NONE",
+    });
+    assert.equal(readChangesRequested([outsider], "head"), null);
+    assert.notEqual(readChangesRequested([outsider], "head", new Set(["b"])), null);
+    const bot = review("pullfrog[bot]", "CHANGES_REQUESTED", "2026-12-16T00:00:00Z", {
+      author_association: "NONE",
+    });
+    assert.notEqual(readChangesRequested([bot], "head"), null);
+  });
+
+  it("読んだ答えを 1 つの姿にまとめる。開いた PR が無ければ、チェックとレビューは読まない", () => {
+    const issue = { number: 7, state: "open", labels: [], assignees: [] };
+    const o = observe({
+      issue,
+      pulls: [pr(11, "claude/issue-7")],
+      checks: { check_runs: [checkRun("check", "completed", "success")] },
+      reviews: [],
+    });
+    assert.equal(o?.pull?.ci.state, "success");
+    assert.equal(o?.pull?.review.state, "none");
+    assert.equal(observe({ issue, pulls: [] })?.pull, null);
+    assert.equal(observe({ issue: null, pulls: [] }), null);
+  });
+});
+
+describe("状態の名前から書くもの（labelOf・statusOf）", () => {
+  it("係のラベル（status:in-progress・needs:*）は 1 つにする。人の入力には触らない（refine は受け取ったら、合図は閉じたら外す）", () => {
+    const set = (label: string | null, also: string[] = []) => ({ kind: "set", label, also });
+    assert.deepEqual(labelOf("implement-wait", null), set(null));
+    assert.deepEqual(labelOf("refine-wait", null), set(null));
+    assert.deepEqual(labelOf("refining", null), set(LABELS.inProgress, [LABELS.refine]));
+    assert.deepEqual(labelOf("fixing", null), set(LABELS.inProgress));
+    assert.deepEqual(labelOf("human-wait", "answer"), set(LABELS.answer));
+    assert.deepEqual(labelOf("human-wait", null), { kind: "keep" });
+    assert.deepEqual(labelOf("human-driven", null), { kind: "keep" });
+    assert.deepEqual(labelOf("done", null), set(null, [LABELS.ready, LABELS.refine]));
+    assert.deepEqual(
+      labelDiff(set(LABELS.help) as never, [
+        "status:in-progress",
+        "status:needs-human",
+        "status:ready",
+        "implement:auto",
+        "docs",
+      ]),
+      {
+        add: [LABELS.help],
+        remove: ["status:in-progress", "status:needs-human"],
+      },
+    );
+  });
+
+  it("ステータス: Backlog・Todo・In progress・In review。人待ち・人が進めている・終わりは書かない", () => {
+    const table = Object.fromEntries(PHASES.map((p) => [p, statusOf(p)?.name ?? null]));
+    assert.deepEqual(table, {
+      "refine-wait": "Backlog",
+      refining: "Backlog",
+      "implement-wait": "Todo",
+      implementing: "In progress",
+      "review-wait": "In review",
+      "approve-wait": "In review",
+      "fix-wait": "In progress",
+      fixing: "In progress",
+      "human-wait": null,
+      "human-driven": null,
+      done: null,
+    });
+    assert.equal(DEFAULT_STATUS_NAMES.planned, "Todo");
+  });
+
+  it("人待ちの理由と進め方の書き先は、対応表だけで替えられる（フィールドなら、番のラベルに触らない）", () => {
+    const field: Sink = {
+      kind: "field",
+      wait: { field: "Waiting", values: { answer: "Answer", help: "Help" } },
+      mode: { field: "Mode", values: { auto: "Auto", human: "Human" } },
+    };
+    const current = { issue: 7, labels: [LABELS.inProgress], status: null, fields: {} };
+    assert.deepEqual(writesOf({ phase: "human-wait", wait: "help", mode: null }, current, field), [
+      { type: "field", issue: 7, field: "Waiting", value: "Help" },
+    ]);
+    assert.deepEqual(
+      writesOf({ phase: "human-wait", wait: "help", mode: null }, current, LABEL_SINK),
+      [{ type: "labels", issue: 7, add: [LABELS.help], remove: [LABELS.inProgress] }],
+    );
+    // 人待ちを出たら、フィールドの理由を消す。進め方もフィールドに書く
+    const out = writesOf(
+      { phase: "implement-wait", wait: null, mode: "auto" },
+      { ...current, labels: [LABELS.ready], fields: { Waiting: "Help" } },
+      field,
+    );
+    assert.deepEqual(out, [
+      { type: "status", issue: 7, name: "Todo", category: "planned" },
+      { type: "field", issue: 7, field: "Waiting", value: null },
+      { type: "field", issue: 7, field: "Mode", value: "Auto" },
+    ]);
+  });
+});

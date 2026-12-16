@@ -23,6 +23,8 @@ import type { IssueState } from "./core/types.ts";
 import { DIRECTOR_NAME } from "./director.ts";
 import { type ForwardResult, forwardDelivery, inboxStatement } from "./forward.ts";
 import { namingOf } from "./naming.ts";
+import { shadowBatch } from "./core/plan-shadow.ts";
+import { MAX_SHADOW_ISSUES, planShadowOn } from "./plan-shadow.ts";
 
 /** 開いている Issue を読むページの上限（1 ページ 100 件） */
 export const MAX_ISSUE_PAGES = 5;
@@ -38,6 +40,8 @@ const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 export type ReconcileEnv = Omit<Env, "GITHUB_REPOSITORY"> & {
   GITHUB_REPOSITORY?: string;
   GITHUB_READ_TOKEN?: string;
+  /** "1" のときだけ、今の姿を読んで決める形の影を残す（Issue #133。docs/plan-shadow.md） */
+  PLAN_SHADOW?: string;
 };
 
 /** GitHub の API が失敗した・上限に当たった（その回を諦める） */
@@ -66,6 +70,8 @@ export type ReconcileResult = {
   doneRelabeled?: number[];
   /** 開いている Issue の題・担当者・作った人（毎時の人の番のまとめが使う。Issue #71。GitHub を読めた回だけ） */
   issueMeta?: IssueMeta[];
+  /** 影（Issue #133）で見直す Issue（PLAN_SHADOW が "1" のときだけ。runReconcileShadow が使う） */
+  shadowIssues?: number[];
 };
 
 /** GitHub の API を読むだけの小さな口。呼んだ回数を数える。fetcher はテストで偽の応答に差し替える */
@@ -273,6 +279,17 @@ export async function runReconcile(
   const doneRequests = doneRelabels(states, closedLeftovers);
   const doneRelabeled =
     doneRequests.length > 0 ? await director.relabel(doneRequests, "done-labels") : [];
+  // 今の姿を読んで決める形の影（Issue #133）で見直す Issue（影は、この回の記録を D1 に書いた後に流す。runReconcileShadow）
+  const shadowIssues = planShadowOn(env)
+    ? shadowBatch(
+        [
+          ...view.issues.map((v) => v.issue),
+          ...states.filter((s) => s.turn !== "done").map((s) => s.issue),
+        ],
+        Math.floor(window / 3_600_000),
+        MAX_SHADOW_ISSUES,
+      )
+    : [];
   return {
     status: "ok",
     detail: null,
@@ -283,7 +300,27 @@ export async function runReconcile(
     relabeled,
     doneRelabeled,
     issueMeta,
+    shadowIssues,
   };
+}
+
+/**
+ * 今の姿を読んで決める形の影（Issue #133。docs/plan-shadow.md）を、毎時の突き合わせの後に流す。突き合わせの記録
+ * （recordReconcile）を先に済ませてから呼ぶ。PLAN_SHADOW が無い・突き合わせが GitHub を読めなかったときは何もしない。
+ * 書いた行の数を返す（失敗しても例外にしない）
+ */
+export async function runReconcileShadow(
+  env: ReconcileEnv,
+  result: ReconcileResult,
+): Promise<number> {
+  const issues = result.shadowIssues ?? [];
+  if (!planShadowOn(env) || issues.length === 0) return 0;
+  try {
+    return await env.DIRECTOR.getByName(DIRECTOR_NAME).planShadow(issues, "reconcile");
+  } catch (error) {
+    console.error("影の見直しができませんでした", error);
+    return 0;
+  }
 }
 
 /** 1 回の突き合わせ（と渡し直し）の記録を D1 に書く。食い違いの無い Issue には書かない */
