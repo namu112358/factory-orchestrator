@@ -16,6 +16,7 @@ import {
   formatPort,
   parsePort,
   portOf,
+  portKindOf,
   portSpent,
   portsVarName,
   type PortVars,
@@ -48,7 +49,10 @@ describe("秘密の値の名前（ROUTINE_FIRE_PORTS_<ログイン名>）", () =
 
 describe("parsePortBook（人ごとの口の並びと既定の口の並び）", () => {
   it("何も無ければ口は無い", () => {
-    assert.deepEqual(book({}), { book: { people: new Map(), fallback: [] }, problems: [] });
+    assert.deepEqual(book({}), {
+      book: { people: new Map(), fallback: { shared: [], kinds: {} } },
+      problems: [],
+    });
   });
 
   it("1 組だけの値・並びの値を読む。並びの順が試す順", () => {
@@ -65,8 +69,11 @@ describe("parsePortBook（人ごとの口の並びと既定の口の並び）", 
       ],
     });
     assert.deepEqual(problems, []);
-    assert.deepEqual(b.people.get("dev-a"), [slot(0, URL_A, "tok-a")]);
-    assert.deepEqual(b.people.get("dev-b"), [slot(0, URL_B, "tok-b1"), slot(1, URL_C, "tok-b2")]);
+    assert.deepEqual(b.people.get("dev-a")?.shared, [slot(0, URL_A, "tok-a")]);
+    assert.deepEqual(b.people.get("dev-b")?.shared, [
+      slot(0, URL_B, "tok-b1"),
+      slot(1, URL_C, "tok-b2"),
+    ]);
   });
 
   it("壊れた値の人は、登録はあるが使える口が無い（既定の口にも落ちず、起動しない）。ほかの人には響かない。理由に名前も値も入れない", () => {
@@ -82,11 +89,11 @@ describe("parsePortBook（人ごとの口の並びと既定の口の並び）", 
       defaultToken: "tok-default",
     });
     assert.deepEqual([...b.people.keys()], ["dev-a", "dev-b", "dev-c", "dev-d"]);
-    assert.deepEqual(candidatePorts("dev-a", b), ["login:dev-a"]);
+    assert.deepEqual(candidatePorts("dev-a", "implement", b), ["login:dev-a"]);
     for (const who of ["dev-b", "dev-c", "dev-d"])
-      assert.deepEqual(candidatePorts(who, b), [], who);
+      assert.deepEqual(candidatePorts(who, "implement", b), [], who);
     // 名前の形が合わない値は、だれのものか分からないので、だれの登録にもしない
-    assert.deepEqual(candidatePorts("dev-e", b), [DEFAULT_PORT]);
+    assert.deepEqual(candidatePorts("dev-e", "implement", b), [DEFAULT_PORT]);
     assert.deepEqual(problems, [
       "人ごとの口の値の 2 人め（名前の順）が JSON として読めません",
       "人ごとの口の値の 2 人め（名前の順）に使える口が無いので、その人の Issue は起動しません",
@@ -112,8 +119,8 @@ describe("parsePortBook（人ごとの口の並びと既定の口の並び）", 
         ],
       ],
     });
-    assert.deepEqual(b.people.get("dev-a"), [slot(2, URL_B, "tok-a2")]);
-    assert.deepEqual(candidatePorts("dev-a", b), ["login:dev-a#3"]);
+    assert.deepEqual(b.people.get("dev-a")?.shared, [slot(2, URL_B, "tok-a2")]);
+    assert.deepEqual(candidatePorts("dev-a", "implement", b), ["login:dev-a#3"]);
     assert.deepEqual(portOf("login:dev-a#3", b), port(URL_B, "tok-a2"));
     assert.equal(portOf("login:dev-a", b), null);
     assert.deepEqual(problems, [
@@ -130,16 +137,16 @@ describe("parsePortBook（人ごとの口の並びと既定の口の並び）", 
       { url: URL_D, token: "t4" },
     ]);
     const { book: b, problems } = book({ people: [["DEV_A", four]] });
-    assert.equal(b.people.get("dev-a")?.length, 3);
+    assert.equal(b.people.get("dev-a")?.shared?.length, 3);
     assert.deepEqual(problems, [
       "人ごとの口の値の 1 人め（名前の順）の 4 番めの口は、上限（3）を超えるので使いません",
     ]);
     assert.equal(
-      book({ people: [["DEV_A", four]], perOwner: "2" }).book.people.get("dev-a")?.length,
+      book({ people: [["DEV_A", four]], perOwner: "2" }).book.people.get("dev-a")?.shared?.length,
       2,
     );
     const bad = book({ people: [["DEV_A", four]], perOwner: "0" });
-    assert.equal(bad.book.people.get("dev-a")?.length, 3);
+    assert.equal(bad.book.people.get("dev-a")?.shared?.length, 3);
     assert.match(bad.problems[0] ?? "", /FIRE_PORTS_PER_OWNER が合いません/);
   });
 
@@ -157,7 +164,7 @@ describe("parsePortBook（人ごとの口の並びと既定の口の並び）", 
         ],
       ],
     });
-    assert.deepEqual(b.people.get("dev-a"), [slot(1, URL_B, "t2")]);
+    assert.deepEqual(b.people.get("dev-a")?.shared, [slot(1, URL_B, "t2")]);
     assert.deepEqual(problems, [
       "人ごとの口の値の 1 人め（名前の順）の 1 番めの口の形が合いません",
       "人ごとの口の値の 1 人め（名前の順）の 3 番めの口の形が合いません",
@@ -175,7 +182,7 @@ describe("parsePortBook（人ごとの口の並びと既定の口の並び）", 
         { url: URL_D, token: "tok-4" },
       ]),
     });
-    assert.deepEqual(b.fallback, [
+    assert.deepEqual(b.fallback.shared, [
       slot(0, URL_A, "tok-1"),
       slot(1, URL_B, "tok-2"),
       slot(2, URL_C, "tok-3"),
@@ -184,13 +191,13 @@ describe("parsePortBook（人ごとの口の並びと既定の口の並び）", 
       "ROUTINE_FIRE_PORTS_DEFAULTの 3 番めの口は、上限（3）を超えるので使いません",
     ]);
     assert.deepEqual(
-      book({ defaultUrl: URL_A }).book.fallback,
+      book({ defaultUrl: URL_A }).book.fallback.shared,
       [],
       "トークンが無ければ 1 つめは無い",
     );
     // ROUTINE_FIRE_URL が無くても、控えの番号は値の中の位置から（default#2 から）
     const noUrl = book({ defaultList: JSON.stringify([{ url: URL_B, token: "tok-2" }]) }).book;
-    assert.deepEqual(candidatePorts(null, noUrl), ["default#2"]);
+    assert.deepEqual(candidatePorts(null, "implement", noUrl), ["default#2"]);
   });
 
   it("#125 の ROUTINE_FIRE_PORTS は読まず、置かれていれば知らせる", () => {
@@ -217,19 +224,33 @@ describe("candidatePorts・portOf（試す口の並びと、口の名前から U
   });
 
   it("登録のある人はその人の口だけ（既定の口には移らない）。無い人・分からないときは既定の口の並び", () => {
-    assert.deepEqual(candidatePorts("Dev-A", b), ["login:dev-a", "login:dev-a#2"]);
-    assert.deepEqual(candidatePorts("dev-b", b), ["default", "default#2"]);
-    assert.deepEqual(candidatePorts(null, b), ["default", "default#2"]);
-    assert.deepEqual(candidatePorts("dev-b", { people: b.people, fallback: [] }), []);
+    assert.deepEqual(candidatePorts("Dev-A", "implement", b), ["login:dev-a", "login:dev-a#2"]);
+    assert.deepEqual(candidatePorts("dev-b", "implement", b), ["default", "default#2"]);
+    assert.deepEqual(candidatePorts(null, "implement", b), ["default", "default#2"]);
+    assert.deepEqual(
+      candidatePorts("dev-b", "implement", {
+        people: b.people,
+        fallback: { shared: [], kinds: {} },
+      }),
+      [],
+    );
   });
 
   it("口の名前から URL とトークンを引く（無い口は null）", () => {
-    assert.equal(formatPort({ owner: "Dev-A", index: 1 }), "login:dev-a#2");
-    assert.equal(formatPort({ owner: null, index: 0 }), "default");
-    assert.deepEqual(parsePort("login:dev-a#2"), { owner: "dev-a", index: 1 });
-    assert.deepEqual(parsePort("default"), { owner: null, index: 0 });
+    assert.equal(formatPort({ owner: "Dev-A", kind: null, index: 1 }), "login:dev-a#2");
+    assert.equal(formatPort({ owner: null, kind: null, index: 0 }), "default");
+    assert.deepEqual(parsePort("login:dev-a#2"), { owner: "dev-a", kind: null, index: 1 });
+    assert.deepEqual(parsePort("default"), { owner: null, kind: null, index: 0 });
     assert.equal(parsePort("login:dev-a#1"), null, "1 つめは # を付けない");
-    assert.equal(parsePort("login:dev-a/refine"), null);
+    assert.equal(formatPort({ owner: "dev-a", kind: "refine", index: 0 }), "login:dev-a/refine");
+    assert.equal(formatPort({ owner: null, kind: "implement", index: 1 }), "default/implement#2");
+    assert.deepEqual(parsePort("login:dev-a/refine#2"), {
+      owner: "dev-a",
+      kind: "refine",
+      index: 1,
+    });
+    assert.equal(parsePort("login:dev-a/refine#1"), null);
+    assert.equal(parsePort("login:dev-a/other"), null);
     assert.deepEqual(portOf("login:dev-a", b), port(URL_A, "tok-a1"));
     assert.deepEqual(portOf("login:dev-a#2", b), port(URL_B, "tok-a2"));
     assert.deepEqual(portOf(DEFAULT_PORT, b), port(URL_C, "tok-default"));
@@ -321,5 +342,120 @@ describe("parseLimits（枠の設定）", () => {
     const bad = parseLimits({ WIP_LIMIT_PER_OWNER: "0", WIP_LIMIT_TOTAL: "-1" });
     assert.deepEqual(bad.limits, DEFAULT_LIMITS);
     assert.equal(bad.problems.length, 2);
+  });
+});
+
+describe("口の種類（refine・implement。Issue #129）", () => {
+  const split = (v: unknown) => JSON.stringify(v);
+
+  it("仕事の種類: refine はリファインメント、実装・直し・レビューの起こし直しは implement", () => {
+    assert.equal(portKindOf("refine"), "refine");
+    for (const job of ["implement", "fix", "rereview"] as const) {
+      assert.equal(portKindOf(job), "implement", job);
+    }
+  });
+
+  it("種類ごとの並びを読み、仕事の種類の口を試す。口の名前に種類を付ける（1 つめに番号を付けない）", () => {
+    const { book: b, problems } = book({
+      people: [
+        [
+          "DEV_A",
+          split({
+            refine: [{ url: URL_A, token: "tok-r" }],
+            implement: [
+              { url: URL_B, token: "tok-i1" },
+              { url: URL_C, token: "tok-i2" },
+            ],
+          }),
+        ],
+      ],
+    });
+    assert.deepEqual(problems, []);
+    assert.deepEqual(candidatePorts("dev-a", "refine", b), ["login:dev-a/refine"]);
+    for (const job of ["implement", "fix", "rereview"] as const) {
+      assert.deepEqual(
+        candidatePorts("dev-a", job, b),
+        ["login:dev-a/implement", "login:dev-a/implement#2"],
+        job,
+      );
+    }
+    assert.deepEqual(portOf("login:dev-a/refine", b), port(URL_A, "tok-r"));
+    assert.deepEqual(portOf("login:dev-a/implement#2", b), port(URL_C, "tok-i2"));
+    assert.equal(portOf("login:dev-a", b), null, "種類を分けない口は無い");
+  });
+
+  it("種類を書かない値（#128 の形）は、どの仕事にも同じ口を使う", () => {
+    const { book: b } = book({
+      people: [
+        [
+          "DEV_A",
+          split([
+            { url: URL_A, token: "t1" },
+            { url: URL_B, token: "t2" },
+          ]),
+        ],
+      ],
+    });
+    for (const job of ["refine", "implement", "fix", "rereview"] as const) {
+      assert.deepEqual(candidatePorts("dev-a", job, b), ["login:dev-a", "login:dev-a#2"], job);
+    }
+  });
+
+  it("片方の種類だけを書いた人の、書いていない種類の仕事は、口が無い（既定の口にも落とさず、人の番にする）", () => {
+    const { book: b, problems } = book({
+      people: [["DEV_A", split({ refine: { url: URL_A, token: "tok-r" } })]],
+      defaultUrl: URL_D,
+      defaultToken: "tok-default",
+    });
+    assert.deepEqual(problems, []);
+    assert.deepEqual(candidatePorts("dev-a", "refine", b), ["login:dev-a/refine"]);
+    assert.deepEqual(candidatePorts("dev-a", "implement", b), []);
+    assert.deepEqual(candidatePorts("dev-a", "fix", b), []);
+    // 登録の無い人は既定の口
+    assert.deepEqual(candidatePorts("dev-b", "implement", b), [DEFAULT_PORT]);
+  });
+
+  it("上限は種類ごとに数える。書いた種類に使える口が無ければ、その種類の仕事は起動しない", () => {
+    const four = [1, 2, 3, 4].map((n) => ({ url: URL_A, token: `t${n}` }));
+    const { book: b, problems } = book({
+      people: [
+        ["DEV_A", split({ refine: four, implement: [{ url: "http://x.invalid", token: "t" }] })],
+      ],
+    });
+    assert.equal(b.people.get("dev-a")?.kinds.refine?.length, 3);
+    assert.deepEqual(candidatePorts("dev-a", "implement", b), []);
+    assert.deepEqual(problems, [
+      "人ごとの口の値の 1 人め（名前の順）の refine の 4 番めの口は、上限（3）を超えるので使いません",
+      "人ごとの口の値の 1 人め（名前の順）の implement の 1 番めの口の形が合いません",
+      "人ごとの口の値の 1 人め（名前の順）の implement に使える口が無いので、その人の implement の仕事は起動しません",
+    ]);
+  });
+
+  it("種類でない鍵があるオブジェクトは、1 組だけの口として読む（形が合わなければ使える口が無い）", () => {
+    const { book: b, problems } = book({
+      people: [["DEV_A", split({ refine: [{ url: URL_A, token: "t" }], other: [] })]],
+    });
+    assert.deepEqual(candidatePorts("dev-a", "refine", b), []);
+    assert.deepEqual(problems, [
+      "人ごとの口の値の 1 人め（名前の順）の 1 番めの口の形が合いません",
+      "人ごとの口の値の 1 人め（名前の順）に使える口が無いので、その人の Issue は起動しません",
+    ]);
+  });
+
+  it("既定の口も種類で分けられる。書いた種類はその並び、書いていない種類は ROUTINE_FIRE_URL", () => {
+    const { book: b } = book({
+      defaultUrl: URL_A,
+      defaultToken: "tok-1",
+      defaultList: split({
+        refine: [
+          { url: URL_B, token: "tok-r1" },
+          { url: URL_C, token: "tok-r2" },
+        ],
+      }),
+    });
+    assert.deepEqual(candidatePorts(null, "refine", b), ["default/refine", "default/refine#2"]);
+    assert.deepEqual(candidatePorts("dev-b", "implement", b), ["default"]);
+    assert.deepEqual(portOf("default/refine#2", b), port(URL_C, "tok-r2"));
+    assert.deepEqual(portOf("default", b), port(URL_A, "tok-1"));
   });
 });
