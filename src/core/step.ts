@@ -74,19 +74,18 @@ export function humanWork(state: IssueState): Work {
 /**
  * 人待ちにして、人の番のラベル（needs:answer・needs:help）を写す（期限なし）。
  * hold は人待ちの理由（出口の名前。core/hold.ts の表で、戻る条件を決める）。
- * 通った commit は、passed が "all" なら、両方が同じ commit で通っていても残す（Ready の書き込みの失敗。PR は通っているので、
- * 人が needs:* を外したら Approve 待ちに戻して Ready を頼み直す）。"keep" なら、片方だけ通っている（両方が同じ commit でない）なら残す（Issue #126。人が流し直して、もう片方が同じ commit で
- * 通ったら、係が Approve 待ちに戻す）。両方が同じ commit で通っている（Approve 待ちから出た）・passed が "clear"（頭の commit が
- * 通らなかった・PR が閉じた）なら消す（古い commit で戻さない）
+ * 通った commit と PR は残す（Issue #126。人が流し直して通ったら係が Approve 待ちに戻し、人が needs:* を外したら PR の今の事実で
+ * 戻り先を決める。Approve 待ちから出たときも残す。古い commit のものは、PR の頭が替わったときに消す（turn.ts の onPrPushed））。
+ * passed が "clear"（頭の commit が通らなかった・PR が閉じた）なら消す
  */
 export function toHuman(
   state: IssueState,
   label: StatusLabel,
   hold: HoldReason,
   work: Work = humanWork(state),
-  passed: "all" | "keep" | "clear" = "keep",
+  passed: "keep" | "clear" = "keep",
 ): Step {
-  const keep = passed === "all" || (passed === "keep" && state.ciSha !== state.reviewSha);
+  const keep = passed === "keep";
   return moved(
     state,
     {

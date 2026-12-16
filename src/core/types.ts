@@ -91,6 +91,8 @@ export type HoldReason =
  *   両方が同じ commit になったら、PR を Ready にする（draft を外す）。PR ができた・直しを起動した・直し終えたときに null に戻す。
  *   係が出した人待ち（core/hold.ts）でも覚え続け、両方が同じ commit になったら係が Approve 待ちに戻す（Issue #126）。
  * pr: 通った commit（ciSha・reviewSha）の PR の番号（無ければ null）。人が needs:* を外したときに、通った PR を Ready にする。
+ * reopenedAt: 閉じた Issue を人が開き直した、いちばん新しい時刻（無ければ null。Issue #126 の R6）。毎時の突き合わせは、
+ *   これより後にマージされた PR だけで終わりにする（開き直す前にマージされた PR で、終わりに戻さない）。
  */
 export type StateBase = {
   issue: number;
@@ -104,6 +106,7 @@ export type StateBase = {
   ciSha: string | null;
   reviewSha: string | null;
   pr: number | null;
+  reopenedAt: number | null;
 };
 
 /**

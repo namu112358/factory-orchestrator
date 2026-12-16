@@ -40,6 +40,7 @@ export function initialState(issue: number): IssueState {
     ciSha: null,
     reviewSha: null,
     pr: null,
+    reopenedAt: null,
   };
 }
 
@@ -296,7 +297,14 @@ function onReviewPassed(state: IssueState, event: EventOf<"review-passed">): Ste
   }
   if (state.turn !== "outside" && !isFixWait(state)) return unchanged(state);
   if (event.humanCheck) {
-    return moved(state, { phase: "human", hold: "human-check", deadline: null, ...NOT_PASSED });
+    // 今ある PR の直しとして続ける（仕事を fix にする。人が needs:* を外しても、2 つめの PR を作らない）
+    return moved(state, {
+      phase: "human",
+      hold: "human-check",
+      deadline: null,
+      work: humanWork(state),
+      ...NOT_PASSED,
+    });
   }
   if (isFixWait(state)) {
     return moved(state, {
@@ -346,7 +354,7 @@ function onReadyFailed(state: IssueState, event: EventOf<"ready-failed">): Step 
   if (state.phase !== "approval" || state.ciSha !== event.sha) return unchanged(state);
   // 頭の commit で両方が通ったまま（PR は通っている）なので、通った commit と PR を覚えておく（Issue #126 の R3。
   // 人が needs:* を外したら、直しの回を起動せずに Approve 待ちに戻し、Ready を頼み直す）
-  return toHuman(state, LABELS.help, "ready-failed", humanWork(state), "all");
+  return toHuman(state, LABELS.help, "ready-failed");
 }
 
 /**
@@ -484,7 +492,13 @@ function onPrReopened(state: IssueState, event: EventOf<"pr-reopened">): Step {
  */
 function onReopened(state: IssueState, event: EventOf<"reopened">): Step {
   if (state.phase !== "done") return unchanged(state);
-  const base = { deadline: null, fixes: 0, work: "implement" as const, ...NOT_PASSED };
+  const base = {
+    deadline: null,
+    fixes: 0,
+    work: "implement" as const,
+    reopenedAt: event.at,
+    ...NOT_PASSED,
+  };
   if (event.go) return moved(state, { ...base, phase: "waiting", waitingSince: event.at });
   if (event.refine) {
     return moved(state, { ...base, phase: "waiting", work: "refine", waitingSince: event.at });

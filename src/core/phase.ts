@@ -55,6 +55,7 @@ export function baseOf(state: IssueState): StateBase {
     ciSha: state.ciSha,
     reviewSha: state.reviewSha,
     pr: state.pr,
+    reopenedAt: state.reopenedAt,
   };
 }
 
@@ -100,8 +101,9 @@ export const isExpiredHold = (state: IssueState): boolean =>
  * 台帳の 1 行（指揮の SQLite の issues の行を素の値にしたもの）。前の形（Issue #126 より前）の印 claimed・passed・expiredHuman と、
  * 今の形の phase・hold の両方を持ちうる。phase が無い・知らない値の行は、前の形の行として印から読み替える
  */
-export type StoredState = Omit<StateBase, "pr"> & {
+export type StoredState = Omit<StateBase, "pr" | "reopenedAt"> & {
   pr?: number | null;
+  reopenedAt?: number | null;
   turn: Turn;
   claimed?: boolean;
   passed?: boolean;
@@ -120,14 +122,14 @@ const isHold = (v: unknown): v is HoldReason =>
  * 人の番の理由: 期限切れの印があれば expired・一度も着手していない（回が 0 で期限が無い）なら signal・ほかは legacy
  * （どの出口から入ったかが台帳に無い。人が needs:* を外すか、着手の合図をそろえると出る）
  */
-function legacyPhase(row: StoredState): { phase: Phase; hold?: HoldReason } {
+function legacyPhase(row: StoredState, useHold: boolean): { phase: Phase; hold?: HoldReason } {
   switch (row.turn) {
     case "ai":
       return { phase: row.claimed ? "working" : "starting" };
     case "outside":
       return { phase: row.passed ? "approval" : "reviewing" };
     case "human": {
-      if (isHold(row.hold)) return { phase: "human", hold: row.hold };
+      if (useHold && isHold(row.hold)) return { phase: "human", hold: row.hold };
       if (row.expiredHuman) return { phase: "human", hold: "expired" };
       const fresh = row.run === 0 && row.deadline === null;
       return { phase: "human", hold: fresh ? "signal" : "legacy" };
@@ -135,6 +137,21 @@ function legacyPhase(row: StoredState): { phase: Phase; hold?: HoldReason } {
     default:
       return { phase: row.turn };
   }
+}
+
+/**
+ * 名前のある状態が、行の番と前の形の印に合うか（Issue #126。前の版の Worker に戻した間に、番と印だけが書き直された行を見分ける）。
+ * 印の無い行（undefined）は、印では比べない
+ */
+function agrees(row: StoredState, phase: Phase): boolean {
+  if (TURN_OF[phase] !== row.turn) return false;
+  const hold = isHold(row.hold) ? row.hold : null;
+  const flags: [boolean | undefined, boolean][] = [
+    [row.claimed, phase === "working"],
+    [row.passed, phase === "approval"],
+    [row.expiredHuman, phase === "human" && hold === "expired"],
+  ];
+  return flags.every(([flag, want]) => flag === undefined || flag === want);
 }
 
 /** 台帳の行を、Issue の状態に読む。今の形の行（phase がある）はそのまま、前の形の行は印から読み替える */
@@ -151,11 +168,14 @@ export function readState(row: StoredState): IssueState {
     ciSha: row.ciSha,
     reviewSha: row.reviewSha,
     pr: row.pr ?? null,
+    reopenedAt: row.reopenedAt ?? null,
   };
-  if (isPhase(row.phase)) {
+  if (isPhase(row.phase) && agrees(row, row.phase)) {
     return withPhase(base, row.phase, isHold(row.hold) ? row.hold : undefined);
   }
-  const { phase, hold } = legacyPhase(row);
+  // 名前が無い行・番か印と合わない行（前の版の Worker が、名前を書き直さずに番と印だけを書いた）は、印から読み直す。
+  // 合わない行の理由は、前の版が書いた番より前のものなので使い回さない
+  const { phase, hold } = legacyPhase(row, !isPhase(row.phase));
   return withPhase(base, phase, hold);
 }
 
@@ -165,6 +185,7 @@ export function readState(row: StoredState): IssueState {
  */
 export function toStored(state: IssueState): Required<StoredState> & {
   pr: number | null;
+  reopenedAt: number | null;
   phase: Phase;
   hold: HoldReason | null;
   work: Work;

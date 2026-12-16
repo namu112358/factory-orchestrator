@@ -27,7 +27,18 @@ export type PrView = {
   merged: boolean;
   sha: string | null;
   ci: CiConclusion;
+  /** マージされた時刻（UNIX 時刻のミリ秒。マージされていない・読めなければ null か無し。Issue #126） */
+  mergedAt?: number | null;
 };
+
+/**
+ * 終わりにしてよいマージか（Issue #126 の R6）。開き直した Issue（reopenedAt がある）は、それより後にマージされた PR だけで
+ * 終わりにする（開き直す前のマージで、終わりに戻さない。マージの時刻が読めない PR も数えない）
+ */
+const mergedSince = (p: PrView, reopenedAt: number | null): boolean =>
+  p.merged &&
+  (reopenedAt === null ||
+    (p.mergedAt !== undefined && p.mergedAt !== null && p.mergedAt > reopenedAt));
 
 /**
  * GitHub の今の姿。closed: Issue ごとに読み直して、閉じていると確かめた Issue の番号。
@@ -85,6 +96,13 @@ export function parseIssues(json: unknown): IssueView[] {
   });
 }
 
+/** ISO 8601 の時刻を UNIX 時刻のミリ秒に（読めなければ null） */
+const msOf = (v: unknown): number | null => {
+  if (typeof v !== "string") return null;
+  const t = Date.parse(v);
+  return Number.isNaN(t) ? null : t;
+};
+
 /**
  * `GET /repos/{owner}/{repo}/pulls?state=all` の答え（配列）を、PR の姿に直す。
  * ブランチの名前から Issue を引けない PR・fork から出た PR（isOwnPull でない）は捨てる。CI の結論は、ここでは unknown（別に読む）。
@@ -107,6 +125,7 @@ export function parsePulls(json: unknown, naming: Naming = DEFAULT_NAMING): PrVi
         merged: typeof r["merged_at"] === "string",
         sha: typeof sha === "string" ? sha : null,
         ci: "unknown",
+        mergedAt: msOf(r["merged_at"]),
       },
     ];
   });
@@ -256,7 +275,9 @@ function judge(
       at,
     });
   }
-  if (known && prs.some((p) => p.merged)) return fix(state, "merged", { type: "merged", at });
+  if (known && prs.some((p) => mergedSince(p, state.reopenedAt))) {
+    return fix(state, "merged", { type: "merged", at });
+  }
   if (!view) {
     return known && closed ? fix(state, "closed", { type: "closed", at }) : null;
   }

@@ -21,11 +21,13 @@ import {
   reconcileWindow,
 } from "../../src/core/reconcile.ts";
 import { STATUS_LABELS } from "../../src/core/rules.ts";
+import { decide } from "../../src/core/turn.ts";
 import type { IssueState } from "../../src/core/types.ts";
 import { stateOf, type StateInput } from "./states.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 const MIN = 60_000;
+const HOUR_MS = 60 * MIN;
 
 const st = (issue: number, o: StateInput = {}): IssueState => stateOf(issue, o);
 const pr = (issue: number, o: Partial<PrView> = {}): PrView => ({
@@ -201,6 +203,23 @@ describe("突き合わせ: 記録だけにする食い違い（指揮を変え�
     assert.deepEqual(f.event, { type: "reopened", go: true, refine: false, at: T });
   });
 
+  it("開き直した Issue は、開き直した後にマージされた PR だけで終わりにする（Webhook の側とそろえる。Issue #126 の R6）", () => {
+    const reopened = decide(st(7, { turn: "done", run: 1 }), {
+      type: "reopened",
+      go: true,
+      refine: false,
+      at: T - HOUR_MS,
+    }).state;
+    assert.equal(reopened.reopenedAt, T - HOUR_MS);
+    const before = pr(7, { open: false, merged: true, mergedAt: T - 2 * HOUR_MS });
+    assert.deepEqual(reconcile([reopened], view({ issues: [ready(7)], prs: [before] }), T), []);
+    const noTime = pr(7, { open: false, merged: true, mergedAt: null });
+    assert.deepEqual(reconcile([reopened], view({ issues: [ready(7)], prs: [noTime] }), T), []);
+    const after = pr(7, { open: false, merged: true, mergedAt: T - MIN });
+    const [f] = reconcile([reopened], view({ issues: [ready(7)], prs: [after] }), T);
+    assert.deepEqual([f.kind, f.reason], ["fix", "merged"]);
+  });
+
   it("一覧で開いていても、Issue ごとに読み直して開いていると確かめていなければ記録だけ（閉じた直後の Issue で起動しない）", () => {
     const [f] = reconcile([st(7, { turn: "done", run: 1 })], view({ issues: [ready(7)] }), T);
     assert.deepEqual([f.kind, f.reason, f.event], ["record", "reopened-unverified", null]);
@@ -294,8 +313,26 @@ describe("突き合わせ: GitHub の API の答えを読む", () => {
       },
     ];
     assert.deepEqual(parsePulls(json), [
-      { pr: 11, issue: 7, open: true, draft: true, merged: false, sha: "s1", ci: "unknown" },
-      { pr: 12, issue: 8, open: false, draft: false, merged: true, sha: "s2", ci: "unknown" },
+      {
+        pr: 11,
+        issue: 7,
+        open: true,
+        draft: true,
+        merged: false,
+        sha: "s1",
+        ci: "unknown",
+        mergedAt: null,
+      },
+      {
+        pr: 12,
+        issue: 8,
+        open: false,
+        draft: false,
+        merged: true,
+        sha: "s2",
+        ci: "unknown",
+        mergedAt: Date.UTC(2026, 11, 15, 1, 0, 0),
+      },
     ]);
   });
 

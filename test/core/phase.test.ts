@@ -74,6 +74,26 @@ describe("前の形の台帳の行を、名前のある状態に読み替える�
     assert.deepEqual(back, s, "書いて読み直しても同じ");
   });
 
+  it("名前が番か印と合わない行（前の版の Worker が番と印だけを書き直した）は、印から読み直し、古い理由を使わない", () => {
+    const tookClaim = {
+      ...legacy({ turn: "ai", run: 2, claimed: true }),
+      phase: "human",
+      hold: "fix-limit",
+    };
+    assert.equal(readState(tookClaim).phase, "working");
+    const claimed = { ...legacy({ turn: "ai", run: 2, claimed: false }), phase: "working" };
+    assert.equal(readState(claimed).phase, "starting");
+    const left = { ...legacy({ turn: "outside", run: 2, passed: false }), phase: "approval" };
+    assert.equal(readState(left).phase, "reviewing");
+    const tookOver = {
+      ...legacy({ turn: "human", run: 2, expiredHuman: false }),
+      phase: "human",
+      hold: "expired",
+    };
+    const s = readState(tookOver);
+    assert.equal(s.phase === "human" && s.hold, "legacy", "古い expired を使い回さない");
+  });
+
   it("知らない名前・理由の行は、前の形の行として読む", () => {
     const s = readState({ ...legacy({ turn: "ai", run: 1, claimed: true }), phase: "flying" });
     assert.equal(s.phase, "working");

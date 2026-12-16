@@ -1,4 +1,4 @@
-import { readState, toStored, type StoredState } from "../../src/core/phase.ts";
+import { readState, toStored, TURN_OF, type StoredState } from "../../src/core/phase.ts";
 import { initialState } from "../../src/core/turn.ts";
 import type { HoldReason, IssueState, Phase } from "../../src/core/types.ts";
 
@@ -13,7 +13,16 @@ export type StateInput = Partial<Omit<StoredState, "phase" | "hold">> & {
 
 /** Issue issue の状態を、まだ番を持たない状態に o を重ねて作る */
 export function stateOf(issue: number, o: StateInput = {}): IssueState {
-  return readState({ ...toStored(initialState(issue)), phase: null, hold: null, ...o });
+  const row = { ...toStored(initialState(issue)), phase: null, hold: null, ...o };
+  if (o.phase === undefined) return readState(row);
+  // 名前で書いた状態は、番と前の形の印も名前に合わせる（合わない行は、前の版が書いた行として読み直されるため）
+  return readState({
+    ...row,
+    turn: TURN_OF[o.phase],
+    claimed: o.phase === "working",
+    passed: o.phase === "approval",
+    expiredHuman: o.phase === "human" && o.hold === "expired",
+  });
 }
 
 /** 状態を、前の形の印（claimed・passed・expiredHuman）も持つ平らな形で見る（確かめを前の形のまま書くため） */

@@ -408,6 +408,7 @@ type IssueRow = {
   phase: string | null;
   hold: string | null;
   pr: number | null;
+  reopened_at: number | null;
 };
 
 /** Approve 待ち（外の番で、頭の commit で両方が通り、Ready にした後。Issue #122）か */
@@ -444,6 +445,7 @@ const toState = (row: IssueRow): IssueState =>
     phase: row.phase ?? null,
     hold: row.hold ?? null,
     pr: row.pr ?? null,
+    reopenedAt: row.reopened_at ?? null,
   });
 
 /**
@@ -612,6 +614,8 @@ export class Director extends DurableObject<Env> {
     addColumn("issues", "hold", "TEXT");
     // issues.pr: 通った commit（ci_sha・review_sha）の PR の番号（Issue #126。無い行は NULL）
     addColumn("issues", "pr", "INTEGER");
+    // issues.reopened_at: 閉じた Issue を開き直した、いちばん新しい時刻（Issue #126 の R6。無い行は NULL）
+    addColumn("issues", "reopened_at", "INTEGER");
     // 前の形の行（phase の無い行）を、名前のある状態に読み替えて書き直す（Issue #126。起動のたびに、まだの行だけ。
     // 前の形の印も同じ値で書き直すので、前の版の Worker に戻しても読める）
     for (const row of ctx.storage.sql
@@ -1382,15 +1386,15 @@ export class Director extends DurableObject<Env> {
     this.sql.exec(
       `INSERT INTO issues
          (issue, turn, deadline, expired, stalled, run, claimed, waiting_since, work, fixes,
-          ci_sha, review_sha, passed, expired_human, phase, hold, pr)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ci_sha, review_sha, passed, expired_human, phase, hold, pr, reopened_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (issue) DO UPDATE SET
          turn = excluded.turn, deadline = excluded.deadline, expired = excluded.expired,
          stalled = excluded.stalled, run = excluded.run, claimed = excluded.claimed,
          waiting_since = excluded.waiting_since, work = excluded.work, fixes = excluded.fixes,
          ci_sha = excluded.ci_sha, review_sha = excluded.review_sha, passed = excluded.passed,
          expired_human = excluded.expired_human, phase = excluded.phase, hold = excluded.hold,
-         pr = excluded.pr`,
+         pr = excluded.pr, reopened_at = excluded.reopened_at`,
       row.issue,
       row.turn,
       row.deadline,
@@ -1408,6 +1412,7 @@ export class Director extends DurableObject<Env> {
       row.phase,
       row.hold,
       row.pr,
+      row.reopenedAt,
     );
   }
 

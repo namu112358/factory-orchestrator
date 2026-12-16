@@ -40,11 +40,15 @@ const resume = (o: { auto?: boolean; ready?: boolean } = {}): TurnEvent => ({
 const outside = (o = {}) =>
   stateOf(7, { turn: "outside", run: 2, deadline: T + OUTSIDE_DEADLINE_MS, ...o });
 /** 理由 hold の人待ち（今ある PR の直しの途中。整え・着手の合図待ちは、着手していない形） */
-const holding = (hold: HoldReason): IssueState => {
+const holding = (hold: HoldReason, work?: "implement" | "fix"): IssueState => {
   if (hold === "signal") return stateOf(7, { hold });
   if (hold === "interactive") return stateOf(7, { phase: "human", hold, run: 1 });
-  const work = hold === "pr-closed" ? "implement" : "fix";
-  return stateOf(7, { phase: "human", hold, run: 2, work });
+  return stateOf(7, {
+    phase: "human",
+    hold,
+    run: 2,
+    work: work ?? (hold === "pr-closed" ? "implement" : "fix"),
+  });
 };
 const run = (state: IssueState, events: TurnEvent[]) => {
   let s = state;
@@ -79,9 +83,12 @@ describe("人待ちの理由ごとの表（core/hold.ts）", () => {
     const rule = HOLD_RULES[hold];
     it(`${hold}: 戻る出来事が 1 つ以上あり、どれも本当に人待ちを出る（${rule.exits.join("・")}）`, () => {
       assert.ok(rule.exits.length >= 1);
-      for (const exit of rule.exits) {
-        const r = run(holding(hold), EXIT_EVENTS[exit]);
-        assert.notEqual(r.state.phase, "human", `${hold} → ${exit}`);
+      // 前の仕事が実装（PR の無い・最初の PR の途中）でも直しでも、戻る出来事で人待ちを出る
+      for (const work of ["implement", "fix"] as const) {
+        for (const exit of rule.exits) {
+          const r = run(holding(hold, work), EXIT_EVENTS[exit]);
+          assert.notEqual(r.state.phase, "human", `${hold}（${work}）→ ${exit}`);
+        }
       }
     });
   }
@@ -96,6 +103,17 @@ describe("人待ちの理由ごとの表（core/hold.ts）", () => {
 });
 
 describe("R1: チェックの取り消し・承認待ちで出た後、人が流し直して両方が通った", () => {
+  it("Approve 待ちで同じ commit の CI を流し直して取り消されても、通った commit を覚えたまま。流し直して通ったら戻る", () => {
+    const approval = run(outside(), [ciPassed(A), reviewPassed(A)]).state;
+    const halted = decide(approval, { type: "check-halted", at: T + 2 * HOUR });
+    assert.equal(halted.state.phase === "human" && halted.state.hold, "halted");
+    assert.deepEqual([halted.state.ciSha, halted.state.reviewSha, halted.state.pr], [A, A, PR]);
+    // Pullfrog は同じ commit を見直さないので、CI だけが通り直す
+    const back = decide(halted.state, ciPassed(A, T + 3 * HOUR));
+    assert.equal(back.state.phase, "approval");
+    assert.deepEqual(back.actions, [inProgress, ready(A)]);
+  });
+
   it("片方だけ通った commit を覚えたまま人待ちにし、もう片方が同じ commit で通ったら Approve 待ちに戻す", () => {
     const reviewed = decide(outside(), reviewPassed(A, T)).state;
     const halted = decide(reviewed, { type: "check-halted", at: T + MIN });
@@ -241,6 +259,18 @@ describe("R3: PR が通っているのに、人が needs:help を外した", () 
 });
 
 describe("R4: 人が確かめる PR（Pullfrog の判定）", () => {
+  it("最初の実装の PR が人の確かめになっても、仕事は直し（人が外しても 2 つめの PR を作らない）", () => {
+    const first = outside({ work: "implement" });
+    const s = decide(first, { type: "review-passed", humanCheck: true, at: T }).state;
+    assert.equal(s.work, "fix");
+    const held = decide(s, { type: "hold", at: T + MIN }).state;
+    const resumed = decide(held, resume());
+    assert.deepEqual([resumed.state.phase, resumed.state.work], ["waiting", "fix"]);
+    const unready = decide(s, { type: "unready", at: T + MIN }).state;
+    const again = decide(unready, { type: "ready", at: T + 2 * MIN });
+    assert.deepEqual([again.state.phase, again.state.work], ["waiting", "fix"]);
+  });
+
   const checking = () =>
     decide(outside(), { type: "review-passed", humanCheck: true, at: T }).state;
 

@@ -430,7 +430,8 @@ async function handleReady(
 
 /**
  * Issue にコメントを書く頼みを受ける（GitHub への写しのキュー。Issue #126 の R7）。影のときは書かずに捨てる。
- * 上限と 5xx は遅らせて受け直す。ほかの失敗はやり直しても無駄なので、あきらめる（人の番は変えない）。
+ * 上限（429・403）は遅らせて受け直す。5xx・時間切れ・通信の失敗は、書けたかが分からないので受け直さずにあきらめる
+ * （同じコメントを 2 回書かない）。ほかの失敗もあきらめる（人の番は変えない）。
  * 結果は、受け取るたびに D1 の github_writes に残す（本文は残さない）
  */
 async function handleComment(
@@ -450,7 +451,13 @@ async function handleComment(
   } catch (error) {
     outcome = failedCall(error, "Issue にコメントを書けませんでした");
   }
-  const result = writeResult(outcome.verdict, outcome.detail, message.attempts);
+  // 5xx・時間切れ・通信の失敗は、GitHub が書いたかどうかが分からないので、受け直さずにあきらめる（同じコメントを 2 回書かない）。
+  // 上限（429・403）は書く前に断られたので、遅らせて受け直す
+  const unknown =
+    outcome.verdict.kind === "retry" && outcome.httpStatus !== 429 && outcome.httpStatus !== 403;
+  const result = unknown
+    ? "gave-up"
+    : writeResult(outcome.verdict, outcome.detail, message.attempts);
   await recordWrite(env, {
     issue: request.issue,
     kind: "comment",

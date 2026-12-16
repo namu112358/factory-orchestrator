@@ -145,6 +145,28 @@ describe("人待ちの理由の記録と、戻らなかった理由のコメン�
         .all()
     ).results;
     expect(writes).toEqual([{ kind: "comment", result: "written", http_status: 201 }]);
+
+    // 5xx は書けたかが分からないので、受け直さずにあきらめる（同じコメントを 2 回書かない）
+    github.failNext = { count: 1, status: 502 };
+    const failed = await deliver(liveEnv);
+    expect(failed.retryMessages).toEqual([]);
+    expect(failed.explicitAcks).toHaveLength(1);
+    // 上限（429）は書く前に断られたので、受け直す
+    github.failNext = { count: 1, status: 429 };
+    const limited = await deliver(liveEnv);
+    expect(limited.retryMessages).toHaveLength(1);
+    const results = (
+      await env.DB.prepare(
+        "SELECT result, http_status FROM github_writes WHERE issue = ? ORDER BY at, rowid",
+      )
+        .bind(12603)
+        .all()
+    ).results;
+    expect(results.slice(1)).toEqual([
+      { result: "gave-up", http_status: 502 },
+      { result: "retry", http_status: 429 },
+    ]);
+    expect(github.comments, "書いたのは 1 回だけ").toHaveLength(1);
   });
 
   it("Approve 待ちの PR に新しい commit が積まれたら、通った印を消してレビュー待ちに戻る", async () => {
