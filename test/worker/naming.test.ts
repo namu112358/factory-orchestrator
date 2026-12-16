@@ -20,8 +20,11 @@ const named = Object.assign({}, env, {
   CI_CHECK_NAMES: "ci-summary",
 });
 
-/** 指揮 main に、関門を通った直後（AI の番・回 1・まだ取られていない）の Issue を置く */
-async function seed(issue: number) {
+/**
+ * 指揮 main に、関門を通った直後（AI の番・回 1・まだ取られていない）の Issue を置く。owner を渡すと、その人を回の持ち主にする
+ * （作り物のログイン名）
+ */
+async function seed(issue: number, owner?: string) {
   await runInDurableObject(main(), (_instance, state) => {
     state.storage.sql.exec(
       `INSERT INTO issues (issue, turn, deadline, expired, run, claimed, waiting_since)
@@ -29,6 +32,13 @@ async function seed(issue: number) {
       issue,
       Date.now() + 15 * 60_000,
     );
+    if (owner) {
+      state.storage.sql.exec(
+        "INSERT INTO issue_owners (issue, run_owner) VALUES (?, ?)",
+        issue,
+        owner,
+      );
+    }
   });
 }
 
@@ -54,14 +64,46 @@ describe("/claim の答えのブランチと向き先", () => {
     });
   });
 
-  it("設定を替えると、設定の形（ログイン名は PR を作るアカウント）と向き先", async () => {
-    await seed(12102);
+  it("設定を替えると、設定の形（ログイン名は回の持ち主。PR を作るアカウントではない）と向き先", async () => {
+    await seed(12102, "dev-a");
     const response = await handleClaim(claimRequest(12102), named);
     expect(await response.json()).toMatchObject({
       claimed: true,
       issue: 12102,
-      branch: "factory-bot/issue-12102",
+      branch: "dev-a/issue-12102",
       base: "main",
+    });
+  });
+
+  it("PR を作るアカウントが bot（[bot] 付き）でも、ブランチの名前は壊れない（Issue #125）", async () => {
+    const bot = Object.assign({}, named, {
+      ISSUE_BRANCH: "{login}/issue-{issue},claude/issue-{issue}",
+      ROUTINE_PR_AUTHOR: "factory-bot[bot]",
+    });
+    await seed(12103, "dev-b");
+    expect(await (await handleClaim(claimRequest(12103), bot)).json()).toMatchObject({
+      branch: "dev-b/issue-12103",
+    });
+    // 持ち主が分からなければ、{login} を含まない形
+    await seed(12104);
+    expect(await (await handleClaim(claimRequest(12104), bot)).json()).toMatchObject({
+      branch: "claude/issue-12104",
+    });
+  });
+
+  it("開いている PR があれば、その PR のブランチを返す（直しの回が、今ある PR を探せる。Issue #125）", async () => {
+    await seed(12105, "dev-a");
+    await runInDurableObject(main(), (_instance, state) => {
+      state.storage.sql.exec(
+        "INSERT INTO pulls (pr, issue, head_sha, open, at, head_ref) VALUES (?, ?, ?, 1, 0, ?)",
+        812105,
+        12105,
+        "c".repeat(40),
+        "dev-c/issue-12105-r2",
+      );
+    });
+    expect(await (await handleClaim(claimRequest(12105), named)).json()).toMatchObject({
+      branch: "dev-c/issue-12105-r2",
     });
   });
 });

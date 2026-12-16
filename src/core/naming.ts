@@ -10,7 +10,7 @@ import { CI_CHECK_NAMES, ROUTINE_PR_AUTHOR } from "./rules.ts";
 export type Naming = {
   /** ブランチの形（`{issue}` で終わり、任意で `{login}` を 1 つ含む）。先に書いたものから当てる。先頭が Routine に渡す形 */
   branches: readonly string[];
-  /** 係の Routine が PR を作る GitHub のアカウントの login（`{login}` の形で Routine に渡すブランチにも使う） */
+  /** 係の Routine が PR を作る GitHub のアカウントの login（Routine に渡すブランチには使わない。Issue #125） */
   prAuthor: string;
   /** PR の向き先（元のブランチ） */
   baseBranch: string;
@@ -43,12 +43,20 @@ export type BranchMatch = { issue: number; login: string | null; remake: number 
 
 /** GitHub の login に使える字（英数字とハイフン） */
 const LOGIN = "[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?";
-/** 形の地の部分に使える字（ブランチの名前として素直なもの） */
-const LITERAL = /^[A-Za-z0-9._/-]*$/;
+/**
+ * 形の地の部分に使える字（ブランチの名前として素直なもの）。`.` は入れない（Routine に渡す名前は、docs/jobs/fix.md の確かめ
+ * （ROUTINE_BRANCH）に通るものだけにする。Issue #125）
+ */
+const LITERAL = /^[A-Za-z0-9_/-]*$/;
 /** GitHub の login（`[bot]` で終わる App のアカウントも読む） */
 const LOGIN_VALUE = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\[bot\])?$/;
 /** ブランチの名前（git の決まりのうち、ここで使う素直なもの） */
 const BRANCH_VALUE = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
+/**
+ * Routine に渡すブランチの名前（`/claim` の答えの branch）に使える字。docs/jobs/fix.md の確かめ
+ * （`^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$`）と同じ。手順書は、この名前を正規表現の頭に入れて PR を探すので、`.` を入れない
+ */
+export const ROUTINE_BRANCH = /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/;
 /** チェックの名前（空でなく、「,」を含まない） */
 const CHECK_VALUE = /^[^,]+$/;
 
@@ -139,13 +147,50 @@ export function matchBranch(ref: unknown, naming: Naming = DEFAULT_NAMING): Bran
   return null;
 }
 
+/** 形が `{login}` を含むか */
+const hasLogin = (pattern: string): boolean => pattern.includes("{login}");
+
 /**
- * Routine に渡すブランチの名前（`/claim` の答えの branch）。設定の先頭の形に、Issue の番号と login を入れる。
- * login は、回を取った人が分かるまで（#120 の A2）は、係の Routine が PR を作るアカウント（prAuthor）
+ * Routine に渡す新しいブランチの名前。設定の先頭の形に、Issue の番号と回の持ち主のログイン名（login）を入れる（Issue #125）。
+ * PR を作るアカウント（prAuthor。bot のことがある）の名前は使わない。
+ * 先頭の形に `{login}` があるのに、持ち主が分からない・ログイン名の形でない（`[bot]` 付きなど）ときは、`{login}` を含まない
+ * 最初の形を使い、それも無ければ既定の形（DEFAULT_BRANCH）にする。できた名前が設定の形で Issue に戻らなければ、既定の形にする
  */
-export function branchFor(issue: number, naming: Naming = DEFAULT_NAMING, login?: string): string {
-  const pattern = naming.branches[0] ?? DEFAULT_BRANCH;
-  return pattern.replace("{login}", login ?? naming.prAuthor).replace("{issue}", String(issue));
+export function branchFor(
+  issue: number,
+  naming: Naming = DEFAULT_NAMING,
+  login?: string | null,
+): string {
+  const who = typeof login === "string" && new RegExp(`^${LOGIN}$`).test(login) ? login : null;
+  const pattern =
+    who !== null
+      ? (naming.branches[0] ?? DEFAULT_BRANCH)
+      : (naming.branches.find((p) => !hasLogin(p)) ?? DEFAULT_BRANCH);
+  const name = pattern.replace("{login}", who ?? "").replace("{issue}", String(issue));
+  const fallback = DEFAULT_BRANCH.replace("{issue}", String(issue));
+  return ROUTINE_BRANCH.test(name) && matchBranch(name, naming)?.issue === issue ? name : fallback;
+}
+
+/**
+ * `/claim` の答えの branch（Issue #125）。その Issue の開いている PR があれば、その PR のブランチ（直し・起こし直しが、今ある PR を
+ * 探せるように）。無ければ、回の持ち主のログイン名で作る新しいブランチの名前（branchFor）。
+ * PR のブランチは、手順書の確かめに通る字（ROUTINE_BRANCH）だけで、設定の形でその Issue に戻るものだけを使う
+ * （ほかの PR のブランチ（`.` を含むなど）なら、新しいブランチの名前を返す。手順書は、その名前の後が `-` か `/` の PR も探す）
+ */
+export function claimBranch(
+  issue: number,
+  naming: Naming = DEFAULT_NAMING,
+  from: { pullRef?: string | null; login?: string | null } = {},
+): string {
+  const ref = from.pullRef;
+  if (
+    typeof ref === "string" &&
+    ROUTINE_BRANCH.test(ref) &&
+    matchBranch(ref, naming)?.issue === issue
+  ) {
+    return ref;
+  }
+  return branchFor(issue, naming, from.login);
 }
 
 /** CI のチェック（設定の名前）か */

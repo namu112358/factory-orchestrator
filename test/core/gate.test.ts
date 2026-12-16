@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { admit, openSlots, selectToStart, startWork } from "../../src/core/gate.ts";
+import { DEFAULT_LIMITS } from "../../src/core/ports.ts";
 import { START_DEADLINE_MS, WIP_LIMIT } from "../../src/core/rules.ts";
 import { initialState } from "../../src/core/turn.ts";
 import type { IssueState, Turn } from "../../src/core/types.ts";
@@ -16,29 +17,33 @@ const at = (issue: number, turn: Turn, o: Partial<IssueState> = {}): IssueState 
 const waiting = (issue: number, since: number) => at(issue, "waiting", { waitingSince: since });
 
 describe("関門（空きの枠）", () => {
-  it("上限は 3", () => {
+  it("人ごとの上限の既定は 3", () => {
     assert.equal(WIP_LIMIT, 3);
+    assert.deepEqual(DEFAULT_LIMITS, { perOwner: 3, total: null });
   });
 
-  it("AI の番と外の番を合わせて数え、上限より少ない分だけ空きがある", () => {
+  it("作業中（AI の番）だけを数え、上限より少ない分だけ空きがある", () => {
     assert.equal(openSlots([]), 3);
-    assert.equal(openSlots([at(1, "ai"), at(2, "outside")]), 1);
-    assert.equal(openSlots([at(1, "ai"), at(2, "outside"), at(3, "ai")]), 0);
-    assert.equal(openSlots([at(1, "ai"), at(2, "ai"), at(3, "ai"), at(4, "outside")]), 0);
+    assert.equal(openSlots([at(1, "ai"), at(2, "outside")]), 2);
+    assert.equal(openSlots([at(1, "ai"), at(2, "ai"), at(3, "ai")]), 0);
+    assert.equal(openSlots([at(1, "ai"), at(2, "ai"), at(3, "ai"), at(4, "ai")]), 0);
   });
 
-  it("人の番・待ちの番・終わりの番は、枠を使わない", () => {
-    assert.equal(openSlots([at(1, "human"), waiting(2, T), at(3, "done")]), 3);
+  it("外の番（レビュー待ち・Approve 待ち）・人の番・待ちの番・終わりの番は、何件あっても枠を使わない", () => {
+    const outside = Array.from({ length: 10 }, (_, i) => at(100 + i, "outside"));
+    assert.equal(openSlots([...outside, at(1, "human"), waiting(2, T), at(3, "done")]), 3);
+    assert.deepEqual(selectToStart([...outside, waiting(2, T)]), [2]);
   });
 
   it("待っている Issue を、番号ではなく待ち始めた順に、空きの数だけ選ぶ", () => {
     const states = [
       at(1, "ai"),
+      at(2, "ai"),
       waiting(30, T + 2 * MIN),
       waiting(10, T + 5 * MIN),
       waiting(20, T),
     ];
-    assert.deepEqual(selectToStart(states), [20, 30]);
+    assert.deepEqual(selectToStart(states), [20]);
   });
 
   it("待ち始めが同じなら、番号の小さい順", () => {
@@ -46,18 +51,18 @@ describe("関門（空きの枠）", () => {
   });
 
   it("空きが無ければ選ばない", () => {
-    const full = [at(1, "ai"), at(2, "outside"), at(3, "ai"), waiting(4, T)];
+    const full = [at(1, "ai"), at(2, "ai"), at(3, "ai"), waiting(4, T)];
     assert.deepEqual(selectToStart(full), []);
     assert.deepEqual(admit(full, T), { states: full, actions: [] });
   });
 
   it("選んだ Issue を AI の番にし、回の番号を上げ、着手までの期限を付け、Routine の起動を頼む", () => {
-    const states = [at(1, "outside"), at(2, "ai"), waiting(5, T + MIN), waiting(4, T)];
+    const states = [at(1, "ai"), at(2, "ai"), waiting(5, T + MIN), waiting(4, T)];
     const r = admit(states, T + 10 * MIN);
     assert.deepEqual(
       r.states.map((s) => [s.issue, s.turn]),
       [
-        [1, "outside"],
+        [1, "ai"],
         [2, "ai"],
         [5, "waiting"],
         [4, "ai"],
@@ -89,5 +94,75 @@ describe("関門（空きの枠）", () => {
     const r = startWork(at(1, "human"), T);
     assert.equal(r.accepted, false);
     assert.equal(r.state.turn, "human");
+  });
+});
+
+describe("人ごとの枠（Issue #125）", () => {
+  const owners = (entries: [number, string | null][]) => new Map(entries);
+
+  it("2 人がそれぞれ 4 件ずつ待つと、1 人 3 件ずつ選び、残りは待つ", () => {
+    const states = [
+      ...[1, 2, 3, 4].map((n) => waiting(n, T + n * MIN)),
+      ...[11, 12, 13, 14].map((n) => waiting(n, T + n * MIN)),
+    ];
+    const who = owners([
+      ...[1, 2, 3, 4].map((n): [number, string] => [n, "dev-a"]),
+      ...[11, 12, 13, 14].map((n): [number, string] => [n, "dev-b"]),
+    ]);
+    assert.deepEqual(selectToStart(states, who), [1, 2, 3, 11, 12, 13]);
+    const first = admit(states, T + 20 * MIN, who);
+    assert.equal(first.actions.length, 6);
+    assert.deepEqual(admit(first.states, T + 21 * MIN, who).actions, []);
+  });
+
+  it("1 人の枠が埋まっても、もう 1 人の Issue は通す（先に待っていても、枠の埋まった人の Issue は飛ばす）", () => {
+    const states = [at(1, "ai"), at(2, "ai"), at(3, "ai"), waiting(4, T), waiting(11, T + MIN)];
+    const who = owners([
+      [1, "dev-a"],
+      [2, "dev-a"],
+      [3, "dev-a"],
+      [4, "dev-a"],
+      [11, "dev-b"],
+    ]);
+    assert.deepEqual(selectToStart(states, who), [11]);
+    assert.equal(openSlots(states, "dev-a", who), 0);
+    assert.equal(openSlots(states, "dev-b", who), 3);
+  });
+
+  it("ログイン名の大文字と小文字は区別しない。持ち主の分からない Issue は、まとめて 1 人として数える", () => {
+    const states = [
+      at(1, "ai"),
+      at(2, "ai"),
+      waiting(3, T),
+      waiting(4, T + MIN),
+      waiting(5, T + 2 * MIN),
+    ];
+    const who = owners([
+      [1, "Dev-A"],
+      [2, "dev-a"],
+      [3, "DEV-A"],
+      [4, "dev-a"],
+      [5, null],
+    ]);
+    assert.deepEqual(selectToStart(states, who), [3, 5]);
+    assert.deepEqual(
+      selectToStart([waiting(6, T), waiting(7, T), waiting(8, T), waiting(9, T)]),
+      [6, 7, 8],
+    );
+  });
+
+  it("全体の上限を置くと、人ごとの空きがあっても、全体でそれ以上は選ばない", () => {
+    const states = [at(1, "ai"), waiting(2, T), waiting(11, T + MIN), waiting(12, T + 2 * MIN)];
+    const who = owners([
+      [1, "dev-a"],
+      [2, "dev-a"],
+      [11, "dev-b"],
+      [12, "dev-b"],
+    ]);
+    const limits = { perOwner: 3, total: 3 };
+    assert.deepEqual(selectToStart(states, who, limits), [2, 11]);
+    assert.equal(openSlots(states, "dev-b", who, limits), 2);
+    // 人ごとの上限を替える
+    assert.deepEqual(selectToStart(states, who, { perOwner: 1, total: null }), [11]);
   });
 });

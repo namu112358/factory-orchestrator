@@ -16,6 +16,7 @@ import { keyReason, type RejectReason } from "./core/rejection.ts";
 import { DIRECTOR_NAME } from "./director.ts";
 import { GITHUB_API_VERSION } from "./dispatch.ts";
 import { forwardDelivery, inboxStatement } from "./forward.ts";
+import { peopleOf } from "./core/person.ts";
 import { namingOf } from "./naming.ts";
 import type { ReconcileEnv } from "./reconcile.ts";
 import { rejectJson } from "./rejection.ts";
@@ -201,11 +202,13 @@ export async function handleGithub(
   const pull = fact === null ? {} : { pull: fact };
   if (turn) {
     const change = labelChange(event, payload);
+    // Issue の出来事の人（送り手・担当者・作った人）。指揮が回の持ち主を決める（Issue #125。core/person.ts）
+    const people = peopleOf(event, payload);
     statements.push(
       inboxStatement(
         env,
         delivery,
-        { ...turn, ...(change ? { change } : {}), ...pull },
+        { ...turn, ...(change ? { change } : {}), ...(people ? { people } : {}), ...pull },
         receivedAt,
       ),
     );

@@ -33,7 +33,10 @@ export const MERGE_DEADLINE_MS = 60 * MINUTE_MS;
 /** 1 つの PR で起動する直し（fix）の回数の上限。これだけ直しても、また失敗したら人の番にして needs:help を写す */
 export const MAX_FIXES = 3;
 
-/** AI の番と外の番を合わせた Issue の数の上限 */
+/**
+ * 人ごとの作業中（AI の番）の Issue の数の上限の既定（Issue #125。外の番・人の番は数えない）。
+ * 環境変数 WIP_LIMIT_PER_OWNER で替えられ、全体の上限 WIP_LIMIT_TOTAL も置ける（core/ports.ts。docs/routines.md）
+ */
 export const WIP_LIMIT = 3;
 
 /** この回数だけ期限切れが続いたら、人の番にする（着手しない期限切れ・着手した後に黙った期限切れを、それぞれ数える） */

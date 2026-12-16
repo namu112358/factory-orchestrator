@@ -1,4 +1,4 @@
-import { branchFor } from "./core/naming.ts";
+import { claimBranch } from "./core/naming.ts";
 import { parseOwnerInput } from "./core/owner.ts";
 import { parseClaimInput, parseDoneInput } from "./core/run.ts";
 import { DIRECTOR_NAME } from "./director.ts";
@@ -32,7 +32,8 @@ const badInput = (raw: unknown) =>
  * 本文は `{ "issue": 7, "run": 2, "session_id": "<任意。セッションの ID>" }`。session_id は routine_claims に残し、
  * OpenTelemetry の記録（otel_events.session_id）を Issue と回に結ぶのに使う。
  * 取れたのが先の 1 つなら、仕事の中身と、その回だけに効く合言葉を返す。branch は Routine が切る・探すブランチの名前、
- * base は PR の向き先（どちらも名前の設定から作る。Issue #121。docs/naming.md）。
+ * base は PR の向き先（どちらも名前の設定から作る。Issue #121。docs/naming.md）。branch は、その Issue の開いている PR があれば
+ * その PR のブランチ、無ければ設定の先頭の形に回の持ち主のログイン名を入れたもの（Issue #125。core/naming.ts の claimBranch）。
  * 取れなければ「何もせずに終える」を返す（どちらも 200）。
  */
 export async function handleClaim(request: Request, env: Env): Promise<Response> {
@@ -50,7 +51,7 @@ export async function handleClaim(request: Request, env: Env): Promise<Response>
     issue: input.issue,
     run: input.run,
     job: result.job,
-    branch: branchFor(input.issue, naming),
+    branch: claimBranch(input.issue, naming, { pullRef: result.pullRef, login: result.owner }),
     base: naming.baseBranch,
     token: result.token,
     done_url: new URL("/done", request.url).href,

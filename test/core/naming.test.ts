@@ -9,6 +9,7 @@ import { readyCheck } from "../../src/core/dispatch.ts";
 import { ignoredReason, issueOfBranch, toTurnEvent } from "../../src/core/github.ts";
 import {
   branchFor,
+  claimBranch,
   DEFAULT_NAMING,
   matchBranch,
   parseNaming,
@@ -103,6 +104,7 @@ describe("parseNaming（設定の環境変数を読む）", () => {
       "{login}{issue}",
       "claude issue-{issue}",
       "claude/(issue)-{issue}",
+      "claude.x/issue-{issue}",
     ]) {
       const { naming, problems } = parseNaming({ ISSUE_BRANCH: bad });
       assert.deepEqual(naming.branches, DEFAULT_NAMING.branches, bad);
@@ -165,17 +167,69 @@ describe("matchBranch・issueOfBranch（ブランチから Issue を引く）", 
   });
 });
 
-describe("branchFor（Routine に渡すブランチの名前）", () => {
-  it("既定は claude/issue-<番号>、人ごとの形は PR を作るアカウントの login を入れる", () => {
+describe("branchFor・claimBranch（Routine に渡すブランチの名前。Issue #125）", () => {
+  const BOT_AUTHOR = parseNaming({
+    ISSUE_BRANCH: "{login}/issue-{issue},claude/issue-{issue}",
+    ROUTINE_PR_AUTHOR: "factory-bot[bot]",
+  }).naming;
+
+  it("既定は claude/issue-<番号>、人ごとの形は回の持ち主のログイン名を入れる", () => {
     assert.equal(branchFor(7), "claude/issue-7");
-    assert.equal(branchFor(7, PER_LOGIN.naming), "factory-bot/issue-7");
     assert.equal(branchFor(7, PER_LOGIN.naming, "dev-a"), "dev-a/issue-7");
+    assert.equal(branchFor(7, DEFAULT_NAMING, "dev-a"), "claude/issue-7", "形に {login} が無い");
+  });
+
+  it("PR を作るアカウント（bot のことがある）の名前は、ブランチに使わない", () => {
+    assert.equal(BOT_AUTHOR.prAuthor, "factory-bot[bot]");
+    assert.equal(branchFor(7, BOT_AUTHOR, "dev-a"), "dev-a/issue-7");
+    // 持ち主が分からない・bot のときは、{login} を含まない形にする（[bot] を入れて名前を壊さない）
+    assert.equal(branchFor(7, BOT_AUTHOR), "claude/issue-7");
+    assert.equal(branchFor(7, BOT_AUTHOR, "factory-bot[bot]"), "claude/issue-7");
+    // {login} を含まない形が無ければ、既定の形
+    assert.equal(branchFor(7, PER_LOGIN.naming, null), "claude/issue-7");
+    assert.equal(branchFor(7, PER_LOGIN.naming, "-bad"), "claude/issue-7");
   });
 
   it("作ったブランチは、同じ設定で同じ Issue に引ける", () => {
-    for (const naming of [DEFAULT_NAMING, PER_LOGIN.naming]) {
-      assert.equal(issueOfBranch(branchFor(12, naming), naming), 12);
-      assert.equal(issueOfBranch(`${branchFor(12, naming)}-r3`, naming), 12);
+    for (const naming of [DEFAULT_NAMING, PER_LOGIN.naming, BOT_AUTHOR]) {
+      for (const login of ["dev-a", null]) {
+        const name = branchFor(12, naming, login);
+        if (naming === PER_LOGIN.naming && login === null) continue; // 既定の形は、この設定の形でない
+        assert.equal(issueOfBranch(name, naming), 12, name);
+        assert.equal(issueOfBranch(`${name}-r3`, naming), 12, name);
+        assert.match(
+          name,
+          /^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*$/,
+          "docs/jobs/fix.md の確かめに通る",
+        );
+      }
+    }
+  });
+
+  it("開いている PR があれば、その PR のブランチを返す（直しの回が、今ある PR を探せる）", () => {
+    assert.equal(
+      claimBranch(12, PER_LOGIN.naming, { pullRef: "dev-b/issue-12-r2", login: "dev-a" }),
+      "dev-b/issue-12-r2",
+    );
+    assert.equal(
+      claimBranch(12, DEFAULT_NAMING, { pullRef: "claude/issue-12-add-x", login: "dev-a" }),
+      "claude/issue-12-add-x",
+    );
+    // PR が無ければ、持ち主の形
+    assert.equal(claimBranch(12, PER_LOGIN.naming, { login: "dev-a" }), "dev-a/issue-12");
+    // 別の Issue の PR・形の合わない名前・手順書の確かめに通らない字（`.` を含む）は使わない
+    for (const pullRef of [
+      "dev-b/issue-12-v1.2",
+      "dev-b/issue-13",
+      "feature/x",
+      "dev-b/issue-12 x",
+      "dev-b/issue-12;rm",
+    ]) {
+      assert.equal(
+        claimBranch(12, PER_LOGIN.naming, { pullRef, login: "dev-a" }),
+        "dev-a/issue-12",
+        pullRef,
+      );
     }
   });
 });

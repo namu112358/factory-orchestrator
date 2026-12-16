@@ -22,7 +22,9 @@ import {
   type WriteResult,
 } from "./core/dispatch.ts";
 import type { Action } from "./core/types.ts";
+import { portOf } from "./core/ports.ts";
 import { namingOf } from "./naming.ts";
+import { portsOf } from "./ports.ts";
 import {
   DIRECTOR_NAME,
   isShadow,
@@ -208,21 +210,36 @@ async function fireOne(
     else message.ack();
     return;
   }
-  const result = await callFire(env, request, d);
-  const outcome = await director.fireResult(request, { ...result, attemptId: begin.attemptId });
+  const result = await callFire(env, request, begin.port, d);
+  const outcome = await director.fireResult(request, {
+    ...result,
+    attemptId: begin.attemptId,
+    port: begin.port,
+  });
   if (outcome.delaySeconds === null) message.ack();
   else message.retry({ delaySeconds: outcome.delaySeconds });
 }
 
-/** `/fire` を 1 回呼ぶ。送り先・トークン・`/claim` の送り先が置かれていなければ、やり直しても無駄な失敗にする */
-async function callFire(env: Env, request: FireRequest, d: Deps): Promise<FireResult> {
-  const url = env.ROUTINE_FIRE_URL;
-  const token = env.ROUTINE_FIRE_TOKEN;
+/**
+ * `/fire` を 1 回呼ぶ。送り先とトークンは、指揮が決めた起動の口（port。回の持ち主の口か既定の口。Issue #125）から引く。
+ * 口・`/claim` の送り先が置かれていなければ（指揮が決めた後に設定が変わったなど）、やり直しても無駄な失敗にする
+ */
+async function callFire(
+  env: Env,
+  request: FireRequest,
+  port: string,
+  d: Deps,
+): Promise<FireResult> {
+  const target = portOf(port, portsOf(env), {
+    url: env.ROUTINE_FIRE_URL,
+    token: env.ROUTINE_FIRE_TOKEN,
+  });
   const calledAt = d.now();
-  if (!url || !token || !env.WORKER_PUBLIC_URL) {
+  if (!target || !env.WORKER_PUBLIC_URL) {
     console.error("`/fire` の送り先・トークン・Worker の URL のどれかが置かれていません");
     return { kind: "error", retryable: false, calledAt, httpStatus: null };
   }
+  const { url, token } = target;
   const headers: Record<string, string> = {
     authorization: `Bearer ${token}`,
     "anthropic-version": ANTHROPIC_VERSION,
