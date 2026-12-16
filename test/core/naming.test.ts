@@ -1,0 +1,271 @@
+/**
+ * 名前の設定（Issue #121）。ブランチの形・PR を作るアカウント・元のブランチ・CI のチェックの名前を、設定の値から読む。
+ */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { describe, it } from "node:test";
+
+import { readyCheck } from "../../src/core/dispatch.ts";
+import { ignoredReason, issueOfBranch, toTurnEvent } from "../../src/core/github.ts";
+import {
+  branchFor,
+  DEFAULT_NAMING,
+  matchBranch,
+  parseNaming,
+  type Naming,
+} from "../../src/core/naming.ts";
+import { prFact } from "../../src/core/pulls.ts";
+import { ciConclusion, parsePulls } from "../../src/core/reconcile.ts";
+import { CI_CHECK_NAMES, ROUTINE_PR_AUTHOR } from "../../src/core/rules.ts";
+
+const T = Date.UTC(2026, 11, 16, 1, 0, 0);
+const SHA = "a".repeat(40);
+const REPO = { id: 1, full_name: "owner/repo" };
+const FORK = { id: 2, full_name: "stranger/repo" };
+
+/** 人ごとのブランチの形（本番の形）と、CI のまとめのチェックの名前を替えた設定 */
+const PER_LOGIN = parseNaming({
+  ISSUE_BRANCH: "{login}/issue-{issue}",
+  ROUTINE_PR_AUTHOR: "factory-bot",
+  BASE_BRANCH: "main",
+  CI_CHECK_NAMES: "ci-summary",
+});
+
+const pull = (ref: string, headRepo: unknown = REPO, extra: Record<string, unknown> = {}) => ({
+  number: 30,
+  state: "open",
+  draft: true,
+  node_id: "PR_node",
+  user: { login: "dev-a" },
+  head: { ref, sha: SHA, repo: headRepo },
+  base: { ref: "main", repo: REPO },
+  ...extra,
+});
+const prPayload = (action: string, ref: string, headRepo: unknown = REPO) => ({
+  action,
+  pull_request: pull(ref, headRepo),
+  sender: { login: "dev-a" },
+});
+const checkPayload = (name: string, conclusion: string, ref: string) => ({
+  action: "completed",
+  check_run: {
+    id: 9,
+    name,
+    conclusion,
+    head_sha: SHA,
+    app: { slug: "github-actions" },
+    pull_requests: [
+      {
+        number: 30,
+        head: { ref, sha: SHA, repo: { id: REPO.id } },
+        base: { ref: "main", repo: { id: REPO.id } },
+      },
+    ],
+  },
+});
+
+describe("parseNaming（設定の環境変数を読む）", () => {
+  it("無い・空なら既定（今の値）", () => {
+    for (const vars of [{}, { ISSUE_BRANCH: "", ROUTINE_PR_AUTHOR: " ", CI_CHECK_NAMES: " , " }]) {
+      const { naming, problems } = parseNaming(vars);
+      assert.deepEqual(naming, DEFAULT_NAMING);
+      assert.deepEqual(problems, []);
+    }
+    assert.deepEqual(DEFAULT_NAMING.branches, ["claude/issue-{issue}"]);
+    assert.equal(DEFAULT_NAMING.prAuthor, ROUTINE_PR_AUTHOR);
+    assert.equal(DEFAULT_NAMING.baseBranch, "probe/setup");
+    assert.deepEqual(DEFAULT_NAMING.ciChecks, CI_CHECK_NAMES);
+  });
+
+  it("値を読む（「,」で区切って複数）", () => {
+    const { naming, problems } = parseNaming({
+      ISSUE_BRANCH: " {login}/issue-{issue} , claude/issue-{issue} ",
+      ROUTINE_PR_AUTHOR: "factory-bot[bot]",
+      BASE_BRANCH: "main",
+      CI_CHECK_NAMES: "ci-summary, lint",
+    });
+    assert.deepEqual(problems, []);
+    assert.deepEqual(naming, {
+      branches: ["{login}/issue-{issue}", "claude/issue-{issue}"],
+      prAuthor: "factory-bot[bot]",
+      baseBranch: "main",
+      ciChecks: ["ci-summary", "lint"],
+    });
+  });
+
+  it("合わない値は使わず既定にし、理由を残す", () => {
+    for (const bad of [
+      "claude/issue",
+      "claude/issue-{issue}-x",
+      "{issue}/{issue}",
+      "{login}/{login}/issue-{issue}",
+      "{who}/issue-{issue}",
+      "{login}{issue}",
+      "claude issue-{issue}",
+      "claude/(issue)-{issue}",
+    ]) {
+      const { naming, problems } = parseNaming({ ISSUE_BRANCH: bad });
+      assert.deepEqual(naming.branches, DEFAULT_NAMING.branches, bad);
+      assert.equal(problems.length, 1, bad);
+    }
+    const mixed = parseNaming({ ISSUE_BRANCH: "{login}/issue-{issue},bad" });
+    assert.deepEqual(mixed.naming.branches, ["{login}/issue-{issue}"]);
+    assert.equal(mixed.problems.length, 1);
+    const others = parseNaming({ ROUTINE_PR_AUTHOR: "a b", BASE_BRANCH: "main..x/ y" });
+    assert.equal(others.naming.prAuthor, DEFAULT_NAMING.prAuthor);
+    assert.equal(others.naming.baseBranch, DEFAULT_NAMING.baseBranch);
+    assert.equal(others.problems.length, 2);
+  });
+});
+
+describe("matchBranch・issueOfBranch（ブランチから Issue を引く）", () => {
+  it("既定の形は今までどおり（作り直しの末尾 -r<n> も読む）", () => {
+    assert.deepEqual(matchBranch("claude/issue-12"), { issue: 12, login: null, remake: null });
+    assert.deepEqual(matchBranch("claude/issue-12-r2"), { issue: 12, login: null, remake: 2 });
+    assert.deepEqual(matchBranch("claude/issue-12-r2-x"), { issue: 12, login: null, remake: 2 });
+    assert.deepEqual(matchBranch("claude/issue-12-rework"), {
+      issue: 12,
+      login: null,
+      remake: null,
+    });
+    assert.equal(issueOfBranch("dev-a/issue-12"), null);
+  });
+
+  it("人ごとの形: <ログイン名>/issue-12・<ログイン名>/issue-12-r2 は Issue 12", () => {
+    const n = PER_LOGIN.naming;
+    assert.deepEqual(matchBranch("dev-a/issue-12", n), { issue: 12, login: "dev-a", remake: null });
+    assert.deepEqual(matchBranch("dev-a/issue-12-r2", n), { issue: 12, login: "dev-a", remake: 2 });
+    assert.deepEqual(matchBranch("Dev9/issue-12/x", n), { issue: 12, login: "Dev9", remake: null });
+    for (const ref of [
+      "dev-a/issue-12x",
+      "dev-a/issue-",
+      "dev-a/issue-0",
+      "/issue-12",
+      "-dev/issue-12",
+      "a/b/issue-12",
+      "feat/dev-a/issue-12",
+      "dev-a/issues-12",
+    ]) {
+      assert.equal(issueOfBranch(ref, n), null, ref);
+    }
+  });
+
+  it("形を 2 つ書けば、どちらも読む（先に書いた形が先）", () => {
+    const { naming } = parseNaming({ ISSUE_BRANCH: "claude/issue-{issue},{login}/issue-{issue}" });
+    assert.deepEqual(matchBranch("claude/issue-3", naming), {
+      issue: 3,
+      login: null,
+      remake: null,
+    });
+    assert.deepEqual(matchBranch("dev-b/issue-4", naming), {
+      issue: 4,
+      login: "dev-b",
+      remake: null,
+    });
+  });
+});
+
+describe("branchFor（Routine に渡すブランチの名前）", () => {
+  it("既定は claude/issue-<番号>、人ごとの形は PR を作るアカウントの login を入れる", () => {
+    assert.equal(branchFor(7), "claude/issue-7");
+    assert.equal(branchFor(7, PER_LOGIN.naming), "factory-bot/issue-7");
+    assert.equal(branchFor(7, PER_LOGIN.naming, "dev-a"), "dev-a/issue-7");
+  });
+
+  it("作ったブランチは、同じ設定で同じ Issue に引ける", () => {
+    for (const naming of [DEFAULT_NAMING, PER_LOGIN.naming]) {
+      assert.equal(issueOfBranch(branchFor(12, naming), naming), 12);
+      assert.equal(issueOfBranch(`${branchFor(12, naming)}-r3`, naming), 12);
+    }
+  });
+});
+
+describe("設定を替えたときの番の出来事", () => {
+  const n: Naming = PER_LOGIN.naming;
+
+  it("<ログイン名>/issue-12・-r2 の PR は、Issue 12 の PR として番を動かす", () => {
+    for (const ref of ["dev-a/issue-12", "dev-a/issue-12-r2"]) {
+      assert.deepEqual(toTurnEvent("pull_request", prPayload("opened", ref), T, {}, n), {
+        issue: 12,
+        event: { type: "pr-opened", at: T },
+      });
+    }
+    // 既定の設定では、人ごとの形は読まない
+    assert.equal(toTurnEvent("pull_request", prPayload("opened", "dev-a/issue-12"), T), null);
+  });
+
+  it("fork の PR・形の合わないブランチは、今までどおり番を動かさない", () => {
+    const fork = prPayload("opened", "dev-a/issue-12", FORK);
+    assert.equal(toTurnEvent("pull_request", fork, T, {}, n), null);
+    assert.equal(ignoredReason("pull_request", fork, n), "fork");
+    for (const ref of ["dev-a/issue-12x", "feat/dev-a/issue-12", "a/b/issue-12"]) {
+      const payload = prPayload("opened", ref);
+      assert.equal(toTurnEvent("pull_request", payload, T, {}, n), null, ref);
+      assert.equal(ignoredReason("pull_request", payload, n), null, ref);
+    }
+  });
+
+  it("CI のチェックは、設定の名前のものだけを数える", () => {
+    const ref = "dev-a/issue-12";
+    assert.deepEqual(
+      toTurnEvent("check_run", checkPayload("ci-summary", "failure", ref), T, {}, n),
+      { issue: 12, event: { type: "ci-failed", at: T } },
+    );
+    assert.equal(toTurnEvent("check_run", checkPayload("check", "failure", ref), T, {}, n), null);
+    const runs = (name: string) => ({
+      check_runs: [{ name, status: "completed", conclusion: "success" }],
+    });
+    assert.equal(ciConclusion(runs("ci-summary"), n), "success");
+    assert.equal(ciConclusion(runs("check"), n), "unknown");
+  });
+
+  it("PR の事実に、ブランチのログイン名と作り直しの回を残す", () => {
+    const fact = prFact("pull_request", prPayload("opened", "dev-a/issue-12-r2"), n);
+    assert.equal(fact?.kind, "pull");
+    assert.equal(fact?.issue, 12);
+    assert.equal(fact?.kind === "pull" ? fact.branchLogin : undefined, "dev-a");
+    assert.equal(fact?.kind === "pull" ? fact.branchRemake : undefined, 2);
+    // 既定の形には、ログイン名の部分が無い
+    const plain = prFact("pull_request", prPayload("opened", "claude/issue-12"));
+    assert.ok(plain?.kind === "pull" && !("branchLogin" in plain) && !("branchRemake" in plain));
+    // fork の PR は Issue を引かず、ログイン名も残さない
+    const fork = prFact("pull_request", prPayload("opened", "dev-a/issue-12", FORK), n);
+    assert.ok(fork?.kind === "pull" && fork.issue === null && !("branchLogin" in fork));
+  });
+
+  it("突き合わせ・Ready の頼みも、同じ設定で PR を Issue に結ぶ", () => {
+    const rows = [
+      pull("dev-a/issue-12-r2"),
+      pull("claude/issue-13", REPO, { number: 31 }),
+      pull("a/b/issue-14", REPO, { number: 32 }),
+    ];
+    // `claude` もログイン名の形なので、人ごとの形でも claude/issue-13 を読む
+    assert.deepEqual(
+      parsePulls(rows, n).map((p) => [p.pr, p.issue]),
+      [
+        [30, 12],
+        [31, 13],
+      ],
+    );
+    assert.deepEqual(
+      parsePulls(rows).map((p) => [p.pr, p.issue]),
+      [[31, 13]],
+    );
+    const request = { kind: "ready", issue: 12, pr: 30, sha: SHA } as const;
+    assert.deepEqual(readyCheck(request, pull("dev-a/issue-12"), n), {
+      kind: "go",
+      nodeId: "PR_node",
+    });
+    assert.deepEqual(readyCheck(request, pull("dev-a/issue-12")), { kind: "stale" });
+  });
+});
+
+describe("既定の設定と .mergify.yml", () => {
+  it("元のブランチとブランチの形が、Mergify の条件と合う（Mergify の設定は変数を読めないので、両方に書く）", () => {
+    const mergify = readFileSync(new URL("../../.mergify.yml", import.meta.url), "utf8");
+    const prefix = DEFAULT_NAMING.branches[0].replace("{issue}", "");
+    assert.ok(mergify.includes(`base=${DEFAULT_NAMING.baseBranch}`));
+    assert.ok(mergify.includes(`head~=^${prefix}`));
+    assert.ok(mergify.includes(`author=${DEFAULT_NAMING.prAuthor}`));
+  });
+});

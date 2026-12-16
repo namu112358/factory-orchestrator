@@ -3,7 +3,8 @@
  * 本文・コメントの文・タイトルは持たない（Pullfrog のレビューの本文は、指摘の件数を数えるのに読むだけで、残さない）。
  * GitHub も Cloudflare も読まない。時刻は本文の時刻（UNIX 時刻のミリ秒）。
  */
-import { isOwnPull, issueOfBranch } from "./github.ts";
+import { isOwnPull } from "./github.ts";
+import { DEFAULT_NAMING, matchBranch, type Naming } from "./naming.ts";
 import { PULLFROG_REVIEWER } from "./rules.ts";
 import type { IssueState } from "./types.ts";
 
@@ -12,12 +13,16 @@ import type { IssueState } from "./types.ts";
  * readyAt は、draft でなく開いた・Ready にした出来事の時刻（ほかは null。最初のものを残す）。
  * mergeSha は、マージされたときだけ（GitHub は、マージしていない PR にも試しのマージの commit を入れるので）。
  * additions・deletions・changedFiles は、その時の PR の頭（headSha）での差分の大きさ。
+ * branchLogin・branchRemake は、ブランチの名前の `{login}` の部分と、作り直しの末尾 `-r<n>` の n（Issue #121。
+ * 形に無い・Issue を引けないなら項目ごと無い）。回を取った人（#120 の A2）と照らすために残す（今は読んで覚えるだけ）。
  */
 export type PullFact = {
   kind: "pull";
   pr: number;
   issue: number | null;
   headRef: string | null;
+  branchLogin?: string;
+  branchRemake?: number;
   headSha: string | null;
   author: string | null;
   open: boolean;
@@ -95,9 +100,13 @@ const time = (v: unknown): number | null => {
   return Number.isFinite(t) ? t : null;
 };
 
-/** PR から Issue を引く（このリポジトリのブランチ `claude/issue-<番号>` から出た PR だけ。fork は null） */
-const pullIssue = (pull: unknown): number | null =>
-  isOwnPull(pull) ? issueOfBranch(at(pull, "head", "ref")) : null;
+/** PR のブランチの名前を読む（このリポジトリのブランチで、設定の形に合う PR だけ。fork は null） */
+const pullBranch = (pull: unknown, naming: Naming) =>
+  isOwnPull(pull) ? matchBranch(at(pull, "head", "ref"), naming) : null;
+
+/** PR から Issue を引く（このリポジトリのブランチで、設定の形（既定は `claude/issue-<番号>`）の PR だけ。fork は null） */
+const pullIssue = (pull: unknown, naming: Naming): number | null =>
+  pullBranch(pull, naming)?.issue ?? null;
 
 /**
  * 出来事の commit（github_events.sha）。pull_request は PR の頭・check_run と check_suite は head_sha・
@@ -131,7 +140,7 @@ export function eventDiffSize(
   };
 }
 
-function pullFact(p: Json): PullFact | null {
+function pullFact(p: Json, naming: Naming): PullFact | null {
   const pull = obj(p["pull_request"]);
   const pr = id(pull?.["number"]);
   if (pull === null || pr === null) return null;
@@ -145,11 +154,14 @@ function pullFact(p: Json): PullFact | null {
       : action === "opened" && pull["draft"] === false
         ? createdAt
         : null;
+  const branch = pullBranch(pull, naming);
   return {
     kind: "pull",
     pr,
-    issue: pullIssue(pull),
+    issue: branch?.issue ?? null,
     headRef: str(at(pull, "head", "ref")),
+    ...(branch?.login == null ? {} : { branchLogin: branch.login }),
+    ...(branch?.remake == null ? {} : { branchRemake: branch.remake }),
     headSha: str(at(pull, "head", "sha")),
     author: str(at(pull, "user", "login")),
     open: pull["state"] === undefined ? action !== "closed" : pull["state"] === "open",
@@ -163,7 +175,7 @@ function pullFact(p: Json): PullFact | null {
   };
 }
 
-function checkFact(p: Json): CheckFact | null {
+function checkFact(p: Json, naming: Naming): CheckFact | null {
   if (p["action"] !== "completed") return null;
   const run = obj(p["check_run"]);
   const checkId = id(run?.["id"]);
@@ -175,7 +187,7 @@ function checkFact(p: Json): CheckFact | null {
     kind: "check",
     id: checkId,
     pr: id(at(first, "number")),
-    issue: first === null ? null : pullIssue(first),
+    issue: first === null ? null : pullIssue(first, naming),
     sha: str(run["head_sha"]),
     name,
     appSlug: str(at(run, "app", "slug")),
@@ -192,7 +204,7 @@ export function reviewerKind(user: unknown): ReviewerKind {
   return str(at(user, "type")) === "User" ? "human" : "other";
 }
 
-function reviewFact(p: Json): ReviewFact | null {
+function reviewFact(p: Json, naming: Naming): ReviewFact | null {
   if (p["action"] !== "submitted") return null;
   const review = obj(p["review"]);
   const reviewId = id(review?.["id"]);
@@ -209,7 +221,7 @@ function reviewFact(p: Json): ReviewFact | null {
     kind: "review",
     id: reviewId,
     pr,
-    issue: pullIssue(pull),
+    issue: pullIssue(pull, naming),
     sha: str(review["commit_id"]),
     reviewer: str(at(review, "user", "login")),
     reviewerKind: kind,
@@ -227,17 +239,22 @@ function reviewFact(p: Json): ReviewFact | null {
  * - check_run の completed（ID と名前があるもの）→ CheckFact（PR は、付いた PR の最初の 1 つ）
  * - pull_request_review の submitted（ID と PR の番号があるもの）→ ReviewFact
  * fork から出た PR も残す（番は動かさないが、事実としては起きた）。Issue は、このリポジトリのブランチから引けたときだけ
+ * （ブランチの形は naming。既定は `claude/issue-<番号>`）
  */
-export function prFact(event: string, payload: unknown): PrFact | null {
+export function prFact(
+  event: string,
+  payload: unknown,
+  naming: Naming = DEFAULT_NAMING,
+): PrFact | null {
   const p = obj(payload);
   if (p === null) return null;
   switch (event) {
     case "pull_request":
-      return pullFact(p);
+      return pullFact(p, naming);
     case "check_run":
-      return checkFact(p);
+      return checkFact(p, naming);
     case "pull_request_review":
-      return reviewFact(p);
+      return reviewFact(p, naming);
     default:
       return null;
   }

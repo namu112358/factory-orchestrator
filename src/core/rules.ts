@@ -87,7 +87,10 @@ export const MAX_FIRE_WAIT_MS = 60 * MINUTE_MS;
  */
 export const REFINE_LABEL = LABELS.refine;
 
-/** CI のチェックの名前（.github/workflows/ci.yml のジョブ）。これらが失敗したときだけ、外の番から AI の番に戻す */
+/**
+ * CI のチェックの名前の既定（.github/workflows/ci.yml のジョブ）。これらが失敗したときだけ、外の番から AI の番に戻す。
+ * 環境変数 CI_CHECK_NAMES で替えられる（core/naming.ts。docs/naming.md）
+ */
 export const CI_CHECK_NAMES: readonly string[] = ["check"];
 
 /**
@@ -100,7 +103,8 @@ export const PULLFROG_APP_SLUG = "pullfrog";
 
 /**
  * 係の Routine が PR を作る GitHub のアカウントの login（今は持ち主のアカウント。本番では bot にする）。
- * `.mergify.yml` の `author=` を、これに合わせる（test/core/harden.test.ts が確かめる）。Mergify の設定は変数を読めないので、両方に書く
+ * `.mergify.yml` の `author=` を、これに合わせる（test/core/harden.test.ts が確かめる）。Mergify の設定は変数を読めないので、両方に書く。
+ * これは既定で、環境変数 ROUTINE_PR_AUTHOR で替えられる（core/naming.ts。docs/naming.md）
  */
 export const ROUTINE_PR_AUTHOR = "namu112358";
 

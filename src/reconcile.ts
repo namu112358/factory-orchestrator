@@ -17,10 +17,12 @@ import {
   reconcileWindow,
   relabels,
 } from "./core/reconcile.ts";
+import { DEFAULT_NAMING, type Naming } from "./core/naming.ts";
 import { issueMetas, type IssueMeta } from "./core/slack.ts";
 import type { IssueState } from "./core/types.ts";
 import { DIRECTOR_NAME } from "./director.ts";
 import { type ForwardResult, forwardDelivery, inboxStatement } from "./forward.ts";
+import { namingOf } from "./naming.ts";
 
 /** 開いている Issue を読むページの上限（1 ページ 100 件） */
 export const MAX_ISSUE_PAGES = 5;
@@ -126,6 +128,7 @@ async function readGithub(
   reader: GithubReader,
   states: readonly IssueState[],
   metas: IssueMeta[] = [],
+  naming: Naming = DEFAULT_NAMING,
 ): Promise<GithubView> {
   const issues: GithubView["issues"] = [];
   for (let page = 1; page <= MAX_ISSUE_PAGES; page++) {
@@ -138,9 +141,10 @@ async function readGithub(
   // 開いている PR と、最近閉じた・マージされた PR（更新の新しい順に 100 件）
   const prs = parsePulls(
     await getList(reader, "/pulls?state=all&sort=updated&direction=desc&per_page=100"),
+    naming,
   );
   for (const pr of prsNeedingCi(states, prs).slice(0, MAX_CI_READS)) {
-    pr.ci = ciConclusion(await reader.get(`/commits/${pr.sha}/check-runs?per_page=100`));
+    pr.ci = ciConclusion(await reader.get(`/commits/${pr.sha}/check-runs?per_page=100`), naming);
   }
   const closed: number[] = [];
   for (const issue of closeCandidates(states, issues).slice(0, MAX_CLOSE_CHECKS)) {
@@ -218,7 +222,7 @@ export async function runReconcile(
   let view: GithubView;
   const issueMeta: IssueMeta[] = [];
   try {
-    view = await readGithub(reader, await director.snapshot(), issueMeta);
+    view = await readGithub(reader, await director.snapshot(), issueMeta, namingOf(env));
   } catch (error) {
     if (!(error instanceof GithubApiError)) throw error;
     return {

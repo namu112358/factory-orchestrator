@@ -15,6 +15,7 @@ import {
 } from "../../src/core/dispatch.ts";
 import { githubEventTime, isOwnPull, issueOfBranch, toTurnEvent } from "../../src/core/github.ts";
 import { isOrdered } from "../../src/core/order.ts";
+import { branchFor } from "../../src/core/naming.ts";
 import { parsePulls } from "../../src/core/reconcile.ts";
 import {
   CI_CHECK_NAMES,
@@ -303,7 +304,7 @@ describe("G. 直す仕事が PR を探す形（docs/jobs/fix.md）", () => {
   });
 
   it("手順の正規表現は、Worker（issueOfBranch）と同じ PR を選ぶ", () => {
-    const pattern = /test\("(\^claude\/issue-)" \+ env\.ISSUE \+ "(\([^"]+\))"\)/.exec(fix);
+    const pattern = /test\("\^" \+ env\.BRANCH \+ "(\([^"]+\))"\)/.exec(fix);
     assert.ok(pattern, "手順に正規表現がある");
     const refs = [
       "claude/issue-1",
@@ -312,17 +313,22 @@ describe("G. 直す仕事が PR を探す形（docs/jobs/fix.md）", () => {
       "claude/issue-12",
       "claude/issue-10-x",
       "claude/issue-1x",
+      "claude/issue-1-r2",
+      "claude/issue-12-r2",
       "feat/claude/issue-1",
     ];
     for (const issue of [1, 12]) {
-      const docs: RegExp = new RegExp(`${pattern[1]}${issue}${pattern[2]}`);
+      // BRANCH は /claim の答えの branch（既定の設定では claude/issue-<番号>）
+      const docs: RegExp = new RegExp(`^${branchFor(issue)}${pattern[1]}`);
       for (const ref of refs) {
         assert.equal(docs.test(ref), issueOfBranch(ref) === issue, `${issue} ${ref}`);
       }
     }
   });
 
-  it("$ISSUE をどこで置くかを書いている（指示文の手順 1）", () => {
+  it("$BRANCH・$ISSUE をどこで置くかを書いている（/claim の答え・指示文の手順 1）", () => {
+    assert.match(fix, /`\/claim` の答えの `branch`/);
+    assert.match(fix, /BRANCH=<branch の値>/);
     assert.match(fix, /`\$ISSUE` は、指示文/);
     assert.match(read("docs/routine-prompt.md"), /ISSUE=<issue の値>/);
   });

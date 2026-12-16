@@ -7,17 +7,18 @@ import {
   OLD_LABELS,
   startSignal,
 } from "./labels.ts";
-import { CI_CHECK_NAMES, STATUS_LABELS } from "./rules.ts";
+import { DEFAULT_NAMING, isCiCheck, type Naming } from "./naming.ts";
+import { STATUS_LABELS } from "./rules.ts";
 import { decide, initialState } from "./turn.ts";
 import type { IssueState, StatusLabel, Turn, TurnEvent } from "./types.ts";
 
 /** 開いている Issue の姿（GitHub の API から読んだ素の値） */
 export type IssueView = { issue: number; labels: string[] };
 
-/** CI のチェック（rules.ts の CI_CHECK_NAMES）の結論。unknown: 読んでいない・チェックが無い */
+/** CI のチェック（設定の名前。既定は rules.ts の CI_CHECK_NAMES）の結論。unknown: 読んでいない・チェックが無い */
 export type CiConclusion = "success" | "failure" | "pending" | "unknown";
 
-/** PR の姿。issue は PR のブランチの名前（`claude/issue-<番号>`）から引いた Issue の番号 */
+/** PR の姿。issue は PR のブランチの名前（設定のブランチの形。既定は `claude/issue-<番号>`）から引いた Issue の番号 */
 export type PrView = {
   pr: number;
   issue: number;
@@ -81,13 +82,13 @@ export function parseIssues(json: unknown): IssueView[] {
  * `GET /repos/{owner}/{repo}/pulls?state=all` の答え（配列）を、PR の姿に直す。
  * ブランチの名前から Issue を引けない PR・fork から出た PR（isOwnPull でない）は捨てる。CI の結論は、ここでは unknown（別に読む）。
  */
-export function parsePulls(json: unknown): PrView[] {
+export function parsePulls(json: unknown, naming: Naming = DEFAULT_NAMING): PrView[] {
   if (!Array.isArray(json)) return [];
   return json.flatMap((row): PrView[] => {
     const r = obj(row);
     const pr = pos(r?.["number"]);
     const head = obj(r?.["head"]);
-    const issue = issueOfBranch(head?.["ref"]);
+    const issue = issueOfBranch(head?.["ref"], naming);
     if (r === null || pr === null || issue === null || !isOwnPull(r)) return [];
     const sha = head?.["sha"];
     return [
@@ -109,12 +110,12 @@ export function parsePulls(json: unknown): PrView[] {
  * CI のチェックが 1 つでも failure か timed_out なら failure、全部が終わって success なら success、
  * 終わっていないものがあれば pending、CI のチェックが無ければ unknown。
  */
-export function ciConclusion(json: unknown): CiConclusion {
+export function ciConclusion(json: unknown, naming: Naming = DEFAULT_NAMING): CiConclusion {
   const runs = obj(json)?.["check_runs"];
   if (!Array.isArray(runs)) return "unknown";
   const ci = runs.flatMap((run) => {
     const r = obj(run);
-    return r !== null && CI_CHECK_NAMES.includes(String(r["name"])) ? [r] : [];
+    return r !== null && isCiCheck(r["name"], naming) ? [r] : [];
   });
   if (ci.length === 0) return "unknown";
   if (ci.some((r) => FAILED.has(String(r["conclusion"])))) return "failure";
