@@ -166,12 +166,13 @@ describe("GET /state", () => {
       headers: key === null ? {} : { authorization: `Bearer ${key}` },
     });
 
-  it("読むだけの鍵が合えば、plan（Issue ごとの見直しの答え）だけを返す", async () => {
+  it("読むだけの鍵が合えば、plan（Issue ごとの見直しの答え）と firePorts（口ごとの起動の回数）を返す", async () => {
     const response = await getState(env.STATE_READ_KEY);
     expect(response.status).toBe(200);
     const body = await response.json<Record<string, unknown>>();
-    expect(Object.keys(body)).toEqual(["plan"]);
+    expect(Object.keys(body)).toEqual(["plan", "firePorts"]);
     expect(Array.isArray(body.plan)).toBe(true);
+    expect(Array.isArray(body.firePorts)).toBe(true);
   });
 
   it("Issue ごとに、状態の名前・待ち・仕事・動いている回・番・見直した時刻と labelGaveUp を返す", async () => {
@@ -185,7 +186,12 @@ describe("GET /state", () => {
       f.workerEnv(),
     );
     expect(response.status).toBe(200);
-    const body = await response.json<{ plan: Record<string, unknown>[] }>();
+    const body = await response.json<{
+      plan: Record<string, unknown>[];
+      firePorts: Record<string, unknown>[];
+    }>();
+    // 起動の口ごとの、この 1 時間に呼んだ回数と、絞っているか（Issue #238）
+    expect(body.firePorts).toEqual([{ port: "default", calls: 1, remaining: 29, holding: [] }]);
     const issue = body.plan.find((s) => s.issue === 1041);
     expect(issue).toMatchObject({
       phase: "implementing",

@@ -8,6 +8,7 @@ import { rejectJson } from "./rejection.ts";
  * 合わなければ 401。時刻は UNIX 時刻のミリ秒。
  * labelGaveUp: ラベルの写しの受け手が書くのをあきらめ、まだ後の写しで書き直していない写し（番号と時刻。無ければ null）。
  * GitHub のラベルが、見直しで決めたものと食い違っているかもしれない印（書き込みの結果は D1 の github_writes にもある）。
+ * firePorts: 起動の口ごとの、この時間の幅に呼んだ回数・残り・待たせている仕事（Issue #238。呼んだ口だけ）。
  */
 export async function handleState(request: Request, env: Env): Promise<Response> {
   const auth = request.headers.get("authorization");
@@ -15,5 +16,8 @@ export async function handleState(request: Request, env: Env): Promise<Response>
   const keyFailure = await checkKey(env.STATE_READ_KEY, given);
   if (keyFailure) return rejectJson("認められません", 401, keyFailure);
   const director = env.DIRECTOR.getByName(DIRECTOR_NAME);
-  return Response.json({ plan: await director.planSnapshot() });
+  return Response.json({
+    plan: await director.planSnapshot(),
+    firePorts: await director.firePorts(),
+  });
 }

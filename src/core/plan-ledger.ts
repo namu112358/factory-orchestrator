@@ -257,7 +257,9 @@ export function ownerOfRun(
 
 /**
  * 1 つの Issue を、関門（人ごとの枠・全体の枠）を含めて決める。ほかの Issue は、指揮が前に導いた状態（others）で数える。
- * 待ち（関門の前）なら、待ちの順（waitingSince）を台帳の値にして、選ばれたら起動する（planAll と同じ数え方）
+ * 待ち（関門の前）なら、待ちの順（waitingSince）を台帳の値にして、選ばれたら起動する（planAll と同じ数え方）。
+ * held: その仕事の起動を待たせるか（起動の口の残りが少ない。Issue #238。core/fire-budget.ts）。待たせるなら、枠が空いていても
+ * 起動せず、待ちのままにする
  */
 export function planOne(
   ledger: Ledger,
@@ -268,9 +270,10 @@ export function planOne(
   owners?: Owners,
   limits?: Limits,
   options: Omit<PlanOptions, "room"> = {},
+  held: (job: Job) => boolean = () => false,
 ): Plan {
   const first = plan(ledger, observed, now, { ...options, room: false });
-  if (first.job === null) return first;
+  if (first.job === null || held(first.job)) return first;
   const mine: IssueState = { ...gateState(first, ledger), waitingSince };
   const states = [...others.filter((s) => s.issue !== observed.issue), mine];
   const chosen = selectToStart(states, owners, limits);
