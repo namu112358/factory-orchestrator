@@ -3,11 +3,9 @@
  * /claim・/done・偽の GitHub まで通す。確かめるのは、起動の回数・GitHub への書き込み・台帳（plan の答え）。
  * 場面の記号は Issue #133 の表（R1〜R8・S1・S2・S5・P1〜P3・B3・E1・E2・T1・T2）と、PR #134 のレビューで足した場面。
  */
-import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AI_DEADLINE_MS, OUTSIDE_DEADLINE_MS, START_DEADLINE_MS } from "../../src/core/rules.ts";
-import type { Director } from "../../src/director.ts";
 import { READ_RETRY_MS } from "../../src/director-plan.ts";
 import {
   clearRecords,
@@ -905,6 +903,56 @@ describe("切り替え（今の決まり → plan）", () => {
     expect(f.fire.fired).toBe(2);
   });
 
+  it("切り替えの直後も、関門は今の決まりで作業中の Issue を数える（番号の小さい待ちの Issue を枠を超えて起動しない）", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = { WIP_LIMIT_PER_OWNER: "1" };
+    await rulesStart(f, 9312);
+    f.github.labels.set(9311, new Set(GO));
+    await f.webhook(issueLabel(9311, "status:ready", f.now));
+    await f.pump();
+    expect(await f.stateOf(9311)).toMatchObject({ turn: "waiting" });
+    f.engine = "plan";
+    expect(await f.stub.engineName()).toBe("plan");
+    await f.settle();
+    expect(await f.planOf(9311)).toMatchObject({ turn: "waiting", run: null });
+    expect(f.fire.fired).toBe(1);
+  });
+
+  it("Approve 待ちのまま切り替えても、D1 の approval_waits の行は 1 つ（今の決まりの入りを引き継ぎ、出たら閉じる）", async () => {
+    const f = await Factory.create("live");
+    await rulesOpened(f, 9313, SHA(313));
+    checks(f, SHA(313), "success");
+    // 今の決まりを Approve 待ちにする（チェックの Webhook の代わりに、指揮へ出来事を渡す）
+    const head = { pr: PR(9313), sha: SHA(313) };
+    await f.stub.receive({
+      deliveryId: "plan-switch-ci",
+      issue: 9313,
+      event: { type: "ci-passed", head, at: f.now },
+    });
+    await f.stub.receive({
+      deliveryId: "plan-switch-review",
+      issue: 9313,
+      event: { type: "review-passed", humanCheck: false, head, at: f.now },
+    });
+    expect(await f.stateOf(9313)).toMatchObject({ turn: "outside", passed: true });
+    await f.pump();
+    f.engine = "plan";
+    expect(await f.stub.engineName()).toBe("plan");
+    await f.settle();
+    expect(await f.planOf(9313)).toMatchObject({ phase: "approve-wait" });
+    const pull = pullOf(f, 9313);
+    if (pull) {
+      pull.state = "closed";
+      pull.mergedAt = new Date().toISOString();
+    }
+    f.github.close(9313);
+    await poke(f, 9313);
+    await f.settle();
+    expect(await rows("SELECT left_turn FROM approval_waits WHERE issue = 9313")).toEqual([
+      { left_turn: "done" },
+    ]);
+  });
+
   it("plan → 今の決まりに戻す: 今の決まりの回の番号を、plan の回まで上げる", async () => {
     const f = await Factory.create("live", "plan");
     await start(f, 9305);
@@ -917,8 +965,13 @@ describe("切り替え（今の決まり → plan）", () => {
     expect(await f.planOf(9305)).toMatchObject({ run: 2 });
     f.engine = "rules";
     expect(await f.stub.engineName()).toBe("rules");
-    await runInDurableObject(f.stub, async (instance: Director) => {
-      expect((await instance.snapshot()).find((s) => s.issue === 9305)?.run ?? 2).toBe(2);
+    // plan の間に始まった Issue にも、今の決まりの行を作り、回の番号を plan の回まで上げる（人の番。人がラベルで直す）
+    expect(await f.stateOf(9305)).toMatchObject({ turn: "human", run: 2 });
+    expect(
+      await f.claim(9305, 2),
+      "plan の回とはぶつからない（もう取った回は取れない）",
+    ).toMatchObject({
+      claimed: false,
     });
     expect(await f.stub.planSnapshot()).toEqual([]);
   });

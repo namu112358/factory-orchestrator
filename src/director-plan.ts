@@ -336,6 +336,8 @@ export class PlanEngine {
     const issues = this.sql
       .exec<{ issue: number }>("SELECT issue FROM issues WHERE turn != 'done'")
       .toArray();
+    // 先に全部を移す（関門は plan_issues の番で数えるので、作業中の Issue を見直しの前から数える）
+    for (const { issue } of issues) this.ensure(issue);
     for (const { issue } of issues) this.signal(issue, "switch", true, now);
   }
 
@@ -349,8 +351,32 @@ export class PlanEngine {
         "SELECT issue, MAX(run) AS run FROM plan_runs GROUP BY issue",
       )
       .toArray();
+    // plan の間に始まった Issue（今の決まりの行が無い）は、人の番の行を作る（人がラベルを付け直すか、毎時の突き合わせが合わせる）
     for (const r of rows) {
-      this.sql.exec("UPDATE issues SET run = ? WHERE issue = ? AND run < ?", r.run, r.issue, r.run);
+      this.sql.exec(
+        `INSERT INTO issues (issue, turn, deadline, expired, run, claimed, waiting_since)
+         VALUES (?, 'human', NULL, 0, ?, 0, NULL)
+         ON CONFLICT (issue) DO UPDATE SET run = MAX(issues.run, excluded.run)`,
+        r.issue,
+        r.run,
+      );
+    }
+    // plan だけが作った Approve 待ちの行（今の決まりの入りと別の ID）は、出たことにする（D1 の approval_waits に閉じない行を残さない）
+    const approvals = this.sql
+      .exec<{ issue: number; approval_id: string }>(
+        `SELECT p.issue, p.approval_id FROM plan_issues p
+         WHERE p.approval_id IS NOT NULL AND NOT EXISTS
+           (SELECT 1 FROM approval_entries a WHERE a.issue = p.issue AND a.id = p.approval_id)`,
+      )
+      .toArray();
+    for (const a of approvals) {
+      this.host.enqueue({
+        kind: "approval-leave",
+        id: a.approval_id,
+        to: "human",
+        reason: "switch:rules",
+        at: this.host.now(),
+      });
     }
     this.sql.exec("DELETE FROM plan_pending");
   }
@@ -387,14 +413,20 @@ export class PlanEngine {
     };
     const turn: Turn = state?.turn ?? "human";
     this.sql.exec(
-      `INSERT INTO plan_issues (issue, closed_at, run_floor, turn, waiting_since, passed)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO plan_issues (issue, closed_at, run_floor, turn, waiting_since, passed, approval_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
       issue,
       ledger.closedAt,
       state?.run ?? 0,
       turn,
       state?.turn === "waiting" ? state.waitingSince : null,
       state?.passed ? 1 : 0,
+      // 今の決まりの Approve 待ちの入りを引き継ぐ（D1 の approval_waits の行を 1 つにまとめる）
+      state?.turn === "outside" && state.passed
+        ? (this.sql
+            .exec<{ id: string }>("SELECT id FROM approval_entries WHERE issue = ?", issue)
+            .toArray()[0]?.id ?? null)
+        : null,
     );
     this.save(ledger);
     return this.issueRow(issue) as IssueRow;
@@ -786,7 +818,7 @@ export class PlanEngine {
     );
     // Approve 待ちの入りと出（D1 の approval_waits。今の決まりと同じ表）
     let approvalId = head.approval_id;
-    if (passed && head.phase !== "approve-wait") {
+    if (passed && approvalId === null) {
       approvalId = crypto.randomUUID();
       const pull = observed.pull;
       this.host.enqueue({
@@ -799,7 +831,7 @@ export class PlanEngine {
         reason,
         at: now,
       });
-    } else if (!passed && head.phase === "approve-wait" && approvalId !== null) {
+    } else if (!passed && approvalId !== null) {
       this.host.enqueue({ kind: "approval-leave", id: approvalId, to: turn, reason, at: now });
       approvalId = null;
     }
