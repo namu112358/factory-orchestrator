@@ -19,6 +19,28 @@ export type LabelSync = { issue: number; add: StatusLabel[]; remove: StatusLabel
  */
 export type ReadyRequest = { kind: "ready"; issue: number; pr: number; sha: string };
 
+/**
+ * Issue のステータスを書く頼み（GitHub への写しのキューの中身。plan のときで、PLAN_WRITE_STATUS が "1" のときだけ。Issue #136）。
+ * 受け手は Issue の PATCH の status に name を渡す。書けなくても記録するだけで、ほかの処理を止めない
+ */
+export type StatusRequest = { kind: "status"; issue: number; name: string };
+
+/** ステータスの名前の長さの上限 */
+const MAX_STATUS_NAME = 100;
+
+/** キューから受けた中身が、ステータスを書く頼みの形か */
+export function isStatusRequest(v: unknown): v is StatusRequest {
+  const r = asRecord(v);
+  return (
+    !!r &&
+    r.kind === "status" &&
+    positiveInt(r.issue) &&
+    typeof r.name === "string" &&
+    r.name.length > 0 &&
+    r.name.length <= MAX_STATUS_NAME
+  );
+}
+
 /** Queues で遅らせられるのは 24 時間まで */
 export const MAX_DELAY_SECONDS = 24 * 60 * 60;
 
