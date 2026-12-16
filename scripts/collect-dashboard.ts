@@ -1,0 +1,99 @@
+/**
+ * 監視のダッシュボードの材料を D1 から集め、5 つの JSON を書く道具（Issue #198。使い方は docs/dashboard-data.md）。
+ *
+ *   node --experimental-strip-types scripts/collect-dashboard.ts --repository owner/name --out ./dashboard
+ *
+ * D1 は手元の wrangler の認証で、Issue の題は手元の gh の認証で読む。鍵・トークンは扱わない。
+ * 判定と JSON の形は scripts/dashboard.ts（純な関数）。
+ */
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import {
+  assertSafe,
+  buildDashboard,
+  issuesNeedingTitles,
+  type Options,
+  parseArgs,
+  renderQuery,
+  rowsOfWranglerJson,
+  type Rows,
+  toCostRow,
+  toFireRow,
+  toReadRow,
+  toReviewRow,
+} from "./dashboard.ts";
+
+const QUERIES = {
+  reviews: "dashboard-reviews.sql",
+  reads: "dashboard-reads.sql",
+  fires: "dashboard-fires.sql",
+  costs: "dashboard-costs.sql",
+} as const;
+
+/**
+ * 置き換えた SQL を --command で渡す。--remote と --file を合わせると、wrangler は D1 の import の API を通り、
+ * SELECT の行を返さず（要約の 1 行だけ）、その間 D1 が使えなくなるため、--file は使わない。
+ * execFileSync はシェルを通さず、renderQuery がリポジトリの形と時刻を確かめているので、--command に渡しても安全。
+ */
+const queryRows = (opts: Options, file: string): Record<string, unknown>[] => {
+  const template = readFileSync(new URL(`../queries/${file}`, import.meta.url), "utf8");
+  const sql = renderQuery(template, opts.repository, opts.since);
+  const stdout = execFileSync(
+    "npx",
+    ["wrangler", "d1", "execute", opts.database, `--${opts.mode}`, "--json", "--command", sql],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 256 * 1024 * 1024 },
+  );
+  return rowsOfWranglerJson(stdout);
+};
+
+const readTitle = (repository: string, issue: number): string | null => {
+  try {
+    const out = execFileSync(
+      "gh",
+      ["api", `repos/${repository}/issues/${issue}`, "--jq", ".title"],
+      {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      },
+    );
+    return out.replace(/\n$/, "") || null;
+  } catch {
+    return null;
+  }
+};
+
+const main = (): void => {
+  const now = Date.now();
+  const opts = parseArgs(process.argv.slice(2), now);
+  const rows: Rows = {
+    reviews: queryRows(opts, QUERIES.reviews).map(toReviewRow),
+    reads: queryRows(opts, QUERIES.reads).map(toReadRow),
+    fires: queryRows(opts, QUERIES.fires).map(toFireRow),
+    costs: queryRows(opts, QUERIES.costs).map(toCostRow),
+  };
+  const titles = new Map(
+    issuesNeedingTitles(rows).map((n) => [n, readTitle(opts.repository, n)] as const),
+  );
+  const dashboard = buildDashboard(rows, titles, {
+    repository: opts.repository,
+    since: opts.since,
+    now,
+  });
+  // 書く前に 5 つとも守りを通す（1 つでも断られたら、どれも書かない）
+  for (const value of Object.values(dashboard))
+    assertSafe(value, opts.denyLogins, [opts.repository]);
+  mkdirSync(opts.out, { recursive: true });
+  for (const [name, value] of Object.entries(dashboard)) {
+    writeFileSync(join(opts.out, `${name}.json`), `${JSON.stringify(value, null, 2)}\n`);
+  }
+  console.log(`${Object.keys(dashboard).length} つの JSON を ${opts.out} に書いた`);
+};
+
+try {
+  main();
+} catch (e) {
+  console.error(e instanceof Error ? e.message : e);
+  process.exitCode = 1;
+}
