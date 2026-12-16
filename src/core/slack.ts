@@ -13,7 +13,8 @@ import type { IssueState } from "./types.ts";
 /**
  * 人の番の理由。answer: 問いへの答え待ち・help: 助けが要る（失敗・チェックが止まった・Ready にできない）・
  * expired: 期限切れが続いた・fire: 起動できなかった・pr-closed: PR が閉じた・approve: Approve 待ち（人が確かめる PR）・
- * interactive: 人と対話するセッションで進める・missing: 続けるのに要る合図が足りない（Issue #136）・other: ほかの理由。
+ * interactive: 人と対話するセッションで進める・missing: 続けるのに要る合図が足りない（Issue #136）・
+ * reopened: 開き直した PR が Mergify の列に戻っていない（Issue #225）・other: ほかの理由。
  * approval は人の番の理由ではなく、Approve 待ちが APPROVAL_REMIND_MS 動かないときの DM の理由（Issue #122。番は外の番のまま）
  */
 export type HumanReason =
@@ -26,6 +27,7 @@ export type HumanReason =
   | "approve"
   | "interactive"
   | "missing"
+  | "reopened"
   | "other";
 
 /** 理由の文（Slack の文面に入れる） */
@@ -39,6 +41,8 @@ export const REASON_TEXT: Record<HumanReason, string> = {
   approve: "Approve 待ち",
   interactive: "対話のセッションで進める",
   missing: "続けるのに要るラベルが足りない",
+  reopened:
+    "開き直した PR が Mergify の列に戻っていない（土台を取り込むか、空でない commit を積む）",
   other: "人の番になった",
 };
 

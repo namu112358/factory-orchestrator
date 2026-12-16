@@ -27,6 +27,7 @@ Issue が人の番に入ったら、対応する人に DM を送ります。1 �
   - 指揮の `plan_issues` から数えます。関門と同じく、リファインメントの枠（`WIP_LIMIT_REFINE_PER_OWNER`）を分けて、`alice 実装 2/3 リファインメント 1/3` の形で出します。
 
 - **送る・送らない**: 人の番・Approve 待ち・待ちの列の**どれか**が 1 件以上なら送ります。3 つとも 0 件なら送りません（`runDigest` の答えは `empty`）。作業中の本数だけがあるときも送りません。
+- **開き直した PR**（Issue #225）: 人が閉じて開き直した係の PR が、チェックが通っているのに開き直した後に頭の commit が替わっていない（Mergify の列に戻っていない）とき、係は人待ちにして、理由 `reopened`（文は「開き直した PR が Mergify の列に戻っていない（土台を取り込むか、空でない commit を積む）」）で DM を送り、毎時のまとめにも同じ文を出します（[director.md](director.md) の「閉じて開き直した係の PR」）。
 - 文面に入れるのは、Issue の番号・題・理由・Issue と PR の URL だけです（本文・コードは入れない。題の `<`・`>`・`&` は逃がし、メンションを効かせない）。
 - Slack が 429 を返したら `Retry-After` を待って受け直します。5xx・通信の失敗は間を空けて受け直します。やり直しても無駄な答え（`channel_not_found`・`not_in_channel`・`invalid_auth` など）と、受け直しの上限（20 回）では、あきらめて D1 に残します。
 - `DIRECTOR_MODE` が `live` でないとき・`SLACK_BOT_TOKEN` が無いときは、Slack を呼ばず、送るはずだった中身（宛先の種類・Issue の番号・理由。まとめは件数）だけを D1 に残します。
@@ -41,7 +42,7 @@ Issue が人の番に入ったら、対応する人に DM を送ります。1 �
 | `issue`       | DM の Issue の番号                                                                                                       |
 | `count`       | まとめの件数（人の番と Approve 待ちの合計）                                                                              |
 | `slack_id`    | 宛先の Slack の ID（DM は利用者・まとめはチャンネル。送らなかったときは NULL）                                           |
-| `reason`      | DM の理由（`answer`・`help`・`expired`・`fire`・`pr-closed`・`approve`・`interactive`・`other`・`approval`）             |
+| `reason`      | DM の理由（`answer`・`help`・`expired`・`fire`・`pr-closed`・`reopened`・`approve`・`interactive`・`other`・`approval`） |
 | `result`      | `sent`・`skipped`・`retry`・`gave-up`（NULL は送っている途中）                                                           |
 | `detail`      | `skipped` の理由（`not-live`・`no-token`・`left`・`bad-slack-users`・`no-slack-user`・`no-channel`・`closed`・`github`） |
 | `http_status` | 最後に受けた Slack の応答の状態                                                                                          |

@@ -25,6 +25,7 @@ import {
   parseSlackUsers,
   queueLine,
   queueStats,
+  REASON_TEXT,
   remindId,
   SLACK_MAX_ATTEMPTS,
   slackError,
@@ -129,6 +130,24 @@ describe("文面", () => {
         "PR:",
       ),
     );
+  });
+
+  it("開き直した PR の理由（reopened）の文が、DM と毎時のまとめに出る（Issue #225）", () => {
+    const line =
+      "開き直した PR が Mergify の列に戻っていない（土台を取り込むか、空でない commit を積む）";
+    assert.equal(REASON_TEXT.reopened, line);
+    const dm = dmText({ repository: REPO, issue: 12, title: "直す", reason: "reopened", pr: 34 });
+    assert.equal(dm.split("\n")[1], `人の番です（${line}）`);
+    const d = digest(
+      [{ issue: 12, reason: "reopened", since: T - 2 * HOUR }],
+      [{ issue: 12, title: "直す", people: ["alice"], open: true }],
+    );
+    assert.ok(
+      digestText(d, new Map(), REPO, T)
+        .split("\n")
+        .includes(`• <https://github.com/${REPO}/issues/12|#12> 直す（${line}・2 時間）`),
+    );
+    assert.ok(isSlackNotice({ kind: "dm", id: "n-12", issue: 12, reason: "reopened", pr: 34 }));
   });
 
   it("題のメンションや記号は効かせない。長い題は切る", () => {

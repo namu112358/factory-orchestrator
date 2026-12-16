@@ -18,6 +18,8 @@
  * - `GET /repos/{owner}/{repo}/pulls/{n}`: 1 つの PR（知らない番号は 404。土台との衝突 `mergeable`・`mergeable_state` はここだけ）
  * - `GET /repos/{owner}/{repo}/commits/{sha}/check-runs`: チェック（`checks` に置いたもの。無ければ空）
  * - `GET /repos/{owner}/{repo}/pulls/{n}/reviews`: レビュー（`reviews` に置いたもの。無ければ空。Issue #133 の影が読む）
+ * - `GET /repos/{owner}/{repo}/issues/{n}/events?per_page=&page=`: 出来事（`events` に置いたもの。古い順。無ければ空。
+ *   次のページがあれば、本物と同じに `Link` に `rel="next"`・`rel="last"` を返す。Issue #225）
  * - `GET /repos/{owner}/{repo}/collaborators/{username}/permission`: 書き手の権限（`permissions` に置いた role_name。
  *   無ければ read。受け口と指揮の見直しが、author_association で数えなかったレビューの書き手について聞く。Issue #118・#216）。
  *   `permissionFailures` に置いた人は、置いた status で失敗する
@@ -82,6 +84,8 @@ export class FakeGithub {
   readonly statuses = new Map<number, { id: number; name: string; category: string }>();
   /** PR のレビュー（PR の番号 → `GET /pulls/{n}/reviews` の答え。Issue #133） */
   readonly reviews = new Map<number, unknown[]>();
+  /** Issue・PR の出来事（番号 → `GET /issues/{n}/events` の答え。古い順。Issue #225） */
+  readonly events = new Map<number, unknown[]>();
   /** 書き手の login（小文字）→ role_name（admin・maintain・write・triage・read）。無い人は read */
   readonly permissions = new Map<string, string>();
   /** 書き手の権限の問い合わせを失敗させる人（小文字のログイン名 → 返す status。Issue #216） */
@@ -138,7 +142,7 @@ export class FakeGithub {
       this.failNext.count--;
       return new Response(null, { status: this.failNext.status });
     }
-    if (request.method === "GET") return this.read(pathname, url.searchParams);
+    if (request.method === "GET") return this.read(pathname, url.searchParams, url);
     if (request.method === "POST" && pathname === "/graphql") return this.graphql(request);
     const patched = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)$/.exec(pathname);
     if (request.method === "PATCH" && patched) {
@@ -235,7 +239,7 @@ export class FakeGithub {
     };
   }
 
-  private read(pathname: string, query: URLSearchParams): Response {
+  private read(pathname: string, query: URLSearchParams, url?: URL): Response {
     const path = pathname.replace(/^\/repos\/[^/]+\/[^/]+/, "");
     if (path === "/issues") {
       const perPage = Number(query.get("per_page") ?? 30);
@@ -271,6 +275,23 @@ export class FakeGithub {
           ...this.repos(p),
         })),
       );
+    }
+    const events = /^\/issues\/(\d+)\/events$/.exec(path);
+    if (events) {
+      const all = this.events.get(Number(events[1])) ?? [];
+      const perPage = Number(query.get("per_page") ?? 30);
+      const page = Number(query.get("page") ?? 1);
+      const pages = Math.max(1, Math.ceil(all.length / perPage));
+      const headers = new Headers();
+      if (url && page < pages) {
+        const at = (n: number) => {
+          const next = new URL(url);
+          next.searchParams.set("page", String(n));
+          return next.toString();
+        };
+        headers.set("link", `<${at(page + 1)}>; rel="next", <${at(pages)}>; rel="last"`);
+      }
+      return Response.json(all.slice((page - 1) * perPage, page * perPage), { headers });
     }
     const reviews = /^\/pulls\/(\d+)\/reviews$/.exec(path);
     if (reviews) return Response.json(this.reviews.get(Number(reviews[1])) ?? []);

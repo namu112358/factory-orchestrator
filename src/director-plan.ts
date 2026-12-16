@@ -256,6 +256,7 @@ const HUMAN_OF_WAIT: Readonly<Record<WaitReason, HumanReason | null>> = {
   human: null,
   missing: "missing",
   "pr-missing": "help",
+  reopened: "reopened",
 };
 
 /** 回の終わり方から、D1 の runs の end_kind（止めた回は、人の操作で先へ進んだ回として superseded） */
