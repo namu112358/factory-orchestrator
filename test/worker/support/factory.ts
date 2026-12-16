@@ -27,7 +27,6 @@ import type {
   ReadyRequest,
   StatusRequest,
 } from "../../../src/core/dispatch.ts";
-import type { Engine } from "../../../src/core/plan-ledger.ts";
 import { AI_DEADLINE_MS } from "../../../src/core/rules.ts";
 import type { Action } from "../../../src/core/types.ts";
 import type { Director, FireOutcome, FireResult } from "../../../src/director.ts";
@@ -171,24 +170,18 @@ export class Factory {
   /** 受け口が書き手の権限を GitHub に聞くのを待つ長さ（省くと受け口の既定。時間切れの試験で短くする） */
   permissionTimeoutMs: number | undefined = undefined;
   stub: DurableObjectStub<Director>;
-  /**
-   * 指揮の決め方（DIRECTOR_ENGINE。Issue #136）。plan のときは、指揮が偽の GitHub を読んで決める（読み取りのトークン・
-   * リポジトリの名前・見直しをまとめる長さも置く）。途中で替えると、次の呼び出しから切り替わる（切り替えの試験）
-   */
-  engine: Engine;
   private readonly name: string;
 
-  private constructor(mode: Mode, engine: Engine) {
+  private constructor(mode: Mode) {
     this.mode = mode;
-    this.engine = engine;
     this.name = `chaos-${++seq}-${crypto.randomUUID()}`;
     this.stub = env.DIRECTOR.getByName(this.name);
   }
 
   /** 指揮を作り、送る口と設定の値を差し替える。時計は T0 にする */
-  static async create(mode: Mode = "live", engine: Engine = "rules"): Promise<Factory> {
+  static async create(mode: Mode = "live"): Promise<Factory> {
     vi.setSystemTime(T0);
-    const f = new Factory(mode, engine);
+    const f = new Factory(mode);
     await f.attach();
     return f;
   }
@@ -201,7 +194,7 @@ export class Factory {
         configurable: true,
         get: () => this.directorEnv(),
       });
-      // plan のとき（と影の PLAN_SHADOW）に、指揮が GitHub を読む口を偽の GitHub に向ける
+      // 指揮が GitHub を読む口を偽の GitHub に向ける
       target.githubFetch = this.github.fetch;
       target.dispatch = async (actions) => {
         if (this.queueDown) throw new Error("キューに送れない（試験）");
@@ -283,11 +276,9 @@ export class Factory {
     } as Env;
   }
 
-  /** 決め方の設定（plan のときだけ。テストだけの値） */
+  /** 決め方の設定（テストだけの値） */
   private engineVars(): Record<string, string> {
-    if (this.engine !== "plan") return {};
     return {
-      DIRECTOR_ENGINE: "plan",
       PLAN_COALESCE_MS: String(PLAN_COALESCE_MS),
       GITHUB_READ_TOKEN: "test-read-token",
       GITHUB_REPOSITORY: FAKE_REPOSITORY,
@@ -451,7 +442,7 @@ export class Factory {
     const scheduledTime = Date.now();
     const workerEnv = this.workerEnv();
     const forward = await forwardPending(workerEnv);
-    const result = await runReconcile(workerEnv, scheduledTime, this.github.fetch);
+    const result = await runReconcile(workerEnv, this.github.fetch);
     await recordReconcile(workerEnv, scheduledTime, scheduledTime, result, forward);
     return result;
   }
@@ -572,7 +563,7 @@ export class Factory {
   }
 
   /**
-   * plan のとき: 見直しが落ち着くまで流す（見直しをまとめる長さずつ時計を進め、アラームとキューを流す。外の番の期限など、
+   * 見直しが落ち着くまで流す（見直しをまとめる長さずつ時計を進め、アラームとキューを流す。外の番の期限など、
    * 遠い先の見直しまでは進めない）。進めた回数を返す
    */
   async settle(rounds = 20): Promise<number> {
@@ -587,14 +578,7 @@ export class Factory {
 
   // ---- 読む ----
 
-  async stateOf(issue: number) {
-    return (await this.stub.snapshot()).find((s) => s.issue === issue);
-  }
-
-  /**
-   * plan のときの Issue ごとの答え（状態の名前・人待ちの理由・待ちの仕事・動いている回・関門で数える番。`snapshot()` に当たる口。
-   * Issue #136）
-   */
+  /** Issue ごとの見直しの答え（状態の名前・人待ちの理由・待ちの仕事・動いている回・関門で数える番。`GET /state` と同じ口） */
   async planOf(issue: number) {
     return (await this.stub.planSnapshot()).find((s) => s.issue === issue);
   }

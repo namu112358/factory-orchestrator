@@ -1,4 +1,3 @@
-import type { LabelChange } from "./core/echo.ts";
 import type { People } from "./core/person.ts";
 import type { PrFact } from "./core/pulls.ts";
 import { afterForwardFailure, FORWARD_MAX_PER_RUN, FORWARD_PAGE_SIZE } from "./core/retry.ts";
@@ -10,21 +9,19 @@ type InboxRow = {
   delivery_id: string;
   issue: number;
   event: string;
-  change: string | null;
   people?: string | null;
   pull: string | null;
   received_at: number;
 };
 
 /**
- * 受け箱に入れる出来事。change: Issue のラベルの出来事の中身（指揮が、係の書き込みのこだまかを見分ける。core/echo.ts）。
+ * 受け箱に入れる出来事。
  * pull: PR・チェック・レビューの事実（core/pulls.ts。指揮が台帳の pulls と D1 の実体・事実の表に書く）。
  * event が null の行は、事実だけを渡す（番の出来事にならない出来事。issue は、引けなければ 0）
  */
 export type InboxInput = {
   issue: number;
   event: TurnEvent | null;
-  change?: LabelChange;
   /** Issue の出来事の人（回の持ち主を決める。Issue #125。core/person.ts） */
   people?: People;
   pull?: PrFact;
@@ -43,15 +40,14 @@ export function inboxStatement(
   const id = deliveryId === null ? "'signal:' || last_insert_rowid()" : "?";
   const binds = deliveryId === null ? [] : [deliveryId];
   return env.DB.prepare(
-    `INSERT INTO director_inbox (delivery_id, issue, event, change, people, pull, received_at, repository)
-     VALUES (${id}, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO director_inbox (delivery_id, issue, event, people, pull, received_at, repository)
+     VALUES (${id}, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (repository, delivery_id) DO NOTHING
      RETURNING delivery_id`,
   ).bind(
     ...binds,
     input.issue,
     JSON.stringify(input.event),
-    input.change ? JSON.stringify(input.change) : null,
     input.people ? JSON.stringify(input.people) : null,
     input.pull ? JSON.stringify(input.pull) : null,
     receivedAt,
@@ -64,7 +60,6 @@ async function forwardRow(env: Env, row: InboxRow): Promise<void> {
     deliveryId: row.delivery_id,
     issue: row.issue,
     event: JSON.parse(row.event) as TurnEvent | null,
-    ...(row.change === null ? {} : { change: JSON.parse(row.change) as LabelChange }),
     ...(row.people ? { people: JSON.parse(row.people) as People } : {}),
     ...(row.pull === null ? {} : { pull: JSON.parse(row.pull) as PrFact }),
     receivedAt: row.received_at,
@@ -83,7 +78,7 @@ async function forwardRow(env: Env, row: InboxRow): Promise<void> {
  */
 export async function forwardDelivery(env: Env, deliveryId: string): Promise<boolean> {
   const row = await env.DB.prepare(
-    `SELECT delivery_id, issue, event, change, people, pull, received_at FROM director_inbox
+    `SELECT delivery_id, issue, event, people, pull, received_at FROM director_inbox
      WHERE repository = ? AND delivery_id = ? AND forwarded_at IS NULL`,
   )
     .bind(repositoryOf(env), deliveryId)
@@ -134,7 +129,7 @@ export async function forwardPending(
       return result;
     }
     const { results }: D1Result<PendingRow> = await env.DB.prepare(
-      `SELECT delivery_id, issue, event, change, people, pull, received_at, attempts FROM director_inbox
+      `SELECT delivery_id, issue, event, people, pull, received_at, attempts FROM director_inbox
        WHERE repository = ? AND forwarded_at IS NULL AND skipped_at IS NULL
          AND (? IS NULL OR received_at > ? OR (received_at = ? AND delivery_id > ?))
        ORDER BY received_at, delivery_id LIMIT ?`,

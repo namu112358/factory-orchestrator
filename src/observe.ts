@@ -1,7 +1,6 @@
 /**
- * 今の姿を読んで決める形の影（Issue #133。docs/plan-shadow.md）。設定 PLAN_SHADOW が "1" のときだけ動く。
- * 1 つの Issue の今の姿を、読み取りのトークン（GITHUB_READ_TOKEN）で本物の GitHub から読む（読むだけ）。
- * 書き込み・起動・ラベル・Slack は一切しない。判定は src/core/plan.ts、記録は指揮（src/director.ts の planShadow）。
+ * 指揮の見直しが、1 つの Issue の今の姿を、読み取りのトークン（GITHUB_READ_TOKEN）で GitHub から読む（読むだけ。docs/director.md の
+ * 「読む回数」）。判定は src/core/observe.ts（読んだ答えを今の姿に直す）と src/core/plan.ts（決める）。
  */
 import type { Naming } from "./core/naming.ts";
 import {
@@ -13,41 +12,20 @@ import {
   readIssue,
 } from "./core/observe.ts";
 
-/** 影が読む設定（どれも任意。生成した Env の型には無い） */
-export type ShadowEnv = {
-  PLAN_SHADOW?: string;
+/** 読むのに使う設定（どれも任意。生成した Env の型には無い） */
+export type ReadEnv = {
   GITHUB_READ_TOKEN?: string;
   GITHUB_REPOSITORY?: string;
   GITHUB_API_URL?: string;
 };
 
-/** 影を動かすか（PLAN_SHADOW が "1" のときだけ） */
-export function planShadowOn(env: ShadowEnv): boolean {
-  return env.PLAN_SHADOW === "1";
-}
-
-/**
- * 1 回の見回り（毎時の突き合わせ）で影が GitHub を読む回数の上限。影は、今の仕組み（突き合わせ・書き手の権限）と同じ
- * 読み取りのトークン（GITHUB_READ_TOKEN）の上限（1 時間 5,000 回）を分け合うので、超えたら残りの Issue を読まない
- */
-export const MAX_SHADOW_CALLS = 200;
-
-/**
- * 影が 1 時間に GitHub を読む回数の上限（出来事ごとの見直しと毎時の見回りを合わせて。指揮が時間帯ごとに数える）。
- * Webhook がまとめて届いても、今の仕組みと分け合う読み取りのトークンの上限（1 時間 5,000 回）を削りすぎない
- */
-export const MAX_SHADOW_CALLS_PER_HOUR = 600;
-
-/** 1 回の見回りで見直す Issue の数の上限（毎時の突き合わせ。超えた分は、時間帯ごとに先頭をずらして次の回に。core/plan-shadow.ts の shadowBatch） */
-export const MAX_SHADOW_ISSUES = 50;
-
 /** 1 回の読みの長さの上限（ミリ秒） */
-export const SHADOW_READ_TIMEOUT_MS = 10_000;
+export const READ_TIMEOUT_MS = 10_000;
 
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 /** 読んだ答え。outcome が ok でなければ observed は null */
-export type ShadowRead = {
+export type ObservedRead = {
   outcome: "ok" | "not-found" | "failed" | "rate-limited" | "skipped";
   detail: string | null;
   calls: number;
@@ -55,9 +33,9 @@ export type ShadowRead = {
 };
 
 class ReadError extends Error {
-  readonly outcome: ShadowRead["outcome"];
+  readonly outcome: ObservedRead["outcome"];
 
-  constructor(message: string, outcome: ShadowRead["outcome"]) {
+  constructor(message: string, outcome: ObservedRead["outcome"]) {
     super(message);
     this.outcome = outcome;
   }
@@ -70,12 +48,12 @@ class ReadError extends Error {
  * Pullfrog だけ）
  */
 export async function readObserved(
-  env: ShadowEnv,
+  env: ReadEnv,
   issue: number,
   naming: Naming,
   fetcher: typeof fetch,
   from: { logins?: readonly string[]; knownRefs?: readonly string[] } = {},
-): Promise<ShadowRead> {
+): Promise<ObservedRead> {
   const token = env.GITHUB_READ_TOKEN;
   const repository = env.GITHUB_REPOSITORY ?? "";
   if (!token || !REPOSITORY.test(repository)) {
@@ -93,11 +71,11 @@ export async function readObserved(
     let response: Response;
     try {
       response = await fetcher(`${api}${path}`, {
-        signal: AbortSignal.timeout(SHADOW_READ_TIMEOUT_MS),
+        signal: AbortSignal.timeout(READ_TIMEOUT_MS),
         headers: {
           accept: "application/vnd.github+json",
           authorization: `Bearer ${token}`,
-          "user-agent": "routines-metrics-plan-shadow",
+          "user-agent": "routines-metrics-director",
           "x-github-api-version": "2022-11-28",
         },
       });
