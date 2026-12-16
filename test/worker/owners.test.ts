@@ -113,17 +113,48 @@ describe("人ごとの枠", () => {
     ).toEqual([{ port: "login:dev-a" }, { port: "login:dev-b" }]);
   });
 
-  it("レビュー待ち・Approve 待ち（外の番）の PR が何本あっても、枠を使わない", async () => {
+  it("1 人が 9 件の合図を出しても、作業中（AI の番とレビュー待ち）は 3 を超えない。Approve 待ちに入ると枠が空く", async () => {
     const f = await Factory.create("live");
-    for (const [i, issue] of [12521, 12522, 12523].entries()) {
-      await start(f, issue, "dev-a");
+    const issues = [12521, 12522, 12523, 12524, 12525, 12526, 12527, 12528, 12529];
+    for (const issue of issues) await start(f, issue, "dev-a");
+    const busy = async () =>
+      (await f.stub.snapshot()).filter(
+        (s) => issues.includes(s.issue) && (s.turn === "ai" || (s.turn === "outside" && !s.passed)),
+      ).length;
+    expect(await busy()).toBe(3);
+    await f.pump();
+
+    // 3 件とも PR を作ってレビュー待ち（外の番）になっても、枠は空かない（PR が際限なく増えない）
+    for (const issue of [12521, 12522, 12523]) {
       const claimed = await f.claim(issue, 1);
-      await f.webhook(pullRequest(issue, 92521 + i, f.now, "opened"));
+      await f.webhook(pullRequest(issue, issue + 80000, f.now, "opened"));
       expect(await f.done(issue, 1, "pr-created", claimed.token!)).toBe(200);
     }
     expect(await turns(f, [12521, 12522, 12523])).toEqual(["outside", "outside", "outside"]);
-    for (const issue of [12524, 12525, 12526, 12527]) await start(f, issue, "dev-a");
-    expect(await turns(f, [12524, 12525, 12526, 12527])).toEqual(["ai", "ai", "ai", "waiting"]);
+    expect(await f.stateOf(12524)).toMatchObject({ turn: "waiting" });
+    expect(await busy()).toBe(3);
+
+    // レビュー待ちに失敗がまとめて届いて直しに戻っても、作業中は 3 のまま（直しは今ある枠の中で動く）
+    await f.advance(60_000);
+    for (const issue of [12521, 12522, 12523]) {
+      await f.webhook(checkRun(issue + 80000, `claude/issue-${issue}`, f.now, "check", "failure"));
+    }
+    expect(await turns(f, [12521, 12522, 12523])).toEqual(["ai", "ai", "ai"]);
+    expect(await busy()).toBe(3);
+    expect(await f.stateOf(12524)).toMatchObject({ turn: "waiting" });
+
+    // 1 件が直して、CI と Pullfrog の合否が通り Approve 待ちに入ると、枠が 1 つ空き、待っていた Issue が 1 件通る
+    const fixing = await f.claim(12521, 2);
+    expect(await f.done(12521, 2, "fixed", fixing.token!)).toBe(200);
+    await f.advance(60_000);
+    await f.webhook(checkRun(92521, "claude/issue-12521", f.now, "check", "success"));
+    await f.webhook(
+      checkRun(92521, "claude/issue-12521", f.now + 1, "pullfrog-approval", "success", "pullfrog"),
+    );
+    expect(await f.stateOf(12521)).toMatchObject({ turn: "outside", passed: true });
+    expect(await f.stateOf(12524)).toMatchObject({ turn: "ai" });
+    expect(await f.stateOf(12525)).toMatchObject({ turn: "waiting" });
+    expect(await busy()).toBe(3);
   });
 
   it("全体の上限（WIP_LIMIT_TOTAL）を置くと、人ごとの空きがあっても全体で止める。人ごとの上限も替えられる", async () => {
@@ -254,6 +285,29 @@ describe("人ごとの起動の口", () => {
   });
 });
 
+describe("設定の誤りの記録", () => {
+  it("合わない ROUTINE_FIRE_PORTS・WIP_LIMIT_* は、同じ値については 1 回だけ記録に出す（値は出さない）", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = { ROUTINE_FIRE_PORTS: "{not json", WIP_LIMIT_TOTAL: "many" };
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      for (const issue of [12611, 12612, 12613]) await start(f, issue, "dev-a");
+      await f.pump();
+      const lines = logged.mock.calls.map((c) => String(c[0]));
+      expect(lines.filter((l) => l.startsWith("起動の口の設定"))).toEqual([
+        "起動の口の設定: ROUTINE_FIRE_PORTS が JSON として読めません",
+      ]);
+      expect(lines.filter((l) => l.startsWith("枠の設定"))).toEqual([
+        "枠の設定: WIP_LIMIT_TOTAL が合いません。既定を使います",
+      ]);
+      // 口の設定が読めなければ、みな既定の口で起動する
+      expect(fired(f.fire).map((c) => c.url)).toEqual([URL_DEFAULT, URL_DEFAULT, URL_DEFAULT]);
+    } finally {
+      logged.mockRestore();
+    }
+  });
+});
+
 describe("Routine に渡すブランチ", () => {
   it("新しい回は持ち主のログイン名の形（PR を作る bot のアカウントの名前は入れない）", async () => {
     const f = await Factory.create("live");
@@ -279,7 +333,7 @@ describe("Routine に渡すブランチ", () => {
     await f.webhook(opened);
     expect(await f.done(12591, 1, "pr-created", first.token!)).toBe(200);
     await f.advance(60_000);
-    await f.webhook(checkFailed(92591, "dev-c/issue-12591-r2", f.now));
+    await f.webhook(checkRun(92591, "dev-c/issue-12591-r2", f.now));
     expect(await f.stateOf(12591)).toMatchObject({ turn: "ai", work: "fix", run: 2 });
     expect(await claim(f, 12591, 2)).toMatchObject({
       claimed: true,
@@ -307,18 +361,25 @@ async function claim(f: Factory, issue: number, run: number) {
   };
 }
 
-/** CI のチェックが落ちた（PR の頭の commit で） */
-const checkFailed = (pr: number, ref: string, at: number) => ({
+/** チェックが終わった（PR の頭の commit で）。既定は CI（check）の失敗 */
+const checkRun = (
+  pr: number,
+  ref: string,
+  at: number,
+  name = "check",
+  conclusion = "failure",
+  slug = "github-actions",
+) => ({
   event: "check_run",
   payload: {
     action: "completed",
     check_run: {
-      name: "check",
-      conclusion: "failure",
+      name,
+      conclusion,
       status: "completed",
       head_sha: `sha-${pr}`,
       completed_at: iso(at),
-      app: { slug: "github-actions" },
+      app: { slug },
       pull_requests: [
         {
           number: pr,
@@ -327,6 +388,6 @@ const checkFailed = (pr: number, ref: string, at: number) => ({
         },
       ],
     },
-    sender: { login: "github-actions[bot]" },
+    sender: { login: `${slug}[bot]` },
   },
 });

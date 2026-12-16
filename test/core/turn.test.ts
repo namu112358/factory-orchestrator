@@ -373,13 +373,13 @@ describe("PR の出来事で外の番に移るのは、AI の番と外の番か�
     const full = [
       state({ issue: 1, turn: "ai", run: 1, claimed: true, deadline: T + AI_DEADLINE_MS }),
       state({ issue: 2, turn: "ai", run: 1, claimed: true, deadline: T + AI_DEADLINE_MS }),
-      state({ issue: 3, turn: "ai", run: 1, claimed: true, deadline: T + AI_DEADLINE_MS }),
+      state({ issue: 3, turn: "outside", run: 1, deadline: T + OUTSIDE_DEADLINE_MS }),
       state({ issue: 4, turn: "waiting", waitingSince: T }),
     ];
     assert.equal(openSlots(full), 0);
     for (const type of prEvents) {
       const after = full.map((s) => (s.issue === 4 ? decide(s, { type, at: T + MIN }).state : s));
-      const busy = after.filter((s) => s.turn === "ai").length;
+      const busy = after.filter((s) => s.turn === "ai" || s.turn === "outside").length;
       assert.equal(busy, WIP_LIMIT, type);
       assert.equal(after[3]?.turn, "waiting", type);
     }

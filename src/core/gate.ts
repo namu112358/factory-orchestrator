@@ -5,7 +5,7 @@ import { fireAction, moved, NOT_PASSED, unchanged } from "./step.ts";
 import type { Action, IssueState, Step } from "./types.ts";
 
 /**
- * Issue ごとの回の持ち主（ログイン名。分からなければ null か無し）。AI の番の Issue は、その回を起動したときの持ち主、
+ * Issue ごとの回の持ち主（ログイン名。分からなければ null か無し）。作業中の Issue は、その回を起動したときの持ち主、
  * 待ちの番の Issue は、今の持ち主（指揮の台帳。core/person.ts）。持ち主の分からない Issue は、まとめて 1 人として数える
  */
 export type Owners = ReadonlyMap<number, string | null>;
@@ -13,10 +13,11 @@ export type Owners = ReadonlyMap<number, string | null>;
 const NO_OWNERS: Owners = new Map();
 
 /**
- * 枠を使うのは、作業中（AI の番）の Issue だけ（Issue #125）。外の番（レビュー待ち・Approve 待ち）・人の番・待ちの番・
- * 終わりの番は数えない
+ * 枠を使う Issue（作業中）。AI の番と、Approve 待ちでない外の番（レビューと CI を待つ PR）。Approve 待ち（外の番で passed。
+ * Issue #122）・人の番・待ちの番・終わりの番は数えない。人ごとの枠も全体の枠も、同じ数え方（Issue #125）
  */
-const occupiesSlot = (state: IssueState): boolean => state.turn === "ai";
+const occupiesSlot = (state: IssueState): boolean =>
+  state.turn === "ai" || (state.turn === "outside" && !state.passed);
 
 /** 数えるときの持ち主の鍵（大文字と小文字をそろえる。分からなければ空の文字） */
 const ownerKey = (owners: Owners, issue: number): string => {

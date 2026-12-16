@@ -4,7 +4,8 @@
 --
 -- 配る順: このマイグレーションを先に当て、その後で Worker を配る。
 --   前の Worker は、足した列を書かないので、当てた後の D1 でもそのまま動く。新しい Worker を当てる前の D1 に配ると、受け箱
---   （director_inbox）に people の列で書けず、Issue のラベルの Webhook が 500 になる（GitHub が送り直すが、配る順を守る）。
+--   （director_inbox）に people の列で読み書きできず、当てるまでの間、受け箱に入れる GitHub の Webhook すべて・/signal・
+--   OTLP の記録（生存の知らせ）・毎時の突き合わせと渡し直しが落ちる（作業中の回が期限切れになりうる）。配る順を守る。
 
 -- 1. 受け箱: Issue の出来事の人（送り手・担当者の 1 人め・Issue を作った人・着手の札を付けた出来事か）の JSON
 --    （src/core/person.ts の People。bot は入れない）。指揮が回の持ち主を決める

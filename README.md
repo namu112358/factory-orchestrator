@@ -139,7 +139,7 @@ AI の番・外の番は、GitHub の姿だけを根拠に巻き戻しません�
   - 着手した後に黙った期限切れ（回を取った後の 20 分。生存の知らせで延びる）: `stalled`。回を取っても 0 に戻りません（取っては黙る輪を、2 回で止める）。
   - どちらも、出来事で番が移ったら 0 に戻ります。
 - 外の番の期限切れで、Pullfrog の合否がもう通っている（CI だけを待っている）ときは、レビューの起こし直し（`rereview`）は無駄なので起動せず、人の番にします。
-- Approve 待ち（PR の頭の commit で `check` と `pullfrog-approval` が通り、Ready にした後。外の番で `passed`）は期限を持たず、人の番にしません（Issue #122）。入りと出は D1 の `approval_waits`（`migrations/0021_approval_waits.sql`）に残し、待ち時間は `queries/approval-waits.sql` で出します。Approve 待ちは関門の枠を使いません（枠は、人ごとの作業中（AI の番）だけを数える。外の番は数えない。Issue #125。`docs/routines.md`）。
+- Approve 待ち（PR の頭の commit で `check` と `pullfrog-approval` が通り、Ready にした後。外の番で `passed`）は期限を持たず、人の番にしません（Issue #122）。入りと出は D1 の `approval_waits`（`migrations/0021_approval_waits.sql`）に残し、待ち時間は `queries/approval-waits.sql` で出します。Approve 待ちは関門の枠を使いません（枠は、人ごとの作業中（AI の番と、Approve 待ちでない外の番）を数える。Issue #125。`docs/routines.md`）。
 - 係が期限切れで人の番にした Issue（台帳の `expiredHuman`）は、PR の頭の commit で両方が通ったら、係が `needs:help` を外して Approve 待ちに戻します。人が付けた `needs:*`・人が AI に任せないと決めた後（`implement:interactive` を付けた・`implement:auto` を外した）・ほかの理由の人の番は戻しません。台帳の列 `expired_human` を足す前から人の番にいる行は 0 のままで、係は戻しません（今までどおり人が `needs:help` を外す）。
 - 番か回の番号が変わるたびに、移り（Issue・前の番・後の番・理由・回の番号・時刻）を D1 の `turn_transitions` に書きます。時刻は 2 つあります。`at` は出来事の時刻（関門・期限切れは指揮の時刻）、`processed_at` は指揮が処理した時刻（指揮の時計。`director_actions` にもある）です。受け箱から遅れて渡された出来事では `at` の並びが処理した順と食い違うので、処理した順に並べるときは `processed_at` を使います（`0003_reconcile.sql` より前の行は NULL）。理由は、番の出来事の種類・`gate`（関門）・`expire`（期限切れ）です。
 - core が返す「すること」（Routine の起動を頼む・ラベルを写す）は、D1 の `director_actions` に書きます。影の間（既定）は書くだけで、どこにも送りません（`shadow` = 1）。
@@ -395,7 +395,7 @@ Queues は、`npx wrangler queues create <名前>` で先に作ります。名�
 
 #### D1 の表を作る
 
-`npx wrangler d1 migrations apply routines-metrics --remote` で、`migrations/` を当てます。初めて置くときは、Worker をデプロイする前に当てます（表が無いと、受け口が出来事・知らせ・記録を D1 に書けない）。動いている Worker に後から足したマイグレーションを当てるときは、そのファイルの頭に書いた配る順に従います（`0019_runs.sql` は **Worker を先に配り、その後で当てる**。先に当てると、配るまでの間、前の Worker の `/signal` が 500 を返し、OTel の記録の書き込みも 5xx で落ちる。`0022_owners.sql` は **先に当て、その後で Worker を配る**。逆にすると、受け箱に新しい列で書けず、Issue のラベルの Webhook が 500 になる）。
+`npx wrangler d1 migrations apply routines-metrics --remote` で、`migrations/` を当てます。初めて置くときは、Worker をデプロイする前に当てます（表が無いと、受け口が出来事・知らせ・記録を D1 に書けない）。動いている Worker に後から足したマイグレーションを当てるときは、そのファイルの頭に書いた配る順に従います（`0019_runs.sql` は **Worker を先に配り、その後で当てる**。先に当てると、配るまでの間、前の Worker の `/signal` が 500 を返し、OTel の記録の書き込みも 5xx で落ちる。`0022_owners.sql` は **先に当て、その後で Worker を配る**。逆にすると、受け箱（`director_inbox`）に新しい列で読み書きできず、受け箱に入れる GitHub の Webhook すべて・`/signal`・OTLP の記録・毎時の突き合わせと渡し直しが落ちる）。
 
 #### GitHub の Webhook を置く
 

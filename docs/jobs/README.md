@@ -18,7 +18,7 @@
 ## 整える仕事の流れ（Issue #50）
 
 1. 人が、ラベル `refine` を付けて Issue を作る（後から付けてもよい。旧ラベル `refine:auto` も同じに読む）。
-2. 指揮は、その Issue を待ちの番にし、次の仕事を `refine` にする。枠は、実装と同じ人ごとの作業中の枠（既定 3）を分け合う（待ち始めた順に通す。[../routines.md](../routines.md)）。
+2. 指揮は、その Issue を待ちの番にし、次の仕事を `refine` にする。枠は、実装と同じ人ごとの 3 つを分け合う（待ち始めた順に通す。[../routines.md](../routines.md)）。
 3. 関門を通ると、指揮が Routine を起動する。`/claim` の答えの `job` は `refine`。
 4. Routine は Issue の本文を整える（[refine.md](refine.md)）。回を取ると、指揮は `refine` を外す（`status:in-progress` だけにする）。決められない点が残れば、質問をコメントして `blocked` で終える。指揮は人の番にし、`needs:answer` を写す。人が答えて `needs:answer` を外すと、整えの待ちに戻す（指揮が `refine` を付け直す）。
 5. 整え終えたら、AI の実装を勧めるときは `refined` で終える。指揮は `status:ready` と `implement:auto` を写し、待ちの番・次の仕事を `implement` にする。後は今までの流れ（関門 → 実装 → `pr-created`）。仕組みのファイルに触るときなどは `refined-interactive` で終える。指揮は `status:ready` と `implement:interactive` を写し、人の番にする（起動しない）。線の引き方は [refine.md](refine.md) の「実装の進め方を決める」。
@@ -44,7 +44,7 @@
 
 1. 実装の Routine が、draft の PR を作り、`/done` を `pr-created` で呼ぶ（PR を開いた出来事が先なら、それで）。指揮は外の番にする（期限 4 時間。`OUTSIDE_DEADLINE_MS`。切れたらレビューを起こし直す `rereview`。Pullfrog の合否がもう通っていて CI だけを待っているときは、起こし直しても無駄なので起動せず、人の番にする）。
 2. draft のまま、Pullfrog がレビューしてチェック `pullfrog-approval` を付け、CI のチェック `check` も流れる。
-3. どちらかが失敗する（変更を求めるレビューが付いたときも）と、指揮は AI の番にし、仕事を `fix` にして、回を 1 つ上げて Routine を起動する（関門は通さない。外の番は枠を使わないので、作業中が 1 つ増え、人ごとの上限を一時的に超えることがある。[../routines.md](../routines.md)）。
+3. どちらかが失敗する（変更を求めるレビューが付いたときも）と、指揮は AI の番にし、仕事を `fix` にして、回を 1 つ上げて Routine を起動する（関門は通さない。外の番も AI の番も同じ枠を使う）。
 4. Routine（[fix.md](fix.md)）は、PR のブランチを取り、指摘と落ちた検査を直して（draft のまま）ブランチに送り、指摘のスレッドに返事を書いて、`/done` を `fixed` で呼ぶ。指揮は外の番に戻す（期限 4 時間。直す前に通った commit は忘れる）。
 5. 2〜4 をくり返す。直しが 3 回（`MAX_FIXES`）続いた後に、また失敗したら、指揮は人の番にし、`needs:help` を写す。
 6. PR の頭の commit で、`check` と `pullfrog-approval` がどちらも成功したら、指揮が PR を Ready for Review にする（Routine は起動しない）。GraphQL の `markPullRequestReadyForReview` を、GitHub への写しのキュー（github-sync）の受け手が呼ぶ。受け手は、呼ぶ前に PR を読み、まだ開いていて、頭がその commit で、draft のときだけ呼ぶ。影のときは呼ばない。指揮は外の番のまま、人の Approve を待つ（Approve 待ち。Issue #122。期限は持たず、`needs:help` にしない。Ready から 24 時間（`APPROVAL_REMIND_MS`）動かなければ、担当者に Slack の DM を 1 回送る。毎時のまとめにも「Approve を待っている PR」として出す。Approve 待ちは関門の枠を使わない）。

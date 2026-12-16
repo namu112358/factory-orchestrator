@@ -85,6 +85,9 @@ function compile(pattern: string): RegExp | null {
   return new RegExp(`${source}(?:-r(?<remake>[1-9][0-9]*)(?=[-/]|$))?(?:[-/]|$)`);
 }
 
+/** 形が `{login}` を含むか */
+const hasLogin = (pattern: string): boolean => pattern.includes("{login}");
+
 /** 「,」で区切った値（前後の空白を除き、空は捨てる） */
 const list = (raw: string | undefined): string[] =>
   (raw ?? "")
@@ -94,7 +97,9 @@ const list = (raw: string | undefined): string[] =>
 
 /**
  * 設定の環境変数を読む。値が空・無しなら既定。合わない値は使わず既定にし、problems に理由を残す（Worker が記録に出す）。
- * - ISSUE_BRANCH: ブランチの形（「,」で区切って複数。例 `{login}/issue-{issue}`）。合わない形は捨てる（全部捨てたら既定）
+ * - ISSUE_BRANCH: ブランチの形（「,」で区切って複数。例 `{login}/issue-{issue}`）。合わない形は捨てる（全部捨てたら既定）。
+ *   `{login}` を含まない形が 1 つも無ければ、既定の形（DEFAULT_BRANCH）を後ろに足す（回の持ち主が分からない Issue に渡す名前を、
+ *   設定の形でその Issue に戻せるように。読むときも作るときも使う。Issue #125）
  * - ROUTINE_PR_AUTHOR: 係の Routine が PR を作るアカウントの login
  * - BASE_BRANCH: PR の向き先
  * - CI_CHECK_NAMES: CI のチェックの名前（「,」で区切って複数）
@@ -114,7 +119,12 @@ export function parseNaming(vars: NamingVars): { naming: Naming; problems: strin
   const checks = list(vars.CI_CHECK_NAMES).filter((c) => CHECK_VALUE.test(c));
   return {
     naming: {
-      branches: branches.length > 0 ? branches : DEFAULT_NAMING.branches,
+      branches:
+        branches.length === 0
+          ? DEFAULT_NAMING.branches
+          : branches.some((p) => !hasLogin(p))
+            ? branches
+            : [...branches, DEFAULT_BRANCH],
       prAuthor: author !== "" && LOGIN_VALUE.test(author) ? author : DEFAULT_NAMING.prAuthor,
       baseBranch: base !== "" && BRANCH_VALUE.test(base) ? base : DEFAULT_NAMING.baseBranch,
       ciChecks: checks.length > 0 ? checks : DEFAULT_NAMING.ciChecks,
@@ -146,9 +156,6 @@ export function matchBranch(ref: unknown, naming: Naming = DEFAULT_NAMING): Bran
   }
   return null;
 }
-
-/** 形が `{login}` を含むか */
-const hasLogin = (pattern: string): boolean => pattern.includes("{login}");
 
 /**
  * Routine に渡す新しいブランチの名前。設定の先頭の形に、Issue の番号と回の持ち主のログイン名（login）を入れる（Issue #125）。

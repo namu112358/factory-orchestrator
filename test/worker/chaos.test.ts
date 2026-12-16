@@ -46,9 +46,8 @@ const attempts = (issue: number) =>
     issue,
   );
 const query = async <T = Record<string, unknown>>(sql: string) => (await rows<T>(sql))[0];
-/** 枠を使う Issue の数（作業中＝AI の番だけ。外の番は数えない。Issue #125） */
 const occupied = async (f: Factory) =>
-  (await f.stub.snapshot()).filter((s) => s.turn === "ai").length;
+  (await f.stub.snapshot()).filter((s) => s.turn === "ai" || s.turn === "outside").length;
 
 describe("1. 同じ Webhook を 3 回", () => {
   it("同じ配送の ID が 3 回（同時に）届いても、番の移りは 1 回、起動の依頼は 1 つ", async () => {
@@ -345,14 +344,21 @@ describe("5. Webhook を落とす", () => {
     expect((await f.stateOf(514))?.turn).toBe("waiting");
     await f.pump();
 
-    // 3 つとも着手する。511 は PR を開き、マージされる。PR を開いた Webhook もマージの Webhook も届かず、
-    // /done も届かないので、511 は作業中（AI の番）のまま枠を使い続ける（外の番は枠を使わないので、作業中のまま止まる筋書き）
+    // 3 つとも着手する。511 は PR を開き、マージされる。マージの Webhook だけが届かない
     await f.advance(MIN);
-    for (const issue of [511, 512, 513]) expect((await f.claim(issue, 1)).claimed).toBe(true);
+    const won = await f.claim(511, 1);
+    for (const issue of [512, 513]) expect((await f.claim(issue, 1)).claimed).toBe(true);
     await f.pump();
     // 着手した 3 つは、作業中に生存を知らせる（AI の番の期限より長く待っても、期限切れにしない）
     await f.advanceWorking(f.now + 10 * MIN, [
       [511, 1],
+      [512, 1],
+      [513, 1],
+    ]);
+    await f.webhook(pullRequest(511, 91, f.now, "opened"));
+    expect(await f.done(511, 1, "pr-created", won.token!)).toBe(200);
+    expect((await f.stateOf(511))?.turn).toBe("outside");
+    await f.advanceWorking(f.now + 10 * MIN, [
       [512, 1],
       [513, 1],
     ]);
@@ -365,16 +371,9 @@ describe("5. Webhook を落とす", () => {
       mergedAt: new Date(f.now).toISOString(),
     });
     f.github.close(511);
-    await f.advanceWorking(f.now + 10 * MIN, [
-      [511, 1],
-      [512, 1],
-      [513, 1],
-    ]);
-    expect((await f.stateOf(511))?.turn).toBe("ai");
     expect((await f.stateOf(514))?.turn, "まだ枠が空かない").toBe("waiting");
 
     await f.advanceWorking(Math.ceil(f.now / HOUR) * HOUR, [
-      [511, 1],
       [512, 1],
       [513, 1],
     ]);

@@ -851,7 +851,12 @@ export class Director extends DurableObject<Env> {
         if (result.kind === "rate-limited") {
           this.limitPort(result.port, now + result.delaySeconds * 1000);
         } else if (result.kind === "fired") {
-          this.sql.exec("DELETE FROM fire_ports WHERE port = ?", result.port);
+          // 過ぎた覚えだけを消す（同じ口を同時に呼んだ別の依頼が、先に 429 で付けた覚えを消さない）
+          this.sql.exec(
+            "DELETE FROM fire_ports WHERE port = ? AND limited_until <= ?",
+            result.port,
+            now,
+          );
         }
       }
       const row = this.loadFire(request);
@@ -2108,7 +2113,7 @@ export class Director extends DurableObject<Env> {
     const owners = new Map<number, string | null>(
       states.map((state) => [
         state.issue,
-        state.turn === "ai" ? this.runOwner(state.issue) : this.currentOwner(state.issue),
+        state.turn === "waiting" ? this.currentOwner(state.issue) : this.runOwner(state.issue),
       ]),
     );
     const admitted = admit(states, now, owners, limitsOf(this.env));

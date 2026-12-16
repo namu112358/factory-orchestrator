@@ -77,11 +77,11 @@ describe("Approve 待ち", () => {
     }
   });
 
-  it("Approve 待ち・レビュー待ち（外の番）は、関門の枠を使わない（Issue #125。枠は人ごとの作業中だけを数える）", () => {
+  it("Approve 待ちは、関門の枠を使わない（人の Approve を待つ PR で、着手を止めない）", () => {
     const waiting = Array.from({ length: WIP_LIMIT }, (_, i) => ({ ...approval(), issue: i + 1 }));
     assert.equal(openSlots(waiting), WIP_LIMIT);
     const notYet = Array.from({ length: WIP_LIMIT }, (_, i) => outside({ issue: i + 1 }));
-    assert.equal(openSlots(notYet), WIP_LIMIT);
+    assert.equal(openSlots(notYet), 0);
   });
 
   it("チェックの失敗・変更を求めるレビューが来たら、今までどおり直しに戻す。マージで終わる", () => {

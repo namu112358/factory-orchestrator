@@ -13,6 +13,7 @@ PR のブランチから Issue を引く形・係の Routine が PR を作るア
 | `BASE_BRANCH`       | `probe/setup`                                      | PR の向き先（元のブランチ）。`/claim` の答えの `base` で Routine に渡す                                                                              |
 | `CI_CHECK_NAMES`    | `check`（`src/core/rules.ts` の `CI_CHECK_NAMES`） | CI のチェックの名前（「,」で区切って複数）。これらが失敗したときだけ、外の番から AI の番に戻す。毎時の突き合わせも、この名前のチェックの結論を読む   |
 
+- `{login}` を含む形だけを書いたときは、既定の形（`claude/issue-{issue}`）を後ろに足して読みます（回の持ち主が分からない Issue に渡すブランチを、設定の形でその Issue に戻せるように。Issue #125）。Mergify の `head~=` も、足した形に合わせます。
 - 合わない値（`{issue}` で終わらない形・知らない `{…}`・ブランチの名前に使えない字（形には `.` も使えない。Issue #125）・`{login}{issue}` のように区切りの無い形など）は使わずに既定にし、Worker の記録（`console.error`）に出します。形を複数書いて一部だけ合わないときは、合う形だけを使います。
 - 値は `wrangler.jsonc` に書きません（このリポジトリは公開。本物のログイン名を書かない）。デプロイのときに、Cloudflare のダッシュボードの変数か `wrangler deploy --var 名前:値` で入れます。
 

@@ -96,7 +96,9 @@ export function portOf(
   return key === null ? null : (ports.get(key) ?? null);
 }
 
-/** 枠の設定。perOwner: 人ごとの作業中（AI の番）の上限・total: 全体の作業中の上限（null は上限無し） */
+/**
+ * 枠の設定。perOwner: 人ごとの作業中（AI の番と、Approve 待ちでない外の番）の上限・total: 全体の作業中の上限（null は上限無し）
+ */
 export type Limits = { perOwner: number; total: number | null };
 
 export const DEFAULT_LIMITS: Limits = { perOwner: WIP_LIMIT, total: null };

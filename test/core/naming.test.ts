@@ -111,7 +111,8 @@ describe("parseNaming（設定の環境変数を読む）", () => {
       assert.equal(problems.length, 1, bad);
     }
     const mixed = parseNaming({ ISSUE_BRANCH: "{login}/issue-{issue},bad" });
-    assert.deepEqual(mixed.naming.branches, ["{login}/issue-{issue}"]);
+    // {login} を含まない形が無いので、既定の形を後ろに足す
+    assert.deepEqual(mixed.naming.branches, ["{login}/issue-{issue}", "claude/issue-{issue}"]);
     assert.equal(mixed.problems.length, 1);
     const others = parseNaming({ ROUTINE_PR_AUTHOR: "a b", BASE_BRANCH: "main..x/ y" });
     assert.equal(others.naming.prAuthor, DEFAULT_NAMING.prAuthor);
@@ -190,18 +191,28 @@ describe("branchFor・claimBranch（Routine に渡すブランチの名前。Iss
     assert.equal(branchFor(7, PER_LOGIN.naming, "-bad"), "claude/issue-7");
   });
 
-  it("作ったブランチは、同じ設定で同じ Issue に引ける", () => {
-    for (const naming of [DEFAULT_NAMING, PER_LOGIN.naming, BOT_AUTHOR]) {
-      for (const login of ["dev-a", null]) {
+  it("作ったブランチは、持ち主が分からない・bot のときの代わりの形も含め、同じ設定で同じ Issue に引ける", () => {
+    const configs = [
+      "",
+      "{login}/issue-{issue}",
+      "{login}/issue-{issue},team/{login}/issue-{issue}",
+      "x/{login}/issue-{issue}",
+      "feat/issue-{issue}",
+      "{login}/issue-{issue},feat/issue-{issue}",
+    ];
+    for (const ISSUE_BRANCH of configs) {
+      const { naming } = parseNaming({ ISSUE_BRANCH, ROUTINE_PR_AUTHOR: "factory-bot[bot]" });
+      for (const login of ["dev-a", null, undefined, "factory-bot[bot]", "-bad"]) {
         const name = branchFor(12, naming, login);
-        if (naming === PER_LOGIN.naming && login === null) continue; // 既定の形は、この設定の形でない
-        assert.equal(issueOfBranch(name, naming), 12, name);
-        assert.equal(issueOfBranch(`${name}-r3`, naming), 12, name);
+        const label = `${ISSUE_BRANCH} ${String(login)} → ${name}`;
+        assert.equal(matchBranch(name, naming)?.issue, 12, label);
+        assert.equal(issueOfBranch(`${name}-r3`, naming), 12, label);
         assert.match(
           name,
           /^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*$/,
-          "docs/jobs/fix.md の確かめに通る",
+          `fix.md の確かめに通る: ${label}`,
         );
+        assert.doesNotMatch(name, /bot/, label);
       }
     }
   });

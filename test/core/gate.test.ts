@@ -22,17 +22,20 @@ describe("関門（空きの枠）", () => {
     assert.deepEqual(DEFAULT_LIMITS, { perOwner: 3, total: null });
   });
 
-  it("作業中（AI の番）だけを数え、上限より少ない分だけ空きがある", () => {
+  it("作業中（AI の番と、レビュー待ちの外の番）を数え、上限より少ない分だけ空きがある", () => {
     assert.equal(openSlots([]), 3);
-    assert.equal(openSlots([at(1, "ai"), at(2, "outside")]), 2);
-    assert.equal(openSlots([at(1, "ai"), at(2, "ai"), at(3, "ai")]), 0);
-    assert.equal(openSlots([at(1, "ai"), at(2, "ai"), at(3, "ai"), at(4, "ai")]), 0);
+    assert.equal(openSlots([at(1, "ai"), at(2, "outside")]), 1);
+    assert.equal(openSlots([at(1, "ai"), at(2, "outside"), at(3, "ai")]), 0);
+    assert.equal(openSlots([at(1, "ai"), at(2, "ai"), at(3, "ai"), at(4, "outside")]), 0);
   });
 
-  it("外の番（レビュー待ち・Approve 待ち）・人の番・待ちの番・終わりの番は、何件あっても枠を使わない", () => {
-    const outside = Array.from({ length: 10 }, (_, i) => at(100 + i, "outside"));
-    assert.equal(openSlots([...outside, at(1, "human"), waiting(2, T), at(3, "done")]), 3);
-    assert.deepEqual(selectToStart([...outside, waiting(2, T)]), [2]);
+  it("Approve 待ち（外の番で passed）・人の番・待ちの番・終わりの番は、何件あっても枠を使わない", () => {
+    const approval = Array.from({ length: 10 }, (_, i) => at(100 + i, "outside", { passed: true }));
+    assert.equal(openSlots([...approval, at(1, "human"), waiting(2, T), at(3, "done")]), 3);
+    assert.deepEqual(selectToStart([...approval, waiting(2, T)]), [2]);
+    // レビュー待ちは数える
+    const review = Array.from({ length: 3 }, (_, i) => at(200 + i, "outside"));
+    assert.deepEqual(selectToStart([...review, waiting(2, T)]), []);
   });
 
   it("待っている Issue を、番号ではなく待ち始めた順に、空きの数だけ選ぶ", () => {
@@ -116,7 +119,13 @@ describe("人ごとの枠（Issue #125）", () => {
   });
 
   it("1 人の枠が埋まっても、もう 1 人の Issue は通す（先に待っていても、枠の埋まった人の Issue は飛ばす）", () => {
-    const states = [at(1, "ai"), at(2, "ai"), at(3, "ai"), waiting(4, T), waiting(11, T + MIN)];
+    const states = [
+      at(1, "ai"),
+      at(2, "outside"),
+      at(3, "ai"),
+      waiting(4, T),
+      waiting(11, T + MIN),
+    ];
     const who = owners([
       [1, "dev-a"],
       [2, "dev-a"],

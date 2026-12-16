@@ -43,7 +43,8 @@ export const APPROVAL_REMIND_MS = 24 * HOUR_MS;
 export const MAX_FIXES = 3;
 
 /**
- * 人ごとの作業中（AI の番）の Issue の数の上限の既定（Issue #125。外の番・人の番は数えない）。
+ * 人ごとの作業中（AI の番と、Approve 待ちでない外の番）の Issue の数の上限の既定（Issue #125）。Approve 待ち（外の番で passed。
+ * Issue #122）は数えない。Approve 待ちから直しに戻ると、関門を通らずに枠を使うので、一時的に上限を超えることがある。
  * 環境変数 WIP_LIMIT_PER_OWNER で替えられ、全体の上限 WIP_LIMIT_TOTAL も置ける（core/ports.ts。docs/routines.md）
  */
 export const WIP_LIMIT = 3;
