@@ -166,6 +166,29 @@ describe("estimate", () => {
   });
 });
 
+describe("別の置き場のマイグレーション（--schema-dir）", () => {
+  it("前のマイグレーションを別のディレクトリから読んで見積もる", () => {
+    const prior = priorMigrations(readdirSync(SCHEMA), "next/0004_later.sql").map((f) =>
+      read(new URL(f, SCHEMA)),
+    );
+    assert.equal(prior.length, 3);
+    const e = ok(
+      estimate(read(new URL("next/0004_later.sql", FIXTURES)), prior, rows({ tmp: 5, logs: 100 })),
+    );
+    // DELETE tmp 5 行 × (1 + 0)・UPDATE logs 100 行 × (1 + 2)・PRAGMA は数えられない
+    assert.deepEqual(
+      e.statements.map((s) => [s.kind, s.rows]),
+      [
+        ["delete", 5],
+        ["update", 300],
+        ["unknown", 0],
+      ],
+    );
+    assert.equal(e.total, 305);
+    assert.equal(e.unknown, 1);
+  });
+});
+
 describe("priorMigrations", () => {
   it("番号が小さいものを古い順に返す", () => {
     const files = ["0003_c.sql", "0001_a.sql", "README.md", "0002_b.sql", "0010_x.sql"];
