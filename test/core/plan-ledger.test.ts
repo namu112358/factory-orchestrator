@@ -1,0 +1,274 @@
+/**
+ * plan の台帳を書き換える関数（Issue #136。src/core/plan-ledger.ts）。plan の「すること」をそのまま当てる applyPlan と、
+ * GitHub から読めないこと（起動・取った・生存・終わり）を回の行に書く関数、関門を含めた planOne、設定の読み。
+ */
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import { LABELS } from "../../src/core/labels.ts";
+import type { Observed } from "../../src/core/observe.ts";
+import { plan, type Ledger, type RunRow } from "../../src/core/plan.ts";
+import {
+  alive,
+  applyPlan,
+  awaitingFire,
+  claimed,
+  DEFAULT_COALESCE_MS,
+  DEFAULT_READS_PER_HOUR,
+  emptyLedger,
+  engineOf,
+  finished,
+  fireGaveUp,
+  fired,
+  liftRuns,
+  ownerOfRun,
+  planOne,
+  planSettings,
+  waiting,
+} from "../../src/core/plan-ledger.ts";
+import { initialState } from "../../src/core/turn.ts";
+import { MAX_FIRE_WAIT_MS } from "../../src/core/rules.ts";
+
+const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);
+const MIN = 60_000;
+const ISSUE = 7;
+
+const observed = (o: Partial<Observed> = {}): Observed => ({
+  issue: ISSUE,
+  open: true,
+  closedAt: null,
+  labels: [LABELS.ready, LABELS.auto],
+  assignees: [],
+  status: null,
+  fields: {},
+  pull: null,
+  ...o,
+});
+
+const runRow = (o: Partial<RunRow> & Pick<RunRow, "run" | "job">): RunRow => ({
+  owner: null,
+  pr: null,
+  sha: null,
+  requestedAt: T0,
+  firedAt: null,
+  claimedAt: null,
+  aliveAt: null,
+  end: null,
+  endedAt: null,
+  madePr: null,
+  ...o,
+});
+
+const withRuns = (...runs: RunRow[]): Ledger => ({ ...emptyLedger(ISSUE), runs });
+
+describe("設定", () => {
+  it("DIRECTOR_ENGINE は plan のときだけ plan。無い・知らない値は rules", () => {
+    assert.equal(engineOf("plan"), "plan");
+    for (const v of [undefined, "", "rules", "PLAN", "plan "]) assert.equal(engineOf(v), "rules");
+  });
+
+  it("plan の設定は、読めない値なら既定", () => {
+    assert.deepEqual(planSettings({}), {
+      coalesceMs: DEFAULT_COALESCE_MS,
+      readsPerHour: DEFAULT_READS_PER_HOUR,
+      writeStatus: false,
+    });
+    assert.deepEqual(
+      planSettings({ PLAN_COALESCE_MS: "500", PLAN_READS_PER_HOUR: "10", PLAN_WRITE_STATUS: "1" }),
+      { coalesceMs: 500, readsPerHour: 10, writeStatus: true },
+    );
+    assert.equal(planSettings({ PLAN_COALESCE_MS: "-1" }).coalesceMs, DEFAULT_COALESCE_MS);
+    assert.equal(planSettings({ PLAN_READS_PER_HOUR: "0" }).readsPerHour, 1);
+  });
+});
+
+describe("applyPlan（plan の台帳に書くことを、そのまま当てる）", () => {
+  it("起動を頼むと回の行ができ、次の見直しは実装中と読み、2 度起動しない", () => {
+    const p = plan(emptyLedger(ISSUE), observed(), T0);
+    assert.equal(p.actions.filter((a) => a.type === "fire").length, 1);
+    const next = applyPlan(emptyLedger(ISSUE), p.actions, T0, "someone");
+    assert.deepEqual(next.runs, [runRow({ run: 1, job: "implement", owner: "someone" })]);
+    const again = plan(next, observed(), T0 + MIN);
+    assert.equal(again.phase, "implementing");
+    assert.equal(again.actions.filter((a) => a.type === "fire").length, 0);
+  });
+
+  it("人待ちに入る・知らせる・解く・頭の commit を見る・閉じる", () => {
+    let l = applyPlan(
+      emptyLedger(ISSUE),
+      [
+        { type: "wait", issue: ISSUE, reason: "missing", labelWritten: true, run: 1, sha: null },
+        { type: "tell", issue: ISSUE, missing: ["status:ready"] },
+      ],
+      T0,
+    );
+    assert.equal(waiting(l), true);
+    assert.deepEqual(l.waits[0], {
+      reason: "missing",
+      since: T0,
+      labelWrittenAt: T0,
+      releasedAt: null,
+      labelClearedAt: null,
+      run: 1,
+      sha: null,
+      toldAt: T0,
+    });
+    l = applyPlan(l, [{ type: "unwait", issue: ISSUE, labelCleared: true }], T0 + MIN);
+    assert.equal(waiting(l), false);
+    assert.equal(l.waits[0].releasedAt, T0 + MIN);
+    assert.equal(l.waits[0].labelClearedAt, T0 + MIN);
+    l = applyPlan(l, [{ type: "see-head", issue: ISSUE, pr: 3, sha: "a" }], T0 + 2 * MIN);
+    l = applyPlan(l, [{ type: "see-head", issue: ISSUE, pr: 3, sha: "a" }], T0 + 3 * MIN);
+    assert.deepEqual(l.heads, [{ pr: 3, sha: "a", firstSeenAt: T0 + 2 * MIN }]);
+    l = applyPlan(l, [{ type: "close", issue: ISSUE }], T0 + 4 * MIN);
+    assert.equal(l.closedAt, T0 + 4 * MIN);
+  });
+
+  it("回を終える・PR を結ぶ。終わった回は書き直さない", () => {
+    let l = withRuns(runRow({ run: 1, job: "implement", firedAt: T0 }));
+    l = applyPlan(
+      l,
+      [
+        { type: "end-run", issue: ISSUE, run: 1, end: "stopped", at: T0 + MIN },
+        { type: "stop-run", issue: ISSUE, run: 1 },
+        { type: "end-run", issue: ISSUE, run: 1, end: "expired", at: T0 + 2 * MIN },
+        { type: "bind-pr", issue: ISSUE, run: 1, pr: 5 },
+      ],
+      T0 + 3 * MIN,
+    );
+    assert.equal(l.runs[0].end, "stopped");
+    assert.equal(l.runs[0].endedAt, T0 + MIN);
+    assert.equal(l.runs[0].madePr, 5);
+  });
+
+  it("GitHub に書くことは台帳を変えない", () => {
+    const l = emptyLedger(ISSUE);
+    const next = applyPlan(
+      l,
+      [
+        { type: "labels", issue: ISSUE, add: [LABELS.inProgress], remove: [] },
+        { type: "ready", issue: ISSUE, pr: 1, sha: "a" },
+      ],
+      T0,
+    );
+    assert.deepEqual(next, l);
+  });
+});
+
+describe("回の行（GitHub から読めないこと）", () => {
+  it("起動した・あきらめた: 起動を待っている回だけ", () => {
+    const l = withRuns(runRow({ run: 1, job: "implement" }));
+    assert.equal(awaitingFire(l, 1, "implement"), true);
+    assert.equal(awaitingFire(l, 1, "fix"), false, "仕事が違う");
+    assert.equal(fired(l, 1, "implement", T0 + 1).runs[0].firedAt, T0 + 1);
+    const failed = fireGaveUp(l, 1, "implement", T0 + 2);
+    assert.equal(failed.runs[0].end, "fire-failed");
+    assert.equal(awaitingFire(failed, 1, "implement"), false);
+    assert.equal(fireGaveUp(failed, 1, "implement", T0 + 3), failed, "2 度は終えない");
+  });
+
+  it("起動をあきらめた回は、次の見直しで人待ち（起動の失敗）", () => {
+    const l = fireGaveUp(withRuns(runRow({ run: 1, job: "implement" })), 1, "implement", T0 + MIN);
+    const p = plan(l, observed(), T0 + 2 * MIN);
+    assert.equal(p.phase, "human-wait");
+    assert.equal(p.wait, "fire-failed");
+  });
+
+  it("起動の結果が届かないまま上限を過ぎた回も、起動の失敗", () => {
+    const l = withRuns(runRow({ run: 1, job: "implement" }));
+    const p = plan(l, observed(), T0 + MAX_FIRE_WAIT_MS);
+    assert.ok(p.actions.some((a) => a.type === "end-run" && a.end === "fire-failed"));
+  });
+
+  it("取れるのは、いちばん新しい回で、まだ終わらず取られていないときだけ", () => {
+    const l = withRuns(
+      runRow({ run: 1, job: "implement", end: "expired", endedAt: T0 }),
+      runRow({ run: 2, job: "implement" }),
+    );
+    assert.equal(claimed(l, 1, T0), null, "古い回");
+    const got = claimed(l, 2, T0 + MIN);
+    assert.ok(got);
+    assert.equal(got.job, "implement");
+    assert.equal(got.ledger.runs[1].claimedAt, T0 + MIN);
+    assert.equal(got.ledger.runs[1].firedAt, T0 + MIN, "起動の結果より先に取った");
+    assert.equal(claimed(got.ledger, 2, T0 + 2 * MIN), null, "2 度は取れない");
+  });
+
+  it("生存は、取った回で終わっていないときだけ進む", () => {
+    const l = withRuns(runRow({ run: 1, job: "implement", firedAt: T0, claimedAt: T0 }));
+    assert.equal(alive(l, 1, T0 + MIN).runs[0].aliveAt, T0 + MIN);
+    assert.equal(alive(alive(l, 1, T0 + 2 * MIN), 1, T0 + MIN).runs[0].aliveAt, T0 + 2 * MIN);
+    const stopped = withRuns(runRow({ run: 1, job: "implement", claimedAt: T0, end: "stopped" }));
+    assert.equal(alive(stopped, 1, T0 + MIN), stopped);
+  });
+
+  it("終わりは、終わっていない、いちばん新しい回だけ受ける", () => {
+    const l = withRuns(runRow({ run: 1, job: "implement", claimedAt: T0 }));
+    const done = finished(l, 1, "pr-created", T0 + MIN);
+    assert.equal(done.stale, false);
+    assert.equal(done.ledger.runs[0].end, "pr-created");
+    assert.equal(finished(done.ledger, 1, "pr-created", T0 + 2 * MIN).stale, true);
+    const stopped = withRuns(runRow({ run: 1, job: "implement", end: "stopped" }));
+    assert.equal(finished(stopped, 1, "failed", T0).stale, true, "止めた回");
+  });
+
+  it("/owner: 止めた回・終わった回・古い回は stale", () => {
+    const active = withRuns(runRow({ run: 1, job: "implement", claimedAt: T0 }));
+    assert.equal(ownerOfRun(null, active), "unknown");
+    assert.equal(ownerOfRun({ run: 1, outcome: null }, active), "current");
+    assert.equal(ownerOfRun({ run: 1, outcome: "pr-created" }, active), "stale");
+    const stopped = withRuns(runRow({ run: 1, job: "implement", claimedAt: T0, end: "stopped" }));
+    assert.equal(ownerOfRun({ run: 1, outcome: null }, stopped), "stale");
+    const newer = withRuns(
+      runRow({ run: 1, job: "implement", claimedAt: T0 }),
+      runRow({ run: 2, job: "fix" }),
+    );
+    assert.equal(ownerOfRun({ run: 1, outcome: null }, newer), "stale");
+  });
+
+  it("起動する回は、今の決まりから移した回の番号より上にする", () => {
+    const p = plan(emptyLedger(ISSUE), observed(), T0);
+    const lifted = liftRuns(p, 4);
+    const fire = lifted.actions.find((a) => a.type === "fire");
+    assert.equal(fire?.type === "fire" ? fire.run : null, 5);
+    assert.equal(liftRuns(p, 0), p);
+  });
+});
+
+describe("planOne（関門を含めて 1 つの Issue を決める）", () => {
+  const busy = (issue: number) => ({ ...initialState(issue), turn: "ai" as const });
+
+  it("枠に空きがあれば起動し、埋まっていれば待ちのまま", () => {
+    const free = planOne(emptyLedger(ISSUE), observed(), T0, [], T0);
+    assert.ok(free.actions.some((a) => a.type === "fire"));
+    const full = planOne(emptyLedger(ISSUE), observed(), T0, [busy(1), busy(2), busy(3)], T0);
+    assert.equal(full.phase, "implement-wait");
+    assert.ok(!full.actions.some((a) => a.type === "fire"));
+  });
+
+  it("先に待っている Issue があれば、後から待った Issue は起動しない（待ちの順は台帳の時刻）", () => {
+    const earlier = { ...initialState(1), turn: "waiting" as const, waitingSince: T0 - MIN };
+    const others = [busy(2), busy(3), earlier];
+    const p = planOne(emptyLedger(ISSUE), observed(), T0, others, T0, undefined, {
+      perOwner: 3,
+      total: null,
+    });
+    assert.ok(!p.actions.some((a) => a.type === "fire"));
+    const first = planOne(emptyLedger(ISSUE), observed(), T0, others, T0 - 2 * MIN);
+    assert.ok(
+      first.actions.some((a) => a.type === "fire"),
+      "自分のほうが先に待っていた",
+    );
+  });
+
+  it("人ごとの枠: ほかの人の作業中は数えない", () => {
+    const owners = new Map<number, string | null>([
+      [1, "a"],
+      [2, "a"],
+      [3, "a"],
+      [ISSUE, "b"],
+    ]);
+    const p = planOne(emptyLedger(ISSUE), observed(), T0, [busy(1), busy(2), busy(3)], T0, owners);
+    assert.ok(p.actions.some((a) => a.type === "fire"));
+  });
+});
