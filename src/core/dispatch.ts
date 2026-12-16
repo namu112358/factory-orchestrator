@@ -296,3 +296,101 @@ export function classifyGithubResponse(
   if (r.status >= 500) return { kind: "retry", delaySeconds: backoffSeconds(attempts) };
   return { kind: "fatal" };
 }
+
+/**
+ * `/fire` の答えの、上限に関わるヘッダー（D1 の routine_fire_attempts に残す。Issue #186）。
+ * headers: 許可リストに合ったヘッダーの JSON（名前は小文字、値は文字列。合うものが無ければ null）・
+ * remaining: 残りの回数・resetAt: 上限が戻る時刻（ミリ秒）。読めなければ null
+ */
+export type FireRateLimit = {
+  headers: string | null;
+  remaining: number | null;
+  resetAt: number | null;
+};
+
+/** 残す上限のヘッダーの値の長さの上限 */
+export const MAX_RATE_LIMIT_VALUE = 200;
+
+/** 残す上限のヘッダーの個数の上限 */
+export const MAX_RATE_LIMIT_HEADERS = 20;
+
+/** 残してよいヘッダーの名前の頭（これ以外は、retry-after だけ） */
+const RATE_LIMIT_PREFIXES = ["anthropic-ratelimit-", "x-ratelimit-", "ratelimit-"] as const;
+
+/** 残りの回数を読む名前（先にあるものから） */
+const REMAINING_HEADERS = [
+  "anthropic-ratelimit-requests-remaining",
+  "x-ratelimit-remaining",
+  "ratelimit-remaining",
+] as const;
+
+/** 上限が戻る時刻を読む名前（先にあるものから） */
+const RESET_HEADERS = [
+  "anthropic-ratelimit-requests-reset",
+  "x-ratelimit-reset",
+  "ratelimit-reset",
+] as const;
+
+/** RFC 3339 の時刻（`2026-12-16T07:41:00Z`・`2026-12-16T16:41:00.5+09:00`） */
+const RFC3339 = /^\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})$/;
+
+const isRateLimitHeader = (name: string): boolean =>
+  name === "retry-after" || RATE_LIMIT_PREFIXES.some((p) => name.startsWith(p));
+
+/** 0 以上の整数の文字（前後の空白は除く）を数に直す。読めなければ null */
+const nonNegativeInt = (value: string): number | null => {
+  const v = value.trim();
+  if (!/^\d+$/.test(v)) return null;
+  const n = Number(v);
+  return Number.isSafeInteger(n) ? n : null;
+};
+
+/**
+ * 上限が戻る時刻の値を、エポックのミリ秒に直す。
+ * RFC 3339 の時刻ならその時刻。整数なら、10^12 以上はエポックのミリ秒・10^9 以上はエポックの秒・それ未満は今からの秒数。
+ * ほか（負の数・小数・HTTP の日付など）は null
+ */
+export function rateLimitResetAt(value: string, now: number): number | null {
+  const v = value.trim();
+  if (RFC3339.test(v)) {
+    const at = Date.parse(v);
+    return Number.isFinite(at) ? at : null;
+  }
+  const n = nonNegativeInt(v);
+  if (n === null) return null;
+  if (n >= 1e12) return n;
+  if (n >= 1e9) return n * 1000;
+  return now + n * 1000;
+}
+
+/**
+ * `/fire` の答えのヘッダー（名前と値の組の並び）から、上限に関わるものを取り出す。時刻は引数で受ける。
+ * - 残すのは、retry-after と、anthropic-ratelimit-・x-ratelimit-・ratelimit- で始まる名前だけ（名前は小文字にして比べる）。
+ *   ほか（authorization・set-cookie・location など）は残さない。値は MAX_RATE_LIMIT_VALUE 文字で切り、
+ *   MAX_RATE_LIMIT_HEADERS 個まで（並びの先にあるものから）残す。同じ名前が 2 回あれば先のものを使う。
+ * - 残りの回数・上限が戻る時刻は、許可リストに合ったヘッダー（個数で切る前のもの）から、決めた名前の順に、最初に読めたものを使う。
+ * - 合うものが 1 つも無ければ、3 つとも null
+ */
+export function fireRateLimit(headers: Iterable<[string, string]>, now: number): FireRateLimit {
+  const allowed = new Map<string, string>();
+  for (const [rawName, value] of headers) {
+    const name = rawName.toLowerCase();
+    if (!isRateLimitHeader(name) || allowed.has(name)) continue;
+    allowed.set(name, value.slice(0, MAX_RATE_LIMIT_VALUE));
+  }
+  if (allowed.size === 0) return { headers: null, remaining: null, resetAt: null };
+  const first = <T>(names: readonly string[], read: (v: string) => T | null): T | null => {
+    for (const name of names) {
+      const value = allowed.get(name);
+      const parsed = value === undefined ? null : read(value);
+      if (parsed !== null) return parsed;
+    }
+    return null;
+  };
+  const kept = Object.fromEntries([...allowed].slice(0, MAX_RATE_LIMIT_HEADERS));
+  return {
+    headers: JSON.stringify(kept),
+    remaining: first(REMAINING_HEADERS, nonNegativeInt),
+    resetAt: first(RESET_HEADERS, (v) => rateLimitResetAt(v, now)),
+  };
+}

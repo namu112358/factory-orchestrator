@@ -14,6 +14,7 @@ import {
   parseFireResponse,
   readyCheck,
   retryAfterSeconds,
+  fireRateLimit,
   writeResult,
   type FireRequest,
   type GithubVerdict,
@@ -265,17 +266,19 @@ async function callFire(
   }
   const kind = classifyFireStatus(response.status);
   const httpStatus = response.status;
+  // 上限に関わるヘッダーは、応答を受けたらどの結果でも残す（許可リストの名前だけ。Issue #186）
+  const rateLimit = fireRateLimit(response.headers, d.now());
   if (kind === "fired") {
     const body: unknown = await response.json().catch(() => null);
-    return { kind: "fired", ...parseFireResponse(body), calledAt, httpStatus };
+    return { kind: "fired", ...parseFireResponse(body), calledAt, httpStatus, rateLimit };
   }
   await response.body?.cancel();
   if (kind === "rate-limited") {
     const delaySeconds = retryAfterSeconds(response.headers.get("retry-after"), d.now());
-    return { kind: "rate-limited", delaySeconds, calledAt, httpStatus };
+    return { kind: "rate-limited", delaySeconds, calledAt, httpStatus, rateLimit };
   }
   console.error("`/fire` が失敗を返しました", response.status);
-  return { kind: "error", retryable: kind === "retry", calledAt, httpStatus };
+  return { kind: "error", retryable: kind === "retry", calledAt, httpStatus, rateLimit };
 }
 
 /**

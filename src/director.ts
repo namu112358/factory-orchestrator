@@ -1,7 +1,12 @@
 import { DurableObject } from "cloudflare:workers";
 
 import { expire, nextAlarm } from "./core/deadline.ts";
-import { type FireRequest, type LabelSync, type ReadyRequest } from "./core/dispatch.ts";
+import {
+  type FireRateLimit,
+  type FireRequest,
+  type LabelSync,
+  type ReadyRequest,
+} from "./core/dispatch.ts";
 import {
   cutByOpposite,
   ECHO_KEEP_MS,
@@ -156,13 +161,20 @@ export type BeginFire =
 /**
  * `/fire` を呼んだ結果（受け手が渡す）。calledAt: 呼んだ時刻・httpStatus: 応答の状態（通信の失敗は null）・
  * attemptId: beginFire が返した試みの ID（その試みの記録に結果を書く。無ければ別の行にする）・
- * port: 呼んだ起動の口の名前（beginFire が返したもの。429 を口ごとに数える。Issue #125）
+ * port: 呼んだ起動の口の名前（beginFire が返したもの。429 を口ごとに数える。Issue #125）・
+ * rateLimit: 答えの上限に関わるヘッダー（core/dispatch.ts の fireRateLimit。応答を受けたときだけ。Issue #186）
  */
 export type FireResult = (
   | { kind: "fired"; sessionId: string | null; sessionUrl: string | null }
   | { kind: "rate-limited"; delaySeconds: number }
   | { kind: "error"; retryable: boolean }
-) & { calledAt: number; httpStatus: number | null; attemptId?: string; port?: string };
+) & {
+  calledAt: number;
+  httpStatus: number | null;
+  attemptId?: string;
+  port?: string;
+  rateLimit?: FireRateLimit;
+};
 
 /**
  * ラベルの写しを書いてよいか。stale: もっと新しい写しがある・もう書いた（受け取って捨てる）・
@@ -285,6 +297,13 @@ type OutboxRecord =
       port?: string | null;
       /** 呼ばずに決めた結果の理由（no-routine: 回の持ち主の口も既定の口も無い。Issue #125） */
       detail?: "no-routine";
+      /**
+       * 答えの上限に関わるヘッダー（許可リストに合ったものの JSON）・残りの回数・上限が戻る時刻（ミリ秒）。
+       * 応答を受けなかった試み・無い古い記録は無い（D1 は NULL。Issue #186）
+       */
+      rateLimitHeaders?: string | null;
+      rateLimitRemaining?: number | null;
+      rateLimitResetAt?: number | null;
     }
   | {
       /** `/claim` を受けた（取れなかった呼び出しも残す） */
@@ -1088,6 +1107,13 @@ export class Director extends DurableObject<Env> {
         sessionId: result.kind === "fired" ? result.sessionId : null,
         at: result.calledAt,
         ...(result.port === undefined ? {} : { port: result.port }),
+        ...(result.rateLimit === undefined
+          ? {}
+          : {
+              rateLimitHeaders: result.rateLimit.headers,
+              rateLimitRemaining: result.rateLimit.remaining,
+              rateLimitResetAt: result.rateLimit.resetAt,
+            }),
       });
       // 起動の上限（429）は、口ごとに覚える（同じ口のほかの依頼も、その間は呼ばずに待たせる。Issue #125）
       if (result.port !== undefined) {
@@ -2944,13 +2970,16 @@ export class Director extends DurableObject<Env> {
       return this.env.DB.prepare(
         `INSERT INTO routine_fire_attempts
            (repository, id, issue, run, job, result, http_status, retry_after_seconds, session_id,
-            called_at, port, detail)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            called_at, port, detail, rate_limit_headers, rate_limit_remaining, rate_limit_reset_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET
            result = excluded.result, http_status = excluded.http_status,
            retry_after_seconds = excluded.retry_after_seconds, session_id = excluded.session_id,
            called_at = excluded.called_at, port = COALESCE(excluded.port, routine_fire_attempts.port),
-           detail = COALESCE(excluded.detail, routine_fire_attempts.detail)
+           detail = COALESCE(excluded.detail, routine_fire_attempts.detail),
+           rate_limit_headers = COALESCE(excluded.rate_limit_headers, routine_fire_attempts.rate_limit_headers),
+           rate_limit_remaining = COALESCE(excluded.rate_limit_remaining, routine_fire_attempts.rate_limit_remaining),
+           rate_limit_reset_at = COALESCE(excluded.rate_limit_reset_at, routine_fire_attempts.rate_limit_reset_at)
          WHERE excluded.result IS NOT NULL`,
       ).bind(
         this.repository,
@@ -2965,6 +2994,9 @@ export class Director extends DurableObject<Env> {
         record.at,
         record.port ?? null,
         record.detail ?? null,
+        record.rateLimitHeaders ?? null,
+        record.rateLimitRemaining ?? null,
+        record.rateLimitResetAt ?? null,
       );
     }
     if (record.kind === "claim") {

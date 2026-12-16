@@ -222,6 +222,105 @@ describe("起動の受け手（/fire）", () => {
     });
   });
 
+  it("答えの上限のヘッダーを、起動でも 429 でも D1 に残し、返らなければ NULL にする（口の URL・トークンは残さない。#186）", async () => {
+    // 429 はその口を待たせる（同じ指揮のほかの依頼も呼ばずに待つ）ので、Issue ごとに指揮を分ける
+    const fireOnce = async (issue: number, fake: FakeFire) => {
+      const stub = newDirector();
+      await started(stub, issue, Date.now());
+      await fireBatch(stub, fake, [{ issue, run: 1, job: "implement" }]);
+    };
+    const reset = Date.UTC(2026, 11, 16, 8, 0, 0);
+    const limitHeaders = {
+      "anthropic-ratelimit-requests-limit": "50",
+      "anthropic-ratelimit-requests-remaining": "7",
+      "anthropic-ratelimit-requests-reset": new Date(reset).toISOString(),
+      // 許可リストに無いヘッダーは残さない（口の URL・トークンが入っていても）
+      location: env.ROUTINE_FIRE_URL,
+      "set-cookie": `token=${env.ROUTINE_FIRE_TOKEN}`,
+      "x-echo-authorization": `Bearer ${env.ROUTINE_FIRE_TOKEN}`,
+    };
+    await fireOnce(2011, new FakeFire("ok", { headers: limitHeaders }));
+    await fireOnce(
+      2012,
+      new FakeFire("rate-limited", { headers: { ...limitHeaders, "x-ratelimit-reset": "1" } }),
+    );
+    await fireOnce(2013, new FakeFire("ok"));
+    await fireOnce(2014, new FakeFire("rate-limited"));
+
+    const attempts = await env.DB.prepare(
+      `SELECT issue, result, rate_limit_headers, rate_limit_remaining, rate_limit_reset_at
+       FROM routine_fire_attempts WHERE issue BETWEEN 2011 AND 2014 ORDER BY issue`,
+    ).all<{
+      issue: number;
+      result: string;
+      rate_limit_headers: string | null;
+      rate_limit_remaining: number | null;
+      rate_limit_reset_at: number | null;
+    }>();
+    const rows = attempts.results.map((r) => ({
+      ...r,
+      rate_limit_headers: r.rate_limit_headers === null ? null : JSON.parse(r.rate_limit_headers),
+    }));
+    const kept = {
+      "anthropic-ratelimit-requests-limit": "50",
+      "anthropic-ratelimit-requests-remaining": "7",
+      "anthropic-ratelimit-requests-reset": new Date(reset).toISOString(),
+    };
+    expect(rows).toEqual([
+      {
+        issue: 2011,
+        result: "fired",
+        rate_limit_headers: kept,
+        rate_limit_remaining: 7,
+        rate_limit_reset_at: reset,
+      },
+      {
+        issue: 2012,
+        result: "rate-limited",
+        rate_limit_headers: { ...kept, "x-ratelimit-reset": "1", "retry-after": "120" },
+        rate_limit_remaining: 7,
+        rate_limit_reset_at: reset,
+      },
+      {
+        issue: 2013,
+        result: "fired",
+        rate_limit_headers: null,
+        rate_limit_remaining: null,
+        rate_limit_reset_at: null,
+      },
+      {
+        // 429 の Retry-After は許可リストに合うので残る。残りと戻る時刻は返らないので NULL
+        issue: 2014,
+        result: "rate-limited",
+        rate_limit_headers: { "retry-after": "120" },
+        rate_limit_remaining: null,
+        rate_limit_reset_at: null,
+      },
+    ]);
+    for (const r of attempts.results) {
+      expect(r.rate_limit_headers ?? "").not.toContain(env.ROUTINE_FIRE_TOKEN);
+      expect(r.rate_limit_headers ?? "").not.toContain(env.ROUTINE_FIRE_URL);
+    }
+  });
+
+  it("通信の失敗（応答を受けなかった）では、上限の列は NULL のまま", async () => {
+    const stub = newDirector();
+    await started(stub, 2015, Date.now());
+    await fireBatch(stub, new FakeFire("network-error"), [
+      { issue: 2015, run: 1, job: "implement" },
+    ]);
+    const row = await env.DB.prepare(
+      `SELECT result, rate_limit_headers, rate_limit_remaining, rate_limit_reset_at
+       FROM routine_fire_attempts WHERE issue = 2015`,
+    ).first();
+    expect(row).toEqual({
+      result: "error",
+      rate_limit_headers: null,
+      rate_limit_remaining: null,
+      rate_limit_reset_at: null,
+    });
+  });
+
   it("同じ依頼を 2 回受けても（同じ batch・別の batch・同時）、/fire を呼ぶのは 1 回", async () => {
     const stub = newDirector();
     await started(stub, 2003, Date.now());
