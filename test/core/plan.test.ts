@@ -53,6 +53,7 @@ function pull(o: Partial<ObservedPull> = {}): ObservedPull {
     review: PENDING,
     changesRequestedAt: null,
     conflict: false,
+    reopenedAt: null,
     conflictPending: false,
     queueFailed: false,
     ...o,
