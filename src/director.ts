@@ -74,7 +74,15 @@ import type { BoardSnapshot } from "./core/board.ts";
 import { namingOf } from "./naming.ts";
 import { READ_TIMEOUT_MS, type ReadEnv, type WriterAnswer } from "./observe.ts";
 import { fetchWriter } from "./writer.ts";
-import { fireBudgetOf, limitsOf, portBookOf, refineLimitOf } from "./ports.ts";
+import {
+  directorUsageLimitsOf,
+  fireBudgetOf,
+  limitsOf,
+  portBookOf,
+  refineLimitOf,
+} from "./ports.ts";
+import { meterMethods, SQL_USAGE_TABLE, SqlMeter, type SqlExec } from "./sql-meter.ts";
+import { usageView, type UsageView } from "./core/sql-usage.ts";
 import { repositoryOf } from "./repository.ts";
 import { sendNotices } from "./slack.ts";
 
@@ -419,11 +427,14 @@ export class Director extends DurableObject<Env> {
   private d1LoggedAt = 0;
   /** 今の姿を読んで決める形（Issue #136） */
   private readonly planner: PlanEngine;
+  /** SQLite の読み書きの行を数える包み（Issue #285。合図の終わりに sql_usage へ 1 回書く） */
+  private readonly meter: SqlMeter;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    this.meter = new SqlMeter(ctx.storage.sql, () => this.now());
     this.planner = new PlanEngine({
-      sql: ctx.storage.sql,
+      sql: this.meter.sql,
       env: () => this.env,
       now: () => this.now(),
       transaction: (fn) => this.ctx.storage.transactionSync(fn),
@@ -444,7 +455,8 @@ export class Director extends DurableObject<Env> {
     });
     // 前の決まり（Issue #154 で消した）だけが使っていた表（issues・issue_clock・echo_expected・issue_labels・approval_entries・
     // director_meta）は、作らず、読み書きもしない（今ある表は残る。落とすマイグレーションは別にする）
-    ctx.storage.sql.exec(`
+    this.sql.exec(SQL_USAGE_TABLE);
+    this.sql.exec(`
       CREATE TABLE IF NOT EXISTS deliveries (
         delivery_id TEXT PRIMARY KEY,
         received_at INTEGER NOT NULL
@@ -520,9 +532,9 @@ export class Director extends DurableObject<Env> {
     // fires.started_at: 最初に起動を試みた時刻（無い行は、次に起動を始めるときに埋める。それまでは updated_at で数える）
     // claims.session_id: 回を取ったセッションが名乗った ID（生存の知らせを、Issue と回に結ぶ）
     const addColumn = (table: string, column: string, type: string) => {
-      const columns = ctx.storage.sql.exec(`SELECT * FROM ${table} LIMIT 0`).columnNames;
+      const columns = this.sql.exec(`SELECT * FROM ${table} LIMIT 0`).columnNames;
       if (!columns.includes(column)) {
-        ctx.storage.sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+        this.sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
       }
     };
     addColumn("fires", "started_at", "INTEGER");
@@ -544,15 +556,13 @@ export class Director extends DurableObject<Env> {
     // outbox.failures: 送り待ちの先頭で、一時的でない誤りで D1 に書けなかった回数（Issue #249）
     addColumn("outbox", "failures", "INTEGER");
     // まだ決めていない記録を、送り待ちの量に依らず引く（Issue #249。D1 に書けない間は送り待ちが溜まる）
-    ctx.storage.sql.exec(
-      "CREATE INDEX IF NOT EXISTS outbox_dispatched ON outbox (dispatched, seq)",
-    );
+    this.sql.exec("CREATE INDEX IF NOT EXISTS outbox_dispatched ON outbox (dispatched, seq)");
     // pulls.head_ref: PR のブランチの名前（Issue #125。直しの回の /claim に、今ある PR のブランチを返す。無い行は NULL）
     addColumn("pulls", "head_ref", "TEXT");
     // 変更を求めるレビューの書き手について、GitHub に聞いた書き込みの権限（Issue #118）。login は小文字。
     // writer: 書き込みの権限があるか（1・0）・asked_at: 聞いた時刻（指揮の時計）。PERMISSION_CACHE_MS の間は聞き直さない。
     // 聞けなかった（上限・誤り）ことは覚えない（次のレビューで聞き直す）
-    ctx.storage.sql.exec(`
+    this.sql.exec(`
       CREATE TABLE IF NOT EXISTS reviewer_permissions (
         login TEXT PRIMARY KEY,
         writer INTEGER NOT NULL,
@@ -1244,8 +1254,9 @@ export class Director extends DurableObject<Env> {
     return repositoryOf(this.env);
   }
 
-  private get sql(): SqlStorage {
-    return this.ctx.storage.sql;
+  /** SQLite の口（数える包み。Issue #285） */
+  private get sql(): SqlExec {
+    return this.meter.sql;
   }
 
   /**
@@ -1770,6 +1781,19 @@ export class Director extends DurableObject<Env> {
    */
   async queueStats(): Promise<QueueStats> {
     return this.planner.queueStats();
+  }
+
+  /**
+   * 今日（UTC）の SQLite の読み書きの行と、上限に対する割合・しきい値（`GET /state` の `sqlUsage` と毎時のまとめが読む。
+   * Issue #285）。読むこと自体も今日の数えに入る
+   */
+  async sqlUsage(): Promise<UsageView & { alertRatio: number }> {
+    const limits = directorUsageLimitsOf(this.env);
+    const today = this.meter.today();
+    return {
+      ...usageView(today.day, today.rowsRead, today.rowsWritten, limits),
+      alertRatio: limits.alertRatio,
+    };
   }
 
   /**
@@ -2364,6 +2388,11 @@ export class Director extends DurableObject<Env> {
     if (this.draining) next = Math.min(next ?? now + DRAIN_MS, now + DRAIN_MS);
     if (next === null) await this.ctx.storage.deleteAlarm();
     else await this.ctx.storage.setAlarm(next);
+  }
+
+  static {
+    // RPC の 1 回の呼び出し・alarm() の 1 回を合図として、終わりに読み書きの行を 1 回だけ書く（Issue #285）
+    meterMethods(Director.prototype, (self) => self.meter, ["now"]);
   }
 }
 

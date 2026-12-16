@@ -3,6 +3,7 @@ import { occupiesSlot, type Owners, slotKindOf } from "./gate.ts";
 import { loginKey } from "./person.ts";
 import type { Limits } from "./ports.ts";
 import { APPROVAL_REMIND_MS, HUMAN_REMIND_MS } from "./rules.ts";
+import { usageAlerts, type UsageView } from "./sql-usage.ts";
 import type { IssueState } from "./types.ts";
 
 /**
@@ -314,14 +315,37 @@ export function queueLine(q: QueueStats, now: number): string | null {
 /**
  * まとめ。count: 人の番で入れた Issue の件数（何人に入っていても 1 件）・groups: 人の番の人ごとの一覧。
  * approvals: Approve を待っている PR（人の番とは別の見出し。Issue #122。この形より前にキューに積んだまとめには無い）。
- * queue: 待ちの列と枠の数字（Issue #193。この形より前にキューに積んだまとめには無い）
+ * queue: 待ちの列と枠の数字（Issue #193。この形より前にキューに積んだまとめには無い）。
+ * sqlUsage: 指揮の SQLite の今日の読み書きの行・上限・しきい値（Issue #285。読めなかった・この形より前に積んだまとめには無い）
  */
 export type Digest = {
   count: number;
   groups: DigestGroup[];
   approvals?: { count: number; groups: ApprovalGroup[] };
   queue?: QueueStats;
+  sqlUsage?: SqlUsage;
 };
+
+/** 今日の読み書きの行と、まとめに 1 行足すしきい値（Issue #285） */
+export type SqlUsage = UsageView & { alertRatio: number };
+
+/** 数を 3 桁ごとに `,` で区切る（例 85000 → `85,000`） */
+const grouped = (n: number): string => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+
+/**
+ * 指揮の SQLite の行（Issue #285）。読み・書きのどちらかの割合がしきい値を超えたときだけ、例
+ * `指揮の SQLite: 今日の書きの行が上限の 85%（85,000 / 100,000）`。両方なら `・` でつなぐ。超えていなければ null（行を出さない）
+ */
+export function sqlUsageLine(u: SqlUsage): string | null {
+  const alerts = usageAlerts(u, u.alertRatio);
+  if (alerts.length === 0) return null;
+  const parts = alerts.map(
+    (a) =>
+      `${a.kind === "read" ? "読み" : "書き"}の行が上限の ${Math.floor(a.ratio * 100)}%` +
+      `（${grouped(a.rows)} / ${grouped(a.limit)}）`,
+  );
+  return `指揮の SQLite: 今日の${parts.join("・")}`;
+}
 
 type Entry = { issue: number; since: number };
 type Group<T> = { login: string; total: number; items: T[] };
@@ -375,11 +399,17 @@ export function digest(
   metas: readonly IssueMeta[],
   approvals: readonly ApprovalEntry[] = [],
   queue?: QueueStats,
+  sqlUsage?: SqlUsage,
 ): Digest {
   const title = (meta: IssueMeta) => meta.title.slice(0, MAX_TITLE + 1);
   const human = byPeople(entries, metas, (e, meta) => ({ ...e, title: title(meta) }));
   const approval = byPeople(approvals, metas, (e, meta) => ({ ...e, title: title(meta) }));
-  return { ...human, approvals: approval, ...(queue ? { queue } : {}) };
+  return {
+    ...human,
+    approvals: approval,
+    ...(queue ? { queue } : {}),
+    ...(sqlUsage ? { sqlUsage } : {}),
+  };
 }
 
 /** まとめに入れた Issue の件数（人の番と Approve 待ちの合計。同じ Issue が両方に入ることは無い） */
@@ -399,7 +429,8 @@ export function digestWanted(d: Digest): boolean {
  * まとめの文面。人ごとに、メンション（Slack の ID が無ければログイン名）・件数・Issue の一覧
  * （番号・題・理由・人の番に入ってからの時間。古い順）。Approve を待っている PR は、別の見出しで同じ形に出す
  * （番号・題・PR・Approve 待ちに入ってからの時間）。0 件の見出しは出さない。先頭に、待ちの列と枠の行（queueLine）を出す
- * （作業中も待ちも 0 件なら出さない）。now はまとめを作った時刻。
+ * （作業中も待ちも 0 件なら出さない）。その次に、指揮の SQLite の読み書きの行がしきい値を超えたときだけ 1 行出す
+ * （sqlUsageLine。Issue #285）。now はまとめを作った時刻。
  */
 export function digestText(
   d: Digest,
@@ -410,6 +441,8 @@ export function digestText(
   const lines: string[] = [];
   const queue = d.queue ? queueLine(d.queue, now) : null;
   if (queue !== null) lines.push(queue);
+  const usage = d.sqlUsage ? sqlUsageLine(d.sqlUsage) : null;
+  if (usage !== null) lines.push(usage);
   const section = <T extends Entry & { title: string }>(
     heading: string,
     count: number,
@@ -551,6 +584,25 @@ const queueOk = (v: unknown): number | null => {
   return ok ? waiting : null;
 };
 
+/** 読み書きの行（無ければ通す。この形より前に積んだまとめ・読めなかったまとめ。Issue #285） */
+const sqlUsageOk = (v: unknown): boolean => {
+  if (v === undefined) return true;
+  const r = obj(v);
+  const num = (x: unknown) => typeof x === "number" && Number.isFinite(x);
+  const ratio = (x: unknown) => x === null || num(x);
+  return (
+    !!r &&
+    typeof r.day === "string" &&
+    count(r.rowsRead) !== null &&
+    count(r.rowsWritten) !== null &&
+    num(r.readLimit) &&
+    num(r.writtenLimit) &&
+    ratio(r.readRatio) &&
+    ratio(r.writtenRatio) &&
+    num(r.alertRatio)
+  );
+};
+
 /** キューから受けた中身が、知らせの形か */
 export function isSlackNotice(v: unknown): v is SlackNotice {
   const r = obj(v);
@@ -573,6 +625,7 @@ export function isSlackNotice(v: unknown): v is SlackNotice {
     human !== null &&
     approvals !== null &&
     waiting !== null &&
+    sqlUsageOk(r.sqlUsage) &&
     human + approvals + waiting > 0 &&
     Array.isArray(r.groups) &&
     r.groups.every(isGroup)
