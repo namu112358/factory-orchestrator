@@ -233,6 +233,31 @@ describe("POST /otlp/v1/logs の残し方", () => {
     expect(JSON.parse(rows[1].attributes as string)).toMatchObject({ tool_use_id: "toolu-1" });
   });
 
+  it("断っていない許可の判定（tool_decision）は残さない。断ったもの・ほかの種類は残す（Issue #271）", async () => {
+    const session = newSession();
+    const response = await postLogs(
+      logs([
+        record("tool_decision", session, 1, [str("tool_name", "Bash"), str("decision", "accept")]),
+        record("tool_decision", session, 2, [str("tool_name", "Edit"), str("decision", "reject")]),
+        record("tool_decision", session, 3, [str("tool_name", "Read")]),
+        record("tool_result", session, 4, [str("tool_name", "Bash"), str("success", "true")]),
+        record("user_prompt", session, 5, []),
+      ]),
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json(), "書かなかった記録は落としたものに数えない").toEqual({});
+    const rows = await eventsOf(session);
+    expect(rows.map((r) => [r.sequence, r.name, r.decision])).toEqual([
+      [2, "claude_code.tool_decision", "reject"],
+      [4, "claude_code.tool_result", null],
+      [5, "claude_code.user_prompt", null],
+    ]);
+    const sessionRow = await env.DB.prepare("SELECT first_at FROM sessions WHERE session_id = ?")
+      .bind(session)
+      .first();
+    expect(sessionRow, "セッションの行は、残した記録から作る").toEqual({ first_at: T + 2 });
+  });
+
   it("プロンプトの本文・道具の入力・API の本文は残らない（属性の名前だけ残る）", async () => {
     const session = newSession();
     await postLogs(

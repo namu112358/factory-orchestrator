@@ -142,6 +142,51 @@ describe("POST /github", () => {
     expect(row).toEqual({ pr: 12, check_name: "check", check_conclusion: "failure" });
   });
 
+  it("番にも事実にもならず、捨てた理由も無い出来事（チェックの途中経過・check_suite・コメント）は書かない（Issue #271）", async () => {
+    const pr = {
+      number: 14,
+      head: { ref: "claude/issue-106-x", repo: { id: 1 } },
+      base: { repo: { id: 1 } },
+    };
+    const skipped = [
+      [
+        "check_run",
+        { action: "created", check_run: { id: 901, name: "check", pull_requests: [pr] } },
+      ],
+      [
+        "check_run",
+        { action: "in_progress", check_run: { id: 901, name: "check", pull_requests: [pr] } },
+      ],
+      ["check_suite", { action: "completed", check_suite: { id: 902, head_sha: "abc" } }],
+      ["issue_comment", { action: "created", issue: { number: 106 }, comment: { body: "x" } }],
+    ] as const;
+    for (const [event, payload] of skipped) {
+      const delivery = newDelivery();
+      const response = await postGithub(event, payload, { delivery });
+      expect(response.status, event).toBe(200);
+      expect(await response.json(), event).toEqual({ stored: false, skipped: true });
+      expect(await countEvents(delivery), `${event} は書かない`).toBe(0);
+    }
+
+    // 番の出来事にならなくても、事実（終わったチェック）は書く（queries/rebuild-check-results.sql が読む）
+    const delivery = newDelivery();
+    await postGithub(
+      "check_run",
+      {
+        action: "completed",
+        check_run: {
+          id: 903,
+          name: "lint",
+          conclusion: "success",
+          head_sha: "abc",
+          pull_requests: [pr],
+        },
+      },
+      { delivery },
+    );
+    expect(await countEvents(delivery), "終わったチェックは書く").toBe(1);
+  });
+
   it("署名が合わなければ 401 で、何も入れない", async () => {
     const delivery = newDelivery();
     const response = await postGithub("issues", labeledIssue(102), {
@@ -195,7 +240,7 @@ describe("POST /github", () => {
       "pull_request_review",
       {
         action: "submitted",
-        review: { state: "changes_requested", body: SECRET_TEXT },
+        review: { id: 7001, state: "changes_requested", body: SECRET_TEXT },
         pull_request: { number: 13, title: SECRET_TEXT, body: SECRET_TEXT, head: { ref: "x" } },
         sender: { login: "reviewer" },
       },
@@ -206,7 +251,10 @@ describe("POST /github", () => {
       const { results } = await env.DB.prepare(`SELECT * FROM ${table}`).all();
       expect(JSON.stringify(results), `${table} に本文が無い`).not.toContain("ZQX81");
     }
-    expect(await countEvents(deliveries[1]), "コメントの出来事も 1 行ある").toBe(1);
+    expect(
+      await countEvents(deliveries[1]),
+      "コメントの出来事は、番にも事実にもならないので書かない（Issue #271）",
+    ).toBe(0);
     const review = await env.DB.prepare(
       "SELECT pr, review_state FROM github_events WHERE delivery_id = ?",
     )

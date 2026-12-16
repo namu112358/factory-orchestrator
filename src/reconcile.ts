@@ -1,3 +1,4 @@
+import type { RowidSnapshot } from "./core/d1-writes.ts";
 import { parseIssues, reconcileWindow, type IssueView } from "./core/reconcile.ts";
 import { issueMetas, type IssueMeta } from "./core/slack.ts";
 import { DIRECTOR_NAME } from "./director.ts";
@@ -180,7 +181,9 @@ export async function runReconcile(
 
 /**
  * 1 回の突き合わせ（と渡し直し）の記録を D1 の reconcile_runs に書く。前の決まりの列（prs・fixes・records）は書かない
- * （prs は NULL、fixes・records は 0。reconcile_fixes にも書かない。列と表は残す）
+ * （prs は NULL、fixes・records は 0。reconcile_fixes にも書かない。列と表は残す）。
+ * rowids: 突き合わせの始めに読んだ表ごとの rowid の最大（1 日の書き込みの見積もりの目印。Issue #271。src/d1-usage.ts。
+ * 読めなければ null）
  */
 export async function recordReconcile(
   env: Env,
@@ -188,6 +191,7 @@ export async function recordReconcile(
   startedAt: number,
   result: ReconcileResult,
   forward: ForwardResult,
+  rowids: RowidSnapshot | null = null,
 ): Promise<string> {
   const window = reconcileWindow(scheduledTime);
   const runId = crypto.randomUUID();
@@ -195,8 +199,8 @@ export async function recordReconcile(
   await env.DB.prepare(
     `INSERT INTO reconcile_runs
          (id, window_at, started_at, finished_at, status, detail, api_calls, issues, prs,
-          fixes, records, forwarded, forward_failed, forward_skipped, repository)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 0, ?, ?, ?, ?)`,
+          fixes, records, forwarded, forward_failed, forward_skipped, repository, d1_rowids)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 0, ?, ?, ?, ?, ?)`,
   )
     .bind(
       runId,
@@ -211,6 +215,7 @@ export async function recordReconcile(
       forward.failed,
       forward.skipped,
       repositoryOf(env),
+      rowids === null ? null : JSON.stringify(rowids),
     )
     .run();
   return runId;

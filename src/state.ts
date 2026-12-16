@@ -1,3 +1,4 @@
+import { d1UsageSafely } from "./d1-usage.ts";
 import { DIRECTOR_NAME } from "./director.ts";
 import { checkKey } from "./ingest.ts";
 import { rejectJson } from "./rejection.ts";
@@ -15,6 +16,8 @@ import { rejectJson } from "./rejection.ts";
  * （Issue #201。過ぎた口は出さない。口の URL・起動の ID・トークンは出さない）。
  * plan の各行の fireWait: 上限で起動を待っている間だけ、受け直す時刻（until）と待たせた口（port。決まらなければ null）。
  * 起動中の借り・待っていないときは null（Issue #201）。読むだけで、指揮には書き込まない。
+ * d1Writes: 今日（UTC）D1 に書いた行の見積もりと、1 日の上限（D1_DAILY_WRITE_LIMIT。既定 10 万行）に対する割合
+ * （Issue #271。src/d1-usage.ts・docs/d1-writes.md。行を入れた分だけで、書き換えた分は入らない。読めなければ null）。
  */
 export async function handleState(request: Request, env: Env): Promise<Response> {
   const auth = request.headers.get("authorization");
@@ -33,5 +36,6 @@ export async function handleState(request: Request, env: Env): Promise<Response>
     ports: limits.ports,
     firePorts: await director.firePorts(),
     d1: await director.d1Status(),
+    d1Writes: await d1UsageSafely(env, Date.now()),
   });
 }

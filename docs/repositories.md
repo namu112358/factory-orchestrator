@@ -136,4 +136,5 @@ npx wrangler deploy -c wrangler.second.local.jsonc
 ## 問い合わせで絞る・分ける（`queries/`）
 
 - 1 行が Issue・回・PR などの問い合わせ（`approval-waits`・`ignored-events`・`otel-*`・`plan-durations-by-issue`・`rejections`・`rebuild-*`・`review-fix-by-issue`（#199））は、出す列の頭に `repository` を足し、リポジトリごとに分けて出します。1 つのリポジトリだけを見るときは、`SELECT * FROM (問い合わせ) WHERE repository = 'owner/name'` で絞ります。
+- D1 の書き込みの量（`d1-writes-by-day`・`otel-events-by-name`・`GET /state` の `d1Writes`。#271。[d1-writes.md](d1-writes.md)）は、リポジトリで分けず、D1 全体で数えます（1 日の書き込みの上限を、リポジトリをまたいで共有するため）。`otel-events-by-name` は `otel-*` の中で、これだけが `repository` の列を出しません。
 - 全体を 1 つの数にまとめる問い合わせ（`double-launch`・`empty-launch-ratio`・`inbox-backlog`・`phase-durations`・`phase-durations-by-task`・`plan-durations-by-phase`・`ready-to-launch`・`stop-reasons`）は、頭の `scope` の `'*'` を `'owner/name'` に替えると、そのリポジトリだけに絞ります（`'*'` のままなら全部）。Issue をまたいで数えるときも、Issue はリポジトリと組で数えます（別のリポジトリの同じ番号を 1 つにしない）。`phase-durations*`・`plan-durations-by-phase` は、いちばん長かった Issue のリポジトリ（`max_repository`）も出します。
