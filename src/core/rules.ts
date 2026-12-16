@@ -102,6 +102,15 @@ export const PULLFROG_APP_SLUG = "pullfrog";
  */
 export const ROUTINE_PR_AUTHOR = "namu112358";
 
+/**
+ * マージの列のチェックの名前（Mergify が PR の頭の commit に付ける。Issue #270）と、「列のテストで落ちて外れた」と読む題
+ * （チェックの `output.title` の頭）。どちらも既定で、環境変数 MERGE_QUEUE_CHECK・MERGE_QUEUE_FAILED_TITLES で替えられる
+ * （core/naming.ts。docs/naming.md）。待っているだけ（「Waiting for queue conditions to match」）・人が外した
+ * （「Dequeued — pull request dequeued」）・条件が外れた（「Dequeued — queue conditions no longer match」）は、落ちたと読まない
+ */
+export const MERGE_QUEUE_CHECK = "Mergify Merge Queue";
+export const MERGE_QUEUE_FAILED_TITLES: readonly string[] = ["Dequeued — checks failed"];
+
 /** Pullfrog のレビューの書き手の login。この書き手の「変更を求める」レビューは、書き込みの権限の有無にかかわらず数える */
 export const PULLFROG_REVIEWER = "pullfrog[bot]";
 

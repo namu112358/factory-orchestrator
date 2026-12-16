@@ -88,6 +88,8 @@ export type Delivery = {
   /** Issue の出来事の人（回の持ち主を決める。Issue #125。core/person.ts） */
   people?: People;
   pull?: PrFact;
+  /** 土台のブランチが進んだ（Issue #270）。開いた PR のある Issue を見直す */
+  baseMoved?: true;
   receivedAt?: number;
 };
 
@@ -627,7 +629,9 @@ export class Director extends DurableObject<Env> {
       if (event !== null && delivery.people) {
         this.notePeople(delivery.issue, delivery.people, event.at);
       }
-      if (issue <= 0) return { duplicate: false, accepted: false };
+      // 土台が進んだら、開いた PR のある Issue（レビュー待ち・Approve 待ち）を、まとめて見直す（Issue #270）
+      const moved = delivery.baseMoved === true ? this.planner.baseMoved(now) : 0;
+      if (issue <= 0) return { duplicate: false, accepted: moved > 0 };
       // 見直しが読まないチェック（Pullfrog の実行そのもの・ほかの App のチェック）の終わりでは、見直さない（Issue #155）
       const pull = delivery.pull;
       if (pull?.kind === "check" && !readsCheck(pull, namingOf(this.env))) {

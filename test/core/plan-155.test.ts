@@ -43,6 +43,7 @@ const merged = (): ObservedPull => ({
   review: { state: "success", completedAt: T0 + HOUR },
   changesRequestedAt: null,
   conflict: false,
+  queueFailed: false,
 });
 
 const run = (o: Partial<RunRow> & Pick<RunRow, "run" | "job">): RunRow => ({

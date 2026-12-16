@@ -4,7 +4,14 @@
  * 本文・題・コメントの文は読まない。
  */
 import { isOwnPull } from "./github.ts";
-import { DEFAULT_NAMING, isCiCheck, matchBranch, type Naming } from "./naming.ts";
+import {
+  DEFAULT_NAMING,
+  isCiCheck,
+  isQueueCheck,
+  isQueueFailedTitle,
+  matchBranch,
+  type Naming,
+} from "./naming.ts";
 import {
   PULLFROG_CHECK_NAME,
   PULLFROG_APP_SLUG,
@@ -43,7 +50,9 @@ export type FieldValues = Readonly<Record<string, string | number | null>>;
  * （無ければ null。後の Approve で消えたものも数えない）。
  * closedAt: 閉じた・マージされた時刻（開いていれば null）。
  * conflict: 土台と衝突している（PR の `mergeable` が false か `mergeable_state` が dirty。Issue #237）。GitHub が計算中
- * （`mergeable` が null・`mergeable_state` が unknown）・読まなかったときは false（衝突していないものとして扱い、次の見直しで読み直す）
+ * （`mergeable` が null・`mergeable_state` が unknown）・読まなかったときは false（衝突していないものとして扱い、次の見直しで読み直す）。
+ * queueFailed: マージの列のチェック（naming.ts の queueCheck）が、頭の commit で「列のテストで落ちて外れた」を示している
+ * （題が queueFailedTitles のどれかで始まる。Issue #270）。列のチェックが無い・待っている・ほかの理由で外れたときは false
  */
 export type ObservedPull = {
   number: number;
@@ -55,6 +64,7 @@ export type ObservedPull = {
   review: Check;
   changesRequestedAt: number | null;
   conflict: boolean;
+  queueFailed: boolean;
 };
 
 /**
@@ -149,7 +159,10 @@ export function readIssue(json: unknown): Omit<Observed, "pull"> | null {
 }
 
 /** PR の一覧の 1 行（チェックとレビューは別に読む） */
-export type PullRow = Omit<ObservedPull, "ci" | "review" | "changesRequestedAt" | "conflict">;
+export type PullRow = Omit<
+  ObservedPull,
+  "ci" | "review" | "changesRequestedAt" | "conflict" | "queueFailed"
+>;
 
 /**
  * `GET /repos/{owner}/{repo}/pulls?state=all` の答えから、Issue のブランチ（設定の形。naming.ts）の PR を選ぶ。
@@ -225,24 +238,31 @@ const isReviewCheck = (name: unknown, appSlug: string | null): boolean =>
 /**
  * 終わったチェックの出来事が、見直しの答えを変えうるか（Issue #155）。readChecks が読むチェック（CI のまとめの名前と、
  * Pullfrog の App が付けた合否）だけが変えうる。ほかのチェック（Pullfrog の実行そのもの・ほかの App のチェック）は、
- * 届いても見直さない（GitHub を読まない）
+ * 届いても見直さない（GitHub を読まない）。
+ * マージの列のチェック（Issue #270）は、題が「列のテストで落ちて外れた」を示すときだけ見直す（列が動くたびに題が変わるので、
+ * 待っている間の出来事では読まない）。題の無い事実（題を残す前の受け箱の行）は、見直す
  */
 export function readsCheck(
-  check: { name: string; appSlug: string | null },
+  check: { name: string; appSlug: string | null; title?: string | null },
   naming: Naming = DEFAULT_NAMING,
 ): boolean {
+  if (isQueueCheck(check.name, naming)) {
+    return check.title === undefined || isQueueFailedTitle(check.title, naming);
+  }
   return isCiCheck(check.name, naming) || isReviewCheck(check.name, check.appSlug);
 }
 
 /**
  * `GET /repos/{owner}/{repo}/commits/{sha}/check-runs` の答えから、CI のまとめ（設定の名前のチェック）と Pullfrog の合否
  * （名前が pullfrog-approval で、Pullfrog の App が付けたもの）を読む。同じ名前のチェックが何度も流れたら、いちばん新しく
- * 始まったものだけを読む（流し直しで前の結果を上書きする）
+ * 始まったものだけを読む（流し直しで前の結果を上書きする）。
+ * 同じ答えから、マージの列のチェック（設定の名前。Issue #270）の題も読む（読む回数は増やさない）。いちばん新しく始まった列の
+ * チェックの `output.title` が、落ちたと読む題で始まれば queueFailed。列のチェックが無ければ false
  */
 export function readChecks(
   json: unknown,
   naming: Naming = DEFAULT_NAMING,
-): { ci: Check; review: Check } {
+): { ci: Check; review: Check; queueFailed: boolean } {
   const runs = list(obj(json)?.["check_runs"]).flatMap((r) => {
     const o = obj(r);
     return o === null ? [] : [o];
@@ -259,7 +279,10 @@ export function readChecks(
   };
   const ci = latest(runs.filter((r) => isCiCheck(r["name"], naming)));
   const review = latest(runs.filter((r) => isReviewCheck(r["name"], str(obj(r["app"])?.["slug"]))));
-  return { ci: combine(ci), review: combine(review) };
+  const queue = latest(runs.filter((r) => isQueueCheck(r["name"], naming)))[0];
+  const queueFailed =
+    queue !== undefined && isQueueFailedTitle(obj(queue["output"])?.["title"], naming);
+  return { ci: combine(ci), review: combine(review), queueFailed };
 }
 
 /**
@@ -332,10 +355,12 @@ export function readConflict(json: unknown, headSha: string): boolean {
  * - 頭の commit に CI のチェックが 1 つも無い（土台と衝突した PR では GitHub Actions が CI を起動しないので、読まなければ
  *   レビュー待ちのまま止まる）。Pullfrog の合否は、通った・まだ・無いのどれでもよい
  * 失敗が分かっている（CI か Pullfrog が落ちた・取り消し・承認待ち・変更を求めるレビュー）ときと、CI が流れている途中
- * （まだ）のときは読まない（読む回数を増やさない。CI が流れていれば、その頭では衝突していなかった）
+ * （まだ）のときは読まない（読む回数を増やさない。CI が流れていれば、その頭では衝突していなかった）。
+ * マージの列のテストで落ちて外れた（queueFailed。Issue #270）ときも、直しが要ると分かっているので読まない
  */
 export function needsConflictRead(pull: ObservedPull | null): pull is ObservedPull {
   if (pull === null || pull.state !== "open" || pull.changesRequestedAt !== null) return false;
+  if (pull.queueFailed) return false;
   if (pull.ci.state === "success") return pull.review.state === "success";
   return pull.ci.state === "none" && ["none", "pending", "success"].includes(pull.review.state);
 }
@@ -355,7 +380,7 @@ export type Reads = {
 /**
  * 読んだ答えを、Issue の今の姿にまとめる（observe）。Issue が読めなければ null。
  * 開いた PR の頭の commit のチェックとレビューは、読んだときだけ入れる（読まなければ none・null）。
- * 土台との衝突は、PR 1 つの答えを読んだときだけ入れる（読まなければ false）。
+ * 土台との衝突は、PR 1 つの答えを読んだときだけ入れる（読まなければ false）。列のチェックの落ちは、チェックの答えから読む（読まなければ false）。
  * 閉じた・マージされた PR のチェックとレビューは読まない（決めるのに使わない）
  */
 export function observe(reads: Reads, naming: Naming = DEFAULT_NAMING): Observed | null {
@@ -365,7 +390,9 @@ export function observe(reads: Reads, naming: Naming = DEFAULT_NAMING): Observed
   if (row === null) return { ...issue, pull: null };
   const none: Check = { state: "none", completedAt: null };
   const checks =
-    reads.checks === undefined ? { ci: none, review: none } : readChecks(reads.checks, naming);
+    reads.checks === undefined
+      ? { ci: none, review: none, queueFailed: false }
+      : readChecks(reads.checks, naming);
   const changesRequestedAt =
     reads.reviews === undefined
       ? null
