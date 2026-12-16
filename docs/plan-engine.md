@@ -72,6 +72,25 @@
 
 1 時間に GitHub を読む回数に上限 `PLAN_READS_PER_HOUR`（既定 1,200）を置きます。超えたら、急がない見直し（毎時の突き合わせ）を次の時間帯に回します。急ぐ見直し（人の操作・PR の出来事・`/claim`・`/done`・期限）は先に流し、上限の 2 倍（既定で 2,400）で同じく回します。読み取りのトークンは今の仕組み（毎時の突き合わせ・書き手の権限）と分け合うので（1 時間 5,000 回）、合わせて超えない値にします。
 
+### 盤面（`GET /board`。Issue #172）
+
+係が今、どの Issue をどの状態と見ているかを、1 枚の HTML の表で返します（`src/board.ts`。並べ替え・数え・組み立ては `src/core/board.ts`）。読むだけで、盤面から何かを変える操作はありません。
+
+- 鍵: `GET /state` と同じ読むだけの鍵（`STATE_READ_KEY`）を、`Authorization: Bearer <鍵>` のヘッダーだけで受けます。クエリ（`?key=`）では受けません（鍵を URL・履歴・ログに残さない）。鍵が無い・合わなければ 401 です。
+- 表の上: 枠の使われ方（人ごとに 実装の本数 / `WIP_LIMIT_PER_OWNER`・リファインメントの本数 / `WIP_LIMIT_REFINE_PER_OWNER`。`WIP_LIMIT_TOTAL` があれば全体の 本数 / 上限）と、この 1 時間の GitHub の読みの回数 / `PLAN_READS_PER_HOUR`（台帳の `plan_reads`）。本数は、作業中と、Approve 待ちでない外の番を数えます（関門の数えと同じ）。
+- 列: Issue の番号・状態（`phase` の名前と、人待ちの理由 `wait`）・仕事（`job`）・回の番号（動いている回）・持ち主（待ちは今の持ち主・ほかは回の持ち主。無ければ空）・次に見直す時刻（`nextAt`）・最後に見直した時刻（`reviewedAt`）。時刻は UTC です。
+- 並び: 作業中 → 待ち（次に見直す時刻の順）→ 外の番 → 人待ち → 終わり（最後に見直した時刻の新しい順に、直近の 20 件だけ）。
+- 作り: 文字列はすべてエスケープし、外のスクリプト・フォント・画像は読み込みません（埋め込みの CSS だけ）。`<meta http-equiv="refresh" content="30">` で 30 秒ごとに読み直します。答えには `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`・`Cache-Control: no-store`・`Referrer-Policy: no-referrer` を付けます。鍵・合言葉・起動の口の値は HTML に入れません。
+- 決め方が `plan` でないときは、200 で決め方の名前と「`plan` のときだけ表が出る」旨だけを返します（今の決まりの番は出しません。`GET /state` で見ます）。
+
+ブラウザでの見方の例（ヘッダーを付けるブラウザ拡張を使うか、保存して開く）:
+
+```bash
+curl -H "Authorization: Bearer $STATE_READ_KEY" https://<worker>/board > board.html
+```
+
+保存したファイルは自動では読み直されないので（`refresh` は保存したファイルを開き直すだけ）、新しい姿は、もう一度保存して見ます。
+
 ## 台帳（指揮の SQLite）
 
 `plan` が読む台帳（`src/core/plan.ts` の `Ledger`）を、そのまま表にしています（`src/director-plan.ts` の `init`）。
