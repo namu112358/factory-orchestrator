@@ -3,8 +3,9 @@
 // マイグレーションの前の行が当てた後も読め、埋める問い合わせで埋まることを確かめる。リポジトリの名前は作り物。
 import { applyD1Migrations, createMessageBatch } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
+import split from "../../migrations-next/0026_repository_split.sql?raw";
 import backfill from "../../queries/backfill-repository.sql?raw";
 import rebuildRuns from "../../queries/rebuild-runs.sql?raw";
 import { pullStatement, runStatement } from "../../src/director.ts";
@@ -39,7 +40,12 @@ const statements = (sql: string) =>
     .map((s) => s.trim())
     .filter((s) => s.length > 0);
 
-describe("2 つのリポジトリの記録（同じ D1）", () => {
+describe("2 つのリポジトリの記録（同じ D1・0026 を当てた後）", () => {
+  // 2 つめのリポジトリを配る前に、移る間の一意の索引を消す（migrations-next/0026_repository_split.sql）
+  beforeEach(async () => {
+    await env.DB.batch(statements(split).map((s) => env.DB.prepare(s)));
+  });
+
   it("同じ Issue・回・PR・配送の ID・知らせの ID・分の記録が、リポジトリごとに別の行で入り、相手の行を書き換えない", async () => {
     const issue = 4101;
     const pr = 4111;
@@ -212,7 +218,7 @@ describe("2 つのリポジトリの記録（同じ D1）", () => {
 });
 
 describe("マイグレーション 0025 の前の行", () => {
-  it("当てた後も読め（リポジトリは ''）、ビューと作り直しの問い合わせが通り、埋める問い合わせで今のリポジトリになる", async () => {
+  it("当てた後も読め（リポジトリは ''）、前の版の書き込みも通り、埋める問い合わせで今のリポジトリになり、0026 の後に別のリポジトリが入る", async () => {
     const db = env.MIGRATION_DB;
     await applyD1Migrations(
       db,
@@ -313,10 +319,80 @@ describe("マイグレーション 0025 の前の行", () => {
       { repository: "", issue: 51, run: 1 },
     ]);
 
+    // 移る間（0025 の後・前の Worker が残る間）: 前の版の Worker の、前の鍵の ON CONFLICT の書き込みが通る
+    //（受け箱・回・PR・PR の版・Slack の知らせ・断ったリクエスト。前の版の src/ と同じ文）
+    const old = [
+      db
+        .prepare(
+          `INSERT INTO director_inbox (delivery_id, issue, event, change, people, pull, received_at)
+         VALUES ('d-51', 51, 'null', NULL, NULL, NULL, ?)
+         ON CONFLICT (delivery_id) DO NOTHING
+         RETURNING delivery_id`,
+        )
+        .bind(T),
+      db
+        .prepare(
+          `INSERT INTO director_inbox (delivery_id, issue, event, change, people, pull, received_at)
+         VALUES ('d-52', 52, 'null', NULL, NULL, NULL, ?)
+         ON CONFLICT (delivery_id) DO NOTHING
+         RETURNING delivery_id`,
+        )
+        .bind(T),
+      db
+        .prepare(
+          `INSERT INTO runs (issue, run, job, claimed_at) VALUES (51, 1, 'fix', ?)
+         ON CONFLICT (issue, run) DO UPDATE SET
+           job = COALESCE(runs.job, excluded.job),
+           claimed_at = COALESCE(runs.claimed_at, excluded.claimed_at)`,
+        )
+        .bind(T + 1),
+      db
+        .prepare(
+          `INSERT INTO pull_requests (pr, issue, author, updated_at) VALUES (61, 51, 'maker', ?)
+         ON CONFLICT (pr) DO UPDATE SET updated_at = excluded.updated_at`,
+        )
+        .bind(T + 2),
+      db
+        .prepare(
+          `INSERT INTO pr_revisions (pr, sha, seq, issue, run, additions, first_seen_at)
+         VALUES (61, 'b', 1, 51, 1, 7, ?)
+         ON CONFLICT (pr, sha) DO UPDATE SET additions = COALESCE(excluded.additions, pr_revisions.additions)`,
+        )
+        .bind(T),
+      db
+        .prepare(
+          `INSERT INTO slack_notices (id, kind, issue, reason, result, detail, at)
+         VALUES ('n-51', 'dm', 51, 'help', 'skipped', 'not-live', ?)
+         ON CONFLICT (id) DO NOTHING`,
+        )
+        .bind(T),
+      db
+        .prepare(
+          `INSERT INTO rejected_requests
+           (minute, port, method, status, reason, key_kind, count, first_at, last_at)
+         VALUES (?, 'claim', 'POST', 401, 'bad-key', 'bearer', 1, ?, ?)
+         ON CONFLICT (minute, port, method, status, reason, key_kind) DO UPDATE SET
+           count = count + 1, first_at = MIN(first_at, excluded.first_at), last_at = MAX(last_at, excluded.last_at)`,
+        )
+        .bind(T, T, T),
+    ];
+    const written = await db.batch(old);
+    expect(written[0].results, "同じ配送の ID は入れない").toEqual([]);
+    expect(written[1].results).toEqual([{ delivery_id: "d-52" }]);
+    expect(await rows(db, "SELECT job, claimed_at FROM runs")).toEqual([
+      { job: "implement", claimed_at: T + 1 },
+    ]);
+    expect(await rows(db, "SELECT updated_at FROM pull_requests")).toEqual([{ updated_at: T + 2 }]);
+    expect(await rows(db, "SELECT additions FROM pr_revisions")).toEqual([{ additions: 7 }]);
+    expect(await rows(db, "SELECT COUNT(*) AS n FROM slack_notices")).toEqual([{ n: 1 }]);
+    expect(await rows(db, "SELECT count FROM rejected_requests")).toEqual([{ count: 4 }]);
+
     // 埋める: '' の行だけを今のリポジトリにする。2 度流しても同じ
     const fill = statements(backfill.replaceAll("__REPOSITORY__", A)).map((s) => db.prepare(s));
     await db.batch(fill);
     await db.batch(fill);
+    // 新しい版の Worker も、移る間の D1 に書ける（自分のリポジトリの行を書き直す）
+    await runStatement(db, A, { issue: 51, run: 1, endedAt: T + 3, endKind: "expired" }).run();
     for (const table of [
       "runs",
       "routine_claims",
@@ -331,7 +407,11 @@ describe("マイグレーション 0025 の前の行", () => {
         { repository: A },
       ]);
     }
-    // 埋めた後に、別のリポジトリの同じ番号の行が入る
+    // 0026 の前は、移る間の一意の索引が、別のリポジトリの同じ番号を断る。0026 を当てた後は入る
+    await expect(
+      runStatement(db, B, { issue: 51, run: 1, job: "fix", requestedAt: T + 5 }).run(),
+    ).rejects.toThrow(/UNIQUE/);
+    await db.batch(statements(split).map((s) => db.prepare(s)));
     await runStatement(db, B, { issue: 51, run: 1, job: "fix", requestedAt: T + 5 }).run();
     expect(await rows(db, "SELECT repository, job FROM runs ORDER BY repository")).toEqual([
       { repository: A, job: "implement" },

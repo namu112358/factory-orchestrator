@@ -1,17 +1,22 @@
 -- 今ある行のリポジトリの列を、今の GITHUB_REPOSITORY の値で埋める（Issue #135。docs/repositories.md）
 --
 -- 使い方:
---   migrations/0025_repository.sql を当てた直後に、1 度だけ流す。__REPOSITORY__ を、今の Worker の設定 GITHUB_REPOSITORY の値
---   （owner/name）に置き換えてから流す（実物の名前をリポジトリに書かないため、ここは仮の文字のまま）。
+--   migrations/0025_repository.sql を当てた直後と、新しい Worker を配った直後の 2 度流す（2 度めは、その間に前の Worker が書いた
+--   '' の行を埋める）。__REPOSITORY__ を、配る Worker の設定 GITHUB_REPOSITORY の値（owner/name）に置き換えてから流す
+--   （実物の名前をリポジトリに書かないため、ここは仮の文字のまま）。値は、配る設定のファイルから写し、手で打たない
+--   （1 字でも違うと、新しい Worker の行と別のリポジトリになる）。
+--     grep '"GITHUB_REPOSITORY"' wrangler.jsonc
 --     sed 's#__REPOSITORY__#owner/name#g' queries/backfill-repository.sql > /tmp/backfill.sql
+--     grep -c "__REPOSITORY__" /tmp/backfill.sql   # 0 であること
 --     npx wrangler d1 execute routines-metrics --remote --file /tmp/backfill.sql
---   2 つめのリポジトリの Worker を配る前に流す（それより後だと、2 つめのリポジトリの行と見分けられない）。
+--   流した後に queries/repository-values.sql で、どの表も値が 1 つだけ（'' が無く、新しい Worker の行と同じ値）なのを確かめる。
+--   2 つめのリポジトリの Worker を配る前に済ませる（それより後だと、2 つめのリポジトリの行と見分けられない）。
 --
 -- 前提:
 --   1. 埋めるのは、リポジトリの列が既定の値（''）の行だけ。もう埋まった行には触らない（2 度流しても同じ）。
 --   2. 0025 の前の行は、どれも 1 つめのリポジトリの行（D1 を共有する前なので）。
 --   3. 主キーにリポジトリを含む表（runs・pull_requests・pr_revisions・director_inbox・slack_notices・rejected_requests）も、
---      '' の行を書き換えるだけなので、ぶつからない（同じ鍵の行が、もう埋まった値で無い限り。0025 の直後なら無い）。
+--      ぶつからない。0026 を当てるまでは、前の鍵の一意の索引（*_single）があるので、同じ前の鍵の '' の行と埋まった行は並ばない。
 UPDATE github_events SET repository = '__REPOSITORY__' WHERE repository = '';
 UPDATE session_signals SET repository = '__REPOSITORY__' WHERE repository = '';
 UPDATE tasks SET repository = '__REPOSITORY__' WHERE repository = '';

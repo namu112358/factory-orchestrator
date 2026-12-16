@@ -102,7 +102,8 @@ function sessionStatement(env: Env, sessionId: string): D1PreparedStatement {
      GROUP BY e.session_id
      ON CONFLICT (session_id) DO UPDATE SET
        issue = excluded.issue, run = excluded.run, ccr_session_id = excluded.ccr_session_id,
-       model = excluded.model, first_at = excluded.first_at, last_at = excluded.last_at`,
+       model = excluded.model, first_at = excluded.first_at, last_at = excluded.last_at,
+       repository = excluded.repository`,
   ).bind(repositoryOf(env), sessionId);
 }
 

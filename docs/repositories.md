@@ -29,25 +29,50 @@
 
 ### 今ある行の扱い
 
-足した列の既定の値は空文字（`''`）です。実物のリポジトリの名前をマイグレーションに書かないため、マイグレーションでは埋めません。当てた直後に、`queries/backfill-repository.sql` を、今の `GITHUB_REPOSITORY` の値に置き換えて流します。
+足した列の既定の値は空文字（`''`）です。実物のリポジトリの名前をマイグレーションに書かないため、マイグレーションでは埋めません。`queries/backfill-repository.sql` を、配る Worker の `GITHUB_REPOSITORY` の値に置き換えて、当てた直後と配った直後の 2 度流します（下の「当てる順」）。
 
-```bash
-sed 's#__REPOSITORY__#owner/name#g' queries/backfill-repository.sql > /tmp/backfill.sql
-npx wrangler d1 execute routines-metrics --remote --file /tmp/backfill.sql
-```
-
-- 埋めるのは `''` の行だけです。2 度流しても同じです。
-- 埋める前でも、行は読めます（列が `''` なだけ）。ただし、Worker は自分のリポジトリの値で受け箱を絞るので、埋める前に残っていた渡し待ちの出来事は、埋めるまで指揮に渡りません。
+- 埋めるのは `''` の行だけです。何度流しても同じです。
+- 埋める前でも、行は読めます（列が `''` なだけ）。ただし、新しい Worker は自分のリポジトリの値で受け箱を絞るので、埋める前に残っていた渡し待ちの出来事は、埋めるまで指揮に渡りません。
 - 2 つめのリポジトリの Worker を配る前に、必ず埋めます（後だと、どちらの行か見分けられない）。
+
+### 移る間の一意の索引（0025 の終わり）と 0026
+
+前の版の Worker は、作り直した 6 つの表に、前の鍵の `ON CONFLICT`（`delivery_id`・`(issue, run)`・`pr`・`(pr, sha)`・`id`・分と口の 6 つの列）で書きます。SQLite は、`ON CONFLICT` の鍵に合う一意の制約が無いと文ごと落とすので、主キーを変えただけだと、当ててから配り直すまでの間、受け箱と同じ batch の Webhook（`github_events`・`tasks` も一緒に消えて 500。GitHub は送り直さない）・`/signal`・OTLP の記録・突き合わせ・Slack の知らせ・断ったリクエスト・指揮の記録の書き込みが落ちます。
+
+そこで 0025 の終わりに、前の鍵の一意の索引（`*_single`）を足しました。1 つのリポジトリの間は、前の版と新しい版のどちらの Worker も書けます（テストで、前の版の文が通ることと、前の版の `src/` を 0025 の D1 で流して `ON CONFLICT` の誤りが 0 件になることを確かめました）。
+
+この索引は、別のリポジトリの同じ番号を断るので、2 つめのリポジトリと両立しません。消すのが `migrations-next/0026_repository_split.sql` です。`migrations/` に置くと `wrangler d1 migrations apply` が 0025 と一緒に当ててしまうので、別の場所に置いています。2 つめのリポジトリを配る前に、`migrations/` へ移す PR を作って当てます。
+
+0026 を当てるまでの間、前の版の Worker が配った後に `''` で作った行と同じ鍵の行を、新しい版の Worker が書くと、一意の索引で断られます（`''` と自分のリポジトリは別の主キーなので）。配った直後に埋める問い合わせをもう 1 度流すのは、これを短くするためでもあります。
 
 ### 当てる順
 
-1. `npx wrangler d1 migrations apply routines-metrics --remote` で `0025_repository.sql` を当てます。
-2. 続けて、上の `queries/backfill-repository.sql` を流します。
-3. その後すぐに、今の Worker を配ります。
-4. 配った直後に、`queries/backfill-repository.sql` をもう 1 度流します。当てた後・配る前の間に前の Worker が、列を足しただけの表（`otel_*`・`sessions`・`session_signals`・`github_events`・`tasks` など）に書いた行は、リポジトリが `''` のままなので、それを埋めます（埋めるのは `''` の行だけなので、2 度流しても安全です）。
+1. **当てる前の確かめ**: `queries/repository-precheck.sql` を流し、どの列も 0 なのを確かめます。0025 で受け箱の `delivery_id` と Slack の知らせの `id` が NOT NULL の主キーになるので、NULL の行・重なる行があると写しで落ちます。0 でなければ当てずに、その行を調べます。
+   ```bash
+   npx wrangler d1 execute routines-metrics --remote --file queries/repository-precheck.sql
+   ```
+2. **埋める値の確かめ**: 埋める値を、配る設定のファイルの `GITHUB_REPOSITORY` から写します（手で打たない）。1 字でも違うと、新しい Worker の行と別のリポジトリになります。
+   ```bash
+   grep '"GITHUB_REPOSITORY"' wrangler.jsonc
+   sed 's#__REPOSITORY__#owner/name#g' queries/backfill-repository.sql > /tmp/backfill.sql
+   grep -c "__REPOSITORY__" /tmp/backfill.sql   # 0 であること
+   ```
+3. `npx wrangler d1 migrations apply routines-metrics --remote` で `0025_repository.sql` を当てます。
+4. 続けて、`npx wrangler d1 execute routines-metrics --remote --file /tmp/backfill.sql` で埋めます。
+5. その後すぐに、新しい版の Worker を配ります。
+6. 配った直後に、`/tmp/backfill.sql` をもう 1 度流します。3 から 5 の間に前の版の Worker が書いた行（列を足しただけの表の `otel_*`・`sessions`・`session_signals`・`github_events`・`tasks` などと、作り直した表）は `''` のままなので、それを埋めます。
+7. `queries/repository-values.sql` を流し、どの表も値が 1 つだけ（`''` が無く、新しい Worker の行と同じ値）なのを確かめます。値が 2 つ並んでいたら、埋めた値が違っていたので、そのファイルの頭の手順で直します。
+8. 落ち着いたら（2 つめのリポジトリを配る前に）、`migrations-next/0026_repository_split.sql` を `migrations/` へ移して当てます。
 
-新しい Worker を、当てる前の D1 に配ると、リポジトリの列が無いので、記録の書き込みと受け口が落ちます。当てた後・配る前の間は、前の Worker の、作り直した表への書き込み（`ON CONFLICT` の形が合わない）が落ちます（受け箱に入れる GitHub の Webhook・`/signal`・回・PR・Slack の知らせ・断ったリクエストの数）。この間を短くします。指揮の記録は送り待ちに残って、配った後に書けます。plan の指揮は GitHub の今の姿を読み直すので、落ちた出来事にも追いつきます。
+新しい版の Worker を、当てる前の D1 に配ると、リポジトリの列が無いので、記録の書き込みと受け口が落ちます。必ず 3 の後に 5 です。
+
+### 0025 が途中で止まったとき
+
+D1 の `d1_migrations` の表に `0025_repository.sql` が無いのに、表の形が変わっているときは、途中で止まっています。
+
+- ビュー・索引・作り直しの途中の表（`*_next`）は `IF EXISTS`・`IF NOT EXISTS` で書いてあるので、止まった所より前は、流し直しても通ります。作り直しは、もう作り直した表から写し直しても列が合うので通ります（リポジトリの列は `''` に戻るので、後で埋めます）。
+- 列を足す文（5 節の `ALTER TABLE ... ADD COLUMN`）だけは、もうある列だと落ちます。この節は作り直しの後に置いてあります。ここで止まったら、`PRAGMA table_info(<表>)` で `repository` の列がもうある表を確かめ、その表の文を除いて、5 節から終わりまでを `wrangler d1 execute --command`（または、その部分だけのファイル）で流し、最後に `INSERT INTO d1_migrations (name) VALUES ('0025_repository.sql')` で当てた印を付けます。
+- 戻すときは、前の版の Worker のまま、作り直した表を前の形へ写し戻すより、上の手順で 0025 を終わりまで進めるほうを選びます（前の版の Worker は、移る間の一意の索引があれば、0025 の後の形でも書けるため）。
 
 ### マイグレーションを流す責任
 
