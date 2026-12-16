@@ -6,7 +6,10 @@ import { describe, it } from "node:test";
 
 import { digest, digestText, isSlackNotice, sqlUsageLine } from "../../src/core/slack.ts";
 import {
+  DIRECTOR_OPS,
   DIRECTOR_USAGE_DEFAULTS,
+  directorOpOf,
+  opsView,
   overThreshold,
   parseUsageLimits,
   usageAlerts,
@@ -161,5 +164,56 @@ describe("毎時のまとめの 1 行", () => {
     assert.ok(isSlackNotice({ ...notice, sqlUsage: usage(10, 90_000) }));
     assert.ok(!isSlackNotice({ ...notice, sqlUsage: { day: "2026-12-16" } }));
     assert.ok(!isSlackNotice({ ...notice, sqlUsage: { ...usage(10, 90_000), rowsRead: -1 } }));
+  });
+});
+
+describe("動きの分け方（Issue #309）", () => {
+  it("指揮の合図の名前を動きに分け、知らない名前（中から呼ぶメソッド）は null", () => {
+    assert.equal(directorOpOf("receive"), "signal");
+    assert.equal(directorOpOf("defer"), "signal");
+    assert.equal(directorOpOf("planSweep"), "review");
+    assert.equal(directorOpOf("alarm"), "alarm");
+    for (const name of [
+      "planSnapshot",
+      "boardSnapshot",
+      "d1Status",
+      "firePorts",
+      "fireLimits",
+      "sqlUsage",
+    ]) {
+      assert.equal(directorOpOf(name), "state", name);
+    }
+    assert.equal(directorOpOf("beginFire"), "fire");
+    assert.equal(directorOpOf("endLabel"), "label");
+    assert.equal(directorOpOf("claim"), "routine");
+    assert.equal(directorOpOf("queueStats"), "digest");
+    assert.equal(directorOpOf("reviewerPermission"), "other");
+    assert.equal(directorOpOf("flushSafely"), null);
+    assert.equal(directorOpOf("toString"), null, "Object の prototype の名前は知らない名前");
+    assert.equal(directorOpOf(""), null);
+  });
+
+  it("動きの名前は、決めた一覧の中にある", () => {
+    for (const name of ["receive", "planSweep", "alarm", "d1Status", "claim", "queueStats"]) {
+      assert.ok(DIRECTOR_OPS.includes(directorOpOf(name)!), name);
+    }
+    for (const op of ["review", "outbox", "meter", "schema", "other"] as const) {
+      assert.ok(DIRECTOR_OPS.includes(op), op);
+    }
+  });
+
+  it("動きごとに足し、0 の動きを除き、読みの多い順（同じなら書きの多い順・名前の順）に並べる", () => {
+    const view = opsView([
+      { op: "state", rowsRead: 30, rowsWritten: 0 },
+      { op: "signal", rowsRead: 10, rowsWritten: 5 },
+      { op: "state", rowsRead: 20, rowsWritten: 0 },
+      { op: "meter", rowsRead: 0, rowsWritten: 5 },
+      { op: "other", rowsRead: 0, rowsWritten: 0 },
+      { op: "alarm", rowsRead: 10, rowsWritten: 5 },
+      { op: "fire", rowsRead: 10, rowsWritten: 7 },
+    ]);
+    assert.deepEqual(Object.keys(view), ["state", "fire", "alarm", "signal", "meter"]);
+    assert.deepEqual(view.state, { rowsRead: 50, rowsWritten: 0 });
+    assert.deepEqual(opsView([]), {});
   });
 });

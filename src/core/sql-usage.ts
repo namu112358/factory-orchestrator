@@ -120,3 +120,92 @@ export function parseUsageLimits(
     problems,
   };
 }
+
+/**
+ * 指揮の読み書きの行を分ける動き（Issue #309）。
+ * - `signal`: 合図の受け取り（出来事・受け口が書けなかった記録）
+ * - `review`: 見直し（アラームの中の時刻の来た見直し・毎時の突き合わせ）
+ * - `outbox`: 送り待ちの書き戻し（アラームの中の D1 への書き込みと、すること の送り）
+ * - `alarm`: アラームのうち、見直しと書き戻しの外（次のアラームを掛けるなど）
+ * - `state`: `GET /state`・`GET /board` の読み
+ * - `fire`: 起動の始めと結果
+ * - `label`: ラベルの写しの始めと終わり・Ready の失敗
+ * - `routine`: `/claim`・`/done`・`/owner`・セッションの回
+ * - `digest`: 毎時のまとめ・人待ちの知らせの読み
+ * - `meter`: 数えそのもの（sql_usage_ops への書き込み）
+ * - `schema`: 指揮を作ったときのスキーマ作成（作り直すたび。次の合図で数える）
+ * - `other`: そのほか（名前を知らない合図）
+ */
+export const DIRECTOR_OPS = [
+  "signal",
+  "review",
+  "outbox",
+  "alarm",
+  "state",
+  "fire",
+  "label",
+  "routine",
+  "digest",
+  "meter",
+  "schema",
+  "other",
+] as const;
+export type DirectorOp = (typeof DIRECTOR_OPS)[number];
+
+/** 指揮の合図（外側のメソッドの名前）と動き。ここに無い名前は、中から呼ぶメソッド（動きを変えない） */
+const DIRECTOR_OP_OF: Readonly<Record<string, DirectorOp>> = {
+  receive: "signal",
+  defer: "signal",
+  planSweep: "review",
+  alarm: "alarm",
+  planSnapshot: "state",
+  boardSnapshot: "state",
+  d1Status: "state",
+  firePorts: "state",
+  fireLimits: "state",
+  sqlUsage: "state",
+  beginFire: "fire",
+  fireResult: "fire",
+  dropFire: "fire",
+  beginLabel: "label",
+  endLabel: "label",
+  readyFailed: "label",
+  claim: "routine",
+  finish: "routine",
+  owner: "routine",
+  sessionRun: "routine",
+  approvalEntries: "digest",
+  queueStats: "digest",
+  humanEntries: "digest",
+  isHumanEntry: "digest",
+  reviewerPermission: "other",
+  rememberPermission: "other",
+};
+
+/** 合図（外側のメソッドの名前）の動き。知らない名前は null（中から呼ぶメソッド。合図の外側なら `other` に数える） */
+export function directorOpOf(method: string): DirectorOp | null {
+  return Object.hasOwn(DIRECTOR_OP_OF, method) ? DIRECTOR_OP_OF[method] : null;
+}
+
+/** 動きごとの読み・書きの行 */
+export type OpRows = { rowsRead: number; rowsWritten: number };
+
+/**
+ * 動きごとの行を、見せる形にする。行が 0 の動きは出さない。読みの多い順（同じなら書きの多い順・名前の順）に並べた
+ * オブジェクト（JSON で順が残る）
+ */
+export function opsView(rows: readonly ({ op: string } & OpRows)[]): Record<string, OpRows> {
+  const sum = new Map<string, OpRows>();
+  for (const r of rows) {
+    const read = Math.max(0, r.rowsRead);
+    const written = Math.max(0, r.rowsWritten);
+    if (read === 0 && written === 0) continue;
+    const s = sum.get(r.op) ?? { rowsRead: 0, rowsWritten: 0 };
+    sum.set(r.op, { rowsRead: s.rowsRead + read, rowsWritten: s.rowsWritten + written });
+  }
+  const sorted = [...sum].sort(
+    ([a, x], [b, y]) =>
+      y.rowsRead - x.rowsRead || y.rowsWritten - x.rowsWritten || (a < b ? -1 : a > b ? 1 : 0),
+  );
+  return Object.fromEntries(sorted);
+}
