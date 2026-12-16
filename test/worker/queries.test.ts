@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import doubleLaunch from "../../queries/double-launch.sql?raw";
 import emptyLaunchRatio from "../../queries/empty-launch-ratio.sql?raw";
 import fireRateLimit from "../../queries/fire-rate-limit.sql?raw";
+import fireRateLimits from "../../queries/fire-rate-limits.sql?raw";
 import inboxBacklog from "../../queries/inbox-backlog.sql?raw";
 import phaseDurationsByTask from "../../queries/phase-durations-by-task.sql?raw";
 import phaseDurations from "../../queries/phase-durations.sql?raw";
@@ -572,6 +573,66 @@ describe("問い合わせ: 起動の API の上限の余裕（1 時間ごと）"
 
   it("呼んだ試みが無ければ、行を返さない", async () => {
     expect(await run(fireRateLimit)).toEqual([]);
+  });
+});
+
+describe("問い合わせ: 上限（429）で待った回数と長さ（日ごと・口ごと。Issue #201）", () => {
+  const day = Date.UTC(2026, 11, 16);
+  const attempt = (o: {
+    result: string | null;
+    at: number;
+    port: string | null;
+    retryAfter?: number | null;
+  }) =>
+    env.DB.prepare(
+      `INSERT INTO routine_fire_attempts
+         (id, issue, run, job, result, http_status, retry_after_seconds, called_at, port)
+       VALUES (?, 1, 1, 'implement', ?, ?, ?, ?, ?)`,
+    ).bind(
+      nextId(),
+      o.result,
+      o.result === "rate-limited" ? 429 : null,
+      o.retryAfter ?? null,
+      o.at,
+      o.port,
+    );
+
+  it("日ごと（UTC）・口ごとに、429 の回数と待つ長さの合計を返す。NULL の秒数は数えて合計から外し、NULL の口は 1 つにまとめる", async () => {
+    await env.DB.batch([
+      // 12-15 の最後のミリ秒（日の境目の手前）
+      attempt({ result: "rate-limited", at: day - 1, port: "default", retryAfter: 60 }),
+      // 12-16 の最初のミリ秒から
+      attempt({ result: "rate-limited", at: day, port: "default", retryAfter: 120 }),
+      attempt({ result: "rate-limited", at: day + 5 * MIN, port: "default", retryAfter: null }),
+      attempt({ result: "rate-limited", at: day + 6 * MIN, port: "default#2", retryAfter: 300 }),
+      attempt({
+        result: "rate-limited",
+        at: day + 7 * MIN,
+        port: "login:dev-a/refine#2",
+        retryAfter: 30,
+      }),
+      // 口を知らない古い行（2 つで 1 つのまとまり。秒数が全部 NULL のまとまりも作る）
+      attempt({ result: "rate-limited", at: day + 8 * MIN, port: null, retryAfter: 45 }),
+      attempt({ result: "rate-limited", at: day + 9 * MIN, port: null, retryAfter: null }),
+      attempt({ result: "rate-limited", at: day - 2, port: "default#2", retryAfter: null }),
+      // 429 でない行は数えない
+      attempt({ result: "fired", at: day + 10 * MIN, port: "default" }),
+      attempt({ result: "error", at: day + 11 * MIN, port: "default" }),
+      attempt({ result: null, at: day + 12 * MIN, port: "default" }),
+    ]);
+    expect(await run(fireRateLimits)).toEqual([
+      { day: "2026-12-16", port: "default", rate_limited: 2, wait_seconds: 120 },
+      { day: "2026-12-16", port: "default#2", rate_limited: 1, wait_seconds: 300 },
+      { day: "2026-12-16", port: "login:dev-a/refine#2", rate_limited: 1, wait_seconds: 30 },
+      { day: "2026-12-16", port: null, rate_limited: 2, wait_seconds: 45 },
+      { day: "2026-12-15", port: "default", rate_limited: 1, wait_seconds: 60 },
+      { day: "2026-12-15", port: "default#2", rate_limited: 1, wait_seconds: null },
+    ]);
+  });
+
+  it("429 を受けた行が無ければ、行を返さない", async () => {
+    await env.DB.batch([attempt({ result: "fired", at: day, port: "default" })]);
+    expect(await run(fireRateLimits)).toEqual([]);
   });
 });
 

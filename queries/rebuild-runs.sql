@@ -10,7 +10,7 @@
 -- 前提（指揮の決め方は src/director.ts の runStatements と src/core/runs.ts の runEnd）:
 --   1. 回の行は、次のどれかがある回: 起動の依頼（director_actions の fire。影の間のものも）・起動した試み
 --      （routine_fire_attempts の fired）・取れた /claim（routine_claims の claimed = 1）・受けた /done（routine_dones の accepted）・
---      回の終わりになる番の移り（下の 5）。
+--      回の終わりになる番の移り（下の 5）・plan の終わり（下の 8）。
 --   2. job は、いちばん先の起動の依頼の仕事。無ければ起動した試みの仕事、無ければ取れた /claim の仕事。
 --   3. requested_at は、いちばん先の起動の依頼を決めた時刻（processed_at。無い古い行は at）。fired_at・session_id は、
 --      いちばん先に起動した試みの /fire を呼んだ時刻とセッション。claimed_at は、いちばん先に取れた /claim の時刻。
@@ -24,8 +24,17 @@
 --         移る前の番が ai か outside で、回の番号が変わったか、human・waiting・done に移ったもの:
 --         reason が expire なら expired・fire-failed か fire-timeout なら fire-failed・ほかは superseded。
 --         reason が done: で始まる移り（/done を受けた移り）は数えない。ended_at は移りを処理した時刻（processed_at。無ければ at）。
+--      reason が plan: で始まる移り（今の決め方 plan の番の移り）からは、終わりを作らない（plan の終わりは下の 8 で作る）。
 --   6. 終わりの起動をあきらめたのに番が動かなかった回（もう番が先へ進んでいた）は、指揮も終わりを書き直さない（先の終わりのまま）。
 --   7. 時刻は UNIX 時刻のミリ秒。
+--   8. plan の終わり（Issue #217。指揮は run-end を runs に直に書くだけで、D1 の記録の表には残さない。docs/director.md の
+--      「回の記録を作り直す」）。5 の a・b と並べ、いちばん先のものを終わりにする:
+--      c. 見直しの記録（plan_shadow の engine = plan）の actions（JSON の配列）の end-run（src/core/plan.ts）:
+--         end が expired なら expired・fire-failed なら fire-failed・stopped なら superseded。ended_at は end-run の at。
+--      d. 起動をあきらめた回（src/director-plan.ts の fireGaveUp。end-run を通らないので actions に出ない）: 見直しの記録で
+--         wait = 'fire-failed' になった回（run）のうち、起動した試み（routine_fire_attempts の fired）が無く、c の終わりも
+--         無いもの: fire-failed。ended_at は、その回の最後の試みの /fire を呼んだ時刻（試みが無ければ、その回の最初の
+--         wait = 'fire-failed' の見直しの時刻）。指揮の書く時刻（あきらめた時刻）とは違うことがある。
 WITH
 actions AS (
   SELECT repository, issue, run, job, COALESCE(processed_at, at) AS at,
@@ -55,6 +64,30 @@ moves AS (
          COALESCE(LAG(run) OVER (PARTITION BY repository, issue ORDER BY rowid), 0) AS before_run
   FROM turn_transitions
 ),
+plan_end_runs AS (
+  SELECT p.repository, p.issue, CAST(json_extract(j.value, '$.run') AS INTEGER) AS run,
+         json_extract(j.value, '$.end') AS end_name, json_extract(j.value, '$.at') AS at, p.rowid AS ord
+  FROM plan_shadow AS p, json_each(p.actions) AS j
+  WHERE p.engine = 'plan'
+    AND json_valid(p.actions)
+    AND json_extract(j.value, '$.type') = 'end-run'
+),
+plan_gave_up AS (
+  SELECT p.repository, p.issue, p.run, MIN(p.at) AS reviewed_at, MIN(p.rowid) AS ord
+  FROM plan_shadow AS p
+  WHERE p.engine = 'plan'
+    AND p.wait = 'fire-failed'
+    AND p.run IS NOT NULL
+    AND NOT EXISTS (
+      SELECT 1 FROM routine_fire_attempts AS t
+      WHERE t.repository = p.repository AND t.issue = p.issue AND t.run = p.run AND t.result = 'fired'
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM plan_end_runs AS r
+      WHERE r.repository = p.repository AND r.issue = p.issue AND r.run = p.run
+    )
+  GROUP BY p.repository, p.issue, p.run
+),
 ends AS (
   SELECT repository, issue, run, 'done' AS end_kind, outcome, received_at AS at, 0 AS rank, rowid AS ord
   FROM routine_dones
@@ -72,6 +105,25 @@ ends AS (
     AND from_turn IN ('ai', 'outside')
     AND (run <> before_run OR to_turn IN ('human', 'waiting', 'done'))
     AND reason NOT LIKE 'done:%'
+    AND reason NOT LIKE 'plan:%'
+  UNION ALL
+  SELECT repository, issue, run,
+         CASE end_name
+           WHEN 'expired' THEN 'expired'
+           WHEN 'fire-failed' THEN 'fire-failed'
+           ELSE 'superseded'
+         END,
+         NULL, at, 1, ord
+  FROM plan_end_runs
+  UNION ALL
+  SELECT g.repository, g.issue, g.run, 'fire-failed', NULL,
+         COALESCE(
+           (SELECT MAX(t.called_at) FROM routine_fire_attempts AS t
+            WHERE t.repository = g.repository AND t.issue = g.issue AND t.run = g.run),
+           g.reviewed_at
+         ),
+         1, g.ord
+  FROM plan_gave_up AS g
 ),
 first_end AS (
   SELECT repository, issue, run, end_kind, outcome, at,
