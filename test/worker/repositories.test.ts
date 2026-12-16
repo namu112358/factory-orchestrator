@@ -138,7 +138,7 @@ describe("2 つのリポジトリの記録（同じ D1・0026 を当てた後）
       inboxStatement(envOf(A), deliveryId, { issue, event: null }, T),
       inboxStatement(envOf(B), deliveryId, { issue, event: null }, T),
     ]);
-    expect(inserted.map((r) => r.results.length)).toEqual([1, 1]);
+    expect(inserted.map((r) => r.meta.changes)).toEqual([1, 1]);
 
     // 断ったリクエスト: 同じ分・口・理由でも、リポジトリごとに数える
     const request = () => new Request("https://worker.example/claim", { method: "POST" });

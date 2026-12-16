@@ -60,7 +60,7 @@
     "ROUTINE_FIRE_BETA": "experimental-cc-routine-2026-04-01",
     // 仮: この Worker の URL（/fire の本文に、/claim の送り先として入れる）
     "WORKER_PUBLIC_URL": "https://routines-metrics.example.workers.dev",
-    // 仮: 突き合わせで読み、ラベルを写すリポジトリ（owner/name）
+    // 仮: 指揮が読み、ラベルを写すリポジトリ（owner/name）
     "GITHUB_REPOSITORY": "",
     "GITHUB_API_URL": "https://api.github.com",
   },
@@ -68,13 +68,14 @@
   // 名前の設定（ISSUE_BRANCH・ROUTINE_PR_AUTHOR・BASE_BRANCH・CI_CHECK_NAMES）は任意で、ここには書かない（無ければ今の値）。
   // 一覧と入れ方は docs/naming.md（Issue #121）
   // 枠の設定（WIP_LIMIT_PER_OWNER・WIP_LIMIT_REFINE_PER_OWNER・WIP_LIMIT_TOTAL）も任意で、ここには書かない（無ければ人ごとに 3・全体は上限無し。docs/routines.md）
-  // 今の姿を読んで決める形の影（PLAN_SHADOW。"1" のときだけ GitHub を読んで D1 の plan_shadow に残す）も任意で、ここには書かない
-  // （無ければ動かない。Issue #133。docs/plan-shadow.md）
-  // 指揮の決め方（DIRECTOR_ENGINE。"plan" のときだけ今の姿を読んで決める形。無ければ今の決まり）と、その設定（PLAN_COALESCE_MS・
-  // PLAN_READS_PER_HOUR・PLAN_WRITE_STATUS）も任意で、ここには書かない（Issue #136。docs/plan-engine.md）
+  // 指揮の決め方（今の姿を読んで決める形）の設定（PLAN_COALESCE_MS・PLAN_READS_PER_HOUR・PLAN_WRITE_STATUS）も任意で、
+  // ここには書かない（無ければ既定の値。docs/director.md）
+  // 配った commit の短い SHA（GIT_SHA。GET /health の version に出る）も任意で、ここには書かない。配るときに
+  // `npx wrangler deploy --var GIT_SHA:$(git rev-parse --short HEAD)` で渡す（無ければ "unknown"。Issue #189）
 
   // 秘密の値の名前だけを書く（値は `wrangler secret put` で入れる。README の「秘密の値を置く」）。
-  // 突き合わせの GITHUB_READ_TOKEN は任意（無ければ突き合わせを飛ばして記録に残す）なので、ここには書かない。
+  // 読み取りの GITHUB_READ_TOKEN は、ここには書かない（無ければ指揮が GitHub を読めず、何も決めない。毎時の突き合わせも飛ばして
+  // 記録に残す。docs/director.md）。
   // 人の番の Slack の知らせ（Issue #71。docs/slack.md）の SLACK_BOT_TOKEN・SLACK_USERS（ログイン名 → 利用者の ID の JSON）・
   // SLACK_DIGEST_CHANNEL（まとめのチャンネルの ID）も任意なので、ここには書かない。人ごとの起動の口の ROUTINE_FIRE_PORTS_<ログイン名>
   // （その人の Routine の起動の URL とトークンの並びの JSON。人ごとに 1 つ）と ROUTINE_FIRE_PORTS_DEFAULT（Issue #125・#128。docs/routines.md）も

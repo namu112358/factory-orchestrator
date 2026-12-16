@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { initialState } from "../../src/core/gate.ts";
 import { LABELS } from "../../src/core/labels.ts";
 import type { Observed } from "../../src/core/observe.ts";
 import { plan, type Ledger, type RunRow } from "../../src/core/plan.ts";
@@ -14,9 +15,9 @@ import {
   awaitingFire,
   claimed,
   DEFAULT_COALESCE_MS,
+  DEFAULT_CONFLICT_RECHECK_MS,
   DEFAULT_READS_PER_HOUR,
   emptyLedger,
-  engineOf,
   finished,
   fireGaveUp,
   fired,
@@ -24,12 +25,9 @@ import {
   ownerOfRun,
   planOne,
   planSettings,
-  type PlanHead,
-  rulesRowOf,
   waiting,
 } from "../../src/core/plan-ledger.ts";
-import { initialState } from "../../src/core/turn.ts";
-import { AI_DEADLINE_MS, MAX_FIRE_WAIT_MS } from "../../src/core/rules.ts";
+import { MAX_FIRE_WAIT_MS } from "../../src/core/rules.ts";
 
 const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);
 const MIN = 60_000;
@@ -64,20 +62,21 @@ const runRow = (o: Partial<RunRow> & Pick<RunRow, "run" | "job">): RunRow => ({
 const withRuns = (...runs: RunRow[]): Ledger => ({ ...emptyLedger(ISSUE), runs });
 
 describe("設定", () => {
-  it("DIRECTOR_ENGINE は plan のときだけ plan。無い・知らない値は rules", () => {
-    assert.equal(engineOf("plan"), "plan");
-    for (const v of [undefined, "", "rules", "PLAN", "plan "]) assert.equal(engineOf(v), "rules");
-  });
-
   it("plan の設定は、読めない値なら既定", () => {
     assert.deepEqual(planSettings({}), {
       coalesceMs: DEFAULT_COALESCE_MS,
       readsPerHour: DEFAULT_READS_PER_HOUR,
       writeStatus: false,
+      conflictRecheckMs: DEFAULT_CONFLICT_RECHECK_MS,
     });
     assert.deepEqual(
       planSettings({ PLAN_COALESCE_MS: "500", PLAN_READS_PER_HOUR: "10", PLAN_WRITE_STATUS: "1" }),
-      { coalesceMs: 500, readsPerHour: 10, writeStatus: true },
+      {
+        coalesceMs: 500,
+        readsPerHour: 10,
+        writeStatus: true,
+        conflictRecheckMs: DEFAULT_CONFLICT_RECHECK_MS,
+      },
     );
     assert.equal(planSettings({ PLAN_COALESCE_MS: "-1" }).coalesceMs, DEFAULT_COALESCE_MS);
     assert.equal(planSettings({ PLAN_READS_PER_HOUR: "0" }).readsPerHour, 1);
@@ -228,7 +227,7 @@ describe("回の行（GitHub から読めないこと）", () => {
     assert.equal(ownerOfRun({ run: 1, outcome: null }, newer), "stale");
   });
 
-  it("起動する回は、今の決まりから移した回の番号より上にする", () => {
+  it("起動する回は、台帳を作る前に使っていた回の番号より上にする", () => {
     const p = plan(emptyLedger(ISSUE), observed(), T0);
     const lifted = liftRuns(p, 4);
     const fire = lifted.actions.find((a) => a.type === "fire");
@@ -301,62 +300,5 @@ describe("planOne（関門を含めて 1 つの Issue を決める）", () => {
       total: 3,
     });
     assert.ok(!total.actions.some((a) => a.type === "fire"));
-  });
-});
-
-describe("rulesRowOf（plan から今の決まりに戻すときの番と期限）", () => {
-  const head = (o: Partial<PlanHead> = {}): PlanHead => ({
-    phase: "implementing",
-    turn: "ai",
-    job: null,
-    waitingSince: null,
-    passed: false,
-    ...o,
-  });
-
-  it("動いている回は AI の番（期限は今から数え直す）", () => {
-    const l = withRuns(runRow({ run: 2, job: "implement", firedAt: T0, claimedAt: T0 }));
-    assert.deepEqual(rulesRowOf(head(), l, T0 + 30 * MIN), {
-      turn: "ai",
-      deadline: T0 + 30 * MIN + AI_DEADLINE_MS,
-      run: 2,
-      claimed: true,
-      waitingSince: null,
-      work: "implement",
-      fixes: 0,
-      sha: null,
-      passed: false,
-    });
-  });
-
-  it("終わり方の無い実装の回が残っていても、plan が AI の番と決めていなければ動いている回として写さない", () => {
-    const l: Ledger = {
-      ...withRuns(runRow({ run: 1, job: "implement", firedAt: T0, claimedAt: T0 })),
-      heads: [{ pr: 3, sha: "a", firstSeenAt: T0 }],
-    };
-    const row = rulesRowOf(head({ phase: "approve-wait", turn: "outside", passed: true }), l, T0);
-    assert.equal(row.turn, "outside");
-    assert.equal(row.passed, true);
-    assert.equal(row.sha, "a");
-    assert.equal(row.deadline, null);
-  });
-
-  it("人待ちは人の番、待ちは待ちの番、終わりは終わり", () => {
-    const waitingLedger = applyPlan(
-      emptyLedger(ISSUE),
-      [{ type: "wait", issue: ISSUE, reason: "answer", labelWritten: true, run: null, sha: null }],
-      T0,
-    );
-    assert.equal(rulesRowOf(head({ turn: "human" }), waitingLedger, T0).turn, "human");
-    const queued = rulesRowOf(
-      head({ phase: "implement-wait", turn: "waiting", job: "implement", waitingSince: T0 }),
-      emptyLedger(ISSUE),
-      T0 + MIN,
-    );
-    assert.deepEqual([queued.turn, queued.waitingSince, queued.work], ["waiting", T0, "implement"]);
-    assert.equal(
-      rulesRowOf(head({ phase: "done", turn: "done" }), emptyLedger(ISSUE), T0).turn,
-      "done",
-    );
   });
 });

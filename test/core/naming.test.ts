@@ -16,7 +16,6 @@ import {
   type Naming,
 } from "../../src/core/naming.ts";
 import { prFact } from "../../src/core/pulls.ts";
-import { ciConclusion, parsePulls } from "../../src/core/reconcile.ts";
 import { CI_CHECK_NAMES, ROUTINE_PR_AUTHOR } from "../../src/core/rules.ts";
 
 const T = Date.UTC(2026, 11, 16, 1, 0, 0);
@@ -91,6 +90,8 @@ describe("parseNaming（設定の環境変数を読む）", () => {
       prAuthor: "factory-bot[bot]",
       baseBranch: "main",
       ciChecks: ["ci-summary", "lint"],
+      queueCheck: DEFAULT_NAMING.queueCheck,
+      queueFailedTitles: DEFAULT_NAMING.queueFailedTitles,
     });
   });
 
@@ -270,20 +271,6 @@ describe("設定を替えたときの番の出来事", () => {
     }
   });
 
-  it("CI のチェックは、設定の名前のものだけを数える", () => {
-    const ref = "dev-a/issue-12";
-    assert.deepEqual(
-      toTurnEvent("check_run", checkPayload("ci-summary", "failure", ref), T, {}, n),
-      { issue: 12, event: { type: "ci-failed", at: T } },
-    );
-    assert.equal(toTurnEvent("check_run", checkPayload("check", "failure", ref), T, {}, n), null);
-    const runs = (name: string) => ({
-      check_runs: [{ name, status: "completed", conclusion: "success" }],
-    });
-    assert.equal(ciConclusion(runs("ci-summary"), n), "success");
-    assert.equal(ciConclusion(runs("check"), n), "unknown");
-  });
-
   it("PR の事実に、ブランチのログイン名と作り直しの回を残す", () => {
     const fact = prFact("pull_request", prPayload("opened", "dev-a/issue-12-r2"), n);
     assert.equal(fact?.kind, "pull");
@@ -298,24 +285,16 @@ describe("設定を替えたときの番の出来事", () => {
     assert.ok(fork?.kind === "pull" && fork.issue === null && !("branchLogin" in fork));
   });
 
-  it("突き合わせ・Ready の頼みも、同じ設定で PR を Issue に結ぶ", () => {
-    const rows = [
-      pull("dev-a/issue-12-r2"),
-      pull("claude/issue-13", REPO, { number: 31 }),
-      pull("a/b/issue-14", REPO, { number: 32 }),
-    ];
-    // `claude` もログイン名の形なので、人ごとの形でも claude/issue-13 を読む
+  it("CI のチェックは、設定の名前のものだけを数える", () => {
+    const ref = "dev-a/issue-12";
     assert.deepEqual(
-      parsePulls(rows, n).map((p) => [p.pr, p.issue]),
-      [
-        [30, 12],
-        [31, 13],
-      ],
+      toTurnEvent("check_run", checkPayload("ci-summary", "failure", ref), T, {}, n),
+      { issue: 12, event: { type: "ci-failed", at: T } },
     );
-    assert.deepEqual(
-      parsePulls(rows).map((p) => [p.pr, p.issue]),
-      [[31, 13]],
-    );
+    assert.equal(toTurnEvent("check_run", checkPayload("check", "failure", ref), T, {}, n), null);
+  });
+
+  it("Ready の頼みも、同じ設定で PR を Issue に結ぶ", () => {
     const request = { kind: "ready", issue: 12, pr: 30, sha: SHA } as const;
     assert.deepEqual(readyCheck(request, pull("dev-a/issue-12"), n), {
       kind: "go",

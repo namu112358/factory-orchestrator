@@ -18,16 +18,7 @@ import {
 } from "./plan.ts";
 import type { Limits } from "./ports.ts";
 import type { DoneOutcome } from "./run.ts";
-import { AI_DEADLINE_MS, OUTSIDE_DEADLINE_MS, START_DEADLINE_MS } from "./rules.ts";
-import type { IssueState, Job, Turn, Work } from "./types.ts";
-
-/** 指揮の決め方。rules: 今の決まり（turn.ts ほか。既定）・plan: 今の姿を読んで決める形 */
-export type Engine = "rules" | "plan";
-
-/** 設定 DIRECTOR_ENGINE を読む。"plan" のときだけ plan。ほか（無い・知らない値）は rules */
-export function engineOf(value: string | undefined): Engine {
-  return value === "plan" ? "plan" : "rules";
-}
+import type { IssueState, Job } from "./types.ts";
 
 /** 空の台帳 */
 export function emptyLedger(issue: number): Ledger {
@@ -149,8 +140,8 @@ export function applyPlan(
 }
 
 /**
- * 起動する回の番号を、床（今の決まりから移した Issue の、今の決まりの回の番号）より上にする。D1 の回の行（runs）と、
- * 指揮の取った記録（claims）で、今の決まりの回と重ならないため
+ * 起動する回の番号を、床（台帳を作った時に、その Issue で前に使っていた回の番号）より上にする。D1 の回の行（runs）と、
+ * 指揮の取った記録（claims）で、前の回と重ならないため
  */
 export function liftRuns(p: Plan, floor: number): Plan {
   if (floor <= 0) return p;
@@ -266,7 +257,9 @@ export function ownerOfRun(
 
 /**
  * 1 つの Issue を、関門（人ごとの枠・全体の枠）を含めて決める。ほかの Issue は、指揮が前に導いた状態（others）で数える。
- * 待ち（関門の前）なら、待ちの順（waitingSince）を台帳の値にして、選ばれたら起動する（planAll と同じ数え方）
+ * 待ち（関門の前）なら、待ちの順（waitingSince）を台帳の値にして、選ばれたら起動する（planAll と同じ数え方）。
+ * held: その仕事の起動を待たせるか（起動の口の残りが少ない。Issue #238。core/fire-budget.ts）。待たせるなら、枠が空いていても
+ * 起動せず、待ちのままにする
  */
 export function planOne(
   ledger: Ledger,
@@ -277,9 +270,10 @@ export function planOne(
   owners?: Owners,
   limits?: Limits,
   options: Omit<PlanOptions, "room"> = {},
+  held: (job: Job) => boolean = () => false,
 ): Plan {
   const first = plan(ledger, observed, now, { ...options, room: false });
-  if (first.job === null) return first;
+  if (first.job === null || held(first.job)) return first;
   const mine: IssueState = { ...gateState(first, ledger), waitingSince };
   const states = [...others.filter((s) => s.issue !== observed.issue), mine];
   const chosen = selectToStart(states, owners, limits);
@@ -290,20 +284,30 @@ export function planOne(
 
 /** plan の設定（どれも任意。秘密でない） */
 export type PlanVars = {
-  DIRECTOR_ENGINE?: string;
   PLAN_COALESCE_MS?: string;
   PLAN_READS_PER_HOUR?: string;
   PLAN_WRITE_STATUS?: string;
+  PLAN_CONFLICT_RECHECK_MS?: string;
 };
 
 /**
  * plan の設定の値。coalesceMs: 合図から見直すまで待つ長さ（同じ Issue の合図を 1 回の見直しにまとめる）・
  * readsPerHour: 1 時間に GitHub を読む回数の上限（超えたら、急がない見直しを次の時間帯に回す。急ぐ見直しは、この 2 倍で止める）・
- * writeStatus: Issue のステータスを書くか
+ * writeStatus: Issue のステータスを書くか・
+ * conflictRecheckMs: 衝突を読んだら GitHub が計算中だったとき、もう一度見直すまでの間（Issue #270）
  */
-export type PlanSettings = { coalesceMs: number; readsPerHour: number; writeStatus: boolean };
+export type PlanSettings = {
+  coalesceMs: number;
+  readsPerHour: number;
+  writeStatus: boolean;
+  conflictRecheckMs: number;
+};
 
 export const DEFAULT_COALESCE_MS = 3_000;
+/** 衝突が計算中だったとき、もう一度見直すまでの既定の間（Issue #270） */
+export const DEFAULT_CONFLICT_RECHECK_MS = 45_000;
+/** 衝突が計算中で続けて読み直す回数の上限（超えたら、毎時の突き合わせに任せる。Issue #270） */
+export const MAX_CONFLICT_RECHECKS = 5;
 export const DEFAULT_READS_PER_HOUR = 1_200;
 
 const nonNegative = (raw: string | undefined, fallback: number): number => {
@@ -319,83 +323,25 @@ export function planSettings(vars: PlanVars): PlanSettings {
     coalesceMs: nonNegative(vars.PLAN_COALESCE_MS, DEFAULT_COALESCE_MS),
     readsPerHour: Math.max(1, nonNegative(vars.PLAN_READS_PER_HOUR, DEFAULT_READS_PER_HOUR)),
     writeStatus: vars.PLAN_WRITE_STATUS === "1",
+    conflictRecheckMs: Math.max(
+      1_000,
+      nonNegative(vars.PLAN_CONFLICT_RECHECK_MS, DEFAULT_CONFLICT_RECHECK_MS),
+    ),
   };
 }
 
-/** 見直しの控え（指揮の plan_issues の行のうち、今の決まりに写すのに使うもの） */
-export type PlanHead = {
-  phase: string | null;
-  turn: Turn;
-  job: Job | null;
-  waitingSince: number | null;
-  passed: boolean;
-};
-
 /**
- * plan の台帳と見直しの控えから、今の決まりの番と期限を作る（plan から今の決まりに戻すとき）。動いている回は AI の番
- * （期限は今から数え直す）、人待ちは人の番、待ちは待ちの番、レビュー待ち・Approve 待ちは外の番、終わりは終わり、ほかは人の番。
- * 次の仕事は、待ちの仕事か最後の回の仕事（PR を見たことがあれば直し）
+ * 衝突が計算中だったときの読み直し（Issue #270）。pending: この見直しで衝突が計算中だった・done: 続けて読み直した回数。
+ * 計算中でなければ数えを 0 に戻す。計算中なら、上限（MAX_CONFLICT_RECHECKS）までは delayMs 後にもう一度見直す（at）。
+ * 上限に達したら読み直さない（毎時の突き合わせに任せる）
  */
-export function rulesRowOf(
-  head: PlanHead,
-  ledger: Ledger,
+export function conflictRecheck(
+  pending: boolean,
+  done: number,
   now: number,
-): {
-  turn: Turn;
-  deadline: number | null;
-  run: number;
-  claimed: boolean;
-  waitingSince: number | null;
-  work: Work;
-  fixes: number;
-  sha: string | null;
-  passed: boolean;
-} {
-  const opened = ledger.closedAt ?? Number.NEGATIVE_INFINITY;
-  const runs = ledger.runs.filter((r) => r.requestedAt > opened);
-  const last = runs.at(-1) ?? null;
-  const active = last !== null && last.end === null ? last : null;
-  const lastWork = runs.findLast((r) => r.job !== "rereview")?.job ?? "implement";
-  const heads = ledger.heads.filter((h) => h.firstSeenAt > opened);
-  const base = {
-    run: lastRun(ledger),
-    claimed: false,
-    waitingSince: null,
-    work: (head.job === "rereview"
-      ? "fix"
-      : (head.job ?? (heads.length > 0 ? "fix" : lastWork))) as Work,
-    fixes: runs.filter((r) => r.job === "fix").length,
-    sha: null,
-    passed: false,
-    deadline: null,
-  };
-  if (head.phase === "done" || head.turn === "done") return { ...base, turn: "done" };
-  if (waiting(ledger)) return { ...base, turn: "human" };
-  // 動いている回は、plan が AI の番と決めたものだけ（PR を開いた実装の回が /done を送らずに黙った後の Approve 待ちなどは、
-  // 終わり方の無い回が残っても、動いている回として写さない）
-  if (active !== null && active.job !== "rereview" && head.turn === "ai") {
-    const claimed = active.claimedAt !== null;
-    return {
-      ...base,
-      turn: "ai",
-      run: active.run,
-      claimed,
-      work: active.job === "fix" ? "fix" : active.job,
-      deadline: now + (claimed ? AI_DEADLINE_MS : START_DEADLINE_MS),
-    };
-  }
-  if (head.turn === "waiting")
-    return { ...base, turn: "waiting", waitingSince: head.waitingSince ?? now };
-  if (head.turn === "outside" || active?.job === "rereview") {
-    const passed = head.passed;
-    const sha = heads.toSorted((a, b) => b.firstSeenAt - a.firstSeenAt)[0]?.sha ?? null;
-    return {
-      ...base,
-      turn: "outside",
-      passed,
-      sha: passed ? sha : null,
-      deadline: passed ? null : now + OUTSIDE_DEADLINE_MS,
-    };
-  }
-  return { ...base, turn: "human" };
+  delayMs: number,
+): { count: number; at: number | null } {
+  if (!pending) return { count: 0, at: null };
+  if (done >= MAX_CONFLICT_RECHECKS) return { count: done, at: null };
+  return { count: done + 1, at: now + delayMs };
 }

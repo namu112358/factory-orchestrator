@@ -2,21 +2,34 @@ import { runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { DIRECTOR_NAME } from "../../src/director.ts";
 import { MAX_RECORDS } from "../../src/core/otlp.ts";
-import { AI_DEADLINE_MS } from "../../src/core/rules.ts";
+import type { Delivery } from "../../src/director.ts";
+import { forwardPending } from "../../src/forward.ts";
 import { handleOtlpLogs, handleOtlpMetrics, MAX_OTLP_BODY, type OtlpEnv } from "../../src/otlp.ts";
+import { Factory } from "./support/factory.ts";
+import { start } from "./support/plan-flow.ts";
 
 const URL_BASE = "https://worker.example";
 /** テストだけの鍵（本物ではない） */
 const OTLP_KEY = "test-otlp-key";
 const otlpEnv: OtlpEnv = { ...env, OTLP_KEY };
+/** 受け口が指揮へ渡した出来事を控える env（指揮には届けない。Issue #249） */
+const handed: Delivery[] = [];
+const capturingEnv: OtlpEnv = {
+  ...otlpEnv,
+  DIRECTOR: {
+    getByName: () => ({
+      sessionRun: async () => null,
+      receive: async (d: Delivery) => {
+        handed.push(d);
+        return { duplicate: false, accepted: true };
+      },
+    }),
+  } as unknown as Env["DIRECTOR"],
+};
+const handedLike = (prefix: string) => handed.filter((d) => d.deliveryId.startsWith(prefix));
 const SECRET = "プロンプトに書いた秘密の文-ZQX81";
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
-
-const director = () => env.DIRECTOR.getByName(DIRECTOR_NAME);
-const stateOf = async (issue: number) =>
-  (await director().snapshot()).find((s) => s.issue === issue);
 
 const str = (key: string, v: string) => ({ key, value: { stringValue: v } });
 const int = (key: string, v: number) => ({ key, value: { intValue: String(v) } });
@@ -136,7 +149,10 @@ describe("POST /otlp/v1/logs・/otlp/v1/metrics の鍵と形", () => {
 });
 
 describe("POST /otlp/v1/logs の残し方", () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
   /** 受けた時刻を、分の頭から 10 秒の所に止める（1 分に 1 回の間引きを、分の境に左右されずに確かめる） */
   const freezeNow = () => {
     const now = Math.floor(Date.now() / 60_000) * 60_000 + 10_000;
@@ -293,6 +309,8 @@ describe("POST /otlp/v1/logs の残し方", () => {
         ],
         [...factory, ...person],
       ),
+      {},
+      capturingEnv,
     );
     expect(response.status).toBe(200);
     const rows = await eventsOf(session);
@@ -313,10 +331,7 @@ describe("POST /otlp/v1/logs の残し方", () => {
     for (const word of ["PERSON", "x@example.com", "user.", "organization.", SECRET]) {
       expect(text, `${word} が残らない`).not.toContain(word);
     }
-    const inbox = await env.DB.prepare(
-      "SELECT COUNT(*) AS n FROM director_inbox WHERE delivery_id LIKE 'otlp:1320:1:%'",
-    ).first<{ n: number }>();
-    expect(inbox?.n, "接頭辞の無い tool_result でも指揮へ渡す").toBe(1);
+    expect(handedLike("otlp:1320:1:"), "接頭辞の無い tool_result でも指揮へ渡す").toHaveLength(1);
   });
 
   it("文字列の anthropic.custom_base_url は、行のどこにも残らない", async () => {
@@ -415,68 +430,87 @@ describe("POST /otlp/v1/logs の残し方", () => {
     expect(JSON.parse(rows[0].attribute_keys as string)).toContain("new.attribute");
   });
 
-  it("tool_result が指揮の期限を延ばす。同じ分の 2 回めは受け箱に入れない", async () => {
+  /**
+   * 指揮（試験の台の指揮）に、回 1 を取った実装中の Issue を置き、時計を分の頭から 10 秒の所に止める
+   * （1 分に 1 回の間引きを、分の境に左右されずに確かめる）
+   */
+  async function workingIssue(issue: number) {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const f = await Factory.create("live");
+    await start(f, issue);
+    const now = Math.floor(f.now / 60_000) * 60_000 + 70_000;
+    await f.advanceTo(now);
+    const e: OtlpEnv = { ...f.workerEnv(), OTLP_KEY };
+    return { f, now, env: e };
+  }
+  /** 回の生存の時刻（指揮は、AI の番の期限をここから数える） */
+  const aliveAt = (f: Factory, issue: number) =>
+    runInDurableObject(
+      f.stub,
+      (_instance, state) =>
+        state.storage.sql
+          .exec<{ alive_at: number | null }>(
+            "SELECT alive_at FROM plan_runs WHERE issue = ? AND run = 1",
+            issue,
+          )
+          .one().alive_at,
+    );
+
+  it("tool_result が指揮の期限を延ばす（回の生存の時刻を書く）。同じ分の 2 回めは同じ配送の ID で渡す（指揮が重複として捨てる）", async () => {
     const issue = 1301;
-    const now = freezeNow();
-    // 今の期限は、知らせで延びた後の期限（受けた時刻 + AI_DEADLINE_MS）より前に置く
-    const before = now + AI_DEADLINE_MS / 2;
-    // 指揮 main はほかのテストと共有なので、回を取った AI の番を直に置く（ingest.test.ts と同じ）
-    await runInDurableObject(director(), (_instance, state) => {
-      state.storage.sql.exec(
-        `INSERT INTO issues (issue, turn, deadline, expired, run, claimed, waiting_since)
-         VALUES (?, 'ai', ?, 0, 1, 1, NULL)`,
-        issue,
-        before,
-      );
-    });
+    const { f, now, env: e } = await workingIssue(issue);
+    expect(await aliveAt(f, issue), "まだ今の時刻ではない").not.toBe(now);
     const resource = [int("factory.issue", issue), int("factory.round", 1)];
     const session = newSession();
     const first = await postLogs(
       logs([record("tool_result", session, 1, [str("tool_name", "Bash")])], resource),
+      {},
+      e,
     );
     expect(first.status).toBe(200);
     expect((await eventsOf(session))[0]).toMatchObject({ issue, run: 1 });
-    expect((await stateOf(issue))!.deadline!, "期限が延びた").toBe(now + AI_DEADLINE_MS);
+    expect(await aliveAt(f, issue), "生存の時刻が受けた時刻になった").toBe(now);
 
-    await postLogs(logs([record("tool_result", session, 2, [str("tool_name", "Edit")])], resource));
-    const inbox = await env.DB.prepare(
-      "SELECT delivery_id, forwarded_at FROM director_inbox WHERE delivery_id LIKE ?",
-    )
-      .bind(`otlp:${issue}:1:%`)
-      .all<{ delivery_id: string; forwarded_at: number | null }>();
-    expect(inbox.results, "同じ分は 1 行").toHaveLength(1);
-    expect(inbox.results[0].delivery_id).toBe(`otlp:${issue}:1:${Math.floor(now / 60_000)}`);
-    expect(inbox.results[0].forwarded_at, "渡せた印").not.toBeNull();
+    await postLogs(
+      logs([record("tool_result", session, 2, [str("tool_name", "Edit")])], resource),
+      {},
+      e,
+    );
+    const ids = new Set(
+      f.received
+        .filter((d) => d.deliveryId.startsWith(`otlp:${issue}:1:`))
+        .map((d) => d.deliveryId),
+    );
+    expect([...ids], "同じ分は同じ配送の ID").toEqual([
+      `otlp:${issue}:1:${Math.floor(now / 60_000)}`,
+    ]);
     expect(await eventsOf(session)).toHaveLength(2);
   });
 
   it("api_request（API の呼び出し）も、指揮の期限を延ばす（#48）", async () => {
     const issue = 1351;
-    const now = freezeNow();
-    const before = now + AI_DEADLINE_MS / 2;
-    await runInDurableObject(director(), (_instance, state) => {
-      state.storage.sql.exec(
-        `INSERT INTO issues (issue, turn, deadline, expired, run, claimed, waiting_since)
-         VALUES (?, 'ai', ?, 0, 1, 1, NULL)`,
-        issue,
-        before,
-      );
-    });
+    const { f, now, env: e } = await workingIssue(issue);
     const session = newSession();
     const response = await postLogs(
       logs(
         [record("api_request", session, 1, [])],
         [int("factory.issue", issue), int("factory.round", 1)],
       ),
+      {},
+      e,
     );
     expect(response.status).toBe(200);
-    expect((await stateOf(issue))!.deadline!, "期限が延びた").toBe(now + AI_DEADLINE_MS);
+    expect(await aliveAt(f, issue), "生存の時刻が受けた時刻になった").toBe(now);
   });
 
   it("Issue と回の無い tool_result・生存にしないイベントは、指揮へ渡さない", async () => {
     const issue = 1302;
     const session = newSession();
-    await postLogs(logs([record("tool_result", session, 1, [])], [int("factory.issue", issue)]));
+    await postLogs(
+      logs([record("tool_result", session, 1, [])], [int("factory.issue", issue)]),
+      {},
+      capturingEnv,
+    );
     await postLogs(
       logs(
         [
@@ -486,16 +520,13 @@ describe("POST /otlp/v1/logs の残し方", () => {
         ],
         [int("factory.issue", issue), int("factory.round", 1)],
       ),
+      {},
+      capturingEnv,
     );
-    const n = await env.DB.prepare(
-      "SELECT COUNT(*) AS n FROM director_inbox WHERE delivery_id LIKE ?",
-    )
-      .bind(`otlp:${issue}:%`)
-      .first<{ n: number }>();
-    expect(n?.n).toBe(0);
+    expect(handedLike(`otlp:${issue}:`)).toHaveLength(0);
   });
 
-  it("指揮へ渡せなければ 503。記録と受け箱の行は残り、送り直しで渡し直す", async () => {
+  it("指揮へ渡せなければ受け箱に入れて 503。記録は残り、送り直しと毎時の渡し直しで渡す", async () => {
     const issue = 1303;
     freezeNow();
     const brokenEnv: OtlpEnv = {
@@ -520,14 +551,16 @@ describe("POST /otlp/v1/logs の残し方", () => {
       .first<{ delivery_id: string; forwarded_at: number | null }>();
     expect(pending?.forwarded_at, "まだ渡せていない").toBeNull();
 
-    expect((await postLogs(payload)).status).toBe(200);
+    expect((await postLogs(payload)).status, "送り直しで指揮へ渡せた").toBe(200);
     expect(await eventsOf(session), "記録は増えない").toHaveLength(1);
+    // 受け箱の行は、毎時の渡し直しが渡し（指揮は重複として捨てる）、渡せた印を付ける
+    await forwardPending(otlpEnv);
     const after = await env.DB.prepare(
       "SELECT forwarded_at FROM director_inbox WHERE delivery_id = ?",
     )
       .bind(pending!.delivery_id)
       .first<{ forwarded_at: number | null }>();
-    expect(after?.forwarded_at, "送り直しで渡せた").not.toBeNull();
+    expect(after?.forwarded_at, "毎時の渡し直しで印を付けた").not.toBeNull();
   });
 });
 

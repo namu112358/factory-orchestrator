@@ -1,30 +1,14 @@
 import { DurableObject } from "cloudflare:workers";
 
-import { expire, nextAlarm } from "./core/deadline.ts";
 import {
   type FireRateLimit,
   type FireRequest,
   type LabelSync,
   type ReadyRequest,
 } from "./core/dispatch.ts";
-import {
-  cutByOpposite,
-  ECHO_KEEP_MS,
-  echoUntil,
-  expectedChanges,
-  findEcho,
-  type LabelChange,
-} from "./core/echo.ts";
-import { admit, openSlots } from "./core/gate.ts";
 import { permissionFresh } from "./core/github.ts";
-import { LABELS } from "./core/labels.ts";
-import { checkOrder } from "./core/order.ts";
 import { readsCheck } from "./core/observe.ts";
-import { statusOf } from "./core/label-of.ts";
-import { plan, type Plan } from "./core/plan.ts";
-import { ledgerOf, phaseOfState, type DirectorRows } from "./core/plan-shadow.ts";
 import {
-  isCurrentPull,
   revisionOf,
   revisionRun,
   type CheckFact,
@@ -33,8 +17,9 @@ import {
   type ReviewFact,
   type RunDone,
 } from "./core/pulls.ts";
-import { runEnd, type RunEnd, type RunEndKind } from "./core/runs.ts";
-import { combineOwner, ownerOf, type OwnerAnswer, type OwnerClaim } from "./core/owner.ts";
+import { D1_DEAD_AFTER, isPermanentD1Error } from "./core/retry.ts";
+import type { RunEndKind } from "./core/runs.ts";
+import type { OwnerAnswer } from "./core/owner.ts";
 import {
   EMPTY_OWNER,
   noteOwner,
@@ -42,37 +27,41 @@ import {
   type OwnerRecord,
   type People,
 } from "./core/person.ts";
-import { candidatePorts, fireRetryDelay, pickPort, portSpent } from "./core/ports.ts";
 import {
-  awaitingFire,
-  claimRun,
-  finishRun,
-  fireFailed,
-  fireStarted,
+  candidatePorts,
+  type FireWait,
+  fireRetryDelay,
+  fireWaitOf,
+  fireWaitPort,
+  type LimitedPortView,
+  pickPort,
+  portSpent,
+} from "./core/ports.ts";
+import {
+  fireHoldUntil,
+  firePortViews,
+  orderByRoom,
+  type FireCalls,
+  type FirePortView,
+} from "./core/fire-budget.ts";
+import {
   fireWaitedTooLong,
-  fireWaitLimit,
-  holdForFire,
-  jobOf,
-  labelsFit,
   outcomeFits,
-  postponeStart,
   type ClaimInput,
   type DoneInput,
   type DoneOutcome,
 } from "./core/run.ts";
 import type { PreReview } from "./core/prereview.ts";
-import { APPROVAL_REMIND_MS } from "./core/rules.ts";
+import { HUMAN_REMIND_MS } from "./core/rules.ts";
 import {
-  humanReason,
+  entryIdOf,
+  remindId,
   type ApprovalEntry,
   type DmNotice,
   type HumanEntry,
   type HumanReason,
 } from "./core/slack.ts";
-import { sameState } from "./core/step.ts";
-import { decide, initialState } from "./core/turn.ts";
-import type { Relabel } from "./core/reconcile.ts";
-import type { Action, IssueState, Job, Step, Turn, TurnEvent, Work } from "./core/types.ts";
+import type { Action, Job, Turn, TurnEvent, Work } from "./core/types.ts";
 import { sendActions } from "./dispatch.ts";
 import {
   PlanEngine,
@@ -81,24 +70,12 @@ import {
   type RunEndRecord,
 } from "./director-plan.ts";
 import type { BoardSnapshot } from "./core/board.ts";
-import { engineOf, type Engine } from "./core/plan-ledger.ts";
 import { namingOf } from "./naming.ts";
-import {
-  MAX_SHADOW_CALLS,
-  MAX_SHADOW_CALLS_PER_HOUR,
-  MAX_SHADOW_ISSUES,
-  planShadowOn,
-  readObserved,
-  type ShadowEnv,
-  type ShadowRead,
-} from "./plan-shadow.ts";
-import { limitsOf, portBookOf, refineLimitOf } from "./ports.ts";
+import { READ_TIMEOUT_MS, type ReadEnv, type WriterAnswer } from "./observe.ts";
+import { fetchWriter } from "./writer.ts";
+import { fireBudgetOf, limitsOf, portBookOf, refineLimitOf } from "./ports.ts";
 import { repositoryOf } from "./repository.ts";
 import { sendNotices } from "./slack.ts";
-
-/** 写しが待ちのラベル（status:ready か refine）を付けるものか */
-const waitLabel = (add: readonly string[]): boolean =>
-  add.includes(LABELS.ready) || add.includes(LABELS.refine);
 
 /** 指揮は 1 つだけ。受け口も `/state` も、この名前の指揮を使う */
 export const DIRECTOR_NAME = "main";
@@ -107,24 +84,57 @@ export const DIRECTOR_NAME = "main";
 export const RETRY_MS = 60_000;
 
 /**
- * 指揮に渡す出来事。deliveryId で重複を捨てる。
- * change: Issue のラベルの出来事の中身（ラベルと向き）。係が写すと覚えた書き込みと同じ中身なら、こだまとして受け流す（core/echo.ts）。
- * pull: PR・チェック・レビューの事実（core/pulls.ts）。台帳の pulls と、D1 の実体・事実の表に書く（番の判定より先に）。
- * event が null のときは、事実だけを書き、番は動かさない（番の出来事にならない出来事。issue は、引けなければ 0）。
+ * 指揮に渡す出来事。deliveryId で重複を捨てる。出来事は「この Issue を見直せ」という合図としてだけ使う（docs/director.md）。
+ * pull: PR・チェック・レビューの事実（core/pulls.ts）。台帳の pulls と、D1 の実体・事実の表に書く。
+ * event が null のときは、事実だけを書く（番の出来事にならない出来事。issue は、引けなければ 0）。
  * receivedAt: 受け口が受けた時刻（PR の版を最初に見た時刻に使う。無ければ指揮の時刻）
  */
 export type Delivery = {
   deliveryId: string;
   issue: number;
   event: TurnEvent | null;
-  change?: LabelChange;
-  /** Issue の出来事の人（回の持ち主を決める。Issue #125。core/person.ts）。こだまとして受け流した出来事では読まない */
+  /** Issue の出来事の人（回の持ち主を決める。Issue #125。core/person.ts） */
   people?: People;
   pull?: PrFact;
+  /** 土台のブランチが進んだ（Issue #270）。開いた PR のある Issue を見直す */
+  baseMoved?: true;
   receivedAt?: number;
 };
 
-/** 出来事を受けた答え。duplicate: 同じ配送の ID を前に受けた・accepted: 状態が変わった */
+/**
+ * D1 に書く記録の文（SQL と値）。受け口が D1 に書けなかった記録を、指揮の送り待ちに積んで後で書く（Issue #249）。
+ * 文は、同じ記録を 2 回書いても 1 行になる形（`ON CONFLICT ... DO NOTHING` など）にする
+ */
+export type RecordStatement = { sql: string; params: (string | number | null)[] };
+
+/**
+ * 指揮が D1 に書けているか（`GET /state` の `d1`。Issue #249）。
+ * failing: 最後の書き込みが失敗した・since: 今の状態（書ける・書けない）になった時刻（一度も書いていなければ null）・
+ * error: 書けなくなったときの誤り（書けるときは null）・pending: 送り待ちの記録の数（D1 に書けない間は溜まる）・
+ * undispatched: そのうち、まだ「すること」を送ったか決めていない数・dead: 何度書いても落ちたので、別の表へ移した記録の数
+ */
+export type D1Status = {
+  failing: boolean;
+  since: number | null;
+  error: string | null;
+  pending: number;
+  undispatched: number;
+  dead: number;
+};
+
+/** 1 回の flush で D1 に書く batch の数の上限（1 batch は 50 行。残りは次のアラームで続ける。Issue #249） */
+export const FLUSH_MAX_BATCHES = 20;
+
+/** flush が上限で止めたとき、続きを書くアラームまでの長さ */
+export const DRAIN_MS = 1_000;
+
+/** D1 に書けない間に、送り待ちの数をログに出す間隔（書けなくなったときは、すぐ出す） */
+const D1_LOG_INTERVAL_MS = 10 * 60_000;
+
+/** flush が D1 に書けなかった印（flushSafely は、ログを noteD1 に任せる） */
+class D1WriteError extends Error {}
+
+/** 出来事を受けた答え。duplicate: 同じ配送の ID を前に受けた・accepted: 見直しの合図にした */
 export type ReceiveResult = { duplicate: boolean; accepted: boolean };
 
 /** 送り待ちの「すること」を送る 1 区切りの行の数（キューの sendBatch は 1 回に 100 件まで） */
@@ -176,20 +186,6 @@ export type BeginLabel =
   | { go: false; reason: "stale" }
   | { go: false; reason: "busy"; retryAfterSeconds: number };
 
-/**
- * Issue ごとの写しの様子（突き合わせが読む）。writtenAt: いちばん新しい写しを GitHub に書き終えた時刻（まだなら null）。
- * ready: いちばん新しい写しが待ちのラベル（status:ready か refine）を付けるもの（整え終えたとき・人の番から待ちに戻したときの写し）か。
- * gaveUp: 受け手が書くのをあきらめた写しのうち、まだ後の写しで書き直していないもの（番号とあきらめた時刻。無ければ null）
- */
-export type LabelStatus = {
-  issue: number;
-  seq: number;
-  writtenSeq: number;
-  writtenAt: number | null;
-  ready: boolean;
-  gaveUp: { seq: number; at: number } | null;
-};
-
 /** 結果を受けた答え。gaveUp: 起動をあきらめて人の番にした・delaySeconds: やり直すまで待つ秒数（やり直さなければ null） */
 export type FireOutcome = { gaveUp: boolean; delaySeconds: number | null };
 
@@ -219,6 +215,8 @@ export type FinishResult =
 
 /** 番の移り・することを D1 に書くまで、指揮の中に溜めておく記録 */
 type OutboxRecord =
+  /** 受け口が D1 に書けなかった記録（Issue #249。文をそのまま後で書く） */
+  | { kind: "d1"; statements: RecordStatement[]; at: number }
   /** plan の見直し（Issue #136。D1 の plan_shadow に engine = plan で書く） */
   | PlanReviewRecord
   /** plan の回の終わり（期限切れ・起動の失敗・止めた。D1 の runs だけに書く） */
@@ -237,8 +235,6 @@ type OutboxRecord =
       processedAt?: number;
       /** 移った後の次の仕事（無い古い記録は implement として扱う） */
       work?: Work;
-      /** この移りで終わった回（core/runs.ts の runEnd。D1 の runs に書く。無い古い記録は書かない） */
-      ended?: RunEnd;
     }
   | {
       kind: "action";
@@ -264,7 +260,7 @@ type OutboxRecord =
       at: number;
       /** 起動したときの、/fire を呼んだ時刻（D1 の runs.fired_at。無い古い記録は at） */
       firedAt?: number;
-      /** false: 起動の失敗の数を runs に書かない（あきらめたが、番が先へ進んでいた回。無ければ書く） */
+      /** false: 起動の失敗の数を runs に書かない（あきらめたが、その回をもう待っていなかった。無ければ書く） */
       countFailures?: boolean;
     }
   | {
@@ -319,11 +315,6 @@ type OutboxRecord =
       /** push の前のレビューの結果（Issue #68。形の合う項目だけ。無ければ持たない。前に積んだ記録にも無い） */
       prereview?: PreReview;
       at: number;
-    }
-  | {
-      /** 係の書き込みのこだまとして受け流した（D1 の github_events.ignored を echo にする） */
-      kind: "echo";
-      deliveryId: string;
     }
   | {
       /** PR の今の姿（D1 の pull_requests。updated_at が新しいときだけ書き直す） */
@@ -385,29 +376,7 @@ type OutboxRecord =
       to: Turn;
       reason: string;
       at: number;
-    }
-  | {
-      kind: "stale";
-      id: string;
-      issue: number;
-      eventType: TurnEvent["type"];
-      eventAt: number;
-      lastAt: number;
-      deliveryId: string;
-      at: number;
     };
-
-/** 影の 1 行の元（Issue #133） */
-type ShadowRow = {
-  issue: number;
-  cause: string;
-  outcome: ShadowRead["outcome"];
-  detail: string | null;
-  calls: number;
-  p: Plan | null;
-  rows: DirectorRows | null;
-  status?: { name: string; category: string } | null;
-};
 
 type FireRow = {
   status: "pending" | "fired" | "failed";
@@ -427,73 +396,28 @@ type LabelRow = {
 
 type ClaimRow = { token_hash: string; job: Job; outcome: DoneOutcome | null };
 
-type EchoRow = {
-  id: number;
-  label: string;
-  action: "labeled" | "unlabeled";
-  from_at: number;
-  until_at: number;
-};
-
-type IssueRow = {
-  issue: number;
-  turn: Turn;
-  deadline: number | null;
-  expired: number;
-  stalled: number | null;
-  run: number;
-  claimed: number;
-  waiting_since: number | null;
-  work: string | null;
-  fixes: number | null;
-  ci_sha: string | null;
-  review_sha: string | null;
-  passed: number | null;
-  expired_human: number | null;
-};
-
-/** Approve 待ち（外の番で、頭の commit で両方が通り、Ready にした後。Issue #122）か */
-const awaitingApproval = (state: IssueState): boolean => state.turn === "outside" && state.passed;
-
 /** 影かどうか。設定の値（`DIRECTOR_MODE`）が "live" のときだけ影でない。ほかの値・値が無いときは影 */
 export function isShadow(mode: string | undefined): boolean {
   return mode !== "live";
 }
 
-const toState = (row: IssueRow): IssueState => ({
-  issue: row.issue,
-  turn: row.turn,
-  deadline: row.deadline,
-  expired: row.expired,
-  stalled: row.stalled ?? 0,
-  run: row.run,
-  claimed: row.claimed === 1,
-  waitingSince: row.waiting_since,
-  // 列を足す前からある行・知らない値は、実装として読む
-  work: row.work === "refine" || row.work === "fix" ? row.work : "implement",
-  // 列を足す前からある行は、直しの回数 0・Approve 待ちでない
-  fixes: row.fixes ?? 0,
-  ciSha: row.ci_sha ?? null,
-  reviewSha: row.review_sha ?? null,
-  passed: row.passed === 1,
-  // 列を足す前からある行は 0（係が戻さない。人が needs:help を外す）
-  expiredHuman: row.expired_human === 1,
-});
-
 /**
- * 指揮。Issue ごとの状態（番・期限・期限切れの回数・回の番号）を SQLite に持つ。
- * 判定は src/core/ の関数（decide・expire・admit・nextAlarm）を呼ぶだけで、ここには書かない。
- * 状態と「書くはずの記録」は 1 つのトランザクションで SQLite に入れ、その後で D1 に書く。
+ * 指揮。決め方は、今の姿を読んで決める形（src/director-plan.ts。判定は src/core/plan.ts・plan-ledger.ts。docs/director.md）。
+ * 出来事・`/claim`・`/done`・起動の結果・ラベルを書き終えたことを、Issue ごとの見直しの合図にし、アラームで見直す。
+ * 取った記録・起動の依頼・PR の版・回の持ち主・送る口は、ここに持つ。
+ * 台帳と「書くはずの記録」は 1 つのトランザクションで SQLite に入れ、その後で D1 に書く。
  * D1 に書けなかった記録は SQLite に残り、次の出来事かアラームで書き直す（D1 の側は id で重複を捨てる）。
  */
 export class Director extends DurableObject<Env> {
   private flushing = false;
-  /** 影の見直し（Issue #133）を 1 つずつ流す鎖。PLAN_SHADOW が "1" でなければ使わない */
-  private shadowing: Promise<void> = Promise.resolve();
-  /** 今の姿を読んで決める形（Issue #136。DIRECTOR_ENGINE が "plan" のときだけ使う） */
+  /** 直前の flush が、1 回に書く batch の上限で止めた（残りを DRAIN_MS 後に書く） */
+  private draining = false;
+  /** D1 に書けないか（d1_status の写し。null は、まだ読んでいない） */
+  private d1Failing: boolean | null = null;
+  /** D1 に書けないことを、最後にログに出した時刻 */
+  private d1LoggedAt = 0;
+  /** 今の姿を読んで決める形（Issue #136） */
   private readonly planner: PlanEngine;
-  /** 決め方を切り替えた直後（アラームを掛け直す） */
-  private switched = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -506,32 +430,23 @@ export class Director extends DurableObject<Env> {
       shadow: () => isShadow(this.env.DIRECTOR_MODE),
       limits: () => limitsOf(this.env),
       naming: () => namingOf(this.env),
-      nextLabelSeq: (issue) => this.nextLabelSeq(issue, false),
+      nextLabelSeq: (issue) => this.nextLabelSeq(issue),
       currentOwner: (issue) => this.currentOwner(issue),
       runOwner: (issue) => this.runOwner(issue),
       fixRunOwner: (issue) => this.fixRunOwner(issue),
+      fireHold: (issue, job, now) => this.fireHold(issue, job, now),
       knownRefs: (issue) => this.knownRefs(issue),
-      directorRows: (issue) => this.directorRows(issue),
-      enterHuman: (issue, why, now) => this.enterHumanWith(issue, why, now),
+      runFloor: (issue) => this.runFloor(issue),
+      enterHuman: (issue, why, now) => this.enterHuman(issue, why, now),
       githubFetch: (input, init) => this.githubFetch(input, init),
+      isWriter: (login) => this.isWriter(login),
     });
+    // 前の決まり（Issue #154 で消した）だけが使っていた表（issues・issue_clock・echo_expected・issue_labels・approval_entries・
+    // director_meta）は、作らず、読み書きもしない（今ある表は残る。落とすマイグレーションは別にする）
     ctx.storage.sql.exec(`
-      CREATE TABLE IF NOT EXISTS issues (
-        issue INTEGER PRIMARY KEY,
-        turn TEXT NOT NULL,
-        deadline INTEGER,
-        expired INTEGER NOT NULL,
-        run INTEGER NOT NULL,
-        claimed INTEGER NOT NULL,
-        waiting_since INTEGER
-      );
       CREATE TABLE IF NOT EXISTS deliveries (
         delivery_id TEXT PRIMARY KEY,
         received_at INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS issue_clock (
-        issue INTEGER PRIMARY KEY,
-        last_at INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS outbox (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -567,33 +482,8 @@ export class Director extends DurableObject<Env> {
         lease_seq INTEGER,
         lease_until INTEGER
       );
-      -- 係が写すと覚えたラベルの変更（Issue #70。こだまを中身で見分ける。core/echo.ts）。
-      -- from_at〜until_at の間に GitHub で起きた、同じ Issue・ラベル・向きの出来事を、1 つだけこだまとして受け流す
-      -- （受け流したら matched_delivery を埋める）。confirmed: 受け手が本当に外したと知らせた（外す変更だけ）
-      CREATE TABLE IF NOT EXISTS echo_expected (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        issue INTEGER NOT NULL,
-        seq INTEGER NOT NULL,
-        label TEXT NOT NULL,
-        action TEXT NOT NULL,
-        from_at INTEGER NOT NULL,
-        until_at INTEGER NOT NULL,
-        matched_delivery TEXT,
-        confirmed INTEGER NOT NULL DEFAULT 0,
-        UNIQUE (issue, seq, label, action)
-      );
-      -- 指揮に届いたいちばん新しいラベルの出来事（人の操作もこだまも）の、Issue に付いているラベルの一覧（Issue #70）。
-      -- labels は小文字の名前の JSON の配列。at は、その出来事が GitHub で起きた時刻（古い出来事では上書きしない）。
-      -- 付いていると知っているラベルを付ける写しは、こだまを覚えない（core/echo.ts の expectedChanges）
-      CREATE TABLE IF NOT EXISTS issue_labels (
-        issue INTEGER PRIMARY KEY,
-        labels TEXT NOT NULL,
-        at INTEGER NOT NULL
-      );
       -- PR ごとの台帳（Issue #79）。issue: ブランチから引いた Issue（引けなければ NULL）・head_sha: 頭の commit・
-      -- open: 開いているか（1・0）・at: 書き直しに使った出来事の updated_at（古い出来事では書き直さない）。
-      -- Issue の今の PR は、いちばん新しい（番号の大きい）開いた PR。今の PR でない PR が閉じても、番は動かさない。
-      -- 直しの回数・合否の通った commit（issues の fixes・ci_sha・review_sha・passed）は、まだ issues の行にある（移すのは別の Issue）
+      -- open: 開いているか（1・0）・at: 書き直しに使った出来事の updated_at（古い出来事では書き直さない）
       CREATE TABLE IF NOT EXISTS pulls (
         pr INTEGER PRIMARY KEY,
         issue INTEGER,
@@ -611,10 +501,11 @@ export class Director extends DurableObject<Env> {
         first_seen_at INTEGER NOT NULL,
         PRIMARY KEY (pr, sha)
       );
-      -- 人の番の入り（Issue #71）。人の番にいる Issue ごとに 1 行。人の番に入るたびに作り直し、出たら消す。
+      -- 人待ちの入り（Issue #71）。人待ちにいる Issue ごとに 1 行。入るたびに作り直す。
       -- id: 入りごとの ID（DM の知らせの ID。配り直しでも同じ）・reason: 知らせる理由（core/slack.ts。NULL は知らせない）・
       -- since: 入った時刻（指揮の時計）・pr: 入った時の Issue の PR（無ければ NULL）・
       -- queued: DM の知らせをキューに渡したか（1: 渡した・送らないと決めた。0: まだ。渡せなければ次の書き込みで渡し直す）
+      -- remind_at・reminded は後から足した列（下の addColumn。Issue #197）
       CREATE TABLE IF NOT EXISTS human_entries (
         issue INTEGER PRIMARY KEY,
         id TEXT NOT NULL,
@@ -623,29 +514,10 @@ export class Director extends DurableObject<Env> {
         pr INTEGER,
         queued INTEGER NOT NULL
       );
-      -- Approve 待ちの入り（Issue #122）。Approve 待ち（外の番で passed）にいる Issue ごとに 1 行。入るたびに作り直し、出たら消す。
-      -- id: 入りごとの ID（D1 の approval_waits の行と、24 時間の DM の知らせの ID）・since: 入った時刻（指揮の時計）・
-      -- pr・sha: Ready にした PR と頭の commit・remind_at: DM を送る時刻（since + APPROVAL_REMIND_MS）・
-      -- queued: DM の知らせをキューに渡したか（1: 渡した・影なので送らないと決めた。0: まだ）
-      CREATE TABLE IF NOT EXISTS approval_entries (
-        issue INTEGER PRIMARY KEY,
-        id TEXT NOT NULL,
-        since INTEGER NOT NULL,
-        pr INTEGER,
-        sha TEXT,
-        remind_at INTEGER NOT NULL,
-        queued INTEGER NOT NULL
-      );
     `);
     // 前からある指揮の表に、列を足す（行は壊さない）。
     // fires.started_at: 最初に起動を試みた時刻（無い行は、次に起動を始めるときに埋める。それまでは updated_at で数える）
-    // issues.stalled: 着手した後に黙った期限切れの回数（無い行は 0）
     // claims.session_id: 回を取ったセッションが名乗った ID（生存の知らせを、Issue と回に結ぶ）
-    // issues.work: 次に起動する仕事（refine・implement・fix。無い行は implement）
-    // labels.ready: いちばん新しい写しが待ちのラベル（status:ready か refine）を付けるものか（整え終えたとき・人の番から待ちに戻したときの写し。無い行は 0）
-    // issues.fixes: 今の PR で起動した直しの回数（無い行は 0）
-    // issues.ci_sha・review_sha: 外の番で CI・Pullfrog の合否が通った PR の頭の commit（無い行は NULL）
-    // issues.passed: 外の番で両方が同じ commit で通り、PR を Ready にして Approve を待っているか（無い行は 0）
     const addColumn = (table: string, column: string, type: string) => {
       const columns = ctx.storage.sql.exec(`SELECT * FROM ${table} LIMIT 0`).columnNames;
       if (!columns.includes(column)) {
@@ -653,24 +525,27 @@ export class Director extends DurableObject<Env> {
       }
     };
     addColumn("fires", "started_at", "INTEGER");
-    addColumn("issues", "stalled", "INTEGER NOT NULL DEFAULT 0");
+    // fires.rate_limited: 上限（429）で起動を待たせている印（1: 待たせている。0・NULL: 起動中の借り・待っていない。Issue #201）。
+    // lease_until は起動中の借りにも使うので、この印で見分ける。wait_port: 待たせた口の名前（1 つに決まらなければ NULL）
+    addColumn("fires", "rate_limited", "INTEGER");
+    addColumn("fires", "wait_port", "TEXT");
     addColumn("claims", "session_id", "TEXT");
-    addColumn("issues", "work", "TEXT NOT NULL DEFAULT 'implement'");
-    addColumn("labels", "ready", "INTEGER NOT NULL DEFAULT 0");
-    addColumn("issues", "fixes", "INTEGER NOT NULL DEFAULT 0");
-    addColumn("issues", "ci_sha", "TEXT");
-    addColumn("issues", "review_sha", "TEXT");
-    addColumn("issues", "passed", "INTEGER NOT NULL DEFAULT 0");
-    // issues.expired_human: 係が期限切れで人の番にしたか（Issue #122。チェックが通れば係が Approve 待ちに戻す）。
-    // 今ある行は 0 のまま（埋めない）。入りの理由が期限切れでも、その後に人が needs:answer を足したかを台帳から見分けられないため。
-    // 前から人の番にいる行は、今までどおり人が needs:help を外して戻す
-    addColumn("issues", "expired_human", "INTEGER NOT NULL DEFAULT 0");
+    // human_entries.remind_at: 人待ちの再通知を送る時刻（Issue #197。入った時刻 + HUMAN_REMIND_MS。NULL は送らない。前からある行は NULL）
+    // human_entries.reminded: 再通知をキューに渡したか（1: 渡した・送らないと決めた。0: まだ。前からある行は 0）
+    addColumn("human_entries", "remind_at", "INTEGER");
+    addColumn("human_entries", "reminded", "INTEGER NOT NULL DEFAULT 0");
     // labels.gave_up_seq・gave_up_at: 受け手が書くのをあきらめた、いちばん新しい写しの番号と時刻（無い行は NULL）
     addColumn("labels", "gave_up_seq", "INTEGER");
     addColumn("labels", "gave_up_at", "INTEGER");
     // outbox.dispatched: 「すること」を送ったか（1: 送った・0: 送らない記録・NULL: まだ決めていない。前からある行は NULL）。
     // 送るのを D1 に書くのより先に、送り待ちの量に依らず済ませる（Issue #79。flush）
     addColumn("outbox", "dispatched", "INTEGER");
+    // outbox.failures: 送り待ちの先頭で、一時的でない誤りで D1 に書けなかった回数（Issue #249）
+    addColumn("outbox", "failures", "INTEGER");
+    // まだ決めていない記録を、送り待ちの量に依らず引く（Issue #249。D1 に書けない間は送り待ちが溜まる）
+    ctx.storage.sql.exec(
+      "CREATE INDEX IF NOT EXISTS outbox_dispatched ON outbox (dispatched, seq)",
+    );
     // pulls.head_ref: PR のブランチの名前（Issue #125。直しの回の /claim に、今ある PR のブランチを返す。無い行は NULL）
     addColumn("pulls", "head_ref", "TEXT");
     // 変更を求めるレビューの書き手について、GitHub に聞いた書き込みの権限（Issue #118）。login は小文字。
@@ -713,8 +588,33 @@ export class Director extends DurableObject<Env> {
         spent INTEGER NOT NULL,
         PRIMARY KEY (issue, run, job, port)
       );
+      -- 起動の口を呼んだ時刻（Issue #238）。口ごとに、数える時間の幅（FIRE_LIMIT_WINDOW_MINUTES）の中で呼んだ回数を数え、
+      -- 残りが少なければリファインメントと実装を待たせる（core/fire-budget.ts）。幅の外へ出た行は、呼ぶたびに消す
+      CREATE TABLE IF NOT EXISTS fire_calls (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        port TEXT NOT NULL,
+        at INTEGER NOT NULL
+      );
+      -- 指揮が D1 に書けているか（Issue #249。1 行だけ）。状態（書ける ⇔ 書けない）が変わったときだけ書く。
+      -- failing: 1 なら書けない・since: その状態になった時刻・error: 書けなくなったときの誤り
+      CREATE TABLE IF NOT EXISTS d1_status (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        failing INTEGER NOT NULL,
+        since INTEGER NOT NULL,
+        error TEXT
+      );
+      -- 送り待ちの先頭で、一時的でない誤りで D1_DEAD_AFTER 回続けて落ちた記録（Issue #249。後ろを止めないよう、ここへ移す）
+      CREATE TABLE IF NOT EXISTS outbox_dead (
+        seq INTEGER PRIMARY KEY,
+        record TEXT NOT NULL,
+        error TEXT,
+        moved_at INTEGER NOT NULL
+      );
     `);
     this.planner.init();
+    // 作り直された後の最初の呼び出し（アラームを含む）の前に、見直しの待ちに合うアラームを掛け直す（Issue #202。
+    // 合図を台帳に書いた後、アラームを張る前に落ちても、残った待ちを流す）
+    void ctx.blockConcurrencyWhile(() => this.ensureAlarm());
   }
 
   /** 今の時刻。指揮が時計を読むのはここだけ（テストで差し替える） */
@@ -723,121 +623,10 @@ export class Director extends DurableObject<Env> {
   }
 
   /**
-   * 今の決め方（設定 DIRECTOR_ENGINE。Issue #136）。前に動いた決め方と違えば、切り替えの手当てをする（今の決まり → plan:
-   * plan の台帳を捨て、終わっていない Issue をすぐ見直す。plan → 今の決まり: 今の決まりの回の番号を plan の回まで上げる）。
-   * トランザクションの中で呼ぶ
-   */
-  private engine(): Engine {
-    const engine = engineOf((this.env as unknown as { DIRECTOR_ENGINE?: string }).DIRECTOR_ENGINE);
-    const last = this.planner.lastEngine();
-    if (last !== engine) {
-      if (engine === "plan") this.planner.enterPlan(this.now());
-      else if (last === "plan") this.planner.leavePlan();
-      this.planner.noteEngine(engine);
-      this.switched = true;
-    }
-    return engine;
-  }
-
-  /** plan のときか（トランザクションを開いて確かめる）。切り替えた直後なら、アラームを掛け直す（見直しを流すため） */
-  private planning(): boolean {
-    const plan = this.ctx.storage.transactionSync(() => this.engine() === "plan");
-    if (this.switched) {
-      this.switched = false;
-      this.ctx.waitUntil(this.scheduleAlarm(this.now(), false));
-    }
-    return plan;
-  }
-
-  /**
-   * 出来事を受ける。同じ配送の ID は 2 回めを捨てる（状態もすることも変えない）。
-   * 係が写したラベルのこだま（覚えた書き込みと同じ中身の出来事。core/echo.ts）は、状態を変えずに受け流し、D1 の
-   * github_events.ignored を echo にする（送り手では見分けない。Issue #70）。
-   * Issue ごとの最後の時刻より古い出来事（core/order.ts）は、状態を変えずに記録（director_stale_events）だけ残す。
-   * 番を決めた後、関門を回し、いちばん近い期限にアラームを掛け直す。
+   * 出来事を受ける。同じ配送の ID は 2 回めを捨てる。出来事は「この Issue を見直せ」という合図としてだけ使い、中身で番を変えない。
+   * 事実（PR・チェック・レビュー・人）は台帳と D1 に書く。生存の知らせは、回の行に書くだけ（見直さない）
    */
   async receive(delivery: Delivery): Promise<ReceiveResult> {
-    if (this.planning()) return this.receivePlan(delivery);
-    const now = this.now();
-    const result = this.ctx.storage.transactionSync((): ReceiveResult => {
-      const seen = this.sql.exec(
-        "SELECT 1 FROM deliveries WHERE delivery_id = ?",
-        delivery.deliveryId,
-      );
-      if (seen.toArray().length > 0) return { duplicate: true, accepted: false };
-      this.sql.exec(
-        "INSERT INTO deliveries (delivery_id, received_at) VALUES (?, ?)",
-        delivery.deliveryId,
-        now,
-      );
-      if (delivery.pull) this.notePull(delivery.pull, delivery.receivedAt ?? now);
-      // 事実だけの出来事（番の出来事にならない）は、番を動かさない
-      const event = delivery.event;
-      if (event === null) return { duplicate: false, accepted: false };
-      if (delivery.change) this.noteLabel(delivery, delivery.change, event.at);
-      // 係が写したラベルのこだまは、順の決まりより先に受け流す（遅れて届いても、状態を変えない。lastAt も動かさない）
-      if (delivery.change && this.takeEcho(delivery, delivery.change, event.at)) {
-        this.enqueue({ kind: "echo", deliveryId: delivery.deliveryId });
-        return { duplicate: false, accepted: false };
-      }
-      // 人の操作として通す。同じラベルで向きの逆の、まだこだまの来ていない覚えの間を、この出来事の時刻までに縮める
-      if (delivery.change) this.cutEchoes(delivery.issue, cutByOpposite(delivery.change, event.at));
-      // 回の持ち主の材料を覚える（こだまは上で受け流したので、係が写した札は持ち主にしない。Issue #125）
-      if (delivery.people) this.notePeople(delivery.issue, delivery.people, event.at);
-      // 前の PR が閉じても、今の（いちばん新しい開いた）PR が開いていれば、番を動かさない（Issue #79）
-      if (
-        event.type === "pr-closed" &&
-        delivery.pull?.kind === "pull" &&
-        !this.isCurrentPull(delivery.pull)
-      ) {
-        return { duplicate: false, accepted: false };
-      }
-      // 順に意味のある出来事は、Issue ごとの最後の時刻より古ければ、状態を変えずに記録だけ残す（core/order.ts）。
-      // 番に関係のないラベル（touch）は順の外に置き、lastAt を動かさない。判定（decide）でも番は動かない（Issue #188）
-      const lastAt = this.lastAt(delivery.issue);
-      const order = checkOrder(lastAt, event);
-      if (order.stale) {
-        this.enqueue({
-          kind: "stale",
-          id: crypto.randomUUID(),
-          issue: delivery.issue,
-          eventType: event.type,
-          eventAt: event.at,
-          lastAt: lastAt ?? 0,
-          deliveryId: delivery.deliveryId,
-          at: now,
-        });
-        return { duplicate: false, accepted: false };
-      }
-      if (order.lastAt !== null && order.lastAt !== lastAt) {
-        this.sql.exec(
-          `INSERT INTO issue_clock (issue, last_at) VALUES (?, ?)
-           ON CONFLICT (issue) DO UPDATE SET last_at = excluded.last_at`,
-          delivery.issue,
-          order.lastAt,
-        );
-      }
-      const before = this.load(delivery.issue) ?? initialState(delivery.issue);
-      const step = decide(before, event);
-      if (step.accepted) {
-        this.apply(before, step, event.type, delivery.deliveryId, event.at, now);
-      }
-      this.runGate(now);
-      return { duplicate: false, accepted: step.accepted };
-    });
-    await this.flushSafely();
-    await this.scheduleAlarm(now, false);
-    if (delivery.issue > 0 && !result.duplicate) {
-      this.queueShadow([delivery.issue], delivery.event?.type ?? delivery.pull?.kind ?? "fact");
-    }
-    return result;
-  }
-
-  /**
-   * plan のときに出来事を受ける（Issue #136）。出来事は「この Issue を見直せ」という合図としてだけ使い、中身で番を変えない。
-   * 事実（PR・チェック・レビュー・ラベルの一覧・人）は今までどおり台帳と D1 に書く。生存の知らせは、回の行に書いてから見直す
-   */
-  private async receivePlan(delivery: Delivery): Promise<ReceiveResult> {
     const now = this.now();
     const result = this.ctx.storage.transactionSync((): ReceiveResult => {
       const seen = this.sql.exec(
@@ -853,11 +642,12 @@ export class Director extends DurableObject<Env> {
       if (delivery.pull) this.notePull(delivery.pull, delivery.receivedAt ?? now);
       const issue = delivery.issue > 0 ? delivery.issue : (delivery.pull?.issue ?? 0);
       const event = delivery.event;
-      if (event !== null) {
-        if (delivery.change) this.noteLabel(delivery, delivery.change, event.at);
-        if (delivery.people) this.notePeople(delivery.issue, delivery.people, event.at);
+      if (event !== null && delivery.people) {
+        this.notePeople(delivery.issue, delivery.people, event.at);
       }
-      if (issue <= 0) return { duplicate: false, accepted: false };
+      // 土台が進んだら、開いた PR のある Issue（レビュー待ち・Approve 待ち）を、まとめて見直す（Issue #270）
+      const moved = delivery.baseMoved === true ? this.planner.baseMoved(now) : 0;
+      if (issue <= 0) return { duplicate: false, accepted: moved > 0 };
       // 見直しが読まないチェック（Pullfrog の実行そのもの・ほかの App のチェック）の終わりでは、見直さない（Issue #155）
       const pull = delivery.pull;
       if (pull?.kind === "check" && !readsCheck(pull, namingOf(this.env))) {
@@ -868,62 +658,78 @@ export class Director extends DurableObject<Env> {
       else this.planner.signal(issue, event?.type ?? delivery.pull?.kind ?? "fact", true, now);
       return { duplicate: false, accepted: true };
     });
-    await this.flushSafely();
-    await this.scheduleAlarm(now, false);
+    await this.afterWrite(now);
     return result;
   }
 
   /**
-   * アラーム。期限が来た Issue を期限切れにし、関門を回し、記録を D1 に書く。
-   * 例外はここで受け、必ず次のアラームを掛ける（失敗したときは RETRY_MS 後）。
+   * 受け口が D1 に書けなかった記録を、送り待ちに積む（Issue #249）。D1 が戻ったら、ほかの記録と同じく古い順に書く。
+   * ここでは D1 に書きに行かない（書けなかった直後なので）。送り待ちがあるので、アラームが RETRY_MS 後までに書き直す
+   */
+  async defer(statements: RecordStatement[]): Promise<void> {
+    if (statements.length === 0) return;
+    const now = this.now();
+    this.enqueue({ kind: "d1", statements, at: now });
+    await this.scheduleAlarm(now, false);
+  }
+
+  /** 指揮が D1 に書けているか・送り待ちの量（`GET /state` の `d1`。Issue #249。数は、聞かれたときだけ数える） */
+  async d1Status(): Promise<D1Status> {
+    const row = this.d1Row();
+    return {
+      failing: row?.failing === 1,
+      since: row?.since ?? null,
+      error: row?.error ?? null,
+      ...this.outboxCounts(),
+      dead: this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM outbox_dead").one().n,
+    };
+  }
+
+  /**
+   * アラーム。時刻の来た見直しを流し、記録を D1 に書く。
+   * 見直しと D1 への書き込みは、別々に例外を受ける（D1 に書けなくても、見直し・起動・期限は止めない。Issue #249）。
+   * 見直しが失敗したときだけ、次のアラームを RETRY_MS 後に掛ける。D1 に書けないときは、いちばん近い見直しの時刻と
+   * RETRY_MS 後の早い方に掛ける（送り待ちが残るので、RETRY_MS 後より遅くはならない）。
    */
   async alarm(): Promise<void> {
-    const now = this.now();
     let failed = false;
-    if (this.planning()) {
-      // plan: 時刻の来た見直しを流す（Issue #136）
-      try {
-        await this.planner.runDue();
-        await this.flush();
-      } catch (error) {
-        failed = true;
-        console.error("指揮のアラームの処理（plan）が失敗しました", error);
-      } finally {
-        await this.scheduleAlarm(this.now(), failed);
-      }
-      return;
-    }
     try {
-      this.ctx.storage.transactionSync(() => {
-        this.expireDue(now);
-        this.runGate(now);
-        this.skipDueReminders(now);
-      });
-      await this.flush();
+      await this.planner.runDue();
     } catch (error) {
       failed = true;
-      console.error("指揮のアラームの処理が失敗しました", error);
+      console.error("指揮のアラームの見直しが失敗しました", error);
+    }
+    try {
+      // 何度書いても落ちる記録の回数は、アラームのときだけ数える（出来事のたびの flush では数えない）
+      await this.flushSafely({ countFailures: true });
     } finally {
-      await this.scheduleAlarm(now, failed);
+      await this.scheduleAlarm(this.now(), failed);
     }
   }
 
-  /** 今の決め方（`GET /state` が返す。Issue #136） */
-  async engineName(): Promise<Engine> {
-    return this.planning() ? "plan" : "rules";
-  }
-
   /**
-   * plan の Issue ごとの見直しの答えの控え（状態の名前・人待ちの理由・待ちの仕事・動いている回・次に見直す時刻。Issue #136）。
-   * 番号の小さい順。今の決まりのときは空
+   * Issue ごとの見直しの答えの控え（状態の名前・人待ちの理由・待ちの仕事・動いている回・次に見直す時刻。`GET /state` が返す）。
+   * labelGaveUp: ラベルの写しの受け手が書くのをあきらめ、まだ後の写しで書き直していない写し（番号と時刻。無ければ null）。
+   * 番号の小さい順
    */
-  async planSnapshot(): Promise<PlanView[]> {
-    return this.planning() ? this.planner.views() : [];
+  async planSnapshot(): Promise<
+    (PlanView & { labelGaveUp: { seq: number; at: number } | null })[]
+  > {
+    const gaveUp = new Map(
+      this.sql
+        .exec<{ issue: number; gave_up_seq: number; gave_up_at: number }>(
+          `SELECT issue, gave_up_seq, gave_up_at FROM labels
+           WHERE gave_up_seq IS NOT NULL AND gave_up_at IS NOT NULL AND gave_up_seq > written_seq`,
+        )
+        .toArray()
+        .map((r) => [r.issue, { seq: r.gave_up_seq, at: r.gave_up_at }] as const),
+    );
+    return this.planner.views().map((v) => ({ ...v, labelGaveUp: gaveUp.get(v.issue) ?? null }));
   }
 
   /**
-   * 盤面（`GET /board`。Issue #172）に要る値: plan の見直しの答えの控えに持ち主を足したもの・この 1 時間の GitHub の読みの回数と上限・
-   * 枠の上限。持ち主は、待ちは今の持ち主・ほかは回の持ち主（枠の数えと同じ選び方）。今の決まりのときは行が空
+   * 盤面（`GET /board`。Issue #172）に要る値: 見直しの答えの控えに持ち主を足したもの・この 1 時間の GitHub の読みの回数と上限・
+   * 枠の上限。持ち主は、待ちは今の持ち主・ほかは回の持ち主（枠の数えと同じ選び方）
    */
   async boardSnapshot(): Promise<BoardSnapshot> {
     const now = this.now();
@@ -933,16 +739,7 @@ export class Director extends DurableObject<Env> {
       refinePerOwner: refineLimitOf(this.env),
       total: limits.total,
     };
-    if (!this.planning()) {
-      return {
-        engine: "rules",
-        rows: [],
-        reads: { calls: 0, limit: this.planner.settings().readsPerHour },
-        limits: settings,
-      };
-    }
     return this.ctx.storage.transactionSync(() => ({
-      engine: "plan" as const,
       rows: this.planner.views().map((v) => ({
         issue: v.issue,
         phase: v.phase,
@@ -961,21 +758,14 @@ export class Director extends DurableObject<Env> {
   }
 
   /**
-   * 毎時の突き合わせ（plan のとき。Issue #136）。台帳に終わっていない回・解いていない人待ちがある Issue と、渡された Issue
-   * （開いていて合図のラベルがある）を、急がない見直しに積む。積んだ数を返す（今の決まりのときは 0）
+   * 毎時の突き合わせ。台帳に終わっていない回・解いていない人待ちがある Issue と、渡された Issue（開いていて合図のラベルがある）を、
+   * 急がない見直しに積む。積んだ数を返す
    */
   async planSweep(issues: readonly number[]): Promise<number> {
     const now = this.now();
-    const n = this.ctx.storage.transactionSync(() =>
-      this.engine() === "plan" ? this.planner.sweep(issues, now) : 0,
-    );
+    const n = this.ctx.storage.transactionSync(() => this.planner.sweep(issues, now));
     if (n > 0) await this.scheduleAlarm(now, false);
     return n;
-  }
-
-  /** Issue ごとの状態（`GET /state` が返す）。番号の小さい順 */
-  async snapshot(): Promise<IssueState[]> {
-    return this.sql.exec<IssueRow>("SELECT * FROM issues ORDER BY issue").toArray().map(toState);
   }
 
   /**
@@ -988,20 +778,15 @@ export class Director extends DurableObject<Env> {
       const row = this.loadFire(request);
       if (row?.status === "fired" || row?.status === "failed")
         return { go: false, reason: row.status };
-      // plan のときは、plan の台帳の回の行で決める（Issue #136）
-      const plan = this.engine() === "plan";
-      const state = plan ? null : this.load(request.issue);
-      const awaiting = plan
-        ? this.planner.awaitingFire(request)
-        : state !== null && awaitingFire(state, request.run, request.job);
-      if (!awaiting) {
+      // その回を待っているかは、台帳の回の行で決める
+      if (!this.planner.awaitingFire(request)) {
         // その回をもう待っていない依頼は終わり。口ごとの失敗も、もう要らない（Issue #128）
         this.clearPortTries(request);
         return { go: false, reason: "stale" };
       }
       // 起動を待つ長さの上限を過ぎていれば、呼ばずにあきらめて人の番にする（アラームより先に依頼が届いたとき）
       if (row && fireWaitedTooLong(row.started_at ?? row.updated_at, now)) {
-        this.giveUpFire(request, state, row.failures, now);
+        this.giveUpFire(request, row.failures, now);
         return { go: false, reason: "failed" };
       }
       if (row && row.lease_until !== null && row.lease_until > now) {
@@ -1028,35 +813,30 @@ export class Director extends DurableObject<Env> {
           port: null,
           detail: "no-routine",
         });
-        this.giveUpFire(request, state, row?.failures ?? 0, now);
+        this.giveUpFire(request, row?.failures ?? 0, now);
         return { go: false, reason: "failed" };
       }
       // 試す順に、使い切っていない・上限（429）で待っていない口を選ぶ。どれも待っていれば、いちばん早く空く時刻まで待たせる
       // （ほかの人の口の起動は進む）。どれも使い切っていれば（設定が変わって口が減ったときなど）、呼ばずにあきらめて人の番にする
-      const pick = pickPort(candidates, this.spentPorts(request), this.limitedPorts(now));
+      const spent = this.spentPorts(request);
+      const pick = pickPort(
+        this.byRoom(candidates, request.job, now),
+        spent,
+        this.limitedPorts(now),
+      );
       if (pick.kind === "none") {
-        this.giveUpFire(request, state, row?.failures ?? 0, now);
+        this.giveUpFire(request, row?.failures ?? 0, now);
         return { go: false, reason: "failed" };
       }
       if (pick.kind === "wait") {
         const limited = pick.until;
-        this.holdFire(request, limited, now);
-        const since = row?.started_at ?? row?.updated_at ?? now;
-        if (state) {
-          const step = postponeStart(
-            state,
-            request.run,
-            request.job,
-            limited,
-            fireWaitLimit(since),
-          );
-          if (step.accepted) this.apply(state, step, "fire-delayed", null, now, now);
-        }
+        this.holdFire(request, limited, now, { port: fireWaitPort(candidates, spent) });
         const retryAfterSeconds = Math.max(1, Math.ceil((limited - now) / 1000));
         return { go: false, reason: "busy", retryAfterSeconds };
       }
       const port = pick.port;
       this.holdFire(request, now + FIRE_LEASE_MS, now);
+      this.countCall(port, now);
       // /fire を呼ぶ前に、結果の分からない試みとして残す（結果を渡す前に受け手が落ちても、起動を数えられる）
       const attemptId = crypto.randomUUID();
       this.enqueue({
@@ -1073,8 +853,7 @@ export class Director extends DurableObject<Env> {
       return { go: true, attemptId, port };
     });
     if (begin.go || begin.reason === "failed") {
-      await this.flushSafely();
-      await this.scheduleAlarm(now, false);
+      await this.afterWrite(now);
     }
     return begin;
   }
@@ -1123,8 +902,6 @@ export class Director extends DurableObject<Env> {
       }
       const row = this.loadFire(request);
       if (!row || row.status !== "pending") return { gaveUp: false, delaySeconds: null };
-      const plan = this.engine() === "plan";
-      const state = plan ? null : this.load(request.issue);
       if (result.kind === "fired") {
         this.updateFire(
           request,
@@ -1135,12 +912,8 @@ export class Director extends DurableObject<Env> {
           result.sessionUrl,
           result.calledAt,
         );
-        // 着手の期限は、起動できた時刻から数える（plan は回の行に起動した時刻を書く）
-        if (plan) this.planner.fired(request, now);
-        if (state) {
-          const step = fireStarted(state, request.run, request.job, now);
-          if (step.accepted) this.apply(state, step, "fire-started", null, now, now);
-        }
+        // 取るまでの期限は、起動できた時刻から数える（回の行に起動した時刻を書く）
+        this.planner.fired(request, now);
         return { gaveUp: false, delaySeconds: null };
       }
       const failures = result.kind === "error" ? row.failures + 1 : row.failures;
@@ -1152,46 +925,40 @@ export class Director extends DurableObject<Env> {
           ? this.failPort(request, port, result.retryable)
           : failures;
       // 結果を受けた後に次に試す口（その口を使い切った・待たせたことを書いた後に選ぶ）
+      const candidates =
+        port === null
+          ? []
+          : candidatePorts(this.runOwner(request.issue), request.job, portBookOf(this.env));
+      const spent = this.spentPorts(request);
       const pick =
         port === null
           ? null
-          : pickPort(
-              candidatePorts(this.runOwner(request.issue), request.job, portBookOf(this.env)),
-              this.spentPorts(request),
-              this.limitedPorts(now),
-            );
+          : pickPort(this.byRoom(candidates, request.job, now), spent, this.limitedPorts(now));
       const delay = fireRetryDelay(result, pick, port, portFailures, now);
       if (delay === null || fireWaitedTooLong(since, now)) {
-        this.giveUpFire(request, state, failures, now);
+        this.giveUpFire(request, failures, now);
         return { gaveUp: true, delaySeconds: null };
       }
       const delaySeconds = delay;
+      // 上限で待たせるのは、どの口も上限で待っている（次の口が無い）か、口を知らない結果の 429 のとき（Issue #201）。
+      // 同じ口でのやり直し（5xx の間を空ける）・すぐ次の口に移るときは、上限の待ちではない
+      const rateLimited = pick === null ? result.kind === "rate-limited" : pick.kind === "wait";
       // 遅らせる間は印を持ったままにする（待つ間に同じ依頼の 2 通めが届いても、/fire を呼ばずに後へ回す）
       this.sql.exec(
-        `UPDATE fires SET lease_until = ?, failures = ?, updated_at = ?
+        `UPDATE fires SET lease_until = ?, failures = ?, updated_at = ?, rate_limited = ?, wait_port = ?
          WHERE issue = ? AND run = ? AND job = ?`,
         now + delaySeconds * 1000,
         failures,
         now,
+        rateLimited ? 1 : 0,
+        rateLimited ? fireWaitPort(candidates, spent) : null,
         request.issue,
         request.run,
         request.job,
       );
-      if (state) {
-        const notBefore = now + delaySeconds * 1000;
-        const step = postponeStart(
-          state,
-          request.run,
-          request.job,
-          notBefore,
-          fireWaitLimit(since),
-        );
-        if (step.accepted) this.apply(state, step, "fire-delayed", null, now, now);
-      }
       return { gaveUp: false, delaySeconds };
     });
-    await this.flushSafely();
-    await this.scheduleAlarm(now, false);
+    await this.afterWrite(now);
     return outcome;
   }
 
@@ -1213,13 +980,12 @@ export class Director extends DurableObject<Env> {
         at: now,
       });
     });
-    await this.flushSafely();
-    await this.scheduleAlarm(now, false);
+    await this.afterWrite(now);
   }
 
   /**
    * ラベルの写しを書いてよいかを決める（写しの受け手が GitHub に書く前に聞く）。
-   * 写しは「番のラベルをこれ 1 つにする」形（core/step.ts の statusAction）なので、いちばん新しい写しだけを書けばよい。
+   * 写しは見直しで決めた今の姿との差分なので、いちばん新しい写しだけを書けばよい。
    * もっと新しい写しがある・もう書いた写しは捨てさせる。同じ Issue の別の写しを書いている間（LABEL_LEASE_MS）は、後で受け直させる。
    */
   async beginLabel(sync: LabelSync): Promise<BeginLabel> {
@@ -1229,14 +995,7 @@ export class Director extends DurableObject<Env> {
       if (!row || sync.seq < row.seq || sync.seq <= row.written_seq) {
         return { go: false, reason: "stale" };
       }
-      // いちばん新しい写しでも、今の番に合わなければ古い（書く前に人が番を動かした。例: 人の番の写しの後に、人が付け直して AI の番）
-      // 指揮の知らない Issue（閉じた Issue のラベルを外す写しだけが作る写し）は、まだ番を持たない人の番として確かめる
-      // plan のときは、写しは今の姿との差分で、番に合うかは見直しで決めた（こだまも使わない。Issue #136）
-      const plan = this.engine() === "plan";
-      const state = this.load(sync.issue) ?? initialState(sync.issue);
-      if (!plan && !labelsFit(state, sync.add)) {
-        return { go: false, reason: "stale" };
-      }
+      // 写しは今の姿との差分で、書いてよいかは見直しで決めた（Issue #136）
       if (row.lease_until !== null && row.lease_until > now && row.lease_seq !== sync.seq) {
         const retryAfterSeconds = Math.max(1, Math.ceil((row.lease_until - now) / 1000));
         return { go: false, reason: "busy", retryAfterSeconds };
@@ -1247,27 +1006,17 @@ export class Director extends DurableObject<Env> {
         now + LABEL_LEASE_MS,
         sync.issue,
       );
-      if (!plan) this.expectEchoes(sync, now);
       return { go: true };
     });
   }
 
   /**
    * ラベルの写しを書き終えた（written: 書けた。書けなかったときは、書く手を空けるだけ）。
-   * gaveUp: 受け手が、その写しを書くのをあきらめた（番号と時刻を残し、`GET /state` に出す。番は動かさない）。
-   * removed: 受け手が本当に外したラベル。こだまを認める覚えを、本当に変えたものに絞る（narrowEchoes）
+   * gaveUp: 受け手が、その写しを書くのをあきらめた（番号と時刻を残し、`GET /state` に出す）
    */
-  async endLabel(
-    sync: LabelSync,
-    written: boolean,
-    gaveUp = false,
-    removed: readonly string[] = [],
-  ): Promise<void> {
+  async endLabel(sync: LabelSync, written: boolean, gaveUp = false): Promise<void> {
     const now = this.now();
-    let plan = false;
     this.ctx.storage.transactionSync(() => {
-      plan = this.engine() === "plan";
-      this.narrowEchoes(sync, written, removed, now);
       if (gaveUp && !written) {
         this.sql.exec(
           `UPDATE labels SET gave_up_seq = ?, gave_up_at = ?
@@ -1293,50 +1042,28 @@ export class Director extends DurableObject<Env> {
           sync.issue,
           sync.seq,
         );
-        // plan: 人待ちの理由のラベルを書き終えた・外し終えた時刻を台帳に書く（Issue #136）
-        if (plan) this.planner.labelWritten(sync, now);
+        // 人待ちの理由のラベルを書き終えた・外し終えた時刻を台帳に書く（Issue #136）
+        this.planner.labelWritten(sync, now);
       }
     });
-    if (plan) await this.scheduleAlarm(now, false);
+    await this.scheduleAlarm(now, false);
   }
 
   /**
-   * PR を Ready にする書き込みを、受け手があきらめた。Approve 待ちで、頼んだ commit が今の通った commit なら、人の番にして
-   * needs:help を写す（core の decide。古い知らせなら何もしない）。同じ知らせを 2 回受けても、1 回しか番を変えない。
+   * PR を Ready にする書き込みを、受け手があきらめた。Ready の失敗の人待ちに入り、見直す（今が人待ちなら入らない）
    */
   async readyFailed(request: ReadyRequest): Promise<void> {
-    if (this.planning()) {
-      const now = this.now();
-      this.ctx.storage.transactionSync(() => this.planner.readyFailed(request, now));
-      await this.flushSafely();
-      await this.scheduleAlarm(now, false);
-      return;
-    }
-    await this.receive({
-      deliveryId: `ready-failed:${request.issue}:${request.pr}:${request.sha}`,
-      issue: request.issue,
-      event: { type: "ready-failed", sha: request.sha, at: this.now() },
-    });
+    const now = this.now();
+    this.ctx.storage.transactionSync(() => this.planner.readyFailed(request, now));
+    await this.afterWrite(now);
   }
 
   /**
    * セッションの ID から、そのセッションが今取っている回を引く（生存の知らせに Issue と回が無いとき、受け口が聞く）。
-   * `/claim` で名乗った ID で、まだ終わりを受けておらず、その Issue が AI の番で、その回を取っているときだけ返す。
+   * `/claim` で名乗った ID で、まだ終わりを受けておらず、台帳でその回がまだ動いているときだけ返す。
    */
   async sessionRun(sessionId: string): Promise<{ issue: number; run: number } | null> {
-    if (this.planning()) return this.planner.sessionRun(sessionId);
-    const rows = this.sql
-      .exec<{ issue: number; run: number }>(
-        `SELECT issue, run FROM claims WHERE session_id = ? AND outcome IS NULL
-         ORDER BY claimed_at DESC LIMIT 1`,
-        sessionId,
-      )
-      .toArray();
-    const claim = rows[0];
-    if (!claim) return null;
-    const state = this.load(claim.issue);
-    if (!state || state.turn !== "ai" || !state.claimed || state.run !== claim.run) return null;
-    return claim;
+    return this.planner.sessionRun(sessionId);
   }
 
   /**
@@ -1366,103 +1093,15 @@ export class Director extends DurableObject<Env> {
   }
 
   /**
-   * セッションが、回の持ち主として、まだ外へ送ってよいかを答える（`POST /owner`。読むだけで、番は動かさない）。
-   * ID ごとに、`/claim` で名乗った回のうち、いちばん新しく取ったものと、その Issue の今の状態から決める（core の ownerOf）。
+   * セッションが、回の持ち主として、まだ外へ送ってよいかを答える（`POST /owner`。読むだけ）。
+   * ID ごとに、`/claim` で名乗った回のうち、いちばん新しく取ったものと、台帳から決める（止めた回は stale）。
    */
   async owner(sessionIds: readonly string[]): Promise<OwnerAnswer> {
-    if (this.planning()) return this.planner.owner(sessionIds);
-    const answers = sessionIds.map((id) => {
-      const claim =
-        this.sql
-          .exec<OwnerClaim>(
-            `SELECT issue, run, job, outcome FROM claims WHERE session_id = ?
-             ORDER BY claimed_at DESC, run DESC LIMIT 1`,
-            id,
-          )
-          .toArray()[0] ?? null;
-      return ownerOf(claim, claim ? this.load(claim.issue) : null);
-    });
-    return combineOwner(answers);
+    return this.planner.owner(sessionIds);
   }
 
   /**
-   * 閉じた Issue に残った番のラベルを外す（毎時の突き合わせが頼む。core/reconcile.ts の doneRelabels。Issue #97）。
-   * 写しの番号を付けて、GitHub への写しとして送る（reason: done-labels）。
-   * いちばん新しい写しをまだ書き終えていない Issue には送らない（番のラベルの写しを追い越して捨てさせないため。次の回に頼み直す）。
-   * ただし終わりの番（done）の Issue には送る（終わった後の写しは番のラベルを外すものだけなので、追い越しても中身は変わらない。
-   * 終わったときの写しを受け手があきらめた Issue も、毎時の突き合わせで片付ける）。
-   * 番は動かさない。送った Issue の番号を返す。
-   */
-  async relabel(requests: readonly Relabel[]): Promise<number[]> {
-    const now = this.now();
-    // plan のときは、閉じた Issue のラベルも見直しで片付ける（plan の差分が外す。Issue #136）
-    if (this.planning()) return [];
-    const sent = this.ctx.storage.transactionSync((): number[] => {
-      const shadow = isShadow(this.env.DIRECTOR_MODE);
-      return requests.flatMap((r) => {
-        const row = this.loadLabel(r.issue);
-        // 付けるラベルは、今の番に合うものだけにする（合わない写しは、書く前に捨てられるため）
-        const state = this.load(r.issue) ?? initialState(r.issue);
-        if (row && row.written_seq !== row.seq && state.turn !== "done") return [];
-        const add = r.add.filter((l) => labelsFit(state, [l]));
-        const remove = r.remove;
-        if (add.length === 0 && remove.length === 0) return [];
-        const action: Action = {
-          type: "label",
-          issue: r.issue,
-          add,
-          remove,
-          seq: this.nextLabelSeq(r.issue, waitLabel(add)),
-        };
-        this.enqueue({
-          kind: "action",
-          id: crypto.randomUUID(),
-          action,
-          reason: "done-labels",
-          deliveryId: null,
-          at: now,
-          shadow,
-          processedAt: now,
-        });
-        return [r.issue];
-      });
-    });
-    await this.flushSafely();
-    return sent;
-  }
-
-  /** Issue ごとの写しの様子（毎時の突き合わせが読む）。番号の小さい順 */
-  async labelStatus(): Promise<LabelStatus[]> {
-    return this.sql
-      .exec<{
-        issue: number;
-        seq: number;
-        written_seq: number;
-        written_at: number | null;
-        ready: number;
-        gave_up_seq: number | null;
-        gave_up_at: number | null;
-      }>(
-        `SELECT issue, seq, written_seq, written_at, ready, gave_up_seq, gave_up_at
-         FROM labels ORDER BY issue`,
-      )
-      .toArray()
-      .map((r) => ({
-        issue: r.issue,
-        seq: r.seq,
-        writtenSeq: r.written_seq,
-        writtenAt: r.written_at,
-        ready: r.ready === 1,
-        // 後の写しを書けたら、前にあきらめた写しは今の姿に関わらない
-        gaveUp:
-          r.gave_up_seq !== null && r.gave_up_at !== null && r.gave_up_seq > r.written_seq
-            ? { seq: r.gave_up_seq, at: r.gave_up_at }
-            : null,
-      }));
-  }
-
-  /**
-   * 回を取る（`POST /claim`）。取れるのは、その回の先の 1 つだけ（core の claim と、回ごとに 1 行の記録で決める）。
+   * 回を取る（`POST /claim`）。取れるのは、その回の先の 1 つだけ（台帳の回の行と、回ごとに 1 行の記録で決める）。
    * 取れたら、その回だけに効く合言葉を返す。指揮には、比べるための形（SHA-256）だけを持つ。
    */
   async claim(input: ClaimInput): Promise<ClaimResult> {
@@ -1483,27 +1122,16 @@ export class Director extends DurableObject<Env> {
       });
       return r;
     });
-    await this.flushSafely();
-    await this.scheduleAlarm(now, false);
+    await this.afterWrite(now);
     return result;
   }
 
   /** 回を取れるかを決め、取れたら記録する（claim のトランザクションの中で呼ぶ） */
   private claimSync(input: ClaimInput, token: string, tokenHash: string, now: number): ClaimResult {
     if (this.loadClaim(input.issue, input.run)) return { claimed: false };
-    const plan = this.engine() === "plan";
-    const state = plan ? null : this.load(input.issue);
-    let job: Job | null;
-    if (plan) {
-      // plan: いちばん新しい回で、まだ終わらず取られていなければ取れる（Issue #136）
-      job = this.planner.claim(input.issue, input.run, now);
-      if (job === null) return { claimed: false };
-    } else {
-      job = state ? jobOf(state) : null;
-      if (!state || !job) return { claimed: false };
-    }
-    const step = state ? claimRun(state, input.run, now) : null;
-    if (step && !step.accepted) return { claimed: false };
+    // いちばん新しい回で、まだ終わらず取られていなければ取れる（Issue #136）
+    const job = this.planner.claim(input.issue, input.run, now);
+    if (job === null) return { claimed: false };
     this.sql.exec(
       `INSERT INTO claims (issue, run, job, token_hash, claimed_at, session_id) VALUES (?, ?, ?, ?, ?, ?)`,
       input.issue,
@@ -1513,7 +1141,6 @@ export class Director extends DurableObject<Env> {
       now,
       input.sessionId ?? null,
     );
-    if (state && step) this.apply(state, step, "claim", null, now, now);
     const pullRef =
       this.sql
         .exec<{ head_ref: string | null }>(
@@ -1552,12 +1179,7 @@ export class Director extends DurableObject<Env> {
         log(same ? "duplicate" : "conflict");
         return same ? { ok: true, outcome: row.outcome } : { ok: false, reason: "conflict" };
       }
-      const plan = this.engine() === "plan";
-      const state = plan ? null : this.load(input.issue);
-      const stale = plan
-        ? !this.planner.canFinish(input.issue, input.run)
-        : !state || state.run !== input.run;
-      if (stale) {
+      if (!this.planner.canFinish(input.issue, input.run)) {
         log("stale");
         return { ok: false, reason: "stale" };
       }
@@ -1567,11 +1189,7 @@ export class Director extends DurableObject<Env> {
         return { ok: false, reason: "mismatch" };
       }
       log("accepted");
-      if (plan) this.planner.finish(input.issue, input.run, input.outcome, now);
-      else if (state) {
-        const step = finishRun(state, input.run, input.outcome, now);
-        if (step.accepted) this.apply(state, step, `done:${input.outcome}`, null, now, now);
-      }
+      this.planner.finish(input.issue, input.run, input.outcome, now);
       this.sql.exec(
         "UPDATE claims SET outcome = ?, done_at = ? WHERE issue = ? AND run = ?",
         input.outcome,
@@ -1579,144 +1197,10 @@ export class Director extends DurableObject<Env> {
         input.issue,
         input.run,
       );
-      if (!plan) this.runGate(now);
       return { ok: true, outcome: input.outcome };
     });
-    await this.flushSafely();
-    await this.scheduleAlarm(now, false);
+    await this.afterWrite(now);
     return result;
-  }
-
-  /**
-   * 今の姿を読んで決める形の影（Issue #133。docs/plan-shadow.md）。PLAN_SHADOW が "1" のときだけ、Issue ごとに本物の GitHub を
-   * 読み（読むだけ）、plan（src/core/plan.ts）の答えを、今の決まりの番・状態と並べて D1 の plan_shadow に 1 行ずつ残す。
-   * 台帳にも GitHub にも書かない。起動もしない。読めなかった Issue も、読めなかったこととして残す。上限に当たったら、残りを読まない。
-   * 書いた行の数を返す（動かないときは 0）
-   */
-  async planShadow(issues: readonly number[], cause: string): Promise<number> {
-    const env = this.env as unknown as ShadowEnv;
-    // plan のときは、見直しそのものが同じ表に残す（影は動かさない。Issue #136）
-    if (!planShadowOn(env) || this.planning()) return 0;
-    const naming = namingOf(this.env);
-    let written = 0;
-    let calls = 0;
-    // 今の仕組みと同じ読み取りのトークンの上限を分け合うので、1 時間に読む回数（出来事ごとの見直しも合わせて）に上限を置く
-    this.sql.exec(
-      "CREATE TABLE IF NOT EXISTS shadow_reads (hour INTEGER PRIMARY KEY, calls INTEGER NOT NULL)",
-    );
-    const hour = Math.floor(this.now() / 3_600_000);
-    this.sql.exec("DELETE FROM shadow_reads WHERE hour < ?", hour);
-    const spent = () =>
-      this.sql
-        .exec<{ calls: number }>("SELECT calls FROM shadow_reads WHERE hour = ?", hour)
-        .toArray()[0]?.calls ?? 0;
-    for (const issue of [...new Set(issues)].filter((n) => n > 0).slice(0, MAX_SHADOW_ISSUES)) {
-      // 1 回の見回りで読む回数と、1 時間に読む回数の上限
-      if (calls >= MAX_SHADOW_CALLS || spent() >= MAX_SHADOW_CALLS_PER_HOUR) break;
-      let row: ShadowRow;
-      try {
-        const rows = this.directorRows(issue);
-        const read = await readObserved(
-          env,
-          issue,
-          naming,
-          (input, init) => this.githubFetch(input, init),
-          {
-            logins: rows.runOwner === null ? [] : [rows.runOwner],
-            knownRefs: this.knownRefs(issue),
-          },
-        );
-        if (read.outcome === "skipped") break;
-        calls += read.calls;
-        this.sql.exec(
-          `INSERT INTO shadow_reads (hour, calls) VALUES (?, ?)
-           ON CONFLICT (hour) DO UPDATE SET calls = calls + excluded.calls`,
-          hour,
-          read.calls,
-        );
-        // 指揮の台帳は、GitHub を読んだ後に読む（読んでいる間に受けた出来事も入れる）
-        row = this.shadowRow(issue, cause, read, this.directorRows(issue));
-      } catch (error) {
-        // 1 本の失敗で、ほかの Issue の行を落とさない
-        row = {
-          issue,
-          cause,
-          outcome: "failed",
-          detail: String(error),
-          calls: 0,
-          p: null,
-          rows: null,
-        };
-      }
-      if (await this.writeShadowRow(row)) written++;
-      if (row.outcome === "rate-limited") break;
-    }
-    return written;
-  }
-
-  /** 読んだ答えと今の台帳から、影の 1 行を決める */
-  private shadowRow(issue: number, cause: string, read: ShadowRead, rows: DirectorRows): ShadowRow {
-    const p: Plan | null =
-      read.observed === null
-        ? null
-        : plan(ledgerOf(rows), read.observed, this.now(), { room: this.shadowRoom(issue) });
-    return {
-      issue,
-      cause,
-      outcome: read.outcome,
-      detail: read.detail,
-      calls: read.calls,
-      p,
-      rows,
-      status: read.observed?.status ?? null,
-    };
-  }
-
-  /** 影の 1 行を D1 に書く（書けなくても指揮は止めない） */
-  private async writeShadowRow(row: ShadowRow): Promise<boolean> {
-    const { p, rows } = row;
-    const state = rows?.state ?? null;
-    const rulePhase = rows === null ? null : phaseOfState(state, rows.human !== null);
-    const want = p === null ? null : statusOf(p.phase);
-    try {
-      await this.env.DB.prepare(
-        `INSERT INTO plan_shadow
-           (repository, id, issue, at, cause, outcome, detail, api_calls, phase, wait, job, actions,
-            next_at, turn, work, run, passed, rule_phase, agree, status_name, status_category,
-            want_category, status_differs)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-        .bind(
-          this.repository,
-          crypto.randomUUID(),
-          row.issue,
-          this.now(),
-          row.cause,
-          row.outcome,
-          row.detail,
-          row.calls,
-          p?.phase ?? null,
-          p?.wait ?? null,
-          p?.job ?? null,
-          p === null ? null : JSON.stringify(p.actions),
-          p?.nextAt ?? null,
-          state?.turn ?? null,
-          state?.work ?? null,
-          state?.run ?? null,
-          state === null ? null : state.passed ? 1 : 0,
-          rulePhase ?? "human-driven",
-          p === null || rulePhase === null ? null : p.phase === rulePhase ? 1 : 0,
-          row.status?.name ?? null,
-          row.status?.category ?? null,
-          want?.category ?? null,
-          p === null ? null : p.actions.some((a) => a.type === "status") ? 1 : 0,
-        )
-        .run();
-      return true;
-    } catch (error) {
-      console.error("影の見直しを D1 に書けませんでした", row.issue, error);
-      return false;
-    }
   }
 
   /** その Issue の、係が知っている PR のブランチ（作り直しの `-r<n>` など、形から作れないものを含む） */
@@ -1727,105 +1211,26 @@ export class Director extends DurableObject<Env> {
       .flatMap((r) => (r.head_ref === null ? [] : [r.head_ref]));
   }
 
-  /** 積んだ影の見直しが終わるのを待つ（テストが使う） */
-  async shadowIdle(): Promise<void> {
-    await this.shadowing;
+  /**
+   * 見直しが、レビューの書き手の書き込みの権限を知る（Issue #216）。覚え（reviewerPermission）があればそれを使い（GitHub に聞かない）、
+   * 無ければ読み取りのトークンで GitHub に聞き（fetchWriter。READ_TIMEOUT_MS）、聞けた答えを覚える。聞けなければ writer は null
+   */
+  private async isWriter(login: string): Promise<WriterAnswer> {
+    const cached = await this.reviewerPermission(login);
+    if (cached !== null) return { writer: cached, asked: false };
+    const writer = await fetchWriter(
+      this.env as unknown as ReadEnv,
+      login,
+      (input, init) => this.githubFetch(input, init),
+      READ_TIMEOUT_MS,
+    );
+    if (writer !== null) await this.rememberPermission(login, writer);
+    return { writer, asked: true };
   }
 
-  /** 影の見直しを鎖に積む（出来事の答えを待たせない。失敗は記録だけ） */
-  private queueShadow(issues: number[], cause: string): void {
-    if (!planShadowOn(this.env as unknown as ShadowEnv)) return;
-    const next = this.shadowing
-      .then(() => this.planShadow(issues, cause))
-      .then(
-        () => undefined,
-        (error: unknown) => console.error("影の見直しが失敗しました", issues, error),
-      );
-    this.shadowing = next;
-    this.ctx.waitUntil(next);
-  }
-
-  /** 影が GitHub を読む口（テストで偽の GitHub に差し替える） */
+  /** 見直しが GitHub を読む口（テストで偽の GitHub に差し替える） */
   protected githubFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
     return fetch(input, init);
-  }
-
-  /** 影の台帳の写しの元（今の台帳の、1 つの Issue の分） */
-  private directorRows(issue: number): DirectorRows {
-    const state = this.load(issue);
-    const fires = this.sql
-      .exec<{
-        run: number;
-        job: Job;
-        status: FireRow["status"];
-        started_at: number | null;
-        updated_at: number;
-      }>(
-        "SELECT run, job, status, started_at, updated_at FROM fires WHERE issue = ? ORDER BY run",
-        issue,
-      )
-      .toArray()
-      .map((r) => ({
-        run: r.run,
-        job: r.job,
-        status: r.status,
-        startedAt: r.started_at,
-        updatedAt: r.updated_at,
-      }));
-    const claims = this.sql
-      .exec<{
-        run: number;
-        job: Job;
-        claimed_at: number;
-        outcome: DoneOutcome | null;
-        done_at: number | null;
-      }>(
-        "SELECT run, job, claimed_at, outcome, done_at FROM claims WHERE issue = ? ORDER BY run",
-        issue,
-      )
-      .toArray()
-      .map((r) => ({
-        run: r.run,
-        job: r.job,
-        claimedAt: r.claimed_at,
-        outcome: r.outcome,
-        doneAt: r.done_at,
-      }));
-    const entry = this.sql
-      .exec<{ reason: HumanReason | null; since: number }>(
-        "SELECT reason, since FROM human_entries WHERE issue = ?",
-        issue,
-      )
-      .toArray()[0];
-    const label = this.loadLabel(issue);
-    return {
-      issue,
-      state,
-      fires,
-      claims,
-      human: entry && state?.turn === "human" ? { reason: entry.reason, since: entry.since } : null,
-      labelWrittenAt: label !== null && label.written_seq === label.seq ? label.written_at : null,
-      runOwner: this.runOwner(issue),
-      heads: this.sql
-        .exec<{ pr: number; sha: string; first_seen_at: number; run: number | null }>(
-          "SELECT pr, sha, first_seen_at, run FROM pull_revisions WHERE issue = ?",
-          issue,
-        )
-        .toArray()
-        .map((r) => ({ pr: r.pr, sha: r.sha, firstSeenAt: r.first_seen_at, run: r.run })),
-    };
-  }
-
-  /** 影の関門: その Issue の持ち主に、今の決まりの台帳で空きがあるか（影は台帳を変えないので、近いもの） */
-  private shadowRoom(issue: number): boolean {
-    const states = this.loadActive();
-    const owners = new Map<number, string | null>(
-      states.map((state) => [
-        state.issue,
-        state.turn === "waiting" ? this.currentOwner(state.issue) : this.runOwner(state.issue),
-      ]),
-    );
-    return openSlots(states, this.currentOwner(issue), owners, limitsOf(this.env)) > 0;
   }
 
   /** 影でないときに、することを送る口（中身は dispatch.ts。テストで差し替える） */
@@ -1840,120 +1245,6 @@ export class Director extends DurableObject<Env> {
 
   private get sql(): SqlStorage {
     return this.ctx.storage.sql;
-  }
-
-  private lastAt(issue: number): number | null {
-    const rows = this.sql
-      .exec<{ last_at: number }>("SELECT last_at FROM issue_clock WHERE issue = ?", issue)
-      .toArray();
-    return rows.length > 0 ? rows[0].last_at : null;
-  }
-
-  private load(issue: number): IssueState | null {
-    const rows = this.sql.exec<IssueRow>("SELECT * FROM issues WHERE issue = ?", issue).toArray();
-    return rows.length > 0 ? toState(rows[0]) : null;
-  }
-
-  /** 終わりの番でない Issue の状態（関門・期限切れ・アラームの時刻は、これだけを見ればよい） */
-  private loadActive(): IssueState[] {
-    return this.sql
-      .exec<IssueRow>("SELECT * FROM issues WHERE turn != 'done' ORDER BY issue")
-      .toArray()
-      .map(toState);
-  }
-
-  private save(state: IssueState): void {
-    this.sql.exec(
-      `INSERT INTO issues
-         (issue, turn, deadline, expired, stalled, run, claimed, waiting_since, work, fixes,
-          ci_sha, review_sha, passed, expired_human)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (issue) DO UPDATE SET
-         turn = excluded.turn, deadline = excluded.deadline, expired = excluded.expired,
-         stalled = excluded.stalled, run = excluded.run, claimed = excluded.claimed,
-         waiting_since = excluded.waiting_since, work = excluded.work, fixes = excluded.fixes,
-         ci_sha = excluded.ci_sha, review_sha = excluded.review_sha, passed = excluded.passed,
-         expired_human = excluded.expired_human`,
-      state.issue,
-      state.turn,
-      state.deadline,
-      state.expired,
-      state.stalled,
-      state.run,
-      state.claimed ? 1 : 0,
-      state.waitingSince,
-      state.work,
-      state.fixes,
-      state.ciSha,
-      state.reviewSha,
-      state.passed ? 1 : 0,
-      state.expiredHuman ? 1 : 0,
-    );
-  }
-
-  /**
-   * これから書く写しの変更を覚える（こだまを中身で見分ける。core/echo.ts）。同じ写しを受け直したときは、認める間を延ばす。
-   * 残す長さ（ECHO_KEEP_MS）を過ぎた覚えは消す
-   */
-  private expectEchoes(sync: LabelSync, now: number): void {
-    this.sql.exec("DELETE FROM echo_expected WHERE until_at < ?", now - ECHO_KEEP_MS);
-    const known = this.sql
-      .exec<{ labels: string }>("SELECT labels FROM issue_labels WHERE issue = ?", sync.issue)
-      .toArray()[0];
-    const present = new Set<string>(known ? (JSON.parse(known.labels) as string[]) : []);
-    for (const e of expectedChanges(sync, now, present)) {
-      this.sql.exec(
-        `INSERT INTO echo_expected (issue, seq, label, action, from_at, until_at)
-         VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT (issue, seq, label, action) DO UPDATE SET until_at = excluded.until_at`,
-        sync.issue,
-        sync.seq,
-        e.label,
-        e.action,
-        e.from,
-        e.until,
-      );
-    }
-  }
-
-  /**
-   * 写しを書き終えた（書けなくても）ので、こだまを認める覚えを絞る（core/echo.ts の echoUntil）。
-   * - 本当に外したラベルの覚えに、印（confirmed）を付ける（受け直しの前の試みで外したものも、印が残る）。
-   * - まだこだまの来ていない覚えの間を、書き終えた時刻の少し後までに縮める（その後に起きた出来事は、この写しのこだまではない）。
-   * - 書けたら、外すと覚えたのに、どの試みでも外していないラベルの覚えを消す（付いていなかったので、こだまは来ない。
-   *   残すと、間のうちに人が同じラベルを外した操作を、こだまと取り違える）
-   */
-  private narrowEchoes(
-    sync: LabelSync,
-    written: boolean,
-    removed: readonly string[],
-    now: number,
-  ): void {
-    for (const label of removed) {
-      this.sql.exec(
-        `UPDATE echo_expected SET confirmed = 1
-         WHERE issue = ? AND seq = ? AND action = 'unlabeled' AND label = ?`,
-        sync.issue,
-        sync.seq,
-        label,
-      );
-    }
-    this.sql.exec(
-      `UPDATE echo_expected SET until_at = MIN(until_at, ?)
-       WHERE issue = ? AND seq = ? AND matched_delivery IS NULL`,
-      echoUntil(now),
-      sync.issue,
-      sync.seq,
-    );
-    if (written) {
-      this.sql.exec(
-        `DELETE FROM echo_expected
-         WHERE issue = ? AND seq = ? AND action = 'unlabeled' AND confirmed = 0
-           AND matched_delivery IS NULL`,
-        sync.issue,
-        sync.seq,
-      );
-    }
   }
 
   /**
@@ -2009,7 +1300,7 @@ export class Director extends DurableObject<Env> {
         run:
           issue === null
             ? null
-            : revisionRun(this.load(issue), this.lastDone(issue), seenAt, this.claimedAt(issue)),
+            : revisionRun(this.planner.currentRun(issue), this.lastDone(issue), seenAt),
         first_seen_at: seenAt,
       };
       this.sql.exec(
@@ -2039,20 +1330,6 @@ export class Director extends DurableObject<Env> {
     });
   }
 
-  /** Issue の今の回を取った時刻（取られていなければ null。版を積んだ回を決めるのに使う。core の revisionRun） */
-  private claimedAt(issue: number): number | null {
-    const state = this.load(issue);
-    if (!state) return null;
-    const row = this.sql
-      .exec<{ claimed_at: number }>(
-        "SELECT claimed_at FROM claims WHERE issue = ? AND run = ?",
-        issue,
-        state.run,
-      )
-      .toArray()[0];
-    return row?.claimed_at ?? null;
-  }
-
   /** Issue のいちばん新しい、終わりを受けた回（版を積んだ回を決めるのに使う。core の revisionRun） */
   private lastDone(issue: number): RunDone | null {
     const row = this.sql
@@ -2077,74 +1354,6 @@ export class Director extends DurableObject<Env> {
       .toArray()[0];
   }
 
-  /** 閉じた PR が、その Issue の今の（いちばん新しい開いた）PR か（core の isCurrentPull。台帳の pulls で決める） */
-  private isCurrentPull(fact: PullFact): boolean {
-    const issue = fact.issue ?? this.loadPull(fact.pr)?.issue ?? null;
-    if (issue === null) return true;
-    const open = this.sql
-      .exec<{ pr: number }>(
-        "SELECT pr FROM pulls WHERE issue = ? AND open = 1 AND pr != ?",
-        issue,
-        fact.pr,
-      )
-      .toArray()
-      .map((row) => row.pr);
-    return isCurrentPull(fact.pr, open);
-  }
-
-  /**
-   * ラベルの出来事から、Issue に付いているラベルの一覧を覚え直す（GitHub で起きた時刻が、覚えた時刻より古ければ上書きしない）。
-   * 一覧ごと書き直すので、番の出来事にならずに指揮に届かなかったラベルの出来事の分も、次に届いた出来事で直る
-   */
-  private noteLabel(delivery: Delivery, change: LabelChange, at: number): void {
-    if (!change.labels) return;
-    this.sql.exec(
-      `INSERT INTO issue_labels (issue, labels, at) VALUES (?, ?, ?)
-       ON CONFLICT (issue) DO UPDATE SET labels = excluded.labels, at = excluded.at
-       WHERE excluded.at >= issue_labels.at`,
-      delivery.issue,
-      JSON.stringify(change.labels.map((l) => l.toLowerCase())),
-      at,
-    );
-  }
-
-  /** 出来事が、覚えた変更のこだまなら、その覚えを使い済みにして true を返す（core の findEcho。時刻は出来事の時刻） */
-  private takeEcho(delivery: Delivery, change: LabelChange, at: number): boolean {
-    const rows = this.sql
-      .exec<EchoRow>(
-        `SELECT id, label, action, from_at, until_at FROM echo_expected
-         WHERE issue = ? AND matched_delivery IS NULL ORDER BY id`,
-        delivery.issue,
-      )
-      .toArray();
-    const expected = rows.map((r) => ({
-      label: r.label,
-      action: r.action,
-      from: r.from_at,
-      until: r.until_at,
-    }));
-    const index = findEcho(expected, change, at);
-    if (index === null) return false;
-    this.sql.exec(
-      "UPDATE echo_expected SET matched_delivery = ? WHERE id = ?",
-      delivery.deliveryId,
-      rows[index].id,
-    );
-    return true;
-  }
-
-  /** まだこだまの来ていない覚えのうち、ラベルと向きの合うものの終わりを、cut.until より後にしない（core の cutByOpposite） */
-  private cutEchoes(issue: number, cut: ReturnType<typeof cutByOpposite>): void {
-    this.sql.exec(
-      `UPDATE echo_expected SET until_at = MIN(until_at, ?)
-       WHERE issue = ? AND matched_delivery IS NULL AND action = ? AND lower(label) = ?`,
-      cut.until,
-      issue,
-      cut.action,
-      cut.label,
-    );
-  }
-
   private loadLabel(issue: number): LabelRow | null {
     const rows = this.sql
       .exec<LabelRow>(
@@ -2155,39 +1364,71 @@ export class Director extends DurableObject<Env> {
     return rows[0] ?? null;
   }
 
-  /**
-   * ラベルの写しに、Issue ごとの番号を付ける（いちばん新しい写しが、いちばん大きい番号）。
-   * ready: その写しが待ちのラベル（status:ready か refine）を付けるものか（突き合わせが、書き終える前の待ちのラベルを人が外したと見誤らないため）
-   */
-  private nextLabelSeq(issue: number, ready: boolean): number {
+  /** ラベルの写しに、Issue ごとの番号を付ける（いちばん新しい写しが、いちばん大きい番号） */
+  private nextLabelSeq(issue: number): number {
     return this.sql
       .exec<{ seq: number }>(
-        `INSERT INTO labels (issue, seq, ready) VALUES (?, 1, ?)
-         ON CONFLICT (issue) DO UPDATE SET seq = seq + 1, ready = excluded.ready
+        `INSERT INTO labels (issue, seq) VALUES (?, 1)
+         ON CONFLICT (issue) DO UPDATE SET seq = seq + 1
          RETURNING seq`,
         issue,
-        ready ? 1 : 0,
       )
       .one().seq;
   }
 
   /**
-   * 起動の依頼を、まだ終わっていない形（pending）で持ち、until まで別の受け手に起動させない（同じ依頼で `/fire` を 2 回呼ばない）。
-   * 最初に起動を試みた時刻（started_at）は、前からあればそのまま
+   * その Issue で、前に使った回の番号のいちばん大きいもの（無ければ 0）。台帳を作るとき、起動する回をこれより上にする
+   * （前の決まりの回や、捨てた台帳の回と、取った記録 claims の (issue, run) と D1 の runs の (repository, issue, run) で重ならない）。
+   * 数えるのは、起動の依頼（fires）・取った記録（claims）と、前の決まりの台帳の表 issues の回（影の間の起動の依頼や、キューで失われた
+   * 依頼の回は fires に無く、issues にだけある）。issues は前の決まりが作った表なので、無い指揮（新しく作った指揮）では数えない。
+   * D1 の runs は読まない（台帳を作るのは指揮のトランザクションの中で、D1 は待たないと読めない。D1 の runs の回は、前の決まりの
+   * issues の回か fires・claims の回を超えない）
    */
-  private holdFire(r: FireRequest, until: number, now: number): void {
+  private runFloor(issue: number): number {
+    const legacy =
+      this.sql
+        .exec<{ n: number }>(
+          "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'issues'",
+        )
+        .one().n > 0;
+    return (
+      this.sql
+        .exec<{ n: number | null }>(
+          `SELECT MAX(run) AS n FROM (SELECT run FROM fires WHERE issue = ?
+           UNION ALL SELECT run FROM claims WHERE issue = ?
+           ${legacy ? "UNION ALL SELECT run FROM issues WHERE issue = ?" : ""})`,
+          ...(legacy ? [issue, issue, issue] : [issue, issue]),
+        )
+        .one().n ?? 0
+    );
+  }
+
+  /**
+   * 起動の依頼を、まだ終わっていない形（pending）で持ち、until まで別の受け手に起動させない（同じ依頼で `/fire` を 2 回呼ばない）。
+   * 最初に起動を試みた時刻（started_at）は、前からあればそのまま。
+   * wait: 上限（429）で待たせるとき、待たせた口（Issue #201。上限の印を立てる）。null なら起動中の借りか、待たない（印を下ろす）
+   */
+  private holdFire(
+    r: FireRequest,
+    until: number,
+    now: number,
+    wait: { port: string | null } | null = null,
+  ): void {
     this.sql.exec(
-      `INSERT INTO fires (issue, run, job, status, lease_until, failures, updated_at, started_at)
-       VALUES (?, ?, ?, 'pending', ?, 0, ?, ?)
+      `INSERT INTO fires (issue, run, job, status, lease_until, failures, updated_at, started_at, rate_limited, wait_port)
+       VALUES (?, ?, ?, 'pending', ?, 0, ?, ?, ?, ?)
        ON CONFLICT (issue, run, job) DO UPDATE SET
          lease_until = excluded.lease_until, updated_at = excluded.updated_at,
-         started_at = COALESCE(fires.started_at, excluded.started_at)`,
+         started_at = COALESCE(fires.started_at, excluded.started_at),
+         rate_limited = excluded.rate_limited, wait_port = excluded.wait_port`,
       r.issue,
       r.run,
       r.job,
       until,
       now,
       now,
+      wait === null ? 0 : 1,
+      wait?.port ?? null,
     );
   }
 
@@ -2250,6 +1491,89 @@ export class Director extends DurableObject<Env> {
       portSpent(retryable, failures) ? 1 : 0,
     );
     return failures;
+  }
+
+  /** 口ごとの、数える時間の幅の中で呼んだ時刻（古い順。Issue #238） */
+  private fireCalls(now: number): FireCalls {
+    const since = now - fireBudgetOf(this.env).windowMs;
+    const calls = new Map<string, number[]>();
+    for (const row of this.sql
+      .exec<{ port: string; at: number }>(
+        "SELECT port, at FROM fire_calls WHERE at > ? ORDER BY at, seq",
+        since,
+      )
+      .toArray()) {
+      calls.set(row.port, [...(calls.get(row.port) ?? []), row.at]);
+    }
+    return calls;
+  }
+
+  /** 口を呼んだことを数える（幅の外へ出た行は消す。Issue #238） */
+  private countCall(port: string, now: number): void {
+    this.sql.exec("DELETE FROM fire_calls WHERE at <= ?", now - fireBudgetOf(this.env).windowMs);
+    this.sql.exec("INSERT INTO fire_calls (port, at) VALUES (?, ?)", port, now);
+  }
+
+  /** 試す口の並びを、その仕事を呼べる口が先になるよう並べ直す（残りが少ない口は後ろ。Issue #238） */
+  private byRoom(candidates: readonly string[], job: Job, now: number): string[] {
+    return orderByRoom(candidates, this.fireCalls(now), job, fireBudgetOf(this.env), now);
+  }
+
+  /**
+   * 見直しが起動を決める前に聞く: 今の持ち主のその仕事の口が、どれも残りが少ない（429 の待ちの中を含む）なら、
+   * 空くいちばん早い時刻（待たせる）。
+   * 待たせないなら null（Issue #238。core/fire-budget.ts）
+   */
+  private fireHold(issue: number, job: Job, now: number): number | null {
+    const candidates = candidatePorts(this.currentOwner(issue), job, portBookOf(this.env));
+    return fireHoldUntil(
+      candidates,
+      this.fireCalls(now),
+      job,
+      fireBudgetOf(this.env),
+      now,
+      this.limitedPorts(now),
+    );
+  }
+
+  /** 口ごとの、この時間の幅に呼んだ回数と、待たせている仕事（`GET /state`。Issue #238） */
+  async firePorts(): Promise<FirePortView[]> {
+    const now = this.now();
+    return firePortViews(this.fireCalls(now), fireBudgetOf(this.env), now);
+  }
+
+  /**
+   * 上限（429）の待ち（`GET /state`。Issue #201）。読むだけで書かない（過ぎた覚えを消す limitedPorts とは別）。
+   * ports: 上限で待っている口と待つ終わりの時刻（過ぎた口は出さない）・waits: 上限で起動を待っている依頼の Issue と回と待ち
+   */
+  async fireLimits(): Promise<{
+    ports: LimitedPortView[];
+    waits: { issue: number; run: number; wait: FireWait }[];
+  }> {
+    const now = this.now();
+    const ports = this.sql
+      .exec<{ port: string; limited_until: number }>(
+        "SELECT port, limited_until FROM fire_ports WHERE limited_until > ? ORDER BY port",
+        now,
+      )
+      .toArray()
+      .map((r) => ({ port: r.port, limitedUntil: r.limited_until }));
+    const waits = this.sql
+      .exec<{ issue: number; run: number; lease_until: number | null; wait_port: string | null }>(
+        `SELECT issue, run, lease_until, wait_port FROM fires
+         WHERE status = 'pending' AND rate_limited = 1 AND lease_until > ?
+         ORDER BY issue, run`,
+        now,
+      )
+      .toArray()
+      .flatMap((r) => {
+        const wait = fireWaitOf(
+          { rateLimited: true, leaseUntil: r.lease_until, port: r.wait_port },
+          now,
+        );
+        return wait === null ? [] : [{ issue: r.issue, run: r.run, wait }];
+      });
+    return { ports, waits };
   }
 
   /** 口が起動の上限（429）を返した。until まで、その口の起動を待たせる（前の覚えより短くしない） */
@@ -2341,34 +1665,13 @@ export class Director extends DurableObject<Env> {
     return rows[0] ?? null;
   }
 
-  /** 起動をあきらめる（依頼を failed にし、その回をまだ待っていれば人の番にして、関門を回す） */
-  private giveUpFire(
-    request: FireRequest,
-    state: IssueState | null,
-    failures: number,
-    now: number,
-  ): void {
-    if (this.engine() === "plan") {
-      // plan: 起動を待っている回を「起動の失敗」で終え、見直す（人待ちは plan が決める。Issue #136）
-      const ended = this.planner.fireGaveUp(request, now);
-      this.updateFire(request, "failed", failures, now, null, null, undefined, ended);
-      return;
-    }
-    const step = state ? fireFailed(state, request.run, request.job) : null;
-    // 番が先へ進んでいた回（終わりは前の移りで書いた）には、起動の失敗の数を書かない（queries/rebuild-runs.sql と同じ）
-    this.updateFire(
-      request,
-      "failed",
-      failures,
-      now,
-      null,
-      null,
-      undefined,
-      step?.accepted ?? false,
-    );
-    if (!state || !step) return;
-    if (step.accepted) this.apply(state, step, "fire-failed", null, now, now);
-    this.runGate(now);
+  /**
+   * 起動をあきらめる（依頼を failed にする）。台帳でその回の起動をまだ待っていれば「起動の失敗」で終え、見直す（人待ちは plan が
+   * 決める。Issue #136）。もう待っていなかった回には、起動の失敗の数を書かない（queries/rebuild-runs.sql と同じ）
+   */
+  private giveUpFire(request: FireRequest, failures: number, now: number): void {
+    const ended = this.planner.fireGaveUp(request, now);
+    this.updateFire(request, "failed", failures, now, null, null, undefined, ended);
   }
 
   /** 起動の依頼を終わりの形（起動した・あきらめた）にし、D1 に書く記録を積む */
@@ -2385,8 +1688,8 @@ export class Director extends DurableObject<Env> {
     // 終わった依頼の口ごとの失敗は、もう要らない（Issue #128）
     this.clearPortTries(r);
     this.sql.exec(
-      `UPDATE fires SET status = ?, lease_until = NULL, failures = ?, session_id = ?, session_url = ?,
-         updated_at = ? WHERE issue = ? AND run = ? AND job = ?`,
+      `UPDATE fires SET status = ?, lease_until = NULL, rate_limited = 0, wait_port = NULL, failures = ?,
+         session_id = ?, session_url = ?, updated_at = ? WHERE issue = ? AND run = ? AND job = ?`,
       status,
       failures,
       sessionId,
@@ -2423,85 +1726,14 @@ export class Director extends DurableObject<Env> {
     this.sql.exec("INSERT INTO outbox (record) VALUES (?)", JSON.stringify(record));
   }
 
-  /** 判定の答えを保存し、番か回の番号か次の仕事が変わったら移りを、することがあればそれを、記録に積む */
-  private apply(
-    before: IssueState,
-    step: Step,
-    reason: string,
-    deliveryId: string | null,
-    at: number,
-    processedAt: number,
-  ): void {
-    const after = step.state;
-    this.save(after);
-    if (before.turn !== "human" && after.turn === "human")
-      this.enterHuman(after.issue, reason, processedAt);
-    if (before.turn === "human" && after.turn !== "human") {
-      this.sql.exec("DELETE FROM human_entries WHERE issue = ?", after.issue);
-    }
-    if (!awaitingApproval(before) && awaitingApproval(after)) {
-      this.enterApproval(before, step, reason, at, processedAt);
-    }
-    if (awaitingApproval(before) && !awaitingApproval(after)) {
-      this.leaveApproval(after, reason, at);
-    }
-    if (before.turn !== after.turn || before.run !== after.run || before.work !== after.work) {
-      const ended = runEnd(before, after, reason);
-      this.enqueue({
-        kind: "transition",
-        id: crypto.randomUUID(),
-        issue: after.issue,
-        from: before.turn,
-        to: after.turn,
-        reason,
-        run: after.run,
-        deliveryId,
-        at,
-        processedAt,
-        work: after.work,
-        ...(ended ? { ended } : {}),
-      });
-    }
-    // 影かどうかは、判定した時に決める（影の間に溜まった記録を、live に替えた後に送らない）
-    const shadow = isShadow(this.env.DIRECTOR_MODE);
-    for (const decided of step.actions) {
-      const action =
-        decided.type === "label"
-          ? {
-              ...decided,
-              seq: this.nextLabelSeq(decided.issue, waitLabel(decided.add)),
-            }
-          : decided;
-      // 起動を頼むときに、その回の持ち主を決める（Issue #125。枠を人ごとに数え、持ち主の口で起動する）
-      const owner = decided.type === "fire" ? this.fixRunOwner(decided.issue) : undefined;
-      this.enqueue({
-        kind: "action",
-        id: crypto.randomUUID(),
-        action,
-        reason,
-        deliveryId,
-        at,
-        shadow,
-        processedAt,
-        ...(owner === undefined ? {} : { owner }),
-      });
-    }
-  }
-
   /**
-   * 人の番に入った（Issue #71）。入りを human_entries に書き直す（同じトランザクションの中。先に台帳、あとで外へ）。
-   * 知らせる理由（core/slack.ts の humanReason）なら、DM の知らせを送り待ちにする。影のときは送らず、送るはずだった中身を
-   * D1 に残す記録を積む（送り待ちにしない）。
+   * 人待ちの入りを書き直す。why: 知らせる理由（null は知らせない）。
+   * 理由のある入りは、入ってから HUMAN_REMIND_MS 後に再通知を 1 回送る（Issue #197。入り直すたびに作り直す）
    */
-  private enterHuman(issue: number, reason: string, now: number): void {
-    this.enterHumanWith(issue, humanReason(reason), now);
-  }
-
-  /** 人の番（plan では人待ち）の入りを書き直す。why: 知らせる理由（null は知らせない） */
-  private enterHumanWith(issue: number, why: HumanReason | null, now: number): void {
+  private enterHuman(issue: number, why: HumanReason | null, now: number): void {
     const id = crypto.randomUUID();
     const shadow = isShadow(this.env.DIRECTOR_MODE);
-    // その Issue の PR（いちばん新しいもの。閉じた PR も。PR が閉じて人の番になったときに、その PR を示す）
+    // その Issue の PR（いちばん新しいもの。閉じた PR も。PR が閉じて人待ちになったときに、その PR を示す）
     const pr =
       this.sql
         .exec<{ pr: number }>(
@@ -2510,152 +1742,50 @@ export class Director extends DurableObject<Env> {
         )
         .toArray()[0]?.pr ?? null;
     this.sql.exec(
-      `INSERT INTO human_entries (issue, id, reason, since, pr, queued) VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO human_entries (issue, id, reason, since, pr, queued, remind_at, reminded)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0)
        ON CONFLICT (issue) DO UPDATE SET
          id = excluded.id, reason = excluded.reason, since = excluded.since, pr = excluded.pr,
-         queued = excluded.queued`,
+         queued = excluded.queued, remind_at = excluded.remind_at, reminded = 0`,
       issue,
       id,
       why,
       now,
       pr,
       why === null || shadow ? 1 : 0,
+      why === null ? null : now + HUMAN_REMIND_MS,
     );
     if (why !== null && shadow) this.enqueue({ kind: "notice", id, issue, reason: why, at: now });
   }
 
-  /**
-   * Approve 待ちに入った（Issue #122）。入りを approval_entries に書き直し、D1 の approval_waits に 1 行を作る記録を積む。
-   * PR と commit は、この判定で頼んだ Ready から読む（無ければ台帳のいちばん新しい開いた PR と、通った commit）。
-   */
-  private enterApproval(
-    before: IssueState,
-    step: Step,
-    reason: string,
-    at: number,
-    now: number,
-  ): void {
-    const issue = step.state.issue;
-    const ready = step.actions.find((a) => a.type === "ready");
-    const pr =
-      ready?.pr ??
-      this.sql
-        .exec<{ pr: number }>(
-          "SELECT pr FROM pulls WHERE issue = ? AND open = 1 ORDER BY pr DESC LIMIT 1",
-          issue,
-        )
-        .toArray()[0]?.pr ??
-      null;
-    const sha = ready?.sha ?? step.state.ciSha;
-    const id = crypto.randomUUID();
-    this.sql.exec(
-      `INSERT INTO approval_entries (issue, id, since, pr, sha, remind_at, queued)
-       VALUES (?, ?, ?, ?, ?, ?, 0)
-       ON CONFLICT (issue) DO UPDATE SET
-         id = excluded.id, since = excluded.since, pr = excluded.pr, sha = excluded.sha,
-         remind_at = excluded.remind_at, queued = 0`,
-      issue,
-      id,
-      now,
-      pr,
-      sha,
-      now + APPROVAL_REMIND_MS,
-    );
-    this.enqueue({ kind: "approval-enter", id, issue, pr, sha, from: before.turn, reason, at });
-  }
-
-  /** Approve 待ちを出た（Issue #122）。入りを消し、D1 の approval_waits の行に出た時刻を書く記録を積む */
-  private leaveApproval(after: IssueState, reason: string, at: number): void {
-    const entry = this.sql
-      .exec<{ id: string }>("SELECT id FROM approval_entries WHERE issue = ?", after.issue)
-      .toArray()[0];
-    this.sql.exec("DELETE FROM approval_entries WHERE issue = ?", after.issue);
-    // 入りの無い Approve 待ち（この台帳の形より前に入った行）は、D1 に入りの行が無いので書かない
-    if (entry) this.enqueue({ kind: "approval-leave", id: entry.id, to: after.turn, reason, at });
-  }
-
   /** Approve 待ちの Issue（毎時のまとめが読む）。入った古い順 */
   async approvalEntries(): Promise<ApprovalEntry[]> {
-    if (this.planning()) return this.planner.approvals();
-    return this.sql
-      .exec<ApprovalEntry>(
-        `SELECT a.issue, a.pr, a.since FROM approval_entries a JOIN issues i ON i.issue = a.issue
-         WHERE i.turn = 'outside' AND i.passed = 1 ORDER BY a.since, a.issue`,
-      )
-      .toArray()
-      .map((r) => ({ issue: r.issue, pr: r.pr, since: r.since }));
+    return this.planner.approvals();
   }
 
   /**
-   * Approve 待ちのうち、DM を送る時刻（remind_at）が来て、まだ知らせを渡していないもの（影のとき）を、送らないと決める
-   * （送るはずだった中身を D1 に残す記録を積む）。live のときは sendPendingNotices が渡す
-   */
-  private skipDueReminders(now: number): void {
-    if (!isShadow(this.env.DIRECTOR_MODE)) return;
-    const rows = this.sql
-      .exec<{ issue: number; id: string }>(
-        "SELECT issue, id FROM approval_entries WHERE queued = 0 AND remind_at <= ?",
-        now,
-      )
-      .toArray();
-    for (const r of rows) {
-      this.enqueue({ kind: "notice", id: r.id, issue: r.issue, reason: "approval", at: now });
-      this.sql.exec(
-        "UPDATE approval_entries SET queued = 1 WHERE issue = ? AND id = ?",
-        r.issue,
-        r.id,
-      );
-    }
-  }
-
-  /**
-   * 人の番の Issue のうち、知らせる理由のもの（毎時のまとめが読む）。人の番に入った古い順。
+   * 人待ちの Issue のうち、知らせる理由のもの（毎時のまとめが読む）。人待ちに入った古い順。
    * 影のときも返す（まとめの受け手が、影なら送らずに記録だけ残す）
    */
   async humanEntries(): Promise<HumanEntry[]> {
-    // plan のときは、今の人待ちがある Issue の入り（Issue #136）
-    const join = this.planning()
-      ? `SELECT h.issue, h.reason, h.since FROM human_entries h JOIN plan_issues i ON i.issue = h.issue
-         WHERE h.reason IS NOT NULL AND i.phase = 'human-wait' ORDER BY h.since, h.issue`
-      : `SELECT h.issue, h.reason, h.since FROM human_entries h JOIN issues i ON i.issue = h.issue
-         WHERE h.reason IS NOT NULL AND i.turn = 'human' ORDER BY h.since, h.issue`;
     return this.sql
-      .exec<{ issue: number; reason: HumanReason; since: number }>(join)
+      .exec<{ issue: number; reason: HumanReason; since: number }>(
+        `SELECT h.issue, h.reason, h.since FROM human_entries h JOIN plan_issues i ON i.issue = h.issue
+         WHERE h.reason IS NOT NULL AND i.phase = 'human-wait' ORDER BY h.since, h.issue`,
+      )
       .toArray()
       .map((r) => ({ issue: r.issue, reason: r.reason, since: r.since }));
   }
 
   /**
-   * その入り（id）が、まだ人の番の今の入りか、Approve 待ちの今の入りか（Issue #71・#122。DM の受け手が送る前に聞く）。
-   * 人の番・Approve 待ちから出た・入り直した後の古い知らせは送らない
+   * その入り（id）が、まだ今の人待ちの入りか（Issue #71。DM の受け手が送る前に聞く）。人待ちから出た・入り直した後の古い知らせは
+   * 送らない。再通知の ID（`:remind` 付き。Issue #197）は、印を外した入りの id で確かめる
    */
   async isHumanEntry(issue: number, id: string): Promise<boolean> {
-    if (this.planning()) {
-      // plan: 今の人待ちの入りか（Approve 待ちの 24 時間の知らせは、plan では出さない）
-      const found = this.sql
-        .exec("SELECT 1 FROM human_entries WHERE issue = ? AND id = ?", issue, id)
-        .toArray();
-      return found.length > 0 && this.planner.waitingNow(issue);
-    }
-    const human = this.sql
-      .exec(
-        `SELECT 1 FROM human_entries h JOIN issues i ON i.issue = h.issue
-         WHERE h.issue = ? AND h.id = ? AND i.turn = 'human'`,
-        issue,
-        id,
-      )
+    const found = this.sql
+      .exec("SELECT 1 FROM human_entries WHERE issue = ? AND id = ?", issue, entryIdOf(id))
       .toArray();
-    if (human.length > 0) return true;
-    return (
-      this.sql
-        .exec(
-          `SELECT 1 FROM approval_entries a JOIN issues i ON i.issue = a.issue
-           WHERE a.issue = ? AND a.id = ? AND i.turn = 'outside' AND i.passed = 1`,
-          issue,
-          id,
-        )
-        .toArray().length > 0
-    );
+    return found.length > 0 && this.planner.waitingNow(issue);
   }
 
   /** 影でないときに、DM の知らせを送る口（中身は slack.ts の sendNotices。テストで差し替える） */
@@ -2664,124 +1794,147 @@ export class Director extends DurableObject<Env> {
   }
 
   /**
-   * まだキューに渡していない DM の知らせを渡す（Issue #71）。渡せなくても例外を投げない（番の移り・起動・ラベルの写しを
-   * 止めない。送り待ちのまま残り、次の書き込みかアラームで渡し直す。受け手が知らせの ID で重複を捨てる）
+   * まだキューに渡していない DM の知らせを渡す（Issue #71）。渡せなくても例外を投げない（起動・ラベルの写しを止めない。
+   * 送り待ちのまま残り、次の書き込みかアラームで渡し直す。受け手が知らせの ID で重複を捨てる）
    */
   private async sendPendingNotices(): Promise<void> {
-    const human = this.sql
+    await this.sendDueReminders();
+    const rows = this.sql
       .exec<{ issue: number; id: string; reason: HumanReason; pr: number | null }>(
         "SELECT issue, id, reason, pr FROM human_entries WHERE queued = 0 ORDER BY since LIMIT ?",
         DISPATCH_CHUNK,
       )
       .toArray();
-    // Approve 待ちが APPROVAL_REMIND_MS 動かない Issue の DM（Issue #122。入りごとに 1 回）
-    const approval = this.sql
-      .exec<{ issue: number; id: string; pr: number | null }>(
-        `SELECT issue, id, pr FROM approval_entries WHERE queued = 0 AND remind_at <= ?
-         ORDER BY remind_at LIMIT ?`,
-        this.now(),
-        DISPATCH_CHUNK,
-      )
-      .toArray();
-    if (human.length + approval.length === 0) return;
+    if (rows.length === 0) return;
     if (isShadow(this.env.DIRECTOR_MODE)) return;
-    const rows = [...human, ...approval.map((r) => ({ ...r, reason: "approval" as const }))];
     try {
       await this.notify(
         rows.map((r) => ({ kind: "dm", id: r.id, issue: r.issue, reason: r.reason, pr: r.pr })),
       );
     } catch (error) {
-      console.error("人の番の知らせをキューに渡せませんでした", error);
+      console.error("人待ちの知らせをキューに渡せませんでした", error);
       return;
     }
     for (const r of rows) {
       // 渡している間に入り直した（id が替わった）行は、新しい入りなので印を付けない
-      const table = r.reason === "approval" ? "approval_entries" : "human_entries";
-      this.sql.exec(`UPDATE ${table} SET queued = 1 WHERE issue = ? AND id = ?`, r.issue, r.id);
+      this.sql.exec(
+        "UPDATE human_entries SET queued = 1 WHERE issue = ? AND id = ?",
+        r.issue,
+        r.id,
+      );
     }
   }
 
-  /** まだキューに渡していない、送る時の来た知らせの数（人の番の入り・時刻の来た Approve 待ち） */
-  private unsentNoticeCount(now: number): number {
-    const human = this.sql
-      .exec<{ n: number }>("SELECT COUNT(*) AS n FROM human_entries WHERE queued = 0")
-      .one().n;
-    const approval = this.sql
-      .exec<{ n: number }>(
-        "SELECT COUNT(*) AS n FROM approval_entries WHERE queued = 0 AND remind_at <= ?",
+  /**
+   * 時刻の来た人待ちの再通知を渡す（Issue #197。入りごとに 1 回。知らせの ID は入りの id に `:remind` を付けたもの）。
+   * もう人待ちでない Issue の行は、送らずに印だけ付ける。影のときは送らず、送らないと決めた記録を積む。
+   * 渡せなくても例外を投げない（送り待ちのまま残り、次の書き込みかアラームで渡し直す。受け手が知らせの ID で重複を捨てる）
+   */
+  private async sendDueReminders(): Promise<void> {
+    const now = this.now();
+    const rows = this.sql
+      .exec<{ issue: number; id: string; reason: HumanReason; pr: number | null }>(
+        `SELECT issue, id, reason, pr FROM human_entries
+         WHERE reminded = 0 AND remind_at IS NOT NULL AND remind_at <= ? AND reason IS NOT NULL
+         ORDER BY remind_at LIMIT ?`,
         now,
+        DISPATCH_CHUNK,
       )
-      .one().n;
-    return human + approval;
+      .toArray();
+    if (rows.length === 0) return;
+    const mark = (r: { issue: number; id: string }) =>
+      this.sql.exec(
+        "UPDATE human_entries SET reminded = 1 WHERE issue = ? AND id = ?",
+        r.issue,
+        r.id,
+      );
+    const due = rows.filter((r) => {
+      if (this.planner.waitingNow(r.issue)) return true;
+      mark(r);
+      return false;
+    });
+    if (due.length === 0) return;
+    if (isShadow(this.env.DIRECTOR_MODE)) {
+      for (const r of due) {
+        this.enqueue({
+          kind: "notice",
+          id: remindId(r.id),
+          issue: r.issue,
+          reason: r.reason,
+          at: now,
+        });
+        mark(r);
+      }
+      return;
+    }
+    try {
+      await this.notify(
+        due.map((r) => ({
+          kind: "dm",
+          id: remindId(r.id),
+          issue: r.issue,
+          reason: r.reason,
+          pr: r.pr,
+          remind: true,
+        })),
+      );
+    } catch (error) {
+      console.error("人待ちの再通知をキューに渡せませんでした", error);
+      return;
+    }
+    // 渡している間に入り直した（id が替わった）行は、新しい入りなので印を付けない
+    for (const r of due) mark(r);
   }
 
   /**
-   * まだ渡していない Approve 待ちの DM のうち、いちばん近い時刻（無ければ null）。live のときは、時刻の来たものを除く
-   * （渡せなかったものは unsentNoticeCount で RETRY_MS 後に渡し直す。過ぎた時刻でアラームを詰めて回さない）。
-   * 影のときは、時刻の来たものも含める（アラームが送らないと決めて印を付けるので、詰めて回らない）
+   * まだ来ていない人待ちの再通知の、いちばん近い時刻（無ければ null。Issue #197）。時刻の来た再通知は unsentNoticeCount が数え、
+   * 渡せなければ RETRY_MS 後に渡し直す（過ぎた時刻でアラームを詰めて回さない）
    */
-  private nextReminder(now: number): number | null {
-    const after = isShadow(this.env.DIRECTOR_MODE) ? Number.MIN_SAFE_INTEGER : now;
+  private nextHumanReminder(now: number): number | null {
     return this.sql
       .exec<{ at: number | null }>(
-        "SELECT MIN(remind_at) AS at FROM approval_entries WHERE queued = 0 AND remind_at > ?",
-        after,
+        `SELECT MIN(remind_at) AS at FROM human_entries
+         WHERE reminded = 0 AND remind_at IS NOT NULL AND remind_at > ? AND reason IS NOT NULL`,
+        now,
       )
       .one().at;
   }
 
-  /**
-   * 関門。持ち主ごとの空きの数だけ、待ちの番の Issue を AI の番にする（Issue #125）。作業中の Issue は、その回の持ち主、
-   * 待ちの Issue は、今の持ち主で数える
-   */
-  private runGate(now: number): void {
-    const states = this.loadActive();
-    const owners = new Map<number, string | null>(
-      states.map((state) => [
-        state.issue,
-        state.turn === "waiting" ? this.currentOwner(state.issue) : this.runOwner(state.issue),
-      ]),
+  /** まだキューに渡していない人待ちの知らせがあるか（時刻の来た再通知を含む。Issue #197） */
+  private hasUnsentNotice(): boolean {
+    return (
+      this.sql
+        .exec(
+          `SELECT 1 FROM human_entries
+           WHERE queued = 0
+              OR (reminded = 0 AND remind_at IS NOT NULL AND remind_at <= ? AND reason IS NOT NULL)
+           LIMIT 1`,
+          this.now(),
+        )
+        .toArray().length > 0
     );
-    const admitted = admit(states, now, owners, limitsOf(this.env));
-    admitted.states.forEach((after, i) => {
-      const before = states[i];
-      if (sameState(before, after)) return;
-      const actions = admitted.actions.filter((action) => action.issue === after.issue);
-      this.apply(before, { state: after, actions, accepted: true }, "gate", null, now, now);
-    });
   }
 
-  /**
-   * 期限が来た Issue を期限切れにする。ただし、その回の起動を待っている（/fire を 429・5xx で遅らせている）なら、
-   * 起動が遅れただけなので期限切れに数えず、期限を延ばす（待つ長さの上限を超えたら、起動をあきらめて人の番にする）。
-   */
-  private expireDue(now: number): void {
-    for (const state of this.loadActive()) {
-      if (state.deadline === null || state.deadline > now) continue;
-      if (this.holdIfFiring(state, now)) continue;
-      const step = expire(state, now);
-      if (step.accepted) this.apply(state, step, "expire", null, now, now);
-    }
+  /** 送り待ちに 1 行でも残っているか（数えない。送り待ちの量に依らず 1 行だけ読む。Issue #249） */
+  private hasPending(): boolean {
+    return this.sql.exec("SELECT 1 FROM outbox LIMIT 1").toArray().length > 0;
   }
 
-  /** その回の起動を待っていれば、期限を延ばすか人の番にして true を返す（core の holdForFire） */
-  private holdIfFiring(state: IssueState, now: number): boolean {
-    const job = jobOf(state);
-    if (!job) return false;
-    const request: FireRequest = { issue: state.issue, run: state.run, job };
-    const fire = this.loadFire(request);
-    if (fire?.status !== "pending") return false;
-    const wait = { notBefore: fire.lease_until, since: fire.started_at ?? fire.updated_at };
-    const step = holdForFire(state, job, wait, now);
-    if (!step.accepted) return false;
-    const gaveUp = step.state.turn !== state.turn;
-    this.apply(state, step, gaveUp ? "fire-timeout" : "fire-wait", null, now, now);
-    if (gaveUp) this.updateFire(request, "failed", fire.failures, now, null, null);
-    return true;
+  /** まだ「すること」を送ったか決めていない記録があるか（索引 outbox_dispatched で 1 行だけ読む） */
+  private hasUndispatched(): boolean {
+    return (
+      this.sql.exec("SELECT 1 FROM outbox WHERE dispatched IS NULL LIMIT 1").toArray().length > 0
+    );
   }
 
-  private pendingCount(): number {
-    return this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM outbox").one().n;
+  /** 送り待ちの数（送り待ちを全部読むので、`GET /state` と、間隔を置いたログだけで使う） */
+  private outboxCounts(): { pending: number; undispatched: number } {
+    return {
+      pending: this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM outbox").one().n,
+      undispatched: this.sql
+        .exec<{ n: number }>("SELECT COUNT(*) AS n FROM outbox WHERE dispatched IS NULL")
+        .one().n,
+    };
   }
 
   /**
@@ -2789,33 +1942,58 @@ export class Director extends DurableObject<Env> {
    * 1. まだ決めていない記録（dispatched が NULL）を 50 行ずつ全部読み、判定した時も今も影でない「すること」を送る口に渡し、
    *    送ったものに dispatched = 1、ほかに 0 を付ける。D1 より先に、送り待ちの量に依らず送る
    *    （D1 に書けない間に記録が溜まっても、起動・ラベルの写し・Ready が待たされない）。
-   * 2. 決めた記録を 50 件ずつ D1 に書き、書けた分だけ消す（影の印は dispatched が 1 でないもの）。
+   * 2. 決めた記録を古い順に 50 件ずつ D1 に書き、書けた分だけ消す（影の印は dispatched が 1 でないもの）。
+   *    1 回に書く batch は FLUSH_MAX_BATCHES まで。残りは DRAIN_MS 後のアラームで続ける（Issue #249）。
    * 送った「すること」は、D1 に書けなくても送り直さない（送る口に渡せたので）。送る口に渡せなければ例外を投げ、次に送り直す
    * （受け手が Issue・回・仕事で重複を捨てる。ラベルの写しは何度しても同じ）。
+   * 読むのは、送り待ちの先頭の行と、まだ決めていない行だけ（索引 outbox_dispatched）。送り待ちが溜まっても、
+   * 1 回に読む行の数は増えない（Issue #249）。
+   * countFailures: 何度書いても落ちる誤りのとき、先頭の記録の落ちた回数を数える（アラームのときだけ。Issue #249）。
    */
-  private async flush(): Promise<void> {
+  private async flush(o: { countFailures?: boolean } = {}): Promise<void> {
     if (this.flushing) return;
     this.flushing = true;
+    this.draining = false;
     try {
       await this.sendPendingNotices();
-      for (;;) {
+      for (let batches = 0; ;) {
         await this.dispatchPending();
-        const rows = this.sql
-          .exec<{ seq: number; record: string; dispatched: number }>(
-            `SELECT seq, record, dispatched FROM outbox
-             WHERE dispatched IS NOT NULL ORDER BY seq LIMIT 50`,
-          )
+        // dispatched は古い順に付くので、まだ決めていない行は送り待ちの後ろにだけある。先頭から、決めた行だけを取る
+        const head = this.sql
+          .exec<{
+            seq: number;
+            record: string;
+            dispatched: number | null;
+            failures: number | null;
+          }>("SELECT seq, record, dispatched, failures FROM outbox ORDER BY seq LIMIT 50")
           .toArray();
+        const end = head.findIndex((r) => r.dispatched === null);
+        const rows = end === -1 ? head : head.slice(0, end);
         if (rows.length === 0) {
           // 送っている間に積まれた記録があれば、もう 1 周する
-          if (this.undispatchedCount() === 0) return;
+          if (!this.hasUndispatched()) return;
           continue;
         }
-        await this.env.DB.batch(
-          rows.flatMap((row) =>
-            this.statements(JSON.parse(row.record) as OutboxRecord, row.dispatched !== 1),
-          ),
-        );
+        if (batches >= FLUSH_MAX_BATCHES) {
+          this.draining = true;
+          return;
+        }
+        batches++;
+        try {
+          await this.env.DB.batch(rows.flatMap((row) => this.rowStatements(row)));
+        } catch (error) {
+          // 一時的でない誤りなら、先頭の記録だけを書いてみて、何度書いても落ちる記録なら別の表へ移す（後ろを止めない）
+          if (
+            o.countFailures === true &&
+            isPermanentD1Error(errorMessage(error)) &&
+            (await this.isolateHead(rows[0]))
+          ) {
+            continue;
+          }
+          this.noteD1(error);
+          throw new D1WriteError(errorMessage(error));
+        }
+        this.noteD1(null);
         this.sql.exec(
           "DELETE FROM outbox WHERE seq <= ? AND dispatched IS NOT NULL",
           rows[rows.length - 1].seq,
@@ -2824,6 +2002,53 @@ export class Director extends DurableObject<Env> {
     } finally {
       this.flushing = false;
     }
+  }
+
+  private rowStatements(row: { record: string; dispatched: number | null }): D1PreparedStatement[] {
+    return this.statements(JSON.parse(row.record) as OutboxRecord, row.dispatched !== 1);
+  }
+
+  /**
+   * 送り待ちの先頭の記録だけを D1 に書く（50 行の batch が、一時的でない誤りで落ちたとき。Issue #249）。
+   * 書けたら消して true（後ろへ進める）。一時的でない誤りで落ちたら回数を数え、D1_DEAD_AFTER 回に達したら outbox_dead へ
+   * 移して true。ほかは false（50 行の batch の誤りとして扱う）
+   */
+  private async isolateHead(row: {
+    seq: number;
+    record: string;
+    dispatched: number | null;
+    failures: number | null;
+  }): Promise<boolean> {
+    try {
+      const statements = this.rowStatements(row);
+      if (statements.length > 0) await this.env.DB.batch(statements);
+    } catch (error) {
+      const message = errorMessage(error);
+      if (!isPermanentD1Error(message)) return false;
+      const failures = (row.failures ?? 0) + 1;
+      if (failures < D1_DEAD_AFTER) {
+        this.sql.exec("UPDATE outbox SET failures = ? WHERE seq = ?", failures, row.seq);
+        return false;
+      }
+      this.ctx.storage.transactionSync(() => {
+        this.sql.exec(
+          `INSERT INTO outbox_dead (seq, record, error, moved_at) VALUES (?, ?, ?, ?)
+           ON CONFLICT (seq) DO NOTHING`,
+          row.seq,
+          row.record,
+          message.slice(0, 200),
+          this.now(),
+        );
+        this.sql.exec("DELETE FROM outbox WHERE seq = ?", row.seq);
+      });
+      console.error("何度書いても D1 に書けない記録を、送り待ちから outbox_dead へ移しました", {
+        seq: row.seq,
+        error: message.slice(0, 200),
+      });
+      return true;
+    }
+    this.sql.exec("DELETE FROM outbox WHERE seq = ?", row.seq);
+    return true;
   }
 
   /**
@@ -2862,23 +2087,83 @@ export class Director extends DurableObject<Env> {
     return true;
   }
 
-  private undispatchedCount(): number {
+  private d1Row(): { failing: number; since: number; error: string | null } | undefined {
     return this.sql
-      .exec<{ n: number }>("SELECT COUNT(*) AS n FROM outbox WHERE dispatched IS NULL")
-      .one().n;
+      .exec<{ failing: number; since: number; error: string | null }>(
+        "SELECT failing, since, error FROM d1_status WHERE id = 1",
+      )
+      .toArray()[0];
   }
 
-  /** 出来事を受けたときの書き込み。書けなくても出来事は受けたことにし、記録は残してアラームで書き直す */
-  private async flushSafely(): Promise<void> {
+  /**
+   * 台帳に書いた後の続き。先にアラームを張り（D1 に書く間に指揮が作り直されても、見直しの待ちが残ったまま眠らない。
+   * Issue #202）、記録を D1 に書いてから、いちばん近い期限に掛け直す
+   */
+  private async afterWrite(now: number): Promise<void> {
+    await this.ensureAlarm();
+    await this.flushSafely();
+    await this.scheduleAlarm(now, false);
+  }
+
+  /**
+   * 見直しの待ち（plan_pending）があるのに、アラームが無いか、いちばん近い待ちより遅ければ、その時刻に掛け直す（早めるだけで、
+   * 外さない・遅らせない）。期限が過ぎた待ちは、すぐ鳴る。指揮を作ったときと、台帳に書いた直後（D1 に書く前）に呼ぶ（Issue #202）
+   */
+  private async ensureAlarm(): Promise<void> {
+    const next = this.planner.nextDue();
+    if (next === null) return;
+    const alarm = await this.ctx.storage.getAlarm();
+    if (alarm === null || alarm > next) await this.ctx.storage.setAlarm(next);
+  }
+
+  /**
+   * D1 に書けた（error が null）・書けなかったことを覚える（`d1Status`）。状態（書ける ⇔ 書けない）が変わったときだけ書く
+   * （D1 が元気な日に、出来事のたびに書かない。Issue #249）。
+   * 書けないときのログは、書けなくなったときと、D1_LOG_INTERVAL_MS ごとに出す（送り待ちの数を添える）
+   */
+  private noteD1(error: unknown): void {
+    const failing = error !== null;
+    if (this.d1Failing === null) this.d1Failing = this.d1Row()?.failing === 1;
+    const now = this.now();
+    const changed = this.d1Failing !== failing;
+    if (changed) {
+      this.sql.exec(
+        `INSERT INTO d1_status (id, failing, since, error) VALUES (1, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET
+           failing = excluded.failing, since = excluded.since, error = excluded.error`,
+        failing ? 1 : 0,
+        now,
+        failing ? errorMessage(error).slice(0, 200) : null,
+      );
+      this.d1Failing = failing;
+    }
+    if (!failing) {
+      if (changed) console.log("指揮が D1 に書けるようになりました");
+      return;
+    }
+    if (changed || now - this.d1LoggedAt >= D1_LOG_INTERVAL_MS) {
+      this.d1LoggedAt = now;
+      console.error("指揮の記録を D1 に書けませんでした", this.outboxCounts(), error);
+    }
+  }
+
+  /**
+   * 積んだ記録を送り、D1 に書く。書けなくても例外を投げない（出来事は受けたことにし、記録は残してアラームで書き直す）。
+   * D1 に書けないときのログは noteD1 が間隔を置いて出す。ほか（送る口に渡せないなど）は、ここで出す
+   */
+  private async flushSafely(o: { countFailures?: boolean } = {}): Promise<void> {
     try {
-      await this.flush();
+      await this.flush(o);
     } catch (error) {
-      console.error("指揮の記録を D1 に書けませんでした", error);
+      if (!(error instanceof D1WriteError)) console.error("指揮の記録を送れませんでした", error);
     }
   }
 
   /** 記録 1 つを D1 に書く文。記録の表の文に、回の行（runs）を書き直す文を足す（Issue #96） */
   private statements(record: OutboxRecord, shadow: boolean): D1PreparedStatement[] {
+    if (record.kind === "d1") {
+      return record.statements.map((s) => this.env.DB.prepare(s.sql).bind(...s.params));
+    }
     const patch = runPatch(record);
     const own = this.statement(record, shadow);
     if (!patch) return own === null ? [] : [own];
@@ -2887,7 +2172,7 @@ export class Director extends DurableObject<Env> {
   }
 
   private statement(record: OutboxRecord, shadow: boolean): D1PreparedStatement | null {
-    // plan の回の終わりは、runs だけに書く（runPatch）
+    // 回の終わり（期限切れ・起動の失敗・止めた）は、runs だけに書く（runPatch）
     if (record.kind === "run-end") return null;
     if (record.kind === "plan-review")
       return planReviewStatement(this.env.DB, this.repository, record);
@@ -2900,11 +2185,6 @@ export class Director extends DurableObject<Env> {
       record.kind === "review"
     ) {
       return pullStatement(this.env.DB, this.repository, record);
-    }
-    if (record.kind === "echo") {
-      return this.env.DB.prepare(
-        "UPDATE github_events SET ignored = 'echo' WHERE delivery_id = ?",
-      ).bind(record.deliveryId);
     }
     if (record.kind === "notice") {
       return this.env.DB.prepare(
@@ -2935,23 +2215,6 @@ export class Director extends DurableObject<Env> {
         `UPDATE approval_waits SET left_at = ?, left_reason = ?, left_turn = ?
          WHERE id = ? AND left_at IS NULL`,
       ).bind(record.at, record.reason, record.to, record.id);
-    }
-    if (record.kind === "stale") {
-      return this.env.DB.prepare(
-        `INSERT INTO director_stale_events
-           (repository, id, issue, event_type, event_at, last_at, delivery_id, at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO NOTHING`,
-      ).bind(
-        this.repository,
-        record.id,
-        record.issue,
-        record.eventType,
-        record.eventAt,
-        record.lastAt,
-        record.deliveryId,
-        record.at,
-      );
     }
     if (record.kind === "fire-attempt") {
       return this.env.DB.prepare(
@@ -3045,6 +2308,8 @@ export class Director extends DurableObject<Env> {
         record.work ?? "implement",
       );
     }
+    // 前の決まり（Issue #154 で消した）の記録（echo・stale）が送り待ちに残っていても、書かずに捨てる
+    if (record.kind !== "action") return null;
     const a = record.action;
     return this.env.DB.prepare(
       `INSERT INTO director_actions
@@ -3078,18 +2343,16 @@ export class Director extends DurableObject<Env> {
    */
   private async scheduleAlarm(now: number, failed: boolean): Promise<void> {
     const retry = now + RETRY_MS;
-    const plan = this.planning();
-    // plan: いちばん近い見直しの時刻（期限は plan の「次に見直す時刻」として見直しに積んである。Issue #136）
-    let next = failed ? retry : plan ? this.planner.nextDue() : nextAlarm(this.loadActive());
-    // Approve 待ちの DM の時刻（影でも、送らないと決めた記録を残すために起きる）
-    const reminder = failed || plan ? null : this.nextReminder(now);
-    if (reminder !== null) next = next === null ? reminder : Math.min(next, reminder);
-    if (
-      this.pendingCount() > 0 ||
-      (!isShadow(this.env.DIRECTOR_MODE) && this.unsentNoticeCount(now) > 0)
-    ) {
+    // いちばん近い見直しの時刻（期限は plan の「次に見直す時刻」として見直しに積んである。Issue #136）
+    let next = failed ? retry : this.planner.nextDue();
+    // 人待ちの再通知の時刻（Issue #197。影のときも、送らないと決めた記録を残すために鳴らす）
+    const remind = this.nextHumanReminder(now);
+    if (!failed && remind !== null) next = next === null ? remind : Math.min(next, remind);
+    if (this.hasPending() || (!isShadow(this.env.DIRECTOR_MODE) && this.hasUnsentNotice())) {
       next = next === null ? retry : Math.min(next, retry);
     }
+    // flush が上限で止めた（D1 が戻った後の溜まった記録）なら、続きをすぐ書く
+    if (this.draining) next = Math.min(next ?? now + DRAIN_MS, now + DRAIN_MS);
     if (next === null) await this.ctx.storage.deleteAlarm();
     else await this.ctx.storage.setAlarm(next);
   }
@@ -3262,9 +2525,9 @@ export type RunPatch = {
 };
 
 /**
- * 記録から、回の行に書く値を決める（queries/rebuild-runs.sql と同じ決め方）。回に関わらない記録は null。
- * 起動の依頼（影の間のものも）・起動の依頼の終わりの形（起動した・あきらめた）・取れた /claim・受けた /done・回の終わりになる番の移り。
- * 起動をあきらめた回の終わり（fire-failed）は、番の移り（fire-failed・fire-timeout）で書く（番が先へ進んでいた回は、先の終わりのまま）。
+ * 記録から、回の行に書く値を決める。回に関わらない記録は null。
+ * 起動の依頼（影の間のものも）・起動の依頼の終わりの形（起動した・あきらめた）・取れた /claim・受けた /done・回の終わり
+ * （期限切れ・起動の失敗・止めた。見直しが決めた run-end）。
  */
 function runPatch(record: OutboxRecord): RunPatch | null {
   switch (record.kind) {
@@ -3302,14 +2565,6 @@ function runPatch(record: OutboxRecord): RunPatch | null {
         endedAt: record.at,
         endKind: "done",
         outcome: record.outcome,
-      };
-    case "transition":
-      if (!record.ended) return null;
-      return {
-        issue: record.issue,
-        run: record.ended.run,
-        endedAt: record.processedAt ?? record.at,
-        endKind: record.ended.kind,
       };
     default:
       return null;
@@ -3353,7 +2608,10 @@ export function runStatement(db: D1Database, repository: string, p: RunPatch): D
     );
 }
 
-/** plan の見直しの記録を D1 の plan_shadow に書く文（engine = plan。Issue #136。migrations/0024_plan_engine.sql） */
+/**
+ * 見直しの記録を D1 の plan_shadow に書く文（engine = plan。Issue #136。migrations/0024_plan_engine.sql）。影（Issue #154 で消した）
+ * だけが使っていた列（turn・work・passed・rule_phase・agree）は NULL
+ */
 function planReviewStatement(
   db: D1Database,
   repository: string,
@@ -3364,8 +2622,8 @@ function planReviewStatement(
       `INSERT INTO plan_shadow
          (repository, id, issue, at, cause, outcome, detail, api_calls, phase, wait, job, actions,
           next_at, turn, work, run, passed, rule_phase, agree, status_name, status_category,
-          want_category, status_differs, engine)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, 'plan')
+          want_category, status_differs, engine, read_ms, total_ms)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, NULL, NULL, NULL, ?, ?, ?, ?, 'plan', ?, ?)
        ON CONFLICT (id) DO NOTHING`,
     )
     .bind(
@@ -3382,13 +2640,16 @@ function planReviewStatement(
       r.job,
       r.actions,
       r.nextAt,
-      r.turn,
-      r.work,
       r.run,
-      r.passed,
       r.statusName,
       r.statusCategory,
       r.wantCategory,
       r.statusDiffers,
+      r.readMs,
+      r.totalMs,
     );
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

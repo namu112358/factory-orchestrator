@@ -27,17 +27,16 @@ import type {
   ReadyRequest,
   StatusRequest,
 } from "../../../src/core/dispatch.ts";
-import type { Engine } from "../../../src/core/plan-ledger.ts";
 import { AI_DEADLINE_MS } from "../../../src/core/rules.ts";
 import type { Action } from "../../../src/core/types.ts";
-import type { Director, FireOutcome, FireResult } from "../../../src/director.ts";
+import type { Delivery, Director, FireOutcome, FireResult } from "../../../src/director.ts";
 import {
   FIRE_QUEUE_NAME,
   GITHUB_SYNC_QUEUE_NAME,
   handleFireBatch,
   handleGithubSyncBatch,
 } from "../../../src/dispatch.ts";
-import { forwardPending } from "../../../src/forward.ts";
+import { forwardPendingSafely } from "../../../src/forward.ts";
 import { handleGithub, handleSignal } from "../../../src/ingest.ts";
 import { handleOtlpLogs, type OtlpEnv } from "../../../src/otlp.ts";
 import { recordReconcile, runReconcile, type ReconcileResult } from "../../../src/reconcile.ts";
@@ -141,6 +140,39 @@ export const pullRequest = (
   };
 };
 
+/** 本物で見た、D1 の 1 日の書き込みの上限に当たったときの誤り（Issue #249） */
+export const D1_WRITE_LIMIT_ERROR =
+  "D1_ERROR: Your account has exceeded D1's free tier daily row write limit（試験）";
+
+/**
+ * 書き込みだけが失敗する D1（Issue #249。上限に当たった本物と同じく、読むのは通る）。
+ * SELECT・WITH で始まる文の読みは通し、ほかの文の実行と batch は誤りを投げる
+ */
+export function writeFailingD1(db: D1Database, message = D1_WRITE_LIMIT_ERROR): D1Database {
+  const fail = async () => {
+    throw new Error(message);
+  };
+  const reads = (sql: string) => /^\s*(SELECT|WITH)\b/i.test(sql);
+  const wrap = (sql: string, statement: D1PreparedStatement): D1PreparedStatement =>
+    new Proxy(statement, {
+      get: (target, key) => {
+        if (key === "bind") {
+          return (...values: unknown[]) => wrap(sql, target.bind(...values));
+        }
+        if (!reads(sql) && (key === "run" || key === "all" || key === "first" || key === "raw")) {
+          return fail;
+        }
+        const value = Reflect.get(target, key) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  return {
+    prepare: (sql: string) => wrap(sql, db.prepare(sql)),
+    batch: fail,
+    exec: fail,
+  } as unknown as D1Database;
+}
+
 export class Factory {
   mode: Mode;
   readonly fire = new FakeFire("ok");
@@ -161,6 +193,12 @@ export class Factory {
   queueDown = false;
   /** 受け口・Cron から指揮に届かない（指揮の呼び出しが例外を投げる） */
   directorDown = false;
+  /** 受け口・Cron から D1 に書けない（書く文が例外を投げる。読むのは通る。Issue #249） */
+  workerDbDown = false;
+  /** D1 に書けないときの誤りの文（既定は、1 日の書き込みの上限） */
+  d1Error = D1_WRITE_LIMIT_ERROR;
+  /** 受け口・Cron が指揮に渡した出来事（指揮に届いたものだけ。受け箱の代わりに、渡した出来事を見る。Issue #249） */
+  readonly received: Delivery[] = [];
   /** 起動の受け手が、/fire を呼んだ後、結果を指揮に渡す前に落ちる回数 */
   crashAfterFire = 0;
   /**
@@ -171,24 +209,18 @@ export class Factory {
   /** 受け口が書き手の権限を GitHub に聞くのを待つ長さ（省くと受け口の既定。時間切れの試験で短くする） */
   permissionTimeoutMs: number | undefined = undefined;
   stub: DurableObjectStub<Director>;
-  /**
-   * 指揮の決め方（DIRECTOR_ENGINE。Issue #136）。plan のときは、指揮が偽の GitHub を読んで決める（読み取りのトークン・
-   * リポジトリの名前・見直しをまとめる長さも置く）。途中で替えると、次の呼び出しから切り替わる（切り替えの試験）
-   */
-  engine: Engine;
   private readonly name: string;
 
-  private constructor(mode: Mode, engine: Engine) {
+  private constructor(mode: Mode) {
     this.mode = mode;
-    this.engine = engine;
     this.name = `chaos-${++seq}-${crypto.randomUUID()}`;
     this.stub = env.DIRECTOR.getByName(this.name);
   }
 
   /** 指揮を作り、送る口と設定の値を差し替える。時計は T0 にする */
-  static async create(mode: Mode = "live", engine: Engine = "rules"): Promise<Factory> {
+  static async create(mode: Mode = "live"): Promise<Factory> {
     vi.setSystemTime(T0);
-    const f = new Factory(mode, engine);
+    const f = new Factory(mode);
     await f.attach();
     return f;
   }
@@ -201,7 +233,7 @@ export class Factory {
         configurable: true,
         get: () => this.directorEnv(),
       });
-      // plan のとき（と影の PLAN_SHADOW）に、指揮が GitHub を読む口を偽の GitHub に向ける
+      // 指揮が GitHub を読む口を偽の GitHub に向ける
       target.githubFetch = this.github.fetch;
       target.dispatch = async (actions) => {
         if (this.queueDown) throw new Error("キューに送れない（試験）");
@@ -252,13 +284,28 @@ export class Factory {
         },
       },
     );
+    // 指揮に渡した出来事を控える（渡せたものだけ）
+    const stub = this.stub;
+    const watched = new Proxy(stub, {
+      get: (target, key) => {
+        if (key === "receive") {
+          return async (delivery: Delivery) => {
+            const result = await target.receive(delivery);
+            this.received.push(delivery);
+            return result;
+          };
+        }
+        return Reflect.get(target, key);
+      },
+    });
     const director = {
-      getByName: () => (this.directorDown ? down : this.stub),
+      getByName: () => (this.directorDown ? down : watched),
     } as unknown as Env["DIRECTOR"];
     return {
       ...env,
       DIRECTOR_MODE: this.mode,
       DIRECTOR: director,
+      DB: this.workerDbDown ? writeFailingD1(env.DB, this.d1Error) : env.DB,
       GITHUB_READ_TOKEN: "test-read-token",
       ...this.engineVars(),
       ...this.extraVars,
@@ -266,14 +313,7 @@ export class Factory {
   }
 
   private directorEnv(): Env {
-    const db = this.directorDbDown
-      ? ({
-          prepare: (sql: string) => env.DB.prepare(sql),
-          batch: async () => {
-            throw new Error("D1 に書けない（試験）");
-          },
-        } as unknown as D1Database)
-      : env.DB;
+    const db = this.directorDbDown ? writeFailingD1(env.DB, this.d1Error) : env.DB;
     return {
       ...env,
       DIRECTOR_MODE: this.mode,
@@ -283,11 +323,9 @@ export class Factory {
     } as Env;
   }
 
-  /** 決め方の設定（plan のときだけ。テストだけの値） */
+  /** 決め方の設定（テストだけの値） */
   private engineVars(): Record<string, string> {
-    if (this.engine !== "plan") return {};
     return {
-      DIRECTOR_ENGINE: "plan",
       PLAN_COALESCE_MS: String(PLAN_COALESCE_MS),
       GITHUB_READ_TOKEN: "test-read-token",
       GITHUB_REPOSITORY: FAKE_REPOSITORY,
@@ -450,9 +488,14 @@ export class Factory {
   async cron(): Promise<ReconcileResult> {
     const scheduledTime = Date.now();
     const workerEnv = this.workerEnv();
-    const forward = await forwardPending(workerEnv);
-    const result = await runReconcile(workerEnv, scheduledTime, this.github.fetch);
-    await recordReconcile(workerEnv, scheduledTime, scheduledTime, result, forward);
+    const forward = await forwardPendingSafely(workerEnv);
+    const result = await runReconcile(workerEnv, this.github.fetch);
+    try {
+      await recordReconcile(workerEnv, scheduledTime, scheduledTime, result, forward);
+    } catch (error) {
+      // D1 に書けなくても、突き合わせは済んでいる（src/index.ts と同じく記録は落とす。Issue #249）
+      console.error("突き合わせの記録を D1 に書けませんでした", error);
+    }
     return result;
   }
 
@@ -572,7 +615,7 @@ export class Factory {
   }
 
   /**
-   * plan のとき: 見直しが落ち着くまで流す（見直しをまとめる長さずつ時計を進め、アラームとキューを流す。外の番の期限など、
+   * 見直しが落ち着くまで流す（見直しをまとめる長さずつ時計を進め、アラームとキューを流す。外の番の期限など、
    * 遠い先の見直しまでは進めない）。進めた回数を返す
    */
   async settle(rounds = 20): Promise<number> {
@@ -587,14 +630,7 @@ export class Factory {
 
   // ---- 読む ----
 
-  async stateOf(issue: number) {
-    return (await this.stub.snapshot()).find((s) => s.issue === issue);
-  }
-
-  /**
-   * plan のときの Issue ごとの答え（状態の名前・人待ちの理由・待ちの仕事・動いている回・関門で数える番。`snapshot()` に当たる口。
-   * Issue #136）
-   */
+  /** Issue ごとの見直しの答え（状態の名前・人待ちの理由・待ちの仕事・動いている回・関門で数える番。`GET /state` と同じ口） */
   async planOf(issue: number) {
     return (await this.stub.planSnapshot()).find((s) => s.issue === issue);
   }
@@ -645,6 +681,7 @@ export async function clearRecords(): Promise<void> {
       "runs",
       "sessions",
       "otel_events",
+      "plan_shadow",
     ].map((table) => env.DB.prepare(`DELETE FROM ${table}`)),
   );
 }

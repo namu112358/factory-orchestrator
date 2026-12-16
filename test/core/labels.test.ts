@@ -7,8 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
-import { expire } from "../../src/core/deadline.ts";
-import { isLabelSync, labelNames } from "../../src/core/dispatch.ts";
+import { labelNames } from "../../src/core/dispatch.ts";
 import { toTurnEvent } from "../../src/core/github.ts";
 import {
   isHumanLabel,
@@ -17,28 +16,13 @@ import {
   labelFlags,
   startSignal,
 } from "../../src/core/labels.ts";
-import { reconcile } from "../../src/core/reconcile.ts";
-import {
-  MAX_FIXES,
-  OUTSIDE_DEADLINE_MS,
-  STATUS_LABELS,
-  WRITTEN_LABELS,
-} from "../../src/core/rules.ts";
-import {
-  DONE_OUTCOMES,
-  finishRun,
-  labelsFit,
-  outcomeFits,
-  parseDoneInput,
-} from "../../src/core/run.ts";
-import { statusAction } from "../../src/core/step.ts";
-import { decide, initialState } from "../../src/core/turn.ts";
-import type { IssueState, TurnEvent } from "../../src/core/types.ts";
+import { STATUS_LABELS, WRITTEN_LABELS } from "../../src/core/rules.ts";
+import { DONE_OUTCOMES, outcomeFits, parseDoneInput } from "../../src/core/run.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
-const MIN = 60_000;
 
-const state = (o: Partial<IssueState> = {}): IssueState => ({ ...initialState(7), ...o });
+/** 前の名前のラベル（Issue #192 で読み替えをやめた） */
+const OLD_NAMES = ["refine:auto", "status:blocked-question", "status:needs-human"];
 
 /** Issue のラベルの出来事（labels は付けた・外した後の一覧） */
 const labelEvent = (
@@ -70,8 +54,7 @@ describe("ラベルの読み方（core/labels.ts）", () => {
   });
 
   it("前の名前のラベル（refine:auto・status:blocked-question・status:needs-human）は、今の名前として読まない", () => {
-    const old = ["refine:auto", "status:blocked-question", "status:needs-human"];
-    assert.deepEqual(labelFlags(old), {
+    assert.deepEqual(labelFlags(OLD_NAMES), {
       refine: false,
       ready: false,
       auto: false,
@@ -79,25 +62,12 @@ describe("ラベルの読み方（core/labels.ts）", () => {
       answer: false,
       help: false,
     });
-    for (const name of old) {
+    for (const name of OLD_NAMES) {
       assert.equal(isHumanLabel(name), false, name);
       assert.equal(isSignalLabel(name), false, name);
+      assert.ok(!(STATUS_LABELS as readonly string[]).includes(name), name);
+      assert.ok(!(WRITTEN_LABELS as readonly string[]).includes(name), name);
     }
-  });
-
-  it("番のラベルの写しは、付ける 1 つのほかの番のラベルを外す。implement:* は外さない", () => {
-    const action = statusAction(7, "needs:help");
-    assert.deepEqual(action, {
-      type: "label",
-      issue: 7,
-      add: ["needs:help"],
-      remove: ["status:ready", "status:in-progress", "needs:answer", "refine"],
-    });
-    assert.ok(STATUS_LABELS.every((l) => !l.startsWith("implement:")));
-    assert.ok(
-      isLabelSync({ issue: 7, add: ["status:ready", "implement:auto"], remove: [], seq: 1 }),
-    );
-    assert.ok(!isLabelSync({ issue: 7, add: ["type:feat"], remove: [], seq: 1 }));
   });
 });
 
@@ -129,22 +99,14 @@ describe("GitHub の出来事 → 番の出来事（ラベル）", () => {
   });
 
   it("前の名前のラベルを付けた・外した → 番を動かさない（読み替えない。ほかのラベルと同じ touch だけ）", () => {
-    const states = [
-      state(),
-      state({ turn: "waiting", run: 1, work: "implement", waitingSince: T - MIN }),
-      state({ turn: "waiting", run: 0, work: "refine", waitingSince: T - MIN }),
-      state({ turn: "human", run: 1, work: "implement" }),
-    ];
-    for (const name of ["refine:auto", "status:blocked-question", "status:needs-human"]) {
+    for (const name of OLD_NAMES) {
       for (const action of ["labeled", "unlabeled"] as const) {
         const labels = action === "labeled" ? [name, "implement:auto"] : ["implement:auto"];
-        const event = labelEvent(action, name, labels);
-        assert.deepEqual(event, { type: "touch", at: T }, `${action}:${name}`);
-        for (const s of states) {
-          const r = decide(s, event as TurnEvent);
-          assert.deepEqual(r.state, s, `${action}:${name}:${s.turn}`);
-          assert.deepEqual(r.actions, [], `${action}:${name}:${s.turn}`);
-        }
+        assert.deepEqual(
+          labelEvent(action, name, labels),
+          { type: "touch", at: T },
+          `${action}:${name}`,
+        );
       }
     }
   });
@@ -184,186 +146,9 @@ describe("GitHub の出来事 → 番の出来事（ラベル）", () => {
   });
 });
 
-describe("番の移り（resume・hold・人の番の前の仕事）", () => {
-  const resume = (o: Partial<Extract<TurnEvent, { type: "resume" }>> = {}): TurnEvent => ({
-    type: "resume",
-    auto: true,
-    ready: false,
-    at: T,
-    ...o,
-  });
-
-  it("整えの途中の人の番: 整えの待ちにし、refine を写す", () => {
-    const r = decide(state({ turn: "human", run: 1, work: "refine" }), resume({ auto: false }));
-    assert.equal(r.accepted, true);
-    assert.equal(r.state.turn, "waiting");
-    assert.equal(r.state.work, "refine");
-    assert.equal(r.state.waitingSince, T);
-    assert.deepEqual(r.actions, [statusAction(7, "refine")]);
-  });
-
-  it("実装・直しの途中の人の番: implement:auto があれば、その仕事の待ちにし、status:ready を写す。無ければ何もしない", () => {
-    for (const work of ["implement", "fix"] as const) {
-      const human = state({ turn: "human", run: 2, work });
-      const r = decide(human, resume());
-      assert.equal(r.state.turn, "waiting", work);
-      assert.equal(r.state.work, work, "前の仕事のまま");
-      assert.deepEqual(r.actions, [statusAction(7, "status:ready")]);
-      assert.equal(decide(human, resume({ auto: false })).accepted, false, work);
-    }
-  });
-
-  it("まだ一度も着手していない: 合図がそろっていれば実装の待ち（ラベルは写さない）。そろっていなければ何もしない", () => {
-    const r = decide(state(), resume({ ready: true }));
-    assert.equal(r.state.turn, "waiting");
-    assert.equal(r.state.work, "implement");
-    assert.deepEqual(r.actions, []);
-    assert.equal(decide(state(), resume()).accepted, false);
-  });
-
-  it("人の番でないとき・前の決まりの直し待ちでは、何もしない", () => {
-    for (const turn of ["waiting", "ai", "outside"] as const) {
-      assert.equal(decide(state({ turn, run: 1 }), resume()).accepted, false, turn);
-    }
-    const fixWait = state({ turn: "human", run: 1, deadline: T + MIN });
-    assert.equal(decide(fixWait, resume()).accepted, false);
-  });
-
-  it("hold: 待ちの番（整えも）・まだ取られていない回を人の番に戻す。取った後・外の番は動かさない", () => {
-    for (const work of ["refine", "implement"] as const) {
-      const r = decide(state({ turn: "waiting", work, waitingSince: T }), { type: "hold", at: T });
-      assert.equal(r.state.turn, "human", work);
-      assert.deepEqual(r.actions, [], "ラベルは写さない（人が付けたものが残る）");
-    }
-    const unclaimed = state({ turn: "ai", run: 1, deadline: T + MIN });
-    assert.equal(decide(unclaimed, { type: "hold", at: T }).state.turn, "human");
-    const claimed = state({ turn: "ai", run: 1, claimed: true });
-    assert.equal(decide(claimed, { type: "hold", at: T }).accepted, false);
-    assert.equal(
-      decide(state({ turn: "outside", run: 1 }), { type: "hold", at: T }).accepted,
-      false,
-    );
-  });
-
-  it("外の番から人の番にしたときの前の仕事は fix（PR が閉じたときだけ implement）", () => {
-    const outside = state({ turn: "outside", run: 3, work: "implement", deadline: T + MIN });
-    assert.equal(decide(outside, { type: "blocked", at: T }).state.work, "fix");
-    assert.equal(decide(outside, { type: "check-halted", at: T }).state.work, "fix");
-    assert.equal(decide(outside, { type: "pr-closed", at: T }).state.work, "implement");
-    const limit = state({ turn: "outside", run: 3, work: "fix", fixes: MAX_FIXES });
-    const r = decide(limit, { type: "ci-failed", at: T });
-    assert.equal(r.state.turn, "human");
-    assert.equal(r.state.work, "fix");
-    assert.deepEqual(r.actions, [statusAction(7, "needs:help")]);
-    const expired = expire(
-      state({ turn: "outside", run: 3, expired: 1, deadline: T }),
-      T + OUTSIDE_DEADLINE_MS,
-    );
-    assert.equal(expired.state.turn, "human");
-    assert.equal(expired.state.work, "fix");
-    // Approve 待ちの前の決まりの期限は、消すだけ（人の番にしない。Issue #122）
-    const merging = expire(state({ turn: "outside", run: 3, passed: true, deadline: T }), T);
-    assert.equal(merging.state.turn, "outside");
-    assert.equal(merging.state.deadline, null);
-    assert.deepEqual(merging.actions, []);
-  });
-
-  it("直しの途中で人の番になった Issue に合図をそろえ直したら、実装ではなく直しの待ちにする（2 つめの PR を作らない）", () => {
-    const human = state({ turn: "human", run: 3, work: "fix" });
-    const r = decide(human, { type: "ready", at: T });
-    assert.equal(r.state.turn, "waiting");
-    assert.equal(r.state.work, "fix");
-    const refined = decide(state({ turn: "human", run: 1, work: "refine" }), {
-      type: "ready",
-      at: T,
-    });
-    assert.equal(refined.state.work, "implement", "整えの途中からは、今までどおり実装へ");
-  });
-
-  it("人の番（前の仕事が fix）の間に PR が閉じたら、前の仕事を implement にし、resume で実装の待ちに戻す", () => {
-    const human = state({ turn: "human", run: 3, work: "fix" });
-    const closed = decide(human, { type: "pr-closed", at: T });
-    assert.equal(closed.accepted, true);
-    assert.equal(closed.state.turn, "human");
-    assert.equal(closed.state.work, "implement");
-    assert.deepEqual(closed.actions, [], "ラベルは写さない");
-    const resumed = decide(closed.state, { type: "resume", auto: true, ready: false, at: T + MIN });
-    assert.equal(resumed.state.turn, "waiting");
-    assert.equal(resumed.state.work, "implement");
-    const fixWait = state({ turn: "human", run: 1, work: "fix", deadline: T + MIN });
-    assert.equal(
-      decide(fixWait, { type: "pr-closed", at: T }).accepted,
-      false,
-      "前の決まりの直し待ちは変えない",
-    );
-  });
-
-  it("直しの待ち（待ちの番で次の仕事が fix）の間に PR が閉じたら、次の仕事を implement にする（番は待ちのまま）", () => {
-    const waiting = state({ turn: "waiting", run: 4, work: "fix", waitingSince: T });
-    const r = decide(waiting, { type: "pr-closed", at: T + MIN });
-    assert.equal(r.accepted, true);
-    assert.equal(r.state.turn, "waiting");
-    assert.equal(r.state.work, "implement");
-    assert.deepEqual(r.actions, []);
-  });
-
-  it("整えの途中の人の番でも、合図がそろっていれば resume で実装の待ち（合図と needs:* の外しの順に依らない）", () => {
-    const human = state({ turn: "human", run: 1, work: "refine" });
-    const r = decide(human, { type: "resume", auto: true, ready: true, at: T });
-    assert.equal(r.state.turn, "waiting");
-    assert.equal(r.state.work, "implement");
-    assert.deepEqual(r.actions, [], "合図のラベルは人が付けたもの");
-    // 逆の順（needs:* を外して整えの待ち → 合図をそろえる）も、実装の待ちになる
-    const refineWait = decide(human, { type: "resume", auto: true, ready: false, at: T }).state;
-    assert.equal(decide(refineWait, { type: "ready", at: T + MIN }).state.work, "implement");
-  });
-
-  it("blocked は needs:answer、失敗・上限は needs:help を写す", () => {
-    const working = state({ turn: "ai", run: 1, claimed: true, deadline: T + MIN });
-    assert.deepEqual(finishRun(working, 1, "blocked", T).actions, [
-      statusAction(7, "needs:answer"),
-    ]);
-    assert.deepEqual(finishRun(working, 1, "failed", T).actions, [statusAction(7, "needs:help")]);
-  });
-
-  it("回を取ったら、status:in-progress だけにする（refine も外す）", () => {
-    const r = decide(state({ turn: "ai", run: 1, work: "refine", deadline: T + MIN }), {
-      type: "claim",
-      run: 1,
-      at: T,
-    });
-    assert.deepEqual(r.actions, [statusAction(7, "status:in-progress")]);
-    assert.ok(statusAction(7, "status:in-progress").type === "label");
-    assert.ok(
-      (statusAction(7, "status:in-progress") as { remove: string[] }).remove.includes("refine"),
-    );
-  });
-});
+describe("番の移り（resume・hold・人の番の前の仕事）", () => {});
 
 describe("整える仕事の終わり方（/done の refined・refined-interactive）", () => {
-  const refining = state({ turn: "ai", run: 1, work: "refine", claimed: true, deadline: T });
-
-  it("refined: 実装の待ち・status:ready と implement:auto を写す", () => {
-    const r = finishRun(refining, 1, "refined", T + MIN);
-    assert.equal(r.state.turn, "waiting");
-    assert.equal(r.state.work, "implement");
-    assert.deepEqual(r.actions, [statusAction(7, "status:ready", ["implement:auto"])]);
-  });
-
-  it("refined-interactive: 人の番（次の仕事は実装）・status:ready と implement:interactive を写す。起動しない", () => {
-    const r = finishRun(refining, 1, "refined-interactive", T + MIN);
-    assert.equal(r.accepted, true);
-    assert.equal(r.state.turn, "human");
-    assert.equal(r.state.work, "implement");
-    assert.deepEqual(r.actions, [statusAction(7, "status:ready", ["implement:interactive"])]);
-    assert.ok(r.actions.every((a) => a.type !== "fire"));
-    assert.equal(
-      finishRun(state({ turn: "ai", run: 1, claimed: true }), 1, "refined-interactive", T).accepted,
-      false,
-      "実装の回では受けない",
-    );
-  });
-
   it("refined-interactive は整えの仕事だけが受け、/done の本文として読める", () => {
     assert.ok(DONE_OUTCOMES.includes("refined-interactive"));
     assert.equal(outcomeFits("refine", "refined-interactive"), true);
@@ -376,123 +161,9 @@ describe("整える仕事の終わり方（/done の refined・refined-interacti
       outcome: "refined-interactive",
     });
   });
-
-  it("写しが今の番に合うか: interactive の写しは人の番で、auto の写しは実装の待ちで合う", () => {
-    const interactive = ["status:ready", "implement:interactive"] as const;
-    const auto = ["status:ready", "implement:auto"] as const;
-    const humanImplement = state({ turn: "human", run: 1, work: "implement" });
-    const waitingImplement = state({ turn: "waiting", run: 1, work: "implement", waitingSince: T });
-    assert.equal(labelsFit(humanImplement, [...interactive]), true);
-    assert.equal(labelsFit(waitingImplement, [...interactive]), false);
-    assert.equal(labelsFit(waitingImplement, [...auto]), true);
-    assert.equal(labelsFit(humanImplement, [...auto]), false);
-    assert.equal(
-      labelsFit(state({ turn: "waiting", work: "refine", waitingSince: T }), ["refine"]),
-      true,
-    );
-    assert.equal(labelsFit(humanImplement, ["refine"]), false);
-    assert.equal(
-      labelsFit(humanImplement, []),
-      true,
-      "外すだけの写し（閉じた Issue のラベルを外す写し）",
-    );
-  });
 });
 
-describe("毎時の突き合わせ（ラベル）", () => {
-  const view = (labels: string[]) => ({ issues: [{ issue: 7, labels }], closed: [], prs: [] });
-  const reasons = (s: IssueState, labels: string[]) =>
-    reconcile([s], view(labels), T).map((f) => [f.kind, f.reason, f.to]);
-  const waiting = (work: IssueState["work"]) =>
-    state({ turn: "waiting", run: 1, work, waitingSince: T - MIN });
-
-  it("待ちで needs:help → hold、needs:answer → blocked", () => {
-    for (const work of ["refine", "implement"] as const) {
-      assert.deepEqual(
-        reasons(waiting(work), ["refine", "status:ready", "implement:auto", "needs:help"]),
-        [["fix", "hold", "human"]],
-      );
-      assert.deepEqual(reasons(waiting(work), ["needs:answer"]), [["fix", "blocked", "human"]]);
-    }
-  });
-
-  it("実装・直しの待ちで、合図がそろっていない（status:ready だけ・interactive がある）→ unready", () => {
-    for (const work of ["implement", "fix"] as const) {
-      assert.deepEqual(reasons(waiting(work), ["status:ready"]), [["fix", "unready", "human"]]);
-      assert.deepEqual(
-        reasons(waiting(work), ["status:ready", "implement:auto", "implement:interactive"]),
-        [["fix", "unready", "human"]],
-      );
-      assert.deepEqual(reasons(waiting(work), ["status:ready", "implement:auto"]), []);
-    }
-  });
-
-  it("まだ着手していない人の番は、合図がそろったときだけ ready。refine があれば refine。前の名前 refine:auto は読まない", () => {
-    assert.deepEqual(reasons(state(), ["status:ready"]), []);
-    assert.deepEqual(reasons(state(), ["status:ready", "implement:auto"]), [
-      ["fix", "ready", "waiting"],
-    ]);
-    assert.deepEqual(reasons(state(), ["status:ready", "implement:auto", "needs:help"]), []);
-    assert.deepEqual(reasons(state(), ["refine"]), [["fix", "refine", "waiting"]]);
-    assert.deepEqual(reasons(state(), ["refine:auto"]), []);
-  });
-
-  it("整えの待ちで、指揮が写した refine をまだ書いていなければ、refine が無くても記録だけ", () => {
-    const s = waiting("refine");
-    const unwritten = reconcile([s], view([]), T, new Map(), new Map([[7, null]]));
-    assert.deepEqual(
-      unwritten.map((f) => [f.kind, f.reason]),
-      [["record", "refine-unwritten"]],
-    );
-    const written = reconcile([s], view([]), T, new Map(), new Map([[7, T - MIN]]));
-    assert.deepEqual(
-      written.map((f) => [f.kind, f.reason]),
-      [["fix", "unrefine"]],
-    );
-  });
-});
-
-describe("毎時の突き合わせ（PR が閉じた Webhook を落とした）", () => {
-  const closedPr = {
-    pr: 81,
-    issue: 7,
-    open: false,
-    draft: true,
-    merged: false,
-    sha: "a",
-    ci: "unknown" as const,
-  };
-  const view = (prs: (typeof closedPr)[]) => ({
-    issues: [{ issue: 7, labels: ["implement:auto"] }],
-    closed: [],
-    prs,
-  });
-
-  it("前の仕事・次の仕事が fix の人の番・待ちの番で、開いた PR が無く閉じた PR がある → pr-closed で implement に替える", () => {
-    for (const s of [
-      state({ turn: "human", run: 4, work: "fix" }),
-      state({ turn: "waiting", run: 4, work: "fix", waitingSince: T - MIN }),
-    ]) {
-      const [f] = reconcile([s], view([closedPr]), T);
-      assert.equal(f?.kind, "fix", s.turn);
-      assert.equal(f?.reason, "pr-closed");
-      assert.equal(decide(s, f!.event!).state.work, "implement");
-    }
-  });
-
-  it("開いた PR がある・PR を読めていない・前の仕事が fix でないときは、直さない", () => {
-    const human = state({ turn: "human", run: 4, work: "fix" });
-    assert.deepEqual(
-      reconcile([human], view([closedPr, { ...closedPr, pr: 82, open: true }]), T),
-      [],
-    );
-    assert.deepEqual(reconcile([human], view([]), T), []);
-    assert.deepEqual(
-      reconcile([state({ turn: "human", run: 4, work: "implement" })], view([closedPr]), T),
-      [],
-    );
-  });
-});
+describe("毎時の突き合わせ（PR が閉じた Webhook を落とした）", () => {});
 
 describe("ラベルの写しの答え（labelNames）", () => {
   it("POST の答えからラベルの名前を取り出す。読めなければ null", () => {

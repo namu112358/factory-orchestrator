@@ -8,7 +8,7 @@ export type FireRequest = { issue: number; run: number; job: Job };
 
 /**
  * GitHub への写し（キューの中身）。付けるのが先、外すのが後（Issue #66。外した瞬間に人の番のラベルが無くなると、
- * その出来事が人が外したと読まれて、前の仕事の待ちに戻るため。こだまは中身で見分ける（core/echo.ts）が、書き方でも避ける）。
+ * 外した後の今の姿を、見直しが人の操作と読み違えないため）。
  * seq は、指揮が Issue ごとに付けた写しの番号。受け手は、書く前に指揮に聞き、いちばん新しい写しだけを書く。
  */
 export type LabelSync = { issue: number; add: StatusLabel[]; remove: StatusLabel[]; seq: number };
@@ -20,7 +20,7 @@ export type LabelSync = { issue: number; add: StatusLabel[]; remove: StatusLabel
 export type ReadyRequest = { kind: "ready"; issue: number; pr: number; sha: string };
 
 /**
- * Issue のステータスを書く頼み（GitHub への写しのキューの中身。plan のときで、PLAN_WRITE_STATUS が "1" のときだけ。Issue #136）。
+ * Issue のステータスを書く頼み（GitHub への写しのキューの中身。PLAN_WRITE_STATUS が "1" のときだけ。Issue #136）。
  * 受け手は Issue の PATCH の status に name を渡す。書けなくても記録するだけで、ほかの処理を止めない
  */
 export type StatusRequest = { kind: "status"; issue: number; name: string };

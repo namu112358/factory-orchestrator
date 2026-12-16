@@ -1,0 +1,91 @@
+/**
+ * 指揮（今の姿を読んで決める形）を、試験の台（factory.ts）で流すための手助け。偽の GitHub の今の姿を人の手の代わりに変え、
+ * Webhook を「この Issue を見直せ」の合図として 1 つ届ける。値はすべて作り物。
+ */
+import { expect } from "vitest";
+
+import { type Factory, issueLabel } from "./factory.ts";
+
+export const SHA = (n: number) => n.toString(16).padStart(40, "0");
+export const PR = (issue: number) => 100 + (issue % 100);
+/** 着手の合図（人が付ける status:ready と implement:auto） */
+export const GO = ["status:ready", "implement:auto"];
+
+export type CheckState = "success" | "failure" | "cancelled" | "pending";
+
+/** 頭の commit のチェック（CI の check と Pullfrog の合否） */
+export function checks(f: Factory, sha: string, ci: CheckState, review: CheckState = ci): void {
+  const run = (name: string, state: CheckState, slug?: string) => ({
+    name,
+    status: state === "pending" ? "in_progress" : "completed",
+    conclusion: state === "pending" ? null : state,
+    ...(slug ? { app: { slug } } : {}),
+  });
+  f.github.checks.set(sha, [run("check", ci), run("pullfrog-approval", review, "pullfrog")]);
+}
+
+/** この Issue を見直せ（ラベルの Webhook を 1 つ。中身は使わない） */
+export async function poke(f: Factory, issue: number): Promise<void> {
+  await f.webhook(issueLabel(issue, "status:ready", f.now, "labeled", f.github.labelsOf(issue)));
+}
+
+/** Issue のラベルを変えた（人が画面で変えた）。偽の GitHub のラベルを変え、Webhook を 1 つ届ける */
+export async function label(f: Factory, issue: number, names: string[]): Promise<void> {
+  f.github.labels.set(issue, new Set(names));
+  await poke(f, issue);
+}
+
+/** 合図から実装の回を起動し、取る。合言葉を返す */
+export async function start(f: Factory, issue: number, run = 1): Promise<string> {
+  await label(f, issue, GO);
+  await f.settle();
+  const claim = await f.claim(issue, run, `session-${issue}-${run}`);
+  expect(claim, "回を取れた").toMatchObject({ claimed: true });
+  await f.settle();
+  return claim.token as string;
+}
+
+/** 係の PR を開く（draft）。sha は頭の commit */
+export function openPull(f: Factory, issue: number, sha: string, draft = true): void {
+  f.github.pulls.push({
+    number: PR(issue),
+    ref: `claude/issue-${issue}`,
+    sha,
+    state: "open",
+    draft,
+    mergedAt: null,
+  });
+}
+
+export const pullOf = (f: Factory, issue: number) =>
+  f.github.pulls.find((p) => p.number === PR(issue));
+
+/** 実装の回で PR を作って終える（レビュー待ちまで） */
+export async function implemented(f: Factory, issue: number, sha = SHA(issue)): Promise<string> {
+  const token = await start(f, issue);
+  openPull(f, issue, sha);
+  expect(await f.done(issue, 1, "pr-created", token)).toBe(200);
+  await f.settle();
+  expect(await f.planOf(issue)).toMatchObject({ phase: "review-wait" });
+  return token;
+}
+
+/** Approve 待ちまで（頭の commit で両方が通り、Ready にした） */
+export async function approvable(f: Factory, issue: number, sha = SHA(issue)): Promise<void> {
+  await implemented(f, issue, sha);
+  checks(f, sha, "success");
+  await poke(f, issue);
+  await f.settle();
+  expect(await f.planOf(issue)).toMatchObject({ phase: "approve-wait" });
+  expect(pullOf(f, issue)?.draft, "Ready にした").toBe(false);
+}
+
+/** 偽の /fire が受けた、その Issue の起動 */
+export const fires = (f: Factory, issue: number) =>
+  f.fire.calls.filter(
+    (c) => (JSON.parse((c.body as { text: string }).text) as { issue: number }).issue === issue,
+  );
+
+/** 偽の GitHub が受けた、その Issue のラベルの書き込み */
+export const labelWrites = (f: Factory, issue: number) =>
+  f.github.writes.filter((w) => w.path.includes(`/issues/${issue}/labels`));
