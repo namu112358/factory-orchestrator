@@ -1,0 +1,10 @@
+[
+  {
+    "results": [
+      { "name": "items", "n": 40 },
+      { "name": "logs", "n": 100 }
+    ],
+    "success": true,
+    "meta": { "rows_read": 140, "rows_written": 0 }
+  }
+]
