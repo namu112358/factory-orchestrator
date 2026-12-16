@@ -196,7 +196,10 @@ describe("状態の名前から書くもの（labelOf・statusOf）", () => {
     assert.deepEqual(labelOf("human-wait", "answer"), set(LABELS.answer));
     assert.deepEqual(labelOf("human-wait", null), { kind: "keep" });
     assert.deepEqual(labelOf("human-driven", null), { kind: "keep" });
-    assert.deepEqual(labelOf("done", null), set(null, [LABELS.ready, LABELS.refine]));
+    assert.deepEqual(
+      labelOf("done", null),
+      set(null, [LABELS.ready, LABELS.refine, LABELS.auto, LABELS.interactive]),
+    );
     assert.deepEqual(
       labelDiff(set(LABELS.help) as never, [
         "status:in-progress",

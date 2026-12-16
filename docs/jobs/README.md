@@ -4,12 +4,12 @@
 
 ## 仕事の一覧
 
-| `job`       | 手順                         | いつ起動するか                                                                                            | 受ける終わり方（`/done` の `outcome`）                |
-| ----------- | ---------------------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| `refine`    | [refine.md](refine.md)       | `refine` の付いた Issue が関門を通った（期限切れの出し直し）・人が `needs:*` を外した                     | `refined`・`refined-interactive`・`blocked`・`failed` |
-| `implement` | [implement.md](implement.md) | `status:ready` と `implement:auto` がそろった Issue が関門を通った・整え終えた後・人が `needs:*` を外した | `pr-created`・`blocked`・`failed`                     |
-| `fix`       | [fix.md](fix.md)             | 外の番で、Pullfrog の合否か CI が失敗した（期限切れの出し直し）                                           | `fixed`・`blocked`・`failed`                          |
-| `rereview`  | [rereview.md](rereview.md)   | PR を作った後（外の番）の期限が切れた                                                                     | `pr-created`・`blocked`・`failed`                     |
+| `job`       | 手順                         | いつ起動するか                                                                                                          | 受ける終わり方（`/done` の `outcome`）                |
+| ----------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `refine`    | [refine.md](refine.md)       | `refine` の付いた Issue が関門を通った（期限切れの出し直し）・人が `needs:*` を外した                                   | `refined`・`refined-interactive`・`blocked`・`failed` |
+| `implement` | [implement.md](implement.md) | `status:ready` と `implement:auto` がそろった Issue が関門を通った・リファインメントを終えた後・人が `needs:*` を外した | `pr-created`・`blocked`・`failed`                     |
+| `fix`       | [fix.md](fix.md)             | 外の番で、Pullfrog の合否か CI が失敗した（期限切れの出し直し）                                                         | `fixed`・`blocked`・`failed`                          |
+| `rereview`  | [rereview.md](rereview.md)   | PR を作った後（外の番）の期限が切れた                                                                                   | `pr-created`・`blocked`・`failed`                     |
 
 仕事に合わない終わり方（例: `refine` の回の `pr-created`）は、Worker が 409 で受けません。そのときは、同じ合言葉で `failed` を送り直せます。
 

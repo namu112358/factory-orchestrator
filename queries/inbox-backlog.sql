@@ -20,19 +20,23 @@
 --      受け箱にも入らないので、この問い合わせでは見えない（毎時の突き合わせが GitHub の今の姿から直す。reconcile_fixes を見る）。
 --   3. 同じ時刻のものは、配送の ID の小さい方を「いちばん古い」とする。
 --   4. skipped の出来事は、指揮には渡っていない。番が合っているかは、毎時の突き合わせの記録で確かめる。
-WITH pending AS (
-  SELECT delivery_id, issue, received_at, attempts
+WITH
+-- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/repositories.md）
+scope(pattern) AS (VALUES ('*')),
+pending AS (
+  SELECT repository, delivery_id, issue, received_at, attempts
   FROM director_inbox
-  WHERE forwarded_at IS NULL AND skipped_at IS NULL
+  WHERE forwarded_at IS NULL AND skipped_at IS NULL AND repository GLOB (SELECT pattern FROM scope)
 )
 SELECT
   COUNT(*) AS pending,
   COALESCE(SUM(attempts > 0), 0) AS retrying,
   (
     SELECT COUNT(*) FROM director_inbox
-    WHERE forwarded_at IS NULL AND skipped_at IS NOT NULL
+    WHERE forwarded_at IS NULL AND skipped_at IS NOT NULL AND repository GLOB (SELECT pattern FROM scope)
   ) AS skipped,
   MIN(received_at) AS oldest_received_at,
+  (SELECT repository FROM pending ORDER BY received_at, delivery_id LIMIT 1) AS oldest_repository,
   (SELECT delivery_id FROM pending ORDER BY received_at, delivery_id LIMIT 1) AS oldest_delivery_id,
   (SELECT issue FROM pending ORDER BY received_at, delivery_id LIMIT 1) AS oldest_issue,
   CAST(strftime('%s', 'now') AS INTEGER) * 1000 - MIN(received_at) AS oldest_age_ms

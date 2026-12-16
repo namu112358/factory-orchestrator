@@ -20,6 +20,7 @@ import { peopleOf } from "./core/person.ts";
 import { namingOf } from "./naming.ts";
 import type { ReconcileEnv } from "./reconcile.ts";
 import { rejectJson } from "./rejection.ts";
+import { repositoryOf } from "./repository.ts";
 import { withRunColumn } from "./run-column.ts";
 
 /** フックの知らせの鍵を受けるヘッダ（無ければ `Authorization: Bearer` を見る） */
@@ -155,8 +156,8 @@ export async function handleGithub(
       `INSERT INTO github_events
          (delivery_id, event, action, issue, pr, label, check_name, check_conclusion,
           review_state, merged, sender, ignored, received_at,
-          sha, additions, deletions, changed_files, fact)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          sha, additions, deletions, changed_files, fact, repository)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (delivery_id) DO NOTHING`,
     ).bind(
       delivery,
@@ -177,16 +178,25 @@ export async function handleGithub(
       diff.deletions,
       diff.changedFiles,
       fact === null ? null : JSON.stringify(fact),
+      repositoryOf(env),
     ),
   ];
   const task = taskLabels(event, payload);
   if (task) {
     statements.push(
       env.DB.prepare(
-        `INSERT INTO tasks (delivery_id, issue, type, risk, difficulty, received_at)
-         VALUES (?, ?, ?, ?, ?, ?)
+        `INSERT INTO tasks (delivery_id, issue, type, risk, difficulty, received_at, repository)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (delivery_id) DO NOTHING`,
-      ).bind(delivery, task.issue, task.type, task.risk, task.difficulty, receivedAt),
+      ).bind(
+        delivery,
+        task.issue,
+        task.type,
+        task.risk,
+        task.difficulty,
+        receivedAt,
+        repositoryOf(env),
+      ),
     );
   }
   // 番の出来事の時刻は GitHub で起きた時刻（読めなければ受けた時刻）。古い出来事で番が巻き戻らないため
@@ -384,8 +394,9 @@ export async function handleSignal(request: Request, env: Env): Promise<Response
   // 知らせの round（外から届く名前。指示文と環境変数を替えないため変えない）は、回の列 run に入れる（Issue #96）
   const insertSignal = (column: "run" | "round") =>
     env.DB.prepare(
-      `INSERT INTO session_signals (kind, session_id, hook, tool, issue, ${column}, at, received_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO session_signals
+         (kind, session_id, hook, tool, issue, ${column}, at, received_at, repository)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(
       signal.kind,
       signal.sessionId,
@@ -395,6 +406,7 @@ export async function handleSignal(request: Request, env: Env): Promise<Response
       signal.round,
       signal.at,
       receivedAt,
+      repositoryOf(env),
     );
   const turn =
     signalToTurnEvent(signal, receivedAt) ?? (await sessionTurn(env, signal, receivedAt));

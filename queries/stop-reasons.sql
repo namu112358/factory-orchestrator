@@ -20,6 +20,9 @@
 --      turn_transitions の reason は必ず値があるので、ここに出るのは「記録に残った止まり」だけで、
 --      記録に残らなかった止まり（知らせが届かなかったセッションなど）は数えられない。
 --   3. session_signals は、届いたものをすべて残す表なので、alive が多くなる。止まった理由の分母にはしない。
+WITH
+-- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/repositories.md）
+scope(pattern) AS (VALUES ('*'))
 SELECT
   'transition' AS source,
   reason,
@@ -34,7 +37,7 @@ SELECT
     ELSE '(そのほか)'
   END AS meaning
 FROM turn_transitions
-WHERE to_turn = 'human' AND from_turn <> 'human'
+WHERE to_turn = 'human' AND from_turn <> 'human' AND repository GLOB (SELECT pattern FROM scope)
 GROUP BY reason
 UNION ALL
 SELECT
@@ -55,6 +58,6 @@ FROM (
   UNION ALL SELECT 'stop'
   UNION ALL SELECT 'end'
 ) k
-LEFT JOIN session_signals s ON s.kind = k.kind
+LEFT JOIN session_signals s ON s.kind = k.kind AND s.repository GLOB (SELECT pattern FROM scope)
 GROUP BY k.kind
 ORDER BY 1 DESC, 3 DESC, 2

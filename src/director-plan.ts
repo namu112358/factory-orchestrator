@@ -20,7 +20,7 @@ import type { Observed } from "./core/observe.ts";
 import type { OwnerAnswer } from "./core/owner.ts";
 import { combineOwner } from "./core/owner.ts";
 import type { Ledger, Plan, RunEnd, RunRow, WaitReason, WaitRow } from "./core/plan.ts";
-import { gateState } from "./core/plan.ts";
+import { gateState, gateWork } from "./core/plan.ts";
 import {
   alive,
   applyPlan,
@@ -35,12 +35,14 @@ import {
   ownerOfRun,
   planOne,
   planSettings,
+  readyCleared,
   rulesRowOf,
   type PlanSettings,
   type PlanVars,
   waiting,
 } from "./core/plan-ledger.ts";
 import { ledgerOf, type DirectorRows } from "./core/plan-shadow.ts";
+import type { SlotKind } from "./core/gate.ts";
 import type { Limits } from "./core/ports.ts";
 import type { DoneOutcome } from "./core/run.ts";
 import type { RunEndKind } from "./core/runs.ts";
@@ -49,6 +51,7 @@ import { initialState } from "./core/turn.ts";
 import type { Action, IssueState, Job, StatusLabel, Turn, Work } from "./core/types.ts";
 import type { Naming } from "./core/naming.ts";
 import { readObserved, type ShadowEnv, type ShadowRead } from "./plan-shadow.ts";
+import { refineLimitOf } from "./ports.ts";
 
 /** 読めなかった見直しを、やり直す回数の上限（超えたら記録して、毎時の突き合わせに任せる） */
 export const MAX_READ_ATTEMPTS = 3;
@@ -166,6 +169,11 @@ export type PlanView = {
   /** 動いている（終わっていない）回の番号（無ければ null） */
   run: number | null;
   turn: Turn;
+  /**
+   * 関門で数える枠の種類（Issue #204）。待ち・作業中（AI の番と、Approve 待ちでない外の番）の Issue だけ。
+   * refine: リファインメントの枠・implement: 実装の枠。ほかは null
+   */
+  slot: SlotKind | null;
   nextAt: number | null;
   reviewedAt: number | null;
 };
@@ -778,7 +786,7 @@ export class PlanEngine {
     let modeAdd = head.mode_add;
     if (modeAdd !== null && observed.labels.includes(modeAdd)) modeAdd = null;
     const p = liftRuns(
-      planOne(ledger, observed, now, others, waitingSince, owners, this.host.limits(), {
+      planOne(ledger, observed, now, others, waitingSince, owners, this.limits(), {
         adding: modeAdd === null ? [] : [modeAdd],
       }),
       Math.max(head.run_floor, 0),
@@ -920,8 +928,15 @@ export class PlanEngine {
     // 次に見直す時刻（期限）。起動を頼んだら、起動を待つ上限で見直す（起動できたら、取るまでの期限に早める）
     if (p.nextAt !== null) this.signal(issue, "deadline", true, now, p.nextAt);
     if (fire) this.signal(issue, "deadline", true, now, now + MAX_FIRE_WAIT_MS);
-    // 枠が空いたら、待ちの Issue を見直す（関門を回す）
-    if (occupies(head.turn, head.passed === 1) && !occupies(turn, passed)) {
+    // 枠が空いたら、待ちの Issue を見直す（関門を回す）。作業中のまま枠の種類が替わった（リファインメントが refined で終わり、
+    // 同じ見直しで実装を起動した）ときも、リファインメントの枠が空くので見直す（Issue #204）
+    const wasOccupying = occupies(head.turn, head.passed === 1);
+    const isOccupying = occupies(turn, passed);
+    const refineSlot = (x: { phase: string | null; job: Job | null }) => gateWork(x) === "refine";
+    if (
+      wasOccupying &&
+      (!isOccupying || refineSlot(head) !== refineSlot({ phase: p.phase, job: fire?.job ?? p.job }))
+    ) {
       const waitingIssues = this.sql
         .exec<{ issue: number }>(
           "SELECT issue FROM plan_issues WHERE turn = 'waiting' AND issue != ? ORDER BY waiting_since, issue",
@@ -951,14 +966,26 @@ export class PlanEngine {
     return row.written_seq < seq && (row.gave_up_seq ?? 0) < seq;
   }
 
-  /** 関門の入力: ほかの Issue の番（前の見直しの控え）と、持ち主 */
+  /** 関門の枠の設定。リファインメントと実装の枠を分けて数える（Issue #204） */
+  private limits(): Limits {
+    return { ...this.host.limits(), refinePerOwner: refineLimitOf(this.host.env()) };
+  }
+
+  /** 関門の入力: ほかの Issue の番と枠の種類（前の見直しの控え）と、持ち主 */
   private gateInputs(issue: number): {
     others: IssueState[];
     owners: Map<number, string | null>;
   } {
     const rows = this.sql
-      .exec<{ issue: number; turn: Turn; waiting_since: number | null; passed: number }>(
-        "SELECT issue, turn, waiting_since, passed FROM plan_issues WHERE turn != 'done' AND issue != ?",
+      .exec<{
+        issue: number;
+        turn: Turn;
+        waiting_since: number | null;
+        passed: number;
+        phase: string | null;
+        job: Job | null;
+      }>(
+        "SELECT issue, turn, waiting_since, passed, phase, job FROM plan_issues WHERE turn != 'done' AND issue != ?",
         issue,
       )
       .toArray();
@@ -966,6 +993,7 @@ export class PlanEngine {
       ...initialState(r.issue),
       turn: r.turn,
       waitingSince: r.waiting_since,
+      work: gateWork(r),
       passed: r.passed === 1,
     }));
     const owners = new Map<number, string | null>(
@@ -1174,7 +1202,9 @@ export class PlanEngine {
       }
       return w;
     });
-    this.save({ ...ledger, waits });
+    // マージの後に status:ready を外し終えたら、ここで仕事のまとまりを閉じる（後で人が付け直したものは、新しい合図。Issue #155）
+    const phase = this.issueRow(sync.issue)?.phase ?? null;
+    this.save(readyCleared({ ...ledger, waits }, sync.remove, phase, now));
     if (sync.add.includes(LABELS.auto)) {
       this.sql.exec(
         "UPDATE plan_issues SET mode_add = NULL WHERE issue = ? AND mode_add = ?",
@@ -1255,6 +1285,12 @@ export class PlanEngine {
         job: r.job,
         run: active,
         turn: r.turn,
+        slot:
+          r.turn === "waiting" || occupies(r.turn, r.passed === 1)
+            ? gateWork(r) === "refine"
+              ? "refine"
+              : "implement"
+            : null,
         nextAt: r.next_at,
         reviewedAt: r.reviewed_at,
       };

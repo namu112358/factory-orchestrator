@@ -23,6 +23,7 @@
 --   4. no-permission は、author_association で数えなかった書き手のうち、GitHub に聞いても書き込みの権限が無かった・
 --      聞けなかった人のもの（聞いて権限があった人のレビューは数えるので、ここには入らない。0020 より前の行は聞いていない）。
 SELECT
+  repository,
   ignored AS reason,
   COUNT(*) AS events,
   SUM(CASE WHEN permission_check = 'unverified' THEN 1 ELSE 0 END) AS unverified,
@@ -32,5 +33,5 @@ SELECT
   MAX(received_at) AS last_at
 FROM github_events
 WHERE ignored IS NOT NULL
-GROUP BY ignored
-ORDER BY ignored
+GROUP BY repository, ignored
+ORDER BY repository, ignored

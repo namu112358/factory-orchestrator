@@ -64,7 +64,7 @@ export async function handleClaim(request: Request, env: Env): Promise<Response>
  * 本文は `{ "issue": 7, "run": 2, "outcome": "pr-created" | "refined" | "refined-interactive" | "fixed" | "blocked" | "failed" }`。
  * 任意で `"prereview": { "rounds": 2, "rejections": 1, "result": "passed" | "skipped" | "gave-up", "blocking": 3 }`
  * （push の前のレビューの結果。Issue #68）。形の合う項目だけを D1 に残し、合わない値は捨てて `/done` そのものは受ける。
- * 合言葉が合わなければ 401、回が古い・前に違う終わり方を受けた・終わり方が回の仕事に合わない（例: 整えの回の pr-created）ときは 409。
+ * 合言葉が合わなければ 401、回が古い・前に違う終わり方を受けた・終わり方が回の仕事に合わない（例: リファインメントの回の pr-created）ときは 409。
  * 同じ `/done` を 2 回受けても、答えは同じ。
  */
 export async function handleDone(request: Request, env: Env): Promise<Response> {

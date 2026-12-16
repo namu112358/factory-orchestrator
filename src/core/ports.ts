@@ -381,11 +381,16 @@ export function fireRetryDelay(
 }
 
 /**
- * 枠の設定。perOwner: 人ごとの作業中（AI の番と、Approve 待ちでない外の番）の上限・total: 全体の作業中の上限（null は上限無し）
+ * 枠の設定。perOwner: 人ごとの作業中（AI の番と、Approve 待ちでない外の番）の上限・total: 全体の作業中の上限（null は上限無し）・
+ * refinePerOwner: 人ごとのリファインメントの枠の上限（Issue #204）。あれば、perOwner は実装の枠（実装・直し・見直しと、
+ * レビューと CI を待つ PR）の上限になり、2 つの種類を分けて数える。無ければ 1 つの枠（前の決まりの数え方）
  */
-export type Limits = { perOwner: number; total: number | null };
+export type Limits = { perOwner: number; total: number | null; refinePerOwner?: number };
 
 export const DEFAULT_LIMITS: Limits = { perOwner: WIP_LIMIT, total: null };
+
+/** リファインメントの枠の人ごとの上限の既定（WIP_LIMIT_REFINE_PER_OWNER。Issue #204） */
+export const DEFAULT_REFINE_LIMIT = 3;
 
 /** 枠の設定の環境変数（どれも秘密でない。空・無しなら既定） */
 export type LimitVars = { WIP_LIMIT_PER_OWNER?: string; WIP_LIMIT_TOTAL?: string };
@@ -410,4 +415,12 @@ export function parseLimits(vars: LimitVars): { limits: Limits; problems: string
     },
     problems,
   };
+}
+
+/** リファインメントの枠の設定を読む（1 から 9999 の整数だけ。合わない値は既定にし、problems に理由を残す） */
+export function parseRefineLimit(raw: string | undefined): { limit: number; problems: string[] } {
+  const v = count(raw);
+  if (v === null)
+    return { limit: DEFAULT_REFINE_LIMIT, problems: ["WIP_LIMIT_REFINE_PER_OWNER が合いません"] };
+  return { limit: v ?? DEFAULT_REFINE_LIMIT, problems: [] };
 }

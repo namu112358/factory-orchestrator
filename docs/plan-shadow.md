@@ -40,7 +40,7 @@ GitHub の時刻（チェックの `completed_at` など）と係の時計は比
 
 ### 状態の名前とラベル・ステータス
 
-係が書くラベルは、`status:in-progress` と `needs:*` だけです。人の入力（`status:ready`・`refine`・`implement:auto`・`implement:interactive`）は読むだけにします。例外は、`refine` をリファインメントを始めたときに外す（頼みを受け取った印）ことと、Issue が閉じたら `status:ready` と `refine` を外す（仕事のまとまりの終わり）ことと、係の回が作った PR がマージされて Issue が開いたままなら `status:ready` を外す（仕事のまとまりの終わり。Issue #147）ことです。合図は今の姿のラベルだけで読みます。
+係が書くラベルは、`status:in-progress` と `needs:*` だけです。人の入力（`status:ready`・`refine`・`implement:auto`・`implement:interactive`）は読むだけにします。例外は、`refine` をリファインメントを始めたときに外す（頼みを受け取った印）ことと、Issue が閉じたら `status:ready`・`refine`・`implement:auto`・`implement:interactive` を外す（仕事のまとまりの終わり。Issue #155）ことと、係の回が作った PR がマージされて Issue が開いたままなら `status:ready` を外す（仕事のまとまりの終わり。Issue #147）ことです。合図は今の姿のラベルだけで読みます。
 
 | 状態の名前（`Phase`）                | 番のラベル（`labelOf`）                            | ステータス（`statusOf`） |
 | ------------------------------------ | -------------------------------------------------- | ------------------------ |
@@ -54,11 +54,11 @@ GitHub の時刻（チェックの `completed_at` など）と係の時計は比
 | 直し中 `fixing`                      | `status:in-progress`                               | In progress              |
 | 人待ち `human-wait`                  | 理由のラベル（人が止めた・足りないものは、下の注） | 書かない                 |
 | 人が進めている `human-driven`        | 下の注                                             | 書かない                 |
-| 終わり `done`                        | 係のラベルと `status:ready`・`refine` を外す       | 書かない                 |
+| 終わり `done`                        | 係のラベルと人の入力のラベルを外す                 | 書かない                 |
 
 注（Issue #147）: 理由のラベルを書かない人待ち（人が止めた・足りないもの）と人が進めているは、台帳にこの仕事のまとまりの回があれば、係が作業中に書いた `status:in-progress` だけを外します（人が付けた `needs:*` や合図には触らない）。台帳にこのまとまりの回が無ければ（人が自分で進めている）、何も書きません（人が自分で付けた `status:in-progress` に触らない）。外すのは今の姿との差分なので、外れた後の見直しでは、もう書きません。
 
-係の回が作った PR がマージされ、Issue が開いたまま（PR の本文が `Refs` など）のときは、人が進めているとして起動せず、`status:in-progress` と `status:ready` を外して、仕事のまとまりを終えます。Issue は閉じません。`implement:auto` は人の入力なので残します。台帳のまとまりを閉じる（`close`）のは、`status:ready` が今の姿から外れたのを見た後の見直しです（外れる前に閉じると、残った `status:ready` と `implement:auto` を、新しいまとまりの着手の合図と読んでしまう）。閉じた後に人が着手の合図を付け直したら、新しいまとまりとして始めます。
+係の回が作った PR がマージされ、Issue が開いたまま（PR の本文が `Refs` など）のときは、人が進めているとして起動せず、`status:in-progress` と `status:ready` を外して、仕事のまとまりを終えます。Issue は閉じません。`implement:auto` は人の入力なので残します。台帳のまとまりを閉じる（`close`）のは、係が `status:ready` を外し終えたとき（ラベルの写しを書き終えたとき。Issue #155）か、`status:ready` が今の姿から外れたのを見た見直しです（外れる前に閉じると、残った `status:ready` と `implement:auto` を、新しいまとまりの着手の合図と読んでしまう）。外し終えた後に人が着手の合図を付け直したら、もう一度外さず、新しいまとまりとして始めます。
 
 足りないもの（理由 `missing`）の知らせには、今の姿にあるラベルと、係がその見直しで書き足すラベル（`/done` の `refined` の後の `implement:auto`。`plan` の設定 `adding`）を入れません。
 

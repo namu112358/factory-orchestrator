@@ -22,32 +22,36 @@
 --      実際に 2 つめのセッションが /claim した跡は turned_away で見る。
 --   3. 仕事（job）は分けない。出し直し（implement）も起こし直し（rereview）も同じ数え方。
 --   4. 指揮は id で重複を捨てて書くので、D1 に書き直しただけでは増えない。
-WITH claims AS (
-  SELECT issue, run, SUM(claimed) AS won, SUM(1 - claimed) AS lost
+WITH
+-- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/repositories.md）
+scope(pattern) AS (VALUES ('*')),
+claims AS (
+  SELECT repository, issue, run, SUM(claimed) AS won, SUM(1 - claimed) AS lost
   FROM routine_claims
-  GROUP BY issue, run
+  WHERE repository GLOB (SELECT pattern FROM scope)
+  GROUP BY repository, issue, run
 ),
 dup AS (
-  SELECT issue, run, won FROM claims WHERE won >= 2
+  SELECT repository, issue, run, won FROM claims WHERE won >= 2
 ),
 fired AS (
-  SELECT issue, run, job
+  SELECT repository, issue, run, job
   FROM routine_fire_attempts
-  WHERE result = 'fired' OR result IS NULL
-  GROUP BY issue, run, job
+  WHERE (result = 'fired' OR result IS NULL) AND repository GLOB (SELECT pattern FROM scope)
+  GROUP BY repository, issue, run, job
   HAVING COUNT(*) >= 2
 ),
 requested AS (
-  SELECT issue, run
+  SELECT repository, issue, run
   FROM director_actions
-  WHERE type = 'fire'
-  GROUP BY issue, run
+  WHERE type = 'fire' AND repository GLOB (SELECT pattern FROM scope)
+  GROUP BY repository, issue, run
   HAVING COUNT(*) >= 2
 )
 SELECT
   (SELECT COUNT(*) FROM dup) AS double_runs,
   (SELECT COALESCE(SUM(won - 1), 0) FROM dup) AS extra_claims,
-  (SELECT COUNT(DISTINCT issue) FROM dup) AS issues,
+  (SELECT COUNT(*) FROM (SELECT DISTINCT repository, issue FROM dup)) AS issues,
   (SELECT COALESCE(SUM(lost), 0) FROM claims WHERE won >= 1) AS turned_away,
   (SELECT COUNT(*) FROM fired) AS double_fired,
   (SELECT COUNT(*) FROM requested) AS double_requests
