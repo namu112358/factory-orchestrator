@@ -86,7 +86,14 @@ export type PlanReviewRecord = {
   statusCategory: string | null;
   wantCategory: string | null;
   statusDiffers: number | null;
+  /** GitHub を読み始めてから読み終えるまで（ミリ秒。読めなかったときも測る） */
+  readMs: number;
+  /** GitHub を読み始めてから、この記録を作るまで（ミリ秒。D1 への書き込みは入らない） */
+  totalMs: number;
 };
+
+/** 見直しの時間を測るための値（review() の初めの時刻と、読むのにかかった時間） */
+type ReviewTiming = { started: number; readMs: number };
 
 /** 回の終わり（D1 の runs の end_kind に書く） */
 export type RunEndRecord = {
@@ -582,6 +589,7 @@ export class PlanEngine {
   /** 1 つの Issue を見直す: 読む → 決める → 台帳と差分を書く */
   async review(issue: number, cause: string, attempts = 0, urgent = true): Promise<void> {
     const env = this.host.env() as unknown as ReadEnv;
+    const started = this.host.now();
     let read: ObservedRead;
     try {
       read = await readObserved(
@@ -598,6 +606,7 @@ export class PlanEngine {
       read = { outcome: "failed", detail: String(error), calls: 0, observed: null };
     }
     const now = this.host.now();
+    const timing = { started, readMs: now - started };
     this.host.transaction(() => {
       this.countReads(now, read.calls);
       // 見直しの待ちを消す（見直しの間に合図が届いた行は残す）
@@ -619,10 +628,10 @@ export class PlanEngine {
             cause,
           );
         }
-        this.host.enqueue(this.reviewRecord(issue, cause, read, null, null, now));
+        this.host.enqueue(this.reviewRecord(issue, cause, read, null, null, now, timing));
         return;
       }
-      this.decide(issue, read.observed, cause, read, now);
+      this.decide(issue, read.observed, cause, read, now, timing);
     });
   }
 
@@ -633,6 +642,7 @@ export class PlanEngine {
     cause: string,
     read: ObservedRead,
     now: number,
+    timing: ReviewTiming,
   ): void {
     const head = this.ensure(issue);
     const ledger = this.load(issue);
@@ -803,7 +813,9 @@ export class PlanEngine {
         .toArray();
       for (const w of waitingIssues) this.signal(w.issue, "gate", true, now);
     }
-    this.host.enqueue(this.reviewRecord(issue, cause, read, p, { turn, passed, next }, now));
+    this.host.enqueue(
+      this.reviewRecord(issue, cause, read, p, { turn, passed, next }, now, timing),
+    );
   }
 
   /**
@@ -871,6 +883,7 @@ export class PlanEngine {
     p: Plan | null,
     gate: { turn: Turn; passed: boolean; next: Ledger } | null,
     now: number,
+    timing: ReviewTiming,
   ): PlanReviewRecord {
     const statusAct = p?.actions.find((a) => a.type === "status");
     return {
@@ -895,6 +908,8 @@ export class PlanEngine {
           ? statusAct.category
           : (read.observed?.status?.category ?? null),
       statusDiffers: p === null ? null : statusAct ? 1 : 0,
+      readMs: timing.readMs,
+      totalMs: this.host.now() - timing.started,
     };
   }
 
