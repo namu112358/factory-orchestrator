@@ -3,14 +3,14 @@ export type Turn = "ai" | "outside" | "human" | "waiting" | "done";
 
 /**
  * AI の番で Routine に頼む仕事（台帳に持つ「次に起動する仕事」）。
- * refine: Issue の本文を着手できる形に整える（ラベル refine で始まる）・implement: 実装する（今までの流れ）・
+ * refine: Issue の本文を着手できる形にする（リファインメント）（ラベル refine で始まる）・implement: 実装する（今までの流れ）・
  * fix: PR の指摘と落ちた検査を直す（外の番で Pullfrog の合否か CI が失敗したとき）。
  * 前からある台帳の行は、implement として読む。
  */
 export type Work = "refine" | "implement" | "fix";
 
 /**
- * Routine に頼む仕事。implement: 実装（出し直しも同じ）・refine: Issue を整える（出し直しも同じ）・
+ * Routine に頼む仕事。implement: 実装（出し直しも同じ）・refine: Issue のリファインメント（出し直しも同じ）・
  * fix: 指摘と落ちた検査の直し（出し直しも同じ）・rereview: レビューの起こし直し（外の番の期限切れ）。仕事を足すときは、ここと docs/jobs/ に手順のファイルを足す
  */
 export type Job = Work | "rereview";

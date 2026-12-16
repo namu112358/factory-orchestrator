@@ -10,7 +10,7 @@
 
 Issue ごとに、だれの Routine に頼むかを決めます。上から順に、分かったものを使います。
 
-1. 着手の札（`implement:auto`。整えなら `refine`。旧ラベル `refine:auto` も `refine` として読む）を最後に付けた人。札を付けて Issue を開いたときは、開いた人。
+1. 着手の札（`implement:auto`。リファインメントなら `refine`。旧ラベル `refine:auto` も `refine` として読む）を最後に付けた人。札を付けて Issue を開いたときは、開いた人。
 2. Issue の担当者（1 人め）。
 3. Issue を作った人。
 
