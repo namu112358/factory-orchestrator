@@ -293,6 +293,26 @@ export function readChangesRequested(
 }
 
 /**
+ * `GET /repos/{owner}/{repo}/pulls/{n}/reviews` の答えから、書き込みの権限を聞く人（小文字のログイン名。重ねない）を集める（Issue #216）。
+ * 頭の commit に対する「変更を求める」・Approve のうち、author_association が REVIEW_WRITERS でなく、Pullfrog でもない人。
+ * 聞いて権限があると分かった人を Reads.writers で渡すと、readChangesRequested が数える
+ */
+export function reviewersToAsk(json: unknown, headSha: string): string[] {
+  const logins = new Set<string>();
+  for (const row of list(json)) {
+    const r = obj(row);
+    const login = str(obj(r?.["user"])?.["login"]);
+    const state = str(r?.["state"]);
+    if (r === null || login === null || login === "" || r["commit_id"] !== headSha) continue;
+    if (state !== "CHANGES_REQUESTED" && state !== "APPROVED") continue;
+    if (login === PULLFROG_REVIEWER || REVIEW_WRITERS.includes(String(r["author_association"])))
+      continue;
+    logins.add(login.toLowerCase());
+  }
+  return [...logins];
+}
+
+/**
  * `GET /repos/{owner}/{repo}/pulls/{n}` の答えから、土台と衝突しているかを読む（Issue #237）。`mergeable` が false か
  * `mergeable_state` が dirty なら衝突。GitHub が計算中（`mergeable` が null・`mergeable_state` が unknown）・答えの頭の commit が
  * 一覧で読んだ頭と違う（読む間に送られた）・形が合わないときは、衝突していないものとする（次の見直しで読み直す）
