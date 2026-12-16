@@ -62,6 +62,16 @@ function byWaitingOrder(a: IssueState, b: IssueState): number {
   return at === bt ? a.issue - b.issue : at - bt;
 }
 
+/**
+ * 関門が待ちの Issue を見る順（Issue #253）。直しの待ち（work が fix。レビューの起こし直しも plan の gateWork が fix にする）を先、
+ * ほかの待ち（実装・リファインメント）を後にし、同じ組の中は待ち始めた順（同じなら番号の小さい順）
+ */
+function byStartOrder(a: IssueState, b: IssueState): number {
+  const af = a.work === "fix" ? 0 : 1;
+  const bf = b.work === "fix" ? 0 : 1;
+  return af === bf ? byWaitingOrder(a, b) : af - bf;
+}
+
 /** 種類を分けるとき、持ち主の鍵に種類を付ける（分けないときは持ち主の鍵のまま） */
 const slotKey = (owner: string, kind: SlotKind, limits: Limits): string =>
   limits.refinePerOwner === undefined ? owner : `${kind}:${owner}`;
@@ -85,8 +95,9 @@ function busy(states: readonly IssueState[], owners: Owners, limits: Limits) {
 }
 
 /**
- * 着手させる Issue の番号。待ちの番の Issue を、待ち始めた順（同じなら番号の小さい順）に見て、その持ち主に空きがあり、
- * 全体の上限にも達していなければ選ぶ（1 人の枠が埋まっても、ほかの人の Issue は選ぶ）。
+ * 着手させる Issue の番号。待ちの番の Issue を、直しの待ち（直し・レビューの起こし直し）を先、ほかの待ちを後にし、同じ組の中は
+ * 待ち始めた順（同じなら番号の小さい順）に見て（Issue #253）、その持ち主に空きがあり、全体の上限にも達していなければ選ぶ
+ * （1 人の枠が埋まっても、ほかの人の Issue は選ぶ）。直しの待ちが先に枠を取るだけで、枠の数え方は変えない。
  * limits.refinePerOwner があれば、リファインメントと実装の枠を分けて数える（Issue #204。実装の枠が埋まっていても、
  * リファインメントの枠が空いていればリファインメントの待ちを選ぶ。逆も同じ。待ちの順は種類の中で保つ）
  */
@@ -98,7 +109,7 @@ export function selectToStart(
   const counted = busy(states, owners, limits);
   let total = counted.total;
   const chosen: number[] = [];
-  for (const state of states.filter((s) => s.turn === "waiting").toSorted(byWaitingOrder)) {
+  for (const state of states.filter((s) => s.turn === "waiting").toSorted(byStartOrder)) {
     if (limits.total !== null && total >= limits.total) break;
     const kind = slotKindOf(state);
     const key = slotKey(ownerKey(owners, state.issue), kind, limits);
