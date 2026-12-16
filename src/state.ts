@@ -14,6 +14,9 @@ import { rejectJson } from "./rejection.ts";
  * 書き終える見込み（Issue #249・#284。D1 に書けない間は failing が true になり、pending が溜まる）。
  * ports: 起動の上限（429）で今待っている口の名前（D1 の routine_fire_attempts.port と同じ）と、待つ終わりの時刻
  * （Issue #201。過ぎた口は出さない。口の URL・起動の ID・トークンは出さない）。
+ * accountRests: 使用量の上限で休んだとみなしたアカウント（Issue #308）。owner: 口の持ち主（既定の口は null）・account: 設定で付けた
+ * アカウントの名前・until: 休みが解ける見込みの時刻・resting: まだ休みの中か（false は、終わりを過ぎて試しているところ）。
+ * 口の値の URL・トークンは出さない。fireLimits が無ければ ports と一緒に抜く（前の版の指揮で、fireLimits が返さなければ空の配列）。
  * plan の各行の fireWait: 上限で起動を待っている間だけ、受け直す時刻（until）と待たせた口（port。決まらなければ null）。
  * 起動中の借り・待っていないときは null（Issue #201）。読むだけで、指揮には書き込まない。
  * sqlUsage: 指揮の SQLite の今日（UTC）の読み・書きの行・上限・上限に対する割合・しきい値（Issue #285。docs/director.md）。
@@ -56,7 +59,9 @@ export async function handleState(request: Request, env: Env): Promise<Response>
             fireWait: row.run === null ? null : (waits.get(`${row.issue}/${row.run}`) ?? null),
           })),
         }),
-    ...(limits === undefined ? {} : { ports: limits.ports }),
+    ...(limits === undefined
+      ? {}
+      : { ports: limits.ports, accountRests: limits.accountRests ?? [] }),
     ...(firePorts === undefined ? {} : { firePorts }),
     ...(d1 === undefined ? {} : { d1 }),
     ...(sqlUsage === undefined ? {} : { sqlUsage }),

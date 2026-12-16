@@ -171,6 +171,11 @@ export type PlanHost = {
   /** その Issue で前に使った回の番号のいちばん大きいもの（台帳を作るとき、起動する回をこれより上にする） */
   runFloor(issue: number): number;
   enterHuman(issue: number, why: HumanReason | null, now: number): void;
+  /**
+   * 回が、取る知らせの来ないまま期限切れで終わった（Issue #308。起動した口のアカウントを休ませるかを決める。
+   * 無ければ何もしない）
+   */
+  unclaimedExpired?(issue: number, run: number, now: number): void;
   githubFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
   /** レビューの書き手の書き込みの権限（Issue #216。覚え → 無ければ GitHub に聞く。asked は GitHub に聞いたか） */
   isWriter(login: string): Promise<WriterAnswer>;
@@ -790,6 +795,13 @@ export class PlanEngine {
           if (head.status_key !== statusKey) send({ type: "status", issue, name: a.name });
           break;
         case "end-run":
+          // 取る知らせの来ない期限切れ（起動はできた回）は、起動した口のアカウントの休みの材料（Issue #308）
+          if (a.end === "expired") {
+            const r = ledger.runs.find((x) => x.run === a.run);
+            if (r !== undefined && r.firedAt !== null && r.claimedAt === null) {
+              this.host.unclaimedExpired?.(issue, a.run, now);
+            }
+          }
           this.host.enqueue({
             kind: "run-end",
             issue,
