@@ -1,3 +1,4 @@
+import { isMissingMethodError } from "./core/retry.ts";
 import { DIRECTOR_NAME } from "./director.ts";
 import { checkKey } from "./ingest.ts";
 import { rejectJson } from "./rejection.ts";
@@ -17,6 +18,9 @@ import { rejectJson } from "./rejection.ts";
  * 起動中の借り・待っていないときは null（Issue #201）。読むだけで、指揮には書き込まない。
  * sqlUsage: 指揮の SQLite の今日（UTC）の読み・書きの行・上限・上限に対する割合・しきい値（Issue #285。docs/director.md）。
  * 読んだこと自体も、指揮の今日の数えに入る（合図の終わりに sql_usage の 1 行を書く）。
+ * unavailable: 配り直しの直後で、指揮が前の版のまま動き、呼んだ関数が無かった（Issue #272）項目の名前。その項目は答えから抜く
+ * （fireLimits が無ければ ports を抜き、plan の各行の fireWait は null）。抜いていなければ空の配列。
+ * 「関数が無い」以外の誤りは、そのまま落とす（500）。
  */
 export async function handleState(request: Request, env: Env): Promise<Response> {
   const auth = request.headers.get("authorization");
@@ -24,17 +28,38 @@ export async function handleState(request: Request, env: Env): Promise<Response>
   const keyFailure = await checkKey(env.STATE_READ_KEY, given);
   if (keyFailure) return rejectJson("認められません", 401, keyFailure);
   const director = env.DIRECTOR.getByName(DIRECTOR_NAME);
-  const plan = await director.planSnapshot();
-  const limits = await director.fireLimits();
-  const waits = new Map(limits.waits.map((w) => [`${w.issue}/${w.run}`, w.wait]));
+  const unavailable: string[] = [];
+  /** 指揮の関数を 1 つ呼ぶ。「関数が無い」で落ちたら、名前を unavailable に入れて undefined を返す */
+  const read = async <T>(name: string, call: () => Promise<T>): Promise<T | undefined> => {
+    try {
+      return await call();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!isMissingMethodError(message)) throw error;
+      console.warn("指揮に関数が無いので、項目を抜きます", name);
+      unavailable.push(name);
+      return undefined;
+    }
+  };
+  const plan = await read("plan", () => director.planSnapshot());
+  const limits = await read("ports", () => director.fireLimits());
+  const firePorts = await read("firePorts", () => director.firePorts());
+  const d1 = await read("d1", () => director.d1Status());
+  const sqlUsage = await read("sqlUsage", () => director.sqlUsage());
+  const waits = new Map((limits?.waits ?? []).map((w) => [`${w.issue}/${w.run}`, w.wait]));
   return Response.json({
-    plan: plan.map((row) => ({
-      ...row,
-      fireWait: row.run === null ? null : (waits.get(`${row.issue}/${row.run}`) ?? null),
-    })),
-    ports: limits.ports,
-    firePorts: await director.firePorts(),
-    d1: await director.d1Status(),
-    sqlUsage: await director.sqlUsage(),
+    ...(plan === undefined
+      ? {}
+      : {
+          plan: plan.map((row) => ({
+            ...row,
+            fireWait: row.run === null ? null : (waits.get(`${row.issue}/${row.run}`) ?? null),
+          })),
+        }),
+    ...(limits === undefined ? {} : { ports: limits.ports }),
+    ...(firePorts === undefined ? {} : { firePorts }),
+    ...(d1 === undefined ? {} : { d1 }),
+    ...(sqlUsage === undefined ? {} : { sqlUsage }),
+    unavailable,
   });
 }

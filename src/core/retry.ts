@@ -26,3 +26,17 @@ export function isPermanentD1Error(message: string): boolean {
     message,
   );
 }
+
+/**
+ * 配り直しの直後、Worker が新しい版で指揮（Durable Object）が前の版のまま動き、指揮に無い関数を呼んで落ちた誤りか
+ * （Issue #272。「The RPC receiver does not implement the method」。大文字小文字は問わない）
+ */
+export function isMissingMethodError(message: string): boolean {
+  return /does not implement the method/i.test(message);
+}
+
+/** 受け口が指揮へ渡すとき、「関数が無い」で落ちたらやり直す回数（最初の 1 回を除く。Issue #272） */
+export const MISSING_METHOD_RETRIES = 3;
+
+/** 「関数が無い」で落ちた後、やり直すまで待つ時間（ミリ秒。合わせて MISSING_METHOD_RETRIES 回で 10 秒を超えない。Issue #272） */
+export const MISSING_METHOD_RETRY_WAIT_MS = 2_000;
