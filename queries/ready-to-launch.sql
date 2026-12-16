@@ -31,7 +31,7 @@ WITH readies AS (
     LEAD(received_at) OVER (PARTITION BY issue ORDER BY received_at, rowid) AS next_ready_at
   FROM github_events
   WHERE event = 'issues' AND action = 'labeled' AND label = 'status:ready'
-    -- 指揮が写した status:ready（整え終えたとき）は、人の合図ではないので数えない
+    -- 指揮が写した status:ready（リファインメントを終えたとき）は、人の合図ではないので数えない
     -- （ignored は 0015_actor.sql、own は 0011_fix_job.sql で足した列）
     AND COALESCE(ignored, '') <> 'echo'
     AND COALESCE(own, 0) = 0

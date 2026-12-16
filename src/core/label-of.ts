@@ -72,8 +72,8 @@ export const LABEL_SINK: Sink = {
 /**
  * 係が書く番のラベル（係の出力）。status:in-progress と needs:*（旧ラベルも含む）だけ。
  * 人の入力（status:ready・refine・implement:auto・implement:interactive）は、係は読むだけにする。例外は 2 つ:
- * refine は、リファインメントを始めたら係が外す（頼みを受け取った印）。status:ready と refine は、Issue が閉じたら外す
- * （仕事のまとまりの終わり。開き直したら、人が合図を付け直すまで待つ）
+ * refine は、リファインメントを始めたら係が外す（頼みを受け取った印）。status:ready・refine・implement:auto・
+ * implement:interactive は、Issue が閉じたら外す（仕事のまとまりの終わり。開き直したら、人が合図を付け直すまで待つ。Issue #155）
  */
 export const OWN_LABELS: readonly string[] = [
   LABELS.inProgress,
@@ -141,7 +141,7 @@ export function labelOf(
     case "human-driven":
       return afterRuns();
     case "done":
-      return set(null, [LABELS.ready, LABELS.refine]);
+      return set(null, [LABELS.ready, LABELS.refine, LABELS.auto, LABELS.interactive]);
   }
 }
 
