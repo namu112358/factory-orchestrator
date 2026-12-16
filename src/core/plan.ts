@@ -166,6 +166,13 @@ const passed = (pull: ObservedPull | null): boolean =>
 const headChanged = (row: { sha: string | null }, pull: ObservedPull | null): boolean =>
   row.sha !== null && pull !== null && pull.headSha !== row.sha;
 const signalled = (f: LabelFlags): boolean => f.refine || (f.ready && f.auto);
+const halted = (c: Check): boolean => c.state === "cancelled" || c.state === "action_required";
+/** 直しが要る: チェックが落ちた・変更を求めるレビューがある・土台と衝突した（衝突は、チェックが通ったか CI のチェックが無いときだけ読む。Issue #237） */
+const failed = (pull: ObservedPull): boolean =>
+  pull.ci.state === "failure" ||
+  pull.review.state === "failure" ||
+  pull.changesRequestedAt !== null ||
+  pull.conflict;
 
 /**
  * 理由ごとの「原因が今の姿から消えたか」（係が人がラベルを外さなくても解く条件）。時刻は使わない。null は係が解かない
@@ -181,8 +188,15 @@ const UNLOCKS: Readonly<Record<WaitReason, ((row: WaitRow, now: Now) => boolean)
   "pr-closed": (_, n) => n.pull !== null,
   missing: (_, n) => signalled(n.flags),
   "pr-missing": (_, n) => n.pull !== null,
-  // 頭の commit が替わった（Mergify が列に入れ直す）・PR が開いていない・通らなくなった（Approve 待ちでなくなった）
-  reopened: (row, n) => n.pull === null || !passed(n.pull) || headChanged(row, n.pull),
+  // 頭の commit が替わった（Mergify が列に入れ直す）・PR が開いていない・直しが要る（failed）・チェックが止まった（halted）。
+  // pending では解かない: 開き直すと CI が同じ頭で走り直すので、pending で解くと、通った後に同じ頭では出し直されず、
+  // 黙って Approve 待ちで止まる
+  reopened: (row, n) =>
+    n.pull === null ||
+    headChanged(row, n.pull) ||
+    failed(n.pull) ||
+    halted(n.pull.ci) ||
+    halted(n.pull.review),
   answer: null,
   human: null,
 };
@@ -275,14 +289,6 @@ const max = (...xs: (number | null | undefined)[]): number | null => {
   const ns = xs.filter((x): x is number => typeof x === "number");
   return ns.length === 0 ? null : Math.max(...ns);
 };
-
-const halted = (c: Check): boolean => c.state === "cancelled" || c.state === "action_required";
-/** 直しが要る: チェックが落ちた・変更を求めるレビューがある・土台と衝突した（衝突は、チェックが通ったか CI のチェックが無いときだけ読む。Issue #237） */
-const failed = (pull: ObservedPull): boolean =>
-  pull.ci.state === "failure" ||
-  pull.review.state === "failure" ||
-  pull.changesRequestedAt !== null ||
-  pull.conflict;
 
 /** 回の期限（起動を待つ上限・取るまで・生存）と、過ぎたときの終わり方 */
 function runDeadline(run: RunRow): { at: number; end: "expired" | "fire-failed" } {

@@ -2,7 +2,7 @@
  * 閉じて開き直した係の PR（Issue #225）。
  * - 人が閉じて開き直した PR は、新しい commit が積まれるまで Mergify の列に戻らない。チェックが通っていて、開き直した後に
  *   頭の commit が替わっていなければ、Approve 待ちにせず人待ち（reopened・needs:help）にする
- * - 頭が替わる・PR が閉じる・チェックが通らなくなると係が解く。人が needs:help を外しても解け、同じ頭では出し直さない
+ * - 頭が替わる・PR が閉じる・直しが要る・チェックが止まると係が解く（同じ頭で CI が走り直す pending では解かない）。人が needs:help を外しても解け、同じ頭では出し直さない
  * - 開き直した PR は関門に通さない（枠を 1 つ超えたままにする。超えている間は新しく起動しない）
  */
 import assert from "node:assert/strict";
@@ -28,6 +28,8 @@ const ISSUE = 7;
 const WORKING = [LABELS.ready, LABELS.auto, LABELS.inProgress];
 const PASS = { state: "success", completedAt: T0 + HOUR } as const;
 const PENDING = { state: "pending", completedAt: null } as const;
+const FAIL = { state: "failure", completedAt: T0 + HOUR } as const;
+const CANCELLED = { state: "cancelled", completedAt: T0 + HOUR } as const;
 /** 係が頭の commit a1 を最初に見た時刻 */
 const SEEN = T0 + 30 * MIN;
 const REOPENED = T0 + 2 * HOUR;
@@ -188,14 +190,39 @@ describe("人待ち reopened の解け方", () => {
     assert.equal(p.wait, "pr-closed");
   });
 
-  it("チェックが通らなくなると係が解く", () => {
+  it("直しが要るようになると係が解く（チェックが落ちた）", () => {
     const p = plan(
+      ledger([reopenedWait()]),
+      { ...holding, pull: pull({ reopenedAt: REOPENED, ci: FAIL }) },
+      NOW + HOUR,
+    );
+    assert.ok(types(p).includes("unwait"));
+    assert.equal(p.phase, "fix-wait");
+  });
+
+  it("チェックが止まると係が解く（cancelled）", () => {
+    const p = plan(
+      ledger([reopenedWait()]),
+      { ...holding, pull: pull({ reopenedAt: REOPENED, ci: CANCELLED }) },
+      NOW + HOUR,
+    );
+    assert.ok(types(p).includes("unwait"));
+    assert.notEqual(p.wait, "reopened");
+  });
+
+  it("開き直しで同じ頭の CI が走り直しても（pending）解かず、通った後も人待ちのまま", () => {
+    const rerun = plan(
       ledger([reopenedWait()]),
       { ...holding, pull: pull({ reopenedAt: REOPENED, ci: PENDING }) },
       NOW + HOUR,
     );
-    assert.ok(types(p).includes("unwait"));
-    assert.equal(p.phase, "review-wait");
+    assert.ok(!types(rerun).includes("unwait"));
+    assert.equal(rerun.phase, "human-wait");
+    assert.equal(rerun.wait, "reopened");
+    const passedAgain = plan(ledger([reopenedWait()]), holding, NOW + 2 * HOUR);
+    assert.ok(!types(passedAgain).includes("unwait"));
+    assert.equal(passedAgain.phase, "human-wait");
+    assert.equal(passedAgain.wait, "reopened");
   });
 
   it("人が needs:help を外しても解け、同じ頭では出し直さない（Approve 待ち）", () => {

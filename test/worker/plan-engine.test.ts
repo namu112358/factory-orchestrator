@@ -1472,6 +1472,18 @@ describe("閉じて開き直した係の PR（Issue #225）を plan で流す", 
     await poke(f, 9801);
     await f.settle();
     expect(box.notices).toHaveLength(2);
+    // 開き直しで同じ頭の CI が走り直しても（pending）解かず、通った後も人待ちのまま（知らせも出し直さない）
+    checks(f, SHA(9801), "pending");
+    await poke(f, 9801);
+    await f.settle();
+    expect(await f.planOf(9801)).toMatchObject({ phase: "human-wait", wait: "reopened" });
+    expect(f.github.labelsOf(9801)).toContain("needs:help");
+    checks(f, SHA(9801), "success");
+    await poke(f, 9801);
+    await f.settle();
+    expect(await f.planOf(9801)).toMatchObject({ phase: "human-wait", wait: "reopened" });
+    expect(f.github.labelsOf(9801)).toContain("needs:help");
+    expect(box.notices).toHaveLength(2);
 
     // 人が土台を取り込んだ（新しい頭の commit）→ 係が解く。新しい頭で通れば Approve 待ち
     const pull = pullOf(f, 9801);
