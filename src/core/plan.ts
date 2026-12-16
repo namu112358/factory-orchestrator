@@ -85,7 +85,9 @@ export type RunRow = {
  * pr-closed: 係の PR がマージされずに閉じた・human: 人が止めた（人が needs:* を付けた）・
  * missing: 係が着手した後で、続けるのに要る合図が足りない・pr-missing: 実装の回が PR を作ったと終えたのに、外の番の期限
  * （OUTSIDE_DEADLINE_MS）を過ぎても、その PR が見えない・reopened: 人が閉じて開き直した係の PR が、チェックが通っているのに、
- * 開き直した後に頭の commit が替わっていない（Mergify は新しい commit が積まれるまでマージの列に入れ直さない。Issue #225）
+ * 開き直した後に頭の commit が替わっていない（Mergify は新しい commit が積まれるまでマージの列に入れ直さない。Issue #225）・
+ * pr-merged: 係の回が作った PR がマージされたが、Issue が開いたまま（PR の本文が Refs など。係は Issue を閉じず、知らせるだけ。
+ * Issue #310）
  */
 export const WAIT_REASONS = [
   "answer",
@@ -100,6 +102,7 @@ export const WAIT_REASONS = [
   "missing",
   "pr-missing",
   "reopened",
+  "pr-merged",
 ] as const;
 
 /** 人待ちの理由の型（WAIT_REASONS から導く。人が何をするかの手引きは docs/human-wait.md） */
@@ -151,6 +154,7 @@ const WAIT_KIND: Readonly<Record<WaitReason, WaitKind | null>> = {
   missing: null,
   "pr-missing": "help",
   reopened: "help",
+  "pr-merged": "help",
 };
 
 /** 人待ちの原因を見る今の姿 */
@@ -205,6 +209,8 @@ const UNLOCKS: Readonly<Record<WaitReason, ((row: WaitRow, now: Now) => boolean)
     failed(n.pull) ||
     halted(n.pull.ci) ||
     halted(n.pull.review),
+  // 受入条件を満たしたかは係には分からないので、係は解かない（人が Issue を閉じるか、needs:help を外すまで待つ。Issue #310）
+  "pr-merged": null,
   answer: null,
   human: null,
 };
@@ -467,6 +473,8 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
         wait: current.reason,
         nextAt: runNextAt,
         ledger: stopped,
+        // マージ済みの人待ちの間も、status:ready・status:in-progress を外したままにする（Issue #310）
+        ...(current.reason === "pr-merged" ? { stake: "merged" as const } : {}),
       });
     }
     // 理由のラベルがもう無ければ、外し終えたとして記録する（あれば、係が外し終えた時刻を後で書く）
@@ -610,7 +618,11 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
     // 起動はしない。status:ready と status:in-progress を外し、status:ready が今の姿から外れたのを見てから、台帳のまとまりを
     // 閉じる（外れる前に閉じると、残った合図を新しいまとまりの着手の合図と読んでしまう）。係が外し終えたときは、写しを書き終えた
     // ところで閉じる（plan-ledger.ts の readyCleared。外し終えた後に人が付け直した合図は、新しいまとまりとして始める。Issue #155）
+    // 先に人待ち pr-merged に入れて人に知らせる（台帳のまとまりは閉じない。stake merged で status:ready・status:in-progress を
+    // 外す）。人が needs:help を外して解いた後は、同じ回・頭では出し直さず、下の終わり方へ進む（Issue #310）
     if (pull.state === "merged") {
+      const waited = raise("pr-merged", lastMade?.run ?? null, pull.headSha);
+      if (waited) return result({ ...waited, stake: "merged" });
       return result({
         phase: "human-driven",
         stake: "merged",

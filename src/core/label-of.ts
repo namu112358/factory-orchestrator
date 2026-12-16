@@ -131,7 +131,10 @@ export function labelOf(
     case "fixing":
       return set(LABELS.inProgress);
     case "human-wait":
-      return sink.kind === "labels" && wait !== null ? set(sink.wait[wait]) : afterRuns();
+      // 係の回の PR がマージされて Issue が開いたままの人待ち（merged）は、着手の合図 status:ready も一緒に外す（Issue #310）
+      return sink.kind === "labels" && wait !== null
+        ? set(sink.wait[wait], stake === "merged" ? [LABELS.ready] : [])
+        : afterRuns();
     case "human-driven":
       return afterRuns();
     case "done":

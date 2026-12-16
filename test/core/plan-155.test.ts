@@ -82,9 +82,11 @@ describe("1. マージの後の status:ready の付け直し", () => {
   };
   const now = T0 + 3 * HOUR;
 
-  it("マージの後の見直しは status:ready を外し、まだ閉じない", () => {
+  it("マージの後の見直しは status:ready を外し、まだ閉じない（まず人待ち pr-merged。Issue #310）", () => {
     const p = plan(l, observed({ labels: [...GO, LABELS.inProgress], pull: merged() }), now);
-    assert.equal(p.phase, "human-driven");
+    assert.equal(p.phase, "human-wait");
+    assert.equal(p.wait, "pr-merged");
+    assert.deepEqual(labelWrites(p)[0]?.add, [LABELS.help]);
     assert.deepEqual(labelWrites(p)[0]?.remove.toSorted(), [LABELS.inProgress, LABELS.ready]);
     assert.ok(!p.actions.some((a) => a.type === "close"));
   });
