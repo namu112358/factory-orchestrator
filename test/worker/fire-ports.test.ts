@@ -506,3 +506,84 @@ describe("GET /state の上限（429）の待ち（Issue #201）", () => {
     expectNoSecrets(text);
   });
 });
+
+describe("GET /state のアカウントの段と口の選び方（Issue #306）", () => {
+  type StateBody = {
+    firePorts: { port: string; calls: number; remaining: number; holding: string[] }[];
+    fireAccounts: { account: string; calls: number; remaining: number; holding: string[] }[];
+    firePortOrder: string;
+  };
+
+  async function state(f: Factory): Promise<{ text: string; body: StateBody }> {
+    const response = await handleState(
+      new Request("https://worker.example/state", {
+        headers: { authorization: `Bearer ${env.STATE_READ_KEY}` },
+      }),
+      f.workerEnv(),
+    );
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    return { text, body: JSON.parse(text) as StateBody };
+  }
+
+  /** dev-a の口の並び。1 つめと 2 つめは同じアカウント（a1）・3 つめは別のアカウント（a2） */
+  const ACCOUNTS = {
+    ROUTINE_FIRE_PORTS_DEV_A: JSON.stringify([
+      { url: URL_1, token: "test-token-1", account: "a1" },
+      { url: URL_2, token: "test-token-2", account: "a1" },
+      { url: URL_3, token: "test-token-3", account: "a2" },
+    ]),
+  };
+
+  it("fireAccounts（呼んだアカウントだけ・名前の順）と firePortOrder が出る。most-room は残りの多い口で起動する", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = { ...ACCOUNTS, FIRE_PORT_ORDER: "most-room" };
+    const [p1, p2, p3] = [new FakeFire(), new FakeFire(), new FakeFire()];
+    ports(f, [URL_1, p1], [URL_2, p2], [URL_3, p3]);
+
+    const empty = await state(f);
+    expect(empty.body.fireAccounts).toEqual([]);
+    expect(empty.body.firePortOrder).toBe("most-room");
+
+    // どの口も残りが同じ: 登録の順（1 つめ）
+    await start(f, 30601, "dev-a");
+    await f.settle();
+    // 1 つめは残り 29・2 つめと 3 つめは残り 30: 同じなら登録の順で 2 つめ
+    await start(f, 30602, "dev-a");
+    await f.settle();
+    // 1 つめ・2 つめは残り 29（a1 は 2 回で残り 98）・3 つめは残り 30: 3 つめ
+    await start(f, 30603, "dev-a");
+    await f.settle();
+    expect([p1.calls.length, p2.calls.length, p3.calls.length]).toEqual([1, 1, 1]);
+
+    const { text, body } = await state(f);
+    expect(body.firePorts).toEqual([
+      { port: "login:dev-a", calls: 1, remaining: 29, holding: [] },
+      { port: "login:dev-a#2", calls: 1, remaining: 29, holding: [] },
+      { port: "login:dev-a#3", calls: 1, remaining: 29, holding: [] },
+    ]);
+    expect(body.fireAccounts).toEqual([
+      { account: "a1", calls: 2, remaining: 98, holding: [] },
+      { account: "a2", calls: 1, remaining: 99, holding: [] },
+    ]);
+    expect(Object.keys(body)).toContain("firePortOrder");
+    for (const secret of [URL_1, URL_2, URL_3, "test-token"]) {
+      expect(text, `答えに ${secret} が無い`).not.toContain(secret);
+    }
+  });
+
+  it("設定が無い・知らない値なら firePortOrder は first（登録の順に、呼べる最初の口）", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = { ...ACCOUNTS };
+    const [p1, p2] = [new FakeFire(), new FakeFire()];
+    ports(f, [URL_1, p1], [URL_2, p2]);
+    expect((await state(f)).body.firePortOrder).toBe("first");
+    await start(f, 30611, "dev-a");
+    await start(f, 30612, "dev-a");
+    await f.settle();
+    expect([p1.calls.length, p2.calls.length]).toEqual([2, 0]);
+
+    f.extraVars = { ...ACCOUNTS, FIRE_PORT_ORDER: "random" };
+    expect((await state(f)).body.firePortOrder).toBe("first");
+  });
+});

@@ -45,9 +45,11 @@ import {
   portSpent,
 } from "./core/ports.ts";
 import {
+  fireAccountViews,
   fireHoldUntil,
   firePortViews,
   orderByRoom,
+  type FireAccountView,
   type FireCalls,
   type FirePortView,
 } from "./core/fire-budget.ts";
@@ -84,7 +86,9 @@ import { fetchWriter } from "./writer.ts";
 import {
   directorUsageLimitsOf,
   fireBudgetOf,
+  firePortOrderOf,
   limitsOf,
+  portAccountsOf,
   portBookOf,
   refineLimitOf,
 } from "./ports.ts";
@@ -1559,9 +1563,21 @@ export class Director extends DurableObject<Env> {
     this.sql.exec("INSERT INTO fire_calls (port, at) VALUES (?, ?)", port, now);
   }
 
-  /** 試す口の並びを、その仕事を呼べる口が先になるよう並べ直す（残りが少ない口は後ろ。Issue #238） */
+  /**
+   * 試す口の並びを、口の選び方（FIRE_PORT_ORDER）で並べ直す（既定は、その仕事を呼べる口が先・残りが少ない口は後ろ。
+   * 残りはアカウントの残りも含める。Issue #238・#306）
+   */
   private byRoom(candidates: readonly string[], job: Job, now: number): string[] {
-    return orderByRoom(candidates, this.fireCalls(now), job, fireBudgetOf(this.env), now);
+    return orderByRoom(
+      candidates,
+      this.fireCalls(now),
+      job,
+      fireBudgetOf(this.env),
+      now,
+      portAccountsOf(this.env),
+      firePortOrderOf(this.env),
+      this.limitedPorts(now),
+    );
   }
 
   /**
@@ -1578,13 +1594,30 @@ export class Director extends DurableObject<Env> {
       fireBudgetOf(this.env),
       now,
       this.limitedPorts(now),
+      portAccountsOf(this.env),
     );
   }
 
-  /** 口ごとの、この時間の幅に呼んだ回数と、待たせている仕事（`GET /state`。Issue #238） */
+  /** 口ごとの、この時間の幅に呼んだ回数と、待たせている仕事（`GET /state`。Issue #238。待たせる判断はアカウントの残りも含める） */
   async firePorts(): Promise<FirePortView[]> {
     const now = this.now();
-    return firePortViews(this.fireCalls(now), fireBudgetOf(this.env), now);
+    return firePortViews(
+      this.fireCalls(now),
+      fireBudgetOf(this.env),
+      now,
+      portAccountsOf(this.env),
+    );
+  }
+
+  /** アカウントごとの、この時間の幅に呼んだ回数・残り・待たせている仕事（`GET /state` の fireAccounts。Issue #306） */
+  async fireAccounts(): Promise<FireAccountView[]> {
+    const now = this.now();
+    return fireAccountViews(
+      this.fireCalls(now),
+      fireBudgetOf(this.env),
+      now,
+      portAccountsOf(this.env),
+    );
   }
 
   /**

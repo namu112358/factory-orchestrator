@@ -1,5 +1,6 @@
 import { isMissingMethodError } from "./core/retry.ts";
 import { DIRECTOR_NAME } from "./director.ts";
+import { firePortOrderOf } from "./ports.ts";
 import { checkKey } from "./ingest.ts";
 import { rejectJson } from "./rejection.ts";
 
@@ -9,7 +10,11 @@ import { rejectJson } from "./rejection.ts";
  * 合わなければ 401。時刻は UNIX 時刻のミリ秒。
  * labelGaveUp: ラベルの写しの受け手が書くのをあきらめ、まだ後の写しで書き直していない写し（番号と時刻。無ければ null）。
  * GitHub のラベルが、見直しで決めたものと食い違っているかもしれない印（書き込みの結果は D1 の github_writes にもある）。
- * firePorts: 起動の口ごとの、この時間の幅に呼んだ回数・残り・待たせている仕事（Issue #238。呼んだ口だけ）。
+ * firePorts: 起動の口ごとの、この時間の幅に呼んだ回数・残り・待たせている仕事（Issue #238。呼んだ口だけ。
+ * 待たせている仕事は、アカウントの残りも含めた判断。Issue #306）。
+ * fireAccounts: アカウント（口の値の `account`）ごとの、この時間の幅に呼んだ回数・残り・待たせている仕事
+ * （Issue #306。呼んだアカウントだけ。アカウントの名前の順）。
+ * firePortOrder: 今の口の選び方（FIRE_PORT_ORDER。first・most-room。Issue #306）。
  * d1: 指揮が D1 に書けているか・送り待ちの記録の数・最後に書けた時刻と書けなかった時刻・この時間帯に書いた行と上限・
  * 書き終える見込み（Issue #249・#284。D1 に書けない間は failing が true になり、pending が溜まる）。
  * ports: 起動の上限（429）で今待っている口の名前（D1 の routine_fire_attempts.port と同じ）と、待つ終わりの時刻
@@ -44,6 +49,7 @@ export async function handleState(request: Request, env: Env): Promise<Response>
   const plan = await read("plan", () => director.planSnapshot());
   const limits = await read("ports", () => director.fireLimits());
   const firePorts = await read("firePorts", () => director.firePorts());
+  const fireAccounts = await read("fireAccounts", () => director.fireAccounts());
   const d1 = await read("d1", () => director.d1Status());
   const sqlUsage = await read("sqlUsage", () => director.sqlUsage());
   const waits = new Map((limits?.waits ?? []).map((w) => [`${w.issue}/${w.run}`, w.wait]));
@@ -58,6 +64,8 @@ export async function handleState(request: Request, env: Env): Promise<Response>
         }),
     ...(limits === undefined ? {} : { ports: limits.ports }),
     ...(firePorts === undefined ? {} : { firePorts }),
+    ...(fireAccounts === undefined ? {} : { fireAccounts }),
+    firePortOrder: firePortOrderOf(env),
     ...(d1 === undefined ? {} : { d1 }),
     ...(sqlUsage === undefined ? {} : { sqlUsage }),
     unavailable,
