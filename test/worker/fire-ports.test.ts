@@ -90,7 +90,7 @@ describe("env から人ごとの口の値を読む", () => {
       "ENV_PROBE",
       JSON.stringify([{ url: "https://probe.invalid/fire", token: "test-probe-token" }]),
     ]);
-    expect(portBookOf(env).people.get("env-probe")).toEqual([
+    expect(portBookOf(env).people.get("env-probe")?.shared).toEqual([
       { index: 0, port: { url: "https://probe.invalid/fire", token: "test-probe-token" } },
     ]);
   });

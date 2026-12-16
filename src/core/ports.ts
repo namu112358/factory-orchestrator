@@ -1,10 +1,11 @@
 /**
- * 人ごとの起動の口と、人ごとの枠の設定（Issue #125・#128。親の Issue #120 の A2・A3。docs/routines.md）。
+ * 人ごとの起動の口と、人ごとの枠の設定（Issue #125・#128・#129。親の Issue #120 の A2・A3。docs/routines.md）。
  *
  * 起動の口: 人ごとの秘密の値 `ROUTINE_FIRE_PORTS_<ログイン名>`（ログイン名は大文字にし、`-` を `_` に替える）が、その人の口の並び
  * （JSON。Routine の起動の URL とトークン）を持つ。並びの順が、試す順。1 人に FIRE_PORTS_PER_OWNER（既定 3）まで。
  * 登録の無い人は、既定の口の並び（ROUTINE_FIRE_URL・ROUTINE_FIRE_TOKEN を 1 つめに、ROUTINE_FIRE_PORTS_DEFAULT を後ろに）で起動する。
  * 人の口がどれも使えなくても、既定の口には移らない（ほかの人のアカウントで起動しない）。どの口も無ければ、起動せずに人の番にする。
+ * 口の並びは、種類（refine: リファインメント・implement: 実装・直し・レビューの起こし直し）ごとにも書ける（Issue #129）。
  * 枠: WIP_LIMIT_PER_OWNER（人ごとの作業中の上限。既定 3）・WIP_LIMIT_TOTAL（全体の作業中の上限。既定は無し）。
  *
  * core は環境変数を読まない。Worker（src/ports.ts）が文字列を渡し、できた値を指揮と起動の受け手に渡す。
@@ -12,6 +13,7 @@
 import { backoffSeconds, MAX_FIRE_FAILURES } from "./dispatch.ts";
 import { login, loginKey } from "./person.ts";
 import { WIP_LIMIT } from "./rules.ts";
+import type { Job } from "./types.ts";
 
 /** Routine の起動の口（URL とトークン）。トークンは秘密の値なので、記録に出さない */
 export type RoutinePort = { url: string; token: string };
@@ -23,12 +25,32 @@ export type RoutinePort = { url: string; token: string };
 export type PortSlot = { index: number; port: RoutinePort };
 
 /**
- * 起動の口の帳面。people: 人ごとの口の並び（鍵はログイン名を小文字にしたもの。値はあるのに使える口が無い人は、空の並び）・
- * fallback: 既定の口の並び（登録の無い人が使う。空なら既定の口は無い）
+ * 口の種類（Issue #129）。refine: リファインメント（仕事 refine）・implement: 実装・直し・レビューの起こし直し
+ * （直しとレビューの起こし直しは、実装と同じブランチと権限を使うので分けない）
+ */
+export type PortKind = "refine" | "implement";
+
+export const PORT_KINDS: readonly PortKind[] = ["refine", "implement"];
+
+/** 仕事の口の種類 */
+export const portKindOf = (job: Job): PortKind => (job === "refine" ? "refine" : "implement");
+
+/**
+ * 1 人（または既定）の口の並びの組。shared: 種類を分けない並び（どの仕事にも使う。無ければ null）・
+ * kinds: 種類ごとの並び（書いた種類だけ）。仕事の種類の並びがあればそれを、無ければ shared を使う。どちらも無ければ口は無い
+ */
+export type PortSet = {
+  shared: readonly PortSlot[] | null;
+  kinds: Partial<Record<PortKind, readonly PortSlot[]>>;
+};
+
+/**
+ * 起動の口の帳面。people: 人ごとの口の並びの組（鍵はログイン名を小文字にしたもの。値はあるのに使える口が無い人は、空の並び）・
+ * fallback: 既定の口の並びの組（登録の無い人が使う）
  */
 export type PortBook = {
-  people: ReadonlyMap<string, readonly PortSlot[]>;
-  fallback: readonly PortSlot[];
+  people: ReadonlyMap<string, PortSet>;
+  fallback: PortSet;
 };
 
 /** 人ごとの口の秘密の値の名前の頭 */
@@ -40,28 +62,36 @@ export const DEFAULT_PORTS_NAME = `${PORTS_PREFIX}DEFAULT`;
 export const DEFAULT_PORTS_PER_OWNER = 3;
 
 /**
- * 口の名前の材料。owner: 人の口なら小文字のログイン名・既定の口なら null。index: 並びの何番め（0 から）。
- * 種類（Issue #129 の refine・implement）を足すときは、ここに足し、formatPort・parsePort だけを直す
+ * 口の名前の材料。owner: 人の口なら小文字のログイン名・既定の口なら null。kind: 種類ごとの並びの口ならその種類
+ * （種類を分けない並びは null）・index: 並びの何番め（0 から）
  */
-export type PortRef = { owner: string | null; index: number };
+export type PortRef = { owner: string | null; kind: PortKind | null; index: number };
 
 /** 既定の口の並びの 1 つめを表す口の名前 */
 export const DEFAULT_PORT = "default";
 
 /**
  * 口の名前（D1 の routine_fire_attempts.port に残す。URL とトークンは入れない）。既定の口は `default`、人の口は
- * `login:<小文字のログイン名>`。2 つめからは、後ろに `#<何番め>` を付ける（例 `login:dev-a#2`・`default#3`）
+ * `login:<小文字のログイン名>`。種類ごとの並びの口は、後ろに `/<種類>` を付ける（Issue #129）。
+ * 2 つめからは、後ろに `#<何番め>` を付ける（例 `login:dev-a#2`・`login:dev-a/refine`・`login:dev-a/refine#2`・`default#3`）
  */
 export function formatPort(ref: PortRef): string {
   const base = ref.owner === null ? DEFAULT_PORT : `login:${loginKey(ref.owner)}`;
-  return ref.index === 0 ? base : `${base}#${ref.index + 1}`;
+  const kind = ref.kind === null ? "" : `/${ref.kind}`;
+  return ref.index === 0 ? `${base}${kind}` : `${base}${kind}#${ref.index + 1}`;
 }
 
 /** 口の名前を材料に戻す（formatPort の逆。形の合わない名前は null） */
 export function parsePort(name: string): PortRef | null {
-  const m = /^(?:default|login:([^#/]+))(?:#([2-9]|[1-9][0-9]))?$/.exec(name);
+  const m = /^(?:default|login:([^#/]+))(?:\/(refine|implement))?(?:#([2-9]|[1-9][0-9]))?$/.exec(
+    name,
+  );
   if (!m) return null;
-  return { owner: m[1] ?? null, index: m[2] === undefined ? 0 : Number(m[2]) - 1 };
+  return {
+    owner: m[1] ?? null,
+    kind: (m[2] as PortKind | undefined) ?? null,
+    index: m[3] === undefined ? 0 : Number(m[3]) - 1,
+  };
 }
 
 /** その人の秘密の値の名前（`dev-a` → `ROUTINE_FIRE_PORTS_DEV_A`） */
@@ -101,25 +131,17 @@ function routinePort(v: unknown): RoutinePort | null {
 }
 
 /**
- * 口の並びの値を読む。形は `[{ "url": "https://…/fire", "token": "…" }, …]`（1 組だけなら `{ "url": …, "token": … }` でもよい）。
- * 上限（limit）は値の中の位置で切る（形の合わない口も 1 つに数える）。offset: 並びの中で、この値の 1 番めの位置（既定の控えは 1）。
+ * 口の並び（items。JSON を読んだもの）を読む。上限（limit）は並びの中の位置で切る（形の合わない口も 1 つに数える）。
+ * offset: 並びの中で、items の 1 番めの位置（既定の控えは ROUTINE_FIRE_URL の後なので 1）。
  * 形の合わない口・上限を超えた口は使わず、problems に理由を残す。
- * 理由は what（だれの値かを言う文。ログイン名を入れない）と何番めかだけ（URL・トークンは入れない）。
- * 人の値も既定の控えも、ここで読む（種類ごとの並び `{ "refine": [...], "implement": [...] }`（Issue #129）を足すときは、ここで分ける）
+ * 理由は what（だれの値かを言う文。ログイン名を入れない）と何番めかだけ（URL・トークンは入れない）
  */
-function parseList(
-  raw: string,
+function parseItems(
+  items: readonly unknown[],
   what: string,
   limit: number,
-  offset = 0,
+  offset: number,
 ): { slots: PortSlot[]; problems: string[] } {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return { slots: [], problems: [`${what}が JSON として読めません`] };
-  }
-  const items = Array.isArray(parsed) ? parsed : [parsed];
   if (items.length === 0) return { slots: [], problems: [`${what}に口がありません`] };
   const slots: PortSlot[] = [];
   const problems: string[] = [];
@@ -139,6 +161,64 @@ function parseList(
   return { slots, problems };
 }
 
+/** 種類ごとの並びの形（鍵が refine・implement だけの、空でないオブジェクト）か */
+function isKindForm(v: unknown): v is Partial<Record<PortKind, unknown>> {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return false;
+  const keys = Object.keys(v);
+  return keys.length > 0 && keys.every((k) => (PORT_KINDS as readonly string[]).includes(k));
+}
+
+/**
+ * 口の値を読む。形は 3 つ:
+ * - 並び `[{ "url": "https://…/fire", "token": "…" }, …]`・1 組だけ `{ "url": …, "token": … }`: 種類を分けない（shared）
+ * - 種類ごとの並び `{ "refine": [...], "implement": [...] }`（Issue #129。片方だけでもよい。各種類も 1 組だけで書ける）
+ * 上限は並びごと（種類ごと）に数える。sharedOffset: 種類を分けない並びの 1 番めの位置（既定の控えは 1）。
+ * JSON として読めなければ、種類を分けない空の並び（使える口が無い）にする
+ */
+function parseValue(
+  raw: string,
+  what: string,
+  limit: number,
+  sharedOffset: number,
+): { set: PortSet; problems: string[] } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { set: { shared: [], kinds: {} }, problems: [`${what}が JSON として読めません`] };
+  }
+  if (!isKindForm(parsed)) {
+    const items = Array.isArray(parsed) ? parsed : [parsed];
+    const read = parseItems(items, what, limit, sharedOffset);
+    return { set: { shared: read.slots, kinds: {} }, problems: read.problems };
+  }
+  const kinds: Partial<Record<PortKind, readonly PortSlot[]>> = {};
+  const problems: string[] = [];
+  for (const kind of PORT_KINDS) {
+    const value = parsed[kind];
+    if (value === undefined) continue;
+    const items = Array.isArray(value) ? value : [value];
+    const read = parseItems(items, `${what}の ${kind} `, limit, 0);
+    problems.push(...read.problems);
+    kinds[kind] = read.slots;
+  }
+  return { set: { shared: null, kinds }, problems };
+}
+
+/** 口の並びの組から、その種類の仕事で試す並びと、口の名前に付ける種類（種類を分けない並びなら null）を引く */
+function listFor(
+  set: PortSet,
+  kind: PortKind,
+): { kind: PortKind | null; slots: readonly PortSlot[] } {
+  const own = set.kinds[kind];
+  if (own !== undefined) return { kind, slots: own };
+  return { kind: null, slots: set.shared ?? [] };
+}
+
+/** 口の並びの組に、使える口が 1 つでもあるか */
+const hasAny = (set: PortSet): boolean =>
+  (set.shared?.length ?? 0) > 0 || PORT_KINDS.some((k) => (set.kinds[k]?.length ?? 0) > 0);
+
 /**
  * 起動の口の設定（環境変数の文字列）。people: `ROUTINE_FIRE_PORTS_` で始まる値（DEFAULT を除く）の名前の後ろと中身・
  * defaultUrl・defaultToken: ROUTINE_FIRE_URL・ROUTINE_FIRE_TOKEN・defaultList: ROUTINE_FIRE_PORTS_DEFAULT・
@@ -156,7 +236,10 @@ export type PortVars = {
 /**
  * 起動の口の帳面を作る。合わないものは使わず、problems に理由を残す（ログイン名・URL・トークンは入れない。人は、名前の順で何人めか）。
  * 人の値が壊れていても（JSON が読めない・使える口が 1 つも無い）、ほかの人には響かない。その人は「登録はあるが使える口が無い」
- * として空の並びにし、起動せずに人の番にする（既定の口はほかの人のアカウントなので、本人が登録したつもりの Issue をそこで起動しない）
+ * として空の並びにし、起動せずに人の番にする（既定の口はほかの人のアカウントなので、本人が登録したつもりの Issue をそこで起動しない）。
+ * 種類ごとに書いた人の、書いていない種類の仕事も同じ（既定の口に落とさず、起動せずに人の番。Issue #129）。
+ * 既定の口: ROUTINE_FIRE_URL・ROUTINE_FIRE_TOKEN は種類を分けない並びの 1 つめ。ROUTINE_FIRE_PORTS_DEFAULT が並びなら、その後ろに足す。
+ * 種類ごとの並びなら、書いた種類の仕事はその並びを使い、書いていない種類の仕事は ROUTINE_FIRE_URL を使う
  */
 export function parsePortBook(vars: PortVars): { book: PortBook; problems: string[] } {
   const problems: string[] = [];
@@ -174,7 +257,7 @@ export function parsePortBook(vars: PortVars): { book: PortBook; problems: strin
       "ROUTINE_FIRE_PORTS は読みません（人ごとの ROUTINE_FIRE_PORTS_<ログイン名> に分けてください）",
     );
   }
-  const people = new Map<string, readonly PortSlot[]>();
+  const people = new Map<string, PortSet>();
   const sorted = [...vars.people].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   sorted.forEach(([suffix, raw], i) => {
     const what = `人ごとの口の値の ${i + 1} 人め（名前の順）`;
@@ -183,40 +266,55 @@ export function parsePortBook(vars: PortVars): { book: PortBook; problems: strin
       problems.push(`${what}の名前の形が合いません`);
       return;
     }
-    const read = parseList(raw.trim(), what, limit);
+    const read = parseValue(raw.trim(), what, limit, 0);
     problems.push(...read.problems);
-    if (read.slots.length === 0)
+    if (!hasAny(read.set)) {
       problems.push(`${what}に使える口が無いので、その人の Issue は起動しません`);
-    people.set(key, read.slots);
+    } else {
+      for (const kind of PORT_KINDS) {
+        if (read.set.kinds[kind]?.length === 0) {
+          problems.push(
+            `${what}の ${kind} に使える口が無いので、その人の ${kind} の仕事は起動しません`,
+          );
+        }
+      }
+    }
+    people.set(key, read.set);
   });
-  const fallback: PortSlot[] = [];
+  const shared: PortSlot[] = [];
   const first = routinePort({ url: vars.defaultUrl, token: vars.defaultToken });
-  if (first !== null) fallback.push({ index: 0, port: first });
+  if (first !== null) shared.push({ index: 0, port: first });
+  let kinds: PortSet["kinds"] = {};
   const extra = (vars.defaultList ?? "").trim();
   if (extra !== "") {
-    const read = parseList(extra, DEFAULT_PORTS_NAME, limit, 1);
+    const read = parseValue(extra, DEFAULT_PORTS_NAME, limit, 1);
     problems.push(...read.problems);
-    fallback.push(...read.slots);
+    shared.push(...(read.set.shared ?? []));
+    kinds = read.set.kinds;
   }
-  return { book: { people, fallback }, problems };
+  return { book: { people, fallback: { shared, kinds } }, problems };
 }
 
 /**
- * 回の持ち主が試す口の名前の並び（試す順）。登録のある人はその人の口だけ（既定の口には移らない。使える口が無ければ空）、
- * 無い人（持ち主が分からないときも）は既定の口の並び。空なら、起動せずに人の番にする
+ * 回の持ち主が、その仕事で試す口の名前の並び（試す順）。仕事の種類（portKindOf）の並びがあればそれを、無ければ種類を分けない並びを使う。
+ * 登録のある人はその人の口だけ（既定の口には移らない。使える口が無い・その種類を書いていなければ空）、
+ * 無い人（持ち主が分からないときも）は既定の口。空なら、起動せずに人の番にする
  */
-export function candidatePorts(owner: string | null, book: PortBook): string[] {
+export function candidatePorts(owner: string | null, job: Job, book: PortBook): string[] {
   const key = owner === null ? null : loginKey(owner);
   const own = key === null ? undefined : book.people.get(key);
-  if (own !== undefined) return own.map(({ index }) => formatPort({ owner: key, index }));
-  return book.fallback.map(({ index }) => formatPort({ owner: null, index }));
+  const set = own ?? book.fallback;
+  const who = own === undefined ? null : key;
+  const { kind, slots } = listFor(set, portKindOf(job));
+  return slots.map(({ index }) => formatPort({ owner: who, kind, index }));
 }
 
 /** 口の名前から、起動の URL とトークンを引く（無ければ null） */
 export function portOf(port: string, book: PortBook): RoutinePort | null {
   const ref = parsePort(port);
   if (ref === null) return null;
-  const list = ref.owner === null ? book.fallback : book.people.get(ref.owner);
+  const set = ref.owner === null ? book.fallback : book.people.get(ref.owner);
+  const list = set === undefined ? undefined : ref.kind === null ? set.shared : set.kinds[ref.kind];
   return list?.find((slot) => slot.index === ref.index)?.port ?? null;
 }
 
