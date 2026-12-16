@@ -86,18 +86,22 @@ export type RunRow = {
  * missing: 係が着手した後で、続けるのに要る合図が足りない・pr-missing: 実装の回が PR を作ったと終えたのに、外の番の期限
  * （OUTSIDE_DEADLINE_MS）を過ぎても、その PR が見えない
  */
-export type WaitReason =
-  | "answer"
-  | "routine-failed"
-  | "expired"
-  | "fire-failed"
-  | "check-halted"
-  | "fix-limit"
-  | "ready-failed"
-  | "pr-closed"
-  | "human"
-  | "missing"
-  | "pr-missing";
+export const WAIT_REASONS = [
+  "answer",
+  "routine-failed",
+  "expired",
+  "fire-failed",
+  "check-halted",
+  "fix-limit",
+  "ready-failed",
+  "pr-closed",
+  "human",
+  "missing",
+  "pr-missing",
+] as const;
+
+/** 人待ちの理由の型（WAIT_REASONS から導く。人が何をするかの手引きは docs/human-wait.md） */
+export type WaitReason = (typeof WAIT_REASONS)[number];
 
 /**
  * 台帳の人待ちの行（時刻はどれも係の時計）。since: 入った時刻・labelWrittenAt: 係がラベルを書き終えた時刻（人が止めた・
@@ -175,6 +179,12 @@ const UNLOCKS: Readonly<Record<WaitReason, ((row: WaitRow, now: Now) => boolean)
   answer: null,
   human: null,
 };
+
+/** 係が自分で解く理由か（原因が今の姿から消えたら解く）。偽なら、人がラベルを外すまで待つ */
+export const selfUnlocks = (reason: WaitReason): boolean => UNLOCKS[reason] !== null;
+
+/** 人待ちの理由の書き先のラベルの種類（answer → needs:answer・help → needs:help・null → 係はラベルを書かない） */
+export const waitKindOf = (reason: WaitReason): WaitKind | null => WAIT_KIND[reason];
 
 /** 人がラベルを外して解ける理由（足りないものは、合図がそろうまで解かない） */
 const humanReleasable = (reason: WaitReason): boolean => reason !== "missing";
