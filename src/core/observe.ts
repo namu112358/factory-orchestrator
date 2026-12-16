@@ -41,7 +41,9 @@ export type FieldValues = Readonly<Record<string, string | number | null>>;
  * その Issue のブランチの PR の今の姿。
  * changesRequestedAt: 頭の commit に対する、書き込みの権限のある人（と Pullfrog）の「変更を求める」レビューの、いちばん新しい時刻
  * （無ければ null。後の Approve で消えたものも数えない）。
- * closedAt: 閉じた・マージされた時刻（開いていれば null）
+ * closedAt: 閉じた・マージされた時刻（開いていれば null）。
+ * conflict: 土台と衝突している（PR の `mergeable` が false か `mergeable_state` が dirty。Issue #237）。GitHub が計算中
+ * （`mergeable` が null・`mergeable_state` が unknown）・読まなかったときは false（衝突していないものとして扱い、次の見直しで読み直す）
  */
 export type ObservedPull = {
   number: number;
@@ -52,6 +54,7 @@ export type ObservedPull = {
   ci: Check;
   review: Check;
   changesRequestedAt: number | null;
+  conflict: boolean;
 };
 
 /**
@@ -146,7 +149,7 @@ export function readIssue(json: unknown): Omit<Observed, "pull"> | null {
 }
 
 /** PR の一覧の 1 行（チェックとレビューは別に読む） */
-export type PullRow = Omit<ObservedPull, "ci" | "review" | "changesRequestedAt">;
+export type PullRow = Omit<ObservedPull, "ci" | "review" | "changesRequestedAt" | "conflict">;
 
 /**
  * `GET /repos/{owner}/{repo}/pulls?state=all` の答えから、Issue のブランチ（設定の形。naming.ts）の PR を選ぶ。
@@ -289,12 +292,42 @@ export function readChangesRequested(
   return times.length === 0 ? null : Math.max(...times);
 }
 
+/**
+ * `GET /repos/{owner}/{repo}/pulls/{n}` の答えから、土台と衝突しているかを読む（Issue #237）。`mergeable` が false か
+ * `mergeable_state` が dirty なら衝突。GitHub が計算中（`mergeable` が null・`mergeable_state` が unknown）・答えの頭の commit が
+ * 一覧で読んだ頭と違う（読む間に送られた）・形が合わないときは、衝突していないものとする（次の見直しで読み直す）
+ */
+export function readConflict(json: unknown, headSha: string): boolean {
+  const r = obj(json);
+  if (r === null || str(obj(r["head"])?.["sha"]) !== headSha) return false;
+  const state = str(r["mergeable_state"]);
+  if (state === "unknown") return false;
+  return state === "dirty" || r["mergeable"] === false;
+}
+
+/**
+ * 土台と衝突しているかを読むか（Issue #237）。PR の一覧の答え（`pull-request-simple`）には `mergeable` が無く、1 つの PR の答え
+ * （`GET /pulls/{n}`）にしか無いので、衝突が決め手になりうるときだけ読む。開いた PR で、変更を求めるレビューが無く、次のどちらか:
+ * - CI と Pullfrog の合否が通った（読まなければ Approve 待ち）
+ * - 頭の commit に CI のチェックが 1 つも無い（土台と衝突した PR では GitHub Actions が CI を起動しないので、読まなければ
+ *   レビュー待ちのまま止まる）。Pullfrog の合否は、通った・まだ・無いのどれでもよい
+ * 失敗が分かっている（CI か Pullfrog が落ちた・取り消し・承認待ち・変更を求めるレビュー）ときと、CI が流れている途中
+ * （まだ）のときは読まない（読む回数を増やさない。CI が流れていれば、その頭では衝突していなかった）
+ */
+export function needsConflictRead(pull: ObservedPull | null): pull is ObservedPull {
+  if (pull === null || pull.state !== "open" || pull.changesRequestedAt !== null) return false;
+  if (pull.ci.state === "success") return pull.review.state === "success";
+  return pull.ci.state === "none" && ["none", "pending", "success"].includes(pull.review.state);
+}
+
 /** 1 回の見直しで読んだ答え（読まなかったものは undefined） */
 export type Reads = {
   issue: unknown;
   pulls: unknown;
   checks?: unknown;
   reviews?: unknown;
+  /** 開いた PR 1 つの答え（`GET /pulls/{n}`。土台と衝突しているかを読む。needsConflictRead のときだけ。Issue #237） */
+  pull?: unknown;
   /** author_association では数えなかった書き手のうち、書き込みの権限があると分かった人（小文字） */
   writers?: ReadonlySet<string>;
 };
@@ -302,6 +335,7 @@ export type Reads = {
 /**
  * 読んだ答えを、Issue の今の姿にまとめる（observe）。Issue が読めなければ null。
  * 開いた PR の頭の commit のチェックとレビューは、読んだときだけ入れる（読まなければ none・null）。
+ * 土台との衝突は、PR 1 つの答えを読んだときだけ入れる（読まなければ false）。
  * 閉じた・マージされた PR のチェックとレビューは読まない（決めるのに使わない）
  */
 export function observe(reads: Reads, naming: Naming = DEFAULT_NAMING): Observed | null {
@@ -316,7 +350,11 @@ export function observe(reads: Reads, naming: Naming = DEFAULT_NAMING): Observed
     reads.reviews === undefined
       ? null
       : readChangesRequested(reads.reviews, row.headSha, reads.writers);
-  return { ...issue, pull: { ...row, ...checks, changesRequestedAt } };
+  const conflict =
+    reads.pull === undefined || row.state !== "open"
+      ? false
+      : readConflict(reads.pull, row.headSha);
+  return { ...issue, pull: { ...row, ...checks, changesRequestedAt, conflict } };
 }
 
 /** 開いた PR のチェックとレビューを読むか（閉じた・マージされた PR では読まない） */
