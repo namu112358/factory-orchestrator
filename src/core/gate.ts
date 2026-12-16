@@ -26,7 +26,7 @@ const NO_OWNERS: Owners = new Map();
  * 枠を使う Issue（作業中）。AI の番と、Approve 待ちでない外の番（レビューと CI を待つ PR）。Approve 待ち（外の番で passed。
  * Issue #122）・人の番・待ちの番・終わりの番は数えない。人ごとの枠も全体の枠も、同じ数え方（Issue #125）
  */
-const occupiesSlot = (state: IssueState): boolean =>
+export const occupiesSlot = (state: IssueState): boolean =>
   state.turn === "ai" || (state.turn === "outside" && !state.passed);
 
 /** 数えるときの持ち主の鍵（大文字と小文字をそろえる。分からなければ空の文字） */

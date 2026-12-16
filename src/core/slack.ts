@@ -1,5 +1,9 @@
 import { backoffSeconds, DEFAULT_RETRY_AFTER_SECONDS, retryAfterSeconds } from "./dispatch.ts";
+import { occupiesSlot, type Owners, slotKindOf } from "./gate.ts";
+import { loginKey } from "./person.ts";
+import type { Limits } from "./ports.ts";
 import { APPROVAL_REMIND_MS } from "./rules.ts";
+import type { IssueState } from "./types.ts";
 
 /**
  * 人の番を Slack で知らせる（Issue #71）。判定と文面だけを持つ（Slack も GitHub も読まない。時刻は引数で受ける）。
@@ -228,14 +232,108 @@ export type ApprovalGroup = { login: string; total: number; items: ApprovalItem[
 /** まとめで 1 人に出す Issue の数の上限（超えた分は件数だけ） */
 export const MAX_DIGEST_ITEMS = 20;
 
+/** 枠の使われ方（使っている本数と上限） */
+export type SlotUse = { used: number; limit: number };
+
+/**
+ * 1 人分の枠の使われ方（Issue #193）。login: 持ち主のログイン名（分からない Issue は null にまとめる）・used と limit: 人ごとの枠
+ * （リファインメントの枠を分けて数えるときは実装の枠）。refine: リファインメントの枠（分けて数えるときだけ。Issue #204）
+ */
+export type OwnerSlots = { login: string | null; used: number; limit: number; refine?: SlotUse };
+
+/**
+ * 待ちの列と枠の数字（Issue #193）。working: 作業中の本数（AI の番と、Approve 待ちでない外の番。着手の関門の枠と同じ数え方）・
+ * waiting: 待ちの番の本数・oldestWaitingSince: いちばん古い待ち始めの時刻（無ければ null）・owners: 作業中のある人ごとの使われ方
+ * （ログイン名の順。持ち主の分からないものは最後）・total: 全体の上限（WIP_LIMIT_TOTAL。無ければ null）
+ */
+export type QueueStats = {
+  working: number;
+  waiting: number;
+  oldestWaitingSince: number | null;
+  owners: OwnerSlots[];
+  total: number | null;
+};
+
+/**
+ * Issue の状態と持ち主から、待ちの列と枠の数字を作る（Issue #193）。作業中・持ち主・枠の種類の数え方は、着手の関門
+ * （core/gate.ts）と同じ（作業中の Issue は回の持ち主・待ちの Issue は今の持ち主。ログイン名の大文字と小文字は区別しない）。
+ * limits.refinePerOwner があれば、リファインメントの枠を分けて数える
+ */
+export function queueStats(
+  states: readonly IssueState[],
+  owners: Owners,
+  limits: Limits,
+): QueueStats {
+  const split = limits.refinePerOwner !== undefined;
+  const byOwner = new Map<string, OwnerSlots>();
+  let working = 0;
+  for (const state of states.filter(occupiesSlot)) {
+    working++;
+    const login = owners.get(state.issue) ?? null;
+    const key = login === null ? "" : loginKey(login);
+    const slots: OwnerSlots = byOwner.get(key) ?? {
+      login,
+      used: 0,
+      limit: limits.perOwner,
+      ...(split ? { refine: { used: 0, limit: limits.refinePerOwner ?? 0 } } : {}),
+    };
+    if (slots.refine && slotKindOf(state) === "refine") slots.refine.used++;
+    else slots.used++;
+    byOwner.set(key, slots);
+  }
+  const waits = states.filter((s) => s.turn === "waiting");
+  const since = waits.flatMap((s) => (s.waitingSince === null ? [] : [s.waitingSince]));
+  return {
+    working,
+    waiting: waits.length,
+    oldestWaitingSince: since.length > 0 ? Math.min(...since) : null,
+    owners: [...byOwner.entries()]
+      .toSorted(([a], [b]) => (a === "" ? 1 : b === "" ? -1 : a < b ? -1 : a > b ? 1 : 0))
+      .map(([, slots]) => slots),
+    total: limits.total,
+  };
+}
+
+/** いちばん長い待ちの時間（ミリ秒。待ちが無い・待ち始めが分からなければ null）。now は数えた時刻 */
+export function longestWait(q: QueueStats, now: number): number | null {
+  return q.waiting > 0 && q.oldestWaitingSince !== null
+    ? Math.max(0, now - q.oldestWaitingSince)
+    : null;
+}
+
+/**
+ * 待ちの列と枠の行（まとめの先頭。Issue #193）。例: `作業中 3 本（枠 alice 2/3・bob 1/3）・待ち 2 本（最長 1 時間）`。
+ * 全体の上限があれば枠の終わりに `全体 3/10` を足す。待ちが 0 件なら最長の時間を出さない。作業中も待ちも 0 件なら null（行を出さない）
+ */
+export function queueLine(q: QueueStats, now: number): string | null {
+  if (q.working === 0 && q.waiting === 0) return null;
+  const owner = (o: OwnerSlots) => {
+    const who = o.login === null ? "持ち主なし" : escapeSlack(o.login);
+    return o.refine
+      ? `${who} 実装 ${o.used}/${o.limit} リファインメント ${o.refine.used}/${o.refine.limit}`
+      : `${who} ${o.used}/${o.limit}`;
+  };
+  const slots = [
+    ...q.owners.map(owner),
+    ...(q.total === null ? [] : [`全体 ${q.working}/${q.total}`]),
+  ];
+  const wait = longestWait(q, now);
+  return (
+    `作業中 ${q.working} 本${q.working > 0 && slots.length > 0 ? `（枠 ${slots.join("・")}）` : ""}` +
+    `・待ち ${q.waiting} 本${wait === null ? "" : `（最長 ${formatAge(wait)}）`}`
+  );
+}
+
 /**
  * まとめ。count: 人の番で入れた Issue の件数（何人に入っていても 1 件）・groups: 人の番の人ごとの一覧。
- * approvals: Approve を待っている PR（人の番とは別の見出し。Issue #122。この形より前にキューに積んだまとめには無い）
+ * approvals: Approve を待っている PR（人の番とは別の見出し。Issue #122。この形より前にキューに積んだまとめには無い）。
+ * queue: 待ちの列と枠の数字（Issue #193。この形より前にキューに積んだまとめには無い）
  */
 export type Digest = {
   count: number;
   groups: DigestGroup[];
   approvals?: { count: number; groups: ApprovalGroup[] };
+  queue?: QueueStats;
 };
 
 type Entry = { issue: number; since: number };
@@ -289,11 +387,12 @@ export function digest(
   entries: readonly HumanEntry[],
   metas: readonly IssueMeta[],
   approvals: readonly ApprovalEntry[] = [],
+  queue?: QueueStats,
 ): Digest {
   const title = (meta: IssueMeta) => meta.title.slice(0, MAX_TITLE + 1);
   const human = byPeople(entries, metas, (e, meta) => ({ ...e, title: title(meta) }));
   const approval = byPeople(approvals, metas, (e, meta) => ({ ...e, title: title(meta) }));
-  return { ...human, approvals: approval };
+  return { ...human, approvals: approval, ...(queue ? { queue } : {}) };
 }
 
 /** まとめに入れた Issue の件数（人の番と Approve 待ちの合計。同じ Issue が両方に入ることは無い） */
@@ -302,9 +401,18 @@ export function digestCount(d: Digest): number {
 }
 
 /**
+ * まとめを送るか（Issue #193）。人の番・Approve 待ち・待ちの列のどれかが 1 件以上なら送る。3 つとも 0 件なら送らない
+ * （作業中の本数だけがあるときも送らない）
+ */
+export function digestWanted(d: Digest): boolean {
+  return digestCount(d) > 0 || (d.queue?.waiting ?? 0) > 0;
+}
+
+/**
  * まとめの文面。人ごとに、メンション（Slack の ID が無ければログイン名）・件数・Issue の一覧
  * （番号・題・理由・人の番に入ってからの時間。古い順）。Approve を待っている PR は、別の見出しで同じ形に出す
- * （番号・題・PR・Approve 待ちに入ってからの時間）。0 件の見出しは出さない。now はまとめを作った時刻。
+ * （番号・題・PR・Approve 待ちに入ってからの時間）。0 件の見出しは出さない。先頭に、待ちの列と枠の行（queueLine）を出す
+ * （作業中も待ちも 0 件なら出さない）。now はまとめを作った時刻。
  */
 export function digestText(
   d: Digest,
@@ -313,6 +421,8 @@ export function digestText(
   now: number,
 ): string {
   const lines: string[] = [];
+  const queue = d.queue ? queueLine(d.queue, now) : null;
+  if (queue !== null) lines.push(queue);
   const section = <T extends Entry & { title: string }>(
     heading: string,
     count: number,
@@ -411,6 +521,36 @@ const approvalsOk = (v: unknown): number | null => {
   return r && n !== null && Array.isArray(r.groups) && r.groups.every(isApprovalGroup) ? n : null;
 };
 
+const isSlotUse = (v: unknown): v is SlotUse => {
+  const r = obj(v);
+  return !!r && count(r.used) !== null && pos(r.limit) !== null;
+};
+const isOwnerSlots = (v: unknown): v is OwnerSlots => {
+  const r = obj(v);
+  return (
+    !!r &&
+    (r.login === null || text(r.login)) &&
+    count(r.used) !== null &&
+    pos(r.limit) !== null &&
+    (r.refine === undefined || isSlotUse(r.refine))
+  );
+};
+/** 待ちの列と枠の数字の待ちの本数（無ければ 0 として読む。この形より前に積んだまとめ。形が合わなければ null） */
+const queueOk = (v: unknown): number | null => {
+  if (v === undefined) return 0;
+  const r = obj(v);
+  const waiting = count(r?.waiting);
+  const ok =
+    !!r &&
+    count(r.working) !== null &&
+    (r.oldestWaitingSince === null ||
+      (typeof r.oldestWaitingSince === "number" && Number.isFinite(r.oldestWaitingSince))) &&
+    Array.isArray(r.owners) &&
+    r.owners.every(isOwnerSlots) &&
+    (r.total === null || pos(r.total) !== null);
+  return ok ? waiting : null;
+};
+
 /** キューから受けた中身が、知らせの形か */
 export function isSlackNotice(v: unknown): v is SlackNotice {
   const r = obj(v);
@@ -420,13 +560,15 @@ export function isSlackNotice(v: unknown): v is SlackNotice {
   }
   const human = count(r.count);
   const approvals = approvalsOk(r.approvals);
+  const waiting = queueOk(r.queue);
   return (
     r.kind === "digest" &&
     typeof r.at === "number" &&
     Number.isFinite(r.at) &&
     human !== null &&
     approvals !== null &&
-    human + approvals > 0 &&
+    waiting !== null &&
+    human + approvals + waiting > 0 &&
     Array.isArray(r.groups) &&
     r.groups.every(isGroup)
   );

@@ -68,6 +68,8 @@ import {
   type DmNotice,
   type HumanEntry,
   type HumanReason,
+  type QueueStats,
+  queueStats,
 } from "./core/slack.ts";
 import { sameState } from "./core/step.ts";
 import { decide, initialState } from "./core/turn.ts";
@@ -2619,6 +2621,23 @@ export class Director extends DurableObject<Env> {
         r.id,
       );
     }
+  }
+
+  /**
+   * 待ちの列と枠の数字（毎時のまとめが読む。Issue #193）。作業中・待ち・持ち主・上限は、着手の関門（runGate）と同じ数え方
+   * （作業中の Issue は回の持ち主・待ちの Issue は今の持ち主。WIP_LIMIT_PER_OWNER・WIP_LIMIT_TOTAL）。plan のときは plan_issues から
+   * 数える（plan の関門と同じく、リファインメントの枠を分ける）
+   */
+  async queueStats(): Promise<QueueStats> {
+    if (this.planning()) return this.planner.queueStats();
+    const states = this.loadActive();
+    const owners = new Map<number, string | null>(
+      states.map((state) => [
+        state.issue,
+        state.turn === "waiting" ? this.currentOwner(state.issue) : this.runOwner(state.issue),
+      ]),
+    );
+    return queueStats(states, owners, limitsOf(this.env));
   }
 
   /**

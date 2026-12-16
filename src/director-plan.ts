@@ -46,7 +46,7 @@ import type { SlotKind } from "./core/gate.ts";
 import type { Limits } from "./core/ports.ts";
 import type { DoneOutcome } from "./core/run.ts";
 import type { RunEndKind } from "./core/runs.ts";
-import type { HumanReason } from "./core/slack.ts";
+import { type HumanReason, type QueueStats, queueStats } from "./core/slack.ts";
 import { initialState } from "./core/turn.ts";
 import type { Action, IssueState, Job, StatusLabel, Turn, Work } from "./core/types.ts";
 import type { Naming } from "./core/naming.ts";
@@ -983,6 +983,15 @@ export class PlanEngine {
   /** 関門の枠の設定。リファインメントと実装の枠を分けて数える（Issue #204） */
   private limits(): Limits {
     return { ...this.host.limits(), refinePerOwner: refineLimitOf(this.host.env()) };
+  }
+
+  /**
+   * 待ちの列と枠の数字（毎時のまとめ。Issue #193）。関門の入力と同じ行（plan_issues の番と枠の種類）・持ち主・枠の設定
+   * （リファインメントの枠を分ける）で数える。Issue の番号は 1 からなので、0 を渡して、除く Issue を無しにする
+   */
+  queueStats(): QueueStats {
+    const { others, owners } = this.gateInputs(0);
+    return queueStats(others, owners, this.limits());
   }
 
   /** 関門の入力: ほかの Issue の番と枠の種類（前の見直しの控え）と、持ち主 */
