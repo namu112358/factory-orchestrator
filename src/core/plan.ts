@@ -13,7 +13,8 @@
  * 6. 最後に終わった回の終わり方から、係が出す人待ち（問いで止まった・失敗・期限切れが続いた・起動の失敗）。期限切れが 1 回目なら出し直す。
  * 7. PR の事実: 開いた PR（係の回が無ければ人が進めている）→ チェックの取り消し・落ちた（直しの上限）・通った・まだ。
  *    係の PR がマージされずに閉じた → 人待ち。マージされた → 閉じるのを待つ（人が進めている）。閉じた・マージ済みの PR は、
- *    このまとまりの中で係がその頭を見たものだけを読む（台帳の頭の commit の行。時刻はどちらも係の時計）。
+ *    このまとまりの中で係がその頭を見たもの（台帳の頭の commit の行。時刻はどちらも係の時計）か、一度も見ていないが
+ *    このまとまりの実装の回が作った PR だけを読む。
  * 8. 次の仕事: 合図（今の姿のラベルだけ。refine → リファインメントの待ち、status:ready と implement:auto → 実装の待ち）と、
  *    最後に終わった回の仕事と終わり方（リファインメントが終わっていなければ、リファインメントの待ち）。係が着手した後で合図が
  *    足りなければ人待ち（足りないものを 1 回だけ知らせる）。どれも無ければ人が進めている。
@@ -417,10 +418,13 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
     if (!mine) return result({ phase: "human-driven" });
     return result(pullPhase(runs, waits, openPull, headSeenAt, now, raise));
   }
-  // 閉じた・マージ済みの PR は、このまとまりの中で係がその頭を見たものだけを今の PR と読む（前のまとまりの PR を読まない）
+  // 閉じた・マージ済みの PR は、このまとまりのものだけを今の PR と読む（前のまとまりの PR を読まない）。このまとまりのもの:
+  // 係がその頭をまとまりの中で見た PR か、一度も見ていないが、このまとまりの実装の回が PR を作って終えた PR（開いた出来事が
+  // 落ち、見る前に閉じた）
+  const heads = ledger.heads.filter((h) => h.pr === obs.pull?.number);
+  const made = runs.some((r) => r.job === "implement" && r.end === "pr-created");
   const pull =
-    obs.pull !== null &&
-    ledger.heads.some((h) => h.pr === obs.pull?.number && h.firstSeenAt > opened)
+    obs.pull !== null && (heads.some((h) => h.firstSeenAt > opened) || (heads.length === 0 && made))
       ? obs.pull
       : null;
   if (pull !== null && mine) {
@@ -428,7 +432,8 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
     const waited = raise("pr-closed", null, pull.headSha);
     if (waited) return result(waited);
   }
-  if (last?.end === "pr-created" && pull === null) return result({ phase: "review-wait" });
+  // PR を作ったと終えたが、まだ PR が見えない（PR が 1 つも無い）
+  if (last?.end === "pr-created" && obs.pull === null) return result({ phase: "review-wait" });
 
   // 8. 次の仕事
   if (f.refine) return result({ phase: "refine-wait", job: "refine" });

@@ -809,6 +809,17 @@ describe("止める指摘の場面（レビューで見つかったもの）", (
     }
   });
 
+  it("係が一度も見ないうちに閉じた PR（開いた出来事が落ちた）→ この回が作った PR として、PR が閉じた人待ちにする", () => {
+    const l = ledger([implemented()], [], { heads: [] });
+    const p = plan(
+      l,
+      observed({ labels: WORKING, pull: pull({ state: "closed", closedAt: T0 + HOUR }) }),
+      T0 + 2 * HOUR,
+    );
+    assert.equal(p.phase, "human-wait");
+    assert.equal(p.wait, "pr-closed");
+  });
+
   it("指摘 3: 係の時計が GitHub より遅れていても、Ready の失敗の人待ちは解けない（時刻を比べない）", () => {
     // 人待ちに入った時刻（係の時計）より、チェックの完了（GitHub の時刻）が 3 秒後に見える
     const since = T0 + HOUR;
