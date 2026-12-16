@@ -17,6 +17,13 @@ import {
   type ReviewFact,
   type RunDone,
 } from "./core/pulls.ts";
+import {
+  d1DrainEndsAt,
+  d1Take,
+  type D1PaceVars,
+  d1WriteRowsPerHour,
+  hourOf,
+} from "./core/d1-pace.ts";
 import { D1_DEAD_AFTER, isPermanentD1Error } from "./core/retry.ts";
 import type { RunEndKind } from "./core/runs.ts";
 import type { OwnerAnswer } from "./core/owner.ts";
@@ -112,7 +119,9 @@ export type RecordStatement = { sql: string; params: (string | number | null)[] 
  * 指揮が D1 に書けているか（`GET /state` の `d1`。Issue #249）。
  * failing: 最後の書き込みが失敗した・since: 今の状態（書ける・書けない）になった時刻（一度も書いていなければ null）・
  * error: 書けなくなったときの誤り（書けるときは null）・pending: 送り待ちの記録の数（D1 に書けない間は溜まる）・
- * undispatched: そのうち、まだ「すること」を送ったか決めていない数・dead: 何度書いても落ちたので、別の表へ移した記録の数
+ * undispatched: そのうち、まだ「すること」を送ったか決めていない数・dead: 何度書いても落ちたので、別の表へ移した記録の数・
+ * writtenThisHour: この時間帯（時刻の時間帯）に D1 に書いた行の数・rowsPerHour: 1 時間に書く行の上限
+ * （`D1_WRITE_ROWS_PER_HOUR`）・drainEndsAt: 今のペースで送り待ちを書き終える見込みの時刻（送り待ちが空なら null。Issue #284）
  */
 export type D1Status = {
   failing: boolean;
@@ -121,6 +130,9 @@ export type D1Status = {
   pending: number;
   undispatched: number;
   dead: number;
+  writtenThisHour: number;
+  rowsPerHour: number;
+  drainEndsAt: number | null;
 };
 
 /** 1 回の flush で D1 に書く batch の数の上限（1 batch は 50 行。残りは次のアラームで続ける。Issue #249） */
@@ -413,6 +425,8 @@ export class Director extends DurableObject<Env> {
   private flushing = false;
   /** 直前の flush が、1 回に書く batch の上限で止めた（残りを DRAIN_MS 後に書く） */
   private draining = false;
+  /** 直前の flush が、1 時間に書く行の上限で止めた。次に書ける時刻（次の時間帯の始まり。Issue #284） */
+  private pacedUntil: number | null = null;
   /** D1 に書けないか（d1_status の写し。null は、まだ読んでいない） */
   private d1Failing: boolean | null = null;
   /** D1 に書けないことを、最後にログに出した時刻 */
@@ -611,6 +625,12 @@ export class Director extends DurableObject<Env> {
         error TEXT,
         moved_at INTEGER NOT NULL
       );
+      -- 時間帯（時刻の時間帯）ごとに D1 に書いた行（文）の数と記録の数（Issue #284。書き戻しのペース。今より前の時間帯は消す）
+      CREATE TABLE IF NOT EXISTS d1_writes (
+        hour INTEGER PRIMARY KEY,
+        rows INTEGER NOT NULL,
+        records INTEGER NOT NULL DEFAULT 0
+      );
     `);
     this.planner.init();
     // 作り直された後の最初の呼び出し（アラームを含む）の前に、見直しの待ちに合うアラームを掛け直す（Issue #202。
@@ -677,12 +697,25 @@ export class Director extends DurableObject<Env> {
   /** 指揮が D1 に書けているか・送り待ちの量（`GET /state` の `d1`。Issue #249。数は、聞かれたときだけ数える） */
   async d1Status(): Promise<D1Status> {
     const row = this.d1Row();
+    const now = this.now();
+    const counts = this.outboxCounts();
+    const written = this.d1Written(now);
+    const rowsPerHour = this.d1RowsPerHour();
     return {
       failing: row?.failing === 1,
       since: row?.since ?? null,
       error: row?.error ?? null,
-      ...this.outboxCounts(),
+      ...counts,
       dead: this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM outbox_dead").one().n,
+      writtenThisHour: written.rows,
+      rowsPerHour,
+      drainEndsAt: d1DrainEndsAt({
+        pending: counts.pending,
+        written: written.rows,
+        records: written.records,
+        limit: rowsPerHour,
+        now,
+      }),
     };
   }
 
@@ -1953,6 +1986,8 @@ export class Director extends DurableObject<Env> {
    *    （D1 に書けない間に記録が溜まっても、起動・ラベルの写し・Ready が待たされない）。
    * 2. 決めた記録を古い順に 50 件ずつ D1 に書き、書けた分だけ消す（影の印は dispatched が 1 でないもの）。
    *    1 回に書く batch は FLUSH_MAX_BATCHES まで。残りは DRAIN_MS 後のアラームで続ける（Issue #249）。
+   *    1 時間（時刻の時間帯）に書く行（文）の数は D1_WRITE_ROWS_PER_HOUR まで。超えるなら書かずに止め、次の時間帯の始まりに
+   *    続ける（D1 が戻った後に、溜めた記録で戻った日の上限を使い切らない。Issue #284）。1 段めは止めない。
    * 送った「すること」は、D1 に書けなくても送り直さない（送る口に渡せたので）。送る口に渡せなければ例外を投げ、次に送り直す
    * （受け手が Issue・回・仕事で重複を捨てる。ラベルの写しは何度しても同じ）。
    * 読むのは、送り待ちの先頭の行と、まだ決めていない行だけ（索引 outbox_dispatched）。送り待ちが溜まっても、
@@ -1963,6 +1998,7 @@ export class Director extends DurableObject<Env> {
     if (this.flushing) return;
     this.flushing = true;
     this.draining = false;
+    this.pacedUntil = null;
     try {
       await this.sendPendingNotices();
       for (let batches = 0; ;) {
@@ -1977,8 +2013,8 @@ export class Director extends DurableObject<Env> {
           }>("SELECT seq, record, dispatched, failures FROM outbox ORDER BY seq LIMIT 50")
           .toArray();
         const end = head.findIndex((r) => r.dispatched === null);
-        const rows = end === -1 ? head : head.slice(0, end);
-        if (rows.length === 0) {
+        const decided = end === -1 ? head : head.slice(0, end);
+        if (decided.length === 0) {
           // 送っている間に積まれた記録があれば、もう 1 周する
           if (!this.hasUndispatched()) return;
           continue;
@@ -1987,9 +2023,24 @@ export class Director extends DurableObject<Env> {
           this.draining = true;
           return;
         }
+        // 1 時間に書く行の上限（Issue #284）。この時間帯の残りの枠に収まる分だけ書き、1 つも書けなければ止める
+        const now = this.now();
+        const statements = decided.map((row) => this.rowStatements(row));
+        const pace = d1Take(
+          this.d1Written(now, true).rows,
+          this.d1RowsPerHour(),
+          statements.map((s) => s.length),
+          now,
+        );
+        if (pace.nextAt !== null) {
+          this.pacedUntil = pace.nextAt;
+          return;
+        }
+        const rows = decided.slice(0, pace.take);
+        const batch = statements.slice(0, pace.take).flat();
         batches++;
         try {
-          await this.env.DB.batch(rows.flatMap((row) => this.rowStatements(row)));
+          await this.env.DB.batch(batch);
         } catch (error) {
           // 一時的でない誤りなら、先頭の記録だけを書いてみて、何度書いても落ちる記録なら別の表へ移す（後ろを止めない）
           if (
@@ -2003,10 +2054,13 @@ export class Director extends DurableObject<Env> {
           throw new D1WriteError(errorMessage(error));
         }
         this.noteD1(null);
-        this.sql.exec(
-          "DELETE FROM outbox WHERE seq <= ? AND dispatched IS NOT NULL",
-          rows[rows.length - 1].seq,
-        );
+        this.ctx.storage.transactionSync(() => {
+          this.noteD1Written(now, batch.length, rows.length);
+          this.sql.exec(
+            "DELETE FROM outbox WHERE seq <= ? AND dispatched IS NOT NULL",
+            rows[rows.length - 1].seq,
+          );
+        });
       }
     } finally {
       this.flushing = false;
@@ -2015,6 +2069,39 @@ export class Director extends DurableObject<Env> {
 
   private rowStatements(row: { record: string; dispatched: number | null }): D1PreparedStatement[] {
     return this.statements(JSON.parse(row.record) as OutboxRecord, row.dispatched !== 1);
+  }
+
+  /** 1 時間に D1 に書く行の上限（`D1_WRITE_ROWS_PER_HOUR`。Issue #284） */
+  private d1RowsPerHour(): number {
+    return d1WriteRowsPerHour(this.env as unknown as D1PaceVars);
+  }
+
+  /**
+   * この時間帯に D1 に書いた行（文）の数と記録の数（Issue #284）。prune: 今より前の時間帯の行を消す（flush のときだけ。
+   * `/state` は読むだけ）
+   */
+  private d1Written(now: number, prune = false): { rows: number; records: number } {
+    const hour = hourOf(now);
+    if (prune) this.sql.exec("DELETE FROM d1_writes WHERE hour < ?", hour);
+    return (
+      this.sql
+        .exec<{
+          rows: number;
+          records: number;
+        }>("SELECT rows, records FROM d1_writes WHERE hour = ?", hour)
+        .toArray()[0] ?? { rows: 0, records: 0 }
+    );
+  }
+
+  /** D1 に書けた行（文）の数と記録の数を、この時間帯に足す（Issue #284） */
+  private noteD1Written(now: number, rows: number, records: number): void {
+    this.sql.exec(
+      `INSERT INTO d1_writes (hour, rows, records) VALUES (?, ?, ?)
+       ON CONFLICT (hour) DO UPDATE SET rows = rows + excluded.rows, records = records + excluded.records`,
+      hourOf(now),
+      rows,
+      records,
+    );
   }
 
   /**
@@ -2028,8 +2115,9 @@ export class Director extends DurableObject<Env> {
     dispatched: number | null;
     failures: number | null;
   }): Promise<boolean> {
+    let statements: D1PreparedStatement[] = [];
     try {
-      const statements = this.rowStatements(row);
+      statements = this.rowStatements(row);
       if (statements.length > 0) await this.env.DB.batch(statements);
     } catch (error) {
       const message = errorMessage(error);
@@ -2056,7 +2144,10 @@ export class Director extends DurableObject<Env> {
       });
       return true;
     }
-    this.sql.exec("DELETE FROM outbox WHERE seq = ?", row.seq);
+    this.ctx.storage.transactionSync(() => {
+      this.noteD1Written(this.now(), statements.length, 1);
+      this.sql.exec("DELETE FROM outbox WHERE seq = ?", row.seq);
+    });
     return true;
   }
 
@@ -2357,7 +2448,14 @@ export class Director extends DurableObject<Env> {
     // 人待ちの再通知の時刻（Issue #197。影のときも、送らないと決めた記録を残すために鳴らす）
     const remind = this.nextHumanReminder(now);
     if (!failed && remind !== null) next = next === null ? remind : Math.min(next, remind);
-    if (this.hasPending() || (!isShadow(this.env.DIRECTOR_MODE) && this.hasUnsentNotice())) {
+    // 1 時間に書く行の上限で止めている間は、送り待ちの書き直しを、次に書ける時刻（次の時間帯の始まり）まで待つ（Issue #284）
+    const paced = this.pacedUntil !== null && this.pacedUntil > now ? this.pacedUntil : null;
+    const pending = this.hasPending();
+    if (pending && paced !== null) next = next === null ? paced : Math.min(next, paced);
+    if (
+      (pending && paced === null) ||
+      (!isShadow(this.env.DIRECTOR_MODE) && this.hasUnsentNotice())
+    ) {
       next = next === null ? retry : Math.min(next, retry);
     }
     // flush が上限で止めた（D1 が戻った後の溜まった記録）なら、続きをすぐ書く

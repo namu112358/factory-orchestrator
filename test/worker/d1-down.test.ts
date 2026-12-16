@@ -7,6 +7,7 @@ import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { HOUR_MS, nextHourAt } from "../../src/core/d1-pace.ts";
 import { D1_DEAD_AFTER } from "../../src/core/retry.ts";
 import { DRAIN_MS, FLUSH_MAX_BATCHES, RETRY_MS } from "../../src/director.ts";
 import { inboxStatement } from "../../src/forward.ts";
@@ -375,5 +376,139 @@ describe("送り待ちが溜まったとき（Issue #249）", () => {
       await count("SELECT COUNT(*) AS n FROM session_signals WHERE session_id = 'dup-session'"),
     ).toBe(1);
     expect((await f.stub.d1Status()).pending).toBe(0);
+  });
+});
+
+/** 送り待ちに、D1 に書く記録（session_signals の 1 行）を 1 つ、指揮の defer で積む（アラームも掛かる） */
+const deferSignal = (f: Factory, session: string) =>
+  f.stub.defer([
+    {
+      sql: `INSERT INTO session_signals (kind, session_id, hook, at, received_at, repository)
+            VALUES ('alive', ?, 'PostToolUse', ?, ?, 'test')`,
+      params: [session, f.now, f.now],
+    },
+  ]);
+
+/** 時間帯ごとに、D1 に書けた prefix の行の数（アラームを 1 つずつ鳴らし、鳴らした時刻の時間帯に足す） */
+async function ringUntilWritten(
+  f: Factory,
+  prefix: string,
+  total: number,
+  perHour: Map<number, number>,
+  limit = 500,
+): Promise<void> {
+  let before = await signalsLike(prefix);
+  for (let i = 0; i < limit && before < total; i++) {
+    await ringOnce(f);
+    const after = await signalsLike(prefix);
+    const hour = Math.floor(f.now / HOUR_MS);
+    perHour.set(hour, (perHour.get(hour) ?? 0) + after - before);
+    before = after;
+  }
+}
+
+describe("D1 が戻った後の書き戻しのペース（Issue #284）", () => {
+  it("送り待ちの 5,000 行は、どの時間帯でも上限を超えずに書かれ、最後には全部書かれる", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = { D1_WRITE_ROWS_PER_HOUR: "1000" };
+    d1Down(f, true);
+    await fillOutbox(f, 4_999, "pace");
+    await deferSignal(f, "pace-last");
+    d1Down(f, false);
+
+    // 1 つめの時間帯: 1 回のアラームは FLUSH_MAX_BATCHES まで。続きの DRAIN_MS 後で上限に届いて止める
+    await ringOnce(f);
+    expect(await signalsLike("pace"), "1 回のアラームの上限の分").toBe(FLUSH_MAX_BATCHES * 50);
+    expect(await f.alarmAt(), "続きはすぐ").toBe(f.now + DRAIN_MS);
+    await ringOnce(f);
+    expect(await signalsLike("pace"), "この時間帯の上限で止めた").toBe(1_000);
+    expect(await f.alarmAt(), "次の時間帯の始まりに掛ける（RETRY_MS 後に詰めない）").toBe(
+      nextHourAt(f.now),
+    );
+    const status = await f.stub.d1Status();
+    expect(status).toMatchObject({ writtenThisHour: 1_000, rowsPerHour: 1_000, pending: 4_000 });
+    // 残り 4,000 行は、10〜13 時の 4 つの時間帯で書く
+    expect(status.drainEndsAt, "書き終える見込み").toBe(nextHourAt(f.now) + 3 * HOUR_MS);
+
+    const perHour = new Map<number, number>([[Math.floor(f.now / HOUR_MS), 1_000]]);
+    await ringUntilWritten(f, "pace", 5_000, perHour);
+    expect(await signalsLike("pace"), "最後には全部書いた").toBe(5_000);
+    expect(perHour.size, "5 つの時間帯に分けて書いた").toBe(5);
+    for (const [hour, rows] of perHour) {
+      expect(rows, `時間帯 ${hour} に書いた行`).toBeLessThanOrEqual(1_000);
+    }
+    expect(await f.stub.d1Status()).toMatchObject({ pending: 0, drainEndsAt: null });
+  });
+
+  it("書き戻しの間に積んだ新しい記録は、溜めた記録より後に書かれる", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = { D1_WRITE_ROWS_PER_HOUR: "1000" };
+    d1Down(f, true);
+    await fillOutbox(f, 1_500, "old");
+    await deferSignal(f, "old-last");
+    d1Down(f, false);
+    await ringOnce(f);
+    await ringOnce(f);
+    expect(await signalsLike("old"), "この時間帯の上限で止めた").toBe(1_000);
+
+    // 上限で止めている間に、新しい記録が来る
+    for (let i = 0; i < 3; i++) await deferSignal(f, `new-${i}`);
+    expect(await signalsLike("new"), "溜めた記録より先には書かない").toBe(0);
+
+    await ringUntilWritten(f, "new", 3, new Map());
+    expect(await signalsLike("old")).toBe(1_501);
+    expect(await signalsLike("new")).toBe(3);
+    const order = await env.DB.prepare(
+      `SELECT
+         (SELECT MAX(id) FROM session_signals WHERE session_id LIKE 'old-%') AS old_last,
+         (SELECT MIN(id) FROM session_signals WHERE session_id LIKE 'new-%') AS new_first,
+         (SELECT MAX(received_at) FROM session_signals WHERE session_id LIKE 'old-%') AS old_at,
+         (SELECT MIN(received_at) FROM session_signals WHERE session_id LIKE 'new-%') AS new_at`,
+    ).first<{ old_last: number; new_first: number; old_at: number; new_at: number }>();
+    expect(order!.new_first, "D1 の行の順").toBeGreaterThan(order!.old_last);
+    expect(order!.new_at, "時刻の順").toBeGreaterThan(order!.old_at);
+  });
+
+  it("書き戻しの間も、新しい出来事の「すること」（起動）は待たされずに送られる", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = { D1_WRITE_ROWS_PER_HOUR: "1000" };
+    d1Down(f, true);
+    await fillOutbox(f, 3_000, "busy");
+    await deferSignal(f, "busy-last");
+    d1Down(f, false);
+    await ringOnce(f);
+    await ringOnce(f);
+    const paused = await f.alarmAt();
+    expect(paused, "上限で止めた").toBe(nextHourAt(f.now));
+
+    await go(f, 4921);
+    await f.settle();
+    expect(f.now, "次の時間帯の前").toBeLessThan(paused!);
+    expect(f.fire.fired, "見直して起動した").toBe(1);
+    expect(await signalsLike("busy"), "溜めた記録は上限のまま").toBe(1_000);
+    expect(
+      await count("SELECT COUNT(*) AS n FROM director_actions WHERE issue = 4921"),
+      "起動の記録は、溜めた記録の後で書く",
+    ).toBe(0);
+  });
+
+  it("/state の d1 に、この時間帯に書いた行・上限・書き終える見込みが出る。送り待ちが空なら見込みは null", async () => {
+    const f = await Factory.create("live");
+    const empty = await f.stub.d1Status();
+    expect(empty).toMatchObject({
+      pending: 0,
+      writtenThisHour: 0,
+      rowsPerHour: 5_000,
+      drainEndsAt: null,
+    });
+
+    await deferSignal(f, "state-1");
+    expect((await f.stub.d1Status()).drainEndsAt, "この時間帯の枠に収まる").toBe(f.now);
+    await ringOnce(f);
+    expect(await f.stub.d1Status()).toMatchObject({
+      pending: 0,
+      writtenThisHour: 1,
+      drainEndsAt: null,
+    });
   });
 });
