@@ -18,6 +18,7 @@ import {
   readChecks,
   readFields,
   readIssue,
+  readReopenedAt,
   reviewersToAsk,
 } from "../../src/core/observe.ts";
 import { LABELS } from "../../src/core/labels.ts";
@@ -215,6 +216,46 @@ describe("今の姿の読み（observe）", () => {
     assert.equal(o?.pull?.review.state, "none");
     assert.equal(observe({ issue, pulls: [] })?.pull, null);
     assert.equal(observe({ issue: null, pulls: [] }), null);
+  });
+
+  it("PR の出来事から、いちばん新しい reopened の時刻を reopenedAt に読む。渡さない・reopened が無い・形が合わないときは null（Issue #225）", () => {
+    const at = (s: string) => Date.parse(s);
+    const events = [
+      { event: "closed", created_at: "2026-12-16T01:00:00Z" },
+      { event: "reopened", created_at: "2026-12-16T02:00:00Z" },
+      { event: "closed", created_at: "2026-12-16T03:00:00Z" },
+      { event: "reopened", created_at: "2026-12-16T04:00:00Z" },
+      { event: "labeled", created_at: "2026-12-16T05:00:00Z" },
+    ];
+    assert.equal(readReopenedAt(events), at("2026-12-16T04:00:00Z"));
+    // 並びに寄らない（いくつかのページをつないでも、新しいほう）
+    assert.equal(readReopenedAt(events.toReversed()), at("2026-12-16T04:00:00Z"));
+    assert.equal(readReopenedAt([{ event: "closed", created_at: "2026-12-16T01:00:00Z" }]), null);
+    assert.equal(readReopenedAt([]), null);
+    assert.equal(readReopenedAt(undefined), null);
+    assert.equal(readReopenedAt({ message: "Not Found" }), null);
+    // 形が合わない行は読み飛ばす
+    assert.equal(
+      readReopenedAt([
+        null,
+        "reopened",
+        { event: "reopened" },
+        { event: "reopened", created_at: "いつか" },
+        { event: "reopened", created_at: 1 },
+        { event: "reopened", created_at: "2026-12-16T02:00:00Z" },
+      ]),
+      at("2026-12-16T02:00:00Z"),
+    );
+
+    const issue = { number: 7, state: "open", labels: [], assignees: [] };
+    const reads = { issue, pulls: [pr(11, "claude/issue-7")] };
+    assert.equal(observe({ ...reads, events })?.pull?.reopenedAt, at("2026-12-16T04:00:00Z"));
+    assert.equal(observe(reads)?.pull?.reopenedAt, null);
+    assert.equal(observe({ ...reads, events: [] })?.pull?.reopenedAt, null);
+    assert.equal(observe({ ...reads, events: { message: "x" } })?.pull?.reopenedAt, null);
+    // 閉じた PR では読まない
+    const closed = { issue, pulls: [pr(11, "claude/issue-7", { state: "closed" })], events };
+    assert.equal(observe(closed)?.pull?.reopenedAt, null);
   });
 });
 

@@ -14,6 +14,8 @@ import {
   PULLFROG_CHECK_NAME,
   START_DEADLINE_MS,
 } from "../../src/core/rules.ts";
+import type { DmNotice } from "../../src/core/slack.ts";
+import type { Director } from "../../src/director.ts";
 import { READ_RETRY_MS } from "../../src/director-plan.ts";
 import {
   clearRecords,
@@ -25,6 +27,7 @@ import {
   PLAN_COALESCE_MS,
   pullRepos,
   rows,
+  T0,
 } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
 import {
@@ -1255,9 +1258,10 @@ describe("本物で見つかった小さな残り（Issue #155）を plan で流
     await f.settle();
     await f.webhook(checkDone(9602, sha, PULLFROG_CHECK_NAME, PULLFROG_APP_SLUG));
     await f.settle();
-    // 両方が通った PR の見直しは、土台との衝突を PR 1 つの答えで読む 1 回が足される（1 回に 5 回読む。Issue #237）
-    expect((await reads(9602)) - before, "読むチェックの 2 回だけ見直す（1 回に 5 回読む）").toBe(
-      10,
+    // 両方が通った PR の見直しは、土台との衝突を PR 1 つの答えで読む 1 回（Issue #237）と、開き直した時刻を PR の出来事で
+    // 読む 1 回（Issue #225）が足される（1 回に 6 回読む）
+    expect((await reads(9602)) - before, "読むチェックの 2 回だけ見直す（1 回に 6 回読む）").toBe(
+      12,
     );
     expect(await f.planOf(9602)).toMatchObject({ phase: "approve-wait" });
   });
@@ -1403,9 +1407,148 @@ describe("土台と衝突した係の PR（Issue #237）を plan で流す", () 
     }
     expect(await step("pending"), "まだ").toBe(4);
     expect(await step("success", "pending"), "片方だけ通った").toBe(4);
-    expect(await step("success"), "両方が通った").toBe(5);
+    expect(
+      await step("success"),
+      "両方が通った（衝突と、開き直した時刻の出来事。Issue #225）",
+    ).toBe(6);
     expect(await f.planOf(9704)).toMatchObject({ phase: "approve-wait" });
     expect(await step("failure", "success"), "落ちた").toBe(4);
     expect(await f.planOf(9704)).toMatchObject({ job: "fix" });
+  });
+});
+
+describe("閉じて開き直した係の PR（Issue #225）を plan で流す", () => {
+  /** 見直しで GitHub を読んだ回数（見直しの記録 plan_shadow の api_calls の和） */
+  const reads = (issue: number) =>
+    count(
+      "SELECT COALESCE(SUM(api_calls), 0) AS n FROM plan_shadow WHERE issue = ? AND engine = 'plan'",
+      issue,
+    );
+  const eventReads = (f: Factory, pr: number) =>
+    f.github.calls.filter((c) => c.method === "GET" && c.path.endsWith(`/issues/${pr}/events`));
+
+  /** 試験の指揮を作り、DM の知らせを箱に入れる */
+  async function director() {
+    const f = await Factory.create("live");
+    const box = { notices: [] as DmNotice[] };
+    await runInDurableObject(f.stub, (instance: Director) => {
+      (instance as unknown as { notify: (n: DmNotice[]) => Promise<void> }).notify = async (n) => {
+        box.notices.push(...n);
+      };
+    });
+    return { f, box };
+  }
+
+  /** PR を閉じて（係は人待ち pr-closed）、開き直す（出来事に reopened を積む） */
+  async function closeAndReopen(f: Factory, issue: number): Promise<void> {
+    const pull = pullOf(f, issue);
+    if (pull) pull.state = "closed";
+    await poke(f, issue);
+    await f.settle();
+    expect(await f.planOf(issue)).toMatchObject({ phase: "human-wait", wait: "pr-closed" });
+    vi.setSystemTime(Date.now() + 10 * MIN);
+    if (pull) pull.state = "open";
+    const at = (ms: number) => new Date(ms).toISOString();
+    f.github.events.set(PR(issue), [
+      { event: "ready_for_review", created_at: at(Date.now() - 2 * HOUR) },
+      { event: "closed", created_at: at(Date.now() - 10 * MIN) },
+      { event: "reopened", created_at: at(Date.now()) },
+    ]);
+    vi.setSystemTime(Date.now() + MIN);
+  }
+
+  it("チェックが通った PR を開き直した → 人待ち reopened（needs:help）。Slack の DM は reason: reopened。頭が替わると Approve 待ちに戻る", async () => {
+    const { f, box } = await director();
+    await approvable(f, 9801);
+    await closeAndReopen(f, 9801);
+    await poke(f, 9801);
+    await f.settle();
+    expect(await f.planOf(9801)).toMatchObject({ phase: "human-wait", wait: "reopened" });
+    expect(f.github.labelsOf(9801)).toContain("needs:help");
+    expect(box.notices.map((n) => n.reason)).toEqual(["pr-closed", "reopened"]);
+    expect(box.notices[1]).toMatchObject({ kind: "dm", issue: 9801, reason: "reopened" });
+    expect(eventReads(f, PR(9801)).length).toBeGreaterThan(0);
+    // 同じ頭のまま見直しても、知らせは出し直さない
+    await poke(f, 9801);
+    await f.settle();
+    expect(box.notices).toHaveLength(2);
+    // 開き直しで同じ頭の CI が走り直しても（pending）解かず、通った後も人待ちのまま（知らせも出し直さない）
+    checks(f, SHA(9801), "pending");
+    await poke(f, 9801);
+    await f.settle();
+    expect(await f.planOf(9801)).toMatchObject({ phase: "human-wait", wait: "reopened" });
+    expect(f.github.labelsOf(9801)).toContain("needs:help");
+    checks(f, SHA(9801), "success");
+    await poke(f, 9801);
+    await f.settle();
+    expect(await f.planOf(9801)).toMatchObject({ phase: "human-wait", wait: "reopened" });
+    expect(f.github.labelsOf(9801)).toContain("needs:help");
+    expect(box.notices).toHaveLength(2);
+
+    // 人が土台を取り込んだ（新しい頭の commit）→ 係が解く。新しい頭で通れば Approve 待ち
+    const pull = pullOf(f, 9801);
+    if (pull) pull.sha = SHA(98012);
+    checks(f, SHA(98012), "success");
+    await poke(f, 9801);
+    await f.settle();
+    expect(await f.planOf(9801)).toMatchObject({ phase: "approve-wait" });
+    expect(f.github.labelsOf(9801)).not.toContain("needs:help");
+    expect(fires(f, 9801)).toHaveLength(1);
+  });
+
+  it("人が needs:help を外しても解け、同じ頭では出し直さない（Approve 待ち）", async () => {
+    const { f, box } = await director();
+    await approvable(f, 9802);
+    await closeAndReopen(f, 9802);
+    await poke(f, 9802);
+    await f.settle();
+    expect(await f.planOf(9802)).toMatchObject({ wait: "reopened" });
+    f.github.labels.get(9802)?.delete("needs:help");
+    await poke(f, 9802);
+    await f.settle();
+    expect(await f.planOf(9802)).toMatchObject({ phase: "approve-wait" });
+    expect(f.github.labelsOf(9802)).not.toContain("needs:help");
+    expect(box.notices.map((n) => n.reason)).toEqual(["pr-closed", "reopened"]);
+  });
+
+  it("チェックが通っていない PR では、出来事の API を読まない（開き直してもレビュー待ち）", async () => {
+    const f = await Factory.create("live");
+    await implemented(f, 9803);
+    checks(f, SHA(9803), "pending");
+    await closeAndReopen(f, 9803);
+    await poke(f, 9803);
+    await f.settle();
+    expect(await f.planOf(9803)).toMatchObject({ phase: "review-wait" });
+    expect(eventReads(f, PR(9803))).toHaveLength(0);
+    const before = await reads(9803);
+    await poke(f, 9803);
+    await f.settle();
+    expect((await reads(9803)) - before, "Issue・PR・チェック・レビューの 4 回").toBe(4);
+    // 落ちた PR でも読まない
+    checks(f, SHA(9803), "failure", "success");
+    await poke(f, 9803);
+    await f.settle();
+    expect(eventReads(f, PR(9803))).toHaveLength(0);
+  });
+
+  it("出来事が 100 件を超えたら、いちばん後ろのページも読み、新しいほうの reopened を使う", async () => {
+    const f = await Factory.create("live");
+    await approvable(f, 9804);
+    await closeAndReopen(f, 9804);
+    const recent = f.github.events.get(PR(9804)) ?? [];
+    const old = Array.from({ length: 120 }, () => ({
+      event: "labeled",
+      created_at: new Date(T0).toISOString(),
+    }));
+    f.github.events.set(PR(9804), [...old, ...recent]);
+    await poke(f, 9804);
+    await f.settle();
+    expect(await f.planOf(9804)).toMatchObject({ phase: "human-wait", wait: "reopened" });
+    const seen = eventReads(f, PR(9804)).length;
+    const before = await reads(9804);
+    await poke(f, 9804);
+    await f.settle();
+    expect(eventReads(f, PR(9804)).length - seen, "1 ページめと、いちばん後ろのページ").toBe(2);
+    expect((await reads(9804)) - before, "衝突の 1 回と出来事の 2 ページを足して 7 回").toBe(7);
   });
 });
