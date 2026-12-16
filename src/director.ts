@@ -539,6 +539,7 @@ export class Director extends DurableObject<Env> {
       if (pull?.kind === "check" && !readsCheck(pull, namingOf(this.env))) {
         return { duplicate: false, accepted: false };
       }
+      // 番に関係のないラベルの付け外し（touch）も、ほかの出来事と同じく見直しの合図にする（まとめで 1 回。Issue #188）
       if (event?.type === "heartbeat") this.planner.alive(issue, event.run, now);
       else this.planner.signal(issue, event?.type ?? delivery.pull?.kind ?? "fact", true, now);
       return { duplicate: false, accepted: true };

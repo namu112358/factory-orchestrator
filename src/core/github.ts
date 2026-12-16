@@ -238,6 +238,10 @@ function fromIssues(p: Json, time: number): IssueTurnEvent | null {
     // 着手の合図（status:ready と implement:auto がそろい、implement:interactive と人の番のラベルが無い）を読み直す
     return { issue, event: { type: startSignal(flags) ? "ready" : "unready", at: time } };
   }
+  // ほかのラベル（上のどの分岐にも当たらないもの）の付け外しは、番を動かさない見直しの合図にする（Issue #188）
+  if (action === "labeled" || action === "unlabeled") {
+    return { issue, event: { type: "touch", at: time } };
+  }
   return null;
 }
 

@@ -68,6 +68,7 @@ export type PrHead = { pr: number; sha: string };
  * hold: 人が人の番のラベル（needs:help）を付けた。待ちの番・まだ取られていない回を、人の番に戻す（ラベルは写さない）。
  * resume: 人が人の番のラベル（needs:answer・needs:help）を外し、もう残っていない。前の仕事の待ちに戻す。
  *   auto: implement:auto があり implement:interactive が無いか・ready: status:ready があるか（どちらも外した後のラベルで読む）。
+ * touch: 番に関係のないラベルが付いた・外れた。番の状態は動かさず、見直しの合図にだけ使う（plan の指揮。Issue #188）。
  */
 export type TurnEvent =
   | { type: "ready"; at: number }
@@ -89,7 +90,8 @@ export type TurnEvent =
   | { type: "hold"; at: number }
   | { type: "resume"; auto: boolean; ready: boolean; at: number }
   | { type: "merged"; at: number }
-  | { type: "closed"; at: number };
+  | { type: "closed"; at: number }
+  | { type: "touch"; at: number };
 
 /**
  * すること。fire: Routine の起動を頼む・label: GitHub のラベルを写す（付けるのが先、外すのが後）・
