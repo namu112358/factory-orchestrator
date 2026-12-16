@@ -1,5 +1,5 @@
 /**
- * 人ごとの Routine を起動し、並行の上限を人ごとに数える（Issue #125）。受け口から指揮・起動の受け手・/claim まで端から端まで流す。
+ * 人ごとの Routine を起動し、並行の上限を人ごとに数える（Issue #125。口の値の形は #128）。受け口から指揮・起動の受け手・/claim まで端から端まで流す。
  * 外は偽の /fire（口ごとに分けられる）と偽の GitHub だけ（test/worker/support/factory.ts）。ログイン名・URL・トークンはすべて作り物。
  */
 import { env } from "cloudflare:workers";
@@ -24,11 +24,11 @@ const URL_B = "https://fire-b.invalid/v1/claude_code/routines/trig_b/fire";
 const URL_DEFAULT = "https://fire.invalid/v1/claude_code/routines/trig_test/fire";
 const TOKEN_DEFAULT = "test-routine-fire-token";
 
-/** 人ごとの起動の口（秘密の値 ROUTINE_FIRE_PORTS の形） */
-const PORTS = JSON.stringify({
-  "dev-a": { url: URL_A, token: "test-token-a" },
-  "Dev-B": { url: URL_B, token: "test-token-b" },
-});
+/** 人ごとの起動の口（人ごとの秘密の値 ROUTINE_FIRE_PORTS_<ログイン名> の形。1 組だけの値と、並びの値。Issue #128） */
+const PORTS = {
+  ROUTINE_FIRE_PORTS_DEV_A: JSON.stringify({ url: URL_A, token: "test-token-a" }),
+  ROUTINE_FIRE_PORTS_DEV_B: JSON.stringify([{ url: URL_B, token: "test-token-b" }]),
+};
 
 const iso = (t: number) => new Date(t).toISOString();
 
@@ -78,7 +78,7 @@ const fired = (fire: FakeFire) =>
 describe("人ごとの枠", () => {
   it("2 人がそれぞれ 4 件ずつ着手の合図を出すと、1 人 3 件ずつ起動し、残りは待つ（1 人の枠が埋まっても、もう 1 人は起動する）", async () => {
     const f = await Factory.create("live");
-    f.extraVars = { ROUTINE_FIRE_PORTS: PORTS };
+    f.extraVars = { ...PORTS };
     // dev-a が先に 4 件。4 件めは dev-a の枠が埋まっているので待つが、後から来た dev-b の Issue は起動する
     for (const issue of [12501, 12502, 12503, 12504]) await start(f, issue, "dev-a");
     for (const issue of [12511, 12512, 12513, 12514]) await start(f, issue, "dev-b");
@@ -168,7 +168,7 @@ describe("人ごとの枠", () => {
 
   it("持ち主を決める: 札を付けた人。bot が付けた札は持ち主にせず、作った人にする", async () => {
     const f = await Factory.create("live");
-    f.extraVars = { ROUTINE_FIRE_PORTS: PORTS };
+    f.extraVars = { ...PORTS };
     await start(f, 12551, "helper[bot]", "dev-a");
     await f.pump();
     expect(fired(f.fire)).toEqual([
@@ -180,7 +180,7 @@ describe("人ごとの枠", () => {
 describe("整えの完了", () => {
   it("係が付けた implement:auto（こだま）は持ち主にせず、整えを頼んだ人の Routine で実装を起動する", async () => {
     const f = await Factory.create("live");
-    f.extraVars = { ROUTINE_FIRE_PORTS: PORTS };
+    f.extraVars = { ...PORTS };
     f.github.addLabel(12601, "refine");
     await f.webhook(labeled(12601, "refine", f.now, "dev-b"));
     await f.pump();
@@ -217,7 +217,7 @@ describe("整えの完了", () => {
 describe("人ごとの起動の口", () => {
   it("登録の無い人は既定の口、既定も無ければ起動せずに人の番にし、理由を残す", async () => {
     const f = await Factory.create("live");
-    f.extraVars = { ROUTINE_FIRE_PORTS: PORTS };
+    f.extraVars = { ...PORTS };
     await start(f, 12561, "dev-c");
     await f.pump();
     expect(fired(f.fire)).toEqual([
@@ -225,7 +225,7 @@ describe("人ごとの起動の口", () => {
     ]);
 
     // 既定の口を空にする: 登録の無い人の Issue は人の番（needs:help）。登録のある人は、その人の口で起動する
-    f.extraVars = { ROUTINE_FIRE_PORTS: PORTS, ROUTINE_FIRE_URL: "" };
+    f.extraVars = { ...PORTS, ROUTINE_FIRE_URL: "" };
     await start(f, 12562, "dev-c");
     await start(f, 12563, "dev-a");
     await f.pump();
@@ -252,7 +252,7 @@ describe("人ごとの起動の口", () => {
 
   it("1 人の口が 429 を返している間も、ほかの人の起動は進む（429 は口ごとに数え、同じ口は待たせる）", async () => {
     const f = await Factory.create("live");
-    f.extraVars = { ROUTINE_FIRE_PORTS: PORTS };
+    f.extraVars = { ...PORTS };
     const portA = new FakeFire("rate-limited", { retryAfterSeconds: 600 });
     f.fireByUrl.set(URL_A, portA);
     await start(f, 12571, "dev-a");
@@ -286,22 +286,25 @@ describe("人ごとの起動の口", () => {
 });
 
 describe("設定の誤りの記録", () => {
-  it("合わない ROUTINE_FIRE_PORTS・WIP_LIMIT_* は、同じ値については 1 回だけ記録に出す（値は出さない）", async () => {
+  it("合わない口の値・WIP_LIMIT_* は、同じ値については 1 回だけ記録に出す（ログイン名も値も出さない）", async () => {
     const f = await Factory.create("live");
-    f.extraVars = { ROUTINE_FIRE_PORTS: "{not json", WIP_LIMIT_TOTAL: "many" };
+    f.extraVars = { ROUTINE_FIRE_PORTS_DEV_A: "{not json", WIP_LIMIT_TOTAL: "many" };
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
       for (const issue of [12611, 12612, 12613]) await start(f, issue, "dev-a");
       await f.pump();
       const lines = logged.mock.calls.map((c) => String(c[0]));
       expect(lines.filter((l) => l.startsWith("起動の口の設定"))).toEqual([
-        "起動の口の設定: ROUTINE_FIRE_PORTS が JSON として読めません",
+        "起動の口の設定: 人ごとの口の値の 1 人め（名前の順）が JSON として読めません",
+        "起動の口の設定: 人ごとの口の値の 1 人め（名前の順）に使える口が無いので、その人の Issue は起動しません",
       ]);
+      for (const l of lines) expect(l).not.toMatch(/dev-a|DEV_A/);
       expect(lines.filter((l) => l.startsWith("枠の設定"))).toEqual([
         "枠の設定: WIP_LIMIT_TOTAL が合いません。既定を使います",
       ]);
-      // 口の設定が読めなければ、みな既定の口で起動する
-      expect(fired(f.fire).map((c) => c.url)).toEqual([URL_DEFAULT, URL_DEFAULT, URL_DEFAULT]);
+      // その人の値が読めなければ、既定の口（ほかの人のアカウント）では起動せず、人の番にする（Issue #128）
+      expect(fired(f.fire)).toEqual([]);
+      expect(await turns(f, [12611, 12612, 12613])).toEqual(["human", "human", "human"]);
     } finally {
       logged.mockRestore();
     }

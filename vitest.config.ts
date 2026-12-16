@@ -23,6 +23,11 @@ export default defineConfig({
           // 外へ出ないよう、届かない名前に向ける（テストは偽の /fire・偽の GitHub を渡す）
           ROUTINE_FIRE_URL: "https://fire.invalid/v1/claude_code/routines/trig_test/fire",
           WORKER_PUBLIC_URL: "https://worker.example",
+          // 人ごとの起動の口の値（Issue #128）。`ROUTINE_FIRE_PORTS_` で始まる値を env から全部読めることを確かめる
+          // （test/worker/fire-ports.test.ts）。作り物のログイン名・URL・トークン
+          ROUTINE_FIRE_PORTS_ENV_PROBE: JSON.stringify([
+            { url: "https://probe.invalid/fire", token: "test-probe-token" },
+          ]),
           GITHUB_REPOSITORY: "test-owner/test-repo",
           GITHUB_API_URL: "https://github.invalid",
         },
