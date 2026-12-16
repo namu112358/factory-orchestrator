@@ -2,6 +2,7 @@ import { handleBoard } from "./board.ts";
 import { queueKind } from "./core/queues.ts";
 import { handleFireBatch, handleGithubSyncBatch } from "./dispatch.ts";
 import { forwardPendingSafely } from "./forward.ts";
+import { handleHealth } from "./health.ts";
 import { handleGithub, handleSignal } from "./ingest.ts";
 import { handleOtlpLogs, handleOtlpMetrics, handleOtlpTraces } from "./otlp.ts";
 import { recordReconcile, runReconcile } from "./reconcile.ts";
@@ -16,7 +17,7 @@ const ROUTES: Record<
   string,
   { method: string; handle: (request: Request, env: Env) => Promise<Response> | Response }
 > = {
-  "/health": { method: "GET", handle: () => Response.json({ status: "ok" }) },
+  "/health": { method: "GET", handle: handleHealth },
   "/github": { method: "POST", handle: handleGithub },
   "/signal": { method: "POST", handle: handleSignal },
   "/state": { method: "GET", handle: handleState },
