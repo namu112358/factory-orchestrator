@@ -1,7 +1,7 @@
 # 今の姿を読んで決める形（試作。Issue #133）
 
 今の決まり（`src/core/turn.ts`・`deadline.ts`・`run.ts`・`gate.ts`・`reconcile.ts`）の隣に置く試作です。今の決まりは変えません。
-本物には書きません（下の「影の記録」だけ）。
+本物には書きません（下の「影の記録」だけ）。設定 `DIRECTOR_ENGINE` を `plan` にすると、指揮がこの形で決めて書きます（Issue #136。`docs/plan-engine.md`）。
 
 ## 形
 

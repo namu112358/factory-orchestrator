@@ -112,7 +112,9 @@ export type TurnEvent =
 export type Action =
   | { type: "fire"; issue: number; run: number; job: Job }
   | { type: "label"; issue: number; add: StatusLabel[]; remove: StatusLabel[]; seq?: number }
-  | { type: "ready"; issue: number; pr: number; sha: string };
+  | { type: "ready"; issue: number; pr: number; sha: string }
+  /** Issue のステータスを name にする（plan のときで、PLAN_WRITE_STATUS が "1" のときだけ。Issue #136。今の決まりは出さない） */
+  | { type: "status"; issue: number; name: string };
 
 /** 1 回の判定の答え。accepted が false なら状態は変わらず、することも無い（回を取る出来事では「取れない」） */
 export type Step = { state: IssueState; actions: Action[]; accepted: boolean };

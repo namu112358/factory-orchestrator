@@ -5,6 +5,8 @@
  * - `DELETE /repos/{owner}/{repo}/issues/{n}/labels/{name}`: 付いていれば外して 200、無ければ 404（本物と同じ）。
  * - `POST /repos/{owner}/{repo}/issues/{n}/labels`（`{ labels: [...] }`）: 足して 200。付いていても同じ。
  * - `POST /graphql`（`markPullRequestReadyForReview`。変数 id は PR の node_id `PR_<番号>`）: その PR の draft を外す。
+ * - `PATCH /repos/{owner}/{repo}/issues/{n}`（`{ status: 名前 }`）: Issue のステータスを、その名前にする（分類は既定の名前から。
+ *   Issue #136。知らない番号は 404）。
  *
  * 読む口（毎時の突き合わせが呼ぶ。ラベルは書く口と同じものを返す）:
  * - `GET /repos/{owner}/{repo}/issues?state=open&per_page=&page=`: 開いている Issue とラベル
@@ -127,6 +129,26 @@ export class FakeGithub {
     }
     if (request.method === "GET") return this.read(pathname, url.searchParams);
     if (request.method === "POST" && pathname === "/graphql") return this.graphql(request);
+    const patched = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)$/.exec(pathname);
+    if (request.method === "PATCH" && patched) {
+      const issue = Number(patched[1]);
+      if (!this.labels.has(issue)) return Response.json({ message: "Not Found" }, { status: 404 });
+      const body = await request.json<{ status?: string }>();
+      const category: Record<string, string> = {
+        Backlog: "backlog",
+        Todo: "planned",
+        "In progress": "started",
+        "In review": "started",
+      };
+      if (typeof body.status === "string") {
+        this.statuses.set(issue, {
+          id: 0,
+          name: body.status,
+          category: category[body.status] ?? "started",
+        });
+      }
+      return Response.json(this.issueJson(issue));
+    }
     const match = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/labels(?:\/(.+))?$/.exec(pathname);
     if (!match) return new Response(null, { status: 404 });
     const issue = Number(match[1]);
