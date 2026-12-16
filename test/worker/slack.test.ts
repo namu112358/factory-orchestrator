@@ -654,6 +654,13 @@ describe("毎時のまとめ", () => {
     const run = await runDigest(cronEnv, T0, null, {
       humanEntries: async () => [],
       approvalEntries: async () => [],
+      queueStats: async () => ({
+        working: 0,
+        waiting: 1,
+        oldestWaitingSince: T0,
+        owners: [],
+        total: null,
+      }),
     });
     expect(run.status).toBe("no-github");
     expect(sent).toEqual([]);

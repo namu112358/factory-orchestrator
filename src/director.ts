@@ -60,6 +60,7 @@ import {
   type DmNotice,
   type HumanEntry,
   type HumanReason,
+  type QueueStats,
 } from "./core/slack.ts";
 import type { Action, Job, Turn, TurnEvent, Work } from "./core/types.ts";
 import { sendActions } from "./dispatch.ts";
@@ -1761,6 +1762,14 @@ export class Director extends DurableObject<Env> {
   /** Approve 待ちの Issue（毎時のまとめが読む）。入った古い順 */
   async approvalEntries(): Promise<ApprovalEntry[]> {
     return this.planner.approvals();
+  }
+
+  /**
+   * 待ちの列と枠の数字（毎時のまとめが読む。Issue #193）。作業中・待ち・持ち主・上限は、着手の関門と同じ数え方
+   * （plan_issues の番と枠の種類・作業中の Issue は回の持ち主・待ちの Issue は今の持ち主・リファインメントの枠を分ける）
+   */
+  async queueStats(): Promise<QueueStats> {
+    return this.planner.queueStats();
   }
 
   /**
