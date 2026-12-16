@@ -188,8 +188,18 @@ const hourOf = (ms: number): number => Math.floor(ms / HOUR_MS) * HOUR_MS;
 export const buildHourly = (rows: Rows, w: Window): Hourly => {
   const times = [...rows.fires.map((f) => f.called_at), ...rows.reads.map((r) => r.at)];
   if (times.length === 0) return { ...period(w), hours: [] };
-  const first = hourOf(Math.max(w.since, Math.min(...times)));
-  const last = hourOf(Math.max(w.now, Math.max(...times)));
+  const first = hourOf(
+    Math.max(
+      w.since,
+      times.reduce((a, b) => Math.min(a, b)),
+    ),
+  );
+  const last = hourOf(
+    Math.max(
+      w.now,
+      times.reduce((a, b) => Math.max(a, b)),
+    ),
+  );
   const hours = new Map<number, Hourly["hours"][number]>();
   for (let h = first; h <= last; h += HOUR_MS) {
     hours.set(h, { hour: iso(h), fires: emptyFireCounts(), fires_total: 0, api_calls: 0 });
