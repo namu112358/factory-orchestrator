@@ -34,19 +34,20 @@ import {
 import { statusAction } from "../../src/core/step.ts";
 import { decide, initialState } from "../../src/core/turn.ts";
 import type { IssueState, Job } from "../../src/core/types.ts";
+import { restate, stateOf, view, type StateInput } from "./states.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 const MIN = 60_000;
 
-const state = (o: Partial<IssueState> = {}): IssueState => ({ ...initialState(7), ...o });
+const state = (o: StateInput = {}): IssueState => stateOf(7, o);
 /** 整えの待ち */
-const refineWaiting = (o: Partial<IssueState> = {}) =>
+const refineWaiting = (o: StateInput = {}) =>
   state({ turn: "waiting", work: "refine", waitingSince: T, ...o });
 /** 関門を通った直後の整えの回（回 1・まだ取られていない） */
-const refineStarting = (o: Partial<IssueState> = {}) =>
+const refineStarting = (o: StateInput = {}) =>
   state({ turn: "ai", work: "refine", run: 1, deadline: T + START_DEADLINE_MS, ...o });
 /** 整えの回を取った後 */
-const refining = (o: Partial<IssueState> = {}) =>
+const refining = (o: StateInput = {}) =>
   refineStarting({ claimed: true, deadline: T + AI_DEADLINE_MS, ...o });
 
 describe("台帳の次の仕事", () => {
@@ -66,12 +67,14 @@ describe("refine:auto（整えの待ちに入る）", () => {
   it("人の番に refine:auto: 整えの待ちになり、待ち始めの時刻を覚える。写すものは無い", () => {
     const r = decide(initialState(7), { type: "refine", at: T });
     assert.equal(r.accepted, true);
-    assert.deepEqual(r.state, {
-      ...initialState(7),
-      turn: "waiting",
-      work: "refine",
-      waitingSince: T,
-    });
+    assert.deepEqual(
+      r.state,
+      restate(initialState(7), {
+        turn: "waiting",
+        work: "refine",
+        waitingSince: T,
+      }),
+    );
     assert.deepEqual(r.actions, []);
   });
 
@@ -143,7 +146,7 @@ describe("整えの回を取る", () => {
   it("回が今のものなら取れる。期限は実装と同じ長さにし、status:in-progress を写す", () => {
     const r = claimRun(refineStarting(), 1, T + MIN);
     assert.equal(r.accepted, true);
-    assert.equal(r.state.claimed, true);
+    assert.equal(view(r.state).claimed, true);
     assert.equal(r.state.deadline, T + MIN + AI_DEADLINE_MS);
     assert.deepEqual(r.actions, [statusAction(7, "status:in-progress")]);
   });
@@ -158,14 +161,16 @@ describe("/done refined（整え終えた）", () => {
   it("実装の待ちにし（待ち始めは今）、status:ready と implement:auto を写す", () => {
     const r = finishRun(refining(), 1, "refined", T + 30 * MIN);
     assert.equal(r.accepted, true);
-    assert.deepEqual(r.state, {
-      ...refining(),
-      turn: "waiting",
-      work: "implement",
-      claimed: false,
-      deadline: null,
-      waitingSince: T + 30 * MIN,
-    });
+    assert.deepEqual(
+      r.state,
+      restate(refining(), {
+        turn: "waiting",
+        work: "implement",
+        claimed: false,
+        deadline: null,
+        waitingSince: T + 30 * MIN,
+      }),
+    );
     assert.deepEqual(r.actions, [statusAction(7, "status:ready", ["implement:auto"])]);
   });
 

@@ -4,16 +4,13 @@ import { describe, it } from "node:test";
 import { admit, openSlots, selectToStart, startWork } from "../../src/core/gate.ts";
 import { DEFAULT_LIMITS } from "../../src/core/ports.ts";
 import { START_DEADLINE_MS, WIP_LIMIT } from "../../src/core/rules.ts";
-import { initialState } from "../../src/core/turn.ts";
 import type { IssueState, Turn } from "../../src/core/types.ts";
+import { stateOf, view, type StateInput } from "./states.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 const MIN = 60_000;
-const at = (issue: number, turn: Turn, o: Partial<IssueState> = {}): IssueState => ({
-  ...initialState(issue),
-  turn,
-  ...o,
-});
+const at = (issue: number, turn: Turn, o: StateInput = {}): IssueState =>
+  stateOf(issue, { turn, ...o });
 const waiting = (issue: number, since: number) => at(issue, "waiting", { waitingSince: since });
 
 describe("関門（空きの枠）", () => {
@@ -73,7 +70,7 @@ describe("関門（空きの枠）", () => {
     );
     const started = r.states[3];
     assert.equal(started.run, 1);
-    assert.equal(started.claimed, false);
+    assert.equal(view(started).claimed, false);
     assert.equal(started.deadline, T + 10 * MIN + START_DEADLINE_MS);
     assert.equal(started.waitingSince, null);
     assert.deepEqual(r.actions, [{ type: "fire", issue: 4, run: 1, job: "implement" }]);

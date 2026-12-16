@@ -66,6 +66,7 @@ import {
   type HumanEntry,
   type HumanReason,
 } from "./core/slack.ts";
+import { isApproval, readState, toStored } from "./core/phase.ts";
 import { sameState } from "./core/step.ts";
 import { decide, initialState } from "./core/turn.ts";
 import type { Relabel } from "./core/reconcile.ts";
@@ -406,35 +407,44 @@ type IssueRow = {
   review_sha: string | null;
   passed: number | null;
   expired_human: number | null;
+  phase: string | null;
+  hold: string | null;
 };
 
 /** Approve 待ち（外の番で、頭の commit で両方が通り、Ready にした後。Issue #122）か */
-const awaitingApproval = (state: IssueState): boolean => state.turn === "outside" && state.passed;
+const awaitingApproval = isApproval;
 
 /** 影かどうか。設定の値（`DIRECTOR_MODE`）が "live" のときだけ影でない。ほかの値・値が無いときは影 */
 export function isShadow(mode: string | undefined): boolean {
   return mode !== "live";
 }
 
-const toState = (row: IssueRow): IssueState => ({
-  issue: row.issue,
-  turn: row.turn,
-  deadline: row.deadline,
-  expired: row.expired,
-  stalled: row.stalled ?? 0,
-  run: row.run,
-  claimed: row.claimed === 1,
-  waitingSince: row.waiting_since,
-  // 列を足す前からある行・知らない値は、実装として読む
-  work: row.work === "refine" || row.work === "fix" ? row.work : "implement",
-  // 列を足す前からある行は、直しの回数 0・Approve 待ちでない
-  fixes: row.fixes ?? 0,
-  ciSha: row.ci_sha ?? null,
-  reviewSha: row.review_sha ?? null,
-  passed: row.passed === 1,
-  // 列を足す前からある行は 0（係が戻さない。人が needs:help を外す）
-  expiredHuman: row.expired_human === 1,
-});
+/**
+ * 台帳の行を Issue の状態に読む。名前のある状態（phase）の列が無い・空の行（Issue #126 より前の行）は、前の形の印
+ * （claimed・passed・expired_human）から読み替える（core/phase.ts の readState）
+ */
+const toState = (row: IssueRow): IssueState =>
+  readState({
+    issue: row.issue,
+    turn: row.turn,
+    deadline: row.deadline,
+    expired: row.expired,
+    stalled: row.stalled ?? 0,
+    run: row.run,
+    claimed: row.claimed === 1,
+    waitingSince: row.waiting_since,
+    // 列を足す前からある行・知らない値は、実装として読む
+    work: row.work === "refine" || row.work === "fix" ? row.work : "implement",
+    // 列を足す前からある行は、直しの回数 0・Approve 待ちでない
+    fixes: row.fixes ?? 0,
+    ciSha: row.ci_sha ?? null,
+    reviewSha: row.review_sha ?? null,
+    passed: row.passed === 1,
+    // 列を足す前からある行は 0（係が戻さない。人が needs:help を外す）
+    expiredHuman: row.expired_human === 1,
+    phase: row.phase ?? null,
+    hold: row.hold ?? null,
+  });
 
 /**
  * 指揮。Issue ごとの状態（番・期限・期限切れの回数・回の番号）を SQLite に持つ。
@@ -597,6 +607,16 @@ export class Director extends DurableObject<Env> {
     // 今ある行は 0 のまま（埋めない）。入りの理由が期限切れでも、その後に人が needs:answer を足したかを台帳から見分けられないため。
     // 前から人の番にいる行は、今までどおり人が needs:help を外して戻す
     addColumn("issues", "expired_human", "INTEGER NOT NULL DEFAULT 0");
+    // issues.phase・hold: 名前のある状態と人待ちの理由（Issue #126。core/phase.ts）。無い行は、すぐ下で前の形の印から読み替えて書く
+    addColumn("issues", "phase", "TEXT");
+    addColumn("issues", "hold", "TEXT");
+    // 前の形の行（phase の無い行）を、名前のある状態に読み替えて書き直す（Issue #126。起動のたびに、まだの行だけ。
+    // 前の形の印も同じ値で書き直すので、前の版の Worker に戻しても読める）
+    for (const row of ctx.storage.sql
+      .exec<IssueRow>("SELECT * FROM issues WHERE phase IS NULL")
+      .toArray()) {
+      this.save(toState(row));
+    }
     // labels.gave_up_seq・gave_up_at: 受け手が書くのをあきらめた、いちばん新しい写しの番号と時刻（無い行は NULL）
     addColumn("labels", "gave_up_seq", "INTEGER");
     addColumn("labels", "gave_up_at", "INTEGER");
@@ -1042,7 +1062,7 @@ export class Director extends DurableObject<Env> {
     const claim = rows[0];
     if (!claim) return null;
     const state = this.load(claim.issue);
-    if (!state || state.turn !== "ai" || !state.claimed || state.run !== claim.run) return null;
+    if (!state || state.phase !== "working" || state.run !== claim.run) return null;
     return claim;
   }
 
@@ -1311,32 +1331,39 @@ export class Director extends DurableObject<Env> {
       .map(toState);
   }
 
+  /**
+   * 状態を台帳に書く。名前のある状態と人待ちの理由に加えて、前の形の印（claimed・passed・expired_human）も名前から決めて書く
+   * （印を読む問い合わせと、前の版の Worker に戻したときのため。core/phase.ts の toStored）
+   */
   private save(state: IssueState): void {
+    const row = toStored(state);
     this.sql.exec(
       `INSERT INTO issues
          (issue, turn, deadline, expired, stalled, run, claimed, waiting_since, work, fixes,
-          ci_sha, review_sha, passed, expired_human)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ci_sha, review_sha, passed, expired_human, phase, hold)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (issue) DO UPDATE SET
          turn = excluded.turn, deadline = excluded.deadline, expired = excluded.expired,
          stalled = excluded.stalled, run = excluded.run, claimed = excluded.claimed,
          waiting_since = excluded.waiting_since, work = excluded.work, fixes = excluded.fixes,
          ci_sha = excluded.ci_sha, review_sha = excluded.review_sha, passed = excluded.passed,
-         expired_human = excluded.expired_human`,
-      state.issue,
-      state.turn,
-      state.deadline,
-      state.expired,
-      state.stalled,
-      state.run,
-      state.claimed ? 1 : 0,
-      state.waitingSince,
-      state.work,
-      state.fixes,
-      state.ciSha,
-      state.reviewSha,
-      state.passed ? 1 : 0,
-      state.expiredHuman ? 1 : 0,
+         expired_human = excluded.expired_human, phase = excluded.phase, hold = excluded.hold`,
+      row.issue,
+      row.turn,
+      row.deadline,
+      row.expired,
+      row.stalled,
+      row.run,
+      row.claimed ? 1 : 0,
+      row.waitingSince,
+      row.work,
+      row.fixes,
+      row.ciSha,
+      row.reviewSha,
+      row.passed ? 1 : 0,
+      row.expiredHuman ? 1 : 0,
+      row.phase,
+      row.hold,
     );
   }
 

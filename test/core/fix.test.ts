@@ -27,17 +27,18 @@ import {
   parseDoneInput,
   type DoneOutcome,
 } from "../../src/core/run.ts";
-import { decide, initialState } from "../../src/core/turn.ts";
+import { decide } from "../../src/core/turn.ts";
 import type { IssueState, TurnEvent } from "../../src/core/types.ts";
 
 import { mergifyConfig } from "./mergify.ts";
+import { restate, stateOf, view, type StateInput } from "./states.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 const MIN = 60_000;
 
-const state = (o: Partial<IssueState> = {}): IssueState => ({ ...initialState(7), ...o });
+const state = (o: StateInput = {}): IssueState => stateOf(7, o);
 /** 実装の PR を作った後の外の番（回 1） */
-const outside = (o: Partial<IssueState> = {}) =>
+const outside = (o: StateInput = {}) =>
   state({ turn: "outside", run: 1, deadline: T + OUTSIDE_DEADLINE_MS, ...o });
 const failures: TurnEvent[] = [
   { type: "ci-failed", at: T },
@@ -74,15 +75,17 @@ describe("外の番で通らなかった → 直し（fix）を起動する", ()
     it(`${failure.type}: AI の番・仕事 fix・回 +1・直しの回数 +1 で、起動を頼む（関門は通さない）`, () => {
       const r = decide(outside(), failure);
       assert.equal(r.accepted, true);
-      assert.deepEqual(r.state, {
-        ...outside(),
-        turn: "ai",
-        work: "fix",
-        run: 2,
-        fixes: 1,
-        claimed: false,
-        deadline: T + START_DEADLINE_MS,
-      });
+      assert.deepEqual(
+        r.state,
+        restate(outside(), {
+          turn: "ai",
+          work: "fix",
+          run: 2,
+          fixes: 1,
+          claimed: false,
+          deadline: T + START_DEADLINE_MS,
+        }),
+      );
       assert.deepEqual(r.actions, [{ type: "fire", issue: 7, run: 2, job: "fix" }]);
     });
   }
@@ -116,7 +119,7 @@ describe("直しの回", () => {
     assert.equal(jobOf(s), "fix");
     const r = claimRun(s, 2, T + MIN);
     assert.equal(r.accepted, true);
-    assert.equal(r.state.claimed, true);
+    assert.equal(view(r.state).claimed, true);
     assert.deepEqual(
       r.actions.map((a) => a.type === "label" && a.add),
       [["status:in-progress"]],
@@ -128,10 +131,10 @@ describe("直しの回", () => {
     const r = finishRun(claimed, 2, "fixed", T + 20 * MIN);
     assert.equal(r.accepted, true);
     assert.equal(r.state.turn, "outside");
-    assert.equal(r.state.claimed, false);
+    assert.equal(view(r.state).claimed, false);
     assert.equal(r.state.deadline, T + 20 * MIN + OUTSIDE_DEADLINE_MS);
     assert.equal(r.state.fixes, 1);
-    assert.equal(r.state.passed, false);
+    assert.equal(view(r.state).passed, false);
     assert.deepEqual(r.actions, []);
   });
 
@@ -254,7 +257,7 @@ describe("通った → Ready → マージ待ち → マージ", () => {
     for (const event of [ciPassed(A), reviewPassed(A)]) {
       const r = decide(outside(), event);
       assert.equal(r.accepted, true);
-      assert.equal(r.state.passed, false);
+      assert.equal(view(r.state).passed, false);
       assert.equal(r.state.deadline, T + OUTSIDE_DEADLINE_MS);
       assert.deepEqual(r.actions, []);
     }
@@ -263,7 +266,7 @@ describe("通った → Ready → マージ待ち → マージ", () => {
   it("両方が同じ commit で通った: PR を Ready にする頼みを出し、Approve 待ちの印を付ける（期限は付けない。どちらが先でも）", () => {
     const r = both();
     assert.equal(r.state.turn, "outside");
-    assert.equal(r.state.passed, true);
+    assert.equal(view(r.state).passed, true);
     assert.equal(r.state.deadline, null);
     assert.deepEqual(r.actions, [{ type: "ready", issue: 7, pr: 30, sha: A }]);
     const reversed = decide(decide(outside(), reviewPassed(A, T)).state, ciPassed(A, T + MIN));
@@ -273,7 +276,7 @@ describe("通った → Ready → マージ待ち → マージ", () => {
   it("違う commit で通っても Ready にしない（古い commit の成功で Ready にしない）。新しい commit で両方がそろえば Ready", () => {
     const ciOnA = decide(outside(), ciPassed(A)).state;
     const mixed = decide(ciOnA, reviewPassed(B));
-    assert.equal(mixed.state.passed, false);
+    assert.equal(view(mixed.state).passed, false);
     assert.deepEqual(mixed.actions, []);
     const r = decide(mixed.state, ciPassed(B, T + 7 * MIN));
     assert.deepEqual(r.actions, [{ type: "ready", issue: 7, pr: 30, sha: B }]);
@@ -283,9 +286,9 @@ describe("通った → Ready → マージ待ち → マージ", () => {
     const ciOnA = decide(outside(), ciPassed(A)).state;
     const fixed = fixOnce(ciOnA, failures[1], T + 10 * MIN);
     assert.equal(fixed.ciSha, null);
-    assert.equal(decide(fixed, reviewPassed(A, T + 40 * MIN)).state.passed, false);
+    assert.equal(view(decide(fixed, reviewPassed(A, T + 40 * MIN)).state).passed, false);
     const r = decide(decide(fixed, ciPassed(B, T + 41 * MIN)).state, reviewPassed(B, T + 42 * MIN));
-    assert.equal(r.state.passed, true);
+    assert.equal(view(r.state).passed, true);
     assert.equal(r.state.fixes, 1);
   });
 
@@ -299,7 +302,7 @@ describe("通った → Ready → マージ待ち → マージ", () => {
     const r = decide(both().state, { type: "ci-failed", at: T + 10 * MIN });
     assert.equal(r.state.turn, "ai");
     assert.equal(r.state.work, "fix");
-    assert.equal(r.state.passed, false);
+    assert.equal(view(r.state).passed, false);
     assert.equal(r.state.ciSha, null);
     assert.deepEqual(r.actions, [{ type: "fire", issue: 7, run: 2, job: "fix" }]);
   });
@@ -317,7 +320,7 @@ describe("通った → Ready → マージ待ち → マージ", () => {
     const r = decide(both().state, { type: "merged", at: T + 10 * MIN });
     assert.equal(r.state.turn, "done");
     assert.equal(r.state.deadline, null);
-    assert.equal(r.state.passed, false);
+    assert.equal(view(r.state).passed, false);
   });
 
   it("Approve 待ちは期限を持たないので、何時間たっても人の番にしない（Issue #122）", () => {
@@ -326,7 +329,7 @@ describe("通った → Ready → マージ待ち → マージ", () => {
     // 前の決まりのマージ待ちの期限が残る行: 期限を消すだけ（needs:help を写さない）
     const old = expire({ ...waiting, deadline: T + 66 * MIN }, T + 66 * MIN);
     assert.equal(old.state.turn, "outside");
-    assert.equal(old.state.passed, true);
+    assert.equal(view(old.state).passed, true);
     assert.equal(old.state.deadline, null);
     assert.deepEqual(old.actions, []);
   });

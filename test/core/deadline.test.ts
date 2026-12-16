@@ -8,13 +8,14 @@ import {
   OUTSIDE_DEADLINE_MS,
   START_DEADLINE_MS,
 } from "../../src/core/rules.ts";
-import { decide, initialState } from "../../src/core/turn.ts";
+import { decide } from "../../src/core/turn.ts";
 import type { IssueState } from "../../src/core/types.ts";
+import { restate, stateOf, view, type StateInput } from "./states.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 const MIN = 60_000;
-const state = (o: Partial<IssueState> = {}): IssueState => ({ ...initialState(7), ...o });
-const working = (o: Partial<IssueState> = {}) =>
+const state = (o: StateInput = {}): IssueState => stateOf(7, o);
+const working = (o: StateInput = {}) =>
   state({ turn: "ai", run: 1, claimed: true, deadline: T, ...o });
 
 describe("期限切れ（expire）", () => {
@@ -27,14 +28,16 @@ describe("期限切れ（expire）", () => {
   it("AI の番の 1 回め: 同じ仕事を出し直す（回の番号を 1 つ上げ、着手までの期限を付け直す）", () => {
     const r = expire(working(), T);
     assert.equal(r.accepted, true);
-    assert.deepEqual(r.state, {
-      ...working(),
-      run: 2,
-      claimed: false,
-      expired: 0,
-      stalled: 1,
-      deadline: T + START_DEADLINE_MS,
-    });
+    assert.deepEqual(
+      r.state,
+      restate(working(), {
+        run: 2,
+        claimed: false,
+        expired: 0,
+        stalled: 1,
+        deadline: T + START_DEADLINE_MS,
+      }),
+    );
     assert.deepEqual(r.actions, [{ type: "fire", issue: 7, run: 2, job: "implement" }]);
   });
 
@@ -247,7 +250,7 @@ describe("AI の番の期限と生存（#48）", () => {
     const r = expire(alive, lastBeat + AI_DEADLINE_MS);
     assert.equal(r.accepted, true);
     assert.deepEqual(
-      [r.state.turn, r.state.run, r.state.claimed, r.state.stalled, r.state.deadline],
+      [r.state.turn, r.state.run, view(r.state).claimed, r.state.stalled, r.state.deadline],
       ["ai", 2, false, 1, lastBeat + AI_DEADLINE_MS + START_DEADLINE_MS],
     );
     assert.deepEqual(

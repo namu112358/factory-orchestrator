@@ -19,16 +19,13 @@ import {
   reconcileWindow,
 } from "../../src/core/reconcile.ts";
 import { STATUS_LABELS } from "../../src/core/rules.ts";
-import { initialState } from "../../src/core/turn.ts";
 import type { IssueState } from "../../src/core/types.ts";
+import { stateOf, type StateInput } from "./states.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 const MIN = 60_000;
 
-const st = (issue: number, o: Partial<IssueState> = {}): IssueState => ({
-  ...initialState(issue),
-  ...o,
-});
+const st = (issue: number, o: StateInput = {}): IssueState => stateOf(issue, o);
 const pr = (issue: number, o: Partial<PrView> = {}): PrView => ({
   pr: 100 + issue,
   issue,

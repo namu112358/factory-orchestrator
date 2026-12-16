@@ -371,8 +371,7 @@ export function relabels(states: readonly IssueState[], issues: readonly IssueVi
       if (remove.length === 0) return [];
       const state = byIssue.get(view.issue) ?? initialState(view.issue);
       const refining =
-        state.work === "refine" &&
-        (state.turn === "waiting" || (state.turn === "ai" && !state.claimed));
+        state.work === "refine" && (state.phase === "waiting" || state.phase === "starting");
       const fits = (label: StatusLabel): boolean => {
         if (label === LABELS.refine) return refining || neverStarted(state);
         return state.turn === "human";

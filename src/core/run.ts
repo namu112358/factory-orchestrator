@@ -3,7 +3,7 @@ import { LABELS } from "./labels.ts";
 import { parsePreReview, type PreReview } from "./prereview.ts";
 import { changed, moved, NOT_PASSED, statusAction, toHuman, unchanged } from "./step.ts";
 import { decide } from "./turn.ts";
-import type { IssueState, Job, StatusLabel, Step } from "./types.ts";
+import type { HoldReason, IssueState, Job, StatusLabel, Step } from "./types.ts";
 
 /**
  * Routine の 1 回の終わり方。pr-created: PR を作った・refined: Issue を整え終え、AI の実装を勧める（implement:auto）・
@@ -114,9 +114,9 @@ export function claimRun(state: IssueState, run: number, at: number): Step {
   return unchanged(state);
 }
 
-/** 止めて人の番にする（needs:help を写す。外の番からなら、前の仕事は fix） */
-function toNeedsHuman(state: IssueState): Step {
-  return toHuman(state, LABELS.help);
+/** 止めて人の番にする（needs:help を写す。外の番からなら、前の仕事は fix）。hold は人待ちの理由 */
+function toNeedsHuman(state: IssueState, hold: HoldReason): Step {
+  return toHuman(state, LABELS.help, hold);
 }
 
 /**
@@ -126,8 +126,7 @@ function toNeedsHuman(state: IssueState): Step {
 function toOutsideAfterFix(state: IssueState, at: number): Step {
   if (state.turn !== "ai" || state.work !== "fix") return unchanged(state);
   return moved(state, {
-    turn: "outside",
-    claimed: false,
+    phase: "reviewing",
     deadline: at + OUTSIDE_DEADLINE_MS,
     waitingSince: null,
     ...NOT_PASSED,
@@ -140,11 +139,9 @@ function toOutsideAfterFix(state: IssueState, at: number): Step {
  */
 function toImplementWait(state: IssueState, at: number): Step {
   if (state.turn !== "ai" || state.work !== "refine") return unchanged(state);
-  return moved(
-    state,
-    { turn: "waiting", work: "implement", claimed: false, deadline: null, waitingSince: at },
-    [statusAction(state.issue, LABELS.ready, [LABELS.auto])],
-  );
+  return moved(state, { phase: "waiting", work: "implement", deadline: null, waitingSince: at }, [
+    statusAction(state.issue, LABELS.ready, [LABELS.auto]),
+  ]);
 }
 
 /**
@@ -156,7 +153,7 @@ function toInteractive(state: IssueState): Step {
   if (state.turn !== "ai" || state.work !== "refine") return unchanged(state);
   return moved(
     state,
-    { turn: "human", work: "implement", claimed: false, deadline: null, waitingSince: null },
+    { phase: "human", hold: "interactive", work: "implement", deadline: null, waitingSince: null },
     [statusAction(state.issue, LABELS.ready, [LABELS.interactive])],
   );
 }
@@ -179,18 +176,18 @@ export function finishRun(state: IssueState, run: number, outcome: DoneOutcome, 
   }
   if (outcome === "blocked") return decide(state, { type: "blocked", at });
   if (state.turn !== "ai" && state.turn !== "outside") return unchanged(state);
-  return toNeedsHuman(state);
+  return toNeedsHuman(state, "failed");
 }
 
 /** その回の起動を待っている（回が今のもの・仕事が合う・実装・整え・直しならまだ取られていない）か */
 export function awaitingFire(state: IssueState, run: number, job: Job): boolean {
   if (run !== state.run || jobOf(state) !== job) return false;
-  return job === "rereview" || !state.claimed;
+  return job === "rereview" || state.phase === "starting";
 }
 
 /** 起動できなかった（やり直しの回数を超えた・やり直しても無駄な応答）。その回をまだ待っていれば、人の番にする（needs:help） */
 export function fireFailed(state: IssueState, run: number, job: Job): Step {
-  return awaitingFire(state, run, job) ? toNeedsHuman(state) : unchanged(state);
+  return awaitingFire(state, run, job) ? toNeedsHuman(state, "fire-failed") : unchanged(state);
 }
 
 const waitFor = (job: Job): number =>
@@ -206,7 +203,7 @@ const waitFor = (job: Job): number =>
 export function fireStarted(state: IssueState, run: number, job: Job, at: number): Step {
   if (!awaitingFire(state, run, job)) return unchanged(state);
   if (job === "rereview") {
-    if (state.passed || state.deadline === null) return unchanged(state);
+    if (state.phase === "approval" || state.deadline === null) return unchanged(state);
     const deadline = Math.max(state.deadline, at + OUTSIDE_DEADLINE_MS);
     return deadline === state.deadline ? unchanged(state) : changed(state, { deadline });
   }
@@ -235,7 +232,7 @@ export function fireWaitLimit(since: number): number {
  */
 export function holdForFire(state: IssueState, job: Job, wait: FireWait, now: number): Step {
   if (!awaitingFire(state, state.run, job)) return unchanged(state);
-  if (fireWaitedTooLong(wait.since, now)) return toNeedsHuman(state);
+  if (fireWaitedTooLong(wait.since, now)) return toNeedsHuman(state, "fire-failed");
   const deadline = Math.min(
     Math.max(wait.notBefore ?? now, now) + waitFor(job),
     fireWaitLimit(wait.since),
@@ -253,10 +250,10 @@ export function holdForFire(state: IssueState, job: Job, wait: FireWait, now: nu
  * - implement:interactive: 人の番で、次の仕事が実装（整え終えて、人と対話するセッションで進めると決めた後）
  */
 export function labelFits(state: IssueState, label: StatusLabel): boolean {
-  const waitingOrUnclaimed = state.turn === "waiting" || (state.turn === "ai" && !state.claimed);
+  const waitingOrUnclaimed = state.phase === "waiting" || state.phase === "starting";
   switch (label) {
     case LABELS.inProgress:
-      return (state.turn === "ai" && state.claimed) || state.turn === "outside";
+      return state.phase === "working" || state.turn === "outside";
     case LABELS.answer:
     case LABELS.help:
     case "status:blocked-question":

@@ -14,25 +14,26 @@ import { STATUS_LABELS } from "../../src/core/rules.ts";
 import { statusAction } from "../../src/core/step.ts";
 import { decide, initialState } from "../../src/core/turn.ts";
 import type { IssueState, TurnEvent } from "../../src/core/types.ts";
+import { restate, stateOf, view, type StateInput } from "./states.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 const MIN = 60_000;
 
-const state = (o: Partial<IssueState> = {}): IssueState => ({ ...initialState(7), ...o });
-const working = (o: Partial<IssueState> = {}) =>
+const state = (o: StateInput = {}): IssueState => stateOf(7, o);
+const working = (o: StateInput = {}) =>
   state({ turn: "ai", run: 1, claimed: true, deadline: T + AI_DEADLINE_MS, ...o });
-const starting = (o: Partial<IssueState> = {}) =>
+const starting = (o: StateInput = {}) =>
   state({ turn: "ai", run: 1, claimed: false, deadline: T + 15 * MIN, ...o });
-const outside = (o: Partial<IssueState> = {}) =>
+const outside = (o: StateInput = {}) =>
   state({ turn: "outside", run: 1, deadline: T + OUTSIDE_DEADLINE_MS, ...o });
-const fixWait = (o: Partial<IssueState> = {}) =>
+const fixWait = (o: StateInput = {}) =>
   state({ turn: "human", run: 1, deadline: T + FIX_DEADLINE_MS, ...o });
 
 describe("番の移り（表の行ごと）", () => {
   it("人が status:ready を付けた: 待ちの番になり、待ち始めの時刻を覚える（AI の番にするのは関門）", () => {
     const r = decide(initialState(7), { type: "ready", at: T });
     assert.equal(r.accepted, true);
-    assert.deepEqual(r.state, { ...initialState(7), turn: "waiting", waitingSince: T });
+    assert.deepEqual(r.state, restate(initialState(7), { turn: "waiting", waitingSince: T }));
     assert.deepEqual(r.actions, [], "写すものは無い");
   });
 
@@ -40,7 +41,7 @@ describe("番の移り（表の行ごと）", () => {
     const r = decide(starting(), { type: "claim", run: 1, at: T + 5 * MIN });
     assert.equal(r.accepted, true);
     assert.equal(r.state.turn, "ai");
-    assert.equal(r.state.claimed, true);
+    assert.equal(view(r.state).claimed, true);
     assert.equal(r.state.deadline, T + 5 * MIN + AI_DEADLINE_MS);
     assert.deepEqual(r.actions, [
       {
@@ -74,7 +75,7 @@ describe("番の移り（表の行ごと）", () => {
       const r = decide(working(), { type, at: T + 10 * MIN });
       assert.equal(r.state.turn, "outside");
       assert.equal(r.state.deadline, T + 10 * MIN + OUTSIDE_DEADLINE_MS);
-      assert.equal(r.state.claimed, false);
+      assert.equal(view(r.state).claimed, false);
       assert.deepEqual(r.actions, []);
     });
   }
@@ -83,7 +84,7 @@ describe("番の移り（表の行ごと）", () => {
     const r = decide(outside(), { type: "ci-failed", at: T + 3 * MIN });
     assert.equal(r.state.turn, "ai");
     assert.equal(r.state.work, "fix");
-    assert.equal(r.state.claimed, false);
+    assert.equal(view(r.state).claimed, false);
     assert.equal(r.state.run, 2, "新しい回として起動する");
     assert.equal(r.state.fixes, 1);
     assert.equal(r.state.deadline, T + 3 * MIN + START_DEADLINE_MS);
@@ -165,7 +166,7 @@ describe("同じ出来事を 2 回受けたとき", () => {
   it("前の回の番号での取りは、取れない（出し直した後に、古い回が遅れて取りに来た）", () => {
     const r = decide(starting({ run: 2 }), { type: "claim", run: 1, at: T });
     assert.equal(r.accepted, false);
-    assert.equal(r.state.claimed, false);
+    assert.equal(view(r.state).claimed, false);
   });
 
   const events: TurnEvent[] = [
@@ -272,11 +273,11 @@ describe("表に無い場面は、人の番にするか、何もしない", () =
     const r = decide(outside(), { type: "review-passed", humanCheck: false, head, at: T });
     assert.equal(r.state.turn, "outside");
     assert.equal(r.state.reviewSha, head.sha);
-    assert.equal(r.state.passed, false, "CI がまだなので、Approve 待ちにしない");
+    assert.equal(view(r.state).passed, false, "CI がまだなので、Approve 待ちにしない");
     assert.equal(r.state.deadline, T + OUTSIDE_DEADLINE_MS, "期限は外の番のまま");
     assert.deepEqual(r.actions, []);
     const both = decide(r.state, { type: "ci-passed", head, at: T + MIN });
-    assert.equal(both.state.passed, true, "両方が通ったら Approve 待ち");
+    assert.equal(view(both.state).passed, true, "両方が通ったら Approve 待ち");
     assert.equal(both.state.deadline, null, "Approve 待ちは期限を持たない（Issue #122）");
     assert.equal(
       decide(outside(), { type: "review-passed", humanCheck: false, at: T }).accepted,
@@ -288,7 +289,7 @@ describe("表に無い場面は、人の番にするか、何もしない", () =
   it("前の決まりの直し待ち（古い行）のあいだに直されて Pullfrog が通した: 外の番に戻し、CI と合否を待ち直す", () => {
     const r = decide(fixWait(), { type: "review-passed", humanCheck: false, at: T });
     assert.equal(r.state.turn, "outside");
-    assert.equal(r.state.passed, false);
+    assert.equal(view(r.state).passed, false);
     assert.equal(r.state.deadline, T + OUTSIDE_DEADLINE_MS);
   });
 

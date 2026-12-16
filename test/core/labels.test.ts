@@ -32,13 +32,14 @@ import {
   parseDoneInput,
 } from "../../src/core/run.ts";
 import { statusAction } from "../../src/core/step.ts";
-import { decide, initialState } from "../../src/core/turn.ts";
+import { decide } from "../../src/core/turn.ts";
 import type { IssueState, TurnEvent } from "../../src/core/types.ts";
+import { stateOf, type StateInput } from "./states.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 const MIN = 60_000;
 
-const state = (o: Partial<IssueState> = {}): IssueState => ({ ...initialState(7), ...o });
+const state = (o: StateInput = {}): IssueState => stateOf(7, o);
 
 /** Issue のラベルの出来事（labels は付けた・外した後の一覧） */
 const labelEvent = (

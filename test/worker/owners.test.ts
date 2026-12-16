@@ -119,7 +119,7 @@ describe("人ごとの枠", () => {
     for (const issue of issues) await start(f, issue, "dev-a");
     const busy = async () =>
       (await f.stub.snapshot()).filter(
-        (s) => issues.includes(s.issue) && (s.turn === "ai" || (s.turn === "outside" && !s.passed)),
+        (s) => issues.includes(s.issue) && (s.turn === "ai" || s.phase === "reviewing"),
       ).length;
     expect(await busy()).toBe(3);
     await f.pump();

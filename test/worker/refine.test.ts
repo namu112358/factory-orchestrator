@@ -10,6 +10,7 @@ import { AI_DEADLINE_MS, REFINE_LABEL } from "../../src/core/rules.ts";
 import { DIRECTOR_NAME } from "../../src/director.ts";
 import { handleDone } from "../../src/routine.ts";
 import { clearRecords, Factory, issueLabel, MIN, rows, T0 } from "./support/factory.ts";
+import { toStored } from "../../src/core/phase.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -270,9 +271,48 @@ describe("前からある台帳の行", () => {
         Date.now() + 15 * 60_000,
       );
     });
-    const s = (await main.snapshot()).find((x) => x.issue === 5201);
+    const found = (await main.snapshot()).find((x) => x.issue === 5201);
+    const s = found && toStored(found);
     expect(s).toMatchObject({ turn: "ai", work: "implement" });
     // 後から足した列（着手した後に黙った回数・直しの回数・マージ待ちの印）も、既定の値で読む
     expect(s).toMatchObject({ stalled: 0, fixes: 0, passed: false });
+  });
+});
+
+describe("前の形の台帳の行の読み替え（Issue #126）", () => {
+  it("起動のときに、名前のある状態の無い行を、前の形の印から読み替えて書き直す", async () => {
+    const main = env.DIRECTOR.getByName(DIRECTOR_NAME);
+    const deadline = Date.now() + 15 * 60_000;
+    await runInDurableObject(main, (instance, state) => {
+      const legacy = [
+        [5301, "ai", deadline, 1, 1, 0, 0],
+        [5302, "outside", null, 1, 0, 1, 0],
+        [5303, "human", null, 2, 0, 0, 1],
+        [5304, "human", null, 3, 0, 0, 0],
+      ];
+      for (const row of legacy) {
+        state.storage.sql.exec(
+          `INSERT INTO issues (issue, turn, deadline, run, claimed, passed, expired_human, expired, phase, hold)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL)`,
+          ...row,
+        );
+      }
+      // 指揮を起こし直す（起動のときの読み替えを通す）
+      const Director = instance.constructor as new (s: DurableObjectState, e: Env) => unknown;
+      new Director(state, env);
+      const rows = state.storage.sql
+        .exec<{ issue: number; turn: string; phase: string; hold: string | null; claimed: number }>(
+          "SELECT issue, turn, phase, hold, claimed FROM issues WHERE issue BETWEEN 5301 AND 5304 ORDER BY issue",
+        )
+        .toArray();
+      expect(rows).toEqual([
+        { issue: 5301, turn: "ai", phase: "working", hold: null, claimed: 1 },
+        { issue: 5302, turn: "outside", phase: "approval", hold: null, claimed: 0 },
+        { issue: 5303, turn: "human", phase: "human", hold: "expired", claimed: 0 },
+        { issue: 5304, turn: "human", phase: "human", hold: "legacy", claimed: 0 },
+      ]);
+    });
+    const s = (await main.snapshot()).find((x) => x.issue === 5303);
+    expect(s && toStored(s)).toMatchObject({ turn: "human", expiredHuman: true, run: 2 });
   });
 });

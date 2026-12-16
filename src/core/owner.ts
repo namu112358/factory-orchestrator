@@ -41,7 +41,7 @@ export function parseOwnerInput(input: unknown): OwnerInput | null {
 export function ownerOf(claim: OwnerClaim | null, state: IssueState | null): OwnerAnswer {
   if (!claim) return "unknown";
   if (claim.outcome !== null || !state || state.run !== claim.run) return "stale";
-  if (state.turn === "ai") return state.claimed ? "current" : "stale";
+  if (state.turn === "ai") return state.phase === "working" ? "current" : "stale";
   return state.turn === "outside" ? "current" : "stale";
 }
 

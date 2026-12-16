@@ -25,10 +25,11 @@ import {
   ROUTINE_PR_AUTHOR,
 } from "../../src/core/rules.ts";
 import { statusAction } from "../../src/core/step.ts";
-import { decide, initialState } from "../../src/core/turn.ts";
+import { decide } from "../../src/core/turn.ts";
 import type { IssueState } from "../../src/core/types.ts";
 
 import { parseYaml, readMergify, type MergifyConfig } from "./mergify.ts";
+import { stateOf, view, type StateInput } from "./states.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 const A = "a".repeat(40);
@@ -86,8 +87,8 @@ const review = (
   },
 });
 
-const state = (o: Partial<IssueState> = {}): IssueState => ({ ...initialState(7), ...o });
-const outside = (o: Partial<IssueState> = {}) =>
+const state = (o: StateInput = {}): IssueState => stateOf(7, o);
+const outside = (o: StateInput = {}) =>
   state({ turn: "outside", run: 1, deadline: T + 30 * 60_000, ...o });
 const NEEDS_HUMAN = statusAction(7, "needs:help");
 
@@ -373,7 +374,7 @@ describe("D. 書き込みの結果を残す（core）", () => {
     const step = decide(passed, { type: "ready-failed", sha: A, at: T });
     assert.equal(step.accepted, true);
     assert.deepEqual(
-      { turn: step.state.turn, deadline: step.state.deadline, passed: step.state.passed },
+      { turn: step.state.turn, deadline: step.state.deadline, passed: view(step.state).passed },
       { turn: "human", deadline: null, passed: false },
     );
     assert.deepEqual(step.actions, [NEEDS_HUMAN]);

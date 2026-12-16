@@ -12,7 +12,7 @@ function reissue(state: IssueState, now: number, counts: Counts): Step {
       fireAction(state.issue, run, "rereview"),
     ]);
   }
-  return changed(state, { run, ...counts, claimed: false, deadline: now + START_DEADLINE_MS }, [
+  return changed(state, { run, ...counts, phase: "starting", deadline: now + START_DEADLINE_MS }, [
     fireAction(state.issue, run, state.work),
   ]);
 }
@@ -27,7 +27,7 @@ function reissue(state: IssueState, now: number, counts: Counts): Step {
  * どちらかが続けて MAX_EXPIRED 回になったら、人の番にして needs:help を写す（前の仕事は、AI の番なら今の仕事・外の番なら fix）。
  * 外の番で、Pullfrog の合否がもう通っている（reviewSha がある。待っているのは CI）ときは、レビューの起こし直しは無駄なので起動せず、
  * すぐに人の番にする（Issue #122）。
- * 期限切れで人の番にしたときは、印（expiredHuman）を付け、通った commit（ciSha・reviewSha）を残す。その後に PR の頭の commit で
+ * 期限切れで人の番にしたときは、人待ちの理由を expired にし、通った commit（ciSha・reviewSha）を残す。その後に PR の頭の commit で
  * 両方が通ったら、係が Approve 待ちに戻す（turn.ts）。
  * 人の番（前の決まりで作った、Pullfrog の指摘の直し待ちの古い行）: 番は変えずに期限を消し、needs:help を写す。
  */
@@ -36,17 +36,16 @@ export function expire(state: IssueState, now: number): Step {
   if (state.turn === "human") {
     return changed(state, { deadline: null }, [statusAction(state.issue, LABELS.help)]);
   }
-  if (state.turn === "outside" && state.passed) return changed(state, { deadline: null });
+  if (state.phase === "approval") return changed(state, { deadline: null });
   if (state.turn !== "ai" && state.turn !== "outside") return changed(state, { deadline: null });
   const toHuman = {
-    turn: "human" as const,
-    claimed: false,
+    phase: "human" as const,
+    hold: "expired" as const,
     deadline: null,
     waitingSince: null,
     work: humanWork(state),
-    expiredHuman: true,
   };
-  const working = state.turn === "ai" && state.claimed;
+  const working = state.phase === "working";
   const counts = {
     expired: working ? state.expired : state.expired + 1,
     stalled: working ? state.stalled + 1 : state.stalled,

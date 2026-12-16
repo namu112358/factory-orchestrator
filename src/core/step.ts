@@ -1,8 +1,9 @@
+import { patchState, TURN_OF, type Patch } from "./phase.ts";
 import { STATUS_LABELS } from "./rules.ts";
-import type { Action, IssueState, Job, StatusLabel, Step, Work } from "./types.ts";
+import type { Action, HoldReason, IssueState, Job, StatusLabel, Step, Work } from "./types.ts";
 
-/** 外の番を待ち直すとき・外の番を出るときに戻す値。通った commit と Approve 待ちの印を消す */
-export const NOT_PASSED = { ciSha: null, reviewSha: null, passed: false } as const;
+/** 外の番を待ち直すとき・外の番を出るときに戻す値。通った commit を消す（Approve 待ちは、名前のある状態を替えて出る） */
+export const NOT_PASSED = { ciSha: null, reviewSha: null } as const;
 
 /** 状態を変えない答え */
 export function unchanged(state: IssueState): Step {
@@ -10,27 +11,22 @@ export function unchanged(state: IssueState): Step {
 }
 
 /** 状態を変える答え。続いた期限切れの回数は、next で渡したときだけ変わる */
-export function changed(
-  state: IssueState,
-  next: Partial<IssueState>,
-  actions: Action[] = [],
-): Step {
-  return { state: { ...state, ...next }, actions, accepted: true };
+export function changed(state: IssueState, next: Patch, actions: Action[] = []): Step {
+  return { state: patchState(state, next), actions, accepted: true };
 }
 
 /**
- * 出来事で番を移す答え。番が変わったら、続いた期限切れの回数（expired・stalled）を 0 に戻し、期限切れで人の番にした印
- * （expiredHuman）も消す（係が期限切れで人の番にするのは deadline.ts の expire だけで、そこで付ける）
+ * 出来事で番を移す答え。番が変わったら、続いた期限切れの回数（expired・stalled）を 0 に戻す
+ * （人待ちの理由は、人待ちに入るときに渡す。係が期限切れで人の番にするのは deadline.ts の expire だけで、そこで expired にする）
  */
-export function moved(state: IssueState, next: Partial<IssueState>, actions: Action[] = []): Step {
-  const turnChanged = next.turn !== undefined && next.turn !== state.turn;
+export function moved(state: IssueState, next: Patch, actions: Action[] = []): Step {
+  const turnChanged = next.phase !== undefined && TURN_OF[next.phase] !== state.turn;
   return changed(
     state,
     {
       ...next,
       expired: turnChanged ? 0 : state.expired,
       stalled: turnChanged ? 0 : state.stalled,
-      expiredHuman: turnChanged ? false : state.expiredHuman,
     },
     actions,
   );
@@ -66,15 +62,19 @@ export function humanWork(state: IssueState): Work {
   return state.turn === "outside" ? "fix" : state.work;
 }
 
-/** 人の番にして、人の番のラベル（needs:answer・needs:help）を写す（期限なし。通った commit と Approve 待ちの印も消す） */
+/**
+ * 人待ちにして、人の番のラベル（needs:answer・needs:help）を写す（期限なし。通った commit も消す）。
+ * hold は人待ちの理由（出口の名前。core/hold.ts の表で、戻る条件を決める）
+ */
 export function toHuman(
   state: IssueState,
   label: StatusLabel,
+  hold: HoldReason,
   work: Work = humanWork(state),
 ): Step {
   return moved(
     state,
-    { turn: "human", claimed: false, deadline: null, waitingSince: null, work, ...NOT_PASSED },
+    { phase: "human", hold, deadline: null, waitingSince: null, work, ...NOT_PASSED },
     [statusAction(state.issue, label)],
   );
 }
@@ -86,8 +86,10 @@ export function fireAction(issue: number, run: number, job: Job): Action {
 
 /** 2 つの状態が同じか */
 export function sameState(a: IssueState, b: IssueState): boolean {
-  const keys = Object.keys(a) as (keyof IssueState)[];
-  return keys.every((key) => a[key] === b[key]);
+  const ra = a as Record<string, unknown>;
+  const rb = b as Record<string, unknown>;
+  const keys = new Set([...Object.keys(ra), ...Object.keys(rb)]);
+  return [...keys].every((key) => ra[key] === rb[key]);
 }
 
 /** 状態が変わらなかった答えは、することも出さない（同じ出来事を 2 回受けたときに、2 回めを何もしない形にそろえる） */

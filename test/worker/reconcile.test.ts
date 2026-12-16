@@ -10,12 +10,15 @@ import { forwardPending } from "../../src/forward.ts";
 import worker from "../../src/index.ts";
 import { handleGithub } from "../../src/ingest.ts";
 import { type ReconcileEnv, recordReconcile, runReconcile } from "../../src/reconcile.ts";
+import { toStored } from "../../src/core/phase.ts";
 
 const MIN = 60_000;
 const encoder = new TextEncoder();
 const director = () => env.DIRECTOR.getByName(DIRECTOR_NAME);
-const stateOf = async (issue: number) =>
-  (await director().snapshot()).find((s) => s.issue === issue);
+const stateOf = async (issue: number) => {
+  const state = (await director().snapshot()).find((s) => s.issue === issue);
+  return state && toStored(state);
+};
 
 /** テストだけの秘密の値とリポジトリの名前（本物ではない） */
 const reconcileEnv: ReconcileEnv = {

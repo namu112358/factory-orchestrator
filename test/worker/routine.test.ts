@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { AI_DEADLINE_MS } from "../../src/core/rules.ts";
 import { DIRECTOR_NAME } from "../../src/director.ts";
 import { handleClaim } from "../../src/routine.ts";
+import { toStored } from "../../src/core/phase.ts";
 
 const main = () => env.DIRECTOR.getByName(DIRECTOR_NAME);
 
@@ -21,7 +22,10 @@ async function seed(issue: number, run = 1, turn: "ai" | "outside" = "ai") {
     );
   });
 }
-const stateOf = async (issue: number) => (await main().snapshot()).find((s) => s.issue === issue);
+const stateOf = async (issue: number) => {
+  const state = (await main().snapshot()).find((s) => s.issue === issue);
+  return state && toStored(state);
+};
 
 const post = (path: string, body: unknown, auth: string | null) =>
   exports.default.fetch(`https://worker.example${path}`, {
@@ -189,7 +193,9 @@ describe("POST /done", () => {
     const old = await claimToken(4104, 1);
     // 期限切れで出し直した後の形（回 2・まだ取られていない）
     await runInDurableObject(main(), (_i, state) => {
-      state.storage.sql.exec("UPDATE issues SET run = 2, claimed = 0 WHERE issue = 4104");
+      state.storage.sql.exec(
+        "UPDATE issues SET run = 2, claimed = 0, phase = NULL WHERE issue = 4104",
+      );
     });
     const stale = await done(4104, 1, "failed", old);
     expect(stale.status, "回が古い").toBe(409);

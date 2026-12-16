@@ -66,7 +66,7 @@ describe("POST /owner（古い回のセッションに降りさせるフック�
     expect(await owner({ session_id: "session-6501-a" })).toBe("current");
 
     // 期限切れで出し直した後の形（回 2・まだ取られていない）
-    await sqlOnMain("UPDATE issues SET run = 2, claimed = 0 WHERE issue = 6501");
+    await sqlOnMain("UPDATE issues SET run = 2, claimed = 0, phase = NULL WHERE issue = 6501");
     expect(await owner({ session_id: "session-6501-a" })).toBe("stale");
     await claim(6501, 2, "session-6501-b");
     expect(await owner({ session_id: "session-6501-a" })).toBe("stale");
@@ -76,7 +76,9 @@ describe("POST /owner（古い回のセッションに降りさせるフック�
   it("PR の出来事で外の番に移っても、/done の前は current。/done の後は stale", async () => {
     await seed(6502);
     const token = await claim(6502, 1, "session-6502");
-    await sqlOnMain("UPDATE issues SET turn = 'outside', claimed = 0 WHERE issue = 6502");
+    await sqlOnMain(
+      "UPDATE issues SET turn = 'outside', claimed = 0, phase = NULL WHERE issue = 6502",
+    );
     expect(await owner({ session_id: "session-6502" })).toBe("current");
     const done = await call(
       "/done",
@@ -91,7 +93,7 @@ describe("POST /owner（古い回のセッションに降りさせるフック�
     await seed(6503);
     await claim(6503, 1, "session-6503");
     await sqlOnMain(
-      "UPDATE issues SET turn = 'human', claimed = 0, deadline = NULL WHERE issue = 6503",
+      "UPDATE issues SET turn = 'human', claimed = 0, deadline = NULL, phase = NULL WHERE issue = 6503",
     );
     expect(await owner({ session_id: "session-6503" })).toBe("stale");
   });
@@ -103,7 +105,7 @@ describe("POST /owner（古い回のセッションに降りさせるフック�
     expect(
       await owner({ session_id: "hook-session-6504", env_session_id: "env-session-6504" }),
     ).toBe("current");
-    await sqlOnMain("UPDATE issues SET run = 2, claimed = 0 WHERE issue = 6504");
+    await sqlOnMain("UPDATE issues SET run = 2, claimed = 0, phase = NULL WHERE issue = 6504");
     expect(
       await owner({ session_id: "hook-session-6504", env_session_id: "env-session-6504" }),
     ).toBe("stale");

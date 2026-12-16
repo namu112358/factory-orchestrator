@@ -21,14 +21,14 @@ import {
   labelFits,
   postponeStart,
 } from "../../src/core/run.ts";
-import { initialState } from "../../src/core/turn.ts";
 import type { IssueState } from "../../src/core/types.ts";
+import { restate, stateOf, view, type StateInput } from "./states.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 const MIN = 60_000;
-const state = (o: Partial<IssueState> = {}): IssueState => ({ ...initialState(7), ...o });
+const state = (o: StateInput = {}): IssueState => stateOf(7, o);
 /** 関門を通った直後（回 1・まだ取られていない） */
-const started = (o: Partial<IssueState> = {}) =>
+const started = (o: StateInput = {}) =>
   state({ turn: "ai", run: 1, claimed: false, deadline: T + START_DEADLINE_MS, ...o });
 const needsHuman = {
   type: "label",
@@ -68,7 +68,7 @@ describe("回を取る（claimRun）", () => {
   it("AI の番: 今の回を、まだ取られていなければ取れる。取ると status:in-progress を写す", () => {
     const r = claimRun(started(), 1, T);
     assert.equal(r.accepted, true);
-    assert.equal(r.state.claimed, true);
+    assert.equal(view(r.state).claimed, true);
     assert.equal(r.state.deadline, T + AI_DEADLINE_MS);
     assert.deepEqual(r.actions, [
       {
@@ -218,7 +218,7 @@ describe("起動を待つ回の期限（holdForFire・fireStarted）", () => {
       "同じ知らせは何もしない",
     );
     assert.equal(fireStarted(held.state, 1, "rereview", at).accepted, false, "前の回");
-    const approval = { ...held.state, passed: true, deadline: null };
+    const approval = restate(held.state, { passed: true, deadline: null });
     assert.equal(
       fireStarted(approval, 2, "rereview", at).accepted,
       false,

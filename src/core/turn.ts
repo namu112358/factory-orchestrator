@@ -1,5 +1,6 @@
 import { AI_DEADLINE_MS, MAX_FIXES, OUTSIDE_DEADLINE_MS, START_DEADLINE_MS } from "./rules.ts";
 import { LABELS } from "./labels.ts";
+import { isExpiredHold } from "./phase.ts";
 import {
   changed,
   doneLabelsAction,
@@ -11,7 +12,7 @@ import {
   toHuman,
   unchanged,
 } from "./step.ts";
-import type { IssueState, PrHead, Step, TurnEvent } from "./types.ts";
+import type { HoldReason, IssueState, PrHead, Step, TurnEvent } from "./types.ts";
 
 type EventOf<K extends TurnEvent["type"]> = Extract<TurnEvent, { type: K }>;
 type Handler<E extends TurnEvent> = (state: IssueState, event: E) => Step;
@@ -25,18 +26,17 @@ export function initialState(issue: number): IssueState {
   return {
     issue,
     turn: "human",
+    phase: "human",
+    hold: "signal",
     deadline: null,
     expired: 0,
     stalled: 0,
     run: 0,
-    claimed: false,
     waitingSince: null,
     work: "implement",
     fixes: 0,
     ciSha: null,
     reviewSha: null,
-    passed: false,
-    expiredHuman: false,
   };
 }
 
@@ -56,9 +56,9 @@ function onReady(state: IssueState, event: EventOf<"ready">): Step {
   if (state.work === "refine" && state.turn === "waiting") {
     return changed(state, { work: "implement" });
   }
-  if (state.work === "refine" && state.turn === "ai" && !state.claimed) {
+  if (state.work === "refine" && state.phase === "starting") {
     return moved(state, {
-      turn: "waiting",
+      phase: "waiting",
       work: "implement",
       deadline: null,
       waitingSince: event.at,
@@ -66,9 +66,8 @@ function onReady(state: IssueState, event: EventOf<"ready">): Step {
   }
   if (state.turn !== "human" || isFixWait(state)) return unchanged(state);
   return moved(state, {
-    turn: "waiting",
+    phase: "waiting",
     waitingSince: event.at,
-    claimed: false,
     work: state.work === "fix" ? "fix" : "implement",
   });
 }
@@ -79,11 +78,13 @@ function onReady(state: IssueState, event: EventOf<"ready">): Step {
  */
 function onUnready(state: IssueState): Step {
   // 期限切れで係が人の番にした後に、人が AI に任せないと決めた（implement:interactive を付けた・implement:auto を外した）
-  if (state.turn === "human") return humanTookOver(state);
+  if (state.turn === "human") return humanTookOver(state, "signal");
   if (state.work === "refine") return unchanged(state);
-  if (state.turn === "waiting") return moved(state, { turn: "human", waitingSince: null });
-  if (state.turn === "ai" && !state.claimed) {
-    return moved(state, { turn: "human", deadline: null });
+  if (state.phase === "waiting") {
+    return moved(state, { phase: "human", hold: "signal", waitingSince: null });
+  }
+  if (state.phase === "starting") {
+    return moved(state, { phase: "human", hold: "signal", deadline: null });
   }
   return unchanged(state);
 }
@@ -95,9 +96,8 @@ function onUnready(state: IssueState): Step {
 function onRefine(state: IssueState, event: EventOf<"refine">): Step {
   if (state.turn !== "human" || isFixWait(state)) return unchanged(state);
   return moved(state, {
-    turn: "waiting",
+    phase: "waiting",
     waitingSince: event.at,
-    claimed: false,
     work: "refine",
   });
 }
@@ -108,9 +108,11 @@ function onRefine(state: IssueState, event: EventOf<"refine">): Step {
  */
 function onUnrefine(state: IssueState): Step {
   if (state.work !== "refine") return unchanged(state);
-  if (state.turn === "waiting") return moved(state, { turn: "human", waitingSince: null });
-  if (state.turn === "ai" && !state.claimed) {
-    return moved(state, { turn: "human", deadline: null });
+  if (state.phase === "waiting") {
+    return moved(state, { phase: "human", hold: "signal", waitingSince: null });
+  }
+  if (state.phase === "starting") {
+    return moved(state, { phase: "human", hold: "signal", deadline: null });
   }
   return unchanged(state);
 }
@@ -120,15 +122,15 @@ function onUnrefine(state: IssueState): Step {
  * 後で黙ったときは、出し直す）。「着手した後に黙った」回数（stalled）は戻さない（取っては黙る輪を、2 回で人の番にする）。
  */
 function onClaim(state: IssueState, event: EventOf<"claim">): Step {
-  if (state.turn !== "ai" || state.claimed || event.run !== state.run) return unchanged(state);
+  if (state.phase !== "starting" || event.run !== state.run) return unchanged(state);
   // status:in-progress だけにする（整えの回なら、ここで refine も外れる。「回を取ったら係が外す」）
-  return changed(state, { claimed: true, deadline: event.at + AI_DEADLINE_MS, expired: 0 }, [
+  return changed(state, { phase: "working", deadline: event.at + AI_DEADLINE_MS, expired: 0 }, [
     statusAction(state.issue, LABELS.inProgress),
   ]);
 }
 
 function onHeartbeat(state: IssueState, event: EventOf<"heartbeat">): Step {
-  if (state.turn !== "ai" || !state.claimed || event.run !== state.run) return unchanged(state);
+  if (state.phase !== "working" || event.run !== state.run) return unchanged(state);
   const deadline = Math.max(state.deadline ?? 0, event.at + AI_DEADLINE_MS);
   return changed(state, { deadline });
 }
@@ -146,9 +148,8 @@ function onPr(state: IssueState, event: { at: number }): Step {
     return unchanged(state);
   }
   return moved(state, {
-    turn: "outside",
+    phase: "reviewing",
     deadline: event.at + OUTSIDE_DEADLINE_MS,
-    claimed: false,
     waitingSince: null,
     ...NOT_PASSED,
   });
@@ -160,7 +161,7 @@ function onPr(state: IssueState, event: { at: number }): Step {
  * 人も係も同じアカウントで動くので、送り手では見分けない。Issue #70）。ほかは PR ができたときと同じ。
  */
 function onPrReady(state: IssueState, event: EventOf<"pr-ready">): Step {
-  if (state.turn === "outside" && state.passed) return unchanged(state);
+  if (state.phase === "approval") return unchanged(state);
   return onPr(state, event);
 }
 
@@ -174,16 +175,15 @@ function onPrReady(state: IssueState, event: EventOf<"pr-ready">): Step {
  */
 function onNotPassed(state: IssueState, event: { at: number }): Step {
   if (state.turn !== "outside") return unchanged(state);
-  if (state.fixes >= MAX_FIXES) return toHuman(state, LABELS.help);
+  if (state.fixes >= MAX_FIXES) return toHuman(state, LABELS.help, "fix-limit");
   const run = state.run + 1;
   return moved(
     state,
     {
-      turn: "ai",
+      phase: "starting",
       work: "fix",
       run,
       fixes: state.fixes + 1,
-      claimed: false,
       deadline: event.at + START_DEADLINE_MS,
       waitingSince: null,
       ...NOT_PASSED,
@@ -193,8 +193,7 @@ function onNotPassed(state: IssueState, event: { at: number }): Step {
 }
 
 /** 期限切れで係が人の番にした Issue か（この間にチェックが両方通ったら、係が Approve 待ちに戻す。Issue #122） */
-const expiredHuman = (state: IssueState): boolean =>
-  state.turn === "human" && state.expiredHuman && !isFixWait(state);
+const expiredHuman = (state: IssueState): boolean => isExpiredHold(state) && !isFixWait(state);
 
 /**
  * 外の番で、PR の頭の commit で CI（check）か Pullfrog の合否（pullfrog-approval）が通った。通った commit を覚え、
@@ -206,19 +205,18 @@ const expiredHuman = (state: IssueState): boolean =>
  */
 function onCheckPassed(state: IssueState, head: PrHead, kind: "ci" | "review"): Step {
   const returning = expiredHuman(state);
-  if ((state.turn !== "outside" || state.passed) && !returning) return unchanged(state);
+  if (state.phase !== "reviewing" && !returning) return unchanged(state);
   const ciSha = kind === "ci" ? head.sha : state.ciSha;
   const reviewSha = kind === "review" ? head.sha : state.reviewSha;
   if (ciSha !== reviewSha) return changed(state, { ciSha, reviewSha });
   const ready = { type: "ready" as const, issue: state.issue, pr: head.pr, sha: head.sha };
   if (returning) {
-    return moved(
-      state,
-      { turn: "outside", claimed: false, deadline: null, ciSha, reviewSha, passed: true },
-      [statusAction(state.issue, LABELS.inProgress), ready],
-    );
+    return moved(state, { phase: "approval", deadline: null, ciSha, reviewSha }, [
+      statusAction(state.issue, LABELS.inProgress),
+      ready,
+    ]);
   }
-  return changed(state, { ciSha, reviewSha, passed: true, deadline: null }, [ready]);
+  return changed(state, { phase: "approval", ciSha, reviewSha, deadline: null }, [ready]);
 }
 
 function onCiPassed(state: IssueState, event: EventOf<"ci-passed">): Step {
@@ -240,12 +238,11 @@ function onReviewPassed(state: IssueState, event: EventOf<"review-passed">): Ste
   }
   if (state.turn !== "outside" && !isFixWait(state)) return unchanged(state);
   if (event.humanCheck) {
-    return moved(state, { turn: "human", claimed: false, deadline: null, ...NOT_PASSED });
+    return moved(state, { phase: "human", hold: "human-check", deadline: null, ...NOT_PASSED });
   }
   if (isFixWait(state)) {
     return moved(state, {
-      turn: "outside",
-      claimed: false,
+      phase: "reviewing",
       deadline: event.at + OUTSIDE_DEADLINE_MS,
       ...NOT_PASSED,
     });
@@ -253,9 +250,9 @@ function onReviewPassed(state: IssueState, event: EventOf<"review-passed">): Ste
   return event.head ? onCheckPassed(state, event.head, "review") : unchanged(state);
 }
 
-/** 人の番にして needs:help を写す（期限なし。通った commit と Approve 待ちの印も消す。外の番からなら前の仕事は fix） */
-function toNeedsHuman(state: IssueState): Step {
-  return toHuman(state, LABELS.help);
+/** 人の番にして needs:help を写す（期限なし。通った commit も消す。外の番からなら前の仕事は fix） */
+function toNeedsHuman(state: IssueState, hold: HoldReason): Step {
+  return toHuman(state, LABELS.help, hold);
 }
 
 /**
@@ -264,7 +261,7 @@ function toNeedsHuman(state: IssueState): Step {
  * （直しの AI の番の間なら、直しの回が新しい commit を送り、チェックが流れ直す）。
  */
 function onCheckHalted(state: IssueState): Step {
-  return state.turn === "outside" ? toNeedsHuman(state) : unchanged(state);
+  return state.turn === "outside" ? toNeedsHuman(state, "halted") : unchanged(state);
 }
 
 /**
@@ -279,7 +276,7 @@ function onPrClosed(state: IssueState): Step {
   if (idle && state.work === "fix") return changed(state, { work: "implement" });
   const fixing = state.turn === "ai" && state.work === "fix";
   if (state.turn !== "outside" && !fixing) return unchanged(state);
-  return toHuman(state, LABELS.help, "implement");
+  return toHuman(state, LABELS.help, "pr-closed", "implement");
 }
 
 /**
@@ -288,18 +285,16 @@ function onPrClosed(state: IssueState): Step {
  * もう別の commit を待っている・Approve 待ちでないなら、古い知らせなので何もしない。
  */
 function onReadyFailed(state: IssueState, event: EventOf<"ready-failed">): Step {
-  if (state.turn !== "outside" || !state.passed || state.ciSha !== event.sha) {
-    return unchanged(state);
-  }
-  return toNeedsHuman(state);
+  if (state.phase !== "approval" || state.ciSha !== event.sha) return unchanged(state);
+  return toNeedsHuman(state, "ready-failed");
 }
 
 /**
- * 人が人の番を引き取った: 期限切れで係が人の番にした印（expiredHuman）を消す（Issue #122。人が付けた needs:* は、チェックが通っても
- * 係が外さない）。印が無ければ何もしない
+ * 人が人の番を引き取った: 期限切れで係が人の番にした人待ち（理由 expired）を、人の理由 hold に替える（Issue #122。人が付けた
+ * needs:* は、チェックが通っても係が外さない）。期限切れの人待ちでなければ何もしない
  */
-function humanTookOver(state: IssueState): Step {
-  return state.expiredHuman ? changed(state, { expiredHuman: false }) : unchanged(state);
+function humanTookOver(state: IssueState, hold: HoldReason): Step {
+  return isExpiredHold(state) ? changed(state, { phase: "human", hold }) : unchanged(state);
 }
 
 /**
@@ -307,8 +302,8 @@ function humanTookOver(state: IssueState): Step {
  * もう人の番なら、番は変えない（期限切れで係が人の番にした印は消す。humanTookOver）
  */
 function onBlocked(state: IssueState): Step {
-  if (state.turn === "human") return humanTookOver(state);
-  return toHuman(state, LABELS.answer);
+  if (state.turn === "human") return humanTookOver(state, "answer");
+  return toHuman(state, LABELS.answer, "answer");
 }
 
 /**
@@ -317,10 +312,12 @@ function onBlocked(state: IssueState): Step {
  * 人の番なら、期限切れで係が人の番にした印を消す（humanTookOver。人が付け直した needs:help は、チェックが通っても外さない）。
  */
 function onHold(state: IssueState): Step {
-  if (state.turn === "human") return humanTookOver(state);
-  if (state.turn === "waiting") return moved(state, { turn: "human", waitingSince: null });
-  if (state.turn === "ai" && !state.claimed) {
-    return moved(state, { turn: "human", deadline: null });
+  if (state.turn === "human") return humanTookOver(state, "held");
+  if (state.phase === "waiting") {
+    return moved(state, { phase: "human", hold: "held", waitingSince: null });
+  }
+  if (state.phase === "starting") {
+    return moved(state, { phase: "human", hold: "held", deadline: null });
   }
   return unchanged(state);
 }
@@ -337,7 +334,7 @@ function onHold(state: IssueState): Step {
  */
 function onResume(state: IssueState, event: EventOf<"resume">): Step {
   if (state.turn !== "human" || isFixWait(state)) return unchanged(state);
-  const wait = { turn: "waiting" as const, waitingSince: event.at, claimed: false, deadline: null };
+  const wait = { phase: "waiting" as const, waitingSince: event.at, deadline: null };
   if (state.run === 0) {
     return event.ready && event.auto
       ? moved(state, { ...wait, work: "implement" })
@@ -348,7 +345,7 @@ function onResume(state: IssueState, event: EventOf<"resume">): Step {
     return moved(state, wait, [statusAction(state.issue, LABELS.refine)]);
   }
   // implement:auto が無いまま外した: 人が AI に任せないと決めたので、期限切れで係が人の番にした印も消す（humanTookOver）
-  if (!event.auto) return humanTookOver(state);
+  if (!event.auto) return humanTookOver(state, "signal");
   return moved(state, wait, [statusAction(state.issue, LABELS.ready)]);
 }
 
@@ -360,8 +357,7 @@ function onFinished(state: IssueState): Step {
   return moved(
     state,
     {
-      turn: "done",
-      claimed: false,
+      phase: "done",
       deadline: null,
       waitingSince: null,
       ...NOT_PASSED,

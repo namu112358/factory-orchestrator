@@ -6,6 +6,7 @@ import { DIRECTOR_NAME } from "../../src/director.ts";
 import { MAX_RECORDS } from "../../src/core/otlp.ts";
 import { AI_DEADLINE_MS } from "../../src/core/rules.ts";
 import { handleOtlpLogs, handleOtlpMetrics, MAX_OTLP_BODY, type OtlpEnv } from "../../src/otlp.ts";
+import { toStored } from "../../src/core/phase.ts";
 
 const URL_BASE = "https://worker.example";
 /** テストだけの鍵（本物ではない） */
@@ -15,8 +16,10 @@ const SECRET = "プロンプトに書いた秘密の文-ZQX81";
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 
 const director = () => env.DIRECTOR.getByName(DIRECTOR_NAME);
-const stateOf = async (issue: number) =>
-  (await director().snapshot()).find((s) => s.issue === issue);
+const stateOf = async (issue: number) => {
+  const state = (await director().snapshot()).find((s) => s.issue === issue);
+  return state && toStored(state);
+};
 
 const str = (key: string, v: string) => ({ key, value: { stringValue: v } });
 const int = (key: string, v: number) => ({ key, value: { intValue: String(v) } });

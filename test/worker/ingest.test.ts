@@ -6,6 +6,7 @@ import { DIRECTOR_NAME } from "../../src/director.ts";
 import { AI_DEADLINE_MS } from "../../src/core/rules.ts";
 import { forwardPending } from "../../src/forward.ts";
 import { handleGithub, handleSignal } from "../../src/ingest.ts";
+import { toStored } from "../../src/core/phase.ts";
 
 const URL_BASE = "https://worker.example";
 const encoder = new TextEncoder();
@@ -361,8 +362,10 @@ describe("秘密の値が置かれていないとき", () => {
 
 describe("指揮へ渡す", () => {
   const director = () => env.DIRECTOR.getByName(DIRECTOR_NAME);
-  const stateOf = async (issue: number) =>
-    (await director().snapshot()).find((s) => s.issue === issue);
+  const stateOf = async (issue: number) => {
+    const state = (await director().snapshot()).find((s) => s.issue === issue);
+    return state && toStored(state);
+  };
   const inbox = (delivery: string) =>
     env.DB.prepare("SELECT issue, event, forwarded_at FROM director_inbox WHERE delivery_id = ?")
       .bind(delivery)

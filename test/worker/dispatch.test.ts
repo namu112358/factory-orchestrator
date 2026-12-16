@@ -22,6 +22,7 @@ import {
 import { RETRY_MS, type Director } from "../../src/director.ts";
 import { FakeFire } from "./support/fake-fire.ts";
 import { FakeGithub } from "./support/fake-github.ts";
+import { toStored } from "../../src/core/phase.ts";
 
 const MIN = 60_000;
 let seq = 0;
@@ -39,8 +40,10 @@ const setClock = (stub: Stub, t: number) =>
   patch(stub, (instance) => {
     instance.now = () => t;
   });
-const stateOf = async (stub: Stub, issue: number) =>
-  (await stub.snapshot()).find((s) => s.issue === issue);
+const stateOf = async (stub: Stub, issue: number) => {
+  const state = (await stub.snapshot()).find((s) => s.issue === issue);
+  return state && toStored(state);
+};
 const fireRow = (stub: Stub, issue: number, run: number) =>
   runInDurableObject(stub, (_instance, state) =>
     state.storage.sql

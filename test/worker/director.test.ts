@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { AI_DEADLINE_MS, START_DEADLINE_MS } from "../../src/core/rules.ts";
 import type { Action, TurnEvent } from "../../src/core/types.ts";
 import { DIRECTOR_NAME, isShadow, RETRY_MS, type Director } from "../../src/director.ts";
+import { toStored } from "../../src/core/phase.ts";
 
 const MIN = 60_000;
 let seq = 0;
@@ -34,8 +35,10 @@ const alarmAt = (stub: Stub) =>
 let deliverySeq = 0;
 const send = (stub: Stub, issue: number, event: TurnEvent, deliveryId?: string) =>
   stub.receive({ deliveryId: deliveryId ?? `d-${Date.now()}-${++deliverySeq}`, issue, event });
-const stateOf = async (stub: Stub, issue: number) =>
-  (await stub.snapshot()).find((s) => s.issue === issue);
+const stateOf = async (stub: Stub, issue: number) => {
+  const state = (await stub.snapshot()).find((s) => s.issue === issue);
+  return state && toStored(state);
+};
 
 const transitions = async (issue: number) =>
   (

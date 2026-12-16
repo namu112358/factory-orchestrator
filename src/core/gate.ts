@@ -17,7 +17,7 @@ const NO_OWNERS: Owners = new Map();
  * Issue #122）・人の番・待ちの番・終わりの番は数えない。人ごとの枠も全体の枠も、同じ数え方（Issue #125）
  */
 const occupiesSlot = (state: IssueState): boolean =>
-  state.turn === "ai" || (state.turn === "outside" && !state.passed);
+  state.turn === "ai" || state.phase === "reviewing";
 
 /** 数えるときの持ち主の鍵（大文字と小文字をそろえる。分からなければ空の文字） */
 const ownerKey = (owners: Owners, issue: number): string => {
@@ -89,14 +89,13 @@ export function selectToStart(
  * 新しく着手するので、直しの回数（fixes）を 0 に戻す。
  */
 export function startWork(state: IssueState, now: number): Step {
-  if (state.turn !== "waiting") return unchanged(state);
+  if (state.phase !== "waiting") return unchanged(state);
   const run = state.run + 1;
   return moved(
     state,
     {
-      turn: "ai",
+      phase: "starting",
       run,
-      claimed: false,
       deadline: now + START_DEADLINE_MS,
       waitingSince: null,
       fixes: 0,

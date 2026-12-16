@@ -38,6 +38,7 @@ import { recordReconcile, runReconcile, type ReconcileResult } from "../../../sr
 import { handleClaim, handleDone } from "../../../src/routine.ts";
 import { FakeFire } from "./fake-fire.ts";
 import { FAKE_REPOSITORY, FakeGithub } from "./fake-github.ts";
+import { toStored } from "../../../src/core/phase.ts";
 
 export const MIN = 60_000;
 /** テストだけの OTLP の鍵（本物ではない） */
@@ -519,7 +520,8 @@ export class Factory {
   // ---- 読む ----
 
   async stateOf(issue: number) {
-    return (await this.stub.snapshot()).find((s) => s.issue === issue);
+    const state = (await this.stub.snapshot()).find((s) => s.issue === issue);
+    return state && toStored(state);
   }
 }
 

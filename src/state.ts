@@ -23,7 +23,7 @@ export async function handleState(request: Request, env: Env): Promise<Response>
       deadline: s.deadline,
       run: s.run,
       expired: s.expired,
-      claimed: s.claimed,
+      claimed: s.phase === "working",
       waitingSince: s.waitingSince,
       labelGaveUp: gaveUp.get(s.issue) ?? null,
     })),

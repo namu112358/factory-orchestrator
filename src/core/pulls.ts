@@ -293,7 +293,7 @@ export function revisionRun(
 ): number | null {
   if (state === null) return null;
   // 受け箱の渡し直しで遅れて届き、その出来事を受けた後に今の回が取られたなら、今の回の版ではない
-  if (state.turn === "ai" && state.claimed) {
+  if (state.phase === "working") {
     return claimedAt === null || claimedAt <= seenAt ? state.run : null;
   }
   if (

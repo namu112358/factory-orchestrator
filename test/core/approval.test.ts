@@ -23,8 +23,9 @@ import {
   type IssueMeta,
 } from "../../src/core/slack.ts";
 import { statusAction } from "../../src/core/step.ts";
-import { decide, initialState } from "../../src/core/turn.ts";
+import { decide } from "../../src/core/turn.ts";
 import type { IssueState, TurnEvent } from "../../src/core/types.ts";
+import { stateOf, view, type StateInput } from "./states.ts";
 
 const T = Date.UTC(2031, 0, 6, 9, 0);
 const MIN = 60_000;
@@ -33,8 +34,8 @@ const A = "a".repeat(40);
 const B = "b".repeat(40);
 const REPO = "test-owner/test-repo";
 
-const state = (o: Partial<IssueState> = {}): IssueState => ({ ...initialState(7), ...o });
-const outside = (o: Partial<IssueState> = {}) =>
+const state = (o: StateInput = {}): IssueState => stateOf(7, o);
+const outside = (o: StateInput = {}) =>
   state({ turn: "outside", run: 1, deadline: T + OUTSIDE_DEADLINE_MS, ...o });
 const ciPassed = (sha: string, at: number): TurnEvent => ({
   type: "ci-passed",
@@ -56,7 +57,7 @@ const approval = () =>
   decide(decide(outside(), ciPassed(A, T)).state, reviewPassed(A, T + MIN)).state;
 
 /** 外の番の期限が MAX_EXPIRED 回切れて、係が人の番にした Issue */
-function expiredToHuman(o: Partial<IssueState> = {}): IssueState {
+function expiredToHuman(o: StateInput = {}): IssueState {
   let s = outside(o);
   for (let i = 0; i < MAX_EXPIRED; i++) s = expire(s, s.deadline ?? T).state;
   return s;
@@ -66,7 +67,7 @@ describe("Approve 待ち", () => {
   it("両方が通ったら Ready を頼み、外の番のまま Approve 待ちにする（期限なし）", () => {
     const s = approval();
     assert.equal(s.turn, "outside");
-    assert.equal(s.passed, true);
+    assert.equal(view(s).passed, true);
     assert.equal(s.deadline, null);
   });
 
@@ -89,7 +90,7 @@ describe("Approve 待ち", () => {
       const r = decide(approval(), { type, at: T + 5 * HOUR });
       assert.equal(r.state.turn, "ai");
       assert.equal(r.state.work, "fix");
-      assert.equal(r.state.passed, false);
+      assert.equal(view(r.state).passed, false);
       assert.deepEqual(r.actions, [{ type: "fire", issue: 7, run: 2, job: "fix" }]);
     }
     assert.equal(decide(approval(), { type: "merged", at: T + 11 * HOUR }).state.turn, "done");
@@ -114,7 +115,7 @@ describe("外の番の期限", () => {
     const r = expire(reviewOnly, T + OUTSIDE_DEADLINE_MS);
     assert.equal(r.state.turn, "human");
     assert.equal(r.state.run, 1, "回を起動しない");
-    assert.equal(r.state.expiredHuman, true);
+    assert.equal(view(r.state).expiredHuman, true);
     assert.equal(r.state.reviewSha, A, "通った commit を残す");
     assert.deepEqual(r.actions, [needsHelp]);
   });
@@ -122,14 +123,14 @@ describe("外の番の期限", () => {
   it("期限切れが続いて人の番にしたら、期限切れの印を付ける（AI の番からも）", () => {
     const s = expiredToHuman();
     assert.equal(s.turn, "human");
-    assert.equal(s.expiredHuman, true);
+    assert.equal(view(s).expiredHuman, true);
     let ai = state({ turn: "ai", run: 1, claimed: true, work: "fix", deadline: T });
     for (let i = 0; i < MAX_EXPIRED; i++) {
       ai = expire(ai, ai.deadline ?? T).state;
-      if (ai.turn === "ai") ai = { ...ai, claimed: true };
+      if (ai.turn === "ai") ai = { ...ai, phase: "working" };
     }
     assert.equal(ai.turn, "human");
-    assert.equal(ai.expiredHuman, true);
+    assert.equal(view(ai).expiredHuman, true);
   });
 });
 
@@ -144,9 +145,9 @@ describe("期限切れの人の番からの戻り", () => {
       assert.deepEqual(one.actions, []);
       const r = decide(one.state, second);
       assert.equal(r.state.turn, "outside");
-      assert.equal(r.state.passed, true);
+      assert.equal(view(r.state).passed, true);
       assert.equal(r.state.deadline, null);
-      assert.equal(r.state.expiredHuman, false);
+      assert.equal(view(r.state).expiredHuman, false);
       assert.deepEqual(r.actions, [inProgress, ready(A)]);
       assert.equal(decide(r.state, { type: "merged", at: T + 12 * HOUR }).state.turn, "done");
     }
@@ -161,7 +162,7 @@ describe("期限切れの人の番からの戻り", () => {
     for (const type of ["hold", "blocked"] as const) {
       const held = decide(expiredToHuman(), { type, at: T + 9 * HOUR });
       assert.equal(held.accepted, true);
-      assert.equal(held.state.expiredHuman, false);
+      assert.equal(view(held.state).expiredHuman, false);
       assert.deepEqual(held.actions, [], "ラベルは人が付けたものが残る");
       const s = decide(held.state, ciPassed(A, T + 10 * HOUR)).state;
       assert.equal(decide(s, reviewPassed(A, T + 10 * HOUR)).state.turn, "human");
@@ -177,7 +178,7 @@ describe("期限切れの人の番からの戻り", () => {
     ];
     for (const h of humans) {
       assert.equal(h.turn, "human");
-      assert.equal(h.expiredHuman, false);
+      assert.equal(view(h).expiredHuman, false);
       const s = decide(h, ciPassed(A, T + HOUR)).state;
       assert.equal(decide(s, reviewPassed(A, T + HOUR)).state.turn, "human");
     }
@@ -192,7 +193,7 @@ describe("期限切れの人の番からの戻り", () => {
       const r = decide(expiredToHuman(), event);
       assert.equal(r.accepted, true, event.type);
       assert.equal(r.state.turn, "human");
-      assert.equal(r.state.expiredHuman, false);
+      assert.equal(view(r.state).expiredHuman, false);
       assert.deepEqual(r.actions, []);
       const ci = decide(r.state, ciPassed(A, T + 10 * HOUR));
       const both = decide(ci.state, reviewPassed(A, T + 10 * HOUR));
@@ -207,7 +208,7 @@ describe("期限切れの人の番からの戻り", () => {
   it("人が needs:help を外したら、今までどおり直しの待ちに戻す（印は消える）", () => {
     const r = decide(expiredToHuman(), { type: "resume", auto: true, ready: true, at: T + HOUR });
     assert.equal(r.state.turn, "waiting");
-    assert.equal(r.state.expiredHuman, false);
+    assert.equal(view(r.state).expiredHuman, false);
   });
 });
 

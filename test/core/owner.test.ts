@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { combineOwner, ownerOf, parseOwnerInput, type OwnerClaim } from "../../src/core/owner.ts";
-import { initialState } from "../../src/core/turn.ts";
 import type { IssueState } from "../../src/core/types.ts";
+import { stateOf, type StateInput } from "./states.ts";
 
-const state = (o: Partial<IssueState> = {}): IssueState => ({ ...initialState(7), ...o });
+const state = (o: StateInput = {}): IssueState => stateOf(7, o);
 const claim = (o: Partial<OwnerClaim> = {}): OwnerClaim => ({
   issue: 7,
   run: 2,

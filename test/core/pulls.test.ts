@@ -16,8 +16,8 @@ import {
   REVISION_GRACE_MS,
   revisionRun,
 } from "../../src/core/pulls.ts";
-import { initialState } from "../../src/core/turn.ts";
 import type { IssueState } from "../../src/core/types.ts";
+import { stateOf, type StateInput } from "./states.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 const iso = (t: number) => new Date(t).toISOString();
@@ -329,7 +329,7 @@ describe("eventSha・eventDiffSize（github_events の列）", () => {
 });
 
 describe("revisionRun・isCurrentPull（台帳の決まり）", () => {
-  const state = (o: Partial<IssueState>): IssueState => ({ ...initialState(7), ...o });
+  const state = (o: StateInput): IssueState => stateOf(7, o);
 
   it("AI の番で取られた回だけを、版を積んだ回にする", () => {
     assert.equal(revisionRun(state({ turn: "ai", run: 2, claimed: true })), 2);
