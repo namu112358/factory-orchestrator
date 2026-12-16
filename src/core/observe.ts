@@ -307,17 +307,17 @@ export function readConflict(json: unknown, headSha: string): boolean {
 
 /**
  * 土台と衝突しているかを読むか（Issue #237）。PR の一覧の答え（`pull-request-simple`）には `mergeable` が無く、1 つの PR の答え
- * （`GET /pulls/{n}`）にしか無いので、読むのは、衝突だけが決め手になるとき: 開いた PR の頭の commit で、CI と Pullfrog の合否が
- * 通り、変更を求めるレビューが無い（読まなければ Approve 待ち）。ほかの姿（まだ・落ちた・取り消し）では読まない（読む回数を増やさない）
+ * （`GET /pulls/{n}`）にしか無いので、衝突が決め手になりうるときだけ読む。開いた PR で、変更を求めるレビューが無く、次のどちらか:
+ * - CI と Pullfrog の合否が通った（読まなければ Approve 待ち）
+ * - 頭の commit に CI のチェックが 1 つも無い（土台と衝突した PR では GitHub Actions が CI を起動しないので、読まなければ
+ *   レビュー待ちのまま止まる）。Pullfrog の合否は、通った・まだ・無いのどれでもよい
+ * 失敗が分かっている（CI か Pullfrog が落ちた・取り消し・承認待ち・変更を求めるレビュー）ときと、CI が流れている途中
+ * （まだ）のときは読まない（読む回数を増やさない。CI が流れていれば、その頭では衝突していなかった）
  */
 export function needsConflictRead(pull: ObservedPull | null): pull is ObservedPull {
-  return (
-    pull !== null &&
-    pull.state === "open" &&
-    pull.ci.state === "success" &&
-    pull.review.state === "success" &&
-    pull.changesRequestedAt === null
-  );
+  if (pull === null || pull.state !== "open" || pull.changesRequestedAt !== null) return false;
+  if (pull.ci.state === "success") return pull.review.state === "success";
+  return pull.ci.state === "none" && ["none", "pending", "success"].includes(pull.review.state);
 }
 
 /** 1 回の見直しで読んだ答え（読まなかったものは undefined） */

@@ -1,6 +1,6 @@
 # 仕事 `fix`（PR の指摘と落ちた検査を直す）
 
-`/claim` の答えの `job` が `fix` のときの手順です。実装の Routine が作った PR で、Pullfrog の合否（チェック `pullfrog-approval`）か CI（チェック `check`）が失敗したとき、変更を求めるレビューが付いたとき、またはチェックが通っていても PR が土台（PR の元のブランチ）と衝突したとき（Issue #237）に起動されます。指示文（`docs/routine-prompt.md`）の「仕事の手順に従う」から読まれます。
+`/claim` の答えの `job` が `fix` のときの手順です。実装の Routine が作った PR で、Pullfrog の合否（チェック `pullfrog-approval`）か CI（チェック `check`）が失敗したとき、変更を求めるレビューが付いたとき、または PR が土台（PR の元のブランチ）と衝突したとき（チェックが通っていても、衝突で CI が動かずチェックが無くても。Issue #237）に起動されます。指示文（`docs/routine-prompt.md`）の「仕事の手順に従う」から読まれます。
 
 ## 守ること
 

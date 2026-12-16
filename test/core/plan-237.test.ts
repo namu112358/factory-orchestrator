@@ -3,7 +3,7 @@
  * - 今の姿に、PR が土台と衝突しているか（`mergeable`・`mergeable_state`）を足す。計算中（null・unknown）は衝突していないものとする
  * - 係の PR が衝突していたら直しの回を起動する。直しの上限・同じ頭に 2 度頼まないは、今の直しの決まりのまま
  * - 人が進めている PR では起動しない
- * - 衝突を読むのは、衝突だけが決め手になるとき（チェックが通った開いた PR）だけ
+ * - 衝突を読むのは、衝突が決め手になりうるとき（チェックが通った・CI のチェックが無い開いた PR）だけ
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -90,6 +90,20 @@ describe("係の PR が土台と衝突した", () => {
       [["fix", 20, "a1"]],
     );
     assert.ok(!p.actions.some((a) => a.type === "ready"));
+  });
+
+  it("衝突で CI が起動されず check が無い（Pullfrog だけ通った）→ レビュー待ちで止めず、直しの回を起動する", () => {
+    const noCi = { state: "none", completedAt: null } as const;
+    const p = plan(ledger(), observed({ pull: pull({ ci: noCi, conflict: true }) }), NOW);
+    assert.equal(p.phase, "fix-wait");
+    assert.deepEqual(
+      fires(p).map((f) => [f.job, f.pr, f.sha]),
+      [["fix", 20, "a1"]],
+    );
+    // 衝突していない（計算中）なら、今までどおりレビュー待ち
+    const waiting = plan(ledger(), observed({ pull: pull({ ci: noCi }) }), NOW);
+    assert.equal(waiting.phase, "review-wait");
+    assert.deepEqual(fires(waiting), []);
   });
 
   it("関門に空きが無ければ、直しの待ちのまま起動しない", () => {
@@ -244,16 +258,29 @@ describe("衝突の読み（readConflict）", () => {
   });
 });
 
-describe("衝突を読むのは、チェックが通った開いた PR だけ（読む回数を増やさない）", () => {
+describe("衝突を読むのは、チェックが通った・CI のチェックが無い開いた PR だけ（読む回数を増やしすぎない）", () => {
   const PENDING = { state: "pending", completedAt: null } as const;
   const FAIL = { state: "failure", completedAt: T0 + HOUR } as const;
+  const NONE = { state: "none", completedAt: null } as const;
+  const HALT = { state: "cancelled", completedAt: T0 + HOUR } as const;
 
-  it("needsConflictRead: 通った開いた PR だけ真", () => {
+  it("needsConflictRead: 通った開いた PR と、CI のチェックが無い開いた PR だけ真", () => {
     assert.equal(needsConflictRead(pull()), true);
     assert.equal(needsConflictRead(pull({ draft: true })), true);
+    // 衝突した PR では CI が起動されない（check が無い）。Pullfrog は通った・まだ・無いのどれでも読む
+    assert.equal(needsConflictRead(pull({ ci: NONE })), true);
+    assert.equal(needsConflictRead(pull({ ci: NONE, review: PENDING })), true);
+    assert.equal(needsConflictRead(pull({ ci: NONE, review: NONE })), true);
     assert.equal(needsConflictRead(null), false);
+    // CI が流れている途中・失敗が分かっている・変更を求めるレビュー・閉じた PR では読まない
     assert.equal(needsConflictRead(pull({ ci: PENDING })), false);
+    assert.equal(needsConflictRead(pull({ ci: FAIL })), false);
+    assert.equal(needsConflictRead(pull({ ci: HALT })), false);
     assert.equal(needsConflictRead(pull({ review: FAIL })), false);
+    assert.equal(needsConflictRead(pull({ review: PENDING })), false);
+    assert.equal(needsConflictRead(pull({ ci: NONE, review: FAIL })), false);
+    assert.equal(needsConflictRead(pull({ ci: NONE, review: HALT })), false);
+    assert.equal(needsConflictRead(pull({ ci: NONE, changesRequestedAt: T0 })), false);
     assert.equal(needsConflictRead(pull({ changesRequestedAt: T0 })), false);
     assert.equal(needsConflictRead(pull({ state: "merged", closedAt: T0 })), false);
   });

@@ -1317,6 +1317,33 @@ describe("土台と衝突した係の PR（Issue #237）を plan で流す", () 
     expect(fires(f, 9701)).toHaveLength(2);
   });
 
+  it("衝突した PR で CI が起動されず check が無い（Pullfrog だけ通った）→ レビュー待ちで止めず、直しの回を起動する", async () => {
+    const f = await Factory.create("live");
+    await implemented(f, 9705);
+    // 本物の形: 頭の commit に pullfrog-approval だけが success で付き、check の check run が 1 つも無い
+    f.github.checks.set(SHA(9705), [
+      {
+        name: "pullfrog-approval",
+        status: "completed",
+        conclusion: "success",
+        app: { slug: "pullfrog" },
+      },
+    ]);
+    const pull = pullOf(f, 9705);
+    if (pull) {
+      pull.mergeable = false;
+      pull.mergeableState = "dirty";
+    }
+    const before = await reads(9705);
+    await poke(f, 9705);
+    await f.settle();
+    expect(await f.planOf(9705)).toMatchObject({ turn: "ai", run: 2, job: "fix" });
+    expect(fires(f, 9705)).toHaveLength(2);
+    expect((await reads(9705)) - before, "CI のチェックが無いので、衝突を 1 回足して読む").toBe(5);
+    const fix = await f.claim(9705, 2, "session-9705-fix");
+    expect(fix).toMatchObject({ claimed: true, job: "fix" });
+  });
+
   it("GitHub が計算中（mergeable が null・unknown）の間は起動しない。次の見直しで衝突と読めたら起動する", async () => {
     const f = await Factory.create("live");
     await approvable(f, 9702);
@@ -1356,7 +1383,7 @@ describe("土台と衝突した係の PR（Issue #237）を plan で流す", () 
     expect(labelWrites(f, 9703)).toHaveLength(0);
   });
 
-  it("読む回数: チェックがまだ・落ちた PR では衝突を読まない（今までどおり 4 回）。通った PR でだけ、PR 1 つの答えを 1 回足して読む", async () => {
+  it("読む回数: CI が流れている途中・落ちた PR では衝突を読まない（今までどおり 4 回）。通った PR と CI のチェックが無い PR でだけ、PR 1 つの答えを 1 回足して読む", async () => {
     const f = await Factory.create("live");
     await implemented(f, 9704);
     const step = async (ci: "pending" | "failure" | "success", review = ci) => {
@@ -1366,6 +1393,14 @@ describe("土台と衝突した係の PR（Issue #237）を plan で流す", () 
       await f.settle();
       return (await reads(9704)) - before;
     };
+    f.github.checks.set(SHA(9704), []);
+    {
+      const before = await reads(9704);
+      await poke(f, 9704);
+      await f.settle();
+      expect((await reads(9704)) - before, "CI のチェックが無い（衝突なら CI は動かない）").toBe(5);
+      expect(await f.planOf(9704)).toMatchObject({ phase: "review-wait" });
+    }
     expect(await step("pending"), "まだ").toBe(4);
     expect(await step("success", "pending"), "片方だけ通った").toBe(4);
     expect(await step("success"), "両方が通った").toBe(5);

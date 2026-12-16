@@ -271,7 +271,7 @@ const max = (...xs: (number | null | undefined)[]): number | null => {
 };
 
 const halted = (c: Check): boolean => c.state === "cancelled" || c.state === "action_required";
-/** 直しが要る: チェックが落ちた・変更を求めるレビューがある・土台と衝突した（衝突は、チェックが通ったときだけ読む。Issue #237） */
+/** 直しが要る: チェックが落ちた・変更を求めるレビューがある・土台と衝突した（衝突は、チェックが通ったか CI のチェックが無いときだけ読む。Issue #237） */
 const failed = (pull: ObservedPull): boolean =>
   pull.ci.state === "failure" ||
   pull.review.state === "failure" ||

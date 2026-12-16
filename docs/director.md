@@ -120,7 +120,8 @@ Routine が動いている間に人が止めたら（`needs:*` を付けた・`i
 ### 土台と衝突した係の PR（Issue #237）
 
 - 今の姿の PR に、土台と衝突しているか（`conflict`）を持ちます。GitHub の PR 1 つの答え（`GET /pulls/{n}`）の `mergeable` が `false`、または `mergeable_state` が `dirty` なら衝突（`src/core/observe.ts` の `readConflict`）。GitHub が計算中（`mergeable` が `null`・`mergeable_state` が `unknown`）の間と、答えの頭の commit が一覧で読んだ頭と違うときは、衝突していないものとして扱い、次の見直しで読み直します（計算中のまま起動しない）。
-- 係の PR（今の PR）が衝突していたら、チェックが通っていても Approve 待ちにせず、直しの待ち（`fix-wait`）にして、直しの回を起動します。直しの指示（`docs/jobs/fix.md`）は、土台を merge で取り込んで衝突を解きます（rebase と force はしない）。衝突が解けて新しい頭の commit でチェックが通ると、Approve 待ちに戻ります。
+- 衝突を読むのは、チェックが通ったときと、頭の commit に CI のチェックが 1 つも無いとき（衝突した PR では GitHub Actions が CI を起動しない。本物で、`check` が無く `pullfrog-approval` だけが通ったまま止まった）です。CI が流れている途中・失敗が分かっているときは読みません。
+- 係の PR（今の PR）が衝突していたら、チェックが通っていても（CI のチェックが無くても）Approve 待ち・レビュー待ちにせず、直しの待ち（`fix-wait`）にして、直しの回を起動します。直しの指示（`docs/jobs/fix.md`）は、土台を merge で取り込んで衝突を解きます（rebase と force はしない）。衝突が解けて新しい頭の commit でチェックが通ると、Approve 待ちに戻ります。
 - 直しの回数・上限（`MAX_FIXES`。超えたら人待ち `fix-limit`）・同じ頭の commit に直しを 2 度頼まない・直しが失敗したときの人待ちは、チェックが落ちたときの直しと同じです（`plan.ts` の `failed` に衝突を足しただけ。場面ごとの枝は足していない）。直しが送らずに終え、同じ頭のまま衝突していれば、レビュー待ちのまま外の番の期限で人待ち（期限切れ）になります。
 - 人が進めている PR（係の回が無い・`implement:interactive`）では、今までどおり起動せず、人待ちにもしません。
 - Mergify の列の様子は読みません。係が自分で土台を取り込むこともしません（書き込みを増やさない）。
@@ -175,11 +176,11 @@ curl -H "Authorization: Bearer $STATE_READ_KEY" https://<worker>/board > board.h
 | Issue のブランチの PR（`head=` で絞る）                           | `GET /repos/{o}/{r}/pulls?state=all&head={o}:{branch}&per_page=100` | ブランチの名前ごとに 1（既定の形なら 1） |
 | 頭の commit のチェック（CI と Pullfrog の合否）                   | `GET /repos/{o}/{r}/commits/{sha}/check-runs?per_page=100`          | 1（開いた PR があるとき）                |
 | 頭の commit への変更を求めるレビュー                              | `GET /repos/{o}/{r}/pulls/{n}/reviews?per_page=100`                 | 1（開いた PR があるとき）                |
-| 土台との衝突（`mergeable`・`mergeable_state`。Issue #237）        | `GET /repos/{o}/{r}/pulls/{n}`                                      | 1（開いた PR のチェックが通ったとき）    |
+| 土台との衝突（`mergeable`・`mergeable_state`。Issue #237）        | `GET /repos/{o}/{r}/pulls/{n}`                                      | 1（下の注のとき）                        |
 | 書き手の権限（author_association で分からない人だけ）             | `GET /repos/{o}/{r}/collaborators/{login}/permission`               | 0（ふつう。1 時間覚える）                |
 
-- **REST: 開いた PR が無ければ 2 回、あれば 4 回。開いた PR の頭の commit で CI と Pullfrog の合否が通り、変更を求めるレビューが無ければ 5 回。**
-- 土台との衝突は、PR の一覧の答え（`pull-request-simple`）に入っていないので、一覧と同じ答えからは取れません（Issue #237 を書いたときの見込みと違う）。そのため、衝突だけが決め手になるとき（読まなければ Approve 待ちになるとき。`src/core/observe.ts` の `needsConflictRead`）だけ、PR 1 つの答えを 1 回足して読みます。チェックがまだ・落ちた・取り消し・変更を求めるレビューがあるときは読みません（4 回のまま。`test/worker/plan-engine.test.ts` の「読む回数」）。Approve 待ちの Issue は出来事が少なく、毎時の突き合わせで 1 時間に 1 回ほど見直すので、増えるのは Approve 待ちの Issue 1 本につき 1 時間に 1 回ほどです。
+- **REST: 開いた PR が無ければ 2 回、あれば 4 回。開いた PR の頭の commit で CI と Pullfrog の合否が通ったとき、または CI のチェックが 1 つも無いとき（変更を求めるレビューが無い）は 5 回。**
+- 土台との衝突は、PR の一覧の答え（`pull-request-simple`）に入っていないので、一覧と同じ答えからは取れません（Issue #237 を書いたときの見込みと違う）。そのため、衝突が決め手になりうるときだけ、PR 1 つの答えを 1 回足して読みます（`src/core/observe.ts` の `needsConflictRead`）。読むのは、(1) CI と Pullfrog の合否が通ったとき（読まなければ Approve 待ち）と、(2) 頭の commit に CI のチェックが 1 つも無いとき（土台と衝突した PR では GitHub Actions が CI を起動しないので、読まなければレビュー待ちのまま止まり、実装の枠をふさぐ）です。CI が流れている途中・落ちた・取り消し・承認待ち・Pullfrog が落ちた・変更を求めるレビューがあるときは読みません（4 回のまま。`test/worker/plan-engine.test.ts` の「読む回数」）。Approve 待ちの Issue と CI の無いレビュー待ちの Issue は出来事が少なく、毎時の突き合わせで 1 時間に 1 回ほど見直すので、増えるのはその Issue 1 本につき 1 時間に 1 回ほど（と、PR を開いてから CI が始まるまでの見直し）です。
 - ステータスとフィールドは、Issue を読む 1 回の答え（`status`・`issue_field_values`）に入っていて、回数は増えません。開いている Issue の一覧（`GET /issues?state=open`）の行にも `status` が入っていることを確かめました。
 - PR は `head={owner}:{branch}` で絞って読みます（更新の新しい順の一覧は、100 件の外に出た PR を「無い」と読むため）。ブランチの名前は、設定の形（`docs/naming.md`）に Issue の番号を入れたもの。`{login}` を含む形は、回の持ち主と担当者ごとに作ります。係が知っている作り直しのブランチ（`-r<n>`）も読むので、その分だけ増えます。
 - **GraphQL なら 1 回にできる見込み**: `repository { issue(number:) { state closedAt labels assignees } pullRequests(headRefName:, last:) { isDraft headRefOid mergedAt closedAt reviews { … } commits(last:1) { … checkSuites { … checkRuns { … } } } } }` を 1 つの問い合わせにまとめられます。ただし、Issue のステータスとフィールドを GraphQL で読めるかは確かめていません（この環境では GraphQL を呼べないため）。

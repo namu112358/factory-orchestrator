@@ -44,8 +44,8 @@ class ReadError extends Error {
 
 /**
  * 1 つの Issue の今の姿を読む。Issue（1 回）・その Issue のブランチの PR（`head=` で絞って、ブランチの名前ごとに 1 回。既定の形なら
- * 1 回）と、開いた PR があれば頭の commit のチェック（1 回）とレビュー（1 回）。チェックが通り、変更を求めるレビューが無ければ、
- * 土台と衝突しているかを PR 1 つの答えで読む（1 回。一覧の答えには無い。Issue #237）。`{login}` を含む形は、回の持ち主（from.logins）と
+ * 1 回）と、開いた PR があれば頭の commit のチェック（1 回）とレビュー（1 回）。チェックが通った・CI のチェックが無いときは、
+ * 土台と衝突しているかを PR 1 つの答えで読む（1 回。一覧の答えには無い。needsConflictRead。Issue #237）。`{login}` を含む形は、回の持ち主（from.logins）と
  * 担当者で作る。係が知っている PR のブランチ（from.knownRefs）も読む。書き手の権限は聞かない（author_association で数える人と
  * Pullfrog だけ）
  */
@@ -115,7 +115,7 @@ export async function readObserved(
         }
       : {};
     let observed = observe({ issue: issueJson, pulls, ...detail }, naming);
-    // 土台との衝突は、PR 1 つの答えにしか無い。衝突だけが決め手になるとき（チェックが通った開いた PR）だけ読む（Issue #237）
+    // 土台との衝突は、PR 1 つの答えにしか無い。衝突が決め手になりうるとき（チェックが通った・CI のチェックが無い）だけ読む（Issue #237）
     if (needsConflictRead(observed?.pull ?? null) && row !== null) {
       const pull = await get(`/pulls/${row.number}`);
       observed = observe({ issue: issueJson, pulls, ...detail, pull }, naming);
