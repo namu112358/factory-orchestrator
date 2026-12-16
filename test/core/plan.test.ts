@@ -400,7 +400,9 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
       );
       assert.equal(closing.p.phase, "done");
       assert.ok(types(closing.p).includes("close"));
+      // 進め方のラベル implement:auto も外す（Issue #155）
       assert.deepEqual(firstOf(closing.p, "labels")?.remove.toSorted(), [
+        LABELS.auto,
         LABELS.inProgress,
         LABELS.ready,
       ]);
@@ -1160,8 +1162,8 @@ describe("流れ（台帳と今の姿を順に進める）", () => {
       "approve-wait",
       "done",
     ]);
-    // status:ready は人の入力なので、着手では外さない。閉じたときに外す
-    assert.deepEqual(o.labels, [LABELS.auto]);
+    // status:ready は人の入力なので、着手では外さない。閉じたときに、implement:auto と一緒に外す（Issue #155）
+    assert.deepEqual(o.labels, []);
   });
 
   it("リファインメント: refine を受け取ったら外す。refined の後は、人が合図を付けるまで待つ（足りないものを知らせる）", () => {

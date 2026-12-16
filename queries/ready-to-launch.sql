@@ -36,7 +36,7 @@ readies AS (
   FROM github_events
   WHERE event = 'issues' AND action = 'labeled' AND label = 'status:ready'
     AND repository GLOB (SELECT pattern FROM scope)
-    -- 指揮が写した status:ready（整え終えたとき）は、人の合図ではないので数えない
+    -- 指揮が写した status:ready（リファインメントを終えたとき）は、人の合図ではないので数えない
     -- （ignored は 0015_actor.sql、own は 0011_fix_job.sql で足した列）
     AND COALESCE(ignored, '') <> 'echo'
     AND COALESCE(own, 0) = 0

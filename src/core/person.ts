@@ -1,8 +1,8 @@
 /**
  * 回の持ち主（人）を決める（Issue #125。親の Issue #120 の A2）。だれの Routine に頼むかを、Issue ごとに決める。
  *
- * 決め方: 着手の札（implement:auto。整えなら refine）を最後に付けた人。係が自分で付けたとき（整えの完了で implement:auto を写す）は、
- * そのこだまを指揮が受け流す（core/echo.ts）ので、整えを頼んだ人（refine を付けた人）が残る。札を付けた人が分からなければ
+ * 決め方: 着手の札（implement:auto。リファインメントなら refine）を最後に付けた人。係が自分で付けたとき（リファインメントの完了で implement:auto を写す）は、
+ * そのこだまを指揮が受け流す（core/echo.ts）ので、リファインメントを頼んだ人（refine を付けた人）が残る。札を付けた人が分からなければ
  * Issue の担当者（1 人め）、それも無ければ Issue を作った人。bot（`[bot]` で終わるアカウント）は持ち主にしない。
  *
  * GitHub も Cloudflare も読まない。受け口が出来事の本文から People を取り出し、指揮が台帳に覚えて、ownerOf で決める。

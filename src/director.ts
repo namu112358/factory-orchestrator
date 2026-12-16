@@ -14,6 +14,7 @@ import { admit, openSlots } from "./core/gate.ts";
 import { permissionFresh } from "./core/github.ts";
 import { LABELS, OLD_LABELS } from "./core/labels.ts";
 import { checkOrder } from "./core/order.ts";
+import { readsCheck } from "./core/observe.ts";
 import { statusOf } from "./core/label-of.ts";
 import { plan, type Plan } from "./core/plan.ts";
 import { ledgerOf, phaseOfState, type DirectorRows } from "./core/plan-shadow.ts";
@@ -845,6 +846,11 @@ export class Director extends DurableObject<Env> {
         if (delivery.people) this.notePeople(delivery.issue, delivery.people, event.at);
       }
       if (issue <= 0) return { duplicate: false, accepted: false };
+      // 見直しが読まないチェック（Pullfrog の実行そのもの・ほかの App のチェック）の終わりでは、見直さない（Issue #155）
+      const pull = delivery.pull;
+      if (pull?.kind === "check" && !readsCheck(pull, namingOf(this.env))) {
+        return { duplicate: false, accepted: false };
+      }
       if (event?.type === "heartbeat") this.planner.alive(issue, event.run, now);
       else this.planner.signal(issue, event?.type ?? delivery.pull?.kind ?? "fact", true, now);
       return { duplicate: false, accepted: true };

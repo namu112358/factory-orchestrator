@@ -35,6 +35,7 @@ import {
   ownerOfRun,
   planOne,
   planSettings,
+  readyCleared,
   rulesRowOf,
   type PlanSettings,
   type PlanVars,
@@ -1174,7 +1175,9 @@ export class PlanEngine {
       }
       return w;
     });
-    this.save({ ...ledger, waits });
+    // マージの後に status:ready を外し終えたら、ここで仕事のまとまりを閉じる（後で人が付け直したものは、新しい合図。Issue #155）
+    const phase = this.issueRow(sync.issue)?.phase ?? null;
+    this.save(readyCleared({ ...ledger, waits }, sync.remove, phase, now));
     if (sync.add.includes(LABELS.auto)) {
       this.sql.exec(
         "UPDATE plan_issues SET mode_add = NULL WHERE issue = ? AND mode_add = ?",
