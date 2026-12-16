@@ -320,6 +320,33 @@ describe("送り待ちが溜まったとき（Issue #249）", () => {
     expect(await f.stub.d1Status()).toMatchObject({ pending: 0, dead: 1, failing: false });
   });
 
+  it("出来事のたびの書き込みでは、落ちた回数を数えない（アラームのときだけ数える）", async () => {
+    const f = await Factory.create("live");
+    await f.stub.defer([{ sql: "INSERT INTO no_such_table (x) VALUES (1)", params: [] }]);
+    await fillOutbox(f, 1, "tail");
+    // 出来事が多くても（受けるたびに D1 に書きに行き、落ちる）、先頭の記録は移さない
+    for (let i = 0; i < D1_DEAD_AFTER * 2; i++) {
+      expect(await f.heartbeat(null, null, `busy-session-${i}`)).toBe(200);
+    }
+    expect((await f.stub.d1Status()).dead, "出来事のたびには数えない").toBe(0);
+    for (let i = 0; i < D1_DEAD_AFTER; i++) await ringOnce(f);
+    expect((await f.stub.d1Status()).dead, "アラーム 5 回で移す").toBe(1);
+    expect(await signalsLike("tail"), "後ろの記録を書いた").toBe(1);
+  });
+
+  it("知らない言い回しの誤りは、待てば通るとみなし、何度落ちても移さない", async () => {
+    const f = await Factory.create("live");
+    f.d1Error = "D1_ERROR: something nobody has seen before";
+    d1Down(f, true);
+    await fillOutbox(f, 2, "unknown");
+    await go(f, 4915);
+    for (let i = 0; i < D1_DEAD_AFTER + 2; i++) await ringOnce(f);
+    expect(await f.stub.d1Status()).toMatchObject({ dead: 0, failing: true });
+    d1Down(f, false);
+    await ringOnce(f);
+    expect(await signalsLike("unknown"), "戻ったら書けた").toBe(2);
+  });
+
   it("D1 の上限の誤りでは、先頭の記録を移さない（待てば書ける）", async () => {
     const f = await Factory.create("live");
     d1Down(f, true);
