@@ -17,6 +17,7 @@ import {
   type ReviewFact,
   type RunDone,
 } from "./core/pulls.ts";
+import { D1_DEAD_AFTER, isTransientD1Error } from "./core/retry.ts";
 import type { RunEndKind } from "./core/runs.ts";
 import type { OwnerAnswer } from "./core/owner.ts";
 import {
@@ -87,17 +88,30 @@ export type RecordStatement = { sql: string; params: (string | number | null)[] 
 
 /**
  * 指揮が D1 に書けているか（`GET /state` の `d1`。Issue #249）。
- * pending: 送り待ちの記録の数（D1 に書けない間は溜まる）・undispatched: そのうち、まだ「すること」を送ったか決めていない数・
- * lastOkAt: 最後に D1 に書けた時刻・lastFailedAt・lastError: 最後に書けなかった時刻と誤り・failing: 最後の書き込みが失敗した
+ * failing: 最後の書き込みが失敗した・since: 今の状態（書ける・書けない）になった時刻（一度も書いていなければ null）・
+ * error: 書けなくなったときの誤り（書けるときは null）・pending: 送り待ちの記録の数（D1 に書けない間は溜まる）・
+ * undispatched: そのうち、まだ「すること」を送ったか決めていない数・dead: 何度書いても落ちたので、別の表へ移した記録の数
  */
 export type D1Status = {
   failing: boolean;
+  since: number | null;
+  error: string | null;
   pending: number;
   undispatched: number;
-  lastOkAt: number | null;
-  lastFailedAt: number | null;
-  lastError: string | null;
+  dead: number;
 };
+
+/** 1 回の flush で D1 に書く batch の数の上限（1 batch は 50 行。残りは次のアラームで続ける。Issue #249） */
+export const FLUSH_MAX_BATCHES = 20;
+
+/** flush が上限で止めたとき、続きを書くアラームまでの長さ */
+export const DRAIN_MS = 1_000;
+
+/** D1 に書けない間に、送り待ちの数をログに出す間隔（書けなくなったときは、すぐ出す） */
+const D1_LOG_INTERVAL_MS = 10 * 60_000;
+
+/** flush が D1 に書けなかった印（flushSafely は、ログを noteD1 に任せる） */
+class D1WriteError extends Error {}
 
 /** 出来事を受けた答え。duplicate: 同じ配送の ID を前に受けた・accepted: 見直しの合図にした */
 export type ReceiveResult = { duplicate: boolean; accepted: boolean };
@@ -375,6 +389,12 @@ export function isShadow(mode: string | undefined): boolean {
  */
 export class Director extends DurableObject<Env> {
   private flushing = false;
+  /** 直前の flush が、1 回に書く batch の上限で止めた（残りを DRAIN_MS 後に書く） */
+  private draining = false;
+  /** D1 に書けないか（d1_status の写し。null は、まだ読んでいない） */
+  private d1Failing: boolean | null = null;
+  /** D1 に書けないことを、最後にログに出した時刻 */
+  private d1LoggedAt = 0;
   /** 今の姿を読んで決める形（Issue #136） */
   private readonly planner: PlanEngine;
 
@@ -489,6 +509,12 @@ export class Director extends DurableObject<Env> {
     // outbox.dispatched: 「すること」を送ったか（1: 送った・0: 送らない記録・NULL: まだ決めていない。前からある行は NULL）。
     // 送るのを D1 に書くのより先に、送り待ちの量に依らず済ませる（Issue #79。flush）
     addColumn("outbox", "dispatched", "INTEGER");
+    // outbox.failures: 送り待ちの先頭で、一時的でない誤りで D1 に書けなかった回数（Issue #249）
+    addColumn("outbox", "failures", "INTEGER");
+    // まだ決めていない記録を、送り待ちの量に依らず引く（Issue #249。D1 に書けない間は送り待ちが溜まる）
+    ctx.storage.sql.exec(
+      "CREATE INDEX IF NOT EXISTS outbox_dispatched ON outbox (dispatched, seq)",
+    );
     // pulls.head_ref: PR のブランチの名前（Issue #125。直しの回の /claim に、今ある PR のブランチを返す。無い行は NULL）
     addColumn("pulls", "head_ref", "TEXT");
     // 変更を求めるレビューの書き手について、GitHub に聞いた書き込みの権限（Issue #118）。login は小文字。
@@ -538,12 +564,20 @@ export class Director extends DurableObject<Env> {
         port TEXT NOT NULL,
         at INTEGER NOT NULL
       );
-      -- 指揮が D1 に書けているか（Issue #249。1 行だけ）。ok_at: 最後に書けた時刻・failed_at・error: 最後に書けなかった時刻と誤り
+      -- 指揮が D1 に書けているか（Issue #249。1 行だけ）。状態（書ける ⇔ 書けない）が変わったときだけ書く。
+      -- failing: 1 なら書けない・since: その状態になった時刻・error: 書けなくなったときの誤り
       CREATE TABLE IF NOT EXISTS d1_status (
         id INTEGER PRIMARY KEY CHECK (id = 1),
-        ok_at INTEGER,
-        failed_at INTEGER,
+        failing INTEGER NOT NULL,
+        since INTEGER NOT NULL,
         error TEXT
+      );
+      -- 送り待ちの先頭で、一時的でない誤りで D1_DEAD_AFTER 回続けて落ちた記録（Issue #249。後ろを止めないよう、ここへ移す）
+      CREATE TABLE IF NOT EXISTS outbox_dead (
+        seq INTEGER PRIMARY KEY,
+        record TEXT NOT NULL,
+        error TEXT,
+        moved_at INTEGER NOT NULL
       );
     `);
     this.planner.init();
@@ -604,22 +638,15 @@ export class Director extends DurableObject<Env> {
     await this.scheduleAlarm(now, false);
   }
 
-  /** 指揮が D1 に書けているか・送り待ちの量（`GET /state` の `d1`。Issue #249） */
+  /** 指揮が D1 に書けているか・送り待ちの量（`GET /state` の `d1`。Issue #249。数は、聞かれたときだけ数える） */
   async d1Status(): Promise<D1Status> {
-    const row = this.sql
-      .exec<{ ok_at: number | null; failed_at: number | null; error: string | null }>(
-        "SELECT ok_at, failed_at, error FROM d1_status WHERE id = 1",
-      )
-      .toArray()[0];
-    const lastOkAt = row?.ok_at ?? null;
-    const lastFailedAt = row?.failed_at ?? null;
+    const row = this.d1Row();
     return {
-      failing: lastFailedAt !== null && (lastOkAt === null || lastFailedAt >= lastOkAt),
-      pending: this.pendingCount(),
-      undispatched: this.undispatchedCount(),
-      lastOkAt,
-      lastFailedAt,
-      lastError: row?.error ?? null,
+      failing: row?.failing === 1,
+      since: row?.since ?? null,
+      error: row?.error ?? null,
+      ...this.outboxCounts(),
+      dead: this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM outbox_dead").one().n,
     };
   }
 
@@ -1699,15 +1726,33 @@ export class Director extends DurableObject<Env> {
     }
   }
 
-  /** まだキューに渡していない人待ちの知らせの数 */
-  private unsentNoticeCount(): number {
-    return this.sql
-      .exec<{ n: number }>("SELECT COUNT(*) AS n FROM human_entries WHERE queued = 0")
-      .one().n;
+  /** まだキューに渡していない人待ちの知らせがあるか */
+  private hasUnsentNotice(): boolean {
+    return (
+      this.sql.exec("SELECT 1 FROM human_entries WHERE queued = 0 LIMIT 1").toArray().length > 0
+    );
   }
 
-  private pendingCount(): number {
-    return this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM outbox").one().n;
+  /** 送り待ちに 1 行でも残っているか（数えない。送り待ちの量に依らず 1 行だけ読む。Issue #249） */
+  private hasPending(): boolean {
+    return this.sql.exec("SELECT 1 FROM outbox LIMIT 1").toArray().length > 0;
+  }
+
+  /** まだ「すること」を送ったか決めていない記録があるか（索引 outbox_dispatched で 1 行だけ読む） */
+  private hasUndispatched(): boolean {
+    return (
+      this.sql.exec("SELECT 1 FROM outbox WHERE dispatched IS NULL LIMIT 1").toArray().length > 0
+    );
+  }
+
+  /** 送り待ちの数（送り待ちを全部読むので、`GET /state` と、間隔を置いたログだけで使う） */
+  private outboxCounts(): { pending: number; undispatched: number } {
+    return {
+      pending: this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM outbox").one().n,
+      undispatched: this.sql
+        .exec<{ n: number }>("SELECT COUNT(*) AS n FROM outbox WHERE dispatched IS NULL")
+        .one().n,
+    };
   }
 
   /**
@@ -1715,37 +1760,51 @@ export class Director extends DurableObject<Env> {
    * 1. まだ決めていない記録（dispatched が NULL）を 50 行ずつ全部読み、判定した時も今も影でない「すること」を送る口に渡し、
    *    送ったものに dispatched = 1、ほかに 0 を付ける。D1 より先に、送り待ちの量に依らず送る
    *    （D1 に書けない間に記録が溜まっても、起動・ラベルの写し・Ready が待たされない）。
-   * 2. 決めた記録を 50 件ずつ D1 に書き、書けた分だけ消す（影の印は dispatched が 1 でないもの）。
+   * 2. 決めた記録を古い順に 50 件ずつ D1 に書き、書けた分だけ消す（影の印は dispatched が 1 でないもの）。
+   *    1 回に書く batch は FLUSH_MAX_BATCHES まで。残りは DRAIN_MS 後のアラームで続ける（Issue #249）。
    * 送った「すること」は、D1 に書けなくても送り直さない（送る口に渡せたので）。送る口に渡せなければ例外を投げ、次に送り直す
    * （受け手が Issue・回・仕事で重複を捨てる。ラベルの写しは何度しても同じ）。
+   * 読むのは、送り待ちの先頭の行と、まだ決めていない行だけ（索引 outbox_dispatched）。送り待ちが溜まっても、
+   * 1 回に読む行の数は増えない（Issue #249）。
    */
   private async flush(): Promise<void> {
     if (this.flushing) return;
     this.flushing = true;
+    this.draining = false;
     try {
       await this.sendPendingNotices();
-      for (;;) {
+      for (let batches = 0; ;) {
         await this.dispatchPending();
-        const rows = this.sql
-          .exec<{ seq: number; record: string; dispatched: number }>(
-            `SELECT seq, record, dispatched FROM outbox
-             WHERE dispatched IS NOT NULL ORDER BY seq LIMIT 50`,
-          )
+        // dispatched は古い順に付くので、まだ決めていない行は送り待ちの後ろにだけある。先頭から、決めた行だけを取る
+        const head = this.sql
+          .exec<{
+            seq: number;
+            record: string;
+            dispatched: number | null;
+            failures: number | null;
+          }>("SELECT seq, record, dispatched, failures FROM outbox ORDER BY seq LIMIT 50")
           .toArray();
+        const end = head.findIndex((r) => r.dispatched === null);
+        const rows = end === -1 ? head : head.slice(0, end);
         if (rows.length === 0) {
           // 送っている間に積まれた記録があれば、もう 1 周する
-          if (this.undispatchedCount() === 0) return;
+          if (!this.hasUndispatched()) return;
           continue;
         }
+        if (batches >= FLUSH_MAX_BATCHES) {
+          this.draining = true;
+          return;
+        }
+        batches++;
         try {
-          await this.env.DB.batch(
-            rows.flatMap((row) =>
-              this.statements(JSON.parse(row.record) as OutboxRecord, row.dispatched !== 1),
-            ),
-          );
+          await this.env.DB.batch(rows.flatMap((row) => this.rowStatements(row)));
         } catch (error) {
+          // 一時的でない誤りなら、先頭の記録だけを書いてみて、何度書いても落ちる記録なら別の表へ移す（後ろを止めない）
+          if (!isTransientD1Error(errorMessage(error)) && (await this.isolateHead(rows[0]))) {
+            continue;
+          }
           this.noteD1(error);
-          throw error;
+          throw new D1WriteError(errorMessage(error));
         }
         this.noteD1(null);
         this.sql.exec(
@@ -1756,6 +1815,53 @@ export class Director extends DurableObject<Env> {
     } finally {
       this.flushing = false;
     }
+  }
+
+  private rowStatements(row: { record: string; dispatched: number | null }): D1PreparedStatement[] {
+    return this.statements(JSON.parse(row.record) as OutboxRecord, row.dispatched !== 1);
+  }
+
+  /**
+   * 送り待ちの先頭の記録だけを D1 に書く（50 行の batch が、一時的でない誤りで落ちたとき。Issue #249）。
+   * 書けたら消して true（後ろへ進める）。一時的でない誤りで落ちたら回数を数え、D1_DEAD_AFTER 回に達したら outbox_dead へ
+   * 移して true。ほかは false（50 行の batch の誤りとして扱う）
+   */
+  private async isolateHead(row: {
+    seq: number;
+    record: string;
+    dispatched: number | null;
+    failures: number | null;
+  }): Promise<boolean> {
+    try {
+      const statements = this.rowStatements(row);
+      if (statements.length > 0) await this.env.DB.batch(statements);
+    } catch (error) {
+      const message = errorMessage(error);
+      if (isTransientD1Error(message)) return false;
+      const failures = (row.failures ?? 0) + 1;
+      if (failures < D1_DEAD_AFTER) {
+        this.sql.exec("UPDATE outbox SET failures = ? WHERE seq = ?", failures, row.seq);
+        return false;
+      }
+      this.ctx.storage.transactionSync(() => {
+        this.sql.exec(
+          `INSERT INTO outbox_dead (seq, record, error, moved_at) VALUES (?, ?, ?, ?)
+           ON CONFLICT (seq) DO NOTHING`,
+          row.seq,
+          row.record,
+          message.slice(0, 200),
+          this.now(),
+        );
+        this.sql.exec("DELETE FROM outbox WHERE seq = ?", row.seq);
+      });
+      console.error("何度書いても D1 に書けない記録を、送り待ちから outbox_dead へ移しました", {
+        seq: row.seq,
+        error: message.slice(0, 200),
+      });
+      return true;
+    }
+    this.sql.exec("DELETE FROM outbox WHERE seq = ?", row.seq);
+    return true;
   }
 
   /**
@@ -1794,45 +1900,54 @@ export class Director extends DurableObject<Env> {
     return true;
   }
 
-  private undispatchedCount(): number {
+  private d1Row(): { failing: number; since: number; error: string | null } | undefined {
     return this.sql
-      .exec<{ n: number }>("SELECT COUNT(*) AS n FROM outbox WHERE dispatched IS NULL")
-      .one().n;
+      .exec<{ failing: number; since: number; error: string | null }>(
+        "SELECT failing, since, error FROM d1_status WHERE id = 1",
+      )
+      .toArray()[0];
   }
 
-  /** D1 に書けた（error が null）・書けなかったことを覚える（`d1Status`） */
+  /**
+   * D1 に書けた（error が null）・書けなかったことを覚える（`d1Status`）。状態（書ける ⇔ 書けない）が変わったときだけ書く
+   * （D1 が元気な日に、出来事のたびに書かない。Issue #249）。
+   * 書けないときのログは、書けなくなったときと、D1_LOG_INTERVAL_MS ごとに出す（送り待ちの数を添える）
+   */
   private noteD1(error: unknown): void {
+    const failing = error !== null;
+    if (this.d1Failing === null) this.d1Failing = this.d1Row()?.failing === 1;
     const now = this.now();
-    if (error === null) {
+    const changed = this.d1Failing !== failing;
+    if (changed) {
       this.sql.exec(
-        `INSERT INTO d1_status (id, ok_at) VALUES (1, ?)
-         ON CONFLICT (id) DO UPDATE SET ok_at = excluded.ok_at`,
+        `INSERT INTO d1_status (id, failing, since, error) VALUES (1, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET
+           failing = excluded.failing, since = excluded.since, error = excluded.error`,
+        failing ? 1 : 0,
         now,
+        failing ? errorMessage(error).slice(0, 200) : null,
       );
+      this.d1Failing = failing;
+    }
+    if (!failing) {
+      if (changed) console.log("指揮が D1 に書けるようになりました");
       return;
     }
-    const message = (error instanceof Error ? error.message : String(error)).slice(0, 200);
-    this.sql.exec(
-      `INSERT INTO d1_status (id, failed_at, error) VALUES (1, ?, ?)
-       ON CONFLICT (id) DO UPDATE SET failed_at = excluded.failed_at, error = excluded.error`,
-      now,
-      message,
-    );
+    if (changed || now - this.d1LoggedAt >= D1_LOG_INTERVAL_MS) {
+      this.d1LoggedAt = now;
+      console.error("指揮の記録を D1 に書けませんでした", this.outboxCounts(), error);
+    }
   }
 
   /**
    * 積んだ記録を送り、D1 に書く。書けなくても例外を投げない（出来事は受けたことにし、記録は残してアラームで書き直す）。
-   * 書けなければ、送り待ちの数をログに出す（D1 に書けない間に溜まる量を見る。`GET /state` の `d1` にもある）
+   * D1 に書けないときのログは noteD1 が間隔を置いて出す。ほか（送る口に渡せないなど）は、ここで出す
    */
   private async flushSafely(): Promise<void> {
     try {
       await this.flush();
     } catch (error) {
-      console.error(
-        "指揮の記録を D1 に書けませんでした",
-        { pending: this.pendingCount(), undispatched: this.undispatchedCount() },
-        error,
-      );
+      if (!(error instanceof D1WriteError)) console.error("指揮の記録を送れませんでした", error);
     }
   }
 
@@ -2022,12 +2137,11 @@ export class Director extends DurableObject<Env> {
     const retry = now + RETRY_MS;
     // いちばん近い見直しの時刻（期限は plan の「次に見直す時刻」として見直しに積んである。Issue #136）
     let next = failed ? retry : this.planner.nextDue();
-    if (
-      this.pendingCount() > 0 ||
-      (!isShadow(this.env.DIRECTOR_MODE) && this.unsentNoticeCount() > 0)
-    ) {
+    if (this.hasPending() || (!isShadow(this.env.DIRECTOR_MODE) && this.hasUnsentNotice())) {
       next = next === null ? retry : Math.min(next, retry);
     }
+    // flush が上限で止めた（D1 が戻った後の溜まった記録）なら、続きをすぐ書く
+    if (this.draining) next = Math.min(next ?? now + DRAIN_MS, now + DRAIN_MS);
     if (next === null) await this.ctx.storage.deleteAlarm();
     else await this.ctx.storage.setAlarm(next);
   }
@@ -2323,4 +2437,8 @@ function planReviewStatement(
       r.readMs,
       r.totalMs,
     );
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

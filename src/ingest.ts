@@ -397,11 +397,18 @@ export async function handleSignal(request: Request, env: Env): Promise<Response
   if (!signal) return badRequest("知らせの形が合いません", "bad-shape");
 
   const receivedAt = Date.now();
-  // 知らせの round（外から届く名前。指示文と環境変数を替えないため変えない）は、回の列 run に入れる（Issue #96）
+  // 知らせの round（外から届く名前。指示文と環境変数を替えないため変えない）は、回の列 run に入れる（Issue #96）。
+  // 指揮の送り待ちから 2 回書いても 1 行になるよう、同じセッション・時刻・受けた時刻・種類・フック・道具の行があれば入れない
+  // （Issue #249。索引 session_signals_session で引く）
   const signalRecord = (column: "run" | "round"): RecordStatement => ({
     sql: `INSERT INTO session_signals
          (kind, session_id, hook, tool, issue, ${column}, at, received_at, repository)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
+       WHERE NOT EXISTS (
+         SELECT 1 FROM session_signals
+         WHERE session_id = ?2 AND at = ?7 AND received_at = ?8 AND kind = ?1 AND hook = ?3
+           AND tool IS ?4 AND repository = ?9
+       )`,
     params: [
       signal.kind,
       signal.sessionId,

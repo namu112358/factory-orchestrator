@@ -174,7 +174,7 @@ describe("GET /state", () => {
     expect(Array.isArray(body.plan)).toBe(true);
     expect(Array.isArray(body.firePorts)).toBe(true);
     expect(Object.keys(body.d1 as object).sort()).toEqual(
-      ["failing", "lastError", "lastFailedAt", "lastOkAt", "pending", "undispatched"].sort(),
+      ["dead", "error", "failing", "pending", "since", "undispatched"].sort(),
     );
   });
 
