@@ -713,6 +713,36 @@ describe("壊す試験を plan で流す", () => {
     ).toEqual(["failed", "ok"]);
   });
 
+  it("見直しの記録に、読む時間と全体の時間を残す（読めなかった見直しも。Issue #196）", async () => {
+    const f = await Factory.create("live");
+    // 偽の GitHub を呼ぶたびに時計を 7 ミリ秒進める（Date は偽なので、進めないと時間は 0 になる）
+    const fetchGithub = f.github.fetch;
+    f.github.fetch = async (input, init) => {
+      vi.setSystemTime(Date.now() + 7);
+      return fetchGithub(input, init);
+    };
+    await f.attach();
+    f.github.labels.set(9205, new Set(GO));
+    f.github.failNext = { count: 1, status: 502 };
+    await poke(f, 9205);
+    await f.settle();
+    await f.advance(READ_RETRY_MS);
+    await f.settle();
+    const reviews = await rows<{
+      outcome: string;
+      read_ms: number | null;
+      total_ms: number | null;
+    }>(
+      "SELECT outcome, read_ms, total_ms FROM plan_shadow WHERE issue = 9205 AND engine = 'plan' ORDER BY at, rowid",
+    );
+    expect(reviews.map((r) => r.outcome)).toEqual(["failed", "ok"]);
+    for (const r of reviews) {
+      expect(r.read_ms, r.outcome).toBeGreaterThan(0);
+      expect(r.read_ms! % 7, "呼んだ回数ぶん進んだ").toBe(0);
+      expect(r.total_ms, r.outcome).toBeGreaterThanOrEqual(r.read_ms!);
+    }
+  });
+
   it("GitHub の読みが失敗し続ける → 3 回で止めて記録し、毎時の突き合わせで拾う", async () => {
     const f = await Factory.create("live");
     f.github.labels.set(9204, new Set(GO));

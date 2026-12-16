@@ -236,6 +236,12 @@ curl -H "Authorization: Bearer $STATE_READ_KEY" https://<worker>/board > board.h
 
 工程の時間を、この記録から出す問い合わせは [plan-durations.md](plan-durations.md) にあります。
 
+`plan_shadow` の時間の列（Issue #196。`migrations/0028_plan_review_durations.sql`）:
+
+- `read_ms`: GitHub を読み始めてから読み終えるまで（ミリ秒）。読めなかった見直しも測ります。
+- `total_ms`: GitHub を読み始めてから、見直しの記録を作るまで（ミリ秒）。D1 への書き込み（送り待ちから後で書く）は入りません。Workers では同期の計算の間は時計が進まないので、決める時間はほぼ 0 に見え、`total_ms` は主に読む時間と待ち（トランザクションに入るまでなど）になります。
+- 0028 を当てる前の行は、どちらも NULL です。時間帯ごとの件数・中央値・最大は `queries/review-durations.sql` で出します。
+
 入れない列: `turn_transitions` の `delivery_id`（見直しは複数の合図をまとめるため NULL）。
 
 書かなくなったもの（前の決まりだけが書いていた。表と列は残す）:
@@ -248,6 +254,7 @@ curl -H "Authorization: Bearer $STATE_READ_KEY" https://<worker>/board > board.h
 
 - 読み取りのトークン `GITHUB_READ_TOKEN`（秘密の値）と `GITHUB_REPOSITORY` を置きます。無いと何も読めず、何も決めません。
 - マイグレーション `migrations/0023_plan_shadow.sql`・`0024_plan_engine.sql` を当てます（見直しの記録 `plan_shadow` と `status_writes`）。
+- マイグレーション `migrations/0028_plan_review_durations.sql` を、Worker を配る前に当てます（見直しの時間の列 `read_ms`・`total_ms`。逆の順だと、見直しの記録の書き込みが無い列で落ちます）。
 - 任意: `PLAN_COALESCE_MS`（合図から見直すまで。既定 3 秒）・`PLAN_READS_PER_HOUR`（1 時間に読む回数の上限。既定 1,200）・`PLAN_WRITE_STATUS`（`1` のときだけステータスを書く）。値は `wrangler.jsonc` に書かず、人が置きます。
 - 前の設定 `DIRECTOR_ENGINE`・`PLAN_SHADOW` は、もう読みません（置いたままでも効きません）。
 

@@ -10,6 +10,7 @@ import phaseDurations from "../../queries/phase-durations.sql?raw";
 import planDurationsByIssue from "../../queries/plan-durations-by-issue.sql?raw";
 import planDurationsByPhase from "../../queries/plan-durations-by-phase.sql?raw";
 import readyToLaunch from "../../queries/ready-to-launch.sql?raw";
+import reviewDurations from "../../queries/review-durations.sql?raw";
 import stopReasons from "../../queries/stop-reasons.sql?raw";
 
 // 問い合わせは queries/*.sql をそのまま流す（ここには書き写さない）。期待の値は、下の見本の行から手で計算したもの。
@@ -991,5 +992,76 @@ describe("問い合わせ: plan の工程の時間（Issue ごと）", () => {
         total_ms: m(40),
       },
     ]);
+  });
+});
+
+describe("問い合わせ: 見直しにかかった時間（Issue #196）", () => {
+  const H5 = Date.UTC(2026, 11, 16, 5);
+  const H6 = Date.UTC(2026, 11, 16, 6);
+  /** 見直しの記録の 1 行（engine の既定は plan） */
+  const reviewRow = (
+    repository: string,
+    at: number,
+    readMs: number | null,
+    totalMs: number | null,
+    engine: string | null = "plan",
+  ) =>
+    env.DB.prepare(
+      `INSERT INTO plan_shadow (repository, id, issue, at, cause, outcome, api_calls, engine, read_ms, total_ms)
+       VALUES (?, ?, 1, ?, 'reconcile', 'ok', 1, ?, ?, ?)`,
+    ).bind(repository, nextId(), at, engine, readMs, totalMs);
+
+  it("リポジトリと時間帯ごとに、件数・中央値（偶数件は真ん中の 2 つの平均）・最大を出す", async () => {
+    await env.DB.batch([
+      // a/x の 05 時: 奇数件（3 件）。read 10・20・30 → 中央値 20、total 25・40・100 → 中央値 40
+      reviewRow("a/x", H5 + 1 * MIN, 30, 40),
+      reviewRow("a/x", H5 + 2 * MIN, 10, 100),
+      reviewRow("a/x", H5 + 59 * MIN, 20, 25),
+      // 数えない: engine が NULL の行・時間の列が NULL の行（0028 を当てる前）
+      reviewRow("a/x", H5 + 3 * MIN, 999, 999, null),
+      reviewRow("a/x", H5 + 4 * MIN, null, null),
+      // a/x の 06 時: 偶数件（4 件）。read 1・2・5・8 → 中央値 3.5、total 3・4・9・10 → 中央値 6.5
+      reviewRow("a/x", H6, 5, 9),
+      reviewRow("a/x", H6 + 1 * MIN, 1, 3),
+      reviewRow("a/x", H6 + 2 * MIN, 8, 10),
+      reviewRow("a/x", H6 + 3 * MIN, 2, 4),
+      // b/y の 05 時: 別のリポジトリ（2 件）
+      reviewRow("b/y", H5 + 5 * MIN, 50, 60),
+      reviewRow("b/y", H5 + 6 * MIN, 70, 80),
+    ]);
+    expect(await run(reviewDurations)).toEqual([
+      {
+        repository: "a/x",
+        hour: "2026-12-16 06:00",
+        reviews: 4,
+        read_median: 3.5,
+        read_max: 8,
+        total_median: 6.5,
+        total_max: 10,
+      },
+      {
+        repository: "a/x",
+        hour: "2026-12-16 05:00",
+        reviews: 3,
+        read_median: 20,
+        read_max: 30,
+        total_median: 40,
+        total_max: 100,
+      },
+      {
+        repository: "b/y",
+        hour: "2026-12-16 05:00",
+        reviews: 2,
+        read_median: 60,
+        read_max: 70,
+        total_median: 70,
+        total_max: 80,
+      },
+    ]);
+  });
+
+  it("時間の入った plan の行が無ければ、行を返さない", async () => {
+    await env.DB.batch([reviewRow("a/x", H5, null, null), reviewRow("a/x", H5, 5, 5, null)]);
+    expect(await run(reviewDurations)).toEqual([]);
   });
 });

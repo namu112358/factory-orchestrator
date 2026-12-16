@@ -2125,8 +2125,8 @@ function planReviewStatement(
       `INSERT INTO plan_shadow
          (repository, id, issue, at, cause, outcome, detail, api_calls, phase, wait, job, actions,
           next_at, turn, work, run, passed, rule_phase, agree, status_name, status_category,
-          want_category, status_differs, engine)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, NULL, NULL, NULL, ?, ?, ?, ?, 'plan')
+          want_category, status_differs, engine, read_ms, total_ms)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, NULL, NULL, NULL, ?, ?, ?, ?, 'plan', ?, ?)
        ON CONFLICT (id) DO NOTHING`,
     )
     .bind(
@@ -2148,5 +2148,7 @@ function planReviewStatement(
       r.statusCategory,
       r.wantCategory,
       r.statusDiffers,
+      r.readMs,
+      r.totalMs,
     );
 }
