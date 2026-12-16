@@ -409,17 +409,13 @@ describe("指揮へ渡す", () => {
     });
   }
 
-  it("番の出来事を受け箱に入れて指揮へ渡し、渡せた印を付ける。指揮は見直しの合図にする", async () => {
+  it("番の出来事を指揮へ直に渡す（受け箱には入れない）。指揮は見直しの合図にする", async () => {
     const f = await Factory.create("live");
     f.github.labels.set(1201, new Set(GO));
     const response = await f.webhook(labeled(1201));
 
     expect(response.status).toBe(200);
-    const row = await inbox(response.delivery);
-    expect(row?.issue).toBe(1201);
-    expect(JSON.parse(row!.event)).toMatchObject({ type: "ready" });
-    expect(row?.change, "ラベルの出来事の中身（change）は書かない").toBeNull();
-    expect(row?.forwarded_at, "渡せた印").not.toBeNull();
+    expect(await inbox(response.delivery), "指揮に渡せたので受け箱には入れない").toBeNull();
     await f.settle();
     expect(await reviews(1201), "指揮が見直した").toBe(1);
     expect(f.fire.fired, "今の姿（合図のラベル）で起動した").toBe(1);
@@ -435,7 +431,7 @@ describe("指揮へ渡す", () => {
     expect(await inbox(delivery)).toBeNull();
   });
 
-  it("保存の後に指揮へ渡せなければ 500。送り直しが重複でも渡し直し、見直しの合図は 1 回だけ", async () => {
+  it("保存の後に指揮へ渡せなければ受け箱に入れて 500。送り直しが重複でも渡し直し、見直しの合図は 1 回だけ", async () => {
     const f = await Factory.create("live");
     f.github.labels.set(1203, new Set(GO));
     f.directorDown = true;
@@ -444,7 +440,11 @@ describe("指揮へ渡す", () => {
 
     expect(failed.status, "指揮に届かないので 500").toBe(500);
     expect(await countEvents(delivery), "出来事は保存できた").toBe(1);
-    expect((await inbox(delivery))?.forwarded_at, "まだ渡せていない").toBeNull();
+    const row = await inbox(delivery);
+    expect(row?.issue).toBe(1203);
+    expect(JSON.parse(row!.event)).toMatchObject({ type: "ready" });
+    expect(row?.change, "ラベルの出来事の中身（change）は書かない").toBeNull();
+    expect(row?.forwarded_at, "まだ渡せていない").toBeNull();
     await f.settle();
     expect(await f.planOf(1203), "指揮は知らない").toBeUndefined();
     expect(f.fire.fired).toBe(0);
@@ -453,10 +453,12 @@ describe("指揮へ渡す", () => {
     const resent = await f.webhook(labeled(1203), delivery);
     expect(resent.status, "送り直しは 200").toBe(200);
     expect(resent.body, "重複として答える").toEqual({ stored: false, duplicate: true });
-    expect((await inbox(delivery))?.forwarded_at, "渡せた印").not.toBeNull();
     await f.settle();
     expect(f.fire.fired, "指揮に届いて起動した").toBe(1);
     const reviewed = await reviews(1203);
+    // 受け箱の行は、毎時の渡し直しが渡し（指揮は重複として捨てる）、渡せた印を付ける
+    expect((await forwardPending(f.workerEnv())).forwarded).toBe(1);
+    expect((await inbox(delivery))?.forwarded_at, "渡せた印").not.toBeNull();
 
     const third = await f.webhook(labeled(1203), delivery);
     expect(third.body).toEqual({ stored: false, duplicate: true });
