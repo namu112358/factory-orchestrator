@@ -1,4 +1,5 @@
 import {
+  baseAdvanced,
   githubEventTime,
   githubRecord,
   ignoredReason,
@@ -120,7 +121,8 @@ function parsePayload(raw: ArrayBuffer, contentType: string | null): unknown {
  * 事実だけの出来事（PR・チェック・レビューの事実。番は動かさない）は、受け箱に入れられれば 200 を返す。
  * 記録を D1 にも指揮にも残せなければ 500。
  * 番の出来事にも事実にもならず、Issue の出来事でもなく、捨てた理由も無い出来事（コメント・チェックの途中経過など）は、
- * D1 にも指揮にも何も残さず `{ stored: false, skipped: true }` を返す（Issue #271。D1 の 1 日の書き込みの上限のため）。
+ * D1 に書かず `{ stored: false, skipped: true }` を返す（Issue #271。D1 の 1 日の書き込みの上限のため）。指揮へ渡す出来事
+ * （土台が進んだ合図。Issue #270）は、書かなくても渡す。
  */
 export async function handleGithub(
   request: Request,
@@ -214,11 +216,16 @@ export async function handleGithub(
   const pull = fact === null ? {} : { pull: fact };
   // Issue の出来事の人（送り手・担当者・作った人）。指揮が回の持ち主を決める（Issue #125。core/person.ts）
   const people = turn ? peopleOf(event, payload) : null;
+  // 土台のブランチが進んだ（土台へ向けた PR のマージ・土台への送り）。指揮が、開いた PR のある Issue を見直す（Issue #270）
+  const moved = baseAdvanced(event, payload, naming);
+  const base = moved ? { baseMoved: true as const } : {};
   const input: InboxInput | null = turn
-    ? { ...turn, ...(people ? { people } : {}), ...pull }
+    ? { ...turn, ...(people ? { people } : {}), ...pull, ...base }
     : fact
-      ? { issue: fact.issue ?? 0, event: null, pull: fact }
-      : null;
+      ? { issue: fact.issue ?? 0, event: null, pull: fact, ...base }
+      : moved
+        ? { issue: 0, event: null, ...base }
+        : null;
 
   // 読まれない出来事（番にも事実にもならず、捨てた理由も無い）は D1 に書かない（Issue #271。core/d1-writes.ts）
   const keep = keepGithubEvent({
@@ -227,24 +234,25 @@ export async function handleGithub(
     task: task !== null,
     ignored: ignored !== null,
   });
-  if (!keep) return json({ stored: false, skipped: true });
 
-  // 記録は D1 に書く。書けなければ指揮の送り待ちに積む（Issue #249）
+  // 記録は D1 に書く。書けなければ指揮の送り待ちに積む（Issue #249）。書かない出来事でも、指揮へ渡すもの（土台が進んだ合図）は渡す
   let duplicate = false;
   let deferred = false;
-  try {
-    const [inserted] = await env.DB.batch(records.map((x) => prepareRecord(env.DB, x)));
-    duplicate = inserted.meta.changes === 0;
-    if (check !== null && !duplicate) await writePermissionCheck(env, delivery, check);
-  } catch (error) {
-    console.error("出来事の記録を D1 に書けないので、指揮の送り待ちに積みます", delivery, error);
-    deferred = true;
-    if (check !== null) records.push(permissionRecord(delivery, check));
+  if (keep) {
     try {
-      await env.DIRECTOR.getByName(DIRECTOR_NAME).defer(records);
-    } catch (deferError) {
-      console.error("出来事の記録を D1 にも指揮にも残せませんでした", delivery, deferError);
-      return json({ error: "記録を残せませんでした" }, 500);
+      const [inserted] = await env.DB.batch(records.map((x) => prepareRecord(env.DB, x)));
+      duplicate = inserted.meta.changes === 0;
+      if (check !== null && !duplicate) await writePermissionCheck(env, delivery, check);
+    } catch (error) {
+      console.error("出来事の記録を D1 に書けないので、指揮の送り待ちに積みます", delivery, error);
+      deferred = true;
+      if (check !== null) records.push(permissionRecord(delivery, check));
+      try {
+        await env.DIRECTOR.getByName(DIRECTOR_NAME).defer(records);
+      } catch (deferError) {
+        console.error("出来事の記録を D1 にも指揮にも残せませんでした", delivery, deferError);
+        return json({ error: "記録を残せませんでした" }, 500);
+      }
     }
   }
 
@@ -257,6 +265,7 @@ export async function handleGithub(
     }
   }
   if (duplicate) return json({ stored: false, duplicate: true });
+  if (!keep) return json({ stored: false, skipped: true });
   return json(deferred ? { stored: true, deferred: true } : { stored: true });
 }
 

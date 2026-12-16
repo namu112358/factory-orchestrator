@@ -169,8 +169,8 @@ describe("人ごとの枠", () => {
     expect(await f.planOf(12525)).toMatchObject({ turn: "waiting" });
     expect(await busy()).toBe(3);
 
-    // レビュー待ちの 2 件に失敗が届くと、直しの待ちも関門の前に並ぶ。空いた枠は、先に待っていた Issue から通る
-    // （直しは、待ちに入った順で後ろになる）。作業中は 3 のまま
+    // レビュー待ちの 2 件に失敗が届くと、直しの待ちも関門の前に並ぶ。空いた枠は、先に待っていた実装より直しの待ちが先に取る
+    // （Issue #253）。作業中は 3 のまま
     await f.advance(60_000);
     for (const issue of [12522, 12523]) {
       checks(f, `sha-${issue + 80000}`, "failure", "success");
@@ -178,14 +178,14 @@ describe("人ごとの枠", () => {
     }
     await f.settle();
     for (const issue of [12522, 12523]) {
-      expect(await f.planOf(issue)).toMatchObject({
-        phase: "fix-wait",
-        turn: "waiting",
-        job: "fix",
-        run: null,
-      });
+      expect(await f.planOf(issue)).toMatchObject({ turn: "ai", job: "fix", run: 2 });
     }
-    expect(await turns(f, [12524, 12525, 12526, 12527])).toEqual(["ai", "ai", "ai", "waiting"]);
+    expect(await turns(f, [12524, 12525, 12526, 12527])).toEqual([
+      "ai",
+      "waiting",
+      "waiting",
+      "waiting",
+    ]);
     expect(await busy()).toBe(3);
   });
 

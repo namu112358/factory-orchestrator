@@ -37,7 +37,8 @@ export function keepOtelEvent(e: { name: string; decision: string | null }): boo
  * - fact: PR・チェック・レビューの事実（queries/rebuild-*.sql が読む）
  * - task: Issue の出来事（tasks の行が github_events を参照する）
  * - ignored: 捨てた理由がある（queries/ignored-events.sql が数える）
- * どれでもない出来事（コメント・チェックの途中経過（created・in_progress）・check_suite など）は書かない。
+ * どれでもない出来事（コメント・チェックの途中経過（created・in_progress）・check_suite・土台への push など）は書かない。
+ * 書かない出来事でも、指揮へ渡すもの（土台が進んだ合図。Issue #270）は、受け口が渡す。
  */
 export function keepGithubEvent(r: {
   turn: boolean;

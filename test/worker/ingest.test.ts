@@ -159,6 +159,8 @@ describe("POST /github", () => {
       ],
       ["check_suite", { action: "completed", check_suite: { id: 902, head_sha: "abc" } }],
       ["issue_comment", { action: "created", issue: { number: 106 }, comment: { body: "x" } }],
+      // 土台が進んだ合図は指揮へ渡すが、D1 には書かない（Issue #270 の見直しは test/worker/plan-270.test.ts）
+      ["push", { ref: "refs/heads/probe/setup", deleted: false }],
     ] as const;
     for (const [event, payload] of skipped) {
       const delivery = newDelivery();

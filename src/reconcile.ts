@@ -1,5 +1,12 @@
 import type { RowidSnapshot } from "./core/d1-writes.ts";
-import { parseIssues, reconcileWindow, type IssueView } from "./core/reconcile.ts";
+import {
+  NET_LIMIT,
+  NET_WINDOW_MS,
+  parseIssues,
+  reconcileWindow,
+  withNet,
+  type IssueView,
+} from "./core/reconcile.ts";
 import { issueMetas, type IssueMeta } from "./core/slack.ts";
 import { DIRECTOR_NAME } from "./director.ts";
 import type { ForwardResult } from "./forward.ts";
@@ -35,6 +42,55 @@ export function sweepIssues(issues: readonly IssueView[]): number[] {
       );
     })
     .map((v) => v.issue);
+}
+
+/** 網の Issue を D1 から読む行数の上限（足すのは core/reconcile.ts の NET_LIMIT まで。超えた分を数えるため、少し多めに読む） */
+const NET_READ_LIMIT = NET_LIMIT * 4;
+
+/**
+ * 網（Issue #202）: 自分のリポジトリで、since 以後に Issue の出来事（捨てた出来事を除く）を受けたのに、その Issue の最後の
+ * 出来事より後の見直しの記録（plan_shadow の engine = plan）が無い Issue。古い出来事の順。読めなければ空（突き合わせは止めない）
+ */
+export async function readNetIssues(
+  db: D1Database,
+  repository: string,
+  since: number,
+): Promise<number[]> {
+  try {
+    const result = await db
+      .prepare(
+        `SELECT e.issue AS issue FROM (
+           SELECT issue, MAX(received_at) AS last FROM github_events
+           WHERE repository = ? AND issue > 0 AND received_at >= ? AND ignored IS NULL
+           GROUP BY issue
+         ) e
+         WHERE NOT EXISTS (
+           SELECT 1 FROM plan_shadow s
+           WHERE s.repository = ? AND s.issue = e.issue AND s.engine = 'plan' AND s.at > e.last
+         )
+         ORDER BY e.last, e.issue LIMIT ?`,
+      )
+      .bind(repository, since, repository, NET_READ_LIMIT)
+      .all<{ issue: number }>();
+    return result.results.map((r) => r.issue);
+  } catch (error) {
+    console.error("突き合わせの網を D1 から読めませんでした", error);
+    return [];
+  }
+}
+
+/** 網の Issue を足した見直しの一覧と、上限で次の回へ回した数の控え（無ければ null） */
+async function sweepWithNet(
+  env: ReconcileEnv,
+  swept: readonly number[],
+  now: number,
+): Promise<{ issues: number[]; note: string | null }> {
+  const net = await readNetIssues(env.DB, repositoryOf(env), now - NET_WINDOW_MS);
+  const merged = withNet(swept, net);
+  if (merged.deferred === 0) return { issues: merged.issues, note: null };
+  const note = `網の Issue のうち ${merged.deferred} 件は上限（${NET_LIMIT} 件）を超えたので次の回へ回しました`;
+  console.warn(note);
+  return { issues: merged.issues, note };
 }
 
 /** GitHub の API が失敗した・上限に当たった（その回を諦める） */
@@ -131,10 +187,11 @@ async function readOpenIssues(reader: GithubReader, metas: IssueMeta[]): Promise
 
 /**
  * 毎時の突き合わせ。開いている Issue の一覧を読み、見直しに積む（docs/director.md の「毎時の突き合わせ」）。
- * 積むのは、開いていて合図のラベルか係が書くラベルがある Issue（sweepIssues）と、指揮の台帳に終わっていない回・解いていない
+ * 積むのは、開いていて合図のラベルか係が書くラベルがある Issue（sweepIssues）と、直近 1 時間に出来事があったのに見直しの記録が
+ * 無い Issue（網。readNetIssues。Issue #202）と、指揮の台帳に終わっていない回・解いていない
  * 人待ちがある Issue・前の見直しで係が進めている状態だった Issue（指揮の planSweep）。落ちた Webhook は、ここで拾う。
  * - 秘密の値（GITHUB_READ_TOKEN）かリポジトリの名前（GITHUB_REPOSITORY）が無ければ、GitHub を読まずに飛ばす。
- * - 一覧を読めなかった・上限に当たったときも、台帳の Issue は見直しに積む（見直しは 1 本ずつ読む）。
+ * - 一覧を読めなかった・上限に当たったときも、台帳の Issue と網の Issue は見直しに積む（見直しは 1 本ずつ読む）。
  */
 export async function runReconcile(
   env: ReconcileEnv,
@@ -159,19 +216,22 @@ export async function runReconcile(
     issues = await readOpenIssues(reader, issueMeta);
   } catch (error) {
     if (!(error instanceof GithubApiError)) throw error;
-    const swept = await director.planSweep([]);
+    // 一覧を読めなくても、網の Issue は積む（Issue #202）
+    const net = await sweepWithNet(env, [], Date.now());
+    const swept = await director.planSweep(net.issues);
     return {
       ...base,
       apiCalls: reader.calls,
       status: error.rateLimited ? "rate-limited" : "failed",
-      detail: error.message,
+      detail: net.note === null ? error.message : `${error.message}。${net.note}`,
       swept,
     };
   }
-  const swept = await director.planSweep(sweepIssues(issues));
+  const net = await sweepWithNet(env, sweepIssues(issues), Date.now());
+  const swept = await director.planSweep(net.issues);
   return {
     status: "ok",
-    detail: null,
+    detail: net.note,
     apiCalls: reader.calls,
     issues: issues.length,
     swept,

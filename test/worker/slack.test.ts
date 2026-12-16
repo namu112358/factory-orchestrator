@@ -447,6 +447,126 @@ describe("人の番に入ったときの DM", () => {
   });
 });
 
+/** 人待ちの再通知（Issue #197）の知らせだけ */
+const reminders = (notices: DmNotice[]) => notices.filter((n) => n.remind === true);
+
+describe("人待ちの再通知（Issue #197）", () => {
+  it("理由のある人待ちが 24 時間続くと、再通知を 1 回だけ渡し、持ち主に 1 通届く", async () => {
+    const { f, box } = await director();
+    await toHelpWait(f, 151);
+    const first = box.notices[0];
+    await f.advance(23 * HOUR);
+    expect(reminders(box.notices)).toEqual([]);
+    await f.advance(2 * HOUR);
+    expect(reminders(box.notices)).toEqual([
+      { kind: "dm", id: `${first.id}:remind`, issue: 151, reason: "help", pr: null, remind: true },
+    ]);
+    // その後は送らない（毎時のまとめだけ）
+    await f.advance(72 * HOUR);
+    expect(reminders(box.notices)).toHaveLength(1);
+
+    const fake = new FakeSlack();
+    fake.issue(151, { assignees: ["alice"] });
+    await deliver(fake, box.notices, slackEnv(), 1, f.stub);
+    expect(fake.posts.map((p) => p.text.split("\n")[1])).toEqual([
+      "人の番です（助けが要る）",
+      "人の番のまま 24 時間たちました（助けが要る）",
+    ]);
+    // 配り直し（同じ再通知を 2 回受ける）でも 1 通
+    const remind = reminders(box.notices)[0];
+    await deliver(fake, [remind, remind], slackEnv(), 2, f.stub);
+    expect(fake.posts).toHaveLength(2);
+    expect(await rows("id = ?", `${remind.id}:U0AAAAAAA`)).toEqual([
+      expect.objectContaining({ kind: "dm", issue: 151, reason: "help", result: "sent" }),
+    ]);
+  });
+
+  it("24 時間たつ前に人待ちを出たら、前の入りの再通知は送らない。入り直したら、新しい入りから 24 時間で送る", async () => {
+    const { f, box } = await director();
+    await toHelpWait(f, 152);
+    const first = box.notices[0];
+    await f.advance(10 * HOUR);
+    await leaveHelpWait(f, 152);
+    // PR が閉じて、また人待ちに入る（入りから 10 時間）
+    const pull = pullOf(f, 152);
+    if (pull) pull.state = "closed";
+    await poke(f, 152);
+    await f.settle();
+    expect(await f.planOf(152)).toMatchObject({ phase: "human-wait", wait: "pr-closed" });
+    const second = box.notices.at(-1);
+    expect(second?.reason).toBe("pr-closed");
+    expect(second?.id).not.toBe(first.id);
+    // 前の入りから 24 時間を過ぎても、前の入りの再通知は渡さない
+    await f.advance(20 * HOUR);
+    expect(reminders(box.notices)).toEqual([]);
+    // 新しい入りから 24 時間で 1 回
+    await f.advance(5 * HOUR);
+    expect(reminders(box.notices)).toEqual([
+      expect.objectContaining({ id: `${second?.id}:remind`, issue: 152, reason: "pr-closed" }),
+    ]);
+    // 前の入りの再通知が届いても送らない（left）
+    const fake = new FakeSlack();
+    fake.issue(152, { assignees: ["alice"] });
+    const stale: DmNotice = { ...first, id: `${first.id}:remind`, remind: true };
+    await deliver(fake, [stale], slackEnv(), 1, f.stub);
+    expect(fake.posts).toEqual([]);
+    expect(await rows("id = ?", stale.id)).toEqual([
+      expect.objectContaining({ result: "skipped", detail: "left" }),
+    ]);
+  });
+
+  it("24 時間たつ前に人待ちを出たまま（外の番）なら、再通知しない", async () => {
+    const { f, box } = await director();
+    await toHelpWait(f, 156);
+    await f.advance(HOUR);
+    // 人が needs:help を外し、チェックも通って、係が先へ進める
+    f.github.removeLabel(156, "needs:help");
+    checks(f, SHA(156), "success", "success");
+    await poke(f, 156);
+    await f.settle();
+    expect((await f.planOf(156))?.phase).not.toBe("human-wait");
+    await f.advance(30 * HOUR);
+    expect(reminders(box.notices)).toEqual([]);
+  });
+
+  it("理由の無い人待ち（人が needs:answer を付けた）は再通知しない", async () => {
+    const { f, box } = await director();
+    await start(f, 153);
+    f.github.addLabel(153, "needs:answer");
+    await poke(f, 153);
+    await f.settle();
+    expect(await f.planOf(153)).toMatchObject({ phase: "human-wait", wait: "human" });
+    await f.advance(30 * HOUR);
+    expect(box.notices).toEqual([]);
+  });
+
+  it("前からある人待ちの行（再通知の時刻が無い）は再通知しない", async () => {
+    const { f, box } = await director();
+    await toHelpWait(f, 154);
+    await runInDurableObject(f.stub, (_: Director, state: DurableObjectState) => {
+      state.storage.sql.exec("UPDATE human_entries SET remind_at = NULL WHERE issue = 154");
+    });
+    await f.advance(30 * HOUR);
+    expect(reminders(box.notices)).toEqual([]);
+  });
+
+  it("影の指揮は再通知を送らず、送らないと決めた記録を D1 に残す", async () => {
+    const { f, box } = await director("shadow");
+    const token = await start(f, 155);
+    expect(await f.done(155, 1, "failed", token)).toBe(200);
+    await f.settle();
+    expect(await f.planOf(155)).toMatchObject({ phase: "human-wait", wait: "routine-failed" });
+    await f.advance(25 * HOUR);
+    expect(box.notified).toBe(0);
+    const remind = await rows("issue = ? AND kind = 'dm' AND id LIKE '%:remind'", 155);
+    expect(remind).toEqual([
+      expect.objectContaining({ reason: "help", result: "skipped", detail: "not-live" }),
+    ]);
+    const first = await rows("issue = ? AND kind = 'dm' AND id NOT LIKE '%:remind'", 155);
+    expect(remind[0].id).toBe(`${first[0].id}:remind`);
+  });
+});
+
 describe("毎時のまとめ", () => {
   /** まとめをキューに渡す代わりに捕まえる env */
   const capture = () => {
