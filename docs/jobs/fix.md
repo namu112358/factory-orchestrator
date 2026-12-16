@@ -57,7 +57,7 @@
      git merge --no-edit "origin/<base>"   # 衝突したら上の「土台との衝突」と同じに解く
      ```
 
-     取り込んだ後に、下の 4 で `AGENTS.md` の「コマンド」の 4 つを流し、落ちたものを直します。手元では落ちない（列の失敗が一時的だった・土台がその後で直った）ときも、土台を取り込んだコミットは送ります（頭の commit が変わり、CI がもう一度動いて、Mergify がまた列に入れる）。列のチェックが無い・題が待っているだけ（`Waiting for queue conditions to match`）・人が外した（`Dequeued — pull request dequeued`）なら、このための直しは要りません。
+     取り込んだ後に、下の 4 で `AGENTS.md` の「コマンド」の 4 つを流し、落ちたものを直します。手元では落ちない（列の失敗が一時的だった・土台がその後で直った）ときも、土台を取り込んだコミットは送ります（頭の commit が変わり、CI がもう一度動いて、Mergify がまた列に入れる）。PR がもう土台の最新を含んでいて、取り込むものが無い（`Already up to date`）のに手元で 4 つが通るときは、送るものがありません。空のコミットは送らず、列の失敗を手元で出せなかったことを Issue にコメントしてから `blocked` で終えます（同じ頭の commit には、指揮は直しを頼み直さない）。列のチェックが無い・題が待っているだけ（`Waiting for queue conditions to match`）・人が外した（`Dequeued — pull request dequeued`）なら、このための直しは要りません。
 
    - 頭のコミットのチェック: `gh api "repos/{owner}/{repo}/commits/<sha>/check-runs"`。`conclusion` が `failure`・`timed_out` のものが、落ちた検査です。CI（`check`）が落ちたときは、手元で `AGENTS.md` の「コマンド」の 4 つ（`npm run typecheck`・`npm test`・`npm run format:check`・`npm run lint`）を流して、同じ失敗を出します。
    - レビュー: `gh api "repos/{owner}/{repo}/pulls/<number>/reviews"` と、行への指摘 `gh api "repos/{owner}/{repo}/pulls/<number>/comments"`。Pullfrog の指摘（書き手 `pullfrog[bot]`）のうち、止める指摘（`.pullfrog/review.md` の基準）を直します。止めない指摘は、直すか、直さない理由を返事に書きます。人のレビューの指摘も、同じに扱います。
