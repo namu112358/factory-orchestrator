@@ -7,6 +7,7 @@ import { createScheduledController } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { NET_LIMIT } from "../../src/core/reconcile.ts";
 import { MAX_FORWARD_ATTEMPTS } from "../../src/core/retry.ts";
 import { forwardPending } from "../../src/forward.ts";
 import worker from "../../src/index.ts";
@@ -246,6 +247,142 @@ describe("毎時の突き合わせ", () => {
     expect(recorded).toHaveLength(1);
     expect(recorded[0]).toMatchObject({ status: "skipped", api_calls: 0 });
     expect(recorded[0].detail).toContain("GITHUB_READ_TOKEN");
+  });
+});
+
+/** D1 の github_events に、Issue の出来事を 1 つ直に書く（受け口を通さない。値は作り物） */
+async function eventRow(
+  issue: number,
+  at: number,
+  options: { repository?: string; ignored?: string | null } = {},
+): Promise<void> {
+  await env.DB.prepare(
+    `INSERT INTO github_events (delivery_id, event, action, issue, received_at, repository, ignored)
+     VALUES (?, 'issues', 'labeled', ?, ?, ?, ?)`,
+  )
+    .bind(
+      crypto.randomUUID(),
+      issue,
+      at,
+      options.repository ?? FAKE_REPOSITORY,
+      options.ignored ?? null,
+    )
+    .run();
+}
+
+/** D1 の plan_shadow に、見直しの記録を 1 つ直に書く */
+async function reviewRow(
+  issue: number,
+  at: number,
+  options: { repository?: string; engine?: string | null } = {},
+): Promise<void> {
+  await env.DB.prepare(
+    `INSERT INTO plan_shadow (id, issue, at, cause, outcome, api_calls, engine, repository)
+     VALUES (?, ?, ?, 'labeled', 'ok', 1, ?, ?)`,
+  )
+    .bind(
+      crypto.randomUUID(),
+      issue,
+      at,
+      options.engine === undefined ? "plan" : options.engine,
+      options.repository ?? FAKE_REPOSITORY,
+    )
+    .run();
+}
+
+/** 突き合わせの env。指揮の planSweep に渡った Issue を控える（見直しはしない） */
+function sweepSpy(f: Factory) {
+  const swept: number[][] = [];
+  const director = {
+    planSweep: async (issues: readonly number[]) => {
+      swept.push([...issues]);
+      return issues.length;
+    },
+  };
+  const workerEnv = {
+    ...f.workerEnv(),
+    DIRECTOR: { getByName: () => director } as unknown as Env["DIRECTOR"],
+  };
+  return { workerEnv, swept };
+}
+
+describe("毎時の突き合わせの網（Issue #202）", () => {
+  it("直近 1 時間に出来事があり、その後の見直しの記録が無い Issue は、ラベルで拾われなくても planSweep に渡る", async () => {
+    const f = await Factory.create("live");
+    const now = Date.now();
+    // 拾う: 係のラベルが無い（人が進めている）Issue の、見直されていない出来事
+    await eventRow(4001, now - 10 * 60_000);
+    // 拾う: 見直しの記録はあるが、その後にまた出来事がある
+    await reviewRow(4002, now - 30 * 60_000);
+    await eventRow(4002, now - 20 * 60_000);
+    // 拾わない: 出来事の後に見直しの記録がある
+    await eventRow(4003, now - 20 * 60_000);
+    await reviewRow(4003, now - 19 * 60_000);
+    // 拾わない: 1 時間より古い出来事
+    await eventRow(4004, now - HOUR - 1);
+    // 拾わない: ほかのリポジトリの出来事・ほかのリポジトリの記録は数えない
+    await eventRow(4005, now - 10 * 60_000, { repository: "other/repo" });
+    await eventRow(4006, now - 10 * 60_000);
+    await reviewRow(4006, now - 5 * 60_000, { repository: "other/repo" });
+    // 拾う: 後の記録が plan のものでない
+    await eventRow(4007, now - 10 * 60_000);
+    await reviewRow(4007, now - 5 * 60_000, { engine: null });
+    // 拾わない: 受け口で捨てた出来事・Issue の無い出来事
+    await eventRow(4008, now - 10 * 60_000, { ignored: "fork" });
+    await eventRow(0, now - 10 * 60_000);
+    const { workerEnv, swept } = sweepSpy(f);
+    const github = pagedGithub(() =>
+      Response.json([issueRow(4001, []), issueRow(4010, GO), issueRow(4003, [])]),
+    );
+    const result = await runReconcile(workerEnv, github.fetcher);
+    expect(result).toMatchObject({ status: "ok", detail: null, swept: 5 });
+    // ラベルで拾った Issue が先、網の Issue は古い出来事の順に後ろへ
+    expect(swept).toEqual([[4010, 4002, 4001, 4006, 4007]]);
+  });
+
+  it("網から足す数は上限で切り、超えた分は記録して次の回へ回す", async () => {
+    const f = await Factory.create("live");
+    const now = Date.now();
+    for (let i = 0; i < NET_LIMIT + 5; i++) await eventRow(5000 + i, now - 50 * 60_000 + i);
+    const { workerEnv, swept } = sweepSpy(f);
+    const result = await runReconcile(
+      workerEnv,
+      pagedGithub(() => Response.json([issueRow(4999, GO)])).fetcher,
+    );
+    expect(swept[0]?.length, "ラベルの 1 件と網の上限まで").toBe(1 + NET_LIMIT);
+    expect(swept[0]?.slice(0, 3), "古い出来事から").toEqual([4999, 5000, 5001]);
+    expect(swept[0]).toContain(5000 + NET_LIMIT - 1);
+    expect(swept[0]).not.toContain(5000 + NET_LIMIT);
+    expect(result.status).toBe("ok");
+    expect(result.detail).toContain("5 件");
+  });
+
+  it("GitHub の一覧を読めなかったときも、網の Issue は渡す", async () => {
+    const f = await Factory.create("live");
+    await eventRow(4101, Date.now() - 60_000);
+    const { workerEnv, swept } = sweepSpy(f);
+    const result = await runReconcile(
+      workerEnv,
+      pagedGithub(() => new Response("x", { status: 502 })).fetcher,
+    );
+    expect(result).toMatchObject({ status: "failed", swept: 1 });
+    expect(swept).toEqual([[4101]]);
+  });
+
+  it("受け口に届いたのに見直されなかった Issue を、毎時の突き合わせで見直す（端から端まで）", async () => {
+    const f = await Factory.create("live");
+    // 人が自動に戻した（implement:auto を付けた）出来事は届いて D1 に残ったが、指揮に届かなかった
+    f.directorDown = true;
+    await label(f, 4201, GO);
+    f.directorDown = false;
+    // 受け箱の渡し直しが無い形にする（網だけで拾うことを確かめる）
+    await env.DB.prepare("DELETE FROM director_inbox").run();
+    // 一覧からは拾われない（ラベルを読めない一覧の答え）
+    const github = pagedGithub(() => Response.json([]));
+    await runReconcile(f.workerEnv(), github.fetcher);
+    await f.settle();
+    expect(await f.planOf(4201)).toMatchObject({ turn: "ai", run: 1 });
+    expect(f.fire.fired).toBe(1);
   });
 });
 

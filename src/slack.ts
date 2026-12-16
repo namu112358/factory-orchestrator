@@ -329,6 +329,7 @@ async function handleDm(
     title: read.meta.title,
     reason: notice.reason,
     pr: notice.pr,
+    remind: notice.remind === true,
   });
   let delay: number | null = null;
   for (const slackId of ids) {

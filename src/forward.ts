@@ -25,6 +25,11 @@ export type InboxInput = {
   /** Issue の出来事の人（回の持ち主を決める。Issue #125。core/person.ts） */
   people?: People;
   pull?: PrFact;
+  /**
+   * 土台のブランチが進んだ（Issue #270。core/github.ts の baseAdvanced）。受け箱には残さない（受け箱から渡し直すのは毎時の
+   * Cron で、同じ毎時の突き合わせが、レビュー待ち・Approve 待ちの Issue を見直すので）
+   */
+  baseMoved?: true;
 };
 
 /**
@@ -80,6 +85,7 @@ export async function handOver(
       event: input.event,
       ...(input.people ? { people: input.people } : {}),
       ...(input.pull ? { pull: input.pull } : {}),
+      ...(input.baseMoved ? { baseMoved: true as const } : {}),
       receivedAt,
     });
     return result.duplicate ? "duplicate" : "delivered";
