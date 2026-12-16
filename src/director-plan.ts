@@ -928,8 +928,15 @@ export class PlanEngine {
     // 次に見直す時刻（期限）。起動を頼んだら、起動を待つ上限で見直す（起動できたら、取るまでの期限に早める）
     if (p.nextAt !== null) this.signal(issue, "deadline", true, now, p.nextAt);
     if (fire) this.signal(issue, "deadline", true, now, now + MAX_FIRE_WAIT_MS);
-    // 枠が空いたら、待ちの Issue を見直す（関門を回す）
-    if (occupies(head.turn, head.passed === 1) && !occupies(turn, passed)) {
+    // 枠が空いたら、待ちの Issue を見直す（関門を回す）。作業中のまま枠の種類が替わった（リファインメントが refined で終わり、
+    // 同じ見直しで実装を起動した）ときも、リファインメントの枠が空くので見直す（Issue #204）
+    const wasOccupying = occupies(head.turn, head.passed === 1);
+    const isOccupying = occupies(turn, passed);
+    const refineSlot = (x: { phase: string | null; job: Job | null }) => gateWork(x) === "refine";
+    if (
+      wasOccupying &&
+      (!isOccupying || refineSlot(head) !== refineSlot({ phase: p.phase, job: fire?.job ?? p.job }))
+    ) {
       const waitingIssues = this.sql
         .exec<{ issue: number }>(
           "SELECT issue FROM plan_issues WHERE turn = 'waiting' AND issue != ? ORDER BY waiting_since, issue",
