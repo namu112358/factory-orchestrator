@@ -14,12 +14,14 @@
  * 5. 進行中の回があれば、その仕事の「中」（実装の回は、PR が開いていれば PR の事実に任せる）。
  * 6. 最後に終わった回の終わり方から、係が出す人待ち（問いで止まった・失敗・期限切れが続いた・起動の失敗）。期限切れが 1 回目なら出し直す。
  * 7. PR の事実（PR を開いた実装の回が、まだ終わりを知らせず生きている間は、その回に任せてレビュー待ち。Issue #136）: 今の PR（このまとまりで最後に PR を作った実装の回に結んだ番号の PR）→ チェックの取り消し・落ちた
- *    （直しの上限）・通った・まだ。マージされずに閉じた → 人待ち。マージされた → 閉じるのを待つ（人が進めている）。
+ *    （直しの上限）・通った・まだ。マージされずに閉じた → 人待ち。マージされて Issue が開いたまま → 仕事のまとまりを終える
+ *    （人が進めている。status:ready を外し、外れたのを見てから台帳のまとまりを閉じる。Issue は閉じない。Issue #147）。
  *    作ったと終えた PR がまだ見えない → 外の番の期限まで待ち、過ぎたら人待ち。係の回が無いのに開いた PR → 人が進めている。
  * 8. 次の仕事: 合図（今の姿のラベルだけ。refine → リファインメントの待ち、status:ready と implement:auto → 実装の待ち）と、
  *    最後に終わった回の仕事と終わり方（リファインメントが終わっていなければ、リファインメントの待ち）。係が着手した後で合図が
  *    足りなければ人待ち（足りないものを 1 回だけ知らせる）。どれも無ければ人が進めている。
  *
+ * 理由のラベルを書かない人待ちと人が進めているは、このまとまりに係の回があれば、係が書いた status:in-progress を外す（Issue #147）。
  * 係が出す人待ちは、同じ理由・回・頭の commit で人が解いたものを、出し直さない。原因がもう今の姿に無ければ出さない。
  * 同じ頭の commit に、直しを 2 度頼まない（回の行の頭の commit で見分ける）。GitHub の時刻と係の時計は比べない。
  */
@@ -30,6 +32,7 @@ import {
   LABEL_SINK,
   type Phase,
   type Sink,
+  type Stake,
   type StatusNames,
   type WaitKind,
   type Write,
@@ -226,8 +229,16 @@ export type Plan = {
   nextAt: number | null;
 };
 
-/** plan の設定。room: 関門に空きがあるか（待ちなら起動する）・sink: 人待ちの理由と進め方の書き先・statusNames: ステータスの名前 */
-export type PlanOptions = { room?: boolean; sink?: Sink; statusNames?: StatusNames };
+/**
+ * plan の設定。room: 関門に空きがあるか（待ちなら起動する）・sink: 人待ちの理由と進め方の書き先・statusNames: ステータスの名前・
+ * adding: 係がこの見直しで書き足すラベル（/done の refined の後の implement:auto。足りないものに数えない。Issue #147）
+ */
+export type PlanOptions = {
+  room?: boolean;
+  sink?: Sink;
+  statusNames?: StatusNames;
+  adding?: readonly string[];
+};
 
 /** 導いた状態（書くことを決める前） */
 type Derived = {
@@ -238,6 +249,8 @@ type Derived = {
   reissue: Job | null;
   ledger: PlanAction[];
   nextAt: number | null;
+  /** この仕事のまとまりと係の回のかかわり（labelOf。係の回が作業中に書いた status:in-progress を外すか） */
+  stake: Stake;
 };
 type Partial_ = Partial<Derived> & { phase: Phase };
 
@@ -296,6 +309,7 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
     job: null,
     reissue: null,
     nextAt: null,
+    stake: runs.length > 0 ? "ran" : "none",
     ...d,
     ledger: [...acts, ...(d.ledger ?? [])],
   });
@@ -545,7 +559,17 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
   if (openPull !== null && holding) return result({ phase: "review-wait", nextAt: holdingDue });
   if (openPull !== null) return result(pullPhase(runs, waits, openPull, headSeenAt, now, raise));
   if (pull !== null) {
-    if (pull.state === "merged") return result({ phase: "human-driven" });
+    // 係の回が作った PR がマージされ、Issue が開いたまま（PR の本文が Refs など）: 仕事のまとまりを終える（Issue #147）。
+    // 起動はしない。status:ready と status:in-progress を外し、status:ready が今の姿から外れたのを見てから、台帳のまとまりを
+    // 閉じる（外れる前に閉じると、残った合図を新しいまとまりの着手の合図と読んでしまう）。閉じた後に人が合図を付け直したら、
+    // 新しいまとまりとして始める
+    if (pull.state === "merged") {
+      return result({
+        phase: "human-driven",
+        stake: "merged",
+        ledger: f.ready ? [] : [{ type: "close", issue }],
+      });
+    }
     const waited = raise("pr-closed", null, pull.headSha);
     if (waited) return result(waited);
   }
@@ -651,12 +675,14 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   }
   // 足りないものは、人待ちに入るときに 1 回だけ知らせる
   if (actions.some((a) => a.type === "wait" && a.reason === "missing")) {
-    actions.push({ type: "tell", issue: obs.issue, missing: missingOf(labelFlags(obs.labels)) });
+    // 係がこの見直しで書き足すラベル（/done の refined の後の implement:auto）は、足りないものに数えない
+    const labels = [...obs.labels, ...(options.adding ?? [])];
+    actions.push({ type: "tell", issue: obs.issue, missing: missingOf(labelFlags(labels)) });
   }
   const wait = d.wait === null ? null : WAIT_KIND[d.wait];
   actions.push(
     ...writesOf(
-      { phase: d.phase, wait, mode: null },
+      { phase: d.phase, wait, mode: null, stake: d.stake },
       obs,
       sink,
       options.statusNames ?? DEFAULT_STATUS_NAMES,

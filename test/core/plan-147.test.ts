@@ -1,0 +1,234 @@
+/**
+ * 係の回が終わった後に status:in-progress が残る（Issue #147）。台帳は applyPlan（src/core/plan-ledger.ts）で書き換え、
+ * GitHub への書き込みは今の姿に当てて、plan を順に呼ぶ。
+ */
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import { labelOf } from "../../src/core/label-of.ts";
+import { LABELS } from "../../src/core/labels.ts";
+import type { Observed, ObservedPull } from "../../src/core/observe.ts";
+import {
+  plan,
+  type Ledger,
+  type Plan,
+  type PlanAction,
+  type PlanOptions,
+  type RunRow,
+} from "../../src/core/plan.ts";
+import { applyPlan, emptyLedger } from "../../src/core/plan-ledger.ts";
+
+const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const ISSUE = 7;
+const GO = [LABELS.ready, LABELS.auto];
+
+const observed = (o: Partial<Observed> = {}): Observed => ({
+  issue: ISSUE,
+  open: true,
+  closedAt: null,
+  labels: [],
+  assignees: [],
+  status: null,
+  fields: {},
+  pull: null,
+  ...o,
+});
+
+const merged = (): ObservedPull => ({
+  number: 20,
+  state: "merged",
+  draft: false,
+  headSha: "a1",
+  closedAt: T0 + 2 * HOUR,
+  ci: { state: "success", completedAt: T0 + HOUR },
+  review: { state: "success", completedAt: T0 + HOUR },
+  changesRequestedAt: null,
+});
+
+const run = (o: Partial<RunRow> & Pick<RunRow, "run" | "job">): RunRow => ({
+  owner: null,
+  pr: null,
+  sha: null,
+  requestedAt: T0,
+  firedAt: T0,
+  claimedAt: T0 + MIN,
+  aliveAt: null,
+  end: null,
+  endedAt: null,
+  madePr: null,
+  ...o,
+});
+
+const withRuns = (...runs: RunRow[]): Ledger => ({ ...emptyLedger(ISSUE), runs });
+
+const labelWrites = (p: Plan) =>
+  p.actions.filter((a): a is Extract<PlanAction, { type: "labels" }> => a.type === "labels");
+const fires = (p: Plan) =>
+  p.actions.filter((a): a is Extract<PlanAction, { type: "fire" }> => a.type === "fire");
+const types = (p: Plan) => p.actions.map((a) => a.type);
+
+/** 1 回見直して、台帳と GitHub への書き込み（ラベル）を当てる */
+function step(l: Ledger, o: Observed, now: number, options: PlanOptions = {}) {
+  const p = plan(l, o, now, options);
+  let labels = [...o.labels];
+  for (const a of labelWrites(p)) {
+    labels = [...labels.filter((x) => !a.remove.includes(x)), ...a.add];
+  }
+  return { p, ledger: applyPlan(l, p.actions, now), observed: { ...o, labels } };
+}
+
+describe("labelOf: 係の回の後の status:in-progress（Issue #147）", () => {
+  it("係の回が無い（none）: 人待ち（理由のラベルなし）・人が進めているは触らない", () => {
+    assert.deepEqual(labelOf("human-driven", null), { kind: "keep" });
+    assert.deepEqual(labelOf("human-wait", null), { kind: "keep" });
+  });
+
+  it("係の回がある（ran）: status:in-progress だけを外す。理由のラベルを書く人待ちは今のまま", () => {
+    const drop = { kind: "drop", labels: [LABELS.inProgress] };
+    assert.deepEqual(labelOf("human-driven", null, undefined, "ran"), drop);
+    assert.deepEqual(labelOf("human-wait", null, undefined, "ran"), drop);
+    assert.deepEqual(labelOf("human-wait", "help", undefined, "ran"), {
+      kind: "set",
+      label: LABELS.help,
+      also: [],
+    });
+  });
+
+  it("係の PR がマージされた（merged）: status:in-progress と status:ready を外す", () => {
+    assert.deepEqual(labelOf("human-driven", null, undefined, "merged"), {
+      kind: "drop",
+      labels: [LABELS.inProgress, LABELS.ready],
+    });
+  });
+});
+
+describe("係の回が作った PR がマージされ、Issue が開いたまま（#143 の場面）", () => {
+  const l = withRuns(
+    run({ run: 1, job: "refine", end: "refined", endedAt: T0 + 10 * MIN }),
+    run({
+      run: 2,
+      job: "implement",
+      requestedAt: T0 + 20 * MIN,
+      end: "pr-created",
+      endedAt: T0 + HOUR,
+      madePr: 20,
+    }),
+  );
+  const o = observed({ labels: [...GO, LABELS.inProgress], pull: merged() });
+
+  it("status:in-progress と status:ready を 1 度だけ外し、起動しない。外れたのを見てから、仕事のまとまりを終える", () => {
+    const first = step(l, o, T0 + 3 * HOUR);
+    assert.equal(first.p.phase, "human-driven");
+    assert.deepEqual(fires(first.p), []);
+    assert.deepEqual(labelWrites(first.p), [
+      { type: "labels", issue: ISSUE, add: [], remove: [LABELS.ready, LABELS.inProgress] },
+    ]);
+    // 合図がまだ残っている間は、まとまりを閉じない（残った合図を新しいまとまりの合図と読まない）
+    assert.ok(!types(first.p).includes("close"));
+    assert.deepEqual(first.observed.labels, [LABELS.auto], "implement:auto は人の入力なので残す");
+
+    // 外れた後の見直し: まとまりを終える。ラベルはもう書かない
+    const second = step(first.ledger, first.observed, T0 + 3 * HOUR + MIN);
+    assert.equal(second.p.phase, "human-driven");
+    assert.deepEqual(second.p.actions, [{ type: "close", issue: ISSUE }]);
+    assert.equal(second.ledger.closedAt, T0 + 3 * HOUR + MIN);
+
+    // その後の見直し: 何もしない（Issue は閉じない）
+    const third = step(second.ledger, second.observed, T0 + 4 * HOUR);
+    assert.equal(third.p.phase, "human-driven");
+    assert.deepEqual(third.p.actions, []);
+
+    // 人が着手の合図を付け直した: 新しいまとまりとして実装を起動する
+    const again = plan(third.ledger, { ...third.observed, labels: GO }, T0 + 5 * HOUR);
+    assert.equal(again.phase, "implement-wait");
+    assert.deepEqual(
+      fires(again).map((a) => [a.job, a.run]),
+      [["implement", 3]],
+    );
+  });
+
+  it("ラベルの書き込みが届く前の見直し: 同じ差分のまま起動しない（送り直すかは指揮が決める）", () => {
+    const first = plan(l, o, T0 + 3 * HOUR);
+    const ledger = applyPlan(l, first.actions, T0 + 3 * HOUR);
+    const before = plan(ledger, o, T0 + 3 * HOUR + MIN);
+    assert.deepEqual(fires(before), []);
+    assert.deepEqual(labelWrites(before), labelWrites(first));
+    assert.ok(!types(before).includes("close"));
+  });
+
+  it("status:ready が初めから無い: status:in-progress を外し、同じ見直しでまとまりを終える", () => {
+    const first = step(l, { ...o, labels: [LABELS.auto, LABELS.inProgress] }, T0 + 3 * HOUR);
+    assert.deepEqual(labelWrites(first.p), [
+      { type: "labels", issue: ISSUE, add: [], remove: [LABELS.inProgress] },
+    ]);
+    assert.ok(types(first.p).includes("close"));
+    assert.deepEqual(plan(first.ledger, first.observed, T0 + 4 * HOUR).actions, []);
+  });
+});
+
+describe("リファインメントの回が refined で終わり、着手の合図を待つ（#144 の場面）", () => {
+  const l = withRuns(run({ run: 1, job: "refine", end: "refined", endedAt: T0 + 10 * MIN }));
+
+  it("status:in-progress を 1 度だけ外す。足りないものに、係が書き足す implement:auto を入れない", () => {
+    // /done の refined の後: 係が implement:auto を書き足す（指揮が adding で渡す）
+    const first = step(l, observed({ labels: [LABELS.inProgress] }), T0 + 11 * MIN, {
+      adding: [LABELS.auto],
+    });
+    assert.equal(first.p.phase, "human-wait");
+    assert.equal(first.p.wait, "missing");
+    assert.deepEqual(fires(first.p), []);
+    assert.deepEqual(labelWrites(first.p), [
+      { type: "labels", issue: ISSUE, add: [], remove: [LABELS.inProgress] },
+    ]);
+    assert.deepEqual(
+      first.p.actions.find((a) => a.type === "tell"),
+      { type: "tell", issue: ISSUE, missing: [LABELS.ready] },
+    );
+
+    // implement:auto を書き終えた後の見直し: もう何も書かない・知らせない
+    const written = { ...first.observed, labels: [...first.observed.labels, LABELS.auto] };
+    const second = plan(first.ledger, written, T0 + 12 * MIN);
+    assert.equal(second.phase, "human-wait");
+    assert.deepEqual(second.actions, []);
+
+    // 人が status:ready を付けた: 実装の待ち
+    const go = plan(first.ledger, { ...written, labels: GO }, T0 + HOUR);
+    assert.equal(go.phase, "implement-wait");
+  });
+
+  it("今の姿にもうあるラベルは、足りないものに入れない", () => {
+    const p = plan(l, observed({ labels: [LABELS.auto, LABELS.inProgress] }), T0 + 11 * MIN);
+    assert.deepEqual(
+      p.actions.find((a) => a.type === "tell"),
+      { type: "tell", issue: ISSUE, missing: [LABELS.ready] },
+    );
+  });
+});
+
+describe("台帳に回の無い Issue（人が自分で付けた status:in-progress）", () => {
+  it("人が進めている: ラベルを書かない", () => {
+    const p = plan(emptyLedger(ISSUE), observed({ labels: [LABELS.inProgress] }), T0);
+    assert.equal(p.phase, "human-driven");
+    assert.deepEqual(p.actions, []);
+  });
+
+  it("人が自分で開いた PR がある: ラベルを書かない", () => {
+    const open: ObservedPull = { ...merged(), state: "open", closedAt: null };
+    const p = plan(
+      emptyLedger(ISSUE),
+      observed({ labels: [...GO, LABELS.inProgress], pull: open }),
+      T0,
+    );
+    assert.equal(p.phase, "human-driven");
+    assert.deepEqual(labelWrites(p), []);
+  });
+
+  it("人が needs:help を付けた: status:in-progress に触らない", () => {
+    const p = plan(emptyLedger(ISSUE), observed({ labels: [LABELS.inProgress, LABELS.help] }), T0);
+    assert.equal(p.phase, "human-wait");
+    assert.equal(p.wait, "human");
+    assert.deepEqual(labelWrites(p), []);
+  });
+});
