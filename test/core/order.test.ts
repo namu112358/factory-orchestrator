@@ -26,10 +26,12 @@ describe("出来事の順（古い出来事を捨てる）", () => {
     });
   });
 
-  it("生存の知らせと回を取る出来事は順に依らない。古くても捨てず、最後の時刻を動かさない", () => {
+  it("生存の知らせ・回を取る出来事・番に関係のないラベル（touch）は順に依らない。古くても捨てず、最後の時刻を動かさない", () => {
     for (const event of [
       { type: "heartbeat", run: 1, at: T - MIN },
       { type: "claim", run: 1, at: T - MIN },
+      { type: "touch", at: T - MIN },
+      { type: "touch", at: T + MIN },
     ] as TurnEvent[]) {
       assert.equal(isOrdered(event), false);
       assert.deepEqual(checkOrder(T, event), { stale: false, lastAt: T });

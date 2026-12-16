@@ -781,7 +781,8 @@ export class Director extends DurableObject<Env> {
       ) {
         return { duplicate: false, accepted: false };
       }
-      // 順に意味のある出来事は、Issue ごとの最後の時刻より古ければ、状態を変えずに記録だけ残す（core/order.ts）
+      // 順に意味のある出来事は、Issue ごとの最後の時刻より古ければ、状態を変えずに記録だけ残す（core/order.ts）。
+      // 番に関係のないラベル（touch）は順の外に置き、lastAt を動かさない。判定（decide）でも番は動かない（Issue #188）
       const lastAt = this.lastAt(delivery.issue);
       const order = checkOrder(lastAt, event);
       if (order.stale) {
@@ -851,6 +852,7 @@ export class Director extends DurableObject<Env> {
       if (pull?.kind === "check" && !readsCheck(pull, namingOf(this.env))) {
         return { duplicate: false, accepted: false };
       }
+      // 番に関係のないラベルの付け外し（touch）も、ほかの出来事と同じく見直しの合図にする（まとめで 1 回。Issue #188）
       if (event?.type === "heartbeat") this.planner.alive(issue, event.run, now);
       else this.planner.signal(issue, event?.type ?? delivery.pull?.kind ?? "fact", true, now);
       return { duplicate: false, accepted: true };

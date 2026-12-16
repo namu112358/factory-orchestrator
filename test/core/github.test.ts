@@ -280,9 +280,48 @@ describe("toTurnEvent（GitHub の出来事 → 番の出来事）", () => {
     });
   });
 
+  it("番に関係のないラベルの付け外し → touch（見直しの合図だけ。Issue #188）", () => {
+    for (const action of ["labeled", "unlabeled"]) {
+      for (const label of ["bug", "type:feat"]) {
+        assert.deepEqual(
+          toTurnEvent("issues", issuePayload(action, label, ["needs:help"]), T),
+          { issue: 7, event: { type: "touch", at: T } },
+          `${action} ${label}`,
+        );
+      }
+    }
+  });
+
+  it("refine・人の番のラベル・着手の合図のラベルの結果は touch にならない（今までと同じ）", () => {
+    const cases: [string, string, string[], unknown][] = [
+      ["labeled", "refine", ["refine"], { type: "refine", at: T }],
+      ["labeled", "refine", ["refine", "needs:help"], null],
+      ["unlabeled", "refine", [], { type: "unrefine", at: T }],
+      ["unlabeled", "refine:auto", ["refine"], null],
+      ["labeled", "needs:answer", ["needs:answer"], { type: "blocked", at: T }],
+      ["labeled", "needs:help", ["needs:help"], { type: "hold", at: T }],
+      ["unlabeled", "needs:answer", ["needs:help"], null],
+      [
+        "unlabeled",
+        "needs:help",
+        ["status:ready", "implement:auto"],
+        { type: "resume", auto: true, ready: true, at: T },
+      ],
+      ["labeled", "status:ready", ["status:ready", "implement:auto"], { type: "ready", at: T }],
+      ["labeled", "implement:interactive", ["implement:interactive"], { type: "unready", at: T }],
+      ["unlabeled", "implement:auto", ["status:ready"], { type: "unready", at: T }],
+    ];
+    for (const [action, label, labels, event] of cases) {
+      assert.deepEqual(
+        toTurnEvent("issues", issuePayload(action, label, labels), T),
+        event === null ? null : { issue: 7, event },
+        `${action} ${label}`,
+      );
+    }
+  });
+
   it("直せない出来事は null", () => {
     const cases: [string, unknown][] = [
-      ["issues", issuePayload("labeled", "type:feat")],
       ["issues", issuePayload("unlabeled", "needs:answer", ["needs:help"])],
       ["issues", issuePayload("opened")],
       ["issues", { action: "labeled", label: { name: "status:ready" } }],
