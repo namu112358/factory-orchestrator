@@ -1,12 +1,5 @@
 import { isOwnPull, issueOfBranch } from "./github.ts";
-import {
-  humanHeld,
-  LABELS,
-  type LabelFlags,
-  labelFlags,
-  OLD_LABELS,
-  startSignal,
-} from "./labels.ts";
+import { humanHeld, type LabelFlags, labelFlags, startSignal } from "./labels.ts";
 import { DEFAULT_NAMING, isCiCheck, type Naming } from "./naming.ts";
 import { STATUS_LABELS } from "./rules.ts";
 import { decide, initialState } from "./turn.ts";
@@ -189,7 +182,7 @@ const settledBefore = (settledAt: number | undefined, at: number): boolean =>
 /**
  * 整えが止まった後（人の番・前の仕事が整え）に、人が refine を付け直したと読めるか。
  * 指揮が止めたときに写した needs:answer・needs:help を人が外していて（質問に答えた）、着手の合図もそろっていないときだけ、
- * 付け直したと読む（旧ラベル refine:auto は、前の決まりでは指揮が外さなかったので、付いていることだけでは付け直しと見分けられない）。
+ * 付け直したと読む。
  */
 const refineAgain = (state: IssueState, f: LabelFlags): boolean =>
   state.work === "refine" && state.run > 0 && f.refine && !f.ready && !humanHeld(f);
@@ -278,7 +271,7 @@ function judge(
  * GitHub の今の姿と指揮の状態を突き合わせ、食い違いを返す（食い違いの無い Issue は返さない）。at は直す出来事の時刻。
  * settled は、指揮のいちばん新しいラベルの写しを GitHub に書き終えた Issue と、その時刻（影の間は空）。
  * ownReady は、指揮のいちばん新しい写しが待ちのラベル（status:ready か refine）を付けるものの Issue と、それを書き終えた時刻（まだなら null）。
- * ラベルは Issue #66 の組で読む（旧ラベルは新しいラベルとして読む。core/labels.ts）。「着手の合図」は、status:ready と implement:auto が
+ * ラベルは Issue #66 の組で読む（core/labels.ts）。「着手の合図」は、status:ready と implement:auto が
  * そろい、implement:interactive と人の番のラベル（needs:answer・needs:help）が無いこと。
  * 直すのは、指揮が古いと言い切れるものだけ:
  * - 紐づく PR がマージされた（指揮が知っている Issue で、終わりの番でない）→ merged
@@ -349,43 +342,13 @@ export function reconcileDeliveryId(window: number, finding: Finding): string {
 }
 
 /**
- * 旧ラベルを新しいラベルに写す頼み（GitHub への写し。add: 付ける新しいラベル・remove: 外す旧ラベル）。
+ * 閉じた Issue に残った番のラベルを外す頼み（GitHub への写し。add: 付けるラベル・remove: 外すラベル）。
  * 番のラベルの写しの 1 つとして送る（指揮が写しの番号を付け、書く前に今の番に合うかを確かめる）。
  */
 export type Relabel = { issue: number; add: StatusLabel[]; remove: StatusLabel[] };
 
 /**
- * 開いている Issue に残った旧ラベル（refine:auto・status:blocked-question・status:needs-human）を、新しいラベルに写す頼みを決める。
- * 旧ラベルは外し、今の番に合うときだけ新しいラベルを付ける（合わない旧ラベルは、前の番の残りなので外すだけ）:
- * - status:blocked-question → needs:answer、status:needs-human → needs:help（人の番のときだけ）
- * - refine:auto → refine（整えの待ち・まだ取られていない整えの回・まだ一度も着手していない人の番のときだけ。整えに着手した後の
- *   refine:auto は、前の決まりで指揮が外さなかった残りなので外すだけ。付け直すと、整えのやり直しと読まれる）
- * 新しいラベルがもう付いていれば、付けない。旧ラベルの無い Issue は返さない（番号の小さい順）。
- */
-export function relabels(states: readonly IssueState[], issues: readonly IssueView[]): Relabel[] {
-  const byIssue = new Map(states.map((s) => [s.issue, s]));
-  return issues
-    .toSorted((a, b) => a.issue - b.issue)
-    .flatMap((view): Relabel[] => {
-      const remove = view.labels.filter((l): l is StatusLabel => l in OLD_LABELS);
-      if (remove.length === 0) return [];
-      const state = byIssue.get(view.issue) ?? initialState(view.issue);
-      const refining =
-        state.work === "refine" &&
-        (state.turn === "waiting" || (state.turn === "ai" && !state.claimed));
-      const fits = (label: StatusLabel): boolean => {
-        if (label === LABELS.refine) return refining || neverStarted(state);
-        return state.turn === "human";
-      };
-      const add = [...new Set(remove.map((l) => OLD_LABELS[l] as StatusLabel))].filter(
-        (l) => fits(l) && !view.labels.includes(l),
-      );
-      return [{ issue: view.issue, add, remove }];
-    });
-}
-
-/**
- * 閉じた Issue に残った番のラベルを探すときに読むラベル（Issue #97。rules.ts の STATUS_LABELS と同じ。旧ラベルと refine も含む）。
+ * 閉じた Issue に残った番のラベルを探すときに読むラベル（Issue #97。rules.ts の STATUS_LABELS と同じ。refine も含む）。
  * GitHub の一覧の labels はすべてを持つ Issue に絞る（どれかでなく）ので、ラベルごとに 1 回読む
  */
 export const DONE_LABELS: readonly StatusLabel[] = STATUS_LABELS;
@@ -400,7 +363,7 @@ export function parseClosedIssues(json: unknown): IssueView[] {
 }
 
 /**
- * 閉じた Issue に残った番のラベル（status:ready・status:in-progress・needs:answer・needs:help・refine と旧ラベル）を外す頼みを決める
+ * 閉じた Issue に残った番のラベル（status:ready・status:in-progress・needs:answer・needs:help・refine）を外す頼みを決める
  * （Issue #97。終わったときの写しを落とした・あきらめた Issue や、決まりより前に終わった Issue の残りを片付ける）。
  * 付けるものは無い。implement:auto・implement:interactive は残す。
  * 指揮が終わりの番（done）と知っている Issue と、指揮の知らない Issue だけを返す。指揮がまだ終わりと知らない Issue は、

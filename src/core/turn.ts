@@ -354,7 +354,7 @@ function onResume(state: IssueState, event: EventOf<"resume">): Step {
 
 /**
  * マージされた・Issue が閉じた: 終わりの番にし、番のラベル（status:ready・status:in-progress・needs:answer・needs:help・
- * refine と旧ラベル）を外す写しを出す（Issue #97。終わった Issue に、人の番などのラベルを残さない）
+ * refine）を外す写しを出す（Issue #97。終わった Issue に、人の番などのラベルを残さない）
  */
 function onFinished(state: IssueState): Step {
   return moved(

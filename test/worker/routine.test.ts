@@ -156,7 +156,7 @@ describe("POST /done", () => {
     ]);
   });
 
-  it("確認事項で止まった: 人の番にして status:blocked-question を写す（影なので記録だけ）", async () => {
+  it("確認事項で止まった: 人の番にして needs:answer を写す（影なので記録だけ）", async () => {
     await seed(4102);
     const token = await claimToken(4102, 1);
     expect((await done(4102, 1, "blocked", token)).status).toBe(200);

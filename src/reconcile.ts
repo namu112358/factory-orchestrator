@@ -15,7 +15,6 @@ import {
   reconcileDeliveryId,
   reconcileEventTime,
   reconcileWindow,
-  relabels,
 } from "./core/reconcile.ts";
 import { DEFAULT_NAMING, type Naming } from "./core/naming.ts";
 import { issueMetas, type IssueMeta } from "./core/slack.ts";
@@ -88,8 +87,6 @@ export type ReconcileResult = {
   issues: number | null;
   prs: number | null;
   findings: Finding[];
-  /** 旧ラベルを新しいラベルに写す写しを送った Issue（Issue #66。指揮のいちばん新しい写しを書き終えていない Issue は、次の回に） */
-  relabeled?: number[];
   /** 閉じた Issue に残った番のラベルを外す写しを送った Issue（Issue #97） */
   doneRelabeled?: number[];
   /** 開いている Issue の題・担当者・作った人（毎時の人の番のまとめが使う。Issue #71。GitHub を読めた回だけ） */
@@ -220,9 +217,8 @@ async function readClosedLeftovers(reader: GithubReader): Promise<IssueView[]> {
  * 指揮の番と突き合わせ（判定は core/reconcile.ts）、直すものは指揮に出来事として渡し、食い違いを D1 に書く。
  * - 秘密の値（GITHUB_READ_TOKEN）かリポジトリの名前（GITHUB_REPOSITORY）が無ければ、GitHub を読まずに飛ばす。
  * - GitHub の API が失敗した・上限に当たったら、その回を諦める（指揮には何も渡さない）。
- * - 開いている Issue に残った旧ラベル（refine:auto・status:blocked-question・status:needs-human）は、新しいラベルに写す
- *   （core/reconcile.ts の relabels。写しは指揮が番号を付けて、GitHub への写しのキューに送る）。
  * - 閉じた Issue に残った番のラベルは外す（core/reconcile.ts の doneRelabels。Issue #97。開いている Issue のラベルには触らない）。
+ *   写しは指揮が番号を付けて、GitHub への写しのキューに送る。
  * - 指揮の状態は GitHub を読んだ後に読む。読んでいる間に指揮が受けた出来事のほうが新しいので、
  *   直す出来事の時刻（reconcileEventTime）を GitHub を読み始めた時刻より前にして、指揮が古い出来事として捨てる。
  */
@@ -267,7 +263,7 @@ export async function runReconcile(
   }
 
   if (plan) {
-    // plan: 今の決まりの突き合わせ（番を直す出来事・旧ラベル・閉じた Issue のラベル）はせず、見直しに積む（Issue #136）。
+    // plan: 今の決まりの突き合わせ（番を直す出来事・閉じた Issue のラベル）はせず、見直しに積む（Issue #136）。
     // 落ちた Webhook は、ここで拾う。開いている Issue の題・担当者は、毎時のまとめのために返す
     await director.planSweep(sweepIssues(view.issues));
     return {
@@ -277,7 +273,6 @@ export async function runReconcile(
       issues: view.issues.length,
       prs: view.prs.length,
       findings: [],
-      relabeled: [],
       doneRelabeled: [],
       issueMeta,
       shadowIssues: [],
@@ -317,13 +312,9 @@ export async function runReconcile(
       console.error("突き合わせの出来事を指揮へ渡せませんでした", deliveryId, error);
     }
   }
-  // 開いている Issue に残った旧ラベルを、新しいラベルに写す（係は新しいラベルだけを書く。Issue #66）
-  const relabelRequests = relabels(states, view.issues);
-  const relabeled = relabelRequests.length > 0 ? await director.relabel(relabelRequests) : [];
   // 閉じた Issue に残った番のラベルを外す（Issue #97）
   const doneRequests = doneRelabels(states, closedLeftovers);
-  const doneRelabeled =
-    doneRequests.length > 0 ? await director.relabel(doneRequests, "done-labels") : [];
+  const doneRelabeled = doneRequests.length > 0 ? await director.relabel(doneRequests) : [];
   // 今の姿を読んで決める形の影（Issue #133）で見直す Issue（影は、この回の記録を D1 に書いた後に流す。runReconcileShadow）
   const shadowIssues = planShadowOn(env)
     ? shadowBatch(
@@ -342,7 +333,6 @@ export async function runReconcile(
     issues: view.issues.length,
     prs: view.prs.length,
     findings,
-    relabeled,
     doneRelabeled,
     issueMeta,
     shadowIssues,

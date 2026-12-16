@@ -139,7 +139,7 @@ describe("着手の合図: status:ready と implement:auto がそろうこと", 
       [6621, "implement:interactive"],
       [6622, "needs:answer"],
       [6623, "needs:help"],
-      [6624, "status:needs-human"],
+      [6624, "needs:help"],
     ] as const) {
       f.github.addLabel(issue, held);
       await human(f, issue, "implement:auto");
@@ -331,78 +331,5 @@ describe("人の番の出口: 人が needs:* を外すと、前の仕事の待�
     await human(f, 6656, "needs:help", "unlabeled");
     const last = firedJobs(f, 6656).at(-1);
     expect(last?.job).toBe("fix");
-  });
-});
-
-describe("旧ラベル（refine:auto・status:blocked-question・status:needs-human）", () => {
-  it("旧ラベルの付いた Issue が、新しいラベルと同じに動く", async () => {
-    const f = await Factory.create("live");
-    // refine:auto で整えの待ちへ
-    await human(f, 6661, "refine:auto");
-    await f.pump();
-    const won = await f.claim(6661, 1);
-    expect(won).toMatchObject({ claimed: true, job: "refine" });
-    await f.pump();
-    expect(f.github.labelsOf(6661), "回を取ったら、旧ラベルも外す").toEqual(["status:in-progress"]);
-
-    // 人が status:blocked-question を付けると止まり、外すと前の仕事（整え）の待ちに戻る
-    await human(f, 6661, "status:blocked-question");
-    expect(await f.stateOf(6661)).toMatchObject({ turn: "human", work: "refine" });
-    await human(f, 6661, "status:blocked-question", "unlabeled");
-    expect(await f.stateOf(6661)).toMatchObject({ turn: "ai", run: 2, work: "refine" });
-
-    // status:needs-human が残る間は、合図がそろっても起動しない
-    f.github.addLabel(6662, "status:needs-human");
-    await human(f, 6662, "implement:auto");
-    await human(f, 6662, "status:ready");
-    expect((await f.stateOf(6662))?.turn ?? "human").toBe("human");
-    await human(f, 6662, "status:needs-human", "unlabeled");
-    expect(await f.stateOf(6662)).toMatchObject({ turn: "ai", run: 1, work: "implement" });
-  });
-
-  it("突き合わせが、開いている Issue の旧ラベルを新しいラベルに写す（番に合わない旧ラベルは外すだけ）", async () => {
-    const f = await Factory.create("live");
-    // 6671: 前の決まりで確認事項で止まった Issue（指揮は人の番）
-    const token = await implementing(f, 6671);
-    expect(await f.done(6671, 1, "blocked", token)).toBe(200);
-    await f.pump();
-    f.github.removeLabel(6671, "needs:answer");
-    f.github.addLabel(6671, "status:blocked-question");
-    // 6672: 整えの回を取った後に残った refine:auto（前の決まりでは、指揮が外さなかった）
-    await refining(f, 6672);
-    f.github.addLabel(6672, "refine:auto");
-
-    await f.advance(MIN);
-    const result = await f.cron();
-    expect(result.relabeled).toEqual([6671, 6672]);
-    expect(
-      result.findings.filter((x) => x.kind === "fix"),
-      "番は動かさない",
-    ).toEqual([]);
-    await f.pump();
-    expect(f.github.labelsOf(6671)).toEqual(["implement:auto", "needs:answer"]);
-    expect(f.github.labelsOf(6672)).toEqual(["status:in-progress"]);
-    expect(await f.stateOf(6671)).toMatchObject({ turn: "human" });
-    expect(await f.stateOf(6672)).toMatchObject({ turn: "ai", claimed: true });
-
-    // 6673: 指揮の知らない Issue に、人が旧ラベルを直に付けた（まだ番を持たない人の番として写す）
-    f.github.addLabel(6673, "status:needs-human");
-
-    // 6674: まだ着手していない Issue の refine:auto と needs:answer（整えの待ちに入れられないので、refine:auto は外さずに残す）
-    f.github.addLabel(6674, "refine:auto");
-    f.github.addLabel(6674, "needs:answer");
-
-    await f.advance(MIN);
-    expect((await f.cron()).relabeled, "6674 は書くものが無いので送らない").toEqual([6673]);
-    await f.pump();
-    expect(f.github.labelsOf(6673)).toEqual(["needs:help"]);
-    expect(f.github.labelsOf(6674), "人が付けた整えの合図を消さない").toEqual([
-      "needs:answer",
-      "refine:auto",
-    ]);
-
-    // 写した後は、もう頼まない
-    await f.advance(MIN);
-    expect((await f.cron()).relabeled).toEqual([]);
   });
 });

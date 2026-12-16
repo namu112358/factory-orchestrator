@@ -60,7 +60,7 @@
 
 ### 毎時の突き合わせ
 
-`plan` のときは、今の決まりの突き合わせ（番を直す出来事・旧ラベルの写し・閉じた Issue のラベル）はしません。次の Issue を急がない見直しに積みます（`src/reconcile.ts` の `sweepIssues` と、指揮の `planSweep`）。
+`plan` のときは、今の決まりの突き合わせ（番を直す出来事・閉じた Issue のラベル）はしません。次の Issue を急がない見直しに積みます（`src/reconcile.ts` の `sweepIssues` と、指揮の `planSweep`）。
 
 - 台帳に終わっていない回・解いていない人待ちがある Issue
 - 前の見直しで、終わり・人が進めている以外だった Issue（レビュー待ち・Approve 待ちなど。マージ・閉じたの Webhook が落ちても拾う）

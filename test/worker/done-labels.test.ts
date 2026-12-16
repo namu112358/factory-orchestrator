@@ -174,9 +174,8 @@ describe("終わった Issue から、状態のラベルを外す（#97）", () 
     await human(f, 9711, "status:ready");
     await human(f, 9711, "needs:help");
     f.github.close(9711);
-    // 9712: 指揮の知らない、前に閉じた Issue に残ったラベル（旧ラベルも）
+    // 9712: 指揮の知らない、前に閉じた Issue に残ったラベル
     f.github.addLabel(9712, "needs:help");
-    f.github.addLabel(9712, "status:needs-human");
     f.github.addLabel(9712, "implement:auto");
     f.github.close(9712);
     // 9713: 開いている Issue の needs:help（人の番。触らない）

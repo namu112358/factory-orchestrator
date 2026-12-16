@@ -17,7 +17,6 @@ export type Job = Work | "rereview";
 
 /**
  * 指揮が GitHub に写す・外すラベル（Issue #66 の組。core/labels.ts）。
- * 旧ラベル（refine:auto・status:blocked-question・status:needs-human）は、外すときと、突き合わせで新しいラベルに写すときだけ使う（付けない）
  */
 export type StatusLabel =
   | "refine"
@@ -26,10 +25,7 @@ export type StatusLabel =
   | "implement:auto"
   | "implement:interactive"
   | "needs:answer"
-  | "needs:help"
-  | "refine:auto"
-  | "status:blocked-question"
-  | "status:needs-human";
+  | "needs:help";
 
 /**
  * Issue ごとの状態。保存しやすいよう、素の値だけで持つ。時刻は UNIX 時刻のミリ秒。

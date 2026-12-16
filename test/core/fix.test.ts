@@ -1,6 +1,6 @@
 /**
  * 直す仕事（Issue #51）: 外の番で Pullfrog の合否か CI が失敗 → 直し（fix）の回 → fixed → 外の番 → 通ったらマージ待ち → merged で終わり。
- * あわせて、#53 のレビューの宿題（指揮が写した status:* の出来事・refine:auto の付け直し）を確かめる。
+ * あわせて、#53 のレビューの宿題（指揮が写した status:* の出来事・refine の付け直し）を確かめる。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -47,15 +47,7 @@ const needsHuman = {
   type: "label",
   issue: 7,
   add: ["needs:help"],
-  remove: [
-    "status:ready",
-    "status:in-progress",
-    "needs:answer",
-    "refine",
-    "refine:auto",
-    "status:blocked-question",
-    "status:needs-human",
-  ],
+  remove: ["status:ready", "status:in-progress", "needs:answer", "refine"],
 };
 
 /** 直しの回を 1 回まわす（失敗 → 回を取る → fixed）。外の番に戻った状態を返す */
@@ -214,7 +206,7 @@ describe("直しの回", () => {
 });
 
 describe("直しの回数の上限", () => {
-  it(`直しが ${MAX_FIXES} 回続いた後に、また通らなかった: 人の番にし、status:needs-human を写す`, () => {
+  it(`直しが ${MAX_FIXES} 回続いた後に、また通らなかった: 人の番にし、needs:help を写す`, () => {
     let s = outside();
     for (let i = 0; i < MAX_FIXES; i++) {
       s = fixOnce(s, failures[i % failures.length], T + i * 60 * MIN);
@@ -584,13 +576,13 @@ describe("送り手（sender）では、出来事を捨てない（#70。#53 の
       labels: ["status:ready", "implement:auto"],
     });
     assert.deepEqual(
-      labelChange("issues", labeled("status:needs-human", "someone", "unlabeled")),
+      labelChange("issues", labeled("needs:help", "someone", "unlabeled")),
       {
-        label: "status:needs-human",
+        label: "needs:help",
         action: "unlabeled",
-        labels: ["status:needs-human", "implement:auto"],
+        labels: ["needs:help", "implement:auto"],
       },
-      "旧ラベルも名前のまま",
+      "名前のまま",
     );
     assert.equal(labelChange("issues", labeled("status:ready", "someone", "closed")), null);
     assert.equal(labelChange("pull_request", labeled("status:ready", "someone")), null);
@@ -598,7 +590,7 @@ describe("送り手（sender）では、出来事を捨てない（#70。#53 の
   });
 });
 
-describe("毎時の突き合わせ: 整えが止まった後の refine:auto の付け直し（#53 の宿題 2）", () => {
+describe("毎時の突き合わせ: 整えが止まった後の refine の付け直し（#53 の宿題 2）", () => {
   const at = T + 60 * MIN;
   const blockedRefine = state({ turn: "human", run: 1, work: "refine" });
   const view = (labels: string[], prs: GithubView["prs"] = []): GithubView => ({
@@ -608,7 +600,7 @@ describe("毎時の突き合わせ: 整えが止まった後の refine:auto の�
   });
   const settled = new Map([[7, at - MIN]]);
 
-  it("止めたときの写し（status:blocked-question）を人が外し、refine:auto が残っている → refine-again で整えの待ちへ", () => {
+  it("止めたときの写し（needs:answer）を人が外し、refine が残っている → refine-again で整えの待ちへ", () => {
     const [finding] = reconcile([blockedRefine], view([REFINE_LABEL]), at, settled);
     assert.equal(finding.kind, "fix");
     assert.equal(finding.reason, "refine-again");
@@ -624,7 +616,7 @@ describe("毎時の突き合わせ: 整えが止まった後の refine:auto の�
     }
   });
 
-  it("status:blocked-question・status:needs-human が残る・status:ready がある・開いた PR がある間は、直さない", () => {
+  it("needs:answer・needs:help が残る・status:ready がある・開いた PR がある間は、直さない", () => {
     const pr = {
       pr: 30,
       issue: 7,
@@ -654,7 +646,7 @@ describe("毎時の突き合わせ: 整えが止まった後の refine:auto の�
     assert.equal(ready.reason, "ready-again", "着手の合図がそろえば、今までどおり実装へ");
   });
 
-  it("前の仕事が実装（整え終えた後）なら、refine:auto が残っていても整えに戻さない", () => {
+  it("前の仕事が実装（整え終えた後）なら、refine が残っていても整えに戻さない", () => {
     const implementStopped = state({ turn: "human", run: 2, work: "implement" });
     assert.deepEqual(reconcile([implementStopped], view([REFINE_LABEL]), at, settled), []);
   });

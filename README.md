@@ -98,7 +98,7 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 - 食い違い（Issue・前の番・後の番・理由）は D1 の `reconcile_fixes` に書きます。食い違いの無い Issue には書きません。1 回ごとの記録（状態・API を呼んだ回数・直した数・渡し直しの数）は `reconcile_runs` に書きます。
 - GitHub の API が失敗した・上限に当たった（429、または 403 で `x-ratelimit-remaining` が 0）ときは、その回を諦め、指揮には何も渡しません（`reconcile_runs` の `status` が `failed`・`rate-limited`）。
 - `GITHUB_READ_TOKEN` か `GITHUB_REPOSITORY` が無いときは、GitHub を読まずに飛ばし、`status` を `skipped` にして残します。
-- 閉じた Issue に残った番のラベル（`refine`・`status:ready`・`status:in-progress`・`needs:answer`・`needs:help` と旧ラベル）は外します（Issue #97。`src/core/reconcile.ts` の `doneRelabels`。指揮が `done` と知っている Issue と、指揮の知らない Issue だけ。`implement:*` は残す。開いている Issue のラベルには触らない）。閉じた Issue を読めないときは、片付けだけを次の回に回します（突き合わせの回は諦めない）。
+- 閉じた Issue に残った番のラベル（`refine`・`status:ready`・`status:in-progress`・`needs:answer`・`needs:help`）は外します（Issue #97。`src/core/reconcile.ts` の `doneRelabels`。指揮が `done` と知っている Issue と、指揮の知らない Issue だけ。`implement:*` は残す。開いている Issue のラベルには触らない）。閉じた Issue を読めないときは、片付けだけを次の回に回します（突き合わせの回は諦めない）。
 
 | 指揮の番                                   | GitHub の姿                                                                                               | 扱い     | 渡す出来事                        |
 | ------------------------------------------ | --------------------------------------------------------------------------------------------------------- | -------- | --------------------------------- |
@@ -117,7 +117,7 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 | 外                                         | 開いた PR が無い／CI のチェックが失敗した                                                                 | 記録だけ | —                                 |
 | 終わり                                     | Issue が開いている                                                                                        | 記録だけ | —                                 |
 
-ラベルは Issue #66 の組で読みます（[docs/labels.md](docs/labels.md)。旧ラベル `refine:auto`・`status:blocked-question`・`status:needs-human` は新しいラベルとして読む）。着手の合図は、`status:ready` と `implement:auto` がそろい、`implement:interactive`・`needs:answer`・`needs:help` が無いことです。開いている Issue に残った旧ラベルは、突き合わせの後に新しいラベルに写します（番に合わないものは外すだけ。指揮のいちばん新しい写しを書き終えていない Issue は次の回に）。人が `needs:*` を外したこと（人の番の出口）は、ラベルの今の姿だけからは見分けられないので、突き合わせでは直しません（Webhook だけで動く）。
+ラベルは Issue #66 の組で読みます（[docs/labels.md](docs/labels.md)。名前をそのまま読み、前の名前のラベルは読み替えない）。着手の合図は、`status:ready` と `implement:auto` がそろい、`implement:interactive`・`needs:answer`・`needs:help` が無いことです。人が `needs:*` を外したこと（人の番の出口）は、ラベルの今の姿だけからは見分けられないので、突き合わせでは直しません（Webhook だけで動く）。
 
 着手したことのある Issue の `status:ready` は、指揮の写し（どれも `status:ready` を外す）を書き終えた後に残っていれば、人が付け直したものです。そうでないもの（影の間はラベルを写さない・写しをまだ書けていない）は、前から残っているものと見分けられないので、記録だけにします。
 
@@ -170,7 +170,7 @@ AI の番・外の番は、GitHub の姿だけを根拠に巻き戻しません�
 
 `"live"` のときの「ラベルを写す」は、写しのキュー（`routines-metrics-github-sync`）に `{ "issue": 7, "add": [...], "remove": [...], "seq": 3 }` を入れます。受け手（`handleGithubSyncBatch`）は、GitHub の REST API で外してから付けます（`DELETE /repos/{owner}/{repo}/issues/{n}/labels/{name}` → `POST /repos/{owner}/{repo}/issues/{n}/labels`）。
 
-- 写しは、いつも「この Issue の番のラベルはこれ 1 つ」という形です（付ける 1 つのほかの `refine`・`status:ready`・`status:in-progress`・`needs:answer`・`needs:help` と旧ラベルを、すべて外す。`src/core/step.ts` の `statusAction`。整え終えたときだけ `implement:auto`・`implement:interactive` も一緒に付ける。`implement:*` は外さない）。だから、いちばん新しい写しだけを書けば足ります。付けるのが先、外すのが後です（Issue #66。外した瞬間に人の番のラベルが無くなると、こだまを見分ける前の出来事が、人が外したと読まれるため）。外すのは、付けた後の答え（POST が返すラベルの一覧）でまだ付いているものだけです。付けるものが無い写し（下の終わった Issue の写し）は、先に `GET /repos/{owner}/{repo}/issues/{n}/labels` で付いているラベルを読み、まだ付いているものだけを外します。
+- 写しは、いつも「この Issue の番のラベルはこれ 1 つ」という形です（付ける 1 つのほかの `refine`・`status:ready`・`status:in-progress`・`needs:answer`・`needs:help` を、すべて外す。`src/core/step.ts` の `statusAction`。整え終えたときだけ `implement:auto`・`implement:interactive` も一緒に付ける。`implement:*` は外さない）。だから、いちばん新しい写しだけを書けば足ります。付けるのが先、外すのが後です（Issue #66。外した瞬間に人の番のラベルが無くなると、こだまを見分ける前の出来事が、人が外したと読まれるため）。外すのは、付けた後の答え（POST が返すラベルの一覧）でまだ付いているものだけです。付けるものが無い写し（下の終わった Issue の写し）は、先に `GET /repos/{owner}/{repo}/issues/{n}/labels` で付いているラベルを読み、まだ付いているものだけを外します。
 - 番が `done` に移るとき（PR のマージ・Issue を閉じた）は、番のラベルをすべて外す写しを出します（Issue #97。付けるものは無い。`src/core/step.ts` の `doneLabelsAction`）。`implement:auto`・`implement:interactive` は、どう作ったかの記録として残します。そのこだまは今までどおり中身で見分けて受け流し、`done` の Issue はどの出来事でも番を動かしません。
 - `seq` は、指揮が Issue ごとに付ける写しの番号です。受け手は書く前に指揮に聞き（`beginLabel`）、もっと新しい写しがある・もう書いた写し・今の番に合わない写し（例: 人の番の写しが遅れている間に、人が付け直して AI の番になった）は捨てます（`src/core/run.ts` の `labelFits`）。同じ Issue の別の写しを書いている間（3 分）は、後で受け直します。書き終えたら（書けなくても）指揮に知らせます（`endLabel`）。5xx で遅れた古い写しが、新しい写しの後に GitHub を上書きすることはありません。
 

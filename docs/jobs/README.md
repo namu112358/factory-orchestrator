@@ -17,7 +17,7 @@
 
 ## 整える仕事の流れ（Issue #50）
 
-1. 人が、ラベル `refine` を付けて Issue を作る（後から付けてもよい。旧ラベル `refine:auto` も同じに読む）。
+1. 人が、ラベル `refine` を付けて Issue を作る（後から付けてもよい）。
 2. 指揮は、その Issue を待ちの番にし、次の仕事を `refine` にする。枠は、実装と同じ人ごとの 3 つを分け合う（待ち始めた順に通す。[../routines.md](../routines.md)）。
 3. 関門を通ると、指揮が Routine を起動する。`/claim` の答えの `job` は `refine`。
 4. Routine は Issue の本文を整える（[refine.md](refine.md)）。回を取ると、指揮は `refine` を外す（`status:in-progress` だけにする）。決められない点が残れば、質問をコメントして `blocked` で終える。指揮は人の番にし、`needs:answer` を写す。人が答えて `needs:answer` を外すと、整えの待ちに戻す（指揮が `refine` を付け直す）。

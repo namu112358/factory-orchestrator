@@ -244,7 +244,7 @@ describe("指摘 → 直し → 通過 → Ready → マージ", () => {
     ).toEqual([{ type: "ready", shadow: 1 }]);
   });
 
-  it(`CI の失敗で直しを ${MAX_FIXES} 回した後にまた失敗したら、人の番にして status:needs-human を写す`, async () => {
+  it(`CI の失敗で直しを ${MAX_FIXES} 回した後にまた失敗したら、人の番にして needs:help を写す`, async () => {
     const f = await Factory.create("live");
     await opened(f, 6002);
     for (let i = 0; i < MAX_FIXES; i++) {

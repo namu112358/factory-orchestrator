@@ -1,7 +1,7 @@
 /**
  * ラベルを本番の組にそろえる（Issue #66）の決まり。
  * 着手の合図（status:ready と implement:auto）・人の番のラベル（needs:answer・needs:help）・implement:interactive・
- * 人の番からの戻し方（resume）・整える仕事の終わり方・旧ラベルの読み替えと写し、を確かめる。
+ * 人の番からの戻し方（resume）・整える仕事の終わり方・前の名前のラベルを読み替えないこと、を確かめる。
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -11,13 +11,13 @@ import { expire } from "../../src/core/deadline.ts";
 import { isLabelSync, labelNames } from "../../src/core/dispatch.ts";
 import { toTurnEvent } from "../../src/core/github.ts";
 import {
+  isHumanLabel,
+  isSignalLabel,
   LABELS,
   labelFlags,
-  normalizeLabel,
-  OLD_LABELS,
   startSignal,
 } from "../../src/core/labels.ts";
-import { reconcile, relabels } from "../../src/core/reconcile.ts";
+import { reconcile } from "../../src/core/reconcile.ts";
 import {
   MAX_FIXES,
   OUTSIDE_DEADLINE_MS,
@@ -69,36 +69,29 @@ describe("ラベルの読み方（core/labels.ts）", () => {
     }
   });
 
-  it("旧ラベルは、新しいラベルとして読む", () => {
-    assert.equal(normalizeLabel("refine:auto"), "refine");
-    assert.equal(normalizeLabel("status:blocked-question"), "needs:answer");
-    assert.equal(normalizeLabel("status:needs-human"), "needs:help");
-    assert.equal(normalizeLabel("status:ready"), "status:ready");
-    assert.deepEqual(labelFlags(["refine:auto", "status:blocked-question", "status:needs-human"]), {
-      refine: true,
+  it("前の名前のラベル（refine:auto・status:blocked-question・status:needs-human）は、今の名前として読まない", () => {
+    const old = ["refine:auto", "status:blocked-question", "status:needs-human"];
+    assert.deepEqual(labelFlags(old), {
+      refine: false,
       ready: false,
       auto: false,
       interactive: false,
-      answer: true,
-      help: true,
+      answer: false,
+      help: false,
     });
+    for (const name of old) {
+      assert.equal(isHumanLabel(name), false, name);
+      assert.equal(isSignalLabel(name), false, name);
+    }
   });
 
-  it("番のラベルの写しは、付ける 1 つのほかの番のラベルと旧ラベルを外す。implement:* は外さない", () => {
+  it("番のラベルの写しは、付ける 1 つのほかの番のラベルを外す。implement:* は外さない", () => {
     const action = statusAction(7, "needs:help");
     assert.deepEqual(action, {
       type: "label",
       issue: 7,
       add: ["needs:help"],
-      remove: [
-        "status:ready",
-        "status:in-progress",
-        "needs:answer",
-        "refine",
-        "refine:auto",
-        "status:blocked-question",
-        "status:needs-human",
-      ],
+      remove: ["status:ready", "status:in-progress", "needs:answer", "refine"],
     });
     assert.ok(STATUS_LABELS.every((l) => !l.startsWith("implement:")));
     assert.ok(
@@ -130,11 +123,30 @@ describe("GitHub の出来事 → 番の出来事（ラベル）", () => {
     );
   });
 
-  it("needs:answer を付けた → blocked、needs:help を付けた → hold（旧ラベルも）", () => {
+  it("needs:answer を付けた → blocked、needs:help を付けた → hold", () => {
     assert.equal(labelEvent("labeled", "needs:answer", ["needs:answer"])?.type, "blocked");
-    assert.equal(labelEvent("labeled", "status:blocked-question", [])?.type, "blocked");
     assert.equal(labelEvent("labeled", "needs:help", ["needs:help"])?.type, "hold");
-    assert.equal(labelEvent("labeled", "status:needs-human", [])?.type, "hold");
+  });
+
+  it("前の名前のラベルを付けた・外した → 番を動かさない（読み替えない。ほかのラベルと同じ touch だけ）", () => {
+    const states = [
+      state(),
+      state({ turn: "waiting", run: 1, work: "implement", waitingSince: T - MIN }),
+      state({ turn: "waiting", run: 0, work: "refine", waitingSince: T - MIN }),
+      state({ turn: "human", run: 1, work: "implement" }),
+    ];
+    for (const name of ["refine:auto", "status:blocked-question", "status:needs-human"]) {
+      for (const action of ["labeled", "unlabeled"] as const) {
+        const labels = action === "labeled" ? [name, "implement:auto"] : ["implement:auto"];
+        const event = labelEvent(action, name, labels);
+        assert.deepEqual(event, { type: "touch", at: T }, `${action}:${name}`);
+        for (const s of states) {
+          const r = decide(s, event as TurnEvent);
+          assert.deepEqual(r.state, s, `${action}:${name}:${s.turn}`);
+          assert.deepEqual(r.actions, [], `${action}:${name}:${s.turn}`);
+        }
+      }
+    }
   });
 
   it("needs:* を外して、もう残っていない → resume（refine があれば refine）。残っていれば直さない", () => {
@@ -145,23 +157,20 @@ describe("GitHub の出来事 → 番の出来事（ラベル）", () => {
       at: T,
     });
     assert.deepEqual(
-      labelEvent("unlabeled", "status:needs-human", ["implement:auto", "implement:interactive"]),
+      labelEvent("unlabeled", "needs:help", ["implement:auto", "implement:interactive"]),
       { type: "resume", auto: false, ready: false, at: T },
     );
     assert.equal(labelEvent("unlabeled", "needs:help", ["refine"])?.type, "refine");
     assert.equal(labelEvent("unlabeled", "needs:answer", ["needs:help"]), null);
-    assert.equal(labelEvent("unlabeled", "needs:answer", ["status:needs-human"]), null);
   });
 
-  it("refine は、人の番のラベルが残っていれば直さない。旧ラベルと両方あれば、片方を外しても unrefine にしない", () => {
+  it("refine は、人の番のラベルが残っていれば直さない", () => {
     assert.equal(labelEvent("labeled", "refine", ["refine"])?.type, "refine");
-    assert.equal(labelEvent("labeled", "refine:auto", ["refine:auto"])?.type, "refine");
     assert.equal(labelEvent("labeled", "refine", ["refine", "needs:answer"]), null);
-    assert.equal(labelEvent("unlabeled", "refine:auto", ["refine"]), null);
     assert.equal(labelEvent("unlabeled", "refine", [])?.type, "unrefine");
   });
 
-  it("指揮が書くラベル（implement:* と旧ラベルを含む）の出来事は、送り手で捨てない（こだまは指揮が中身で見分ける。#70）", () => {
+  it("指揮が書くラベル（implement:* を含む）の出来事は、送り手で捨てない（こだまは指揮が中身で見分ける。#70）", () => {
     for (const label of WRITTEN_LABELS) {
       for (const action of ["labeled", "unlabeled"] as const) {
         const labels = action === "labeled" ? [label, "implement:auto"] : ["implement:auto"];
@@ -382,7 +391,11 @@ describe("整える仕事の終わり方（/done の refined・refined-interacti
       true,
     );
     assert.equal(labelsFit(humanImplement, ["refine"]), false);
-    assert.equal(labelsFit(humanImplement, []), true, "外すだけの写し（旧ラベルの写し）");
+    assert.equal(
+      labelsFit(humanImplement, []),
+      true,
+      "外すだけの写し（閉じた Issue のラベルを外す写し）",
+    );
   });
 });
 
@@ -393,15 +406,13 @@ describe("毎時の突き合わせ（ラベル）", () => {
   const waiting = (work: IssueState["work"]) =>
     state({ turn: "waiting", run: 1, work, waitingSince: T - MIN });
 
-  it("待ちで needs:help → hold、needs:answer → blocked（旧ラベルも）", () => {
+  it("待ちで needs:help → hold、needs:answer → blocked", () => {
     for (const work of ["refine", "implement"] as const) {
       assert.deepEqual(
         reasons(waiting(work), ["refine", "status:ready", "implement:auto", "needs:help"]),
         [["fix", "hold", "human"]],
       );
-      assert.deepEqual(reasons(waiting(work), ["status:blocked-question"]), [
-        ["fix", "blocked", "human"],
-      ]);
+      assert.deepEqual(reasons(waiting(work), ["needs:answer"]), [["fix", "blocked", "human"]]);
     }
   });
 
@@ -416,13 +427,14 @@ describe("毎時の突き合わせ（ラベル）", () => {
     }
   });
 
-  it("まだ着手していない人の番は、合図がそろったときだけ ready。旧ラベル refine:auto は refine として読む", () => {
+  it("まだ着手していない人の番は、合図がそろったときだけ ready。refine があれば refine。前の名前 refine:auto は読まない", () => {
     assert.deepEqual(reasons(state(), ["status:ready"]), []);
     assert.deepEqual(reasons(state(), ["status:ready", "implement:auto"]), [
       ["fix", "ready", "waiting"],
     ]);
     assert.deepEqual(reasons(state(), ["status:ready", "implement:auto", "needs:help"]), []);
-    assert.deepEqual(reasons(state(), ["refine:auto"]), [["fix", "refine", "waiting"]]);
+    assert.deepEqual(reasons(state(), ["refine"]), [["fix", "refine", "waiting"]]);
+    assert.deepEqual(reasons(state(), ["refine:auto"]), []);
   });
 
   it("整えの待ちで、指揮が写した refine をまだ書いていなければ、refine が無くても記録だけ", () => {
@@ -488,46 +500,6 @@ describe("ラベルの写しの答え（labelNames）", () => {
     assert.equal(labelNames({ message: "x" }), null);
     assert.equal(labelNames([{ id: 1 }]), null);
     assert.equal(labelNames(null), null);
-  });
-});
-
-describe("旧ラベルの写し（突き合わせの relabels）", () => {
-  const issue = (n: number, labels: string[]) => ({ issue: n, labels });
-
-  it("人の番の旧ラベルは新しいラベルに写し、番に合わない旧ラベルは外すだけ", () => {
-    const states = [
-      state({ issue: 1, turn: "human", run: 1 }),
-      state({ issue: 2, turn: "ai", run: 1, claimed: true }),
-      state({ issue: 3, turn: "waiting", run: 0, work: "refine", waitingSince: T }),
-      state({ issue: 4, turn: "ai", run: 1, work: "refine", claimed: true }),
-      state({ issue: 6, turn: "human", run: 1 }),
-    ];
-    const issues = [
-      issue(6, ["status:needs-human", "needs:help"]),
-      issue(1, ["status:blocked-question", "implement:auto"]),
-      issue(2, ["status:needs-human", "status:in-progress"]),
-      issue(3, ["refine:auto"]),
-      issue(4, ["refine:auto", "status:in-progress"]),
-      issue(5, ["refine:auto"]),
-      issue(8, ["status:ready", "implement:auto"]),
-    ];
-    assert.deepEqual(relabels(states, issues), [
-      { issue: 1, add: ["needs:answer"], remove: ["status:blocked-question"] },
-      { issue: 2, add: [], remove: ["status:needs-human"] },
-      { issue: 3, add: ["refine"], remove: ["refine:auto"] },
-      { issue: 4, add: [], remove: ["refine:auto"] },
-      { issue: 5, add: ["refine"], remove: ["refine:auto"] },
-      { issue: 6, add: [], remove: ["status:needs-human"] },
-    ]);
-  });
-
-  it("旧ラベルの一覧は 3 つで、どれも外す写しに入る", () => {
-    assert.deepEqual(Object.keys(OLD_LABELS).sort(), [
-      "refine:auto",
-      "status:blocked-question",
-      "status:needs-human",
-    ]);
-    for (const old of Object.keys(OLD_LABELS)) assert.ok((STATUS_LABELS as string[]).includes(old));
   });
 });
 

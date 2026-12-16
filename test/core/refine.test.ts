@@ -1,6 +1,6 @@
 /**
  * 整える仕事（refine）の決まり（Issue #50）。
- * refine:auto で整えの待ちに入る → 関門 → 整えの回 → refined で実装の待ちへ、と、その途中の場面を確かめる。
+ * refine で整えの待ちに入る → 関門 → 整えの回 → refined で実装の待ちへ、と、その途中の場面を確かめる。
  * 今までの流れ（status:ready から始まる実装）は、ほかのテストのファイルが確かめる。
  */
 import assert from "node:assert/strict";
@@ -62,8 +62,8 @@ describe("台帳の次の仕事", () => {
   });
 });
 
-describe("refine:auto（整えの待ちに入る）", () => {
-  it("人の番に refine:auto: 整えの待ちになり、待ち始めの時刻を覚える。写すものは無い", () => {
+describe("refine（整えの待ちに入る）", () => {
+  it("人の番に refine: 整えの待ちになり、待ち始めの時刻を覚える。写すものは無い", () => {
     const r = decide(initialState(7), { type: "refine", at: T });
     assert.equal(r.accepted, true);
     assert.deepEqual(r.state, {
@@ -97,7 +97,7 @@ describe("refine:auto（整えの待ちに入る）", () => {
     }
   });
 
-  it("同じ refine:auto を 2 回受けても、2 回めは何もしない", () => {
+  it("同じ refine を 2 回受けても、2 回めは何もしない", () => {
     const first = decide(initialState(7), { type: "refine", at: T });
     const second = decide(first.state, { type: "refine", at: T + MIN });
     assert.equal(second.accepted, false);
@@ -212,7 +212,7 @@ describe("/done refined（整え終えた）", () => {
 });
 
 describe("/done blocked・failed（整えの回）", () => {
-  it("blocked: 人の番にし、status:blocked-question を写す（次の仕事は整えのまま）", () => {
+  it("blocked: 人の番にし、needs:answer を写す（次の仕事は整えのまま）", () => {
     const r = finishRun(refining(), 1, "blocked", T);
     assert.equal(r.accepted, true);
     assert.equal(r.state.turn, "human");
@@ -220,7 +220,7 @@ describe("/done blocked・failed（整えの回）", () => {
     assert.deepEqual(r.actions, [statusAction(7, "needs:answer")]);
   });
 
-  it("failed: 人の番にし、status:needs-human を写す", () => {
+  it("failed: 人の番にし、needs:help を写す", () => {
     const r = finishRun(refining(), 1, "failed", T);
     assert.equal(r.state.turn, "human");
     assert.deepEqual(r.actions, [statusAction(7, "needs:help")]);
@@ -262,7 +262,7 @@ describe("期限切れ（整えの回）", () => {
     assert.deepEqual(r.actions, [{ type: "fire", issue: 7, run: 2, job: "refine" }]);
   });
 
-  it("2 回続けば人の番にして status:needs-human を写す（実装と同じ）", () => {
+  it("2 回続けば人の番にして needs:help を写す（実装と同じ）", () => {
     const once = expire(refineStarting(), T + START_DEADLINE_MS).state;
     const r = expire(once, (once.deadline ?? 0) + 1);
     assert.equal(r.state.turn, "human");
@@ -340,14 +340,14 @@ describe("整えの途中で status:ready が付いた（整えを飛ばす）",
     assert.equal(r.state.work, "implement");
   });
 
-  it("status:ready を外しても、整えの待ち・整えの回は動かない（止めるのは refine:auto を外したとき）", () => {
+  it("status:ready を外しても、整えの待ち・整えの回は動かない（止めるのは refine を外したとき）", () => {
     for (const s of [refineWaiting(), refineStarting(), refining()]) {
       assert.equal(decide(s, { type: "unready", at: T }).accepted, false);
     }
   });
 });
 
-describe("refine:auto が外れた", () => {
+describe("refine が外れた", () => {
   it("整えの待ち: 人の番に戻す", () => {
     const r = decide(refineWaiting(), { type: "unrefine", at: T + MIN });
     assert.equal(r.state.turn, "human");
@@ -391,13 +391,13 @@ describe("ラベルの写しが今の番に合うか（status:ready）", () => {
   });
 });
 
-describe("GitHub の出来事の読み方（refine:auto）", () => {
+describe("GitHub の出来事の読み方（refine）", () => {
   const issues = (action: string, o: Record<string, unknown> = {}) => ({
     action,
     issue: { number: 7, labels: [] as { name: string }[], ...o },
   });
 
-  it("refine:auto を付けた → refine、外した → unrefine", () => {
+  it("refine を付けた → refine、外した → unrefine", () => {
     const label = { name: REFINE_LABEL };
     assert.deepEqual(toTurnEvent("issues", { ...issues("labeled"), label }, T), {
       issue: 7,
@@ -409,7 +409,7 @@ describe("GitHub の出来事の読み方（refine:auto）", () => {
     });
   });
 
-  it("refine:auto を付けて Issue を開いた → refine。付けずに開いた → 無し", () => {
+  it("refine を付けて Issue を開いた → refine。付けずに開いた → 無し", () => {
     const opened = issues("opened", { labels: [{ name: "type:feature" }, { name: REFINE_LABEL }] });
     assert.deepEqual(toTurnEvent("issues", opened, T), {
       issue: 7,
@@ -424,7 +424,7 @@ describe("GitHub の出来事の読み方（refine:auto）", () => {
   });
 });
 
-describe("突き合わせ（refine:auto）", () => {
+describe("突き合わせ（refine）", () => {
   const view = (labels: string[]): GithubView => ({
     issues: [{ issue: 7, labels }],
     closed: [],
@@ -433,7 +433,7 @@ describe("突き合わせ（refine:auto）", () => {
   const reasons = (states: IssueState[], labels: string[], ownReady = new Map()) =>
     reconcile(states, view(labels), T, new Map(), ownReady).map((f) => [f.kind, f.reason, f.to]);
 
-  it("まだ着手していない人の番に refine:auto → refine で整えの待ちへ（Webhook を落とした）", () => {
+  it("まだ着手していない人の番に refine → refine で整えの待ちへ（Webhook を落とした）", () => {
     assert.deepEqual(reasons([], [REFINE_LABEL]), [["fix", "refine", "waiting"]]);
     assert.deepEqual(reasons([state()], [REFINE_LABEL]), [["fix", "refine", "waiting"]]);
   });
@@ -446,7 +446,7 @@ describe("突き合わせ（refine:auto）", () => {
     ]);
   });
 
-  it("整えの待ちで refine:auto がある → 食い違い無し。無い → unrefine。status:ready がある → ready", () => {
+  it("整えの待ちで refine がある → 食い違い無し。無い → unrefine。status:ready がある → ready", () => {
     assert.deepEqual(reasons([refineWaiting()], [REFINE_LABEL]), []);
     assert.deepEqual(reasons([refineWaiting()], []), [["fix", "unrefine", "human"]]);
     assert.deepEqual(reasons([refineWaiting()], [REFINE_LABEL, "status:ready", "implement:auto"]), [

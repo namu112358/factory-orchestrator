@@ -37,7 +37,7 @@ export function moved(state: IssueState, next: Partial<IssueState>, actions: Act
 }
 
 /**
- * 番のラベルを、label の 1 つにする（ほかの番のラベルと旧ラベルはすべて外す。rules.ts の STATUS_LABELS）。
+ * 番のラベルを、label の 1 つにする（ほかの番のラベルはすべて外す。rules.ts の STATUS_LABELS）。
  * also は、一緒に付けるラベル（整え終えたときの implement:auto・implement:interactive）。外すものには入れない
  */
 export function statusAction(issue: number, label: StatusLabel, also: StatusLabel[] = []): Action {
@@ -50,7 +50,7 @@ export function statusAction(issue: number, label: StatusLabel, also: StatusLabe
 }
 
 /**
- * 終わった Issue（番が done）から、番のラベルをすべて外す（Issue #97。rules.ts の STATUS_LABELS。旧ラベルと refine も外す）。
+ * 終わった Issue（番が done）から、番のラベルをすべて外す（Issue #97。rules.ts の STATUS_LABELS。refine も外す）。
  * 付けるものは無い。implement:auto・implement:interactive は、どう作ったかの記録として残す（外さない）。
  * 受け手は、付いているラベルを読んでから、まだ付いているものだけを外す
  */

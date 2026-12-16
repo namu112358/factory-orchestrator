@@ -47,15 +47,7 @@ describe("番の移り（表の行ごと）", () => {
         type: "label",
         issue: 7,
         add: ["status:in-progress"],
-        remove: [
-          "status:ready",
-          "needs:answer",
-          "needs:help",
-          "refine",
-          "refine:auto",
-          "status:blocked-question",
-          "status:needs-human",
-        ],
+        remove: ["status:ready", "needs:answer", "needs:help", "refine"],
       },
     ]);
   });
@@ -106,7 +98,7 @@ describe("番の移り（表の行ごと）", () => {
     assert.deepEqual(r.actions, []);
   });
 
-  it("Routine が確認事項で止まった: 人の番にし、status:blocked-question を写す", () => {
+  it("Routine が確認事項で止まった: 人の番にし、needs:answer を写す", () => {
     const r = decide(working(), { type: "blocked", at: T });
     assert.equal(r.state.turn, "human");
     assert.equal(r.state.deadline, null);
@@ -115,15 +107,7 @@ describe("番の移り（表の行ごと）", () => {
         type: "label",
         issue: 7,
         add: ["needs:answer"],
-        remove: [
-          "status:ready",
-          "status:in-progress",
-          "needs:help",
-          "refine",
-          "refine:auto",
-          "status:blocked-question",
-          "status:needs-human",
-        ],
+        remove: ["status:ready", "status:in-progress", "needs:help", "refine"],
       },
     ]);
   });
@@ -362,7 +346,7 @@ describe("PR の出来事で外の番に移るのは、AI の番と外の番か�
       }
     });
 
-    it(`直し待ちに ${type} が届いても、番も期限も変えず、期限が切れたら status:needs-human を写す`, () => {
+    it(`直し待ちに ${type} が届いても、番も期限も変えず、期限が切れたら needs:help を写す`, () => {
       const r = decide(fixWait(), { type, at: T + 10 * MIN });
       assert.equal(r.accepted, false);
       assert.deepEqual(r.state, fixWait());
@@ -372,15 +356,7 @@ describe("PR の出来事で外の番に移るのは、AI の番と外の番か�
           type: "label",
           issue: 7,
           add: ["needs:help"],
-          remove: [
-            "status:ready",
-            "status:in-progress",
-            "needs:answer",
-            "refine",
-            "refine:auto",
-            "status:blocked-question",
-            "status:needs-human",
-          ],
+          remove: ["status:ready", "status:in-progress", "needs:answer", "refine"],
         },
       ]);
     });

@@ -34,15 +34,7 @@ const needsHuman = {
   type: "label",
   issue: 7,
   add: ["needs:help"],
-  remove: [
-    "status:ready",
-    "status:in-progress",
-    "needs:answer",
-    "refine",
-    "refine:auto",
-    "status:blocked-question",
-    "status:needs-human",
-  ],
+  remove: ["status:ready", "status:in-progress", "needs:answer", "refine"],
 };
 
 describe("本文の確かめ", () => {
@@ -75,15 +67,7 @@ describe("回を取る（claimRun）", () => {
         type: "label",
         issue: 7,
         add: ["status:in-progress"],
-        remove: [
-          "status:ready",
-          "needs:answer",
-          "needs:help",
-          "refine",
-          "refine:auto",
-          "status:blocked-question",
-          "status:needs-human",
-        ],
+        remove: ["status:ready", "needs:answer", "needs:help", "refine"],
       },
     ]);
   });
@@ -121,7 +105,7 @@ describe("終わりを受ける（finishRun）", () => {
     assert.equal(finishRun(r.state, 1, "pr-created", T + MIN).accepted, false);
   });
 
-  it("確認事項で止まった: 人の番にして status:blocked-question を写す", () => {
+  it("確認事項で止まった: 人の番にして needs:answer を写す", () => {
     const r = finishRun(working, 1, "blocked", T);
     assert.equal(r.state.turn, "human");
     assert.deepEqual(r.actions, [
@@ -129,20 +113,12 @@ describe("終わりを受ける（finishRun）", () => {
         type: "label",
         issue: 7,
         add: ["needs:answer"],
-        remove: [
-          "status:ready",
-          "status:in-progress",
-          "needs:help",
-          "refine",
-          "refine:auto",
-          "status:blocked-question",
-          "status:needs-human",
-        ],
+        remove: ["status:ready", "status:in-progress", "needs:help", "refine"],
       },
     ]);
   });
 
-  it("失敗した: 人の番にして status:needs-human を写す", () => {
+  it("失敗した: 人の番にして needs:help を写す", () => {
     const r = finishRun(working, 1, "failed", T);
     assert.equal(r.state.turn, "human");
     assert.equal(r.state.deadline, null);
@@ -164,7 +140,7 @@ describe("起動の失敗と遅れ", () => {
     assert.equal(awaitingFire(state({ turn: "outside", run: 1 }), 1, "rereview"), true);
   });
 
-  it("起動できなかった: 待っている回なら人の番にして status:needs-human を写す。待っていなければ何もしない", () => {
+  it("起動できなかった: 待っている回なら人の番にして needs:help を写す。待っていなければ何もしない", () => {
     const r = fireFailed(started(), 1, "implement");
     assert.equal(r.state.turn, "human");
     assert.deepEqual(r.actions, [needsHuman]);

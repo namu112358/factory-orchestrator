@@ -17,7 +17,7 @@ import {
 } from "./core/echo.ts";
 import { admit, openSlots } from "./core/gate.ts";
 import { permissionFresh } from "./core/github.ts";
-import { LABELS, OLD_LABELS } from "./core/labels.ts";
+import { LABELS } from "./core/labels.ts";
 import { checkOrder } from "./core/order.ts";
 import { readsCheck } from "./core/observe.ts";
 import { statusOf } from "./core/label-of.ts";
@@ -72,16 +72,7 @@ import {
 import { sameState } from "./core/step.ts";
 import { decide, initialState } from "./core/turn.ts";
 import type { Relabel } from "./core/reconcile.ts";
-import type {
-  Action,
-  IssueState,
-  Job,
-  StatusLabel,
-  Step,
-  Turn,
-  TurnEvent,
-  Work,
-} from "./core/types.ts";
+import type { Action, IssueState, Job, Step, Turn, TurnEvent, Work } from "./core/types.ts";
 import { sendActions } from "./dispatch.ts";
 import {
   PlanEngine,
@@ -1239,7 +1230,7 @@ export class Director extends DurableObject<Env> {
         return { go: false, reason: "stale" };
       }
       // いちばん新しい写しでも、今の番に合わなければ古い（書く前に人が番を動かした。例: 人の番の写しの後に、人が付け直して AI の番）
-      // 指揮の知らない Issue（旧ラベルの写しだけが作る写し）は、まだ番を持たない人の番として確かめる
+      // 指揮の知らない Issue（閉じた Issue のラベルを外す写しだけが作る写し）は、まだ番を持たない人の番として確かめる
       // plan のときは、写しは今の姿との差分で、番に合うかは見直しで決めた（こだまも使わない。Issue #136）
       const plan = this.engine() === "plan";
       const state = this.load(sync.issue) ?? initialState(sync.issue);
@@ -1395,32 +1386,26 @@ export class Director extends DurableObject<Env> {
   }
 
   /**
-   * 旧ラベルを新しいラベルに写す（毎時の突き合わせが頼む。core/reconcile.ts の relabels）。写しの番号を付けて、GitHub への写しとして送る。
-   * いちばん新しい写しをまだ書き終えていない Issue には送らない（番のラベルの写しを、旧ラベルの写しで追い越して捨てさせないため。次の回に頼み直す）。
+   * 閉じた Issue に残った番のラベルを外す（毎時の突き合わせが頼む。core/reconcile.ts の doneRelabels。Issue #97）。
+   * 写しの番号を付けて、GitHub への写しとして送る（reason: done-labels）。
+   * いちばん新しい写しをまだ書き終えていない Issue には送らない（番のラベルの写しを追い越して捨てさせないため。次の回に頼み直す）。
    * ただし終わりの番（done）の Issue には送る（終わった後の写しは番のラベルを外すものだけなので、追い越しても中身は変わらない。
-   * 終わったときの写しを受け手があきらめた Issue も、毎時の突き合わせで片付ける。Issue #97）。
-   * 閉じた Issue に残った番のラベルを外す頼み（core/reconcile.ts の doneRelabels）も、ここで送る（reason: done-labels）。
+   * 終わったときの写しを受け手があきらめた Issue も、毎時の突き合わせで片付ける）。
    * 番は動かさない。送った Issue の番号を返す。
    */
-  async relabel(
-    requests: readonly Relabel[],
-    reason: "relabel" | "done-labels" = "relabel",
-  ): Promise<number[]> {
+  async relabel(requests: readonly Relabel[]): Promise<number[]> {
     const now = this.now();
-    // plan のときは、旧ラベル・閉じた Issue のラベルも見直しで片付ける（plan の差分が外す。Issue #136）
+    // plan のときは、閉じた Issue のラベルも見直しで片付ける（plan の差分が外す。Issue #136）
     if (this.planning()) return [];
     const sent = this.ctx.storage.transactionSync((): number[] => {
       const shadow = isShadow(this.env.DIRECTOR_MODE);
       return requests.flatMap((r) => {
         const row = this.loadLabel(r.issue);
-        // 付けるラベルは、今の番に合うものだけにする（合わない写しは、書く前に捨てられ、旧ラベルも外れないため）。
-        // 書く前に番が動いて捨てられても、指揮の次の写しが旧ラベルを外す（番のラベルの写しは、旧ラベルも外す）
+        // 付けるラベルは、今の番に合うものだけにする（合わない写しは、書く前に捨てられるため）
         const state = this.load(r.issue) ?? initialState(r.issue);
         if (row && row.written_seq !== row.seq && state.turn !== "done") return [];
         const add = r.add.filter((l) => labelsFit(state, [l]));
-        // 付けられなかった新しいラベルの旧ラベルは、外さずに残す（人が付けた合図を黙って消さない。次の回に写し直す）
-        const dropped = r.add.filter((l) => !add.includes(l));
-        const remove = r.remove.filter((old) => !dropped.includes(OLD_LABELS[old] as StatusLabel));
+        const remove = r.remove;
         if (add.length === 0 && remove.length === 0) return [];
         const action: Action = {
           type: "label",
@@ -1433,7 +1418,7 @@ export class Director extends DurableObject<Env> {
           kind: "action",
           id: crypto.randomUUID(),
           action,
-          reason,
+          reason: "done-labels",
           deliveryId: null,
           at: now,
           shadow,

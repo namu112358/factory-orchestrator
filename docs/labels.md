@@ -27,9 +27,9 @@ PoC のラベルを、本番のリポジトリの新しいラベルの組にそ�
   - 直しの待ち・人の番（前の仕事が `fix`）の間に PR が閉じたら、仕事を `implement` に替える（閉じた PR に直しを起動しない）。閉じた Webhook を落としても、毎時の突き合わせが直す（開いた PR が無く、マージされずに閉じた PR があるとき）。
   - 直しの途中で人の番になった Issue に、人が着手の合図をそろえ直したとき（`needs:*` を外した Webhook を落とした後など）も、実装ではなく直しの待ちにする（2 つめの PR を作らない）。
 - 整える仕事は、終わり方で `refined`（`implement:auto` を勧める）か `refined-interactive`（`implement:interactive` にする）を返す。線の引き方は [jobs/refine.md](jobs/refine.md)。
-- 係が写す「番のラベル」（`refine`・`status:ready`・`status:in-progress`・`needs:answer`・`needs:help`）は、いつも 1 つだけにする（付ける 1 つのほかを外す）。写すときは、付けるのが先、外すのが後（外した瞬間に人の番のラベルが無くなると、人が外したと読まれるため）。外すのは、付けた後の答えでまだ付いているものだけ（外す一覧は旧ラベルを含めて 7 つまであり、1 つずつ呼ぶと書く手の印の期限を超えうるため）。`implement:*` は、係は付けるだけで外さない。
-- **終わった Issue（番が `done`）には、番のラベルを残さない（Issue #97）。** PR のマージ・Issue を閉じたときに、係は `refine`・`status:ready`・`status:in-progress`・`needs:answer`・`needs:help` と旧ラベルのうち、付いているものを外す。`implement:auto`・`implement:interactive` は、どう作ったか（AI に任せたか・人と対話したか）の記録として残す。`refine` は、整えの頼みが終わった後に残すと「整えを待っている」と読まれるので外す。毎時の突き合わせも、閉じた Issue に残った番のラベルを外す（終わったときの写しを落とした Issue と、この決まりより前に終わった Issue の残りも片付く）。終わった Issue に人が後からラベルを付けても、係は起動しない（閉じたままなら、次の突き合わせで外す）。
-- 旧ラベル（`refine:auto`・`status:blocked-question`・`status:needs-human`）は、読むときだけ新しいラベルと同じに扱い、係は新しいラベルだけを書く。開いている Issue に残った旧ラベルは、毎時の突き合わせが新しいラベルに写す（番に合わない旧ラベルは外すだけ）。
+- 係が写す「番のラベル」（`refine`・`status:ready`・`status:in-progress`・`needs:answer`・`needs:help`）は、いつも 1 つだけにする（付ける 1 つのほかを外す）。写すときは、付けるのが先、外すのが後（外した瞬間に人の番のラベルが無くなると、人が外したと読まれるため）。外すのは、付けた後の答えでまだ付いているものだけ（外す一覧は 4 つまであり、1 つずつ呼ぶと書く手の印の期限を超えうるため）。`implement:*` は、係は付けるだけで外さない。
+- **終わった Issue（番が `done`）には、番のラベルを残さない（Issue #97）。** PR のマージ・Issue を閉じたときに、係は `refine`・`status:ready`・`status:in-progress`・`needs:answer`・`needs:help` のうち、付いているものを外す。`implement:auto`・`implement:interactive` は、どう作ったか（AI に任せたか・人と対話したか）の記録として残す。`refine` は、整えの頼みが終わった後に残すと「整えを待っている」と読まれるので外す。毎時の突き合わせも、閉じた Issue に残った番のラベルを外す（終わったときの写しを落とした Issue と、この決まりより前に終わった Issue の残りも片付く）。終わった Issue に人が後からラベルを付けても、係は起動しない（閉じたままなら、次の突き合わせで外す）。
+- 係は、この組の名前をそのまま読む。前の名前のラベルは読み替えず、ほかのラベルと同じに番を動かさない（Issue #192）。
 
 - 係が写したラベルの Webhook（こだま）は、送り手ではなく中身（どの Issue に・どのラベルを・付けるか外すか・いつ）で見分けて受け流す（Issue #70。README の「だれの操作か・係の書き込みのこだま」）。人と係が同じアカウントでも、人の操作は捨てない。
 
@@ -62,10 +62,4 @@ gh api -X PATCH "repos/$REPO/labels/status%3Aready" -f color='0e8a16' -f descrip
 
 デプロイの前に、`status:ready` だけで待っている Issue に `implement:auto` を付けておきます（付けないと、デプロイ後の毎時の突き合わせが人の番に戻す。`docs/runbook-live.md`）。AI の番・外の番にいる Issue も、後で人の番になってから `needs:*` を外して戻すには `implement:auto` が要るので、AI に続けさせたい Issue には付けておきます。
 
-旧ラベルは、開いている Issue から無くなった（毎時の突き合わせが写し終えた）後に、人が消します。
-
-```bash
-gh api -X DELETE "repos/$REPO/labels/refine%3Aauto"
-gh api -X DELETE "repos/$REPO/labels/status%3Ablocked-question"
-gh api -X DELETE "repos/$REPO/labels/status%3Aneeds-human"
-```
+前の名前のラベル（Issue #66 より前の組）は、係はもう読みません・写しません（Issue #192）。リポジトリにラベルそのものが残っていれば、人が消します（名前は Issue #192 にある）。

@@ -44,7 +44,7 @@ describe("期限切れ（expire）", () => {
     assert.equal(decide(reissued, { type: "claim", run: 2, at: T + MIN }).accepted, true);
   });
 
-  it("着手しない期限切れが 2 回続いたら、人の番にして status:needs-human を写す", () => {
+  it("着手しない期限切れが 2 回続いたら、人の番にして needs:help を写す", () => {
     const starting = state({ turn: "ai", run: 1, claimed: false, deadline: T });
     const first = expire(starting, T);
     assert.equal(first.state.expired, 1);
@@ -58,15 +58,7 @@ describe("期限切れ（expire）", () => {
         type: "label",
         issue: 7,
         add: ["needs:help"],
-        remove: [
-          "status:ready",
-          "status:in-progress",
-          "needs:answer",
-          "refine",
-          "refine:auto",
-          "status:blocked-question",
-          "status:needs-human",
-        ],
+        remove: ["status:ready", "status:in-progress", "needs:answer", "refine"],
       },
     ]);
   });
@@ -142,15 +134,7 @@ describe("期限切れ（expire）", () => {
       type: "label",
       issue: 7,
       add: ["needs:help"],
-      remove: [
-        "status:ready",
-        "status:in-progress",
-        "needs:answer",
-        "refine",
-        "refine:auto",
-        "status:blocked-question",
-        "status:needs-human",
-      ],
+      remove: ["status:ready", "status:in-progress", "needs:answer", "refine"],
     });
   });
 
@@ -161,7 +145,7 @@ describe("期限切れ（expire）", () => {
     assert.equal(expire(first.state, T + START_DEADLINE_MS).state.turn, "human");
   });
 
-  it("前の決まりの直し待ち（古い行）が 30 分直されない: 人の番のまま期限を消し、status:needs-human を写す", () => {
+  it("前の決まりの直し待ち（古い行）が 30 分直されない: 人の番のまま期限を消し、needs:help を写す", () => {
     // #51 から、指摘は直しの AI の番（fix）にするので、直し待ちは前から台帳にある行だけ
     const fix = state({ turn: "human", run: 1, deadline: T + FIX_DEADLINE_MS });
     assert.equal(expire(fix, T + FIX_DEADLINE_MS - 1).accepted, false);
@@ -173,15 +157,7 @@ describe("期限切れ（expire）", () => {
         type: "label",
         issue: 7,
         add: ["needs:help"],
-        remove: [
-          "status:ready",
-          "status:in-progress",
-          "needs:answer",
-          "refine",
-          "refine:auto",
-          "status:blocked-question",
-          "status:needs-human",
-        ],
+        remove: ["status:ready", "status:in-progress", "needs:answer", "refine"],
       },
     ]);
     assert.equal(expire(r.state, T + 2 * FIX_DEADLINE_MS).accepted, false, "2 回は写さない");

@@ -368,7 +368,7 @@ describe("D. 書き込みの結果を残す（core）", () => {
     assert.equal(Number(match[1]), GITHUB_SYNC_MAX_ATTEMPTS);
   });
 
-  it("あきらめた Ready の知らせ: マージ待ちで、頼んだ commit が今のものなら、人の番にして status:needs-human を写す", () => {
+  it("あきらめた Ready の知らせ: マージ待ちで、頼んだ commit が今のものなら、人の番にして needs:help を写す", () => {
     const passed = outside({ passed: true, ciSha: A, reviewSha: A });
     const step = decide(passed, { type: "ready-failed", sha: A, at: T });
     assert.equal(step.accepted, true);
@@ -427,7 +427,7 @@ describe("H. マージせずに閉じた PR・取り消しや承認待ちのチ�
     }
   });
 
-  it("外の番で PR が閉じた → 人の番にして status:needs-human（レビューの起こし直しを起動しない）", () => {
+  it("外の番で PR が閉じた → 人の番にして needs:help（レビューの起こし直しを起動しない）", () => {
     for (const o of [{}, { passed: true, ciSha: A, reviewSha: A }]) {
       const step = decide(outside(o), { type: "pr-closed", at: T });
       assert.equal(step.state.turn, "human");
@@ -454,7 +454,7 @@ describe("H. マージせずに閉じた PR・取り消しや承認待ちのチ�
     }
   });
 
-  it("外の番でチェックが止まった → 人の番にして status:needs-human。直しの AI の番では何もしない", () => {
+  it("外の番でチェックが止まった → 人の番にして needs:help。直しの AI の番では何もしない", () => {
     const step = decide(outside(), { type: "check-halted", at: T });
     assert.equal(step.state.turn, "human");
     assert.deepEqual(step.actions, [NEEDS_HUMAN]);

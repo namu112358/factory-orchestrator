@@ -198,7 +198,7 @@ describe("3. 起動したのに着手しない（/claim が来ない）", () => 
     });
     expect(f.fireQueue, "もう出し直さない").toHaveLength(0);
     await f.pump();
-    expect(f.github.labelsOf(301), "status:needs-human を写した").toEqual(["needs:help"]);
+    expect(f.github.labelsOf(301), "needs:help を写した").toEqual(["needs:help"]);
     for (const run of [1, 2]) {
       expect((await f.claim(301, run)).claimed, `回 ${run} の遅い /claim`).toBe(false);
     }
@@ -713,7 +713,7 @@ describe("live の前に直したこと（Issue #13）", () => {
     await f.pump();
     expect(f.syncQueue, "着手の写しは受け直し待ち").toHaveLength(1);
 
-    // その間に失敗で終わり、人の番の写し（status:needs-human）が先に GitHub に書かれる
+    // その間に失敗で終わり、人の番の写し（needs:help）が先に GitHub に書かれる
     expect(await f.done(1301, 1, "failed", won.token!)).toBe(200);
     await f.pump();
     expect(f.github.labelsOf(1301)).toEqual(["implement:auto", "needs:help"]);
@@ -972,7 +972,7 @@ describe("レビューで直したこと（Issue #13 の PR）", () => {
     await f.pump();
     expect(f.github.labelsOf(1312)).toEqual(["implement:auto", "status:in-progress"]);
 
-    // 失敗で人の番。その写し（status:needs-human）は GitHub の 502 で遅れる
+    // 失敗で人の番。その写し（needs:help）は GitHub の 502 で遅れる
     f.github.failNext = { count: 1, status: 502 };
     expect(await f.done(1312, 1, "failed", won.token!)).toBe(200);
     await f.pump();

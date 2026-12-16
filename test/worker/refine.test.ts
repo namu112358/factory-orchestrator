@@ -40,7 +40,7 @@ const openedWith = (issue: number, labels: string[], at: number) => ({
   },
 });
 
-/** refine:auto で整えの待ちに入れ、関門を通して、整えの回 1 を取る */
+/** refine で整えの待ちに入れ、関門を通して、整えの回 1 を取る */
 async function refining(f: Factory, issue: number): Promise<string> {
   f.github.addLabel(issue, REFINE_LABEL);
   expect((await f.webhook(issueLabel(issue, REFINE_LABEL, f.now))).status).toBe(200);
@@ -51,7 +51,7 @@ async function refining(f: Factory, issue: number): Promise<string> {
   return claimed.token as string;
 }
 
-describe("refine:auto から実装まで", () => {
+describe("refine から実装まで", () => {
   it("整えの待ち → 整えの回 → refined → status:ready を写し、実装の回 2 を起動する → pr-created で外の番", async () => {
     const f = await Factory.create("live");
     f.github.addLabel(5001, REFINE_LABEL);
@@ -124,7 +124,7 @@ describe("refine:auto から実装まで", () => {
     ]);
   });
 
-  it("refine:auto を付けて開いた Issue も、整えの待ちに入る（ラベルの出来事が続いて届いても 1 回だけ）", async () => {
+  it("refine を付けて開いた Issue も、整えの待ちに入る（ラベルの出来事が続いて届いても 1 回だけ）", async () => {
     const f = await Factory.create("live");
     await f.webhook(openedWith(5002, ["type:feature", REFINE_LABEL], T0));
     await f.webhook(issueLabel(5002, REFINE_LABEL, T0));
@@ -195,7 +195,7 @@ describe("整えの終わり方", () => {
   });
 });
 
-describe("整えの途中の status:ready・refine:auto を外す", () => {
+describe("整えの途中の status:ready・refine を外す", () => {
   it("起動を待つ整えの回に status:ready: 実装の回 2 に替え、前の整えの起動は呼ばない", async () => {
     const f = await Factory.create("live");
     f.github.addLabel(5006, REFINE_LABEL);
@@ -209,7 +209,7 @@ describe("整えの途中の status:ready・refine:auto を外す", () => {
     ).toEqual([{ run: 2, job: "implement", result: "fired" }]);
   });
 
-  it("整えの回を取った後の refine:auto を外す・status:ready は、その回を止めない", async () => {
+  it("整えの回を取った後の refine を外す・status:ready は、その回を止めない", async () => {
     const f = await Factory.create("live");
     const token = await refining(f, 5007);
     await f.webhook(issueLabel(5007, REFINE_LABEL, f.now + 1000, "unlabeled"));
@@ -221,7 +221,7 @@ describe("整えの途中の status:ready・refine:auto を外す", () => {
 });
 
 describe("毎時の突き合わせ", () => {
-  it("refine:auto の Webhook を落としても、毎時の突き合わせで整えの待ちに入る", async () => {
+  it("refine の Webhook を落としても、毎時の突き合わせで整えの待ちに入る", async () => {
     const f = await Factory.create("live");
     f.github.addLabel(5008, REFINE_LABEL);
     const result = await f.cron();

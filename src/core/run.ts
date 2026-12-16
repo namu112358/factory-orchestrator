@@ -246,7 +246,7 @@ export function holdForFire(state: IssueState, job: Job, wait: FireWait, now: nu
 /**
  * ラベルの写しの 1 つ（付けるラベル）が、今の番に合うか。合わない写しは、書く前に古くなったもの（人が番を動かした後など）。
  * - status:in-progress: AI の番で回を取っている・外の番（PR を作った後も、着手の写しが遅れて届くことがある）
- * - needs:answer・needs:help（旧ラベルも）: 人の番
+ * - needs:answer・needs:help: 人の番
  * - status:ready・implement:auto: 実装・直しの待ち（関門を通った後も、まだ取られていなければ合う）。
  *   指揮が status:ready を付けるのは、整え終えたときと、人が needs:* を外して実装・直しの待ちに戻したときだけ（ほかは人が付ける）
  * - refine: 整えの待ち（まだ取られていない整えの回も）。指揮が付けるのは、人が needs:* を外して整えの待ちに戻したときだけ
@@ -259,8 +259,6 @@ export function labelFits(state: IssueState, label: StatusLabel): boolean {
       return (state.turn === "ai" && state.claimed) || state.turn === "outside";
     case LABELS.answer:
     case LABELS.help:
-    case "status:blocked-question":
-    case "status:needs-human":
       return state.turn === "human";
     case LABELS.ready:
     case LABELS.auto:

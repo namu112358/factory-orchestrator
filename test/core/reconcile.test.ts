@@ -101,7 +101,7 @@ describe("突き合わせ: 直す食い違い", () => {
     );
   });
 
-  it("待ちの番で status:ready が無い → unready、status:blocked-question がある → blocked", () => {
+  it("待ちの番で status:ready が無い → unready、needs:answer がある → blocked", () => {
     const waiting = st(7, { turn: "waiting", waitingSince: T - MIN });
     const [a] = reconcile([waiting], view({ issues: [{ issue: 7, labels: [] }] }), T);
     assert.equal(a.reason, "unready");
@@ -345,7 +345,7 @@ describe("突き合わせ: 時刻と配送の ID", () => {
 });
 
 describe("突き合わせ: 閉じた Issue に残った番のラベル（#97）", () => {
-  it("読むラベルは番のラベルの組（旧ラベルと refine も含む。implement:* は含まない）", () => {
+  it("読むラベルは番のラベルの組（refine も含む。implement:* は含まない）", () => {
     assert.deepEqual(DONE_LABELS, STATUS_LABELS);
     assert.ok(!DONE_LABELS.includes("implement:auto"));
     assert.ok(!DONE_LABELS.includes("implement:interactive"));
@@ -371,7 +371,7 @@ describe("突き合わせ: 閉じた Issue に残った番のラベル（#97）"
       st(8, { turn: "done", run: 1 }),
     ];
     const closed = [
-      { issue: 7, labels: ["status:ready", "implement:auto", "status:needs-human"] },
+      { issue: 7, labels: ["status:ready", "implement:auto", "needs:help"] },
       { issue: 5, labels: ["needs:help", "implement:auto", "status:in-progress"] },
       { issue: 5, labels: ["needs:help", "implement:auto", "status:in-progress"] },
       // 指揮がまだ終わりと知らない（閉じたの直しに任せる）
@@ -381,7 +381,7 @@ describe("突き合わせ: 閉じた Issue に残った番のラベル（#97）"
     ];
     assert.deepEqual(doneRelabels(states, closed), [
       { issue: 5, add: [], remove: ["status:in-progress", "needs:help"] },
-      { issue: 7, add: [], remove: ["status:ready", "status:needs-human"] },
+      { issue: 7, add: [], remove: ["status:ready", "needs:help"] },
     ]);
   });
 });

@@ -200,7 +200,7 @@ describe("B. 他人が番を動かせない", () => {
 });
 
 describe("H. マージせずに閉じた PR・止まったチェック", () => {
-  it("外の番で PR が閉じたら人の番にして status:needs-human を写し、期限が過ぎてもレビューの起こし直しを起動しない", async () => {
+  it("外の番で PR が閉じたら人の番にして needs:help を写し、期限が過ぎてもレビューの起こし直しを起動しない", async () => {
     const f = await Factory.create("live");
     await opened(f, 6204);
     await f.advance(5 * MIN);
@@ -339,7 +339,7 @@ describe("D. 書き込みの結果を残す", () => {
     ]);
   });
 
-  it("Ready を GraphQL の誤りであきらめたら、誤りの種類と文の先頭を残し、人の番にして status:needs-human を写す", async () => {
+  it("Ready を GraphQL の誤りであきらめたら、誤りの種類と文の先頭を残し、人の番にして needs:help を写す", async () => {
     const f = await Factory.create("live");
     await opened(f, 6213);
     f.github.graphqlErrors = [

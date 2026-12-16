@@ -55,7 +55,7 @@ export type ObservedPull = {
 };
 
 /**
- * Issue の今の姿。labels は付いているラベルの名前そのまま（旧ラベルは、読むときに新しいラベルとして読む。labels.ts の labelFlags）。
+ * Issue の今の姿。labels は付いているラベルの名前そのまま（labels.ts の labelFlags で読む）。
  * pull は Issue のブランチの PR のうち、いちばん新しい（番号の大きい）開いた PR。開いた PR が無ければ、いちばん新しい PR（無ければ null）
  */
 export type Observed = {
