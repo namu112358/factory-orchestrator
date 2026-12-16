@@ -1,3 +1,4 @@
+import { handleBoard } from "./board.ts";
 import { queueKind } from "./core/queues.ts";
 import { handleFireBatch, handleGithubSyncBatch } from "./dispatch.ts";
 import { forwardPending } from "./forward.ts";
@@ -19,6 +20,7 @@ const ROUTES: Record<
   "/github": { method: "POST", handle: handleGithub },
   "/signal": { method: "POST", handle: handleSignal },
   "/state": { method: "GET", handle: handleState },
+  "/board": { method: "GET", handle: handleBoard },
   "/claim": { method: "POST", handle: handleClaim },
   "/done": { method: "POST", handle: handleDone },
   "/owner": { method: "POST", handle: handleOwner },

@@ -510,6 +510,20 @@ export class PlanEngine {
     );
   }
 
+  /**
+   * この 1 時間（時刻の時間帯）の GitHub の読みの回数と上限（盤面が読む。Issue #172）。数えは見直しが plan_reads に足したもの。
+   * 読むだけで、古い時間帯の行は消さない
+   */
+  readsInHour(now: number): { calls: number; limit: number } {
+    const calls =
+      this.sql
+        .exec<{
+          calls: number;
+        }>("SELECT calls FROM plan_reads WHERE hour = ?", Math.floor(now / HOUR_MS))
+        .toArray()[0]?.calls ?? 0;
+    return { calls, limit: this.settings().readsPerHour };
+  }
+
   private countReads(now: number, calls: number): void {
     this.sql.exec(
       `INSERT INTO plan_reads (hour, calls) VALUES (?, ?)

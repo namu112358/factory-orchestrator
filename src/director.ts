@@ -39,8 +39,9 @@ import {
   type PlanView,
   type RunEndRecord,
 } from "./director-plan.ts";
+import type { BoardSnapshot } from "./core/board.ts";
 import { namingOf } from "./naming.ts";
-import { limitsOf, portBookOf } from "./ports.ts";
+import { limitsOf, portBookOf, refineLimitOf } from "./ports.ts";
 import { repositoryOf } from "./repository.ts";
 import { sendNotices } from "./slack.ts";
 
@@ -563,6 +564,36 @@ export class Director extends DurableObject<Env> {
         .map((r) => [r.issue, { seq: r.gave_up_seq, at: r.gave_up_at }] as const),
     );
     return this.planner.views().map((v) => ({ ...v, labelGaveUp: gaveUp.get(v.issue) ?? null }));
+  }
+
+  /**
+   * 盤面（`GET /board`。Issue #172）に要る値: 見直しの答えの控えに持ち主を足したもの・この 1 時間の GitHub の読みの回数と上限・
+   * 枠の上限。持ち主は、待ちは今の持ち主・ほかは回の持ち主（枠の数えと同じ選び方）
+   */
+  async boardSnapshot(): Promise<BoardSnapshot> {
+    const now = this.now();
+    const limits = limitsOf(this.env);
+    const settings = {
+      perOwner: limits.perOwner,
+      refinePerOwner: refineLimitOf(this.env),
+      total: limits.total,
+    };
+    return this.ctx.storage.transactionSync(() => ({
+      rows: this.planner.views().map((v) => ({
+        issue: v.issue,
+        phase: v.phase,
+        wait: v.wait,
+        job: v.job,
+        run: v.run,
+        turn: v.turn,
+        slot: v.slot,
+        owner: v.turn === "waiting" ? this.currentOwner(v.issue) : this.runOwner(v.issue),
+        nextAt: v.nextAt,
+        reviewedAt: v.reviewedAt,
+      })),
+      reads: this.planner.readsInHour(now),
+      limits: settings,
+    }));
   }
 
   /**
