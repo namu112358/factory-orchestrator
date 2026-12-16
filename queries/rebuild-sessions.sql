@@ -2,6 +2,7 @@
 --
 -- 何が分かるか:
 --   受け口が書いた sessions と同じ形の行。`INSERT OR REPLACE INTO sessions SELECT * FROM (この問い合わせ)` の形で使う。
+--   repository（Issue #135）は、そのセッションの記録を受けた Worker のリポジトリ（いちばん後の記録のもの）。
 --   受け口（src/otlp.ts の sessionStatement）は、同じ決め方を、記録の届いたセッションだけに絞って流し、行を書き直す。
 --   migrations/0019_runs.sql も、同じ決め方で、今ある記録から sessions を埋める。
 --
@@ -28,7 +29,10 @@ SELECT
    WHERE x.session_id = e.session_id AND x.name = 'claude_code.api_request' AND x.model IS NOT NULL
    GROUP BY x.model ORDER BY COUNT(*) DESC, x.model LIMIT 1) AS model,
   MIN(e.at) AS first_at,
-  MAX(e.at) AS last_at
+  MAX(e.at) AS last_at,
+  (SELECT x.repository FROM otel_events AS x
+   WHERE x.session_id = e.session_id
+   ORDER BY x.at DESC, x.id DESC LIMIT 1) AS repository
 FROM otel_events AS e
 WHERE e.session_id IS NOT NULL
 GROUP BY e.session_id

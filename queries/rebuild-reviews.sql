@@ -21,6 +21,7 @@ WITH facts AS (
     json_extract(fact, '$.nonblocking') AS nonblocking_count,
     json_extract(fact, '$.parsed') AS parsed,
     json_extract(fact, '$.submittedAt') AS submitted_at,
+    repository,
     ROW_NUMBER() OVER (
       PARTITION BY json_extract(fact, '$.id') ORDER BY received_at, delivery_id
     ) AS n
@@ -28,7 +29,8 @@ WITH facts AS (
   WHERE event = 'pull_request_review' AND fact IS NOT NULL
 )
 SELECT
-  id, pr, sha, reviewer, reviewer_kind, state, blocking_count, nonblocking_count, parsed, submitted_at
+  id, pr, sha, reviewer, reviewer_kind, state, blocking_count, nonblocking_count, parsed, submitted_at,
+  repository
 FROM facts
 WHERE n = 1
 ORDER BY id;

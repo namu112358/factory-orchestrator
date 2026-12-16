@@ -140,6 +140,8 @@ describe("queries/otel-stop-reasons.sql（止まった理由の種類）", () =>
 
     expect(await run(stopReasons)).toEqual([
       {
+        // 記録を直に入れたので、リポジトリの列は既定の値（Issue #135）
+        repository: "",
         issue: null,
         run: null,
         session: "s9",
@@ -151,6 +153,8 @@ describe("queries/otel-stop-reasons.sql（止まった理由の種類）", () =>
         meaning: "API の失敗",
       },
       {
+        // 記録を直に入れたので、リポジトリの列は既定の値（Issue #135）
+        repository: "",
         issue: 7,
         run: 1,
         session: "c1",
@@ -162,6 +166,8 @@ describe("queries/otel-stop-reasons.sql（止まった理由の種類）", () =>
         meaning: "道具の失敗",
       },
       {
+        // 記録を直に入れたので、リポジトリの列は既定の値（Issue #135）
+        repository: "",
         issue: 7,
         run: 1,
         session: "c1",
@@ -173,6 +179,8 @@ describe("queries/otel-stop-reasons.sql（止まった理由の種類）", () =>
         meaning: "断られた操作",
       },
       {
+        // 記録を直に入れたので、リポジトリの列は既定の値（Issue #135）
+        repository: "",
         issue: 7,
         run: 1,
         session: "c1",
@@ -184,6 +192,8 @@ describe("queries/otel-stop-reasons.sql（止まった理由の種類）", () =>
         meaning: "API の失敗",
       },
       {
+        // 記録を直に入れたので、リポジトリの列は既定の値（Issue #135）
+        repository: "",
         issue: 7,
         run: 1,
         session: "c1",
@@ -245,6 +255,8 @@ describe("queries/otel-cost-by-issue.sql（Issue と回ごとの費用とトー�
 
     expect(await run(costByIssue)).toEqual([
       {
+        // 記録を直に入れたので、リポジトリの列は既定の値（Issue #135）
+        repository: "",
         issue: null,
         run: null,
         sessions: 1,
@@ -258,6 +270,8 @@ describe("queries/otel-cost-by-issue.sql（Issue と回ごとの費用とトー�
         last_at: 40,
       },
       {
+        // 記録を直に入れたので、リポジトリの列は既定の値（Issue #135）
+        repository: "",
         issue: 7,
         run: 1,
         sessions: 2,
@@ -271,6 +285,8 @@ describe("queries/otel-cost-by-issue.sql（Issue と回ごとの費用とトー�
         last_at: 20,
       },
       {
+        // 記録を直に入れたので、リポジトリの列は既定の値（Issue #135）
+        repository: "",
         issue: 7,
         run: 2,
         sessions: 1,

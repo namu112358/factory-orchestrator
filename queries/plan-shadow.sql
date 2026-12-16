@@ -2,6 +2,7 @@
 -- 読めた見直し（outcome が ok）のうち、plan の状態の名前（phase）と、今の決まりの状態（rule_phase）の組ごとの数。
 -- 同じ組で、ステータスを書くことに出した数（status_differs）も並べる。
 SELECT
+  repository,
   rule_phase,
   phase,
   agree,
@@ -11,8 +12,8 @@ SELECT
   SUM(api_calls) AS api_calls
 FROM plan_shadow
 WHERE outcome = 'ok'
-GROUP BY rule_phase, phase, agree
-ORDER BY agree, reviews DESC;
+GROUP BY repository, rule_phase, phase, agree
+ORDER BY repository, agree, reviews DESC;
 
 -- 見直しの合図ごとの、食い違いの割合と GitHub を読んだ回数（1 回の見直しの平均）
 -- SELECT cause, COUNT(*) AS reviews, AVG(agree) AS agree_ratio, AVG(api_calls) AS calls_per_review

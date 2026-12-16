@@ -27,6 +27,7 @@ import { shadowBatch } from "./core/plan-shadow.ts";
 import { MAX_SHADOW_ISSUES, planShadowOn } from "./plan-shadow.ts";
 import { engineOf } from "./core/plan-ledger.ts";
 import { labelFlags } from "./core/labels.ts";
+import { repositoryOf } from "./repository.ts";
 
 /** 開いている Issue を読むページの上限（1 ページ 100 件） */
 export const MAX_ISSUE_PAGES = 5;
@@ -383,8 +384,8 @@ export async function recordReconcile(
     env.DB.prepare(
       `INSERT INTO reconcile_runs
          (id, window_at, started_at, finished_at, status, detail, api_calls, issues, prs,
-          fixes, records, forwarded, forward_failed, forward_skipped)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          fixes, records, forwarded, forward_failed, forward_skipped, repository)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(
       runId,
       window,
@@ -400,11 +401,13 @@ export async function recordReconcile(
       forward.forwarded,
       forward.failed,
       forward.skipped,
+      repositoryOf(env),
     ),
     ...result.findings.map((f) =>
       env.DB.prepare(
-        `INSERT INTO reconcile_fixes (id, run_id, issue, kind, from_turn, to_turn, reason, event, at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO reconcile_fixes
+           (id, run_id, issue, kind, from_turn, to_turn, reason, event, at, repository)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO NOTHING`,
       ).bind(
         reconcileDeliveryId(window, f),
@@ -416,6 +419,7 @@ export async function recordReconcile(
         f.reason,
         f.event === null ? null : JSON.stringify(f.event),
         now,
+        repositoryOf(env),
       ),
     ),
   ];

@@ -474,12 +474,20 @@ describe("古い出来事と渡し直し", () => {
     const good = [`good-${t}-1`, `good-${t}-2`];
     await env.DB.batch([
       env.DB.prepare(
-        "INSERT INTO director_inbox (delivery_id, issue, event, received_at) VALUES (?, 2201, '{', ?)",
-      ).bind(broken, 1),
+        `INSERT INTO director_inbox (repository, delivery_id, issue, event, received_at)
+         VALUES (?, ?, 2201, '{', ?)`,
+      ).bind(env.GITHUB_REPOSITORY, broken, 1),
       ...good.map((id, i) =>
         env.DB.prepare(
-          "INSERT INTO director_inbox (delivery_id, issue, event, received_at) VALUES (?, ?, ?, ?)",
-        ).bind(id, 2202 + i, JSON.stringify({ type: "ready", at: t }), 2 + i),
+          `INSERT INTO director_inbox (repository, delivery_id, issue, event, received_at)
+           VALUES (?, ?, ?, ?, ?)`,
+        ).bind(
+          env.GITHUB_REPOSITORY,
+          id,
+          2202 + i,
+          JSON.stringify({ type: "ready", at: t }),
+          2 + i,
+        ),
       ),
     ]);
 
@@ -509,8 +517,15 @@ describe("古い出来事と渡し直し", () => {
     await env.DB.batch(
       ids.map((id, i) =>
         env.DB.prepare(
-          "INSERT INTO director_inbox (delivery_id, issue, event, received_at) VALUES (?, ?, ?, ?)",
-        ).bind(id, 2301 + i, JSON.stringify({ type: "ready", at: t }), 10 + i),
+          `INSERT INTO director_inbox (repository, delivery_id, issue, event, received_at)
+           VALUES (?, ?, ?, ?, ?)`,
+        ).bind(
+          env.GITHUB_REPOSITORY,
+          id,
+          2301 + i,
+          JSON.stringify({ type: "ready", at: t }),
+          10 + i,
+        ),
       ),
     );
     expect(await forwardPending(env, { pageSize: 1, maxRows: 2 })).toEqual({

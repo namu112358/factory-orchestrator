@@ -1,16 +1,12 @@
-import {
-  FIRE_QUEUE_NAME,
-  GITHUB_SYNC_QUEUE_NAME,
-  handleFireBatch,
-  handleGithubSyncBatch,
-} from "./dispatch.ts";
+import { queueKind } from "./core/queues.ts";
+import { handleFireBatch, handleGithubSyncBatch } from "./dispatch.ts";
 import { forwardPending } from "./forward.ts";
 import { handleGithub, handleSignal } from "./ingest.ts";
 import { handleOtlpLogs, handleOtlpMetrics, handleOtlpTraces } from "./otlp.ts";
 import { recordReconcile, runReconcile, runReconcileShadow } from "./reconcile.ts";
 import { recordRejection, reject, rejectJson } from "./rejection.ts";
 import { handleClaim, handleDone, handleOwner } from "./routine.ts";
-import { handleSlackBatch, runDigest, SLACK_QUEUE_NAME } from "./slack.ts";
+import { handleSlackBatch, runDigest } from "./slack.ts";
 import { handleState } from "./state.ts";
 
 export { Director } from "./director.ts";
@@ -80,11 +76,15 @@ export default {
     await runReconcileShadow(env, result);
   },
 
-  /** キューの受け手: 起動の依頼は `/fire` を呼び、GitHub への写しはラベルを付け外しし、人の番の知らせは Slack に送る */
+  /**
+   * キューの受け手: 起動の依頼は `/fire` を呼び、GitHub への写しはラベルを付け外しし、人の番の知らせは Slack に送る。
+   * キューの名前はリポジトリごとに違うので、名前の終わりで見分ける（src/core/queues.ts。Issue #135）
+   */
   async queue(batch, env): Promise<void> {
-    if (batch.queue === FIRE_QUEUE_NAME) return handleFireBatch(batch, env);
-    if (batch.queue === GITHUB_SYNC_QUEUE_NAME) return handleGithubSyncBatch(batch, env);
-    if (batch.queue === SLACK_QUEUE_NAME) return handleSlackBatch(batch, env);
+    const kind = queueKind(batch.queue);
+    if (kind === "fire") return handleFireBatch(batch, env);
+    if (kind === "github-sync") return handleGithubSyncBatch(batch, env);
+    if (kind === "slack") return handleSlackBatch(batch, env);
     throw new Error(`知らないキューです: ${batch.queue}`);
   },
 } satisfies ExportedHandler<Env>;

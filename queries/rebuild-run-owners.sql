@@ -8,7 +8,7 @@
 --   分からなければ NULL。
 UPDATE runs SET owner = (
   SELECT a.owner FROM director_actions AS a
-  WHERE a.issue = runs.issue AND a.run = runs.run AND a.type = 'fire' AND a.owner IS NOT NULL
+  WHERE a.repository = runs.repository AND a.issue = runs.issue AND a.run = runs.run AND a.type = 'fire' AND a.owner IS NOT NULL
   ORDER BY a.rowid
   LIMIT 1
 );

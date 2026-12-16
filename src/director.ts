@@ -96,6 +96,7 @@ import {
   type ShadowRead,
 } from "./plan-shadow.ts";
 import { limitsOf, portBookOf } from "./ports.ts";
+import { repositoryOf } from "./repository.ts";
 import { sendNotices } from "./slack.ts";
 
 /** 写しが待ちのラベル（status:ready か refine）を付けるものか */
@@ -1627,12 +1628,13 @@ export class Director extends DurableObject<Env> {
     try {
       await this.env.DB.prepare(
         `INSERT INTO plan_shadow
-           (id, issue, at, cause, outcome, detail, api_calls, phase, wait, job, actions, next_at,
-            turn, work, run, passed, rule_phase, agree, status_name, status_category, want_category,
-            status_differs)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (repository, id, issue, at, cause, outcome, detail, api_calls, phase, wait, job, actions,
+            next_at, turn, work, run, passed, rule_phase, agree, status_name, status_category,
+            want_category, status_differs)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
         .bind(
+          this.repository,
           crypto.randomUUID(),
           row.issue,
           this.now(),
@@ -1776,6 +1778,11 @@ export class Director extends DurableObject<Env> {
   /** 影でないときに、することを送る口（中身は dispatch.ts。テストで差し替える） */
   protected async dispatch(actions: Action[]): Promise<void> {
     await sendActions(this.env, actions);
+  }
+
+  /** D1 の記録の表のリポジトリの列に入れる値（Issue #135。src/repository.ts） */
+  private get repository(): string {
+    return repositoryOf(this.env);
   }
 
   private get sql(): SqlStorage {
@@ -2822,14 +2829,15 @@ export class Director extends DurableObject<Env> {
     const patch = runPatch(record);
     const own = this.statement(record, shadow);
     if (!patch) return own === null ? [] : [own];
-    const run = runStatement(this.env.DB, patch);
+    const run = runStatement(this.env.DB, this.repository, patch);
     return own === null ? [run] : [own, run];
   }
 
   private statement(record: OutboxRecord, shadow: boolean): D1PreparedStatement | null {
     // plan の回の終わりは、runs だけに書く（runPatch）
     if (record.kind === "run-end") return null;
-    if (record.kind === "plan-review") return planReviewStatement(this.env.DB, record);
+    if (record.kind === "plan-review")
+      return planReviewStatement(this.env.DB, this.repository, record);
     // ステータスの書き込みは director_actions に入れない（type の CHECK に無い。見直しの記録の actions に残る）
     if (record.kind === "action" && record.action.type === "status") return null;
     if (
@@ -2838,7 +2846,7 @@ export class Director extends DurableObject<Env> {
       record.kind === "check" ||
       record.kind === "review"
     ) {
-      return pullStatement(this.env.DB, record);
+      return pullStatement(this.env.DB, this.repository, record);
     }
     if (record.kind === "echo") {
       return this.env.DB.prepare(
@@ -2847,17 +2855,27 @@ export class Director extends DurableObject<Env> {
     }
     if (record.kind === "notice") {
       return this.env.DB.prepare(
-        `INSERT INTO slack_notices (id, kind, issue, reason, result, detail, at)
-         VALUES (?, 'dm', ?, ?, 'skipped', 'not-live', ?)
-         ON CONFLICT (id) DO NOTHING`,
-      ).bind(record.id, record.issue, record.reason, record.at);
+        `INSERT INTO slack_notices (repository, id, kind, issue, reason, result, detail, at)
+         VALUES (?, ?, 'dm', ?, ?, 'skipped', 'not-live', ?)
+         ON CONFLICT (repository, id) DO NOTHING`,
+      ).bind(this.repository, record.id, record.issue, record.reason, record.at);
     }
     if (record.kind === "approval-enter") {
       return this.env.DB.prepare(
-        `INSERT INTO approval_waits (id, issue, pr, sha, from_turn, entered_reason, entered_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO approval_waits
+           (repository, id, issue, pr, sha, from_turn, entered_reason, entered_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO NOTHING`,
-      ).bind(record.id, record.issue, record.pr, record.sha, record.from, record.reason, record.at);
+      ).bind(
+        this.repository,
+        record.id,
+        record.issue,
+        record.pr,
+        record.sha,
+        record.from,
+        record.reason,
+        record.at,
+      );
     }
     if (record.kind === "approval-leave") {
       return this.env.DB.prepare(
@@ -2867,10 +2885,12 @@ export class Director extends DurableObject<Env> {
     }
     if (record.kind === "stale") {
       return this.env.DB.prepare(
-        `INSERT INTO director_stale_events (id, issue, event_type, event_at, last_at, delivery_id, at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO director_stale_events
+           (repository, id, issue, event_type, event_at, last_at, delivery_id, at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO NOTHING`,
       ).bind(
+        this.repository,
         record.id,
         record.issue,
         record.eventType,
@@ -2883,9 +2903,9 @@ export class Director extends DurableObject<Env> {
     if (record.kind === "fire-attempt") {
       return this.env.DB.prepare(
         `INSERT INTO routine_fire_attempts
-           (id, issue, run, job, result, http_status, retry_after_seconds, session_id, called_at,
-            port, detail)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           (repository, id, issue, run, job, result, http_status, retry_after_seconds, session_id,
+            called_at, port, detail)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET
            result = excluded.result, http_status = excluded.http_status,
            retry_after_seconds = excluded.retry_after_seconds, session_id = excluded.session_id,
@@ -2893,6 +2913,7 @@ export class Director extends DurableObject<Env> {
            detail = COALESCE(excluded.detail, routine_fire_attempts.detail)
          WHERE excluded.result IS NOT NULL`,
       ).bind(
+        this.repository,
         record.id,
         record.issue,
         record.run,
@@ -2908,10 +2929,11 @@ export class Director extends DurableObject<Env> {
     }
     if (record.kind === "claim") {
       return this.env.DB.prepare(
-        `INSERT INTO routine_claims (id, issue, run, job, claimed, session_id, received_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO routine_claims (repository, id, issue, run, job, claimed, session_id, received_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO NOTHING`,
       ).bind(
+        this.repository,
         record.id,
         record.issue,
         record.run,
@@ -2924,11 +2946,12 @@ export class Director extends DurableObject<Env> {
     if (record.kind === "done") {
       return this.env.DB.prepare(
         `INSERT INTO routine_dones
-           (id, issue, run, outcome, result, received_at,
+           (repository, id, issue, run, outcome, result, received_at,
             prereview_rounds, prereview_rejections, prereview_result, prereview_blocking)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO NOTHING`,
       ).bind(
+        this.repository,
         record.id,
         record.issue,
         record.run,
@@ -2946,10 +2969,11 @@ export class Director extends DurableObject<Env> {
     if (record.kind === "transition") {
       return this.env.DB.prepare(
         `INSERT INTO turn_transitions
-           (id, issue, from_turn, to_turn, reason, run, delivery_id, at, processed_at, work)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           (repository, id, issue, from_turn, to_turn, reason, run, delivery_id, at, processed_at, work)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO NOTHING`,
       ).bind(
+        this.repository,
         record.id,
         record.issue,
         record.from,
@@ -2965,11 +2989,12 @@ export class Director extends DurableObject<Env> {
     const a = record.action;
     return this.env.DB.prepare(
       `INSERT INTO director_actions
-         (id, issue, type, run, job, label_add, label_remove, pr, sha, shadow, reason, delivery_id,
-          at, processed_at, owner)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         (repository, id, issue, type, run, job, label_add, label_remove, pr, sha, shadow, reason,
+          delivery_id, at, processed_at, owner)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO NOTHING`,
     ).bind(
+      this.repository,
       record.id,
       a.issue,
       a.type,
@@ -3037,9 +3062,13 @@ function fromHex(hex: string): ArrayBuffer {
   return bytes.buffer;
 }
 
-/** PR・PR の版・チェック・レビューの記録を D1 に書く文（Issue #79）。どれも、同じ記録を 2 回書いても行は 1 つ */
-function pullStatement(
+/**
+ * PR・PR の版・チェック・レビューの記録を D1 に書く文（Issue #79）。どれも、同じ記録を 2 回書いても行は 1 つ。
+ * 行はリポジトリ（repository。Issue #135）ごと。テストが、2 つのリポジトリの同じ番号を書いて確かめる
+ */
+export function pullStatement(
   db: D1Database,
+  repository: string,
   record: Extract<OutboxRecord, { kind: "pull" | "revision" | "check" | "review" }>,
 ): D1PreparedStatement {
   if (record.kind === "pull") {
@@ -3048,9 +3077,10 @@ function pullStatement(
     return db
       .prepare(
         `INSERT INTO pull_requests
-           (pr, issue, head_ref, author, opened_at, ready_at, merged_at, closed_at, merge_sha, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (pr) DO UPDATE SET
+           (repository, pr, issue, head_ref, author, opened_at, ready_at, merged_at, closed_at, merge_sha,
+            updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (repository, pr) DO UPDATE SET
            ready_at = CASE
              WHEN pull_requests.ready_at IS NULL THEN excluded.ready_at
              WHEN excluded.ready_at IS NULL THEN pull_requests.ready_at
@@ -3071,6 +3101,7 @@ function pullStatement(
         ),
       )
       .bind(
+        repository,
         f.pr,
         f.issue,
         f.headRef,
@@ -3088,15 +3119,16 @@ function pullStatement(
     return db
       .prepare(
         `INSERT INTO pr_revisions
-           (pr, sha, seq, issue, run, additions, deletions, changed_files, first_seen_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (pr, sha) DO UPDATE SET
+           (repository, pr, sha, seq, issue, run, additions, deletions, changed_files, first_seen_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (repository, pr, sha) DO UPDATE SET
            issue = COALESCE(pr_revisions.issue, excluded.issue),
            additions = COALESCE(excluded.additions, pr_revisions.additions),
            deletions = COALESCE(excluded.deletions, pr_revisions.deletions),
            changed_files = COALESCE(excluded.changed_files, pr_revisions.changed_files)`,
       )
       .bind(
+        repository,
         record.pr,
         record.sha,
         record.seq,
@@ -3112,21 +3144,34 @@ function pullStatement(
     const f = record.fact;
     return db
       .prepare(
-        `INSERT INTO check_results (id, pr, sha, name, app_slug, conclusion, started_at, completed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO check_results
+           (repository, id, pr, sha, name, app_slug, conclusion, started_at, completed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO NOTHING`,
       )
-      .bind(f.id, f.pr, f.sha, f.name, f.appSlug, f.conclusion, f.startedAt, f.completedAt);
+      .bind(
+        repository,
+        f.id,
+        f.pr,
+        f.sha,
+        f.name,
+        f.appSlug,
+        f.conclusion,
+        f.startedAt,
+        f.completedAt,
+      );
   }
   const f = record.fact;
   return db
     .prepare(
       `INSERT INTO reviews
-         (id, pr, sha, reviewer, reviewer_kind, state, blocking_count, nonblocking_count, parsed, submitted_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         (repository, id, pr, sha, reviewer, reviewer_kind, state, blocking_count, nonblocking_count,
+          parsed, submitted_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO NOTHING`,
     )
     .bind(
+      repository,
       f.id,
       f.pr,
       f.sha,
@@ -3141,7 +3186,7 @@ function pullStatement(
 }
 
 /** 回の行（D1 の runs）に書く値。無い値は書き直さない（先に書いた値を残す。fire_failures だけは後の値で書き直す） */
-type RunPatch = {
+export type RunPatch = {
   issue: number;
   run: number;
   job?: Job | null;
@@ -3212,15 +3257,15 @@ function runPatch(record: OutboxRecord): RunPatch | null {
   }
 }
 
-/** 回の行を書き直す文。終わりは、もう終わっていれば書き直さない（先の終わりを残す） */
-function runStatement(db: D1Database, p: RunPatch): D1PreparedStatement {
+/** 回の行を書き直す文。終わりは、もう終わっていれば書き直さない（先の終わりを残す）。行はリポジトリ（Issue #135）ごと */
+export function runStatement(db: D1Database, repository: string, p: RunPatch): D1PreparedStatement {
   return db
     .prepare(
       `INSERT INTO runs
-         (issue, run, job, requested_at, fired_at, claimed_at, ended_at, end_kind, outcome,
+         (repository, issue, run, job, requested_at, fired_at, claimed_at, ended_at, end_kind, outcome,
           fire_failures, session_id, owner)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (issue, run) DO UPDATE SET
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (repository, issue, run) DO UPDATE SET
          job = COALESCE(runs.job, excluded.job),
          requested_at = COALESCE(runs.requested_at, excluded.requested_at),
          fired_at = COALESCE(runs.fired_at, excluded.fired_at),
@@ -3233,6 +3278,7 @@ function runStatement(db: D1Database, p: RunPatch): D1PreparedStatement {
          owner = COALESCE(runs.owner, excluded.owner)`,
     )
     .bind(
+      repository,
       p.issue,
       p.run,
       p.job ?? null,
@@ -3249,17 +3295,22 @@ function runStatement(db: D1Database, p: RunPatch): D1PreparedStatement {
 }
 
 /** plan の見直しの記録を D1 の plan_shadow に書く文（engine = plan。Issue #136。migrations/0024_plan_engine.sql） */
-function planReviewStatement(db: D1Database, r: PlanReviewRecord): D1PreparedStatement {
+function planReviewStatement(
+  db: D1Database,
+  repository: string,
+  r: PlanReviewRecord,
+): D1PreparedStatement {
   return db
     .prepare(
       `INSERT INTO plan_shadow
-         (id, issue, at, cause, outcome, detail, api_calls, phase, wait, job, actions, next_at,
-          turn, work, run, passed, rule_phase, agree, status_name, status_category, want_category,
-          status_differs, engine)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, 'plan')
+         (repository, id, issue, at, cause, outcome, detail, api_calls, phase, wait, job, actions,
+          next_at, turn, work, run, passed, rule_phase, agree, status_name, status_category,
+          want_category, status_differs, engine)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, 'plan')
        ON CONFLICT (id) DO NOTHING`,
     )
     .bind(
+      repository,
       r.id,
       r.issue,
       r.at,

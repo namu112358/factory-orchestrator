@@ -4,6 +4,7 @@ import type { PrFact } from "./core/pulls.ts";
 import { afterForwardFailure, FORWARD_MAX_PER_RUN, FORWARD_PAGE_SIZE } from "./core/retry.ts";
 import type { TurnEvent } from "./core/types.ts";
 import { DIRECTOR_NAME } from "./director.ts";
+import { repositoryOf } from "./repository.ts";
 
 type InboxRow = {
   delivery_id: string;
@@ -42,9 +43,9 @@ export function inboxStatement(
   const id = deliveryId === null ? "'signal:' || last_insert_rowid()" : "?";
   const binds = deliveryId === null ? [] : [deliveryId];
   return env.DB.prepare(
-    `INSERT INTO director_inbox (delivery_id, issue, event, change, people, pull, received_at)
-     VALUES (${id}, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT (delivery_id) DO NOTHING
+    `INSERT INTO director_inbox (delivery_id, issue, event, change, people, pull, received_at, repository)
+     VALUES (${id}, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (repository, delivery_id) DO NOTHING
      RETURNING delivery_id`,
   ).bind(
     ...binds,
@@ -54,6 +55,7 @@ export function inboxStatement(
     input.people ? JSON.stringify(input.people) : null,
     input.pull ? JSON.stringify(input.pull) : null,
     receivedAt,
+    repositoryOf(env),
   );
 }
 
@@ -67,8 +69,10 @@ async function forwardRow(env: Env, row: InboxRow): Promise<void> {
     ...(row.pull === null ? {} : { pull: JSON.parse(row.pull) as PrFact }),
     receivedAt: row.received_at,
   });
-  await env.DB.prepare("UPDATE director_inbox SET forwarded_at = ? WHERE delivery_id = ?")
-    .bind(Date.now(), row.delivery_id)
+  await env.DB.prepare(
+    "UPDATE director_inbox SET forwarded_at = ? WHERE repository = ? AND delivery_id = ?",
+  )
+    .bind(Date.now(), repositoryOf(env), row.delivery_id)
     .run();
 }
 
@@ -80,9 +84,9 @@ async function forwardRow(env: Env, row: InboxRow): Promise<void> {
 export async function forwardDelivery(env: Env, deliveryId: string): Promise<boolean> {
   const row = await env.DB.prepare(
     `SELECT delivery_id, issue, event, change, people, pull, received_at FROM director_inbox
-     WHERE delivery_id = ? AND forwarded_at IS NULL`,
+     WHERE repository = ? AND delivery_id = ? AND forwarded_at IS NULL`,
   )
-    .bind(deliveryId)
+    .bind(repositoryOf(env), deliveryId)
     .first<InboxRow>();
   if (!row) return false;
   await forwardRow(env, row);
@@ -100,15 +104,16 @@ async function noteFailure(env: Env, row: PendingRow, error: unknown): Promise<b
   const message = (error instanceof Error ? error.message : String(error)).slice(0, 200);
   await env.DB.prepare(
     `UPDATE director_inbox SET attempts = ?, last_error = ?, skipped_at = ?
-     WHERE delivery_id = ? AND forwarded_at IS NULL`,
+     WHERE repository = ? AND delivery_id = ? AND forwarded_at IS NULL`,
   )
-    .bind(next.attempts, message, next.skip ? Date.now() : null, row.delivery_id)
+    .bind(next.attempts, message, next.skip ? Date.now() : null, repositoryOf(env), row.delivery_id)
     .run();
   return next.skip;
 }
 
 /**
- * まだ指揮に渡していない出来事を、受けた順に渡す（毎時の Cron から呼ぶ）。
+ * まだ指揮に渡していない出来事を、受けた順に渡す（毎時の Cron から呼ぶ）。D1 を別のリポジトリの Worker と共有するので、
+ * 自分のリポジトリ（GITHUB_REPOSITORY）の行だけを渡す（Issue #135）。
  * 1 つ渡せなくても止めずに次へ進む（指揮は古い出来事を捨てるので、順が入れ替わっても番は巻き戻らない）。
  * 失敗した出来事は失敗の回数を数え、決まった回数（MAX_FORWARD_ATTEMPTS）に達したら飛ばして記録に残す（skipped_at・last_error）。
  * ページ（pageSize 行）ずつ読み進め、1 回に試すのは maxRows 行まで。残りは次の回に渡す。
@@ -130,11 +135,12 @@ export async function forwardPending(
     }
     const { results }: D1Result<PendingRow> = await env.DB.prepare(
       `SELECT delivery_id, issue, event, change, people, pull, received_at, attempts FROM director_inbox
-       WHERE forwarded_at IS NULL AND skipped_at IS NULL
+       WHERE repository = ? AND forwarded_at IS NULL AND skipped_at IS NULL
          AND (? IS NULL OR received_at > ? OR (received_at = ? AND delivery_id > ?))
        ORDER BY received_at, delivery_id LIMIT ?`,
     )
       .bind(
+        repositoryOf(env),
         cursor?.receivedAt ?? null,
         cursor?.receivedAt ?? null,
         cursor?.receivedAt ?? null,

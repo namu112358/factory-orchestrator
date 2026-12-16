@@ -21,16 +21,20 @@
 --   4. 影の間は /fire を呼ばないので、起動は 0 件で、割合は NULL。影の間に「頼むはずだった」起動は
 --      director_actions の fire にあるが、着手が起きないので、この割合には入れない。
 --   5. rereview の起動は数えない（外の番の起こし直しで、回を取らないこともある仕事のため）。
-WITH launches AS (
+WITH
+-- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/repositories.md）
+scope(pattern) AS (VALUES ('*')),
+launches AS (
   SELECT
+    repository,
     issue,
     run,
     COUNT(*) AS fires,
     SUM(result IS NULL) AS unknown,
     MAX(called_at) AS last_called_at
   FROM routine_fire_attempts
-  WHERE job = 'implement' AND (result = 'fired' OR result IS NULL)
-  GROUP BY issue, run
+  WHERE job = 'implement' AND (result = 'fired' OR result IS NULL) AND repository GLOB (SELECT pattern FROM scope)
+  GROUP BY repository, issue, run
 ),
 claimed AS (
   SELECT
@@ -38,7 +42,7 @@ claimed AS (
     EXISTS (
       SELECT 1
       FROM routine_claims c
-      WHERE c.issue = l.issue AND c.run = l.run AND c.claimed = 1 AND c.job = 'implement'
+      WHERE c.repository = l.repository AND c.issue = l.issue AND c.run = l.run AND c.claimed = 1 AND c.job = 'implement'
     ) AS claimed
   FROM launches l
 ),
@@ -52,7 +56,8 @@ judged AS (
       AND NOT EXISTS (
         SELECT 1
         FROM turn_transitions t
-        WHERE t.issue = claimed.issue AND COALESCE(t.processed_at, t.at) > claimed.last_called_at
+        WHERE t.repository = claimed.repository AND t.issue = claimed.issue
+          AND COALESCE(t.processed_at, t.at) > claimed.last_called_at
       )
       AND CAST(strftime('%s', 'now') AS INTEGER) * 1000 - last_called_at < 15 * 60 * 1000
     ) AS open
