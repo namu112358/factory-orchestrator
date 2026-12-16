@@ -4,3 +4,4 @@ worker-configuration.d.ts
 .dev.vars*
 .env*
 .vitest/
+wrangler.*.local.jsonc

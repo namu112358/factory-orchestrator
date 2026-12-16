@@ -1,4 +1,5 @@
 import { isRejection, rejectionKey, type RejectReason } from "./core/rejection.ts";
+import { repositoryOf } from "./repository.ts";
 
 /** 受け口が付けた「断った理由」の印（応答 → 理由）。応答そのものは変えない */
 const reasons = new WeakMap<Response, RejectReason>();
@@ -38,14 +39,14 @@ export async function recordRejection(
     });
     await env.DB.prepare(
       `INSERT INTO rejected_requests
-         (minute, port, method, status, reason, key_kind, count, first_at, last_at)
-       VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
-       ON CONFLICT (minute, port, method, status, reason, key_kind) DO UPDATE SET
+         (repository, minute, port, method, status, reason, key_kind, count, first_at, last_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+       ON CONFLICT (repository, minute, port, method, status, reason, key_kind) DO UPDATE SET
          count = count + 1,
          first_at = MIN(first_at, excluded.first_at),
          last_at = MAX(last_at, excluded.last_at)`,
     )
-      .bind(k.minute, k.port, k.method, k.status, k.reason, k.keyKind, at, at)
+      .bind(repositoryOf(env), k.minute, k.port, k.method, k.status, k.reason, k.keyKind, at, at)
       .run();
   } catch (error) {
     console.error("断ったリクエストを記録できませんでした", error);

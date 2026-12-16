@@ -22,6 +22,7 @@
 --   3. tool_result の decision_type（同じ判定の写し）は数えない（tool_decision と 2 重に数えないため）。
 --   4. 同じ記録は受け口で 1 行にまとめてあるので、送り直しで件数は増えない。
 SELECT
+  repository,
   issue,
   run,
   session,
@@ -38,6 +39,7 @@ SELECT
   END AS meaning
 FROM (
   SELECT
+    repository,
     issue,
     run,
     COALESCE(ccr_session_id, session_id) AS session,
@@ -61,5 +63,5 @@ FROM (
      OR (name = 'claude_code.tool_decision' AND decision = 'reject')
      OR name IN ('claude_code.api_error', 'claude_code.api_refusal')
 )
-GROUP BY issue, run, session, reason, detail
-ORDER BY issue, run, session, n DESC, reason, detail
+GROUP BY repository, issue, run, session, reason, detail
+ORDER BY repository, issue, run, session, n DESC, reason, detail
