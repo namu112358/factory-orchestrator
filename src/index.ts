@@ -4,7 +4,7 @@ import { handleFireBatch, handleGithubSyncBatch } from "./dispatch.ts";
 import { forwardPending } from "./forward.ts";
 import { handleGithub, handleSignal } from "./ingest.ts";
 import { handleOtlpLogs, handleOtlpMetrics, handleOtlpTraces } from "./otlp.ts";
-import { recordReconcile, runReconcile, runReconcileShadow } from "./reconcile.ts";
+import { recordReconcile, runReconcile } from "./reconcile.ts";
 import { recordRejection, reject, rejectJson } from "./rejection.ts";
 import { handleClaim, handleDone, handleOwner } from "./routine.ts";
 import { handleSlackBatch, runDigest } from "./slack.ts";
@@ -56,13 +56,13 @@ export default {
   },
 
   /**
-   * 毎時: まだ指揮に渡せていない出来事を渡し直し、GitHub の今の姿と指揮の番を突き合わせて直す（src/reconcile.ts）。
-   * 続けて、人の番の Issue を人ごとにまとめて Slack に出す（src/slack.ts。失敗しても突き合わせの記録は残す）
+   * 毎時: まだ指揮に渡せていない出来事を渡し直し、開いている Issue と台帳の Issue を見直しに積む（src/reconcile.ts）。
+   * 続けて、人待ちの Issue を人ごとにまとめて Slack に出す（src/slack.ts。失敗しても突き合わせの記録は残す）
    */
   async scheduled(controller, env): Promise<void> {
     const startedAt = Date.now();
     const forward = await forwardPending(env);
-    const result = await runReconcile(env, controller.scheduledTime);
+    const result = await runReconcile(env);
     if (result.status !== "ok")
       console.error("突き合わせをしませんでした", result.status, result.detail);
     try {
@@ -71,15 +71,13 @@ export default {
       if (made.status === "no-github")
         console.warn("Issue の姿を読めなかったので、まとめを出しません");
     } catch (error) {
-      console.error("人の番のまとめを出せませんでした", error);
+      console.error("人待ちのまとめを出せませんでした", error);
     }
     await recordReconcile(env, controller.scheduledTime, startedAt, result, forward);
-    // 今の姿を読んで決める形の影（Issue #133。PLAN_SHADOW が "1" のときだけ）。今の記録を済ませた後に流す
-    await runReconcileShadow(env, result);
   },
 
   /**
-   * キューの受け手: 起動の依頼は `/fire` を呼び、GitHub への写しはラベルを付け外しし、人の番の知らせは Slack に送る。
+   * キューの受け手: 起動の依頼は `/fire` を呼び、GitHub への写しはラベルを付け外しし、人待ちの知らせは Slack に送る。
    * キューの名前はリポジトリごとに違うので、名前の終わりで見分ける（src/core/queues.ts。Issue #135）
    */
   async queue(batch, env): Promise<void> {

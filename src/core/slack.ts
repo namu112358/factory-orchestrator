@@ -9,7 +9,7 @@ import { APPROVAL_REMIND_MS } from "./rules.ts";
 /**
  * 人の番の理由。answer: 問いへの答え待ち・help: 助けが要る（失敗・チェックが止まった・Ready にできない）・
  * expired: 期限切れが続いた・fire: 起動できなかった・pr-closed: PR が閉じた・approve: Approve 待ち（人が確かめる PR）・
- * interactive: 人と対話するセッションで進める・missing: 続けるのに要る合図が足りない（plan のとき。Issue #136）・other: ほかの理由。
+ * interactive: 人と対話するセッションで進める・missing: 続けるのに要る合図が足りない（Issue #136）・other: ほかの理由。
  * approval は人の番の理由ではなく、Approve 待ちが APPROVAL_REMIND_MS 動かないときの DM の理由（Issue #122。番は外の番のまま）
  */
 export type HumanReason =
@@ -23,37 +23,6 @@ export type HumanReason =
   | "interactive"
   | "missing"
   | "other";
-
-const HUMAN_REASONS: Record<string, HumanReason | null> = {
-  "done:blocked": "answer",
-  "done:failed": "help",
-  "check-halted": "help",
-  "ready-failed": "help",
-  // 直しの回数が上限に達して人の番になった（turn.ts の onNotPassed）
-  "ci-failed": "help",
-  "review-changes": "help",
-  expire: "expired",
-  "fire-timeout": "fire",
-  "fire-failed": "fire",
-  "pr-closed": "pr-closed",
-  "review-passed": "approve",
-  "done:refined-interactive": "interactive",
-  // 人が自分で人の番に移した（着手の合図を崩した・refine を外した・needs:answer か needs:help を付けた）。本人が知っているので知らせない。
-  // blocked は、ラベルの出来事（係の書き込みのこだまは指揮が受け流す）と突き合わせ（GitHub に付いていた needs:answer）からだけ来る。
-  // Routine が問いで止めたときは done:blocked
-  blocked: null,
-  unready: null,
-  unrefine: null,
-  hold: null,
-};
-
-/**
- * 指揮が人の番に移したときの理由（指揮の移りの reason。出来事の種類か expire・fire-timeout・done:<終わり方> など）から、
- * 知らせる理由を決める。null なら知らせない（人が自分で移した）。知らない理由は other として知らせる。
- */
-export function humanReason(reason: string): HumanReason | null {
-  return Object.hasOwn(HUMAN_REASONS, reason) ? HUMAN_REASONS[reason] : "other";
-}
 
 /** 理由の文（Slack の文面に入れる） */
 export const REASON_TEXT: Record<HumanReason, string> = {

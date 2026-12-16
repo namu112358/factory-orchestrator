@@ -1,9 +1,10 @@
 /**
- * 指揮の決め方を、今の姿を読んで決める形（DIRECTOR_ENGINE=plan）にしたときの流れ（Issue #136）。受け口から指揮・キュー・
+ * 指揮の決め方（今の姿を読んで決める形。Issue #136）の流れ。受け口から指揮・キュー・
  * /claim・/done・偽の GitHub まで通す。確かめるのは、起動の回数・GitHub への書き込み・台帳（plan の答え）。
  * 場面の記号は Issue #133 の表（R1〜R8・S1・S2・S5・P1〜P3・B3・E1・E2・T1・T2）と、PR #134 のレビューで足した場面。
  */
 import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -25,6 +26,22 @@ import {
   pullRepos,
   rows,
 } from "./support/factory.ts";
+import { FAKE_REPOSITORY } from "./support/fake-github.ts";
+import {
+  approvable,
+  checks,
+  fires,
+  GO,
+  implemented,
+  label,
+  labelWrites,
+  openPull,
+  poke,
+  PR,
+  pullOf,
+  SHA,
+  start,
+} from "./support/plan-flow.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -35,89 +52,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const SHA = (n: number) => n.toString(16).padStart(40, "0");
-const PR = (issue: number) => 100 + (issue % 100);
-const GO = ["status:ready", "implement:auto"];
-
-type Check = "success" | "failure" | "cancelled" | "pending";
-
-/** 頭の commit のチェック（CI の check と Pullfrog の合否） */
-function checks(f: Factory, sha: string, ci: Check, review: Check = ci): void {
-  const run = (name: string, state: Check, slug?: string) => ({
-    name,
-    status: state === "pending" ? "in_progress" : "completed",
-    conclusion: state === "pending" ? null : state,
-    ...(slug ? { app: { slug } } : {}),
-  });
-  f.github.checks.set(sha, [run("check", ci), run("pullfrog-approval", review, "pullfrog")]);
-}
-
-/** Issue に合図を付けた（人が画面で付けた）。偽の GitHub のラベルを変え、Webhook を 1 つ届ける */
-async function label(f: Factory, issue: number, names: string[]): Promise<void> {
-  f.github.labels.set(issue, new Set(names));
-  await poke(f, issue);
-}
-
-/** この Issue を見直せ（ラベルの Webhook を 1 つ。中身は使わない） */
-async function poke(f: Factory, issue: number): Promise<void> {
-  await f.webhook(issueLabel(issue, "status:ready", f.now, "labeled", f.github.labelsOf(issue)));
-}
-
-/** 合図から実装の回を起動し、取る。合言葉を返す */
-async function start(f: Factory, issue: number, run = 1): Promise<string> {
-  await label(f, issue, GO);
-  await f.settle();
-  const claim = await f.claim(issue, run, `session-${issue}-${run}`);
-  expect(claim, "回を取れた").toMatchObject({ claimed: true });
-  await f.settle();
-  return claim.token as string;
-}
-
-/** 係の PR を開く（draft）。sha は頭の commit */
-function openPull(f: Factory, issue: number, sha: string, draft = true): void {
-  f.github.pulls.push({
-    number: PR(issue),
-    ref: `claude/issue-${issue}`,
-    sha,
-    state: "open",
-    draft,
-    mergedAt: null,
-  });
-}
-
-const pullOf = (f: Factory, issue: number) => f.github.pulls.find((p) => p.number === PR(issue));
-
-/** 実装の回で PR を作って終える（レビュー待ちまで） */
-async function implemented(f: Factory, issue: number, sha = SHA(issue)): Promise<string> {
-  const token = await start(f, issue);
-  openPull(f, issue, sha);
-  expect(await f.done(issue, 1, "pr-created", token)).toBe(200);
-  await f.settle();
-  expect(await f.planOf(issue)).toMatchObject({ phase: "review-wait" });
-  return token;
-}
-
-/** Approve 待ちまで（頭の commit で両方が通り、Ready にした） */
-async function approvable(f: Factory, issue: number, sha = SHA(issue)): Promise<void> {
-  await implemented(f, issue, sha);
-  checks(f, sha, "success");
-  await poke(f, issue);
-  await f.settle();
-  expect(await f.planOf(issue)).toMatchObject({ phase: "approve-wait" });
-  expect(pullOf(f, issue)?.draft, "Ready にした").toBe(false);
-}
-
-const fires = (f: Factory, issue: number) =>
-  f.fire.calls.filter(
-    (c) => (JSON.parse((c.body as { text: string }).text) as { issue: number }).issue === issue,
-  );
-const labelWrites = (f: Factory, issue: number) =>
-  f.github.writes.filter((w) => w.path.includes(`/issues/${issue}/labels`));
 const owner = (f: Factory, sessionId: string) => f.stub.owner([sessionId]);
 
 describe("plan の流れ（端から端まで）", () => {
   it("合図 → 起動 → 取る → PR → 通った → Ready → マージして閉じる。起動は 1 回、記録が D1 に残る", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     await label(f, 9001, GO);
     expect(f.fireQueue, "見直しの前（合図をまとめる間）は起動しない").toHaveLength(0);
     await f.settle();
@@ -188,7 +127,7 @@ describe("plan の流れ（端から端まで）", () => {
   });
 
   it("同じ Issue の合図が続けて届いても、見直しは 1 回にまとめる", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     f.github.labels.set(9002, new Set(GO));
     for (let i = 0; i < 5; i++) await poke(f, 9002);
     await f.settle();
@@ -199,7 +138,7 @@ describe("plan の流れ（端から端まで）", () => {
   });
 
   it("同じ見直しを続けて流しても、起動・書き込み・知らせが 2 度出ない", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     await start(f, 9003);
     const before = {
       fires: f.fire.calls.length,
@@ -221,7 +160,7 @@ describe("plan の流れ（端から端まで）", () => {
 
 describe("場面の表（Issue #133）を plan で流す", () => {
   it("R1: チェックの取り消しで人待ち → 人が流し直して両方が通った → Approve 待ち。needs:help を外し、Ready を頼む", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     await implemented(f, 9101);
     checks(f, SHA(9101), "cancelled", "pending");
     await poke(f, 9101);
@@ -239,7 +178,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
   });
 
   it("R2: Routine の失敗で人待ち → 人が手で直して両方が通った → Approve 待ち", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     const token = await start(f, 9102);
     expect(await f.done(9102, 1, "failed", token)).toBe(200);
     await f.settle();
@@ -256,7 +195,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
   });
 
   it("R3: PR が通っているのに、人が needs:help を付けて外した → Approve 待ち。起動しない", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     await approvable(f, 9103);
     f.github.addLabel(9103, "needs:help");
     await poke(f, 9103);
@@ -271,7 +210,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
   });
 
   it("R4: レビュー待ちの PR に失敗 → 直しの待ち → 関門を通って直しを起動（同じ頭に 2 度は頼まない）", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     await implemented(f, 9104);
     checks(f, SHA(9104), "failure", "success");
     await poke(f, 9104);
@@ -290,7 +229,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
   });
 
   it("R5: 係の PR がマージされずに閉じた → 人待ち → 人が PR を開き直した → レビュー待ち", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     await implemented(f, 9105);
     const pull = pullOf(f, 9105);
     if (pull) pull.state = "closed";
@@ -306,7 +245,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
   });
 
   it("R6: 閉じた Issue を人が開き直した → 合図が無ければ人が進めている。付け直したら実装の待ち（新しい回）", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     await approvable(f, 9106);
     const pull = pullOf(f, 9106);
     if (pull) {
@@ -338,7 +277,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
   });
 
   it("R7: needs:answer を外したが implement:auto が無い → 人待ち（足りないもの）。知らせは 1 回", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     const token = await start(f, 9107);
     expect(await f.done(9107, 1, "blocked", token)).toBe(200);
     await f.settle();
@@ -360,7 +299,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
   });
 
   it("R8: 実装中に人が implement:interactive を付けた → 人が進めている。回を降ろし、失敗が来ても起動しない", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     await start(f, 9108);
     expect(await owner(f, "session-9108-1")).toBe("current");
     f.github.addLabel(9108, "implement:interactive");
@@ -380,7 +319,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
   });
 
   it("R8: レビュー待ちに人が needs:help を付けた → 人待ち（人が止めた）。失敗が来ても起動しない", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     await implemented(f, 9118);
     f.github.addLabel(9118, "needs:help");
     checks(f, SHA(9118), "failure");
@@ -391,7 +330,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
   });
 
   it("S1: Approve 待ち → Ready の失敗で人待ち → 人がラベルを外す → Approve 待ち。直しを起動しない", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     await implemented(f, 9111);
     f.github.graphqlErrors = [{ type: "FORBIDDEN", message: "no" }];
     checks(f, SHA(9111), "success");
@@ -410,7 +349,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
   });
 
   it("S2: 最初の実装の PR が開いている人待ち → 人がラベルを外す → PR の事実で決める。実装を起動しない", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     await start(f, 9112);
     openPull(f, 9112, SHA(12));
     f.github.addLabel(9112, "needs:help");
@@ -425,7 +364,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
   });
 
   it("S5: 人待ちの間に頭の commit が替わった → 新しい頭で決める（まだならレビュー待ち）", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     await implemented(f, 9115);
     f.github.graphqlErrors = [{ type: "FORBIDDEN", message: "no" }];
     checks(f, SHA(9115), "success");
@@ -441,7 +380,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
   });
 
   it("P1・P2: 出来事の順・古い出来事に関わらず、今の姿で決める。差分が無ければ書かない", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     await approvable(f, 9121);
     const writes = f.github.writes.length;
     // PR を開いた古い出来事が遅れて届く
@@ -470,7 +409,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
   });
 
   it("P3: Webhook が落ちた（マージされた・閉じた）→ 毎時の突き合わせで拾う", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     await approvable(f, 9123);
     const pull = pullOf(f, 9123);
     if (pull) {
@@ -485,7 +424,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
   });
 
   it("P3: 合図のラベルを付けた Webhook が落ちた → 毎時の突き合わせで拾って起動する", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     f.github.labels.set(9124, new Set(GO));
     await f.cron();
     await f.settle();
@@ -494,7 +433,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
   });
 
   it("B3: 係の回が無いのに、Issue のブランチに PR が開いた → 人が進めている。起動しない", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     openPull(f, 9131, SHA(31));
     checks(f, SHA(31), "failure");
     await label(f, 9131, GO);
@@ -505,7 +444,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
   });
 
   it("E1: 起動して 15 分取らない → 出し直し、2 回めは人待ち（期限切れ）", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     await label(f, 9141, GO);
     await f.settle();
     expect(f.fire.fired).toBe(1);
@@ -525,7 +464,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
   });
 
   it("E1: 取って 20 分生存が無い → 出し直し。生存が続く間は出し直さない", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     await start(f, 9142);
     await f.advanceWorking(f.now + AI_DEADLINE_MS * 2, [[9142, 1]]);
     await f.settle();
@@ -537,7 +476,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
   });
 
   it("E2: レビュー待ちが 4 時間動かない → レビューの起こし直し。2 回めは人待ち", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     await implemented(f, 9143);
     await f.advance(OUTSIDE_DEADLINE_MS);
     await f.settle();
@@ -551,7 +490,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
   });
 
   it("T1・T2: ステータス（PLAN_WRITE_STATUS=1）。担当者で Todo になっても起動しない。係が書いた後の status_changed では何もしない", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     f.extraVars = { PLAN_WRITE_STATUS: "1" };
     f.github.labels.set(9151, new Set());
     f.github.statuses.set(9151, { id: 1, name: "Todo", category: "planned" });
@@ -580,7 +519,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
   });
 
   it("ステータスは、PLAN_WRITE_STATUS が無ければ書かない（することには残す）", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     await start(f, 9153);
     expect(f.github.writes.filter((w) => w.method === "PATCH")).toEqual([]);
     const [row] = await rows<{ actions: string }>(
@@ -592,7 +531,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
 
 describe("PR #134 のレビューで足した場面を plan で流す", () => {
   it("動いている回を人が止めた → 止めたで終え、期限切れにしない。人が解いたら、関門を通る実装の待ち", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     await start(f, 9161);
     f.github.addLabel(9161, "needs:help");
     await poke(f, 9161);
@@ -610,7 +549,7 @@ describe("PR #134 のレビューで足した場面を plan で流す", () => {
   });
 
   it("PR を作ったと終えたのに見えない → 外の番の期限までレビュー待ち、過ぎたら人待ち（PR が見えない）", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     const token = await start(f, 9162);
     expect(await f.done(9162, 1, "pr-created", token)).toBe(200);
     await f.settle();
@@ -622,7 +561,7 @@ describe("PR #134 のレビューで足した場面を plan で流す", () => {
   });
 
   it("リファインメント: refine → 起動 → refined → implement:auto を 1 度だけ書く。status:ready は人が付けるまで待つ", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     await label(f, 9163, ["refine"]);
     await f.settle();
     const claim = await f.claim(9163, 1, "session-refine");
@@ -659,7 +598,7 @@ describe("PR #134 のレビューで足した場面を plan で流す", () => {
   });
 
   it("関門: 人ごとの枠が埋まっていれば待ち、空いたら待ちの順に起動する", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     f.extraVars = { WIP_LIMIT_PER_OWNER: "1" };
     await label(f, 9171, GO);
     await f.settle();
@@ -678,7 +617,7 @@ describe("PR #134 のレビューで足した場面を plan で流す", () => {
     expect(f.fire.fired).toBe(2);
   });
   it("関門: リファインメントと実装の枠を分けて数える（Issue #204）。/state と見直しの記録で、どちらの枠で待つかが分かる", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     f.extraVars = { WIP_LIMIT_PER_OWNER: "1", WIP_LIMIT_REFINE_PER_OWNER: "1" };
     await label(f, 9173, GO);
     await f.settle();
@@ -701,10 +640,11 @@ describe("PR #134 のレビューで足した場面を plan で流す", () => {
       slot: "refine",
     });
     expect(f.fire.fired).toBe(2);
-    const reviews = await rows<{ turn: string; work: string }>(
-      "SELECT turn, work FROM plan_shadow WHERE issue = 9176 AND engine = 'plan' ORDER BY at DESC LIMIT 1",
+    // 見直しの記録では、状態の名前と待ちの仕事で分かる（turn・work の列は Issue #154 から書かない）
+    const reviews = await rows<{ phase: string; job: string; turn: null; work: null }>(
+      "SELECT phase, job, turn, work FROM plan_shadow WHERE issue = 9176 AND engine = 'plan' ORDER BY at DESC LIMIT 1",
     );
-    expect(reviews).toEqual([{ turn: "waiting", work: "refine" }]);
+    expect(reviews).toEqual([{ phase: "refine-wait", job: "refine", turn: null, work: null }]);
     // リファインメントの枠が空いたら、リファインメントの待ちが起動する（実装の待ちは、まだ待つ）
     f.github.close(9175);
     await poke(f, 9175);
@@ -715,7 +655,7 @@ describe("PR #134 のレビューで足した場面を plan で流す", () => {
   });
 
   it("関門: リファインメントが refined で終わり、同じ見直しで実装に移ったら、リファインメントの待ちを見直して起動する（Issue #204）", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     f.extraVars = { WIP_LIMIT_REFINE_PER_OWNER: "1" };
     await label(f, 9177, ["refine", ...GO]);
     await f.settle();
@@ -736,7 +676,7 @@ describe("PR #134 のレビューで足した場面を plan で流す", () => {
 
 describe("壊す試験を plan で流す", () => {
   it("同じ Webhook が 3 回届いても、起動は 1 回", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     f.github.labels.set(9201, new Set(GO));
     const w = issueLabel(9201, "status:ready", f.now, "labeled", GO);
     await Promise.all([1, 2, 3].map(() => f.webhook(w, "plan-same")));
@@ -745,7 +685,7 @@ describe("壊す試験を plan で流す", () => {
   });
 
   it("出来事が遅れて届く（見直しの後に古い合図）: 今の姿は変わらないので、何もしない", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     await start(f, 9202);
     const writes = f.github.writes.length;
     await f.webhook(issueLabel(9202, "status:ready", f.now - HOUR, "labeled", GO));
@@ -755,7 +695,7 @@ describe("壊す試験を plan で流す", () => {
   });
 
   it("GitHub の読みが失敗する → 何も決めず、少し後にもう一度読む", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     f.github.labels.set(9203, new Set(GO));
     f.github.failNext = { count: 1, status: 502 };
     await poke(f, 9203);
@@ -774,7 +714,7 @@ describe("壊す試験を plan で流す", () => {
   });
 
   it("GitHub の読みが失敗し続ける → 3 回で止めて記録し、毎時の突き合わせで拾う", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     f.github.labels.set(9204, new Set(GO));
     f.github.failNext = { count: 100, status: 502 };
     await poke(f, 9204);
@@ -795,7 +735,7 @@ describe("壊す試験を plan で流す", () => {
   });
 
   it("ラベルの書き込みが失敗する・遅れる → キューが受け直して書く。書き終えるまで人待ちを人が解いたと読まない", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     const token = await start(f, 9205);
     expect(await f.done(9205, 1, "blocked", token)).toBe(200);
     // 書き込みが遅れる: 見直しの後、キューを流さずに次の見直し
@@ -820,7 +760,7 @@ describe("壊す試験を plan で流す", () => {
   });
 
   it("指揮が途中で作り直されても、台帳と見直しの待ちが残り、続きから進む", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     f.github.labels.set(9206, new Set(GO));
     await poke(f, 9206);
     await f.restart();
@@ -836,7 +776,7 @@ describe("壊す試験を plan で流す", () => {
   });
 
   it("起動が失敗し続ける → 起動の失敗で人待ち（needs:help）", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     f.fire.mode = "not-found";
     await label(f, 9207, GO);
     await f.settle();
@@ -848,7 +788,7 @@ describe("壊す試験を plan で流す", () => {
   });
 
   it("起動が上限（429）に当たる → 待って起動する。期限切れにしない", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     f.fire.mode = "rate-limited-once";
     await label(f, 9208, GO);
     await f.settle();
@@ -861,7 +801,7 @@ describe("壊す試験を plan で流す", () => {
   });
 
   it("読む回数の上限を超えたら、急がない見直しを次の時間帯に回す", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     f.extraVars = { PLAN_READS_PER_HOUR: "2" };
     f.github.labels.set(9209, new Set(GO));
     f.github.labels.set(9210, new Set(GO));
@@ -874,250 +814,9 @@ describe("壊す試験を plan で流す", () => {
   });
 });
 
-describe("切り替え（今の決まり → plan）", () => {
-  /** 今の決まりで、合図から実装の回を取る */
-  async function rulesStart(f: Factory, issue: number): Promise<string> {
-    f.github.labels.set(issue, new Set(GO));
-    await f.webhook(issueLabel(issue, "status:ready", f.now));
-    await f.pump();
-    const claim = await f.claim(issue, 1, `session-${issue}`);
-    expect(claim).toMatchObject({ claimed: true });
-    await f.pump();
-    return claim.token as string;
-  }
-
-  /** 今の決まりで PR を作って外の番に */
-  async function rulesOpened(f: Factory, issue: number, sha: string): Promise<string> {
-    const token = await rulesStart(f, issue);
-    openPull(f, issue, sha);
-    const { headRepo, base } = pullRepos();
-    await f.webhook({
-      event: "pull_request",
-      payload: {
-        action: "opened",
-        pull_request: {
-          number: PR(issue),
-          created_at: new Date(f.now).toISOString(),
-          updated_at: new Date(f.now).toISOString(),
-          closed_at: null,
-          merged: false,
-          merged_at: null,
-          head: { ref: `claude/issue-${issue}`, sha, repo: headRepo },
-          base,
-        },
-        sender: { login: "someone" },
-      },
-    });
-    expect(await f.done(issue, 1, "pr-created", token)).toBe(200);
-    expect(await f.stateOf(issue)).toMatchObject({ turn: "outside" });
-    return token;
-  }
-
-  it("実装中: 切り替えた後の見直しで実装中と導き、/done を受けて続きが進む。起動し直さない", async () => {
-    const f = await Factory.create("live");
-    const token = await rulesStart(f, 9301);
-    expect(await f.stub.engineName()).toBe("rules");
-    f.engine = "plan";
-    expect(await f.stub.engineName()).toBe("plan");
-    await f.settle();
-    expect(await f.planOf(9301)).toMatchObject({ phase: "implementing", run: 1 });
-    openPull(f, 9301, SHA(301));
-    expect(await f.done(9301, 1, "pr-created", token)).toBe(200);
-    await f.settle();
-    expect(await f.planOf(9301)).toMatchObject({ phase: "review-wait" });
-    expect(f.fire.fired).toBe(1);
-  });
-
-  it("レビュー待ち → 切り替え → レビュー待ち。失敗したら直し（今の決まりの回より上の番号）", async () => {
-    const f = await Factory.create("live");
-    await rulesOpened(f, 9302, SHA(302));
-    f.engine = "plan";
-    // 配り直した後の最初の呼び出しで切り替わる
-    expect(await f.stub.engineName()).toBe("plan");
-    await f.settle();
-    expect(await f.planOf(9302)).toMatchObject({ phase: "review-wait" });
-    checks(f, SHA(302), "failure", "success");
-    await poke(f, 9302);
-    await f.settle();
-    expect(await f.planOf(9302)).toMatchObject({ turn: "ai", run: 2 });
-    expect(await f.claim(9302, 2)).toMatchObject({ claimed: true, job: "fix" });
-  });
-
-  it("Approve 待ち → 切り替え → Approve 待ち。起動しない", async () => {
-    const f = await Factory.create("live");
-    await rulesOpened(f, 9303, SHA(303));
-    checks(f, SHA(303), "success");
-    const pull = pullOf(f, 9303);
-    if (pull) pull.draft = false;
-    f.engine = "plan";
-    // 配り直した後の最初の呼び出しで切り替わる
-    expect(await f.stub.engineName()).toBe("plan");
-    await f.settle();
-    expect(await f.planOf(9303)).toMatchObject({ phase: "approve-wait" });
-    expect(f.fire.fired).toBe(1);
-    expect(f.readyQueue).toHaveLength(0);
-  });
-
-  it("人待ち → 切り替え → 人待ちのまま。人がラベルを外したら続きが進む", async () => {
-    const f = await Factory.create("live");
-    const token = await rulesStart(f, 9304);
-    expect(await f.done(9304, 1, "blocked", token)).toBe(200);
-    await f.pump();
-    expect(f.github.labelsOf(9304)).toContain("needs:answer");
-    f.engine = "plan";
-    // 配り直した後の最初の呼び出しで切り替わる
-    expect(await f.stub.engineName()).toBe("plan");
-    await f.settle();
-    expect(await f.planOf(9304)).toMatchObject({ phase: "human-wait", wait: "answer" });
-    f.github.removeLabel(9304, "needs:answer");
-    await poke(f, 9304);
-    await f.settle();
-    // 今の決まりは、回を取ったときに status:ready を外す（係のラベルとして）。plan は status:ready を人の入力として読むので、
-    // 付け直すまで足りないものの人待ちになる（PR の本文の「今の決まりから動きが変わる所」）
-    expect(f.github.labelsOf(9304)).not.toContain("status:ready");
-    expect(await f.planOf(9304)).toMatchObject({ phase: "human-wait", wait: "missing" });
-    f.github.addLabel(9304, "status:ready");
-    await poke(f, 9304);
-    await f.settle();
-    expect(await f.planOf(9304)).toMatchObject({ turn: "ai", run: 2 });
-    expect(f.fire.fired).toBe(2);
-  });
-
-  it("切り替えの直後も、関門は今の決まりで作業中の Issue を数える（番号の小さい待ちの Issue を枠を超えて起動しない）", async () => {
-    const f = await Factory.create("live");
-    f.extraVars = { WIP_LIMIT_PER_OWNER: "1" };
-    await rulesStart(f, 9312);
-    f.github.labels.set(9311, new Set(GO));
-    await f.webhook(issueLabel(9311, "status:ready", f.now));
-    await f.pump();
-    expect(await f.stateOf(9311)).toMatchObject({ turn: "waiting" });
-    f.engine = "plan";
-    expect(await f.stub.engineName()).toBe("plan");
-    await f.settle();
-    expect(await f.planOf(9311)).toMatchObject({ turn: "waiting", run: null });
-    expect(f.fire.fired).toBe(1);
-  });
-
-  it("Approve 待ちのまま切り替えても、D1 の approval_waits の行は 1 つ（今の決まりの入りを引き継ぎ、出たら閉じる）", async () => {
-    const f = await Factory.create("live");
-    await rulesOpened(f, 9313, SHA(313));
-    checks(f, SHA(313), "success");
-    // 今の決まりを Approve 待ちにする（チェックの Webhook の代わりに、指揮へ出来事を渡す）
-    const head = { pr: PR(9313), sha: SHA(313) };
-    await f.stub.receive({
-      deliveryId: "plan-switch-ci",
-      issue: 9313,
-      event: { type: "ci-passed", head, at: f.now },
-    });
-    await f.stub.receive({
-      deliveryId: "plan-switch-review",
-      issue: 9313,
-      event: { type: "review-passed", humanCheck: false, head, at: f.now },
-    });
-    expect(await f.stateOf(9313)).toMatchObject({ turn: "outside", passed: true });
-    await f.pump();
-    f.engine = "plan";
-    expect(await f.stub.engineName()).toBe("plan");
-    await f.settle();
-    expect(await f.planOf(9313)).toMatchObject({ phase: "approve-wait" });
-    const pull = pullOf(f, 9313);
-    if (pull) {
-      pull.state = "closed";
-      pull.mergedAt = new Date().toISOString();
-    }
-    f.github.close(9313);
-    await poke(f, 9313);
-    await f.settle();
-    expect(await rows("SELECT left_turn FROM approval_waits WHERE issue = 9313")).toEqual([
-      { left_turn: "done" },
-    ]);
-  });
-
-  it("plan → 今の決まりに戻す: plan の番と回の番号を写す（plan の間に始まった回も、今の決まりで取れる）", async () => {
-    const f = await Factory.create("live", "plan");
-    await start(f, 9305);
-    f.github.addLabel(9305, "needs:help");
-    await poke(f, 9305);
-    await f.settle();
-    f.github.removeLabel(9305, "needs:help");
-    await poke(f, 9305);
-    await f.settle();
-    expect(await f.planOf(9305)).toMatchObject({ run: 2 });
-    f.engine = "rules";
-    expect(await f.stub.engineName()).toBe("rules");
-    expect(await f.stateOf(9305)).toMatchObject({ turn: "ai", run: 2, claimed: false });
-    expect(await f.claim(9305, 1), "plan で止めた回は取れない").toMatchObject({ claimed: false });
-    expect(await f.claim(9305, 2), "plan が起動した回を、今の決まりで取る").toMatchObject({
-      claimed: true,
-    });
-    expect(await f.stub.planSnapshot()).toEqual([]);
-  });
-
-  it("plan → 今の決まりに戻す: 動いている回の期限を今から数え直す（すぐ出し直さない）", async () => {
-    const f = await Factory.create("live", "plan");
-    const token = await start(f, 9306);
-    await f.advanceWorking(f.now + 30 * MIN, [[9306, 1]]);
-    f.engine = "rules";
-    expect(await f.stub.engineName()).toBe("rules");
-    expect(await f.stateOf(9306)).toMatchObject({ turn: "ai", run: 1, claimed: true });
-    await f.advance(10_000);
-    await f.pump();
-    expect(f.fire.fired, "出し直さない").toBe(1);
-    openPull(f, 9306, SHA(306));
-    expect(await f.done(9306, 1, "pr-created", token)).toBe(200);
-    expect(await f.stateOf(9306)).toMatchObject({ turn: "outside", run: 1 });
-  });
-
-  it("plan → 今の決まりに戻す: plan の Approve 待ちは、今の決まりの Approve 待ちとして続く（まとめに残り、行は 1 つ）", async () => {
-    const f = await Factory.create("live", "plan");
-    await approvable(f, 9308);
-    f.engine = "rules";
-    expect(await f.stub.engineName()).toBe("rules");
-    expect(await f.stateOf(9308)).toMatchObject({ turn: "outside", passed: true, deadline: null });
-    expect((await f.stub.approvalEntries()).map((a) => a.issue)).toContain(9308);
-    expect(await rows("SELECT left_at FROM approval_waits WHERE issue = 9308")).toEqual([
-      { left_at: null },
-    ]);
-  });
-
-  it("plan → 今の決まりに戻す: /done を送らずに黙った実装の回の Approve 待ちは、外の番（実装を出し直さない）", async () => {
-    const f = await Factory.create("live", "plan");
-    await start(f, 9309);
-    openPull(f, 9309, SHA(309));
-    checks(f, SHA(309), "success");
-    await poke(f, 9309);
-    await f.settle();
-    expect(await f.planOf(9309)).toMatchObject({ phase: "review-wait" });
-    // セッションが落ちた（/done も生存も来ない）。回が黙ったら PR の事実で Approve 待ち
-    await f.advance(AI_DEADLINE_MS);
-    await f.settle();
-    expect(await f.planOf(9309)).toMatchObject({ phase: "approve-wait" });
-    f.engine = "rules";
-    expect(await f.stub.engineName()).toBe("rules");
-    expect(await f.stateOf(9309)).toMatchObject({ turn: "outside", passed: true });
-    await f.advance(HOUR);
-    await f.pump();
-    expect(f.fire.fired).toBe(1);
-  });
-
-  it("plan → 今の決まりに戻す: plan の人待ちは人の番（起動しない）", async () => {
-    const f = await Factory.create("live", "plan");
-    const token = await start(f, 9307);
-    expect(await f.done(9307, 1, "blocked", token)).toBe(200);
-    await f.settle();
-    expect(await f.planOf(9307)).toMatchObject({ phase: "human-wait", wait: "answer" });
-    f.engine = "rules";
-    expect(await f.stub.engineName()).toBe("rules");
-    expect(await f.stateOf(9307)).toMatchObject({ turn: "human", run: 1 });
-    await f.advance(HOUR);
-    await f.pump();
-    expect(f.fire.fired).toBe(1);
-  });
-});
-
 describe("親のレビュー（PR #137）で足した場面を plan で流す", () => {
   it("Routine が needs:answer を付けてから /done blocked（同じ見直しにまとまる）: 答え待ち。人が 1 回外せば進む", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     const token = await start(f, 9401);
     f.github.addLabel(9401, "needs:answer");
     await poke(f, 9401);
@@ -1132,7 +831,7 @@ describe("親のレビュー（PR #137）で足した場面を plan で流す", 
   });
 
   it("/done blocked が先（係が needs:answer を書いた後に Routine も付けた）: 人が 1 回外せば進む", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     const token = await start(f, 9402);
     expect(await f.done(9402, 1, "blocked", token)).toBe(200);
     await f.settle();
@@ -1147,7 +846,7 @@ describe("親のレビュー（PR #137）で足した場面を plan で流す", 
   });
 
   it("Routine が needs:answer を付け、/done の前に見直した: 人が止めたとして回を降ろす。人が 1 回外せば進む", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     const token = await start(f, 9403);
     f.github.addLabel(9403, "needs:answer");
     await poke(f, 9403);
@@ -1161,7 +860,7 @@ describe("親のレビュー（PR #137）で足した場面を plan で流す", 
   });
 
   it("係が人待ちを解いて needs:help を外す写しを出した後、流れる前に人も外した: 後で人が付けた needs:help を外さない", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     await implemented(f, 9404);
     checks(f, SHA(9404), "cancelled", "pending");
     await poke(f, 9404);
@@ -1184,7 +883,7 @@ describe("親のレビュー（PR #137）で足した場面を plan で流す", 
   });
 
   it("生存の知らせでは GitHub を読まない。読みの上限があっても、ほかの Issue の合図はすぐ見直す", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     f.extraVars = { PLAN_READS_PER_HOUR: "10" };
     await start(f, 9405);
     const reads = f.github.calls.filter((c) => c.method === "GET").length;
@@ -1205,7 +904,7 @@ describe("親のレビュー（PR #137）で足した場面を plan で流す", 
   });
 
   it("ラベルの写しが失われた: 書き終えないまま時間が過ぎたら、次の見直しで出し直す", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     const token = await start(f, 9407);
     expect(await f.done(9407, 1, "blocked", token)).toBe(200);
     await f.advance(5_000);
@@ -1221,7 +920,7 @@ describe("親のレビュー（PR #137）で足した場面を plan で流す", 
   });
 
   it("実装の回が /done の前に PR を開いた: CI が落ちても直しを起動せず、回に任せる。/done の後は PR の事実で決める", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     const token = await start(f, 9408);
     openPull(f, 9408, SHA(408));
     checks(f, SHA(408), "failure", "success");
@@ -1236,7 +935,7 @@ describe("親のレビュー（PR #137）で足した場面を plan で流す", 
   });
 
   it("枠が空いたら（Approve 待ちに入った）、待ちの Issue を毎時を待たずに見直して起動する", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     f.extraVars = { WIP_LIMIT_PER_OWNER: "1" };
     await implemented(f, 9411);
     await label(f, 9410, GO);
@@ -1250,7 +949,7 @@ describe("親のレビュー（PR #137）で足した場面を plan で流す", 
   });
 
   it("理由のラベルを書く写しが流れる前に原因が消えた: 後から付いたラベルは係の消し残しとして外す（人が止めたと読まない）", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     await implemented(f, 9412);
     checks(f, SHA(9412), "cancelled", "pending");
     await poke(f, 9412);
@@ -1268,7 +967,7 @@ describe("親のレビュー（PR #137）で足した場面を plan で流す", 
   });
 
   it("PR を開いて /done の前の実装の回を人が止めた: その回も降ろす（/owner は stale・/done は受けない）", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     const token = await start(f, 9413);
     openPull(f, 9413, SHA(413));
     await poke(f, 9413);
@@ -1283,7 +982,7 @@ describe("親のレビュー（PR #137）で足した場面を plan で流す", 
   });
 
   it("古い回のセッションの生存では、今の回の期限を延ばさない", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     await start(f, 9414);
     // 回 1 が黙って期限切れ → 回 2 を出し直す
     await f.advance(AI_DEADLINE_MS);
@@ -1301,9 +1000,8 @@ describe("親のレビュー（PR #137）で足した場面を plan で流す", 
   });
 
   it("毎時の突き合わせは、まだ見直していない Issue（状態の名前が無い）も拾う", async () => {
-    const f = await Factory.create("live", "plan");
-    expect(await f.stub.engineName()).toBe("plan");
-    // 切り替えで移したが、まだ見直せていない Issue（合図のラベルは無い）
+    const f = await Factory.create("live");
+    // 台帳はあるが、まだ見直せていない Issue（前の決まりから plan に切り替えたときに移した Issue など。合図のラベルは無い）
     await runInDurableObject(f.stub, (_i, state) => {
       state.storage.sql.exec("INSERT INTO plan_issues (issue, turn) VALUES (9409, 'human')");
     });
@@ -1314,9 +1012,93 @@ describe("親のレビュー（PR #137）で足した場面を plan で流す", 
   });
 });
 
+describe("配り直し（Issue #154。前の決まりと影を消した版を配る）", () => {
+  it("前の決まりの表が残った指揮でも、動いている回はそのまま生存を送り、/done を受けて続きが進む", async () => {
+    const f = await Factory.create("live");
+    const token = await start(f, 9601);
+    // 配る前の版が作っていた表（前の決まりの台帳・切り替えの控え）が残っている指揮を、作り直す（配り直しと同じ）
+    await runInDurableObject(f.stub, (_i, state) => {
+      state.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS issues (issue INTEGER PRIMARY KEY, turn TEXT NOT NULL, deadline INTEGER,
+          expired INTEGER NOT NULL, run INTEGER NOT NULL, claimed INTEGER NOT NULL, waiting_since INTEGER);
+        INSERT INTO issues VALUES (9601, 'ai', 0, 0, 1, 1, NULL);
+        CREATE TABLE IF NOT EXISTS director_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        INSERT INTO director_meta VALUES ('engine', 'plan');
+        CREATE TABLE IF NOT EXISTS approval_entries (issue INTEGER PRIMARY KEY, id TEXT NOT NULL,
+          since INTEGER NOT NULL, pr INTEGER, sha TEXT, remind_at INTEGER NOT NULL, queued INTEGER NOT NULL);
+      `);
+    });
+    await f.restart();
+    // 動いている回は、生存の知らせで続き（前の決まりの期限 0 で、期限切れにしない）、/owner は current のまま
+    await f.advance(AI_DEADLINE_MS / 2);
+    expect(await f.heartbeat(9601, 1, "session-9601-1")).toBe(200);
+    await f.advance(AI_DEADLINE_MS / 2);
+    await f.settle();
+    expect(await f.planOf(9601)).toMatchObject({ phase: "implementing", run: 1 });
+    expect(await owner(f, "session-9601-1")).toBe("current");
+    // /done を受けて、レビュー待ちに進む。起動し直さない
+    openPull(f, 9601, SHA(9601));
+    expect(await f.done(9601, 1, "pr-created", token)).toBe(200);
+    await f.settle();
+    expect(await f.planOf(9601)).toMatchObject({ phase: "review-wait" });
+    expect(fires(f, 9601)).toHaveLength(1);
+  });
+
+  it("台帳の無い Issue を初めて見直すとき、起動する回は、前に使った回の番号（取った記録）より上にする", async () => {
+    const f = await Factory.create("live");
+    // 前の決まりの回 3 を取った記録だけが残っている Issue（plan の台帳は無い）
+    await runInDurableObject(f.stub, (_i, state) => {
+      state.storage.sql.exec(
+        `INSERT INTO claims (issue, run, job, token_hash, claimed_at, outcome, done_at)
+         VALUES (9602, 3, 'implement', 'x', 0, 'blocked', 1)`,
+      );
+    });
+    await label(f, 9602, GO);
+    await f.settle();
+    expect(await f.planOf(9602)).toMatchObject({ turn: "ai", run: 4 });
+    expect(await f.claim(9602, 4, "session-9602-4")).toMatchObject({ claimed: true });
+  });
+
+  it("前の決まりの時代に終わった Issue（台帳の表 issues にだけ回があり、起動の依頼・取った記録が無い）も、その回より上で起動する", async () => {
+    const f = await Factory.create("live");
+    // 前の決まりの回 1（影の間のリファインメント。起動の依頼は指揮に残っていない）。D1 の runs と、前の決まりの表 issues にだけある
+    await env.DB.prepare(
+      "INSERT INTO runs (repository, issue, run, job, end_kind) VALUES (?, 9701, 1, 'refine', 'superseded')",
+    )
+      .bind(FAKE_REPOSITORY)
+      .run();
+    await runInDurableObject(f.stub, (_i, state) => {
+      state.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS issues (issue INTEGER PRIMARY KEY, turn TEXT NOT NULL, deadline INTEGER,
+          expired INTEGER NOT NULL, run INTEGER NOT NULL, claimed INTEGER NOT NULL, waiting_since INTEGER);
+        INSERT INTO issues VALUES (9701, 'done', NULL, 0, 1, 0, NULL);
+      `);
+    });
+    const token = await start(f, 9701, 2);
+    openPull(f, 9701, SHA(9701));
+    expect(await f.done(9701, 2, "pr-created", token)).toBe(200);
+    await f.settle();
+    expect(await f.planOf(9701)).toMatchObject({ phase: "review-wait" });
+    // 前の回の行はそのまま、今回の回は新しい行に、起動と終わりが入る
+    expect(
+      await rows("SELECT run, job, end_kind, outcome FROM runs WHERE issue = 9701 ORDER BY run"),
+    ).toEqual([
+      { run: 1, job: "refine", end_kind: "superseded", outcome: null },
+      { run: 2, job: "implement", end_kind: "done", outcome: "pr-created" },
+    ]);
+  });
+
+  it("前の決まりの表 issues が無い指揮（新しく作った指揮）でも、回の番号の下限を決められる", async () => {
+    const f = await Factory.create("live");
+    await label(f, 9702, GO);
+    await f.settle();
+    expect(await f.planOf(9702)).toMatchObject({ turn: "ai", run: 1 });
+  });
+});
+
 describe("係の回の後の status:in-progress（Issue #147）を plan で流す", () => {
   it("係の PR がマージされ、Issue が開いたまま → status:ready と status:in-progress を 1 度だけ外し、起動しない。合図を付け直したら新しいまとまり", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     await approvable(f, 9501);
     expect(f.github.labelsOf(9501)).toContain("status:in-progress");
     const labelActions = () =>
@@ -1351,7 +1133,7 @@ describe("係の回の後の status:in-progress（Issue #147）を plan で流�
   });
 
   it("台帳に回の無い Issue に、人が status:in-progress を付けた → 人が進めている。ラベルを書かない", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     await label(f, 9502, ["status:in-progress"]);
     await f.settle();
     expect(await f.planOf(9502)).toMatchObject({ phase: "human-driven" });
@@ -1400,7 +1182,7 @@ describe("本物で見つかった小さな残り（Issue #155）を plan で流
     );
 
   it("1: マージの後に status:ready を外し終えた後で、人が付け直した status:ready は外さず、新しいまとまりとして起動する", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     await approvable(f, 9601);
     const pull = pullOf(f, 9601);
     if (pull) {
@@ -1421,7 +1203,7 @@ describe("本物で見つかった小さな残り（Issue #155）を plan で流
   });
 
   it("2: レビュー待ちの PR に届くチェックの終わりのうち、見直しが読まないもの（Pullfrog の実行・ほかの App）では GitHub を読まない", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     await implemented(f, 9602);
     const sha = SHA(9602);
     // PR が開いてから CI が通るまでに届く、チェックの終わり（本物の並びに近いもの）
@@ -1450,7 +1232,7 @@ describe("本物で見つかった小さな残り（Issue #155）を plan で流
   });
 
   it("3: 係の回の後に Issue を閉じた → implement:auto も外す。開き直しても、合図を付け直すまで起動しない", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     await implemented(f, 9603);
     f.github.close(9603);
     await poke(f, 9603);

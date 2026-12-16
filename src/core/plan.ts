@@ -25,7 +25,7 @@
  * 係が出す人待ちは、同じ理由・回・頭の commit で人が解いたものを、出し直さない。原因がもう今の姿に無ければ出さない。
  * 同じ頭の commit に、直しを 2 度頼まない（回の行の頭の commit で見分ける）。GitHub の時刻と係の時計は比べない。
  */
-import { selectToStart, type Owners } from "./gate.ts";
+import { initialState, selectToStart, type Owners } from "./gate.ts";
 import { type LabelFlags, labelFlags } from "./labels.ts";
 import {
   DEFAULT_STATUS_NAMES,
@@ -49,7 +49,6 @@ import {
   OUTSIDE_DEADLINE_MS,
   START_DEADLINE_MS,
 } from "./rules.ts";
-import { initialState } from "./turn.ts";
 import type { IssueState, Job, Turn, Work } from "./types.ts";
 
 /**

@@ -14,7 +14,6 @@ import {
   dmText,
   escapeSlack,
   formatAge,
-  humanReason,
   issueMeta,
   issueMetas,
   isSlackNotice,
@@ -31,35 +30,6 @@ import {
 const HOUR = 3_600_000;
 const T = Date.UTC(2031, 0, 6, 9, 0);
 const REPO = "test-owner/test-repo";
-
-describe("知らせる理由", () => {
-  it("係が人の番に移した理由は、知らせる理由に直す", () => {
-    assert.equal(humanReason("done:blocked"), "answer");
-    assert.equal(humanReason("done:failed"), "help");
-    assert.equal(humanReason("check-halted"), "help");
-    assert.equal(humanReason("ready-failed"), "help");
-    assert.equal(humanReason("ci-failed"), "help");
-    assert.equal(humanReason("review-changes"), "help");
-    assert.equal(humanReason("expire"), "expired");
-    assert.equal(humanReason("fire-timeout"), "fire");
-    assert.equal(humanReason("fire-failed"), "fire");
-    assert.equal(humanReason("pr-closed"), "pr-closed");
-    assert.equal(humanReason("review-passed"), "approve");
-    assert.equal(humanReason("done:refined-interactive"), "interactive");
-  });
-
-  it("人が自分で人の番に移したときは知らせない", () => {
-    assert.equal(humanReason("blocked"), null);
-    assert.equal(humanReason("unready"), null);
-    assert.equal(humanReason("unrefine"), null);
-    assert.equal(humanReason("hold"), null);
-  });
-
-  it("知らない理由は other として知らせる（Object の持ち物の名前も知らない理由）", () => {
-    assert.equal(humanReason("something-new"), "other");
-    assert.equal(humanReason("toString"), "other");
-  });
-});
 
 describe("設定の読み方", () => {
   it("SLACK_USERS は、ログイン名を小文字にそろえ、形の合う ID だけを残す", () => {

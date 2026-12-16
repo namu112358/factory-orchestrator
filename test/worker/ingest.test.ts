@@ -1,11 +1,12 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DIRECTOR_NAME } from "../../src/director.ts";
 import { AI_DEADLINE_MS } from "../../src/core/rules.ts";
 import { forwardPending } from "../../src/forward.ts";
 import { handleGithub, handleSignal } from "../../src/ingest.ts";
+import { clearRecords, count as countRows, Factory, MIN } from "./support/factory.ts";
+import { GO, start } from "./support/plan-flow.ts";
 
 const URL_BASE = "https://worker.example";
 const encoder = new TextEncoder();
@@ -360,17 +361,28 @@ describe("秘密の値が置かれていないとき", () => {
 });
 
 describe("指揮へ渡す", () => {
-  const director = () => env.DIRECTOR.getByName(DIRECTOR_NAME);
-  const stateOf = async (issue: number) =>
-    (await director().snapshot()).find((s) => s.issue === issue);
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    await clearRecords();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   const inbox = (delivery: string) =>
-    env.DB.prepare("SELECT issue, event, forwarded_at FROM director_inbox WHERE delivery_id = ?")
+    env.DB.prepare(
+      "SELECT issue, event, change, forwarded_at FROM director_inbox WHERE delivery_id = ?",
+    )
       .bind(delivery)
-      .first<{ issue: number; event: string; forwarded_at: number | null }>();
-  const transitionCount = async (issue: number) =>
-    (await env.DB.prepare("SELECT COUNT(*) AS n FROM turn_transitions WHERE issue = ?")
-      .bind(issue)
-      .first<{ n: number }>())!.n;
+      .first<{
+        issue: number;
+        event: string;
+        change: string | null;
+        forwarded_at: number | null;
+      }>();
+  const reviews = (issue: number) =>
+    countRows("SELECT COUNT(*) AS n FROM plan_shadow WHERE issue = ? AND engine = 'plan'", issue);
+  const labeled = (issue: number) => ({ event: "issues", payload: labeledIssue(issue) });
 
   /** 指揮へ渡す所だけが失敗する env（D1 はそのまま） */
   const brokenDirector = {
@@ -397,16 +409,20 @@ describe("指揮へ渡す", () => {
     });
   }
 
-  it("番の出来事を受け箱に入れて指揮へ渡し、渡せた印を付ける", async () => {
-    const delivery = newDelivery();
-    const response = await postGithub("issues", labeledIssue(1201), { delivery });
+  it("番の出来事を受け箱に入れて指揮へ渡し、渡せた印を付ける。指揮は見直しの合図にする", async () => {
+    const f = await Factory.create("live");
+    f.github.labels.set(1201, new Set(GO));
+    const response = await f.webhook(labeled(1201));
 
     expect(response.status).toBe(200);
-    const row = await inbox(delivery);
+    const row = await inbox(response.delivery);
     expect(row?.issue).toBe(1201);
     expect(JSON.parse(row!.event)).toMatchObject({ type: "ready" });
+    expect(row?.change, "ラベルの出来事の中身（change）は書かない").toBeNull();
     expect(row?.forwarded_at, "渡せた印").not.toBeNull();
-    expect((await stateOf(1201))?.turn, "指揮で番が移った").toMatch(/^(ai|waiting)$/);
+    await f.settle();
+    expect(await reviews(1201), "指揮が見直した").toBe(1);
+    expect(f.fire.fired, "今の姿（合図のラベル）で起動した").toBe(1);
   });
 
   it("番の出来事に直せない出来事は、受け箱に入れない", async () => {
@@ -419,44 +435,54 @@ describe("指揮へ渡す", () => {
     expect(await inbox(delivery)).toBeNull();
   });
 
-  it("保存の後に指揮へ渡せなければ 500。送り直しが重複でも渡し直し、状態は 1 回だけ変わる", async () => {
-    const delivery = newDelivery();
-    const failed = await handleGithub(
-      await signedRequest(delivery, labeledIssue(1203)),
-      brokenDirector,
-    );
+  it("保存の後に指揮へ渡せなければ 500。送り直しが重複でも渡し直し、見直しの合図は 1 回だけ", async () => {
+    const f = await Factory.create("live");
+    f.github.labels.set(1203, new Set(GO));
+    f.directorDown = true;
+    const failed = await f.webhook(labeled(1203));
+    const delivery = failed.delivery;
 
     expect(failed.status, "指揮に届かないので 500").toBe(500);
     expect(await countEvents(delivery), "出来事は保存できた").toBe(1);
     expect((await inbox(delivery))?.forwarded_at, "まだ渡せていない").toBeNull();
-    expect(await stateOf(1203), "指揮は知らない").toBeUndefined();
+    await f.settle();
+    expect(await f.planOf(1203), "指揮は知らない").toBeUndefined();
+    expect(f.fire.fired).toBe(0);
 
-    const resent = await postGithub("issues", labeledIssue(1203), { delivery });
+    f.directorDown = false;
+    const resent = await f.webhook(labeled(1203), delivery);
     expect(resent.status, "送り直しは 200").toBe(200);
-    expect(await resent.json(), "重複として答える").toEqual({ stored: false, duplicate: true });
+    expect(resent.body, "重複として答える").toEqual({ stored: false, duplicate: true });
     expect((await inbox(delivery))?.forwarded_at, "渡せた印").not.toBeNull();
-    expect((await stateOf(1203))?.turn, "指揮に届いた").toMatch(/^(ai|waiting)$/);
-    const count = await transitionCount(1203);
+    await f.settle();
+    expect(f.fire.fired, "指揮に届いて起動した").toBe(1);
+    const reviewed = await reviews(1203);
 
-    const third = await postGithub("issues", labeledIssue(1203), { delivery });
-    expect(await third.json()).toEqual({ stored: false, duplicate: true });
-    expect(await transitionCount(1203), "3 回めでは移らない").toBe(count);
+    const third = await f.webhook(labeled(1203), delivery);
+    expect(third.body).toEqual({ stored: false, duplicate: true });
+    await f.settle();
+    expect(await reviews(1203), "3 回めでは見直さない").toBe(reviewed);
+    expect(f.fire.fired).toBe(1);
   });
 
   it("送り直しが来なくても、毎時の渡し直しで指揮に届く", async () => {
-    const delivery = newDelivery();
-    const failed = await handleGithub(
-      await signedRequest(delivery, labeledIssue(1204)),
-      brokenDirector,
-    );
+    const f = await Factory.create("live");
+    f.github.labels.set(1204, new Set(GO));
+    f.directorDown = true;
+    const failed = await f.webhook(labeled(1204));
     expect(failed.status).toBe(500);
+    f.directorDown = false;
 
-    const result = await forwardPending(env);
-    expect(result.failed).toBe(0);
-    expect(result.forwarded).toBeGreaterThanOrEqual(1);
-    expect((await inbox(delivery))?.forwarded_at).not.toBeNull();
-    expect((await stateOf(1204))?.turn).toMatch(/^(ai|waiting)$/);
-    expect(await forwardPending(env), "渡すものが残っていない").toEqual({
+    expect(await forwardPending(f.workerEnv())).toEqual({
+      forwarded: 1,
+      failed: 0,
+      skipped: 0,
+      more: false,
+    });
+    expect((await inbox(failed.delivery))?.forwarded_at).not.toBeNull();
+    await f.settle();
+    expect(f.fire.fired, "渡し直した合図で起動した").toBe(1);
+    expect(await forwardPending(f.workerEnv()), "渡すものが残っていない").toEqual({
       forwarded: 0,
       failed: 0,
       skipped: 0,
@@ -481,38 +507,36 @@ describe("指揮へ渡す", () => {
       .bind(delivery)
       .first<{ attempts: number }>();
     expect(attempts?.attempts).toBe(1);
-    await forwardPending(env);
   });
 
-  it("生存の知らせを指揮へ渡し、AI の番の期限を延ばす", async () => {
-    const t = Date.now();
-    // 指揮 main はほかのテストと共有で、関門の枠が埋まっていることがあるので、回を取った AI の番を直に置く
-    // 今の期限は、知らせで延びた後の期限（受けた時刻 + AI_DEADLINE_MS）より前に置く
-    const before = t + AI_DEADLINE_MS / 2;
-    await runInDurableObject(director(), (_instance, state) => {
-      state.storage.sql.exec(
-        `INSERT INTO issues (issue, turn, deadline, expired, run, claimed, waiting_since)
-         VALUES (1206, 'ai', ?, 0, 1, 1, NULL)`,
-        before,
-      );
-    });
+  it("生存の知らせを指揮へ渡し、回の生存の時刻を書く。AI の番の期限はその時刻から数える", async () => {
+    const f = await Factory.create("live");
+    await start(f, 1206);
+    const claimedAt = f.now;
+    const sessionId = "session-1206-1";
 
-    const response = await postSignal({
-      kind: "alive",
-      session_id: `session-heartbeat-${t}`,
-      hook: "PostToolUse",
-      tool: "Bash",
-      at: new Date(t).toISOString(),
-      issue: 1206,
-      round: 1,
-    });
-    expect(response.status).toBe(200);
+    await f.advance(AI_DEADLINE_MS / 2);
+    const aliveAt = f.now;
+    expect(await f.heartbeat(1206, 1, sessionId)).toBe(200);
     const signal = await env.DB.prepare("SELECT id FROM session_signals WHERE session_id = ?")
-      .bind(`session-heartbeat-${t}`)
+      .bind(sessionId)
       .first<{ id: number }>();
     const row = await inbox(`signal:${signal!.id}`);
     expect(row?.forwarded_at, "知らせの行の id で受け箱に入り、渡せた").not.toBeNull();
-    expect((await stateOf(1206))!.deadline!, "期限が延びた").toBeGreaterThan(before);
+    const alive = await runInDurableObject(f.stub, (_instance, state) =>
+      state.storage.sql
+        .exec<{ alive_at: number | null }>(
+          "SELECT alive_at FROM plan_runs WHERE issue = 1206 AND run = 1",
+        )
+        .one(),
+    );
+    expect(alive.alive_at, "回の生存の時刻").toBe(aliveAt);
+
+    // 取った時刻からの期限は過ぎても、知らせの時刻からの期限の前なので、出し直さない
+    await f.advanceTo(claimedAt + AI_DEADLINE_MS + MIN);
+    await f.pump();
+    expect(f.fire.fired, "出し直さない").toBe(1);
+    expect(await f.planOf(1206)).toMatchObject({ phase: "implementing", run: 1 });
   });
 });
 

@@ -60,7 +60,10 @@ const labeled = (
   },
 });
 
-/** sender が implement:auto を付け、続けて status:ready を付ける（着手の合図がそろう） */
+/**
+ * sender が implement:auto を付け、続けて status:ready を付ける（着手の合図がそろう）。偽の GitHub のラベルも変える
+ * （指揮は今の姿を読んで決める。Webhook は見直しの合図と、回の持ち主の材料）
+ */
 async function start(f: Factory, issue: number, sender: string) {
   const at = f.now;
   f.github.addLabel(issue, "implement:auto");
@@ -107,18 +110,18 @@ describe("次の口に移る", () => {
     ];
     ports(f, [URL_1, p1], [URL_2, p2], [URL_3, p3]);
     await start(f, 12801, "dev-a");
-    await f.pump();
+    await f.settle();
     expect([p1.calls.length, p2.calls.length, p3.calls.length]).toEqual([1, 1, 0]);
     expect(p2.calls[0]?.authorization).toBe("Bearer test-token-2");
     expect(await attempts(12801)).toEqual([
       { port: "login:dev-a", result: "rate-limited", http_status: 429 },
       { port: "login:dev-a#2", result: "fired", http_status: 200 },
     ]);
-    expect(await f.stateOf(12801)).toMatchObject({ turn: "ai", run: 1 });
+    expect(await f.planOf(12801)).toMatchObject({ turn: "ai", run: 1 });
 
     // 1 つめの 429 の覚えが切れるまで、同じ人の次の依頼も 1 つめを呼ばずに 2 つめで起動する
     await start(f, 12802, "dev-a");
-    await f.pump();
+    await f.settle();
     expect([p1.calls.length, p2.calls.length]).toEqual([1, 2]);
     expect(await attempts(12802)).toEqual([
       { port: "login:dev-a#2", result: "fired", http_status: 200 },
@@ -133,14 +136,14 @@ describe("次の口に移る", () => {
     const p3 = new FakeFire();
     ports(f, [URL_1, p1], [URL_2, p2], [URL_3, p3]);
     await start(f, 12811, "dev-a");
-    await f.pump();
+    await f.settle();
     expect([p1.calls.length, p2.calls.length, p3.calls.length]).toEqual([1, 1, 1]);
     expect(await attempts(12811)).toEqual([
       { port: "login:dev-a", result: "fatal", http_status: 404 },
       { port: "login:dev-a#2", result: "fatal", http_status: 401 },
       { port: "login:dev-a#3", result: "fired", http_status: 200 },
     ]);
-    expect(await f.stateOf(12811)).toMatchObject({ turn: "ai", run: 1 });
+    expect(await f.planOf(12811)).toMatchObject({ turn: "ai", run: 1 });
   });
 
   it("5xx・通信の失敗は、同じ口で MAX_FIRE_FAILURES 回続いてから 2 つめに移る", async () => {
@@ -150,7 +153,7 @@ describe("次の口に移る", () => {
     ports(f, [URL_1, p1], [URL_2, p2]);
     await start(f, 12821, "dev-a");
     for (let i = 0; i < 20 && p2.calls.length === 0; i++) {
-      await f.pump();
+      await f.settle();
       await f.advance(5 * 60_000);
     }
     expect(p1.calls).toHaveLength(MAX_FIRE_FAILURES);
@@ -162,7 +165,7 @@ describe("次の口に移る", () => {
     expect(results.slice(MAX_FIRE_FAILURES)).toEqual([
       { port: "login:dev-a#2", result: "fired", http_status: 200 },
     ]);
-    expect(await f.stateOf(12821)).toMatchObject({ turn: "ai", run: 1 });
+    expect(await f.planOf(12821)).toMatchObject({ turn: "ai", run: 1 });
   });
 
   it("5xx の後で実は 1 つめでも起動していて、セッションが 2 つできても、回を取れるのは 1 つだけ（取れなかったほうが降りる）", async () => {
@@ -172,7 +175,7 @@ describe("次の口に移る", () => {
     ports(f, [URL_1, p1], [URL_2, p2]);
     await start(f, 12831, "dev-a");
     for (let i = 0; i < 20 && p2.calls.length === 0; i++) {
-      await f.pump();
+      await f.settle();
       await f.advance(5 * 60_000);
     }
     // 1 つめのアカウントでも、2 つめのアカウントでも、同じ回のセッションが起動している
@@ -200,7 +203,7 @@ describe("次の口に移る", () => {
     const p3 = new FakeFire("rate-limited", { retryAfterSeconds: 600 });
     ports(f, [URL_1, p1], [URL_2, p2], [URL_3, p3]);
     await start(f, 12841, "dev-a");
-    await f.pump();
+    await f.settle();
     expect([p1.calls.length, p2.calls.length, p3.calls.length]).toEqual([1, 1, 1]);
     for (const p of [p1, p2, p3]) p.mode = "ok";
 
@@ -217,10 +220,10 @@ describe("次の口に移る", () => {
       result: "fired",
       http_status: 200,
     });
-    expect(await f.stateOf(12841)).toMatchObject({ turn: "ai", run: 1 });
+    expect(await f.planOf(12841)).toMatchObject({ turn: "ai", run: 1 });
   });
 
-  it("人の口がどれも使えなければ、既定の口には移らずに人の番（needs:help）にする", async () => {
+  it("人の口がどれも使えなければ、既定の口には移らずに人待ち（起動の失敗。needs:help）にする", async () => {
     const f = await Factory.create("live");
     f.extraVars = { ...THREE };
     const [p1, p2, p3] = [
@@ -230,14 +233,14 @@ describe("次の口に移る", () => {
     ];
     ports(f, [URL_1, p1], [URL_2, p2], [URL_3, p3]);
     await start(f, 12851, "dev-a");
-    await f.pump();
+    await f.settle();
     expect([p1.calls.length, p2.calls.length, p3.calls.length]).toEqual([1, 1, 1]);
     expect(f.fire.calls).toHaveLength(0);
-    expect(await f.stateOf(12851)).toMatchObject({ turn: "human" });
+    expect(await f.planOf(12851)).toMatchObject({ phase: "human-wait", wait: "fire-failed" });
     expect(f.github.labelsOf(12851)).toContain("needs:help");
     expect(
       await count(
-        "SELECT COUNT(*) AS n FROM turn_transitions WHERE issue = 12851 AND to_turn = 'human' AND reason = 'fire-failed'",
+        "SELECT COUNT(*) AS n FROM runs WHERE issue = 12851 AND end_kind = 'fire-failed'",
       ),
     ).toBe(1);
   });
@@ -250,9 +253,9 @@ describe("次の口に移る", () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
       await start(f, 12861, "dev-a");
-      await f.pump();
+      await f.settle();
       expect(p3.calls).toHaveLength(0);
-      expect(await f.stateOf(12861)).toMatchObject({ turn: "human" });
+      expect(await f.planOf(12861)).toMatchObject({ phase: "human-wait", wait: "fire-failed" });
       const lines = logged.mock.calls.map((c) => String(c[0]));
       expect(lines.filter((l) => l.startsWith("起動の口の設定"))).toContainEqual(
         expect.stringMatching(/3 番めの口は、上限（2）を超えるので使いません$/),
@@ -273,7 +276,7 @@ describe("次の口に移る", () => {
     const px = new FakeFire();
     ports(f, [URL_X, px]);
     await start(f, 12871, "dev-c");
-    await f.pump();
+    await f.settle();
     expect(f.fire.calls.map((c) => c.url)).toEqual([URL_DEFAULT]);
     expect(px.calls.map((c) => c.authorization)).toEqual(["Bearer test-token-x"]);
     expect(await attempts(12871)).toEqual([
@@ -295,7 +298,7 @@ describe("次の口に移る", () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
       await start(f, 12881, "dev-a");
-      await f.pump();
+      await f.settle();
     } finally {
       logged.mockRestore();
     }
@@ -307,7 +310,7 @@ describe("次の口に移る", () => {
 });
 
 describe("値はあるのに使える口が無い人", () => {
-  it("既定の口では起動せず、起動せずに人の番にする（no-routine）。ほかの人は響かない", async () => {
+  it("既定の口では起動せず、起動せずに人待ちにする（no-routine）。ほかの人は響かない", async () => {
     const f = await Factory.create("live");
     f.extraVars = {
       ...THREE,
@@ -319,13 +322,13 @@ describe("値はあるのに使える口が無い人", () => {
     try {
       await start(f, 12891, "dev-b");
       await start(f, 12892, "dev-a");
-      await f.pump();
+      await f.settle();
     } finally {
       logged.mockRestore();
     }
     expect(f.fire.calls).toHaveLength(0);
     expect(p1.calls).toHaveLength(1);
-    expect(await f.stateOf(12891)).toMatchObject({ turn: "human" });
+    expect(await f.planOf(12891)).toMatchObject({ phase: "human-wait", wait: "fire-failed" });
     expect(f.github.labelsOf(12891)).toContain("needs:help");
     expect(
       await rows("SELECT result, port, detail FROM routine_fire_attempts WHERE issue = 12891"),
@@ -348,7 +351,7 @@ describe("口ごとの失敗の後始末", () => {
             .one().n,
       );
     await start(f, 12901, "dev-a");
-    await f.pump();
+    await f.settle();
     expect(await tries()).toBe(1);
     // 1 つめで実は起動していたセッションが、回を取る
     expect((await f.claim(12901, 1, "session-from-port-1")).claimed).toBe(true);

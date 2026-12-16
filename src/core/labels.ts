@@ -20,7 +20,7 @@ export const LABELS = {
 
 /**
  * 旧ラベルと、同じに扱う新しいラベル。旧ラベルは読むときだけ新しいラベルと同じに扱い、係は新しいラベルだけを書く
- * （開いている Issue に残った旧ラベルは、毎時の突き合わせが新しいラベルに写す。core/reconcile.ts の relabels）
+ * （開いている Issue に残った status:blocked-question・status:needs-human は、見直しが係のラベルとして外す。core/label-of.ts の OWN_LABELS）
  */
 export const OLD_LABELS: Readonly<Record<string, StatusLabel>> = {
   "refine:auto": LABELS.refine,

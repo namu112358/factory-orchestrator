@@ -39,7 +39,7 @@ describe("GET /board", () => {
   });
 
   it("鍵が無い・違うと 401。?key= だけでも 401", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     for (const headers of [{}, bearer("wrong-key"), bearer(""), bearer(env.SIGNAL_KEY)]) {
       expect((await board(f, headers)).status, JSON.stringify(headers)).toBe(401);
     }
@@ -48,7 +48,7 @@ describe("GET /board", () => {
   });
 
   it("鍵が置かれていないときは、どの鍵でも 401", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     const response = await handleBoard(
       new Request("https://worker.example/board", { headers: bearer("") }),
       { ...f.workerEnv(), STATE_READ_KEY: "" },
@@ -57,7 +57,7 @@ describe("GET /board", () => {
   });
 
   it("plan のとき 200 の HTML で、Issue の番号・持ち主・読みの回数が出る（守りのヘッダーが付く）", async () => {
-    const f = await Factory.create("live", "plan");
+    const f = await Factory.create("live");
     f.extraVars = { WIP_LIMIT_PER_OWNER: "2", WIP_LIMIT_TOTAL: "5" };
     await start(f, 9721);
     expect(await f.planOf(9721)).toMatchObject({ turn: "ai", run: 1 });
@@ -81,17 +81,6 @@ describe("GET /board", () => {
     expect(html).toContain(`この 1 時間: ${reads} / 1200`);
     // 鍵の値は HTML に入らない
     expect(html).not.toContain(env.STATE_READ_KEY);
-  });
-
-  it("plan でないとき 200 で、plan のときだけ表が出る旨を返す", async () => {
-    const f = await Factory.create("live", "rules");
-    const response = await board(f, bearer(env.STATE_READ_KEY));
-    expect(response.status).toBe(200);
-    expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8");
-    const html = await response.text();
-    expect(html).toContain("<code>rules</code>");
-    expect(html).toContain("<code>plan</code> のときだけ出ます");
-    expect(html).not.toContain("<table");
   });
 });
 
