@@ -252,6 +252,26 @@ curl -H "Authorization: Bearer $STATE_READ_KEY" https://<worker>/board > board.h
 - `director_stale_events`（古い出来事）・`github_events.ignored` の `echo`（係の書き込みのこだま）。
 - `approval_waits` の 24 時間の DM（毎時のまとめには、Approve 待ちの Issue が出る）。
 
+### 回の記録を作り直す（Issue #217）
+
+回の表 `runs` が欠けたときは、`queries/rebuild-runs.sql` で D1 の記録から作り直せます（使い方は問い合わせの冒頭）。`plan` の回の終わり（`run-end`）は、指揮が `runs` に直に書くだけで、D1 の記録の表には残りません。そこで、問い合わせは次の記録から終わりを作り直します。
+
+| 終わり（`end_kind`）              | 元にする記録                                                                                                                                     |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `done`                            | `routine_dones` の受けた行（前の決まりと同じ）                                                                                                   |
+| `expired`                         | `plan_shadow`（`engine` = `plan`）の `actions` の `end-run`（`end` = `expired`）。`ended_at` はその `at`                                         |
+| `superseded`（人が止めた）        | 同じく `end-run`（`end` = `stopped`）                                                                                                            |
+| `fire-failed`（起動を待ちすぎ）   | 同じく `end-run`（`end` = `fire-failed`）                                                                                                        |
+| `fire-failed`（起動をあきらめた） | `plan_shadow` で `wait` = `fire-failed` になった回（`run`）のうち、`routine_fire_attempts` に起動した試み（`fired`）が無く、`end-run` も無いもの |
+
+`turn_transitions` の `reason` が `plan:` で始まる移りからは、終わりを作りません（前の決まりの `reason` の読み方では、`plan` の期限切れ・起動の失敗が `superseded` に化けるため）。
+
+作り直せない・指揮と違う値になるもの:
+
+- 起動をあきらめた回の `ended_at`: 指揮はあきらめた時刻を書きますが、D1 にその時刻は残りません。問い合わせは、その回の最後の試みの `/fire` を呼んだ時刻（試みが無ければ、`wait` = `fire-failed` になった最初の見直しの時刻）にします。`/fire` の応答を待った分や、試みずにあきらめたとき（待つ長さの上限・口を使い切った）の分だけ、指揮の値より前（試みが無いときは後）になります。テスト（`test/worker/runs.test.ts`）は時計を止めて動かすので、この列も一致します。
+- 起動をあきらめた回で、あきらめた後の見直しが記録される前に D1 の書き込みが落ちた・人待ちの理由が出なかった（関門をもう通っていた）回は、終わりが作り直せません（NULL のまま）。
+- 前の決まりの前提 4・6（問い合わせの冒頭）: 起動の依頼が終わりの形になった後に届いた失敗の結果を、指揮は数えないが問い合わせは数える（`fire_failures`）。起動をあきらめたが番がもう先へ進んでいた回は、指揮も書かない。
+
 ## D1 に書けないとき（Issue #249）
 
 D1 は分析のための記録です。係を動かす道（出来事 → 見直し → 起動）は、D1 に書けなくても止めません。1 日の書き込みの上限（無料の枠）に当たったときは、読むのは通り、書くのだけが「D1_ERROR: Your account has exceeded D1's free tier daily row write limit」で落ちます。
