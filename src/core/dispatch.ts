@@ -56,7 +56,7 @@ export const MAX_BACKOFF_SECONDS = 15 * 60;
 /** `/fire` の本文（text）の上限 */
 export const MAX_FIRE_TEXT = 65_536;
 
-/** 写しに入ってよいラベル（指揮が書くラベルのすべて。旧ラベルは外すときだけ） */
+/** 写しに入ってよいラベル（指揮が書くラベルのすべて） */
 const STATUS_LABELS: readonly string[] = WRITTEN_LABELS;
 const JOBS: readonly string[] = ["implement", "refine", "fix", "rereview"];
 
