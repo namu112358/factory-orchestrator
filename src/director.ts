@@ -518,6 +518,9 @@ export class Director extends DurableObject<Env> {
       );
     `);
     this.planner.init();
+    // 作り直された後の最初の呼び出し（アラームを含む）の前に、見直しの待ちに合うアラームを掛け直す（Issue #202。
+    // 合図を台帳に書いた後、アラームを張る前に落ちても、残った待ちを流す）
+    void ctx.blockConcurrencyWhile(() => this.ensureAlarm());
   }
 
   /** 今の時刻。指揮が時計を読むのはここだけ（テストで差し替える） */
@@ -559,8 +562,7 @@ export class Director extends DurableObject<Env> {
       else this.planner.signal(issue, event?.type ?? delivery.pull?.kind ?? "fact", true, now);
       return { duplicate: false, accepted: true };
     });
-    await this.flushSafely();
-    await this.scheduleAlarm(now, false);
+    await this.afterWrite(now);
     return result;
   }
 
@@ -726,8 +728,7 @@ export class Director extends DurableObject<Env> {
       return { go: true, attemptId, port };
     });
     if (begin.go || begin.reason === "failed") {
-      await this.flushSafely();
-      await this.scheduleAlarm(now, false);
+      await this.afterWrite(now);
     }
     return begin;
   }
@@ -830,8 +831,7 @@ export class Director extends DurableObject<Env> {
       );
       return { gaveUp: false, delaySeconds };
     });
-    await this.flushSafely();
-    await this.scheduleAlarm(now, false);
+    await this.afterWrite(now);
     return outcome;
   }
 
@@ -853,8 +853,7 @@ export class Director extends DurableObject<Env> {
         at: now,
       });
     });
-    await this.flushSafely();
-    await this.scheduleAlarm(now, false);
+    await this.afterWrite(now);
   }
 
   /**
@@ -929,8 +928,7 @@ export class Director extends DurableObject<Env> {
   async readyFailed(request: ReadyRequest): Promise<void> {
     const now = this.now();
     this.ctx.storage.transactionSync(() => this.planner.readyFailed(request, now));
-    await this.flushSafely();
-    await this.scheduleAlarm(now, false);
+    await this.afterWrite(now);
   }
 
   /**
@@ -997,8 +995,7 @@ export class Director extends DurableObject<Env> {
       });
       return r;
     });
-    await this.flushSafely();
-    await this.scheduleAlarm(now, false);
+    await this.afterWrite(now);
     return result;
   }
 
@@ -1075,8 +1072,7 @@ export class Director extends DurableObject<Env> {
       );
       return { ok: true, outcome: input.outcome };
     });
-    await this.flushSafely();
-    await this.scheduleAlarm(now, false);
+    await this.afterWrite(now);
     return result;
   }
 
@@ -1729,6 +1725,27 @@ export class Director extends DurableObject<Env> {
     return this.sql
       .exec<{ n: number }>("SELECT COUNT(*) AS n FROM outbox WHERE dispatched IS NULL")
       .one().n;
+  }
+
+  /**
+   * 台帳に書いた後の続き。先にアラームを張り（D1 に書く間に指揮が作り直されても、見直しの待ちが残ったまま眠らない。
+   * Issue #202）、記録を D1 に書いてから、いちばん近い期限に掛け直す
+   */
+  private async afterWrite(now: number): Promise<void> {
+    await this.ensureAlarm();
+    await this.flushSafely();
+    await this.scheduleAlarm(now, false);
+  }
+
+  /**
+   * 見直しの待ち（plan_pending）があるのに、アラームが無いか、いちばん近い待ちより遅ければ、その時刻に掛け直す（早めるだけで、
+   * 外さない・遅らせない）。期限が過ぎた待ちは、すぐ鳴る。指揮を作ったときと、台帳に書いた直後（D1 に書く前）に呼ぶ（Issue #202）
+   */
+  private async ensureAlarm(): Promise<void> {
+    const next = this.planner.nextDue();
+    if (next === null) return;
+    const alarm = await this.ctx.storage.getAlarm();
+    if (alarm === null || alarm > next) await this.ctx.storage.setAlarm(next);
   }
 
   /** 出来事を受けたときの書き込み。書けなくても出来事は受けたことにし、記録は残してアラームで書き直す */

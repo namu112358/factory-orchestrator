@@ -36,3 +36,38 @@ export function parseIssues(json: unknown): IssueView[] {
 export function reconcileWindow(scheduledTime: number): number {
   return Math.floor(scheduledTime / 3_600_000) * 3_600_000;
 }
+
+/** 網（出来事があったのに見直しの記録が無い Issue）から、1 回の突き合わせで足す数の上限（Issue #202） */
+export const NET_LIMIT = 50;
+
+/** 網を読む幅（直近 1 時間の出来事。Issue #202） */
+export const NET_WINDOW_MS = 3_600_000;
+
+/** 見直しに積む Issue（ラベルで拾った Issue に、網の Issue を足したもの）と、網から足した数・上限で次の回へ回した数 */
+export type SweepWithNet = { issues: number[]; added: number; deferred: number };
+
+/**
+ * ラベルで拾った Issue（swept）に、網の Issue（net。古い出来事の順）を足す。重なりと 1 未満の番号は捨てる。
+ * 網から足すのは、swept に無いものを前から limit 件まで（超えた分は deferred に数え、次の回に任せる）。Issue #202
+ */
+export function withNet(
+  swept: readonly number[],
+  net: readonly number[],
+  limit: number = NET_LIMIT,
+): SweepWithNet {
+  const issues = [...new Set(swept.filter((n) => Number.isSafeInteger(n) && n > 0))];
+  const seen = new Set(issues);
+  const extra: number[] = [];
+  for (const n of net) {
+    if (!Number.isSafeInteger(n) || n <= 0 || seen.has(n)) continue;
+    seen.add(n);
+    extra.push(n);
+  }
+  const cap = Math.max(0, Math.floor(limit));
+  const added = extra.slice(0, cap);
+  return {
+    issues: [...issues, ...added],
+    added: added.length,
+    deferred: extra.length - added.length,
+  };
+}
