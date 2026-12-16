@@ -29,6 +29,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `src/naming.ts`        | 名前の設定（ブランチの形・PR を作るアカウント・元のブランチ・CI のチェックの名前）を環境変数から読む（`docs/naming.md`）                                                                                           |
 | `src/ports.ts`         | 人ごとの起動の口（秘密の値 `ROUTINE_FIRE_PORTS_<ログイン名>`・`ROUTINE_FIRE_PORTS_DEFAULT`・`FIRE_PORTS_PER_OWNER`）と枠の設定（`WIP_LIMIT_PER_OWNER`・`WIP_LIMIT_TOTAL`）を環境変数から読む（`docs/routines.md`） |
 | `src/slack.ts`         | 人の番の Slack の知らせ（DM と毎時のまとめ。キューの受け手。`docs/slack.md`）                                                                                                                                      |
+| `src/plan-shadow.ts`   | 今の姿を読んで決める形の影（`PLAN_SHADOW` が `1` のときだけ GitHub を読む。判定は `src/core/plan.ts`。`docs/plan-shadow.md`）                                                                                      |
 | `src/core/`            | 番の移りと関門を決める関数・出来事を番の出来事に直す関数                                                                                                                                                           |
 | `test/core/`           | `src/core/` のテスト（`node:test`）                                                                                                                                                                                |
 | `test/worker/`         | Worker のテスト（Vitest。Worker の実行環境の中で動く）                                                                                                                                                             |

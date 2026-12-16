@@ -10,10 +10,13 @@ import {
   findEcho,
   type LabelChange,
 } from "./core/echo.ts";
-import { admit } from "./core/gate.ts";
+import { admit, openSlots } from "./core/gate.ts";
 import { permissionFresh } from "./core/github.ts";
 import { LABELS, OLD_LABELS } from "./core/labels.ts";
 import { checkOrder } from "./core/order.ts";
+import { statusOf } from "./core/label-of.ts";
+import { plan, type Plan } from "./core/plan.ts";
+import { ledgerOf, phaseOfState, type DirectorRows } from "./core/plan-shadow.ts";
 import {
   isCurrentPull,
   revisionOf,
@@ -74,6 +77,8 @@ import type {
   Work,
 } from "./core/types.ts";
 import { sendActions } from "./dispatch.ts";
+import { namingOf } from "./naming.ts";
+import { MAX_SHADOW_ISSUES, planShadowOn, readObserved, type ShadowEnv } from "./plan-shadow.ts";
 import { limitsOf, portBookOf } from "./ports.ts";
 import { sendNotices } from "./slack.ts";
 
@@ -439,6 +444,8 @@ const toState = (row: IssueRow): IssueState => ({
  */
 export class Director extends DurableObject<Env> {
   private flushing = false;
+  /** 影の見直し（Issue #133）を 1 つずつ流す鎖。PLAN_SHADOW が "1" でなければ使わない */
+  private shadowing: Promise<void> = Promise.resolve();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -724,6 +731,9 @@ export class Director extends DurableObject<Env> {
     });
     await this.flushSafely();
     await this.scheduleAlarm(now, false);
+    if (delivery.issue > 0 && !result.duplicate) {
+      this.queueShadow([delivery.issue], delivery.event?.type ?? delivery.pull?.kind ?? "fact");
+    }
     return result;
   }
 
@@ -1312,6 +1322,169 @@ export class Director extends DurableObject<Env> {
     await this.flushSafely();
     await this.scheduleAlarm(now, false);
     return result;
+  }
+
+  /**
+   * 今の姿を読んで決める形の影（Issue #133。docs/plan-shadow.md）。PLAN_SHADOW が "1" のときだけ、Issue ごとに本物の GitHub を
+   * 読み（読むだけ）、plan（src/core/plan.ts）の答えを、今の決まりの番・状態と並べて D1 の plan_shadow に 1 行ずつ残す。
+   * 台帳にも GitHub にも書かない。起動もしない。読めなかった Issue も、読めなかったこととして残す。上限に当たったら、残りを読まない。
+   * 書いた行の数を返す（動かないときは 0）
+   */
+  async planShadow(issues: readonly number[], cause: string): Promise<number> {
+    const env = this.env as unknown as ShadowEnv;
+    if (!planShadowOn(env)) return 0;
+    const naming = namingOf(this.env);
+    const statements: D1PreparedStatement[] = [];
+    for (const issue of [...new Set(issues)].filter((n) => n > 0).slice(0, MAX_SHADOW_ISSUES)) {
+      const read = await readObserved(env, issue, naming, (input, init) =>
+        this.githubFetch(input, init),
+      );
+      if (read.outcome === "skipped") break;
+      const now = this.now();
+      const rows = this.directorRows(issue);
+      const rulePhase = phaseOfState(rows.state, rows.human !== null);
+      const p: Plan | null =
+        read.observed === null
+          ? null
+          : plan(ledgerOf(rows), read.observed, now, { room: this.shadowRoom(issue) });
+      const want = p === null ? null : statusOf(p.phase);
+      const current = read.observed?.status ?? null;
+      statements.push(
+        this.env.DB.prepare(
+          `INSERT INTO plan_shadow
+             (id, issue, at, cause, outcome, detail, api_calls, phase, wait, job, actions, next_at,
+              turn, work, run, passed, rule_phase, agree, status_name, status_category, want_category,
+              status_differs)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).bind(
+          crypto.randomUUID(),
+          issue,
+          now,
+          cause,
+          read.outcome,
+          read.detail,
+          read.calls,
+          p?.phase ?? null,
+          p?.wait ?? null,
+          p?.job ?? null,
+          p === null ? null : JSON.stringify(p.actions),
+          p?.nextAt ?? null,
+          rows.state?.turn ?? null,
+          rows.state?.work ?? null,
+          rows.state?.run ?? null,
+          rows.state === null ? null : rows.state.passed ? 1 : 0,
+          rulePhase,
+          p === null ? null : p.phase === rulePhase ? 1 : 0,
+          current?.name ?? null,
+          current?.category ?? null,
+          want?.category ?? null,
+          p === null ? null : p.actions.some((a) => a.type === "status") ? 1 : 0,
+        ),
+      );
+      if (read.outcome === "rate-limited") break;
+    }
+    if (statements.length === 0) return 0;
+    try {
+      await this.env.DB.batch(statements);
+    } catch (error) {
+      console.error("影の見直しを D1 に書けませんでした", error);
+      return 0;
+    }
+    return statements.length;
+  }
+
+  /** 積んだ影の見直しが終わるのを待つ（テストが使う） */
+  async shadowIdle(): Promise<void> {
+    await this.shadowing;
+  }
+
+  /** 影の見直しを鎖に積む（出来事の答えを待たせない。失敗は記録だけ） */
+  private queueShadow(issues: number[], cause: string): void {
+    if (!planShadowOn(this.env as unknown as ShadowEnv)) return;
+    const next = this.shadowing
+      .then(() => this.planShadow(issues, cause))
+      .then(
+        () => undefined,
+        (error: unknown) => console.error("影の見直しが失敗しました", issues, error),
+      );
+    this.shadowing = next;
+    this.ctx.waitUntil(next);
+  }
+
+  /** 影が GitHub を読む口（テストで偽の GitHub に差し替える） */
+  protected githubFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    return fetch(input, init);
+  }
+
+  /** 影の台帳の写しの元（今の台帳の、1 つの Issue の分） */
+  private directorRows(issue: number): DirectorRows {
+    const state = this.load(issue);
+    const fires = this.sql
+      .exec<{
+        run: number;
+        job: Job;
+        status: FireRow["status"];
+        started_at: number | null;
+        updated_at: number;
+      }>(
+        "SELECT run, job, status, started_at, updated_at FROM fires WHERE issue = ? ORDER BY run",
+        issue,
+      )
+      .toArray()
+      .map((r) => ({
+        run: r.run,
+        job: r.job,
+        status: r.status,
+        startedAt: r.started_at,
+        updatedAt: r.updated_at,
+      }));
+    const claims = this.sql
+      .exec<{
+        run: number;
+        job: Job;
+        claimed_at: number;
+        outcome: DoneOutcome | null;
+        done_at: number | null;
+      }>(
+        "SELECT run, job, claimed_at, outcome, done_at FROM claims WHERE issue = ? ORDER BY run",
+        issue,
+      )
+      .toArray()
+      .map((r) => ({
+        run: r.run,
+        job: r.job,
+        claimedAt: r.claimed_at,
+        outcome: r.outcome,
+        doneAt: r.done_at,
+      }));
+    const entry = this.sql
+      .exec<{ reason: HumanReason | null; since: number }>(
+        "SELECT reason, since FROM human_entries WHERE issue = ?",
+        issue,
+      )
+      .toArray()[0];
+    const label = this.loadLabel(issue);
+    return {
+      issue,
+      state,
+      fires,
+      claims,
+      human: entry && state?.turn === "human" ? { reason: entry.reason, since: entry.since } : null,
+      labelWrittenAt: label !== null && label.written_seq === label.seq ? label.written_at : null,
+      runOwner: this.runOwner(issue),
+    };
+  }
+
+  /** 影の関門: その Issue の持ち主に、今の決まりの台帳で空きがあるか（影は台帳を変えないので、近いもの） */
+  private shadowRoom(issue: number): boolean {
+    const states = this.loadActive();
+    const owners = new Map<number, string | null>(
+      states.map((state) => [
+        state.issue,
+        state.turn === "waiting" ? this.currentOwner(state.issue) : this.runOwner(state.issue),
+      ]),
+    );
+    return openSlots(states, this.currentOwner(issue), owners, limitsOf(this.env)) > 0;
   }
 
   /** 影でないときに、することを送る口（中身は dispatch.ts。テストで差し替える） */

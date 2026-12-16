@@ -23,6 +23,7 @@ import type { IssueState } from "./core/types.ts";
 import { DIRECTOR_NAME } from "./director.ts";
 import { type ForwardResult, forwardDelivery, inboxStatement } from "./forward.ts";
 import { namingOf } from "./naming.ts";
+import { planShadowOn } from "./plan-shadow.ts";
 
 /** 開いている Issue を読むページの上限（1 ページ 100 件） */
 export const MAX_ISSUE_PAGES = 5;
@@ -38,6 +39,8 @@ const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 export type ReconcileEnv = Omit<Env, "GITHUB_REPOSITORY"> & {
   GITHUB_REPOSITORY?: string;
   GITHUB_READ_TOKEN?: string;
+  /** "1" のときだけ、今の姿を読んで決める形の影を残す（Issue #133。docs/plan-shadow.md） */
+  PLAN_SHADOW?: string;
 };
 
 /** GitHub の API が失敗した・上限に当たった（その回を諦める） */
@@ -273,6 +276,20 @@ export async function runReconcile(
   const doneRequests = doneRelabels(states, closedLeftovers);
   const doneRelabeled =
     doneRequests.length > 0 ? await director.relabel(doneRequests, "done-labels") : [];
+  // 今の姿を読んで決める形の影（Issue #133）: 開いている Issue と、指揮が終わりと知らない Issue を見直して記録だけ残す
+  if (planShadowOn(env)) {
+    const shadowed = [
+      ...new Set([
+        ...view.issues.map((v) => v.issue),
+        ...states.filter((s) => s.turn !== "done").map((s) => s.issue),
+      ]),
+    ].toSorted((a, b) => a - b);
+    try {
+      await director.planShadow(shadowed, "reconcile");
+    } catch (error) {
+      console.error("影の見直しができませんでした", error);
+    }
+  }
   return {
     status: "ok",
     detail: null,
