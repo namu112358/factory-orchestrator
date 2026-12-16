@@ -166,11 +166,11 @@ describe("GET /state", () => {
       headers: key === null ? {} : { authorization: `Bearer ${key}` },
     });
 
-  it("読むだけの鍵が合えば、plan（Issue ごとの見直しの答え）・ports（上限で待っている口）・firePorts（口ごとの起動の回数）・d1（D1 に書けているか）を返す", async () => {
+  it("読むだけの鍵が合えば、plan（Issue ごとの見直しの答え）・ports（上限で待っている口）・firePorts（口ごとの起動の回数）・d1（D1 に書けているか）・sqlUsage（今日の読み書きの行）を返す", async () => {
     const response = await getState(env.STATE_READ_KEY);
     expect(response.status).toBe(200);
     const body = await response.json<Record<string, unknown>>();
-    expect(Object.keys(body)).toEqual(["plan", "ports", "firePorts", "d1"]);
+    expect(Object.keys(body)).toEqual(["plan", "ports", "firePorts", "d1", "sqlUsage"]);
     expect(Array.isArray(body.plan)).toBe(true);
     expect(Array.isArray(body.ports)).toBe(true);
     expect(Array.isArray(body.firePorts)).toBe(true);

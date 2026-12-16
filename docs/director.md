@@ -341,11 +341,32 @@ D1 は分析のための記録です。係を動かす道（出来事 → 見直
 
 Queues でなく指揮に移した理由: 指揮は、配送の ID で重複を捨てる表と、D1 に書けない記録を溜めて古い順に書く送り待ちを、もう持っています。Queues に移すと、新しいキューと受け手と設定（人の作業）が要り、重複を捨てるのは結局指揮になります。
 
+## 指揮の読み書きの行の数え（Issue #285）
+
+指揮（Durable Object）の SQLite にも、1 日の読み・書きの行の上限があります。上限に当たると係そのものが止まるので、指揮は自分の読み書きの行を UTC の日ごとに数え、上限に対する割合を `GET /state` と毎時のまとめで見せます。読み書きを減らす直し・上限に近づいたときに止める仕組み・古い日の行を消す仕組みは持ちません。
+
+- **数え方**: 指揮の SQL は、どれも 1 か所の薄い包み（`src/sql-meter.ts` の `SqlMeter`）を通します（`src/director.ts` の `sql` と、`src/director-plan.ts` に渡す `sql`。スキーマ作成も）。包みは `exec` が返したカーソルを覚えておき、合図の終わりに、カーソルの `rowsRead`・`rowsWritten`（カーソルを読み進めた後に確定する）を合計します。呼び出し側の読み方は変えません。
+- **1 合図 1 行**: 合図は、指揮の RPC の 1 回の呼び出しと `alarm()` の 1 回です（`Director` の prototype のメソッドを包む。中から呼ぶメソッドは入れ子で数え、外側の終わりで 1 回だけ書く）。合図の終わりに 1 回だけ、`sql_usage` の日付の行へ `INSERT ... ON CONFLICT(day) DO UPDATE SET rows_read = rows_read + ?, rows_written = rows_written + ?` で足します。足す量が 0 なら書きません。この書き込み自体の行も、次の書き出しで数えに含めます（数え漏れにしない）。合図が重なった（前の合図の `await` の間に次の合図が来た）ときは、全部が終わったときに 1 回だけ書きます。数えの書き込みが落ちても、指揮は止めません（ログ「指揮の読み書きの行を書けませんでした」）。
+- **日の境**: 行の日付は、書き出したときの時刻の UTC の日付（`src/core/sql-usage.ts` の `usageDay`。例 `2026-12-16`）です。日が替われば別の行なので、新しい日の数えは 0 から始まります。
+- **表**: `sql_usage(day TEXT PRIMARY KEY, rows_read INTEGER, rows_written INTEGER)`。指揮のスキーマ作成で作ります（D1 の `migrations/` には足さない）。1 日 1 行で、古い日の行は残します。
+- **見える所**: `GET /state` の `sqlUsage`（`day`・`rowsRead`・`rowsWritten`・`readLimit`・`writtenLimit`・`readRatio`・`writtenRatio`・`alertRatio`。割合は上限に対する比で、上限が 0 以下なら `null`）。書いた行に、まだ書いていない今の合図の分を足して返します。`/state` を読むこと自体も今日の数えに入ります。毎時のまとめには、読み・書きのどちらかの割合がしきい値を**超えた**ときだけ 1 行足します（ちょうどしきい値は足さない。[slack.md](slack.md)）。
+
+| 設定（任意。環境変数）        | 既定      | 意味                                                          |
+| ----------------------------- | --------- | ------------------------------------------------------------- |
+| `DIRECTOR_ROWS_READ_LIMIT`    | `5000000` | 1 日の読みの行の上限                                          |
+| `DIRECTOR_ROWS_WRITTEN_LIMIT` | `100000`  | 1 日の書きの行の上限                                          |
+| `DIRECTOR_ROWS_ALERT_RATIO`   | `0.8`     | 上限に対する割合のしきい値（超えたら毎時のまとめに 1 行足す） |
+
+- 既定の上限は、Durable Objects の SQLite の Workers Free の 1 日の上限（読み 5,000,000 行/日・書き 100,000 行/日）です。出どころ: <https://developers.cloudflare.com/durable-objects/platform/pricing/> と <https://developers.cloudflare.com/durable-objects/platform/limits/>。Workers Paid では日ごとの上限でなく月ごとの課金なので、目安にしたい値を置きます。
+- 値が数でない・0 以下のときは既定を使い、ログ（「読み書きの行の設定: … が正の数ではありません。既定を使います」）に出します。値は `wrangler.jsonc` に書かず、人が置きます。
+- 判定（日付のキー・割合・しきい値）は `src/core/sql-usage.ts` にあり、対象（指揮の SQLite か D1 か）に依らない形です（D1 の見える化 #271 で使い回す）。
+
 ## 設定（人の作業）
 
 - 読み取りのトークン `GITHUB_READ_TOKEN`（秘密の値）と `GITHUB_REPOSITORY` を置きます。無いと何も読めず、何も決めません。
 - マイグレーション `migrations/0023_plan_shadow.sql`・`0024_plan_engine.sql` を当てます（見直しの記録 `plan_shadow` と `status_writes`）。
 - マイグレーション `migrations/0028_plan_review_durations.sql` を、Worker を配る前に当てます（見直しの時間の列 `read_ms`・`total_ms`。逆の順だと、見直しの記録の書き込みが無い列で落ちます）。
+- 任意: 指揮の読み書きの行の上限としきい値（`DIRECTOR_ROWS_READ_LIMIT`・`DIRECTOR_ROWS_WRITTEN_LIMIT`・`DIRECTOR_ROWS_ALERT_RATIO`。「指揮の読み書きの行の数え」）。
 - 任意: `PLAN_COALESCE_MS`（合図から見直すまで。既定 3 秒）・`PLAN_READS_PER_HOUR`（1 時間に読む回数の上限。既定 1,200）・`PLAN_WRITE_STATUS`（`1` のときだけステータスを書く）・`PLAN_CONFLICT_RECHECK_MS`（衝突が計算中だったとき、もう一度見直すまで。既定 45 秒。Issue #270）・`D1_WRITE_ROWS_PER_HOUR`（1 時間に指揮が D1 に書く行の上限。既定 5,000。数でない・1 未満の値は既定。Issue #284）。値は `wrangler.jsonc` に書かず、人が置きます。
 - 前の設定 `DIRECTOR_ENGINE`・`PLAN_SHADOW` は、もう読みません（置いたままでも効きません）。
 

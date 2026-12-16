@@ -152,7 +152,8 @@ export type PlanOutbox =
 
 /** 指揮から借りるもの */
 export type PlanHost = {
-  sql: SqlStorage;
+  /** SQLite の口（指揮の数える包み。読み書きの行を数える。Issue #285） */
+  sql: Pick<SqlStorage, "exec">;
   env(): Env;
   now(): number;
   transaction<T>(fn: () => T): T;
@@ -281,7 +282,7 @@ export class PlanEngine {
     this.host = host;
   }
 
-  private get sql(): SqlStorage {
+  private get sql(): Pick<SqlStorage, "exec"> {
     return this.host.sql;
   }
 
