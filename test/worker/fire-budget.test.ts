@@ -2,9 +2,11 @@
  * 起動の口ごとの回数を指揮が数え、残りが少ないときは直しと実装を先に通す（Issue #238。core/fire-budget.ts）。
  * 受け口から指揮・起動の受け手・/claim まで流す。外は偽の /fire と偽の GitHub だけ。値はすべて作り物。
  */
+import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { clearRecords, Factory, HOUR } from "./support/factory.ts";
+import { clearRecords, Factory, HOUR, MIN } from "./support/factory.ts";
+import { FakeFire } from "./support/fake-fire.ts";
 import { checks, fires, GO, implemented, label, poke, SHA } from "./support/plan-flow.ts";
 
 beforeEach(async () => {
@@ -120,5 +122,60 @@ describe("起動の回数を数えて絞る", () => {
     expect(fires(f, 23811)).toHaveLength(2);
     expect(await f.planOf(23811)).toMatchObject({ turn: "ai", run: 2 });
     expect(fires(f, 23814)).toHaveLength(0);
+  });
+
+  it("429 の待ちの中の口は、数えが少なくても残りが無いと扱う。控えの口の残りをリファインメントに使わず、待ちが明けてから起動する", async () => {
+    const f = await Factory.create("live");
+    const URL_1 = "https://fire-1.invalid/v1/claude_code/routines/trig_1/fire";
+    const URL_2 = "https://fire-2.invalid/v1/claude_code/routines/trig_2/fire";
+    f.extraVars = {
+      ...SMALL,
+      ROUTINE_FIRE_PORTS_DEV_A: JSON.stringify([
+        { url: URL_1, token: "test-token-1" },
+        { url: URL_2, token: "test-token-2" },
+      ]),
+    };
+    const [p1, p2] = [new FakeFire(), new FakeFire()];
+    f.fireByUrl.set(URL_1, p1);
+    f.fireByUrl.set(URL_2, p2);
+    // 1 つめの口は 429 の待ちの中（30 分後まで。数えは 0）。2 つめの口は 3 回呼んだ（残り 3。リファインメントは待つ）
+    const now = f.now;
+    await runInDurableObject(f.stub, (_i, state) => {
+      state.storage.sql.exec(
+        "INSERT INTO fire_ports (port, limited_until) VALUES ('login:dev-a', ?)",
+        now + 30 * MIN,
+      );
+      for (let i = 0; i < 3; i++) {
+        state.storage.sql.exec(
+          "INSERT INTO fire_calls (port, at) VALUES ('login:dev-a#2', ?)",
+          now - (i + 1) * MIN,
+        );
+      }
+    });
+    f.github.labels.set(23821, new Set(["refine"]));
+    // dev-a が refine を付けた（回の持ち主は dev-a。その人の口の並びで起動する）
+    await f.webhook({
+      event: "issues",
+      payload: {
+        action: "labeled",
+        issue: {
+          number: 23821,
+          updated_at: new Date(f.now).toISOString(),
+          labels: [{ name: "refine" }],
+          user: { login: "dev-a" },
+        },
+        label: { name: "refine" },
+        sender: { login: "dev-a" },
+      },
+    });
+    await f.settle();
+    expect([p1.calls.length, p2.calls.length]).toEqual([0, 0]);
+    expect(await f.planOf(23821)).toMatchObject({ turn: "waiting", job: "refine", wait: null });
+
+    // 429 の待ちが明けると、1 つめの口（数えは 0）で起動する
+    await f.advance(31 * MIN);
+    await f.settle();
+    expect([p1.calls.length, p2.calls.length]).toEqual([1, 0]);
+    expect(await f.planOf(23821)).toMatchObject({ turn: "ai", run: 1 });
   });
 });

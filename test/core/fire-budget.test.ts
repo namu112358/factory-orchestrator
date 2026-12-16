@@ -63,6 +63,12 @@ describe("設定を読む", () => {
     );
   });
 
+  it("リファインメントのしきい値だけを小さく置いたら、実装の既定もそれ以下に収める（両方を既定に戻さない）", () => {
+    const read = parseFireBudget({ FIRE_HOLD_REFINE_AT: "3" });
+    assert.deepEqual(read.budget, { ...DEFAULT_FIRE_BUDGET, holdRefineAt: 3, holdImplementAt: 3 });
+    assert.deepEqual(read.problems, []);
+  });
+
   it("上限を小さくしたら、しきい値の既定も上限未満に収める", () => {
     assert.deepEqual(parseFireBudget({ FIRE_LIMIT: "3" }).budget, {
       limit: 3,
@@ -116,6 +122,37 @@ describe("待たせるか・いつ空くか", () => {
   it("幅の外の呼び出しは数えない（1 時間たてば待たせない）", () => {
     const calls = new Map([["default", times(10)]]);
     assert.equal(fireHoldUntil(["default"], calls, "refine", SMALL, T0 + 60 * MIN), null);
+  });
+
+  it("429 の待ちの中の口は、数えが少なくても残りが無いと扱う。空くのは 429 の待ちの終わりと数えで空く時刻の遅いほう", () => {
+    const ports = ["login:dev-a", "login:dev-a#2"];
+    // 1 つめは 429 の待ちの中（数えは 0）・2 つめは残りが少ない: 控えの口を使わず待たせ、早く空くほう（1 つめの待ちの終わり）で見直す
+    const calls = new Map([["login:dev-a#2", times(6)]]);
+    const limited = new Map([["login:dev-a", T0 + 30 * MIN]]);
+    assert.equal(fireHoldUntil(ports, calls, "refine", SMALL, T0, limited), T0 + 30 * MIN);
+    // 1 つめの待ちが長ければ、2 つめが数えで空く時刻
+    const longer = new Map([["login:dev-a", T0 + 90 * MIN]]);
+    assert.equal(fireHoldUntil(ports, calls, "refine", SMALL, T0, longer), T0 - 6 * MIN + 60 * MIN);
+    // 429 の待ちの中で数えも多い口は、遅いほう（数えで空く時刻）
+    const both = new Map([["login:dev-a", times(6)]]);
+    const shortLimit = new Map([["login:dev-a", T0 + 5 * MIN]]);
+    assert.equal(
+      fireHoldUntil(["login:dev-a"], both, "refine", SMALL, T0, shortLimit),
+      T0 - 6 * MIN + 60 * MIN,
+    );
+    // 直しは待たせない（429 の待ちは起動の受け手に任せる）。待ちが過ぎた覚えは見ない
+    assert.equal(fireHoldUntil(ports, calls, "fix", SMALL, T0, limited), null);
+    assert.equal(
+      fireHoldUntil(
+        ["login:dev-a"],
+        new Map(),
+        "refine",
+        SMALL,
+        T0,
+        new Map([["login:dev-a", T0]]),
+      ),
+      null,
+    );
   });
 
   it("口が無ければ待たせない（起動の受け手が人の番にする）", () => {

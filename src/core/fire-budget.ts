@@ -77,9 +77,10 @@ export function parseFireBudget(vars: FireBudgetVars): { budget: FireBudget; pro
     Math.min(DEFAULT_FIRE_BUDGET.holdRefineAt, limit - 1),
     below,
   );
+  // 実装のしきい値を置いていなければ、既定をリファインメントのしきい値以下に収める（リファインメントだけを緩めた設定を生かす）
   const holdImplementAt = pick(
     "FIRE_HOLD_IMPLEMENT_AT",
-    Math.min(DEFAULT_FIRE_BUDGET.holdImplementAt, limit - 1),
+    Math.min(DEFAULT_FIRE_BUDGET.holdImplementAt, limit - 1, holdRefineAt),
     below,
   );
   // 重さの順（実装はリファインメントより後に待たせる）に合わなければ、どちらも既定にする
@@ -126,8 +127,11 @@ const callsOf = (calls: FireCalls, port: string, budget: FireBudget, now: number
 /**
  * 起動を待たせるなら、その口が空く（その仕事を呼べるようになる）いちばん早い時刻。待たせないなら null。
  * candidates: 回の持ち主がその仕事で試す口の並び（core/ports.ts の candidatePorts）。
+ * limited: 起動の上限（429）で待っている口と、待つ終わりの時刻（指揮の fire_ports。過ぎていないものだけ）。
+ * 429 の待ちの中の口は、数えが少なくても残りが無いと扱う（起動の受け手はその口を飛ばすので、残りの少ない控えの口を、
+ * 直しのために取っておく）。その口が空くのは、429 の待ちの終わりと、数えで空く時刻の遅いほう。
  * 1 つでも呼べる口があれば待たせない（控えの口で起動する）。口が無ければ待たせない（起動の受け手が人の番にする）。
- * 直し・レビューの起こし直しは待たせない
+ * 直し・レビューの起こし直しは待たせない（429 の待ちは、今のとおり起動の受け手に任せる）
  */
 export function fireHoldUntil(
   candidates: readonly string[],
@@ -135,16 +139,22 @@ export function fireHoldUntil(
   job: Job,
   budget: FireBudget,
   now: number,
+  limited: ReadonlyMap<string, number> = new Map(),
 ): number | null {
   const holdAt = holdAtOf(job, budget);
   if (holdAt === null || candidates.length === 0) return null;
   let until: number | null = null;
   for (const port of candidates) {
     const times = callsOf(calls, port, budget, now);
-    if (hasRoom(times.length, job, budget)) return null;
-    // 呼べるのは、呼んだ回数が limit - holdAt - 1 まで減ったとき。古い順に、その分が幅の外へ出る時刻
-    const out = times.length - (budget.limit - holdAt - 1);
-    const at = times[out - 1] + budget.windowMs;
+    const limitedUntil = limited.get(port);
+    const blocked = limitedUntil !== undefined && limitedUntil > now;
+    const room = hasRoom(times.length, job, budget);
+    if (room && !blocked) return null;
+    // 数えで呼べるのは、呼んだ回数が limit - holdAt - 1 まで減ったとき。古い順に、その分が幅の外へ出る時刻
+    const byCount = room
+      ? now
+      : times[times.length - (budget.limit - holdAt - 1) - 1] + budget.windowMs;
+    const at = blocked ? Math.max(limitedUntil, byCount) : byCount;
     until = until === null ? at : Math.min(until, at);
   }
   return until;

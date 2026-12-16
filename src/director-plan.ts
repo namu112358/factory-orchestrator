@@ -858,9 +858,8 @@ export class PlanEngine {
     return { ...this.host.limits(), refinePerOwner: refineLimitOf(this.host.env()) };
   }
 
-  /** 関門の入力: ほかの Issue の番と枠の種類（前の見直しの控え）と、持ち主 */
   /**
-   * 関門に渡すほかの Issue と持ち主。起動の口の残りが少なくて待たせている待ちの Issue は、候補から外す（枠を取らせない。
+   * 関門の入力: ほかの Issue の番と枠の種類（前の見直しの控え）と、持ち主。起動の口の残りが少なくて待たせている待ちの Issue は、候補から外す（枠を取らせない。
    * 直しや、口に空きのあるほかの人の Issue を先に通す。Issue #238）
    */
   private gateInputs(

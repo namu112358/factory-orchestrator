@@ -1371,12 +1371,20 @@ export class Director extends DurableObject<Env> {
   }
 
   /**
-   * 見直しが起動を決める前に聞く: 今の持ち主のその仕事の口が、どれも残りが少ないなら、空くいちばん早い時刻（待たせる）。
+   * 見直しが起動を決める前に聞く: 今の持ち主のその仕事の口が、どれも残りが少ない（429 の待ちの中を含む）なら、
+   * 空くいちばん早い時刻（待たせる）。
    * 待たせないなら null（Issue #238。core/fire-budget.ts）
    */
   private fireHold(issue: number, job: Job, now: number): number | null {
     const candidates = candidatePorts(this.currentOwner(issue), job, portBookOf(this.env));
-    return fireHoldUntil(candidates, this.fireCalls(now), job, fireBudgetOf(this.env), now);
+    return fireHoldUntil(
+      candidates,
+      this.fireCalls(now),
+      job,
+      fireBudgetOf(this.env),
+      now,
+      this.limitedPorts(now),
+    );
   }
 
   /** 口ごとの、この時間の幅に呼んだ回数と、待たせている仕事（`GET /state`。Issue #238） */
