@@ -9,7 +9,12 @@
  */
 import type { FireRequest, LabelSync, ReadyRequest } from "./core/dispatch.ts";
 import { LABELS } from "./core/labels.ts";
-import { MAX_FIRE_WAIT_MS, START_DEADLINE_MS, WRITTEN_LABELS } from "./core/rules.ts";
+import {
+  AI_DEADLINE_MS,
+  MAX_FIRE_WAIT_MS,
+  START_DEADLINE_MS,
+  WRITTEN_LABELS,
+} from "./core/rules.ts";
 import type { Observed } from "./core/observe.ts";
 import type { OwnerAnswer } from "./core/owner.ts";
 import { combineOwner } from "./core/owner.ts";
@@ -29,6 +34,7 @@ import {
   ownerOfRun,
   planOne,
   planSettings,
+  rulesRowOf,
   type PlanSettings,
   type PlanVars,
   waiting,
@@ -49,6 +55,10 @@ export const MAX_READ_ATTEMPTS = 3;
 export const READ_RETRY_MS = 60_000;
 /** 1 回のアラームで見直す Issue の数の上限（残りは次のアラーム） */
 export const REVIEWS_PER_ALARM = 20;
+/** 見直しを始めてから、終わらないまま（指揮が落ちた）もう一度見直すまでの間 */
+export const TAKEN_LEASE_MS = 5 * 60_000;
+/** 送ったラベルの書き込みを、書き終えないまま、送り直すまでの間（写しが失われたとき） */
+export const LABEL_RESEND_MS = 10 * 60_000;
 
 const HOUR_MS = 3_600_000;
 
@@ -178,6 +188,7 @@ type IssueRow = {
   ready_key: string | null;
   mode_add: string | null;
   approval_id: string | null;
+  labels_at: number | null;
 };
 
 type RunTableRow = {
@@ -300,6 +311,16 @@ export class PlanEngine {
     if (!columns.includes("approval_id")) {
       this.sql.exec("ALTER TABLE plan_issues ADD COLUMN approval_id TEXT");
     }
+    // labels_at: ラベルの書き込みを送った時刻（書き終えないまま LABEL_RESEND_MS を過ぎたら、送り直す）
+    if (!columns.includes("labels_at")) {
+      this.sql.exec("ALTER TABLE plan_issues ADD COLUMN labels_at INTEGER");
+    }
+    // taken: 見直しを始めた（読み終えて決めるまで行を残す。途中で落ちても、TAKEN_LEASE_MS 後にもう一度見直す）。
+    // 見直しの間に届いた合図は 0 に戻し、見直しの後も行を残す（次の 1 回）
+    const pending = this.sql.exec("SELECT * FROM plan_pending LIMIT 0").columnNames;
+    if (!pending.includes("taken")) {
+      this.sql.exec("ALTER TABLE plan_pending ADD COLUMN taken INTEGER NOT NULL DEFAULT 0");
+    }
   }
 
   settings(): PlanSettings {
@@ -342,23 +363,46 @@ export class PlanEngine {
   }
 
   /**
-   * plan から今の決まりに戻した。今の決まりの台帳は切り替えた時のまま（plan の間は動かさない）。plan が起動した回と重ならないよう、
-   * 今の決まりの回の番号を、plan の台帳のいちばん新しい回まで上げる（期限が来ると、その次の回で出し直す）
+   * plan から今の決まりに戻した。今の決まりの台帳は切り替えた時のまま（plan の間は動かさない）なので、plan の台帳の番・期限・
+   * 回の番号を写す（写し方は core の rulesRowOf）
    */
   leavePlan(): void {
-    const rows = this.sql
-      .exec<{ issue: number; run: number }>(
-        "SELECT issue, MAX(run) AS run FROM plan_runs GROUP BY issue",
-      )
-      .toArray();
-    // plan の間に始まった Issue（今の決まりの行が無い）は、人の番の行を作る（人がラベルを付け直すか、毎時の突き合わせが合わせる）
-    for (const r of rows) {
+    const now = this.host.now();
+    const issues = this.sql.exec<IssueRow>("SELECT * FROM plan_issues").toArray();
+    // plan の台帳で動いている回・人待ち・待ち・外の番を、今の決まりの番と期限に写す（期限は今から数え直す。人待ちは人の番）。
+    // 回の番号は plan のいちばん新しい回より下にしない（今の決まりの起動・/claim が plan の回とぶつからない）
+    for (const head of issues) {
+      const row = rulesRowOf(
+        {
+          phase: head.phase,
+          turn: head.turn,
+          job: head.job,
+          waitingSince: head.waiting_since,
+          passed: head.passed === 1,
+        },
+        this.load(head.issue),
+        now,
+      );
       this.sql.exec(
-        `INSERT INTO issues (issue, turn, deadline, expired, run, claimed, waiting_since)
-         VALUES (?, 'human', NULL, 0, ?, 0, NULL)
-         ON CONFLICT (issue) DO UPDATE SET run = MAX(issues.run, excluded.run)`,
-        r.issue,
-        r.run,
+        `INSERT INTO issues (issue, turn, deadline, expired, stalled, run, claimed, waiting_since, work,
+           fixes, ci_sha, review_sha, passed, expired_human)
+         VALUES (?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+         ON CONFLICT (issue) DO UPDATE SET turn = excluded.turn, deadline = excluded.deadline,
+           expired = 0, stalled = 0, run = MAX(issues.run, excluded.run), claimed = excluded.claimed,
+           waiting_since = excluded.waiting_since, work = excluded.work, fixes = excluded.fixes,
+           ci_sha = excluded.ci_sha, review_sha = excluded.review_sha, passed = excluded.passed,
+           expired_human = 0`,
+        head.issue,
+        row.turn,
+        row.deadline,
+        row.run,
+        row.claimed ? 1 : 0,
+        row.waitingSince,
+        row.work,
+        row.fixes,
+        row.sha,
+        row.sha,
+        row.passed ? 1 : 0,
       );
     }
     // plan だけが作った Approve 待ちの行（今の決まりの入りと別の ID）は、出たことにする（D1 の approval_waits に閉じない行を残さない）
@@ -537,9 +581,10 @@ export class PlanEngine {
     if (issue <= 0) return;
     const due = at ?? now + this.settings().coalesceMs;
     this.sql.exec(
-      `INSERT INTO plan_pending (issue, due_at, urgent, attempts, cause) VALUES (?, ?, ?, 0, ?)
+      `INSERT INTO plan_pending (issue, due_at, urgent, attempts, cause, taken) VALUES (?, ?, ?, 0, ?, 0)
        ON CONFLICT (issue) DO UPDATE SET due_at = MIN(plan_pending.due_at, excluded.due_at),
-         urgent = MAX(plan_pending.urgent, excluded.urgent)`,
+         urgent = MAX(plan_pending.urgent, excluded.urgent), taken = 0,
+         cause = CASE WHEN plan_pending.cause = 'deadline' THEN excluded.cause ELSE plan_pending.cause END`,
       issue,
       due,
       urgent ? 1 : 0,
@@ -565,7 +610,7 @@ export class PlanEngine {
          WHERE r.end IS NULL AND r.requested_at > COALESCE(i.closed_at, -1)
          UNION SELECT DISTINCT w.issue FROM plan_waits w JOIN plan_issues i ON i.issue = w.issue
          WHERE w.released_at IS NULL AND w.since > COALESCE(i.closed_at, -1)
-         UNION SELECT issue FROM plan_issues WHERE phase NOT IN ('done', 'human-driven')`,
+         UNION SELECT issue FROM plan_issues WHERE phase IS NULL OR phase NOT IN ('done', 'human-driven')`,
       )
       .toArray()
       .map((r) => r.issue);
@@ -625,8 +670,12 @@ export class PlanEngine {
           );
           return { skip: true as const };
         }
-        // 見直しの間に届いた合図は、次の 1 回にする（待ちの行を、今の見直しの前に消す）
-        this.sql.exec("DELETE FROM plan_pending WHERE issue = ?", due.issue);
+        // 見直しを始めた印を付ける（行は、決め終えてから消す。見直しの間に届いた合図は印を外し、次の 1 回にする）
+        this.sql.exec(
+          "UPDATE plan_pending SET taken = 1, due_at = ? WHERE issue = ?",
+          now + TAKEN_LEASE_MS,
+          due.issue,
+        );
         return { skip: false as const, ...due };
       });
       if (row === null) break;
@@ -658,6 +707,8 @@ export class PlanEngine {
     const now = this.host.now();
     this.host.transaction(() => {
       this.countReads(now, read.calls);
+      // 見直しの待ちを消す（見直しの間に合図が届いた行は残す）
+      this.sql.exec("DELETE FROM plan_pending WHERE issue = ? AND taken = 1", issue);
       if (read.observed === null) {
         // 読めなかった: 何も決めず、少し後にもう一度見直す（上限を超えたら、記録して毎時の突き合わせに任せる）
         const again =
@@ -665,7 +716,7 @@ export class PlanEngine {
           attempts + 1 < MAX_READ_ATTEMPTS;
         if (again) {
           this.sql.exec(
-            `INSERT INTO plan_pending (issue, due_at, urgent, attempts, cause) VALUES (?, ?, ?, ?, ?)
+            `INSERT INTO plan_pending (issue, due_at, urgent, attempts, cause, taken) VALUES (?, ?, ?, ?, ?, 0)
              ON CONFLICT (issue) DO UPDATE SET due_at = MIN(plan_pending.due_at, excluded.due_at),
                attempts = MAX(plan_pending.attempts, excluded.attempts)`,
             issue,
@@ -768,9 +819,10 @@ export class PlanEngine {
     }
     if (add.length > 0 || remove.length > 0) {
       labelsKey = JSON.stringify({ add: add.toSorted(), remove: remove.toSorted() });
-      if (head.labels_key !== labelsKey || !this.labelPending(issue, head.labels_seq)) {
+      if (head.labels_key !== labelsKey || !this.labelPending(issue, head, now)) {
         labelsSeq = this.host.nextLabelSeq(issue);
         send({ type: "label", issue, add, remove, seq: labelsSeq });
+        this.sql.exec("UPDATE plan_issues SET labels_at = ? WHERE issue = ?", now, issue);
       }
     }
     if (!waiting(next)) this.sql.exec("DELETE FROM human_entries WHERE issue = ?", issue);
@@ -852,9 +904,14 @@ export class PlanEngine {
     this.host.enqueue(this.reviewRecord(issue, cause, read, p, { turn, passed, next }, now));
   }
 
-  /** 前に送ったラベルの書き込みを、受け手がまだ書き終えていない（あきらめてもいない）か */
-  private labelPending(issue: number, seq: number | null): boolean {
+  /**
+   * 前に送ったラベルの書き込みを、受け手がまだ書き終えていない（あきらめてもいない）か。送ってから LABEL_RESEND_MS を過ぎたら、
+   * 写しが失われたとして、待っていないとする（送り直す）
+   */
+  private labelPending(issue: number, head: IssueRow, now: number): boolean {
+    const seq = head.labels_seq;
     if (seq === null) return false;
+    if (head.labels_at === null || now - head.labels_at >= LABEL_RESEND_MS) return false;
     const row = this.sql
       .exec<{ written_seq: number; gave_up_seq: number | null }>(
         "SELECT written_seq, gave_up_seq FROM labels WHERE issue = ?",
@@ -939,10 +996,18 @@ export class PlanEngine {
     return after;
   }
 
-  /** 生存の知らせ。回の行の最後の生存を進め、急がない見直しに積む */
+  /**
+   * 生存の知らせ。回の行の最後の生存を進め、期限だけの目覚ましを延ばす（GitHub を読まない・見直さない。人が止めたことは、
+   * ラベルの Webhook と毎時の突き合わせの見直しで決め、降ろすのは /owner が stale を返すことで伝わる）
+   */
   alive(issue: number, run: number, now: number): void {
     this.update(issue, (l) => alive(l, run, now));
-    this.signal(issue, "heartbeat", false, now);
+    this.sql.exec(
+      `UPDATE plan_pending SET due_at = MAX(due_at, ?)
+       WHERE issue = ? AND cause = 'deadline' AND taken = 0`,
+      now + AI_DEADLINE_MS,
+      issue,
+    );
   }
 
   /** その回の起動を待っているか（起動の受け手が /fire を呼ぶ前） */
