@@ -43,7 +43,7 @@ import type { SlotKind } from "./core/gate.ts";
 import type { Limits } from "./core/ports.ts";
 import type { DoneOutcome } from "./core/run.ts";
 import type { RunEndKind } from "./core/runs.ts";
-import type { HumanReason } from "./core/slack.ts";
+import { type HumanReason, type QueueStats, queueStats } from "./core/slack.ts";
 import { initialState } from "./core/gate.ts";
 import type { CurrentRun } from "./core/pulls.ts";
 import type { Action, IssueState, Job, StatusLabel, Turn, Work } from "./core/types.ts";
@@ -923,12 +923,22 @@ export class PlanEngine {
   }
 
   /**
+   * 待ちの列と枠の数字（毎時のまとめ。Issue #193）。関門の入力と同じ行（plan_issues の番と枠の種類）・持ち主・枠の設定
+   * （リファインメントの枠を分ける）で数える。Issue の番号は 1 からなので、0 を渡して、除く Issue を無しにする。起動の口の残りが
+   * 少なくて待たせている待ちの Issue も、待ちの列にいるので数える（時刻を渡さない）
+   */
+  queueStats(): QueueStats {
+    const { others, owners } = this.gateInputs(0, null);
+    return queueStats(others, owners, this.limits());
+  }
+
+  /**
    * 関門の入力: ほかの Issue の番と枠の種類（前の見直しの控え）と、持ち主。起動の口の残りが少なくて待たせている待ちの Issue は、候補から外す（枠を取らせない。
-   * 直しや、口に空きのあるほかの人の Issue を先に通す。Issue #238）
+   * 直しや、口に空きのあるほかの人の Issue を先に通す。Issue #238）。時刻が null なら外さない（数えるだけのとき）
    */
   private gateInputs(
     issue: number,
-    now: number,
+    now: number | null,
   ): {
     others: IssueState[];
     owners: Map<number, string | null>;
@@ -950,6 +960,7 @@ export class PlanEngine {
         (r) =>
           r.turn !== "waiting" ||
           r.job === null ||
+          now === null ||
           this.host.fireHold(r.issue, r.job, now) === null,
       );
     const others = rows.map((r): IssueState => ({
