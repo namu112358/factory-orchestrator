@@ -3,7 +3,6 @@ import {
   githubRecord,
   ignoredReason,
   type IssueTurnEvent,
-  labelChange,
   type PermissionCheck,
   reviewerToAsk,
   taskLabels,
@@ -111,8 +110,8 @@ function parsePayload(raw: ArrayBuffer, contentType: string | null): unknown {
  * POST /github: 署名が合えば、出来事の残す項目だけを D1 に入れる。
  * 署名が合わなければ 401 で、何も入れない。同じ配送の ID は、2 回めは入れずに 200 を返す。
  * 番の出来事に直せるものは、同じ batch で受け箱（`director_inbox`）にも入れ、その後で指揮へ渡す。
- * 送り手（sender）では捨てない（人も係も同じアカウントで動く。Issue #70）。ラベルの出来事は、中身（ラベルと向き）も受け箱に入れ、
- * 指揮が係の書き込みのこだまかを見分ける（core/echo.ts）。受け口で決まる捨てる理由（core/github.ts の ignoredReason）は、
+ * 送り手（sender）では捨てない（人も係も同じアカウントで動く。Issue #70。出来事は指揮の見直しの合図にするだけ）。
+ * 受け口で決まる捨てる理由（core/github.ts の ignoredReason）は、
  * `ignored` に残す（`own` は残さない。NULL）。
  * author_association で数えなかった「変更を求める」レビューは、書き手の書き込みの権限を確かめる（askWriter。Issue #118）。
  * 権限があれば番の出来事にし、無い・聞けなければ no-permission のまま残す（結果は `permission_check` に書く）。
@@ -201,14 +200,13 @@ export async function handleGithub(
   // 番の出来事にならない出来事（PR に commit を積んだ・数えないチェックなど）も、事実だけを渡す（Issue を引けなければ 0）
   const pull = fact === null ? {} : { pull: fact };
   if (turn) {
-    const change = labelChange(event, payload);
     // Issue の出来事の人（送り手・担当者・作った人）。指揮が回の持ち主を決める（Issue #125。core/person.ts）
     const people = peopleOf(event, payload);
     statements.push(
       inboxStatement(
         env,
         delivery,
-        { ...turn, ...(change ? { change } : {}), ...(people ? { people } : {}), ...pull },
+        { ...turn, ...(people ? { people } : {}), ...pull },
         receivedAt,
       ),
     );

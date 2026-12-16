@@ -41,7 +41,7 @@ import type { Limits } from "./core/ports.ts";
 import type { DoneOutcome } from "./core/run.ts";
 import type { RunEndKind } from "./core/runs.ts";
 import type { HumanReason } from "./core/slack.ts";
-import { initialState } from "./core/turn.ts";
+import { initialState } from "./core/gate.ts";
 import type { CurrentRun } from "./core/pulls.ts";
 import type { Action, IssueState, Job, StatusLabel, Turn, Work } from "./core/types.ts";
 import type { Naming } from "./core/naming.ts";

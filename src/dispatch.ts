@@ -422,7 +422,7 @@ async function handleReady(
 }
 
 /**
- * Issue のステータスを書く頼みを受ける（plan のときで、PLAN_WRITE_STATUS が "1" のときだけ届く。Issue #136）。影のときは書かずに捨てる。
+ * Issue のステータスを書く頼みを受ける（PLAN_WRITE_STATUS が "1" のときだけ届く。Issue #136）。影のときは書かずに捨てる。
  * Issue の PATCH の status に名前を渡す。上限と 5xx は遅らせて受け直し、ほかの失敗はあきらめる。結果は D1 の status_writes に
  * 残す（github_writes の kind は CHECK で label・ready に限られるため。migrations/0024_plan_engine.sql）。ほかの処理は止めない
  */

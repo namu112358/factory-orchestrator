@@ -1,8 +1,29 @@
 import { loginKey } from "./person.ts";
 import { DEFAULT_LIMITS, type Limits } from "./ports.ts";
-import { START_DEADLINE_MS } from "./rules.ts";
-import { fireAction, moved, NOT_PASSED, unchanged } from "./step.ts";
-import type { Action, IssueState, Step } from "./types.ts";
+import type { IssueState } from "./types.ts";
+
+/**
+ * 関門で数える番の、始めの形（人の番・期限なし・回 0）。plan の見直しの答えから関門の番を作るとき、ほかの欄の埋め草にする
+ * （core/plan.ts の gateState・src/director-plan.ts）
+ */
+export function initialState(issue: number): IssueState {
+  return {
+    issue,
+    turn: "human",
+    deadline: null,
+    expired: 0,
+    stalled: 0,
+    run: 0,
+    claimed: false,
+    waitingSince: null,
+    work: "implement",
+    fixes: 0,
+    ciSha: null,
+    reviewSha: null,
+    passed: false,
+    expiredHuman: false,
+  };
+}
 
 /**
  * Issue ごとの回の持ち主（ログイン名。分からなければ null か無し）。作業中の Issue は、その回を起動したときの持ち主、
@@ -44,22 +65,6 @@ function busy(states: readonly IssueState[], owners: Owners) {
 }
 
 /**
- * 持ち主 owner の空きの数。人ごとの上限（limits.perOwner）から、その人の作業中の数を引いたもの。全体の上限（limits.total）が
- * あれば、全体の空きより多くしない（0 未満にしない）
- */
-export function openSlots(
-  states: readonly IssueState[],
-  owner: string | null = null,
-  owners: Owners = NO_OWNERS,
-  limits: Limits = DEFAULT_LIMITS,
-): number {
-  const counted = busy(states, owners);
-  const mine = limits.perOwner - (counted.byOwner.get(owner === null ? "" : loginKey(owner)) ?? 0);
-  const all = limits.total === null ? mine : limits.total - counted.total;
-  return Math.max(0, Math.min(mine, all));
-}
-
-/**
  * 着手させる Issue の番号。待ちの番の Issue を、待ち始めた順（同じなら番号の小さい順）に見て、その持ち主に空きがあり、
  * 全体の上限にも達していなければ選ぶ（1 人の枠が埋まっても、ほかの人の Issue は選ぶ）
  */
@@ -81,41 +86,4 @@ export function selectToStart(
     chosen.push(state.issue);
   }
   return chosen;
-}
-
-/**
- * 待ちの番の Issue を AI の番にする（回の番号を 1 つ上げ、着手までの期限を付け、Routine の起動を頼む）。待ちの番でなければ何もしない。
- * 起動する仕事は、台帳の次の仕事（work。整えか実装）。整えも実装も、同じ枠（人ごとの作業中の上限）を分け合う。
- * 新しく着手するので、直しの回数（fixes）を 0 に戻す。
- */
-export function startWork(state: IssueState, now: number): Step {
-  if (state.turn !== "waiting") return unchanged(state);
-  const run = state.run + 1;
-  return moved(
-    state,
-    {
-      turn: "ai",
-      run,
-      claimed: false,
-      deadline: now + START_DEADLINE_MS,
-      waitingSince: null,
-      fixes: 0,
-      ...NOT_PASSED,
-    },
-    [fireAction(state.issue, run, state.work)],
-  );
-}
-
-/** 関門。選んだ Issue を AI の番にした、すべての Issue の次の状態と、することを返す（並びは受け取った順のまま） */
-export function admit(
-  states: readonly IssueState[],
-  now: number,
-  owners: Owners = NO_OWNERS,
-  limits: Limits = DEFAULT_LIMITS,
-): { states: IssueState[]; actions: Action[] } {
-  const chosen = new Set(selectToStart(states, owners, limits));
-  const steps = states.map((state) =>
-    chosen.has(state.issue) ? startWork(state, now) : unchanged(state),
-  );
-  return { states: steps.map((s) => s.state), actions: steps.flatMap((s) => s.actions) };
 }

@@ -311,15 +311,6 @@ export function revisionRun(
   return null;
 }
 
-/**
- * 閉じた PR が、その Issue の今の PR か。今の PR は、いちばん新しい（番号の大きい）開いた PR。
- * 閉じた PR より番号の大きい開いた PR が、同じ Issue にあれば、今の PR ではない（前の PR を人が閉じただけ）。
- * openPulls は、閉じた PR を除いた、同じ Issue の開いた PR の番号。知らない（空）ときは今の PR として扱う（今までどおり）
- */
-export function isCurrentPull(closed: number, openPulls: readonly number[]): boolean {
-  return !openPulls.some((pr) => pr !== closed && pr > closed);
-}
-
 /** 見出し（`#` で始まる行） */
 const HEADING = /^#{1,6}\s+(.*)$/;
 /** 上の段の項目（字下げの無い `- `・`* `・`1. `） */
