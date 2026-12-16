@@ -1,5 +1,5 @@
 /**
- * 試しの前の手当て（Issue #62）。A: Mergify の門・B: 他人が番を動かせない・G: 直す仕事が PR を探す形・
+ * 試しの前の手当て（Issue #62）。A: Mergify の門・B: 他人が番を動かせない・G: 直す仕事が PR を探す形と実装の PR が Issue に結ぶ形・
  * D: 書き込みの結果を残す・H: 番の出来事にしていなかったもの（閉じた PR・取り消しのチェック）。
  */
 import assert from "node:assert/strict";
@@ -310,6 +310,28 @@ describe("G. 直す仕事が PR を探す形（docs/jobs/fix.md）", () => {
     assert.match(fix, /BRANCH=<branch の値>/);
     assert.match(fix, /`\$ISSUE` は、指示文/);
     assert.match(read("docs/routine-prompt.md"), /ISSUE=<issue の値>/);
+  });
+});
+
+describe("G. 実装の PR が Issue に結ぶ形（docs/jobs/implement.md・fix.md。Issue #239）", () => {
+  const implement = read("docs/jobs/implement.md");
+  const fix = read("docs/jobs/fix.md");
+
+  it("終わりの条件をすべて満たしたら Closes、一部だけなら Refs と残りを本文に書く", () => {
+    assert.match(implement, /すべて\*{0,2}満たしたときは、`Closes #<issue>` と書きます/);
+    assert.match(
+      implement,
+      /一部だけ\*{0,2}のときは、`Refs #<issue>` と書き、残り（満たしていない条件）を本文に書きます/,
+    );
+  });
+
+  it("迷ったら Refs にする（閉じる側に倒さない）", () => {
+    assert.match(implement, /迷ったら `Refs` にします/);
+  });
+
+  it("直しの回で本文を変えるときも、結び方を崩さず、範囲が変われば合わせる", () => {
+    assert.match(fix, /`Closes #<issue>`・`Refs #<issue>`/);
+    assert.match(fix, /本文の結び方も合わせます/);
   });
 });
 
