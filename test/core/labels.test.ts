@@ -1,7 +1,7 @@
 /**
  * ラベルを本番の組にそろえる（Issue #66）の決まり。
  * 着手の合図（status:ready と implement:auto）・人の番のラベル（needs:answer・needs:help）・implement:interactive・
- * 人の番からの戻し方（resume）・整える仕事の終わり方・旧ラベルの読み替えと写し、を確かめる。
+ * 人の番からの戻し方（resume）・整える仕事の終わり方・前の名前のラベルを読み替えないこと、を確かめる。
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -10,16 +10,19 @@ import { describe, it } from "node:test";
 import { labelNames } from "../../src/core/dispatch.ts";
 import { toTurnEvent } from "../../src/core/github.ts";
 import {
+  isHumanLabel,
+  isSignalLabel,
   LABELS,
   labelFlags,
-  normalizeLabel,
-  OLD_LABELS,
   startSignal,
 } from "../../src/core/labels.ts";
 import { STATUS_LABELS, WRITTEN_LABELS } from "../../src/core/rules.ts";
 import { DONE_OUTCOMES, outcomeFits, parseDoneInput } from "../../src/core/run.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
+
+/** 前の名前のラベル（Issue #192 で読み替えをやめた） */
+const OLD_NAMES = ["refine:auto", "status:blocked-question", "status:needs-human"];
 
 /** Issue のラベルの出来事（labels は付けた・外した後の一覧） */
 const labelEvent = (
@@ -50,19 +53,21 @@ describe("ラベルの読み方（core/labels.ts）", () => {
     }
   });
 
-  it("旧ラベルは、新しいラベルとして読む", () => {
-    assert.equal(normalizeLabel("refine:auto"), "refine");
-    assert.equal(normalizeLabel("status:blocked-question"), "needs:answer");
-    assert.equal(normalizeLabel("status:needs-human"), "needs:help");
-    assert.equal(normalizeLabel("status:ready"), "status:ready");
-    assert.deepEqual(labelFlags(["refine:auto", "status:blocked-question", "status:needs-human"]), {
-      refine: true,
+  it("前の名前のラベル（refine:auto・status:blocked-question・status:needs-human）は、今の名前として読まない", () => {
+    assert.deepEqual(labelFlags(OLD_NAMES), {
+      refine: false,
       ready: false,
       auto: false,
       interactive: false,
-      answer: true,
-      help: true,
+      answer: false,
+      help: false,
     });
+    for (const name of OLD_NAMES) {
+      assert.equal(isHumanLabel(name), false, name);
+      assert.equal(isSignalLabel(name), false, name);
+      assert.ok(!(STATUS_LABELS as readonly string[]).includes(name), name);
+      assert.ok(!(WRITTEN_LABELS as readonly string[]).includes(name), name);
+    }
   });
 });
 
@@ -88,11 +93,22 @@ describe("GitHub の出来事 → 番の出来事（ラベル）", () => {
     );
   });
 
-  it("needs:answer を付けた → blocked、needs:help を付けた → hold（旧ラベルも）", () => {
+  it("needs:answer を付けた → blocked、needs:help を付けた → hold", () => {
     assert.equal(labelEvent("labeled", "needs:answer", ["needs:answer"])?.type, "blocked");
-    assert.equal(labelEvent("labeled", "status:blocked-question", [])?.type, "blocked");
     assert.equal(labelEvent("labeled", "needs:help", ["needs:help"])?.type, "hold");
-    assert.equal(labelEvent("labeled", "status:needs-human", [])?.type, "hold");
+  });
+
+  it("前の名前のラベルを付けた・外した → 番を動かさない（読み替えない。ほかのラベルと同じ touch だけ）", () => {
+    for (const name of OLD_NAMES) {
+      for (const action of ["labeled", "unlabeled"] as const) {
+        const labels = action === "labeled" ? [name, "implement:auto"] : ["implement:auto"];
+        assert.deepEqual(
+          labelEvent(action, name, labels),
+          { type: "touch", at: T },
+          `${action}:${name}`,
+        );
+      }
+    }
   });
 
   it("needs:* を外して、もう残っていない → resume（refine があれば refine）。残っていれば直さない", () => {
@@ -103,23 +119,20 @@ describe("GitHub の出来事 → 番の出来事（ラベル）", () => {
       at: T,
     });
     assert.deepEqual(
-      labelEvent("unlabeled", "status:needs-human", ["implement:auto", "implement:interactive"]),
+      labelEvent("unlabeled", "needs:help", ["implement:auto", "implement:interactive"]),
       { type: "resume", auto: false, ready: false, at: T },
     );
     assert.equal(labelEvent("unlabeled", "needs:help", ["refine"])?.type, "refine");
     assert.equal(labelEvent("unlabeled", "needs:answer", ["needs:help"]), null);
-    assert.equal(labelEvent("unlabeled", "needs:answer", ["status:needs-human"]), null);
   });
 
-  it("refine は、人の番のラベルが残っていれば直さない。旧ラベルと両方あれば、片方を外しても unrefine にしない", () => {
+  it("refine は、人の番のラベルが残っていれば直さない", () => {
     assert.equal(labelEvent("labeled", "refine", ["refine"])?.type, "refine");
-    assert.equal(labelEvent("labeled", "refine:auto", ["refine:auto"])?.type, "refine");
     assert.equal(labelEvent("labeled", "refine", ["refine", "needs:answer"]), null);
-    assert.equal(labelEvent("unlabeled", "refine:auto", ["refine"]), null);
     assert.equal(labelEvent("unlabeled", "refine", [])?.type, "unrefine");
   });
 
-  it("指揮が書くラベル（implement:* と旧ラベルを含む）の出来事は、送り手で捨てない（こだまは指揮が中身で見分ける。#70）", () => {
+  it("指揮が書くラベル（implement:* を含む）の出来事は、送り手で捨てない（こだまは指揮が中身で見分ける。#70）", () => {
     for (const label of WRITTEN_LABELS) {
       for (const action of ["labeled", "unlabeled"] as const) {
         const labels = action === "labeled" ? [label, "implement:auto"] : ["implement:auto"];
@@ -158,17 +171,6 @@ describe("ラベルの写しの答え（labelNames）", () => {
     assert.equal(labelNames({ message: "x" }), null);
     assert.equal(labelNames([{ id: 1 }]), null);
     assert.equal(labelNames(null), null);
-  });
-});
-
-describe("旧ラベルの写し（突き合わせの relabels）", () => {
-  it("旧ラベルの一覧は 3 つで、どれも外す写しに入る", () => {
-    assert.deepEqual(Object.keys(OLD_LABELS).sort(), [
-      "refine:auto",
-      "status:blocked-question",
-      "status:needs-human",
-    ]);
-    for (const old of Object.keys(OLD_LABELS)) assert.ok((STATUS_LABELS as string[]).includes(old));
   });
 });
 

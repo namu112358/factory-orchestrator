@@ -43,7 +43,7 @@ import type { SlotKind } from "./core/gate.ts";
 import type { Limits } from "./core/ports.ts";
 import type { DoneOutcome } from "./core/run.ts";
 import type { RunEndKind } from "./core/runs.ts";
-import type { HumanReason } from "./core/slack.ts";
+import { type HumanReason, type QueueStats, queueStats } from "./core/slack.ts";
 import { initialState } from "./core/gate.ts";
 import type { CurrentRun } from "./core/pulls.ts";
 import type { Action, IssueState, Job, StatusLabel, Turn, Work } from "./core/types.ts";
@@ -66,6 +66,9 @@ export const TAKEN_LEASE_MS = 5 * 60_000;
 export const BASE_MOVED_DELAY_MS = 60_000;
 /** 送ったラベルの書き込みを、書き終えないまま、送り直すまでの間（写しが失われたとき） */
 export const LABEL_RESEND_MS = 10 * 60_000;
+
+/** 控え（views）に出す、済んだ Issue の数の上限（見直した新しい順。Issue #309） */
+export const VIEW_DONE_LIMIT = 20;
 
 const HOUR_MS = 3_600_000;
 
@@ -152,7 +155,8 @@ export type PlanOutbox =
 
 /** 指揮から借りるもの */
 export type PlanHost = {
-  sql: SqlStorage;
+  /** SQLite の口（指揮の数える包み。読み書きの行を数える。Issue #285） */
+  sql: Pick<SqlStorage, "exec">;
   env(): Env;
   now(): number;
   transaction<T>(fn: () => T): T;
@@ -256,6 +260,8 @@ const HUMAN_OF_WAIT: Readonly<Record<WaitReason, HumanReason | null>> = {
   human: null,
   missing: "missing",
   "pr-missing": "help",
+  reopened: "reopened",
+  "pr-merged": "pr-merged",
 };
 
 /** 回の終わり方から、D1 の runs の end_kind（止めた回は、人の操作で先へ進んだ回として superseded） */
@@ -280,7 +286,7 @@ export class PlanEngine {
     this.host = host;
   }
 
-  private get sql(): SqlStorage {
+  private get sql(): Pick<SqlStorage, "exec"> {
     return this.host.sql;
   }
 
@@ -355,6 +361,12 @@ export class PlanEngine {
     if (!pending.includes("taken")) {
       this.sql.exec("ALTER TABLE plan_pending ADD COLUMN taken INTEGER NOT NULL DEFAULT 0");
     }
+    // 控え（views。GET /state・GET /board）が、済んだ Issue を全部は読まないための部分索引（Issue #309）。
+    // 済んでいない Issue は番号の順に、済んだ Issue は見直した新しい順に、その行だけを読む
+    this.sql.exec(`
+      CREATE INDEX IF NOT EXISTS plan_issues_open ON plan_issues (issue) WHERE turn != 'done';
+      CREATE INDEX IF NOT EXISTS plan_issues_done ON plan_issues (reviewed_at) WHERE turn = 'done';
+    `);
   }
 
   settings(): PlanSettings {
@@ -922,12 +934,22 @@ export class PlanEngine {
   }
 
   /**
+   * 待ちの列と枠の数字（毎時のまとめ。Issue #193）。関門の入力と同じ行（plan_issues の番と枠の種類）・持ち主・枠の設定
+   * （リファインメントの枠を分ける）で数える。Issue の番号は 1 からなので、0 を渡して、除く Issue を無しにする。起動の口の残りが
+   * 少なくて待たせている待ちの Issue も、待ちの列にいるので数える（時刻を渡さない）
+   */
+  queueStats(): QueueStats {
+    const { others, owners } = this.gateInputs(0, null);
+    return queueStats(others, owners, this.limits());
+  }
+
+  /**
    * 関門の入力: ほかの Issue の番と枠の種類（前の見直しの控え）と、持ち主。起動の口の残りが少なくて待たせている待ちの Issue は、候補から外す（枠を取らせない。
-   * 直しや、口に空きのあるほかの人の Issue を先に通す。Issue #238）
+   * 直しや、口に空きのあるほかの人の Issue を先に通す。Issue #238）。時刻が null なら外さない（数えるだけのとき）
    */
   private gateInputs(
     issue: number,
-    now: number,
+    now: number | null,
   ): {
     others: IssueState[];
     owners: Map<number, string | null>;
@@ -949,6 +971,7 @@ export class PlanEngine {
         (r) =>
           r.turn !== "waiting" ||
           r.job === null ||
+          now === null ||
           this.host.fireHold(r.issue, r.job, now) === null,
       );
     const others = rows.map((r): IssueState => ({
@@ -1239,9 +1262,21 @@ export class PlanEngine {
       .toArray();
   }
 
-  /** Issue ごとの見直しの答えの控え（番号の小さい順） */
+  /**
+   * Issue ごとの見直しの答えの控え（番号の小さい順）。済んでいない Issue は全部、済んだ Issue（turn が done）は見直した
+   * 新しい順に VIEW_DONE_LIMIT 件まで（読みの行を、済んだ Issue の数に比例させない。Issue #309）
+   */
   views(): PlanView[] {
-    const rows = this.sql.exec<IssueRow>("SELECT * FROM plan_issues ORDER BY issue").toArray();
+    const open = this.sql
+      .exec<IssueRow>("SELECT * FROM plan_issues WHERE turn != 'done' ORDER BY issue")
+      .toArray();
+    const done = this.sql
+      .exec<IssueRow>(
+        "SELECT * FROM plan_issues WHERE turn = 'done' ORDER BY reviewed_at DESC LIMIT ?",
+        VIEW_DONE_LIMIT,
+      )
+      .toArray();
+    const rows = [...open, ...done].sort((a, b) => a.issue - b.issue);
     return rows.map((r) => {
       const active =
         this.sql

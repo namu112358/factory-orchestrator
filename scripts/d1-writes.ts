@@ -1,0 +1,664 @@
+/**
+ * マイグレーションを当てる前に、D1 に書く行数（索引の行を含む）を見積もる（Issue #299）。
+ *
+ * 純な関数だけを置く。D1 も外のサービスも読まない。ファイルを読み、見積もりを出すのは
+ * scripts/estimate-d1-writes.ts。
+ *
+ * 数え方（決まった値になるよう固定する。分からないところは多めに倒す）:
+ *   - INSERT INTO <表> … SELECT … FROM <元>: 元の行数 × (1 + <表> の索引の数)。WHERE は見ない。
+ *   - INSERT INTO <表> … VALUES (…): 組の数 × (1 + 索引の数)。
+ *   - CREATE [UNIQUE] INDEX … ON <表>: <表> の行数。以後、索引を 1 つ増やす。
+ *   - UPDATE <表>: <表> の行数 × (1 + 索引の数)。WHERE は見ない。
+ *   - DELETE FROM <表>: <表> の行数 × (1 + 索引の数)。以後、行数を 0 にする。
+ *   - ALTER TABLE … ADD COLUMN・RENAME TO・CREATE TABLE・DROP TABLE・DROP INDEX・CREATE/DROP VIEW・
+ *     CREATE TRIGGER: 0 行（表と索引の覚えは更新する）。
+ *   - ほかの文: 数えられない文として出す（合計に入れない）。
+ */
+import { rowsOfWranglerJson } from "./dashboard.ts";
+
+/** D1 の無料枠の 1 日の書き込みの上限（行） */
+export const DAILY_WRITE_LIMIT = 100_000;
+
+// ---- 文に分ける ----
+
+/** 1 つの文。text は注釈を除いた文、masked は文字列の中身を空にした文（キーワードを探す用） */
+export type Statement = { text: string; masked: string };
+
+const isTriggerStart = (masked: string): boolean =>
+  /^\s*CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\b/i.test(masked);
+
+/**
+ * SQL を文に分ける。`--`・`/* *\/` の注釈は除き、文字列（'…'）・引用した名前（"…"・`…`・[…]）の中の `;` では
+ * 区切らない。CREATE TRIGGER の本体の `;` は、END の後の `;` まで区切らない。
+ */
+export const splitStatements = (sql: string): Statement[] => {
+  const out: Statement[] = [];
+  let text = "";
+  let masked = "";
+  const flush = (): void => {
+    if (text.trim() !== "") out.push({ text: text.trim(), masked: masked.trim() });
+    text = "";
+    masked = "";
+  };
+  let i = 0;
+  while (i < sql.length) {
+    const c = sql[i]!;
+    const next = sql[i + 1];
+    if (c === "-" && next === "-") {
+      const end = sql.indexOf("\n", i);
+      i = end < 0 ? sql.length : end;
+      text += " ";
+      masked += " ";
+      continue;
+    }
+    if (c === "/" && next === "*") {
+      const end = sql.indexOf("*/", i + 2);
+      i = end < 0 ? sql.length : end + 2;
+      text += " ";
+      masked += " ";
+      continue;
+    }
+    if (c === "'" || c === '"' || c === "`" || c === "[") {
+      const close = c === "[" ? "]" : c;
+      let j = i + 1;
+      while (j < sql.length) {
+        if (sql[j] === close) {
+          // '' と "" は中の引用符
+          if ((close === "'" || close === '"') && sql[j + 1] === close) {
+            j += 2;
+            continue;
+          }
+          break;
+        }
+        j++;
+      }
+      const lit = sql.slice(i, Math.min(j + 1, sql.length));
+      text += lit;
+      // 文字列は中身を空に、引用した名前はそのまま（名前として読む）
+      masked += c === "'" ? "''" : lit;
+      i = j + 1;
+      continue;
+    }
+    if (c === ";") {
+      if (isTriggerStart(masked) && !/\bEND\s*$/i.test(masked)) {
+        text += c;
+        masked += c;
+        i++;
+        continue;
+      }
+      flush();
+      i++;
+      continue;
+    }
+    text += c;
+    masked += c;
+    i++;
+  }
+  flush();
+  return out;
+};
+
+// ---- 名前 ----
+
+/** 名前（引用あり・なし）。`main.` などの頭は読み飛ばす */
+const NAME = String.raw`(?:[A-Za-z_][\w$]*\.)?("(?:[^"]|"")+"|\x60[^\x60]+\x60|\[[^\]]+\]|[A-Za-z_][\w$]*)`;
+
+const unquote = (raw: string): string => {
+  const first = raw[0];
+  if (first === '"') return raw.slice(1, -1).replace(/""/g, '"').toLowerCase();
+  if (first === "`" || first === "[") return raw.slice(1, -1).toLowerCase();
+  return raw.toLowerCase();
+};
+
+const IF_EXISTS = String.raw`(?:IF\s+EXISTS\s+)?`;
+
+// ---- 表と索引の覚え ----
+
+type Table = {
+  /** 索引の名前（自動の索引は sqlite_autoindex_<表>_<n>） */
+  indexes: Set<string>;
+  /**
+   * 行数。この見積もりのファイルで作った表・行を消した表は数。前からある表は undefined で、渡された行数（origin の名前で
+   * 引く）に added を足す。
+   */
+  rows: number | undefined;
+  /** 前からある表に、このファイルで入れた行数 */
+  added: number;
+  /** 渡された行数を引く名前（見積もるファイルの頭での表の名前。名前を変えても付いて回る） */
+  origin: string;
+};
+
+export type Schema = {
+  tables: Map<string, Table>;
+  /** 索引の名前 → 表の名前 */
+  indexes: Map<string, string>;
+};
+
+export const emptySchema = (): Schema => ({ tables: new Map(), indexes: new Map() });
+
+/** 開きの括弧の位置から、対になる閉じの位置を返す（masked の上で数える） */
+const matchParen = (s: string, open: number): number => {
+  let depth = 0;
+  for (let i = open; i < s.length; i++) {
+    if (s[i] === "(") depth++;
+    else if (s[i] === ")") {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return s.length;
+};
+
+/** 括弧の外の `,` で分ける */
+const splitTop = (s: string): string[] => {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === "(") depth++;
+    else if (s[i] === ")") depth--;
+    else if (s[i] === "," && depth === 0) {
+      parts.push(s.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(s.slice(start));
+  return parts.map((p) => p.trim()).filter((p) => p !== "");
+};
+
+/**
+ * CREATE TABLE の本体から、自動で作られる索引の数を数える。UNIQUE は 1 つずつ、PRIMARY KEY は 1 つ
+ * （INTEGER PRIMARY KEY の 1 列だけのものは rowid なので数えない）。
+ */
+export const autoIndexCount = (body: string): number => {
+  const parts = splitTop(body);
+  const types = new Map<string, string>();
+  const constraintRe = /^(?:CONSTRAINT\s+\S+\s+)?(PRIMARY\s+KEY|UNIQUE|CHECK|FOREIGN\s+KEY)\b/i;
+  for (const part of parts) {
+    if (constraintRe.test(part)) continue;
+    const m = new RegExp(`^${NAME}\\s*(.*)$`, "is").exec(part);
+    if (!m) continue;
+    const type = /^([A-Za-z]+)/.exec(m[2]!.trim())?.[1] ?? "";
+    types.set(unquote(m[1]!), type.toUpperCase());
+  }
+  let n = 0;
+  for (const part of parts) {
+    const c = constraintRe.exec(part);
+    if (c) {
+      const kind = c[1]!.toUpperCase().replace(/\s+/g, " ");
+      if (kind === "UNIQUE") n++;
+      if (kind === "PRIMARY KEY") {
+        const open = part.indexOf("(");
+        const cols = open < 0 ? [] : splitTop(part.slice(open + 1, matchParen(part, open)));
+        const only = cols.length === 1 ? /^\S+/.exec(cols[0]!)?.[0] : undefined;
+        const rowid = only !== undefined && types.get(unquote(only)) === "INTEGER";
+        if (!rowid) n++;
+      }
+      continue;
+    }
+    const m = new RegExp(`^${NAME}\\s*(.*)$`, "is").exec(part);
+    if (!m) continue;
+    const rest = m[2]!;
+    if (/\bPRIMARY\s+KEY\b/i.test(rest) && types.get(unquote(m[1]!)) !== "INTEGER") n++;
+    n += (rest.match(/\bUNIQUE\b/gi) ?? []).length;
+  }
+  return n;
+};
+
+// ---- 見積もり ----
+
+export type Kind =
+  | "insert-select"
+  | "insert-values"
+  | "create-index"
+  | "update"
+  | "delete"
+  | "add-column"
+  | "rename"
+  | "schema"
+  | "unknown";
+
+export type StatementEstimate = {
+  /** 1 から始まる文の番号 */
+  index: number;
+  kind: Kind;
+  /** 書く行数（数えられない文は 0。合計に入れない） */
+  rows: number;
+  /** 数え方の説明（例: `runs 100 行 × (1 + 索引 2)`） */
+  detail: string;
+  /** 文の頭（1 行にまとめ、長ければ切る） */
+  head: string;
+};
+
+export type Estimate =
+  | { ok: true; total: number; statements: StatementEstimate[]; unknown: number }
+  | { ok: false; missing: string[] };
+
+/** 渡された行数（表の名前は小文字に揃える） */
+export type RowCounts = ReadonlyMap<string, number>;
+
+const headOf = (text: string): string => {
+  const one = text.replace(/\s+/g, " ").trim();
+  return one.length > 80 ? `${one.slice(0, 77)}...` : one;
+};
+
+type Ctx = {
+  schema: Schema;
+  given: RowCounts;
+  missing: Set<string>;
+  /** false なら前のマイグレーションを読むだけ（数えない・行数を求めない） */
+  counting: boolean;
+};
+
+const tableOf = (ctx: Ctx, name: string): Table => {
+  let t = ctx.schema.tables.get(name);
+  if (!t) {
+    // 前のマイグレーションに無い表（作られ方が分からない）。索引 0 で、行数は渡された値を読む
+    t = { indexes: new Set(), rows: undefined, added: 0, origin: name };
+    ctx.schema.tables.set(name, t);
+  }
+  return t;
+};
+
+const rowsOf = (ctx: Ctx, name: string): number => {
+  const t = tableOf(ctx, name);
+  if (t.rows !== undefined) return t.rows;
+  const n = ctx.given.get(t.origin);
+  if (n === undefined) {
+    ctx.missing.add(t.origin);
+    return 0;
+  }
+  return n + t.added;
+};
+
+const addRows = (ctx: Ctx, name: string, n: number): void => {
+  const t = tableOf(ctx, name);
+  if (t.rows !== undefined) t.rows += n;
+  else t.added += n;
+};
+
+const dropTable = (ctx: Ctx, name: string): void => {
+  const t = ctx.schema.tables.get(name);
+  if (!t) return;
+  for (const ix of t.indexes) ctx.schema.indexes.delete(ix);
+  ctx.schema.tables.delete(name);
+};
+
+const addIndex = (ctx: Ctx, table: string, index: string): void => {
+  tableOf(ctx, table).indexes.add(index);
+  ctx.schema.indexes.set(index, table);
+};
+
+/** CTE の名前（WITH name [(cols)] AS (…)） */
+const cteNames = (masked: string): Set<string> => {
+  const names = new Set<string>();
+  if (!/\bWITH\b/i.test(masked)) return names;
+  const re = new RegExp(
+    `${NAME}\\s*(?:\\([^()]*\\)\\s*)?AS\\s*(?:(?:NOT\\s+)?MATERIALIZED\\s*)?\\(`,
+    "gi",
+  );
+  for (const m of masked.matchAll(re)) names.add(unquote(m[1]!));
+  return names;
+};
+
+/** VALUES の後の組の数（括弧の外の組を数える） */
+const countTuples = (s: string): number => {
+  let n = 0;
+  let depth = 0;
+  for (const ch of s) {
+    if (ch === "(") {
+      if (depth === 0) n++;
+      depth++;
+    } else if (ch === ")") depth--;
+    else if (depth === 0 && /[A-Za-z]/.test(ch)) break; // ON CONFLICT・RETURNING などで終わり
+  }
+  return n;
+};
+
+type Result = { kind: Kind; rows: number; detail: string };
+
+/** n 行 × (1 + <表> の索引の数) */
+const writes = (
+  ctx: Ctx,
+  table: string,
+  n: number,
+  what: string,
+): { rows: number; detail: string } => {
+  const k = tableOf(ctx, table).indexes.size;
+  return { rows: n * (1 + k), detail: `${what} ${n} 行 × (1 + 索引 ${k})` };
+};
+
+const apply = (ctx: Ctx, st: Statement): Result => {
+  const s = st.masked;
+  let m: RegExpExecArray | null;
+
+  // CREATE TABLE
+  m = new RegExp(
+    `^CREATE\\s+(?:TEMP\\s+|TEMPORARY\\s+)?TABLE\\s+(IF\\s+NOT\\s+EXISTS\\s+)?${NAME}\\s*`,
+    "i",
+  ).exec(s);
+  if (m) {
+    const name = unquote(m[2]!);
+    const rest = s.slice(m[0].length);
+    if (/^AS\b/i.test(rest)) return { kind: "unknown", rows: 0, detail: "CREATE TABLE … AS" };
+    if (m[1] && ctx.schema.tables.has(name)) return { kind: "schema", rows: 0, detail: "" };
+    dropTable(ctx, name);
+    const t: Table = {
+      indexes: new Set(),
+      rows: ctx.counting ? 0 : undefined,
+      added: 0,
+      origin: name,
+    };
+    ctx.schema.tables.set(name, t);
+    const open = s.indexOf("(", m[0].length - 1);
+    if (open >= 0) {
+      const auto = autoIndexCount(s.slice(open + 1, matchParen(s, open)));
+      for (let i = 1; i <= auto; i++) addIndex(ctx, name, `sqlite_autoindex_${name}_${i}`);
+    }
+    return { kind: "schema", rows: 0, detail: "" };
+  }
+
+  // CREATE INDEX
+  m = new RegExp(
+    `^CREATE\\s+(?:UNIQUE\\s+)?INDEX\\s+(IF\\s+NOT\\s+EXISTS\\s+)?${NAME}\\s+ON\\s+${NAME}`,
+    "i",
+  ).exec(s);
+  if (m) {
+    const index = unquote(m[2]!);
+    const table = unquote(m[3]!);
+    if (m[1] && ctx.schema.indexes.has(index))
+      return { kind: "create-index", rows: 0, detail: "同じ名前の索引がある（作らない）" };
+    const n = ctx.counting ? rowsOf(ctx, table) : 0;
+    addIndex(ctx, table, index);
+    return { kind: "create-index", rows: n, detail: `${table} ${n} 行` };
+  }
+
+  // DROP INDEX
+  m = new RegExp(`^DROP\\s+INDEX\\s+${IF_EXISTS}${NAME}`, "i").exec(s);
+  if (m) {
+    const index = unquote(m[1]!);
+    const table = ctx.schema.indexes.get(index);
+    if (table !== undefined) ctx.schema.tables.get(table)?.indexes.delete(index);
+    ctx.schema.indexes.delete(index);
+    return { kind: "schema", rows: 0, detail: "" };
+  }
+
+  // DROP TABLE
+  m = new RegExp(`^DROP\\s+TABLE\\s+${IF_EXISTS}${NAME}`, "i").exec(s);
+  if (m) {
+    dropTable(ctx, unquote(m[1]!));
+    return { kind: "schema", rows: 0, detail: "" };
+  }
+
+  // ビュー・トリガー
+  if (/^(?:CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?(?:VIEW|TRIGGER)|DROP\s+(?:VIEW|TRIGGER))\b/i.test(s))
+    return { kind: "schema", rows: 0, detail: "" };
+
+  // ALTER TABLE
+  m = new RegExp(`^ALTER\\s+TABLE\\s+${NAME}\\s+`, "i").exec(s);
+  if (m) {
+    const from = unquote(m[1]!);
+    const rest = s.slice(m[0].length);
+    const rename = new RegExp(`^RENAME\\s+TO\\s+${NAME}`, "i").exec(rest);
+    if (rename) {
+      const to = unquote(rename[1]!);
+      const t = tableOf(ctx, from);
+      ctx.schema.tables.delete(from);
+      dropTable(ctx, to);
+      ctx.schema.tables.set(to, t);
+      for (const ix of t.indexes) ctx.schema.indexes.set(ix, to);
+      return { kind: "rename", rows: 0, detail: `${from} → ${to}` };
+    }
+    if (/^ADD\b/i.test(rest)) return { kind: "add-column", rows: 0, detail: "" };
+    if (/^(?:RENAME|DROP)\b/i.test(rest)) return { kind: "schema", rows: 0, detail: "" };
+    return { kind: "unknown", rows: 0, detail: "" };
+  }
+
+  // 数える文（前のマイグレーションを読むときは数えない）
+  if (!ctx.counting) return { kind: "schema", rows: 0, detail: "" };
+
+  // INSERT / REPLACE（頭に WITH があってもよい。WITH … INSERT は数えられない文にする）
+  m = new RegExp(`^(?:INSERT\\s+(?:OR\\s+\\w+\\s+)?|REPLACE\\s+)INTO\\s+${NAME}`, "i").exec(s);
+  if (m) {
+    const table = unquote(m[1]!);
+    let rest = s.slice(m[0].length).trimStart();
+    if (/^AS\s/i.test(rest)) rest = rest.replace(/^AS\s+\S+\s*/i, "");
+    if (rest.startsWith("(")) rest = rest.slice(matchParen(rest, 0) + 1).trimStart();
+    if (/^DEFAULT\s+VALUES\b/i.test(rest)) {
+      const w = writes(ctx, table, 1, "DEFAULT VALUES");
+      addRows(ctx, table, 1);
+      return { kind: "insert-values", rows: w.rows, detail: w.detail };
+    }
+    const values = /^VALUES\b/i.exec(rest);
+    if (values) {
+      const n = countTuples(rest.slice(values[0].length));
+      const w = writes(ctx, table, n, "VALUES");
+      addRows(ctx, table, n);
+      return { kind: "insert-values", rows: w.rows, detail: w.detail };
+    }
+    const ctes = cteNames(rest);
+    let source: string | undefined;
+    for (const f of rest.matchAll(new RegExp(`\\bFROM\\s+${NAME}`, "gi"))) {
+      const name = unquote(f[1]!);
+      if (!ctes.has(name)) {
+        source = name;
+        break;
+      }
+    }
+    if (source === undefined) return { kind: "unknown", rows: 0, detail: "元の表が分からない" };
+    const n = rowsOf(ctx, source);
+    const w = writes(ctx, table, n, source);
+    addRows(ctx, table, n);
+    return { kind: "insert-select", rows: w.rows, detail: `${w.detail} → ${table}` };
+  }
+
+  // UPDATE
+  m = new RegExp(`^UPDATE\\s+(?:OR\\s+\\w+\\s+)?${NAME}`, "i").exec(s);
+  if (m) {
+    const table = unquote(m[1]!);
+    const w = writes(ctx, table, rowsOf(ctx, table), table);
+    return { kind: "update", rows: w.rows, detail: w.detail };
+  }
+
+  // DELETE
+  m = new RegExp(`^DELETE\\s+FROM\\s+${NAME}`, "i").exec(s);
+  if (m) {
+    const table = unquote(m[1]!);
+    const w = writes(ctx, table, rowsOf(ctx, table), table);
+    const t = tableOf(ctx, table);
+    t.rows = 0;
+    t.added = 0;
+    return { kind: "delete", rows: w.rows, detail: w.detail };
+  }
+
+  return { kind: "unknown", rows: 0, detail: "" };
+};
+
+/** 前のマイグレーション（古い順）を読み、表と索引の覚えを作る */
+export const loadSchema = (priorSql: readonly string[]): Schema => {
+  const ctx: Ctx = {
+    schema: emptySchema(),
+    given: new Map(),
+    missing: new Set(),
+    counting: false,
+  };
+  for (const sql of priorSql) for (const st of splitStatements(sql)) apply(ctx, st);
+  return ctx.schema;
+};
+
+/**
+ * 見積もるファイルの文を上から順に数える。行数が要るのに渡されていない表があれば、ok: false と表の名前を返す。
+ */
+export const estimate = (sql: string, priorSql: readonly string[], given: RowCounts): Estimate => {
+  const schema = loadSchema(priorSql);
+  // 前からある表は、見積もるファイルの頭での名前で、渡された行数を引く
+  for (const [name, t] of schema.tables) {
+    t.rows = undefined;
+    t.added = 0;
+    t.origin = name;
+  }
+  const ctx: Ctx = { schema, given, missing: new Set(), counting: true };
+  const statements: StatementEstimate[] = [];
+  splitStatements(sql).forEach((st, i) => {
+    const r = apply(ctx, st);
+    statements.push({
+      index: i + 1,
+      kind: r.kind,
+      rows: r.rows,
+      detail: r.detail,
+      head: headOf(st.text),
+    });
+  });
+  if (ctx.missing.size > 0) return { ok: false, missing: [...ctx.missing].sort() };
+  const counted = statements.filter((s) => s.kind !== "unknown");
+  return {
+    ok: true,
+    total: counted.reduce((a, s) => a + s.rows, 0),
+    statements,
+    unknown: statements.length - counted.length,
+  };
+};
+
+// ---- 前のマイグレーション ----
+
+const numberOf = (file: string): number | undefined => {
+  const m = /^(\d+)_.*\.sql$/i.exec(file);
+  return m ? Number(m[1]) : undefined;
+};
+
+/** ディレクトリのファイルの名前から、見積もるファイルより番号が小さいマイグレーションを古い順に返す */
+export const priorMigrations = (files: readonly string[], target: string): string[] => {
+  const base = target.split(/[\\/]/).pop()!;
+  const n = numberOf(base);
+  if (n === undefined) throw new Error(`マイグレーションの名前（NNNN_名前.sql）でない: ${base}`);
+  return files
+    .filter((f) => {
+      const k = numberOf(f);
+      return k !== undefined && k < n;
+    })
+    .sort((a, b) => numberOf(a)! - numberOf(b)! || a.localeCompare(b));
+};
+
+// ---- 行数の入力 ----
+
+const TABLE_NAME = /^[A-Za-z_][\w$]*$/;
+
+const count = (v: unknown, what: string): number => {
+  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 0)
+    throw new Error(`${what} の行数が 0 以上の整数でない`);
+  return v;
+};
+
+/** `name=N` を読む（--rows） */
+export const parseRowsArg = (arg: string): [string, number] => {
+  const m = /^([^=]+)=(\d+)$/.exec(arg);
+  if (!m || !TABLE_NAME.test(m[1]!)) throw new Error(`--rows は 表=行数 の形: ${arg}`);
+  return [m[1]!.toLowerCase(), count(Number(m[2]), m[1]!)];
+};
+
+/** `npx wrangler d1 execute … --json` の出力（name と n の行）を読む */
+export const rowsOfWranglerCounts = (json: string): Map<string, number> => {
+  const out = new Map<string, number>();
+  for (const row of rowsOfWranglerJson(json)) {
+    const name = row["name"];
+    if (typeof name !== "string" || !TABLE_NAME.test(name))
+      throw new Error("行数のファイルの name が表の名前でない");
+    out.set(name.toLowerCase(), count(row["n"], name));
+  }
+  return out;
+};
+
+// ---- 引数 ----
+
+export type Options = {
+  file: string;
+  /** --schema-dir（無ければ見積もるファイルと同じディレクトリ） */
+  schemaDir: string | undefined;
+  rows: [string, number][];
+  rowsFiles: string[];
+  remaining: number | undefined;
+};
+
+export const USAGE =
+  "使い方: node --experimental-strip-types scripts/estimate-d1-writes.ts <マイグレーション.sql> " +
+  "[--rows 表=行数]... [--rows-file 行数.json] [--remaining 1 日の残り] [--schema-dir 前のマイグレーションの置き場]";
+
+export const parseArgs = (argv: readonly string[]): Options => {
+  const opts: Options = {
+    file: "",
+    schemaDir: undefined,
+    rows: [],
+    rowsFiles: [],
+    remaining: undefined,
+  };
+  const value = (i: number, name: string): string => {
+    const v = argv[i + 1];
+    if (v === undefined || v.startsWith("--")) throw new Error(`${name} に値が無い`);
+    return v;
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    switch (arg) {
+      case "--rows":
+        opts.rows.push(parseRowsArg(value(i++, arg)));
+        break;
+      case "--rows-file":
+        opts.rowsFiles.push(value(i++, arg));
+        break;
+      case "--remaining": {
+        const v = value(i++, arg);
+        if (!/^\d+$/.test(v)) throw new Error(`--remaining は 0 以上の整数: ${v}`);
+        opts.remaining = Number(v);
+        break;
+      }
+      case "--schema-dir":
+        opts.schemaDir = value(i++, arg);
+        break;
+      default:
+        if (arg.startsWith("--")) throw new Error(`知らない引数: ${arg}`);
+        if (opts.file !== "") throw new Error(`マイグレーションは 1 つだけ: ${arg}`);
+        opts.file = arg;
+    }
+  }
+  if (opts.file === "") throw new Error(USAGE);
+  return opts;
+};
+
+// ---- 出力 ----
+
+export type Report = { text: string; exitCode: number };
+
+/** 見積もりを文にする。--remaining を超えたら終わりの値を 2 にする */
+export const renderReport = (file: string, e: Estimate, remaining: number | undefined): Report => {
+  if (!e.ok) {
+    return {
+      text: `行数が渡されていない表がある（--rows か --rows-file で渡す）: ${e.missing.join(", ")}`,
+      exitCode: 1,
+    };
+  }
+  const width = Math.max(4, ...e.statements.map((s) => String(s.rows).length));
+  const lines = [`見積もり（上限寄り。WHERE は見ず、表のすべての行を数える）: ${file}`];
+  for (const s of e.statements) {
+    const rows = s.kind === "unknown" ? "?".padStart(width) : String(s.rows).padStart(width);
+    const note = s.kind === "unknown" ? "数えられない文" : s.detail;
+    lines.push(`${String(s.index).padStart(3)}  ${rows}  ${s.head}${note ? `  （${note}）` : ""}`);
+  }
+  lines.push(`合計: ${e.total} 行（索引の行を含む）`);
+  if (e.unknown > 0) lines.push(`数えられない文: ${e.unknown}（合計に入れていない。手で確かめる）`);
+  let exitCode = 0;
+  if (remaining !== undefined) {
+    if (e.total > remaining) {
+      lines.push(
+        `1 日の残り ${remaining} 行を超える。ファイルを分けて、日をまたいで（0 時 UTC の後に）当てる。`,
+      );
+      exitCode = 2;
+    } else {
+      lines.push(`1 日の残り ${remaining} 行に収まる（残り ${remaining - e.total} 行）。`);
+    }
+  } else {
+    lines.push(
+      `--remaining で 1 日の残り（無料枠は 1 日 ${DAILY_WRITE_LIMIT} 行から今日の書き込みを引いた値）を渡すと比べる。`,
+    );
+  }
+  return { text: lines.join("\n"), exitCode };
+};

@@ -18,22 +18,7 @@ export const LABELS = {
   help: "needs:help",
 } as const satisfies Record<string, StatusLabel>;
 
-/**
- * 旧ラベルと、同じに扱う新しいラベル。旧ラベルは読むときだけ新しいラベルと同じに扱い、係は新しいラベルだけを書く
- * （開いている Issue に残った status:blocked-question・status:needs-human は、見直しが係のラベルとして外す。core/label-of.ts の OWN_LABELS）
- */
-export const OLD_LABELS: Readonly<Record<string, StatusLabel>> = {
-  "refine:auto": LABELS.refine,
-  "status:blocked-question": LABELS.answer,
-  "status:needs-human": LABELS.help,
-};
-
-/** 旧ラベルなら、同じに扱う新しいラベルの名前に直す（ほかはそのまま） */
-export function normalizeLabel(name: string): string {
-  return OLD_LABELS[name] ?? name;
-}
-
-/** Issue のラベル（旧ラベルは新しいラベルとして読む）のうち、係が見るもの */
+/** Issue のラベルのうち、係が見るもの（名前をそのまま読む） */
 export type LabelFlags = {
   refine: boolean;
   ready: boolean;
@@ -44,7 +29,7 @@ export type LabelFlags = {
 };
 
 export function labelFlags(names: readonly string[]): LabelFlags {
-  const set = new Set(names.map(normalizeLabel));
+  const set = new Set(names);
   return {
     refine: set.has(LABELS.refine),
     ready: set.has(LABELS.ready),
@@ -73,14 +58,12 @@ export function startSignal(f: LabelFlags): boolean {
   return f.ready && autoImplement(f) && !humanHeld(f);
 }
 
-/** 人の番のラベル（旧ラベルを含む） */
+/** 人の番のラベル（needs:answer・needs:help） */
 export function isHumanLabel(name: string): boolean {
-  const n = normalizeLabel(name);
-  return n === LABELS.answer || n === LABELS.help;
+  return name === LABELS.answer || name === LABELS.help;
 }
 
 /** 着手の合図に関わるラベル（付けた・外したときに、合図がそろったかを読み直す） */
 export function isSignalLabel(name: string): boolean {
-  const n = normalizeLabel(name);
-  return n === LABELS.ready || n === LABELS.auto || n === LABELS.interactive;
+  return name === LABELS.ready || name === LABELS.auto || name === LABELS.interactive;
 }

@@ -3,7 +3,7 @@
  * 書くのは、今の姿との差分だけ。人が付けるラベル（refine・implement:auto・implement:interactive）は読むだけにする
  * （リファインメントの完了で係が写す implement:* だけは、進め方として出す）。
  */
-import { LABELS, normalizeLabel } from "./labels.ts";
+import { LABELS } from "./labels.ts";
 import type { IssueStatus, StatusCategory } from "./observe.ts";
 import type { StatusLabel } from "./types.ts";
 
@@ -70,18 +70,12 @@ export const LABEL_SINK: Sink = {
 };
 
 /**
- * 係が書く番のラベル（係の出力）。status:in-progress と needs:*（旧ラベルも含む）だけ。
+ * 係が書く番のラベル（係の出力）。status:in-progress と needs:* だけ。
  * 人の入力（status:ready・refine・implement:auto・implement:interactive）は、係は読むだけにする。例外は 2 つ:
  * refine は、リファインメントを始めたら係が外す（頼みを受け取った印）。status:ready・refine・implement:auto・
  * implement:interactive は、Issue が閉じたら外す（仕事のまとまりの終わり。開き直したら、人が合図を付け直すまで待つ。Issue #155）
  */
-export const OWN_LABELS: readonly string[] = [
-  LABELS.inProgress,
-  LABELS.answer,
-  LABELS.help,
-  "status:blocked-question",
-  "status:needs-human",
-];
+export const OWN_LABELS: readonly string[] = [LABELS.inProgress, LABELS.answer, LABELS.help];
 
 /**
  * 番のラベルとして係が望むもの。set: 係のラベルをこれ 1 つにする（null なら係のラベルを全部外す）。also: 一緒に外す人の入力・
@@ -137,7 +131,10 @@ export function labelOf(
     case "fixing":
       return set(LABELS.inProgress);
     case "human-wait":
-      return sink.kind === "labels" && wait !== null ? set(sink.wait[wait]) : afterRuns();
+      // 係の回の PR がマージされて Issue が開いたままの人待ち（merged）は、着手の合図 status:ready も一緒に外す（Issue #310）
+      return sink.kind === "labels" && wait !== null
+        ? set(sink.wait[wait], stake === "merged" ? [LABELS.ready] : [])
+        : afterRuns();
     case "human-driven":
       return afterRuns();
     case "done":
@@ -216,7 +213,7 @@ export type Want = {
   stake?: Stake;
 };
 
-/** 番のラベルの差分（付けるもの・外すもの。外すものは今付いている名前のまま。旧ラベルも新しいラベルとして読んで外す） */
+/** 番のラベルの差分（付けるもの・外すもの。外すものは今付いている名前のまま） */
 export function labelDiff(
   want: LabelWant,
   labels: readonly string[],
@@ -224,12 +221,10 @@ export function labelDiff(
   if (want.kind === "keep") return { add: [], remove: [] };
   if (want.kind === "drop") {
     const drop = new Set<string>(want.labels);
-    return { add: [], remove: labels.filter((l) => drop.has(l) || drop.has(normalizeLabel(l))) };
+    return { add: [], remove: labels.filter((l) => drop.has(l)) };
   }
   const managed = new Set<string>([...OWN_LABELS, ...want.also]);
-  const remove = labels.filter(
-    (l) => (managed.has(l) || managed.has(normalizeLabel(l))) && l !== want.label,
-  );
+  const remove = labels.filter((l) => managed.has(l) && l !== want.label);
   const add = want.label !== null && !labels.includes(want.label) ? [want.label] : [];
   return { add, remove };
 }

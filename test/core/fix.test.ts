@@ -1,6 +1,6 @@
 /**
  * 直す仕事（Issue #51）: 外の番で Pullfrog の合否か CI が失敗 → 直し（fix）の回 → fixed → 外の番 → 通ったらマージ待ち → merged で終わり。
- * あわせて、#53 のレビューの宿題（指揮が写した status:* の出来事・refine:auto の付け直し）を確かめる。
+ * あわせて、#53 のレビューの宿題（指揮が写した status:* の出来事・refine の付け直し）を確かめる。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -269,7 +269,7 @@ describe("送り手（sender）では、出来事を捨てない（#70。#53 の
   });
 });
 
-describe("毎時の突き合わせ: 整えが止まった後の refine:auto の付け直し（#53 の宿題 2）", () => {});
+describe("毎時の突き合わせ: 整えが止まった後の refine の付け直し（#53 の宿題 2）", () => {});
 
 describe(".mergify.yml の条件は、決まりの値に合う", () => {
   const mergify = mergifyConfig();

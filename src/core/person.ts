@@ -7,7 +7,7 @@
  *
  * GitHub も Cloudflare も読まない。受け口が出来事の本文から People を取り出し、指揮が台帳に覚えて、ownerOf で決める。
  */
-import { LABELS, labelFlags, normalizeLabel } from "./labels.ts";
+import { LABELS, labelFlags } from "./labels.ts";
 
 /**
  * Issue の出来事から読んだ人。sender: 出来事の送り手・assignee: 担当者の 1 人め・author: Issue を作った人。
@@ -59,12 +59,8 @@ const obj = (v: unknown): Json | null =>
 const at = (v: unknown, ...keys: string[]): unknown =>
   keys.reduce<unknown>((cur, key) => obj(cur)?.[key], v);
 
-/** 札（implement:auto・refine。旧ラベル refine:auto も refine として読む）か */
-const isMark = (name: unknown): boolean => {
-  if (typeof name !== "string") return false;
-  const n = normalizeLabel(name);
-  return n === LABELS.auto || n === LABELS.refine;
-};
+/** 札（implement:auto・refine）か */
+const isMark = (name: unknown): boolean => name === LABELS.auto || name === LABELS.refine;
 
 /**
  * Issue の出来事（issues）から人を読む。ほかの出来事は null。

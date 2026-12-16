@@ -1,3 +1,4 @@
+import { isMissingMethodError } from "./core/retry.ts";
 import { d1UsageSafely } from "./d1-usage.ts";
 import { DIRECTOR_NAME } from "./director.ts";
 import { checkKey } from "./ingest.ts";
@@ -10,14 +11,23 @@ import { rejectJson } from "./rejection.ts";
  * labelGaveUp: ラベルの写しの受け手が書くのをあきらめ、まだ後の写しで書き直していない写し（番号と時刻。無ければ null）。
  * GitHub のラベルが、見直しで決めたものと食い違っているかもしれない印（書き込みの結果は D1 の github_writes にもある）。
  * firePorts: 起動の口ごとの、この時間の幅に呼んだ回数・残り・待たせている仕事（Issue #238。呼んだ口だけ）。
- * d1: 指揮が D1 に書けているか・送り待ちの記録の数・最後に書けた時刻と書けなかった時刻（Issue #249。D1 に書けない間は
- * failing が true になり、pending が溜まる）。
+ * d1: 指揮が D1 に書けているか・送り待ちの記録の数・最後に書けた時刻と書けなかった時刻・この時間帯に書いた行と上限・
+ * 書き終える見込み（Issue #249・#284。D1 に書けない間は failing が true になり、pending が溜まる）。
  * ports: 起動の上限（429）で今待っている口の名前（D1 の routine_fire_attempts.port と同じ）と、待つ終わりの時刻
  * （Issue #201。過ぎた口は出さない。口の URL・起動の ID・トークンは出さない）。
  * plan の各行の fireWait: 上限で起動を待っている間だけ、受け直す時刻（until）と待たせた口（port。決まらなければ null）。
  * 起動中の借り・待っていないときは null（Issue #201）。読むだけで、指揮には書き込まない。
- * d1Writes: 今日（UTC）D1 に書いた行の見積もりと、1 日の上限（D1_DAILY_WRITE_LIMIT。既定 10 万行）に対する割合
- * （Issue #271。src/d1-usage.ts・docs/d1-writes.md。行を入れた分だけで、書き換えた分は入らない。読めなければ null）。
+ * sqlUsage: 指揮の SQLite の今日（UTC）の読み・書きの行・上限・上限に対する割合・しきい値と、動きごとの読み・書きの行
+ * （byOp。Issue #285・#309。docs/director.md）。読んだこと自体も、指揮の今日の数えに入る（合図の終わりに sql_usage_ops の行を書く）。
+ * d1Writes: D1 全体（受け口・指揮・Cron と、D1 を共有するほかのリポジトリの Worker の分も入る）に今日（UTC）入れた行を、
+ * 索引に書いた行を含めて見積もった数と、1 日の上限（D1_DAILY_WRITE_LIMIT。既定 10 万行）に対する割合（Issue #271。
+ * src/d1-usage.ts・docs/d1-writes.md。行を入れた分だけで、書き換えた分は入らない。読めなければ null）。
+ * D1 の書き込みの数は d1 にもあるが、範囲と単位が違う: d1.writtenThisHour は、指揮が送り待ちからこの時間帯に D1 へ流した
+ * 文（statement）の数で、1 時間の上限（rowsPerHour）と比べるためのもの（索引の行は数えない。受け口・Cron の書き込みは入らない）。
+ * d1Writes.writes は、1 日の上限と比べる、D1 全体の「表の行 + 索引の行」の見積もり。
+ * unavailable: 配り直しの直後で、指揮が前の版のまま動き、呼んだ関数が無かった（Issue #272）項目の名前。その項目は答えから抜く
+ * （fireLimits が無ければ ports を抜き、plan の各行の fireWait は null）。抜いていなければ空の配列。
+ * 「関数が無い」以外の誤りは、そのまま落とす（500）。
  */
 export async function handleState(request: Request, env: Env): Promise<Response> {
   const auth = request.headers.get("authorization");
@@ -25,17 +35,39 @@ export async function handleState(request: Request, env: Env): Promise<Response>
   const keyFailure = await checkKey(env.STATE_READ_KEY, given);
   if (keyFailure) return rejectJson("認められません", 401, keyFailure);
   const director = env.DIRECTOR.getByName(DIRECTOR_NAME);
-  const plan = await director.planSnapshot();
-  const limits = await director.fireLimits();
-  const waits = new Map(limits.waits.map((w) => [`${w.issue}/${w.run}`, w.wait]));
+  const unavailable: string[] = [];
+  /** 指揮の関数を 1 つ呼ぶ。「関数が無い」で落ちたら、名前を unavailable に入れて undefined を返す */
+  const read = async <T>(name: string, call: () => Promise<T>): Promise<T | undefined> => {
+    try {
+      return await call();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!isMissingMethodError(message)) throw error;
+      console.warn("指揮に関数が無いので、項目を抜きます", name);
+      unavailable.push(name);
+      return undefined;
+    }
+  };
+  const plan = await read("plan", () => director.planSnapshot());
+  const limits = await read("ports", () => director.fireLimits());
+  const firePorts = await read("firePorts", () => director.firePorts());
+  const d1 = await read("d1", () => director.d1Status());
+  const sqlUsage = await read("sqlUsage", () => director.sqlUsage());
+  const waits = new Map((limits?.waits ?? []).map((w) => [`${w.issue}/${w.run}`, w.wait]));
   return Response.json({
-    plan: plan.map((row) => ({
-      ...row,
-      fireWait: row.run === null ? null : (waits.get(`${row.issue}/${row.run}`) ?? null),
-    })),
-    ports: limits.ports,
-    firePorts: await director.firePorts(),
-    d1: await director.d1Status(),
+    ...(plan === undefined
+      ? {}
+      : {
+          plan: plan.map((row) => ({
+            ...row,
+            fireWait: row.run === null ? null : (waits.get(`${row.issue}/${row.run}`) ?? null),
+          })),
+        }),
+    ...(limits === undefined ? {} : { ports: limits.ports }),
+    ...(firePorts === undefined ? {} : { firePorts }),
+    ...(d1 === undefined ? {} : { d1 }),
+    ...(sqlUsage === undefined ? {} : { sqlUsage }),
     d1Writes: await d1UsageSafely(env, Date.now()),
+    unavailable,
   });
 }

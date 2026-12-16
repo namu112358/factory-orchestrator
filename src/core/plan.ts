@@ -14,7 +14,7 @@
  * 5. 進行中の回があれば、その仕事の「中」（実装の回は、PR が開いていれば PR の事実に任せる）。
  * 6. 最後に終わった回の終わり方から、係が出す人待ち（問いで止まった・失敗・期限切れが続いた・起動の失敗）。期限切れが 1 回目なら出し直す。
  * 7. PR の事実（PR を開いた実装の回が、まだ終わりを知らせず生きている間は、その回に任せてレビュー待ち。Issue #136）: 今の PR（このまとまりで最後に PR を作った実装の回に結んだ番号の PR）→ チェックの取り消し・落ちた
- *    か土台と衝突したかマージの列のテストで落ちて外れた（直しの上限。衝突は Issue #237・列は Issue #270）・通った・まだ。マージされずに閉じた → 人待ち。マージされて Issue が開いたまま → 仕事のまとまりを終える
+ *    か土台と衝突したかマージの列のテストで落ちて外れた（直しの上限。衝突は Issue #237・列は Issue #270）・通った（開き直した後に頭の commit が替わっていなければ人待ち。Issue #225）・まだ。マージされずに閉じた → 人待ち。マージされて Issue が開いたまま → 仕事のまとまりを終える
  *    （人が進めている。status:ready を外し、外れたのを見てから台帳のまとまりを閉じる。Issue は閉じない。Issue #147）。
  *    作ったと終えた PR がまだ見えない → 外の番の期限まで待ち、過ぎたら人待ち。係の回が無いのに開いた PR → 人が進めている。
  * 8. 次の仕事: 合図（今の姿のラベルだけ。refine → リファインメントの待ち、status:ready と implement:auto → 実装の待ち）と、
@@ -23,7 +23,8 @@
  *
  * 理由のラベルを書かない人待ちと人が進めているは、このまとまりに係の回があれば、係が書いた status:in-progress を外す（Issue #147）。
  * 係が出す人待ちは、同じ理由・回・頭の commit で人が解いたものを、出し直さない。原因がもう今の姿に無ければ出さない。
- * 同じ頭の commit に、直しを 2 度頼まない（回の行の頭の commit で見分ける）。GitHub の時刻と係の時計は比べない。
+ * 同じ頭の commit に、直しを 2 度頼まない（回の行の頭の commit で見分ける）。GitHub の時刻と係の時計は比べない
+ * （例外は、開き直した PR の見分け。pullPhase。Issue #225）。
  */
 import { initialState, selectToStart, type Owners } from "./gate.ts";
 import { type LabelFlags, labelFlags } from "./labels.ts";
@@ -83,7 +84,10 @@ export type RunRow = {
  * fire-failed: 起動の失敗・check-halted: チェックの取り消し・承認待ち・fix-limit: 直しの上限・ready-failed: Ready の失敗・
  * pr-closed: 係の PR がマージされずに閉じた・human: 人が止めた（人が needs:* を付けた）・
  * missing: 係が着手した後で、続けるのに要る合図が足りない・pr-missing: 実装の回が PR を作ったと終えたのに、外の番の期限
- * （OUTSIDE_DEADLINE_MS）を過ぎても、その PR が見えない
+ * （OUTSIDE_DEADLINE_MS）を過ぎても、その PR が見えない・reopened: 人が閉じて開き直した係の PR が、チェックが通っているのに、
+ * 開き直した後に頭の commit が替わっていない（Mergify は新しい commit が積まれるまでマージの列に入れ直さない。Issue #225）・
+ * pr-merged: 係の回が作った PR がマージされたが、Issue が開いたまま（PR の本文が Refs など。係は Issue を閉じず、知らせるだけ。
+ * Issue #310）
  */
 export const WAIT_REASONS = [
   "answer",
@@ -97,6 +101,8 @@ export const WAIT_REASONS = [
   "human",
   "missing",
   "pr-missing",
+  "reopened",
+  "pr-merged",
 ] as const;
 
 /** 人待ちの理由の型（WAIT_REASONS から導く。人が何をするかの手引きは docs/human-wait.md） */
@@ -147,6 +153,8 @@ const WAIT_KIND: Readonly<Record<WaitReason, WaitKind | null>> = {
   human: null,
   missing: null,
   "pr-missing": "help",
+  reopened: "help",
+  "pr-merged": "help",
 };
 
 /** 人待ちの原因を見る今の姿 */
@@ -166,6 +174,17 @@ const passed = (pull: ObservedPull | null): boolean =>
 const headChanged = (row: { sha: string | null }, pull: ObservedPull | null): boolean =>
   row.sha !== null && pull !== null && pull.headSha !== row.sha;
 const signalled = (f: LabelFlags): boolean => f.refine || (f.ready && f.auto);
+const halted = (c: Check): boolean => c.state === "cancelled" || c.state === "action_required";
+/**
+ * 直しが要る: チェックが落ちた・変更を求めるレビューがある・土台と衝突した（衝突は、チェックが通ったか CI のチェックが無いときだけ
+ * 読む。Issue #237）・マージの列のテストで落ちて外れた（列のチェックの題。Issue #270）
+ */
+const failed = (pull: ObservedPull): boolean =>
+  pull.ci.state === "failure" ||
+  pull.review.state === "failure" ||
+  pull.changesRequestedAt !== null ||
+  pull.conflict ||
+  pull.queueFailed;
 
 /**
  * 理由ごとの「原因が今の姿から消えたか」（係が人がラベルを外さなくても解く条件）。時刻は使わない。null は係が解かない
@@ -181,6 +200,17 @@ const UNLOCKS: Readonly<Record<WaitReason, ((row: WaitRow, now: Now) => boolean)
   "pr-closed": (_, n) => n.pull !== null,
   missing: (_, n) => signalled(n.flags),
   "pr-missing": (_, n) => n.pull !== null,
+  // 頭の commit が替わった（Mergify が列に入れ直す）・PR が開いていない・直しが要る（failed）・チェックが止まった（halted）。
+  // pending では解かない: 開き直すと CI が同じ頭で走り直すので、pending で解くと、通った後に同じ頭では出し直されず、
+  // 黙って Approve 待ちで止まる
+  reopened: (row, n) =>
+    n.pull === null ||
+    headChanged(row, n.pull) ||
+    failed(n.pull) ||
+    halted(n.pull.ci) ||
+    halted(n.pull.review),
+  // 受入条件を満たしたかは係には分からないので、係は解かない（人が Issue を閉じるか、needs:help を外すまで待つ。Issue #310）
+  "pr-merged": null,
   answer: null,
   human: null,
 };
@@ -273,18 +303,6 @@ const max = (...xs: (number | null | undefined)[]): number | null => {
   const ns = xs.filter((x): x is number => typeof x === "number");
   return ns.length === 0 ? null : Math.max(...ns);
 };
-
-const halted = (c: Check): boolean => c.state === "cancelled" || c.state === "action_required";
-/**
- * 直しが要る: チェックが落ちた・変更を求めるレビューがある・土台と衝突した（衝突は、チェックが通ったか CI のチェックが無いときだけ
- * 読む。Issue #237）・マージの列のテストで落ちて外れた（列のチェックの題。Issue #270）
- */
-const failed = (pull: ObservedPull): boolean =>
-  pull.ci.state === "failure" ||
-  pull.review.state === "failure" ||
-  pull.changesRequestedAt !== null ||
-  pull.conflict ||
-  pull.queueFailed;
 
 /** 回の期限（起動を待つ上限・取るまで・生存）と、過ぎたときの終わり方 */
 function runDeadline(run: RunRow): { at: number; end: "expired" | "fire-failed" } {
@@ -455,6 +473,8 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
         wait: current.reason,
         nextAt: runNextAt,
         ledger: stopped,
+        // マージ済みの人待ちの間も、status:ready・status:in-progress を外したままにする（Issue #310）
+        ...(current.reason === "pr-merged" ? { stake: "merged" as const } : {}),
       });
     }
     // 理由のラベルがもう無ければ、外し終えたとして記録する（あれば、係が外し終えた時刻を後で書く）
@@ -543,6 +563,13 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
     };
   };
 
+  /**
+   * 係の PR がマージされずに閉じた人待ち（「6.」の期限切れの出し直しと「7. PR の事実」から呼ぶ。Issue #215）。
+   * 閉じていない・人がもう解いた同じ人待ちなら null
+   */
+  const closedPullWait = (): Partial_ | null =>
+    pull?.state === "closed" ? raise("pr-closed", null, pull.headSha) : null;
+
   // 5. 進行中の回
   if (active !== null) return result({ phase: phaseOfJob[active.job], nextAt: runNextAt });
 
@@ -559,14 +586,21 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
   if (last !== null && last.end !== null) {
     if (last.end === "expired") {
       if (expiredTail(runs) < MAX_EXPIRED) {
-        return result({
-          phase: phaseOfJob[last.job],
-          reissue: last.job,
-          nextAt: now + START_DEADLINE_MS,
-        });
+        // 係の PR がもう閉じていれば、閉じた PR に向けて出し直さない（Issue #215）。人が解いた後は「7.」へ進む
+        if (pull?.state === "closed") {
+          const closed = closedPullWait();
+          if (closed) return result(closed);
+        } else {
+          return result({
+            phase: phaseOfJob[last.job],
+            reissue: last.job,
+            nextAt: now + START_DEADLINE_MS,
+          });
+        }
+      } else {
+        const waited = raise("expired", last.run, last.sha);
+        if (waited) return result(waited);
       }
-      const waited = raise("expired", last.run, last.sha);
-      if (waited) return result(waited);
     }
     const reason = WAIT_OF_END[last.end];
     if (reason !== undefined) {
@@ -584,14 +618,18 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
     // 起動はしない。status:ready と status:in-progress を外し、status:ready が今の姿から外れたのを見てから、台帳のまとまりを
     // 閉じる（外れる前に閉じると、残った合図を新しいまとまりの着手の合図と読んでしまう）。係が外し終えたときは、写しを書き終えた
     // ところで閉じる（plan-ledger.ts の readyCleared。外し終えた後に人が付け直した合図は、新しいまとまりとして始める。Issue #155）
+    // 先に人待ち pr-merged に入れて人に知らせる（台帳のまとまりは閉じない。stake merged で status:ready・status:in-progress を
+    // 外す）。人が needs:help を外して解いた後は、同じ回・頭では出し直さず、下の終わり方へ進む（Issue #310）
     if (pull.state === "merged") {
+      const waited = raise("pr-merged", lastMade?.run ?? null, pull.headSha);
+      if (waited) return result({ ...waited, stake: "merged" });
       return result({
         phase: "human-driven",
         stake: "merged",
         ledger: f.ready ? [] : [{ type: "close", issue }],
       });
     }
-    const waited = raise("pr-closed", null, pull.headSha);
+    const waited = closedPullWait();
     if (waited) return result(waited);
   }
   // 最後に PR を作った回の PR が、まだ見えない（結んだ番号の PR が無い・まだ結べる開いた PR が無い）: 外の番の期限まで待ち、
@@ -643,7 +681,16 @@ function pullPhase(
     }
     return { phase: "fix-wait", job: "fix" };
   }
-  if (passed(pull)) return { phase: "approve-wait" };
+  if (passed(pull)) {
+    // 人が閉じて開き直した PR は、新しい commit が積まれるまで Mergify の列に戻らない。開き直した後に頭の commit が替わって
+    // いなければ、Approve 待ちにせず人待ちにする（Issue #225）。headSeenAt は係の時計、reopenedAt は GitHub の時刻なので、
+    // ここだけは 2 つの時計を比べる（ずれは秒の単位。開き直しの前後に頭を替えた直後だけ、見分けを誤りうる）
+    if (pull.reopenedAt !== null && headSeenAt <= pull.reopenedAt) {
+      const waited = raise("reopened", null, head);
+      if (waited) return waited;
+    }
+    return { phase: "approve-wait" };
+  }
   // レビュー待ち: 今の頭の commit で、動かないまま OUTSIDE_DEADLINE_MS が過ぎたら、レビューを起こし直す（2 回めは人待ち）
   const onHead = runs.filter((r) => r.sha === head);
   const lastMove =
