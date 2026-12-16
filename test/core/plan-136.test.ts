@@ -1,0 +1,197 @@
+/**
+ * plan を指揮で動かして見つかった場面（Issue #136 の PR のレビュー）。src/core/plan.ts の決まりを 1 つずつ足して通す
+ * （場面ごとの枝は足さない）。台帳は applyPlan（src/core/plan-ledger.ts）で書き換え、plan を順に呼ぶ。
+ */
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import { LABELS } from "../../src/core/labels.ts";
+import type { Observed, ObservedPull } from "../../src/core/observe.ts";
+import { plan, type Ledger, type Plan, type RunRow, type WaitRow } from "../../src/core/plan.ts";
+import { applyPlan, emptyLedger, waiting } from "../../src/core/plan-ledger.ts";
+import { AI_DEADLINE_MS } from "../../src/core/rules.ts";
+
+const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);
+const MIN = 60_000;
+const ISSUE = 7;
+const GO = [LABELS.ready, LABELS.auto];
+
+const observed = (o: Partial<Observed> = {}): Observed => ({
+  issue: ISSUE,
+  open: true,
+  closedAt: null,
+  labels: GO,
+  assignees: [],
+  status: null,
+  fields: {},
+  pull: null,
+  ...o,
+});
+
+const pull = (o: Partial<ObservedPull> = {}): ObservedPull => ({
+  number: 20,
+  state: "open",
+  draft: true,
+  headSha: "a1",
+  closedAt: null,
+  ci: { state: "failure", completedAt: T0 },
+  review: { state: "success", completedAt: T0 },
+  changesRequestedAt: null,
+  ...o,
+});
+
+const blockedRun: RunRow = {
+  run: 1,
+  job: "implement",
+  owner: null,
+  pr: null,
+  sha: null,
+  requestedAt: T0,
+  firedAt: T0,
+  claimedAt: T0 + MIN,
+  aliveAt: null,
+  end: "blocked",
+  endedAt: T0 + 10 * MIN,
+  madePr: null,
+};
+
+const withRuns = (...runs: RunRow[]): Ledger => ({ ...emptyLedger(ISSUE), runs });
+const step = (l: Ledger, p: Plan, now: number) => applyPlan(l, p.actions, now);
+const types = (p: Plan) => p.actions.map((a) => a.type);
+
+describe("Routine が自分で needs:answer を付けて、/done blocked で止まった", () => {
+  it("ラベルが今の姿にある: 答え待ちの人待ち（書き終えたもの）。人が外したら解いて、付け直さない", () => {
+    const l = withRuns(blockedRun);
+    const o = observed({ labels: [...GO, LABELS.answer] });
+    const p = plan(l, o, T0 + 11 * MIN);
+    assert.equal(p.phase, "human-wait");
+    assert.equal(p.wait, "answer", "人が止めたと読まない");
+    const wait = p.actions.find((a) => a.type === "wait");
+    assert.deepEqual(wait, {
+      type: "wait",
+      issue: ISSUE,
+      reason: "answer",
+      labelWritten: true,
+      run: 1,
+      sha: null,
+    });
+    assert.ok(!types(p).includes("labels"), "付いているので書かない");
+
+    const l2 = step(l, p, T0 + 11 * MIN);
+    const answered = plan(l2, observed(), T0 + 20 * MIN);
+    assert.equal(answered.phase, "implement-wait", "1 回外せば進む");
+    assert.ok(!answered.actions.some((a) => a.type === "wait"));
+    assert.ok(answered.actions.some((a) => a.type === "fire"));
+  });
+
+  it("ラベルがまだ無い（/done が先）: 係が書く。後で Routine が付けても、書き終えたものとして 1 回外せば進む", () => {
+    const l = withRuns(blockedRun);
+    const p = plan(l, observed(), T0 + 11 * MIN);
+    assert.equal(p.wait, "answer");
+    const labels = p.actions.find((a) => a.type === "labels");
+    assert.deepEqual(labels?.type === "labels" ? labels.add : null, [LABELS.answer]);
+    // 係の写しを書き終えた（指揮の endLabel が台帳に書く）
+    const l2 = step(l, p, T0 + 11 * MIN);
+    const written: Ledger = {
+      ...l2,
+      waits: l2.waits.map((w) => ({ ...w, labelWrittenAt: T0 + 12 * MIN })),
+    };
+    const p2 = plan(written, observed({ labels: [...GO, LABELS.answer] }), T0 + 13 * MIN);
+    assert.equal(p2.wait, "answer");
+    const answered = plan(written, observed(), T0 + 20 * MIN);
+    assert.equal(answered.phase, "implement-wait");
+  });
+
+  it("同じ回の答え待ちを人が解いた後に、人がもう一度 needs:answer を付けた: 人が止めた", () => {
+    const released: WaitRow = {
+      reason: "answer",
+      since: T0 + 11 * MIN,
+      labelWrittenAt: T0 + 11 * MIN,
+      releasedAt: T0 + 20 * MIN,
+      labelClearedAt: T0 + 20 * MIN,
+      run: 1,
+      sha: null,
+      toldAt: null,
+    };
+    const l: Ledger = { ...withRuns(blockedRun), waits: [released] };
+    const p = plan(l, observed({ labels: [...GO, LABELS.answer] }), T0 + 30 * MIN);
+    assert.equal(p.wait, "human");
+  });
+});
+
+describe("解いた人待ちのラベルを、係が外し終える前に人が外した", () => {
+  it("今の姿に無ければ外し終えたとして記録し、後で人が付けた needs:help を人が止めたと読む", () => {
+    const released: WaitRow = {
+      reason: "check-halted",
+      since: T0,
+      labelWrittenAt: T0,
+      releasedAt: T0 + MIN,
+      labelClearedAt: null,
+      run: null,
+      sha: "a1",
+      toldAt: null,
+    };
+    const l: Ledger = { ...emptyLedger(ISSUE), waits: [released] };
+    const p = plan(l, observed({ labels: [] }), T0 + 2 * MIN);
+    assert.ok(
+      p.actions.some((a) => a.type === "label-cleared" && a.since === T0),
+      "外し終えたことを台帳に書く",
+    );
+    const l2 = step(l, p, T0 + 2 * MIN);
+    assert.equal(l2.waits[0].labelClearedAt, T0 + 2 * MIN);
+    const held = plan(l2, observed({ labels: [LABELS.help] }), T0 + HOUR_LATER);
+    assert.equal(held.phase, "human-wait");
+    assert.equal(held.wait, "human");
+    assert.ok(!held.actions.some((a) => a.type === "labels"), "人が付けた needs:help を外さない");
+    assert.equal(waiting(step(l2, held, T0 + HOUR_LATER)), true);
+  });
+
+  it("まだ付いていれば、係の消し残しとして読む（人が止めたと読まない）", () => {
+    const released: WaitRow = {
+      reason: "check-halted",
+      since: T0,
+      labelWrittenAt: T0,
+      releasedAt: T0 + MIN,
+      labelClearedAt: null,
+      run: null,
+      sha: "a1",
+      toldAt: null,
+    };
+    const l: Ledger = { ...emptyLedger(ISSUE), waits: [released] };
+    const p = plan(l, observed({ labels: [LABELS.help] }), T0 + 2 * MIN);
+    assert.notEqual(p.wait, "human");
+    assert.ok(!p.actions.some((a) => a.type === "label-cleared"));
+  });
+});
+
+const HOUR_LATER = 60 * MIN;
+
+describe("PR を開いた実装の回が、まだ /done を知らせていない", () => {
+  const working: RunRow = {
+    ...blockedRun,
+    end: null,
+    endedAt: null,
+    aliveAt: T0 + 5 * MIN,
+  };
+
+  it("回が生きている間は、CI が落ちても直しを起動せず、通っても Ready にしない（回に任せる）", () => {
+    const l = withRuns(working);
+    const failing = plan(l, observed({ pull: pull() }), T0 + 10 * MIN);
+    assert.equal(failing.phase, "review-wait");
+    assert.ok(!types(failing).includes("fire"));
+    assert.equal(failing.nextAt, T0 + 5 * MIN + AI_DEADLINE_MS);
+    const passing = plan(
+      l,
+      observed({ pull: pull({ ci: { state: "success", completedAt: T0 } }) }),
+      T0 + 10 * MIN,
+    );
+    assert.ok(!types(passing).includes("ready"));
+  });
+
+  it("回が黙ったら（最後の生存から AI_DEADLINE_MS）、PR の事実で決める（直しを起動する）", () => {
+    const l = withRuns(working);
+    const p = plan(l, observed({ pull: pull() }), T0 + 5 * MIN + AI_DEADLINE_MS);
+    assert.equal(p.phase, "fix-wait");
+    assert.ok(p.actions.some((a) => a.type === "fire" && a.job === "fix"));
+  });
+});

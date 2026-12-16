@@ -17,7 +17,8 @@ import {
 } from "./plan.ts";
 import type { Limits } from "./ports.ts";
 import type { DoneOutcome } from "./run.ts";
-import type { IssueState, Job } from "./types.ts";
+import { AI_DEADLINE_MS, OUTSIDE_DEADLINE_MS, START_DEADLINE_MS } from "./rules.ts";
+import type { IssueState, Job, Turn, Work } from "./types.ts";
 
 /** 指揮の決め方。rules: 今の決まり（turn.ts ほか。既定）・plan: 今の姿を読んで決める形 */
 export type Engine = "rules" | "plan";
@@ -53,7 +54,8 @@ export function lastRun(ledger: Ledger): number {
 }
 
 /**
- * plan の「すること」のうち、台帳に書くもの（fire・end-run・bind-pr・wait・unwait・see-head・close・tell）を、そのまま当てる。
+ * plan の「すること」のうち、台帳に書くもの（fire・end-run・bind-pr・wait・unwait・label-cleared・see-head・close・tell）を、
+ * そのまま当てる。
  * GitHub に書くもの（labels・status・field・ready）と stop-run は台帳を変えない。owner: 起動する回の持ち主
  */
 export function applyPlan(
@@ -118,6 +120,13 @@ export function applyPlan(
         }
         break;
       }
+      case "label-cleared":
+        for (const w of waits) {
+          if (w.since === a.since && w.releasedAt !== null && w.labelClearedAt === null) {
+            w.labelClearedAt = now;
+          }
+        }
+        break;
       case "see-head":
         if (!heads.some((h) => h.pr === a.pr && h.sha === a.sha)) {
           heads.push({ pr: a.pr, sha: a.sha, firstSeenAt: now });
@@ -276,7 +285,7 @@ export type PlanVars = {
 export type PlanSettings = { coalesceMs: number; readsPerHour: number; writeStatus: boolean };
 
 export const DEFAULT_COALESCE_MS = 3_000;
-export const DEFAULT_READS_PER_HOUR = 2_400;
+export const DEFAULT_READS_PER_HOUR = 1_200;
 
 const nonNegative = (raw: string | undefined, fallback: number): number => {
   const v = (raw ?? "").trim();
@@ -292,4 +301,80 @@ export function planSettings(vars: PlanVars): PlanSettings {
     readsPerHour: Math.max(1, nonNegative(vars.PLAN_READS_PER_HOUR, DEFAULT_READS_PER_HOUR)),
     writeStatus: vars.PLAN_WRITE_STATUS === "1",
   };
+}
+
+/** 見直しの控え（指揮の plan_issues の行のうち、今の決まりに写すのに使うもの） */
+export type PlanHead = {
+  phase: string | null;
+  turn: Turn;
+  job: Job | null;
+  waitingSince: number | null;
+  passed: boolean;
+};
+
+/**
+ * plan の台帳と見直しの控えから、今の決まりの番と期限を作る（plan から今の決まりに戻すとき）。動いている回は AI の番
+ * （期限は今から数え直す）、人待ちは人の番、待ちは待ちの番、レビュー待ち・Approve 待ちは外の番、終わりは終わり、ほかは人の番。
+ * 次の仕事は、待ちの仕事か最後の回の仕事（PR を見たことがあれば直し）
+ */
+export function rulesRowOf(
+  head: PlanHead,
+  ledger: Ledger,
+  now: number,
+): {
+  turn: Turn;
+  deadline: number | null;
+  run: number;
+  claimed: boolean;
+  waitingSince: number | null;
+  work: Work;
+  fixes: number;
+  sha: string | null;
+  passed: boolean;
+} {
+  const opened = ledger.closedAt ?? Number.NEGATIVE_INFINITY;
+  const runs = ledger.runs.filter((r) => r.requestedAt > opened);
+  const last = runs.at(-1) ?? null;
+  const active = last !== null && last.end === null ? last : null;
+  const lastWork = runs.findLast((r) => r.job !== "rereview")?.job ?? "implement";
+  const heads = ledger.heads.filter((h) => h.firstSeenAt > opened);
+  const base = {
+    run: lastRun(ledger),
+    claimed: false,
+    waitingSince: null,
+    work: (head.job === "rereview"
+      ? "fix"
+      : (head.job ?? (heads.length > 0 ? "fix" : lastWork))) as Work,
+    fixes: runs.filter((r) => r.job === "fix").length,
+    sha: null,
+    passed: false,
+    deadline: null,
+  };
+  if (head.phase === "done" || head.turn === "done") return { ...base, turn: "done" };
+  if (waiting(ledger)) return { ...base, turn: "human" };
+  if (active !== null && active.job !== "rereview") {
+    const claimed = active.claimedAt !== null;
+    return {
+      ...base,
+      turn: "ai",
+      run: active.run,
+      claimed,
+      work: active.job === "fix" ? "fix" : active.job,
+      deadline: now + (claimed ? AI_DEADLINE_MS : START_DEADLINE_MS),
+    };
+  }
+  if (head.turn === "waiting")
+    return { ...base, turn: "waiting", waitingSince: head.waitingSince ?? now };
+  if (head.turn === "outside" || active?.job === "rereview") {
+    const passed = head.passed;
+    const sha = heads.toSorted((a, b) => b.firstSeenAt - a.firstSeenAt)[0]?.sha ?? null;
+    return {
+      ...base,
+      turn: "outside",
+      passed,
+      sha: passed ? sha : null,
+      deadline: passed ? null : now + OUTSIDE_DEADLINE_MS,
+    };
+  }
+  return { ...base, turn: "human" };
 }
