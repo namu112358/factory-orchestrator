@@ -11,6 +11,7 @@ import {
   digestChannel,
   digestId,
   digestText,
+  digestWanted,
   dmText,
   entryIdOf,
   escapeSlack,
@@ -18,16 +19,23 @@ import {
   issueMeta,
   issueMetas,
   isSlackNotice,
+  longestWait,
   MAX_DIGEST_ITEMS,
   noticeResult,
   parseSlackUsers,
+  queueLine,
+  queueStats,
+  REASON_TEXT,
   remindId,
   SLACK_MAX_ATTEMPTS,
   slackError,
   slackUsersBroken,
   type HumanEntry,
   type IssueMeta,
+  type QueueStats,
 } from "../../src/core/slack.ts";
+import { initialState } from "../../src/core/gate.ts";
+import type { IssueState } from "../../src/core/types.ts";
 
 const HOUR = 3_600_000;
 const T = Date.UTC(2031, 0, 6, 9, 0);
@@ -122,6 +130,24 @@ describe("文面", () => {
         "PR:",
       ),
     );
+  });
+
+  it("開き直した PR の理由（reopened）の文が、DM と毎時のまとめに出る（Issue #225）", () => {
+    const line =
+      "開き直した PR が Mergify の列に戻っていない（土台を取り込むか、空でない commit を積む）";
+    assert.equal(REASON_TEXT.reopened, line);
+    const dm = dmText({ repository: REPO, issue: 12, title: "直す", reason: "reopened", pr: 34 });
+    assert.equal(dm.split("\n")[1], `人の番です（${line}）`);
+    const d = digest(
+      [{ issue: 12, reason: "reopened", since: T - 2 * HOUR }],
+      [{ issue: 12, title: "直す", people: ["alice"], open: true }],
+    );
+    assert.ok(
+      digestText(d, new Map(), REPO, T)
+        .split("\n")
+        .includes(`• <https://github.com/${REPO}/issues/12|#12> 直す（${line}・2 時間）`),
+    );
+    assert.ok(isSlackNotice({ kind: "dm", id: "n-12", issue: 12, reason: "reopened", pr: 34 }));
   });
 
   it("題のメンションや記号は効かせない。長い題は切る", () => {
@@ -224,6 +250,113 @@ describe("毎時のまとめ", () => {
 
   it("まとめの ID は時間帯で決まる", () => {
     assert.equal(digestId(T), "digest:2031-01-06T09:00:00.000Z");
+  });
+});
+
+describe("待ちの列と枠（Issue #193）", () => {
+  const metas: IssueMeta[] = [{ issue: 11, title: "十一", people: ["alice"], open: true }];
+  const entries: HumanEntry[] = [{ issue: 11, reason: "help", since: T - HOUR }];
+  const state = (issue: number, patch: Partial<IssueState>): IssueState => ({
+    ...initialState(issue),
+    ...patch,
+  });
+  const states: IssueState[] = [
+    state(1, { turn: "ai" }),
+    state(2, { turn: "ai", work: "refine" }),
+    state(3, { turn: "outside", passed: false }),
+    // Approve 待ち・人の番・終わりは枠を使わない
+    state(4, { turn: "outside", passed: true }),
+    state(5, { turn: "human" }),
+    state(6, { turn: "done" }),
+    state(7, { turn: "waiting", waitingSince: T - 80 * 60_000 }),
+    state(8, { turn: "waiting", waitingSince: T - 10 * 60_000 }),
+  ];
+  const owners = new Map<number, string | null>([
+    [1, "Bob"],
+    [2, "alice"],
+    [3, "bob"],
+    [4, "alice"],
+    [7, "carol"],
+  ]);
+
+  it("作業中・待ち・いちばん古い待ち・人ごとの使用数と上限を、関門と同じ数え方で数える", () => {
+    const q = queueStats(states, owners, { perOwner: 3, total: 10 });
+    assert.deepEqual(q, {
+      working: 3,
+      waiting: 2,
+      oldestWaitingSince: T - 80 * 60_000,
+      owners: [
+        { login: "alice", used: 1, limit: 3 },
+        { login: "Bob", used: 2, limit: 3 },
+      ],
+      total: 10,
+    });
+    assert.equal(longestWait(q, T), 80 * 60_000);
+  });
+
+  it("リファインメントの枠を分けるときは、種類ごとに数える。持ち主の分からないものは最後にまとめる", () => {
+    const q = queueStats([...states, state(9, { turn: "ai" })], owners, {
+      perOwner: 3,
+      total: null,
+      refinePerOwner: 2,
+    });
+    assert.deepEqual(q.owners, [
+      { login: "alice", used: 0, limit: 3, refine: { used: 1, limit: 2 } },
+      { login: "Bob", used: 2, limit: 3, refine: { used: 0, limit: 2 } },
+      { login: null, used: 1, limit: 3, refine: { used: 0, limit: 2 } },
+    ]);
+  });
+
+  it("文面の先頭に、作業中・人ごとの枠・待ち（最長の時間）の行が出る", () => {
+    const q = queueStats(states, owners, { perOwner: 3, total: 10 });
+    const d = digest([], [], [], q);
+    const lines = digestText(d, new Map(), REPO, T).split("\n");
+    assert.equal(
+      lines[0],
+      "作業中 3 本（枠 alice 1/3・Bob 2/3・全体 3/10）・待ち 2 本（最長 1 時間）",
+    );
+    assert.equal(lines.length, 1);
+  });
+
+  it("待ちが 0 件なら最長の時間を出さない。作業中も待ちも 0 件なら行を出さない", () => {
+    const busy = queueStats(states.slice(0, 3), owners, { perOwner: 3, total: null });
+    assert.equal(queueLine(busy, T), "作業中 3 本（枠 alice 1/3・Bob 2/3）・待ち 0 本");
+    assert.equal(longestWait(busy, T), null);
+    const idle = queueStats([], owners, { perOwner: 3, total: null });
+    assert.equal(queueLine(idle, T), null);
+    const d = digest(entries, metas, [], idle);
+    assert.equal(digestText(d, new Map(), REPO, T).split("\n")[0], "人の番の Issue（1 件）");
+  });
+
+  it("人の番・Approve 待ちの前に、待ちの列の行と空の行を置く", () => {
+    const q = queueStats(states, owners, { perOwner: 3, total: null });
+    const lines = digestText(digest(entries, metas, [], q), new Map(), REPO, T).split("\n");
+    assert.ok(lines[0].startsWith("作業中 3 本"));
+    assert.equal(lines[1], "");
+    assert.equal(lines[2], "人の番の Issue（1 件）");
+  });
+
+  it("人の番・Approve 待ちが 0 件でも、待ちの列があれば送る。3 つとも 0 件・作業中だけなら送らない", () => {
+    const waitingOnly = queueStats(states.slice(6), owners, { perOwner: 3, total: null });
+    const workingOnly = queueStats(states.slice(0, 3), owners, { perOwner: 3, total: null });
+    const idle = queueStats([], owners, { perOwner: 3, total: null });
+    assert.equal(digestWanted(digest([], metas, [], waitingOnly)), true);
+    assert.equal(digestWanted(digest([], metas, [], workingOnly)), false);
+    assert.equal(digestWanted(digest([], metas, [], idle)), false);
+    assert.equal(digestWanted(digest([], metas)), false);
+    assert.equal(digestWanted(digest(entries, metas, [], idle)), true);
+  });
+
+  it("待ちの列だけのまとめも、キューの中身の形として受ける。形の合わない数字は受けない", () => {
+    const waitingOnly = queueStats(states.slice(6), owners, { perOwner: 3, total: null });
+    const d = digest([], metas, [], waitingOnly);
+    assert.ok(isSlackNotice({ kind: "digest", id: digestId(T), at: T, ...d }));
+    const bad: QueueStats = { ...waitingOnly, waiting: -1 };
+    assert.ok(!isSlackNotice({ kind: "digest", id: digestId(T), at: T, ...d, queue: bad }));
+    const idle = queueStats([], owners, { perOwner: 3, total: null });
+    assert.ok(
+      !isSlackNotice({ kind: "digest", id: digestId(T), at: T, ...digest([], metas, [], idle) }),
+    );
   });
 });
 

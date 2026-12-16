@@ -46,8 +46,8 @@ const people = (o: Partial<People> = {}): People => ({
 });
 
 describe("peopleOf（Issue の出来事の人）", () => {
-  it("implement:auto・refine（旧ラベル refine:auto も）を付けた出来事は、札を付けたもの", () => {
-    for (const label of ["implement:auto", "refine", "refine:auto"]) {
+  it("implement:auto・refine を付けた出来事は、札を付けたもの", () => {
+    for (const label of ["implement:auto", "refine"]) {
       const p = peopleOf("issues", issuePayload("labeled", { label, author: "dev-c" }));
       assert.deepEqual(p, { sender: "dev-a", assignee: null, author: "dev-c", mark: true }, label);
     }

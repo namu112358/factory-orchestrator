@@ -166,17 +166,35 @@ describe("GET /state", () => {
       headers: key === null ? {} : { authorization: `Bearer ${key}` },
     });
 
-  it("読むだけの鍵が合えば、plan（Issue ごとの見直しの答え）・ports（上限で待っている口）・firePorts（口ごとの起動の回数）・d1（D1 に書けているか）を返す", async () => {
+  it("読むだけの鍵が合えば、plan（Issue ごとの見直しの答え）・ports（上限で待っている口）・firePorts（口ごとの起動の回数）・d1（D1 に書けているか）・sqlUsage（今日の読み書きの行）を返す", async () => {
     const response = await getState(env.STATE_READ_KEY);
     expect(response.status).toBe(200);
     const body = await response.json<Record<string, unknown>>();
-    expect(Object.keys(body)).toEqual(["plan", "ports", "firePorts", "d1", "unavailable"]);
+    expect(Object.keys(body)).toEqual([
+      "plan",
+      "ports",
+      "firePorts",
+      "d1",
+      "sqlUsage",
+      "unavailable",
+    ]);
     expect(body.unavailable, "指揮に関数が揃っていれば空（Issue #272）").toEqual([]);
     expect(Array.isArray(body.plan)).toBe(true);
     expect(Array.isArray(body.ports)).toBe(true);
     expect(Array.isArray(body.firePorts)).toBe(true);
     expect(Object.keys(body.d1 as object).sort()).toEqual(
-      ["dead", "error", "failing", "pending", "since", "undispatched"].sort(),
+      [
+        "dead",
+        "error",
+        "failing",
+        "pending",
+        "since",
+        "undispatched",
+        // 書き戻しのペース（Issue #284）
+        "writtenThisHour",
+        "rowsPerHour",
+        "drainEndsAt",
+      ].sort(),
     );
   });
 

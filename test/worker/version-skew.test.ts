@@ -106,6 +106,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
         }),
         firePorts: async () => [],
         d1Status: async () => ({ failing: false }),
+        sqlUsage: async () => ({ day: "1970-01-01" }),
         ...overrides,
       }),
     } as unknown as Env["DIRECTOR"],
@@ -115,7 +116,14 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
     const response = await handleState(request(), directorWith({}));
     expect(response.status).toBe(200);
     const body = await response.json<Record<string, unknown>>();
-    expect(Object.keys(body)).toEqual(["plan", "ports", "firePorts", "d1", "unavailable"]);
+    expect(Object.keys(body)).toEqual([
+      "plan",
+      "ports",
+      "firePorts",
+      "d1",
+      "sqlUsage",
+      "unavailable",
+    ]);
     expect(body.unavailable).toEqual([]);
     expect(body.plan).toEqual([{ issue: 2722, run: 1, fireWait: { until: 5, port: "default" } }]);
   });
@@ -126,7 +134,16 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
     const body = await response.json<Record<string, unknown>>();
     expect("firePorts" in body).toBe(false);
     expect(body.unavailable).toEqual(["firePorts"]);
-    expect(Object.keys(body)).toEqual(["plan", "ports", "d1", "unavailable"]);
+    expect(Object.keys(body)).toEqual(["plan", "ports", "d1", "sqlUsage", "unavailable"]);
+  });
+
+  it("sqlUsage（後から足した関数。Issue #285）が「関数が無い」で落ちたら、sqlUsage を抜いて unavailable に入れる", async () => {
+    const response = await handleState(request(), directorWith({ sqlUsage: missing }));
+    expect(response.status).toBe(200);
+    const body = await response.json<Record<string, unknown>>();
+    expect("sqlUsage" in body).toBe(false);
+    expect(body.unavailable).toEqual(["sqlUsage"]);
+    expect(Object.keys(body)).toEqual(["plan", "ports", "firePorts", "d1", "unavailable"]);
   });
 
   it("fireLimits が「関数が無い」で落ちたら、ports を抜き、plan の各行の fireWait は null", async () => {

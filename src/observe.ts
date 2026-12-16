@@ -7,6 +7,7 @@ import {
   candidateRefs,
   needsConflictRead,
   needsPullDetail,
+  needsReopenRead,
   observe,
   type Observed,
   pickPull,
@@ -39,6 +40,19 @@ export type ObservedRead = {
   calls: number;
   observed: Observed | null;
 };
+
+/**
+ * 答えの `Link` から、`rel="last"` のページの URL を取る（GitHub は `/repositories/{id}/…` の形で返すことがある）。
+ * 同じ API（base）の URL でなければ null（知らない送り先にトークンを送らない）
+ */
+export function lastPage(link: string | null, base: string): string | null {
+  if (link === null) return null;
+  for (const part of link.split(",")) {
+    const m = /^\s*<([^>]+)>\s*;\s*rel="last"\s*$/.exec(part);
+    if (m && m[1].startsWith(`${base}/`)) return m[1];
+  }
+  return null;
+}
 
 class ReadError extends Error {
   readonly outcome: ObservedRead["outcome"];
@@ -79,13 +93,14 @@ export async function readObserved(
       observed: null,
     };
   }
-  const api = `${env.GITHUB_API_URL || "https://api.github.com"}/repos/${repository}`;
+  const base = env.GITHUB_API_URL || "https://api.github.com";
+  const api = `${base}/repos/${repository}`;
   let calls = 0;
-  const get = async (path: string): Promise<unknown> => {
+  const getPage = async (url: string): Promise<{ json: unknown; link: string | null }> => {
     calls++;
     let response: Response;
     try {
-      response = await fetcher(`${api}${path}`, {
+      response = await fetcher(url, {
         signal: AbortSignal.timeout(READ_TIMEOUT_MS),
         headers: {
           accept: "application/vnd.github+json",
@@ -107,8 +122,9 @@ export async function readObserved(
         response.status === 404 ? "not-found" : limited ? "rate-limited" : "failed",
       );
     }
-    return response.json();
+    return { json: await response.json(), link: response.headers.get("link") };
   };
+  const get = async (path: string): Promise<unknown> => (await getPage(`${api}${path}`)).json;
   try {
     const issueJson = await get(`/issues/${issue}`);
     const owner = repository.split("/")[0];
@@ -141,6 +157,18 @@ export async function readObserved(
     if (needsConflictRead(observed?.pull ?? null) && row !== null) {
       const pull = await get(`/pulls/${row.number}`);
       observed = observe({ ...reads, pull }, naming);
+      // 開き直した時刻は、PR が通った（Approve 待ちになりうる）ときだけ読む（Issue #225）。出来事は古い順に並ぶので、
+      // 2 ページ以上あれば、いちばん後ろのページも読み、新しいほうの reopened を使う
+      if (needsReopenRead(observed?.pull ?? null)) {
+        const first = await getPage(`${api}/issues/${row.number}/events?per_page=100`);
+        const events = Array.isArray(first.json) ? [...first.json] : [];
+        const last = lastPage(first.link, base);
+        if (last !== null) {
+          const tail = (await getPage(last)).json;
+          if (Array.isArray(tail)) events.push(...tail);
+        }
+        observed = observe({ ...reads, pull, events }, naming);
+      }
     }
     if (observed === null)
       return { outcome: "not-found", detail: "Issue ではありません", calls, observed: null };

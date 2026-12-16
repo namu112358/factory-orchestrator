@@ -8,6 +8,7 @@ import {
   digestCount,
   digestId,
   digestText,
+  digestWanted,
   dmText,
   type DigestNotice,
   type DmNotice,
@@ -18,6 +19,8 @@ import {
   type NoticeResult,
   noticeResult,
   parseSlackUsers,
+  type QueueStats,
+  type SqlUsage,
   SLACK_MAX_ATTEMPTS,
   slackUsersBroken,
   type SlackNotice,
@@ -415,17 +418,35 @@ export async function handleSlackBatch(
 export type DigestDirector = {
   humanEntries(): Promise<HumanEntry[]>;
   approvalEntries(): Promise<ApprovalEntry[]>;
+  queueStats(): Promise<QueueStats>;
+  /** 指揮の SQLite の今日の読み書きの行（Issue #285。無い口なら行を足さない） */
+  sqlUsage?(): Promise<SqlUsage>;
 };
 
-/** 毎時のまとめの答え。queued: キューに渡した・empty: 0 件なので出さない・no-github: Issue の姿を読めなかったので出さない */
+/**
+ * 毎時のまとめの答え。queued: キューに渡した・empty: 人の番・Approve 待ち・待ちの列が 0 件なので出さない・
+ * no-github: Issue の姿を読めなかったので出さない。count: 人の番と Approve 待ちの件数
+ */
 export type DigestRun = { status: "queued" | "empty" | "no-github"; count: number };
 
 /**
  * 毎時のまとめ（Issue #71）。指揮の人の番の一覧・Approve 待ちの一覧（Issue #122。別の見出し）と、突き合わせが読んだ開いている
- * Issue の姿（題・担当者・作った人）から、人ごとのまとめを作り、知らせのキューに渡す（送るのは受け手）。両方 0 件なら出さない。
+ * Issue の姿（題・担当者・作った人）から、人ごとのまとめを作り、知らせのキューに渡す（送るのは受け手）。先頭に、指揮の待ちの列と
+ * 枠の数字（Issue #193）を載せる。人の番・Approve 待ち・待ちの列の 3 つとも 0 件なら出さない（作業中だけのときも出さない）。
+ * 指揮の SQLite の読み書きの行（Issue #285）も載せ、しきい値を超えていれば文面に 1 行足す（それだけでは出さない）。
  * Issue の姿が無い（突き合わせが GitHub を読めなかった）ときは出さない（その時間帯はまとめない）。
  * 知らせの ID は時間帯で決まるので、Cron が同じ時間帯に 2 回動いても、受け手が 2 通めを出さない。
  */
+/** 読み書きの行を読む。読めなくてもまとめは出す（行を足さないだけ。Issue #285） */
+async function sqlUsageOf(director: DigestDirector): Promise<SqlUsage | undefined> {
+  try {
+    return await director.sqlUsage?.();
+  } catch (error) {
+    console.error("指揮の読み書きの行を読めませんでした", error);
+    return undefined;
+  }
+}
+
 export async function runDigest(
   env: Env,
   scheduledTime: number,
@@ -433,9 +454,15 @@ export async function runDigest(
   director: DigestDirector = env.DIRECTOR.getByName(DIRECTOR_NAME),
 ): Promise<DigestRun> {
   if (metas === null) return { status: "no-github", count: 0 };
-  const made = digest(await director.humanEntries(), metas, await director.approvalEntries());
+  const made = digest(
+    await director.humanEntries(),
+    metas,
+    await director.approvalEntries(),
+    await director.queueStats(),
+    await sqlUsageOf(director),
+  );
   const count = digestCount(made);
-  if (count === 0) return { status: "empty", count: 0 };
+  if (!digestWanted(made)) return { status: "empty", count: 0 };
   const notice: DigestNotice = {
     kind: "digest",
     id: digestId(reconcileWindow(scheduledTime)),

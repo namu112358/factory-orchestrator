@@ -1,5 +1,11 @@
 import { parseFireBudget, type FireBudget, type FireBudgetVars } from "./core/fire-budget.ts";
 import {
+  DIRECTOR_USAGE_DEFAULTS,
+  parseUsageLimits,
+  type UsageLimits,
+  type UsageLimitVars,
+} from "./core/sql-usage.ts";
+import {
   DEFAULT_PORTS_NAME,
   parseLimits,
   parsePortBook,
@@ -23,6 +29,7 @@ let bookMemo: { key: string; book: PortBook } | null = null;
 let limitsMemo: { key: string; limits: Limits } | null = null;
 let refineMemo: { key: string | undefined; limit: number } | null = null;
 let budgetMemo: { key: string; budget: FireBudget } | null = null;
+let usageMemo: { key: string; limits: UsageLimits } | null = null;
 
 /** 環境の値から、起動の口の設定を集める */
 export function portVarsOf(env: object): PortVars {
@@ -98,6 +105,29 @@ export function fireBudgetOf(env: object): FireBudget {
   for (const problem of problems) console.error(`起動の回数の設定: ${problem}。既定を使います`);
   budgetMemo = { key, budget };
   return budget;
+}
+
+/**
+ * 指揮の SQLite の 1 日の読み書きの行の上限と、毎時のまとめに 1 行足すしきい値（DIRECTOR_ROWS_READ_LIMIT・
+ * DIRECTOR_ROWS_WRITTEN_LIMIT・DIRECTOR_ROWS_ALERT_RATIO。Issue #285。無ければ Workers Free の上限と 0.8。docs/director.md）
+ */
+export function directorUsageLimitsOf(env: object): UsageLimits {
+  const vars = env as Record<string, unknown>;
+  const input: UsageLimitVars = {
+    rowsReadLimit: str(vars["DIRECTOR_ROWS_READ_LIMIT"]),
+    rowsWrittenLimit: str(vars["DIRECTOR_ROWS_WRITTEN_LIMIT"]),
+    alertRatio: str(vars["DIRECTOR_ROWS_ALERT_RATIO"]),
+  };
+  const key = JSON.stringify(input);
+  if (usageMemo && usageMemo.key === key) return usageMemo.limits;
+  const { limits, problems } = parseUsageLimits(input, DIRECTOR_USAGE_DEFAULTS, {
+    rowsReadLimit: "DIRECTOR_ROWS_READ_LIMIT",
+    rowsWrittenLimit: "DIRECTOR_ROWS_WRITTEN_LIMIT",
+    alertRatio: "DIRECTOR_ROWS_ALERT_RATIO",
+  });
+  for (const problem of problems) console.error(`読み書きの行の設定: ${problem}。既定を使います`);
+  usageMemo = { key, limits };
+  return limits;
 }
 
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);

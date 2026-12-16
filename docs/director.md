@@ -128,6 +128,20 @@ Routine が動いている間に人が止めたら（`needs:*` を付けた・`i
 - Mergify の列の様子は読みません。係が自分で土台を取り込むこともしません（書き込みを増やさない）。
 - テストは `test/core/plan-237.test.ts` と `test/worker/plan-engine.test.ts`（「土台と衝突した係の PR」）にあります。
 
+### 閉じて開き直した係の PR（Issue #225）
+
+人が係の PR を閉じて開き直すと、Mergify は「手で閉じた」として列から外し、新しい commit が積まれるまで列に入れ直しません。チェックが通っていても止まったまま、係は Approve 待ちと見て、だれも気づきません。そこで、次のように見分けて人待ちにします。
+
+- **見分け方**: 今の姿の PR に、最後に開き直した時刻（`reopenedAt`）を持ちます。PR の出来事（`GET /issues/{PR の番号}/events`）のうち、`event` が `reopened` の行のいちばん新しい `created_at` です（`src/core/observe.ts` の `readReopenedAt`。形の合わない行は読み飛ばす）。チェックが通った（`plan.ts` の `passed`）PR で、`reopenedAt` があり、係がその頭の commit を最初に見た時刻（台帳の `plan_heads`）が `reopenedAt` 以前なら、「開き直した後に頭が替わっていない」として、Approve 待ちにせず人待ち `reopened`（`needs:help`）にします。開き直した後に頭が替わった・開き直していないなら、これまでどおり Approve 待ちです。
+- **時計**: 頭を見た時刻は係の時計、`reopenedAt` は GitHub の時刻なので、ここだけは 2 つの時計を比べます（ほかの決め方は比べません）。ずれは秒の単位で、開き直しの直前・直後に頭を替えたときだけ見分けを誤りえます。閉じている間は頭を見ないので、閉じる前に見た頭のまま開き直せば、必ず「開き直した時刻より前に見た」になります。
+- **読む回数**: 出来事は、開いた PR のチェックが通った（CI と Pullfrog の合否が success・変更を求めるレビューが無い・土台と衝突していない）ときだけ読みます（`needsReopenRead`）。ほかのときは読みません。100 件を超えて `Link` に `rel="last"` があれば、いちばん後ろのページも読み、新しいほうの `reopened` を使います（同じ API の URL のときだけ）。
+- **解け方**: 頭の commit が替わる・PR が開いていない・直しが要る（`failed`。チェックが落ちた・変更を求めるレビュー・土台との衝突）・チェックが止まった（`cancelled`・`action_required`）、のどれかで係が解きます（`UNLOCKS.reopened`）。チェックが `pending` に戻っただけでは解きません。開き直すと CI が同じ頭で走り直すので、`pending` で解くと、通った後に同じ頭では出し直されず、黙って Approve 待ちで止まるためです。人が `needs:help` を外しても解け、同じ頭の commit では出し直さず Approve 待ちに戻します。
+- **知らせ**: Slack の DM と毎時のまとめに、理由 `reopened`「開き直した PR が Mergify の列に戻っていない（土台を取り込むか、空でない commit を積む）」を出します（[slack.md](slack.md)）。
+- **人が列に戻す手順**: PR のブランチに土台の最新を取り込む（GitHub の「Update branch」など）か、空でない commit を積みます。頭が替わると係が人待ちを解き、新しい頭でチェックが通れば Approve 待ちに戻り、Mergify が列に入れ直します。人の手引きは [human-wait.md](human-wait.md) の `reopened` にあります。
+- **しないこと**: Mergify のチェック（列の様子）は読みません。係が土台を取り込む・commit を積むこともしません（書き込みを増やさない）。`pull_request` の `reopened` の Webhook は、見直しの合図にするだけで、番の出来事には直しません。
+- **枠（関門）**: レビュー待ち（枠を使う）の PR を閉じると人待ち `pr-closed` になり、枠が空いて待ちの Issue が始まることがあります。その後で PR を開き直すと、PR は関門を通らずにレビュー待ちに戻り、作業中が枠の数を 1 つ超えることがあります。**開き直した PR は関門に通さず、超えたままにします。** 関門は Routine を新しく起動するかを決めるもので、もう開いている PR を待たせても、人のレビューやチェックは止まらず、意味が薄いからです。超えている間は、枠が上限を下回るまで、待ちの Issue を新しく起動しません（直しの回も関門の候補なので、同じに待ちます）。
+- テストは `test/core/plan-225.test.ts`・`test/core/observe.test.ts`・`test/core/slack.test.ts` と `test/worker/plan-engine.test.ts`（「閉じて開き直した係の PR」）にあります。
+
 ### Approve 待ちで止まった係の PR（Issue #270）
 
 本物で、Approve 待ちのまま、マージされずに止まる場面が 2 つありました。どちらも頭の commit の `check` と `pullfrog-approval` は成功のままです。
@@ -136,7 +150,7 @@ Routine が動いている間に人が止めたら（`needs:*` を付けた・`i
 
 - 受け口は、土台が進んだ出来事を見分けます（`src/core/github.ts` の `baseAdvanced`）。土台（`BASE_BRANCH`）へ向けた PR のマージ（`pull_request` の `closed`・`merged`。人の PR・fork の PR でも）と、土台のブランチへの送り（`push`。ブランチを消した送りは数えない。Webhook で `push` を選んだときだけ届く）です。指揮へ渡す出来事に `baseMoved` を付けます。
 - 指揮は、前の見直しでレビュー待ち・Approve 待ちだった Issue（開いた PR のある Issue）だけを、急がない見直しに積みます（`src/director-plan.ts` の `baseMoved`）。PR の無い Issue・直しの待ち・人待ち・作業中の Issue は積みません。GitHub が衝突を計算し直すのを待つため、`BASE_MOVED_DELAY_MS`（60 秒）後に見直します。衝突していれば、#237 の決まりで直しの待ちになります。
-- 読む回数: 合図は Issue ごとに 1 行にまとまる（`plan_pending`）ので、同じマージの 2 つの出来事（PR のマージと土台への送り）や、待つ間に続いたマージは、Issue ごとに 1 回の見直しになります。1 回のマージで増える読みは、開いた PR のある Issue の数 × 1 回の見直し（4〜5 回）です。開いた PR のある Issue は実装の枠（`WIP_LIMIT_*`）で抑えられ、急がない見直しなので読む回数の上限も守ります（`test/worker/plan-270.test.ts`）。
+- 読む回数: 合図は Issue ごとに 1 行にまとまる（`plan_pending`）ので、同じマージの 2 つの出来事（PR のマージと土台への送り）や、待つ間に続いたマージは、Issue ごとに 1 回の見直しになります。1 回のマージで増える読みは、開いた PR のある Issue の数 × 1 回の見直し（4〜6 回。開き直した時刻を読むときは 6 回。Issue #225）です。開いた PR のある Issue は実装の枠（`WIP_LIMIT_*`）で抑えられ、急がない見直しなので読む回数の上限も守ります（`test/worker/plan-270.test.ts`）。
 - 土台が進んだ直後は、GitHub が衝突を計算し直している間、PR 1 つの答えが `mergeable` = `null`・`mergeable_state` = `unknown` を返します（本物で、衝突して直しの待ちにいた PR が、この間の見直しでレビュー待ちに戻って止まった）。今の姿の PR に、計算中だった（`conflictPending`。`src/core/observe.ts` の `readMergeable`）を持ち、指揮は次の 2 つを行います。
   - 計算中なら、`PLAN_CONFLICT_RECHECK_MS`（既定 45 秒）後にもう一度見直す合図を積みます。続けて計算中なら、`MAX_CONFLICT_RECHECKS`（5 回）でやめ、毎時の突き合わせに任せます（`src/core/plan-ledger.ts` の `conflictRecheck`。数えは指揮の表 `plan_issues` の `conflict_rechecks`。計算中でない答えを読んだら 0 に戻す）。
   - 計算中の間は、前の見直しで同じ頭の commit に読んだ衝突を捨てません（`carryConflict`。衝突を読んだ頭は `plan_issues` の `conflict_sha`）。直しの待ちにいた PR を、計算中だけを理由にレビュー待ち・Approve 待ちへ戻しません。
@@ -147,7 +161,7 @@ Routine が動いている間に人が止めたら（`needs:*` を付けた・`i
 - 今の姿の PR に、列のテストで落ちて外れたか（`queueFailed`）を持ちます。今あるチェックの答え（頭の commit の `check-runs`）から、列のチェックのうちいちばん新しく始まったものの題を読みます（`src/core/observe.ts` の `readChecks`。読む回数は増えない）。題が `MERGE_QUEUE_FAILED_TITLES` のどれかで始まれば落ちたと読みます。待っているだけ（「Waiting for queue conditions to match」）・人が外した（「Dequeued — pull request dequeued」）・条件が外れた（「Dequeued — queue conditions no longer match」）・列のチェックが無い（Mergify を使わないリポジトリ）ときは何もしません。名前と題は設定で変えられます（[naming.md](naming.md)）。
 - 係の PR が列で落ちていたら、Approve 待ちにせず直しの待ち（`fix-wait`）にして、直しの回を起動します。直しの指示（`docs/jobs/fix.md`）は、土台を merge で取り込み、重ねたときのテストを通して送ります（rebase と force はしない）。直しの回数・上限・同じ頭に 2 度頼まない・その後の人待ちは、チェックが落ちたときの直しと同じです（`plan.ts` の `failed` に足しただけ）。落ちたと分かっているときは、衝突は読みません（`needsConflictRead`）。
 - 列のチェックの出来事（`check_run` の `completed`）は、題が落ちたと読む題のときだけ見直しの合図にします（列が動くたびに題が変わるので。`readsCheck`）。チェックの事実（`CheckFact`）には、列のチェックの題だけを `title` として残します。
-- 閉じて開き直した PR が列に戻らない件は、別の Issue（#225）で扱います。
+- 閉じて開き直した PR が列に戻らない件は、上の「閉じて開き直した係の PR（Issue #225）」で扱います。
 - テストは `test/core/plan-270.test.ts` と `test/worker/plan-270.test.ts` にあります。
 
 ### 係の回の後のラベル（Issue #147）
@@ -202,9 +216,10 @@ curl -H "Authorization: Bearer $STATE_READ_KEY" https://<worker>/board > board.h
 | 頭の commit のチェック（CI と Pullfrog の合否・マージの列のチェックの題。Issue #270）         | `GET /repos/{o}/{r}/commits/{sha}/check-runs?per_page=100`          | 1（開いた PR があるとき）                       |
 | 頭の commit への変更を求めるレビュー                                                          | `GET /repos/{o}/{r}/pulls/{n}/reviews?per_page=100`                 | 1（開いた PR があるとき）                       |
 | 土台との衝突（`mergeable`・`mergeable_state`。Issue #237）                                    | `GET /repos/{o}/{r}/pulls/{n}`                                      | 1（下の注のとき）                               |
+| PR を開き直した時刻（PR の出来事の `reopened`。Issue #225）                                   | `GET /repos/{o}/{r}/issues/{PR の番号}/events?per_page=100`         | 1（チェックが通ったとき。2 ページ以上なら 2）   |
 | 書き手の権限（頭の commit にレビューした、author_association で分からない人だけ。Issue #216） | `GET /repos/{o}/{r}/collaborators/{login}/permission`               | 人ごとに 1（指揮が 1 時間覚えるので、ふつう 0） |
 
-- **REST: 開いた PR が無ければ 2 回、あれば 4 回。開いた PR の頭の commit で CI と Pullfrog の合否が通ったとき、または CI のチェックが 1 つも無いとき（変更を求めるレビューが無い）は 5 回。**
+- **REST: 開いた PR が無ければ 2 回、あれば 4 回。開いた PR の頭の commit で CI のチェックが 1 つも無いとき（変更を求めるレビューが無い）は 5 回。CI と Pullfrog の合否が通ったときは、衝突を読む 1 回と、衝突していなければ PR の出来事を読む 1 回（Issue #225）を足して 6 回（出来事が 100 件を超えれば 7 回）。**
 - 書き手の権限は、レビューを読んだ後、頭の commit への「変更を求める」・Approve のうち、author_association が `REVIEW_WRITERS` でなく Pullfrog でもない人だけを聞きます（`src/core/observe.ts` の `reviewersToAsk`）。指揮の覚え（`reviewer_permissions`。受け口と共有）があれば聞かず、聞けた答えを覚えます。権限がある人のレビューは数え、無い・聞けない人は数えません。GitHub に聞いた回数だけ、見直しの読む回数に足します（Issue #216）。
 - 土台との衝突は、PR の一覧の答え（`pull-request-simple`）に入っていないので、一覧と同じ答えからは取れません（Issue #237 を書いたときの見込みと違う）。そのため、衝突が決め手になりうるときだけ、PR 1 つの答えを 1 回足して読みます（`src/core/observe.ts` の `needsConflictRead`）。読むのは、(1) CI と Pullfrog の合否が通ったとき（読まなければ Approve 待ち）と、(2) 頭の commit に CI のチェックが 1 つも無いとき（土台と衝突した PR では GitHub Actions が CI を起動しないので、読まなければレビュー待ちのまま止まり、実装の枠をふさぐ）です。CI が流れている途中・落ちた・取り消し・承認待ち・Pullfrog が落ちた・変更を求めるレビューがあるときは読みません（4 回のまま。`test/worker/plan-engine.test.ts` の「読む回数」）。Approve 待ちの Issue と CI の無いレビュー待ちの Issue は出来事が少なく、毎時の突き合わせで 1 時間に 1 回ほど見直すので、増えるのはその Issue 1 本につき 1 時間に 1 回ほど（と、PR を開いてから CI が始まるまでの見直し）です。
 - ステータスとフィールドは、Issue を読む 1 回の答え（`status`・`issue_field_values`）に入っていて、回数は増えません。開いている Issue の一覧（`GET /issues?state=open`）の行にも `status` が入っていることを確かめました。
@@ -314,19 +329,45 @@ D1 は分析のための記録です。係を動かす道（出来事 → 見直
 - **渡し直す役目**: 指揮に届かないときだけ、D1 の受け箱（`director_inbox`）に入れ、毎時の Cron が渡し直します（D1 に書ける間だけの控え。指揮にも D1 にも残せなければ 500）。移る前に受け箱に入った行も、同じく毎時の Cron が渡します（指揮が重複を捨てる）。
 - **後から書く記録**: 指揮の送り待ち（`outbox`）に、D1 の文（SQL と値。同じ記録を 2 回書いても 1 行になる形。`session_signals` は、同じセッション・時刻・受けた時刻・種類・フック・道具の行があれば入れない）として積み、指揮の記録と同じく古い順に書きます。D1 が戻れば、次のアラーム（`RETRY_MS` 後まで）で書き始めます。
 - **D1 が戻ったとき**: 1 回の flush で書くのは 20 batch（1,000 行。`FLUSH_MAX_BATCHES`）まで。残りは 1 秒後（`DRAIN_MS`）のアラームで続けます（溜まった記録を一度に書いて、指揮を長く止めない）。
+- **書き戻しのペース（Issue #284）**: 1 時間（時刻の時間帯。`Math.floor(now / 3_600_000)`）に指揮が D1 に書く行の数に上限 `D1_WRITE_ROWS_PER_HOUR`（既定 5,000。無料の枠の 1 日 10 万行の 5%）を置きます。0 時 UTC に 1 日の上限が戻った直後に、溜めた送り待ちで戻った日の上限を使い切らないためです。
+  - 数え方: D1 に送る文の数（記録ごとの文の数の和）で数えます。影の記録（`dispatched` が 1 でない）も数えます。索引の分は数えません（文の数で近似する）。数えは指揮の SQLite の表 `d1_writes`（`hour`・`rows`・`records`）に、書けた後で足します（D1 に書く行は増やさない。今より前の時間帯の行は flush のときに消す）。
+  - 止め方: batch を書く前に判定し（`src/core/d1-pace.ts`）、この時間帯の残りの枠に収まる記録だけを書きます。1 つも収まらなければ書かずに止め、次のアラームを、次の時間帯の始まりと、ほかの期限（見直し・人待ちの再通知など）の早い方に掛けます（`RETRY_MS` ごとには起きない）。この時間帯にまだ何も書いていなければ、上限より大きい 1 つの記録も書きます（止まったままにしない）。`FLUSH_MAX_BATCHES`・`DRAIN_MS` はそのままで、止める条件が 1 つ増えるだけです。ふだんの量は上限より十分少ないので、ふだんの動きは変わりません。
+  - 止めている間も、まだ決めていない記録の「すること」（起動・ラベル・Ready）は今までどおり先に送ります。新しい記録は送り待ちの末尾に積まれ、先頭から書くので、溜めた記録より先には書かれません。
+  - 受け口（`src/ingest.ts`）が D1 に直に書く記録は、この上限に数えず、止めません（D1 が書ける間は今までどおり直に書く）。
 - **何度書いても落ちる記録**: アラームの flush で、50 行の batch が何度書いても落ちる誤り（制約に合わない・表や列が無い・文の誤り・値の型や数が合わない。`src/core/retry.ts` の `isPermanentD1Error`）で落ちたら、先頭の記録だけを書いてみます。それも同じ類の誤りで落ちれば回数を数え、5 回（`D1_DEAD_AFTER`）続けて落ちたら、指揮の表 `outbox_dead` へ移して後ろへ進みます（ログ「何度書いても D1 に書けない記録を…」）。ここに無い誤り（上限・つながらない・時間切れ・知らない言い回し）は待てば通るとみなし、移しません。回数はアラームのときだけ数えるので、出来事が多くても、移すまでに `RETRY_MS` ごとの 5 回（5 分ほど）かかります。
 - **送り待ちが溜まっても読む行を増やさない**: 送り待ちに索引 `outbox_dispatched`（`dispatched, seq`）を張り、出来事・アラームのたびに読むのは、送り待ちの先頭の 50 行と、まだ決めていない行だけにします。残っているかは 1 行だけ読んで確かめ（`LIMIT 1`）、数は `GET /state` で聞かれたときと、書けない間のログ（10 分ごと）でだけ数えます。無料の枠の Durable Object にも 1 日の読み・書きの行の上限があるためです。
-- **見える所**: `GET /state` の `d1`（`failing`: 最後の書き込みが失敗した・`since`: 今の状態になった時刻・`error`: 書けなくなったときの誤り・`pending`: 送り待ちの数・`undispatched`: そのうち、まだ「すること」を送ったか決めていない数・`dead`: `outbox_dead` へ移した数）。`d1_status` は、状態（書ける ⇔ 書けない）が変わったときだけ書きます。ログは、書けなくなったとき（送り待ちの数を添える）・その後 10 分ごと・書けるようになったときに出します。
+- **見える所**: `GET /state` の `d1`（`failing`: 最後の書き込みが失敗した・`since`: 今の状態になった時刻・`error`: 書けなくなったときの誤り・`pending`: 送り待ちの数・`undispatched`: そのうち、まだ「すること」を送ったか決めていない数・`dead`: `outbox_dead` へ移した数・`writtenThisHour`: この時間帯に D1 に書いた行の数・`rowsPerHour`: 1 時間に書く行の上限・`drainEndsAt`: 今のペースで送り待ちを書き終える見込みの時刻（ミリ秒。送り待ちが空なら `null`。1 つの記録の行の数を、この時間帯に書いた行 ÷ 記録（書いていなければ 1）とみなし、この時間帯の残りの枠に収まれば今、収まらなければ 1 時間ごとの上限で割り付けた、最後の時間帯の始まり））。`d1_status` は、状態（書ける ⇔ 書けない）が変わったときだけ書きます。ログは、書けなくなったとき（送り待ちの数を添える）・その後 10 分ごと・書けるようになったときに出します。
 - 「すること」（起動・ラベル・Ready・ステータス）は、D1 に書くより先に送ります（Issue #79）。送り待ちが溜まっても、起動は止まりません。
 
 Queues でなく指揮に移した理由: 指揮は、配送の ID で重複を捨てる表と、D1 に書けない記録を溜めて古い順に書く送り待ちを、もう持っています。Queues に移すと、新しいキューと受け手と設定（人の作業）が要り、重複を捨てるのは結局指揮になります。
+
+## 指揮の読み書きの行の数え（Issue #285）
+
+指揮（Durable Object）の SQLite にも、1 日の読み・書きの行の上限があります。上限に当たると係そのものが止まるので、指揮は自分の読み書きの行を UTC の日ごとに数え、上限に対する割合を `GET /state` と毎時のまとめで見せます。読み書きを減らす直し・上限に近づいたときに止める仕組み・古い日の行を消す仕組みは持ちません。
+
+- **数え方**: 指揮の SQL は、どれも 1 か所の薄い包み（`src/sql-meter.ts` の `SqlMeter`）を通します（`src/director.ts` の `sql` と、`src/director-plan.ts` に渡す `sql`。スキーマ作成も）。包みは `exec` が返したカーソルを覚えておき、合図の終わりに、カーソルの `rowsRead`・`rowsWritten`（カーソルを読み進めた後に確定する）を合計します。呼び出し側の読み方は変えません。
+- **1 合図 1 行**: 合図は、指揮の RPC の 1 回の呼び出しと `alarm()` の 1 回です（`Director` の prototype のメソッドを包む。中から呼ぶメソッドは入れ子で数え、外側の終わりで 1 回だけ書く）。合図の終わりに 1 回だけ、`sql_usage` の日付の行へ `INSERT ... ON CONFLICT(day) DO UPDATE SET rows_read = rows_read + ?, rows_written = rows_written + ?` で足します。足す量が 0 なら書きません。この書き込み自体の行も、次の書き出しで数えに含めます（数え漏れにしない）。合図が重なった（前の合図の `await` の間に次の合図が来た）ときは、全部が終わったときに 1 回だけ書きます。数えの書き込みが落ちても、指揮は止めません（ログ「指揮の読み書きの行を書けませんでした」）。
+- **日の境**: 行の日付は、書き出したときの時刻の UTC の日付（`src/core/sql-usage.ts` の `usageDay`。例 `2026-12-16`）です。日が替われば別の行なので、新しい日の数えは 0 から始まります。
+- **表**: `sql_usage(day TEXT PRIMARY KEY, rows_read INTEGER, rows_written INTEGER)`。指揮のスキーマ作成で作ります（D1 の `migrations/` には足さない）。1 日 1 行で、古い日の行は残します。
+- **見える所**: `GET /state` の `sqlUsage`（`day`・`rowsRead`・`rowsWritten`・`readLimit`・`writtenLimit`・`readRatio`・`writtenRatio`・`alertRatio`。割合は上限に対する比で、上限が 0 以下なら `null`）。書いた行に、まだ書いていない今の合図の分を足して返します。`/state` を読むこと自体も今日の数えに入ります。毎時のまとめには、読み・書きのどちらかの割合がしきい値を**超えた**ときだけ 1 行足します（ちょうどしきい値は足さない。[slack.md](slack.md)）。
+
+| 設定（任意。環境変数）        | 既定      | 意味                                                          |
+| ----------------------------- | --------- | ------------------------------------------------------------- |
+| `DIRECTOR_ROWS_READ_LIMIT`    | `5000000` | 1 日の読みの行の上限                                          |
+| `DIRECTOR_ROWS_WRITTEN_LIMIT` | `100000`  | 1 日の書きの行の上限                                          |
+| `DIRECTOR_ROWS_ALERT_RATIO`   | `0.8`     | 上限に対する割合のしきい値（超えたら毎時のまとめに 1 行足す） |
+
+- 既定の上限は、Durable Objects の SQLite の Workers Free の 1 日の上限（読み 5,000,000 行/日・書き 100,000 行/日）です。出どころ: <https://developers.cloudflare.com/durable-objects/platform/pricing/> と <https://developers.cloudflare.com/durable-objects/platform/limits/>。Workers Paid では日ごとの上限でなく月ごとの課金なので、目安にしたい値を置きます。
+- 値が数でない・0 以下のときは既定を使い、ログ（「読み書きの行の設定: … が正の数ではありません。既定を使います」）に出します。値は `wrangler.jsonc` に書かず、人が置きます。
+- 判定（日付のキー・割合・しきい値）は `src/core/sql-usage.ts` にあり、対象（指揮の SQLite か D1 か）に依らない形です（D1 の見える化 #271 で使い回す）。
 
 ## 設定（人の作業）
 
 - 読み取りのトークン `GITHUB_READ_TOKEN`（秘密の値）と `GITHUB_REPOSITORY` を置きます。無いと何も読めず、何も決めません。
 - マイグレーション `migrations/0023_plan_shadow.sql`・`0024_plan_engine.sql` を当てます（見直しの記録 `plan_shadow` と `status_writes`）。
 - マイグレーション `migrations/0028_plan_review_durations.sql` を、Worker を配る前に当てます（見直しの時間の列 `read_ms`・`total_ms`。逆の順だと、見直しの記録の書き込みが無い列で落ちます）。
-- 任意: `PLAN_COALESCE_MS`（合図から見直すまで。既定 3 秒）・`PLAN_READS_PER_HOUR`（1 時間に読む回数の上限。既定 1,200）・`PLAN_WRITE_STATUS`（`1` のときだけステータスを書く）・`PLAN_CONFLICT_RECHECK_MS`（衝突が計算中だったとき、もう一度見直すまで。既定 45 秒。Issue #270）。値は `wrangler.jsonc` に書かず、人が置きます。
+- 任意: 指揮の読み書きの行の上限としきい値（`DIRECTOR_ROWS_READ_LIMIT`・`DIRECTOR_ROWS_WRITTEN_LIMIT`・`DIRECTOR_ROWS_ALERT_RATIO`。「指揮の読み書きの行の数え」）。
+- 任意: `PLAN_COALESCE_MS`（合図から見直すまで。既定 3 秒）・`PLAN_READS_PER_HOUR`（1 時間に読む回数の上限。既定 1,200）・`PLAN_WRITE_STATUS`（`1` のときだけステータスを書く）・`PLAN_CONFLICT_RECHECK_MS`（衝突が計算中だったとき、もう一度見直すまで。既定 45 秒。Issue #270）・`D1_WRITE_ROWS_PER_HOUR`（1 時間に指揮が D1 に書く行の上限。既定 5,000。数でない・1 未満の値は既定。Issue #284）。値は `wrangler.jsonc` に書かず、人が置きます。
 - 前の設定 `DIRECTOR_ENGINE`・`PLAN_SHADOW` は、もう読みません（置いたままでも効きません）。
 
 ## 配り直し（Issue #154）
@@ -343,5 +384,5 @@ Queues でなく指揮に移した理由: 指揮は、配送の ID で重複を�
 配り直しの直後 1〜2 分、Worker は新しい版なのに、指揮（Durable Object）が前の版のまま動くことがあります。その間に、新しい版で足した指揮の関数を Worker が呼ぶと、「The RPC receiver does not implement the method」で落ちます（2026-12-16 の本物で、`GET /state` が 2 分ほど 500 を返しました）。
 
 - 受け口（`POST /github`・`POST /signal`）の渡し（`src/forward.ts` の `handOver`）は、指揮の `receive` が「関数が無い」で落ちたときだけ、決まった回数（`src/core/retry.ts` の `MISSING_METHOD_RETRIES`。3 回・1 回ごとに 2 秒）だけ待ってやり直します。やり直しても渡せなければ、今までどおり受け箱（`director_inbox`）に入れ、毎時の Cron が渡し直します。ほかの誤りは、やり直さずにすぐ受け箱に入れます。
-- `GET /state` は、指揮への呼び出し（`planSnapshot`・`fireLimits`・`firePorts`・`d1Status`）を 1 つずつ受け、「関数が無い」で落ちた項目を答えから抜き、その名前を `unavailable`（文字列の配列）に入れて 200 を返します（`fireLimits` が落ちたら `ports` を抜き、`plan` の各行の `fireWait` は `null`）。ほかの誤りは、今までどおり 500 です。
+- `GET /state` は、指揮への呼び出し（`planSnapshot`・`fireLimits`・`firePorts`・`d1Status`・`sqlUsage`）を 1 つずつ受け、「関数が無い」で落ちた項目を答えから抜き、その名前を `unavailable`（文字列の配列）に入れて 200 を返します（`fireLimits` が落ちたら `ports` を抜き、`plan` の各行の `fireWait` は `null`）。ほかの誤りは、今までどおり 500 です。
 - 決まり: **受け口・キューの受け手・`/claim`・`/done` が、新しく足した指揮の関数を呼ぶ変更は、2 回に分けて配ります**（1 回目: 指揮に関数を足すだけで、呼ばない。2 回目: 呼ぶ側を足す）。読むだけの口（`GET /state`・`GET /board`）は、項目を抜いて返すので 1 回で配ってかまいません。

@@ -5,7 +5,6 @@ import {
   isSignalLabel,
   LABELS,
   labelFlags,
-  normalizeLabel,
   startSignal,
 } from "./labels.ts";
 import { DEFAULT_NAMING, isCiCheck, matchBranch, type Naming } from "./naming.ts";
@@ -199,7 +198,7 @@ function issueLabelNames(p: Json): string[] {
 }
 
 /**
- * Issue の出来事を番の出来事に直す。ラベルは、旧ラベルを新しいラベルとして読む（core/labels.ts）。
+ * Issue の出来事を番の出来事に直す。ラベルは、Issue #66 の組の名前をそのまま読む（core/labels.ts）。
  * issue.labels は、ラベルを付けた・外した後のラベルの一覧（GitHub の出来事の本文）。
  */
 function fromIssues(p: Json, time: number): IssueTurnEvent | null {
@@ -210,13 +209,13 @@ function fromIssues(p: Json, time: number): IssueTurnEvent | null {
   // 送り手（sender）では捨てない。人も係も同じアカウントで動く（出来事は見直しの合図にするだけで、中身で番を変えない）
   if (action === "closed") return { issue, event: { type: "closed", at: time } };
   const flags = labelFlags(issueLabelNames(p));
-  const label = raw === null ? null : normalizeLabel(raw);
+  const label = raw;
   // refine を付けた（付けて開いた）: 整えの待ちへ。人の番のラベルが残っていれば、待ちに入れない
   if ((action === "opened" && flags.refine) || (action === "labeled" && label === LABELS.refine)) {
     return humanHeld(flags) ? null : { issue, event: { type: "refine", at: time } };
   }
   if (action === "unlabeled" && label === LABELS.refine) {
-    // 旧ラベルと新しいラベルの両方が付いていて、片方だけを外したときは、まだ付いている
+    // 出来事の後のラベルにまだ refine があれば（付け直しと前後した）、外したと読まない
     return flags.refine ? null : { issue, event: { type: "unrefine", at: time } };
   }
   if (action === "labeled" && label === LABELS.answer) {
@@ -371,7 +370,7 @@ function fromReview(p: Json, time: number, loose: Loosen = {}): IssueTurnEvent |
 
 /**
  * GitHub の出来事を、指揮が受ける番の出来事に直す。直せない出来事は null（「無し」）。time は出来事の時刻（UNIX 時刻のミリ秒。受け口は githubEventTime、読めなければ受けた時刻を渡す）。
- * - issues（ラベルは Issue #66 の組。旧ラベルは新しいラベルとして読む）:
+ * - issues（ラベルは Issue #66 の組）:
  *   status:ready・implement:auto・implement:interactive を付けた・外した → 着手の合図（core/labels.ts の startSignal）がそろえば ready、
  *   そろわなければ unready。needs:answer を付けた → blocked、needs:help を付けた → hold、
  *   needs:answer・needs:help を外して、もう残っていない → resume（refine が付いていれば refine）、閉じた → closed、
