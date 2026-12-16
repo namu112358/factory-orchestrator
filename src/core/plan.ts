@@ -50,7 +50,7 @@ import {
   START_DEADLINE_MS,
 } from "./rules.ts";
 import { initialState } from "./turn.ts";
-import type { IssueState, Job, Turn } from "./types.ts";
+import type { IssueState, Job, Turn, Work } from "./types.ts";
 
 /**
  * 回の終わり方（Routine の終わり方と、係が決める期限切れ・起動の失敗・止めた）。stopped: 人が止めた（needs:* を付けた・引き取った・
@@ -691,6 +691,15 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   return { issue: obs.issue, phase: d.phase, wait: d.wait, job: d.job, actions, nextAt: d.nextAt };
 }
 
+/**
+ * 関門の枠の種類を決める仕事（Issue #204）。待ちの仕事か動いている仕事が refine ならリファインメント、ほかは実装
+ * （直し・見直し・レビュー待ちは実装の枠）
+ */
+export function gateWork(p: { phase: string | null; job: Job | null }): Work {
+  if (p.job === "refine" || p.phase === "refining") return "refine";
+  return p.job === "fix" || p.job === "rereview" || p.phase === "fixing" ? "fix" : "implement";
+}
+
 /** 関門に渡す、導いた状態の形（gate.ts は今の決まりの IssueState で数える） */
 export function gateState(p: Plan, ledger: Ledger): IssueState {
   const turn: Turn =
@@ -710,6 +719,7 @@ export function gateState(p: Plan, ledger: Ledger): IssueState {
     ...initialState(p.issue),
     turn,
     waitingSince: turn === "waiting" ? since : null,
+    work: gateWork(p),
     passed: p.phase === "approve-wait",
   };
 }

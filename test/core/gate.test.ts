@@ -175,3 +175,62 @@ describe("人ごとの枠（Issue #125）", () => {
     assert.deepEqual(selectToStart(states, who, { perOwner: 1, total: null }), [11]);
   });
 });
+
+describe("リファインメントと実装の枠を分ける（Issue #204）", () => {
+  const split = { perOwner: 3, total: null, refinePerOwner: 3 };
+  const refining = (issue: number) => at(issue, "ai", { work: "refine" });
+  const refineWait = (issue: number, since: number) =>
+    at(issue, "waiting", { waitingSince: since, work: "refine" });
+  const who = (issues: number[]) => new Map(issues.map((n): [number, string] => [n, "dev-a"]));
+
+  it("同じ人の実装の枠が 3 本埋まっていても（レビュー待ちの PR を含む）、リファインメントの待ちは起動する", () => {
+    const states = [
+      at(1, "ai"),
+      at(2, "outside"),
+      at(3, "ai", { work: "fix" }),
+      waiting(4, T),
+      refineWait(5, T + MIN),
+    ];
+    const owners = who([1, 2, 3, 4, 5]);
+    assert.deepEqual(selectToStart(states, owners, split), [5]);
+    assert.equal(openSlots(states, "dev-a", owners, split, "implement"), 0);
+    assert.equal(openSlots(states, "dev-a", owners, split, "refine"), 3);
+    // 分けない（前の決まりの既定）なら、今までどおり 1 つの枠で止まる
+    assert.deepEqual(selectToStart(states, owners), []);
+  });
+
+  it("リファインメントが 3 本動いているとき、4 本めのリファインメントは待ち、実装の待ちは起動する", () => {
+    const states = [refining(1), refining(2), refining(3), refineWait(4, T), waiting(5, T + MIN)];
+    const owners = who([1, 2, 3, 4, 5]);
+    assert.deepEqual(selectToStart(states, owners, split), [5]);
+  });
+
+  it("待ちの順は種類の中で保つ", () => {
+    const states = [
+      refineWait(10, T + 3 * MIN),
+      waiting(20, T + 2 * MIN),
+      refineWait(11, T + MIN),
+      refineWait(12, T + 4 * MIN),
+      refineWait(13, T),
+      refineWait(14, T + 5 * MIN),
+    ];
+    const owners = who([10, 11, 12, 13, 14, 20]);
+    assert.deepEqual(selectToStart(states, owners, split), [13, 11, 20, 10]);
+  });
+
+  it("全体の上限は、2 つの種類を合わせて数える", () => {
+    const states = [at(1, "ai"), refining(2), refineWait(3, T), waiting(4, T + MIN)];
+    const owners = who([1, 2, 3, 4]);
+    assert.deepEqual(selectToStart(states, owners, { ...split, total: 3 }), [3]);
+    assert.equal(openSlots(states, "dev-a", owners, { ...split, total: 3 }, "refine"), 1);
+    assert.deepEqual(selectToStart(states, owners, { ...split, total: 2 }), []);
+  });
+
+  it("admit は、同じ Issue に起動を 2 度出さない", () => {
+    const states = [at(1, "ai"), at(2, "ai"), at(3, "ai"), refineWait(4, T)];
+    const owners = who([1, 2, 3, 4]);
+    const first = admit(states, T + MIN, owners, split);
+    assert.equal(first.actions.length, 1);
+    assert.deepEqual(admit(first.states, T + 2 * MIN, owners, split).actions, []);
+  });
+});
