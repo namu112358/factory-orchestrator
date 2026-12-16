@@ -19,6 +19,7 @@
 -- （SQLite は、表の名前を変えるとき、無い表を参照するビューがあると落ちる）。
 --
 -- 配る順: このマイグレーションを先に当て、続けて queries/backfill-repository.sql を流し、その後すぐに Worker を配る。
+--   配った直後に、queries/backfill-repository.sql をもう 1 度流す（その間に前の Worker が書いた '' の行を埋める）。
 --   新しい Worker を当てる前の D1 に配ると、リポジトリの列が無いので、記録の書き込みと受け口が落ちる。
 --   当てた後・配る前の間は、前の Worker の、作り直した表への書き込み（ON CONFLICT の形が合わない）が落ちる。受け箱に入れる
 --   GitHub の Webhook・/signal・回の行・PR の行・Slack の知らせ・断ったリクエストの数が、その間は書けない。間を短くする

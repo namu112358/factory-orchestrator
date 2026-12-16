@@ -45,6 +45,7 @@ npx wrangler d1 execute routines-metrics --remote --file /tmp/backfill.sql
 1. `npx wrangler d1 migrations apply routines-metrics --remote` で `0025_repository.sql` を当てます。
 2. 続けて、上の `queries/backfill-repository.sql` を流します。
 3. その後すぐに、今の Worker を配ります。
+4. 配った直後に、`queries/backfill-repository.sql` をもう 1 度流します。当てた後・配る前の間に前の Worker が、列を足しただけの表（`otel_*`・`sessions`・`session_signals`・`github_events`・`tasks` など）に書いた行は、リポジトリが `''` のままなので、それを埋めます（埋めるのは `''` の行だけなので、2 度流しても安全です）。
 
 新しい Worker を、当てる前の D1 に配ると、リポジトリの列が無いので、記録の書き込みと受け口が落ちます。当てた後・配る前の間は、前の Worker の、作り直した表への書き込み（`ON CONFLICT` の形が合わない）が落ちます（受け箱に入れる GitHub の Webhook・`/signal`・回・PR・Slack の知らせ・断ったリクエストの数）。この間を短くします。指揮の記録は送り待ちに残って、配った後に書けます。plan の指揮は GitHub の今の姿を読み直すので、落ちた出来事にも追いつきます。
 
@@ -110,5 +111,5 @@ npx wrangler deploy -c wrangler.second.local.jsonc
 
 ## 問い合わせで絞る・分ける（`queries/`）
 
-- 1 行が Issue・回・PR などの問い合わせ（`approval-waits`・`ignored-events`・`otel-*`・`plan-shadow`・`rejections`・`rebuild-*`）は、出す列の頭に `repository` を足し、リポジトリごとに分けて出します。1 つのリポジトリだけを見るときは、`SELECT * FROM (問い合わせ) WHERE repository = 'owner/name'` で絞ります。
-- 全体を 1 つの数にまとめる問い合わせ（`double-launch`・`empty-launch-ratio`・`inbox-backlog`・`phase-durations`・`phase-durations-by-task`・`ready-to-launch`・`stop-reasons`）は、頭の `scope` の `'*'` を `'owner/name'` に替えると、そのリポジトリだけに絞ります（`'*'` のままなら全部）。Issue をまたいで数えるときも、Issue はリポジトリと組で数えます（別のリポジトリの同じ番号を 1 つにしない）。`phase-durations*` は、いちばん長かった Issue のリポジトリ（`max_repository`）も出します。
+- 1 行が Issue・回・PR などの問い合わせ（`approval-waits`・`ignored-events`・`otel-*`・`plan-shadow`・`plan-durations-by-issue`・`rejections`・`rebuild-*`）は、出す列の頭に `repository` を足し、リポジトリごとに分けて出します。1 つのリポジトリだけを見るときは、`SELECT * FROM (問い合わせ) WHERE repository = 'owner/name'` で絞ります。
+- 全体を 1 つの数にまとめる問い合わせ（`double-launch`・`empty-launch-ratio`・`inbox-backlog`・`phase-durations`・`phase-durations-by-task`・`plan-durations-by-phase`・`ready-to-launch`・`stop-reasons`）は、頭の `scope` の `'*'` を `'owner/name'` に替えると、そのリポジトリだけに絞ります（`'*'` のままなら全部）。Issue をまたいで数えるときも、Issue はリポジトリと組で数えます（別のリポジトリの同じ番号を 1 つにしない）。`phase-durations*`・`plan-durations-by-phase` は、いちばん長かった Issue のリポジトリ（`max_repository`）も出します。
