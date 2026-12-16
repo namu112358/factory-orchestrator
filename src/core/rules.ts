@@ -33,6 +33,12 @@ export const OUTSIDE_DEADLINE_MS = 4 * HOUR_MS;
  */
 export const APPROVAL_REMIND_MS = 24 * HOUR_MS;
 
+/**
+ * 理由のある人待ちが続いたとき、持ち主に Slack の DM をもう一度だけ送るまでの長さ（Issue #197）。暦の 24 時間（土日も数える）。
+ * 人待ちに入るごとに 1 回だけ。その後は毎時のまとめだけ
+ */
+export const HUMAN_REMIND_MS = 24 * HOUR_MS;
+
 /** 1 つの PR で起動する直し（fix）の回数の上限。これだけ直しても、また失敗したら人の番にして needs:help を写す */
 export const MAX_FIXES = 3;
 
