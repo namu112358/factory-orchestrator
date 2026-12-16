@@ -7,6 +7,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import migration from "../../migrations/0019_runs.sql?raw";
+import rebuildRunOwners from "../../queries/rebuild-run-owners.sql?raw";
 import rebuildRuns from "../../queries/rebuild-runs.sql?raw";
 import rebuildSessions from "../../queries/rebuild-sessions.sql?raw";
 import { PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME, START_DEADLINE_MS } from "../../src/core/rules.ts";
@@ -41,14 +42,24 @@ type RunRow = {
   session_id: string | null;
 };
 
-const runsOf = (issue: number) =>
-  rows<RunRow>("SELECT * FROM runs WHERE issue = ? ORDER BY run", issue);
+/** runs の列のうち、作り直しの問い合わせ（queries/rebuild-runs.sql）が返す列 */
+const RUN_COLUMNS =
+  "issue, run, job, requested_at, fired_at, claimed_at, ended_at, end_kind, outcome, fire_failures, session_id";
 
-/** 指揮が書いた runs と、記録から作り直した行が、同じ中身か */
+const runsOf = (issue: number) =>
+  rows<RunRow>(`SELECT ${RUN_COLUMNS} FROM runs WHERE issue = ? ORDER BY run`, issue);
+
+/**
+ * 指揮が書いた runs と、記録から作り直した行が、同じ中身か。回の持ち主（owner。Issue #125）は、
+ * queries/rebuild-run-owners.sql で作り直したものと比べる
+ */
 async function expectRebuildMatches(): Promise<void> {
-  const written = await rows<RunRow>("SELECT * FROM runs ORDER BY issue, run");
+  const written = await rows<RunRow>(`SELECT ${RUN_COLUMNS} FROM runs ORDER BY issue, run`);
   expect(written.length).toBeGreaterThan(0);
   expect((await env.DB.prepare(rebuildRuns).all<RunRow>()).results).toEqual(written);
+  const owners = await rows<{ owner: string | null }>("SELECT owner FROM runs ORDER BY issue, run");
+  await env.DB.prepare(rebuildRunOwners).run();
+  expect(await rows("SELECT owner FROM runs ORDER BY issue, run")).toEqual(owners);
 }
 
 /** GitHub の Webhook の本文（チェックが終わった）。ブランチは `claude/issue-<番号>` */

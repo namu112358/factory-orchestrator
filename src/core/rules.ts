@@ -43,9 +43,9 @@ export const APPROVAL_REMIND_MS = 24 * HOUR_MS;
 export const MAX_FIXES = 3;
 
 /**
- * AI の番と外の番を合わせた Issue の数の上限。Approve 待ち（外の番で passed）は数えない（Issue #122。人の Approve を待つ PR が
- * 枠を埋めて、着手が止まらないように。前は 60 分で人の番にして枠を空けていた）。Approve 待ちから直しに戻ると、関門を通らずに
- * 枠を使うので、一時的に上限を超えることがある（人ごとの枠は Issue #120 の A3）
+ * 人ごとの作業中（AI の番と、Approve 待ちでない外の番）の Issue の数の上限の既定（Issue #125）。Approve 待ち（外の番で passed。
+ * Issue #122）は数えない。Approve 待ちから直しに戻ると、関門を通らずに枠を使うので、一時的に上限を超えることがある。
+ * 環境変数 WIP_LIMIT_PER_OWNER で替えられ、全体の上限 WIP_LIMIT_TOTAL も置ける（core/ports.ts。docs/routines.md）
  */
 export const WIP_LIMIT = 3;
 

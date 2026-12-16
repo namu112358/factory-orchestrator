@@ -18,7 +18,7 @@
 ## 整える仕事の流れ（Issue #50）
 
 1. 人が、ラベル `refine` を付けて Issue を作る（後から付けてもよい。旧ラベル `refine:auto` も同じに読む）。
-2. 指揮は、その Issue を待ちの番にし、次の仕事を `refine` にする。枠は、実装と同じ 3 つを分け合う（待ち始めた順に通す）。
+2. 指揮は、その Issue を待ちの番にし、次の仕事を `refine` にする。枠は、実装と同じ人ごとの 3 つを分け合う（待ち始めた順に通す。[../routines.md](../routines.md)）。
 3. 関門を通ると、指揮が Routine を起動する。`/claim` の答えの `job` は `refine`。
 4. Routine は Issue の本文を整える（[refine.md](refine.md)）。回を取ると、指揮は `refine` を外す（`status:in-progress` だけにする）。決められない点が残れば、質問をコメントして `blocked` で終える。指揮は人の番にし、`needs:answer` を写す。人が答えて `needs:answer` を外すと、整えの待ちに戻す（指揮が `refine` を付け直す）。
 5. 整え終えたら、AI の実装を勧めるときは `refined` で終える。指揮は `status:ready` と `implement:auto` を写し、待ちの番・次の仕事を `implement` にする。後は今までの流れ（関門 → 実装 → `pr-created`）。仕組みのファイルに触るときなどは `refined-interactive` で終える。指揮は `status:ready` と `implement:interactive` を写し、人の番にする（起動しない）。線の引き方は [refine.md](refine.md) の「実装の進め方を決める」。

@@ -83,6 +83,8 @@ export const issueLabel = (
       number: issue,
       updated_at: iso(at),
       labels: (action === "labeled" ? [label, ...others] : others).map((name) => ({ name })),
+      // Issue を作った人（回の持ち主の決め方の最後の手。Issue #125）。試験の Issue は、みな同じ人が作る
+      user: { login: "someone" },
     },
     label: { name: label },
     sender: { login: "someone" },
@@ -129,6 +131,8 @@ export const pullRequest = (
 export class Factory {
   mode: Mode;
   readonly fire = new FakeFire("ok");
+  /** 起動の口ごとの偽の `/fire`（URL → 偽の /fire。無い URL には fire が答える。Issue #125） */
+  readonly fireByUrl = new Map<string, FakeFire>();
   readonly github = new FakeGithub();
   readonly fireQueue: Queued<FireRequest>[] = [];
   readonly syncQueue: Queued<LabelSync>[] = [];
@@ -145,8 +149,8 @@ export class Factory {
   /** 起動の受け手が、/fire を呼んだ後、結果を指揮に渡す前に落ちる回数 */
   crashAfterFire = 0;
   /**
-   * 受け口・受け手・突き合わせの env に足す値。無くした設定 GITHUB_WRITE_LOGIN（#70）を、人と同じアカウントの login にして置いても、
-   * 結果が変わらないことを確かめる
+   * 受け口・受け手・突き合わせ・指揮の env に足す値。無くした設定 GITHUB_WRITE_LOGIN（#70）を、人と同じアカウントの login にして置いても、
+   * 結果が変わらないことを確かめる。人ごとの起動の口（ROUTINE_FIRE_PORTS）・枠の設定も、ここで置く（Issue #125）
    */
   extraVars: Record<string, string> = {};
   /** 受け口が書き手の権限を GitHub に聞くのを待つ長さ（省くと受け口の既定。時間切れの試験で短くする） */
@@ -241,7 +245,7 @@ export class Factory {
           },
         } as unknown as D1Database)
       : env.DB;
-    return { ...env, DIRECTOR_MODE: this.mode, DB: db } as Env;
+    return { ...env, DIRECTOR_MODE: this.mode, DB: db, ...this.extraVars } as Env;
   }
 
   // ---- 時刻 ----
@@ -427,7 +431,7 @@ export class Factory {
       if (fires.length > 0) {
         await this.deliver(FIRE_QUEUE_NAME, fires, this.fireQueue, (batch) =>
           handleFireBatch(batch, this.workerEnv(), {
-            fetch: this.fire.fetch,
+            fetch: this.fireFetch,
             director: this.fireDirector(),
           }),
         );
@@ -451,6 +455,12 @@ export class Factory {
     }
     throw new Error("キューが空になりません");
   }
+
+  /** 起動の受け手が呼ぶ fetch。URL ごとの偽の /fire（fireByUrl）があればそれに、無ければ fire に渡す */
+  private readonly fireFetch = (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+    return (this.fireByUrl.get(request.url) ?? this.fire).handle(request);
+  };
 
   /** 起動の受け手が使う指揮。crashAfterFire の間は、結果を渡す前に落ちる（/fire は呼んだ後） */
   private fireDirector() {

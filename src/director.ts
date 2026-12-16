@@ -33,6 +33,14 @@ import {
 import { runEnd, type RunEnd, type RunEndKind } from "./core/runs.ts";
 import { combineOwner, ownerOf, type OwnerAnswer, type OwnerClaim } from "./core/owner.ts";
 import {
+  EMPTY_OWNER,
+  noteOwner,
+  ownerOf as runOwnerOf,
+  type OwnerRecord,
+  type People,
+} from "./core/person.ts";
+import { choosePort } from "./core/ports.ts";
+import {
   awaitingFire,
   claimRun,
   finishRun,
@@ -72,6 +80,7 @@ import type {
   Work,
 } from "./core/types.ts";
 import { sendActions } from "./dispatch.ts";
+import { hasDefaultPort, limitsOf, portsOf } from "./ports.ts";
 import { sendNotices } from "./slack.ts";
 
 /** 写しが待ちのラベル（status:ready か refine）を付けるものか */
@@ -96,6 +105,8 @@ export type Delivery = {
   issue: number;
   event: TurnEvent | null;
   change?: LabelChange;
+  /** Issue の出来事の人（回の持ち主を決める。Issue #125。core/person.ts）。こだまとして受け流した出来事では読まない */
+  people?: People;
   pull?: PrFact;
   receivedAt?: number;
 };
@@ -113,24 +124,27 @@ export const FIRE_LEASE_MS = 2 * 60_000;
 export const LABEL_LEASE_MS = 3 * 60_000;
 
 /**
- * 起動を始めてよいか。go のときは、この試みの ID（attemptId。結果を渡すときに添える）を返す。
+ * 起動を始めてよいか。go のときは、この試みの ID（attemptId。結果を渡すときに添える）と、起動の口の名前（port。
+ * core/ports.ts。回の持ち主の口か既定の口。Issue #125）を返す。受け手は、口の名前から URL とトークンを引く（指揮は値を持たない）。
  * fired: もう起動した・failed: あきらめた・stale: その回はもう待っていない・
- * busy: 別の受け手が起動している・待っている（retryAfterSeconds 秒後に受け直す）
+ * busy: 別の受け手が起動している・待っている・その口が起動の上限（429）で待っている（retryAfterSeconds 秒後に受け直す）。
+ * 回の持ち主の口も既定の口も無ければ、起動せずに人の番にして failed を返す
  */
 export type BeginFire =
-  | { go: true; attemptId: string }
+  | { go: true; attemptId: string; port: string }
   | { go: false; reason: "fired" | "failed" | "stale" }
   | { go: false; reason: "busy"; retryAfterSeconds: number };
 
 /**
  * `/fire` を呼んだ結果（受け手が渡す）。calledAt: 呼んだ時刻・httpStatus: 応答の状態（通信の失敗は null）・
- * attemptId: beginFire が返した試みの ID（その試みの記録に結果を書く。無ければ別の行にする）
+ * attemptId: beginFire が返した試みの ID（その試みの記録に結果を書く。無ければ別の行にする）・
+ * port: 呼んだ起動の口の名前（beginFire が返したもの。429 を口ごとに数える。Issue #125）
  */
 export type FireResult = (
   | { kind: "fired"; sessionId: string | null; sessionUrl: string | null }
   | { kind: "rate-limited"; delaySeconds: number }
   | { kind: "error"; retryable: boolean }
-) & { calledAt: number; httpStatus: number | null; attemptId?: string };
+) & { calledAt: number; httpStatus: number | null; attemptId?: string; port?: string };
 
 /**
  * ラベルの写しを書いてよいか。stale: もっと新しい写しがある・もう書いた（受け取って捨てる）・
@@ -158,8 +172,21 @@ export type LabelStatus = {
 /** 結果を受けた答え。gaveUp: 起動をあきらめて人の番にした・delaySeconds: やり直すまで待つ秒数（やり直さなければ null） */
 export type FireOutcome = { gaveUp: boolean; delaySeconds: number | null };
 
-/** 回を取った答え。取れたときだけ、仕事の種類と、その回だけに効く合言葉を返す */
-export type ClaimResult = { claimed: false } | { claimed: true; job: Job; token: string };
+/**
+ * 回を取った答え。取れたときだけ、仕事の種類と、その回だけに効く合言葉と、ブランチの名前を決める材料（回の持ち主と今ある PR の
+ * ブランチ。core/naming.ts の claimBranch）を返す
+ */
+export type ClaimResult =
+  | { claimed: false }
+  | {
+      claimed: true;
+      job: Job;
+      token: string;
+      /** 回の持ち主のログイン名（分からなければ null。Issue #125） */
+      owner?: string | null;
+      /** その Issue の開いている PR のブランチ（いちばん新しい PR。無ければ null） */
+      pullRef?: string | null;
+    };
 
 /**
  * 終わりを受けた答え。unauthorized: 合言葉が合わない・stale: 回が古い・conflict: 前に違う終わり方を受けた・
@@ -198,6 +225,8 @@ type OutboxRecord =
       processedAt?: number;
       /** 判定した時に影だったか（無い古い記録は影として扱い、送らない） */
       shadow?: boolean;
+      /** 起動の依頼の回の持ち主（Issue #125。D1 の director_actions.owner・runs.owner。分からない・起動でなければ無い） */
+      owner?: string | null;
     }
   | {
       kind: "fire";
@@ -230,6 +259,10 @@ type OutboxRecord =
       retryAfterSeconds: number | null;
       sessionId: string | null;
       at: number;
+      /** 呼んだ起動の口の名前（Issue #125。無い古い記録・口が決まらなかった試みは無い） */
+      port?: string | null;
+      /** 呼ばずに決めた結果の理由（no-routine: 回の持ち主の口も既定の口も無い。Issue #125） */
+      detail?: "no-routine";
     }
   | {
       /** `/claim` を受けた（取れなかった呼び出しも残す） */
@@ -570,6 +603,8 @@ export class Director extends DurableObject<Env> {
     // outbox.dispatched: 「すること」を送ったか（1: 送った・0: 送らない記録・NULL: まだ決めていない。前からある行は NULL）。
     // 送るのを D1 に書くのより先に、送り待ちの量に依らず済ませる（Issue #79。flush）
     addColumn("outbox", "dispatched", "INTEGER");
+    // pulls.head_ref: PR のブランチの名前（Issue #125。直しの回の /claim に、今ある PR のブランチを返す。無い行は NULL）
+    addColumn("pulls", "head_ref", "TEXT");
     // 変更を求めるレビューの書き手について、GitHub に聞いた書き込みの権限（Issue #118）。login は小文字。
     // writer: 書き込みの権限があるか（1・0）・asked_at: 聞いた時刻（指揮の時計）。PERMISSION_CACHE_MS の間は聞き直さない。
     // 聞けなかった（上限・誤り）ことは覚えない（次のレビューで聞き直す）
@@ -578,6 +613,25 @@ export class Director extends DurableObject<Env> {
         login TEXT PRIMARY KEY,
         writer INTEGER NOT NULL,
         asked_at INTEGER NOT NULL
+      );
+      -- 回の持ち主の材料（Issue #125。core/person.ts）。Issue ごとに 1 行。
+      -- marked_by・marked_at: 着手の札（implement:auto・refine）を最後に付けた人と、その出来事が GitHub で起きた時刻・
+      -- assignee: 担当者の 1 人め・author: Issue を作った人・seen_at: assignee・author を書いた出来事の時刻・
+      -- run_owner: 今の回を起動したときの持ち主（作業中の数を、人ごとに数えるのに使う）
+      CREATE TABLE IF NOT EXISTS issue_owners (
+        issue INTEGER PRIMARY KEY,
+        marked_by TEXT,
+        marked_at INTEGER,
+        assignee TEXT,
+        author TEXT,
+        seen_at INTEGER,
+        run_owner TEXT
+      );
+      -- 起動の口ごとの上限（Issue #125）。口（core/ports.ts の口の名前）が 429 を返したら、limited_until まで、その口の起動を
+      -- 待たせる（ほかの口の起動は止めない）
+      CREATE TABLE IF NOT EXISTS fire_ports (
+        port TEXT PRIMARY KEY,
+        limited_until INTEGER NOT NULL
       );
     `);
   }
@@ -619,6 +673,8 @@ export class Director extends DurableObject<Env> {
       }
       // 人の操作として通す。同じラベルで向きの逆の、まだこだまの来ていない覚えの間を、この出来事の時刻までに縮める
       if (delivery.change) this.cutEchoes(delivery.issue, cutByOpposite(delivery.change, event.at));
+      // 回の持ち主の材料を覚える（こだまは上で受け流したので、係が写した札は持ち主にしない。Issue #125）
+      if (delivery.people) this.notePeople(delivery.issue, delivery.people, event.at);
       // 前の PR が閉じても、今の（いちばん新しい開いた）PR が開いていれば、番を動かさない（Issue #79）
       if (
         event.type === "pr-closed" &&
@@ -714,19 +770,40 @@ export class Director extends DurableObject<Env> {
         const retryAfterSeconds = Math.max(1, Math.ceil((row.lease_until - now) / 1000));
         return { go: false, reason: "busy", retryAfterSeconds };
       }
-      this.sql.exec(
-        `INSERT INTO fires (issue, run, job, status, lease_until, failures, updated_at, started_at)
-         VALUES (?, ?, ?, 'pending', ?, 0, ?, ?)
-         ON CONFLICT (issue, run, job) DO UPDATE SET
-           lease_until = excluded.lease_until, updated_at = excluded.updated_at,
-           started_at = COALESCE(fires.started_at, excluded.started_at)`,
-        request.issue,
-        request.run,
-        request.job,
-        now + FIRE_LEASE_MS,
-        now,
-        now,
+      // 起動の口は、回の持ち主の口か既定の口（Issue #125）。どちらも無ければ、呼ばずにあきらめて人の番にする
+      const port = choosePort(
+        this.runOwner(request.issue),
+        new Set(portsOf(this.env).keys()),
+        hasDefaultPort(this.env),
       );
+      if (port === null) {
+        this.holdFire(request, now, now);
+        this.enqueue({
+          kind: "fire-attempt",
+          id: crypto.randomUUID(),
+          ...request,
+          result: "fatal",
+          httpStatus: null,
+          retryAfterSeconds: null,
+          sessionId: null,
+          at: now,
+          port: null,
+          detail: "no-routine",
+        });
+        this.giveUpFire(request, state, row?.failures ?? 0, now);
+        return { go: false, reason: "failed" };
+      }
+      // その口が起動の上限（429）で待っている間は、呼ばずに待たせる（ほかの口の起動は進む）
+      const limited = this.portLimitedUntil(port, now);
+      if (limited !== null) {
+        this.holdFire(request, limited, now);
+        const since = row?.started_at ?? row?.updated_at ?? now;
+        const step = postponeStart(state, request.run, request.job, limited, fireWaitLimit(since));
+        if (step.accepted) this.apply(state, step, "fire-delayed", null, now, now);
+        const retryAfterSeconds = Math.max(1, Math.ceil((limited - now) / 1000));
+        return { go: false, reason: "busy", retryAfterSeconds };
+      }
+      this.holdFire(request, now + FIRE_LEASE_MS, now);
       // /fire を呼ぶ前に、結果の分からない試みとして残す（結果を渡す前に受け手が落ちても、起動を数えられる）
       const attemptId = crypto.randomUUID();
       this.enqueue({
@@ -738,8 +815,9 @@ export class Director extends DurableObject<Env> {
         retryAfterSeconds: null,
         sessionId: null,
         at: now,
+        port,
       });
-      return { go: true, attemptId };
+      return { go: true, attemptId, port };
     });
     if (begin.go || begin.reason === "failed") {
       await this.flushSafely();
@@ -766,7 +844,21 @@ export class Director extends DurableObject<Env> {
         retryAfterSeconds: result.kind === "rate-limited" ? result.delaySeconds : null,
         sessionId: result.kind === "fired" ? result.sessionId : null,
         at: result.calledAt,
+        ...(result.port === undefined ? {} : { port: result.port }),
       });
+      // 起動の上限（429）は、口ごとに覚える（同じ口のほかの依頼も、その間は呼ばずに待たせる。Issue #125）
+      if (result.port !== undefined) {
+        if (result.kind === "rate-limited") {
+          this.limitPort(result.port, now + result.delaySeconds * 1000);
+        } else if (result.kind === "fired") {
+          // 過ぎた覚えだけを消す（同じ口を同時に呼んだ別の依頼が、先に 429 で付けた覚えを消さない）
+          this.sql.exec(
+            "DELETE FROM fire_ports WHERE port = ? AND limited_until <= ?",
+            result.port,
+            now,
+          );
+        }
+      }
       const row = this.loadFire(request);
       if (!row || row.status !== "pending") return { gaveUp: false, delaySeconds: null };
       const state = this.load(request.issue);
@@ -1124,7 +1216,14 @@ export class Director extends DurableObject<Env> {
       input.sessionId ?? null,
     );
     this.apply(state, step, "claim", null, now, now);
-    return { claimed: true, job, token };
+    const pullRef =
+      this.sql
+        .exec<{ head_ref: string | null }>(
+          "SELECT head_ref FROM pulls WHERE issue = ? AND open = 1 ORDER BY pr DESC LIMIT 1",
+          input.issue,
+        )
+        .toArray()[0]?.head_ref ?? null;
+    return { claimed: true, job, token, owner: this.runOwner(input.issue), pullRef };
   }
 
   /**
@@ -1318,15 +1417,17 @@ export class Director extends DurableObject<Env> {
     if (fact.kind === "pull") {
       if (!known || known.at === null || fact.updatedAt === null || fact.updatedAt >= known.at) {
         this.sql.exec(
-          `INSERT INTO pulls (pr, issue, head_sha, open, at) VALUES (?, ?, ?, ?, ?)
+          `INSERT INTO pulls (pr, issue, head_sha, open, at, head_ref) VALUES (?, ?, ?, ?, ?, ?)
            ON CONFLICT (pr) DO UPDATE SET
              issue = COALESCE(excluded.issue, pulls.issue), head_sha = excluded.head_sha,
-             open = excluded.open, at = COALESCE(excluded.at, pulls.at)`,
+             open = excluded.open, at = COALESCE(excluded.at, pulls.at),
+             head_ref = COALESCE(excluded.head_ref, pulls.head_ref)`,
           fact.pr,
           issue,
           fact.headSha,
           fact.open ? 1 : 0,
           fact.updatedAt,
+          fact.headRef,
         );
       }
       this.enqueue({ kind: "pull", fact });
@@ -1519,6 +1620,111 @@ export class Director extends DurableObject<Env> {
       .one().seq;
   }
 
+  /**
+   * 起動の依頼を、まだ終わっていない形（pending）で持ち、until まで別の受け手に起動させない（同じ依頼で `/fire` を 2 回呼ばない）。
+   * 最初に起動を試みた時刻（started_at）は、前からあればそのまま
+   */
+  private holdFire(r: FireRequest, until: number, now: number): void {
+    this.sql.exec(
+      `INSERT INTO fires (issue, run, job, status, lease_until, failures, updated_at, started_at)
+       VALUES (?, ?, ?, 'pending', ?, 0, ?, ?)
+       ON CONFLICT (issue, run, job) DO UPDATE SET
+         lease_until = excluded.lease_until, updated_at = excluded.updated_at,
+         started_at = COALESCE(fires.started_at, excluded.started_at)`,
+      r.issue,
+      r.run,
+      r.job,
+      until,
+      now,
+      now,
+    );
+  }
+
+  /** その口が起動の上限で待っていれば、待つ終わりの時刻（待っていなければ null。過ぎた覚えは消す） */
+  private portLimitedUntil(port: string, now: number): number | null {
+    this.sql.exec("DELETE FROM fire_ports WHERE limited_until <= ?", now);
+    const row = this.sql
+      .exec<{ limited_until: number }>("SELECT limited_until FROM fire_ports WHERE port = ?", port)
+      .toArray()[0];
+    return row ? row.limited_until : null;
+  }
+
+  /** 口が起動の上限（429）を返した。until まで、その口の起動を待たせる（前の覚えより短くしない） */
+  private limitPort(port: string, until: number): void {
+    this.sql.exec(
+      `INSERT INTO fire_ports (port, limited_until) VALUES (?, ?)
+       ON CONFLICT (port) DO UPDATE SET limited_until = MAX(fire_ports.limited_until, excluded.limited_until)`,
+      port,
+      until,
+    );
+  }
+
+  /** 回の持ち主の材料（無ければ null） */
+  private loadOwner(issue: number): (OwnerRecord & { runOwner: string | null }) | null {
+    const row = this.sql
+      .exec<{
+        marked_by: string | null;
+        marked_at: number | null;
+        assignee: string | null;
+        author: string | null;
+        seen_at: number | null;
+        run_owner: string | null;
+      }>("SELECT * FROM issue_owners WHERE issue = ?", issue)
+      .toArray()[0];
+    if (!row) return null;
+    return {
+      markedBy: row.marked_by,
+      markedAt: row.marked_at,
+      assignee: row.assignee,
+      author: row.author,
+      seenAt: row.seen_at,
+      runOwner: row.run_owner,
+    };
+  }
+
+  /** Issue の出来事の人を、回の持ち主の材料に足す（core/person.ts の noteOwner） */
+  private notePeople(issue: number, people: People, at: number): void {
+    const known = this.loadOwner(issue);
+    const next = noteOwner(known ?? EMPTY_OWNER, people, at);
+    this.sql.exec(
+      `INSERT INTO issue_owners (issue, marked_by, marked_at, assignee, author, seen_at, run_owner)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (issue) DO UPDATE SET
+         marked_by = excluded.marked_by, marked_at = excluded.marked_at, assignee = excluded.assignee,
+         author = excluded.author, seen_at = excluded.seen_at`,
+      issue,
+      next.markedBy,
+      next.markedAt,
+      next.assignee,
+      next.author,
+      next.seenAt,
+      known?.runOwner ?? null,
+    );
+  }
+
+  /** 今の持ち主（札を付けた人 → 担当者 → 作った人。分からなければ null） */
+  private currentOwner(issue: number): string | null {
+    return runOwnerOf(this.loadOwner(issue))?.login ?? null;
+  }
+
+  /** 今の回の持ち主（回を起動したときの持ち主。まだ起動していなければ今の持ち主） */
+  private runOwner(issue: number): string | null {
+    const record = this.loadOwner(issue);
+    return record?.runOwner ?? runOwnerOf(record)?.login ?? null;
+  }
+
+  /** 起動を頼むときに、今の持ち主をその回の持ち主として覚え、返す */
+  private fixRunOwner(issue: number): string | null {
+    const owner = this.currentOwner(issue);
+    this.sql.exec(
+      `INSERT INTO issue_owners (issue, run_owner) VALUES (?, ?)
+       ON CONFLICT (issue) DO UPDATE SET run_owner = excluded.run_owner`,
+      issue,
+      owner,
+    );
+    return owner;
+  }
+
   private loadFire(r: FireRequest): FireRow | null {
     const rows = this.sql
       .exec<FireRow>(
@@ -1655,6 +1861,8 @@ export class Director extends DurableObject<Env> {
               seq: this.nextLabelSeq(decided.issue, waitLabel(decided.add)),
             }
           : decided;
+      // 起動を頼むときに、その回の持ち主を決める（Issue #125。枠を人ごとに数え、持ち主の口で起動する）
+      const owner = decided.type === "fire" ? this.fixRunOwner(decided.issue) : undefined;
       this.enqueue({
         kind: "action",
         id: crypto.randomUUID(),
@@ -1664,6 +1872,7 @@ export class Director extends DurableObject<Env> {
         at,
         shadow,
         processedAt,
+        ...(owner === undefined ? {} : { owner }),
       });
     }
   }
@@ -1895,10 +2104,19 @@ export class Director extends DurableObject<Env> {
       .one().at;
   }
 
-  /** 関門。空きの数だけ、待ちの番の Issue を AI の番にする */
+  /**
+   * 関門。持ち主ごとの空きの数だけ、待ちの番の Issue を AI の番にする（Issue #125）。作業中の Issue は、その回の持ち主、
+   * 待ちの Issue は、今の持ち主で数える
+   */
   private runGate(now: number): void {
     const states = this.loadActive();
-    const admitted = admit(states, now);
+    const owners = new Map<number, string | null>(
+      states.map((state) => [
+        state.issue,
+        state.turn === "waiting" ? this.currentOwner(state.issue) : this.runOwner(state.issue),
+      ]),
+    );
+    const admitted = admit(states, now, owners, limitsOf(this.env));
     admitted.states.forEach((after, i) => {
       const before = states[i];
       if (sameState(before, after)) return;
@@ -2094,12 +2312,14 @@ export class Director extends DurableObject<Env> {
     if (record.kind === "fire-attempt") {
       return this.env.DB.prepare(
         `INSERT INTO routine_fire_attempts
-           (id, issue, run, job, result, http_status, retry_after_seconds, session_id, called_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           (id, issue, run, job, result, http_status, retry_after_seconds, session_id, called_at,
+            port, detail)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET
            result = excluded.result, http_status = excluded.http_status,
            retry_after_seconds = excluded.retry_after_seconds, session_id = excluded.session_id,
-           called_at = excluded.called_at
+           called_at = excluded.called_at, port = COALESCE(excluded.port, routine_fire_attempts.port),
+           detail = COALESCE(excluded.detail, routine_fire_attempts.detail)
          WHERE excluded.result IS NOT NULL`,
       ).bind(
         record.id,
@@ -2111,6 +2331,8 @@ export class Director extends DurableObject<Env> {
         record.retryAfterSeconds,
         record.sessionId,
         record.at,
+        record.port ?? null,
+        record.detail ?? null,
       );
     }
     if (record.kind === "claim") {
@@ -2173,8 +2395,8 @@ export class Director extends DurableObject<Env> {
     return this.env.DB.prepare(
       `INSERT INTO director_actions
          (id, issue, type, run, job, label_add, label_remove, pr, sha, shadow, reason, delivery_id,
-          at, processed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          at, processed_at, owner)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO NOTHING`,
     ).bind(
       record.id,
@@ -2191,6 +2413,7 @@ export class Director extends DurableObject<Env> {
       record.deliveryId,
       record.at,
       record.processedAt ?? null,
+      record.owner ?? null,
     );
   }
 
@@ -2357,6 +2580,8 @@ type RunPatch = {
   outcome?: DoneOutcome;
   fireFailures?: number;
   sessionId?: string | null;
+  /** 回の持ち主（Issue #125。いちばん先の起動の依頼のもの） */
+  owner?: string;
 };
 
 /**
@@ -2374,6 +2599,7 @@ function runPatch(record: OutboxRecord): RunPatch | null {
         run: a.run,
         job: a.job,
         requestedAt: record.processedAt ?? record.at,
+        ...(record.owner ? { owner: record.owner } : {}),
       };
     }
     case "fire":
@@ -2417,8 +2643,8 @@ function runStatement(db: D1Database, p: RunPatch): D1PreparedStatement {
     .prepare(
       `INSERT INTO runs
          (issue, run, job, requested_at, fired_at, claimed_at, ended_at, end_kind, outcome,
-          fire_failures, session_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          fire_failures, session_id, owner)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (issue, run) DO UPDATE SET
          job = COALESCE(runs.job, excluded.job),
          requested_at = COALESCE(runs.requested_at, excluded.requested_at),
@@ -2428,7 +2654,8 @@ function runStatement(db: D1Database, p: RunPatch): D1PreparedStatement {
          outcome = CASE WHEN runs.end_kind IS NULL THEN excluded.outcome ELSE runs.outcome END,
          end_kind = COALESCE(runs.end_kind, excluded.end_kind),
          fire_failures = COALESCE(excluded.fire_failures, runs.fire_failures),
-         session_id = COALESCE(runs.session_id, excluded.session_id)`,
+         session_id = COALESCE(runs.session_id, excluded.session_id),
+         owner = COALESCE(runs.owner, excluded.owner)`,
     )
     .bind(
       p.issue,
@@ -2442,5 +2669,6 @@ function runStatement(db: D1Database, p: RunPatch): D1PreparedStatement {
       p.outcome ?? null,
       p.fireFailures ?? null,
       p.sessionId ?? null,
+      p.owner ?? null,
     );
 }

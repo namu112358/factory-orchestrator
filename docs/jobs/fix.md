@@ -14,7 +14,7 @@
 
 ## すること
 
-1. Issue #`issue` に結ばれた、開いている PR を探します。`/claim` の答えの `branch`（この Issue のブランチの名前。名前の設定から作る。[../naming.md](../naming.md)）を `BRANCH=<branch の値>` と置きます（答えに `branch` が無ければ、`BRANCH=claude/issue-$ISSUE`。`$ISSUE` は、指示文（`docs/routine-prompt.md`）の手順 1 で置いた Issue の番号）。選ぶのは、指揮（Worker）と同じ形の PR だけです。
+1. Issue #`issue` に結ばれた、開いている PR を探します。`/claim` の答えの `branch`（この Issue のブランチの名前。開いている PR があれば、その PR のブランチそのもの。[../naming.md](../naming.md)）を `BRANCH=<branch の値>` と置きます（答えに `branch` が無ければ、`BRANCH=claude/issue-$ISSUE`。`$ISSUE` は、指示文（`docs/routine-prompt.md`）の手順 1 で置いた Issue の番号）。選ぶのは、指揮（Worker）と同じ形の PR だけです。
 
    - このリポジトリのブランチから出た PR（`head.repo.full_name` が `base.repo.full_name` と同じ。fork から出た PR は選ばない）。
    - ブランチの名前が `$BRANCH` で、その後が終わりか `-` か `/`（Issue 1 の PR を探して、Issue 12 の `claude/issue-12` を選ばない。作り直しの `-r2` などの末尾は選ぶ）。
@@ -26,6 +26,8 @@
             | select(.head.ref | test("^" + env.BRANCH + "([-/]|$)"))
             | {number, ref: .head.ref, sha: .head.sha}]'
    ```
+
+   `branch` は、英数字と `_`・`-`・`/` だけでできています（Worker が、この確かめに通る名前だけを返す。[../naming.md](../naming.md)）。
 
    答えの配列が 1 つでなければ（見つからない・2 つ以上あって決められない）、`failed` で終えます。
 
