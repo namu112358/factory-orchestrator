@@ -148,9 +148,9 @@ export const D1_WRITE_LIMIT_ERROR =
  * 書き込みだけが失敗する D1（Issue #249。上限に当たった本物と同じく、読むのは通る）。
  * SELECT・WITH で始まる文の読みは通し、ほかの文の実行と batch は誤りを投げる
  */
-export function writeFailingD1(db: D1Database): D1Database {
+export function writeFailingD1(db: D1Database, message = D1_WRITE_LIMIT_ERROR): D1Database {
   const fail = async () => {
-    throw new Error(D1_WRITE_LIMIT_ERROR);
+    throw new Error(message);
   };
   const reads = (sql: string) => /^\s*(SELECT|WITH)\b/i.test(sql);
   const wrap = (sql: string, statement: D1PreparedStatement): D1PreparedStatement =>
@@ -195,6 +195,8 @@ export class Factory {
   directorDown = false;
   /** 受け口・Cron から D1 に書けない（書く文が例外を投げる。読むのは通る。Issue #249） */
   workerDbDown = false;
+  /** D1 に書けないときの誤りの文（既定は、1 日の書き込みの上限） */
+  d1Error = D1_WRITE_LIMIT_ERROR;
   /** 受け口・Cron が指揮に渡した出来事（指揮に届いたものだけ。受け箱の代わりに、渡した出来事を見る。Issue #249） */
   readonly received: Delivery[] = [];
   /** 起動の受け手が、/fire を呼んだ後、結果を指揮に渡す前に落ちる回数 */
@@ -303,7 +305,7 @@ export class Factory {
       ...env,
       DIRECTOR_MODE: this.mode,
       DIRECTOR: director,
-      DB: this.workerDbDown ? writeFailingD1(env.DB) : env.DB,
+      DB: this.workerDbDown ? writeFailingD1(env.DB, this.d1Error) : env.DB,
       GITHUB_READ_TOKEN: "test-read-token",
       ...this.engineVars(),
       ...this.extraVars,
@@ -311,7 +313,7 @@ export class Factory {
   }
 
   private directorEnv(): Env {
-    const db = this.directorDbDown ? writeFailingD1(env.DB) : env.DB;
+    const db = this.directorDbDown ? writeFailingD1(env.DB, this.d1Error) : env.DB;
     return {
       ...env,
       DIRECTOR_MODE: this.mode,
