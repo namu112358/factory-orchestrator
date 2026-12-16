@@ -42,7 +42,15 @@ import {
   type DoneOutcome,
 } from "./core/run.ts";
 import type { PreReview } from "./core/prereview.ts";
-import type { ApprovalEntry, DmNotice, HumanEntry, HumanReason } from "./core/slack.ts";
+import { HUMAN_REMIND_MS } from "./core/rules.ts";
+import {
+  entryIdOf,
+  remindId,
+  type ApprovalEntry,
+  type DmNotice,
+  type HumanEntry,
+  type HumanReason,
+} from "./core/slack.ts";
 import type { Action, Job, Turn, TurnEvent, Work } from "./core/types.ts";
 import { sendActions } from "./dispatch.ts";
 import {
@@ -441,6 +449,7 @@ export class Director extends DurableObject<Env> {
       -- id: 入りごとの ID（DM の知らせの ID。配り直しでも同じ）・reason: 知らせる理由（core/slack.ts。NULL は知らせない）・
       -- since: 入った時刻（指揮の時計）・pr: 入った時の Issue の PR（無ければ NULL）・
       -- queued: DM の知らせをキューに渡したか（1: 渡した・送らないと決めた。0: まだ。渡せなければ次の書き込みで渡し直す）
+      -- remind_at・reminded は後から足した列（下の addColumn。Issue #197）
       CREATE TABLE IF NOT EXISTS human_entries (
         issue INTEGER PRIMARY KEY,
         id TEXT NOT NULL,
@@ -461,6 +470,10 @@ export class Director extends DurableObject<Env> {
     };
     addColumn("fires", "started_at", "INTEGER");
     addColumn("claims", "session_id", "TEXT");
+    // human_entries.remind_at: 人待ちの再通知を送る時刻（Issue #197。入った時刻 + HUMAN_REMIND_MS。NULL は送らない。前からある行は NULL）
+    // human_entries.reminded: 再通知をキューに渡したか（1: 渡した・送らないと決めた。0: まだ。前からある行は 0）
+    addColumn("human_entries", "remind_at", "INTEGER");
+    addColumn("human_entries", "reminded", "INTEGER NOT NULL DEFAULT 0");
     // labels.gave_up_seq・gave_up_at: 受け手が書くのをあきらめた、いちばん新しい写しの番号と時刻（無い行は NULL）
     addColumn("labels", "gave_up_seq", "INTEGER");
     addColumn("labels", "gave_up_at", "INTEGER");
@@ -1543,7 +1556,10 @@ export class Director extends DurableObject<Env> {
     this.sql.exec("INSERT INTO outbox (record) VALUES (?)", JSON.stringify(record));
   }
 
-  /** 人待ちの入りを書き直す。why: 知らせる理由（null は知らせない） */
+  /**
+   * 人待ちの入りを書き直す。why: 知らせる理由（null は知らせない）。
+   * 理由のある入りは、入ってから HUMAN_REMIND_MS 後に再通知を 1 回送る（Issue #197。入り直すたびに作り直す）
+   */
   private enterHuman(issue: number, why: HumanReason | null, now: number): void {
     const id = crypto.randomUUID();
     const shadow = isShadow(this.env.DIRECTOR_MODE);
@@ -1556,16 +1572,18 @@ export class Director extends DurableObject<Env> {
         )
         .toArray()[0]?.pr ?? null;
     this.sql.exec(
-      `INSERT INTO human_entries (issue, id, reason, since, pr, queued) VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO human_entries (issue, id, reason, since, pr, queued, remind_at, reminded)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0)
        ON CONFLICT (issue) DO UPDATE SET
          id = excluded.id, reason = excluded.reason, since = excluded.since, pr = excluded.pr,
-         queued = excluded.queued`,
+         queued = excluded.queued, remind_at = excluded.remind_at, reminded = 0`,
       issue,
       id,
       why,
       now,
       pr,
       why === null || shadow ? 1 : 0,
+      why === null ? null : now + HUMAN_REMIND_MS,
     );
     if (why !== null && shadow) this.enqueue({ kind: "notice", id, issue, reason: why, at: now });
   }
@@ -1591,11 +1609,11 @@ export class Director extends DurableObject<Env> {
 
   /**
    * その入り（id）が、まだ今の人待ちの入りか（Issue #71。DM の受け手が送る前に聞く）。人待ちから出た・入り直した後の古い知らせは
-   * 送らない
+   * 送らない。再通知の ID（`:remind` 付き。Issue #197）は、印を外した入りの id で確かめる
    */
   async isHumanEntry(issue: number, id: string): Promise<boolean> {
     const found = this.sql
-      .exec("SELECT 1 FROM human_entries WHERE issue = ? AND id = ?", issue, id)
+      .exec("SELECT 1 FROM human_entries WHERE issue = ? AND id = ?", issue, entryIdOf(id))
       .toArray();
     return found.length > 0 && this.planner.waitingNow(issue);
   }
@@ -1610,6 +1628,7 @@ export class Director extends DurableObject<Env> {
    * 送り待ちのまま残り、次の書き込みかアラームで渡し直す。受け手が知らせの ID で重複を捨てる）
    */
   private async sendPendingNotices(): Promise<void> {
+    await this.sendDueReminders();
     const rows = this.sql
       .exec<{ issue: number; id: string; reason: HumanReason; pr: number | null }>(
         "SELECT issue, id, reason, pr FROM human_entries WHERE queued = 0 ORDER BY since LIMIT ?",
@@ -1636,11 +1655,91 @@ export class Director extends DurableObject<Env> {
     }
   }
 
-  /** まだキューに渡していない人待ちの知らせの数 */
+  /**
+   * 時刻の来た人待ちの再通知を渡す（Issue #197。入りごとに 1 回。知らせの ID は入りの id に `:remind` を付けたもの）。
+   * もう人待ちでない Issue の行は、送らずに印だけ付ける。影のときは送らず、送らないと決めた記録を積む。
+   * 渡せなくても例外を投げない（送り待ちのまま残り、次の書き込みかアラームで渡し直す。受け手が知らせの ID で重複を捨てる）
+   */
+  private async sendDueReminders(): Promise<void> {
+    const now = this.now();
+    const rows = this.sql
+      .exec<{ issue: number; id: string; reason: HumanReason; pr: number | null }>(
+        `SELECT issue, id, reason, pr FROM human_entries
+         WHERE reminded = 0 AND remind_at IS NOT NULL AND remind_at <= ? AND reason IS NOT NULL
+         ORDER BY remind_at LIMIT ?`,
+        now,
+        DISPATCH_CHUNK,
+      )
+      .toArray();
+    if (rows.length === 0) return;
+    const mark = (r: { issue: number; id: string }) =>
+      this.sql.exec(
+        "UPDATE human_entries SET reminded = 1 WHERE issue = ? AND id = ?",
+        r.issue,
+        r.id,
+      );
+    const due = rows.filter((r) => {
+      if (this.planner.waitingNow(r.issue)) return true;
+      mark(r);
+      return false;
+    });
+    if (due.length === 0) return;
+    if (isShadow(this.env.DIRECTOR_MODE)) {
+      for (const r of due) {
+        this.enqueue({
+          kind: "notice",
+          id: remindId(r.id),
+          issue: r.issue,
+          reason: r.reason,
+          at: now,
+        });
+        mark(r);
+      }
+      return;
+    }
+    try {
+      await this.notify(
+        due.map((r) => ({
+          kind: "dm",
+          id: remindId(r.id),
+          issue: r.issue,
+          reason: r.reason,
+          pr: r.pr,
+          remind: true,
+        })),
+      );
+    } catch (error) {
+      console.error("人待ちの再通知をキューに渡せませんでした", error);
+      return;
+    }
+    // 渡している間に入り直した（id が替わった）行は、新しい入りなので印を付けない
+    for (const r of due) mark(r);
+  }
+
+  /** まだキューに渡していない人待ちの知らせの数（時刻の来た再通知を含む） */
   private unsentNoticeCount(): number {
     return this.sql
-      .exec<{ n: number }>("SELECT COUNT(*) AS n FROM human_entries WHERE queued = 0")
+      .exec<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM human_entries
+         WHERE queued = 0
+            OR (reminded = 0 AND remind_at IS NOT NULL AND remind_at <= ? AND reason IS NOT NULL)`,
+        this.now(),
+      )
       .one().n;
+  }
+
+  /**
+   * まだ来ていない人待ちの再通知の、いちばん近い時刻（無ければ null。Issue #197）。時刻の来た再通知は unsentNoticeCount が数え、
+   * 渡せなければ RETRY_MS 後に渡し直す（過ぎた時刻でアラームを詰めて回さない）
+   */
+  private nextHumanReminder(now: number): number | null {
+    return this.sql
+      .exec<{ at: number | null }>(
+        `SELECT MIN(remind_at) AS at FROM human_entries
+         WHERE reminded = 0 AND remind_at IS NOT NULL AND remind_at > ? AND reason IS NOT NULL`,
+        now,
+      )
+      .one().at;
   }
 
   private pendingCount(): number {
@@ -1923,6 +2022,9 @@ export class Director extends DurableObject<Env> {
     const retry = now + RETRY_MS;
     // いちばん近い見直しの時刻（期限は plan の「次に見直す時刻」として見直しに積んである。Issue #136）
     let next = failed ? retry : this.planner.nextDue();
+    // 人待ちの再通知の時刻（Issue #197。影のときも、送らないと決めた記録を残すために鳴らす）
+    const remind = this.nextHumanReminder(now);
+    if (!failed && remind !== null) next = next === null ? remind : Math.min(next, remind);
     if (
       this.pendingCount() > 0 ||
       (!isShadow(this.env.DIRECTOR_MODE) && this.unsentNoticeCount() > 0)

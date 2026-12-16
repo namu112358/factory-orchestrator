@@ -12,6 +12,7 @@ import {
   digestId,
   digestText,
   dmText,
+  entryIdOf,
   escapeSlack,
   formatAge,
   issueMeta,
@@ -20,6 +21,7 @@ import {
   MAX_DIGEST_ITEMS,
   noticeResult,
   parseSlackUsers,
+  remindId,
   SLACK_MAX_ATTEMPTS,
   slackError,
   slackUsersBroken,
@@ -137,6 +139,25 @@ describe("文面", () => {
     assert.ok(text.split("\n")[0].length < 120);
   });
 
+  it("人待ちの再通知（Issue #197）は、24 時間たったことと理由を書く。項目が無ければ 1 通めの文", () => {
+    const remind = dmText({
+      repository: REPO,
+      issue: 12,
+      title: "直す",
+      reason: "help",
+      pr: 34,
+      remind: true,
+    });
+    assert.deepEqual(remind.split("\n"), [
+      "#12 直す",
+      "人の番のまま 24 時間たちました（助けが要る）",
+      `Issue: https://github.com/${REPO}/issues/12`,
+      `PR: https://github.com/${REPO}/pull/34`,
+    ]);
+    const first = dmText({ repository: REPO, issue: 12, title: "直す", reason: "help", pr: 34 });
+    assert.equal(first.split("\n")[1], "人の番です（助けが要る）");
+  });
+
   it("人の番に入ってからの時間", () => {
     assert.equal(formatAge(5 * 60_000), "5 分");
     assert.equal(formatAge(3 * HOUR), "3 時間");
@@ -212,12 +233,37 @@ describe("キューの中身", () => {
     assert.ok(isSlackNotice({ kind: "dm", id: "x", issue: 1, reason: "help", pr: 3 }));
     assert.ok(!isSlackNotice({ kind: "dm", id: "x", issue: 1, reason: "nope", pr: null }));
     assert.ok(!isSlackNotice({ kind: "dm", id: "", issue: 1, reason: "help", pr: null }));
+    // 人待ちの再通知（Issue #197）。remind は true だけを受ける
+    assert.ok(
+      isSlackNotice({
+        kind: "dm",
+        id: "x:remind",
+        issue: 1,
+        reason: "help",
+        pr: null,
+        remind: true,
+      }),
+    );
+    assert.ok(
+      !isSlackNotice({ kind: "dm", id: "x", issue: 1, reason: "help", pr: null, remind: false }),
+    );
+    assert.ok(
+      !isSlackNotice({ kind: "dm", id: "x", issue: 1, reason: "help", pr: null, remind: "yes" }),
+    );
     const d = digest(
       [{ issue: 1, reason: "help", since: T }],
       [{ issue: 1, title: "t", people: ["alice"], open: true }],
     );
     assert.ok(isSlackNotice({ kind: "digest", id: digestId(T), at: T, ...d }));
     assert.ok(!isSlackNotice({ kind: "digest", id: digestId(T), at: T, count: 0, groups: [] }));
+  });
+});
+
+describe("人待ちの再通知の ID", () => {
+  it("入りの id に :remind を付け、外すと入りの id に戻る", () => {
+    assert.equal(remindId("abc"), "abc:remind");
+    assert.equal(entryIdOf("abc:remind"), "abc");
+    assert.equal(entryIdOf("abc"), "abc");
   });
 });
 
