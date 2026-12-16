@@ -166,13 +166,16 @@ describe("GET /state", () => {
       headers: key === null ? {} : { authorization: `Bearer ${key}` },
     });
 
-  it("読むだけの鍵が合えば、plan（Issue ごとの見直しの答え）と firePorts（口ごとの起動の回数）を返す", async () => {
+  it("読むだけの鍵が合えば、plan（Issue ごとの見直しの答え）・firePorts（口ごとの起動の回数）・d1（D1 に書けているか）を返す", async () => {
     const response = await getState(env.STATE_READ_KEY);
     expect(response.status).toBe(200);
     const body = await response.json<Record<string, unknown>>();
-    expect(Object.keys(body)).toEqual(["plan", "firePorts"]);
+    expect(Object.keys(body)).toEqual(["plan", "firePorts", "d1"]);
     expect(Array.isArray(body.plan)).toBe(true);
     expect(Array.isArray(body.firePorts)).toBe(true);
+    expect(Object.keys(body.d1 as object).sort()).toEqual(
+      ["failing", "lastError", "lastFailedAt", "lastOkAt", "pending", "undispatched"].sort(),
+    );
   });
 
   it("Issue ごとに、状態の名前・待ち・仕事・動いている回・番・見直した時刻と labelGaveUp を返す", async () => {

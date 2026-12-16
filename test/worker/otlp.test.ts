@@ -3,6 +3,8 @@ import { env, exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MAX_RECORDS } from "../../src/core/otlp.ts";
+import type { Delivery } from "../../src/director.ts";
+import { forwardPending } from "../../src/forward.ts";
 import { handleOtlpLogs, handleOtlpMetrics, MAX_OTLP_BODY, type OtlpEnv } from "../../src/otlp.ts";
 import { Factory } from "./support/factory.ts";
 import { start } from "./support/plan-flow.ts";
@@ -11,6 +13,21 @@ const URL_BASE = "https://worker.example";
 /** テストだけの鍵（本物ではない） */
 const OTLP_KEY = "test-otlp-key";
 const otlpEnv: OtlpEnv = { ...env, OTLP_KEY };
+/** 受け口が指揮へ渡した出来事を控える env（指揮には届けない。Issue #249） */
+const handed: Delivery[] = [];
+const capturingEnv: OtlpEnv = {
+  ...otlpEnv,
+  DIRECTOR: {
+    getByName: () => ({
+      sessionRun: async () => null,
+      receive: async (d: Delivery) => {
+        handed.push(d);
+        return { duplicate: false, accepted: true };
+      },
+    }),
+  } as unknown as Env["DIRECTOR"],
+};
+const handedLike = (prefix: string) => handed.filter((d) => d.deliveryId.startsWith(prefix));
 const SECRET = "プロンプトに書いた秘密の文-ZQX81";
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 
@@ -292,6 +309,8 @@ describe("POST /otlp/v1/logs の残し方", () => {
         ],
         [...factory, ...person],
       ),
+      {},
+      capturingEnv,
     );
     expect(response.status).toBe(200);
     const rows = await eventsOf(session);
@@ -312,10 +331,7 @@ describe("POST /otlp/v1/logs の残し方", () => {
     for (const word of ["PERSON", "x@example.com", "user.", "organization.", SECRET]) {
       expect(text, `${word} が残らない`).not.toContain(word);
     }
-    const inbox = await env.DB.prepare(
-      "SELECT COUNT(*) AS n FROM director_inbox WHERE delivery_id LIKE 'otlp:1320:1:%'",
-    ).first<{ n: number }>();
-    expect(inbox?.n, "接頭辞の無い tool_result でも指揮へ渡す").toBe(1);
+    expect(handedLike("otlp:1320:1:"), "接頭辞の無い tool_result でも指揮へ渡す").toHaveLength(1);
   });
 
   it("文字列の anthropic.custom_base_url は、行のどこにも残らない", async () => {
@@ -440,7 +456,7 @@ describe("POST /otlp/v1/logs の残し方", () => {
           .one().alive_at,
     );
 
-  it("tool_result が指揮の期限を延ばす（回の生存の時刻を書く）。同じ分の 2 回めは受け箱に入れない", async () => {
+  it("tool_result が指揮の期限を延ばす（回の生存の時刻を書く）。同じ分の 2 回めは同じ配送の ID で渡す（指揮が重複として捨てる）", async () => {
     const issue = 1301;
     const { f, now, env: e } = await workingIssue(issue);
     expect(await aliveAt(f, issue), "まだ今の時刻ではない").not.toBe(now);
@@ -460,14 +476,14 @@ describe("POST /otlp/v1/logs の残し方", () => {
       {},
       e,
     );
-    const inbox = await env.DB.prepare(
-      "SELECT delivery_id, forwarded_at FROM director_inbox WHERE delivery_id LIKE ?",
-    )
-      .bind(`otlp:${issue}:1:%`)
-      .all<{ delivery_id: string; forwarded_at: number | null }>();
-    expect(inbox.results, "同じ分は 1 行").toHaveLength(1);
-    expect(inbox.results[0].delivery_id).toBe(`otlp:${issue}:1:${Math.floor(now / 60_000)}`);
-    expect(inbox.results[0].forwarded_at, "渡せた印").not.toBeNull();
+    const ids = new Set(
+      f.received
+        .filter((d) => d.deliveryId.startsWith(`otlp:${issue}:1:`))
+        .map((d) => d.deliveryId),
+    );
+    expect([...ids], "同じ分は同じ配送の ID").toEqual([
+      `otlp:${issue}:1:${Math.floor(now / 60_000)}`,
+    ]);
     expect(await eventsOf(session)).toHaveLength(2);
   });
 
@@ -490,7 +506,11 @@ describe("POST /otlp/v1/logs の残し方", () => {
   it("Issue と回の無い tool_result・生存にしないイベントは、指揮へ渡さない", async () => {
     const issue = 1302;
     const session = newSession();
-    await postLogs(logs([record("tool_result", session, 1, [])], [int("factory.issue", issue)]));
+    await postLogs(
+      logs([record("tool_result", session, 1, [])], [int("factory.issue", issue)]),
+      {},
+      capturingEnv,
+    );
     await postLogs(
       logs(
         [
@@ -500,16 +520,13 @@ describe("POST /otlp/v1/logs の残し方", () => {
         ],
         [int("factory.issue", issue), int("factory.round", 1)],
       ),
+      {},
+      capturingEnv,
     );
-    const n = await env.DB.prepare(
-      "SELECT COUNT(*) AS n FROM director_inbox WHERE delivery_id LIKE ?",
-    )
-      .bind(`otlp:${issue}:%`)
-      .first<{ n: number }>();
-    expect(n?.n).toBe(0);
+    expect(handedLike(`otlp:${issue}:`)).toHaveLength(0);
   });
 
-  it("指揮へ渡せなければ 503。記録と受け箱の行は残り、送り直しで渡し直す", async () => {
+  it("指揮へ渡せなければ受け箱に入れて 503。記録は残り、送り直しと毎時の渡し直しで渡す", async () => {
     const issue = 1303;
     freezeNow();
     const brokenEnv: OtlpEnv = {
@@ -534,14 +551,16 @@ describe("POST /otlp/v1/logs の残し方", () => {
       .first<{ delivery_id: string; forwarded_at: number | null }>();
     expect(pending?.forwarded_at, "まだ渡せていない").toBeNull();
 
-    expect((await postLogs(payload)).status).toBe(200);
+    expect((await postLogs(payload)).status, "送り直しで指揮へ渡せた").toBe(200);
     expect(await eventsOf(session), "記録は増えない").toHaveLength(1);
+    // 受け箱の行は、毎時の渡し直しが渡し（指揮は重複として捨てる）、渡せた印を付ける
+    await forwardPending(otlpEnv);
     const after = await env.DB.prepare(
       "SELECT forwarded_at FROM director_inbox WHERE delivery_id = ?",
     )
       .bind(pending!.delivery_id)
       .first<{ forwarded_at: number | null }>();
-    expect(after?.forwarded_at, "送り直しで渡せた").not.toBeNull();
+    expect(after?.forwarded_at, "毎時の渡し直しで印を付けた").not.toBeNull();
   });
 });
 

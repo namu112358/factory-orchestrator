@@ -13,7 +13,7 @@ import {
 } from "./core/otlp.ts";
 import type { IssueTurnEvent } from "./core/github.ts";
 import { DIRECTOR_NAME } from "./director.ts";
-import { forwardDelivery, inboxStatement } from "./forward.ts";
+import { handOver } from "./forward.ts";
 import { checkKey } from "./ingest.ts";
 import { rejectJson } from "./rejection.ts";
 import { repositoryOf } from "./repository.ts";
@@ -71,6 +71,32 @@ async function runInBatches(env: Env, statements: D1PreparedStatement[]): Promis
   for (let i = 0; i < statements.length; i += BATCH_SIZE) {
     await env.DB.batch(statements.slice(i, i + BATCH_SIZE));
   }
+}
+
+/**
+ * 記録を D1 に書く。書けなければ落とす（Issue #249。OTLP の記録は分析のためだけなので、後で書き直さない）。
+ * 落としたら、落とした（書けなかったかもしれない）記録の数をログに出して返す。書けたら 0。
+ */
+async function writeOrDrop(
+  what: string,
+  count: number,
+  write: (column: RunColumn) => Promise<void>,
+): Promise<number> {
+  try {
+    await withRunColumn(write);
+    return 0;
+  } catch (error) {
+    console.error(`D1 に書けないので、OTLP の${what}を落としました`, { dropped: count }, error);
+    return count;
+  }
+}
+
+/** 落とした記録があれば、OTLP の答えの partialSuccess に入れる（送り手は送り直さない） */
+function partial(field: string, dropped: number): Record<string, unknown> {
+  if (dropped === 0) return {};
+  return {
+    partialSuccess: { [field]: dropped, errorMessage: "D1 に書けないので、記録を落としました" },
+  };
 }
 
 /**
@@ -195,10 +221,12 @@ async function metricStatement(
 /**
  * POST /otlp/v1/logs: Claude Code のイベントを D1 の otel_events に 1 行ずつ残す（同じ記録の 2 回めは捨てる）。
  * resource の factory.round は、回の列 run に入れる。記録の届いたセッションの行（sessions）を書き直す。
- * 生存にする記録（claude_code.tool_result・claude_code.api_request）で Issue と回の分かるものは、受け箱を通して指揮へ heartbeat として渡す（1 分に 1 回まで）。
+ * 生存にする記録（claude_code.tool_result・claude_code.api_request）で Issue と回の分かるものは、指揮へ heartbeat として渡す（1 分に 1 回まで）。
  * Issue と回の属性が無い記録（Routine では起動ごとに付けられない）は、セッションの ID（session.id、次に ccr.session.id）で
  * 指揮に「今その回を取っているセッションか」を聞き、取っていれば、その回の heartbeat にする（sessionHeartbeats）。
- * 指揮へ渡せなければ 503（OTLP の送り手が送り直す。記録は重複として捨て、受け箱の行は渡し直す。毎時の Cron も渡し直す）。
+ * heartbeat は指揮へ直に渡す（Issue #249。重複は、指揮が 1 分ごとの配送の ID で捨てる）。指揮に届かなければ受け箱に入れ
+ * （毎時の Cron が渡し直す）、503 を返す（OTLP の送り手が送り直す。記録は重複として捨てる）。
+ * D1 に書けなければ記録を落とし（数をログと partialSuccess に出す）、heartbeat だけを渡す。
  */
 export async function handleOtlpLogs(request: Request, env: OtlpEnv): Promise<Response> {
   const read = await readOtlp(request, env);
@@ -215,13 +243,10 @@ export async function handleOtlpLogs(request: Request, env: OtlpEnv): Promise<Re
   const sessionIds = [
     ...new Set(events.flatMap((e) => (e.sessionId === null ? [] : [e.sessionId]))),
   ];
-  await withRunColumn(async (column) => {
+  const dropped = await writeOrDrop("記録", events.length, async (column) => {
     const statements = await Promise.all(
       events.map((e) => eventStatement(env, e, receivedAt, column)),
     );
-    for (const h of heartbeats) {
-      statements.push(inboxStatement(env, h.deliveryId, h.turn, receivedAt));
-    }
     // セッションの行は、記録を入れた後に otel_events から書き直す（マイグレーション 0019 の前の D1 には表が無い）
     if (column === "run") statements.push(...sessionIds.map((id) => sessionStatement(env, id)));
     await runInBatches(env, statements);
@@ -229,17 +254,12 @@ export async function handleOtlpLogs(request: Request, env: OtlpEnv): Promise<Re
 
   let forwarded = true;
   for (const h of heartbeats) {
-    try {
-      // 同じ分の heartbeat がもう受け箱にあっても、まだ渡せていなければ渡す
-      await forwardDelivery(env, h.deliveryId);
-    } catch (error) {
-      console.error("指揮へ渡せませんでした", h.deliveryId, error);
-      forwarded = false;
-    }
+    const handed = await handOver(env, h.deliveryId, h.turn, receivedAt);
+    if (handed !== "delivered" && handed !== "duplicate") forwarded = false;
   }
   if (!forwarded) return json({ error: "指揮へ渡せませんでした" }, 503);
-  // ExportLogsServiceResponse（全部受けたので partialSuccess は無し）
-  return json({});
+  // ExportLogsServiceResponse（全部受けたら partialSuccess は無し）
+  return json(partial("rejectedLogRecords", dropped));
 }
 
 /**
@@ -276,7 +296,7 @@ async function sessionHeartbeats(
   return out;
 }
 
-/** POST /otlp/v1/metrics: メトリクスの点を D1 の otel_metrics に残す（同じ点の 2 回めは捨てる） */
+/** POST /otlp/v1/metrics: メトリクスの点を D1 の otel_metrics に残す（同じ点の 2 回めは捨てる。D1 に書けなければ落とす） */
 export async function handleOtlpMetrics(request: Request, env: OtlpEnv): Promise<Response> {
   const read = await readOtlp(request, env);
   if ("response" in read) return read.response;
@@ -284,13 +304,13 @@ export async function handleOtlpMetrics(request: Request, env: OtlpEnv): Promise
   const points = parseMetrics(read.input, receivedAt);
   if (points === null) return rejectJson("OTLP の metrics の形が合いません", 400, "bad-shape");
   if (points === TOO_MANY) return rejectJson("点が多すぎます", 413, "too-many");
-  await withRunColumn(async (column) =>
+  const dropped = await writeOrDrop("メトリクスの点", points.length, async (column) =>
     runInBatches(
       env,
       await Promise.all(points.map((p) => metricStatement(env, p, receivedAt, column))),
     ),
   );
-  return json({});
+  return json(partial("rejectedDataPoints", dropped));
 }
 
 async function spanStatement(
@@ -342,6 +362,7 @@ async function spanStatement(
 /**
  * POST /otlp/v1/traces: スパンを D1 の otel_spans に 1 行ずつ残す（同じスパンの 2 回めは捨てる）。
  * 鍵・本文の種類・大きさの確かめ方は logs と同じ。スパンから指揮へは何も渡さない（生存は logs から渡す）。
+ * D1 に書けなければ落とす（数をログと partialSuccess に出す）。
  */
 export async function handleOtlpTraces(request: Request, env: OtlpEnv): Promise<Response> {
   const read = await readOtlp(request, env);
@@ -350,12 +371,12 @@ export async function handleOtlpTraces(request: Request, env: OtlpEnv): Promise<
   const spans = parseTraces(read.input, receivedAt);
   if (spans === null) return rejectJson("OTLP の traces の形が合いません", 400, "bad-shape");
   if (spans === TOO_MANY) return rejectJson("スパンが多すぎます", 413, "too-many");
-  await withRunColumn(async (column) =>
+  const dropped = await writeOrDrop("スパン", spans.length, async (column) =>
     runInBatches(
       env,
       await Promise.all(spans.map((s) => spanStatement(env, s, receivedAt, column))),
     ),
   );
-  // ExportTraceServiceResponse（全部受けたので partialSuccess は無し）
-  return json({});
+  // ExportTraceServiceResponse（全部受けたら partialSuccess は無し）
+  return json(partial("rejectedSpans", dropped));
 }
