@@ -4,7 +4,7 @@
  * GitHub も Cloudflare も読まない。時刻は本文の時刻（UNIX 時刻のミリ秒）。
  */
 import { isOwnPull } from "./github.ts";
-import { DEFAULT_NAMING, matchBranch, type Naming } from "./naming.ts";
+import { DEFAULT_NAMING, isQueueCheck, matchBranch, type Naming } from "./naming.ts";
 import { PULLFROG_REVIEWER } from "./rules.ts";
 
 /**
@@ -36,7 +36,11 @@ export type PullFact = {
   updatedAt: number | null;
 };
 
-/** 終わったチェック 1 つ（check_run の completed だけ）。id は GitHub のチェックの ID */
+/**
+ * 終わったチェック 1 つ（check_run の completed だけ）。id は GitHub のチェックの ID。
+ * title は、マージの列のチェック（naming.ts の queueCheck）の題（`output.title`）だけ。見直すかを決めるのに使う（Issue #270。
+ * ほかのチェックの題は残さない）
+ */
 export type CheckFact = {
   kind: "check";
   id: number;
@@ -48,6 +52,7 @@ export type CheckFact = {
   conclusion: string | null;
   startedAt: number | null;
   completedAt: number | null;
+  title?: string;
 };
 
 /** レビューの書き手の種類。pullfrog: Pullfrog・human: 人（GitHub の User）・other: ほかの bot など */
@@ -182,6 +187,7 @@ function checkFact(p: Json, naming: Naming): CheckFact | null {
   if (run === null || checkId === null || name === null) return null;
   const prs = run["pull_requests"];
   const first = Array.isArray(prs) ? prs[0] : null;
+  const title = isQueueCheck(name, naming) ? str(at(run, "output", "title")) : null;
   return {
     kind: "check",
     id: checkId,
@@ -193,6 +199,7 @@ function checkFact(p: Json, naming: Naming): CheckFact | null {
     conclusion: str(run["conclusion"]),
     startedAt: time(run["started_at"]),
     completedAt: time(run["completed_at"]),
+    ...(title === null ? {} : { title }),
   };
 }
 
