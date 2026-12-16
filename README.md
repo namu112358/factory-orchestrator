@@ -367,7 +367,7 @@ npx wrangler d1 execute routines-metrics --remote --file=queries/phase-durations
 ```
 
 - 手元の D1 に流すときは、`--remote` を `--local` に替えます（既定は手元です）。
-- 問い合わせは `phase-durations`（フェーズ別の時間）・`phase-durations-by-task`（種類・リスク・難しさ別）・`double-launch`・`empty-launch-ratio`・`ready-to-launch`・`stop-reasons`・`inbox-backlog`・`rejections`（断ったリクエストの、口・状態・理由ごとの回数）・`ignored-events`（だれの操作かで捨てた出来事の、理由ごとの数。#70）・`approval-waits`（Approve 待ちの入りごとの待ち時間。#122）・`rebuild-*`（PR・PR の版・チェック・レビューの表を `github_events` から作り直す。#79。回とセッションの表を記録から作り直す。#96）です。結果の使い方は `docs/results/cloudflare-factory-poc.md` にあります。
+- 問い合わせは `phase-durations`（フェーズ別の時間）・`phase-durations-by-task`（種類・リスク・難しさ別）・`double-launch`・`empty-launch-ratio`・`ready-to-launch`・`stop-reasons`・`inbox-backlog`・`rejections`（断ったリクエストの、口・状態・理由ごとの回数）・`ignored-events`（だれの操作かで捨てた出来事の、理由ごとの数。#70）・`approval-waits`（Approve 待ちの入りごとの待ち時間。#122）・`plan-durations-by-issue`・`plan-durations-by-phase`（plan の記録からの、Issue ごと・状態ごとの工程の時間。#173。`docs/plan-durations.md`）・`rebuild-*`（PR・PR の版・チェック・レビューの表を `github_events` から作り直す。#79。回とセッションの表を記録から作り直す。#96）です。結果の使い方は `docs/results/cloudflare-factory-poc.md` にあります。
 - テストは `test/worker/queries.test.ts` で、同じ SQL のファイルを読んで、見本の行に流します。
 
 ### デプロイの前に人がすること
