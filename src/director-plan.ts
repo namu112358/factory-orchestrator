@@ -974,7 +974,9 @@ export class PlanEngine {
     const ledger = this.load(issue);
     const last = lastRun(ledger);
     const r = ledger.runs.find((x) => x.run === last);
-    return r ? { run: r.run, claimedAt: r.claimedAt, open: r.end === null } : null;
+    return r
+      ? { run: r.run, claimedAt: r.claimedAt, open: r.end === null, pushes: r.job !== "rereview" }
+      : null;
   }
 
   /** 終わりを受けた回の仕事（`/done` が終わり方を確かめる。回が無ければ null） */

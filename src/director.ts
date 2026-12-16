@@ -1155,17 +1155,27 @@ export class Director extends DurableObject<Env> {
   }
 
   /**
-   * その Issue で、前に使った回の番号のいちばん大きいもの（起動の依頼・取った記録。無ければ 0）。台帳を作るとき、起動する回を
-   * これより上にする（前の決まりの回や、捨てた台帳の回と、取った記録 claims の (issue, run) で重ならない）
+   * その Issue で、前に使った回の番号のいちばん大きいもの（無ければ 0）。台帳を作るとき、起動する回をこれより上にする
+   * （前の決まりの回や、捨てた台帳の回と、取った記録 claims の (issue, run) と D1 の runs の (repository, issue, run) で重ならない）。
+   * 数えるのは、起動の依頼（fires）・取った記録（claims）と、前の決まりの台帳の表 issues の回（影の間の起動の依頼や、キューで失われた
+   * 依頼の回は fires に無く、issues にだけある）。issues は前の決まりが作った表なので、無い指揮（新しく作った指揮）では数えない。
+   * D1 の runs は読まない（台帳を作るのは指揮のトランザクションの中で、D1 は待たないと読めない。D1 の runs の回は、前の決まりの
+   * issues の回か fires・claims の回を超えない）
    */
   private runFloor(issue: number): number {
+    const legacy =
+      this.sql
+        .exec<{ n: number }>(
+          "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'issues'",
+        )
+        .one().n > 0;
     return (
       this.sql
         .exec<{ n: number | null }>(
           `SELECT MAX(run) AS n FROM (SELECT run FROM fires WHERE issue = ?
-           UNION ALL SELECT run FROM claims WHERE issue = ?)`,
-          issue,
-          issue,
+           UNION ALL SELECT run FROM claims WHERE issue = ?
+           ${legacy ? "UNION ALL SELECT run FROM issues WHERE issue = ?" : ""})`,
+          ...(legacy ? [issue, issue, issue] : [issue, issue]),
         )
         .one().n ?? 0
     );

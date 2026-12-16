@@ -278,13 +278,15 @@ export type RunDone = { run: number; outcome: string; at: number };
 const PUSHING_OUTCOMES = new Set(["pr-created", "fixed"]);
 
 /**
- * Issue のいちばん新しい回（指揮の台帳の回の行）。claimedAt: 取った時刻（取られていなければ null）・open: まだ終わっていないか
+ * Issue のいちばん新しい回（指揮の台帳の回の行）。claimedAt: 取った時刻（取られていなければ null）・open: まだ終わっていないか・
+ * pushes: commit を積む仕事か（実装・直し・リファインメント。レビューの起こし直し rereview は commit を積まない）
  */
-export type CurrentRun = { run: number; claimedAt: number | null; open: boolean };
+export type CurrentRun = { run: number; claimedAt: number | null; open: boolean; pushes: boolean };
 
 /**
  * 版を積んだ回。その commit を最初に見た（seenAt）ときに、
- * 1. Issue のいちばん新しい回がまだ終わらず取られていれば、その回（seenAt より後に取られたなら null）。
+ * 1. Issue のいちばん新しい回が commit を積む仕事で、まだ終わらず取られていれば、その回（seenAt より後に取られたなら null。
+ *    レビューの起こし直しの回の間に積まれた commit は、人が積んだものとして、どの回にもしない）。
  * 2. そうでなくても、いちばん新しい回が `pr-created`・`fixed` で終わり、その `/done` から REVISION_GRACE_MS の内なら、その回
  *    （Routine が送った commit の Webhook が `/done` の後に届いた。次の回が始まっていれば数えない）。
  * それ以外は null（Issue を引けない・指揮の知らない Issue・取られる前・人が後から積んだ commit）
@@ -297,6 +299,7 @@ export function revisionRun(
   if (current === null) return null;
   // 受け箱の渡し直しで遅れて届き、その出来事を受けた後に今の回が取られたなら、今の回の版ではない
   if (current.open && current.claimedAt !== null) {
+    if (!current.pushes) return null;
     return current.claimedAt <= seenAt ? current.run : null;
   }
   if (

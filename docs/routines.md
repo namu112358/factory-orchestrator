@@ -52,7 +52,7 @@ Issue ごとに、だれの Routine に頼むかを決めます。上から順�
 - 登録のある人の Issue は、その人の口の並びを順に試します。
 - 登録の無い人（持ち主が分からないときも）の Issue は、既定の口の並びで起動します。既定の口の 1 つめは今の `ROUTINE_FIRE_URL`・`ROUTINE_FIRE_TOKEN`、2 つめからは `ROUTINE_FIRE_PORTS_DEFAULT`（形は人の値と同じ）です。上限は合わせて数えます。
 - 人の口がどれも使えなくても、既定の口には移りません（ほかの人のアカウントで起動しない）。
-- 既定の口も無ければ（`ROUTINE_FIRE_URL` を空にしたとき）、起動せずに人の番にして `needs:help` を写します。D1 の `routine_fire_attempts` に `result` が `fatal`・`detail` が `no-routine`（この人の Routine が登録されていない）の行を、`turn_transitions` に理由 `fire-failed` の移りを残します。Slack の知らせの理由は「起動できなかった」です。
+- 既定の口も無ければ（`ROUTINE_FIRE_URL` を空にしたとき）、起動せずに回を起動の失敗で終え、`needs:help` を書きます。D1 の `routine_fire_attempts` に `result` が `fatal`・`detail` が `no-routine`（この人の Routine が登録されていない）の行を、回の行（`runs`）に終わり方 `fire-failed` を残し、見直しで人待ち（起動の失敗）にします。Slack の知らせの理由は「起動できなかった」です。
 - #125 の `ROUTINE_FIRE_PORTS`（全員を 1 つに入れる形）は読みません。置かれていれば、Worker の記録に 1 回だけそう出します。
 
 ### 次の口に移るとき

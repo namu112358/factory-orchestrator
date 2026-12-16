@@ -331,6 +331,7 @@ describe("revisionRun（PR の版を積んだ回。台帳のいちばん新し�
     run: 2,
     claimedAt: T - 1000,
     open: true,
+    pushes: true,
     ...o,
   });
 
@@ -361,5 +362,12 @@ describe("revisionRun（PR の版を積んだ回。台帳のいちばん新し�
     assert.equal(revisionRun(run({ run: 3, claimedAt: T - 1 }), null, T), 3);
     assert.equal(revisionRun(run({ run: 3, claimedAt: T }), null, T), 3);
     assert.equal(revisionRun(run({ run: 3, claimedAt: T + 1 }), null, T), null);
+  });
+
+  it("レビューの起こし直しの回の間に積まれた commit は、その回の版にしない（起こし直しは commit を積まない）", () => {
+    assert.equal(revisionRun(run({ run: 3, pushes: false }), null, T), null);
+    // 起こし直しの回が終わった後も、前の pr-created・fixed の猶予には数えない（回が違う）
+    const fixed = { run: 2, outcome: "fixed", at: T };
+    assert.equal(revisionRun(run({ run: 3, pushes: false, open: false }), fixed, T + 1000), null);
   });
 });
