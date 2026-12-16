@@ -7,7 +7,8 @@
  * - 偽の /fire の呼び出し記録で、同じ (Issue, 回) の組への起動が 2 度無い（出し直し・直しの回は別の回なので数えない）
  * - 1 つの Issue に、動いている（終わっていない）回が 2 つ無い
  *
- * 待ちの順は、今のコードの振る舞いをそのまま確かめる（待ちに入った時刻の順。待ちのまま仕事が替わった Issue は、元の順を保つ）。
+ * 待ちの順は、今のコードの振る舞いをそのまま確かめる（直しの待ちが先、ほかは待ちに入った時刻の順。Issue #253。
+ * 待ちのまま仕事が替わった Issue は、元の順を保つ）。
  * 値はすべて作り物。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -223,10 +224,10 @@ describe("9 件を同時に流した本物の流れ（Issue #194）", () => {
     checks(f, SHA(I(4)), "failure", "success");
     await poke(f, I(4));
     await step("段 7（CI の失敗）");
-    // 直しの待ちも関門の前に並ぶ（列の後ろ）。I(4) が空けた枠には、待ちの先頭の I(8) が入る
-    await waiting(4, "fix-wait", "fix");
-    await startedRun(8, 1, "implement");
-    expect(await busy()).toEqual([I(5), I(6), I(8)]);
+    // 直しの待ちも関門の前に並ぶが、先に待っていた実装より先に通る（Issue #253）。I(4) が空けた枠には、I(4) の直しが入る
+    await startedRun(4, 2, "fix");
+    await waiting(8, "implement-wait", "implement");
+    expect(await busy()).toEqual([I(4), I(5), I(6)]);
 
     // ---- 段 8: リファインメントに回す（枠待ちの I(9) を、人が refine だけにする）→ リファインメントの待ち ----
     // 待ちのまま仕事が替わったので、待ちに入った時刻（始まり）を保ち、列の先頭に残る
@@ -235,11 +236,14 @@ describe("9 件を同時に流した本物の流れ（Issue #194）", () => {
     await step("段 8（refine）");
     await waiting(9, "refine-wait", "refine");
 
-    // ---- 順に流す: 枠が空くたびに、待ちの順（I(9) の refine → I(1) → I(2) → I(7) → I(4) の直し）に起動する ----
+    // ---- 順に流す: 枠が空くたびに、待ちの順（I(8) → I(9) の refine → I(1) → I(2) → I(7)）に起動する ----
     await merged(3);
     await implemented(5);
-    await startedRun(9, 1, "refine");
+    await startedRun(8, 1, "implement");
     await merged(5);
+    await implemented(6);
+    await startedRun(9, 1, "refine");
+    await merged(6);
 
     // 段 8 の続き: リファインメントの問い（blocked → needs:answer）。人待ちは枠を使わないので、段 2 の I(1) が新しい回で入る
     await done(9, "blocked");
@@ -253,38 +257,9 @@ describe("9 件を同時に流した本物の流れ（Issue #194）", () => {
     await poke(f, I(9));
     await step("段 8（答えた）");
     await waiting(9, "refine-wait", "refine");
-    expect(await busy()).toEqual([I(1), I(6), I(8)]);
+    expect(await busy()).toEqual([I(1), I(4), I(8)]);
 
-    // 段 4 の I(2) が新しい回で入る
-    await implemented(6);
-    await startedRun(2, 2, "implement");
-    expect(firesOf(2)).toEqual([`${I(2)}:1`, `${I(2)}:2`]);
-    await merged(6);
-
-    // 段 6 の I(7) が入る
-    await implemented(8);
-    await startedRun(7, 1, "implement");
-    await merged(8);
-
-    // 段 7 の続き: I(4) の直しの回が入る
-    await implemented(1);
-    await startedRun(4, 2, "fix");
-    await merged(1);
-
-    // 段 8 の続き: I(9) のリファインメントの 2 回め
-    await implemented(2);
-    await startedRun(9, 2, "refine");
-    await merged(2);
-    await done(9, "refined");
-    await step("段 8（refined）");
-    // 係が implement:auto を書き足す。status:ready は人が付けるまで待つ（足りないものの人待ち。枠は使わない）
-    expect(await plan(9)).toMatchObject({ phase: "human-wait", wait: "missing" });
-    expect(f.github.labelsOf(I(9))).toEqual(["implement:auto"]);
-
-    await implemented(7);
-    await merged(7);
-
-    // 段 7 の続き: 直しの回が新しい頭の commit を置いて fixed → 通る
+    // 段 7 の続き: 直しの回が新しい頭の commit を置いて fixed → 通る。空いた枠に段 4 の I(2) が新しい回で入る
     const pull4 = pullOf(f, I(4));
     if (!pull4) throw new Error("I(4) の PR がありません");
     pull4.sha = SHA(I(4) + 1000);
@@ -292,8 +267,30 @@ describe("9 件を同時に流した本物の流れ（Issue #194）", () => {
     await step("段 7（fixed）");
     expect(await plan(4)).toMatchObject({ phase: "review-wait" });
     await passed(4);
+    await startedRun(2, 2, "implement");
+    expect(firesOf(2)).toEqual([`${I(2)}:1`, `${I(2)}:2`]);
     await merged(4);
     expect(firesOf(4)).toEqual([`${I(4)}:1`, `${I(4)}:2`]);
+
+    // 段 6 の I(7) が入る
+    await implemented(8);
+    await startedRun(7, 1, "implement");
+    await merged(8);
+
+    // 段 8 の続き: I(9) のリファインメントの 2 回め
+    await implemented(1);
+    await startedRun(9, 2, "refine");
+    await merged(1);
+    await done(9, "refined");
+    await step("段 8（refined）");
+    // 係が implement:auto を書き足す。status:ready は人が付けるまで待つ（足りないものの人待ち。枠は使わない）
+    expect(await plan(9)).toMatchObject({ phase: "human-wait", wait: "missing" });
+    expect(f.github.labelsOf(I(9))).toEqual(["implement:auto"]);
+
+    await implemented(2);
+    await merged(2);
+    await implemented(7);
+    await merged(7);
 
     // 段 8 の続き: 人が status:ready を付ける → 実装
     f.github.addLabel(I(9), "status:ready");
