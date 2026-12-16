@@ -9,7 +9,7 @@
 --   entries    人待ちに入った回数（まだ終わっていない区間も含む）
 --   issues     その理由の人待ちに入った Issue の数
 --   median_ms  終わった区間の時間の中央値（ミリ秒）。件数が偶数のときは、真ん中の 2 つの平均
---   max_ms     いちばん長かった区間の時間（ミリ秒）。max_issue がその Issue の番号
+--   max_ms     いちばん長かった区間の時間（ミリ秒）。max_repository・max_issue がその Issue のリポジトリと番号
 --   open_count まだ終わっていない区間の数（下の「前提」の 4）
 --   行は、記録が 0 件でも 11 の理由の分が出る（entries が 0 で、中央値などは NULL）。並びは reason の昇順。
 --
@@ -63,6 +63,7 @@ spans AS (
 ranked AS (
   SELECT
     reason,
+    repository,
     issue,
     ended_at - at AS ms,
     ROW_NUMBER() OVER (PARTITION BY reason ORDER BY ended_at - at, repository, issue, at) AS rn,
@@ -75,6 +76,7 @@ stats AS (
     reason,
     AVG(CASE WHEN rn IN ((n + 1) / 2, (n + 2) / 2) THEN ms END) AS median_ms,
     MAX(ms) AS max_ms,
+    MAX(CASE WHEN rn = n THEN repository END) AS max_repository,
     MAX(CASE WHEN rn = n THEN issue END) AS max_issue
   FROM ranked
   GROUP BY reason
@@ -108,6 +110,7 @@ SELECT
   COALESCE(c.issues, 0) AS issues,
   s.median_ms AS median_ms,
   s.max_ms AS max_ms,
+  s.max_repository AS max_repository,
   s.max_issue AS max_issue,
   COALESCE(c.open_count, 0) AS open_count
 FROM reasons r

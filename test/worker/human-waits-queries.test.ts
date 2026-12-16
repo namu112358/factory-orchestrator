@@ -10,6 +10,8 @@ const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
 /** 2026-01-01T00:00:00Z（UTC の日の始まり） */
 const DAY0 = Date.UTC(2026, 0, 1);
+/** 見本の行のリポジトリ（max_repository に出る） */
+const REPO = "owner/repo";
 
 const REASONS = [
   "answer",
@@ -42,10 +44,11 @@ const row = (
   o: { engine?: string | null; outcome?: string } = {},
 ) =>
   env.DB.prepare(
-    `INSERT INTO plan_shadow (id, issue, at, cause, outcome, api_calls, phase, wait, engine)
-     VALUES (?, ?, ?, 'reconcile', ?, 1, ?, ?, ?)`,
+    `INSERT INTO plan_shadow (id, repository, issue, at, cause, outcome, api_calls, phase, wait, engine)
+     VALUES (?, ?, ?, ?, 'reconcile', ?, 1, ?, ?, ?)`,
   ).bind(
     `hw-${++seq}`,
+    REPO,
     issue,
     DAY0 + atMin * MIN,
     o.outcome ?? "ok",
@@ -60,6 +63,7 @@ type ReasonRow = {
   issues: number;
   median_ms: number | null;
   max_ms: number | null;
+  max_repository: string | null;
   max_issue: number | null;
   open_count: number;
 };
@@ -85,6 +89,7 @@ const empty = (reason: string): ReasonRow => ({
   issues: 0,
   median_ms: null,
   max_ms: null,
+  max_repository: null,
   max_issue: null,
   open_count: 0,
 });
@@ -111,6 +116,7 @@ describe("queries/human-waits.sql（人待ちの理由ごとの回数と時間�
       issues: 1,
       median_ms: 30 * MIN,
       max_ms: 30 * MIN,
+      max_repository: REPO,
       max_issue: 1,
       open_count: 0,
     });
@@ -135,6 +141,7 @@ describe("queries/human-waits.sql（人待ちの理由ごとの回数と時間�
       issues: 1,
       median_ms: 12.5 * MIN,
       max_ms: 15 * MIN,
+      max_repository: REPO,
       max_issue: 2,
       open_count: 0,
     });
@@ -143,6 +150,7 @@ describe("queries/human-waits.sql（人待ちの理由ごとの回数と時間�
       issues: 1,
       median_ms: 20 * MIN,
       max_ms: 30 * MIN,
+      max_repository: REPO,
       max_issue: 2,
       open_count: 0,
     });
@@ -163,6 +171,7 @@ describe("queries/human-waits.sql（人待ちの理由ごとの回数と時間�
       issues: 2,
       median_ms: 10 * MIN,
       max_ms: 10 * MIN,
+      max_repository: REPO,
       max_issue: 3,
       open_count: 1,
     });
@@ -172,6 +181,7 @@ describe("queries/human-waits.sql（人待ちの理由ごとの回数と時間�
       issues: 1,
       median_ms: null,
       max_ms: null,
+      max_repository: null,
       max_issue: null,
       open_count: 1,
     });
@@ -198,6 +208,7 @@ describe("queries/human-waits.sql（人待ちの理由ごとの回数と時間�
       entries: 1,
       median_ms: 40 * MIN,
       max_ms: 40 * MIN,
+      max_repository: REPO,
       max_issue: 7,
     });
     expect((await run(humanWaitsByDay)).length).toBe(1);
@@ -229,6 +240,7 @@ describe("queries/human-waits.sql（人待ちの理由ごとの回数と時間�
       issues: 2,
       median_ms: 20 * MIN,
       max_ms: 60 * MIN,
+      max_repository: REPO,
       max_issue: 9,
       open_count: 0,
     });
@@ -238,6 +250,7 @@ describe("queries/human-waits.sql（人待ちの理由ごとの回数と時間�
       issues: 4,
       median_ms: 25 * MIN,
       max_ms: 70 * MIN,
+      max_repository: REPO,
       max_issue: 13,
       open_count: 0,
     });
