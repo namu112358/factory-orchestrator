@@ -4,7 +4,6 @@
  * 外のスクリプト・フォント・画像は読み込まない（埋め込みの CSS だけ）。鍵・合言葉・起動の口の値は受け取らない。
  */
 import type { SlotKind } from "./gate.ts";
-import type { Engine } from "./plan-ledger.ts";
 import { loginKey } from "./person.ts";
 import type { Job, Turn } from "./types.ts";
 
@@ -25,7 +24,6 @@ export type BoardRow = {
 
 /** 指揮が盤面に返す値（`Director.boardSnapshot`） */
 export type BoardSnapshot = {
-  engine: Engine;
   rows: BoardRow[];
   /** この 1 時間の GitHub の読みの回数と上限（plan_reads・PLAN_READS_PER_HOUR） */
   reads: { calls: number; limit: number };
@@ -218,11 +216,5 @@ export function renderBoard(snapshot: BoardSnapshot, now: number): string {
         ].join("\n"),
     `<p class="note">終わりは直近の ${DONE_ROWS} 件だけ出します。時刻は UTC です。</p>`,
   ].join("\n");
-  return page("係の盤面", body, now);
-}
-
-/** 決め方が plan でないときの HTML（表は出さない） */
-export function renderNotPlan(engine: Engine, now: number): string {
-  const body = `<p>今の決め方は <code>${escapeHtml(engine)}</code> です。盤面の表は、決め方が <code>plan</code> のときだけ出ます。</p>`;
   return page("係の盤面", body, now);
 }

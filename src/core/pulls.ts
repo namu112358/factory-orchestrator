@@ -6,7 +6,6 @@
 import { isOwnPull } from "./github.ts";
 import { DEFAULT_NAMING, matchBranch, type Naming } from "./naming.ts";
 import { PULLFROG_REVIEWER } from "./rules.ts";
-import type { IssueState } from "./types.ts";
 
 /**
  * PR の今の姿（pull_request の出来事 1 つから）。updatedAt（本文の updated_at）が新しいものだけで書き直す。
@@ -279,26 +278,33 @@ export type RunDone = { run: number; outcome: string; at: number };
 const PUSHING_OUTCOMES = new Set(["pr-created", "fixed"]);
 
 /**
+ * Issue のいちばん新しい回（指揮の台帳の回の行）。claimedAt: 取った時刻（取られていなければ null）・open: まだ終わっていないか・
+ * pushes: commit を積む仕事か（実装・直し・リファインメント。レビューの起こし直し rereview は commit を積まない）
+ */
+export type CurrentRun = { run: number; claimedAt: number | null; open: boolean; pushes: boolean };
+
+/**
  * 版を積んだ回。その commit を最初に見た（seenAt）ときに、
- * 1. Issue の今の回が AI の番で取られていれば、その回（claimedAt が分かり、seenAt より後に取られたなら null）。
- * 2. そうでなくても、Issue の今の回が `pr-created`・`fixed` で終わり、その `/done` から REVISION_GRACE_MS の内なら、その回
+ * 1. Issue のいちばん新しい回が commit を積む仕事で、まだ終わらず取られていれば、その回（seenAt より後に取られたなら null。
+ *    レビューの起こし直しの回の間に積まれた commit は、人が積んだものとして、どの回にもしない）。
+ * 2. そうでなくても、いちばん新しい回が `pr-created`・`fixed` で終わり、その `/done` から REVISION_GRACE_MS の内なら、その回
  *    （Routine が送った commit の Webhook が `/done` の後に届いた。次の回が始まっていれば数えない）。
  * それ以外は null（Issue を引けない・指揮の知らない Issue・取られる前・人が後から積んだ commit）
  */
 export function revisionRun(
-  state: IssueState | null,
+  current: CurrentRun | null,
   done: RunDone | null = null,
   seenAt = 0,
-  claimedAt: number | null = null,
 ): number | null {
-  if (state === null) return null;
+  if (current === null) return null;
   // 受け箱の渡し直しで遅れて届き、その出来事を受けた後に今の回が取られたなら、今の回の版ではない
-  if (state.turn === "ai" && state.claimed) {
-    return claimedAt === null || claimedAt <= seenAt ? state.run : null;
+  if (current.open && current.claimedAt !== null) {
+    if (!current.pushes) return null;
+    return current.claimedAt <= seenAt ? current.run : null;
   }
   if (
     done !== null &&
-    done.run === state.run &&
+    done.run === current.run &&
     PUSHING_OUTCOMES.has(done.outcome) &&
     seenAt >= done.at &&
     seenAt - done.at <= REVISION_GRACE_MS
@@ -306,15 +312,6 @@ export function revisionRun(
     return done.run;
   }
   return null;
-}
-
-/**
- * 閉じた PR が、その Issue の今の PR か。今の PR は、いちばん新しい（番号の大きい）開いた PR。
- * 閉じた PR より番号の大きい開いた PR が、同じ Issue にあれば、今の PR ではない（前の PR を人が閉じただけ）。
- * openPulls は、閉じた PR を除いた、同じ Issue の開いた PR の番号。知らない（空）ときは今の PR として扱う（今までどおり）
- */
-export function isCurrentPull(closed: number, openPulls: readonly number[]): boolean {
-  return !openPulls.some((pr) => pr !== closed && pr > closed);
 }
 
 /** 見出し（`#` で始まる行） */

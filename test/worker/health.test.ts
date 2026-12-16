@@ -13,7 +13,7 @@ async function healthWith(vars: Record<string, string>): Promise<unknown> {
 }
 
 describe("GET /health", () => {
-  it("GIT_SHA が無いとき、200 と unknown・shadow・rules を返す", async () => {
+  it("GIT_SHA が無いとき、200 と unknown・shadow・plan を返す", async () => {
     const response = await exports.default.fetch("https://worker.example/health");
 
     expect(response.status, "状態が 200 である").toBe(200);
@@ -21,7 +21,7 @@ describe("GET /health", () => {
       status: "ok",
       version: "unknown",
       mode: "shadow",
-      engine: "rules",
+      engine: "plan",
     });
   });
 
@@ -30,7 +30,7 @@ describe("GET /health", () => {
       status: "ok",
       version: "abc1234",
       mode: "shadow",
-      engine: "rules",
+      engine: "plan",
     });
   });
 
@@ -54,18 +54,18 @@ describe("GET /health", () => {
     });
   });
 
-  it("DIRECTOR_MODE が live のとき mode が live、DIRECTOR_ENGINE が plan のとき engine が plan になる", async () => {
+  it("DIRECTOR_MODE が live のとき mode が live になる", async () => {
     expect(
-      await healthWith({ DIRECTOR_MODE: "live", DIRECTOR_ENGINE: "plan", GIT_SHA: "abc1234" }),
+      await healthWith({ DIRECTOR_MODE: "live", GIT_SHA: "abc1234" }),
       "正規化した値だけを返す",
     ).toEqual({ status: "ok", version: "abc1234", mode: "live", engine: "plan" });
   });
 
-  it("知らない DIRECTOR_MODE・DIRECTOR_ENGINE は、生の値を返さず shadow・rules になる", async () => {
+  it("知らない DIRECTOR_MODE は生の値を返さず shadow になり、DIRECTOR_ENGINE は読まない", async () => {
     expect(
       await healthWith({ DIRECTOR_MODE: "LIVE", DIRECTOR_ENGINE: "other" }),
       "生の値を返さない",
-    ).toEqual({ status: "ok", version: "unknown", mode: "shadow", engine: "rules" });
+    ).toEqual({ status: "ok", version: "unknown", mode: "shadow", engine: "plan" });
   });
 
   it("ほかの道は 404 を返す", async () => {

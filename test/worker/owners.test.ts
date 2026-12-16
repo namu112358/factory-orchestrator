@@ -6,8 +6,9 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { handleClaim } from "../../src/routine.ts";
-import { clearRecords, count, Factory, pullRequest, rows } from "./support/factory.ts";
+import { clearRecords, Factory, pullRequest, rows } from "./support/factory.ts";
 import { FakeFire } from "./support/fake-fire.ts";
+import { checks } from "./support/plan-flow.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -55,7 +56,10 @@ const labeled = (
   },
 });
 
-/** sender が implement:auto を付け、続けて status:ready を付ける（着手の合図がそろう） */
+/**
+ * sender が implement:auto を付け、続けて status:ready を付ける（着手の合図がそろう）。偽の GitHub のラベルも変える
+ * （指揮は今の姿を読んで決める。Webhook は見直しの合図と、回の持ち主の材料）。見直しは f.settle() で流す
+ */
 async function start(f: Factory, issue: number, sender: string, author = "dev-z") {
   const at = f.now;
   f.github.addLabel(issue, "implement:auto");
@@ -65,7 +69,22 @@ async function start(f: Factory, issue: number, sender: string, author = "dev-z"
 }
 
 const turns = async (f: Factory, issues: number[]) =>
-  Promise.all(issues.map(async (issue) => (await f.stateOf(issue))?.turn));
+  Promise.all(issues.map(async (issue) => (await f.planOf(issue))?.turn));
+
+/** 係の PR を偽の GitHub に開き、その Webhook を届ける（頭の commit は `sha-<PR の番号>`） */
+async function openPr(f: Factory, issue: number, pr: number, ref = `claude/issue-${issue}`) {
+  f.github.pulls.push({
+    number: pr,
+    ref,
+    sha: `sha-${pr}`,
+    state: "open",
+    draft: true,
+    mergedAt: null,
+  });
+  const opened = pullRequest(issue, pr, f.now, "opened");
+  opened.payload.pull_request.head.ref = ref;
+  await f.webhook(opened);
+}
 
 /** 偽の /fire に届いた起動（URL・トークン・Issue） */
 const fired = (fire: FakeFire) =>
@@ -82,10 +101,10 @@ describe("人ごとの枠", () => {
     // dev-a が先に 4 件。4 件めは dev-a の枠が埋まっているので待つが、後から来た dev-b の Issue は起動する
     for (const issue of [12501, 12502, 12503, 12504]) await start(f, issue, "dev-a");
     for (const issue of [12511, 12512, 12513, 12514]) await start(f, issue, "dev-b");
+    await f.settle();
     expect(await turns(f, [12501, 12502, 12503, 12504])).toEqual(["ai", "ai", "ai", "waiting"]);
     expect(await turns(f, [12511, 12512, 12513, 12514])).toEqual(["ai", "ai", "ai", "waiting"]);
 
-    await f.pump();
     // 起動は、持ち主の口に向く（ログイン名の大文字と小文字は区別しない）
     expect(fired(f.fire)).toEqual([
       ...[12501, 12502, 12503].map((issue) => ({
@@ -117,43 +136,56 @@ describe("人ごとの枠", () => {
     const f = await Factory.create("live");
     const issues = [12521, 12522, 12523, 12524, 12525, 12526, 12527, 12528, 12529];
     for (const issue of issues) await start(f, issue, "dev-a");
+    await f.settle();
     const busy = async () =>
-      (await f.stub.snapshot()).filter(
-        (s) => issues.includes(s.issue) && (s.turn === "ai" || (s.turn === "outside" && !s.passed)),
+      (await f.stub.planSnapshot()).filter(
+        (s) =>
+          issues.includes(s.issue) &&
+          (s.turn === "ai" || (s.turn === "outside" && s.phase !== "approve-wait")),
       ).length;
     expect(await busy()).toBe(3);
-    await f.pump();
 
     // 3 件とも PR を作ってレビュー待ち（外の番）になっても、枠は空かない（PR が際限なく増えない）
     for (const issue of [12521, 12522, 12523]) {
       const claimed = await f.claim(issue, 1);
-      await f.webhook(pullRequest(issue, issue + 80000, f.now, "opened"));
+      await openPr(f, issue, issue + 80000);
       expect(await f.done(issue, 1, "pr-created", claimed.token!)).toBe(200);
     }
+    await f.settle();
     expect(await turns(f, [12521, 12522, 12523])).toEqual(["outside", "outside", "outside"]);
-    expect(await f.stateOf(12524)).toMatchObject({ turn: "waiting" });
+    expect(await f.planOf(12524)).toMatchObject({ turn: "waiting" });
     expect(await busy()).toBe(3);
 
-    // レビュー待ちに失敗がまとめて届いて直しに戻っても、作業中は 3 のまま（直しは今ある枠の中で動く）
+    // 1 件の CI と Pullfrog の合否が通り Approve 待ちに入ると、枠が 1 つ空き、待っていた Issue が 1 件通る
     await f.advance(60_000);
-    for (const issue of [12521, 12522, 12523]) {
-      await f.webhook(checkRun(issue + 80000, `claude/issue-${issue}`, f.now, "check", "failure"));
-    }
-    expect(await turns(f, [12521, 12522, 12523])).toEqual(["ai", "ai", "ai"]);
-    expect(await busy()).toBe(3);
-    expect(await f.stateOf(12524)).toMatchObject({ turn: "waiting" });
-
-    // 1 件が直して、CI と Pullfrog の合否が通り Approve 待ちに入ると、枠が 1 つ空き、待っていた Issue が 1 件通る
-    const fixing = await f.claim(12521, 2);
-    expect(await f.done(12521, 2, "fixed", fixing.token!)).toBe(200);
-    await f.advance(60_000);
+    checks(f, "sha-92521", "success");
     await f.webhook(checkRun(92521, "claude/issue-12521", f.now, "check", "success"));
     await f.webhook(
       checkRun(92521, "claude/issue-12521", f.now + 1, "pullfrog-approval", "success", "pullfrog"),
     );
-    expect(await f.stateOf(12521)).toMatchObject({ turn: "outside", passed: true });
-    expect(await f.stateOf(12524)).toMatchObject({ turn: "ai" });
-    expect(await f.stateOf(12525)).toMatchObject({ turn: "waiting" });
+    await f.settle();
+    expect(await f.planOf(12521)).toMatchObject({ turn: "outside", phase: "approve-wait" });
+    expect(await f.planOf(12524)).toMatchObject({ turn: "ai", run: 1 });
+    expect(await f.planOf(12525)).toMatchObject({ turn: "waiting" });
+    expect(await busy()).toBe(3);
+
+    // レビュー待ちの 2 件に失敗が届くと、直しの待ちも関門の前に並ぶ。空いた枠は、先に待っていた実装より直しの待ちが先に取る
+    // （Issue #253）。作業中は 3 のまま
+    await f.advance(60_000);
+    for (const issue of [12522, 12523]) {
+      checks(f, `sha-${issue + 80000}`, "failure", "success");
+      await f.webhook(checkRun(issue + 80000, `claude/issue-${issue}`, f.now, "check", "failure"));
+    }
+    await f.settle();
+    for (const issue of [12522, 12523]) {
+      expect(await f.planOf(issue)).toMatchObject({ turn: "ai", job: "fix", run: 2 });
+    }
+    expect(await turns(f, [12524, 12525, 12526, 12527])).toEqual([
+      "ai",
+      "waiting",
+      "waiting",
+      "waiting",
+    ]);
     expect(await busy()).toBe(3);
   });
 
@@ -162,6 +194,7 @@ describe("人ごとの枠", () => {
     f.extraVars = { WIP_LIMIT_TOTAL: "3", WIP_LIMIT_PER_OWNER: "2" };
     for (const issue of [12531, 12532, 12533]) await start(f, issue, "dev-a");
     for (const issue of [12541, 12542]) await start(f, issue, "dev-b");
+    await f.settle();
     expect(await turns(f, [12531, 12532, 12533])).toEqual(["ai", "ai", "waiting"]);
     expect(await turns(f, [12541, 12542])).toEqual(["ai", "waiting"]);
   });
@@ -170,7 +203,7 @@ describe("人ごとの枠", () => {
     const f = await Factory.create("live");
     f.extraVars = { ...PORTS };
     await start(f, 12551, "helper[bot]", "dev-a");
-    await f.pump();
+    await f.settle();
     expect(fired(f.fire)).toEqual([
       { url: URL_A, authorization: "Bearer test-token-a", issue: 12551 },
     ]);
@@ -178,29 +211,25 @@ describe("人ごとの枠", () => {
 });
 
 describe("整えの完了", () => {
-  it("係が付けた implement:auto（こだま）は持ち主にせず、整えを頼んだ人の Routine で実装を起動する", async () => {
+  it("係が implement:auto を書いた後、人が status:ready を付けると、整えを頼んだ人の Routine で実装を起動する", async () => {
     const f = await Factory.create("live");
     f.extraVars = { ...PORTS };
     f.github.addLabel(12601, "refine");
     await f.webhook(labeled(12601, "refine", f.now, "dev-b"));
-    await f.pump();
+    await f.settle();
     const refining = await claim(f, 12601, 1);
     expect(refining).toMatchObject({ claimed: true, job: "refine" });
-    await f.pump();
+    await f.settle();
     await f.advance(60_000);
     expect(await f.done(12601, 1, "refined", refining.token!)).toBe(200);
-    await f.pump();
-    expect(f.github.labelsOf(12601)).toEqual(
-      expect.arrayContaining(["status:ready", "implement:auto"]),
-    );
-    // 係の書き込みのこだま（同じアカウントで動くので、送り手は人に見える）。持ち主にしない
-    const echo = labeled(12601, "implement:auto", f.now, "dev-z", ["status:ready"]);
-    await f.webhook(echo);
-    expect(
-      await count(
-        "SELECT COUNT(*) AS n FROM github_events WHERE issue = 12601 AND ignored = 'echo'",
-      ),
-    ).toBe(1);
+    await f.settle();
+    // 係は implement:auto だけを書き、status:ready は人が付けるまで待つ
+    expect(f.github.labelsOf(12601)).toEqual(["implement:auto"]);
+    expect(await f.planOf(12601)).toMatchObject({ phase: "human-wait", wait: "missing" });
+    // 人（札を付けた人とは別の人）が status:ready を付けた。status:ready は札ではないので、持ち主は変わらない
+    f.github.addLabel(12601, "status:ready");
+    await f.webhook(labeled(12601, "status:ready", f.now, "dev-a", ["implement:auto"]));
+    await f.settle();
     expect(fired(f.fire).map((c) => [c.issue, c.url])).toEqual([
       [12601, URL_B],
       [12601, URL_B],
@@ -215,32 +244,27 @@ describe("整えの完了", () => {
 });
 
 describe("人ごとの起動の口", () => {
-  it("登録の無い人は既定の口、既定も無ければ起動せずに人の番にし、理由を残す", async () => {
+  it("登録の無い人は既定の口、既定も無ければ起動せずに人待ち（起動の失敗）にし、理由を残す", async () => {
     const f = await Factory.create("live");
     f.extraVars = { ...PORTS };
     await start(f, 12561, "dev-c");
-    await f.pump();
+    await f.settle();
     expect(fired(f.fire)).toEqual([
       { url: URL_DEFAULT, authorization: `Bearer ${TOKEN_DEFAULT}`, issue: 12561 },
     ]);
 
-    // 既定の口を空にする: 登録の無い人の Issue は人の番（needs:help）。登録のある人は、その人の口で起動する
+    // 既定の口を空にする: 登録の無い人の Issue は人待ち（needs:help）。登録のある人は、その人の口で起動する
     f.extraVars = { ...PORTS, ROUTINE_FIRE_URL: "" };
     await start(f, 12562, "dev-c");
     await start(f, 12563, "dev-a");
-    await f.pump();
-    expect(await f.stateOf(12562)).toMatchObject({ turn: "human" });
+    await f.settle();
+    expect(await f.planOf(12562)).toMatchObject({ phase: "human-wait", wait: "fire-failed" });
     expect(f.github.labelsOf(12562)).toContain("needs:help");
     expect(
       await rows(
         "SELECT result, http_status, port, detail FROM routine_fire_attempts WHERE issue = 12562",
       ),
     ).toEqual([{ result: "fatal", http_status: null, port: null, detail: "no-routine" }]);
-    expect(
-      await count(
-        "SELECT COUNT(*) AS n FROM turn_transitions WHERE issue = 12562 AND to_turn = 'human' AND reason = 'fire-failed'",
-      ),
-    ).toBe(1);
     expect(await rows("SELECT end_kind FROM runs WHERE issue = 12562")).toEqual([
       { end_kind: "fire-failed" },
     ]);
@@ -258,7 +282,7 @@ describe("人ごとの起動の口", () => {
     await start(f, 12571, "dev-a");
     await start(f, 12572, "dev-a");
     await start(f, 12581, "dev-b");
-    await f.pump();
+    await f.settle();
     // dev-a の口は 1 回だけ呼ぶ（429 の後、同じ口の 2 件めは呼ばずに待たせる）。dev-b は起動する
     expect(portA.calls).toHaveLength(1);
     expect(fired(f.fire)).toEqual([
@@ -269,10 +293,10 @@ describe("人ごとの起動の口", () => {
     // 上限が戻ると、dev-a の 2 件とも起動する（期限切れの出し直しにしない）
     portA.mode = "ok";
     await f.advance(10 * 60_000);
-    await f.pump();
+    await f.settle();
     expect(portA.calls.length).toBe(3);
-    expect((await f.stateOf(12571))?.run).toBe(1);
-    expect((await f.stateOf(12572))?.run).toBe(1);
+    expect((await f.planOf(12571))?.run).toBe(1);
+    expect((await f.planOf(12572))?.run).toBe(1);
     expect(
       await rows(
         "SELECT issue, result FROM routine_fire_attempts WHERE port = 'login:dev-a' AND result IS NOT NULL ORDER BY called_at, issue",
@@ -292,7 +316,7 @@ describe("設定の誤りの記録", () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
       for (const issue of [12611, 12612, 12613]) await start(f, issue, "dev-a");
-      await f.pump();
+      await f.settle();
       const lines = logged.mock.calls.map((c) => String(c[0]));
       expect(lines.filter((l) => l.startsWith("起動の口の設定"))).toEqual([
         "起動の口の設定: 人ごとの口の値の 1 人め（名前の順）が JSON として読めません",
@@ -302,9 +326,12 @@ describe("設定の誤りの記録", () => {
       expect(lines.filter((l) => l.startsWith("枠の設定"))).toEqual([
         "枠の設定: WIP_LIMIT_TOTAL が合いません。既定を使います",
       ]);
-      // その人の値が読めなければ、既定の口（ほかの人のアカウント）では起動せず、人の番にする（Issue #128）
+      // その人の値が読めなければ、既定の口（ほかの人のアカウント）では起動せず、人待ちにする（Issue #128）
       expect(fired(f.fire)).toEqual([]);
-      expect(await turns(f, [12611, 12612, 12613])).toEqual(["human", "human", "human"]);
+      const phases = await Promise.all(
+        [12611, 12612, 12613].map(async (issue) => (await f.planOf(issue))?.wait),
+      );
+      expect(phases).toEqual(["fire-failed", "fire-failed", "fire-failed"]);
     } finally {
       logged.mockRestore();
     }
@@ -316,6 +343,7 @@ describe("Routine に渡すブランチ", () => {
     const f = await Factory.create("live");
     f.extraVars = { ISSUE_BRANCH: "{login}/issue-{issue}", ROUTINE_PR_AUTHOR: "factory-bot[bot]" };
     await start(f, 12592, "dev-a");
+    await f.settle();
     expect(await claim(f, 12592, 1)).toMatchObject({
       claimed: true,
       job: "implement",
@@ -327,17 +355,20 @@ describe("Routine に渡すブランチ", () => {
     const f = await Factory.create("live");
     f.extraVars = { ISSUE_BRANCH: "{login}/issue-{issue}", ROUTINE_PR_AUTHOR: "factory-bot[bot]" };
     await start(f, 12591, "dev-a");
+    await f.settle();
     const first = await claim(f, 12591, 1);
     expect(first).toMatchObject({ claimed: true, branch: "dev-a/issue-12591" });
+    await f.settle();
 
     // PR は別の人の形のブランチで開かれた（人と対話するセッションが作り直した、など）
-    const opened = pullRequest(12591, 92591, f.now, "opened");
-    opened.payload.pull_request.head.ref = "dev-c/issue-12591-r2";
-    await f.webhook(opened);
+    await openPr(f, 12591, 92591, "dev-c/issue-12591-r2");
     expect(await f.done(12591, 1, "pr-created", first.token!)).toBe(200);
+    await f.settle();
     await f.advance(60_000);
+    checks(f, "sha-92591", "failure", "success");
     await f.webhook(checkRun(92591, "dev-c/issue-12591-r2", f.now));
-    expect(await f.stateOf(12591)).toMatchObject({ turn: "ai", work: "fix", run: 2 });
+    await f.settle();
+    expect(await f.planOf(12591)).toMatchObject({ turn: "ai", job: "fix", run: 2 });
     expect(await claim(f, 12591, 2)).toMatchObject({
       claimed: true,
       job: "fix",

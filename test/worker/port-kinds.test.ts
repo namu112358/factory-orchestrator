@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME } from "../../src/core/rules.ts";
 import { clearRecords, count, Factory, MIN, pullRequest, rows } from "./support/factory.ts";
 import { FakeFire } from "./support/fake-fire.ts";
+import { checks } from "./support/plan-flow.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -69,6 +70,15 @@ const pullfrogFailed = (issue: number, pr: number, at: number) => ({
   },
 });
 
+/** 整えの後に、sender が status:ready を付けた（係が implement:auto を書いた後。足りないものの人待ちを解く） */
+async function ready(f: Factory, issue: number, sender: string): Promise<void> {
+  expect(await f.planOf(issue)).toMatchObject({ phase: "human-wait", wait: "missing" });
+  expect(f.github.labelsOf(issue), "係が implement:auto を書いた").toContain("implement:auto");
+  f.github.addLabel(issue, "status:ready");
+  await f.webhook(labeled(issue, "status:ready", f.now, sender, ["implement:auto"]));
+  await f.settle();
+}
+
 /** 起動の試みの記録（呼んだ口・仕事。呼んだ順） */
 const attempts = (issue: number) =>
   rows(
@@ -92,16 +102,19 @@ describe("種類ごとの口", () => {
     // リファインメント（run 1）
     f.github.addLabel(12901, "refine");
     await f.webhook(labeled(12901, "refine", f.now, "dev-a"));
-    await f.pump();
+    await f.settle();
     const refining = await f.claim(12901, 1);
     expect(refining).toMatchObject({ claimed: true, job: "refine" });
+    await f.settle();
     await f.advance(MIN);
     expect(await f.done(12901, 1, "refined", refining.token!)).toBe(200);
+    await f.settle();
 
-    // 整えの完了で実装（run 2）
-    await f.pump();
+    // 整えの後、人が status:ready を付けて実装（run 2）
+    await ready(f, 12901, "dev-a");
     const implementing = await f.claim(12901, 2);
     expect(implementing).toMatchObject({ claimed: true, job: "implement" });
+    await f.settle();
     f.github.pulls.push({
       number: 12951,
       ref: "claude/issue-12901",
@@ -112,12 +125,14 @@ describe("種類ごとの口", () => {
     });
     await f.webhook(pullRequest(12901, 12951, f.now + 1000, "opened"));
     expect(await f.done(12901, 2, "pr-created", implementing.token!)).toBe(200);
+    await f.settle();
 
     // Pullfrog の失敗で直し（run 3）
     await f.advance(5 * MIN);
+    checks(f, SHA1, "success", "failure");
     await f.webhook(pullfrogFailed(12901, 12951, f.now));
-    expect(await f.stateOf(12901)).toMatchObject({ turn: "ai", run: 3, work: "fix" });
-    await f.pump();
+    await f.settle();
+    expect(await f.planOf(12901)).toMatchObject({ turn: "ai", run: 3, job: "fix" });
 
     expect(refinePort.calls.map((c) => c.authorization)).toEqual(["Bearer test-token-r"]);
     expect(implementPort.calls.map((c) => c.authorization)).toEqual([
@@ -141,11 +156,13 @@ describe("種類ごとの口", () => {
     f.fireByUrl.set(URL_R, shared);
     f.github.addLabel(12911, "refine");
     await f.webhook(labeled(12911, "refine", f.now, "dev-a"));
-    await f.pump();
+    await f.settle();
     const refining = await f.claim(12911, 1);
+    await f.settle();
     await f.advance(MIN);
     expect(await f.done(12911, 1, "refined", refining.token!)).toBe(200);
-    await f.pump();
+    await f.settle();
+    await ready(f, 12911, "dev-a");
     expect(await attempts(12911)).toEqual([
       { run: 1, job: "refine", port: "login:dev-a", result: "fired" },
       { run: 2, job: "implement", port: "login:dev-a", result: "fired" },
@@ -153,7 +170,7 @@ describe("種類ごとの口", () => {
     expect(shared.calls).toHaveLength(2);
   });
 
-  it("片方の種類だけを書いた人の、書いていない種類の仕事は、既定の口でも起動せずに人の番にする", async () => {
+  it("片方の種類だけを書いた人の、書いていない種類の仕事は、既定の口でも起動せずに人待ち（起動の失敗）にする", async () => {
     const f = await Factory.create("live");
     f.extraVars = {
       ROUTINE_FIRE_PORTS_DEV_A: JSON.stringify({ refine: { url: URL_R, token: "test-token-r" } }),
@@ -163,16 +180,16 @@ describe("種類ごとの口", () => {
     f.github.addLabel(12921, "status:ready");
     await f.webhook(labeled(12921, "implement:auto", f.now, "dev-a"));
     await f.webhook(labeled(12921, "status:ready", f.now + 1, "dev-a", ["implement:auto"]));
-    await f.pump();
+    await f.settle();
     expect(f.fire.calls).toHaveLength(0);
-    expect(await f.stateOf(12921)).toMatchObject({ turn: "human" });
+    expect(await f.planOf(12921)).toMatchObject({ phase: "human-wait", wait: "fire-failed" });
     expect(f.github.labelsOf(12921)).toContain("needs:help");
     expect(
       await rows("SELECT job, result, port, detail FROM routine_fire_attempts WHERE issue = 12921"),
     ).toEqual([{ job: "implement", result: "fatal", port: null, detail: "no-routine" }]);
     expect(
       await count(
-        "SELECT COUNT(*) AS n FROM turn_transitions WHERE issue = 12921 AND to_turn = 'human' AND reason = 'fire-failed'",
+        "SELECT COUNT(*) AS n FROM runs WHERE issue = 12921 AND end_kind = 'fire-failed'",
       ),
     ).toBe(1);
   });

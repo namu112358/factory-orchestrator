@@ -424,3 +424,34 @@ export function parseRefineLimit(raw: string | undefined): { limit: number; prob
     return { limit: DEFAULT_REFINE_LIMIT, problems: ["WIP_LIMIT_REFINE_PER_OWNER が合いません"] };
   return { limit: v ?? DEFAULT_REFINE_LIMIT, problems: [] };
 }
+
+/**
+ * 上限（429）で起動を待たせたとき、待たせた口（Issue #201。`GET /state` の fireWait.port）。
+ * 試す順の口のうち、この依頼で使い切っていない口が 1 つだけならその口の名前。2 つ以上（どれも待っていて、
+ * いちばん早く空く時刻まで待たせた）・1 つも無い（口を知らない結果）なら null
+ */
+export function fireWaitPort(
+  candidates: readonly string[],
+  spent: ReadonlySet<string>,
+): string | null {
+  const left = candidates.filter((port) => !spent.has(port));
+  return left.length === 1 ? (left[0] ?? null) : null;
+}
+
+/** 上限で起動を待っている依頼（`GET /state` の fireWait。Issue #201）。until: 受け直す時刻・port: 待たせた口（決まらなければ null） */
+export type FireWait = { until: number; port: string | null };
+
+/**
+ * 起動の依頼の行から、上限で待っているかを読む。上限の印（rateLimited）が立ち、借りの終わり（leaseUntil）が今より後のときだけ値を返す。
+ * 起動中の借り（FIRE_LEASE_MS）・待っていない・時刻が過ぎた依頼は null
+ */
+export function fireWaitOf(
+  row: { rateLimited: boolean; leaseUntil: number | null; port: string | null },
+  now: number,
+): FireWait | null {
+  if (!row.rateLimited || row.leaseUntil === null || row.leaseUntil <= now) return null;
+  return { until: row.leaseUntil, port: row.port };
+}
+
+/** 上限で待っている口（`GET /state` の ports。Issue #201）。port: 口の名前・limitedUntil: 待つ終わりの時刻 */
+export type LimitedPortView = { port: string; limitedUntil: number };
