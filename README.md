@@ -364,6 +364,17 @@ Queues は、`npx wrangler queues create <名前>` で先に作ります。名�
 
 `npx wrangler d1 migrations apply routines-metrics --remote` で、`migrations/` を当てます。初めて置くときは、Worker をデプロイする前に当てます（表が無いと、受け口が出来事・知らせ・記録を D1 に書けない）。動いている Worker に後から足したマイグレーションを当てるときは、そのファイルの頭に書いた配る順に従います（`0019_runs.sql` は **Worker を先に配り、その後で当てる**。先に当てると、配るまでの間、前の Worker の `/signal` が 500 を返し、OTel の記録の書き込みも 5xx で落ちる。`0022_owners.sql` は **先に当て、その後で Worker を配る**。逆にすると、受け箱（`director_inbox`）に新しい列で読み書きできず、受け箱に入れる GitHub の Webhook すべて・`/signal`・OTLP の記録・毎時の突き合わせと渡し直しが落ちる。`0025_repository.sql` は **`queries/repository-precheck.sql` で確かめてから当て、続けて `queries/backfill-repository.sql` を流し、すぐに Worker を配り、配った直後にもう 1 度 `backfill-repository.sql` を流す**。2 つめのリポジトリを配る前に `migrations-next/0026_repository_split.sql` を `migrations/` へ移して当てる。手順は `docs/repositories.md`。`0027_fire_rate_limit.sql` は **先に当て、その後で Worker を配る**。逆にすると、配った Worker の `routine_fire_attempts` への書き込みが無い列で落ちる）。
 
+**当てる前に、書く行数を見積もります（Issue #299）。** D1 の無料枠の書き込みは 1 日 100,000 行で、索引に書く行も 1 行と数えます。表の作り直し・索引の作り直し・行の埋め直しをするマイグレーションは、1 回で上限に当たり、0 時 UTC まで記録を書けなくなることがあります。当てる前に見積もりを出し、1 日の残り（100,000 行から、Cloudflare のダッシュボードの D1 で見る今日の書き込みを引いた値）と比べます。超えるなら、ファイルを分けて、日をまたいで当てます。
+
+```bash
+# 見積もりに要る表の行数を取る（queries/table-row-counts.sql は見本。見積もるファイルに合わせて表を並べ直す）
+npx wrangler d1 execute routines-metrics --remote --json --file queries/table-row-counts.sql > counts.json
+# 見積もる（行数は --rows 表=行数 でも渡せる。migrations-next/ のファイルは --schema-dir migrations を足す）
+node --experimental-strip-types scripts/estimate-d1-writes.ts migrations/00NN_xxx.sql --rows-file counts.json --remaining <1 日の残り>
+```
+
+道具は D1 にも外のサービスにもつながず、ファイルを読むだけです。`WHERE` は見ず表のすべての行を数えるので、見積もりは多めに出ます。行数が渡されていない表があると、その表の名前を出して止まります（終わりの値 1）。合計が `--remaining` を超えると、終わりの値が 2 になります。
+
 2 つめのリポジトリに分けて配る（D1 は共有する）ときの手順・設定の値・秘密の値・Webhook・キューの名前の付け方は、`docs/repositories.md` にあります（Issue #135）。
 
 #### GitHub の Webhook を置く

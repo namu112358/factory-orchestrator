@@ -1,0 +1,257 @@
+/**
+ * マイグレーションを当てる前に、D1 に書く行数を見積もる（Issue #299）。見本の SQL と行数は作り物。
+ */
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { describe, it } from "node:test";
+
+import {
+  autoIndexCount,
+  estimate,
+  type Estimate,
+  parseArgs,
+  parseRowsArg,
+  priorMigrations,
+  renderReport,
+  rowsOfWranglerCounts,
+  splitStatements,
+} from "../../scripts/d1-writes.ts";
+
+const FIXTURES = new URL("./fixtures/d1-writes/", import.meta.url);
+const SCHEMA = new URL("schema/", FIXTURES);
+const read = (url: URL): string => readFileSync(url, "utf8");
+const INIT = read(new URL("0001_init.sql", SCHEMA));
+const REBUILD = read(new URL("0002_rebuild.sql", SCHEMA));
+const COLUMNS = read(new URL("0003_columns.sql", SCHEMA));
+const MIGRATIONS = new URL("../../migrations/", import.meta.url);
+
+const rows = (entries: Record<string, number>): Map<string, number> =>
+  new Map(Object.entries(entries));
+
+const ok = (e: Estimate): Extract<Estimate, { ok: true }> => {
+  assert.ok(e.ok, e.ok ? "" : `渡されていない表: ${e.missing.join(", ")}`);
+  return e;
+};
+
+describe("splitStatements", () => {
+  it("注釈を除き、文字列・注釈の中の ; では区切らない", () => {
+    const st = splitStatements(REBUILD);
+    assert.equal(st.length, 8);
+    assert.match(st[1]!.text, /'a;b'/);
+    assert.doesNotMatch(st[1]!.masked, /a;b/);
+    assert.ok(st.every((s) => !s.text.includes("--") && !s.text.includes("/*")));
+  });
+
+  it("CREATE TRIGGER の本体は END まで 1 つの文にする", () => {
+    const st = splitStatements(
+      "CREATE TRIGGER t AFTER INSERT ON a BEGIN UPDATE b SET x = 1; DELETE FROM c; END; SELECT 1;",
+    );
+    assert.equal(st.length, 2);
+    assert.match(st[0]!.text, /END$/);
+  });
+});
+
+describe("autoIndexCount", () => {
+  it("UNIQUE と PRIMARY KEY (…) を数え、INTEGER PRIMARY KEY の 1 列は数えない", () => {
+    assert.equal(autoIndexCount("id INTEGER PRIMARY KEY, name TEXT UNIQUE"), 1);
+    assert.equal(autoIndexCount("a TEXT, b TEXT, PRIMARY KEY (a, b)"), 1);
+    assert.equal(autoIndexCount("id INTEGER, x TEXT, PRIMARY KEY (id)"), 0);
+    assert.equal(autoIndexCount("id TEXT PRIMARY KEY, x TEXT, UNIQUE (x, id)"), 2);
+  });
+});
+
+describe("estimate", () => {
+  it("作り直し・索引・UPDATE・列を足す・VALUES を、決まった値で数える", () => {
+    const e = ok(estimate(REBUILD, [INIT], rows({ logs: 100, items: 40 })));
+    assert.deepEqual(
+      e.statements.map((s) => [s.kind, s.rows]),
+      [
+        ["schema", 0], // CREATE TABLE logs_next（主キーの索引 1 つ）
+        ["insert-select", 200], // logs 100 行 × (1 + 1)。WHERE は見ない
+        ["schema", 0], // DROP TABLE logs
+        ["rename", 0], // logs_next → logs
+        ["create-index", 100], // logs 100 行
+        ["update", 120], // items 40 行 × (1 + UNIQUE と items_note の 2)
+        ["add-column", 0],
+        ["insert-values", 6], // 2 組 × (1 + 2)
+      ],
+    );
+    assert.equal(e.total, 426);
+    assert.equal(e.unknown, 0);
+    assert.equal(e.statements[1]!.detail, "logs 100 行 × (1 + 索引 1) → logs_next");
+  });
+
+  it("列を足すだけのファイルは 0 行（行数を渡さなくてよい）", () => {
+    const e = ok(estimate(COLUMNS, [INIT, REBUILD], new Map()));
+    assert.equal(e.total, 0);
+    assert.deepEqual(
+      e.statements.map((s) => s.kind),
+      ["add-column", "add-column"],
+    );
+  });
+
+  it("前のマイグレーションで作った索引が UPDATE の見積もりに入る", () => {
+    const sql = "UPDATE logs SET at = 0 WHERE at IS NULL;";
+    // 0001 だけ: 主キー・logs_at の 2 つ。0002 の後: 作り直した主キー・作り直した logs_at の 2 つ
+    assert.equal(ok(estimate(sql, [INIT], rows({ logs: 10 }))).total, 30);
+    assert.equal(ok(estimate(sql, [INIT, REBUILD], rows({ logs: 10 }))).total, 30);
+    // 前のマイグレーションが無ければ索引は 0
+    assert.equal(ok(estimate(sql, [], rows({ logs: 10 }))).total, 10);
+    // DROP INDEX で消した索引は数えない（tmp は INTEGER の 1 列の主キーで、索引 0）
+    assert.equal(ok(estimate("UPDATE tmp SET x = 1;", [INIT], rows({ tmp: 7 }))).total, 7);
+  });
+
+  it("DELETE は消す行と索引を数え、以後の行数を 0 にする", () => {
+    const e = ok(
+      estimate(
+        "DELETE FROM items; CREATE INDEX items_x ON items (name);",
+        [INIT],
+        rows({ items: 5 }),
+      ),
+    );
+    assert.deepEqual(
+      e.statements.map((s) => s.rows),
+      [15, 0],
+    );
+  });
+
+  it("行数を渡していない表があると誤りにし、表の名前を返す", () => {
+    const e = estimate(REBUILD, [INIT], rows({ logs: 100 }));
+    assert.deepEqual(e, { ok: false, missing: ["items"] });
+    assert.deepEqual(estimate(REBUILD, [INIT], new Map()), {
+      ok: false,
+      missing: ["items", "logs"],
+    });
+  });
+
+  it("このファイルで作った表は行数を求めない", () => {
+    const sql =
+      "CREATE TABLE a (x TEXT UNIQUE); INSERT INTO a VALUES ('1'), ('2'); UPDATE a SET x = '3';";
+    assert.equal(ok(estimate(sql, [], new Map())).total, 8); // 2 × 2 + 2 × 2
+  });
+
+  it("数えられない文は止めずに出し、合計に入れない", () => {
+    const e = ok(
+      estimate("PRAGMA optimize; UPDATE items SET note = '';", [INIT], rows({ items: 1 })),
+    );
+    assert.equal(e.unknown, 1);
+    assert.equal(e.total, 3);
+    assert.equal(e.statements[0]!.kind, "unknown");
+  });
+
+  it("INSERT … WITH … SELECT は、CTE でない最初の FROM の表を元にする", () => {
+    const sql =
+      "CREATE TABLE r (id TEXT PRIMARY KEY); INSERT INTO r (id) WITH c AS (SELECT id FROM logs) SELECT id FROM c;";
+    const e = ok(estimate(sql, [INIT], rows({ logs: 4 })));
+    assert.equal(e.total, 8);
+  });
+
+  it("今ある migrations/0025_repository.sql を、適当な行数で数えられない文なしに見積もれる", () => {
+    const files = readdirSync(MIGRATIONS);
+    const prior = priorMigrations(files, "0025_repository.sql").map((f) =>
+      read(new URL(f, MIGRATIONS)),
+    );
+    const sql = read(new URL("0025_repository.sql", MIGRATIONS));
+    const first = estimate(sql, prior, new Map());
+    assert.equal(first.ok, false);
+    const missing = first.ok ? [] : first.missing;
+    assert.ok(missing.includes("runs") && missing.includes("github_events"));
+    const e = ok(estimate(sql, prior, new Map(missing.map((t) => [t, 10] as const))));
+    assert.equal(e.unknown, 0);
+    assert.ok(e.total > 0);
+    // 作り直す 6 つの表は、写す行 × (1 + 主キーの索引 1)
+    const copies = e.statements.filter((s) => s.kind === "insert-select");
+    assert.equal(copies.length, 6);
+    assert.ok(copies.every((s) => s.rows === 20));
+  });
+});
+
+describe("priorMigrations", () => {
+  it("番号が小さいものを古い順に返す", () => {
+    const files = ["0003_c.sql", "0001_a.sql", "README.md", "0002_b.sql", "0010_x.sql"];
+    assert.deepEqual(priorMigrations(files, "migrations-next/0003_c.sql"), [
+      "0001_a.sql",
+      "0002_b.sql",
+    ]);
+    assert.throws(() => priorMigrations(files, "x.sql"), /マイグレーションの名前/);
+  });
+});
+
+describe("行数の入力", () => {
+  it("--rows-file（wrangler の --json の出力）を読む", () => {
+    const counts = rowsOfWranglerCounts(read(new URL("counts.json", FIXTURES)));
+    assert.deepEqual(
+      [...counts],
+      [
+        ["items", 40],
+        ["logs", 100],
+      ],
+    );
+    assert.throws(
+      () => rowsOfWranglerCounts('[{"results":[{"name":"a","n":-1}]}]'),
+      /0 以上の整数/,
+    );
+    assert.throws(() => rowsOfWranglerCounts('[{"results":[{"name":"a;b","n":1}]}]'), /表の名前/);
+  });
+
+  it("--rows の 表=行数 を読む", () => {
+    assert.deepEqual(parseRowsArg("Runs=1234"), ["runs", 1234]);
+    assert.throws(() => parseRowsArg("runs"), /表=行数/);
+    assert.throws(() => parseRowsArg("runs=-1"), /表=行数/);
+  });
+
+  it("引数を読む", () => {
+    assert.deepEqual(
+      parseArgs([
+        "migrations-next/0026_x.sql",
+        "--rows",
+        "runs=1",
+        "--rows-file",
+        "c.json",
+        "--remaining",
+        "80000",
+        "--schema-dir",
+        "migrations",
+      ]),
+      {
+        file: "migrations-next/0026_x.sql",
+        schemaDir: "migrations",
+        rows: [["runs", 1]],
+        rowsFiles: ["c.json"],
+        remaining: 80000,
+      },
+    );
+    assert.throws(() => parseArgs([]), /使い方/);
+    assert.throws(() => parseArgs(["a.sql", "--remaining", "x"]), /--remaining/);
+    assert.throws(() => parseArgs(["a.sql", "--nope"]), /知らない引数/);
+  });
+});
+
+describe("renderReport", () => {
+  const e = estimate(REBUILD, [INIT], rows({ logs: 100, items: 40 }));
+
+  it("合計が残りを超えたら終わりの値を 0 以外にし、分けて当てる旨を出す", () => {
+    const over = renderReport("x.sql", e, 400);
+    assert.equal(over.exitCode, 2);
+    assert.match(over.text, /合計: 426 行/);
+    assert.match(over.text, /分けて/);
+    const fits = renderReport("x.sql", e, 426);
+    assert.equal(fits.exitCode, 0);
+    assert.match(fits.text, /収まる/);
+  });
+
+  it("行数が渡されていない表は誤り（終わりの値 1）", () => {
+    const r = renderReport("x.sql", { ok: false, missing: ["runs"] }, undefined);
+    assert.equal(r.exitCode, 1);
+    assert.match(r.text, /runs/);
+  });
+});
+
+describe("道具はつながない", () => {
+  it("fetch・child_process を使わない", () => {
+    for (const f of ["d1-writes.ts", "estimate-d1-writes.ts"]) {
+      const src = read(new URL(`../../scripts/${f}`, import.meta.url));
+      assert.doesNotMatch(src, /\bfetch\s*\(|child_process/, f);
+    }
+  });
+});

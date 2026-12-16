@@ -1,0 +1,3 @@
+-- 列を足すだけ
+ALTER TABLE items ADD COLUMN repository TEXT NOT NULL DEFAULT '';
+ALTER TABLE logs ADD COLUMN repository TEXT NOT NULL DEFAULT '';
