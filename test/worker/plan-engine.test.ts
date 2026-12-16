@@ -620,14 +620,27 @@ describe("PR #134 のレビューで足した場面を plan で流す", () => {
     expect(f.github.labelsOf(9163), "refine を外した").toEqual(["status:in-progress"]);
     expect(await f.done(9163, 1, "refined", claim.token as string)).toBe(200);
     await f.settle();
-    // 足りないものの人待ちは、係のラベルに触らない（status:in-progress が残る。PR の本文の「決めにくかった所」）
-    expect(f.github.labelsOf(9163)).toEqual(["implement:auto", "status:in-progress"]);
+    // 足りないものの人待ち: 係の回が書いた status:in-progress を外す（Issue #147。書き込みは implement:auto と一緒の 1 度）
+    expect(f.github.labelsOf(9163)).toEqual(["implement:auto"]);
     expect(await f.planOf(9163)).toMatchObject({ phase: "human-wait", wait: "missing" });
-    // 人が implement:auto を外しても、付け直さない
+    const writes = labelWrites(f, 9163).length;
+    // 足りないものの知らせに、係が書き足す implement:auto を入れない（Issue #147）
+    const tells = (
+      await rows<{ actions: string }>(
+        "SELECT actions FROM plan_shadow WHERE issue = 9163 AND engine = 'plan' ORDER BY at",
+      )
+    ).flatMap((r) =>
+      (JSON.parse(r.actions) as { type: string; missing?: string[] }[]).filter(
+        (a) => a.type === "tell",
+      ),
+    );
+    expect(tells).toEqual([{ type: "tell", issue: 9163, missing: ["status:ready"] }]);
+    // 人が implement:auto を外しても、付け直さない。status:in-progress も、もう書かない
     f.github.removeLabel(9163, "implement:auto");
     await poke(f, 9163);
     await f.settle();
-    expect(f.github.labelsOf(9163)).toEqual(["status:in-progress"]);
+    expect(f.github.labelsOf(9163)).toEqual([]);
+    expect(labelWrites(f, 9163)).toHaveLength(writes);
     f.github.labels.set(9163, new Set(GO));
     await poke(f, 9163);
     await f.settle();
@@ -1232,5 +1245,51 @@ describe("親のレビュー（PR #137）で足した場面を plan で流す", 
     await f.cron();
     await f.settle();
     expect(await f.planOf(9409)).toMatchObject({ phase: "human-driven" });
+  });
+});
+
+describe("係の回の後の status:in-progress（Issue #147）を plan で流す", () => {
+  it("係の PR がマージされ、Issue が開いたまま → status:ready と status:in-progress を 1 度だけ外し、起動しない。合図を付け直したら新しいまとまり", async () => {
+    const f = await Factory.create("live", "plan");
+    await approvable(f, 9501);
+    expect(f.github.labelsOf(9501)).toContain("status:in-progress");
+    const labelActions = () =>
+      count("SELECT COUNT(*) AS n FROM director_actions WHERE issue = 9501 AND type = 'label'");
+    const before = await labelActions();
+    const pull = pullOf(f, 9501);
+    if (pull) {
+      pull.state = "closed";
+      pull.mergedAt = new Date().toISOString();
+    }
+    await poke(f, 9501);
+    await f.settle();
+    expect(await f.planOf(9501)).toMatchObject({ phase: "human-driven" });
+    expect(f.github.labelsOf(9501), "implement:auto は人の入力なので残す").toEqual([
+      "implement:auto",
+    ]);
+    // ラベルの書き込みは 1 度（status:ready と status:in-progress を外す）
+    expect(await labelActions()).toBe(before + 1);
+    const written = labelWrites(f, 9501).length;
+    // その後の見直しでも、書かない・起動しない
+    await poke(f, 9501);
+    await f.cron();
+    await f.settle();
+    expect(await labelActions()).toBe(before + 1);
+    expect(labelWrites(f, 9501)).toHaveLength(written);
+    expect(f.fire.fired, "起動は最初の実装の 1 回だけ").toBe(1);
+    // 人が着手の合図を付け直した → 新しいまとまりとして実装を起動する
+    await label(f, 9501, GO);
+    await f.settle();
+    expect(await f.planOf(9501)).toMatchObject({ turn: "ai", run: 2, job: "implement" });
+    expect(f.fire.fired).toBe(2);
+  });
+
+  it("台帳に回の無い Issue に、人が status:in-progress を付けた → 人が進めている。ラベルを書かない", async () => {
+    const f = await Factory.create("live", "plan");
+    await label(f, 9502, ["status:in-progress"]);
+    await f.settle();
+    expect(await f.planOf(9502)).toMatchObject({ phase: "human-driven" });
+    expect(labelWrites(f, 9502)).toHaveLength(0);
+    expect(f.github.labelsOf(9502)).toEqual(["status:in-progress"]);
   });
 });

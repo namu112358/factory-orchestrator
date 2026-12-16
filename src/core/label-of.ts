@@ -85,11 +85,19 @@ export const OWN_LABELS: readonly string[] = [
 
 /**
  * 番のラベルとして係が望むもの。set: 係のラベルをこれ 1 つにする（null なら係のラベルを全部外す）。also: 一緒に外す人の入力・
- * keep: 触らない
+ * drop: 挙げたラベルだけを外す（ほかの係のラベルと人の入力には触らない）・keep: 触らない
  */
 export type LabelWant =
   | { kind: "set"; label: StatusLabel | null; also: StatusLabel[] }
+  | { kind: "drop"; labels: StatusLabel[] }
   | { kind: "keep" };
+
+/**
+ * この仕事のまとまりと係の回のかかわり（Issue #147）。none: 台帳に、このまとまりの回が無い（人が自分で進めている）・
+ * ran: 台帳に、このまとまりの回がある（作業中に係が status:in-progress を書いた）・merged: 係の回が作った PR がマージされ、
+ * Issue が開いたまま（仕事のまとまりを終える）
+ */
+export type Stake = "none" | "ran" | "merged";
 
 const set = (label: StatusLabel | null, also: StatusLabel[] = []): LabelWant => ({
   kind: "set",
@@ -99,9 +107,23 @@ const set = (label: StatusLabel | null, also: StatusLabel[] = []): LabelWant => 
 
 /**
  * 状態の名前から、番のラベルを決める（labelOf）。人待ちは、書き先がラベルのときだけ理由のラベル（理由が無ければ触らない）。
- * 書き先がフィールドのときの人待ちは、番のラベルに触らない（理由はフィールドに書く）
+ * 書き先がフィールドのときの人待ちは、番のラベルに触らない（理由はフィールドに書く）。
+ * ただし、理由のラベルを書かない人待ちと人が進めているは、このまとまりに係の回があれば（stake が none でない）、係が作業中に
+ * 書いた status:in-progress を外す（Issue #147）。係の回の PR がマージされて Issue が開いたまま（merged）なら、
+ * 着手の合図 status:ready も外す（仕事のまとまりを終える。Issue は閉じない）。係の回が無ければ、人が付けたものとして触らない
  */
-export function labelOf(phase: Phase, wait: WaitKind | null, sink: Sink = LABEL_SINK): LabelWant {
+export function labelOf(
+  phase: Phase,
+  wait: WaitKind | null,
+  sink: Sink = LABEL_SINK,
+  stake: Stake = "none",
+): LabelWant {
+  const afterRuns = (): LabelWant =>
+    stake === "merged"
+      ? { kind: "drop", labels: [LABELS.inProgress, LABELS.ready] }
+      : stake === "ran"
+        ? { kind: "drop", labels: [LABELS.inProgress] }
+        : { kind: "keep" };
   switch (phase) {
     case "refine-wait":
     case "implement-wait":
@@ -115,9 +137,9 @@ export function labelOf(phase: Phase, wait: WaitKind | null, sink: Sink = LABEL_
     case "fixing":
       return set(LABELS.inProgress);
     case "human-wait":
-      return sink.kind === "labels" && wait !== null ? set(sink.wait[wait]) : { kind: "keep" };
+      return sink.kind === "labels" && wait !== null ? set(sink.wait[wait]) : afterRuns();
     case "human-driven":
-      return { kind: "keep" };
+      return afterRuns();
     case "done":
       return set(null, [LABELS.ready, LABELS.refine]);
   }
@@ -190,6 +212,8 @@ export type Want = {
   wait: WaitKind | null;
   /** 書き足す進め方（リファインメントの完了。無ければ null） */
   mode: Mode | null;
+  /** この仕事のまとまりと係の回のかかわり（無ければ none。labelOf） */
+  stake?: Stake;
 };
 
 /** 番のラベルの差分（付けるもの・外すもの。外すものは今付いている名前のまま。旧ラベルも新しいラベルとして読んで外す） */
@@ -198,6 +222,10 @@ export function labelDiff(
   labels: readonly string[],
 ): { add: StatusLabel[]; remove: string[] } {
   if (want.kind === "keep") return { add: [], remove: [] };
+  if (want.kind === "drop") {
+    const drop = new Set<string>(want.labels);
+    return { add: [], remove: labels.filter((l) => drop.has(l) || drop.has(normalizeLabel(l))) };
+  }
   const managed = new Set<string>([...OWN_LABELS, ...want.also]);
   const remove = labels.filter(
     (l) => (managed.has(l) || managed.has(normalizeLabel(l))) && l !== want.label,
@@ -217,7 +245,7 @@ export function writesOf(
   names: StatusNames = DEFAULT_STATUS_NAMES,
 ): Write[] {
   const writes: Write[] = [];
-  const diff = labelDiff(labelOf(want.phase, want.wait, sink), current.labels);
+  const diff = labelDiff(labelOf(want.phase, want.wait, sink, want.stake), current.labels);
   if (sink.kind === "labels" && want.mode !== null) {
     const label = sink.mode[want.mode];
     if (!current.labels.includes(label)) diff.add.push(label);

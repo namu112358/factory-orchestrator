@@ -451,9 +451,11 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
     const working = ledger([run({ run: 1, job: "implement" })]);
     const s = step(working, observed({ labels: [...WORKING, LABELS.interactive] }), T0 + 5 * MIN);
     assert.equal(s.p.phase, "human-driven");
+    // 係の回が書いた status:in-progress を外す（Issue #147。人が付けた implement:interactive などには触らない）
     assert.deepEqual(s.p.actions, [
       { type: "end-run", issue: ISSUE, run: 1, end: "stopped", at: T0 + 5 * MIN },
       { type: "stop-run", issue: ISSUE, run: 1 },
+      { type: "labels", issue: ISSUE, add: [], remove: [LABELS.inProgress] },
     ]);
     assert.deepEqual(plan(s.ledger, s.observed, T0 + 6 * MIN).actions, []);
     const review = observed({
@@ -473,9 +475,10 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
     );
     assert.equal(s.p.phase, "human-wait");
     assert.equal(s.p.wait, "human");
-    // 人が付けたものに触らない（status:in-progress も残す）
+    // 人が付けたもの（needs:help・status:ready・implement:auto）に触らない。係の回が書いた status:in-progress は外す（Issue #147）
     assert.deepEqual(s.p.actions, [
       { type: "wait", issue: ISSUE, reason: "human", labelWritten: true, run: null, sha: "a1" },
+      { type: "labels", issue: ISSUE, add: [], remove: [LABELS.inProgress] },
     ]);
     const failed = plan(
       s.ledger,
@@ -957,9 +960,10 @@ describe("親のレビューの止める指摘・止めない指摘（cebd40f �
         observed({ labels: [...WORKING, ...stopLabels] }),
         T0 + 5 * MIN,
       );
-      assert.deepEqual(stopping.p.actions.slice(-2), [
+      assert.deepEqual(stopping.p.actions.slice(-3), [
         { type: "end-run", issue: ISSUE, run: 2, end: "stopped", at: T0 + 5 * MIN },
         { type: "stop-run", issue: ISSUE, run: 2 },
+        { type: "labels", issue: ISSUE, add: [], remove: [LABELS.inProgress] },
       ]);
       // 40 分後: 期限切れで終えない
       const later = step(stopping.ledger, stopping.observed, T0 + 45 * MIN);

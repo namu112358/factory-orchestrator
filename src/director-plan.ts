@@ -774,8 +774,13 @@ export class PlanEngine {
     const waitingSince =
       head.turn === "waiting" && head.waiting_since !== null ? head.waiting_since : now;
     const settings = this.settings();
+    // /done の refined で書く進め方のラベル（1 度だけ。今の姿にあれば書かない）。足りないものには数えない（Issue #147）
+    let modeAdd = head.mode_add;
+    if (modeAdd !== null && observed.labels.includes(modeAdd)) modeAdd = null;
     const p = liftRuns(
-      planOne(ledger, observed, now, others, waitingSince, owners, this.host.limits()),
+      planOne(ledger, observed, now, others, waitingSince, owners, this.host.limits(), {
+        adding: modeAdd === null ? [] : [modeAdd],
+      }),
       Math.max(head.run_floor, 0),
     );
     const fire = p.actions.find((a) => a.type === "fire");
@@ -801,8 +806,6 @@ export class PlanEngine {
     let labelsSeq = head.labels_seq;
     let statusKey: string | null = null;
     let readyKey: string | null = null;
-    let modeAdd = head.mode_add;
-    if (modeAdd !== null && observed.labels.includes(modeAdd)) modeAdd = null;
     const labelWrite = p.actions.find((a) => a.type === "labels");
     const add: StatusLabel[] = labelWrite?.type === "labels" ? [...labelWrite.add] : [];
     const remove: StatusLabel[] =
@@ -811,7 +814,6 @@ export class PlanEngine {
             WRITTEN_LABELS.includes(l as StatusLabel),
           ) as StatusLabel[])
         : [];
-    // /done の refined で書く進め方のラベル（1 度だけ。今の姿にあれば書かない）
     if (modeAdd !== null && !add.includes(modeAdd as StatusLabel)) add.push(modeAdd as StatusLabel);
     for (const a of p.actions) {
       switch (a.type) {
