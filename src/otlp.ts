@@ -16,6 +16,7 @@ import { DIRECTOR_NAME } from "./director.ts";
 import { forwardDelivery, inboxStatement } from "./forward.ts";
 import { checkKey } from "./ingest.ts";
 import { rejectJson } from "./rejection.ts";
+import { repositoryOf } from "./repository.ts";
 import { type RunColumn, withRunColumn } from "./run-column.ts";
 
 /** OTLP の受け口が読む設定。OTLP_KEY は任意の秘密の値なので、生成した Env の型には無い（無ければすべて断る） */
@@ -78,7 +79,7 @@ async function runInBatches(env: Env, statements: D1PreparedStatement[]): Promis
  */
 function sessionStatement(env: Env, sessionId: string): D1PreparedStatement {
   return env.DB.prepare(
-    `INSERT INTO sessions (session_id, issue, run, ccr_session_id, model, first_at, last_at)
+    `INSERT INTO sessions (session_id, issue, run, ccr_session_id, model, first_at, last_at, repository)
      SELECT
        e.session_id,
        (SELECT x.issue FROM otel_events AS x
@@ -94,14 +95,15 @@ function sessionStatement(env: Env, sessionId: string): D1PreparedStatement {
         WHERE x.session_id = e.session_id AND x.name = 'claude_code.api_request' AND x.model IS NOT NULL
         GROUP BY x.model ORDER BY COUNT(*) DESC, x.model LIMIT 1),
        MIN(e.at),
-       MAX(e.at)
+       MAX(e.at),
+       ?
      FROM otel_events AS e
      WHERE e.session_id = ?
      GROUP BY e.session_id
      ON CONFLICT (session_id) DO UPDATE SET
        issue = excluded.issue, run = excluded.run, ccr_session_id = excluded.ccr_session_id,
        model = excluded.model, first_at = excluded.first_at, last_at = excluded.last_at`,
-  ).bind(sessionId);
+  ).bind(repositoryOf(env), sessionId);
 }
 
 const jsonText = (v: unknown) => JSON.stringify(v);
@@ -119,8 +121,9 @@ async function eventStatement(
        (id, name, at, session_id, ccr_session_id, prompt_id, sequence, issue, ${column},
         tool_name, success, duration_ms, error_type, decision, decision_source, permission_mode,
         status_code, model, cost_usd, input_tokens, output_tokens, cache_read_tokens,
-        cache_creation_tokens, attributes, attribute_keys, resource, resource_keys, received_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        cache_creation_tokens, attributes, attribute_keys, resource, resource_keys, received_at,
+        repository)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (id) DO NOTHING`,
   ).bind(
     id,
@@ -151,6 +154,7 @@ async function eventStatement(
     jsonText(e.resource),
     jsonText(e.resourceKeys),
     receivedAt,
+    repositoryOf(env),
   );
 }
 
@@ -163,8 +167,8 @@ async function metricStatement(
   return env.DB.prepare(
     `INSERT INTO otel_metrics
        (id, name, unit, kind, temporality, value, count, start_at, at, session_id, issue, ${column},
-        attributes, attribute_keys, resource, received_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        attributes, attribute_keys, resource, received_at, repository)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (id) DO NOTHING`,
   ).bind(
     await sha256Hex(fingerprint(p)),
@@ -183,6 +187,7 @@ async function metricStatement(
     jsonText(p.attributeKeys),
     jsonText(p.resource),
     receivedAt,
+    repositoryOf(env),
   );
 }
 
@@ -299,8 +304,8 @@ async function spanStatement(
        (id, trace_id, span_id, parent_span_id, name, start_at, end_at, duration_ms, status,
         session_id, ccr_session_id, issue, ${column}, tool_name, model, input_tokens, output_tokens,
         cache_read_tokens, cache_creation_tokens, success, event_names, attributes, attribute_keys,
-        resource, resource_keys, received_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        resource, resource_keys, received_at, repository)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (id) DO NOTHING`,
   ).bind(
     id,
@@ -329,6 +334,7 @@ async function spanStatement(
     jsonText(s.resource),
     jsonText(s.resourceKeys),
     receivedAt,
+    repositoryOf(env),
   );
 }
 

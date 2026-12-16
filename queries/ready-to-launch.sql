@@ -24,13 +24,18 @@
 --      毎時の突き合わせで直した合図は、github_events に無いので数えない。時刻は UNIX 時刻のミリ秒。
 --   5. 指揮が写した status:ready のこだま（github_events.ignored = 'echo'。Issue #70・0015_actor.sql）は数えない。
 --      前の設定 GITHUB_WRITE_LOGIN で見分けた行（own = 1。0011_fix_job.sql）も数えない。どちらの列も無かった間の行は、見分けられないので数える。
-WITH readies AS (
+WITH
+-- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/repositories.md）
+scope(pattern) AS (VALUES ('*')),
+readies AS (
   SELECT
+    repository,
     issue,
     received_at AS ready_at,
-    LEAD(received_at) OVER (PARTITION BY issue ORDER BY received_at, rowid) AS next_ready_at
+    LEAD(received_at) OVER (PARTITION BY repository, issue ORDER BY received_at, rowid) AS next_ready_at
   FROM github_events
   WHERE event = 'issues' AND action = 'labeled' AND label = 'status:ready'
+    AND repository GLOB (SELECT pattern FROM scope)
     -- 指揮が写した status:ready（整え終えたとき）は、人の合図ではないので数えない
     -- （ignored は 0015_actor.sql、own は 0011_fix_job.sql で足した列）
     AND COALESCE(ignored, '') <> 'echo'
@@ -42,7 +47,8 @@ paired AS (
     (
       SELECT MIN(c.received_at)
       FROM routine_claims c
-      WHERE c.issue = r.issue
+      WHERE c.repository = r.repository
+        AND c.issue = r.issue
         AND c.claimed = 1
         AND c.job = 'implement'
         AND c.received_at >= r.ready_at
@@ -51,7 +57,8 @@ paired AS (
     (
       SELECT MIN(COALESCE(a.processed_at, a.at))
       FROM director_actions a
-      WHERE a.issue = r.issue
+      WHERE a.repository = r.repository
+        AND a.issue = r.issue
         AND a.type = 'fire'
         AND a.reason = 'gate'
         AND COALESCE(a.processed_at, a.at) >= r.ready_at

@@ -1,8 +1,11 @@
--- runs を記録から作り直す（Issue #96。1 行 = 回（Issue と回の番号））
+-- runs を記録から作り直す（Issue #96。1 行 = 回（リポジトリと Issue と回の番号））
 --
 -- 何が分かるか:
---   指揮が書いた runs と同じ形の行。`INSERT OR REPLACE INTO runs SELECT * FROM (この問い合わせ)` の形で使う。
---   migrations/0019_runs.sql は、この問い合わせ（WITH から最後まで）で、今ある記録から runs を埋める。
+--   指揮が書いた runs と同じ形の行（owner を除く）。回はリポジトリ（repository。Issue #135）ごとに分ける。
+--   `INSERT OR REPLACE INTO runs (repository, issue, run, job, requested_at, fired_at, claimed_at, ended_at, end_kind,
+--   outcome, fire_failures, session_id) SELECT * FROM (この問い合わせ)` の形で使い、続けて rebuild-run-owners.sql を流す。
+--   migrations/0019_runs.sql は、リポジトリの列を足す前のこの問い合わせ（WITH から最後まで）で、今ある記録から runs を埋めた。
+--   1 つのリポジトリ分を見るときは、`SELECT * FROM (この問い合わせ) WHERE repository = 'owner/name'` で絞る。
 --
 -- 前提（指揮の決め方は src/director.ts の runStatements と src/core/runs.ts の runEnd）:
 --   1. 回の行は、次のどれかがある回: 起動の依頼（director_actions の fire。影の間のものも）・起動した試み
@@ -25,39 +28,39 @@
 --   7. 時刻は UNIX 時刻のミリ秒。
 WITH
 actions AS (
-  SELECT issue, run, job, COALESCE(processed_at, at) AS at,
-         ROW_NUMBER() OVER (PARTITION BY issue, run ORDER BY rowid) AS n
+  SELECT repository, issue, run, job, COALESCE(processed_at, at) AS at,
+         ROW_NUMBER() OVER (PARTITION BY repository, issue, run ORDER BY rowid) AS n
   FROM director_actions
   WHERE type = 'fire' AND run IS NOT NULL
 ),
 fired AS (
-  SELECT issue, run, job, called_at, session_id,
-         ROW_NUMBER() OVER (PARTITION BY issue, run ORDER BY called_at, rowid) AS n
+  SELECT repository, issue, run, job, called_at, session_id,
+         ROW_NUMBER() OVER (PARTITION BY repository, issue, run ORDER BY called_at, rowid) AS n
   FROM routine_fire_attempts
   WHERE result = 'fired'
 ),
 failures AS (
-  SELECT issue, run, SUM(CASE WHEN result IN ('error', 'fatal') THEN 1 ELSE 0 END) AS n
+  SELECT repository, issue, run, SUM(CASE WHEN result IN ('error', 'fatal') THEN 1 ELSE 0 END) AS n
   FROM routine_fire_attempts
-  GROUP BY issue, run
+  GROUP BY repository, issue, run
 ),
 claims AS (
-  SELECT issue, run, job, received_at,
-         ROW_NUMBER() OVER (PARTITION BY issue, run ORDER BY received_at, rowid) AS n
+  SELECT repository, issue, run, job, received_at,
+         ROW_NUMBER() OVER (PARTITION BY repository, issue, run ORDER BY received_at, rowid) AS n
   FROM routine_claims
   WHERE claimed = 1
 ),
 moves AS (
-  SELECT issue, run, from_turn, to_turn, reason, COALESCE(processed_at, at) AS at, rowid AS ord,
-         COALESCE(LAG(run) OVER (PARTITION BY issue ORDER BY rowid), 0) AS before_run
+  SELECT repository, issue, run, from_turn, to_turn, reason, COALESCE(processed_at, at) AS at, rowid AS ord,
+         COALESCE(LAG(run) OVER (PARTITION BY repository, issue ORDER BY rowid), 0) AS before_run
   FROM turn_transitions
 ),
 ends AS (
-  SELECT issue, run, 'done' AS end_kind, outcome, received_at AS at, 0 AS rank, rowid AS ord
+  SELECT repository, issue, run, 'done' AS end_kind, outcome, received_at AS at, 0 AS rank, rowid AS ord
   FROM routine_dones
   WHERE result = 'accepted'
   UNION ALL
-  SELECT issue, before_run,
+  SELECT repository, issue, before_run,
          CASE
            WHEN reason = 'expire' THEN 'expired'
            WHEN reason IN ('fire-failed', 'fire-timeout') THEN 'fire-failed'
@@ -71,17 +74,18 @@ ends AS (
     AND reason NOT LIKE 'done:%'
 ),
 first_end AS (
-  SELECT issue, run, end_kind, outcome, at,
-         ROW_NUMBER() OVER (PARTITION BY issue, run ORDER BY at, rank, ord) AS n
+  SELECT repository, issue, run, end_kind, outcome, at,
+         ROW_NUMBER() OVER (PARTITION BY repository, issue, run ORDER BY at, rank, ord) AS n
   FROM ends
 ),
 keys AS (
-  SELECT issue, run FROM actions
-  UNION SELECT issue, run FROM fired
-  UNION SELECT issue, run FROM claims
-  UNION SELECT issue, run FROM ends
+  SELECT repository, issue, run FROM actions
+  UNION SELECT repository, issue, run FROM fired
+  UNION SELECT repository, issue, run FROM claims
+  UNION SELECT repository, issue, run FROM ends
 )
 SELECT
+  k.repository,
   k.issue,
   k.run,
   COALESCE(a.job, f.job, c.job) AS job,
@@ -96,9 +100,9 @@ SELECT
   END AS fire_failures,
   f.session_id
 FROM keys AS k
-LEFT JOIN actions AS a ON a.issue = k.issue AND a.run = k.run AND a.n = 1
-LEFT JOIN fired AS f ON f.issue = k.issue AND f.run = k.run AND f.n = 1
-LEFT JOIN failures AS x ON x.issue = k.issue AND x.run = k.run
-LEFT JOIN claims AS c ON c.issue = k.issue AND c.run = k.run AND c.n = 1
-LEFT JOIN first_end AS e ON e.issue = k.issue AND e.run = k.run AND e.n = 1
-ORDER BY k.issue, k.run
+LEFT JOIN actions AS a ON a.repository = k.repository AND a.issue = k.issue AND a.run = k.run AND a.n = 1
+LEFT JOIN fired AS f ON f.repository = k.repository AND f.issue = k.issue AND f.run = k.run AND f.n = 1
+LEFT JOIN failures AS x ON x.repository = k.repository AND x.issue = k.issue AND x.run = k.run
+LEFT JOIN claims AS c ON c.repository = k.repository AND c.issue = k.issue AND c.run = k.run AND c.n = 1
+LEFT JOIN first_end AS e ON e.repository = k.repository AND e.issue = k.issue AND e.run = k.run AND e.n = 1
+ORDER BY k.repository, k.issue, k.run

@@ -32,7 +32,9 @@ type Row = {
 const rows = async () =>
   (
     await env.DB.prepare(
-      "SELECT * FROM rejected_requests ORDER BY minute, port, method, status, reason, key_kind",
+      // リポジトリの列（Issue #135）は、下の作り替えの確かめ（0009 を流し直すと列が無くなる）で比べないので、選ばない
+      `SELECT minute, port, method, status, reason, key_kind, count, first_at, last_at
+       FROM rejected_requests ORDER BY minute, port, method, status, reason, key_kind`,
     ).all<Row>()
   ).results;
 
@@ -484,6 +486,7 @@ describe("断ったリクエストの記録（rejected_requests）", () => {
       }>()
     ).results.map((c) => c.name);
     expect(columns).toEqual([
+      "repository",
       "minute",
       "port",
       "method",
@@ -601,6 +604,7 @@ describe("queries/rejections.sql", () => {
     const result = (await env.DB.prepare(rejections).all()).results;
     expect(result).toEqual([
       {
+        repository: env.GITHUB_REPOSITORY,
         port: "claim",
         status: 401,
         reason: "bad-key",
@@ -611,6 +615,7 @@ describe("queries/rejections.sql", () => {
         last_at: T + 2 * REJECTION_BUCKET_MS,
       },
       {
+        repository: env.GITHUB_REPOSITORY,
         port: "otlp-logs",
         status: 415,
         reason: "bad-type",

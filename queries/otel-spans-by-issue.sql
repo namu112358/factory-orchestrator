@@ -21,6 +21,7 @@
 --   2. 同じセッションが同じ回を 2 度取った行があっても、足し過ぎないよう、Issue・回・セッションを 1 つにまとめてから結ぶ。
 --   3. 同じスパンは受け口で 1 行にまとめてあるので、送り直しで足し過ぎない。
 SELECT
+  c.repository,
   c.issue,
   c.run,
   s.name,
@@ -37,9 +38,9 @@ SELECT
   MAX(s.start_at) AS last_at
 FROM otel_spans s
 JOIN (
-  SELECT DISTINCT issue, run, session_id
+  SELECT DISTINCT repository, issue, run, session_id
   FROM routine_claims
   WHERE claimed = 1 AND session_id IS NOT NULL
 ) c ON c.session_id = s.session_id
-GROUP BY c.issue, c.run, s.name
-ORDER BY c.issue, c.run, s.name
+GROUP BY c.repository, c.issue, c.run, s.name
+ORDER BY c.repository, c.issue, c.run, s.name

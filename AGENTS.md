@@ -31,6 +31,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `src/slack.ts`         | 人の番の Slack の知らせ（DM と毎時のまとめ。キューの受け手。`docs/slack.md`）                                                                                                                                      |
 | `src/plan-shadow.ts`   | 今の姿を読んで決める形の影（`PLAN_SHADOW` が `1` のときだけ GitHub を読む。判定は `src/core/plan.ts`。`docs/plan-shadow.md`）                                                                                      |
 | `src/director-plan.ts` | 今の姿を読んで決める形の指揮（`DIRECTOR_ENGINE` が `plan` のときだけ。合図をまとめて見直し、台帳を持つ。判定は `src/core/plan.ts`・`plan-ledger.ts`。`docs/plan-engine.md`）                                       |
+| `src/repository.ts`    | D1 の記録の表のリポジトリの列に入れる値（`GITHUB_REPOSITORY`）を読む。D1 は複数のリポジトリで共有する（`docs/repositories.md`）                                                                                    |
 | `src/core/`            | 番の移りと関門を決める関数・出来事を番の出来事に直す関数                                                                                                                                                           |
 | `test/core/`           | `src/core/` のテスト（`node:test`）                                                                                                                                                                                |
 | `test/worker/`         | Worker のテスト（Vitest。Worker の実行環境の中で動く）                                                                                                                                                             |

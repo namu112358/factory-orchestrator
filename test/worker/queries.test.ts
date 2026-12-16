@@ -161,6 +161,7 @@ describe("問い合わせ: フェーズ別の時間", () => {
         median_ms: 2.5 * MIN,
         max_ms: 5 * MIN,
         max_issue: 4,
+        max_repository: "",
         open_count: 0,
       },
       // 6・15・20 分 → 奇数件なので真ん中の 15。Issue 4 は AI の番のまま
@@ -171,6 +172,7 @@ describe("問い合わせ: フェーズ別の時間", () => {
         median_ms: 15 * MIN,
         max_ms: 20 * MIN,
         max_issue: 2,
+        max_repository: "",
         open_count: 1,
       },
       // 12・20 分 → 偶数件
@@ -181,6 +183,7 @@ describe("問い合わせ: フェーズ別の時間", () => {
         median_ms: 16 * MIN,
         max_ms: 20 * MIN,
         max_issue: 1,
+        max_repository: "",
         open_count: 0,
       },
       // 30 分の 1 件。Issue 2 は人の番のまま
@@ -191,6 +194,7 @@ describe("問い合わせ: フェーズ別の時間", () => {
         median_ms: 30 * MIN,
         max_ms: 30 * MIN,
         max_issue: 3,
+        max_repository: "",
         open_count: 1,
       },
     ]);
@@ -244,6 +248,7 @@ describe("問い合わせ: フェーズ別の時間", () => {
         median_ms: null,
         max_ms: null,
         max_issue: null,
+        max_repository: null,
         open_count: 0,
       })),
     );
@@ -711,6 +716,7 @@ describe("問い合わせ: 取りこぼし", () => {
         retrying: 0,
         skipped: 1,
         oldest_received_at: null,
+        oldest_repository: null,
         oldest_delivery_id: null,
         oldest_issue: null,
         oldest_age_ms: null,

@@ -15,6 +15,7 @@
 --   2. cost_usd は Claude Code が見積もった値で、請求の額とは限らない。
 --   3. 同じ記録は受け口で 1 行にまとめてあるので、送り直しで足し過ぎない。
 SELECT
+  repository,
   issue,
   run,
   COUNT(DISTINCT COALESCE(ccr_session_id, session_id)) AS sessions,
@@ -28,5 +29,5 @@ SELECT
   MAX(at) AS last_at
 FROM otel_events
 WHERE name = 'claude_code.api_request'
-GROUP BY issue, run
-ORDER BY issue, run
+GROUP BY repository, issue, run
+ORDER BY repository, issue, run
