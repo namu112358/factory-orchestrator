@@ -5,6 +5,7 @@ import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test"
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { Delivery } from "../../src/director.ts";
 import { handleGithub } from "../../src/ingest.ts";
 import worker from "../../src/index.ts";
 import { handleClaim } from "../../src/routine.ts";
@@ -190,10 +191,20 @@ const opened = (pr: number, ref: string, headRepo = REPO) => ({
   sender: { login: "dev-a" },
 });
 
-const inbox = (delivery: string) =>
-  env.DB.prepare("SELECT issue, event, pull FROM director_inbox WHERE delivery_id = ?")
-    .bind(delivery)
-    .first<{ issue: number; event: string; pull: string | null }>();
+/** 受け口が指揮へ渡した出来事を控える env（指揮には届けない。Issue #249） */
+const handed: Delivery[] = [];
+const capturing = (base: Env): Env => ({
+  ...base,
+  DIRECTOR: {
+    getByName: () => ({
+      receive: async (d: Delivery) => {
+        handed.push(d);
+        return { duplicate: false, accepted: true };
+      },
+    }),
+  } as unknown as Env["DIRECTOR"],
+});
+const delivered = (delivery: string) => handed.find((d) => d.deliveryId === delivery);
 const fact = async (delivery: string) =>
   JSON.parse(
     (await env.DB.prepare("SELECT fact FROM github_events WHERE delivery_id = ?")
@@ -207,9 +218,8 @@ describe("POST /github（設定を替えたとき）", () => {
       "pull_request",
       opened(9101, "dev-a/issue-12103-r2"),
     );
-    expect((await handleGithub(request, named)).status).toBe(200);
-    expect(await inbox(delivery)).toMatchObject({ issue: 12103 });
-    expect(JSON.parse((await inbox(delivery))!.event)).toMatchObject({ type: "pr-opened" });
+    expect((await handleGithub(request, capturing(named))).status).toBe(200);
+    expect(delivered(delivery)).toMatchObject({ issue: 12103, event: { type: "pr-opened" } });
     expect(await fact(delivery)).toMatchObject({
       issue: 12103,
       headRef: "dev-a/issue-12103-r2",
@@ -223,8 +233,8 @@ describe("POST /github（設定を替えたとき）", () => {
       "pull_request",
       opened(9102, "dev-a/issue-12104"),
     );
-    expect((await handleGithub(request, env)).status).toBe(200);
-    expect(await inbox(delivery)).toMatchObject({ issue: 0, event: "null" });
+    expect((await handleGithub(request, capturing(env))).status).toBe(200);
+    expect(delivered(delivery)).toMatchObject({ issue: 0, event: null });
     expect(await fact(delivery)).toMatchObject({ issue: null });
   });
 
@@ -233,8 +243,8 @@ describe("POST /github（設定を替えたとき）", () => {
       "pull_request",
       opened(9103, "dev-a/issue-12105", { id: 2, full_name: "stranger/repo" }),
     );
-    expect((await handleGithub(request, named)).status).toBe(200);
-    expect(await inbox(delivery)).toMatchObject({ issue: 0, event: "null" });
+    expect((await handleGithub(request, capturing(named))).status).toBe(200);
+    expect(delivered(delivery)).toMatchObject({ issue: 0, event: null });
     const row = await env.DB.prepare("SELECT ignored FROM github_events WHERE delivery_id = ?")
       .bind(delivery)
       .first<{ ignored: string | null }>();
