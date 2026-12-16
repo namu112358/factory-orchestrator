@@ -133,9 +133,12 @@ AI の番・外の番は、GitHub の姿だけを根拠に巻き戻しません�
 
 - アラームは 1 つだけなので、いつも、いちばん近い期限（`nextAlarm`）に掛け直します。期限が無ければ外します。
 - 期限切れ（AI の番・外の番）は、同じ仕事を回を上げて出し直します。期限切れは 2 つに分けて数え、どちらかが続けて 2 回になったら人の番にして `needs:help` を写します（`src/core/deadline.ts`）。
-  - 着手しない期限切れ（着手までの 15 分・外の番の 30 分）: `expired`。回を取ると 0 に戻ります（前の回が空振りでも、着手した回が後で黙ったときは出し直す）。
+  - 着手しない期限切れ（着手までの 15 分・外の番の 4 時間）: `expired`。回を取ると 0 に戻ります（前の回が空振りでも、着手した回が後で黙ったときは出し直す）。
   - 着手した後に黙った期限切れ（回を取った後の 20 分。生存の知らせで延びる）: `stalled`。回を取っても 0 に戻りません（取っては黙る輪を、2 回で止める）。
   - どちらも、出来事で番が移ったら 0 に戻ります。
+- 外の番の期限切れで、Pullfrog の合否がもう通っている（CI だけを待っている）ときは、レビューの起こし直し（`rereview`）は無駄なので起動せず、人の番にします。
+- Approve 待ち（PR の頭の commit で `check` と `pullfrog-approval` が通り、Ready にした後。外の番で `passed`）は期限を持たず、人の番にしません（Issue #122）。入りと出は D1 の `approval_waits`（`migrations/0021_approval_waits.sql`）に残し、待ち時間は `queries/approval-waits.sql` で出します。Approve 待ちは関門の枠（`WIP_LIMIT`）を使いません。
+- 係が期限切れで人の番にした Issue（台帳の `expiredHuman`）は、PR の頭の commit で両方が通ったら、係が `needs:help` を外して Approve 待ちに戻します。人が付けた `needs:*`・人が AI に任せないと決めた後（`implement:interactive` を付けた・`implement:auto` を外した）・ほかの理由の人の番は戻しません。台帳の列 `expired_human` を足す前から人の番にいる行は 0 のままで、係は戻しません（今までどおり人が `needs:help` を外す）。
 - 番か回の番号が変わるたびに、移り（Issue・前の番・後の番・理由・回の番号・時刻）を D1 の `turn_transitions` に書きます。時刻は 2 つあります。`at` は出来事の時刻（関門・期限切れは指揮の時刻）、`processed_at` は指揮が処理した時刻（指揮の時計。`director_actions` にもある）です。受け箱から遅れて渡された出来事では `at` の並びが処理した順と食い違うので、処理した順に並べるときは `processed_at` を使います（`0003_reconcile.sql` より前の行は NULL）。理由は、番の出来事の種類・`gate`（関門）・`expire`（期限切れ）です。
 - core が返す「すること」（Routine の起動を頼む・ラベルを写す）は、D1 の `director_actions` に書きます。影の間（既定）は書くだけで、どこにも送りません（`shadow` = 1）。
 - 影かどうかは、`wrangler.jsonc` の `vars` の `DIRECTOR_MODE` で切り替えます。`"live"` のときだけ、することを `src/dispatch.ts` の `sendActions` に渡し、Queues に送ります。ほかの値は影です。
@@ -182,7 +185,7 @@ AI の番・外の番は、GitHub の姿だけを根拠に巻き戻しません�
 - 向きの逆の操作（係が付けた `status:ready` を人が外した、など）は、こだまと重なっても人の操作として扱います。人が係より先に同じラベルを付けたときは、係の書き込みが GitHub を変えないので、こだまは来ません（2 重に数えない）。
 - 時刻は GitHub で起きた時刻（`githubEventTime`）で比べるので、受け箱の渡し直しで遅れて届いたこだまも見分けます。
 - 捨てた出来事は、`github_events.ignored` に理由を残します（`migrations/0015_actor.sql`）。`echo`（こだま。指揮が後から埋める）・`no-permission`（書き込みの権限の無い人の、変更を求めるレビュー）・`fork`（fork から出た PR）・`wrong-app`（合否のチェックの名前でも、決めた App のものでない）。理由ごとの数は `queries/ignored-events.sql` で見ます。テストは `test/worker/actor.test.ts`（送り手はすべて同じログイン名）です。
-- 送り手を見ないまま残る見分け: PR を Ready にした `ready_for_review` のこだまは、マージ待ちの印で受け流します（`src/core/turn.ts` の `onPrReady`）。Pullfrog のレビューの書き手は login（`pullfrog[bot]`）、合否のチェックは App の slug で見ます。`.mergify.yml` の `author=`（`ROUTINE_PR_AUTHOR`）は Mergify の条件で、係は出来事を捨てません。
+- 送り手を見ないまま残る見分け: PR を Ready にした `ready_for_review` のこだまは、Approve 待ちの印で受け流します（`src/core/turn.ts` の `onPrReady`）。Pullfrog のレビューの書き手は login（`pullfrog[bot]`）、合否のチェックは App の slug で見ます。`.mergify.yml` の `author=`（`ROUTINE_PR_AUTHOR`）は Mergify の条件で、係は出来事を捨てません。
 
 ### `POST /claim`・`POST /done`
 
@@ -265,7 +268,7 @@ AI の番・外の番は、GitHub の姿だけを根拠に巻き戻しません�
 | `graphql_error_type`・`graphql_error_message` | Ready の GraphQL の答えの最初の誤りの `type` と、`message` の先頭 200 文字（200 でも誤りが返ることがある）                                 |
 | `attempts`                                    | キューから受け取った回数。10 回め（`wrangler.jsonc` の `max_retries` と同じ）でまだ受け直すなら、キューが黙って捨てる前に `gave-up` にする |
 
-- あきらめた Ready は、指揮に知らせ（`readyFailed`）、マージ待ちでその commit を待っていれば人の番にして `needs:help` を写します（Mergify は draft を入れないので、待ってもマージされない）。
+- あきらめた Ready は、指揮に知らせ（`readyFailed`）、Approve 待ちでその commit を待っていれば人の番にして `needs:help` を写します（Mergify は draft を入れないので、待ってもマージされない）。
 - あきらめたラベルの写しは、番を動かさず、`GET /state` の `labelGaveUp` に出します（人の番の写しも、同じ理由で書けないことが多いため）。
 
 ### コマンド
@@ -360,7 +363,7 @@ npx wrangler d1 execute routines-metrics --remote --file=queries/phase-durations
 ```
 
 - 手元の D1 に流すときは、`--remote` を `--local` に替えます（既定は手元です）。
-- 問い合わせは `phase-durations`（フェーズ別の時間）・`phase-durations-by-task`（種類・リスク・難しさ別）・`double-launch`・`empty-launch-ratio`・`ready-to-launch`・`stop-reasons`・`inbox-backlog`・`rejections`（断ったリクエストの、口・状態・理由ごとの回数）・`ignored-events`（だれの操作かで捨てた出来事の、理由ごとの数。#70）・`rebuild-*`（PR・PR の版・チェック・レビューの表を `github_events` から作り直す。#79。回とセッションの表を記録から作り直す。#96）です。結果の使い方は `docs/results/cloudflare-factory-poc.md` にあります。
+- 問い合わせは `phase-durations`（フェーズ別の時間）・`phase-durations-by-task`（種類・リスク・難しさ別）・`double-launch`・`empty-launch-ratio`・`ready-to-launch`・`stop-reasons`・`inbox-backlog`・`rejections`（断ったリクエストの、口・状態・理由ごとの回数）・`ignored-events`（だれの操作かで捨てた出来事の、理由ごとの数。#70）・`approval-waits`（Approve 待ちの入りごとの待ち時間。#122）・`rebuild-*`（PR・PR の版・チェック・レビューの表を `github_events` から作り直す。#79。回とセッションの表を記録から作り直す。#96）です。結果の使い方は `docs/results/cloudflare-factory-poc.md` にあります。
 - テストは `test/worker/queries.test.ts` で、同じ SQL のファイルを読んで、見本の行に流します。
 
 ### デプロイの前に人がすること

@@ -2,8 +2,9 @@ import { START_DEADLINE_MS, WIP_LIMIT } from "./rules.ts";
 import { fireAction, moved, NOT_PASSED, unchanged } from "./step.ts";
 import type { Action, IssueState, Step } from "./types.ts";
 
+/** 枠を使う Issue。AI の番と、Approve 待ちでない外の番（rules.ts の WIP_LIMIT） */
 const occupiesSlot = (state: IssueState): boolean =>
-  state.turn === "ai" || state.turn === "outside";
+  state.turn === "ai" || (state.turn === "outside" && !state.passed);
 
 function byWaitingOrder(a: IssueState, b: IssueState): number {
   const at = a.waitingSince ?? Number.MAX_SAFE_INTEGER;
@@ -11,7 +12,7 @@ function byWaitingOrder(a: IssueState, b: IssueState): number {
   return at === bt ? a.issue - b.issue : at - bt;
 }
 
-/** 空きの数。AI の番と外の番の Issue の数が上限より少ない分だけ（0 未満にしない） */
+/** 空きの数。AI の番と外の番（Approve 待ちを除く）の Issue の数が上限より少ない分だけ（0 未満にしない） */
 export function openSlots(states: readonly IssueState[]): number {
   return Math.max(0, WIP_LIMIT - states.filter(occupiesSlot).length);
 }

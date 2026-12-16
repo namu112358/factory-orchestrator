@@ -194,8 +194,36 @@ describe("起動を待つ回の期限（holdForFire・fireStarted）", () => {
     assert.equal(fireStarted(started(), 1, "implement", at).state.deadline, at + START_DEADLINE_MS);
     assert.equal(fireStarted(started({ claimed: true }), 1, "implement", at).accepted, false);
     assert.equal(fireStarted(started(), 2, "implement", at).accepted, false, "前の回");
-    const outside = state({ turn: "outside", run: 1, deadline: T });
-    assert.equal(fireStarted(outside, 1, "rereview", at).accepted, false, "外の番は変えない");
+    const outside = state({ turn: "outside", run: 1, deadline: T + OUTSIDE_DEADLINE_MS + at });
+    assert.equal(
+      fireStarted(outside, 1, "rereview", at).accepted,
+      false,
+      "外の番の期限がもっと先なら縮めない",
+    );
+  });
+
+  it("レビューの起こし直しが遅れた後に起動できたら、そこから外の番の期限（4 時間）を待つ（Issue #122）", () => {
+    const outside = state({ turn: "outside", run: 2, deadline: T + OUTSIDE_DEADLINE_MS });
+    // /fire が 429 で遅れた: 待つ間の期限は、最初に試みた時刻 + MAX_FIRE_WAIT_MS で頭打ち
+    const held = holdForFire(outside, "rereview", { notBefore: T + 5 * MIN, since: T }, T);
+    assert.equal(held.state.deadline, T + MAX_FIRE_WAIT_MS, "起動を待つ間は、あきらめる時刻で切る");
+    // 10 分後に起動できた: 起動できた時刻から 4 時間に延ばす
+    const at = T + 10 * MIN;
+    const fired = fireStarted(held.state, 2, "rereview", at);
+    assert.equal(fired.state.deadline, at + OUTSIDE_DEADLINE_MS);
+    assert.deepEqual(fired.actions, []);
+    assert.equal(
+      fireStarted(fired.state, 2, "rereview", at).accepted,
+      false,
+      "同じ知らせは何もしない",
+    );
+    assert.equal(fireStarted(held.state, 1, "rereview", at).accepted, false, "前の回");
+    const approval = { ...held.state, passed: true, deadline: null };
+    assert.equal(
+      fireStarted(approval, 2, "rereview", at).accepted,
+      false,
+      "Approve 待ちに期限を付けない",
+    );
   });
 
   it("起動を待っている回は、期限切れにせず期限を延ばす（次に試せる時刻、過ぎていれば今から）", () => {
@@ -210,8 +238,10 @@ describe("起動を待つ回の期限（holdForFire・fireStarted）", () => {
     assert.equal(late.state.deadline, T + START_DEADLINE_MS, "受け直しが遅れているときは今から");
     const outside = state({ turn: "outside", run: 1, deadline: T });
     assert.equal(
-      holdForFire(outside, "rereview", wait, T).state.deadline,
-      T + 5 * MIN + OUTSIDE_DEADLINE_MS,
+      holdForFire(outside, "rereview", { notBefore: T - MIN, since: T - 10 * MIN }, T).state
+        .deadline,
+      T - 10 * MIN + MAX_FIRE_WAIT_MS,
+      "起こし直しの起動を待つ間は、あきらめる時刻（最初の試み + 1 時間）まで待つ。起動できたら fireStarted が 4 時間に延ばす",
     );
   });
 

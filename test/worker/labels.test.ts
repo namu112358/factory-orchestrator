@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { MAX_FIXES } from "../../src/core/rules.ts";
+import { MAX_FIXES, OUTSIDE_DEADLINE_MS } from "../../src/core/rules.ts";
 import { WIP_LIMIT } from "../../src/core/rules.ts";
 import { clearRecords, Factory, issueLabel, MIN, pullRequest, rows } from "./support/factory.ts";
 
@@ -291,8 +291,8 @@ describe("人の番の出口: 人が needs:* を外すと、前の仕事の待�
   it("直しの途中で needs:help になった後に、人が PR を閉じたら、外すと実装からやり直す", async () => {
     const f = await Factory.create("live");
     await opened(f, 6657);
-    await f.advance(31 * MIN);
-    await f.advance(31 * MIN);
+    await f.advance(OUTSIDE_DEADLINE_MS + MIN);
+    await f.advance(OUTSIDE_DEADLINE_MS + MIN);
     expect(await f.stateOf(6657)).toMatchObject({ turn: "human", work: "fix" });
     await f.pump();
     await f.webhook(pullRequest(6657, prOf(6657), f.now, "closed"));
@@ -304,8 +304,8 @@ describe("人の番の出口: 人が needs:* を外すと、前の仕事の待�
   it("直しの待ちの間に人が PR を閉じたら、閉じた PR に直しを起動せず、実装の回を起動する", async () => {
     const f = await Factory.create("live");
     await opened(f, 6658);
-    await f.advance(31 * MIN);
-    await f.advance(31 * MIN);
+    await f.advance(OUTSIDE_DEADLINE_MS + MIN);
+    await f.advance(OUTSIDE_DEADLINE_MS + MIN);
     expect(await f.stateOf(6658)).toMatchObject({ turn: "human", work: "fix" });
     await f.pump();
     // 枠を埋めて、needs:help を外した 6658 を直しの待ちにする
@@ -322,9 +322,9 @@ describe("人の番の出口: 人が needs:* を外すと、前の仕事の待�
   it("外の番の期限切れが続いて needs:help になったときも、外すと直しとして起動する", async () => {
     const f = await Factory.create("live");
     await opened(f, 6656);
-    // 外の番の期限（30 分）が 2 回切れると、人の番
-    await f.advance(31 * MIN);
-    await f.advance(31 * MIN);
+    // 外の番の期限（4 時間）が 2 回切れると、人の番
+    await f.advance(OUTSIDE_DEADLINE_MS + MIN);
+    await f.advance(OUTSIDE_DEADLINE_MS + MIN);
     expect(await f.stateOf(6656)).toMatchObject({ turn: "human", work: "fix" });
     await f.pump();
     expect(f.github.labelsOf(6656)).toEqual(["implement:auto", "needs:help"]);

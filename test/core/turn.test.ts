@@ -6,7 +6,6 @@ import { openSlots } from "../../src/core/gate.ts";
 import {
   AI_DEADLINE_MS,
   FIX_DEADLINE_MS,
-  MERGE_DEADLINE_MS,
   OUTSIDE_DEADLINE_MS,
   START_DEADLINE_MS,
   WIP_LIMIT,
@@ -273,15 +272,12 @@ describe("表に無い場面は、人の番にするか、何もしない", () =
     const r = decide(outside(), { type: "review-passed", humanCheck: false, head, at: T });
     assert.equal(r.state.turn, "outside");
     assert.equal(r.state.reviewSha, head.sha);
-    assert.equal(r.state.passed, false, "CI がまだなので、マージ待ちにしない");
+    assert.equal(r.state.passed, false, "CI がまだなので、Approve 待ちにしない");
     assert.equal(r.state.deadline, T + OUTSIDE_DEADLINE_MS, "期限は外の番のまま");
     assert.deepEqual(r.actions, []);
     const both = decide(r.state, { type: "ci-passed", head, at: T + MIN });
-    assert.equal(
-      both.state.deadline,
-      T + MIN + MERGE_DEADLINE_MS,
-      "両方が通ったらマージ待ちの期限",
-    );
+    assert.equal(both.state.passed, true, "両方が通ったら Approve 待ち");
+    assert.equal(both.state.deadline, null, "Approve 待ちは期限を持たない（Issue #122）");
     assert.equal(
       decide(outside(), { type: "review-passed", humanCheck: false, at: T }).accepted,
       false,

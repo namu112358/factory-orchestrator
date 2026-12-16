@@ -14,8 +14,17 @@ export const START_DEADLINE_MS = 15 * MINUTE_MS;
  */
 export const AI_DEADLINE_MS = 20 * MINUTE_MS;
 
-/** 外の番（PR のレビュー・CI を待つ）の期限 */
-export const OUTSIDE_DEADLINE_MS = 30 * MINUTE_MS;
+const HOUR_MS = 60 * MINUTE_MS;
+
+/**
+ * 外の番（PR のレビュー・CI を待つ）の期限。切れるとレビューの起こし直し（rereview）を起動し、MAX_EXPIRED 回続いたら人の番にする。
+ * 4 時間にした根拠（Issue #120 の B2・#122）: 本番の開発の流れ（Issue 16 本・PR 16 本）を流し直した実測で、PR で何も起きない
+ * いちばん長い間は中央値 160 分・最大 764 分、最初のレビューまでは中央値 5 分・最大 182 分だった。前の 30 分では、ふつうに
+ * 待っている PR を起こし直し、2 回（1 時間）で人の番にしていた。4 時間なら、最初のレビューの最大（約 3 時間）を 1 回で待て、
+ * 2 回（8 時間）は、何も起きない間の中央値（160 分）の 3 倍になる。最大（約 13 時間）の PR は、2 回めで人の番になりうるが、
+ * 頭の commit でチェックが両方通れば、係が Approve 待ちに戻す（deadline.ts・turn.ts）
+ */
+export const OUTSIDE_DEADLINE_MS = 4 * HOUR_MS;
 
 /**
  * 前の決まり（#51 より前）の直し待ち（人の番で期限のある行）が、直されないまま needs:help を写すまでの長さ。
@@ -24,16 +33,20 @@ export const OUTSIDE_DEADLINE_MS = 30 * MINUTE_MS;
 export const FIX_DEADLINE_MS = 30 * MINUTE_MS;
 
 /**
- * Pullfrog の合否が通った後、Mergify のマージを待つ期限。切れたら人の番にして needs:help を写す
- * （通った後に起こし直しても無駄なので、外の番の期限 OUTSIDE_DEADLINE_MS の出し直しはしない）。
- * Mergify は待ち行列で CI を流し直すことがあるので、外の番の期限より長くする
+ * Approve 待ち（PR の頭の commit で CI と Pullfrog の合否が通り、Ready にした後）が、動かないまま担当者に DM を 1 回送るまでの長さ
+ * （Issue #122）。Approve 待ちは期限で人の番にしない（Ready から Approve まで、本番の実測で中央値 53 分・最大 696 分。前の
+ * マージ待ちの期限 60 分では、ほぼすべての PR が人の番になっていた）。人が忘れていないかを、Approve 待ちに入るごとに 1 回だけ知らせる
  */
-export const MERGE_DEADLINE_MS = 60 * MINUTE_MS;
+export const APPROVAL_REMIND_MS = 24 * HOUR_MS;
 
 /** 1 つの PR で起動する直し（fix）の回数の上限。これだけ直しても、また失敗したら人の番にして needs:help を写す */
 export const MAX_FIXES = 3;
 
-/** AI の番と外の番を合わせた Issue の数の上限 */
+/**
+ * AI の番と外の番を合わせた Issue の数の上限。Approve 待ち（外の番で passed）は数えない（Issue #122。人の Approve を待つ PR が
+ * 枠を埋めて、着手が止まらないように。前は 60 分で人の番にして枠を空けていた）。Approve 待ちから直しに戻ると、関門を通らずに
+ * 枠を使うので、一時的に上限を超えることがある（人ごとの枠は Issue #120 の A3）
+ */
 export const WIP_LIMIT = 3;
 
 /** この回数だけ期限切れが続いたら、人の番にする（着手しない期限切れ・着手した後に黙った期限切れを、それぞれ数える） */
