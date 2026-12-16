@@ -138,7 +138,7 @@ AI の番・外の番は、GitHub の姿だけを根拠に巻き戻しません�
   - どちらも、出来事で番が移ったら 0 に戻ります。
 - 外の番の期限切れで、Pullfrog の合否がもう通っている（CI だけを待っている）ときは、レビューの起こし直し（`rereview`）は無駄なので起動せず、人の番にします。
 - Approve 待ち（PR の頭の commit で `check` と `pullfrog-approval` が通り、Ready にした後。外の番で `passed`）は期限を持たず、人の番にしません（Issue #122）。入りと出は D1 の `approval_waits`（`migrations/0021_approval_waits.sql`）に残し、待ち時間は `queries/approval-waits.sql` で出します。Approve 待ちは関門の枠（`WIP_LIMIT`）を使いません。
-- 係が期限切れで人の番にした Issue（台帳の `expiredHuman`）は、PR の頭の commit で両方が通ったら、係が `needs:help` を外して Approve 待ちに戻します。人が付けた `needs:*`・ほかの理由の人の番は戻しません。
+- 係が期限切れで人の番にした Issue（台帳の `expiredHuman`）は、PR の頭の commit で両方が通ったら、係が `needs:help` を外して Approve 待ちに戻します。人が付けた `needs:*`・人が AI に任せないと決めた後（`implement:interactive` を付けた・`implement:auto` を外した）・ほかの理由の人の番は戻しません。台帳の列 `expired_human` を足す前から人の番にいる行は 0 のままで、係は戻しません（今までどおり人が `needs:help` を外す）。
 - 番か回の番号が変わるたびに、移り（Issue・前の番・後の番・理由・回の番号・時刻）を D1 の `turn_transitions` に書きます。時刻は 2 つあります。`at` は出来事の時刻（関門・期限切れは指揮の時刻）、`processed_at` は指揮が処理した時刻（指揮の時計。`director_actions` にもある）です。受け箱から遅れて渡された出来事では `at` の並びが処理した順と食い違うので、処理した順に並べるときは `processed_at` を使います（`0003_reconcile.sql` より前の行は NULL）。理由は、番の出来事の種類・`gate`（関門）・`expire`（期限切れ）です。
 - core が返す「すること」（Routine の起動を頼む・ラベルを写す）は、D1 の `director_actions` に書きます。影の間（既定）は書くだけで、どこにも送りません（`shadow` = 1）。
 - 影かどうかは、`wrangler.jsonc` の `vars` の `DIRECTOR_MODE` で切り替えます。`"live"` のときだけ、することを `src/dispatch.ts` の `sendActions` に渡し、Queues に送ります。ほかの値は影です。

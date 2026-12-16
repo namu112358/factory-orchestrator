@@ -183,6 +183,27 @@ describe("期限切れの人の番からの戻り", () => {
     }
   });
 
+  it("人が AI に任せないと決めた（implement:interactive を付けた・implement:auto を外した・auto の無いまま needs:help を外した）後は、チェックが通っても戻さず、直しも起動しない", () => {
+    const events: TurnEvent[] = [
+      { type: "unready", at: T + 9 * HOUR },
+      { type: "resume", auto: false, ready: false, at: T + 9 * HOUR },
+    ];
+    for (const event of events) {
+      const r = decide(expiredToHuman(), event);
+      assert.equal(r.accepted, true, event.type);
+      assert.equal(r.state.turn, "human");
+      assert.equal(r.state.expiredHuman, false);
+      assert.deepEqual(r.actions, []);
+      const ci = decide(r.state, ciPassed(A, T + 10 * HOUR));
+      const both = decide(ci.state, reviewPassed(A, T + 10 * HOUR));
+      assert.equal(both.state.turn, "human");
+      assert.deepEqual([...ci.actions, ...both.actions], [], "Ready も頼まない");
+      const failed = decide(both.state, { type: "ci-failed", at: T + 11 * HOUR });
+      assert.deepEqual(failed.actions, [], "fix を起動しない");
+      assert.equal(failed.state.turn, "human");
+    }
+  });
+
   it("人が needs:help を外したら、今までどおり直しの待ちに戻す（印は消える）", () => {
     const r = decide(expiredToHuman(), { type: "resume", auto: true, ready: true, at: T + HOUR });
     assert.equal(r.state.turn, "waiting");

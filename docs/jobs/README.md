@@ -63,7 +63,7 @@
 
 直しが止まった後（人の番。`blocked`・`failed`・上限・期限切れ）の続け方:
 
-- 係が期限切れで人の番にした（`needs:help` を写した）後に、PR の頭の commit で `check` と `pullfrog-approval` がどちらも通ったら、人がラベルを外さなくても、係が `needs:help` を外して（`status:in-progress` に戻す）、PR を Ready にし、Approve 待ちに進める（Issue #122）。人が自分で付けた `needs:*`・Routine が `blocked` で止めた人の番・直しの上限などの人の番は戻さない（台帳の `expiredHuman` で見分ける）。
+- 係が期限切れで人の番にした（`needs:help` を写した）後に、PR の頭の commit で `check` と `pullfrog-approval` がどちらも通ったら、人がラベルを外さなくても、係が `needs:help` を外して（`status:in-progress` に戻す）、PR を Ready にし、Approve 待ちに進める（Issue #122）。人が自分で付けた `needs:*`・人が AI に任せないと決めた後（`implement:interactive` を付けた・`implement:auto` を外した）・Routine が `blocked` で止めた人の番・直しの上限などの人の番は戻さない（台帳の `expiredHuman` で見分ける。この印を足す前から人の番にいる行は戻さない）。
 
 - AI に直しを続けさせるときは、`needs:answer`・`needs:help` を外す（Issue #66）。指揮は、新しい PR を作らず、今ある PR の直し（`fix`）として起動する（`implement:auto` が無い・`implement:interactive` があるときは起動しない）。PR が閉じて人の番になったときだけ、実装（`implement`）からやり直す。
 - 人が PR のブランチを直す。draft なら人が Ready にすると、Mergify が `check` と `pullfrog-approval` の成功でマージし、指揮は `merged` で終わりにする。

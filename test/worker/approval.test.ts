@@ -206,6 +206,23 @@ describe("期限切れの人の番からの戻り", () => {
     ]);
   });
 
+  it("人が implement:interactive を付けた後は、チェックが通っても戻さず、直しも起動しない", async () => {
+    const f = await Factory.create("live");
+    await opened(f, 7213);
+    await expiredToHuman(f, 7213);
+    const fired = f.fire.calls.length;
+    f.github.addLabel(7213, "implement:interactive");
+    await f.webhook(issueLabel(7213, "implement:interactive", f.now));
+    expect(await f.stateOf(7213)).toMatchObject({ turn: "human", expiredHuman: false });
+
+    await f.webhook(ciPassed(7213, f.now + 1000));
+    await f.webhook(pullfrogPassed(7213, f.now + 2000));
+    await f.pump();
+    expect(await f.stateOf(7213)).toMatchObject({ turn: "human" });
+    expect(f.readyQueue).toHaveLength(0);
+    expect(f.fire.calls, "印を消した後は、何も起動しない").toHaveLength(fired);
+  });
+
   it("人が needs:answer を付けた後は、チェックが通っても戻さない", async () => {
     const f = await Factory.create("live");
     await opened(f, 7212);

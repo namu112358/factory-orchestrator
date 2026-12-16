@@ -399,7 +399,7 @@ const toState = (row: IssueRow): IssueState => ({
   ciSha: row.ci_sha ?? null,
   reviewSha: row.review_sha ?? null,
   passed: row.passed === 1,
-  // 列を足す前からある行は、足すときに人の番の入りの理由から埋める（constructor）
+  // 列を足す前からある行は 0（係が戻さない。人が needs:help を外す）
   expiredHuman: row.expired_human === 1,
 });
 
@@ -561,19 +561,9 @@ export class Director extends DurableObject<Env> {
     addColumn("issues", "review_sha", "TEXT");
     addColumn("issues", "passed", "INTEGER NOT NULL DEFAULT 0");
     // issues.expired_human: 係が期限切れで人の番にしたか（Issue #122。チェックが通れば係が Approve 待ちに戻す）。
-    // 足すときに、今の人の番のうち、入りの理由が期限切れ（human_entries の reason が expired）の行を 1 にする
-    if (
-      !ctx.storage.sql.exec("SELECT * FROM issues LIMIT 0").columnNames.includes("expired_human")
-    ) {
-      ctx.storage.sql.exec(
-        "ALTER TABLE issues ADD COLUMN expired_human INTEGER NOT NULL DEFAULT 0",
-      );
-      ctx.storage.sql.exec(
-        `UPDATE issues SET expired_human = 1
-         WHERE turn = 'human' AND deadline IS NULL
-           AND issue IN (SELECT issue FROM human_entries WHERE reason = 'expired')`,
-      );
-    }
+    // 今ある行は 0 のまま（埋めない）。入りの理由が期限切れでも、その後に人が needs:answer を足したかを台帳から見分けられないため。
+    // 前から人の番にいる行は、今までどおり人が needs:help を外して戻す
+    addColumn("issues", "expired_human", "INTEGER NOT NULL DEFAULT 0");
     // labels.gave_up_seq・gave_up_at: 受け手が書くのをあきらめた、いちばん新しい写しの番号と時刻（無い行は NULL）
     addColumn("labels", "gave_up_seq", "INTEGER");
     addColumn("labels", "gave_up_at", "INTEGER");

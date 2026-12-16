@@ -78,6 +78,8 @@ function onReady(state: IssueState, event: EventOf<"ready">): Step {
  * 整えの待ち・整えの回には効かない（整えを止めるのは refine を外したとき）
  */
 function onUnready(state: IssueState): Step {
+  // 期限切れで係が人の番にした後に、人が AI に任せないと決めた（implement:interactive を付けた・implement:auto を外した）
+  if (state.turn === "human") return humanTookOver(state);
   if (state.work === "refine") return unchanged(state);
   if (state.turn === "waiting") return moved(state, { turn: "human", waitingSince: null });
   if (state.turn === "ai" && !state.claimed) {
@@ -345,7 +347,8 @@ function onResume(state: IssueState, event: EventOf<"resume">): Step {
     if (event.ready && event.auto) return moved(state, { ...wait, work: "implement" });
     return moved(state, wait, [statusAction(state.issue, LABELS.refine)]);
   }
-  if (!event.auto) return unchanged(state);
+  // implement:auto が無いまま外した: 人が AI に任せないと決めたので、期限切れで係が人の番にした印も消す（humanTookOver）
+  if (!event.auto) return humanTookOver(state);
   return moved(state, wait, [statusAction(state.issue, LABELS.ready)]);
 }
 
