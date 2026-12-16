@@ -767,6 +767,48 @@ describe("止める指摘の場面（レビューで見つかったもの）", (
     assert.deepEqual(fires(reopened), []);
   });
 
+  it("開き直した後の新しい回が問いで止まって人が答えた → 前のまとまりの閉じた・マージ済みの PR を読まず、実装の待ちに戻る", () => {
+    for (const old of [
+      pull({ state: "closed", closedAt: T0 + 2 * HOUR }),
+      pull({ state: "merged", draft: false, closedAt: T0 + 2 * HOUR }),
+    ]) {
+      const closing = step(
+        ledger([implemented()]),
+        observed({ open: false, labels: WORKING, pull: old }),
+        T0 + 3 * HOUR,
+      );
+      const reopened = { ...closing.observed, open: true, labels: GO };
+      const started = step(closing.ledger, reopened, T0 + 4 * HOUR);
+      assert.deepEqual(
+        fires(started.p).map((a) => a.job),
+        ["implement"],
+        old.state,
+      );
+      const blocked = {
+        ...started.ledger,
+        runs: started.ledger.runs.map((r) =>
+          r.run === 2
+            ? {
+                ...r,
+                claimedAt: T0 + 4 * HOUR + MIN,
+                end: "blocked" as const,
+                endedAt: T0 + 5 * HOUR,
+              }
+            : r,
+        ),
+      };
+      const asked = step(blocked, started.observed, T0 + 5 * HOUR + MIN);
+      assert.equal(asked.p.wait, "answer", old.state);
+      const answered = plan(asked.ledger, { ...asked.observed, labels: GO }, T0 + 6 * HOUR);
+      assert.equal(answered.phase, "implement-wait", old.state);
+      assert.deepEqual(
+        fires(answered).map((a) => a.job),
+        ["implement"],
+        old.state,
+      );
+    }
+  });
+
   it("指摘 3: 係の時計が GitHub より遅れていても、Ready の失敗の人待ちは解けない（時刻を比べない）", () => {
     // 人待ちに入った時刻（係の時計）より、チェックの完了（GitHub の時刻）が 3 秒後に見える
     const since = T0 + HOUR;
