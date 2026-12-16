@@ -8,6 +8,7 @@ import type { IssueState } from "../../src/core/types.ts";
 
 const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);
 const MIN = 60_000;
+const HOUR = 60 * MIN;
 const state = (o: Partial<IssueState>): IssueState => ({ ...initialState(5), ...o });
 const rows = {
   issue: 5,
@@ -86,6 +87,7 @@ describe("影の台帳の写し（今の台帳 → plan の台帳）", () => {
         since: T0,
         labelWrittenAt: T0 + MIN,
         releasedAt: null,
+        labelClearedAt: null,
         run: null,
         sha: null,
         toldAt: null,
@@ -104,10 +106,50 @@ describe("影の台帳の写し（今の台帳 → plan の台帳）", () => {
       since: T0,
       labelWrittenAt: T0,
       releasedAt: null,
+      labelClearedAt: null,
       run: null,
       sha: null,
       toldAt: null,
     });
+  });
+
+  it("PR を作って終えた回に、その回に結んだ PR の版の PR を結ぶ（無ければ、いちばん新しい PR）", () => {
+    const claims = [
+      {
+        run: 1,
+        job: "implement" as const,
+        claimedAt: T0,
+        outcome: "pr-created" as const,
+        doneAt: T0 + MIN,
+      },
+      {
+        run: 2,
+        job: "implement" as const,
+        claimedAt: T0 + HOUR,
+        outcome: "pr-created" as const,
+        doneAt: T0 + HOUR,
+      },
+    ];
+    const l = ledgerOf({
+      ...rows,
+      state: state({ turn: "outside", run: 2 }),
+      claims,
+      heads: [
+        { pr: 20, sha: "a1", firstSeenAt: T0, run: 1 },
+        { pr: 21, sha: "b1", firstSeenAt: T0 + HOUR, run: null },
+      ],
+    });
+    assert.deepEqual(
+      l.runs.filter((r) => r.job === "implement").map((r) => [r.run, r.madePr]),
+      [
+        [1, 20],
+        [2, 21],
+      ],
+    );
+    assert.deepEqual(l.heads, [
+      { pr: 20, sha: "a1", firstSeenAt: T0 },
+      { pr: 21, sha: "b1", firstSeenAt: T0 + HOUR },
+    ]);
   });
 
   it("今の決まりの状態を、状態の名前に直す", () => {

@@ -32,6 +32,12 @@ export function planShadowOn(env: ShadowEnv): boolean {
  */
 export const MAX_SHADOW_CALLS = 200;
 
+/**
+ * 影が 1 時間に GitHub を読む回数の上限（出来事ごとの見直しと毎時の見回りを合わせて。指揮が時間帯ごとに数える）。
+ * Webhook がまとめて届いても、今の仕組みと分け合う読み取りのトークンの上限（1 時間 5,000 回）を削りすぎない
+ */
+export const MAX_SHADOW_CALLS_PER_HOUR = 600;
+
 /** 1 回の見回りで見直す Issue の数の上限（毎時の突き合わせ。超えた分は、時間帯ごとに先頭をずらして次の回に。core/plan-shadow.ts の shadowBatch） */
 export const MAX_SHADOW_ISSUES = 50;
 

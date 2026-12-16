@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import type { TurnEvent } from "../../src/core/types.ts";
 import { DIRECTOR_NAME, type Director } from "../../src/director.ts";
 import { type ReconcileEnv, runReconcile, runReconcileShadow } from "../../src/reconcile.ts";
+import { MAX_SHADOW_CALLS_PER_HOUR } from "../../src/plan-shadow.ts";
 import { FAKE_REPOSITORY, FakeGithub } from "./support/fake-github.ts";
 
 /** テストだけの設定（本物の値ではない） */
@@ -192,5 +193,22 @@ describe("今の姿を読んで決める形の影（PLAN_SHADOW）", () => {
     expect(urls).toContain(
       `/repos/${FAKE_REPOSITORY}/pulls?state=all&head=${encodeURIComponent("owner:claude/issue-3309")}&per_page=100`,
     );
+  });
+
+  it("1 時間に読む回数の上限（出来事ごとの見直しも合わせて）に達したら、読まない", async () => {
+    const github = new FakeGithub({ 3310: ["refine"] });
+    const stub = await patch("plan-shadow-hourly", github);
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec(
+        "CREATE TABLE IF NOT EXISTS shadow_reads (hour INTEGER PRIMARY KEY, calls INTEGER NOT NULL)",
+      );
+      state.storage.sql.exec(
+        "INSERT INTO shadow_reads (hour, calls) VALUES (?, ?)",
+        Math.floor(Date.now() / 3_600_000),
+        MAX_SHADOW_CALLS_PER_HOUR,
+      );
+    });
+    expect(await stub.planShadow([3310], "issues")).toBe(0);
+    expect(github.calls).toEqual([]);
   });
 });

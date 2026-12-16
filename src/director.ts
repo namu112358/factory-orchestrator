@@ -80,6 +80,7 @@ import { sendActions } from "./dispatch.ts";
 import { namingOf } from "./naming.ts";
 import {
   MAX_SHADOW_CALLS,
+  MAX_SHADOW_CALLS_PER_HOUR,
   MAX_SHADOW_ISSUES,
   planShadowOn,
   readObserved,
@@ -1355,9 +1356,19 @@ export class Director extends DurableObject<Env> {
     const naming = namingOf(this.env);
     let written = 0;
     let calls = 0;
+    // 今の仕組みと同じ読み取りのトークンの上限を分け合うので、1 時間に読む回数（出来事ごとの見直しも合わせて）に上限を置く
+    this.sql.exec(
+      "CREATE TABLE IF NOT EXISTS shadow_reads (hour INTEGER PRIMARY KEY, calls INTEGER NOT NULL)",
+    );
+    const hour = Math.floor(this.now() / 3_600_000);
+    this.sql.exec("DELETE FROM shadow_reads WHERE hour < ?", hour);
+    const spent = () =>
+      this.sql
+        .exec<{ calls: number }>("SELECT calls FROM shadow_reads WHERE hour = ?", hour)
+        .toArray()[0]?.calls ?? 0;
     for (const issue of [...new Set(issues)].filter((n) => n > 0).slice(0, MAX_SHADOW_ISSUES)) {
-      // 今の仕組みと同じ読み取りのトークンの上限を分け合うので、1 回の見回りで読む回数に上限を置く
-      if (calls >= MAX_SHADOW_CALLS) break;
+      // 1 回の見回りで読む回数と、1 時間に読む回数の上限
+      if (calls >= MAX_SHADOW_CALLS || spent() >= MAX_SHADOW_CALLS_PER_HOUR) break;
       let row: ShadowRow;
       try {
         const rows = this.directorRows(issue);
@@ -1373,6 +1384,12 @@ export class Director extends DurableObject<Env> {
         );
         if (read.outcome === "skipped") break;
         calls += read.calls;
+        this.sql.exec(
+          `INSERT INTO shadow_reads (hour, calls) VALUES (?, ?)
+           ON CONFLICT (hour) DO UPDATE SET calls = calls + excluded.calls`,
+          hour,
+          read.calls,
+        );
         // 指揮の台帳は、GitHub を読んだ後に読む（読んでいる間に受けた出来事も入れる）
         row = this.shadowRow(issue, cause, read, this.directorRows(issue));
       } catch (error) {
@@ -1545,12 +1562,12 @@ export class Director extends DurableObject<Env> {
       labelWrittenAt: label !== null && label.written_seq === label.seq ? label.written_at : null,
       runOwner: this.runOwner(issue),
       heads: this.sql
-        .exec<{ pr: number; sha: string; first_seen_at: number }>(
-          "SELECT pr, sha, first_seen_at FROM pull_revisions WHERE issue = ?",
+        .exec<{ pr: number; sha: string; first_seen_at: number; run: number | null }>(
+          "SELECT pr, sha, first_seen_at, run FROM pull_revisions WHERE issue = ?",
           issue,
         )
         .toArray()
-        .map((r) => ({ pr: r.pr, sha: r.sha, firstSeenAt: r.first_seen_at })),
+        .map((r) => ({ pr: r.pr, sha: r.sha, firstSeenAt: r.first_seen_at, run: r.run })),
     };
   }
 
