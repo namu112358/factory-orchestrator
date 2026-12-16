@@ -623,7 +623,7 @@ describe("場面の表 B・E", () => {
 });
 
 describe("場面の表 T（Issue のステータス）", () => {
-  it("T1: 人が担当者を付けて、GitHub がステータスを Todo に動かした（合図のラベルは無い）→ 起動しない。ステータスを戻す", () => {
+  it("T1: 人が画面で担当者を付けて、GitHub がステータスを Todo に動かした（合図のラベルは無い）→ 起動しない。ステータスを戻す", () => {
     const todo = { name: "Todo", category: "planned" as const };
     // 係が持っていない Issue: 人が進めているので、ステータスも書かない
     const fresh = plan(ledger(), observed({ assignees: ["someone"], status: todo }), T0);

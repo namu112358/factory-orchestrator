@@ -182,3 +182,15 @@ export function phaseOfState(state: IssueState | null, human: boolean): Phase {
       return state.passed ? "approve-wait" : "review-wait";
   }
 }
+
+/**
+ * 毎時の見回りで見直す Issue と順（番号の小さい順に並べ、時間帯ごとに limit 本ずつ先頭をずらす）。開いている Issue が limit を
+ * 超えても、ceil(本数 / limit) 時間で全部を 1 回は見直す（位置を覚えずに、時間帯の番号で回す）。hour は時間帯の通し番号
+ */
+export function shadowBatch(issues: readonly number[], hour: number, limit: number): number[] {
+  const sorted = [...new Set(issues)].filter((n) => n > 0).toSorted((a, b) => a - b);
+  if (sorted.length <= limit) return sorted;
+  const rounds = Math.ceil(sorted.length / limit);
+  const start = ((((hour % rounds) + rounds) % rounds) * limit) % sorted.length;
+  return [...sorted.slice(start), ...sorted.slice(0, start)].slice(0, limit);
+}

@@ -19,7 +19,7 @@ export function planShadowOn(env: ShadowEnv): boolean {
   return env.PLAN_SHADOW === "1";
 }
 
-/** 1 回の見回りで見直す Issue の数の上限（毎時の突き合わせ。残りは次の回） */
+/** 1 回の見回りで見直す Issue の数の上限（毎時の突き合わせ。超えた分は、時間帯ごとに先頭をずらして次の回に。core/plan-shadow.ts の shadowBatch） */
 export const MAX_SHADOW_ISSUES = 50;
 
 /** 1 回の読みの長さの上限（ミリ秒） */

@@ -23,7 +23,8 @@ import type { IssueState } from "./core/types.ts";
 import { DIRECTOR_NAME } from "./director.ts";
 import { type ForwardResult, forwardDelivery, inboxStatement } from "./forward.ts";
 import { namingOf } from "./naming.ts";
-import { planShadowOn } from "./plan-shadow.ts";
+import { shadowBatch } from "./core/plan-shadow.ts";
+import { MAX_SHADOW_ISSUES, planShadowOn } from "./plan-shadow.ts";
 
 /** 開いている Issue を読むページの上限（1 ページ 100 件） */
 export const MAX_ISSUE_PAGES = 5;
@@ -278,12 +279,15 @@ export async function runReconcile(
     doneRequests.length > 0 ? await director.relabel(doneRequests, "done-labels") : [];
   // 今の姿を読んで決める形の影（Issue #133）: 開いている Issue と、指揮が終わりと知らない Issue を見直して記録だけ残す
   if (planShadowOn(env)) {
-    const shadowed = [
-      ...new Set([
+    // 50 本を超えたら、時間帯ごとに先頭をずらして回す（番号の小さい 50 本だけを見直し続けない）
+    const shadowed = shadowBatch(
+      [
         ...view.issues.map((v) => v.issue),
         ...states.filter((s) => s.turn !== "done").map((s) => s.issue),
-      ]),
-    ].toSorted((a, b) => a - b);
+      ],
+      Math.floor(window / 3_600_000),
+      MAX_SHADOW_ISSUES,
+    );
     try {
       await director.planShadow(shadowed, "reconcile");
     } catch (error) {

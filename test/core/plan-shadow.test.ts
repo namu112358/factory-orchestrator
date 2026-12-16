@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { ledgerOf, phaseOfState } from "../../src/core/plan-shadow.ts";
+import { ledgerOf, phaseOfState, shadowBatch } from "../../src/core/plan-shadow.ts";
 import { AI_DEADLINE_MS, START_DEADLINE_MS } from "../../src/core/rules.ts";
 import { initialState } from "../../src/core/turn.ts";
 import type { IssueState } from "../../src/core/types.ts";
@@ -108,5 +108,17 @@ describe("影の台帳の写し（今の台帳 → plan の台帳）", () => {
     assert.equal(phaseOfState(state({ turn: "outside" }), false), "review-wait");
     assert.equal(phaseOfState(state({ turn: "outside", passed: true }), false), "approve-wait");
     assert.equal(phaseOfState(state({ turn: "done" }), false), "done");
+  });
+
+  it("毎時の見回りは、上限を超えたら時間帯ごとに先頭をずらし、全部を順に見直す", () => {
+    const issues = Array.from({ length: 120 }, (_, i) => 120 - i);
+    assert.deepEqual(shadowBatch([3, 1, 2, 2], 0, 50), [1, 2, 3]);
+    const seen = new Set<number>();
+    for (let hour = 0; hour < 3; hour++) {
+      const batch = shadowBatch(issues, 1000 + hour, 50);
+      assert.equal(batch.length, 50);
+      batch.forEach((n) => seen.add(n));
+    }
+    assert.equal(seen.size, 120);
   });
 });
