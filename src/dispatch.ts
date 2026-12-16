@@ -27,7 +27,7 @@ import {
 import type { Action } from "./core/types.ts";
 import { portOf } from "./core/ports.ts";
 import { namingOf } from "./naming.ts";
-import { portsOf } from "./ports.ts";
+import { portBookOf } from "./ports.ts";
 import {
   DIRECTOR_NAME,
   isShadow,
@@ -226,8 +226,9 @@ async function fireOne(
 }
 
 /**
- * `/fire` を 1 回呼ぶ。送り先とトークンは、指揮が決めた起動の口（port。回の持ち主の口か既定の口。Issue #125）から引く。
- * 口・`/claim` の送り先が置かれていなければ（指揮が決めた後に設定が変わったなど）、やり直しても無駄な失敗にする
+ * `/fire` を 1 回呼ぶ。送り先とトークンは、指揮が決めた起動の口（port。回の持ち主の口の並びか既定の口の並びのうちの 1 つ。
+ * Issue #125・#128）から引く。口・`/claim` の送り先が置かれていなければ（指揮が決めた後に設定が変わったなど）、やり直しても無駄な
+ * 失敗にする（指揮は、その口を使い切って次の口に移る）
  */
 async function callFire(
   env: Env,
@@ -235,10 +236,7 @@ async function callFire(
   port: string,
   d: Deps,
 ): Promise<FireResult> {
-  const target = portOf(port, portsOf(env), {
-    url: env.ROUTINE_FIRE_URL,
-    token: env.ROUTINE_FIRE_TOKEN,
-  });
+  const target = portOf(port, portBookOf(env));
   const calledAt = d.now();
   if (!target || !env.WORKER_PUBLIC_URL) {
     console.error("`/fire` の送り先・トークン・Worker の URL のどれかが置かれていません");

@@ -153,7 +153,7 @@ export class Factory {
   crashAfterFire = 0;
   /**
    * 受け口・受け手・突き合わせ・指揮の env に足す値。無くした設定 GITHUB_WRITE_LOGIN（#70）を、人と同じアカウントの login にして置いても、
-   * 結果が変わらないことを確かめる。人ごとの起動の口（ROUTINE_FIRE_PORTS）・枠の設定も、ここで置く（Issue #125）
+   * 結果が変わらないことを確かめる。人ごとの起動の口（ROUTINE_FIRE_PORTS_<ログイン名>）・枠の設定も、ここで置く（Issue #125・#128）
    */
   extraVars: Record<string, string> = {};
   /** 受け口が書き手の権限を GitHub に聞くのを待つ長さ（省くと受け口の既定。時間切れの試験で短くする） */
