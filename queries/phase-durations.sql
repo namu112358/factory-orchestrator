@@ -23,27 +23,32 @@
 --      除いた数は open_count で出す。
 --   4. 人の番は、最初の status:ready が付く前の分（Issue を作ってから）が記録に無いので、入る移りがあったものだけを数える。
 --   5. done に入った後は区間にしない。時刻は UNIX 時刻のミリ秒。
-WITH changes AS (
+WITH
+-- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/repositories.md）
+scope(pattern) AS (VALUES ('*')),
+changes AS (
   SELECT
+    repository,
     issue,
     to_turn AS turn,
     at,
-    LEAD(at) OVER (PARTITION BY issue ORDER BY at, rowid) AS ended_at
+    LEAD(at) OVER (PARTITION BY repository, issue ORDER BY at, rowid) AS ended_at
   FROM turn_transitions
-  WHERE from_turn <> to_turn
+  WHERE from_turn <> to_turn AND repository GLOB (SELECT pattern FROM scope)
 ),
 closed AS (
-  SELECT issue, turn, SUM(ended_at - at) AS ms
+  SELECT repository, issue, turn, SUM(ended_at - at) AS ms
   FROM changes
   WHERE ended_at IS NOT NULL AND turn <> 'done'
-  GROUP BY issue, turn
+  GROUP BY repository, issue, turn
 ),
 ranked AS (
   SELECT
     turn,
+    repository,
     issue,
     ms,
-    ROW_NUMBER() OVER (PARTITION BY turn ORDER BY ms, issue) AS rn,
+    ROW_NUMBER() OVER (PARTITION BY turn ORDER BY ms, repository, issue) AS rn,
     COUNT(*) OVER (PARTITION BY turn) AS n
   FROM closed
 ),
@@ -53,12 +58,13 @@ stats AS (
     MAX(n) AS issues,
     AVG(CASE WHEN rn IN ((n + 1) / 2, (n + 2) / 2) THEN ms END) AS median_ms,
     MAX(ms) AS max_ms,
-    MAX(CASE WHEN rn = n THEN issue END) AS max_issue
+    MAX(CASE WHEN rn = n THEN issue END) AS max_issue,
+    MAX(CASE WHEN rn = n THEN repository END) AS max_repository
   FROM ranked
   GROUP BY turn
 ),
 opens AS (
-  SELECT turn, COUNT(DISTINCT issue) AS open_count
+  SELECT turn, COUNT(DISTINCT repository || '#' || issue) AS open_count
   FROM changes
   WHERE ended_at IS NULL AND turn <> 'done'
   GROUP BY turn
@@ -77,6 +83,7 @@ SELECT
   s.median_ms AS median_ms,
   s.max_ms AS max_ms,
   s.max_issue AS max_issue,
+  s.max_repository AS max_repository,
   COALESCE(o.open_count, 0) AS open_count
 FROM phases p
 LEFT JOIN stats s ON s.turn = p.turn

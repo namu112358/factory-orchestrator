@@ -26,8 +26,9 @@ import {
   unreachable,
 } from "./core/slack.ts";
 import { DIRECTOR_NAME, isShadow } from "./director.ts";
+import { repositoryOf } from "./repository.ts";
 
-/** 人の番の知らせのキューの名前（wrangler.jsonc の queues） */
+/** 人の番の知らせのキューの名前（wrangler.jsonc の queues。1 つめのリポジトリの名前。受け手は名前の終わりで見分ける: src/core/queues.ts） */
 export const SLACK_QUEUE_NAME = "routines-metrics-slack";
 
 /** Slack の `chat.postMessage` */
@@ -87,11 +88,12 @@ type NoticeRow = {
 async function recordSkipped(env: SlackEnv, row: NoticeRow, detail: string, at: number) {
   try {
     await env.DB.prepare(
-      `INSERT INTO slack_notices (id, kind, issue, count, slack_id, reason, result, detail, at)
-       VALUES (?, ?, ?, ?, ?, ?, 'skipped', ?, ?)
-       ON CONFLICT (id) DO NOTHING`,
+      `INSERT INTO slack_notices (repository, id, kind, issue, count, slack_id, reason, result, detail, at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'skipped', ?, ?)
+       ON CONFLICT (repository, id) DO NOTHING`,
     )
       .bind(
+        repositoryOf(env),
         row.id,
         row.kind,
         row.issue ?? null,
@@ -117,14 +119,16 @@ async function claimRow(
   now: number,
 ): Promise<"go" | "final" | "busy"> {
   const taken = await env.DB.prepare(
-    `INSERT INTO slack_notices (id, kind, issue, count, slack_id, reason, result, attempts, lease_until, at)
-     VALUES (?, ?, ?, ?, ?, ?, NULL, 0, ?, ?)
-     ON CONFLICT (id) DO UPDATE SET lease_until = excluded.lease_until
+    `INSERT INTO slack_notices
+       (repository, id, kind, issue, count, slack_id, reason, result, attempts, lease_until, at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?)
+     ON CONFLICT (repository, id) DO UPDATE SET lease_until = excluded.lease_until
      WHERE (slack_notices.result IS NULL OR slack_notices.result = 'retry')
        AND (slack_notices.lease_until IS NULL OR slack_notices.lease_until <= ?)
      RETURNING id`,
   )
     .bind(
+      repositoryOf(env),
       row.id,
       row.kind,
       row.issue ?? null,
@@ -137,8 +141,10 @@ async function claimRow(
     )
     .first<{ id: string }>();
   if (taken) return "go";
-  const current = await env.DB.prepare("SELECT result FROM slack_notices WHERE id = ?")
-    .bind(row.id)
+  const current = await env.DB.prepare(
+    "SELECT result FROM slack_notices WHERE repository = ? AND id = ?",
+  )
+    .bind(repositoryOf(env), row.id)
     .first<{ result: NoticeResult | null }>();
   return current?.result === null || current?.result === "retry" ? "busy" : "final";
 }
@@ -156,9 +162,9 @@ async function finishRow(
     await env.DB.prepare(
       `UPDATE slack_notices SET result = ?, http_status = ?, slack_error = ?,
          attempts = attempts + 1, lease_until = NULL, at = ?
-       WHERE id = ?`,
+       WHERE repository = ? AND id = ?`,
     )
-      .bind(result, httpStatus, error, at, id)
+      .bind(result, httpStatus, error, at, repositoryOf(env), id)
       .run();
   } catch (e) {
     console.error("知らせの結果を D1 に残せませんでした", id, result, e);

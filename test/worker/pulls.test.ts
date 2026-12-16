@@ -244,6 +244,7 @@ describe("起票 → 実装 → PR → チェックが落ちる → 直し → �
 
     expect(await rows("SELECT * FROM pull_requests")).toEqual([
       {
+        repository: "test-owner/test-repo",
         pr,
         issue,
         head_ref: `claude/issue-${issue}`,

@@ -1,4 +1,4 @@
--- pull_requests を github_events から作り直す（Issue #79。1 行 = PR）
+-- pull_requests を github_events から作り直す（Issue #79。1 行 = PR（リポジトリと PR の番号。Issue #135））
 --
 -- 何が分かるか:
 --   指揮が書いた pull_requests と同じ形の行。指揮の記録の書き込みが止まっていた・表を作り直したいときに、
@@ -12,6 +12,7 @@
 --   3. 時刻は UNIX 時刻のミリ秒。
 WITH facts AS (
   SELECT
+    repository,
     json_extract(fact, '$.pr') AS pr,
     json_extract(fact, '$.issue') AS issue,
     json_extract(fact, '$.headRef') AS head_ref,
@@ -31,13 +32,14 @@ ranked AS (
   SELECT
     *,
     ROW_NUMBER() OVER (
-      PARTITION BY pr ORDER BY updated_at DESC, received_at DESC, delivery_id DESC
+      PARTITION BY repository, pr ORDER BY updated_at DESC, received_at DESC, delivery_id DESC
     ) AS n,
-    MIN(opened_at) OVER (PARTITION BY pr) AS first_opened_at,
-    MIN(ready_at) OVER (PARTITION BY pr) AS first_ready_at
+    MIN(opened_at) OVER (PARTITION BY repository, pr) AS first_opened_at,
+    MIN(ready_at) OVER (PARTITION BY repository, pr) AS first_ready_at
   FROM facts
 )
 SELECT
+  repository,
   pr,
   issue,
   head_ref,
@@ -50,4 +52,4 @@ SELECT
   updated_at
 FROM ranked
 WHERE n = 1
-ORDER BY pr;
+ORDER BY repository, pr;

@@ -18,13 +18,14 @@ WITH facts AS (
     json_extract(fact, '$.conclusion') AS conclusion,
     json_extract(fact, '$.startedAt') AS started_at,
     json_extract(fact, '$.completedAt') AS completed_at,
+    repository,
     ROW_NUMBER() OVER (
       PARTITION BY json_extract(fact, '$.id') ORDER BY received_at, delivery_id
     ) AS n
   FROM github_events
   WHERE event = 'check_run' AND fact IS NOT NULL
 )
-SELECT id, pr, sha, name, app_slug, conclusion, started_at, completed_at
+SELECT id, pr, sha, name, app_slug, conclusion, started_at, completed_at, repository
 FROM facts
 WHERE n = 1
 ORDER BY id;
