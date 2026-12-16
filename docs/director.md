@@ -202,7 +202,7 @@ curl -H "Authorization: Bearer $STATE_READ_KEY" https://<worker>/board > board.h
 | `plan_pending` | 見直しの待ち（Issue ごとに 1 行）                                                                                                                             |
 | `plan_reads`   | 時間帯ごとに読んだ回数                                                                                                                                        |
 
-取った記録の合言葉・セッションの ID（`claims`）・起動の依頼（`fires`）・PR の版（`pulls`・`pull_revisions`）・回の持ち主（`issue_owners`）・人待ちの入り（`human_entries`）も、指揮の表に持ちます。
+取った記録の合言葉・セッションの ID（`claims`）・起動の依頼（`fires`）・PR の版（`pulls`・`pull_revisions`）・回の持ち主（`issue_owners`）・人待ちの入り（`human_entries`）・起動の口を呼んだ時刻（`fire_calls`。口ごとの回数を数えて、残りが少なければリファインメントと実装を待たせる。Issue #238。[routines.md](routines.md) の「起動の回数を数えて絞る」）も、指揮の表に持ちます。
 
 前の決まり（Issue #154 で消した）だけが使っていた表（`issues`・`issue_clock`・`echo_expected`・`issue_labels`・`approval_entries`・`director_meta`）は、作らず、読み書きもしません。配り直す前からある指揮では表が残りますが、読みません（表を落とすのは別の Issue）。
 

@@ -151,6 +151,8 @@ export type PlanHost = {
   currentOwner(issue: number): string | null;
   runOwner(issue: number): string | null;
   fixRunOwner(issue: number): string | null;
+  /** その仕事の起動を待たせるなら、口が空くいちばん早い時刻（Issue #238。待たせないなら null） */
+  fireHold(issue: number, job: Job, now: number): number | null;
   knownRefs(issue: number): string[];
   /** その Issue で前に使った回の番号のいちばん大きいもの（台帳を作るとき、起動する回をこれより上にする） */
   runFloor(issue: number): number;
@@ -643,12 +645,27 @@ export class PlanEngine {
     // /done の refined で書く進め方のラベル（1 度だけ。今の姿にあれば書かない）。足りないものには数えない（Issue #147）
     let modeAdd = head.mode_add;
     if (modeAdd !== null && observed.labels.includes(modeAdd)) modeAdd = null;
+    // 起動の口の残りが少なければ、リファインメントと実装を待たせ、口が空く時刻に見直す（Issue #238）
+    const hold: { until: number | null } = { until: null };
+    const held = (job: Job) => {
+      hold.until = this.host.fireHold(issue, job, now);
+      return hold.until !== null;
+    };
     const p = liftRuns(
-      planOne(ledger, observed, now, others, waitingSince, owners, this.limits(), {
-        adding: modeAdd === null ? [] : [modeAdd],
-      }),
+      planOne(
+        ledger,
+        observed,
+        now,
+        others,
+        waitingSince,
+        owners,
+        this.limits(),
+        { adding: modeAdd === null ? [] : [modeAdd] },
+        held,
+      ),
       Math.max(head.run_floor, 0),
     );
+    if (hold.until !== null) this.signal(issue, "fire-budget", true, now, hold.until);
     const fire = p.actions.find((a) => a.type === "fire");
     const owner = fire ? this.host.fixRunOwner(issue) : null;
     const next = applyPlan(ledger, p.actions, now, owner);
