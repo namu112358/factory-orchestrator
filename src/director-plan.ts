@@ -158,6 +158,8 @@ export type PlanHost = {
   currentOwner(issue: number): string | null;
   runOwner(issue: number): string | null;
   fixRunOwner(issue: number): string | null;
+  /** その仕事の起動を待たせるなら、口が空くいちばん早い時刻（Issue #238。待たせないなら null） */
+  fireHold(issue: number, job: Job, now: number): number | null;
   knownRefs(issue: number): string[];
   /** その Issue で前に使った回の番号のいちばん大きいもの（台帳を作るとき、起動する回をこれより上にする） */
   runFloor(issue: number): number;
@@ -646,19 +648,34 @@ export class PlanEngine {
   ): void {
     const head = this.ensure(issue);
     const ledger = this.load(issue);
-    const { others, owners } = this.gateInputs(issue);
+    const { others, owners } = this.gateInputs(issue, now);
     const waitingSince =
       head.turn === "waiting" && head.waiting_since !== null ? head.waiting_since : now;
     const settings = this.settings();
     // /done の refined で書く進め方のラベル（1 度だけ。今の姿にあれば書かない）。足りないものには数えない（Issue #147）
     let modeAdd = head.mode_add;
     if (modeAdd !== null && observed.labels.includes(modeAdd)) modeAdd = null;
+    // 起動の口の残りが少なければ、リファインメントと実装を待たせ、口が空く時刻に見直す（Issue #238）
+    const hold: { until: number | null } = { until: null };
+    const held = (job: Job) => {
+      hold.until = this.host.fireHold(issue, job, now);
+      return hold.until !== null;
+    };
     const p = liftRuns(
-      planOne(ledger, observed, now, others, waitingSince, owners, this.limits(), {
-        adding: modeAdd === null ? [] : [modeAdd],
-      }),
+      planOne(
+        ledger,
+        observed,
+        now,
+        others,
+        waitingSince,
+        owners,
+        this.limits(),
+        { adding: modeAdd === null ? [] : [modeAdd] },
+        held,
+      ),
       Math.max(head.run_floor, 0),
     );
+    if (hold.until !== null) this.signal(issue, "fire-budget", true, now, hold.until);
     const fire = p.actions.find((a) => a.type === "fire");
     const owner = fire ? this.host.fixRunOwner(issue) : null;
     const next = applyPlan(ledger, p.actions, now, owner);
@@ -841,8 +858,14 @@ export class PlanEngine {
     return { ...this.host.limits(), refinePerOwner: refineLimitOf(this.host.env()) };
   }
 
-  /** 関門の入力: ほかの Issue の番と枠の種類（前の見直しの控え）と、持ち主 */
-  private gateInputs(issue: number): {
+  /**
+   * 関門の入力: ほかの Issue の番と枠の種類（前の見直しの控え）と、持ち主。起動の口の残りが少なくて待たせている待ちの Issue は、候補から外す（枠を取らせない。
+   * 直しや、口に空きのあるほかの人の Issue を先に通す。Issue #238）
+   */
+  private gateInputs(
+    issue: number,
+    now: number,
+  ): {
     others: IssueState[];
     owners: Map<number, string | null>;
   } {
@@ -858,7 +881,13 @@ export class PlanEngine {
         "SELECT issue, turn, waiting_since, passed, phase, job FROM plan_issues WHERE turn != 'done' AND issue != ?",
         issue,
       )
-      .toArray();
+      .toArray()
+      .filter(
+        (r) =>
+          r.turn !== "waiting" ||
+          r.job === null ||
+          this.host.fireHold(r.issue, r.job, now) === null,
+      );
     const others = rows.map((r): IssueState => ({
       ...initialState(r.issue),
       turn: r.turn,

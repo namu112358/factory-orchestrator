@@ -28,6 +28,13 @@ import {
 } from "./core/person.ts";
 import { candidatePorts, fireRetryDelay, pickPort, portSpent } from "./core/ports.ts";
 import {
+  fireHoldUntil,
+  firePortViews,
+  orderByRoom,
+  type FireCalls,
+  type FirePortView,
+} from "./core/fire-budget.ts";
+import {
   fireWaitedTooLong,
   outcomeFits,
   type ClaimInput,
@@ -46,7 +53,7 @@ import {
 } from "./director-plan.ts";
 import type { BoardSnapshot } from "./core/board.ts";
 import { namingOf } from "./naming.ts";
-import { limitsOf, portBookOf, refineLimitOf } from "./ports.ts";
+import { fireBudgetOf, limitsOf, portBookOf, refineLimitOf } from "./ports.ts";
 import { repositoryOf } from "./repository.ts";
 import { sendNotices } from "./slack.ts";
 
@@ -364,6 +371,7 @@ export class Director extends DurableObject<Env> {
       currentOwner: (issue) => this.currentOwner(issue),
       runOwner: (issue) => this.runOwner(issue),
       fixRunOwner: (issue) => this.fixRunOwner(issue),
+      fireHold: (issue, job, now) => this.fireHold(issue, job, now),
       knownRefs: (issue) => this.knownRefs(issue),
       runFloor: (issue) => this.runFloor(issue),
       enterHuman: (issue, why, now) => this.enterHuman(issue, why, now),
@@ -500,6 +508,13 @@ export class Director extends DurableObject<Env> {
         failures INTEGER NOT NULL,
         spent INTEGER NOT NULL,
         PRIMARY KEY (issue, run, job, port)
+      );
+      -- 起動の口を呼んだ時刻（Issue #238）。口ごとに、数える時間の幅（FIRE_LIMIT_WINDOW_MINUTES）の中で呼んだ回数を数え、
+      -- 残りが少なければリファインメントと実装を待たせる（core/fire-budget.ts）。幅の外へ出た行は、呼ぶたびに消す
+      CREATE TABLE IF NOT EXISTS fire_calls (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        port TEXT NOT NULL,
+        at INTEGER NOT NULL
       );
     `);
     this.planner.init();
@@ -677,7 +692,11 @@ export class Director extends DurableObject<Env> {
       }
       // 試す順に、使い切っていない・上限（429）で待っていない口を選ぶ。どれも待っていれば、いちばん早く空く時刻まで待たせる
       // （ほかの人の口の起動は進む）。どれも使い切っていれば（設定が変わって口が減ったときなど）、呼ばずにあきらめて人の番にする
-      const pick = pickPort(candidates, this.spentPorts(request), this.limitedPorts(now));
+      const pick = pickPort(
+        this.byRoom(candidates, request.job, now),
+        this.spentPorts(request),
+        this.limitedPorts(now),
+      );
       if (pick.kind === "none") {
         this.giveUpFire(request, row?.failures ?? 0, now);
         return { go: false, reason: "failed" };
@@ -690,6 +709,7 @@ export class Director extends DurableObject<Env> {
       }
       const port = pick.port;
       this.holdFire(request, now + FIRE_LEASE_MS, now);
+      this.countCall(port, now);
       // /fire を呼ぶ前に、結果の分からない試みとして残す（結果を渡す前に受け手が落ちても、起動を数えられる）
       const attemptId = crypto.randomUUID();
       this.enqueue({
@@ -783,7 +803,11 @@ export class Director extends DurableObject<Env> {
         port === null
           ? null
           : pickPort(
-              candidatePorts(this.runOwner(request.issue), request.job, portBookOf(this.env)),
+              this.byRoom(
+                candidatePorts(this.runOwner(request.issue), request.job, portBookOf(this.env)),
+                request.job,
+                now,
+              ),
               this.spentPorts(request),
               this.limitedPorts(now),
             );
@@ -1318,6 +1342,55 @@ export class Director extends DurableObject<Env> {
       portSpent(retryable, failures) ? 1 : 0,
     );
     return failures;
+  }
+
+  /** 口ごとの、数える時間の幅の中で呼んだ時刻（古い順。Issue #238） */
+  private fireCalls(now: number): FireCalls {
+    const since = now - fireBudgetOf(this.env).windowMs;
+    const calls = new Map<string, number[]>();
+    for (const row of this.sql
+      .exec<{ port: string; at: number }>(
+        "SELECT port, at FROM fire_calls WHERE at > ? ORDER BY at, seq",
+        since,
+      )
+      .toArray()) {
+      calls.set(row.port, [...(calls.get(row.port) ?? []), row.at]);
+    }
+    return calls;
+  }
+
+  /** 口を呼んだことを数える（幅の外へ出た行は消す。Issue #238） */
+  private countCall(port: string, now: number): void {
+    this.sql.exec("DELETE FROM fire_calls WHERE at <= ?", now - fireBudgetOf(this.env).windowMs);
+    this.sql.exec("INSERT INTO fire_calls (port, at) VALUES (?, ?)", port, now);
+  }
+
+  /** 試す口の並びを、その仕事を呼べる口が先になるよう並べ直す（残りが少ない口は後ろ。Issue #238） */
+  private byRoom(candidates: readonly string[], job: Job, now: number): string[] {
+    return orderByRoom(candidates, this.fireCalls(now), job, fireBudgetOf(this.env), now);
+  }
+
+  /**
+   * 見直しが起動を決める前に聞く: 今の持ち主のその仕事の口が、どれも残りが少ない（429 の待ちの中を含む）なら、
+   * 空くいちばん早い時刻（待たせる）。
+   * 待たせないなら null（Issue #238。core/fire-budget.ts）
+   */
+  private fireHold(issue: number, job: Job, now: number): number | null {
+    const candidates = candidatePorts(this.currentOwner(issue), job, portBookOf(this.env));
+    return fireHoldUntil(
+      candidates,
+      this.fireCalls(now),
+      job,
+      fireBudgetOf(this.env),
+      now,
+      this.limitedPorts(now),
+    );
+  }
+
+  /** 口ごとの、この時間の幅に呼んだ回数と、待たせている仕事（`GET /state`。Issue #238） */
+  async firePorts(): Promise<FirePortView[]> {
+    const now = this.now();
+    return firePortViews(this.fireCalls(now), fireBudgetOf(this.env), now);
   }
 
   /** 口が起動の上限（429）を返した。until まで、その口の起動を待たせる（前の覚えより短くしない） */
