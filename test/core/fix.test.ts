@@ -13,7 +13,6 @@ import { reconcile, type GithubView } from "../../src/core/reconcile.ts";
 import {
   CI_CHECK_NAMES,
   MAX_FIXES,
-  MERGE_DEADLINE_MS,
   OUTSIDE_DEADLINE_MS,
   PULLFROG_APP_SLUG,
   PULLFROG_CHECK_NAME,
@@ -261,11 +260,11 @@ describe("通った → Ready → マージ待ち → マージ", () => {
     }
   });
 
-  it("両方が同じ commit で通った: PR を Ready にする頼みを出し、マージ待ちの印と期限を付ける（どちらが先でも）", () => {
+  it("両方が同じ commit で通った: PR を Ready にする頼みを出し、Approve 待ちの印を付ける（期限は付けない。どちらが先でも）", () => {
     const r = both();
     assert.equal(r.state.turn, "outside");
     assert.equal(r.state.passed, true);
-    assert.equal(r.state.deadline, T + 6 * MIN + MERGE_DEADLINE_MS);
+    assert.equal(r.state.deadline, null);
     assert.deepEqual(r.actions, [{ type: "ready", issue: 7, pr: 30, sha: A }]);
     const reversed = decide(decide(outside(), reviewPassed(A, T)).state, ciPassed(A, T + MIN));
     assert.deepEqual(reversed.actions, [{ type: "ready", issue: 7, pr: 30, sha: A }]);
@@ -321,14 +320,15 @@ describe("通った → Ready → マージ待ち → マージ", () => {
     assert.equal(r.state.passed, false);
   });
 
-  it("マージ待ちの期限が切れた: 起こし直さずに、人の番にして status:needs-human を写す", () => {
+  it("Approve 待ちは期限を持たないので、何時間たっても人の番にしない（Issue #122）", () => {
     const waiting = both().state;
-    assert.equal(expire(waiting, T + 6 * MIN + MERGE_DEADLINE_MS - 1).accepted, false);
-    const r = expire(waiting, T + 6 * MIN + MERGE_DEADLINE_MS);
-    assert.equal(r.state.turn, "human");
-    assert.equal(r.state.passed, false);
-    assert.equal(r.state.run, 1, "レビューの起こし直しの回を起動しない");
-    assert.deepEqual(r.actions, [needsHuman]);
+    assert.equal(expire(waiting, T + 11 * 60 * MIN).accepted, false);
+    // 前の決まりのマージ待ちの期限が残る行: 期限を消すだけ（needs:help を写さない）
+    const old = expire({ ...waiting, deadline: T + 66 * MIN }, T + 66 * MIN);
+    assert.equal(old.state.turn, "outside");
+    assert.equal(old.state.passed, true);
+    assert.equal(old.state.deadline, null);
+    assert.deepEqual(old.actions, []);
   });
 
   it("通る前の外の番の期限切れは、今までどおりレビューを起こし直す（通った commit は覚えたまま）", () => {

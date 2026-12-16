@@ -120,7 +120,7 @@ function toNeedsHuman(state: IssueState): Step {
 }
 
 /**
- * 直し終えた（ブランチを更新した）: 外の番に戻し、レビューと CI を待ち直す（外の番の期限。マージ待ちの印は外す）。
+ * 直し終えた（ブランチを更新した）: 外の番に戻し、レビューと CI を待ち直す（外の番の期限。Approve 待ちの印は外す）。
  * 直しの回を取っている AI の番からだけ。直しの回数（fixes）は戻さない（上限まで数える）。
  */
 function toOutsideAfterFix(state: IssueState, at: number): Step {
@@ -199,9 +199,17 @@ const waitFor = (job: Job): number =>
 /**
  * 起動できた（/fire が成功した）。実装・整え・直しの回で、まだ取られていなければ、着手の期限を起動できた時刻から数え直す
  * （起動が遅れた分だけ、セッションの持ち時間が減らないため）。
+ * レビューの起こし直し（rereview）の回は、外の番の期限を、起動できた時刻から OUTSIDE_DEADLINE_MS 先まで延ばす（縮めない）。
+ * 起動を待つ間は、期限を「最初に試みた時刻 + MAX_FIRE_WAIT_MS」で頭打ちにしている（postponeStart・holdForFire）ので、
+ * 数え直さないと、起動が 1 回遅れただけで外の番の期限が約 1 時間に縮む（Issue #122）。Approve 待ち（passed）・期限の無い外の番は変えない
  */
 export function fireStarted(state: IssueState, run: number, job: Job, at: number): Step {
-  if (job === "rereview" || !awaitingFire(state, run, job)) return unchanged(state);
+  if (!awaitingFire(state, run, job)) return unchanged(state);
+  if (job === "rereview") {
+    if (state.passed || state.deadline === null) return unchanged(state);
+    const deadline = Math.max(state.deadline, at + OUTSIDE_DEADLINE_MS);
+    return deadline === state.deadline ? unchanged(state) : changed(state, { deadline });
+  }
   const deadline = at + START_DEADLINE_MS;
   return deadline === state.deadline ? unchanged(state) : changed(state, { deadline });
 }

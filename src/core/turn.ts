@@ -1,10 +1,4 @@
-import {
-  AI_DEADLINE_MS,
-  MAX_FIXES,
-  MERGE_DEADLINE_MS,
-  OUTSIDE_DEADLINE_MS,
-  START_DEADLINE_MS,
-} from "./rules.ts";
+import { AI_DEADLINE_MS, MAX_FIXES, OUTSIDE_DEADLINE_MS, START_DEADLINE_MS } from "./rules.ts";
 import { LABELS } from "./labels.ts";
 import {
   changed,
@@ -42,6 +36,7 @@ export function initialState(issue: number): IssueState {
     ciSha: null,
     reviewSha: null,
     passed: false,
+    expiredHuman: false,
   };
 }
 
@@ -83,6 +78,8 @@ function onReady(state: IssueState, event: EventOf<"ready">): Step {
  * 整えの待ち・整えの回には効かない（整えを止めるのは refine を外したとき）
  */
 function onUnready(state: IssueState): Step {
+  // 期限切れで係が人の番にした後に、人が AI に任せないと決めた（implement:interactive を付けた・implement:auto を外した）
+  if (state.turn === "human") return humanTookOver(state);
   if (state.work === "refine") return unchanged(state);
   if (state.turn === "waiting") return moved(state, { turn: "human", waitingSince: null });
   if (state.turn === "ai" && !state.claimed) {
@@ -137,7 +134,7 @@ function onHeartbeat(state: IssueState, event: EventOf<"heartbeat">): Step {
 }
 
 /**
- * PR ができた・Ready にした: 外の番にする（レビューと CI を待ち直すので、通った commit とマージ待ちの印は消す）。外の番に移るのは、AI の番と外の番からだけ。
+ * PR ができた・Ready にした: 外の番にする（レビューと CI を待ち直すので、通った commit と Approve 待ちの印は消す）。外の番に移るのは、AI の番と外の番からだけ。
  * 待ちの番から移すと、関門を通らずに枠を使い、上限を超える。人の番（直し待ちを含む）から移すと、人が決める前に動く。
  * どちらも番を変えない（直し待ちの期限も残し、切れたら needs:help を写す）。
  */
@@ -158,7 +155,7 @@ function onPr(state: IssueState, event: { at: number }): Step {
 }
 
 /**
- * PR を Ready にした。マージ待ち（頭の commit で両方が通り、指揮が Ready を頼んだ後）なら何もしない
+ * PR を Ready にした。Approve 待ち（頭の commit で両方が通り、指揮が Ready を頼んだ後）なら何もしない
  * （指揮が自分で Ready にした `ready_for_review` が戻ってきた。commit は変わらず、CI も流れ直さないので、待ち直すものが無い。
  * 人も係も同じアカウントで動くので、送り手では見分けない。Issue #70）。ほかは PR ができたときと同じ。
  */
@@ -170,10 +167,10 @@ function onPrReady(state: IssueState, event: EventOf<"pr-ready">): Step {
 /**
  * 外の番で、PR が通らなかった（CI のチェックの失敗・Pullfrog の合否の失敗・変更を求めるレビュー）: 直す。
  * 直しの回数（fixes）が上限（MAX_FIXES）未満なら、AI の番にして仕事を fix にし、回を 1 つ上げて Routine の起動を頼む
- * （関門は通さない。外の番も AI の番も同じ枠を使うので、枠の数は変わらない）。
+ * （関門は通さない。外の番は枠を使わないので、作業中が 1 つ増え、人ごとの上限を一時的に超えることがある。Issue #125）。
  * 上限に達していれば、人の番にして needs:help を写す（前の仕事は fix。人が外すと、今ある PR の直しから続ける）。
  * 外の番でなければ何もしない（直しの AI の番の間に届いた、もう 1 つの失敗は、その回の直しが読む）。
- * Ready にした後（マージ待ち）の失敗も同じに直す（draft には戻さない）。古い commit の失敗は、出来事に直すときに捨てている（github.ts）。
+ * Ready にした後（Approve 待ち）の失敗・変更を求めるレビューも同じに直す（draft には戻さない。Approve 待ちを出る）。古い commit の失敗は、出来事に直すときに捨てている（github.ts）。
  */
 function onNotPassed(state: IssueState, event: { at: number }): Step {
   if (state.turn !== "outside") return unchanged(state);
@@ -195,24 +192,37 @@ function onNotPassed(state: IssueState, event: { at: number }): Step {
   );
 }
 
+/** 期限切れで係が人の番にした Issue か（この間にチェックが両方通ったら、係が Approve 待ちに戻す。Issue #122） */
+const expiredHuman = (state: IssueState): boolean =>
+  state.turn === "human" && state.expiredHuman && !isFixWait(state);
+
 /**
  * 外の番で、PR の頭の commit で CI（check）か Pullfrog の合否（pullfrog-approval）が通った。通った commit を覚え、
- * 両方が同じ commit で通ったら、PR を Ready にする（ready を頼む）。外の番のまま、マージ待ちの印（passed）と
- * マージ待ちの期限（MERGE_DEADLINE_MS）を付ける（切れたら、起こし直さずに人の番。deadline.ts）。
- * もうマージ待ちなら何もしない（期限を延ばさず、Ready も頼み直さない）。
+ * 両方が同じ commit で通ったら、PR を Ready にする（ready を頼む）。外の番のまま、Approve 待ちの印（passed）を付ける
+ * （Issue #122。期限は付けない。人の Approve を待つ間は、期限で人の番にしない。新しい失敗・変更を求めるレビューが来たら直しに
+ * 戻し、マージで終わる）。もう Approve 待ちなら何もしない（Ready も頼み直さない）。
+ * 期限切れで係が人の番にした Issue（expiredHuman）でも同じに覚え、両方が同じ commit で通ったら、人がラベルを外さなくても
+ * needs:help を外して（番のラベルを status:in-progress に戻す）、外の番の Approve 待ちに戻す（Issue #122）。
  */
-function onCheckPassed(state: IssueState, head: PrHead, at: number, kind: "ci" | "review"): Step {
-  if (state.turn !== "outside" || state.passed) return unchanged(state);
+function onCheckPassed(state: IssueState, head: PrHead, kind: "ci" | "review"): Step {
+  const returning = expiredHuman(state);
+  if ((state.turn !== "outside" || state.passed) && !returning) return unchanged(state);
   const ciSha = kind === "ci" ? head.sha : state.ciSha;
   const reviewSha = kind === "review" ? head.sha : state.reviewSha;
   if (ciSha !== reviewSha) return changed(state, { ciSha, reviewSha });
-  return changed(state, { ciSha, reviewSha, passed: true, deadline: at + MERGE_DEADLINE_MS }, [
-    { type: "ready", issue: state.issue, pr: head.pr, sha: head.sha },
-  ]);
+  const ready = { type: "ready" as const, issue: state.issue, pr: head.pr, sha: head.sha };
+  if (returning) {
+    return moved(
+      state,
+      { turn: "outside", claimed: false, deadline: null, ciSha, reviewSha, passed: true },
+      [statusAction(state.issue, LABELS.inProgress), ready],
+    );
+  }
+  return changed(state, { ciSha, reviewSha, passed: true, deadline: null }, [ready]);
 }
 
 function onCiPassed(state: IssueState, event: EventOf<"ci-passed">): Step {
-  return onCheckPassed(state, event.head, event.at, "ci");
+  return onCheckPassed(state, event.head, "ci");
 }
 
 /**
@@ -220,8 +230,14 @@ function onCiPassed(state: IssueState, event: EventOf<"ci-passed">): Step {
  * そうでなければ、通った commit を覚え、CI も同じ commit で通っていれば Ready にする（onCheckPassed）。commit の分からない
  * 知らせ（head が無い）では、何もしない（どの commit で通ったか分からないので、Ready にしない）。
  * 前の決まりの直し待ち（古い行）で通ったときは、外の番に戻し、CI と合否を待ち直す（外の番の期限）。
+ * 期限切れで係が人の番にした Issue では、外の番と同じに覚える（onCheckPassed。両方が通ったら Approve 待ちに戻す）。
  */
 function onReviewPassed(state: IssueState, event: EventOf<"review-passed">): Step {
+  if (expiredHuman(state)) {
+    return event.head && !event.humanCheck
+      ? onCheckPassed(state, event.head, "review")
+      : unchanged(state);
+  }
   if (state.turn !== "outside" && !isFixWait(state)) return unchanged(state);
   if (event.humanCheck) {
     return moved(state, { turn: "human", claimed: false, deadline: null, ...NOT_PASSED });
@@ -234,10 +250,10 @@ function onReviewPassed(state: IssueState, event: EventOf<"review-passed">): Ste
       ...NOT_PASSED,
     });
   }
-  return event.head ? onCheckPassed(state, event.head, event.at, "review") : unchanged(state);
+  return event.head ? onCheckPassed(state, event.head, "review") : unchanged(state);
 }
 
-/** 人の番にして needs:help を写す（期限なし。通った commit とマージ待ちの印も消す。外の番からなら前の仕事は fix） */
+/** 人の番にして needs:help を写す（期限なし。通った commit と Approve 待ちの印も消す。外の番からなら前の仕事は fix） */
 function toNeedsHuman(state: IssueState): Step {
   return toHuman(state, LABELS.help);
 }
@@ -267,9 +283,9 @@ function onPrClosed(state: IssueState): Step {
 }
 
 /**
- * 指揮が頼んだ「PR を Ready にする」書き込みを、受け手があきらめた: マージ待ち（passed）で、頼んだ commit が今の通った commit なら、
- * 人の番にする（Mergify は draft を入れないので、待ってもマージされない。マージ待ちの期限を待たずに、人に渡す）。
- * もう別の commit を待っている・マージ待ちでないなら、古い知らせなので何もしない。
+ * 指揮が頼んだ「PR を Ready にする」書き込みを、受け手があきらめた: Approve 待ち（passed）で、頼んだ commit が今の通った commit なら、
+ * 人の番にする（Mergify は draft を入れないので、待ってもマージされない。人に渡す）。
+ * もう別の commit を待っている・Approve 待ちでないなら、古い知らせなので何もしない。
  */
 function onReadyFailed(state: IssueState, event: EventOf<"ready-failed">): Step {
   if (state.turn !== "outside" || !state.passed || state.ciSha !== event.sha) {
@@ -278,17 +294,30 @@ function onReadyFailed(state: IssueState, event: EventOf<"ready-failed">): Step 
   return toNeedsHuman(state);
 }
 
-/** 確認事項で止まった（仕事が blocked で終えた・人が needs:answer を付けた）: 人の番にして needs:answer を写す */
+/**
+ * 人が人の番を引き取った: 期限切れで係が人の番にした印（expiredHuman）を消す（Issue #122。人が付けた needs:* は、チェックが通っても
+ * 係が外さない）。印が無ければ何もしない
+ */
+function humanTookOver(state: IssueState): Step {
+  return state.expiredHuman ? changed(state, { expiredHuman: false }) : unchanged(state);
+}
+
+/**
+ * 確認事項で止まった（仕事が blocked で終えた・人が needs:answer を付けた）: 人の番にして needs:answer を写す。
+ * もう人の番なら、番は変えない（期限切れで係が人の番にした印は消す。humanTookOver）
+ */
 function onBlocked(state: IssueState): Step {
-  if (state.turn === "human") return unchanged(state);
+  if (state.turn === "human") return humanTookOver(state);
   return toHuman(state, LABELS.answer);
 }
 
 /**
  * 人が needs:help を付けた: 待ちの番・まだ取られていない回なら、人の番に戻す（どの仕事でも。ラベルは写さない。人が付けたものが残る）。
  * 回を取った後・外の番では何もしない（その回は最後まで進める。止めたいときは needs:answer を付ける）。
+ * 人の番なら、期限切れで係が人の番にした印を消す（humanTookOver。人が付け直した needs:help は、チェックが通っても外さない）。
  */
 function onHold(state: IssueState): Step {
+  if (state.turn === "human") return humanTookOver(state);
   if (state.turn === "waiting") return moved(state, { turn: "human", waitingSince: null });
   if (state.turn === "ai" && !state.claimed) {
     return moved(state, { turn: "human", deadline: null });
@@ -318,7 +347,8 @@ function onResume(state: IssueState, event: EventOf<"resume">): Step {
     if (event.ready && event.auto) return moved(state, { ...wait, work: "implement" });
     return moved(state, wait, [statusAction(state.issue, LABELS.refine)]);
   }
-  if (!event.auto) return unchanged(state);
+  // implement:auto が無いまま外した: 人が AI に任せないと決めたので、期限切れで係が人の番にした印も消す（humanTookOver）
+  if (!event.auto) return humanTookOver(state);
   return moved(state, wait, [statusAction(state.issue, LABELS.ready)]);
 }
 

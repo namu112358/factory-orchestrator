@@ -532,7 +532,10 @@ describe("毎時のまとめ", () => {
 
   it("Issue の姿を読めなかった回は出さない", async () => {
     const { sent, env: cronEnv } = capture();
-    const run = await runDigest(cronEnv, T0, null, { humanEntries: async () => [] });
+    const run = await runDigest(cronEnv, T0, null, {
+      humanEntries: async () => [],
+      approvalEntries: async () => [],
+    });
     expect(run.status).toBe("no-github");
     expect(sent).toEqual([]);
   });

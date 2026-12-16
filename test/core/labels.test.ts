@@ -252,8 +252,11 @@ describe("番の移り（resume・hold・人の番の前の仕事）", () => {
     );
     assert.equal(expired.state.turn, "human");
     assert.equal(expired.state.work, "fix");
+    // Approve 待ちの前の決まりの期限は、消すだけ（人の番にしない。Issue #122）
     const merging = expire(state({ turn: "outside", run: 3, passed: true, deadline: T }), T);
-    assert.equal(merging.state.work, "fix");
+    assert.equal(merging.state.turn, "outside");
+    assert.equal(merging.state.deadline, null);
+    assert.deepEqual(merging.actions, []);
   });
 
   it("直しの途中で人の番になった Issue に合図をそろえ直したら、実装ではなく直しの待ちにする（2 つめの PR を作らない）", () => {

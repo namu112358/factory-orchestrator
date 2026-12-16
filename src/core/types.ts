@@ -47,7 +47,11 @@ export type StatusLabel =
  * fixes: 今の PR で起動した直し（fix）の回数。関門を通って新しく着手するときに 0 に戻す。上限（rules.ts の MAX_FIXES）を超えたら人の番にする。
  * ciSha・reviewSha: 外の番で、CI のチェック（check）・Pullfrog の合否（pullfrog-approval）が成功した PR の頭の commit（無ければ null）。
  *   両方が同じ commit になったら、PR を Ready にする（draft を外す）。PR ができた・直しを起動した・直し終えたときに null に戻す。
- * passed: 外の番で、PR の頭の commit で両方が通り、Ready にして Mergify のマージを待っているか。外の番を出るときに false に戻す。
+ * passed: 外の番で、PR の頭の commit で両方が通り、Ready にして人の Approve（とその後の Mergify のマージ）を待っているか（Approve 待ち。
+ *   Issue #122）。Approve 待ちは期限を持たない（人の番にしない）。外の番を出るときに false に戻す。
+ * expiredHuman: 人の番で、係が期限切れで人の番にした（needs:help を写した）か（Issue #122）。この間に PR の頭の commit で
+ *   両方のチェックが通ったら、人がラベルを外さなくても、係が needs:help を外して Approve 待ちに進める。人が付けた needs:*・
+ *   Routine が blocked で回した人の番・ほかの理由の人の番では false。人の番を出るとき・人が needs:* を付けたときに false に戻す。
  */
 export type IssueState = {
   issue: number;
@@ -63,6 +67,7 @@ export type IssueState = {
   ciSha: string | null;
   reviewSha: string | null;
   passed: boolean;
+  expiredHuman: boolean;
 };
 
 /** チェックが付いた PR と、そのチェックの commit（PR の頭と同じと確かめたもの） */

@@ -1,4 +1,5 @@
 import { backoffSeconds, DEFAULT_RETRY_AFTER_SECONDS, retryAfterSeconds } from "./dispatch.ts";
+import { APPROVAL_REMIND_MS } from "./rules.ts";
 
 /**
  * 人の番を Slack で知らせる（Issue #71）。判定と文面だけを持つ（Slack も GitHub も読まない。時刻は引数で受ける）。
@@ -8,9 +9,11 @@ import { backoffSeconds, DEFAULT_RETRY_AFTER_SECONDS, retryAfterSeconds } from "
 /**
  * 人の番の理由。answer: 問いへの答え待ち・help: 助けが要る（失敗・チェックが止まった・Ready にできない）・
  * expired: 期限切れが続いた・fire: 起動できなかった・pr-closed: PR が閉じた・approve: Approve 待ち（人が確かめる PR）・
- * interactive: 人と対話するセッションで進める・other: ほかの理由
+ * interactive: 人と対話するセッションで進める・other: ほかの理由。
+ * approval は人の番の理由ではなく、Approve 待ちが APPROVAL_REMIND_MS 動かないときの DM の理由（Issue #122。番は外の番のまま）
  */
 export type HumanReason =
+  | "approval"
   | "answer"
   | "help"
   | "expired"
@@ -53,6 +56,7 @@ export function humanReason(reason: string): HumanReason | null {
 
 /** 理由の文（Slack の文面に入れる） */
 export const REASON_TEXT: Record<HumanReason, string> = {
+  approval: "Approve を待っている",
   answer: "問いへの答え待ち",
   help: "助けが要る",
   expired: "期限切れが続いた",
@@ -171,7 +175,10 @@ export const issueUrl = (repository: string, issue: number): string =>
 export const pullUrl = (repository: string, pr: number): string =>
   `https://github.com/${repository}/pull/${pr}`;
 
-/** DM の文面（Issue の番号と題・理由・Issue と PR の URL） */
+/** Approve 待ちの DM の 2 行め（番は人の番でなく、外の番のまま） */
+export const APPROVAL_DM_LINE = `Approve を待っています（Ready から ${APPROVAL_REMIND_MS / 3_600_000} 時間、動きがありません）`;
+
+/** DM の文面（Issue の番号と題・理由・Issue と PR の URL）。Approve 待ちの DM は、人の番とは別の文にする */
 export function dmText(input: {
   repository: string;
   issue: number;
@@ -181,7 +188,7 @@ export function dmText(input: {
 }): string {
   const lines = [
     `#${input.issue} ${shortTitle(input.title)}`,
-    `人の番です（${REASON_TEXT[input.reason]}）`,
+    input.reason === "approval" ? APPROVAL_DM_LINE : `人の番です（${REASON_TEXT[input.reason]}）`,
     `Issue: ${issueUrl(input.repository, input.issue)}`,
   ];
   if (input.pr !== null) lines.push(`PR: ${pullUrl(input.repository, input.pr)}`);
@@ -200,6 +207,9 @@ export function formatAge(ms: number): string {
 /** 指揮が持つ人の番の 1 件（知らせる理由のもの）。since: 人の番に入った時刻 */
 export type HumanEntry = { issue: number; reason: HumanReason; since: number };
 
+/** 指揮が持つ Approve 待ちの 1 件（Issue #122）。pr: Ready にした PR（分からなければ null）・since: Approve 待ちに入った時刻 */
+export type ApprovalEntry = { issue: number; pr: number | null; since: number };
+
 /** まとめの 1 件 */
 export type DigestItem = { issue: number; title: string; reason: HumanReason; since: number };
 /**
@@ -208,20 +218,38 @@ export type DigestItem = { issue: number; title: string; reason: HumanReason; si
  */
 export type DigestGroup = { login: string; total: number; items: DigestItem[] };
 
+/** Approve 待ちのまとめの 1 件 */
+export type ApprovalItem = { issue: number; title: string; pr: number | null; since: number };
+/** Approve 待ちのまとめの 1 人分（形は DigestGroup と同じ） */
+export type ApprovalGroup = { login: string; total: number; items: ApprovalItem[] };
+
 /** まとめで 1 人に出す Issue の数の上限（超えた分は件数だけ） */
 export const MAX_DIGEST_ITEMS = 20;
 
-/** まとめ。count: 入れた Issue の件数（何人に入っていても 1 件） */
-export type Digest = { count: number; groups: DigestGroup[] };
+/**
+ * まとめ。count: 人の番で入れた Issue の件数（何人に入っていても 1 件）・groups: 人の番の人ごとの一覧。
+ * approvals: Approve を待っている PR（人の番とは別の見出し。Issue #122。この形より前にキューに積んだまとめには無い）
+ */
+export type Digest = {
+  count: number;
+  groups: DigestGroup[];
+  approvals?: { count: number; groups: ApprovalGroup[] };
+};
+
+type Entry = { issue: number; since: number };
+type Group<T> = { login: string; total: number; items: T[] };
 
 /**
- * 人の番の一覧と、開いている Issue の姿から、まとめを人ごとに作る。
- * 開いている一覧に無い Issue（閉じた・読めなかった）・対応する人のいない Issue は入れない。担当者が何人もいれば、それぞれの人に入れる。
- * 人の中では人の番に入った古い順（同じなら番号の小さい順）。人の並びは、いちばん古い Issue の順（同じならログイン名の順）。
+ * 一覧を、開いている Issue の姿の対応する人ごとにまとめる。開いている一覧に無い Issue・対応する人のいない Issue は入れない。
+ * 人の中は古い順（同じなら番号の小さい順）、人の並びは、いちばん古い Issue の順（同じならログイン名の順）
  */
-export function digest(entries: readonly HumanEntry[], metas: readonly IssueMeta[]): Digest {
+function byPeople<E extends Entry, T extends Entry>(
+  entries: readonly E[],
+  metas: readonly IssueMeta[],
+  item: (entry: E, meta: IssueMeta) => T,
+): { count: number; groups: Group<T>[] } {
   const byIssue = new Map(metas.filter((m) => m.open).map((m) => [m.issue, m] as const));
-  const groups = new Map<string, { login: string; items: DigestItem[] }>();
+  const groups = new Map<string, { login: string; items: T[] }>();
   const issues = new Set<number>();
   for (const entry of entries) {
     const meta = byIssue.get(entry.issue);
@@ -229,12 +257,12 @@ export function digest(entries: readonly HumanEntry[], metas: readonly IssueMeta
     for (const login of meta.people) {
       const key = login.toLowerCase();
       const group = groups.get(key) ?? { login, items: [] };
-      group.items.push({ ...entry, title: meta.title.slice(0, MAX_TITLE + 1) });
+      group.items.push(item(entry, meta));
       groups.set(key, group);
       issues.add(entry.issue);
     }
   }
-  const older = (a: DigestItem, b: DigestItem) => a.since - b.since || a.issue - b.issue;
+  const older = (a: T, b: T) => a.since - b.since || a.issue - b.issue;
   const list = [...groups.values()];
   for (const g of list) g.items.sort(older);
   list.sort(
@@ -251,8 +279,30 @@ export function digest(entries: readonly HumanEntry[], metas: readonly IssueMeta
 }
 
 /**
+ * 人の番の一覧・Approve 待ちの一覧と、開いている Issue の姿から、まとめを人ごとに作る。
+ * 開いている一覧に無い Issue（閉じた・読めなかった）・対応する人のいない Issue は入れない。担当者が何人もいれば、それぞれの人に入れる。
+ * 人の中では入った古い順（同じなら番号の小さい順）。人の並びは、いちばん古い Issue の順（同じならログイン名の順）。
+ */
+export function digest(
+  entries: readonly HumanEntry[],
+  metas: readonly IssueMeta[],
+  approvals: readonly ApprovalEntry[] = [],
+): Digest {
+  const title = (meta: IssueMeta) => meta.title.slice(0, MAX_TITLE + 1);
+  const human = byPeople(entries, metas, (e, meta) => ({ ...e, title: title(meta) }));
+  const approval = byPeople(approvals, metas, (e, meta) => ({ ...e, title: title(meta) }));
+  return { ...human, approvals: approval };
+}
+
+/** まとめに入れた Issue の件数（人の番と Approve 待ちの合計。同じ Issue が両方に入ることは無い） */
+export function digestCount(d: Digest): number {
+  return d.count + (d.approvals?.count ?? 0);
+}
+
+/**
  * まとめの文面。人ごとに、メンション（Slack の ID が無ければログイン名）・件数・Issue の一覧
- * （番号・題・理由・人の番に入ってからの時間。古い順）。now はまとめを作った時刻。
+ * （番号・題・理由・人の番に入ってからの時間。古い順）。Approve を待っている PR は、別の見出しで同じ形に出す
+ * （番号・題・PR・Approve 待ちに入ってからの時間）。0 件の見出しは出さない。now はまとめを作った時刻。
  */
 export function digestText(
   d: Digest,
@@ -260,25 +310,40 @@ export function digestText(
   repository: string,
   now: number,
 ): string {
-  const lines = [`人の番の Issue（${d.count} 件）`];
-  for (const g of d.groups) {
-    const id = users.get(g.login.toLowerCase());
-    const who = id ? `<@${id}>` : escapeSlack(g.login);
-    lines.push("", `${who}（${g.total} 件）`);
-    for (const item of g.items) {
-      lines.push(
-        `• <${issueUrl(repository, item.issue)}|#${item.issue}> ${shortTitle(item.title)}` +
-          `（${REASON_TEXT[item.reason]}・${formatAge(now - item.since)}）`,
-      );
+  const lines: string[] = [];
+  const section = <T extends Entry & { title: string }>(
+    heading: string,
+    count: number,
+    groups: readonly Group<T>[],
+    detail: (item: T) => string,
+  ) => {
+    if (count === 0) return;
+    if (lines.length > 0) lines.push("");
+    lines.push(`${heading}（${count} 件）`);
+    for (const g of groups) {
+      const id = users.get(g.login.toLowerCase());
+      const who = id ? `<@${id}>` : escapeSlack(g.login);
+      lines.push("", `${who}（${g.total} 件）`);
+      for (const item of g.items) {
+        lines.push(
+          `• <${issueUrl(repository, item.issue)}|#${item.issue}> ${shortTitle(item.title)}` +
+            `（${detail(item)}・${formatAge(now - item.since)}）`,
+        );
+      }
+      if (g.total > g.items.length) lines.push(`• ほか ${g.total - g.items.length} 件`);
     }
-    if (g.total > g.items.length) lines.push(`• ほか ${g.total - g.items.length} 件`);
-  }
+  };
+  section("人の番の Issue", d.count, d.groups, (item) => REASON_TEXT[item.reason]);
+  section("Approve を待っている PR", d.approvals?.count ?? 0, d.approvals?.groups ?? [], (item) =>
+    item.pr === null ? "PR" : `<${pullUrl(repository, item.pr)}|PR #${item.pr}>`,
+  );
   return lines.join("\n");
 }
 
 /**
  * Slack の知らせのキュー（routines-metrics-slack）の中身。
  * dm: 人の番に入った 1 回の知らせ（id は指揮が入りごとに付ける。配り直しでも同じ）。pr: その時の Issue の PR（無ければ null）。
+ *   Approve 待ちが APPROVAL_REMIND_MS 動かないときの 1 回の知らせも dm（reason は approval。id は Approve 待ちの入りごと）。
  * digest: 毎時のまとめ（id は時間帯で決まる。at はまとめを作った時刻）。
  */
 export type DmNotice = {
@@ -308,16 +373,40 @@ const isItem = (v: unknown): v is DigestItem => {
     Number.isFinite(r.since)
   );
 };
-const isGroup = (v: unknown): v is DigestGroup => {
+const isApprovalItem = (v: unknown): v is ApprovalItem => {
   const r = obj(v);
   return (
     !!r &&
-    text(r.login) &&
-    pos(r.total) !== null &&
-    Array.isArray(r.items) &&
-    r.items.length > 0 &&
-    r.items.every(isItem)
+    pos(r.issue) !== null &&
+    typeof r.title === "string" &&
+    (r.pr === null || pos(r.pr) !== null) &&
+    typeof r.since === "number" &&
+    Number.isFinite(r.since)
   );
+};
+const isGroupOf =
+  <T>(isOne: (v: unknown) => v is T) =>
+  (v: unknown): v is Group<T> => {
+    const r = obj(v);
+    return (
+      !!r &&
+      text(r.login) &&
+      pos(r.total) !== null &&
+      Array.isArray(r.items) &&
+      r.items.length > 0 &&
+      r.items.every(isOne)
+    );
+  };
+const isGroup = isGroupOf(isItem);
+const isApprovalGroup = isGroupOf(isApprovalItem);
+const count = (v: unknown): number | null =>
+  typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null;
+/** Approve 待ちの見出し（無ければ 0 件として読む。この形より前に積んだまとめ） */
+const approvalsOk = (v: unknown): number | null => {
+  if (v === undefined) return 0;
+  const r = obj(v);
+  const n = count(r?.count);
+  return r && n !== null && Array.isArray(r.groups) && r.groups.every(isApprovalGroup) ? n : null;
 };
 
 /** キューから受けた中身が、知らせの形か */
@@ -327,11 +416,15 @@ export function isSlackNotice(v: unknown): v is SlackNotice {
   if (r.kind === "dm") {
     return pos(r.issue) !== null && isReason(r.reason) && (r.pr === null || pos(r.pr) !== null);
   }
+  const human = count(r.count);
+  const approvals = approvalsOk(r.approvals);
   return (
     r.kind === "digest" &&
     typeof r.at === "number" &&
     Number.isFinite(r.at) &&
-    pos(r.count) !== null &&
+    human !== null &&
+    approvals !== null &&
+    human + approvals > 0 &&
     Array.isArray(r.groups) &&
     r.groups.every(isGroup)
   );
