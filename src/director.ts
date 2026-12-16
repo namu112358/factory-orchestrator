@@ -629,7 +629,8 @@ export class Director extends DurableObject<Env> {
         limited_until INTEGER NOT NULL
       );
       -- 起動の依頼ごと・口ごとの失敗（Issue #128）。failures: その口で続いた 5xx・通信の失敗の数・spent: その口をこの依頼で
-      -- 使い切った（やり直しても無駄な答え・続く 5xx。1 なら次の口に移る）。依頼が終わったら（起動した・あきらめた）消す
+      -- 使い切った（やり直しても無駄な答え・続く 5xx。1 なら次の口に移る）。依頼が終わったら（起動した・あきらめた・
+      -- その回をもう待っていない）消す
       CREATE TABLE IF NOT EXISTS fire_port_tries (
         issue INTEGER NOT NULL,
         run INTEGER NOT NULL,
@@ -765,6 +766,8 @@ export class Director extends DurableObject<Env> {
         return { go: false, reason: row.status };
       const state = this.load(request.issue);
       if (!state || !awaitingFire(state, request.run, request.job)) {
+        // その回をもう待っていない依頼は終わり。口ごとの失敗も、もう要らない（Issue #128）
+        this.clearPortTries(request);
         return { go: false, reason: "stale" };
       }
       // 起動を待つ長さの上限を過ぎていれば、呼ばずにあきらめて人の番にする（アラームより先に依頼が届いたとき）
@@ -1674,6 +1677,16 @@ export class Director extends DurableObject<Env> {
     return new Map(rows.map((r) => [r.port, r.limited_until]));
   }
 
+  /** 依頼の口ごとの失敗を消す（起動した・あきらめた・その回をもう待っていないとき。Issue #128） */
+  private clearPortTries(r: FireRequest): void {
+    this.sql.exec(
+      "DELETE FROM fire_port_tries WHERE issue = ? AND run = ? AND job = ?",
+      r.issue,
+      r.run,
+      r.job,
+    );
+  }
+
   /** この依頼で使い切った口（Issue #128） */
   private spentPorts(r: FireRequest): Set<string> {
     const rows = this.sql
@@ -1841,12 +1854,7 @@ export class Director extends DurableObject<Env> {
     countFailures = true,
   ): void {
     // 終わった依頼の口ごとの失敗は、もう要らない（Issue #128）
-    this.sql.exec(
-      "DELETE FROM fire_port_tries WHERE issue = ? AND run = ? AND job = ?",
-      r.issue,
-      r.run,
-      r.job,
-    );
+    this.clearPortTries(r);
     this.sql.exec(
       `UPDATE fires SET status = ?, lease_until = NULL, failures = ?, session_id = ?, session_url = ?,
          updated_at = ? WHERE issue = ? AND run = ? AND job = ?`,

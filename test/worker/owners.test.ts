@@ -296,13 +296,15 @@ describe("設定の誤りの記録", () => {
       const lines = logged.mock.calls.map((c) => String(c[0]));
       expect(lines.filter((l) => l.startsWith("起動の口の設定"))).toEqual([
         "起動の口の設定: 人ごとの口の値の 1 人め（名前の順）が JSON として読めません",
+        "起動の口の設定: 人ごとの口の値の 1 人め（名前の順）に使える口が無いので、その人の Issue は起動しません",
       ]);
       for (const l of lines) expect(l).not.toMatch(/dev-a|DEV_A/);
       expect(lines.filter((l) => l.startsWith("枠の設定"))).toEqual([
         "枠の設定: WIP_LIMIT_TOTAL が合いません。既定を使います",
       ]);
-      // その人の値が読めなければ、その人は既定の口で起動する
-      expect(fired(f.fire).map((c) => c.url)).toEqual([URL_DEFAULT, URL_DEFAULT, URL_DEFAULT]);
+      // その人の値が読めなければ、既定の口（ほかの人のアカウント）では起動せず、人の番にする（Issue #128）
+      expect(fired(f.fire)).toEqual([]);
+      expect(await turns(f, [12611, 12612, 12613])).toEqual(["human", "human", "human"]);
     } finally {
       logged.mockRestore();
     }

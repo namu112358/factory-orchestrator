@@ -54,9 +54,9 @@ Issue ごとに、だれの Routine に頼むかを決めます。上から順�
 
 - どの口も使えないとき、429 で待っている口が 1 つでもあれば、いちばん早く空く時刻まで待ちます（待つ間は期限切れの出し直しにしない。待つ長さの上限は今までどおり、最初に試みてから 60 分）。
 - どの口も使い切ったら、今までどおり人の番にします（`needs:help`。理由 `fire-failed`）。
-- 429 の覚え（`fire_ports`）は口ごとで、ほかの人の口の起動は止めません。口ごとの失敗の数と使い切った口は、依頼ごとに指揮の Durable Object（`fire_port_tries`）に持ち、依頼が終われば消します。
+- 429 の覚え（`fire_ports`）は口ごとで、ほかの人の口の起動は止めません。口ごとの失敗の数と使い切った口は、依頼ごとに指揮の Durable Object（`fire_port_tries`）に持ち、依頼が終われば（起動した・あきらめた・回が進んだり取られたりして、その回をもう待っていない）消します。
 - 5xx・通信の失敗の後で、実は前の口でもセッションが起動していることがあります。次の口でも起動すると、同じ回のセッションが 2 つできますが、回を取れる（`/claim`）のは先に来た 1 つだけで、取れなかったほうは何もせずに降ります（`test/worker/fire-ports.test.ts`）。
-- D1 の `routine_fire_attempts.port` に、呼んだ口の名前を残します。1 つめは `default`・`login:<小文字のログイン名>`、2 つめからは後ろに `#<何番め>` を付けます（例 `login:dev-a#2`・`default#2`）。URL とトークンは残しません。
+- D1 の `routine_fire_attempts.port` に、呼んだ口の名前を残します。1 つめは `default`・`login:<小文字のログイン名>`、2 つめからは後ろに `#<何番め>` を付けます（例 `login:dev-a#2`・`default#2`）。何番めかは値（JSON）の中の位置で、形の合わない口を飛ばしてもずれません（既定の口は `ROUTINE_FIRE_URL` が 1 つめ、`ROUTINE_FIRE_PORTS_DEFAULT` の 1 番めが 2 つめ）。URL とトークンは残しません。
 
 ### 口を登録する手順（人の作業）
 
@@ -82,15 +82,18 @@ Issue ごとに、だれの Routine に頼むかを決めます。上から順�
 4. 人を足す・外す・口を替えるときは、その人の値だけを `secret put`・`secret delete` します。ほかの人の値には触りません。`wrangler deploy` は、`secrets.required` に無い秘密の値を消しません（Cloudflare の文書の「Wrangler will not delete your secrets … unless you run `wrangler secret delete <key>`」）。
 5. 既定の口に控えを足すときは、同じ形の並びを `ROUTINE_FIRE_PORTS_DEFAULT` に入れます（1 つめは `ROUTINE_FIRE_URL`・`ROUTINE_FIRE_TOKEN` のまま）。そのため、ログイン名が `default` の人は登録できません。
 6. 合わない値は使わず、Worker の記録（`console.error`）に、同じ値については 1 回だけ出します。人は名前の順で何人めか、口は何番めかだけを出します（ログイン名・URL・トークンは出しません）。
-   - 値が JSON として読めない・口が 1 つも無い・名前の形が合わない（大文字・数字・`_` でない）: その人だけ登録が無いものとし、既定の口で起動します。ほかの人には響きません。
+   - 値が JSON として読めない・口が 1 つも無い・使える口が 1 つも無い: その人は「登録はあるが使える口が無い」とし、既定の口では起動せず（既定の口はほかの人のアカウント）、起動せずに人の番にします（`routine_fire_attempts` の `detail` は `no-routine`）。ほかの人には響きません。
+   - 名前の形が合わない（大文字・数字・`_` でない）: だれの値か分からないので、だれの登録にもしません。
    - 形の合わない口（`url` が `https://` でない・`token` が空）: その口だけ使わず、ほかの口は使います。
-   - 上限（`FIRE_PORTS_PER_OWNER`）を超えた口: 使いません。
+   - 上限（`FIRE_PORTS_PER_OWNER`）を超えた口: 使いません。上限は値の中の位置で数えます（形の合わない口も 1 つに数える）。
 
 | 環境変数               | 既定 | 意味                                                                     |
 | ---------------------- | ---- | ------------------------------------------------------------------------ |
 | `FIRE_PORTS_PER_OWNER` | `3`  | 1 人の口の数の上限（1 から 99 の整数）。合わない値は既定にし、記録に出す |
 
-`FIRE_PORTS_PER_OWNER` は秘密でない任意の設定の値です（`wrangler.jsonc` には書かず、ダッシュボードの変数か `wrangler deploy --var` で入れる）。手元の `wrangler dev` は、`secrets.required` に無い秘密の値を `.dev.vars` から読みません。手元で人ごとの口を試すときは、`.dev.vars` ではなく `--var` で渡します。
+`FIRE_PORTS_PER_OWNER` は秘密でない任意の設定の値です（`wrangler.jsonc` には書かず、ダッシュボードの変数か `wrangler deploy --var` で入れる）。
+
+手元の `wrangler dev` で人ごとの口を試すとき: `wrangler.jsonc` に `secrets` があると、Wrangler は `.dev.vars`・`.env` から、`secrets.required` か `vars` にある名前だけを読み、ほかの名前は捨てます（Cloudflare の文書 [Secrets の「Local development with secrets」](https://developers.cloudflare.com/workers/configuration/secrets/#local-development-with-secrets) の「Undeclared keys that are not in `secrets.required` or `vars` are excluded」。原稿は `cloudflare/cloudflare-docs` の `src/content/partials/workers/secrets-in-dev.mdx`）。そのため、手元では `wrangler.jsonc` の `secrets.required` に試す名前（`ROUTINE_FIRE_PORTS_DEV_A` など）を一時的に足し、値は `.dev.vars`（`.gitignore` 済み）にエディタで書きます。トークンをコマンドの引数（`--var` など）で渡すと、シェルの履歴に残るので使いません。足した名前は commit しません（足したままデプロイすると、その秘密の値が無い限り `wrangler deploy` が止まる）。
 
 ### Cloudflare の上限と、人数の目安
 

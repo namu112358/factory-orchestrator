@@ -3,6 +3,7 @@
  * 受け口から指揮・起動の受け手・/claim まで端から端まで流す。外は偽の /fire（口ごとに分ける）と偽の GitHub だけ。
  * ログイン名・URL・トークンはすべて作り物。
  */
+import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -90,7 +91,7 @@ describe("env から人ごとの口の値を読む", () => {
       JSON.stringify([{ url: "https://probe.invalid/fire", token: "test-probe-token" }]),
     ]);
     expect(portBookOf(env).people.get("env-probe")).toEqual([
-      { url: "https://probe.invalid/fire", token: "test-probe-token" },
+      { index: 0, port: { url: "https://probe.invalid/fire", token: "test-probe-token" } },
     ]);
   });
 });
@@ -279,5 +280,82 @@ describe("次の口に移る", () => {
       { port: "default", result: "rate-limited", http_status: 429 },
       { port: "default#2", result: "fired", http_status: 200 },
     ]);
+  });
+
+  it("形の合わない口は飛ばし、口の名前の番号は値の中の位置から作る", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = {
+      ROUTINE_FIRE_PORTS_DEV_A: JSON.stringify([
+        { url: URL_1, token: "" },
+        { url: URL_2, token: "test-token-2" },
+      ]),
+    };
+    const [p1, p2] = [new FakeFire(), new FakeFire()];
+    ports(f, [URL_1, p1], [URL_2, p2]);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await start(f, 12881, "dev-a");
+      await f.pump();
+    } finally {
+      logged.mockRestore();
+    }
+    expect(p1.calls).toHaveLength(0);
+    expect(await attempts(12881)).toEqual([
+      { port: "login:dev-a#2", result: "fired", http_status: 200 },
+    ]);
+  });
+});
+
+describe("値はあるのに使える口が無い人", () => {
+  it("既定の口では起動せず、起動せずに人の番にする（no-routine）。ほかの人は響かない", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = {
+      ...THREE,
+      ROUTINE_FIRE_PORTS_DEV_B: JSON.stringify([{ url: "http://plain.invalid/fire", token: "t" }]),
+    };
+    const p1 = new FakeFire();
+    ports(f, [URL_1, p1]);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await start(f, 12891, "dev-b");
+      await start(f, 12892, "dev-a");
+      await f.pump();
+    } finally {
+      logged.mockRestore();
+    }
+    expect(f.fire.calls).toHaveLength(0);
+    expect(p1.calls).toHaveLength(1);
+    expect(await f.stateOf(12891)).toMatchObject({ turn: "human" });
+    expect(f.github.labelsOf(12891)).toContain("needs:help");
+    expect(
+      await rows("SELECT result, port, detail FROM routine_fire_attempts WHERE issue = 12891"),
+    ).toEqual([{ result: "fatal", port: null, detail: "no-routine" }]);
+  });
+});
+
+describe("口ごとの失敗の後始末", () => {
+  it("5xx で遅らせている間にその回を待たなくなったら（回が取られた）、口ごとの失敗を消し、次の口も呼ばない", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = { ...THREE };
+    const [p1, p2] = [new FakeFire("started-server-error"), new FakeFire()];
+    ports(f, [URL_1, p1], [URL_2, p2]);
+    const tries = () =>
+      runInDurableObject(
+        f.stub,
+        (_instance, state) =>
+          state.storage.sql
+            .exec<{ n: number }>("SELECT COUNT(*) AS n FROM fire_port_tries WHERE issue = 12901")
+            .one().n,
+      );
+    await start(f, 12901, "dev-a");
+    await f.pump();
+    expect(await tries()).toBe(1);
+    // 1 つめで実は起動していたセッションが、回を取る
+    expect((await f.claim(12901, 1, "session-from-port-1")).claimed).toBe(true);
+    await f.advance(5 * 60_000);
+    await f.pump();
+    expect(await tries()).toBe(0);
+    expect(p1.calls).toHaveLength(1);
+    expect(p2.calls).toHaveLength(0);
   });
 });

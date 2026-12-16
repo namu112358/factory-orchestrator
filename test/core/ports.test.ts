@@ -28,6 +28,7 @@ const URL_C = "https://fire-c.invalid/v1/claude_code/routines/trig_c/fire";
 const URL_D = "https://fire-d.invalid/v1/claude_code/routines/trig_d/fire";
 
 const port = (url: string, token: string) => ({ url, token });
+const slot = (index: number, url: string, token: string) => ({ index, port: port(url, token) });
 const book = (vars: Partial<PortVars>) => parsePortBook({ people: [], ...vars });
 
 describe("秘密の値の名前（ROUTINE_FIRE_PORTS_<ログイン名>）", () => {
@@ -64,11 +65,11 @@ describe("parsePortBook（人ごとの口の並びと既定の口の並び）", 
       ],
     });
     assert.deepEqual(problems, []);
-    assert.deepEqual(b.people.get("dev-a"), [port(URL_A, "tok-a")]);
-    assert.deepEqual(b.people.get("dev-b"), [port(URL_B, "tok-b1"), port(URL_C, "tok-b2")]);
+    assert.deepEqual(b.people.get("dev-a"), [slot(0, URL_A, "tok-a")]);
+    assert.deepEqual(b.people.get("dev-b"), [slot(0, URL_B, "tok-b1"), slot(1, URL_C, "tok-b2")]);
   });
 
-  it("壊れた値の人は登録が無いもの（その人だけ既定の口）。ほかの人には響かない。理由に名前も値も入れない", () => {
+  it("壊れた値の人は、登録はあるが使える口が無い（既定の口にも落ちず、起動しない）。ほかの人には響かない。理由に名前も値も入れない", () => {
     const { book: b, problems } = book({
       people: [
         ["DEV_A", JSON.stringify([{ url: URL_A, token: "tok-a" }])],
@@ -80,18 +81,25 @@ describe("parsePortBook（人ごとの口の並びと既定の口の並び）", 
       defaultUrl: URL_D,
       defaultToken: "tok-default",
     });
-    assert.deepEqual([...b.people.keys()], ["dev-a"]);
-    assert.deepEqual(candidatePorts("dev-b", b), [DEFAULT_PORT]);
+    assert.deepEqual([...b.people.keys()], ["dev-a", "dev-b", "dev-c", "dev-d"]);
+    assert.deepEqual(candidatePorts("dev-a", b), ["login:dev-a"]);
+    for (const who of ["dev-b", "dev-c", "dev-d"])
+      assert.deepEqual(candidatePorts(who, b), [], who);
+    // 名前の形が合わない値は、だれのものか分からないので、だれの登録にもしない
+    assert.deepEqual(candidatePorts("dev-e", b), [DEFAULT_PORT]);
     assert.deepEqual(problems, [
       "人ごとの口の値の 2 人め（名前の順）が JSON として読めません",
+      "人ごとの口の値の 2 人め（名前の順）に使える口が無いので、その人の Issue は起動しません",
       "人ごとの口の値の 3 人め（名前の順）の 1 番めの口の形が合いません",
+      "人ごとの口の値の 3 人め（名前の順）に使える口が無いので、その人の Issue は起動しません",
       "人ごとの口の値の 4 人め（名前の順）に口がありません",
+      "人ごとの口の値の 4 人め（名前の順）に使える口が無いので、その人の Issue は起動しません",
       "人ごとの口の値の 5 人め（名前の順）の名前の形が合いません",
     ]);
     for (const p of problems) assert.doesNotMatch(p, /dev|DEV|tok-|invalid/);
   });
 
-  it("形の合わない口だけを飛ばし、合う口は使う", () => {
+  it("形の合わない口だけを飛ばし、合う口は使う。口の番号は値の中の位置から作る", () => {
     const { book: b, problems } = book({
       people: [
         [
@@ -104,7 +112,10 @@ describe("parsePortBook（人ごとの口の並びと既定の口の並び）", 
         ],
       ],
     });
-    assert.deepEqual(b.people.get("dev-a"), [port(URL_B, "tok-a2")]);
+    assert.deepEqual(b.people.get("dev-a"), [slot(2, URL_B, "tok-a2")]);
+    assert.deepEqual(candidatePorts("dev-a", b), ["login:dev-a#3"]);
+    assert.deepEqual(portOf("login:dev-a#3", b), port(URL_B, "tok-a2"));
+    assert.equal(portOf("login:dev-a", b), null);
     assert.deepEqual(problems, [
       "人ごとの口の値の 1 人め（名前の順）の 1 番めの口の形が合いません",
       "人ごとの口の値の 1 人め（名前の順）の 2 番めの口の形が合いません",
@@ -132,6 +143,28 @@ describe("parsePortBook（人ごとの口の並びと既定の口の並び）", 
     assert.match(bad.problems[0] ?? "", /FIRE_PORTS_PER_OWNER が合いません/);
   });
 
+  it("上限は値の中の位置で切る（形の合わない口も 1 つに数え、上限の後ろの口は使わない）", () => {
+    const { book: b, problems } = book({
+      people: [
+        [
+          "DEV_A",
+          JSON.stringify([
+            { url: URL_A, token: "" },
+            { url: URL_B, token: "t2" },
+            "broken",
+            { url: URL_D, token: "t4" },
+          ]),
+        ],
+      ],
+    });
+    assert.deepEqual(b.people.get("dev-a"), [slot(1, URL_B, "t2")]);
+    assert.deepEqual(problems, [
+      "人ごとの口の値の 1 人め（名前の順）の 1 番めの口の形が合いません",
+      "人ごとの口の値の 1 人め（名前の順）の 3 番めの口の形が合いません",
+      "人ごとの口の値の 1 人め（名前の順）の 4 番めの口は、上限（3）を超えるので使いません",
+    ]);
+  });
+
   it("既定の口は ROUTINE_FIRE_URL・ROUTINE_FIRE_TOKEN を 1 つめに、ROUTINE_FIRE_PORTS_DEFAULT を後ろに。上限は合わせて数える", () => {
     const { book: b, problems } = book({
       defaultUrl: URL_A,
@@ -143,9 +176,9 @@ describe("parsePortBook（人ごとの口の並びと既定の口の並び）", 
       ]),
     });
     assert.deepEqual(b.fallback, [
-      port(URL_A, "tok-1"),
-      port(URL_B, "tok-2"),
-      port(URL_C, "tok-3"),
+      slot(0, URL_A, "tok-1"),
+      slot(1, URL_B, "tok-2"),
+      slot(2, URL_C, "tok-3"),
     ]);
     assert.deepEqual(problems, [
       "ROUTINE_FIRE_PORTS_DEFAULTの 3 番めの口は、上限（3）を超えるので使いません",
@@ -155,6 +188,9 @@ describe("parsePortBook（人ごとの口の並びと既定の口の並び）", 
       [],
       "トークンが無ければ 1 つめは無い",
     );
+    // ROUTINE_FIRE_URL が無くても、控えの番号は値の中の位置から（default#2 から）
+    const noUrl = book({ defaultList: JSON.stringify([{ url: URL_B, token: "tok-2" }]) }).book;
+    assert.deepEqual(candidatePorts(null, noUrl), ["default#2"]);
   });
 
   it("#125 の ROUTINE_FIRE_PORTS は読まず、置かれていれば知らせる", () => {
