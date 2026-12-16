@@ -1,4 +1,4 @@
-import type { RowidSnapshot } from "./core/d1-writes.ts";
+import { beforeD1RowidsMigration, type RowidSnapshot } from "./core/d1-writes.ts";
 import {
   NET_LIMIT,
   NET_WINDOW_MS,
@@ -243,7 +243,8 @@ export async function runReconcile(
  * 1 回の突き合わせ（と渡し直し）の記録を D1 の reconcile_runs に書く。前の決まりの列（prs・fixes・records）は書かない
  * （prs は NULL、fixes・records は 0。reconcile_fixes にも書かない。列と表は残す）。
  * rowids: 突き合わせの始めに読んだ表ごとの rowid の最大（1 日の書き込みの見積もりの目印。Issue #271。src/d1-usage.ts。
- * 読めなければ null）
+ * 読めなければ null）。d1_rowids の列が無い D1（マイグレーション 0029 を当てる前に Worker を配った間）では、その列を除いて
+ * 書く（目印だけを落とし、突き合わせの記録は残す）。
  */
 export async function recordReconcile(
   env: Env,
@@ -256,27 +257,38 @@ export async function recordReconcile(
   const window = reconcileWindow(scheduledTime);
   const runId = crypto.randomUUID();
   const now = Date.now();
-  await env.DB.prepare(
-    `INSERT INTO reconcile_runs
-         (id, window_at, started_at, finished_at, status, detail, api_calls, issues, prs,
-          fixes, records, forwarded, forward_failed, forward_skipped, repository, d1_rowids)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 0, ?, ?, ?, ?, ?)`,
-  )
-    .bind(
-      runId,
-      window,
-      startedAt,
-      now,
-      result.status,
-      result.detail,
-      result.apiCalls,
-      result.issues,
-      forward.forwarded,
-      forward.failed,
-      forward.skipped,
-      repositoryOf(env),
-      rowids === null ? null : JSON.stringify(rowids),
+  const values = [
+    runId,
+    window,
+    startedAt,
+    now,
+    result.status,
+    result.detail,
+    result.apiCalls,
+    result.issues,
+    forward.forwarded,
+    forward.failed,
+    forward.skipped,
+    repositoryOf(env),
+  ];
+  const columns = `id, window_at, started_at, finished_at, status, detail, api_calls, issues, prs,
+          fixes, records, forwarded, forward_failed, forward_skipped, repository`;
+  const placeholders = "?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 0, ?, ?, ?, ?";
+  try {
+    await env.DB.prepare(
+      `INSERT INTO reconcile_runs (${columns}, d1_rowids) VALUES (${placeholders}, ?)`,
     )
-    .run();
+      .bind(...values, rowids === null ? null : JSON.stringify(rowids))
+      .run();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (!beforeD1RowidsMigration(message)) throw error;
+    console.warn(
+      "D1 にマイグレーション 0029 がまだ当たっていないので、突き合わせの記録を d1_rowids の列を除いて書きます",
+    );
+    await env.DB.prepare(`INSERT INTO reconcile_runs (${columns}) VALUES (${placeholders})`)
+      .bind(...values)
+      .run();
+  }
   return runId;
 }

@@ -34,5 +34,5 @@ npx wrangler d1 execute routines-metrics --remote --file=queries/cost-by-job.sql
 - **`cost_usd` は見積もり。** Claude Code が記録ごとに見積もった値で、請求の額とは違うことがあります。請求は Anthropic の管理画面で確かめます。メトリクス（`claude_code.cost.usage`）は、累積か差分かが送り手の設定で変わるので使いません。
 - **2 つ以上の回を取ったセッションは、両方の回に足される。** `run_costs` は記録の時刻で回を分けないので、そうしたセッションがあると、`cost-by-job.sql` の全行の合計が `SELECT SUM(cost_usd) FROM otel_events` より大きくなります。各セッションが 1 つの回だけを取るなら、合計は元の表と合います（丸めの差を除く）。
 - **`cost-by-job.sql` の `sessions` は回ごとの数の合計。** 同じセッションが同じ仕事の 2 つの回に入れば 2 と数えます。「その他」の行の `sessions` は `session_id` の数で、`session_id` の無い記録は数えません。
-- 許可の判定（`claude_code.tool_decision`）は、断ったものだけを `otel_events` に残します（Issue #271。[d1-writes.md](d1-writes.md)）。費用・トークン・道具の数に使う `api_request`・`tool_result` は、すべて残します。
+- 許可の判定（`claude_code.tool_decision`）は、断ったものだけを `otel_events` に残します。フックの始まり・終わりの印（`claude_code.hook_execution_start`・`claude_code.hook_execution_complete`）は残しません（Issue #271。[d1-writes.md](d1-writes.md)）。費用・トークン・道具の数に使う `api_request`・`tool_result` は、すべて残します。
 - 「その他」の行は、リポジトリごとに 1 行です（D1 を複数のリポジトリで共有するため。[repositories.md](repositories.md)）。結べない記録が無ければ、行は出ません。

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  beforeD1RowidsMigration,
+  countsByRowid,
   dailyWrites,
   DEFAULT_D1_DAILY_WRITE_LIMIT,
   keepGithubEvent,
@@ -9,6 +11,7 @@ import {
   parseD1WriteLimit,
   parseRowids,
   pickBaseline,
+  ROWID_UNCOUNTED_TABLES,
   utcDayStart,
 } from "../../src/core/d1-writes.ts";
 
@@ -33,6 +36,14 @@ describe("keepOtelEvent（Issue #271）", () => {
       assert.equal(keepOtelEvent(e(name)), true, name);
     }
     assert.equal(keepOtelEvent({ name: "(unknown)", decision: null }), true);
+  });
+
+  it("フックを動かし始めた・終えた印（hook_execution_start・hook_execution_complete）は書かない", () => {
+    for (const name of ["hook_execution_start", "hook_execution_complete"]) {
+      assert.equal(keepOtelEvent({ name: `claude_code.${name}`, decision: null }), false, name);
+    }
+    // 似た名前の知らない種類は書く
+    assert.equal(keepOtelEvent({ name: "claude_code.hook_execution", decision: null }), true);
   });
 });
 
@@ -96,7 +107,26 @@ describe("dailyWrites", () => {
         // 目印に無い表は、今の rowid をそのまま入れた行とみなす
         { table: "plan_shadow", rows: 20, indexes: 2, writes: 60 },
       ],
+      uncounted: [],
     });
+  });
+
+  it("rowid が GitHub の ID になる表（check_results・reviews）は、大きい ID の行が入っても数えず、uncounted に出す", () => {
+    // id INTEGER PRIMARY KEY に GitHub の ID（10^10 くらい）を入れると、rowid の差が数百万になる（migrations/0016）
+    const got = dailyWrites(
+      { at: 10, rowids: { otel_events: 1000, check_results: 0, reviews: 21_000_000_000 } },
+      { otel_events: 1010, check_results: 42_123_456_789, reviews: 21_000_123_456 },
+      { otel_events: 2, check_results: 3, reviews: 2 },
+      100_000,
+    );
+    assert.deepEqual(got.tables, [{ table: "otel_events", rows: 10, indexes: 2, writes: 30 }]);
+    assert.equal(got.rows, 10);
+    assert.equal(got.writes, 30);
+    assert.equal(got.ratio, 0.0003);
+    assert.deepEqual(got.uncounted, ["check_results", "reviews"]);
+    assert.deepEqual(ROWID_UNCOUNTED_TABLES, ["check_results", "reviews"]);
+    assert.equal(countsByRowid("check_results"), false);
+    assert.equal(countsByRowid("session_signals"), true, "AUTOINCREMENT の表は数える");
   });
 
   it("作り直して rowid が減った表は 0。目印が無ければ ratio は null", () => {
@@ -111,6 +141,7 @@ describe("dailyWrites", () => {
       limit: 100,
       ratio: null,
       tables: [],
+      uncounted: [],
     });
   });
 });
@@ -121,5 +152,23 @@ describe("parseRowids", () => {
     for (const text of [null, "", "{", "[]", "1", '{"runs":-1}', '{"runs":1.5}', '{"runs":"3"}']) {
       assert.equal(parseRowids(text), null, String(text));
     }
+  });
+});
+
+describe("beforeD1RowidsMigration", () => {
+  it("reconcile_runs に d1_rowids の列が無いときの誤りだけを見分ける", () => {
+    assert.equal(
+      beforeD1RowidsMigration(
+        "D1_ERROR: table reconcile_runs has no column named d1_rowids: SQLITE_ERROR",
+      ),
+      true,
+    );
+    assert.equal(beforeD1RowidsMigration("no such column: d1_rowids"), true);
+    assert.equal(
+      beforeD1RowidsMigration("table reconcile_runs has no column named repository"),
+      false,
+    );
+    assert.equal(beforeD1RowidsMigration("no such column: d1_rowids_x"), false);
+    assert.equal(beforeD1RowidsMigration("D1_ERROR: network connection lost"), false);
   });
 });

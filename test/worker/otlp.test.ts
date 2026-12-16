@@ -233,15 +233,17 @@ describe("POST /otlp/v1/logs の残し方", () => {
     expect(JSON.parse(rows[1].attributes as string)).toMatchObject({ tool_use_id: "toolu-1" });
   });
 
-  it("断っていない許可の判定（tool_decision）は残さない。断ったもの・ほかの種類は残す（Issue #271）", async () => {
+  it("断っていない許可の判定（tool_decision）とフックの始まり・終わりの印は残さない。断ったもの・ほかの種類は残す（Issue #271）", async () => {
     const session = newSession();
     const response = await postLogs(
       logs([
+        record("hook_execution_start", session, 0, [str("hook_event", "PreToolUse")]),
         record("tool_decision", session, 1, [str("tool_name", "Bash"), str("decision", "accept")]),
         record("tool_decision", session, 2, [str("tool_name", "Edit"), str("decision", "reject")]),
         record("tool_decision", session, 3, [str("tool_name", "Read")]),
         record("tool_result", session, 4, [str("tool_name", "Bash"), str("success", "true")]),
         record("user_prompt", session, 5, []),
+        record("hook_execution_complete", session, 6, [str("hook_event", "PreToolUse")]),
       ]),
     );
     expect(response.status).toBe(200);

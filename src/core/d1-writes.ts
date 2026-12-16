@@ -19,14 +19,26 @@ export const DEFAULT_D1_DAILY_WRITE_LIMIT = 100_000;
 const ALWAYS_KEPT: ReadonlySet<string> = new Set([TOOL_RESULT, API_REQUEST, API_ERROR]);
 
 /**
- * OTel のイベントを D1 の otel_events に書くか。
- * 書かないのは、許可の判定（claude_code.tool_decision）のうち、断った（decision = 'reject'）もの以外だけ。
- * 道具を使うたびに 1 つ届き、道具の結果（tool_result）と同じ数になるが、問い合わせが読むのは断ったものだけ
- * （queries/otel-stop-reasons.sql の denied）。ほかの種類（知らない名前を含む）は、形を調べるために書く。
+ * いつも書かない OTel のイベント: フックを動かし始めた・終えた印（claude_code.hook_execution_start・
+ * claude_code.hook_execution_complete）。フックを動かすたびに 2 つ届き、otel_events の半分近くになるが、読む問い合わせ・
+ * コード・ビューが無い（生存の印は tool_result と api_request だけから作る）。
+ */
+const NEVER_KEPT: ReadonlySet<string> = new Set([
+  "claude_code.hook_execution_start",
+  "claude_code.hook_execution_complete",
+]);
+
+/**
+ * OTel のイベントを D1 の otel_events に書くか。書かないのは次の 2 つだけ:
+ * - フックを動かし始めた・終えた印（NEVER_KEPT）
+ * - 許可の判定（claude_code.tool_decision）のうち、断った（decision = 'reject'）もの以外。道具を使うたびに 1 つ届き、
+ *   道具の結果（tool_result）と同じ数になるが、問い合わせが読むのは断ったものだけ（queries/otel-stop-reasons.sql の denied）
+ * ほかの種類（知らない名前を含む）は、形を調べるために書く。
  * 生存の印（heartbeat）とセッションの回の問い合わせは、書くかどうかに関わらず、受けた記録すべてから作る。
  */
 export function keepOtelEvent(e: { name: string; decision: string | null }): boolean {
   if (ALWAYS_KEPT.has(e.name)) return true;
+  if (NEVER_KEPT.has(e.name)) return false;
   if (e.name === TOOL_DECISION) return e.decision === "reject";
   return true;
 }
@@ -65,12 +77,29 @@ export function utcDayStart(now: number): number {
 /** 表ごとの rowid の最大（行の無い表は 0） */
 export type RowidSnapshot = Record<string, number>;
 
+/**
+ * rowid の差で入れた行を数えられない表: `id INTEGER PRIMARY KEY`（AUTOINCREMENT なし）で、rowid が GitHub の ID
+ * （10^10 くらい。migrations/0016_pr_entities.sql）になる表。1 行入るだけで rowid の差が数百万になるので、見積もりから外す
+ * （dailyWrites の uncounted に出す。日ごとの数は queries/d1-writes-by-day.sql が時刻の列で数える）。
+ * 表を足すときは、全部のマイグレーションを当てたスキーマで確かめる（test/worker/d1-writes.test.ts が、
+ * `INTEGER PRIMARY KEY` で AUTOINCREMENT の無い表がここにあるかを見る）。AUTOINCREMENT の表（session_signals）は、
+ * rowid が 1 ずつ増えるので数える。
+ */
+export const ROWID_UNCOUNTED_TABLES: readonly string[] = ["check_results", "reviews"];
+const UNCOUNTED: ReadonlySet<string> = new Set(ROWID_UNCOUNTED_TABLES);
+
+/** rowid の差で入れた行を数える表か（ROWID_UNCOUNTED_TABLES に無い表） */
+export function countsByRowid(table: string): boolean {
+  return !UNCOUNTED.has(table);
+}
+
 /** 表ごとの、今日入れた行の見積もり。writes = rows ×（1 + 索引の数） */
 export type TableWrites = { table: string; rows: number; indexes: number; writes: number };
 
 /**
  * 今日の書き込みの見積もり。since: 比べた目印を取った時刻（今日の 0 時（UTC）か、その前の最後の目印。null なら目印が無い）。
- * ratio: writes ÷ limit（小数。1 で上限）。tables は writes の多い順（同じなら表の名前の順）
+ * ratio: writes ÷ limit（小数。1 で上限）。tables は writes の多い順（同じなら表の名前の順）。
+ * uncounted: rowid の差で数えられないので、rows・writes に入れていない表（ROWID_UNCOUNTED_TABLES のうち、今ある表）
  */
 export type DailyWrites = {
   since: number | null;
@@ -79,6 +108,7 @@ export type DailyWrites = {
   limit: number;
   ratio: number | null;
   tables: TableWrites[];
+  uncounted: string[];
 };
 
 /**
@@ -88,6 +118,7 @@ export type DailyWrites = {
  * 全部の行に書いたとみなすので、多めに出る）。行を書き換えた分（UPDATE・ON CONFLICT DO UPDATE）は rowid が増えないので
  * 入らない（少なめに出る。docs/d1-writes.md）。
  * 目印に無い表（今日できた表）は、今の rowid をそのまま入れた行とみなす。表を作り直して rowid が減った表は 0 にする。
+ * rowid が GitHub の ID になる表（ROWID_UNCOUNTED_TABLES）は数えず、uncounted に出す。
  * 目印が無ければ（毎時の突き合わせがまだ残していない）、行の数を出さず ratio は null。
  */
 export function dailyWrites(
@@ -96,11 +127,13 @@ export function dailyWrites(
   indexes: Readonly<Record<string, number>>,
   limit: number,
 ): DailyWrites {
+  const uncounted = ROWID_UNCOUNTED_TABLES.filter((t) => t in now);
   if (baseline === null) {
-    return { since: null, rows: 0, writes: 0, limit, ratio: null, tables: [] };
+    return { since: null, rows: 0, writes: 0, limit, ratio: null, tables: [], uncounted };
   }
   const tables: TableWrites[] = [];
   for (const [table, rowid] of Object.entries(now)) {
+    if (!countsByRowid(table)) continue;
     const before = baseline.rowids[table] ?? 0;
     const rows = Math.max(0, rowid - before);
     if (rows === 0) continue;
@@ -110,7 +143,7 @@ export function dailyWrites(
   tables.sort((a, b) => b.writes - a.writes || (a.table < b.table ? -1 : 1));
   const rows = tables.reduce((s, t) => s + t.rows, 0);
   const writes = tables.reduce((s, t) => s + t.writes, 0);
-  return { since: baseline.at, rows, writes, limit, ratio: writes / limit, tables };
+  return { since: baseline.at, rows, writes, limit, ratio: writes / limit, tables, uncounted };
 }
 
 /**
@@ -149,4 +182,12 @@ export function parseRowids(text: string | null): RowidSnapshot | null {
     out[k] = v;
   }
   return out;
+}
+
+/**
+ * reconcile_runs に d1_rowids の列が無いときの誤りか（マイグレーション 0029 を当てる前に Worker を配った間）。
+ * そのときは、毎時の突き合わせの記録を、その列を除いて書く（src/reconcile.ts の recordReconcile）
+ */
+export function beforeD1RowidsMigration(message: string): boolean {
+  return /no column named d1_rowids\b|no such column: d1_rowids\b/.test(message);
 }
