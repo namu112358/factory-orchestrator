@@ -1988,7 +1988,10 @@ function runStatement(db: D1Database, p: RunPatch): D1PreparedStatement {
     );
 }
 
-/** plan の見直しの記録を D1 の plan_shadow に書く文（engine = plan。Issue #136。migrations/0024_plan_engine.sql） */
+/**
+ * 見直しの記録を D1 の plan_shadow に書く文（engine = plan。Issue #136。migrations/0024_plan_engine.sql）。影（Issue #154 で消した）
+ * だけが使っていた列（turn・work・passed・rule_phase・agree）は NULL
+ */
 function planReviewStatement(db: D1Database, r: PlanReviewRecord): D1PreparedStatement {
   return db
     .prepare(
@@ -1996,7 +1999,7 @@ function planReviewStatement(db: D1Database, r: PlanReviewRecord): D1PreparedSta
          (id, issue, at, cause, outcome, detail, api_calls, phase, wait, job, actions, next_at,
           turn, work, run, passed, rule_phase, agree, status_name, status_category, want_category,
           status_differs, engine)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, 'plan')
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, NULL, NULL, NULL, ?, ?, ?, ?, 'plan')
        ON CONFLICT (id) DO NOTHING`,
     )
     .bind(
@@ -2012,10 +2015,7 @@ function planReviewStatement(db: D1Database, r: PlanReviewRecord): D1PreparedSta
       r.job,
       r.actions,
       r.nextAt,
-      r.turn,
-      r.work,
       r.run,
-      r.passed,
       r.statusName,
       r.statusCategory,
       r.wantCategory,

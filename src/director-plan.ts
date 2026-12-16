@@ -3,7 +3,7 @@
  * 指揮（src/director.ts）の中で動き、台帳（plan の Ledger をそのまま表にしたもの）を指揮の SQLite に持つ。
  *
  * 見直し: 合図（出来事・/claim・/done・生存・目覚まし・毎時の突き合わせ）を Issue ごとにまとめ（plan_pending）、
- * アラームで 1 回ずつ、GitHub の今の姿を読み（src/plan-shadow.ts の readObserved）、決め（core の planOne。関門を含む）、
+ * アラームで 1 回ずつ、GitHub の今の姿を読み（src/observe.ts の readObserved）、決め（core の planOne。関門を含む）、
  * 台帳を書き（core の applyPlan）、差分を今ある送る口（起動・ラベル・Ready・ステータス・Slack）に渡す。決めることと台帳の書き込みは、
  * 1 つのトランザクションの中で済ませる。判定は src/core/ に置き、ここには書かない。
  */
@@ -45,7 +45,7 @@ import { initialState } from "./core/gate.ts";
 import type { CurrentRun } from "./core/pulls.ts";
 import type { Action, IssueState, Job, StatusLabel, Turn, Work } from "./core/types.ts";
 import type { Naming } from "./core/naming.ts";
-import { readObserved, type ShadowEnv, type ShadowRead } from "./plan-shadow.ts";
+import { readObserved, type ObservedRead, type ReadEnv } from "./observe.ts";
 
 /** 読めなかった見直しを、やり直す回数の上限（超えたら記録して、毎時の突き合わせに任せる） */
 export const MAX_READ_ATTEMPTS = 3;
@@ -60,14 +60,17 @@ export const LABEL_RESEND_MS = 10 * 60_000;
 
 const HOUR_MS = 3_600_000;
 
-/** 見直しの記録（D1 の plan_shadow に engine = plan で残す） */
+/**
+ * 見直しの記録（D1 の plan_shadow に engine = plan で残す）。影（Issue #154 で消した）だけが使っていた列（turn・work・passed・
+ * rule_phase・agree）は書かない（NULL。列は残す）
+ */
 export type PlanReviewRecord = {
   kind: "plan-review";
   id: string;
   issue: number;
   at: number;
   cause: string;
-  outcome: ShadowRead["outcome"];
+  outcome: ObservedRead["outcome"];
   detail: string | null;
   calls: number;
   phase: string | null;
@@ -75,10 +78,7 @@ export type PlanReviewRecord = {
   job: string | null;
   actions: string | null;
   nextAt: number | null;
-  turn: Turn | null;
-  work: Work | null;
   run: number | null;
-  passed: number | null;
   statusName: string | null;
   statusCategory: string | null;
   wantCategory: string | null;
@@ -559,8 +559,8 @@ export class PlanEngine {
 
   /** 1 つの Issue を見直す: 読む → 決める → 台帳と差分を書く */
   async review(issue: number, cause: string, attempts = 0, urgent = true): Promise<void> {
-    const env = this.host.env() as unknown as ShadowEnv;
-    let read: ShadowRead;
+    const env = this.host.env() as unknown as ReadEnv;
+    let read: ObservedRead;
     try {
       read = await readObserved(
         env,
@@ -609,7 +609,7 @@ export class PlanEngine {
     issue: number,
     observed: Observed,
     cause: string,
-    read: ShadowRead,
+    read: ObservedRead,
     now: number,
   ): void {
     const head = this.ensure(issue);
@@ -825,7 +825,7 @@ export class PlanEngine {
   private reviewRecord(
     issue: number,
     cause: string,
-    read: ShadowRead,
+    read: ObservedRead,
     p: Plan | null,
     gate: { turn: Turn; passed: boolean; next: Ledger } | null,
     now: number,
@@ -845,10 +845,7 @@ export class PlanEngine {
       job: p?.job ?? null,
       actions: p === null ? null : JSON.stringify(p.actions),
       nextAt: p?.nextAt ?? null,
-      turn: gate?.turn ?? null,
-      work: p !== null && gate !== null ? workOf(p, gate.next) : null,
       run: gate === null ? null : lastRun(gate.next),
-      passed: gate === null ? null : gate.passed ? 1 : 0,
       statusName: read.observed?.status?.name ?? null,
       statusCategory: read.observed?.status?.category ?? null,
       wantCategory:
