@@ -151,8 +151,8 @@ describe.each(SETTINGS)("同じアカウントの操作を見分ける（$name�
     ]);
     const deliveries = await deliver(f, echoes);
     expect(await f.stateOf(7002)).toEqual(before);
-    // 番の出来事になる 2 つ（合図のラベル）を、こだまとして残す。status:in-progress は番の出来事にならない
-    expect(await ignoredOf(deliveries)).toEqual(["echo", "echo", null]);
+    // 3 つとも、こだまとして残す（status:in-progress も、番を動かさない出来事 touch として届く。Issue #188）
+    expect(await ignoredOf(deliveries)).toEqual(["echo", "echo", "echo"]);
     expect(await firedJobs(7002)).toEqual([
       { issue: 7002, run: 1, job: "refine" },
       { issue: 7002, run: 2, job: "implement" },
@@ -179,7 +179,7 @@ describe.each(SETTINGS)("同じアカウントの操作を見分ける（$name�
     // 受け箱の渡し直しなどで、前の写しのこだまが遅れて届く（合図がそろった形の implement:auto を含む）
     const deliveries = await deliver(f, late);
     expect(await f.stateOf(7003)).toMatchObject({ turn: "human", run: 2 });
-    expect(await ignoredOf(deliveries)).toEqual(["echo", "echo", null]);
+    expect(await ignoredOf(deliveries)).toEqual(["echo", "echo", "echo"]);
   });
 
   it("係が status:ready を写した後に、人がそれを外す → 人の操作として扱う（こだまが後から届いても）", async () => {
@@ -193,7 +193,7 @@ describe.each(SETTINGS)("同じアカウントの操作を見分ける（$name�
     expect(await f.stateOf(7004)).toMatchObject({ turn: "human", run: 2 });
     const deliveries = await deliver(f, echoes);
     expect(await f.stateOf(7004)).toMatchObject({ turn: "human", run: 2 });
-    expect(await ignoredOf([removed, ...deliveries])).toEqual([null, "echo", "echo", null]);
+    expect(await ignoredOf([removed, ...deliveries])).toEqual([null, "echo", "echo", "echo"]);
   });
 
   it("係が status:ready を写し、こだまが届いた後に、人がそれを外す → 人の番に戻る", async () => {
@@ -228,7 +228,7 @@ describe.each(SETTINGS)("同じアカウントの操作を見分ける（$name�
     // needs:answer のこだまが、人が外した後に届く（そのまま読むと blocked で人の番に戻る）
     const deliveries = await deliver(f, late);
     expect(await f.stateOf(7006)).toMatchObject({ turn: "ai", run: 2, work: "implement" });
-    expect(await ignoredOf(deliveries)).toEqual(["echo", null]);
+    expect(await ignoredOf(deliveries)).toEqual(["echo", "echo"]);
     expect((await firedJobs(7006)).map((b) => b.run)).toEqual([1, 2]);
   });
 
@@ -311,7 +311,7 @@ describe.each(SETTINGS)("同じアカウントの操作を見分ける（$name�
     // 遅れたこだまは、こだまとして受け流す（番は動かない）
     const deliveries = await deliver(f, late);
     expect(await f.stateOf(7013)).toMatchObject({ turn: "ai", run: 3, work: "implement" });
-    expect(await ignoredOf(deliveries)).toEqual(["echo", "echo", null]);
+    expect(await ignoredOf(deliveries)).toEqual(["echo", "echo", "echo"]);
   });
 
   it("人が PR を閉じる → 人の番（needs:help）。人が外した後に needs:help のこだまが届いても、待ちに戻ったまま", async () => {
@@ -406,7 +406,7 @@ describe("捨てた出来事を、理由ごとに数える（queries/ignored-eve
     expect((await f.webhook(review)).status).toBe(200);
     const result = await env.DB.prepare(ignoredEvents).all<Record<string, unknown>>();
     expect(result.results.map((r) => ({ reason: r.reason, events: r.events }))).toEqual([
-      { reason: "echo", events: 3 },
+      { reason: "echo", events: 5 },
       { reason: "no-permission", events: 1 },
     ]);
   });

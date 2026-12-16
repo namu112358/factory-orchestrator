@@ -224,6 +224,23 @@ describe("終わった Issue に届いた出来事", () => {
 });
 
 describe("表に無い場面は、人の番にするか、何もしない", () => {
+  it("番に関係のないラベル（touch）: どの番でも状態を変えず、することも無い（Issue #188）", () => {
+    for (const s of [
+      initialState(7),
+      state({ turn: "waiting", waitingSince: T }),
+      starting(),
+      working(),
+      outside(),
+      fixWait(),
+      state({ turn: "human", run: 2 }),
+    ]) {
+      const r = decide(s, { type: "touch", at: T + MIN });
+      assert.equal(r.accepted, false, s.turn);
+      assert.deepEqual(r.state, s, s.turn);
+      assert.deepEqual(r.actions, [], s.turn);
+    }
+  });
+
   it("待ちの番で status:ready が外れた: 人の番に戻す（着手させない）", () => {
     const r = decide(state({ turn: "waiting", waitingSince: T }), { type: "unready", at: T });
     assert.equal(r.state.turn, "human");

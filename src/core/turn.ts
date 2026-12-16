@@ -391,6 +391,7 @@ const HANDLERS: Handlers = {
   resume: onResume,
   merged: onFinished,
   closed: onFinished,
+  touch: unchanged,
 };
 
 /**
