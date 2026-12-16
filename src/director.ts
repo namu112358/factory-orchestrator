@@ -700,8 +700,9 @@ export class Director extends DurableObject<Env> {
         now,
       );
       if (delivery.pull) {
-        this.notePull(delivery.pull, delivery.receivedAt ?? now);
-        this.notePush(delivery, delivery.pull, delivery.receivedAt ?? now, now);
+        const written = this.notePull(delivery.pull, delivery.receivedAt ?? now);
+        // 台帳の PR の今の姿を書き直したときだけ、頭の commit を core に渡す（古い配達の事実で、通った印を消さない）
+        if (written) this.notePush(delivery, delivery.pull, delivery.receivedAt ?? now, now);
       }
       // 事実だけの出来事（番の出来事にならない）は、番を動かさない
       const event = delivery.event && this.withHead(delivery.issue, delivery.event);
@@ -1485,13 +1486,16 @@ export class Director extends DurableObject<Env> {
    * PR・チェック・レビューの事実を、台帳の pulls・pull_revisions に書き、D1 に書く記録を積む（Issue #79）。
    * PR の今の姿は、覚えた出来事より古い（updated_at が前の）ものでは書き直さない（順が入れ替わって届いても、閉じた PR を開き直さない）。
    * PR の版は、その commit を最初に見たときに、何番めの版か（seq）と、積んだ回（core の revisionRun）を決める。
-   * Issue を事実から引けなければ、台帳の PR の Issue を使う（チェックが付いた PR が fork でないかは、受け口が見た）
+   * Issue を事実から引けなければ、台帳の PR の Issue を使う（チェックが付いた PR が fork でないかは、受け口が見た）。
+   * PR の事実で、台帳の PR の今の姿を書き直したら true を返す（古い配達の事実・チェック・レビューは false）
    */
-  private notePull(fact: PrFact, seenAt: number): void {
+  private notePull(fact: PrFact, seenAt: number): boolean {
     const known = fact.pr === null ? undefined : this.loadPull(fact.pr);
     const issue = fact.issue ?? known?.issue ?? null;
+    let written = false;
     if (fact.kind === "pull") {
       if (!known || known.at === null || fact.updatedAt === null || fact.updatedAt >= known.at) {
+        written = true;
         this.sql.exec(
           `INSERT INTO pulls (pr, issue, head_sha, open, at, head_ref) VALUES (?, ?, ?, ?, ?, ?)
            ON CONFLICT (pr) DO UPDATE SET
@@ -1511,7 +1515,7 @@ export class Director extends DurableObject<Env> {
       this.enqueue(fact.kind === "check" ? { kind: "check", fact } : { kind: "review", fact });
     }
     const key = revisionOf(fact);
-    if (key === null) return;
+    if (key === null) return written;
     let revision = this.sql
       .exec<{ seq: number; issue: number | null; run: number | null; first_seen_at: number }>(
         "SELECT seq, issue, run, first_seen_at FROM pull_revisions WHERE pr = ? AND sha = ?",
@@ -1549,7 +1553,7 @@ export class Director extends DurableObject<Env> {
     }
     const sized = fact.kind === "pull" && fact.additions !== null ? fact : null;
     // 前から知っている版で、足す中身（差分の大きさ）も無ければ、記録を積まない（送り待ちを、事実の記録で膨らませない）
-    if (!created && sized === null) return;
+    if (!created && sized === null) return written;
     this.enqueue({
       kind: "revision",
       pr: key.pr,
@@ -1562,6 +1566,7 @@ export class Director extends DurableObject<Env> {
       changedFiles: sized?.changedFiles ?? null,
       firstSeenAt: revision.first_seen_at,
     });
+    return written;
   }
 
   /** Issue の今の回を取った時刻（取られていなければ null。版を積んだ回を決めるのに使う。core の revisionRun） */

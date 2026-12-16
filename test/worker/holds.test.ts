@@ -193,6 +193,30 @@ describe("人待ちの理由の記録と、戻らなかった理由のコメン�
     });
   });
 
+  it("古い頭の PR の事実が遅れて届いても（台帳より古い配達）、Approve 待ちの通った印を消さない", async () => {
+    const stub = newDirector();
+    const issue = 12606;
+    await send(stub, issue, { type: "ready", at: T });
+    await push(stub, issue, 80, A, T + 1);
+    await send(stub, issue, { type: "pr-opened", at: T + 2 });
+    await push(stub, issue, 80, B, T + 10);
+    await send(stub, issue, { type: "ci-passed", head: { pr: 80, sha: B }, at: T + 11 });
+    await send(stub, issue, {
+      type: "review-passed",
+      humanCheck: false,
+      head: { pr: 80, sha: B },
+      at: T + 12,
+    });
+    expect(await stateOf(stub, issue)).toMatchObject({ phase: "approval", ciSha: B });
+    // 頭が A だったときの PR の事実（updatedAt が台帳より前）が、渡し直しで遅れて届く
+    await push(stub, issue, 80, A, T + 5);
+    expect(await stateOf(stub, issue)).toMatchObject({
+      phase: "approval",
+      ciSha: B,
+      reviewSha: B,
+    });
+  });
+
   it("人待ちの間に新しい commit が積まれた後に needs:* を外すと、古い commit で Ready を頼まない", async () => {
     const stub = newDirector();
     const issue = 12605;
