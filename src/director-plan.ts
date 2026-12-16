@@ -1028,7 +1028,10 @@ export class PlanEngine {
    * ラベルの Webhook と毎時の突き合わせの見直しで決め、降ろすのは /owner が stale を返すことで伝わる）
    */
   alive(issue: number, run: number, now: number): void {
-    this.update(issue, (l) => alive(l, run, now));
+    const ledger = this.update(issue, (l) => alive(l, run, now));
+    // 目覚ましを延ばすのは、その回がいちばん新しい回で、取られていて、まだ終わっていないときだけ（古い回のセッションの生存では延ばさない）
+    const row = ledger.runs.find((r) => r.run === run);
+    if (!row || run !== lastRun(ledger) || row.end !== null || row.claimedAt === null) return;
     this.sql.exec(
       `UPDATE plan_pending SET due_at = MAX(due_at, ?)
        WHERE issue = ? AND cause = 'deadline' AND taken = 0`,
@@ -1158,6 +1161,11 @@ export class PlanEngine {
       if (k === null) return w;
       if (w.releasedAt === null && w.labelWrittenAt === null && added.has(k)) {
         return { ...w, labelWrittenAt: now };
+      }
+      // 理由のラベルを書く写しが、人待ちを解いた後に流れた（書く前に原因が消えた）: 付いたラベルは係の消し残しとして、
+      // 外し終えていないことにする（次の見直しが外す。人が止めたと読まない）
+      if (w.releasedAt !== null && w.labelWrittenAt === null && added.has(k)) {
+        return { ...w, labelWrittenAt: now, labelClearedAt: null };
       }
       if (w.releasedAt !== null && w.labelClearedAt === null && removed.has(k)) {
         return { ...w, labelClearedAt: now };

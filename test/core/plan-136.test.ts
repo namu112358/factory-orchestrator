@@ -195,3 +195,76 @@ describe("PR を開いた実装の回が、まだ /done を知らせていない
     assert.ok(p.actions.some((a) => a.type === "fire" && a.job === "fix"));
   });
 });
+
+describe("前の人待ちのラベルを外す途中に、同じ種類の人待ちに入った（親の 3 回めのレビュー）", () => {
+  it("外す途中のラベルを書き終えに数えない。外す写しが流れても人待ちのまま、ラベルを書き直す（直しの上限を越えない）", () => {
+    const fix = (run: number, sha: string): RunRow => ({
+      ...blockedRun,
+      run,
+      job: "fix",
+      pr: 20,
+      sha,
+      requestedAt: T0 + run * MIN,
+      claimedAt: T0 + run * MIN,
+      end: "fixed",
+      endedAt: T0 + run * MIN + 1,
+    });
+    const implemented: RunRow = { ...blockedRun, end: "pr-created", madePr: 20 };
+    const limit: WaitRow = {
+      reason: "fix-limit",
+      since: T0 + 10 * MIN,
+      labelWrittenAt: T0 + 10 * MIN,
+      releasedAt: null,
+      labelClearedAt: null,
+      run: null,
+      sha: "a3",
+      toldAt: null,
+    };
+    let l: Ledger = {
+      ...withRuns(implemented, fix(2, "a0"), fix(3, "a1"), fix(4, "a2")),
+      waits: [limit],
+      heads: [{ pr: 20, sha: "a3", firstSeenAt: T0 }],
+    };
+    const help = [...GO, LABELS.help];
+    // step1: 頭が b1 に替わる（CI はまだ）。needs:help はまだある → 解いて、外す写しを出す
+    const p1 = plan(
+      l,
+      observed({
+        labels: help,
+        pull: pull({ headSha: "b1", ci: { state: "pending", completedAt: null } }),
+      }),
+      T0 + 20 * MIN,
+    );
+    assert.equal(p1.phase, "review-wait");
+    assert.ok(types(p1).includes("unwait"));
+    l = step(l, p1, T0 + 20 * MIN);
+    // step2: 外す写しがまだ流れていない。b1 の CI が落ちた → 直しの上限の人待ち。書き終えたものにしない
+    const p2 = plan(l, observed({ labels: help, pull: pull({ headSha: "b1" }) }), T0 + 21 * MIN);
+    assert.equal(p2.phase, "human-wait");
+    assert.equal(p2.wait, "fix-limit");
+    const wait = p2.actions.find((a) => a.type === "wait");
+    assert.equal(wait?.type === "wait" ? wait.labelWritten : null, false);
+    l = step(l, p2, T0 + 21 * MIN);
+    // step3: 外す写しが流れて needs:help が無い → 人待ちのまま、needs:help を書き直す。直しを起動しない
+    const p3 = plan(l, observed({ labels: GO, pull: pull({ headSha: "b1" }) }), T0 + 22 * MIN);
+    assert.equal(p3.phase, "human-wait");
+    assert.equal(p3.wait, "fix-limit");
+    assert.ok(!types(p3).includes("fire"), "直しの上限を越えない");
+    const labels = p3.actions.find((a) => a.type === "labels");
+    assert.deepEqual(labels?.type === "labels" ? labels.add : null, [LABELS.help]);
+  });
+});
+
+describe("PR を開いて /done の前の実装の回を、人が止めた", () => {
+  it("needs:help を付けたら、その回も「止めた」で終えて降ろす", () => {
+    const working: RunRow = { ...blockedRun, end: null, endedAt: null, aliveAt: T0 + 5 * MIN };
+    const p = plan(
+      withRuns(working),
+      observed({ labels: [...GO, LABELS.help], pull: pull() }),
+      T0 + 10 * MIN,
+    );
+    assert.equal(p.wait, "human");
+    assert.ok(p.actions.some((a) => a.type === "end-run" && a.end === "stopped" && a.run === 1));
+    assert.ok(p.actions.some((a) => a.type === "stop-run"));
+  });
+});

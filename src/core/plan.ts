@@ -357,10 +357,16 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
       runNextAt = due.at;
     }
   }
-  /** 人が止めたときに、動いている回を「止めた」で終え、次の生存の知らせで降ろす（終えたので 1 度だけ） */
+  /**
+   * 人が止めたときに、動いている回を「止めた」で終え、次の生存の知らせで降ろす（終えたので 1 度だけ）。PR を開いて /done の前の
+   * 実装の回（PR をその回に任せている）も降ろす
+   */
   const stop = (): PlanAction[] => {
-    if (active === null) return [];
-    const run = active.run;
+    const target =
+      active ?? (lastRow !== null && lastRow.end === null && handedOver(lastRow) ? lastRow : null);
+    if (target === null) return [];
+    const run = target.run;
+    target.end = "stopped";
     active = null;
     runNextAt = null;
     return [
@@ -491,7 +497,10 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
           type: "wait",
           issue,
           reason,
-          labelWritten: reason === "missing" || present(WAIT_KIND[reason]),
+          // 外す途中（前の人待ちの消し残し）のラベルは、新しい人待ちの書き終えに数えない
+          labelWritten:
+            reason === "missing" ||
+            (present(WAIT_KIND[reason]) && !clearing.has(WAIT_KIND[reason])),
           run,
           sha,
         },

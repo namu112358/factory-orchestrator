@@ -1170,6 +1170,57 @@ describe("親のレビュー（PR #137）で足した場面を plan で流す", 
     expect(await f.planOf(9410)).toMatchObject({ turn: "ai", run: 1 });
   });
 
+  it("理由のラベルを書く写しが流れる前に原因が消えた: 後から付いたラベルは係の消し残しとして外す（人が止めたと読まない）", async () => {
+    const f = await Factory.create("live", "plan");
+    await implemented(f, 9412);
+    checks(f, SHA(9412), "cancelled", "pending");
+    await poke(f, 9412);
+    await f.advance(5_000);
+    expect(await f.planOf(9412)).toMatchObject({ phase: "human-wait", wait: "check-halted" });
+    // needs:help を書く写しが流れる前に、チェックが通った
+    checks(f, SHA(9412), "success");
+    await poke(f, 9412);
+    await f.advance(5_000);
+    expect(await f.planOf(9412)).toMatchObject({ phase: "approve-wait" });
+    // 写しが流れて needs:help が付く → 係の消し残しとして外す
+    await f.settle();
+    expect(await f.planOf(9412)).toMatchObject({ phase: "approve-wait" });
+    expect(f.github.labelsOf(9412)).not.toContain("needs:help");
+  });
+
+  it("PR を開いて /done の前の実装の回を人が止めた: その回も降ろす（/owner は stale・/done は受けない）", async () => {
+    const f = await Factory.create("live", "plan");
+    const token = await start(f, 9413);
+    openPull(f, 9413, SHA(413));
+    await poke(f, 9413);
+    await f.settle();
+    expect(await f.planOf(9413)).toMatchObject({ phase: "review-wait" });
+    f.github.addLabel(9413, "needs:help");
+    await poke(f, 9413);
+    await f.settle();
+    expect(await f.planOf(9413)).toMatchObject({ phase: "human-wait", wait: "human" });
+    expect(await owner(f, "session-9413-1")).toBe("stale");
+    expect(await f.done(9413, 1, "pr-created", token)).toBe(409);
+  });
+
+  it("古い回のセッションの生存では、今の回の期限を延ばさない", async () => {
+    const f = await Factory.create("live", "plan");
+    await start(f, 9414);
+    // 回 1 が黙って期限切れ → 回 2 を出し直す
+    await f.advance(AI_DEADLINE_MS);
+    await f.settle();
+    expect(await f.planOf(9414)).toMatchObject({ turn: "ai", run: 2 });
+    expect(await f.claim(9414, 2, "session-9414-2")).toMatchObject({ claimed: true });
+    await f.settle();
+    // 回 1 のセッションだけが生存を送り続ける。回 2 は黙る → 期限切れが続いて人待ち
+    for (let i = 0; i < 3; i++) {
+      await f.advance(AI_DEADLINE_MS / 2);
+      await f.heartbeat(9414, 1, "session-9414-1");
+    }
+    await f.settle();
+    expect(await f.planOf(9414)).toMatchObject({ phase: "human-wait", wait: "expired" });
+  });
+
   it("毎時の突き合わせは、まだ見直していない Issue（状態の名前が無い）も拾う", async () => {
     const f = await Factory.create("live", "plan");
     expect(await f.stub.engineName()).toBe("plan");
