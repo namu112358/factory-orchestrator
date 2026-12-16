@@ -713,6 +713,25 @@ describe("PR #134 のレビューで足した場面を plan で流す", () => {
     expect(await f.planOf(9174)).toMatchObject({ turn: "waiting", slot: "implement" });
     expect(f.fire.fired).toBe(3);
   });
+
+  it("関門: リファインメントが refined で終わり、同じ見直しで実装に移ったら、リファインメントの待ちを見直して起動する（Issue #204）", async () => {
+    const f = await Factory.create("live", "plan");
+    f.extraVars = { WIP_LIMIT_REFINE_PER_OWNER: "1" };
+    await label(f, 9177, ["refine", ...GO]);
+    await f.settle();
+    await label(f, 9178, ["refine"]);
+    await f.settle();
+    expect(await f.planOf(9178)).toMatchObject({ turn: "waiting", slot: "refine" });
+    const claim = await f.claim(9177, 1, "session-9177");
+    expect(claim).toMatchObject({ claimed: true, job: "refine" });
+    await f.settle();
+    expect(await f.done(9177, 1, "refined", claim.token as string)).toBe(200);
+    await f.settle();
+    // 9177 は作業中のまま（リファインメント → 実装）。リファインメントの枠は空いたので、9178 を起動する
+    expect(await f.planOf(9177)).toMatchObject({ turn: "ai", slot: "implement" });
+    expect(await f.planOf(9178)).toMatchObject({ turn: "ai", slot: "refine" });
+    expect(f.fire.fired).toBe(3);
+  });
 });
 
 describe("壊す試験を plan で流す", () => {
