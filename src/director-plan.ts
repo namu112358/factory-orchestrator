@@ -11,6 +11,7 @@ import type { FireRequest, LabelSync, ReadyRequest } from "./core/dispatch.ts";
 import { LABELS } from "./core/labels.ts";
 import {
   AI_DEADLINE_MS,
+  APPROVAL_REMIND_MS,
   MAX_FIRE_WAIT_MS,
   START_DEADLINE_MS,
   WRITTEN_LABELS,
@@ -405,21 +406,47 @@ export class PlanEngine {
         row.passed ? 1 : 0,
       );
     }
-    // plan だけが作った Approve 待ちの行（今の決まりの入りと別の ID）は、出たことにする（D1 の approval_waits に閉じない行を残さない）
+    // plan だけが作った Approve 待ちの行（今の決まりの入りと別の ID）: 写した番が Approve 待ちなら、今の決まりの入りに移して
+    // 続ける（毎時のまとめと 24 時間の DM に残す。D1 の approval_waits の行は 1 つのまま）。ほかは出たことにする
     const approvals = this.sql
-      .exec<{ issue: number; approval_id: string }>(
-        `SELECT p.issue, p.approval_id FROM plan_issues p
+      .exec<{
+        issue: number;
+        approval_id: string;
+        since: number | null;
+        pr: number | null;
+        sha: string | null;
+        passed: number;
+      }>(
+        `SELECT p.issue, p.approval_id, p.phase_since AS since, i.passed,
+           (SELECT MAX(pr) FROM plan_heads h WHERE h.issue = p.issue) AS pr, i.ci_sha AS sha
+         FROM plan_issues p JOIN issues i ON i.issue = p.issue
          WHERE p.approval_id IS NOT NULL AND NOT EXISTS
            (SELECT 1 FROM approval_entries a WHERE a.issue = p.issue AND a.id = p.approval_id)`,
       )
       .toArray();
     for (const a of approvals) {
+      if (a.passed === 1) {
+        const since = a.since ?? now;
+        this.sql.exec(
+          `INSERT INTO approval_entries (issue, id, since, pr, sha, remind_at, queued)
+           VALUES (?, ?, ?, ?, ?, ?, 0)
+           ON CONFLICT (issue) DO UPDATE SET id = excluded.id, since = excluded.since, pr = excluded.pr,
+             sha = excluded.sha, remind_at = excluded.remind_at, queued = 0`,
+          a.issue,
+          a.approval_id,
+          since,
+          a.pr,
+          a.sha,
+          since + APPROVAL_REMIND_MS,
+        );
+        continue;
+      }
       this.host.enqueue({
         kind: "approval-leave",
         id: a.approval_id,
         to: "human",
         reason: "switch:rules",
-        at: this.host.now(),
+        at: now,
       });
     }
     this.sql.exec("DELETE FROM plan_pending");

@@ -24,10 +24,12 @@ import {
   ownerOfRun,
   planOne,
   planSettings,
+  type PlanHead,
+  rulesRowOf,
   waiting,
 } from "../../src/core/plan-ledger.ts";
 import { initialState } from "../../src/core/turn.ts";
-import { MAX_FIRE_WAIT_MS } from "../../src/core/rules.ts";
+import { AI_DEADLINE_MS, MAX_FIRE_WAIT_MS } from "../../src/core/rules.ts";
 
 const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);
 const MIN = 60_000;
@@ -270,5 +272,62 @@ describe("planOne（関門を含めて 1 つの Issue を決める）", () => {
     ]);
     const p = planOne(emptyLedger(ISSUE), observed(), T0, [busy(1), busy(2), busy(3)], T0, owners);
     assert.ok(p.actions.some((a) => a.type === "fire"));
+  });
+});
+
+describe("rulesRowOf（plan から今の決まりに戻すときの番と期限）", () => {
+  const head = (o: Partial<PlanHead> = {}): PlanHead => ({
+    phase: "implementing",
+    turn: "ai",
+    job: null,
+    waitingSince: null,
+    passed: false,
+    ...o,
+  });
+
+  it("動いている回は AI の番（期限は今から数え直す）", () => {
+    const l = withRuns(runRow({ run: 2, job: "implement", firedAt: T0, claimedAt: T0 }));
+    assert.deepEqual(rulesRowOf(head(), l, T0 + 30 * MIN), {
+      turn: "ai",
+      deadline: T0 + 30 * MIN + AI_DEADLINE_MS,
+      run: 2,
+      claimed: true,
+      waitingSince: null,
+      work: "implement",
+      fixes: 0,
+      sha: null,
+      passed: false,
+    });
+  });
+
+  it("終わり方の無い実装の回が残っていても、plan が AI の番と決めていなければ動いている回として写さない", () => {
+    const l: Ledger = {
+      ...withRuns(runRow({ run: 1, job: "implement", firedAt: T0, claimedAt: T0 })),
+      heads: [{ pr: 3, sha: "a", firstSeenAt: T0 }],
+    };
+    const row = rulesRowOf(head({ phase: "approve-wait", turn: "outside", passed: true }), l, T0);
+    assert.equal(row.turn, "outside");
+    assert.equal(row.passed, true);
+    assert.equal(row.sha, "a");
+    assert.equal(row.deadline, null);
+  });
+
+  it("人待ちは人の番、待ちは待ちの番、終わりは終わり", () => {
+    const waitingLedger = applyPlan(
+      emptyLedger(ISSUE),
+      [{ type: "wait", issue: ISSUE, reason: "answer", labelWritten: true, run: null, sha: null }],
+      T0,
+    );
+    assert.equal(rulesRowOf(head({ turn: "human" }), waitingLedger, T0).turn, "human");
+    const queued = rulesRowOf(
+      head({ phase: "implement-wait", turn: "waiting", job: "implement", waitingSince: T0 }),
+      emptyLedger(ISSUE),
+      T0 + MIN,
+    );
+    assert.deepEqual([queued.turn, queued.waitingSince, queued.work], ["waiting", T0, "implement"]);
+    assert.equal(
+      rulesRowOf(head({ phase: "done", turn: "done" }), emptyLedger(ISSUE), T0).turn,
+      "done",
+    );
   });
 });

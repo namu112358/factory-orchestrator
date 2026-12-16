@@ -352,7 +352,9 @@ export function rulesRowOf(
   };
   if (head.phase === "done" || head.turn === "done") return { ...base, turn: "done" };
   if (waiting(ledger)) return { ...base, turn: "human" };
-  if (active !== null && active.job !== "rereview") {
+  // 動いている回は、plan が AI の番と決めたものだけ（PR を開いた実装の回が /done を送らずに黙った後の Approve 待ちなどは、
+  // 終わり方の無い回が残っても、動いている回として写さない）
+  if (active !== null && active.job !== "rereview" && head.turn === "ai") {
     const claimed = active.claimedAt !== null;
     return {
       ...base,

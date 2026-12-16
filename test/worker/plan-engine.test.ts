@@ -989,6 +989,38 @@ describe("切り替え（今の決まり → plan）", () => {
     expect(await f.stateOf(9306)).toMatchObject({ turn: "outside", run: 1 });
   });
 
+  it("plan → 今の決まりに戻す: plan の Approve 待ちは、今の決まりの Approve 待ちとして続く（まとめに残り、行は 1 つ）", async () => {
+    const f = await Factory.create("live", "plan");
+    await approvable(f, 9308);
+    f.engine = "rules";
+    expect(await f.stub.engineName()).toBe("rules");
+    expect(await f.stateOf(9308)).toMatchObject({ turn: "outside", passed: true, deadline: null });
+    expect((await f.stub.approvalEntries()).map((a) => a.issue)).toContain(9308);
+    expect(await rows("SELECT left_at FROM approval_waits WHERE issue = 9308")).toEqual([
+      { left_at: null },
+    ]);
+  });
+
+  it("plan → 今の決まりに戻す: /done を送らずに黙った実装の回の Approve 待ちは、外の番（実装を出し直さない）", async () => {
+    const f = await Factory.create("live", "plan");
+    await start(f, 9309);
+    openPull(f, 9309, SHA(309));
+    checks(f, SHA(309), "success");
+    await poke(f, 9309);
+    await f.settle();
+    expect(await f.planOf(9309)).toMatchObject({ phase: "review-wait" });
+    // セッションが落ちた（/done も生存も来ない）。回が黙ったら PR の事実で Approve 待ち
+    await f.advance(AI_DEADLINE_MS);
+    await f.settle();
+    expect(await f.planOf(9309)).toMatchObject({ phase: "approve-wait" });
+    f.engine = "rules";
+    expect(await f.stub.engineName()).toBe("rules");
+    expect(await f.stateOf(9309)).toMatchObject({ turn: "outside", passed: true });
+    await f.advance(HOUR);
+    await f.pump();
+    expect(f.fire.fired).toBe(1);
+  });
+
   it("plan → 今の決まりに戻す: plan の人待ちは人の番（起動しない）", async () => {
     const f = await Factory.create("live", "plan");
     const token = await start(f, 9307);
