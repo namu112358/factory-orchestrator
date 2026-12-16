@@ -13,11 +13,11 @@ import {
   parseLimits,
   parsePortBook,
   pickPort,
-  portName,
+  formatPort,
+  parsePort,
   portOf,
   portSpent,
   portsVarName,
-  personPort,
   type PortVars,
 } from "../../src/core/ports.ts";
 import { backoffSeconds, MAX_FIRE_FAILURES } from "../../src/core/dispatch.ts";
@@ -188,7 +188,12 @@ describe("candidatePorts・portOf（試す口の並びと、口の名前から U
   });
 
   it("口の名前から URL とトークンを引く（無い口は null）", () => {
-    assert.equal(portName(personPort("dev-a"), 1), "login:dev-a#2");
+    assert.equal(formatPort({ owner: "Dev-A", index: 1 }), "login:dev-a#2");
+    assert.equal(formatPort({ owner: null, index: 0 }), "default");
+    assert.deepEqual(parsePort("login:dev-a#2"), { owner: "dev-a", index: 1 });
+    assert.deepEqual(parsePort("default"), { owner: null, index: 0 });
+    assert.equal(parsePort("login:dev-a#1"), null, "1 つめは # を付けない");
+    assert.equal(parsePort("login:dev-a/refine"), null);
     assert.deepEqual(portOf("login:dev-a", b), port(URL_A, "tok-a1"));
     assert.deepEqual(portOf("login:dev-a#2", b), port(URL_B, "tok-a2"));
     assert.deepEqual(portOf(DEFAULT_PORT, b), port(URL_C, "tok-default"));

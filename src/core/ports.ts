@@ -34,17 +34,29 @@ export const DEFAULT_PORTS_NAME = `${PORTS_PREFIX}DEFAULT`;
 export const DEFAULT_PORTS_PER_OWNER = 3;
 
 /**
- * 既定の口の並びの 1 つめを表す口の名前。人の口の 1 つめは `login:<小文字のログイン名>`。
- * 2 つめからは、後ろに `#<何番め>` を付ける（例 `login:dev-a#2`・`default#3`）。D1 の routine_fire_attempts.port に残す
+ * 口の名前の材料。owner: 人の口なら小文字のログイン名・既定の口なら null。index: 並びの何番め（0 から）。
+ * 種類（Issue #129 の refine・implement）を足すときは、ここに足し、formatPort・parsePort だけを直す
  */
+export type PortRef = { owner: string | null; index: number };
+
+/** 既定の口の並びの 1 つめを表す口の名前 */
 export const DEFAULT_PORT = "default";
 
-/** 人の口（1 つめ）の名前 */
-export const personPort = (name: string): string => `login:${loginKey(name)}`;
+/**
+ * 口の名前（D1 の routine_fire_attempts.port に残す。URL とトークンは入れない）。既定の口は `default`、人の口は
+ * `login:<小文字のログイン名>`。2 つめからは、後ろに `#<何番め>` を付ける（例 `login:dev-a#2`・`default#3`）
+ */
+export function formatPort(ref: PortRef): string {
+  const base = ref.owner === null ? DEFAULT_PORT : `login:${loginKey(ref.owner)}`;
+  return ref.index === 0 ? base : `${base}#${ref.index + 1}`;
+}
 
-/** 口の並びの何番め（0 から）の名前 */
-export const portName = (base: string, index: number): string =>
-  index === 0 ? base : `${base}#${index + 1}`;
+/** 口の名前を材料に戻す（formatPort の逆。形の合わない名前は null） */
+export function parsePort(name: string): PortRef | null {
+  const m = /^(?:default|login:([^#/]+))(?:#([2-9]|[1-9][0-9]))?$/.exec(name);
+  if (!m) return null;
+  return { owner: m[1] ?? null, index: m[2] === undefined ? 0 : Number(m[2]) - 1 };
+}
 
 /** その人の秘密の値の名前（`dev-a` → `ROUTINE_FIRE_PORTS_DEV_A`） */
 export const portsVarName = (name: string): string =>
@@ -85,7 +97,8 @@ function routinePort(v: unknown): RoutinePort | null {
 /**
  * 口の並びの値を読む。形は `[{ "url": "https://…/fire", "token": "…" }, …]`（1 組だけなら `{ "url": …, "token": … }` でもよい）。
  * 形の合わない口・上限（limit。前に読んだ口 `already` 個を含む）を超えた口は使わず、problems に理由を残す。
- * 理由は what（だれの値かを言う文。ログイン名を入れない）と何番めかだけ（URL・トークンは入れない）
+ * 理由は what（だれの値かを言う文。ログイン名を入れない）と何番めかだけ（URL・トークンは入れない）。
+ * 人の値も既定の控えも、ここで読む（種類ごとの並び `{ "refine": [...], "implement": [...] }`（Issue #129）を足すときは、ここで分ける）
  */
 function parseList(
   raw: string,
@@ -182,19 +195,18 @@ export function parsePortBook(vars: PortVars): { book: PortBook; problems: strin
  * 無い人（持ち主が分からないときも）は既定の口の並び。どちらも無ければ空（起動せずに人の番にする）
  */
 export function candidatePorts(owner: string | null, book: PortBook): string[] {
-  const own = owner === null ? undefined : book.people.get(loginKey(owner));
-  if (own !== undefined && owner !== null) return own.map((_, i) => portName(personPort(owner), i));
-  return book.fallback.map((_, i) => portName(DEFAULT_PORT, i));
+  const key = owner === null ? null : loginKey(owner);
+  const own = key === null ? undefined : book.people.get(key);
+  if (own !== undefined) return own.map((_, index) => formatPort({ owner: key, index }));
+  return book.fallback.map((_, index) => formatPort({ owner: null, index }));
 }
 
 /** 口の名前から、起動の URL とトークンを引く（無ければ null） */
 export function portOf(port: string, book: PortBook): RoutinePort | null {
-  const m = /^(default|login:([^#]+))(?:#([1-9][0-9]?))?$/.exec(port);
-  if (!m) return null;
-  const index = m[3] === undefined ? 0 : Number(m[3]) - 1;
-  if (m[3] === "1") return null;
-  const list = m[2] === undefined ? book.fallback : book.people.get(m[2]);
-  return list?.[index] ?? null;
+  const ref = parsePort(port);
+  if (ref === null) return null;
+  const list = ref.owner === null ? book.fallback : book.people.get(ref.owner);
+  return list?.[ref.index] ?? null;
 }
 
 /**
