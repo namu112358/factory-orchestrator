@@ -90,7 +90,7 @@ ORDER BY c.issue, c.run, e.name;
    当てる前に、書く行数を見積もり、1 日の残りと比べます（Issue #299。D1 の無料枠は 1 日 100,000 行で、索引の行も数える。今日の書き込みは Cloudflare のダッシュボードの D1 で見る）。超えるなら、ファイルを分けて、日をまたいで当てます。手順と道具（`scripts/estimate-d1-writes.ts`・`queries/table-row-counts.sql`）は README の「D1 の表を作る」にあります。
 
    ```bash
-   npx wrangler d1 execute routines-metrics --remote --json --file queries/table-row-counts.sql > counts.json
+   npx wrangler d1 execute routines-metrics --remote --json --command "$(cat queries/table-row-counts.sql)" > counts.json
    node --experimental-strip-types scripts/estimate-d1-writes.ts migrations/00NN_xxx.sql --rows-file counts.json --remaining <1 日の残り>
    ```
 

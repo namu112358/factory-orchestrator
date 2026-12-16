@@ -368,7 +368,8 @@ Queues は、`npx wrangler queues create <名前>` で先に作ります。名�
 
 ```bash
 # 見積もりに要る表の行数を取る（queries/table-row-counts.sql は見本。見積もるファイルに合わせて表を並べ直す）
-npx wrangler d1 execute routines-metrics --remote --json --file queries/table-row-counts.sql > counts.json
+# --file ではなく --command で流す（--remote --file は取り込みの API を使い、SELECT の行を返さない）
+npx wrangler d1 execute routines-metrics --remote --json --command "$(cat queries/table-row-counts.sql)" > counts.json
 # 見積もる（行数は --rows 表=行数 でも渡せる。migrations-next/ のファイルは --schema-dir migrations を足す）
 node --experimental-strip-types scripts/estimate-d1-writes.ts migrations/00NN_xxx.sql --rows-file counts.json --remaining <1 日の残り>
 ```
