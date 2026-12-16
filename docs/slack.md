@@ -11,6 +11,7 @@ Issue が人の番に入ったら、対応する人に DM を送ります。1 �
   - 受け手は、送る前に指揮へ「その入りが、まだ今の人の番か」を聞きます。人の番から出た・入り直した後に届いた古い知らせは送らず、`left` として残します。
 - **Approve 待ち**（Issue #122）: 係が PR を Ready にした後、人の Approve を待つ間は、番は外の番のまま（人の番にしない）です。指揮は入りを台帳（`approval_entries`）に書き、Ready から 24 時間（`APPROVAL_REMIND_MS`）動かなければ（マージ・直しに戻る・人の番になる、のどれも起きなければ）、担当者に DM を 1 回送ります（理由 `approval`。文は「Approve を待っています」。人の番の DM とは分ける）。受け手が送る前に指揮に聞くのは人の番と同じで、Approve 待ちを出た・入り直した後の古い知らせは送りません。
 - **毎時のまとめ**: 毎時の Cron の突き合わせが読んだ、開いている Issue の一覧（題・担当者・作った人。API を余計に呼ばない）と、指揮の人の番の一覧・Approve 待ちの一覧から、人ごとのまとめ（メンション・件数・番号・題・理由・人の番に入ってからの時間。古い順）を作り、知らせのキューに渡します。Approve 待ちは「Approve を待っている PR」の見出しで、人の番とは別に出します（番号・題・PR・Approve 待ちに入ってからの時間）。両方 0 件なら出しません。まとめの ID は時間帯で決まるので、同じ時間帯に 2 通出しません。突き合わせが GitHub を読めなかった回（トークンが無いときも）は出しません。
+- **開き直した PR**（Issue #225）: 人が閉じて開き直した係の PR が、チェックが通っているのに開き直した後に頭の commit が替わっていない（Mergify の列に戻っていない）とき、係は人待ちにして、理由 `reopened`（文は「開き直した PR が Mergify の列に戻っていない（土台を取り込むか、空でない commit を積む）」）で DM を送り、毎時のまとめにも同じ文を出します（[director.md](director.md) の「閉じて開き直した係の PR」）。
 - 文面に入れるのは、Issue の番号・題・理由・Issue と PR の URL だけです（本文・コードは入れない。題の `<`・`>`・`&` は逃がし、メンションを効かせない）。
 - Slack が 429 を返したら `Retry-After` を待って受け直します。5xx・通信の失敗は間を空けて受け直します。やり直しても無駄な答え（`channel_not_found`・`not_in_channel`・`invalid_auth` など）と、受け直しの上限（20 回）では、あきらめて D1 に残します。
 - `DIRECTOR_MODE` が `live` でないとき・`SLACK_BOT_TOKEN` が無いときは、Slack を呼ばず、送るはずだった中身（宛先の種類・Issue の番号・理由。まとめは件数）だけを D1 に残します。
@@ -25,7 +26,7 @@ Issue が人の番に入ったら、対応する人に DM を送ります。1 �
 | `issue`       | DM の Issue の番号                                                                                                       |
 | `count`       | まとめの件数（人の番と Approve 待ちの合計）                                                                              |
 | `slack_id`    | 宛先の Slack の ID（DM は利用者・まとめはチャンネル。送らなかったときは NULL）                                           |
-| `reason`      | DM の理由（`answer`・`help`・`expired`・`fire`・`pr-closed`・`approve`・`interactive`・`other`・`approval`）             |
+| `reason`      | DM の理由（`answer`・`help`・`expired`・`fire`・`pr-closed`・`reopened`・`approve`・`interactive`・`other`・`approval`） |
 | `result`      | `sent`・`skipped`・`retry`・`gave-up`（NULL は送っている途中）                                                           |
 | `detail`      | `skipped` の理由（`not-live`・`no-token`・`left`・`bad-slack-users`・`no-slack-user`・`no-channel`・`closed`・`github`） |
 | `http_status` | 最後に受けた Slack の応答の状態                                                                                          |

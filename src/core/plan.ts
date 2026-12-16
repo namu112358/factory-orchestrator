@@ -14,7 +14,7 @@
  * 5. 進行中の回があれば、その仕事の「中」（実装の回は、PR が開いていれば PR の事実に任せる）。
  * 6. 最後に終わった回の終わり方から、係が出す人待ち（問いで止まった・失敗・期限切れが続いた・起動の失敗）。期限切れが 1 回目なら出し直す。
  * 7. PR の事実（PR を開いた実装の回が、まだ終わりを知らせず生きている間は、その回に任せてレビュー待ち。Issue #136）: 今の PR（このまとまりで最後に PR を作った実装の回に結んだ番号の PR）→ チェックの取り消し・落ちた
- *    か土台と衝突した（直しの上限。衝突は Issue #237）・通った・まだ。マージされずに閉じた → 人待ち。マージされて Issue が開いたまま → 仕事のまとまりを終える
+ *    か土台と衝突した（直しの上限。衝突は Issue #237）・通った（開き直した後に頭の commit が替わっていなければ人待ち。Issue #225）・まだ。マージされずに閉じた → 人待ち。マージされて Issue が開いたまま → 仕事のまとまりを終える
  *    （人が進めている。status:ready を外し、外れたのを見てから台帳のまとまりを閉じる。Issue は閉じない。Issue #147）。
  *    作ったと終えた PR がまだ見えない → 外の番の期限まで待ち、過ぎたら人待ち。係の回が無いのに開いた PR → 人が進めている。
  * 8. 次の仕事: 合図（今の姿のラベルだけ。refine → リファインメントの待ち、status:ready と implement:auto → 実装の待ち）と、
@@ -23,7 +23,8 @@
  *
  * 理由のラベルを書かない人待ちと人が進めているは、このまとまりに係の回があれば、係が書いた status:in-progress を外す（Issue #147）。
  * 係が出す人待ちは、同じ理由・回・頭の commit で人が解いたものを、出し直さない。原因がもう今の姿に無ければ出さない。
- * 同じ頭の commit に、直しを 2 度頼まない（回の行の頭の commit で見分ける）。GitHub の時刻と係の時計は比べない。
+ * 同じ頭の commit に、直しを 2 度頼まない（回の行の頭の commit で見分ける）。GitHub の時刻と係の時計は比べない
+ * （例外は、開き直した PR の見分け。pullPhase。Issue #225）。
  */
 import { initialState, selectToStart, type Owners } from "./gate.ts";
 import { type LabelFlags, labelFlags } from "./labels.ts";
@@ -83,7 +84,8 @@ export type RunRow = {
  * fire-failed: 起動の失敗・check-halted: チェックの取り消し・承認待ち・fix-limit: 直しの上限・ready-failed: Ready の失敗・
  * pr-closed: 係の PR がマージされずに閉じた・human: 人が止めた（人が needs:* を付けた）・
  * missing: 係が着手した後で、続けるのに要る合図が足りない・pr-missing: 実装の回が PR を作ったと終えたのに、外の番の期限
- * （OUTSIDE_DEADLINE_MS）を過ぎても、その PR が見えない
+ * （OUTSIDE_DEADLINE_MS）を過ぎても、その PR が見えない・reopened: 人が閉じて開き直した係の PR が、チェックが通っているのに、
+ * 開き直した後に頭の commit が替わっていない（Mergify は新しい commit が積まれるまでマージの列に入れ直さない。Issue #225）
  */
 export const WAIT_REASONS = [
   "answer",
@@ -97,6 +99,7 @@ export const WAIT_REASONS = [
   "human",
   "missing",
   "pr-missing",
+  "reopened",
 ] as const;
 
 /** 人待ちの理由の型（WAIT_REASONS から導く。人が何をするかの手引きは docs/human-wait.md） */
@@ -147,6 +150,7 @@ const WAIT_KIND: Readonly<Record<WaitReason, WaitKind | null>> = {
   human: null,
   missing: null,
   "pr-missing": "help",
+  reopened: "help",
 };
 
 /** 人待ちの原因を見る今の姿 */
@@ -177,6 +181,8 @@ const UNLOCKS: Readonly<Record<WaitReason, ((row: WaitRow, now: Now) => boolean)
   "pr-closed": (_, n) => n.pull !== null,
   missing: (_, n) => signalled(n.flags),
   "pr-missing": (_, n) => n.pull !== null,
+  // 頭の commit が替わった（Mergify が列に入れ直す）・PR が開いていない・通らなくなった（Approve 待ちでなくなった）
+  reopened: (row, n) => n.pull === null || !passed(n.pull) || headChanged(row, n.pull),
   answer: null,
   human: null,
 };
@@ -635,7 +641,16 @@ function pullPhase(
     }
     return { phase: "fix-wait", job: "fix" };
   }
-  if (passed(pull)) return { phase: "approve-wait" };
+  if (passed(pull)) {
+    // 人が閉じて開き直した PR は、新しい commit が積まれるまで Mergify の列に戻らない。開き直した後に頭の commit が替わって
+    // いなければ、Approve 待ちにせず人待ちにする（Issue #225）。headSeenAt は係の時計、reopenedAt は GitHub の時刻なので、
+    // ここだけは 2 つの時計を比べる（ずれは秒の単位。開き直しの前後に頭を替えた直後だけ、見分けを誤りうる）
+    if (pull.reopenedAt !== null && headSeenAt <= pull.reopenedAt) {
+      const waited = raise("reopened", null, head);
+      if (waited) return waited;
+    }
+    return { phase: "approve-wait" };
+  }
   // レビュー待ち: 今の頭の commit で、動かないまま OUTSIDE_DEADLINE_MS が過ぎたら、レビューを起こし直す（2 回めは人待ち）
   const onHead = runs.filter((r) => r.sha === head);
   const lastMove =

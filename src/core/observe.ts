@@ -43,7 +43,9 @@ export type FieldValues = Readonly<Record<string, string | number | null>>;
  * （無ければ null。後の Approve で消えたものも数えない）。
  * closedAt: 閉じた・マージされた時刻（開いていれば null）。
  * conflict: 土台と衝突している（PR の `mergeable` が false か `mergeable_state` が dirty。Issue #237）。GitHub が計算中
- * （`mergeable` が null・`mergeable_state` が unknown）・読まなかったときは false（衝突していないものとして扱い、次の見直しで読み直す）
+ * （`mergeable` が null・`mergeable_state` が unknown）・読まなかったときは false（衝突していないものとして扱い、次の見直しで読み直す）。
+ * reopenedAt: PR を最後に開き直した時刻（PR の出来事の `reopened` のいちばん新しい `created_at`。無ければ・読まなかったときは null。
+ * Issue #225。needsReopenRead のときだけ読む）
  */
 export type ObservedPull = {
   number: number;
@@ -55,6 +57,7 @@ export type ObservedPull = {
   review: Check;
   changesRequestedAt: number | null;
   conflict: boolean;
+  reopenedAt: number | null;
 };
 
 /**
@@ -149,7 +152,10 @@ export function readIssue(json: unknown): Omit<Observed, "pull"> | null {
 }
 
 /** PR の一覧の 1 行（チェックとレビューは別に読む） */
-export type PullRow = Omit<ObservedPull, "ci" | "review" | "changesRequestedAt" | "conflict">;
+export type PullRow = Omit<
+  ObservedPull,
+  "ci" | "review" | "changesRequestedAt" | "conflict" | "reopenedAt"
+>;
 
 /**
  * `GET /repos/{owner}/{repo}/pulls?state=all` の答えから、Issue のブランチ（設定の形。naming.ts）の PR を選ぶ。
@@ -340,6 +346,36 @@ export function needsConflictRead(pull: ObservedPull | null): pull is ObservedPu
   return pull.ci.state === "none" && ["none", "pending", "success"].includes(pull.review.state);
 }
 
+/**
+ * `GET /repos/{owner}/{repo}/issues/{PR の番号}/events` の答え（1 ページか、いくつかのページをつないだもの）から、
+ * PR を最後に開き直した時刻（`event` が `reopened` の行のいちばん新しい `created_at`）を読む（Issue #225）。
+ * 形の合わない行は読み飛ばす。`reopened` が無ければ null
+ */
+export function readReopenedAt(json: unknown): number | null {
+  const times = list(json).flatMap((row) => {
+    const r = obj(row);
+    const at = time(r?.["created_at"]);
+    return r?.["event"] === "reopened" && at !== null ? [at] : [];
+  });
+  return times.length === 0 ? null : Math.max(...times);
+}
+
+/**
+ * PR を開き直した時刻を読むか（Issue #225）。開き直した時刻は、Approve 待ちで止まっているか（Mergify の列に戻っていないか）を
+ * 見分けるのにだけ使うので、開いた PR が通った（plan.ts の passed と同じ: CI と Pullfrog の合否が success・変更を求めるレビューが
+ * 無い・土台と衝突していない）ときだけ読む。ほかのときは読まない（読む回数を増やさない）
+ */
+export function needsReopenRead(pull: ObservedPull | null): pull is ObservedPull {
+  return (
+    pull !== null &&
+    pull.state === "open" &&
+    pull.ci.state === "success" &&
+    pull.review.state === "success" &&
+    pull.changesRequestedAt === null &&
+    !pull.conflict
+  );
+}
+
 /** 1 回の見直しで読んだ答え（読まなかったものは undefined） */
 export type Reads = {
   issue: unknown;
@@ -348,6 +384,8 @@ export type Reads = {
   reviews?: unknown;
   /** 開いた PR 1 つの答え（`GET /pulls/{n}`。土台と衝突しているかを読む。needsConflictRead のときだけ。Issue #237） */
   pull?: unknown;
+  /** 開いた PR の出来事（`GET /issues/{PR の番号}/events`。開き直した時刻を読む。needsReopenRead のときだけ。Issue #225） */
+  events?: unknown;
   /** author_association では数えなかった書き手のうち、書き込みの権限があると分かった人（小文字） */
   writers?: ReadonlySet<string>;
 };
@@ -355,7 +393,7 @@ export type Reads = {
 /**
  * 読んだ答えを、Issue の今の姿にまとめる（observe）。Issue が読めなければ null。
  * 開いた PR の頭の commit のチェックとレビューは、読んだときだけ入れる（読まなければ none・null）。
- * 土台との衝突は、PR 1 つの答えを読んだときだけ入れる（読まなければ false）。
+ * 土台との衝突は、PR 1 つの答えを読んだときだけ入れる（読まなければ false）。開き直した時刻は、PR の出来事を読んだときだけ入れる（読まなければ null）。
  * 閉じた・マージされた PR のチェックとレビューは読まない（決めるのに使わない）
  */
 export function observe(reads: Reads, naming: Naming = DEFAULT_NAMING): Observed | null {
@@ -374,7 +412,9 @@ export function observe(reads: Reads, naming: Naming = DEFAULT_NAMING): Observed
     reads.pull === undefined || row.state !== "open"
       ? false
       : readConflict(reads.pull, row.headSha);
-  return { ...issue, pull: { ...row, ...checks, changesRequestedAt, conflict } };
+  const reopenedAt =
+    reads.events === undefined || row.state !== "open" ? null : readReopenedAt(reads.events);
+  return { ...issue, pull: { ...row, ...checks, changesRequestedAt, conflict, reopenedAt } };
 }
 
 /** 開いた PR のチェックとレビューを読むか（閉じた・マージされた PR では読まない） */
