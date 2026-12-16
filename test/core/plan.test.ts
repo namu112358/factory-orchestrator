@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  type HeadRow,
   type Ledger,
   plan,
   type Plan,
@@ -36,6 +37,10 @@ const check = (state: Check["state"], completedAt: number | null = null): Check 
 const PASS = (at: number) => check("success", at);
 const FAIL = (at: number) => check("failure", at);
 const PENDING = check("pending");
+
+/** 合図（人が付ける status:ready と implement:auto）と、係の status:in-progress */
+const GO = [LABELS.ready, LABELS.auto];
+const WORKING = [...GO, LABELS.inProgress];
 
 function pull(o: Partial<ObservedPull> = {}): ObservedPull {
   return {
@@ -69,29 +74,44 @@ function run(o: Partial<RunRow> & Pick<RunRow, "run" | "job">): RunRow {
   return {
     owner: null,
     pr: null,
+    sha: null,
     requestedAt: T0,
     firedAt: T0,
     claimedAt: T0 + MIN,
     aliveAt: null,
     end: null,
     endedAt: null,
+    stopRequested: false,
     ...o,
   };
 }
 
 function waitRow(o: Partial<WaitRow> & Pick<WaitRow, "reason" | "since">): WaitRow {
-  return { labelWrittenAt: o.since + MIN, releasedAt: null, ...o };
+  return {
+    labelWrittenAt: o.since + MIN,
+    releasedAt: null,
+    run: null,
+    sha: null,
+    toldAt: null,
+    ...o,
+  };
 }
 
-const ledger = (runs: RunRow[] = [], waits: WaitRow[] = []): Ledger => ({
+const ledger = (
+  runs: RunRow[] = [],
+  waits: WaitRow[] = [],
+  o: { heads?: HeadRow[]; closedAt?: number | null } = {},
+): Ledger => ({
   issue: ISSUE,
   runs,
   waits,
+  heads: o.heads ?? [{ pr: 20, sha: "a1", firstSeenAt: T0 + 30 * MIN }],
+  closedAt: o.closedAt ?? null,
 });
 
 /** 実装の回が PR を作って終えた台帳（係の PR） */
 const implemented = (at = T0): RunRow =>
-  run({ run: 1, job: "implement", end: "pr-created", endedAt: at + 30 * MIN });
+  run({ run: 1, job: "implement", requestedAt: at, end: "pr-created", endedAt: at + 30 * MIN });
 
 const types = (p: Plan) => p.actions.map((a) => a.type);
 const fires = (p: Plan) => p.actions.filter((a) => a.type === "fire");
@@ -115,21 +135,39 @@ function afterWrites(o: Observed, p: Plan): Observed {
 function afterLedger(l: Ledger, p: Plan, now: number): Ledger {
   let runs = [...l.runs];
   let waits = [...l.waits];
+  let heads = [...l.heads];
+  let closedAt = l.closedAt;
   for (const a of p.actions) {
     if (a.type === "fire") {
       runs.push(
-        run({ run: a.run, job: a.job, pr: a.pr, requestedAt: now, firedAt: now, claimedAt: null }),
+        run({
+          run: a.run,
+          job: a.job,
+          pr: a.pr,
+          sha: a.sha,
+          requestedAt: now,
+          firedAt: now,
+          claimedAt: null,
+        }),
       );
     }
-    if (a.type === "end-run") {
+    if (a.type === "end-run")
       runs = runs.map((r) => (r.run === a.run ? { ...r, end: a.end, endedAt: a.at } : r));
-    }
-    if (a.type === "wait")
-      waits.push({ reason: a.reason, since: now, labelWrittenAt: now, releasedAt: null });
+    if (a.type === "stop-run")
+      runs = runs.map((r) => (r.run === a.run ? { ...r, stopRequested: true } : r));
     if (a.type === "unwait")
       waits = waits.map((w) => (w.releasedAt === null ? { ...w, releasedAt: now } : w));
+    if (a.type === "wait") {
+      waits.push(
+        waitRow({ reason: a.reason, since: now, labelWrittenAt: now, run: a.run, sha: a.sha }),
+      );
+    }
+    if (a.type === "tell")
+      waits = waits.map((w) => (w.releasedAt === null ? { ...w, toldAt: now } : w));
+    if (a.type === "see-head") heads.push({ pr: a.pr, sha: a.sha, firstSeenAt: now });
+    if (a.type === "close") closedAt = now;
   }
-  return { ...l, runs, waits };
+  return { ...l, runs, waits, heads, closedAt };
 }
 
 /** 1 回見直して、すべて書いた後の台帳と姿 */
@@ -140,9 +178,12 @@ function step(l: Ledger, o: Observed, now: number) {
 
 describe("場面の表 R（今の決まりでは戻れない・戻り先を誤る）", () => {
   it("R1: チェックの取り消しで人待ち → 人が流し直して両方が通った → Approve 待ち。needs:help を外し、Ready を頼む", () => {
-    const l = ledger([implemented()], [waitRow({ reason: "check-halted", since: T0 + HOUR })]);
+    const l = ledger(
+      [implemented()],
+      [waitRow({ reason: "check-halted", since: T0 + HOUR, sha: "a1" })],
+    );
     const o = observed({
-      labels: [LABELS.auto, LABELS.help],
+      labels: [...GO, LABELS.help],
       pull: pull({ ci: PASS(T0 + 2 * HOUR), review: PASS(T0 + 2 * HOUR + MIN) }),
     });
     const p = plan(l, o, T0 + 3 * HOUR);
@@ -158,20 +199,23 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
     });
   });
 
-  it("R1: 取り消しのまま → 人待ちのまま。流し直して、まだ結果が出ていない → レビュー待ち（原因が消えた）", () => {
-    const l = ledger([implemented()], [waitRow({ reason: "check-halted", since: T0 + HOUR })]);
+  it("R1: 取り消しのまま・流し直してまだ結果が出ていない → 人待ちのまま（通るまで係は解かない）", () => {
+    const l = ledger(
+      [implemented()],
+      [waitRow({ reason: "check-halted", since: T0 + HOUR, sha: "a1" })],
+    );
+    const labels = [...GO, LABELS.help];
     const halted = observed({
-      labels: [LABELS.auto, LABELS.help],
-      pull: pull({ ci: check("cancelled", T0 + HOUR), review: PASS(T0 + HOUR) }),
+      labels,
+      pull: pull({ ci: check("cancelled", T0 + HOUR), review: PASS(T0) }),
     });
-    const still = plan(l, halted, T0 + 2 * HOUR);
-    assert.equal(still.phase, "human-wait");
-    assert.equal(still.wait, "check-halted");
-    assert.deepEqual(still.actions, []);
-    const rerun = plan(l, { ...halted, pull: pull({ review: PASS(T0 + HOUR) }) }, T0 + 2 * HOUR);
-    assert.equal(rerun.phase, "review-wait");
-    assert.ok(types(rerun).includes("unwait"));
-    assert.deepEqual(fires(rerun), []);
+    const rerun = observed({ labels, pull: pull({ review: PASS(T0) }) });
+    for (const o of [halted, rerun]) {
+      const p = plan(l, o, T0 + 2 * HOUR);
+      assert.equal(p.phase, "human-wait");
+      assert.equal(p.wait, "check-halted");
+      assert.deepEqual(p.actions, []);
+    }
   });
 
   for (const [name, runs, reason] of [
@@ -180,7 +224,7 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
       [
         implemented(),
         ...[2, 3, 4].map((n) =>
-          run({ run: n, job: "fix", pr: 20, end: "fixed", endedAt: T0 + n * HOUR }),
+          run({ run: n, job: "fix", pr: 20, sha: `f${n}`, end: "fixed", endedAt: T0 + n * HOUR }),
         ),
       ],
       "fix-limit",
@@ -189,20 +233,23 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
       "起動の失敗",
       [
         implemented(),
-        run({ run: 2, job: "fix", pr: 20, end: "fire-failed", endedAt: T0 + 2 * HOUR }),
+        run({ run: 2, job: "fix", pr: 20, sha: "a1", end: "fire-failed", endedAt: T0 + 2 * HOUR }),
       ],
       "fire-failed",
     ],
     [
       "Routine の失敗",
-      [implemented(), run({ run: 2, job: "fix", pr: 20, end: "failed", endedAt: T0 + 2 * HOUR })],
+      [
+        implemented(),
+        run({ run: 2, job: "fix", pr: 20, sha: "a1", end: "failed", endedAt: T0 + 2 * HOUR }),
+      ],
       "routine-failed",
     ],
   ] as const) {
-    it(`R2: ${name}で人待ち → 人が手で直して両方が通った → Approve 待ち`, () => {
-      const l = ledger([...runs], [waitRow({ reason, since: T0 + 5 * HOUR })]);
+    it(`R2: ${name}で人待ち → 人が手で直して両方が通った → Approve 待ち。needs:help を外す`, () => {
+      const l = ledger([...runs], [waitRow({ reason, since: T0 + 5 * HOUR, run: 2, sha: "a1" })]);
       const o = observed({
-        labels: [LABELS.auto, LABELS.help],
+        labels: [...GO, LABELS.help],
         pull: pull({ headSha: "b2", ci: PASS(T0 + 6 * HOUR), review: PASS(T0 + 6 * HOUR) }),
       });
       const p = plan(l, o, T0 + 7 * HOUR);
@@ -210,34 +257,46 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
       assert.deepEqual(fires(p), []);
       assert.ok(types(p).includes("unwait"));
       assert.ok(types(p).includes("ready"));
+      assert.deepEqual(firstOf(p, "labels"), {
+        type: "labels",
+        issue: ISSUE,
+        add: [LABELS.inProgress],
+        remove: [LABELS.help],
+      });
     });
   }
 
   it("R2: 人待ちに入る前に、人が直して通っていた（台帳に人待ちが無い）→ 人待ちを出さずに Approve 待ち", () => {
     const l = ledger([
       implemented(),
-      run({ run: 2, job: "fix", pr: 20, end: "failed", endedAt: T0 + 2 * HOUR }),
+      run({ run: 2, job: "fix", pr: 20, sha: "a1", end: "failed", endedAt: T0 + 2 * HOUR }),
     ]);
     const o = observed({
-      labels: [LABELS.auto, LABELS.inProgress],
-      pull: pull({ ci: PASS(T0 + 3 * HOUR), review: PASS(T0 + 3 * HOUR) }),
+      labels: WORKING,
+      pull: pull({ headSha: "b2", ci: PASS(T0 + 3 * HOUR), review: PASS(T0 + 3 * HOUR) }),
     });
     const p = plan(l, o, T0 + 4 * HOUR);
     assert.equal(p.phase, "approve-wait");
     assert.ok(!types(p).includes("wait"));
   });
 
-  it("R3: PR が通っているのに、人が needs:help を外した → Approve 待ち。起動しない", () => {
+  it("R3: PR が通っているのに、人が needs:help を外した → Approve 待ち。起動しない。needs:help は付け直さない", () => {
     for (const reason of ["human", "answer", "expired"] as const) {
-      const l = ledger([implemented()], [waitRow({ reason, since: T0 + 3 * HOUR })]);
+      const l = ledger([implemented()], [waitRow({ reason, since: T0 + 3 * HOUR, sha: "a1" })]);
       const o = observed({
-        labels: [LABELS.auto],
+        labels: GO,
         pull: pull({ draft: false, ci: PASS(T0 + HOUR), review: PASS(T0 + HOUR) }),
       });
       const p = plan(l, o, T0 + 4 * HOUR);
       assert.equal(p.phase, "approve-wait", reason);
       assert.deepEqual(fires(p), [], reason);
       assert.ok(types(p).includes("unwait"), reason);
+      assert.deepEqual(firstOf(p, "labels"), {
+        type: "labels",
+        issue: ISSUE,
+        add: [LABELS.inProgress],
+        remove: [],
+      });
     }
   });
 
@@ -254,27 +313,26 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
       },
     ];
     for (const c of cases) {
-      const o = observed({ labels: [LABELS.auto, LABELS.inProgress], pull: pull(c) });
+      const o = observed({ labels: WORKING, pull: pull(c) });
       const full = plan(l, o, T0 + 3 * HOUR, { room: false });
       assert.equal(full.phase, "fix-wait");
       assert.equal(full.job, "fix");
       assert.deepEqual(fires(full), []);
       const open = plan(l, o, T0 + 3 * HOUR, { room: true });
-      assert.deepEqual(fires(open), [{ type: "fire", issue: ISSUE, run: 2, job: "fix", pr: 20 }]);
+      assert.deepEqual(fires(open), [
+        { type: "fire", issue: ISSUE, run: 2, job: "fix", pr: 20, sha: "a1" },
+      ]);
     }
   });
 
   it("R4: 関門は導いた状態で数える（人ごとの枠が埋まっていれば、直しを起動しない）", () => {
     const busy = [11, 12, 13].map((issue) => ({
-      ledger: { issue, runs: [run({ run: 1, job: "implement" })], waits: [] },
-      observed: observed({ issue, labels: [LABELS.auto, LABELS.inProgress] }),
+      ledger: { ...ledger([run({ run: 1, job: "implement" })]), issue },
+      observed: observed({ issue, labels: WORKING }),
     }));
     const failing = {
       ledger: ledger([implemented()]),
-      observed: observed({
-        labels: [LABELS.auto, LABELS.inProgress],
-        pull: pull({ ci: FAIL(T0 + HOUR) }),
-      }),
+      observed: observed({ labels: WORKING, pull: pull({ ci: FAIL(T0 + HOUR) }) }),
     };
     const now = T0 + 5 * MIN;
     const plans = planAll([...busy, failing], now);
@@ -285,8 +343,7 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
     assert.deepEqual(plans.flatMap(fires), []);
     // 1 つが Approve 待ちになれば、空きができる（Approve 待ちは数えない）
     const approved = {
-      ...busy[0],
-      ledger: { ...busy[0].ledger, runs: [implemented()] },
+      ledger: { ...ledger([implemented()], [], { heads: [] }), issue: 11 },
       observed: {
         ...busy[0].observed,
         pull: pull({ number: 30, ci: PASS(now), review: PASS(now) }),
@@ -304,66 +361,58 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
   });
 
   it("R5: 閉じた PR を人が開き直した → レビュー待ち（通っていれば Approve 待ち）", () => {
-    const closedAt = T0 + 2 * HOUR;
     let l = ledger([implemented()]);
-    let o = observed({
-      labels: [LABELS.auto, LABELS.inProgress],
-      pull: pull({ state: "closed", closedAt }),
-    });
-    const closed = step(l, o, closedAt + MIN);
+    let o = observed({ labels: WORKING, pull: pull({ state: "closed", closedAt: T0 + 2 * HOUR }) });
+    const closed = step(l, o, T0 + 3 * HOUR);
     assert.equal(closed.p.phase, "human-wait");
     assert.equal(closed.p.wait, "pr-closed");
     assert.deepEqual(firstOf(closed.p, "labels")?.add, [LABELS.help]);
     l = closed.ledger;
     o = closed.observed;
-    const reopened = plan(l, { ...o, pull: pull() }, closedAt + HOUR);
+    const reopened = plan(l, { ...o, pull: pull() }, T0 + 4 * HOUR);
     assert.equal(reopened.phase, "review-wait");
     assert.deepEqual(fires(reopened), []);
     assert.ok(types(reopened).includes("unwait"));
-    const passed = plan(
-      l,
-      { ...o, pull: pull({ ci: PASS(closedAt + HOUR), review: PASS(closedAt + HOUR) }) },
-      closedAt + 2 * HOUR,
-    );
+    const passed = plan(l, { ...o, pull: pull({ ci: PASS(T0), review: PASS(T0) }) }, T0 + 4 * HOUR);
     assert.equal(passed.phase, "approve-wait");
   });
 
-  it("R6: 閉じた Issue → 終わり。開き直した → 終わりを出て、合図があれば待ち（マージ済みの PR だけを見て終わりに戻さない）", () => {
-    const merged = pull({ state: "merged", draft: false, closedAt: T0 + 3 * HOUR });
-    const l = ledger([implemented()]);
-    const closed = plan(
-      l,
-      observed({
-        open: false,
-        closedAt: T0 + 3 * HOUR,
-        labels: [LABELS.auto, LABELS.inProgress],
-        pull: merged,
-      }),
-      T0 + 4 * HOUR,
-    );
-    assert.equal(closed.phase, "done");
-    assert.deepEqual(firstOf(closed, "labels")?.remove, [LABELS.inProgress]);
-    // マージ済みの PR がある: 合図が無ければ人が進めている（係は起動しない）。合図があれば実装の待ち
-    const reopened = observed({ labels: [LABELS.auto], pull: merged });
-    const idle = plan(l, reopened, T0 + 5 * HOUR);
-    assert.equal(idle.phase, "human-driven");
-    assert.deepEqual(fires(idle), []);
-    const again = plan(l, { ...reopened, labels: [LABELS.auto, LABELS.ready] }, T0 + 5 * HOUR);
-    assert.equal(again.phase, "implement-wait");
-    assert.deepEqual(
-      fires(again).map((a) => a.job),
-      ["implement"],
-    );
-    // マージ済みの PR が無い（係の回も無い）: 合図があれば実装の待ち・無ければ人が進めている
-    const plain = plan(ledger(), observed({ labels: [LABELS.ready, LABELS.auto] }), T0);
-    assert.equal(plain.phase, "implement-wait");
-    assert.equal(plan(ledger(), observed(), T0).phase, "human-driven");
+  it("R6: 閉じた Issue → 終わり（仕事のまとまりを閉じ、合図を外す）。開き直したら、合図を付け直すまで待つ", () => {
+    for (const closedPull of [
+      pull({ state: "merged", draft: false, closedAt: T0 + 3 * HOUR }),
+      pull({ state: "closed", closedAt: T0 + 3 * HOUR }),
+    ]) {
+      const closing = step(
+        ledger([implemented()]),
+        observed({ open: false, labels: WORKING, pull: closedPull }),
+        T0 + 4 * HOUR,
+      );
+      assert.equal(closing.p.phase, "done");
+      assert.ok(types(closing.p).includes("close"));
+      assert.deepEqual(firstOf(closing.p, "labels")?.remove.toSorted(), [
+        LABELS.inProgress,
+        LABELS.ready,
+      ]);
+      // 閉じたままの見直しでは、何もしない
+      assert.deepEqual(plan(closing.ledger, closing.observed, T0 + 5 * HOUR).actions, []);
+      // 開き直した（合図は外れている）: 起動しない。人が合図を付け直したら、実装の待ち
+      const reopened = { ...closing.observed, open: true };
+      const idle = plan(closing.ledger, reopened, T0 + 6 * HOUR);
+      assert.equal(idle.phase, "human-driven", closedPull.state);
+      assert.deepEqual(fires(idle), []);
+      const again = plan(closing.ledger, { ...reopened, labels: GO }, T0 + 6 * HOUR);
+      assert.equal(again.phase, "implement-wait", closedPull.state);
+      assert.deepEqual(
+        fires(again).map((a) => a.job),
+        ["implement"],
+      );
+    }
   });
 
-  it("R7: needs:* を外したが implement:auto が無い → 人待ちのまま。足りないものを出す（ラベルは付け直さない）", () => {
+  it("R7: needs:* を外したが合図が足りない → 人待ちのまま。足りないものを 1 回だけ出す（ラベルは付け直さない）", () => {
     const blocked = run({ run: 1, job: "implement", end: "blocked", endedAt: T0 + HOUR });
-    const l = ledger([blocked], [waitRow({ reason: "answer", since: T0 + HOUR })]);
-    const o = observed({ labels: [] });
+    const l = ledger([blocked], [waitRow({ reason: "answer", since: T0 + HOUR, run: 1 })]);
+    const o = observed({ labels: [LABELS.ready] });
     const s = step(l, o, T0 + 2 * HOUR);
     assert.equal(s.p.phase, "human-wait");
     assert.equal(s.p.wait, "missing");
@@ -374,8 +423,12 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
     });
     assert.ok(!types(s.p).includes("labels"));
     assert.deepEqual(fires(s.p), []);
+    // もう一度見直しても、知らせは出さない（冪等）
+    const again = step(s.ledger, s.observed, T0 + 3 * HOUR);
+    assert.equal(again.p.phase, "human-wait");
+    assert.deepEqual(again.p.actions, []);
     // 人が implement:auto を付けた → 実装の待ち（問いの答えを持って、実装からやり直す）
-    const resumed = plan(s.ledger, { ...s.observed, labels: [LABELS.auto] }, T0 + 3 * HOUR);
+    const resumed = plan(again.ledger, { ...again.observed, labels: GO }, T0 + 4 * HOUR);
     assert.equal(resumed.phase, "implement-wait");
     assert.deepEqual(
       fires(resumed).map((a) => a.job),
@@ -383,17 +436,14 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
     );
   });
 
-  it("R8: 実装中・レビュー待ちに implement:interactive → 人が進めている。失敗が来ても起動しない", () => {
+  it("R8: 実装中・レビュー待ちに implement:interactive → 人が進めている。動いている回を降ろす。失敗が来ても起動しない", () => {
     const working = ledger([run({ run: 1, job: "implement" })]);
-    const p1 = plan(
-      working,
-      observed({ labels: [LABELS.auto, LABELS.interactive, LABELS.inProgress] }),
-      T0 + 5 * MIN,
-    );
-    assert.equal(p1.phase, "human-driven");
-    assert.deepEqual(p1.actions, []);
+    const s = step(working, observed({ labels: [...WORKING, LABELS.interactive] }), T0 + 5 * MIN);
+    assert.equal(s.p.phase, "human-driven");
+    assert.deepEqual(s.p.actions, [{ type: "stop-run", issue: ISSUE, run: 1 }]);
+    assert.deepEqual(plan(s.ledger, s.observed, T0 + 6 * MIN).actions, []);
     const review = observed({
-      labels: [LABELS.auto, LABELS.interactive, LABELS.inProgress],
+      labels: [...WORKING, LABELS.interactive],
       pull: pull({ ci: FAIL(T0 + HOUR) }),
     });
     const p2 = plan(ledger([implemented()]), review, T0 + 2 * HOUR);
@@ -401,17 +451,17 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
     assert.deepEqual(fires(p2), []);
   });
 
-  it("R8: 実装中・レビュー待ちに needs:help → 人待ち（人が止めた）。失敗が来ても起動しない", () => {
+  it("R8: 実装中・レビュー待ちに needs:help → 人待ち（人が止めた）。動いている回を降ろす。失敗が来ても起動しない", () => {
     const s = step(
       ledger([implemented()]),
-      observed({ labels: [LABELS.auto, LABELS.help, LABELS.inProgress], pull: pull() }),
+      observed({ labels: [...WORKING, LABELS.help], pull: pull() }),
       T0 + HOUR,
     );
     assert.equal(s.p.phase, "human-wait");
     assert.equal(s.p.wait, "human");
     // 人が付けたものに触らない（status:in-progress も残す）
     assert.deepEqual(s.p.actions, [
-      { type: "wait", issue: ISSUE, reason: "human", labelWritten: true },
+      { type: "wait", issue: ISSUE, reason: "human", labelWritten: true, run: null, sha: "a1" },
     ]);
     const failed = plan(
       s.ledger,
@@ -420,37 +470,37 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
     );
     assert.equal(failed.phase, "human-wait");
     assert.deepEqual(failed.actions, []);
-    // 実装中（回を取った後）でも同じ。回は止めない（終わりを待つ）が、状態は人待ち
+    // 実装中（回を取った後）なら、回を次の生存の知らせで降ろす
     const working = plan(
       ledger([run({ run: 1, job: "implement" })]),
-      observed({ labels: [LABELS.auto, LABELS.help] }),
+      observed({ labels: [...GO, LABELS.help] }),
       T0 + 5 * MIN,
     );
     assert.equal(working.phase, "human-wait");
     assert.deepEqual(fires(working), []);
+    assert.ok(types(working).includes("stop-run"));
   });
 });
 
 describe("場面の表 S（人待ちの出口）", () => {
   it("S1: Approve 待ち → Ready の失敗で人待ち → 人がラベルを外す → Approve 待ち。直しを起動しない", () => {
     const passed = pull({ ci: PASS(T0 + HOUR), review: PASS(T0 + HOUR) });
-    const l = ledger([implemented()], [waitRow({ reason: "ready-failed", since: T0 + 2 * HOUR })]);
-    // ラベルが付いている間は人待ち（通ったのは人待ちに入る前なので、係は自分で解かない）
-    const held = plan(
-      l,
-      observed({ labels: [LABELS.auto, LABELS.help], pull: passed }),
-      T0 + 3 * HOUR,
+    const l = ledger(
+      [implemented()],
+      [waitRow({ reason: "ready-failed", since: T0 + 2 * HOUR, sha: "a1" })],
     );
+    // ラベルが付いている間は人待ち（PR はまだ draft で、頭も同じなので、係は自分で解かない）
+    const held = plan(l, observed({ labels: [...GO, LABELS.help], pull: passed }), T0 + 3 * HOUR);
     assert.equal(held.phase, "human-wait");
     assert.deepEqual(held.actions, []);
-    const released = plan(l, observed({ labels: [LABELS.auto], pull: passed }), T0 + 3 * HOUR);
+    const released = plan(l, observed({ labels: GO, pull: passed }), T0 + 3 * HOUR);
     assert.equal(released.phase, "approve-wait");
     assert.deepEqual(fires(released), []);
     assert.ok(types(released).includes("ready"));
     // 人が自分で Ready にした（draft が外れた）→ 原因が消えたので、ラベルを外さなくても解く
     const manual = plan(
       l,
-      observed({ labels: [LABELS.auto, LABELS.help], pull: { ...passed, draft: false } }),
+      observed({ labels: [...GO, LABELS.help], pull: { ...passed, draft: false } }),
       T0 + 3 * HOUR,
     );
     assert.equal(manual.phase, "approve-wait");
@@ -458,26 +508,29 @@ describe("場面の表 S（人待ちの出口）", () => {
 
   it("S2: 最初の実装の PR が開いている人待ち → 人がラベルを外す → PR の事実で決める（実装を起動しない）", () => {
     const blocked = run({ run: 1, job: "implement", end: "blocked", endedAt: T0 + HOUR });
-    const l = ledger([blocked], [waitRow({ reason: "answer", since: T0 + HOUR })]);
-    const p = plan(l, observed({ labels: [LABELS.auto], pull: pull() }), T0 + 2 * HOUR);
+    const l = ledger([blocked], [waitRow({ reason: "answer", since: T0 + HOUR, run: 1 })]);
+    const p = plan(l, observed({ labels: GO, pull: pull() }), T0 + 2 * HOUR);
     assert.equal(p.phase, "review-wait");
     assert.deepEqual(fires(p), []);
   });
 
   it("S5: 人待ちの間に頭の commit が替わった（前の commit では通っていた）→ 新しい頭で決める", () => {
-    const l = ledger([implemented()], [waitRow({ reason: "human", since: T0 + 2 * HOUR })]);
-    const p = plan(
-      l,
-      observed({ labels: [LABELS.auto], pull: pull({ headSha: "b2" }) }),
-      T0 + 3 * HOUR,
+    const l = ledger(
+      [implemented()],
+      [waitRow({ reason: "human", since: T0 + 2 * HOUR, sha: "a1" })],
     );
+    const p = plan(l, observed({ labels: GO, pull: pull({ headSha: "b2" }) }), T0 + 3 * HOUR);
     assert.equal(p.phase, "review-wait");
     assert.deepEqual(firstOf(p, "ready"), undefined);
-    // Ready の失敗で人待ち → 頭が替わってまだ → 原因が消えたので、ラベルを外さなくても解く（レビュー待ち）
-    const rf = ledger([implemented()], [waitRow({ reason: "ready-failed", since: T0 + 2 * HOUR })]);
+    assert.deepEqual(firstOf(p, "see-head"), { type: "see-head", issue: ISSUE, pr: 20, sha: "b2" });
+    // Ready の失敗で人待ち → 頭が替わった → 原因が消えたので、ラベルを外さなくても解く（レビュー待ち）
+    const rf = ledger(
+      [implemented()],
+      [waitRow({ reason: "ready-failed", since: T0 + 2 * HOUR, sha: "a1" })],
+    );
     const q = plan(
       rf,
-      observed({ labels: [LABELS.auto, LABELS.help], pull: pull({ headSha: "b2" }) }),
+      observed({ labels: [...GO, LABELS.help], pull: pull({ headSha: "b2" }) }),
       T0 + 3 * HOUR,
     );
     assert.equal(q.phase, "review-wait");
@@ -486,10 +539,7 @@ describe("場面の表 S（人待ちの出口）", () => {
 
 describe("場面の表 P（出来事の順・遅れ・落ち）", () => {
   const l = ledger([implemented()]);
-  const base = observed({
-    labels: [LABELS.auto, LABELS.inProgress],
-    status: { name: "In progress", category: "started" },
-  });
+  const base = observed({ labels: WORKING, status: { name: "In review", category: "started" } });
 
   it("P1: CI の成功が、後から付いたラベルの出来事より遅れて届く → 順に関わらず、今の姿で Approve 待ち", () => {
     const final = {
@@ -497,9 +547,7 @@ describe("場面の表 P（出来事の順・遅れ・落ち）", () => {
       labels: [...base.labels, "docs"],
       pull: pull({ ci: PASS(T0 + HOUR), review: PASS(T0 + 50 * MIN) }),
     };
-    // ラベルの出来事で見直したときに、もう CI の成功が GitHub にあれば、その時点で Approve 待ち
     const onLabel = plan(l, final, T0 + HOUR + MIN);
-    // 遅れて届いた CI の出来事で見直しても、同じ姿なので同じ答え
     const onCi = plan(l, final, T0 + HOUR + 2 * MIN);
     assert.equal(onLabel.phase, "approve-wait");
     assert.equal(onCi.phase, "approve-wait");
@@ -519,19 +567,16 @@ describe("場面の表 P（出来事の順・遅れ・落ち）", () => {
   });
 
   it("P3: Webhook が 1 つ落ちた（ラベルを外した・チェックが通った・マージされた）→ 次の見直しで拾う", () => {
-    // ラベルを外した
     const waiting = ledger([implemented()], [waitRow({ reason: "answer", since: T0 + HOUR })]);
-    assert.equal(plan(waiting, { ...base, pull: pull() }, T0 + 5 * HOUR).phase, "review-wait");
-    // チェックが通った
+    assert.equal(plan(waiting, { ...base, pull: pull() }, T0 + 2 * HOUR).phase, "review-wait");
     assert.equal(
       plan(
         l,
         { ...base, pull: pull({ ci: PASS(T0 + HOUR), review: PASS(T0 + HOUR) }) },
-        T0 + 5 * HOUR,
+        T0 + 2 * HOUR,
       ).phase,
       "approve-wait",
     );
-    // マージされた（Issue はまだ開いている・もう閉じた）
     const merged = pull({ state: "merged", draft: false, closedAt: T0 + 2 * HOUR });
     const open = plan(l, { ...base, pull: merged }, T0 + 5 * HOUR);
     assert.equal(open.phase, "human-driven");
@@ -542,27 +587,23 @@ describe("場面の表 P（出来事の順・遅れ・落ち）", () => {
 
 describe("場面の表 B・E", () => {
   it("B3: 係の回が無いのに、Issue のブランチに PR が開いた（人のセッション）→ 人が進めている。起動しない", () => {
-    const o = observed({
-      labels: [LABELS.ready, LABELS.auto],
-      pull: pull({ ci: FAIL(T0 + HOUR) }),
-    });
+    const o = observed({ labels: GO, pull: pull({ ci: FAIL(T0 + HOUR) }) });
     const p = plan(ledger(), o, T0 + 2 * HOUR);
     assert.equal(p.phase, "human-driven");
-    assert.deepEqual(p.actions, []);
+    assert.deepEqual(fires(p), []);
+    assert.ok(!types(p).includes("labels"));
   });
 
   it("E1: 起動して 15 分取らない → 1 回めは出し直し、2 回めは人待ち（期限切れ）", () => {
-    let l = ledger([run({ run: 1, job: "implement", claimedAt: null })]);
-    let o = observed({ labels: [LABELS.ready, LABELS.auto] });
+    const l = ledger([run({ run: 1, job: "implement", claimedAt: null })]);
+    const o = observed({ labels: GO });
     const first = step(l, o, T0 + START_DEADLINE_MS + MIN);
     assert.equal(first.p.phase, "implementing");
     assert.deepEqual(first.p.actions.slice(0, 2), [
       { type: "end-run", issue: ISSUE, run: 1, end: "expired", at: T0 + START_DEADLINE_MS },
-      { type: "fire", issue: ISSUE, run: 2, job: "implement", pr: null },
+      { type: "fire", issue: ISSUE, run: 2, job: "implement", pr: null, sha: null },
     ]);
-    l = first.ledger;
-    o = first.observed;
-    const second = step(l, o, T0 + 2 * START_DEADLINE_MS + 2 * MIN);
+    const second = step(first.ledger, first.observed, T0 + 2 * START_DEADLINE_MS + 2 * MIN);
     assert.equal(second.p.phase, "human-wait");
     assert.equal(second.p.wait, "expired");
     assert.deepEqual(fires(second.p), []);
@@ -570,19 +611,25 @@ describe("場面の表 B・E", () => {
   });
 
   it("E1: 取って 20 分生存が無い → 1 回めは出し直し、2 回めは人待ち", () => {
-    const claimed = run({ run: 1, job: "fix", pr: 20, claimedAt: T0 + MIN, aliveAt: T0 + 5 * MIN });
-    const o = observed({ labels: [LABELS.auto, LABELS.inProgress], pull: pull({ ci: FAIL(T0) }) });
-    const alive = plan(
-      ledger([implemented(T0 - HOUR), claimed]),
-      o,
-      T0 + 5 * MIN + AI_DEADLINE_MS - MIN,
-    );
+    const claimed = run({
+      run: 2,
+      job: "fix",
+      pr: 20,
+      sha: "a1",
+      claimedAt: T0 + MIN,
+      aliveAt: T0 + 5 * MIN,
+    });
+    const o = observed({ labels: WORKING, pull: pull({ ci: FAIL(T0) }) });
+    const l = ledger([implemented(T0 - HOUR), claimed]);
+    const alive = plan(l, o, T0 + 5 * MIN + AI_DEADLINE_MS - MIN);
     assert.equal(alive.phase, "fixing");
     assert.equal(alive.nextAt, T0 + 5 * MIN + AI_DEADLINE_MS);
-    const first = step(ledger([implemented(T0 - HOUR), claimed]), o, T0 + 5 * MIN + AI_DEADLINE_MS);
+    const first = step(l, o, T0 + 5 * MIN + AI_DEADLINE_MS);
     assert.equal(first.p.phase, "fixing");
-    assert.deepEqual(fires(first.p), [{ type: "fire", issue: ISSUE, run: 2, job: "fix", pr: 20 }]);
-    const later = first.ledger.runs.map((r) => (r.run === 2 ? { ...r, claimedAt: T0 + HOUR } : r));
+    assert.deepEqual(fires(first.p), [
+      { type: "fire", issue: ISSUE, run: 3, job: "fix", pr: 20, sha: "a1" },
+    ]);
+    const later = first.ledger.runs.map((r) => (r.run === 3 ? { ...r, claimedAt: T0 + HOUR } : r));
     const second = plan(
       { ...first.ledger, runs: later },
       first.observed,
@@ -594,29 +641,29 @@ describe("場面の表 B・E", () => {
 
   it("E1: 起動が 60 分通らない（上限で待った）→ 起動の失敗で人待ち", () => {
     const l = ledger([run({ run: 1, job: "implement", firedAt: null, claimedAt: null })]);
-    const p = plan(l, observed({ labels: [LABELS.ready, LABELS.auto] }), T0 + MAX_FIRE_WAIT_MS);
+    const p = plan(l, observed({ labels: GO }), T0 + MAX_FIRE_WAIT_MS);
     assert.equal(p.phase, "human-wait");
     assert.equal(p.wait, "fire-failed");
   });
 
-  it("E2: レビュー待ちが 4 時間動かない → レビューを起こし直す（今の rereview と同じ）。2 回めは人待ち", () => {
-    const end = T0 + 30 * MIN;
-    const o = observed({ labels: [LABELS.auto, LABELS.inProgress], pull: pull() });
-    const before = plan(ledger([implemented()]), o, end + OUTSIDE_DEADLINE_MS - MIN);
+  it("E2: 今の頭で 4 時間動かない → レビューを起こし直す（今の rereview と同じ）。2 回めは人待ち", () => {
+    const seen = T0 + 30 * MIN;
+    const o = observed({ labels: WORKING, pull: pull() });
+    const before = plan(ledger([implemented()]), o, seen + OUTSIDE_DEADLINE_MS - MIN);
     assert.equal(before.phase, "review-wait");
-    assert.equal(before.nextAt, end + OUTSIDE_DEADLINE_MS);
-    const first = step(ledger([implemented()]), o, end + OUTSIDE_DEADLINE_MS);
+    assert.equal(before.nextAt, seen + OUTSIDE_DEADLINE_MS);
+    const first = step(ledger([implemented()]), o, seen + OUTSIDE_DEADLINE_MS);
     assert.deepEqual(fires(first.p), [
-      { type: "fire", issue: ISSUE, run: 2, job: "rereview", pr: 20 },
+      { type: "fire", issue: ISSUE, run: 2, job: "rereview", pr: 20, sha: "a1" },
     ]);
-    const second = plan(first.ledger, first.observed, end + 2 * OUTSIDE_DEADLINE_MS);
+    const second = plan(first.ledger, first.observed, seen + 2 * OUTSIDE_DEADLINE_MS);
     assert.equal(second.phase, "human-wait");
     assert.equal(second.wait, "expired");
     // Pullfrog の合否はもう通っている（待っているのは CI）→ 起こし直しは無駄なので、すぐ人待ち
     const reviewed = plan(
       ledger([implemented()]),
-      { ...o, pull: pull({ review: PASS(end) }) },
-      end + OUTSIDE_DEADLINE_MS,
+      { ...o, pull: pull({ review: PASS(seen) }) },
+      seen + OUTSIDE_DEADLINE_MS,
     );
     assert.equal(reviewed.phase, "human-wait");
   });
@@ -634,7 +681,9 @@ describe("場面の表 T（Issue のステータス）", () => {
       ledger(),
       observed({ labels: [LABELS.refine], assignees: ["someone"], status: todo }),
       T0,
-      { room: false },
+      {
+        room: false,
+      },
     );
     assert.equal(refine.phase, "refine-wait");
     assert.deepEqual(firstOf(refine, "status"), {
@@ -646,7 +695,7 @@ describe("場面の表 T（Issue のステータス）", () => {
     // 実装中: In progress に戻す
     const working = plan(
       ledger([run({ run: 1, job: "implement" })]),
-      observed({ labels: [LABELS.auto, LABELS.inProgress], status: todo }),
+      observed({ labels: WORKING, status: todo }),
       T0 + 2 * MIN,
     );
     assert.equal(working.phase, "implementing");
@@ -659,10 +708,7 @@ describe("場面の表 T（Issue のステータス）", () => {
     const working = ledger([run({ run: 1, job: "implement" })]);
     const s = step(
       working,
-      observed({
-        labels: [LABELS.auto, LABELS.inProgress],
-        status: { name: "Todo", category: "planned" },
-      }),
+      observed({ labels: WORKING, status: { name: "Todo", category: "planned" } }),
       T0 + 2 * MIN,
     );
     const echo = plan(working, s.observed, T0 + 3 * MIN);
@@ -670,25 +716,131 @@ describe("場面の表 T（Issue のステータス）", () => {
     assert.deepEqual(echo.actions, []);
   });
 
-  it("ステータスは分類で比べる（In progress と In review は同じ started なので、書き直さない）", () => {
+  it("ステータスは分類と名前で比べる（In progress と In review は同じ started でも、名前が違えば戻す）", () => {
     const o = observed({
-      labels: [LABELS.auto, LABELS.inProgress],
+      labels: WORKING,
       status: { name: "In progress", category: "started" },
       pull: pull(),
     });
-    const p = plan(ledger([implemented()]), o, T0 + HOUR);
-    assert.equal(p.phase, "review-wait");
+    const review = plan(ledger([implemented()]), o, T0 + HOUR);
+    assert.equal(review.phase, "review-wait");
+    assert.deepEqual(review.actions, [
+      { type: "status", issue: ISSUE, name: "In review", category: "started" },
+    ]);
+    const working = plan(
+      ledger([run({ run: 1, job: "implement" })]),
+      observed({ labels: WORKING, status: { name: "In review", category: "started" } }),
+      T0 + 2 * MIN,
+    );
+    assert.deepEqual(working.actions, [
+      { type: "status", issue: ISSUE, name: "In progress", category: "started" },
+    ]);
+  });
+});
+
+describe("止める指摘の場面（レビューで見つかったもの）", () => {
+  it("指摘 1: リファインメントが問いで止まった後に人が答えた → リファインメントの待ちに戻る（実装しない・status:ready を付けない）", () => {
+    const blocked = run({ run: 1, job: "refine", end: "blocked", endedAt: T0 + HOUR });
+    const l = ledger([blocked], [waitRow({ reason: "answer", since: T0 + HOUR, run: 1 })]);
+    const p = plan(l, observed({ labels: [LABELS.auto] }), T0 + 2 * HOUR);
+    assert.equal(p.phase, "refine-wait");
+    assert.deepEqual(
+      fires(p).map((a) => a.job),
+      ["refine"],
+    );
+    assert.ok(!p.actions.some((a) => a.type === "labels" && a.add.includes(LABELS.ready)));
+  });
+
+  it("指摘 2: マージしていない PR の Issue を閉じて開き直した → 合図が無いので起動しない", () => {
+    const closedPull = pull({ state: "closed", closedAt: T0 + 2 * HOUR });
+    const closing = step(
+      ledger([implemented()]),
+      observed({ open: false, labels: WORKING, pull: closedPull }),
+      T0 + 3 * HOUR,
+    );
+    const reopened = plan(
+      closing.ledger,
+      { ...closing.observed, open: true, labels: [LABELS.auto] },
+      T0 + 4 * HOUR,
+    );
+    assert.equal(reopened.phase, "human-driven");
+    assert.deepEqual(fires(reopened), []);
+  });
+
+  it("指摘 3: 係の時計が GitHub より遅れていても、Ready の失敗の人待ちは解けない（時刻を比べない）", () => {
+    // 人待ちに入った時刻（係の時計）より、チェックの完了（GitHub の時刻）が 3 秒後に見える
+    const since = T0 + HOUR;
+    const l = ledger([implemented()], [waitRow({ reason: "ready-failed", since, sha: "a1" })]);
+    const o = observed({
+      labels: [...GO, LABELS.help],
+      pull: pull({ ci: PASS(since + 3000), review: PASS(since + 3000) }),
+    });
+    const p = plan(l, o, since + MIN);
+    assert.equal(p.phase, "human-wait");
     assert.deepEqual(p.actions, []);
+  });
+
+  it("指摘 3: 同じ頭の commit に、直しを 2 度頼まない（回の行の頭で見分ける）。新しい頭で落ちたら頼む", () => {
+    const fixed = run({
+      run: 2,
+      job: "fix",
+      pr: 20,
+      sha: "a1",
+      end: "fixed",
+      endedAt: T0 + 2 * HOUR,
+    });
+    const l = ledger([implemented(), fixed]);
+    const same = plan(
+      l,
+      observed({ labels: WORKING, pull: pull({ ci: FAIL(T0 + 3 * HOUR) }) }),
+      T0 + 3 * HOUR,
+    );
+    assert.equal(same.phase, "review-wait");
+    assert.deepEqual(fires(same), []);
+    const next = plan(
+      l,
+      observed({ labels: WORKING, pull: pull({ headSha: "b2", ci: FAIL(T0) }) }),
+      T0 + 3 * HOUR,
+    );
+    assert.equal(next.phase, "fix-wait");
+    assert.deepEqual(
+      fires(next).map((a) => [a.job, a.sha]),
+      [["fix", "b2"]],
+    );
+  });
+
+  it("指摘 4: 長く Approve 待ちだった PR に人が commit を足した → すぐに起こし直さず、新しい頭で 4 時間待つ", () => {
+    const now = T0 + 20 * HOUR;
+    const p = plan(
+      ledger([implemented()]),
+      observed({ labels: WORKING, pull: pull({ headSha: "b2" }) }),
+      now,
+    );
+    assert.equal(p.phase, "review-wait");
+    assert.deepEqual(fires(p), []);
+    assert.equal(p.nextAt, now + OUTSIDE_DEADLINE_MS);
+    assert.deepEqual(firstOf(p, "see-head"), { type: "see-head", issue: ISSUE, pr: 20, sha: "b2" });
+  });
+
+  it("期限切れで出し直した直しの回は、直しの回数に入れない", () => {
+    const fixes = [
+      run({ run: 2, job: "fix", pr: 20, sha: "f2", end: "fixed", endedAt: T0 + 2 * HOUR }),
+      run({ run: 3, job: "fix", pr: 20, sha: "f3", end: "expired", endedAt: T0 + 3 * HOUR }),
+      run({ run: 4, job: "fix", pr: 20, sha: "f3", end: "fixed", endedAt: T0 + 4 * HOUR }),
+    ];
+    const p = plan(
+      ledger([implemented(), ...fixes]),
+      observed({ labels: WORKING, pull: pull({ headSha: "f5", ci: FAIL(T0) }) }),
+      T0 + 5 * HOUR,
+    );
+    assert.equal(p.phase, "fix-wait");
   });
 });
 
 describe("流れ（台帳と今の姿を順に進める）", () => {
   it("合図 → 実装 → PR → 落ちた → 直し → 通った → Approve 待ち → マージ → 終わり", () => {
-    let l = ledger();
-    let o = observed({
-      labels: [LABELS.ready, LABELS.auto],
-      status: { name: "Backlog", category: "backlog" },
-    });
+    let l = ledger([], [], { heads: [] });
+    let o = observed({ labels: GO, status: { name: "Backlog", category: "backlog" } });
     const phases: string[] = [];
     const go = (now: number, change: (o: Observed) => Observed = (x) => x) => {
       const s = step(l, change(o), now);
@@ -707,7 +859,7 @@ describe("流れ（台帳と今の姿を順に進める）", () => {
       fires(failed).map((a) => a.job),
       ["fix"],
     );
-    // 直しの回が終わる前に見直しても、同じ失敗に 2 度目の直しを頼まない
+    // 直しの回が終わったが、まだ頭が替わっていない: 同じ失敗に 2 度目の直しを頼まない
     l = {
       ...l,
       runs: l.runs.map((r) =>
@@ -720,13 +872,9 @@ describe("流れ（台帳と今の姿を順に進める）", () => {
     assert.deepEqual(fires(same), []);
     go(T0 + 2 * HOUR, (x) => ({
       ...x,
-      pull: pull({ headSha: "b2", ci: PASS(T0 + 2 * HOUR), review: PASS(T0 + 2 * HOUR) }),
+      pull: pull({ headSha: "b2", ci: PASS(T0), review: PASS(T0) }),
     }));
-    go(T0 + 3 * HOUR, (x) => ({
-      ...x,
-      open: false,
-      pull: { ...x.pull!, state: "merged", closedAt: T0 + 3 * HOUR },
-    }));
+    go(T0 + 3 * HOUR, (x) => ({ ...x, open: false, pull: { ...x.pull!, state: "merged" } }));
     assert.deepEqual(phases, [
       "implement-wait",
       "implementing",
@@ -736,33 +884,45 @@ describe("流れ（台帳と今の姿を順に進める）", () => {
       "approve-wait",
       "done",
     ]);
+    // status:ready は人の入力なので、着手では外さない。閉じたときに外す
     assert.deepEqual(o.labels, [LABELS.auto]);
   });
 
-  it("リファインメントの完了: implement:auto を写すことを出し、実装の待ちにする（入力としては人が付けたものと同じに読む）", () => {
-    const refined = run({ run: 1, job: "refine", end: "refined", endedAt: T0 + 10 * MIN });
-    const p = plan(ledger([refined]), observed({ labels: [LABELS.inProgress] }), T0 + 11 * MIN, {
-      room: false,
-    });
-    assert.equal(p.phase, "implement-wait");
-    assert.deepEqual(firstOf(p, "labels"), {
+  it("リファインメント: refine を受け取ったら外す。refined の後は、人が合図を付けるまで待つ（足りないものを知らせる）", () => {
+    const refining = plan(
+      ledger([run({ run: 1, job: "refine" })]),
+      observed({ labels: [LABELS.refine] }),
+      T0 + 2 * MIN,
+    );
+    assert.equal(refining.phase, "refining");
+    assert.deepEqual(firstOf(refining, "labels"), {
       type: "labels",
       issue: ISSUE,
-      add: [LABELS.ready, LABELS.auto],
-      remove: [LABELS.inProgress],
+      add: [LABELS.inProgress],
+      remove: [LABELS.refine],
     });
+    const refined = run({ run: 1, job: "refine", end: "refined", endedAt: T0 + 10 * MIN });
+    const p = plan(
+      ledger([refined]),
+      observed({ labels: [LABELS.auto, LABELS.inProgress] }),
+      T0 + 11 * MIN,
+    );
+    assert.equal(p.phase, "human-wait");
+    assert.equal(p.wait, "missing");
+    assert.deepEqual(firstOf(p, "tell")?.missing, ["status:ready"]);
+    const go = plan(ledger([refined]), observed({ labels: GO }), T0 + 11 * MIN, { room: false });
+    assert.equal(go.phase, "implement-wait");
     const interactive = plan(
       ledger([{ ...refined, end: "refined-interactive" }]),
       observed({ labels: [LABELS.inProgress] }),
       T0 + 11 * MIN,
     );
     assert.equal(interactive.phase, "human-driven");
-    assert.deepEqual(firstOf(interactive, "labels")?.add, [LABELS.interactive]);
   });
 
   it("同じ台帳と今の姿には、いつも同じ答えを返す（時計を読まない）", () => {
     const l = ledger([implemented()]);
-    const o = observed({ labels: [LABELS.auto], pull: pull({ ci: FAIL(T0 + HOUR) }) });
+    const o = observed({ labels: GO, pull: pull({ ci: FAIL(T0 + HOUR) }) });
     assert.deepEqual(plan(l, o, T0 + 2 * HOUR), plan(l, o, T0 + 2 * HOUR));
   });
 });

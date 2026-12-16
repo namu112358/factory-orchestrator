@@ -187,18 +187,22 @@ describe("今の姿の読み（observe）", () => {
 });
 
 describe("状態の名前から書くもの（labelOf・statusOf）", () => {
-  it("番のラベルは 1 つにする。人待ちは理由のラベル、人が進めているは触らない、終わりは外す", () => {
-    assert.deepEqual(labelOf("implement-wait", null), { kind: "set", label: LABELS.ready });
-    assert.deepEqual(labelOf("refine-wait", null), { kind: "set", label: LABELS.refine });
-    assert.deepEqual(labelOf("fixing", null), { kind: "set", label: LABELS.inProgress });
-    assert.deepEqual(labelOf("human-wait", "answer"), { kind: "set", label: LABELS.answer });
+  it("係のラベル（status:in-progress・needs:*）は 1 つにする。人の入力には触らない（refine は受け取ったら、合図は閉じたら外す）", () => {
+    const set = (label: string | null, also: string[] = []) => ({ kind: "set", label, also });
+    assert.deepEqual(labelOf("implement-wait", null), set(null));
+    assert.deepEqual(labelOf("refine-wait", null), set(null));
+    assert.deepEqual(labelOf("refining", null), set(LABELS.inProgress, [LABELS.refine]));
+    assert.deepEqual(labelOf("fixing", null), set(LABELS.inProgress));
+    assert.deepEqual(labelOf("human-wait", "answer"), set(LABELS.answer));
     assert.deepEqual(labelOf("human-wait", null), { kind: "keep" });
     assert.deepEqual(labelOf("human-driven", null), { kind: "keep" });
-    assert.deepEqual(labelOf("done", null), { kind: "clear" });
+    assert.deepEqual(labelOf("done", null), set(null, [LABELS.ready, LABELS.refine]));
     assert.deepEqual(
-      labelDiff({ kind: "set", label: LABELS.help }, [
+      labelDiff(set(LABELS.help) as never, [
         "status:in-progress",
         "status:needs-human",
+        "status:ready",
+        "implement:auto",
         "docs",
       ]),
       {
@@ -243,11 +247,10 @@ describe("状態の名前から書くもの（labelOf・statusOf）", () => {
     // 人待ちを出たら、フィールドの理由を消す。進め方もフィールドに書く
     const out = writesOf(
       { phase: "implement-wait", wait: null, mode: "auto" },
-      { ...current, labels: [], fields: { Waiting: "Help" } },
+      { ...current, labels: [LABELS.ready], fields: { Waiting: "Help" } },
       field,
     );
     assert.deepEqual(out, [
-      { type: "labels", issue: 7, add: [LABELS.ready], remove: [] },
       { type: "status", issue: 7, name: "Todo", category: "planned" },
       { type: "field", issue: 7, field: "Waiting", value: null },
       { type: "field", issue: 7, field: "Mode", value: "Auto" },

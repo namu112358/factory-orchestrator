@@ -5,7 +5,6 @@
  */
 import { LABELS, normalizeLabel } from "./labels.ts";
 import type { IssueStatus, StatusCategory } from "./observe.ts";
-import { STATUS_LABELS } from "./rules.ts";
 import type { StatusLabel } from "./types.ts";
 
 /**
@@ -71,10 +70,32 @@ export const LABEL_SINK: Sink = {
 };
 
 /**
- * 番のラベル（status:*・refine・needs:*）として係が望むもの。set: これ 1 つにする（ほかの番のラベルは外す）・
- * clear: 番のラベルを全部外す・keep: 触らない
+ * 係が書く番のラベル（係の出力）。status:in-progress と needs:*（旧ラベルも含む）だけ。
+ * 人の入力（status:ready・refine・implement:auto・implement:interactive）は、係は読むだけにする。例外は 2 つ:
+ * refine は、リファインメントを始めたら係が外す（頼みを受け取った印）。status:ready と refine は、Issue が閉じたら外す
+ * （仕事のまとまりの終わり。開き直したら、人が合図を付け直すまで待つ）
  */
-export type LabelWant = { kind: "set"; label: StatusLabel } | { kind: "clear" } | { kind: "keep" };
+export const OWN_LABELS: readonly string[] = [
+  LABELS.inProgress,
+  LABELS.answer,
+  LABELS.help,
+  "status:blocked-question",
+  "status:needs-human",
+];
+
+/**
+ * 番のラベルとして係が望むもの。set: 係のラベルをこれ 1 つにする（null なら係のラベルを全部外す）。also: 一緒に外す人の入力・
+ * keep: 触らない
+ */
+export type LabelWant =
+  | { kind: "set"; label: StatusLabel | null; also: StatusLabel[] }
+  | { kind: "keep" };
+
+const set = (label: StatusLabel | null, also: StatusLabel[] = []): LabelWant => ({
+  kind: "set",
+  label,
+  also,
+});
 
 /**
  * 状態の名前から、番のラベルを決める（labelOf）。人待ちは、書き先がラベルのときだけ理由のラベル（理由が無ければ触らない）。
@@ -83,31 +104,29 @@ export type LabelWant = { kind: "set"; label: StatusLabel } | { kind: "clear" } 
 export function labelOf(phase: Phase, wait: WaitKind | null, sink: Sink = LABEL_SINK): LabelWant {
   switch (phase) {
     case "refine-wait":
-      return { kind: "set", label: LABELS.refine };
     case "implement-wait":
-      return { kind: "set", label: LABELS.ready };
+      return set(null);
     case "refining":
+      return set(LABELS.inProgress, [LABELS.refine]);
     case "implementing":
     case "review-wait":
     case "approve-wait":
     case "fix-wait":
     case "fixing":
-      return { kind: "set", label: LABELS.inProgress };
+      return set(LABELS.inProgress);
     case "human-wait":
-      return sink.kind === "labels" && wait !== null
-        ? { kind: "set", label: sink.wait[wait] }
-        : { kind: "keep" };
+      return sink.kind === "labels" && wait !== null ? set(sink.wait[wait]) : { kind: "keep" };
     case "human-driven":
       return { kind: "keep" };
     case "done":
-      return { kind: "clear" };
+      return set(null, [LABELS.ready, LABELS.refine]);
   }
 }
 
 /** 係が書くステータス（分類と、書くときの名前）。null は書かない */
 export type StatusWant = { category: StatusCategory; name: string } | null;
 
-/** ステータスの名前（書くときに PATCH の status に渡す。比べるのは分類） */
+/** ステータスの名前（書くときに PATCH の status に渡す。分類と名前の両方で比べる。In progress と In review は同じ started） */
 export type StatusNames = Readonly<{
   backlog: string;
   planned: string;
@@ -142,7 +161,7 @@ export function statusOf(phase: Phase, names: StatusNames = DEFAULT_STATUS_NAMES
       return { category: "started", name: names.started };
     case "review-wait":
     case "approve-wait":
-      // In review の分類は started（と見込む。確かめていない）。分類で比べるので、In progress から In review へは動かさない
+      // In review の分類は started（In progress と同じ）。名前でも比べるので、In progress から In review へ動かす
       return { category: "started", name: names.review };
     case "human-wait":
     case "human-driven":
@@ -173,24 +192,22 @@ export type Want = {
   mode: Mode | null;
 };
 
-const isStatusLabel = (name: string): boolean =>
-  STATUS_LABELS.includes(name as StatusLabel) ||
-  STATUS_LABELS.includes(normalizeLabel(name) as StatusLabel);
-
-/** 番のラベルの差分（付けるもの・外すもの。外すものは今付いている名前のまま。旧ラベルも外す） */
+/** 番のラベルの差分（付けるもの・外すもの。外すものは今付いている名前のまま。旧ラベルも新しいラベルとして読んで外す） */
 export function labelDiff(
   want: LabelWant,
   labels: readonly string[],
 ): { add: StatusLabel[]; remove: string[] } {
   if (want.kind === "keep") return { add: [], remove: [] };
-  const target = want.kind === "set" ? want.label : null;
-  const remove = labels.filter((l) => isStatusLabel(l) && l !== target);
-  const add = target !== null && !labels.includes(target) ? [target] : [];
+  const managed = new Set<string>([...OWN_LABELS, ...want.also]);
+  const remove = labels.filter(
+    (l) => (managed.has(l) || managed.has(normalizeLabel(l))) && l !== want.label,
+  );
+  const add = want.label !== null && !labels.includes(want.label) ? [want.label] : [];
   return { add, remove };
 }
 
 /**
- * 望むものと今の姿の差分を、書くことにする。ラベル（番のラベルと、書き先がラベルなら進め方）・ステータス（分類が違うときだけ）・
+ * 望むものと今の姿の差分を、書くことにする。ラベル（番のラベルと、書き先がラベルなら進め方）・ステータス（分類か名前が違うとき。人が手で動かしたら戻す）・
  * フィールド（書き先がフィールドなら、人待ちの理由と進め方）。差分が無ければ空
  */
 export function writesOf(
@@ -209,7 +226,10 @@ export function writesOf(
     writes.push({ type: "labels", issue: current.issue, ...diff });
   }
   const status = statusOf(want.phase, names);
-  if (status !== null && current.status?.category !== status.category) {
+  if (
+    status !== null &&
+    (current.status?.category !== status.category || current.status.name !== status.name)
+  ) {
     writes.push({ type: "status", issue: current.issue, ...status });
   }
   if (sink.kind === "field") {

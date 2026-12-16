@@ -7,7 +7,11 @@
  *   今の番の期限から頼んだ時刻を戻して作る。
  * - 終わり方の無い前の回は、次の回を頼んだ時刻に「期限切れ」で終えたものとする（出し直し・やり直しを見分けない）。
  * - 生存の時刻は、取った回の期限（生存のたびに延びる）から AI_DEADLINE_MS を引いたもの。
- * - 人待ちの行は、今の人の番の入り（human_entries）だけ。理由は Slack の知らせの理由からの近いもの。解いた行は持たない。
+ * - 人待ちの行は、今の人の番の入り（human_entries）だけ。理由は Slack の知らせの理由からの近いもの。解いた行・入ったときの
+ *   頭の commit・知らせた時刻は持たない。
+ * - 回の行の頭の commit は持たない（同じ頭に直しを 2 度頼まないの見分けは、影では効かない）。
+ * - 頭の commit を最初に見た時刻は、指揮の PR の版の記録（pull_revisions の first_seen_at）。
+ * - 仕事のまとまりの終わりは、今の番が終わりなら、最後の回の後とする。
  */
 import type { Phase } from "./label-of.ts";
 import type { Ledger, RunEnd, RunRow, WaitReason, WaitRow } from "./plan.ts";
@@ -47,6 +51,8 @@ export type DirectorRows = {
   /** いちばん新しいラベルの写しを書き終えた時刻（まだ・無ければ null） */
   labelWrittenAt: number | null;
   runOwner: string | null;
+  /** 指揮が見た PR の版（PR・頭の commit・最初に見た時刻） */
+  heads: readonly { pr: number; sha: string; firstSeenAt: number }[];
 };
 
 /** Slack の知らせの理由から、人待ちの理由へ（近いもの。help は、どの「助けが要る」かを持たないので Routine の失敗として読む） */
@@ -76,12 +82,14 @@ export function ledgerOf(rows: DirectorRows): Ledger {
       job,
       owner: null,
       pr: null,
+      sha: null,
       requestedAt: 0,
       firedAt: null,
       claimedAt: null,
       aliveAt: null,
       end: null,
       endedAt: null,
+      stopRequested: false,
     };
     byRun.set(run, made);
     return made;
@@ -150,9 +158,19 @@ export function ledgerOf(rows: DirectorRows): Ledger {
                   ? rows.labelWrittenAt
                   : null,
             releasedAt: null,
+            run: null,
+            sha: null,
+            toldAt: null,
           },
         ];
-  return { issue: rows.issue, runs, waits };
+  const lastRequest = Math.max(0, ...runs.map((r) => r.requestedAt));
+  return {
+    issue: rows.issue,
+    runs,
+    waits,
+    heads: rows.heads,
+    closedAt: state?.turn === "done" ? lastRequest + 1 : null,
+  };
 }
 
 /**

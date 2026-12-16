@@ -78,7 +78,14 @@ import type {
 } from "./core/types.ts";
 import { sendActions } from "./dispatch.ts";
 import { namingOf } from "./naming.ts";
-import { MAX_SHADOW_ISSUES, planShadowOn, readObserved, type ShadowEnv } from "./plan-shadow.ts";
+import {
+  MAX_SHADOW_CALLS,
+  MAX_SHADOW_ISSUES,
+  planShadowOn,
+  readObserved,
+  type ShadowEnv,
+  type ShadowRead,
+} from "./plan-shadow.ts";
 import { limitsOf, portBookOf } from "./ports.ts";
 import { sendNotices } from "./slack.ts";
 
@@ -364,6 +371,18 @@ type OutboxRecord =
       deliveryId: string;
       at: number;
     };
+
+/** 影の 1 行の元（Issue #133） */
+type ShadowRow = {
+  issue: number;
+  cause: string;
+  outcome: ShadowRead["outcome"];
+  detail: string | null;
+  calls: number;
+  p: Plan | null;
+  rows: DirectorRows | null;
+  status?: { name: string; category: string } | null;
+};
 
 type FireRow = {
   status: "pending" | "fired" | "failed";
@@ -1334,63 +1353,116 @@ export class Director extends DurableObject<Env> {
     const env = this.env as unknown as ShadowEnv;
     if (!planShadowOn(env)) return 0;
     const naming = namingOf(this.env);
-    const statements: D1PreparedStatement[] = [];
+    let written = 0;
+    let calls = 0;
     for (const issue of [...new Set(issues)].filter((n) => n > 0).slice(0, MAX_SHADOW_ISSUES)) {
-      const read = await readObserved(env, issue, naming, (input, init) =>
-        this.githubFetch(input, init),
-      );
-      if (read.outcome === "skipped") break;
-      const now = this.now();
-      const rows = this.directorRows(issue);
-      const rulePhase = phaseOfState(rows.state, rows.human !== null);
-      const p: Plan | null =
-        read.observed === null
-          ? null
-          : plan(ledgerOf(rows), read.observed, now, { room: this.shadowRoom(issue) });
-      const want = p === null ? null : statusOf(p.phase);
-      const current = read.observed?.status ?? null;
-      statements.push(
-        this.env.DB.prepare(
-          `INSERT INTO plan_shadow
-             (id, issue, at, cause, outcome, detail, api_calls, phase, wait, job, actions, next_at,
-              turn, work, run, passed, rule_phase, agree, status_name, status_category, want_category,
-              status_differs)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).bind(
-          crypto.randomUUID(),
+      // 今の仕組みと同じ読み取りのトークンの上限を分け合うので、1 回の見回りで読む回数に上限を置く
+      if (calls >= MAX_SHADOW_CALLS) break;
+      let row: ShadowRow;
+      try {
+        const rows = this.directorRows(issue);
+        const read = await readObserved(
+          env,
           issue,
-          now,
+          naming,
+          (input, init) => this.githubFetch(input, init),
+          {
+            logins: rows.runOwner === null ? [] : [rows.runOwner],
+            knownRefs: this.knownRefs(issue),
+          },
+        );
+        if (read.outcome === "skipped") break;
+        calls += read.calls;
+        // 指揮の台帳は、GitHub を読んだ後に読む（読んでいる間に受けた出来事も入れる）
+        row = this.shadowRow(issue, cause, read, this.directorRows(issue));
+      } catch (error) {
+        // 1 本の失敗で、ほかの Issue の行を落とさない
+        row = {
+          issue,
           cause,
-          read.outcome,
-          read.detail,
-          read.calls,
+          outcome: "failed",
+          detail: String(error),
+          calls: 0,
+          p: null,
+          rows: null,
+        };
+      }
+      if (await this.writeShadowRow(row)) written++;
+      if (row.outcome === "rate-limited") break;
+    }
+    return written;
+  }
+
+  /** 読んだ答えと今の台帳から、影の 1 行を決める */
+  private shadowRow(issue: number, cause: string, read: ShadowRead, rows: DirectorRows): ShadowRow {
+    const p: Plan | null =
+      read.observed === null
+        ? null
+        : plan(ledgerOf(rows), read.observed, this.now(), { room: this.shadowRoom(issue) });
+    return {
+      issue,
+      cause,
+      outcome: read.outcome,
+      detail: read.detail,
+      calls: read.calls,
+      p,
+      rows,
+      status: read.observed?.status ?? null,
+    };
+  }
+
+  /** 影の 1 行を D1 に書く（書けなくても指揮は止めない） */
+  private async writeShadowRow(row: ShadowRow): Promise<boolean> {
+    const { p, rows } = row;
+    const state = rows?.state ?? null;
+    const rulePhase = rows === null ? null : phaseOfState(state, rows.human !== null);
+    const want = p === null ? null : statusOf(p.phase);
+    try {
+      await this.env.DB.prepare(
+        `INSERT INTO plan_shadow
+           (id, issue, at, cause, outcome, detail, api_calls, phase, wait, job, actions, next_at,
+            turn, work, run, passed, rule_phase, agree, status_name, status_category, want_category,
+            status_differs)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+        .bind(
+          crypto.randomUUID(),
+          row.issue,
+          this.now(),
+          row.cause,
+          row.outcome,
+          row.detail,
+          row.calls,
           p?.phase ?? null,
           p?.wait ?? null,
           p?.job ?? null,
           p === null ? null : JSON.stringify(p.actions),
           p?.nextAt ?? null,
-          rows.state?.turn ?? null,
-          rows.state?.work ?? null,
-          rows.state?.run ?? null,
-          rows.state === null ? null : rows.state.passed ? 1 : 0,
-          rulePhase,
-          p === null ? null : p.phase === rulePhase ? 1 : 0,
-          current?.name ?? null,
-          current?.category ?? null,
+          state?.turn ?? null,
+          state?.work ?? null,
+          state?.run ?? null,
+          state === null ? null : state.passed ? 1 : 0,
+          rulePhase ?? "human-driven",
+          p === null || rulePhase === null ? null : p.phase === rulePhase ? 1 : 0,
+          row.status?.name ?? null,
+          row.status?.category ?? null,
           want?.category ?? null,
           p === null ? null : p.actions.some((a) => a.type === "status") ? 1 : 0,
-        ),
-      );
-      if (read.outcome === "rate-limited") break;
-    }
-    if (statements.length === 0) return 0;
-    try {
-      await this.env.DB.batch(statements);
+        )
+        .run();
+      return true;
     } catch (error) {
-      console.error("影の見直しを D1 に書けませんでした", error);
-      return 0;
+      console.error("影の見直しを D1 に書けませんでした", row.issue, error);
+      return false;
     }
-    return statements.length;
+  }
+
+  /** その Issue の、係が知っている PR のブランチ（作り直しの `-r<n>` など、形から作れないものを含む） */
+  private knownRefs(issue: number): string[] {
+    return this.sql
+      .exec<{ head_ref: string | null }>("SELECT head_ref FROM pulls WHERE issue = ?", issue)
+      .toArray()
+      .flatMap((r) => (r.head_ref === null ? [] : [r.head_ref]));
   }
 
   /** 積んだ影の見直しが終わるのを待つ（テストが使う） */
@@ -1472,6 +1544,13 @@ export class Director extends DurableObject<Env> {
       human: entry && state?.turn === "human" ? { reason: entry.reason, since: entry.since } : null,
       labelWrittenAt: label !== null && label.written_seq === label.seq ? label.written_at : null,
       runOwner: this.runOwner(issue),
+      heads: this.sql
+        .exec<{ pr: number; sha: string; first_seen_at: number }>(
+          "SELECT pr, sha, first_seen_at FROM pull_revisions WHERE issue = ?",
+          issue,
+        )
+        .toArray()
+        .map((r) => ({ pr: r.pr, sha: r.sha, firstSeenAt: r.first_seen_at })),
     };
   }
 

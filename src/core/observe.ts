@@ -313,3 +313,23 @@ export function observe(reads: Reads, naming: Naming = DEFAULT_NAMING): Observed
 export function needsPullDetail(row: PullRow | null): row is PullRow {
   return row !== null && row.state === "open";
 }
+
+/**
+ * PR を `head=` で絞って読むブランチの名前（Issue #133）。設定の形（naming.ts）に Issue の番号を入れたもの。`{login}` を含む形は、
+ * 渡された人（回の持ち主・担当者）ごとに作る。known は、係がもう知っているその Issue の PR のブランチ（作り直しの `-r<n>` など、
+ * 形から作れないもの）。重ねない
+ */
+export function candidateRefs(
+  issue: number,
+  naming: Naming = DEFAULT_NAMING,
+  logins: readonly string[] = [],
+  known: readonly string[] = [],
+): string[] {
+  const refs = naming.branches.flatMap((pattern) => {
+    const named = pattern.replace("{issue}", String(issue));
+    return pattern.includes("{login}") ? logins.map((l) => named.replace("{login}", l)) : [named];
+  });
+  return [...new Set([...refs, ...known])].filter(
+    (ref) => matchBranch(ref, naming)?.issue === issue,
+  );
+}

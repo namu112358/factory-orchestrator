@@ -17,6 +17,7 @@ const rows = {
   human: null,
   labelWrittenAt: null,
   runOwner: null,
+  heads: [],
 };
 
 describe("影の台帳の写し（今の台帳 → plan の台帳）", () => {
@@ -80,7 +81,15 @@ describe("影の台帳の写し（今の台帳 → plan の台帳）", () => {
       labelWrittenAt: T0 + MIN,
     });
     assert.deepEqual(l.waits, [
-      { reason: "routine-failed", since: T0, labelWrittenAt: T0 + MIN, releasedAt: null },
+      {
+        reason: "routine-failed",
+        since: T0,
+        labelWrittenAt: T0 + MIN,
+        releasedAt: null,
+        run: null,
+        sha: null,
+        toldAt: null,
+      },
     ]);
     const unwritten = ledgerOf({
       ...rows,
@@ -95,6 +104,9 @@ describe("影の台帳の写し（今の台帳 → plan の台帳）", () => {
       since: T0,
       labelWrittenAt: T0,
       releasedAt: null,
+      run: null,
+      sha: null,
+      toldAt: null,
     });
   });
 

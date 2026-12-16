@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 
 import type { TurnEvent } from "../../src/core/types.ts";
 import { DIRECTOR_NAME, type Director } from "../../src/director.ts";
-import { type ReconcileEnv, runReconcile } from "../../src/reconcile.ts";
+import { type ReconcileEnv, runReconcile, runReconcileShadow } from "../../src/reconcile.ts";
 import { FAKE_REPOSITORY, FakeGithub } from "./support/fake-github.ts";
 
 /** テストだけの設定（本物の値ではない） */
@@ -153,6 +153,11 @@ describe("今の姿を読んで決める形の影（PLAN_SHADOW）", () => {
     const reconcileEnv = { ...env, ...SHADOW_VARS } as unknown as ReconcileEnv;
     const result = await runReconcile(reconcileEnv, Date.now(), github.fetch);
     expect(result.status).toBe("ok");
+    expect(result.shadowIssues).toContain(3307);
+    // 突き合わせの中では影を流さない（今の記録を先に済ませる）。影は後で流す
+    await env.DIRECTOR.getByName(DIRECTOR_NAME).shadowIdle();
+    expect((await rowsOf(3307)).filter((r) => r.cause === "reconcile")).toEqual([]);
+    expect(await runReconcileShadow(reconcileEnv, result)).toBeGreaterThan(0);
     await env.DIRECTOR.getByName(DIRECTOR_NAME).shadowIdle();
     const rows = await rowsOf(3307);
     // 突き合わせが直した出来事（refine）を指揮が受けたときの見直しと、突き合わせの見直し。どちらもリファインメント中で、今の決まりと同じ
@@ -164,5 +169,28 @@ describe("今の姿を読んで決める形の影（PLAN_SHADOW）", () => {
       agree: 1,
     });
     expect(github.writes).toEqual([]);
+  });
+
+  it("1 本の読みが例外になっても、ほかの Issue の行は残す。PR は head= で絞って読む", async () => {
+    const github = new FakeGithub({ 3308: [], 3309: ["refine"] });
+    const urls: string[] = [];
+    const stub = env.DIRECTOR.getByName("plan-shadow-broken");
+    await runInDurableObject(stub, (instance: Director) => {
+      const p = instance as unknown as Patchable;
+      p.env = { ...p.env, ...SHADOW_VARS } as unknown as Env;
+      p.githubFetch = async (input, init) => {
+        const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
+        urls.push(`${url.pathname}${url.search}`);
+        // 3308 の Issue だけ、読めない答え（JSON でない）を返す
+        if (url.pathname.endsWith("/issues/3308")) return new Response("not json");
+        return github.fetch(input, init);
+      };
+    });
+    expect(await stub.planShadow([3308, 3309], "reconcile")).toBe(2);
+    expect(await rowsOf(3308)).toMatchObject([{ outcome: "failed", phase: null }]);
+    expect(await rowsOf(3309)).toMatchObject([{ outcome: "ok", phase: "refine-wait" }]);
+    expect(urls).toContain(
+      `/repos/${FAKE_REPOSITORY}/pulls?state=all&head=${encodeURIComponent("owner:claude/issue-3309")}&per_page=100`,
+    );
   });
 });

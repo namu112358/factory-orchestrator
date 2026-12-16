@@ -4,7 +4,14 @@
  * 書き込み・起動・ラベル・Slack は一切しない。判定は src/core/plan.ts、記録は指揮（src/director.ts の planShadow）。
  */
 import type { Naming } from "./core/naming.ts";
-import { needsPullDetail, observe, type Observed, pickPull } from "./core/observe.ts";
+import {
+  candidateRefs,
+  needsPullDetail,
+  observe,
+  type Observed,
+  pickPull,
+  readIssue,
+} from "./core/observe.ts";
 
 /** 影が読む設定（どれも任意。生成した Env の型には無い） */
 export type ShadowEnv = {
@@ -18,6 +25,12 @@ export type ShadowEnv = {
 export function planShadowOn(env: ShadowEnv): boolean {
   return env.PLAN_SHADOW === "1";
 }
+
+/**
+ * 1 回の見回り（毎時の突き合わせ）で影が GitHub を読む回数の上限。影は、今の仕組み（突き合わせ・書き手の権限）と同じ
+ * 読み取りのトークン（GITHUB_READ_TOKEN）の上限（1 時間 5,000 回）を分け合うので、超えたら残りの Issue を読まない
+ */
+export const MAX_SHADOW_CALLS = 200;
 
 /** 1 回の見回りで見直す Issue の数の上限（毎時の突き合わせ。超えた分は、時間帯ごとに先頭をずらして次の回に。core/plan-shadow.ts の shadowBatch） */
 export const MAX_SHADOW_ISSUES = 50;
@@ -45,14 +58,17 @@ class ReadError extends Error {
 }
 
 /**
- * 1 つの Issue の今の姿を読む。Issue（1 回）・PR の一覧（1 回）と、開いた PR があれば頭の commit のチェック（1 回）とレビュー（1 回）。
- * 書き手の権限は聞かない（author_association で数える人と Pullfrog だけ）
+ * 1 つの Issue の今の姿を読む。Issue（1 回）・その Issue のブランチの PR（`head=` で絞って、ブランチの名前ごとに 1 回。既定の形なら
+ * 1 回）と、開いた PR があれば頭の commit のチェック（1 回）とレビュー（1 回）。`{login}` を含む形は、回の持ち主（from.logins）と
+ * 担当者で作る。係が知っている PR のブランチ（from.knownRefs）も読む。書き手の権限は聞かない（author_association で数える人と
+ * Pullfrog だけ）
  */
 export async function readObserved(
   env: ShadowEnv,
   issue: number,
   naming: Naming,
   fetcher: typeof fetch,
+  from: { logins?: readonly string[]; knownRefs?: readonly string[] } = {},
 ): Promise<ShadowRead> {
   const token = env.GITHUB_READ_TOKEN;
   const repository = env.GITHUB_REPOSITORY ?? "";
@@ -96,7 +112,15 @@ export async function readObserved(
   };
   try {
     const issueJson = await get(`/issues/${issue}`);
-    const pulls = await get("/pulls?state=all&sort=updated&direction=desc&per_page=100");
+    const owner = repository.split("/")[0];
+    const logins = [...(from.logins ?? []), ...(readIssue(issueJson)?.assignees ?? [])];
+    const pulls: unknown[] = [];
+    for (const ref of candidateRefs(issue, naming, logins, from.knownRefs)) {
+      const page = await get(
+        `/pulls?state=all&head=${encodeURIComponent(`${owner}:${ref}`)}&per_page=100`,
+      );
+      if (Array.isArray(page)) pulls.push(...page);
+    }
     const row = pickPull(pulls, issue, naming);
     const detail = needsPullDetail(row)
       ? {
