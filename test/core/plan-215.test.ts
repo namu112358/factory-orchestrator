@@ -41,6 +41,7 @@ const pull = (state: ObservedPull["state"]): ObservedPull => ({
   conflict: false,
   conflictPending: false,
   queueFailed: false,
+  reopenedAt: null,
 });
 
 const run = (o: Partial<RunRow> & Pick<RunRow, "run" | "job">): RunRow => ({
