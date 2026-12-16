@@ -648,7 +648,7 @@ export class PlanEngine {
   ): void {
     const head = this.ensure(issue);
     const ledger = this.load(issue);
-    const { others, owners } = this.gateInputs(issue);
+    const { others, owners } = this.gateInputs(issue, now);
     const waitingSince =
       head.turn === "waiting" && head.waiting_since !== null ? head.waiting_since : now;
     const settings = this.settings();
@@ -859,7 +859,14 @@ export class PlanEngine {
   }
 
   /** 関門の入力: ほかの Issue の番と枠の種類（前の見直しの控え）と、持ち主 */
-  private gateInputs(issue: number): {
+  /**
+   * 関門に渡すほかの Issue と持ち主。起動の口の残りが少なくて待たせている待ちの Issue は、候補から外す（枠を取らせない。
+   * 直しや、口に空きのあるほかの人の Issue を先に通す。Issue #238）
+   */
+  private gateInputs(
+    issue: number,
+    now: number,
+  ): {
     others: IssueState[];
     owners: Map<number, string | null>;
   } {
@@ -875,7 +882,13 @@ export class PlanEngine {
         "SELECT issue, turn, waiting_since, passed, phase, job FROM plan_issues WHERE turn != 'done' AND issue != ?",
         issue,
       )
-      .toArray();
+      .toArray()
+      .filter(
+        (r) =>
+          r.turn !== "waiting" ||
+          r.job === null ||
+          this.host.fireHold(r.issue, r.job, now) === null,
+      );
     const others = rows.map((r): IssueState => ({
       ...initialState(r.issue),
       turn: r.turn,

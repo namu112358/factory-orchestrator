@@ -53,6 +53,16 @@ describe("設定を読む", () => {
     assert.equal(bad.problems.length, 4);
   });
 
+  it("実装のしきい値がリファインメントのしきい値より大きければ、どちらも既定にして理由を残す（重さの順を逆にしない）", () => {
+    const read = parseFireBudget({ FIRE_HOLD_REFINE_AT: "3", FIRE_HOLD_IMPLEMENT_AT: "5" });
+    assert.deepEqual(read.budget, DEFAULT_FIRE_BUDGET);
+    assert.equal(read.problems.length, 1);
+    assert.deepEqual(
+      parseFireBudget({ FIRE_HOLD_REFINE_AT: "5", FIRE_HOLD_IMPLEMENT_AT: "5" }).budget,
+      { ...DEFAULT_FIRE_BUDGET, holdRefineAt: 5, holdImplementAt: 5 },
+    );
+  });
+
   it("上限を小さくしたら、しきい値の既定も上限未満に収める", () => {
     assert.deepEqual(parseFireBudget({ FIRE_LIMIT: "3" }).budget, {
       limit: 3,

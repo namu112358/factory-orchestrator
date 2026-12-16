@@ -46,7 +46,8 @@ const whole = (raw: string | undefined): number | null | undefined => {
 };
 
 /**
- * 起動の回数の設定を読む。上限は 1 から 9999・時間の幅は 1 から 1440 分・残りのしきい値は 0 から上限未満。
+ * 起動の回数の設定を読む。上限は 1 から 9999・時間の幅は 1 から 1440 分・残りのしきい値は 0 から上限未満で、
+ * 実装のしきい値はリファインメントのしきい値以下（重さの順）。
  * 合わない値は使わずに既定にし、problems に理由を残す
  */
 export function parseFireBudget(vars: FireBudgetVars): { budget: FireBudget; problems: string[] } {
@@ -81,6 +82,21 @@ export function parseFireBudget(vars: FireBudgetVars): { budget: FireBudget; pro
     Math.min(DEFAULT_FIRE_BUDGET.holdImplementAt, limit - 1),
     below,
   );
+  // 重さの順（実装はリファインメントより後に待たせる）に合わなければ、どちらも既定にする
+  if (holdImplementAt > holdRefineAt) {
+    problems.push(
+      "FIRE_HOLD_IMPLEMENT_AT が FIRE_HOLD_REFINE_AT より大きいので、どちらも既定にします",
+    );
+    return {
+      budget: {
+        limit,
+        windowMs: minutes * 60_000,
+        holdRefineAt: Math.min(DEFAULT_FIRE_BUDGET.holdRefineAt, limit - 1),
+        holdImplementAt: Math.min(DEFAULT_FIRE_BUDGET.holdImplementAt, limit - 1),
+      },
+      problems,
+    };
+  }
   return {
     budget: { limit, windowMs: minutes * 60_000, holdRefineAt, holdImplementAt },
     problems,

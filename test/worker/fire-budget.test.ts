@@ -91,4 +91,34 @@ describe("起動の回数を数えて絞る", () => {
       { port: "default", calls: 2, remaining: 4, holding: [] },
     ]);
   });
+
+  it("口の残りで待たせている Issue は関門の枠を取らない。前から待たせている実装があっても、直しは空いた枠で起動する", async () => {
+    const f = await Factory.create("live");
+    // 1 時間に 4 回・残り 2 回でリファインメント・残り 1 回で実装を待たせる。実装の枠は 1 人 2 つ
+    f.extraVars = {
+      FIRE_LIMIT: "4",
+      FIRE_HOLD_REFINE_AT: "2",
+      FIRE_HOLD_IMPLEMENT_AT: "1",
+      WIP_LIMIT_PER_OWNER: "2",
+      WIP_LIMIT_REFINE_PER_OWNER: "9",
+    };
+    // 1 回め: 実装（レビュー待ちで枠を 1 つ取る）。2 回め: リファインメント。3 回め: 実装（作業中で枠を 1 つ取る。残り 1）
+    await implemented(f, 23811);
+    await refined(f, 23812);
+    await label(f, 23813, GO);
+    await f.settle();
+    expect(await f.claim(23813, 1, "session-23813")).toMatchObject({ claimed: true });
+    await f.settle();
+    // 枠も埋まり、口の残りも少ない: 実装は待つ
+    await label(f, 23814, GO);
+    await f.settle();
+    expect(await f.planOf(23814)).toMatchObject({ turn: "waiting", job: "implement" });
+    // 直しの待ちに入ると、レビュー待ちの枠が空く。前から待っている実装（待たせている）に枠を取られず、直しを起動する
+    checks(f, SHA(23811), "failure", "success");
+    await poke(f, 23811);
+    await f.settle();
+    expect(fires(f, 23811)).toHaveLength(2);
+    expect(await f.planOf(23811)).toMatchObject({ turn: "ai", run: 2 });
+    expect(fires(f, 23814)).toHaveLength(0);
+  });
 });
