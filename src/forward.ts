@@ -1,6 +1,13 @@
 import type { People } from "./core/person.ts";
 import type { PrFact } from "./core/pulls.ts";
-import { afterForwardFailure, FORWARD_MAX_PER_RUN, FORWARD_PAGE_SIZE } from "./core/retry.ts";
+import {
+  afterForwardFailure,
+  FORWARD_MAX_PER_RUN,
+  FORWARD_PAGE_SIZE,
+  isMissingMethodError,
+  MISSING_METHOD_RETRIES,
+  MISSING_METHOD_RETRY_WAIT_MS,
+} from "./core/retry.ts";
 import type { TurnEvent } from "./core/types.ts";
 import { DIRECTOR_NAME, type RecordStatement } from "./director.ts";
 import { repositoryOf } from "./repository.ts";
@@ -68,29 +75,48 @@ export function prepareRecord(db: D1Database, s: RecordStatement): D1PreparedSta
  */
 export type Handover = "delivered" | "duplicate" | "inbox" | "failed";
 
+/** 待つ（テストで差し替える） */
+export type Sleep = (ms: number) => Promise<void>;
+
+const sleep: Sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 /**
  * 出来事を指揮へ直に渡す（Issue #249。D1 に書けなくても渡る）。重複は、指揮が配送の ID で捨てる。
+ * 指揮が「関数が無い」で落ちたら（配り直しの直後に、指揮が前の版のまま動いている。Issue #272）、決まった回数
+ * （core/retry.ts の MISSING_METHOD_RETRIES）だけ少し待ってやり直す。ほかの誤りは、やり直さない。
  * 指揮に届かなければ、D1 の受け箱に入れ、毎時の Cron が渡し直す（D1 にも書けなければ failed）。
+ * o.sleep: 待つ関数（テストで実時間を待たないために差し替える）
  */
 export async function handOver(
   env: Env,
   deliveryId: string,
   input: InboxInput,
   receivedAt: number,
+  o: { sleep?: Sleep } = {},
 ): Promise<Handover> {
-  try {
-    const result = await env.DIRECTOR.getByName(DIRECTOR_NAME).receive({
-      deliveryId,
-      issue: input.issue,
-      event: input.event,
-      ...(input.people ? { people: input.people } : {}),
-      ...(input.pull ? { pull: input.pull } : {}),
-      ...(input.baseMoved ? { baseMoved: true as const } : {}),
-      receivedAt,
-    });
-    return result.duplicate ? "duplicate" : "delivered";
-  } catch (error) {
-    console.error("指揮へ渡せませんでした", deliveryId, error);
+  const wait = o.sleep ?? sleep;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const result = await env.DIRECTOR.getByName(DIRECTOR_NAME).receive({
+        deliveryId,
+        issue: input.issue,
+        event: input.event,
+        ...(input.people ? { people: input.people } : {}),
+        ...(input.pull ? { pull: input.pull } : {}),
+        ...(input.baseMoved ? { baseMoved: true as const } : {}),
+        receivedAt,
+      });
+      return result.duplicate ? "duplicate" : "delivered";
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (isMissingMethodError(message) && attempt < MISSING_METHOD_RETRIES) {
+        console.warn("指揮に関数が無いので、待ってやり直します", deliveryId, attempt + 1);
+        await wait(MISSING_METHOD_RETRY_WAIT_MS);
+        continue;
+      }
+      console.error("指揮へ渡せませんでした", deliveryId, error);
+      break;
+    }
   }
   try {
     await inboxStatement(env, deliveryId, input, receivedAt).run();
