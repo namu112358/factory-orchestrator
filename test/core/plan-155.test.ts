@@ -44,6 +44,8 @@ const merged = (): ObservedPull => ({
   changesRequestedAt: null,
   conflict: false,
   reopenedAt: null,
+  conflictPending: false,
+  queueFailed: false,
 });
 
 const run = (o: Partial<RunRow> & Pick<RunRow, "run" | "job">): RunRow => ({

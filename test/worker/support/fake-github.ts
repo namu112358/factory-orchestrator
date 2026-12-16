@@ -76,6 +76,8 @@ export class FakeGithub {
       app?: { slug: string };
       started_at?: string;
       completed_at?: string;
+      /** チェックの題（マージの列のチェックの題を読む。Issue #270） */
+      output?: { title: string | null };
     }[]
   >();
   /** Issue のステータス（置いた Issue だけ、Issue の答えに status が入る。Issue #133） */

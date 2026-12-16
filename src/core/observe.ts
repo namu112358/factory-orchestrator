@@ -4,7 +4,14 @@
  * 本文・題・コメントの文は読まない。
  */
 import { isOwnPull } from "./github.ts";
-import { DEFAULT_NAMING, isCiCheck, matchBranch, type Naming } from "./naming.ts";
+import {
+  DEFAULT_NAMING,
+  isCiCheck,
+  isQueueCheck,
+  isQueueFailedTitle,
+  matchBranch,
+  type Naming,
+} from "./naming.ts";
 import {
   PULLFROG_CHECK_NAME,
   PULLFROG_APP_SLUG,
@@ -46,6 +53,11 @@ export type FieldValues = Readonly<Record<string, string | number | null>>;
  * （`mergeable` が null・`mergeable_state` が unknown）・読まなかったときは false（衝突していないものとして扱い、次の見直しで読み直す）。
  * reopenedAt: PR を最後に開き直した時刻（PR の出来事の `reopened` のいちばん新しい `created_at`。無ければ・読まなかったときは null。
  * Issue #225。needsReopenRead のときだけ読む）
+ * conflictPending: 衝突を読んだが、GitHub が計算中だった（`mergeable` が null・`mergeable_state` が unknown。土台が進んだ直後に
+ * 多い）。指揮は少し後に読み直し（plan-ledger.ts の conflictRecheck）、前の見直しで同じ頭に衝突を読んでいれば、衝突のままとする
+ * （carryConflict。Issue #270）。
+ * queueFailed: マージの列のチェック（naming.ts の queueCheck）が、頭の commit で「列のテストで落ちて外れた」を示している
+ * （題が queueFailedTitles のどれかで始まる。Issue #270）。列のチェックが無い・待っている・ほかの理由で外れたときは false
  */
 export type ObservedPull = {
   number: number;
@@ -58,6 +70,8 @@ export type ObservedPull = {
   changesRequestedAt: number | null;
   conflict: boolean;
   reopenedAt: number | null;
+  conflictPending: boolean;
+  queueFailed: boolean;
 };
 
 /**
@@ -154,7 +168,13 @@ export function readIssue(json: unknown): Omit<Observed, "pull"> | null {
 /** PR の一覧の 1 行（チェックとレビューは別に読む） */
 export type PullRow = Omit<
   ObservedPull,
-  "ci" | "review" | "changesRequestedAt" | "conflict" | "reopenedAt"
+  | "ci"
+  | "review"
+  | "changesRequestedAt"
+  | "conflict"
+  | "reopenedAt"
+  | "conflictPending"
+  | "queueFailed"
 >;
 
 /**
@@ -231,24 +251,31 @@ const isReviewCheck = (name: unknown, appSlug: string | null): boolean =>
 /**
  * 終わったチェックの出来事が、見直しの答えを変えうるか（Issue #155）。readChecks が読むチェック（CI のまとめの名前と、
  * Pullfrog の App が付けた合否）だけが変えうる。ほかのチェック（Pullfrog の実行そのもの・ほかの App のチェック）は、
- * 届いても見直さない（GitHub を読まない）
+ * 届いても見直さない（GitHub を読まない）。
+ * マージの列のチェック（Issue #270）は、題が「列のテストで落ちて外れた」を示すときだけ見直す（列が動くたびに題が変わるので、
+ * 待っている間の出来事では読まない）。題の無い事実（題を残す前の受け箱の行）は、見直す
  */
 export function readsCheck(
-  check: { name: string; appSlug: string | null },
+  check: { name: string; appSlug: string | null; title?: string | null },
   naming: Naming = DEFAULT_NAMING,
 ): boolean {
+  if (isQueueCheck(check.name, naming)) {
+    return check.title === undefined || isQueueFailedTitle(check.title, naming);
+  }
   return isCiCheck(check.name, naming) || isReviewCheck(check.name, check.appSlug);
 }
 
 /**
  * `GET /repos/{owner}/{repo}/commits/{sha}/check-runs` の答えから、CI のまとめ（設定の名前のチェック）と Pullfrog の合否
  * （名前が pullfrog-approval で、Pullfrog の App が付けたもの）を読む。同じ名前のチェックが何度も流れたら、いちばん新しく
- * 始まったものだけを読む（流し直しで前の結果を上書きする）
+ * 始まったものだけを読む（流し直しで前の結果を上書きする）。
+ * 同じ答えから、マージの列のチェック（設定の名前。Issue #270）の題も読む（読む回数は増やさない）。いちばん新しく始まった列の
+ * チェックの `output.title` が、落ちたと読む題で始まれば queueFailed。列のチェックが無ければ false
  */
 export function readChecks(
   json: unknown,
   naming: Naming = DEFAULT_NAMING,
-): { ci: Check; review: Check } {
+): { ci: Check; review: Check; queueFailed: boolean } {
   const runs = list(obj(json)?.["check_runs"]).flatMap((r) => {
     const o = obj(r);
     return o === null ? [] : [o];
@@ -265,7 +292,10 @@ export function readChecks(
   };
   const ci = latest(runs.filter((r) => isCiCheck(r["name"], naming)));
   const review = latest(runs.filter((r) => isReviewCheck(r["name"], str(obj(r["app"])?.["slug"]))));
-  return { ci: combine(ci), review: combine(review) };
+  const queue = latest(runs.filter((r) => isQueueCheck(r["name"], naming)))[0];
+  const queueFailed =
+    queue !== undefined && isQueueFailedTitle(obj(queue["output"])?.["title"], naming);
+  return { ci: combine(ci), review: combine(review), queueFailed };
 }
 
 /**
@@ -324,11 +354,31 @@ export function reviewersToAsk(json: unknown, headSha: string): string[] {
  * 一覧で読んだ頭と違う（読む間に送られた）・形が合わないときは、衝突していないものとする（次の見直しで読み直す）
  */
 export function readConflict(json: unknown, headSha: string): boolean {
+  return readMergeable(json, headSha) === "conflict";
+}
+
+/**
+ * 土台との衝突の読み（Issue #270）。conflict: 衝突している・clean: 衝突していない（頭の commit が一覧と違う・形が合わないときも。
+ * 頭が変われば PR の出来事が届く）・unknown: GitHub が計算中（`mergeable_state` が unknown、または `mergeable` が null で dirty でない）
+ */
+export function readMergeable(json: unknown, headSha: string): "conflict" | "clean" | "unknown" {
   const r = obj(json);
-  if (r === null || str(obj(r["head"])?.["sha"]) !== headSha) return false;
+  if (r === null || str(obj(r["head"])?.["sha"]) !== headSha) return "clean";
   const state = str(r["mergeable_state"]);
-  if (state === "unknown") return false;
-  return state === "dirty" || r["mergeable"] === false;
+  if (state === "unknown") return "unknown";
+  if (state === "dirty" || r["mergeable"] === false) return "conflict";
+  return r["mergeable"] === null || r["mergeable"] === undefined ? "unknown" : "clean";
+}
+
+/**
+ * GitHub が計算中で衝突を読めなかった見直しで、前の見直しが同じ頭の commit に衝突を読んでいれば（knownConflictSha）、衝突のままと
+ * する（Issue #270）。直しの待ちにいた PR を、計算中だけを理由にレビュー待ち・Approve 待ちへ戻さない。ほかは変えない
+ */
+export function carryConflict(observed: Observed, knownConflictSha: string | null): Observed {
+  const pull = observed.pull;
+  if (pull === null || pull.state !== "open" || !pull.conflictPending) return observed;
+  if (knownConflictSha === null || knownConflictSha !== pull.headSha) return observed;
+  return { ...observed, pull: { ...pull, conflict: true } };
 }
 
 /**
@@ -338,10 +388,12 @@ export function readConflict(json: unknown, headSha: string): boolean {
  * - 頭の commit に CI のチェックが 1 つも無い（土台と衝突した PR では GitHub Actions が CI を起動しないので、読まなければ
  *   レビュー待ちのまま止まる）。Pullfrog の合否は、通った・まだ・無いのどれでもよい
  * 失敗が分かっている（CI か Pullfrog が落ちた・取り消し・承認待ち・変更を求めるレビュー）ときと、CI が流れている途中
- * （まだ）のときは読まない（読む回数を増やさない。CI が流れていれば、その頭では衝突していなかった）
+ * （まだ）のときは読まない（読む回数を増やさない。CI が流れていれば、その頭では衝突していなかった）。
+ * マージの列のテストで落ちて外れた（queueFailed。Issue #270）ときも、直しが要ると分かっているので読まない
  */
 export function needsConflictRead(pull: ObservedPull | null): pull is ObservedPull {
   if (pull === null || pull.state !== "open" || pull.changesRequestedAt !== null) return false;
+  if (pull.queueFailed) return false;
   if (pull.ci.state === "success") return pull.review.state === "success";
   return pull.ci.state === "none" && ["none", "pending", "success"].includes(pull.review.state);
 }
@@ -363,7 +415,7 @@ export function readReopenedAt(json: unknown): number | null {
 /**
  * PR を開き直した時刻を読むか（Issue #225）。開き直した時刻は、Approve 待ちで止まっているか（Mergify の列に戻っていないか）を
  * 見分けるのにだけ使うので、開いた PR が通った（plan.ts の passed と同じ: CI と Pullfrog の合否が success・変更を求めるレビューが
- * 無い・土台と衝突していない）ときだけ読む。ほかのときは読まない（読む回数を増やさない）
+ * 無い・土台と衝突していない・マージの列のテストで落ちていない）ときだけ読む。ほかのときは読まない（読む回数を増やさない）
  */
 export function needsReopenRead(pull: ObservedPull | null): pull is ObservedPull {
   return (
@@ -372,7 +424,8 @@ export function needsReopenRead(pull: ObservedPull | null): pull is ObservedPull
     pull.ci.state === "success" &&
     pull.review.state === "success" &&
     pull.changesRequestedAt === null &&
-    !pull.conflict
+    !pull.conflict &&
+    !pull.queueFailed
   );
 }
 
@@ -393,7 +446,8 @@ export type Reads = {
 /**
  * 読んだ答えを、Issue の今の姿にまとめる（observe）。Issue が読めなければ null。
  * 開いた PR の頭の commit のチェックとレビューは、読んだときだけ入れる（読まなければ none・null）。
- * 土台との衝突は、PR 1 つの答えを読んだときだけ入れる（読まなければ false）。開き直した時刻は、PR の出来事を読んだときだけ入れる（読まなければ null）。
+ * 土台との衝突は、PR 1 つの答えを読んだときだけ入れる（読まなければ false）。列のチェックの落ちは、チェックの答えから読む（読まなければ false）。
+ * 開き直した時刻は、PR の出来事を読んだときだけ入れる（読まなければ null）。
  * 閉じた・マージされた PR のチェックとレビューは読まない（決めるのに使わない）
  */
 export function observe(reads: Reads, naming: Naming = DEFAULT_NAMING): Observed | null {
@@ -403,18 +457,25 @@ export function observe(reads: Reads, naming: Naming = DEFAULT_NAMING): Observed
   if (row === null) return { ...issue, pull: null };
   const none: Check = { state: "none", completedAt: null };
   const checks =
-    reads.checks === undefined ? { ci: none, review: none } : readChecks(reads.checks, naming);
+    reads.checks === undefined
+      ? { ci: none, review: none, queueFailed: false }
+      : readChecks(reads.checks, naming);
   const changesRequestedAt =
     reads.reviews === undefined
       ? null
       : readChangesRequested(reads.reviews, row.headSha, reads.writers);
-  const conflict =
+  const mergeable =
     reads.pull === undefined || row.state !== "open"
-      ? false
-      : readConflict(reads.pull, row.headSha);
+      ? "clean"
+      : readMergeable(reads.pull, row.headSha);
+  const conflict = mergeable === "conflict";
+  const conflictPending = mergeable === "unknown";
   const reopenedAt =
     reads.events === undefined || row.state !== "open" ? null : readReopenedAt(reads.events);
-  return { ...issue, pull: { ...row, ...checks, changesRequestedAt, conflict, reopenedAt } };
+  return {
+    ...issue,
+    pull: { ...row, ...checks, changesRequestedAt, conflict, conflictPending, reopenedAt },
+  };
 }
 
 /** 開いた PR のチェックとレビューを読むか（閉じた・マージされた PR では読まない） */

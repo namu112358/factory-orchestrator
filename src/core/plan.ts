@@ -14,7 +14,7 @@
  * 5. 進行中の回があれば、その仕事の「中」（実装の回は、PR が開いていれば PR の事実に任せる）。
  * 6. 最後に終わった回の終わり方から、係が出す人待ち（問いで止まった・失敗・期限切れが続いた・起動の失敗）。期限切れが 1 回目なら出し直す。
  * 7. PR の事実（PR を開いた実装の回が、まだ終わりを知らせず生きている間は、その回に任せてレビュー待ち。Issue #136）: 今の PR（このまとまりで最後に PR を作った実装の回に結んだ番号の PR）→ チェックの取り消し・落ちた
- *    か土台と衝突した（直しの上限。衝突は Issue #237）・通った（開き直した後に頭の commit が替わっていなければ人待ち。Issue #225）・まだ。マージされずに閉じた → 人待ち。マージされて Issue が開いたまま → 仕事のまとまりを終える
+ *    か土台と衝突したかマージの列のテストで落ちて外れた（直しの上限。衝突は Issue #237・列は Issue #270）・通った（開き直した後に頭の commit が替わっていなければ人待ち。Issue #225）・まだ。マージされずに閉じた → 人待ち。マージされて Issue が開いたまま → 仕事のまとまりを終える
  *    （人が進めている。status:ready を外し、外れたのを見てから台帳のまとまりを閉じる。Issue は閉じない。Issue #147）。
  *    作ったと終えた PR がまだ見えない → 外の番の期限まで待ち、過ぎたら人待ち。係の回が無いのに開いた PR → 人が進めている。
  * 8. 次の仕事: 合図（今の姿のラベルだけ。refine → リファインメントの待ち、status:ready と implement:auto → 実装の待ち）と、
@@ -156,23 +156,31 @@ const WAIT_KIND: Readonly<Record<WaitReason, WaitKind | null>> = {
 /** 人待ちの原因を見る今の姿 */
 type Now = { pull: ObservedPull | null; flags: LabelFlags };
 
-/** 通った: 頭の commit で CI と Pullfrog の合否が通り、変更を求めるレビューが無く、土台と衝突していない（Issue #237） */
+/**
+ * 通った: 頭の commit で CI と Pullfrog の合否が通り、変更を求めるレビューが無く、土台と衝突していない（Issue #237）。
+ * マージの列のテストで落ちて外れた頭は、通ったと読まない（Issue #270）
+ */
 const passed = (pull: ObservedPull | null): boolean =>
   pull !== null &&
   pull.ci.state === "success" &&
   pull.review.state === "success" &&
   pull.changesRequestedAt === null &&
-  !pull.conflict;
+  !pull.conflict &&
+  !pull.queueFailed;
 const headChanged = (row: { sha: string | null }, pull: ObservedPull | null): boolean =>
   row.sha !== null && pull !== null && pull.headSha !== row.sha;
 const signalled = (f: LabelFlags): boolean => f.refine || (f.ready && f.auto);
 const halted = (c: Check): boolean => c.state === "cancelled" || c.state === "action_required";
-/** 直しが要る: チェックが落ちた・変更を求めるレビューがある・土台と衝突した（衝突は、チェックが通ったか CI のチェックが無いときだけ読む。Issue #237） */
+/**
+ * 直しが要る: チェックが落ちた・変更を求めるレビューがある・土台と衝突した（衝突は、チェックが通ったか CI のチェックが無いときだけ
+ * 読む。Issue #237）・マージの列のテストで落ちて外れた（列のチェックの題。Issue #270）
+ */
 const failed = (pull: ObservedPull): boolean =>
   pull.ci.state === "failure" ||
   pull.review.state === "failure" ||
   pull.changesRequestedAt !== null ||
-  pull.conflict;
+  pull.conflict ||
+  pull.queueFailed;
 
 /**
  * 理由ごとの「原因が今の姿から消えたか」（係が人がラベルを外さなくても解く条件）。時刻は使わない。null は係が解かない

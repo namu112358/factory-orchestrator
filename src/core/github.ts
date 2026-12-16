@@ -526,3 +526,30 @@ export function githubEventTime(event: string, payload: unknown): number | null 
       return null;
   }
 }
+
+/**
+ * 土台のブランチ（naming の baseBranch）が進んだ出来事か（Issue #270）。進むと、開いている PR が衝突したり、列のテストが
+ * 変わったりするのに、その PR には出来事が届かない。指揮は、開いた PR のある Issue を見直す（合図をまとめる）。
+ * - pull_request: 土台へ向けた PR がマージされた（closed・merged。fork から出た PR でも、土台は進む）
+ * - push: 土台のブランチへの送り（ブランチを消した送りは数えない）。Webhook が push を送るのは、受け口で選んだときだけ
+ */
+export function baseAdvanced(
+  event: string,
+  payload: unknown,
+  naming: Naming = DEFAULT_NAMING,
+): boolean {
+  const p = obj(payload);
+  if (p === null) return false;
+  switch (event) {
+    case "pull_request":
+      return (
+        p["action"] === "closed" &&
+        at(p, "pull_request", "merged") === true &&
+        at(p, "pull_request", "base", "ref") === naming.baseBranch
+      );
+    case "push":
+      return p["ref"] === `refs/heads/${naming.baseBranch}` && p["deleted"] !== true;
+    default:
+      return false;
+  }
+}
