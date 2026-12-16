@@ -1,7 +1,7 @@
 -- plan の工程の時間（Issue ごと。plan の見直しの記録と、回・PR の表から）
 --
 -- 何が分かるか:
---   決め方を plan に替えた後（DIRECTOR_ENGINE が plan）、Issue ごとに、開発のどの工程で時間がかかったか。
+--   決め方を plan に替えた後（Issue #136。docs/director.md）、Issue ごとに、開発のどの工程で時間がかかったか。
 --   使い方と読み方の注意は docs/plan-durations.md にある。
 --
 -- 読み方（1 行 = 1 Issue。plan_shadow に engine = 'plan' の行が 1 つでもある Issue。issue の昇順。時間はミリ秒。出せなければ NULL）:
