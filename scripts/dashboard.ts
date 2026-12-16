@@ -22,7 +22,8 @@ export type ReadRow = { at: number; api_calls: number };
 export type FireRow = {
   issue: number;
   job: string;
-  result: string;
+  /** NULL は結果が分からない（指揮が /fire を呼ぶ前に書き、結果を渡す前に落ちた行） */
+  result: string | null;
   http_status: number | null;
   called_at: number;
 };
@@ -91,8 +92,21 @@ export type Dashboard = {
   summary: Summary;
 };
 
-/** 起動の結果（routine_fire_attempts.result の CHECK と同じ）。無い結果も 0 で出し、形をそろえる */
-export const FIRE_RESULTS = ["fired", "rate-limited", "error", "fatal", "dropped-shadow"] as const;
+/** 結果の分からない起動（routine_fire_attempts.result が NULL）を数える名前 */
+export const UNKNOWN_FIRE_RESULT = "(unknown)";
+
+/**
+ * 起動の結果（routine_fire_attempts.result の CHECK と同じ）と、結果の分からない起動。
+ * 無い結果も 0 で出し、形をそろえる
+ */
+export const FIRE_RESULTS = [
+  "fired",
+  "rate-limited",
+  "error",
+  "fatal",
+  "dropped-shadow",
+  UNKNOWN_FIRE_RESULT,
+] as const;
 
 /** 工程の名前が無い見直しの行を数える名前 */
 export const UNKNOWN_PHASE = "(unknown)";
@@ -207,7 +221,7 @@ export const buildHourly = (rows: Rows, w: Window): Hourly => {
   for (const f of rows.fires) {
     const slot = hours.get(hourOf(f.called_at));
     if (!slot) continue;
-    increment(slot.fires, f.result);
+    increment(slot.fires, f.result ?? UNKNOWN_FIRE_RESULT);
     slot.fires_total += 1;
   }
   for (const r of rows.reads) {
@@ -248,7 +262,7 @@ export const buildSummary = (rows: Rows, w: Window): Summary => {
   for (const r of rows.reviews) issues.add(r.issue);
   for (const f of rows.fires) issues.add(f.issue);
   const byResult = emptyFireCounts();
-  for (const f of rows.fires) increment(byResult, f.result);
+  for (const f of rows.fires) increment(byResult, f.result ?? UNKNOWN_FIRE_RESULT);
   const costs = new Map<number | null, number>();
   let cost = 0;
   for (const c of rows.costs) {
@@ -451,7 +465,7 @@ export const toReadRow = (r: Record<string, unknown>): ReadRow => ({
 export const toFireRow = (r: Record<string, unknown>): FireRow => ({
   issue: num(r.issue, "issue"),
   job: str(r.job, "job"),
-  result: str(r.result, "result"),
+  result: strOrNull(r.result ?? null, "result"),
   http_status: numOrNull(r.http_status ?? null, "http_status"),
   called_at: num(r.called_at, "called_at"),
 });

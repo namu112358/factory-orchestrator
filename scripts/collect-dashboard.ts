@@ -7,8 +7,7 @@
  * 判定と JSON の形は scripts/dashboard.ts（純な関数）。
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -33,13 +32,17 @@ const QUERIES = {
   costs: "dashboard-costs.sql",
 } as const;
 
-const queryRows = (opts: Options, dir: string, file: string): Record<string, unknown>[] => {
+/**
+ * 置き換えた SQL を --command で渡す。--remote と --file を合わせると、wrangler は D1 の import の API を通り、
+ * SELECT の行を返さず（要約の 1 行だけ）、その間 D1 が使えなくなるため、--file は使わない。
+ * execFileSync はシェルを通さず、renderQuery がリポジトリの形と時刻を確かめているので、--command に渡しても安全。
+ */
+const queryRows = (opts: Options, file: string): Record<string, unknown>[] => {
   const template = readFileSync(new URL(`../queries/${file}`, import.meta.url), "utf8");
-  const path = join(dir, file);
-  writeFileSync(path, renderQuery(template, opts.repository, opts.since));
+  const sql = renderQuery(template, opts.repository, opts.since);
   const stdout = execFileSync(
     "npx",
-    ["wrangler", "d1", "execute", opts.database, `--${opts.mode}`, "--json", "--file", path],
+    ["wrangler", "d1", "execute", opts.database, `--${opts.mode}`, "--json", "--command", sql],
     { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 256 * 1024 * 1024 },
   );
   return rowsOfWranglerJson(stdout);
@@ -64,18 +67,12 @@ const readTitle = (repository: string, issue: number): string | null => {
 const main = (): void => {
   const now = Date.now();
   const opts = parseArgs(process.argv.slice(2), now);
-  const dir = mkdtempSync(join(tmpdir(), "dashboard-"));
-  let rows: Rows;
-  try {
-    rows = {
-      reviews: queryRows(opts, dir, QUERIES.reviews).map(toReviewRow),
-      reads: queryRows(opts, dir, QUERIES.reads).map(toReadRow),
-      fires: queryRows(opts, dir, QUERIES.fires).map(toFireRow),
-      costs: queryRows(opts, dir, QUERIES.costs).map(toCostRow),
-    };
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  const rows: Rows = {
+    reviews: queryRows(opts, QUERIES.reviews).map(toReviewRow),
+    reads: queryRows(opts, QUERIES.reads).map(toReadRow),
+    fires: queryRows(opts, QUERIES.fires).map(toFireRow),
+    costs: queryRows(opts, QUERIES.costs).map(toCostRow),
+  };
   const titles = new Map(
     issuesNeedingTitles(rows).map((n) => [n, readTitle(opts.repository, n)] as const),
   );

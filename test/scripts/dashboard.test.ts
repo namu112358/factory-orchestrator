@@ -155,6 +155,7 @@ describe("hourly", () => {
       error: 0,
       fatal: 0,
       "dropped-shadow": 0,
+      "(unknown)": 0,
     });
     // 08:00 の読み 2 と 08:59:59.999 の読み 4 は 08 時台。09:00 ちょうどは 09 時台
     assert.equal(h.hours[1]!.api_calls, 6);
@@ -165,6 +166,21 @@ describe("hourly", () => {
 
   it("行が無ければ空", () => {
     assert.deepEqual(buildHourly({ reviews: [], reads: [], fires: [], costs: [] }, W).hours, []);
+  });
+
+  it("結果の分からない起動（result が NULL）は (unknown) に数える", () => {
+    const h = buildHourly(
+      {
+        ...rows,
+        fires: [
+          ...rows.fires,
+          { issue: 9, job: "fix", result: null, http_status: null, called_at: T + 2 * MIN },
+        ],
+      },
+      W,
+    );
+    assert.equal(h.hours[2]!.fires["(unknown)"], 1);
+    assert.equal(h.hours[2]!.fires_total, 2);
   });
 
   it("期間の始まりより前の時間帯は出さない", () => {
@@ -204,8 +220,22 @@ describe("summary", () => {
       error: 0,
       fatal: 0,
       "dropped-shadow": 0,
+      "(unknown)": 0,
     });
     assert.equal(s.api_calls, 14);
+    // 結果の分からない起動も起動として数える
+    const withUnknown = buildSummary(
+      {
+        ...rows,
+        fires: [
+          ...rows.fires,
+          { issue: 9, job: "fix", result: null, http_status: null, called_at: T },
+        ],
+      },
+      W,
+    );
+    assert.equal(withUnknown.fires, 4);
+    assert.equal(withUnknown.fires_by_result["(unknown)"], 1);
     assert.equal(s.cost_usd, 1.85);
     assert.deepEqual(s.cost_by_issue, [
       { issue: 7, cost_usd: 0.3 },
@@ -392,6 +422,10 @@ describe("wrangler の出力と行", () => {
       },
     );
     assert.equal(toCostRow({ issue: null, at: 1, cost_usd: 0.5 }).issue, null);
+    assert.equal(
+      toFireRow({ issue: 1, job: "x", result: null, http_status: null, called_at: 1 }).result,
+      null,
+    );
     assert.throws(
       () => toFireRow({ issue: "1", job: "x", result: "fired", http_status: null, called_at: 1 }),
       /issue/,

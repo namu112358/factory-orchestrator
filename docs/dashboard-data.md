@@ -22,7 +22,9 @@ node --experimental-strip-types scripts/collect-dashboard.ts --repository owner/
 
 Node 22 で動きます。依存は足していません（`wrangler` はリポジトリの `npm ci` で入るもの）。D1 は手元の `wrangler` の認証で、Issue の題は手元の `gh` の認証で読みます。鍵・トークンは道具が扱いません（ファイルにも書かない）。
 
-道具は、問い合わせの仮の文字（`__REPOSITORY__`・`__SINCE__`）を置き換えた SQL を一時ファイルに書き、`npx wrangler d1 execute <DB> --remote|--local --json --file <一時ファイル>` を 1 つずつ流して行を読みます。Issue の題は `gh api repos/<repository>/issues/<n> --jq .title` で読み、読めなければ `null` にして続けます。
+道具は、問い合わせの仮の文字（`__REPOSITORY__`・`__SINCE__`）を置き換えた SQL を、`npx wrangler d1 execute <DB> --remote|--local --json --command <SQL>` で 1 つずつ流して行を読みます。
+
+Issue #198 の本文は `--file` で流す形でしたが、`--command` に変えました。`wrangler` は `--remote` と `--file` を合わせると D1 の import の API を通り、`SELECT` の行を返さず（実行の要約の 1 行だけ）、その間は D1 が問い合わせに応えなくなるためです。`--command` なら、`--remote` でも `--local` でも行が返ります。SQL はシェルを通さずに渡し（`execFileSync`）、置き換える値は先に形を確かめている（リポジトリの形・整数の時刻）ので、`--command` に渡しても安全なままです。Issue の題は `gh api repos/<repository>/issues/<n> --jq .title` で読み、読めなければ `null` にして続けます。
 
 ## 引数
 
@@ -76,12 +78,14 @@ Node 22 で動きます。依存は足していません（`wrangler` はリポ�
 
 `hours`: UTC の 1 時間ごとに 1 つ（時刻の順）。期間の始まりと最初の行の遅いほうの時間帯から、`until` と最後の行の遅いほうの時間帯まで、間を空けずに並べます。行が 1 つも無ければ空の配列です。
 
-| キー          | 型             | 意味                                                                                                                      |
-| ------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `hour`        | 文字           | 時間帯の始まり（例 `2031-01-06T09:00:00.000Z`。09:00:00.000 から 09:59:59.999 まで）                                      |
-| `fires`       | `{ 結果: 数 }` | `routine_fire_attempts` の `result` ごとの本数。`fired`・`rate-limited`・`error`・`fatal`・`dropped-shadow` は 0 でも出す |
-| `fires_total` | 数             | 起動の本数の合計                                                                                                          |
-| `api_calls`   | 数             | 読み＝指揮が見直しで GitHub を読んだ回数（`plan_shadow.api_calls` の合計。読めなかった見直しも数える）                    |
+| キー          | 型             | 意味                                                                                                                                   |
+| ------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `hour`        | 文字           | 時間帯の始まり（例 `2031-01-06T09:00:00.000Z`。09:00:00.000 から 09:59:59.999 まで）                                                   |
+| `fires`       | `{ 結果: 数 }` | `routine_fire_attempts` の `result` ごとの本数。`fired`・`rate-limited`・`error`・`fatal`・`dropped-shadow`・`(unknown)` は 0 でも出す |
+| `fires_total` | 数             | 起動の本数の合計（`(unknown)` も含む）                                                                                                 |
+| `api_calls`   | 数             | 読み＝指揮が見直しで GitHub を読んだ回数（`plan_shadow.api_calls` の合計。読めなかった見直しも数える）                                 |
+
+`(unknown)` は、結果の分からない起動（`result` が NULL の行）です。指揮は `/fire` を呼ぶ前に結果の無い行を書き、結果を受けてから埋めます。その間に落ちると NULL のまま残るので、除かずに起動として数えます（`summary` も同じ）。
 
 ### `waits.json`（待ちと人待ち）
 
