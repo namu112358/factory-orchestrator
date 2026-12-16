@@ -1,4 +1,4 @@
-# 人ごとの Routine と枠（Issue #125）
+# 人ごとの Routine と枠（Issue #125・#128）
 
 親の Issue #120 の A2（だれの Routine を起動するか）と A3（並行の上限）です。Issue ごとに「回の持ち主（人）」を決め、その人の Routine を起動し、並行の上限を人ごとに数えます。
 
@@ -36,36 +36,82 @@ Issue ごとに、だれの Routine に頼むかを決めます。上から順�
 
 ## 人ごとの起動の口
 
-起動の口は、ログイン名ごとに、Routine の起動の URL とトークンを 1 組持ちます。秘密の値 `ROUTINE_FIRE_PORTS` 1 つ（JSON）で渡します。
+起動の口は、ログイン名ごとに、Routine の起動の URL とトークンの並びを持ちます。1 人につき `FIRE_PORTS_PER_OWNER`（既定 3）まで登録でき、先頭の口で起動できないときに次の口で起動します（Issue #128）。人ごとに 1 つずつの秘密の値 `ROUTINE_FIRE_PORTS_<ログイン名>` で渡します。
 
-- 登録のある人の Issue は、その人の口で起動します。
-- 登録の無い人（持ち主が分からないときも）の Issue は、今の 1 つの口（`ROUTINE_FIRE_URL`・`ROUTINE_FIRE_TOKEN`。既定の口）で起動します。
+- 登録のある人の Issue は、その人の口の並びを順に試します。
+- 登録の無い人（持ち主が分からないときも）の Issue は、既定の口の並びで起動します。既定の口の 1 つめは今の `ROUTINE_FIRE_URL`・`ROUTINE_FIRE_TOKEN`、2 つめからは `ROUTINE_FIRE_PORTS_DEFAULT`（形は人の値と同じ）です。上限は合わせて数えます。
+- 人の口がどれも使えなくても、既定の口には移りません（ほかの人のアカウントで起動しない）。
 - 既定の口も無ければ（`ROUTINE_FIRE_URL` を空にしたとき）、起動せずに人の番にして `needs:help` を写します。D1 の `routine_fire_attempts` に `result` が `fatal`・`detail` が `no-routine`（この人の Routine が登録されていない）の行を、`turn_transitions` に理由 `fire-failed` の移りを残します。Slack の知らせの理由は「起動できなかった」です。
-- 起動の上限（429）は、口ごとに数えます。ある口が 429 を返したら、`Retry-After` の間、同じ口のほかの依頼も呼ばずに待たせます（期限切れの出し直しにはしない）。ほかの口の起動は止めません。5xx・通信の失敗は、今までどおり依頼ごとに数えます。
-- D1 の `routine_fire_attempts.port` に、呼んだ口（`default` か `login:<小文字のログイン名>`）を残します。URL とトークンは残しません。
+- #125 の `ROUTINE_FIRE_PORTS`（全員を 1 つに入れる形）は読みません。置かれていれば、Worker の記録に 1 回だけそう出します。
+
+### 次の口に移るとき
+
+| その口の答え                                                     | すること                                                                                                         |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| 429（または、前の 429 の `Retry-After` がまだ切れていない）      | その口を `Retry-After` の間待たせ（同じ口のほかの依頼も呼ばない）、次の口ですぐ試す                              |
+| やり直しても無駄な答え（401・403・404 など。口の値が無いときも） | その依頼では、その口を使い切り、次の口ですぐ試す                                                                 |
+| 5xx・408・通信の失敗                                             | 今までどおり間を空けて同じ口でやり直す。同じ口で 5 回（`MAX_FIRE_FAILURES`）続いたら、その口を使い切って次の口へ |
+
+- どの口も使えないとき、429 で待っている口が 1 つでもあれば、いちばん早く空く時刻まで待ちます（待つ間は期限切れの出し直しにしない。待つ長さの上限は今までどおり、最初に試みてから 60 分）。
+- どの口も使い切ったら、今までどおり人の番にします（`needs:help`。理由 `fire-failed`）。
+- 429 の覚え（`fire_ports`）は口ごとで、ほかの人の口の起動は止めません。口ごとの失敗の数と使い切った口は、依頼ごとに指揮の Durable Object（`fire_port_tries`）に持ち、依頼が終われば消します。
+- 5xx・通信の失敗の後で、実は前の口でもセッションが起動していることがあります。次の口でも起動すると、同じ回のセッションが 2 つできますが、回を取れる（`/claim`）のは先に来た 1 つだけで、取れなかったほうは何もせずに降ります（`test/worker/fire-ports.test.ts`）。
+- D1 の `routine_fire_attempts.port` に、呼んだ口の名前を残します。1 つめは `default`・`login:<小文字のログイン名>`、2 つめからは後ろに `#<何番め>` を付けます（例 `login:dev-a#2`・`default#2`）。URL とトークンは残しません。
 
 ### 口を登録する手順（人の作業）
 
 値の実物は、このリポジトリ（公開）・Issue・PR・コメントに書きません。
 
-1. 登録する人ごとに、その人のアカウントで実装の Routine を作り、API のトリガーを足して、トリガーの URL とトークンを控えます（作り方は `docs/runbook-live.md` の 2-1。指示文は同じ `docs/routine-prompt.md`）。Routine の環境には、`/claim` の鍵（`FACTORY_CLAIM_KEY`）と知らせの鍵（`FACTORY_SIGNAL_KEY`）も、ほかの Routine と同じ値で置きます。
-2. 手元で、次の形の JSON を作ります（ここに書いたのは形だけの作り物です）。キーは GitHub のログイン名（大文字と小文字は区別しない）、`url` は `https://` で始まるトリガーの URL、`token` はトリガーのトークンです。
+1. 登録する人ごとに、その人のアカウントで実装の Routine を作り、API のトリガーを足して、トリガーの URL とトークンを控えます（作り方は `docs/runbook-live.md` の 2-1。指示文は同じ `docs/routine-prompt.md`）。控えの口は、別の Routine（同じ人の別のアカウントなど）を同じように作ります。Routine の環境には、`/claim` の鍵（`FACTORY_CLAIM_KEY`）と知らせの鍵（`FACTORY_SIGNAL_KEY`）も、ほかの Routine と同じ値で置きます。
+2. 手元で、その人の口の並びの JSON を作ります（ここに書いたのは形だけの作り物です）。並びの順が試す順です。`url` は `https://` で始まるトリガーの URL、`token` はトリガーのトークンです。1 組だけなら、並びにせず `{ "url": …, "token": … }` でも書けます。
 
    ```json
-   {
-     "dev-a": { "url": "https://<トリガーの URL>", "token": "<トリガーのトークン>" },
-     "dev-b": { "url": "https://<トリガーの URL>", "token": "<トリガーのトークン>" }
-   }
+   [
+     { "url": "https://<1 つめのトリガーの URL>", "token": "<トークン>" },
+     { "url": "https://<2 つめのトリガーの URL>", "token": "<トークン>" },
+     { "url": "https://<3 つめのトリガーの URL>", "token": "<トークン>" }
+   ]
    ```
 
-3. 秘密の値として入れます（標準入力から渡し、シェルの履歴やファイルに残さない）。
+3. その人の秘密の値として入れます（標準入力から渡し、シェルの履歴やファイルに残さない）。名前は `ROUTINE_FIRE_PORTS_` の後ろに、ログイン名を大文字にし `-` を `_` に替えたものを付けます（例: `dev-a` → `ROUTINE_FIRE_PORTS_DEV_A`。GitHub のログイン名に `_` は使えないので、重ならない）。
 
    ```bash
-   npx wrangler secret put ROUTINE_FIRE_PORTS
+   npx wrangler secret put ROUTINE_FIRE_PORTS_DEV_A
    ```
 
-4. 人を足す・外すときは、全体の JSON を作り直して、もう一度 `secret put` します（1 人分だけを足す口はありません）。
-5. 形の合わない行（ログイン名の形でない・`url` が `https://` でない・`token` が空・同じ人が 2 回）は使わず、Worker の記録に「何番めの行の形が合いません」とだけ、同じ値については 1 回だけ出します（ログイン名・URL・トークンは出しません）。その人の Issue は既定の口で起動します。
+4. 人を足す・外す・口を替えるときは、その人の値だけを `secret put`・`secret delete` します。ほかの人の値には触りません。`wrangler deploy` は、`secrets.required` に無い秘密の値を消しません（Cloudflare の文書の「Wrangler will not delete your secrets … unless you run `wrangler secret delete <key>`」）。
+5. 既定の口に控えを足すときは、同じ形の並びを `ROUTINE_FIRE_PORTS_DEFAULT` に入れます（1 つめは `ROUTINE_FIRE_URL`・`ROUTINE_FIRE_TOKEN` のまま）。そのため、ログイン名が `default` の人は登録できません。
+6. 合わない値は使わず、Worker の記録（`console.error`）に、同じ値については 1 回だけ出します。人は名前の順で何人めか、口は何番めかだけを出します（ログイン名・URL・トークンは出しません）。
+   - 値が JSON として読めない・口が 1 つも無い・名前の形が合わない（大文字・数字・`_` でない）: その人だけ登録が無いものとし、既定の口で起動します。ほかの人には響きません。
+   - 形の合わない口（`url` が `https://` でない・`token` が空）: その口だけ使わず、ほかの口は使います。
+   - 上限（`FIRE_PORTS_PER_OWNER`）を超えた口: 使いません。
+
+| 環境変数               | 既定 | 意味                                                                     |
+| ---------------------- | ---- | ------------------------------------------------------------------------ |
+| `FIRE_PORTS_PER_OWNER` | `3`  | 1 人の口の数の上限（1 から 99 の整数）。合わない値は既定にし、記録に出す |
+
+`FIRE_PORTS_PER_OWNER` は秘密でない任意の設定の値です（`wrangler.jsonc` には書かず、ダッシュボードの変数か `wrangler deploy --var` で入れる）。手元の `wrangler dev` は、`secrets.required` に無い秘密の値を `.dev.vars` から読みません。手元で人ごとの口を試すときは、`.dev.vars` ではなく `--var` で渡します。
+
+### Cloudflare の上限と、人数の目安
+
+Cloudflare の Workers の上限（[Limits の「Environment variables」](https://developers.cloudflare.com/workers/platform/limits/#environment-variables)）。このセッションからは developers.cloudflare.com に届かなかったので、その文書の元の原稿（GitHub の `cloudflare/cloudflare-docs` の `src/content/docs/workers/platform/limits.mdx`。2026-12-16 に読んだもの）で確かめました。
+
+| 上限                                   | Workers Free | Workers Paid |
+| -------------------------------------- | ------------ | ------------ |
+| Variables per Worker（secrets + text） | 64           | 128          |
+| Variable size（1 つの値の大きさ）      | 5 KB         | 5 KB         |
+
+- 秘密の値は、変数と合わせて数えます（文書の「secrets + text」）。1 つの秘密の値の大きさの上限は、文書では変数と同じ「Variable size」の 5 KB です（秘密の値だけの別の上限は、この文書には書かれていません）。
+- 1 人の値の大きさ: 口 1 つは、URL（約 90 文字）とトークンと JSON の記号です。トークンの長さは確かめていませんが、200 文字としても 1 つ約 320 バイト、3 つで約 1 KB で、5 KB に収まります。
+- 人数: この Worker が今使う変数と秘密の値は、任意のものまで全部置いて 25 です（`wrangler.jsonc` の変数 6・`secrets.required` の 6・任意の秘密の値と変数 13: `GITHUB_READ_TOKEN`・`OTLP_KEY`・Slack の 3 つ・名前の設定の 4 つ・枠の 2 つ・`FIRE_PORTS_PER_OWNER`・`ROUTINE_FIRE_PORTS_DEFAULT`）。残りが人ごとの値の数なので、目安は Paid で 100 人まで、Free で 35 人までです（ほかの設定を足す余りを少し残す）。D1・Queues・Durable Object の結び付きが「secrets + text」に入るかは、文書からは読み取れないので、数えていません。
+
+### 確かめたこと（env の列挙）
+
+Worker は `ROUTINE_FIRE_PORTS_` で始まる環境の値を、`Object.keys(env)` で全部読みます（`src/ports.ts`）。
+
+- テスト（Vitest の Workers のプール）で、`ROUTINE_FIRE_PORTS_` で始まる結び付きが `Object.keys(env)` に並び、読めることを確かめています（`test/worker/fire-ports.test.ts`。値は `vitest.config.ts` の作り物）。
+- 手元の秘密の値の道でも確かめました。`.dev.vars` に置いた値（Wrangler は `secret_text` の結び付きにする）を `secrets.required` に足して Vitest で読むと、`Object.keys(env)` と `for … in` に並び、値も読めました（試しだけで、commit していません）。テストの台は、`secret_text` も変数（`plain_text`）も同じ text の結び付きとして workerd に渡します（`@cloudflare/vitest-plugin` の作り）。
+- 本物の Cloudflare の上で、秘密の値が `Object.keys(env)` に並ぶことは、このリポジトリからは確かめていません（デプロイは人の作業）。デプロイの後に、登録した人の Issue がその人の口で起動すること（D1 の `routine_fire_attempts.port`）を見て確かめます。
 
 ## Routine に渡すブランチ
 
@@ -80,4 +126,4 @@ PR を作るアカウント（`ROUTINE_PR_AUTHOR`。bot のことがある）の
 
 1. D1 のマイグレーション `0022_owners.sql` を当てます（列を足すだけ。前の Worker はそのまま動く）。
 2. Worker をデプロイします。順を逆にすると、受け箱（`director_inbox`）に新しい列で読み書きできず、当てるまでの間、受け箱に入れる GitHub の Webhook すべて・`/signal`（フックの知らせ）・OTLP の記録（生存の知らせ）・毎時の突き合わせと渡し直しが落ちます（作業中の回が、生存の知らせが届かずに期限切れになりうる）。
-3. 人ごとの口を使うなら、`ROUTINE_FIRE_PORTS` を入れます。入れるまでは、みな既定の口で起動します。
+3. 人ごとの口を使うなら、人ごとに `ROUTINE_FIRE_PORTS_<ログイン名>` を入れます（「口を登録する手順」）。入れるまでは、みな既定の口で起動します。#128 の Worker は D1 のマイグレーションを足しません（口ごとの失敗は指揮の Durable Object が持つ）。

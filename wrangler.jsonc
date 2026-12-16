@@ -72,8 +72,9 @@
   // 秘密の値の名前だけを書く（値は `wrangler secret put` で入れる。README の「秘密の値を置く」）。
   // 突き合わせの GITHUB_READ_TOKEN は任意（無ければ突き合わせを飛ばして記録に残す）なので、ここには書かない。
   // 人の番の Slack の知らせ（Issue #71。docs/slack.md）の SLACK_BOT_TOKEN・SLACK_USERS（ログイン名 → 利用者の ID の JSON）・
-  // SLACK_DIGEST_CHANNEL（まとめのチャンネルの ID）も任意なので、ここには書かない。人ごとの起動の口の ROUTINE_FIRE_PORTS
-  // （ログイン名 → Routine の起動の URL とトークンの JSON。Issue #125。docs/routines.md）も任意なので、ここには書かない。ID とログイン名を public のリポジトリに
+  // SLACK_DIGEST_CHANNEL（まとめのチャンネルの ID）も任意なので、ここには書かない。人ごとの起動の口の ROUTINE_FIRE_PORTS_<ログイン名>
+  // （その人の Routine の起動の URL とトークンの並びの JSON。人ごとに 1 つ）と ROUTINE_FIRE_PORTS_DEFAULT（Issue #125・#128。docs/routines.md）も
+  // 任意なので、ここには書かない（書くと、置いていない人の分でデプロイが止まる）。ID とログイン名を public のリポジトリに
   // 書かないよう、どれも秘密の値として入れる（トークンが無ければ Slack を呼ばず、送るはずだった中身を D1 に残す）
   "secrets": {
     "required": [

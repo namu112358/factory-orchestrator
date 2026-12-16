@@ -11,13 +11,17 @@
  * - "rate-limited-once": 1 回めだけ 429 と Retry-After を返し、2 回めから 200
  * - "server-error": いつも 503
  * - "network-error": 通信の失敗（例外を投げる）
+ * - "not-found": いつも 404（やり直しても無駄な答え。Issue #128）
+ * - "started-server-error": セッションは起動したのに 503 を返す（起動したかが分からない失敗。Issue #128）
  */
 export type FakeFireMode =
   | "ok"
   | "rate-limited"
   | "rate-limited-once"
   | "server-error"
-  | "network-error";
+  | "network-error"
+  | "not-found"
+  | "started-server-error";
 
 export type FakeFireCall = {
   url: string;
@@ -76,6 +80,11 @@ export class FakeFire {
       }
     }
     if (this.mode === "server-error") return Response.json({ type: "error" }, { status: 503 });
+    if (this.mode === "not-found") return Response.json({ type: "error" }, { status: 404 });
+    if (this.mode === "started-server-error") {
+      ++this.sessions;
+      return Response.json({ type: "error" }, { status: 503 });
+    }
     const limited =
       this.mode === "rate-limited" || (this.mode === "rate-limited-once" && !this.limitedOnce);
     if (limited) {

@@ -1,91 +1,268 @@
 /**
- * 人ごとの起動の口と枠の設定（Issue #125。core/ports.ts）。URL・トークン・ログイン名はすべて作り物。
+ * 人ごとの起動の口と枠の設定（Issue #125・#128。core/ports.ts）。URL・トークン・ログイン名はすべて作り物。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
-  choosePort,
+  candidatePorts,
   DEFAULT_LIMITS,
   DEFAULT_PORT,
+  fireRetryDelay,
+  loginOfVarSuffix,
   parseLimits,
-  parsePorts,
+  parsePortBook,
+  pickPort,
+  portName,
   portOf,
+  portSpent,
+  portsVarName,
   personPort,
+  type PortVars,
 } from "../../src/core/ports.ts";
+import { backoffSeconds, MAX_FIRE_FAILURES } from "../../src/core/dispatch.ts";
 
 const URL_A = "https://fire-a.invalid/v1/claude_code/routines/trig_a/fire";
 const URL_B = "https://fire-b.invalid/v1/claude_code/routines/trig_b/fire";
+const URL_C = "https://fire-c.invalid/v1/claude_code/routines/trig_c/fire";
+const URL_D = "https://fire-d.invalid/v1/claude_code/routines/trig_d/fire";
 
-describe("parsePorts（ROUTINE_FIRE_PORTS）", () => {
-  it("空・無しなら口は無い", () => {
-    assert.equal(parsePorts(undefined).ports.size, 0);
-    assert.equal(parsePorts("  ").ports.size, 0);
-    assert.deepEqual(parsePorts("").problems, []);
+const port = (url: string, token: string) => ({ url, token });
+const book = (vars: Partial<PortVars>) => parsePortBook({ people: [], ...vars });
+
+describe("秘密の値の名前（ROUTINE_FIRE_PORTS_<ログイン名>）", () => {
+  it("ログイン名は大文字にし、- は _ に替える。戻すと小文字のログイン名", () => {
+    assert.equal(portsVarName("dev-a"), "ROUTINE_FIRE_PORTS_DEV_A");
+    assert.equal(portsVarName("Dev9"), "ROUTINE_FIRE_PORTS_DEV9");
+    assert.equal(loginOfVarSuffix("DEV_A"), "dev-a");
+    assert.equal(loginOfVarSuffix("DEV9"), "dev9");
   });
 
-  it("ログイン名 → URL とトークン。ログイン名は小文字にそろえる", () => {
-    const { ports, problems } = parsePorts(
-      JSON.stringify({
-        "Dev-A": { url: URL_A, token: "tok-a" },
-        "dev-b": { url: URL_B, token: "tok-b" },
-      }),
-    );
-    assert.deepEqual(problems, []);
-    assert.deepEqual(
-      [...ports.entries()],
-      [
-        ["dev-a", { url: URL_A, token: "tok-a" }],
-        ["dev-b", { url: URL_B, token: "tok-b" }],
-      ],
-    );
-  });
-
-  it("読めない・形の合わない行は使わず、理由を残す（理由に名前も値も入れない）", () => {
-    assert.deepEqual(parsePorts("{").problems, ["ROUTINE_FIRE_PORTS が JSON として読めません"]);
-    assert.deepEqual(parsePorts("[]").problems, [
-      "ROUTINE_FIRE_PORTS がオブジェクトではありません",
-    ]);
-    const { ports, problems } = parsePorts(
-      JSON.stringify({
-        "dev-a": { url: URL_A, token: "tok-a" },
-        "bot[bot]": { url: URL_B, token: "tok-x" },
-        "dev-c": { url: "http://plain.invalid/fire", token: "tok-c" },
-        "dev-d": { url: URL_B, token: "" },
-        "dev-e": "secret-like",
-        "DEV-A": { url: URL_B, token: "tok-dup" },
-      }),
-    );
-    assert.deepEqual([...ports.keys()], ["dev-a"]);
-    assert.equal(ports.get("dev-a")?.token, "tok-a", "同じ人の後の行は捨てる");
-    assert.equal(problems.length, 5);
-    for (const p of problems) assert.doesNotMatch(p, /dev-|tok-|invalid|secret/);
+  it("大文字・数字・_ の形でない・ログイン名にならない名前は null", () => {
+    assert.equal(loginOfVarSuffix("dev_a"), null);
+    assert.equal(loginOfVarSuffix("_DEV"), null);
+    assert.equal(loginOfVarSuffix(""), null);
   });
 });
 
-describe("choosePort・portOf（起動の口を決める）", () => {
-  const logins = new Set(["dev-a"]);
-
-  it("登録のある人はその人の口、無い人・持ち主が分からないときは既定の口", () => {
-    assert.equal(choosePort("Dev-A", logins, true), "login:dev-a");
-    assert.equal(choosePort("dev-b", logins, true), DEFAULT_PORT);
-    assert.equal(choosePort(null, logins, true), DEFAULT_PORT);
+describe("parsePortBook（人ごとの口の並びと既定の口の並び）", () => {
+  it("何も無ければ口は無い", () => {
+    assert.deepEqual(book({}), { book: { people: new Map(), fallback: [] }, problems: [] });
   });
 
-  it("既定の口も無ければ null（起動せずに人の番にする）", () => {
-    assert.equal(choosePort("dev-b", logins, false), null);
-    assert.equal(choosePort(null, new Set(), false), null);
-    assert.equal(choosePort("dev-a", logins, false), "login:dev-a");
+  it("1 組だけの値・並びの値を読む。並びの順が試す順", () => {
+    const { book: b, problems } = book({
+      people: [
+        ["DEV_A", JSON.stringify({ url: URL_A, token: "tok-a" })],
+        [
+          "DEV_B",
+          JSON.stringify([
+            { url: URL_B, token: "tok-b1" },
+            { url: URL_C, token: " tok-b2 " },
+          ]),
+        ],
+      ],
+    });
+    assert.deepEqual(problems, []);
+    assert.deepEqual(b.people.get("dev-a"), [port(URL_A, "tok-a")]);
+    assert.deepEqual(b.people.get("dev-b"), [port(URL_B, "tok-b1"), port(URL_C, "tok-b2")]);
   });
 
-  it("口の名前から URL とトークンを引く", () => {
-    const { ports } = parsePorts(JSON.stringify({ "dev-a": { url: URL_A, token: "tok-a" } }));
-    const fallback = { url: URL_B, token: "tok-default" };
-    assert.deepEqual(portOf(personPort("dev-a"), ports, fallback), { url: URL_A, token: "tok-a" });
-    assert.deepEqual(portOf(DEFAULT_PORT, ports, fallback), { url: URL_B, token: "tok-default" });
-    assert.equal(portOf(DEFAULT_PORT, ports, { url: URL_B }), null);
-    assert.equal(portOf(personPort("dev-b"), ports, fallback), null);
-    assert.equal(portOf("other", ports, fallback), null);
+  it("壊れた値の人は登録が無いもの（その人だけ既定の口）。ほかの人には響かない。理由に名前も値も入れない", () => {
+    const { book: b, problems } = book({
+      people: [
+        ["DEV_A", JSON.stringify([{ url: URL_A, token: "tok-a" }])],
+        ["DEV_B", "{not json"],
+        ["DEV_C", JSON.stringify([{ url: "http://plain.invalid/fire", token: "tok-c" }])],
+        ["DEV_D", "[]"],
+        ["dev_e", JSON.stringify([{ url: URL_A, token: "tok-e" }])],
+      ],
+      defaultUrl: URL_D,
+      defaultToken: "tok-default",
+    });
+    assert.deepEqual([...b.people.keys()], ["dev-a"]);
+    assert.deepEqual(candidatePorts("dev-b", b), [DEFAULT_PORT]);
+    assert.deepEqual(problems, [
+      "人ごとの口の値の 2 人め（名前の順）が JSON として読めません",
+      "人ごとの口の値の 3 人め（名前の順）の 1 番めの口の形が合いません",
+      "人ごとの口の値の 4 人め（名前の順）に口がありません",
+      "人ごとの口の値の 5 人め（名前の順）の名前の形が合いません",
+    ]);
+    for (const p of problems) assert.doesNotMatch(p, /dev|DEV|tok-|invalid/);
+  });
+
+  it("形の合わない口だけを飛ばし、合う口は使う", () => {
+    const { book: b, problems } = book({
+      people: [
+        [
+          "DEV_A",
+          JSON.stringify([
+            { url: URL_A, token: "" },
+            "secret-like",
+            { url: URL_B, token: "tok-a2" },
+          ]),
+        ],
+      ],
+    });
+    assert.deepEqual(b.people.get("dev-a"), [port(URL_B, "tok-a2")]);
+    assert.deepEqual(problems, [
+      "人ごとの口の値の 1 人め（名前の順）の 1 番めの口の形が合いません",
+      "人ごとの口の値の 1 人め（名前の順）の 2 番めの口の形が合いません",
+    ]);
+  });
+
+  it("1 人の口は FIRE_PORTS_PER_OWNER（既定 3）まで。超えた分は使わない", () => {
+    const four = JSON.stringify([
+      { url: URL_A, token: "t1" },
+      { url: URL_B, token: "t2" },
+      { url: URL_C, token: "t3" },
+      { url: URL_D, token: "t4" },
+    ]);
+    const { book: b, problems } = book({ people: [["DEV_A", four]] });
+    assert.equal(b.people.get("dev-a")?.length, 3);
+    assert.deepEqual(problems, [
+      "人ごとの口の値の 1 人め（名前の順）の 4 番めの口は、上限（3）を超えるので使いません",
+    ]);
+    assert.equal(
+      book({ people: [["DEV_A", four]], perOwner: "2" }).book.people.get("dev-a")?.length,
+      2,
+    );
+    const bad = book({ people: [["DEV_A", four]], perOwner: "0" });
+    assert.equal(bad.book.people.get("dev-a")?.length, 3);
+    assert.match(bad.problems[0] ?? "", /FIRE_PORTS_PER_OWNER が合いません/);
+  });
+
+  it("既定の口は ROUTINE_FIRE_URL・ROUTINE_FIRE_TOKEN を 1 つめに、ROUTINE_FIRE_PORTS_DEFAULT を後ろに。上限は合わせて数える", () => {
+    const { book: b, problems } = book({
+      defaultUrl: URL_A,
+      defaultToken: "tok-1",
+      defaultList: JSON.stringify([
+        { url: URL_B, token: "tok-2" },
+        { url: URL_C, token: "tok-3" },
+        { url: URL_D, token: "tok-4" },
+      ]),
+    });
+    assert.deepEqual(b.fallback, [
+      port(URL_A, "tok-1"),
+      port(URL_B, "tok-2"),
+      port(URL_C, "tok-3"),
+    ]);
+    assert.deepEqual(problems, [
+      "ROUTINE_FIRE_PORTS_DEFAULTの 3 番めの口は、上限（3）を超えるので使いません",
+    ]);
+    assert.deepEqual(
+      book({ defaultUrl: URL_A }).book.fallback,
+      [],
+      "トークンが無ければ 1 つめは無い",
+    );
+  });
+
+  it("#125 の ROUTINE_FIRE_PORTS は読まず、置かれていれば知らせる", () => {
+    assert.deepEqual(book({ legacy: true }).problems, [
+      "ROUTINE_FIRE_PORTS は読みません（人ごとの ROUTINE_FIRE_PORTS_<ログイン名> に分けてください）",
+    ]);
+  });
+});
+
+describe("candidatePorts・portOf（試す口の並びと、口の名前から URL とトークンを引く）", () => {
+  const { book: b } = book({
+    people: [
+      [
+        "DEV_A",
+        JSON.stringify([
+          { url: URL_A, token: "tok-a1" },
+          { url: URL_B, token: "tok-a2" },
+        ]),
+      ],
+    ],
+    defaultUrl: URL_C,
+    defaultToken: "tok-default",
+    defaultList: JSON.stringify([{ url: URL_D, token: "tok-default2" }]),
+  });
+
+  it("登録のある人はその人の口だけ（既定の口には移らない）。無い人・分からないときは既定の口の並び", () => {
+    assert.deepEqual(candidatePorts("Dev-A", b), ["login:dev-a", "login:dev-a#2"]);
+    assert.deepEqual(candidatePorts("dev-b", b), ["default", "default#2"]);
+    assert.deepEqual(candidatePorts(null, b), ["default", "default#2"]);
+    assert.deepEqual(candidatePorts("dev-b", { people: b.people, fallback: [] }), []);
+  });
+
+  it("口の名前から URL とトークンを引く（無い口は null）", () => {
+    assert.equal(portName(personPort("dev-a"), 1), "login:dev-a#2");
+    assert.deepEqual(portOf("login:dev-a", b), port(URL_A, "tok-a1"));
+    assert.deepEqual(portOf("login:dev-a#2", b), port(URL_B, "tok-a2"));
+    assert.deepEqual(portOf(DEFAULT_PORT, b), port(URL_C, "tok-default"));
+    assert.deepEqual(portOf("default#2", b), port(URL_D, "tok-default2"));
+    assert.equal(portOf("login:dev-a#3", b), null);
+    assert.equal(portOf("login:dev-a#1", b), null);
+    assert.equal(portOf("login:dev-b", b), null);
+    assert.equal(portOf("other", b), null);
+  });
+});
+
+describe("pickPort・portSpent・fireRetryDelay（次の口に移る）", () => {
+  const ports = ["login:dev-a", "login:dev-a#2", "login:dev-a#3"];
+  const T = 1_000_000;
+
+  it("使い切っていない・待っていない最初の口を選ぶ", () => {
+    assert.deepEqual(pickPort(ports, new Set(), new Map()), { kind: "go", port: "login:dev-a" });
+    assert.deepEqual(pickPort(ports, new Set(["login:dev-a"]), new Map()), {
+      kind: "go",
+      port: "login:dev-a#2",
+    });
+    assert.deepEqual(pickPort(ports, new Set(), new Map([["login:dev-a", T]])), {
+      kind: "go",
+      port: "login:dev-a#2",
+    });
+  });
+
+  it("どれも待っていれば、いちばん早く空く時刻まで待つ。どれも使い切っていれば none", () => {
+    const limited = new Map([
+      ["login:dev-a", T + 5000],
+      ["login:dev-a#2", T + 2000],
+      ["login:dev-a#3", T + 9000],
+    ]);
+    assert.deepEqual(pickPort(ports, new Set(), limited), { kind: "wait", until: T + 2000 });
+    assert.deepEqual(pickPort(ports, new Set(["login:dev-a#2"]), limited), {
+      kind: "wait",
+      until: T + 5000,
+    });
+    assert.deepEqual(pickPort(ports, new Set(ports), new Map()), { kind: "none" });
+    assert.deepEqual(pickPort([], new Set(), new Map()), { kind: "none" });
+  });
+
+  it("やり直しても無駄な答えはすぐ、5xx・通信の失敗は MAX_FIRE_FAILURES 回で、その口を使い切る", () => {
+    assert.equal(portSpent(false, 1), true);
+    assert.equal(portSpent(true, MAX_FIRE_FAILURES - 1), false);
+    assert.equal(portSpent(true, MAX_FIRE_FAILURES), true);
+  });
+
+  it("同じ口なら失敗の数で間を空け、別の口ならすぐ、待つなら空く時刻まで、無ければやり直さない", () => {
+    const error = { kind: "error" as const, retryable: true };
+    const go = (p: string) => ({ kind: "go" as const, port: p });
+    assert.equal(fireRetryDelay(error, go("login:dev-a"), "login:dev-a", 2, T), backoffSeconds(2));
+    assert.equal(fireRetryDelay(error, go("login:dev-a#2"), "login:dev-a", 5, T), 0);
+    assert.equal(fireRetryDelay(error, { kind: "wait", until: T + 1500 }, "login:dev-a", 5, T), 2);
+    assert.equal(fireRetryDelay(error, { kind: "none" }, "login:dev-a", 5, T), null);
+    const limited = { kind: "rate-limited" as const, delaySeconds: 120 };
+    assert.equal(fireRetryDelay(limited, go("login:dev-a#2"), "login:dev-a", 0, T), 0);
+    assert.equal(
+      fireRetryDelay(limited, { kind: "wait", until: T + 30_000 }, "login:dev-a", 0, T),
+      30,
+    );
+  });
+
+  it("口を知らない結果は今までどおり（429 は Retry-After、失敗は MAX_FIRE_FAILURES 回であきらめる）", () => {
+    assert.equal(fireRetryDelay({ kind: "rate-limited", delaySeconds: 90 }, null, null, 0, T), 90);
+    assert.equal(
+      fireRetryDelay({ kind: "error", retryable: true }, null, null, 1, T),
+      backoffSeconds(1),
+    );
+    assert.equal(
+      fireRetryDelay({ kind: "error", retryable: true }, null, null, MAX_FIRE_FAILURES, T),
+      null,
+    );
+    assert.equal(fireRetryDelay({ kind: "error", retryable: false }, null, null, 1, T), null);
   });
 });
 

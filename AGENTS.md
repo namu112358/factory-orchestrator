@@ -16,29 +16,29 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 
 ## 置き場
 
-| 場所                   | 置くもの                                                                                                                                        |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `wrangler.jsonc`       | Worker・Durable Object・Queues・D1・Cron の設定                                                                                                 |
-| `src/index.ts`         | Worker の入り口（Durable Object を書き出す）                                                                                                    |
-| `src/director.ts`      | 指揮の Durable Object（判定は `src/core/` を呼ぶだけ）                                                                                          |
-| `src/ingest.ts`        | 受け口（`POST /github`・`POST /signal`）                                                                                                        |
-| `src/forward.ts`       | 受け箱から指揮へ渡す・渡し直す                                                                                                                  |
-| `src/reconcile.ts`     | 毎時の突き合わせ（GitHub を読み、食い違いを指揮へ渡す）                                                                                         |
-| `src/dispatch.ts`      | 「すること」をキューに送る・キューの受け手（`/fire`・GitHub のラベル）                                                                          |
-| `src/routine.ts`       | `POST /claim`・`POST /done`                                                                                                                     |
-| `src/naming.ts`        | 名前の設定（ブランチの形・PR を作るアカウント・元のブランチ・CI のチェックの名前）を環境変数から読む（`docs/naming.md`）                        |
-| `src/ports.ts`         | 人ごとの起動の口（秘密の値 `ROUTINE_FIRE_PORTS`）と枠の設定（`WIP_LIMIT_PER_OWNER`・`WIP_LIMIT_TOTAL`）を環境変数から読む（`docs/routines.md`） |
-| `src/slack.ts`         | 人の番の Slack の知らせ（DM と毎時のまとめ。キューの受け手。`docs/slack.md`）                                                                   |
-| `src/core/`            | 番の移りと関門を決める関数・出来事を番の出来事に直す関数                                                                                        |
-| `test/core/`           | `src/core/` のテスト（`node:test`）                                                                                                             |
-| `test/worker/`         | Worker のテスト（Vitest。Worker の実行環境の中で動く）                                                                                          |
-| `test/worker/support/` | 偽の `/fire`・偽の GitHub・壊す試験の台（テストと壊す試験で使い回す）                                                                           |
-| `docs/`                | 計画の文書（`plans/cloudflare-factory-poc.md`）・Routine の指示文の案                                                                           |
-| `docs/jobs/`           | Routine の仕事（`job`）ごとの手順（指示文が読む。仕事を足すときはここ）                                                                         |
-| `migrations/`          | D1 のマイグレーション                                                                                                                           |
-| `.mergify.yml`         | Mergify のマージの条件（チェックの名前・PR を作るアカウントは `src/core/rules.ts` に合わせる）                                                  |
-| `.pullfrog/review.md`  | Pullfrog のレビューの基準（止める指摘・止めない指摘）                                                                                           |
-| `test/hooks/`          | `.claude/hooks/` のフック（`notify.mjs`・`owner-guard.mjs`）のテスト（`node:test`）                                                             |
+| 場所                   | 置くもの                                                                                                                                                                                                           |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `wrangler.jsonc`       | Worker・Durable Object・Queues・D1・Cron の設定                                                                                                                                                                    |
+| `src/index.ts`         | Worker の入り口（Durable Object を書き出す）                                                                                                                                                                       |
+| `src/director.ts`      | 指揮の Durable Object（判定は `src/core/` を呼ぶだけ）                                                                                                                                                             |
+| `src/ingest.ts`        | 受け口（`POST /github`・`POST /signal`）                                                                                                                                                                           |
+| `src/forward.ts`       | 受け箱から指揮へ渡す・渡し直す                                                                                                                                                                                     |
+| `src/reconcile.ts`     | 毎時の突き合わせ（GitHub を読み、食い違いを指揮へ渡す）                                                                                                                                                            |
+| `src/dispatch.ts`      | 「すること」をキューに送る・キューの受け手（`/fire`・GitHub のラベル）                                                                                                                                             |
+| `src/routine.ts`       | `POST /claim`・`POST /done`                                                                                                                                                                                        |
+| `src/naming.ts`        | 名前の設定（ブランチの形・PR を作るアカウント・元のブランチ・CI のチェックの名前）を環境変数から読む（`docs/naming.md`）                                                                                           |
+| `src/ports.ts`         | 人ごとの起動の口（秘密の値 `ROUTINE_FIRE_PORTS_<ログイン名>`・`ROUTINE_FIRE_PORTS_DEFAULT`・`FIRE_PORTS_PER_OWNER`）と枠の設定（`WIP_LIMIT_PER_OWNER`・`WIP_LIMIT_TOTAL`）を環境変数から読む（`docs/routines.md`） |
+| `src/slack.ts`         | 人の番の Slack の知らせ（DM と毎時のまとめ。キューの受け手。`docs/slack.md`）                                                                                                                                      |
+| `src/core/`            | 番の移りと関門を決める関数・出来事を番の出来事に直す関数                                                                                                                                                           |
+| `test/core/`           | `src/core/` のテスト（`node:test`）                                                                                                                                                                                |
+| `test/worker/`         | Worker のテスト（Vitest。Worker の実行環境の中で動く）                                                                                                                                                             |
+| `test/worker/support/` | 偽の `/fire`・偽の GitHub・壊す試験の台（テストと壊す試験で使い回す）                                                                                                                                              |
+| `docs/`                | 計画の文書（`plans/cloudflare-factory-poc.md`）・Routine の指示文の案                                                                                                                                              |
+| `docs/jobs/`           | Routine の仕事（`job`）ごとの手順（指示文が読む。仕事を足すときはここ）                                                                                                                                            |
+| `migrations/`          | D1 のマイグレーション                                                                                                                                                                                              |
+| `.mergify.yml`         | Mergify のマージの条件（チェックの名前・PR を作るアカウントは `src/core/rules.ts` に合わせる）                                                                                                                     |
+| `.pullfrog/review.md`  | Pullfrog のレビューの基準（止める指摘・止めない指摘）                                                                                                                                                              |
+| `test/hooks/`          | `.claude/hooks/` のフック（`notify.mjs`・`owner-guard.mjs`）のテスト（`node:test`）                                                                                                                                |
 
 ## 決まり
 
