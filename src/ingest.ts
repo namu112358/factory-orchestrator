@@ -1,4 +1,5 @@
 import {
+  baseAdvanced,
   githubEventTime,
   githubRecord,
   ignoredReason,
@@ -7,20 +8,18 @@ import {
   reviewerToAsk,
   taskLabels,
   toTurnEvent,
-  writerFromPermission,
 } from "./core/github.ts";
 import { eventDiffSize, eventSha, prFact } from "./core/pulls.ts";
 import { parseSignal, signalToTurnEvent, type Signal } from "./core/signal.ts";
 import { keyReason, type RejectReason } from "./core/rejection.ts";
 import { DIRECTOR_NAME, type RecordStatement } from "./director.ts";
-import { GITHUB_API_VERSION } from "./dispatch.ts";
 import { handOver, type InboxInput, prepareRecord } from "./forward.ts";
 import { peopleOf } from "./core/person.ts";
 import { namingOf } from "./naming.ts";
-import type { ReconcileEnv } from "./reconcile.ts";
 import { rejectJson } from "./rejection.ts";
 import { repositoryOf } from "./repository.ts";
 import { withRunColumn } from "./run-column.ts";
+import { fetchWriter } from "./writer.ts";
 
 /** フックの知らせの鍵を受けるヘッダ（無ければ `Authorization: Bearer` を見る） */
 export const SIGNAL_KEY_HEADER = "x-factory-signal-key";
@@ -213,11 +212,16 @@ export async function handleGithub(
   const pull = fact === null ? {} : { pull: fact };
   // Issue の出来事の人（送り手・担当者・作った人）。指揮が回の持ち主を決める（Issue #125。core/person.ts）
   const people = turn ? peopleOf(event, payload) : null;
+  // 土台のブランチが進んだ（土台へ向けた PR のマージ・土台への送り）。指揮が、開いた PR のある Issue を見直す（Issue #270）
+  const moved = baseAdvanced(event, payload, naming);
+  const base = moved ? { baseMoved: true as const } : {};
   const input: InboxInput | null = turn
-    ? { ...turn, ...(people ? { people } : {}), ...pull }
+    ? { ...turn, ...(people ? { people } : {}), ...pull, ...base }
     : fact
-      ? { issue: fact.issue ?? 0, event: null, pull: fact }
-      : null;
+      ? { issue: fact.issue ?? 0, event: null, pull: fact, ...base }
+      : moved
+        ? { issue: 0, event: null, ...base }
+        : null;
 
   // 記録は D1 に書く。書けなければ指揮の送り待ちに積む（Issue #249）
   let duplicate = false;
@@ -250,10 +254,6 @@ export async function handleGithub(
   return json(deferred ? { stored: true, deferred: true } : { stored: true });
 }
 
-/** GitHub の API の口（GITHUB_API_URL が無ければ本物の口） */
-const DEFAULT_GITHUB_API = "https://api.github.com";
-const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-
 /**
  * 書き手の権限を GitHub に聞くのを待つ長さ（ミリ秒）。GitHub の Webhook は 10 秒で切れるので、返らない問い合わせで
  * 出来事ごと落とさないよう、その前に諦めて「聞けなかった（unverified）」にする
@@ -278,7 +278,7 @@ async function askWriter(
   } catch (error) {
     console.error("覚えている書き手の権限を指揮に聞けませんでした", error);
   }
-  const writer = await fetchWriter(env as unknown as ReconcileEnv, login, fetcher, timeoutMs);
+  const writer = await fetchWriter(env, login, fetcher, timeoutMs);
   if (writer === null) return null;
   try {
     await director.rememberPermission(login, writer);
@@ -286,46 +286,6 @@ async function askWriter(
     console.error("書き手の権限を指揮に覚えさせられませんでした", error);
   }
   return writer;
-}
-
-/**
- * `GET /repos/{owner}/{repo}/collaborators/{username}/permission` を、読み取りのトークン（GITHUB_READ_TOKEN）で 1 回だけ呼ぶ。
- * トークン・リポジトリの名前が無い・届かない・timeoutMs の間に返らない・2xx でない（上限の 403・429 を含む）・
- * 答えが読めないときは null（数えない側に倒す）。
- */
-async function fetchWriter(
-  env: ReconcileEnv,
-  login: string,
-  fetcher: typeof fetch,
-  timeoutMs: number,
-): Promise<boolean | null> {
-  const token = env.GITHUB_READ_TOKEN;
-  const repository = env.GITHUB_REPOSITORY ?? "";
-  if (!token || !REPOSITORY.test(repository)) return null;
-  const api = env.GITHUB_API_URL || DEFAULT_GITHUB_API;
-  try {
-    const response = await fetcher(
-      `${api}/repos/${repository}/collaborators/${encodeURIComponent(login)}/permission`,
-      {
-        signal: AbortSignal.timeout(timeoutMs),
-        headers: {
-          accept: "application/vnd.github+json",
-          authorization: `Bearer ${token}`,
-          "user-agent": "routines-metrics",
-          "x-github-api-version": GITHUB_API_VERSION,
-        },
-      },
-    );
-    if (!response.ok) {
-      console.warn("書き手の権限を GitHub に聞けませんでした", response.status);
-      await response.body?.cancel();
-      return null;
-    }
-    return writerFromPermission(await response.json());
-  } catch (error) {
-    console.warn("書き手の権限を GitHub に聞けませんでした", error);
-    return null;
-  }
 }
 
 /**

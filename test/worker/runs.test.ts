@@ -302,8 +302,8 @@ describe("runs（回の表）", () => {
     });
     expect(first.ended_at).toBe(second.requested_at);
     expect(second).toMatchObject({ run: 2, job: "implement", end_kind: null, ended_at: null });
-    // 作り直しの問い合わせ（queries/rebuild-runs.sql）は、前の決まりの番の移りの理由（expire）から終わりを読むので、
-    // plan の見直しが決めた終わり（run-end）を作り直せない。ここでは比べない（Issue #154 の残り）
+    // 作り直しの問い合わせ（queries/rebuild-runs.sql）は、見直しの記録の end-run から期限切れを作り直す（Issue #217）
+    await expectRebuildMatches();
   });
 
   it("起動をあきらめた回は fire-failed（5xx の回数を fire_failures に持つ）", async () => {
@@ -323,7 +323,8 @@ describe("runs（回の表）", () => {
       session_id: null,
     });
     expect(run.fire_failures).toBeGreaterThan(0);
-    // 作り直しの問い合わせは、plan の起動の失敗の終わりを作り直せない（上の expired と同じ。Issue #154 の残り）
+    // 作り直しの問い合わせは、起動した試みが無く wait = fire-failed になった見直しの記録から、起動の失敗を作り直す（Issue #217）
+    await expectRebuildMatches();
   });
 
   it("人が止めた回（取られる前に人が needs:help を付けた）は superseded", async () => {

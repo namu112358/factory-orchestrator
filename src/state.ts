@@ -11,6 +11,10 @@ import { rejectJson } from "./rejection.ts";
  * firePorts: 起動の口ごとの、この時間の幅に呼んだ回数・残り・待たせている仕事（Issue #238。呼んだ口だけ）。
  * d1: 指揮が D1 に書けているか・送り待ちの記録の数・最後に書けた時刻と書けなかった時刻（Issue #249。D1 に書けない間は
  * failing が true になり、pending が溜まる）。
+ * ports: 起動の上限（429）で今待っている口の名前（D1 の routine_fire_attempts.port と同じ）と、待つ終わりの時刻
+ * （Issue #201。過ぎた口は出さない。口の URL・起動の ID・トークンは出さない）。
+ * plan の各行の fireWait: 上限で起動を待っている間だけ、受け直す時刻（until）と待たせた口（port。決まらなければ null）。
+ * 起動中の借り・待っていないときは null（Issue #201）。読むだけで、指揮には書き込まない。
  */
 export async function handleState(request: Request, env: Env): Promise<Response> {
   const auth = request.headers.get("authorization");
@@ -18,8 +22,15 @@ export async function handleState(request: Request, env: Env): Promise<Response>
   const keyFailure = await checkKey(env.STATE_READ_KEY, given);
   if (keyFailure) return rejectJson("認められません", 401, keyFailure);
   const director = env.DIRECTOR.getByName(DIRECTOR_NAME);
+  const plan = await director.planSnapshot();
+  const limits = await director.fireLimits();
+  const waits = new Map(limits.waits.map((w) => [`${w.issue}/${w.run}`, w.wait]));
   return Response.json({
-    plan: await director.planSnapshot(),
+    plan: plan.map((row) => ({
+      ...row,
+      fireWait: row.run === null ? null : (waits.get(`${row.issue}/${row.run}`) ?? null),
+    })),
+    ports: limits.ports,
     firePorts: await director.firePorts(),
     d1: await director.d1Status(),
   });

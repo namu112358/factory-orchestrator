@@ -166,12 +166,13 @@ describe("GET /state", () => {
       headers: key === null ? {} : { authorization: `Bearer ${key}` },
     });
 
-  it("読むだけの鍵が合えば、plan（Issue ごとの見直しの答え）・firePorts（口ごとの起動の回数）・d1（D1 に書けているか）を返す", async () => {
+  it("読むだけの鍵が合えば、plan（Issue ごとの見直しの答え）・ports（上限で待っている口）・firePorts（口ごとの起動の回数）・d1（D1 に書けているか）を返す", async () => {
     const response = await getState(env.STATE_READ_KEY);
     expect(response.status).toBe(200);
     const body = await response.json<Record<string, unknown>>();
-    expect(Object.keys(body)).toEqual(["plan", "firePorts", "d1"]);
+    expect(Object.keys(body)).toEqual(["plan", "ports", "firePorts", "d1"]);
     expect(Array.isArray(body.plan)).toBe(true);
+    expect(Array.isArray(body.ports)).toBe(true);
     expect(Array.isArray(body.firePorts)).toBe(true);
     expect(Object.keys(body.d1 as object).sort()).toEqual(
       ["dead", "error", "failing", "pending", "since", "undispatched"].sort(),
@@ -203,11 +204,14 @@ describe("GET /state", () => {
       run: 1,
       turn: "ai",
       labelGaveUp: null,
+      // 上限（429）で待っていない（Issue #201）
+      fireWait: null,
     });
     expect(typeof issue?.reviewedAt, "見直した時刻がある").toBe("number");
-    expect(body.plan, "指揮の planSnapshot と同じ").toEqual(
-      JSON.parse(JSON.stringify(await f.stub.planSnapshot())),
-    );
+    expect(
+      body.plan.map(({ fireWait: _fireWait, ...row }) => row),
+      "fireWait のほかは、指揮の planSnapshot と同じ",
+    ).toEqual(JSON.parse(JSON.stringify(await f.stub.planSnapshot())));
   });
 
   it("鍵が合わない・無いときは 401", async () => {

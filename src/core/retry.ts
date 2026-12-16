@@ -17,11 +17,12 @@ export function afterForwardFailure(attempts: number): { attempts: number; skip:
 export const D1_DEAD_AFTER = 5;
 
 /**
- * D1 の誤りが、待てば通るもの（1 日の書き込みの上限・つながらない・時間切れ・混んでいる・中の誤り）か。
- * そうでない誤り（制約・表の形の食い違い・文の誤りなど）は、同じ記録を何度書いても落ちるとみなす（Issue #249）
+ * D1 の誤りが、同じ記録を何度書いても落ちるもの（制約に合わない・表や列が無い・文の誤り・値の型や数が合わない）か。
+ * ここに無い誤り（1 日の書き込みの上限・つながらない・時間切れ・混んでいる・知らない言い回し）は、待てば通るとみなし、
+ * 記録を別の表へ移さない（Issue #249。知らない一時的な誤りで、記録を移してしまわないため）
  */
-export function isTransientD1Error(message: string): boolean {
-  return /row (write|read) limit|exceeded|network|connection|timed? ?out|timeout|overloaded|internal error|reset|unavailable|try again/i.test(
+export function isPermanentD1Error(message: string): boolean {
+  return /SQLITE_CONSTRAINT|constraint failed|no such (table|column)|has no column named|syntax error|SQLITE_MISMATCH|datatype mismatch|too many SQL variables|SQLITE_RANGE/i.test(
     message,
   );
 }

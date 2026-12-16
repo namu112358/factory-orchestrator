@@ -33,6 +33,12 @@ export const OUTSIDE_DEADLINE_MS = 4 * HOUR_MS;
  */
 export const APPROVAL_REMIND_MS = 24 * HOUR_MS;
 
+/**
+ * 理由のある人待ちが続いたとき、持ち主に Slack の DM をもう一度だけ送るまでの長さ（Issue #197）。暦の 24 時間（土日も数える）。
+ * 人待ちに入るごとに 1 回だけ。その後は毎時のまとめだけ
+ */
+export const HUMAN_REMIND_MS = 24 * HOUR_MS;
+
 /** 1 つの PR で起動する直し（fix）の回数の上限。これだけ直しても、また失敗したら人の番にして needs:help を写す */
 export const MAX_FIXES = 3;
 
@@ -101,6 +107,15 @@ export const PULLFROG_APP_SLUG = "pullfrog";
  * これは既定で、環境変数 ROUTINE_PR_AUTHOR で替えられる（core/naming.ts。docs/naming.md）
  */
 export const ROUTINE_PR_AUTHOR = "namu112358";
+
+/**
+ * マージの列のチェックの名前（Mergify が PR の頭の commit に付ける。Issue #270）と、「列のテストで落ちて外れた」と読む題
+ * （チェックの `output.title` の頭）。どちらも既定で、環境変数 MERGE_QUEUE_CHECK・MERGE_QUEUE_FAILED_TITLES で替えられる
+ * （core/naming.ts。docs/naming.md）。待っているだけ（「Waiting for queue conditions to match」）・人が外した
+ * （「Dequeued — pull request dequeued」）・条件が外れた（「Dequeued — queue conditions no longer match」）は、落ちたと読まない
+ */
+export const MERGE_QUEUE_CHECK = "Mergify Merge Queue";
+export const MERGE_QUEUE_FAILED_TITLES: readonly string[] = ["Dequeued — checks failed"];
 
 /** Pullfrog のレビューの書き手の login。この書き手の「変更を求める」レビューは、書き込みの権限の有無にかかわらず数える */
 export const PULLFROG_REVIEWER = "pullfrog[bot]";

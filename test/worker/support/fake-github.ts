@@ -19,7 +19,8 @@
  * - `GET /repos/{owner}/{repo}/commits/{sha}/check-runs`: チェック（`checks` に置いたもの。無ければ空）
  * - `GET /repos/{owner}/{repo}/pulls/{n}/reviews`: レビュー（`reviews` に置いたもの。無ければ空。Issue #133 の影が読む）
  * - `GET /repos/{owner}/{repo}/collaborators/{username}/permission`: 書き手の権限（`permissions` に置いた role_name。
- *   無ければ read。受け口が、author_association で数えなかったレビューの書き手について聞く。Issue #118）
+ *   無ければ read。受け口と指揮の見直しが、author_association で数えなかったレビューの書き手について聞く。Issue #118・#216）。
+ *   `permissionFailures` に置いた人は、置いた status で失敗する
  *
  * Issue の開閉・ラベル・PR は、テストが人の手の代わりに変える（`addLabel`・`close`・`pulls`）。
  * 書く口で本当に変わったラベル（付いていなかったものを付けた・付いていたものを外した）は、`echoes` に積む
@@ -73,6 +74,8 @@ export class FakeGithub {
       app?: { slug: string };
       started_at?: string;
       completed_at?: string;
+      /** チェックの題（マージの列のチェックの題を読む。Issue #270） */
+      output?: { title: string | null };
     }[]
   >();
   /** Issue のステータス（置いた Issue だけ、Issue の答えに status が入る。Issue #133） */
@@ -81,6 +84,8 @@ export class FakeGithub {
   readonly reviews = new Map<number, unknown[]>();
   /** 書き手の login（小文字）→ role_name（admin・maintain・write・triage・read）。無い人は read */
   readonly permissions = new Map<string, string>();
+  /** 書き手の権限の問い合わせを失敗させる人（小文字のログイン名 → 返す status。Issue #216） */
+  readonly permissionFailures = new Map<string, number>();
   readonly calls: { method: string; path: string }[] = [];
   failNext: { count: number; status: number } = { count: 0, status: 502 };
   hangNext = 0;
@@ -277,7 +282,10 @@ export class FakeGithub {
     }
     const permission = /^\/collaborators\/([^/]+)\/permission$/.exec(path);
     if (permission) {
-      const role = this.permissions.get(decodeURIComponent(permission[1]).toLowerCase()) ?? "read";
+      const login = decodeURIComponent(permission[1]).toLowerCase();
+      const failure = this.permissionFailures.get(login);
+      if (failure !== undefined) return Response.json({ message: "failed" }, { status: failure });
+      const role = this.permissions.get(login) ?? "read";
       const legacy = role === "maintain" ? "write" : role === "triage" ? "read" : role;
       return Response.json({ permission: legacy, role_name: role, user: null });
     }

@@ -184,3 +184,85 @@ describe("リファインメントと実装の枠を分ける（Issue #204）", 
     assert.deepEqual(selectToStart(states, owners, { ...split, total: 2 }), []);
   });
 });
+
+describe("実装の枠では直しの待ちを先に通す（Issue #253）", () => {
+  const split = { perOwner: 3, total: null, refinePerOwner: 3 };
+  const fixWait = (issue: number, since: number) =>
+    at(issue, "waiting", { waitingSince: since, work: "fix" });
+  const refineWait = (issue: number, since: number) =>
+    at(issue, "waiting", { waitingSince: since, work: "refine" });
+  const who = (issues: number[]) => new Map(issues.map((n): [number, string] => [n, "dev-a"]));
+
+  it("先に待っていた実装 3 本と後から待った直し 4 本で、空き 3 つなら直しの 3 本を待ち始めの早い順に選ぶ", () => {
+    const states = [
+      waiting(1, T),
+      waiting(2, T + MIN),
+      waiting(3, T + 2 * MIN),
+      fixWait(14, T + 13 * MIN),
+      fixWait(11, T + 10 * MIN),
+      fixWait(13, T + 12 * MIN),
+      fixWait(12, T + 11 * MIN),
+    ];
+    const owners = who([1, 2, 3, 11, 12, 13, 14]);
+    assert.deepEqual(selectToStart(states, owners, split), [11, 12, 13]);
+  });
+
+  it("直しの待ちどうし・実装の待ちどうしは、待ち始めた順（同じ時刻なら番号の小さい順）で選ぶ", () => {
+    const states = [
+      waiting(6, T + MIN),
+      waiting(5, T + MIN),
+      waiting(4, T),
+      fixWait(9, T + 5 * MIN),
+      fixWait(8, T + 3 * MIN),
+      fixWait(7, T + 5 * MIN),
+    ];
+    const limits = { perOwner: 6, total: null };
+    assert.deepEqual(selectToStart(states, who([4, 5, 6, 7, 8, 9]), limits), [8, 7, 9, 4, 5, 6]);
+  });
+
+  it("refinePerOwner があれば、直しの待ちがあっても、リファインメントの待ちはリファインメントの枠の空きで選ぶ", () => {
+    const states = [
+      refineWait(1, T),
+      refineWait(2, T + MIN),
+      refineWait(3, T + 2 * MIN),
+      refineWait(4, T + 3 * MIN),
+      waiting(5, T),
+      fixWait(6, T + 10 * MIN),
+      fixWait(7, T + 11 * MIN),
+      fixWait(8, T + 12 * MIN),
+    ];
+    const owners = who([1, 2, 3, 4, 5, 6, 7, 8]);
+    const chosen = selectToStart(states, owners, split);
+    assert.deepEqual(
+      chosen.filter((n) => n <= 4),
+      [1, 2, 3],
+    );
+    assert.deepEqual(
+      chosen.filter((n) => n > 4),
+      [6, 7, 8],
+    );
+  });
+
+  it("refinePerOwner が無い（1 つの枠の）ときも、直しの待ちを先に待っていた実装の待ちより先に選ぶ", () => {
+    const states = [at(1, "ai"), at(2, "outside"), waiting(3, T), fixWait(4, T + 10 * MIN)];
+    assert.deepEqual(selectToStart(states, who([1, 2, 3, 4])), [4]);
+    assert.deepEqual(selectToStart(states), [4]);
+  });
+
+  it("全体の上限（total）があるときも、直しの待ちが先に全体の枠を取る", () => {
+    const states = [
+      waiting(1, T),
+      waiting(2, T + MIN),
+      fixWait(3, T + 10 * MIN),
+      fixWait(4, T + 11 * MIN),
+    ];
+    const owners = new Map<number, string>([
+      [1, "dev-a"],
+      [2, "dev-b"],
+      [3, "dev-c"],
+      [4, "dev-d"],
+    ]);
+    assert.deepEqual(selectToStart(states, owners, { perOwner: 3, total: 2 }), [3, 4]);
+    assert.deepEqual(selectToStart(states, owners, { ...split, total: 3 }), [3, 4, 1]);
+  });
+});

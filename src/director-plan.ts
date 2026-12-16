@@ -15,7 +15,7 @@ import {
   START_DEADLINE_MS,
   WRITTEN_LABELS,
 } from "./core/rules.ts";
-import type { Observed } from "./core/observe.ts";
+import { carryConflict, type Observed } from "./core/observe.ts";
 import type { OwnerAnswer } from "./core/owner.ts";
 import { combineOwner } from "./core/owner.ts";
 import type { Ledger, Plan, RunEnd, RunRow, WaitReason, WaitRow } from "./core/plan.ts";
@@ -24,6 +24,7 @@ import {
   alive,
   applyPlan,
   awaitingFire,
+  conflictRecheck,
   claimed,
   finished,
   fireGaveUp,
@@ -47,7 +48,7 @@ import { initialState } from "./core/gate.ts";
 import type { CurrentRun } from "./core/pulls.ts";
 import type { Action, IssueState, Job, StatusLabel, Turn, Work } from "./core/types.ts";
 import type { Naming } from "./core/naming.ts";
-import { readObserved, type ObservedRead, type ReadEnv } from "./observe.ts";
+import { readObserved, type ObservedRead, type ReadEnv, type WriterAnswer } from "./observe.ts";
 import { refineLimitOf } from "./ports.ts";
 
 /** 読めなかった見直しを、やり直す回数の上限（超えたら記録して、毎時の突き合わせに任せる） */
@@ -58,6 +59,11 @@ export const READ_RETRY_MS = 60_000;
 export const REVIEWS_PER_ALARM = 20;
 /** 見直しを始めてから、終わらないまま（指揮が落ちた）もう一度見直すまでの間 */
 export const TAKEN_LEASE_MS = 5 * 60_000;
+/**
+ * 土台が進んでから、開いた PR のある Issue を見直すまでの間（Issue #270）。GitHub は、土台が進んだ後の衝突（`mergeable`）を
+ * 裏で計算し直すので、すぐに読むと計算中（衝突していないものとして読む）になりやすい
+ */
+export const BASE_MOVED_DELAY_MS = 60_000;
 /** 送ったラベルの書き込みを、書き終えないまま、送り直すまでの間（写しが失われたとき） */
 export const LABEL_RESEND_MS = 10 * 60_000;
 
@@ -165,6 +171,8 @@ export type PlanHost = {
   runFloor(issue: number): number;
   enterHuman(issue: number, why: HumanReason | null, now: number): void;
   githubFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+  /** レビューの書き手の書き込みの権限（Issue #216。覚え → 無ければ GitHub に聞く。asked は GitHub に聞いたか） */
+  isWriter(login: string): Promise<WriterAnswer>;
 };
 
 /** Issue ごとの見直しの答えの控え（決めるのには使わない。関門のほかの Issue の数え・GET /state・テストが読む） */
@@ -205,6 +213,8 @@ type IssueRow = {
   mode_add: string | null;
   approval_id: string | null;
   labels_at: number | null;
+  conflict_sha: string | null;
+  conflict_rechecks: number;
 };
 
 type RunTableRow = {
@@ -328,6 +338,16 @@ export class PlanEngine {
     // labels_at: ラベルの書き込みを送った時刻（書き終えないまま LABEL_RESEND_MS を過ぎたら、送り直す）
     if (!columns.includes("labels_at")) {
       this.sql.exec("ALTER TABLE plan_issues ADD COLUMN labels_at INTEGER");
+    }
+    // conflict_sha: 前の見直しで土台との衝突を読んだ頭の commit（衝突していないと読んだら NULL）・conflict_rechecks: 衝突が計算中で
+    // 続けて読み直した回数（Issue #270）
+    if (!columns.includes("conflict_sha")) {
+      this.sql.exec("ALTER TABLE plan_issues ADD COLUMN conflict_sha TEXT");
+    }
+    if (!columns.includes("conflict_rechecks")) {
+      this.sql.exec(
+        "ALTER TABLE plan_issues ADD COLUMN conflict_rechecks INTEGER NOT NULL DEFAULT 0",
+      );
     }
     // taken: 見直しを始めた（読み終えて決めるまで行を残す。途中で落ちても、TAKEN_LEASE_MS 後にもう一度見直す）。
     // 見直しの間に届いた合図は 0 に戻し、見直しの後も行を残す（次の 1 回）
@@ -507,6 +527,24 @@ export class PlanEngine {
     return all.length;
   }
 
+  /**
+   * 土台のブランチが進んだ（Issue #270）: 開いた PR のある Issue（前の見直しでレビュー待ち・Approve 待ち）を、急がない見直しに
+   * 積む。PR の無い Issue・直しの待ちや人待ちの Issue は積まない。合図は Issue ごとに 1 行にまとまる（signal）ので、同じマージの
+   * 出来事（PR のマージと土台への送り）や、続いたマージが何度届いても、見直しは Issue ごとに 1 回。GitHub が衝突を計算し終える
+   * のを待つため、BASE_MOVED_DELAY_MS 後に見直す。積んだ数を返す
+   */
+  baseMoved(now: number): number {
+    const issues = this.sql
+      .exec<{ issue: number }>(
+        "SELECT issue FROM plan_issues WHERE phase IN ('review-wait', 'approve-wait') ORDER BY issue",
+      )
+      .toArray()
+      .map((r) => r.issue);
+    for (const issue of issues)
+      this.signal(issue, "base-moved", false, now, now + BASE_MOVED_DELAY_MS);
+    return issues.length;
+  }
+
   // ---- 見直し ----
 
   private readsThisHour(now: number): number {
@@ -602,6 +640,7 @@ export class PlanEngine {
         {
           logins: [this.host.runOwner(issue)].flatMap((l) => (l === null ? [] : [l])),
           knownRefs: this.host.knownRefs(issue),
+          isWriter: (login) => this.host.isWriter(login),
         },
       );
     } catch (error) {
@@ -640,13 +679,37 @@ export class PlanEngine {
   /** 決めて、台帳と差分を書く（トランザクションの中で呼ぶ） */
   private decide(
     issue: number,
-    observed: Observed,
+    seen: Observed,
     cause: string,
     read: ObservedRead,
     now: number,
     timing: ReviewTiming,
   ): void {
     const head = this.ensure(issue);
+    // 衝突が計算中なら、前の見直しで同じ頭に読んだ衝突を捨てない。計算中は少し後に読み直す（上限まで。Issue #270）
+    const observed = carryConflict(seen, head.conflict_sha);
+    const pull = seen.pull?.state === "open" ? seen.pull : null;
+    const recheck = conflictRecheck(
+      pull?.conflictPending === true,
+      head.conflict_rechecks,
+      now,
+      this.settings().conflictRecheckMs,
+    );
+    const conflictSha =
+      pull === null
+        ? null
+        : pull.conflictPending
+          ? head.conflict_sha
+          : pull.conflict
+            ? pull.headSha
+            : null;
+    this.sql.exec(
+      "UPDATE plan_issues SET conflict_sha = ?, conflict_rechecks = ? WHERE issue = ?",
+      conflictSha,
+      recheck.count,
+      issue,
+    );
+    if (recheck.at !== null) this.signal(issue, "conflict-pending", true, now, recheck.at);
     const ledger = this.load(issue);
     const { others, owners } = this.gateInputs(issue, now);
     const waitingSince =
