@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import doubleLaunch from "../../queries/double-launch.sql?raw";
 import emptyLaunchRatio from "../../queries/empty-launch-ratio.sql?raw";
+import fireRateLimit from "../../queries/fire-rate-limit.sql?raw";
 import inboxBacklog from "../../queries/inbox-backlog.sql?raw";
 import phaseDurationsByTask from "../../queries/phase-durations-by-task.sql?raw";
 import phaseDurations from "../../queries/phase-durations.sql?raw";
@@ -525,6 +526,51 @@ describe("問い合わせ: 空振りの起動の割合", () => {
     expect(await run(emptyLaunchRatio)).toEqual([
       { fires: 0, empty_fires: 0, unknown_fires: 0, open_fires: 0, empty_ratio: null },
     ]);
+  });
+});
+
+describe("問い合わせ: 起動の API の上限の余裕（1 時間ごと）", () => {
+  const H = 60 * MIN;
+  const base = Date.UTC(2026, 11, 16, 5, 0, 0);
+  const call = (o: {
+    result: string | null;
+    at: number;
+    httpStatus?: number | null;
+    remaining?: number | null;
+    headers?: string | null;
+  }) =>
+    env.DB.prepare(
+      `INSERT INTO routine_fire_attempts
+         (id, issue, run, job, result, http_status, called_at, rate_limit_headers, rate_limit_remaining)
+       VALUES (?, 1, 1, 'implement', ?, ?, ?, ?, ?)`,
+    ).bind(nextId(), o.result, o.httpStatus ?? null, o.at, o.headers ?? null, o.remaining ?? null);
+
+  it("時間帯ごとの呼んだ数・起動・429・いちばん小さい残りを、新しい時間帯から返す（残りが全部 NULL なら NULL）", async () => {
+    await env.DB.batch([
+      // 05 時台: 起動 2（残り 9・3）、429 1（残り 0）、通信の失敗 1、結果の分からない試み（数えない）
+      call({ result: "fired", httpStatus: 200, at: base + 1 * MIN, remaining: 9, headers: "{}" }),
+      call({ result: "fired", httpStatus: 200, at: base + 20 * MIN, remaining: 3 }),
+      call({ result: "rate-limited", httpStatus: 429, at: base + 59 * MIN, remaining: 0 }),
+      call({ result: "error", at: base + 30 * MIN }),
+      call({ result: null, at: base + 40 * MIN }),
+      // 06 時台: 起動 1・やり直しても無駄な応答 1（呼んだ）。残りは返らない
+      call({ result: "fired", httpStatus: 200, at: base + H }),
+      call({ result: "fatal", httpStatus: 401, at: base + H + 5 * MIN }),
+      // 07 時台: 呼ばずに決めたもの（設定の欠け・影で捨てた）だけ → 行に出ない
+      call({ result: "fatal", at: base + 2 * H }),
+      call({ result: "dropped-shadow", at: base + 2 * H + MIN }),
+      // 08 時台: 429 だけ
+      call({ result: "rate-limited", httpStatus: 429, at: base + 3 * H + 10 * MIN, remaining: 2 }),
+    ]);
+    expect(await run(fireRateLimit)).toEqual([
+      { hour: "2026-12-16 08:00", calls: 1, fired: 0, rate_limited: 1, min_remaining: 2 },
+      { hour: "2026-12-16 06:00", calls: 2, fired: 1, rate_limited: 0, min_remaining: null },
+      { hour: "2026-12-16 05:00", calls: 4, fired: 2, rate_limited: 1, min_remaining: 0 },
+    ]);
+  });
+
+  it("呼んだ試みが無ければ、行を返さない", async () => {
+    expect(await run(fireRateLimit)).toEqual([]);
   });
 });
 

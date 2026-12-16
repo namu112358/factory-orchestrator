@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 
+import costByJob from "../../queries/cost-by-job.sql?raw";
 import costByIssue from "../../queries/otel-cost-by-issue.sql?raw";
 import stopReasons from "../../queries/otel-stop-reasons.sql?raw";
 
@@ -20,7 +21,7 @@ const event = (o: {
   at: number;
   issue?: number | null;
   run?: number | null;
-  session?: string;
+  session?: string | null;
   ccr?: string | null;
   tool?: string;
   success?: boolean;
@@ -46,7 +47,7 @@ const event = (o: {
     `e-${++seq}`,
     o.name,
     o.at,
-    o.session ?? "s1",
+    o.session === undefined ? "s1" : o.session,
     o.ccr ?? null,
     o.issue ?? null,
     o.run ?? null,
@@ -300,5 +301,146 @@ describe("queries/otel-cost-by-issue.sql（Issue と回ごとの費用とトー�
         last_at: 30,
       },
     ]);
+  });
+});
+
+describe("queries/cost-by-job.sql（仕事ごとの費用とトークン・その他）", () => {
+  beforeEach(async () => {
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM runs"),
+      env.DB.prepare("DELETE FROM sessions"),
+      env.DB.prepare("DELETE FROM routine_claims"),
+    ]);
+  });
+
+  /** 回の行（runs） */
+  const runRow = (issue: number, runNo: number, job: string | null) =>
+    env.DB.prepare("INSERT INTO runs (issue, run, job) VALUES (?, ?, ?)").bind(issue, runNo, job);
+
+  /** セッションの行（sessions。受け口が otel_events から書く形を、ここでは直に入れる） */
+  const sessionRow = (id: string, issue: number | null, runNo: number | null) =>
+    env.DB.prepare("INSERT INTO sessions (session_id, issue, run) VALUES (?, ?, ?)").bind(
+      id,
+      issue,
+      runNo,
+    );
+
+  /** /claim の記録（routine_claims） */
+  const claimRow = (id: string, issue: number, runNo: number, claimed: boolean, session: string) =>
+    env.DB.prepare(
+      `INSERT INTO routine_claims (id, issue, run, job, claimed, session_id, received_at)
+       VALUES (?, ?, ?, 'implement', ?, ?, 1)`,
+    ).bind(id, issue, runNo, Number(claimed), session);
+
+  const request = (session: string | null, cost: number, input: number, output = 0) =>
+    event({ name: "claude_code.api_request", at: 1, session, cost, input, output });
+
+  it("回に結べるセッションを仕事ごとに足し、結べないセッションを「その他」に入れる", async () => {
+    await env.DB.batch([
+      runRow(7, 1, "implement"),
+      runRow(7, 2, "fix"),
+      runRow(8, 1, "implement"),
+      runRow(9, 1, null),
+      // 1. /claim（routine_claims.session_id）で回 7-1 に結べるセッション（factory.* が無い）
+      sessionRow("sa", null, null),
+      claimRow("claim-sa", 7, 1, true, "sa"),
+      event({
+        name: "claude_code.api_request",
+        at: 1,
+        session: "sa",
+        cost: 0.1,
+        input: 100,
+        output: 10,
+        cacheRead: 5,
+        cacheCreation: 1,
+      }),
+      event({ name: "claude_code.tool_result", at: 2, session: "sa" }),
+      // 2. factory.issue・factory.round（sessions.issue/run）で回に結べるセッション
+      sessionRow("sb", 8, 1),
+      request("sb", 0.2, 200, 20),
+      sessionRow("sc", 7, 2),
+      request("sc", 0.05, 50, 5),
+      sessionRow("sd", 9, 1),
+      request("sd", 0.01, 10),
+      // 3. どちらでも結べないセッション
+      // issue だけあって run が無い（/claim でも結べない）
+      sessionRow("se", 7, null),
+      request("se", 0.3, 300),
+      // /claim で取れなかった（claimed = 0）
+      sessionRow("sf", null, null),
+      claimRow("claim-sf", 7, 1, false, "sf"),
+      request("sf", 0.4, 400),
+      // issue・run はあるが、回の行（runs）が無い
+      sessionRow("sg", 10, 1),
+      request("sg", 0.02, 20),
+      // session_id の無い記録
+      request(null, 0.5, 500),
+    ]);
+
+    const rows = await run<{ bucket: string; job: string | null; cost_usd: number }>(costByJob);
+    // 記録を直に入れたので、リポジトリの列は既定の値（Issue #135）
+    expect(rows).toEqual([
+      {
+        bucket: "job",
+        repository: "",
+        job: null,
+        runs: 1,
+        sessions: 1,
+        api_requests: 1,
+        input_tokens: 10,
+        output_tokens: 0,
+        cache_read_tokens: 0,
+        cache_creation_tokens: 0,
+        cost_usd: 0.01,
+      },
+      {
+        bucket: "job",
+        repository: "",
+        job: "fix",
+        runs: 1,
+        sessions: 1,
+        api_requests: 1,
+        input_tokens: 50,
+        output_tokens: 5,
+        cache_read_tokens: 0,
+        cache_creation_tokens: 0,
+        cost_usd: 0.05,
+      },
+      {
+        bucket: "job",
+        repository: "",
+        job: "implement",
+        runs: 2,
+        sessions: 2,
+        api_requests: 2,
+        input_tokens: 300,
+        output_tokens: 30,
+        cache_read_tokens: 5,
+        cache_creation_tokens: 1,
+        cost_usd: 0.3,
+      },
+      {
+        bucket: "other",
+        repository: "",
+        job: null,
+        runs: 0,
+        sessions: 3,
+        api_requests: 4,
+        input_tokens: 1220,
+        output_tokens: 0,
+        cache_read_tokens: 0,
+        cache_creation_tokens: 0,
+        cost_usd: 1.22,
+      },
+    ]);
+
+    // 各セッションが 1 つの回だけを取る見本なので、全行の合計は元の表の合計と合う
+    const [total] = await run<{ cost: number }>("SELECT SUM(cost_usd) AS cost FROM otel_events");
+    const sum = rows.reduce((acc, row) => acc + row.cost_usd, 0);
+    expect(sum).toBeCloseTo(total.cost, 6);
+  });
+
+  it("記録も回も無ければ行も無い", async () => {
+    expect(await run(costByJob)).toEqual([]);
   });
 });
