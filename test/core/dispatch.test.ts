@@ -7,12 +7,16 @@ import {
   classifyGithubResponse,
   DEFAULT_RETRY_AFTER_SECONDS,
   fireKey,
+  fireRateLimit,
   fireText,
   isFireRequest,
   isLabelSync,
   MAX_BACKOFF_SECONDS,
   MAX_DELAY_SECONDS,
+  MAX_RATE_LIMIT_HEADERS,
+  MAX_RATE_LIMIT_VALUE,
   parseFireResponse,
+  rateLimitResetAt,
   retryAfterSeconds,
 } from "../../src/core/dispatch.ts";
 
@@ -134,5 +138,142 @@ describe("GitHub への写し", () => {
       kind: "retry",
       delaySeconds: 120,
     });
+  });
+});
+
+describe("/fire の答えの上限のヘッダー（Issue #186）", () => {
+  const parse = (json: string | null) => (json === null ? null : (JSON.parse(json) as unknown));
+
+  it("許可リストに合う名前だけを、小文字の名前で JSON に残す", () => {
+    const r = fireRateLimit(
+      [
+        ["Retry-After", "30"],
+        ["anthropic-ratelimit-requests-limit", "50"],
+        ["X-RateLimit-Limit", "100"],
+        ["ratelimit-policy", "100;w=3600"],
+        ["authorization", "Bearer secret-token"],
+        ["set-cookie", "session=abc"],
+        ["location", "https://fire.invalid/v1/claude_code/routines/trig_x/fire"],
+        ["content-type", "application/json"],
+        ["x-request-id", "req_1"],
+        ["my-ratelimit-remaining", "3"],
+      ],
+      T,
+    );
+    assert.deepEqual(parse(r.headers), {
+      "retry-after": "30",
+      "anthropic-ratelimit-requests-limit": "50",
+      "x-ratelimit-limit": "100",
+      "ratelimit-policy": "100;w=3600",
+    });
+    assert.equal(r.headers?.includes("secret-token"), false);
+    assert.equal(r.headers?.includes("fire.invalid"), false);
+    assert.equal(r.remaining, null);
+    assert.equal(r.resetAt, null);
+  });
+
+  it("合うヘッダーが 1 つも無ければ、3 つとも null", () => {
+    assert.deepEqual(fireRateLimit([], T), { headers: null, remaining: null, resetAt: null });
+    assert.deepEqual(
+      fireRateLimit(
+        [
+          ["authorization", "Bearer secret"],
+          ["set-cookie", "a=b"],
+          ["content-type", "application/json"],
+        ],
+        T,
+      ),
+      { headers: null, remaining: null, resetAt: null },
+    );
+  });
+
+  it("残りの回数は、anthropic → x- → 頭なしの順で、最初に整数として読めたもの", () => {
+    const remaining = (pairs: [string, string][]) => fireRateLimit(pairs, T).remaining;
+    assert.equal(
+      remaining([
+        ["ratelimit-remaining", "9"],
+        ["x-ratelimit-remaining", "8"],
+        ["anthropic-ratelimit-requests-remaining", "7"],
+      ]),
+      7,
+    );
+    assert.equal(
+      remaining([
+        ["ratelimit-remaining", "9"],
+        ["anthropic-ratelimit-requests-remaining", "many"],
+        ["x-ratelimit-remaining", " 8 "],
+      ]),
+      8,
+    );
+    assert.equal(remaining([["ratelimit-remaining", "0"]]), 0);
+    assert.equal(remaining([["ratelimit-remaining", "-1"]]), null);
+    assert.equal(remaining([["ratelimit-remaining", "1.5"]]), null);
+    assert.equal(remaining([["anthropic-ratelimit-tokens-remaining", "1000"]]), null);
+  });
+
+  it("上限が戻る時刻: RFC 3339・エポックのミリ秒・エポックの秒・今からの秒を読み、読めない値は null", () => {
+    assert.equal(rateLimitResetAt("2026-12-15T02:00:00Z", T), Date.UTC(2026, 11, 15, 2, 0, 0));
+    assert.equal(
+      rateLimitResetAt("2026-12-15T11:00:00.500+09:00", T),
+      Date.UTC(2026, 11, 15, 2, 0, 0, 500),
+    );
+    assert.equal(rateLimitResetAt("1765764000000", T), 1_765_764_000_000);
+    assert.equal(rateLimitResetAt("1765764000", T), 1_765_764_000_000);
+    assert.equal(rateLimitResetAt("60", T), T + 60_000);
+    assert.equal(rateLimitResetAt("0", T), T);
+    assert.equal(rateLimitResetAt("999999999", T), T + 999_999_999_000);
+    assert.equal(rateLimitResetAt("1000000000", T), 1_000_000_000_000);
+    for (const bad of ["", "soon", "-5", "1.5", "Wed, 21 Oct 2026 07:28:00 GMT", "2026-12-15"]) {
+      assert.equal(rateLimitResetAt(bad, T), null, bad);
+    }
+  });
+
+  it("戻る時刻は anthropic → x- → 頭なしの順で、最初に読めたもの", () => {
+    const resetAt = (pairs: [string, string][]) => fireRateLimit(pairs, T).resetAt;
+    assert.equal(
+      resetAt([
+        ["ratelimit-reset", "30"],
+        ["x-ratelimit-reset", "1765764000"],
+        ["anthropic-ratelimit-requests-reset", "2026-12-15T02:00:00Z"],
+      ]),
+      Date.UTC(2026, 11, 15, 2, 0, 0),
+    );
+    assert.equal(
+      resetAt([
+        ["anthropic-ratelimit-requests-reset", "later"],
+        ["ratelimit-reset", "30"],
+      ]),
+      T + 30_000,
+    );
+    assert.equal(resetAt([["x-ratelimit-reset", "bad"]]), null);
+  });
+
+  it("値は 200 文字で切り、残すのは 20 個まで（数の列は切る前の並びからも読む）", () => {
+    const long = "a".repeat(MAX_RATE_LIMIT_VALUE + 50);
+    const many: [string, string][] = Array.from({ length: MAX_RATE_LIMIT_HEADERS + 5 }, (_, i) => [
+      `x-ratelimit-extra-${String(i).padStart(2, "0")}`,
+      i === 0 ? long : String(i),
+    ]);
+    many.push(["ratelimit-remaining", "4"]);
+    const r = fireRateLimit(many, T);
+    const kept = parse(r.headers) as Record<string, string>;
+    assert.equal(Object.keys(kept).length, MAX_RATE_LIMIT_HEADERS);
+    assert.equal(kept["x-ratelimit-extra-00"], "a".repeat(MAX_RATE_LIMIT_VALUE));
+    assert.equal(kept["x-ratelimit-extra-19"], "19");
+    assert.equal(kept["x-ratelimit-extra-20"], undefined);
+    assert.equal(kept["ratelimit-remaining"], undefined);
+    assert.equal(r.remaining, 4);
+  });
+
+  it("同じ名前が 2 回あれば、先のものを使う（大文字と小文字は同じ名前）", () => {
+    const r = fireRateLimit(
+      [
+        ["X-RateLimit-Remaining", "5"],
+        ["x-ratelimit-remaining", "6"],
+      ],
+      T,
+    );
+    assert.deepEqual(parse(r.headers), { "x-ratelimit-remaining": "5" });
+    assert.equal(r.remaining, 5);
   });
 });
