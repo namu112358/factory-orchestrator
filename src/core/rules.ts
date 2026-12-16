@@ -99,3 +99,13 @@ export const PULLFROG_REVIEWER = "pullfrog[bot]";
  * 書き込みの権限のある人だけ（ほかの人のレビューで、直す仕事を起動しない）
  */
 export const REVIEW_WRITERS: readonly string[] = ["OWNER", "MEMBER", "COLLABORATOR"];
+
+/**
+ * author_association が REVIEW_WRITERS でない書き手について、GitHub に聞いた権限（collaborators/{username}/permission の
+ * role_name。無ければ permission）のうち、書き込みの権限として数えるもの（Issue #118）。
+ * 組織のリポジトリでは、籍を非公開にした内の人の author_association が CONTRIBUTOR・NONE で届くことがあるため
+ */
+export const WRITE_ROLES: readonly string[] = ["admin", "maintain", "write"];
+
+/** GitHub に聞いた書き手の権限を、指揮が覚えておく間（ミリ秒。この間は同じ人について聞き直さない。Issue #118） */
+export const PERMISSION_CACHE_MS = 60 * 60 * 1000;

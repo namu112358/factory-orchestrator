@@ -12,8 +12,10 @@ import {
   CI_CHECK_NAMES,
   PULLFROG_APP_SLUG,
   PULLFROG_CHECK_NAME,
+  PERMISSION_CACHE_MS,
   PULLFROG_REVIEWER,
   REVIEW_WRITERS,
+  WRITE_ROLES,
 } from "./rules.ts";
 import type { LabelChange } from "./echo.ts";
 import type { TurnEvent } from "./types.ts";
@@ -56,6 +58,20 @@ export type IssueTurnEvent = { issue: number; event: TurnEvent };
  * wrong-app: 合否のチェックの名前でも、決めた App が付けたものでないので数えなかった
  */
 export type IgnoredReason = "echo" | "no-permission" | "fork" | "wrong-app";
+
+/**
+ * author_association で数えなかった書き手について、GitHub に権限を聞いた結果（github_events.permission_check。Issue #118）。
+ * write: 書き込みの権限があったので数えた（ignored は NULL）・
+ * denied: 書き込みの権限が無かった（ignored は no-permission）・
+ * unverified: 聞けなかった（上限・誤り・読むトークンが無い。数えず、ignored は no-permission）
+ */
+export type PermissionCheck = "write" | "denied" | "unverified";
+
+/**
+ * 番の出来事に直すときに、受け口が確かめて足す事実。
+ * writer: 変更を求めるレビューの書き手に、書き込みの権限があると GitHub に聞いて確かめた（author_association に依らず数える）
+ */
+export type Verified = { writer?: boolean };
 
 /** 割り当ての Routine が切るブランチ（`claude/issue-<番号>` で始まる）。PR から Issue を引くのに使う */
 const ISSUE_BRANCH = /^claude\/issue-(\d+)(?:[-/]|$)/;
@@ -365,11 +381,17 @@ function fromReview(p: Json, time: number, loose: Loosen = {}): IssueTurnEvent |
  *   チェックの commit が、その時の PR の頭と違えば（古い commit の結果）、直さない
  * - pull_request_review: 変更を求めた → review-changes（承認・コメントだけのレビューは直さない。合否はチェックで読む）。
  *   書き込みの権限のある人か Pullfrog のレビューで、対象の commit が PR の頭のものだけ
+ *   verified.writer（受け口が GitHub に聞いて、書き込みの権限があると確かめた。Issue #118）なら、author_association に依らず数える
  * PR から Issue は、PR のブランチの名前（`claude/issue-<番号>`）で引く（チェックは、付いた PR のうち引けた最初のもの）。引けなければ null。
  * fork から出た PR（isOwnPull でない）は、どの出来事も直さない（他人が、名前の合うブランチで番を動かせないように）。
  */
-export function toTurnEvent(event: string, payload: unknown, time: number): IssueTurnEvent | null {
-  return turnEventWith(event, payload, time, {});
+export function toTurnEvent(
+  event: string,
+  payload: unknown,
+  time: number,
+  verified: Verified = {},
+): IssueTurnEvent | null {
+  return turnEventWith(event, payload, time, verified.writer ? { anyReviewer: true } : {});
 }
 
 function turnEventWith(
@@ -423,6 +445,35 @@ export function ignoredReason(event: string, payload: unknown): IgnoredReason | 
   if (would({ anyReviewer: true })) return "no-permission";
   if (would({ anyApp: true })) return "wrong-app";
   return null;
+}
+
+/**
+ * 書き込みの権限を GitHub に聞く書き手の login（小文字にそろえる。Issue #118）。
+ * ignoredReason が no-permission になる出来事（書き手の author_association だけで数えなかった、変更を求めるレビュー）だけ。
+ * ほかの出来事・login が読めないものは null（聞かない）。
+ */
+export function reviewerToAsk(event: string, payload: unknown): string | null {
+  if (ignoredReason(event, payload) !== "no-permission") return null;
+  const login = str(at(payload, "review", "user", "login"));
+  return login === null || login === "" ? null : login.toLowerCase();
+}
+
+/**
+ * `GET /repos/{owner}/{repo}/collaborators/{username}/permission` の答えから、書き込みの権限があるかを読む。
+ * role_name（admin・maintain・write・triage・read。独自の役割の名前もある）を先に見て、無ければ permission（admin・write・read・none）を見る。
+ * WRITE_ROLES にあれば true、読めて無ければ false、どちらも読めなければ null（聞けなかったとして扱う）。
+ * 独自の役割（WRITE_ROLES にない role_name）は、permission が write 以上なら数える（独自の役割は write を元に作れる）
+ */
+export function writerFromPermission(json: unknown): boolean | null {
+  const role = str(at(json, "role_name"));
+  const permission = str(at(json, "permission"));
+  if (role === null && permission === null) return null;
+  return [role, permission].some((v) => v !== null && WRITE_ROLES.includes(v));
+}
+
+/** 覚えた権限が、まだ使えるか（聞いた時刻から PERMISSION_CACHE_MS の間。時計が戻ったときは使わない） */
+export function permissionFresh(askedAt: number, now: number): boolean {
+  return askedAt <= now && now - askedAt < PERMISSION_CACHE_MS;
 }
 
 const isoTime = (v: unknown): number | null => {

@@ -15,11 +15,14 @@
  * - `GET /repos/{owner}/{repo}/pulls`: PR（`pulls` に置いたもの）
  * - `GET /repos/{owner}/{repo}/pulls/{n}`: 1 つの PR（知らない番号は 404）
  * - `GET /repos/{owner}/{repo}/commits/{sha}/check-runs`: チェック（`checks` に置いたもの。無ければ空）
+ * - `GET /repos/{owner}/{repo}/collaborators/{username}/permission`: 書き手の権限（`permissions` に置いた role_name。
+ *   無ければ read。受け口が、author_association で数えなかったレビューの書き手について聞く。Issue #118）
  *
  * Issue の開閉・ラベル・PR は、テストが人の手の代わりに変える（`addLabel`・`close`・`pulls`）。
  * 書く口で本当に変わったラベル（付いていなかったものを付けた・付いていたものを外した）は、`echoes` に積む
  * （本物の GitHub は、そのたびに Webhook を送る。送るかと、いつ送るかはテストが決める。#70）。
  * failNext に数を置くと、その回数だけ status を返して失敗する（読む口も書く口も）。
+ * hangNext に数を置くと、その回数だけ答えを返さない（呼んだ側が signal で取り消すまで待つ）。
  */
 export type FakePull = {
   number: number;
@@ -56,8 +59,11 @@ export class FakeGithub {
     string,
     { name: string; status: string; conclusion: string | null }[]
   >();
+  /** 書き手の login（小文字）→ role_name（admin・maintain・write・triage・read）。無い人は read */
+  readonly permissions = new Map<string, string>();
   readonly calls: { method: string; path: string }[] = [];
   failNext: { count: number; status: number } = { count: 0, status: 502 };
+  hangNext = 0;
   /** 置くと、markPullRequestReadyForReview に、200 でこの誤りを返す（draft は外さない） */
   graphqlErrors: { type?: string; message: string }[] | null = null;
 
@@ -96,6 +102,13 @@ export class FakeGithub {
     const url = new URL(request.url);
     const { pathname } = url;
     this.calls.push({ method: request.method, path: decodeURIComponent(pathname) });
+    if (this.hangNext > 0) {
+      this.hangNext--;
+      const { signal } = request;
+      return new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    }
     if (this.failNext.count > 0) {
       this.failNext.count--;
       return new Response(null, { status: this.failNext.status });
@@ -216,6 +229,12 @@ export class FakeGithub {
       const found = this.pulls.find((p) => p.number === Number(pull[1]));
       if (!found) return Response.json({ message: "Not Found" }, { status: 404 });
       return Response.json(this.pullJson(found));
+    }
+    const permission = /^\/collaborators\/([^/]+)\/permission$/.exec(path);
+    if (permission) {
+      const role = this.permissions.get(decodeURIComponent(permission[1]).toLowerCase()) ?? "read";
+      const legacy = role === "maintain" ? "write" : role === "triage" ? "read" : role;
+      return Response.json({ permission: legacy, role_name: role, user: null });
     }
     const checks = /^\/commits\/([^/]+)\/check-runs$/.exec(path);
     if (checks) return Response.json({ check_runs: this.checks.get(checks[1]) ?? [] });

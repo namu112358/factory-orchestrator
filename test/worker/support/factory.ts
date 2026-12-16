@@ -149,6 +149,8 @@ export class Factory {
    * 結果が変わらないことを確かめる
    */
   extraVars: Record<string, string> = {};
+  /** 受け口が書き手の権限を GitHub に聞くのを待つ長さ（省くと受け口の既定。時間切れの試験で短くする） */
+  permissionTimeoutMs: number | undefined = undefined;
   stub: DurableObjectStub<Director>;
   private readonly name: string;
 
@@ -300,7 +302,12 @@ export class Factory {
       },
       body,
     });
-    const response = await handleGithub(request, this.workerEnv());
+    const response = await handleGithub(
+      request,
+      this.workerEnv(),
+      this.github.fetch,
+      this.permissionTimeoutMs,
+    );
     return { status: response.status, body: await response.json(), delivery };
   }
 

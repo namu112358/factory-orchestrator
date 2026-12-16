@@ -4,10 +4,15 @@ import { describe, it } from "node:test";
 import {
   githubEventTime,
   githubRecord,
+  ignoredReason,
   issueOfBranch,
+  permissionFresh,
+  reviewerToAsk,
   taskLabels,
   toTurnEvent,
+  writerFromPermission,
 } from "../../src/core/github.ts";
+import { PERMISSION_CACHE_MS } from "../../src/core/rules.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 const BODY = "本文-ZQX81";
@@ -298,6 +303,85 @@ describe("toTurnEvent（GitHub の出来事 → 番の出来事）", () => {
     for (const [event, payload] of cases) {
       assert.equal(toTurnEvent(event, payload, T), null, `${event} ${JSON.stringify(payload)}`);
     }
+  });
+});
+
+describe("書き込みの権限を GitHub に聞く書き手（Issue #118）", () => {
+  const outsider = (association: string, login: unknown = "Hidden-Member") =>
+    reviewPayload("changes_requested", "claude/issue-7-x", {
+      author_association: association,
+      user: { login },
+    });
+
+  it("author_association で数えなかった、変更を求めるレビューの書き手だけを、小文字にして返す", () => {
+    assert.equal(reviewerToAsk("pull_request_review", outsider("CONTRIBUTOR")), "hidden-member");
+    assert.equal(reviewerToAsk("pull_request_review", outsider("NONE")), "hidden-member");
+  });
+
+  it("内の人・Pullfrog・ほかの出来事・数えないレビュー・login の無い書き手には聞かない", () => {
+    assert.equal(reviewerToAsk("pull_request_review", outsider("MEMBER")), null);
+    assert.equal(reviewerToAsk("pull_request_review", outsider("NONE", "pullfrog[bot]")), null);
+    assert.equal(reviewerToAsk("pull_request_review", outsider("NONE", null)), null);
+    assert.equal(reviewerToAsk("pull_request_review", outsider("NONE", "")), null);
+    const approved = reviewPayload("approved", "claude/issue-7-x", {
+      author_association: "NONE",
+      user: { login: "x" },
+    });
+    assert.equal(reviewerToAsk("pull_request_review", approved), null);
+    const fork = reviewPayload(
+      "changes_requested",
+      "claude/issue-7-x",
+      { author_association: "NONE", user: { login: "x" } },
+      { id: 2, full_name: "stranger/repo" },
+    );
+    assert.equal(reviewerToAsk("pull_request_review", fork), null);
+    assert.equal(reviewerToAsk("issues", issuePayload("labeled", "refine")), null);
+  });
+
+  it("権限を確かめたと渡せば、author_association に依らず review-changes にする（渡さなければ今までどおり）", () => {
+    const payload = outsider("NONE");
+    assert.equal(toTurnEvent("pull_request_review", payload, T), null);
+    assert.deepEqual(toTurnEvent("pull_request_review", payload, T, { writer: true }), {
+      issue: 7,
+      event: { type: "review-changes", at: T },
+    });
+    assert.equal(toTurnEvent("pull_request_review", payload, T, { writer: false }), null);
+    // 確かめても、PR の頭でない commit へのレビューは数えない
+    const stale = reviewPayload("changes_requested", "claude/issue-7-x", {
+      author_association: "NONE",
+      commit_id: "old",
+    });
+    assert.equal(toTurnEvent("pull_request_review", stale, T, { writer: true }), null);
+    // 捨てる理由は、聞く前の判定（受け口が、聞いた結果で書き直す）
+    assert.equal(ignoredReason("pull_request_review", payload), "no-permission");
+  });
+
+  it("権限の答え: role_name を先に、無ければ permission を見て、admin・maintain・write を書き込みとする", () => {
+    assert.equal(writerFromPermission({ permission: "admin", role_name: "admin" }), true);
+    assert.equal(writerFromPermission({ permission: "write", role_name: "maintain" }), true);
+    assert.equal(writerFromPermission({ permission: "write", role_name: "write" }), true);
+    assert.equal(writerFromPermission({ permission: "read", role_name: "triage" }), false);
+    assert.equal(writerFromPermission({ permission: "read", role_name: "read" }), false);
+    assert.equal(writerFromPermission({ permission: "none", role_name: "none" }), false);
+    assert.equal(writerFromPermission({ permission: "write" }), true);
+    // 独自の役割は、permission で見る
+    assert.equal(writerFromPermission({ permission: "write", role_name: "custom-dev" }), true);
+    assert.equal(writerFromPermission({ permission: "read", role_name: "custom-viewer" }), false);
+  });
+
+  it("権限の答えが読めなければ null（聞けなかったとして、数えない）", () => {
+    assert.equal(writerFromPermission(null), null);
+    assert.equal(writerFromPermission({ message: "Not Found" }), null);
+    assert.equal(writerFromPermission({ permission: 1 }), null);
+    assert.equal(writerFromPermission([]), null);
+  });
+
+  it("覚えた権限は、聞いてから PERMISSION_CACHE_MS の間だけ使う（時計が戻ったら使わない）", () => {
+    assert.equal(permissionFresh(T, T), true);
+    assert.equal(permissionFresh(T, T + PERMISSION_CACHE_MS - 1), true);
+    assert.equal(permissionFresh(T, T + PERMISSION_CACHE_MS), false);
+    assert.equal(permissionFresh(T, T - 1), false);
+    assert.equal(PERMISSION_CACHE_MS, 60 * 60 * 1000);
   });
 });
 
