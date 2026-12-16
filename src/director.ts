@@ -780,7 +780,11 @@ export class Director extends DurableObject<Env> {
         return { go: false, reason: "busy", retryAfterSeconds };
       }
       // 起動の口は、回の持ち主の口の並びか既定の口の並び（Issue #125・#128）。どちらも無ければ、呼ばずにあきらめて人の番にする
-      const candidates = candidatePorts(this.runOwner(request.issue), portBookOf(this.env));
+      const candidates = candidatePorts(
+        this.runOwner(request.issue),
+        request.job,
+        portBookOf(this.env),
+      );
       if (candidates.length === 0) {
         this.holdFire(request, now, now);
         this.enqueue({
@@ -906,7 +910,7 @@ export class Director extends DurableObject<Env> {
         port === null
           ? null
           : pickPort(
-              candidatePorts(this.runOwner(request.issue), portBookOf(this.env)),
+              candidatePorts(this.runOwner(request.issue), request.job, portBookOf(this.env)),
               this.spentPorts(request),
               this.limitedPorts(now),
             );

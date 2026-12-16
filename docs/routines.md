@@ -1,4 +1,4 @@
-# 人ごとの Routine と枠（Issue #125・#128）
+# 人ごとの Routine と枠（Issue #125・#128・#129）
 
 親の Issue #120 の A2（だれの Routine を起動するか）と A3（並行の上限）です。Issue ごとに「回の持ち主（人）」を決め、その人の Routine を起動し、並行の上限を人ごとに数えます。
 
@@ -94,6 +94,54 @@ Issue ごとに、だれの Routine に頼むかを決めます。上から順�
 `FIRE_PORTS_PER_OWNER` は秘密でない任意の設定の値です（`wrangler.jsonc` には書かず、ダッシュボードの変数か `wrangler deploy --var` で入れる）。
 
 手元の `wrangler dev` で人ごとの口を試すとき: `wrangler.jsonc` に `secrets` があると、Wrangler は `.dev.vars`・`.env` から、`secrets.required` か `vars` にある名前だけを読み、ほかの名前は捨てます（Cloudflare の文書 [Secrets の「Local development with secrets」](https://developers.cloudflare.com/workers/configuration/secrets/#local-development-with-secrets) の「Undeclared keys that are not in `secrets.required` or `vars` are excluded」。原稿は `cloudflare/cloudflare-docs` の `src/content/partials/workers/secrets-in-dev.mdx`）。そのため、手元では `wrangler.jsonc` の `secrets.required` に試す名前（`ROUTINE_FIRE_PORTS_DEV_A` など）を一時的に足し、値は `.dev.vars`（`.gitignore` 済み）にエディタで書きます。トークンをコマンドの引数（`--var` など）で渡すと、シェルの履歴に残るので使いません。足した名前は commit しません（足したままデプロイすると、その秘密の値が無い限り `wrangler deploy` が止まる）。
+
+### リファインメントと実装で口を分ける（Issue #129）
+
+Routine のモデルと権限は Routine ごとに決まるので、リファインメント（仕事 `refine`）と実装で、起動する Routine を分けられます。
+
+- 口の種類は 2 つです。`refine`（リファインメント）と `implement`（実装・直し `fix`・レビューの起こし直し `rereview`）。直しとレビューの起こし直しは、実装と同じブランチと権限を使うので分けません。
+- 人ごとの値（`ROUTINE_FIRE_PORTS_<ログイン名>`）の中身を、種類ごとの並びでも書けます（形だけの作り物）。各種類の中も、並びでも 1 組だけでも書けます。
+
+  ```json
+  {
+    "refine": [{ "url": "https://<リファインメントのトリガーの URL>", "token": "<トークン>" }],
+    "implement": [
+      { "url": "https://<実装の 1 つめ>", "token": "<トークン>" },
+      { "url": "https://<実装の 2 つめ>", "token": "<トークン>" }
+    ]
+  }
+  ```
+
+- 種類を書かない値（並び・1 組だけ。#128 の形）は、そのまま読み、どの仕事にも同じ口を使います。
+- 片方の種類だけを書いた人の、書いていない種類の仕事は、書いてある種類の口でも既定の口でも起動せず、人の番にします（`no-routine`。登録のある人の Issue を、ほかの人のアカウントで起動しない）。書いた種類に使える口が無いときも同じです。
+- 既定の口（`ROUTINE_FIRE_PORTS_DEFAULT`）も、同じ形で種類を分けられます（登録の無い人が使う）。書いた種類の仕事はその並びを使い、書いていない種類の仕事は `ROUTINE_FIRE_URL`・`ROUTINE_FIRE_TOKEN` を使います。
+- 上限（`FIRE_PORTS_PER_OWNER`）は種類ごとに数えます。429 の覚えは、今までどおり口ごとです。
+- 鍵が `refine`・`implement` だけのオブジェクトを種類ごとの並びとして読みます。ほかの鍵があれば 1 組だけの口として読みます（`url`・`token` が無ければ形が合わない）。
+- D1 の `routine_fire_attempts.port` に種類まで残します。1 つめに番号は付けません（例 `login:dev-a/refine`・`login:dev-a/implement#2`・`default/refine`）。種類を書かない値の口は、今までどおり `login:dev-a`・`login:dev-a#2` です。
+
+#### リファインメントの Routine と実装の Routine を作る（人の作業）
+
+指示文（`docs/routine-prompt.md`）は 1 つのままです。仕事ごとの違いは、回を取った後に読む手順書（`docs/jobs/`）で分かれています。2 つの Routine で変えるのは、環境とモデルだけです。
+
+1. 実装の Routine は、今までどおり作ります（`docs/runbook-live.md` の 2-1・2-2）。
+2. リファインメントの Routine を、同じ手順でもう 1 つ作ります。違いは次のとおりです。
+   - **モデル**: 判断が要るので、上のモデルを選びます。
+   - **指示文**: 実装の Routine と同じ `docs/routine-prompt.md` の「指示文」を貼ります。
+   - **環境**: 実装の Routine と同じ環境変数（`FACTORY_WORKER_URL`・`FACTORY_CLAIM_KEY`・OpenTelemetry の設定・フックの鍵）とネットワークの設定を置きます。ただし、次の「要らない権限」を外した、別の環境にします。
+3. 2 つのトリガーの URL とトークンを、上の形の値に入れて、その人の秘密の値として `secret put` します（「口を登録する手順」の 3）。
+
+リファインメントの Routine に要らない権限（`docs/jobs/refine.md`: コードは変えず、ブランチ・コミット・PR を作らない。変えるのは Issue の本文とコメントだけ）:
+
+| 権限                                                    | リファインメント | 実装・直し・レビューの起こし直し |
+| ------------------------------------------------------- | ---------------- | -------------------------------- |
+| リポジトリを読む（clone・ファイルを読む）               | 要る             | 要る                             |
+| Issue の本文・コメントを書く（GitHub の Issues: write） | 要る             | 要る（確認事項のコメント）       |
+| ブランチへの push（GitHub の Contents: write）          | 要らない         | 要る                             |
+| PR を作る・直す（GitHub の Pull requests: write）       | 要らない         | 要る                             |
+| CI の結果を読む（Checks: read）                         | 要らない         | 要る                             |
+
+- 外し方は、その Routine の環境で使う GitHub のアクセス（Routine の設定のリポジトリの権限・環境に置くトークンの権限）を、上の「要る」だけにすることです。Routine の画面の項目の名前は、このリポジトリでは確かめていません（作るときに画面で確かめる）。
+- 権限を外しても、`/claim` が `refine` 以外の仕事を返したら、リファインメントの Routine は手順書どおりに進められません。種類ごとの値で、リファインメントの Routine の口を `refine` だけに置けば、指揮は `refine` 以外の仕事でその口を呼びません。
 
 ### Cloudflare の上限と、人数の目安
 
