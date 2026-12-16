@@ -3,14 +3,14 @@ export type Turn = "ai" | "outside" | "human" | "waiting" | "done";
 
 /**
  * AI の番で Routine に頼む仕事（台帳に持つ「次に起動する仕事」）。
- * refine: Issue の本文を着手できる形に整える（ラベル refine で始まる）・implement: 実装する（今までの流れ）・
+ * refine: Issue の本文を着手できる形にする（リファインメント）（ラベル refine で始まる）・implement: 実装する（今までの流れ）・
  * fix: PR の指摘と落ちた検査を直す（外の番で Pullfrog の合否か CI が失敗したとき）。
  * 前からある台帳の行は、implement として読む。
  */
 export type Work = "refine" | "implement" | "fix";
 
 /**
- * Routine に頼む仕事。implement: 実装（出し直しも同じ）・refine: Issue を整える（出し直しも同じ）・
+ * Routine に頼む仕事。implement: 実装（出し直しも同じ）・refine: Issue のリファインメント（出し直しも同じ）・
  * fix: 指摘と落ちた検査の直し（出し直しも同じ）・rereview: レビューの起こし直し（外の番の期限切れ）。仕事を足すときは、ここと docs/jobs/ に手順のファイルを足す
  */
 export type Job = Work | "rereview";
@@ -33,8 +33,8 @@ export type StatusLabel =
 
 /**
  * 関門で数える Issue の番（core/gate.ts の selectToStart。plan の見直しの答えから作る。core/plan.ts の gateState）。
- * 関門が読むのは turn・waitingSince・passed と issue だけ。ほかの欄は、前の決まり（Issue #154 で消した）の台帳の形のまま残した
- * 埋め草（core/gate.ts の initialState の値）。時刻は UNIX 時刻のミリ秒。
+ * 関門が読むのは issue・turn・waitingSince・passed と work（枠の種類。Issue #204）だけ。ほかの欄は、前の決まり（Issue #154 で
+ * 消した）の台帳の形のまま残した埋め草（core/gate.ts の initialState の値）。時刻は UNIX 時刻のミリ秒。
  * waitingSince: 待ちの番になった時刻（待ちの番でなければ null）。待ちの順は、この時刻の古い順（同じなら番号の小さい順）。
  * passed: Approve 待ち（外の番で、PR の頭の commit で両方が通り、Ready にした後。Issue #122）か。Approve 待ちは枠を使わない。
  */

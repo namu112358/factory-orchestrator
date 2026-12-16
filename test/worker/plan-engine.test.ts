@@ -6,7 +6,13 @@
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AI_DEADLINE_MS, OUTSIDE_DEADLINE_MS, START_DEADLINE_MS } from "../../src/core/rules.ts";
+import {
+  AI_DEADLINE_MS,
+  OUTSIDE_DEADLINE_MS,
+  PULLFROG_APP_SLUG,
+  PULLFROG_CHECK_NAME,
+  START_DEADLINE_MS,
+} from "../../src/core/rules.ts";
 import { READ_RETRY_MS } from "../../src/director-plan.ts";
 import {
   clearRecords,
@@ -15,6 +21,7 @@ import {
   HOUR,
   issueLabel,
   MIN,
+  PLAN_COALESCE_MS,
   pullRepos,
   rows,
 } from "./support/factory.ts";
@@ -85,9 +92,10 @@ describe("plan の流れ（端から端まで）", () => {
     await poke(f, 9001);
     await f.settle();
     expect(await f.planOf(9001)).toMatchObject({ phase: "done" });
-    expect(f.github.labelsOf(9001), "係のラベルと status:ready を外した").toEqual([
-      "implement:auto",
-    ]);
+    expect(
+      f.github.labelsOf(9001),
+      "係のラベルと人の入力（status:ready・implement:auto）を外した（Issue #155）",
+    ).toEqual([]);
     expect(f.fire.fired, "起動は 1 回だけ").toBe(1);
 
     // 記録: 起動の依頼・回の行・番の移り・見直し（engine = plan）
@@ -256,7 +264,10 @@ describe("場面の表（Issue #133）を plan で流す", () => {
       phase: "human-driven",
     });
     expect(f.fire.fired).toBe(1);
+    // 閉じたときに implement:auto も外した（Issue #155）ので、人は着手の合図を両方付け直す
+    expect(f.github.labelsOf(9106)).toEqual([]);
     f.github.addLabel(9106, "status:ready");
+    f.github.addLabel(9106, "implement:auto");
     await poke(f, 9106);
     await f.settle();
     expect(await f.planOf(9106)).toMatchObject({ turn: "ai", run: 2 });
@@ -602,6 +613,62 @@ describe("PR #134 のレビューで足した場面を plan で流す", () => {
     await f.settle();
     expect(await f.planOf(9172)).toMatchObject({ run: 1, turn: "ai" });
     expect(f.fire.fired).toBe(2);
+  });
+  it("関門: リファインメントと実装の枠を分けて数える（Issue #204）。/state と見直しの記録で、どちらの枠で待つかが分かる", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = { WIP_LIMIT_PER_OWNER: "1", WIP_LIMIT_REFINE_PER_OWNER: "1" };
+    await label(f, 9173, GO);
+    await f.settle();
+    await label(f, 9174, GO);
+    await f.settle();
+    expect(await f.planOf(9173)).toMatchObject({ turn: "ai", slot: "implement" });
+    expect(await f.planOf(9174)).toMatchObject({ turn: "waiting", slot: "implement" });
+    expect(f.fire.fired).toBe(1);
+    // 実装の枠が埋まっていても、リファインメントの待ちは起動する
+    await label(f, 9175, ["refine"]);
+    await f.settle();
+    expect(await f.planOf(9175)).toMatchObject({ turn: "ai", slot: "refine" });
+    expect(f.fire.fired).toBe(2);
+    // リファインメントの枠も埋まったので、次のリファインメントは待つ
+    await label(f, 9176, ["refine"]);
+    await f.settle();
+    expect(await f.planOf(9176)).toMatchObject({
+      phase: "refine-wait",
+      turn: "waiting",
+      slot: "refine",
+    });
+    expect(f.fire.fired).toBe(2);
+    // 見直しの記録では、状態の名前と待ちの仕事で分かる（turn・work の列は Issue #154 から書かない）
+    const reviews = await rows<{ phase: string; job: string; turn: null; work: null }>(
+      "SELECT phase, job, turn, work FROM plan_shadow WHERE issue = 9176 AND engine = 'plan' ORDER BY at DESC LIMIT 1",
+    );
+    expect(reviews).toEqual([{ phase: "refine-wait", job: "refine", turn: null, work: null }]);
+    // リファインメントの枠が空いたら、リファインメントの待ちが起動する（実装の待ちは、まだ待つ）
+    f.github.close(9175);
+    await poke(f, 9175);
+    await f.settle();
+    expect(await f.planOf(9176)).toMatchObject({ turn: "ai", slot: "refine" });
+    expect(await f.planOf(9174)).toMatchObject({ turn: "waiting", slot: "implement" });
+    expect(f.fire.fired).toBe(3);
+  });
+
+  it("関門: リファインメントが refined で終わり、同じ見直しで実装に移ったら、リファインメントの待ちを見直して起動する（Issue #204）", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = { WIP_LIMIT_REFINE_PER_OWNER: "1" };
+    await label(f, 9177, ["refine", ...GO]);
+    await f.settle();
+    await label(f, 9178, ["refine"]);
+    await f.settle();
+    expect(await f.planOf(9178)).toMatchObject({ turn: "waiting", slot: "refine" });
+    const claim = await f.claim(9177, 1, "session-9177");
+    expect(claim).toMatchObject({ claimed: true, job: "refine" });
+    await f.settle();
+    expect(await f.done(9177, 1, "refined", claim.token as string)).toBe(200);
+    await f.settle();
+    // 9177 は作業中のまま（リファインメント → 実装）。リファインメントの枠は空いたので、9178 を起動する
+    expect(await f.planOf(9177)).toMatchObject({ turn: "ai", slot: "implement" });
+    expect(await f.planOf(9178)).toMatchObject({ turn: "ai", slot: "refine" });
+    expect(f.fire.fired).toBe(3);
   });
 });
 
@@ -1034,5 +1101,106 @@ describe("係の回の後の status:in-progress（Issue #147）を plan で流�
     expect(await f.planOf(9502)).toMatchObject({ phase: "human-driven" });
     expect(labelWrites(f, 9502)).toHaveLength(0);
     expect(f.github.labelsOf(9502)).toEqual(["status:in-progress"]);
+  });
+});
+
+describe("本物で見つかった小さな残り（Issue #155）を plan で流す", () => {
+  /** チェックが終わった Webhook（Issue のブランチの PR に付いたもの） */
+  const checkDone = (
+    issue: number,
+    sha: string,
+    name: string,
+    slug: string,
+    conclusion = "success",
+  ) => ({
+    event: "check_run",
+    payload: {
+      action: "completed",
+      check_run: {
+        id: Math.floor(Math.random() * 1e9),
+        name,
+        status: "completed",
+        conclusion,
+        head_sha: sha,
+        started_at: new Date(Date.now() - MIN).toISOString(),
+        completed_at: new Date().toISOString(),
+        app: { slug },
+        pull_requests: [
+          {
+            number: PR(issue),
+            head: { ref: `claude/issue-${issue}`, sha, repo: { id: 1 } },
+            base: { repo: { id: 1 } },
+          },
+        ],
+      },
+      sender: { login: `${slug}[bot]` },
+    },
+  });
+  /** 見直しで GitHub を読んだ回数（見直しの記録 plan_shadow の api_calls の和） */
+  const reads = (issue: number) =>
+    count(
+      "SELECT COALESCE(SUM(api_calls), 0) AS n FROM plan_shadow WHERE issue = ? AND engine = 'plan'",
+      issue,
+    );
+
+  it("1: マージの後に status:ready を外し終えた後で、人が付け直した status:ready は外さず、新しいまとまりとして起動する", async () => {
+    const f = await Factory.create("live");
+    await approvable(f, 9601);
+    const pull = pullOf(f, 9601);
+    if (pull) {
+      pull.state = "closed";
+      pull.mergedAt = new Date().toISOString();
+    }
+    await poke(f, 9601);
+    // 見直し（status:ready と status:in-progress を外す）→ ラベルの写しを書き終える、まで流す
+    await f.advance(PLAN_COALESCE_MS);
+    await f.pump();
+    expect(f.github.labelsOf(9601)).toEqual(["implement:auto"]);
+    // 書き終えた後の見直しの前に、人が status:ready を付け直した（Webhook は、見直しの合図と同じ 1 回にまとまる）
+    f.github.labels.set(9601, new Set(GO));
+    await f.settle();
+    expect(f.github.labelsOf(9601), "付け直した status:ready を外さない").toContain("status:ready");
+    expect(await f.planOf(9601)).toMatchObject({ turn: "ai", run: 2, job: "implement" });
+    expect(f.fire.fired).toBe(2);
+  });
+
+  it("2: レビュー待ちの PR に届くチェックの終わりのうち、見直しが読まないもの（Pullfrog の実行・ほかの App）では GitHub を読まない", async () => {
+    const f = await Factory.create("live");
+    await implemented(f, 9602);
+    const sha = SHA(9602);
+    // PR が開いてから CI が通るまでに届く、チェックの終わり（本物の並びに近いもの）
+    const others = [
+      checkDone(9602, sha, "Summary", "mergify"),
+      checkDone(9602, sha, "pullfrog", PULLFROG_APP_SLUG),
+      checkDone(9602, sha, "Rule: auto-merge", "mergify"),
+      checkDone(9602, sha, "pullfrog", PULLFROG_APP_SLUG),
+    ];
+    const before = await reads(9602);
+    for (const w of others) {
+      await f.webhook(w);
+      await f.settle();
+    }
+    expect((await reads(9602)) - before, "読まないチェックでは見直さない").toBe(0);
+    // 見直しが読むチェック（CI のまとめ・Pullfrog の合否）では、今までどおり見直す
+    checks(f, sha, "success");
+    await f.webhook(checkDone(9602, sha, "check", "github-actions"));
+    await f.settle();
+    await f.webhook(checkDone(9602, sha, PULLFROG_CHECK_NAME, PULLFROG_APP_SLUG));
+    await f.settle();
+    expect((await reads(9602)) - before, "読むチェックの 2 回だけ見直す（1 回に 4 回読む）").toBe(
+      8,
+    );
+    expect(await f.planOf(9602)).toMatchObject({ phase: "approve-wait" });
+  });
+
+  it("3: 係の回の後に Issue を閉じた → implement:auto も外す。開き直しても、合図を付け直すまで起動しない", async () => {
+    const f = await Factory.create("live");
+    await implemented(f, 9603);
+    f.github.close(9603);
+    await poke(f, 9603);
+    await f.settle();
+    expect(await f.planOf(9603)).toMatchObject({ phase: "done" });
+    expect(f.github.labelsOf(9603)).toEqual([]);
+    expect(f.fire.fired).toBe(1);
   });
 });

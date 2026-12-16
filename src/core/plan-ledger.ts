@@ -4,6 +4,7 @@
  * GitHub も Cloudflare も読まない。
  */
 import { selectToStart, type Owners } from "./gate.ts";
+import { LABELS } from "./labels.ts";
 import type { Observed } from "./observe.ts";
 import type { OwnerAnswer } from "./owner.ts";
 import {
@@ -218,6 +219,24 @@ export function finished(
     ledger: patchRun(ledger, run, (x) => ({ ...x, end: outcome, endedAt: at })),
     stale: false,
   };
+}
+
+/**
+ * 係が status:ready を外し終えた（ラベルの写しを書き終えた。Issue #155）。前の見直しが「人が進めている」で、このまとまりに
+ * 係の回があるなら、係の回の PR がマージされて Issue が開いたままの、仕事のまとまりの終わり（plan が status:ready を外すのは、
+ * ほかに閉じたときだけ）なので、ここで台帳のまとまりを閉じる。外し終えた後に人が付け直した status:ready は、次の見直しで
+ * 新しいまとまりの合図として読む（もう一度外さない）。removed: 外したラベル・phase: 前の見直しの状態の名前
+ */
+export function readyCleared(
+  ledger: Ledger,
+  removed: readonly string[],
+  phase: string | null,
+  at: number,
+): Ledger {
+  const opened = ledger.closedAt ?? Number.NEGATIVE_INFINITY;
+  const ran = ledger.runs.some((r) => r.requestedAt > opened);
+  if (phase !== "human-driven" || !ran || !removed.includes(LABELS.ready)) return ledger;
+  return { ...ledger, closedAt: at };
 }
 
 /**

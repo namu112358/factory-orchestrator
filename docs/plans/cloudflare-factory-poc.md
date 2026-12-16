@@ -139,7 +139,7 @@ docs/results/cloudflare-factory-poc.md  結果
 | 期限切れが 2 回続いた                    | 人                                        | なし                            | `status:needs-human`          |
 | マージされた                             | 終わり                                    |                                 | なし                          |
 
-整える仕事（`refine`）の流れと、途中で人がラベルを変えたときの扱いは `docs/jobs/README.md` に書きました。
+リファインメントの仕事（`refine`）の流れと、途中で人がラベルを変えたときの扱いは `docs/jobs/README.md` に書きました。
 
 Issue #51 から、Pullfrog の指摘と CI の失敗は、直す仕事（`fix`）の Routine が直します（流れは `docs/jobs/README.md`）。前は直す役が無く、指摘が出たら人の番の直し待ち（30 分）にしていました。
 

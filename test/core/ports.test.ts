@@ -7,10 +7,12 @@ import { describe, it } from "node:test";
 import {
   candidatePorts,
   DEFAULT_LIMITS,
+  DEFAULT_REFINE_LIMIT,
   DEFAULT_PORT,
   fireRetryDelay,
   loginOfVarSuffix,
   parseLimits,
+  parseRefineLimit,
   parsePortBook,
   pickPort,
   formatPort,
@@ -342,6 +344,15 @@ describe("parseLimits（枠の設定）", () => {
     const bad = parseLimits({ WIP_LIMIT_PER_OWNER: "0", WIP_LIMIT_TOTAL: "-1" });
     assert.deepEqual(bad.limits, DEFAULT_LIMITS);
     assert.equal(bad.problems.length, 2);
+  });
+
+  it("リファインメントの枠（WIP_LIMIT_REFINE_PER_OWNER。Issue #204）は、無ければ 3・合わない値は既定", () => {
+    assert.deepEqual(parseRefineLimit(undefined), { limit: DEFAULT_REFINE_LIMIT, problems: [] });
+    assert.equal(DEFAULT_REFINE_LIMIT, 3);
+    assert.deepEqual(parseRefineLimit(" 5 "), { limit: 5, problems: [] });
+    const bad = parseRefineLimit("0");
+    assert.equal(bad.limit, 3);
+    assert.equal(bad.problems.length, 1);
   });
 });
 

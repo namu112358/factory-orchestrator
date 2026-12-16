@@ -2,7 +2,7 @@ import type { StatusLabel } from "./types.ts";
 
 /**
  * ラベルの組（Issue #66。本番のリポジトリの組にそろえた）。名前・説明・色の一覧と、作るコマンドは docs/labels.md にある。
- * - refine: 整える仕事を頼む札（人が付ける。回を取ったら係が外す）
+ * - refine: リファインメントの仕事を頼む札（人が付ける。回を取ったら係が外す）
  * - status:ready: 整った（着手してよい条件を満たした）
  * - implement:auto: AI に実装させてよい・implement:interactive: 人と対話するセッションで進める（係は起動しない）
  * - needs:answer: 人が問いに答えるのを待つ・needs:help: 人の助けが要る（人の番のラベル）

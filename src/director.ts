@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 
 import { type FireRequest, type LabelSync, type ReadyRequest } from "./core/dispatch.ts";
 import { permissionFresh } from "./core/github.ts";
+import { readsCheck } from "./core/observe.ts";
 import {
   revisionOf,
   revisionRun,
@@ -512,6 +513,11 @@ export class Director extends DurableObject<Env> {
         this.notePeople(delivery.issue, delivery.people, event.at);
       }
       if (issue <= 0) return { duplicate: false, accepted: false };
+      // 見直しが読まないチェック（Pullfrog の実行そのもの・ほかの App のチェック）の終わりでは、見直さない（Issue #155）
+      const pull = delivery.pull;
+      if (pull?.kind === "check" && !readsCheck(pull, namingOf(this.env))) {
+        return { duplicate: false, accepted: false };
+      }
       if (event?.type === "heartbeat") this.planner.alive(issue, event.run, now);
       else this.planner.signal(issue, event?.type ?? delivery.pull?.kind ?? "fact", true, now);
       return { duplicate: false, accepted: true };
