@@ -9,10 +9,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MERGE_QUEUE_CHECK, PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME } from "../../src/core/rules.ts";
+import { DEFAULT_CONFLICT_RECHECK_MS, MAX_CONFLICT_RECHECKS } from "../../src/core/plan-ledger.ts";
 import { BASE_MOVED_DELAY_MS } from "../../src/director-plan.ts";
 import { clearRecords, count, Factory, pullRequest } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
-import { approvable, fires, implemented, label, pullOf, SHA } from "./support/plan-flow.ts";
+import {
+  approvable,
+  fires,
+  implemented,
+  label,
+  poke,
+  pullOf,
+  SHA,
+  start,
+} from "./support/plan-flow.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -214,5 +224,72 @@ describe("マージの列のテストで落ちて外れた PR を直す（Issue 
       expect(await f.planOf(9822), String(title)).toMatchObject({ phase: "approve-wait" });
     }
     expect(fires(f, 9822)).toHaveLength(1);
+  });
+});
+
+describe("土台が進んだ直後、GitHub が衝突を計算中（mergeable が null・unknown）のとき（Issue #270）", () => {
+  const setMergeable = (f: Factory, issue: number, state: "dirty" | "unknown" | "clean") => {
+    const pull = pullOf(f, issue);
+    if (!pull) throw new Error("PR がありません");
+    pull.mergeable = state === "dirty" ? false : state === "unknown" ? null : true;
+    pull.mergeableState = state;
+  };
+
+  it("計算中なら少し後にもう一度見直し、衝突と読めたら直しの回を起動する", async () => {
+    const f = await Factory.create("live");
+    await approvable(f, 9831);
+    setMergeable(f, 9831, "unknown");
+    await f.webhook(pushTo("probe/setup"));
+    await f.advance(BASE_MOVED_DELAY_MS);
+    await f.settle();
+    expect(await f.planOf(9831), "計算中は起動しない").toMatchObject({ phase: "approve-wait" });
+    expect(fires(f, 9831)).toHaveLength(1);
+    // GitHub が計算し終えた（衝突）。出来事は届かないが、読み直しの合図で見直す
+    setMergeable(f, 9831, "dirty");
+    await f.advance(DEFAULT_CONFLICT_RECHECK_MS);
+    await f.settle();
+    expect(await f.planOf(9831)).toMatchObject({ turn: "ai", run: 2, job: "fix" });
+    expect(fires(f, 9831)).toHaveLength(2);
+  });
+
+  it("計算中が続いても、読み直しは上限の回数でやめる（毎時の突き合わせに任せる）", async () => {
+    const f = await Factory.create("live");
+    await approvable(f, 9832);
+    setMergeable(f, 9832, "unknown");
+    const before = await reviews(9832);
+    await f.webhook(pushTo("probe/setup"));
+    await f.advance(BASE_MOVED_DELAY_MS);
+    await f.settle();
+    for (let i = 0; i < MAX_CONFLICT_RECHECKS + 3; i++) {
+      await f.advance(DEFAULT_CONFLICT_RECHECK_MS);
+      await f.settle();
+    }
+    expect((await reviews(9832)) - before, "土台が進んだ見直し 1 回と、読み直しの上限まで").toBe(
+      1 + MAX_CONFLICT_RECHECKS,
+    );
+    expect(fires(f, 9832)).toHaveLength(1);
+  });
+
+  it("衝突して直しの待ちにいた PR は、計算中を読んでもレビュー待ち・Approve 待ちに戻さない。少し後に衝突と読めれば直しの待ちのまま", async () => {
+    const f = await Factory.create("live");
+    // 全体の枠を 1 にし、ほかの Issue の実装で枠を埋める（直しの回は枠が空くまで待つ）
+    f.extraVars = { WIP_LIMIT_TOTAL: "1" };
+    await approvable(f, 9833);
+    await start(f, 9834);
+    setMergeable(f, 9833, "dirty");
+    await poke(f, 9833);
+    await f.settle();
+    expect(await f.planOf(9833)).toMatchObject({ phase: "fix-wait", job: "fix" });
+    expect(fires(f, 9833)).toHaveLength(1);
+    // ほかの PR がマージされて土台が進み、GitHub が計算し直している
+    setMergeable(f, 9833, "unknown");
+    await poke(f, 9833);
+    await f.settle();
+    expect(await f.planOf(9833), "計算中だけを理由に戻さない").toMatchObject({ phase: "fix-wait" });
+    setMergeable(f, 9833, "dirty");
+    await f.advance(DEFAULT_CONFLICT_RECHECK_MS);
+    await f.settle();
+    expect(await f.planOf(9833)).toMatchObject({ phase: "fix-wait" });
+    expect(fires(f, 9833), "枠が空くまで起動しない").toHaveLength(1);
   });
 });

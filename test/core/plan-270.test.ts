@@ -14,9 +14,17 @@ import { LABELS } from "../../src/core/labels.ts";
 import { baseAdvanced } from "../../src/core/github.ts";
 import { DEFAULT_NAMING, parseNaming } from "../../src/core/naming.ts";
 import {
+  conflictRecheck,
+  DEFAULT_CONFLICT_RECHECK_MS,
+  MAX_CONFLICT_RECHECKS,
+  planSettings,
+} from "../../src/core/plan-ledger.ts";
+import {
+  carryConflict,
   needsConflictRead,
   observe,
   readChecks,
+  readMergeable,
   readsCheck,
   type Observed,
   type ObservedPull,
@@ -44,6 +52,7 @@ const pull = (o: Partial<ObservedPull> = {}): ObservedPull => ({
   review: PASS,
   changesRequestedAt: null,
   conflict: false,
+  conflictPending: false,
   queueFailed: false,
   ...o,
 });
@@ -316,5 +325,87 @@ describe("土台が進んだ出来事（baseAdvanced）", () => {
     assert.ok(baseAdvanced("push", { ref: "refs/heads/main" }, naming));
     assert.ok(baseAdvanced("pull_request", merged("main"), naming));
     assert.ok(!baseAdvanced("push", { ref: "refs/heads/probe/setup" }, naming));
+  });
+});
+
+describe("衝突が計算中（mergeable が null・unknown）のとき（Issue #270）", () => {
+  const pr = (mergeable: boolean | null, state: string, sha = "a1") => ({
+    head: { sha },
+    mergeable,
+    mergeable_state: state,
+  });
+
+  it("readMergeable: 衝突・衝突していない・計算中を分ける。頭が違う・形が合わないときは衝突していない", () => {
+    assert.equal(readMergeable(pr(false, "dirty"), "a1"), "conflict");
+    assert.equal(readMergeable(pr(true, "clean"), "a1"), "clean");
+    assert.equal(readMergeable(pr(null, "unknown"), "a1"), "unknown");
+    assert.equal(readMergeable(pr(true, "unknown"), "a1"), "unknown");
+    assert.equal(readMergeable(pr(null, "blocked"), "a1"), "unknown");
+    assert.equal(readMergeable(pr(null, "unknown", "b2"), "a1"), "clean");
+    assert.equal(readMergeable(null, "a1"), "clean");
+  });
+
+  it("observe: 計算中なら conflictPending（衝突はしていないものとして読む）", () => {
+    const issue = { number: ISSUE, state: "open", labels: [], assignees: [] };
+    const pulls = [
+      {
+        number: 20,
+        state: "open",
+        draft: false,
+        head: { ref: `claude/issue-${ISSUE}`, sha: "a1", repo: { full_name: "o/r" } },
+        base: { repo: { full_name: "o/r" } },
+      },
+    ];
+    const read = observe({
+      issue,
+      pulls,
+      checks: checkRuns(),
+      reviews: [],
+      pull: pr(null, "unknown"),
+    });
+    assert.equal(read?.pull?.conflict, false);
+    assert.equal(read?.pull?.conflictPending, true);
+    const dirty = observe({
+      issue,
+      pulls,
+      checks: checkRuns(),
+      reviews: [],
+      pull: pr(false, "dirty"),
+    });
+    assert.deepEqual([dirty?.pull?.conflict, dirty?.pull?.conflictPending], [true, false]);
+  });
+
+  it("carryConflict: 前の見直しが同じ頭に衝突を読んでいれば、計算中でも衝突のまま（直しの待ちから戻さない）", () => {
+    const pending = observed({ pull: pull({ conflictPending: true }) });
+    const carried = carryConflict(pending, "a1");
+    assert.equal(carried.pull?.conflict, true);
+    assert.equal(plan(ledger(), carried, NOW).phase, "fix-wait");
+    // 前の衝突が無い・頭が違う・計算中でない → そのまま（Approve 待ち）
+    assert.equal(carryConflict(pending, null).pull?.conflict, false);
+    assert.equal(carryConflict(pending, "z9").pull?.conflict, false);
+    assert.equal(carryConflict(observed(), "a1").pull?.conflict, false);
+    assert.equal(plan(ledger(), carryConflict(pending, null), NOW).phase, "approve-wait");
+  });
+
+  it("conflictRecheck: 計算中なら少し後に読み直す。上限で止め、計算中でなくなれば数えを戻す", () => {
+    assert.deepEqual(conflictRecheck(false, 3, NOW, MIN), { count: 0, at: null });
+    assert.deepEqual(conflictRecheck(true, 0, NOW, MIN), { count: 1, at: NOW + MIN });
+    assert.deepEqual(conflictRecheck(true, MAX_CONFLICT_RECHECKS - 1, NOW, MIN), {
+      count: MAX_CONFLICT_RECHECKS,
+      at: NOW + MIN,
+    });
+    assert.deepEqual(conflictRecheck(true, MAX_CONFLICT_RECHECKS, NOW, MIN), {
+      count: MAX_CONFLICT_RECHECKS,
+      at: null,
+    });
+  });
+
+  it("読み直すまでの間は設定（PLAN_CONFLICT_RECHECK_MS）で変えられる。読めない値は既定", () => {
+    assert.equal(planSettings({}).conflictRecheckMs, DEFAULT_CONFLICT_RECHECK_MS);
+    assert.equal(planSettings({ PLAN_CONFLICT_RECHECK_MS: "30000" }).conflictRecheckMs, 30_000);
+    assert.equal(
+      planSettings({ PLAN_CONFLICT_RECHECK_MS: "x" }).conflictRecheckMs,
+      DEFAULT_CONFLICT_RECHECK_MS,
+    );
   });
 });

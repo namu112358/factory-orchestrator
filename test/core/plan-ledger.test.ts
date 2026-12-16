@@ -15,6 +15,7 @@ import {
   awaitingFire,
   claimed,
   DEFAULT_COALESCE_MS,
+  DEFAULT_CONFLICT_RECHECK_MS,
   DEFAULT_READS_PER_HOUR,
   emptyLedger,
   finished,
@@ -66,10 +67,16 @@ describe("設定", () => {
       coalesceMs: DEFAULT_COALESCE_MS,
       readsPerHour: DEFAULT_READS_PER_HOUR,
       writeStatus: false,
+      conflictRecheckMs: DEFAULT_CONFLICT_RECHECK_MS,
     });
     assert.deepEqual(
       planSettings({ PLAN_COALESCE_MS: "500", PLAN_READS_PER_HOUR: "10", PLAN_WRITE_STATUS: "1" }),
-      { coalesceMs: 500, readsPerHour: 10, writeStatus: true },
+      {
+        coalesceMs: 500,
+        readsPerHour: 10,
+        writeStatus: true,
+        conflictRecheckMs: DEFAULT_CONFLICT_RECHECK_MS,
+      },
     );
     assert.equal(planSettings({ PLAN_COALESCE_MS: "-1" }).coalesceMs, DEFAULT_COALESCE_MS);
     assert.equal(planSettings({ PLAN_READS_PER_HOUR: "0" }).readsPerHour, 1);

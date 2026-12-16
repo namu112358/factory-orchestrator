@@ -15,7 +15,7 @@ import {
   START_DEADLINE_MS,
   WRITTEN_LABELS,
 } from "./core/rules.ts";
-import type { Observed } from "./core/observe.ts";
+import { carryConflict, type Observed } from "./core/observe.ts";
 import type { OwnerAnswer } from "./core/owner.ts";
 import { combineOwner } from "./core/owner.ts";
 import type { Ledger, Plan, RunEnd, RunRow, WaitReason, WaitRow } from "./core/plan.ts";
@@ -24,6 +24,7 @@ import {
   alive,
   applyPlan,
   awaitingFire,
+  conflictRecheck,
   claimed,
   finished,
   fireGaveUp,
@@ -212,6 +213,8 @@ type IssueRow = {
   mode_add: string | null;
   approval_id: string | null;
   labels_at: number | null;
+  conflict_sha: string | null;
+  conflict_rechecks: number;
 };
 
 type RunTableRow = {
@@ -335,6 +338,16 @@ export class PlanEngine {
     // labels_at: ラベルの書き込みを送った時刻（書き終えないまま LABEL_RESEND_MS を過ぎたら、送り直す）
     if (!columns.includes("labels_at")) {
       this.sql.exec("ALTER TABLE plan_issues ADD COLUMN labels_at INTEGER");
+    }
+    // conflict_sha: 前の見直しで土台との衝突を読んだ頭の commit（衝突していないと読んだら NULL）・conflict_rechecks: 衝突が計算中で
+    // 続けて読み直した回数（Issue #270）
+    if (!columns.includes("conflict_sha")) {
+      this.sql.exec("ALTER TABLE plan_issues ADD COLUMN conflict_sha TEXT");
+    }
+    if (!columns.includes("conflict_rechecks")) {
+      this.sql.exec(
+        "ALTER TABLE plan_issues ADD COLUMN conflict_rechecks INTEGER NOT NULL DEFAULT 0",
+      );
     }
     // taken: 見直しを始めた（読み終えて決めるまで行を残す。途中で落ちても、TAKEN_LEASE_MS 後にもう一度見直す）。
     // 見直しの間に届いた合図は 0 に戻し、見直しの後も行を残す（次の 1 回）
@@ -666,13 +679,37 @@ export class PlanEngine {
   /** 決めて、台帳と差分を書く（トランザクションの中で呼ぶ） */
   private decide(
     issue: number,
-    observed: Observed,
+    seen: Observed,
     cause: string,
     read: ObservedRead,
     now: number,
     timing: ReviewTiming,
   ): void {
     const head = this.ensure(issue);
+    // 衝突が計算中なら、前の見直しで同じ頭に読んだ衝突を捨てない。計算中は少し後に読み直す（上限まで。Issue #270）
+    const observed = carryConflict(seen, head.conflict_sha);
+    const pull = seen.pull?.state === "open" ? seen.pull : null;
+    const recheck = conflictRecheck(
+      pull?.conflictPending === true,
+      head.conflict_rechecks,
+      now,
+      this.settings().conflictRecheckMs,
+    );
+    const conflictSha =
+      pull === null
+        ? null
+        : pull.conflictPending
+          ? head.conflict_sha
+          : pull.conflict
+            ? pull.headSha
+            : null;
+    this.sql.exec(
+      "UPDATE plan_issues SET conflict_sha = ?, conflict_rechecks = ? WHERE issue = ?",
+      conflictSha,
+      recheck.count,
+      issue,
+    );
+    if (recheck.at !== null) this.signal(issue, "conflict-pending", true, now, recheck.at);
     const ledger = this.load(issue);
     const { others, owners } = this.gateInputs(issue, now);
     const waitingSince =

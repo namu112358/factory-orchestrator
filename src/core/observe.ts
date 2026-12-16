@@ -51,6 +51,9 @@ export type FieldValues = Readonly<Record<string, string | number | null>>;
  * closedAt: 閉じた・マージされた時刻（開いていれば null）。
  * conflict: 土台と衝突している（PR の `mergeable` が false か `mergeable_state` が dirty。Issue #237）。GitHub が計算中
  * （`mergeable` が null・`mergeable_state` が unknown）・読まなかったときは false（衝突していないものとして扱い、次の見直しで読み直す）。
+ * conflictPending: 衝突を読んだが、GitHub が計算中だった（`mergeable` が null・`mergeable_state` が unknown。土台が進んだ直後に
+ * 多い）。指揮は少し後に読み直し（plan-ledger.ts の conflictRecheck）、前の見直しで同じ頭に衝突を読んでいれば、衝突のままとする
+ * （carryConflict。Issue #270）。
  * queueFailed: マージの列のチェック（naming.ts の queueCheck）が、頭の commit で「列のテストで落ちて外れた」を示している
  * （題が queueFailedTitles のどれかで始まる。Issue #270）。列のチェックが無い・待っている・ほかの理由で外れたときは false
  */
@@ -64,6 +67,7 @@ export type ObservedPull = {
   review: Check;
   changesRequestedAt: number | null;
   conflict: boolean;
+  conflictPending: boolean;
   queueFailed: boolean;
 };
 
@@ -161,7 +165,7 @@ export function readIssue(json: unknown): Omit<Observed, "pull"> | null {
 /** PR の一覧の 1 行（チェックとレビューは別に読む） */
 export type PullRow = Omit<
   ObservedPull,
-  "ci" | "review" | "changesRequestedAt" | "conflict" | "queueFailed"
+  "ci" | "review" | "changesRequestedAt" | "conflict" | "conflictPending" | "queueFailed"
 >;
 
 /**
@@ -341,11 +345,31 @@ export function reviewersToAsk(json: unknown, headSha: string): string[] {
  * 一覧で読んだ頭と違う（読む間に送られた）・形が合わないときは、衝突していないものとする（次の見直しで読み直す）
  */
 export function readConflict(json: unknown, headSha: string): boolean {
+  return readMergeable(json, headSha) === "conflict";
+}
+
+/**
+ * 土台との衝突の読み（Issue #270）。conflict: 衝突している・clean: 衝突していない（頭の commit が一覧と違う・形が合わないときも。
+ * 頭が変われば PR の出来事が届く）・unknown: GitHub が計算中（`mergeable_state` が unknown、または `mergeable` が null で dirty でない）
+ */
+export function readMergeable(json: unknown, headSha: string): "conflict" | "clean" | "unknown" {
   const r = obj(json);
-  if (r === null || str(obj(r["head"])?.["sha"]) !== headSha) return false;
+  if (r === null || str(obj(r["head"])?.["sha"]) !== headSha) return "clean";
   const state = str(r["mergeable_state"]);
-  if (state === "unknown") return false;
-  return state === "dirty" || r["mergeable"] === false;
+  if (state === "unknown") return "unknown";
+  if (state === "dirty" || r["mergeable"] === false) return "conflict";
+  return r["mergeable"] === null || r["mergeable"] === undefined ? "unknown" : "clean";
+}
+
+/**
+ * GitHub が計算中で衝突を読めなかった見直しで、前の見直しが同じ頭の commit に衝突を読んでいれば（knownConflictSha）、衝突のままと
+ * する（Issue #270）。直しの待ちにいた PR を、計算中だけを理由にレビュー待ち・Approve 待ちへ戻さない。ほかは変えない
+ */
+export function carryConflict(observed: Observed, knownConflictSha: string | null): Observed {
+  const pull = observed.pull;
+  if (pull === null || pull.state !== "open" || !pull.conflictPending) return observed;
+  if (knownConflictSha === null || knownConflictSha !== pull.headSha) return observed;
+  return { ...observed, pull: { ...pull, conflict: true } };
 }
 
 /**
@@ -397,11 +421,13 @@ export function observe(reads: Reads, naming: Naming = DEFAULT_NAMING): Observed
     reads.reviews === undefined
       ? null
       : readChangesRequested(reads.reviews, row.headSha, reads.writers);
-  const conflict =
+  const mergeable =
     reads.pull === undefined || row.state !== "open"
-      ? false
-      : readConflict(reads.pull, row.headSha);
-  return { ...issue, pull: { ...row, ...checks, changesRequestedAt, conflict } };
+      ? "clean"
+      : readMergeable(reads.pull, row.headSha);
+  const conflict = mergeable === "conflict";
+  const conflictPending = mergeable === "unknown";
+  return { ...issue, pull: { ...row, ...checks, changesRequestedAt, conflict, conflictPending } };
 }
 
 /** 開いた PR のチェックとレビューを読むか（閉じた・マージされた PR では読まない） */
