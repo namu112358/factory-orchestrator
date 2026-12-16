@@ -13,6 +13,8 @@
  * - "network-error": 通信の失敗（例外を投げる）
  * - "not-found": いつも 404（やり直しても無駄な答え。Issue #128）
  * - "started-server-error": セッションは起動したのに 503 を返す（起動したかが分からない失敗。Issue #128）
+ *
+ * headers を置くと、どの答え（200・429・503・404）にも、そのヘッダーを足して返す（上限のヘッダー。Issue #186）。
  */
 export type FakeFireMode =
   | "ok"
@@ -36,17 +38,24 @@ export class FakeFire {
   retryAfterSeconds: number;
   /** 置くと、この値でない Bearer のトークンには 401 を返す */
   expectedToken: string | null;
+  /** どの答えにも足すヘッダー */
+  headers: Record<string, string>;
   readonly calls: FakeFireCall[] = [];
   private sessions = 0;
   private limitedOnce = false;
 
   constructor(
     mode: FakeFireMode = "ok",
-    options: { retryAfterSeconds?: number; expectedToken?: string } = {},
+    options: {
+      retryAfterSeconds?: number;
+      expectedToken?: string;
+      headers?: Record<string, string>;
+    } = {},
   ) {
     this.mode = mode;
     this.retryAfterSeconds = options.retryAfterSeconds ?? 120;
     this.expectedToken = options.expectedToken ?? null;
+    this.headers = options.headers ?? {};
   }
 
   /** 受け手に渡す fetch */
@@ -79,11 +88,14 @@ export class FakeFire {
         return Response.json({ type: "error" }, { status: 401 });
       }
     }
-    if (this.mode === "server-error") return Response.json({ type: "error" }, { status: 503 });
-    if (this.mode === "not-found") return Response.json({ type: "error" }, { status: 404 });
+    const headers = this.headers;
+    if (this.mode === "server-error")
+      return Response.json({ type: "error" }, { status: 503, headers });
+    if (this.mode === "not-found")
+      return Response.json({ type: "error" }, { status: 404, headers });
     if (this.mode === "started-server-error") {
       ++this.sessions;
-      return Response.json({ type: "error" }, { status: 503 });
+      return Response.json({ type: "error" }, { status: 503, headers });
     }
     const limited =
       this.mode === "rate-limited" || (this.mode === "rate-limited-once" && !this.limitedOnce);
@@ -91,14 +103,17 @@ export class FakeFire {
       this.limitedOnce = true;
       return Response.json(
         { type: "error", error: { type: "rate_limit_error" } },
-        { status: 429, headers: { "retry-after": String(this.retryAfterSeconds) } },
+        { status: 429, headers: { ...headers, "retry-after": String(this.retryAfterSeconds) } },
       );
     }
     const n = ++this.sessions;
-    return Response.json({
-      type: "routine_fire",
-      claude_code_session_id: `session_fake_${n}`,
-      claude_code_session_url: `https://claude.invalid/code/session_fake_${n}`,
-    });
+    return Response.json(
+      {
+        type: "routine_fire",
+        claude_code_session_id: `session_fake_${n}`,
+        claude_code_session_url: `https://claude.invalid/code/session_fake_${n}`,
+      },
+      { headers },
+    );
   }
 }
