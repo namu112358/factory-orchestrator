@@ -820,6 +820,34 @@ describe("止める指摘の場面（レビューで見つかったもの）", (
     assert.equal(p.wait, "pr-closed");
   });
 
+  it("新しい回が PR を作ったが、まだ見えない（見えるのは前の閉じた PR）→ レビュー待ちのまま。実装を 2 度頼まない", () => {
+    const newRun = (at: number) =>
+      run({ run: 2, job: "implement", requestedAt: at, end: "pr-created", endedAt: at + 30 * MIN });
+    const old = pull({ state: "closed", closedAt: T0 + 2 * HOUR });
+    // 開き直す前のまとまりの PR（頭を見たのは、まとまりの終わりより前）
+    const reopened = ledger([implemented(), newRun(T0 + 4 * HOUR)], [], {
+      closedAt: T0 + 3 * HOUR,
+    });
+    const a = plan(reopened, observed({ labels: GO, pull: old }), T0 + 5 * HOUR);
+    assert.equal(a.phase, "review-wait");
+    assert.deepEqual(fires(a), []);
+    // 同じまとまりの中で、前の PR が閉じた人待ちを人が解き、新しい回が PR を作った
+    const released = ledger(
+      [implemented(), newRun(T0 + 4 * HOUR)],
+      [
+        waitRow({
+          reason: "pr-closed",
+          since: T0 + 3 * HOUR,
+          sha: "a1",
+          releasedAt: T0 + 3 * HOUR + 30 * MIN,
+        }),
+      ],
+    );
+    const b = plan(released, observed({ labels: GO, pull: old }), T0 + 5 * HOUR);
+    assert.equal(b.phase, "review-wait");
+    assert.deepEqual(fires(b), []);
+  });
+
   it("指摘 3: 係の時計が GitHub より遅れていても、Ready の失敗の人待ちは解けない（時刻を比べない）", () => {
     // 人待ちに入った時刻（係の時計）より、チェックの完了（GitHub の時刻）が 3 秒後に見える
     const since = T0 + HOUR;

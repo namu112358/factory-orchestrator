@@ -432,8 +432,11 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
     const waited = raise("pr-closed", null, pull.headSha);
     if (waited) return result(waited);
   }
-  // PR を作ったと終えたが、まだ PR が見えない（PR が 1 つも無い）
-  if (last?.end === "pr-created" && obs.pull === null) return result({ phase: "review-wait" });
+  // 最後の回が PR を作ったと終えたが、その PR がまだ見えない: 今の PR が無いか、見えている PR は、その回を頼む前に係が
+  // 見たもの（前の PR）。どちらも係の時計で比べる（一度も見ていない PR は、その回が作ったものと読む）
+  const seenAt = pull === null ? null : max(...heads.map((h) => h.firstSeenAt));
+  const before = pull === null || (seenAt !== null && last !== null && seenAt < last.requestedAt);
+  if (last?.end === "pr-created" && before) return result({ phase: "review-wait" });
 
   // 8. 次の仕事
   if (f.refine) return result({ phase: "refine-wait", job: "refine" });
