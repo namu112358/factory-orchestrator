@@ -2,6 +2,7 @@ import {
   DEFAULT_PORTS_NAME,
   parseLimits,
   parsePortBook,
+  parseRefineLimit,
   PORTS_PREFIX,
   type LimitVars,
   type Limits,
@@ -19,6 +20,7 @@ import {
  */
 let bookMemo: { key: string; book: PortBook } | null = null;
 let limitsMemo: { key: string; limits: Limits } | null = null;
+let refineMemo: { key: string | undefined; limit: number } | null = null;
 
 /** 環境の値から、起動の口の設定を集める */
 export function portVarsOf(env: object): PortVars {
@@ -61,6 +63,19 @@ export function limitsOf(env: object): Limits {
   for (const problem of problems) console.error(`枠の設定: ${problem}。既定を使います`);
   limitsMemo = { key, limits };
   return limits;
+}
+
+/**
+ * 人ごとのリファインメントの枠の上限（WIP_LIMIT_REFINE_PER_OWNER。無ければ 3。Issue #204）。plan の指揮だけが使う
+ * （limitsOf と合わせて関門に渡すと、リファインメントと実装の枠を分けて数える）
+ */
+export function refineLimitOf(env: object): number {
+  const raw = str((env as Record<string, unknown>)["WIP_LIMIT_REFINE_PER_OWNER"]);
+  if (refineMemo && refineMemo.key === raw) return refineMemo.limit;
+  const { limit, problems } = parseRefineLimit(raw);
+  for (const problem of problems) console.error(`枠の設定: ${problem}。既定を使います`);
+  refineMemo = { key: raw, limit };
+  return limit;
 }
 
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);

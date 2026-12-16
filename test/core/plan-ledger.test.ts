@@ -273,6 +273,35 @@ describe("planOne（関門を含めて 1 つの Issue を決める）", () => {
     const p = planOne(emptyLedger(ISSUE), observed(), T0, [busy(1), busy(2), busy(3)], T0, owners);
     assert.ok(p.actions.some((a) => a.type === "fire"));
   });
+
+  it("リファインメントと実装の枠を分ける（Issue #204）", () => {
+    const split = { perOwner: 3, total: null, refinePerOwner: 3 };
+    const refining = (issue: number) => ({ ...busy(issue), work: "refine" as const });
+    const refineObs = observed({ labels: [LABELS.refine] });
+    // 実装の枠が埋まっていても、リファインメントの待ちは起動する
+    const implFull = [busy(1), busy(2), busy(3)];
+    const r = planOne(emptyLedger(ISSUE), refineObs, T0, implFull, T0, undefined, split);
+    assert.ok(r.actions.some((a) => a.type === "fire" && a.job === "refine"));
+    // 分けない（refinePerOwner 無し）なら待つ
+    const one = planOne(emptyLedger(ISSUE), refineObs, T0, implFull, T0, undefined, {
+      perOwner: 3,
+      total: null,
+    });
+    assert.equal(one.phase, "refine-wait");
+    assert.ok(!one.actions.some((a) => a.type === "fire"));
+    // リファインメントが 3 本動いていれば、4 本めのリファインメントは待ち、実装は起動する
+    const refineFull = [refining(1), refining(2), refining(3)];
+    const fourth = planOne(emptyLedger(ISSUE), refineObs, T0, refineFull, T0, undefined, split);
+    assert.ok(!fourth.actions.some((a) => a.type === "fire"));
+    const impl = planOne(emptyLedger(ISSUE), observed(), T0, refineFull, T0, undefined, split);
+    assert.ok(impl.actions.some((a) => a.type === "fire" && a.job === "implement"));
+    // 全体の上限は合わせて数える
+    const total = planOne(emptyLedger(ISSUE), refineObs, T0, implFull, T0, undefined, {
+      ...split,
+      total: 3,
+    });
+    assert.ok(!total.actions.some((a) => a.type === "fire"));
+  });
 });
 
 describe("rulesRowOf（plan から今の決まりに戻すときの番と期限）", () => {
