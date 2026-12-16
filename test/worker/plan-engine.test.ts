@@ -677,6 +677,42 @@ describe("PR #134 のレビューで足した場面を plan で流す", () => {
     expect(await f.planOf(9172)).toMatchObject({ run: 1, turn: "ai" });
     expect(f.fire.fired).toBe(2);
   });
+  it("関門: リファインメントと実装の枠を分けて数える（Issue #204）。/state と見直しの記録で、どちらの枠で待つかが分かる", async () => {
+    const f = await Factory.create("live", "plan");
+    f.extraVars = { WIP_LIMIT_PER_OWNER: "1", WIP_LIMIT_REFINE_PER_OWNER: "1" };
+    await label(f, 9173, GO);
+    await f.settle();
+    await label(f, 9174, GO);
+    await f.settle();
+    expect(await f.planOf(9173)).toMatchObject({ turn: "ai", slot: "implement" });
+    expect(await f.planOf(9174)).toMatchObject({ turn: "waiting", slot: "implement" });
+    expect(f.fire.fired).toBe(1);
+    // 実装の枠が埋まっていても、リファインメントの待ちは起動する
+    await label(f, 9175, ["refine"]);
+    await f.settle();
+    expect(await f.planOf(9175)).toMatchObject({ turn: "ai", slot: "refine" });
+    expect(f.fire.fired).toBe(2);
+    // リファインメントの枠も埋まったので、次のリファインメントは待つ
+    await label(f, 9176, ["refine"]);
+    await f.settle();
+    expect(await f.planOf(9176)).toMatchObject({
+      phase: "refine-wait",
+      turn: "waiting",
+      slot: "refine",
+    });
+    expect(f.fire.fired).toBe(2);
+    const reviews = await rows<{ turn: string; work: string }>(
+      "SELECT turn, work FROM plan_shadow WHERE issue = 9176 AND engine = 'plan' ORDER BY at DESC LIMIT 1",
+    );
+    expect(reviews).toEqual([{ turn: "waiting", work: "refine" }]);
+    // リファインメントの枠が空いたら、リファインメントの待ちが起動する（実装の待ちは、まだ待つ）
+    f.github.close(9175);
+    await poke(f, 9175);
+    await f.settle();
+    expect(await f.planOf(9176)).toMatchObject({ turn: "ai", slot: "refine" });
+    expect(await f.planOf(9174)).toMatchObject({ turn: "waiting", slot: "implement" });
+    expect(f.fire.fired).toBe(3);
+  });
 });
 
 describe("壊す試験を plan で流す", () => {
