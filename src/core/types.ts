@@ -17,7 +17,6 @@ export type Job = Work | "rereview";
 
 /**
  * 指揮が GitHub に写す・外すラベル（Issue #66 の組。core/labels.ts）。
- * 旧ラベル（refine:auto・status:blocked-question・status:needs-human）は、受け口が新しいラベルとして読む（core/labels.ts の normalizeLabel。付けない）
  */
 export type StatusLabel =
   | "refine"
@@ -26,10 +25,7 @@ export type StatusLabel =
   | "implement:auto"
   | "implement:interactive"
   | "needs:answer"
-  | "needs:help"
-  | "refine:auto"
-  | "status:blocked-question"
-  | "status:needs-human";
+  | "needs:help";
 
 /**
  * 関門で数える Issue の番（core/gate.ts の selectToStart。plan の見直しの答えから作る。core/plan.ts の gateState）。

@@ -220,7 +220,7 @@ describe("toTurnEvent（GitHub の出来事 → 番の出来事）", () => {
     );
   });
 
-  it("status:blocked-question を付けた → blocked、Issue を閉じた → closed", () => {
+  it("needs:answer を付けた → blocked、Issue を閉じた → closed", () => {
     assert.deepEqual(toTurnEvent("issues", issuePayload("labeled", "needs:answer"), T), {
       issue: 7,
       event: { type: "blocked", at: T },
@@ -297,7 +297,7 @@ describe("toTurnEvent（GitHub の出来事 → 番の出来事）", () => {
       ["labeled", "refine", ["refine"], { type: "refine", at: T }],
       ["labeled", "refine", ["refine", "needs:help"], null],
       ["unlabeled", "refine", [], { type: "unrefine", at: T }],
-      ["unlabeled", "refine:auto", ["refine"], null],
+      ["unlabeled", "refine", ["refine"], null],
       ["labeled", "needs:answer", ["needs:answer"], { type: "blocked", at: T }],
       ["labeled", "needs:help", ["needs:help"], { type: "hold", at: T }],
       ["unlabeled", "needs:answer", ["needs:help"], null],

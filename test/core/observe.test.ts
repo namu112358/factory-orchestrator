@@ -56,7 +56,7 @@ describe("今の姿の読み（observe）", () => {
       number: 7,
       state: "closed",
       closed_at: "2026-12-16T01:00:00Z",
-      labels: [{ name: "status:needs-human" }, { name: "implement:auto" }],
+      labels: [{ name: "needs:help" }, { name: "implement:auto" }],
       assignees: [{ login: "someone" }],
       status: { id: 3, name: "Todo", category: "planned" },
       issue_field_values: [
@@ -68,7 +68,7 @@ describe("今の姿の読み（observe）", () => {
       issue: 7,
       open: false,
       closedAt: Date.parse("2026-12-16T01:00:00Z"),
-      labels: ["status:needs-human", "implement:auto"],
+      labels: ["needs:help", "implement:auto"],
       assignees: ["someone"],
       status: { name: "Todo", category: "planned" },
       fields: { Priority: "High", Estimate: 3 },
@@ -276,14 +276,14 @@ describe("状態の名前から書くもの（labelOf・statusOf）", () => {
     assert.deepEqual(
       labelDiff(set(LABELS.help) as never, [
         "status:in-progress",
-        "status:needs-human",
+        "needs:answer",
         "status:ready",
         "implement:auto",
         "docs",
       ]),
       {
         add: [LABELS.help],
-        remove: ["status:in-progress", "status:needs-human"],
+        remove: ["status:in-progress", "needs:answer"],
       },
     );
   });

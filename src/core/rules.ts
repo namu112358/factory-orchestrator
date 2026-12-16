@@ -1,4 +1,4 @@
-import { LABELS, OLD_LABELS } from "./labels.ts";
+import { LABELS } from "./labels.ts";
 import type { StatusLabel } from "./types.ts";
 
 const MINUTE_MS = 60_000;
@@ -53,7 +53,7 @@ export const WIP_LIMIT = 3;
 export const MAX_EXPIRED = 2;
 
 /**
- * 指揮が写す「今の番を表すラベル」の組（Issue #66）。写すときは、付ける 1 つのほかを、すべて外す（旧ラベルも外す）。
+ * 指揮が写す「今の番を表すラベル」の組（Issue #66）。写すときは、付ける 1 つのほかを、すべて外す。
  * 写しは「この Issue の番のラベルはこれ 1 つ」という形なので、新しい写しだけを書けば足り、古い写しは捨ててよい。
  * refine も含む（整えの回を取ったら外す。人の番から整えの待ちに戻すときだけ、指揮が付け直す）。
  * implement:auto・implement:interactive は含まない（人も付ける。指揮は整え終えたときに付けるだけで、外さない）。
@@ -64,7 +64,6 @@ export const STATUS_LABELS: readonly StatusLabel[] = [
   LABELS.answer,
   LABELS.help,
   LABELS.refine,
-  ...(Object.keys(OLD_LABELS) as StatusLabel[]),
 ];
 
 /** 指揮が書くラベルのすべて（番のラベルの組と implement:*）。送り手が指揮のこれらの出来事は、番の出来事にしない */
@@ -83,7 +82,6 @@ export const MAX_FIRE_WAIT_MS = 60 * MINUTE_MS;
 /**
  * 人が付けるラベル。これが付いた Issue は、指揮が「整える仕事（refine）」から進める（Issue を開いたときに付いていても、後から付けても）。
  * 外すと、まだ整えに着手していなければ人の番に戻す。整えの回を取ったら、指揮が外す（番のラベルの写しで）。
- * 旧ラベル refine:auto も同じに読む（core/labels.ts）
  */
 export const REFINE_LABEL = LABELS.refine;
 

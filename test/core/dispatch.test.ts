@@ -91,15 +91,7 @@ describe("待つ秒数", () => {
 
 describe("GitHub への写し", () => {
   it("形を確かめる（ラベルは status:* の 4 つだけ）", () => {
-    const remove = [
-      "status:ready",
-      "status:in-progress",
-      "needs:answer",
-      "refine",
-      "refine:auto",
-      "status:blocked-question",
-      "status:needs-human",
-    ];
+    const remove = ["status:ready", "status:in-progress", "needs:answer", "refine"];
     assert.equal(isLabelSync({ issue: 7, add: ["needs:help"], remove, seq: 1 }), true);
     assert.equal(isLabelSync({ issue: 7, add: ["needs:help"], remove }), false, "写しの番号が無い");
     assert.equal(isLabelSync({ issue: 7, add: ["needs:help"], remove, seq: 0 }), false);
