@@ -15,7 +15,7 @@
  * - `GET /repos/{owner}/{repo}/issues/{n}`: 1 つの Issue の開閉（知らない番号は 404）
  * - `GET /repos/{owner}/{repo}/issues/{n}/labels`: 1 つの Issue に付いているラベル（ラベルの写しの受け手も呼ぶ）
  * - `GET /repos/{owner}/{repo}/pulls`: PR（`pulls` に置いたもの）
- * - `GET /repos/{owner}/{repo}/pulls/{n}`: 1 つの PR（知らない番号は 404）
+ * - `GET /repos/{owner}/{repo}/pulls/{n}`: 1 つの PR（知らない番号は 404。土台との衝突 `mergeable`・`mergeable_state` はここだけ）
  * - `GET /repos/{owner}/{repo}/commits/{sha}/check-runs`: チェック（`checks` に置いたもの。無ければ空）
  * - `GET /repos/{owner}/{repo}/pulls/{n}/reviews`: レビュー（`reviews` に置いたもの。無ければ空。Issue #133 の影が読む）
  * - `GET /repos/{owner}/{repo}/collaborators/{username}/permission`: 書き手の権限（`permissions` に置いた role_name。
@@ -37,6 +37,12 @@ export type FakePull = {
   mergedAt: string | null;
   /** fork から出た PR（頭のリポジトリが、このリポジトリでない） */
   fork?: boolean;
+  /**
+   * 土台と衝突しているか（`GET /pulls/{n}` の答えの `mergeable`・`mergeable_state`。一覧の答えには入れない。本物と同じ。
+   * 無ければ衝突していない（true・clean）。Issue #237）
+   */
+  mergeable?: boolean | null;
+  mergeableState?: string;
 };
 
 /** 偽の GitHub のリポジトリの名前（本物の名前ではない） */
@@ -197,6 +203,8 @@ export class FakeGithub {
       state: p.state,
       draft: p.draft,
       merged_at: p.mergedAt,
+      mergeable: p.mergeable === undefined ? true : p.mergeable,
+      mergeable_state: p.mergeableState ?? "clean",
       ...this.repos(p),
     };
   }
