@@ -1,6 +1,5 @@
 /**
- * 毎時のまとめの、待ちの列と枠の数字（Issue #193）。従来の指揮と plan の指揮（DIRECTOR_ENGINE=plan）の両方で、
- * 指揮の queueStats() が置いた Issue の状態と合うか、runDigest が待ちの列だけのときに出し、何も無いときに出さないかを確かめる。
+ * 毎時のまとめの、待ちの列と枠の数字（Issue #193）。指揮の queueStats() が、置いた Issue の状態と合うか、runDigest が待ちの列だけのときに出し、何も無いときに出さないかを確かめる。
  * Slack は呼ばない（知らせのキューに渡した中身を見る）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -27,14 +26,7 @@ function capture(f: Factory) {
   return { sent, env: { ...f.workerEnv(), SLACK_QUEUE: queue } as Env };
 }
 
-/** 従来の指揮で、合図を付けて待ちに入れる（枠が空いていれば関門が AI の番にする） */
-async function rulesReady(f: Factory, issue: number): Promise<void> {
-  f.github.labels.set(issue, new Set(GO));
-  await f.webhook(issueLabel(issue, "status:ready", f.now, "labeled", f.github.labelsOf(issue)));
-  await f.pump();
-}
-
-/** plan の指揮で、合図を付けて見直させる */
+/** 合図を付けて見直させる（枠が空いていれば関門が AI の番にする） */
 async function planReady(f: Factory, issue: number): Promise<void> {
   f.github.labels.set(issue, new Set(GO));
   await f.webhook(issueLabel(issue, "status:ready", f.now, "labeled", f.github.labelsOf(issue)));
@@ -42,28 +34,29 @@ async function planReady(f: Factory, issue: number): Promise<void> {
 }
 
 describe("待ちの列と枠の数字（Issue #193）", () => {
-  it("従来の指揮: 作業中・待ちの本数・いちばん古い待ち・人ごとの枠が、置いた Issue の状態と合う", async () => {
-    const f = await Factory.create("live", "rules");
+  it("作業中・待ちの本数・いちばん古い待ち・人ごとの枠が、置いた Issue の状態と合う", async () => {
+    const f = await Factory.create("live");
     f.extraVars = { WIP_LIMIT_PER_OWNER: "1", WIP_LIMIT_TOTAL: "4" };
-    await rulesReady(f, 9931);
-    const firstWait = f.now;
-    await rulesReady(f, 9932);
+    await planReady(f, 9931);
+    const beforeFirstWait = f.now;
+    await planReady(f, 9932);
+    const afterFirstWait = f.now;
     await f.advance(10 * 60_000);
-    await rulesReady(f, 9933);
-    expect(await f.stateOf(9931)).toMatchObject({ turn: "ai" });
-    expect(await f.stateOf(9932)).toMatchObject({ turn: "waiting" });
-    expect(await f.stateOf(9933)).toMatchObject({ turn: "waiting" });
+    await planReady(f, 9933);
+    expect(await f.planOf(9931)).toMatchObject({ turn: "ai" });
+    expect(await f.planOf(9932)).toMatchObject({ turn: "waiting" });
+    expect(await f.planOf(9933)).toMatchObject({ turn: "waiting" });
 
     const q = await f.stub.queueStats();
     expect(q).toMatchObject({ working: 1, waiting: 2, total: 4 });
-    expect(q.oldestWaitingSince).toBe(firstWait);
+    expect(q.oldestWaitingSince).toBeGreaterThanOrEqual(beforeFirstWait);
+    expect(q.oldestWaitingSince).toBeLessThanOrEqual(afterFirstWait);
     expect(q.owners).toHaveLength(1);
     expect(q.owners[0]).toMatchObject({ used: 1, limit: 1 });
-    expect(q.owners[0].refine).toBeUndefined();
   });
 
-  it("plan の指揮: plan_issues から数え、リファインメントの枠を分ける", async () => {
-    const f = await Factory.create("live", "plan");
+  it("plan_issues から数え、リファインメントの枠を分ける", async () => {
+    const f = await Factory.create("live");
     f.extraVars = { WIP_LIMIT_PER_OWNER: "1", WIP_LIMIT_REFINE_PER_OWNER: "2" };
     await planReady(f, 9941);
     await planReady(f, 9942);
@@ -79,10 +72,10 @@ describe("待ちの列と枠の数字（Issue #193）", () => {
   });
 
   it("runDigest: 人の番・Approve 待ちが無くても、待ちの列があれば queued。先頭に待ちの列の行を載せる", async () => {
-    const f = await Factory.create("live", "rules");
+    const f = await Factory.create("live");
     f.extraVars = { WIP_LIMIT_PER_OWNER: "1" };
-    await rulesReady(f, 9951);
-    await rulesReady(f, 9952);
+    await planReady(f, 9951);
+    await planReady(f, 9952);
     const { sent, env } = capture(f);
     const run = await runDigest(env, f.now, [], f.stub);
     expect(run).toEqual({ status: "queued", count: 0 });
@@ -91,11 +84,11 @@ describe("待ちの列と枠の数字（Issue #193）", () => {
   });
 
   it("runDigest: 作業中だけ・何も無いときは empty", async () => {
-    const f = await Factory.create("live", "rules");
+    const f = await Factory.create("live");
     const { sent, env } = capture(f);
     expect(await runDigest(env, f.now, [], f.stub)).toEqual({ status: "empty", count: 0 });
-    await rulesReady(f, 9961);
-    expect(await f.stateOf(9961)).toMatchObject({ turn: "ai" });
+    await planReady(f, 9961);
+    expect(await f.planOf(9961)).toMatchObject({ turn: "ai" });
     expect(await runDigest(env, f.now, [], f.stub)).toEqual({ status: "empty", count: 0 });
     expect(sent).toEqual([]);
   });

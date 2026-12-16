@@ -18,6 +18,7 @@ import {
   readChecks,
   readFields,
   readIssue,
+  reviewersToAsk,
 } from "../../src/core/observe.ts";
 import { LABELS } from "../../src/core/labels.ts";
 import { parseNaming } from "../../src/core/naming.ts";
@@ -169,6 +170,37 @@ describe("今の姿の読み（observe）", () => {
       author_association: "NONE",
     });
     assert.notEqual(readChangesRequested([bot], "head"), null);
+  });
+
+  it("書き込みの権限を聞く人を集める（頭の commit への変更を求める・Approve の、author_association で数えない人。Pullfrog を除く。Issue #216）", () => {
+    const review = (login: string, state: string, association: string, commit = "head") => ({
+      user: { login },
+      state,
+      submitted_at: "2026-12-16T00:00:00Z",
+      commit_id: commit,
+      author_association: association,
+    });
+    assert.deepEqual(
+      reviewersToAsk(
+        [
+          review("Hidden", "CHANGES_REQUESTED", "CONTRIBUTOR"),
+          review("hidden", "APPROVED", "CONTRIBUTOR"),
+          review("approver", "APPROVED", "NONE"),
+          review("member", "CHANGES_REQUESTED", "MEMBER"),
+          review("owner", "CHANGES_REQUESTED", "OWNER"),
+          review("collaborator", "CHANGES_REQUESTED", "COLLABORATOR"),
+          review("pullfrog[bot]", "CHANGES_REQUESTED", "NONE"),
+          review("commenter", "COMMENTED", "NONE"),
+          review("old", "CHANGES_REQUESTED", "NONE", "old"),
+          { state: "CHANGES_REQUESTED", commit_id: "head", author_association: "NONE" },
+          null,
+        ],
+        "head",
+      ),
+      ["hidden", "approver"],
+    );
+    assert.deepEqual(reviewersToAsk(undefined, "head"), []);
+    assert.deepEqual(reviewersToAsk({ message: "Not Found" }, "head"), []);
   });
 
   it("読んだ答えを 1 つの姿にまとめる。開いた PR が無ければ、チェックとレビューは読まない", () => {

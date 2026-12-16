@@ -1,37 +1,46 @@
-import {
-  createExecutionContext,
-  runInDurableObject,
-  waitOnExecutionContext,
-} from "cloudflare:test";
+import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DIRECTOR_NAME } from "../../src/director.ts";
+import { AI_DEADLINE_MS } from "../../src/core/rules.ts";
 import worker from "../../src/index.ts";
+import { clearRecords, Factory } from "./support/factory.ts";
+import { GO, label, openPull, poke, SHA } from "./support/plan-flow.ts";
 
-const main = () => env.DIRECTOR.getByName(DIRECTOR_NAME);
 const BASE = "https://worker.example";
 
-/** 指揮 main に、関門を通った直後（番 turn・回 run・まだ取られていない）の Issue を置く */
-async function seed(issue: number, run = 1, turn: "ai" | "outside" = "ai") {
-  await runInDurableObject(main(), (_instance, state) => {
-    state.storage.sql.exec(
-      `INSERT INTO issues (issue, turn, deadline, expired, run, claimed, waiting_since)
-       VALUES (?, ?, ?, 0, ?, 0, NULL)`,
-      issue,
-      turn,
-      Date.now() + 15 * 60_000,
-      run,
-    );
-  });
-}
-const sqlOnMain = (query: string, ...args: (string | number)[]) =>
-  runInDurableObject(main(), (_i, state) => {
-    state.storage.sql.exec(query, ...args);
-  });
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  await clearRecords();
+});
 
-/** Worker の入り口を呼び、waitUntil（断った記録の書き込み）が終わるまで待つ */
-async function call(path: string, body: unknown, headers: Record<string, string>) {
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+/** 合図から実装の回 1 を起動する（まだ取られていない）。指揮は試験ごとの指揮 */
+async function seed(issue: number): Promise<Factory> {
+  const f = await Factory.create("live");
+  await label(f, issue, GO);
+  await f.settle();
+  expect(await f.planOf(issue)).toMatchObject({ phase: "implement-wait", run: 1 });
+  return f;
+}
+
+/** 取った回 1 が生存を送らずに期限切れになり、回 2 を出し直す（まだ取られていない） */
+async function reissue(f: Factory, issue: number): Promise<void> {
+  await f.advance(AI_DEADLINE_MS);
+  await f.settle();
+  expect(await f.planOf(issue)).toMatchObject({ turn: "ai", run: 2 });
+}
+
+/** Worker の入り口を呼び、waitUntil（断った記録の書き込み）が終わるまで待つ。f を渡すと試験の指揮に向ける */
+async function call(
+  path: string,
+  body: unknown,
+  headers: Record<string, string>,
+  f: Factory | null = null,
+) {
   const ctx = createExecutionContext();
   const response = await worker.fetch(
     new Request(`${BASE}${path}`, {
@@ -39,7 +48,7 @@ async function call(path: string, body: unknown, headers: Record<string, string>
       headers: { "content-type": "application/json", ...headers },
       body: typeof body === "string" ? body : JSON.stringify(body),
     }) as Request<unknown, IncomingRequestCfProperties>,
-    env,
+    f === null ? env : f.workerEnv(),
     ctx,
   );
   await waitOnExecutionContext(ctx);
@@ -47,75 +56,83 @@ async function call(path: string, body: unknown, headers: Record<string, string>
 }
 const KEY = () => ({ "x-factory-claim-key": env.ROUTINE_CLAIM_KEY });
 
-async function claim(issue: number, run: number, sessionId: string): Promise<string> {
-  const r = await call("/claim", { issue, run, session_id: sessionId }, KEY());
+async function claim(f: Factory, issue: number, run: number, sessionId: string): Promise<string> {
+  const r = await call("/claim", { issue, run, session_id: sessionId }, KEY(), f);
   const body = await r.json<{ claimed: boolean; token: string }>();
   expect(body.claimed).toBe(true);
+  await f.settle();
   return body.token;
 }
-async function owner(body: unknown): Promise<string> {
-  const r = await call("/owner", body, KEY());
+async function owner(body: unknown, f: Factory | null = null): Promise<string> {
+  const r = await call("/owner", body, KEY(), f);
   expect(r.status).toBe(200);
   return (await r.json<{ owner: string }>()).owner;
 }
 
 describe("POST /owner（古い回のセッションに降りさせるフックが聞く口）", () => {
   it("回を取ったセッションは current。出し直した後の前のセッションは stale、新しいセッションは current", async () => {
-    await seed(6501);
-    await claim(6501, 1, "session-6501-a");
-    expect(await owner({ session_id: "session-6501-a" })).toBe("current");
+    const f = await seed(6501);
+    await claim(f, 6501, 1, "session-6501-a");
+    expect(await owner({ session_id: "session-6501-a" }, f)).toBe("current");
 
-    // 期限切れで出し直した後の形（回 2・まだ取られていない）
-    await sqlOnMain("UPDATE issues SET run = 2, claimed = 0 WHERE issue = 6501");
-    expect(await owner({ session_id: "session-6501-a" })).toBe("stale");
-    await claim(6501, 2, "session-6501-b");
-    expect(await owner({ session_id: "session-6501-a" })).toBe("stale");
-    expect(await owner({ session_id: "session-6501-b" })).toBe("current");
+    // 生存が無いまま期限切れになり、回 2 を出し直した（まだ取られていない）
+    await reissue(f, 6501);
+    expect(await owner({ session_id: "session-6501-a" }, f)).toBe("stale");
+    await claim(f, 6501, 2, "session-6501-b");
+    expect(await owner({ session_id: "session-6501-a" }, f)).toBe("stale");
+    expect(await owner({ session_id: "session-6501-b" }, f)).toBe("current");
   });
 
-  it("PR の出来事で外の番に移っても、/done の前は current。/done の後は stale", async () => {
-    await seed(6502);
-    const token = await claim(6502, 1, "session-6502");
-    await sqlOnMain("UPDATE issues SET turn = 'outside', claimed = 0 WHERE issue = 6502");
-    expect(await owner({ session_id: "session-6502" })).toBe("current");
+  it("/done の前に PR を開いてレビュー待ちになっても、/done の前は current。/done の後は stale", async () => {
+    const f = await seed(6502);
+    const token = await claim(f, 6502, 1, "session-6502");
+    openPull(f, 6502, SHA(6502));
+    await poke(f, 6502);
+    await f.settle();
+    expect(await f.planOf(6502)).toMatchObject({ phase: "review-wait" });
+    expect(await owner({ session_id: "session-6502" }, f)).toBe("current");
     const done = await call(
       "/done",
       { issue: 6502, run: 1, outcome: "pr-created" },
       { "x-factory-done-token": token },
+      f,
     );
     expect(done.status).toBe(200);
-    expect(await owner({ session_id: "session-6502" })).toBe("stale");
+    expect(await owner({ session_id: "session-6502" }, f)).toBe("stale");
   });
 
-  it("人の番に戻った後は stale（回が同じでも）", async () => {
-    await seed(6503);
-    await claim(6503, 1, "session-6503");
-    await sqlOnMain(
-      "UPDATE issues SET turn = 'human', claimed = 0, deadline = NULL WHERE issue = 6503",
-    );
-    expect(await owner({ session_id: "session-6503" })).toBe("stale");
+  it("人が止めて人待ちになった後は stale（回が同じでも）", async () => {
+    const f = await seed(6503);
+    await claim(f, 6503, 1, "session-6503");
+    f.github.addLabel(6503, "needs:help");
+    await poke(f, 6503);
+    await f.settle();
+    expect(await f.planOf(6503)).toMatchObject({ phase: "human-wait", wait: "human", run: null });
+    expect(await owner({ session_id: "session-6503" }, f)).toBe("stale");
   });
 
   it("名乗っていないセッションは unknown。環境変数の ID のほうで名乗っていれば、そちらで引く", async () => {
-    expect(await owner({ session_id: "never-claimed-6504" })).toBe("unknown");
-    await seed(6504);
-    await claim(6504, 1, "env-session-6504");
+    const f = await seed(6504);
+    expect(await owner({ session_id: "never-claimed-6504" }, f)).toBe("unknown");
+    await claim(f, 6504, 1, "env-session-6504");
     expect(
-      await owner({ session_id: "hook-session-6504", env_session_id: "env-session-6504" }),
+      await owner({ session_id: "hook-session-6504", env_session_id: "env-session-6504" }, f),
     ).toBe("current");
-    await sqlOnMain("UPDATE issues SET run = 2, claimed = 0 WHERE issue = 6504");
+    await reissue(f, 6504);
     expect(
-      await owner({ session_id: "hook-session-6504", env_session_id: "env-session-6504" }),
+      await owner({ session_id: "hook-session-6504", env_session_id: "env-session-6504" }, f),
     ).toBe("stale");
   });
 
   it("読むだけで、番を動かさない", async () => {
-    await seed(6505);
-    await claim(6505, 1, "session-6505");
-    const before = (await main().snapshot()).find((s) => s.issue === 6505);
-    await owner({ session_id: "session-6505" });
-    await owner({ session_id: "unknown-6505" });
-    expect((await main().snapshot()).find((s) => s.issue === 6505)).toEqual(before);
+    const f = await seed(6505);
+    await claim(f, 6505, 1, "session-6505");
+    const before = await f.stub.planSnapshot();
+    const alarm = await f.alarmAt();
+    await owner({ session_id: "session-6505" }, f);
+    await owner({ session_id: "unknown-6505" }, f);
+    expect(await f.stub.planSnapshot()).toEqual(before);
+    expect(await f.alarmAt(), "見直しも積まない").toBe(alarm);
   });
 
   it("鍵が無い・違うと 401 で、断った記録が口 owner に残る。鍵を応答に出さない", async () => {

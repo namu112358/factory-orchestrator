@@ -24,7 +24,7 @@
 - Issue の番号・PR の番号で引く索引は、リポジトリを頭に足した形に作り直しました。
 - ビュー `review_rounds`・`run_costs`・`turn_intervals` は、リポジトリで結ぶ形に作り直し、出す列の頭に `repository` を足しました。
 - 受け箱の渡し直し（毎時の Cron）は、自分のリポジトリの行だけを指揮に渡します。Slack の知らせの行も、自分のリポジトリの行だけを読み書きします。
-- 前の決まりだけが書く表（`routine_fires`・`reconcile_fixes` など。Issue #154 で書く所が消える）は、列を足すだけにしました。`reconcile_fixes` の ID は Issue の番号から作るので、前の決まり（毎時の突き合わせの直し）を 2 つめのリポジトリで動かすと、同じ時間帯・Issue・理由の行は 1 つしか残りません。2 つめのリポジトリは、`DIRECTOR_ENGINE` を `plan` にして配ります。
+- 前の決まりだけが書いていた表（`routine_fires`・`reconcile_fixes`・`director_stale_events` など）は、列を足すだけにしました。Issue #154 で前の決まりを消したので、今の指揮はこれらの表に書きません。
 - OpenTelemetry の記録（`otel_*`・`sessions`）のリポジトリは、記録を受けた Worker の `GITHUB_REPOSITORY` です。リポジトリごとの Worker の受け口へ送るように、Routine の環境を分けます。
 
 ### 今ある行の扱い
@@ -101,7 +101,6 @@ D1 は 1 つなので、マイグレーションも 1 度だけ流します（�
 | `vars.GITHUB_REPOSITORY` | `example-owner/second-repo`                            | このリポジトリ。D1 の `repository` の列に入る                                                                |
 | `vars.WORKER_PUBLIC_URL` | `https://routines-metrics-second.example.workers.dev`  | この Worker の URL                                                                                           |
 | `vars.ROUTINE_FIRE_URL`  | このリポジトリの Routine の起動の URL                  | 起動する Routine                                                                                             |
-| `vars.DIRECTOR_ENGINE`   | `plan`                                                 | 前の決まりは 2 つめのリポジトリでは動かさない（上の「D1 のリポジトリの列」）                                 |
 
 キューを作ります（名前は作り物）。
 
@@ -136,5 +135,5 @@ npx wrangler deploy -c wrangler.second.local.jsonc
 
 ## 問い合わせで絞る・分ける（`queries/`）
 
-- 1 行が Issue・回・PR などの問い合わせ（`approval-waits`・`ignored-events`・`otel-*`・`plan-shadow`・`plan-durations-by-issue`・`rejections`・`rebuild-*`）は、出す列の頭に `repository` を足し、リポジトリごとに分けて出します。1 つのリポジトリだけを見るときは、`SELECT * FROM (問い合わせ) WHERE repository = 'owner/name'` で絞ります。
+- 1 行が Issue・回・PR などの問い合わせ（`approval-waits`・`ignored-events`・`otel-*`・`plan-durations-by-issue`・`rejections`・`rebuild-*`・`review-fix-by-issue`（#199））は、出す列の頭に `repository` を足し、リポジトリごとに分けて出します。1 つのリポジトリだけを見るときは、`SELECT * FROM (問い合わせ) WHERE repository = 'owner/name'` で絞ります。
 - 全体を 1 つの数にまとめる問い合わせ（`double-launch`・`empty-launch-ratio`・`inbox-backlog`・`phase-durations`・`phase-durations-by-task`・`plan-durations-by-phase`・`ready-to-launch`・`stop-reasons`）は、頭の `scope` の `'*'` を `'owner/name'` に替えると、そのリポジトリだけに絞ります（`'*'` のままなら全部）。Issue をまたいで数えるときも、Issue はリポジトリと組で数えます（別のリポジトリの同じ番号を 1 つにしない）。`phase-durations*`・`plan-durations-by-phase` は、いちばん長かった Issue のリポジトリ（`max_repository`）も出します。

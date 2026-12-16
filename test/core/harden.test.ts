@@ -1,5 +1,5 @@
 /**
- * 試しの前の手当て（Issue #62）。A: Mergify の門・B: 他人が番を動かせない・G: 直す仕事が PR を探す形・
+ * 試しの前の手当て（Issue #62）。A: Mergify の門・B: 他人が番を動かせない・G: 直す仕事が PR を探す形と実装の PR が Issue に結ぶ形・
  * D: 書き込みの結果を残す・H: 番の出来事にしていなかったもの（閉じた PR・取り消しのチェック）。
  */
 import assert from "node:assert/strict";
@@ -14,9 +14,7 @@ import {
   writeResult,
 } from "../../src/core/dispatch.ts";
 import { githubEventTime, isOwnPull, issueOfBranch, toTurnEvent } from "../../src/core/github.ts";
-import { isOrdered } from "../../src/core/order.ts";
 import { branchFor } from "../../src/core/naming.ts";
-import { parsePulls } from "../../src/core/reconcile.ts";
 import {
   CI_CHECK_NAMES,
   PULLFROG_APP_SLUG,
@@ -24,9 +22,6 @@ import {
   PULLFROG_REVIEWER,
   ROUTINE_PR_AUTHOR,
 } from "../../src/core/rules.ts";
-import { statusAction } from "../../src/core/step.ts";
-import { decide, initialState } from "../../src/core/turn.ts";
-import type { IssueState } from "../../src/core/types.ts";
 
 import { parseYaml, readMergify, type MergifyConfig } from "./mergify.ts";
 
@@ -85,11 +80,6 @@ const review = (
     base: { ref: "probe/setup", repo: REPO },
   },
 });
-
-const state = (o: Partial<IssueState> = {}): IssueState => ({ ...initialState(7), ...o });
-const outside = (o: Partial<IssueState> = {}) =>
-  state({ turn: "outside", run: 1, deadline: T + 30 * 60_000, ...o });
-const NEEDS_HUMAN = statusAction(7, "needs:help");
 
 /** CI のチェック（check）を付ける App（GitHub Actions）の slug */
 const CI_APP_SLUG = "github-actions";
@@ -231,17 +221,6 @@ describe("B. fork から出た PR は、番の出来事にしない", () => {
     }
   });
 
-  it("毎時の突き合わせも、fork の PR を Issue の PR として読まない", () => {
-    const pull = (headRepo: unknown) => ({
-      number: 30,
-      state: "open",
-      head: { ref: "claude/issue-7", sha: A, repo: headRepo },
-      base: { repo: REPO },
-    });
-    assert.equal(parsePulls([pull(REPO)]).length, 1);
-    assert.deepEqual(parsePulls([pull(FORK)]), []);
-  });
-
   it("Ready にする頼み: PR が fork から出たものなら古い頼み（Ready にしない）", () => {
     const request = { kind: "ready", issue: 7, pr: 30, sha: A } as const;
     const pull = (headRepo: unknown) => ({
@@ -334,6 +313,28 @@ describe("G. 直す仕事が PR を探す形（docs/jobs/fix.md）", () => {
   });
 });
 
+describe("G. 実装の PR が Issue に結ぶ形（docs/jobs/implement.md・fix.md。Issue #239）", () => {
+  const implement = read("docs/jobs/implement.md");
+  const fix = read("docs/jobs/fix.md");
+
+  it("終わりの条件をすべて満たしたら Closes、一部だけなら Refs と残りを本文に書く", () => {
+    assert.match(implement, /すべて\*{0,2}満たしたときは、`Closes #<issue>` と書きます/);
+    assert.match(
+      implement,
+      /一部だけ\*{0,2}のときは、`Refs #<issue>` と書き、残り（満たしていない条件）を本文に書きます/,
+    );
+  });
+
+  it("迷ったら Refs にする（閉じる側に倒さない）", () => {
+    assert.match(implement, /迷ったら `Refs` にします/);
+  });
+
+  it("直しの回で本文を変えるときも、結び方を崩さず、範囲が変われば合わせる", () => {
+    assert.match(fix, /`Closes #<issue>`・`Refs #<issue>`/);
+    assert.match(fix, /本文の結び方も合わせます/);
+  });
+});
+
 describe("D. 書き込みの結果を残す（core）", () => {
   it("GraphQL の誤り: 最初の誤りの type と、message の先頭 200 文字", () => {
     assert.equal(graphqlError({ data: { x: 1 } }), null);
@@ -366,26 +367,6 @@ describe("D. 書き込みの結果を残す（core）", () => {
     const match = /"queue": "routines-metrics-github-sync", "max_retries": (\d+)/.exec(wrangler);
     assert.ok(match);
     assert.equal(Number(match[1]), GITHUB_SYNC_MAX_ATTEMPTS);
-  });
-
-  it("あきらめた Ready の知らせ: マージ待ちで、頼んだ commit が今のものなら、人の番にして status:needs-human を写す", () => {
-    const passed = outside({ passed: true, ciSha: A, reviewSha: A });
-    const step = decide(passed, { type: "ready-failed", sha: A, at: T });
-    assert.equal(step.accepted, true);
-    assert.deepEqual(
-      { turn: step.state.turn, deadline: step.state.deadline, passed: step.state.passed },
-      { turn: "human", deadline: null, passed: false },
-    );
-    assert.deepEqual(step.actions, [NEEDS_HUMAN]);
-  });
-
-  it("あきらめた Ready の知らせが古い（別の commit・マージ待ちでない・外の番でない）なら、何もしない", () => {
-    const passed = outside({ passed: true, ciSha: A, reviewSha: A });
-    assert.equal(decide(passed, { type: "ready-failed", sha: B, at: T }).accepted, false);
-    assert.equal(decide(outside(), { type: "ready-failed", sha: A, at: T }).accepted, false);
-    const human = state({ turn: "human" });
-    assert.equal(decide(human, { type: "ready-failed", sha: A, at: T }).accepted, false);
-    assert.equal(isOrdered({ type: "ready-failed", sha: A, at: T }), false, "順の決まりの外");
   });
 });
 
@@ -425,40 +406,5 @@ describe("H. マージせずに閉じた PR・取り消しや承認待ちのチ�
     for (const conclusion of ["neutral", "skipped", "stale"]) {
       assert.equal(toTurnEvent("check_run", checkRun(conclusion), T), null, conclusion);
     }
-  });
-
-  it("外の番で PR が閉じた → 人の番にして status:needs-human（レビューの起こし直しを起動しない）", () => {
-    for (const o of [{}, { passed: true, ciSha: A, reviewSha: A }]) {
-      const step = decide(outside(o), { type: "pr-closed", at: T });
-      assert.equal(step.state.turn, "human");
-      assert.equal(step.state.deadline, null, "外の番の期限（起こし直し）を消す");
-      assert.deepEqual(step.actions, [NEEDS_HUMAN]);
-    }
-  });
-
-  it("直しの AI の番で PR が閉じた → 人の番（直す PR が無い）", () => {
-    const fixing = state({ turn: "ai", work: "fix", run: 2, claimed: true, deadline: T });
-    const step = decide(fixing, { type: "pr-closed", at: T });
-    assert.equal(step.state.turn, "human");
-    assert.deepEqual(step.actions, [NEEDS_HUMAN]);
-  });
-
-  it("実装・整えの AI の番・待ち・人の番では、PR が閉じても何もしない", () => {
-    for (const s of [
-      state({ turn: "ai", work: "implement", run: 1, claimed: true, deadline: T }),
-      state({ turn: "ai", work: "refine", run: 1, deadline: T }),
-      state({ turn: "waiting", waitingSince: T }),
-      state({ turn: "human" }),
-    ]) {
-      assert.equal(decide(s, { type: "pr-closed", at: T }).accepted, false, s.turn);
-    }
-  });
-
-  it("外の番でチェックが止まった → 人の番にして status:needs-human。直しの AI の番では何もしない", () => {
-    const step = decide(outside(), { type: "check-halted", at: T });
-    assert.equal(step.state.turn, "human");
-    assert.deepEqual(step.actions, [NEEDS_HUMAN]);
-    const fixing = state({ turn: "ai", work: "fix", run: 2, claimed: true, deadline: T });
-    assert.equal(decide(fixing, { type: "check-halted", at: T }).accepted, false);
   });
 });

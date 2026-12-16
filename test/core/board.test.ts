@@ -9,7 +9,6 @@ import {
   escapeHtml,
   orderBoard,
   renderBoard,
-  renderNotPlan,
   totalUsage,
   usageByOwner,
   type BoardRow,
@@ -33,7 +32,6 @@ const row = (issue: number, over: Partial<BoardRow> = {}): BoardRow => ({
 });
 
 const snapshot = (rows: BoardRow[], over: Partial<BoardSnapshot> = {}): BoardSnapshot => ({
-  engine: "plan",
   rows,
   reads: { calls: 0, limit: 1200 },
   limits: { perOwner: 3, refinePerOwner: 3, total: null },
@@ -156,18 +154,10 @@ describe("HTML", () => {
   it("外への読み込みが無く、30 秒ごとに読み直す", () => {
     for (const html of [
       renderBoard(snapshot([row(1, { owner: "dev-a", slot: "implement" })]), NOW),
-      renderNotPlan("rules", NOW),
     ]) {
       assert.doesNotMatch(html, /<script|<link|<img|<iframe|<object|<embed/i);
       assert.doesNotMatch(html, /@import|url\(/i);
       assert.match(html, /<meta http-equiv="refresh" content="30">/);
     }
-  });
-
-  it("plan でないときは、決め方の名前と、plan のときだけ表が出る旨を出す（表は無い）", () => {
-    const html = renderNotPlan("rules", NOW);
-    assert.match(html, /<code>rules<\/code>/);
-    assert.match(html, /<code>plan<\/code> のときだけ出ます/);
-    assert.doesNotMatch(html, /<table/);
   });
 });

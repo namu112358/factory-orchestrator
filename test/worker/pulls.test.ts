@@ -11,7 +11,9 @@ import rebuildRevisions from "../../queries/rebuild-pr-revisions.sql?raw";
 import rebuildPulls from "../../queries/rebuild-pull-requests.sql?raw";
 import rebuildReviews from "../../queries/rebuild-reviews.sql?raw";
 import { PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME } from "../../src/core/rules.ts";
-import { clearRecords, Factory, issueLabel, MIN, pullRepos, rows } from "./support/factory.ts";
+import { clearRecords, Factory, MIN, pullRepos, rows } from "./support/factory.ts";
+import { FAKE_REPOSITORY } from "./support/fake-github.ts";
+import { checks, start } from "./support/plan-flow.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -146,15 +148,34 @@ const reviewEvent = (
   },
 });
 
-/** status:ready から実装の回 1 を取る（AI の番で取られたまま） */
-async function implementing(f: Factory, issue: number): Promise<string> {
-  f.github.addLabel(issue, "status:ready");
-  f.github.addLabel(issue, "implement:auto");
-  await f.webhook(issueLabel(issue, "status:ready", f.now));
-  await f.pump();
-  const claim = await f.claim(issue, 1);
-  expect(claim).toMatchObject({ claimed: true, job: "implement" });
-  return claim.token as string;
+/** 係の PR を偽の GitHub に開く（draft。plan は偽の GitHub の今の姿を読んで決める） */
+function openPr(f: Factory, issue: number, pr: number, sha = SHA1): void {
+  f.github.pulls.push({
+    number: pr,
+    ref: `claude/issue-${issue}`,
+    sha,
+    state: "open",
+    draft: true,
+    mergedAt: null,
+  });
+}
+
+/** 偽の GitHub の PR を閉じる（merged ならマージした） */
+function closePr(f: Factory, pr: number, merged = false): void {
+  const pull = f.github.pulls.find((p) => p.number === pr);
+  if (!pull) throw new Error(`PR ${pr} がありません`);
+  pull.state = "closed";
+  if (merged) pull.mergedAt = new Date(f.now).toISOString();
+}
+
+/** 実装の回 1 を取り、PR を開いて pr-created で終える（レビュー待ちまで） */
+async function reviewWait(f: Factory, issue: number, pr: number): Promise<void> {
+  const token = await start(f, issue);
+  openPr(f, issue, pr);
+  await f.webhook(pullEvent(issue, pr, "opened", f.now + 1000));
+  expect(await f.done(issue, 1, "pr-created", token)).toBe(200);
+  await f.settle();
+  expect(await f.planOf(issue)).toMatchObject({ phase: "review-wait" });
 }
 
 const tableRows = (table: string, order: string) =>
@@ -165,40 +186,35 @@ describe("起票 → 実装 → PR → チェックが落ちる → 直し → �
     const f = await Factory.create("live");
     const issue = 7901;
     const pr = 7911;
-    const token1 = await implementing(f, issue);
+    const token1 = await start(f, issue);
 
     // 実装の Routine が draft の PR を作った（AI の番で回 1 を取ったまま、PR の出来事が届く）
-    f.github.pulls.push({
-      number: pr,
-      ref: `claude/issue-${issue}`,
-      sha: SHA1,
-      state: "open",
-      draft: true,
-      mergedAt: null,
-    });
+    openPr(f, issue, pr);
     const openedAt = f.now + 1000;
     await f.webhook(pullEvent(issue, pr, "opened", openedAt, { size: [120, 8, 5] }));
     expect(await f.done(issue, 1, "pr-created", token1)).toBe(200);
-    expect(await f.stateOf(issue)).toMatchObject({ turn: "outside", run: 1 });
+    await f.settle();
+    expect(await f.planOf(issue)).toMatchObject({ phase: "review-wait", run: null });
 
     // CI が落ち、Pullfrog が止める指摘を出した → 直しの回 2
     await f.advance(5 * MIN);
+    checks(f, SHA1, "failure");
     const ciFail = ci(issue, pr, "failure", f.now, SHA1);
     await f.webhook(ciFail);
     await f.webhook(reviewEvent(issue, pr, f.now + 1000, SHA1, BODY.blocking));
     await f.webhook(approval(issue, pr, "failure", f.now + 2000, SHA1));
-    expect(await f.stateOf(issue)).toMatchObject({ turn: "ai", run: 2, work: "fix" });
-    await f.pump();
+    await f.settle();
+    expect(await f.planOf(issue)).toMatchObject({ turn: "ai", run: 2, job: "fix" });
     const fix = await f.claim(issue, 2, "session-fix");
     expect(fix).toMatchObject({ claimed: true, job: "fix" });
+    await f.settle();
 
     // 直しの Routine が commit を送り、すぐに fixed で終えた（docs/jobs/fix.md の 7）。synchronize の Webhook は
-    // fixed の後に届く（番の出来事にならないが、版として残り、/done の後 10 分の内なので直しの回の版になる）
+    // fixed の後に届く（版として残り、/done の後 10 分の内なので直しの回の版になる）
     await f.advanceWorking(f.now + 10 * MIN, [[issue, 2]]);
     const pull = f.github.pulls.find((p) => p.number === pr);
     if (pull) pull.sha = SHA2;
     expect(await f.done(issue, 2, "fixed", fix.token as string)).toBe(200);
-    expect(await f.stateOf(issue)).toMatchObject({ turn: "outside", run: 2, claimed: false });
     await f.webhook(
       pullEvent(issue, pr, "synchronize", f.now + 2000, {
         sha: SHA2,
@@ -206,14 +222,18 @@ describe("起票 → 実装 → PR → チェックが落ちる → 直し → �
         created: openedAt,
       }),
     );
+    await f.settle();
+    expect(await f.planOf(issue)).toMatchObject({ phase: "review-wait", run: null });
 
     // 頭の commit で両方が通る → Ready → マージ
     await f.advance(5 * MIN);
+    checks(f, SHA2, "success");
     await f.webhook(ci(issue, pr, "success", f.now, SHA2));
     await f.webhook(reviewEvent(issue, pr, f.now + 500, SHA2, BODY.clear, "approved"));
     await f.webhook(approval(issue, pr, "success", f.now + 1000, SHA2));
-    expect(await f.stateOf(issue)).toMatchObject({ passed: true });
-    await f.pump();
+    await f.settle();
+    expect(await f.planOf(issue)).toMatchObject({ phase: "approve-wait" });
+    expect(pull?.draft, "Ready にした").toBe(false);
     const readyAt = f.now + 2000;
     await f.webhook(
       pullEvent(issue, pr, "ready_for_review", readyAt, {
@@ -225,6 +245,8 @@ describe("起票 → 実装 → PR → チェックが落ちる → 直し → �
     );
     await f.advance(5 * MIN);
     const mergedAt = f.now;
+    closePr(f, pr, true);
+    f.github.close(issue);
     await f.webhook(
       pullEvent(issue, pr, "closed", mergedAt, {
         sha: SHA2,
@@ -235,7 +257,8 @@ describe("起票 → 実装 → PR → チェックが落ちる → 直し → �
         created: openedAt,
       }),
     );
-    expect(await f.stateOf(issue)).toMatchObject({ turn: "done" });
+    await f.settle();
+    expect(await f.planOf(issue)).toMatchObject({ phase: "done" });
 
     // CI のチェックの同じ配送の送り直しと、同じチェックの ID の別の配送（GitHub の流し直し）でも、行は 1 つ
     const resent = await f.webhook(ciFail, "resent-delivery");
@@ -244,7 +267,7 @@ describe("起票 → 実装 → PR → チェックが落ちる → 直し → �
 
     expect(await rows("SELECT * FROM pull_requests")).toEqual([
       {
-        repository: "test-owner/test-repo",
+        repository: FAKE_REPOSITORY,
         pr,
         issue,
         head_ref: `claude/issue-${issue}`,
@@ -409,33 +432,41 @@ function rowsInDirector(f: Factory, sql: string): Promise<unknown[]> {
 }
 
 describe("閉じた PR の見分け", () => {
-  it("前の PR が閉じても、今の PR が開いていれば番が動かない。今の PR が閉じたら人の番", async () => {
+  it("前の PR が閉じた出来事が遅れて届いても、今の PR が開いていればレビュー待ちのまま。今の PR が閉じたら人待ち（PR が閉じた）", async () => {
     const f = await Factory.create("live");
     const issue = 7904;
-    const token = await implementing(f, issue);
-    await f.webhook(pullEvent(issue, 7914, "opened", f.now + 1000));
-    expect(await f.done(issue, 1, "pr-created", token)).toBe(200);
-    expect(await f.stateOf(issue)).toMatchObject({ turn: "outside", run: 1 });
-    // 同じ Issue のブランチから、もう 1 つ PR が開いた（今の PR は、番号の大きい 7915）
+    const token = await start(f, issue);
+    // 実装の回が PR 7914 を開いて閉じ、同じブランチから PR 7915 を開き直した（今の PR は 7915）。7914 を閉じた出来事は、まだ届かない
+    openPr(f, issue, 7914);
+    await f.webhook(pullEvent(issue, 7914, "opened", f.now));
+    closePr(f, 7914);
     await f.advance(MIN);
+    openPr(f, issue, 7915, SHA2);
     await f.webhook(pullEvent(issue, 7915, "opened", f.now, { sha: SHA2 }));
-    expect(await f.stateOf(issue)).toMatchObject({ turn: "outside", run: 1 });
+    expect(await f.done(issue, 1, "pr-created", token)).toBe(200);
+    await f.settle();
+    expect(await f.planOf(issue)).toMatchObject({ phase: "review-wait" });
 
-    // 前の PR を人が閉じた → 番は動かない
+    // 前の PR を閉じた出来事が遅れて届く → 動かない
     await f.advance(MIN);
     await f.webhook(pullEvent(issue, 7914, "closed", f.now, { state: "closed" }));
-    expect(await f.stateOf(issue)).toMatchObject({ turn: "outside", run: 1 });
+    await f.settle();
+    expect(await f.planOf(issue)).toMatchObject({ phase: "review-wait" });
+    expect(f.github.labelsOf(issue)).not.toContain("needs:help");
 
-    // 今の PR が閉じた → 今までどおり人の番（needs:help を写す）
+    // 今の PR が閉じた → 人待ち（needs:help を書く）
     await f.advance(MIN);
+    closePr(f, 7915);
     await f.webhook(pullEvent(issue, 7915, "closed", f.now, { sha: SHA2, state: "closed" }));
-    expect(await f.stateOf(issue)).toMatchObject({ turn: "human" });
+    await f.settle();
+    expect(await f.planOf(issue)).toMatchObject({ phase: "human-wait", wait: "pr-closed" });
+    expect(f.github.labelsOf(issue)).toContain("needs:help");
     expect(
       await rows(
-        "SELECT from_turn, to_turn, reason FROM turn_transitions WHERE issue = ? AND reason = 'pr-closed'",
+        "SELECT from_turn, to_turn, reason FROM turn_transitions WHERE issue = ? AND to_turn = 'human'",
         issue,
       ),
-    ).toEqual([{ from_turn: "outside", to_turn: "human", reason: "pr-closed" }]);
+    ).toEqual([{ from_turn: "outside", to_turn: "human", reason: "plan:human-wait" }]);
     expect(await rowsInDirector(f, "SELECT pr, issue, open FROM pulls ORDER BY pr")).toEqual([
       { pr: 7914, issue, open: 0 },
       { pr: 7915, issue, open: 0 },
@@ -444,26 +475,25 @@ describe("閉じた PR の見分け", () => {
 });
 
 describe("D1 への書き込みが失敗しても", () => {
-  it("番の移りと起動は進み、D1 に戻ると表に書き直す", async () => {
+  it("見直しと起動は進み、D1 に戻ると表に書き直す", async () => {
     const f = await Factory.create("live");
     const issue = 7905;
     const pr = 7916;
-    const token = await implementing(f, issue);
-    await f.webhook(pullEvent(issue, pr, "opened", f.now + 1000));
-    expect(await f.done(issue, 1, "pr-created", token)).toBe(200);
+    await reviewWait(f, issue, pr);
 
     f.directorDbDown = true;
     await f.advance(5 * MIN);
+    checks(f, SHA1, "failure");
     const failed = await f.webhook(ci(issue, pr, "failure", f.now, SHA1));
     expect(failed.status).toBe(200);
-    expect(await f.stateOf(issue)).toMatchObject({ turn: "ai", run: 2, work: "fix" });
-    expect(f.fireQueue.map((m) => m.body)).toContainEqual({ issue, run: 2, job: "fix" });
-    await f.pump();
+    await f.settle();
+    expect(await f.planOf(issue)).toMatchObject({ turn: "ai", run: 2, job: "fix" });
     expect(f.fire.calls, "実装と直しの 2 回、起動した").toHaveLength(2);
     expect(await rows("SELECT id FROM check_results")).toEqual([]);
 
     f.directorDbDown = false;
     await f.advance(2 * MIN);
+    await f.settle();
     expect(await rows("SELECT pr, sha, conclusion FROM check_results")).toEqual([
       { pr, sha: SHA1, conclusion: "failure" },
     ]);
@@ -474,12 +504,10 @@ describe("D1 への書き込みが失敗しても", () => {
     const f = await Factory.create("live");
     const issue = 7906;
     const pr = 7917;
-    const token = await implementing(f, issue);
-    await f.webhook(pullEvent(issue, pr, "opened", f.now + 1000));
-    expect(await f.done(issue, 1, "pr-created", token)).toBe(200);
+    await reviewWait(f, issue, pr);
 
     f.directorDbDown = true;
-    // 数えないチェック（番の出来事にならない）の完了が 60 件届く。どれも事実の記録を送り待ちに積む
+    // 数えないチェック（plan が読まない名前）の完了が 60 件届く。どれも事実の記録を送り待ちに積む
     for (let i = 0; i < 60; i++) {
       await f.advance(1000);
       await f.webhook(checkEvent(issue, pr, `lint-${i}`, "other-app", "success", f.now, SHA1));
@@ -488,15 +516,15 @@ describe("D1 への書き込みが失敗しても", () => {
     expect((backlog[0] as { n: number }).n, "送り待ちが 50 件を超える").toBeGreaterThan(50);
 
     await f.advance(MIN);
+    checks(f, SHA1, "failure");
     await f.webhook(ci(issue, pr, "failure", f.now, SHA1));
-    expect(await f.stateOf(issue)).toMatchObject({ turn: "ai", run: 2, work: "fix" });
-    await f.advance(2 * MIN);
-    expect(f.fireQueue.map((m) => m.body)).toContainEqual({ issue, run: 2, job: "fix" });
-    await f.pump();
+    await f.settle();
+    expect(await f.planOf(issue)).toMatchObject({ turn: "ai", run: 2, job: "fix" });
     expect(f.fire.calls, "実装と直しの 2 回、起動した").toHaveLength(2);
 
     f.directorDbDown = false;
     await f.advance(2 * MIN);
+    await f.settle();
     expect(await rows("SELECT COUNT(*) AS n FROM check_results")).toEqual([{ n: 61 }]);
     expect(await rowsInDirector(f, "SELECT COUNT(*) AS n FROM outbox")).toEqual([{ n: 0 }]);
   });

@@ -17,7 +17,6 @@ import {
   REVIEW_WRITERS,
   WRITE_ROLES,
 } from "./rules.ts";
-import type { LabelChange } from "./echo.ts";
 import type { TurnEvent } from "./types.ts";
 
 /**
@@ -52,7 +51,7 @@ export type IssueTurnEvent = { issue: number; event: TurnEvent };
 
 /**
  * 数えずに捨てた出来事の理由（github_events.ignored。Issue #70）。
- * echo: 係の書き込みのこだまとして受け流した（指揮が決める。core/echo.ts）・
+ * echo: 係の書き込みのこだまとして受け流した（前の決まりの指揮が付けた。Issue #154 からは付けない。古い行のために残す）・
  * no-permission: 書き手に書き込みの権限が無いので数えなかった（変更を求めるレビュー）・
  * fork: fork から出た PR の出来事なので数えなかった・
  * wrong-app: 合否のチェックの名前でも、決めた App が付けたものでないので数えなかった
@@ -208,7 +207,7 @@ function fromIssues(p: Json, time: number): IssueTurnEvent | null {
   if (issue === null) return null;
   const action = p["action"];
   const raw = str(at(p, "label", "name"));
-  // 送り手（sender）では捨てない。人も係も同じアカウントで動くので、係の書き込みのこだまは、指揮が中身で見分ける（core/echo.ts）
+  // 送り手（sender）では捨てない。人も係も同じアカウントで動く（出来事は見直しの合図にするだけで、中身で番を変えない）
   if (action === "closed") return { issue, event: { type: "closed", at: time } };
   const flags = labelFlags(issueLabelNames(p));
   const label = raw === null ? null : normalizeLabel(raw);
@@ -238,6 +237,10 @@ function fromIssues(p: Json, time: number): IssueTurnEvent | null {
   if ((action === "labeled" || action === "unlabeled") && raw !== null && isSignalLabel(raw)) {
     // 着手の合図（status:ready と implement:auto がそろい、implement:interactive と人の番のラベルが無い）を読み直す
     return { issue, event: { type: startSignal(flags) ? "ready" : "unready", at: time } };
+  }
+  // ほかのラベル（上のどの分岐にも当たらないもの）の付け外しは、番を動かさない見直しの合図にする（Issue #188）
+  if (action === "labeled" || action === "unlabeled") {
+    return { issue, event: { type: "touch", at: time } };
   }
   return null;
 }
@@ -373,7 +376,7 @@ function fromReview(p: Json, time: number, loose: Loosen = {}): IssueTurnEvent |
  *   そろわなければ unready。needs:answer を付けた → blocked、needs:help を付けた → hold、
  *   needs:answer・needs:help を外して、もう残っていない → resume（refine が付いていれば refine）、閉じた → closed、
  *   refine を付けた・付けて開いた → refine（人の番のラベルが残っていれば直さない）、外した → unrefine。
- *   送り手（sender）では捨てない（係の書き込みのこだまは、指揮が中身で見分ける。core/echo.ts・labelChange）
+ *   送り手（sender）では捨てない（出来事は見直しの合図にするだけ。係の書き込みも、見直しが今の姿を読み直すだけ）
  * - pull_request: 開いた → pr-opened、Ready にした → pr-ready、マージされた → merged、マージせずに閉じた → pr-closed
  * - check_run: CI のチェック・Pullfrog の合否が cancelled か action_required で終わった → check-halted（人の番にする）。
  *   CI のチェック（rules.ts の CI_CHECK_NAMES）が終わって failure か timed_out → ci-failed、success → ci-passed。
@@ -426,21 +429,7 @@ function turnEventWith(
 }
 
 /**
- * Issue のラベルの出来事の中身（付けた・外したラベルの名前と向き）。ほかの出来事は null。
- * 指揮が、係の書き込みのこだまかを見分けるのに使う（core/echo.ts）。名前は GitHub の名前のまま（旧ラベルも直さない）。
- * labels は、出来事の後に Issue に付いているラベルの一覧（指揮が、付いているラベルを知るのに使う）
- */
-export function labelChange(event: string, payload: unknown): LabelChange | null {
-  if (event !== "issues") return null;
-  const action = at(payload, "action");
-  const label = str(at(payload, "label", "name"));
-  if (label === null || (action !== "labeled" && action !== "unlabeled")) return null;
-  return { label, action, labels: issueLabelNames(obj(payload) ?? {}) };
-}
-
-/**
  * 番の出来事に直さずに捨てる理由のうち、受け口で決まるもの（Issue #70。github_events.ignored に残し、理由ごとに数える）。
- * こだま（echo）は指揮が決めるので、ここでは返さない。
  * toTurnEvent と同じ判定で、「その見分けが無ければ番の出来事になった」ものだけに理由を付ける（もともと読まない出来事
  * （fork の PR の synchronize・Issue のブランチでない PR のチェックなど）には付けない）。
  * - fork: fork から出た PR の出来事（PR を開いた・閉じた・チェック・変更を求めるレビュー）

@@ -134,7 +134,7 @@ ORDER BY c.issue, c.run, e.name;
 | 4   | 作業中の記録が届く         | D1 の `otel_events`（上の問い合わせで Issue と回に結べる）・`otel_spans`（トレースを出す設定のとき。`queries/otel-spans-by-issue.sql`）。フックを有効にしていれば `session_signals` |
 | 5   | Routine が終わりを知らせる | D1 の `routine_dones`（`result` が `accepted`）。`GET /state` の `turn` が `outside`（PR を作った）か `human`                                                                       |
 
-- 起動から着手まで 15 分を過ぎても `routine_claims` に行が無ければ、指揮は回 2 で出し直します（`turn_transitions` の `expire`）。2 回続くと人の番になり、`needs:help` を写します。
+- 起動から着手まで 15 分を過ぎても `routine_claims` に行が無ければ、指揮は回 2 で出し直します（`runs` の回 1 の `end_kind` が `expired`）。2 回続くと人待ち（期限切れ）になり、`needs:help` を書きます。
 - 集計は `queries/` の SQL で見ます（`README.md` の「集計の問い合わせ」）。
 
 ### 4-1. 古い回のセッションが降りるか（Issue #65）
