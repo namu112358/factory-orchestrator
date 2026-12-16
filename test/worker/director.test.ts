@@ -170,7 +170,8 @@ describe("GET /state", () => {
     const response = await getState(env.STATE_READ_KEY);
     expect(response.status).toBe(200);
     const body = await response.json<Record<string, unknown>>();
-    expect(Object.keys(body)).toEqual(["plan", "ports", "firePorts", "d1"]);
+    expect(Object.keys(body)).toEqual(["plan", "ports", "firePorts", "d1", "unavailable"]);
+    expect(body.unavailable, "指揮に関数が揃っていれば空（Issue #272）").toEqual([]);
     expect(Array.isArray(body.plan)).toBe(true);
     expect(Array.isArray(body.ports)).toBe(true);
     expect(Array.isArray(body.firePorts)).toBe(true);
