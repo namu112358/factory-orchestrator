@@ -102,6 +102,8 @@
 | `status_writes`                                            | ステータスの書き込み（新しい表。`github_writes` の `kind` は CHECK で増やせないため）                                                            |
 | `plan_shadow`                                              | 見直しごとに 1 行（`engine` = `plan`。合図・読んだ回数・状態の名前・すること・関門で数える番。`rule_phase`・`agree` は NULL）                    |
 
+工程の時間を、この記録から出す問い合わせは [plan-durations.md](plan-durations.md) にあります。
+
 入れない列: `turn_transitions` の `delivery_id`（見直しは複数の合図をまとめるため NULL）。`approval_waits` の 24 時間の DM（`plan` は出さない。毎時のまとめには出る）。
 
 ## 切り替えの手順（人の作業）
