@@ -1130,7 +1130,7 @@ describe("配り直し（Issue #154。前の決まりと影を消した版を配
 });
 
 describe("係の回の後の status:in-progress（Issue #147）を plan で流す", () => {
-  it("係の PR がマージされ、Issue が開いたまま → status:ready と status:in-progress を 1 度だけ外し、起動しない。合図を付け直したら新しいまとまり", async () => {
+  it("係の PR がマージされ、Issue が開いたまま → 人待ち pr-merged で status:ready と status:in-progress を 1 度だけ外し、起動しない。人が解いて合図を付け直したら新しいまとまり", async () => {
     const f = await Factory.create("live");
     await approvable(f, 9501);
     expect(f.github.labelsOf(9501)).toContain("status:in-progress");
@@ -1144,11 +1144,13 @@ describe("係の回の後の status:in-progress（Issue #147）を plan で流�
     }
     await poke(f, 9501);
     await f.settle();
-    expect(await f.planOf(9501)).toMatchObject({ phase: "human-driven" });
-    expect(f.github.labelsOf(9501), "implement:auto は人の入力なので残す").toEqual([
+    // まず人待ち pr-merged で知らせる（Issue #310）
+    expect(await f.planOf(9501)).toMatchObject({ phase: "human-wait", wait: "pr-merged" });
+    expect(f.github.labelsOf(9501).toSorted(), "implement:auto は人の入力なので残す").toEqual([
       "implement:auto",
+      "needs:help",
     ]);
-    // ラベルの書き込みは 1 度（status:ready と status:in-progress を外す）
+    // ラベルの書き込みは 1 度（needs:help を付け、status:ready と status:in-progress を外す）
     expect(await labelActions()).toBe(before + 1);
     const written = labelWrites(f, 9501).length;
     // その後の見直しでも、書かない・起動しない
@@ -1158,6 +1160,11 @@ describe("係の回の後の status:in-progress（Issue #147）を plan で流�
     expect(await labelActions()).toBe(before + 1);
     expect(labelWrites(f, 9501)).toHaveLength(written);
     expect(f.fire.fired, "起動は最初の実装の 1 回だけ").toBe(1);
+    // 人が needs:help を外した → 解いて、仕事のまとまりを終える（出し直さない・起動しない）
+    await label(f, 9501, ["implement:auto"]);
+    await f.settle();
+    expect(await f.planOf(9501)).toMatchObject({ phase: "human-driven" });
+    expect(f.fire.fired).toBe(1);
     // 人が着手の合図を付け直した → 新しいまとまりとして実装を起動する
     await label(f, 9501, GO);
     await f.settle();
@@ -1223,12 +1230,17 @@ describe("本物で見つかった小さな残り（Issue #155）を plan で流
       pull.mergedAt = new Date().toISOString();
     }
     await poke(f, 9601);
-    // 見直し（status:ready と status:in-progress を外す）→ ラベルの写しを書き終える、まで流す
+    // 見直し（人待ち pr-merged。status:ready と status:in-progress を外す）→ ラベルの写しを書き終える、まで流す
+    await f.settle();
+    expect(await f.planOf(9601)).toMatchObject({ phase: "human-wait", wait: "pr-merged" });
+    // 人が needs:help を外した → 見直し（解いて、まとまりを閉じる）まで流す（Issue #310）
+    await label(f, 9601, ["implement:auto"]);
     await f.advance(PLAN_COALESCE_MS);
     await f.pump();
     expect(f.github.labelsOf(9601)).toEqual(["implement:auto"]);
-    // 書き終えた後の見直しの前に、人が status:ready を付け直した（Webhook は、見直しの合図と同じ 1 回にまとまる）
-    f.github.labels.set(9601, new Set(GO));
+    expect(await f.planOf(9601)).toMatchObject({ phase: "human-driven" });
+    // 解いてまとまりを閉じた後に、人が status:ready を付け直した
+    await label(f, 9601, GO);
     await f.settle();
     expect(f.github.labelsOf(9601), "付け直した status:ready を外さない").toContain("status:ready");
     expect(await f.planOf(9601)).toMatchObject({ turn: "ai", run: 2, job: "implement" });

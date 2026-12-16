@@ -601,8 +601,10 @@ describe("場面の表 P（出来事の順・遅れ・落ち）", () => {
       "approve-wait",
     );
     const merged = pull({ state: "merged", draft: false, closedAt: T0 + 2 * HOUR });
+    // 係の PR がマージされ、Issue が開いたまま: 人待ち pr-merged で知らせる（Issue #310）
     const open = plan(l, { ...base, pull: merged }, T0 + 5 * HOUR);
-    assert.equal(open.phase, "human-driven");
+    assert.equal(open.phase, "human-wait");
+    assert.equal(open.wait, "pr-merged");
     assert.deepEqual(fires(open), []);
     assert.equal(plan(l, { ...base, open: false, pull: merged }, T0 + 5 * HOUR).phase, "done");
   });

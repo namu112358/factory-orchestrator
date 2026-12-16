@@ -45,7 +45,7 @@ GitHub の時刻（チェックの `completed_at` など）と係の時計は比
 
 ### 状態の名前とラベル・ステータス
 
-係が書くラベルは、`status:in-progress` と `needs:*` だけです。人の入力（`status:ready`・`refine`・`implement:auto`・`implement:interactive`）は読むだけにします。例外は、`refine` をリファインメントを始めたときに外す（頼みを受け取った印）ことと、Issue が閉じたら `status:ready`・`refine`・`implement:auto`・`implement:interactive` を外す（仕事のまとまりの終わり。Issue #155）ことと、係の回が作った PR がマージされて Issue が開いたままなら `status:ready` を外す（仕事のまとまりの終わり。Issue #147）ことです。合図は今の姿のラベルだけで読みます。
+係が書くラベルは、`status:in-progress` と `needs:*` だけです。人の入力（`status:ready`・`refine`・`implement:auto`・`implement:interactive`）は読むだけにします。例外は、`refine` をリファインメントを始めたときに外す（頼みを受け取った印）ことと、Issue が閉じたら `status:ready`・`refine`・`implement:auto`・`implement:interactive` を外す（仕事のまとまりの終わり。Issue #155）ことと、係の回が作った PR がマージされて Issue が開いたままなら `status:ready` を外す（人待ち `pr-merged` の間も外す。仕事のまとまりの終わり。Issue #147・#310）ことです。合図は今の姿のラベルだけで読みます。
 
 | 状態の名前（`Phase`）                | 番のラベル（`labelOf`）                            | ステータス（`statusOf`） |
 | ------------------------------------ | -------------------------------------------------- | ------------------------ |
@@ -168,7 +168,7 @@ Routine が動いている間に人が止めたら（`needs:*` を付けた・`i
 ### 係の回の後のラベル（Issue #147）
 
 - 理由のラベルを書かない人待ち（人が止めた・足りないもの）と人が進めているは、台帳にこの仕事のまとまりの回があれば、係が作業中に書いた `status:in-progress` を外す。台帳に回が無ければ、人が付けたものとして触らない。
-- 係の回が作った PR がマージされ、Issue が開いたままなら、仕事のまとまりを終える（起動しない・`status:ready` と `status:in-progress` を外す・Issue は閉じない）。`status:ready` を外し終えたとき（ラベルの写しを書き終えたとき。`src/core/plan-ledger.ts` の `readyCleared`。Issue #155）か、外れたのを見た見直しで台帳のまとまりを閉じ、人が着手の合図を付け直したら新しいまとまりとして始める（外し終えた後に付け直した `status:ready` は、もう一度外さない）。
+- 係の回が作った PR がマージされ、Issue が開いたままなら、まず人待ち `pr-merged`（`needs:help`）に入れて人に知らせる（Issue #310。起動しない・`status:ready` と `status:in-progress` を外す・Issue は閉じない・台帳のまとまりは閉じない。係は自分では解かない）。人が Issue を閉じたら終わり。人が `needs:help` を外したら解き、同じ回・頭の commit では出し直さず、仕事のまとまりを終える。手引きは [human-wait.md](human-wait.md) の `pr-merged`、テストは `test/core/plan-310.test.ts`。`status:ready` を外し終えたとき（ラベルの写しを書き終えたとき。`src/core/plan-ledger.ts` の `readyCleared`。Issue #155）か、外れたのを見た見直しで台帳のまとまりを閉じ、人が着手の合図を付け直したら新しいまとまりとして始める（外し終えた後に付け直した `status:ready` は、もう一度外さない）。
 - Issue が閉じたら（終わり）、`status:ready`・`refine` と一緒に `implement:auto`・`implement:interactive` も外す（閉じた Issue に進め方のラベルを残さない。開き直したら、人が合図を付け直す。Issue #155）。
 - 形と表は上の「状態の名前とラベル・ステータス」、テストは `test/core/plan-147.test.ts` と `test/worker/plan-engine.test.ts` にあります。
 

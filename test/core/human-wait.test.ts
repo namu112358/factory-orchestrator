@@ -46,9 +46,9 @@ describe("人待ちの手引き（Issue #191）", () => {
     }
   });
 
-  it("係が解かない理由は、ちょうど answer・human で、文書に「ラベルを外すまで」とある", () => {
+  it("係が解かない理由は、ちょうど answer・human・pr-merged で、文書に「ラベルを外すまで」とある", () => {
     const manual = WAIT_REASONS.filter((r) => !selfUnlocks(r));
-    assert.deepEqual(manual.toSorted(), ["answer", "human"]);
+    assert.deepEqual(manual.toSorted(), ["answer", "human", "pr-merged"]);
     for (const reason of manual) {
       assert.match(bodyOf(reason), /ラベルを外すまで/, `${reason} に「ラベルを外すまで」が無い`);
     }
