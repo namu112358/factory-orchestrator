@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { isPermanentD1Error } from "../../src/core/retry.ts";
+import {
+  isMissingMethodError,
+  isPermanentD1Error,
+  MISSING_METHOD_RETRIES,
+  MISSING_METHOD_RETRY_WAIT_MS,
+} from "../../src/core/retry.ts";
 
 describe("isPermanentD1Error（Issue #249）", () => {
   it("何度書いても落ちる誤り（制約・表や列が無い・文の誤り・値の型や数）", () => {
@@ -31,5 +36,33 @@ describe("isPermanentD1Error（Issue #249）", () => {
     ]) {
       assert.equal(isPermanentD1Error(message), false, message);
     }
+  });
+});
+
+describe("isMissingMethodError（Issue #272）", () => {
+  it("指揮に関数が無い誤りを真と返す（大文字小文字は問わない）", () => {
+    for (const message of [
+      'The RPC receiver does not implement the method "xxx".',
+      'Error: the rpc receiver DOES NOT IMPLEMENT THE METHOD "receive".',
+    ]) {
+      assert.equal(isMissingMethodError(message), true, message);
+    }
+  });
+
+  it("ほかの誤りは偽と返す", () => {
+    for (const message of [
+      "指揮に届かない",
+      "指揮に届かない（テストで起こす）",
+      "Network connection lost.",
+      "D1_ERROR: no such table: x: SQLITE_ERROR",
+      "",
+    ]) {
+      assert.equal(isMissingMethodError(message), false, message);
+    }
+  });
+
+  it("やり直しの待ちは合わせて 10 秒を超えない", () => {
+    assert.ok(MISSING_METHOD_RETRIES >= 1);
+    assert.ok(MISSING_METHOD_RETRIES * MISSING_METHOD_RETRY_WAIT_MS <= 10_000);
   });
 });
