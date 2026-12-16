@@ -543,6 +543,13 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
     };
   };
 
+  /**
+   * 係の PR がマージされずに閉じた人待ち（「6.」の期限切れの出し直しと「7. PR の事実」から呼ぶ。Issue #215）。
+   * 閉じていない・人がもう解いた同じ人待ちなら null
+   */
+  const closedPullWait = (): Partial_ | null =>
+    pull?.state === "closed" ? raise("pr-closed", null, pull.headSha) : null;
+
   // 5. 進行中の回
   if (active !== null) return result({ phase: phaseOfJob[active.job], nextAt: runNextAt });
 
@@ -559,14 +566,21 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
   if (last !== null && last.end !== null) {
     if (last.end === "expired") {
       if (expiredTail(runs) < MAX_EXPIRED) {
-        return result({
-          phase: phaseOfJob[last.job],
-          reissue: last.job,
-          nextAt: now + START_DEADLINE_MS,
-        });
+        // 係の PR がもう閉じていれば、閉じた PR に向けて出し直さない（Issue #215）。人が解いた後は「7.」へ進む
+        if (pull?.state === "closed") {
+          const closed = closedPullWait();
+          if (closed) return result(closed);
+        } else {
+          return result({
+            phase: phaseOfJob[last.job],
+            reissue: last.job,
+            nextAt: now + START_DEADLINE_MS,
+          });
+        }
+      } else {
+        const waited = raise("expired", last.run, last.sha);
+        if (waited) return result(waited);
       }
-      const waited = raise("expired", last.run, last.sha);
-      if (waited) return result(waited);
     }
     const reason = WAIT_OF_END[last.end];
     if (reason !== undefined) {
@@ -591,7 +605,7 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
         ledger: f.ready ? [] : [{ type: "close", issue }],
       });
     }
-    const waited = raise("pr-closed", null, pull.headSha);
+    const waited = closedPullWait();
     if (waited) return result(waited);
   }
   // 最後に PR を作った回の PR が、まだ見えない（結んだ番号の PR が無い・まだ結べる開いた PR が無い）: 外の番の期限まで待ち、
