@@ -520,7 +520,8 @@ function pullPhase(
     const waited = raise("check-halted", null, head);
     if (waited) return waited;
   }
-  const fixes = runs.filter((r) => r.job === "fix" && r.pr === pull.number);
+  // 人が止めた直しは、頼んだことにも直しの回数にも数えない（人が解いたら、同じ頭でも直しを頼み直す）
+  const fixes = runs.filter((r) => r.job === "fix" && r.pr === pull.number && r.end !== "stopped");
   if (failed(pull) && !fixes.some((r) => r.sha === head)) {
     // 期限切れ・起動の失敗で出し直した直しは数えない（直しを終えた回だけを数える）
     const counted = fixes.filter((r) => r.end !== "expired" && r.end !== "fire-failed").length;

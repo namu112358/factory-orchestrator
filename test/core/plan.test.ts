@@ -979,6 +979,31 @@ describe("親のレビューの止める指摘・止めない指摘（cebd40f �
     });
   }
 
+  it("動いている直しの回を人が止め、push せずに解いた → 同じ頭でも、関門を通る直しの待ちに戻る（止めた直しは数えない）", () => {
+    const fixing = run({
+      run: 2,
+      job: "fix",
+      pr: 20,
+      sha: "a1",
+      requestedAt: T0 + HOUR,
+      claimedAt: T0 + HOUR + MIN,
+    });
+    const o = observed({
+      labels: [...WORKING, LABELS.help],
+      pull: pull({ ci: FAIL(T0 + 50 * MIN) }),
+    });
+    const stopping = step(ledger([implemented(), fixing]), o, T0 + HOUR + 5 * MIN);
+    assert.ok(types(stopping.p).includes("stop-run"));
+    const released = plan(
+      stopping.ledger,
+      { ...stopping.observed, labels: WORKING },
+      T0 + 2 * HOUR,
+      { room: false },
+    );
+    assert.equal(released.phase, "fix-wait");
+    assert.equal(released.job, "fix");
+  });
+
   it("止める 2: PR を作ったと終えたのに PR が見えない → 外の番の期限までレビュー待ち、過ぎたら人待ち（PR が見えない）", () => {
     const made = run({ run: 1, job: "implement", end: "pr-created", endedAt: T0 + 30 * MIN });
     const l = ledger([made], [], { heads: [] });
