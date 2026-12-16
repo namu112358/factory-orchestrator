@@ -31,6 +31,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `src/slack.ts`         | 人待ちの Slack の知らせ（DM と毎時のまとめ。キューの受け手。`docs/slack.md`）                                                                                                                                      |
 | `src/observe.ts`       | 指揮の見直しが、1 つの Issue の今の姿を GitHub から読む（読み取りのトークン `GITHUB_READ_TOKEN`。判定は `src/core/observe.ts`。`docs/director.md`）                                                                |
 | `src/director-plan.ts` | 指揮の決め方（今の姿を読んで決める形）。合図をまとめて見直し、台帳を持つ。判定は `src/core/plan.ts`・`plan-ledger.ts`。`docs/director.md`                                                                          |
+| `src/repository.ts`    | D1 の記録の表のリポジトリの列に入れる値（`GITHUB_REPOSITORY`）を読む。D1 は複数のリポジトリで共有する（`docs/repositories.md`）                                                                                    |
 | `src/core/`            | 決め方（`plan.ts`・`plan-ledger.ts`・`label-of.ts`）・関門（`gate.ts`）・出来事と今の姿の読み方（`github.ts`・`observe.ts`）の関数                                                                                 |
 | `test/core/`           | `src/core/` のテスト（`node:test`）                                                                                                                                                                                |
 | `test/worker/`         | Worker のテスト（Vitest。Worker の実行環境の中で動く）                                                                                                                                                             |
@@ -38,6 +39,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `docs/`                | 計画の文書（`plans/cloudflare-factory-poc.md`）・Routine の指示文の案                                                                                                                                              |
 | `docs/jobs/`           | Routine の仕事（`job`）ごとの手順（指示文が読む。仕事を足すときはここ）                                                                                                                                            |
 | `migrations/`          | D1 のマイグレーション                                                                                                                                                                                              |
+| `migrations-next/`     | 後で当てる D1 のマイグレーション（`0026_repository_split.sql`。2 つめのリポジトリを配る前に `migrations/` へ移す。`docs/repositories.md`）                                                                         |
 | `.mergify.yml`         | Mergify のマージの条件（チェックの名前・PR を作るアカウントは `src/core/rules.ts` に合わせる）                                                                                                                     |
 | `.pullfrog/review.md`  | Pullfrog のレビューの基準（止める指摘・止めない指摘）                                                                                                                                                              |
 | `test/hooks/`          | `.claude/hooks/` のフック（`notify.mjs`・`owner-guard.mjs`）のテスト（`node:test`）                                                                                                                                |

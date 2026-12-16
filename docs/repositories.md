@@ -1,0 +1,139 @@
+# 複数のリポジトリに分けて配る（Issue #135）
+
+同じコードを、リポジトリごとに分けて配ります。D1 は 1 つを共有し、記録の表にリポジトリの列（`repository`。`owner/name`）を足して、リポジトリをまたいで分析できるようにします。
+
+この文書の値（リポジトリの名前・キューの名前・URL）は、どれも作り物です。本物の値は、リポジトリに書きません。
+
+## 決めたこと
+
+- コードは 1 つです。配るのはリポジトリごとで、Worker・Durable Object（指揮）・Queues を分けます。障害と秘密の値が、リポジトリの中に閉じます。台帳・枠・起動の口の決まりに、リポジトリの軸を足さずに済みます。
+- D1 は 1 つを共有します。記録の表に `repository` の列を足し、書く所は、Worker の設定 `GITHUB_REPOSITORY` の値を入れます（`src/repository.ts`）。
+- 1 つのリポジトリで動く今の配り方は、そのまま動きます（列が増えるだけ）。
+
+## D1 のリポジトリの列（`migrations/0025_repository.sql`）
+
+| 表                                                                                                                                                                                              | 直し方                                                                                                                                               |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `runs`                                                                                                                                                                                          | 主キーを `(repository, issue, run)` にして作り直す                                                                                                   |
+| `pull_requests`・`pr_revisions`                                                                                                                                                                 | 主キーを `(repository, pr)`・`(repository, pr, sha)` にして作り直す                                                                                  |
+| `director_inbox`                                                                                                                                                                                | 主キーを `(repository, delivery_id)` にして作り直す（突き合わせ・生存の知らせの配送の ID は Issue の番号から作るので、別のリポジトリとぶつかりうる） |
+| `slack_notices`                                                                                                                                                                                 | 主キーを `(repository, id)` にして作り直す（毎時のまとめの ID は時間帯から作るので、ぶつかる）                                                       |
+| `rejected_requests`                                                                                                                                                                             | 主キーの頭に `repository` を足して作り直す（分・口ごとの数が、リポジトリごとになる）                                                                 |
+| ほかの記録の表（`github_events`・`turn_transitions`・`director_actions`・`routine_*`・`otel_*`・`sessions`・`check_results`・`reviews`・`approval_waits`・`plan_shadow`・`status_writes` など） | 列を足すだけ。ID が乱数・GitHub の ID・セッションの ID なので、リポジトリをまたいでもぶつからない                                                    |
+
+- Issue の番号・PR の番号で引く索引は、リポジトリを頭に足した形に作り直しました。
+- ビュー `review_rounds`・`run_costs`・`turn_intervals` は、リポジトリで結ぶ形に作り直し、出す列の頭に `repository` を足しました。
+- 受け箱の渡し直し（毎時の Cron）は、自分のリポジトリの行だけを指揮に渡します。Slack の知らせの行も、自分のリポジトリの行だけを読み書きします。
+- 前の決まりだけが書いていた表（`routine_fires`・`reconcile_fixes`・`director_stale_events` など）は、列を足すだけにしました。Issue #154 で前の決まりを消したので、今の指揮はこれらの表に書きません。
+- OpenTelemetry の記録（`otel_*`・`sessions`）のリポジトリは、記録を受けた Worker の `GITHUB_REPOSITORY` です。リポジトリごとの Worker の受け口へ送るように、Routine の環境を分けます。
+
+### 今ある行の扱い
+
+足した列の既定の値は空文字（`''`）です。実物のリポジトリの名前をマイグレーションに書かないため、マイグレーションでは埋めません。`queries/backfill-repository.sql` を、配る Worker の `GITHUB_REPOSITORY` の値に置き換えて、当てた直後と配った直後の 2 度流します（下の「当てる順」）。
+
+- 埋めるのは `''` の行だけです。何度流しても同じです。
+- 埋める前でも、行は読めます（列が `''` なだけ）。ただし、新しい Worker は自分のリポジトリの値で受け箱を絞るので、埋める前に残っていた渡し待ちの出来事は、埋めるまで指揮に渡りません。
+- 2 つめのリポジトリの Worker を配る前に、必ず埋めます（後だと、どちらの行か見分けられない）。
+
+### 移る間の一意の索引（0025 の終わり）と 0026
+
+前の版の Worker は、作り直した 6 つの表に、前の鍵の `ON CONFLICT`（`delivery_id`・`(issue, run)`・`pr`・`(pr, sha)`・`id`・分と口の 6 つの列）で書きます。SQLite は、`ON CONFLICT` の鍵に合う一意の制約が無いと文ごと落とすので、主キーを変えただけだと、当ててから配り直すまでの間、受け箱と同じ batch の Webhook（`github_events`・`tasks` も一緒に消えて 500。GitHub は送り直さない）・`/signal`・OTLP の記録・突き合わせ・Slack の知らせ・断ったリクエスト・指揮の記録の書き込みが落ちます。
+
+そこで 0025 の終わりに、前の鍵の一意の索引（`*_single`）を足しました。1 つのリポジトリの間は、前の版と新しい版のどちらの Worker も書けます（テストで、前の版の文が通ることと、前の版の `src/` を 0025 の D1 で流して `ON CONFLICT` の誤りが 0 件になることを確かめました）。
+
+この索引は、別のリポジトリの同じ番号を断るので、2 つめのリポジトリと両立しません。消すのが `migrations-next/0026_repository_split.sql` です。`migrations/` に置くと `wrangler d1 migrations apply` が 0025 と一緒に当ててしまうので、別の場所に置いています。2 つめのリポジトリを配る前に、`migrations/` へ移す PR を作って当てます。
+
+0026 を当てるまでの間、前の版の Worker が配った後に `''` で作った行と同じ鍵の行を、新しい版の Worker が書くと、一意の索引で断られます（`''` と自分のリポジトリは別の主キーなので）。配った直後に埋める問い合わせをもう 1 度流すのは、これを短くするためでもあります。
+
+### 当てる順
+
+1. **当てる前の確かめ**: `queries/repository-precheck.sql` を流し、どの列も 0 なのを確かめます。0025 で受け箱の `delivery_id` と Slack の知らせの `id` が NOT NULL の主キーになるので、NULL の行・重なる行があると写しで落ちます。0 でなければ当てずに、その行を調べます。
+   ```bash
+   npx wrangler d1 execute routines-metrics --remote --file queries/repository-precheck.sql
+   ```
+2. **埋める値の確かめ**: 埋める値を、配る設定のファイルの `GITHUB_REPOSITORY` から写します（手で打たない）。1 字でも違うと、新しい Worker の行と別のリポジトリになります。
+   ```bash
+   grep '"GITHUB_REPOSITORY"' wrangler.jsonc
+   sed 's#__REPOSITORY__#owner/name#g' queries/backfill-repository.sql > /tmp/backfill.sql
+   grep -c "__REPOSITORY__" /tmp/backfill.sql   # 0 であること
+   ```
+3. `npx wrangler d1 migrations apply routines-metrics --remote` で `0025_repository.sql` を当てます。
+4. 続けて、`npx wrangler d1 execute routines-metrics --remote --file /tmp/backfill.sql` で埋めます。
+5. その後すぐに、新しい版の Worker を配ります。
+6. 配った直後に、`/tmp/backfill.sql` をもう 1 度流します。3 から 5 の間に前の版の Worker が書いた行（列を足しただけの表の `otel_*`・`sessions`・`session_signals`・`github_events`・`tasks` などと、作り直した表）は `''` のままなので、それを埋めます。
+7. `queries/repository-values.sql` を流し、どの表も値が 1 つだけ（`''` が無く、新しい Worker の行と同じ値）なのを確かめます。値が 2 つ並んでいたら、埋めた値が違っていたので、そのファイルの頭の手順で直します。
+8. 落ち着いたら（2 つめのリポジトリを配る前に）、`migrations-next/0026_repository_split.sql` を `migrations/` へ移して当てます。
+
+新しい版の Worker を、当てる前の D1 に配ると、リポジトリの列が無いので、記録の書き込みと受け口が落ちます。必ず 3 の後に 5 です。
+
+### 0025 が途中で止まったとき
+
+D1 の `d1_migrations` の表に `0025_repository.sql` が無いのに、表の形が変わっているときは、途中で止まっています。
+
+- ビュー・索引・作り直しの途中の表（`*_next`）は `IF EXISTS`・`IF NOT EXISTS` で書いてあるので、止まった所より前は、流し直しても通ります。作り直しは、もう作り直した表から写し直しても列が合うので通ります（リポジトリの列は `''` に戻るので、後で埋めます）。
+- 列を足す文（5 節の `ALTER TABLE ... ADD COLUMN`）だけは、もうある列だと落ちます。この節は作り直しの後に置いてあります。ここで止まったら、`PRAGMA table_info(<表>)` で `repository` の列がもうある表を確かめ、その表の文を除いて、5 節から終わりまでを `wrangler d1 execute --command`（または、その部分だけのファイル）で流し、最後に `INSERT INTO d1_migrations (name) VALUES ('0025_repository.sql')` で当てた印を付けます。
+- 戻すときは、前の版の Worker のまま、作り直した表を前の形へ写し戻すより、上の手順で 0025 を終わりまで進めるほうを選びます（前の版の Worker は、移る間の一意の索引があれば、0025 の後の形でも書けるため）。
+
+### マイグレーションを流す責任
+
+D1 は 1 つなので、マイグレーションも 1 度だけ流します（どの設定ファイルから流しても、D1 の中の `d1_migrations` の表で、当てたものは飛ばされます）。流すのは、1 つめのリポジトリの持ち主とします。マイグレーションの頭に書いた配る順は、D1 を使うすべてのリポジトリの Worker に当てはまります（「先に当て、その後で Worker を配る」なら、すべての Worker を続けて配る）。
+
+## 2 つめのリポジトリに配る手順
+
+### 設定のファイルを分ける（`env` は使わない）
+
+`wrangler.jsonc` を写して、リポジトリごとの設定のファイルを作ります。名前は `wrangler.<短い名前>.local.jsonc` にします（`.gitignore` 済み。commit しない）。
+
+`wrangler.jsonc` の環境（`env`）で分ける形は選びませんでした。理由は次のとおりです。
+
+- 分けたいもの（Durable Object・Queues・D1・`vars`）は、どれも `env` に引き継がれない設定なので、`env` ごとに全部を書き直すことになり、ファイルが 1 つでも食い違いは減りません。
+- `env` に書くと、リポジトリの名前・Worker の URL・キューの名前が、公開のリポジトリの `wrangler.jsonc` に入ります。ファイルを分ければ、本物の値を手元だけに置けます。
+- 配る・秘密の値を置くコマンドが、`-c <ファイル>` で、どのリポジトリのものかがはっきりします。
+
+### 写したファイルで変える値
+
+| 設定                     | 値の例（作り物）                                       | 説明                                                                                                         |
+| ------------------------ | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `name`                   | `routines-metrics-second`                              | Worker の名前。リポジトリごとに別にする（Durable Object の指揮も別になる）                                   |
+| `queues.producers`       | `routines-metrics-second-fire` など 3 つ               | キューの名前はアカウントの中で 1 つなので、頭を変える。**終わりは `-fire`・`-github-sync`・`-slack` のまま** |
+| `queues.consumers`       | 上と同じ 3 つ                                          | 受け手は名前の終わりで見分ける（`src/core/queues.ts`）                                                       |
+| `d1_databases`           | `wrangler.jsonc` と同じ `database_name`・`database_id` | D1 は共有する                                                                                                |
+| `vars.GITHUB_REPOSITORY` | `example-owner/second-repo`                            | このリポジトリ。D1 の `repository` の列に入る                                                                |
+| `vars.WORKER_PUBLIC_URL` | `https://routines-metrics-second.example.workers.dev`  | この Worker の URL                                                                                           |
+| `vars.ROUTINE_FIRE_URL`  | このリポジトリの Routine の起動の URL                  | 起動する Routine                                                                                             |
+
+キューを作ります（名前は作り物）。
+
+```bash
+npx wrangler queues create routines-metrics-second-fire
+npx wrangler queues create routines-metrics-second-github-sync
+npx wrangler queues create routines-metrics-second-slack
+```
+
+### 秘密の値
+
+秘密の値は Worker ごとです。`secrets.required` の 6 つ（`GITHUB_WEBHOOK_SECRET`・`SIGNAL_KEY`・`STATE_READ_KEY`・`ROUTINE_FIRE_TOKEN`・`ROUTINE_CLAIM_KEY`・`GITHUB_WRITE_TOKEN`）と、使う任意の値（`GITHUB_READ_TOKEN`・`OTLP_KEY`・`ROUTINE_FIRE_PORTS_*`・Slack の値）を、写したファイルを指して入れます。鍵は、1 つめのリポジトリと別の値にします（片方が漏れても、もう片方に届かない）。
+
+```bash
+npx wrangler secret put GITHUB_WEBHOOK_SECRET -c wrangler.second.local.jsonc
+```
+
+GitHub のトークンは、そのリポジトリだけに権限のあるものにします。
+
+### Webhook と Routine の環境
+
+- 2 つめのリポジトリの Webhook の送り先を、2 つめの Worker の `/github` にします（Secret は、その Worker の `GITHUB_WEBHOOK_SECRET`）。出来事の選び方は README の「GitHub の Webhook を置く」と同じです。
+- 2 つめのリポジトリの Routine の環境の `FACTORY_SIGNAL_URL`・`FACTORY_WORKER_URL`・鍵・OpenTelemetry の送り先を、2 つめの Worker に向けます。
+
+### 配る
+
+D1 のマイグレーションは、もう当ててあるので流しません（流しても、当てたものは飛ばされます）。配るのは人の作業です。
+
+```bash
+npx wrangler deploy -c wrangler.second.local.jsonc
+```
+
+## 問い合わせで絞る・分ける（`queries/`）
+
+- 1 行が Issue・回・PR などの問い合わせ（`approval-waits`・`ignored-events`・`otel-*`・`plan-durations-by-issue`・`rejections`・`rebuild-*`）は、出す列の頭に `repository` を足し、リポジトリごとに分けて出します。1 つのリポジトリだけを見るときは、`SELECT * FROM (問い合わせ) WHERE repository = 'owner/name'` で絞ります。
+- 全体を 1 つの数にまとめる問い合わせ（`double-launch`・`empty-launch-ratio`・`inbox-backlog`・`phase-durations`・`phase-durations-by-task`・`plan-durations-by-phase`・`ready-to-launch`・`stop-reasons`）は、頭の `scope` の `'*'` を `'owner/name'` に替えると、そのリポジトリだけに絞ります（`'*'` のままなら全部）。Issue をまたいで数えるときも、Issue はリポジトリと組で数えます（別のリポジトリの同じ番号を 1 つにしない）。`phase-durations*`・`plan-durations-by-phase` は、いちばん長かった Issue のリポジトリ（`max_repository`）も出します。

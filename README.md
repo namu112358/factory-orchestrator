@@ -316,7 +316,8 @@ npx wrangler d1 execute routines-metrics --remote --file=queries/phase-durations
 ```
 
 - 手元の D1 に流すときは、`--remote` を `--local` に替えます（既定は手元です）。
-- 問い合わせは `phase-durations`（フェーズ別の時間）・`phase-durations-by-task`（種類・リスク・難しさ別）・`double-launch`・`empty-launch-ratio`・`ready-to-launch`・`stop-reasons`・`inbox-backlog`・`rejections`（断ったリクエストの、口・状態・理由ごとの回数）・`ignored-events`（だれの操作かで捨てた出来事の、理由ごとの数。#70）・`approval-waits`（Approve 待ちの入りごとの待ち時間。#122）・`plan-durations-by-issue`・`plan-durations-by-phase`（plan の記録からの、Issue ごと・状態ごとの工程の時間。#173。`docs/plan-durations.md`）・`rebuild-*`（PR・PR の版・チェック・レビューの表を `github_events` から作り直す。#79。回とセッションの表を記録から作り直す。#96）です。結果の使い方は `docs/results/cloudflare-factory-poc.md` にあります。
+- 問い合わせは `phase-durations`（フェーズ別の時間）・`phase-durations-by-task`（種類・リスク・難しさ別）・`double-launch`・`empty-launch-ratio`・`ready-to-launch`・`stop-reasons`・`inbox-backlog`・`rejections`（断ったリクエストの、口・状態・理由ごとの回数）・`ignored-events`（だれの操作かで捨てた出来事の、理由ごとの数。#70）・`approval-waits`（Approve 待ちの入りごとの待ち時間。#122）・`plan-durations-by-issue`・`plan-durations-by-phase`（plan の記録からの、Issue ごと・状態ごとの工程の時間。#173。`docs/plan-durations.md`）・`rebuild-*`（PR・PR の版・チェック・レビューの表を `github_events` から作り直す。#79。回とセッションの表を記録から作り直す。#96）・`backfill-repository`（0025 の前の行のリポジトリの列を埋める。#135）・`repository-precheck`・`repository-values`（0025 を当てる前と埋めた後の確かめ。#135）です。
+- 記録はリポジトリ（`repository`）ごとです。リポジトリで絞る・分ける形は `docs/repositories.md` の「問い合わせで絞る・分ける」にあります（#135）。結果の使い方は `docs/results/cloudflare-factory-poc.md` にあります。
 - テストは `test/worker/queries.test.ts` で、同じ SQL のファイルを読んで、見本の行に流します。
 
 ### デプロイの前に人がすること
@@ -345,7 +346,9 @@ Queues は、`npx wrangler queues create <名前>` で先に作ります。名�
 
 #### D1 の表を作る
 
-`npx wrangler d1 migrations apply routines-metrics --remote` で、`migrations/` を当てます。初めて置くときは、Worker をデプロイする前に当てます（表が無いと、受け口が出来事・知らせ・記録を D1 に書けない）。動いている Worker に後から足したマイグレーションを当てるときは、そのファイルの頭に書いた配る順に従います（`0019_runs.sql` は **Worker を先に配り、その後で当てる**。先に当てると、配るまでの間、前の Worker の `/signal` が 500 を返し、OTel の記録の書き込みも 5xx で落ちる。`0022_owners.sql` は **先に当て、その後で Worker を配る**。逆にすると、受け箱（`director_inbox`）に新しい列で読み書きできず、受け箱に入れる GitHub の Webhook すべて・`/signal`・OTLP の記録・毎時の突き合わせと渡し直しが落ちる）。
+`npx wrangler d1 migrations apply routines-metrics --remote` で、`migrations/` を当てます。初めて置くときは、Worker をデプロイする前に当てます（表が無いと、受け口が出来事・知らせ・記録を D1 に書けない）。動いている Worker に後から足したマイグレーションを当てるときは、そのファイルの頭に書いた配る順に従います（`0019_runs.sql` は **Worker を先に配り、その後で当てる**。先に当てると、配るまでの間、前の Worker の `/signal` が 500 を返し、OTel の記録の書き込みも 5xx で落ちる。`0022_owners.sql` は **先に当て、その後で Worker を配る**。逆にすると、受け箱（`director_inbox`）に新しい列で読み書きできず、受け箱に入れる GitHub の Webhook すべて・`/signal`・OTLP の記録・毎時の突き合わせと渡し直しが落ちる。`0025_repository.sql` は **`queries/repository-precheck.sql` で確かめてから当て、続けて `queries/backfill-repository.sql` を流し、すぐに Worker を配り、配った直後にもう 1 度 `backfill-repository.sql` を流す**。2 つめのリポジトリを配る前に `migrations-next/0026_repository_split.sql` を `migrations/` へ移して当てる。手順は `docs/repositories.md`）。
+
+2 つめのリポジトリに分けて配る（D1 は共有する）ときの手順・設定の値・秘密の値・Webhook・キューの名前の付け方は、`docs/repositories.md` にあります（Issue #135）。
 
 #### GitHub の Webhook を置く
 

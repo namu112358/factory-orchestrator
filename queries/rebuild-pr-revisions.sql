@@ -1,4 +1,4 @@
--- pr_revisions を github_events から作り直す（Issue #79。1 行 = PR の版（PR と頭の commit））
+-- pr_revisions を github_events から作り直す（Issue #79。1 行 = PR の版（リポジトリと PR と頭の commit。Issue #135））
 --
 -- 何が分かるか:
 --   指揮が書いた pr_revisions と同じ形の行。`INSERT OR REPLACE INTO pr_revisions SELECT * FROM (この問い合わせ)` の形で使う。
@@ -18,6 +18,7 @@
 --   5. 時刻は UNIX 時刻のミリ秒。
 WITH facts AS (
   SELECT
+    repository,
     json_extract(fact, '$.pr') AS pr,
     CASE json_extract(fact, '$.kind')
       WHEN 'pull' THEN json_extract(fact, '$.headSha')
@@ -38,48 +39,56 @@ keyed AS (
 ),
 revisions AS (
   SELECT
+    repository,
     pr,
     sha,
     MIN(received_at) AS first_seen_at,
     MIN(delivery_id) AS first_delivery,
     (SELECT k2.issue FROM keyed AS k2
-      WHERE k2.pr = keyed.pr AND k2.sha = keyed.sha AND k2.issue IS NOT NULL
+      WHERE k2.repository = keyed.repository AND k2.pr = keyed.pr AND k2.sha = keyed.sha
+        AND k2.issue IS NOT NULL
       ORDER BY k2.received_at, k2.delivery_id LIMIT 1) AS issue
   FROM keyed
-  GROUP BY pr, sha
+  GROUP BY repository, pr, sha
 ),
 sized AS (
   SELECT
+    repository,
     pr,
     sha,
     additions,
     deletions,
     changed_files,
-    ROW_NUMBER() OVER (PARTITION BY pr, sha ORDER BY received_at DESC, delivery_id DESC) AS n
+    ROW_NUMBER() OVER (
+      PARTITION BY repository, pr, sha ORDER BY received_at DESC, delivery_id DESC
+    ) AS n
   FROM keyed
   WHERE kind = 'pull' AND additions IS NOT NULL
 )
 SELECT
+  r.repository,
   r.pr,
   r.sha,
-  ROW_NUMBER() OVER (PARTITION BY r.pr ORDER BY r.first_seen_at, r.first_delivery) AS seq,
+  ROW_NUMBER() OVER (
+    PARTITION BY r.repository, r.pr ORDER BY r.first_seen_at, r.first_delivery
+  ) AS seq,
   r.issue,
   COALESCE((
     SELECT c.run FROM routine_claims AS c
-    WHERE c.issue = r.issue AND c.claimed = 1 AND c.received_at <= r.first_seen_at
+    WHERE c.repository = r.repository AND c.issue = r.issue AND c.claimed = 1 AND c.received_at <= r.first_seen_at
       AND NOT EXISTS (
         SELECT 1 FROM turn_transitions AS t
-        WHERE t.issue = c.issue AND t.from_turn = 'ai' AND t.run = c.run
+        WHERE t.repository = c.repository AND t.issue = c.issue AND t.from_turn = 'ai' AND t.run = c.run
           AND t.processed_at < r.first_seen_at
       )
     ORDER BY c.received_at DESC LIMIT 1
   ), (
     SELECT d.run FROM routine_dones AS d
-    WHERE d.issue = r.issue AND d.result = 'accepted' AND d.outcome IN ('pr-created', 'fixed')
+    WHERE d.repository = r.repository AND d.issue = r.issue AND d.result = 'accepted' AND d.outcome IN ('pr-created', 'fixed')
       AND d.received_at <= r.first_seen_at AND r.first_seen_at - d.received_at <= 600000
       AND NOT EXISTS (
         SELECT 1 FROM turn_transitions AS t
-        WHERE t.issue = d.issue AND t.run > d.run AND t.processed_at <= r.first_seen_at
+        WHERE t.repository = d.repository AND t.issue = d.issue AND t.run > d.run AND t.processed_at <= r.first_seen_at
       )
     ORDER BY d.received_at DESC LIMIT 1
   )) AS run,
@@ -88,5 +97,6 @@ SELECT
   s.changed_files,
   r.first_seen_at
 FROM revisions AS r
-LEFT JOIN sized AS s ON s.pr = r.pr AND s.sha = r.sha AND s.n = 1
-ORDER BY r.pr, seq;
+LEFT JOIN sized AS s
+  ON s.repository = r.repository AND s.pr = r.pr AND s.sha = r.sha AND s.n = 1
+ORDER BY r.repository, r.pr, seq;

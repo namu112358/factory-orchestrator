@@ -12,6 +12,7 @@ import rebuildPulls from "../../queries/rebuild-pull-requests.sql?raw";
 import rebuildReviews from "../../queries/rebuild-reviews.sql?raw";
 import { PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME } from "../../src/core/rules.ts";
 import { clearRecords, Factory, MIN, pullRepos, rows } from "./support/factory.ts";
+import { FAKE_REPOSITORY } from "./support/fake-github.ts";
 import { checks, start } from "./support/plan-flow.ts";
 
 beforeEach(async () => {
@@ -266,6 +267,7 @@ describe("起票 → 実装 → PR → チェックが落ちる → 直し → �
 
     expect(await rows("SELECT * FROM pull_requests")).toEqual([
       {
+        repository: FAKE_REPOSITORY,
         pr,
         issue,
         head_ref: `claude/issue-${issue}`,

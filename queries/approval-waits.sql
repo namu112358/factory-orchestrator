@@ -17,6 +17,7 @@
 --   2. 時刻は出来事の時刻（GitHub で起きた時刻。UNIX 時刻のミリ秒）。
 --   3. 新しい入りから並べる。
 SELECT
+  repository,
   issue,
   pr,
   from_turn,

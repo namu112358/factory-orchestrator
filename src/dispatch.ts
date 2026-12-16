@@ -27,6 +27,7 @@ import type { Action } from "./core/types.ts";
 import { portOf } from "./core/ports.ts";
 import { namingOf } from "./naming.ts";
 import { portBookOf } from "./ports.ts";
+import { repositoryOf } from "./repository.ts";
 import {
   DIRECTOR_NAME,
   isShadow,
@@ -36,9 +37,9 @@ import {
   type FireResult,
 } from "./director.ts";
 
-/** 起動の依頼のキューの名前（wrangler.jsonc の queues） */
+/** 起動の依頼のキューの名前（wrangler.jsonc の queues。1 つめのリポジトリの名前。受け手は名前の終わりで見分ける: src/core/queues.ts） */
 export const FIRE_QUEUE_NAME = "routines-metrics-fire";
-/** GitHub への写しのキューの名前（wrangler.jsonc の queues） */
+/** GitHub への写しのキューの名前（wrangler.jsonc の queues。1 つめのリポジトリの名前。受け手は名前の終わりで見分ける: src/core/queues.ts） */
 export const GITHUB_SYNC_QUEUE_NAME = "routines-metrics-github-sync";
 
 /** `/fire` に付ける API の版 */
@@ -130,8 +131,8 @@ async function recordWrite(
     await env.DB.prepare(
       `INSERT INTO github_writes
          (id, issue, kind, seq, pr, sha, result, http_status, graphql_error_type,
-          graphql_error_message, attempts, at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          graphql_error_message, attempts, at, repository)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
       .bind(
         crypto.randomUUID(),
@@ -146,6 +147,7 @@ async function recordWrite(
         row.graphql?.message ?? null,
         row.attempts,
         row.at,
+        repositoryOf(env),
       )
       .run();
   } catch (error) {
@@ -466,8 +468,8 @@ async function handleStatus(
   const result = writeResult(outcome.verdict, outcome.detail, message.attempts);
   try {
     await env.DB.prepare(
-      `INSERT INTO status_writes (id, issue, name, result, http_status, attempts, at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO status_writes (id, issue, name, result, http_status, attempts, at, repository)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     )
       .bind(
         crypto.randomUUID(),
@@ -477,6 +479,7 @@ async function handleStatus(
         outcome.httpStatus,
         message.attempts,
         d.now(),
+        repositoryOf(env),
       )
       .run();
   } catch (error) {

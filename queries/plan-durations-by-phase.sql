@@ -26,19 +26,25 @@
 --      今の時刻までとして数えると、測るたびに値が変わるため（queries/phase-durations.sql の前提 3 と同じ）。
 --      除いた数は open_count で出す。
 --   5. done は区間にしない。記録は plan に替えた後からしか無い。時刻は UNIX 時刻のミリ秒。
-WITH plan_rows AS (
+WITH
+-- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/repositories.md）
+scope(pattern) AS (VALUES ('*')),
+plan_rows AS (
   SELECT
     rowid AS rid,
+    repository,
     issue,
     at,
     phase,
     CASE WHEN phase = 'human-wait' THEN wait END AS wait
   FROM plan_shadow
   WHERE engine = 'plan' AND outcome = 'ok' AND phase IS NOT NULL
+    AND repository GLOB (SELECT pattern FROM scope)
 ),
 marked AS (
   SELECT
     rid,
+    repository,
     issue,
     at,
     phase,
@@ -47,30 +53,31 @@ marked AS (
     LAG(wait) OVER w AS prev_wait,
     ROW_NUMBER() OVER w AS rn
   FROM plan_rows
-  WINDOW w AS (PARTITION BY issue ORDER BY at, rid)
+  WINDOW w AS (PARTITION BY repository, issue ORDER BY at, rid)
 ),
 changes AS (
   SELECT
+    repository,
     issue,
     phase,
     wait,
     at,
-    LEAD(at) OVER (PARTITION BY issue ORDER BY at, rid) AS ended_at
+    LEAD(at) OVER (PARTITION BY repository, issue ORDER BY at, rid) AS ended_at
   FROM marked
   WHERE rn = 1 OR phase IS NOT prev_phase OR wait IS NOT prev_wait
 ),
 closed AS (
-  SELECT issue, phase, wait, SUM(ended_at - at) AS ms
+  SELECT repository, issue, phase, wait, SUM(ended_at - at) AS ms
   FROM changes
   WHERE ended_at IS NOT NULL AND phase <> 'done'
-  GROUP BY issue, phase, wait
+  GROUP BY repository, issue, phase, wait
 ),
 items AS (
-  SELECT issue, phase, NULL AS wait, SUM(ms) AS ms
+  SELECT repository, issue, phase, NULL AS wait, SUM(ms) AS ms
   FROM closed
-  GROUP BY issue, phase
+  GROUP BY repository, issue, phase
   UNION ALL
-  SELECT issue, phase, wait, ms
+  SELECT repository, issue, phase, wait, ms
   FROM closed
   WHERE phase = 'human-wait' AND wait IS NOT NULL
 ),
@@ -78,9 +85,10 @@ ranked AS (
   SELECT
     phase,
     wait,
+    repository,
     issue,
     ms,
-    ROW_NUMBER() OVER (PARTITION BY phase, wait ORDER BY ms, issue) AS rn,
+    ROW_NUMBER() OVER (PARTITION BY phase, wait ORDER BY ms, repository, issue) AS rn,
     COUNT(*) OVER (PARTITION BY phase, wait) AS n
   FROM items
 ),
@@ -91,17 +99,18 @@ stats AS (
     MAX(n) AS issues,
     AVG(CASE WHEN rn IN ((n + 1) / 2, (n + 2) / 2) THEN ms END) AS median_ms,
     MAX(ms) AS max_ms,
-    MAX(CASE WHEN rn = n THEN issue END) AS max_issue
+    MAX(CASE WHEN rn = n THEN issue END) AS max_issue,
+    MAX(CASE WHEN rn = n THEN repository END) AS max_repository
   FROM ranked
   GROUP BY phase, wait
 ),
 opens AS (
-  SELECT phase, NULL AS wait, COUNT(DISTINCT issue) AS open_count
+  SELECT phase, NULL AS wait, COUNT(DISTINCT repository || '#' || issue) AS open_count
   FROM changes
   WHERE ended_at IS NULL AND phase <> 'done'
   GROUP BY phase
   UNION ALL
-  SELECT phase, wait, COUNT(DISTINCT issue) AS open_count
+  SELECT phase, wait, COUNT(DISTINCT repository || '#' || issue) AS open_count
   FROM changes
   WHERE ended_at IS NULL AND phase = 'human-wait' AND wait IS NOT NULL
   GROUP BY phase, wait
@@ -133,6 +142,7 @@ SELECT
   s.median_ms AS median_ms,
   s.max_ms AS max_ms,
   s.max_issue AS max_issue,
+  s.max_repository AS max_repository,
   COALESCE(o.open_count, 0) AS open_count
 FROM keys k
 LEFT JOIN stats s ON s.phase = k.phase AND s.wait IS k.wait

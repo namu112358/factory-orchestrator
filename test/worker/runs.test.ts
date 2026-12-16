@@ -62,7 +62,9 @@ const runsOf = (issue: number) =>
  * queries/rebuild-run-owners.sql で作り直したものと比べる
  */
 async function expectRebuildMatches(): Promise<void> {
-  const written = await rows<RunRow>(`SELECT ${RUN_COLUMNS} FROM runs ORDER BY issue, run`);
+  const written = await rows<RunRow>(
+    `SELECT repository, ${RUN_COLUMNS} FROM runs ORDER BY repository, issue, run`,
+  );
   expect(written.length).toBeGreaterThan(0);
   expect((await env.DB.prepare(rebuildRuns).all<RunRow>()).results).toEqual(written);
   const owners = await rows<{ owner: string | null }>("SELECT owner FROM runs ORDER BY issue, run");
@@ -388,10 +390,28 @@ describe("runs（回の表）", () => {
     ]);
   });
 
-  it("マイグレーションは、作り直しの問い合わせと同じ文で、今ある記録から runs・sessions を埋める", () => {
-    const body = (sql: string, from: string) => sql.slice(sql.indexOf(`\n${from}\n`) + 1).trim();
-    expect(migration).toContain(body(rebuildRuns, "WITH"));
-    expect(migration).toContain(body(rebuildSessions, "SELECT"));
+  it("マイグレーション 0019 の、runs・sessions を埋める文は、作り直しの問い合わせとリポジトリの列のほかは同じ行を返す", async () => {
+    // 作り直しの問い合わせは、リポジトリの列（Issue #135。migrations/0025_repository.sql）を足した。0019 は当てた後なので変えない
+    const f = await Factory.create("live");
+    await label(f, 9606, GO);
+    await f.settle();
+    expect(await rows(`SELECT ${RUN_COLUMNS} FROM runs WHERE issue = 9606`)).not.toEqual([]);
+    const withoutRepository = (r: Record<string, unknown>) => {
+      const { repository: _, ...rest } = r;
+      return rest;
+    };
+    const runs = migration.slice(migration.indexOf("\nWITH\n") + 1);
+    const sessions = migration.slice(migration.indexOf("INSERT INTO sessions"));
+    const embedded = {
+      runs: runs.slice(0, runs.indexOf(";")),
+      sessions: sessions.slice(sessions.indexOf("\nSELECT\n") + 1, sessions.indexOf(";")),
+    };
+    expect((await env.DB.prepare(embedded.runs).all()).results).toEqual(
+      (await env.DB.prepare(rebuildRuns).all()).results.map(withoutRepository),
+    );
+    expect((await env.DB.prepare(embedded.sessions).all()).results).toEqual(
+      (await env.DB.prepare(rebuildSessions).all()).results.map(withoutRepository),
+    );
   });
 });
 
@@ -462,16 +482,17 @@ describe("sessions（セッションの表）と run_costs", () => {
     const t = Date.UTC(2031, 0, 6, 10, 0);
     await env.DB.batch([
       env.DB.prepare(
-        "INSERT INTO runs (issue, run, job, requested_at, end_kind) VALUES (9701, 1, 'implement', ?, 'expired')",
-      ).bind(t),
+        `INSERT INTO runs (repository, issue, run, job, requested_at, end_kind)
+         VALUES (?, 9701, 1, 'implement', ?, 'expired')`,
+      ).bind(env.GITHUB_REPOSITORY, t),
       env.DB.prepare(
-        "INSERT INTO runs (issue, run, job, requested_at) VALUES (9701, 2, 'implement', ?)",
-      ).bind(t + 1000),
+        "INSERT INTO runs (repository, issue, run, job, requested_at) VALUES (?, 9701, 2, 'implement', ?)",
+      ).bind(env.GITHUB_REPOSITORY, t + 1000),
       // Issue と回の属性の無いセッションは、/claim で名乗った ID で回に結ぶ
       env.DB.prepare(
-        `INSERT INTO routine_claims (id, issue, run, job, claimed, session_id, received_at)
-         VALUES ('claim-9701-2', 9701, 2, 'implement', 1, 'otel-session-c', ?)`,
-      ).bind(t + 2000),
+        `INSERT INTO routine_claims (repository, id, issue, run, job, claimed, session_id, received_at)
+         VALUES (?, 'claim-9701-2', 9701, 2, 'implement', 1, 'otel-session-c', ?)`,
+      ).bind(env.GITHUB_REPOSITORY, t + 2000),
     ]);
 
     // 回 1: 出し直した古い回の居残り（a）と、回 1 を名乗るもう 1 つのセッション（b）
@@ -522,6 +543,7 @@ describe("sessions（セッションの表）と run_costs", () => {
         model: "model-a",
         first_at: t + 10,
         last_at: t + 30,
+        repository: "test-owner/test-repo",
       },
       {
         session_id: "otel-session-b",
@@ -531,6 +553,7 @@ describe("sessions（セッションの表）と run_costs", () => {
         model: "model-b",
         first_at: t + 40,
         last_at: t + 60,
+        repository: "test-owner/test-repo",
       },
       {
         session_id: "otel-session-c",
@@ -540,6 +563,7 @@ describe("sessions（セッションの表）と run_costs", () => {
         model: "model-c",
         first_at: t + 70,
         last_at: t + 70,
+        repository: "test-owner/test-repo",
       },
     ]);
     expect((await env.DB.prepare(rebuildSessions).all()).results).toEqual(sessions);

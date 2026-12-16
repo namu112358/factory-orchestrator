@@ -30,6 +30,7 @@
 WITH plan_rows AS (
   SELECT
     rowid AS rid,
+    repository,
     issue,
     at,
     phase,
@@ -40,6 +41,7 @@ WITH plan_rows AS (
 marked AS (
   SELECT
     rid,
+    repository,
     issue,
     at,
     phase,
@@ -48,19 +50,21 @@ marked AS (
     LAG(wait) OVER w AS prev_wait,
     ROW_NUMBER() OVER w AS rn
   FROM plan_rows
-  WINDOW w AS (PARTITION BY issue ORDER BY at, rid)
+  WINDOW w AS (PARTITION BY repository, issue ORDER BY at, rid)
 ),
 changes AS (
   SELECT
+    repository,
     issue,
     phase,
     at,
-    LEAD(at) OVER (PARTITION BY issue ORDER BY at, rid) AS ended_at
+    LEAD(at) OVER (PARTITION BY repository, issue ORDER BY at, rid) AS ended_at
   FROM marked
   WHERE rn = 1 OR phase IS NOT prev_phase OR wait IS NOT prev_wait
 ),
 phase_ms AS (
   SELECT
+    repository,
     issue,
     SUM(CASE WHEN phase = 'implement-wait' THEN ended_at - at END) AS implement_wait_ms,
     SUM(CASE WHEN phase = 'review-wait' THEN ended_at - at END) AS review_wait_ms,
@@ -68,37 +72,39 @@ phase_ms AS (
     SUM(CASE WHEN phase = 'human-wait' THEN ended_at - at END) AS human_wait_ms
   FROM changes
   WHERE ended_at IS NOT NULL AND phase <> 'done'
-  GROUP BY issue
+  GROUP BY repository, issue
 ),
 firsts AS (
-  SELECT issue, at AS first_at, phase AS first_phase
+  SELECT repository, issue, at AS first_at, phase AS first_phase
   FROM marked
   WHERE rn = 1
 ),
 starts AS (
-  SELECT issue, MIN(at) AS started_at
+  SELECT repository, issue, MIN(at) AS started_at
   FROM plan_rows
   WHERE phase = 'implement-wait'
-  GROUP BY issue
+  GROUP BY repository, issue
 ),
 ends AS (
   SELECT
+    s.repository,
     s.issue,
     s.started_at,
     (
       SELECT MIN(p.merged_at)
       FROM pull_requests p
-      WHERE p.issue = s.issue AND p.merged_at >= s.started_at
+      WHERE p.repository = s.repository AND p.issue = s.issue AND p.merged_at >= s.started_at
     ) AS merged_at,
     (
       SELECT MIN(d.at)
       FROM plan_rows d
-      WHERE d.issue = s.issue AND d.phase = 'done' AND d.at >= s.started_at
+      WHERE d.repository = s.repository AND d.issue = s.issue AND d.phase = 'done' AND d.at >= s.started_at
     ) AS done_at
   FROM starts s
 ),
 run_ms AS (
   SELECT
+    repository,
     issue,
     SUM(fired_at - requested_at) AS fire_ms,
     SUM(claimed_at - fired_at) AS start_ms,
@@ -106,12 +112,13 @@ run_ms AS (
     SUM(CASE WHEN job = 'fix' THEN ended_at - claimed_at END) AS fix_ms,
     SUM(CASE WHEN job = 'fix' THEN 1 ELSE 0 END) AS fixes
   FROM runs
-  GROUP BY issue
+  GROUP BY repository, issue
 ),
 issues AS (
-  SELECT DISTINCT issue FROM plan_shadow WHERE engine = 'plan'
+  SELECT DISTINCT repository, issue FROM plan_shadow WHERE engine = 'plan'
 )
 SELECT
+  i.repository AS repository,
   i.issue AS issue,
   f.first_at AS first_at,
   f.first_phase AS first_phase,
@@ -126,8 +133,8 @@ SELECT
   COALESCE(r.fixes, 0) AS fixes,
   COALESCE(e.merged_at, e.done_at) - e.started_at AS total_ms
 FROM issues i
-LEFT JOIN firsts f ON f.issue = i.issue
-LEFT JOIN phase_ms p ON p.issue = i.issue
-LEFT JOIN run_ms r ON r.issue = i.issue
-LEFT JOIN ends e ON e.issue = i.issue
-ORDER BY i.issue
+LEFT JOIN firsts f ON f.repository = i.repository AND f.issue = i.issue
+LEFT JOIN phase_ms p ON p.repository = i.repository AND p.issue = i.issue
+LEFT JOIN run_ms r ON r.repository = i.repository AND r.issue = i.issue
+LEFT JOIN ends e ON e.repository = i.repository AND e.issue = i.issue
+ORDER BY i.repository, i.issue

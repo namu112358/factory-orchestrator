@@ -310,9 +310,9 @@ describe("queries/otel-spans-by-issue.sql（Issue と回ごとのスパン）", 
     ]);
     const claim = (id: string, issue: number, run: number, claimed: boolean, session: string) =>
       env.DB.prepare(
-        `INSERT INTO routine_claims (id, issue, run, job, claimed, received_at, session_id)
-         VALUES (?, ?, ?, 'implement', ?, ?, ?)`,
-      ).bind(id, issue, run, Number(claimed), T, session);
+        `INSERT INTO routine_claims (repository, id, issue, run, job, claimed, received_at, session_id)
+         VALUES (?, ?, ?, ?, 'implement', ?, ?, ?)`,
+      ).bind(env.GITHUB_REPOSITORY, id, issue, run, Number(claimed), T, session);
     await env.DB.batch([
       claim("c1", 7, 1, true, "s-a"),
       // 同じセッションが同じ回を 2 度取っても、足し過ぎない
@@ -343,7 +343,12 @@ describe("queries/otel-spans-by-issue.sql（Issue と回ごとのスパン）", 
     expect((await post(payload)).status).toBe(200);
 
     const result = (await env.DB.prepare(spansByIssue).all()).results;
-    const base = { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0 };
+    const base = {
+      repository: env.GITHUB_REPOSITORY,
+      input_tokens: 0,
+      output_tokens: 0,
+      cache_read_tokens: 0,
+    };
     expect(result).toEqual([
       {
         ...base,
@@ -360,6 +365,7 @@ describe("queries/otel-spans-by-issue.sql（Issue と回ごとのスパン）", 
         last_at: T + 4,
       },
       {
+        repository: env.GITHUB_REPOSITORY,
         issue: 7,
         run: 1,
         name: "claude_code.llm_request",

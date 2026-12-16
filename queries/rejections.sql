@@ -24,6 +24,7 @@
 --   2. 書き込みに失敗した断り（D1 が落ちていたときなど）は数に入らない。応答は変えずに返している。
 --   3. 期間を絞るときは WHERE minute >= <UNIX 時刻のミリ秒> を足す。
 SELECT
+  repository,
   port,
   status,
   reason,
@@ -33,5 +34,5 @@ SELECT
   MIN(first_at) AS first_at,
   MAX(last_at) AS last_at
 FROM rejected_requests
-GROUP BY port, status, reason, key_kind
-ORDER BY n DESC, port, status, reason, key_kind
+GROUP BY repository, port, status, reason, key_kind
+ORDER BY repository, n DESC, port, status, reason, key_kind

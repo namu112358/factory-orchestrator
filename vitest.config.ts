@@ -31,6 +31,8 @@ export default defineConfig({
           GITHUB_REPOSITORY: "test-owner/test-repo",
           GITHUB_API_URL: "https://github.invalid",
         },
+        // マイグレーションの前の行が、当てた後も読めることを確かめる、空の D1（test/worker/repositories.test.ts。Issue #135）
+        d1Databases: ["MIGRATION_DB"],
       },
     })),
   ],

@@ -3,6 +3,7 @@ import { issueMetas, type IssueMeta } from "./core/slack.ts";
 import { DIRECTOR_NAME } from "./director.ts";
 import type { ForwardResult } from "./forward.ts";
 import { labelFlags } from "./core/labels.ts";
+import { repositoryOf } from "./repository.ts";
 
 /** 開いている Issue を読むページの上限（1 ページ 100 件） */
 export const MAX_ISSUE_PAGES = 5;
@@ -194,8 +195,8 @@ export async function recordReconcile(
   await env.DB.prepare(
     `INSERT INTO reconcile_runs
          (id, window_at, started_at, finished_at, status, detail, api_calls, issues, prs,
-          fixes, records, forwarded, forward_failed, forward_skipped)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 0, ?, ?, ?)`,
+          fixes, records, forwarded, forward_failed, forward_skipped, repository)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 0, ?, ?, ?, ?)`,
   )
     .bind(
       runId,
@@ -209,6 +210,7 @@ export async function recordReconcile(
       forward.forwarded,
       forward.failed,
       forward.skipped,
+      repositoryOf(env),
     )
     .run();
   return runId;
