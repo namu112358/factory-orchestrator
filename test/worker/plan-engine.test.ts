@@ -175,6 +175,9 @@ describe("plan の流れ（端から端まで）", () => {
         "SELECT COUNT(*) AS n FROM plan_shadow WHERE issue = 9001 AND engine = 'plan' AND outcome = 'ok'",
       ),
     ).toBeGreaterThan(3);
+    expect(
+      await rows("SELECT pr, sha, from_turn, left_turn FROM approval_waits WHERE issue = 9001"),
+    ).toEqual([{ pr: PR(9001), sha: SHA(1), from_turn: "outside", left_turn: "done" }]);
   });
 
   it("同じ Issue の合図が続けて届いても、見直しは 1 回にまとめる", async () => {

@@ -91,6 +91,17 @@ export type PlanOutbox =
   | PlanReviewRecord
   | RunEndRecord
   | {
+      kind: "approval-enter";
+      id: string;
+      issue: number;
+      pr: number | null;
+      sha: string | null;
+      from: Turn;
+      reason: string;
+      at: number;
+    }
+  | { kind: "approval-leave"; id: string; to: Turn; reason: string; at: number }
+  | {
       kind: "action";
       id: string;
       action: Action;
@@ -166,6 +177,7 @@ type IssueRow = {
   status_key: string | null;
   ready_key: string | null;
   mode_add: string | null;
+  approval_id: string | null;
 };
 
 type RunTableRow = {
@@ -283,6 +295,11 @@ export class PlanEngine {
       -- 指揮の決め方の控え（切り替えを見分ける）
       CREATE TABLE IF NOT EXISTS director_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `);
+    // approval_id: Approve 待ちの入りの ID（D1 の approval_waits の行。入るたびに作り、出たら消す）
+    const columns = this.sql.exec("SELECT * FROM plan_issues LIMIT 0").columnNames;
+    if (!columns.includes("approval_id")) {
+      this.sql.exec("ALTER TABLE plan_issues ADD COLUMN approval_id TEXT");
+    }
   }
 
   settings(): PlanSettings {
@@ -767,6 +784,26 @@ export class PlanEngine {
       modeAdd,
       issue,
     );
+    // Approve 待ちの入りと出（D1 の approval_waits。今の決まりと同じ表）
+    let approvalId = head.approval_id;
+    if (passed && head.phase !== "approve-wait") {
+      approvalId = crypto.randomUUID();
+      const pull = observed.pull;
+      this.host.enqueue({
+        kind: "approval-enter",
+        id: approvalId,
+        issue,
+        pr: pull?.number ?? null,
+        sha: pull?.headSha ?? null,
+        from: head.turn,
+        reason,
+        at: now,
+      });
+    } else if (!passed && head.phase === "approve-wait" && approvalId !== null) {
+      this.host.enqueue({ kind: "approval-leave", id: approvalId, to: turn, reason, at: now });
+      approvalId = null;
+    }
+    this.sql.exec("UPDATE plan_issues SET approval_id = ? WHERE issue = ?", approvalId, issue);
     // 次に見直す時刻（期限）。起動を頼んだら、起動を待つ上限で見直す（起動できたら、取るまでの期限に早める）
     if (p.nextAt !== null) this.signal(issue, "deadline", true, now, p.nextAt);
     if (fire) this.signal(issue, "deadline", true, now, now + MAX_FIRE_WAIT_MS);
