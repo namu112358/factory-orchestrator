@@ -33,8 +33,15 @@ export type PrView = {
  * GitHub の今の姿。closed: Issue ごとに読み直して、閉じていると確かめた Issue の番号。
  * 開いている一覧に無いことだけでは「閉じた」とみなさない（ページ送りの途中で 1 件繰り上がると、
  * 開いている Issue がどのページでも読まれないことがある）。
+ * reopened: 終わりの番の Issue のうち、Issue ごとに読み直して開いていると確かめたものの番号（Issue #126 の R6。無ければ空）。
+ *   一覧だけで開き直しとみなさない（一覧を読んだ後・指揮の状態を読む前に閉じた Issue を、終わりから出さないため）。
  */
-export type GithubView = { issues: IssueView[]; closed: number[]; prs: PrView[] };
+export type GithubView = {
+  issues: IssueView[];
+  closed: number[];
+  prs: PrView[];
+  reopened?: number[];
+};
 
 /**
  * 食い違い。fix: 指揮に出来事として渡して直す・record: 記録だけ（指揮を変えない）。
@@ -146,6 +153,27 @@ export function closeCandidates(
     .toSorted((a, b) => a - b);
 }
 
+/**
+ * 開き直したかを読み直す Issue: 指揮が終わりの番としている Issue のうち、開いている一覧にあるもの（番号の小さい順。
+ * Issue #126 の R6）
+ */
+export function reopenCandidates(
+  states: readonly IssueState[],
+  issues: readonly IssueView[],
+): number[] {
+  const open = new Set(issues.map((v) => v.issue));
+  return states
+    .filter((s) => s.turn === "done" && open.has(s.issue))
+    .map((s) => s.issue)
+    .toSorted((a, b) => a - b);
+}
+
+/** `GET /repos/{owner}/{repo}/issues/{n}` の答えが、開いている Issue か（PR は Issue でない） */
+export function isOpenIssue(json: unknown): boolean {
+  const r = obj(json);
+  return r !== null && r["pull_request"] === undefined && r["state"] === "open";
+}
+
 /** CI の結論を読む PR（指揮が外の番としている Issue の、開いている PR だけ。CI の結論は外の番の記録にしか使わない） */
 export function prsNeedingCi(states: readonly IssueState[], prs: readonly PrView[]): PrView[] {
   const outside = new Set(states.filter((s) => s.turn === "outside").map((s) => s.issue));
@@ -210,12 +238,15 @@ function judge(
   at: number,
   settledAt: number | undefined,
   ownReadyAt: number | null | undefined,
+  reopened = false,
 ): Finding | null {
   if (state.turn === "done") {
     if (!known || !view) return null;
     // 終わった Issue が開いている（開き直した Webhook を落とした。Issue #126 の R6）。マージされた PR がある Issue は、
-    // 開き直しとマージを見分けられないので記録だけ（下の merged の直しと行き来しないため）
+    // 開き直しとマージを見分けられないので記録だけ（下の merged の直しと行き来しないため）。
+    // Issue ごとに読み直して開いていると確かめたものだけを直す（一覧を読んだ後に閉じた Issue で、起動しないため）
     if (prs.some((p) => p.merged)) return record(state, "reopened");
+    if (!reopened) return record(state, "reopened-unverified");
     const flags = labelFlags(view.labels);
     const held = humanHeld(flags);
     return fix(state, "reopened", {
@@ -294,8 +325,9 @@ function judge(
  * ラベルは Issue #66 の組で読む（旧ラベルは新しいラベルとして読む。core/labels.ts）。「着手の合図」は、status:ready と implement:auto が
  * そろい、implement:interactive と人の番のラベル（needs:answer・needs:help）が無いこと。
  * 直すのは、指揮が古いと言い切れるものだけ:
- * - 終わりの番の Issue が開いていて、マージされた PR が無い → reopened（開き直した Webhook を落とした。Issue #126 の R6。
- *   マージされた PR があれば記録 reopened だけ）
+ * - 終わりの番の Issue が開いていて、マージされた PR が無く、Issue ごとに読み直して開いていると確かめた → reopened
+ *   （開き直した Webhook を落とした。Issue #126 の R6。マージされた PR があれば記録 reopened、読み直していなければ記録
+ *   reopened-unverified だけ）
  * - 紐づく PR がマージされた（指揮が知っている Issue で、終わりの番でない）→ merged
  * - Issue が閉じた（開いている一覧に無く、Issue ごとに読み直して閉じていると確かめたものだけ）→ closed
  * - 待ちの番で、needs:answer がある → blocked。needs:help がある → hold
@@ -328,6 +360,7 @@ export function reconcile(
   const byIssue = new Map(states.map((s) => [s.issue, s]));
   const openIssues = new Map(view.issues.map((v) => [v.issue, v]));
   const closedIssues = new Set(view.closed);
+  const reopenedIssues = new Set(view.reopened ?? []);
   const issues = new Set([...byIssue.keys(), ...openIssues.keys()]);
   const findings: Finding[] = [];
   for (const issue of [...issues].toSorted((a, b) => a - b)) {
@@ -342,6 +375,7 @@ export function reconcile(
       at,
       settled.get(issue),
       ownReady.get(issue),
+      reopenedIssues.has(issue),
     );
     if (found) findings.push(found);
   }

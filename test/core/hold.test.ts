@@ -176,6 +176,55 @@ describe("R3: PR が通っているのに、人が needs:help を外した", () 
     assert.deepEqual(rerun.actions, [inProgress, ready(A)]);
   });
 
+  it("覚えた通った commit が PR の今の頭と違えば（人が後から push した）、レビュー待ちにして新しい頭のチェックを待つ", () => {
+    const asked = decide(outside(), { type: "blocked", at: T }).state;
+    const passed = run(asked, [ciPassed(A), reviewPassed(A)]).state;
+    const stale = decide(passed, { ...resume(), head: B } as TurnEvent);
+    assert.equal(stale.state.phase, "reviewing");
+    assert.equal(stale.state.deadline, T + 2 * HOUR + OUTSIDE_DEADLINE_MS);
+    assert.deepEqual(
+      [stale.state.ciSha, stale.state.reviewSha, stale.state.pr],
+      [null, null, null],
+    );
+    assert.deepEqual(stale.actions, [inProgress], "Ready も直しも頼まない");
+    const same = decide(passed, { ...resume(), head: A } as TurnEvent);
+    assert.equal(same.state.phase, "approval", "今の頭と同じなら Approve 待ち");
+    assert.deepEqual(same.actions, [inProgress, ready(A)]);
+  });
+
+  it("人待ちの間に新しい commit が積まれたら、古い commit の通った印を消す（外しても直しの待ち）", () => {
+    const asked = decide(outside(), { type: "blocked", at: T }).state;
+    const passed = run(asked, [ciPassed(A), reviewPassed(A)]).state;
+    const pushed = decide(passed, { type: "pr-pushed", head: head(B), at: T + 2 * HOUR });
+    assert.deepEqual(
+      [pushed.state.ciSha, pushed.state.reviewSha, pushed.state.turn],
+      [null, null, "human"],
+    );
+    assert.equal(decide(pushed.state, resume()).state.phase, "waiting");
+    assert.equal(
+      decide(passed, { type: "pr-pushed", head: head(A), at: T + 2 * HOUR }).accepted,
+      false,
+      "同じ頭なら何もしない",
+    );
+  });
+
+  it("Approve 待ちの間に新しい頭の commit が来たら、通った印を消してレビュー待ちに戻る", () => {
+    const approval = run(outside(), [ciPassed(A), reviewPassed(A)]).state;
+    const pushed = decide(approval, { type: "pr-pushed", head: head(B), at: T + 2 * HOUR });
+    assert.equal(pushed.state.phase, "reviewing");
+    assert.equal(pushed.state.deadline, T + 2 * HOUR + OUTSIDE_DEADLINE_MS);
+    assert.deepEqual([pushed.state.ciSha, pushed.state.reviewSha], [null, null]);
+    assert.deepEqual(pushed.actions, []);
+    const again = run(pushed.state, [ciPassed(B), reviewPassed(B)]);
+    assert.equal(again.state.phase, "approval", "新しい頭で両方が通れば Approve 待ちに戻る");
+    assert.deepEqual(again.actions, [ready(B)]);
+    assert.equal(
+      decide(approval, { type: "pr-pushed", head: head(A), at: T + 2 * HOUR }).accepted,
+      false,
+      "Ready にした出来事（頭は同じ）では動かない",
+    );
+  });
+
   it("通っていなければ、今までどおり直しの待ちに戻す（status:ready を写す）", () => {
     const asked = decide(outside(), { type: "blocked", at: T }).state;
     const r = decide(asked, resume());

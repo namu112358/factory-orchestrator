@@ -6,6 +6,8 @@ import {
   type Finding,
   type GithubView,
   isClosedIssue,
+  isOpenIssue,
+  reopenCandidates,
   type IssueView,
   parseClosedIssues,
   parseIssues,
@@ -155,7 +157,18 @@ async function readGithub(
       console.error("Issue を読み直せませんでした（閉じたとしない）", issue, error.message);
     }
   }
-  return { issues, closed, prs };
+  // 開き直したかは、指揮が終わりとしている Issue のうち開いている一覧にあるものを、1 件ずつ読み直して確かめる（Issue #126 の R6。
+  // 一覧を読んだ後に閉じた Issue を、終わりから出さない）。読めなければ開き直したとしない
+  const reopened: number[] = [];
+  for (const issue of reopenCandidates(states, issues).slice(0, MAX_CLOSE_CHECKS)) {
+    try {
+      if (isOpenIssue(await reader.get(`/issues/${issue}`))) reopened.push(issue);
+    } catch (error) {
+      if (!(error instanceof GithubApiError) || error.rateLimited) throw error;
+      console.error("Issue を読み直せませんでした（開き直したとしない）", issue, error.message);
+    }
+  }
+  return { issues, closed, prs, reopened };
 }
 
 /**

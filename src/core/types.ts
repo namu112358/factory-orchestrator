@@ -129,12 +129,15 @@ export type PrHead = { pr: number; sha: string };
  * hold: 人が人の番のラベル（needs:help）を付けた。待ちの番・まだ取られていない回を、人の番に戻す（ラベルは写さない）。
  * resume: 人が人の番のラベル（needs:answer・needs:help）を外し、もう残っていない。PR の今の事実で決めた待ちに戻す（Issue #126）。
  *   auto: implement:auto があり implement:interactive が無いか・ready: status:ready があるか（どちらも外した後のラベルで読む）。
+ * ready・resume の head: その Issue のいちばん新しい開いた PR の今の頭の commit（指揮が台帳の pulls から足す。分からなければ
+ *   null か無し）。人の番を出るときに、覚えた通った commit がこれと同じときだけ Approve 待ちにする（Issue #126）。
+ * pr-pushed: PR の頭の commit が head になった（指揮が PR の事実から作る。Issue #126。通った印が古い commit のものなら消す）。
  * pr-reopened: 閉じた PR を人が開き直した（Issue #126）。
  * reopened: 閉じた Issue を人が開き直した（Issue #126）。go: 着手の合図がそろっているか・refine: refine が付いているか
  *   （どちらも人の番のラベルが無いときだけ true）。
  */
 export type TurnEvent =
-  | { type: "ready"; at: number }
+  | { type: "ready"; head?: string | null; at: number }
   | { type: "unready"; at: number }
   | { type: "refine"; at: number }
   | { type: "unrefine"; at: number }
@@ -149,10 +152,11 @@ export type TurnEvent =
   | { type: "check-halted"; at: number }
   | { type: "pr-closed"; at: number }
   | { type: "pr-reopened"; at: number }
+  | { type: "pr-pushed"; head: PrHead; at: number }
   | { type: "ready-failed"; sha: string; at: number }
   | { type: "blocked"; at: number }
   | { type: "hold"; at: number }
-  | { type: "resume"; auto: boolean; ready: boolean; at: number }
+  | { type: "resume"; auto: boolean; ready: boolean; head?: string | null; at: number }
   | { type: "merged"; at: number }
   | { type: "closed"; at: number }
   | { type: "reopened"; go: boolean; refine: boolean; at: number };

@@ -4,6 +4,8 @@ import { describe, it } from "node:test";
 import {
   ciConclusion,
   closeCandidates,
+  isOpenIssue,
+  reopenCandidates,
   DONE_LABELS,
   doneRelabels,
   type GithubView,
@@ -190,9 +192,26 @@ describe("突き合わせ: 記録だけにする食い違い（指揮を変え�
   });
 
   it("終わりの番の Issue が開いている → reopened で終わりの番を出る（開き直した Webhook を落とした。Issue #126 の R6）", () => {
-    const [f] = reconcile([st(7, { turn: "done", run: 1 })], view({ issues: [ready(7)] }), T);
+    const [f] = reconcile(
+      [st(7, { turn: "done", run: 1 })],
+      view({ issues: [ready(7)], reopened: [7] }),
+      T,
+    );
     assert.deepEqual([f.kind, f.reason, f.from, f.to], ["fix", "reopened", "done", "waiting"]);
     assert.deepEqual(f.event, { type: "reopened", go: true, refine: false, at: T });
+  });
+
+  it("一覧で開いていても、Issue ごとに読み直して開いていると確かめていなければ記録だけ（閉じた直後の Issue で起動しない）", () => {
+    const [f] = reconcile([st(7, { turn: "done", run: 1 })], view({ issues: [ready(7)] }), T);
+    assert.deepEqual([f.kind, f.reason, f.event], ["record", "reopened-unverified", null]);
+  });
+
+  it("開き直したかを読み直すのは、終わりの番で一覧に開いている Issue だけ", () => {
+    const states = [st(7, { turn: "done", run: 1 }), st(8, { turn: "done" }), st(9, { run: 1 })];
+    assert.deepEqual(reopenCandidates(states, [ready(9), ready(7)]), [7]);
+    assert.equal(isOpenIssue({ number: 7, state: "open" }), true);
+    assert.equal(isOpenIssue({ number: 7, state: "closed" }), false);
+    assert.equal(isOpenIssue({ number: 7, state: "open", pull_request: {} }), false);
   });
 
   it("終わりの番の Issue が開いていても、マージされた PR があれば記録だけ（マージと開き直しを見分けられない）", () => {

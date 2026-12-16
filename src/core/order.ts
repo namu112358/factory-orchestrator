@@ -11,7 +11,12 @@ import type { TurnEvent } from "./types.ts";
  * どれも lastAt を動かさない（Routine の知らせ・受け手の時刻は Worker の時計で、GitHub の時計と混ぜないため）。
  * 時刻が同じ出来事は古いとみなさず、届いた順に判定する。
  */
-const ORDER_FREE: ReadonlySet<TurnEvent["type"]> = new Set(["heartbeat", "claim", "ready-failed"]);
+const ORDER_FREE: ReadonlySet<TurnEvent["type"]> = new Set([
+  "heartbeat",
+  "claim",
+  "ready-failed",
+  "pr-pushed",
+]);
 
 /** 出来事が順に意味を持つか（lastAt と比べるか） */
 export function isOrdered(event: TurnEvent): boolean {

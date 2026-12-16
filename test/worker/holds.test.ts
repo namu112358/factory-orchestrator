@@ -2,11 +2,17 @@
  * 人の番から自動の流れに戻る条件（Issue #126）を、指揮と GitHub への写しの受け手で確かめる。
  * 人待ちに入った理由を記録（turn_transitions.hold）に残し、戻らなかった理由のコメント（R7）を記録・キュー・GitHub に通す。
  */
-import { createExecutionContext, createMessageBatch, getQueueResult } from "cloudflare:test";
+import {
+  createExecutionContext,
+  createMessageBatch,
+  getQueueResult,
+  runInDurableObject,
+} from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
 import { toStored } from "../../src/core/phase.ts";
+import type { PullFact } from "../../src/core/pulls.ts";
 import type { TurnEvent } from "../../src/core/types.ts";
 import { GITHUB_SYNC_QUEUE_NAME, handleGithubSyncBatch } from "../../src/dispatch.ts";
 import { FakeGithub } from "./support/fake-github.ts";
@@ -22,6 +28,34 @@ const stateOf = async (stub: Stub, issue: number) => {
 };
 const T = Date.now();
 const A = "a".repeat(40);
+const B = "b".repeat(40);
+/** PR の事実（頭の commit が sha の、開いた PR） */
+const pullFact = (issue: number, pr: number, sha: string, updatedAt: number): PullFact => ({
+  kind: "pull",
+  pr,
+  issue,
+  headRef: `claude/issue-${issue}`,
+  headSha: sha,
+  author: null,
+  open: true,
+  openedAt: T,
+  readyAt: null,
+  mergedAt: null,
+  closedAt: null,
+  mergeSha: null,
+  additions: null,
+  deletions: null,
+  changedFiles: null,
+  updatedAt,
+});
+const push = (stub: Stub, issue: number, pr: number, sha: string, at: number) =>
+  stub.receive({
+    deliveryId: `p-${Date.now()}-${++seq}`,
+    issue,
+    event: null,
+    pull: pullFact(issue, pr, sha, at),
+    receivedAt: at,
+  });
 
 describe("人待ちの理由の記録と、戻らなかった理由のコメント（Issue #126）", () => {
   it("人待ちに入った移りに理由を残し、係が出した人待ちはチェックが通ると Approve 待ちに戻る（R1）", async () => {
@@ -111,5 +145,58 @@ describe("人待ちの理由の記録と、戻らなかった理由のコメン�
         .all()
     ).results;
     expect(writes).toEqual([{ kind: "comment", result: "written", http_status: 201 }]);
+  });
+
+  it("Approve 待ちの PR に新しい commit が積まれたら、通った印を消してレビュー待ちに戻る", async () => {
+    const stub = newDirector();
+    const issue = 12604;
+    await send(stub, issue, { type: "ready", at: T });
+    await push(stub, issue, 78, A, T + 1);
+    await send(stub, issue, { type: "pr-opened", at: T + 2 });
+    await send(stub, issue, { type: "ci-passed", head: { pr: 78, sha: A }, at: T + 3 });
+    await send(stub, issue, {
+      type: "review-passed",
+      humanCheck: false,
+      head: { pr: 78, sha: A },
+      at: T + 4,
+    });
+    expect(await stateOf(stub, issue)).toMatchObject({ phase: "approval" });
+    await push(stub, issue, 78, A, T + 5);
+    expect(await stateOf(stub, issue), "頭が同じなら動かない").toMatchObject({ phase: "approval" });
+    await push(stub, issue, 78, B, T + 6);
+    expect(await stateOf(stub, issue)).toMatchObject({
+      phase: "reviewing",
+      ciSha: null,
+      reviewSha: null,
+    });
+  });
+
+  it("人待ちの間に新しい commit が積まれた後に needs:* を外すと、古い commit で Ready を頼まない", async () => {
+    const stub = newDirector();
+    const issue = 12605;
+    await send(stub, issue, { type: "ready", at: T });
+    await push(stub, issue, 79, A, T + 1);
+    await send(stub, issue, { type: "pr-opened", at: T + 2 });
+    await send(stub, issue, { type: "blocked", at: T + 3 });
+    await send(stub, issue, { type: "ci-passed", head: { pr: 79, sha: A }, at: T + 4 });
+    await send(stub, issue, {
+      type: "review-passed",
+      humanCheck: false,
+      head: { pr: 79, sha: A },
+      at: T + 5,
+    });
+    expect(await stateOf(stub, issue)).toMatchObject({ phase: "human", ciSha: A, reviewSha: A });
+    // 人が B を push した Webhook を落とした（台帳の PR の頭だけが B）形でも、外すときに今の頭と比べる
+    await runInDurableObject(stub, (_i, state) => {
+      state.storage.sql.exec("UPDATE pulls SET head_sha = ? WHERE pr = 79", B);
+    });
+    await send(stub, issue, { type: "resume", auto: true, ready: true, at: T + 6 });
+    expect(await stateOf(stub, issue)).toMatchObject({ phase: "reviewing", ciSha: null });
+    const readies = (
+      await env.DB.prepare("SELECT sha FROM director_actions WHERE issue = ? AND type = 'ready'")
+        .bind(issue)
+        .all()
+    ).results;
+    expect(readies, "古い commit で Ready を頼まない").toEqual([]);
   });
 });

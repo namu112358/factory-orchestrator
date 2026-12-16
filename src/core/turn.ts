@@ -68,7 +68,12 @@ function onReady(state: IssueState, event: EventOf<"ready">): Step {
     });
   }
   if (state.turn !== "human" || isFixWait(state)) return unchanged(state);
-  return leaveHuman({ ...state, work: state.work === "fix" ? "fix" : "implement" }, event.at, []);
+  return leaveHuman(
+    { ...state, work: state.work === "fix" ? "fix" : "implement" },
+    event.at,
+    [],
+    event.head,
+  );
 }
 
 /** PR の頭の commit で、CI と Pullfrog の合否の両方が通っているか（覚えている通った commit が同じで、PR が分かる） */
@@ -77,16 +82,31 @@ const passing = (state: IssueState): boolean =>
 
 /**
  * 人待ちを出て、自動の流れに戻る（Issue #126）。行き先は、前の仕事ではなく PR の今の事実で決める。
- * - 今ある PR の直しの途中（前の仕事が fix）で、PR の頭の commit で両方が通っている: Approve 待ち（status:in-progress を写し、
- *   PR を Ready にする。直すものの無い直しの回を起動しない。R3）
+ * - 今ある PR の直しの途中（前の仕事が fix）で、覚えた通った commit（両方が同じ commit で通った）が PR の今の頭 head と同じ:
+ *   Approve 待ち（status:in-progress を写し、PR を Ready にする。直すものの無い直しの回を起動しない。R3）。head が分からなければ、
+ *   覚えた commit で頼む（受け手が頭を確かめる）
+ * - 通った commit が今の頭と違う（人が後から push した）: レビュー待ち（外の番の期限。新しい頭のチェックを待つ）
  * - ほか: 前の仕事の待ち（直し・実装。待ち始めは今）。waitLabels は、待ちに戻すときに写すラベル
  */
 function leaveHuman(
   state: IssueState,
   at: number,
   waitLabels: ReturnType<typeof statusAction>[],
+  head?: string | null,
 ): Step {
   if (state.work === "fix" && passing(state) && state.pr !== null && state.ciSha !== null) {
+    if (head !== undefined && head !== null && head !== state.ciSha) {
+      return moved(
+        state,
+        {
+          phase: "reviewing",
+          deadline: at + OUTSIDE_DEADLINE_MS,
+          waitingSince: null,
+          ...NOT_PASSED,
+        },
+        [statusAction(state.issue, LABELS.inProgress)],
+      );
+    }
     const ready = { type: "ready" as const, issue: state.issue, pr: state.pr, sha: state.ciSha };
     return moved(state, { phase: "approval", deadline: null, waitingSince: null }, [
       statusAction(state.issue, LABELS.inProgress),
@@ -400,7 +420,33 @@ function onResume(state: IssueState, event: EventOf<"resume">): Step {
     return moved(state, wait, [statusAction(state.issue, LABELS.refine)]);
   }
   if (!event.auto) return stayForSignal(state, "no-auto");
-  return leaveHuman(state, event.at, [statusAction(state.issue, LABELS.ready)]);
+  return leaveHuman(state, event.at, [statusAction(state.issue, LABELS.ready)], event.head);
+}
+
+/**
+ * PR の頭の commit が head になった（Issue #126）。覚えている通った commit のうち、今の頭でないものを消す（古い commit で
+ * Approve 待ちに戻さない・入らない）。
+ * - Approve 待ちで、頭が通った commit から替わった（人が後から push した）: 通った印を消してレビュー待ちに戻す（外の番の期限。
+ *   新しい頭のチェックを待つ）。
+ * - レビュー待ち・通った commit を覚えている人待ち: 今の頭でない通った commit を消す（番は変えない）。
+ * ほかは何もしない（AI の番の push は、その回の終わりで待ち直す）。
+ */
+function onPrPushed(state: IssueState, event: EventOf<"pr-pushed">): Step {
+  const sha = event.head.sha;
+  if (state.phase === "approval") {
+    if (state.ciSha === sha) return unchanged(state);
+    return moved(state, {
+      phase: "reviewing",
+      deadline: event.at + OUTSIDE_DEADLINE_MS,
+      waitingSince: null,
+      ...NOT_PASSED,
+    });
+  }
+  if (state.phase !== "reviewing" && !tracksChecks(state)) return unchanged(state);
+  const ciSha = state.ciSha === sha ? state.ciSha : null;
+  const reviewSha = state.reviewSha === sha ? state.reviewSha : null;
+  const pr = ciSha === null && reviewSha === null ? null : state.pr;
+  return changed(state, { ciSha, reviewSha, pr });
 }
 
 /**
@@ -479,6 +525,7 @@ const HANDLERS: Handlers = {
   "check-halted": onCheckHalted,
   "pr-closed": onPrClosed,
   "pr-reopened": onPrReopened,
+  "pr-pushed": onPrPushed,
   "ready-failed": onReadyFailed,
   blocked: onBlocked,
   hold: onHold,

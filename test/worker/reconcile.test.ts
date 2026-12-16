@@ -97,6 +97,35 @@ beforeEach(async () => {
 });
 
 describe("毎時の突き合わせ", () => {
+  it("終わった Issue が一覧で開いていても、読み直して閉じていれば終わりから出さず、起動もしない（Issue #126 の R6）", async () => {
+    const t = Date.now();
+    await send(2601, { type: "closed", at: t - 10 * MIN });
+    await send(2602, { type: "closed", at: t - 10 * MIN });
+    const github = fakeGithub({
+      issues: [
+        { number: 2601, labels: READY_LABELS, title: "題", body: "本文" },
+        { number: 2602, labels: READY_LABELS, title: "題", body: "本文" },
+      ],
+      issue: {
+        // 一覧を読んだ後に閉じた（読み直すと閉じている）
+        2601: Response.json({ number: 2601, state: "closed", labels: READY_LABELS }),
+        // 本当に開き直した
+        2602: Response.json({ number: 2602, state: "open", labels: READY_LABELS }),
+      },
+    });
+    const result = await runReconcile(reconcileEnv, t, github.fetcher);
+    expect(result.findings.map((f) => [f.issue, f.kind, f.reason])).toEqual([
+      [2601, "record", "reopened-unverified"],
+      [2602, "fix", "reopened"],
+    ]);
+    expect((await stateOf(2601))?.turn, "閉じた Issue は終わりのまま").toBe("done");
+    expect((await stateOf(2602))?.turn, "開き直した Issue は待ちを経て関門を通る").toBe("ai");
+    const fires = await env.DB.prepare(
+      "SELECT issue FROM director_actions WHERE type = 'fire' AND issue IN (2601, 2602)",
+    ).all();
+    expect(fires.results, "閉じた Issue では起動しない").toEqual([{ issue: 2602 }]);
+  });
+
   it("取りこぼした status:ready が戻る。同じ時間帯にもう一度回しても 2 回は直さない", async () => {
     const t = Date.now();
     const github = fakeGithub({

@@ -695,9 +695,12 @@ export class Director extends DurableObject<Env> {
         delivery.deliveryId,
         now,
       );
-      if (delivery.pull) this.notePull(delivery.pull, delivery.receivedAt ?? now);
+      if (delivery.pull) {
+        this.notePull(delivery.pull, delivery.receivedAt ?? now);
+        this.notePush(delivery, delivery.pull, delivery.receivedAt ?? now, now);
+      }
       // 事実だけの出来事（番の出来事にならない）は、番を動かさない
-      const event = delivery.event;
+      const event = delivery.event && this.withHead(delivery.issue, delivery.event);
       if (event === null) return { duplicate: false, accepted: false };
       if (delivery.change) this.noteLabel(delivery, delivery.change, event.at);
       // 係が写したラベルのこだまは、順の決まりより先に受け流す（遅れて届いても、状態を変えない。lastAt も動かさない）
@@ -1591,6 +1594,41 @@ export class Director extends DurableObject<Env> {
   }
 
   /** 閉じた PR が、その Issue の今の（いちばん新しい開いた）PR か（core の isCurrentPull。台帳の pulls で決める） */
+  /**
+   * PR の事実から、その Issue の今の PR の頭の commit を core に渡す（Issue #126。core の pr-pushed）。開いた PR で、頭の commit が
+   * 分かり、その Issue のいちばん新しい開いた PR のときだけ。覚えた通った commit が古い頭のものなら、core が消す
+   * （Approve 待ちなら、レビュー待ちに戻す）
+   */
+  private notePush(delivery: Delivery, fact: PrFact, at: number, now: number): void {
+    if (fact.kind !== "pull" || !fact.open || fact.headSha === null) return;
+    const issue = fact.issue ?? this.loadPull(fact.pr)?.issue ?? delivery.issue;
+    if (!issue || !this.isCurrentPull(fact)) return;
+    const before = this.load(issue);
+    if (!before) return;
+    const step = decide(before, {
+      type: "pr-pushed",
+      head: { pr: fact.pr, sha: fact.headSha },
+      at,
+    });
+    if (step.accepted) this.apply(before, step, "pr-pushed", delivery.deliveryId, at, now);
+  }
+
+  /**
+   * 人の番を出る出来事（ready・resume）に、その Issue のいちばん新しい開いた PR の今の頭の commit を足す（Issue #126。
+   * core が、覚えた通った commit が今の頭と同じときだけ Approve 待ちにする）。台帳に開いた PR が無ければ null
+   */
+  private withHead(issue: number, event: TurnEvent): TurnEvent {
+    if (event.type !== "ready" && event.type !== "resume") return event;
+    const head =
+      this.sql
+        .exec<{ head_sha: string | null }>(
+          "SELECT head_sha FROM pulls WHERE issue = ? AND open = 1 ORDER BY pr DESC LIMIT 1",
+          issue,
+        )
+        .toArray()[0]?.head_sha ?? null;
+    return { ...event, head };
+  }
+
   private isCurrentPull(fact: PullFact): boolean {
     const issue = fact.issue ?? this.loadPull(fact.pr)?.issue ?? null;
     if (issue === null) return true;
