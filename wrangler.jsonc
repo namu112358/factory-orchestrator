@@ -70,6 +70,8 @@
   // 枠の設定（WIP_LIMIT_PER_OWNER・WIP_LIMIT_TOTAL）も任意で、ここには書かない（無ければ人ごとに 3・全体は上限無し。docs/routines.md）
   // 今の姿を読んで決める形の影（PLAN_SHADOW。"1" のときだけ GitHub を読んで D1 の plan_shadow に残す）も任意で、ここには書かない
   // （無ければ動かない。Issue #133。docs/plan-shadow.md）
+  // 指揮の決め方（DIRECTOR_ENGINE。"plan" のときだけ今の姿を読んで決める形。無ければ今の決まり）と、その設定（PLAN_COALESCE_MS・
+  // PLAN_READS_PER_HOUR・PLAN_WRITE_STATUS）も任意で、ここには書かない（Issue #136。docs/plan-engine.md）
 
   // 秘密の値の名前だけを書く（値は `wrangler secret put` で入れる。README の「秘密の値を置く」）。
   // 突き合わせの GITHUB_READ_TOKEN は任意（無ければ突き合わせを飛ばして記録に残す）なので、ここには書かない。
