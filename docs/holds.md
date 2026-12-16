@@ -36,7 +36,7 @@
 | `human-check`  | Pullfrog が人の確かめを求めた PR                                            | 係   | マージ・CI か合否の失敗・変更を求めるレビュー・`needs:*` を外す | 終わり・直し（Approve 待ちと同じ。直しの上限なら `fix-limit`）・PR の今の事実 |
 | `legacy`       | 前の形の台帳から読み替えた、理由の分からない人の番                          | 人   | `needs:*` を外す・着手の合図                                    | PR の今の事実                                                                 |
 
-- **PR の今の事実**: 人が `needs:*` を外したときの行き先は、前の仕事ではなく PR の今の事実で決めます。PR が開いていて頭の commit で両方が通っていれば Approve 待ち（直すものの無い直しの回を起動しない）、通っていなければ直しの待ち、PR が無ければ実装の待ち（整えの途中なら整えの待ち）です。人待ちの間も、今ある PR の直しの途中なら、通った commit を覚えます（人が止めている間は戻さず、外したときに使う）。
+- **PR の今の事実**: 人が `needs:*` を外したときの行き先は、前の仕事ではなく PR の今の事実で決めます。PR が開いていて頭の commit で両方が通っていれば Approve 待ち（直すものの無い直しの回を起動しない）、通っていなければ直しの待ち、PR が無ければ実装の待ち（整えの途中なら整えの待ち）です。人待ちの間も、今ある PR の直しの途中なら、通った commit を覚えます（人が止めている間は戻さず、外したときに使う）。Ready の書き込みの失敗（`ready-failed`）は、PR が通ったまま入るので、通った commit と PR を覚えたままにします（外したら直しを起動せずに Ready を頼み直す）。
 - 係が出した人待ちに、人が `needs:answer`・`needs:help` を付けた・`implement:auto` を外したときは、人の理由（`answer`・`held`・`signal`）に替えます。人が付けた `needs:*` は、チェックが通っても係は外しません。
 - 人が `needs:*` を外しても戻らないとき（`implement:auto` が無い・まだ着手していない Issue に着手の合図がそろっていない）は、戻らない理由を Issue にコメントで 1 回書き、理由を `signal` にします（合図をそろえれば戻る）。本文は `src/core/dispatch.ts` の `commentBody` にあり、記録（`director_actions`・`github_writes`）には種類（`no-auto`・`no-signal`）だけを残します。
 - 理由を足すときは、`src/core/types.ts` の `HoldReason`・`src/core/phase.ts` の `HOLD_REASONS`・`src/core/hold.ts` の表に行を足します。表に行が無ければ型で落ち、一覧と表が食い違う・戻る出来事が無い・書いた出来事で本当に人の番を出ないときは `test/core/hold.test.ts` で落ちます。

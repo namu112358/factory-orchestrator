@@ -5,6 +5,7 @@ import {
   changed,
   commentAction,
   doneLabelsAction,
+  humanWork,
   fireAction,
   moved,
   NOT_PASSED,
@@ -323,7 +324,9 @@ function onPrClosed(state: IssueState): Step {
  */
 function onReadyFailed(state: IssueState, event: EventOf<"ready-failed">): Step {
   if (state.phase !== "approval" || state.ciSha !== event.sha) return unchanged(state);
-  return toNeedsHuman(state, "ready-failed");
+  // 頭の commit で両方が通ったまま（PR は通っている）なので、通った commit と PR を覚えておく（Issue #126 の R3。
+  // 人が needs:* を外したら、直しの回を起動せずに Approve 待ちに戻し、Ready を頼み直す）
+  return toHuman(state, LABELS.help, "ready-failed", humanWork(state), "all");
 }
 
 /**

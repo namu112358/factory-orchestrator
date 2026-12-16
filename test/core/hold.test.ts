@@ -161,6 +161,21 @@ describe("R3: PR が通っているのに、人が needs:help を外した", () 
     assert.ok(!r.actions.some((a) => a.type === "fire"), "直しの回を起動しない");
   });
 
+  it("Ready の書き込みの失敗で出た人待ちは、通った commit と PR を覚えたまま。外したら直しを起動せずに Ready を頼み直す", () => {
+    const approval = run(outside(), [ciPassed(A), reviewPassed(A)]).state;
+    assert.equal(approval.phase, "approval");
+    const failed = decide(approval, { type: "ready-failed", sha: A, at: T + 2 * HOUR });
+    assert.equal(failed.state.phase === "human" && failed.state.hold, "ready-failed");
+    assert.deepEqual([failed.state.ciSha, failed.state.reviewSha, failed.state.pr], [A, A, PR]);
+    const r = decide(failed.state, resume());
+    assert.equal(r.state.phase, "approval");
+    assert.deepEqual(r.actions, [inProgress, ready(A)]);
+    assert.ok(!r.actions.some((a) => a.type === "fire"), "直しの回を起動しない");
+    const rerun = decide(failed.state, ciPassed(A, T + 3 * HOUR));
+    assert.equal(rerun.state.phase, "approval", "同じ commit で流し直して通っても戻る");
+    assert.deepEqual(rerun.actions, [inProgress, ready(A)]);
+  });
+
   it("通っていなければ、今までどおり直しの待ちに戻す（status:ready を写す）", () => {
     const asked = decide(outside(), { type: "blocked", at: T }).state;
     const r = decide(asked, resume());
