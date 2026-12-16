@@ -22,6 +22,7 @@ import {
   type WriteResult,
 } from "./core/dispatch.ts";
 import type { Action } from "./core/types.ts";
+import { namingOf } from "./naming.ts";
 import {
   DIRECTOR_NAME,
   isShadow,
@@ -464,7 +465,7 @@ async function markReady(
     graphql: null,
   });
   if (read.verdict.kind !== "ok") return answer("written", read.verdict, read.status);
-  const check = readyCheck(request, read.body);
+  const check = readyCheck(request, read.body, namingOf(env));
   if (check.kind !== "go") {
     if (check.kind === "stale") console.warn("古い頼みなので、PR を Ready にしません", request);
     return answer(check.kind === "stale" ? "stale" : "unchanged", { kind: "ok" }, read.status);

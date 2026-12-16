@@ -16,6 +16,7 @@ import { keyReason, type RejectReason } from "./core/rejection.ts";
 import { DIRECTOR_NAME } from "./director.ts";
 import { GITHUB_API_VERSION } from "./dispatch.ts";
 import { forwardDelivery, inboxStatement } from "./forward.ts";
+import { namingOf } from "./naming.ts";
 import type { ReconcileEnv } from "./reconcile.ts";
 import { rejectJson } from "./rejection.ts";
 import { withRunColumn } from "./run-column.ts";
@@ -137,15 +138,16 @@ export async function handleGithub(
   if (payload === undefined) return badRequest("本文が JSON ではありません", "bad-body");
 
   const receivedAt = Date.now();
+  const naming = namingOf(env);
   // author_association で数えなかったレビューの書き手は、書き込みの権限を確かめる（Issue #118）
-  const reviewer = reviewerToAsk(event, payload);
+  const reviewer = reviewerToAsk(event, payload, naming);
   const writer =
     reviewer === null ? null : await askWriter(env, reviewer, fetcher, permissionTimeoutMs);
   const check: PermissionCheck | null =
     reviewer === null ? null : writer === null ? "unverified" : writer ? "write" : "denied";
-  const ignored = writer === true ? null : ignoredReason(event, payload);
+  const ignored = writer === true ? null : ignoredReason(event, payload, naming);
   const r = githubRecord(event, payload);
-  const fact = prFact(event, payload);
+  const fact = prFact(event, payload, naming);
   const diff = eventDiffSize(event, payload);
   const statements = [
     env.DB.prepare(
@@ -187,9 +189,13 @@ export async function handleGithub(
     );
   }
   // 番の出来事の時刻は GitHub で起きた時刻（読めなければ受けた時刻）。古い出来事で番が巻き戻らないため
-  const turn = toTurnEvent(event, payload, githubEventTime(event, payload) ?? receivedAt, {
-    writer: writer === true,
-  });
+  const turn = toTurnEvent(
+    event,
+    payload,
+    githubEventTime(event, payload) ?? receivedAt,
+    { writer: writer === true },
+    naming,
+  );
   // PR・チェック・レビューの事実は、番の出来事と同じ道（受け箱 → 指揮 → 指揮の記録）で D1 の表に書く。
   // 番の出来事にならない出来事（PR に commit を積んだ・数えないチェックなど）も、事実だけを渡す（Issue を引けなければ 0）
   const pull = fact === null ? {} : { pull: fact };

@@ -1,7 +1,9 @@
+import { branchFor } from "./core/naming.ts";
 import { parseOwnerInput } from "./core/owner.ts";
 import { parseClaimInput, parseDoneInput } from "./core/run.ts";
 import { DIRECTOR_NAME } from "./director.ts";
 import { checkKey, credential } from "./ingest.ts";
+import { namingOf } from "./naming.ts";
 import { reject, rejectJson } from "./rejection.ts";
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
@@ -29,7 +31,8 @@ const badInput = (raw: unknown) =>
  * 時間の差が出ない比べ方で確かめる。
  * 本文は `{ "issue": 7, "run": 2, "session_id": "<任意。セッションの ID>" }`。session_id は routine_claims に残し、
  * OpenTelemetry の記録（otel_events.session_id）を Issue と回に結ぶのに使う。
- * 取れたのが先の 1 つなら、仕事の中身と、その回だけに効く合言葉を返す。
+ * 取れたのが先の 1 つなら、仕事の中身と、その回だけに効く合言葉を返す。branch は Routine が切る・探すブランチの名前、
+ * base は PR の向き先（どちらも名前の設定から作る。Issue #121。docs/naming.md）。
  * 取れなければ「何もせずに終える」を返す（どちらも 200）。
  */
 export async function handleClaim(request: Request, env: Env): Promise<Response> {
@@ -40,12 +43,15 @@ export async function handleClaim(request: Request, env: Env): Promise<Response>
   if (!input) return badInput(raw);
   const result = await env.DIRECTOR.getByName(DIRECTOR_NAME).claim(input);
   if (!result.claimed) return json({ claimed: false, action: "exit" });
+  const naming = namingOf(env);
   return json({
     claimed: true,
     action: "work",
     issue: input.issue,
     run: input.run,
     job: result.job,
+    branch: branchFor(input.issue, naming),
+    base: naming.baseBranch,
     token: result.token,
     done_url: new URL("/done", request.url).href,
   });
