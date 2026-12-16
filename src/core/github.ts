@@ -8,8 +8,8 @@ import {
   normalizeLabel,
   startSignal,
 } from "./labels.ts";
+import { DEFAULT_NAMING, isCiCheck, matchBranch, type Naming } from "./naming.ts";
 import {
-  CI_CHECK_NAMES,
   PULLFROG_APP_SLUG,
   PULLFROG_CHECK_NAME,
   PERMISSION_CACHE_MS,
@@ -73,8 +73,6 @@ export type PermissionCheck = "write" | "denied" | "unverified";
  */
 export type Verified = { writer?: boolean };
 
-/** 割り当ての Routine が切るブランチ（`claude/issue-<番号>` で始まる）。PR から Issue を引くのに使う */
-const ISSUE_BRANCH = /^claude\/issue-(\d+)(?:[-/]|$)/;
 /** 失敗として読むチェックの結論（直す仕事を起動する） */
 const FAILED_CONCLUSIONS = new Set(["failure", "timed_out"]);
 /**
@@ -185,10 +183,12 @@ export function taskLabels(event: string, payload: unknown): TaskLabels | null {
   };
 }
 
-/** PR のブランチの名前から Issue の番号を引く（`claude/issue-<番号>` で始まらなければ null） */
-export function issueOfBranch(ref: unknown): number | null {
-  const match = typeof ref === "string" ? ISSUE_BRANCH.exec(ref) : null;
-  return match ? num(Number(match[1])) : null;
+/**
+ * PR のブランチの名前から Issue の番号を引く（設定のブランチの形に合わなければ null。既定は `claude/issue-<番号>` で始まる形。
+ * core/naming.ts の matchBranch）
+ */
+export function issueOfBranch(ref: unknown, naming: Naming = DEFAULT_NAMING): number | null {
+  return matchBranch(ref, naming)?.issue ?? null;
 }
 
 /** Issue に付いているラベルの名前（Issue の出来事の本文の issue.labels） */
@@ -247,11 +247,13 @@ function fromIssues(p: Json, time: number): IssueTurnEvent | null {
  * 同じ判定で確かめるため。toTurnEvent は、どれも外さない）。
  * fork: fork から出た PR も読む・anyReviewer: 書き込みの権限の無い書き手のレビューも読む・anyApp: 合否のチェックの名前なら、どの App のものも読む
  */
-type Loosen = { fork?: boolean; anyReviewer?: boolean; anyApp?: boolean };
+type Loosen = { fork?: boolean; anyReviewer?: boolean; anyApp?: boolean; naming?: Naming };
 
 /** PR から Issue を引く。このリポジトリのブランチから出た PR（isOwnPull）でなければ null（loose.fork のときは fork も読む） */
 function pullIssue(pull: unknown, loose: Loosen): number | null {
-  return loose.fork || isOwnPull(pull) ? issueOfBranch(at(pull, "head", "ref")) : null;
+  return loose.fork || isOwnPull(pull)
+    ? issueOfBranch(at(pull, "head", "ref"), loose.naming ?? DEFAULT_NAMING)
+    : null;
 }
 
 /** 出来事の PR から Issue を引く */
@@ -316,7 +318,7 @@ function checkEvent(
   const failed = FAILED_CONCLUSIONS.has(conclusion);
   const head = sha !== null && pull.pr !== null ? { pr: pull.pr, sha } : null;
   const passed = conclusion === "success" && head !== null;
-  const ci = CI_CHECK_NAMES.includes(str(run?.["name"]) ?? "");
+  const ci = isCiCheck(run?.["name"], loose.naming ?? DEFAULT_NAMING);
   const approval = loose.anyApp
     ? str(run?.["name"]) === PULLFROG_CHECK_NAME
     : isPullfrogApproval(run);
@@ -382,7 +384,8 @@ function fromReview(p: Json, time: number, loose: Loosen = {}): IssueTurnEvent |
  * - pull_request_review: 変更を求めた → review-changes（承認・コメントだけのレビューは直さない。合否はチェックで読む）。
  *   書き込みの権限のある人か Pullfrog のレビューで、対象の commit が PR の頭のものだけ
  *   verified.writer（受け口が GitHub に聞いて、書き込みの権限があると確かめた。Issue #118）なら、author_association に依らず数える
- * PR から Issue は、PR のブランチの名前（`claude/issue-<番号>`）で引く（チェックは、付いた PR のうち引けた最初のもの）。引けなければ null。
+ * PR から Issue は、PR のブランチの名前（naming のブランチの形。既定は `claude/issue-<番号>`）で引く（チェックは、付いた PR のうち引けた最初のもの）。引けなければ null。
+ * CI のチェックの名前も naming のもの（既定は rules.ts の CI_CHECK_NAMES）。
  * fork から出た PR（isOwnPull でない）は、どの出来事も直さない（他人が、名前の合うブランチで番を動かせないように）。
  */
 export function toTurnEvent(
@@ -390,8 +393,14 @@ export function toTurnEvent(
   payload: unknown,
   time: number,
   verified: Verified = {},
+  naming: Naming = DEFAULT_NAMING,
 ): IssueTurnEvent | null {
-  return turnEventWith(event, payload, time, verified.writer ? { anyReviewer: true } : {});
+  return turnEventWith(
+    event,
+    payload,
+    time,
+    verified.writer ? { anyReviewer: true, naming } : { naming },
+  );
 }
 
 function turnEventWith(
@@ -438,8 +447,12 @@ export function labelChange(event: string, payload: unknown): LabelChange | null
  * - no-permission: 書き込みの権限の無い書き手（Pullfrog でもない）の、変更を求めるレビュー
  * - wrong-app: 合否のチェックの名前（PULLFROG_CHECK_NAME）でも、決めた App（PULLFROG_APP_SLUG）が付けたものでない
  */
-export function ignoredReason(event: string, payload: unknown): IgnoredReason | null {
-  const would = (loose: Loosen) => turnEventWith(event, payload, 0, loose) !== null;
+export function ignoredReason(
+  event: string,
+  payload: unknown,
+  naming: Naming = DEFAULT_NAMING,
+): IgnoredReason | null {
+  const would = (loose: Loosen) => turnEventWith(event, payload, 0, { ...loose, naming }) !== null;
   if (would({})) return null;
   if (would({ fork: true })) return "fork";
   if (would({ anyReviewer: true })) return "no-permission";
@@ -452,8 +465,12 @@ export function ignoredReason(event: string, payload: unknown): IgnoredReason | 
  * ignoredReason が no-permission になる出来事（書き手の author_association だけで数えなかった、変更を求めるレビュー）だけ。
  * ほかの出来事・login が読めないものは null（聞かない）。
  */
-export function reviewerToAsk(event: string, payload: unknown): string | null {
-  if (ignoredReason(event, payload) !== "no-permission") return null;
+export function reviewerToAsk(
+  event: string,
+  payload: unknown,
+  naming: Naming = DEFAULT_NAMING,
+): string | null {
+  if (ignoredReason(event, payload, naming) !== "no-permission") return null;
   const login = str(at(payload, "review", "user", "login"));
   return login === null || login === "" ? null : login.toLowerCase();
 }

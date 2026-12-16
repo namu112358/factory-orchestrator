@@ -1,4 +1,5 @@
 import { isOwnPull, issueOfBranch } from "./github.ts";
+import { DEFAULT_NAMING, type Naming } from "./naming.ts";
 import { WRITTEN_LABELS } from "./rules.ts";
 import type { Job, StatusLabel } from "./types.ts";
 
@@ -78,10 +79,19 @@ export function isReadyRequest(v: unknown): v is ReadyRequest {
  */
 export type ReadyCheck = { kind: "go"; nodeId: string } | { kind: "done" } | { kind: "stale" };
 
-export function readyCheck(request: ReadyRequest, pull: unknown): ReadyCheck {
+export function readyCheck(
+  request: ReadyRequest,
+  pull: unknown,
+  naming: Naming = DEFAULT_NAMING,
+): ReadyCheck {
   const r = asRecord(pull);
   const head = asRecord(r?.head);
-  if (!r || r.state !== "open" || !isOwnPull(r) || issueOfBranch(head?.ref) !== request.issue) {
+  if (
+    !r ||
+    r.state !== "open" ||
+    !isOwnPull(r) ||
+    issueOfBranch(head?.ref, naming) !== request.issue
+  ) {
     return { kind: "stale" };
   }
   if (head?.sha !== request.sha) return { kind: "stale" };
