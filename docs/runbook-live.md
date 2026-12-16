@@ -2,6 +2,8 @@
 
 指揮（Director）を影（`DIRECTOR_MODE` が `shadow`）から live に替え、本物の Routine を起動するまでの手順です。人が行います。エージェントは、デプロイも、画面の操作もしません。
 
+別のリポジトリに、まず影で並べて入れるときの手順（Webhook・秘密の値の名前・確かめ方・書き込みありに替える条件）は、[runbook-shadow.md](runbook-shadow.md) にあります。
+
 ## 先に結論
 
 - 替えるのは、Cloudflare の 1 つの値（`DIRECTOR_MODE` を `live`）です。その前に、Routine・Routine 用の環境・Cloudflare の秘密の値をそろえます。
