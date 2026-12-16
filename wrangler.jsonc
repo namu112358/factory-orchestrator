@@ -70,6 +70,8 @@
   // 枠の設定（WIP_LIMIT_PER_OWNER・WIP_LIMIT_REFINE_PER_OWNER・WIP_LIMIT_TOTAL）も任意で、ここには書かない（無ければ人ごとに 3・全体は上限無し。docs/routines.md）
   // 指揮の決め方（今の姿を読んで決める形）の設定（PLAN_COALESCE_MS・PLAN_READS_PER_HOUR・PLAN_WRITE_STATUS）も任意で、
   // ここには書かない（無ければ既定の値。docs/director.md）
+  // 配った commit の短い SHA（GIT_SHA。GET /health の version に出る）も任意で、ここには書かない。配るときに
+  // `npx wrangler deploy --var GIT_SHA:$(git rev-parse --short HEAD)` で渡す（無ければ "unknown"。Issue #189）
 
   // 秘密の値の名前だけを書く（値は `wrangler secret put` で入れる。README の「秘密の値を置く」）。
   // 読み取りの GITHUB_READ_TOKEN は、ここには書かない（無ければ指揮が GitHub を読めず、何も決めない。毎時の突き合わせも飛ばして
