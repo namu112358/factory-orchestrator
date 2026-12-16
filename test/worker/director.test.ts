@@ -175,7 +175,18 @@ describe("GET /state", () => {
     expect(Array.isArray(body.ports)).toBe(true);
     expect(Array.isArray(body.firePorts)).toBe(true);
     expect(Object.keys(body.d1 as object).sort()).toEqual(
-      ["dead", "error", "failing", "pending", "since", "undispatched"].sort(),
+      [
+        "dead",
+        "error",
+        "failing",
+        "pending",
+        "since",
+        "undispatched",
+        // 書き戻しのペース（Issue #284）
+        "writtenThisHour",
+        "rowsPerHour",
+        "drainEndsAt",
+      ].sort(),
     );
   });
 
