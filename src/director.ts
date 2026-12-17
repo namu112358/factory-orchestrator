@@ -97,6 +97,7 @@ import { READ_TIMEOUT_MS, type ReadEnv, type WriterAnswer } from "./observe.ts";
 import { fetchWriter } from "./writer.ts";
 import {
   accountRestMsOf,
+  directorThrottleOf,
   directorUsageLimitsOf,
   fireBudgetOf,
   firePortOrderOf,
@@ -106,7 +107,14 @@ import {
   refineLimitOf,
 } from "./ports.ts";
 import { meterMethods, SQL_USAGE_TABLE, SqlMeter, type SqlExec } from "./sql-meter.ts";
-import { usageView, type OpRows, type UsageView } from "./core/sql-usage.ts";
+import { usageDay, usageView, type OpRows, type UsageView } from "./core/sql-usage.ts";
+import {
+  isFineRecord,
+  isThrottled,
+  nextThrottle,
+  outboxAdmit,
+  type ThrottleState,
+} from "./core/throttle.ts";
 import { repositoryOf } from "./repository.ts";
 import { sendNotices } from "./slack.ts";
 
@@ -158,7 +166,14 @@ export type D1Status = {
   writtenThisHour: number;
   rowsPerHour: number;
   drainEndsAt: number | null;
+  /** 溜め置きの行の数の上限（Issue #321。細かい記録だけに効く） */
+  outboxLimit: number;
+  /** 今日（UTC）溜めずに捨てた細かい記録の数。overLimit: 上限に達していた・throttled: 絞っていた（Issue #321） */
+  dropped: { day: string; overLimit: number; throttled: number };
 };
+
+/** 指揮が書く量を絞っているか（Issue #321。`GET /state` の `sqlUsage.throttle`） */
+export type ThrottleView = { active: boolean; since: number | null; ratio: number };
 
 /** 送り待ちの数を、1 行ずつ数える上限（それより多ければ番号の幅で数える。Issue #309） */
 export const OUTBOX_COUNT_CAP = 50;
@@ -489,12 +504,18 @@ export class Director extends DurableObject<Env> {
   private readonly planner: PlanEngine;
   /** SQLite の読み書きの行を数える包み（Issue #285。合図の終わりに sql_usage へ 1 回書く） */
   private readonly meter: SqlMeter;
+  /** 書く量を絞っているか（throttle の表の写し。undefined は、まだ読んでいない。Issue #321） */
+  private throttle: ThrottleState | null | undefined = undefined;
+  /** 溜めずに捨てたことを、最後にログに出した日と理由（1 日 1 回だけ出す） */
+  private dropLogged = new Set<string>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.meter = new SqlMeter(ctx.storage.sql, () => this.now());
     // 作ったときのスキーマ作成の行は、次の合図の書き出しで `schema` として数える（Issue #309）
     this.meter.label("schema");
+    // 数えを書く前に、絞るかを決める（Issue #321。絞っている間は数えを書かない）
+    this.meter.setGate((written) => this.throttleGate(written));
     this.planner = new PlanEngine({
       sql: this.meter.sql,
       env: () => this.env,
@@ -677,6 +698,18 @@ export class Director extends DurableObject<Env> {
         since INTEGER NOT NULL,
         error TEXT
       );
+      -- 書く量を絞っている印（Issue #321。1 行だけ）。day: 絞りに入った UTC の日付・since: 入った時刻。日が替われば消す
+      CREATE TABLE IF NOT EXISTS throttle (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        day TEXT NOT NULL,
+        since INTEGER NOT NULL
+      );
+      -- 溜め置きに積まずに捨てた細かい記録の数（Issue #321。UTC の日ごと）。over_limit: 上限に達していた・throttled: 絞っていた
+      CREATE TABLE IF NOT EXISTS outbox_drops (
+        day TEXT PRIMARY KEY,
+        over_limit INTEGER NOT NULL DEFAULT 0,
+        throttled INTEGER NOT NULL DEFAULT 0
+      ) WITHOUT ROWID;
       -- 送り待ちの先頭で、一時的でない誤りで D1_DEAD_AFTER 回続けて落ちた記録（Issue #249。後ろを止めないよう、ここへ移す）
       CREATE TABLE IF NOT EXISTS outbox_dead (
         seq INTEGER PRIMARY KEY,
@@ -809,6 +842,8 @@ export class Director extends DurableObject<Env> {
         limit: rowsPerHour,
         now,
       }),
+      outboxLimit: directorThrottleOf(this.env).outboxLimit,
+      dropped: this.dropsOf(usageDay(now)),
     };
   }
 
@@ -2053,8 +2088,123 @@ export class Director extends DurableObject<Env> {
     return rows[0] ?? null;
   }
 
+  /**
+   * 記録を送り待ちに積む。細かい記録（受け口が D1 に書けなかった記録）は、絞っている間と、送り待ちが上限
+   * （DIRECTOR_OUTBOX_LIMIT）に達しているときは積まずに捨て、日ごとの数を数える（Issue #321）。番を変える記録はいつも積む
+   */
   private enqueue(record: OutboxRecord): void {
+    if (isFineRecord(record.kind)) {
+      const now = this.now();
+      const throttled = isThrottled(this.loadThrottle(), now);
+      const verdict = outboxAdmit(
+        record.kind,
+        throttled ? 0 : this.outboxSpan(),
+        directorThrottleOf(this.env).outboxLimit,
+        throttled,
+      );
+      if (verdict !== "admit") {
+        this.noteDrop(verdict, now);
+        return;
+      }
+    }
     this.sql.exec("INSERT INTO outbox (record) VALUES (?)", JSON.stringify(record));
+  }
+
+  /**
+   * 送り待ちの行の数の見積もり（番号の幅。主キーの両端の 2 行だけを読む。途中が抜けていれば数より大きい。Issue #321）。
+   * 空なら 0
+   */
+  private outboxSpan(): number {
+    return (
+      this.sql
+        .exec<{ n: number | null }>(
+          "SELECT (SELECT seq FROM outbox ORDER BY seq DESC LIMIT 1) - (SELECT seq FROM outbox ORDER BY seq LIMIT 1) + 1 AS n",
+        )
+        .one().n ?? 0
+    );
+  }
+
+  /** 積まずに捨てた細かい記録を、日ごとに数える（1 行の書き込み）。理由ごとに 1 日 1 回だけログに出す */
+  private noteDrop(reason: "throttled" | "over-limit", now: number): void {
+    const day = usageDay(now);
+    const throttled = reason === "throttled" ? 1 : 0;
+    this.sql.exec(
+      `INSERT INTO outbox_drops (day, over_limit, throttled) VALUES (?, ?, ?)
+       ON CONFLICT (day) DO UPDATE SET over_limit = over_limit + excluded.over_limit,
+         throttled = throttled + excluded.throttled`,
+      day,
+      1 - throttled,
+      throttled,
+    );
+    const key = `${day}:${reason}`;
+    if (this.dropLogged.has(key)) return;
+    this.dropLogged = new Set([key, ...[...this.dropLogged].filter((k) => k.startsWith(day))]);
+    console.warn(
+      reason === "throttled"
+        ? "書く量を絞っているので、D1 に書けなかった記録を溜めずに捨てます（今日の 1 件め）"
+        : "送り待ちが上限に達したので、D1 に書けなかった記録を溜めずに捨てます（今日の 1 件め）",
+      { day, outboxLimit: directorThrottleOf(this.env).outboxLimit },
+    );
+  }
+
+  /** その日に捨てた細かい記録の数 */
+  private dropsOf(day: string): D1Status["dropped"] {
+    const row = this.sql
+      .exec<{ over_limit: number; throttled: number }>(
+        "SELECT over_limit, throttled FROM outbox_drops WHERE day = ?",
+        day,
+      )
+      .toArray()[0];
+    return { day, overLimit: row?.over_limit ?? 0, throttled: row?.throttled ?? 0 };
+  }
+
+  /** 絞りの状態（throttle の表。最初の 1 回だけ読む。数えに入れない本物の SQLite で読み書きする） */
+  private loadThrottle(): ThrottleState | null {
+    if (this.throttle === undefined) {
+      const row = this.ctx.storage.sql
+        .exec<{ day: string; since: number }>("SELECT day, since FROM throttle WHERE id = 1")
+        .toArray()[0];
+      this.throttle = row ? { day: row.day, since: row.since } : null;
+    }
+    return this.throttle;
+  }
+
+  /**
+   * 数えを書く前の関門（SqlMeter.flush から呼ぶ。Issue #321）。written: 今日の書き込みの行（この合図の分を含む）。
+   * 割合がしきい値を超えたら絞りに入り、UTC の日が替わるまで絞る。絞っている間は false（数えを書かない）
+   */
+  private throttleGate(written: number): boolean {
+    const now = this.now();
+    const current = this.loadThrottle();
+    const next = nextThrottle(current, {
+      now,
+      written,
+      writtenLimit: directorUsageLimitsOf(this.env).writtenLimit,
+      throttleRatio: directorThrottleOf(this.env).throttleRatio,
+    });
+    if (next !== current) {
+      try {
+        if (next === null) {
+          this.ctx.storage.sql.exec("DELETE FROM throttle WHERE id = 1");
+          console.log("日が替わったので、書く量の絞りを戻しました", { since: current?.since });
+        } else {
+          this.ctx.storage.sql.exec(
+            "INSERT OR REPLACE INTO throttle (id, day, since) VALUES (1, ?, ?)",
+            next.day,
+            next.since,
+          );
+          console.warn("今日の書き込みがしきい値を超えたので、日が替わるまで書く量を絞ります", {
+            written,
+            writtenLimit: directorUsageLimitsOf(this.env).writtenLimit,
+            throttleRatio: directorThrottleOf(this.env).throttleRatio,
+          });
+        }
+      } catch (error) {
+        console.error("書く量の絞りの印を書けませんでした", error);
+      }
+      this.throttle = next;
+    }
+    return !isThrottled(next, now);
   }
 
   /**
@@ -2106,13 +2256,22 @@ export class Director extends DurableObject<Env> {
    * 今日（UTC）の SQLite の読み書きの行と、上限に対する割合・しきい値（`GET /state` の `sqlUsage` と毎時のまとめが読む。
    * Issue #285）。読むこと自体も今日の数えに入る
    */
-  async sqlUsage(): Promise<UsageView & { alertRatio: number; byOp: Record<string, OpRows> }> {
+  async sqlUsage(): Promise<
+    UsageView & { alertRatio: number; byOp: Record<string, OpRows>; throttle: ThrottleView }
+  > {
     const limits = directorUsageLimitsOf(this.env);
     const today = this.meter.today();
+    const state = this.loadThrottle();
+    const active = isThrottled(state, this.now());
     return {
       ...usageView(today.day, today.rowsRead, today.rowsWritten, limits),
       alertRatio: limits.alertRatio,
       byOp: today.ops,
+      throttle: {
+        active,
+        since: active ? (state?.since ?? null) : null,
+        ratio: directorThrottleOf(this.env).throttleRatio,
+      },
     };
   }
 
@@ -2839,7 +2998,7 @@ export class Director extends DurableObject<Env> {
 
   static {
     // RPC の 1 回の呼び出し・alarm() の 1 回を合図として、終わりに読み書きの行を 1 回だけ書く（Issue #285）
-    meterMethods(Director.prototype, (self) => self.meter, ["now"]);
+    meterMethods(Director.prototype, (self) => self.meter, ["now", "throttleGate", "loadThrottle"]);
   }
 }
 

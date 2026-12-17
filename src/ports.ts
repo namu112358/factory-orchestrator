@@ -12,6 +12,7 @@ import {
   type UsageLimits,
   type UsageLimitVars,
 } from "./core/sql-usage.ts";
+import { parseThrottle, type ThrottleLimits, type ThrottleVars } from "./core/throttle.ts";
 import {
   DEFAULT_PORTS_NAME,
   parseLimits,
@@ -39,6 +40,7 @@ let limitsMemo: { key: string; limits: Limits } | null = null;
 let refineMemo: { key: string | undefined; limit: number } | null = null;
 let budgetMemo: { key: string; budget: FireBudget } | null = null;
 let usageMemo: { key: string; limits: UsageLimits } | null = null;
+let throttleMemo: { key: string; limits: ThrottleLimits } | null = null;
 let restMemo: { key: string | undefined; restMs: number } | null = null;
 let orderMemo: { key: string | undefined; order: FirePortOrder } | null = null;
 const accountsMemo = new WeakMap<PortBook, PortAccounts>();
@@ -162,6 +164,28 @@ export function directorUsageLimitsOf(env: object): UsageLimits {
   });
   for (const problem of problems) console.error(`読み書きの行の設定: ${problem}。既定を使います`);
   usageMemo = { key, limits };
+  return limits;
+}
+
+/**
+ * 指揮の溜め置き（outbox）の行の数の上限と、書く量を絞るしきい値（DIRECTOR_OUTBOX_LIMIT・DIRECTOR_THROTTLE_RATIO。Issue #321。
+ * 無ければ、1 日の書き込みの上限の 10% と 0.9。core/throttle.ts・docs/director.md）
+ */
+export function directorThrottleOf(env: object): ThrottleLimits {
+  const vars = env as Record<string, unknown>;
+  const input: ThrottleVars = {
+    outboxLimit: str(vars["DIRECTOR_OUTBOX_LIMIT"]),
+    throttleRatio: str(vars["DIRECTOR_THROTTLE_RATIO"]),
+  };
+  const writtenLimit = directorUsageLimitsOf(env).writtenLimit;
+  const key = JSON.stringify({ ...input, writtenLimit });
+  if (throttleMemo && throttleMemo.key === key) return throttleMemo.limits;
+  const { limits, problems } = parseThrottle(input, writtenLimit, {
+    outboxLimit: "DIRECTOR_OUTBOX_LIMIT",
+    throttleRatio: "DIRECTOR_THROTTLE_RATIO",
+  });
+  for (const problem of problems) console.error(`書く量を絞る設定: ${problem}。既定を使います`);
+  throttleMemo = { key, limits };
   return limits;
 }
 
