@@ -285,8 +285,25 @@ describe("行数を取る手順", () => {
   it("文書のコマンドは --file ではなく --command で流す", () => {
     for (const f of ["README.md", "docs/runbook-live.md", "queries/table-row-counts.sql"]) {
       const src = read(new URL(`../../${f}`, import.meta.url));
-      assert.match(src, /--json --command "\$\(cat queries\/table-row-counts\.sql\)"/, f);
+      assert.match(src, /--json --command="\$\(cat queries\/table-row-counts\.sql\)"/, f);
       assert.doesNotMatch(src, /--file[= ]queries\/table-row-counts\.sql/, f);
+      // 中身が「--」で始まるので、`--command "..."` だと wrangler が引数と読み違える（Issue #322）
+      assert.doesNotMatch(src, /--command "\$\(cat queries\/table-row-counts\.sql\)"/, f);
     }
+  });
+
+  // D1 は compound SELECT を 5 つまでしか受けない（6 つめで too many terms in compound SELECT）。
+  // 表ごとに 1 文にすれば、表を足しても上限に当たらない（Issue #322）
+  it("行数の問い合わせは UNION でつながず、表ごとに 1 文にする", () => {
+    const sql = read(new URL("../../queries/table-row-counts.sql", import.meta.url));
+    const body = sql
+      .split("\n")
+      .filter((l) => !l.startsWith("--"))
+      .join("\n");
+    assert.doesNotMatch(body, /\bUNION\b/i);
+    const statements = body.split(";").filter((s) => s.trim() !== "");
+    assert.ok(statements.length > 0);
+    for (const s of statements)
+      assert.match(s, /^\s*SELECT '\w+' AS name, COUNT\(\*\) AS n FROM \w+\s*$/);
   });
 });
