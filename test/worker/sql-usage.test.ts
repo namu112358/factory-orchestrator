@@ -220,6 +220,8 @@ describe("指揮の読み書きの行の数え", () => {
         "rowsWritten",
         "writtenLimit",
         "writtenRatio",
+        // 書く量を絞っているか（Issue #321）
+        "throttle",
       ].sort(),
     );
     expect(sqlUsage).toMatchObject({
@@ -227,6 +229,7 @@ describe("指揮の読み書きの行の数え", () => {
       readLimit: 5_000_000,
       writtenLimit: 100_000,
       alertRatio: 0.8,
+      throttle: { active: false, since: null, ratio: 0.9 },
     });
     const rowsRead = sqlUsage.rowsRead as number;
     const rowsWritten = sqlUsage.rowsWritten as number;

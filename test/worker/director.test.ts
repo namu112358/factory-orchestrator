@@ -197,6 +197,9 @@ describe("GET /state", () => {
         "writtenThisHour",
         "rowsPerHour",
         "drainEndsAt",
+        // 溜め置きの上限と、捨てた細かい記録の数（Issue #321）
+        "outboxLimit",
+        "dropped",
       ].sort(),
     );
   });

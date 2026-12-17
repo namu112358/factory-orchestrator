@@ -59,6 +59,13 @@ export class SqlMeter {
   private carry = 0;
   private readonly real: SqlExec;
   private readonly now: () => number;
+  /**
+   * 書き出す前に聞く関門（Issue #321）。今日の書き込みの行（書いた分とこれから書く分）を渡し、false なら書かずに捨てる
+   * （絞っている間は数えを書かない）。無ければ、いつも書く
+   */
+  private gate: ((written: number) => boolean) | null = null;
+  /** 今日書いた書き込みの行の合計の控え（関門に渡すため。日が替わったら読み直す） */
+  private recorded: { day: string; written: number } | null = null;
 
   constructor(real: SqlExec, now: () => number) {
     this.real = real;
@@ -109,7 +116,15 @@ export class SqlMeter {
     }
   }
 
-  /** 覚えたカーソルの行を動きごとに合計して、日と動きの行へ足す（足す量が 0 なら書かない）。数えの失敗で指揮を止めない */
+  /** 書き出す前に聞く関門を置く（Issue #321。指揮が絞っているかを決める） */
+  setGate(gate: (written: number) => boolean): void {
+    this.gate = gate;
+  }
+
+  /**
+   * 覚えたカーソルの行を動きごとに合計して、日と動きの行へ足す（足す量が 0 なら書かない）。数えの失敗で指揮を止めない。
+   * 関門が書かないと答えたら、書かずに捨てる（持ち越しも捨てる。絞っている間の数えは残さない）
+   */
   flush(): void {
     const pending = this.pending();
     this.tracked = [];
@@ -122,10 +137,35 @@ export class SqlMeter {
     }
     this.carry = 0;
     try {
-      this.write(usageDay(this.now()), ops, meter);
+      const day = usageDay(this.now());
+      const adding = ops.reduce((n, r) => n + r.rowsWritten, 0) + meter;
+      if (this.gate) {
+        const written = this.writtenOf(day) + adding;
+        if (!this.gate(written)) return;
+      }
+      this.write(day, ops, meter);
+      if (this.recorded?.day === day) this.recorded.written += adding;
     } catch (error) {
       console.error("指揮の読み書きの行を書けませんでした", error);
     }
+  }
+
+  /** その日に書いた書き込みの行の合計（控えが無い・別の日なら、表から読み直す。読みは数えに入れない） */
+  private writtenOf(day: string): number {
+    if (this.recorded?.day === day) return this.recorded.written;
+    const legacy =
+      this.real
+        .exec<{ n: number }>("SELECT rows_written AS n FROM sql_usage WHERE day = ?", day)
+        .toArray()[0]?.n ?? 0;
+    const ops =
+      this.real
+        .exec<{ n: number | null }>(
+          "SELECT SUM(rows_written + meter_written) AS n FROM sql_usage_ops WHERE day = ?",
+          day,
+        )
+        .toArray()[0]?.n ?? 0;
+    this.recorded = { day, written: legacy + ops };
+    return this.recorded.written;
   }
 
   /** 今日の数え（書いた行と、まだ書いていない分の合計）と、動きごとの数え */
