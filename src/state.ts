@@ -1,3 +1,4 @@
+import { missingEnv, presentEnvNames } from "./core/env-names.ts";
 import { isMissingMethodError } from "./core/retry.ts";
 import { d1UsageSafely } from "./d1-usage.ts";
 import { DIRECTOR_NAME } from "./director.ts";
@@ -34,6 +35,9 @@ import { rejectJson } from "./rejection.ts";
  * D1 の書き込みの数は d1 にもあるが、範囲と単位が違う: d1.writtenThisHour は、指揮が送り待ちからこの時間帯に D1 へ流した
  * 文（statement）の数で、1 時間の上限（rowsPerHour）と比べるためのもの（索引の行は数えない。受け口・Cron の書き込みは入らない）。
  * d1Writes.writes は、1 日の上限と比べる、D1 全体の「表の行 + 索引の行」の見積もり。
+ * missingEnv: Worker が読む秘密の値・変数のうち、値の入っていない名前（Issue #323。required: 必ず要るもの・optional: 機能を使うときだけ
+ * 要るか既定の値があるもの。どちらも名前の順。表と判定は src/core/env-names.ts）。名前だけを返し、値・値の長さ・値の一部は返さない。
+ * 空の文字列は無いとみなす。人ごとの ROUTINE_FIRE_PORTS_<ログイン名> は判定に入れない。指揮には聞かない（Worker の env だけで決める）。
  * unavailable: 配り直しの直後で、指揮が前の版のまま動き、呼んだ関数が無かった（Issue #272）項目の名前。その項目は答えから抜く
  * （fireLimits が無ければ ports を抜き、plan の各行の fireWait は null）。抜いていなければ空の配列。
  * 「関数が無い」以外の誤りは、そのまま落とす（500）。
@@ -82,6 +86,7 @@ export async function handleState(request: Request, env: Env): Promise<Response>
     ...(d1 === undefined ? {} : { d1 }),
     ...(sqlUsage === undefined ? {} : { sqlUsage }),
     d1Writes: await d1UsageSafely(env, Date.now()),
+    missingEnv: missingEnv(presentEnvNames(env as unknown as Record<string, unknown>)),
     unavailable,
   });
 }
