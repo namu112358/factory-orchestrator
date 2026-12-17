@@ -11,6 +11,7 @@ import {
   parseTraces,
   TOO_MANY,
 } from "./core/otlp.ts";
+import { keepOtelEvent } from "./core/d1-writes.ts";
 import type { IssueTurnEvent } from "./core/github.ts";
 import { DIRECTOR_NAME } from "./director.ts";
 import { handOver } from "./forward.ts";
@@ -220,6 +221,7 @@ async function metricStatement(
 
 /**
  * POST /otlp/v1/logs: Claude Code のイベントを D1 の otel_events に 1 行ずつ残す（同じ記録の 2 回めは捨てる）。
+ * 断っていない許可の判定（claude_code.tool_decision）は残さない（Issue #271。D1 の 1 日の書き込みの上限のため）。
  * resource の factory.round は、回の列 run に入れる。記録の届いたセッションの行（sessions）を書き直す。
  * 生存にする記録（claude_code.tool_result・claude_code.api_request）で Issue と回の分かるものは、指揮へ heartbeat として渡す（1 分に 1 回まで）。
  * Issue と回の属性が無い記録（Routine では起動ごとに付けられない）は、セッションの ID（session.id、次に ccr.session.id）で
@@ -240,12 +242,12 @@ export async function handleOtlpLogs(request: Request, env: OtlpEnv): Promise<Re
   for (const h of await sessionHeartbeats(env, events, receivedAt)) {
     if (!heartbeats.some((x) => x.deliveryId === h.deliveryId)) heartbeats.push(h);
   }
-  const sessionIds = [
-    ...new Set(events.flatMap((e) => (e.sessionId === null ? [] : [e.sessionId]))),
-  ];
-  const dropped = await writeOrDrop("記録", events.length, async (column) => {
+  // 分析に使わない記録（断っていない許可の判定）は書かない（Issue #271。core/d1-writes.ts の keepOtelEvent）
+  const kept = events.filter(keepOtelEvent);
+  const sessionIds = [...new Set(kept.flatMap((e) => (e.sessionId === null ? [] : [e.sessionId])))];
+  const dropped = await writeOrDrop("記録", kept.length, async (column) => {
     const statements = await Promise.all(
-      events.map((e) => eventStatement(env, e, receivedAt, column)),
+      kept.map((e) => eventStatement(env, e, receivedAt, column)),
     );
     // セッションの行は、記録を入れた後に otel_events から書き直す（マイグレーション 0019 の前の D1 には表が無い）
     if (column === "run") statements.push(...sessionIds.map((id) => sessionStatement(env, id)));
