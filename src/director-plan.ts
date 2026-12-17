@@ -114,6 +114,14 @@ export type PlanReviewRecord = {
 };
 
 type ReviewTiming = { started: number; readMs: number };
+type SendContext = {
+  issue: number;
+  head: IssueRow;
+  ledger: Ledger;
+  owner: string | null;
+  now: number;
+  send: (action: Action, extra?: { owner?: string | null }) => void;
+};
 
 /** D1 の runs の end_kind に書く */
 export type RunEndRecord = {
@@ -675,6 +683,68 @@ export class PlanEngine {
     });
   }
 
+  /** plan の動きのうち、送り先のあるものを送る。ready・status は、書いた印を返す */
+  private sendActions(
+    p: Plan,
+    c: SendContext,
+  ): { readyKey: string | null; statusKey: string | null } {
+    const { issue, head, ledger, owner, now, send } = c;
+    let statusKey: string | null = null;
+    let readyKey: string | null = null;
+    for (const a of p.actions) {
+      switch (a.type) {
+        case "fire": {
+          send({ type: "fire", issue, run: a.run, job: a.job }, { owner });
+          break;
+        }
+        case "ready": {
+          readyKey = `${a.pr}:${a.sha}`;
+          if (head.ready_key !== readyKey) send({ type: "ready", issue, pr: a.pr, sha: a.sha });
+          break;
+        }
+        case "status": {
+          if (!this.settings().writeStatus) break;
+          statusKey = a.name;
+          if (head.status_key !== statusKey) send({ type: "status", issue, name: a.name });
+          break;
+        }
+        case "end-run": {
+          // 取る知らせの来ない期限切れ（起動はできた回）は、起動した口のアカウントの休みの材料
+          if (a.end === "expired") {
+            const r = ledger.runs.find((x) => x.run === a.run);
+            if (r !== undefined && r.firedAt !== null && r.claimedAt === null) {
+              this.host.unclaimedExpired?.(issue, a.run, now);
+            }
+          }
+          this.host.enqueue({
+            kind: "run-end",
+            issue,
+            run: a.run,
+            end: END_KIND[a.end],
+            at: a.at,
+          });
+          break;
+        }
+        case "wait": {
+          this.host.enterHuman(issue, WAIT_DEF[a.reason].slack, now);
+          break;
+        }
+        case "bind-pr":
+        case "close":
+        case "field":
+        case "label-cleared":
+        case "labels":
+        case "see-head":
+        case "stop-run":
+        case "tell":
+        case "unwait": {
+          break;
+        }
+      }
+    }
+    return { readyKey, statusKey };
+  }
+
   /** トランザクションの中で呼ぶ */
   private decide(
     issue: number,
@@ -713,7 +783,6 @@ export class PlanEngine {
     const { others, owners } = this.gateInputs(issue, now);
     const waitingSince =
       head.turn === "waiting" && head.waiting_since !== null ? head.waiting_since : now;
-    const settings = this.settings();
     // 整えの回の終わりで書くラベル（1 度だけ。今の姿にあるものは書かない）。plan は、これを付いたものとして決める
     // （書き終える前の見直しでも、整えの後の待ちに進む）
     const pending = addingLeft(parseAdding(head.mode_add), observed.labels);
@@ -759,8 +828,6 @@ export class PlanEngine {
       });
     let labelsKey: string | null = null;
     let labelsSeq = head.labels_seq;
-    let statusKey: string | null = null;
-    let readyKey: string | null = null;
     const labelWrite = p.actions.find((a) => a.type === "labels");
     const add: StatusLabel[] = labelWrite?.type === "labels" ? [...labelWrite.add] : [];
     const remove: StatusLabel[] =
@@ -772,49 +839,7 @@ export class PlanEngine {
     // 閉じた Issue には書かない（控えも捨てる）
     const adding = addingNow(p.phase, pending, observed.labels);
     for (const label of adding) if (!add.includes(label)) add.push(label);
-    for (const a of p.actions) {
-      switch (a.type) {
-        case "fire": {
-          send({ type: "fire", issue, run: a.run, job: a.job }, { owner });
-          break;
-        }
-        case "ready": {
-          readyKey = `${a.pr}:${a.sha}`;
-          if (head.ready_key !== readyKey) send({ type: "ready", issue, pr: a.pr, sha: a.sha });
-          break;
-        }
-        case "status": {
-          if (!settings.writeStatus) break;
-          statusKey = a.name;
-          if (head.status_key !== statusKey) send({ type: "status", issue, name: a.name });
-          break;
-        }
-        case "end-run": {
-          // 取る知らせの来ない期限切れ（起動はできた回）は、起動した口のアカウントの休みの材料
-          if (a.end === "expired") {
-            const r = ledger.runs.find((x) => x.run === a.run);
-            if (r !== undefined && r.firedAt !== null && r.claimedAt === null) {
-              this.host.unclaimedExpired?.(issue, a.run, now);
-            }
-          }
-          this.host.enqueue({
-            kind: "run-end",
-            issue,
-            run: a.run,
-            end: END_KIND[a.end],
-            at: a.at,
-          });
-          break;
-        }
-        case "wait": {
-          this.host.enterHuman(issue, WAIT_DEF[a.reason].slack, now);
-          break;
-        }
-        default: {
-          break;
-        }
-      }
-    }
+    const { readyKey, statusKey } = this.sendActions(p, { issue, head, ledger, owner, now, send });
     if (add.length > 0 || remove.length > 0) {
       labelsKey = JSON.stringify({ add: add.toSorted(), remove: remove.toSorted() });
       if (head.labels_key !== labelsKey || !this.labelPending(issue, head, now)) {
