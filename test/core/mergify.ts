@@ -1,5 +1,5 @@
 /**
- * `.mergify.yml` を読む（Issue #76）。テスト（fix.test.ts・harden.test.ts）が使い回す。
+ * `.mergify.yml` を読む。テスト（fix.test.ts・harden.test.ts）が使い回す。
  * 設定で使う YAML の一部（入れ子の対応・文字列の並び・対応の並び・"..." の文字列）だけを読み、
  * それ以外の書き方（流れの形 `[...]`・`{...}`・複数行の文字列・タブの字下げ・並びの外の値など）は投げる。
  * YAML の読み手を依存に足さないため（設定の形が変わったら、ここも合わせる）。
@@ -105,9 +105,8 @@ function strings(v: Yaml | undefined, what: string): string[] {
 }
 
 export type MergifyConfig = {
-  /** 設定の一番上の鍵 */
   top: string[];
-  /** merge_protections の規則（係の PR に当たるもの）の if と success_conditions */
+  /** merge_protections の規則のうち、係の PR に当たるもの */
   protection: { if: string[]; success: string[] };
   protectionCount: number;
   /** merge_protections_settings.auto_merge_conditions */
@@ -117,7 +116,7 @@ export type MergifyConfig = {
   queueCount: number;
 };
 
-/** `.mergify.yml` を読み、門の条件を取り出す（形が違えば投げる） */
+/** 形が違えば投げる */
 export function readMergify(source: string): MergifyConfig {
   const root = parseYaml(source);
   if (!isMap(root)) throw new Error("一番上が対応でない");

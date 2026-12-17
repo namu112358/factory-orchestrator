@@ -1,5 +1,5 @@
 /**
- * PR・PR の版・チェック・レビューの事実（Issue #79。src/core/pulls.ts）。
+ * PR・PR の版・チェック・レビューの事実（src/core/pulls.ts）。
  * Pullfrog のレビューの本文は、本物の書式を元にした短い作り物（本物の本文は写さない）。
  */
 import assert from "node:assert/strict";

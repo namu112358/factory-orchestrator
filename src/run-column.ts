@@ -6,7 +6,7 @@ export type RunColumn = "run" | "round";
 /**
  * 回の列のある表（session_signals・otel_events・otel_metrics・otel_spans）に書く。まず run の列で書き、
  * マイグレーション 0019 を当てる前の D1（列が round・sessions の表が無い）で落ちたら、round の列で書き直す。
- * Worker を先に配り、マイグレーションを後で当てる間（短い間）も、受け口を落とさないため（Issue #96）。
+ * Worker を先に配り、マイグレーションを後で当てる間（短い間）も、受け口を落とさないため。
  * 書き直す側は、sessions の表に書かない（無いので）。書く文は、同じ記録を 2 回書いても 1 行になる形にしておく
  * （先に書けた batch があっても、書き直しで重ならない）。
  */

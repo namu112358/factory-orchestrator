@@ -51,7 +51,7 @@ async function indexCounts(db: D1Database): Promise<Record<string, number>> {
 }
 
 /**
- * 今日（UTC）の書き込みの見積もり（Issue #271）。目印は、毎時の突き合わせが reconcile_runs.d1_rowids に残した rowid
+ * 今日（UTC）の書き込みの見積もり。目印は、毎時の突き合わせが reconcile_runs.d1_rowids に残した rowid
  * （どのリポジトリの Worker が残したものでもよい。D1 を共有するので、上限も共有する）。
  * 読むのは sqlite_master と、表ごとに 1 行と、目印の数行だけ（行の多い表を数え直さない）。
  */

@@ -1,5 +1,5 @@
 /**
- * ラベルを本番の組にそろえる（Issue #66）の決まり。
+ * ラベルの決まり。
  * 着手の合図（status:ready と implement:auto）・人の番のラベル（needs:answer・needs:help）・implement:interactive・
  * 人の番からの戻し方（resume）・整える仕事の終わり方・前の名前のラベルを読み替えないこと、を確かめる。
  */
@@ -14,7 +14,7 @@ import { DONE_OUTCOMES, outcomeFits, parseDoneInput } from "../../src/core/run.t
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 
-/** 前の名前のラベル（Issue #192 で読み替えをやめた） */
+/** 前の名前のラベル（読み替えない） */
 const OLD_NAMES = ["refine:auto", "status:blocked-question", "status:needs-human"];
 
 /** Issue のラベルの出来事（labels は付けた・外した後の一覧） */

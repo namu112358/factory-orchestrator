@@ -1,5 +1,5 @@
 /**
- * 人の番を Slack で知らせる（Issue #71）の判定と文面。値はすべて作り物（本物の ID・ログイン名ではない）。
+ * 人の番を Slack で知らせる判定と文面。値はすべて作り物（本物の ID・ログイン名ではない）。
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -390,7 +390,7 @@ describe("キューの中身", () => {
     assert.ok(isSlackNotice({ kind: "dm", id: "x", issue: 1, reason: "help", pr: 3 }));
     assert.ok(!isSlackNotice({ kind: "dm", id: "x", issue: 1, reason: "nope", pr: null }));
     assert.ok(!isSlackNotice({ kind: "dm", id: "", issue: 1, reason: "help", pr: null }));
-    // 人待ちの再通知（Issue #197）。remind は true だけを受ける
+    // 人待ちの再通知。remind は true だけを受ける
     assert.ok(
       isSlackNotice({
         kind: "dm",

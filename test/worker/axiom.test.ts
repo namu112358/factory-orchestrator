@@ -1,5 +1,5 @@
 /**
- * OTel の細かい記録を Axiom へ流す（Issue #320）。受け口がキューに入れ、受け手が偽の Axiom の受け口へ送ることを確かめる。
+ * OTel の細かい記録を Axiom へ流す。受け口がキューに入れ、受け手が偽の Axiom の受け口へ送ることを確かめる。
  * 値はすべて作り物（本物のホスト名・データセット・トークンではない）。キューは偽の口で受け、受け手に batch として渡す。
  */
 import { createExecutionContext, createMessageBatch, getQueueResult } from "cloudflare:test";

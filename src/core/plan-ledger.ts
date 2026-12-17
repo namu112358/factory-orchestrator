@@ -1,7 +1,6 @@
 /**
- * plan の台帳を、指揮の中で書き換える純関数（Issue #136）。plan（src/core/plan.ts）が出す「台帳に書くこと」をそのまま当てる
- * applyPlan と、GitHub からは読めないこと（起動した・取った・生存・終わり）を回の行に書く関数。時刻は引数で受ける。
- * GitHub も Cloudflare も読まない。
+ * plan の台帳を、指揮の中で書き換える純関数。plan の「台帳に書くこと」を当てる applyPlan と、GitHub からは読めないこと
+ * （起動した・取った・生存・終わり）を回の行に書く関数。
  */
 import { selectToStart, type Owners } from "./gate.ts";
 import { LABELS } from "./labels.ts";
@@ -20,12 +19,11 @@ import type { Limits } from "./ports.ts";
 import type { DoneOutcome } from "./run.ts";
 import type { IssueState, Job } from "./types.ts";
 
-/** 空の台帳 */
 export function emptyLedger(issue: number): Ledger {
   return { issue, runs: [], waits: [], heads: [], closedAt: null };
 }
 
-/** 最後に閉じた後の、終わっていない人待ちの行（いちばん新しいもの。無ければ -1） */
+/** 最後に閉じた後の、解いていない人待ちの行の位置（無ければ -1） */
 function currentWait(ledger: Ledger): number {
   const opened = ledger.closedAt ?? Number.NEGATIVE_INFINITY;
   for (let i = ledger.waits.length - 1; i >= 0; i--) {
@@ -35,21 +33,15 @@ function currentWait(ledger: Ledger): number {
   return -1;
 }
 
-/** 今の人待ちの行があるか（最後に閉じた後で、まだ解いていない） */
 export function waiting(ledger: Ledger): boolean {
   return currentWait(ledger) >= 0;
 }
 
-/** いちばん新しい回の番号（無ければ 0） */
 export function lastRun(ledger: Ledger): number {
   return Math.max(0, ...ledger.runs.map((r) => r.run));
 }
 
-/**
- * plan の「すること」のうち、台帳に書くもの（fire・end-run・bind-pr・wait・unwait・label-cleared・see-head・close・tell）を、
- * そのまま当てる。
- * GitHub に書くもの（labels・status・field・ready）と stop-run は台帳を変えない。owner: 起動する回の持ち主
- */
+/** GitHub に書くものと stop-run は台帳を変えない。owner は fire で作る回の持ち主 */
 export function applyPlan(
   ledger: Ledger,
   actions: readonly PlanAction[],
@@ -153,7 +145,6 @@ export function liftRuns(p: Plan, floor: number): Plan {
   };
 }
 
-/** 回の行を 1 つ書き換える（無ければ台帳をそのまま返す） */
 function patchRun(ledger: Ledger, run: number, patch: (r: RunRow) => RunRow | null): Ledger {
   const i = ledger.runs.findIndex((r) => r.run === run);
   if (i < 0) return ledger;
@@ -162,28 +153,22 @@ function patchRun(ledger: Ledger, run: number, patch: (r: RunRow) => RunRow | nu
   return { ...ledger, runs: ledger.runs.map((r, k) => (k === i ? next : r)) };
 }
 
-/** その回の起動を待っているか（回の行があり、仕事が合い、まだ終わらず、起動も取りもしていない） */
 export function awaitingFire(ledger: Ledger, run: number, job: Job): boolean {
   const r = ledger.runs.find((x) => x.run === run);
   return !!r && r.job === job && r.end === null && r.firedAt === null && r.claimedAt === null;
 }
 
-/** 起動した（/fire が受けた）。起動を待っている回だけ */
 export function fired(ledger: Ledger, run: number, job: Job, at: number): Ledger {
   if (!awaitingFire(ledger, run, job)) return ledger;
   return patchRun(ledger, run, (r) => ({ ...r, firedAt: at }));
 }
 
-/** 起動をあきらめた。起動を待っている回を「起動の失敗」で終える */
 export function fireGaveUp(ledger: Ledger, run: number, job: Job, at: number): Ledger {
   if (!awaitingFire(ledger, run, job)) return ledger;
   return patchRun(ledger, run, (r) => ({ ...r, end: "fire-failed", endedAt: at }));
 }
 
-/**
- * 回を取る（`/claim`）。取れるのは、いちばん新しい回で、まだ終わらず、取られていないときだけ。起動の結果より先に届いたら、
- * 取った時刻を起動した時刻にもする。取れなければ null
- */
+/** `/claim`。起動の結果より先に届いたら、取った時刻を起動した時刻にもする */
 export function claimed(
   ledger: Ledger,
   run: number,
@@ -197,16 +182,13 @@ export function claimed(
   };
 }
 
-/** 生存の知らせ。取った回で、まだ終わっていなければ、最後の生存の時刻を進める */
 export function alive(ledger: Ledger, run: number, at: number): Ledger {
   return patchRun(ledger, run, (r) =>
     r.claimedAt === null || r.end !== null ? null : { ...r, aliveAt: Math.max(r.aliveAt ?? 0, at) },
   );
 }
 
-/**
- * 終わりを受ける（`/done`）。stale: 回が無い・もう終わった（期限切れ・止めた・起動の失敗）・新しい回がある
- */
+/** `/done`。もう終わった回（期限切れ・止めた・起動の失敗）と、新しい回があるものは stale */
 export function finished(
   ledger: Ledger,
   run: number,
@@ -222,10 +204,10 @@ export function finished(
 }
 
 /**
- * 係が status:ready を外し終えた（ラベルの写しを書き終えた。Issue #155）。前の見直しが「人が進めている」で、このまとまりに
+ * 係が status:ready を外し終えた（ラベルの写しを書き終えた）。前の見直し（phase）が「人が進めている」で、このまとまりに
  * 係の回があるなら、係の回の PR がマージされて Issue が開いたままの、仕事のまとまりの終わり（plan が status:ready を外すのは、
  * ほかに閉じたときだけ）なので、ここで台帳のまとまりを閉じる。外し終えた後に人が付け直した status:ready は、次の見直しで
- * 新しいまとまりの合図として読む（もう一度外さない）。removed: 外したラベル・phase: 前の見直しの状態の名前
+ * 新しいまとまりの合図として読む（もう一度外さない）
  */
 export function readyCleared(
   ledger: Ledger,
@@ -239,11 +221,7 @@ export function readyCleared(
   return { ...ledger, closedAt: at };
 }
 
-/**
- * `/owner` の答え（plan の台帳で）。セッションが取った回が、まだ終わらず（止めた・期限切れを含めて終わっていない）、
- * いちばん新しい回なら current、そうでなければ stale、回を取ったことが無ければ unknown。
- * 人が止めた回（stopped）は stale になり、セッションは外へ送る前に降りる（Issue #65 の降ろし方）
- */
+/** `/owner` の答え。人が止めた回は stale になり、セッションは外へ送る前に降りる */
 export function ownerOfRun(
   claim: { run: number; outcome: string | null } | null,
   ledger: Ledger | null,
@@ -256,10 +234,8 @@ export function ownerOfRun(
 }
 
 /**
- * 1 つの Issue を、関門（人ごとの枠・全体の枠）を含めて決める。ほかの Issue は、指揮が前に導いた状態（others）で数える。
- * 待ち（関門の前）なら、待ちの順（waitingSince）を台帳の値にして、選ばれたら起動する（planAll と同じ数え方）。
- * held: その仕事の起動を待たせるか（起動の口の残りが少ない。Issue #238。core/fire-budget.ts）。待たせるなら、枠が空いていても
- * 起動せず、待ちのままにする
+ * 1 つの Issue を、関門を含めて決める（planAll と同じ数え方）。ほかの Issue は、指揮が前に導いた状態（others）で数える。
+ * held が真の仕事（起動の口の残りが少ない。core/fire-budget.ts）は、枠が空いていても起動せず、待ちのままにする
  */
 export function planOne(
   ledger: Ledger,
@@ -282,7 +258,7 @@ export function planOne(
     : first;
 }
 
-/** plan の設定（どれも任意。秘密でない） */
+/** どれも任意。秘密でない */
 export type PlanVars = {
   PLAN_COALESCE_MS?: string;
   PLAN_READS_PER_HOUR?: string;
@@ -291,10 +267,9 @@ export type PlanVars = {
 };
 
 /**
- * plan の設定の値。coalesceMs: 合図から見直すまで待つ長さ（同じ Issue の合図を 1 回の見直しにまとめる）・
- * readsPerHour: 1 時間に GitHub を読む回数の上限（超えたら、急がない見直しを次の時間帯に回す。急ぐ見直しは、この 2 倍で止める）・
- * writeStatus: Issue のステータスを書くか・
- * conflictRecheckMs: 衝突を読んだら GitHub が計算中だったとき、もう一度見直すまでの間（Issue #270）
+ * coalesceMs: 合図から見直すまで待つ長さ（同じ Issue の合図を 1 回の見直しにまとめる）。readsPerHour: 1 時間に GitHub を読む
+ * 回数の上限（超えたら、急がない見直しを次の時間帯に回す。急ぐ見直しは、この 2 倍で止める）。conflictRecheckMs: 衝突を
+ * 読んだら GitHub が計算中だったとき、もう一度見直すまでの間
  */
 export type PlanSettings = {
   coalesceMs: number;
@@ -304,9 +279,8 @@ export type PlanSettings = {
 };
 
 export const DEFAULT_COALESCE_MS = 3_000;
-/** 衝突が計算中だったとき、もう一度見直すまでの既定の間（Issue #270） */
 export const DEFAULT_CONFLICT_RECHECK_MS = 45_000;
-/** 衝突が計算中で続けて読み直す回数の上限（超えたら、毎時の突き合わせに任せる。Issue #270） */
+/** 衝突が計算中で続けて読み直す回数の上限（超えたら、毎時の突き合わせに任せる） */
 export const MAX_CONFLICT_RECHECKS = 5;
 export const DEFAULT_READS_PER_HOUR = 1_200;
 
@@ -317,7 +291,7 @@ const nonNegative = (raw: string | undefined, fallback: number): number => {
   return Number.isSafeInteger(n) ? n : fallback;
 };
 
-/** 設定を読む。読めない値は既定 */
+/** 読めない値は既定 */
 export function planSettings(vars: PlanVars): PlanSettings {
   return {
     coalesceMs: nonNegative(vars.PLAN_COALESCE_MS, DEFAULT_COALESCE_MS),
@@ -330,11 +304,7 @@ export function planSettings(vars: PlanVars): PlanSettings {
   };
 }
 
-/**
- * 衝突が計算中だったときの読み直し（Issue #270）。pending: この見直しで衝突が計算中だった・done: 続けて読み直した回数。
- * 計算中でなければ数えを 0 に戻す。計算中なら、上限（MAX_CONFLICT_RECHECKS）までは delayMs 後にもう一度見直す（at）。
- * 上限に達したら読み直さない（毎時の突き合わせに任せる）
- */
+/** 衝突が計算中だったときの読み直し。done は続けて読み直した回数 */
 export function conflictRecheck(
   pending: boolean,
   done: number,

@@ -1,5 +1,5 @@
 /**
- * 係の回が終わった後に status:in-progress が残る（Issue #147）。台帳は applyPlan（src/core/plan-ledger.ts）で書き換え、
+ * 係の回が終わった後に status:in-progress が残る。台帳は applyPlan（src/core/plan-ledger.ts）で書き換え、
  * GitHub への書き込みは今の姿に当てて、plan を順に呼ぶ。
  */
 import assert from "node:assert/strict";
@@ -73,7 +73,7 @@ const fires = (p: Plan) =>
   p.actions.filter((a): a is Extract<PlanAction, { type: "fire" }> => a.type === "fire");
 const types = (p: Plan) => p.actions.map((a) => a.type);
 
-/** 係が人待ちの理由のラベルを書き終えた（指揮の labelWritten の代わり） */
+/** 指揮の labelWritten の代わり */
 const labelsWritten = (l: Ledger, at: number): Ledger => ({
   ...l,
   waits: l.waits.map((w) => (w.labelWrittenAt === null ? { ...w, labelWrittenAt: at } : w)),
@@ -111,7 +111,7 @@ describe("labelOf: 係の回の後の status:in-progress（Issue #147）", () =>
       kind: "drop",
       labels: [LABELS.inProgress, LABELS.ready],
     });
-    // 人待ち pr-merged の間も、status:ready を一緒に外す（Issue #310）
+    // 人待ち pr-merged の間も、status:ready を一緒に外す
     assert.deepEqual(labelOf("human-wait", "help", undefined, "merged"), {
       kind: "set",
       label: LABELS.help,
@@ -135,7 +135,7 @@ describe("係の回が作った PR がマージされ、Issue が開いたまま
   const o = observed({ labels: [...GO, LABELS.inProgress], pull: merged() });
 
   it("status:in-progress と status:ready を 1 度だけ外し、起動しない。人待ち pr-merged を解いてから、仕事のまとまりを終える", () => {
-    // まず人待ち pr-merged（needs:help）にして知らせる（Issue #310）
+    // まず人待ち pr-merged（needs:help）にして知らせる
     const first = step(l, o, T0 + 3 * HOUR);
     assert.equal(first.p.phase, "human-wait");
     assert.equal(first.p.wait, "pr-merged");
@@ -211,7 +211,7 @@ describe("リファインメントの回が整って終わる（#144・#353 の�
   const l = withRuns(run({ run: 1, job: "refine", end: "refined", endedAt: T0 + 10 * MIN }));
 
   it("refined: 係が書き足す status:ready と implement:auto を付いたものとして決め、実装の待ちに進む（人の番にしない）", () => {
-    // /done の refined の後: 係が status:ready と implement:auto を書き足す（指揮が adding で渡す。Issue #353）
+    // /done の refined の後: 係が status:ready と implement:auto を書き足す（指揮が adding で渡す）
     const first = step(l, observed({ labels: [LABELS.inProgress] }), T0 + 11 * MIN, {
       adding: [LABELS.ready, LABELS.auto],
     });

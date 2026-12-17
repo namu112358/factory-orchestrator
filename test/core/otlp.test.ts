@@ -16,7 +16,6 @@ import {
   UNKNOWN_EVENT,
 } from "../../src/core/otlp.ts";
 
-/** 形の合う要求を直し、配列であることを確かめる */
 function eventsOf(input: unknown, receivedAt: number) {
   const events = parseLogs(input, receivedAt);
   assert.ok(Array.isArray(events), "記録の一覧になる");

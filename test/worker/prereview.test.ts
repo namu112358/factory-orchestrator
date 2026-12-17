@@ -6,7 +6,7 @@ import worker from "../../src/index.ts";
 import { clearRecords, Factory } from "./support/factory.ts";
 import { GO, label, openPull, SHA } from "./support/plan-flow.ts";
 
-// push の前のレビューの結果（/done の任意の項目 prereview。Issue #68）
+// push の前のレビューの結果（/done の任意の項目 prereview）
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

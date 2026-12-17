@@ -1,5 +1,5 @@
 /**
- * 影（DIRECTOR_MODE が live でない）の経路をまとめて確かめる（Issue #286）。出来事を受けてから、見直し・送る口・キューの受け手・
+ * 影（DIRECTOR_MODE が live でない）の経路をまとめて確かめる。出来事を受けてから、見直し・送る口・キューの受け手・
  * 人待ちの知らせと再通知・毎時の突き合わせとまとめまで通し、偽の GitHub の書き込み・偽の `/fire`・Slack が 1 回も呼ばれないこと、
  * しようとした書き込み（起動・ラベル・ステータス）が `queries/shadow-writes.sql` で引けることを確かめる。値はすべて作り物。
  */
@@ -225,7 +225,6 @@ describe("影の経路（Issue #286）", () => {
     const of = (issue: number, kind: string) =>
       found.filter((r) => r.issue === issue && r.kind === kind);
 
-    // 起動: 仕事と回
     expect(of(3001, "fire")).toEqual([
       expect.objectContaining({
         job: "implement",
@@ -236,8 +235,7 @@ describe("影の経路（Issue #286）", () => {
     ]);
     expect(of(3002, "fire")).toEqual([expect.objectContaining({ job: "implement", run: 1 })]);
 
-    // ラベル: 足す・外すラベル（実装の回が始まると status:in-progress を足す。人待ちで needs:help を足す。影では GitHub の
-    // ラベルが変わらないので、見直しのたびに同じ写しを決め直すことがある）
+    // 影では GitHub のラベルが変わらないので、見直しのたびに同じ写しを決め直すことがある
     const labels3001 = of(3001, "label").map((r) => ({
       add: JSON.parse(r.label_add ?? "[]") as string[],
       remove: JSON.parse(r.label_remove ?? "[]") as string[],
@@ -245,7 +243,6 @@ describe("影の経路（Issue #286）", () => {
     expect(labels3001).toContainEqual({ add: ["status:in-progress"], remove: [] });
     expect(labels3001.some((l) => l.add.includes("needs:help"))).toBe(true);
 
-    // ステータス: 書く名前（plan_shadow の見直しの記録から）
     const statuses3001 = of(3001, "status");
     expect(statuses3001.length).toBeGreaterThan(0);
     expect(statuses3001.every((r) => r.source === "plan_shadow" && r.status_name !== null)).toBe(
@@ -253,12 +250,10 @@ describe("影の経路（Issue #286）", () => {
     );
     expect(statuses3001.map((r) => r.status_name)).toContain("In progress");
 
-    // Ready: PR と頭の commit
     expect(of(3002, "ready")).toEqual([
       expect.objectContaining({ pr: 102, sha: SHA(3002), source: "director_actions" }),
     ]);
 
-    // 並びは時刻の順
     expect(found.map((r) => r.at)).toEqual(found.map((r) => r.at).sort((a, b) => a - b));
   });
 });

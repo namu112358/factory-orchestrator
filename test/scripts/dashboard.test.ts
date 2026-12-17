@@ -1,5 +1,5 @@
 /**
- * 監視のダッシュボードの材料の 5 つの JSON と、出すものの守り（Issue #198）。値はすべて作り物。
+ * 監視のダッシュボードの材料の JSON と、出すものの守り。値はすべて作り物。
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

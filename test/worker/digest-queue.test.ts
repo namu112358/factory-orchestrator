@@ -1,5 +1,5 @@
 /**
- * 毎時のまとめの、待ちの列と枠の数字（Issue #193）。指揮の queueStats() が、置いた Issue の状態と合うか、runDigest が待ちの列だけのときに出し、何も無いときに出さないかを確かめる。
+ * 毎時のまとめの、待ちの列と枠の数字。指揮の queueStats() が、置いた Issue の状態と合うか、runDigest が待ちの列だけのときに出し、何も無いときに出さないかを確かめる。
  * Slack は呼ばない（知らせのキューに渡した中身を見る）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,14 +19,13 @@ afterEach(() => {
 
 const GO = ["status:ready", "implement:auto"];
 
-/** 知らせのキューに渡した中身を箱に入れる env */
 function capture(f: Factory) {
   const sent: unknown[] = [];
   const queue = { send: async (body: unknown) => void sent.push(body) } as unknown as Queue;
   return { sent, env: { ...f.workerEnv(), SLACK_QUEUE: queue } as Env };
 }
 
-/** 合図を付けて見直させる（枠が空いていれば関門が AI の番にする） */
+/** 枠が空いていれば関門が AI の番にする */
 async function planReady(f: Factory, issue: number): Promise<void> {
   f.github.labels.set(issue, new Set(GO));
   await f.webhook(issueLabel(issue, "status:ready", f.now, "labeled", f.github.labelsOf(issue)));

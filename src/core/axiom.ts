@@ -1,23 +1,16 @@
-/**
- * OTel の細かい記録を Axiom へ流すときの決め方（Issue #320。docs/axiom.md）。
- * 設定の読み方・記録の分け方・Issue と回の属性の足し方・試し直すかどうか・送り先とヘッダーの選び方。
- * GitHub も Cloudflare も読まない（受け口と受け手は src/axiom.ts）。
- */
+/** OTel の細かい記録を Axiom へ流すときの決め方（docs/axiom.md）。受け口と受け手は src/axiom.ts */
 
-/** 流す記録の種類（OTLP の 3 つの信号） */
 export type AxiomKind = "logs" | "traces" | "metrics";
 
 export const AXIOM_KINDS: readonly AxiomKind[] = ["logs", "traces", "metrics"];
 
-/** 流す設定。どれか 1 つでも欠けると流さない */
 export type AxiomConfig = {
-  /** 取り込み先のドメイン（例: 地域の edge のホスト名。`https://` は付けない） */
+  /** `https://` は付けない（例: 地域の edge のホスト名） */
   domain: string;
   token: string;
   datasets: Record<AxiomKind, string>;
 };
 
-/** 設定を読む元（環境変数と秘密の値。名前は docs/axiom.md） */
 export type AxiomVars = {
   AXIOM_DOMAIN?: unknown;
   AXIOM_TOKEN?: unknown;
@@ -32,7 +25,7 @@ const DOMAIN = /^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::\d{1,5})?$/;
 const text = (v: unknown): string | null =>
   typeof v === "string" && v.trim() !== "" ? v.trim() : null;
 
-/** 設定を読む。どれか 1 つでも無い・空・ドメインの形が合わなければ null（流さず、今の動きのまま） */
+/** どれか 1 つでも欠ければ null（流さず、今の動きのまま） */
 export function axiomConfigOf(vars: AxiomVars): AxiomConfig | null {
   const domain = text(vars.AXIOM_DOMAIN);
   const token = text(vars.AXIOM_TOKEN);
@@ -44,10 +37,6 @@ export function axiomConfigOf(vars: AxiomVars): AxiomConfig | null {
   return { domain, token, datasets: { logs, traces, metrics } };
 }
 
-/**
- * 送り先とヘッダー。`https://<ドメイン>/v1/<種類>` へ、`Authorization: Bearer <トークン>`・`Content-Type: application/json`・
- * データセットのヘッダー（ログとトレースは `x-axiom-dataset`、メトリクスは `x-axiom-metrics-dataset`）を付ける
- */
 export function axiomTarget(
   config: AxiomConfig,
   kind: AxiomKind,
@@ -80,7 +69,6 @@ const arrayOf = (o: Json, key: string): unknown[] => {
   return Array.isArray(v) ? v : [];
 };
 
-/** 属性の一覧（KeyValue の配列）から、名前の値（文字列か整数）を読む */
 function attributeText(list: unknown, key: string): string | null {
   if (!Array.isArray(list)) return null;
   for (const kv of list) {
@@ -94,7 +82,6 @@ function attributeText(list: unknown, key: string): string | null {
 
 const SESSION_KEYS = ["session.id", "ccr.session.id"] as const;
 
-/** resource の属性に Issue か回の番号が、既にあるか */
 function hasFactory(resource: unknown): boolean {
   const attributes = isObject(resource) ? resource.attributes : undefined;
   return (
@@ -103,7 +90,6 @@ function hasFactory(resource: unknown): boolean {
   );
 }
 
-/** 記録（ログ・スパン）の属性と、メトリクスの点の属性の一覧 */
 function recordAttributeLists(kind: AxiomKind, record: unknown): unknown[] {
   if (!isObject(record)) return [];
   if (kind !== "metrics") return [record.attributes];
@@ -115,10 +101,7 @@ function recordAttributeLists(kind: AxiomKind, record: unknown): unknown[] {
   return out;
 }
 
-/**
- * resource ごとに、Issue と回を足す元のセッションの ID（resource の属性、次に記録の属性の session.id・ccr.session.id）。
- * resource に factory.issue か factory.round が既にあるものは、空の並び（足さない）。並びは見つけた順・重複なし
- */
+/** resource ごとに、Issue と回を足す元のセッションの ID。factory.* が既にある resource は空（足さない） */
 export function sessionIdsByResource(kind: AxiomKind, input: unknown): string[][] {
   if (!isObject(input)) return [];
   const layout = LAYOUT[kind];
@@ -142,14 +125,12 @@ export function sessionIdsByResource(kind: AxiomKind, input: unknown): string[][
   });
 }
 
-/** セッションが取っている回（指揮に聞いた答え。分からなければ null） */
+/** セッションが取っている回（指揮に聞いた答え） */
 export type SessionRun = { issue: number; run: number };
 
 /**
- * resource の属性に `factory.issue`・`factory.round` を足した、新しい OTLP の JSON を返す（元は変えない）。
- * 足すのは、resource にどちらも無く、その resource のセッションの ID（sessionIdsByResource）から分かった回が
- * ちょうど 1 つのときだけ（違う回が混じる・分からないときは足さない）。値は文字列（OTEL_RESOURCE_ATTRIBUTES で届く形と同じ）。
- * 足した resource の数を返す
+ * resource の属性に `factory.issue`・`factory.round` を足す（元は変えない）。セッションの ID から分かった回がちょうど 1 つの
+ * ときだけ足す。値は文字列（OTEL_RESOURCE_ATTRIBUTES で届く形と同じ）
  */
 export function withFactory(
   kind: AxiomKind,
@@ -196,10 +177,8 @@ const encoder = new TextEncoder();
 const bytesOf = (v: unknown): number => encoder.encode(JSON.stringify(v)).byteLength;
 
 /**
- * OTLP の JSON を、上限のバイトに収まる複数の本文に分ける（記録の件数で分ける。resource・scope の形は保つ）。
- * 全体が上限に収まれば、元のまま 1 件。収まらなければ、記録を順に詰め、入らなくなったら次の件にする。
- * 1 件の記録だけで上限を超えるもの（resource・scope を付けた形で）は入れず、tooLarge に数える。
- * 分けた本文には、記録の無い resource・scope は入らない。メトリクスは、1 つのメトリクス（点をすべて含む）を 1 件の記録として数える
+ * OTLP の JSON を、上限のバイトに収まる複数の本文に、記録の単位で分ける（resource・scope の形は保つ）。1 件の記録だけで
+ * 上限を超えるものは入れず、tooLarge に数える。メトリクスは、1 つのメトリクス（点をすべて含む）を 1 件の記録として数える
  */
 export function splitOtlp(
   kind: AxiomKind,
@@ -274,7 +253,6 @@ export function splitOtlp(
   return { chunks, tooLarge };
 }
 
-/** 本文の記録の数（分けた後の確かめ・数え方に使う） */
 export function recordCount(kind: AxiomKind, input: unknown): number {
   if (!isObject(input)) return 0;
   const layout = LAYOUT[kind];
@@ -294,23 +272,20 @@ export function recordCount(kind: AxiomKind, input: unknown): number {
  */
 export const AXIOM_MAX_RETRIES = 5;
 
-/** 試し直しの間（秒）。1 回め 30 秒・2 回め 60 秒…と倍にし、10 分で止める */
+/** 試し直しの間（秒） */
 export function axiomRetryDelay(attempts: number): number {
   const n = Math.max(1, Math.floor(attempts));
   return Math.min(30 * 2 ** (n - 1), 600);
 }
 
-/** 送った結果の扱い */
 export type AxiomVerdict =
   | { action: "sent" }
   | { action: "retry"; delaySeconds: number }
   | { action: "give-up"; reason: "rejected" | "retries" };
 
 /**
- * 送った結果から、受け取る・試し直す・諦めるを決める。
- * status: Axiom の答えの HTTP の状態（ネットワークの誤りで答えが無ければ null）。attempts: この件の配送の回数（1 から）。
- * 2xx は送れた。429・5xx・ネットワークの誤りは、配送の回数が上限（1 + maxRetries）に達するまで試し直す。
- * そのほかの 4xx（認証・データセット・形式の誤り）は、試し直しても変わらないので諦める
+ * status は、ネットワークの誤りで答えが無ければ null。attempts は、この件の配送の回数（1 から）。429・5xx 以外の 4xx（認証・
+ * データセット・形式の誤り）は、試し直しても変わらないので諦める
  */
 export function axiomVerdict(
   status: number | null,
@@ -325,9 +300,8 @@ export function axiomVerdict(
 }
 
 /**
- * キューの 1 件（受け口が入れ、受け手が送る）。body は OTLP の JSON を UTF-8 にしたバイト列。
- * 文字列で入れると、キューの大きさが文字の種類で変わる（日本語が 1 字でもあると 1 字 2 バイトで数える）ので、バイト列で入れ、
- * キューには `contentType: "v8"` で送る
+ * body は OTLP の JSON を UTF-8 にしたバイト列。文字列で入れると、キューの大きさが文字の種類で変わる（日本語が 1 字でもあると
+ * 1 字 2 バイトで数える）ので、バイト列で入れ、キューには `contentType: "v8"` で送る
  */
 export type AxiomMessage = { kind: AxiomKind; body: Uint8Array };
 
@@ -342,15 +316,12 @@ export function isAxiomMessage(v: unknown): v is AxiomMessage {
 
 /** 指揮が持つ数（`GET /state` の axiom の元） */
 export type AxiomCounts = {
-  /** キューに入れた件 */
   enqueued: number;
-  /** 受け手が Axiom に送れた件 */
   sent: number;
   /** 受け手が諦めた件（試し直しの上限・試し直さない 4xx・形の合わない件） */
   gaveUp: number;
-  /** 1 件の記録だけで上限を超え、入れずに諦めた記録 */
+  /** 1 件の記録だけで上限を超え、入れずに諦めた記録（件でなく記録の数） */
   tooLarge: number;
-  /** キューに入れられず諦めた件 */
   enqueueFailed: number;
 };
 
@@ -369,9 +340,7 @@ export type AxiomView = {
   sent: number;
   /** 諦めた数の合計（受け手の諦め・大きすぎる記録・入れられなかった件） */
   gaveUp: number;
-  /** 待ち（入れた件 − 送れた件 − 受け手が諦めた件。0 より下にはしない） */
   pending: number;
-  /** 諦めた数の内訳 */
   gaveUpBy: { consumer: number; tooLarge: number; enqueueFailed: number };
 };
 
@@ -386,7 +355,7 @@ export function axiomView(enabled: boolean, c: AxiomCounts): AxiomView {
   };
 }
 
-/** 数の足し分を、負でない整数に揃える（指揮が受ける値の確かめ） */
+/** 指揮が受ける足し分の確かめ（負でない整数に揃える） */
 export function axiomDelta(delta: Partial<AxiomCounts>): AxiomCounts {
   const n = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : 0);
   return {

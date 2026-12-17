@@ -1,5 +1,5 @@
 /**
- * GET /state の missingEnv（Worker が読む秘密の値・変数のうち、値の入っていない名前。Issue #323）
+ * GET /state の missingEnv（Worker が読む秘密の値・変数のうち、値の入っていない名前）
  */
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";

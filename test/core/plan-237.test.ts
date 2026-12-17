@@ -1,5 +1,5 @@
 /**
- * 土台と衝突した係の PR（Issue #237）。
+ * 土台と衝突した係の PR。
  * - 今の姿に、PR が土台と衝突しているか（`mergeable`・`mergeable_state`）を足す。計算中（null・unknown）は衝突していないものとする
  * - 係の PR が衝突していたら直しの回を起動する。直しの上限・同じ頭に 2 度頼まないは、今の直しの決まりのまま
  * - 人が進めている PR では起動しない
@@ -103,7 +103,7 @@ describe("係の PR が土台と衝突した", () => {
       fires(p).map((f) => [f.job, f.pr, f.sha]),
       [["fix", 20, "a1"]],
     );
-    // 衝突していない（計算中）なら、今までどおりレビュー待ち
+    // 衝突していない（計算中）なら、レビュー待ち
     const waiting = plan(ledger(), observed({ pull: pull({ ci: noCi }) }), NOW);
     assert.equal(waiting.phase, "review-wait");
     assert.deepEqual(fires(waiting), []);

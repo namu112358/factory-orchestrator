@@ -5,12 +5,11 @@ import humanWaitsByDay from "../../queries/human-waits-by-day.sql?raw";
 import humanWaits from "../../queries/human-waits.sql?raw";
 
 // 問い合わせは queries/human-waits*.sql をそのまま流す（ここには書き写さない）。期待の値は、下の見本の行から手で計算したもの。
-// queries.test.ts とぶつからないよう、別のファイルにしている（Issue #190）。
+// queries.test.ts とぶつからないよう、別のファイルにしている。
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
-/** 2026-01-01T00:00:00Z（UTC の日の始まり） */
 const DAY0 = Date.UTC(2026, 0, 1);
-/** 見本の行のリポジトリ（max_repository に出る） */
+/** max_repository に出る */
 const REPO = "owner/repo";
 
 const REASONS = [

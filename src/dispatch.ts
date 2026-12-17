@@ -47,16 +47,14 @@ export const GITHUB_SYNC_QUEUE_NAME = "routines-metrics-github-sync";
 
 /** `/fire` に付ける API の版 */
 export const ANTHROPIC_VERSION = "2023-06-01";
-/** GitHub の REST API の版 */
 export const GITHUB_API_VERSION = "2022-11-28";
-/** 外への 1 回の呼び出しを待つ長さ */
 const CALL_TIMEOUT_MS = 30_000;
 
 /**
  * 影でないとき（`DIRECTOR_MODE` が "live"）に、指揮が決めた「すること」をキューに送る口。
  * Routine の起動の依頼は FIRE_QUEUE へ、ラベルの写しと PR を Ready にする頼みは GITHUB_SYNC_QUEUE へ送る。
  * 指揮は、ここが例外を投げたとき（キューに渡せたかが分からない）同じ「すること」をもう一度渡す。受け手が重複を捨てる
- * （起動は Issue・回・仕事で 1 回だけ。ラベルの写しは何度しても結果が同じ）。D1 に書けないだけなら、送り直さない（#79）。
+ * （起動は Issue・回・仕事で 1 回だけ。ラベルの写しは何度しても結果が同じ）。D1 に書けないだけなら、送り直さない。
  * 指揮は 1 回に 50 行の記録から集めて渡すので、sendBatch の上限（100 件）に当たらない。
  */
 export async function sendActions(env: Env, actions: readonly Action[]): Promise<void> {
@@ -96,7 +94,7 @@ export type LabelDirector = {
   readyFailed(request: ReadyRequest): Promise<void>;
 };
 
-/** 書き込みを 1 回試した答え。detail: 書いた・書くまでもなかった・古い頼み。httpStatus: 最後に受けた応答の状態 */
+/** httpStatus: 最後に受けた応答の状態 */
 type WriteOutcome = {
   verdict: GithubVerdict;
   detail: "written" | "unchanged" | "stale";
@@ -228,9 +226,8 @@ async function fireOne(
 }
 
 /**
- * `/fire` を 1 回呼ぶ。送り先とトークンは、指揮が決めた起動の口（port。回の持ち主の口の並びか既定の口の並びのうちの 1 つ。
- * Issue #125・#128）から引く。口・`/claim` の送り先が置かれていなければ（指揮が決めた後に設定が変わったなど）、やり直しても無駄な
- * 失敗にする（指揮は、その口を使い切って次の口に移る）
+ * `/fire` を 1 回呼ぶ。送り先とトークンは、指揮が決めた起動の口（port）から引く。口・`/claim` の送り先が置かれていなければ
+ * （指揮が決めた後に設定が変わったなど）、やり直しても無駄な失敗にする（指揮は、その口を使い切って次の口に移る）
  */
 async function callFire(
   env: Env,
@@ -266,7 +263,7 @@ async function callFire(
   }
   const kind = classifyFireStatus(response.status);
   const httpStatus = response.status;
-  // 上限に関わるヘッダーは、応答を受けたらどの結果でも残す（許可リストの名前だけ。Issue #186）
+  // 上限に関わるヘッダーは、応答を受けたらどの結果でも残す（許可リストの名前だけ）
   const rateLimit = fireRateLimit(response.headers, d.now());
   if (kind === "fired") {
     const body: unknown = await response.json().catch(() => null);
@@ -282,7 +279,7 @@ async function callFire(
 }
 
 /**
- * GitHub への写しの受け手。ラベルを外してから付ける（GitHub の REST API）。
+ * GitHub への写しの受け手（GitHub の REST API）。
  * 書く前に指揮に聞き（beginLabel）、もっと新しい写しがある・もう書いた写しは捨てる。同じ Issue の別の写しを書いている間は後で受け直す。
  * 書き終えたら（書けなくても）指揮に知らせる（endLabel）。いちばん新しい写しだけを書くので、
  * 5xx で遅れた古い写しが、新しい写しの後に GitHub を上書きすることはない。
@@ -436,7 +433,7 @@ async function handleReady(
 }
 
 /**
- * Issue のステータスを書く頼みを受ける（PLAN_WRITE_STATUS が "1" のときだけ届く。Issue #136）。影のときは書かずに捨てる。
+ * Issue のステータスを書く頼みを受ける（PLAN_WRITE_STATUS が "1" のときだけ届く）。影のときは書かずに捨てる。
  * Issue の PATCH の status に名前を渡す。上限と 5xx は遅らせて受け直し、ほかの失敗はあきらめる。結果は D1 の status_writes に
  * 残す（github_writes の kind は CHECK で label・ready に限られるため。migrations/0024_plan_engine.sql）。ほかの処理は止めない
  */
@@ -503,7 +500,7 @@ async function handleStatus(
 }
 
 /**
- * Issue にコメントを書く頼みを受ける（refined-interactive の決まった文。Issue #332）。影のときは、書かずに、書くはずだった
+ * Issue にコメントを書く頼みを受ける（refined-interactive の決まった文）。影のときは、書かずに、書くはずだった
  * 中身を残して捨てる。同じ Issue・回のコメントを、もう書いていれば（comment_writes）書かない（同じ回で 2 回書かない）。
  * 上限と 5xx は遅らせて受け直し、ほかの失敗はあきらめる。結果は D1 の comment_writes に残す。ほかの処理は止めない
  */
@@ -736,7 +733,7 @@ async function syncLabels(
     );
     if (verdict.kind !== "ok") return done(verdict);
   } else if (sync.remove.length > 0) {
-    // 付けるものが無い写し（終わった Issue から番のラベルを外す。Issue #97）は、付いているラベルを先に読む
+    // 付けるものが無い写し（終わった Issue から番のラベルを外す）は、付いているラベルを先に読む
     // （外す一覧は 5 つあり、付いていないものまで 1 つずつ呼ぶと書く手の印の期限を超えうる）
     const verdict = await call(`${base}?per_page=100`, { method: "GET", headers }, false);
     if (verdict.kind !== "ok") return done(verdict);

@@ -1,5 +1,5 @@
 /**
- * 溜め置きの上限と、書く量の絞りの判定（src/core/throttle.ts。Issue #321）。
+ * 溜め置きの上限と、書く量の絞りの判定（src/core/throttle.ts）。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";

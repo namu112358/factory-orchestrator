@@ -4,12 +4,7 @@
 
 ## 仕事の一覧
 
-| `job`       | 手順                         | いつ起動するか                                                                                                          | 受ける終わり方（`/done` の `outcome`）                |
-| ----------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| `refine`    | [refine.md](refine.md)       | `refine` の付いた Issue が関門を通った（期限切れの出し直し）・人が `needs:*` を外した                                   | `refined`・`refined-interactive`・`blocked`・`failed` |
-| `implement` | [implement.md](implement.md) | `status:ready` と `implement:auto` がそろった Issue が関門を通った・リファインメントを終えた後・人が `needs:*` を外した | `pr-created`・`blocked`・`failed`                     |
-| `fix`       | [fix.md](fix.md)             | 外の番で、Pullfrog の合否か CI が失敗した・係の PR が土台と衝突した（期限切れの出し直し）                               | `fixed`・`blocked`・`failed`                          |
-| `rereview`  | [rereview.md](rereview.md)   | PR を作った後（外の番）の期限が切れた                                                                                   | `pr-created`・`blocked`・`failed`                     |
+仕事・意味・受ける終わり方は `src/core/flow.json` の `jobs` と `ends`、手順はこのディレクトリの `<job>.md` です。
 
 仕事に合わない終わり方（例: `refine` の回の `pr-created`）は、Worker が 409 で受けません。そのときは、同じ合言葉で `failed` を送り直せます。
 
@@ -89,4 +84,4 @@
 
 1. `src/core/types.ts` の `JOBS` に足す。
 2. `src/core/flow.json` の `jobs` に行を足し、その仕事が受ける終わり方の `ends[].jobs` に足す（新しい終わり方なら `DoneOutcome` と `ends` に足し、`migrations/` で `routine_dones` の CHECK を作り直す）。
-3. このディレクトリに `<job>.md` を足し、上の表に行を足す。指示文は貼り替えない。
+3. このディレクトリに `<job>.md` を足す。指示文は貼り替えない。

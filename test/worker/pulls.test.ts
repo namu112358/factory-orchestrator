@@ -1,5 +1,5 @@
 /**
- * PR・PR の版・チェック・レビューの表（Issue #79）を、受け口から指揮・D1 まで、端から端まで流す。
+ * PR・PR の版・チェック・レビューの表を、受け口から指揮・D1 まで、端から端まで流す。
  * 外は偽の /fire と偽の GitHub だけ（test/worker/support/factory.ts）。Pullfrog の本文は短い作り物。
  */
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
@@ -41,7 +41,6 @@ const pullEvent = (
     state?: "open" | "closed";
     merged?: boolean;
     size?: [number, number, number];
-    /** PR を作った時刻（既定は at） */
     created?: number;
   } = {},
 ) => {
@@ -74,7 +73,6 @@ const pullEvent = (
   };
 };
 
-/** 終わったチェックの Webhook の本文 */
 const checkEvent = (
   issue: number,
   pr: number,
@@ -148,7 +146,7 @@ const reviewEvent = (
   },
 });
 
-/** 係の PR を偽の GitHub に開く（draft。plan は偽の GitHub の今の姿を読んで決める） */
+/** draft で開く（plan は偽の GitHub の今の姿を読んで決める） */
 function openPr(f: Factory, issue: number, pr: number, sha = SHA1): void {
   f.github.pulls.push({
     number: pr,
@@ -160,7 +158,6 @@ function openPr(f: Factory, issue: number, pr: number, sha = SHA1): void {
   });
 }
 
-/** 偽の GitHub の PR を閉じる（merged ならマージした） */
 function closePr(f: Factory, pr: number, merged = false): void {
   const pull = f.github.pulls.find((p) => p.number === pr);
   if (!pull) throw new Error(`PR ${pr} がありません`);

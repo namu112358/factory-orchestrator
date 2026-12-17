@@ -46,10 +46,9 @@ import { FakeFire } from "./fake-fire.ts";
 import { FAKE_REPOSITORY, FakeGithub } from "./fake-github.ts";
 
 export const MIN = 60_000;
-/** テストだけの OTLP の鍵（本物ではない） */
 const OTLP_KEY = "test-otlp-key";
 export const HOUR = 60 * MIN;
-/** 試験の始まりの時刻（2031-01-06 09:05 UTC）。workerd が本物の時計でアラームを鳴らさない、遠い先にする */
+/** workerd が本物の時計でアラームを鳴らさない、遠い先にする */
 export const T0 = Date.UTC(2031, 0, 6, 9, 5);
 
 export type Mode = "live" | "shadow";
@@ -60,7 +59,7 @@ type Patchable = {
   githubFetch: typeof fetch;
 };
 
-/** plan のときに、合図から見直すまで待つ長さ（試験の値。PLAN_COALESCE_MS） */
+/** 試験の値 */
 export const PLAN_COALESCE_MS = 2_000;
 
 const encoder = new TextEncoder();
@@ -80,13 +79,13 @@ async function sign(secret: string, body: string): Promise<string> {
 
 const iso = (t: number) => new Date(t).toISOString();
 
-/** GitHub の Webhook の本文（Issue のラベル）。題・本文は入れない */
+/** 題・本文は入れない */
 export const issueLabel = (
   issue: number,
   label: string,
   at: number,
   action: "labeled" | "unlabeled" = "labeled",
-  // ほかに付いているラベル。既定は、人が先に付けた implement:auto（着手の合図は status:ready と implement:auto がそろうこと。#66）
+  // 既定は、人が先に付けた implement:auto
   others: string[] = ["implement:auto"],
 ) => ({
   event: "issues",
@@ -96,7 +95,7 @@ export const issueLabel = (
       number: issue,
       updated_at: iso(at),
       labels: (action === "labeled" ? [label, ...others] : others).map((name) => ({ name })),
-      // Issue を作った人（回の持ち主の決め方の最後の手。Issue #125）。試験の Issue は、みな同じ人が作る
+      // 回の持ち主の決め方の最後の手。試験の Issue は、みな同じ人が作る
       user: { login: "someone" },
     },
     label: { name: label },
@@ -104,16 +103,13 @@ export const issueLabel = (
   },
 });
 
-/** PR の頭と元のリポジトリ（Webhook の pull_request の head.repo・base.repo）。fork なら頭が別のリポジトリ */
+/** Webhook の pull_request の head.repo・base.repo */
 export const pullRepos = (fork = false) => ({
   headRepo: { id: fork ? 2 : 1, full_name: fork ? "stranger/repo" : FAKE_REPOSITORY },
   base: { ref: "main", repo: { id: 1, full_name: FAKE_REPOSITORY } },
 });
 
-/**
- * GitHub の Webhook の本文（PR を開いた・マージした・マージせずに閉じた）。ブランチは `claude/issue-<番号>`。
- * fork: fork から出た PR にする
- */
+/** ブランチは `claude/issue-<番号>` */
 export const pullRequest = (
   issue: number,
   pr: number,
@@ -141,13 +137,12 @@ export const pullRequest = (
   };
 };
 
-/** 本物で見た、D1 の 1 日の書き込みの上限に当たったときの誤り（Issue #249） */
+/** 本物で見た、D1 の 1 日の書き込みの上限に当たったときの誤り */
 export const D1_WRITE_LIMIT_ERROR =
   "D1_ERROR: Your account has exceeded D1's free tier daily row write limit（試験）";
 
 /**
- * 書き込みだけが失敗する D1（Issue #249。上限に当たった本物と同じく、読むのは通る）。
- * SELECT・WITH で始まる文の読みは通し、ほかの文の実行と batch は誤りを投げる
+ * 上限に当たった本物と同じく、読むのは通る。SELECT・WITH で始まる文の読みは通し、ほかの文の実行と batch は誤りを投げる
  */
 export function writeFailingD1(db: D1Database, message = D1_WRITE_LIMIT_ERROR): D1Database {
   const fail = async () => {
@@ -177,16 +172,16 @@ export function writeFailingD1(db: D1Database, message = D1_WRITE_LIMIT_ERROR): 
 export class Factory {
   mode: Mode;
   readonly fire = new FakeFire("ok");
-  /** 起動の口ごとの偽の `/fire`（URL → 偽の /fire。無い URL には fire が答える。Issue #125） */
+  /** 無い URL には fire が答える */
   readonly fireByUrl = new Map<string, FakeFire>();
   readonly github = new FakeGithub();
   readonly fireQueue: Queued<FireRequest>[] = [];
   readonly syncQueue: Queued<LabelSync>[] = [];
-  /** Issue のステータスを書く頼み（plan で PLAN_WRITE_STATUS が "1" のとき。本物では syncQueue と同じキュー。Issue #136） */
+  /** 本物では syncQueue と同じキュー */
   readonly statusQueue: Queued<StatusRequest | CommentRequest>[] = [];
-  /** PR を Ready にする頼み（本物では syncQueue と同じキュー。受け手も同じ handleGithubSyncBatch） */
+  /** 本物では syncQueue と同じキュー（受け手も同じ handleGithubSyncBatch） */
   readonly readyQueue: Queued<ReadyRequest>[] = [];
-  /** 指揮が送る口に 1 回に渡した「すること」の数（送れたものだけ） */
+  /** 送れたものだけ */
   readonly dispatchSizes: number[] = [];
   /** 指揮から D1 に書けない（batch が例外を投げる） */
   directorDbDown = false;
@@ -194,20 +189,20 @@ export class Factory {
   queueDown = false;
   /** 受け口・Cron から指揮に届かない（指揮の呼び出しが例外を投げる） */
   directorDown = false;
-  /** 受け口・Cron から D1 に書けない（書く文が例外を投げる。読むのは通る。Issue #249） */
+  /** 受け口・Cron から D1 に書けない（書く文が例外を投げる。読むのは通る） */
   workerDbDown = false;
   /** D1 に書けないときの誤りの文（既定は、1 日の書き込みの上限） */
   d1Error = D1_WRITE_LIMIT_ERROR;
-  /** 受け口・Cron が指揮に渡した出来事（指揮に届いたものだけ。受け箱の代わりに、渡した出来事を見る。Issue #249） */
+  /** 受け口・Cron が指揮に渡した出来事（指揮に届いたものだけ） */
   readonly received: Delivery[] = [];
   /** 起動の受け手が、/fire を呼んだ後、結果を指揮に渡す前に落ちる回数 */
   crashAfterFire = 0;
   /**
-   * 受け口・受け手・突き合わせ・指揮の env に足す値。無くした設定 GITHUB_WRITE_LOGIN（#70）を、人と同じアカウントの login にして置いても、
-   * 結果が変わらないことを確かめる。人ごとの起動の口（ROUTINE_FIRE_PORTS_<ログイン名>）・枠の設定も、ここで置く（Issue #125・#128）
+   * 受け口・受け手・突き合わせ・指揮の env に足す値。無くした設定 GITHUB_WRITE_LOGIN を、人と同じアカウントの login にして置いても、
+   * 結果が変わらないことを確かめる
    */
   extraVars: Record<string, string> = {};
-  /** 受け口が書き手の権限を GitHub に聞くのを待つ長さ（省くと受け口の既定。時間切れの試験で短くする） */
+  /** 省くと受け口の既定。時間切れの試験で短くする */
   permissionTimeoutMs: number | undefined = undefined;
   stub: DurableObjectStub<Director>;
   private readonly name: string;
@@ -218,7 +213,7 @@ export class Factory {
     this.stub = env.DIRECTOR.getByName(this.name);
   }
 
-  /** 指揮を作り、送る口と設定の値を差し替える。時計は T0 にする */
+  /** 時計は T0 にする */
   static async create(mode: Mode = "live"): Promise<Factory> {
     vi.setSystemTime(T0);
     const f = new Factory(mode);
@@ -226,7 +221,7 @@ export class Factory {
     return f;
   }
 
-  /** 指揮に差し替えを当てる（指揮を作り直した後も、これで当て直す） */
+  /** 指揮を作り直した後も、これで当て直す */
   async attach(): Promise<void> {
     await runInDurableObject(this.stub, (instance: Director) => {
       const target = instance as unknown as Patchable;
@@ -234,7 +229,6 @@ export class Factory {
         configurable: true,
         get: () => this.directorEnv(),
       });
-      // 指揮が GitHub を読む口を偽の GitHub に向ける
       target.githubFetch = this.github.fetch;
       target.dispatch = async (actions) => {
         if (this.queueDown) throw new Error("キューに送れない（試験）");
@@ -269,7 +263,6 @@ export class Factory {
   }
 
   /**
-   * 指揮を落とし（中の物を捨てる）、同じ名前の指揮を作り直して、差し替えを当て直す。
    * 落とすときに workerd が「uncaught exception ... outputGateBroken」をログに出すが、落とした印で、試験の失敗ではない。
    */
   async restart(): Promise<void> {
@@ -280,7 +273,7 @@ export class Factory {
     await this.attach();
   }
 
-  /** 受け口・受け手・突き合わせが使う env。DIRECTOR はこの試験の指揮に向ける */
+  /** DIRECTOR はこの試験の指揮に向ける */
   workerEnv(): Env & { GITHUB_READ_TOKEN: string } {
     const down = new Proxy(
       {},
@@ -290,7 +283,7 @@ export class Factory {
         },
       },
     );
-    // 指揮に渡した出来事を控える（渡せたものだけ）
+    // 渡せたものだけ控える
     const stub = this.stub;
     const watched = new Proxy(stub, {
       get: (target, key) => {
@@ -329,7 +322,6 @@ export class Factory {
     } as Env;
   }
 
-  /** 決め方の設定（テストだけの値） */
   private engineVars(): Record<string, string> {
     return {
       PLAN_COALESCE_MS: String(PLAN_COALESCE_MS),
@@ -344,12 +336,11 @@ export class Factory {
     return Date.now();
   }
 
-  /** 指揮に掛かっているアラームの時刻（無ければ null） */
   alarmAt(): Promise<number | null> {
     return runInDurableObject(this.stub, (_i, state) => state.storage.getAlarm());
   }
 
-  /** 時計を target まで進める。途中で掛かっているアラームは、その時刻に鳴らす（鳴らした数を返す） */
+  /** 途中で掛かっているアラームは、その時刻に鳴らす */
   async advanceTo(target: number): Promise<number> {
     let rang = 0;
     for (let i = 0; i < 10_000; i++) {
@@ -368,8 +359,8 @@ export class Factory {
   }
 
   /**
-   * 作業中のセッションが生存を知らせ続ける間に、時計を target まで進める（AI の番の期限の半分ごとに、
-   * 回ごとのフックの生存の知らせを届ける）。AI の番の期限より長く待つ場面で、作業中の回を期限切れにしないため
+   * AI の番の期限の半分ごとに、回ごとのフックの生存の知らせを届ける。AI の番の期限より長く待つ場面で、作業中の回を
+   * 期限切れにしないため
    */
   async advanceWorking(target: number, working: readonly [issue: number, run: number][]) {
     while (Date.now() < target) {
@@ -380,7 +371,7 @@ export class Factory {
 
   // ---- 外から届くもの ----
 
-  /** GitHub の Webhook を受け口に届ける（署名を付ける）。配送の ID を省くと新しい ID にする */
+  /** 配送の ID を省くと新しい ID にする */
   async webhook(
     w: { event: string; payload: unknown },
     delivery = `delivery-${++seq}`,
@@ -405,10 +396,7 @@ export class Factory {
     return { status: response.status, body: await response.json(), delivery };
   }
 
-  /**
-   * OpenTelemetry の記録を受け口に届ける。既定は道具の記録（tool_result）。name に api_request などを渡せる。
-   * Issue と回の属性は付けない（Routine と同じ）
-   */
+  /** Issue と回の属性は付けない（Routine と同じ） */
   async toolResult(sessionId: string, name = "tool_result"): Promise<number> {
     const str = (key: string, v: string) => ({ key, value: { stringValue: v } });
     const body = {
@@ -444,7 +432,7 @@ export class Factory {
     return (await handleOtlpLogs(request, otlpEnv)).status;
   }
 
-  /** フックの生存の知らせ（PostToolUse）を受け口に届ける。時刻は今の時計。issue・round を null にすると付けない */
+  /** フックの生存の知らせ（PostToolUse）。issue・round を null にすると付けない */
   async heartbeat(issue: number | null, round: number | null, sessionId: string): Promise<number> {
     const request = new Request("https://worker.example/signal", {
       method: "POST",
@@ -462,7 +450,6 @@ export class Factory {
     return (await handleSignal(request, this.workerEnv())).status;
   }
 
-  /** Routine のセッションが /claim を呼ぶ */
   async claim(
     issue: number,
     run: number,
@@ -480,7 +467,7 @@ export class Factory {
     return response.json();
   }
 
-  /** Routine のセッションが /done を呼ぶ（合言葉は /claim が返したもの） */
+  /** 合言葉は /claim が返したもの */
   async done(issue: number, run: number, outcome: string, token: string): Promise<number> {
     const request = new Request("https://worker.example/done", {
       method: "POST",
@@ -490,7 +477,7 @@ export class Factory {
     return (await handleDone(request, this.workerEnv())).status;
   }
 
-  /** 毎時の Cron（src/index.ts の scheduled と同じ順: 渡し直し → 突き合わせ → 記録）。GitHub は偽の GitHub を読む */
+  /** src/index.ts の scheduled と同じ順: 渡し直し → 突き合わせ → 記録 */
   async cron(): Promise<ReconcileResult> {
     const scheduledTime = Date.now();
     const workerEnv = this.workerEnv();
@@ -499,7 +486,7 @@ export class Factory {
     try {
       await recordReconcile(workerEnv, scheduledTime, scheduledTime, result, forward);
     } catch (error) {
-      // D1 に書けなくても、突き合わせは済んでいる（src/index.ts と同じく記録は落とす。Issue #249）
+      // D1 に書けなくても、突き合わせは済んでいる（src/index.ts と同じく記録は落とす）
       console.error("突き合わせの記録を D1 に書けませんでした", error);
     }
     return result;
@@ -507,14 +494,14 @@ export class Factory {
 
   // ---- キュー ----
 
-  /** 起動の依頼の箱の中身を、そのまま 1 つ増やす（キューが同じ依頼を 2 回届ける） */
+  /** キューが同じ依頼を 2 回届ける */
   duplicateFire(index = 0): void {
     const m = this.fireQueue[index];
     if (!m) throw new Error("起動の依頼がありません");
     this.fireQueue.push({ ...m, id: `msg-${++seq}` });
   }
 
-  /** 時刻が来た依頼と写しを、本物の受け手に 1 つの batch ずつ渡す。受け直しは遅らせて箱に戻す。渡した数を返す */
+  /** 1 つの batch ずつ渡す。受け直しは遅らせて箱に戻す */
   async pump(): Promise<number> {
     let delivered = 0;
     for (let i = 0; i < 1000; i++) {
@@ -560,13 +547,12 @@ export class Factory {
     throw new Error("キューが空になりません");
   }
 
-  /** 起動の受け手が呼ぶ fetch。URL ごとの偽の /fire（fireByUrl）があればそれに、無ければ fire に渡す */
   private readonly fireFetch = (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
     return (this.fireByUrl.get(request.url) ?? this.fire).handle(request);
   };
 
-  /** 起動の受け手が使う指揮。crashAfterFire の間は、結果を渡す前に落ちる（/fire は呼んだ後） */
+  /** crashAfterFire の間は、結果を渡す前に落ちる（/fire は呼んだ後） */
   private fireDirector() {
     return {
       beginFire: (r: FireRequest) => this.stub.beginFire(r),
@@ -621,8 +607,7 @@ export class Factory {
   }
 
   /**
-   * 見直しが落ち着くまで流す（見直しをまとめる長さずつ時計を進め、アラームとキューを流す。外の番の期限など、
-   * 遠い先の見直しまでは進めない）。進めた回数を返す
+   * 見直しをまとめる長さずつ時計を進め、アラームとキューを流す。外の番の期限など、遠い先の見直しまでは進めない
    */
   async settle(rounds = 20): Promise<number> {
     let n = 0;
@@ -636,13 +621,12 @@ export class Factory {
 
   // ---- 読む ----
 
-  /** Issue ごとの見直しの答え（状態の名前・人待ちの理由・待ちの仕事・動いている回・関門で数える番。`GET /state` と同じ口） */
+  /** `GET /state` と同じ口 */
   async planOf(issue: number) {
     return (await this.stub.planSnapshot()).find((s) => s.issue === issue);
   }
 }
 
-/** D1 の数（1 つの値） */
 export async function count(sql: string, ...binds: unknown[]): Promise<number> {
   const row = await env.DB.prepare(sql)
     .bind(...binds)
@@ -650,7 +634,6 @@ export async function count(sql: string, ...binds: unknown[]): Promise<number> {
   return row?.n ?? 0;
 }
 
-/** D1 の行 */
 export async function rows<T = Record<string, unknown>>(
   sql: string,
   ...binds: unknown[]
@@ -662,7 +645,7 @@ export async function rows<T = Record<string, unknown>>(
   ).results;
 }
 
-/** 試験ごとに空にする D1 の表（集計は表の全部を数えるため） */
+/** 集計は表の全部を数えるため、試験ごとに空にする */
 export async function clearRecords(): Promise<void> {
   await env.DB.batch(
     [

@@ -1,6 +1,6 @@
 /**
  * 配り直しの直後、Worker は新しい版で指揮（Durable Object）が前の版のまま動き、指揮に無い関数を呼ぶと
- * 「The RPC receiver does not implement the method」で落ちる場面（Issue #272）。
+ * 「The RPC receiver does not implement the method」で落ちる場面。
  * 受け口の渡し（handOver）は少し待ってやり直し、それでも渡せなければ受け箱に入れる。GET /state は項目を抜いて 200 を返す。
  */
 import { env } from "cloudflare:workers";
@@ -142,7 +142,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
     ]);
     expect(body.unavailable).toEqual([]);
     expect(body.plan).toEqual([{ issue: 2722, run: 1, fireWait: { until: 5, port: "default" } }]);
-    // 前の版の指揮の fireLimits は accountRests を返さない（Issue #308）。そのときは空の配列
+    // 前の版の指揮の fireLimits は accountRests を返さない。そのときは空の配列
     expect(body.accountRests).toEqual([]);
   });
 

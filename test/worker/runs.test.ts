@@ -1,5 +1,5 @@
 /**
- * 回とセッションの表（runs・sessions）とビュー（run_costs・turn_intervals）（Issue #96）。
+ * 回とセッションの表（runs・sessions）とビュー（run_costs・turn_intervals）。
  * 受け口から指揮・キュー・/claim・/done まで端から端まで流し、指揮が書いた runs と、記録から作り直した行を比べる。
  * 外は偽の /fire と偽の GitHub だけ（test/worker/support/factory.ts）。値はすべて作り物。
  */
@@ -50,17 +50,13 @@ type RunRow = {
   session_id: string | null;
 };
 
-/** runs の列のうち、作り直しの問い合わせ（queries/rebuild-runs.sql）が返す列 */
 const RUN_COLUMNS =
   "issue, run, job, requested_at, fired_at, claimed_at, ended_at, end_kind, outcome, fire_failures, session_id";
 
 const runsOf = (issue: number) =>
   rows<RunRow>(`SELECT ${RUN_COLUMNS} FROM runs WHERE issue = ? ORDER BY run`, issue);
 
-/**
- * 指揮が書いた runs と、記録から作り直した行が、同じ中身か。回の持ち主（owner。Issue #125）は、
- * queries/rebuild-run-owners.sql で作り直したものと比べる
- */
+/** 回の持ち主（owner）は、queries/rebuild-run-owners.sql で作り直したものと比べる */
 async function expectRebuildMatches(): Promise<void> {
   const written = await rows<RunRow>(
     `SELECT repository, ${RUN_COLUMNS} FROM runs ORDER BY repository, issue, run`,
@@ -72,7 +68,7 @@ async function expectRebuildMatches(): Promise<void> {
   expect(await rows("SELECT owner FROM runs ORDER BY issue, run")).toEqual(owners);
 }
 
-/** GitHub の Webhook の本文（チェックが終わった）。ブランチは `claude/issue-<番号>` */
+/** ブランチは `claude/issue-<番号>` */
 const checkRun = (
   issue: number,
   pr: number,
@@ -127,7 +123,7 @@ describe("runs（回の表）", () => {
     const done1 = f.now;
     expect(await f.done(issue, 1, "refined", refine.token as string)).toBe(200);
 
-    // 係は status:ready と implement:auto を写し、同じ見直しで実装の回 2 を頼む（人の門は無い。Issue #353）
+    // 係は status:ready と implement:auto を写し、同じ見直しで実装の回 2 を頼む（人の門は無い）
     await f.advance(PLAN_COALESCE_MS);
     const requested2 = done1 + PLAN_COALESCE_MS;
     expect(await f.planOf(issue)).toMatchObject({ turn: "ai", run: 2, job: "implement" });
@@ -264,7 +260,7 @@ describe("runs（回の表）", () => {
     );
     expect(intervals).toHaveLength(moves[0].n);
     // 最初の区間: 整えの回 1 を頼んだ見直しから、実装の回 2 の PR が開いたのを見た見直し（レビュー待ち）まで。
-    // 整えの後に人の番を挟まず、同じ見直しで実装を頼むので、AI の番が続く（番が変わらない移りは記録しない。Issue #353）
+    // 整えの後に人の番を挟まず、同じ見直しで実装を頼むので、AI の番が続く（番が変わらない移りは記録しない）
     expect(intervals[0]).toEqual({
       turn: "ai",
       run: 1,
@@ -300,7 +296,7 @@ describe("runs（回の表）", () => {
     });
     expect(first.ended_at).toBe(second.requested_at);
     expect(second).toMatchObject({ run: 2, job: "implement", end_kind: null, ended_at: null });
-    // 作り直しの問い合わせ（queries/rebuild-runs.sql）は、見直しの記録の end-run から期限切れを作り直す（Issue #217）
+    // 作り直しの問い合わせ（queries/rebuild-runs.sql）は、見直しの記録の end-run から期限切れを作り直す
     await expectRebuildMatches();
   });
 
@@ -321,7 +317,7 @@ describe("runs（回の表）", () => {
       session_id: null,
     });
     expect(run.fire_failures).toBeGreaterThan(0);
-    // 作り直しの問い合わせは、起動した試みが無く wait = fire-failed になった見直しの記録から、起動の失敗を作り直す（Issue #217）
+    // 作り直しの問い合わせは、起動した試みが無く wait = fire-failed になった見直しの記録から、起動の失敗を作り直す
     await expectRebuildMatches();
   });
 
@@ -390,7 +386,7 @@ describe("runs（回の表）", () => {
   });
 
   it("マイグレーション 0019 の、runs・sessions を埋める文は、作り直しの問い合わせとリポジトリの列のほかは同じ行を返す", async () => {
-    // 作り直しの問い合わせは、リポジトリの列（Issue #135。migrations/0025_repository.sql）を足した。0019 は当てた後なので変えない
+    // 作り直しの問い合わせは、リポジトリの列（migrations/0025_repository.sql）を足した。0019 は当てた後なので変えない
     const f = await Factory.create("live");
     await label(f, 9606, GO);
     await f.settle();
@@ -431,7 +427,7 @@ type LogRecord = {
   success?: boolean;
 };
 
-/** OTLP の logs を受け口に届ける。resource に factory.issue・factory.round を付けるときは round を渡す */
+/** resource に factory.issue・factory.round を付けるときは round を渡す */
 async function postLogs(
   sessionId: string,
   records: LogRecord[],

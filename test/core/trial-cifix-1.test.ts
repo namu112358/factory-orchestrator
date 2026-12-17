@@ -1,5 +1,5 @@
 /**
- * CI が落ちて直す試し（Issue #156）。最初の PR では、わざと落ちる形で置いた。
+ * CI が落ちて直す試し。最初の PR では、わざと落ちる形で置いた。
  * 直しの仕事で `assert.strictEqual(1, 1)` に直し、通る形にした。
  */
 import assert from "node:assert/strict";

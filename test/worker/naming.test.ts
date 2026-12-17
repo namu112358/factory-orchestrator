@@ -1,5 +1,5 @@
 /**
- * 名前の設定（Issue #121）を、Worker の口で確かめる。設定は任意の環境変数（無ければ既定）。
+ * 名前の設定を、Worker の口で確かめる。設定は任意の環境変数（無ければ既定）。
  */
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
@@ -191,7 +191,7 @@ const opened = (pr: number, ref: string, headRepo = REPO) => ({
   sender: { login: "dev-a" },
 });
 
-/** 受け口が指揮へ渡した出来事を控える env（指揮には届けない。Issue #249） */
+/** 受け口が指揮へ渡した出来事を控える env（指揮には届けない） */
 const handed: Delivery[] = [];
 const capturing = (base: Env): Env => ({
   ...base,

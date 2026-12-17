@@ -1,5 +1,5 @@
 /**
- * 使用量の上限で休んだアカウントを見分け、同じ人のもう 1 つのアカウントの口に移る（Issue #308）。
+ * 使用量の上限で休んだアカウントを見分け、同じ人のもう 1 つのアカウントの口に移る。
  * 受け口から指揮・起動の受け手・/claim まで流す。外は偽の /fire（口ごとに分ける）と偽の GitHub だけ。
  * ログイン名・URL・トークン・アカウントの名前はすべて作り物。
  */
@@ -250,7 +250,7 @@ async function restBox(f: Factory) {
   return box;
 }
 
-/** 指揮の全部休みの行（Issue #326） */
+/** 指揮の全部休みの行 */
 const restSpells = (f: Factory) =>
   runInDurableObject(f.stub, (_instance: Director, state) =>
     state.storage.sql

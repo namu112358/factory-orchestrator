@@ -1,7 +1,7 @@
 import { LABELS } from "./labels.ts";
 
 /**
- * 整えの回が `refined-interactive` で終えたとき、係が Issue に 1 回だけ書くコメントの文（Issue #332）。
+ * 整えの回が `refined-interactive` で終えたとき、係が Issue に 1 回だけ書くコメントの文。
  * Routine が理由と次の手をコメントに書いていないときに備える。決まった文なので、個別の理由は入れない
  * （個別の理由は Routine が書く。docs/jobs/refine.md）。
  */

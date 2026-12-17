@@ -4,35 +4,31 @@ import { DEFAULT_NAMING, type Naming } from "./naming.ts";
 import { WRITTEN_LABELS } from "./rules.ts";
 import { JOBS, type Job, type StatusLabel } from "./types.ts";
 
-/** 起動の依頼（キューの中身）。Issue・回・仕事の 3 つで一意 */
+/** Issue・回・仕事の 3 つで一意 */
 export type FireRequest = { issue: number; run: number; job: Job };
 
 /**
- * GitHub への写し（キューの中身）。付けるのが先、外すのが後（Issue #66。外した瞬間に人の番のラベルが無くなると、
- * 外した後の今の姿を、見直しが人の操作と読み違えないため）。
- * seq は、指揮が Issue ごとに付けた写しの番号。受け手は、書く前に指揮に聞き、いちばん新しい写しだけを書く。
+ * GitHub への写し（キューの中身）。付けるのが先、外すのが後（外した瞬間に人の番のラベルが無くなると、外した後の今の姿を、
+ * 見直しが人の操作と読み違えないため）。seq は、指揮が Issue ごとに付けた写しの番号。受け手は、書く前に指揮に聞き、いちばん
+ * 新しい写しだけを書く。
  */
 export type LabelSync = { issue: number; add: StatusLabel[]; remove: StatusLabel[]; seq: number };
 
 /**
- * draft の PR を Ready for Review にする頼み（GitHub への写しのキューの中身）。kind で、ラベルの写しと分ける。
- * 受け手は、PR がまだ Issue のブランチで開いていて、頭の commit が sha のときだけ Ready にする（古い commit の成功では Ready にしない）。
+ * GitHub への写しのキューの中身（kind で、ラベルの写しと分ける）。受け手は、PR がまだ Issue のブランチで開いていて、頭の commit
+ * が sha のときだけ Ready にする（古い commit の成功では Ready にしない）。
  */
 export type ReadyRequest = { kind: "ready"; issue: number; pr: number; sha: string };
 
 /**
- * Issue のステータスを書く頼み（GitHub への写しのキューの中身。PLAN_WRITE_STATUS が "1" のときだけ。Issue #136）。
- * 受け手は Issue の PATCH の status に name を渡す。書けなくても記録するだけで、ほかの処理を止めない
+ * PLAN_WRITE_STATUS が "1" のときだけ送る。受け手は Issue の PATCH の status に name を渡す。書けなくても記録するだけで、
+ * ほかの処理を止めない
  */
 export type StatusRequest = { kind: "status"; issue: number; name: string };
 
-/**
- * Issue にコメントを書く頼み（GitHub への写しのキューの中身。refined-interactive の決まった文。Issue #332）。
- * 受け手は、同じ Issue・回のコメントをもう書いていれば書かない（同じ回で 2 回書かない）。影のときは書かずに捨てる
- */
+/** refined-interactive の決まった文。受け手は、同じ Issue・回のコメントをもう書いていれば書かない。影のときは書かずに捨てる */
 export type CommentRequest = { kind: "comment"; issue: number; run: number; body: string };
 
-/** キューから受けた中身が、コメントを書く頼みの形か */
 export function isCommentRequest(v: unknown): v is CommentRequest {
   const r = asRecord(v);
   return (
@@ -46,10 +42,8 @@ export function isCommentRequest(v: unknown): v is CommentRequest {
   );
 }
 
-/** ステータスの名前の長さの上限 */
 const MAX_STATUS_NAME = 100;
 
-/** キューから受けた中身が、ステータスを書く頼みの形か */
 export function isStatusRequest(v: unknown): v is StatusRequest {
   const r = asRecord(v);
   return (
@@ -65,19 +59,15 @@ export function isStatusRequest(v: unknown): v is StatusRequest {
 /** Queues で遅らせられるのは 24 時間まで */
 export const MAX_DELAY_SECONDS = 24 * 60 * 60;
 
-/** 429 に Retry-After が無い・読めないときに待つ秒数 */
 export const DEFAULT_RETRY_AFTER_SECONDS = 60;
 
 /** 5xx・通信の失敗が、この回数続いたら起動をあきらめ、人の番にする */
 export const MAX_FIRE_FAILURES = 5;
 
-/** 失敗の後に待つ秒数の上限 */
 export const MAX_BACKOFF_SECONDS = 15 * 60;
 
-/** `/fire` の本文（text）の上限 */
 export const MAX_FIRE_TEXT = 65_536;
 
-/** 写しに入ってよいラベル（指揮が書くラベルのすべて） */
 const STATUS_LABELS: readonly string[] = WRITTEN_LABELS;
 
 const positiveInt = (v: unknown): v is number =>
@@ -87,12 +77,11 @@ const asRecord = (v: unknown): Record<string, unknown> | null =>
 const labels = (v: unknown): v is StatusLabel[] =>
   Array.isArray(v) && v.every((l) => typeof l === "string" && STATUS_LABELS.includes(l));
 
-/** 起動の依頼の鍵（指揮と D1 で 1 行にまとめる） */
+/** 指揮と D1 で、同じ依頼を 1 行にまとめる鍵 */
 export function fireKey(r: FireRequest): string {
   return `${r.issue}:${r.run}:${r.job}`;
 }
 
-/** キューから受けた中身が、起動の依頼の形か */
 export function isFireRequest(v: unknown): v is FireRequest {
   const r = asRecord(v);
   return (
@@ -103,10 +92,8 @@ export function isFireRequest(v: unknown): v is FireRequest {
   );
 }
 
-/** commit の SHA の形（16 進の 40 文字か 64 文字） */
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
-/** キューから受けた中身が、Ready にする頼みの形か */
 export function isReadyRequest(v: unknown): v is ReadyRequest {
   const r = asRecord(v);
   return (
@@ -119,11 +106,7 @@ export function isReadyRequest(v: unknown): v is ReadyRequest {
   );
 }
 
-/**
- * `GET /repos/{owner}/{repo}/pulls/{n}` の答えから、Ready にしてよいかを決める。
- * go: Ready にする（node_id を返す）・done: もう Ready（何もしない）・
- * stale: 閉じた・fork から出た PR・ブランチが違う・頭が sha でない（古い頼み）
- */
+/** `GET /repos/{owner}/{repo}/pulls/{n}` の答えから、Ready にしてよいかを決める。stale は古い頼み */
 export type ReadyCheck = { kind: "go"; nodeId: string } | { kind: "done" } | { kind: "stale" };
 
 export function readyCheck(
@@ -152,7 +135,7 @@ export function readyCheck(
 export const MARK_READY_MUTATION =
   "mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } } }";
 
-/** GraphQL の答え（200 でも errors があれば失敗）が、Ready にできたか */
+/** GraphQL は 200 でも errors があれば失敗 */
 export function markedReady(body: unknown): boolean {
   const r = asRecord(body);
   if (!r || (Array.isArray(r.errors) && r.errors.length > 0)) return false;
@@ -160,16 +143,11 @@ export function markedReady(body: unknown): boolean {
   return pr?.isDraft === false;
 }
 
-/** GraphQL の誤りのうち残すもの。message は先頭の MAX_GRAPHQL_MESSAGE 文字まで */
 export type GraphqlError = { type: string | null; message: string | null };
 
-/** 残す GraphQL の誤りの文の長さの上限 */
 export const MAX_GRAPHQL_MESSAGE = 200;
 
-/**
- * GraphQL の答えから、最初の誤りの種類（type）と文の先頭を取り出す。誤りが無ければ null。
- * 文は PR の node_id などを含みうるが、本文・秘密の値は含まない（GitHub が返す誤りの文）。長さだけ切る。
- */
+/** 文は PR の node_id などを含みうるが、本文・秘密の値は含まない（GitHub が返す誤りの文）ので、長さだけ切って残す */
 export function graphqlError(body: unknown): GraphqlError | null {
   const errors = asRecord(body)?.errors;
   if (!Array.isArray(errors) || errors.length === 0) return null;
@@ -188,17 +166,9 @@ export function graphqlError(body: unknown): GraphqlError | null {
  */
 export const GITHUB_SYNC_MAX_ATTEMPTS = 10;
 
-/**
- * GitHub への書き込みの結果（D1 の github_writes に残す。0012_github_writes.sql）。
- * written: 書いた・unchanged: 書くまでもなかった（もう Ready）・stale: 古い頼みなので何もしなかった・
- * retry: 遅らせて受け直す（上限・5xx・通信の失敗）・gave-up: あきらめた
- */
+/** D1 の github_writes に残す。unchanged は書くまでもなかった（もう Ready）・retry は遅らせて受け直す */
 export type WriteResult = "written" | "unchanged" | "stale" | "retry" | "gave-up";
 
-/**
- * 書き込みの答え（verdict）と、書く前に分かったこと（detail）と、受け取りの回数から、残す結果を決める。
- * 受け直す答えでも、受け取りの回数が GITHUB_SYNC_MAX_ATTEMPTS に達していれば、あきらめたとする。
- */
 export function writeResult(
   verdict: GithubVerdict,
   detail: "written" | "unchanged" | "stale",
@@ -210,9 +180,8 @@ export function writeResult(
 }
 
 /**
- * `POST /repos/{owner}/{repo}/issues/{n}/labels` の答え（付けた後に Issue に付いているラベルの配列）と、同じパスの GET の答え
- * （付いているラベルの配列）から、ラベルの名前を取り出す。
- * 配列でない・名前の無い行があるときは null（読めないので、外す一覧を絞らない）
+ * `POST`・`GET /repos/{owner}/{repo}/issues/{n}/labels` の答え（付いているラベルの配列）から名前を取り出す。読めなければ null
+ * （外す一覧を絞らない）
  */
 export function labelNames(body: unknown): string[] | null {
   if (!Array.isArray(body)) return null;
@@ -220,15 +189,13 @@ export function labelNames(body: unknown): string[] | null {
   return names.every((n): n is string => typeof n === "string") ? names : null;
 }
 
-/** キューから受けた中身が、ラベルの写しの形か */
 export function isLabelSync(v: unknown): v is LabelSync {
   const r = asRecord(v);
   return !!r && positiveInt(r.issue) && labels(r.add) && labels(r.remove) && positiveInt(r.seq);
 }
 
 /**
- * `/fire` に渡す本文（text）。Issue の番号・回・`/claim` の送り先だけを入れ、指示の文は入れない
- * （起動したセッションでは、渡した中身は信頼できないデータとして扱われる。何をするかは Routine の指示文に書く）。
+ * 指示の文は入れない（起動したセッションでは、渡した中身は信頼できないデータとして扱われる。何をするかは Routine の指示文に書く）
  */
 export function fireText(issue: number, run: number, claimUrl: string): string {
   return JSON.stringify({ issue, run, claim_url: claimUrl });
@@ -237,12 +204,7 @@ export function fireText(issue: number, run: number, claimUrl: string): string {
 const clampDelay = (seconds: number): number =>
   Math.min(MAX_DELAY_SECONDS, Math.max(1, Math.ceil(seconds)));
 
-/**
- * Retry-After を、待つ秒数に直す。1 秒から 24 時間に収める。
- * - 0 以上の数（`120`・`1.5`）: その秒数（端数は切り上げ。24 時間より長ければ 24 時間）
- * - HTTP の日付（英字を含む。`Wed, 21 Oct 2026 07:28:00 GMT`）: その時刻までの秒数（過ぎていれば 1 秒）
- * - 無い・負の数（`-5`）・数でも日付でもない: 既定の秒数（DEFAULT_RETRY_AFTER_SECONDS）
- */
+/** Retry-After（秒数か HTTP の日付。英字を含むかで見分ける）を、待つ秒数（1 秒から 24 時間）に直す */
 export function retryAfterSeconds(header: string | null, now: number): number {
   const value = header?.trim() ?? "";
   if (/^\d+(?:\.\d+)?$/.test(value)) return clampDelay(Number(value));
@@ -252,12 +214,11 @@ export function retryAfterSeconds(header: string | null, now: number): number {
   return clampDelay((at - now) / 1000);
 }
 
-/** 失敗が failures 回続いた後に待つ秒数（30 秒から倍に延ばし、15 分で止める） */
 export function backoffSeconds(failures: number): number {
   return Math.min(MAX_BACKOFF_SECONDS, 30 * 2 ** Math.max(0, failures - 1));
 }
 
-/** `/fire` の応答の分け方。fired: 起動した・rate-limited: 上限（待ってやり直す）・retry: 間を空けてやり直す・fatal: やり直しても無駄 */
+/** rate-limited は待ってやり直す・retry は間を空けてやり直す・fatal はやり直しても無駄 */
 export type FireStatusKind = "fired" | "rate-limited" | "retry" | "fatal";
 
 export function classifyFireStatus(status: number): FireStatusKind {
@@ -267,7 +228,6 @@ export function classifyFireStatus(status: number): FireStatusKind {
   return "fatal";
 }
 
-/** `/fire` の応答から、セッションの ID と URL を取り出す（無ければ null） */
 export function parseFireResponse(body: unknown): {
   sessionId: string | null;
   sessionUrl: string | null;
@@ -280,7 +240,6 @@ export function parseFireResponse(body: unknown): {
   };
 }
 
-/** GitHub の応答の読むところ */
 export type GithubResponse = {
   status: number;
   retryAfter: string | null;
@@ -293,10 +252,7 @@ export type GithubVerdict =
   | { kind: "retry"; delaySeconds: number }
   | { kind: "fatal" };
 
-/**
- * GitHub の応答を分ける。ラベルを外すときの 404 は「もう付いていない」なので成功に数える（同じ写しを 2 回受けても結果を同じにする）。
- * 上限（429、残りが 0 か Retry-After 付きの 403）は Retry-After か上限が戻る時刻まで待つ。5xx は間を空けてやり直す。ほかはやり直しても無駄。
- */
+/** ラベルを外すときの 404 は「もう付いていない」なので成功に数える（同じ写しを 2 回受けても結果を同じにする） */
 export function classifyGithubResponse(
   r: GithubResponse,
   removing: boolean,
@@ -323,9 +279,8 @@ export function classifyGithubResponse(
 }
 
 /**
- * `/fire` の答えの、上限に関わるヘッダー（D1 の routine_fire_attempts に残す。Issue #186）。
- * headers: 許可リストに合ったヘッダーの JSON（名前は小文字、値は文字列。合うものが無ければ null）・
- * remaining: 残りの回数・resetAt: 上限が戻る時刻（ミリ秒）。読めなければ null
+ * `/fire` の答えの、上限に関わるヘッダー（D1 の routine_fire_attempts に残す）。headers は許可リストに合ったヘッダーの JSON
+ * （名前は小文字）。resetAt はエポックのミリ秒
  */
 export type FireRateLimit = {
   headers: string | null;
@@ -333,36 +288,32 @@ export type FireRateLimit = {
   resetAt: number | null;
 };
 
-/** 残す上限のヘッダーの値の長さの上限 */
 export const MAX_RATE_LIMIT_VALUE = 200;
 
-/** 残す上限のヘッダーの個数の上限 */
 export const MAX_RATE_LIMIT_HEADERS = 20;
 
 /** 残してよいヘッダーの名前の頭（これ以外は、retry-after だけ） */
 const RATE_LIMIT_PREFIXES = ["anthropic-ratelimit-", "x-ratelimit-", "ratelimit-"] as const;
 
-/** 残りの回数を読む名前（先にあるものから） */
+/** 先にあるものから読む */
 const REMAINING_HEADERS = [
   "anthropic-ratelimit-requests-remaining",
   "x-ratelimit-remaining",
   "ratelimit-remaining",
 ] as const;
 
-/** 上限が戻る時刻を読む名前（先にあるものから） */
+/** 先にあるものから読む */
 const RESET_HEADERS = [
   "anthropic-ratelimit-requests-reset",
   "x-ratelimit-reset",
   "ratelimit-reset",
 ] as const;
 
-/** RFC 3339 の時刻（`2026-12-16T07:41:00Z`・`2026-12-16T16:41:00.5+09:00`） */
 const RFC3339 = /^\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})$/;
 
 const isRateLimitHeader = (name: string): boolean =>
   name === "retry-after" || RATE_LIMIT_PREFIXES.some((p) => name.startsWith(p));
 
-/** 0 以上の整数の文字（前後の空白は除く）を数に直す。読めなければ null */
 const nonNegativeInt = (value: string): number | null => {
   const v = value.trim();
   if (!/^\d+$/.test(v)) return null;
@@ -370,11 +321,7 @@ const nonNegativeInt = (value: string): number | null => {
   return Number.isSafeInteger(n) ? n : null;
 };
 
-/**
- * 上限が戻る時刻の値を、エポックのミリ秒に直す。
- * RFC 3339 の時刻ならその時刻。整数なら、10^12 以上はエポックのミリ秒・10^9 以上はエポックの秒・それ未満は今からの秒数。
- * ほか（負の数・小数・HTTP の日付など）は null
- */
+/** 整数は、10^12 以上をエポックのミリ秒・10^9 以上をエポックの秒・それ未満を今からの秒数と読む */
 export function rateLimitResetAt(value: string, now: number): number | null {
   const v = value.trim();
   if (RFC3339.test(v)) {
@@ -389,12 +336,8 @@ export function rateLimitResetAt(value: string, now: number): number | null {
 }
 
 /**
- * `/fire` の答えのヘッダー（名前と値の組の並び）から、上限に関わるものを取り出す。時刻は引数で受ける。
- * - 残すのは、retry-after と、anthropic-ratelimit-・x-ratelimit-・ratelimit- で始まる名前だけ（名前は小文字にして比べる）。
- *   ほか（authorization・set-cookie・location など）は残さない。値は MAX_RATE_LIMIT_VALUE 文字で切り、
- *   MAX_RATE_LIMIT_HEADERS 個まで（並びの先にあるものから）残す。同じ名前が 2 回あれば先のものを使う。
- * - 残りの回数・上限が戻る時刻は、許可リストに合ったヘッダー（個数で切る前のもの）から、決めた名前の順に、最初に読めたものを使う。
- * - 合うものが 1 つも無ければ、3 つとも null
+ * `/fire` の答えのヘッダーから、上限に関わるものだけを残す（authorization・set-cookie などは残さない）。同じ名前が 2 回あれば
+ * 先のものを使う。残りの回数・上限が戻る時刻は、個数で切る前のヘッダーから読む
  */
 export function fireRateLimit(headers: Iterable<[string, string]>, now: number): FireRateLimit {
   const allowed = new Map<string, string>();

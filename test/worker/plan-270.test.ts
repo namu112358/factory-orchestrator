@@ -1,5 +1,5 @@
 /**
- * Approve 待ちで止まった係の PR（Issue #270）を、受け口から指揮・偽の GitHub まで通して確かめる。
+ * Approve 待ちで止まった係の PR を、受け口から指揮・偽の GitHub まで通して確かめる。
  * - 土台が進む（土台へ向けた PR のマージ・土台への送り）と、開いた PR のある Issue（レビュー待ち・Approve 待ち）だけを見直す。
  *   衝突していれば直しの回を起動する。同じマージの出来事が重なっても、見直しは Issue ごとに 1 回
  * - マージの列のチェックが「列のテストで落ちて外れた」を示していたら、直しの回を起動する。待っているだけ・列のチェックが無い
@@ -33,13 +33,13 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** 見直しで GitHub を読んだ回数（見直しの記録 plan_shadow の api_calls の和） */
+/** 見直しの記録 plan_shadow の api_calls の和 */
 const reads = (issue: number) =>
   count(
     "SELECT COALESCE(SUM(api_calls), 0) AS n FROM plan_shadow WHERE issue = ? AND engine = 'plan'",
     issue,
   );
-/** 見直しの回数（見直しの記録の行の数） */
+/** 見直しの記録の行の数 */
 const reviews = (issue: number) =>
   count("SELECT COUNT(*) AS n FROM plan_shadow WHERE issue = ? AND engine = 'plan'", issue);
 
@@ -58,7 +58,6 @@ const mergedElsewhere = (pr: number, at: number) => {
   };
 };
 
-/** 土台のブランチへの送り */
 const pushTo = (ref: string, deleted = false) => ({
   event: "push",
   payload: {

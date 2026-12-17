@@ -1,5 +1,5 @@
 /**
- * リファインメントと実装で、起動の口を分ける（Issue #129）。受け口から指揮・起動の受け手・/claim・/done まで流す。
+ * リファインメントと実装で、起動の口を分ける。受け口から指揮・起動の受け手・/claim・/done まで流す。
  * 外は偽の /fire（口ごとに分ける）と偽の GitHub だけ。ログイン名・URL・トークンはすべて作り物。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,7 +24,7 @@ const SHA1 = "1".repeat(40);
 
 const iso = (t: number) => new Date(t).toISOString();
 
-/** Issue のラベルを付けた（送り手と作った人は sender） */
+/** 送り手と作った人は sender */
 const labeled = (
   issue: number,
   label: string,
@@ -46,7 +46,7 @@ const labeled = (
   },
 });
 
-/** Pullfrog の合否のチェックが終わった（ブランチは `claude/issue-<番号>`） */
+/** ブランチは `claude/issue-<番号>` */
 const pullfrogFailed = (issue: number, pr: number, at: number) => ({
   event: "check_run",
   payload: {
@@ -70,7 +70,7 @@ const pullfrogFailed = (issue: number, pr: number, at: number) => ({
   },
 });
 
-/** 整えの後に、係が status:ready と implement:auto を写し、同じ見直しで実装（run 2）へ進んだ（人の門は無い。Issue #353） */
+/** 整えの後に、係が status:ready と implement:auto を写し、同じ見直しで実装（run 2）へ進んだ（人の門は無い） */
 async function readied(f: Factory, issue: number): Promise<void> {
   expect(f.github.labelsOf(issue), "係が status:ready と implement:auto を写した").toEqual(
     expect.arrayContaining(["status:ready", "implement:auto"]),
@@ -78,7 +78,7 @@ async function readied(f: Factory, issue: number): Promise<void> {
   expect(await f.planOf(issue)).toMatchObject({ turn: "ai", run: 2 });
 }
 
-/** 起動の試みの記録（呼んだ口・仕事。呼んだ順） */
+/** 呼んだ順 */
 const attempts = (issue: number) =>
   rows(
     `SELECT run, job, port, result FROM routine_fire_attempts

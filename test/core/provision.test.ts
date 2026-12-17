@@ -1,5 +1,5 @@
 /**
- * 新しいリポジトリの一式（キュー・ラベル・Webhook）のあるべき形と差分（Issue #349）。値はすべて作り物。
+ * 新しいリポジトリの一式（キュー・ラベル・Webhook）のあるべき形と差分。値はすべて作り物。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";

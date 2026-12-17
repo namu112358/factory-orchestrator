@@ -81,12 +81,9 @@ export type OtelMetricPoint = {
 
 /** 1 回に受ける記録（logs の記録・metrics の点）の数の上限。超えたら受け口は 413 */
 export const MAX_RECORDS = 2000;
-/** 記録の数が上限を超えた */
 export const TOO_MANY = "too-many";
 
-/** 文字列の値は 200 文字で切る */
 export const MAX_TEXT = 200;
-/** 属性の名前の一覧に入れる数の上限 */
 const MAX_KEYS = 100;
 
 /** イベントで残す記録の属性の名前（monitoring-usage の文書にある、本文を含まないもの） */
@@ -170,16 +167,14 @@ const SHORT_NAME = /^[a-z0-9_]{1,100}$/;
 const PERSON_KEY = /^(?:user|organization)\./;
 /** 本文（body）を名前として使ってよい形。これ以外の本文は読まずに捨てる */
 const NAME_IN_BODY = /^claude_code\.[a-z0-9_.]{1,100}$/;
-/** 名前が分からないイベントの名前 */
 export const UNKNOWN_EVENT = "(unknown)";
 
 export const TOOL_RESULT = "claude_code.tool_result";
 export const API_REQUEST = "claude_code.api_request";
 
 /**
- * 指揮への生存（heartbeat）にする記録の名前。道具の結果に加えて、API の呼び出しでも期限を延ばす
- * （道具を使わずに長く考えている間に、期限が切れないようにする。#48）。
- * スパン（otel_spans）は数えない（ログの記録だけで足りるかを先に測る）
+ * 指揮への生存（heartbeat）にする記録の名前。API の呼び出しでも期限を延ばすのは、道具を使わずに長く考えている間に
+ * 期限が切れないようにするため。スパン（otel_spans）は数えない（ログの記録だけで足りるかを先に測る）
  */
 export const HEARTBEAT_EVENTS: ReadonlySet<string> = new Set([TOOL_RESULT, API_REQUEST]);
 
@@ -188,7 +183,6 @@ type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** 配列か、無ければ空の配列。配列でも無しでもなければ null（形が合わない） */
 function listOf(o: Json, key: string): unknown[] | null {
   const v = o[key];
   if (v === undefined || v === null) return [];
@@ -215,7 +209,6 @@ function numberOf(v: unknown): number | null {
   return null;
 }
 
-/** 属性の一覧（KeyValue の配列）を、名前と素の値の表に直す。形の合わない要素は飛ばす */
 function attributesOf(list: unknown): { all: Map<string, Scalar | undefined>; keys: string[] } {
   const all = new Map<string, Scalar | undefined>();
   if (Array.isArray(list)) {
@@ -248,7 +241,6 @@ function intAtLeast(v: Scalar | undefined, min: number): number | null {
   return n !== null && Number.isSafeInteger(n) && n >= min ? n : null;
 }
 
-/** "true"/"false"（文字列）か真偽値を、真偽値に直す */
 function boolOf(v: Scalar | undefined): boolean | null {
   if (typeof v === "boolean") return v;
   if (v === "true") return true;
@@ -279,7 +271,6 @@ function eventNameOf(record: Json, attrs: Map<string, Scalar | undefined>): stri
   return UNKNOWN_EVENT;
 }
 
-/** resource から、Issue・回・セッションの ID を読む */
 function resourceOf(resource: unknown) {
   const { all, keys } = attributesOf(isObject(resource) ? resource.attributes : undefined);
   return {
@@ -293,7 +284,6 @@ function resourceOf(resource: unknown) {
 
 function toEvent(record: Json, res: ReturnType<typeof resourceOf>, receivedAt: number): OtelEvent {
   const { all, keys } = attributesOf(record.attributes);
-  // 記録の属性を先に見て、無ければ resource を見る
   const get = (key: string) => (all.has(key) ? all.get(key) : res.all.get(key));
   const name = eventNameOf(record, all);
   const isoTime = get("event.timestamp");
@@ -467,7 +457,6 @@ export function parseMetrics(
 /** スパンの状態（OTLP の Status.code。無ければ unset） */
 export type SpanStatus = "unset" | "ok" | "error";
 
-/** トレースの 1 つのスパンを残す形 */
 export type OtelSpan = {
   /** 重複を捨てる鍵（`<traceId>:<spanId>`）。どちらかが形に合わなければ null（受け口が中身から作る） */
   key: string | null;
@@ -578,7 +567,6 @@ function spanMillis(start: unknown, end: unknown): number | null {
   return Number(e - s) / 1_000_000;
 }
 
-/** スパンの events の名前（値・属性は読まない） */
 function eventNamesOf(events: unknown): string[] {
   if (!Array.isArray(events)) return [];
   const names = new Set<string>();
@@ -673,7 +661,6 @@ export function fingerprint(value: OtelEvent | OtelMetricPoint | OtelSpan): stri
   return JSON.stringify(Object.fromEntries(entries));
 }
 
-/** 生存の配送の ID（`otlp:<Issue>:<回>:<受けた分>`）。同じ分のものは 1 つにまとめる */
 export function heartbeatDeliveryId(issue: number, run: number, receivedAt: number): string {
   return `otlp:${issue}:${run}:${Math.floor(receivedAt / HEARTBEAT_INTERVAL_MS)}`;
 }
@@ -696,9 +683,8 @@ export function sessionsToResolve(events: readonly OtelEvent[]): string[][] {
 export const HEARTBEAT_INTERVAL_MS = 60_000;
 
 /**
- * 生存にする記録（HEARTBEAT_EVENTS: claude_code.tool_result・claude_code.api_request）のうち、Issue と回の分かるものを、
- * 指揮への生存（heartbeat）に直す。配送の ID は `otlp:<Issue>:<回>:<受けた分>` で、同じ分のものは 1 つにまとめる（受け箱が同じ ID の 2 回めを捨てるので、
- * 別々の送信でも 1 分に 1 回まで）。時刻は受けた時刻を使う（フックの知らせの生存と同じ）。
+ * 同じ分の配送の ID は 1 つにまとめる（受け箱が同じ ID の 2 回めを捨てるので、別々の送信でも 1 分に 1 回まで）。
+ * 時刻は受けた時刻を使う（フックの知らせの生存と同じ）。
  */
 export function heartbeatsFrom(
   events: readonly OtelEvent[],

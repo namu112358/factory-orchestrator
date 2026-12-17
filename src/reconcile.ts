@@ -9,8 +9,7 @@ import { githubConfig, readSweep, type ReconcileEnv, type RunStatus } from "./sw
 export { MAX_ISSUE_PAGES, readNetIssues, sweepIssues, type ReconcileEnv } from "./sweep.ts";
 
 /**
- * 1 回の突き合わせの答え（reconcile_runs に書く中身）。issues: 読んだ開いている Issue の数・swept: 見直しに積んだ Issue の数
- * （台帳の Issue を含む。GitHub を読めなかった回も積む）
+ * reconcile_runs に書く中身。swept: 台帳の Issue を含む（GitHub を読めなかった回も積む）
  */
 export type ReconcileResult = {
   status: RunStatus;
@@ -18,14 +17,14 @@ export type ReconcileResult = {
   apiCalls: number;
   issues: number | null;
   swept?: number;
-  /** 開いている Issue の題・担当者・作った人（毎時の人待ちのまとめが使う。Issue #71。GitHub を読めた回だけ） */
+  /** 毎時の人待ちのまとめが使う（GitHub を読めた回だけ） */
   issueMeta?: IssueMeta[];
 };
 
 /**
  * 毎時の突き合わせ。開いている Issue の一覧を読み、見直しに積む（docs/director.md の「毎時の突き合わせ」）。
  * 積むのは、開いていて合図のラベルか係が書くラベルがある Issue（sweepIssues）と、直近 1 時間に出来事があったのに見直しの記録が
- * 無い Issue（網。readNetIssues。Issue #202）と、指揮の台帳に終わっていない回・解いていない
+ * 無い Issue（網。readNetIssues）と、指揮の台帳に終わっていない回・解いていない
  * 人待ちがある Issue・前の見直しで係が進めている状態だった Issue（指揮の planSweep）。落ちた Webhook は、ここで拾う。
  * - 秘密の値（GITHUB_READ_TOKEN）かリポジトリの名前（GITHUB_REPOSITORY）が無ければ、GitHub を読まずに飛ばす。
  * - 一覧を読めなかった・上限に当たったときも、台帳の Issue と網の Issue は見直しに積む（見直しは 1 本ずつ読む）。
@@ -47,7 +46,7 @@ export async function runReconcile(
 /**
  * 1 回の突き合わせ（と渡し直し）の記録を D1 の reconcile_runs に書く。前の決まりの列（prs・fixes・records）は書かない
  * （prs は NULL、fixes・records は 0。reconcile_fixes にも書かない。列と表は残す）。
- * rowids: 突き合わせの始めに読んだ表ごとの rowid の最大（1 日の書き込みの見積もりの目印。Issue #271。src/d1-usage.ts。
+ * rowids: 突き合わせの始めに読んだ表ごとの rowid の最大（1 日の書き込みの見積もりの目印。src/d1-usage.ts。
  * 読めなければ null）。d1_rowids の列が無い D1（マイグレーション 0029 を当てる前に Worker を配った間）では、その列を除いて
  * 書く（目印だけを落とし、突き合わせの記録は残す）。
  */

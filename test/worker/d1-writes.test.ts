@@ -1,5 +1,5 @@
 /**
- * D1 に書く行を減らす（Issue #271）: 消した索引・1 日の書き込みの見積もり（GET /state の d1Writes）・問い合わせ。
+ * D1 に書く行を減らす: 消した索引・1 日の書き込みの見積もり（GET /state の d1Writes）・問い合わせ。
  */
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
