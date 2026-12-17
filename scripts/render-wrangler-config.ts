@@ -28,6 +28,7 @@ import { isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { displayEnvName, envNameRow, FLAG_VALUES } from "../src/core/env-names.ts";
+import { login } from "../src/core/person.ts";
 import { portsVarName } from "../src/core/ports.ts";
 
 export const VAR_PREFIX = "WORKER_VAR_";
@@ -37,7 +38,6 @@ export const SECRET_PREFIX = "WORKER_SECRET_";
  * ステップの頭のログに出す（値だけ伏せる）。名前にログイン名を入れず、値の中に置く
  */
 export const PORTS_BY_LOGIN = "ROUTINE_FIRE_PORTS_BY_LOGIN";
-const LOGIN = /^[A-Za-z0-9](?:-?[A-Za-z0-9]){0,38}$/;
 
 /** 環境の名前を、ログに出せる形にする（人ごとの名前の後ろを伏せる） */
 const shownName = (name: string): string => {
@@ -66,11 +66,11 @@ export const portsByLogin = (
       secrets,
       errors: [`${PORTS_BY_LOGIN} が {"<ログイン名>": [口の並び]} の形の JSON でない`],
     };
-  Object.entries(value).forEach(([login, ports], i) => {
+  Object.entries(value).forEach(([key, ports], i) => {
     const at = `${PORTS_BY_LOGIN} の ${i + 1} 番めの鍵`;
-    const name = portsVarName(login);
-    if (!LOGIN.test(login)) errors.push(`${at}がログイン名の形でない`);
-    else if (login.toLowerCase() === "default")
+    const name = portsVarName(key);
+    if (login(key) === null) errors.push(`${at}がログイン名の形でない`);
+    else if (key.toLowerCase() === "default")
       errors.push(
         `${at}に default は使えない（既定の口の控えは ${SECRET_PREFIX}ROUTINE_FIRE_PORTS_DEFAULT に置く）`,
       );

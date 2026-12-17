@@ -53,9 +53,40 @@ describe("checkValues", () => {
     assert.equal(r.code, 0);
     assert.match(r.report, /Cloudflare にだけある秘密の値（止めない）/);
     assert.match(r.report, /ROUTINE_FIRE_PORTS_<…>/);
-    assert.match(r.report, /ROUTINE_FIRE_PORTS_BY_LOGIN にまとめて置く/);
+    assert.match(r.report, /ROUTINE_FIRE_PORTS_<…> → ROUTINE_FIRE_PORTS_BY_LOGIN/);
     assert.ok(!r.report.includes("example-user"), "ログイン名を出さない");
     assert.ok(!r.report.includes("置き場: GitHub の環境だけ"));
+  });
+
+  it("GitHub から変数で配る名前が、Cloudflare に秘密の値で残っていれば止める", () => {
+    const r = checkValues(
+      bindings([
+        ...required.map((n): [string, string] => ["secret_text", n]),
+        ["secret_text", "AXIOM_DOMAIN"],
+      ]),
+      names(["AXIOM_DOMAIN"], []),
+    );
+    assert.equal(r.code, 2);
+    assert.match(
+      r.report,
+      /Cloudflare に秘密の値として残っている.*: AXIOM_DOMAIN。.*secret delete/,
+    );
+  });
+
+  it("Cloudflare にだけある秘密の値は、表の種類に合う移し先を出す", () => {
+    const r = checkValues(
+      bindings([
+        ...required.map((n): [string, string] => ["secret_text", n]),
+        ["secret_text", "AXIOM_DOMAIN"],
+        ["secret_text", "AXIOM_TOKEN"],
+      ]),
+      names([], []),
+    );
+    assert.equal(r.code, 0);
+    assert.match(
+      r.report,
+      /AXIOM_DOMAIN → WORKER_VAR_AXIOM_DOMAIN・AXIOM_TOKEN → WORKER_SECRET_AXIOM_TOKEN/,
+    );
   });
 
   it("表に無い名前は、止めずに出す", () => {

@@ -313,10 +313,15 @@ describe("renderConfig", () => {
     assert.deepEqual(errorsFor('{"a-user": [], "A-User": []}'), [
       "ROUTINE_FIRE_PORTS_BY_LOGIN の 2 番めの鍵が、前の鍵と同じ人になる（大文字と小文字は区別しない）",
     ]);
-    for (const bad of ["-a", "a-", "a--b", "a".repeat(40)])
+    for (const bad of ["-a", "a-", "a_b", "a".repeat(40)])
       assert.equal(errorsFor(JSON.stringify({ [bad]: [] })).length, 1, bad);
-    const longest = JSON.stringify({ ["a".repeat(39)]: [] });
-    assert.ok(renderConfig(base(), { ...FULL, ROUTINE_FIRE_PORTS_BY_LOGIN: longest }).ok);
+    // ログイン名の形は Worker と同じ判定（src/core/person.ts の login）。古いアカウントの `--` も受ける
+    for (const ok of ["a".repeat(39), "old--user"])
+      assert.ok(
+        renderConfig(base(), { ...FULL, ROUTINE_FIRE_PORTS_BY_LOGIN: JSON.stringify({ [ok]: [] }) })
+          .ok,
+        ok,
+      );
   });
 
   it("口の中身（1 組だけのオブジェクト・種類ごとの書き方）は、形を変えずに渡す", () => {

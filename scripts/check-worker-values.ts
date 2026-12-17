@@ -28,8 +28,12 @@ const join = (names: readonly string[]): string =>
   [...new Set(names.map(displayEnvName))].join("・");
 
 /** Cloudflare にだけある変数を、GitHub の環境のどの名前に移すか（表の種類で決まる） */
-const moveTo = (name: string): string =>
-  `${displayEnvName(name)} → ${envNameRow(name)?.kind === "secret" ? "WORKER_SECRET_" : "WORKER_VAR_"}${displayEnvName(name)}`;
+const moveTo = (name: string): string => {
+  const row = envNameRow(name);
+  if (row?.prefix)
+    return `${displayEnvName(name)} → ROUTINE_FIRE_PORTS_BY_LOGIN（ログイン名を鍵にした JSON）`;
+  return `${displayEnvName(name)} → ${row?.kind === "secret" ? "WORKER_SECRET_" : "WORKER_VAR_"}${displayEnvName(name)}`;
+};
 
 const namesOf = (value: unknown): ProvidedNames | null => {
   if (typeof value !== "object" || value === null) return null;
@@ -61,16 +65,17 @@ export function checkValues(bindingsText: string, namesText: string): CheckResul
     lines.push(
       `必ず要る秘密の値で、GitHub の環境にも Cloudflare にも無いもの（止める）: ${join(r.missingRequired)}。WORKER_SECRET_<名前> として環境の Secrets に置く`,
     );
+  if (r.secretsBlockingVars.length > 0)
+    lines.push(
+      `GitHub から変数として配る名前が、Cloudflare に秘密の値として残っている（同じ名前は配れないので止める）: ${join(r.secretsBlockingVars)}。Cloudflare の秘密の値を消してから配る（npx wrangler secret delete <名前>。ダッシュボードの Worker の Settings → Variables and Secrets でも消せる）`,
+    );
   if (r.cloudflareOnlyVars.length > 0)
     lines.push(
       `Cloudflare にだけある変数（配ると消えるので止める）。GitHub の環境に移す: ${r.cloudflareOnlyVars.map(moveTo).join("・")}`,
     );
   if (r.cloudflareOnlySecrets.length > 0)
     lines.push(
-      `Cloudflare にだけある秘密の値（止めない）。GitHub の環境の WORKER_SECRET_<名前> に移すと、置き場が 1 つになる: ${join(r.cloudflareOnlySecrets)}` +
-        (r.cloudflareOnlySecrets.some((n) => envNameRow(n)?.prefix)
-          ? "（人ごとの口 ROUTINE_FIRE_PORTS_<…> は、ROUTINE_FIRE_PORTS_BY_LOGIN にまとめて置く）"
-          : ""),
+      `Cloudflare にだけある秘密の値（止めない）。GitHub の環境に移すと、置き場が 1 つになる: ${r.cloudflareOnlySecrets.map(moveTo).join("・")}`,
     );
   if (r.unknownVars.length > 0)
     lines.push(`表に無い変数（もう読まない。配ると消える）: ${join(r.unknownVars)}`);
@@ -78,7 +83,10 @@ export function checkValues(bindingsText: string, namesText: string): CheckResul
     lines.push(
       `表に無い秘密の値（もう読まない。配りでは消えないので、要らなければ Cloudflare で消す）: ${join(r.unknownSecrets)}`,
     );
-  const stop = r.missingRequired.length > 0 || r.cloudflareOnlyVars.length > 0;
+  const stop =
+    r.missingRequired.length > 0 ||
+    r.cloudflareOnlyVars.length > 0 ||
+    r.secretsBlockingVars.length > 0;
   if (!stop && r.cloudflareOnlySecrets.length === 0)
     lines.push("置き場: GitHub の環境だけ（Cloudflare にだけある値は無い）");
   return { code: stop ? 2 : 0, report: lines.join("\n") };

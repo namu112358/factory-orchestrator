@@ -288,6 +288,11 @@ export type PlacementCheck = {
   unknownSecrets: string[];
   /** 必ず要る秘密の値で、GitHub にも Cloudflare にも無いもの */
   missingRequired: string[];
+  /**
+   * GitHub から変数として配る名前で、Cloudflare に秘密の値として残っているもの。配りは秘密の値を残すので、
+   * 同じ名前の変数を送ると Cloudflare に断られる。配る前に止める（Cloudflare の秘密の値を消してから配る）
+   */
+  secretsBlockingVars: string[];
 };
 
 /** 変数は wrangler.jsonc の vars が `plain_text`・`json` になる。ほかの種類（D1・キューなど）は見ない */
@@ -306,13 +311,16 @@ export function checkPlacement(
     unknownVars: [],
     unknownSecrets: [],
     missingRequired: [],
+    secretsBlockingVars: [],
   };
+  const providedVars = new Set(provided.vars);
   const cloudflareSecrets = new Set<string>();
   for (const { name, type } of cloudflare) {
     const isVar = VAR_BINDINGS.has(type);
     const isSecret = SECRET_BINDINGS.has(type);
     if (!isVar && !isSecret) continue;
     if (isSecret) cloudflareSecrets.add(name);
+    if (isSecret && providedVars.has(name)) out.secretsBlockingVars.push(name);
     if (given.has(name)) continue;
     const known = isKnownEnvName(name);
     if (isVar) (known ? out.cloudflareOnlyVars : out.unknownVars).push(name);

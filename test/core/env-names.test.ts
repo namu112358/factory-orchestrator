@@ -98,6 +98,18 @@ const varsOf = (names: readonly string[]): WorkerBinding[] =>
 const none = { vars: [], secrets: [] };
 
 describe("checkPlacement（Worker の今の名前と、GitHub の環境から配る名前の突き合わせ）", () => {
+  it("GitHub から変数で配る名前が Cloudflare に秘密の値で残っていれば、拾う（秘密の値で配る名前は拾わない）", () => {
+    const r = checkPlacement(
+      [
+        { name: "AXIOM_DOMAIN", type: "secret_text" },
+        { name: "AXIOM_TOKEN", type: "secret_text" },
+        { name: "WIP_LIMIT_TOTAL", type: "plain_text" },
+      ],
+      { vars: ["AXIOM_DOMAIN", "WIP_LIMIT_TOTAL"], secrets: ["AXIOM_TOKEN"] },
+    );
+    assert.deepEqual(r.secretsBlockingVars, ["AXIOM_DOMAIN"]);
+  });
+
   it("全部 GitHub から配れば、何も出ない（Cloudflare にある名前は上書きされる）", () => {
     const r = checkPlacement([...secretsOf(secretRequired), ...varsOf(["DIRECTOR_MODE"])], {
       vars: ["DIRECTOR_MODE", "GIT_SHA"],
@@ -109,6 +121,7 @@ describe("checkPlacement（Worker の今の名前と、GitHub の環境から配
       unknownVars: [],
       unknownSecrets: [],
       missingRequired: [],
+      secretsBlockingVars: [],
     });
   });
 
