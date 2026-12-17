@@ -1,5 +1,5 @@
 import { backoffSeconds, DEFAULT_RETRY_AFTER_SECONDS } from "./core/dispatch.ts";
-import { reconcileWindow } from "./core/reconcile.ts";
+import { reconcileWindow } from "./core/reconcile-window.ts";
 import {
   classifySlack,
   commentBody,

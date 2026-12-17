@@ -28,11 +28,6 @@ export function parseIssues(json: unknown): IssueView[] {
   });
 }
 
-/** Cron の予定の時刻を時に切り捨てた時刻 */
-export function reconcileWindow(scheduledTime: number): number {
-  return Math.floor(scheduledTime / 3_600_000) * 3_600_000;
-}
-
 /** 網（出来事があったのに見直しの記録が無い Issue）から、1 回の突き合わせで足す数の上限 */
 export const NET_LIMIT = 50;
 

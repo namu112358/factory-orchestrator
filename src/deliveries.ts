@@ -11,7 +11,8 @@ import {
   MAX_DELIVERY_PAGES,
   type DeliveryCount,
 } from "./core/catch-up.ts";
-import { githubConfig, GithubApiError, GithubReader, type ReconcileEnv } from "./sweep.ts";
+import { GithubApiError, GithubReader } from "./github-reader.ts";
+import { githubConfig, type ReconcileEnv } from "./sweep.ts";
 
 /** 配達の一覧の次のページの位置（`Link` の rel="next" の URL の cursor） */
 function cursorOf(next: string | null): string | null {

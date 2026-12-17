@@ -1,9 +1,9 @@
+import { loginKey } from "./person.ts";
 /**
  * 盤面（`GET /board`）: 決め方 plan の台帳を、人がブラウザで見る 1 枚の HTML の表にする。
  * 外のスクリプト・フォント・画像は読み込まない（埋め込みの CSS だけ）。鍵・合言葉・起動の口の値は受け取らない。
  */
-import type { SlotKind } from "./gate.ts";
-import { loginKey } from "./person.ts";
+import type { SlotKind } from "./slot.ts";
 import type { Job, Turn } from "./types.ts";
 
 /** plan の見直しの答えの控えに、持ち主を足したもの */

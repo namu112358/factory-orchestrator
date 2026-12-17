@@ -2,12 +2,12 @@ import * as v from "valibot";
 
 import { backoffSeconds, DEFAULT_RETRY_AFTER_SECONDS, retryAfterSeconds } from "./dispatch.ts";
 import { SLACK_DEF } from "./flow.ts";
-import { occupiesSlot, type Owners, slotKindOf } from "./gate.ts";
 import { loginKey } from "./person.ts";
 import type { Limits } from "./ports.ts";
 import { APPROVAL_REMIND_MS, HUMAN_REMIND_MS } from "./rules.ts";
 import { finiteNumber, intAtLeast, nonEmptyText, positiveInt, record } from "./schema.ts";
 import { CONTINUE_ACTION_ID, continueValue, releaseKindOf } from "./slack-action.ts";
+import { occupiesSlot, type Owners, slotKindOf } from "./slot.ts";
 import { usageAlerts } from "./sql-usage.ts";
 import type { IssueState } from "./types.ts";
 
