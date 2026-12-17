@@ -16,7 +16,8 @@ import { rejectJson } from "./rejection.ts";
  * （Issue #306。呼んだアカウントだけ。アカウントの名前の順）。
  * firePortOrder: 今の口の選び方（FIRE_PORT_ORDER。first・most-room。Issue #306）。
  * d1: 指揮が D1 に書けているか・送り待ちの記録の数・最後に書けた時刻と書けなかった時刻・この時間帯に書いた行と上限・
- * 書き終える見込み（Issue #249・#284。D1 に書けない間は failing が true になり、pending が溜まる）。
+ * 書き終える見込み（Issue #249・#284。D1 に書けない間は failing が true になり、pending が溜まる）と、溜め置きの上限
+ * （outboxLimit）・今日捨てた細かい記録の数（dropped。Issue #321）。
  * ports: 起動の上限（429）で今待っている口の名前（D1 の routine_fire_attempts.port と同じ）と、待つ終わりの時刻
  * （Issue #201。過ぎた口は出さない。口の URL・起動の ID・トークンは出さない）。
  * accountRests: 使用量の上限で休んだとみなしたアカウント（Issue #308）。owner: 口の持ち主（既定の口は null）・account: 設定で付けた
@@ -25,7 +26,7 @@ import { rejectJson } from "./rejection.ts";
  * plan の各行の fireWait: 上限で起動を待っている間だけ、受け直す時刻（until）と待たせた口（port。決まらなければ null）。
  * 起動中の借り・待っていないときは null（Issue #201）。読むだけで、指揮には書き込まない。
  * sqlUsage: 指揮の SQLite の今日（UTC）の読み・書きの行・上限・上限に対する割合・しきい値と、動きごとの読み・書きの行
- * （byOp。Issue #285・#309。docs/director.md）。読んだこと自体も、指揮の今日の数えに入る（合図の終わりに sql_usage_ops の行を書く）。
+ * （byOp。Issue #285・#309。docs/director.md）と、書く量を絞っているか（throttle。Issue #321）。読んだこと自体も、指揮の今日の数えに入る（合図の終わりに sql_usage_ops の行を書く）。
  * unavailable: 配り直しの直後で、指揮が前の版のまま動き、呼んだ関数が無かった（Issue #272）項目の名前。その項目は答えから抜く
  * （fireLimits が無ければ ports を抜き、plan の各行の fireWait は null）。抜いていなければ空の配列。
  * 「関数が無い」以外の誤りは、そのまま落とす（500）。
