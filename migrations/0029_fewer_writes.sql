@@ -28,8 +28,6 @@
 --   github_events を全部読む）・otel_events_session・otel_spans_session（セッションで引く）・plan_shadow_issue_at（網と plan の
 --   見直しの記録を Issue で引く）。
 --
--- 番号: 0026 は migrations-next/0026_repository_split.sql に取ってあるので、今ある最新（0028）の次の 0029 にする。
---
 -- 配る順: 先に当て、その後で Worker を配る。逆にしても落ちない: 配った Worker は、reconcile_runs に d1_rowids の列が無ければ
 --   その列を除いて毎時の記録を書く（目印だけが無い。GET /state の d1Writes は since・ratio が null）。前の版の Worker は新しい
 --   列に触らず、消した索引に頼らないので、当てた後も書ける。何度流しても同じにはならない（ADD COLUMN は 2 回めで落ちる）ので、

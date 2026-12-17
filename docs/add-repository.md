@@ -16,7 +16,7 @@ D1 は作りません（共有の 1 つ。[repositories.md](repositories.md)）�
 ## 流れ
 
 1. **決める**: 見るリポジトリ（`owner/name`）・Worker の名前・キューの名前の頭（`QUEUE_PREFIX`）を決めます。分けて配る考え方とキューの名前の付け方は [repositories.md](repositories.md) の「決めたこと」「2 つめのリポジトリに配る手順」にあります。今の仕組みが動いているリポジトリに影で並べるときは、先に [runbook-shadow.md](runbook-shadow.md) の「先に結論」「前提」を読みます。
-2. **D1 の形を確かめる**: 2 つめのリポジトリを配る前に済ませておくマイグレーション（`0025`・`0026`）は、[repositories.md](repositories.md) の「当てる順」にあります。
+2. **D1 の形を確かめる**: 2 つめのリポジトリを配る前に済ませておくマイグレーション（`0025`・`0031`）は、[repositories.md](repositories.md) の「当てる順」にあります。
 3. **GitHub の環境と値（人）**: [deploy.md](deploy.md) の「初めて入れる」の 2 に従い、Worker の GitHub の環境を作り、配りの値と Worker の値（`WORKER_SECRET_<名前>`・`WORKER_VAR_<名前>`）を置きます。どの値を置くかは [repositories.md](repositories.md) の「環境に置く値」「秘密の値」です。
 4. **キューを作る（スクリプト）**: 下の「スクリプトで作る」を、まず dry-run で流し、`--apply` で作ります。この段で、ラベルと Webhook も一緒に作れます。Webhook の秘密の値がまだ無ければ、Webhook だけ後（6 で配った後）で、もう一度流して作ります。
 5. **配る Worker に並べる（人）**: 環境の名前を、リポジトリの変数 `DEPLOY_ENVIRONMENTS` に足します。配りは、必ず要る秘密の値が環境に無いと止まります（名前・要るかどうか・用途は `src/core/env-names.ts` の表 1 か所）。

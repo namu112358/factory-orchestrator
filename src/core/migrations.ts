@@ -1,7 +1,7 @@
 /**
  * マイグレーションの番号の重なりの判定。
  * 並んで進む 2 つの PR が同じ番号のマイグレーションを作ると、名前の順で当たり、番号で順を読む人が取り違える。
- * 検査は test/core/migrations.test.ts が `migrations/` の実際の一覧を読んで流す（`migrations-next/` は対象にしない）。
+ * 検査は test/core/migrations.test.ts が `migrations/` の実際の一覧を読んで流す。
  * 欠番（番号の飛び）は落とさない。
  */
 
