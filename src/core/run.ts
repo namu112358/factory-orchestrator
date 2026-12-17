@@ -1,12 +1,9 @@
 import { MAX_FIRE_WAIT_MS } from "./rules.ts";
 import { parsePreReview, type PreReview } from "./prereview.ts";
+import { END_DEF } from "./flow.ts";
 import type { Job } from "./types.ts";
 
-/**
- * Routine の 1 回の終わり方。pr-created: PR を作った・refined: Issue を整え終え、AI の実装を勧める（implement:auto）・
- * refined-interactive: Issue を整え終え、人と対話するセッションで進める（implement:interactive。仕組みのファイルに触るときなど）・
- * fixed: 指摘と落ちた検査を直してブランチを更新した・blocked: 確認事項で止まった・failed: 失敗した
- */
+/** Routine の 1 回の終わり方（意味・受ける仕事・その後は flow.json の ends） */
 export type DoneOutcome =
   | "pr-created"
   | "refined"
@@ -24,21 +21,9 @@ export const DONE_OUTCOMES: readonly DoneOutcome[] = [
   "failed",
 ];
 
-/**
- * 仕事ごとに受ける終わり方。blocked・failed はどの仕事でも受ける。pr-created は実装とレビューの起こし直し、refined・refined-interactive は整えだけ、
- * fixed は直しだけ。
- * 仕事を足すときは、ここに足す（足さないと、その仕事の終わり方は合わないとして断る）。
- */
-const OUTCOMES_BY_JOB: Readonly<Record<Job, readonly DoneOutcome[]>> = {
-  implement: ["pr-created", "blocked", "failed"],
-  rereview: ["pr-created", "blocked", "failed"],
-  refine: ["refined", "refined-interactive", "blocked", "failed"],
-  fix: ["fixed", "blocked", "failed"],
-};
-
-/** 終わり方が、回を取ったときの仕事に合うか（合わない `/done` は受けずに断る。Routine は failed で呼び直せる） */
+/** 終わり方が、回を取ったときの仕事に合うか（flow.json の ends の jobs。合わない `/done` は受けずに断る。Routine は failed で呼び直せる） */
 export function outcomeFits(job: Job, outcome: DoneOutcome): boolean {
-  return OUTCOMES_BY_JOB[job].includes(outcome);
+  return END_DEF[outcome].jobs.includes(job);
 }
 
 /** `/claim` の本文。sessionId は任意（Routine のセッションの ID。OpenTelemetry の記録を回に結ぶ） */

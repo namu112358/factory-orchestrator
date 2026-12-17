@@ -29,6 +29,7 @@
  * 同じ頭の commit に、直しを 2 度頼まない（回の行の頭の commit で見分ける）。GitHub の時刻と係の時計は比べない
  * （例外は、開き直した PR の見分け。pullPhase。Issue #225）。
  */
+import { END_DEF, JOB_DEF, WAIT_DEF } from "./flow.ts";
 import { initialState, selectToStart, type Owners } from "./gate.ts";
 import { type LabelFlags, labelFlags } from "./labels.ts";
 import {
@@ -55,11 +56,11 @@ import {
 } from "./rules.ts";
 import type { IssueState, Job, Turn, Work } from "./types.ts";
 
-/**
- * 回の終わり方（Routine の終わり方と、係が決める期限切れ・起動の失敗・止めた）。stopped: 人が止めた（needs:* を付けた・引き取った・
- * Issue を閉じた）ので、係が降ろした。期限切れに数えず、出し直さない
- */
-export type RunEnd = DoneOutcome | "expired" | "fire-failed" | "stopped";
+/** 係が決める回の終わり方（意味は flow.json の ends）。止めた回は期限切れに数えず、出し直さない */
+export const DIRECTOR_ENDS = ["expired", "fire-failed", "stopped"] as const;
+
+/** 回の終わり方（Routine の終わり方と、係が決めるもの） */
+export type RunEnd = DoneOutcome | (typeof DIRECTOR_ENDS)[number];
 
 /**
  * 台帳の回の行（時刻はどれも係の時計）。requestedAt: 頼んだ・firedAt: 起動した（`/fire` が受けた）・claimedAt: 取った・
@@ -82,16 +83,7 @@ export type RunRow = {
   madePr: number | null;
 };
 
-/**
- * 人待ちの理由（台帳に持つ）。answer: Routine が問いで止まった・routine-failed: Routine の失敗・expired: 期限切れが続いた・
- * fire-failed: 起動の失敗・check-halted: チェックの取り消し・承認待ち・fix-limit: 直しの上限・ready-failed: Ready の失敗・
- * pr-closed: 係の PR がマージされずに閉じた・human: 人が止めた（人が needs:* を付けた）・
- * missing: 係が着手した後で、続けるのに要る合図が足りない・pr-missing: 実装の回が PR を作ったと終えたのに、外の番の期限
- * （OUTSIDE_DEADLINE_MS）を過ぎても、その PR が見えない・reopened: 人が閉じて開き直した係の PR が、チェックが通っているのに、
- * 開き直した後に頭の commit が替わっていない（Mergify は新しい commit が積まれるまでマージの列に入れ直さない。Issue #225）・
- * pr-merged: 係の回が作った PR がマージされたが、Issue が開いたまま（PR の本文が Refs など。係は Issue を閉じず、知らせるだけ。
- * Issue #310）
- */
+/** 人待ちの理由（台帳に持つ）。書き先・知らせ・解け方・原因・人がすることは flow.json の waits */
 export const WAIT_REASONS = [
   "answer",
   "routine-failed",
@@ -108,7 +100,6 @@ export const WAIT_REASONS = [
   "pr-merged",
 ] as const;
 
-/** 人待ちの理由の型（WAIT_REASONS から導く。人が何をするかの手引きは docs/human-wait.md） */
 export type WaitReason = (typeof WAIT_REASONS)[number];
 
 /**
@@ -144,21 +135,9 @@ export type Ledger = {
 };
 
 /** 人待ちの、書き先に出す理由（人が止めた・足りないものは、人が付けたものに触らない） */
-const WAIT_KIND: Readonly<Record<WaitReason, WaitKind | null>> = {
-  answer: "answer",
-  "routine-failed": "help",
-  expired: "help",
-  "fire-failed": "help",
-  "check-halted": "help",
-  "fix-limit": "help",
-  "ready-failed": "help",
-  "pr-closed": "help",
-  human: null,
-  missing: null,
-  "pr-missing": "help",
-  reopened: "help",
-  "pr-merged": "help",
-};
+const WAIT_KIND = Object.fromEntries(WAIT_REASONS.map((r) => [r, WAIT_DEF[r].kind])) as Readonly<
+  Record<WaitReason, WaitKind | null>
+>;
 
 /** 人待ちの原因を見る今の姿 */
 type Now = { pull: ObservedPull | null; flags: LabelFlags };
@@ -190,8 +169,8 @@ const failed = (pull: ObservedPull): boolean =>
   pull.queueFailed;
 
 /**
- * 理由ごとの「原因が今の姿から消えたか」（係が人がラベルを外さなくても解く条件）。時刻は使わない。null は係が解かない
- * （人がラベルを外すまで待つ）
+ * 理由ごとの「原因が今の姿から消えたか」（係が人がラベルを外さなくても解く条件。flow.json の waits の unlock を述語にしたもの）。
+ * 時刻は使わない。null は係が解かない（人がラベルを外すまで待つ）
  */
 const UNLOCKS: Readonly<Record<WaitReason, ((row: WaitRow, now: Now) => boolean) | null>> = {
   expired: (_, n) => passed(n.pull),
@@ -224,8 +203,7 @@ export const selfUnlocks = (reason: WaitReason): boolean => UNLOCKS[reason] !== 
 /** 人待ちの理由の書き先のラベルの種類（answer → needs:answer・help → needs:help・null → 係はラベルを書かない） */
 export const waitKindOf = (reason: WaitReason): WaitKind | null => WAIT_KIND[reason];
 
-/** 人がラベルを外して解ける理由（足りないものは、合図がそろうまで解かない） */
-const humanReleasable = (reason: WaitReason): boolean => reason !== "missing";
+const humanReleasable = (reason: WaitReason): boolean => WAIT_DEF[reason].humanRelease;
 
 /**
  * 係がすること（台帳に書くものと、GitHub に書くもの）。
@@ -329,18 +307,11 @@ function expiredTail(runs: readonly RunRow[]): number {
 }
 
 /** 回の終わり方から、係が出す人待ちの理由 */
-const WAIT_OF_END: Partial<Record<RunEnd, WaitReason>> = {
-  blocked: "answer",
-  failed: "routine-failed",
-  "fire-failed": "fire-failed",
-};
+const WAIT_OF_END: Partial<Record<RunEnd, WaitReason>> = Object.fromEntries(
+  Object.values(END_DEF).flatMap((e) => (e.wait === null ? [] : [[e.id, e.wait]])),
+);
 
-const phaseOfJob: Readonly<Record<Job, Phase>> = {
-  refine: "refining",
-  implement: "implementing",
-  fix: "fixing",
-  rereview: "review-wait",
-};
+const phaseOfJob = (job: Job): Phase => JOB_DEF[job].phase;
 
 /** 状態を導く（書くことは決めない） */
 function derive(ledger: Ledger, obs: Observed, now: number): Derived {
@@ -574,7 +545,7 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
     pull?.state === "closed" ? raise("pr-closed", null, pull.headSha) : null;
 
   // 5. 進行中の回
-  if (active !== null) return result({ phase: phaseOfJob[active.job], nextAt: runNextAt });
+  if (active !== null) return result({ phase: phaseOfJob(active.job), nextAt: runNextAt });
 
   // 6. 最後に終わった回の終わり方（止めた回は、期限切れに数えず、出し直さない。人が解いたら、合図と関門で決める）
   const work = runs.filter((r) => r.job !== "rereview");
@@ -595,7 +566,7 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
           if (closed) return result(closed);
         } else {
           return result({
-            phase: phaseOfJob[last.job],
+            phase: phaseOfJob(last.job),
             reissue: last.job,
             nextAt: now + START_DEADLINE_MS,
           });

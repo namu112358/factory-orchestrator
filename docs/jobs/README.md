@@ -34,7 +34,7 @@
 | 着手の合図が崩れた                   | 何もしない                                                    | 何もしない                                       | 何もしない                                       |
 
 - やめた回の起動・`/claim`・`/done` は、回の番号が合わないので受け流します。
-- 着手の合図は、`status:ready` と `implement:auto` がそろい、`implement:interactive`・`needs:answer`・`needs:help` が無いことです（[../labels.md](../labels.md)）。人が合図を直にそろえた Issue（`refine` が無い）は、実装へ進みます。合図と `refine` が両方あれば、合図が勝ちます（実装へ進む）。
+- 着手の合図は、`status:ready` と `implement:auto` がそろい、`implement:interactive`・`needs:answer`・`needs:help` が無いことです（`src/core/labels.ts` の `startSignal`）。人が合図を直にそろえた Issue（`refine` が無い）は、実装へ進みます。合図と `refine` が両方あれば、合図が勝ちます（実装へ進む）。
 - 整えが `blocked` で止まった後（人の番）に、質問に答えて先へ進めるには、`needs:answer` を外す（もう一度整える）か、`needs:answer` を外して合図をそろえる（実装へ進む）。
 - 整えの AI の番の間に、PR やレビューの出来事が来ても、番を動かしません（整えは PR を作らない）。
 - 指揮が写した `status:ready`・`implement:auto` の Webhook が戻ってきても、実装の待ち・実装の AI の番は動きません。

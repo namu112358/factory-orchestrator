@@ -4,19 +4,11 @@
  * 人の番からの戻し方（resume）・整える仕事の終わり方・前の名前のラベルを読み替えないこと、を確かめる。
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import { labelNames } from "../../src/core/dispatch.ts";
 import { toTurnEvent } from "../../src/core/github.ts";
-import {
-  isHumanLabel,
-  isSignalLabel,
-  LABEL_SPECS,
-  LABELS,
-  labelFlags,
-  startSignal,
-} from "../../src/core/labels.ts";
+import { isHumanLabel, isSignalLabel, labelFlags, startSignal } from "../../src/core/labels.ts";
 import { STATUS_LABELS, WRITTEN_LABELS } from "../../src/core/rules.ts";
 import { DONE_OUTCOMES, outcomeFits, parseDoneInput } from "../../src/core/run.ts";
 
@@ -172,38 +164,5 @@ describe("ラベルの写しの答え（labelNames）", () => {
     assert.equal(labelNames({ message: "x" }), null);
     assert.equal(labelNames([{ id: 1 }]), null);
     assert.equal(labelNames(null), null);
-  });
-});
-
-describe("docs/labels.md", () => {
-  const doc = readFileSync(new URL("../../docs/labels.md", import.meta.url), "utf8");
-
-  it("係が書くラベルのすべてについて、作るコマンド（名前・説明・色）がある", () => {
-    for (const label of Object.values(LABELS)) {
-      assert.match(
-        doc,
-        new RegExp(`-f name='${label}' -f color='[0-9a-f]{6}' -f description='[^']+'`),
-        label,
-      );
-    }
-  });
-
-  it("LABEL_SPECS の名前は LABELS と同じ組で、色と説明は表と作るコマンドと同じ（Issue #349）", () => {
-    assert.deepEqual(new Set(LABEL_SPECS.map((l) => l.name)), new Set(Object.values(LABELS)));
-    assert.equal(LABEL_SPECS.length, Object.values(LABELS).length);
-    for (const spec of LABEL_SPECS) {
-      // 表の行: | `名前` | 意味 | だれが付ける | `色` |
-      const row = doc.split("\n").find((line) => line.startsWith(`| \`${spec.name}\``));
-      assert.ok(row, spec.name);
-      const cells = row.split("|").map((c) => c.trim());
-      assert.equal(cells[4], `\`${spec.color}\``, spec.name);
-      // 作るコマンド
-      assert.ok(
-        doc.includes(
-          `-f name='${spec.name}' -f color='${spec.color}' -f description='${spec.description}'`,
-        ),
-        spec.name,
-      );
-    }
   });
 });

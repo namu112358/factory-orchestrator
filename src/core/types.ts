@@ -1,19 +1,12 @@
 /** Issue の番。ai: Routine が実装する・外: PR のレビューや CI を待つ・人: 人が決める・待ち: 関門の前で空きを待つ・終わり: マージされたか閉じた */
 export type Turn = "ai" | "outside" | "human" | "waiting" | "done";
 
-/**
- * AI の番で Routine に頼む仕事（台帳に持つ「次に起動する仕事」）。
- * refine: Issue の本文を着手できる形にする（リファインメント）（ラベル refine で始まる）・implement: 実装する（今までの流れ）・
- * fix: PR の指摘と落ちた検査を直す（外の番で Pullfrog の合否か CI が失敗したとき）。
- * 前からある台帳の行は、implement として読む。
- */
-export type Work = "refine" | "implement" | "fix";
+/** Routine に頼む仕事（意味と手順の置き場は flow.json と docs/jobs/<仕事>.md）。前からある台帳の行は、implement として読む */
+export const JOBS = ["refine", "implement", "fix", "rereview"] as const;
+export type Job = (typeof JOBS)[number];
 
-/**
- * Routine に頼む仕事。implement: 実装（出し直しも同じ）・refine: Issue のリファインメント（出し直しも同じ）・
- * fix: 指摘と落ちた検査の直し（出し直しも同じ）・rereview: レビューの起こし直し（外の番の期限切れ）。仕事を足すときは、ここと docs/jobs/ に手順のファイルを足す
- */
-export type Job = Work | "rereview";
+/** AI の番で台帳に持つ「次に起動する仕事」（レビューの起こし直しを除く） */
+export type Work = Exclude<Job, "rereview">;
 
 /**
  * 指揮が GitHub に写す・外すラベル（Issue #66 の組。core/labels.ts）。

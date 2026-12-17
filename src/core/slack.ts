@@ -1,4 +1,5 @@
 import { backoffSeconds, DEFAULT_RETRY_AFTER_SECONDS, retryAfterSeconds } from "./dispatch.ts";
+import { SLACK_DEF } from "./flow.ts";
 import { occupiesSlot, type Owners, slotKindOf } from "./gate.ts";
 import { loginKey } from "./person.ts";
 import type { Limits } from "./ports.ts";
@@ -12,67 +13,34 @@ import type { IssueState } from "./types.ts";
  */
 
 /**
- * 人の番の理由。answer: 問いへの答え待ち・help: 助けが要る（失敗・チェックが止まった・Ready にできない）・
- * expired: 期限切れが続いた・fire: 起動できなかった・pr-closed: PR が閉じた・approve: Approve 待ち（人が確かめる PR）・
- * interactive: 人と対話するセッションで進める・missing: 続けるのに要る合図が足りない（Issue #136）・
- * reopened: 開き直した PR が Mergify の列に戻っていない（Issue #225）・pr-merged: PR はマージされたが Issue が開いたまま
- * （Issue #310）・other: ほかの理由。
- * approval は人の番の理由ではなく、Approve 待ちが APPROVAL_REMIND_MS 動かないときの DM の理由（Issue #122。番は外の番のまま）
+ * 人の番の知らせの理由（文とすることは flow.json の slack）。approval は人の番の理由ではなく、Approve 待ちが APPROVAL_REMIND_MS
+ * 動かないときの DM の理由（Issue #122。番は外の番のまま）
  */
-export type HumanReason =
-  | "approval"
-  | "answer"
-  | "help"
-  | "expired"
-  | "fire"
-  | "pr-closed"
-  | "approve"
-  | "interactive"
-  | "missing"
-  | "reopened"
-  | "pr-merged"
-  | "other";
+export const HUMAN_REASONS = [
+  "approval",
+  "answer",
+  "help",
+  "expired",
+  "fire",
+  "pr-closed",
+  "approve",
+  "interactive",
+  "missing",
+  "reopened",
+  "pr-merged",
+  "other",
+] as const;
+
+export type HumanReason = (typeof HUMAN_REASONS)[number];
+
+const fromFlow = (pick: (r: HumanReason) => string): Record<HumanReason, string> =>
+  Object.fromEntries(HUMAN_REASONS.map((r) => [r, pick(r)])) as Record<HumanReason, string>;
 
 /** 理由の文（Slack の文面に入れる） */
-export const REASON_TEXT: Record<HumanReason, string> = {
-  approval: "Approve を待っている",
-  answer: "問いへの答え待ち",
-  help: "助けが要る",
-  expired: "期限切れが続いた",
-  fire: "起動できなかった",
-  "pr-closed": "PR が閉じた",
-  approve: "Approve 待ち",
-  interactive: "対話のセッションで進める",
-  missing: "続けるのに要る合図（status:ready と implement:auto）がそろっていない",
-  reopened: "開き直した PR が Mergify の列に戻っていない",
-  "pr-merged": "PR はマージされたが Issue が開いたまま",
-  other: "人の番になった",
-};
+export const REASON_TEXT = fromFlow((r) => SLACK_DEF[r].text);
 
-/**
- * 理由ごとの、人がすること（DM の「すること:」の行。Issue #353）。人待ちの手引き（docs/human-wait.md）の「人がすること」を
- * 1 行に縮めたもの。help は、いくつかの人待ち（Routine の失敗・チェックが止まった・直しの上限・Ready にできない・PR が見えない）
- * をまとめた理由なので、どれにも当てはまる手にする
- */
-export const ACTION_TEXT: Record<HumanReason, string> = {
-  approval:
-    "PR のチェック（check・pullfrog-approval）と Mergify の状態を確かめる。止まっていれば流し直す",
-  answer: "Issue のコメントの問いに答え、答え終えたら needs:answer を外す",
-  help: "Issue と PR のコメント・チェックを見て原因を直し、続けてよければ needs:help を外す",
-  expired:
-    "Routine が起動できているか・PR のチェックが止まっていないかを確かめ、続けてよければ needs:help を外す",
-  fire: "起動の口の設定と Routine の状態を確かめて直し、needs:help を外す",
-  "pr-closed": "PR を開き直すか、進め方を Issue に書いて needs:help を外す",
-  approve: "PR の差分を確かめ、よければ Approve する",
-  interactive:
-    "対話のセッションで進める。AI に回すなら implement:interactive を外して implement:auto を付ける",
-  missing:
-    "AI に続けさせるなら status:ready と implement:auto を付ける（整え直すなら refine）。人が進めるなら何もしない",
-  reopened: "PR のブランチに土台の最新を取り込むか、空でない commit を積む",
-  "pr-merged":
-    "PR の差分が受入条件を満たしていれば Issue を閉じる。残りがあれば Issue に書いて needs:help を外す",
-  other: "Issue を開いて、今の状態を確かめる",
-};
+/** 理由ごとの、人がすること（DM の「すること:」の行。Issue #353） */
+export const ACTION_TEXT = fromFlow((r) => SLACK_DEF[r].action);
 
 const isReason = (v: unknown): v is HumanReason =>
   typeof v === "string" && Object.hasOwn(REASON_TEXT, v);
