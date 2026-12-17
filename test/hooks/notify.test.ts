@@ -172,24 +172,26 @@ describe("失敗してもセッションを止めない", () => {
   });
 
   it("手元の HTTP サーバーへ、鍵はヘッダで・JSON は本文で届く", async () => {
-    const got = await new Promise<{ path?: string; auth?: string; body: string }>((resolve) => {
-      const server = createServer((req, res) => {
-        let body = "";
-        req.on("data", (d) => (body += d));
-        req.on("end", () => {
-          res.end("ok");
-          server.close();
-          resolve({ path: req.url, auth: req.headers["x-factory-signal-key"] as string, body });
+    const got = await new Promise<{ path?: string | undefined; auth?: string; body: string }>(
+      (resolve) => {
+        const server = createServer((req, res) => {
+          let body = "";
+          req.on("data", (d) => (body += d));
+          req.on("end", () => {
+            res.end("ok");
+            server.close();
+            resolve({ path: req.url, auth: req.headers["x-factory-signal-key"] as string, body });
+          });
         });
-      });
-      server.listen(0, "127.0.0.1", () => {
-        const { port } = server.address() as { port: number };
-        void runHook(
-          { hook_event_name: "Stop", session_id: "s9" },
-          { FACTORY_SIGNAL_URL: `http://127.0.0.1:${port}/`, FACTORY_SIGNAL_KEY: KEY },
-        );
-      });
-    });
+        server.listen(0, "127.0.0.1", () => {
+          const { port } = server.address() as { port: number };
+          void runHook(
+            { hook_event_name: "Stop", session_id: "s9" },
+            { FACTORY_SIGNAL_URL: `http://127.0.0.1:${port}/`, FACTORY_SIGNAL_KEY: KEY },
+          );
+        });
+      },
+    );
     assert.equal(got.path, "/signal");
     assert.equal(got.auth, KEY);
     assert.equal(JSON.parse(got.body).kind, "stop");

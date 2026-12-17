@@ -25,7 +25,7 @@ const event = (o: {
   ccr?: string | null;
   tool?: string;
   success?: boolean;
-  errorType?: string;
+  errorType?: string | undefined;
   decision?: string;
   source?: string;
   status?: number;

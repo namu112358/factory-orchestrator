@@ -56,7 +56,7 @@ afterEach(() => {
 
 type Patchable = { notify: (notices: DmNotice[]) => Promise<void> };
 
-const slackEnv = (extra: Partial<SlackEnv> = {}): SlackEnv =>
+const slackEnv = (extra: { [K in keyof SlackEnv]?: SlackEnv[K] | undefined } = {}): SlackEnv =>
   ({
     ...env,
     DIRECTOR_MODE: "live",
