@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.0](https://github.com/namu112358/poc-routines-metrics-20261215/compare/v0.2.0...v0.3.0) (2026-12-17)
+
+
+### 足したこと
+
+* **release:** Release の本文に機能の絵文字を付け、種類を型で出し、PR のリンクを PR の URL にする ([#408](https://github.com/namu112358/poc-routines-metrics-20261215/issues/408)) ([cd11596](https://github.com/namu112358/poc-routines-metrics-20261215/commit/cd11596e73a376c3c938a937e0787bec0423b2a6)), closes [#406](https://github.com/namu112358/poc-routines-metrics-20261215/issues/406)
+* **slack:** 人の番の DM を Block Kit にし、Issue と PR をリンクのボタンにする ([#407](https://github.com/namu112358/poc-routines-metrics-20261215/issues/407)) ([627a00d](https://github.com/namu112358/poc-routines-metrics-20261215/commit/627a00da8b335dd96fb41c5972db7770c46065af)), closes [#402](https://github.com/namu112358/poc-routines-metrics-20261215/issues/402)
+
+
+### 直したこと
+
+* **release:** release-please の行の末尾の closes を読み、閉じた Issue を Issue の列に出す ([#413](https://github.com/namu112358/poc-routines-metrics-20261215/issues/413)) ([e35111b](https://github.com/namu112358/poc-routines-metrics-20261215/commit/e35111bff5f58d92168141ea0e6a4003d0b9fea1)), closes [#406](https://github.com/namu112358/poc-routines-metrics-20261215/issues/406)
+
 ## [0.2.0](https://github.com/namu112358/poc-routines-metrics-20261215/compare/v0.1.0...v0.2.0) (2026-12-17)
 
 
