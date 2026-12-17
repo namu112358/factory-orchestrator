@@ -9,6 +9,8 @@ import {
   digestId,
   digestText,
   digestWanted,
+  dmBlocks,
+  type DmBlock,
   dmText,
   type DigestNotice,
   type DmNotice,
@@ -174,11 +176,14 @@ async function finishRow(
   }
 }
 
+/** 何を送るか。blocks があれば、text は通知とブロックを出せない所の文になる */
+type SlackMessage = { text: string; blocks?: DmBlock[] };
+
 /** 本文は残さない */
 async function postMessage(
   token: string,
   channel: string,
-  text: string,
+  message: SlackMessage,
   attempts: number,
   d: SlackDeps,
 ): Promise<{ verdict: SlackVerdict; httpStatus: number | null; error: string | null }> {
@@ -190,7 +195,7 @@ async function postMessage(
         authorization: `Bearer ${token}`,
         "content-type": "application/json; charset=utf-8",
       },
-      body: JSON.stringify({ channel, text, unfurl_links: false, unfurl_media: false }),
+      body: JSON.stringify({ channel, ...message, unfurl_links: false, unfurl_media: false }),
       signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
     });
   } catch (error) {
@@ -216,14 +221,14 @@ async function sendOne(
   env: SlackEnv,
   token: string,
   row: NoticeRow & { slackId: string },
-  text: string,
+  message: SlackMessage,
   attempts: number,
   d: SlackDeps,
 ): Promise<SendOne> {
   const claim = await claimRow(env, row, d.now());
   if (claim === "final") return { kind: "done" };
   if (claim === "busy") return { kind: "retry", delaySeconds: SLACK_LEASE_MS / 1000 };
-  const sent = await postMessage(token, row.slackId, text, attempts, d);
+  const sent = await postMessage(token, row.slackId, message, attempts, d);
   const result = noticeResult(sent.verdict, attempts);
   await finishRow(env, row.id, result, sent.httpStatus, sent.error, d.now());
   if (result === "gave-up") console.error("Slack の知らせをあきらめました", row.kind, row.id);
@@ -318,18 +323,19 @@ async function handleDm(
     ...new Set(read.meta.people.flatMap((login) => users.get(login.toLowerCase()) ?? [])),
   ];
   if (ids.length === 0) return skip("no-slack-user");
-  const text = dmText({
+  const input = {
     repository: env.GITHUB_REPOSITORY ?? "",
     issue: notice.issue,
     title: read.meta.title,
     reason: notice.reason,
     pr: notice.pr,
     remind: notice.remind === true,
-  });
+  };
+  const dm = { text: dmText(input), blocks: dmBlocks(input) };
   let delay: number | null = null;
   for (const slackId of ids) {
     const row = { ...base, id: `${notice.id}:${slackId}`, slackId };
-    const sent = await sendOne(env, token, row, text, message.attempts, d);
+    const sent = await sendOne(env, token, row, dm, message.attempts, d);
     if (sent.kind === "retry") delay = Math.max(delay ?? 0, sent.delaySeconds);
   }
   if (delay === null) message.ack();
@@ -359,7 +365,14 @@ async function handleDigest(
     env.GITHUB_REPOSITORY ?? "",
     notice.at,
   );
-  const sent = await sendOne(env, token, { ...base, slackId: channel }, text, message.attempts, d);
+  const sent = await sendOne(
+    env,
+    token,
+    { ...base, slackId: channel },
+    { text },
+    message.attempts,
+    d,
+  );
   if (sent.kind === "retry") message.retry({ delaySeconds: sent.delaySeconds });
   else message.ack();
 }
@@ -389,7 +402,7 @@ async function handleRest(
       : parseSlackUsers(env.SLACK_USERS).get(notice.owner.toLowerCase());
   if (slackId === undefined) return skip("no-slack-user");
   const text = restDmText({ until: notice.until });
-  const sent = await sendOne(env, token, { ...base, slackId }, text, message.attempts, d);
+  const sent = await sendOne(env, token, { ...base, slackId }, { text }, message.attempts, d);
   if (sent.kind === "retry") message.retry({ delaySeconds: sent.delaySeconds });
   else message.ack();
 }
