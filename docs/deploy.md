@@ -18,6 +18,7 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 - `<名前>` に使える名前と、秘密の値か変数か・要るか・用途は、`src/core/env-names.ts` の表 1 か所にあります。表に無い名前・頭の違う名前（秘密の値を `WORKER_VAR_` に置いたなど）は、配る前に止まります。GitHub の名前は `GITHUB_` で始められないので、頭を付けています。
 - 入・切の値は、どれも `true` か `false` で書きます。ほかの値（`1` など）は止まります。
 - Worker ごとに要るもの: 秘密の値は `wrangler.jsonc` の `secrets.required` の 6 つ、変数は `WORKER_VAR_DIRECTOR_MODE`（`live` か `shadow`）・`WORKER_VAR_ROUTINE_FIRE_URL`・`WORKER_VAR_WORKER_PUBLIC_URL`・`WORKER_VAR_GITHUB_REPOSITORY`。ほかは、使う機能のものだけ置きます。
+- 人ごとの起動の口（`ROUTINE_FIRE_PORTS_<ログイン名>`）だけは、名前にログイン名が入るので、Secrets の `ROUTINE_FIRE_PORTS_BY_LOGIN` に、ログイン名を鍵にした JSON でまとめて置きます（配りが人ごとに分けて入れる。[routines.md](routines.md) の「口を登録する手順」）。
 - リポジトリ全体の Secrets には置きません。Routine が作るブランチのワークフローからも読めるためです。環境の Secrets は、環境の Deployment branches（main だけ）からしか読めません。
 - 全 Worker で同じ値（API トークン・アカウント・D1）も、環境ごとに置きます（環境は値を引き継がない）。手元の一時ファイルから `gh secret set -f <ファイル> --env <環境>` で一度に入れられます（入れた後はファイルを消す）。
 
@@ -44,7 +45,7 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 
 - Worker は 1 つずつ順に配ります。D1 は共有なので、マイグレーションを当てるのは最初の Worker の回だけで、承認も 1 度です。後の Worker は、当てたものを見て当てずに配ります。1 つの Worker で止まっても、ほかは配ります。
 - 配りは 1 列に並びます。承認を待っている間に次のマージが来たら、それは待ち、さらに次が来たら、待っていたものと入れ替わります（main の先頭だけを配る）。
-- ログには、本物の値を出しません（Secrets は GitHub が `***` に伏せる。wrangler の出す URL は `<URL>` に替える。人ごとの名前のログイン名は出さない）。
+- ログには、本物の値を出しません（Secrets は GitHub が `***` に伏せる。wrangler の出す URL は `<URL>` に替える。人ごとの名前のログイン名は出さない）。ただし、Secrets の名前は、ステップの頭のログに出ます（環境の Secrets をまるごと渡すため）。名前に人の情報を入れません。
 
 ## 初めて入れる（持ち主。1 度）
 

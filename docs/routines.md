@@ -189,9 +189,10 @@ Routine の起動の API は、1 つの口で 1 時間に約 30 回までです�
    ]
    ```
 
-3. その人の秘密の値として、Worker の GitHub の環境の Secrets に `WORKER_SECRET_ROUTINE_FIRE_PORTS_<名前>` で置き、配ります（[deploy.md](deploy.md)）。名前は、ログイン名を大文字にし `-` を `_` に替えたものです（例: `dev-a` → `WORKER_SECRET_ROUTINE_FIRE_PORTS_DEV_A`。GitHub のログイン名に `_` は使えないので、重ならない）。配りのログとまとめには、この名前の後ろ（ログイン名）を出しません。
-4. 人を足す・口を替えるときは、その人の値だけを置き直して配ります。外すときは、環境から消し、Cloudflare の秘密の値も消します（`npx wrangler secret delete ROUTINE_FIRE_PORTS_DEV_A`。配りは秘密の値を消さないため。Cloudflare の文書の「Wrangler will not delete your secrets … unless you run `wrangler secret delete <key>`」）。
-5. 既定の口に控えを足すときは、同じ形の並びを `ROUTINE_FIRE_PORTS_DEFAULT` に入れます（1 つめは `ROUTINE_FIRE_URL`・`ROUTINE_FIRE_TOKEN` のまま）。そのため、ログイン名が `default` の人は登録できません。
+3. Worker の GitHub の環境の Secrets の `ROUTINE_FIRE_PORTS_BY_LOGIN` に、ログイン名を鍵にして、その人の並びを足し、配ります（例: `{"dev-a": [ … ], "dev-b": [ … ]}`。[deploy.md](deploy.md)）。配りが、人ごとの秘密の値 `ROUTINE_FIRE_PORTS_<名前>` に分けて入れます。名前は、ログイン名を大文字にし `-` を `_` に替えたものです（例: `dev-a` → `ROUTINE_FIRE_PORTS_DEV_A`。GitHub のログイン名に `_` は使えないので、重ならない）。
+   - 人ごとに `WORKER_SECRET_ROUTINE_FIRE_PORTS_<名前>` で置くと、配りの前に止まります。配りは環境の Secrets をまるごと渡し、GitHub は Secrets の名前（値は伏せる）をステップの頭の公開のログに出すので、名前にログイン名を入れないためです。配りのまとめにも、ログイン名を出しません。
+4. 人を足す・口を替えるときは、`ROUTINE_FIRE_PORTS_BY_LOGIN` のその人の鍵だけを書き換えて配ります。外すときは、その人の鍵を消して配り、Cloudflare の秘密の値も消します（`npx wrangler secret delete ROUTINE_FIRE_PORTS_DEV_A`。配りは秘密の値を消さないため。Cloudflare の文書の「Wrangler will not delete your secrets … unless you run `wrangler secret delete <key>`」）。
+5. 既定の口に控えを足すときは、同じ形の並びを `ROUTINE_FIRE_PORTS_DEFAULT`（環境では `WORKER_SECRET_ROUTINE_FIRE_PORTS_DEFAULT`）に入れます（1 つめは `ROUTINE_FIRE_URL`・`ROUTINE_FIRE_TOKEN` のまま）。そのため、ログイン名が `default` の人は登録できません（`ROUTINE_FIRE_PORTS_BY_LOGIN` の鍵にも使えない）。
 6. 合わない値は使わず、Worker の記録（`console.error`）に、同じ値については 1 回だけ出します。人は名前の順で何人めか、口は何番めかだけを出します（ログイン名・URL・トークンは出しません）。
    - 値が JSON として読めない・口が 1 つも無い・使える口が 1 つも無い: その人は「登録はあるが使える口が無い」とし、既定の口では起動せず（既定の口はほかの人のアカウント）、起動せずに人の番にします（`routine_fire_attempts` の `detail` は `no-routine`）。ほかの人には響きません。
    - 名前の形が合わない（大文字・数字・`_` でない）: だれの値か分からないので、だれの登録にもしません。

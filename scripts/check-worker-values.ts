@@ -67,7 +67,10 @@ export function checkValues(bindingsText: string, namesText: string): CheckResul
     );
   if (r.cloudflareOnlySecrets.length > 0)
     lines.push(
-      `Cloudflare にだけある秘密の値（止めない）。GitHub の環境の WORKER_SECRET_<名前> に移すと、置き場が 1 つになる: ${join(r.cloudflareOnlySecrets)}`,
+      `Cloudflare にだけある秘密の値（止めない）。GitHub の環境の WORKER_SECRET_<名前> に移すと、置き場が 1 つになる: ${join(r.cloudflareOnlySecrets)}` +
+        (r.cloudflareOnlySecrets.some((n) => envNameRow(n)?.prefix)
+          ? "（人ごとの口 ROUTINE_FIRE_PORTS_<…> は、ROUTINE_FIRE_PORTS_BY_LOGIN にまとめて置く）"
+          : ""),
     );
   if (r.unknownVars.length > 0)
     lines.push(`表に無い変数（もう読まない。配ると消える）: ${join(r.unknownVars)}`);

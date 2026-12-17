@@ -53,6 +53,7 @@ describe("checkValues", () => {
     assert.equal(r.code, 0);
     assert.match(r.report, /Cloudflare にだけある秘密の値（止めない）/);
     assert.match(r.report, /ROUTINE_FIRE_PORTS_<…>/);
+    assert.match(r.report, /ROUTINE_FIRE_PORTS_BY_LOGIN にまとめて置く/);
     assert.ok(!r.report.includes("example-user"), "ログイン名を出さない");
     assert.ok(!r.report.includes("置き場: GitHub の環境だけ"));
   });

@@ -20,15 +20,68 @@
  * - QUEUE_PREFIX: キューの名前の頭（終わりの `-fire`・`-github-sync`・`-slack`・`-axiom` は wrangler.jsonc のまま）
  * - WORKER_VAR_<名前>: Worker の変数。WORKER_SECRET_<名前>: Worker の秘密の値（Secrets だけ）。
  *   どちらも src/core/env-names.ts の表にある名前だけ（GitHub の名前は GITHUB_ で始められないため、頭を付ける）
+ * - ROUTINE_FIRE_PORTS_BY_LOGIN: 人ごとの起動の口（Secrets だけ）。`{"<ログイン名>": [口の並び]}` を、
+ *   人ごとの秘密の値 ROUTINE_FIRE_PORTS_<ログイン名> に分けて入れる
  */
 import { writeFileSync, readFileSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { displayEnvName, envNameRow, FLAG_VALUES } from "../src/core/env-names.ts";
+import { portsVarName } from "../src/core/ports.ts";
 
 export const VAR_PREFIX = "WORKER_VAR_";
 export const SECRET_PREFIX = "WORKER_SECRET_";
+/**
+ * 人ごとの起動の口をまとめて置く名前。ワークフローは環境の Secrets を toJSON(secrets) で渡し、GitHub はそのキーを
+ * ステップの頭のログに出す（値だけ伏せる）。名前にログイン名を入れず、値の中に置く
+ */
+export const PORTS_BY_LOGIN = "ROUTINE_FIRE_PORTS_BY_LOGIN";
+const LOGIN = /^[A-Za-z0-9](?:-?[A-Za-z0-9]){0,38}$/;
+
+/** 環境の名前を、ログに出せる形にする（人ごとの名前の後ろを伏せる） */
+const shownName = (name: string): string => {
+  for (const prefix of [SECRET_PREFIX, VAR_PREFIX])
+    if (name.startsWith(prefix)) return `${prefix}${displayEnvName(name.slice(prefix.length))}`;
+  return name;
+};
+
+/**
+ * ROUTINE_FIRE_PORTS_BY_LOGIN の値を、人ごとの秘密の値に分ける。口の中身は Worker が確かめる（docs/routines.md）。
+ * 誤りの文には、ログイン名を出さず、何番めの鍵かだけを出す
+ */
+export const portsByLogin = (
+  raw: string,
+): { secrets: Record<string, string>; errors: string[] } => {
+  const errors: string[] = [];
+  const secrets: Record<string, string> = {};
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    value = undefined;
+  }
+  if (!isObject(value))
+    return {
+      secrets,
+      errors: [`${PORTS_BY_LOGIN} が {"<ログイン名>": [口の並び]} の形の JSON でない`],
+    };
+  Object.entries(value).forEach(([login, ports], i) => {
+    const at = `${PORTS_BY_LOGIN} の ${i + 1} 番めの鍵`;
+    const name = portsVarName(login);
+    if (!LOGIN.test(login)) errors.push(`${at}がログイン名の形でない`);
+    else if (login.toLowerCase() === "default")
+      errors.push(
+        `${at}に default は使えない（既定の口の控えは ${SECRET_PREFIX}ROUTINE_FIRE_PORTS_DEFAULT に置く）`,
+      );
+    else if (typeof ports !== "object" || ports === null)
+      errors.push(`${at}の値が口の設定（JSON の並びかオブジェクト）でない`);
+    else if (name in secrets)
+      errors.push(`${at}が、前の鍵と同じ人になる（大文字と小文字は区別しない）`);
+    else secrets[name] = JSON.stringify(ports);
+  });
+  return { secrets, errors };
+};
 
 /** 配りが `--var` で入れる変数。環境には置かない */
 const DEPLOY_SET_VARS: ReadonlySet<string> = new Set(["GIT_SHA"]);
@@ -279,10 +332,14 @@ export const renderConfig = (base: unknown, env: Env): Rendered => {
     const key = name.slice((isVar ? VAR_PREFIX : SECRET_PREFIX).length);
     const v = read(name);
     if (v === undefined || (isVar && key in original.vars)) continue;
-    const shown = isVar ? name : `${SECRET_PREFIX}${displayEnvName(key)}`;
+    const shown = shownName(name);
     const row = envNameRow(key);
     if (row === undefined) {
       errors.push(`${shown} は表（src/core/env-names.ts）に無い名前（書き間違い？）`);
+    } else if (row.prefix) {
+      errors.push(
+        `${shown} は名前にログイン名が入り、配りのログに出る。${PORTS_BY_LOGIN} に、ログイン名を鍵にした JSON でまとめて置く（docs/routines.md）`,
+      );
     } else if (DEPLOY_SET_VARS.has(key)) {
       errors.push(`${shown} は配りが入れる。環境には置かない`);
     } else if (isVar && row.kind === "secret") {
@@ -298,6 +355,13 @@ export const renderConfig = (base: unknown, env: Env): Rendered => {
       given.push(shown);
       secrets[key] = v;
     }
+  }
+  const byLogin = read(PORTS_BY_LOGIN);
+  if (byLogin !== undefined) {
+    const ports = portsByLogin(byLogin);
+    errors.push(...ports.errors);
+    Object.assign(secrets, ports.secrets);
+    given.push(`${PORTS_BY_LOGIN}（${Object.keys(ports.secrets).length} 人）`);
   }
   config.vars = vars;
 
@@ -333,11 +397,10 @@ export const valuesOf = (env: Env): { values: Env; errors: string[] } => {
   const secrets = parse("GH_SECRETS");
   const vars = parse("GH_VARS");
   for (const name of Object.keys(vars).sort()) {
-    if (name.startsWith(SECRET_PREFIX))
-      errors.push(
-        `${SECRET_PREFIX}${displayEnvName(name.slice(SECRET_PREFIX.length))} が Variables にある（値がログに出る）。Secrets に置く`,
-      );
-    if (name in secrets) errors.push(`${name} が Secrets と Variables の両方にある。1 つにする`);
+    if (name.startsWith(SECRET_PREFIX) || name === PORTS_BY_LOGIN)
+      errors.push(`${shownName(name)} が Variables にある（値がログに出る）。Secrets に置く`);
+    if (name in secrets)
+      errors.push(`${shownName(name)} が Secrets と Variables の両方にある。1 つにする`);
   }
   const rest = Object.fromEntries(
     Object.entries(env).filter(([k]) => k !== "GH_SECRETS" && k !== "GH_VARS"),

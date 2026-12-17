@@ -269,15 +269,72 @@ describe("renderConfig", () => {
     assert.ok(renderConfig(base(), { ...FULL, WORKER_VAR_PLAN_WRITE_STATUS: "false" }).ok);
   });
 
-  it("人ごとの名前は、誤りの文でも前置きだけ", () => {
+  it("人ごとの口は ROUTINE_FIRE_PORTS_BY_LOGIN から、人ごとの秘密の値に分ける", () => {
+    const ports = [{ url: "https://example.invalid/fire", token: "t" }];
     const r = renderConfig(base(), {
       ...FULL,
-      "WORKER_SECRET_ROUTINE_FIRE_PORTS_example-user": "[]",
+      ROUTINE_FIRE_PORTS_BY_LOGIN: JSON.stringify({ "example-user": ports, other2: [] }),
     });
     assert.ok(r.ok);
-    assert.deepEqual(Object.keys(r.secrets), ["ROUTINE_FIRE_PORTS_example-user"]);
-    assert.ok(r.given.includes("WORKER_SECRET_ROUTINE_FIRE_PORTS_<…>"));
-    assert.ok(!r.given.join().includes("example-user"));
+    assert.deepEqual(r.secrets["ROUTINE_FIRE_PORTS_EXAMPLE_USER"], JSON.stringify(ports));
+    assert.equal(r.secrets["ROUTINE_FIRE_PORTS_OTHER2"], "[]");
+    assert.ok(r.names.secrets.includes("ROUTINE_FIRE_PORTS_EXAMPLE_USER"));
+    assert.ok(r.given.includes("ROUTINE_FIRE_PORTS_BY_LOGIN（2 人）"));
+    assert.ok(!r.given.join().toLowerCase().includes("example"));
+  });
+
+  it("名前にログイン名を入れた人ごとの口は止める（ログに出る）。誤りの文は前置きだけ", () => {
+    for (const name of [
+      "WORKER_SECRET_ROUTINE_FIRE_PORTS_EXAMPLE_USER",
+      "WORKER_VAR_ROUTINE_FIRE_PORTS_EXAMPLE_USER",
+    ]) {
+      const errors = errorsOf({ ...FULL, [name]: "[]" });
+      assert.equal(errors.length, 1);
+      assert.match(errors[0] ?? "", /ROUTINE_FIRE_PORTS_<…> は名前にログイン名が入り/);
+      assert.ok(!errors.join().includes("EXAMPLE"));
+    }
+  });
+
+  it("ROUTINE_FIRE_PORTS_BY_LOGIN の誤りは、何番めの鍵かだけを出す", () => {
+    const errorsFor = (v: string): string[] =>
+      errorsOf({ ...FULL, ROUTINE_FIRE_PORTS_BY_LOGIN: v });
+    assert.deepEqual(errorsFor("[]"), [
+      'ROUTINE_FIRE_PORTS_BY_LOGIN が {"<ログイン名>": [口の並び]} の形の JSON でない',
+    ]);
+    assert.deepEqual(errorsFor('{"ok-user": [], "bad_user": []}'), [
+      "ROUTINE_FIRE_PORTS_BY_LOGIN の 2 番めの鍵がログイン名の形でない",
+    ]);
+    assert.deepEqual(errorsFor('{"Default": []}'), [
+      "ROUTINE_FIRE_PORTS_BY_LOGIN の 1 番めの鍵に default は使えない（既定の口の控えは WORKER_SECRET_ROUTINE_FIRE_PORTS_DEFAULT に置く）",
+    ]);
+    assert.deepEqual(errorsFor('{"a-user": "x"}'), [
+      "ROUTINE_FIRE_PORTS_BY_LOGIN の 1 番めの鍵の値が口の設定（JSON の並びかオブジェクト）でない",
+    ]);
+    assert.deepEqual(errorsFor('{"a-user": [], "A-User": []}'), [
+      "ROUTINE_FIRE_PORTS_BY_LOGIN の 2 番めの鍵が、前の鍵と同じ人になる（大文字と小文字は区別しない）",
+    ]);
+    for (const bad of ["-a", "a-", "a--b", "a".repeat(40)])
+      assert.equal(errorsFor(JSON.stringify({ [bad]: [] })).length, 1, bad);
+    const longest = JSON.stringify({ ["a".repeat(39)]: [] });
+    assert.ok(renderConfig(base(), { ...FULL, ROUTINE_FIRE_PORTS_BY_LOGIN: longest }).ok);
+  });
+
+  it("口の中身（1 組だけのオブジェクト・種類ごとの書き方）は、形を変えずに渡す", () => {
+    const one = { url: "https://example.invalid/fire", token: "t" };
+    const byKind = { refine: [one], implement: [one] };
+    const r = renderConfig(base(), {
+      ...FULL,
+      ROUTINE_FIRE_PORTS_BY_LOGIN: JSON.stringify({ "a-user": one, "b-user": byKind }),
+    });
+    assert.ok(r.ok);
+    assert.deepEqual(JSON.parse(r.secrets["ROUTINE_FIRE_PORTS_A_USER"] ?? ""), one);
+    assert.deepEqual(JSON.parse(r.secrets["ROUTINE_FIRE_PORTS_B_USER"] ?? ""), byKind);
+  });
+
+  it("既定の口の控え（ROUTINE_FIRE_PORTS_DEFAULT）は、名前のまま置ける", () => {
+    const r = renderConfig(base(), { ...FULL, WORKER_SECRET_ROUTINE_FIRE_PORTS_DEFAULT: "[]" });
+    assert.ok(r.ok);
+    assert.equal(r.secrets["ROUTINE_FIRE_PORTS_DEFAULT"], "[]");
   });
 
   it("shadow も受ける", () => {
@@ -328,6 +385,21 @@ describe("valuesOf（ワークフローが渡す環境の Secrets・Variables）
     assert.deepEqual(errors, [
       "WORKER_SECRET_SIGNAL_KEY が Variables にある（値がログに出る）。Secrets に置く",
       "WORKER_VAR_WORKER_PUBLIC_URL が Secrets と Variables の両方にある。1 つにする",
+    ]);
+  });
+
+  it("人ごとの口を Variables に置いたときは誤り。名前のログイン名は伏せる", () => {
+    const { errors } = valuesOf({
+      GH_SECRETS: JSON.stringify({ WORKER_SECRET_ROUTINE_FIRE_PORTS_EXAMPLE_USER: "[]" }),
+      GH_VARS: JSON.stringify({
+        ROUTINE_FIRE_PORTS_BY_LOGIN: "{}",
+        WORKER_SECRET_ROUTINE_FIRE_PORTS_EXAMPLE_USER: "[]",
+      }),
+    });
+    assert.deepEqual(errors, [
+      "ROUTINE_FIRE_PORTS_BY_LOGIN が Variables にある（値がログに出る）。Secrets に置く",
+      "WORKER_SECRET_ROUTINE_FIRE_PORTS_<…> が Variables にある（値がログに出る）。Secrets に置く",
+      "WORKER_SECRET_ROUTINE_FIRE_PORTS_<…> が Secrets と Variables の両方にある。1 つにする",
     ]);
   });
 

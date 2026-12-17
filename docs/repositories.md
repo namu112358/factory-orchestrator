@@ -117,7 +117,7 @@ npx wrangler queues create routines-metrics-second-axiom
 
 ### 秘密の値
 
-秘密の値は Worker ごとです。`secrets.required` の 6 つ（`GITHUB_WEBHOOK_SECRET`・`SIGNAL_KEY`・`STATE_READ_KEY`・`ROUTINE_FIRE_TOKEN`・`ROUTINE_CLAIM_KEY`・`GITHUB_WRITE_TOKEN`）と、使う任意の値（`GITHUB_READ_TOKEN`・`OTLP_KEY`・`ROUTINE_FIRE_PORTS_*`・Slack の値）を、その Worker の環境の Secrets に `WORKER_SECRET_<名前>` で置きます。配りが入れます。鍵は、1 つめのリポジトリと別の値にします（片方が漏れても、もう片方に届かない）。
+秘密の値は Worker ごとです。`secrets.required` の 6 つ（`GITHUB_WEBHOOK_SECRET`・`SIGNAL_KEY`・`STATE_READ_KEY`・`ROUTINE_FIRE_TOKEN`・`ROUTINE_CLAIM_KEY`・`GITHUB_WRITE_TOKEN`）と、使う任意の値（`GITHUB_READ_TOKEN`・`OTLP_KEY`・Slack の値など）を、その Worker の環境の Secrets に `WORKER_SECRET_<名前>` で置きます。人ごとの起動の口だけは、名前にログイン名が入るので、`ROUTINE_FIRE_PORTS_BY_LOGIN` にまとめて置きます（[routines.md](routines.md) の「口を登録する手順」）。配りが入れます。鍵は、1 つめのリポジトリと別の値にします（片方が漏れても、もう片方に届かない）。
 
 GitHub のトークンは、そのリポジトリだけに権限のあるものにします。
 

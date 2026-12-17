@@ -111,6 +111,16 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
     );
   });
 
+  it("Worker の URL は、Secrets と Variables のどちらに置いても読む", () => {
+    const reads = worker.match(/WORKER_PUBLIC_URL: \$\{\{.*\}\}/g) ?? [];
+    assert.equal(reads.length, 3);
+    for (const r of reads)
+      assert.equal(
+        r,
+        "WORKER_PUBLIC_URL: ${{ secrets.WORKER_VAR_WORKER_PUBLIC_URL || vars.WORKER_VAR_WORKER_PUBLIC_URL }}",
+      );
+  });
+
   it("Cloudflare にだけある値の確かめは、マイグレーションの前に流れる", () => {
     const names = steps(j.get("estimate") ?? "").map((s) => /- name: (.*)/.exec(s)?.[1] ?? "");
     const check = names.indexOf("Cloudflare にだけある値を確かめる");
