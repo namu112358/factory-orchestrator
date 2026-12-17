@@ -23,8 +23,7 @@ export type MigrationOverlap = {
 const NUMBERED = /^(\d{4})_.*\.sql$/;
 
 export function migrationNumber(file: string): string | null {
-  const m = NUMBERED.exec(file);
-  return m ? m[1] : null;
+  return NUMBERED.exec(file)?.[1] ?? null;
 }
 
 /**

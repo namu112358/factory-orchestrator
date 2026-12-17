@@ -722,12 +722,15 @@ export function planAll(
   limits?: Limits,
   options: Omit<PlanOptions, "room"> = {},
 ): Plan[] {
-  const first = items.map((i) => plan(i.ledger, i.observed, now, { ...options, room: false }));
-  const states = first.map((p, k) => gateState(p, items[k].ledger));
+  const firsts = items.map((i) => ({
+    item: i,
+    first: plan(i.ledger, i.observed, now, { ...options, room: false }),
+  }));
+  const states = firsts.map(({ item, first }) => gateState(first, item.ledger));
   const chosen = new Set(selectToStart(states, owners, limits));
-  return items.map((i, k) =>
+  return firsts.map(({ item: i, first }) =>
     chosen.has(i.observed.issue)
       ? plan(i.ledger, i.observed, now, { ...options, room: true })
-      : first[k],
+      : first,
   );
 }
