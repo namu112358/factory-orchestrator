@@ -120,6 +120,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
     expect(Object.keys(body)).toEqual([
       "plan",
       "ports",
+      "accountRests",
       "firePorts",
       "fireAccounts",
       "firePortOrder",
@@ -129,6 +130,8 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
     ]);
     expect(body.unavailable).toEqual([]);
     expect(body.plan).toEqual([{ issue: 2722, run: 1, fireWait: { until: 5, port: "default" } }]);
+    // 前の版の指揮の fireLimits は accountRests を返さない（Issue #308）。そのときは空の配列
+    expect(body.accountRests).toEqual([]);
   });
 
   it("firePorts が「関数が無い」で落ちたら、200 を返し、firePorts を抜いて unavailable に入れる", async () => {
@@ -140,6 +143,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
     expect(Object.keys(body)).toEqual([
       "plan",
       "ports",
+      "accountRests",
       "fireAccounts",
       "firePortOrder",
       "d1",
@@ -157,6 +161,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
     expect(Object.keys(body)).toEqual([
       "plan",
       "ports",
+      "accountRests",
       "firePorts",
       "fireAccounts",
       "firePortOrder",
@@ -179,6 +184,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
     expect(response.status).toBe(200);
     const body = await response.json<Record<string, unknown>>();
     expect("ports" in body).toBe(false);
+    expect("accountRests" in body).toBe(false);
     expect(body.unavailable).toEqual(["ports"]);
     expect(body.plan).toEqual([{ issue: 2722, run: 1, fireWait: null }]);
   });
