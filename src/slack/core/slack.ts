@@ -18,31 +18,13 @@ import {
   positiveInt,
   record,
 } from "../../flow/core/schema.ts";
-import type { IssueState } from "../../flow/core/types.ts";
-import { type ActionButton, actionButtons } from "./slack-action.ts";
+import { HUMAN_REASONS, type HumanReason, type IssueState } from "../../flow/core/types.ts";
+import { type ActionButton, actionButtons, type DmInput } from "./slack-action.ts";
 
 /**
  * 文面には、Issue の番号・題・人の番の理由・Issue と PR の URL だけを入れる（本文・コードは入れない）。DM の URL はリンクのボタンに置く。
  * 例外は、答え待ちの人の番の DM と再通知に出す問いの文（送るときに GitHub から読み、D1・指揮には残さない）。
  */
-
-/** approval は人の番の理由ではない（番は外の番のまま） */
-export const HUMAN_REASONS = [
-  "approval",
-  "answer",
-  "help",
-  "expired",
-  "fire",
-  "pr-closed",
-  "approve",
-  "interactive",
-  "missing",
-  "reopened",
-  "pr-merged",
-  "other",
-] as const;
-
-export type HumanReason = (typeof HUMAN_REASONS)[number];
 
 const fromFlow = (pick: (r: HumanReason) => string): Record<HumanReason, string> =>
   Object.fromEntries(HUMAN_REASONS.map((r) => [r, pick(r)])) as Record<HumanReason, string>;
@@ -147,21 +129,6 @@ const humanRemindLine = (reason: HumanReason): string =>
   `人の番のまま ${HUMAN_REMIND_MS / 3_600_000} 時間たちました（${REASON_TEXT[reason]}）`;
 
 const actionLine = (reason: HumanReason): string => `すること: ${ACTION_TEXT[reason]}`;
-
-export type DmInput = {
-  repository: string;
-  issue: number;
-  title: string;
-  reason: HumanReason;
-  pr: number | null;
-  remind?: boolean;
-  /** 問いを書いたコメントの文（逃がす前）。読めなかったときは持たない */
-  question?: string;
-  /** 人の番の入りの id（再通知の印は外したもの）。あれば「答えた・続ける」（答え待ちは「答える」も）のボタンを出す */
-  entry?: string;
-  /** 問いを書いたコメントの番号。「答える」の入力欄が、開くときに GitHub から読む */
-  commentId?: number | undefined;
-};
 
 const dmLines = (input: DmInput): string[] => {
   const second =

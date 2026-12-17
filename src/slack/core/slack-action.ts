@@ -1,10 +1,25 @@
 import * as v from "valibot";
 
-import type { WaitKind } from "../../director/core/label-of.ts";
 import { FLOW } from "../../flow/core/flow.ts";
 import { LABELS } from "../../flow/core/labels.ts";
 import { nonEmptyText, positiveInt, record } from "../../flow/core/schema.ts";
-import type { DmInput, HumanReason } from "./slack.ts";
+import type { HumanReason, WaitKind } from "../../flow/core/types.ts";
+
+/** DM の中身。slack.ts が読む（slack.ts がこのファイルを読むので、循環しないようこちらに置く） */
+export type DmInput = {
+  repository: string;
+  issue: number;
+  title: string;
+  reason: HumanReason;
+  pr: number | null;
+  remind?: boolean;
+  /** 問いを書いたコメントの文（逃がす前）。読めなかったときは持たない */
+  question?: string;
+  /** 人の番の入りの id（再通知の印は外したもの）。あれば「答えた・続ける」（答え待ちは「答える」も）のボタンを出す */
+  entry?: string;
+  /** 問いを書いたコメントの番号。「答える」の入力欄が、開くときに GitHub から読む */
+  commentId?: number | undefined;
+};
 
 /** Slack が勧める古さの上限（送り直しの使い回しを断る） */
 const SLACK_SIGNATURE_MAX_AGE_SECONDS = 5 * 60;
