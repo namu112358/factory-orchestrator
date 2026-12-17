@@ -30,7 +30,7 @@ import {
   slackError,
   unreachable,
 } from "./core/slack.ts";
-import { DIRECTOR_NAME, isShadow } from "./director.ts";
+import { DIRECTOR_NAME, isShadow } from "./director-contract.ts";
 import { repositoryOf } from "./repository.ts";
 
 /** wrangler.jsonc の queues と合わせる（1 つめのリポジトリの名前。受け手は名前の終わりで見分ける: src/core/queues.ts） */

@@ -30,7 +30,8 @@ import type {
 } from "../../../src/core/dispatch.ts";
 import { AI_DEADLINE_MS } from "../../../src/core/rules.ts";
 import type { Action } from "../../../src/core/types.ts";
-import type { Delivery, Director, FireOutcome, FireResult } from "../../../src/director.ts";
+import type { FireOutcome, FireResult } from "../../../src/director-contract.ts";
+import type { Delivery, Director } from "../../../src/director.ts";
 import {
   FIRE_QUEUE_NAME,
   GITHUB_SYNC_QUEUE_NAME,

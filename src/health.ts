@@ -1,4 +1,4 @@
-import { isShadow } from "./director.ts";
+import { isShadow } from "./director-contract.ts";
 
 const SHA = /^[0-9a-f]{4,40}$/;
 

@@ -7,7 +7,8 @@ import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { TurnEvent } from "../../src/core/types.ts";
-import { isShadow, RETRY_MS, type Director } from "../../src/director.ts";
+import { isShadow } from "../../src/director-contract.ts";
+import { RETRY_MS, type Director } from "../../src/director.ts";
 import { handleState } from "../../src/state.ts";
 import { clearRecords, count, Factory, rows } from "./support/factory.ts";
 import { GO, label, start } from "./support/plan-flow.ts";
