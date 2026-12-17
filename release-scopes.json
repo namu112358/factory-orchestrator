@@ -3,8 +3,8 @@
     {
       "scope": "director",
       "heading": "指揮",
-      "summary": "指揮の Durable Object と見直しの判定",
-      "includes": [
+      "description": "指揮の Durable Object と見直しの判定",
+      "paths": [
         "src/director*.ts",
         "src/core/flow.json",
         "src/core/flow.ts",
@@ -27,8 +27,8 @@
     {
       "scope": "ingest",
       "heading": "受け口",
-      "summary": "Worker の入り口・POST /github・POST /signal・指揮へ渡す",
-      "includes": [
+      "description": "Worker の入り口・POST /github・POST /signal・指揮へ渡す",
+      "paths": [
         "src/index.ts",
         "src/ingest.ts",
         "src/forward.ts",
@@ -43,8 +43,8 @@
     {
       "scope": "reconcile",
       "heading": "突き合わせ",
-      "summary": "毎時の突き合わせ・追いつき",
-      "includes": [
+      "description": "毎時の突き合わせ・追いつき",
+      "paths": [
         "src/reconcile.ts",
         "src/sweep.ts",
         "src/deliveries.ts",
@@ -55,8 +55,8 @@
     {
       "scope": "dispatch",
       "heading": "起動",
-      "summary": "キューの受け手・Routine の起動・POST /claim・POST /done",
-      "includes": [
+      "description": "キューの受け手・Routine の起動・POST /claim・POST /done",
+      "paths": [
         "src/dispatch.ts",
         "src/routine.ts",
         "src/observe.ts",
@@ -69,14 +69,14 @@
     {
       "scope": "slack",
       "heading": "Slack",
-      "summary": "Slack への知らせ",
-      "includes": ["src/slack.ts", "src/core/slack.ts"]
+      "description": "Slack への知らせ",
+      "paths": ["src/slack.ts", "src/core/slack.ts"]
     },
     {
       "scope": "telemetry",
       "heading": "観測",
-      "summary": "Axiom・/state・/health・盤面・ダッシュボード",
-      "includes": [
+      "description": "Axiom・/state・/health・盤面・ダッシュボード",
+      "paths": [
         "src/axiom.ts",
         "src/otlp.ts",
         "src/state.ts",
@@ -92,9 +92,9 @@
     {
       "scope": "d1",
       "heading": "D1",
-      "summary": "マイグレーション・書き込みの量",
-      "includes": [
-        "migrations/",
+      "description": "マイグレーション・書き込みの量",
+      "paths": [
+        "migrations/**",
         "src/d1-usage.ts",
         "src/sql-meter.ts",
         "src/run-column.ts",
@@ -111,8 +111,8 @@
     {
       "scope": "repository",
       "heading": "リポジトリ",
-      "summary": "複数のリポジトリの設定と用意",
-      "includes": [
+      "description": "複数のリポジトリの設定と用意",
+      "paths": [
         "src/repository.ts",
         "src/naming.ts",
         "src/ports.ts",
@@ -125,8 +125,8 @@
     {
       "scope": "deploy",
       "heading": "配り",
-      "summary": "Worker の設定・Deploy のワークフロー・配りの値",
-      "includes": [
+      "description": "Worker の設定・Deploy のワークフロー・配りの値",
+      "paths": [
         "wrangler.jsonc",
         ".github/workflows/deploy.yml",
         ".github/workflows/deploy-worker.yml",
@@ -138,16 +138,17 @@
     {
       "scope": "release",
       "heading": "CI とリリース",
-      "summary": "CI・版・マージの条件・PR の題の検査",
-      "includes": [
+      "description": "CI・版・マージの条件・PR の題の検査",
+      "paths": [
         ".github/workflows/ci.yml",
         ".github/workflows/release.yml",
+        ".github/workflows/pullfrog.yml",
         ".github/zizmor.yml",
-        ".github/tools/",
+        ".github/tools/**",
         "release-please-config.json",
         "release-scopes.json",
         ".mergify.yml",
-        ".pullfrog/",
+        ".pullfrog/**",
         "scripts/check-pr-title.ts",
         "scripts/release-config.ts",
         "scripts/release-notes.ts"
@@ -156,14 +157,14 @@
     {
       "scope": "jobs",
       "heading": "仕事の手順",
-      "summary": "Routine の仕事ごとの手順",
-      "includes": ["docs/jobs/"]
+      "description": "Routine の仕事ごとの手順",
+      "paths": ["docs/jobs/**"]
     },
     {
       "scope": "hooks",
       "heading": "フック",
-      "summary": "Claude Code のフック",
-      "includes": [".claude/hooks/"]
+      "description": "Claude Code のフック",
+      "paths": [".claude/hooks/**"]
     }
   ]
 }

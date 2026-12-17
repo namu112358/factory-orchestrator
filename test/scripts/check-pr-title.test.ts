@@ -11,10 +11,10 @@ import { titleProblem } from "../../scripts/check-pr-title.ts";
 import {
   changelogSections,
   OTHER_HEADING,
-  includesPath,
+  matchesGlob,
+  pathProblems,
   readReleaseConfig,
   releaseScopes,
-  scopesOfPath,
 } from "../../scripts/release-config.ts";
 
 const config: unknown = JSON.parse(
@@ -69,8 +69,8 @@ describe("releaseScopes", () => {
   const one = (scope: string, heading: string) => ({
     scope,
     heading,
-    summary: "x",
-    includes: ["x"],
+    description: "x",
+    paths: ["x"],
   });
 
   it("release-scopes.json の scope と見出しは重ならず、どれも「その他」と重ならない", () => {
@@ -79,7 +79,7 @@ describe("releaseScopes", () => {
     assert.ok(scopes.every((s) => s.heading !== OTHER_HEADING));
   });
 
-  it("scope・見出しの重なり・「その他」・ASCII でない scope・含むものの無いものは止まる", () => {
+  it("scope・見出しの重なり・「その他」・ASCII でない scope・paths の無いものは止まる", () => {
     assert.throws(
       () => releaseScopes({ scopes: [one("a", "甲"), one("a", "乙")] }),
       /scope が重なる/,
@@ -92,43 +92,70 @@ describe("releaseScopes", () => {
     assert.throws(() => releaseScopes({ scopes: [one("指揮", "指揮")] }));
     assert.throws(() => releaseScopes({ scopes: [one("A", "甲")] }));
     assert.throws(() =>
-      releaseScopes({ scopes: [{ scope: "a", heading: "甲", summary: "x", includes: [] }] }),
+      releaseScopes({ scopes: [{ scope: "a", heading: "甲", description: "x", paths: [] }] }),
     );
     assert.throws(() => releaseScopes({ scopes: [] }));
     assert.throws(() => releaseScopes({}));
   });
 });
 
-describe("release-scopes.json の含むもの", () => {
+describe("release-scopes.json の paths", () => {
   const tracked = spawnSync("git", ["ls-files"], {
     cwd: fileURLToPath(new URL("../..", import.meta.url)),
     encoding: "utf8",
   })
     .stdout.split("\n")
     .filter((p) => p !== "");
+  // 機能に割り振る場所。ここのファイルは、どれもちょうど 1 つの機能に入る
+  const AREAS = [
+    "src/",
+    "scripts/",
+    "migrations/",
+    ".github/workflows/",
+    "docs/jobs/",
+    ".claude/hooks/",
+    "wrangler.jsonc",
+    "release-please-config.json",
+    "release-scopes.json",
+    ".mergify.yml",
+    ".pullfrog/",
+  ];
+  const inAreas = tracked.filter((p) =>
+    AREAS.some((a) => (a.endsWith("/") ? p.startsWith(a) : p === a)),
+  );
 
-  it("パスの合わせ方: `/` で終わればその下、`*` は `/` を越えない", () => {
-    assert.ok(includesPath("docs/jobs/", "docs/jobs/fix.md"));
-    assert.ok(!includesPath("docs/jobs/", "docs/jobs.md"));
-    assert.ok(includesPath("src/director*.ts", "src/director-plan.ts"));
-    assert.ok(!includesPath("src/director*.ts", "src/director/x.ts"));
-    assert.ok(!includesPath("src/index.ts", "src/indexXts"));
+  it("glob: `*` は `/` を越えず、`**` は越える", () => {
+    assert.ok(matchesGlob("docs/jobs/**", "docs/jobs/fix.md"));
+    assert.ok(matchesGlob("docs/jobs/**", "docs/jobs/a/b.md"));
+    assert.ok(!matchesGlob("docs/jobs/**", "docs/jobs.md"));
+    assert.ok(matchesGlob("src/director*.ts", "src/director-plan.ts"));
+    assert.ok(!matchesGlob("src/director*.ts", "src/director/x.ts"));
+    assert.ok(!matchesGlob("src/index.ts", "src/indexXts"));
   });
 
-  it("src/ と scripts/ のファイルは、どれも 1 つの機能だけに入る（題の scope に迷わない）", () => {
-    const files = tracked.filter((p) => /^(src|scripts)\//.test(p));
-    assert.ok(files.length > 0);
-    const wrong = files
-      .map((p) => ({ p, s: scopesOfPath(p, scopes) }))
-      .filter(({ s }) => s.length !== 1);
-    assert.deepEqual(wrong, []);
-  });
-
-  it("含むものは、どれもリポジトリのファイルに当たる（名前を変えたら一覧も直す）", () => {
-    const stale = scopes.flatMap((s) =>
-      s.includes.filter((i) => !tracked.some((p) => includesPath(i, p))),
+  it("割り振るファイルはどれもちょうど 1 つの機能に入り、どの glob も 1 つ以上のファイルに当たる", () => {
+    assert.ok(inAreas.length > 0 && AREAS.every((a) => inAreas.some((p) => p.startsWith(a))));
+    const problems = pathProblems(inAreas, tracked, scopes);
+    assert.equal(
+      problems.length,
+      0,
+      `release-scopes.json の paths を直す:\n${problems.join("\n")}`,
     );
-    assert.deepEqual(stale, []);
+  });
+
+  it("ずれは、入らないファイル・2 つに入るファイル・当たらない glob として出す", () => {
+    const two = [
+      { scope: "a", heading: "甲", description: "x", paths: ["src/**", "old/*.ts"] },
+      { scope: "b", heading: "乙", description: "x", paths: ["src/b.ts"] },
+    ];
+    assert.deepEqual(
+      pathProblems(["src/a.ts", "src/b.ts", "x.ts"], ["src/a.ts", "src/b.ts", "x.ts"], two),
+      [
+        "2 つの機能に入る: src/b.ts（a・b）",
+        "どの機能にも入らない: x.ts",
+        "どのファイルにも当たらない: a の old/*.ts",
+      ],
+    );
   });
 });
 

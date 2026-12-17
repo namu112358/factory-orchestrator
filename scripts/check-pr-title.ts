@@ -47,7 +47,7 @@ const main = (): number => {
   );
   console.error("scope:");
   for (const s of scopes)
-    console.error(`  ${s.scope}（${s.heading}）: ${s.summary}。${s.includes.join("・")}`);
+    console.error(`  ${s.scope}（${s.heading}）: ${s.description}。paths: ${s.paths.join(" ")}`);
   return 1;
 };
 
