@@ -681,7 +681,6 @@ export class Director extends DurableObject<Env> {
         since INTEGER NOT NULL,
         error TEXT
       );
-      -- 送り待ちの先頭で、一時的でない誤りで D1_DEAD_AFTER 回続けて落ちた記録（Issue #249。後ろを止めないよう、ここへ移す）
       -- 書く量を絞っている印（Issue #321。1 行だけ）。day: 絞りに入った UTC の日付・since: 入った時刻。日が替われば消す
       CREATE TABLE IF NOT EXISTS throttle (
         id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -694,6 +693,7 @@ export class Director extends DurableObject<Env> {
         over_limit INTEGER NOT NULL DEFAULT 0,
         throttled INTEGER NOT NULL DEFAULT 0
       ) WITHOUT ROWID;
+      -- 送り待ちの先頭で、一時的でない誤りで D1_DEAD_AFTER 回続けて落ちた記録（Issue #249。後ろを止めないよう、ここへ移す）
       CREATE TABLE IF NOT EXISTS outbox_dead (
         seq INTEGER PRIMARY KEY,
         record TEXT NOT NULL,
