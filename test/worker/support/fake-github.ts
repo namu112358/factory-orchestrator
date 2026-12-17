@@ -118,6 +118,9 @@ export class FakeGithub {
       this.labels.set(Number(issue), new Set(names));
   }
 
+  /** 書かれたコメントの本文（Issue ごと。POST /issues/{n}/comments） */
+  readonly comments = new Map<number, string[]>();
+
   labelsOf(issue: number): string[] {
     return [...(this.labels.get(issue) ?? [])].sort();
   }
@@ -161,6 +164,15 @@ export class FakeGithub {
     }
     if (request.method === "GET") return this.read(pathname, url.searchParams, url);
     if (request.method === "POST" && pathname === "/graphql") return this.graphql(request);
+    const commented = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/comments$/.exec(pathname);
+    if (request.method === "POST" && commented) {
+      const issue = Number(commented[1]);
+      const body = await request.json<{ body?: string }>();
+      const list = this.comments.get(issue) ?? [];
+      list.push(String(body.body ?? ""));
+      this.comments.set(issue, list);
+      return Response.json({ id: list.length }, { status: 201 });
+    }
     const patched = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)$/.exec(pathname);
     if (request.method === "PATCH" && patched) {
       const issue = Number(patched[1]);

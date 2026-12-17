@@ -3058,6 +3058,8 @@ export class Director extends DurableObject<Env> {
       return planReviewStatement(this.env.DB, this.repository, record);
     // ステータスの書き込みは director_actions に入れない（type の CHECK に無い。見直しの記録の actions に残る）
     if (record.kind === "action" && record.action.type === "status") return null;
+    // コメントの書き込みも director_actions に入れない（type の CHECK に無い）。見直しの記録の actions に残る（Issue #332）
+    if (record.kind === "action" && record.action.type === "comment") return null;
     if (
       record.kind === "pull" ||
       record.kind === "revision" ||

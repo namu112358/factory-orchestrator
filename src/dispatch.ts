@@ -8,6 +8,7 @@ import {
   isLabelSync,
   labelNames,
   isReadyRequest,
+  isCommentRequest,
   isStatusRequest,
   MARK_READY_MUTATION,
   markedReady,
@@ -21,6 +22,7 @@ import {
   type GraphqlError,
   type LabelSync,
   type ReadyRequest,
+  type CommentRequest,
   type StatusRequest,
   type WriteResult,
 } from "./core/dispatch.ts";
@@ -59,13 +61,16 @@ const CALL_TIMEOUT_MS = 30_000;
  */
 export async function sendActions(env: Env, actions: readonly Action[]): Promise<void> {
   const fires: MessageSendRequest<FireRequest>[] = [];
-  const labels: MessageSendRequest<LabelSync | ReadyRequest | StatusRequest>[] = [];
+  const labels: MessageSendRequest<LabelSync | ReadyRequest | StatusRequest | CommentRequest>[] =
+    [];
   for (const a of actions) {
     if (a.type === "fire") fires.push({ body: { issue: a.issue, run: a.run, job: a.job } });
     else if (a.type === "ready") {
       labels.push({ body: { kind: "ready", issue: a.issue, pr: a.pr, sha: a.sha } });
     } else if (a.type === "status") {
       labels.push({ body: { kind: "status", issue: a.issue, name: a.name } });
+    } else if (a.type === "comment") {
+      labels.push({ body: { kind: "comment", issue: a.issue, run: a.run, body: a.body } });
     } else if (a.seq === undefined) console.error("番号の無いラベルの写しは送りません", a);
     else labels.push({ body: { issue: a.issue, add: a.add, remove: a.remove, seq: a.seq } });
   }
@@ -304,6 +309,10 @@ export async function handleGithubSyncBatch(
       await handleStatus(message, message.body, env, d);
       continue;
     }
+    if (isCommentRequest(message.body)) {
+      await handleComment(message, message.body, env, d);
+      continue;
+    }
     if (!isLabelSync(message.body)) {
       console.error("ラベルの写しの形が合いません", message.id);
       message.ack();
@@ -491,6 +500,101 @@ async function handleStatus(
   if (result === "retry" && outcome.verdict.kind === "retry") {
     message.retry({ delaySeconds: outcome.verdict.delaySeconds });
   } else message.ack();
+}
+
+/**
+ * Issue にコメントを書く頼みを受ける（refined-interactive の決まった文。Issue #332）。影のときは、書かずに、書くはずだった
+ * 中身を残して捨てる。同じ Issue・回のコメントを、もう書いていれば（comment_writes）書かない（同じ回で 2 回書かない）。
+ * 上限と 5xx は遅らせて受け直し、ほかの失敗はあきらめる。結果は D1 の comment_writes に残す。ほかの処理は止めない
+ */
+async function handleComment(
+  message: Message<unknown>,
+  request: CommentRequest,
+  env: Env,
+  d: Deps,
+): Promise<void> {
+  if (isShadow(env.DIRECTOR_MODE)) {
+    console.warn("影なので、コメントを書かずに捨てます", request);
+    message.ack();
+    return;
+  }
+  const repository = repositoryOf(env);
+  let outcome: WriteOutcome;
+  try {
+    const token = env.GITHUB_WRITE_TOKEN;
+    if (!token || !REPOSITORY.test(env.GITHUB_REPOSITORY ?? "")) outcome = notConfigured();
+    else if (await commentWritten(env, repository, request)) {
+      outcome = {
+        verdict: { kind: "ok" },
+        detail: "unchanged",
+        httpStatus: null,
+        graphql: null,
+      };
+    } else {
+      const api = env.GITHUB_API_URL || "https://api.github.com";
+      const call = await githubCall(
+        d,
+        `${api}/repos/${env.GITHUB_REPOSITORY}/issues/${request.issue}/comments`,
+        {
+          method: "POST",
+          headers: { ...githubHeaders(token), "content-type": "application/json" },
+          body: JSON.stringify({ body: request.body }),
+        },
+        message.attempts,
+      );
+      outcome = {
+        verdict: call.verdict,
+        detail: "written",
+        httpStatus: call.status,
+        graphql: null,
+      };
+    }
+  } catch (error) {
+    outcome = failedCall(error, "コメントを書けませんでした");
+  }
+  const result = writeResult(outcome.verdict, outcome.detail, message.attempts);
+  try {
+    await env.DB.prepare(
+      `INSERT INTO comment_writes (repository, id, issue, run, result, http_status, attempts, at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        repository,
+        crypto.randomUUID(),
+        request.issue,
+        request.run,
+        result,
+        outcome.httpStatus,
+        message.attempts,
+        d.now(),
+      )
+      .run();
+  } catch (error) {
+    console.error("コメントの書き込みの結果を D1 に残せませんでした", request.issue, error);
+  }
+  if (result === "retry" && outcome.verdict.kind === "retry") {
+    message.retry({ delaySeconds: outcome.verdict.delaySeconds });
+  } else message.ack();
+}
+
+/** 同じ Issue・回のコメントを、もう書いたか（読めなければ書いていないとして書く） */
+async function commentWritten(
+  env: Env,
+  repository: string,
+  request: CommentRequest,
+): Promise<boolean> {
+  try {
+    const row = await env.DB.prepare(
+      `SELECT 1 AS found FROM comment_writes
+       WHERE repository = ? AND issue = ? AND run = ? AND result = 'written' LIMIT 1`,
+    )
+      .bind(repository, request.issue, request.run)
+      .first();
+    return row !== null;
+  } catch (error) {
+    console.error("書いたコメントを D1 から読めませんでした", request.issue, error);
+    return false;
+  }
 }
 
 function githubHeaders(token: string): Record<string, string> {
