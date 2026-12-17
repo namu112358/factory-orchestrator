@@ -50,6 +50,10 @@ Issue が人の番に入ったら、対応する人に DM を送ります。1 �
   - 人待ちの DM・再通知・Approve 待ちの DM は、Block Kit の `blocks` で送ります（Issue #402）。文の区画（番号と題・理由・すること）の下に、「Issue を開く」と、PR があるときだけ「PR を開く」のリンクのボタン（`url` 付きの `button`）を置き、1 回押すだけで開けるようにします。リンクのボタンは URL を開くだけで、押しても Worker には届きません。
   - `text` には、URL を除いた同じ文（番号と題・理由・すること）を入れます。通知と、ブロックを出せない所に出る文です。
   - 毎時のまとめと休みの DM は `blocks` を使わず、文のまま（まとめの番号は mrkdwn のリンク）です。
+- **「答えた・続ける」のボタン**（Issue #431）: 人が外すと続く人の番の DM と再通知に置きます（Approve 待ちの DM・外して続かない理由（`interactive`・`approve`・`missing`・`other`）・休みの DM には置かない）。押すと、理由に合う `needs:answer` か `needs:help` だけを、ボット（`GITHUB_WRITE_TOKEN`）が GitHub で外します。指揮の番は、今までどおり外れた出来事（`unlabeled`）で動きます。
+  - 受け口 `POST /slack` は、Slack の署名（`SLACK_SIGNING_SECRET`）と時刻（前後 5 分）を確かめ、押した人を `SLACK_USERS` で逆に引いてログイン名にし、その Issue の担当者（いなければ作った人）か書き込みの権限のある人（`GITHUB_READ_TOKEN` で聞く）かを確かめてから、GitHub への写しのキューに積んで 200 で答えます（Slack は 3 秒で待つのをやめるため、ここでは書かない）。合わない人には、GitHub に何も書かず、押した人にだけ見える文（ephemeral）で断ります。秘密の値が無いときは、受け口は全部断ります（401）。
+  - 受け手は、押しの鍵（入りの ID と待ちの種類。1 通めと再通知・押し直し・Slack の送り直しで同じ）を D1 の `slack_actions` に取ってから、指揮に「その入りが、まだ今の人の番か」を聞きます。古ければ書かず、押した人にだけ知らせます。外せずに受け直す・あきらめるときは鍵を戻すので、受け直しや押し直しで、もう一度書けます。
+  - 外した後、押した DM の `channel`・`ts` が `slack_notices` に残っていれば、`chat.update` でボタンの無い「続けるよう頼んだ」の文に書き換えます。残っていない DM（`0032` より前に送った DM）は書き換えません。書き換えに失敗しても、外したラベルは戻しません。
 - Slack が 429 を返したら `Retry-After` を待って受け直します。5xx・通信の失敗は間を空けて受け直します。やり直しても無駄な答え（`channel_not_found`・`not_in_channel`・`invalid_auth` など）と、受け直しの上限（20 回）では、あきらめて D1 に残します。
 - `DIRECTOR_MODE` が `live` でないとき・`SLACK_BOT_TOKEN` が無いときは、Slack を呼ばず、送るはずだった中身（宛先の種類・Issue の番号・理由。まとめは件数）だけを D1 に残します。
 
@@ -95,7 +99,12 @@ Issue が人の番に入ったら、対応する人に DM を送ります。1 �
 7. どのアカウントも休みになった知らせ（Issue #326）を含む Worker を配る前に、D1 のマイグレーション `0029_rest_notice.sql`（`slack_notices.kind` に `rest` を足す作り直し）を当てます。順を逆にすると、`rest` の行の書き込みが CHECK で落ちます（影の記録は指揮の送り待ちに残って書き直され、受け手の知らせは受け直しの上限の後にログにだけ残る）。
 8. 送った DM の `channel`・`ts` を残す Worker（Issue #430）を配る前に、D1 のマイグレーション `0032_slack_message_ref.sql`（`slack_notices` に `channel`・`ts` を足し、押しの鍵の表 `slack_actions` を作る）を当てます。順を逆にすると、結果を書く `UPDATE` が列の無い表に当たって落ち、DM は送られますが `sent` の記録が欠けます。
 
-9. DM をリンクのボタンにした Worker（Issue #402）を配った後、実際の Slack で人の番の DM を 1 通受け、「Issue を開く」「PR を開く」のボタンに警告の印が出ないか・押して開けるかを確かめます（App の「Interactivity & Shortcuts」を切ったままのとき）。印が出ても、mrkdwn のリンクには戻しません（Slack の受け口（Issue #404）を入れれば消える見込み）。
+9. 「答えた・続ける」のボタン（Issue #431）を使うときは、次をします。
+   - App の「Interactivity & Shortcuts」を有効にし、Request URL を `https://<Worker>/slack` にします（`<Worker>` は配った Worker の URL）。足すスコープはありません（`chat.update` は、bot が送ったメッセージなら `chat:write` で書き換えられる）。
+   - App の「Basic Information」の Signing Secret を、Worker の GitHub の環境の Secrets に `WORKER_SECRET_SLACK_SIGNING_SECRET` で置きます（[deploy.md](deploy.md)）。置かないと、受け口は全部断ります。
+   - 担当者でない人の押しを、書き込みの権限で通すには `GITHUB_READ_TOKEN` が要ります（無ければ、担当者（いなければ作った人）の押しだけが通る）。
+
+10. DM をリンクのボタンにした Worker（Issue #402）を配った後、実際の Slack で人の番の DM を 1 通受け、「Issue を開く」「PR を開く」のボタンに警告の印が出ないか・押して開けるかを確かめます（App の「Interactivity & Shortcuts」を切ったままのとき）。印が出ても、mrkdwn のリンクには戻しません（Slack の受け口（Issue #404）を入れれば消える見込み）。
 
 DM の宛先を決めるために、受け手は GitHub の Issue を 1 件読みます（`GITHUB_READ_TOKEN`。無ければ `GITHUB_WRITE_TOKEN`）。毎時のまとめは、突き合わせ（`GITHUB_READ_TOKEN` が要る）が読んだ一覧を使います。
 

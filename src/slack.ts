@@ -13,6 +13,7 @@ import {
   dmBlocks,
   type DmBlock,
   dmText,
+  entryIdOf,
   type DigestNotice,
   type DmNotice,
   type HumanEntry,
@@ -401,6 +402,7 @@ async function handleDm(
     reason: notice.reason,
     pr: notice.pr,
     remind: notice.remind === true,
+    entry: entryIdOf(notice.id),
     ...(question === null ? {} : { question }),
   };
   const dm = { text: dmText(input), blocks: dmBlocks(input) };

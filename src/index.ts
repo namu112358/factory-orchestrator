@@ -10,6 +10,7 @@ import { handleOtlpLogs, handleOtlpMetrics, handleOtlpTraces } from "./otlp.ts";
 import { recordReconcile, runReconcile } from "./reconcile.ts";
 import { recordRejection, reject, rejectJson } from "./rejection.ts";
 import { handleClaim, handleDone, handleOwner } from "./routine.ts";
+import { handleSlackRequest } from "./slack-action.ts";
 import { handleSlackBatch, runDigest } from "./slack.ts";
 import { handleState } from "./state.ts";
 
@@ -27,6 +28,7 @@ const ROUTES: Record<
   "/claim": { method: "POST", handle: handleClaim },
   "/done": { method: "POST", handle: handleDone },
   "/owner": { method: "POST", handle: handleOwner },
+  "/slack": { method: "POST", handle: (request, env) => handleSlackRequest(request, env) },
   "/otlp/v1/logs": { method: "POST", handle: handleOtlpLogs },
   "/otlp/v1/metrics": { method: "POST", handle: handleOtlpMetrics },
   "/otlp/v1/traces": { method: "POST", handle: handleOtlpTraces },

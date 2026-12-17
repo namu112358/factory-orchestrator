@@ -76,8 +76,13 @@
       "scope": "slack",
       "heading": "Slack",
       "emoji": "💬",
-      "description": "Slack への知らせ",
-      "paths": ["src/slack.ts", "src/core/slack.ts"]
+      "description": "Slack への知らせと、Slack のボタンの受け口",
+      "paths": [
+        "src/slack.ts",
+        "src/slack-action.ts",
+        "src/core/slack.ts",
+        "src/core/slack-action.ts"
+      ]
     },
     {
       "scope": "telemetry",
