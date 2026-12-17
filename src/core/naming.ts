@@ -27,12 +27,12 @@ export type Naming = {
 
 /** どれも秘密でない。空・無しなら既定 */
 export type NamingVars = {
-  ISSUE_BRANCH?: string;
-  ROUTINE_PR_AUTHOR?: string;
-  BASE_BRANCH?: string;
-  CI_CHECK_NAMES?: string;
-  MERGE_QUEUE_CHECK?: string;
-  MERGE_QUEUE_FAILED_TITLES?: string;
+  ISSUE_BRANCH?: string | undefined;
+  ROUTINE_PR_AUTHOR?: string | undefined;
+  BASE_BRANCH?: string | undefined;
+  CI_CHECK_NAMES?: string | undefined;
+  MERGE_QUEUE_CHECK?: string | undefined;
+  MERGE_QUEUE_FAILED_TITLES?: string | undefined;
 };
 
 export const DEFAULT_BRANCH = "claude/issue-{issue}";
@@ -188,7 +188,7 @@ export function branchFor(
 export function claimBranch(
   issue: number,
   naming: Naming = DEFAULT_NAMING,
-  from: { pullRef?: string | null; login?: string | null } = {},
+  from: { pullRef?: string | null | undefined; login?: string | null | undefined } = {},
 ): string {
   const ref = from.pullRef;
   if (

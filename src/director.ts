@@ -910,7 +910,7 @@ export class Director extends DurableObject<Env> {
    * 見直しが失敗したときだけ、次のアラームを RETRY_MS 後に掛ける。D1 に書けないときは、いちばん近い見直しの時刻と
    * RETRY_MS 後の早い方に掛ける（送り待ちが残るので、RETRY_MS 後より遅くはならない）。
    */
-  async alarm(): Promise<void> {
+  override async alarm(): Promise<void> {
     let failed = false;
     // 読み書きの行は、見直し・送り待ちの書き戻し・そのほか（次のアラーム）に分けて数える
     this.meter.label("review");
