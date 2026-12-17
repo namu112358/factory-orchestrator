@@ -1,0 +1,304 @@
+name: Deploy a Worker
+
+# 1 つの環境（Worker）に配る。呼ぶのは deploy.yml だけ（手順は docs/deploy.md）。
+# 本物の値は環境の Secrets・Variables から読み、ファイルにもログにも出さない（Secrets は GitHub が伏せる。wrangler の出す URL は消す）。
+# 手の配り（auto が false）は、環境の必須のレビュアーの承認を、ジョブごとに待つ。
+# 自動の配り（auto が true）は承認の無い環境で動くので、マイグレーションを当てない。当てていないものがあれば配らない。
+on:
+  workflow_call:
+    inputs:
+      target:
+        required: true
+        type: string
+      auto:
+        required: false
+        type: boolean
+        default: false
+      d1_writes_remaining:
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # -eo pipefail で、管の途中の失敗でも止める
+    shell: bash
+
+env:
+  # wrangler の利用の記録を Cloudflare へ送らない
+  WRANGLER_SEND_METRICS: "false"
+  WRANGLER_HIDE_BANNER: "true"
+  # 作る設定のファイル（.gitignore の wrangler.*.local.jsonc。commit しない）
+  CONFIG: wrangler.deploy.local.jsonc
+
+jobs:
+  estimate:
+    name: estimate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ inputs.target }}
+    outputs:
+      pending: ${{ steps.pending.outputs.pending }}
+    steps:
+      - name: 配る対象の環境が、配り方に合うかを確かめる
+        # 自動の配りの環境には承認が無いので、手の配りで選ぶと、承認なしでマイグレーションを当ててしまう。
+        # 印（環境の Variables の AUTO_DEPLOY=true）を環境の側に置き、リポジトリの変数を消しても守りが効くようにする
+        env:
+          AUTO: ${{ inputs.auto }}
+          MARK: ${{ vars.AUTO_DEPLOY }}
+          AUTO_ENVS: ${{ vars.AUTO_DEPLOY_ENVIRONMENTS }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          listed=false
+          if jq -e --arg t "$TARGET" 'type == "array" and index($t) != null' <<<"${AUTO_ENVS:-[]}" > /dev/null 2>&1; then
+            listed=true
+          fi
+          if [ "$AUTO" = "true" ] && [ "$MARK" != "true" ]; then
+            msg="\`$TARGET\` に自動の配りの印（環境の Variables の AUTO_DEPLOY=true）が無いので、自動では配らない"
+          elif [ "$AUTO" != "true" ] && { [ "$MARK" = "true" ] || [ "$listed" = "true" ]; }; then
+            msg="\`$TARGET\` は自動の配りの環境（承認なし）なので、手では配らない。承認のある環境を選んで起動し直す"
+          else
+            exit 0
+          fi
+          echo "$msg"
+          {
+            echo "## 配る対象"
+            echo "**$msg**（docs/deploy.md）。"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+
+      - name: Worker の URL のホストをログで伏せる
+        env:
+          WORKER_PUBLIC_URL: ${{ secrets.WORKER_VAR_WORKER_PUBLIC_URL }}
+        run: |
+          host="${WORKER_PUBLIC_URL#*://}"
+          host="${host%%/*}"
+          if [ -n "$host" ]; then echo "::add-mask::$host"; fi
+
+      - name: 配りの設定のファイルを作る
+        # 名前は scripts/render-wrangler-config.ts の頭の一覧と同じ。欠けていたら、ここで止まる
+        env: &worker-values
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WORKER_NAME: ${{ secrets.WORKER_NAME }}
+          D1_DATABASE_NAME: ${{ secrets.D1_DATABASE_NAME }}
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+          QUEUE_PREFIX: ${{ secrets.QUEUE_PREFIX }}
+          WORKER_VAR_ROUTINE_FIRE_URL: ${{ secrets.WORKER_VAR_ROUTINE_FIRE_URL }}
+          WORKER_VAR_WORKER_PUBLIC_URL: ${{ secrets.WORKER_VAR_WORKER_PUBLIC_URL }}
+          WORKER_VAR_GITHUB_REPOSITORY: ${{ secrets.WORKER_VAR_GITHUB_REPOSITORY }}
+          WORKER_VAR_DIRECTOR_MODE: ${{ vars.WORKER_VAR_DIRECTOR_MODE }}
+          WORKER_VAR_ROUTINE_FIRE_BETA: ${{ vars.WORKER_VAR_ROUTINE_FIRE_BETA }}
+          WORKER_VAR_GITHUB_API_URL: ${{ vars.WORKER_VAR_GITHUB_API_URL }}
+        run: node --experimental-strip-types --no-warnings scripts/render-wrangler-config.ts --out "$CONFIG"
+
+      - name: Worker の秘密の値の名前を確かめる
+        # 必ず要るもの（src/core/env-names.ts の required）が欠けていれば、マイグレーションを当てる前に止める。
+        # wrangler secret list の答えは名前と種類だけ（値は入っていない）。まとめに出すのも名前だけ
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          summary() { echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
+          summary "## Worker の秘密の値"
+          list="$RUNNER_TEMP/secret-names.json"
+          if ! npx wrangler secret list -c "$CONFIG" --format json > "$list" 2> "$RUNNER_TEMP/secret-list.log"; then
+            sed -E 's#https?://[^[:space:]]+#<URL>#g' "$RUNNER_TEMP/secret-list.log"
+            summary "**秘密の値の名前の一覧を読めなかった。当てずに止めた。** 初めて配る Worker なら、先に秘密の値を入れる（docs/deploy.md）。"
+            exit 1
+          fi
+          set +e
+          report="$(node --experimental-strip-types --no-warnings scripts/check-worker-secrets.ts "$list" 2>&1)"
+          code=$?
+          set -e
+          echo "$report"
+          summary '```'
+          summary "$report"
+          summary '```'
+          case "$code" in
+            0) ;;
+            2) summary "**必ず要る秘密の値が欠けている。当てずに止めた。** \`wrangler secret put\` で入れてから、起動し直す（docs/deploy.md）。" ;;
+            *) summary "**秘密の値の名前の一覧を読めなかった。当てずに止めた。** ログを見る（docs/deploy.md）。" ;;
+          esac
+          exit "$code"
+
+      - name: 当てていないマイグレーションを出す
+        id: pending
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if ! out="$(npx wrangler d1 migrations list DB --remote -c "$CONFIG" 2>&1)"; then
+            echo "$out"
+            exit 1
+          fi
+          echo "$out"
+          if grep -q "No migrations to apply" <<<"$out"; then
+            pending=""
+          elif grep -q "Migrations to be applied" <<<"$out"; then
+            # 表の中のファイルの名前を、migrations/ にあるものだけ拾う（番号の順）
+            pending="$({ grep -oE '[0-9]{4}_[A-Za-z0-9_-]+\.sql' <<<"$out" || true; } | sort -u | while read -r f; do
+              if [ -f "migrations/$f" ]; then echo "$f"; fi
+            done | paste -sd' ' -)"
+            if [ -z "$pending" ]; then
+              echo "当てていないマイグレーションの名前を読めない"
+              exit 1
+            fi
+          else
+            echo "wrangler d1 migrations list の答えを読めない"
+            exit 1
+          fi
+          echo "pending=$pending" >> "$GITHUB_OUTPUT"
+
+      - name: 自動の配りで、当てていないマイグレーションがあれば配らない
+        if: inputs.auto && steps.pending.outputs.pending != ''
+        env:
+          PENDING: ${{ steps.pending.outputs.pending }}
+        run: |
+          msg="当てていないマイグレーション（${PENDING// /・}）があるので、自動では配らない。Deploy を手で起動し、見積もりを見て承認する（docs/deploy.md）"
+          echo "::warning::$msg"
+          {
+            echo "## 自動の配り"
+            echo "**$msg**"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 書き込みの行数を見積もる
+        if: ${{ !inputs.auto }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PENDING: ${{ steps.pending.outputs.pending }}
+          REMAINING: ${{ inputs.d1_writes_remaining }}
+        run: |
+          summary() { echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
+          summary "## D1 の書き込みの見積もり"
+          if [ -z "$PENDING" ]; then
+            summary "当てていないマイグレーションは無い。deploy は Worker だけを配る。"
+            exit 0
+          fi
+          if [ -z "$REMAINING" ]; then
+            left=100000
+            summary "1 日の残りが渡されていないので、1 日の上限 ${left} 行と比べる（今日の書き込みは引いていない）。"
+          elif [[ "$REMAINING" =~ ^[0-9]+$ ]]; then
+            left="$REMAINING"
+            summary "1 日の残り: ${left} 行（起動のときの入力）。"
+          else
+            summary "入力 d1_writes_remaining が 0 以上の整数でない。止める。"
+            exit 1
+          fi
+          summary "当てていないマイグレーション: \`${PENDING// /\`・\`}\`（この順に当てる。残りから前のファイルの合計を引いて比べる）"
+
+          # 表の行数を読む（SELECT だけ。--file は行を返さないので --command で渡す。
+          # 中身が SQL のコメント「--」で始まるので、引数と読まれないよう --command=... の形で渡す）
+          counts="$RUNNER_TEMP/table-row-counts.json"
+          if ! npx wrangler d1 execute DB --remote --json -c "$CONFIG" \
+            --command="$(cat queries/table-row-counts.sql)" > "$counts"; then
+            summary "**表の行数を読めなかった（queries/table-row-counts.sql）。当てずに止めた。** ログを見る（docs/deploy.md）。"
+            exit 1
+          fi
+
+          code=0
+          for f in $PENDING; do
+            set +e
+            report="$(node --experimental-strip-types --no-warnings scripts/estimate-d1-writes.ts \
+              "migrations/$f" --rows-file "$counts" --remaining "$left" 2>&1)"
+            code=$?
+            set -e
+            echo "$report"
+            summary '```'
+            summary "$report"
+            summary '```'
+            if [ "$code" -ne 0 ]; then break; fi
+            total="$(sed -n 's/^合計: \([0-9]*\) 行.*/\1/p' <<<"$report")"
+            left=$((left - total))
+          done
+          case "$code" in
+            0) summary "見積もりは残りに収まる。deploy の承認で、当てて配る。" ;;
+            2) summary "**1 日の残りを超える。当てずに止めた。** ファイルを分けて、日をまたいで当てる（docs/deploy.md）。" ;;
+            *) summary "**見積もりが誤りで終わった。当てずに止めた。** 行数が渡されていない表は queries/table-row-counts.sql に足す（docs/deploy.md）。" ;;
+          esac
+          exit "$code"
+
+  deploy:
+    name: deploy
+    needs: estimate
+    if: ${{ !inputs.auto || needs.estimate.outputs.pending == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: ${{ inputs.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+
+      - name: Worker の URL のホストをログで伏せる
+        env:
+          WORKER_PUBLIC_URL: ${{ secrets.WORKER_VAR_WORKER_PUBLIC_URL }}
+        run: |
+          host="${WORKER_PUBLIC_URL#*://}"
+          host="${host%%/*}"
+          if [ -n "$host" ]; then echo "::add-mask::$host"; fi
+
+      - name: 配りの設定のファイルを作る
+        env: *worker-values
+        run: node --experimental-strip-types --no-warnings scripts/render-wrangler-config.ts --out "$CONFIG"
+
+      - name: マイグレーションを当てる（estimate で見積もったものだけ）
+        # estimate と同じ commit なので、当てるのは見積もったものと同じか、その間に人が当てた分だけ少ない
+        if: ${{ !inputs.auto && needs.estimate.outputs.pending != '' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx wrangler d1 migrations apply DB --remote -c "$CONFIG"
+
+      - name: 配る
+        id: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          sha="$(git rev-parse --short HEAD)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          # --keep-vars: ダッシュボードで人が足した変数を消さない。秘密の値は、配りでは消えない
+          # 出力の URL（Worker の URL）はログに残さない
+          npx wrangler deploy -c "$CONFIG" --keep-vars --var "GIT_SHA:$sha" 2>&1 \
+            | sed -E 's#https?://[^[:space:]]+#<URL>#g'
+
+      - name: /health の version を確かめる
+        env:
+          WORKER_PUBLIC_URL: ${{ secrets.WORKER_VAR_WORKER_PUBLIC_URL }}
+          SHA: ${{ steps.deploy.outputs.sha }}
+        run: |
+          url="${WORKER_PUBLIC_URL%/}/health"
+          # 反映を待つため、10 秒おきに 6 回まで読む
+          for i in 1 2 3 4 5 6; do
+            body="$(curl -fsS --max-time 10 "$url" || true)"
+            version="$(jq -r '.version // empty' <<<"$body" 2>/dev/null || true)"
+            mode="$(jq -r '.mode // empty' <<<"$body" 2>/dev/null || true)"
+            if [ "$version" = "$SHA" ]; then
+              echo "/health の version が配った commit（$SHA）と合う。mode は $mode"
+              {
+                echo "## 配り"
+                echo "配った commit: \`$SHA\`。\`/health\` の version が合った（mode: \`$mode\`）。"
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "$i 回目: /health の version が「${version:-読めない}」（待つのは $SHA）"
+            if [ "$i" -lt 6 ]; then sleep 10; fi
+          done
+          {
+            echo "## 配り"
+            echo "**\`/health\` の version が、配った commit \`$SHA\` と合わない。** docs/deploy.md の「止まったとき」を見る。"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 1

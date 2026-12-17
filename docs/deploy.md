@@ -1,11 +1,14 @@
 # 配る（GitHub Actions。Issue #322）
 
-Worker を配るのは、GitHub Actions のワークフロー `.github/workflows/deploy.yml`（Deploy）です。だれが配っても、同じ設定の値で配るためです。人が手で起動したときだけ動きます（push・マージ・予定では動きません）。
+Worker を配るのは、GitHub Actions のワークフロー `.github/workflows/deploy.yml`（Deploy）です。だれが配っても、同じ設定の値で配るためです。配り方は 2 つです。
+
+- 手の配り: 人が起動し、承認を 2 度待ちます。マイグレーションを当てるのは、この配りだけです（下の「起動する」）。
+- 自動の配り: main への push（マージ）で動き、当てていないマイグレーションが無いときだけ配ります（下の「自動で配る」）。
 
 - 本物の値（アカウントの ID・Worker と D1 とキューの名前・D1 の ID・URL・リポジトリの名前）は、リポジトリのファイルに書きません。配る対象ごとの GitHub の環境（Environment）の Secrets・Variables に置きます。
 - ワークフローは、`scripts/render-wrangler-config.ts` で、リポジトリの `wrangler.jsonc` に環境の値を差し込んだ設定のファイル（`wrangler.deploy.local.jsonc`。commit しない）を作り、それで配ります。値が欠けている・形が違う・`wrangler.jsonc` の仮の値のままなら、作らずに止まります。
 - Worker の秘密の値（`GITHUB_WEBHOOK_SECRET` など）は、ワークフローでは入れません。今までどおり人が `wrangler secret put` で入れます。配りは秘密の値を消しません。
-- 配るのは人の作業です。エージェントはワークフローを起動しません。
+- エージェントはワークフローを起動しません（自動の配りは、マージで GitHub が起動します）。
 
 この文書の名前と値は、どれも作り物です。
 
@@ -52,9 +55,10 @@ Worker を配るのは、GitHub Actions のワークフロー `.github/workflows
 | `WORKER_VAR_DIRECTOR_MODE`     | `vars.DIRECTOR_MODE`。`live` か `shadow`（要る。無いと止まる。入れたばかりのリポジトリは `shadow`） |
 | `WORKER_VAR_ROUTINE_FIRE_BETA` | 任意。`vars.ROUTINE_FIRE_BETA`。無ければ `wrangler.jsonc` の値                                      |
 | `WORKER_VAR_GITHUB_API_URL`    | 任意。`vars.GITHUB_API_URL`。無ければ `wrangler.jsonc` の値                                         |
+| `AUTO_DEPLOY`                  | 自動の配りの環境にだけ `true` を置く（下の「自動で配る」）。手の配りの環境には置かない              |
 
 - `WORKER_VAR_<名前>` は、`wrangler.jsonc` の `vars` の `<名前>` に入ります（GitHub の Secrets・Variables は `GITHUB_` で始められないので、頭を付けています）。`wrangler.jsonc` の `vars` に無い名前を置くと、書き間違いとして止まります。
-- `wrangler.jsonc` の `vars` に名前を足したときは、その値を環境に置き、`.github/workflows/deploy.yml` の「配りの設定のファイルを作る」の `env` と、`scripts/render-wrangler-config.ts`（渡さなくてよい値なら `OPTIONAL_VARS`）を合わせて直します。
+- `wrangler.jsonc` の `vars` に名前を足したときは、その値を環境に置き、`.github/workflows/deploy-worker.yml` の「配りの設定のファイルを作る」の `env` と、`scripts/render-wrangler-config.ts`（渡さなくてよい値なら `OPTIONAL_VARS`）を合わせて直します。
 - `ROUTINE_FIRE_BETA` を空にする（beta のヘッダを付けない）ことは、このワークフローではできません（空は「無い」と同じに読む）。要るときは `wrangler.jsonc` の値を直します。
 
 ### `vars` 以外の任意の設定と、ダッシュボードの変数
@@ -93,6 +97,23 @@ npx wrangler secret put GITHUB_WEBHOOK_SECRET -c wrangler.deploy.local.jsonc
 - 当てる前後に人が流す問い合わせがあるもの（`0025_repository.sql` の確かめと埋め直し。[repositories.md](repositories.md)）も、そのファイルの手順に従います。
 - D1 は Worker の間で共有です。ある環境で当てると、ほかの Worker は古い版のまま新しい表を使うことになります。当てた後は、D1 を使うすべての Worker を続けて配ります（どの環境で起動しても、当てたものは飛ばされます）。
 
+## 自動で配る（マイグレーションが無いとき）
+
+人の目が要るのは、マイグレーションのほうです。戻せず、共有の D1 の 1 日の書き込みの上限を食います。Worker だけの配りは、元に戻す PR（revert）をマージすれば、それも自動で配られて戻ります。そこで、マイグレーションが無い配りは承認を待たずに配ります。
+
+- main への push ごとに、リポジトリの変数 `AUTO_DEPLOY_ENVIRONMENTS` に並べた環境へ、それぞれ配ります。変数が無ければ動きません。
+- 秘密の値の名前と、当てていないマイグレーションの確かめは、手の配りと同じです。自動の配りは、マイグレーションを当てません。
+- 当てていないマイグレーションがあれば配りません。名前は、まとめと注意の印（warning）に出ます。ワークフローは成功で終わるので、`/health` の `version` と main の先頭を見比べて気づきます。手の配りで当てて配ります。
+- 手と自動の配りは 1 列に並びます。手の配りが承認を待っている間は、自動の配りも待ち、その後で main の先頭を配ります。待っている間に次の push や起動が来たら、待っていたものは取り消され、新しいものだけが動きます（手の起動が取り消されたときは、起動し直します）。列は Worker をまたいで 1 つなので、マイグレーションを当てた後に Worker を続けて配るときは、前の起動が終わってから次を起動します。
+- 自動の配りの環境には承認が無いので、main に入ったものは、だれがマージしても配られます。
+- 自動の配りの環境には、環境の Variables に印 `AUTO_DEPLOY=true` を置きます。手の配りで印のある環境（または `AUTO_DEPLOY_ENVIRONMENTS` に並んだ環境）を選ぶと、最初の段で止まります（承認なしでマイグレーションを当てないため）。自動の配りは、印の無い環境には配りません。
+
+入れ方（リポジトリの持ち主。Worker ごとに 1 度）:
+
+1. Settings → Environments で、自動の配りの環境を作ります（名前の例: `worker-main-auto`）。Required reviewers は置きません。Deployment branches and tags は「Selected branches and tags」にし、`main` だけを足します。
+2. その環境に、同じ Worker の手の配りの環境と同じ Secrets・Variables を置きます（上の「環境の Secrets」「環境の Variables」）。加えて、Variables に `AUTO_DEPLOY` = `true` を置きます。API トークンを替えるときは、両方の環境で替えます。
+3. Settings → Secrets and variables → Actions → Variables で、リポジトリの変数 `AUTO_DEPLOY_ENVIRONMENTS` に、自動の配りの環境の名前を JSON の配列で置きます（例: `["worker-main-auto"]`。Worker が複数なら並べる）。止めるときは、変数を消します（環境が残っても、印があるので手の配りでは選べません）。
+
 ## 止まったとき
 
 | 止まった所                         | 見方                                                                                                                                                                                                                                                                                          |
@@ -111,4 +132,6 @@ npx wrangler secret put GITHUB_WEBHOOK_SECRET -c wrangler.deploy.local.jsonc
 
 ## 戻す
 
-前の commit を選んで起動し直します（Run workflow のブランチの代わりに、前の版のタグやブランチを選ぶ。環境の Deployment branches に足してある必要がある）。ワークフローは選んだ ref にあるファイルで動くので、`deploy.yml` と `scripts/render-wrangler-config.ts` が入る前（Issue #322 の前）の commit には、この形では戻せません。その版へ戻すときは、手元で設定のファイルを作り（上の「秘密の値」と同じ道具）、人が `npx wrangler deploy -c wrangler.deploy.local.jsonc --keep-vars --var GIT_SHA:<短い SHA>` で配ります。マイグレーションは戻しません（当てたものは当てたまま）。動き方だけを戻すとき（`live` → `shadow`）は、環境の Variables の `WORKER_VAR_DIRECTOR_MODE` を `shadow` に替えて配り直します（[runbook-live.md](runbook-live.md) の「止め方」）。
+自動の配りで入った変更は、元に戻す PR（revert）をマージして戻します。それも自動で配られます。
+
+手の配りでは、前の commit を選んで起動し直します（Run workflow のブランチの代わりに、前の版のタグやブランチを選ぶ。環境の Deployment branches に足してある必要がある）。ワークフローは選んだ ref にあるファイルで動くので、`deploy.yml` と `scripts/render-wrangler-config.ts` が入る前（Issue #322 の前）の commit には、この形では戻せません。その版へ戻すときは、手元で設定のファイルを作り（上の「秘密の値」と同じ道具）、人が `npx wrangler deploy -c wrangler.deploy.local.jsonc --keep-vars --var GIT_SHA:<短い SHA>` で配ります。マイグレーションは戻しません（当てたものは当てたまま）。動き方だけを戻すとき（`live` → `shadow`）は、環境の Variables の `WORKER_VAR_DIRECTOR_MODE` を `shadow` に替えて配り直します（[runbook-live.md](runbook-live.md) の「止め方」）。

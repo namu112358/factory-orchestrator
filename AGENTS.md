@@ -19,7 +19,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | 場所                                                    | 置くもの                                                                                                               |
 | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | `wrangler.jsonc`                                        | Worker・Durable Object・Queues・D1・Cron の設定                                                                        |
-| `.github/workflows/deploy.yml`                          | 配りのワークフロー（人が起動する。`docs/deploy.md`）                                                                   |
+| `.github/workflows/deploy.yml`・`deploy-worker.yml`     | 配りのワークフロー（main への push で、マイグレーションが無ければ自動で配る。あれば人が起動する。`docs/deploy.md`）    |
 | `scripts/render-wrangler-config.ts`                     | 配りの設定のファイル（commit しない）を、`wrangler.jsonc` と環境変数から作る                                           |
 | `src/index.ts`                                          | Worker の入り口                                                                                                        |
 | `src/director.ts`・`src/director-plan.ts`               | 指揮の Durable Object と、その見直し（読む → 決める → 差分を書く。`docs/director.md`）                                 |
@@ -43,7 +43,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 
 - 応答と文書は日本語で書く。
 - 秘密の値はファイルに書かない（公開リポジトリ）。Cloudflare の秘密の値の置き場（`wrangler secret put`）と環境変数で渡す。
-- Cloudflare へのデプロイは人の作業。エージェントはデプロイしない。
+- Cloudflare へ配るのは Deploy のワークフローだけ（main への push で、マイグレーションが無ければ自動。あれば人が起動して承認する）。エージェントは Deploy を起動せず、`wrangler deploy`・`wrangler d1 migrations apply` も流さない。
 - 判定は `src/core/` の関数に置く。`src/core/` は GitHub も Cloudflare も読まず、時刻は引数で受ける。
 - 定義（ラベル・仕事・終わり方・人待ちの理由など）は、markdown に写さず `src/core/flow.json` に置く。コードは種類の一覧と振る舞いだけを持ち、JSON との一致をテストで確かめる。
 - コードから自明なことは、文書にもコメントにも書かない（名前と型から分かる説明・何をしているかの言い直し・Issue 番号だけの経緯）。コメントは、なぜそうしたかと、コードから分からない制約だけにする。

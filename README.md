@@ -328,7 +328,7 @@ npx wrangler d1 execute routines-metrics --remote --file=queries/phase-durations
 
 ### デプロイの前に人がすること
 
-デプロイは人の作業です。今は、手元と CI のテストだけで確かめています。
+初めて配るまでの準備（下の表の値・秘密の値・D1）は人の作業です。その後は、マイグレーションが無ければ、main へのマージで自動で配れます（[docs/deploy.md](docs/deploy.md) の「自動で配る」）。
 
 配るのは GitHub Actions の Deploy（`.github/workflows/deploy.yml`）です。手順・GitHub の環境に置く Secrets と Variables は [docs/deploy.md](docs/deploy.md) にあります（Issue #322）。下の表の値は `wrangler.jsonc` では置き換えず、環境の Secrets・Variables に置きます（ワークフローが差し込んだ設定のファイルを作る）。
 

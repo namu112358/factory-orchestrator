@@ -138,9 +138,11 @@ curl -sS -H "Authorization: Bearer $STATE_READ_KEY" https://<Worker の URL>/sta
 
 ### 配る
 
-配るのは人の作業です。GitHub Actions の Deploy を使います（[deploy.md](deploy.md)）。2 つめのリポジトリの Worker の GitHub の環境を作り、上の表の値をその環境の Secrets・Variables に置きます（`name` は `WORKER_NAME`、キューの頭は `QUEUE_PREFIX`、`vars` の `<名前>` は `WORKER_VAR_<名前>`）。設定のファイルは、ワークフローが `scripts/render-wrangler-config.ts` で `wrangler.jsonc` から作ります。上の手順で写した手元の設定のファイルは、秘密の値を入れるときだけ使います。
+初めての配りは、人が GitHub Actions の Deploy を起動します（[deploy.md](deploy.md)）。2 つめのリポジトリの Worker の GitHub の環境を作り、上の表の値をその環境の Secrets・Variables に置きます（`name` は `WORKER_NAME`、キューの頭は `QUEUE_PREFIX`、`vars` の `<名前>` は `WORKER_VAR_<名前>`）。設定のファイルは、ワークフローが `scripts/render-wrangler-config.ts` で `wrangler.jsonc` から作ります。上の手順で写した手元の設定のファイルは、秘密の値を入れるときだけ使います。
 
 D1 のマイグレーションは、もう当ててあれば、ワークフローは当てずに配ります（当てたものは飛ばされます）。
+
+その後もマージで自動で配るなら、この Worker の自動の配りの環境を作り、リポジトリの変数 `AUTO_DEPLOY_ENVIRONMENTS` に足します（[deploy.md](deploy.md) の「自動で配る」）。
 
 ## 問い合わせで絞る・分ける（`queries/`）
 
