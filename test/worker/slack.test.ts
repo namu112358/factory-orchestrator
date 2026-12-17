@@ -16,6 +16,7 @@ import {
   SLACK_MAX_ATTEMPTS,
   type DigestNotice,
   type DmNotice,
+  type RestNotice,
   type SlackNotice,
 } from "../../src/core/slack.ts";
 import type { Director } from "../../src/director.ts";
@@ -449,6 +450,80 @@ describe("人の番に入ったときの DM", () => {
 
 /** 人待ちの再通知（Issue #197）の知らせだけ */
 const reminders = (notices: DmNotice[]) => notices.filter((n) => n.remind === true);
+
+describe("どのアカウントも休みになった知らせ（Issue #326）", () => {
+  const rest = (id: string, owner: string | null): RestNotice => ({
+    kind: "rest",
+    id,
+    owner,
+    until: T0 + HOUR,
+  });
+
+  it("持ち主に DM を 1 通送り、休みが解ける時刻を入れる。GitHub は読まない。配り直しでも 2 通にしない", async () => {
+    const fake = new FakeSlack();
+    const notice = rest("account-rest:alice:1", "alice");
+    const result = await deliver(fake, [notice], slackEnv());
+    expect(result.explicitAcks).toHaveLength(1);
+    expect(fake.githubReads).toBe(0);
+    expect(fake.posts).toEqual([
+      {
+        channel: "U0AAAAAAA",
+        text: expect.stringContaining(new Date(T0 + HOUR).toISOString()),
+        auth: `Bearer ${TOKEN}`,
+      },
+    ]);
+    expect(await rows("id = ?", notice.id)).toEqual([
+      expect.objectContaining({ kind: "rest", issue: null, slack_id: "U0AAAAAAA", result: "sent" }),
+    ]);
+    await deliver(fake, [notice], slackEnv());
+    expect(fake.posts).toHaveLength(1);
+  });
+
+  it("影では送らず、送るはずだった知らせを残す（skipped・not-live）", async () => {
+    const fake = new FakeSlack();
+    const notice = rest("account-rest:alice:2", "alice");
+    const result = await deliver(fake, [notice], slackEnv({ DIRECTOR_MODE: "shadow" }));
+    expect(result.explicitAcks).toHaveLength(1);
+    expect(fake.posts).toEqual([]);
+    expect(await rows("id = ?", notice.id)).toEqual([
+      expect.objectContaining({ kind: "rest", issue: null, result: "skipped", detail: "not-live" }),
+    ]);
+  });
+
+  it("持ち主なし（既定の口）・SLACK_USERS に対応が無いときは送らず、skipped（no-slack-user）で残す", async () => {
+    const fake = new FakeSlack();
+    const none = rest("account-rest::3", null);
+    const stranger = rest("account-rest:stranger:3", "stranger");
+    const result = await deliver(fake, [none, stranger], slackEnv());
+    expect(result.explicitAcks).toHaveLength(2);
+    expect(fake.posts).toEqual([]);
+    expect(await rows("kind = 'rest' AND id IN (?, ?)", none.id, stranger.id)).toEqual([
+      expect.objectContaining({
+        id: none.id,
+        result: "skipped",
+        detail: "no-slack-user",
+        slack_id: null,
+      }),
+      expect.objectContaining({
+        id: stranger.id,
+        result: "skipped",
+        detail: "no-slack-user",
+        slack_id: null,
+      }),
+    ]);
+  });
+
+  it("429 は Retry-After を待って受け直す", async () => {
+    const fake = new FakeSlack();
+    fake.answers.push(() => new Response("", { status: 429, headers: { "retry-after": "30" } }));
+    const notice = rest("account-rest:bob:4", "bob");
+    const first = await deliver(fake, [notice], slackEnv());
+    expect(first.retryMessages).toEqual([expect.objectContaining({ delaySeconds: 30 })]);
+    const second = await deliver(fake, [notice], slackEnv(), 2);
+    expect(second.explicitAcks).toHaveLength(1);
+    expect(fake.posts.map((p) => p.channel)).toEqual(["U0BBBBBBB"]);
+  });
+});
 
 describe("人待ちの再通知（Issue #197）", () => {
   it("理由のある人待ちが 24 時間続くと、再通知を 1 回だけ渡し、持ち主に 1 通届く", async () => {

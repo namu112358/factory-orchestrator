@@ -34,7 +34,13 @@ import {
   type OwnerRecord,
   type People,
 } from "./core/person.ts";
-import { allRestingUntil, judgeAccountRest, type AccountRun } from "./core/account-rest.ts";
+import {
+  allAccountsResting,
+  allRestingUntil,
+  judgeAccountRest,
+  restNoticeId,
+  type AccountRun,
+} from "./core/account-rest.ts";
 import {
   type AccountRest,
   candidatePorts,
@@ -43,6 +49,7 @@ import {
   fireWaitOf,
   fireWaitPort,
   type LimitedPortView,
+  ownerAccounts,
   pickPort,
   portAccount,
   portSpent,
@@ -74,6 +81,7 @@ import {
   type HumanEntry,
   type HumanReason,
   type QueueStats,
+  type RestNotice,
 } from "./core/slack.ts";
 import type { Action, Job, Turn, TurnEvent, Work } from "./core/types.ts";
 import { sendActions } from "./dispatch.ts";
@@ -407,6 +415,15 @@ type OutboxRecord =
     }
   | {
       /**
+       * 影の間に、持ち主の口のアカウントがどれも休みになった、送らなかった知らせ（Issue #326。D1 の slack_notices に
+       * kind rest・issue NULL・skipped で残す）。live のときは積まない（知らせは rest_notices から送り、結果はキューの受け手が残す）
+       */
+      kind: "rest-notice";
+      id: string;
+      at: number;
+    }
+  | {
+      /**
        * Approve 待ちに入った（Issue #122。D1 の approval_waits に 1 行を作る）。from: 入る前の番（outside か、期限切れの人の番から戻した human）。
        * at は出来事の時刻（期限は持たないので、待ち時間は出来事の時刻どうしで数える）
        */
@@ -696,6 +713,16 @@ export class Director extends DurableObject<Env> {
         until INTEGER NOT NULL,
         since INTEGER NOT NULL,
         PRIMARY KEY (owner, account)
+      );
+      -- 持ち主の口のアカウントがどれも休みになった「ひと続き」と、その知らせ（Issue #326。core/account-rest.ts の allAccountsResting）。
+      -- 持ち主ごとに 1 行。owner: account_rests と同じ（既定の口は ''）・since: 全部休みに入った時刻・id: 知らせの ID
+      -- （restNoticeId）・queued: 知らせをキューに渡したら 1（影では送らない記録を積んで 1）。どれかの休みが解けたら行を消す
+      CREATE TABLE IF NOT EXISTS rest_notices (
+        owner TEXT PRIMARY KEY,
+        since INTEGER NOT NULL,
+        id TEXT NOT NULL,
+        until INTEGER NOT NULL,
+        queued INTEGER NOT NULL
       );
     `);
     this.planner.init();
@@ -1767,6 +1794,48 @@ export class Director extends DurableObject<Env> {
         now,
       );
     }
+    if (verdict.kind !== "keep") this.noteRestSpell(row.owner, now);
+  }
+
+  /**
+   * 休ませた・休みを解いた後に、持ち主の「全部休み」のひと続きを書き直す（Issue #326）。
+   * 全部休みに入ったばかりなら行を作り（知らせは sendPendingNotices が渡す。影なら送らない記録を積む）、
+   * 全部休みでなくなった（どれかの休みが解けた）なら行を消す。休みが延びただけなら何もしない（2 回めを出さない）
+   */
+  private noteRestSpell(owner: string, now: number): void {
+    const resting = new Set(
+      this.sql
+        .exec<{ account: string }>("SELECT account FROM account_rests WHERE owner = ?", owner)
+        .toArray()
+        .map((r) => r.account),
+    );
+    const all = allAccountsResting(
+      ownerAccounts(owner === "" ? null : owner, portBookOf(this.env)),
+      resting,
+    );
+    if (!all) {
+      this.sql.exec("DELETE FROM rest_notices WHERE owner = ?", owner);
+      return;
+    }
+    if (this.sql.exec("SELECT 1 FROM rest_notices WHERE owner = ?", owner).toArray().length > 0)
+      return;
+    const until = this.sql
+      .exec<{ until: number }>(
+        "SELECT MIN(until) AS until FROM account_rests WHERE owner = ?",
+        owner,
+      )
+      .one().until;
+    const id = restNoticeId(owner === "" ? null : owner, now);
+    const shadow = isShadow(this.env.DIRECTOR_MODE);
+    this.sql.exec(
+      "INSERT INTO rest_notices (owner, since, id, until, queued) VALUES (?, ?, ?, ?, ?)",
+      owner,
+      now,
+      id,
+      until,
+      shadow ? 1 : 0,
+    );
+    if (shadow) this.enqueue({ kind: "rest-notice", id, at: now });
   }
 
   /** 口ごとの、この時間の幅に呼んだ回数と、待たせている仕事（`GET /state`。Issue #238。待たせる判断はアカウントの残りも含める） */
@@ -2073,7 +2142,7 @@ export class Director extends DurableObject<Env> {
   }
 
   /** 影でないときに、DM の知らせを送る口（中身は slack.ts の sendNotices。テストで差し替える） */
-  protected async notify(notices: DmNotice[]): Promise<void> {
+  protected async notify(notices: (DmNotice | RestNotice)[]): Promise<void> {
     await sendNotices(this.env, notices);
   }
 
@@ -2083,6 +2152,7 @@ export class Director extends DurableObject<Env> {
    */
   private async sendPendingNotices(): Promise<void> {
     await this.sendDueReminders();
+    await this.sendRestNotices();
     const rows = this.sql
       .exec<{ issue: number; id: string; reason: HumanReason; pr: number | null }>(
         "SELECT issue, id, reason, pr FROM human_entries WHERE queued = 0 ORDER BY since LIMIT ?",
@@ -2106,6 +2176,36 @@ export class Director extends DurableObject<Env> {
         r.issue,
         r.id,
       );
+    }
+  }
+
+  /**
+   * まだキューに渡していない休みの知らせを渡す（Issue #326。持ち主ごと・全部休みのひと続きごとに 1 回）。影では行を作るときに
+   * 印を付けるので、ここには来ない。渡せなくても例外を投げない（残して、次の書き込みかアラームで渡し直す。受け手が ID で重複を捨てる）
+   */
+  private async sendRestNotices(): Promise<void> {
+    const rows = this.sql
+      .exec<{ owner: string; id: string; until: number }>(
+        "SELECT owner, id, until FROM rest_notices WHERE queued = 0 ORDER BY since",
+      )
+      .toArray();
+    if (rows.length === 0 || isShadow(this.env.DIRECTOR_MODE)) return;
+    try {
+      await this.notify(
+        rows.map((r) => ({
+          kind: "rest",
+          id: r.id,
+          owner: r.owner === "" ? null : r.owner,
+          until: r.until,
+        })),
+      );
+    } catch (error) {
+      console.error("休みの知らせをキューに渡せませんでした", error);
+      return;
+    }
+    // 渡している間に解けて入り直した（id が替わった）行は、新しいひと続きなので印を付けない
+    for (const r of rows) {
+      this.sql.exec("UPDATE rest_notices SET queued = 1 WHERE owner = ? AND id = ?", r.owner, r.id);
     }
   }
 
@@ -2184,8 +2284,10 @@ export class Director extends DurableObject<Env> {
       .one().at;
   }
 
-  /** まだキューに渡していない人待ちの知らせがあるか（時刻の来た再通知を含む。Issue #197） */
+  /** まだキューに渡していない人待ちの知らせがあるか（時刻の来た再通知を含む。Issue #197。休みの知らせも。Issue #326） */
   private hasUnsentNotice(): boolean {
+    if (this.sql.exec("SELECT 1 FROM rest_notices WHERE queued = 0 LIMIT 1").toArray().length > 0)
+      return true;
     return (
       this.sql
         .exec(
@@ -2556,6 +2658,13 @@ export class Director extends DurableObject<Env> {
          VALUES (?, ?, 'dm', ?, ?, 'skipped', 'not-live', ?)
          ON CONFLICT (repository, id) DO NOTHING`,
       ).bind(this.repository, record.id, record.issue, record.reason, record.at);
+    }
+    if (record.kind === "rest-notice") {
+      return this.env.DB.prepare(
+        `INSERT INTO slack_notices (repository, id, kind, issue, reason, result, detail, at)
+         VALUES (?, ?, 'rest', NULL, NULL, 'skipped', 'not-live', ?)
+         ON CONFLICT (repository, id) DO NOTHING`,
+      ).bind(this.repository, record.id, record.at);
     }
     if (record.kind === "approval-enter") {
       return this.env.DB.prepare(
