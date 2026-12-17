@@ -4,6 +4,7 @@
 ### ⚠ BREAKING CHANGES
 
 * **ingest:** 受け口の形を変える
+* scope の無い互換を壊す変更
 
 ### 足したこと
 
