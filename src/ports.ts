@@ -28,7 +28,7 @@ import {
 } from "./core/ports.ts";
 
 /**
- * 人ごとの起動の口と枠などの設定を、環境変数から読む（docs/routines.md）。
+ * 人ごとの起動の口と枠などの設定を、環境変数から読む（docs/design/routines.md）。
  * 人ごとの口は、`ROUTINE_FIRE_PORTS_` で始まる環境の値を全部読む（秘密の値も env に並ぶ。test/worker/fire-ports.test.ts で確かめる）。
  * どれも任意なので、生成した Env の型には無い（wrangler.jsonc に書かない。無ければ既定）。
  * 合わない値は使わずに既定にし、記録に出す（ログイン名・URL・トークンは出さない）。
@@ -143,7 +143,7 @@ export function fireBudgetOf(env: object): FireBudget {
 
 /**
  * 指揮の SQLite の 1 日の読み書きの行の上限と、毎時のまとめに 1 行足すしきい値（無ければ Workers Free の上限と 0.8。
- * docs/director.md）
+ * docs/design/director.md）
  */
 export function directorUsageLimitsOf(env: object): UsageLimits {
   const vars = env as Record<string, unknown>;
@@ -166,7 +166,7 @@ export function directorUsageLimitsOf(env: object): UsageLimits {
 
 /**
  * 指揮の溜め置き（outbox）の行の数の上限と、書く量を絞るしきい値（無ければ、1 日の書き込みの上限の 10% と 0.9。
- * core/throttle.ts・docs/director.md）
+ * core/throttle.ts・docs/design/director.md）
  */
 export function directorThrottleOf(env: object): ThrottleLimits {
   const vars = env as Record<string, unknown>;

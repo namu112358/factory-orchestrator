@@ -28,7 +28,7 @@
 --   7. queries/plan-durations-by-phase.sql（#173）の理由ごとの行は Issue ごとに区間を足した時間で数えるが、
 --      ここは入りごとの区間 1 つを 1 件として数える。時刻は UNIX 時刻のミリ秒。
 WITH
--- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/repositories.md）
+-- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/design/repositories.md）
 scope(pattern) AS (VALUES ('*')),
 plan_rows AS (
   SELECT rowid AS rid, repository, issue, at, wait

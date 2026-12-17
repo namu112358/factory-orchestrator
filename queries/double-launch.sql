@@ -23,7 +23,7 @@
 --   3. 仕事（job）は分けない。出し直し（implement）も起こし直し（rereview）も同じ数え方。
 --   4. 指揮は id で重複を捨てて書くので、D1 に書き直しただけでは増えない。
 WITH
--- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/repositories.md）
+-- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/design/repositories.md）
 scope(pattern) AS (VALUES ('*')),
 claims AS (
   SELECT repository, issue, run, SUM(claimed) AS won, SUM(1 - claimed) AS lost

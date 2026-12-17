@@ -22,7 +22,7 @@ export type ReconcileResult = {
 };
 
 /**
- * 毎時の突き合わせ。開いている Issue の一覧を読み、見直しに積む（docs/director.md の「毎時の突き合わせ」）。
+ * 毎時の突き合わせ。開いている Issue の一覧を読み、見直しに積む（docs/design/director.md の「毎時の突き合わせ」）。
  * 積むのは、開いていて合図のラベルか係が書くラベルがある Issue（sweepIssues）と、直近 1 時間に出来事があったのに見直しの記録が
  * 無い Issue（網。readNetIssues）と、指揮の台帳に終わっていない回・解いていない
  * 人待ちがある Issue・前の見直しで係が進めている状態だった Issue（指揮の planSweep）。落ちた Webhook は、ここで拾う。

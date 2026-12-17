@@ -1,7 +1,7 @@
 import { parseNaming, type Naming, type NamingVars } from "./core/naming.ts";
 
 /**
- * docs/naming.md。どれも任意の秘密でない設定の値なので、生成した Env の型には無い（wrangler.jsonc に書かない。無ければ既定）。
+ * docs/design/naming.md。どれも任意の秘密でない設定の値なので、生成した Env の型には無い（wrangler.jsonc に書かない。無ければ既定）。
  * 合わない値は使わずに既定にし、記録に出す（値そのものは出さない）
  */
 export function namingOf(env: object): Naming {

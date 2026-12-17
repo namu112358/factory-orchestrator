@@ -1,5 +1,5 @@
 /**
- * 指揮の見直しが、1 つの Issue の今の姿を、読み取りのトークン（GITHUB_READ_TOKEN）で GitHub から読む（読むだけ。docs/director.md の
+ * 指揮の見直しが、1 つの Issue の今の姿を、読み取りのトークン（GITHUB_READ_TOKEN）で GitHub から読む（読むだけ。docs/design/director.md の
  * 「読む回数」）。判定は src/core/observe.ts（読んだ答えを今の姿に直す）と src/core/plan.ts（決める）。
  */
 import type { Naming } from "./core/naming.ts";

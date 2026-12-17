@@ -1,5 +1,5 @@
 /**
- * 配りの前に、Worker の今の値の名前と、GitHub の環境から配る名前を突き合わせる（置き場は GitHub の環境だけ。docs/deploy.md）。
+ * 配りの前に、Worker の今の値の名前と、GitHub の環境から配る名前を突き合わせる（置き場は GitHub の環境だけ。docs/runbooks/deploy.md）。
  *
  *   node --experimental-strip-types scripts/check-worker-values.ts <Worker の名前と種類の JSON> <配る名前の JSON> [<一覧の出力先>]
  *

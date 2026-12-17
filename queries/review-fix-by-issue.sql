@@ -5,7 +5,7 @@
 --   PR の大きさ（変えた行数・ファイルの数）と並べて出す（Issue #199）。
 --
 -- 読み方（1 行 = リポジトリと Issue の組。review_rounds に issue のある版が 1 つでもある組。repository・issue の昇順）:
---   repository           リポジトリ（owner/name。docs/repositories.md。1 つだけ見るときは外側の WHERE で絞る）
+--   repository           リポジトリ（owner/name。docs/design/repositories.md。1 つだけ見るときは外側の WHERE で絞る）
 --   revisions            版の数（人の push で増えた版も入る）
 --   blocking_total       Pullfrog の止める指摘の合計（読めたレビューだけの合計。読めたものが無ければ NULL）
 --   nonblocking_total    Pullfrog の止めない指摘の合計（同じ）

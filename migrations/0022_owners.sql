@@ -1,4 +1,4 @@
--- 人ごとの Routine を起動し、並行の上限を人ごとに数える（Issue #125。親の Issue #120 の A2・A3。docs/routines.md）。
+-- 人ごとの Routine を起動し、並行の上限を人ごとに数える（Issue #125。親の Issue #120 の A2・A3。docs/design/routines.md）。
 --
 -- 回の持ち主（だれの Routine に頼むか）を、記録に残す列を足す。新しい列を足すだけなので、今ある行には触らない（足した列は NULL）。
 --

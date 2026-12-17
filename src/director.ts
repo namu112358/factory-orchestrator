@@ -136,7 +136,7 @@ import {
 export const RETRY_MS = 60_000;
 
 /**
- * deliveryId で重複を捨てる。出来事は「この Issue を見直せ」という合図としてだけ使う（docs/director.md）。
+ * deliveryId で重複を捨てる。出来事は「この Issue を見直せ」という合図としてだけ使う（docs/design/director.md）。
  * event が null のときは、事実だけを書く（番の出来事にならない出来事。issue は、引けなければ 0）。
  * receivedAt: PR の版を最初に見た時刻に使う（無ければ指揮の時刻）
  */
@@ -456,7 +456,7 @@ type LabelRow = {
 type ClaimRow = { token_hash: string; job: Job; outcome: DoneOutcome | null };
 
 /**
- * 指揮。決め方は、今の姿を読んで決める形（src/director-plan.ts。判定は src/core/plan.ts・plan-ledger.ts。docs/director.md）。
+ * 指揮。決め方は、今の姿を読んで決める形（src/director-plan.ts。判定は src/core/plan.ts・plan-ledger.ts。docs/design/director.md）。
  * 出来事・`/claim`・`/done`・起動の結果・ラベルを書き終えたことを、Issue ごとの見直しの合図にし、アラームで見直す。
  * 取った記録・起動の依頼・PR の版・回の持ち主・送る口は、ここに持つ。
  * 台帳と「書くはずの記録」は 1 つのトランザクションで SQLite に入れ、その後で D1 に書く。
@@ -744,7 +744,7 @@ export class Director extends DurableObject<Env> {
         since INTEGER NOT NULL,
         PRIMARY KEY (owner, account)
       );
-      -- Axiom へ流した数（Issue #320。1 行だけ。docs/axiom.md）。受け口がキューに入れた件・受け手が送れた件・受け手が諦めた件・
+      -- Axiom へ流した数（Issue #320。1 行だけ。docs/runbooks/axiom.md）。受け口がキューに入れた件・受け手が送れた件・受け手が諦めた件・
       -- 1 件の記録だけで上限を超えて入れなかった記録・キューに入れられなかった件。D1 に書かず、ここに持つ（D1 の書き込みを増やさない）
       CREATE TABLE IF NOT EXISTS axiom_counts (
         id INTEGER PRIMARY KEY CHECK (id = 1),

@@ -1,7 +1,7 @@
 // Issue の番と期限を Cloudflare に持たせる基盤の PoC（Epic #2）の Worker の設定。
 // 「仮」と書いた値は、ここでは置き換えない。配りは GitHub Actions の Deploy（.github/workflows/deploy.yml）で、
-// 本物の値を GitHub の環境の Secrets・Variables から差し込んだ設定のファイルを作って配る（docs/deploy.md。Issue #322）。
-// 秘密の値は、ここに書かない。Worker の GitHub の環境に置き、配りが入れる（docs/deploy.md）。
+// 本物の値を GitHub の環境の Secrets・Variables から差し込んだ設定のファイルを作って配る（docs/runbooks/deploy.md。Issue #322）。
+// 秘密の値は、ここに書かない。Worker の GitHub の環境に置き、配りが入れる（docs/runbooks/deploy.md）。
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "routines-metrics",
@@ -28,7 +28,7 @@
       { "binding": "GITHUB_SYNC_QUEUE", "queue": "routines-metrics-github-sync" },
       // 人の番の Slack の知らせ（DM と毎時のまとめ。Issue #71）
       { "binding": "SLACK_QUEUE", "queue": "routines-metrics-slack" },
-      // OTel の細かい記録を Axiom へ流す（Issue #320。docs/axiom.md）。設定が 1 つでも欠けると、何も入れない
+      // OTel の細かい記録を Axiom へ流す（Issue #320。docs/runbooks/axiom.md）。設定が 1 つでも欠けると、何も入れない
       { "binding": "AXIOM_QUEUE", "queue": "routines-metrics-axiom" },
     ],
     "consumers": [
@@ -71,28 +71,28 @@
   },
 
   // 下の任意の設定は、ここには書かず、Worker の GitHub の環境に WORKER_VAR_<名前>（秘密の値は WORKER_SECRET_<名前>）で置く
-  // （名前は src/core/env-names.ts。docs/deploy.md）。
+  // （名前は src/core/env-names.ts。docs/runbooks/deploy.md）。
   // 名前の設定（ISSUE_BRANCH・ROUTINE_PR_AUTHOR・BASE_BRANCH・CI_CHECK_NAMES）は任意で、ここには書かない（無ければ今の値）。
-  // 一覧と入れ方は docs/naming.md（Issue #121）
-  // 枠の設定（WIP_LIMIT_PER_OWNER・WIP_LIMIT_REFINE_PER_OWNER・WIP_LIMIT_TOTAL）も任意で、ここには書かない（無ければ人ごとに 3・全体は上限無し。docs/routines.md）
+  // 一覧と入れ方は docs/design/naming.md（Issue #121）
+  // 枠の設定（WIP_LIMIT_PER_OWNER・WIP_LIMIT_REFINE_PER_OWNER・WIP_LIMIT_TOTAL）も任意で、ここには書かない（無ければ人ごとに 3・全体は上限無し。docs/design/routines.md）
   // 指揮の決め方（今の姿を読んで決める形）の設定（PLAN_COALESCE_MS・PLAN_READS_PER_HOUR・PLAN_WRITE_STATUS）も任意で、
-  // ここには書かない（無ければ既定の値。docs/director.md）
+  // ここには書かない（無ければ既定の値。docs/design/director.md）
   // 指揮が D1 に書く行の 1 時間の上限（D1_WRITE_ROWS_PER_HOUR。書き戻しのペース。Issue #284）も任意で、ここには書かない
-  // （無ければ 5,000。docs/director.md）
+  // （無ければ 5,000。docs/design/director.md）
   // 指揮の溜め置きの行の上限（DIRECTOR_OUTBOX_LIMIT）と、書く量を絞るしきい値（DIRECTOR_THROTTLE_RATIO）も任意で、ここには書かない
-  // （無ければ 1 日の書き込みの上限の 10% と 0.9。Issue #321。docs/director.md）
+  // （無ければ 1 日の書き込みの上限の 10% と 0.9。Issue #321。docs/design/director.md）
   // 配った commit の短い SHA（GIT_SHA。GET /health の version に出る）も任意で、ここには書かない。配りのワークフローが
-  // `wrangler deploy --var GIT_SHA:<短い SHA>` で渡す（無ければ "unknown"。Issue #189。docs/deploy.md）。
+  // `wrangler deploy --var GIT_SHA:<短い SHA>` で渡す（無ければ "unknown"。Issue #189。docs/runbooks/deploy.md）。
   // 配りは --keep-vars を付けないので、ダッシュボードで置いた変数は配ると消える（配りの前に止めて名前を出す）
   // Axiom へ流す設定（AXIOM_DOMAIN・AXIOM_DATASET_LOGS・AXIOM_DATASET_TRACES・AXIOM_DATASET_METRICS）と AXIOM_TOKEN も
-  // 任意の秘密の値で、ここには書かない（1 つでも無ければ流さない。Issue #320。docs/axiom.md）
+  // 任意の秘密の値で、ここには書かない（1 つでも無ければ流さない。Issue #320。docs/runbooks/axiom.md）
 
-  // 秘密の値の名前だけを書く（値は Worker の GitHub の環境に WORKER_SECRET_<名前> で置く。docs/deploy.md）。
+  // 秘密の値の名前だけを書く（値は Worker の GitHub の環境に WORKER_SECRET_<名前> で置く。docs/runbooks/deploy.md）。
   // 読み取りの GITHUB_READ_TOKEN は、ここには書かない（無ければ指揮が GitHub を読めず、何も決めない。毎時の突き合わせも飛ばして
-  // 記録に残す。docs/director.md）。
-  // 人の番の Slack の知らせ（Issue #71。docs/slack.md）の SLACK_BOT_TOKEN・SLACK_USERS（ログイン名 → 利用者の ID の JSON）・
+  // 記録に残す。docs/design/director.md）。
+  // 人の番の Slack の知らせ（Issue #71。docs/runbooks/slack.md）の SLACK_BOT_TOKEN・SLACK_USERS（ログイン名 → 利用者の ID の JSON）・
   // SLACK_DIGEST_CHANNEL（まとめのチャンネルの ID）も任意なので、ここには書かない。人ごとの起動の口の ROUTINE_FIRE_PORTS_<ログイン名>
-  // （その人の Routine の起動の URL とトークンの並びの JSON。人ごとに 1 つ）と ROUTINE_FIRE_PORTS_DEFAULT（Issue #125・#128。docs/routines.md）も
+  // （その人の Routine の起動の URL とトークンの並びの JSON。人ごとに 1 つ）と ROUTINE_FIRE_PORTS_DEFAULT（Issue #125・#128。docs/design/routines.md）も
   // 任意なので、ここには書かない（書くと、置いていない人の分でデプロイが止まる）。ID とログイン名は public のリポジトリに
   // 書かず、GitHub の環境の Secrets から入れる（トークンが無ければ Slack を呼ばず、送るはずだった中身を D1 に残す）
   "secrets": {

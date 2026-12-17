@@ -1,4 +1,4 @@
--- Slack の知らせ（slack_notices）の kind に 'rest' を足す（Issue #326。docs/slack.md）。
+-- Slack の知らせ（slack_notices）の kind に 'rest' を足す（Issue #326。docs/runbooks/slack.md）。
 -- 'rest' は、持ち主の口のアカウントがどれも使用量の上限で休みになったときの、持ち主への 1 回の DM。特定の Issue に属さないので
 -- issue は NULL（列は 0018 から NULL 可）。id は account-rest:<持ち主>:<全部休みに入った時刻>（core/account-rest.ts の restNoticeId）。
 --

@@ -18,7 +18,7 @@ import { rejectJson } from "./rejection.ts";
  * D1 の書き込みの数は d1 と d1Writes で範囲と単位が違う: d1.writtenThisHour は、指揮が送り待ちからこの時間帯に D1 へ流した
  * 文（statement）の数で、1 時間の上限（rowsPerHour）と比べるためのもの（索引の行は数えない。受け口・Cron の書き込みは入らない）。
  * d1Writes.writes は、1 日の上限と比べる、D1 全体（D1 を共有するほかのリポジトリの Worker の分も入る）の「表の行 + 索引の行」の
- * 見積もり（行を入れた分だけで、書き換えた分は入らない。docs/d1-writes.md）。
+ * 見積もり（行を入れた分だけで、書き換えた分は入らない。docs/design/d1-writes.md）。
  * missingEnv: 名前だけを返し、値・値の長さ・値の一部は返さない。人ごとの ROUTINE_FIRE_PORTS_<ログイン名> は判定に入れない。
  * 指揮には聞かない（Worker の env だけで決める）。
  * unavailable: 配り直しの直後で、指揮が前の版のまま動き、呼んだ関数が無かった項目の名前。その項目は答えから抜く

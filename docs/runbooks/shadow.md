@@ -7,24 +7,24 @@
 ## 先に結論
 
 - 影の設定は `DIRECTOR_MODE` の 1 つだけです。`live` 以外の値・値が無いときは影です（`src/director.ts` の `isShadow`。`wrangler.jsonc` の既定は `shadow`）。新しい設定はありません。
-- 配り方は [repositories.md](repositories.md) のとおりです。Worker・指揮（Durable Object）・Queues はリポジトリごと、D1 は共有します。
+- 配り方は [repositories.md](../design/repositories.md) のとおりです。Worker・指揮（Durable Object）・Queues はリポジトリごと、D1 は共有します。
 - 影の間にしようとした書き込みは、`queries/shadow-writes.sql` で Issue・時刻・種類・中身として引けます。影の記録のために表・列は足していません（D1 の書き込みは、見直し 1 回あたり今と同じ）。
-- 書き込みありに替える条件は数で決めていません。人が突き合わせて決め、替える手順は [runbook-live.md](runbook-live.md) に従います。
+- 書き込みありに替える条件は数で決めていません。人が突き合わせて決め、替える手順は [live.md](live.md) に従います。
 
 ## 1. 前提
 
-| 確かめること                                                 | どう確かめるか                                                                                                                                                                                                    |
-| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D1 のマイグレーションが、今の `migrations/` まで当たっている | `npx wrangler d1 migrations list routines-metrics --remote`                                                                                                                                                       |
-| 今ある行のリポジトリの列が埋まっている                       | `queries/repository-values.sql` で、どの表も値が 1 つだけ（`''` が無い）。手順は [repositories.md](repositories.md) の「当てる順」                                                                                |
-| `0031_repository_split.sql` を当てた                         | 共有の前に、Deploy で `migrations/0031_repository_split.sql` を当てる（持ち主が起動して承認する）。当てないと、移る間の一意の索引が、2 つめのリポジトリの同じ番号の行を断る（[repositories.md](repositories.md)） |
+| 確かめること                                                 | どう確かめるか                                                                                                                                                                                                              |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1 のマイグレーションが、今の `migrations/` まで当たっている | `npx wrangler d1 migrations list routines-metrics --remote`                                                                                                                                                                 |
+| 今ある行のリポジトリの列が埋まっている                       | `queries/repository-values.sql` で、どの表も値が 1 つだけ（`''` が無い）。手順は [repositories.md](../design/repositories.md) の「当てる順」                                                                                |
+| `0031_repository_split.sql` を当てた                         | 共有の前に、Deploy で `migrations/0031_repository_split.sql` を当てる（持ち主が起動して承認する）。当てないと、移る間の一意の索引が、2 つめのリポジトリの同じ番号の行を断る（[repositories.md](../design/repositories.md)） |
 
 - **D1 の 1 日の書き込みの上限は、D1 を共有するすべてのリポジトリの合計で効きます。** 影でも、出来事・見直しの記録（`plan_shadow`）・しようとしたこと（`director_actions`）は今と同じに書きます。入れる先の Issue と出来事の多さを見て、上限に近いなら入れる時期を選びます。上限に当たっても、指揮の記録は指揮の SQLite に残り、D1 が戻った後に書き直します（1 時間に書く行の上限あり。Issue #249・#284）。
 - 入れる先のリポジトリで今動いている仕組み（ラベルで起動する Routine など）は、そのまま動かしておきます。影の係は書き込まないので、重なりません。
 
 ## 2. Worker を分けて作る
 
-[deploy.md](deploy.md) の「初めて入れる」の 2 に従い、このリポジトリの Worker の GitHub の環境を作り、キューを作ります（[repositories.md](repositories.md) の「2 つめのリポジトリに配る手順」）。環境に、次の値を置きます。
+[deploy.md](deploy.md) の「初めて入れる」の 2 に従い、このリポジトリの Worker の GitHub の環境を作り、キューを作ります（[repositories.md](../design/repositories.md) の「2 つめのリポジトリに配る手順」）。環境に、次の値を置きます。
 
 | 名前                                 | 値                                                                                        |
 | ------------------------------------ | ----------------------------------------------------------------------------------------- |
@@ -36,7 +36,7 @@
 | `WORKER_VAR_WORKER_PUBLIC_URL`       | この Worker の URL                                                                        |
 | `WORKER_VAR_ROUTINE_FIRE_URL`        | 影の間は呼ばない。live に替えるときに、このリポジトリの Routine の URL にする             |
 
-名前の設定（ブランチの形・PR を作るアカウント・元のブランチ・CI のチェックの名前。`ISSUE_BRANCH`・`ROUTINE_PR_AUTHOR`・`BASE_BRANCH`・`CI_CHECK_NAMES`・`MERGE_QUEUE_CHECK`・`MERGE_QUEUE_FAILED_TITLES`）は、入れる先のリポジトリに合わせて置きます（[naming.md](naming.md)）。合わないと、影の決めたことが今の仕組みとずれて見えます。
+名前の設定（ブランチの形・PR を作るアカウント・元のブランチ・CI のチェックの名前。`ISSUE_BRANCH`・`ROUTINE_PR_AUTHOR`・`BASE_BRANCH`・`CI_CHECK_NAMES`・`MERGE_QUEUE_CHECK`・`MERGE_QUEUE_FAILED_TITLES`）は、入れる先のリポジトリに合わせて置きます（[naming.md](../design/naming.md)）。合わないと、影の決めたことが今の仕組みとずれて見えます。
 
 ## 3. 秘密の値（名前だけ）
 
@@ -101,8 +101,8 @@ npx wrangler d1 execute routines-metrics --remote --file=queries/shadow-writes.s
 ## 7. 書き込みありに替える
 
 - **条件**: 人が、上の突き合わせの結果を見て決めます。日数や食い違いの件数の決まりは置いていません。
-- **手順**: [runbook-live.md](runbook-live.md) に従います（Routine・Routine の環境・本物の秘密の値（`ROUTINE_FIRE_TOKEN`・`GITHUB_WRITE_TOKEN`）・`vars.ROUTINE_FIRE_URL`・ラベルを作る・`DIRECTOR_MODE` を `live`）。今の仕組み（ラベルで起動する Routine など）は、替える前に止めます（同じ Issue に 2 つのセッションが着手しないため）。
-- **戻す**: `DIRECTOR_MODE` を `shadow` に戻して配ります（[runbook-live.md](runbook-live.md) の「止め方」）。
+- **手順**: [live.md](live.md) に従います（Routine・Routine の環境・本物の秘密の値（`ROUTINE_FIRE_TOKEN`・`GITHUB_WRITE_TOKEN`）・`vars.ROUTINE_FIRE_URL`・ラベルを作る・`DIRECTOR_MODE` を `live`）。今の仕組み（ラベルで起動する Routine など）は、替える前に止めます（同じ Issue に 2 つのセッションが着手しないため）。
+- **戻す**: `DIRECTOR_MODE` を `shadow` に戻して配ります（[live.md](live.md) の「止め方」）。
 
 ## 影で止まっていることの確かめ（テスト）
 

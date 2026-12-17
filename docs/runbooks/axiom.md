@@ -55,7 +55,7 @@ OTLP の送り手の送り直しと、キューの受け直しで、同じ記録
 | `WORKER_VAR_AXIOM_DATASET_TRACES`  | トレースのデータセットの名前（種類は Events）                                                                                                                                                         |
 | `WORKER_VAR_AXIOM_DATASET_METRICS` | メトリクスのデータセットの名前（種類は Metrics。Events のデータセットは使えない）                                                                                                                     |
 
-- キューは、配る前に作ります: `npx wrangler queues create routines-metrics-axiom`（2 つめのリポジトリでは、名前の頭をそのリポジトリのものにする。`docs/repositories.md`）。
+- キューは、配る前に作ります: `npx wrangler queues create routines-metrics-axiom`（2 つめのリポジトリでは、名前の頭をそのリポジトリのものにする。`docs/design/repositories.md`）。
 - 止めるときは、環境から `WORKER_SECRET_AXIOM_TOKEN` を消して配り、Cloudflare の秘密の値 `AXIOM_TOKEN` も消します（`npx wrangler secret delete AXIOM_TOKEN`。配りは秘密の値を消さないため）。キューに残った件は、受け手が「設定が無い」として諦めて数えます。
 
 ## `GET /state` の `axiom`
