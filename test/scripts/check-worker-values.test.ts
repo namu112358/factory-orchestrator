@@ -27,13 +27,17 @@ describe("checkValues", () => {
     const r = checkValues(
       bindings([
         ["plain_text", "WIP_LIMIT_TOTAL"],
+        ["plain_text", "SLACK_BOT_TOKEN"],
         ["plain_text", "SLACK_USERS"],
+        ["plain_text", "SLACK_DIGEST_CHANNEL"],
       ]),
       names([], required),
     );
     assert.equal(r.code, 2);
     assert.match(r.report, /WIP_LIMIT_TOTAL → WORKER_VAR_WIP_LIMIT_TOTAL/);
-    assert.match(r.report, /SLACK_USERS → WORKER_SECRET_SLACK_USERS/);
+    assert.match(r.report, /SLACK_BOT_TOKEN → WORKER_SECRET_SLACK_BOT_TOKEN/);
+    assert.match(r.report, /SLACK_USERS → WORKER_VAR_SLACK_USERS/);
+    assert.match(r.report, /SLACK_DIGEST_CHANNEL → WORKER_VAR_SLACK_DIGEST_CHANNEL/);
   });
 
   it("必ず要る秘密の値がどこにも無ければ 2", () => {

@@ -40,7 +40,7 @@ const isReason = (v: unknown): v is HumanReason =>
 const SLACK_USER = /^[UW][A-Z0-9]{2,}$/;
 const SLACK_CHANNEL = /^[CG][A-Z0-9]{2,}$/;
 
-/** 秘密の値 SLACK_USERS（例: `{"octocat":"U0123ABCD"}`）。形の合わない組・読めない JSON は捨てる */
+/** 変数 SLACK_USERS（例: `{"octocat":"U0123ABCD"}`）。形の合わない組・読めない JSON は捨てる */
 export function parseSlackUsers(text: string | undefined): Map<string, string> {
   const users = new Map<string, string>();
   if (!text) return users;

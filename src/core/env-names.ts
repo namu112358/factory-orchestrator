@@ -83,15 +83,16 @@ export const ENV_NAMES: readonly EnvName[] = [
     use: "Axiom のメトリクスのデータセット",
   },
   { name: "SLACK_BOT_TOKEN", kind: "secret", need: "optional", use: "人待ちの Slack の知らせ" },
+  // ID は漏れてもなりすませないので変数。GitHub では公開のログに出さないよう Secrets に置く（docs/slack.md）
   {
     name: "SLACK_USERS",
-    kind: "secret",
+    kind: "var",
     need: "optional",
     use: "Slack の知らせのログイン名 → 利用者の ID",
   },
   {
     name: "SLACK_DIGEST_CHANNEL",
-    kind: "secret",
+    kind: "var",
     need: "optional",
     use: "Slack の毎時のまとめのチャンネル",
   },
