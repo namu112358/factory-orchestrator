@@ -116,7 +116,7 @@ ORDER BY c.issue, c.run, e.name;
    - **ラベルで起動する古い Routine を止める。** `status:ready` のラベルで起動する Routine（前の PoC の形）が残っていると、指揮の起動と重なって、同じ Issue に 2 つのセッションが着手します。トリガーを無効にします。
    - **`GET /state` で、待ち・AI の番・外の番の Issue を確かめる。** 影の間に AI の番・外の番になっている Issue は、live に替えた後、次の期限切れ（着手までの 15 分・外の番の 30 分）で出し直すときに、本物の Routine を起動します。待ちの Issue は、枠が空いたときに起動します。動かしたくない Issue は、先に `status:ready` か `implement:auto` を外しておきます。
 
-4. 配る対象の GitHub の環境の Secrets・Variables を置き換えます（`wrangler.jsonc` には書かない。名前は `WORKER_VAR_<名前>`。URL とリポジトリの名前は Secrets に置く。[deploy.md](deploy.md) の「置き場」）。
+4. 配る対象の GitHub の環境の Secrets・Variables を置き換えます（`wrangler.jsonc` には書かない。名前は `WORKER_VAR_<名前>`。どちらに置くかは [deploy.md](deploy.md) の「置き場」の規則）。
 
    | 名前                | 置き換える値                     |
    | ------------------- | -------------------------------- |

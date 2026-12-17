@@ -23,6 +23,11 @@ export type EnvName = {
   prefix?: true;
   /** 入・切の値。`true`・`false` だけを受ける（ほかの値を黙って切にしないよう、配りの段で止める） */
   flag?: true;
+  /**
+   * 公開のログに出さない変数（ID・URL の入るもの）。GitHub の Variables の値は step の頭のログに出て伏せられないので、
+   * `WORKER_VAR_<名前>` のまま Secrets に置かせる。Cloudflare では平文の変数のまま
+   */
+  hidden?: true;
 };
 
 export const ENV_NAMES: readonly EnvName[] = [
@@ -83,18 +88,20 @@ export const ENV_NAMES: readonly EnvName[] = [
     use: "Axiom のメトリクスのデータセット",
   },
   { name: "SLACK_BOT_TOKEN", kind: "secret", need: "optional", use: "人待ちの Slack の知らせ" },
-  // ID は漏れてもなりすませないので変数。GitHub では公開のログに出さないよう Secrets に置く（docs/slack.md）
+  // ID は漏れてもなりすませないので変数
   {
     name: "SLACK_USERS",
     kind: "var",
     need: "optional",
     use: "Slack の知らせのログイン名 → 利用者の ID",
+    hidden: true,
   },
   {
     name: "SLACK_DIGEST_CHANNEL",
     kind: "var",
     need: "optional",
     use: "Slack の毎時のまとめのチャンネル",
+    hidden: true,
   },
   {
     name: "ROUTINE_FIRE_PORTS_DEFAULT",
@@ -116,9 +123,16 @@ export const ENV_NAMES: readonly EnvName[] = [
     kind: "var",
     need: "optional",
     use: "既定の口の Routine の起動の URL",
+    hidden: true,
   },
   { name: "ROUTINE_FIRE_BETA", kind: "var", need: "optional", use: "起動に付ける beta のヘッダ" },
-  { name: "WORKER_PUBLIC_URL", kind: "var", need: "optional", use: "この Worker の URL" },
+  {
+    name: "WORKER_PUBLIC_URL",
+    kind: "var",
+    need: "optional",
+    use: "この Worker の URL",
+    hidden: true,
+  },
   {
     name: "GITHUB_REPOSITORY",
     kind: "var",
@@ -240,6 +254,11 @@ export function envNameRow(name: string): EnvName | undefined {
 export function displayEnvName(name: string): string {
   const row = envNameRow(name);
   return row?.prefix === true ? `${row.name}<…>` : name;
+}
+
+/** GitHub の環境のどちらに置くか。Variables の行は Secrets に置いても通す */
+export function githubPlace(row: EnvName): "Secrets" | "Variables" {
+  return row.kind === "secret" || row.hidden === true ? "Secrets" : "Variables";
 }
 
 export function isKnownEnvName(name: string): boolean {

@@ -145,6 +145,18 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
     assert.match(r.stdout, /^env\.DB \(example-db\)/m);
   });
 
+  it("Cloudflare にある値を確かめる段は、表から作った置き場の一覧をまとめに毎回出す", () => {
+    const check = all.find((s) => s.includes("- name: Cloudflare にだけある値を確かめる")) ?? "";
+    const script = runOf(check);
+    assert.match(
+      script,
+      /scripts\/check-worker-values\.ts "\$bindings" "\$RUNNER_TEMP\/worker-names\.json" "\$places"/,
+    );
+    // 止まる・止まらないにかかわらず、終わりの値で抜ける前に足す
+    const append = script.indexOf('cat "$places" >> "$GITHUB_STEP_SUMMARY"');
+    assert.ok(append >= 0 && append < script.indexOf('exit "$code"'));
+  });
+
   it("Cloudflare にだけある値の確かめは、マイグレーションの前に流れる", () => {
     const names = steps(j.get("estimate") ?? "").map((s) => /- name: (.*)/.exec(s)?.[1] ?? "");
     const check = names.indexOf("Cloudflare にだけある値を確かめる");

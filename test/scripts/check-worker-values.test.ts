@@ -2,9 +2,16 @@
  * 配りの前の、置き場の突き合わせの報告（scripts/check-worker-values.ts）。名前はすべて表のものか作り物。
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
-import { checkValues } from "../../scripts/check-worker-values.ts";
+import { checkValues, placeList } from "../../scripts/check-worker-values.ts";
+import {
+  parseJsonc,
+  renderConfig,
+  valuesOf,
+  type WranglerConfig,
+} from "../../scripts/render-wrangler-config.ts";
 import { ENV_NAMES } from "../../src/core/env-names.ts";
 
 const required = ENV_NAMES.filter((r) => r.kind === "secret" && r.need === "required").map(
@@ -13,7 +20,7 @@ const required = ENV_NAMES.filter((r) => r.kind === "secret" && r.need === "requ
 const bindings = (rows: readonly [string, string][]): string =>
   JSON.stringify(rows.map(([type, name]) => ({ name, type })));
 const names = (vars: readonly string[], secrets: readonly string[]): string =>
-  JSON.stringify({ vars, secrets });
+  JSON.stringify({ vars, secrets, fromSecrets: [], fromVariables: [] });
 
 describe("checkValues", () => {
   it("全部 GitHub から配るなら 0。置き場が GitHub だけと出す", () => {
@@ -110,5 +117,116 @@ describe("checkValues", () => {
     assert.equal(checkValues("not json", names([], [])).code, 1);
     assert.equal(checkValues("[]", "{}").code, 1);
     assert.equal(checkValues('[{"name":"A"}]', names([], [])).code, 1);
+    assert.equal(checkValues("[]", JSON.stringify({ vars: [], secrets: [] })).code, 1);
+  });
+});
+
+describe("placeList（まとめに出す置き場の一覧）", () => {
+  const none = { vars: [], secrets: [], fromSecrets: [], fromVariables: [] };
+  const rows = (text: string): string[] => text.split("\n").filter((l) => l.startsWith("| `"));
+  const rowOf = (text: string, name: string): string =>
+    rows(text).find((l) => l.startsWith(`| \`${name}\` |`)) ?? "";
+
+  it("表の行がすべて 1 度ずつ出る。人ごとの行は ROUTINE_FIRE_PORTS_BY_LOGIN の 1 行", () => {
+    const shown = rows(placeList([], none)).map((l) => /^\| `([^`]+)`/.exec(l)?.[1]);
+    const expected = ENV_NAMES.map((r) =>
+      r.prefix
+        ? "ROUTINE_FIRE_PORTS_BY_LOGIN"
+        : r.name === "GIT_SHA"
+          ? "GIT_SHA"
+          : `${r.kind === "secret" ? "WORKER_SECRET_" : "WORKER_VAR_"}${r.name}`,
+    );
+    assert.deepEqual([...shown].sort(), [...expected].sort());
+  });
+
+  it("名前と置き場がひと目で分かる（hidden の WORKER_VAR_ は Secrets。ほかは Secrets でも通る）", () => {
+    const text = placeList([], none);
+    assert.equal(
+      rowOf(text, "WORKER_SECRET_SIGNAL_KEY"),
+      "| `WORKER_SECRET_SIGNAL_KEY` | Secrets | 秘密の値 | 必ず | 無い |",
+    );
+    assert.equal(
+      rowOf(text, "WORKER_VAR_SLACK_USERS"),
+      "| `WORKER_VAR_SLACK_USERS` | Secrets | 変数 | 任意 | 無い |",
+    );
+    assert.equal(
+      rowOf(text, "WORKER_VAR_WIP_LIMIT_TOTAL"),
+      "| `WORKER_VAR_WIP_LIMIT_TOTAL` | Variables（Secrets でも通る） | 変数 | 任意 | 無い |",
+    );
+    assert.equal(
+      rowOf(text, "GIT_SHA"),
+      "| `GIT_SHA` | 置かない（配りが入れる） | 変数 | 任意 | 無い |",
+    );
+    assert.equal(
+      rowOf(text, "ROUTINE_FIRE_PORTS_BY_LOGIN"),
+      "| `ROUTINE_FIRE_PORTS_BY_LOGIN` | Secrets | 秘密の値 | 任意 | 無い |",
+    );
+  });
+
+  it("今どこにあるかを出し、必ず要るもの・どこかにあるものを先に、ほかはたたむ", () => {
+    const text = placeList(
+      [
+        { name: "FIRE_LIMIT", type: "plain_text" },
+        { name: "DIRECTOR_MODE", type: "plain_text" },
+        { name: "ROUTINE_FIRE_PORTS_example-user", type: "secret_text" },
+      ],
+      { ...none, fromSecrets: ["SLACK_USERS"], fromVariables: ["DIRECTOR_MODE"] },
+    );
+    assert.match(rowOf(text, "WORKER_VAR_DIRECTOR_MODE"), /\| GitHub の Variables・Cloudflare \|$/);
+    assert.match(rowOf(text, "WORKER_VAR_SLACK_USERS"), /\| GitHub の Secrets \|$/);
+    assert.match(rowOf(text, "WORKER_VAR_FIRE_LIMIT"), /\| Cloudflare \|$/);
+    assert.match(rowOf(text, "ROUTINE_FIRE_PORTS_BY_LOGIN"), /\| Cloudflare \|$/);
+    assert.match(rowOf(text, "WORKER_SECRET_ROUTINE_FIRE_PORTS_DEFAULT"), /\| 無い \|$/);
+    const [open = "", folded = ""] = text.split("<details>");
+    for (const name of [
+      "WORKER_SECRET_SIGNAL_KEY",
+      "WORKER_VAR_DIRECTOR_MODE",
+      "WORKER_VAR_SLACK_USERS",
+      "WORKER_VAR_FIRE_LIMIT",
+      "ROUTINE_FIRE_PORTS_BY_LOGIN",
+    ])
+      assert.notEqual(rowOf(open, name), "", name);
+    assert.notEqual(rowOf(folded, "WORKER_VAR_WIP_LIMIT_TOTAL"), "");
+    assert.equal(rowOf(folded, "WORKER_SECRET_SIGNAL_KEY"), "");
+    assert.ok(!text.includes("example-user"), "ログイン名を出さない");
+  });
+
+  it("配りの設定から作った名前で、値とログイン名を出さない", () => {
+    const base = parseJsonc(
+      readFileSync(new URL("../../wrangler.jsonc", import.meta.url), "utf8"),
+    ) as WranglerConfig;
+    const { values, variables, errors } = valuesOf({
+      GH_SECRETS: JSON.stringify({
+        CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
+        WORKER_NAME: "example-worker",
+        D1_DATABASE_NAME: "example-db",
+        D1_DATABASE_ID: "12345678-90ab-cdef-1234-567890abcdef",
+        QUEUE_PREFIX: "example-worker",
+        WORKER_VAR_ROUTINE_FIRE_URL: "https://routine.example.test/fire",
+        WORKER_VAR_WORKER_PUBLIC_URL: "https://worker.example.test",
+        WORKER_SECRET_SIGNAL_KEY: "signal-secret-value",
+        ROUTINE_FIRE_PORTS_BY_LOGIN: JSON.stringify({ "octo-user": [] }),
+      }),
+      GH_VARS: JSON.stringify({
+        WORKER_VAR_DIRECTOR_MODE: "shadow",
+        WORKER_VAR_GITHUB_REPOSITORY: "octo-owner/octo-repo",
+      }),
+    });
+    assert.deepEqual(errors, []);
+    const r = renderConfig(base, values, variables);
+    assert.ok(r.ok);
+    const text = placeList([], r.names);
+    assert.match(rowOf(text, "WORKER_SECRET_SIGNAL_KEY"), /\| GitHub の Secrets \|$/);
+    assert.match(rowOf(text, "WORKER_VAR_GITHUB_REPOSITORY"), /\| GitHub の Variables \|$/);
+    assert.match(rowOf(text, "ROUTINE_FIRE_PORTS_BY_LOGIN"), /\| GitHub の Secrets \|$/);
+    for (const v of [
+      "example.test",
+      "octo",
+      "OCTO",
+      "signal-secret-value",
+      "shadow",
+      "0123456789ab",
+    ])
+      assert.ok(!text.includes(v), v);
   });
 });

@@ -68,7 +68,8 @@ jobs:
 
       - name: Cloudflare にだけある値を確かめる
         # Worker の今の名前と種類だけを Cloudflare から読み（値は捨てる）、GitHub の環境から配る名前と突き合わせる。
-        # Cloudflare にだけある変数は、配ると消えるので止める。必ず要る秘密の値がどこにも無いときも止める
+        # Cloudflare にだけある変数は、配ると消えるので止める。必ず要る秘密の値がどこにも無いときも止める。
+        # まとめには、表から作った置き場の一覧も毎回出す
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -94,13 +95,16 @@ jobs:
           # 変数の値が入っているので、名前と種類を写したら消す
           rm -f "$settings"
           set +e
-          report="$(node --experimental-strip-types --no-warnings scripts/check-worker-values.ts "$bindings" "$RUNNER_TEMP/worker-names.json" 2>&1)"
+          places="$RUNNER_TEMP/worker-places.md"
+          report="$(node --experimental-strip-types --no-warnings scripts/check-worker-values.ts "$bindings" "$RUNNER_TEMP/worker-names.json" "$places" 2>&1)"
           code=$?
           set -e
           echo "$report"
           summary '```'
           summary "$report"
           summary '```'
+          # 表の行ごとの置き場（名前だけ）。人が GitHub の画面で値を置くときに見る
+          if [ -f "$places" ]; then cat "$places" >> "$GITHUB_STEP_SUMMARY"; fi
           case "$code" in
             0) ;;
             2) summary "**当てずに止めた。** 上の名前を Worker の GitHub の環境に置いてから、起動し直す（docs/deploy.md）。" ;;
