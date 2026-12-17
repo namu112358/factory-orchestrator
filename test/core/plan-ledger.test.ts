@@ -1,10 +1,8 @@
-/** plan の台帳を書き換える関数（src/core/plan-ledger.ts） */
+/** plan の台帳を書き換える関数（src/director/core/plan-ledger.ts） */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { initialState } from "../../src/core/gate.ts";
-import { LABELS } from "../../src/core/labels.ts";
-import type { Observed } from "../../src/core/observe.ts";
+import { initialState } from "../../src/director/core/gate.ts";
 import {
   alive,
   applyPlan,
@@ -22,9 +20,11 @@ import {
   planOne,
   planSettings,
   waiting,
-} from "../../src/core/plan-ledger.ts";
-import { plan, type Ledger, type RunRow } from "../../src/core/plan.ts";
-import { MAX_FIRE_WAIT_MS } from "../../src/core/rules.ts";
+} from "../../src/director/core/plan-ledger.ts";
+import { plan, type Ledger, type RunRow } from "../../src/director/core/plan.ts";
+import { LABELS } from "../../src/flow/core/labels.ts";
+import { MAX_FIRE_WAIT_MS } from "../../src/flow/core/rules.ts";
+import type { Observed } from "../../src/github/core/observe.ts";
 
 const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);
 const MIN = 60_000;

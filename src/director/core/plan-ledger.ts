@@ -1,11 +1,15 @@
+import type { OwnerAnswer } from "../../dispatch/core/owner.ts";
+import type { Limits } from "../../dispatch/core/ports.ts";
+import type { DoneOutcome } from "../../dispatch/core/run.ts";
+import type { Owners } from "../../dispatch/core/slot.ts";
+import { LABELS } from "../../flow/core/labels.ts";
+import type { IssueState, Job } from "../../flow/core/types.ts";
+import type { Observed } from "../../github/core/observe.ts";
 /**
  * plan の台帳を、指揮の中で書き換える純関数。plan の「台帳に書くこと」を当てる applyPlan と、GitHub からは読めないこと
  * （起動した・取った・生存・終わり）を回の行に書く関数。
  */
 import { selectToStart } from "./gate.ts";
-import { LABELS } from "./labels.ts";
-import type { Observed } from "./observe.ts";
-import type { OwnerAnswer } from "./owner.ts";
 import {
   gateState,
   plan,
@@ -17,10 +21,6 @@ import {
   type RunRow,
   type WaitRow,
 } from "./plan.ts";
-import type { Limits } from "./ports.ts";
-import type { DoneOutcome } from "./run.ts";
-import type { Owners } from "./slot.ts";
-import type { IssueState, Job } from "./types.ts";
 
 export function emptyLedger(issue: number): Ledger {
   return { issue, runs: [], waits: [], heads: [], closedAt: null };

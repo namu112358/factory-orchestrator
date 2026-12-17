@@ -1,5 +1,5 @@
-import { API_REQUEST, TOOL_RESULT } from "./d1-writes.ts";
-import type { IssueTurnEvent } from "./github.ts";
+import { API_REQUEST, TOOL_RESULT } from "../../d1/core/d1-writes.ts";
+import type { IssueTurnEvent } from "../../github/core/github.ts";
 
 /**
  * OpenTelemetry（OTLP/HTTP の JSON）で Claude Code が送る記録を、残す形に直す関数。

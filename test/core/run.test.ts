@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { parseClaimInput, parseDoneInput } from "../../src/core/run.ts";
+import { parseClaimInput, parseDoneInput } from "../../src/dispatch/core/run.ts";
 
 describe("本文の確かめ", () => {
   it("/claim は Issue と回が 1 以上の整数のときだけ受ける", () => {

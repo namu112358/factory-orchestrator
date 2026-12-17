@@ -1,4 +1,4 @@
-import type { FireRateLimit } from "./core/dispatch.ts";
+import type { FireRateLimit } from "../dispatch/core/dispatch.ts";
 
 /** 指揮は 1 つだけ。受け口も `/state` も、この名前の指揮を使う */
 export const DIRECTOR_NAME = "main";
@@ -10,7 +10,7 @@ export const DIRECTOR_NAME = "main";
 export type RecordStatement = { sql: string; params: (string | number | null)[] };
 
 /**
- * go のときは、試みの ID（結果を渡すときに添える）と、次に試す起動の口の名前（core/ports.ts）を返す。受け手は、口の名前から
+ * go のときは、試みの ID（結果を渡すときに添える）と、次に試す起動の口の名前（src/dispatch/core/ports.ts）を返す。受け手は、口の名前から
  * URL とトークンを引く（指揮は値を持たない）。
  * stale: その回はもう待っていない・busy: 別の受け手が起動している・待っている・どの口も起動の上限（429）で待っている
  * （retryAfterSeconds 秒後に受け直す）。回の持ち主の口も既定の口も無い・どの口も使い切ったなら、起動せずに人の番にして
@@ -24,7 +24,7 @@ export type BeginFire =
 /**
  * `/fire` を呼んだ結果（受け手が渡す）。httpStatus: 通信の失敗は null・
  * attemptId: beginFire が返した試みの ID（その試みの記録に結果を書く。無ければ別の行にする）・
- * port: 429 を口ごとに数える・rateLimit: 応答を受けたときだけ（core/dispatch.ts の fireRateLimit）
+ * port: 429 を口ごとに数える・rateLimit: 応答を受けたときだけ（src/dispatch/core/dispatch.ts の fireRateLimit）
  */
 export type FireResult = (
   | { kind: "fired"; sessionId: string | null; sessionUrl: string | null }

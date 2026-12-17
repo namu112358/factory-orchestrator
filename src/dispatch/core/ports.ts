@@ -1,3 +1,6 @@
+import { login, loginKey } from "../../flow/core/person.ts";
+import { WIP_LIMIT } from "../../flow/core/rules.ts";
+import type { Job } from "../../flow/core/types.ts";
 /**
  * 人ごとの起動の口と、人ごとの枠の設定（docs/design/routines.md）。
  *
@@ -5,12 +8,9 @@
  * どの口も無ければ、起動せずに人の番にする。
  * 口の 1 組ごとの任意の `account` は、使用量の上限で休んだアカウントの口を飛ばすのに使う（core/account-rest.ts）。
  *
- * core は環境変数を読まない。Worker（src/ports.ts）が文字列を渡し、できた値を指揮と起動の受け手に渡す。
+ * core は環境変数を読まない。Worker（src/dispatch/ports.ts）が文字列を渡し、できた値を指揮と起動の受け手に渡す。
  */
 import { backoffSeconds, MAX_FIRE_FAILURES } from "./dispatch.ts";
-import { login, loginKey } from "./person.ts";
-import { WIP_LIMIT } from "./rules.ts";
-import type { Job } from "./types.ts";
 
 /** トークンは秘密の値なので、記録に出さない */
 export type RoutinePort = { url: string; token: string };

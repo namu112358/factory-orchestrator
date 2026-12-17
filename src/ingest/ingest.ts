@@ -1,4 +1,7 @@
-import { keepGithubEvent } from "./core/d1-writes.ts";
+import { keepGithubEvent } from "../d1/core/d1-writes.ts";
+import { withRunColumn } from "../d1/run-column.ts";
+import { DIRECTOR_NAME, type RecordStatement } from "../director/contract.ts";
+import { peopleOf } from "../flow/core/person.ts";
 import {
   baseAdvanced,
   githubEventTime,
@@ -9,18 +12,15 @@ import {
   reviewerToAsk,
   taskLabels,
   toTurnEvent,
-} from "./core/github.ts";
-import { peopleOf } from "./core/person.ts";
-import { eventDiffSize, eventSha, prFact } from "./core/pulls.ts";
+} from "../github/core/github.ts";
+import { eventDiffSize, eventSha, prFact } from "../github/core/pulls.ts";
+import { fetchWriter } from "../github/writer.ts";
+import { namingOf } from "../repository/naming.ts";
+import { repositoryOf } from "../repository/repository.ts";
 import { keyReason, type RejectReason } from "./core/rejection.ts";
 import { parseSignal, signalToTurnEvent, type Signal } from "./core/signal.ts";
-import { DIRECTOR_NAME, type RecordStatement } from "./director-contract.ts";
 import { handOver, type InboxInput, prepareRecord } from "./forward.ts";
-import { namingOf } from "./naming.ts";
 import { rejectJson } from "./rejection.ts";
-import { repositoryOf } from "./repository.ts";
-import { withRunColumn } from "./run-column.ts";
-import { fetchWriter } from "./writer.ts";
 
 /** フックの知らせの鍵を受けるヘッダ（無ければ `Authorization: Bearer` を見る） */
 const SIGNAL_KEY_HEADER = "x-factory-signal-key";
@@ -108,7 +108,7 @@ function parsePayload(raw: ArrayBuffer, contentType: string | null): unknown {
  * 署名が合わなければ 401 で、何も入れない。同じ配送の ID は、2 回めは入れずに 200 を返す。
  * 番の出来事に直せるもの・PR の事実は、指揮へ直に渡す（重複は指揮が配送の ID で捨てる）。
  * 送り手（sender）では捨てない（人も係も同じアカウントで動く。出来事は指揮の見直しの合図にするだけ）。
- * 受け口で決まる捨てる理由（core/github.ts の ignoredReason）は、
+ * 受け口で決まる捨てる理由（src/github/core/github.ts の ignoredReason）は、
  * `ignored` に残す（`own` は残さない。NULL）。
  * author_association で数えなかった「変更を求める」レビューは、書き手の書き込みの権限を確かめる（askWriter）。
  * 権限があれば番の出来事にし、無い・聞けなければ no-permission のまま残す（結果は `permission_check` に書く）。
@@ -209,7 +209,7 @@ export async function handleGithub(
   // PR・チェック・レビューの事実は、番の出来事と同じ道（指揮 → 指揮の記録）で D1 の表に書く。
   // 番の出来事にならない出来事（PR に commit を積んだ・数えないチェックなど）も、事実だけを渡す（Issue を引けなければ 0）
   const pull = fact === null ? {} : { pull: fact };
-  // 指揮が回の持ち主を決める材料（送り手・担当者・作った人。core/person.ts）
+  // 指揮が回の持ち主を決める材料（送り手・担当者・作った人。src/flow/core/person.ts）
   const people = turn ? peopleOf(event, payload) : null;
   // 土台のブランチが進んだ（土台へ向けた PR のマージ・土台への送り）。指揮が、開いた PR のある Issue を見直す
   const moved = baseAdvanced(event, payload, naming);

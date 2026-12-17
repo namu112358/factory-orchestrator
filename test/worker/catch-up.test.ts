@@ -6,8 +6,8 @@
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { RETRY_MS } from "../../src/director.ts";
-import { handleState } from "../../src/state.ts";
+import { RETRY_MS } from "../../src/director/director.ts";
+import { handleState } from "../../src/telemetry/state.ts";
 import { clearRecords, Factory, MIN } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
 import { GO } from "./support/plan-flow.ts";

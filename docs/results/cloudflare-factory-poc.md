@@ -210,13 +210,13 @@ Issue の番（だれの番か）と期限を Cloudflare（Worker・Durable Obje
 
 ## AI の番の期限と生存の知らせ（Issue #48）
 
-AI の番で、セッションが落ちた・固まったことに早く気づくために、回を取った後の期限（`src/core/rules.ts` の `AI_DEADLINE_MS`）を 180 分から 20 分に縮め、期限を延ばす記録を広げました。
+AI の番で、セッションが落ちた・固まったことに早く気づくために、回を取った後の期限（`src/flow/core/rules.ts` の `AI_DEADLINE_MS`）を 180 分から 20 分に縮め、期限を延ばす記録を広げました。
 
 ### 生存の知らせが、道具の回数より少ない理由
 
 試しで「道具を 10 回使ったのに、生存の知らせは 2 回」だったのは、受け口が **Issue と回ごとに 1 分に 1 回** にまとめているためです。「1 回の受け取りにつき 1 回」ではありません。コードと本物の記録で確かめました。
 
-- `src/core/otlp.ts` の `heartbeatsFrom`（Issue と回が記録にあるとき）と、`src/otlp.ts` の `sessionHeartbeats`（セッションの ID から回を引くとき）は、どちらも配送の ID を `otlp:<Issue>:<回>:<受けた分>`（`heartbeatDeliveryId`。`HEARTBEAT_INTERVAL_MS` = 60 秒）にします。1 回の受け取りの中の同じ分の記録は 1 つにまとめ、別の受け取りでも同じ分なら、受け箱（`director_inbox`）が同じ ID の 2 回めを捨てます。
+- `src/telemetry/core/otlp.ts` の `heartbeatsFrom`（Issue と回が記録にあるとき）と、`src/telemetry/otlp.ts` の `sessionHeartbeats`（セッションの ID から回を引くとき）は、どちらも配送の ID を `otlp:<Issue>:<回>:<受けた分>`（`heartbeatDeliveryId`。`HEARTBEAT_INTERVAL_MS` = 60 秒）にします。1 回の受け取りの中の同じ分の記録は 1 つにまとめ、別の受け取りでも同じ分なら、受け箱（`director_inbox`）が同じ ID の 2 回めを捨てます。
 - 本物の記録では、Issue #23 の回 1 のセッションは、道具の結果が 10 件、受け取りが 8 回、受けた分が 2 つで、受け箱の生存は 2 行でした。ほかの回も、生存の行の数は「回を取ってから終えるまでの、受けた分の数」に合います（受け取りの数とは合いません）。
 - ほかに数を減らすもの:
   - 回を取る前（`/claim` の前）と終えた後（`/done` の後）の記録は、指揮が「今その回を取っているセッション」と答えないので、生存になりません。
@@ -233,7 +233,7 @@ AI の番で、セッションが落ちた・固まったことに早く気づ�
 | ほかのイベント（`user_prompt`・`tool_decision`・フックの実行など） | 延ばさない | 作業の進みを表さない（セッションの起動の記録・人の入力・許可の判断）                                                      |
 | トレースのスパン（`otel_spans`）                                   | 延ばさない | ログの記録（上の 2 つ）だけで足りるかを先に測る。スパンは同じ作業を別の形で表すので、足しても間隔はほとんど縮まない見込み |
 
-名前の一覧は `src/core/otlp.ts` の `HEARTBEAT_EVENTS` にあります。Issue と回の属性が無い記録も、今までどおりセッションの ID で回に結びます（`sessionsToResolve`）。
+名前の一覧は `src/telemetry/core/otlp.ts` の `HEARTBEAT_EVENTS` にあります。Issue と回の属性が無い記録も、今までどおりセッションの ID で回に結びます（`sessionsToResolve`）。
 
 ### 期限の長さ（20 分）の根拠
 

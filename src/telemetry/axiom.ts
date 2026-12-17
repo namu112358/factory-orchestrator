@@ -1,3 +1,4 @@
+import { DIRECTOR_NAME } from "../director/contract.ts";
 import {
   type AxiomConfig,
   axiomConfigOf,
@@ -12,7 +13,6 @@ import {
   splitOtlp,
   withFactory,
 } from "./core/axiom.ts";
-import { DIRECTOR_NAME } from "./director-contract.ts";
 
 /** docs/runbooks/axiom.md。設定と秘密の値は任意なので、生成した Env の型には無い */
 export type AxiomEnv = Env & { [K in keyof AxiomVars]?: string };
@@ -24,7 +24,7 @@ export function axiomConfig(env: AxiomEnv): AxiomConfig | null {
 
 /**
  * 分からなければ null、指揮に聞けなければ undefined
- * （受け口の src/otlp.ts が、生存の印と共用する。聞けた答えは 1 回の受け取りの間だけ覚える）
+ * （受け口の src/telemetry/otlp.ts が、生存の印と共用する。聞けた答えは 1 回の受け取りの間だけ覚える）
  */
 export type SessionLookup = (sessionId: string) => Promise<SessionRun | null | undefined>;
 

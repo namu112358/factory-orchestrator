@@ -1,5 +1,3 @@
-import type { People } from "./core/person.ts";
-import type { PrFact } from "./core/pulls.ts";
 import {
   afterForwardFailure,
   FORWARD_MAX_PER_RUN,
@@ -7,10 +5,12 @@ import {
   isMissingMethodError,
   MISSING_METHOD_RETRIES,
   MISSING_METHOD_RETRY_WAIT_MS,
-} from "./core/retry.ts";
-import type { TurnEvent } from "./core/types.ts";
-import { DIRECTOR_NAME, type RecordStatement } from "./director-contract.ts";
-import { repositoryOf } from "./repository.ts";
+} from "../d1/core/retry.ts";
+import { DIRECTOR_NAME, type RecordStatement } from "../director/contract.ts";
+import type { People } from "../flow/core/person.ts";
+import type { TurnEvent } from "../flow/core/types.ts";
+import type { PrFact } from "../github/core/pulls.ts";
+import { repositoryOf } from "../repository/repository.ts";
 
 type InboxRow = {
   delivery_id: string;
@@ -27,11 +27,11 @@ type InboxRow = {
 export type InboxInput = {
   issue: number;
   event: TurnEvent | null;
-  /** 回の持ち主を決める材料（core/person.ts） */
+  /** 回の持ち主を決める材料（src/flow/core/person.ts） */
   people?: People;
   pull?: PrFact;
   /**
-   * 土台のブランチが進んだ（core/github.ts の baseAdvanced）。受け箱には残さない（受け箱から渡し直すのは毎時の
+   * 土台のブランチが進んだ（src/github/core/github.ts の baseAdvanced）。受け箱には残さない（受け箱から渡し直すのは毎時の
    * Cron で、同じ毎時の突き合わせが、レビュー待ち・Approve 待ちの Issue を見直すので）
    */
   baseMoved?: true;
@@ -80,7 +80,7 @@ const sleep: Sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /**
  * 出来事を指揮へ直に渡す（D1 に書けなくても渡る）。重複は、指揮が配送の ID で捨てる。
  * 指揮が「関数が無い」で落ちたら（配り直しの直後に、指揮が前の版のまま動いている）、決まった回数
- * （core/retry.ts の MISSING_METHOD_RETRIES）だけ少し待ってやり直す。ほかの誤りは、やり直さない。
+ * （src/d1/core/retry.ts の MISSING_METHOD_RETRIES）だけ少し待ってやり直す。ほかの誤りは、やり直さない。
  * 指揮に届かなければ、D1 の受け箱に入れ、毎時の Cron が渡し直す（D1 にも書けなければ failed）。
  * o.sleep: テストで実時間を待たないために差し替える
  */
@@ -155,7 +155,7 @@ export type ForwardResult = { forwarded: number; failed: number; skipped: number
 type PendingRow = InboxRow & { attempts: number };
 
 /**
- * 渡すのに失敗した回数を 1 つ上げ、決まった回数（core/retry.ts）に達したら飛ばした印を付ける。飛ばしたら true。
+ * 渡すのに失敗した回数を 1 つ上げ、決まった回数（src/d1/core/retry.ts）に達したら飛ばした印を付ける。飛ばしたら true。
  * D1 に書けなければ数えない（飛ばさない。次の回にまた渡す）
  */
 async function noteFailure(env: Env, row: PendingRow, error: unknown): Promise<boolean> {

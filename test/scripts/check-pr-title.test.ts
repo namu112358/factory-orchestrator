@@ -235,7 +235,7 @@ describe("道具として流す", () => {
     assert.match(r.stderr, /形でない.*: "手順を足す"/);
     assert.match(r.stderr, /種類: feat, fix, /);
     assert.match(r.stderr, /scope が要る種類: feat, fix, perf, revert/);
-    assert.match(r.stderr, /\n {2}director（指揮）: .*src\/director\*\.ts/);
+    assert.match(r.stderr, /\n {2}director（指揮）: .*src\/director\/\*\*/);
     assert.match(run("feat: 題").stderr, /\n {2}hooks（フック）: .*\.claude\/hooks\//);
   });
 });

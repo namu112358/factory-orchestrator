@@ -1,5 +1,5 @@
 /**
- * 溜め置きの上限と、書く量の絞りの判定（src/core/throttle.ts）。
+ * 溜め置きの上限と、書く量の絞りの判定（src/d1/core/throttle.ts）。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -11,7 +11,7 @@ import {
   outboxAdmit,
   parseThrottle,
   THROTTLE_RATIO_DEFAULT,
-} from "../../src/core/throttle.ts";
+} from "../../src/d1/core/throttle.ts";
 
 const NAMES = { outboxLimit: "DIRECTOR_OUTBOX_LIMIT", throttleRatio: "DIRECTOR_THROTTLE_RATIO" };
 const T = Date.UTC(2026, 11, 16, 9);

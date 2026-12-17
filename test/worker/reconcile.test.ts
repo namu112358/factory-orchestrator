@@ -1,5 +1,5 @@
 /**
- * 毎時の突き合わせ（src/reconcile.ts）と、受け箱の渡し直し（src/forward.ts）。
+ * 毎時の突き合わせ（src/reconcile/reconcile.ts）と、受け箱の渡し直し（src/ingest/forward.ts）。
  * 突き合わせは開いている Issue の一覧だけを読み、合図か係のラベルがある Issue と台帳の Issue を、指揮の見直しに積む。
  * 見直しの中身（今の姿を読んで決める）は test/worker/plan-engine.test.ts で確かめる。
  */
@@ -7,17 +7,17 @@ import { createScheduledController } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { NET_LIMIT } from "../../src/core/reconcile.ts";
-import { MAX_FORWARD_ATTEMPTS } from "../../src/core/retry.ts";
-import { forwardPending } from "../../src/forward.ts";
+import { MAX_FORWARD_ATTEMPTS } from "../../src/d1/core/retry.ts";
 import worker from "../../src/index.ts";
+import { forwardPending } from "../../src/ingest/forward.ts";
+import { NET_LIMIT } from "../../src/reconcile/core/reconcile.ts";
 import {
   MAX_ISSUE_PAGES,
   type ReconcileResult,
   recordReconcile,
   runReconcile,
   sweepIssues,
-} from "../../src/reconcile.ts";
+} from "../../src/reconcile/reconcile.ts";
 import { clearRecords, count, Factory, HOUR, issueLabel, rows } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
 import { GO, label, start } from "./support/plan-flow.ts";

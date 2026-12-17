@@ -6,8 +6,7 @@ import {
   LABELS,
   labelFlags,
   startSignal,
-} from "./labels.ts";
-import { DEFAULT_NAMING, isCiCheck, matchBranch, type Naming } from "./naming.ts";
+} from "../../flow/core/labels.ts";
 import {
   PULLFROG_APP_SLUG,
   PULLFROG_CHECK_NAME,
@@ -15,8 +14,14 @@ import {
   PULLFROG_REVIEWER,
   REVIEW_WRITERS,
   WRITE_ROLES,
-} from "./rules.ts";
-import type { TurnEvent } from "./types.ts";
+} from "../../flow/core/rules.ts";
+import type { TurnEvent } from "../../flow/core/types.ts";
+import {
+  DEFAULT_NAMING,
+  isCiCheck,
+  matchBranch,
+  type Naming,
+} from "../../repository/core/naming.ts";
 
 /** 本文・コメントの文・タイトルは持たない */
 export type GithubRecord = {

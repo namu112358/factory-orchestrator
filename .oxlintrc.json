@@ -101,15 +101,15 @@
   },
   "overrides": [
     {
-      "files": ["src/core/**/*.ts"],
+      "files": ["src/*/core/**/*.ts"],
       "rules": {
         "no-restricted-imports": [
           "error",
           {
             "patterns": [
               {
-                "group": ["cloudflare:*", "node:*", "../**"],
-                "message": "src/core/ は外（Cloudflare・Node・src/ の他の層）を読まない（AGENTS.md の決まり）"
+                "group": ["cloudflare:*", "node:*", "../**", "!../../*/core/**"],
+                "message": "src/<モジュール>/core/ は外（Cloudflare・Node・core/ の外の殻）を読まない（AGENTS.md の決まり）"
               }
             ]
           }
@@ -185,7 +185,7 @@
       }
     },
     {
-      "files": ["src/core/axiom.ts"],
+      "files": ["src/telemetry/core/axiom.ts"],
       "rules": {
         "max-lines-per-function": [
           "error",
@@ -194,9 +194,12 @@
         "max-depth": ["error", { "max": 4 }]
       }
     },
-    { "files": ["src/core/fire-budget.ts"], "rules": { "max-params": ["error", { "max": 8 }] } },
     {
-      "files": ["src/core/flow.ts"],
+      "files": ["src/dispatch/core/fire-budget.ts"],
+      "rules": { "max-params": ["error", { "max": 8 }] }
+    },
+    {
+      "files": ["src/flow/core/flow.ts"],
       "rules": {
         "max-lines-per-function": [
           "error",
@@ -205,14 +208,23 @@
       }
     },
     {
-      "files": ["src/core/github.ts"],
+      "files": ["src/github/core/github.ts"],
       "rules": { "complexity": ["error", { "max": 27 }], "max-params": ["error", { "max": 5 }] }
     },
-    { "files": ["src/core/label-of.ts"], "rules": { "complexity": ["error", { "max": 22 }] } },
-    { "files": ["src/core/naming.ts"], "rules": { "complexity": ["error", { "max": 17 }] } },
-    { "files": ["src/core/observe.ts"], "rules": { "complexity": ["error", { "max": 20 }] } },
     {
-      "files": ["src/core/otlp.ts"],
+      "files": ["src/director/core/label-of.ts"],
+      "rules": { "complexity": ["error", { "max": 22 }] }
+    },
+    {
+      "files": ["src/repository/core/naming.ts"],
+      "rules": { "complexity": ["error", { "max": 17 }] }
+    },
+    {
+      "files": ["src/github/core/observe.ts"],
+      "rules": { "complexity": ["error", { "max": 20 }] }
+    },
+    {
+      "files": ["src/telemetry/core/otlp.ts"],
       "rules": {
         "max-lines": ["error", { "max": 600, "skipBlankLines": true, "skipComments": true }],
         "max-lines-per-function": [
@@ -224,7 +236,7 @@
       }
     },
     {
-      "files": ["src/core/plan-ledger.ts"],
+      "files": ["src/director/core/plan-ledger.ts"],
       "rules": {
         "complexity": ["error", { "max": 19 }],
         "max-depth": ["error", { "max": 4 }],
@@ -232,7 +244,7 @@
       }
     },
     {
-      "files": ["src/core/plan.ts"],
+      "files": ["src/director/core/plan.ts"],
       "rules": {
         "max-lines": ["error", { "max": 600, "skipBlankLines": true, "skipComments": true }],
         "max-lines-per-function": [
@@ -244,17 +256,17 @@
         "max-params": ["error", { "max": 6 }]
       }
     },
-    { "files": ["src/core/ports.ts"], "rules": { "max-params": ["error", { "max": 5 }] } },
-    { "files": ["src/core/pulls.ts"], "rules": { "complexity": ["error", { "max": 17 }] } },
+    { "files": ["src/dispatch/core/ports.ts"], "rules": { "max-params": ["error", { "max": 5 }] } },
+    { "files": ["src/github/core/pulls.ts"], "rules": { "complexity": ["error", { "max": 17 }] } },
     {
-      "files": ["src/core/slack.ts"],
+      "files": ["src/slack/core/slack.ts"],
       "rules": {
         "max-lines": ["error", { "max": 550, "skipBlankLines": true, "skipComments": true }],
         "max-params": ["error", { "max": 5 }]
       }
     },
     {
-      "files": ["src/director-plan.ts"],
+      "files": ["src/director/plan.ts"],
       "rules": {
         "max-lines": ["error", { "max": 1200, "skipBlankLines": true, "skipComments": true }],
         "max-lines-per-function": [
@@ -267,7 +279,7 @@
       }
     },
     {
-      "files": ["src/director.ts"],
+      "files": ["src/director/director.ts"],
       "rules": {
         "max-lines": ["error", { "max": 2950, "skipBlankLines": true, "skipComments": true }],
         "max-lines-per-function": [
@@ -280,7 +292,7 @@
       }
     },
     {
-      "files": ["src/dispatch.ts"],
+      "files": ["src/dispatch/dispatch.ts"],
       "rules": {
         "max-lines": ["error", { "max": 700, "skipBlankLines": true, "skipComments": true }],
         "max-lines-per-function": [
@@ -292,7 +304,7 @@
       }
     },
     {
-      "files": ["src/forward.ts"],
+      "files": ["src/ingest/forward.ts"],
       "rules": {
         "complexity": ["error", { "max": 18 }],
         "max-depth": ["error", { "max": 4 }],
@@ -300,7 +312,7 @@
       }
     },
     {
-      "files": ["src/ingest.ts"],
+      "files": ["src/ingest/ingest.ts"],
       "rules": {
         "max-lines-per-function": [
           "error",
@@ -310,7 +322,7 @@
       }
     },
     {
-      "files": ["src/observe.ts"],
+      "files": ["src/github/observe.ts"],
       "rules": {
         "max-lines-per-function": [
           "error",
@@ -321,9 +333,9 @@
         "max-params": ["error", { "max": 5 }]
       }
     },
-    { "files": ["src/reconcile.ts"], "rules": { "max-params": ["error", { "max": 6 }] } },
+    { "files": ["src/reconcile/reconcile.ts"], "rules": { "max-params": ["error", { "max": 6 }] } },
     {
-      "files": ["src/slack.ts"],
+      "files": ["src/slack/slack.ts"],
       "rules": { "complexity": ["error", { "max": 18 }], "max-params": ["error", { "max": 6 }] }
     },
     {

@@ -1,30 +1,31 @@
 import { DurableObject } from "cloudflare:workers";
 
 import {
-  allAccountsResting,
-  allRestingUntil,
-  judgeAccountRest,
-  restNoticeId,
-  type AccountRun,
-} from "./core/account-rest.ts";
-import { axiomDelta, type AxiomCounts, ZERO_AXIOM_COUNTS } from "./core/axiom.ts";
-import type { BoardSnapshot } from "./core/board.ts";
-import {
-  d1Recovery,
-  mergeMark,
-  throttleRecovery,
-  type CatchUpCause,
-  type CatchUpMark,
-  type DeliveryReadFailure,
-} from "./core/catch-up.ts";
-import {
   d1DrainEndsAt,
   d1Take,
   type D1PaceVars,
   d1WriteRowsPerHour,
   hourOf,
-} from "./core/d1-pace.ts";
-import { type FireRequest, type LabelSync, type ReadyRequest } from "./core/dispatch.ts";
+} from "../d1/core/d1-pace.ts";
+import { D1_DEAD_AFTER, isPermanentD1Error } from "../d1/core/retry.ts";
+import type { RunEndKind } from "../d1/core/runs.ts";
+import { usageDay, usageView, type OpRows, type UsageView } from "../d1/core/sql-usage.ts";
+import {
+  isFineRecord,
+  isThrottled,
+  nextThrottle,
+  outboxAdmit,
+  type ThrottleState,
+} from "../d1/core/throttle.ts";
+import { meterMethods, SQL_USAGE_TABLE, SqlMeter, type SqlExec } from "../d1/sql-meter.ts";
+import {
+  allAccountsResting,
+  allRestingUntil,
+  judgeAccountRest,
+  restNoticeId,
+  type AccountRun,
+} from "../dispatch/core/account-rest.ts";
+import { type FireRequest, type LabelSync, type ReadyRequest } from "../dispatch/core/dispatch.ts";
 import {
   fireAccountViews,
   fireHoldUntil,
@@ -33,17 +34,8 @@ import {
   type FireAccountView,
   type FireCalls,
   type FirePortView,
-} from "./core/fire-budget.ts";
-import { permissionFresh } from "./core/github.ts";
-import { readsCheck } from "./core/observe.ts";
-import type { OwnerAnswer } from "./core/owner.ts";
-import {
-  EMPTY_OWNER,
-  noteOwner,
-  ownerOf as runOwnerOf,
-  type OwnerRecord,
-  type People,
-} from "./core/person.ts";
+} from "../dispatch/core/fire-budget.ts";
+import type { OwnerAnswer } from "../dispatch/core/owner.ts";
 import {
   type AccountRest,
   candidatePorts,
@@ -57,65 +49,16 @@ import {
   portAccount,
   portSpent,
   restingPorts,
-} from "./core/ports.ts";
-import type { PreReview } from "./core/prereview.ts";
-import {
-  revisionOf,
-  revisionRun,
-  type CheckFact,
-  type PrFact,
-  type PullFact,
-  type ReviewFact,
-  type RunDone,
-} from "./core/pulls.ts";
-import { D1_DEAD_AFTER, isPermanentD1Error } from "./core/retry.ts";
-import { HUMAN_REMIND_MS } from "./core/rules.ts";
+} from "../dispatch/core/ports.ts";
+import type { PreReview } from "../dispatch/core/prereview.ts";
 import {
   fireWaitedTooLong,
   outcomeFits,
   type ClaimInput,
   type DoneInput,
   type DoneOutcome,
-} from "./core/run.ts";
-import type { RunEndKind } from "./core/runs.ts";
-import {
-  entryIdOf,
-  remindId,
-  type ApprovalEntry,
-  type DmNotice,
-  type HumanEntry,
-  type HumanReason,
-  type QueueStats,
-  type RestNotice,
-} from "./core/slack.ts";
-import { usageDay, usageView, type OpRows, type UsageView } from "./core/sql-usage.ts";
-import {
-  isFineRecord,
-  isThrottled,
-  nextThrottle,
-  outboxAdmit,
-  type ThrottleState,
-} from "./core/throttle.ts";
-import type { Action, Job, Turn, TurnEvent, Work } from "./core/types.ts";
-import { countDroppedDeliveries } from "./deliveries.ts";
-import {
-  isShadow,
-  type BeginFire,
-  type BeginLabel,
-  type FireOutcome,
-  type FireResult,
-  type RecordStatement,
-} from "./director-contract.ts";
-import {
-  PlanEngine,
-  type PlanReviewRecord,
-  type PlanView,
-  type RunEndRecord,
-} from "./director-plan.ts";
-import { sendActions } from "./dispatch.ts";
-import type { RunStatus } from "./github-reader.ts";
-import { namingOf } from "./naming.ts";
-import { READ_TIMEOUT_MS, type ReadEnv, type WriterAnswer } from "./observe.ts";
+} from "../dispatch/core/run.ts";
+import { sendActions } from "../dispatch/dispatch.ts";
 import {
   accountRestMsOf,
   directorThrottleOf,
@@ -126,12 +69,64 @@ import {
   portAccountsOf,
   portBookOf,
   refineLimitOf,
-} from "./ports.ts";
-import { repositoryOf } from "./repository.ts";
-import { sendNotices } from "./slack.ts";
-import { meterMethods, SQL_USAGE_TABLE, SqlMeter, type SqlExec } from "./sql-meter.ts";
-import { readSweep, type ReconcileEnv } from "./sweep.ts";
-import { fetchWriter } from "./writer.ts";
+} from "../dispatch/ports.ts";
+import {
+  EMPTY_OWNER,
+  noteOwner,
+  ownerOf as runOwnerOf,
+  type OwnerRecord,
+  type People,
+} from "../flow/core/person.ts";
+import { HUMAN_REMIND_MS } from "../flow/core/rules.ts";
+import type { Action, Job, Turn, TurnEvent, Work } from "../flow/core/types.ts";
+import { permissionFresh } from "../github/core/github.ts";
+import { readsCheck } from "../github/core/observe.ts";
+import {
+  revisionOf,
+  revisionRun,
+  type CheckFact,
+  type PrFact,
+  type PullFact,
+  type ReviewFact,
+  type RunDone,
+} from "../github/core/pulls.ts";
+import { READ_TIMEOUT_MS, type ReadEnv, type WriterAnswer } from "../github/observe.ts";
+import type { RunStatus } from "../github/reader.ts";
+import { fetchWriter } from "../github/writer.ts";
+import {
+  d1Recovery,
+  mergeMark,
+  throttleRecovery,
+  type CatchUpCause,
+  type CatchUpMark,
+  type DeliveryReadFailure,
+} from "../reconcile/core/catch-up.ts";
+import { countDroppedDeliveries } from "../reconcile/deliveries.ts";
+import { readSweep, type ReconcileEnv } from "../reconcile/sweep.ts";
+import { namingOf } from "../repository/naming.ts";
+import { repositoryOf } from "../repository/repository.ts";
+import {
+  entryIdOf,
+  remindId,
+  type ApprovalEntry,
+  type DmNotice,
+  type HumanEntry,
+  type HumanReason,
+  type QueueStats,
+  type RestNotice,
+} from "../slack/core/slack.ts";
+import { sendNotices } from "../slack/slack.ts";
+import { axiomDelta, type AxiomCounts, ZERO_AXIOM_COUNTS } from "../telemetry/core/axiom.ts";
+import type { BoardSnapshot } from "../telemetry/core/board.ts";
+import {
+  isShadow,
+  type BeginFire,
+  type BeginLabel,
+  type FireOutcome,
+  type FireResult,
+  type RecordStatement,
+} from "./contract.ts";
+import { PlanEngine, type PlanReviewRecord, type PlanView, type RunEndRecord } from "./plan.ts";
 
 /** 記録を D1 に書けなかったとき・アラームの処理が失敗したときに、次のアラームを掛ける間 */
 export const RETRY_MS = 60_000;
@@ -145,7 +140,7 @@ export type Delivery = {
   deliveryId: string;
   issue: number;
   event: TurnEvent | null;
-  /** 回の持ち主を決める材料（core/person.ts） */
+  /** 回の持ち主を決める材料（src/flow/core/person.ts） */
   people?: People;
   pull?: PrFact;
   /** 土台のブランチが進んだ。開いた PR のある Issue を見直す */
@@ -242,7 +237,7 @@ export type AccountRestView = {
 const LABEL_LEASE_MS = 3 * 60_000;
 
 /**
- * 取れたときだけ、仕事の種類と、その回だけに効く合言葉と、ブランチの名前を決める材料（core/naming.ts の claimBranch）を返す
+ * 取れたときだけ、仕事の種類と、その回だけに効く合言葉と、ブランチの名前を決める材料（src/repository/core/naming.ts の claimBranch）を返す
  */
 export type ClaimResult =
   | { claimed: false }
@@ -475,7 +470,7 @@ const dmNotice = (r: HumanEntryRow, id: string): DmNotice => ({
 });
 
 /**
- * 指揮。決め方は、今の姿を読んで決める形（src/director-plan.ts。判定は src/core/plan.ts・plan-ledger.ts。docs/design/director.md）。
+ * 指揮。決め方は、今の姿を読んで決める形（src/director/plan.ts。判定は src/director/core/plan.ts・plan-ledger.ts。docs/design/director.md）。
  * 出来事・`/claim`・`/done`・起動の結果・ラベルを書き終えたことを、Issue ごとの見直しの合図にし、アラームで見直す。
  * 取った記録・起動の依頼・PR の版・回の持ち主・送る口は、ここに持つ。
  * 台帳と「書くはずの記録」は 1 つのトランザクションで SQLite に入れ、その後で D1 に書く。
@@ -1016,7 +1011,7 @@ export class Director extends DurableObject<Env> {
   }
 
   /**
-   * 書けない状態から戻ったので、追いつき待ちの印を立てる。使う前の印があれば重ねる（core/catch-up.ts の mergeMark）。
+   * 書けない状態から戻ったので、追いつき待ちの印を立てる。使う前の印があれば重ねる（src/reconcile/core/catch-up.ts の mergeMark）。
    * 印は永続させ、指揮が作り直されても、印がある最初のアラームで 1 回だけ使う
    */
   private markCatchUp(mark: CatchUpMark): void {
@@ -1037,7 +1032,7 @@ export class Director extends DurableObject<Env> {
   }
 
   /**
-   * 追いつき待ちの印があれば、毎時の突き合わせと同じ読み方（src/sweep.ts の readSweep）で開いている Issue と網の Issue を読み、
+   * 追いつき待ちの印があれば、毎時の突き合わせと同じ読み方（src/reconcile/sweep.ts の readSweep）で開いている Issue と網の Issue を読み、
    * 同じ積み方（planSweep）で見直しに積み、印を下ろす。同じ回に、書けなくなった時刻以降に失敗した Webhook の
    * 配達を数えて残す。一覧・配達を読めなくても、台帳と網の Issue は積み、印は下ろす（何度も読み直さない）。
    * 読んでいる間に新しい戻りで印が重なったら、その印は残す（次のアラームで使う）
@@ -1619,7 +1614,7 @@ export class Director extends DurableObject<Env> {
     await sendActions(this.env, actions);
   }
 
-  /** D1 の記録の表のリポジトリの列に入れる値（src/repository.ts） */
+  /** D1 の記録の表のリポジトリの列に入れる値（src/repository/repository.ts） */
   private get repository(): string {
     return repositoryOf(this.env);
   }
@@ -1914,7 +1909,7 @@ export class Director extends DurableObject<Env> {
 
   /**
    * 見直しが起動を決める前に聞く: 今の持ち主のその仕事の口が、どれも残りが少ない（429 の待ちの中を含む）なら、
-   * 空くいちばん早い時刻（待たせる）。待たせないなら null（core/fire-budget.ts）
+   * 空くいちばん早い時刻（待たせる）。待たせないなら null（src/dispatch/core/fire-budget.ts）
    */
   private fireHold(issue: number, job: Job, now: number): number | null {
     const candidates = candidatePorts(this.currentOwner(issue), job, portBookOf(this.env));
@@ -1970,7 +1965,7 @@ export class Director extends DurableObject<Env> {
 
   /**
    * 回の結果が分かった（claimed: 取る知らせが来た・unclaimed: 取る知らせが来ないまま期限切れ）。
-   * その回を起動した口のアカウントについて、休ませるか・解くかを決めて書く（core/account-rest.ts）。
+   * その回を起動した口のアカウントについて、休ませるか・解くかを決めて書く（src/dispatch/core/account-rest.ts）。
    * account を書いていない口で起動した回・起動した口を残していない回は、何もしない
    */
   private runResolved(
@@ -2177,7 +2172,7 @@ export class Director extends DurableObject<Env> {
     };
   }
 
-  /** Issue の出来事の人を、回の持ち主の材料に足す（core/person.ts の noteOwner） */
+  /** Issue の出来事の人を、回の持ち主の材料に足す（src/flow/core/person.ts の noteOwner） */
   private notePeople(issue: number, people: People, at: number): void {
     const known = this.loadOwner(issue);
     const next = noteOwner(known ?? EMPTY_OWNER, people, at);

@@ -7,10 +7,10 @@ import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { digestText, isSlackNotice, type DigestNotice } from "../../src/core/slack.ts";
-import type { Director } from "../../src/director.ts";
-import { runDigest } from "../../src/slack.ts";
-import { handleState } from "../../src/state.ts";
+import type { Director } from "../../src/director/director.ts";
+import { digestText, isSlackNotice, type DigestNotice } from "../../src/slack/core/slack.ts";
+import { runDigest } from "../../src/slack/slack.ts";
+import { handleState } from "../../src/telemetry/state.ts";
 import { clearRecords, Factory, HOUR, T0 } from "./support/factory.ts";
 
 beforeEach(async () => {

@@ -1,13 +1,11 @@
 /**
  * 「今の姿を読んで決める」形の場面の表。どの場面も、台帳と今の姿を作って plan を呼び、状態の名前とすることを確かめる。
  * 時間の進む場面は、plan のすること（台帳と GitHub への書き込み）を当てた後の姿で、plan を順に呼ぶ。
- * plan には場面ごとの枝を足していない（src/core/plan.ts の先頭の「決め方」だけで通す）。
+ * plan には場面ごとの枝を足していない（src/director/core/plan.ts の先頭の「決め方」だけで通す）。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { LABELS } from "../../src/core/labels.ts";
-import type { Check, Observed, ObservedPull } from "../../src/core/observe.ts";
 import {
   type HeadRow,
   type Ledger,
@@ -17,13 +15,15 @@ import {
   planAll,
   type RunRow,
   type WaitRow,
-} from "../../src/core/plan.ts";
+} from "../../src/director/core/plan.ts";
+import { LABELS } from "../../src/flow/core/labels.ts";
 import {
   AI_DEADLINE_MS,
   MAX_FIRE_WAIT_MS,
   OUTSIDE_DEADLINE_MS,
   START_DEADLINE_MS,
-} from "../../src/core/rules.ts";
+} from "../../src/flow/core/rules.ts";
+import type { Check, Observed, ObservedPull } from "../../src/github/core/observe.ts";
 
 const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);
 const MIN = 60_000;

@@ -6,9 +6,9 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { MISSING_METHOD_RETRIES, MISSING_METHOD_RETRY_WAIT_MS } from "../../src/core/retry.ts";
-import { handOver } from "../../src/forward.ts";
-import { handleState } from "../../src/state.ts";
+import { MISSING_METHOD_RETRIES, MISSING_METHOD_RETRY_WAIT_MS } from "../../src/d1/core/retry.ts";
+import { handOver } from "../../src/ingest/forward.ts";
+import { handleState } from "../../src/telemetry/state.ts";
 import { clearRecords } from "./support/factory.ts";
 
 const MISSING = 'The RPC receiver does not implement the method "receive".';

@@ -13,21 +13,26 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import shadowWrites from "../../queries/shadow-writes.sql?raw";
+import type { Director } from "../../src/director/director.ts";
 import type {
   FireRequest,
   LabelSync,
   ReadyRequest,
   StatusRequest,
-} from "../../src/core/dispatch.ts";
-import type { DmNotice, SlackNotice } from "../../src/core/slack.ts";
-import type { Director } from "../../src/director.ts";
+} from "../../src/dispatch/core/dispatch.ts";
 import {
   FIRE_QUEUE_NAME,
   GITHUB_SYNC_QUEUE_NAME,
   handleFireBatch,
   handleGithubSyncBatch,
-} from "../../src/dispatch.ts";
-import { handleSlackBatch, runDigest, SLACK_QUEUE_NAME, type SlackEnv } from "../../src/slack.ts";
+} from "../../src/dispatch/dispatch.ts";
+import type { DmNotice, SlackNotice } from "../../src/slack/core/slack.ts";
+import {
+  handleSlackBatch,
+  runDigest,
+  SLACK_QUEUE_NAME,
+  type SlackEnv,
+} from "../../src/slack/slack.ts";
 import { clearRecords, Factory, HOUR, rows } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
 import { checks, implemented, poke, SHA, start } from "./support/plan-flow.ts";

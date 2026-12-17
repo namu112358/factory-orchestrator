@@ -1,7 +1,7 @@
 import * as v from "valibot";
 
+import { record } from "../../flow/core/schema.ts";
 import { SessionIdSchema } from "./run.ts";
-import { record } from "./schema.ts";
 
 /**
  * `POST /owner` の答え。セッションが、回の持ち主として、まだ外へ送ってよいか。

@@ -147,7 +147,7 @@ export const ENV_NAMES: readonly EnvName[] = [
   },
   { name: "GITHUB_API_URL", kind: "var", need: "optional", use: "GitHub の API の URL" },
   { name: "GIT_SHA", kind: "var", need: "optional", use: "配った commit の短い SHA" },
-  // 名前の設定（src/naming.ts。docs/design/naming.md）
+  // 名前の設定（src/repository/naming.ts。docs/design/naming.md）
   { name: "ISSUE_BRANCH", kind: "var", need: "optional", use: "Issue のブランチの形" },
   { name: "ROUTINE_PR_AUTHOR", kind: "var", need: "optional", use: "PR を作るアカウント" },
   { name: "BASE_BRANCH", kind: "var", need: "optional", use: "元のブランチ" },
@@ -159,7 +159,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     need: "optional",
     use: "マージキューの失敗の題",
   },
-  // 起動の口・枠・起動の回数・休みの設定（src/ports.ts。docs/design/routines.md）
+  // 起動の口・枠・起動の回数・休みの設定（src/dispatch/ports.ts。docs/design/routines.md）
   { name: "FIRE_PORTS_PER_OWNER", kind: "var", need: "optional", use: "人ごとの口の数" },
   { name: "FIRE_PORT_ORDER", kind: "var", need: "optional", use: "口の選び方" },
   { name: "WIP_LIMIT_PER_OWNER", kind: "var", need: "optional", use: "人ごとの作業中の上限" },
@@ -218,7 +218,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     need: "optional",
     use: "1 時間に D1 に書く行の上限",
   },
-  // D1 の 1 日の書き込みの見積もり（src/d1-usage.ts。docs/design/d1-writes.md）
+  // D1 の 1 日の書き込みの見積もり（src/d1/d1-usage.ts。docs/design/d1-writes.md）
   {
     name: "D1_DAILY_WRITE_LIMIT",
     kind: "var",

@@ -6,7 +6,7 @@
 --
 -- 読み方（429 を受けた日と口だけ、新しい日から、日の中は口の名前の順に 1 行ずつ）:
 --   day            日（UTC。'YYYY-MM-DD'）
---   port           口の名前（default・default#2・login:<ログイン名>/refine#2 など。src/core/ports.ts。
+--   port           口の名前（default・default#2・login:<ログイン名>/refine#2 など。src/dispatch/core/ports.ts。
 --                  GET /state の ports[].port と同じ）。口を知らない古い行は NULL のまとまり
 --   rate_limited   429 を受けた回数（retry_after_seconds が NULL の行も数える）
 --   wait_seconds   retry_after_seconds の合計（NULL の行は外す。全部 NULL なら NULL）。上限の答えが示した待つ長さの合計で、

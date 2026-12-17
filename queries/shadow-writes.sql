@@ -5,7 +5,7 @@
 --   （ラベル・ステータスの変化）と、この結果を突き合わせる（docs/runbooks/shadow.md）。記録は、今の 2 か所を合わせて引く。
 --   - 起動・ラベル・Ready: D1 の director_actions の shadow = 1 の行
 --   - ステータス: D1 の plan_shadow（engine = 'plan' の見直しの記録）の actions（JSON の配列）の type = 'status' の要素
---     （ステータスは director_actions に入れない。src/director.ts の statement の注記）
+--     （ステータスは director_actions に入れない。src/director/director.ts の statement の注記）
 --
 -- 読み方（1 行が 1 つのしようとした書き込み）:
 --   repository    リポジトリ（owner/name）

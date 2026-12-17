@@ -4,7 +4,7 @@
  * キューの名前の頭は QUEUE_PREFIX と同じ意味。Webhook は README の「GitHub の Webhook を置く」と同じ形にし、今ある Webhook は
  * 送り先の URL で見分ける。秘密の値は、この形に入れない（作るときに道具が別に渡す）。
  */
-import { LABEL_SPECS, type LabelSpec } from "./labels.ts";
+import { LABEL_SPECS, type LabelSpec } from "../../flow/core/labels.ts";
 import { QUEUE_SUFFIXES } from "./queues.ts";
 
 /** README の「GitHub の Webhook を置く」と同じにする */

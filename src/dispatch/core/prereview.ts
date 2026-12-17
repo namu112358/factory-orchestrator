@@ -1,6 +1,6 @@
 import * as v from "valibot";
 
-import { intAtLeast, record } from "./schema.ts";
+import { intAtLeast, record } from "../../flow/core/schema.ts";
 
 export type PreReviewResult = "passed" | "skipped" | "gave-up";
 

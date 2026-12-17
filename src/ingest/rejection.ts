@@ -1,5 +1,5 @@
+import { repositoryOf } from "../repository/repository.ts";
 import { isRejection, rejectionKey, type RejectReason } from "./core/rejection.ts";
-import { repositoryOf } from "./repository.ts";
 
 /** 応答 → 断った理由。応答そのものは変えずに印を付ける */
 const reasons = new WeakMap<Response, RejectReason>();

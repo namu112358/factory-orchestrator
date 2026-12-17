@@ -21,7 +21,7 @@
  *   引数・出力・ログには出さない。値が無ければ、Webhook だけ作らずに理由を出す。
  * - `gh` は流す人のログインを使う。新しいトークンは作らない。
  *
- * 差分の判定は src/core/provision.ts（純な関数）。ここは入出力だけ。
+ * 差分の判定は src/repository/core/provision.ts（純な関数）。ここは入出力だけ。
  *
  * 終わりの値: 0 はそろった（dry-run は差分を出せた）。1 は誤り（入力が欠けた・外の呼び出しが落ちた・Webhook の秘密の値が無い）。
  * 2 は Webhook がずれていて、人が直す必要がある（--apply のとき）。
@@ -29,7 +29,7 @@
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 
-import type { LabelSpec } from "../src/core/labels.ts";
+import type { LabelSpec } from "../src/flow/core/labels.ts";
 import {
   type Current,
   type CurrentLabel,
@@ -39,7 +39,7 @@ import {
   inputErrors,
   renderPlan,
   type WebhookSpec,
-} from "../src/core/provision.ts";
+} from "../src/repository/core/provision.ts";
 
 // ---- 引数 ----
 

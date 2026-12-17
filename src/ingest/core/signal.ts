@@ -1,7 +1,7 @@
 import * as v from "valibot";
 
-import type { IssueTurnEvent } from "./github.ts";
-import { finiteNumber, intAtLeast, nonEmptyText, record } from "./schema.ts";
+import { finiteNumber, intAtLeast, nonEmptyText, record } from "../../flow/core/schema.ts";
+import type { IssueTurnEvent } from "../../github/core/github.ts";
 
 /** 知らせの種類（フックの名前ごとに 1 つ） */
 type SignalKind = "alive" | "waiting" | "denied" | "stop" | "end";

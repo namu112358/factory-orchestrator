@@ -15,8 +15,8 @@ import {
   type Runner,
   webhookRequest,
 } from "../../scripts/provision-repository.ts";
-import { LABEL_SPECS } from "../../src/core/labels.ts";
-import { type Current, desiredSet, WEBHOOK_EVENTS } from "../../src/core/provision.ts";
+import { LABEL_SPECS } from "../../src/flow/core/labels.ts";
+import { type Current, desiredSet, WEBHOOK_EVENTS } from "../../src/repository/core/provision.ts";
 
 const REPO = "example-owner/example-repo";
 const PREFIX = "example-worker";

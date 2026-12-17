@@ -7,7 +7,7 @@
 --   migrations/0019_runs.sql は、リポジトリの列を足す前のこの問い合わせ（WITH から最後まで）で、今ある記録から runs を埋めた。
 --   1 つのリポジトリ分を見るときは、`SELECT * FROM (この問い合わせ) WHERE repository = 'owner/name'` で絞る。
 --
--- 前提（指揮の決め方は src/director.ts の runStatements と src/core/runs.ts の runEnd）:
+-- 前提（指揮の決め方は src/director/director.ts の runStatements と src/d1/core/runs.ts の runEnd）:
 --   1. 回の行は、次のどれかがある回: 起動の依頼（director_actions の fire。影の間のものも）・起動した試み
 --      （routine_fire_attempts の fired）・取れた /claim（routine_claims の claimed = 1）・受けた /done（routine_dones の accepted）・
 --      回の終わりになる番の移り（下の 5）・plan の終わり（下の 8）。
@@ -29,9 +29,9 @@
 --   7. 時刻は UNIX 時刻のミリ秒。
 --   8. plan の終わり（Issue #217。指揮は run-end を runs に直に書くだけで、D1 の記録の表には残さない。docs/design/director.md の
 --      「回の記録を作り直す」）。5 の a・b と並べ、いちばん先のものを終わりにする:
---      c. 見直しの記録（plan_shadow の engine = plan）の actions（JSON の配列）の end-run（src/core/plan.ts）:
+--      c. 見直しの記録（plan_shadow の engine = plan）の actions（JSON の配列）の end-run（src/director/core/plan.ts）:
 --         end が expired なら expired・fire-failed なら fire-failed・stopped なら superseded。ended_at は end-run の at。
---      d. 起動をあきらめた回（src/director-plan.ts の fireGaveUp。end-run を通らないので actions に出ない）: 見直しの記録で
+--      d. 起動をあきらめた回（src/director/plan.ts の fireGaveUp。end-run を通らないので actions に出ない）: 見直しの記録で
 --         wait = 'fire-failed' になった回（run）のうち、起動した試み（routine_fire_attempts の fired）が無く、c の終わりも
 --         無いもの: fire-failed。ended_at は、その回の最後の試みの /fire を呼んだ時刻（試みが無ければ、その回の最初の
 --         wait = 'fire-failed' の見直しの時刻）。指揮の書く時刻（あきらめた時刻）とは違うことがある。

@@ -2,18 +2,18 @@
 
 PR のブランチから Issue を引く形・係の Routine が PR を作るアカウント・PR の向き先（元のブランチ）・CI のチェックの名前は、設定の値です（親の Issue #120 の A1・A4）。どれも秘密でない、任意の環境変数です。無い・空なら既定（設定を足す前の値）で動くので、今の動きは変わりません。
 
-判定は `src/core/naming.ts`（core は環境変数を読まない。Worker の `src/naming.ts` が環境変数を読み、core の関数に引数で渡す）にあります。
+判定は `src/repository/core/naming.ts`（core は環境変数を読まない。Worker の `src/repository/naming.ts` が環境変数を読み、core の関数に引数で渡す）にあります。
 
 ## 設定の一覧
 
-| 環境変数                    | 既定                                                                             | 意味                                                                                                                                                 |
-| --------------------------- | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ISSUE_BRANCH`              | `claude/issue-{issue}`                                                           | PR のブランチの形。`{issue}`（Issue の番号）で終わり、任意で `{login}`（ログイン名）を 1 つ含む。「,」で区切って複数書ける（先に書いた形から当てる） |
-| `ROUTINE_PR_AUTHOR`         | `src/core/rules.ts` の `ROUTINE_PR_AUTHOR`                                       | 係の Routine が PR を作る GitHub のアカウントの login（`[bot]` で終わってもよい）。Routine に渡すブランチの名前には使わない（Issue #125）            |
-| `BASE_BRANCH`               | `main`                                                                           | PR の向き先（元のブランチ）。`/claim` の答えの `base` で Routine に渡す                                                                              |
-| `CI_CHECK_NAMES`            | `check`（`src/core/rules.ts` の `CI_CHECK_NAMES`）                               | CI のチェックの名前（「,」で区切って複数）。これらが失敗したときだけ、外の番から AI の番に戻す。毎時の突き合わせも、この名前のチェックの結論を読む   |
-| `MERGE_QUEUE_CHECK`         | `Mergify Merge Queue`（`src/core/rules.ts` の `MERGE_QUEUE_CHECK`）              | マージの列のチェックの名前（Issue #270）。頭の commit にこの名前のチェックが無ければ、列では何もしない                                               |
-| `MERGE_QUEUE_FAILED_TITLES` | `Dequeued — checks failed`（`src/core/rules.ts` の `MERGE_QUEUE_FAILED_TITLES`） | 列のチェックの題（`output.title`）のうち、「列のテストで落ちて外れた」と読む頭（「,」で区切って複数）。題がどれかで始まれば、直しの回を起動する      |
+| 環境変数                    | 既定                                                                                  | 意味                                                                                                                                                 |
+| --------------------------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ISSUE_BRANCH`              | `claude/issue-{issue}`                                                                | PR のブランチの形。`{issue}`（Issue の番号）で終わり、任意で `{login}`（ログイン名）を 1 つ含む。「,」で区切って複数書ける（先に書いた形から当てる） |
+| `ROUTINE_PR_AUTHOR`         | `src/flow/core/rules.ts` の `ROUTINE_PR_AUTHOR`                                       | 係の Routine が PR を作る GitHub のアカウントの login（`[bot]` で終わってもよい）。Routine に渡すブランチの名前には使わない（Issue #125）            |
+| `BASE_BRANCH`               | `main`                                                                                | PR の向き先（元のブランチ）。`/claim` の答えの `base` で Routine に渡す                                                                              |
+| `CI_CHECK_NAMES`            | `check`（`src/flow/core/rules.ts` の `CI_CHECK_NAMES`）                               | CI のチェックの名前（「,」で区切って複数）。これらが失敗したときだけ、外の番から AI の番に戻す。毎時の突き合わせも、この名前のチェックの結論を読む   |
+| `MERGE_QUEUE_CHECK`         | `Mergify Merge Queue`（`src/flow/core/rules.ts` の `MERGE_QUEUE_CHECK`）              | マージの列のチェックの名前（Issue #270）。頭の commit にこの名前のチェックが無ければ、列では何もしない                                               |
+| `MERGE_QUEUE_FAILED_TITLES` | `Dequeued — checks failed`（`src/flow/core/rules.ts` の `MERGE_QUEUE_FAILED_TITLES`） | 列のチェックの題（`output.title`）のうち、「列のテストで落ちて外れた」と読む頭（「,」で区切って複数）。題がどれかで始まれば、直しの回を起動する      |
 
 - `{login}` を含む形だけを書いたときは、既定の形（`claude/issue-{issue}`）を後ろに足して読みます（回の持ち主が分からない Issue に渡すブランチを、設定の形でその Issue に戻せるように。Issue #125）。Mergify の `head~=` も、足した形に合わせます。
 - 合わない値（`{issue}` で終わらない形・知らない `{…}`・ブランチの名前に使えない字（形には `.` も使えない。Issue #125）・`{login}{issue}` のように区切りの無い形など）は使わずに既定にし、Worker の記録（`console.error`）に出します。形を複数書いて一部だけ合わないときは、合う形だけを使います。
@@ -29,7 +29,7 @@ PR のブランチから Issue を引く形・係の Routine が PR を作るア
 
 ## PR の事実に残すもの
 
-PR の事実（`src/core/pulls.ts` の `PullFact`。D1 の `github_events.fact`・受け箱の `director_inbox.pull` の JSON）に、ブランチの形から読んだものを足しました。
+PR の事実（`src/github/core/pulls.ts` の `PullFact`。D1 の `github_events.fact`・受け箱の `director_inbox.pull` の JSON）に、ブランチの形から読んだものを足しました。
 
 | 項目           | 中身                                                                         |
 | -------------- | ---------------------------------------------------------------------------- |

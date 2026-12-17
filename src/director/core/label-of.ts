@@ -1,12 +1,12 @@
+import type { DoneOutcome } from "../../dispatch/core/run.ts";
 /**
  * 状態の名前から、係が書くもの（ラベル・Issue のステータス・人待ちの理由・進め方）を決める。書くのは、今の姿との差分だけ。
  * 人が付けるラベルと合図は読むだけにする。例外は、整えの回が終わったときに 1 度だけ書くもの（refinedLabels）。
  */
-import { END_DEF, FLOW } from "./flow.ts";
-import { LABELS } from "./labels.ts";
-import type { IssueStatus, StatusCategory } from "./observe.ts";
-import type { DoneOutcome } from "./run.ts";
-import type { StatusLabel } from "./types.ts";
+import { END_DEF, FLOW } from "../../flow/core/flow.ts";
+import { LABELS } from "../../flow/core/labels.ts";
+import type { StatusLabel } from "../../flow/core/types.ts";
+import type { IssueStatus, StatusCategory } from "../../github/core/observe.ts";
 
 /** 保存しない（台帳と今の姿から毎回導く）。human-driven は人が進めている（係は何もしない） */
 export type Phase =

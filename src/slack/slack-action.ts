@@ -1,3 +1,4 @@
+import { DIRECTOR_NAME, isShadow } from "../director/contract.ts";
 /**
  * Slack の「答えた・続ける」のボタン（docs/runbooks/slack.md）。受け口は押しを確かめて GITHUB_SYNC_QUEUE に積むだけにし
  * （Slack は 3 秒で答えを待つのをやめる）、受け手が GitHub の needs:* を外す。指揮の番は、外れた出来事（unlabeled）で動く。
@@ -8,7 +9,9 @@ import {
   GITHUB_SYNC_MAX_ATTEMPTS,
   writeResult,
   type WriteResult,
-} from "./core/dispatch.ts";
+} from "../dispatch/core/dispatch.ts";
+import { rejectJson } from "../ingest/rejection.ts";
+import { repositoryOf } from "../repository/repository.ts";
 import {
   continuedText,
   continuePress,
@@ -19,9 +22,6 @@ import {
   type SlackContinue,
   verifySlackSignature,
 } from "./core/slack-action.ts";
-import { DIRECTOR_NAME, isShadow } from "./director-contract.ts";
-import { rejectJson } from "./rejection.ts";
-import { repositoryOf } from "./repository.ts";
 import { handleAnswerPayload } from "./slack-answer.ts";
 import {
   CALL_TIMEOUT_MS,
@@ -199,7 +199,7 @@ async function pressOnce(
 }
 
 /**
- * GITHUB_SYNC_QUEUE の「答えた・続ける」の受け手（src/dispatch.ts から渡される）。押しの鍵を D1 で取ってから書くので、
+ * GITHUB_SYNC_QUEUE の「答えた・続ける」の受け手（src/dispatch/dispatch.ts から渡される）。押しの鍵を D1 で取ってから書くので、
  * 同じ押しが 2 回届いても外すのは 1 回。外せずに受け直す・あきらめるときは鍵を戻し、受け直しや押し直しで書けるようにする
  */
 export async function handleSlackContinue(

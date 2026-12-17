@@ -10,7 +10,7 @@
 -- 読み方（列は port・status・reason・key_kind・n・minutes・first_at・last_at）:
 --   port      口（github・signal・claim・done・owner・state・otlp-logs・otlp-metrics・otlp-traces。知らないパスは other）
 --   status    返した状態（400・401・404・405・409・413・415）
---   reason    理由の短い語（src/core/rejection.ts の RejectReason）
+--   reason    理由の短い語（src/ingest/core/rejection.ts の RejectReason）
 --   key_kind  鍵の来方（header: 口の専用のヘッダ・bearer: Authorization: Bearer・authorization-other: Bearer 以外の
 --             Authorization・signature: GitHub の署名のヘッダ・none: 無し）。値は残していない
 --   n         断った回数（1 分ごとの数の合計）

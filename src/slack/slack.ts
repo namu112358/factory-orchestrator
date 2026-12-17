@@ -1,4 +1,6 @@
-import { backoffSeconds, DEFAULT_RETRY_AFTER_SECONDS } from "./core/dispatch.ts";
+import { DIRECTOR_NAME, isShadow } from "../director/contract.ts";
+import { backoffSeconds, DEFAULT_RETRY_AFTER_SECONDS } from "../dispatch/core/dispatch.ts";
+import { repositoryOf } from "../repository/repository.ts";
 import { reconcileWindow } from "./core/reconcile-window.ts";
 import {
   classifySlack,
@@ -36,10 +38,8 @@ import {
   type SlackMessageRef,
   unreachable,
 } from "./core/slack.ts";
-import { DIRECTOR_NAME, isShadow } from "./director-contract.ts";
-import { repositoryOf } from "./repository.ts";
 
-/** wrangler.jsonc の queues と合わせる（1 つめのリポジトリの名前。受け手は名前の終わりで見分ける: src/core/queues.ts） */
+/** wrangler.jsonc の queues と合わせる（1 つめのリポジトリの名前。受け手は名前の終わりで見分ける: src/repository/core/queues.ts） */
 export const SLACK_QUEUE_NAME = "routines-metrics-slack";
 
 export const SLACK_POST_URL = "https://slack.com/api/chat.postMessage";

@@ -4,8 +4,8 @@
  */
 import * as v from "valibot";
 
+import { intAtLeast, nonEmptyText, positiveInt, record } from "../../flow/core/schema.ts";
 import type { Question } from "./questions.ts";
-import { intAtLeast, nonEmptyText, positiveInt, record } from "./schema.ts";
 import {
   ANSWER_ACTION_ID,
   type AnswerValue,

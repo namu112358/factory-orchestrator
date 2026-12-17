@@ -6,15 +6,15 @@ import { createExecutionContext, createMessageBatch, getQueueResult } from "clou
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { handleAxiomBatch } from "../../src/axiom.ts";
-import { AXIOM_MAX_RETRIES, type AxiomMessage } from "../../src/core/axiom.ts";
+import { handleAxiomBatch } from "../../src/telemetry/axiom.ts";
+import { AXIOM_MAX_RETRIES, type AxiomMessage } from "../../src/telemetry/core/axiom.ts";
 import {
   handleOtlpLogs,
   handleOtlpMetrics,
   handleOtlpTraces,
   type OtlpEnv,
-} from "../../src/otlp.ts";
-import { handleState } from "../../src/state.ts";
+} from "../../src/telemetry/otlp.ts";
+import { handleState } from "../../src/telemetry/state.ts";
 import { Factory } from "./support/factory.ts";
 import { start } from "./support/plan-flow.ts";
 

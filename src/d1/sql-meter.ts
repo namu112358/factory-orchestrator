@@ -41,7 +41,7 @@ export type OpWrite = { op: string } & OpRows;
  * 覚えたカーソルの `rowsRead`・`rowsWritten`（カーソルを読み進めた後に確定する）を動きごとに合計して、
  * sql_usage_ops の日と動きの行へ 1 回の文で足す。この書き込み自体の行も、次の書き出しで動き `meter` として数えに含める
  * （その合図の動きの行の meter_written に足す。合図がほかに行を使っていなければ書かずに持ち越す）。
- * 動きは、合図の外側のメソッドの名前で決める（src/core/sql-usage.ts の directorOpOf）。合図が重なった（前の合図の
+ * 動きは、合図の外側のメソッドの名前で決める（src/d1/core/sql-usage.ts の directorOpOf）。合図が重なった（前の合図の
  * await の間に次の合図が来た）ときは、全部が終わったときに 1 回だけ書き、後から入った合図の動きに寄せる（合計は変わらない）。
  */
 export class SqlMeter {

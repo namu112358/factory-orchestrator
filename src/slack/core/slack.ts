@@ -1,15 +1,25 @@
 import * as v from "valibot";
 
-import { backoffSeconds, DEFAULT_RETRY_AFTER_SECONDS, retryAfterSeconds } from "./dispatch.ts";
-import { SLACK_DEF } from "./flow.ts";
-import { loginKey } from "./person.ts";
-import type { Limits } from "./ports.ts";
-import { APPROVAL_REMIND_MS, HUMAN_REMIND_MS } from "./rules.ts";
-import { finiteNumber, intAtLeast, nonEmptyText, positiveInt, record } from "./schema.ts";
+import { usageAlerts } from "../../d1/core/sql-usage.ts";
+import {
+  backoffSeconds,
+  DEFAULT_RETRY_AFTER_SECONDS,
+  retryAfterSeconds,
+} from "../../dispatch/core/dispatch.ts";
+import type { Limits } from "../../dispatch/core/ports.ts";
+import { occupiesSlot, type Owners, slotKindOf } from "../../dispatch/core/slot.ts";
+import { SLACK_DEF } from "../../flow/core/flow.ts";
+import { loginKey } from "../../flow/core/person.ts";
+import { APPROVAL_REMIND_MS, HUMAN_REMIND_MS } from "../../flow/core/rules.ts";
+import {
+  finiteNumber,
+  intAtLeast,
+  nonEmptyText,
+  positiveInt,
+  record,
+} from "../../flow/core/schema.ts";
+import type { IssueState } from "../../flow/core/types.ts";
 import { type ActionButton, actionButtons } from "./slack-action.ts";
-import { occupiesSlot, type Owners, slotKindOf } from "./slot.ts";
-import { usageAlerts } from "./sql-usage.ts";
-import type { IssueState } from "./types.ts";
 
 /**
  * 文面には、Issue の番号・題・人の番の理由・Issue と PR の URL だけを入れる（本文・コードは入れない）。DM の URL はリンクのボタンに置く。

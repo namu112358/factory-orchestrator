@@ -1,3 +1,4 @@
+import { DIRECTOR_NAME, isShadow } from "../director/contract.ts";
 /**
  * Slack の「答える」のボタン（docs/runbooks/slack.md）。受け口は署名と押した人を確かめて入力欄を開き、送りを GITHUB_SYNC_QUEUE に
  * 積むだけにする（Slack は 3 秒で答えを待つのをやめる）。受け手が答えを Issue のコメントに書く。needs:answer は外さない
@@ -7,7 +8,7 @@ import {
   DEFAULT_RETRY_AFTER_SECONDS,
   GITHUB_SYNC_MAX_ATTEMPTS,
   writeResult,
-} from "./core/dispatch.ts";
+} from "../dispatch/core/dispatch.ts";
 import { parseQuestions, type Question } from "./core/questions.ts";
 import { ephemeral, loginOfSlackId, REFUSAL_TEXT } from "./core/slack-action.ts";
 import {
@@ -24,7 +25,6 @@ import {
   type SlackAnswer,
 } from "./core/slack-answer.ts";
 import { commentBody, parseSlackUsers } from "./core/slack.ts";
-import { DIRECTOR_NAME, isShadow } from "./director-contract.ts";
 import {
   CALL_TIMEOUT_MS,
   defaultDeps,
@@ -256,7 +256,7 @@ async function answerOnce(
 }
 
 /**
- * GITHUB_SYNC_QUEUE の「答える」の送りの受け手（src/dispatch.ts から渡される）。押しの鍵を D1 で取ってから書くので、同じ送りが
+ * GITHUB_SYNC_QUEUE の「答える」の送りの受け手（src/dispatch/dispatch.ts から渡される）。押しの鍵を D1 で取ってから書くので、同じ送りが
  * 2 回届いてもコメントは 1 つ。書けずに受け直す・あきらめるときは鍵を戻す
  */
 export async function handleSlackAnswer(

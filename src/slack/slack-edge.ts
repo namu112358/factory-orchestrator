@@ -1,12 +1,12 @@
+import { GITHUB_API_VERSION } from "../github/api.ts";
+import { fetchWriter } from "../github/writer.ts";
+import { repositoryOf } from "../repository/repository.ts";
 /**
- * Slack のボタン（「答えた・続ける」src/slack-action.ts・「答える」src/slack-answer.ts）の受け口と受け手が共に使うもの
+ * Slack のボタン（「答えた・続ける」src/slack/slack-action.ts・「答える」src/slack/slack-answer.ts）の受け口と受け手が共に使うもの
  */
 import { ephemeral, isIssuePerson, loginOfSlackId, type Refusal } from "./core/slack-action.ts";
 import { issueMeta, parseSlackUsers } from "./core/slack.ts";
-import { GITHUB_API_VERSION } from "./github-api.ts";
-import { repositoryOf } from "./repository.ts";
 import type { NoticeDirector, SlackEnv } from "./slack.ts";
-import { fetchWriter } from "./writer.ts";
 
 /** Slack の答えの 3 秒に収めるため、受け口から外へ呼ぶ 1 回の上限は短くする */
 export const EDGE_TIMEOUT_MS = 800;

@@ -1,9 +1,9 @@
 import * as v from "valibot";
 
-import { FLOW } from "./flow.ts";
-import type { WaitKind } from "./label-of.ts";
-import { LABELS } from "./labels.ts";
-import { nonEmptyText, positiveInt, record } from "./schema.ts";
+import type { WaitKind } from "../../director/core/label-of.ts";
+import { FLOW } from "../../flow/core/flow.ts";
+import { LABELS } from "../../flow/core/labels.ts";
+import { nonEmptyText, positiveInt, record } from "../../flow/core/schema.ts";
 import type { DmInput, HumanReason } from "./slack.ts";
 
 /** Slack が勧める古さの上限（送り直しの使い回しを断る） */
@@ -20,7 +20,7 @@ function sameText(a: string, b: string): boolean {
   return diff === 0;
 }
 
-/** HMAC-SHA256 の 16 進（小文字）。src/core/ は実行環境を読まないので、Worker が Web Crypto で渡す */
+/** HMAC-SHA256 の 16 進（小文字）。src/<モジュール>/core/ は実行環境を読まないので、Worker が Web Crypto で渡す */
 export type HmacHex = (secret: string, message: string) => Promise<string>;
 
 /**
@@ -86,7 +86,7 @@ export function parseContinueValue(text: string): ContinueValue | null {
   return parsed.success ? parsed.output : null;
 }
 
-/** 「答える」のボタンの action_id（src/core/slack-answer.ts） */
+/** 「答える」のボタンの action_id（src/slack/core/slack-answer.ts） */
 export const ANSWER_ACTION_ID = "factory-answer";
 
 const AnswerValueSchema = record({

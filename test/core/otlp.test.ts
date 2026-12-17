@@ -14,7 +14,7 @@ import {
   SPAN_ATTRIBUTES,
   TOO_MANY,
   UNKNOWN_EVENT,
-} from "../../src/core/otlp.ts";
+} from "../../src/telemetry/core/otlp.ts";
 
 function eventsOf(input: unknown, receivedAt: number) {
   const events = parseLogs(input, receivedAt);

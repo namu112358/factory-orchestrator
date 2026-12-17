@@ -1,10 +1,10 @@
-import { claimBranch } from "./core/naming.ts";
+import { DIRECTOR_NAME } from "../director/contract.ts";
+import { checkKey, credential } from "../ingest/ingest.ts";
+import { reject, rejectJson } from "../ingest/rejection.ts";
+import { claimBranch } from "../repository/core/naming.ts";
+import { namingOf } from "../repository/naming.ts";
 import { parseOwnerInput } from "./core/owner.ts";
 import { parseClaimInput, parseDoneInput } from "./core/run.ts";
-import { DIRECTOR_NAME } from "./director-contract.ts";
-import { checkKey, credential } from "./ingest.ts";
-import { namingOf } from "./naming.ts";
-import { reject, rejectJson } from "./rejection.ts";
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 

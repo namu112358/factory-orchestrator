@@ -1,11 +1,16 @@
+import { PULLFROG_REVIEWER } from "../../flow/core/rules.ts";
+import {
+  DEFAULT_NAMING,
+  isQueueCheck,
+  matchBranch,
+  type Naming,
+} from "../../repository/core/naming.ts";
 /**
  * PR・PR の版（頭の commit）・チェック・レビューの事実を、GitHub の出来事から取り出す。
  * 本文・コメントの文・タイトルは持たない（Pullfrog のレビューの本文は、指摘の件数を数えるのに読むだけで、残さない）。
  * 時刻は本文の時刻（UNIX 時刻のミリ秒）。
  */
 import { isOwnPull } from "./github.ts";
-import { DEFAULT_NAMING, isQueueCheck, matchBranch, type Naming } from "./naming.ts";
-import { PULLFROG_REVIEWER } from "./rules.ts";
 
 /**
  * updatedAt（本文の updated_at）が新しいものだけで書き直す。

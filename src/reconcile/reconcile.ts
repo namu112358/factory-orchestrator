@@ -1,10 +1,10 @@
-import { beforeD1RowidsMigration, type RowidSnapshot } from "./core/d1-writes.ts";
-import { reconcileWindow } from "./core/reconcile-window.ts";
-import type { IssueMeta } from "./core/slack.ts";
-import { DIRECTOR_NAME } from "./director-contract.ts";
-import type { ForwardResult } from "./forward.ts";
-import type { RunStatus } from "./github-reader.ts";
-import { repositoryOf } from "./repository.ts";
+import { beforeD1RowidsMigration, type RowidSnapshot } from "../d1/core/d1-writes.ts";
+import { DIRECTOR_NAME } from "../director/contract.ts";
+import type { RunStatus } from "../github/reader.ts";
+import type { ForwardResult } from "../ingest/forward.ts";
+import { repositoryOf } from "../repository/repository.ts";
+import { reconcileWindow } from "../slack/core/reconcile-window.ts";
+import type { IssueMeta } from "../slack/core/slack.ts";
 import { githubConfig, readSweep, type ReconcileEnv } from "./sweep.ts";
 
 export { MAX_ISSUE_PAGES, sweepIssues, type ReconcileEnv } from "./sweep.ts";
@@ -47,7 +47,7 @@ export async function runReconcile(
 /**
  * 1 回の突き合わせ（と渡し直し）の記録を D1 の reconcile_runs に書く。前の決まりの列（prs・fixes・records）は書かない
  * （prs は NULL、fixes・records は 0。reconcile_fixes にも書かない。列と表は残す）。
- * rowids: 突き合わせの始めに読んだ表ごとの rowid の最大（1 日の書き込みの見積もりの目印。src/d1-usage.ts。
+ * rowids: 突き合わせの始めに読んだ表ごとの rowid の最大（1 日の書き込みの見積もりの目印。src/d1/d1-usage.ts。
  * 読めなければ null）。d1_rowids の列が無い D1（マイグレーション 0029 を当てる前に Worker を配った間）では、その列を除いて
  * 書く（目印だけを落とし、突き合わせの記録は残す）。
  */

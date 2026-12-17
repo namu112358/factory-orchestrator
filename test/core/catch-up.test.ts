@@ -1,9 +1,10 @@
 /**
- * 書けない状態から戻ったときの追いつきの判定（src/core/catch-up.ts）。
+ * 書けない状態から戻ったときの追いつきの判定（src/reconcile/core/catch-up.ts）。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { nextThrottle } from "../../src/d1/core/throttle.ts";
 import {
   countFailedDeliveries,
   d1Recovery,
@@ -11,8 +12,7 @@ import {
   findHookId,
   mergeMark,
   throttleRecovery,
-} from "../../src/core/catch-up.ts";
-import { nextThrottle } from "../../src/core/throttle.ts";
+} from "../../src/reconcile/core/catch-up.ts";
 
 const T = Date.UTC(2026, 11, 16, 9);
 const NEXT_DAY = Date.UTC(2026, 11, 17, 0, 0, 1);

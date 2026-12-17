@@ -1,7 +1,10 @@
-import { labelFlags } from "./core/labels.ts";
+import { labelFlags } from "../flow/core/labels.ts";
+import { GithubApiError, GithubReader, type RunStatus } from "../github/reader.ts";
+import { repositoryOf } from "../repository/repository.ts";
+import { issueMetas, type IssueMeta } from "../slack/core/slack.ts";
 /**
- * 見直しに積む Issue を読む（開いている Issue の一覧と網）。毎時の突き合わせ（src/reconcile.ts）と、指揮が書けない状態から
- * 戻ったときの追いつき（src/director.ts）が使う。指揮は呼ばない（積むのは呼んだ側）。
+ * 見直しに積む Issue を読む（開いている Issue の一覧と網）。毎時の突き合わせ（src/reconcile/reconcile.ts）と、指揮が書けない状態から
+ * 戻ったときの追いつき（src/director/director.ts）が使う。指揮は呼ばない（積むのは呼んだ側）。
  */
 import {
   NET_LIMIT,
@@ -10,9 +13,6 @@ import {
   withNet,
   type IssueView,
 } from "./core/reconcile.ts";
-import { issueMetas, type IssueMeta } from "./core/slack.ts";
-import { GithubApiError, GithubReader, type RunStatus } from "./github-reader.ts";
-import { repositoryOf } from "./repository.ts";
 
 /** 1 ページ 100 件 */
 export const MAX_ISSUE_PAGES = 5;

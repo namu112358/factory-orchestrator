@@ -12,7 +12,7 @@ import {
   valuesOf,
   type WranglerConfig,
 } from "../../scripts/render-wrangler-config.ts";
-import { ENV_NAMES } from "../../src/core/env-names.ts";
+import { ENV_NAMES } from "../../src/repository/core/env-names.ts";
 
 const required = ENV_NAMES.filter((r) => r.kind === "secret" && r.need === "required").map(
   (r) => r.name,

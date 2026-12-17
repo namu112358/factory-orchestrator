@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { combineOwner, parseOwnerInput } from "../../src/core/owner.ts";
+import { combineOwner, parseOwnerInput } from "../../src/dispatch/core/owner.ts";
 
 describe("/owner の本文の確かめ", () => {
   it("session_id は要る。env_session_id は任意で、同じなら 1 つにまとめる", () => {

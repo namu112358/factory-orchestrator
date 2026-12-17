@@ -1,11 +1,11 @@
 import * as v from "valibot";
 
-import { isOwnPull, issueOfBranch } from "./github.ts";
-import { MAX_NOTE_LENGTH } from "./interactive-note.ts";
-import { DEFAULT_NAMING, type Naming } from "./naming.ts";
-import { WRITTEN_LABELS } from "./rules.ts";
-import { nonEmptyText, positiveInt, record } from "./schema.ts";
-import { JOBS } from "./types.ts";
+import { MAX_NOTE_LENGTH } from "../../flow/core/interactive-note.ts";
+import { WRITTEN_LABELS } from "../../flow/core/rules.ts";
+import { nonEmptyText, positiveInt, record } from "../../flow/core/schema.ts";
+import { JOBS } from "../../flow/core/types.ts";
+import { isOwnPull, issueOfBranch } from "../../github/core/github.ts";
+import { DEFAULT_NAMING, type Naming } from "../../repository/core/naming.ts";
 
 const FireRequestSchema = record({ issue: positiveInt, run: positiveInt, job: v.picklist(JOBS) });
 

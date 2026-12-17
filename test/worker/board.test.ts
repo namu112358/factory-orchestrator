@@ -6,7 +6,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { handleBoard } from "../../src/board.ts";
+import { handleBoard } from "../../src/telemetry/board.ts";
 import { clearRecords, Factory, issueLabel } from "./support/factory.ts";
 
 beforeEach(async () => {

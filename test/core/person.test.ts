@@ -11,7 +11,7 @@ import {
   ownerOf,
   peopleOf,
   type People,
-} from "../../src/core/person.ts";
+} from "../../src/flow/core/person.ts";
 
 const T = Date.UTC(2026, 11, 16, 1, 0, 0);
 const MIN = 60_000;

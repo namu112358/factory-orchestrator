@@ -1,8 +1,9 @@
-/**
- * GitHub の今の姿を、REST の答えの JSON から読む。出来事は使わない（出来事は「この Issue を見直せ」という合図だけにする）。
- * 本文・題・コメントの文は読まない。
- */
-import { isOwnPull } from "./github.ts";
+import {
+  PULLFROG_CHECK_NAME,
+  PULLFROG_APP_SLUG,
+  PULLFROG_REVIEWER,
+  REVIEW_WRITERS,
+} from "../../flow/core/rules.ts";
 import {
   DEFAULT_NAMING,
   isCiCheck,
@@ -10,13 +11,12 @@ import {
   isQueueFailedTitle,
   matchBranch,
   type Naming,
-} from "./naming.ts";
-import {
-  PULLFROG_CHECK_NAME,
-  PULLFROG_APP_SLUG,
-  PULLFROG_REVIEWER,
-  REVIEW_WRITERS,
-} from "./rules.ts";
+} from "../../repository/core/naming.ts";
+/**
+ * GitHub の今の姿を、REST の答えの JSON から読む。出来事は使わない（出来事は「この Issue を見直せ」という合図だけにする）。
+ * 本文・題・コメントの文は読まない。
+ */
+import { isOwnPull } from "./github.ts";
 
 /** 頭の commit の、CI のまとめか Pullfrog の合否。failure は failure・timed_out。none はチェックが無い */
 type CheckState = "success" | "failure" | "pending" | "cancelled" | "action_required" | "none";

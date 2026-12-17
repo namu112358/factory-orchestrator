@@ -15,7 +15,7 @@ import {
   parseFireBudget,
   parseFirePortOrder,
   type FireBudget,
-} from "../../src/core/fire-budget.ts";
+} from "../../src/dispatch/core/fire-budget.ts";
 
 const MIN = 60_000;
 const T0 = Date.UTC(2031, 0, 6, 9, 0);

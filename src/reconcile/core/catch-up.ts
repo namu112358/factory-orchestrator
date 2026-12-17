@@ -4,7 +4,7 @@
  * - 追いつき待ちの印: 戻りを見つけたら 1 行で立て、印がある最初の回で開いている Issue を全部見直しに積み、印を下ろす。
  * - 落とした Webhook の数え方: リポジトリの Webhook の配達の一覧から、書けなくなった時刻以降の 2xx でない配達を数える。
  */
-import type { ThrottleState } from "./throttle.ts";
+import type { ThrottleState } from "../../d1/core/throttle.ts";
 
 export type CatchUpCause = "d1" | "throttle";
 

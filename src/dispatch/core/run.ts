@@ -1,10 +1,10 @@
 import * as v from "valibot";
 
-import { END_DEF } from "./flow.ts";
+import { END_DEF } from "../../flow/core/flow.ts";
+import { MAX_FIRE_WAIT_MS } from "../../flow/core/rules.ts";
+import { positiveInt, record } from "../../flow/core/schema.ts";
+import type { Job } from "../../flow/core/types.ts";
 import { PreReviewSchema } from "./prereview.ts";
-import { MAX_FIRE_WAIT_MS } from "./rules.ts";
-import { positiveInt, record } from "./schema.ts";
-import type { Job } from "./types.ts";
 
 /** flow.json の ends の、Routine の終わり方と同じ */
 export type DoneOutcome =

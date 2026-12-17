@@ -18,7 +18,7 @@ import {
   parseFireResponse,
   rateLimitResetAt,
   retryAfterSeconds,
-} from "../../src/core/dispatch.ts";
+} from "../../src/dispatch/core/dispatch.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 const gh = (status: number, o: Partial<Parameters<typeof classifyGithubResponse>[0]> = {}) => ({

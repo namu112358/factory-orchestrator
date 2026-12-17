@@ -1,10 +1,10 @@
-import { loginKey } from "./person.ts";
-import { DEFAULT_LIMITS, type Limits } from "./ports.ts";
-import { occupiesSlot, type Owners, type SlotKind, slotKindOf } from "./slot.ts";
-import type { IssueState } from "./types.ts";
+import { DEFAULT_LIMITS, type Limits } from "../../dispatch/core/ports.ts";
+import { occupiesSlot, type Owners, type SlotKind, slotKindOf } from "../../dispatch/core/slot.ts";
+import { loginKey } from "../../flow/core/person.ts";
+import type { IssueState } from "../../flow/core/types.ts";
 
 /**
- * plan の見直しの答えから関門の番を作るとき、ほかの欄の埋め草にする（core/plan.ts の gateState・src/director-plan.ts）
+ * plan の見直しの答えから関門の番を作るとき、ほかの欄の埋め草にする（core/plan.ts の gateState・src/director/plan.ts）
  */
 export function initialState(issue: number): IssueState {
   return {

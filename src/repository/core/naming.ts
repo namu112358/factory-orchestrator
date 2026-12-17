@@ -8,7 +8,7 @@ import {
   MERGE_QUEUE_CHECK,
   MERGE_QUEUE_FAILED_TITLES,
   ROUTINE_PR_AUTHOR,
-} from "./rules.ts";
+} from "../../flow/core/rules.ts";
 
 export type Naming = {
   /** ブランチの形（`{issue}` で終わり、任意で `{login}` を 1 つ含む）。先に書いたものから当てる。先頭が Routine に渡す形 */

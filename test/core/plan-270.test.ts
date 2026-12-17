@@ -10,9 +10,23 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { baseAdvanced } from "../../src/core/github.ts";
-import { LABELS } from "../../src/core/labels.ts";
-import { DEFAULT_NAMING, parseNaming } from "../../src/core/naming.ts";
+import {
+  conflictRecheck,
+  DEFAULT_CONFLICT_RECHECK_MS,
+  MAX_CONFLICT_RECHECKS,
+  planSettings,
+  emptyLedger,
+} from "../../src/director/core/plan-ledger.ts";
+import {
+  plan,
+  type Ledger,
+  type Plan,
+  type PlanAction,
+  type RunRow,
+} from "../../src/director/core/plan.ts";
+import { LABELS } from "../../src/flow/core/labels.ts";
+import { MAX_FIXES, MERGE_QUEUE_CHECK } from "../../src/flow/core/rules.ts";
+import { baseAdvanced } from "../../src/github/core/github.ts";
 import {
   carryConflict,
   needsConflictRead,
@@ -22,17 +36,9 @@ import {
   readsCheck,
   type Observed,
   type ObservedPull,
-} from "../../src/core/observe.ts";
-import {
-  conflictRecheck,
-  DEFAULT_CONFLICT_RECHECK_MS,
-  MAX_CONFLICT_RECHECKS,
-  planSettings,
-  emptyLedger,
-} from "../../src/core/plan-ledger.ts";
-import { plan, type Ledger, type Plan, type PlanAction, type RunRow } from "../../src/core/plan.ts";
-import { prFact } from "../../src/core/pulls.ts";
-import { MAX_FIXES, MERGE_QUEUE_CHECK } from "../../src/core/rules.ts";
+} from "../../src/github/core/observe.ts";
+import { prFact } from "../../src/github/core/pulls.ts";
+import { DEFAULT_NAMING, parseNaming } from "../../src/repository/core/naming.ts";
 
 const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);
 const MIN = 60_000;

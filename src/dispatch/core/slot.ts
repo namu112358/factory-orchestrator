@@ -1,4 +1,4 @@
-import type { IssueState } from "./types.ts";
+import type { IssueState } from "../../flow/core/types.ts";
 
 /**
  * implement は、実装・直し・見直しの回と、レビューと CI を待つ PR のある Issue。

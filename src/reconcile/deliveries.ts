@@ -1,8 +1,9 @@
+import { GithubApiError, GithubReader } from "../github/reader.ts";
 /**
  * 落とした Webhook を数える。指揮が書けない状態から戻ったときに、リポジトリの Webhook（README の
  * 「GitHub の Webhook を置く」で置くもの。GitHub App ではない）の配達の一覧を読み、書けなくなった時刻以降の失敗した配達を数える。
  * トークンは GITHUB_READ_TOKEN（リポジトリの Webhooks の read の権限が要る。無ければ「読めない（権限が無い）」）。
- * 判定（Webhook の選び方・数え方）は src/core/catch-up.ts。読めなくても例外にしない。
+ * 判定（Webhook の選び方・数え方）は src/reconcile/core/catch-up.ts。読めなくても例外にしない。
  */
 import {
   countFailedDeliveries,
@@ -11,7 +12,6 @@ import {
   MAX_DELIVERY_PAGES,
   type DeliveryCount,
 } from "./core/catch-up.ts";
-import { GithubApiError, GithubReader } from "./github-reader.ts";
 import { githubConfig, type ReconcileEnv } from "./sweep.ts";
 
 /** 配達の一覧の次のページの位置（`Link` の rel="next" の URL の cursor） */

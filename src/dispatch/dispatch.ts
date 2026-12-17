@@ -1,4 +1,21 @@
 import {
+  DIRECTOR_NAME,
+  isShadow,
+  type BeginFire,
+  type BeginLabel,
+  type FireOutcome,
+  type FireResult,
+} from "../director/contract.ts";
+import type { Action } from "../flow/core/types.ts";
+import { GITHUB_API_VERSION } from "../github/api.ts";
+import { namingOf } from "../repository/naming.ts";
+import { repositoryOf } from "../repository/repository.ts";
+import { isSlackContinue } from "../slack/core/slack-action.ts";
+import { isSlackAnswer } from "../slack/core/slack-answer.ts";
+import { handleSlackContinue } from "../slack/slack-action.ts";
+import { handleSlackAnswer } from "../slack/slack-answer.ts";
+import type { NoticeDirector } from "../slack/slack.ts";
+import {
   classifyFireStatus,
   classifyGithubResponse,
   DEFAULT_RETRY_AFTER_SECONDS,
@@ -27,28 +44,11 @@ import {
   type WriteResult,
 } from "./core/dispatch.ts";
 import { portOf } from "./core/ports.ts";
-import { isSlackContinue } from "./core/slack-action.ts";
-import { isSlackAnswer } from "./core/slack-answer.ts";
-import type { Action } from "./core/types.ts";
-import {
-  DIRECTOR_NAME,
-  isShadow,
-  type BeginFire,
-  type BeginLabel,
-  type FireOutcome,
-  type FireResult,
-} from "./director-contract.ts";
-import { GITHUB_API_VERSION } from "./github-api.ts";
-import { namingOf } from "./naming.ts";
 import { portBookOf } from "./ports.ts";
-import { repositoryOf } from "./repository.ts";
-import { handleSlackContinue } from "./slack-action.ts";
-import { handleSlackAnswer } from "./slack-answer.ts";
-import type { NoticeDirector } from "./slack.ts";
 
-/** 起動の依頼のキューの名前（wrangler.jsonc の queues。1 つめのリポジトリの名前。受け手は名前の終わりで見分ける: src/core/queues.ts） */
+/** 起動の依頼のキューの名前（wrangler.jsonc の queues。1 つめのリポジトリの名前。受け手は名前の終わりで見分ける: src/repository/core/queues.ts） */
 export const FIRE_QUEUE_NAME = "routines-metrics-fire";
-/** GitHub への写しのキューの名前（wrangler.jsonc の queues。1 つめのリポジトリの名前。受け手は名前の終わりで見分ける: src/core/queues.ts） */
+/** GitHub への写しのキューの名前（wrangler.jsonc の queues。1 つめのリポジトリの名前。受け手は名前の終わりで見分ける: src/repository/core/queues.ts） */
 export const GITHUB_SYNC_QUEUE_NAME = "routines-metrics-github-sync";
 
 /** `/fire` に付ける API の版 */

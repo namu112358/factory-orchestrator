@@ -11,6 +11,7 @@ import {
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { Director } from "../../src/director/director.ts";
 import {
   digestId,
   SLACK_MAX_ATTEMPTS,
@@ -18,8 +19,7 @@ import {
   type DmNotice,
   type RestNotice,
   type SlackNotice,
-} from "../../src/core/slack.ts";
-import type { Director } from "../../src/director.ts";
+} from "../../src/slack/core/slack.ts";
 import {
   handleSlackBatch,
   runDigest,
@@ -27,7 +27,7 @@ import {
   SLACK_QUEUE_NAME,
   type NoticeDirector,
   type SlackEnv,
-} from "../../src/slack.ts";
+} from "../../src/slack/slack.ts";
 import { clearRecords, Factory, HOUR, issueLabel, MIN, type Mode, T0 } from "./support/factory.ts";
 import { FakeGithub } from "./support/fake-github.ts";
 import {

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { LABEL_SPECS } from "../../src/core/labels.ts";
+import { LABEL_SPECS } from "../../src/flow/core/labels.ts";
 import {
   type Current,
   type CurrentLabel,
@@ -15,8 +15,8 @@ import {
   pendingCount,
   renderPlan,
   WEBHOOK_EVENTS,
-} from "../../src/core/provision.ts";
-import { QUEUE_SUFFIXES, queueKind } from "../../src/core/queues.ts";
+} from "../../src/repository/core/provision.ts";
+import { QUEUE_SUFFIXES, queueKind } from "../../src/repository/core/queues.ts";
 
 const PREFIX = "example-worker";
 const WORKER_URL = "https://example-worker.example.test";

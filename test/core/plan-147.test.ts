@@ -1,14 +1,12 @@
 /**
- * 係の回が終わった後に status:in-progress が残る。台帳は applyPlan（src/core/plan-ledger.ts）で書き換え、
+ * 係の回が終わった後に status:in-progress が残る。台帳は applyPlan（src/director/core/plan-ledger.ts）で書き換え、
  * GitHub への書き込みは今の姿に当てて、plan を順に呼ぶ。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { labelOf } from "../../src/core/label-of.ts";
-import { LABELS } from "../../src/core/labels.ts";
-import type { Observed, ObservedPull } from "../../src/core/observe.ts";
-import { applyPlan, emptyLedger } from "../../src/core/plan-ledger.ts";
+import { labelOf } from "../../src/director/core/label-of.ts";
+import { applyPlan, emptyLedger } from "../../src/director/core/plan-ledger.ts";
 import {
   plan,
   type Ledger,
@@ -16,7 +14,9 @@ import {
   type PlanAction,
   type PlanOptions,
   type RunRow,
-} from "../../src/core/plan.ts";
+} from "../../src/director/core/plan.ts";
+import { LABELS } from "../../src/flow/core/labels.ts";
+import type { Observed, ObservedPull } from "../../src/github/core/observe.ts";
 
 const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);
 const MIN = 60_000;

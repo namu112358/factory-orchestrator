@@ -1,3 +1,10 @@
+import {
+  DIRECTOR_USAGE_DEFAULTS,
+  parseUsageLimits,
+  type UsageLimits,
+  type UsageLimitVars,
+} from "../d1/core/sql-usage.ts";
+import { parseThrottle, type ThrottleLimits, type ThrottleVars } from "../d1/core/throttle.ts";
 import { parseAccountRest } from "./core/account-rest.ts";
 import {
   parseFireBudget,
@@ -19,13 +26,6 @@ import {
   type PortBook,
   type PortVars,
 } from "./core/ports.ts";
-import {
-  DIRECTOR_USAGE_DEFAULTS,
-  parseUsageLimits,
-  type UsageLimits,
-  type UsageLimitVars,
-} from "./core/sql-usage.ts";
-import { parseThrottle, type ThrottleLimits, type ThrottleVars } from "./core/throttle.ts";
 
 /**
  * 人ごとの起動の口と枠などの設定を、環境変数から読む（docs/design/routines.md）。
@@ -166,7 +166,7 @@ export function directorUsageLimitsOf(env: object): UsageLimits {
 
 /**
  * 指揮の溜め置き（outbox）の行の数の上限と、書く量を絞るしきい値（無ければ、1 日の書き込みの上限の 10% と 0.9。
- * core/throttle.ts・docs/design/director.md）
+ * src/d1/core/throttle.ts・docs/design/director.md）
  */
 export function directorThrottleOf(env: object): ThrottleLimits {
   const vars = env as Record<string, unknown>;

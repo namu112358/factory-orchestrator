@@ -1,3 +1,4 @@
+import type { Job } from "../../flow/core/types.ts";
 /**
  * 起動の口ごとの回数の見積もり（docs/design/routines.md の「起動の回数を数える」）。
  *
@@ -8,7 +9,6 @@
  * 合わせて数え、「口の残り」と「アカウントの残り」の小さいほうで絞る。アカウントの名前の無い口は、口ごとの上限だけ。
  */
 import type { PortAccounts } from "./ports.ts";
-import type { Job } from "./types.ts";
 
 /**
  * holdRefineAt・holdImplementAt: 残りがこの回数以下なら、その仕事を待たせる

@@ -181,7 +181,7 @@ export function parseRowids(text: string | null): RowidSnapshot | null {
 
 /**
  * reconcile_runs に d1_rowids の列が無いときの誤りか（マイグレーション 0029 を当てる前に Worker を配った間）。
- * そのときは、毎時の突き合わせの記録を、その列を除いて書く（src/reconcile.ts の recordReconcile）
+ * そのときは、毎時の突き合わせの記録を、その列を除いて書く（src/reconcile/reconcile.ts の recordReconcile）
  */
 export function beforeD1RowidsMigration(message: string): boolean {
   return /no column named d1_rowids\b|no such column: d1_rowids\b/.test(message);

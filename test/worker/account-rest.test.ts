@@ -7,10 +7,10 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { START_DEADLINE_MS } from "../../src/core/rules.ts";
-import type { RestNotice, SlackNotice } from "../../src/core/slack.ts";
-import type { Director } from "../../src/director.ts";
-import { handleState } from "../../src/state.ts";
+import type { Director } from "../../src/director/director.ts";
+import { START_DEADLINE_MS } from "../../src/flow/core/rules.ts";
+import type { RestNotice, SlackNotice } from "../../src/slack/core/slack.ts";
+import { handleState } from "../../src/telemetry/state.ts";
 import { clearRecords, Factory, MIN, rows } from "./support/factory.ts";
 import { FakeFire } from "./support/fake-fire.ts";
 

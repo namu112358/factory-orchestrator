@@ -1,14 +1,38 @@
+import type { RunEndKind } from "../d1/core/runs.ts";
 /**
- * 指揮の決め方（今の姿を読んで決める形。docs/design/director.md）。指揮（src/director.ts）の中で動き、台帳（plan の Ledger を
+ * 指揮の決め方（今の姿を読んで決める形。docs/design/director.md）。指揮（src/director/director.ts）の中で動き、台帳（plan の Ledger を
  * そのまま表にしたもの）を指揮の SQLite に持つ。
  *
  * 合図を Issue ごとにまとめ（plan_pending）、アラームで 1 回ずつ、今の姿を読み・決め・台帳を書き、差分を送る口に渡す。
  * 決めることと台帳の書き込みは、1 つのトランザクションの中で済ませる。
  */
-import type { FireRequest, LabelSync, ReadyRequest } from "./core/dispatch.ts";
-import { WAIT_DEF } from "./core/flow.ts";
+import type { FireRequest, LabelSync, ReadyRequest } from "../dispatch/core/dispatch.ts";
+import { combineOwner, type OwnerAnswer } from "../dispatch/core/owner.ts";
+import type { Limits } from "../dispatch/core/ports.ts";
+import type { DoneOutcome } from "../dispatch/core/run.ts";
+import type { SlotKind } from "../dispatch/core/slot.ts";
+import { refineLimitOf } from "../dispatch/ports.ts";
+import { WAIT_DEF } from "../flow/core/flow.ts";
+import { interactiveNote } from "../flow/core/interactive-note.ts";
+import { LABELS } from "../flow/core/labels.ts";
+import {
+  AI_DEADLINE_MS,
+  MAX_FIRE_WAIT_MS,
+  START_DEADLINE_MS,
+  WRITTEN_LABELS,
+} from "../flow/core/rules.ts";
+import type { Action, IssueState, Job, StatusLabel, Turn, Work } from "../flow/core/types.ts";
+import { carryConflict, type Observed } from "../github/core/observe.ts";
+import type { CurrentRun } from "../github/core/pulls.ts";
+import {
+  readObserved,
+  type ObservedRead,
+  type ReadEnv,
+  type WriterAnswer,
+} from "../github/observe.ts";
+import type { Naming } from "../repository/core/naming.ts";
+import { type HumanReason, type QueueStats, queueStats } from "../slack/core/slack.ts";
 import { initialState } from "./core/gate.ts";
-import { interactiveNote } from "./core/interactive-note.ts";
 import {
   addingLeft,
   addingNow,
@@ -16,10 +40,6 @@ import {
   parseAdding,
   refinedLabels,
 } from "./core/label-of.ts";
-import { LABELS } from "./core/labels.ts";
-import type { Naming } from "./core/naming.ts";
-import { carryConflict, type Observed } from "./core/observe.ts";
-import { combineOwner, type OwnerAnswer } from "./core/owner.ts";
 import {
   alive,
   applyPlan,
@@ -49,21 +69,6 @@ import {
   type WaitReason,
   type WaitRow,
 } from "./core/plan.ts";
-import type { Limits } from "./core/ports.ts";
-import type { CurrentRun } from "./core/pulls.ts";
-import {
-  AI_DEADLINE_MS,
-  MAX_FIRE_WAIT_MS,
-  START_DEADLINE_MS,
-  WRITTEN_LABELS,
-} from "./core/rules.ts";
-import type { DoneOutcome } from "./core/run.ts";
-import type { RunEndKind } from "./core/runs.ts";
-import { type HumanReason, type QueueStats, queueStats } from "./core/slack.ts";
-import type { SlotKind } from "./core/slot.ts";
-import type { Action, IssueState, Job, StatusLabel, Turn, Work } from "./core/types.ts";
-import { readObserved, type ObservedRead, type ReadEnv, type WriterAnswer } from "./observe.ts";
-import { refineLimitOf } from "./ports.ts";
 
 /** 超えたら記録して、毎時の突き合わせに任せる */
 const MAX_READ_ATTEMPTS = 3;
@@ -133,7 +138,7 @@ export type RunEndRecord = {
   at: number;
 };
 
-/** 形は src/director.ts の OutboxRecord に合わせる */
+/** 形は src/director/director.ts の OutboxRecord に合わせる */
 type PlanOutbox =
   | PlanReviewRecord
   | RunEndRecord
@@ -1160,7 +1165,7 @@ export class PlanEngine {
     return r !== undefined && r.end === null && run === lastRun(ledger);
   }
 
-  /** PR の版を積んだ回を決める（core/pulls.ts の revisionRun） */
+  /** PR の版を積んだ回を決める（src/github/core/pulls.ts の revisionRun） */
   currentRun(issue: number): CurrentRun | null {
     if (!this.issueRow(issue)) return null;
     const ledger = this.load(issue);

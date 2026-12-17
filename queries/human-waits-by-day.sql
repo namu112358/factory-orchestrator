@@ -1,7 +1,7 @@
 -- 人待ちの理由ごとの日ごとの推移（plan の見直しの記録から、人待ちに入った区間を作り、入った日 × 理由ごとに回数と時間を出す）
 --
 -- 何が分かるか:
---   決め方を plan に替えた後（DIRECTOR_ENGINE が plan）、日ごとに、どの理由（src/core/plan.ts の WaitReason）の人待ちに
+--   決め方を plan に替えた後（DIRECTOR_ENGINE が plan）、日ごとに、どの理由（src/director/core/plan.ts の WaitReason）の人待ちに
 --   何回入り、そのうちどれだけが解け、解けるまでに何ミリ秒かかったか。理由ごとの合計は queries/human-waits.sql にある。
 --
 -- 読み方:

@@ -1,3 +1,6 @@
+import type { Limits } from "../../dispatch/core/ports.ts";
+import type { DoneOutcome } from "../../dispatch/core/run.ts";
+import type { Owners } from "../../dispatch/core/slot.ts";
 /**
  * GitHub の今の姿を読んで、次にすることを決める。今の決まり（turn.ts・deadline.ts・run.ts）の隣に置き、置き換えない。
  * 純関数で、台帳（GitHub が知らないことだけ）と今の姿と今の時刻から決める。環境変数も時計も読まない。
@@ -23,7 +26,18 @@
  * 係が出す人待ちは、同じ理由・回・頭の commit で人が解いたものを、出し直さない。原因がもう今の姿に無ければ出さない。
  * 同じ頭の commit に、直しを 2 度頼まない。GitHub の時刻と係の時計は比べない（例外は、開き直した PR の見分け。pullPhase）。
  */
-import { END_DEF, JOB_DEF, WAIT_DEF } from "./flow.ts";
+import { END_DEF, JOB_DEF, WAIT_DEF } from "../../flow/core/flow.ts";
+import { type LabelFlags, labelFlags } from "../../flow/core/labels.ts";
+import {
+  AI_DEADLINE_MS,
+  MAX_EXPIRED,
+  MAX_FIRE_WAIT_MS,
+  MAX_FIXES,
+  OUTSIDE_DEADLINE_MS,
+  START_DEADLINE_MS,
+} from "../../flow/core/rules.ts";
+import type { IssueState, Job, Turn, Work } from "../../flow/core/types.ts";
+import type { Check, Observed, ObservedPull } from "../../github/core/observe.ts";
 import { initialState, selectToStart } from "./gate.ts";
 import {
   DEFAULT_STATUS_NAMES,
@@ -36,20 +50,6 @@ import {
   type Write,
   writesOf,
 } from "./label-of.ts";
-import { type LabelFlags, labelFlags } from "./labels.ts";
-import type { Check, Observed, ObservedPull } from "./observe.ts";
-import type { Limits } from "./ports.ts";
-import {
-  AI_DEADLINE_MS,
-  MAX_EXPIRED,
-  MAX_FIRE_WAIT_MS,
-  MAX_FIXES,
-  OUTSIDE_DEADLINE_MS,
-  START_DEADLINE_MS,
-} from "./rules.ts";
-import type { DoneOutcome } from "./run.ts";
-import type { Owners } from "./slot.ts";
-import type { IssueState, Job, Turn, Work } from "./types.ts";
 
 export const DIRECTOR_ENDS = ["expired", "fire-failed", "stopped"] as const;
 

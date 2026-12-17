@@ -8,9 +8,16 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DEFAULT_CONFLICT_RECHECK_MS, MAX_CONFLICT_RECHECKS } from "../../src/core/plan-ledger.ts";
-import { MERGE_QUEUE_CHECK, PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME } from "../../src/core/rules.ts";
-import { BASE_MOVED_DELAY_MS } from "../../src/director-plan.ts";
+import {
+  DEFAULT_CONFLICT_RECHECK_MS,
+  MAX_CONFLICT_RECHECKS,
+} from "../../src/director/core/plan-ledger.ts";
+import { BASE_MOVED_DELAY_MS } from "../../src/director/plan.ts";
+import {
+  MERGE_QUEUE_CHECK,
+  PULLFROG_APP_SLUG,
+  PULLFROG_CHECK_NAME,
+} from "../../src/flow/core/rules.ts";
 import { clearRecords, count, Factory, pullRequest } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
 import {
