@@ -180,6 +180,7 @@ describe("GET /state", () => {
       "d1",
       "sqlUsage",
       "d1Writes",
+      "missingEnv",
       "unavailable",
     ]);
     expect(Object.keys(body.d1Writes as object).sort()).toEqual(

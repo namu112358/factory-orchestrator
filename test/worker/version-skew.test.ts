@@ -127,6 +127,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
       "d1",
       "sqlUsage",
       "d1Writes",
+      "missingEnv",
       "unavailable",
     ]);
     expect(body.unavailable).toEqual([]);
@@ -150,6 +151,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
       "d1",
       "sqlUsage",
       "d1Writes",
+      "missingEnv",
       "unavailable",
     ]);
   });
@@ -169,6 +171,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
       "firePortOrder",
       "d1",
       "d1Writes",
+      "missingEnv",
       "unavailable",
     ]);
   });
