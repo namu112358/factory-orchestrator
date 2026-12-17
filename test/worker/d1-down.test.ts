@@ -1,5 +1,5 @@
 /**
- * D1 に書けないとき（Issue #249。1 日の書き込みの上限に当たり、読むのは通る）も、係が出来事を受け取って動くこと。
+ * D1 に書けないとき（1 日の書き込みの上限に当たり、読むのは通る）も、係が出来事を受け取って動くこと。
  * 受け口・Cron・指揮の D1 の書き込みをすべて落とし（`writeFailingD1`）、Webhook → 見直し → 起動、取る・生存・終わるが通り、
  * D1 が戻ったら溜めた記録が古い順に書かれることを確かめる。
  */
@@ -302,7 +302,7 @@ describe("送り待ちが溜まったとき（Issue #249）", () => {
     d1Down(f, false);
     await ringOnce(f);
     expect(await signalsLike("drain"), "上限の batch の分だけ書いた").toBe(FLUSH_MAX_BATCHES * 50);
-    // D1 が戻った後の読み直し（Issue #327）で積んだ見直しが今すぐなので、アラームは DRAIN_MS 後より早いこともある
+    // D1 が戻った後の読み直しで積んだ見直しが今すぐなので、アラームは DRAIN_MS 後より早いこともある
     expect(await f.alarmAt(), "続きはすぐ書く").toBeLessThanOrEqual(f.now + DRAIN_MS);
     await ringOnce(f);
     expect(await signalsLike("drain"), "残りも書いた").toBe(total);

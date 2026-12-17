@@ -12,7 +12,7 @@ const HEADERS = {
 } as const;
 
 /**
- * GET /board（Issue #172）: 決め方 plan の台帳を、1 枚の HTML の表で返す（30 秒ごとに読み直す）。
+ * GET /board: 決め方 plan の台帳を、1 枚の HTML の表で返す（30 秒ごとに読み直す）。
  * 鍵は `GET /state` と同じ読むだけの鍵（`STATE_READ_KEY`）を `Authorization: Bearer <鍵>` のヘッダーだけで受ける
  * （クエリでは受けない。鍵を URL・履歴・ログに残さない）。合わなければ 401。
  * 組み立ては src/core/board.ts

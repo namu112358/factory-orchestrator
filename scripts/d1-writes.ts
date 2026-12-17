@@ -1,5 +1,5 @@
 /**
- * マイグレーションを当てる前に、D1 に書く行数（索引の行を含む）を見積もる（Issue #299）。
+ * マイグレーションを当てる前に、D1 に書く行数（索引の行を含む）を見積もる。
  *
  * 純な関数だけを置く。D1 も外のサービスも読まない。ファイルを読み、見積もりを出すのは
  * scripts/estimate-d1-writes.ts。
@@ -317,7 +317,6 @@ const countTuples = (s: string): number => {
 
 type Result = { kind: Kind; rows: number; detail: string };
 
-/** n 行 × (1 + <表> の索引の数) */
 const writes = (
   ctx: Ctx,
   table: string,
@@ -332,7 +331,6 @@ const apply = (ctx: Ctx, st: Statement): Result => {
   const s = st.masked;
   let m: RegExpExecArray | null;
 
-  // CREATE TABLE
   m = new RegExp(
     `^CREATE\\s+(?:TEMP\\s+|TEMPORARY\\s+)?TABLE\\s+(IF\\s+NOT\\s+EXISTS\\s+)?${NAME}\\s*`,
     "i",
@@ -358,7 +356,6 @@ const apply = (ctx: Ctx, st: Statement): Result => {
     return { kind: "schema", rows: 0, detail: "" };
   }
 
-  // CREATE INDEX
   m = new RegExp(
     `^CREATE\\s+(?:UNIQUE\\s+)?INDEX\\s+(IF\\s+NOT\\s+EXISTS\\s+)?${NAME}\\s+ON\\s+${NAME}`,
     "i",
@@ -373,7 +370,6 @@ const apply = (ctx: Ctx, st: Statement): Result => {
     return { kind: "create-index", rows: n, detail: `${table} ${n} 行` };
   }
 
-  // DROP INDEX
   m = new RegExp(`^DROP\\s+INDEX\\s+${IF_EXISTS}${NAME}`, "i").exec(s);
   if (m) {
     const index = unquote(m[1]!);
@@ -383,18 +379,15 @@ const apply = (ctx: Ctx, st: Statement): Result => {
     return { kind: "schema", rows: 0, detail: "" };
   }
 
-  // DROP TABLE
   m = new RegExp(`^DROP\\s+TABLE\\s+${IF_EXISTS}${NAME}`, "i").exec(s);
   if (m) {
     dropTable(ctx, unquote(m[1]!));
     return { kind: "schema", rows: 0, detail: "" };
   }
 
-  // ビュー・トリガー
   if (/^(?:CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?(?:VIEW|TRIGGER)|DROP\s+(?:VIEW|TRIGGER))\b/i.test(s))
     return { kind: "schema", rows: 0, detail: "" };
 
-  // ALTER TABLE
   m = new RegExp(`^ALTER\\s+TABLE\\s+${NAME}\\s+`, "i").exec(s);
   if (m) {
     const from = unquote(m[1]!);
@@ -417,7 +410,7 @@ const apply = (ctx: Ctx, st: Statement): Result => {
   // 数える文（前のマイグレーションを読むときは数えない）
   if (!ctx.counting) return { kind: "schema", rows: 0, detail: "" };
 
-  // INSERT / REPLACE（頭に WITH があってもよい。WITH … INSERT は数えられない文にする）
+  // WITH … INSERT は数えられない文にする
   m = new RegExp(`^(?:INSERT\\s+(?:OR\\s+\\w+\\s+)?|REPLACE\\s+)INTO\\s+${NAME}`, "i").exec(s);
   if (m) {
     const table = unquote(m[1]!);
@@ -452,7 +445,6 @@ const apply = (ctx: Ctx, st: Statement): Result => {
     return { kind: "insert-select", rows: w.rows, detail: `${w.detail} → ${table}` };
   }
 
-  // UPDATE
   m = new RegExp(`^UPDATE\\s+(?:OR\\s+\\w+\\s+)?${NAME}`, "i").exec(s);
   if (m) {
     const table = unquote(m[1]!);
@@ -460,7 +452,6 @@ const apply = (ctx: Ctx, st: Statement): Result => {
     return { kind: "update", rows: w.rows, detail: w.detail };
   }
 
-  // DELETE
   m = new RegExp(`^DELETE\\s+FROM\\s+${NAME}`, "i").exec(s);
   if (m) {
     const table = unquote(m[1]!);
@@ -526,7 +517,6 @@ const numberOf = (file: string): number | undefined => {
   return m ? Number(m[1]) : undefined;
 };
 
-/** ディレクトリのファイルの名前から、見積もるファイルより番号が小さいマイグレーションを古い順に返す */
 export const priorMigrations = (files: readonly string[], target: string): string[] => {
   const base = target.split(/[\\/]/).pop()!;
   const n = numberOf(base);
@@ -628,7 +618,7 @@ export const parseArgs = (argv: readonly string[]): Options => {
 
 export type Report = { text: string; exitCode: number };
 
-/** 見積もりを文にする。--remaining を超えたら終わりの値を 2 にする */
+/** --remaining を超えたら終わりの値を 2 にする */
 export const renderReport = (file: string, e: Estimate, remaining: number | undefined): Report => {
   if (!e.ok) {
     return {

@@ -8,9 +8,6 @@ export type Job = (typeof JOBS)[number];
 /** AI の番で台帳に持つ「次に起動する仕事」（レビューの起こし直しを除く） */
 export type Work = Exclude<Job, "rereview">;
 
-/**
- * 指揮が GitHub に写す・外すラベル（Issue #66 の組。core/labels.ts）。
- */
 export type StatusLabel =
   | "refine"
   | "status:ready"
@@ -21,11 +18,11 @@ export type StatusLabel =
   | "needs:help";
 
 /**
- * 関門で数える Issue の番（core/gate.ts の selectToStart。plan の見直しの答えから作る。core/plan.ts の gateState）。
- * 関門が読むのは issue・turn・waitingSince・passed と work（枠の種類。Issue #204）だけ。ほかの欄は、前の決まり（Issue #154 で
- * 消した）の台帳の形のまま残した埋め草（core/gate.ts の initialState の値）。時刻は UNIX 時刻のミリ秒。
- * waitingSince: 待ちの番になった時刻（待ちの番でなければ null）。待ちの順は、この時刻の古い順（同じなら番号の小さい順）。
- * passed: Approve 待ち（外の番で、PR の頭の commit で両方が通り、Ready にした後。Issue #122）か。Approve 待ちは枠を使わない。
+ * 関門で数える Issue の番（plan の見直しの答えから作る。core/plan.ts の gateState）。
+ * 関門が読むのは issue・turn・waitingSince・passed と work（枠の種類）だけ。ほかの欄は使わない埋め草（core/gate.ts の
+ * initialState の値）。時刻は UNIX 時刻のミリ秒。
+ * 待ちの順は、waitingSince の古い順（同じなら番号の小さい順）。
+ * passed: Approve 待ち（外の番で、PR の頭の commit で両方が通り、Ready にした後）か。Approve 待ちは枠を使わない。
  */
 export type IssueState = {
   issue: number;
@@ -44,20 +41,15 @@ export type IssueState = {
   expiredHuman: boolean;
 };
 
-/** チェックが付いた PR と、そのチェックの commit（PR の頭と同じと確かめたもの） */
+/** sha は、PR の頭と同じと確かめたチェックの commit */
 export type PrHead = { pr: number; sha: string };
 
 /**
  * 指揮が受ける出来事（受け口が GitHub の出来事・知らせから作る。core/github.ts の toTurnEvent）。指揮は、出来事を「この Issue を
  * 見直せ」という合図としてだけ使い（type は見直しの記録の cause に残る）、中身で番を変えない。生存の知らせ（heartbeat）の run だけは
  * 回の行に書く。at は出来事の時刻（UNIX 時刻のミリ秒）。
- * check-halted: CI か Pullfrog の合否のチェックが、取り消し（cancelled）か人の承認待ち（action_required）で終わった。
- * pr-closed: PR がマージされずに閉じた。
- * ready-failed: 指揮が頼んだ「PR を Ready にする」書き込みを、受け手があきらめた（sha は頼んだ PR の頭の commit）。
- * hold: 人が人の番のラベル（needs:help）を付けた。待ちの番・まだ取られていない回を、人の番に戻す（ラベルは写さない）。
- * resume: 人が人の番のラベル（needs:answer・needs:help）を外し、もう残っていない。前の仕事の待ちに戻す。
- *   auto: implement:auto があり implement:interactive が無いか・ready: status:ready があるか（どちらも外した後のラベルで読む）。
- * touch: 番に関係のないラベルが付いた・外れた。番の状態は動かさず、見直しの合図にだけ使う（plan の指揮。Issue #188）。
+ * ready-failed の sha は、Ready にするよう頼んだ PR の頭の commit。
+ * resume の auto・ready は、外した後のラベルで読む。
  */
 export type TurnEvent =
   | { type: "ready"; at: number }
@@ -91,7 +83,7 @@ export type Action =
   | { type: "fire"; issue: number; run: number; job: Job }
   | { type: "label"; issue: number; add: StatusLabel[]; remove: StatusLabel[]; seq?: number }
   | { type: "ready"; issue: number; pr: number; sha: string }
-  /** Issue のステータスを name にする（PLAN_WRITE_STATUS が "1" のときだけ。Issue #136） */
+  /** PLAN_WRITE_STATUS が "1" のときだけ */
   | { type: "status"; issue: number; name: string }
-  /** 整えの回が refined-interactive で終えたとき、決まった文のコメントを Issue に書く（1 回だけ。Issue #332） */
+  /** 整えの回が refined-interactive で終えたとき、1 回だけ書く */
   | { type: "comment"; issue: number; run: number; body: string };

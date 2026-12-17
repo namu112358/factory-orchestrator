@@ -1,7 +1,7 @@
 /**
- * 整える仕事（refine）の決まり（Issue #50）。
+ * 整える仕事（refine）の決まり。
  * refine で整えの待ちに入る → 関門 → 整えの回 → refined で実装の待ちへ、と、その途中の場面を確かめる。
- * 今までの流れ（status:ready から始まる実装）は、ほかのテストのファイルが確かめる。
+ * status:ready から始まる実装は、ほかのテストのファイルが確かめる。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";

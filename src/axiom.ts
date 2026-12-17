@@ -14,26 +14,24 @@ import {
 } from "./core/axiom.ts";
 import { DIRECTOR_NAME } from "./director.ts";
 
-/**
- * Axiom へ流す設定を持つ env（Issue #320。docs/axiom.md）。設定と秘密の値は任意なので、生成した Env の型には無い
- */
+/** docs/axiom.md。設定と秘密の値は任意なので、生成した Env の型には無い */
 export type AxiomEnv = Env & { [K in keyof AxiomVars]?: string };
 
-/** 流す設定。1 つでも欠ければ null（流さない） */
+/** 1 つでも欠ければ null（流さない） */
 export function axiomConfig(env: AxiomEnv): AxiomConfig | null {
   return axiomConfigOf(env);
 }
 
 /**
- * セッションの ID から、指揮が知っている回を引く。分からなければ null、指揮に聞けなければ undefined
+ * 分からなければ null、指揮に聞けなければ undefined
  * （受け口の src/otlp.ts が、生存の印と共用する。聞けた答えは 1 回の受け取りの間だけ覚える）
  */
 export type SessionLookup = (sessionId: string) => Promise<SessionRun | null | undefined>;
 
-/** 1 回の受け取りで、Issue と回を足すために指揮に聞くセッションの数の上限（聞きすぎないため） */
+/** 1 回の受け取りで指揮に聞くセッションの数の上限（聞きすぎないため） */
 const MAX_LOOKUPS = 10;
 
-/** 指揮へ数を足す。届かなくても受け口・受け手は止めない（数が少なめになるだけ） */
+/** 届かなくても受け口・受け手は止めない（数が少なめになるだけ） */
 async function count(env: Env, delta: Partial<AxiomCounts>): Promise<void> {
   if (Object.values(delta).every((v) => !v)) return;
   try {
@@ -46,10 +44,9 @@ async function count(env: Env, delta: Partial<AxiomCounts>): Promise<void> {
 const encoder = new TextEncoder();
 
 /**
- * 受けた OTLP の JSON を、Axiom へ流すキューに入れる（受け口の 3 つが呼ぶ）。設定が無ければ何もしない。
  * resource に factory.issue・factory.round が無ければ、セッションの ID から指揮に聞いた回を足す（聞けない・分からなければ足さない）。
  * キューの 1 件の上限に収まるよう、記録の件数で分けて入れる。1 件の記録だけで上限を超えるものは入れずに数える。
- * 決して投げない（キューに入れられなくても、受け口の答え・生存の印・D1 への書き込みは今のまま）
+ * 決して投げない（キューに入れられなくても、受け口の答え・生存の印・D1 への書き込みは変わらない）
  */
 export async function enqueueAxiom(
   env: AxiomEnv,
@@ -90,15 +87,14 @@ export async function enqueueAxiom(
   }
 }
 
-/** 受け手が外へ送る口（テストで偽の Axiom に差し替える） */
+/** テストで偽の Axiom に差し替える */
 export type AxiomDeps = {
   fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 };
 
 /**
- * キューの受け手: 種類ごとの Axiom の受け口へ POST する（送り先とヘッダーは core の axiomTarget）。
- * 2xx は受け取る。429・5xx・届かないときは間をおいて受け直す（core の axiomVerdict）。受け直しの上限・そのほかの 4xx・
- * 形の合わない件・設定が無くなった件は、受け取って諦めた数に足す。数は 1 つの batch につき 1 回、指揮に足す
+ * 受け直しの上限・429 でない 4xx・形の合わない件・設定が無くなった件は、受け取って諦めた数に足す。
+ * 数は 1 つの batch につき 1 回、指揮に足す
  */
 export async function handleAxiomBatch(
   batch: MessageBatch<unknown>,

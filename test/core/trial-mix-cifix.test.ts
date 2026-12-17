@@ -1,6 +1,5 @@
 /**
- * CI が落ちて直す試し（組 mix。Issue #163）。最初の PR では、わざと落ちる形で置いた。
- * 直しの仕事で `assert.strictEqual(1, 1)` に直した。
+ * CI が落ちて直す試し（組 mix）の跡。わざと落ちる形で置き、直しの仕事が直した。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";

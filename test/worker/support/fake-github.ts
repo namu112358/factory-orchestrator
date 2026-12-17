@@ -6,7 +6,7 @@
  * - `POST /repos/{owner}/{repo}/issues/{n}/labels`（`{ labels: [...] }`）: 足して 200。付いていても同じ。
  * - `POST /graphql`（`markPullRequestReadyForReview`。変数 id は PR の node_id `PR_<番号>`）: その PR の draft を外す。
  * - `PATCH /repos/{owner}/{repo}/issues/{n}`（`{ status: 名前 }`）: Issue のステータスを、その名前にする（分類は既定の名前から。
- *   Issue #136。知らない番号は 404）。
+ *   知らない番号は 404）。
  *
  * 読む口（毎時の突き合わせが呼ぶ。ラベルは書く口と同じものを返す）:
  * - `GET /repos/{owner}/{repo}/issues?state=open&per_page=&page=`: 開いている Issue とラベル
@@ -17,47 +17,43 @@
  * - `GET /repos/{owner}/{repo}/pulls`: PR（`pulls` に置いたもの）
  * - `GET /repos/{owner}/{repo}/pulls/{n}`: 1 つの PR（知らない番号は 404。土台との衝突 `mergeable`・`mergeable_state` はここだけ）
  * - `GET /repos/{owner}/{repo}/commits/{sha}/check-runs`: チェック（`checks` に置いたもの。無ければ空）
- * - `GET /repos/{owner}/{repo}/pulls/{n}/reviews`: レビュー（`reviews` に置いたもの。無ければ空。Issue #133 の影が読む）
+ * - `GET /repos/{owner}/{repo}/pulls/{n}/reviews`: レビュー（`reviews` に置いたもの。無ければ空）
  * - `GET /repos/{owner}/{repo}/issues/{n}/events?per_page=&page=`: 出来事（`events` に置いたもの。古い順。無ければ空。
- *   次のページがあれば、本物と同じに `Link` に `rel="next"`・`rel="last"` を返す。Issue #225）
+ *   次のページがあれば、本物と同じに `Link` に `rel="next"`・`rel="last"` を返す）
  * - `GET /repos/{owner}/{repo}/collaborators/{username}/permission`: 書き手の権限（`permissions` に置いた role_name。
- *   無ければ read。受け口と指揮の見直しが、author_association で数えなかったレビューの書き手について聞く。Issue #118・#216）。
- *   `permissionFailures` に置いた人は、置いた status で失敗する
+ *   無ければ read）。`permissionFailures` に置いた人は、置いた status で失敗する
  *
- * - `GET /repos/{owner}/{repo}/hooks`: リポジトリの Webhook（`hooks` に置いたもの。`hooksStatus` を置くと、その status で失敗する。
- *   Issue #327）
+ * - `GET /repos/{owner}/{repo}/hooks`: リポジトリの Webhook（`hooks` に置いたもの。`hooksStatus` を置くと、その status で失敗する）
  * - `GET /repos/{owner}/{repo}/hooks/{id}/deliveries?per_page=&cursor=`: Webhook の配達（`deliveries` に置いたもの。新しい順に
  *   置く。次のページがあれば、本物と同じに `Link` の `rel="next"` に cursor を付けて返す。`deliveriesStatus` を置くと、その
- *   status で失敗する。Issue #327）
+ *   status で失敗する）
  *
  * Issue の開閉・ラベル・PR は、テストが人の手の代わりに変える（`addLabel`・`close`・`pulls`）。
  * 書く口で本当に変わったラベル（付いていなかったものを付けた・付いていたものを外した）は、`echoes` に積む
- * （本物の GitHub は、そのたびに Webhook を送る。送るかと、いつ送るかはテストが決める。#70）。
+ * （本物の GitHub は、そのたびに Webhook を送る。送るかと、いつ送るかはテストが決める）。
  * failNext に数を置くと、その回数だけ status を返して失敗する（読む口も書く口も）。
  * hangNext に数を置くと、その回数だけ答えを返さない（呼んだ側が signal で取り消すまで待つ）。
  */
 export type FakePull = {
   number: number;
-  /** PR のブランチ（`claude/issue-<番号>` なら、その Issue の PR になる） */
+  /** `claude/issue-<番号>` なら、その Issue の PR になる */
   ref: string;
   sha: string;
   state: "open" | "closed";
   draft: boolean;
   mergedAt: string | null;
-  /** fork から出た PR（頭のリポジトリが、このリポジトリでない） */
   fork?: boolean;
   /**
-   * 土台と衝突しているか（`GET /pulls/{n}` の答えの `mergeable`・`mergeable_state`。一覧の答えには入れない。本物と同じ。
-   * 無ければ衝突していない（true・clean）。Issue #237）
+   * `GET /pulls/{n}` の答えの `mergeable`・`mergeable_state`。一覧の答えには入れない（本物と同じ）。
+   * 無ければ衝突していない（true・clean）
    */
   mergeable?: boolean | null;
   mergeableState?: string;
 };
 
-/** 偽の GitHub のリポジトリの名前（本物の名前ではない） */
 export const FAKE_REPOSITORY = "owner/repo";
 
-/** 書く口で変わったラベル（本物なら Webhook が届く）。labels は変えた後のラベルの一覧、at は変えた時刻 */
+/** 本物なら Webhook が届く。labels は変えた後のラベルの一覧 */
 export type FakeLabelChange = {
   issue: number;
   label: string;
@@ -67,7 +63,7 @@ export type FakeLabelChange = {
 };
 
 export class FakeGithub {
-  /** 書く口で変わったラベル（こだまの元）。テストが取り出して、Webhook として届ける */
+  /** テストが取り出して、Webhook として届ける */
   readonly echoes: FakeLabelChange[] = [];
   readonly labels = new Map<number, Set<string>>();
   /** 閉じた Issue の番号（labels にある Issue で、ここに無いものは開いている） */
@@ -82,23 +78,21 @@ export class FakeGithub {
       app?: { slug: string };
       started_at?: string;
       completed_at?: string;
-      /** チェックの題（マージの列のチェックの題を読む。Issue #270） */
       output?: { title: string | null };
     }[]
   >();
-  /** Issue のステータス（置いた Issue だけ、Issue の答えに status が入る。Issue #133） */
+  /** 置いた Issue だけ、Issue の答えに status が入る */
   readonly statuses = new Map<number, { id: number; name: string; category: string }>();
-  /** PR のレビュー（PR の番号 → `GET /pulls/{n}/reviews` の答え。Issue #133） */
+  /** PR の番号 → `GET /pulls/{n}/reviews` の答え */
   readonly reviews = new Map<number, unknown[]>();
-  /** Issue・PR の出来事（番号 → `GET /issues/{n}/events` の答え。古い順。Issue #225） */
+  /** 番号 → `GET /issues/{n}/events` の答え。古い順 */
   readonly events = new Map<number, unknown[]>();
   /** 書き手の login（小文字）→ role_name（admin・maintain・write・triage・read）。無い人は read */
   readonly permissions = new Map<string, string>();
-  /** 書き手の権限の問い合わせを失敗させる人（小文字のログイン名 → 返す status。Issue #216） */
+  /** 小文字のログイン名 → 返す status */
   readonly permissionFailures = new Map<string, number>();
-  /** リポジトリの Webhook（`GET /hooks` の答え。Issue #327） */
   readonly hooks: { id: number; config: { url: string } }[] = [];
-  /** Webhook の配達（hook の ID → 新しい順の配達。Issue #327） */
+  /** hook の ID → 新しい順の配達 */
   readonly deliveries = new Map<
     number,
     { id: number; delivered_at: string; status_code: number }[]
@@ -118,19 +112,19 @@ export class FakeGithub {
       this.labels.set(Number(issue), new Set(names));
   }
 
-  /** 書かれたコメントの本文（Issue ごと。POST /issues/{n}/comments） */
+  /** POST /issues/{n}/comments */
   readonly comments = new Map<number, string[]>();
 
   labelsOf(issue: number): string[] {
     return [...(this.labels.get(issue) ?? [])].sort();
   }
 
-  /** 書き込みの呼び出し（GET でないもの） */
+  /** GET でないもの */
   get writes(): { method: string; path: string }[] {
     return this.calls.filter((c) => c.method !== "GET");
   }
 
-  /** 人が GitHub の画面でラベルを付けた（Webhook は送らない。送るかはテストが決める） */
+  /** Webhook は送らない。送るかはテストが決める */
   addLabel(issue: number, name: string): void {
     const set = this.labels.get(issue) ?? new Set<string>();
     set.add(name);
@@ -247,7 +241,6 @@ export class FakeGithub {
     };
   }
 
-  /** PR の頭と元のリポジトリ（fork の PR は、頭が別のリポジトリ） */
   private repos(p: FakePull) {
     return {
       head: {

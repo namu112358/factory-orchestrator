@@ -51,10 +51,7 @@ const fireRow = (stub: Stub, issue: number, run: number) =>
       .toArray(),
   );
 
-/**
- * 合図から見直し、実装の回 1 の起動の依頼が送る口に出たところまで進める。依頼は箱から取り出し、受け手には自分で渡す
- * （台の pump では渡さない）
- */
+/** 依頼は箱から取り出し、受け手には自分で渡す（台の pump では渡さない） */
 async function started(f: Factory, issue: number): Promise<FireRequest> {
   await label(f, issue, GO);
   await f.advance(PLAN_COALESCE_MS);
@@ -68,7 +65,6 @@ async function started(f: Factory, issue: number): Promise<FireRequest> {
 }
 
 let messageSeq = 0;
-/** キューの受け手に、1 つの batch を渡し、受け取り・受け直しの結果を返す */
 async function deliver<T>(
   queue: string,
   bodies: T[],
@@ -117,7 +113,7 @@ const fireBatch = (
     (b) => handleFireBatch(b, workerEnv, { fetch: fake.fetch, director: stub }),
     attempts,
   );
-/** 写しの受け手が聞く指揮。いつも「書いてよい」と答える（GitHub への書き方だけを確かめるとき） */
+/** GitHub への書き方だけを確かめるとき */
 const alwaysWrite: LabelDirector = {
   beginLabel: async () => ({ go: true }),
   endLabel: async () => {},
@@ -137,7 +133,7 @@ const labelBatch = (
     attempts,
   );
 
-/** キューに送ったものを捕まえる env（本物のキューに入れると、手元の受け手が外へ出ようとするため） */
+/** 本物のキューに入れると、手元の受け手が外へ出ようとするため */
 function capturingEnv() {
   const sent: { queue: string; body: unknown }[] = [];
   const queue = (name: string) =>
@@ -514,7 +510,7 @@ describe("送る口と、影から切り替えるときの穴", () => {
     f.mode = "live";
     f.directorDbDown = false;
     expect(await f.advance(RETRY_MS), "書き直しのアラームが鳴った").toBeGreaterThan(0);
-    // D1 が戻った後の読み直し（Issue #327）は live の見直しなので、そこで決めたラベルの写しは送る。影で判定した起動は送らない
+    // D1 が戻った後の読み直しは live の見直しなので、そこで決めたラベルの写しは送る。影で判定した起動は送らない
     expect(f.fireQueue, "影で判定したもの（起動）は送らない").toEqual([]);
     expect(
       await rows("SELECT type, shadow FROM director_actions WHERE issue = 2101 AND type = 'fire'"),

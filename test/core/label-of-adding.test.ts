@@ -1,5 +1,5 @@
 /**
- * 整えの回の終わりに係が 1 度だけ書くラベル（status:ready と進め方）と、その控えの読み書き（Issue #353）
+ * 整えの回の終わりに係が 1 度だけ書くラベル（status:ready と進め方）と、その控えの読み書き
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";

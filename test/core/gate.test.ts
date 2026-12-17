@@ -154,7 +154,7 @@ describe("リファインメントと実装の枠を分ける（Issue #204）", 
     ];
     const owners = who([1, 2, 3, 4, 5]);
     assert.deepEqual(selectToStart(states, owners, split), [5]);
-    // 分けない（既定）なら、今までどおり 1 つの枠で止まる
+    // 分けない（既定）なら、1 つの枠で止まる
     assert.deepEqual(selectToStart(states, owners), []);
   });
 

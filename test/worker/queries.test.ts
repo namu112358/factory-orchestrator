@@ -43,7 +43,7 @@ beforeEach(async () => {
 let seq = 0;
 const nextId = () => `id-${++seq}`;
 
-/** 番の移り。入れた順が、同じ時刻のときの並びになる */
+/** 入れた順が、同じ時刻のときの並びになる */
 const transition = (issue: number, from: string, to: string, reason: string, at: number) =>
   env.DB.prepare(
     `INSERT INTO turn_transitions (id, issue, from_turn, to_turn, reason, run, at)
@@ -77,7 +77,6 @@ const githubEvent = (o: {
   return statements;
 };
 
-/** 指揮が決めたすること。fire と label のどちらか */
 const action = (
   o: { issue: number; at: number; reason: string; processedAt?: number } & (
     | { type: "fire"; run: number; job: string }
@@ -103,13 +102,11 @@ const fire = (issue: number, run: number, at: number, reason = "gate", job = "im
 const claimLabel = (issue: number, at: number, reason = "claim") =>
   action({ type: "label", issue, reason, at });
 
-/** /claim を受けた記録（取れた・取れなかった） */
 const claimRow = (issue: number, run: number, at: number, claimed = true, job = "implement") =>
   env.DB.prepare(
     `INSERT INTO routine_claims (id, issue, run, job, claimed, received_at) VALUES (?, ?, ?, ?, ?, ?)`,
   ).bind(nextId(), issue, run, claimed ? job : null, claimed ? 1 : 0, at);
 
-/** /fire を 1 回呼んだ記録 */
 const attempt = (
   issue: number,
   run: number,
@@ -974,7 +971,7 @@ describe("問い合わせ: plan の状態ごとの時間", () => {
       median_ms: median === null ? null : median * MIN,
       max_ms: max === null ? null : max * MIN,
       max_issue: maxIssue,
-      // 見本の行は直に入れたので、リポジトリの列は既定の値（Issue #135）
+      // 見本の行は直に入れたので、リポジトリの列は既定の値
       max_repository: maxIssue === null ? null : "",
       open_count: open,
     });
@@ -1060,7 +1057,6 @@ describe("問い合わせ: plan の工程の時間（Issue ごと）", () => {
 describe("問い合わせ: 見直しにかかった時間（Issue #196）", () => {
   const H5 = Date.UTC(2026, 11, 16, 5);
   const H6 = Date.UTC(2026, 11, 16, 6);
-  /** 見直しの記録の 1 行（engine の既定は plan） */
   const reviewRow = (
     repository: string,
     at: number,
@@ -1129,7 +1125,6 @@ describe("問い合わせ: 見直しにかかった時間（Issue #196）", () =
 });
 
 describe("queries/shadow-writes.sql（Issue #286）", () => {
-  /** director_actions の 1 行（リポジトリ・影の印を選べる） */
   const directorAction = (o: {
     repository?: string;
     issue: number;
@@ -1156,7 +1151,6 @@ describe("queries/shadow-writes.sql（Issue #286）", () => {
       o.at,
       o.at,
     );
-  /** plan_shadow の見直しの記録の 1 行（actions は JSON の配列） */
   const review = (o: {
     repository?: string;
     issue: number;

@@ -1,5 +1,5 @@
 /**
- * マイグレーションを当てる前に、D1 に書く行数を見積もる（Issue #299）。見本の SQL と行数は作り物。
+ * マイグレーションを当てる前に、D1 に書く行数を見積もる。見本の SQL と行数は作り物。
  */
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -287,13 +287,13 @@ describe("行数を取る手順", () => {
       const src = read(new URL(`../../${f}`, import.meta.url));
       assert.match(src, /--json --command="\$\(cat queries\/table-row-counts\.sql\)"/, f);
       assert.doesNotMatch(src, /--file[= ]queries\/table-row-counts\.sql/, f);
-      // 中身が「--」で始まるので、`--command "..."` だと wrangler が引数と読み違える（Issue #322）
+      // 中身が「--」で始まるので、`--command "..."` だと wrangler が引数と読み違える
       assert.doesNotMatch(src, /--command "\$\(cat queries\/table-row-counts\.sql\)"/, f);
     }
   });
 
   // D1 は compound SELECT を 5 つまでしか受けない（6 つめで too many terms in compound SELECT）。
-  // 表ごとに 1 文にすれば、表を足しても上限に当たらない（Issue #322）
+  // 表ごとに 1 文にすれば、表を足しても上限に当たらない
   it("行数の問い合わせは UNION でつながず、表ごとに 1 文にする", () => {
     const sql = read(new URL("../../queries/table-row-counts.sql", import.meta.url));
     const body = sql

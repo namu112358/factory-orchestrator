@@ -1,5 +1,5 @@
 /**
- * 使用量の上限で休んだアカウントの見分けと、休みのアカウントの口を飛ばす選び方（Issue #308。core/account-rest.ts・core/ports.ts）。
+ * 使用量の上限で休んだアカウントの見分けと、休みのアカウントの口を飛ばす選び方（core/account-rest.ts・core/ports.ts）。
  * URL・トークン・ログイン名・アカウントの名前はすべて作り物。
  */
 import assert from "node:assert/strict";

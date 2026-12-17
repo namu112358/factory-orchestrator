@@ -1,5 +1,5 @@
 /**
- * 試しの前の手当て（Issue #62）を、受け口から指揮・キュー・受け手まで、端から端まで流す。指揮は今の姿を読んで決める（plan）ので、
+ * 試しの前の手当てを、受け口から指揮・キュー・受け手まで、端から端まで流す。指揮は今の姿を読んで決める（plan）ので、
  * 偽の GitHub の今の姿を変えてから、Webhook（見直しの合図）を届ける。
  * B: fork の PR・外の人のレビュー・古い commit へのレビューで、直しを起動しない。
  * D: GitHub への書き込みの結果が D1（github_writes）と `GET /state` に残り、Ready をあきらめたら人待ちになる。
@@ -48,11 +48,10 @@ afterEach(() => {
 
 const SHA1 = SHA(1);
 const SHA2 = SHA(2);
-/** fork から出た PR の頭の commit */
 const FORK_SHA = "f".repeat(40);
 const iso = (t: number) => new Date(t).toISOString();
 
-/** チェックが終わった Webhook（見直しの合図。今の姿は偽の GitHub に置く）。fork: fork から出た PR に付いたチェック */
+/** 見直しの合図だけ（今の姿は偽の GitHub に置く） */
 const checkRun = (
   issue: number,
   name: string,
@@ -83,8 +82,8 @@ const checkRun = (
 });
 
 /**
- * 変更を求めるレビュー。偽の GitHub のレビュー（指揮が読む今の姿）に足し、同じレビューの Webhook を返す。
- * commit はレビューの対象、head はその時の PR の頭。pr を渡すと、その PR（fork の PR など）へのレビューにする
+ * 偽の GitHub のレビュー（指揮が読む今の姿）に足し、同じレビューの Webhook を返す。commit はレビューの対象、head はその時の
+ * PR の頭
  */
 const changesRequested = (
   f: Factory,
@@ -135,7 +134,6 @@ const changesRequested = (
   };
 };
 
-/** fork から出た、同じ名前のブランチの PR を開く（偽の GitHub に置く） */
 function openForkPull(f: Factory, issue: number, pr: number): void {
   f.github.pulls.push({
     number: pr,
@@ -188,7 +186,6 @@ async function stateView(f: Factory, issue: number) {
   return body.plan.find((s) => s.issue === issue);
 }
 
-/** 頭の commit の CI のチェックだけを置く（Pullfrog の合否は無い） */
 function ciOnly(f: Factory, sha: string, conclusion: string): void {
   f.github.checks.set(sha, [{ name: "check", status: "completed", conclusion }]);
 }

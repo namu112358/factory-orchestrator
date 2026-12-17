@@ -1,5 +1,5 @@
 /**
- * マイグレーションの番号の重なりの検査（Issue #333。src/core/migrations.ts）
+ * マイグレーションの番号の重なりの検査（src/core/migrations.ts）
  */
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";

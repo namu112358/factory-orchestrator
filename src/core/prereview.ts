@@ -1,12 +1,11 @@
 /**
- * push の前のレビュー（Issue #68）の結果。実装と直しの Routine が、`/done` の本文の任意の項目 `prereview` で知らせる。
+ * push の前のレビューの結果。実装と直しの Routine が、`/done` の本文の任意の項目 `prereview` で知らせる。
  * 指摘の本文は受けない（数だけ）。
  * - rounds: レビュー役に見せた回数（飛ばしたときは 0）
- * - rejections: 差し戻された回数
- * - result: 最後の結果。passed: 合格して push した・skipped: レビュー役を呼べず飛ばした・gave-up: 3 回続けて差し戻され、push せずに止めた
+ * - result: skipped はレビュー役を呼べず飛ばした・gave-up は 3 回続けて差し戻され、push せずに止めた
  * - blocking: 差し戻しで受けた止める指摘の件数の合計
  *
- * どの項目も任意。形の合わない項目は捨てる（`/done` そのものは受ける。記録のために仕事の終わりを落とさない）。
+ * 形の合わない項目は捨てる（`/done` そのものは受ける。記録のために仕事の終わりを落とさない）。
  */
 export type PreReview = {
   rounds?: number;
@@ -27,10 +26,7 @@ export const MAX_PRE_REVIEW_BLOCKING = 10_000;
 const count = (v: unknown, max: number): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v >= 0 && v <= max;
 
-/**
- * `/done` の本文の `prereview` を読む。形の合う項目だけを返す。合う項目が 1 つも無い（項目が無い・オブジェクトでない）ときは undefined。
- * 項目の間の食い違い（差し戻しが回数より多いなど）は確かめない（届いたとおりに残し、読む側で見る）。
- */
+/** 項目の間の食い違い（差し戻しが回数より多いなど）は確かめない（届いたとおりに残し、読む側で見る） */
 export function parsePreReview(input: unknown): PreReview | undefined {
   if (typeof input !== "object" || input === null || Array.isArray(input)) return undefined;
   const r = input as Record<string, unknown>;

@@ -1,5 +1,5 @@
 /**
- * 盤面（Issue #172。core/board.ts）: 並び・人ごとの数え・エスケープ・外への読み込みが無いこと。ログイン名はすべて作り物。
+ * 盤面（core/board.ts）: 並び・人ごとの数え・エスケープ・外への読み込みが無いこと。ログイン名はすべて作り物。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";

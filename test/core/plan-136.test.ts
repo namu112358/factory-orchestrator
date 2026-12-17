@@ -1,5 +1,5 @@
 /**
- * plan を指揮で動かして見つかった場面（Issue #136 の PR のレビュー）。src/core/plan.ts の決まりを 1 つずつ足して通す
+ * plan を指揮で動かして見つかった場面。src/core/plan.ts の決まりを 1 つずつ足して通す
  * （場面ごとの枝は足さない）。台帳は applyPlan（src/core/plan-ledger.ts）で書き換え、plan を順に呼ぶ。
  */
 import assert from "node:assert/strict";

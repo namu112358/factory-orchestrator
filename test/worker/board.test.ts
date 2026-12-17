@@ -1,5 +1,5 @@
 /**
- * GET /board（Issue #172）: 決め方 plan の台帳を HTML の表で返す。鍵は GET /state と同じ読むだけの鍵を、ヘッダーだけで受ける。
+ * GET /board: 決め方 plan の台帳を HTML の表で返す。鍵は GET /state と同じ読むだけの鍵を、ヘッダーだけで受ける。
  * 指揮は試験ごとの指揮（test/worker/support/factory.ts）。ログイン名はすべて作り物。
  */
 import { runInDurableObject } from "cloudflare:test";

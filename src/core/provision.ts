@@ -1,17 +1,13 @@
 /**
- * 新しいリポジトリに係を入れるときの一式（キュー・ラベル・Webhook）の、あるべき形と、今あるものとの差分（Issue #349）。
- * 外の API は読まない（今あるものは引数で受ける）。読み書きするのは scripts/provision-repository.ts。
- * 手順は docs/add-repository.md。
- *
- * - キュー: 名前の頭（QUEUE_PREFIX と同じ意味）に、src/core/queues.ts の QUEUE_SUFFIXES の終わりを付けた 4 つ。
- * - ラベル: src/core/labels.ts の LABEL_SPECS（色と説明は flow.json の labels）。
- * - Webhook: README の「GitHub の Webhook を置く」と同じ形（送り先 `<Worker の URL>/github`・json・6 つの出来事）。
- *   今ある Webhook は送り先の URL で見分ける。秘密の値は、この形に入れない（作るときに道具が別に渡す）。
+ * 新しいリポジトリに係を入れるときの一式（キュー・ラベル・Webhook）の、あるべき形と、今あるものとの差分。外の API は読まない
+ * （読み書きするのは scripts/provision-repository.ts）。手順は docs/add-repository.md。
+ * キューの名前の頭は QUEUE_PREFIX と同じ意味。Webhook は README の「GitHub の Webhook を置く」と同じ形にし、今ある Webhook は
+ * 送り先の URL で見分ける。秘密の値は、この形に入れない（作るときに道具が別に渡す）。
  */
 import { LABEL_SPECS, type LabelSpec } from "./labels.ts";
 import { QUEUE_SUFFIXES } from "./queues.ts";
 
-/** Webhook で選ぶ出来事（README の「GitHub の Webhook を置く」と同じ） */
+/** README の「GitHub の Webhook を置く」と同じにする */
 export const WEBHOOK_EVENTS: readonly string[] = [
   "issues",
   "pull_request",
@@ -23,17 +19,15 @@ export const WEBHOOK_EVENTS: readonly string[] = [
 
 export type WebhookSpec = { url: string; contentType: "json"; events: readonly string[] };
 
-/** あるべき一式 */
 export type Desired = {
   queues: readonly string[];
   labels: readonly LabelSpec[];
   webhook: WebhookSpec;
 };
 
-/** 今あるラベル（GitHub の答えから、名前・色・説明だけ） */
 export type CurrentLabel = { name: string; color: string; description: string | null };
 
-/** 今ある Webhook（GitHub の答えから。秘密の値は持たない） */
+/** 秘密の値は持たない */
 export type CurrentWebhook = {
   id: number;
   url: string;
@@ -42,14 +36,12 @@ export type CurrentWebhook = {
   active: boolean;
 };
 
-/** 今ある一式 */
 export type Current = {
   queues: readonly string[];
   labels: readonly CurrentLabel[];
   webhooks: readonly CurrentWebhook[];
 };
 
-/** ずれているラベル（今の値と、あるべき値） */
 export type LabelDrift = { spec: LabelSpec; current: CurrentLabel };
 
 export type WebhookDiff =
@@ -57,18 +49,16 @@ export type WebhookDiff =
   | { state: "ok"; id: number }
   | { state: "drift"; id: number; problems: string[] };
 
-/** 差分。create は作る・fix は直す（ラベルの色・説明）・ok は足りている */
 export type ProvisionDiff = {
   queues: { create: string[]; ok: string[] };
   labels: { create: LabelSpec[]; fix: LabelDrift[]; ok: string[] };
   webhook: WebhookDiff;
 };
 
-/** キューの名前の頭の形（Cloudflare のキューの名前: 英小文字・数字・`-`。終わりを足して 63 字まで） */
+/** Cloudflare のキューの名前の決まり（英小文字・数字・`-`。終わりを足して 63 字まで） */
 const QUEUE_PREFIX_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 const QUEUE_NAME_MAX = 63;
 
-/** 入力（キューの名前の頭・Worker の URL）の誤り。空なら使える */
 export const inputErrors = (queuePrefix: string, workerUrl: string): string[] => {
   const errors: string[] = [];
   const longest = Math.max(...QUEUE_SUFFIXES.map((s) => s.length));
@@ -87,10 +77,9 @@ export const inputErrors = (queuePrefix: string, workerUrl: string): string[] =>
   return errors;
 };
 
-/** 送り先の URL を比べる形にする（終わりの / を外す） */
 const normalizeUrl = (url: string): string => url.trim().replace(/\/+$/, "");
 
-/** あるべき一式。入力は inputErrors で確かめた後に渡す */
+/** 入力は inputErrors で確かめた後に渡す */
 export const desiredSet = (queuePrefix: string, workerUrl: string): Desired => ({
   queues: QUEUE_SUFFIXES.map((suffix) => `${queuePrefix}${suffix}`),
   labels: LABEL_SPECS,
@@ -101,7 +90,6 @@ export const desiredSet = (queuePrefix: string, workerUrl: string): Desired => (
   },
 });
 
-/** Webhook がずれている所（空なら合っている） */
 const webhookProblems = (spec: WebhookSpec, hook: CurrentWebhook): string[] => {
   const problems: string[] = [];
   if (!hook.active) problems.push("止まっている（active が false）");
@@ -116,7 +104,6 @@ const webhookProblems = (spec: WebhookSpec, hook: CurrentWebhook): string[] => {
   return problems;
 };
 
-/** あるべき一式と今あるものを比べる */
 export const diffProvision = (desired: Desired, current: Current): ProvisionDiff => {
   const queueSet = new Set(current.queues);
   const queues = {
@@ -152,18 +139,14 @@ export const diffProvision = (desired: Desired, current: Current): ProvisionDiff
   return { queues, labels, webhook };
 };
 
-/** 作る・直す数（0 なら一式がそろっている。Webhook のずれは人が直すので数えない） */
+/** Webhook のずれは人が直すので数えない */
 export const pendingCount = (diff: ProvisionDiff): number =>
   diff.queues.create.length +
   diff.labels.create.length +
   diff.labels.fix.length +
   (diff.webhook.state === "create" ? 1 : 0);
 
-/**
- * 差分を人が読む文にする。秘密の値は受け取らない（出力に入りようがない）。
- * apply が false（dry-run）なら「作る」、true なら「作った」とは書かず、これからすることとして並べる
- * （結果は道具が別に出す）。
- */
+/** 秘密の値は受け取らない（出力に入りようがない）。apply でも「作った」とは書かない（結果は道具が別に出す） */
 export const renderPlan = (repo: string, diff: ProvisionDiff, apply: boolean): string => {
   const verb = apply ? "作る" : "作る（dry-run。作らない）";
   const lines: string[] = [`対象のリポジトリ: ${repo}`, ""];

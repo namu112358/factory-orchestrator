@@ -1,5 +1,5 @@
 /**
- * 人の番を Slack で知らせる（Issue #71）。指揮 → 知らせのキュー → 受け手 → 偽の Slack・偽の GitHub。本物の Slack は呼ばない。
+ * 人の番を Slack で知らせる。指揮 → 知らせのキュー → 受け手 → 偽の Slack・偽の GitHub。本物の Slack は呼ばない。
  * Slack の ID・ログイン名・トークンは、すべて作り物。
  */
 import {
@@ -448,7 +448,7 @@ describe("人の番に入ったときの DM", () => {
   });
 });
 
-/** 人待ちの再通知（Issue #197）の知らせだけ */
+/** 人待ちの再通知の知らせだけ */
 const reminders = (notices: DmNotice[]) => notices.filter((n) => n.remind === true);
 
 describe("どのアカウントも休みになった知らせ（Issue #326）", () => {

@@ -1,5 +1,5 @@
 /**
- * 指揮の決め方（今の姿を読んで決める形。Issue #136）の流れ。受け口から指揮・キュー・
+ * 指揮の決め方（今の姿を読んで決める形）の流れ。受け口から指揮・キュー・
  * /claim・/done・偽の GitHub まで通す。確かめるのは、起動の回数・GitHub への書き込み・台帳（plan の答え）。
  * 場面の記号は Issue #133 の表（R1〜R8・S1・S2・S5・P1〜P3・B3・E1・E2・T1・T2）と、PR #134 のレビューで足した場面。
  */
@@ -269,7 +269,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
       phase: "human-driven",
     });
     expect(f.fire.fired).toBe(1);
-    // 閉じたときに implement:auto も外した（Issue #155）ので、人は着手の合図を両方付け直す
+    // 閉じたときに implement:auto も外したので、人は着手の合図を両方付け直す
     expect(f.github.labelsOf(9106)).toEqual([]);
     f.github.addLabel(9106, "status:ready");
     f.github.addLabel(9106, "implement:auto");
@@ -646,7 +646,7 @@ describe("PR #134 のレビューで足した場面を plan で流す", () => {
       slot: "refine",
     });
     expect(f.fire.fired).toBe(2);
-    // 見直しの記録では、状態の名前と待ちの仕事で分かる（turn・work の列は Issue #154 から書かない）
+    // 見直しの記録では、状態の名前と待ちの仕事で分かる（turn・work の列は書かない）
     const reviews = await rows<{ phase: string; job: string; turn: null; work: null }>(
       "SELECT phase, job, turn, work FROM plan_shadow WHERE issue = 9176 AND engine = 'plan' ORDER BY at DESC LIMIT 1",
     );
@@ -1147,7 +1147,7 @@ describe("係の回の後の status:in-progress（Issue #147）を plan で流�
     }
     await poke(f, 9501);
     await f.settle();
-    // まず人待ち pr-merged で知らせる（Issue #310）
+    // まず人待ち pr-merged で知らせる
     expect(await f.planOf(9501)).toMatchObject({ phase: "human-wait", wait: "pr-merged" });
     expect(f.github.labelsOf(9501).toSorted(), "implement:auto は進め方の記録なので残す").toEqual([
       "implement:auto",
@@ -1236,7 +1236,7 @@ describe("本物で見つかった小さな残り（Issue #155）を plan で流
     // 見直し（人待ち pr-merged。status:ready と status:in-progress を外す）→ ラベルの写しを書き終える、まで流す
     await f.settle();
     expect(await f.planOf(9601)).toMatchObject({ phase: "human-wait", wait: "pr-merged" });
-    // 人が needs:help を外した → 見直し（解いて、まとまりを閉じる）まで流す（Issue #310）
+    // 人が needs:help を外した → 見直し（解いて、まとまりを閉じる）まで流す
     await label(f, 9601, ["implement:auto"]);
     await f.advance(PLAN_COALESCE_MS);
     await f.pump();
@@ -1267,14 +1267,14 @@ describe("本物で見つかった小さな残り（Issue #155）を plan で流
       await f.settle();
     }
     expect((await reads(9602)) - before, "読まないチェックでは見直さない").toBe(0);
-    // 見直しが読むチェック（CI のまとめ・Pullfrog の合否）では、今までどおり見直す
+    // 見直しが読むチェック（CI のまとめ・Pullfrog の合否）では見直す
     checks(f, sha, "success");
     await f.webhook(checkDone(9602, sha, "check", "github-actions"));
     await f.settle();
     await f.webhook(checkDone(9602, sha, PULLFROG_CHECK_NAME, PULLFROG_APP_SLUG));
     await f.settle();
-    // 両方が通った PR の見直しは、土台との衝突を PR 1 つの答えで読む 1 回（Issue #237）と、開き直した時刻を PR の出来事で
-    // 読む 1 回（Issue #225）が足される（1 回に 6 回読む）
+    // 両方が通った PR の見直しは、土台との衝突を PR 1 つの答えで読む 1 回と、開き直した時刻を PR の出来事で
+    // 読む 1 回が足される（1 回に 6 回読む）
     expect((await reads(9602)) - before, "読むチェックの 2 回だけ見直す（1 回に 6 回読む）").toBe(
       12,
     );

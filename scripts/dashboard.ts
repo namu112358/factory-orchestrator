@@ -1,8 +1,6 @@
 /**
- * 監視のダッシュボードに載せる 5 つの JSON（board・lead・hourly・waits・summary）を、D1 の行から作る（Issue #198）。
- *
- * 純な関数だけを置く。GitHub も Cloudflare も読まず、時刻は引数で受ける。D1 を読み、ファイルに書くのは
- * scripts/collect-dashboard.ts。JSON の形は docs/dashboard-data.md。
+ * 監視のダッシュボードに載せる JSON を、D1 の行から作る純な関数。D1 を読み、ファイルに書くのは scripts/collect-dashboard.ts。
+ * JSON の形は docs/dashboard-data.md。
  */
 
 /** 見直しの行（queries/dashboard-reviews.sql） */
@@ -140,7 +138,6 @@ const usd = (n: number): number => Math.round(n * 1e6) / 1e6;
 
 const titleOf = (titles: Titles, issue: number): string | null => titles.get(issue) ?? null;
 
-/** 見直しの行を Issue ごとに、時刻の順に分ける */
 const reviewsByIssue = (reviews: readonly ReviewRow[]): Map<number, ReviewRow[]> => {
   const byIssue = new Map<number, ReviewRow[]>();
   for (const r of reviews) {
@@ -173,10 +170,7 @@ export const buildBoard = (rows: Rows, titles: Titles, w: Window): Board => ({
   })),
 });
 
-/**
- * 工程の時間。見直しの行を時刻の順に並べ、隣の行との差を前の行の phase の時間として足す。
- * 最後の行は now までを足す（now が前なら 0）。単位はミリ秒。
- */
+/** 隣の見直しとの差を、前の行の phase の時間として足す（最後の行は now まで）。単位はミリ秒 */
 export const buildLead = (rows: Rows, titles: Titles, w: Window): Lead => ({
   ...period(w),
   issues: [...reviewsByIssue(rows.reviews).entries()].map(([issue, list]) => {
@@ -194,11 +188,7 @@ export const buildLead = (rows: Rows, titles: Titles, w: Window): Lead => ({
 
 const hourOf = (ms: number): number => Math.floor(ms / HOUR_MS) * HOUR_MS;
 
-/**
- * UTC の 1 時間ごとの起動（result ごとの本数）と読み（api_calls の合計）。
- * 時間帯は、期間の始まりと最初の行の遅いほうの時間帯から、now と最後の行の遅いほうの時間帯まで、間を空けずに並べる。
- * 行が 1 つも無ければ空。
- */
+/** UTC の 1 時間ごと。時間帯は、行の無い時間も空けずに並べる */
 export const buildHourly = (rows: Rows, w: Window): Hourly => {
   const times = [...rows.fires.map((f) => f.called_at), ...rows.reads.map((r) => r.at)];
   if (times.length === 0) return { ...period(w), hours: [] };
@@ -232,10 +222,6 @@ export const buildHourly = (rows: Rows, w: Window): Hourly => {
   return { ...period(w), hours: [...hours.values()] };
 };
 
-/**
- * 今の待ち（期間の中で最後の見直しの phase が -wait で終わる Issue の数を phase ごとに）と、
- * 人待ち（最後の見直しの wait が NULL でない Issue の数を wait ごとに）。
- */
 export const buildWaits = (rows: Rows, w: Window): Waits => {
   const phaseWaits: Record<string, number> = {};
   const humanWaits: Record<string, number> = {};
@@ -253,10 +239,6 @@ export const buildWaits = (rows: Rows, w: Window): Waits => {
   };
 };
 
-/**
- * 全体の数字。issues は、見直し・起動・費用のどれかに出た Issue の数（番号の無い費用は数えない）。
- * cost_by_issue は番号の順（番号の無い費用は最後に null でまとめる）。
- */
 export const buildSummary = (rows: Rows, w: Window): Summary => {
   const issues = new Set<number>();
   for (const r of rows.reviews) issues.add(r.issue);
@@ -292,7 +274,7 @@ export const buildDashboard = (rows: Rows, titles: Titles, w: Window): Dashboard
   summary: buildSummary(rows, w),
 });
 
-/** 題に出てくる Issue の番号（board と lead の題を読む先） */
+/** board と lead の題を読む Issue */
 export const issuesNeedingTitles = (rows: Rows): number[] =>
   [...new Set(rows.reviews.map((r) => r.issue))].sort((a, b) => a - b);
 
@@ -351,14 +333,13 @@ export type Options = {
 
 const DAY_MS = 24 * HOUR_MS;
 
-/** --since の値（ISO 8601 か UNIX 時刻のミリ秒）を読む */
+/** ISO 8601 か UNIX 時刻のミリ秒 */
 export const parseSince = (value: string): number => {
   const ms = /^\d+$/.test(value) ? Number(value) : Date.parse(value);
   if (!Number.isSafeInteger(ms) || ms < 0) throw new Error(`--since が読めない: ${value}`);
   return ms;
 };
 
-/** 引数を読む。合わなければ投げる */
 export const parseArgs = (argv: readonly string[], now: number): Options => {
   const opts: Partial<Options> & { denyLogins: string[] } = {
     since: now - DAY_MS,
@@ -411,7 +392,6 @@ export const parseArgs = (argv: readonly string[], now: number): Options => {
   return opts as Options;
 };
 
-/** 問い合わせの仮の文字（__REPOSITORY__・__SINCE__）を置き換える。置き換え残しがあれば投げる */
 export const renderQuery = (sql: string, repository: string, since: number): string => {
   if (!REPOSITORY_PATTERN.test(repository))
     throw new Error(`リポジトリの形が合わない: ${repository}`);

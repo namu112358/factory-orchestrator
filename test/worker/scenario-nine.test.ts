@@ -1,13 +1,13 @@
 /**
  * 2026-12-16 に本物で流した複雑な流れ（9 件を同時に合図 → 枠 3 つで待ちの列 → 人の操作・PR・CI・リファインメントが重なる）を、
- * 1 本の通しのテストに固定する（Issue #194）。受け口から指揮・キュー・/claim・/done・偽の GitHub まで通す。
+ * 1 本の通しのテストに固定する。受け口から指揮・キュー・/claim・/done・偽の GitHub まで通す。
  *
  * 段は 1 段に 1 件、順に起こす。段ごとに、次の不変条件を確かめる（`invariants`）。
  * - 作業中（AI の番と、Approve 待ちでない外の番）の件数が 3 以下
  * - 偽の /fire の呼び出し記録で、同じ (Issue, 回) の組への起動が 2 度無い（出し直し・直しの回は別の回なので数えない）
  * - 1 つの Issue に、動いている（終わっていない）回が 2 つ無い
  *
- * 待ちの順は、今のコードの振る舞いをそのまま確かめる（直しの待ちが先、ほかは待ちに入った時刻の順。Issue #253。
+ * 待ちの順は、今のコードの振る舞いをそのまま確かめる（直しの待ちが先、ほかは待ちに入った時刻の順。
  * 待ちのまま仕事が替わった Issue は、元の順を保つ）。
  * 値はすべて作り物。
  */
@@ -54,7 +54,6 @@ describe("9 件を同時に流した本物の流れ（Issue #194）", () => {
     const plan = (n: number) => f.planOf(I(n));
     const firesOf = (n: number) => firedRuns(f).filter((r) => r.startsWith(`${I(n)}:`));
 
-    /** 段ごとの不変条件 */
     const invariants = async (stage: string) => {
       expect((await busy()).length, `${stage}: 作業中は ${LIMIT} 以下`).toBeLessThanOrEqual(LIMIT);
       const fired = firedRuns(f);
@@ -224,7 +223,7 @@ describe("9 件を同時に流した本物の流れ（Issue #194）", () => {
     checks(f, SHA(I(4)), "failure", "success");
     await poke(f, I(4));
     await step("段 7（CI の失敗）");
-    // 直しの待ちも関門の前に並ぶが、先に待っていた実装より先に通る（Issue #253）。I(4) が空けた枠には、I(4) の直しが入る
+    // 直しの待ちも関門の前に並ぶが、先に待っていた実装より先に通る。I(4) が空けた枠には、I(4) の直しが入る
     await startedRun(4, 2, "fix");
     await waiting(8, "implement-wait", "implement");
     expect(await busy()).toEqual([I(4), I(5), I(6)]);
@@ -283,7 +282,7 @@ describe("9 件を同時に流した本物の流れ（Issue #194）", () => {
     await merged(1);
     await done(9, "refined");
     await step("段 8（refined）");
-    // 係が status:ready と implement:auto を写し、同じ見直しで実装を起動する（人の門は無い。Issue #353）。
+    // 係が status:ready と implement:auto を写し、同じ見直しで実装を起動する（人の門は無い）。
     // 作業中は I(2)・I(7) の 2 件なので、空いた 3 つめの枠に入る
     expect(f.github.labelsOf(I(9))).toEqual(
       expect.arrayContaining(["status:ready", "implement:auto"]),

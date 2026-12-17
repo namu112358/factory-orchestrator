@@ -1,5 +1,5 @@
 /**
- * キューの名前から受け手を決める（Issue #135）。リポジトリごとに名前の頭を変えて配っても、終わりで見分ける。値はすべて作り物。
+ * キューの名前から受け手を決める。リポジトリごとに名前の頭を変えて配っても、終わりで見分ける。値はすべて作り物。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";

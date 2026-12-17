@@ -1,18 +1,16 @@
 /**
- * D1 に書く行を減らす決め方と、1 日の書き込みの見積もり（Issue #271。docs/d1-writes.md）。
+ * D1 に書く行を減らす決め方と、1 日の書き込みの見積もり（docs/d1-writes.md）。
  *
  * D1 は、表の行と索引に書いた行の両方を「書いた行」として数え、無料の枠では 1 日（UTC）に 10 万行まで。
- * 分析に使わない記録は書かず（keepOtelEvent・keepGithubEvent）、毎時の突き合わせが残した表ごとの rowid の最大
- * （その時点までに入れた行の目印）と今の rowid の最大の差から、今日入れた行を見積もる（dailyWrites）。
- *
- * core は D1 も時計も環境変数も読まない。Worker（src/d1-usage.ts）が rowid・索引の数・時刻・設定の文字列を渡す。
+ * 分析に使わない記録は書かず、毎時の突き合わせが残した表ごとの rowid の最大（その時点までに入れた行の目印）と今の rowid の
+ * 最大の差から、今日入れた行を見積もる。
  */
 import { API_REQUEST, TOOL_RESULT } from "./otlp.ts";
 
 const TOOL_DECISION = "claude_code.tool_decision";
 const API_ERROR = "claude_code.api_error";
 
-/** D1 の無料の枠の、1 日に書ける行の数（索引に書いた行も数える） */
+/** D1 の無料の枠（索引に書いた行も数える） */
 export const DEFAULT_D1_DAILY_WRITE_LIMIT = 100_000;
 
 /** 費用・トークン・道具の数と失敗・止まった理由に使うので、いつも書く OTel のイベント */
@@ -44,13 +42,13 @@ export function keepOtelEvent(e: { name: string; decision: string | null }): boo
 }
 
 /**
- * GitHub の出来事を D1 の github_events に書くか。読まれる行だけを書く:
+ * 読まれる行だけを書く:
  * - turn: 番の出来事になった（見直しの合図）
  * - fact: PR・チェック・レビューの事実（queries/rebuild-*.sql が読む）
  * - task: Issue の出来事（tasks の行が github_events を参照する）
  * - ignored: 捨てた理由がある（queries/ignored-events.sql が数える）
  * どれでもない出来事（コメント・チェックの途中経過（created・in_progress）・check_suite・土台への push など）は書かない。
- * 書かない出来事でも、指揮へ渡すもの（土台が進んだ合図。Issue #270）は、受け口が渡す。
+ * 書かない出来事でも、指揮へ渡すもの（土台が進んだ合図）は、受け口が渡す。
  */
 export function keepGithubEvent(r: {
   turn: boolean;
@@ -61,7 +59,7 @@ export function keepGithubEvent(r: {
   return r.turn || r.fact || r.task || r.ignored;
 }
 
-/** 1 日の書き込みの上限の設定を読む（1 以上の整数。空・無し・合わない値は既定の 10 万行） */
+/** 空・無し・合わない値は既定 */
 export function parseD1WriteLimit(raw: string | undefined): number {
   const v = (raw ?? "").trim();
   return /^[1-9][0-9]{0,9}$/.test(v) ? Number(v) : DEFAULT_D1_DAILY_WRITE_LIMIT;
@@ -69,7 +67,7 @@ export function parseD1WriteLimit(raw: string | undefined): number {
 
 const DAY_MS = 24 * 60 * 60_000;
 
-/** その時刻を含む日（UTC）の始まり（D1 の 1 日の上限は UTC の 0 時に戻る） */
+/** D1 の 1 日の上限は UTC の 0 時に戻る */
 export function utcDayStart(now: number): number {
   return Math.floor(now / DAY_MS) * DAY_MS;
 }
@@ -88,18 +86,16 @@ export type RowidSnapshot = Record<string, number>;
 export const ROWID_UNCOUNTED_TABLES: readonly string[] = ["check_results", "reviews"];
 const UNCOUNTED: ReadonlySet<string> = new Set(ROWID_UNCOUNTED_TABLES);
 
-/** rowid の差で入れた行を数える表か（ROWID_UNCOUNTED_TABLES に無い表） */
 export function countsByRowid(table: string): boolean {
   return !UNCOUNTED.has(table);
 }
 
-/** 表ごとの、今日入れた行の見積もり。writes = rows ×（1 + 索引の数） */
+/** writes = rows ×（1 + 索引の数） */
 export type TableWrites = { table: string; rows: number; indexes: number; writes: number };
 
 /**
- * 今日の書き込みの見積もり。since: 比べた目印を取った時刻（今日の 0 時（UTC）か、その前の最後の目印。null なら目印が無い）。
- * ratio: writes ÷ limit（小数。1 で上限）。tables は writes の多い順（同じなら表の名前の順）。
- * uncounted: rowid の差で数えられないので、rows・writes に入れていない表（ROWID_UNCOUNTED_TABLES のうち、今ある表）
+ * since: 比べた目印を取った時刻（null なら目印が無い）。ratio: writes ÷ limit（1 で上限）。tables は writes の多い順。
+ * uncounted: rowid の差で数えられないので、rows・writes に入れていない表
  */
 export type DailyWrites = {
   since: number | null;
@@ -112,7 +108,6 @@ export type DailyWrites = {
 };
 
 /**
- * 今日（UTC）入れた行と、索引を含めて書いた行を見積もる。
  * 目印（baseline）の rowid と今の rowid の差を、その表に入れた行とみなす（SQLite は新しい行に、今の最大 + 1 の rowid を
  * 付ける。ON CONFLICT DO NOTHING で捨てた行は数えない）。索引に書いた行は、入れた行 × 索引の数とみなす（条件付きの索引も
  * 全部の行に書いたとみなすので、多めに出る）。行を書き換えた分（UPDATE・ON CONFLICT DO UPDATE）は rowid が増えないので
@@ -166,7 +161,7 @@ export function pickBaseline<T extends { at: number }>(
   return before ?? after;
 }
 
-/** 目印の JSON（reconcile_runs.d1_rowids）を読む。形が合わなければ null */
+/** reconcile_runs.d1_rowids */
 export function parseRowids(text: string | null): RowidSnapshot | null {
   if (text === null) return null;
   let value: unknown;

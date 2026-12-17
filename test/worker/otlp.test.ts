@@ -13,7 +13,7 @@ const URL_BASE = "https://worker.example";
 /** テストだけの鍵（本物ではない） */
 const OTLP_KEY = "test-otlp-key";
 const otlpEnv: OtlpEnv = { ...env, OTLP_KEY };
-/** 受け口が指揮へ渡した出来事を控える env（指揮には届けない。Issue #249） */
+/** 受け口が指揮へ渡した出来事を控える env（指揮には届けない） */
 const handed: Delivery[] = [];
 const capturingEnv: OtlpEnv = {
   ...otlpEnv,

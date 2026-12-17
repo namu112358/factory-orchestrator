@@ -1,13 +1,12 @@
 /**
- * 盤面（`GET /board`。Issue #172）: 決め方 plan の台帳を、人がブラウザで見る 1 枚の HTML の表にする。
- * 並べ替え・人ごとの数え・エスケープ・HTML の組み立てだけを置く（GitHub も Cloudflare も読まず、時刻は引数で受ける）。
+ * 盤面（`GET /board`）: 決め方 plan の台帳を、人がブラウザで見る 1 枚の HTML の表にする。
  * 外のスクリプト・フォント・画像は読み込まない（埋め込みの CSS だけ）。鍵・合言葉・起動の口の値は受け取らない。
  */
 import type { SlotKind } from "./gate.ts";
 import { loginKey } from "./person.ts";
 import type { Job, Turn } from "./types.ts";
 
-/** 盤面の 1 行（plan の見直しの答えの控えに、持ち主を足したもの） */
+/** plan の見直しの答えの控えに、持ち主を足したもの */
 export type BoardRow = {
   issue: number;
   phase: string | null;
@@ -22,22 +21,21 @@ export type BoardRow = {
   reviewedAt: number | null;
 };
 
-/** 指揮が盤面に返す値（`Director.boardSnapshot`） */
+/** `Director.boardSnapshot` */
 export type BoardSnapshot = {
   rows: BoardRow[];
-  /** この 1 時間の GitHub の読みの回数と上限（plan_reads・PLAN_READS_PER_HOUR） */
+  /** plan_reads・PLAN_READS_PER_HOUR */
   reads: { calls: number; limit: number };
-  /** 枠の上限（WIP_LIMIT_PER_OWNER・WIP_LIMIT_REFINE_PER_OWNER・WIP_LIMIT_TOTAL。total は無ければ null） */
+  /** WIP_LIMIT_PER_OWNER・WIP_LIMIT_REFINE_PER_OWNER・WIP_LIMIT_TOTAL */
   limits: { perOwner: number; refinePerOwner: number; total: number | null };
 };
 
-/** 終わりの行は、直近（最後に見直した時刻の新しい順）のこの件数だけ出す */
+/** 終わりの行は、最後に見直した時刻の新しい順にこの件数だけ出す */
 export const DONE_ROWS = 20;
 
-/** 読み直す間隔（秒） */
+/** 秒 */
 export const REFRESH_SECONDS = 30;
 
-/** 並びの組（作業中 → 待ち → 外の番 → 人待ち → 終わり） */
 const GROUP: Readonly<Record<Turn, number>> = { ai: 0, waiting: 1, outside: 2, human: 3, done: 4 };
 
 const TURN_NAME: Readonly<Record<Turn, string>> = {
@@ -65,10 +63,7 @@ const PHASE_NAME: Readonly<Record<string, string>> = {
 const later = (a: number | null, b: number | null): number =>
   (a ?? Number.MAX_SAFE_INTEGER) - (b ?? Number.MAX_SAFE_INTEGER);
 
-/**
- * 盤面の並び: 作業中 → 待ち（次に見直す時刻の順）→ 外の番 → 人待ち → 終わり（最後に見直した時刻の新しい順に DONE_ROWS 件だけ）。
- * 同じ組の中で決まらなければ Issue の番号の順
- */
+/** 同じ組の中で決まらなければ Issue の番号の順 */
 export function orderBoard(rows: readonly BoardRow[]): BoardRow[] {
   const open = rows
     .filter((r) => r.turn !== "done")
@@ -85,15 +80,14 @@ export function orderBoard(rows: readonly BoardRow[]): BoardRow[] {
   return [...open, ...done];
 }
 
-/** 枠を使っている行（作業中と、Approve 待ちでない外の番。台帳の slot が付いていて、待ちでないもの） */
+/** 作業中と、Approve 待ちでない外の番 */
 const occupies = (r: BoardRow): boolean => r.slot !== null && r.turn !== "waiting";
 
-/** 人ごとの作業中の本数（枠の種類ごと）。持ち主の無い行は空の名前にまとめる */
+/** 持ち主の無い行は空の名前にまとめる */
 export type OwnerUsage = { owner: string; implement: number; refine: number };
 
 /**
- * 人ごとの作業中の本数を数える（ログイン名の大文字と小文字は区別しない。名前は最初に出た書き方）。
- * 並びはログイン名の順（持ち主の無い行は最後）
+ * ログイン名の大文字と小文字は区別しない（名前は最初に出た書き方）。持ち主の無い行は最後
  */
 export function usageByOwner(rows: readonly BoardRow[]): OwnerUsage[] {
   const byKey = new Map<string, OwnerUsage>();
@@ -109,12 +103,11 @@ export function usageByOwner(rows: readonly BoardRow[]): OwnerUsage[] {
     .map(([, usage]) => usage);
 }
 
-/** 全体の作業中の本数（WIP_LIMIT_TOTAL と比べる） */
+/** WIP_LIMIT_TOTAL と比べる */
 export function totalUsage(rows: readonly BoardRow[]): number {
   return rows.filter(occupies).length;
 }
 
-/** HTML の文字のエスケープ（& < > " '） */
 export function escapeHtml(value: string): string {
   return value
     .replaceAll("&", "&amp;")
@@ -176,7 +169,6 @@ function stateText(r: BoardRow): string {
   return r.wait === null ? phase : `${phase}（${r.wait}）`;
 }
 
-/** 決め方 plan の盤面の HTML（時刻は引数で受ける） */
 export function renderBoard(snapshot: BoardSnapshot, now: number): string {
   const { limits, reads } = snapshot;
   const usage = usageByOwner(snapshot.rows);

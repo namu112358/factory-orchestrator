@@ -1,5 +1,5 @@
 /**
- * 新しいリポジトリに係を入れるときの一式（キュー 4 つ・ラベル 7 つ・Webhook 1 つ）を作る道具（Issue #349）。
+ * 新しいリポジトリに係を入れるときの一式（キュー 4 つ・ラベル 7 つ・Webhook 1 つ）を作る道具。
  * 手順は docs/add-repository.md。
  *
  *   node --experimental-strip-types scripts/provision-repository.ts \
@@ -53,12 +53,11 @@ export type Options = {
 };
 
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-/** Cloudflare のアカウントの ID（16 進 32 文字） */
 const ACCOUNT_ID_RE = /^[0-9a-f]{32}$/;
 /** wrangler.jsonc にある作り物の account_id。これに向けて流さない */
 const PLACEHOLDER_ACCOUNT_ID = "0".repeat(32);
 
-/** 引数と環境変数から入力を読む。欠けた・形が違うときは投げる（何も呼ばずに止まる） */
+/** 欠けた・形が違うときは投げる（何も呼ばずに止まる） */
 export const parseArgs = (
   argv: readonly string[],
   env: Readonly<Record<string, string | undefined>>,
@@ -110,7 +109,7 @@ export const parseArgs = (
 
 // ---- 外の呼び出し（差し替えられる） ----
 
-/** 外の呼び出しの束。テストで差し替えて数える */
+/** テストで差し替えて数える */
 export type Ops = {
   listQueues(): Promise<string[]>;
   createQueue(name: string): Promise<void>;
@@ -121,9 +120,8 @@ export type Ops = {
   createWebhook(repo: string, spec: WebhookSpec, secret: string): Promise<void>;
 };
 
-/** コマンドを流した結果 */
 export type RunResult = { status: number | null; stdout: string; stderr: string };
-/** コマンドを流す関数（input は標準入力に渡す。env は今の環境変数に足して渡す） */
+/** input は標準入力に渡す。env は今の環境変数に足して渡す */
 export type Runner = (
   cmd: string,
   args: readonly string[],
@@ -195,7 +193,7 @@ export const webhookRequest = (
 const PAGE_LIMIT = 50;
 
 /**
- * 本物の呼び出し（wrangler と gh）。runner を差し替えると、流すコマンドを確かめられる。
+ * runner を差し替えると、流すコマンドを確かめられる。
  * wrangler には accountId を CLOUDFLARE_ACCOUNT_ID で渡す（wrangler.jsonc の account_id より先に読まれる）
  */
 export const commandOps = (accountId: string, run: Runner = spawnRunner): Ops => {
@@ -291,10 +289,9 @@ export const commandOps = (accountId: string, run: Runner = spawnRunner): Ops =>
 
 // ---- 流れ ----
 
-/** 出力の先（標準出力・標準エラー）。テストで差し替えて、秘密の値が入らないことを確かめる */
+/** テストで差し替えて、秘密の値が入らないことを確かめる */
 export type Output = { log(text: string): void; error(text: string): void };
 
-/** 一式を読み、差分を出し、--apply なら作る・直す。終わりの値を返す */
 export const provision = async (
   opts: Options,
   ops: Ops,

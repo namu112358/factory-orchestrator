@@ -1,5 +1,5 @@
 /**
- * 指揮の SQLite の 1 日の読み書きの行の数え（Issue #285・#309）。1 回の合図の数えの書き込みが 1 回の文まで・
+ * 指揮の SQLite の 1 日の読み書きの行の数え。1 回の合図の数えの書き込みが 1 回の文まで・
  * 日をまたぐと新しい日の行が 0 から作られる・GET /state の sqlUsage（動きごとの数え byOp）・設定で上限を変える・
  * 毎時のまとめの 1 行・何も無い 1 時間の読み書き・GET /state の読みが済んだ Issue と送り待ちの数に比例しない。
  */
@@ -220,7 +220,7 @@ describe("指揮の読み書きの行の数え", () => {
         "rowsWritten",
         "writtenLimit",
         "writtenRatio",
-        // 書く量を絞っているか（Issue #321）
+        // 書く量を絞っているか
         "throttle",
       ].sort(),
     );
@@ -326,7 +326,7 @@ describe("動きごとの数え（Issue #309）", () => {
 
   /**
    * 何も起きていない 1 時間の目安（docs/director.md）。1 日の上限の 10%（読み 500,000 行・書き 10,000 行）を 24 で割った値。
-   * 直す前（済んだ Issue 200 件）: 読み 604 行・書き 2 行。直した後: 読み 約 400 行（毎時の突き合わせが台帳を読む分）・書き 数行
+   * 済んだ Issue 200 件で、読み 約 400 行（毎時の突き合わせが台帳を読む分）・書き 数行
    */
   const IDLE_HOUR_READ = 20_000;
   const IDLE_HOUR_WRITTEN = 400;
@@ -363,7 +363,6 @@ describe("動きごとの数え（Issue #309）", () => {
     const both = await stateReads(200, 4_000);
     const more = await stateReads(1_000, 8_000);
     const detail = `10・0: ${small} 行／200・0: ${done} 行／10・4,000: ${outbox} 行／200・4,000: ${both} 行／1,000・8,000: ${more} 行`;
-    // 直す前は、10・0: 53 行／200・0: 813 行／10・4,000: 4,053 行／200・4,000: 4,813 行（docs/director.md）
     expect(small, detail).toBeGreaterThan(0);
     expect(done - small, `済んだ Issue は上限（20 件）までしか読まない。${detail}`).toBeLessThan(
       100,
@@ -439,7 +438,7 @@ describe("毎時のまとめ", () => {
       overText.split("\n").filter((l) => l.startsWith("指揮の SQLite: 今日の書きの行が上限の")),
     ).toHaveLength(1);
 
-    // 人の番も待ちの列も 0 件なら、超えていても出さない（今の「出さない」を変えない）
+    // 人の番も待ちの列も 0 件なら、超えていても出さない
     const { sent, env: cronEnv } = capture();
     const run = await runDigest(cronEnv, T0, [], {
       humanEntries: async () => [],

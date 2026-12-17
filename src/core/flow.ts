@@ -55,7 +55,7 @@ export const END_DEF = byId<RunEnd, EndDef>(FLOW.ends);
 export const WAIT_DEF = byId<WaitReason, WaitDef>(FLOW.waits);
 export const SLACK_DEF = byId<HumanReason, SlackDef>(FLOW.slack);
 
-/** コードが持つ種類の一覧（flowErrors が JSON と突き合わせる） */
+/** flowErrors が JSON と突き合わせる */
 export type CodeLists = {
   labels: readonly string[];
   /** 係が書き足すラベル（番のラベル。終わり方の adds は JSON から足す） */
@@ -106,7 +106,7 @@ function fieldError(v: unknown, f: Field): string | null {
   return f.includes(v as string | null) ? null : `${f.join("・")} のどれでもない`;
 }
 
-/** 形の誤り（欠けた項目・知らない項目・型・重なった ID）。ID は labels では name、ほかは id */
+/** ID は labels では name、ほかは id */
 function shapeErrors(raw: unknown): string[] {
   if (typeof raw !== "object" || raw === null) return ["オブジェクトでない"];
   const errors: string[] = [];
@@ -167,7 +167,6 @@ function within(
     .map((x) => `${what} の ${x} は知らない値`);
 }
 
-/** flow.json の誤り（形と、コードの一覧との食い違い）。無ければ空 */
 export function flowErrors(raw: unknown, code: CodeLists): string[] {
   const shape = shapeErrors(raw);
   if (shape.length > 0) return shape;

@@ -1,5 +1,5 @@
 /**
- * 試しの前の手当て（Issue #62）。A: Mergify の門・B: 他人が番を動かせない・G: 直す仕事が PR を探す形と実装の PR が Issue に結ぶ形・
+ * 試しの前の手当て。A: Mergify の門・B: 他人が番を動かせない・G: 直す仕事が PR を探す形と実装の PR が Issue に結ぶ形・
  * D: 書き込みの結果を残す・H: 番の出来事にしていなかったもの（閉じた PR・取り消しのチェック）。
  */
 import assert from "node:assert/strict";
@@ -84,7 +84,7 @@ const review = (
 /** CI のチェック（check）を付ける App（GitHub Actions）の slug */
 const CI_APP_SLUG = "github-actions";
 
-/** .mergify.yml の門の条件をすべて確かめる（1 つでも欠ければ投げる） */
+/** 1 つでも欠ければ投げる */
 function checkGates(c: MergifyConfig): void {
   const sections = {
     protect: c.protection.if,

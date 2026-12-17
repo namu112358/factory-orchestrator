@@ -1,4 +1,4 @@
-// 同じコードをリポジトリごとに分けて配り、D1 は 1 つを共有する（Issue #135。migrations/0025_repository.sql・docs/repositories.md）。
+// 同じコードをリポジトリごとに分けて配り、D1 は 1 つを共有する（migrations/0025_repository.sql・docs/repositories.md）。
 // 作り物の 2 つのリポジトリの記録が、同じ D1 にぶつからずに入ること・受け箱の渡し直しが自分の行だけを渡すこと・
 // マイグレーションの前の行が当てた後も読め、埋める問い合わせで埋まることを確かめる。リポジトリの名前は作り物。
 import { applyD1Migrations, createMessageBatch } from "cloudflare:test";

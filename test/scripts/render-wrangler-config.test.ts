@@ -1,5 +1,5 @@
 /**
- * 配りの設定のファイルを作る道具の決め方（Issue #322）。値はすべて作り物。
+ * 配りの設定のファイルを作る道具の決め方。値はすべて作り物。
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

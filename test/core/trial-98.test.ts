@@ -1,5 +1,5 @@
 /**
- * 直しの試し（Issue #98）。`docs/trials/issue-98.md` があることを確かめる。
+ * 直しの試し。`docs/trials/issue-98.md` があることを確かめる。
  */
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";

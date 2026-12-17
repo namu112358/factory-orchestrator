@@ -1,5 +1,5 @@
 /**
- * 新しいリポジトリの一式を作る道具（Issue #349）。外の呼び出しは差し替えて数える。値はすべて作り物。
+ * 新しいリポジトリの一式を作る道具。外の呼び出しは差し替えて数える。値はすべて作り物。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";

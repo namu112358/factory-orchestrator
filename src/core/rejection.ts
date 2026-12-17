@@ -3,7 +3,7 @@
  * 値（ヘッダ・鍵・本文・クエリ・IP・User-Agent）は受けない。受けるのはパス・メソッド・状態・理由・ヘッダが「あるか」だけ。
  */
 
-/** 口の名前。パスをこれに丸める（知らないパスは other） */
+/** パスをこれに丸める */
 export type Port =
   | "github"
   | "signal"
@@ -16,7 +16,6 @@ export type Port =
   | "otlp-traces"
   | "other";
 
-/** 断った理由の短い語 */
 export type RejectReason =
   | "not-configured" //   受け口の側に鍵・秘密の値が置かれていない
   | "no-key" //           鍵・合言葉が無い
@@ -37,7 +36,7 @@ export type RejectReason =
   | "bad-method" //       口に合わないメソッド
   | "unknown"; //         断ったが、理由の印が無い（受け口の書き漏れ）
 
-/** 鍵の来方（値は持たない） */
+/** 値は持たない */
 export type KeyKind = "header" | "bearer" | "authorization-other" | "signature" | "none";
 
 export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS" | "OTHER";
@@ -68,19 +67,18 @@ const KEY_HEADERS: Partial<Record<Port, string>> = {
 
 const METHODS = new Set<string>(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
 
-/** パスを口の名前に丸める（クエリは見ない。知らないパスは other） */
+/** クエリは見ない */
 export function portOf(pathname: string): Port {
   return Object.hasOwn(PORTS, pathname) ? PORTS[pathname] : "other";
 }
 
-/** メソッドを決まった名前に丸める（知らないものは OTHER） */
 export function methodOf(method: string): Method {
   const upper = method.toUpperCase();
   return METHODS.has(upper) ? (upper as Method) : "OTHER";
 }
 
 /**
- * 鍵の来方を決める。header はヘッダの名前を受けて、その値が「あるか」だけを返す関数。
+ * header はヘッダの名前を受けて、その値が「あるか」だけを返す関数。
  * 受け口と同じ順に見る: 口の専用のヘッダがあればそれ。無ければ Authorization（Bearer か、それ以外か）。
  * GitHub は署名のヘッダだけを見る。
  */
@@ -96,12 +94,11 @@ export function keyKindOf(
   return authorization.startsWith("Bearer ") ? "bearer" : "authorization-other";
 }
 
-/** 時刻を、まとめる 1 分の始まりに丸める */
 export function minuteOf(at: number): number {
   return Math.floor(at / REJECTION_BUCKET_MS) * REJECTION_BUCKET_MS;
 }
 
-/** 断った応答か（記録に残すのは 4xx だけ。5xx は受けた後の失敗なので残さない） */
+/** 5xx は受けた後の失敗なので残さない */
 export function isRejection(status: number): boolean {
   return status >= 400 && status <= 499;
 }
@@ -116,7 +113,6 @@ export type RejectionKey = {
   keyKind: KeyKind;
 };
 
-/** 断ったリクエストを、まとめる行の鍵に直す */
 export function rejectionKey(o: {
   pathname: string;
   method: string;
@@ -137,7 +133,7 @@ export function rejectionKey(o: {
   };
 }
 
-/** 鍵を比べた結果を、断る理由に直す（合っていれば null）。expected が空なら not-configured */
+/** expected が空なら not-configured */
 export function keyReason(
   expected: string | undefined,
   given: string | null,

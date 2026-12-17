@@ -1,6 +1,6 @@
 /**
- * 直す仕事（Issue #51）: 外の番で Pullfrog の合否か CI が失敗 → 直し（fix）の回 → fixed → 外の番 → 通ったらマージ待ち → merged で終わり。
- * あわせて、#53 のレビューの宿題（指揮が写した status:* の出来事・refine の付け直し）を確かめる。
+ * 直す仕事: 外の番で Pullfrog の合否か CI が失敗 → 直し（fix）の回 → fixed → 外の番 → 通ったらマージ待ち → merged で終わり。
+ * あわせて、指揮が写した status:* の出来事・refine の付け直しを確かめる。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -237,7 +237,7 @@ describe("GitHub の出来事の読み方（Pullfrog の合否・CI）", () => {
 });
 
 describe("送り手（sender）では、出来事を捨てない（#70。#53 の宿題 1 の見分けを替えた）", () => {
-  // implement:auto は人が付けたもの（着手の合図は status:ready と implement:auto がそろうこと。#66）
+  // implement:auto は人が付けたもの（着手の合図は status:ready と implement:auto がそろうこと）
   const labeled = (label: string, login: string, action = "labeled") => ({
     action,
     issue: {

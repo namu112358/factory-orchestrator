@@ -1,5 +1,5 @@
 /**
- * 番に関係のないラベルの付け外し（touch）を、見直しの合図にする（Issue #188）。受け口から指揮・キュー・偽の GitHub まで通す。
+ * 番に関係のないラベルの付け外し（touch）を、見直しの合図にする。受け口から指揮・キュー・偽の GitHub まで通す。
  * 「人が進めている」Issue でも、関係のないラベルで見直す（まとめで 1 回）。係の書き込みのこだまで回り続けない。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

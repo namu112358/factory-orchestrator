@@ -1,12 +1,11 @@
 /**
- * 1 日の読み書きの行の数え（Issue #285）。指揮の SQLite の数えに使う。対象（指揮の SQLite か D1 か）に依らない形にして、
- * D1 の見える化（#271）でも使い回す。GitHub も Cloudflare も読まず、時刻は引数で受ける。
+ * 1 日の読み書きの行の数え。対象（指揮の SQLite か D1 か）に依らない形にして、D1 の見える化でも使い回す。
  */
 
-/** 1 日の読み・書きの行の上限と、毎時のまとめに 1 行足すしきい値（上限に対する割合） */
+/** alertRatio: 毎時のまとめに 1 行足すしきい値（上限に対する割合） */
 export type UsageLimits = { readLimit: number; writtenLimit: number; alertRatio: number };
 
-/** 上限・しきい値の設定（環境変数の文字列。無ければ undefined） */
+/** 環境変数の文字列 */
 export type UsageLimitVars = {
   rowsReadLimit: string | undefined;
   rowsWrittenLimit: string | undefined;
@@ -24,7 +23,7 @@ export const DIRECTOR_USAGE_DEFAULTS: UsageLimits = {
   alertRatio: 0.8,
 };
 
-/** 今日の数えと割合。day: UTC の日付のキー。割合は、上限が無い（0 以下）ときは null */
+/** day: UTC の日付のキー。割合は、上限が無い（0 以下）ときは null */
 export type UsageView = {
   day: string;
   rowsRead: number;
@@ -35,23 +34,22 @@ export type UsageView = {
   writtenRatio: number | null;
 };
 
-/** 時刻（UNIX 時刻のミリ秒）から、UTC の日付のキー（例 `"2026-12-16"`）を作る。日が替われば別のキーなので、数えは 0 から始まる */
+/** 例 `"2026-12-16"`。日が替われば別のキーなので、数えは 0 から始まる */
 export function usageDay(at: number): string {
   return new Date(at).toISOString().slice(0, 10);
 }
 
-/** 行の数と上限から、上限に対する割合（0〜。1 を超えることもある）。上限が無い・0 以下・数でなければ null */
+/** 1 を超えることもある。上限が無い・0 以下・数でなければ null */
 export function usageRatio(rows: number, limit: number | null | undefined): number | null {
   if (limit === null || limit === undefined || !Number.isFinite(limit) || limit <= 0) return null;
   return Math.max(0, rows) / limit;
 }
 
-/** 割合がしきい値を超えたか（ちょうどしきい値は超えていない。割合が null なら超えていない） */
+/** ちょうどしきい値は超えていない */
 export function overThreshold(ratio: number | null, alertRatio: number): boolean {
   return ratio !== null && ratio > alertRatio;
 }
 
-/** 今日の数えと上限から、見せる形を作る */
 export function usageView(
   day: string,
   rowsRead: number,
@@ -69,7 +67,6 @@ export function usageView(
   };
 }
 
-/** しきい値を超えた側（読み・書きの順。超えていなければ空） */
 export type UsageAlert = { kind: "read" | "written"; rows: number; limit: number; ratio: number };
 
 export function usageAlerts(view: UsageView, alertRatio: number): UsageAlert[] {
@@ -93,10 +90,7 @@ export function usageAlerts(view: UsageView, alertRatio: number): UsageAlert[] {
   return alerts;
 }
 
-/**
- * 上限・しきい値の設定を読む。値が無い・数でない・0 以下なら既定を使う（無いとき以外は problems に名前を出す）。
- * defaults は対象ごとの既定（指揮の SQLite なら DIRECTOR_USAGE_DEFAULTS）
- */
+/** 値が無い・数でない・0 以下なら既定を使う（無いとき以外は problems に名前を出す） */
 export function parseUsageLimits(
   vars: UsageLimitVars,
   defaults: UsageLimits,
@@ -122,20 +116,12 @@ export function parseUsageLimits(
 }
 
 /**
- * 指揮の読み書きの行を分ける動き（Issue #309）。
- * - `signal`: 合図の受け取り（出来事・受け口が書けなかった記録）
- * - `review`: 見直し（アラームの中の時刻の来た見直し・毎時の突き合わせ）
- * - `outbox`: 送り待ちの書き戻し（アラームの中の D1 への書き込みと、すること の送り）
+ * 指揮の読み書きの行を分ける動き。
+ * - `review`: アラームの中の時刻の来た見直しも入る
+ * - `outbox`: アラームの中の D1 への書き込みと、すること の送り
  * - `alarm`: アラームのうち、見直しと書き戻しの外（次のアラームを掛けるなど）
- * - `state`: `GET /state`・`GET /board` の読み
- * - `fire`: 起動の始めと結果
- * - `label`: ラベルの写しの始めと終わり・Ready の失敗
- * - `routine`: `/claim`・`/done`・`/owner`・セッションの回
- * - `digest`: 毎時のまとめ・人待ちの知らせの読み
- * - `axiom`: Axiom へ流した数の足し込みと読み（Issue #320）
  * - `meter`: 数えそのもの（sql_usage_ops への書き込み）
  * - `schema`: 指揮を作ったときのスキーマ作成（作り直すたび。次の合図で数える）
- * - `other`: そのほか（名前を知らない合図）
  */
 export const DIRECTOR_OPS = [
   "signal",
@@ -154,7 +140,7 @@ export const DIRECTOR_OPS = [
 ] as const;
 export type DirectorOp = (typeof DIRECTOR_OPS)[number];
 
-/** 指揮の合図（外側のメソッドの名前）と動き。ここに無い名前は、中から呼ぶメソッド（動きを変えない） */
+/** ここに無い名前は、中から呼ぶメソッド（動きを変えない） */
 const DIRECTOR_OP_OF: Readonly<Record<string, DirectorOp>> = {
   receive: "signal",
   defer: "signal",
@@ -186,18 +172,14 @@ const DIRECTOR_OP_OF: Readonly<Record<string, DirectorOp>> = {
   rememberPermission: "other",
 };
 
-/** 合図（外側のメソッドの名前）の動き。知らない名前は null（中から呼ぶメソッド。合図の外側なら `other` に数える） */
+/** 知らない名前は null（中から呼ぶメソッド。合図の外側なら `other` に数える） */
 export function directorOpOf(method: string): DirectorOp | null {
   return Object.hasOwn(DIRECTOR_OP_OF, method) ? DIRECTOR_OP_OF[method] : null;
 }
 
-/** 動きごとの読み・書きの行 */
 export type OpRows = { rowsRead: number; rowsWritten: number };
 
-/**
- * 動きごとの行を、見せる形にする。行が 0 の動きは出さない。読みの多い順（同じなら書きの多い順・名前の順）に並べた
- * オブジェクト（JSON で順が残る）
- */
+/** 行が 0 の動きは出さない。並べた順は JSON でも残る */
 export function opsView(rows: readonly ({ op: string } & OpRows)[]): Record<string, OpRows> {
   const sum = new Map<string, OpRows>();
   for (const r of rows) {

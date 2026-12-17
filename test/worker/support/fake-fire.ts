@@ -11,10 +11,10 @@
  * - "rate-limited-once": 1 回めだけ 429 と Retry-After を返し、2 回めから 200
  * - "server-error": いつも 503
  * - "network-error": 通信の失敗（例外を投げる）
- * - "not-found": いつも 404（やり直しても無駄な答え。Issue #128）
- * - "started-server-error": セッションは起動したのに 503 を返す（起動したかが分からない失敗。Issue #128）
+ * - "not-found": いつも 404（やり直しても無駄な答え）
+ * - "started-server-error": セッションは起動したのに 503 を返す（起動したかが分からない失敗）
  *
- * headers を置くと、どの答え（200・429・503・404）にも、そのヘッダーを足して返す（上限のヘッダー。Issue #186）。
+ * headers を置くと、どの答え（200・429・503・404）にも、そのヘッダーを足して返す（上限のヘッダー）。
  */
 export type FakeFireMode =
   | "ok"
@@ -38,7 +38,6 @@ export class FakeFire {
   retryAfterSeconds: number;
   /** 置くと、この値でない Bearer のトークンには 401 を返す */
   expectedToken: string | null;
-  /** どの答えにも足すヘッダー */
   headers: Record<string, string>;
   readonly calls: FakeFireCall[] = [];
   private sessions = 0;
@@ -58,11 +57,10 @@ export class FakeFire {
     this.headers = options.headers ?? {};
   }
 
-  /** 受け手に渡す fetch */
   fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
     this.handle(new Request(input, init));
 
-  /** 起動できた数（200 を返した数） */
+  /** 200 を返した数 */
   get fired(): number {
     return this.sessions;
   }

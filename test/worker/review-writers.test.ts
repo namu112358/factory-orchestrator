@@ -1,5 +1,5 @@
 /**
- * 書き込みの権限を持つ人のレビューを、籍の見え方に関係なく、指揮の見直し（readObserved）でも数える（Issue #216）。
+ * 書き込みの権限を持つ人のレビューを、籍の見え方に関係なく、指揮の見直し（readObserved）でも数える。
  *
  * 受け口を通さず（Webhook のレビューは届かない）、偽の GitHub のレビューだけを置いて見直しの合図を送る。見直しは、
  * author_association で数えない人（Pullfrog を除く）の書き込みの権限を、指揮の覚え → 無ければ偽の GitHub
@@ -20,7 +20,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** 頭の commit へのレビューを、偽の GitHub に足す（見直しが読む今の姿） */
+/** 見直しが読む今の姿 */
 const review = (
   f: Factory,
   issue: number,
@@ -40,11 +40,10 @@ const review = (
   ]);
 };
 
-/** 権限の問い合わせ（偽の GitHub が受けたもの） */
 const permissionAsks = (f: Factory) =>
   f.github.calls.filter((c) => c.path.endsWith("/permission")).map((c) => c.path);
 
-/** 見直しで GitHub を読んだ回数（見直しの記録 plan_shadow の api_calls の和） */
+/** 見直しの記録 plan_shadow の api_calls の和 */
 const reads = (issue: number) =>
   count(
     "SELECT COALESCE(SUM(api_calls), 0) AS n FROM plan_shadow WHERE issue = ? AND engine = 'plan'",
@@ -52,8 +51,7 @@ const reads = (issue: number) =>
   );
 
 /**
- * レビューを置いた後に見直す。見直し 1 回で読んだ回数を返す。CI は流れている途中にしておく（土台との衝突を読む 1 回が
- * 足されないように。needsConflictRead）
+ * 見直し 1 回で読んだ回数を返す。CI は流れている途中にしておく（土台との衝突を読む 1 回が足されないように。needsConflictRead）
  */
 async function reviewNow(f: Factory, issue: number): Promise<number> {
   checks(f, SHA(issue), "pending");
@@ -63,20 +61,19 @@ async function reviewNow(f: Factory, issue: number): Promise<number> {
   return (await reads(issue)) - before;
 }
 
-/** 直しを起動した（回 2 が直し） */
+/** 回 2 が直し */
 async function expectFix(f: Factory, issue: number): Promise<void> {
   expect(await f.planOf(issue)).toMatchObject({ turn: "ai", run: 2 });
   expect(fires(f, issue)).toHaveLength(2);
   expect(await f.claim(issue, 2)).toMatchObject({ claimed: true, job: "fix" });
 }
 
-/** 直しを起動しない（レビュー待ちのまま） */
 async function expectNoFix(f: Factory, issue: number): Promise<void> {
   expect(await f.planOf(issue)).toMatchObject({ phase: "review-wait", run: null });
   expect(fires(f, issue)).toHaveLength(1);
 }
 
-/** レビュー待ちの見直し 1 回で読む回数（Issue・PR・チェック・レビュー） */
+/** Issue・PR・チェック・レビュー */
 const BASE_READS = 4;
 
 describe("見直しが、書き込みの権限を持つ人のレビューを数える（Issue #216）", () => {

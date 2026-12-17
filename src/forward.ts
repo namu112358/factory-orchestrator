@@ -22,18 +22,16 @@ type InboxRow = {
 };
 
 /**
- * 受け箱に入れる出来事。
- * pull: PR・チェック・レビューの事実（core/pulls.ts。指揮が台帳の pulls と D1 の実体・事実の表に書く）。
  * event が null の行は、事実だけを渡す（番の出来事にならない出来事。issue は、引けなければ 0）
  */
 export type InboxInput = {
   issue: number;
   event: TurnEvent | null;
-  /** Issue の出来事の人（回の持ち主を決める。Issue #125。core/person.ts） */
+  /** 回の持ち主を決める材料（core/person.ts） */
   people?: People;
   pull?: PrFact;
   /**
-   * 土台のブランチが進んだ（Issue #270。core/github.ts の baseAdvanced）。受け箱には残さない（受け箱から渡し直すのは毎時の
+   * 土台のブランチが進んだ（core/github.ts の baseAdvanced）。受け箱には残さない（受け箱から渡し直すのは毎時の
    * Cron で、同じ毎時の突き合わせが、レビュー待ち・Approve 待ちの Issue を見直すので）
    */
   baseMoved?: true;
@@ -41,7 +39,7 @@ export type InboxInput = {
 
 /**
  * 受け箱（`director_inbox`）に、指揮へ渡す出来事を入れる文。受け口が指揮へ直に渡せなかったときだけ入れる
- * （Issue #249。毎時の Cron が渡し直す）
+ * （毎時の Cron が渡し直す）
  */
 export function inboxStatement(
   env: Env,
@@ -64,14 +62,13 @@ export function inboxStatement(
   );
 }
 
-/** 記録の文を D1 の文にする */
 export function prepareRecord(db: D1Database, s: RecordStatement): D1PreparedStatement {
   return db.prepare(s.sql).bind(...s.params);
 }
 
 /**
- * 指揮へ出来事を渡した結果。delivered: 渡した・duplicate: 指揮が前に受けていた（同じ配送の ID）・
- * inbox: 指揮に届かず、D1 の受け箱に入れた（毎時の Cron が渡し直す）・failed: どちらもできなかった
+ * duplicate: 指揮が前に受けていた（同じ配送の ID）・inbox: 指揮に届かず、D1 の受け箱に入れた（毎時の Cron が渡し直す）・
+ * failed: どちらもできなかった
  */
 export type Handover = "delivered" | "duplicate" | "inbox" | "failed";
 
@@ -81,11 +78,11 @@ export type Sleep = (ms: number) => Promise<void>;
 const sleep: Sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * 出来事を指揮へ直に渡す（Issue #249。D1 に書けなくても渡る）。重複は、指揮が配送の ID で捨てる。
- * 指揮が「関数が無い」で落ちたら（配り直しの直後に、指揮が前の版のまま動いている。Issue #272）、決まった回数
+ * 出来事を指揮へ直に渡す（D1 に書けなくても渡る）。重複は、指揮が配送の ID で捨てる。
+ * 指揮が「関数が無い」で落ちたら（配り直しの直後に、指揮が前の版のまま動いている）、決まった回数
  * （core/retry.ts の MISSING_METHOD_RETRIES）だけ少し待ってやり直す。ほかの誤りは、やり直さない。
  * 指揮に届かなければ、D1 の受け箱に入れ、毎時の Cron が渡し直す（D1 にも書けなければ failed）。
- * o.sleep: 待つ関数（テストで実時間を待たないために差し替える）
+ * o.sleep: テストで実時間を待たないために差し替える
  */
 export async function handOver(
   env: Env,
@@ -152,7 +149,7 @@ async function forwardRow(env: Env, row: InboxRow): Promise<void> {
   await markForwarded(env, row.delivery_id);
 }
 
-/** 毎時の渡し直しの答え。forwarded: 渡せた・failed: 失敗した（次の回に試す）・skipped: 失敗が続いて飛ばした・more: 上限で止め、残りがある */
+/** failed: 次の回に試す・skipped: 失敗が続いて飛ばした・more: 上限で止め、残りがある */
 export type ForwardResult = { forwarded: number; failed: number; skipped: number; more: boolean };
 
 type PendingRow = InboxRow & { attempts: number };
@@ -186,7 +183,7 @@ async function noteFailure(env: Env, row: PendingRow, error: unknown): Promise<b
 
 /**
  * まだ指揮に渡していない出来事を、受けた順に渡す（毎時の Cron から呼ぶ）。D1 を別のリポジトリの Worker と共有するので、
- * 自分のリポジトリ（GITHUB_REPOSITORY）の行だけを渡す（Issue #135）。
+ * 自分のリポジトリ（GITHUB_REPOSITORY）の行だけを渡す。
  * 1 つ渡せなくても止めずに次へ進む（指揮は古い出来事を捨てるので、順が入れ替わっても番は巻き戻らない）。
  * 失敗した出来事は失敗の回数を数え、決まった回数（MAX_FORWARD_ATTEMPTS）に達したら飛ばして記録に残す（skipped_at・last_error）。
  * ページ（pageSize 行）ずつ読み進め、1 回に試すのは maxRows 行まで。残りは次の回に渡す。
@@ -239,8 +236,8 @@ export async function forwardPending(
 }
 
 /**
- * forwardPending を呼び、落ちても（受け箱を読めないなど）例外を投げない（毎時の Cron が、続く突き合わせを止めないため。
- * Issue #249）。落ちたら、渡せた数を 0 として返す
+ * forwardPending を呼び、落ちても（受け箱を読めないなど）例外を投げない（毎時の Cron が、続く突き合わせを止めないため）。
+ * 落ちたら、渡せた数を 0 として返す
  */
 export async function forwardPendingSafely(env: Env): Promise<ForwardResult> {
   try {
