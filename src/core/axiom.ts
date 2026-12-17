@@ -1,5 +1,8 @@
 /** OTel の細かい記録を Axiom へ流すときの決め方（docs/axiom.md）。受け口と受け手は src/axiom.ts */
 
+import * as v from "valibot";
+import { record } from "./schema.ts";
+
 export type AxiomKind = "logs" | "traces" | "metrics";
 
 export const AXIOM_KINDS: readonly AxiomKind[] = ["logs", "traces", "metrics"];
@@ -299,19 +302,19 @@ export function axiomVerdict(
   return { action: "retry", delaySeconds: axiomRetryDelay(attempts) };
 }
 
+const AxiomMessageSchema = record({
+  kind: v.picklist(AXIOM_KINDS),
+  body: v.instance(Uint8Array),
+});
+
 /**
  * body は OTLP の JSON を UTF-8 にしたバイト列。文字列で入れると、キューの大きさが文字の種類で変わる（日本語が 1 字でもあると
  * 1 字 2 バイトで数える）ので、バイト列で入れ、キューには `contentType: "v8"` で送る
  */
-export type AxiomMessage = { kind: AxiomKind; body: Uint8Array };
+export type AxiomMessage = v.InferOutput<typeof AxiomMessageSchema>;
 
-export function isAxiomMessage(v: unknown): v is AxiomMessage {
-  return (
-    isObject(v) &&
-    v.body instanceof Uint8Array &&
-    typeof v.kind === "string" &&
-    (AXIOM_KINDS as readonly string[]).includes(v.kind)
-  );
+export function isAxiomMessage(x: unknown): x is AxiomMessage {
+  return v.is(AxiomMessageSchema, x);
 }
 
 /** 指揮が持つ数（`GET /state` の axiom の元） */
