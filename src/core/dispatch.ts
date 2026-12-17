@@ -2,7 +2,7 @@ import { MAX_NOTE_LENGTH } from "./interactive-note.ts";
 import { isOwnPull, issueOfBranch } from "./github.ts";
 import { DEFAULT_NAMING, type Naming } from "./naming.ts";
 import { WRITTEN_LABELS } from "./rules.ts";
-import type { Job, StatusLabel } from "./types.ts";
+import { JOBS, type Job, type StatusLabel } from "./types.ts";
 
 /** 起動の依頼（キューの中身）。Issue・回・仕事の 3 つで一意 */
 export type FireRequest = { issue: number; run: number; job: Job };
@@ -79,7 +79,6 @@ export const MAX_FIRE_TEXT = 65_536;
 
 /** 写しに入ってよいラベル（指揮が書くラベルのすべて） */
 const STATUS_LABELS: readonly string[] = WRITTEN_LABELS;
-const JOBS: readonly string[] = ["implement", "refine", "fix", "rereview"];
 
 const positiveInt = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v >= 1;
@@ -96,7 +95,12 @@ export function fireKey(r: FireRequest): string {
 /** キューから受けた中身が、起動の依頼の形か */
 export function isFireRequest(v: unknown): v is FireRequest {
   const r = asRecord(v);
-  return !!r && positiveInt(r.issue) && positiveInt(r.run) && JOBS.includes(r.job as string);
+  return (
+    !!r &&
+    positiveInt(r.issue) &&
+    positiveInt(r.run) &&
+    (JOBS as readonly unknown[]).includes(r.job)
+  );
 }
 
 /** commit の SHA の形（16 進の 40 文字か 64 文字） */

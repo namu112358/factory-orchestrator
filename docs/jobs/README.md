@@ -87,7 +87,6 @@
 
 ## 仕事を足すとき
 
-1. `src/core/types.ts` の `Job`（AI の番の仕事なら `Work` も）に足す。
-2. `src/core/run.ts` の `OUTCOMES_BY_JOB` に、その仕事が受ける終わり方を足す（新しい終わり方なら `DoneOutcome` と、`migrations/` で `routine_dones` の CHECK を作り直す）。
-3. `src/core/dispatch.ts` の `JOBS`（キューの中身の確かめ）に足す。
-4. このディレクトリに `<job>.md` を足し、上の表に行を足す。指示文は貼り替えない。
+1. `src/core/types.ts` の `JOBS` に足す。
+2. `src/core/flow.json` の `jobs` に行を足し、その仕事が受ける終わり方の `ends[].jobs` に足す（新しい終わり方なら `DoneOutcome` と `ends` に足し、`migrations/` で `routine_dones` の CHECK を作り直す）。
+3. このディレクトリに `<job>.md` を足し、上の表に行を足す。指示文は貼り替えない。
