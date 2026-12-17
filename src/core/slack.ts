@@ -118,7 +118,7 @@ export function escapeSlack(text: string): string {
 }
 
 const shortTitle = (title: string): string => {
-  const one = title.replace(/\s+/g, " ").trim();
+  const one = title.replaceAll(/\s+/g, " ").trim();
   return escapeSlack(one.length > MAX_TITLE ? `${one.slice(0, MAX_TITLE)}…` : one);
 };
 
@@ -376,7 +376,8 @@ const DigestSchema = record(DIGEST_ENTRIES);
 export type Digest = v.InferOutput<typeof DigestSchema>;
 
 /** 85000 → `85,000` */
-const grouped = (n: number): string => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+const grouped = (n: number): string =>
+  String(Math.round(n)).replaceAll(/\B(?=(\d{3})+(?!\d))/g, ",");
 
 /** 例 `指揮の SQLite: 今日の書きの行が上限の 85%（85,000 / 100,000）`。しきい値を超えていなければ null */
 export function sqlUsageLine(u: SqlUsage): string | null {

@@ -147,7 +147,7 @@ function afterWrites(o: Observed, p: Plan): Observed {
 function afterLedger(l: Ledger, p: Plan, now: number): Ledger {
   let runs = [...l.runs];
   let waits = [...l.waits];
-  let heads = [...l.heads];
+  const heads = [...l.heads];
   let closedAt = l.closedAt;
   for (const a of p.actions) {
     if (a.type === "fire") {

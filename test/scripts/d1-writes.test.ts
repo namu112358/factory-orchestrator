@@ -17,7 +17,7 @@ import {
   splitStatements,
 } from "../../scripts/d1-writes.ts";
 
-const FIXTURES = new URL("./fixtures/d1-writes/", import.meta.url);
+const FIXTURES = new URL("fixtures/d1-writes/", import.meta.url);
 const SCHEMA = new URL("schema/", FIXTURES);
 const read = (url: URL): string => readFileSync(url, "utf8");
 const INIT = read(new URL("0001_init.sql", SCHEMA));

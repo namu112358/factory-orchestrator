@@ -2758,7 +2758,7 @@ export class Director extends DurableObject<Env> {
           this.noteD1Written(now, batch.length, rows.length);
           this.sql.exec(
             "DELETE FROM outbox WHERE seq <= ? AND dispatched IS NOT NULL",
-            rows[rows.length - 1].seq,
+            rows.at(-1).seq,
           );
         });
       }
@@ -2881,7 +2881,7 @@ export class Director extends DurableObject<Env> {
     for (const seq of sent) this.sql.exec("UPDATE outbox SET dispatched = 1 WHERE seq = ?", seq);
     this.sql.exec(
       "UPDATE outbox SET dispatched = 0 WHERE dispatched IS NULL AND seq <= ?",
-      rows[rows.length - 1].seq,
+      rows.at(-1).seq,
     );
     return true;
   }
@@ -3378,7 +3378,7 @@ function runPatch(record: OutboxRecord): RunPatch | null {
         ...(record.owner ? { owner: record.owner } : {}),
       };
     }
-    case "fire":
+    case "fire": {
       return {
         issue: record.issue,
         run: record.run,
@@ -3388,12 +3388,15 @@ function runPatch(record: OutboxRecord): RunPatch | null {
           : {}),
         ...(record.countFailures === false ? {} : { fireFailures: record.failures }),
       };
-    case "run-end":
+    }
+    case "run-end": {
       return { issue: record.issue, run: record.run, endedAt: record.at, endKind: record.end };
-    case "claim":
+    }
+    case "claim": {
       if (!record.claimed) return null;
       return { issue: record.issue, run: record.run, job: record.job, claimedAt: record.at };
-    case "done":
+    }
+    case "done": {
       if (record.result !== "accepted") return null;
       return {
         issue: record.issue,
@@ -3402,8 +3405,10 @@ function runPatch(record: OutboxRecord): RunPatch | null {
         endKind: "done",
         outcome: record.outcome,
       };
-    default:
+    }
+    default: {
       return null;
+    }
   }
 }
 

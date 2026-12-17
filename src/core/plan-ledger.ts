@@ -55,7 +55,7 @@ export function applyPlan(
   const view = (): Ledger => ({ issue: ledger.issue, runs, waits, heads, closedAt });
   for (const a of actions) {
     switch (a.type) {
-      case "fire":
+      case "fire": {
         runs.push({
           run: a.run,
           job: a.job,
@@ -71,6 +71,7 @@ export function applyPlan(
           madePr: null,
         });
         break;
+      }
       case "end-run": {
         const r = runs.find((x) => x.run === a.run);
         if (r && r.end === null) {
@@ -84,7 +85,7 @@ export function applyPlan(
         if (r) r.madePr = a.pr;
         break;
       }
-      case "wait":
+      case "wait": {
         waits.push({
           reason: a.reason,
           since: now,
@@ -96,6 +97,7 @@ export function applyPlan(
           toldAt: null,
         });
         break;
+      }
       case "unwait": {
         const i = currentWait(view());
         if (i >= 0) {
@@ -104,28 +106,32 @@ export function applyPlan(
         }
         break;
       }
-      case "label-cleared":
+      case "label-cleared": {
         for (const w of waits) {
           if (w.since === a.since && w.releasedAt !== null && w.labelClearedAt === null) {
             w.labelClearedAt = now;
           }
         }
         break;
-      case "see-head":
+      }
+      case "see-head": {
         if (!heads.some((h) => h.pr === a.pr && h.sha === a.sha)) {
           heads.push({ pr: a.pr, sha: a.sha, firstSeenAt: now });
         }
         break;
-      case "close":
+      }
+      case "close": {
         closedAt = now;
         break;
+      }
       case "tell": {
         const i = currentWait(view());
         if (i >= 0) waits[i].toldAt = now;
         break;
       }
-      default:
+      default: {
         break;
+      }
     }
   }
   return view();
@@ -147,7 +153,7 @@ export function liftRuns(p: Plan, floor: number): Plan {
 
 function patchRun(ledger: Ledger, run: number, patch: (r: RunRow) => RunRow | null): Ledger {
   const i = ledger.runs.findIndex((r) => r.run === run);
-  if (i < 0) return ledger;
+  if (i === -1) return ledger;
   const next = patch(ledger.runs[i]);
   if (next === null) return ledger;
   return { ...ledger, runs: ledger.runs.map((r, k) => (k === i ? next : r)) };
@@ -155,7 +161,9 @@ function patchRun(ledger: Ledger, run: number, patch: (r: RunRow) => RunRow | nu
 
 export function awaitingFire(ledger: Ledger, run: number, job: Job): boolean {
   const r = ledger.runs.find((x) => x.run === run);
-  return !!r && r.job === job && r.end === null && r.firedAt === null && r.claimedAt === null;
+  return (
+    Boolean(r) && r.job === job && r.end === null && r.firedAt === null && r.claimedAt === null
+  );
 }
 
 export function fired(ledger: Ledger, run: number, job: Job, at: number): Ledger {

@@ -768,20 +768,22 @@ export class PlanEngine {
     for (const label of adding) if (!add.includes(label)) add.push(label);
     for (const a of p.actions) {
       switch (a.type) {
-        case "fire":
+        case "fire": {
           send({ type: "fire", issue, run: a.run, job: a.job }, { owner });
           break;
+        }
         case "ready": {
           readyKey = `${a.pr}:${a.sha}`;
           if (head.ready_key !== readyKey) send({ type: "ready", issue, pr: a.pr, sha: a.sha });
           break;
         }
-        case "status":
+        case "status": {
           if (!settings.writeStatus) break;
           statusKey = a.name;
           if (head.status_key !== statusKey) send({ type: "status", issue, name: a.name });
           break;
-        case "end-run":
+        }
+        case "end-run": {
           // 取る知らせの来ない期限切れ（起動はできた回）は、起動した口のアカウントの休みの材料
           if (a.end === "expired") {
             const r = ledger.runs.find((x) => x.run === a.run);
@@ -797,11 +799,14 @@ export class PlanEngine {
             at: a.at,
           });
           break;
-        case "wait":
+        }
+        case "wait": {
           this.host.enterHuman(issue, WAIT_DEF[a.reason].slack, now);
           break;
-        default:
+        }
+        default: {
           break;
+        }
       }
     }
     if (add.length > 0 || remove.length > 0) {
@@ -1120,7 +1125,7 @@ export class PlanEngine {
     if (!this.issueRow(issue)) return false;
     const ledger = this.load(issue);
     const r = ledger.runs.find((x) => x.run === run);
-    return !!r && r.end === null && run === lastRun(ledger);
+    return Boolean(r) && r.end === null && run === lastRun(ledger);
   }
 
   /** PR の版を積んだ回を決める（core/pulls.ts の revisionRun） */

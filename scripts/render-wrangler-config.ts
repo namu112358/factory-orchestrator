@@ -110,7 +110,7 @@ export const parseJsonc = (text: string): unknown => {
       while (i < text.length && text[i] !== "\n") i++;
     } else if (c === "/" && text[i + 1] === "*") {
       const end = text.indexOf("*/", i + 2);
-      if (end < 0) throw new Error("JSONC: 閉じていないコメントがある");
+      if (end === -1) throw new Error("JSONC: 閉じていないコメントがある");
       i = end + 2;
     } else {
       out += c;
@@ -519,11 +519,11 @@ const main = (): number => {
   return 0;
 };
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
   try {
     process.exitCode = main();
-  } catch (e) {
-    console.error(e instanceof Error ? e.message : e);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;
   }
 }

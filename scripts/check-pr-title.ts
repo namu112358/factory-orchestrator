@@ -51,11 +51,11 @@ const main = (): number => {
   return 1;
 };
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
   try {
     process.exitCode = main();
-  } catch (e) {
-    console.error(e instanceof Error ? e.message : e);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;
   }
 }

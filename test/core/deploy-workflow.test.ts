@@ -36,7 +36,7 @@ const ifOf = (text: string): string | undefined => /\n {4,8}if: (.*)/.exec(`\n${
 function runOf(step: string): string {
   const lines = step.split("\n");
   const at = lines.findIndex((l) => /^ {8}run: \|$/.test(l));
-  assert.ok(at >= 0, "run: | が無い");
+  assert.ok(at !== -1, "run: | が無い");
   const body: string[] = [];
   for (const l of lines.slice(at + 1)) {
     if (l.trim() !== "" && !l.startsWith(" ".repeat(10))) break;
@@ -253,7 +253,7 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
       });
       assert.equal(r.code, 2); // FIRE_LIMIT が Cloudflare にだけある
       const report = r.summary.indexOf("GitHub の環境から配る:");
-      assert.ok(report >= 0 && report < r.summary.indexOf("### 置き場の一覧"));
+      assert.ok(report !== -1 && report < r.summary.indexOf("### 置き場の一覧"));
       assert.ok(r.summary.indexOf("### 置き場の一覧") < r.summary.indexOf("**当てずに止めた。**"));
     });
   });
@@ -261,7 +261,7 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
   it("Cloudflare にだけある値の確かめは、マイグレーションの前に流れる", () => {
     const names = steps(j.get("estimate") ?? "").map((s) => /- name: (.*)/.exec(s)?.[1] ?? "");
     const check = names.indexOf("Cloudflare にだけある値を確かめる");
-    assert.ok(check >= 0);
+    assert.ok(check !== -1);
     assert.ok(check < names.indexOf("当てていないマイグレーションを出す"));
   });
 

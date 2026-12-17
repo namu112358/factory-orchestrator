@@ -28,8 +28,8 @@ import {
   DEFAULT_CONFLICT_RECHECK_MS,
   MAX_CONFLICT_RECHECKS,
   planSettings,
+  emptyLedger,
 } from "../../src/core/plan-ledger.ts";
-import { emptyLedger } from "../../src/core/plan-ledger.ts";
 import { plan, type Ledger, type Plan, type PlanAction, type RunRow } from "../../src/core/plan.ts";
 import { prFact } from "../../src/core/pulls.ts";
 import { MAX_FIXES, MERGE_QUEUE_CHECK } from "../../src/core/rules.ts";

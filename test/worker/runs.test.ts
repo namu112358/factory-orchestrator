@@ -657,7 +657,7 @@ describe("withRunColumn", () => {
     const second = new Error("D1_ERROR: network connection lost");
     const thrown = await withRunColumn(async (column) => {
       throw column === "run" ? first : second;
-    }).catch((e: unknown) => e);
+    }).catch((error: unknown) => error);
     expect(thrown).toBeInstanceOf(AggregateError);
     expect((thrown as AggregateError).errors).toEqual([first, second]);
   });

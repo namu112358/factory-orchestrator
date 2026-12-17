@@ -72,7 +72,7 @@ export const releaseScopes = (json: unknown): Scope[] => {
 export const matchesGlob = (glob: string, path: string): boolean => {
   const pattern = glob
     .split("**")
-    .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", "[^/]*"))
+    .map((part) => part.replaceAll(/[.+?^${}()|[\]\\]/g, String.raw`\$&`).replaceAll("*", "[^/]*"))
     .join(".*");
   return new RegExp(`^${pattern}$`).test(path);
 };

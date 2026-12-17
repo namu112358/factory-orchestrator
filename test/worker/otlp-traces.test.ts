@@ -92,7 +92,7 @@ describe("POST /otlp/v1/traces の鍵と形", () => {
 
   it("protobuf・圧縮は 415", async () => {
     const proto = await handleOtlpTraces(
-      request("\x0a\x00", { type: "application/x-protobuf" }),
+      request("\x0A\x00", { type: "application/x-protobuf" }),
       otlpEnv,
     );
     expect(proto.status).toBe(415);

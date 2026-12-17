@@ -82,7 +82,7 @@ const now = T0 + 3 * HOUR + MIN;
 
 describe("期限切れの後の出し直しと、閉じた PR（Issue #215）", () => {
   it("前提: 続いた期限切れは MAX_EXPIRED 未満", () => {
-    assert.ok(1 < MAX_EXPIRED);
+    assert.ok(MAX_EXPIRED > 1);
   });
 
   it("PR がマージされずに閉じている: 出し直さず、人待ち（pr-closed）", () => {

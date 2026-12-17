@@ -171,8 +171,8 @@ async function finishRow(
     )
       .bind(result, httpStatus, error, at, repositoryOf(env), id)
       .run();
-  } catch (e) {
-    console.error("知らせの結果を D1 に残せませんでした", id, result, e);
+  } catch (error_) {
+    console.error("知らせの結果を D1 に残せませんでした", id, result, error_);
   }
 }
 
