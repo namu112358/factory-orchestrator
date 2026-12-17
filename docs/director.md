@@ -426,5 +426,5 @@ Queues でなく指揮に移した理由: 指揮は、配送の ID で重複を�
 配り直しの直後 1〜2 分、Worker は新しい版なのに、指揮（Durable Object）が前の版のまま動くことがあります。その間に、新しい版で足した指揮の関数を Worker が呼ぶと、「The RPC receiver does not implement the method」で落ちます（2026-12-16 の本物で、`GET /state` が 2 分ほど 500 を返しました）。
 
 - 受け口（`POST /github`・`POST /signal`）の渡し（`src/forward.ts` の `handOver`）は、指揮の `receive` が「関数が無い」で落ちたときだけ、決まった回数（`src/core/retry.ts` の `MISSING_METHOD_RETRIES`。3 回・1 回ごとに 2 秒）だけ待ってやり直します。やり直しても渡せなければ、今までどおり受け箱（`director_inbox`）に入れ、毎時の Cron が渡し直します。ほかの誤りは、やり直さずにすぐ受け箱に入れます。
-- `GET /state` は、指揮への呼び出し（`planSnapshot`・`fireLimits`・`firePorts`・`d1Status`・`sqlUsage`）を 1 つずつ受け、「関数が無い」で落ちた項目を答えから抜き、その名前を `unavailable`（文字列の配列）に入れて 200 を返します（`fireLimits` が落ちたら `ports` を抜き、`plan` の各行の `fireWait` は `null`）。ほかの誤りは、今までどおり 500 です。
+- `GET /state` は、指揮への呼び出し（`planSnapshot`・`fireLimits`・`firePorts`・`d1Status`・`sqlUsage`）を 1 つずつ受け、「関数が無い」で落ちた項目を答えから抜き、その名前を `unavailable`（文字列の配列）に入れて 200 を返します（`fireLimits` が落ちたら `ports` を抜き、`plan` の各行の `fireWait` は `null`）。ほかの誤りは、今までどおり 500 です。`missingEnv`（値の入っていない秘密の値・変数の名前。Issue #323。[repositories.md](repositories.md)）は指揮に聞かず Worker の環境だけで決めるので、抜けません。
 - 決まり: **受け口・キューの受け手・`/claim`・`/done` が、新しく足した指揮の関数を呼ぶ変更は、2 回に分けて配ります**（1 回目: 指揮に関数を足すだけで、呼ばない。2 回目: 呼ぶ側を足す）。読むだけの口（`GET /state`・`GET /board`）は、項目を抜いて返すので 1 回で配ってかまいません。

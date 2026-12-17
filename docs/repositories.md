@@ -122,6 +122,12 @@ npx wrangler secret put GITHUB_WEBHOOK_SECRET -c wrangler.second.local.jsonc
 
 GitHub のトークンは、そのリポジトリだけに権限のあるものにします。
 
+Worker が読む秘密の値・変数の名前と、要るかどうか（`required`・`optional`）・用途の一覧は、`src/core/env-names.ts` の表 1 か所にあります（Issue #323）。入れた後、鍵のある `GET /state` の `missingEnv` で、値の入っていない名前を確かめます（`required`: 必ず要るもの・`optional`: 機能を使うときだけ要るか既定の値があるもの。名前だけで、値は出ません。空の文字列は無いとみなします）。`required` が空なら、必ず要る秘密の値はそろっています。人ごとの `ROUTINE_FIRE_PORTS_<ログイン名>` は名前が変わるので、判定に入りません。`GET /health` には出しません（鍵なしの公開 URL のため）。
+
+```bash
+curl -sS -H "Authorization: Bearer $STATE_READ_KEY" https://<Worker の URL>/state | jq .missingEnv
+```
+
 ### Webhook と Routine の環境
 
 - 2 つめのリポジトリの Webhook の送り先を、2 つめの Worker の `/github` にします（Secret は、その Worker の `GITHUB_WEBHOOK_SECRET`）。出来事の選び方は README の「GitHub の Webhook を置く」と同じです。

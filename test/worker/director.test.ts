@@ -179,6 +179,7 @@ describe("GET /state", () => {
       "firePortOrder",
       "d1",
       "sqlUsage",
+      "missingEnv",
       "unavailable",
     ]);
     expect(body.unavailable, "指揮に関数が揃っていれば空（Issue #272）").toEqual([]);
