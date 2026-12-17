@@ -39,7 +39,7 @@ export const PHASES: readonly Phase[] = [
 export type WaitKind = "answer" | "help";
 
 /** 進め方。human は人と対話するセッションで進める */
-export type Mode = "auto" | "human";
+type Mode = "auto" | "human";
 
 /**
  * 人待ちの理由と進め方の書き先（field は単一選択のフィールド）。替えるのはこの表だけで、plan は値（WaitKind・Mode）を

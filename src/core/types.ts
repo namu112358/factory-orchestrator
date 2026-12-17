@@ -42,7 +42,7 @@ export type IssueState = {
 };
 
 /** sha は、PR の頭と同じと確かめたチェックの commit */
-export type PrHead = { pr: number; sha: string };
+type PrHead = { pr: number; sha: string };
 
 /**
  * 指揮が受ける出来事（受け口が GitHub の出来事・知らせから作る。core/github.ts の toTurnEvent）。指揮は、出来事を「この Issue を

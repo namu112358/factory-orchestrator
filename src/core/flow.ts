@@ -8,9 +8,9 @@ import type { RunEnd, WaitReason } from "./plan.ts";
 import type { HumanReason } from "./slack.ts";
 import type { Job, StatusLabel } from "./types.ts";
 
-export type Actor = "human" | "director";
+type Actor = "human" | "director";
 
-export type LabelDef = {
+type LabelDef = {
   name: StatusLabel;
   color: string;
   description: string;

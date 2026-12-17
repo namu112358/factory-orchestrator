@@ -9,7 +9,7 @@
  * 見分けは judgeAccountRest の 1 つにまとめる。後から別の材料（OTel の記録など）を足すときは、回の並びの結果の種類を足す。
  */
 
-export const REST_STRIKES = 2;
+const REST_STRIKES = 2;
 
 export const DEFAULT_ACCOUNT_REST_MINUTES = 60;
 

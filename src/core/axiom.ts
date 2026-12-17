@@ -6,7 +6,7 @@ import { record } from "./schema.ts";
 
 export type AxiomKind = "logs" | "traces" | "metrics";
 
-export const AXIOM_KINDS: readonly AxiomKind[] = ["logs", "traces", "metrics"];
+const AXIOM_KINDS: readonly AxiomKind[] = ["logs", "traces", "metrics"];
 
 export type AxiomConfig = {
   /** `https://` は付けない（例: 地域の edge のホスト名） */
@@ -177,7 +177,7 @@ export function withFactory(
 /**
  * キューの 1 件に入れる本文の上限（UTF-8 のバイト）。キューの 1 件の上限（128KB）から、種類の名前などの余白を引いた値
  */
-export const AXIOM_CHUNK_BYTES = 120_000;
+const AXIOM_CHUNK_BYTES = 120_000;
 
 const encoder = new TextEncoder();
 const bytesOf = (x: unknown): number => encoder.encode(JSON.stringify(x)).byteLength;

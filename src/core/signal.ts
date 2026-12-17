@@ -4,7 +4,7 @@ import type { IssueTurnEvent } from "./github.ts";
 import { finiteNumber, intAtLeast, nonEmptyText, record } from "./schema.ts";
 
 /** 知らせの種類（フックの名前ごとに 1 つ） */
-export type SignalKind = "alive" | "waiting" | "denied" | "stop" | "end";
+type SignalKind = "alive" | "waiting" | "denied" | "stop" | "end";
 
 const KIND_BY_HOOK: Readonly<Record<string, SignalKind>> = {
   PostToolUse: "alive",
