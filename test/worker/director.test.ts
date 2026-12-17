@@ -82,7 +82,9 @@ describe("指揮: 出来事を受ける", () => {
     f.directorDbDown = false;
     await f.advance(RETRY_MS);
     expect(await reviews(1014), "溜めておいた見直しの記録が書かれる").toBeGreaterThan(0);
-    expect(await actions(1014), "起動の記録は 1 回だけ").toEqual([
+    // D1 が戻った後の読み直し（Issue #327）で、ラベルの写しの記録が足されることがある。起動の記録だけを数える
+    const fires = (await actions(1014)).filter((a) => a.type === "fire");
+    expect(fires, "起動の記録は 1 回だけ").toEqual([
       { type: "fire", run: 1, job: "implement", shadow: 0 },
     ]);
     expect(f.fire.fired, "書き直しで送り直さない").toBe(1);
@@ -179,6 +181,7 @@ describe("GET /state", () => {
       "firePortOrder",
       "d1",
       "sqlUsage",
+      "catchUp",
       "axiom",
       "d1Writes",
       "missingEnv",

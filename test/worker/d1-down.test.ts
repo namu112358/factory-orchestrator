@@ -302,7 +302,8 @@ describe("送り待ちが溜まったとき（Issue #249）", () => {
     d1Down(f, false);
     await ringOnce(f);
     expect(await signalsLike("drain"), "上限の batch の分だけ書いた").toBe(FLUSH_MAX_BATCHES * 50);
-    expect(await f.alarmAt(), "続きはすぐ書く").toBe(f.now + DRAIN_MS);
+    // D1 が戻った後の読み直し（Issue #327）で積んだ見直しが今すぐなので、アラームは DRAIN_MS 後より早いこともある
+    expect(await f.alarmAt(), "続きはすぐ書く").toBeLessThanOrEqual(f.now + DRAIN_MS);
     await ringOnce(f);
     expect(await signalsLike("drain"), "残りも書いた").toBe(total);
     expect((await f.stub.d1Status()).pending).toBe(0);
