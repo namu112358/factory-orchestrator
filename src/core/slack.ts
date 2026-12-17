@@ -173,7 +173,7 @@ type LinkButton = {
 };
 
 /** 押すと Worker の `POST /slack` に届く */
-export type ActionButton = {
+type ActionButton = {
   type: "button";
   text: { type: "plain_text"; text: string };
   action_id: string;

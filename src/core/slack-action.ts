@@ -7,7 +7,7 @@ import { nonEmptyText, positiveInt, record } from "./schema.ts";
 import type { HumanReason } from "./slack.ts";
 
 /** Slack が勧める古さの上限（送り直しの使い回しを断る） */
-export const SLACK_SIGNATURE_MAX_AGE_SECONDS = 5 * 60;
+const SLACK_SIGNATURE_MAX_AGE_SECONDS = 5 * 60;
 
 const SIGNATURE = /^v0=[0-9a-f]{64}$/;
 const TIMESTAMP = /^\d{1,12}$/;
