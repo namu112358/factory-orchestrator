@@ -174,7 +174,7 @@ const DIRECTOR_OP_OF: Readonly<Record<string, DirectorOp>> = {
 
 /** 知らない名前は null（中から呼ぶメソッド。合図の外側なら `other` に数える） */
 export function directorOpOf(method: string): DirectorOp | null {
-  return Object.hasOwn(DIRECTOR_OP_OF, method) ? DIRECTOR_OP_OF[method] : null;
+  return (Object.hasOwn(DIRECTOR_OP_OF, method) ? DIRECTOR_OP_OF[method] : undefined) ?? null;
 }
 
 export type OpRows = { rowsRead: number; rowsWritten: number };

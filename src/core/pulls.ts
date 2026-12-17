@@ -324,8 +324,8 @@ const ITEM = /^(?:[-*]|\d+\.)\s+\S/;
 /** 見出しの下の、上の段の項目の数（次の見出し・HTML のコメントまで） */
 function itemsUnder(lines: readonly string[], heading: RegExp): number | null {
   const start = lines.findIndex((line) => {
-    const m = HEADING.exec(line.trim());
-    return m !== null && heading.test(m[1].trim());
+    const text = HEADING.exec(line.trim())?.[1];
+    return text !== undefined && heading.test(text.trim());
   });
   if (start === -1) return null;
   let n = 0;
@@ -360,14 +360,15 @@ export function countFindings(body: unknown): Findings {
   if (first === -1) return unreadable;
   const quote: string[] = [];
   for (const line of lines.slice(first)) {
-    const m = /^>\s?(.*)$/.exec(line.trim());
-    if (m === null) break;
-    quote.push(m[1].trim());
+    const text = /^>\s?(.*)$/.exec(line.trim())?.[1];
+    if (text === undefined) break;
+    quote.push(text.trim());
   }
-  if (quote.length === 0) return unreadable;
+  const [head] = quote;
+  if (head === undefined) return unreadable;
   const nonblocking = itemsUnder(lines, NONBLOCKING) ?? 0;
-  if (CLEAR.test(quote[0])) return { blocking: 0, nonblocking, parsed: 1 };
-  if (IMPORTANT.test(quote[0])) {
+  if (CLEAR.test(head)) return { blocking: 0, nonblocking, parsed: 1 };
+  if (IMPORTANT.test(head)) {
     const listed = itemsUnder(lines, BLOCKING);
     const summary = quote.slice(1).filter((line) => line !== "").length;
     const blocking = listed !== null && listed > 0 ? listed : summary;

@@ -69,7 +69,7 @@ const METHODS = new Set<string>(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"
 
 /** クエリは見ない */
 export function portOf(pathname: string): Port {
-  return Object.hasOwn(PORTS, pathname) ? PORTS[pathname] : "other";
+  return (Object.hasOwn(PORTS, pathname) ? PORTS[pathname] : undefined) ?? "other";
 }
 
 export function methodOf(method: string): Method {

@@ -26,11 +26,7 @@ export function emptyLedger(issue: number): Ledger {
 /** 最後に閉じた後の、解いていない人待ちの行の位置（無ければ -1） */
 function currentWait(ledger: Ledger): number {
   const opened = ledger.closedAt ?? Number.NEGATIVE_INFINITY;
-  for (let i = ledger.waits.length - 1; i >= 0; i--) {
-    const w = ledger.waits[i];
-    if (w.since > opened && w.releasedAt === null) return i;
-  }
-  return -1;
+  return ledger.waits.findLastIndex((w) => w.since > opened && w.releasedAt === null);
 }
 
 export function waiting(ledger: Ledger): boolean {
@@ -99,10 +95,10 @@ export function applyPlan(
         break;
       }
       case "unwait": {
-        const i = currentWait(view());
-        if (i >= 0) {
-          waits[i].releasedAt = now;
-          if (a.labelCleared) waits[i].labelClearedAt = now;
+        const w = waits[currentWait(view())];
+        if (w) {
+          w.releasedAt = now;
+          if (a.labelCleared) w.labelClearedAt = now;
         }
         break;
       }
@@ -125,8 +121,8 @@ export function applyPlan(
         break;
       }
       case "tell": {
-        const i = currentWait(view());
-        if (i >= 0) waits[i].toldAt = now;
+        const w = waits[currentWait(view())];
+        if (w) w.toldAt = now;
         break;
       }
       default: {
@@ -153,8 +149,9 @@ export function liftRuns(p: Plan, floor: number): Plan {
 
 function patchRun(ledger: Ledger, run: number, patch: (r: RunRow) => RunRow | null): Ledger {
   const i = ledger.runs.findIndex((r) => r.run === run);
-  if (i === -1) return ledger;
-  const next = patch(ledger.runs[i]);
+  const current = ledger.runs[i];
+  if (current === undefined) return ledger;
+  const next = patch(current);
   if (next === null) return ledger;
   return { ...ledger, runs: ledger.runs.map((r, k) => (k === i ? next : r)) };
 }
