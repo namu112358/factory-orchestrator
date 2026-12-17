@@ -1,13 +1,17 @@
 -- マイグレーションを当てる前に、見積もりに要る表の行数を取る見本（Issue #299。scripts/estimate-d1-writes.ts）。
 -- 見積もるファイルが作り直す・索引を作る・UPDATE・DELETE する表を並べる（道具が「行数が渡されていない表」を出したら足す）。
 --
---   npx wrangler d1 execute routines-metrics --remote --json --command "$(cat queries/table-row-counts.sql)" > counts.json
+--   npx wrangler d1 execute routines-metrics --remote --json --command="$(cat queries/table-row-counts.sql)" > counts.json
 --   node --experimental-strip-types scripts/estimate-d1-writes.ts migrations/00NN_xxx.sql --rows-file counts.json --remaining <1 日の残り>
 --
+-- 中身が「--」で始まるので、--command="..." の形で渡す（--command "..." だと wrangler が引数と読み違える）。
+-- 表ごとに 1 文にする（UNION ALL でつなぐと、D1 は compound SELECT を 5 つまでしか受けず、6 つめで落ちる）。
+-- wrangler は文ごとの結果を並べて返し、道具はそれをつないで読む。配りのワークフロー（docs/deploy.md）も、このファイルを流す。
+--
 -- 例は 0025_repository.sql で作り直した表。
-SELECT 'director_inbox' AS name, COUNT(*) AS n FROM director_inbox
-UNION ALL SELECT 'runs', COUNT(*) FROM runs
-UNION ALL SELECT 'pull_requests', COUNT(*) FROM pull_requests
-UNION ALL SELECT 'pr_revisions', COUNT(*) FROM pr_revisions
-UNION ALL SELECT 'slack_notices', COUNT(*) FROM slack_notices
-UNION ALL SELECT 'rejected_requests', COUNT(*) FROM rejected_requests;
+SELECT 'director_inbox' AS name, COUNT(*) AS n FROM director_inbox;
+SELECT 'runs' AS name, COUNT(*) AS n FROM runs;
+SELECT 'pull_requests' AS name, COUNT(*) AS n FROM pull_requests;
+SELECT 'pr_revisions' AS name, COUNT(*) AS n FROM pr_revisions;
+SELECT 'slack_notices' AS name, COUNT(*) AS n FROM slack_notices;
+SELECT 'rejected_requests' AS name, COUNT(*) AS n FROM rejected_requests;

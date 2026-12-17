@@ -92,7 +92,7 @@ ORDER BY c.issue, c.run, e.name;
    当てる前に、書く行数を見積もり、1 日の残りと比べます（Issue #299。D1 の無料枠は 1 日 100,000 行で、索引の行も数える。今日の書き込みは Cloudflare のダッシュボードの D1 で見る）。超えるなら、ファイルを分けて、日をまたいで当てます。手順と道具（`scripts/estimate-d1-writes.ts`・`queries/table-row-counts.sql`）は README の「D1 の表を作る」にあります。
 
    ```bash
-   npx wrangler d1 execute routines-metrics --remote --json --command "$(cat queries/table-row-counts.sql)" > counts.json
+   npx wrangler d1 execute routines-metrics --remote --json --command="$(cat queries/table-row-counts.sql)" > counts.json
    node --experimental-strip-types scripts/estimate-d1-writes.ts migrations/00NN_xxx.sql --rows-file counts.json --remaining <1 日の残り>
    ```
 
@@ -120,7 +120,7 @@ ORDER BY c.issue, c.run, e.name;
    - **ラベルで起動する古い Routine を止める。** `status:ready` のラベルで起動する Routine（前の PoC の形）が残っていると、指揮の起動と重なって、同じ Issue に 2 つのセッションが着手します。トリガーを無効にします。
    - **`GET /state` で、待ち・AI の番・外の番の Issue を確かめる。** 影の間に AI の番・外の番になっている Issue は、live に替えた後、次の期限切れ（着手までの 15 分・外の番の 30 分）で出し直すときに、本物の Routine を起動します。待ちの Issue は、枠が空いたときに起動します。動かしたくない Issue は、先に `status:ready` か `implement:auto` を外しておきます。
 
-4. `wrangler.jsonc` の `vars` を置き換えます。
+4. 配る対象の GitHub の環境の Secrets・Variables を置き換えます（`wrangler.jsonc` には書かない。名前は [deploy.md](deploy.md) の「環境を作る」。`vars` の `<名前>` は `WORKER_VAR_<名前>`）。
 
    | 名前                | 置き換える値                     |
    | ------------------- | -------------------------------- |
@@ -129,7 +129,7 @@ ORDER BY c.issue, c.run, e.name;
    | `GITHUB_REPOSITORY` | 対象のリポジトリ（`owner/name`） |
    | `DIRECTOR_MODE`     | `live`                           |
 
-5. デプロイします（`npx wrangler deploy`）。
+5. デプロイします。GitHub Actions の Deploy を、その環境を選んで起動し、承認します（[deploy.md](deploy.md)。`/health` の `mode` が `live` になったことを、`deploy` のまとめで確かめる）。
 
 ## 4. 確かめ方
 
@@ -176,7 +176,7 @@ ORDER BY c.issue, c.run, e.name;
 
 ## 6. 止め方
 
-1. `wrangler.jsonc` の `vars.DIRECTOR_MODE` を `shadow` に戻し、デプロイします。
+1. 配る対象の GitHub の環境の Variables の `WORKER_VAR_DIRECTOR_MODE` を `shadow` に戻し、Deploy を起動して配り直します（[deploy.md](deploy.md)）。
 2. 戻した後に起きること:
    - 指揮は、新しく決めた「すること」をキューに送りません（`director_actions` に `shadow = 1` で残すだけ）。
    - キューに残っていた起動の依頼は、`/fire` を呼ばずに捨てます（`routine_fire_attempts` に `dropped-shadow` で残る）。ラベルの写しも、GitHub に書かずに捨てます。

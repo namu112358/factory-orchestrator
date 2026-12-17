@@ -330,6 +330,8 @@ npx wrangler d1 execute routines-metrics --remote --file=queries/phase-durations
 
 デプロイは人の作業です。今は、手元と CI のテストだけで確かめています。
 
+配るのは GitHub Actions の Deploy（`.github/workflows/deploy.yml`）です。手順・GitHub の環境に置く Secrets と Variables は [docs/deploy.md](docs/deploy.md) にあります（Issue #322）。下の表の値は `wrangler.jsonc` では置き換えず、環境の Secrets・Variables に置きます（ワークフローが差し込んだ設定のファイルを作る）。
+
 #### `wrangler.jsonc` の仮の値を置き換える
 
 | 項目                          | 今の値                | 置き換える値                                                         |
@@ -348,10 +350,10 @@ PR のブランチの形・PR を作るアカウント・元のブランチ・CI
 
 #### 配った版を `/health` で確かめる
 
-配るときに、commit の短い SHA を設定の値 `GIT_SHA` で渡します（`wrangler.jsonc` の `vars` には書きません。コミットのたびに設定が変わるのを避けるため）。
+配るときに、commit の短い SHA を設定の値 `GIT_SHA` で渡します（`wrangler.jsonc` の `vars` には書きません。コミットのたびに設定が変わるのを避けるため）。配りのワークフローが、次の形で渡し、配った後に `/health` の `version` を確かめます（[docs/deploy.md](docs/deploy.md)）。
 
 ```bash
-npx wrangler deploy --var GIT_SHA:$(git rev-parse --short HEAD)
+npx wrangler deploy -c wrangler.deploy.local.jsonc --keep-vars --var GIT_SHA:$(git rev-parse --short HEAD)
 ```
 
 `GET /health`（鍵なし）は、`{ "status": "ok", "version": "<短い SHA>", "mode": "live" | "shadow", "engine": "plan" }` を返します（Issue #189）。
@@ -380,7 +382,7 @@ Queues は、`npx wrangler queues create <名前>` で先に作ります。名�
 ```bash
 # 見積もりに要る表の行数を取る（queries/table-row-counts.sql は見本。見積もるファイルに合わせて表を並べ直す）
 # --file ではなく --command で流す（--remote --file は取り込みの API を使い、SELECT の行を返さない）
-npx wrangler d1 execute routines-metrics --remote --json --command "$(cat queries/table-row-counts.sql)" > counts.json
+npx wrangler d1 execute routines-metrics --remote --json --command="$(cat queries/table-row-counts.sql)" > counts.json
 # 見積もる（行数は --rows 表=行数 でも渡せる。migrations-next/ のファイルは --schema-dir migrations を足す）
 node --experimental-strip-types scripts/estimate-d1-writes.ts migrations/00NN_xxx.sql --rows-file counts.json --remaining <1 日の残り>
 ```
