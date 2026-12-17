@@ -46,7 +46,8 @@ const main = (): number => {
       .join(", ")}（ほかは省いてよい）`,
   );
   console.error("scope:");
-  for (const s of scopes) console.error(`  ${s.scope}（${s.heading}）: ${s.includes.join("、")}`);
+  for (const s of scopes)
+    console.error(`  ${s.scope}（${s.heading}）: ${s.summary}。${s.includes.join("・")}`);
   return 1;
 };
 

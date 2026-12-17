@@ -11,8 +11,10 @@ import { titleProblem } from "../../scripts/check-pr-title.ts";
 import {
   changelogSections,
   OTHER_HEADING,
+  includesPath,
   readReleaseConfig,
   releaseScopes,
+  scopesOfPath,
 } from "../../scripts/release-config.ts";
 
 const config: unknown = JSON.parse(
@@ -64,7 +66,12 @@ describe("changelogSections", () => {
 });
 
 describe("releaseScopes", () => {
-  const one = (scope: string, heading: string) => ({ scope, heading, includes: ["x"] });
+  const one = (scope: string, heading: string) => ({
+    scope,
+    heading,
+    summary: "x",
+    includes: ["x"],
+  });
 
   it("release-scopes.json の scope と見出しは重ならず、どれも「その他」と重ならない", () => {
     assert.equal(new Set(scopes.map((s) => s.scope)).size, scopes.length);
@@ -84,9 +91,44 @@ describe("releaseScopes", () => {
     assert.throws(() => releaseScopes({ scopes: [one("a", OTHER_HEADING)] }));
     assert.throws(() => releaseScopes({ scopes: [one("指揮", "指揮")] }));
     assert.throws(() => releaseScopes({ scopes: [one("A", "甲")] }));
-    assert.throws(() => releaseScopes({ scopes: [{ scope: "a", heading: "甲", includes: [] }] }));
+    assert.throws(() =>
+      releaseScopes({ scopes: [{ scope: "a", heading: "甲", summary: "x", includes: [] }] }),
+    );
     assert.throws(() => releaseScopes({ scopes: [] }));
     assert.throws(() => releaseScopes({}));
+  });
+});
+
+describe("release-scopes.json の含むもの", () => {
+  const tracked = spawnSync("git", ["ls-files"], {
+    cwd: fileURLToPath(new URL("../..", import.meta.url)),
+    encoding: "utf8",
+  })
+    .stdout.split("\n")
+    .filter((p) => p !== "");
+
+  it("パスの合わせ方: `/` で終わればその下、`*` は `/` を越えない", () => {
+    assert.ok(includesPath("docs/jobs/", "docs/jobs/fix.md"));
+    assert.ok(!includesPath("docs/jobs/", "docs/jobs.md"));
+    assert.ok(includesPath("src/director*.ts", "src/director-plan.ts"));
+    assert.ok(!includesPath("src/director*.ts", "src/director/x.ts"));
+    assert.ok(!includesPath("src/index.ts", "src/indexXts"));
+  });
+
+  it("src/ と scripts/ のファイルは、どれも 1 つの機能だけに入る（題の scope に迷わない）", () => {
+    const files = tracked.filter((p) => /^(src|scripts)\//.test(p));
+    assert.ok(files.length > 0);
+    const wrong = files
+      .map((p) => ({ p, s: scopesOfPath(p, scopes) }))
+      .filter(({ s }) => s.length !== 1);
+    assert.deepEqual(wrong, []);
+  });
+
+  it("含むものは、どれもリポジトリのファイルに当たる（名前を変えたら一覧も直す）", () => {
+    const stale = scopes.flatMap((s) =>
+      s.includes.filter((i) => !tracked.some((p) => includesPath(i, p))),
+    );
+    assert.deepEqual(stale, []);
   });
 });
 
@@ -151,8 +193,8 @@ describe("道具として流す", () => {
     assert.match(r.stderr, /形でない.*: "手順を足す"/);
     assert.match(r.stderr, /種類: feat, fix, /);
     assert.match(r.stderr, /scope が要る種類: feat, fix, perf, revert/);
-    assert.match(r.stderr, /\n {2}director（指揮）: src\/director\*\.ts/);
-    assert.match(run("feat: 題").stderr, /\n {2}hooks（フック）: \.claude\/hooks\//);
+    assert.match(r.stderr, /\n {2}director（指揮）: .*src\/director\*\.ts/);
+    assert.match(run("feat: 題").stderr, /\n {2}hooks（フック）: .*\.claude\/hooks\//);
   });
 });
 

@@ -3,88 +3,166 @@
     {
       "scope": "director",
       "heading": "指揮",
-      "includes": ["src/director*.ts", "見直しの判定（src/core/）"]
+      "summary": "指揮の Durable Object と見直しの判定",
+      "includes": [
+        "src/director*.ts",
+        "src/core/flow.json",
+        "src/core/flow.ts",
+        "src/core/gate.ts",
+        "src/core/interactive-note.ts",
+        "src/core/label-of.ts",
+        "src/core/labels.ts",
+        "src/core/observe.ts",
+        "src/core/owner.ts",
+        "src/core/person.ts",
+        "src/core/plan-ledger.ts",
+        "src/core/plan.ts",
+        "src/core/prereview.ts",
+        "src/core/pulls.ts",
+        "src/core/rules.ts",
+        "src/core/run.ts",
+        "src/core/types.ts"
+      ]
     },
     {
       "scope": "ingest",
       "heading": "受け口",
-      "includes": ["POST /github・POST /signal", "src/ingest.ts・src/forward.ts", "src/writer.ts"]
+      "summary": "Worker の入り口・POST /github・POST /signal・指揮へ渡す",
+      "includes": [
+        "src/index.ts",
+        "src/ingest.ts",
+        "src/forward.ts",
+        "src/writer.ts",
+        "src/rejection.ts",
+        "src/core/github.ts",
+        "src/core/signal.ts",
+        "src/core/rejection.ts",
+        "src/core/retry.ts"
+      ]
     },
     {
       "scope": "reconcile",
       "heading": "突き合わせ",
+      "summary": "毎時の突き合わせ・追いつき",
       "includes": [
-        "src/reconcile.ts・src/sweep.ts・src/deliveries.ts",
-        "毎時の突き合わせ・追いつき"
+        "src/reconcile.ts",
+        "src/sweep.ts",
+        "src/deliveries.ts",
+        "src/core/reconcile.ts",
+        "src/core/catch-up.ts"
       ]
     },
     {
       "scope": "dispatch",
       "heading": "起動",
+      "summary": "キューの受け手・Routine の起動・POST /claim・POST /done",
       "includes": [
-        "src/dispatch.ts（キューの受け手・Routine の起動）",
-        "src/routine.ts（POST /claim・POST /done）",
-        "src/observe.ts"
+        "src/dispatch.ts",
+        "src/routine.ts",
+        "src/observe.ts",
+        "src/core/dispatch.ts",
+        "src/core/queues.ts",
+        "src/core/fire-budget.ts",
+        "src/core/account-rest.ts"
       ]
     },
     {
       "scope": "slack",
       "heading": "Slack",
-      "includes": ["src/slack.ts", "Slack への知らせ"]
+      "summary": "Slack への知らせ",
+      "includes": ["src/slack.ts", "src/core/slack.ts"]
     },
     {
       "scope": "telemetry",
       "heading": "観測",
+      "summary": "Axiom・/state・/health・盤面・ダッシュボード",
       "includes": [
-        "src/axiom.ts・src/otlp.ts（Axiom）",
-        "src/state.ts・src/health.ts・src/board.ts（/state・/health・盤面）",
-        "scripts/dashboard.ts・scripts/collect-dashboard.ts"
+        "src/axiom.ts",
+        "src/otlp.ts",
+        "src/state.ts",
+        "src/health.ts",
+        "src/board.ts",
+        "src/core/axiom.ts",
+        "src/core/otlp.ts",
+        "src/core/board.ts",
+        "scripts/dashboard.ts",
+        "scripts/collect-dashboard.ts"
       ]
     },
     {
       "scope": "d1",
       "heading": "D1",
+      "summary": "マイグレーション・書き込みの量",
       "includes": [
         "migrations/",
-        "src/d1-usage.ts・src/sql-meter.ts・src/run-column.ts",
-        "scripts/d1-writes.ts・scripts/estimate-d1-writes.ts（書き込みの量）"
+        "src/d1-usage.ts",
+        "src/sql-meter.ts",
+        "src/run-column.ts",
+        "src/core/d1-pace.ts",
+        "src/core/d1-writes.ts",
+        "src/core/migrations.ts",
+        "src/core/runs.ts",
+        "src/core/sql-usage.ts",
+        "src/core/throttle.ts",
+        "scripts/d1-writes.ts",
+        "scripts/estimate-d1-writes.ts"
       ]
     },
     {
       "scope": "repository",
       "heading": "リポジトリ",
+      "summary": "複数のリポジトリの設定と用意",
       "includes": [
-        "src/repository.ts・src/naming.ts・src/ports.ts",
-        "scripts/provision-repository.ts（複数のリポジトリの設定と用意）"
+        "src/repository.ts",
+        "src/naming.ts",
+        "src/ports.ts",
+        "src/core/naming.ts",
+        "src/core/ports.ts",
+        "src/core/provision.ts",
+        "scripts/provision-repository.ts"
       ]
     },
     {
       "scope": "deploy",
       "heading": "配り",
+      "summary": "Worker の設定・Deploy のワークフロー・配りの値",
       "includes": [
         "wrangler.jsonc",
-        ".github/workflows/deploy.yml・deploy-worker.yml",
-        "scripts/render-wrangler-config.ts・scripts/check-worker-values.ts"
+        ".github/workflows/deploy.yml",
+        ".github/workflows/deploy-worker.yml",
+        "src/core/env-names.ts",
+        "scripts/render-wrangler-config.ts",
+        "scripts/check-worker-values.ts"
       ]
     },
     {
       "scope": "release",
       "heading": "CI とリリース",
+      "summary": "CI・版・マージの条件・PR の題の検査",
       "includes": [
-        ".github/workflows/ci.yml・release.yml",
-        "release-please-config.json・release-scopes.json",
-        ".mergify.yml・.pullfrog/",
-        "scripts/check-pr-title.ts・scripts/release-notes.ts"
+        ".github/workflows/ci.yml",
+        ".github/workflows/release.yml",
+        ".github/zizmor.yml",
+        ".github/tools/",
+        "release-please-config.json",
+        "release-scopes.json",
+        ".mergify.yml",
+        ".pullfrog/",
+        "scripts/check-pr-title.ts",
+        "scripts/release-config.ts",
+        "scripts/release-notes.ts"
       ]
     },
     {
       "scope": "jobs",
       "heading": "仕事の手順",
+      "summary": "Routine の仕事ごとの手順",
       "includes": ["docs/jobs/"]
     },
     {
       "scope": "hooks",
       "heading": "フック",
+      "summary": "Claude Code のフック",
       "includes": [".claude/hooks/"]
     }
   ]
