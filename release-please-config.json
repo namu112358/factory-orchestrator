@@ -1,0 +1,23 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "node",
+  "bump-minor-pre-major": true,
+  "include-component-in-tag": false,
+  "bootstrap-sha": "3ec184cc44ac9cb0af051708b6d434ecba8b304c",
+  "changelog-sections": [
+    { "type": "feat", "section": "足したこと" },
+    { "type": "fix", "section": "直したこと" },
+    { "type": "perf", "section": "速くしたこと" },
+    { "type": "revert", "section": "戻したこと" },
+    { "type": "docs", "section": "文書", "hidden": true },
+    { "type": "style", "section": "整形", "hidden": true },
+    { "type": "refactor", "section": "書き直し", "hidden": true },
+    { "type": "test", "section": "テスト", "hidden": true },
+    { "type": "build", "section": "組み立て", "hidden": true },
+    { "type": "ci", "section": "CI", "hidden": true },
+    { "type": "chore", "section": "雑務", "hidden": true }
+  ],
+  "packages": {
+    ".": {}
+  }
+}

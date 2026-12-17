@@ -3,3 +3,6 @@
 
 # Pullfrog が入れたワークフロー（「指示のある所のほかは編集しない」と書かれている）。整形で中身を変えないため、対象から外す
 .github/workflows/pullfrog.yml
+
+# release-please が書く変更履歴。版の PR では CI が動かないので、整形の形に合わせられない
+CHANGELOG.md

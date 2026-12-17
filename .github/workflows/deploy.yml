@@ -1,11 +1,16 @@
 name: Deploy
 
 # 配り（手順は docs/deploy.md）。配る中身は deploy-worker.yml。
-# main への push と手の起動のどちらも、リポジトリの変数 DEPLOY_ENVIRONMENTS（JSON の配列）に並べた Worker の環境へ、
-# 1 つずつ順に配る。変数が無ければ動かない。当てていないマイグレーションがあるときだけ、承認の環境で人の承認を待つ。
+# 版（Release）を作った実行（release.yml）からの呼び出しと手の起動のどちらも、リポジトリの変数 DEPLOY_ENVIRONMENTS（JSON の配列）に
+# 並べた Worker の環境へ、1 つずつ順に配る。変数が無ければ動かない。当てていないマイグレーションがあるときだけ、承認の環境で人の承認を待つ。
+# 呼ばれたときの github.event_name は、呼んだ実行の出来事（push）になる。
 on:
-  push:
-    branches: [main]
+  workflow_call:
+    inputs:
+      d1_writes_remaining:
+        required: false
+        type: string
+        default: ""
   workflow_dispatch:
     inputs:
       only:
@@ -22,10 +27,11 @@ on:
 permissions:
   contents: read
 
-# 配りを 1 列に並べる。待っているものは、後から来たものに置き換わる（main の先頭だけを配る）。
-# 何も配らない push（変数に環境が無い）は列に入れない。入れると、承認を待つ配りの後ろで待っているものを取り消してしまう
+# 配りを 1 列に並べる。待っているものは、後から来たものに置き換わる（新しい版だけを配る）。
+# 呼ばれた側のワークフローの concurrency も効く（呼んだ実行の文脈で式を読む）。呼ぶ側に同じ group を置くと行き詰まるので、ここだけに置く。
+# 何も配らない呼び出し（変数に環境が無い）は列に入れない。入れると、承認を待つ配りの後ろで待っているものを取り消してしまう
 concurrency:
-  group: ${{ github.event_name == 'push' && (vars.DEPLOY_ENVIRONMENTS == '' || vars.DEPLOY_ENVIRONMENTS == '[]') && format('deploy-noop-{0}', github.run_id) || 'deploy' }}
+  group: ${{ github.event_name != 'workflow_dispatch' && (vars.DEPLOY_ENVIRONMENTS == '' || vars.DEPLOY_ENVIRONMENTS == '[]') && format('deploy-noop-{0}', github.run_id) || 'deploy' }}
   cancel-in-progress: false
 
 jobs:
@@ -53,7 +59,7 @@ jobs:
             exit 1
           }
           if [ -z "$ALL" ] || [ "$ALL" = "[]" ]; then
-            if [ "$EVENT" = "push" ]; then
+            if [ "$EVENT" != "workflow_dispatch" ]; then
               echo "list=[]" >> "$GITHUB_OUTPUT"
               exit 0
             fi

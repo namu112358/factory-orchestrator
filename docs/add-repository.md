@@ -20,7 +20,7 @@ D1 は作りません（共有の 1 つ。[repositories.md](repositories.md)）�
 3. **GitHub の環境と値（人）**: [deploy.md](deploy.md) の「初めて入れる」の 2 に従い、Worker の GitHub の環境を作り、配りの値と Worker の値（`WORKER_SECRET_<名前>`・`WORKER_VAR_<名前>`）を置きます。どの値を置くかは [repositories.md](repositories.md) の「環境に置く値」「秘密の値」です。
 4. **キューを作る（スクリプト）**: 下の「スクリプトで作る」を、まず dry-run で流し、`--apply` で作ります。この段で、ラベルと Webhook も一緒に作れます。Webhook の秘密の値がまだ無ければ、Webhook だけ後（6 で配った後）で、もう一度流して作ります。
 5. **配る Worker に並べる（人）**: 環境の名前を、リポジトリの変数 `DEPLOY_ENVIRONMENTS` に足します。配りは、必ず要る秘密の値が環境に無いと止まります（名前・要るかどうか・用途は `src/core/env-names.ts` の表 1 か所）。
-6. **配る（人）**: [deploy.md](deploy.md) の「起動する」で、`only` にこの環境の名前を入れて Deploy を流します。エージェントは配りません。配った後、鍵のある `GET /state` の `missingEnv` で、足りない名前が無いことを確かめます（`required` が空なら、必ず要るものはそろっています）。その後は、main へのマージで、並べた Worker すべてに配ります。
+6. **配る（人）**: [deploy.md](deploy.md) の「起動する」で、`only` にこの環境の名前を入れて Deploy を流します。エージェントは配りません。配った後、鍵のある `GET /state` の `missingEnv` で、足りない名前が無いことを確かめます（`required` が空なら、必ず要るものはそろっています）。その後は、版を出したときに、並べた Worker すべてに配ります。
 7. **Webhook を作る（スクリプト）**: 4 で作っていなければ、Worker の環境に置いたのと同じ `GITHUB_WEBHOOK_SECRET` を手元の環境変数に置いて、`--apply` でもう一度流します。
 8. **Routine とクラウドの環境（人）**: Routine の環境の `FACTORY_WORKER_URL`・`FACTORY_SIGNAL_URL`・鍵・OpenTelemetry の送り先を、この Worker に向けます（[repositories.md](repositories.md) の「Webhook と Routine の環境」・[routines.md](routines.md)）。
 9. **Slack・Axiom（人。使うときだけ）**: [slack.md](slack.md)・[axiom.md](axiom.md) に従います。
