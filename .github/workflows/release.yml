@@ -31,6 +31,32 @@ jobs:
         id: release
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+      # Release の本文だけを機能ごとに括り直す（CHANGELOG.md は release-please が書いたまま）。
+      # 括りに失敗しても、本文は release-please のままで、配り（deploy）は止めない（continue-on-error）
+      - name: 組み直しのスクリプトを取り出す
+        if: steps.release.outputs.release_created == 'true'
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Node を用意する
+        if: steps.release.outputs.release_created == 'true'
+        continue-on-error: true
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          # 版の実行に、ほかの実行が書けるキャッシュを持ち込まない（依存も入れない）
+          package-manager-cache: false
+      - name: Release の本文を機能ごとに括る
+        if: steps.release.outputs.release_created == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ steps.release.outputs.tag_name }}
+          RELEASE_BODY: ${{ steps.release.outputs.body }}
+        run: |
+          node --experimental-strip-types --no-warnings scripts/release-notes.ts > "$RUNNER_TEMP/release-notes.md"
+          gh release edit "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/release-notes.md"
 
   deploy:
     needs: release-please

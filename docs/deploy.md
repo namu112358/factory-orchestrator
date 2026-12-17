@@ -12,7 +12,9 @@ main への push では配りません。配るのは、版を出したときと
 2. 版の PR は `GITHUB_TOKEN` で作るので、CI と Pullfrog は動かず、Mergify もマージしません（作った人とブランチが条件に合わない）。**版の PR をマージするのは人**で、それが「この版を配る」判断です。マージの前に、変更履歴と、当てていないマイグレーション（`migrations/`）が入っていないかを読みます。
 3. マージした push で、release-please がタグと GitHub Release を作り、同じ実行の中で Deploy を呼びます（`GITHUB_TOKEN` で作った Release は、`release` の出来事でほかのワークフローを起こさないため）。
 
-版と変更履歴は、PR の題（squash の commit の題）から作ります。題は `<種類>: <題>`（`<種類>(<scope>): <題>` も可）にします。種類は `release-please-config.json` の `changelog-sections` にあるものだけで、PR の CI の `check` が確かめます。`feat`（版の 2 つ目の数を上げる）・`fix`・`perf`・`revert` が変更履歴に出ます。ほか（`docs`・`ci`・`chore` など）は出ません。
+版と変更履歴は、PR の題（squash の commit の題）から作ります。題は `<種類>(<scope>): <題>` にします。種類は `release-please-config.json` の `changelog-sections` に、scope は `release-scopes.json` にあるものだけで、PR の CI の `check` が確かめます。`feat`（版の 2 つ目の数を上げる）・`fix`・`perf`・`revert` が変更履歴に出て、scope が要ります。ほか（`docs`・`ci`・`chore` など）は出ず、scope を省けます。
+
+Release の本文は、Release を作った後に、scope の機能ごと（`release-scopes.json` の順）に種類と変更の表へ組み直します（`scripts/release-notes.ts`）。括りはラベルでなく題から作ります（題は CI が確かめるので付け忘れが無い。GitHub の自動のリリースノートは行ごとに作った人の名前を出す）。`CHANGELOG.md` は release-please が書いたまま（種類の下に太字の scope）にします（版の PR を毎回書き換えるより壊れにくい）。組み直しに失敗しても、本文が release-please のままになるだけで、配りは止まりません。
 
 ## 置き場
 
