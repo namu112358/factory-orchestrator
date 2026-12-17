@@ -11,6 +11,11 @@
   "account_id": "00000000000000000000000000000000",
   // wrangler の利用の記録を Cloudflare へ送らない
   "send_metrics": false,
+  // Worker のログ（console と呼び出しの記録）を Cloudflare に残す。キューの受け手が Axiom に送れたか諦めたかなど、
+  // 数だけでは見分けられないことを後から引くため。配りは設定のファイルで上書きするので、ダッシュボードで有効にしても消える
+  "observability": {
+    "logs": { "enabled": true, "invocation_logs": true, "head_sampling_rate": 1 },
+  },
 
   // 指揮の Durable Object（Issue ごとの番と期限を SQLite に持つ）
   "durable_objects": {
