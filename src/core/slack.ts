@@ -456,16 +456,18 @@ function byPeople<E extends Entry, T extends Entry>(
   item: (entry: E, meta: IssueMeta) => T,
 ): { count: number; groups: Group<T>[] } {
   const byIssue = new Map(metas.filter((m) => m.open).map((m) => [m.issue, m] as const));
-  const groups = new Map<string, { login: string; items: T[] }>();
+  /** 人の行は項目を入れるときに作るので、items は空にならない */
+  const groups = new Map<string, { login: string; items: [T, ...T[]] }>();
   const issues = new Set<number>();
   for (const entry of entries) {
     const meta = byIssue.get(entry.issue);
     if (!meta) continue;
     for (const login of meta.people) {
       const key = login.toLowerCase();
-      const group = groups.get(key) ?? { login, items: [] };
-      group.items.push(item(entry, meta));
-      groups.set(key, group);
+      const added = item(entry, meta);
+      const group = groups.get(key);
+      if (group) group.items.push(added);
+      else groups.set(key, { login, items: [added] });
       issues.add(entry.issue);
     }
   }

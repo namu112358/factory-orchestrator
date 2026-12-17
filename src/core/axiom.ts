@@ -147,14 +147,15 @@ export function withFactory(
   const ids = sessionIdsByResource(kind, input);
   let added = 0;
   const resources = arrayOf(input, layout.resources).map((r, i) => {
-    if (!isObject(r) || (ids[i] ?? []).length === 0) return r;
+    const sessionIds = ids[i] ?? [];
+    if (!isObject(r) || sessionIds.length === 0) return r;
     const runs = new Map<string, SessionRun>();
-    for (const id of ids[i]) {
+    for (const id of sessionIds) {
       const found = runOf(id);
       if (found) runs.set(`${found.issue}/${found.run}`, found);
     }
-    if (runs.size !== 1) return r;
     const [found] = runs.values();
+    if (runs.size !== 1 || found === undefined) return r;
     const resource = isObject(r.resource) ? r.resource : {};
     const attributes = Array.isArray(resource.attributes) ? resource.attributes : [];
     added++;
