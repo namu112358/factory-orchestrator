@@ -110,12 +110,12 @@ describe("POST /otlp/v1/logs・/otlp/v1/metrics の鍵と形", () => {
 
   it("protobuf・圧縮は 415", async () => {
     const proto = await handleOtlpLogs(
-      request("/otlp/v1/logs", "\x0a\x00", { type: "application/x-protobuf" }),
+      request("/otlp/v1/logs", "\u000A\u0000", { type: "application/x-protobuf" }),
       otlpEnv,
     );
     expect(proto.status).toBe(415);
     const metrics = await handleOtlpMetrics(
-      request("/otlp/v1/metrics", "\x0a\x00", { type: "application/x-protobuf" }),
+      request("/otlp/v1/metrics", "\u000A\u0000", { type: "application/x-protobuf" }),
       otlpEnv,
     );
     expect(metrics.status).toBe(415);

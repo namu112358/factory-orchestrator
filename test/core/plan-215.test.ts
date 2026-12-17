@@ -7,8 +7,8 @@ import { describe, it } from "node:test";
 
 import { LABELS } from "../../src/core/labels.ts";
 import type { Observed, ObservedPull } from "../../src/core/observe.ts";
-import { plan, type Ledger, type Plan, type PlanAction, type RunRow } from "../../src/core/plan.ts";
 import { emptyLedger } from "../../src/core/plan-ledger.ts";
+import { plan, type Ledger, type Plan, type PlanAction, type RunRow } from "../../src/core/plan.ts";
 import { MAX_EXPIRED } from "../../src/core/rules.ts";
 
 const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);
@@ -82,7 +82,7 @@ const now = T0 + 3 * HOUR + MIN;
 
 describe("期限切れの後の出し直しと、閉じた PR（Issue #215）", () => {
   it("前提: 続いた期限切れは MAX_EXPIRED 未満", () => {
-    assert.ok(1 < MAX_EXPIRED);
+    assert.ok(MAX_EXPIRED > 1);
   });
 
   it("PR がマージされずに閉じている: 出し直さず、人待ち（pr-closed）", () => {

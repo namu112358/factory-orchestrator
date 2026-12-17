@@ -230,7 +230,7 @@ export async function forwardPending(
       }
     }
     if (results.length < limit) return result;
-    const last: PendingRow = results[results.length - 1];
+    const last: PendingRow = results.at(-1)!;
     cursor = { receivedAt: last.received_at, deliveryId: last.delivery_id };
   }
 }

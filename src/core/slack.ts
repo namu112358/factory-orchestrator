@@ -1,4 +1,5 @@
 import * as v from "valibot";
+
 import { backoffSeconds, DEFAULT_RETRY_AFTER_SECONDS, retryAfterSeconds } from "./dispatch.ts";
 import { SLACK_DEF } from "./flow.ts";
 import { occupiesSlot, type Owners, slotKindOf } from "./gate.ts";
@@ -82,10 +83,10 @@ export function digestChannel(text: string | undefined): string | null {
 }
 
 type Json = Record<string, unknown>;
-const obj = (v: unknown): Json | null =>
-  typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Json) : null;
-const pos = (v: unknown): number | null =>
-  typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : null;
+const obj = (x: unknown): Json | null =>
+  typeof x === "object" && x !== null && !Array.isArray(x) ? (x as Json) : null;
+const pos = (x: unknown): number | null =>
+  typeof x === "number" && Number.isSafeInteger(x) && x > 0 ? x : null;
 
 export const MAX_TITLE = 100;
 
@@ -120,7 +121,7 @@ export function escapeSlack(text: string): string {
 }
 
 const shortTitle = (title: string): string => {
-  const one = title.replace(/\s+/g, " ").trim();
+  const one = title.replaceAll(/\s+/g, " ").trim();
   return escapeSlack(one.length > MAX_TITLE ? `${one.slice(0, MAX_TITLE)}…` : one);
 };
 
@@ -427,7 +428,8 @@ const DigestSchema = record(DIGEST_ENTRIES);
 export type Digest = v.InferOutput<typeof DigestSchema>;
 
 /** 85000 → `85,000` */
-const grouped = (n: number): string => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+const grouped = (n: number): string =>
+  String(Math.round(n)).replaceAll(/\B(?=(\d{3})+(?!\d))/g, ",");
 
 /** 例 `指揮の SQLite: 今日の書きの行が上限の 85%（85,000 / 100,000）`。しきい値を超えていなければ null */
 export function sqlUsageLine(u: SqlUsage): string | null {
@@ -526,13 +528,13 @@ export function digestText(
   if (usage !== null) lines.push(usage);
   const section = <T extends Entry & { title: string }>(
     heading: string,
-    count: number,
+    total: number,
     groups: readonly Group<T>[],
     detail: (item: T) => string,
   ) => {
-    if (count === 0) return;
+    if (total === 0) return;
     if (lines.length > 0) lines.push("");
-    lines.push(`${heading}（${count} 件）`);
+    lines.push(`${heading}（${total} 件）`);
     for (const g of groups) {
       const id = users.get(g.login.toLowerCase());
       const who = id ? `<@${id}>` : escapeSlack(g.login);

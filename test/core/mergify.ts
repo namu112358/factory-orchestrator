@@ -65,7 +65,7 @@ function block(ls: Line[], at: number, indent: number): [Yaml, number] {
     }
     return [list, i];
   }
-  const map: { [key: string]: Yaml } = {};
+  const map: Record<string, Yaml> = {};
   let i = at;
   while (i < ls.length && ls[i].indent === indent) {
     const line = ls[i];
@@ -94,7 +94,7 @@ export function parseYaml(source: string): Yaml {
   return value;
 }
 
-const isMap = (v: Yaml | undefined): v is { [key: string]: Yaml } =>
+const isMap = (v: Yaml | undefined): v is Record<string, Yaml> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
 function strings(v: Yaml | undefined, what: string): string[] {

@@ -46,14 +46,14 @@ export const splitStatements = (sql: string): Statement[] => {
     const next = sql[i + 1];
     if (c === "-" && next === "-") {
       const end = sql.indexOf("\n", i);
-      i = end < 0 ? sql.length : end;
+      i = end === -1 ? sql.length : end;
       text += " ";
       masked += " ";
       continue;
     }
     if (c === "/" && next === "*") {
       const end = sql.indexOf("*/", i + 2);
-      i = end < 0 ? sql.length : end + 2;
+      i = end === -1 ? sql.length : end + 2;
       text += " ";
       masked += " ";
       continue;
@@ -105,7 +105,7 @@ const NAME = String.raw`(?:[A-Za-z_][\w$]*\.)?("(?:[^"]|"")+"|\x60[^\x60]+\x60|\
 
 const unquote = (raw: string): string => {
   const first = raw[0];
-  if (first === '"') return raw.slice(1, -1).replace(/""/g, '"').toLowerCase();
+  if (first === '"') return raw.slice(1, -1).replaceAll('""', '"').toLowerCase();
   if (first === "`" || first === "[") return raw.slice(1, -1).toLowerCase();
   return raw.toLowerCase();
 };
@@ -185,11 +185,11 @@ export const autoIndexCount = (body: string): number => {
   for (const part of parts) {
     const c = constraintRe.exec(part);
     if (c) {
-      const kind = c[1]!.toUpperCase().replace(/\s+/g, " ");
+      const kind = c[1]!.toUpperCase().replaceAll(/\s+/g, " ");
       if (kind === "UNIQUE") n++;
       if (kind === "PRIMARY KEY") {
         const open = part.indexOf("(");
-        const cols = open < 0 ? [] : splitTop(part.slice(open + 1, matchParen(part, open)));
+        const cols = open === -1 ? [] : splitTop(part.slice(open + 1, matchParen(part, open)));
         const only = cols.length === 1 ? /^\S+/.exec(cols[0]!)?.[0] : undefined;
         const rowid = only !== undefined && types.get(unquote(only)) === "INTEGER";
         if (!rowid) n++;
@@ -238,7 +238,7 @@ export type Estimate =
 export type RowCounts = ReadonlyMap<string, number>;
 
 const headOf = (text: string): string => {
-  const one = text.replace(/\s+/g, " ").trim();
+  const one = text.replaceAll(/\s+/g, " ").trim();
   return one.length > 80 ? `${one.slice(0, 77)}...` : one;
 };
 
@@ -349,7 +349,7 @@ const apply = (ctx: Ctx, st: Statement): Result => {
     };
     ctx.schema.tables.set(name, t);
     const open = s.indexOf("(", m[0].length - 1);
-    if (open >= 0) {
+    if (open !== -1) {
       const auto = autoIndexCount(s.slice(open + 1, matchParen(s, open)));
       for (let i = 1; i <= auto; i++) addIndex(ctx, name, `sqlite_autoindex_${name}_${i}`);
     }
@@ -589,25 +589,29 @@ export const parseArgs = (argv: readonly string[]): Options => {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     switch (arg) {
-      case "--rows":
+      case "--rows": {
         opts.rows.push(parseRowsArg(value(i++, arg)));
         break;
-      case "--rows-file":
+      }
+      case "--rows-file": {
         opts.rowsFiles.push(value(i++, arg));
         break;
+      }
       case "--remaining": {
         const v = value(i++, arg);
         if (!/^\d+$/.test(v)) throw new Error(`--remaining は 0 以上の整数: ${v}`);
         opts.remaining = Number(v);
         break;
       }
-      case "--schema-dir":
+      case "--schema-dir": {
         opts.schemaDir = value(i++, arg);
         break;
-      default:
+      }
+      default: {
         if (arg.startsWith("--")) throw new Error(`知らない引数: ${arg}`);
         if (opts.file !== "") throw new Error(`マイグレーションは 1 つだけ: ${arg}`);
         opts.file = arg;
+      }
     }
   }
   if (opts.file === "") throw new Error(USAGE);

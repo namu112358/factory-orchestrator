@@ -8,7 +8,6 @@
  * 本文は環境変数で受ける（PR の題が入るので、シェルの字に埋め込まない）。
  */
 import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import {
   OTHER_EMOJI,
@@ -43,7 +42,7 @@ const linkCell = (links: string): string => {
 const issueCell = (closes: string): string =>
   [...closes.matchAll(REF)].map(([, text, url]) => `[${text}](${url})`).join(" ");
 
-const cell = (s: string): string => s.replaceAll("|", "\\|");
+const cell = (s: string): string => s.replaceAll("|", String.raw`\|`);
 
 const trimBlank = (lines: string[]): string[] => {
   const out = [...lines];
@@ -59,14 +58,14 @@ export const rewriteNotes = (
 ): string => {
   const lines = body.replaceAll("\r\n", "\n").split("\n");
   const firstSection = lines.findIndex((l) => l.startsWith("### "));
-  const header = trimBlank(firstSection < 0 ? lines : lines.slice(0, firstSection));
+  const header = trimBlank(firstSection === -1 ? lines : lines.slice(0, firstSection));
   const breaking: string[] = [];
   const unread: string[] = [];
   // 種類の見出し → 行。設定に無い見出しは、設定の種類の後ろに出た順で並べる
   const byType = new Map<string, Entry[]>(sections.map((s) => [s.section, []]));
   const typeOf = new Map(sections.map((s) => [s.section, `\`${s.type}\``]));
   let current: string | undefined;
-  for (const line of firstSection < 0 ? [] : lines.slice(firstSection)) {
+  for (const line of firstSection === -1 ? [] : lines.slice(firstSection)) {
     if (line.startsWith("### ")) {
       current = line.slice(4).trim();
       if (!current.includes("BREAKING CHANGES") && !byType.has(current)) byType.set(current, []);
@@ -136,11 +135,11 @@ const main = (): number => {
   return 0;
 };
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
   try {
     process.exitCode = main();
-  } catch (e) {
-    console.error(e instanceof Error ? e.message : e);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;
   }
 }

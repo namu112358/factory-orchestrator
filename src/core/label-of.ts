@@ -146,24 +146,30 @@ export function labelOf(
         : { kind: "keep" };
   switch (phase) {
     case "refine-wait":
-    case "implement-wait":
+    case "implement-wait": {
       return set(null);
-    case "refining":
+    }
+    case "refining": {
       return set(LABELS.inProgress, [LABELS.refine]);
+    }
     case "implementing":
     case "review-wait":
     case "approve-wait":
     case "fix-wait":
-    case "fixing":
+    case "fixing": {
       return set(LABELS.inProgress);
-    case "human-wait":
+    }
+    case "human-wait": {
       return sink.kind === "labels" && wait !== null
         ? set(sink.wait[wait], stake === "merged" ? [LABELS.ready] : [])
         : afterRuns();
-    case "human-driven":
+    }
+    case "human-driven": {
       return afterRuns();
-    case "done":
+    }
+    case "done": {
       return set(null, [LABELS.ready, LABELS.refine, LABELS.auto, LABELS.interactive]);
+    }
   }
 }
 
@@ -190,22 +196,27 @@ export const DEFAULT_STATUS_NAMES: StatusNames = {
 export function statusOf(phase: Phase, names: StatusNames = DEFAULT_STATUS_NAMES): StatusWant {
   switch (phase) {
     case "refine-wait":
-    case "refining":
+    case "refining": {
       return { category: "backlog", name: names.backlog };
-    case "implement-wait":
+    }
+    case "implement-wait": {
       return { category: "planned", name: names.planned };
+    }
     case "implementing":
     case "fix-wait":
-    case "fixing":
+    case "fixing": {
       return { category: "started", name: names.started };
+    }
     case "review-wait":
-    case "approve-wait":
+    case "approve-wait": {
       // In review の分類は started（In progress と同じ）。名前でも比べるので、In progress から In review へ動かす
       return { category: "started", name: names.review };
+    }
     case "human-wait":
     case "human-driven":
-    case "done":
+    case "done": {
       return null;
+    }
   }
 }
 

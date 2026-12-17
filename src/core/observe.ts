@@ -89,20 +89,20 @@ const time = (v: unknown): number | null => {
 };
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
-const CATEGORIES: readonly StatusCategory[] = [
+const CATEGORIES: ReadonlySet<string> = new Set([
   "backlog",
   "planned",
   "started",
   "completed",
   "not_planned",
-];
+]);
 
 export function readStatus(v: unknown): IssueStatus | null {
   const s = obj(v);
   const name = str(s?.["name"]);
   const category = str(s?.["category"]);
   if (name === null || category === null) return null;
-  return CATEGORIES.includes(category as StatusCategory)
+  return CATEGORIES.has(category as StatusCategory)
     ? { name, category: category as StatusCategory }
     : null;
 }
@@ -212,8 +212,8 @@ const ORDER: readonly CheckState[] = [
 
 function combine(runs: Json[]): Check {
   if (runs.length === 0) return { state: "none", completedAt: null };
-  const states = runs.map(stateOf);
-  const state = ORDER.find((s) => states.includes(s)) ?? "pending";
+  const states = new Set(runs.map(stateOf));
+  const state = ORDER.find((s) => states.has(s)) ?? "pending";
   const done = runs.flatMap((r) => {
     const t = time(r["completed_at"]);
     return t === null ? [] : [t];

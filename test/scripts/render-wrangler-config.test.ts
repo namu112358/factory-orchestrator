@@ -58,7 +58,7 @@ describe("parseJsonc", () => {
   });
 
   it("文字列の中の逃がした引用符を越えて読む", () => {
-    assert.deepEqual(parseJsonc('{ "q": "a\\"//b" }'), { q: 'a"//b' });
+    assert.deepEqual(parseJsonc(String.raw`{ "q": "a\"//b" }`), { q: 'a"//b' });
   });
 
   it("リポジトリの wrangler.jsonc を読める", () => {
@@ -304,7 +304,7 @@ describe("renderConfig", () => {
     assert.equal(r.secrets["ROUTINE_FIRE_PORTS_OTHER2"], "[]");
     assert.ok(r.names.secrets.includes("ROUTINE_FIRE_PORTS_EXAMPLE_USER"));
     assert.ok(r.given.includes("ROUTINE_FIRE_PORTS_BY_LOGIN（2 人）"));
-    assert.ok(!r.given.join().toLowerCase().includes("example"));
+    assert.ok(!r.given.join(",").toLowerCase().includes("example"));
   });
 
   it("名前にログイン名を入れた人ごとの口は止める（ログに出る）。誤りの文は前置きだけ", () => {
@@ -315,7 +315,7 @@ describe("renderConfig", () => {
       const errors = errorsOf({ ...FULL, [name]: "[]" });
       assert.equal(errors.length, 1);
       assert.match(errors[0] ?? "", /ROUTINE_FIRE_PORTS_<…> は名前にログイン名が入り/);
-      assert.ok(!errors.join().includes("EXAMPLE"));
+      assert.ok(!errors.join(",").includes("EXAMPLE"));
     }
   });
 

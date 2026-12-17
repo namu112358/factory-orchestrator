@@ -4,8 +4,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { FakeLabelChange } from "./support/fake-github.ts";
 import { clearRecords, count, Factory, issueLabel, MIN } from "./support/factory.ts";
+import type { FakeLabelChange } from "./support/fake-github.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

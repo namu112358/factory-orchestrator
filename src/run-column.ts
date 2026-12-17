@@ -26,6 +26,7 @@ export async function withRunColumn<T>(write: (column: RunColumn) => Promise<T>)
       throw new AggregateError(
         [error, retryError],
         "D1 に回の列を run でも round でも書けませんでした",
+        { cause: retryError },
       );
     }
   }

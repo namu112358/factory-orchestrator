@@ -97,26 +97,26 @@ const action = (
     o.processedAt ?? null,
   );
 
-const fire = (issue: number, run: number, at: number, reason = "gate", job = "implement") =>
-  action({ type: "fire", issue, run, job, reason, at });
+const fire = (issue: number, runNo: number, at: number, reason = "gate", job = "implement") =>
+  action({ type: "fire", issue, run: runNo, job, reason, at });
 const claimLabel = (issue: number, at: number, reason = "claim") =>
   action({ type: "label", issue, reason, at });
 
-const claimRow = (issue: number, run: number, at: number, claimed = true, job = "implement") =>
+const claimRow = (issue: number, runNo: number, at: number, claimed = true, job = "implement") =>
   env.DB.prepare(
     `INSERT INTO routine_claims (id, issue, run, job, claimed, received_at) VALUES (?, ?, ?, ?, ?, ?)`,
-  ).bind(nextId(), issue, run, claimed ? job : null, claimed ? 1 : 0, at);
+  ).bind(nextId(), issue, runNo, claimed ? job : null, claimed ? 1 : 0, at);
 
 const attempt = (
   issue: number,
-  run: number,
+  runNo: number,
   result: string | null = "fired",
   job = "implement",
   at = 0,
 ) =>
   env.DB.prepare(
     `INSERT INTO routine_fire_attempts (id, issue, run, job, result, called_at) VALUES (?, ?, ?, ?, ?, ?)`,
-  ).bind(nextId(), issue, run, job, result, at);
+  ).bind(nextId(), issue, runNo, job, result, at);
 
 const signal = (kind: string) =>
   env.DB.prepare(
@@ -576,7 +576,7 @@ describe("問い合わせ: 起動の API の上限の余裕（1 時間ごと）"
 
 describe("問い合わせ: 上限（429）で待った回数と長さ（日ごと・口ごと。Issue #201）", () => {
   const day = Date.UTC(2026, 11, 16);
-  const attempt = (o: {
+  const attemptAt = (o: {
     result: string | null;
     at: number;
     port: string | null;
@@ -598,25 +598,25 @@ describe("問い合わせ: 上限（429）で待った回数と長さ（日ご�
   it("日ごと（UTC）・口ごとに、429 の回数と待つ長さの合計を返す。NULL の秒数は数えて合計から外し、NULL の口は 1 つにまとめる", async () => {
     await env.DB.batch([
       // 12-15 の最後のミリ秒（日の境目の手前）
-      attempt({ result: "rate-limited", at: day - 1, port: "default", retryAfter: 60 }),
+      attemptAt({ result: "rate-limited", at: day - 1, port: "default", retryAfter: 60 }),
       // 12-16 の最初のミリ秒から
-      attempt({ result: "rate-limited", at: day, port: "default", retryAfter: 120 }),
-      attempt({ result: "rate-limited", at: day + 5 * MIN, port: "default", retryAfter: null }),
-      attempt({ result: "rate-limited", at: day + 6 * MIN, port: "default#2", retryAfter: 300 }),
-      attempt({
+      attemptAt({ result: "rate-limited", at: day, port: "default", retryAfter: 120 }),
+      attemptAt({ result: "rate-limited", at: day + 5 * MIN, port: "default", retryAfter: null }),
+      attemptAt({ result: "rate-limited", at: day + 6 * MIN, port: "default#2", retryAfter: 300 }),
+      attemptAt({
         result: "rate-limited",
         at: day + 7 * MIN,
         port: "login:dev-a/refine#2",
         retryAfter: 30,
       }),
       // 口を知らない古い行（2 つで 1 つのまとまり。秒数が全部 NULL のまとまりも作る）
-      attempt({ result: "rate-limited", at: day + 8 * MIN, port: null, retryAfter: 45 }),
-      attempt({ result: "rate-limited", at: day + 9 * MIN, port: null, retryAfter: null }),
-      attempt({ result: "rate-limited", at: day - 2, port: "default#2", retryAfter: null }),
+      attemptAt({ result: "rate-limited", at: day + 8 * MIN, port: null, retryAfter: 45 }),
+      attemptAt({ result: "rate-limited", at: day + 9 * MIN, port: null, retryAfter: null }),
+      attemptAt({ result: "rate-limited", at: day - 2, port: "default#2", retryAfter: null }),
       // 429 でない行は数えない
-      attempt({ result: "fired", at: day + 10 * MIN, port: "default" }),
-      attempt({ result: "error", at: day + 11 * MIN, port: "default" }),
-      attempt({ result: null, at: day + 12 * MIN, port: "default" }),
+      attemptAt({ result: "fired", at: day + 10 * MIN, port: "default" }),
+      attemptAt({ result: "error", at: day + 11 * MIN, port: "default" }),
+      attemptAt({ result: null, at: day + 12 * MIN, port: "default" }),
     ]);
     expect(await run(fireRateLimits)).toEqual([
       { day: "2026-12-16", port: "default", rate_limited: 2, wait_seconds: 120 },
@@ -629,7 +629,7 @@ describe("問い合わせ: 上限（429）で待った回数と長さ（日ご�
   });
 
   it("429 を受けた行が無ければ、行を返さない", async () => {
-    await env.DB.batch([attempt({ result: "fired", at: day, port: "default" })]);
+    await env.DB.batch([attemptAt({ result: "fired", at: day, port: "default" })]);
     expect(await run(fireRateLimits)).toEqual([]);
   });
 });

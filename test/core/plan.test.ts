@@ -6,6 +6,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { LABELS } from "../../src/core/labels.ts";
+import type { Check, Observed, ObservedPull } from "../../src/core/observe.ts";
 import {
   type HeadRow,
   type Ledger,
@@ -16,8 +18,6 @@ import {
   type RunRow,
   type WaitRow,
 } from "../../src/core/plan.ts";
-import type { Check, Observed, ObservedPull } from "../../src/core/observe.ts";
-import { LABELS } from "../../src/core/labels.ts";
 import {
   AI_DEADLINE_MS,
   MAX_FIRE_WAIT_MS,
@@ -134,20 +134,20 @@ const firstOf = <K extends PlanAction["type"]>(p: Plan, type: K) =>
 function afterWrites(o: Observed, p: Plan): Observed {
   let labels = [...o.labels];
   let status = o.status;
-  let pr = o.pull;
+  let ready = false;
   for (const a of p.actions) {
     if (a.type === "labels") labels = [...labels.filter((l) => !a.remove.includes(l)), ...a.add];
     if (a.type === "status") status = { name: a.name, category: a.category };
-    if (a.type === "ready" && pr) pr = { ...pr, draft: false };
+    if (a.type === "ready") ready = true;
   }
-  return { ...o, labels, status, pull: pr };
+  return { ...o, labels, status, pull: ready && o.pull ? { ...o.pull, draft: false } : o.pull };
 }
 
 /** 係がラベルを書き終えた時刻も、now にする */
 function afterLedger(l: Ledger, p: Plan, now: number): Ledger {
   let runs = [...l.runs];
   let waits = [...l.waits];
-  let heads = [...l.heads];
+  const heads = [...l.heads];
   let closedAt = l.closedAt;
   for (const a of p.actions) {
     if (a.type === "fire") {

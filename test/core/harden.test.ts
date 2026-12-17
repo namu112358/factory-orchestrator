@@ -22,7 +22,6 @@ import {
   PULLFROG_REVIEWER,
   ROUTINE_PR_AUTHOR,
 } from "../../src/core/rules.ts";
-
 import { parseYaml, readMergify, type MergifyConfig } from "./mergify.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
@@ -296,11 +295,12 @@ describe("G. 直す仕事が PR を探す形（docs/jobs/fix.md）", () => {
       "claude/issue-12-r2",
       "feat/claude/issue-1",
     ];
+    const patternFor = (issue: number): RegExp => new RegExp(`^${branchFor(issue)}${pattern[1]}`);
     for (const issue of [1, 12]) {
       // BRANCH は /claim の答えの branch（既定の設定では claude/issue-<番号>）
-      const docs: RegExp = new RegExp(`^${branchFor(issue)}${pattern[1]}`);
+      const branchPattern = patternFor(issue);
       for (const ref of refs) {
-        assert.equal(docs.test(ref), issueOfBranch(ref) === issue, `${issue} ${ref}`);
+        assert.equal(branchPattern.test(ref), issueOfBranch(ref) === issue, `${issue} ${ref}`);
       }
     }
   });

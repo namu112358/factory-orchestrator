@@ -7,8 +7,8 @@ import { describe, it } from "node:test";
 
 import { LABELS } from "../../src/core/labels.ts";
 import type { Observed, ObservedPull } from "../../src/core/observe.ts";
-import { plan, type Ledger, type Plan, type RunRow, type WaitRow } from "../../src/core/plan.ts";
 import { applyPlan, emptyLedger, waiting } from "../../src/core/plan-ledger.ts";
+import { plan, type Ledger, type Plan, type RunRow, type WaitRow } from "../../src/core/plan.ts";
 import { AI_DEADLINE_MS } from "../../src/core/rules.ts";
 
 const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);
