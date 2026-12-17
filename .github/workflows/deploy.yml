@@ -22,10 +22,11 @@ on:
 permissions:
   contents: read
 
-# 同じ対象への手の配りを重ねない（後から起動したものは、前のものが終わるまで待つ）。
-# 自動の配りは 1 列に並べ、待っているものは、後から来た push のものに置き換わる（main の先頭だけを配る）
+# 手と自動の配りを 1 列に並べる。手の配りが承認を待つ間に自動の配りが割り込むと、後から承認した手の配りが
+# 古い commit に戻したり、当てている途中のマイグレーションを見て自動の配りが飛んだりするため。
+# 待っているものは、後から来たものに置き換わる（main の先頭だけを配る）
 concurrency:
-  group: ${{ github.event_name == 'push' && 'deploy-auto' || format('deploy-{0}', inputs.target) }}
+  group: deploy
   cancel-in-progress: false
 
 jobs:

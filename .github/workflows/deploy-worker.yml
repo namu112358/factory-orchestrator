@@ -43,24 +43,32 @@ jobs:
     outputs:
       pending: ${{ steps.pending.outputs.pending }}
     steps:
-      - name: 手の配りで、自動の配りの環境を選んでいないかを確かめる
-        # 自動の配りの環境には承認が無いので、手の配りで選ぶと、承認なしでマイグレーションを当ててしまう
-        if: ${{ !inputs.auto }}
+      - name: 配る対象の環境が、配り方に合うかを確かめる
+        # 自動の配りの環境には承認が無いので、手の配りで選ぶと、承認なしでマイグレーションを当ててしまう。
+        # 印（環境の Variables の AUTO_DEPLOY=true）を環境の側に置き、リポジトリの変数を消しても守りが効くようにする
         env:
+          AUTO: ${{ inputs.auto }}
+          MARK: ${{ vars.AUTO_DEPLOY }}
           AUTO_ENVS: ${{ vars.AUTO_DEPLOY_ENVIRONMENTS }}
           TARGET: ${{ inputs.target }}
         run: |
-          if ! jq -e 'type == "array"' <<<"${AUTO_ENVS:-[]}" > /dev/null; then
-            echo "変数 AUTO_DEPLOY_ENVIRONMENTS が JSON の配列でない"
-            exit 1
+          listed=false
+          if jq -e --arg t "$TARGET" 'type == "array" and index($t) != null' <<<"${AUTO_ENVS:-[]}" > /dev/null 2>&1; then
+            listed=true
           fi
-          if jq -e --arg t "$TARGET" 'index($t) != null' <<<"${AUTO_ENVS:-[]}" > /dev/null; then
-            {
-              echo "## 配る対象"
-              echo "**\`$TARGET\` は自動の配りの環境（承認なし）なので、手では配らない。** 承認のある環境を選んで起動し直す（docs/deploy.md）。"
-            } >> "$GITHUB_STEP_SUMMARY"
-            exit 1
+          if [ "$AUTO" = "true" ] && [ "$MARK" != "true" ]; then
+            msg="\`$TARGET\` に自動の配りの印（環境の Variables の AUTO_DEPLOY=true）が無いので、自動では配らない"
+          elif [ "$AUTO" != "true" ] && { [ "$MARK" = "true" ] || [ "$listed" = "true" ]; }; then
+            msg="\`$TARGET\` は自動の配りの環境（承認なし）なので、手では配らない。承認のある環境を選んで起動し直す"
+          else
+            exit 0
           fi
+          echo "$msg"
+          {
+            echo "## 配る対象"
+            echo "**$msg**（docs/deploy.md）。"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

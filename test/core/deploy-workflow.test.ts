@@ -2,9 +2,13 @@
  * 配りのワークフローの守り。自動の配りは承認の無い環境で動くので、マイグレーションを当てる段と、
  * 当てていないものがあるときの配りが、自動では動かないことを確かめる。
  * 字の形で見る（YAML の読み手を依存に足さないため。段の書き方を変えたら、ここも合わせる）。
+ * 環境を確かめる段だけは、中のスクリプトを bash で流して確かめる（jq を使う）。
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
@@ -27,6 +31,35 @@ const steps = (job: string): string[] => job.split(/\n(?= {6}- (?:name|uses|run)
 
 const ifOf = (text: string): string | undefined => /\n {4,8}if: (.*)/.exec(`\n${text}`)?.[1];
 
+/** 段の `run: |` の中身（字下げを外す） */
+function runOf(step: string): string {
+  const lines = step.split("\n");
+  const at = lines.findIndex((l) => /^ {8}run: \|$/.test(l));
+  assert.ok(at >= 0, "run: | が無い");
+  const body: string[] = [];
+  for (const l of lines.slice(at + 1)) {
+    if (l.trim() !== "" && !l.startsWith(" ".repeat(10))) break;
+    body.push(l.slice(10));
+  }
+  return body.join("\n");
+}
+
+/** GitHub の bash と同じ形（-eo pipefail）で流し、終わりの値とまとめを返す */
+function runBash(script: string, env: Record<string, string>): { code: number; summary: string } {
+  const summaryFile = join(mkdtempSync(join(tmpdir(), "deploy-guard-")), "summary.md");
+  const r = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
+    env: { PATH: process.env.PATH ?? "", GITHUB_STEP_SUMMARY: summaryFile, ...env },
+    encoding: "utf8",
+  });
+  let summary = "";
+  try {
+    summary = readFileSync(summaryFile, "utf8");
+  } catch {
+    // 書かなかった
+  }
+  return { code: r.status ?? -1, summary };
+}
+
 describe("deploy-worker.yml（1 つの Worker に配る）", () => {
   const j = jobs(worker);
 
@@ -45,11 +78,40 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
     assert.ok(others.every(([, text]) => !text.includes("wrangler deploy")));
   });
 
-  it("手の配りは、最初の段で自動の配りの環境を断る", () => {
+  describe("最初の段で、配る対象の環境が配り方に合うかを確かめる", () => {
     const first = steps(j.get("estimate") ?? "")[0] ?? "";
-    assert.equal(ifOf(first), "${{ !inputs.auto }}");
-    assert.ok(first.includes("vars.AUTO_DEPLOY_ENVIRONMENTS"));
-    assert.ok(first.includes("exit 1"));
+    const script = runOf(first);
+    const guard = (auto: boolean, mark: string, envs: string) =>
+      runBash(script, { AUTO: String(auto), MARK: mark, AUTO_ENVS: envs, TARGET: "w-auto" });
+
+    it("どちらの配りでも、チェックアウトより前に流れる", () => {
+      assert.equal(ifOf(first), undefined);
+      assert.ok(first.includes("${{ vars.AUTO_DEPLOY }}"));
+      assert.ok(first.includes("${{ vars.AUTO_DEPLOY_ENVIRONMENTS }}"));
+    });
+
+    it("手の配りは、印のある環境を断る（リポジトリの変数を消した後も）", () => {
+      const r = guard(false, "true", "");
+      assert.equal(r.code, 1);
+      assert.match(r.summary, /手では配らない/);
+    });
+
+    it("手の配りは、リポジトリの変数に並んだ環境を断る（印が無くても）", () => {
+      assert.equal(guard(false, "", '["w-auto"]').code, 1);
+    });
+
+    it("手の配りは、印も無く並んでもいない環境なら通す（変数が壊れていても）", () => {
+      assert.equal(guard(false, "", "").code, 0);
+      assert.equal(guard(false, "", '["other"]').code, 0);
+      assert.equal(guard(false, "", "not json").code, 0);
+    });
+
+    it("自動の配りは、印のある環境だけに配る", () => {
+      assert.equal(guard(true, "true", '["w-auto"]').code, 0);
+      const r = guard(true, "", '["w-auto"]');
+      assert.equal(r.code, 1);
+      assert.match(r.summary, /自動では配らない/);
+    });
   });
 
   it("見積もりは手の配りだけ", () => {
@@ -76,6 +138,10 @@ describe("deploy.yml（起動のしかた）", () => {
       "github.event_name == 'push' && vars.AUTO_DEPLOY_ENVIRONMENTS != '' && vars.AUTO_DEPLOY_ENVIRONMENTS != '[]'",
     );
     assert.match(auto, /\n {6}auto: true\n?/);
+  });
+
+  it("手と自動の配りは 1 列に並ぶ（取り消さない）", () => {
+    assert.match(caller, /\nconcurrency:\n {2}group: deploy\n {2}cancel-in-progress: false\n/);
   });
 
   it("push は main だけ", () => {
