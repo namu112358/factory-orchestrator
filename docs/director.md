@@ -106,7 +106,6 @@ Routine が動いている間に人が止めたら（`needs:*` を付けた・`i
 - **Routine が自分で理由のラベルを付けて止まった**: 理由のラベル（`needs:answer`・`needs:help`）が付いていて、台帳に解いていない人待ちが無く、最後に終わった回の終わり方がその理由の人待ちを求めている（`blocked` → 答え待ちなど）なら、「人が止めた」でなく、その理由の人待ちとして記録する（ラベルは書き終えたもの）。人が 1 回外せば解ける。係が人待ちに入るときに理由のラベルがもう付いていれば、書き終えたものとする。
 - **解いた人待ちのラベルの外し終え**: 解いた人待ちの理由のラベルが今の姿に無ければ、外し終えたとして台帳に書く（`label-cleared`）。係の外す写しが捨てられても、後で人が付けたラベルを係の消し残しと読まない。
 - **PR を開いた実装の回が、まだ終わりを知らせていない**: その回が生きている間（取った・最後の生存から 20 分）は、PR をその回に任せてレビュー待ち（直しも Ready もしない）。黙ったら PR の事実で決める。人が止めたら、この回も「止めた」で終えて降ろす。
-  - 実装のセッションが `/done` の後も自分の PR を見張って直す形（直しの回を起動しない）の調べと案は [pr-watch.md](pr-watch.md)（Issue #311。係の動きは変えていない）。
 - 係が人待ちに入るときに、理由のラベルが前の人待ちの消し残し（外す途中）なら、書き終えたものに数えない（書き直す）。
 - 理由のラベルを書く写しが、人待ちを解いた後に流れたら、付いたラベルは係の消し残しとして外す（`src/director-plan.ts` の `labelWritten`）。
 
@@ -268,7 +267,7 @@ curl -H "Authorization: Bearer $STATE_READ_KEY" https://<worker>/board > board.h
 | `status_writes`                                            | ステータスの書き込み（新しい表。`github_writes` の `kind` は CHECK で増やせないため）                                                                          |
 | `plan_shadow`                                              | 見直しごとに 1 行（`engine` = `plan`。合図・読んだ回数・状態の名前・待ちの仕事・すること・回の番号。`turn`・`work`・`passed`・`rule_phase`・`agree` は NULL）  |
 
-工程の時間を、この記録から出す問い合わせは [plan-durations.md](plan-durations.md) にあります。
+工程の時間を、この記録から出す問い合わせは `queries/plan-durations-by-issue.sql`・`queries/plan-durations-by-phase.sql` です。
 
 `plan_shadow` の時間の列（Issue #196。`migrations/0028_plan_review_durations.sql`）:
 
