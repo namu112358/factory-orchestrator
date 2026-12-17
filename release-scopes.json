@@ -83,7 +83,11 @@
         "src/slack-action.ts",
         "src/core/slack.ts",
         "src/core/slack-action.ts",
-        "src/core/reconcile-window.ts"
+        "src/core/reconcile-window.ts",
+        "src/slack-answer.ts",
+        "src/slack-edge.ts",
+        "src/core/slack-answer.ts",
+        "src/core/questions.ts"
       ]
     },
     {

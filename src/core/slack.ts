@@ -6,7 +6,7 @@ import { loginKey } from "./person.ts";
 import type { Limits } from "./ports.ts";
 import { APPROVAL_REMIND_MS, HUMAN_REMIND_MS } from "./rules.ts";
 import { finiteNumber, intAtLeast, nonEmptyText, positiveInt, record } from "./schema.ts";
-import { CONTINUE_ACTION_ID, continueValue, releaseKindOf } from "./slack-action.ts";
+import { type ActionButton, actionButtons } from "./slack-action.ts";
 import { occupiesSlot, type Owners, slotKindOf } from "./slot.ts";
 import { usageAlerts } from "./sql-usage.ts";
 import type { IssueState } from "./types.ts";
@@ -147,8 +147,10 @@ export type DmInput = {
   remind?: boolean;
   /** 問いを書いたコメントの文（逃がす前）。読めなかったときは持たない */
   question?: string;
-  /** 人の番の入りの id（再通知の印は外したもの）。あれば「答えた・続ける」のボタンを出す */
+  /** 人の番の入りの id（再通知の印は外したもの）。あれば「答えた・続ける」（答え待ちは「答える」も）のボタンを出す */
   entry?: string;
+  /** 問いを書いたコメントの番号。「答える」の入力欄が、開くときに GitHub から読む */
+  commentId?: number | undefined;
 };
 
 const dmLines = (input: DmInput): string[] => {
@@ -172,15 +174,6 @@ type LinkButton = {
   url: string;
 };
 
-/** 押すと Worker の `POST /slack` に届く */
-type ActionButton = {
-  type: "button";
-  text: { type: "plain_text"; text: string };
-  action_id: string;
-  value: string;
-  style: "primary";
-};
-
 export type DmBlock =
   | { type: "section"; text: { type: "mrkdwn"; text: string } }
   | { type: "actions"; elements: (LinkButton | ActionButton)[] };
@@ -191,24 +184,12 @@ const linkButton = (text: string, url: string): LinkButton => ({
   url,
 });
 
-/** 人が外すと続く人の番だけに出す（Approve 待ち・外して続かない理由には出さない） */
-function continueButton(input: DmInput): ActionButton | null {
-  const wait = input.reason === "approval" ? null : releaseKindOf(input.reason);
-  if (wait === null || input.entry === undefined) return null;
-  return {
-    type: "button",
-    text: { type: "plain_text", text: "答えた・続ける" },
-    action_id: CONTINUE_ACTION_ID,
-    value: continueValue({ issue: input.issue, entry: input.entry, wait }),
-    style: "primary",
-  };
-}
-
 /** リンクのボタンは押しても Worker に届かない（URL を開くだけ） */
 export function dmBlocks(input: DmInput): DmBlock[] {
-  const action = continueButton(input);
-  const buttons: (LinkButton | ActionButton)[] = action === null ? [] : [action];
-  buttons.push(linkButton("Issue を開く", issueUrl(input.repository, input.issue)));
+  const buttons: (LinkButton | ActionButton)[] = [
+    ...actionButtons(input),
+    linkButton("Issue を開く", issueUrl(input.repository, input.issue)),
+  ];
   if (input.pr !== null) buttons.push(linkButton("PR を開く", pullUrl(input.repository, input.pr)));
   const question = input.question === undefined ? null : questionText(input.question);
   return [
