@@ -1,4 +1,5 @@
 # zizmor の個別の除外。ルールごと・場所ごとに、理由を添えて除く（一括の無効化はしない）。
+# 場所は行の番号で指す。配りのワークフローの行がずれたら、ここの番号も合わせる（ずれると指摘がまた出て、check が落ちる）。
 rules:
   # 配りの値は GitHub の環境の Secrets・Variables を名前で選んで渡す（docs/deploy.md）。
   # 名前の表は src/core/env-names.ts で、表に無い名前は scripts/render-wrangler-config.ts が止める
@@ -16,8 +17,8 @@ rules:
     ignore:
       - deploy.yml:91
       - release.yml:40
-  # pullfrog.yml は Pullfrog が入れたもので編集しない決まり（AGENTS.md）。
-  # 指摘は Action を commit の SHA で固定していないことだけで、直せないのでこのファイルの分だけ除く
+  # pullfrog.yml は Pullfrog が入れたファイルで、手で編集しない（Issue #381）。
+  # 指摘は Action を commit の SHA で固定していないことだけで、こちらでは直せないので、このファイルの分だけ除く
   unpinned-uses:
     ignore:
       - pullfrog.yml
