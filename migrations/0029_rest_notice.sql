@@ -4,10 +4,7 @@
 --
 -- SQLite は CHECK を ALTER で変えられないので、0025_repository.sql と同じく _next の表を作って移し替える。
 -- 主キー（repository, id）・索引（slack_notices_issue・slack_notices_kind）・移る間の一意の索引（slack_notices_single）を
--- 元どおりに作る。slack_notices_single は migrations-next/0026_repository_split.sql が消す（0026 はこのファイルを作り直さない）。
--- 0026 をこのファイルより先に当てた後なら、最後の slack_notices_single の文は流さない（手で消す）。
---
--- 番号: 0026 は migrations-next/0026_repository_split.sql に取ってあるので、続きの 0029 にする。
+-- 元どおりに作る。slack_notices_single は、このファイルより後に当たる 0031_repository_split.sql が消す。
 --
 -- 配る順: 先にこのマイグレーションを当て、その後で Worker を配る（逆にすると、配った Worker の kind 'rest' の書き込みが
 --   CHECK で落ちる）。前の版の Worker は 'rest' を書かないので、当てた後も書ける。

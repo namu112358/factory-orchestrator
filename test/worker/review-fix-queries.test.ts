@@ -4,7 +4,6 @@ import { beforeEach, describe, expect, it } from "vitest";
 import reviewFixByIssue from "../../queries/review-fix-by-issue.sql?raw";
 
 // 問い合わせは queries/review-fix-by-issue.sql をそのまま流す（ここには書き写さない）。期待の値は、下の見本の行から手で計算したもの。
-// 移る間の一意の索引（migrations/0025_repository.sql の *_single）があるので、別のリポジトリの行でも pr・(pr, sha)・(issue, run) は重ねない。
 const A = "owner/a";
 const B = "owner/b";
 

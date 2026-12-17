@@ -22,14 +22,14 @@
 --   (minute, port, method, status, reason, key_kind)）で書く。SQLite は、ON CONFLICT の鍵に合う一意の制約が無いと、文ごと落とす
 --   （受け箱と同じ batch の Webhook・/signal・OTLP の記録まで落ちる）。そこで、作り直した表に、前の鍵の一意の索引（*_single）を
 --   最後に足す。1 つのリポジトリの間は、前の Worker も新しい Worker も書ける。この索引は 2 つのリポジトリの場面と両立しない
---   （別のリポジトリの同じ番号を断る）ので、2 つめのリポジトリを配る前に migrations-next/0026_repository_split.sql で消す。
+--   （別のリポジトリの同じ番号を断る）ので、2 つめのリポジトリを配る前に 0031_repository_split.sql で消す。
 --
 -- 当て直し: 落ちた後に流し直せるよう、ビュー・索引・作り直しの途中の表は IF EXISTS・IF NOT EXISTS で書く。列を足す文
 --   （ALTER TABLE ... ADD COLUMN）だけは SQLite で条件を付けられないので、途中で止まったときの手順は docs/repositories.md。
 --
 -- 配る順（docs/repositories.md）: queries/repository-precheck.sql で確かめる → このマイグレーションを当てる →
 --   queries/backfill-repository.sql を流す → すぐに Worker を配る → 配った直後に backfill-repository.sql をもう 1 度流す →
---   落ち着いたら（2 つめのリポジトリを配る前に）0026 を当てる。
+--   落ち着いたら（2 つめのリポジトリを配る前に）0031_repository_split.sql を当てる。
 
 -- 1. ビューを消す（16・19 で作ったもの。7 で作り直す）
 DROP VIEW IF EXISTS review_rounds;
@@ -412,7 +412,7 @@ SELECT
 FROM turn_transitions
 WINDOW w AS (PARTITION BY repository, issue ORDER BY at, rowid);
 
--- 8. 移る間の一意の索引（前の鍵。上の「移る間の一意の索引」。migrations-next/0026_repository_split.sql で消す）
+-- 8. 移る間の一意の索引（前の鍵。上の「移る間の一意の索引」。0031_repository_split.sql で消す）
 CREATE UNIQUE INDEX IF NOT EXISTS director_inbox_single ON director_inbox (delivery_id);
 CREATE UNIQUE INDEX IF NOT EXISTS runs_single ON runs (issue, run);
 CREATE UNIQUE INDEX IF NOT EXISTS pull_requests_single ON pull_requests (pr);
