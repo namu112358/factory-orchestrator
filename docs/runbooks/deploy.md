@@ -34,7 +34,7 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 
 名前ごとの置き場は、配りのまとめ（`estimate`）の「置き場の一覧」に毎回出ます（表から作る。値の誤りで止まったときも出る）。
 
-- `<名前>` に使える名前と、秘密の値か変数か・`hidden` か・要るか・用途は、`src/core/env-names.ts` の表 1 か所にあります。表に無い名前・頭の違う名前（秘密の値を `WORKER_VAR_` に置いたなど）は、配る前に止まります。GitHub の名前は `GITHUB_` で始められないので、頭を付けています。
+- `<名前>` に使える名前と、秘密の値か変数か・`hidden` か・要るか・用途は、`src/repository/core/env-names.ts` の表 1 か所にあります。表に無い名前・頭の違う名前（秘密の値を `WORKER_VAR_` に置いたなど）は、配る前に止まります。GitHub の名前は `GITHUB_` で始められないので、頭を付けています。
 - 入・切の値は、どれも `true` か `false` で書きます。ほかの値（`1` など）は止まります。
 - Worker ごとに要るもの: 秘密の値は `wrangler.jsonc` の `secrets.required` の 6 つ、変数は `WORKER_VAR_DIRECTOR_MODE`（`live` か `shadow`）・`WORKER_VAR_ROUTINE_FIRE_URL`・`WORKER_VAR_WORKER_PUBLIC_URL`・`WORKER_VAR_GITHUB_REPOSITORY`。ほかは、使う機能のものだけ置きます。
 - 人ごとの起動の口（`ROUTINE_FIRE_PORTS_<ログイン名>`）だけは、名前にログイン名が入るので、Secrets の `ROUTINE_FIRE_PORTS_BY_LOGIN` に、ログイン名を鍵にした JSON でまとめて置きます（配りが人ごとに分けて入れる。[routines.md](../design/routines.md) の「口を登録する手順」）。

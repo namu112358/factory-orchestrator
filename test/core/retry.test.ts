@@ -6,7 +6,7 @@ import {
   isPermanentD1Error,
   MISSING_METHOD_RETRIES,
   MISSING_METHOD_RETRY_WAIT_MS,
-} from "../../src/core/retry.ts";
+} from "../../src/d1/core/retry.ts";
 
 describe("isPermanentD1Error（Issue #249）", () => {
   it("何度書いても落ちる誤り（制約・表や列が無い・文の誤り・値の型や数）", () => {

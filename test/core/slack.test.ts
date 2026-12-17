@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
-import { initialState } from "../../src/core/gate.ts";
+import { initialState } from "../../src/director/core/gate.ts";
+import type { IssueState } from "../../src/flow/core/types.ts";
 import {
   ACTION_TEXT,
   classifySlack,
@@ -44,8 +45,7 @@ import {
   type HumanReason,
   type IssueMeta,
   type QueueStats,
-} from "../../src/core/slack.ts";
-import type { IssueState } from "../../src/core/types.ts";
+} from "../../src/slack/core/slack.ts";
 
 const HOUR = 3_600_000;
 const T = Date.UTC(2031, 0, 6, 9, 0);

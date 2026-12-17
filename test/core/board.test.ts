@@ -13,7 +13,7 @@ import {
   usageByOwner,
   type BoardRow,
   type BoardSnapshot,
-} from "../../src/core/board.ts";
+} from "../../src/telemetry/core/board.ts";
 
 const NOW = Date.UTC(2026, 11, 16, 8, 0, 0);
 

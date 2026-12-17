@@ -2,7 +2,7 @@
 --
 -- 何が分かるか:
 --   どの種類のイベントが otel_events の行を使っているか。D1 の 1 日の書き込みを減らすときに、書かない種類を選ぶのに使う
---   （今は、断っていない許可の判定（claude_code.tool_decision）を書かない。src/core/d1-writes.ts の keepOtelEvent）。
+--   （今は、断っていない許可の判定（claude_code.tool_decision）を書かない。src/d1/core/d1-writes.ts の keepOtelEvent）。
 --
 -- 読み方（1 行 = 日と名前。day の新しい順、同じ日は rows の多い順）:
 --   day         日（UTC。'YYYY-MM-DD'。受けた時刻 received_at で決める）

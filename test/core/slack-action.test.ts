@@ -15,8 +15,13 @@ import {
   slackContinue,
   verifySlackSignature,
   type ActionButton,
-} from "../../src/core/slack-action.ts";
-import { dmBlocks, type DmInput, HUMAN_REASONS, parseSlackUsers } from "../../src/core/slack.ts";
+} from "../../src/slack/core/slack-action.ts";
+import {
+  dmBlocks,
+  type DmInput,
+  HUMAN_REASONS,
+  parseSlackUsers,
+} from "../../src/slack/core/slack.ts";
 
 const SECRET = "test-slack-signing-secret";
 const NOW = 1_800_000_000_000;

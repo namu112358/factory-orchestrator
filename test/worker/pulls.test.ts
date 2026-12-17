@@ -10,7 +10,7 @@ import rebuildChecks from "../../queries/rebuild-check-results.sql?raw";
 import rebuildRevisions from "../../queries/rebuild-pr-revisions.sql?raw";
 import rebuildPulls from "../../queries/rebuild-pull-requests.sql?raw";
 import rebuildReviews from "../../queries/rebuild-reviews.sql?raw";
-import { PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME } from "../../src/core/rules.ts";
+import { PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME } from "../../src/flow/core/rules.ts";
 import { clearRecords, Factory, MIN, pullRepos, rows } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
 import { checks, start } from "./support/plan-flow.ts";

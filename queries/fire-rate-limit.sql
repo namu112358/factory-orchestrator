@@ -16,7 +16,7 @@
 --   2. 「呼んだ」は result が fired・rate-limited・error か、http_status のある fatal（やり直しても無駄な応答）。
 --      呼ばずに決めた試み（設定の欠け・口が無い fatal・影の dropped-shadow）と、結果の分からない NULL は数えない。
 --   3. ヘッダーの名前は実物で確かめていない。rate_limit_headers を見て、名前が違えば数の列の読み方
---      （src/core/dispatch.ts の fireRateLimit）を直す。rate_limit_remaining は、上限の種類（どの時間の幅の上限か）を問わず、
+--      （src/dispatch/core/dispatch.ts の fireRateLimit）を直す。rate_limit_remaining は、上限の種類（どの時間の幅の上限か）を問わず、
 --      決めた名前の順で最初に読めた値。
 --   4. migrations/0027_fire_rate_limit.sql を当てる前の行は、min_remaining に入らない（列が NULL）。
 WITH

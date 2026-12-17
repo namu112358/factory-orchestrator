@@ -6,12 +6,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { isFireRequest } from "../../src/core/dispatch.ts";
-import { initialState } from "../../src/core/gate.ts";
-import { toTurnEvent } from "../../src/core/github.ts";
-import { LABELS } from "../../src/core/labels.ts";
-import { DONE_OUTCOMES, outcomeFits, parseDoneInput } from "../../src/core/run.ts";
-import type { Job } from "../../src/core/types.ts";
+import { initialState } from "../../src/director/core/gate.ts";
+import { isFireRequest } from "../../src/dispatch/core/dispatch.ts";
+import { DONE_OUTCOMES, outcomeFits, parseDoneInput } from "../../src/dispatch/core/run.ts";
+import { LABELS } from "../../src/flow/core/labels.ts";
+import type { Job } from "../../src/flow/core/types.ts";
+import { toTurnEvent } from "../../src/github/core/github.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 

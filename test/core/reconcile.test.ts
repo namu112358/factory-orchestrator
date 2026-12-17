@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { NET_LIMIT, parseIssues, withNet } from "../../src/core/reconcile.ts";
+import { NET_LIMIT, parseIssues, withNet } from "../../src/reconcile/core/reconcile.ts";
 
 describe("突き合わせ: GitHub の API の答えを読む", () => {
   it("開いている Issue: PR を捨て、ラベルの名前だけを読む", () => {

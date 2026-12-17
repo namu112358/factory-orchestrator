@@ -10,10 +10,14 @@ import migration from "../../migrations/0019_runs.sql?raw";
 import rebuildRunOwners from "../../queries/rebuild-run-owners.sql?raw";
 import rebuildRuns from "../../queries/rebuild-runs.sql?raw";
 import rebuildSessions from "../../queries/rebuild-sessions.sql?raw";
-import { PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME, START_DEADLINE_MS } from "../../src/core/rules.ts";
-import { RETRY_MS } from "../../src/director.ts";
-import { handleSignal } from "../../src/ingest.ts";
-import { handleOtlpLogs, type OtlpEnv } from "../../src/otlp.ts";
+import { RETRY_MS } from "../../src/director/director.ts";
+import {
+  PULLFROG_APP_SLUG,
+  PULLFROG_CHECK_NAME,
+  START_DEADLINE_MS,
+} from "../../src/flow/core/rules.ts";
+import { handleSignal } from "../../src/ingest/ingest.ts";
+import { handleOtlpLogs, type OtlpEnv } from "../../src/telemetry/otlp.ts";
 import {
   clearRecords,
   Factory,
@@ -652,7 +656,7 @@ describe("回の列を run にそろえた後も、外から届く round を受�
 
 describe("withRunColumn", () => {
   it("round での書き直しも落ちたら、両方の誤りを残す", async () => {
-    const { withRunColumn } = await import("../../src/run-column.ts");
+    const { withRunColumn } = await import("../../src/d1/run-column.ts");
     const first = new Error("D1_ERROR: table otel_events has no column named run: SQLITE_ERROR");
     const second = new Error("D1_ERROR: network connection lost");
     const thrown = await withRunColumn(async (column) => {
@@ -663,7 +667,7 @@ describe("withRunColumn", () => {
   });
 
   it("マイグレーションの前の誤りでなければ、書き直さずにそのまま投げる", async () => {
-    const { withRunColumn } = await import("../../src/run-column.ts");
+    const { withRunColumn } = await import("../../src/d1/run-column.ts");
     const other = new Error("D1_ERROR: network connection lost");
     const columns: string[] = [];
     await expect(

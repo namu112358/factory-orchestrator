@@ -11,15 +11,15 @@ import {
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 
+import { GITHUB_SYNC_QUEUE_NAME, handleGithubSyncBatch } from "../../src/dispatch/dispatch.ts";
+import worker from "../../src/index.ts";
 import {
   CONTINUE_ACTION_ID,
   continueValue,
   type SlackContinue,
-} from "../../src/core/slack-action.ts";
-import { GITHUB_SYNC_QUEUE_NAME, handleGithubSyncBatch } from "../../src/dispatch.ts";
-import worker from "../../src/index.ts";
-import { handleSlackRequest, SLACK_UPDATE_URL } from "../../src/slack-action.ts";
-import type { SlackActionEnv } from "../../src/slack-edge.ts";
+} from "../../src/slack/core/slack-action.ts";
+import { handleSlackRequest, SLACK_UPDATE_URL } from "../../src/slack/slack-action.ts";
+import type { SlackActionEnv } from "../../src/slack/slack-edge.ts";
 import { FakeGithub } from "./support/fake-github.ts";
 
 const SECRET = "test-slack-signing-secret";
@@ -240,7 +240,7 @@ type Director = { isHumanEntry(issue: number, id: string): Promise<boolean> };
 const current: Director = { isHumanEntry: async () => true };
 
 let seq = 0;
-/** GitHub への写しのキューの受け手（src/dispatch.ts）に、押しを 1 つの batch で渡す */
+/** GitHub への写しのキューの受け手（src/dispatch/dispatch.ts）に、押しを 1 つの batch で渡す */
 async function deliver(
   world: World,
   bodies: SlackContinue[],

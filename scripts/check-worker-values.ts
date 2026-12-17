@@ -6,7 +6,7 @@
  * 1 つめは Cloudflare の Worker の設定の答えから名前と種類だけを写したもの（`[{ "name", "type" }]`。初めての配りは `[]`）。
  * 2 つめは scripts/render-wrangler-config.ts の `--names-out`。どちらも値は入っていない。外につながず、ファイルを読むだけ。
  * 人ごとの名前（ログイン名を含む）は、前置きだけを出す。
- * 3 つめを渡すと、表（src/core/env-names.ts）から作った置き場の一覧（markdown）を書く（ワークフローのまとめ）。
+ * 3 つめを渡すと、表（src/repository/core/env-names.ts）から作った置き場の一覧（markdown）を書く（ワークフローのまとめ）。
  * 名前ごとの置き場を markdown の文書に写さず、人が GitHub の画面で値を置くときに Actions のまとめで確かめるため。
  *
  * 終わりの値: 0 は配ってよい。1 はファイルを読めない・引数が違う。
@@ -25,7 +25,7 @@ import {
   type EnvName,
   type ProvidedNames,
   type WorkerBinding,
-} from "../src/core/env-names.ts";
+} from "../src/repository/core/env-names.ts";
 import {
   DEPLOY_SET_VARS,
   PORTS_BY_LOGIN,
@@ -131,7 +131,7 @@ export function placeList(bindings: readonly WorkerBinding[], given: GivenNames)
     (required || present ? shown : folded).push(line(cells));
   }
   return [
-    "### 置き場の一覧（src/core/env-names.ts の表から作る）",
+    "### 置き場の一覧（src/repository/core/env-names.ts の表から作る）",
     "",
     ...head,
     ...shown,

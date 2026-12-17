@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { beforeRunsMigration } from "../../src/core/runs.ts";
+import { beforeRunsMigration } from "../../src/d1/core/runs.ts";
 
 describe("beforeRunsMigration（マイグレーション 0019 の前の D1 か）", () => {
   it("run の列・runs と sessions の表が無いという誤りだけを見分ける", () => {

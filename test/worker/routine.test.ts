@@ -6,9 +6,13 @@ import {
 import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AI_DEADLINE_MS, OUTSIDE_DEADLINE_MS, START_DEADLINE_MS } from "../../src/core/rules.ts";
+import { handleClaim } from "../../src/dispatch/routine.ts";
+import {
+  AI_DEADLINE_MS,
+  OUTSIDE_DEADLINE_MS,
+  START_DEADLINE_MS,
+} from "../../src/flow/core/rules.ts";
 import worker from "../../src/index.ts";
-import { handleClaim } from "../../src/routine.ts";
 import { clearRecords, Factory, MIN, type Mode, rows } from "./support/factory.ts";
 import { fires, GO, implemented, label, openPull, SHA } from "./support/plan-flow.ts";
 

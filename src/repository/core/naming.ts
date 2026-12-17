@@ -1,0 +1,216 @@
+/**
+ * 名前の設定（docs/design/naming.md）。
+ * core は環境変数を読まない。Worker が環境変数の文字列を parseNaming に渡し、できた Naming を core の関数に引数で渡す。
+ * 元のブランチの既定は、.mergify.yml の `base=` と合わせる。
+ */
+import {
+  CI_CHECK_NAMES,
+  MERGE_QUEUE_CHECK,
+  MERGE_QUEUE_FAILED_TITLES,
+  ROUTINE_PR_AUTHOR,
+} from "../../flow/core/rules.ts";
+
+export type Naming = {
+  /** ブランチの形（`{issue}` で終わり、任意で `{login}` を 1 つ含む）。先に書いたものから当てる。先頭が Routine に渡す形 */
+  branches: readonly string[];
+  /** 係の Routine が PR を作るアカウント（Routine に渡すブランチには使わない） */
+  prAuthor: string;
+  /** PR の向き先 */
+  baseBranch: string;
+  /** これらが失敗したときだけ、外の番から AI の番に戻す */
+  ciChecks: readonly string[];
+  /** マージの列のチェックの名前。頭の commit にこのチェックが無ければ、列では何もしない */
+  queueCheck: string;
+  /** 列のチェックの題（`output.title`）がこれらのどれかで始まれば、「列のテストで落ちて外れた」と読む */
+  queueFailedTitles: readonly string[];
+};
+
+/** どれも秘密でない。空・無しなら既定 */
+export type NamingVars = {
+  ISSUE_BRANCH?: string | undefined;
+  ROUTINE_PR_AUTHOR?: string | undefined;
+  BASE_BRANCH?: string | undefined;
+  CI_CHECK_NAMES?: string | undefined;
+  MERGE_QUEUE_CHECK?: string | undefined;
+  MERGE_QUEUE_FAILED_TITLES?: string | undefined;
+};
+
+const DEFAULT_BRANCH = "claude/issue-{issue}";
+const DEFAULT_BASE_BRANCH = "main";
+
+export const DEFAULT_NAMING: Naming = {
+  branches: [DEFAULT_BRANCH],
+  prAuthor: ROUTINE_PR_AUTHOR,
+  baseBranch: DEFAULT_BASE_BRANCH,
+  ciChecks: CI_CHECK_NAMES,
+  queueCheck: MERGE_QUEUE_CHECK,
+  queueFailedTitles: MERGE_QUEUE_FAILED_TITLES,
+};
+
+/** remake は作り直しの末尾 `-r<n>` の n */
+export type BranchMatch = { issue: number; login: string | null; remake: number | null };
+
+const LOGIN = "[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?";
+/**
+ * 形の地の部分に使える字。`.` は入れない（Routine に渡す名前は、docs/jobs/fix.md の確かめ（ROUTINE_BRANCH）に通るものだけにする）
+ */
+const LITERAL = /^[A-Za-z0-9_/-]*$/;
+/** `[bot]` で終わる App のアカウントも読む */
+const LOGIN_VALUE = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\[bot\])?$/;
+/** git の決まりのうち、ここで使う素直なもの */
+const BRANCH_VALUE = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
+/**
+ * Routine に渡すブランチの名前（`/claim` の答えの branch）に使える字。docs/jobs/fix.md の確かめ
+ * （`^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$`）と同じ。手順書は、この名前を正規表現の頭に入れて PR を探すので、`.` を入れない
+ */
+const ROUTINE_BRANCH = /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/;
+const CHECK_VALUE = /^[^,]+$/;
+
+const escape = (s: string): string => s.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+
+/**
+ * 合わない形なら null。`{issue}` の後は、終わりか `-` か `/`（Issue 1 の形が `…issue-12` に当たらない）。
+ * 作り直しの末尾 `-r<n>` を読む。
+ */
+function compile(pattern: string): RegExp | null {
+  if (!pattern.endsWith("{issue}")) return null;
+  const parts = pattern.split(/(\{[a-z]+\})/);
+  const holes = parts.filter((p) => p.startsWith("{"));
+  if (holes.filter((h) => h === "{issue}").length !== 1) return null;
+  if (holes.filter((h) => h === "{login}").length > 1) return null;
+  if (holes.some((h) => h !== "{issue}" && h !== "{login}")) return null;
+  if (pattern.includes("{login}{issue}")) return null;
+  let source = "^";
+  for (const part of parts) {
+    if (part === "{issue}") source += "(?<issue>[0-9]+)";
+    else if (part === "{login}") source += `(?<login>${LOGIN})`;
+    else if (LITERAL.test(part)) source += escape(part);
+    else return null;
+  }
+  return new RegExp(`${source}(?:-r(?<remake>[1-9][0-9]*)(?=[-/]|$))?(?:[-/]|$)`);
+}
+
+const hasLogin = (pattern: string): boolean => pattern.includes("{login}");
+
+const list = (raw: string | undefined): string[] =>
+  (raw ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s !== "");
+
+/**
+ * 合わない値は使わず既定にし、problems に理由を残す（Worker が記録に出す）。
+ * ISSUE_BRANCH に `{login}` を含まない形が 1 つも無ければ、既定の形（DEFAULT_BRANCH）を後ろに足す（回の持ち主が分からない
+ * Issue に渡す名前を、設定の形でその Issue に戻せるように。読むときも作るときも使う）
+ */
+export function parseNaming(vars: NamingVars): { naming: Naming; problems: string[] } {
+  const problems: string[] = [];
+  const patterns = list(vars.ISSUE_BRANCH);
+  const branches = patterns.filter((p) => {
+    const ok = compile(p) !== null;
+    if (!ok) problems.push(`ISSUE_BRANCH の形が合いません: ${p}`);
+    return ok;
+  });
+  const author = (vars.ROUTINE_PR_AUTHOR ?? "").trim();
+  if (author !== "" && !LOGIN_VALUE.test(author)) problems.push("ROUTINE_PR_AUTHOR が合いません");
+  const base = (vars.BASE_BRANCH ?? "").trim();
+  if (base !== "" && !BRANCH_VALUE.test(base)) problems.push("BASE_BRANCH が合いません");
+  const checks = list(vars.CI_CHECK_NAMES).filter((c) => CHECK_VALUE.test(c));
+  const queue = (vars.MERGE_QUEUE_CHECK ?? "").trim();
+  const titles = list(vars.MERGE_QUEUE_FAILED_TITLES);
+  return {
+    naming: {
+      branches:
+        branches.length === 0
+          ? DEFAULT_NAMING.branches
+          : branches.some((p) => !hasLogin(p))
+            ? branches
+            : [...branches, DEFAULT_BRANCH],
+      prAuthor: author !== "" && LOGIN_VALUE.test(author) ? author : DEFAULT_NAMING.prAuthor,
+      baseBranch: base !== "" && BRANCH_VALUE.test(base) ? base : DEFAULT_NAMING.baseBranch,
+      ciChecks: checks.length > 0 ? checks : DEFAULT_NAMING.ciChecks,
+      queueCheck: queue !== "" ? queue : DEFAULT_NAMING.queueCheck,
+      queueFailedTitles: titles.length > 0 ? titles : DEFAULT_NAMING.queueFailedTitles,
+    },
+    problems,
+  };
+}
+
+const compiled = new Map<string, RegExp | null>();
+function regexOf(pattern: string): RegExp | null {
+  if (!compiled.has(pattern)) compiled.set(pattern, compile(pattern));
+  return compiled.get(pattern) ?? null;
+}
+
+export function matchBranch(ref: unknown, naming: Naming = DEFAULT_NAMING): BranchMatch | null {
+  if (typeof ref !== "string") return null;
+  for (const pattern of naming.branches) {
+    const m = regexOf(pattern)?.exec(ref);
+    if (!m) continue;
+    const issue = Number(m.groups?.["issue"]);
+    if (!Number.isSafeInteger(issue) || issue <= 0) continue;
+    const remake = m.groups?.["remake"];
+    return {
+      issue,
+      login: m.groups?.["login"] ?? null,
+      remake: remake === undefined ? null : Number(remake),
+    };
+  }
+  return null;
+}
+
+/**
+ * Routine に渡す新しいブランチの名前。PR を作るアカウント（prAuthor。bot のことがある）の名前は使わない。
+ * 先頭の形に `{login}` があるのに、持ち主が分からない・ログイン名の形でない（`[bot]` 付きなど）ときは、`{login}` を含まない
+ * 最初の形を使い、それも無ければ既定の形（DEFAULT_BRANCH）にする。できた名前が設定の形で Issue に戻らなければ、既定の形にする
+ */
+export function branchFor(
+  issue: number,
+  naming: Naming = DEFAULT_NAMING,
+  login?: string | null,
+): string {
+  const who = typeof login === "string" && new RegExp(`^${LOGIN}$`).test(login) ? login : null;
+  const pattern =
+    who !== null
+      ? (naming.branches[0] ?? DEFAULT_BRANCH)
+      : (naming.branches.find((p) => !hasLogin(p)) ?? DEFAULT_BRANCH);
+  const name = pattern.replace("{login}", who ?? "").replace("{issue}", String(issue));
+  const fallback = DEFAULT_BRANCH.replace("{issue}", String(issue));
+  return ROUTINE_BRANCH.test(name) && matchBranch(name, naming)?.issue === issue ? name : fallback;
+}
+
+/**
+ * `/claim` の答えの branch。その Issue の開いている PR があれば、その PR のブランチ（直し・起こし直しが、今ある PR を
+ * 探せるように）。無ければ、新しいブランチの名前（branchFor）。
+ * PR のブランチは、手順書の確かめに通る字（ROUTINE_BRANCH）だけで、設定の形でその Issue に戻るものだけを使う
+ * （ほかの PR のブランチ（`.` を含むなど）なら、新しいブランチの名前を返す。手順書は、その名前の後が `-` か `/` の PR も探す）
+ */
+export function claimBranch(
+  issue: number,
+  naming: Naming = DEFAULT_NAMING,
+  from: { pullRef?: string | null | undefined; login?: string | null | undefined } = {},
+): string {
+  const ref = from.pullRef;
+  if (
+    typeof ref === "string" &&
+    ROUTINE_BRANCH.test(ref) &&
+    matchBranch(ref, naming)?.issue === issue
+  ) {
+    return ref;
+  }
+  return branchFor(issue, naming, from.login);
+}
+
+export function isCiCheck(name: unknown, naming: Naming = DEFAULT_NAMING): boolean {
+  return typeof name === "string" && naming.ciChecks.includes(name);
+}
+
+export function isQueueCheck(name: unknown, naming: Naming = DEFAULT_NAMING): boolean {
+  return typeof name === "string" && name === naming.queueCheck;
+}
+
+export function isQueueFailedTitle(title: unknown, naming: Naming = DEFAULT_NAMING): boolean {
+  return (
+    typeof title === "string" && naming.queueFailedTitles.some((t) => title.trim().startsWith(t))
+  );
+}

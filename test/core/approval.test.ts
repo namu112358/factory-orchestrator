@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { APPROVAL_REMIND_MS, OUTSIDE_DEADLINE_MS } from "../../src/core/rules.ts";
+import { APPROVAL_REMIND_MS, OUTSIDE_DEADLINE_MS } from "../../src/flow/core/rules.ts";
 import {
   APPROVAL_DM_LINE,
   digest,
@@ -15,7 +15,7 @@ import {
   dmText,
   isSlackNotice,
   type IssueMeta,
-} from "../../src/core/slack.ts";
+} from "../../src/slack/core/slack.ts";
 
 const T = Date.UTC(2031, 0, 6, 9, 0);
 const MIN = 60_000;

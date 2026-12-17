@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { initialState, selectToStart } from "../../src/core/gate.ts";
-import { DEFAULT_LIMITS } from "../../src/core/ports.ts";
-import { WIP_LIMIT } from "../../src/core/rules.ts";
-import type { IssueState, Turn } from "../../src/core/types.ts";
+import { initialState, selectToStart } from "../../src/director/core/gate.ts";
+import { DEFAULT_LIMITS } from "../../src/dispatch/core/ports.ts";
+import { WIP_LIMIT } from "../../src/flow/core/rules.ts";
+import type { IssueState, Turn } from "../../src/flow/core/types.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 const MIN = 60_000;

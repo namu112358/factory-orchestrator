@@ -4,7 +4,7 @@
 
 設定が何も無いとき（今の PoC）は、みな今の 1 つの口（`ROUTINE_FIRE_URL`・`ROUTINE_FIRE_TOKEN`）で起動し、枠は人ごとに作業中 3 件です。
 
-判定は `src/core/person.ts`（持ち主）・`src/core/ports.ts`（口と枠の設定）・`src/core/gate.ts`（関門）にあります。core は環境変数を読みません。Worker の `src/ports.ts` が環境変数を読み、指揮（`src/director.ts`）と起動の受け手（`src/dispatch.ts`）に渡します。
+判定は `src/flow/core/person.ts`（持ち主）・`src/dispatch/core/ports.ts`（口と枠の設定）・`src/director/core/gate.ts`（関門）にあります。core は環境変数を読みません。Worker の `src/dispatch/ports.ts` が環境変数を読み、指揮（`src/director/director.ts`）と起動の受け手（`src/dispatch/dispatch.ts`）に渡します。
 
 ## 回の持ち主の決め方
 
@@ -73,7 +73,7 @@ Issue ごとに、だれの Routine に頼むかを決めます。上から順�
 
 ### 起動の回数を数えて絞る（Issue #238）
 
-Routine の起動の API は、1 つの口で 1 時間に約 30 回までです。成功した答えには残りの回数のヘッダーが付かないので（#186 の記録）、当たるまで残りが分かりません。そこで、指揮が口ごとに、この時間の幅に呼んだ回数を自分で数え、残りが少なくなったら仕事の重さの順に絞ります。判定は `src/core/fire-budget.ts` です。
+Routine の起動の API は、1 つの口で 1 時間に約 30 回までです。成功した答えには残りの回数のヘッダーが付かないので（#186 の記録）、当たるまで残りが分かりません。そこで、指揮が口ごとに、この時間の幅に呼んだ回数を自分で数え、残りが少なくなったら仕事の重さの順に絞ります。判定は `src/dispatch/core/fire-budget.ts` です。
 
 - 数えるのは口ごと（口の名前。人ごと・種類ごと・控えの口は別に数える）です。起動の受け手が `/fire` を呼ぶたびに（429 で断られた呼び出しも）、指揮の Durable Object の表 `fire_calls` に口と時刻を 1 行足し、幅の外へ出た行は消します。
 - 残り（上限 − 幅の中で呼んだ回数）が少ないときに待たせる仕事:
@@ -104,7 +104,7 @@ Routine の起動の API は、1 つの口で 1 時間に約 30 回までです�
 
 #### アカウントの段と口の選び方（Issue #306）
 
-起動の API の上限は、口（Routine）ごとの 1 時間 30 回に加えて、アカウントごとの 1 時間 100 回があります。1 つのアカウントに口が 4 つ以上あると、口の残りの合計は 100 回を超えますが、実際はアカウントの 100 回で止まります。そこで、口の登録にアカウントの名前を持たせ、同じ名前の口の回数を合わせて数えます。判定は `src/core/fire-budget.ts`、口の名前 → アカウントの名前の引きは `src/core/ports.ts` の `portAccounts` です。
+起動の API の上限は、口（Routine）ごとの 1 時間 30 回に加えて、アカウントごとの 1 時間 100 回があります。1 つのアカウントに口が 4 つ以上あると、口の残りの合計は 100 回を超えますが、実際はアカウントの 100 回で止まります。そこで、口の登録にアカウントの名前を持たせ、同じ名前の口の回数を合わせて数えます。判定は `src/dispatch/core/fire-budget.ts`、口の名前 → アカウントの名前の引きは `src/dispatch/core/ports.ts` の `portAccounts` です。
 
 - **`account` の書き方**: 口の値（`ROUTINE_FIRE_PORTS_<ログイン名>`・`ROUTINE_FIRE_PORTS_DEFAULT`。種類ごとの並びの中も同じ）の 1 組ごとに、任意の `account` を書けます。設定で付ける短い名前で、実物のアカウント名ではありません（英数字で始まる、英数字・`-`・`_` の 1〜32 文字）。同じアカウントの Routine の口には、同じ名前を付けます。人をまたいで同じ名前を付けると、同じアカウントとして数えます。
 
@@ -157,7 +157,7 @@ Routine の起動の API は、1 つの口で 1 時間に約 30 回までです�
   - 形の合わない `account` は名前無しにし、設定の誤りとして記録に出します（名前そのもの・URL・トークンは出さない）。口そのものは使います。
   - `account` の無い口は、休みの対象にしません（今の動き）。アカウントを 1 つしか持たない人は書かなくてかまいません。
 
-- **見分け方**: 使用量の上限に当たったアカウントの口は、起動（`/fire`）は成功しますが、セッションが `/claim` を呼べずに止まります。そこで「起動は成功したのに、取る知らせが期限（`START_DEADLINE_MS`。15 分）までに来なかった回」が、**同じアカウントで 2 回続いたら**、そのアカウントを休みにします。1 回では休みにしません（ほかの理由の失敗を数えすぎないため）。間に、そのアカウントの口で取る知らせが来た回があれば数え直します。判定は `src/core/account-rest.ts` の `judgeAccountRest` の 1 つで、入力は回の並び（どのアカウントの口で起動したか・取れたか）です。後から OTel の記録での見分けを足すときは、回の結果の種類を足します（今は `otel_events` に `api_error` の記録が無いので使わない）。
+- **見分け方**: 使用量の上限に当たったアカウントの口は、起動（`/fire`）は成功しますが、セッションが `/claim` を呼べずに止まります。そこで「起動は成功したのに、取る知らせが期限（`START_DEADLINE_MS`。15 分）までに来なかった回」が、**同じアカウントで 2 回続いたら**、そのアカウントを休みにします。1 回では休みにしません（ほかの理由の失敗を数えすぎないため）。間に、そのアカウントの口で取る知らせが来た回があれば数え直します。判定は `src/dispatch/core/account-rest.ts` の `judgeAccountRest` の 1 つで、入力は回の並び（どのアカウントの口で起動したか・取れたか）です。後から OTel の記録での見分けを足すときは、回の結果の種類を足します（今は `otel_events` に `api_error` の記録が無いので使わない）。
 - **休みの長さ**: `ACCOUNT_REST_MINUTES`（既定 60 分）。休みの終わりの時刻を過ぎたら、そのアカウントの口を試します。試した回で取る知らせが来たら休みを解き、来なければ（期限切れ）、2 回を待たずに 1 回で、また同じ長さだけ休みます。
 - **口の選び方**: 起動の受け手（`beginFire`・`fireResult` の次の口の選び）は、休みのアカウントの口を飛ばします（`pickPort` の `resting`）。休みが解ければ並びの先頭（1 つめのアカウント）の口に戻ります。ほかの人の口・既定の口には移りません（`candidatePorts` の今の決まり）。429 の待ちと休みが同じ口に重なれば、遅いほうまで待ちます。
 - **どのアカウントも休みのとき**: 人待ちにしません。見直し（`plan`）が起動を決めるとき、今の持ち主のその仕事の口がどれも休みなら、起動せずに待ちの番（`turn` が `waiting`）にし、いちばん早く休みが解ける時刻に見直しの合図（`fire-budget`）を積みます。解けたら、係が自分で起動を再開します（起動の回数を数えて絞るときと同じ道）。
@@ -269,7 +269,7 @@ Cloudflare の Workers の上限（[Limits の「Environment variables」](https
 
 ### 確かめたこと（env の列挙）
 
-Worker は `ROUTINE_FIRE_PORTS_` で始まる環境の値を、`Object.keys(env)` で全部読みます（`src/ports.ts`）。
+Worker は `ROUTINE_FIRE_PORTS_` で始まる環境の値を、`Object.keys(env)` で全部読みます（`src/dispatch/ports.ts`）。
 
 - テスト（Vitest の Workers のプール）で、`ROUTINE_FIRE_PORTS_` で始まる結び付きが `Object.keys(env)` に並び、読めることを確かめています（`test/worker/fire-ports.test.ts`。値は `vitest.config.ts` の作り物）。
 - 手元の秘密の値の道でも確かめました。`.dev.vars` に置いた値（Wrangler は `secret_text` の結び付きにする）を `secrets.required` に足して Vitest で読むと、`Object.keys(env)` と `for … in` に並び、値も読めました（試しだけで、commit していません）。テストの台は、`secret_text` も変数（`plain_text`）も同じ text の結び付きとして workerd に渡します（`@cloudflare/vitest-plugin` の作り）。
@@ -277,7 +277,7 @@ Worker は `ROUTINE_FIRE_PORTS_` で始まる環境の値を、`Object.keys(env)
 
 ## Routine に渡すブランチ
 
-`/claim` の答えの `branch` は、次のとおりです（`src/core/naming.ts` の `claimBranch`。名前の設定は `docs/design/naming.md`）。
+`/claim` の答えの `branch` は、次のとおりです（`src/repository/core/naming.ts` の `claimBranch`。名前の設定は `docs/design/naming.md`）。
 
 1. その Issue の開いている PR があれば、その PR のブランチ（いちばん新しい PR）。直し（`fix`）・レビューの起こし直し（`rereview`）の回は、今ある PR を探せます。
 2. 無ければ、`ISSUE_BRANCH` の先頭の形に、Issue の番号と回の持ち主のログイン名を入れたもの。

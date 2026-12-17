@@ -1,15 +1,15 @@
 /**
- * 指揮（src/director.ts）の、決め方に依らない性質。重複の捨て方・アラームの掛け直し・D1 に書けないとき・影・GET /state。
+ * 指揮（src/director/director.ts）の、決め方に依らない性質。重複の捨て方・アラームの掛け直し・D1 に書けないとき・影・GET /state。
  * 決め方（今の姿を読んで決める形）の場面は test/worker/plan-engine.test.ts で確かめる。
  */
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { TurnEvent } from "../../src/core/types.ts";
-import { isShadow } from "../../src/director-contract.ts";
-import { RETRY_MS, type Director } from "../../src/director.ts";
-import { handleState } from "../../src/state.ts";
+import { isShadow } from "../../src/director/contract.ts";
+import { RETRY_MS, type Director } from "../../src/director/director.ts";
+import type { TurnEvent } from "../../src/flow/core/types.ts";
+import { handleState } from "../../src/telemetry/state.ts";
 import { clearRecords, count, Factory, rows } from "./support/factory.ts";
 import { GO, label, start } from "./support/plan-flow.ts";
 

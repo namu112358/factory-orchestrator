@@ -10,8 +10,8 @@ import {
   encodeAdding,
   parseAdding,
   refinedLabels,
-} from "../../src/core/label-of.ts";
-import { LABELS } from "../../src/core/labels.ts";
+} from "../../src/director/core/label-of.ts";
+import { LABELS } from "../../src/flow/core/labels.ts";
 
 describe("refinedLabels: 整えの回の終わり方から、係が 1 度だけ書くラベル", () => {
   it("refined: status:ready と implement:auto", () => {

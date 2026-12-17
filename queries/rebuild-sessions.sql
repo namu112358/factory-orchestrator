@@ -3,7 +3,7 @@
 -- 何が分かるか:
 --   受け口が書いた sessions と同じ形の行。`INSERT OR REPLACE INTO sessions SELECT * FROM (この問い合わせ)` の形で使う。
 --   repository（Issue #135）は、そのセッションの記録を受けた Worker のリポジトリ（いちばん後の記録のもの）。
---   受け口（src/otlp.ts の sessionStatement）は、同じ決め方を、記録の届いたセッションだけに絞って流し、行を書き直す。
+--   受け口（src/telemetry/otlp.ts の sessionStatement）は、同じ決め方を、記録の届いたセッションだけに絞って流し、行を書き直す。
 --   migrations/0019_runs.sql も、同じ決め方で、今ある記録から sessions を埋める。
 --
 -- 前提:

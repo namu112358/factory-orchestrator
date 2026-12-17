@@ -7,13 +7,19 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { labelDiff, labelOf } from "../../src/core/label-of.ts";
-import { LABELS } from "../../src/core/labels.ts";
-import { DEFAULT_NAMING } from "../../src/core/naming.ts";
-import { readsCheck, type Observed, type ObservedPull } from "../../src/core/observe.ts";
-import { applyPlan, emptyLedger, readyCleared } from "../../src/core/plan-ledger.ts";
-import { plan, type Ledger, type Plan, type PlanAction, type RunRow } from "../../src/core/plan.ts";
-import { PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME } from "../../src/core/rules.ts";
+import { labelDiff, labelOf } from "../../src/director/core/label-of.ts";
+import { applyPlan, emptyLedger, readyCleared } from "../../src/director/core/plan-ledger.ts";
+import {
+  plan,
+  type Ledger,
+  type Plan,
+  type PlanAction,
+  type RunRow,
+} from "../../src/director/core/plan.ts";
+import { LABELS } from "../../src/flow/core/labels.ts";
+import { PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME } from "../../src/flow/core/rules.ts";
+import { readsCheck, type Observed, type ObservedPull } from "../../src/github/core/observe.ts";
+import { DEFAULT_NAMING } from "../../src/repository/core/naming.ts";
 
 const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);
 const MIN = 60_000;

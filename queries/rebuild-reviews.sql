@@ -6,7 +6,7 @@
 -- 前提:
 --   1. 読むのは github_events の fact（migrations/0016_pr_entities.sql で足した列）の入った pull_request_review の行だけ
 --      （受け口は、submitted で ID と PR の番号のあるものにだけ fact を入れる）。列を足す前の行からは作れない。
---   2. 指摘の件数は、受け口が本文から数えた値（src/core/pulls.ts の countFindings）。本文は残していないので、数え方を
+--   2. 指摘の件数は、受け口が本文から数えた値（src/github/core/pulls.ts の countFindings）。本文は残していないので、数え方を
 --      変えても、前の行は数え直せない。
 --   3. 同じレビューの ID の出来事が 2 つあれば（送り直し）、先に受けたものを使う。時刻は UNIX 時刻のミリ秒。
 WITH facts AS (

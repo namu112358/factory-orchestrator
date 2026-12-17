@@ -6,9 +6,9 @@ import { describe, expect, it } from "vitest";
 
 import d1WritesByDay from "../../queries/d1-writes-by-day.sql?raw";
 import otelEventsByName from "../../queries/otel-events-by-name.sql?raw";
-import { ROWID_UNCOUNTED_TABLES, utcDayStart } from "../../src/core/d1-writes.ts";
-import { d1Usage, readRowids } from "../../src/d1-usage.ts";
-import { recordReconcile } from "../../src/reconcile.ts";
+import { ROWID_UNCOUNTED_TABLES, utcDayStart } from "../../src/d1/core/d1-writes.ts";
+import { d1Usage, readRowids } from "../../src/d1/d1-usage.ts";
+import { recordReconcile } from "../../src/reconcile/reconcile.ts";
 
 const indexesOf = async (table: string) =>
   (
@@ -42,7 +42,7 @@ describe("マイグレーション 0029", () => {
       "otel_events_session",
       "sqlite_autoindex_otel_events_1",
     ]);
-    // github_events_issue は毎時の突き合わせの網（src/reconcile.ts の readNetIssues）が repository・issue で引くので残す
+    // github_events_issue は毎時の突き合わせの網（src/reconcile/reconcile.ts の readNetIssues）が repository・issue で引くので残す
     expect(await indexesOf("github_events")).toEqual([
       "github_events_issue",
       "sqlite_autoindex_github_events_1",

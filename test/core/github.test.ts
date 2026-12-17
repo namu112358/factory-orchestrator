@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { PERMISSION_CACHE_MS } from "../../src/flow/core/rules.ts";
 import {
   githubEventTime,
   githubRecord,
@@ -11,8 +12,7 @@ import {
   taskLabels,
   toTurnEvent,
   writerFromPermission,
-} from "../../src/core/github.ts";
-import { PERMISSION_CACHE_MS } from "../../src/core/rules.ts";
+} from "../../src/github/core/github.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 const BODY = "本文-ZQX81";

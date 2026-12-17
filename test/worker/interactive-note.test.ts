@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { interactiveNote } from "../../src/core/interactive-note.ts";
+import { interactiveNote } from "../../src/flow/core/interactive-note.ts";
 import { clearRecords, Factory, rows } from "./support/factory.ts";
 import { label, poke } from "./support/plan-flow.ts";
 

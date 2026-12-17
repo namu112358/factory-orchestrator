@@ -10,9 +10,8 @@ import {
   type Sink,
   statusOf,
   writesOf,
-} from "../../src/core/label-of.ts";
-import { LABELS } from "../../src/core/labels.ts";
-import { parseNaming } from "../../src/core/naming.ts";
+} from "../../src/director/core/label-of.ts";
+import { LABELS } from "../../src/flow/core/labels.ts";
 import {
   observe,
   pickPull,
@@ -22,7 +21,8 @@ import {
   readIssue,
   readReopenedAt,
   reviewersToAsk,
-} from "../../src/core/observe.ts";
+} from "../../src/github/core/observe.ts";
+import { parseNaming } from "../../src/repository/core/naming.ts";
 
 const repo = { full_name: "owner/repo", id: 1 };
 const pr = (number: number, ref: string, o: Record<string, unknown> = {}) => ({

@@ -4,7 +4,7 @@
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
-import { handleState } from "../../src/state.ts";
+import { handleState } from "../../src/telemetry/state.ts";
 
 const getState = (key: string | null) =>
   exports.default.fetch("https://worker.example/state", {

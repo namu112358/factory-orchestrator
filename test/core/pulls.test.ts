@@ -1,5 +1,5 @@
 /**
- * PR・PR の版・チェック・レビューの事実（src/core/pulls.ts）。
+ * PR・PR の版・チェック・レビューの事実（src/github/core/pulls.ts）。
  * Pullfrog のレビューの本文は、本物の書式を元にした短い作り物（本物の本文は写さない）。
  */
 import assert from "node:assert/strict";
@@ -15,7 +15,7 @@ import {
   revisionRun,
   REVISION_GRACE_MS,
   type CurrentRun,
-} from "../../src/core/pulls.ts";
+} from "../../src/github/core/pulls.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 const iso = (t: number) => new Date(t).toISOString();
