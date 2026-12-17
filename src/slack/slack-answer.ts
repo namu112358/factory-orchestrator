@@ -256,7 +256,7 @@ async function answerOnce(
 }
 
 /**
- * GITHUB_SYNC_QUEUE の「答える」の送りの受け手（src/dispatch/dispatch.ts から渡される）。押しの鍵を D1 で取ってから書くので、同じ送りが
+ * GITHUB_SYNC_QUEUE の「答える」の送りの受け手（src/slack/slack-action.ts の handleSlackPress から渡される）。押しの鍵を D1 で取ってから書くので、同じ送りが
  * 2 回届いてもコメントは 1 つ。書けずに受け直す・あきらめるときは鍵を戻す
  */
 export async function handleSlackAnswer(

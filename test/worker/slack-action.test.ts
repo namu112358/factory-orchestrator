@@ -13,12 +13,17 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { GITHUB_SYNC_QUEUE_NAME, handleGithubSyncBatch } from "../../src/dispatch/dispatch.ts";
 import worker from "../../src/index.ts";
+import { rejectJson } from "../../src/ingest/rejection.ts";
 import {
   CONTINUE_ACTION_ID,
   continueValue,
   type SlackContinue,
 } from "../../src/slack/core/slack-action.ts";
-import { handleSlackRequest, SLACK_UPDATE_URL } from "../../src/slack/slack-action.ts";
+import {
+  handleSlackPress,
+  handleSlackRequest,
+  SLACK_UPDATE_URL,
+} from "../../src/slack/slack-action.ts";
 import type { SlackActionEnv } from "../../src/slack/slack-edge.ts";
 import { FakeGithub } from "./support/fake-github.ts";
 
@@ -134,6 +139,7 @@ async function press(world: World, p: string, extra: Partial<SlackActionEnv> = {
   const response = await handleSlackRequest(await slackRequest(form(p)), slackEnv(extra, sent), {
     fetch: world.fetch,
     now: () => NOW,
+    reject: rejectJson,
   });
   return { response, sent: sent as SlackContinue[] };
 }
@@ -163,6 +169,7 @@ describe("受け口 POST /slack の署名", () => {
       const response = await handleSlackRequest(request, slackEnv({}, sent), {
         fetch: world.fetch,
         now: () => NOW,
+        reject: rejectJson,
       });
       expect(response.status).toBe(401);
       expect(sent).toEqual([]);
@@ -171,7 +178,7 @@ describe("受け口 POST /slack の署名", () => {
     const none = await handleSlackRequest(
       await slackRequest(form(payload())),
       slackEnv({ SLACK_SIGNING_SECRET: "" }, sent),
-      { fetch: world.fetch, now: () => NOW },
+      { fetch: world.fetch, now: () => NOW, reject: rejectJson },
     );
     expect(none.status).toBe(401);
     expect(sent).toEqual([]);
@@ -252,10 +259,11 @@ async function deliver(
     bodies.map((body) => ({ id: `sa-${++seq}`, timestamp: new Date(), body, attempts })),
   );
   const ctx = createExecutionContext();
-  await handleGithubSyncBatch(batch, slackEnv() as unknown as Env, {
-    fetch: world.fetch,
-    now: () => NOW,
-    noticeDirector: director,
+  const workerEnv = slackEnv() as unknown as Env;
+  const deps = { fetch: world.fetch, now: () => NOW };
+  await handleGithubSyncBatch(batch, workerEnv, {
+    ...deps,
+    slackPress: (message) => handleSlackPress(message, workerEnv, { ...deps, director }),
   });
   return getQueueResult(batch, ctx);
 }

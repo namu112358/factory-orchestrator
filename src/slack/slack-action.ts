@@ -10,19 +10,20 @@ import {
   writeResult,
   type WriteResult,
 } from "../dispatch/core/dispatch.ts";
-import { rejectJson } from "../ingest/rejection.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import {
   continuedText,
   continuePress,
   ephemeral,
+  isSlackContinue,
   REFUSAL_TEXT,
   releaseLabel,
   slackContinue,
   type SlackContinue,
   verifySlackSignature,
 } from "./core/slack-action.ts";
-import { handleAnswerPayload } from "./slack-answer.ts";
+import { isSlackAnswer } from "./core/slack-answer.ts";
+import { handleAnswerPayload, handleSlackAnswer } from "./slack-answer.ts";
 import {
   CALL_TIMEOUT_MS,
   defaultDeps,
@@ -40,6 +41,16 @@ import {
 import type { NoticeDirector } from "./slack.ts";
 
 export const SLACK_UPDATE_URL = "https://slack.com/api/chat.update";
+
+/**
+ * 断る応答を作る。理由の印を付けて数えるのは ingest（src/ingest/rejection.ts）で、slack は ingest を読めない（モジュールの向き）ので、
+ * src/index.ts が渡す
+ */
+export type SlackReject = (
+  error: string,
+  status: number,
+  reason: "not-configured" | "no-signature" | "too-large" | "bad-signature",
+) => Response;
 
 /** Slack の block_actions の payload は、元のメッセージのブロックを含むので数十 KB になりうる */
 const MAX_BODY_BYTES = 256 * 1024;
@@ -65,17 +76,17 @@ async function hmacHex(secret: string, message: string): Promise<string> {
 export async function handleSlackRequest(
   request: Request,
   env: SlackActionEnv,
-  deps: Partial<SlackActionDeps> = {},
+  deps: Partial<SlackActionDeps> & { reject: SlackReject },
 ): Promise<Response> {
   const d = { ...defaultDeps(), ...deps };
-  if (!env.SLACK_SIGNING_SECRET) return rejectJson("受けていません", 401, "not-configured");
+  if (!env.SLACK_SIGNING_SECRET) return deps.reject("受けていません", 401, "not-configured");
   const timestamp = request.headers.get("x-slack-request-timestamp");
   const signature = request.headers.get("x-slack-signature");
   if (timestamp === null || signature === null) {
-    return rejectJson("署名がありません", 401, "no-signature");
+    return deps.reject("署名がありません", 401, "no-signature");
   }
   if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) {
-    return rejectJson("本文が大きすぎます", 413, "too-large");
+    return deps.reject("本文が大きすぎます", 413, "too-large");
   }
   const body = await request.text();
   const verified = await verifySlackSignature({
@@ -86,7 +97,7 @@ export async function handleSlackRequest(
     now: d.now(),
     hmac: hmacHex,
   });
-  if (!verified) return rejectJson("署名が合いません", 401, "bad-signature");
+  if (!verified) return deps.reject("署名が合いません", 401, "bad-signature");
   const payload = new URLSearchParams(body).get("payload");
   const answered = await handleAnswerPayload(payload, env, d);
   if (answered !== null) return answered;
@@ -199,10 +210,10 @@ async function pressOnce(
 }
 
 /**
- * GITHUB_SYNC_QUEUE の「答えた・続ける」の受け手（src/dispatch/dispatch.ts から渡される）。押しの鍵を D1 で取ってから書くので、
+ * GITHUB_SYNC_QUEUE の「答えた・続ける」の受け手（handleSlackPress から渡される）。押しの鍵を D1 で取ってから書くので、
  * 同じ押しが 2 回届いても外すのは 1 回。外せずに受け直す・あきらめるときは鍵を戻し、受け直しや押し直しで書けるようにする
  */
-export async function handleSlackContinue(
+async function handleSlackContinue(
   message: Message<unknown>,
   press: SlackContinue,
   env: SlackActionEnv,
@@ -244,4 +255,20 @@ export async function handleSlackContinue(
   if (step.kind === "retry" || step.kind === "gave-up") await releaseKey(env, press);
   if (step.kind === "retry") message.retry({ delaySeconds: step.delaySeconds });
   else message.ack();
+}
+
+/**
+ * GITHUB_SYNC_QUEUE に積まれた Slack の押し（「続ける」「答える」）を受けたら true。
+ * src/index.ts が GitHub への写しの受け手（src/dispatch/dispatch.ts）に渡す（dispatch は slack を読めない）
+ */
+export async function handleSlackPress(
+  message: Message<unknown>,
+  env: SlackActionEnv,
+  deps: Partial<SlackActionDeps> = {},
+): Promise<boolean> {
+  const body = message.body;
+  if (isSlackContinue(body)) await handleSlackContinue(message, body, env, deps);
+  else if (isSlackAnswer(body)) await handleSlackAnswer(message, body, env, deps);
+  else return false;
+  return true;
 }

@@ -7,10 +7,11 @@ import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { GITHUB_SYNC_QUEUE_NAME, handleGithubSyncBatch } from "../../src/dispatch/dispatch.ts";
+import { rejectJson } from "../../src/ingest/rejection.ts";
 import { questionMark } from "../../src/slack/core/questions.ts";
 import { ANSWER_ACTION_ID } from "../../src/slack/core/slack-action.ts";
 import { ANSWER_CALLBACK_ID, type SlackAnswer } from "../../src/slack/core/slack-answer.ts";
-import { handleSlackRequest } from "../../src/slack/slack-action.ts";
+import { handleSlackPress, handleSlackRequest } from "../../src/slack/slack-action.ts";
 import { SLACK_VIEWS_OPEN_URL, SLACK_VIEWS_UPDATE_URL } from "../../src/slack/slack-answer.ts";
 import type { SlackActionEnv } from "../../src/slack/slack-edge.ts";
 import { FakeGithub } from "./support/fake-github.ts";
@@ -120,6 +121,7 @@ async function post(world: World, payload: string) {
   const response = await handleSlackRequest(request, slackEnv(sent), {
     fetch: world.fetch,
     now: () => NOW,
+    reject: rejectJson,
   });
   return { response, sent: sent as SlackAnswer[] };
 }
@@ -248,10 +250,11 @@ async function deliver(world: World, bodies: SlackAnswer[], director: Director =
     bodies.map((body) => ({ id: `ans-${++seq}`, timestamp: new Date(), body, attempts: 1 })),
   );
   const ctx = createExecutionContext();
-  await handleGithubSyncBatch(batch, slackEnv() as unknown as Env, {
-    fetch: world.fetch,
-    now: () => NOW,
-    noticeDirector: director,
+  const workerEnv = slackEnv() as unknown as Env;
+  const deps = { fetch: world.fetch, now: () => NOW };
+  await handleGithubSyncBatch(batch, workerEnv, {
+    ...deps,
+    slackPress: (message) => handleSlackPress(message, workerEnv, { ...deps, director }),
   });
   return getQueueResult(batch, ctx);
 }
