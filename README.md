@@ -369,6 +369,12 @@ Queues は、`npx wrangler queues create <名前>` で先に作ります。名�
 
 `npx wrangler d1 migrations apply routines-metrics --remote` で、`migrations/` を当てます。初めて置くときは、Worker をデプロイする前に当てます（表が無いと、受け口が出来事・知らせ・記録を D1 に書けない）。動いている Worker に後から足したマイグレーションを当てるときは、そのファイルの頭に書いた配る順に従います（`0019_runs.sql` は **Worker を先に配り、その後で当てる**。先に当てると、配るまでの間、前の Worker の `/signal` が 500 を返し、OTel の記録の書き込みも 5xx で落ちる。`0022_owners.sql` は **先に当て、その後で Worker を配る**。逆にすると、受け箱（`director_inbox`）に新しい列で読み書きできず、受け箱に入れる GitHub の Webhook すべて・`/signal`・OTLP の記録・毎時の突き合わせと渡し直しが落ちる。`0025_repository.sql` は **`queries/repository-precheck.sql` で確かめてから当て、続けて `queries/backfill-repository.sql` を流し、すぐに Worker を配り、配った直後にもう 1 度 `backfill-repository.sql` を流す**。2 つめのリポジトリを配る前に `migrations-next/0026_repository_split.sql` を `migrations/` へ移して当てる。手順は `docs/repositories.md`。`0027_fire_rate_limit.sql` は **先に当て、その後で Worker を配る**。逆にすると、配った Worker の `routine_fire_attempts` への書き込みが無い列で落ちる）。
 
+**マイグレーションを足すときの番号の取り方（Issue #333）。** 新しいファイルの番号は、元のブランチ（PR の base）の `migrations/` の最新の番号 + 1 にします（例: 最新が `0029` なら `0030_xxx.sql`）。並んで進む PR が同じ番号を取ると、名前の順で当たり、番号で順を読む人が取り違えます。`npm test` の `test/core/migrations.test.ts` が、`migrations/` の番号の重なりで落ちます（判定は `src/core/migrations.ts`。`migrations-next/` は見ない。欠番は落とさない）。
+
+- 重なったら、**まだ本物の D1 に当てていない側**の番号を上げます（元のブランチの最新の番号 + 1 に付け直す）。当て済みのファイルの名前・中身は変えません（D1 は当てたファイルを名前で覚えているので、名前を変えると、もう一度当てようとする）。
+- 両方とも当て済みで変えられないときだけ、`src/core/migrations.ts` の `APPLIED_OVERLAPS` にファイル名を足して許します。今は `0029_fewer_writes.sql` と `0029_rest_notice.sql` の 2 つです。例外はファイル名で持つので、同じ番号に 3 つめを足すと落ちます。
+- 元のブランチより古い番号を取ったまま、元のブランチに追いつかずに入ることがあります。重なりの検査は、元のブランチに追いついたときに落ちます（PR を作る前に、元のブランチの最新の番号を見て取り直す）。
+
 **当てる前に、書く行数を見積もります（Issue #299）。** D1 の無料枠の書き込みは 1 日 100,000 行で、索引に書く行も 1 行と数えます。表の作り直し・索引の作り直し・行の埋め直しをするマイグレーションは、1 回で上限に当たり、0 時 UTC まで記録を書けなくなることがあります。当てる前に見積もりを出し、1 日の残り（100,000 行から、Cloudflare のダッシュボードの D1 で見る今日の書き込みを引いた値）と比べます。超えるなら、ファイルを分けて、日をまたいで当てます。
 
 ```bash
