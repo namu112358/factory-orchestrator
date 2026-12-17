@@ -84,18 +84,25 @@ jobs:
           summary "## Worker の値の置き場"
           settings="$RUNNER_TEMP/worker-settings.json"
           bindings="$RUNNER_TEMP/worker-bindings.json"
-          code="$(curl -sS -o "$settings" -w '%{http_code}' --max-time 30 \
-            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$WORKER_NAME/settings")"
-          if [ "$code" = "404" ]; then
+          if [ -z "$CLOUDFLARE_ACCOUNT_ID" ] || [ -z "$WORKER_NAME" ]; then
+            # どちらも配りに必ず要るので、前の段は止まっている。空のまま読むと 404 になり、初めての配りと見分けられない
             echo '[]' > "$bindings"
-            summary "Worker はまだ無い（初めての配り）。"
-          elif [ "$code" = "200" ]; then
-            jq '[.result.bindings[] | {name, type}]' "$settings" > "$bindings"
+            summary "\`CLOUDFLARE_ACCOUNT_ID\`・\`WORKER_NAME\` が無いので、Worker の今の設定は読んでいない（一覧の「今どこにあるか」に Cloudflare は出ない）。"
+            RENDER=failure
           else
-            rm -f "$settings"
-            summary "**Worker の設定を読めなかった（HTTP $code）。当てずに止めた。** API トークンに Workers Scripts の読みの権限があるかを見る（docs/deploy.md）。"
-            exit 1
+            code="$(curl -sS -o "$settings" -w '%{http_code}' --max-time 30 \
+              -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$WORKER_NAME/settings")"
+            if [ "$code" = "404" ]; then
+              echo '[]' > "$bindings"
+              summary "Worker はまだ無い（初めての配り）。"
+            elif [ "$code" = "200" ]; then
+              jq '[.result.bindings[] | {name, type}]' "$settings" > "$bindings"
+            else
+              rm -f "$settings"
+              summary "**Worker の設定を読めなかった（HTTP $code）。当てずに止めた。** API トークンに Workers Scripts の読みの権限があるかを見る（docs/deploy.md）。"
+              exit 1
+            fi
           fi
           # 変数の値が入っているので、名前と種類を写したら消す
           rm -f "$settings"

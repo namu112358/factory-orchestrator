@@ -153,7 +153,11 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
     const script = runOf(check);
 
     /** 偽の curl（Cloudflare の答え）と、render が書いた名前のファイルで段を流す */
-    const runCheck = (renderOutcome: string, names: object | undefined) => {
+    const runCheck = (
+      renderOutcome: string,
+      names: object | undefined,
+      env: Record<string, string> = {},
+    ) => {
       const dir = mkdtempSync(join(tmpdir(), "deploy-places-"));
       const curl = join(dir, "curl");
       writeFileSync(
@@ -175,6 +179,7 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
         CLOUDFLARE_API_TOKEN: "t",
         CLOUDFLARE_ACCOUNT_ID: "a",
         WORKER_NAME: "w",
+        ...env,
       });
     };
     const names = {
@@ -211,6 +216,20 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
       assert.match(r.summary, /\| `WORKER_VAR_FIRE_LIMIT` \|.*\| Cloudflare \|/);
       assert.ok(!r.summary.includes("GitHub の環境から配る:"));
       assert.ok(!r.summary.includes("example-user"));
+    });
+
+    it("Cloudflare の口座か Worker の名前が無ければ、Cloudflare を読まずに一覧だけを出して止める", () => {
+      for (const missing of ["CLOUDFLARE_ACCOUNT_ID", "WORKER_NAME"]) {
+        const r = runCheck("failure", names, { [missing]: "" });
+        assert.equal(r.code, 1, missing);
+        assert.match(r.summary, /Worker の今の設定は読んでいない/, missing);
+        assert.ok(!r.summary.includes("Worker はまだ無い"), missing);
+        assert.match(r.summary, /### 置き場の一覧/, missing);
+        // 偽の curl が呼ばれていれば、Cloudflare にだけある名前が一覧に出る
+        assert.ok(!/\| `WORKER_VAR_FIRE_LIMIT` \|.*\| Cloudflare \|/.test(r.summary), missing);
+      }
+      // 作る段が通ったと言っても、どちらかが無ければ止める
+      assert.equal(runCheck("success", names, { WORKER_NAME: "" }).code, 1);
     });
 
     it("作る段が名前を書けずに止まったときも、止める", () => {
@@ -300,6 +319,8 @@ describe("deploy.yml（起動のしかた）", () => {
 
   it("配るジョブは、選んだ環境を 1 つずつ順に、止まっても続けて配る", () => {
     const deploy = j.get("deploy") ?? "";
+    // 渡さないと、Worker の環境の Secrets が呼ばれる側に届かない
+    assert.match(deploy, /\n {4}secrets: inherit\n/);
     assert.equal(ifOf(deploy), "needs.targets.outputs.list != '[]'");
     assert.match(deploy, /\n {6}fail-fast: false\n/);
     assert.match(deploy, /\n {6}max-parallel: 1\n/);
