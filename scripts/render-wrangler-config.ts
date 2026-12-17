@@ -8,7 +8,7 @@
  * 差し込んだ設定を、`.local.jsonc` で終わるファイル（.gitignore 済み。commit しない）に書く。値は出力しない（名前だけ）。
  * 差し込む値が欠けている・形が違う・仮の値のままのときは、書かずに誤りで止まる（終わりの値 1）。
  * `--secrets-out` には Worker の秘密の値（`wrangler deploy --secrets-file` に渡す JSON）を、`--names-out` には配る変数と
- * 秘密の値の名前（scripts/check-worker-values.ts に渡す）を書く。
+ * 秘密の値の名前（scripts/check-worker-values.ts に渡す）を書く。`--names-out` は、値の誤りで止まるときも書く。
  *
  * 決め方は純な関数（parseJsonc・valuesOf・renderConfig）に置き、test/scripts/render-wrangler-config.test.ts で確かめる。
  *
@@ -170,6 +170,8 @@ export type Names = {
   secrets: string[];
   fromSecrets: string[];
   fromVariables: string[];
+  /** 表では任意でも、配りが要る変数（wrangler.jsonc の vars のうち OPTIONAL_VARS に無いもの） */
+  requiredVars: string[];
 };
 
 export type Rendered =
@@ -180,7 +182,8 @@ export type Rendered =
       names: Names;
       given: string[];
     }
-  | { ok: false; errors: string[] };
+  /** 止まるときも、名前は返す（置き場の一覧を、値が足りない・置き場を間違えたときにこそ出すため） */
+  | { ok: false; errors: string[]; names?: Names };
 
 const ACCOUNT_ID = /^[0-9a-f]{32}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -388,13 +391,16 @@ export const renderConfig = (
   }
   config.vars = vars;
 
-  if (errors.length > 0) return { ok: false, errors };
   const names: Names = {
     vars: [...Object.keys(vars), ...DEPLOY_SET_VARS].sort(),
     secrets: Object.keys(secrets).sort(),
     fromSecrets: fromSecrets.sort(),
     fromVariables: fromVariables.sort(),
+    requiredVars: Object.keys(original.vars)
+      .filter((key) => !OPTIONAL_VARS.has(key))
+      .sort(),
   };
+  if (errors.length > 0) return { ok: false, errors, names };
   return { ok: true, config, secrets, names, given };
 };
 
@@ -497,6 +503,8 @@ const main = (): number => {
   const { values, variables, errors } = valuesOf(process.env);
   const rendered = renderConfig(parseJsonc(readFileSync(opts.base, "utf8")), values, variables);
   if (!rendered.ok) errors.push(...rendered.errors);
+  if (opts.namesOut !== undefined && rendered.names !== undefined)
+    writeFileSync(opts.namesOut, JSON.stringify(rendered.names));
   if (!rendered.ok || errors.length > 0) {
     console.error("配りの設定を作れない（値は Worker の GitHub の環境に置く。docs/deploy.md）:");
     for (const e of errors) console.error(`- ${e}`);
@@ -505,7 +513,6 @@ const main = (): number => {
   writeFileSync(opts.out, renderFile(rendered.config));
   if (opts.secretsOut !== undefined)
     writeFileSync(opts.secretsOut, JSON.stringify(rendered.secrets), { mode: 0o600 });
-  if (opts.namesOut !== undefined) writeFileSync(opts.namesOut, JSON.stringify(rendered.names));
   console.log(`配りの設定を書いた: ${opts.out}（差し込んだ値: ${rendered.given.join("・")}）`);
   return 0;
 };

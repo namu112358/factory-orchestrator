@@ -51,19 +51,27 @@ const moveTo = (name: string): string => {
 export type GivenNames = ProvidedNames & {
   fromSecrets: readonly string[];
   fromVariables: readonly string[];
+  requiredVars: readonly string[];
 };
 
 const namesOf = (value: unknown): GivenNames | null => {
   if (typeof value !== "object" || value === null) return null;
-  const { vars, secrets, fromSecrets, fromVariables } = value as Record<string, unknown>;
+  const { vars, secrets, fromSecrets, fromVariables, requiredVars } = value as Record<
+    string,
+    unknown
+  >;
   const strings = (v: unknown): v is string[] =>
     Array.isArray(v) && v.every((x) => typeof x === "string");
-  return strings(vars) && strings(secrets) && strings(fromSecrets) && strings(fromVariables)
-    ? { vars, secrets, fromSecrets, fromVariables }
+  return strings(vars) &&
+    strings(secrets) &&
+    strings(fromSecrets) &&
+    strings(fromVariables) &&
+    strings(requiredVars)
+    ? { vars, secrets, fromSecrets, fromVariables, requiredVars }
     : null;
 };
 
-type PlaceRow = { cells: string[]; present: boolean };
+type PlaceRow = { cells: string[]; present: boolean; required: boolean };
 
 const placeRow = (
   row: EnvName,
@@ -88,15 +96,22 @@ const placeRow = (
     given.fromVariables.includes(key) ? "GitHub の Variables" : "",
     bindings.some((b) => envNameRow(b.name) === row) ? "Cloudflare" : "",
   ].filter((w) => w !== "");
+  const need =
+    row.need === "required"
+      ? "必ず"
+      : given.requiredVars.includes(row.name)
+        ? "必ず（配りが要る）"
+        : "任意";
   return {
     cells: [
       `\`${name}\``,
       place,
       row.kind === "secret" ? "秘密の値" : "変数",
-      row.need === "required" ? "必ず" : "任意",
+      need,
       where.length > 0 ? where.join("・") : "無い",
     ],
     present: where.length > 0,
+    required: need !== "任意",
   };
 };
 
@@ -113,8 +128,8 @@ export function placeList(bindings: readonly WorkerBinding[], given: GivenNames)
   const shown: string[] = [];
   const folded: string[] = [];
   for (const row of ENV_NAMES) {
-    const { cells, present } = placeRow(row, bindings, given);
-    (row.need === "required" || present ? shown : folded).push(line(cells));
+    const { cells, present, required } = placeRow(row, bindings, given);
+    (required || present ? shown : folded).push(line(cells));
   }
   return [
     "### 置き場の一覧（src/core/env-names.ts の表から作る）",

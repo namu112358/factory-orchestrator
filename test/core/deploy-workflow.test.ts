@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -145,16 +145,97 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
     assert.match(r.stdout, /^env\.DB \(example-db\)/m);
   });
 
-  it("Cloudflare にある値を確かめる段は、表から作った置き場の一覧をまとめに毎回出す", () => {
-    const check = all.find((s) => s.includes("- name: Cloudflare にだけある値を確かめる")) ?? "";
+  describe("置き場の一覧（Cloudflare にだけある値を確かめる段）", () => {
+    const estimate = steps(j.get("estimate") ?? "");
+    const nameOf = (step: string) => /- name: (.*)/.exec(step)?.[1] ?? "";
+    const render = estimate.find((s) => nameOf(s) === "配りの設定のファイルを作る") ?? "";
+    const check = estimate.find((s) => nameOf(s) === "Cloudflare にだけある値を確かめる") ?? "";
     const script = runOf(check);
-    assert.match(
-      script,
-      /scripts\/check-worker-values\.ts "\$bindings" "\$RUNNER_TEMP\/worker-names\.json" "\$places"/,
-    );
-    // 止まる・止まらないにかかわらず、終わりの値で抜ける前に足す
-    const append = script.indexOf('cat "$places" >> "$GITHUB_STEP_SUMMARY"');
-    assert.ok(append >= 0 && append < script.indexOf('exit "$code"'));
+
+    /** 偽の curl（Cloudflare の答え）と、render が書いた名前のファイルで段を流す */
+    const runCheck = (renderOutcome: string, names: object | undefined) => {
+      const dir = mkdtempSync(join(tmpdir(), "deploy-places-"));
+      const curl = join(dir, "curl");
+      writeFileSync(
+        curl,
+        [
+          "#!/bin/sh",
+          'out=""',
+          'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; shift; fi; shift; done',
+          `echo '{"result":{"bindings":[{"name":"FIRE_LIMIT","type":"plain_text"},{"name":"ROUTINE_FIRE_PORTS_example-user","type":"secret_text"}]}}' > "$out"`,
+          "printf 200",
+        ].join("\n"),
+      );
+      chmodSync(curl, 0o755);
+      if (names !== undefined) writeFileSync(join(dir, "worker-names.json"), JSON.stringify(names));
+      return runBash(script, {
+        PATH: `${dir}:${process.env.PATH ?? ""}`,
+        RUNNER_TEMP: dir,
+        RENDER: renderOutcome,
+        CLOUDFLARE_API_TOKEN: "t",
+        CLOUDFLARE_ACCOUNT_ID: "a",
+        WORKER_NAME: "w",
+      });
+    };
+    const names = {
+      vars: ["DIRECTOR_MODE", "GIT_SHA"],
+      secrets: [],
+      fromSecrets: [],
+      fromVariables: ["DIRECTOR_MODE"],
+      requiredVars: ["DIRECTOR_MODE", "WORKER_PUBLIC_URL"],
+    };
+
+    it("設定のファイルを作る段の後に、作る段が値の誤りで止まっても動く", () => {
+      assert.ok(estimate.indexOf(render) < estimate.indexOf(check));
+      assert.match(render, /\n {8}id: render\n/);
+      assert.match(render, /--names-out "\$RUNNER_TEMP\/worker-names\.json"/);
+      assert.equal(
+        ifOf(check),
+        "${{ !cancelled() && (steps.render.outcome == 'success' || steps.render.outcome == 'failure') }}",
+      );
+      assert.match(check, /\n {10}RENDER: \$\{\{ steps\.render\.outcome \}\}\n/);
+      // この段より後の段は、ジョブが落ちていれば動かない（既定の success()）
+      for (const later of estimate.slice(estimate.indexOf(check) + 1))
+        assert.equal(ifOf(later), undefined, nameOf(later));
+    });
+
+    it("作る段が止まったときは、一覧をまとめに出して止める（突き合わせの報告は出さない）", () => {
+      const r = runCheck("failure", names);
+      assert.equal(r.code, 1);
+      assert.match(r.summary, /配りの設定を作れなかった。当てずに止めた。/);
+      assert.match(r.summary, /### 置き場の一覧/);
+      assert.match(
+        r.summary,
+        /\| `WORKER_VAR_WORKER_PUBLIC_URL` \| Secrets \| 変数 \| 必ず（配りが要る） \| 無い \|/,
+      );
+      assert.match(r.summary, /\| `WORKER_VAR_FIRE_LIMIT` \|.*\| Cloudflare \|/);
+      assert.ok(!r.summary.includes("GitHub の環境から配る:"));
+      assert.ok(!r.summary.includes("example-user"));
+    });
+
+    it("作る段が名前を書けずに止まったときも、止める", () => {
+      const r = runCheck("failure", undefined);
+      assert.equal(r.code, 1);
+      assert.match(r.summary, /配りの設定を作れなかった/);
+    });
+
+    it("作る段が通ったときは、突き合わせの報告の後に一覧を出す", () => {
+      const r = runCheck("success", {
+        ...names,
+        secrets: [
+          "GITHUB_WEBHOOK_SECRET",
+          "SIGNAL_KEY",
+          "STATE_READ_KEY",
+          "ROUTINE_FIRE_TOKEN",
+          "ROUTINE_CLAIM_KEY",
+          "GITHUB_WRITE_TOKEN",
+        ],
+      });
+      assert.equal(r.code, 2); // FIRE_LIMIT が Cloudflare にだけある
+      const report = r.summary.indexOf("GitHub の環境から配る:");
+      assert.ok(report >= 0 && report < r.summary.indexOf("### 置き場の一覧"));
+      assert.ok(r.summary.indexOf("### 置き場の一覧") < r.summary.indexOf("**当てずに止めた。**"));
+    });
   });
 
   it("Cloudflare にだけある値の確かめは、マイグレーションの前に流れる", () => {

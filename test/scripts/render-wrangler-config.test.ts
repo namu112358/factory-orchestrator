@@ -485,6 +485,35 @@ describe("valuesOf（ワークフローが渡す環境の Secrets・Variables）
     assert.ok(!r.names.fromSecrets.includes("GITHUB_API_URL"));
   });
 
+  it("配りが要る変数は、wrangler.jsonc の vars のうち渡さなくてよいもの以外", () => {
+    const r = renderConfig(base(), FULL);
+    assert.ok(r.ok);
+    assert.deepEqual(r.names.requiredVars, [
+      "DIRECTOR_MODE",
+      "GITHUB_REPOSITORY",
+      "ROUTINE_FIRE_URL",
+      "WORKER_PUBLIC_URL",
+    ]);
+  });
+
+  it("値の誤りで止まるときも、名前（置き場の一覧に使う）は返す", () => {
+    const r = renderConfig(
+      base(),
+      { ...without(FULL, "WORKER_VAR_DIRECTOR_MODE"), WORKER_VAR_GITHUB_REPOSITORY: "bad" },
+      new Set(["WORKER_VAR_GITHUB_REPOSITORY"]),
+    );
+    assert.equal(r.ok, false);
+    assert.ok(r.names);
+    assert.deepEqual(r.names.fromVariables, ["GITHUB_REPOSITORY"]);
+    assert.ok(r.names.fromSecrets.includes("WORKER_PUBLIC_URL"));
+    assert.ok(!r.names.fromSecrets.includes("DIRECTOR_MODE"));
+    assert.ok(r.names.requiredVars.includes("DIRECTOR_MODE"));
+    // 元の設定の形が違うときは、名前を作れない
+    const broken = renderConfig({}, FULL);
+    assert.equal(broken.ok, false);
+    assert.equal(broken.ok ? undefined : broken.names, undefined);
+  });
+
   it("JSON のオブジェクトでなければ誤り", () => {
     assert.deepEqual(valuesOf({ GH_VARS: "[1]" }).errors, ["GH_VARS が JSON のオブジェクトでない"]);
     assert.deepEqual(valuesOf({ GH_SECRETS: "{" }).errors, [

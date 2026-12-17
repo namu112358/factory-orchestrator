@@ -20,7 +20,7 @@ const required = ENV_NAMES.filter((r) => r.kind === "secret" && r.need === "requ
 const bindings = (rows: readonly [string, string][]): string =>
   JSON.stringify(rows.map(([type, name]) => ({ name, type })));
 const names = (vars: readonly string[], secrets: readonly string[]): string =>
-  JSON.stringify({ vars, secrets, fromSecrets: [], fromVariables: [] });
+  JSON.stringify({ vars, secrets, fromSecrets: [], fromVariables: [], requiredVars: [] });
 
 describe("checkValues", () => {
   it("全部 GitHub から配るなら 0。置き場が GitHub だけと出す", () => {
@@ -122,7 +122,7 @@ describe("checkValues", () => {
 });
 
 describe("placeList（まとめに出す置き場の一覧）", () => {
-  const none = { vars: [], secrets: [], fromSecrets: [], fromVariables: [] };
+  const none = { vars: [], secrets: [], fromSecrets: [], fromVariables: [], requiredVars: [] };
   const rows = (text: string): string[] => text.split("\n").filter((l) => l.startsWith("| `"));
   const rowOf = (text: string, name: string): string =>
     rows(text).find((l) => l.startsWith(`| \`${name}\` |`)) ?? "";
@@ -137,6 +137,18 @@ describe("placeList（まとめに出す置き場の一覧）", () => {
           : `${r.kind === "secret" ? "WORKER_SECRET_" : "WORKER_VAR_"}${r.name}`,
     );
     assert.deepEqual([...shown].sort(), [...expected].sort());
+  });
+
+  it("表では任意でも配りが要る変数は「必ず（配りが要る）」と出し、どこにも無くてもたたまない", () => {
+    const text = placeList([], { ...none, requiredVars: ["DIRECTOR_MODE", "GITHUB_REPOSITORY"] });
+    const [open = "", folded = ""] = text.split("<details>");
+    assert.equal(
+      rowOf(open, "WORKER_VAR_DIRECTOR_MODE"),
+      "| `WORKER_VAR_DIRECTOR_MODE` | Variables（Secrets でも通る） | 変数 | 必ず（配りが要る） | 無い |",
+    );
+    assert.match(rowOf(open, "WORKER_VAR_GITHUB_REPOSITORY"), /\| 必ず（配りが要る） \| 無い \|$/);
+    assert.equal(rowOf(folded, "WORKER_VAR_DIRECTOR_MODE"), "");
+    assert.match(rowOf(folded, "WORKER_VAR_ROUTINE_FIRE_BETA"), /\| 任意 \| 無い \|$/);
   });
 
   it("名前と置き場がひと目で分かる（hidden の WORKER_VAR_ は Secrets。ほかは Secrets でも通る）", () => {

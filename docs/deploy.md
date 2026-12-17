@@ -20,7 +20,7 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 1. `WORKER_SECRET_` と、表で `hidden` の `WORKER_VAR_`（ID・URL の入る変数）は Secrets に置く。Variables にあれば配りが止まる。止まったときは、値はもう公開のログに出ているので、漏れたものとして扱う。
 2. ほかの `WORKER_VAR_` は Variables に置く（Secrets に置いても通る）。
 
-名前ごとの置き場は、配りのまとめ（`estimate`）の「置き場の一覧」に毎回出ます（表から作る）。
+名前ごとの置き場は、配りのまとめ（`estimate`）の「置き場の一覧」に毎回出ます（表から作る。値の誤りで止まったときも出る）。
 
 - `<名前>` に使える名前と、秘密の値か変数か・`hidden` か・要るか・用途は、`src/core/env-names.ts` の表 1 か所にあります。表に無い名前・頭の違う名前（秘密の値を `WORKER_VAR_` に置いたなど）は、配る前に止まります。GitHub の名前は `GITHUB_` で始められないので、頭を付けています。
 - 入・切の値は、どれも `true` か `false` で書きます。ほかの値（`1` など）は止まります。
