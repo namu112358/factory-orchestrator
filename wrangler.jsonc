@@ -72,6 +72,8 @@
   // ここには書かない（無ければ既定の値。docs/director.md）
   // 指揮が D1 に書く行の 1 時間の上限（D1_WRITE_ROWS_PER_HOUR。書き戻しのペース。Issue #284）も任意で、ここには書かない
   // （無ければ 5,000。docs/director.md）
+  // 指揮の溜め置きの行の上限（DIRECTOR_OUTBOX_LIMIT）と、書く量を絞るしきい値（DIRECTOR_THROTTLE_RATIO）も任意で、ここには書かない
+  // （無ければ 1 日の書き込みの上限の 10% と 0.9。Issue #321。docs/director.md）
   // 配った commit の短い SHA（GIT_SHA。GET /health の version に出る）も任意で、ここには書かない。配るときに
   // `npx wrangler deploy --var GIT_SHA:$(git rev-parse --short HEAD)` で渡す（無ければ "unknown"。Issue #189）
 
