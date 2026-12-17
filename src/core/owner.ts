@@ -1,4 +1,6 @@
-import { SESSION_ID } from "./run.ts";
+import * as v from "valibot";
+import { SessionIdSchema } from "./run.ts";
+import { record } from "./schema.ts";
 
 /**
  * `POST /owner` の答え。セッションが、回の持ち主として、まだ外へ送ってよいか。
@@ -9,19 +11,18 @@ import { SESSION_ID } from "./run.ts";
 export type OwnerAnswer = "current" | "stale" | "unknown";
 
 /** sessionIds は、フックの入力の session_id と、あれば環境変数のもの（重なりは除く） */
-export type OwnerInput = { sessionIds: string[] };
+const OwnerInputSchema = v.pipe(
+  record({ session_id: SessionIdSchema, env_session_id: v.optional(SessionIdSchema) }),
+  v.transform(({ session_id: id, env_session_id: envId }) => ({
+    sessionIds: envId === undefined || envId === id ? [id] : [id, envId],
+  })),
+);
 
-const isSessionId = (v: unknown): v is string => typeof v === "string" && SESSION_ID.test(v);
+export type OwnerInput = v.InferOutput<typeof OwnerInputSchema>;
 
 export function parseOwnerInput(input: unknown): OwnerInput | null {
-  if (typeof input !== "object" || input === null || Array.isArray(input)) return null;
-  const r = input as Record<string, unknown>;
-  if (!isSessionId(r.session_id)) return null;
-  if (r.env_session_id === undefined || r.env_session_id === r.session_id) {
-    return { sessionIds: [r.session_id] };
-  }
-  if (!isSessionId(r.env_session_id)) return null;
-  return { sessionIds: [r.session_id, r.env_session_id] };
+  const parsed = v.safeParse(OwnerInputSchema, input);
+  return parsed.success ? parsed.output : null;
 }
 
 export function combineOwner(answers: readonly OwnerAnswer[]): OwnerAnswer {
