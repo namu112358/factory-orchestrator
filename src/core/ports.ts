@@ -218,7 +218,7 @@ const hasAny = (set: PortSet): boolean =>
  * perOwner: FIRE_PORTS_PER_OWNER・legacy: 古い ROUTINE_FIRE_PORTS が置かれているか（読まない）
  */
 export type PortVars = {
-  people: ReadonlyArray<readonly [suffix: string, raw: string]>;
+  people: readonly (readonly [suffix: string, raw: string])[];
   defaultUrl?: string | undefined;
   defaultToken?: string | undefined;
   defaultList?: string | undefined;

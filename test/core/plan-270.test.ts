@@ -10,15 +10,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { LABELS } from "../../src/core/labels.ts";
 import { baseAdvanced } from "../../src/core/github.ts";
+import { LABELS } from "../../src/core/labels.ts";
 import { DEFAULT_NAMING, parseNaming } from "../../src/core/naming.ts";
-import {
-  conflictRecheck,
-  DEFAULT_CONFLICT_RECHECK_MS,
-  MAX_CONFLICT_RECHECKS,
-  planSettings,
-} from "../../src/core/plan-ledger.ts";
 import {
   carryConflict,
   needsConflictRead,
@@ -29,9 +23,15 @@ import {
   type Observed,
   type ObservedPull,
 } from "../../src/core/observe.ts";
-import { prFact } from "../../src/core/pulls.ts";
+import {
+  conflictRecheck,
+  DEFAULT_CONFLICT_RECHECK_MS,
+  MAX_CONFLICT_RECHECKS,
+  planSettings,
+  emptyLedger,
+} from "../../src/core/plan-ledger.ts";
 import { plan, type Ledger, type Plan, type PlanAction, type RunRow } from "../../src/core/plan.ts";
-import { emptyLedger } from "../../src/core/plan-ledger.ts";
+import { prFact } from "../../src/core/pulls.ts";
 import { MAX_FIXES, MERGE_QUEUE_CHECK } from "../../src/core/rules.ts";
 
 const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);

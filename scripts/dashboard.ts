@@ -150,7 +150,7 @@ const reviewsByIssue = (reviews: readonly ReviewRow[]): Map<number, ReviewRow[]>
 };
 
 const lastReviews = (reviews: readonly ReviewRow[]): ReviewRow[] =>
-  [...reviewsByIssue(reviews).values()].map((list) => list[list.length - 1]!);
+  [...reviewsByIssue(reviews).values()].map((list) => list.at(-1)!);
 
 const increment = (counts: Record<string, number>, key: string, by = 1): void => {
   counts[key] = (counts[key] ?? 0) + by;
@@ -355,32 +355,40 @@ export const parseArgs = (argv: readonly string[], now: number): Options => {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     switch (arg) {
-      case "--repository":
+      case "--repository": {
         opts.repository = value(i++, arg);
         break;
-      case "--out":
+      }
+      case "--out": {
         opts.out = value(i++, arg);
         break;
-      case "--since":
+      }
+      case "--since": {
         opts.since = parseSince(value(i++, arg));
         break;
-      case "--remote":
+      }
+      case "--remote": {
         opts.mode = "remote";
         break;
-      case "--local":
+      }
+      case "--local": {
         opts.mode = "local";
         break;
-      case "--database":
+      }
+      case "--database": {
         opts.database = value(i++, arg);
         break;
-      case "--deny-logins":
+      }
+      case "--deny-logins": {
         opts.denyLogins = value(i++, arg)
           .split(",")
           .map((s) => s.trim())
           .filter(Boolean);
         break;
-      default:
+      }
+      default: {
         throw new Error(`知らない引数: ${arg}`);
+      }
     }
   }
   if (opts.repository === undefined) throw new Error("--repository が要る");
@@ -405,7 +413,7 @@ export const renderQuery = (sql: string, repository: string, since: number): str
 /** `wrangler d1 execute --json` の出力から行を取り出す（文ごとの結果をつなぐ） */
 export const rowsOfWranglerJson = (stdout: string): Record<string, unknown>[] => {
   const start = stdout.indexOf("[");
-  if (start < 0) throw new Error("wrangler の出力に JSON が無い");
+  if (start === -1) throw new Error("wrangler の出力に JSON が無い");
   const parsed: unknown = JSON.parse(stdout.slice(start));
   if (!Array.isArray(parsed)) throw new Error("wrangler の出力が配列でない");
   const rows: Record<string, unknown>[] = [];

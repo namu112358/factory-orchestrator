@@ -4,8 +4,8 @@ import { missingEnv, presentEnvNames } from "./core/env-names.ts";
 import { isMissingMethodError } from "./core/retry.ts";
 import { d1UsageSafely } from "./d1-usage.ts";
 import { DIRECTOR_NAME } from "./director-contract.ts";
-import { firePortOrderOf } from "./ports.ts";
 import { checkKey } from "./ingest.ts";
+import { firePortOrderOf } from "./ports.ts";
 import { rejectJson } from "./rejection.ts";
 
 /**

@@ -19,9 +19,9 @@ import {
 import { QUEUE_SUFFIXES, queueKind } from "../../src/core/queues.ts";
 
 const PREFIX = "example-worker";
-const URL_ = "https://example-worker.example.test";
-const HOOK_URL = `${URL_}/github`;
-const desired = desiredSet(PREFIX, URL_);
+const WORKER_URL = "https://example-worker.example.test";
+const HOOK_URL = `${WORKER_URL}/github`;
+const desired = desiredSet(PREFIX, WORKER_URL);
 
 const allLabels = (): CurrentLabel[] =>
   LABEL_SPECS.map((l) => ({ name: l.name, color: l.color, description: l.description }));
@@ -59,7 +59,7 @@ describe("desiredSet", () => {
   });
 
   it("Webhook は <Worker の URL>/github・json・6 つの出来事（URL の終わりの / は 1 つにまとめる）", () => {
-    assert.deepEqual(desiredSet(PREFIX, `${URL_}/`).webhook, {
+    assert.deepEqual(desiredSet(PREFIX, `${WORKER_URL}/`).webhook, {
       url: HOOK_URL,
       contentType: "json",
       events: [
@@ -76,16 +76,16 @@ describe("desiredSet", () => {
 
 describe("inputErrors", () => {
   it("正しい入力は誤りなし", () => {
-    assert.deepEqual(inputErrors(PREFIX, URL_), []);
+    assert.deepEqual(inputErrors(PREFIX, WORKER_URL), []);
   });
 
   it("キューの名前の頭と URL の形が違えば誤り", () => {
-    assert.equal(inputErrors("Bad_Prefix", URL_).length, 1);
-    assert.equal(inputErrors("-x", URL_).length, 1);
-    assert.equal(inputErrors("x".repeat(60), URL_).length, 1);
+    assert.equal(inputErrors("Bad_Prefix", WORKER_URL).length, 1);
+    assert.equal(inputErrors("-x", WORKER_URL).length, 1);
+    assert.equal(inputErrors("x".repeat(60), WORKER_URL).length, 1);
     assert.equal(inputErrors(PREFIX, "http://example.test").length, 1);
     assert.equal(inputErrors(PREFIX, "not a url").length, 1);
-    assert.equal(inputErrors(PREFIX, `${URL_}?a=1`).length, 1);
+    assert.equal(inputErrors(PREFIX, `${WORKER_URL}?a=1`).length, 1);
   });
 });
 

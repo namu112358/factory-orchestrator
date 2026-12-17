@@ -15,8 +15,8 @@ import {
   START_DEADLINE_MS,
 } from "../../src/core/rules.ts";
 import type { DmNotice } from "../../src/core/slack.ts";
-import type { Director } from "../../src/director.ts";
 import { READ_RETRY_MS } from "../../src/director-plan.ts";
+import type { Director } from "../../src/director.ts";
 import {
   clearRecords,
   count,
@@ -945,7 +945,7 @@ describe("親のレビュー（PR #137）で足した場面を plan で流す", 
     expect(await f.done(9407, 1, "blocked", token)).toBe(200);
     await f.advance(5_000);
     expect(f.syncQueue.length).toBeGreaterThan(0);
-    f.syncQueue.splice(0, f.syncQueue.length);
+    f.syncQueue.splice(0);
     await poke(f, 9407);
     await f.settle();
     expect(f.github.labelsOf(9407), "まだ送り直さない").not.toContain("needs:answer");

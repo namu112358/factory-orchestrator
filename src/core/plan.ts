@@ -25,7 +25,6 @@
  */
 import { END_DEF, JOB_DEF, WAIT_DEF } from "./flow.ts";
 import { initialState, selectToStart, type Owners } from "./gate.ts";
-import { type LabelFlags, labelFlags } from "./labels.ts";
 import {
   DEFAULT_STATUS_NAMES,
   LABEL_SINK,
@@ -37,9 +36,9 @@ import {
   type Write,
   writesOf,
 } from "./label-of.ts";
+import { type LabelFlags, labelFlags } from "./labels.ts";
 import type { Check, Observed, ObservedPull } from "./observe.ts";
 import type { Limits } from "./ports.ts";
-import type { DoneOutcome } from "./run.ts";
 import {
   AI_DEADLINE_MS,
   MAX_EXPIRED,
@@ -48,6 +47,7 @@ import {
   OUTSIDE_DEADLINE_MS,
   START_DEADLINE_MS,
 } from "./rules.ts";
+import type { DoneOutcome } from "./run.ts";
 import type { IssueState, Job, Turn, Work } from "./types.ts";
 
 export const DIRECTOR_ENDS = ["expired", "fire-failed", "stopped"] as const;

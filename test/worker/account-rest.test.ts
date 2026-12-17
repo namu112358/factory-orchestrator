@@ -252,8 +252,8 @@ async function restBox(f: Factory) {
 
 /** 指揮の全部休みの行 */
 const restSpells = (f: Factory) =>
-  runInDurableObject(f.stub, (_instance: Director, state) =>
-    state.storage.sql
+  runInDurableObject(f.stub, (_instance: Director, ds) =>
+    ds.storage.sql
       .exec<{ owner: string; id: string; queued: number }>(
         "SELECT owner, id, queued FROM rest_notices ORDER BY owner",
       )

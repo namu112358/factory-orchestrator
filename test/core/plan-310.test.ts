@@ -9,8 +9,8 @@ import { describe, it } from "node:test";
 
 import { LABELS } from "../../src/core/labels.ts";
 import type { Observed, ObservedPull } from "../../src/core/observe.ts";
-import { plan, type Ledger, type Plan, type PlanAction, type RunRow } from "../../src/core/plan.ts";
 import { applyPlan, emptyLedger } from "../../src/core/plan-ledger.ts";
+import { plan, type Ledger, type Plan, type PlanAction, type RunRow } from "../../src/core/plan.ts";
 import { REASON_TEXT } from "../../src/core/slack.ts";
 
 const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);

@@ -130,8 +130,8 @@ describe("flow.json から作る値", () => {
   it("整えの終わり方から書くラベル", () => {
     assert.deepEqual(refinedLabels("refined"), [LABELS.ready, LABELS.auto]);
     assert.deepEqual(refinedLabels("refined-interactive"), [LABELS.ready, LABELS.interactive]);
-    for (const o of DONE_OUTCOMES.filter((o) => !o.startsWith("refined"))) {
-      assert.deepEqual(refinedLabels(o), [], o);
+    for (const outcome of DONE_OUTCOMES.filter((o) => !o.startsWith("refined"))) {
+      assert.deepEqual(refinedLabels(outcome), [], outcome);
     }
   });
 

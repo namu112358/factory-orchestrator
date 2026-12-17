@@ -9,10 +9,10 @@ import { describe, it } from "node:test";
 
 import { labelDiff, labelOf } from "../../src/core/label-of.ts";
 import { LABELS } from "../../src/core/labels.ts";
-import { readsCheck, type Observed, type ObservedPull } from "../../src/core/observe.ts";
 import { DEFAULT_NAMING } from "../../src/core/naming.ts";
-import { plan, type Ledger, type Plan, type PlanAction, type RunRow } from "../../src/core/plan.ts";
+import { readsCheck, type Observed, type ObservedPull } from "../../src/core/observe.ts";
 import { applyPlan, emptyLedger, readyCleared } from "../../src/core/plan-ledger.ts";
+import { plan, type Ledger, type Plan, type PlanAction, type RunRow } from "../../src/core/plan.ts";
 import { PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME } from "../../src/core/rules.ts";
 
 const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);

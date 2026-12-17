@@ -10,7 +10,6 @@ import { toTurnEvent } from "../../src/core/github.ts";
 import { LABELS } from "../../src/core/labels.ts";
 import { CI_CHECK_NAMES, PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME } from "../../src/core/rules.ts";
 import { outcomeFits, parseDoneInput, type DoneOutcome } from "../../src/core/run.ts";
-
 import { mergifyConfig } from "./mergify.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);

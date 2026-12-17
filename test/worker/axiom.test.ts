@@ -6,8 +6,8 @@ import { createExecutionContext, createMessageBatch, getQueueResult } from "clou
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { AXIOM_MAX_RETRIES, type AxiomMessage } from "../../src/core/axiom.ts";
 import { handleAxiomBatch } from "../../src/axiom.ts";
+import { AXIOM_MAX_RETRIES, type AxiomMessage } from "../../src/core/axiom.ts";
 import {
   handleOtlpLogs,
   handleOtlpMetrics,
@@ -193,7 +193,7 @@ async function deliver(
 const resourceAttrs = (body: unknown) =>
   Object.fromEntries(
     (
-      (body as { [k: string]: { resource: { attributes: { key: string; value: unknown }[] } }[] })[
+      (body as Record<string, { resource: { attributes: { key: string; value: unknown }[] } }[]>)[
         Object.keys(body as object)[0]
       ][0].resource.attributes ?? []
     ).map((a) => [a.key, a.value]),
