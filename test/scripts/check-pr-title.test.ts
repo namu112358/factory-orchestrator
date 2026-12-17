@@ -172,8 +172,12 @@ describe("ci.yml の check", () => {
   it("Mergify の列の試しの PR（頭のブランチが mergify/merge-queue/）では、題を確かめない", () => {
     assert.match(
       step,
-      /\n {8}if: .*&& !startsWith\(github\.head_ref, 'mergify\/merge-queue\/'\)\n/,
+      /\n {8}if: .*&& !startsWith\(github\.head_ref, 'mergify\/merge-queue\/'\)[ &]/,
     );
+  });
+
+  it("release-please の版の PR（頭のブランチが release-please--）では、題を確かめない（題は `chore(main): release <版>`）", () => {
+    assert.match(step, /\n {8}if: .*&& !startsWith\(github\.head_ref, 'release-please--'\)\n/);
   });
 
   it("題を直したら確かめ直す", () => {
