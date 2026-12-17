@@ -3,7 +3,7 @@
  * 受け口（src/ingest.ts の askWriter）と指揮の見直し（src/director.ts の isWriter）が使う。答えの読み方は core の writerFromPermission
  */
 import { writerFromPermission } from "./core/github.ts";
-import { GITHUB_API_VERSION } from "./dispatch.ts";
+import { GITHUB_API_VERSION } from "./github-api.ts";
 import type { ReadEnv } from "./observe.ts";
 
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;

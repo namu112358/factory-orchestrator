@@ -1,7 +1,7 @@
 import { beforeD1RowidsMigration, type RowidSnapshot } from "./core/d1-writes.ts";
 import { reconcileWindow } from "./core/reconcile.ts";
 import type { IssueMeta } from "./core/slack.ts";
-import { DIRECTOR_NAME } from "./director.ts";
+import { DIRECTOR_NAME } from "./director-contract.ts";
 import type { ForwardResult } from "./forward.ts";
 import { repositoryOf } from "./repository.ts";
 import { githubConfig, readSweep, type ReconcileEnv, type RunStatus } from "./sweep.ts";
