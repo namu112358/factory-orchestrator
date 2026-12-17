@@ -21,6 +21,9 @@
  *    最後に終わった回の仕事と終わり方（リファインメントが終わっていなければ、リファインメントの待ち）。係が着手した後で合図が
  *    足りなければ人待ち（足りないものを 1 回だけ知らせる）。どれも無ければ人が進めている。
  *
+ * 整えの回が終わった直後は、係が 1 度だけ書くラベル（status:ready と進め方。options.adding）を、今の姿に付いたものとして決める
+ * （書き終える前の見直しでも、整えの後の待ちに進む。書くことの差分は、本当の今の姿と比べる。Issue #353）。
+ *
  * 理由のラベルを書かない人待ちと人が進めているは、このまとまりに係の回があれば、係が書いた status:in-progress を外す（Issue #147）。
  * 係が出す人待ちは、同じ理由・回・頭の commit で人が解いたものを、出し直さない。原因がもう今の姿に無ければ出さない。
  * 同じ頭の commit に、直しを 2 度頼まない（回の行の頭の commit で見分ける）。GitHub の時刻と係の時計は比べない
@@ -276,7 +279,7 @@ export type Plan = {
 
 /**
  * plan の設定。room: 関門に空きがあるか（待ちなら起動する）・sink: 人待ちの理由と進め方の書き先・statusNames: ステータスの名前・
- * adding: 係がこの見直しで書き足すラベル（/done の refined の後の implement:auto。足りないものに数えない。Issue #147）
+ * adding: 係がこの見直しで書き足すラベル（整えの回の終わりの status:ready と進め方。付いたものとして決める。Issue #147・#353）
  */
 export type PlanOptions = {
   room?: boolean;
@@ -723,7 +726,10 @@ function missingOf(f: LabelFlags): string[] {
  */
 export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOptions = {}): Plan {
   const sink = options.sink ?? LABEL_SINK;
-  const d = derive(ledger, obs, now);
+  // 係がこの見直しで書き足すラベルは、付いたものとして決める（書くことの差分は、本当の今の姿 obs と比べる。Issue #353）
+  const adding = (options.adding ?? []).filter((l) => !obs.labels.includes(l));
+  const seen: Observed = adding.length === 0 ? obs : { ...obs, labels: [...obs.labels, ...adding] };
+  const d = derive(ledger, seen, now);
   const actions: PlanAction[] = [...d.ledger];
   const fire = d.reissue ?? (options.room !== false ? d.job : null);
   if (fire !== null) {
@@ -743,9 +749,8 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   }
   // 足りないものは、人待ちに入るときに 1 回だけ知らせる
   if (actions.some((a) => a.type === "wait" && a.reason === "missing")) {
-    // 係がこの見直しで書き足すラベル（/done の refined の後の implement:auto）は、足りないものに数えない
-    const labels = [...obs.labels, ...(options.adding ?? [])];
-    actions.push({ type: "tell", issue: obs.issue, missing: missingOf(labelFlags(labels)) });
+    // 係がこの見直しで書き足すラベルは、足りないものに数えない
+    actions.push({ type: "tell", issue: obs.issue, missing: missingOf(labelFlags(seen.labels)) });
   }
   const wait = d.wait === null ? null : WAIT_KIND[d.wait];
   actions.push(

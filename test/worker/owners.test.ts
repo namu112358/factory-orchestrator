@@ -211,7 +211,7 @@ describe("人ごとの枠", () => {
 });
 
 describe("整えの完了", () => {
-  it("係が implement:auto を書いた後、人が status:ready を付けると、整えを頼んだ人の Routine で実装を起動する", async () => {
+  it("係が status:ready と implement:auto を書き、同じ見直しで、整えを頼んだ人の Routine で実装を起動する（Issue #353）", async () => {
     const f = await Factory.create("live");
     f.extraVars = { ...PORTS };
     f.github.addLabel(12601, "refine");
@@ -223,13 +223,11 @@ describe("整えの完了", () => {
     await f.advance(60_000);
     expect(await f.done(12601, 1, "refined", refining.token!)).toBe(200);
     await f.settle();
-    // 係は implement:auto だけを書き、status:ready は人が付けるまで待つ
-    expect(f.github.labelsOf(12601)).toEqual(["implement:auto"]);
-    expect(await f.planOf(12601)).toMatchObject({ phase: "human-wait", wait: "missing" });
-    // 人（札を付けた人とは別の人）が status:ready を付けた。status:ready は札ではないので、持ち主は変わらない
-    f.github.addLabel(12601, "status:ready");
-    await f.webhook(labeled(12601, "status:ready", f.now, "dev-a", ["implement:auto"]));
-    await f.settle();
+    // 係が status:ready と implement:auto を書く（人の門は無い）。写したラベルは札ではないので、持ち主は整えを頼んだ人のまま
+    expect(f.github.labelsOf(12601)).toEqual(
+      expect.arrayContaining(["status:ready", "implement:auto"]),
+    );
+    expect(await f.planOf(12601)).toMatchObject({ turn: "ai", run: 2 });
     expect(fired(f.fire).map((c) => [c.issue, c.url])).toEqual([
       [12601, URL_B],
       [12601, URL_B],

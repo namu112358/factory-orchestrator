@@ -563,7 +563,7 @@ describe("PR #134 のレビューで足した場面を plan で流す", () => {
     expect(f.github.labelsOf(9162)).toContain("needs:help");
   });
 
-  it("リファインメント: refine → 起動 → refined → implement:auto を 1 度だけ書く。status:ready は人が付けるまで待つ", async () => {
+  it("リファインメント: refine → 起動 → refined → status:ready と implement:auto を 1 度だけ書き、実装へ進む（人の番にしない。Issue #353）", async () => {
     const f = await Factory.create("live");
     await label(f, 9163, ["refine"]);
     await f.settle();
@@ -573,31 +573,34 @@ describe("PR #134 のレビューで足した場面を plan で流す", () => {
     expect(f.github.labelsOf(9163), "refine を外した").toEqual(["status:in-progress"]);
     expect(await f.done(9163, 1, "refined", claim.token as string)).toBe(200);
     await f.settle();
-    // 足りないものの人待ち: 係の回が書いた status:in-progress を外す（Issue #147。書き込みは implement:auto と一緒の 1 度）
-    expect(f.github.labelsOf(9163)).toEqual(["implement:auto"]);
-    expect(await f.planOf(9163)).toMatchObject({ phase: "human-wait", wait: "missing" });
-    const writes = labelWrites(f, 9163).length;
-    // 足りないものの知らせに、係が書き足す implement:auto を入れない（Issue #147）
-    const tells = (
+    // 整った（status:ready）と、整えの回が決めた進め方（implement:auto）を書き、同じ見直しで実装を起動する
+    expect(f.github.labelsOf(9163)).toEqual(
+      expect.arrayContaining(["status:ready", "implement:auto"]),
+    );
+    expect(await f.planOf(9163)).toMatchObject({ turn: "ai", run: 2 });
+    expect(f.fire.fired).toBe(2);
+    // 人待ちに入らず、足りないものも知らせない
+    const planned = (
       await rows<{ actions: string }>(
         "SELECT actions FROM plan_shadow WHERE issue = 9163 AND engine = 'plan' ORDER BY at",
       )
     ).flatMap((r) =>
-      (JSON.parse(r.actions) as { type: string; missing?: string[] }[]).filter(
-        (a) => a.type === "tell",
+      (JSON.parse(r.actions) as { type: string }[]).filter(
+        (a) => a.type === "tell" || a.type === "wait",
       ),
     );
-    expect(tells).toEqual([{ type: "tell", issue: 9163, missing: ["status:ready"] }]);
-    // 人が implement:auto を外しても、付け直さない。status:in-progress も、もう書かない
+    expect(planned).toEqual([]);
+    // 書き終えた後に人が implement:auto を外しても、付け直さない（1 度だけ）
+    const writes = labelWrites(f, 9163).length;
     f.github.removeLabel(9163, "implement:auto");
     await poke(f, 9163);
     await f.settle();
-    expect(f.github.labelsOf(9163)).toEqual([]);
-    expect(labelWrites(f, 9163)).toHaveLength(writes);
-    f.github.labels.set(9163, new Set(GO));
-    await poke(f, 9163);
-    await f.settle();
-    expect(await f.planOf(9163)).toMatchObject({ turn: "ai", run: 2, job: "implement" });
+    expect(f.github.labelsOf(9163)).not.toContain("implement:auto");
+    expect(
+      labelWrites(f, 9163)
+        .slice(writes)
+        .some((w) => JSON.stringify(w).includes("implement:auto")),
+    ).toBe(false);
   });
 
   it("関門: 人ごとの枠が埋まっていれば待ち、空いたら待ちの順に起動する", async () => {
@@ -1146,7 +1149,7 @@ describe("係の回の後の status:in-progress（Issue #147）を plan で流�
     await f.settle();
     // まず人待ち pr-merged で知らせる（Issue #310）
     expect(await f.planOf(9501)).toMatchObject({ phase: "human-wait", wait: "pr-merged" });
-    expect(f.github.labelsOf(9501).toSorted(), "implement:auto は人の入力なので残す").toEqual([
+    expect(f.github.labelsOf(9501).toSorted(), "implement:auto は進め方の記録なので残す").toEqual([
       "implement:auto",
       "needs:help",
     ]);

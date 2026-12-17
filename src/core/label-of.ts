@@ -1,10 +1,11 @@
 /**
  * 状態の名前から、係が書くもの（ラベル・Issue のステータス・人待ちの理由・進め方）を決める（Issue #133 の試作）。
- * 書くのは、今の姿との差分だけ。人が付けるラベル（refine・implement:auto・implement:interactive）は読むだけにする
- * （リファインメントの完了で係が写す implement:* だけは、進め方として出す）。
+ * 書くのは、今の姿との差分だけ。人が付けるラベル（refine）と合図は読むだけにする。整えの回が終わったときだけ、
+ * 整った（status:ready）と、整えの回が決めた進め方（implement:*）を 1 度だけ書く（refinedLabels。Issue #353）。
  */
 import { LABELS } from "./labels.ts";
 import type { IssueStatus, StatusCategory } from "./observe.ts";
+import type { DoneOutcome } from "./run.ts";
 import type { StatusLabel } from "./types.ts";
 
 /**
@@ -71,11 +72,65 @@ export const LABEL_SINK: Sink = {
 
 /**
  * 係が書く番のラベル（係の出力）。status:in-progress と needs:* だけ。
- * 人の入力（status:ready・refine・implement:auto・implement:interactive）は、係は読むだけにする。例外は 2 つ:
+ * そのほか（status:ready・refine・implement:auto・implement:interactive）は、係は読むだけにする。例外は 3 つ:
  * refine は、リファインメントを始めたら係が外す（頼みを受け取った印）。status:ready・refine・implement:auto・
- * implement:interactive は、Issue が閉じたら外す（仕事のまとまりの終わり。開き直したら、人が合図を付け直すまで待つ。Issue #155）
+ * implement:interactive は、Issue が閉じたら外す（仕事のまとまりの終わり。開き直したら、人が合図を付け直すまで待つ。Issue #155）。
+ * 整えの回が終わったら、status:ready と進め方を 1 度だけ書く（refinedLabels。番のラベルではないので、ここには入れない）
  */
 export const OWN_LABELS: readonly string[] = [LABELS.inProgress, LABELS.answer, LABELS.help];
+
+/**
+ * 整えの回の終わり方から、係が 1 度だけ書くラベル（Issue #353）。status:ready は Issue の状態（整った・着手してよい条件を
+ * 満たした）で、だれかの許可の印ではない。進め方は、整えの回がリスクと難易度で決める（docs/jobs/refine.md）。
+ * refined: 整ったと、AI の実装（implement:auto）・refined-interactive: 整ったと、人の対話のセッション（implement:interactive）。
+ * ほかの終わり方は書かない
+ */
+export function refinedLabels(outcome: DoneOutcome): StatusLabel[] {
+  if (outcome === "refined") return [LABELS.ready, LABELS.auto];
+  if (outcome === "refined-interactive") return [LABELS.ready, LABELS.interactive];
+  return [];
+}
+
+/** 1 度だけ書けるラベル（refinedLabels が返しうるもの） */
+const ADDABLE: ReadonlySet<string> = new Set([LABELS.ready, LABELS.auto, LABELS.interactive]);
+
+/**
+ * 1 度だけ書くラベルの控え（指揮の SQLite の plan_issues.mode_add。`,` でつなぐ）を読む。前の版が書いた 1 つだけの値
+ * （implement:auto）も、そのまま読める。書けるラベルでない名前と、重なりは捨てる
+ */
+export function parseAdding(text: string | null): StatusLabel[] {
+  if (text === null) return [];
+  const out: StatusLabel[] = [];
+  for (const name of text.split(",").map((s) => s.trim())) {
+    if (ADDABLE.has(name) && !out.includes(name as StatusLabel)) out.push(name as StatusLabel);
+  }
+  return out;
+}
+
+/** 控えに書く形（parseAdding で読める）。書くものが残っていなければ null */
+export function encodeAdding(labels: readonly StatusLabel[]): string | null {
+  return labels.length === 0 ? null : labels.join(",");
+}
+
+/**
+ * 控えのうち、まだ書くもの（done に挙げたラベルを除く）。今の姿にあるもの・書き終えたものを除くのに使う。
+ * 除いたものは控えから消すので、書いた後に人が外しても、付け直さない
+ */
+export function addingLeft(adding: readonly StatusLabel[], done: readonly string[]): StatusLabel[] {
+  return adding.filter((l) => !done.includes(l));
+}
+
+/**
+ * この見直しで書く、1 度だけのラベル（控えのうち、今の姿に無いもの）。仕事のまとまりが終わった（done。Issue が閉じた）なら
+ * 書かない（控えも捨てる。閉じた Issue に着手の合図を付けない）
+ */
+export function addingNow(
+  phase: Phase,
+  adding: readonly StatusLabel[],
+  labels: readonly string[],
+): StatusLabel[] {
+  return phase === "done" ? [] : addingLeft(adding, labels);
+}
 
 /**
  * 番のラベルとして係が望むもの。set: 係のラベルをこれ 1 つにする（null なら係のラベルを全部外す）。also: 一緒に外す人の入力・
