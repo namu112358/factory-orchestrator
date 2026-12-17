@@ -182,6 +182,7 @@ describe("GET /state", () => {
       "d1",
       "sqlUsage",
       "catchUp",
+      "axiom",
       "d1Writes",
       "missingEnv",
       "unavailable",
@@ -190,6 +191,8 @@ describe("GET /state", () => {
       ["limit", "ratio", "rows", "since", "tables", "uncounted", "writes"].sort(),
     );
     expect(body.unavailable, "指揮に関数が揃っていれば空（Issue #272）").toEqual([]);
+    // Axiom の設定が無いテストの env では、流していない（Issue #320）
+    expect(body.axiom).toMatchObject({ enabled: false });
     expect(Array.isArray(body.plan)).toBe(true);
     expect(Array.isArray(body.ports)).toBe(true);
     expect(Array.isArray(body.firePorts)).toBe(true);

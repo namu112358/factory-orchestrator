@@ -1,3 +1,4 @@
+import { handleAxiomBatch } from "./axiom.ts";
 import { handleBoard } from "./board.ts";
 import { queueKind } from "./core/queues.ts";
 import { handleFireBatch, handleGithubSyncBatch } from "./dispatch.ts";
@@ -91,6 +92,7 @@ export default {
 
   /**
    * キューの受け手: 起動の依頼は `/fire` を呼び、GitHub への写しはラベルを付け外しし、人待ちの知らせは Slack に送る。
+   * OTel の細かい記録は Axiom へ送る（src/axiom.ts。Issue #320）。
    * キューの名前はリポジトリごとに違うので、名前の終わりで見分ける（src/core/queues.ts。Issue #135）
    */
   async queue(batch, env): Promise<void> {
@@ -98,6 +100,7 @@ export default {
     if (kind === "fire") return handleFireBatch(batch, env);
     if (kind === "github-sync") return handleGithubSyncBatch(batch, env);
     if (kind === "slack") return handleSlackBatch(batch, env);
+    if (kind === "axiom") return handleAxiomBatch(batch, env);
     throw new Error(`知らないキューです: ${batch.queue}`);
   },
 } satisfies ExportedHandler<Env>;

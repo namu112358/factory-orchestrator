@@ -60,6 +60,27 @@ export const ENV_NAMES: readonly EnvName[] = [
     use: "指揮の見直し・毎時の突き合わせで GitHub を読むトークン",
   },
   { name: "OTLP_KEY", kind: "secret", need: "optional", use: "OpenTelemetry の受け口の鍵" },
+  // Axiom へ流す設定（5 つそろったときだけ流す。Issue #320。docs/axiom.md）
+  { name: "AXIOM_DOMAIN", kind: "secret", need: "optional", use: "Axiom の取り込み先のドメイン" },
+  { name: "AXIOM_TOKEN", kind: "secret", need: "optional", use: "Axiom に書くトークン" },
+  {
+    name: "AXIOM_DATASET_LOGS",
+    kind: "secret",
+    need: "optional",
+    use: "Axiom のログのデータセット",
+  },
+  {
+    name: "AXIOM_DATASET_TRACES",
+    kind: "secret",
+    need: "optional",
+    use: "Axiom のトレースのデータセット",
+  },
+  {
+    name: "AXIOM_DATASET_METRICS",
+    kind: "secret",
+    need: "optional",
+    use: "Axiom のメトリクスのデータセット",
+  },
   { name: "SLACK_BOT_TOKEN", kind: "secret", need: "optional", use: "人待ちの Slack の知らせ" },
   {
     name: "SLACK_USERS",
