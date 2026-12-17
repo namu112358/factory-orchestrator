@@ -19,13 +19,7 @@ import {
 } from "./rules.ts";
 
 /** 頭の commit の、CI のまとめか Pullfrog の合否。failure は failure・timed_out。none はチェックが無い */
-export type CheckState =
-  | "success"
-  | "failure"
-  | "pending"
-  | "cancelled"
-  | "action_required"
-  | "none";
+type CheckState = "success" | "failure" | "pending" | "cancelled" | "action_required" | "none";
 
 /** completedAt は、いちばん新しく終わったチェックの時刻 */
 export type Check = { state: CheckState; completedAt: number | null };
@@ -97,7 +91,7 @@ const CATEGORIES: ReadonlySet<string> = new Set([
   "not_planned",
 ]);
 
-export function readStatus(v: unknown): IssueStatus | null {
+function readStatus(v: unknown): IssueStatus | null {
   const s = obj(v);
   const name = str(s?.["name"]);
   const category = str(s?.["category"]);
