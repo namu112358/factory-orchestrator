@@ -24,6 +24,12 @@
  *   無ければ read。受け口と指揮の見直しが、author_association で数えなかったレビューの書き手について聞く。Issue #118・#216）。
  *   `permissionFailures` に置いた人は、置いた status で失敗する
  *
+ * - `GET /repos/{owner}/{repo}/hooks`: リポジトリの Webhook（`hooks` に置いたもの。`hooksStatus` を置くと、その status で失敗する。
+ *   Issue #327）
+ * - `GET /repos/{owner}/{repo}/hooks/{id}/deliveries?per_page=&cursor=`: Webhook の配達（`deliveries` に置いたもの。新しい順に
+ *   置く。次のページがあれば、本物と同じに `Link` の `rel="next"` に cursor を付けて返す。`deliveriesStatus` を置くと、その
+ *   status で失敗する。Issue #327）
+ *
  * Issue の開閉・ラベル・PR は、テストが人の手の代わりに変える（`addLabel`・`close`・`pulls`）。
  * 書く口で本当に変わったラベル（付いていなかったものを付けた・付いていたものを外した）は、`echoes` に積む
  * （本物の GitHub は、そのたびに Webhook を送る。送るかと、いつ送るかはテストが決める。#70）。
@@ -90,6 +96,17 @@ export class FakeGithub {
   readonly permissions = new Map<string, string>();
   /** 書き手の権限の問い合わせを失敗させる人（小文字のログイン名 → 返す status。Issue #216） */
   readonly permissionFailures = new Map<string, number>();
+  /** リポジトリの Webhook（`GET /hooks` の答え。Issue #327） */
+  readonly hooks: { id: number; config: { url: string } }[] = [];
+  /** Webhook の配達（hook の ID → 新しい順の配達。Issue #327） */
+  readonly deliveries = new Map<
+    number,
+    { id: number; delivered_at: string; status_code: number }[]
+  >();
+  /** 置くと、`GET /hooks` がこの status で失敗する */
+  hooksStatus: number | null = null;
+  /** 置くと、`GET /hooks/{id}/deliveries` がこの status で失敗する */
+  deliveriesStatus: number | null = null;
   readonly calls: { method: string; path: string }[] = [];
   failNext: { count: number; status: number } = { count: 0, status: 502 };
   hangNext = 0;
@@ -309,6 +326,26 @@ export class FakeGithub {
       const role = this.permissions.get(login) ?? "read";
       const legacy = role === "maintain" ? "write" : role === "triage" ? "read" : role;
       return Response.json({ permission: legacy, role_name: role, user: null });
+    }
+    if (path === "/hooks") {
+      if (this.hooksStatus !== null)
+        return Response.json({ message: "failed" }, { status: this.hooksStatus });
+      return Response.json(this.hooks);
+    }
+    const deliveries = /^\/hooks\/(\d+)\/deliveries$/.exec(path);
+    if (deliveries) {
+      if (this.deliveriesStatus !== null)
+        return Response.json({ message: "failed" }, { status: this.deliveriesStatus });
+      const all = this.deliveries.get(Number(deliveries[1])) ?? [];
+      const perPage = Number(query.get("per_page") ?? 30);
+      const from = Number(query.get("cursor") ?? 0);
+      const headers = new Headers();
+      if (url && from + perPage < all.length) {
+        const next = new URL(url);
+        next.searchParams.set("cursor", String(from + perPage));
+        headers.set("link", `<${next.toString()}>; rel="next"`);
+      }
+      return Response.json(all.slice(from, from + perPage), { headers });
     }
     const checks = /^\/commits\/([^/]+)\/check-runs$/.exec(path);
     if (checks) return Response.json({ check_runs: this.checks.get(checks[1]) ?? [] });

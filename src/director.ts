@@ -117,6 +117,16 @@ import {
   type ThrottleState,
 } from "./core/throttle.ts";
 import { repositoryOf } from "./repository.ts";
+import {
+  d1Recovery,
+  mergeMark,
+  throttleRecovery,
+  type CatchUpCause,
+  type CatchUpMark,
+  type DeliveryReadFailure,
+} from "./core/catch-up.ts";
+import { countDroppedDeliveries } from "./deliveries.ts";
+import { readSweep, type ReconcileEnv, type RunStatus } from "./sweep.ts";
 import { sendNotices } from "./slack.ts";
 
 /** 指揮は 1 つだけ。受け口も `/state` も、この名前の指揮を使う */
@@ -187,6 +197,28 @@ export const DRAIN_MS = 1_000;
 
 /** D1 に書けない間に、送り待ちの数をログに出す間隔（書けなくなったときは、すぐ出す） */
 const D1_LOG_INTERVAL_MS = 10 * 60_000;
+
+/**
+ * 書けない状態から戻ったときの追いつき（Issue #327。`GET /state` の `catchUp`）。pending: まだ使っていない追いつき待ちの印。
+ * last: 最後に使った印と、その回の結果（swept: 見直しに積んだ Issue の数・sweepStatus: 開いている Issue の一覧を読めたか・
+ * dropped: since 以降に失敗した Webhook の配達の数（読めなければ null）・complete: since まで読み切ったか・
+ * unreadable: 配達の一覧を読めなかった理由）
+ */
+export type CatchUpView = {
+  pending: CatchUpMark | null;
+  last: {
+    cause: CatchUpCause;
+    since: number;
+    recoveredAt: number;
+    ranAt: number;
+    swept: number;
+    sweepStatus: RunStatus;
+    sweepDetail: string | null;
+    dropped: number | null;
+    complete: boolean;
+    unreadable: DeliveryReadFailure | null;
+  } | null;
+};
 
 /** flush が D1 に書けなかった印（flushSafely は、ログを noteD1 に任せる） */
 class D1WriteError extends Error {}
@@ -509,6 +541,10 @@ export class Director extends DurableObject<Env> {
   private throttle: ThrottleState | null | undefined = undefined;
   /** 溜めずに捨てたことを、最後にログに出した日と理由（1 日 1 回だけ出す） */
   private dropLogged = new Set<string>();
+  /** 追いつき待ちの印（catch_up の表の写し。undefined は、まだ読んでいない。Issue #327） */
+  private catchUpPending: CatchUpMark | null | undefined = undefined;
+  /** 追いつきの読み直しをしている間（同じ印で 2 回読まない） */
+  private catchingUp = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -705,6 +741,29 @@ export class Director extends DurableObject<Env> {
         day TEXT NOT NULL,
         since INTEGER NOT NULL
       );
+      -- 追いつき待ちの印（Issue #327。1 行だけ）。書けない状態（D1 に書けない・書く量の絞り）から戻ったときに立て、印がある
+      -- 最初のアラームで開いている Issue を全部見直しに積んで消す。cause: d1・throttle・since: 書けなくなった時刻・at: 戻った時刻
+      CREATE TABLE IF NOT EXISTS catch_up (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        cause TEXT NOT NULL,
+        since INTEGER NOT NULL,
+        at INTEGER NOT NULL
+      );
+      -- 最後の追いつきの結果（Issue #327。1 行だけ。GET /state の catchUp.last）。dropped: since 以降に失敗した Webhook の配達の
+      -- 数（読めなければ NULL）・complete: since まで読み切ったら 1・unreadable: 配達の一覧を読めなかった理由
+      CREATE TABLE IF NOT EXISTS catch_up_last (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        cause TEXT NOT NULL,
+        since INTEGER NOT NULL,
+        recovered_at INTEGER NOT NULL,
+        ran_at INTEGER NOT NULL,
+        swept INTEGER NOT NULL,
+        sweep_status TEXT NOT NULL,
+        sweep_detail TEXT,
+        dropped INTEGER,
+        complete INTEGER NOT NULL,
+        unreadable TEXT
+      );
       -- 溜め置きに積まずに捨てた細かい記録の数（Issue #321。UTC の日ごと）。over_limit: 上限に達していた・throttled: 絞っていた
       CREATE TABLE IF NOT EXISTS outbox_drops (
         day TEXT PRIMARY KEY,
@@ -878,6 +937,14 @@ export class Director extends DurableObject<Env> {
     try {
       // 何度書いても落ちる記録の回数は、アラームのときだけ数える（出来事のたびの flush では数えない）
       await this.flushSafely({ countFailures: true });
+      // 書けない状態から戻った印があれば、開いている Issue を全部見直しに積む（Issue #327。D1 が戻ったのが今の flush でも）
+      this.meter.label("catch-up");
+      try {
+        await this.catchUp();
+      } catch (error) {
+        failed = true;
+        console.error("書けない状態から戻った後の読み直しが失敗しました", error);
+      }
     } finally {
       this.meter.label("alarm");
       await this.scheduleAlarm(this.now(), failed);
@@ -943,6 +1010,126 @@ export class Director extends DurableObject<Env> {
     const n = this.ctx.storage.transactionSync(() => this.planner.sweep(issues, now));
     if (n > 0) await this.scheduleAlarm(now, false);
     return n;
+  }
+
+  /** 書けない状態から戻ったときの追いつき（`GET /state` の `catchUp`。Issue #327） */
+  async catchUpStatus(): Promise<CatchUpView> {
+    const row = this.sql
+      .exec<{
+        cause: CatchUpCause;
+        since: number;
+        recovered_at: number;
+        ran_at: number;
+        swept: number;
+        sweep_status: RunStatus;
+        sweep_detail: string | null;
+        dropped: number | null;
+        complete: number;
+        unreadable: DeliveryReadFailure | null;
+      }>("SELECT * FROM catch_up_last WHERE id = 1")
+      .toArray()[0];
+    return {
+      pending: this.catchUpMark(),
+      last:
+        row === undefined
+          ? null
+          : {
+              cause: row.cause,
+              since: row.since,
+              recoveredAt: row.recovered_at,
+              ranAt: row.ran_at,
+              swept: row.swept,
+              sweepStatus: row.sweep_status,
+              sweepDetail: row.sweep_detail,
+              dropped: row.dropped,
+              complete: row.complete === 1,
+              unreadable: row.unreadable,
+            },
+    };
+  }
+
+  /** 追いつき待ちの印（catch_up の表。最初の 1 回だけ読む。数えに入れない本物の SQLite で読み書きする） */
+  private catchUpMark(): CatchUpMark | null {
+    if (this.catchUpPending === undefined) {
+      const row = this.ctx.storage.sql
+        .exec<CatchUpMark>("SELECT cause, since, at FROM catch_up WHERE id = 1")
+        .toArray()[0];
+      this.catchUpPending = row ? { cause: row.cause, since: row.since, at: row.at } : null;
+    }
+    return this.catchUpPending;
+  }
+
+  /**
+   * 書けない状態から戻ったので、追いつき待ちの印を立てる（Issue #327）。使う前の印があれば重ねる（core/catch-up.ts の mergeMark）。
+   * 印は永続させ、指揮が作り直されても、印がある最初のアラームで 1 回だけ使う
+   */
+  private markCatchUp(mark: CatchUpMark): void {
+    const next = mergeMark(this.catchUpMark(), mark);
+    try {
+      this.ctx.storage.sql.exec(
+        "INSERT OR REPLACE INTO catch_up (id, cause, since, at) VALUES (1, ?, ?, ?)",
+        next.cause,
+        next.since,
+        next.at,
+      );
+    } catch (error) {
+      console.error("追いつき待ちの印を書けませんでした", error);
+      return;
+    }
+    this.catchUpPending = next;
+    console.log("書けない状態から戻ったので、開いている Issue を読み直します", next);
+  }
+
+  /**
+   * 追いつき待ちの印があれば、毎時の突き合わせと同じ読み方（src/sweep.ts の readSweep）で開いている Issue と網の Issue を読み、
+   * 同じ積み方（planSweep）で見直しに積み、印を下ろす（Issue #327）。同じ回に、書けなくなった時刻以降に失敗した Webhook の
+   * 配達を数えて残す。一覧・配達を読めなくても、台帳と網の Issue は積み、印は下ろす（何度も読み直さない）。
+   * 読んでいる間に新しい戻りで印が重なったら、その印は残す（次のアラームで使う）
+   */
+  private async catchUp(): Promise<void> {
+    const mark = this.catchUpMark();
+    if (mark === null || this.catchingUp) return;
+    this.catchingUp = true;
+    try {
+      const env = this.env as unknown as ReconcileEnv;
+      const fetcher: typeof fetch = (input, init) => this.githubFetch(input, init);
+      const read = await readSweep(env, fetcher, this.now());
+      const deliveries = await countDroppedDeliveries(env, fetcher, mark.since);
+      const now = this.now();
+      const swept = this.ctx.storage.transactionSync(() => {
+        const n = this.planner.sweep(read.sweep, now);
+        this.sql.exec(
+          `INSERT OR REPLACE INTO catch_up_last (id, cause, since, recovered_at, ran_at, swept,
+             sweep_status, sweep_detail, dropped, complete, unreadable)
+           VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          mark.cause,
+          mark.since,
+          mark.at,
+          now,
+          n,
+          read.status,
+          read.detail,
+          deliveries.failed,
+          deliveries.complete ? 1 : 0,
+          deliveries.reason,
+        );
+        this.ctx.storage.sql.exec("DELETE FROM catch_up WHERE id = 1 AND at = ?", mark.at);
+        return n;
+      });
+      const current = this.catchUpPending;
+      if (current !== undefined && current !== null && current.at === mark.at) {
+        this.catchUpPending = null;
+      }
+      console.log("書けない状態から戻った後の読み直しを終えました", {
+        cause: mark.cause,
+        swept,
+        sweepStatus: read.status,
+        dropped: deliveries.failed,
+        unreadable: deliveries.reason,
+      });
+    } finally {
+      this.catchingUp = false;
+    }
   }
 
   /**
@@ -2241,6 +2428,12 @@ export class Director extends DurableObject<Env> {
         if (next === null) {
           this.ctx.storage.sql.exec("DELETE FROM throttle WHERE id = 1");
           console.log("日が替わったので、書く量の絞りを戻しました", { since: current?.since });
+          // 絞りから戻ったので、すぐのアラームで開いている Issue を読み直す（Issue #327）
+          const mark = throttleRecovery(current, next, now);
+          if (mark !== null) {
+            this.markCatchUp(mark);
+            void this.ctx.storage.setAlarm(now);
+          }
         } else {
           this.ctx.storage.sql.exec(
             "INSERT OR REPLACE INTO throttle (id, day, since) VALUES (1, ?, ?)",
@@ -2789,7 +2982,8 @@ export class Director extends DurableObject<Env> {
    * 外さない・遅らせない）。期限が過ぎた待ちは、すぐ鳴る。指揮を作ったときと、台帳に書いた直後（D1 に書く前）に呼ぶ（Issue #202）
    */
   private async ensureAlarm(): Promise<void> {
-    const next = this.planner.nextDue();
+    // 追いつき待ちの印が残っていれば（印を立てた後に作り直された）、すぐ鳴らす（Issue #327）
+    const next = this.catchUpMark() !== null ? this.now() : this.planner.nextDue();
     if (next === null) return;
     const alarm = await this.ctx.storage.getAlarm();
     if (alarm === null || alarm > next) await this.ctx.storage.setAlarm(next);
@@ -2806,6 +3000,8 @@ export class Director extends DurableObject<Env> {
     const now = this.now();
     const changed = this.d1Failing !== failing;
     if (changed) {
+      // 書けない → 書ける、なら、書けなくなった時刻を読んでから書き換える（追いつきの印。Issue #327）
+      const before = failing ? undefined : this.d1Row();
       this.sql.exec(
         `INSERT INTO d1_status (id, failing, since, error) VALUES (1, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET
@@ -2815,6 +3011,11 @@ export class Director extends DurableObject<Env> {
         failing ? errorMessage(error).slice(0, 200) : null,
       );
       this.d1Failing = failing;
+      const mark =
+        before === undefined
+          ? null
+          : d1Recovery({ failing: before.failing === 1, since: before.since }, failing, now);
+      if (mark !== null) this.markCatchUp(mark);
     }
     if (!failing) {
       if (changed) console.log("指揮が D1 に書けるようになりました");
@@ -3046,13 +3247,21 @@ export class Director extends DurableObject<Env> {
     }
     // flush が上限で止めた（D1 が戻った後の溜まった記録）なら、続きをすぐ書く
     if (this.draining) next = Math.min(next ?? now + DRAIN_MS, now + DRAIN_MS);
+    // 書けない状態から戻った印があれば、すぐのアラームで読み直す（Issue #327。読み直しが失敗した回は RETRY_MS 後）
+    if (!failed && this.catchUpMark() !== null) next = now;
     if (next === null) await this.ctx.storage.deleteAlarm();
     else await this.ctx.storage.setAlarm(next);
   }
 
   static {
     // RPC の 1 回の呼び出し・alarm() の 1 回を合図として、終わりに読み書きの行を 1 回だけ書く（Issue #285）
-    meterMethods(Director.prototype, (self) => self.meter, ["now", "throttleGate", "loadThrottle"]);
+    meterMethods(Director.prototype, (self) => self.meter, [
+      "now",
+      "throttleGate",
+      "loadThrottle",
+      "markCatchUp",
+      "catchUpMark",
+    ]);
   }
 }
 

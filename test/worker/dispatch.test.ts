@@ -514,15 +514,17 @@ describe("送る口と、影から切り替えるときの穴", () => {
     f.mode = "live";
     f.directorDbDown = false;
     expect(await f.advance(RETRY_MS), "書き直しのアラームが鳴った").toBeGreaterThan(0);
-    expect(f.dispatchSizes, "影で判定したものは送らない").toEqual([]);
-    expect(await rows("SELECT type, shadow FROM director_actions WHERE issue = 2101")).toEqual([
-      { type: "fire", shadow: 1 },
-    ]);
+    // D1 が戻った後の読み直し（Issue #327）は live の見直しなので、そこで決めたラベルの写しは送る。影で判定した起動は送らない
+    expect(f.fireQueue, "影で判定したもの（起動）は送らない").toEqual([]);
+    expect(
+      await rows("SELECT type, shadow FROM director_actions WHERE issue = 2101 AND type = 'fire'"),
+    ).toEqual([{ type: "fire", shadow: 1 }]);
+    const sentBefore = f.dispatchSizes.length;
 
     // live で判定したものは送る
     await label(f, 2102, GO);
     await f.advance(PLAN_COALESCE_MS);
-    expect(f.dispatchSizes).toEqual([1]);
+    expect(f.dispatchSizes.slice(sentBefore)).toEqual([1]);
     expect(f.fireQueue.map((m) => m.body)).toEqual([{ issue: 2102, run: 1, job: "implement" }]);
     expect(await rows("SELECT type, shadow FROM director_actions WHERE issue = 2102")).toEqual([
       { type: "fire", shadow: 0 },
