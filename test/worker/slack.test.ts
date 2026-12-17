@@ -29,6 +29,7 @@ import {
   type SlackEnv,
 } from "../../src/slack.ts";
 import { clearRecords, Factory, HOUR, issueLabel, MIN, type Mode, T0 } from "./support/factory.ts";
+import { FakeGithub } from "./support/fake-github.ts";
 import {
   checks,
   fires,
@@ -114,6 +115,8 @@ class FakeSlack {
   /** 次の Slack の答え（空になったら ok: true） */
   answers: (() => Response)[] = [];
   issues = new Map<number, unknown>();
+  /** 問いのコメントを読む口（`issueComments`・`failNext`） */
+  github = new FakeGithub();
 
   fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = String(input instanceof Request ? input.url : input);
@@ -129,6 +132,8 @@ class FakeSlack {
       this.posts.push({ channel: body.channel, text: body.text, blocks: body.blocks, auth });
       return Response.json({ ok: true });
     }
+    if (/\/repos\/[^/]+\/[^/]+\/issues\/comments\/\d+$/.test(url))
+      return this.github.fetch(input, init);
     const m = /\/repos\/test-owner\/test-repo\/issues\/(\d+)$/.exec(url);
     if (m) {
       this.githubReads++;
@@ -663,6 +668,145 @@ describe("人待ちの再通知（Issue #197）", () => {
     ]);
     const first = await rows("issue = ? AND kind = 'dm' AND id NOT LIKE '%:remind'", 155);
     expect(remind[0].id).toBe(`${first[0].id}:remind`);
+  });
+});
+
+describe("答え待ちの DM に問いの文を出す（Issue #403）", () => {
+  const QUESTION = "<!channel> どちらの形にしますか？ A & B";
+  const SHOWN = "&lt;!channel&gt; どちらの形にしますか？ A &amp; B";
+
+  /** 実装の回が問いをコメントに書いて blocked で終え、答え待ちの人待ちになる */
+  async function toAnswerWait(f: Factory, issue: number, extra: Record<string, unknown>) {
+    const token = await start(f, issue);
+    expect(await f.done(issue, 1, "blocked", token, extra)).toBe(200);
+    await f.settle();
+    expect(await f.planOf(issue)).toMatchObject({ phase: "human-wait", turn: "human" });
+  }
+
+  const questionOf = (post: { blocks?: unknown }): string | null => {
+    const blocks = post.blocks as { type: string; text?: { text: string } }[];
+    return blocks.length === 3 ? (blocks[1].text?.text ?? null) : null;
+  };
+
+  /** 指揮の表のどこにも、文が入っていない */
+  async function directorHasNoText(f: Factory) {
+    await runInDurableObject(f.stub, (_: Director, state: DurableObjectState) => {
+      const tables = state.storage.sql
+        .exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .toArray()
+        .map((t) => t.name)
+        .filter((name) => !name.startsWith("_cf") && !name.startsWith("sqlite"));
+      for (const name of tables) {
+        const dump = JSON.stringify(state.storage.sql.exec(`SELECT * FROM "${name}"`).toArray());
+        expect(dump, name).not.toContain("どちらの形");
+      }
+    });
+  }
+
+  it("comment_id 付きの blocked の後の DM と再通知に、コメントの文が入る。D1 と指揮の表には入らない", async () => {
+    const { f, box } = await director();
+    await toAnswerWait(f, 161, { comment_id: 9001 });
+    expect(box.notices).toEqual([
+      {
+        kind: "dm",
+        id: expect.any(String),
+        issue: 161,
+        reason: "answer",
+        pr: null,
+        commentId: 9001,
+      },
+    ]);
+    await f.advance(25 * HOUR);
+    expect(reminders(box.notices)).toEqual([
+      expect.objectContaining({ reason: "answer", remind: true, commentId: 9001 }),
+    ]);
+
+    const fake = new FakeSlack();
+    fake.issue(161, { assignees: ["alice"] });
+    fake.github.issueComments.set(9001, { issue: 161, body: QUESTION });
+    const result = await deliver(fake, box.notices, slackEnv(), 1, f.stub);
+    expect(result.explicitAcks).toHaveLength(2);
+    expect(fake.posts).toHaveLength(2);
+    for (const post of fake.posts) {
+      expect(questionOf(post)).toBe(`*問い*（Issue のコメント）\n${SHOWN}`);
+      expect(post.text).not.toContain("どちらの形");
+    }
+    expect(fake.github.calls.map((c) => c.path)).toEqual([
+      "/repos/test-owner/test-repo/issues/comments/9001",
+      "/repos/test-owner/test-repo/issues/comments/9001",
+    ]);
+
+    const recorded = await env.DB.prepare("SELECT * FROM slack_notices WHERE issue = ?")
+      .bind(161)
+      .all();
+    expect(recorded.results).toHaveLength(2);
+    expect(JSON.stringify(recorded.results)).not.toContain("どちらの形");
+    await directorHasNoText(f);
+  });
+
+  it("comment_id が無いときは、今の定型文のまま送り、コメントを読まない", async () => {
+    const { f, box } = await director();
+    await toAnswerWait(f, 162, {});
+    expect(box.notices).toEqual([
+      { kind: "dm", id: expect.any(String), issue: 162, reason: "answer", pr: null },
+    ]);
+    const fake = new FakeSlack();
+    fake.issue(162, { assignees: ["alice"] });
+    await deliver(fake, box.notices, slackEnv(), 1, f.stub);
+    expect(fake.posts).toHaveLength(1);
+    expect(questionOf(fake.posts[0])).toBeNull();
+    expect(fake.github.calls).toEqual([]);
+  });
+
+  it("コメントを読めない（無い・上限・誤り）・別の Issue のコメントのときは、受け直さずに今の定型文のまま送る", async () => {
+    const { f, box } = await director();
+    await toAnswerWait(f, 163, { comment_id: 9003 });
+    const [notice] = box.notices;
+    const cases: [string, (fake: FakeSlack) => void][] = [
+      ["無い", () => {}],
+      ["上限", (fake) => (fake.github.failNext = { count: 1, status: 429 })],
+      ["誤り", (fake) => (fake.github.failNext = { count: 1, status: 500 })],
+      ["別の Issue", (fake) => fake.github.issueComments.set(9003, { issue: 999, body: QUESTION })],
+      [
+        "別のリポジトリ",
+        (fake) =>
+          fake.github.issueComments.set(9003, {
+            issue: 163,
+            body: QUESTION,
+            repository: "stranger/repo",
+          }),
+      ],
+    ];
+    for (const [index, [name, arrange]] of cases.entries()) {
+      const fake = new FakeSlack();
+      fake.issue(163, { assignees: ["alice"] });
+      arrange(fake);
+      // 宛先ごとの行を分けるため、場合ごとに別の知らせにする（受け手だけを確かめる）
+      const result = await deliver(fake, [{ ...notice, id: `${notice.id}-${index}` }], slackEnv());
+      expect(result.retryMessages, name).toEqual([]);
+      expect(result.explicitAcks, name).toHaveLength(1);
+      expect(fake.posts, name).toHaveLength(1);
+      expect(questionOf(fake.posts[0]), name).toBeNull();
+      expect(fake.posts[0].text, name).toContain("問いへの答え待ち");
+    }
+  });
+
+  it("理由が answer でない DM は、comment_id があってもコメントを読まない", async () => {
+    const fake = new FakeSlack();
+    fake.issue(164, { assignees: ["alice"] });
+    fake.github.issueComments.set(9004, { issue: 164, body: QUESTION });
+    const notice: DmNotice = {
+      kind: "dm",
+      id: "n-164",
+      issue: 164,
+      reason: "help",
+      pr: null,
+      commentId: 9004,
+    };
+    await deliver(fake, [notice], slackEnv());
+    expect(fake.posts).toHaveLength(1);
+    expect(questionOf(fake.posts[0])).toBeNull();
+    expect(fake.github.calls).toEqual([]);
   });
 });
 

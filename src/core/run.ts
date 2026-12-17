@@ -45,15 +45,23 @@ const ClaimInputSchema = v.pipe(
 
 export type ClaimInput = v.InferOutput<typeof ClaimInputSchema>;
 
-/** 合言葉はヘッダで受ける。prereview は、合う項目が 1 つも無ければキーごと持たない */
+/**
+ * 合言葉はヘッダで受ける。prereview は、合う項目が 1 つも無ければキーごと持たない。
+ * commentId: 問いを書いた Issue のコメントの番号（人の番の DM に文を出すのに使う。文は持たない）
+ */
 const DoneInputSchema = v.pipe(
   record({
     issue: positiveInt,
     run: positiveInt,
     outcome: v.picklist(DONE_OUTCOMES),
     prereview: v.fallback(v.optional(PreReviewSchema), undefined),
+    comment_id: v.fallback(v.optional(positiveInt), undefined),
   }),
-  v.transform(({ prereview, ...done }) => ({ ...done, ...(prereview ? { prereview } : {}) })),
+  v.transform(({ prereview, comment_id: commentId, ...done }) => ({
+    ...done,
+    ...(prereview ? { prereview } : {}),
+    ...(commentId === undefined ? {} : { commentId }),
+  })),
 );
 
 export type DoneInput = v.InferOutput<typeof DoneInputSchema>;
@@ -63,7 +71,7 @@ export function parseClaimInput(input: unknown): ClaimInput | null {
   return parsed.success ? parsed.output : null;
 }
 
-/** prereview の形が合わなくても `/done` は断らない（合う項目だけを拾う） */
+/** prereview・comment_id の形が合わなくても `/done` は断らない（合う項目だけを拾う） */
 export function parseDoneInput(input: unknown): DoneInput | null {
   const parsed = v.safeParse(DoneInputSchema, input);
   return parsed.success ? parsed.output : null;

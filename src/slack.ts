@@ -2,6 +2,7 @@ import { backoffSeconds, DEFAULT_RETRY_AFTER_SECONDS } from "./core/dispatch.ts"
 import { reconcileWindow } from "./core/reconcile.ts";
 import {
   classifySlack,
+  commentBody,
   type ApprovalEntry,
   digest,
   digestChannel,
@@ -282,6 +283,44 @@ async function readIssue(env: SlackEnv, issue: number, attempts: number, d: Slac
   return (meta ? { kind: "ok", meta } : { kind: "fatal" }) as IssueRead;
 }
 
+/**
+ * 答え待ちの DM に出す問いの文を読む。読めない（誤り・上限・通信）・別の Issue のコメントなら null を返し、受け直さない
+ * （定型文のまま送る）。文はここで使うだけで、残さない
+ */
+async function readQuestion(
+  env: SlackEnv,
+  issue: number,
+  commentId: number,
+  d: SlackDeps,
+): Promise<string | null> {
+  const token = env.GITHUB_READ_TOKEN || env.GITHUB_WRITE_TOKEN;
+  const repository = env.GITHUB_REPOSITORY ?? "";
+  if (!token || !REPOSITORY.test(repository)) return null;
+  try {
+    const response = await d.fetch(
+      `${env.GITHUB_API_URL || "https://api.github.com"}/repos/${repository}/issues/comments/${commentId}`,
+      {
+        headers: {
+          accept: "application/vnd.github+json",
+          authorization: `Bearer ${token}`,
+          "x-github-api-version": "2022-11-28",
+          "user-agent": "routines-metrics-slack",
+        },
+        signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+      },
+    );
+    if (!response.ok) {
+      await response.body?.cancel();
+      console.warn("問いのコメントを読めませんでした", issue, commentId, response.status);
+      return null;
+    }
+    return commentBody(await response.json().catch(() => null), repository, issue);
+  } catch (error) {
+    console.warn("問いのコメントを読めませんでした", issue, commentId, error);
+    return null;
+  }
+}
+
 /** テストで、別の名前の指揮に差し替える */
 export type NoticeDirector = { isHumanEntry(issue: number, id: string): Promise<boolean> };
 
@@ -323,6 +362,10 @@ async function handleDm(
     ...new Set(read.meta.people.flatMap((login) => users.get(login.toLowerCase()) ?? [])),
   ];
   if (ids.length === 0) return skip("no-slack-user");
+  const question =
+    notice.reason === "answer" && notice.commentId !== undefined
+      ? await readQuestion(env, notice.issue, notice.commentId, d)
+      : null;
   const input = {
     repository: env.GITHUB_REPOSITORY ?? "",
     issue: notice.issue,
@@ -330,6 +373,7 @@ async function handleDm(
     reason: notice.reason,
     pr: notice.pr,
     remind: notice.remind === true,
+    ...(question === null ? {} : { question }),
   };
   const dm = { text: dmText(input), blocks: dmBlocks(input) };
   let delay: number | null = null;

@@ -22,4 +22,26 @@ describe("本文の確かめ", () => {
   });
 });
 
+describe("問いのコメントの番号（comment_id）", () => {
+  it("1 以上の整数なら持ち、形が合わなければ捨てて /done は受ける", () => {
+    const done = { issue: 7, run: 2, outcome: "blocked" } as const;
+    assert.deepEqual(parseDoneInput({ ...done, comment_id: 9 }), { ...done, commentId: 9 });
+    for (const bad of [0, -1, 1.5, "9", null, {}, Number.MAX_SAFE_INTEGER + 2]) {
+      assert.deepEqual(parseDoneInput({ ...done, comment_id: bad }), done, JSON.stringify(bad));
+    }
+    assert.deepEqual(
+      parseDoneInput({
+        ...done,
+        comment_id: 9,
+        prereview: { rounds: 1, rejections: 0, result: "passed", blocking: 0 },
+      }),
+      {
+        ...done,
+        commentId: 9,
+        prereview: { rounds: 1, rejections: 0, result: "passed", blocking: 0 },
+      },
+    );
+  });
+});
+
 describe("終わりを受ける（finishRun）", () => {});

@@ -9,6 +9,7 @@ import { initialState } from "../../src/core/gate.ts";
 import {
   ACTION_TEXT,
   classifySlack,
+  commentBody,
   digest,
   digestChannel,
   digestId,
@@ -24,8 +25,12 @@ import {
   isSlackNotice,
   longestWait,
   MAX_DIGEST_ITEMS,
+  MAX_SECTION_TEXT,
   noticeResult,
   parseSlackUsers,
+  QUESTION_HEAD,
+  QUESTION_MORE,
+  questionText,
   queueLine,
   queueStats,
   REASON_TEXT,
@@ -170,6 +175,82 @@ describe("文面", () => {
     const first = section.text.text.split("\n")[0];
     assert.equal(first, "#12 &lt;!channel&gt; &amp; &lt;@U0AAAAAAA&gt; &lt;!here&gt;");
     assert.ok(!/<[!@]/.test(section.text.text));
+  });
+
+  it("問いの文があれば、文の区画の次に問いの区画を置く。通知の文（text）には入れない", () => {
+    const input = {
+      repository: REPO,
+      issue: 12,
+      title: "直す",
+      reason: "answer",
+      pr: null,
+    } as const;
+    const blocks = dmBlocks({ ...input, question: "どちらの形にしますか？" });
+    assert.deepEqual(blocks.slice(0, 2), [
+      { type: "section", text: { type: "mrkdwn", text: dmText(input) } },
+      { type: "section", text: { type: "mrkdwn", text: `${QUESTION_HEAD}どちらの形にしますか？` } },
+    ]);
+    assert.equal(blocks[2].type, "actions");
+    assert.ok(!dmText({ ...input, question: "どちらの形にしますか？" }).includes("どちら"));
+    // 空白だけの文は出さない
+    assert.equal(dmBlocks({ ...input, question: " \n " }).length, 2);
+  });
+
+  it("問いの文のメンションの形・リンクの形は、逃がして効かせない", () => {
+    const text = questionText(
+      "<!channel> <@U0AAAAAAA> <!here> <https://example.com|押す> & 答えて",
+    );
+    assert.equal(
+      text,
+      `${QUESTION_HEAD}&lt;!channel&gt; &lt;@U0AAAAAAA&gt; &lt;!here&gt; &lt;https://example.com|押す&gt; &amp; 答えて`,
+    );
+    assert.ok(!/<[!@h]/.test(text ?? ""));
+  });
+
+  it("3,000 字を超える問いは、「続きは Issue」込みで上限に収まるよう切る", () => {
+    const long = "あ".repeat(5000);
+    const text = questionText(long) ?? "";
+    assert.equal(text.length, MAX_SECTION_TEXT);
+    assert.ok(text.startsWith(QUESTION_HEAD));
+    assert.ok(text.endsWith(QUESTION_MORE));
+    // ちょうど収まる文は切らない
+    const fits = "い".repeat(MAX_SECTION_TEXT - QUESTION_HEAD.length);
+    assert.equal(questionText(fits), QUESTION_HEAD + fits);
+    assert.equal(questionText(`${fits}う`)?.endsWith(QUESTION_MORE), true);
+  });
+
+  it("切る位置は逃がす前の文で決め、逃がした記号やサロゲートの組の途中では切らない", () => {
+    const room = MAX_SECTION_TEXT - QUESTION_HEAD.length - QUESTION_MORE.length;
+    for (const pad of [0, 1, 2, 3, 4]) {
+      const text = questionText("x".repeat(room - pad) + "&".repeat(10)) ?? "";
+      assert.ok(text.length <= MAX_SECTION_TEXT, `pad ${pad}`);
+      const kept = text.slice(QUESTION_HEAD.length, -QUESTION_MORE.length);
+      assert.match(kept, /^x*(&amp;)*$/, `pad ${pad}`);
+    }
+    const emoji = questionText("x".repeat(room - 1) + "😀".repeat(10)) ?? "";
+    const kept = emoji.slice(QUESTION_HEAD.length, -QUESTION_MORE.length);
+    assert.equal(kept, "x".repeat(room - 1));
+  });
+
+  it("コメントの答えは、そのリポジトリのその Issue のものだけ文を返す", () => {
+    const at = (url: unknown, body: unknown = "問い") => ({ id: 9, issue_url: url, body });
+    const api = "https://api.github.com/repos";
+    assert.equal(commentBody(at(`${api}/${REPO}/issues/12`), REPO, 12), "問い");
+    assert.equal(commentBody(at(`${api}/${REPO.toUpperCase()}/issues/12`), REPO, 12), "問い");
+    assert.equal(commentBody(at(`${api}/${REPO}/issues/13`), REPO, 12), null);
+    assert.equal(commentBody(at(`${api}/other/repo/issues/12`), REPO, 12), null);
+    assert.equal(commentBody(at(`${api}/${REPO}/issues/120`), REPO, 12), null);
+    assert.equal(commentBody(at("not a url"), REPO, 12), null);
+    assert.equal(commentBody(at(`${api}/${REPO}/issues/12`, null), REPO, 12), null);
+    assert.equal(commentBody(null, REPO, 12), null);
+  });
+
+  it("DM の知らせの問いのコメントの番号は、無いか 1 以上の整数", () => {
+    const dm = { kind: "dm", id: "n-12", issue: 12, reason: "answer", pr: null };
+    assert.ok(isSlackNotice({ ...dm, commentId: 9 }));
+    for (const bad of [0, -1, 1.5, "9", null]) {
+      assert.ok(!isSlackNotice({ ...dm, commentId: bad }), String(bad));
+    }
   });
 
   it("開き直した PR の理由（reopened）の文が、DM と毎時のまとめに出る。すること は DM に出る（Issue #225・#353）", () => {
