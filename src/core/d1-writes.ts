@@ -5,8 +5,8 @@
  * 分析に使わない記録は書かず、毎時の突き合わせが残した表ごとの rowid の最大（その時点までに入れた行の目印）と今の rowid の
  * 最大の差から、今日入れた行を見積もる。
  */
-import { API_REQUEST, TOOL_RESULT } from "./otlp.ts";
-
+export const TOOL_RESULT = "claude_code.tool_result";
+export const API_REQUEST = "claude_code.api_request";
 const TOOL_DECISION = "claude_code.tool_decision";
 const API_ERROR = "claude_code.api_error";
 

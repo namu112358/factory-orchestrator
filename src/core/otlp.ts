@@ -1,3 +1,4 @@
+import { API_REQUEST, TOOL_RESULT } from "./d1-writes.ts";
 import type { IssueTurnEvent } from "./github.ts";
 
 /**
@@ -162,9 +163,6 @@ const PERSON_KEY = /^(?:user|organization)\./;
 /** 本文（body）を名前として使ってよい形。これ以外の本文は読まずに捨てる */
 const NAME_IN_BODY = /^claude_code\.[a-z0-9_.]{1,100}$/;
 export const UNKNOWN_EVENT = "(unknown)";
-
-export const TOOL_RESULT = "claude_code.tool_result";
-export const API_REQUEST = "claude_code.api_request";
 
 /**
  * 指揮への生存（heartbeat）にする記録の名前。API の呼び出しでも期限を延ばすのは、道具を使わずに長く考えている間に

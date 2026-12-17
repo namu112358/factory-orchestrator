@@ -2,7 +2,7 @@
  * plan の台帳を、指揮の中で書き換える純関数。plan の「台帳に書くこと」を当てる applyPlan と、GitHub からは読めないこと
  * （起動した・取った・生存・終わり）を回の行に書く関数。
  */
-import { selectToStart, type Owners } from "./gate.ts";
+import { selectToStart } from "./gate.ts";
 import { LABELS } from "./labels.ts";
 import type { Observed } from "./observe.ts";
 import type { OwnerAnswer } from "./owner.ts";
@@ -19,6 +19,7 @@ import {
 } from "./plan.ts";
 import type { Limits } from "./ports.ts";
 import type { DoneOutcome } from "./run.ts";
+import type { Owners } from "./slot.ts";
 import type { IssueState, Job } from "./types.ts";
 
 export function emptyLedger(issue: number): Ledger {
