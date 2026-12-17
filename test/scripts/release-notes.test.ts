@@ -1,6 +1,7 @@
 /**
  * Release の本文の組み直し。見本は release-please の本文の形（種類の節・太字の scope・PR とコミットのリンク・互換を壊す変更・scope の無い行）。
  * PR のリンクは release-please の形（`/issues/<番号>`）で入れ、`/pull/<番号>` で出るのを見る。
+ * 閉じた Issue（行の末尾の `, closes [#<番号>](…)`。1 つ・2 つ）は Issue の列に出る。
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -40,10 +41,10 @@ describe("rewriteNotes", () => {
         "",
         "### 💬 Slack",
         "",
-        "| 種類 | 変更 | PR |",
-        "| -- | -- | -- |",
-        "| `feat` | 足した | [#1](https://x/1) |",
-        "| `fix` | 直した | [#2](https://x/2) |",
+        "| 種類 | 変更 | PR | Issue |",
+        "| -- | -- | -- | -- |",
+        "| `feat` | 足した | [#1](https://x/1) |  |",
+        "| `fix` | 直した | [#2](https://x/2) |  |",
         "",
       ].join("\n"),
     );
@@ -61,7 +62,10 @@ describe("rewriteNotes", () => {
       "",
       "* **slack:** 足した",
     ].join("\n");
-    assert.match(rewrite(body), /\| `feat` \| 足した \|  \|\n\| 知らない節 \| 何か \|  \|\n$/);
+    assert.match(
+      rewrite(body),
+      /\| `feat` \| 足した \|  \|  \|\n\| 知らない節 \| 何か \|  \|  \|\n$/,
+    );
   });
 
   it("節の無い本文は、そのまま返す", () => {

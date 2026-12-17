@@ -18,10 +18,13 @@ import {
   type Section,
 } from "./release-config.ts";
 
-type Entry = { scope: string | undefined; text: string; links: string };
+type Entry = { scope: string | undefined; text: string; links: string; closes: string };
 
-const ENTRY = /^\* (?:\*\*([^*]+?):\*\* )?(.+?)((?: \(\[[^\]]+\]\([^)\s]+\)\))*)$/;
+// release-please は、commit の本文の `Closes #<番号>` を行の末尾に `, closes [#<番号>](<URL>) …` で足す
+const ENTRY =
+  /^\* (?:\*\*([^*]+?):\*\* )?(.+?)((?: \(\[[^\]]+\]\([^)\s]+\)\))*)(?:, closes ((?:\[[^\]]+\]\([^)\s]+\)[ ,]*)+))?$/;
 const LINK = /\(\[([^\]]+)\]\(([^)\s]+)\)\)/g;
+const REF = /\[([^\]]+)\]\(([^)\s]+)\)/g;
 
 /**
  * PR のリンク（`#<番号>`）を出す。無ければコミットのリンク。
@@ -35,6 +38,10 @@ const linkCell = (links: string): string => {
     .map((l) => ({ ...l, url: l.url.replace(/\/issues\/(\d+)$/, "/pull/$1") }));
   return (prs.length > 0 ? prs : all).map((l) => `[${l.text}](${l.url})`).join(" ");
 };
+
+/** 閉じた Issue のリンク */
+const issueCell = (closes: string): string =>
+  [...closes.matchAll(REF)].map(([, text, url]) => `[${text}](${url})`).join(" ");
 
 const cell = (s: string): string => s.replaceAll("|", "\\|");
 
@@ -75,7 +82,7 @@ export const rewriteNotes = (
       unread.push(line);
       continue;
     }
-    byType.get(current)!.push({ scope: m[1], text: m[2]!, links: m[3] ?? "" });
+    byType.get(current)!.push({ scope: m[1], text: m[2]!, links: m[3] ?? "", closes: m[4] ?? "" });
   }
 
   const known = new Map(scopes.map((s) => [s.scope, s]));
@@ -84,7 +91,7 @@ export const rewriteNotes = (
       entries.filter(pick).map((e) => {
         const text = withScope && e.scope !== undefined ? `**${e.scope}:** ${e.text}` : e.text;
         const type = typeOf.get(section) ?? cell(section);
-        return `| ${type} | ${cell(text)} | ${linkCell(e.links)} |`;
+        return `| ${type} | ${cell(text)} | ${linkCell(e.links)} | ${issueCell(e.closes)} |`;
       }),
     );
   // 互換を壊す変更の行は、scope を機能の絵文字と見出しにし、注意書きの枠の中の箇条にする
@@ -95,7 +102,11 @@ export const rewriteNotes = (
     const label = s !== undefined ? `${s.emoji} ${s.heading}` : m[1];
     return `> - ${label === undefined ? "" : `**${label}:** `}${m[2]}`;
   };
-  const table = (r: string[]): string[] => ["| 種類 | 変更 | PR |", "| -- | -- | -- |", ...r];
+  const table = (r: string[]): string[] => [
+    "| 種類 | 変更 | PR | Issue |",
+    "| -- | -- | -- | -- |",
+    ...r,
+  ];
 
   const out: string[] = [header.join("\n")];
   if (breaking.length > 0)
