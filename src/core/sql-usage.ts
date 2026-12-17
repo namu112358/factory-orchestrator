@@ -132,6 +132,7 @@ export function parseUsageLimits(
  * - `label`: ラベルの写しの始めと終わり・Ready の失敗
  * - `routine`: `/claim`・`/done`・`/owner`・セッションの回
  * - `digest`: 毎時のまとめ・人待ちの知らせの読み
+ * - `axiom`: Axiom へ流した数の足し込みと読み（Issue #320）
  * - `meter`: 数えそのもの（sql_usage_ops への書き込み）
  * - `schema`: 指揮を作ったときのスキーマ作成（作り直すたび。次の合図で数える）
  * - `other`: そのほか（名前を知らない合図）
@@ -146,6 +147,7 @@ export const DIRECTOR_OPS = [
   "label",
   "routine",
   "digest",
+  "axiom",
   "meter",
   "schema",
   "other",
@@ -178,6 +180,8 @@ const DIRECTOR_OP_OF: Readonly<Record<string, DirectorOp>> = {
   queueStats: "digest",
   humanEntries: "digest",
   isHumanEntry: "digest",
+  axiomCount: "axiom",
+  axiomCounts: "axiom",
   reviewerPermission: "other",
   rememberPermission: "other",
 };

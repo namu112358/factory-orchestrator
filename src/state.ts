@@ -1,3 +1,5 @@
+import { axiomConfig, type AxiomEnv } from "./axiom.ts";
+import { axiomView } from "./core/axiom.ts";
 import { isMissingMethodError } from "./core/retry.ts";
 import { DIRECTOR_NAME } from "./director.ts";
 import { firePortOrderOf } from "./ports.ts";
@@ -27,11 +29,14 @@ import { rejectJson } from "./rejection.ts";
  * 起動中の借り・待っていないときは null（Issue #201）。読むだけで、指揮には書き込まない。
  * sqlUsage: 指揮の SQLite の今日（UTC）の読み・書きの行・上限・上限に対する割合・しきい値と、動きごとの読み・書きの行
  * （byOp。Issue #285・#309。docs/director.md）と、書く量を絞っているか（throttle。Issue #321）。読んだこと自体も、指揮の今日の数えに入る（合図の終わりに sql_usage_ops の行を書く）。
+ * axiom: OTel の細かい記録を Axiom へ流した数（Issue #320。docs/axiom.md）。enabled: 設定がそろっているか・enqueued: キューに
+ * 入れた件・sent: 送れた件・gaveUp: 諦めた数の合計（内訳は gaveUpBy）・pending: 入れた件 − 送れた件 − 受け手が諦めた件。
+ * 数は指揮が持つ（D1 には書かない）。
  * unavailable: 配り直しの直後で、指揮が前の版のまま動き、呼んだ関数が無かった（Issue #272）項目の名前。その項目は答えから抜く
  * （fireLimits が無ければ ports を抜き、plan の各行の fireWait は null）。抜いていなければ空の配列。
  * 「関数が無い」以外の誤りは、そのまま落とす（500）。
  */
-export async function handleState(request: Request, env: Env): Promise<Response> {
+export async function handleState(request: Request, env: AxiomEnv): Promise<Response> {
   const auth = request.headers.get("authorization");
   const given = auth?.startsWith("Bearer ") ? auth.slice("Bearer ".length) : null;
   const keyFailure = await checkKey(env.STATE_READ_KEY, given);
@@ -56,6 +61,7 @@ export async function handleState(request: Request, env: Env): Promise<Response>
   const fireAccounts = await read("fireAccounts", () => director.fireAccounts());
   const d1 = await read("d1", () => director.d1Status());
   const sqlUsage = await read("sqlUsage", () => director.sqlUsage());
+  const axiom = await read("axiom", () => director.axiomCounts());
   const waits = new Map((limits?.waits ?? []).map((w) => [`${w.issue}/${w.run}`, w.wait]));
   return Response.json({
     ...(plan === undefined
@@ -74,6 +80,7 @@ export async function handleState(request: Request, env: Env): Promise<Response>
     firePortOrder: firePortOrderOf(env),
     ...(d1 === undefined ? {} : { d1 }),
     ...(sqlUsage === undefined ? {} : { sqlUsage }),
+    ...(axiom === undefined ? {} : { axiom: axiomView(axiomConfig(env) !== null, axiom) }),
     unavailable,
   });
 }
