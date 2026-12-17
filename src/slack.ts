@@ -45,7 +45,7 @@ export const SLACK_QUEUE_NAME = "routines-metrics-slack";
 export const SLACK_POST_URL = "https://slack.com/api/chat.postMessage";
 
 /** 1 通を送っている受け手の印の長さ。この間に同じ知らせが来たら、後で受け直す（2 通送らない） */
-export const SLACK_LEASE_MS = 2 * 60_000;
+const SLACK_LEASE_MS = 2 * 60_000;
 
 const CALL_TIMEOUT_MS = 30_000;
 

@@ -7,10 +7,10 @@
  */
 
 /** 値は Worker ごとの GitHub の環境に置く（secret は `WORKER_SECRET_<名前>`、var は `WORKER_VAR_<名前>`。docs/runbooks/deploy.md） */
-export type EnvKind = "secret" | "var";
+type EnvKind = "secret" | "var";
 
 /** optional は、機能を使うときだけ要るか、既定の値がある */
-export type EnvNeed = "required" | "optional";
+type EnvNeed = "required" | "optional";
 
 export type EnvName = {
   /** `prefix` が true なら、この前置きで始まる名前の規則 */

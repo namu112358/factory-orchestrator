@@ -6,7 +6,7 @@ import type { ForwardResult } from "./forward.ts";
 import { repositoryOf } from "./repository.ts";
 import { githubConfig, readSweep, type ReconcileEnv, type RunStatus } from "./sweep.ts";
 
-export { MAX_ISSUE_PAGES, readNetIssues, sweepIssues, type ReconcileEnv } from "./sweep.ts";
+export { MAX_ISSUE_PAGES, sweepIssues, type ReconcileEnv } from "./sweep.ts";
 
 /**
  * reconcile_runs に書く中身。swept: 台帳の Issue を含む（GitHub を読めなかった回も積む）

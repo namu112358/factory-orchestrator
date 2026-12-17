@@ -260,7 +260,7 @@ function checkPull(
   return null;
 }
 
-export function isPullfrogApproval(run: unknown): boolean {
+function isPullfrogApproval(run: unknown): boolean {
   return (
     str(at(run, "name")) === PULLFROG_CHECK_NAME &&
     str(at(run, "app", "slug")) === PULLFROG_APP_SLUG

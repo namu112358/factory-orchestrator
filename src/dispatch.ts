@@ -50,7 +50,7 @@ export const FIRE_QUEUE_NAME = "routines-metrics-fire";
 export const GITHUB_SYNC_QUEUE_NAME = "routines-metrics-github-sync";
 
 /** `/fire` に付ける API の版 */
-export const ANTHROPIC_VERSION = "2023-06-01";
+const ANTHROPIC_VERSION = "2023-06-01";
 const CALL_TIMEOUT_MS = 30_000;
 
 /**

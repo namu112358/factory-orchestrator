@@ -75,9 +75,6 @@ export const WRITTEN_LABELS: readonly StatusLabel[] = [
  */
 export const MAX_FIRE_WAIT_MS = 60 * MINUTE_MS;
 
-/** Issue を開いたときに付いていても、後から付けても効く。外すと、まだ整えに着手していなければ人の番に戻す */
-export const REFINE_LABEL = LABELS.refine;
-
 /**
  * .github/workflows/ci.yml のジョブ。これらが失敗したときだけ、外の番から AI の番に戻す。
  * 環境変数で替えられる（core/naming.ts）

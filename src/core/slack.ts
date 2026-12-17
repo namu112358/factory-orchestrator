@@ -89,7 +89,7 @@ const obj = (x: unknown): Json | null =>
 const pos = (x: unknown): number | null =>
   typeof x === "number" && Number.isSafeInteger(x) && x > 0 ? x : null;
 
-export const MAX_TITLE = 100;
+const MAX_TITLE = 100;
 
 /** people: 担当者（いなければ作った人）のログイン名。本文は読まない。 */
 export type IssueMeta = { issue: number; title: string; people: string[]; open: boolean };
@@ -126,17 +126,17 @@ const shortTitle = (title: string): string => {
   return escapeSlack(one.length > MAX_TITLE ? `${one.slice(0, MAX_TITLE)}…` : one);
 };
 
-export const issueUrl = (repository: string, issue: number): string =>
+const issueUrl = (repository: string, issue: number): string =>
   `https://github.com/${repository}/issues/${issue}`;
-export const pullUrl = (repository: string, pr: number): string =>
+const pullUrl = (repository: string, pr: number): string =>
   `https://github.com/${repository}/pull/${pr}`;
 
 export const APPROVAL_DM_LINE = `Approve を待っています（Ready から ${APPROVAL_REMIND_MS / 3_600_000} 時間、動きがありません）`;
 
-export const humanRemindLine = (reason: HumanReason): string =>
+const humanRemindLine = (reason: HumanReason): string =>
   `人の番のまま ${HUMAN_REMIND_MS / 3_600_000} 時間たちました（${REASON_TEXT[reason]}）`;
 
-export const actionLine = (reason: HumanReason): string => `すること: ${ACTION_TEXT[reason]}`;
+const actionLine = (reason: HumanReason): string => `すること: ${ACTION_TEXT[reason]}`;
 
 export type DmInput = {
   repository: string;
@@ -166,7 +166,7 @@ export function dmText(input: DmInput): string {
   return dmLines(input).join("\n");
 }
 
-export type LinkButton = {
+type LinkButton = {
   type: "button";
   text: { type: "plain_text"; text: string };
   url: string;
@@ -303,14 +303,10 @@ const DigestItemSchema = record({
   since: finiteNumber,
 });
 
-export type DigestItem = v.InferOutput<typeof DigestItemSchema>;
-
-const DigestGroupSchema = groupOf(DigestItemSchema);
-
 /**
  * items: 古い順に MAX_DIGEST_ITEMS 件まで（キューの 1 通の大きさを抑えるため、出さない分は持たない）
  */
-export type DigestGroup = v.InferOutput<typeof DigestGroupSchema>;
+const DigestGroupSchema = groupOf(DigestItemSchema);
 
 const ApprovalItemSchema = record({
   issue: positiveInt,
@@ -319,18 +315,12 @@ const ApprovalItemSchema = record({
   since: finiteNumber,
 });
 
-export type ApprovalItem = v.InferOutput<typeof ApprovalItemSchema>;
-
 const ApprovalGroupSchema = groupOf(ApprovalItemSchema);
-
-export type ApprovalGroup = v.InferOutput<typeof ApprovalGroupSchema>;
 
 /** 超えた分は件数だけ */
 export const MAX_DIGEST_ITEMS = 20;
 
 const SlotUseSchema = record({ used: count, limit: positiveInt });
-
-export type SlotUse = v.InferOutput<typeof SlotUseSchema>;
 
 const OwnerSlotsSchema = record({
   login: v.nullable(nonEmptyText()),
@@ -343,7 +333,7 @@ const OwnerSlotsSchema = record({
  * login: 持ち主の分からない Issue は null にまとめる・used と limit: リファインメントの枠を分けて数えるときは実装の枠・
  * refine: 分けて数えるときだけ
  */
-export type OwnerSlots = v.InferOutput<typeof OwnerSlotsSchema>;
+type OwnerSlots = v.InferOutput<typeof OwnerSlotsSchema>;
 
 const QueueStatsSchema = record({
   working: count,
@@ -626,7 +616,7 @@ export type RestNotice = v.InferOutput<typeof RestNoticeSchema>;
 export type SlackNotice = v.InferOutput<typeof SlackNoticeSchema>;
 
 /** 1 通めと別の ID にする */
-export const REMIND_SUFFIX = ":remind";
+const REMIND_SUFFIX = ":remind";
 
 export const remindId = (id: string): string => `${id}${REMIND_SUFFIX}`;
 

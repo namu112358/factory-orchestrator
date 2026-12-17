@@ -8,8 +8,8 @@ import type { IssueTurnEvent } from "./github.ts";
  */
 
 /** 残す値（文字列は MAX_TEXT 文字で切る） */
-export type Scalar = string | number | boolean;
-export type Attributes = Record<string, Scalar>;
+type Scalar = string | number | boolean;
+type Attributes = Record<string, Scalar>;
 
 /** イベント（logs の 1 つの記録）を残す形 */
 export type OtelEvent = {
@@ -50,13 +50,7 @@ export type OtelEvent = {
   resourceKeys: string[];
 };
 
-export type MetricKind =
-  | "sum"
-  | "gauge"
-  | "histogram"
-  | "exponentialHistogram"
-  | "summary"
-  | "unknown";
+type MetricKind = "sum" | "gauge" | "histogram" | "exponentialHistogram" | "summary" | "unknown";
 
 /** メトリクスの 1 つの点を残す形（粗くてよい。ヒストグラムなどは合計と件数だけ） */
 export type OtelMetricPoint = {
@@ -87,7 +81,7 @@ export const MAX_TEXT = 200;
 const MAX_KEYS = 100;
 
 /** イベントで残す記録の属性の名前（monitoring-usage の文書にある、本文を含まないもの） */
-export const EVENT_ATTRIBUTES: ReadonlySet<string> = new Set([
+const EVENT_ATTRIBUTES: ReadonlySet<string> = new Set([
   "session.id",
   "ccr.session.id",
   "prompt.id",
@@ -130,7 +124,7 @@ export const EVENT_ATTRIBUTES: ReadonlySet<string> = new Set([
 const BOOLEAN_ONLY: ReadonlySet<string> = new Set(["anthropic.custom_base_url"]);
 
 /** メトリクスの点で残す属性の名前 */
-export const METRIC_ATTRIBUTES: ReadonlySet<string> = new Set([
+const METRIC_ATTRIBUTES: ReadonlySet<string> = new Set([
   "session.id",
   "ccr.session.id",
   "app.version",
@@ -144,7 +138,7 @@ export const METRIC_ATTRIBUTES: ReadonlySet<string> = new Set([
 ]);
 
 /** 残す resource の属性の名前。Issue と回は OTEL_RESOURCE_ATTRIBUTES の factory.issue・factory.round で届く前提 */
-export const RESOURCE_ATTRIBUTES: ReadonlySet<string> = new Set([
+const RESOURCE_ATTRIBUTES: ReadonlySet<string> = new Set([
   "service.name",
   "service.version",
   "factory.issue",
@@ -455,7 +449,7 @@ export function parseMetrics(
 }
 
 /** スパンの状態（OTLP の Status.code。無ければ unset） */
-export type SpanStatus = "unset" | "ok" | "error";
+type SpanStatus = "unset" | "ok" | "error";
 
 export type OtelSpan = {
   /** 重複を捨てる鍵（`<traceId>:<spanId>`）。どちらかが形に合わなければ null（受け口が中身から作る） */
@@ -680,7 +674,7 @@ export function sessionsToResolve(events: readonly OtelEvent[]): string[][] {
 }
 
 /** 指揮へ heartbeat を渡すのは、Issue と回ごとに 1 分に 1 回まで */
-export const HEARTBEAT_INTERVAL_MS = 60_000;
+const HEARTBEAT_INTERVAL_MS = 60_000;
 
 /**
  * 同じ分の配送の ID は 1 つにまとめる（受け箱が同じ ID の 2 回めを捨てるので、別々の送信でも 1 分に 1 回まで）。

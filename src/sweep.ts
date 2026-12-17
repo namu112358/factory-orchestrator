@@ -17,7 +17,7 @@ import { repositoryOf } from "./repository.ts";
 export const MAX_ISSUE_PAGES = 5;
 
 const API = "https://api.github.com";
-export const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 /** GITHUB_READ_TOKEN は任意の秘密の値なので、生成した Env の型には無い（GITHUB_REPOSITORY は仮の値の型になる） */
 export type ReconcileEnv = Omit<Env, "GITHUB_REPOSITORY"> & {
@@ -47,11 +47,7 @@ const NET_READ_LIMIT = NET_LIMIT * 4;
  * 網: since 以後に Issue の出来事を受けたのに、その Issue の最後の出来事より後の見直しの記録が無い Issue。読めなければ空
  * （突き合わせは止めない）
  */
-export async function readNetIssues(
-  db: D1Database,
-  repository: string,
-  since: number,
-): Promise<number[]> {
+async function readNetIssues(db: D1Database, repository: string, since: number): Promise<number[]> {
   try {
     const result = await db
       .prepare(
@@ -75,7 +71,7 @@ export async function readNetIssues(
   }
 }
 
-export async function sweepWithNet(
+async function sweepWithNet(
   env: ReconcileEnv,
   swept: readonly number[],
   now: number,
@@ -154,7 +150,7 @@ export class GithubReader {
 }
 
 /** 200 でも配列でなければ、API の失敗としてその回を諦める */
-export async function getList(reader: GithubReader, path: string): Promise<unknown[]> {
+async function getList(reader: GithubReader, path: string): Promise<unknown[]> {
   const json = await reader.get(path);
   if (!Array.isArray(json))
     throw new GithubApiError(

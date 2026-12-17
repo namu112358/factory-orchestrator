@@ -23,7 +23,7 @@ import { withRunColumn } from "./run-column.ts";
 import { fetchWriter } from "./writer.ts";
 
 /** フックの知らせの鍵を受けるヘッダ（無ければ `Authorization: Bearer` を見る） */
-export const SIGNAL_KEY_HEADER = "x-factory-signal-key";
+const SIGNAL_KEY_HEADER = "x-factory-signal-key";
 
 const encoder = new TextEncoder();
 const SIGNATURE = /^sha256=([0-9a-f]{64})$/;
@@ -36,7 +36,7 @@ function hexToBytes(hex: string): Uint8Array {
 }
 
 /** GitHub の署名（`sha256=` と HMAC-SHA256 の 16 進）を、時間の差が出ない比べ方で確かめる */
-export async function verifyGithubSignature(
+async function verifyGithubSignature(
   secret: string | undefined,
   body: ArrayBuffer,
   header: string | null,
@@ -55,10 +55,7 @@ export async function verifyGithubSignature(
 }
 
 /** 鍵を比べる。長さで差が出ないよう、両方の SHA-256 を時間の差が出ない比べ方で比べる */
-export async function sameKey(
-  expected: string | undefined,
-  given: string | null,
-): Promise<boolean> {
+async function sameKey(expected: string | undefined, given: string | null): Promise<boolean> {
   if (!expected || given === null) return false;
   const [a, b] = await Promise.all(
     [expected, given].map((v) => crypto.subtle.digest("SHA-256", encoder.encode(v))),

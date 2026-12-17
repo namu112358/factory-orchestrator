@@ -91,7 +91,7 @@ export function countsByRowid(table: string): boolean {
 }
 
 /** writes = rows ×（1 + 索引の数） */
-export type TableWrites = { table: string; rows: number; indexes: number; writes: number };
+type TableWrites = { table: string; rows: number; indexes: number; writes: number };
 
 /**
  * since: 比べた目印を取った時刻（null なら目印が無い）。ratio: writes ÷ limit（1 で上限）。tables は writes の多い順。

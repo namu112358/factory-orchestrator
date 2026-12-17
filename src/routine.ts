@@ -8,8 +8,8 @@ import { reject, rejectJson } from "./rejection.ts";
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 
-export const CLAIM_KEY_HEADER = "x-factory-claim-key";
-export const DONE_TOKEN_HEADER = "x-factory-done-token";
+const CLAIM_KEY_HEADER = "x-factory-claim-key";
+const DONE_TOKEN_HEADER = "x-factory-done-token";
 
 const BAD_BODY = Symbol("bad-body");
 async function readJson(request: Request): Promise<unknown> {
