@@ -1,10 +1,12 @@
+import * as v from "valibot";
 import { backoffSeconds, DEFAULT_RETRY_AFTER_SECONDS, retryAfterSeconds } from "./dispatch.ts";
 import { SLACK_DEF } from "./flow.ts";
 import { occupiesSlot, type Owners, slotKindOf } from "./gate.ts";
 import { loginKey } from "./person.ts";
 import type { Limits } from "./ports.ts";
 import { APPROVAL_REMIND_MS, HUMAN_REMIND_MS } from "./rules.ts";
-import { usageAlerts, type UsageView } from "./sql-usage.ts";
+import { finiteNumber, intAtLeast, nonEmptyText, positiveInt, record } from "./schema.ts";
+import { usageAlerts } from "./sql-usage.ts";
 import type { IssueState } from "./types.ts";
 
 /** 文面には、Issue の番号・題・人の番の理由・Issue と PR の URL だけを入れる（本文・コードは入れない）。DM の URL はリンクのボタンに置く。 */
@@ -33,9 +35,6 @@ const fromFlow = (pick: (r: HumanReason) => string): Record<HumanReason, string>
 export const REASON_TEXT = fromFlow((r) => SLACK_DEF[r].text);
 
 export const ACTION_TEXT = fromFlow((r) => SLACK_DEF[r].action);
-
-const isReason = (v: unknown): v is HumanReason =>
-  typeof v === "string" && Object.hasOwn(REASON_TEXT, v);
 
 const SLACK_USER = /^[UW][A-Z0-9]{2,}$/;
 const SLACK_CHANNEL = /^[CG][A-Z0-9]{2,}$/;
@@ -208,37 +207,77 @@ export type HumanEntry = { issue: number; reason: HumanReason; since: number };
 /** pr: Ready にした PR（分からなければ null）・since: Approve 待ちに入った時刻 */
 export type ApprovalEntry = { issue: number; pr: number | null; since: number };
 
-export type DigestItem = { issue: number; title: string; reason: HumanReason; since: number };
+const count = intAtLeast(0);
+
+const groupOf = <S extends v.GenericSchema>(item: S) =>
+  record({
+    login: nonEmptyText(),
+    total: positiveInt,
+    items: v.pipe(v.array(item), v.minLength(1)),
+  });
+
+const DigestItemSchema = record({
+  issue: positiveInt,
+  title: v.string(),
+  reason: v.picklist(HUMAN_REASONS),
+  since: finiteNumber,
+});
+
+export type DigestItem = v.InferOutput<typeof DigestItemSchema>;
+
+const DigestGroupSchema = groupOf(DigestItemSchema);
+
 /**
  * items: 古い順に MAX_DIGEST_ITEMS 件まで（キューの 1 通の大きさを抑えるため、出さない分は持たない）
  */
-export type DigestGroup = { login: string; total: number; items: DigestItem[] };
+export type DigestGroup = v.InferOutput<typeof DigestGroupSchema>;
 
-export type ApprovalItem = { issue: number; title: string; pr: number | null; since: number };
-export type ApprovalGroup = { login: string; total: number; items: ApprovalItem[] };
+const ApprovalItemSchema = record({
+  issue: positiveInt,
+  title: v.string(),
+  pr: v.nullable(positiveInt),
+  since: finiteNumber,
+});
+
+export type ApprovalItem = v.InferOutput<typeof ApprovalItemSchema>;
+
+const ApprovalGroupSchema = groupOf(ApprovalItemSchema);
+
+export type ApprovalGroup = v.InferOutput<typeof ApprovalGroupSchema>;
 
 /** 超えた分は件数だけ */
 export const MAX_DIGEST_ITEMS = 20;
 
-export type SlotUse = { used: number; limit: number };
+const SlotUseSchema = record({ used: count, limit: positiveInt });
+
+export type SlotUse = v.InferOutput<typeof SlotUseSchema>;
+
+const OwnerSlotsSchema = record({
+  login: v.nullable(nonEmptyText()),
+  used: count,
+  limit: positiveInt,
+  refine: v.optional(SlotUseSchema),
+});
 
 /**
  * login: 持ち主の分からない Issue は null にまとめる・used と limit: リファインメントの枠を分けて数えるときは実装の枠・
  * refine: 分けて数えるときだけ
  */
-export type OwnerSlots = { login: string | null; used: number; limit: number; refine?: SlotUse };
+export type OwnerSlots = v.InferOutput<typeof OwnerSlotsSchema>;
+
+const QueueStatsSchema = record({
+  working: count,
+  waiting: count,
+  oldestWaitingSince: v.nullable(finiteNumber),
+  owners: v.array(OwnerSlotsSchema),
+  total: v.nullable(positiveInt),
+});
 
 /**
  * working: 作業中の本数（AI の番と、Approve 待ちでない外の番。着手の関門の枠と同じ数え方）・
  * owners: ログイン名の順。持ち主の分からないものは最後・total: WIP_LIMIT_TOTAL（無ければ null）
  */
-export type QueueStats = {
-  working: number;
-  waiting: number;
-  oldestWaitingSince: number | null;
-  owners: OwnerSlots[];
-  total: number | null;
-};
+export type QueueStats = v.InferOutput<typeof QueueStatsSchema>;
 
 /**
  * 作業中・持ち主・枠の種類の数え方は、着手の関門（core/gate.ts）と同じ（作業中の Issue は回の持ち主・待ちの Issue は
@@ -306,19 +345,34 @@ export function queueLine(q: QueueStats, now: number): string | null {
   );
 }
 
+const SqlUsageSchema = record({
+  day: v.string(),
+  rowsRead: count,
+  rowsWritten: count,
+  readLimit: finiteNumber,
+  writtenLimit: finiteNumber,
+  readRatio: v.nullable(finiteNumber),
+  writtenRatio: v.nullable(finiteNumber),
+  alertRatio: finiteNumber,
+});
+
+export type SqlUsage = v.InferOutput<typeof SqlUsageSchema>;
+
+const DIGEST_ENTRIES = {
+  count,
+  groups: v.array(DigestGroupSchema),
+  approvals: v.optional(record({ count, groups: v.array(ApprovalGroupSchema) })),
+  queue: v.optional(QueueStatsSchema),
+  sqlUsage: v.optional(SqlUsageSchema),
+};
+
+const DigestSchema = record(DIGEST_ENTRIES);
+
 /**
  * count: 人の番で入れた Issue の件数（何人に入っていても 1 件）。
  * approvals・queue・sqlUsage は、この形より前にキューに積んだまとめには無い（sqlUsage は読めなかったときも無い）
  */
-export type Digest = {
-  count: number;
-  groups: DigestGroup[];
-  approvals?: { count: number; groups: ApprovalGroup[] };
-  queue?: QueueStats;
-  sqlUsage?: SqlUsage;
-};
-
-export type SqlUsage = UsageView & { alertRatio: number };
+export type Digest = v.InferOutput<typeof DigestSchema>;
 
 /** 85000 → `85,000` */
 const grouped = (n: number): string => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
@@ -447,6 +501,29 @@ export function digestText(
   return lines.join("\n");
 }
 
+const DmNoticeSchema = record({
+  kind: v.literal("dm"),
+  id: nonEmptyText(),
+  issue: positiveInt,
+  reason: v.picklist(HUMAN_REASONS),
+  pr: v.nullable(positiveInt),
+  remind: v.optional(v.literal(true)),
+});
+
+const DigestNoticeSchema = v.pipe(
+  record({ kind: v.literal("digest"), id: nonEmptyText(), at: finiteNumber, ...DIGEST_ENTRIES }),
+  v.check((d) => d.count + (d.approvals?.count ?? 0) + (d.queue?.waiting ?? 0) > 0),
+);
+
+const RestNoticeSchema = record({
+  kind: v.literal("rest"),
+  id: nonEmptyText(),
+  owner: v.nullable(nonEmptyText()),
+  until: finiteNumber,
+});
+
+const SlackNoticeSchema = v.union([DmNoticeSchema, DigestNoticeSchema, RestNoticeSchema]);
+
 /**
  * Slack の知らせのキュー（routines-metrics-slack）の中身。
  * dm: id は指揮が入りごとに付ける（配り直しでも同じ）。Approve 待ちが APPROVAL_REMIND_MS 動かないときの知らせも dm
@@ -454,21 +531,14 @@ export function digestText(
  *   （id は入りの id に `:remind` を付けたもの）。
  * digest: id は時間帯で決まる。
  */
-export type DmNotice = {
-  kind: "dm";
-  id: string;
-  issue: number;
-  reason: HumanReason;
-  pr: number | null;
-  remind?: true;
-};
-export type DigestNotice = { kind: "digest"; id: string; at: number } & Digest;
+export type DmNotice = v.InferOutput<typeof DmNoticeSchema>;
+export type DigestNotice = v.InferOutput<typeof DigestNoticeSchema>;
 /**
  * 持ち主の口のアカウントがどれも使用量の上限で休みになった知らせ。id は core/account-rest.ts の restNoticeId（休みが続く間は同じ）。
  * owner: 小文字のログイン名（既定の口は null）・until: いちばん早く休みが解ける時刻
  */
-export type RestNotice = { kind: "rest"; id: string; owner: string | null; until: number };
-export type SlackNotice = DmNotice | DigestNotice | RestNotice;
+export type RestNotice = v.InferOutput<typeof RestNoticeSchema>;
+export type SlackNotice = v.InferOutput<typeof SlackNoticeSchema>;
 
 /** 1 通めと別の ID にする */
 export const REMIND_SUFFIX = ":remind";
@@ -483,134 +553,8 @@ export function digestId(window: number): string {
   return `digest:${new Date(window).toISOString()}`;
 }
 
-const text = (v: unknown): v is string => typeof v === "string" && v.length > 0;
-const isItem = (v: unknown): v is DigestItem => {
-  const r = obj(v);
-  return (
-    !!r &&
-    pos(r.issue) !== null &&
-    typeof r.title === "string" &&
-    isReason(r.reason) &&
-    typeof r.since === "number" &&
-    Number.isFinite(r.since)
-  );
-};
-const isApprovalItem = (v: unknown): v is ApprovalItem => {
-  const r = obj(v);
-  return (
-    !!r &&
-    pos(r.issue) !== null &&
-    typeof r.title === "string" &&
-    (r.pr === null || pos(r.pr) !== null) &&
-    typeof r.since === "number" &&
-    Number.isFinite(r.since)
-  );
-};
-const isGroupOf =
-  <T>(isOne: (v: unknown) => v is T) =>
-  (v: unknown): v is Group<T> => {
-    const r = obj(v);
-    return (
-      !!r &&
-      text(r.login) &&
-      pos(r.total) !== null &&
-      Array.isArray(r.items) &&
-      r.items.length > 0 &&
-      r.items.every(isOne)
-    );
-  };
-const isGroup = isGroupOf(isItem);
-const isApprovalGroup = isGroupOf(isApprovalItem);
-const count = (v: unknown): number | null =>
-  typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null;
-/** 無ければ 0 件として読む（この形より前に積んだまとめ） */
-const approvalsOk = (v: unknown): number | null => {
-  if (v === undefined) return 0;
-  const r = obj(v);
-  const n = count(r?.count);
-  return r && n !== null && Array.isArray(r.groups) && r.groups.every(isApprovalGroup) ? n : null;
-};
-
-const isSlotUse = (v: unknown): v is SlotUse => {
-  const r = obj(v);
-  return !!r && count(r.used) !== null && pos(r.limit) !== null;
-};
-const isOwnerSlots = (v: unknown): v is OwnerSlots => {
-  const r = obj(v);
-  return (
-    !!r &&
-    (r.login === null || text(r.login)) &&
-    count(r.used) !== null &&
-    pos(r.limit) !== null &&
-    (r.refine === undefined || isSlotUse(r.refine))
-  );
-};
-/** 無ければ 0 として読む（この形より前に積んだまとめ） */
-const queueOk = (v: unknown): number | null => {
-  if (v === undefined) return 0;
-  const r = obj(v);
-  const waiting = count(r?.waiting);
-  const ok =
-    !!r &&
-    count(r.working) !== null &&
-    (r.oldestWaitingSince === null ||
-      (typeof r.oldestWaitingSince === "number" && Number.isFinite(r.oldestWaitingSince))) &&
-    Array.isArray(r.owners) &&
-    r.owners.every(isOwnerSlots) &&
-    (r.total === null || pos(r.total) !== null);
-  return ok ? waiting : null;
-};
-
-/** 無ければ通す（この形より前に積んだまとめ・読めなかったまとめ） */
-const sqlUsageOk = (v: unknown): boolean => {
-  if (v === undefined) return true;
-  const r = obj(v);
-  const num = (x: unknown) => typeof x === "number" && Number.isFinite(x);
-  const ratio = (x: unknown) => x === null || num(x);
-  return (
-    !!r &&
-    typeof r.day === "string" &&
-    count(r.rowsRead) !== null &&
-    count(r.rowsWritten) !== null &&
-    num(r.readLimit) &&
-    num(r.writtenLimit) &&
-    ratio(r.readRatio) &&
-    ratio(r.writtenRatio) &&
-    num(r.alertRatio)
-  );
-};
-
-export function isSlackNotice(v: unknown): v is SlackNotice {
-  const r = obj(v);
-  if (!r || !text(r.id)) return false;
-  if (r.kind === "dm") {
-    return (
-      pos(r.issue) !== null &&
-      isReason(r.reason) &&
-      (r.pr === null || pos(r.pr) !== null) &&
-      (r.remind === undefined || r.remind === true)
-    );
-  }
-  if (r.kind === "rest") {
-    return (
-      (r.owner === null || text(r.owner)) && typeof r.until === "number" && Number.isFinite(r.until)
-    );
-  }
-  const human = count(r.count);
-  const approvals = approvalsOk(r.approvals);
-  const waiting = queueOk(r.queue);
-  return (
-    r.kind === "digest" &&
-    typeof r.at === "number" &&
-    Number.isFinite(r.at) &&
-    human !== null &&
-    approvals !== null &&
-    waiting !== null &&
-    sqlUsageOk(r.sqlUsage) &&
-    human + approvals + waiting > 0 &&
-    Array.isArray(r.groups) &&
-    r.groups.every(isGroup)
-  );
+export function isSlackNotice(x: unknown): x is SlackNotice {
+  return v.is(SlackNoticeSchema, x);
 }
 
 /**

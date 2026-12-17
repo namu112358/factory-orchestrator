@@ -1,59 +1,75 @@
+import * as v from "valibot";
 import { MAX_NOTE_LENGTH } from "./interactive-note.ts";
 import { isOwnPull, issueOfBranch } from "./github.ts";
 import { DEFAULT_NAMING, type Naming } from "./naming.ts";
 import { WRITTEN_LABELS } from "./rules.ts";
-import { JOBS, type Job, type StatusLabel } from "./types.ts";
+import { nonEmptyText, positiveInt, record } from "./schema.ts";
+import { JOBS } from "./types.ts";
+
+const FireRequestSchema = record({ issue: positiveInt, run: positiveInt, job: v.picklist(JOBS) });
 
 /** Issue・回・仕事の 3 つで一意 */
-export type FireRequest = { issue: number; run: number; job: Job };
+export type FireRequest = v.InferOutput<typeof FireRequestSchema>;
+
+const statusLabels = v.array(v.picklist(WRITTEN_LABELS));
+
+const LabelSyncSchema = record({
+  issue: positiveInt,
+  add: statusLabels,
+  remove: statusLabels,
+  seq: positiveInt,
+});
 
 /**
  * GitHub への写し（キューの中身）。付けるのが先、外すのが後（外した瞬間に人の番のラベルが無くなると、外した後の今の姿を、
  * 見直しが人の操作と読み違えないため）。seq は、指揮が Issue ごとに付けた写しの番号。受け手は、書く前に指揮に聞き、いちばん
  * 新しい写しだけを書く。
  */
-export type LabelSync = { issue: number; add: StatusLabel[]; remove: StatusLabel[]; seq: number };
+export type LabelSync = v.InferOutput<typeof LabelSyncSchema>;
+
+const ReadyRequestSchema = record({
+  kind: v.literal("ready"),
+  issue: positiveInt,
+  pr: positiveInt,
+  sha: v.pipe(v.string(), v.regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)),
+});
 
 /**
  * GitHub への写しのキューの中身（kind で、ラベルの写しと分ける）。受け手は、PR がまだ Issue のブランチで開いていて、頭の commit
  * が sha のときだけ Ready にする（古い commit の成功では Ready にしない）。
  */
-export type ReadyRequest = { kind: "ready"; issue: number; pr: number; sha: string };
+export type ReadyRequest = v.InferOutput<typeof ReadyRequestSchema>;
+
+const MAX_STATUS_NAME = 100;
+
+const StatusRequestSchema = record({
+  kind: v.literal("status"),
+  issue: positiveInt,
+  name: nonEmptyText(MAX_STATUS_NAME),
+});
 
 /**
  * PLAN_WRITE_STATUS が "true" のときだけ送る。受け手は Issue の PATCH の status に name を渡す。書けなくても記録するだけで、
  * ほかの処理を止めない
  */
-export type StatusRequest = { kind: "status"; issue: number; name: string };
+export type StatusRequest = v.InferOutput<typeof StatusRequestSchema>;
+
+const CommentRequestSchema = record({
+  kind: v.literal("comment"),
+  issue: positiveInt,
+  run: positiveInt,
+  body: nonEmptyText(MAX_NOTE_LENGTH),
+});
 
 /** refined-interactive の決まった文。受け手は、同じ Issue・回のコメントをもう書いていれば書かない。影のときは書かずに捨てる */
-export type CommentRequest = { kind: "comment"; issue: number; run: number; body: string };
+export type CommentRequest = v.InferOutput<typeof CommentRequestSchema>;
 
-export function isCommentRequest(v: unknown): v is CommentRequest {
-  const r = asRecord(v);
-  return (
-    !!r &&
-    r.kind === "comment" &&
-    positiveInt(r.issue) &&
-    positiveInt(r.run) &&
-    typeof r.body === "string" &&
-    r.body.length > 0 &&
-    r.body.length <= MAX_NOTE_LENGTH
-  );
+export function isCommentRequest(x: unknown): x is CommentRequest {
+  return v.is(CommentRequestSchema, x);
 }
 
-const MAX_STATUS_NAME = 100;
-
-export function isStatusRequest(v: unknown): v is StatusRequest {
-  const r = asRecord(v);
-  return (
-    !!r &&
-    r.kind === "status" &&
-    positiveInt(r.issue) &&
-    typeof r.name === "string" &&
-    r.name.length > 0 &&
-    r.name.length <= MAX_STATUS_NAME
-  );
+export function isStatusRequest(x: unknown): x is StatusRequest {
+  return v.is(StatusRequestSchema, x);
 }
 
 /** Queues で遅らせられるのは 24 時間まで */
@@ -68,42 +84,20 @@ export const MAX_BACKOFF_SECONDS = 15 * 60;
 
 export const MAX_FIRE_TEXT = 65_536;
 
-const STATUS_LABELS: readonly string[] = WRITTEN_LABELS;
-
-const positiveInt = (v: unknown): v is number =>
-  typeof v === "number" && Number.isSafeInteger(v) && v >= 1;
 const asRecord = (v: unknown): Record<string, unknown> | null =>
   typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
-const labels = (v: unknown): v is StatusLabel[] =>
-  Array.isArray(v) && v.every((l) => typeof l === "string" && STATUS_LABELS.includes(l));
 
 /** 指揮と D1 で、同じ依頼を 1 行にまとめる鍵 */
 export function fireKey(r: FireRequest): string {
   return `${r.issue}:${r.run}:${r.job}`;
 }
 
-export function isFireRequest(v: unknown): v is FireRequest {
-  const r = asRecord(v);
-  return (
-    !!r &&
-    positiveInt(r.issue) &&
-    positiveInt(r.run) &&
-    (JOBS as readonly unknown[]).includes(r.job)
-  );
+export function isFireRequest(x: unknown): x is FireRequest {
+  return v.is(FireRequestSchema, x);
 }
 
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-
-export function isReadyRequest(v: unknown): v is ReadyRequest {
-  const r = asRecord(v);
-  return (
-    !!r &&
-    r.kind === "ready" &&
-    positiveInt(r.issue) &&
-    positiveInt(r.pr) &&
-    typeof r.sha === "string" &&
-    SHA.test(r.sha)
-  );
+export function isReadyRequest(x: unknown): x is ReadyRequest {
+  return v.is(ReadyRequestSchema, x);
 }
 
 /** `GET /repos/{owner}/{repo}/pulls/{n}` の答えから、Ready にしてよいかを決める。stale は古い頼み */
@@ -189,9 +183,8 @@ export function labelNames(body: unknown): string[] | null {
   return names.every((n): n is string => typeof n === "string") ? names : null;
 }
 
-export function isLabelSync(v: unknown): v is LabelSync {
-  const r = asRecord(v);
-  return !!r && positiveInt(r.issue) && labels(r.add) && labels(r.remove) && positiveInt(r.seq);
+export function isLabelSync(x: unknown): x is LabelSync {
+  return v.is(LabelSyncSchema, x);
 }
 
 /**
