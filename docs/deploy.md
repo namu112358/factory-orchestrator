@@ -31,6 +31,8 @@ Worker を配るのは、GitHub Actions のワークフロー `.github/workflows
 
 本物の値は、ログで伏せるために Secrets に置きます（Variables の値は、ステップの頭のログにそのまま出るため。公開のリポジトリの Actions のログは、だれでも読めます）。
 
+**どれもリポジトリの Secrets・Variables には置きません（環境にだけ置く）。** `target` は、画面からの起動では今ある環境から選びますが、API（`gh workflow run -f target=...`）からはどんな名前でも渡せます。無い環境の名前を渡すと、GitHub は保護の決まりの無い環境をその名前で作り、承認を待たずにジョブを動かします。そのとき値がリポジトリにあると、それで配ってしまいます。環境にだけ置けば、値が欠けて「配りの設定のファイルを作る」で止まります。
+
 | 名前                           | 値                                                                                                                                                    |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `CLOUDFLARE_API_TOKEN`         | 配りに使う Cloudflare の API トークン。権限は Workers Scripts の編集・D1 の編集・Queues の編集（キューの受け手を付けるため）・Account Settings の読み |
@@ -108,4 +110,4 @@ npx wrangler secret put GITHUB_WEBHOOK_SECRET -c wrangler.deploy.local.jsonc
 
 ## 戻す
 
-前の commit を選んで起動し直します（Run workflow のブランチの代わりに、前の版のタグやブランチを選ぶ。環境の Deployment branches に足してある必要がある）。マイグレーションは戻しません（当てたものは当てたまま）。動き方だけを戻すとき（`live` → `shadow`）は、環境の Variables の `WORKER_VAR_DIRECTOR_MODE` を `shadow` に替えて配り直します（[runbook-live.md](runbook-live.md) の「止め方」）。
+前の commit を選んで起動し直します（Run workflow のブランチの代わりに、前の版のタグやブランチを選ぶ。環境の Deployment branches に足してある必要がある）。ワークフローは選んだ ref にあるファイルで動くので、`deploy.yml` と `scripts/render-wrangler-config.ts` が入る前（Issue #322 の前）の commit には、この形では戻せません。その版へ戻すときは、手元で設定のファイルを作り（上の「秘密の値」と同じ道具）、人が `npx wrangler deploy -c wrangler.deploy.local.jsonc --keep-vars --var GIT_SHA:<短い SHA>` で配ります。マイグレーションは戻しません（当てたものは当てたまま）。動き方だけを戻すとき（`live` → `shadow`）は、環境の Variables の `WORKER_VAR_DIRECTOR_MODE` を `shadow` に替えて配り直します（[runbook-live.md](runbook-live.md) の「止め方」）。

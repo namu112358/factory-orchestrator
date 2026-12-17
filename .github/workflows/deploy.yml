@@ -133,8 +133,11 @@ jobs:
           # 表の行数を読む（SELECT だけ。--file は行を返さないので --command で渡す。
           # 中身が SQL のコメント「--」で始まるので、引数と読まれないよう --command=... の形で渡す）
           counts="$RUNNER_TEMP/table-row-counts.json"
-          npx wrangler d1 execute DB --remote --json -c "$CONFIG" \
-            --command="$(cat queries/table-row-counts.sql)" > "$counts"
+          if ! npx wrangler d1 execute DB --remote --json -c "$CONFIG" \
+            --command="$(cat queries/table-row-counts.sql)" > "$counts"; then
+            summary "**表の行数を読めなかった（queries/table-row-counts.sql）。当てずに止めた。** ログを見る（docs/deploy.md）。"
+            exit 1
+          fi
 
           code=0
           for f in $PENDING; do
