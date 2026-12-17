@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/namu112358/poc-routines-metrics-20261215/compare/v0.3.0...v0.4.0) (2026-12-17)
+
+
+### 足したこと
+
+* **deploy:** Worker のログとトレースを Cloudflare に残す ([#419](https://github.com/namu112358/poc-routines-metrics-20261215/issues/419)) ([346350a](https://github.com/namu112358/poc-routines-metrics-20261215/commit/346350a4d497359d94aed8a0d974807006c78205))
+
 ## [0.3.0](https://github.com/namu112358/poc-routines-metrics-20261215/compare/v0.2.0...v0.3.0) (2026-12-17)
 
 
