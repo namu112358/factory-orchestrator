@@ -159,7 +159,9 @@ describe("文面", () => {
     ]);
     const noPr = dmBlocks({ ...input, pr: null });
     assert.deepEqual(
-      noPr[1].type === "actions" ? noPr[1].elements.map((e) => [e.text.text, e.url]) : null,
+      noPr[1].type === "actions"
+        ? noPr[1].elements.map((e) => [e.text.text, "url" in e ? e.url : null])
+        : null,
       [["Issue を開く", `https://github.com/${REPO}/issues/12`]],
     );
   });

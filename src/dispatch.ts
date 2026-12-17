@@ -27,6 +27,7 @@ import {
   type WriteResult,
 } from "./core/dispatch.ts";
 import { portOf } from "./core/ports.ts";
+import { isSlackContinue } from "./core/slack-action.ts";
 import type { Action } from "./core/types.ts";
 import {
   DIRECTOR_NAME,
@@ -40,6 +41,8 @@ import { GITHUB_API_VERSION } from "./github-api.ts";
 import { namingOf } from "./naming.ts";
 import { portBookOf } from "./ports.ts";
 import { repositoryOf } from "./repository.ts";
+import { handleSlackContinue } from "./slack-action.ts";
+import type { NoticeDirector } from "./slack.ts";
 
 /** 起動の依頼のキューの名前（wrangler.jsonc の queues。1 つめのリポジトリの名前。受け手は名前の終わりで見分ける: src/core/queues.ts） */
 export const FIRE_QUEUE_NAME = "routines-metrics-fire";
@@ -278,6 +281,24 @@ async function callFire(
   return { kind: "error", retryable: kind === "retry", calledAt, httpStatus, rateLimit };
 }
 
+/** ラベルの写しでない件（Ready・状態・コメント・Slack の押し）を受けたら true */
+async function handleOtherKind(
+  message: Message<unknown>,
+  env: Env,
+  director: LabelDirector,
+  d: Deps & { noticeDirector?: NoticeDirector },
+): Promise<boolean> {
+  const body = message.body;
+  if (isSlackContinue(body)) {
+    const notice = d.noticeDirector ? { director: d.noticeDirector } : {};
+    await handleSlackContinue(message, body, env, { fetch: d.fetch, now: d.now, ...notice });
+  } else if (isReadyRequest(body)) await handleReady(message, body, env, director, d);
+  else if (isStatusRequest(body)) await handleStatus(message, body, env, d);
+  else if (isCommentRequest(body)) await handleComment(message, body, env, d);
+  else return false;
+  return true;
+}
+
 /**
  * GitHub への写しの受け手（GitHub の REST API）。
  * 書く前に指揮に聞き（beginLabel）、もっと新しい写しがある・もう書いた写しは捨てる。同じ Issue の別の写しを書いている間は後で受け直す。
@@ -293,23 +314,12 @@ async function callFire(
 export async function handleGithubSyncBatch(
   batch: MessageBatch<unknown>,
   env: Env,
-  deps: Partial<Deps> & { director?: LabelDirector } = {},
+  deps: Partial<Deps> & { director?: LabelDirector; noticeDirector?: NoticeDirector } = {},
 ): Promise<void> {
   const d = { ...defaultDeps(), ...deps };
   const director = deps.director ?? env.DIRECTOR.getByName(DIRECTOR_NAME);
   for (const message of batch.messages) {
-    if (isReadyRequest(message.body)) {
-      await handleReady(message, message.body, env, director, d);
-      continue;
-    }
-    if (isStatusRequest(message.body)) {
-      await handleStatus(message, message.body, env, d);
-      continue;
-    }
-    if (isCommentRequest(message.body)) {
-      await handleComment(message, message.body, env, d);
-      continue;
-    }
+    if (await handleOtherKind(message, env, director, d)) continue;
     if (!isLabelSync(message.body)) {
       console.error("ラベルの写しの形が合いません", message.id);
       message.ack();

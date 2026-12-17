@@ -247,6 +247,7 @@ describe("人の番に入ったときの DM", () => {
       {
         type: "actions",
         elements: [
+          expect.objectContaining({ action_id: "factory-continue" }),
           {
             type: "button",
             text: { type: "plain_text", text: "Issue を開く" },
