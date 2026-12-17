@@ -23,6 +23,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # PR の差分の検査（gitleaks）が merge commit を読むのに足りる深さ
+          fetch-depth: 2
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
@@ -32,6 +34,23 @@ jobs:
       - run: npm test
       - run: npm run format:check
       - run: npm run lint
+      # 3 つの検査は、公開のリポジトリで配りのワークフローが秘密の値を扱うので、レビューの前に止める。
+      # 道具は版（Go のモジュールは checksum DB が確かめる。zizmor は hash）で固定する。秘密の値は使わない
+      - name: actionlint（ワークフローの構文と式）
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color
+      - name: zizmor（権限・インジェクション・固定していない Action）
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zizmor"
+          "$RUNNER_TEMP/zizmor/bin/pip" install --quiet --require-hashes -r .github/tools/zizmor-requirements.txt
+          "$RUNNER_TEMP/zizmor/bin/zizmor" --offline .github/workflows
+      # 今の木と、PR の差分（merge commit と base の差）だけに掛ける。過去の履歴の全部には掛けない
+      - name: gitleaks（秘密の値の書き込み）
+        run: |
+          gitleaks="go run github.com/zricethezav/gitleaks/v8@v8.30.1"
+          $gitleaks dir . --no-banner --redact
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            $gitleaks git . --no-banner --redact --log-opts="-m --first-parent -1"
+          fi
       # release-please は、squash の commit の題（= PR の題）がこの形のものしか版と変更履歴に入れない。
       # 最後に置く（題が違っても、ほかの確かめの結果は出す）
       # Mergify の列の試しの PR は、題を Mergify が付ける。見分けは題でなく頭のブランチでする
