@@ -18,9 +18,9 @@ D1 は作りません（共有の 1 つ。[repositories.md](repositories.md)）�
 1. **決める**: 見るリポジトリ（`owner/name`）・Worker の名前・キューの名前の頭（`QUEUE_PREFIX`）を決めます。分けて配る考え方とキューの名前の付け方は [repositories.md](repositories.md) の「決めたこと」「2 つめのリポジトリに配る手順」にあります。今の仕組みが動いているリポジトリに影で並べるときは、先に [runbook-shadow.md](runbook-shadow.md) の「先に結論」「前提」を読みます。
 2. **D1 の形を確かめる**: 2 つめのリポジトリを配る前に済ませておくマイグレーション（`0025`・`0026`）は、[repositories.md](repositories.md) の「当てる順」にあります。
 3. **GitHub の環境と配りの値（人）**: [deploy.md](deploy.md) の「環境を作る」に従い、Worker の GitHub の環境を作り、Secrets・Variables を置きます。
-4. **キューを作る（スクリプト）**: 下の「スクリプトで作る」を、まず dry-run で流し、`--apply` で作ります。この段で、ラベルと Webhook も一緒に作れます。Webhook の秘密の値がまだ無ければ、Webhook だけ後（6 の後）で、もう一度流して作ります。
-5. **配る（人）**: [deploy.md](deploy.md) の「起動する」で Deploy を流します。エージェントは配りません。
-6. **Worker の秘密の値を入れる（人）**: 秘密の値の名前・要るかどうか・用途は、`src/core/env-names.ts` の表 1 か所にあります（ここには書き写しません）。入れ方は [repositories.md](repositories.md) の「秘密の値」と [deploy.md](deploy.md) の「秘密の値」です。入れた後、鍵のある `GET /state` の `missingEnv` で、足りない名前が無いことを確かめます（`required` が空なら、必ず要るものはそろっています）。
+4. **キューを作る（スクリプト）**: 下の「スクリプトで作る」を、まず dry-run で流し、`--apply` で作ります。この段で、ラベルと Webhook も一緒に作れます。Webhook の秘密の値がまだ無ければ、Webhook だけ後（5 の後）で、もう一度流して作ります。
+5. **Worker の秘密の値を入れる（人）**: 配りは、必ず要る秘密の値が欠けていると止まるので、配る前に入れます。秘密の値の名前・要るかどうか・用途は、`src/core/env-names.ts` の表 1 か所にあります（ここには書き写しません）。入れ方は [repositories.md](repositories.md) の「秘密の値」と [deploy.md](deploy.md) の「秘密の値」です。
+6. **配る（人）**: [deploy.md](deploy.md) の「起動する」で Deploy を流します。エージェントは配りません。配った後、鍵のある `GET /state` の `missingEnv` で、足りない名前が無いことを確かめます（`required` が空なら、必ず要るものはそろっています）。その後もマージで自動で配るなら、自動の配りの環境を作り、`AUTO_DEPLOY_ENVIRONMENTS` に足します（[deploy.md](deploy.md) の「自動で配る」）。
 7. **Webhook を作る（スクリプト）**: 4 で作っていなければ、Worker に入れたのと同じ `GITHUB_WEBHOOK_SECRET` を環境変数に置いて、`--apply` でもう一度流します。
 8. **Routine とクラウドの環境（人）**: Routine の環境の `FACTORY_WORKER_URL`・`FACTORY_SIGNAL_URL`・鍵・OpenTelemetry の送り先を、この Worker に向けます（[repositories.md](repositories.md) の「Webhook と Routine の環境」・[routines.md](routines.md)）。
 9. **Slack・Axiom（人。使うときだけ）**: [slack.md](slack.md)・[axiom.md](axiom.md) に従います。
