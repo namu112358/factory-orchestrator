@@ -3,6 +3,7 @@
  * 書くのは、今の姿との差分だけ。人が付けるラベル（refine）と合図は読むだけにする。整えの回が終わったときだけ、
  * 整った（status:ready）と、整えの回が決めた進め方（implement:*）を 1 度だけ書く（refinedLabels。Issue #353）。
  */
+import { END_DEF, FLOW } from "./flow.ts";
 import { LABELS } from "./labels.ts";
 import type { IssueStatus, StatusCategory } from "./observe.ts";
 import type { DoneOutcome } from "./run.ts";
@@ -80,19 +81,15 @@ export const LABEL_SINK: Sink = {
 export const OWN_LABELS: readonly string[] = [LABELS.inProgress, LABELS.answer, LABELS.help];
 
 /**
- * 整えの回の終わり方から、係が 1 度だけ書くラベル（Issue #353）。status:ready は Issue の状態（整った・着手してよい条件を
- * 満たした）で、だれかの許可の印ではない。進め方は、整えの回がリスクと難易度で決める（docs/jobs/refine.md）。
- * refined: 整ったと、AI の実装（implement:auto）・refined-interactive: 整ったと、人の対話のセッション（implement:interactive）。
- * ほかの終わり方は書かない
+ * 回の終わり方から、係が 1 度だけ書くラベル（flow.json の ends の adds。Issue #353）。status:ready は Issue の状態（整った）で、
+ * だれかの許可の印ではない。進め方は、整えの回がリスクと難易度で決める（docs/jobs/refine.md）
  */
 export function refinedLabels(outcome: DoneOutcome): StatusLabel[] {
-  if (outcome === "refined") return [LABELS.ready, LABELS.auto];
-  if (outcome === "refined-interactive") return [LABELS.ready, LABELS.interactive];
-  return [];
+  return [...END_DEF[outcome].adds];
 }
 
 /** 1 度だけ書けるラベル（refinedLabels が返しうるもの） */
-const ADDABLE: ReadonlySet<string> = new Set([LABELS.ready, LABELS.auto, LABELS.interactive]);
+const ADDABLE: ReadonlySet<string> = new Set(FLOW.ends.flatMap((e) => e.adds));
 
 /**
  * 1 度だけ書くラベルの控え（指揮の SQLite の plan_issues.mode_add。`,` でつなぐ）を読む。前の版が書いた 1 つだけの値

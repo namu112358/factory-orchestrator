@@ -34,7 +34,7 @@
 | 着手の合図が崩れた                   | 何もしない                                                    | 何もしない                                       | 何もしない                                       |
 
 - やめた回の起動・`/claim`・`/done` は、回の番号が合わないので受け流します。
-- 着手の合図は、`status:ready` と `implement:auto` がそろい、`implement:interactive`・`needs:answer`・`needs:help` が無いことです（[../labels.md](../labels.md)）。人が合図を直にそろえた Issue（`refine` が無い）は、実装へ進みます。合図と `refine` が両方あれば、合図が勝ちます（実装へ進む）。
+- 着手の合図は、`status:ready` と `implement:auto` がそろい、`implement:interactive`・`needs:answer`・`needs:help` が無いことです（`src/core/labels.ts` の `startSignal`）。人が合図を直にそろえた Issue（`refine` が無い）は、実装へ進みます。合図と `refine` が両方あれば、合図が勝ちます（実装へ進む）。
 - 整えが `blocked` で止まった後（人の番）に、質問に答えて先へ進めるには、`needs:answer` を外す（もう一度整える）か、`needs:answer` を外して合図をそろえる（実装へ進む）。
 - 整えの AI の番の間に、PR やレビューの出来事が来ても、番を動かしません（整えは PR を作らない）。
 - 指揮が写した `status:ready`・`implement:auto` の Webhook が戻ってきても、実装の待ち・実装の AI の番は動きません。
@@ -87,7 +87,6 @@
 
 ## 仕事を足すとき
 
-1. `src/core/types.ts` の `Job`（AI の番の仕事なら `Work` も）に足す。
-2. `src/core/run.ts` の `OUTCOMES_BY_JOB` に、その仕事が受ける終わり方を足す（新しい終わり方なら `DoneOutcome` と、`migrations/` で `routine_dones` の CHECK を作り直す）。
-3. `src/core/dispatch.ts` の `JOBS`（キューの中身の確かめ）に足す。
-4. このディレクトリに `<job>.md` を足し、上の表に行を足す。指示文は貼り替えない。
+1. `src/core/types.ts` の `JOBS` に足す。
+2. `src/core/flow.json` の `jobs` に行を足し、その仕事が受ける終わり方の `ends[].jobs` に足す（新しい終わり方なら `DoneOutcome` と `ends` に足し、`migrations/` で `routine_dones` の CHECK を作り直す）。
+3. このディレクトリに `<job>.md` を足し、上の表に行を足す。指示文は貼り替えない。

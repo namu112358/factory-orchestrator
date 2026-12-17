@@ -8,6 +8,7 @@
  * 1 つのトランザクションの中で済ませる。判定は src/core/ に置き、ここには書かない。
  */
 import type { FireRequest, LabelSync, ReadyRequest } from "./core/dispatch.ts";
+import { WAIT_DEF } from "./core/flow.ts";
 import { LABELS } from "./core/labels.ts";
 import { interactiveNote } from "./core/interactive-note.ts";
 import {
@@ -259,23 +260,6 @@ type WaitTableRow = {
   run: number | null;
   sha: string | null;
   told_at: number | null;
-};
-
-/** 人待ちの理由から、Slack の知らせの理由（人が止めたものは知らせない。人が自分で止めたため） */
-const HUMAN_OF_WAIT: Readonly<Record<WaitReason, HumanReason | null>> = {
-  answer: "answer",
-  "routine-failed": "help",
-  expired: "expired",
-  "fire-failed": "fire",
-  "check-halted": "help",
-  "fix-limit": "help",
-  "ready-failed": "help",
-  "pr-closed": "pr-closed",
-  human: null,
-  missing: "missing",
-  "pr-missing": "help",
-  reopened: "reopened",
-  "pr-merged": "pr-merged",
 };
 
 /** 回の終わり方から、D1 の runs の end_kind（止めた回は、人の操作で先へ進んだ回として superseded） */
@@ -836,7 +820,7 @@ export class PlanEngine {
           });
           break;
         case "wait":
-          this.host.enterHuman(issue, HUMAN_OF_WAIT[a.reason], now);
+          this.host.enterHuman(issue, WAIT_DEF[a.reason].slack, now);
           break;
         default:
           break;

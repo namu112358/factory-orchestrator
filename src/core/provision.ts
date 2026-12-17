@@ -4,7 +4,7 @@
  * 手順は docs/add-repository.md。
  *
  * - キュー: 名前の頭（QUEUE_PREFIX と同じ意味）に、src/core/queues.ts の QUEUE_SUFFIXES の終わりを付けた 4 つ。
- * - ラベル: src/core/labels.ts の LABEL_SPECS（色と説明は docs/labels.md と同じ）。
+ * - ラベル: src/core/labels.ts の LABEL_SPECS（色と説明は flow.json の labels）。
  * - Webhook: README の「GitHub の Webhook を置く」と同じ形（送り先 `<Worker の URL>/github`・json・6 つの出来事）。
  *   今ある Webhook は送り先の URL で見分ける。秘密の値は、この形に入れない（作るときに道具が別に渡す）。
  */

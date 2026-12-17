@@ -8,7 +8,7 @@
 --   source = 'transition' の行: reason は番を動かした出来事の種類。人の番に移った件数（n）。
 --     expire = 期限切れ・blocked = 確認事項（needs:answer）・review-changes = レビューの指摘
 --     review-passed = 通ったが人が確かめる・unready = 着手の合図が崩れた（人が status:ready か implement:auto を外した・
---     implement:interactive を付けた）・hold = 人が needs:help を付けた（ラベルの組は docs/labels.md）
+--     implement:interactive を付けた）・hold = 人が needs:help を付けた（ラベルの組は src/core/flow.json の labels）
 --     ほかの reason が来たときは、meaning を '(そのほか)' にして、そのまま出す。件数があるものだけが行になる。
 --   source = 'signal' の行: reason は知らせの種類（alive・waiting・denied・stop・end）。n は届いた件数。
 --     件数が 0 の種類も行になる。waiting は許可待ち、denied は許可されなかった操作、stop は応答の終わり、end はセッションの終わり。
