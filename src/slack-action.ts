@@ -26,7 +26,7 @@ import {
 import { issueMeta, parseSlackUsers } from "./core/slack.ts";
 import { DIRECTOR_NAME, isShadow } from "./director-contract.ts";
 import { GITHUB_API_VERSION } from "./github-api.ts";
-import { reject, rejectJson } from "./rejection.ts";
+import { rejectJson } from "./rejection.ts";
 import { repositoryOf } from "./repository.ts";
 import type { NoticeDirector, SlackEnv } from "./slack.ts";
 import { fetchWriter } from "./writer.ts";
@@ -171,7 +171,7 @@ export async function handleSlackRequest(
   const refusal = await refusalOf(env, press, d);
   if (refusal !== null) {
     await tellPresser(d, press.responseUrl, REFUSAL_TEXT[refusal], EDGE_TIMEOUT_MS);
-    return reject(Response.json(ephemeral(REFUSAL_TEXT[refusal])), "bad-key");
+    return Response.json(ephemeral(REFUSAL_TEXT[refusal]));
   }
   await env.GITHUB_SYNC_QUEUE.send(slackContinue(press));
   return new Response(null, { status: 200 });
@@ -338,6 +338,7 @@ export async function handleSlackContinue(
         ? { kind: "gave-up" }
         : { kind: "retry", delaySeconds: DEFAULT_RETRY_AFTER_SECONDS };
   }
+  // 古い押し（left）の鍵は戻さない: 人の番を出た入りは今の番に戻らないので、押し直しても書くことは無い
   if (step.kind === "retry" || step.kind === "gave-up") await releaseKey(env, press);
   if (step.kind === "retry") message.retry({ delaySeconds: step.delaySeconds });
   else message.ack();
