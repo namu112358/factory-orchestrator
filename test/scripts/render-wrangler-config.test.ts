@@ -261,7 +261,7 @@ describe("renderConfig", () => {
   });
 
   it("Slack の ID は、Secrets に WORKER_VAR_ で置くと、Worker の変数として配る", () => {
-    const { values, errors } = valuesOf({
+    const { values, variables, errors } = valuesOf({
       GH_SECRETS: JSON.stringify({
         ...FULL,
         WORKER_VAR_SLACK_USERS: '{"octocat":"U0123ABCD"}',
@@ -269,7 +269,7 @@ describe("renderConfig", () => {
       }),
     });
     assert.deepEqual(errors, []);
-    const r = renderConfig(base(), values);
+    const r = renderConfig(base(), values, variables);
     assert.ok(r.ok);
     assert.equal(r.config.vars["SLACK_USERS"], '{"octocat":"U0123ABCD"}');
     assert.equal(r.config.vars["SLACK_DIGEST_CHANNEL"], "C0123ABCD");
@@ -405,15 +405,15 @@ describe("valuesOf（ワークフローが渡す環境の Secrets・Variables）
 
   it("秘密の値を Variables に置いた・同じ名前が両方にあるときは誤り", () => {
     const { errors } = valuesOf({
-      GH_SECRETS: JSON.stringify({ WORKER_VAR_WORKER_PUBLIC_URL: "https://a.test" }),
+      GH_SECRETS: JSON.stringify({ WORKER_VAR_DIRECTOR_MODE: "live" }),
       GH_VARS: JSON.stringify({
         WORKER_SECRET_SIGNAL_KEY: "k",
-        WORKER_VAR_WORKER_PUBLIC_URL: "https://b.test",
+        WORKER_VAR_DIRECTOR_MODE: "shadow",
       }),
     });
     assert.deepEqual(errors, [
-      "WORKER_SECRET_SIGNAL_KEY が Variables にある（値がログに出る）。Secrets に置く",
-      "WORKER_VAR_WORKER_PUBLIC_URL が Secrets と Variables の両方にある。1 つにする",
+      "WORKER_SECRET_SIGNAL_KEY が Variables にある。値はもう公開のログに出ている。漏れたものとして扱う。Secrets に置き直す",
+      "WORKER_VAR_DIRECTOR_MODE が Secrets と Variables の両方にある。1 つにする",
     ]);
   });
 
@@ -426,10 +426,92 @@ describe("valuesOf（ワークフローが渡す環境の Secrets・Variables）
       }),
     });
     assert.deepEqual(errors, [
-      "ROUTINE_FIRE_PORTS_BY_LOGIN が Variables にある（値がログに出る）。Secrets に置く",
-      "WORKER_SECRET_ROUTINE_FIRE_PORTS_<…> が Variables にある（値がログに出る）。Secrets に置く",
+      "ROUTINE_FIRE_PORTS_BY_LOGIN が Variables にある。値はもう公開のログに出ている。漏れたものとして扱う。Secrets に置き直す",
+      "WORKER_SECRET_ROUTINE_FIRE_PORTS_<…> が Variables にある。値はもう公開のログに出ている。漏れたものとして扱う。Secrets に置き直す",
       "WORKER_SECRET_ROUTINE_FIRE_PORTS_<…> が Secrets と Variables の両方にある。1 つにする",
     ]);
+  });
+
+  it("hidden の WORKER_VAR_ が Variables にあれば、漏れたものとして止める。ほかの WORKER_VAR_ は通す", () => {
+    const { variables, errors } = valuesOf({
+      GH_VARS: JSON.stringify({
+        WORKER_VAR_SLACK_USERS: "{}",
+        WORKER_VAR_SLACK_DIGEST_CHANNEL: "C0",
+        WORKER_VAR_ROUTINE_FIRE_URL: "https://a.test",
+        WORKER_VAR_WORKER_PUBLIC_URL: "https://b.test",
+        WORKER_VAR_GITHUB_REPOSITORY: "o/r",
+        WORKER_VAR_DIRECTOR_MODE: "live",
+      }),
+    });
+    assert.deepEqual(errors, [
+      "WORKER_VAR_ROUTINE_FIRE_URL が Variables にある。値はもう公開のログに出ている。漏れたものとして扱う。Secrets に置き直す",
+      "WORKER_VAR_SLACK_DIGEST_CHANNEL が Variables にある。値はもう公開のログに出ている。漏れたものとして扱う。Secrets に置き直す",
+      "WORKER_VAR_SLACK_USERS が Variables にある。値はもう公開のログに出ている。漏れたものとして扱う。Secrets に置き直す",
+      "WORKER_VAR_WORKER_PUBLIC_URL が Variables にある。値はもう公開のログに出ている。漏れたものとして扱う。Secrets に置き直す",
+    ]);
+    assert.ok(variables.has("WORKER_VAR_DIRECTOR_MODE"));
+  });
+
+  it("秘密の値を WORKER_VAR_ で Variables に置いたときも、漏れたものとして止める", () => {
+    assert.deepEqual(valuesOf({ GH_VARS: JSON.stringify({ WORKER_VAR_SIGNAL_KEY: "k" }) }).errors, [
+      "WORKER_VAR_SIGNAL_KEY が Variables にある。値はもう公開のログに出ている。漏れたものとして扱う。Secrets に置き直す",
+    ]);
+  });
+
+  it("どちらから受けたかを、配る名前に残す（人ごとの口は 1 つ）", () => {
+    const { values, variables, errors } = valuesOf({
+      GH_SECRETS: JSON.stringify({
+        ...without(FULL, "WORKER_VAR_GITHUB_REPOSITORY"),
+        WORKER_SECRET_SIGNAL_KEY: "k",
+        ROUTINE_FIRE_PORTS_BY_LOGIN: JSON.stringify({ "example-user": [] }),
+      }),
+      GH_VARS: JSON.stringify({
+        WORKER_VAR_GITHUB_REPOSITORY: "example-owner/example-repo",
+        WORKER_VAR_WIP_LIMIT_TOTAL: "3",
+      }),
+    });
+    assert.deepEqual(errors, []);
+    const r = renderConfig(base(), values, variables);
+    assert.ok(r.ok);
+    assert.deepEqual(r.names.fromVariables, ["GITHUB_REPOSITORY", "WIP_LIMIT_TOTAL"]);
+    assert.deepEqual(r.names.fromSecrets, [
+      "DIRECTOR_MODE",
+      "ROUTINE_FIRE_PORTS_BY_LOGIN",
+      "ROUTINE_FIRE_URL",
+      "SIGNAL_KEY",
+      "WORKER_PUBLIC_URL",
+    ]);
+    // 渡さなくてよい vars の wrangler.jsonc の値は、GitHub から受けたものに入れない
+    assert.ok(!r.names.fromSecrets.includes("GITHUB_API_URL"));
+  });
+
+  it("配りが要る変数は、wrangler.jsonc の vars のうち渡さなくてよいもの以外", () => {
+    const r = renderConfig(base(), FULL);
+    assert.ok(r.ok);
+    assert.deepEqual(r.names.requiredVars, [
+      "DIRECTOR_MODE",
+      "GITHUB_REPOSITORY",
+      "ROUTINE_FIRE_URL",
+      "WORKER_PUBLIC_URL",
+    ]);
+  });
+
+  it("値の誤りで止まるときも、名前（置き場の一覧に使う）は返す", () => {
+    const r = renderConfig(
+      base(),
+      { ...without(FULL, "WORKER_VAR_DIRECTOR_MODE"), WORKER_VAR_GITHUB_REPOSITORY: "bad" },
+      new Set(["WORKER_VAR_GITHUB_REPOSITORY"]),
+    );
+    assert.equal(r.ok, false);
+    assert.ok(r.names);
+    assert.deepEqual(r.names.fromVariables, ["GITHUB_REPOSITORY"]);
+    assert.ok(r.names.fromSecrets.includes("WORKER_PUBLIC_URL"));
+    assert.ok(!r.names.fromSecrets.includes("DIRECTOR_MODE"));
+    assert.ok(r.names.requiredVars.includes("DIRECTOR_MODE"));
+    // 元の設定の形が違うときは、名前を作れない
+    const broken = renderConfig({}, FULL);
+    assert.equal(broken.ok, false);
+    assert.equal(broken.ok ? undefined : broken.names, undefined);
   });
 
   it("JSON のオブジェクトでなければ誤り", () => {

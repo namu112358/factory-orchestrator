@@ -104,7 +104,7 @@ Worker ごとに GitHub の環境（Environment）を 1 つ作り、そこに値
 | `WORKER_VAR_WORKER_PUBLIC_URL`       | `https://routines-metrics-second.example.workers.dev` | この Worker の URL                                                                                                                                                                            |
 | `WORKER_VAR_ROUTINE_FIRE_URL`        | このリポジトリの Routine の起動の URL                 | 起動する Routine                                                                                                                                                                              |
 
-ほかの配りの値（API トークン・アカウント）と、置き場の決まり（URL・リポジトリの名前は Secrets に置く）は [deploy.md](deploy.md) の「置き場」にあります。
+ほかの配りの値（API トークン・アカウント）と、置き場の規則は [deploy.md](deploy.md) の「置き場」にあります。
 
 キューを作ります（名前は作り物。`scripts/provision-repository.ts` でも作れる。[add-repository.md](add-repository.md)）。
 

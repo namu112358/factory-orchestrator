@@ -1,16 +1,18 @@
 /**
  * 配りの前に、Worker の今の値の名前と、GitHub の環境から配る名前を突き合わせる（置き場は GitHub の環境だけ。docs/deploy.md）。
  *
- *   node --experimental-strip-types scripts/check-worker-values.ts <Worker の名前と種類の JSON> <配る名前の JSON>
+ *   node --experimental-strip-types scripts/check-worker-values.ts <Worker の名前と種類の JSON> <配る名前の JSON> [<一覧の出力先>]
  *
  * 1 つめは Cloudflare の Worker の設定の答えから名前と種類だけを写したもの（`[{ "name", "type" }]`。初めての配りは `[]`）。
  * 2 つめは scripts/render-wrangler-config.ts の `--names-out`。どちらも値は入っていない。外につながず、ファイルを読むだけ。
  * 人ごとの名前（ログイン名を含む）は、前置きだけを出す。
+ * 3 つめを渡すと、表（src/core/env-names.ts）から作った置き場の一覧（markdown）を書く（ワークフローのまとめ）。
+ * 名前ごとの置き場を markdown の文書に写さず、人が GitHub の画面で値を置くときに Actions のまとめで確かめるため。
  *
  * 終わりの値: 0 は配ってよい。1 はファイルを読めない・引数が違う。
  * 2 は止める（必ず要る秘密の値がどこにも無い・Cloudflare にだけある変数があり、配ると消える）。
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -18,9 +20,19 @@ import {
   bindingsOf,
   checkPlacement,
   displayEnvName,
+  ENV_NAMES,
   envNameRow,
+  githubPlace,
+  type EnvName,
   type ProvidedNames,
+  type WorkerBinding,
 } from "../src/core/env-names.ts";
+import {
+  DEPLOY_SET_VARS,
+  PORTS_BY_LOGIN,
+  SECRET_PREFIX,
+  VAR_PREFIX,
+} from "./render-wrangler-config.ts";
 
 export type CheckResult = { code: 0 | 1 | 2; report: string };
 
@@ -35,13 +47,106 @@ const moveTo = (name: string): string => {
   return `${displayEnvName(name)} → ${row?.kind === "secret" ? "WORKER_SECRET_" : "WORKER_VAR_"}${displayEnvName(name)}`;
 };
 
-const namesOf = (value: unknown): ProvidedNames | null => {
+/** 配る名前と、GitHub の Secrets・Variables のどちらから受けたかの表の名前（scripts/render-wrangler-config.ts の Names） */
+export type GivenNames = ProvidedNames & {
+  fromSecrets: readonly string[];
+  fromVariables: readonly string[];
+  requiredVars: readonly string[];
+};
+
+const namesOf = (value: unknown): GivenNames | null => {
   if (typeof value !== "object" || value === null) return null;
-  const { vars, secrets } = value as { vars?: unknown; secrets?: unknown };
+  const { vars, secrets, fromSecrets, fromVariables, requiredVars } = value as Record<
+    string,
+    unknown
+  >;
   const strings = (v: unknown): v is string[] =>
     Array.isArray(v) && v.every((x) => typeof x === "string");
-  return strings(vars) && strings(secrets) ? { vars, secrets } : null;
+  return strings(vars) &&
+    strings(secrets) &&
+    strings(fromSecrets) &&
+    strings(fromVariables) &&
+    strings(requiredVars)
+    ? { vars, secrets, fromSecrets, fromVariables, requiredVars }
+    : null;
 };
+
+type PlaceRow = { cells: string[]; present: boolean; required: boolean };
+
+const placeRow = (
+  row: EnvName,
+  bindings: readonly WorkerBinding[],
+  given: GivenNames,
+): PlaceRow => {
+  const key = row.prefix ? PORTS_BY_LOGIN : row.name;
+  const deploySet = DEPLOY_SET_VARS.has(row.name);
+  const name = row.prefix
+    ? PORTS_BY_LOGIN
+    : deploySet
+      ? row.name
+      : `${row.kind === "secret" ? SECRET_PREFIX : VAR_PREFIX}${row.name}`;
+  const place = deploySet
+    ? "置かない（配りが入れる）"
+    : githubPlace(row) === "Secrets"
+      ? "Secrets"
+      : "Variables（Secrets でも通る）";
+  // 人ごとの口は、どの人の名前でも表の同じ行になる（envNameRow は前置きの行より先に ROUTINE_FIRE_PORTS_DEFAULT を当てる）
+  const where = [
+    given.fromSecrets.includes(key) ? "GitHub の Secrets" : "",
+    given.fromVariables.includes(key) ? "GitHub の Variables" : "",
+    bindings.some((b) => envNameRow(b.name) === row) ? "Cloudflare" : "",
+  ].filter((w) => w !== "");
+  const need =
+    row.need === "required"
+      ? "必ず"
+      : given.requiredVars.includes(row.name)
+        ? "必ず（配りが要る）"
+        : "任意";
+  return {
+    cells: [
+      `\`${name}\``,
+      place,
+      row.kind === "secret" ? "秘密の値" : "変数",
+      need,
+      where.length > 0 ? where.join("・") : "無い",
+    ],
+    present: where.length > 0,
+    required: need !== "任意",
+  };
+};
+
+/**
+ * 表の行ごとの置き場の一覧（markdown）。名前だけで、値もログイン名も出さない。
+ * 必ず要るもの・今どこかにあるものを先に並べ、ほかの行はたたむ
+ */
+export function placeList(bindings: readonly WorkerBinding[], given: GivenNames): string {
+  const head = [
+    "| GitHub の名前 | 置き場 | Cloudflare での種類 | 要るか | 今どこにあるか |",
+    "| --- | --- | --- | --- | --- |",
+  ];
+  const line = (cells: readonly string[]): string => `| ${cells.join(" | ")} |`;
+  const shown: string[] = [];
+  const folded: string[] = [];
+  for (const row of ENV_NAMES) {
+    const { cells, present, required } = placeRow(row, bindings, given);
+    (required || present ? shown : folded).push(line(cells));
+  }
+  return [
+    "### 置き場の一覧（src/core/env-names.ts の表から作る）",
+    "",
+    ...head,
+    ...shown,
+    "",
+    "<details>",
+    `<summary>ほかの任意の名前（${folded.length} 個。どこにも無い）</summary>`,
+    "",
+    ...head,
+    ...folded,
+    "",
+    "</details>",
+    "",
+  ].join("\n");
+}
 
 const parse = (text: string): unknown => {
   try {
@@ -94,17 +199,20 @@ export function checkValues(bindingsText: string, namesText: string): CheckResul
 
 const main = (): number => {
   const args = process.argv.slice(2);
-  if (args.length !== 2 || args.some((a) => a.startsWith("-"))) {
+  if (args.length < 2 || args.length > 3 || args.some((a) => a.startsWith("-"))) {
     console.error(
-      "使い方: node --experimental-strip-types scripts/check-worker-values.ts <Worker の名前と種類の JSON> <配る名前の JSON>",
+      "使い方: node --experimental-strip-types scripts/check-worker-values.ts <Worker の名前と種類の JSON> <配る名前の JSON> [<一覧の出力先>]",
     );
     return 1;
   }
-  const { code, report } = checkValues(
-    readFileSync(args[0], "utf8"),
-    readFileSync(args[1], "utf8"),
-  );
+  const bindingsText = readFileSync(args[0], "utf8");
+  const namesText = readFileSync(args[1], "utf8");
+  const { code, report } = checkValues(bindingsText, namesText);
   console.log(report);
+  const bindings = bindingsOf(parse(bindingsText));
+  const given = namesOf(parse(namesText));
+  if (args[2] !== undefined && bindings !== null && given !== null)
+    writeFileSync(args[2], placeList(bindings, given));
   return code;
 };
 

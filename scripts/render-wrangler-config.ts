@@ -8,7 +8,7 @@
  * 差し込んだ設定を、`.local.jsonc` で終わるファイル（.gitignore 済み。commit しない）に書く。値は出力しない（名前だけ）。
  * 差し込む値が欠けている・形が違う・仮の値のままのときは、書かずに誤りで止まる（終わりの値 1）。
  * `--secrets-out` には Worker の秘密の値（`wrangler deploy --secrets-file` に渡す JSON）を、`--names-out` には配る変数と
- * 秘密の値の名前（scripts/check-worker-values.ts に渡す）を書く。
+ * 秘密の値の名前（scripts/check-worker-values.ts に渡す）を書く。`--names-out` は、値の誤りで止まるときも書く。
  *
  * 決め方は純な関数（parseJsonc・valuesOf・renderConfig）に置き、test/scripts/render-wrangler-config.test.ts で確かめる。
  *
@@ -19,7 +19,8 @@
  * - D1_DATABASE_NAME・D1_DATABASE_ID: d1_databases の DB
  * - QUEUE_PREFIX: キューの名前の頭（終わりの `-fire`・`-github-sync`・`-slack`・`-axiom` は wrangler.jsonc のまま）
  * - WORKER_VAR_<名前>: Worker の変数。WORKER_SECRET_<名前>: Worker の秘密の値（Secrets だけ）。
- *   どちらも src/core/env-names.ts の表にある名前だけ（GitHub の名前は GITHUB_ で始められないため、頭を付ける）
+ *   どちらも src/core/env-names.ts の表にある名前だけ（GitHub の名前は GITHUB_ で始められないため、頭を付ける）。
+ *   表で hidden の変数も Secrets だけ（表の githubPlace）
  * - ROUTINE_FIRE_PORTS_BY_LOGIN: 人ごとの起動の口（Secrets だけ）。`{"<ログイン名>": [口の並び]}` を、
  *   人ごとの秘密の値 ROUTINE_FIRE_PORTS_<ログイン名> に分けて入れる
  */
@@ -27,7 +28,7 @@ import { writeFileSync, readFileSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { displayEnvName, envNameRow, FLAG_VALUES } from "../src/core/env-names.ts";
+import { displayEnvName, envNameRow, FLAG_VALUES, githubPlace } from "../src/core/env-names.ts";
 import { login } from "../src/core/person.ts";
 import { portsVarName } from "../src/core/ports.ts";
 
@@ -84,7 +85,7 @@ export const portsByLogin = (
 };
 
 /** 配りが `--var` で入れる変数。環境には置かない */
-const DEPLOY_SET_VARS: ReadonlySet<string> = new Set(["GIT_SHA"]);
+export const DEPLOY_SET_VARS: ReadonlySet<string> = new Set(["GIT_SHA"]);
 
 /** 渡さなくてよい vars（wrangler.jsonc の値がそのまま使える。渡せばその値） */
 export const OPTIONAL_VARS: ReadonlySet<string> = new Set(["ROUTINE_FIRE_BETA", "GITHUB_API_URL"]);
@@ -160,8 +161,18 @@ export type WranglerConfig = {
 
 export type Env = Readonly<Record<string, string | undefined>>;
 
-/** 配る変数と秘密の値の名前（値は持たない） */
-export type Names = { vars: string[]; secrets: string[] };
+/**
+ * 配る変数と秘密の値の名前（値は持たない）。`fromSecrets`・`fromVariables` は、GitHub の環境のどちらから受けたかの
+ * 表の名前（人ごとの口は ROUTINE_FIRE_PORTS_BY_LOGIN の 1 つ）。置き場の一覧（scripts/check-worker-values.ts）に使う
+ */
+export type Names = {
+  vars: string[];
+  secrets: string[];
+  fromSecrets: string[];
+  fromVariables: string[];
+  /** 表では任意でも、配りが要る変数（wrangler.jsonc の vars のうち OPTIONAL_VARS に無いもの） */
+  requiredVars: string[];
+};
 
 export type Rendered =
   | {
@@ -171,7 +182,8 @@ export type Rendered =
       names: Names;
       given: string[];
     }
-  | { ok: false; errors: string[] };
+  /** 止まるときも、名前は返す（置き場の一覧を、値が足りない・置き場を間違えたときにこそ出すため） */
+  | { ok: false; errors: string[]; names?: Names };
 
 const ACCOUNT_ID = /^[0-9a-f]{32}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -243,13 +255,23 @@ export const renameQueue = (queue: string, prefix: string): string | undefined =
  * 欠けた値・形の違う値・仮のままの値・表に無い名前・種類の違う頭（変数を WORKER_SECRET_ に置いたなど）があれば、
  * 誤りをすべて並べて返す。
  */
-export const renderConfig = (base: unknown, env: Env): Rendered => {
+export const renderConfig = (
+  base: unknown,
+  env: Env,
+  /** Variables から受けた名前（valuesOf）。ほかは Secrets から受けたとみなす */
+  variables: ReadonlySet<string> = new Set(),
+): Rendered => {
   const baseErrors = checkBase(base);
   if (baseErrors.length > 0) return { ok: false, errors: baseErrors };
   const config = structuredClone(base) as WranglerConfig;
   const original = base as WranglerConfig;
   const errors: string[] = [];
   const given: string[] = [];
+  const fromSecrets: string[] = [];
+  const fromVariables: string[] = [];
+  const from = (name: string, key: string): void => {
+    (variables.has(name) ? fromVariables : fromSecrets).push(key);
+  };
 
   const read = (name: string): string | undefined => {
     const v = env[name]?.trim();
@@ -322,6 +344,7 @@ export const renderConfig = (base: unknown, env: Env): Rendered => {
     if (problem !== undefined) errors.push(`${name} の形が違う（${problem}）`);
     else given.push(name);
     vars[key] = v;
+    from(name, key);
   }
 
   // wrangler.jsonc の vars に無い変数と、秘密の値。表（src/core/env-names.ts）にある名前だけを受ける
@@ -351,9 +374,11 @@ export const renderConfig = (base: unknown, env: Env): Rendered => {
       if (problem !== undefined) errors.push(`${shown} の形が違う（${problem}）`);
       else given.push(shown);
       vars[key] = v;
+      from(name, key);
     } else {
       given.push(shown);
       secrets[key] = v;
+      from(name, key);
     }
   }
   const byLogin = read(PORTS_BY_LOGIN);
@@ -362,23 +387,31 @@ export const renderConfig = (base: unknown, env: Env): Rendered => {
     errors.push(...ports.errors);
     Object.assign(secrets, ports.secrets);
     given.push(`${PORTS_BY_LOGIN}（${Object.keys(ports.secrets).length} 人）`);
+    from(PORTS_BY_LOGIN, PORTS_BY_LOGIN);
   }
   config.vars = vars;
 
-  if (errors.length > 0) return { ok: false, errors };
   const names: Names = {
     vars: [...Object.keys(vars), ...DEPLOY_SET_VARS].sort(),
     secrets: Object.keys(secrets).sort(),
+    fromSecrets: fromSecrets.sort(),
+    fromVariables: fromVariables.sort(),
+    requiredVars: Object.keys(original.vars)
+      .filter((key) => !OPTIONAL_VARS.has(key))
+      .sort(),
   };
+  if (errors.length > 0) return { ok: false, errors, names };
   return { ok: true, config, secrets, names, given };
 };
 
 /**
- * ワークフローが渡す環境の Secrets・Variables（`toJSON(secrets)`・`toJSON(vars)`）を、名前と値の 1 つの表にする。
- * 渡されていなければ、環境変数のまま読む（手元で作るとき）。
- * 秘密の値を Variables に置いた（値がログに出る）・同じ名前が両方にあるときは誤り
+ * ワークフローが渡す環境の Secrets・Variables（`toJSON(secrets)`・`toJSON(vars)`）を、名前と値の 1 つの表にし、
+ * Variables から来た名前を `variables` に残す。渡されていなければ、環境変数のまま読む（手元で作るとき）。
+ * Secrets に置く名前（秘密の値・hidden の変数・人ごとの口）を Variables に置いた・同じ名前が両方にあるときは誤り
  */
-export const valuesOf = (env: Env): { values: Env; errors: string[] } => {
+export const valuesOf = (
+  env: Env,
+): { values: Env; variables: ReadonlySet<string>; errors: string[] } => {
   const errors: string[] = [];
   const parse = (key: "GH_SECRETS" | "GH_VARS"): Record<string, string> => {
     const raw = env[key];
@@ -397,15 +430,29 @@ export const valuesOf = (env: Env): { values: Env; errors: string[] } => {
   const secrets = parse("GH_SECRETS");
   const vars = parse("GH_VARS");
   for (const name of Object.keys(vars).sort()) {
-    if (name.startsWith(SECRET_PREFIX) || name === PORTS_BY_LOGIN)
-      errors.push(`${shownName(name)} が Variables にある（値がログに出る）。Secrets に置く`);
+    if (secretOnly(name))
+      errors.push(
+        `${shownName(name)} が Variables にある。値はもう公開のログに出ている。漏れたものとして扱う。Secrets に置き直す`,
+      );
     if (name in secrets)
       errors.push(`${shownName(name)} が Secrets と Variables の両方にある。1 つにする`);
   }
   const rest = Object.fromEntries(
     Object.entries(env).filter(([k]) => k !== "GH_SECRETS" && k !== "GH_VARS"),
   );
-  return { values: { ...rest, ...vars, ...secrets }, errors };
+  return {
+    values: { ...rest, ...vars, ...secrets },
+    variables: new Set(Object.keys(vars)),
+    errors,
+  };
+};
+
+/** GitHub の Secrets にだけ置ける名前（表の githubPlace）。表に無い名前は、頭で決める */
+const secretOnly = (name: string): boolean => {
+  if (name === PORTS_BY_LOGIN || name.startsWith(SECRET_PREFIX)) return true;
+  if (!name.startsWith(VAR_PREFIX)) return false;
+  const row = envNameRow(name.slice(VAR_PREFIX.length));
+  return row !== undefined && githubPlace(row) === "Secrets";
 };
 
 /** 作ったファイルの中身。頭に、作った物で commit しないことを書く */
@@ -453,9 +500,11 @@ export const parseArgs = (argv: readonly string[], cwd: string = process.cwd()):
 
 const main = (): number => {
   const opts = parseArgs(process.argv.slice(2));
-  const { values, errors } = valuesOf(process.env);
-  const rendered = renderConfig(parseJsonc(readFileSync(opts.base, "utf8")), values);
+  const { values, variables, errors } = valuesOf(process.env);
+  const rendered = renderConfig(parseJsonc(readFileSync(opts.base, "utf8")), values, variables);
   if (!rendered.ok) errors.push(...rendered.errors);
+  if (opts.namesOut !== undefined && rendered.names !== undefined)
+    writeFileSync(opts.namesOut, JSON.stringify(rendered.names));
   if (!rendered.ok || errors.length > 0) {
     console.error("配りの設定を作れない（値は Worker の GitHub の環境に置く。docs/deploy.md）:");
     for (const e of errors) console.error(`- ${e}`);
@@ -464,7 +513,6 @@ const main = (): number => {
   writeFileSync(opts.out, renderFile(rendered.config));
   if (opts.secretsOut !== undefined)
     writeFileSync(opts.secretsOut, JSON.stringify(rendered.secrets), { mode: 0o600 });
-  if (opts.namesOut !== undefined) writeFileSync(opts.namesOut, JSON.stringify(rendered.names));
   console.log(`配りの設定を書いた: ${opts.out}（差し込んだ値: ${rendered.given.join("・")}）`);
   return 0;
 };
