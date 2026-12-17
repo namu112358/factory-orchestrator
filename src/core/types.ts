@@ -99,4 +99,6 @@ export type Action =
   | { type: "label"; issue: number; add: StatusLabel[]; remove: StatusLabel[]; seq?: number }
   | { type: "ready"; issue: number; pr: number; sha: string }
   /** Issue のステータスを name にする（PLAN_WRITE_STATUS が "1" のときだけ。Issue #136） */
-  | { type: "status"; issue: number; name: string };
+  | { type: "status"; issue: number; name: string }
+  /** 整えの回が refined-interactive で終えたとき、決まった文のコメントを Issue に書く（1 回だけ。Issue #332） */
+  | { type: "comment"; issue: number; run: number; body: string };

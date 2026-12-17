@@ -26,6 +26,7 @@ import type {
   LabelSync,
   ReadyRequest,
   StatusRequest,
+  CommentRequest,
 } from "../../../src/core/dispatch.ts";
 import { AI_DEADLINE_MS } from "../../../src/core/rules.ts";
 import type { Action } from "../../../src/core/types.ts";
@@ -182,7 +183,7 @@ export class Factory {
   readonly fireQueue: Queued<FireRequest>[] = [];
   readonly syncQueue: Queued<LabelSync>[] = [];
   /** Issue のステータスを書く頼み（plan で PLAN_WRITE_STATUS が "1" のとき。本物では syncQueue と同じキュー。Issue #136） */
-  readonly statusQueue: Queued<StatusRequest>[] = [];
+  readonly statusQueue: Queued<StatusRequest | CommentRequest>[] = [];
   /** PR を Ready にする頼み（本物では syncQueue と同じキュー。受け手も同じ handleGithubSyncBatch） */
   readonly readyQueue: Queued<ReadyRequest>[] = [];
   /** 指揮が送る口に 1 回に渡した「すること」の数（送れたものだけ） */
@@ -251,6 +252,11 @@ export class Factory {
             this.statusQueue.push({
               ...common,
               body: { kind: "status", issue: a.issue, name: a.name },
+            });
+          else if (a.type === "comment")
+            this.statusQueue.push({
+              ...common,
+              body: { kind: "comment", issue: a.issue, run: a.run, body: a.body },
             });
           else
             this.syncQueue.push({
@@ -682,6 +688,7 @@ export async function clearRecords(): Promise<void> {
       "sessions",
       "otel_events",
       "plan_shadow",
+      "comment_writes",
     ].map((table) => env.DB.prepare(`DELETE FROM ${table}`)),
   );
 }
