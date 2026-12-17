@@ -11,7 +11,9 @@ import {
   ENV_NAMES,
   isKnownEnvName,
   missingEnv,
+  missingSecrets,
   presentEnvNames,
+  secretNamesOfList,
 } from "../../src/core/env-names.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -80,6 +82,92 @@ describe("missingEnv（足りない名前の判定）", () => {
       "前置きの行は表にある",
     );
     assert.equal(isKnownEnvName("ROUTINE_FIRE_PORTS_DEV_A"), true);
+  });
+});
+
+const secretRequired = ENV_NAMES.filter(
+  (r) => r.kind === "secret" && r.need === "required" && !r.prefix,
+).map((r) => r.name);
+const secretOptional = ENV_NAMES.filter(
+  (r) => r.kind === "secret" && r.need === "optional" && !r.prefix,
+).map((r) => r.name);
+const varNames = ENV_NAMES.filter((r) => r.kind === "var").map((r) => r.name);
+
+/** wrangler secret list --format json の答えの形（値は入っていない） */
+const listOf = (names: readonly string[]): string =>
+  JSON.stringify(names.map((name) => ({ name, type: "secret_text" })));
+
+describe("missingSecrets（配りの関門で、足りない秘密の値の判定）", () => {
+  it("秘密の値が全部あれば、どちらも空（変数が無くても止めない）", () => {
+    const present = new Set([...secretRequired, ...secretOptional]);
+    assert.deepEqual(missingSecrets(present), { required: [], optional: [] });
+  });
+
+  it("必ず要るものが欠けていれば、欠けた名前を名前の順で返す", () => {
+    const present = new Set(
+      [...secretRequired, ...secretOptional].filter(
+        (n) => n !== "STATE_READ_KEY" && n !== "GITHUB_WEBHOOK_SECRET",
+      ),
+    );
+    assert.deepEqual(missingSecrets(present), {
+      required: ["GITHUB_WEBHOOK_SECRET", "STATE_READ_KEY"],
+      optional: [],
+    });
+  });
+
+  it("機能を使うときだけ要るものだけ欠けていれば、required は空", () => {
+    const present = new Set(secretRequired);
+    const missing = missingSecrets(present);
+    assert.deepEqual(missing.required, []);
+    assert.deepEqual(missing.optional, [...secretOptional].sort());
+    assert.ok(missing.optional.includes("GITHUB_READ_TOKEN"));
+  });
+
+  it("何も無ければ、表の秘密の値が全部出る。変数の名前と前置きの行は出ない", () => {
+    const missing = missingSecrets(new Set());
+    assert.deepEqual(missing.required, [...secretRequired].sort());
+    assert.deepEqual(missing.optional, [...secretOptional].sort());
+    for (const name of [...missing.required, ...missing.optional]) {
+      assert.ok(!varNames.includes(name), `変数の名前が出た: ${name}`);
+    }
+    assert.ok(!missing.optional.includes("ROUTINE_FIRE_PORTS_"));
+  });
+
+  it("表に無い名前（人ごとの口など）が Worker にあっても、判定は変わらない", () => {
+    const present = new Set([...secretRequired, "ROUTINE_FIRE_PORTS_example-user", "EXTRA"]);
+    assert.deepEqual(missingSecrets(present).required, []);
+  });
+
+  it("必ず要る秘密の値は、wrangler.jsonc の secrets.required と同じ 6 つ", () => {
+    assert.equal(secretRequired.length, 6);
+    assert.deepEqual([...secretRequired].sort(), [...requiredNames].sort());
+  });
+});
+
+describe("secretNamesOfList（wrangler secret list の答えを読む）", () => {
+  it("名前の一覧を読む（名前のほかの項目は読まない）", () => {
+    assert.deepEqual(secretNamesOfList(listOf(["A_KEY", "B_KEY"])), new Set(["A_KEY", "B_KEY"]));
+    assert.deepEqual(secretNamesOfList("[]"), new Set());
+  });
+
+  it("答えの前に JSON でない行があれば、[ で始まる最初の行から読む", () => {
+    const text = `▲ [WARNING] something\n${listOf(["A_KEY"])}\n`;
+    assert.deepEqual(secretNamesOfList(text), new Set(["A_KEY"]));
+  });
+
+  it("形が違えば読めない（null）", () => {
+    for (const text of [
+      "",
+      "not json",
+      '{"name":"A_KEY"}',
+      '["A_KEY"]',
+      '[{"type":"secret_text"}]',
+      '[{"name":""}]',
+      '[{"name":1}]',
+      "[null]",
+    ]) {
+      assert.equal(secretNamesOfList(text), null, text);
+    }
   });
 });
 

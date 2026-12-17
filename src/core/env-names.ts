@@ -239,11 +239,59 @@ export function presentEnvNames(env: Readonly<Record<string, unknown>>): Set<str
 }
 
 export function missingEnv(present: ReadonlySet<string>): MissingEnv {
+  return missingOf(ENV_NAMES, present);
+}
+
+/**
+ * 配りのワークフローの関門。変数は判定しない（`wrangler secret list` に出ないため。
+ * wrangler.jsonc の vars は配りの設定のファイルを作る道具が確かめる）。
+ */
+export function missingSecrets(present: ReadonlySet<string>): MissingEnv {
+  return missingOf(
+    ENV_NAMES.filter((row) => row.kind === "secret"),
+    present,
+  );
+}
+
+function missingOf(rows: readonly EnvName[], present: ReadonlySet<string>): MissingEnv {
   const required: string[] = [];
   const optional: string[] = [];
-  for (const row of ENV_NAMES) {
+  for (const row of rows) {
     if (row.prefix || present.has(row.name)) continue;
     (row.need === "required" ? required : optional).push(row.name);
   }
   return { required: required.sort(), optional: optional.sort() };
+}
+
+/**
+ * `wrangler secret list --format json` の答え（`[{ "name": "…", "type": "secret_text" }, …]`）を読む。答えに値は入っていない。
+ * 答えの前に JSON でない行（警告など）があれば、`[` で始まる最初の行から読む。
+ * 形が違う（配列でない・名前の無い要素がある）なら null
+ */
+export function secretNamesOfList(text: string): Set<string> | null {
+  const parsed = parseJsonArray(text);
+  if (parsed === null) return null;
+  const names = new Set<string>();
+  for (const item of parsed) {
+    if (typeof item !== "object" || item === null) return null;
+    const name: unknown = (item as { name?: unknown }).name;
+    if (typeof name !== "string" || name.trim() === "") return null;
+    names.add(name);
+  }
+  return names;
+}
+
+function parseJsonArray(text: string): unknown[] | null {
+  const tryParse = (s: string): unknown[] | null => {
+    try {
+      const v: unknown = JSON.parse(s);
+      return Array.isArray(v) ? v : null;
+    } catch {
+      return null;
+    }
+  };
+  const whole = tryParse(text);
+  if (whole !== null) return whole;
+  const start = text.search(/^\[/m);
+  return start > 0 ? tryParse(text.slice(start)) : null;
 }
