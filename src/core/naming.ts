@@ -1,5 +1,5 @@
 /**
- * 名前の設定（docs/naming.md）。
+ * 名前の設定（docs/design/naming.md）。
  * core は環境変数を読まない。Worker が環境変数の文字列を parseNaming に渡し、できた Naming を core の関数に引数で渡す。
  * 元のブランチの既定は、.mergify.yml の `base=` と合わせる。
  */

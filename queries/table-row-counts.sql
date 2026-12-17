@@ -6,7 +6,7 @@
 --
 -- 中身が「--」で始まるので、--command="..." の形で渡す（--command "..." だと wrangler が引数と読み違える）。
 -- 表ごとに 1 文にする（UNION ALL でつなぐと、D1 は compound SELECT を 5 つまでしか受けず、6 つめで落ちる）。
--- wrangler は文ごとの結果を並べて返し、道具はそれをつないで読む。配りのワークフロー（docs/deploy.md）も、このファイルを流す。
+-- wrangler は文ごとの結果を並べて返し、道具はそれをつないで読む。配りのワークフロー（docs/runbooks/deploy.md）も、このファイルを流す。
 --
 -- 例は 0025_repository.sql で作り直した表。
 SELECT 'director_inbox' AS name, COUNT(*) AS n FROM director_inbox;

@@ -25,7 +25,7 @@
 --   5. 指揮が写した status:ready のこだま（github_events.ignored = 'echo'。Issue #70・0015_actor.sql）は数えない。
 --      前の設定 GITHUB_WRITE_LOGIN で見分けた行（own = 1。0011_fix_job.sql）も数えない。どちらの列も無かった間の行は、見分けられないので数える。
 WITH
--- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/repositories.md）
+-- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/design/repositories.md）
 scope(pattern) AS (VALUES ('*')),
 readies AS (
   SELECT

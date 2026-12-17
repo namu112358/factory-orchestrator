@@ -15,7 +15,7 @@
 --      Issue の途中でラベルを付け替えたときは、いちばん新しい値の組にまとめる（時点ごとには分けない）。
 --   3. tasks は、Issue の出来事（issues）を受けた行だけを写すので、Issue の出来事が 1 度も届いていなければ '(未設定)' になる。
 WITH
--- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/repositories.md）
+-- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/design/repositories.md）
 scope(pattern) AS (VALUES ('*')),
 changes AS (
   SELECT

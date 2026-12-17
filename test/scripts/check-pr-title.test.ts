@@ -51,7 +51,7 @@ describe("changelogSections", () => {
     );
   });
 
-  it("タグと版の PR の題に、部品の名前を入れない（v<版>・`chore(main): release <版>`。docs/deploy.md）", () => {
+  it("タグと版の PR の題に、部品の名前を入れない（v<版>・`chore(main): release <版>`。docs/runbooks/deploy.md）", () => {
     assert.equal((config as Record<string, unknown>)["include-component-in-tag"], false);
   });
 

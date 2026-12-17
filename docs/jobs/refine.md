@@ -1,6 +1,6 @@
 # 仕事 `refine`（Issue のリファインメント）
 
-`/claim` の答えの `job` が `refine` のときの手順です。Issue の本文を、実装に着手できる形に直します（リファインメント）。指示文（`docs/routine-prompt.md`）の「仕事の手順に従う」から読まれます。
+`/claim` の答えの `job` が `refine` のときの手順です。Issue の本文を、実装に着手できる形に直します（リファインメント）。指示文（`docs/routine/prompt.md`）の「仕事の手順に従う」から読まれます。
 
 ## 守ること
 
@@ -69,7 +69,7 @@
    - `AGENTS.md`（と、それを読み込む `CLAUDE.md`）
    - `.mergify.yml`
    - `docs/jobs/` の下
-   - `docs/routine-prompt.md`
+   - `docs/routine/prompt.md`
 2. それ以外で、**小さい変更**なら `refined` で終えます（`implement:auto` を勧める）。小さい変更の目安は、1 つの PR で収まり、触るファイルの見積もりが 10 個くらいまでで、決めることが本文に書き切れていることです。
 3. それ以外（大きい・分けるべきか決められない・人の判断が残る）は、`blocked` で質問を残すか、`refined-interactive` で終えます。迷ったら `refined-interactive` にします（AI に任せる側に倒さない）。
 

@@ -24,7 +24,7 @@
 --   4. 人の番は、最初の status:ready が付く前の分（Issue を作ってから）が記録に無いので、入る移りがあったものだけを数える。
 --   5. done に入った後は区間にしない。時刻は UNIX 時刻のミリ秒。
 WITH
--- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/repositories.md）
+-- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/design/repositories.md）
 scope(pattern) AS (VALUES ('*')),
 changes AS (
   SELECT

@@ -1,5 +1,5 @@
 /**
- * キューの名前から、どの受け手に回すかを決める（docs/repositories.md）。リポジトリごとに分けて配るので、キューの名前は
+ * キューの名前から、どの受け手に回すかを決める（docs/design/repositories.md）。リポジトリごとに分けて配るので、キューの名前は
  * リポジトリごとに違う（Cloudflare のアカウントの中で名前は 1 つ）。名前の終わりで見分ける。1 つめのリポジトリの今の名前
  * （routines-metrics-fire など）も、この形に合う。
  */
@@ -9,7 +9,7 @@ const SUFFIXES: readonly [string, QueueKind][] = [
   ["-github-sync", "github-sync"],
   ["-fire", "fire"],
   ["-slack", "slack"],
-  // docs/axiom.md
+  // docs/runbooks/axiom.md
   ["-axiom", "axiom"],
 ];
 

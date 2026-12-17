@@ -17,7 +17,7 @@
 --   2. 数えるのは result = 'rate-limited' の行だけ（呼ぶ前に書いた結果の分からない行・起動できた行は数えない）。
 --   3. port は migrations/0022 で足した列。口を知る前の受け手が書いた行は NULL。
 WITH
--- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/repositories.md）
+-- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/design/repositories.md）
 scope(pattern) AS (VALUES ('*'))
 SELECT
   strftime('%Y-%m-%d', called_at / 1000, 'unixepoch') AS day,

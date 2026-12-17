@@ -23,7 +23,7 @@
 --   5. 受け口は出来事を指揮へ直に渡し、受け箱に入れるのは指揮に届かなかったときだけ（Issue #249）。
 --      D1 に書けない間は、渡せた印も書けないので、pending が減らない（指揮は重複として捨てる）。
 WITH
--- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/repositories.md）
+-- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/design/repositories.md）
 scope(pattern) AS (VALUES ('*')),
 pending AS (
   SELECT repository, delivery_id, issue, received_at, attempts

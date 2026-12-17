@@ -1,7 +1,7 @@
 name: Release
 
 # main への push で release-please が版の PR を作る・直す。版の PR をマージした push では、タグと GitHub Release を作り、
-# 同じ実行の中で Deploy（deploy.yml）を呼ぶ（手順は docs/deploy.md）。
+# 同じ実行の中で Deploy（deploy.yml）を呼ぶ（手順は docs/runbooks/deploy.md）。
 # GITHUB_TOKEN で作った Release は、release の出来事でほかのワークフローを起こさないので、出来事では起こさない。
 on:
   push:

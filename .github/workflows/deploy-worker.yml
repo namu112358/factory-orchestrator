@@ -1,6 +1,6 @@
 name: Deploy a Worker
 
-# 1 つの Worker（GitHub の環境）に配る。呼ぶのは deploy.yml だけ（手順は docs/deploy.md）。
+# 1 つの Worker（GitHub の環境）に配る。呼ぶのは deploy.yml だけ（手順は docs/runbooks/deploy.md）。
 # 値は Worker の環境の Secrets・Variables だけから読み、ファイルにもログにも出さない（Secrets は GitHub が伏せる。wrangler の出す URL は消す）。
 # Worker の秘密の値も、配るときに入れる。Cloudflare のダッシュボードで足した変数は、配ると消える（消える前に estimate で止める）。
 # Worker の環境は承認なしで動く。当てていないマイグレーションがあるときだけ、承認の環境で人の承認を待ってから当てる。
@@ -100,7 +100,7 @@ jobs:
               jq '[.result.bindings[] | {name, type}]' "$settings" > "$bindings"
             else
               rm -f "$settings"
-              summary "**Worker の設定を読めなかった（HTTP $code）。当てずに止めた。** API トークンに Workers Scripts の読みの権限があるかを見る（docs/deploy.md）。"
+              summary "**Worker の設定を読めなかった（HTTP $code）。当てずに止めた。** API トークンに Workers Scripts の読みの権限があるかを見る（docs/runbooks/deploy.md）。"
               exit 1
             fi
           fi
@@ -113,7 +113,7 @@ jobs:
           set -e
           if [ "$RENDER" != "success" ]; then
             # 配る名前が欠けているので、突き合わせの報告は出さない
-            summary "**配りの設定を作れなかった。当てずに止めた。** 前の段のログの誤りを直す。名前ごとの置き場は下の一覧（docs/deploy.md）。"
+            summary "**配りの設定を作れなかった。当てずに止めた。** 前の段のログの誤りを直す。名前ごとの置き場は下の一覧（docs/runbooks/deploy.md）。"
             if [ -f "$places" ]; then cat "$places" >> "$GITHUB_STEP_SUMMARY"; fi
             exit 1
           fi
@@ -125,8 +125,8 @@ jobs:
           if [ -f "$places" ]; then cat "$places" >> "$GITHUB_STEP_SUMMARY"; fi
           case "$code" in
             0) ;;
-            2) summary "**当てずに止めた。** 上の名前を Worker の GitHub の環境に置いてから、起動し直す（docs/deploy.md）。" ;;
-            *) summary "**名前を突き合わせられなかった。当てずに止めた。** ログを見る（docs/deploy.md）。" ;;
+            2) summary "**当てずに止めた。** 上の名前を Worker の GitHub の環境に置いてから、起動し直す（docs/runbooks/deploy.md）。" ;;
+            *) summary "**名前を突き合わせられなかった。当てずに止めた。** ログを見る（docs/runbooks/deploy.md）。" ;;
           esac
           exit "$code"
 
@@ -186,7 +186,7 @@ jobs:
           counts="$RUNNER_TEMP/table-row-counts.json"
           if ! npx wrangler d1 execute DB --remote --json -c "$CONFIG" \
             --command="$(cat queries/table-row-counts.sql)" > "$counts"; then
-            summary "**表の行数を読めなかった（queries/table-row-counts.sql）。当てずに止めた。** ログを見る（docs/deploy.md）。"
+            summary "**表の行数を読めなかった（queries/table-row-counts.sql）。当てずに止めた。** ログを見る（docs/runbooks/deploy.md）。"
             exit 1
           fi
 
@@ -207,8 +207,8 @@ jobs:
           done
           case "$code" in
             0) summary "見積もりは残りに収まる。approve の承認で、当てて配る。" ;;
-            2) summary "**1 日の残りを超える。当てずに止めた。** ファイルを分けて、日をまたいで当てる（docs/deploy.md）。" ;;
-            *) summary "**見積もりが誤りで終わった。当てずに止めた。** 行数が渡されていない表は queries/table-row-counts.sql に足す（docs/deploy.md）。" ;;
+            2) summary "**1 日の残りを超える。当てずに止めた。** ファイルを分けて、日をまたいで当てる（docs/runbooks/deploy.md）。" ;;
+            *) summary "**見積もりが誤りで終わった。当てずに止めた。** 行数が渡されていない表は queries/table-row-counts.sql に足す（docs/runbooks/deploy.md）。" ;;
           esac
           exit "$code"
 
@@ -231,7 +231,7 @@ jobs:
             echo "$msg"
             {
               echo "## 承認"
-              echo "**$msg**（docs/deploy.md）。"
+              echo "**$msg**（docs/runbooks/deploy.md）。"
             } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
@@ -322,6 +322,6 @@ jobs:
           done
           {
             echo "## 配り"
-            echo "**\`/health\` の version が、配った commit \`$SHA\` と合わない。** docs/deploy.md の「止まったとき」を見る。"
+            echo "**\`/health\` の version が、配った commit \`$SHA\` と合わない。** docs/runbooks/deploy.md の「止まったとき」を見る。"
           } >> "$GITHUB_STEP_SUMMARY"
           exit 1

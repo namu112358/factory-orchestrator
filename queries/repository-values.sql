@@ -1,4 +1,4 @@
--- 記録の表のリポジトリの列に入っている値と行の数（Issue #135。docs/repositories.md）
+-- 記録の表のリポジトリの列に入っている値と行の数（Issue #135。docs/design/repositories.md）
 --
 -- 何が分かるか:
 --   queries/backfill-repository.sql で埋めた値が、Worker の設定 GITHUB_REPOSITORY と 1 字も違わないかを確かめる。

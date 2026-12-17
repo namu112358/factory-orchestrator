@@ -1,4 +1,4 @@
--- Issue にコメントを書いた結果（refined-interactive のときに係が書く決まった文。Issue #332。docs/director.md）。
+-- Issue にコメントを書いた結果（refined-interactive のときに係が書く決まった文。Issue #332。docs/design/director.md）。
 -- status_writes と同じく、github_writes の kind は CHECK で label・ready に限られるので、別の表にした。
 -- run は、書いた回（同じ Issue・回では 1 回だけ書く）。本文・秘密の値は残さない。
 -- 配る順: 先にこのマイグレーションを当て、その後で Worker を配る（表が無くても、コメントは書くが、結果と重複の確かめは残らない）。

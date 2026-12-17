@@ -1,4 +1,4 @@
--- OpenTelemetry のイベント（otel_events）を、日（UTC）と名前ごとに数える（Issue #271。docs/d1-writes.md）
+-- OpenTelemetry のイベント（otel_events）を、日（UTC）と名前ごとに数える（Issue #271。docs/design/d1-writes.md）
 --
 -- 何が分かるか:
 --   どの種類のイベントが otel_events の行を使っているか。D1 の 1 日の書き込みを減らすときに、書かない種類を選ぶのに使う

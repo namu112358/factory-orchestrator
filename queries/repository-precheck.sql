@@ -1,4 +1,4 @@
--- migrations/0025_repository.sql を当てる前に流す確かめ（Issue #135。docs/repositories.md）
+-- migrations/0025_repository.sql を当てる前に流す確かめ（Issue #135。docs/design/repositories.md）
 --
 -- 何が分かるか:
 --   0025 は受け箱（director_inbox.delivery_id）と Slack の知らせ（slack_notices.id）を NOT NULL の主キーの表に作り直す。

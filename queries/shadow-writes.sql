@@ -2,7 +2,7 @@
 --
 -- 何が分かるか:
 --   DIRECTOR_MODE が live でない（影の）間に、係が GitHub と Routine に送るはずだったこと。人が、GitHub に残る今の仕組みの結果
---   （ラベル・ステータスの変化）と、この結果を突き合わせる（docs/runbook-shadow.md）。記録は、今の 2 か所を合わせて引く。
+--   （ラベル・ステータスの変化）と、この結果を突き合わせる（docs/runbooks/shadow.md）。記録は、今の 2 か所を合わせて引く。
 --   - 起動・ラベル・Ready: D1 の director_actions の shadow = 1 の行
 --   - ステータス: D1 の plan_shadow（engine = 'plan' の見直しの記録）の actions（JSON の配列）の type = 'status' の要素
 --     （ステータスは director_actions に入れない。src/director.ts の statement の注記）
@@ -33,7 +33,7 @@
 --      （director_actions の label の行と同じ中身のため）。
 --   5. 読めなかった見直し（outcome が ok でない）は actions が NULL なので、行が出ない。
 WITH
--- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/repositories.md）
+-- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/design/repositories.md）
 scope(pattern) AS (VALUES ('*')),
 -- 時間帯で絞るときは、since・until を UNIX 時刻のミリ秒に替える（既定は全部）
 span(since, until) AS (VALUES (0, 9223372036854775807)),

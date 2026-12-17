@@ -89,7 +89,7 @@ const attempts = (issue: number) =>
 describe("env から人ごとの口の値を読む", () => {
   it("ROUTINE_FIRE_PORTS_ で始まる値は env に並び、全部読める（秘密の値も同じ text の結び付き）", () => {
     // vitest.config.ts の ROUTINE_FIRE_PORTS_ENV_PROBE。手元の秘密の値（.dev.vars の secret_text）も、テストの台では
-    // これと同じ text の結び付きとして渡る（docs/routines.md の「確かめたこと」）
+    // これと同じ text の結び付きとして渡る（docs/design/routines.md の「確かめたこと」）
     expect(Object.keys(env)).toContain("ROUTINE_FIRE_PORTS_ENV_PROBE");
     expect(portVarsOf(env).people).toContainEqual([
       "ENV_PROBE",

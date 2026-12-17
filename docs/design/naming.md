@@ -17,7 +17,7 @@ PR のブランチから Issue を引く形・係の Routine が PR を作るア
 
 - `{login}` を含む形だけを書いたときは、既定の形（`claude/issue-{issue}`）を後ろに足して読みます（回の持ち主が分からない Issue に渡すブランチを、設定の形でその Issue に戻せるように。Issue #125）。Mergify の `head~=` も、足した形に合わせます。
 - 合わない値（`{issue}` で終わらない形・知らない `{…}`・ブランチの名前に使えない字（形には `.` も使えない。Issue #125）・`{login}{issue}` のように区切りの無い形など）は使わずに既定にし、Worker の記録（`console.error`）に出します。形を複数書いて一部だけ合わないときは、合う形だけを使います。
-- 値は `wrangler.jsonc` に書きません（このリポジトリは公開。本物のログイン名を書かない）。Worker の GitHub の環境に `WORKER_VAR_<名前>` で置きます（ログイン名を含む値は Secrets に置く。[deploy.md](deploy.md)）。
+- 値は `wrangler.jsonc` に書きません（このリポジトリは公開。本物のログイン名を書かない）。Worker の GitHub の環境に `WORKER_VAR_<名前>` で置きます（ログイン名を含む値は Secrets に置く。[deploy.md](../runbooks/deploy.md)）。
 - このリポジトリの元のブランチは `main` です（2026-12-17 に `probe/setup` から移し、既定の値も `main` にしました。Epic #52）。このリポジトリの Worker には `BASE_BRANCH` を置かず、既定で動かします。`.mergify.yml` の `base=`（3 か所）と `.github/workflows/ci.yml` の `push` の `branches` は、既定の値に合わせます（`.mergify.yml` は `test/core/naming.test.ts` と `test/core/harden.test.ts` が、`ci.yml` は `test/core/naming.test.ts` が確かめます）。ほかの元のブランチを使うリポジトリでは、`BASE_BRANCH` を置き、そのリポジトリの Mergify の条件も合わせます。
 
 ## ブランチの形の読み方
@@ -36,16 +36,16 @@ PR の事実（`src/core/pulls.ts` の `PullFact`。D1 の `github_events.fact`�
 | `branchLogin`  | ブランチの名前の `{login}` の部分（形に `{login}` が無い・引けないなら無い） |
 | `branchRemake` | 作り直しの末尾 `-r<n>` の n（無ければ無い）                                  |
 
-回の持ち主（#120 の A2。`docs/routines.md`）と照らすために残します。今は読んで覚えるだけで、番の移りには使いません。表（`pull_requests`）の列は足していません（マイグレーションは要りません）。読むときは `json_extract(fact, '$.branchLogin')` です。
+回の持ち主（#120 の A2。`docs/design/routines.md`）と照らすために残します。今は読んで覚えるだけで、番の移りには使いません。表（`pull_requests`）の列は足していません（マイグレーションは要りません）。読むときは `json_extract(fact, '$.branchLogin')` です。
 
 ## Routine に渡すもの
 
 `/claim` の答えに、次の 2 つを足しました（`docs/jobs/` の手順書が読む）。
 
-| 項目     | 中身                                                                                                                                                                                                                          |
-| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `branch` | この Issue のブランチの名前。開いている PR があればその PR のブランチ、無ければ `ISSUE_BRANCH` の先頭の形に、Issue の番号と回の持ち主のログイン名を入れたもの（既定は `claude/issue-<番号>`。Issue #125。`docs/routines.md`） |
-| `base`   | PR の向き先（`BASE_BRANCH`）                                                                                                                                                                                                  |
+| 項目     | 中身                                                                                                                                                                                                                                 |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `branch` | この Issue のブランチの名前。開いている PR があればその PR のブランチ、無ければ `ISSUE_BRANCH` の先頭の形に、Issue の番号と回の持ち主のログイン名を入れたもの（既定は `claude/issue-<番号>`。Issue #125。`docs/design/routines.md`） |
+| `base`   | PR の向き先（`BASE_BRANCH`）                                                                                                                                                                                                         |
 
 実装（`implement.md`）は `branch` から始まる名前のブランチで、`base` に向けて PR を作ります。直す（`fix.md`）・レビューを起こし直す（`rereview.md`）は、`branch` と同じか、`branch` の後が `-` か `/` で続く PR を探します（直しの回では、`branch` が今ある PR のブランチそのものなので、`{login}` の形や作り直しの末尾 `-r<n>` の PR も見つかる）。答えに無い（古い Worker）ときは、既定の値で動きます。
 

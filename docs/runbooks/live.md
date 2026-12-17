@@ -2,7 +2,7 @@
 
 指揮（Director）を影（`DIRECTOR_MODE` が `shadow`）から live に替え、本物の Routine を起動するまでの手順です。人が行います。エージェントは、デプロイも、画面の操作もしません。
 
-別のリポジトリに、まず影で並べて入れるときの手順（Webhook・秘密の値の名前・確かめ方・書き込みありに替える条件）は、[runbook-shadow.md](runbook-shadow.md) にあります。
+別のリポジトリに、まず影で並べて入れるときの手順（Webhook・秘密の値の名前・確かめ方・書き込みありに替える条件）は、[shadow.md](shadow.md) にあります。
 
 ## 先に結論
 
@@ -27,7 +27,7 @@
 ### 2-1. Routine を作る
 
 1. Routine を新しく作ります。開くリポジトリは、Issue を実装するリポジトリです。
-2. 指示文には、`docs/routine-prompt.md` の「指示文」の節を貼ります（貼る前に読み、直すところを直す）。
+2. 指示文には、`docs/routine/prompt.md` の「指示文」の節を貼ります（貼る前に読み、直すところを直す）。
 3. API のトリガーを足し、トリガーの URL とトークンを控えます。トークンは、この後すぐに Worker の GitHub の環境の Secrets（`WORKER_SECRET_ROUTINE_FIRE_TOKEN`）に置き、ほかには残しません。
 4. Routine を動かす環境に、次の 2-2 で作る環境を選びます。
 
@@ -72,7 +72,7 @@
 ### 分かっている制約: OpenTelemetry の記録と、Issue・回の結び方
 
 - `OTEL_RESOURCE_ATTRIBUTES` は、環境に固定の値しか置けません。起動ごとに変わる Issue の番号と回（`factory.issue`・`factory.round`）は、付けられません。
-- そこで、Routine は `/claim` の本文に、自分のセッションの ID（環境変数 `CLAUDE_CODE_SESSION_ID`）を `session_id` として添えます（`docs/routine-prompt.md`）。Worker は `routine_claims.session_id` に残します（Issue #13 の PR で作った）。
+- そこで、Routine は `/claim` の本文に、自分のセッションの ID（環境変数 `CLAUDE_CODE_SESSION_ID`）を `session_id` として添えます（`docs/routine/prompt.md`）。Worker は `routine_claims.session_id` に残します（Issue #13 の PR で作った）。
 - OpenTelemetry の記録は、`otel_events.session_id`（Claude Code の `session.id`）と `routine_claims.session_id` を結んで、Issue と回に当てます。トレースのスパン（`otel_spans.session_id`）も同じに結びます（`queries/otel-spans-by-issue.sql`）。
 
 ```sql
@@ -177,4 +177,4 @@ ORDER BY c.issue, c.run, e.name;
    - 指揮は、新しく決めた「すること」をキューに送りません（`director_actions` に `shadow = 1` で残すだけ）。
    - キューに残っていた起動の依頼は、`/fire` を呼ばずに捨てます（`routine_fire_attempts` に `dropped-shadow` で残る）。ラベルの写しも、GitHub に書かずに捨てます。
    - もう起動したセッションは止まりません。そのセッションの `/claim`・`/done` は、今までどおり受けます。止めるときは、Routine の画面でセッションを止めます。
-3. 急ぐときは、Routine のトリガーを無効にします。人ごとの口に控えがあると（Issue #128）、1 つのトリガーが 4xx を返しても、指揮は次の口で起動します。止めるときは、その人の口のトリガーをすべて無効にし、登録の無い人の Issue も止めるなら既定の口のトリガー（`ROUTINE_FIRE_URL` と `ROUTINE_FIRE_PORTS_DEFAULT` の控え）もすべて無効にします。どの口も 4xx を返せば、指揮はすぐに起動をあきらめて人の番にします（5xx なら、口ごとに 5 回やり直した後か、起動を待つ上限の 1 時間の後）。秘密の値 `ROUTINE_FIRE_PORTS_<ログイン名>` を消しても止まりません（その人は登録の無い人になり、既定の口で起動する）。口の移り方は `docs/routines.md` の「次の口に移るとき」。
+3. 急ぐときは、Routine のトリガーを無効にします。人ごとの口に控えがあると（Issue #128）、1 つのトリガーが 4xx を返しても、指揮は次の口で起動します。止めるときは、その人の口のトリガーをすべて無効にし、登録の無い人の Issue も止めるなら既定の口のトリガー（`ROUTINE_FIRE_URL` と `ROUTINE_FIRE_PORTS_DEFAULT` の控え）もすべて無効にします。どの口も 4xx を返せば、指揮はすぐに起動をあきらめて人の番にします（5xx なら、口ごとに 5 回やり直した後か、起動を待つ上限の 1 時間の後）。秘密の値 `ROUTINE_FIRE_PORTS_<ログイン名>` を消しても止まりません（その人は登録の無い人になり、既定の口で起動する）。口の移り方は `docs/design/routines.md` の「次の口に移るとき」。

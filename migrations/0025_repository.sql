@@ -1,8 +1,8 @@
--- 同じコードをリポジトリごとに分けて配り、D1 は 1 つを共有する（Issue #135。docs/repositories.md）。
+-- 同じコードをリポジトリごとに分けて配り、D1 は 1 つを共有する（Issue #135。docs/design/repositories.md）。
 -- 記録の表に、リポジトリの列（owner/name）を足す。書く所は、Worker の設定 GITHUB_REPOSITORY の値を入れる（src/repository.ts）。
 --
 -- 今ある行の扱い: 足した列は、既定の値の空文字（''）になる。リポジトリの実物の名前をこのファイルに書かないため、ここでは埋めない。
---   当てた後に、queries/backfill-repository.sql（今の GITHUB_REPOSITORY の値に置き換えて流す）で埋める（docs/repositories.md）。
+--   当てた後に、queries/backfill-repository.sql（今の GITHUB_REPOSITORY の値に置き換えて流す）で埋める（docs/design/repositories.md）。
 --   埋める前でも行は読める（列が '' なだけ）。2 つめのリポジトリに配る前に、必ず埋める。
 --
 -- 別のリポジトリの同じ番号とぶつかる表は、主キーにリポジトリを含めて作り直す（SQLite は主キーを ALTER で変えられない）:
@@ -25,9 +25,9 @@
 --   （別のリポジトリの同じ番号を断る）ので、2 つめのリポジトリを配る前に 0031_repository_split.sql で消す。
 --
 -- 当て直し: 落ちた後に流し直せるよう、ビュー・索引・作り直しの途中の表は IF EXISTS・IF NOT EXISTS で書く。列を足す文
---   （ALTER TABLE ... ADD COLUMN）だけは SQLite で条件を付けられないので、途中で止まったときの手順は docs/repositories.md。
+--   （ALTER TABLE ... ADD COLUMN）だけは SQLite で条件を付けられないので、途中で止まったときの手順は docs/design/repositories.md。
 --
--- 配る順（docs/repositories.md）: queries/repository-precheck.sql で確かめる → このマイグレーションを当てる →
+-- 配る順（docs/design/repositories.md）: queries/repository-precheck.sql で確かめる → このマイグレーションを当てる →
 --   queries/backfill-repository.sql を流す → すぐに Worker を配る → 配った直後に backfill-repository.sql をもう 1 度流す →
 --   落ち着いたら（2 つめのリポジトリを配る前に）0031_repository_split.sql を当てる。
 
@@ -214,7 +214,7 @@ ALTER TABLE rejected_requests_next RENAME TO rejected_requests;
 CREATE INDEX IF NOT EXISTS rejected_requests_port ON rejected_requests (port, status, reason, minute);
 
 -- 5. 列を足すだけの表（作り直しの後に置く。落ちて流し直すとき、作り直しとビューは条件付きで通るが、この文は通らないため。
---    この節の途中で止まったら、残りの文を手で流す。docs/repositories.md）
+--    この節の途中で止まったら、残りの文を手で流す。docs/design/repositories.md）
 ALTER TABLE github_events ADD COLUMN repository TEXT NOT NULL DEFAULT '';
 ALTER TABLE session_signals ADD COLUMN repository TEXT NOT NULL DEFAULT '';
 ALTER TABLE tasks ADD COLUMN repository TEXT NOT NULL DEFAULT '';

@@ -21,7 +21,7 @@
 --      記録に残らなかった止まり（知らせが届かなかったセッションなど）は数えられない。
 --   3. session_signals は、届いたものをすべて残す表なので、alive が多くなる。止まった理由の分母にはしない。
 WITH
--- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/repositories.md）
+-- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/design/repositories.md）
 scope(pattern) AS (VALUES ('*'))
 SELECT
   'transition' AS source,

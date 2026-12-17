@@ -14,7 +14,7 @@ import {
 } from "./core/axiom.ts";
 import { DIRECTOR_NAME } from "./director-contract.ts";
 
-/** docs/axiom.md。設定と秘密の値は任意なので、生成した Env の型には無い */
+/** docs/runbooks/axiom.md。設定と秘密の値は任意なので、生成した Env の型には無い */
 export type AxiomEnv = Env & { [K in keyof AxiomVars]?: string };
 
 /** 1 つでも欠ければ null（流さない） */

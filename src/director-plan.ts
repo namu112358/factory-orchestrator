@@ -1,5 +1,5 @@
 /**
- * 指揮の決め方（今の姿を読んで決める形。docs/director.md）。指揮（src/director.ts）の中で動き、台帳（plan の Ledger を
+ * 指揮の決め方（今の姿を読んで決める形。docs/design/director.md）。指揮（src/director.ts）の中で動き、台帳（plan の Ledger を
  * そのまま表にしたもの）を指揮の SQLite に持つ。
  *
  * 合図を Issue ごとにまとめ（plan_pending）、アラームで 1 回ずつ、今の姿を読み・決め・台帳を書き、差分を送る口に渡す。

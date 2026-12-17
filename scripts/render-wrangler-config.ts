@@ -1,5 +1,5 @@
 /**
- * 配りの設定のファイルを作る道具（手順は docs/deploy.md）。
+ * 配りの設定のファイルを作る道具（手順は docs/runbooks/deploy.md）。
  *
  *   node --experimental-strip-types scripts/render-wrangler-config.ts [--base wrangler.jsonc] [--out wrangler.deploy.local.jsonc]
  *     [--secrets-out <絶対パス>] [--names-out <パス>]
@@ -13,7 +13,7 @@
  * 決め方は純な関数（parseJsonc・valuesOf・renderConfig）に置き、test/scripts/render-wrangler-config.test.ts で確かめる。
  *
  * 値は、ワークフローが環境の Secrets・Variables をまるごと JSON で渡す（GH_SECRETS・GH_VARS）。無ければ環境変数から読む（手元）。
- * 名前（docs/deploy.md）:
+ * 名前（docs/runbooks/deploy.md）:
  * - CLOUDFLARE_ACCOUNT_ID: account_id
  * - WORKER_NAME: name（Worker の名前）
  * - D1_DATABASE_NAME・D1_DATABASE_ID: d1_databases の DB
@@ -48,7 +48,7 @@ const shownName = (name: string): string => {
 };
 
 /**
- * ROUTINE_FIRE_PORTS_BY_LOGIN の値を、人ごとの秘密の値に分ける。口の中身は Worker が確かめる（docs/routines.md）。
+ * ROUTINE_FIRE_PORTS_BY_LOGIN の値を、人ごとの秘密の値に分ける。口の中身は Worker が確かめる（docs/design/routines.md）。
  * 誤りの文には、ログイン名を出さず、何番めの鍵かだけを出す
  */
 export const portsByLogin = (
@@ -361,7 +361,7 @@ export const renderConfig = (
       errors.push(`${shown} は表（src/core/env-names.ts）に無い名前（書き間違い？）`);
     } else if (row.prefix) {
       errors.push(
-        `${shown} は名前にログイン名が入り、配りのログに出る。${PORTS_BY_LOGIN} に、ログイン名を鍵にした JSON でまとめて置く（docs/routines.md）`,
+        `${shown} は名前にログイン名が入り、配りのログに出る。${PORTS_BY_LOGIN} に、ログイン名を鍵にした JSON でまとめて置く（docs/design/routines.md）`,
       );
     } else if (DEPLOY_SET_VARS.has(key)) {
       errors.push(`${shown} は配りが入れる。環境には置かない`);
@@ -458,7 +458,7 @@ const secretOnly = (name: string): boolean => {
 /** 作ったファイルの中身。頭に、作った物で commit しないことを書く */
 export const renderFile = (config: WranglerConfig): string =>
   [
-    "// scripts/render-wrangler-config.ts が wrangler.jsonc から作った配りの設定。commit しない（docs/deploy.md）",
+    "// scripts/render-wrangler-config.ts が wrangler.jsonc から作った配りの設定。commit しない（docs/runbooks/deploy.md）",
     JSON.stringify(config, null, 2),
     "",
   ].join("\n");
@@ -506,7 +506,9 @@ const main = (): number => {
   if (opts.namesOut !== undefined && rendered.names !== undefined)
     writeFileSync(opts.namesOut, JSON.stringify(rendered.names));
   if (!rendered.ok || errors.length > 0) {
-    console.error("配りの設定を作れない（値は Worker の GitHub の環境に置く。docs/deploy.md）:");
+    console.error(
+      "配りの設定を作れない（値は Worker の GitHub の環境に置く。docs/runbooks/deploy.md）:",
+    );
     for (const e of errors) console.error(`- ${e}`);
     return 1;
   }

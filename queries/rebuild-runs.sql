@@ -27,7 +27,7 @@
 --      reason が plan: で始まる移り（今の決め方 plan の番の移り）からは、終わりを作らない（plan の終わりは下の 8 で作る）。
 --   6. 終わりの起動をあきらめたのに番が動かなかった回（もう番が先へ進んでいた）は、指揮も終わりを書き直さない（先の終わりのまま）。
 --   7. 時刻は UNIX 時刻のミリ秒。
---   8. plan の終わり（Issue #217。指揮は run-end を runs に直に書くだけで、D1 の記録の表には残さない。docs/director.md の
+--   8. plan の終わり（Issue #217。指揮は run-end を runs に直に書くだけで、D1 の記録の表には残さない。docs/design/director.md の
 --      「回の記録を作り直す」）。5 の a・b と並べ、いちばん先のものを終わりにする:
 --      c. 見直しの記録（plan_shadow の engine = plan）の actions（JSON の配列）の end-run（src/core/plan.ts）:
 --         end が expired なら expired・fire-failed なら fire-failed・stopped なら superseded。ended_at は end-run の at。

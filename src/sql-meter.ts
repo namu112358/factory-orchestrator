@@ -4,7 +4,7 @@ import { directorOpOf, opsView, usageDay, type OpRows } from "./core/sql-usage.t
 export type SqlExec = Pick<SqlStorage, "exec">;
 
 /**
- * 数えの表（指揮のスキーマ作成で作る。docs/director.md）。
+ * 数えの表（指揮のスキーマ作成で作る。docs/design/director.md）。
  * sql_usage: 1 日 1 行の合計（今は書かず、前の版が書いた分を読むだけ）。
  * sql_usage_ops: 日と動きごとの行（合計は、この表の日の行と sql_usage の日の行を足したもの）。
  * meter_written: 数えそのものの書き込みの行（動き `meter`）。別の行にすると 1 合図の書き込みが 2 行になるので、

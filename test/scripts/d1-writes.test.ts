@@ -283,7 +283,7 @@ describe("行数を取る手順", () => {
   // wrangler の `--remote --file` は取り込み（import）の API を使い、SELECT の行を返さない。
   // `--command` で流したときだけ、--rows-file に渡せる行（name と n）が返る。
   it("文書のコマンドは --file ではなく --command で流す", () => {
-    for (const f of ["README.md", "docs/runbook-live.md", "queries/table-row-counts.sql"]) {
+    for (const f of ["README.md", "docs/runbooks/live.md", "queries/table-row-counts.sql"]) {
       const src = read(new URL(`../../${f}`, import.meta.url));
       assert.match(src, /--json --command="\$\(cat queries\/table-row-counts\.sql\)"/, f);
       assert.doesNotMatch(src, /--file[= ]queries\/table-row-counts\.sql/, f);

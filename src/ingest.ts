@@ -79,7 +79,7 @@ export async function checkKey(
 /**
  * 鍵・合言葉を読む。口ごとのヘッダ（name）があれば、それだけを見る。無いときだけ `Authorization: Bearer` を見る。
  * クラウドの環境では、プロキシが同じホストへの `Authorization` に別の口の鍵（OTLP の鍵）を差し込むので、
- * Routine のセッションは口ごとのヘッダで送る（`docs/routine-prompt.md`）。
+ * Routine のセッションは口ごとのヘッダで送る（`docs/routine/prompt.md`）。
  */
 export function credential(request: Request, name: string): string | null {
   const own = request.headers.get(name);

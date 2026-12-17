@@ -1,5 +1,5 @@
 /**
- * D1 に書く行を減らす決め方と、1 日の書き込みの見積もり（docs/d1-writes.md）。
+ * D1 に書く行を減らす決め方と、1 日の書き込みの見積もり（docs/design/d1-writes.md）。
  *
  * D1 は、表の行と索引に書いた行の両方を「書いた行」として数え、無料の枠では 1 日（UTC）に 10 万行まで。
  * 分析に使わない記録は書かず、毎時の突き合わせが残した表ごとの rowid の最大（その時点までに入れた行の目印）と今の rowid の
@@ -111,7 +111,7 @@ export type DailyWrites = {
  * 目印（baseline）の rowid と今の rowid の差を、その表に入れた行とみなす（SQLite は新しい行に、今の最大 + 1 の rowid を
  * 付ける。ON CONFLICT DO NOTHING で捨てた行は数えない）。索引に書いた行は、入れた行 × 索引の数とみなす（条件付きの索引も
  * 全部の行に書いたとみなすので、多めに出る）。行を書き換えた分（UPDATE・ON CONFLICT DO UPDATE）は rowid が増えないので
- * 入らない（少なめに出る。docs/d1-writes.md）。
+ * 入らない（少なめに出る。docs/design/d1-writes.md）。
  * 目印に無い表（今日できた表）は、今の rowid をそのまま入れた行とみなす。表を作り直して rowid が減った表は 0 にする。
  * rowid が GitHub の ID になる表（ROWID_UNCOUNTED_TABLES）は数えず、uncounted に出す。
  * 目印が無ければ（毎時の突き合わせがまだ残していない）、行の数を出さず ratio は null。
