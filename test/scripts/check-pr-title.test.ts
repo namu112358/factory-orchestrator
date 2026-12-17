@@ -103,16 +103,20 @@ describe("ci.yml の check", () => {
   const ci = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
   const step = ci.slice(ci.indexOf("      - name: PR の題の形を確かめる\n"));
 
-  it("PR のときだけ（Mergify の列の確かめ用の PR を除く）、題を環境変数で渡して確かめる（push の check・題の無い出来事では落とさない）", () => {
+  it("PR のときだけ、題を環境変数で渡して確かめる（push の check・題の無い出来事では落とさない）", () => {
     assert.ok(step.length > 0 && step.length < ci.length);
-    assert.match(
-      step,
-      /\n {8}if: github\.event_name == 'pull_request' && !startsWith\(github\.head_ref, 'mergify\/merge-queue\/'\)\n/,
-    );
+    assert.match(step, /\n {8}if: github\.event_name == 'pull_request' && /);
     assert.match(step, /\n {10}PR_TITLE: \$\{\{ github\.event\.pull_request\.title \}\}\n/);
     assert.match(step, /\n {8}run: node .*scripts\/check-pr-title\.ts\n/);
     // 題を run の字に埋め込まない
     assert.equal(ci.match(/pull_request\.title/g)?.length, 1);
+  });
+
+  it("Mergify の列の試しの PR（頭のブランチが mergify/merge-queue/）では、題を確かめない", () => {
+    assert.match(
+      step,
+      /\n {8}if: .*&& !startsWith\(github\.head_ref, 'mergify\/merge-queue\/'\)\n/,
+    );
   });
 
   it("題を直したら確かめ直す", () => {
