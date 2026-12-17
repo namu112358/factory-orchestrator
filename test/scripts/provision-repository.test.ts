@@ -22,7 +22,24 @@ const REPO = "example-owner/example-repo";
 const PREFIX = "example-worker";
 const WORKER_URL = "https://example-worker.example.test";
 const SECRET = "fake-webhook-secret-0123456789";
-const OPTS: Options = { repo: REPO, queuePrefix: PREFIX, workerUrl: WORKER_URL, apply: false };
+const ACCOUNT = "0123456789abcdef0123456789abcdef";
+const OPTS: Options = {
+  repo: REPO,
+  queuePrefix: PREFIX,
+  workerUrl: WORKER_URL,
+  accountId: ACCOUNT,
+  apply: false,
+};
+const ALL_ARGS = [
+  "--repo",
+  REPO,
+  "--queue-prefix",
+  PREFIX,
+  "--worker-url",
+  WORKER_URL,
+  "--account-id",
+  ACCOUNT,
+];
 const desired = desiredSet(PREFIX, WORKER_URL);
 
 const EMPTY: Current = { queues: [], labels: [], webhooks: [] };
@@ -57,28 +74,39 @@ const captured = () => {
 
 describe("parseArgs", () => {
   it("引数で受ける・環境変数で受ける。既定は dry-run", () => {
-    assert.deepEqual(
-      parseArgs(["--repo", REPO, "--queue-prefix", PREFIX, "--worker-url", WORKER_URL], {}),
-      OPTS,
-    );
+    assert.deepEqual(parseArgs(ALL_ARGS, {}), OPTS);
     assert.deepEqual(
       parseArgs(["--apply"], {
         PROVISION_REPOSITORY: REPO,
         QUEUE_PREFIX: PREFIX,
         WORKER_PUBLIC_URL: WORKER_URL,
+        CLOUDFLARE_ACCOUNT_ID: ACCOUNT,
       }),
       { ...OPTS, apply: true },
     );
   });
 
   it("入力が欠けたら止まる", () => {
-    assert.throws(() => parseArgs([], {}), /リポジトリが無い[\s\S]*頭が無い[\s\S]*URL が無い/);
+    assert.throws(
+      () => parseArgs([], {}),
+      /リポジトリが無い[\s\S]*頭が無い[\s\S]*URL が無い[\s\S]*アカウントが無い/,
+    );
     assert.throws(
       () => parseArgs(["--repo", REPO, "--queue-prefix", PREFIX], {}),
       /Worker の URL が無い/,
     );
     assert.throws(() =>
       parseArgs(["--repo", REPO, "--queue-prefix", PREFIX, "--worker-url", " "], {}),
+    );
+  });
+
+  it("Cloudflare のアカウントが無い・形が違う・作り物の値なら止まる（wrangler.jsonc の値に向けない）", () => {
+    const base = ["--repo", REPO, "--queue-prefix", PREFIX, "--worker-url", WORKER_URL];
+    assert.throws(() => parseArgs(base, {}), /アカウントが無い/);
+    assert.throws(() => parseArgs([...base, "--account-id", "abc"], {}), /16 進の 32 文字/);
+    assert.throws(
+      () => parseArgs([...base], { CLOUDFLARE_ACCOUNT_ID: "0".repeat(32) }),
+      /作り物の値/,
     );
   });
 
@@ -209,9 +237,14 @@ describe("commandOps", () => {
   const fakeRunner = (
     reply: (cmd: string, args: readonly string[]) => Partial<ReturnType<Runner>>,
   ) => {
-    const runs: { cmd: string; args: readonly string[]; input?: string }[] = [];
-    const run: Runner = (cmd, args, input) => {
-      runs.push({ cmd, args, input });
+    const runs: {
+      cmd: string;
+      args: readonly string[];
+      input?: string;
+      env?: Readonly<Record<string, string>>;
+    }[] = [];
+    const run: Runner = (cmd, args, input, env) => {
+      runs.push({ cmd, args, input, env });
       return { status: 0, stdout: "", stderr: "", ...reply(cmd, args) };
     };
     return { run, runs };
@@ -219,22 +252,32 @@ describe("commandOps", () => {
 
   it("dry-run の読みは wrangler queues list と gh api の GET だけ", async () => {
     const r = fakeRunner(() => ({}));
-    const f = commandOps(r.run);
+    const f = commandOps(ACCOUNT, r.run);
     const c = captured();
     await provision(OPTS, f, {}, c.out);
     for (const x of r.runs) {
-      if (x.cmd === "npx") assert.deepEqual(x.args.slice(0, 3), ["wrangler", "queues", "list"]);
-      else {
+      if (x.cmd === "npx") {
+        assert.deepEqual(x.args.slice(0, 3), ["wrangler", "queues", "list"]);
+        assert.deepEqual(x.env, { CLOUDFLARE_ACCOUNT_ID: ACCOUNT });
+      } else {
         assert.equal(x.cmd, "gh");
         assert.ok(!x.args.includes("-X"), x.args.join(" "));
       }
     }
     assert.equal(r.runs.length, 3);
+    assert.match(c.text(), new RegExp(`Cloudflare のアカウント: ${ACCOUNT}`));
+  });
+
+  it("キューを作る wrangler にも、アカウントを環境変数で渡す", async () => {
+    const r = fakeRunner(() => ({}));
+    await commandOps(ACCOUNT, r.run).createQueue(`${PREFIX}-fire`);
+    assert.deepEqual(r.runs[0]!.args, ["wrangler", "queues", "create", `${PREFIX}-fire`]);
+    assert.deepEqual(r.runs[0]!.env, { CLOUDFLARE_ACCOUNT_ID: ACCOUNT });
   });
 
   it("Webhook を作るとき、秘密の値は標準入力にだけ入り、引数に入らない", async () => {
     const r = fakeRunner(() => ({}));
-    await commandOps(r.run).createWebhook(REPO, desired.webhook, SECRET);
+    await commandOps(ACCOUNT, r.run).createWebhook(REPO, desired.webhook, SECRET);
     assert.equal(r.runs.length, 1);
     const x = r.runs[0]!;
     assert.deepEqual(x.args, ["api", "-X", "POST", `repos/${REPO}/hooks`, "--input", "-"]);
@@ -250,7 +293,7 @@ describe("commandOps", () => {
   it("Webhook の作成が落ちても、誤りの文に秘密の値を出さない", async () => {
     const r = fakeRunner(() => ({ status: 1, stderr: `bad request: ${SECRET}` }));
     await assert.rejects(
-      commandOps(r.run).createWebhook(REPO, desired.webhook, SECRET),
+      commandOps(ACCOUNT, r.run).createWebhook(REPO, desired.webhook, SECRET),
       (e: Error) => {
         assert.ok(!e.message.includes(SECRET));
         assert.match(e.message, /\*\*\*/);
@@ -268,7 +311,7 @@ describe("commandOps", () => {
           }
         : {},
     );
-    const ops = commandOps(r.run);
+    const ops = commandOps(ACCOUNT, r.run);
     assert.deepEqual(await ops.listLabels(REPO), [
       { name: "status:ready", color: "0e8a16", description: "x" },
       { name: "bug", color: "d73a4a", description: null },
@@ -285,7 +328,7 @@ describe("commandOps", () => {
     const r = fakeRunner(() => ({
       stdout: `{"id":7,"active":true,"events":["issues"],"url":"${desired.webhook.url}","contentType":"json"}\n`,
     }));
-    assert.deepEqual(await commandOps(r.run).listWebhooks(REPO), [
+    assert.deepEqual(await commandOps(ACCOUNT, r.run).listWebhooks(REPO), [
       { id: 7, url: desired.webhook.url, contentType: "json", events: ["issues"], active: true },
     ]);
   });
@@ -305,7 +348,11 @@ describe("commandOps", () => {
       "3": [],
     };
     const r = fakeRunner((_cmd, args) => ({ stdout: table(pages[String(args[4])] ?? []) }));
-    assert.deepEqual(await commandOps(r.run).listQueues(), ["a-fire", "a-slack", "b-fire"]);
+    assert.deepEqual(await commandOps(ACCOUNT, r.run).listQueues(), [
+      "a-fire",
+      "a-slack",
+      "b-fire",
+    ]);
     assert.equal(r.runs.length, 3);
   });
 });

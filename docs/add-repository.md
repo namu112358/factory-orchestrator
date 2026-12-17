@@ -30,12 +30,15 @@ D1 は作りません（共有の 1 つ。[repositories.md](repositories.md)）�
 
 流す人の `gh` のログインと、`npx wrangler` のログイン（キューを作れる Cloudflare のアカウント）を使います。新しいトークンは作りません。
 
+キューを作る Cloudflare のアカウントの ID は、必ず渡します（`--account-id` か環境変数 `CLOUDFLARE_ACCOUNT_ID`）。リポジトリの直下で流すと、wrangler は `wrangler.jsonc` の作り物の `account_id`（`000…0`）を拾うためです。スクリプトは、この値を wrangler に環境変数 `CLOUDFLARE_ACCOUNT_ID` で渡します（設定のファイルの値より先に読まれる）。無い・形が違う（16 進の 32 文字でない）・作り物の値のままなら、何も読まずに止まります。どのアカウントに向けたかは、dry-run の出力の 1 行めに出ます。
+
 ```bash
 # dry-run（既定）。今あるものを読み、作るもの・ずれているものを出す。何も作らない
 node --experimental-strip-types scripts/provision-repository.ts \
   --repo example-owner/example-repo \
   --queue-prefix example-worker \
-  --worker-url https://example-worker.example.workers.dev
+  --worker-url https://example-worker.example.workers.dev \
+  --account-id 0123456789abcdef0123456789abcdef
 
 # 作る。Webhook を作るときだけ、秘密の値を環境変数から読む（引数・出力に出さない）
 read -rs GITHUB_WEBHOOK_SECRET && export GITHUB_WEBHOOK_SECRET
@@ -43,10 +46,11 @@ node --experimental-strip-types scripts/provision-repository.ts \
   --repo example-owner/example-repo \
   --queue-prefix example-worker \
   --worker-url https://example-worker.example.workers.dev \
+  --account-id 0123456789abcdef0123456789abcdef \
   --apply
 ```
 
-- 値は、引数の代わりに環境変数 `PROVISION_REPOSITORY`・`QUEUE_PREFIX`・`WORKER_PUBLIC_URL` でも渡せます。欠けたら、何も読まずに止まります。
+- 値は、引数の代わりに環境変数 `PROVISION_REPOSITORY`・`QUEUE_PREFIX`・`WORKER_PUBLIC_URL`・`CLOUDFLARE_ACCOUNT_ID` でも渡せます。欠けたら、何も読まずに止まります。
 - 作るもの:
   - キュー: `<頭>-github-sync`・`<頭>-fire`・`<頭>-slack`・`<頭>-axiom`（名前の終わりは `src/core/queues.ts` から取る）。
   - ラベル: `src/core/labels.ts` の `LABEL_SPECS`（色と説明は [labels.md](labels.md) の「ラベルを作る」と同じ）。

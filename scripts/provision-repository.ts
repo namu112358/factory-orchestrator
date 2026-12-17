@@ -3,9 +3,15 @@
  * 手順は docs/add-repository.md。
  *
  *   node --experimental-strip-types scripts/provision-repository.ts \
- *     --repo <owner/name> --queue-prefix <キューの名前の頭> --worker-url <https://Worker の URL> [--apply]
+ *     --repo <owner/name> --queue-prefix <キューの名前の頭> --worker-url <https://Worker の URL> \
+ *     --account-id <Cloudflare のアカウントの ID> [--apply]
  *
- * 値は引数か環境変数（PROVISION_REPOSITORY・QUEUE_PREFIX・WORKER_PUBLIC_URL）で渡す。リポジトリに書かない。欠けたら止まる。
+ * 値は引数か環境変数（PROVISION_REPOSITORY・QUEUE_PREFIX・WORKER_PUBLIC_URL・CLOUDFLARE_ACCOUNT_ID）で渡す。
+ * リポジトリに書かない。欠けたら止まる。
+ *
+ * Cloudflare のアカウントは必須にする。リポジトリの直下で流すと、wrangler は wrangler.jsonc の作り物の account_id を
+ * 拾うため（wrangler は CLOUDFLARE_ACCOUNT_ID を設定のファイルより先に読む）。wrangler には、この値を
+ * CLOUDFLARE_ACCOUNT_ID として環境変数で渡す。どのアカウントに作るかは、dry-run の出力にも出す。
  *
  * - 既定は dry-run: 今あるものを読み（`npx wrangler queues list`・`gh api` でラベルと Webhook）、作るもの・ずれているものを出す。
  *   何も作らない・直さない。
@@ -38,21 +44,32 @@ import {
 
 // ---- 引数 ----
 
-export type Options = { repo: string; queuePrefix: string; workerUrl: string; apply: boolean };
+export type Options = {
+  repo: string;
+  queuePrefix: string;
+  workerUrl: string;
+  accountId: string;
+  apply: boolean;
+};
 
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+/** Cloudflare のアカウントの ID（16 進 32 文字） */
+const ACCOUNT_ID_RE = /^[0-9a-f]{32}$/;
+/** wrangler.jsonc にある作り物の account_id。これに向けて流さない */
+const PLACEHOLDER_ACCOUNT_ID = "0".repeat(32);
 
 /** 引数と環境変数から入力を読む。欠けた・形が違うときは投げる（何も呼ばずに止まる） */
 export const parseArgs = (
   argv: readonly string[],
   env: Readonly<Record<string, string | undefined>>,
 ): Options => {
-  const given: { repo?: string; queuePrefix?: string; workerUrl?: string } = {};
+  const given: { repo?: string; queuePrefix?: string; workerUrl?: string; accountId?: string } = {};
   let apply = false;
   const keys: Record<string, keyof typeof given> = {
     "--repo": "repo",
     "--queue-prefix": "queuePrefix",
     "--worker-url": "workerUrl",
+    "--account-id": "accountId",
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
@@ -64,13 +81,14 @@ export const parseArgs = (
       i++;
     } else
       throw new Error(
-        `知らない引数: ${arg}（--repo <owner/name> --queue-prefix <頭> --worker-url <URL> [--apply]）`,
+        `知らない引数: ${arg}（--repo <owner/name> --queue-prefix <頭> --worker-url <URL> --account-id <ID> [--apply]）`,
       );
   }
   const pick = (v: string | undefined, name: string): string => (v ?? env[name] ?? "").trim();
   const repo = pick(given.repo, "PROVISION_REPOSITORY");
   const queuePrefix = pick(given.queuePrefix, "QUEUE_PREFIX");
   const workerUrl = pick(given.workerUrl, "WORKER_PUBLIC_URL");
+  const accountId = pick(given.accountId, "CLOUDFLARE_ACCOUNT_ID");
 
   const errors: string[] = [];
   if (repo === "") errors.push("リポジトリが無い（--repo か PROVISION_REPOSITORY）");
@@ -78,8 +96,16 @@ export const parseArgs = (
   if (queuePrefix === "") errors.push("キューの名前の頭が無い（--queue-prefix か QUEUE_PREFIX）");
   if (workerUrl === "") errors.push("Worker の URL が無い（--worker-url か WORKER_PUBLIC_URL）");
   if (queuePrefix !== "" && workerUrl !== "") errors.push(...inputErrors(queuePrefix, workerUrl));
+  if (accountId === "")
+    errors.push("Cloudflare のアカウントが無い（--account-id か CLOUDFLARE_ACCOUNT_ID）");
+  else if (!ACCOUNT_ID_RE.test(accountId))
+    errors.push("Cloudflare のアカウントの ID は 16 進の 32 文字（英小文字）にする");
+  else if (accountId === PLACEHOLDER_ACCOUNT_ID)
+    errors.push(
+      "Cloudflare のアカウントが wrangler.jsonc の作り物の値になっている（本物の ID を渡す）",
+    );
   if (errors.length > 0) throw new Error(`入力が足りない・形が違う:\n- ${errors.join("\n- ")}`);
-  return { repo, queuePrefix, workerUrl, apply };
+  return { repo, queuePrefix, workerUrl, accountId, apply };
 };
 
 // ---- 外の呼び出し（差し替えられる） ----
@@ -97,13 +123,19 @@ export type Ops = {
 
 /** コマンドを流した結果 */
 export type RunResult = { status: number | null; stdout: string; stderr: string };
-/** コマンドを流す関数（input は標準入力に渡す） */
-export type Runner = (cmd: string, args: readonly string[], input?: string) => RunResult;
+/** コマンドを流す関数（input は標準入力に渡す。env は今の環境変数に足して渡す） */
+export type Runner = (
+  cmd: string,
+  args: readonly string[],
+  input?: string,
+  env?: Readonly<Record<string, string>>,
+) => RunResult;
 
-const spawnRunner: Runner = (cmd, args, input) => {
+const spawnRunner: Runner = (cmd, args, input, env) => {
   const r = spawnSync(cmd, args, {
     encoding: "utf8",
     input,
+    env: env === undefined ? process.env : { ...process.env, ...env },
     maxBuffer: 64 * 1024 * 1024,
     stdio: ["pipe", "pipe", "pipe"],
   });
@@ -162,23 +194,32 @@ export const webhookRequest = (
 
 const PAGE_LIMIT = 50;
 
-/** 本物の呼び出し（wrangler と gh）。runner を差し替えると、流すコマンドを確かめられる */
-export const commandOps = (run: Runner = spawnRunner): Ops => {
-  const call = (cmd: string, args: readonly string[], input?: string, secret?: string): string => {
-    const r = run(cmd, args, input);
+/**
+ * 本物の呼び出し（wrangler と gh）。runner を差し替えると、流すコマンドを確かめられる。
+ * wrangler には accountId を CLOUDFLARE_ACCOUNT_ID で渡す（wrangler.jsonc の account_id より先に読まれる）
+ */
+export const commandOps = (accountId: string, run: Runner = spawnRunner): Ops => {
+  const call = (
+    cmd: string,
+    args: readonly string[],
+    input?: string,
+    secret?: string,
+    env?: Readonly<Record<string, string>>,
+  ): string => {
+    const r = run(cmd, args, input, env);
     if (r.status !== 0)
       throw new Error(
         `${cmd} ${args.join(" ")} が落ちた（終わりの値 ${r.status}）: ${redact(r.stderr.trim(), secret)}`,
       );
     return r.stdout;
   };
+  const wrangler = (args: readonly string[]): string =>
+    call("npx", ["wrangler", ...args], undefined, undefined, { CLOUDFLARE_ACCOUNT_ID: accountId });
   return {
     async listQueues() {
       const names: string[] = [];
       for (let page = 1; page <= PAGE_LIMIT; page++) {
-        const got = parseQueueTable(
-          call("npx", ["wrangler", "queues", "list", "--page", String(page)]),
-        );
+        const got = parseQueueTable(wrangler(["queues", "list", "--page", String(page)]));
         const fresh = got.filter((n) => !names.includes(n));
         if (fresh.length === 0) break;
         names.push(...fresh);
@@ -186,7 +227,7 @@ export const commandOps = (run: Runner = spawnRunner): Ops => {
       return names;
     },
     async createQueue(name) {
-      call("npx", ["wrangler", "queues", "create", name]);
+      wrangler(["queues", "create", name]);
     },
     async listLabels(repo) {
       const out = call("gh", [
@@ -267,6 +308,7 @@ export const provision = async (
     webhooks: await ops.listWebhooks(opts.repo),
   };
   const diff = diffProvision(desired, current);
+  out.log(`Cloudflare のアカウント: ${opts.accountId}`);
   out.log(renderPlan(opts.repo, diff, opts.apply));
   if (!opts.apply) return 0;
 
@@ -305,7 +347,7 @@ export const provision = async (
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const opts = parseArgs(process.argv.slice(2), process.env);
-    process.exitCode = await provision(opts, commandOps(), process.env, {
+    process.exitCode = await provision(opts, commandOps(opts.accountId), process.env, {
       log: (t) => console.log(t),
       error: (t) => console.error(t),
     });
