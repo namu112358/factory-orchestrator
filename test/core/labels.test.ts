@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { labelNames } from "../../src/dispatch/core/dispatch.ts";
-import { DONE_OUTCOMES, outcomeFits, parseDoneInput } from "../../src/dispatch/core/run.ts";
+import { outcomeFits, parseDoneInput } from "../../src/dispatch/core/run.ts";
 import {
   isHumanLabel,
   isSignalLabel,
@@ -15,6 +15,7 @@ import {
   startSignal,
 } from "../../src/flow/core/labels.ts";
 import { STATUS_LABELS, WRITTEN_LABELS } from "../../src/flow/core/rules.ts";
+import { DONE_OUTCOMES } from "../../src/flow/core/types.ts";
 import { toTurnEvent } from "../../src/github/core/github.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);

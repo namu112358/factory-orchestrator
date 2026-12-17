@@ -3,26 +3,8 @@ import * as v from "valibot";
 import { END_DEF } from "../../flow/core/flow.ts";
 import { MAX_FIRE_WAIT_MS } from "../../flow/core/rules.ts";
 import { positiveInt, record } from "../../flow/core/schema.ts";
-import type { Job } from "../../flow/core/types.ts";
+import { DONE_OUTCOMES, type DoneOutcome, type Job } from "../../flow/core/types.ts";
 import { PreReviewSchema } from "./prereview.ts";
-
-/** flow.json の ends の、Routine の終わり方と同じ */
-export type DoneOutcome =
-  | "pr-created"
-  | "refined"
-  | "refined-interactive"
-  | "fixed"
-  | "blocked"
-  | "failed";
-
-export const DONE_OUTCOMES: readonly DoneOutcome[] = [
-  "pr-created",
-  "refined",
-  "refined-interactive",
-  "fixed",
-  "blocked",
-  "failed",
-];
 
 /** 合わない `/done` は受けずに断る（Routine は failed で呼び直せる） */
 export function outcomeFits(job: Job, outcome: DoneOutcome): boolean {

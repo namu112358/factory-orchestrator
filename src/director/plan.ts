@@ -9,7 +9,6 @@ import type { RunEndKind } from "../d1/core/runs.ts";
 import type { FireRequest, LabelSync, ReadyRequest } from "../dispatch/core/dispatch.ts";
 import { combineOwner, type OwnerAnswer } from "../dispatch/core/owner.ts";
 import type { Limits } from "../dispatch/core/ports.ts";
-import type { DoneOutcome } from "../dispatch/core/run.ts";
 import type { SlotKind } from "../dispatch/core/slot.ts";
 import { refineLimitOf } from "../dispatch/ports.ts";
 import { WAIT_DEF } from "../flow/core/flow.ts";
@@ -21,7 +20,18 @@ import {
   START_DEADLINE_MS,
   WRITTEN_LABELS,
 } from "../flow/core/rules.ts";
-import type { Action, IssueState, Job, StatusLabel, Turn, Work } from "../flow/core/types.ts";
+import type {
+  Action,
+  DoneOutcome,
+  HumanReason,
+  IssueState,
+  Job,
+  RunEnd,
+  StatusLabel,
+  Turn,
+  WaitReason,
+  Work,
+} from "../flow/core/types.ts";
 import { carryConflict, type Observed } from "../github/core/observe.ts";
 import type { CurrentRun } from "../github/core/pulls.ts";
 import {
@@ -31,7 +41,7 @@ import {
   type WriterAnswer,
 } from "../github/observe.ts";
 import type { Naming } from "../repository/core/naming.ts";
-import { type HumanReason, type QueueStats, queueStats } from "../slack/core/slack.ts";
+import { type QueueStats, queueStats } from "../slack/core/slack.ts";
 import { initialState } from "./core/gate.ts";
 import {
   addingLeft,
@@ -64,9 +74,7 @@ import {
   gateWork,
   type Ledger,
   type Plan,
-  type RunEnd,
   type RunRow,
-  type WaitReason,
   type WaitRow,
 } from "./core/plan.ts";
 

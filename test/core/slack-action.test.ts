@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { describe, it } from "node:test";
 
+import { HUMAN_REASONS } from "../../src/flow/core/types.ts";
 import {
   actionKey,
   CONTINUE_ACTION_ID,
@@ -15,13 +16,9 @@ import {
   slackContinue,
   verifySlackSignature,
   type ActionButton,
-} from "../../src/slack/core/slack-action.ts";
-import {
-  dmBlocks,
   type DmInput,
-  HUMAN_REASONS,
-  parseSlackUsers,
-} from "../../src/slack/core/slack.ts";
+} from "../../src/slack/core/slack-action.ts";
+import { dmBlocks, parseSlackUsers } from "../../src/slack/core/slack.ts";
 
 const SECRET = "test-slack-signing-secret";
 const NOW = 1_800_000_000_000;

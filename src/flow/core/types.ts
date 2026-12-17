@@ -17,6 +17,95 @@ export type StatusLabel =
   | "needs:answer"
   | "needs:help";
 
+/** 保存しない（台帳と今の姿から毎回導く）。human-driven は人が進めている（係は何もしない） */
+export type Phase =
+  | "refine-wait"
+  | "refining"
+  | "implement-wait"
+  | "implementing"
+  | "review-wait"
+  | "approve-wait"
+  | "fix-wait"
+  | "fixing"
+  | "human-wait"
+  | "human-driven"
+  | "done";
+
+export const PHASES: readonly Phase[] = [
+  "refine-wait",
+  "refining",
+  "implement-wait",
+  "implementing",
+  "review-wait",
+  "approve-wait",
+  "fix-wait",
+  "fixing",
+  "human-wait",
+  "human-driven",
+  "done",
+];
+
+export type WaitKind = "answer" | "help";
+
+/** flow.json の ends の、Routine の終わり方と同じ */
+export type DoneOutcome =
+  | "pr-created"
+  | "refined"
+  | "refined-interactive"
+  | "fixed"
+  | "blocked"
+  | "failed";
+
+export const DONE_OUTCOMES: readonly DoneOutcome[] = [
+  "pr-created",
+  "refined",
+  "refined-interactive",
+  "fixed",
+  "blocked",
+  "failed",
+];
+
+export const DIRECTOR_ENDS = ["expired", "fire-failed", "stopped"] as const;
+
+export type RunEnd = DoneOutcome | (typeof DIRECTOR_ENDS)[number];
+
+/** 台帳に持つ人待ちの理由（定義は flow.json の waits） */
+export const WAIT_REASONS = [
+  "answer",
+  "routine-failed",
+  "expired",
+  "fire-failed",
+  "check-halted",
+  "fix-limit",
+  "ready-failed",
+  "pr-closed",
+  "human",
+  "missing",
+  "pr-missing",
+  "reopened",
+  "pr-merged",
+] as const;
+
+export type WaitReason = (typeof WAIT_REASONS)[number];
+
+/** Slack で知らせる人の番の理由（定義は flow.json の slack）。approval は人の番の理由ではない（番は外の番のまま） */
+export const HUMAN_REASONS = [
+  "approval",
+  "answer",
+  "help",
+  "expired",
+  "fire",
+  "pr-closed",
+  "approve",
+  "interactive",
+  "missing",
+  "reopened",
+  "pr-merged",
+  "other",
+] as const;
+
+export type HumanReason = (typeof HUMAN_REASONS)[number];
+
 /**
  * 関門で数える Issue の番（plan の見直しの答えから作る。core/plan.ts の gateState）。
  * 関門が読むのは issue・turn・waitingSince・passed と work（枠の種類）だけ。ほかの欄は使わない埋め草（core/gate.ts の

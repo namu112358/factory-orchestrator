@@ -2,18 +2,20 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { describe, it } from "node:test";
 
-import { OWN_LABELS, PHASES, refinedLabels } from "../../src/director/core/label-of.ts";
-import {
-  DIRECTOR_ENDS,
-  selfUnlocks,
-  WAIT_REASONS,
-  waitKindOf,
-} from "../../src/director/core/plan.ts";
-import { DONE_OUTCOMES, outcomeFits } from "../../src/dispatch/core/run.ts";
+import { OWN_LABELS, refinedLabels } from "../../src/director/core/label-of.ts";
+import { selfUnlocks, waitKindOf } from "../../src/director/core/plan.ts";
+import { outcomeFits } from "../../src/dispatch/core/run.ts";
 import { type CodeLists, FLOW, flowErrors, WAIT_DEF } from "../../src/flow/core/flow.ts";
 import { LABEL_SPECS, LABELS } from "../../src/flow/core/labels.ts";
-import { JOBS } from "../../src/flow/core/types.ts";
-import { ACTION_TEXT, HUMAN_REASONS, REASON_TEXT } from "../../src/slack/core/slack.ts";
+import {
+  DIRECTOR_ENDS,
+  DONE_OUTCOMES,
+  HUMAN_REASONS,
+  JOBS,
+  PHASES,
+  WAIT_REASONS,
+} from "../../src/flow/core/types.ts";
+import { ACTION_TEXT, REASON_TEXT } from "../../src/slack/core/slack.ts";
 
 const CODE: CodeLists = {
   labels: Object.values(LABELS),

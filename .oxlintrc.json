@@ -88,7 +88,7 @@
     "no-await-in-loop": "off",
     // 11 件。{ ...x, k: v } のコピーが読みやすく、Object.assign に替えても得るものが無い
     "no-map-spread": "off",
-    "import/no-cycle": ["error", { "ignoreTypes": true }],
+    "import/no-cycle": "error",
     "max-lines": ["error", { "max": 500, "skipBlankLines": true, "skipComments": true }],
     "max-lines-per-function": [
       "error",

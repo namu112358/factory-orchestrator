@@ -11,13 +11,14 @@ import {
   markedReady,
   readyCheck,
 } from "../../src/dispatch/core/dispatch.ts";
-import { outcomeFits, parseDoneInput, type DoneOutcome } from "../../src/dispatch/core/run.ts";
+import { outcomeFits, parseDoneInput } from "../../src/dispatch/core/run.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
 import {
   CI_CHECK_NAMES,
   PULLFROG_APP_SLUG,
   PULLFROG_CHECK_NAME,
 } from "../../src/flow/core/rules.ts";
+import type { DoneOutcome } from "../../src/flow/core/types.ts";
 import { toTurnEvent } from "../../src/github/core/github.ts";
 import { mergifyConfig } from "./mergify.ts";
 

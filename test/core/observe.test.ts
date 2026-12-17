@@ -6,12 +6,12 @@ import {
   LABEL_SINK,
   labelDiff,
   labelOf,
-  PHASES,
   type Sink,
   statusOf,
   writesOf,
 } from "../../src/director/core/label-of.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
+import { PHASES } from "../../src/flow/core/types.ts";
 import {
   observe,
   pickPull,
