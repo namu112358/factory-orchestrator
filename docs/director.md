@@ -268,7 +268,7 @@ curl -H "Authorization: Bearer $STATE_READ_KEY" https://<worker>/board > board.h
 | `status_writes`                                            | ステータスの書き込み（新しい表。`github_writes` の `kind` は CHECK で増やせないため）                                                                          |
 | `plan_shadow`                                              | 見直しごとに 1 行（`engine` = `plan`。合図・読んだ回数・状態の名前・待ちの仕事・すること・回の番号。`turn`・`work`・`passed`・`rule_phase`・`agree` は NULL）  |
 
-工程の時間を、この記録から出す問い合わせは [plan-durations.md](plan-durations.md) にあります。
+工程の時間を、この記録から出す問い合わせは `queries/plan-durations-by-issue.sql`・`queries/plan-durations-by-phase.sql` です。
 
 `plan_shadow` の時間の列（Issue #196。`migrations/0028_plan_review_durations.sql`）:
 
