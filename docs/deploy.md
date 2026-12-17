@@ -8,16 +8,21 @@ Worker を配るのは、GitHub Actions のワークフロー `.github/workflows
 
 Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**に置きます。Cloudflare には手で置きません（配りが入れます）。
 
-| 置き場                                          | 置くもの                                                                                                                                                                               |
-| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Worker の環境の **Secrets**                     | 下の「配りの値」6 つと、Worker の秘密の値 `WORKER_SECRET_<名前>`                                                                                                                       |
-| Worker の環境の **Variables**（または Secrets） | Worker の変数 `WORKER_VAR_<名前>`。公開のログに値を出したくないもの（URL・リポジトリの名前・Slack の ID）は Secrets に置きます（Variables の値は、ステップの頭のログにそのまま出ます） |
-| 承認の環境 `deploy-approval`                    | 必須のレビュアーと、Variables の印 `DEPLOY_APPROVAL` = `true` だけ。値は置きません                                                                                                     |
-| リポジトリの Variables                          | `DEPLOY_ENVIRONMENTS`: 配る Worker の環境の名前の JSON の配列（例: `["worker-main", "worker-second"]`）                                                                                |
+| 置き場                                     | 置くもの                                                                                                |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| Worker の環境の **Secrets**・**Variables** | 下の「配りの値」6 つ（Secrets）と、Worker の値 `WORKER_ENV_<名前>`（下の規則）                          |
+| 承認の環境 `deploy-approval`               | 必須のレビュアーと、Variables の印 `DEPLOY_APPROVAL` = `true` だけ。値は置きません                      |
+| リポジトリの Variables                     | `DEPLOY_ENVIRONMENTS`: 配る Worker の環境の名前の JSON の配列（例: `["worker-main", "worker-second"]`） |
 
-- `<名前>` に使える名前と、秘密の値か変数か・要るか・用途は、`src/core/env-names.ts` の表 1 か所にあります。表に無い名前・頭の違う名前（秘密の値を `WORKER_VAR_` に置いたなど）は、配る前に止まります。GitHub の名前は `GITHUB_` で始められないので、頭を付けています。
+Worker の値の規則は 2 つです。
+
+1. 名前は `WORKER_ENV_<名前>`。
+2. トークン・鍵と、ID・URL の入る設定は Secrets、ほか（数・入切・モード）は Variables。間違えたら配りが止めて置き場を言う。
+
+- `<名前>` に使える名前と、Cloudflare で秘密の値か変数か・どちらに置くか・要るか・用途は、`src/core/env-names.ts` の表 1 か所にあります。表に無い名前は、配る前に止まります。GitHub の名前は `GITHUB_` で始められないので、頭を付けています。
+- Variables の値は、ステップの頭の公開のログにそのまま出ます。Secrets に置く名前を Variables に置いて止まったときは、値はもう漏れたものとして扱い、トークンなら作り直してから Secrets に置きます。
 - 入・切の値は、どれも `true` か `false` で書きます。ほかの値（`1` など）は止まります。
-- Worker ごとに要るもの: 秘密の値は `wrangler.jsonc` の `secrets.required` の 6 つ、変数は `WORKER_VAR_DIRECTOR_MODE`（`live` か `shadow`）・`WORKER_VAR_ROUTINE_FIRE_URL`・`WORKER_VAR_WORKER_PUBLIC_URL`・`WORKER_VAR_GITHUB_REPOSITORY`。ほかは、使う機能のものだけ置きます。
+- Worker ごとに要るもの: 秘密の値は `wrangler.jsonc` の `secrets.required` の 6 つ、変数は `DIRECTOR_MODE`（`live` か `shadow`）・`ROUTINE_FIRE_URL`・`WORKER_PUBLIC_URL`・`GITHUB_REPOSITORY`。ほかは、使う機能のものだけ置きます。
 - 人ごとの起動の口（`ROUTINE_FIRE_PORTS_<ログイン名>`）だけは、名前にログイン名が入るので、Secrets の `ROUTINE_FIRE_PORTS_BY_LOGIN` に、ログイン名を鍵にした JSON でまとめて置きます（配りが人ごとに分けて入れる。[routines.md](routines.md) の「口を登録する手順」）。
 - リポジトリ全体の Secrets には置きません。Routine が作るブランチのワークフローからも読めるためです。環境の Secrets は、環境の Deployment branches（main だけ）からしか読めません。
 - 全 Worker で同じ値（API トークン・アカウント・D1）も、環境ごとに置きます（環境は値を引き継がない）。手元の一時ファイルから `gh secret set -f <ファイル> --env <環境>` で一度に入れられます（入れた後はファイルを消す）。
@@ -55,8 +60,8 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 2. **Worker の環境を作る。** New environment で、Worker を見分けられる名前（例: `worker-main`）にします。
    - Required reviewers は置きません（マイグレーションの承認は 1 の環境で待ちます）。
    - Deployment branches and tags は「Selected branches and tags」にし、`main` だけを足します。
-   - Environment secrets に、上の「配りの値」6 つと、`WORKER_SECRET_<名前>`（必ず要る 6 つと、使う機能のもの）を置きます。
-   - Environment variables（URL・リポジトリの名前・Slack の ID は Secrets）に、`WORKER_VAR_<名前>` を置きます。
+   - Environment secrets に、上の「配りの値」6 つと、Secrets に置く `WORKER_ENV_<名前>`（必ず要る 6 つと、使う機能のもの）を置きます。
+   - Environment variables に、ほかの `WORKER_ENV_<名前>` を置きます。
 3. **配る Worker を並べる。** Settings → Secrets and variables → Actions → Variables タブ → New repository variable で、`DEPLOY_ENVIRONMENTS` に、2 の名前を JSON の配列で置きます（例: `["worker-main"]`）。
 4. **配る。** Actions → Deploy → Run workflow を押します（下の「起動する」）。まとめの「Worker の値の置き場」で、Cloudflare にだけある名前が無いことを確かめます。
 
@@ -66,9 +71,17 @@ Worker を足すときは、2 と 3 だけを行います（[add-repository.md](
 
 前は、Worker の秘密の値を `wrangler secret put` で、任意の変数を Cloudflare のダッシュボードで入れていました。この形で配ると、配りの前にまとめの「Worker の値の置き場」に、Cloudflare にだけある名前が出ます。
 
-- **変数**（配ると消えるので、移すまで配りが止まります）: Cloudflare のダッシュボード（Worker の Settings → Variables and Secrets）で値を見て、まとめに出た移し先の名前で Worker の環境に置きます。秘密の値の名前（Slack の値など）は `WORKER_SECRET_<名前>` にします。入・切の `1` は `true` にします。
-- **秘密の値**（配りでは消えないので、止まりません）: Cloudflare では値を読めません。控えがあれば、まとめに出た移し先の名前（ふつうは `WORKER_SECRET_<名前>`）に置きます。控えが無ければ、新しい値を作って置き、同じ値を使う所（GitHub の Webhook の Secret・Routine の環境の鍵など）も替えます。移すまでは、Cloudflare の値のまま動きます。表で変数の名前（移し先が `WORKER_VAR_`。Axiom のドメインなど）を Cloudflare に秘密の値で置いていたときは、GitHub に置いた後、Cloudflare の秘密の値を消してから配ります（同じ名前の秘密の値と変数は並べられないので、残すと配りが止まる）。
+- **変数**（配ると消えるので、移すまで配りが止まります）: Cloudflare のダッシュボード（Worker の Settings → Variables and Secrets）で値を見て、まとめに出た移し先（Secrets か Variables と名前）に置きます。入・切の `1` は `true` にします。
+- **秘密の値**（配りでは消えないので、止まりません）: Cloudflare では値を読めません。控えがあれば、まとめに出た移し先に置きます。控えが無ければ、新しい値を作って置き、同じ値を使う所（GitHub の Webhook の Secret・Routine の環境の鍵など）も替えます。移すまでは、Cloudflare の値のまま動きます。表で変数の名前（Axiom のドメインなど）を Cloudflare に秘密の値で置いていたときは、GitHub に置いた後、Cloudflare の秘密の値を消してから配ります（同じ名前の秘密の値と変数は並べられないので、残すと配りが止まる）。
 - もう読まない名前（表に無い名前）は、まとめに分けて出ます。変数は配ると消えます。秘密の値は残るので、要らなければ Cloudflare で消します。
+
+## 古い名前から移す
+
+前の名前 `WORKER_SECRET_<名前>`・`WORKER_VAR_<名前>` も、移す間は同じ表の名前として受けます（GitHub の Secrets は名前を変えられず、値も読み返せないため）。古い名前で受けたものは、`estimate` のまとめの「Worker の値の古い名前」に名前だけ出ます。古い名前でも、Secrets に置く名前が Variables にあれば止まります。
+
+1. 同じ値を、規則の置き場に `WORKER_ENV_<名前>` で置きます。同じ表の名前が新旧の両方にあれば、新しい方を使います。Secrets の値は読み返せないので、控えのあるものだけ入れ直します。控えの無いものは、作り直すときまで古い名前のままにします（作り直したら、同じ値を使う所も替える）。
+2. 古い名前を消します。
+3. 配って、まとめに古い名前が出なくなったことを確かめます。全 Worker で出なくなったら、古い名前を受けるのをやめます（別の PR）。
 
 ## 起動する
 
@@ -101,8 +114,8 @@ Worker を足すときは、2 と 3 だけを行います（[add-repository.md](
 | `approve` が印で止まった           | 承認の環境 `deploy-approval` が無い（GitHub が保護なしで作った）か、印が無い。上の「初めて入れる」の 1 を行う                                                                                                                                                                                |
 | マイグレーションを当てる           | 途中で止まったときは、そのファイルの頭と [repositories.md](repositories.md) の「0025 が途中で止まったとき」の考え方で、`d1_migrations` の表と表の形を見る。Worker はまだ配っていない                                                                                                         |
 | 配る                               | wrangler の誤りを読む。キューが無い（`npx wrangler queues create <頭>-fire` などで先に作る）・トークンの権限が足りない                                                                                                                                                                       |
-| `/health` の `version` が合わない  | 6 回読んでも合わなかった。`WORKER_VAR_WORKER_PUBLIC_URL` がこの Worker の URL か・別の Worker に向いていないかを見る。手元で `curl <URL>/health` を読み、`version` が古いままなら、Cloudflare のダッシュボードで Worker の配りの履歴を見る。配りは済んでいるので、起動し直してよい           |
+| `/health` の `version` が合わない  | 6 回読んでも合わなかった。`WORKER_ENV_WORKER_PUBLIC_URL`（Secrets）がこの Worker の URL か・別の Worker に向いていないかを見る。手元で `curl <URL>/health` を読み、`version` が古いままなら、Cloudflare のダッシュボードで Worker の配りの履歴を見る。配りは済んでいるので、起動し直してよい |
 
 ## 戻す
 
-元に戻す PR（revert）をマージします。それも配られます。マイグレーションは戻しません（当てたものは当てたまま）。動き方だけを戻すとき（`live` → `shadow`）は、Worker の環境の `WORKER_VAR_DIRECTOR_MODE` を `shadow` に替えて、Run workflow で配り直します（[runbook-live.md](runbook-live.md) の「止め方」）。
+元に戻す PR（revert）をマージします。それも配られます。マイグレーションは戻しません（当てたものは当てたまま）。動き方だけを戻すとき（`live` → `shadow`）は、Worker の環境の Variables の `WORKER_ENV_DIRECTOR_MODE` を `shadow` に替えて、Run workflow で配り直します（[runbook-live.md](runbook-live.md) の「止め方」）。

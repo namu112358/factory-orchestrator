@@ -28,7 +28,7 @@
 
 1. Routine を新しく作ります。開くリポジトリは、Issue を実装するリポジトリです。
 2. 指示文には、`docs/routine-prompt.md` の「指示文」の節を貼ります（貼る前に読み、直すところを直す）。
-3. API のトリガーを足し、トリガーの URL とトークンを控えます。トークンは、この後すぐに Worker の GitHub の環境の Secrets（`WORKER_SECRET_ROUTINE_FIRE_TOKEN`）に置き、ほかには残しません。
+3. API のトリガーを足し、トリガーの URL とトークンを控えます。トークンは、この後すぐに Worker の GitHub の環境の Secrets（`WORKER_ENV_ROUTINE_FIRE_TOKEN`）に置き、ほかには残しません。
 4. Routine を動かす環境に、次の 2-2 で作る環境を選びます。
 
 ### 2-2. Routine 用の環境を作る
@@ -60,12 +60,12 @@
 
 | 鍵・値                     | Worker の GitHub の環境（Secrets） | Routine の側                                                                                           |
 | -------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `/claim` の鍵              | `WORKER_SECRET_ROUTINE_CLAIM_KEY`  | 環境変数 `FACTORY_CLAIM_KEY`                                                                           |
-| フックの知らせの鍵         | `WORKER_SECRET_SIGNAL_KEY`         | 環境変数 `FACTORY_SIGNAL_KEY`                                                                          |
-| OpenTelemetry の鍵         | `WORKER_SECRET_OTLP_KEY`           | ネットワークの秘密の値（Worker のホストの `Authorization`）                                            |
-| Routine を起動するトークン | `WORKER_SECRET_ROUTINE_FIRE_TOKEN` | Routine の API のトリガー（2-1 で控えたもの）                                                          |
-| Routine のトリガーの URL   | `WORKER_VAR_ROUTINE_FIRE_URL`      | Routine の API のトリガー                                                                              |
-| Worker の URL              | `WORKER_VAR_WORKER_PUBLIC_URL`     | 環境変数 `FACTORY_WORKER_URL`・`FACTORY_SIGNAL_URL`・`OTEL_EXPORTER_OTLP_ENDPOINT`、ネットワークの許可 |
+| `/claim` の鍵              | `WORKER_ENV_ROUTINE_CLAIM_KEY`     | 環境変数 `FACTORY_CLAIM_KEY`                                                                           |
+| フックの知らせの鍵         | `WORKER_ENV_SIGNAL_KEY`            | 環境変数 `FACTORY_SIGNAL_KEY`                                                                          |
+| OpenTelemetry の鍵         | `WORKER_ENV_OTLP_KEY`              | ネットワークの秘密の値（Worker のホストの `Authorization`）                                            |
+| Routine を起動するトークン | `WORKER_ENV_ROUTINE_FIRE_TOKEN`    | Routine の API のトリガー（2-1 で控えたもの）                                                          |
+| Routine のトリガーの URL   | `WORKER_ENV_ROUTINE_FIRE_URL`      | Routine の API のトリガー                                                                              |
+| Worker の URL              | `WORKER_ENV_WORKER_PUBLIC_URL`     | 環境変数 `FACTORY_WORKER_URL`・`FACTORY_SIGNAL_URL`・`OTEL_EXPORTER_OTLP_ENDPOINT`、ネットワークの許可 |
 
 - 3 つの口（`/claim`・`/done`・`/signal`）は、口ごとのヘッダ（`X-Factory-Claim-Key`・`X-Factory-Done-Token`・`X-Factory-Signal-Key`）で鍵を受けます。プロキシは、Worker のホストへの `Authorization` を OpenTelemetry の鍵で上書きするので、`Authorization` で送ると届きません。
 
@@ -100,7 +100,7 @@ ORDER BY c.issue, c.run, e.name;
    npx wrangler d1 migrations apply routines-metrics --remote
    ```
 
-2. Worker の GitHub の環境の Secrets に、秘密の値を本物にして置きます（名前は `WORKER_SECRET_` の後ろに下の名前を付ける。[deploy.md](deploy.md) の「置き場」）。
+2. Worker の GitHub の環境の Secrets に、秘密の値を本物にして置きます（名前は `WORKER_ENV_` の後ろに下の名前を付ける。[deploy.md](deploy.md) の「置き場」）。
 
    | 名前                 | 中身                                                                                                           |
    | -------------------- | -------------------------------------------------------------------------------------------------------------- |
@@ -116,7 +116,7 @@ ORDER BY c.issue, c.run, e.name;
    - **ラベルで起動する古い Routine を止める。** `status:ready` のラベルで起動する Routine（前の PoC の形）が残っていると、指揮の起動と重なって、同じ Issue に 2 つのセッションが着手します。トリガーを無効にします。
    - **`GET /state` で、待ち・AI の番・外の番の Issue を確かめる。** 影の間に AI の番・外の番になっている Issue は、live に替えた後、次の期限切れ（着手までの 15 分・外の番の 30 分）で出し直すときに、本物の Routine を起動します。待ちの Issue は、枠が空いたときに起動します。動かしたくない Issue は、先に `status:ready` か `implement:auto` を外しておきます。
 
-4. 配る対象の GitHub の環境の Secrets・Variables を置き換えます（`wrangler.jsonc` には書かない。名前は `WORKER_VAR_<名前>`。URL とリポジトリの名前は Secrets に置く。[deploy.md](deploy.md) の「置き場」）。
+4. 配る対象の GitHub の環境の Secrets・Variables を置き換えます（`wrangler.jsonc` には書かない。名前は `WORKER_ENV_<名前>`。URL とリポジトリの名前は Secrets に置く。[deploy.md](deploy.md) の「置き場」）。
 
    | 名前                | 置き換える値                     |
    | ------------------- | -------------------------------- |
@@ -172,7 +172,7 @@ ORDER BY c.issue, c.run, e.name;
 
 ## 6. 止め方
 
-1. 配る対象の GitHub の環境の Variables の `WORKER_VAR_DIRECTOR_MODE` を `shadow` に戻し、Deploy を起動して配り直します（[deploy.md](deploy.md)）。
+1. 配る対象の GitHub の環境の Variables の `WORKER_ENV_DIRECTOR_MODE` を `shadow` に戻し、Deploy を起動して配り直します（[deploy.md](deploy.md)）。
 2. 戻した後に起きること:
    - 指揮は、新しく決めた「すること」をキューに送りません（`director_actions` に `shadow = 1` で残すだけ）。
    - キューに残っていた起動の依頼は、`/fire` を呼ばずに捨てます（`routine_fire_attempts` に `dropped-shadow` で残る）。ラベルの写しも、GitHub に書かずに捨てます。

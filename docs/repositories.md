@@ -95,14 +95,14 @@ Worker ごとに GitHub の環境（Environment）を 1 つ作り、そこに値
 
 ### 環境に置く値
 
-| 名前                                 | 値の例（作り物）                                      | 説明                                                                                                                                                                                          |
-| ------------------------------------ | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `WORKER_NAME`                        | `routines-metrics-second`                             | Worker の名前。リポジトリごとに別にする（Durable Object の指揮も別になる）                                                                                                                    |
-| `QUEUE_PREFIX`                       | `routines-metrics-second`                             | キューの名前の頭。キューの名前はアカウントの中で 1 つなので、リポジトリごとに変える。終わり（`-fire` など）は `wrangler.jsonc` のまま（受け手は名前の終わりで見分ける。`src/core/queues.ts`） |
-| `D1_DATABASE_NAME`・`D1_DATABASE_ID` | 1 つめの Worker と同じ                                | D1 は共有する                                                                                                                                                                                 |
-| `WORKER_VAR_GITHUB_REPOSITORY`       | `example-owner/second-repo`                           | このリポジトリ。D1 の `repository` の列に入る                                                                                                                                                 |
-| `WORKER_VAR_WORKER_PUBLIC_URL`       | `https://routines-metrics-second.example.workers.dev` | この Worker の URL                                                                                                                                                                            |
-| `WORKER_VAR_ROUTINE_FIRE_URL`        | このリポジトリの Routine の起動の URL                 | 起動する Routine                                                                                                                                                                              |
+| 名前                                        | 値の例（作り物）                                      | 説明                                                                                                                                                                                          |
+| ------------------------------------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `WORKER_NAME`                               | `routines-metrics-second`                             | Worker の名前。リポジトリごとに別にする（Durable Object の指揮も別になる）                                                                                                                    |
+| `QUEUE_PREFIX`                              | `routines-metrics-second`                             | キューの名前の頭。キューの名前はアカウントの中で 1 つなので、リポジトリごとに変える。終わり（`-fire` など）は `wrangler.jsonc` のまま（受け手は名前の終わりで見分ける。`src/core/queues.ts`） |
+| `D1_DATABASE_NAME`・`D1_DATABASE_ID`        | 1 つめの Worker と同じ                                | D1 は共有する                                                                                                                                                                                 |
+| `WORKER_ENV_GITHUB_REPOSITORY`（Variables） | `example-owner/second-repo`                           | このリポジトリ。D1 の `repository` の列に入る                                                                                                                                                 |
+| `WORKER_ENV_WORKER_PUBLIC_URL`（Secrets）   | `https://routines-metrics-second.example.workers.dev` | この Worker の URL                                                                                                                                                                            |
+| `WORKER_ENV_ROUTINE_FIRE_URL`（Secrets）    | このリポジトリの Routine の起動の URL                 | 起動する Routine                                                                                                                                                                              |
 
 ほかの配りの値（API トークン・アカウント）と、置き場の決まり（URL・リポジトリの名前は Secrets に置く）は [deploy.md](deploy.md) の「置き場」にあります。
 
@@ -117,7 +117,7 @@ npx wrangler queues create routines-metrics-second-axiom
 
 ### 秘密の値
 
-秘密の値は Worker ごとです。`secrets.required` の 6 つ（`GITHUB_WEBHOOK_SECRET`・`SIGNAL_KEY`・`STATE_READ_KEY`・`ROUTINE_FIRE_TOKEN`・`ROUTINE_CLAIM_KEY`・`GITHUB_WRITE_TOKEN`）と、使う任意の値（`GITHUB_READ_TOKEN`・`OTLP_KEY`・Slack の値など）を、その Worker の環境の Secrets に `WORKER_SECRET_<名前>` で置きます。人ごとの起動の口だけは、名前にログイン名が入るので、`ROUTINE_FIRE_PORTS_BY_LOGIN` にまとめて置きます（[routines.md](routines.md) の「口を登録する手順」）。配りが入れます。鍵は、1 つめのリポジトリと別の値にします（片方が漏れても、もう片方に届かない）。
+秘密の値は Worker ごとです。`secrets.required` の 6 つ（`GITHUB_WEBHOOK_SECRET`・`SIGNAL_KEY`・`STATE_READ_KEY`・`ROUTINE_FIRE_TOKEN`・`ROUTINE_CLAIM_KEY`・`GITHUB_WRITE_TOKEN`）と、使う任意の値（`GITHUB_READ_TOKEN`・`OTLP_KEY`・Slack の値など）を、その Worker の環境の Secrets に `WORKER_ENV_<名前>` で置きます。人ごとの起動の口だけは、名前にログイン名が入るので、`ROUTINE_FIRE_PORTS_BY_LOGIN` にまとめて置きます（[routines.md](routines.md) の「口を登録する手順」）。配りが入れます。鍵は、1 つめのリポジトリと別の値にします（片方が漏れても、もう片方に届かない）。
 
 GitHub のトークンは、そのリポジトリだけに権限のあるものにします。
 

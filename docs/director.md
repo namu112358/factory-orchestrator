@@ -362,7 +362,7 @@ Queues でなく指揮に移した理由: 指揮は、配送の ID で重複を�
 | `DIRECTOR_ROWS_ALERT_RATIO`   | `0.8`     | 上限に対する割合のしきい値（超えたら毎時のまとめに 1 行足す） |
 
 - 既定の上限は、Durable Objects の SQLite の Workers Free の 1 日の上限（読み 5,000,000 行/日・書き 100,000 行/日）です。出どころ: <https://developers.cloudflare.com/durable-objects/platform/pricing/> と <https://developers.cloudflare.com/durable-objects/platform/limits/>。Workers Paid では日ごとの上限でなく月ごとの課金なので、目安にしたい値を置きます。
-- 値が数でない・0 以下のときは既定を使い、ログ（「読み書きの行の設定: … が正の数ではありません。既定を使います」）に出します。値は `wrangler.jsonc` に書かず、Worker の GitHub の環境に `WORKER_VAR_<名前>` で置きます（[deploy.md](deploy.md)）。
+- 値が数でない・0 以下のときは既定を使い、ログ（「読み書きの行の設定: … が正の数ではありません。既定を使います」）に出します。値は `wrangler.jsonc` に書かず、Worker の GitHub の環境の Variables に `WORKER_ENV_<名前>` で置きます（[deploy.md](deploy.md)）。
 - 判定（日付のキー・割合・しきい値）は `src/core/sql-usage.ts` にあり、対象（指揮の SQLite か D1 か）に依らない形です（D1 の見える化 #271 で使い回す）。
 
 ### 溜め置きの上限と書く量の絞り（Issue #321）
@@ -382,7 +382,7 @@ Queues でなく指揮に移した理由: 指揮は、配送の ID で重複を�
 | `DIRECTOR_OUTBOX_LIMIT`   | 1 日の書き込みの上限の 10%（`10000`） | 送り待ちの行の数の上限（細かい記録だけに効く。正の整数）                                  |
 | `DIRECTOR_THROTTLE_RATIO` | `0.9`                                 | 書き込みの割合のしきい値（超えたら日が替わるまで絞る。毎時のまとめの `0.8` より上に置く） |
 
-- 値が合わない（数でない・0 以下・上限が整数でない）ときは既定を使い、ログ（「書く量を絞る設定: … ではありません。既定を使います」）に出します。値は `wrangler.jsonc` に書かず、Worker の GitHub の環境に `WORKER_VAR_<名前>` で置きます（[deploy.md](deploy.md)）。
+- 値が合わない（数でない・0 以下・上限が整数でない）ときは既定を使い、ログ（「書く量を絞る設定: … ではありません。既定を使います」）に出します。値は `wrangler.jsonc` に書かず、Worker の GitHub の環境の Variables に `WORKER_ENV_<名前>` で置きます（[deploy.md](deploy.md)）。
 
 ### 減らした所と、直した前後の数（Issue #309）
 
@@ -411,7 +411,7 @@ Queues でなく指揮に移した理由: 指揮は、配送の ID で重複を�
 - マイグレーション `migrations/0023_plan_shadow.sql`・`0024_plan_engine.sql` を当てます（見直しの記録 `plan_shadow` と `status_writes`）。
 - マイグレーション `migrations/0028_plan_review_durations.sql` を、Worker を配る前に当てます（見直しの時間の列 `read_ms`・`total_ms`。逆の順だと、見直しの記録の書き込みが無い列で落ちます）。
 - 任意: 指揮の読み書きの行の上限としきい値（`DIRECTOR_ROWS_READ_LIMIT`・`DIRECTOR_ROWS_WRITTEN_LIMIT`・`DIRECTOR_ROWS_ALERT_RATIO`。「指揮の読み書きの行の数え」）と、溜め置きの上限・絞りのしきい値（`DIRECTOR_OUTBOX_LIMIT`・`DIRECTOR_THROTTLE_RATIO`。「溜め置きの上限と書く量の絞り」）。
-- 任意: `PLAN_COALESCE_MS`（合図から見直すまで。既定 3 秒）・`PLAN_READS_PER_HOUR`（1 時間に読む回数の上限。既定 1,200）・`PLAN_WRITE_STATUS`（`true` のときだけステータスを書く）・`PLAN_CONFLICT_RECHECK_MS`（衝突が計算中だったとき、もう一度見直すまで。既定 45 秒。Issue #270）・`D1_WRITE_ROWS_PER_HOUR`（1 時間に指揮が D1 に書く行の上限。既定 5,000。数でない・1 未満の値は既定。Issue #284）。値は `wrangler.jsonc` に書かず、Worker の GitHub の環境に `WORKER_VAR_<名前>` で置きます（[deploy.md](deploy.md)）。
+- 任意: `PLAN_COALESCE_MS`（合図から見直すまで。既定 3 秒）・`PLAN_READS_PER_HOUR`（1 時間に読む回数の上限。既定 1,200）・`PLAN_WRITE_STATUS`（`true` のときだけステータスを書く）・`PLAN_CONFLICT_RECHECK_MS`（衝突が計算中だったとき、もう一度見直すまで。既定 45 秒。Issue #270）・`D1_WRITE_ROWS_PER_HOUR`（1 時間に指揮が D1 に書く行の上限。既定 5,000。数でない・1 未満の値は既定。Issue #284）。値は `wrangler.jsonc` に書かず、Worker の GitHub の環境の Variables に `WORKER_ENV_<名前>` で置きます（[deploy.md](deploy.md)）。
 - 前の設定 `DIRECTOR_ENGINE`・`PLAN_SHADOW` は、もう読みません（置いたままでも効きません）。
 
 ## 配り直し（Issue #154）

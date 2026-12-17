@@ -19,6 +19,7 @@ import {
   checkPlacement,
   displayEnvName,
   envNameRow,
+  githubPlace,
   type ProvidedNames,
 } from "../src/core/env-names.ts";
 
@@ -27,12 +28,13 @@ export type CheckResult = { code: 0 | 1 | 2; report: string };
 const join = (names: readonly string[]): string =>
   [...new Set(names.map(displayEnvName))].join("・");
 
-/** Cloudflare にだけある変数を、GitHub の環境のどの名前に移すか（表の種類で決まる） */
+/** Cloudflare にだけある値を、GitHub の環境のどこに移すか（表の githubPlace で決まる） */
 const moveTo = (name: string): string => {
   const row = envNameRow(name);
   if (row?.prefix)
-    return `${displayEnvName(name)} → ROUTINE_FIRE_PORTS_BY_LOGIN（ログイン名を鍵にした JSON）`;
-  return `${displayEnvName(name)} → ${row?.kind === "secret" ? "WORKER_SECRET_" : "WORKER_VAR_"}${displayEnvName(name)}`;
+    return `${displayEnvName(name)} → Secrets の ROUTINE_FIRE_PORTS_BY_LOGIN（ログイン名を鍵にした JSON）`;
+  const place = row === undefined ? "Variables" : githubPlace(row);
+  return `${displayEnvName(name)} → ${place} の WORKER_ENV_${displayEnvName(name)}`;
 };
 
 const namesOf = (value: unknown): ProvidedNames | null => {
@@ -63,7 +65,7 @@ export function checkValues(bindingsText: string, namesText: string): CheckResul
   ];
   if (r.missingRequired.length > 0)
     lines.push(
-      `必ず要る秘密の値で、GitHub の環境にも Cloudflare にも無いもの（止める）: ${join(r.missingRequired)}。WORKER_SECRET_<名前> として環境の Secrets に置く`,
+      `必ず要る秘密の値で、GitHub の環境にも Cloudflare にも無いもの（止める）: ${join(r.missingRequired)}。環境の Secrets に WORKER_ENV_<名前> として置く`,
     );
   if (r.secretsBlockingVars.length > 0)
     lines.push(

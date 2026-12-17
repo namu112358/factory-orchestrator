@@ -397,7 +397,7 @@ node --experimental-strip-types scripts/estimate-d1-writes.ts migrations/00NN_xx
 
 #### 秘密の値を置く
 
-秘密の値は、ファイルに書きません。`wrangler.jsonc` の `secrets.required` には名前だけを書きます。値は Worker の GitHub の環境の Secrets に `WORKER_SECRET_<名前>` で置き、配りが入れます（[docs/deploy.md](docs/deploy.md)）。手元で試すときは `.dev.vars` に書きます（`.gitignore` 済み。commit しない）。
+秘密の値は、ファイルに書きません。`wrangler.jsonc` の `secrets.required` には名前だけを書きます。値は Worker の GitHub の環境の Secrets に `WORKER_ENV_<名前>` で置き、配りが入れます（[docs/deploy.md](docs/deploy.md)）。手元で試すときは `.dev.vars` に書きます（`.gitignore` 済み。commit しない）。
 
 | 名前                              | 中身                                                                                                                                                                                                                                                                                                                                                                                        | 使い始める段階 |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
@@ -446,7 +446,7 @@ Claude Code の OpenTelemetry（OTLP/HTTP の JSON）を受け、D1 に残しま
 
 #### OTLP の受け口を使う（持ち主の作業）
 
-1. Worker の GitHub の環境の Secrets に `WORKER_SECRET_OTLP_KEY` で鍵を置き、配ります（任意の秘密の値なので `secrets.required` には書かない。置かなければ受け口はすべて断る）。
+1. Worker の GitHub の環境の Secrets に `WORKER_ENV_OTLP_KEY` で鍵を置き、配ります（任意の秘密の値なので `secrets.required` には書かない。置かなければ受け口はすべて断る）。
 2. Routine の環境に、次の環境変数を置きます。
 
 | 環境変数                              | 値                                                                                        |

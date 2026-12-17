@@ -26,21 +26,21 @@
 
 [deploy.md](deploy.md) の「初めて入れる」の 2 に従い、このリポジトリの Worker の GitHub の環境を作り、キューを作ります（[repositories.md](repositories.md) の「2 つめのリポジトリに配る手順」）。環境に、次の値を置きます。
 
-| 名前                                 | 値                                                                                        |
-| ------------------------------------ | ----------------------------------------------------------------------------------------- |
-| `WORKER_NAME`                        | このリポジトリの Worker の名前                                                            |
-| `QUEUE_PREFIX`                       | このリポジトリのキューの頭（終わりは `-fire`・`-github-sync`・`-slack`・`-axiom` のまま） |
-| `D1_DATABASE_NAME`・`D1_DATABASE_ID` | 共有の D1（1 つめの Worker と同じ）                                                       |
-| `WORKER_VAR_DIRECTOR_MODE`           | `shadow`（**影。ここを `live` にしない**）                                                |
-| `WORKER_VAR_GITHUB_REPOSITORY`       | 入れる先のリポジトリ（`owner/name`）。D1 の `repository` の列に入る                       |
-| `WORKER_VAR_WORKER_PUBLIC_URL`       | この Worker の URL                                                                        |
-| `WORKER_VAR_ROUTINE_FIRE_URL`        | 影の間は呼ばない。live に替えるときに、このリポジトリの Routine の URL にする             |
+| 名前                                        | 値                                                                                        |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `WORKER_NAME`                               | このリポジトリの Worker の名前                                                            |
+| `QUEUE_PREFIX`                              | このリポジトリのキューの頭（終わりは `-fire`・`-github-sync`・`-slack`・`-axiom` のまま） |
+| `D1_DATABASE_NAME`・`D1_DATABASE_ID`        | 共有の D1（1 つめの Worker と同じ）                                                       |
+| `WORKER_ENV_DIRECTOR_MODE`（Variables）     | `shadow`（**影。ここを `live` にしない**）                                                |
+| `WORKER_ENV_GITHUB_REPOSITORY`（Variables） | 入れる先のリポジトリ（`owner/name`）。D1 の `repository` の列に入る                       |
+| `WORKER_ENV_WORKER_PUBLIC_URL`（Secrets）   | この Worker の URL                                                                        |
+| `WORKER_ENV_ROUTINE_FIRE_URL`（Secrets）    | 影の間は呼ばない。live に替えるときに、このリポジトリの Routine の URL にする             |
 
 名前の設定（ブランチの形・PR を作るアカウント・元のブランチ・CI のチェックの名前。`ISSUE_BRANCH`・`ROUTINE_PR_AUTHOR`・`BASE_BRANCH`・`CI_CHECK_NAMES`・`MERGE_QUEUE_CHECK`・`MERGE_QUEUE_FAILED_TITLES`）は、入れる先のリポジトリに合わせて置きます（[naming.md](naming.md)）。合わないと、影の決めたことが今の仕組みとずれて見えます。
 
 ## 3. 秘密の値（名前だけ）
 
-秘密の値は Worker ごとに、その Worker の環境の Secrets に `WORKER_SECRET_<名前>` で置きます（配りが入れる）。鍵は、ほかのリポジトリと別の値にします。
+秘密の値は Worker ごとに、その Worker の環境の Secrets に `WORKER_ENV_<名前>` で置きます（配りが入れる）。鍵は、ほかのリポジトリと別の値にします。
 
 | 名前                                                  | 影の間                                                                                                             |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -53,7 +53,7 @@
 | `GITHUB_WRITE_TOKEN`                                  | 同上。影の間は GitHub に書かないので、書き込みの権限の無いトークンでよい。live に替えるときに本物にする            |
 | `OTLP_KEY`・`ROUTINE_FIRE_PORTS_*`・`SLACK_BOT_TOKEN` | 任意。影の間は使わない（Slack は送らず、`slack_notices` に `not-live` で残す）                                     |
 
-- Slack の `SLACK_USERS`・`SLACK_DIGEST_CHANNEL` は変数です（Secrets に `WORKER_VAR_<名前>` で置く。[slack.md](slack.md)）。影の間は使いません。
+- Slack の `SLACK_USERS`・`SLACK_DIGEST_CHANNEL` は変数です（Secrets に `WORKER_ENV_<名前>` で置く。[slack.md](slack.md)）。影の間は使いません。
 - 影の間に書き込みのトークンを置かないのは、設定の取り違え（`DIRECTOR_MODE` を `live` にしてしまう）で書き込まないための二重の守りです。
 
 ## 4. Webhook を足す

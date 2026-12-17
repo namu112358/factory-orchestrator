@@ -12,6 +12,7 @@ import {
   checkPlacement,
   displayEnvName,
   ENV_NAMES,
+  githubPlace,
   isKnownEnvName,
   missingEnv,
   presentEnvNames,
@@ -221,6 +222,32 @@ describe("入・切の名前", () => {
     const flags = ENV_NAMES.filter((r) => r.flag === true);
     assert.ok(flags.some((r) => r.name === "PLAN_WRITE_STATUS"));
     for (const r of flags) assert.equal(r.kind, "var", r.name);
+  });
+});
+
+describe("GitHub の置き場（githubPlace）", () => {
+  it("hidden の印は変数にだけ付く（秘密の値はもとから Secrets）", () => {
+    const hidden = ENV_NAMES.filter((r) => r.hidden === true);
+    assert.deepEqual(hidden.map((r) => r.name).sort(), [
+      "ROUTINE_FIRE_URL",
+      "SLACK_DIGEST_CHANNEL",
+      "SLACK_USERS",
+      "WORKER_PUBLIC_URL",
+    ]);
+    for (const r of hidden) assert.equal(r.kind, "var", r.name);
+  });
+
+  it("秘密の値と hidden の変数は Secrets、ほかの変数は Variables", () => {
+    const place = (name: string) => githubPlace(ENV_NAMES.find((r) => r.name === name)!);
+    assert.equal(place("SIGNAL_KEY"), "Secrets");
+    assert.equal(place("SLACK_USERS"), "Secrets");
+    assert.equal(place("WORKER_PUBLIC_URL"), "Secrets");
+    assert.equal(place("GITHUB_REPOSITORY"), "Variables");
+    assert.equal(place("DIRECTOR_MODE"), "Variables");
+  });
+
+  it("表の名前は VAR_・SECRET_・ENV_ で始まらない（古い頭・新しい頭と取り違えない）", () => {
+    for (const r of ENV_NAMES) assert.doesNotMatch(r.name, /^(VAR|SECRET|ENV)_/, r.name);
   });
 });
 

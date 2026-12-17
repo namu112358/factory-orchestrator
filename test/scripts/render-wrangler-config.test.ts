@@ -7,6 +7,8 @@ import { describe, it } from "node:test";
 
 import {
   type Env,
+  legacyNames,
+  legacySummary,
   parseArgs,
   parseJsonc,
   renameQueue,
@@ -26,11 +28,18 @@ const FULL: Env = {
   D1_DATABASE_NAME: "example-db",
   D1_DATABASE_ID: "12345678-90ab-cdef-1234-567890abcdef",
   QUEUE_PREFIX: "example-worker",
-  WORKER_VAR_DIRECTOR_MODE: "live",
-  WORKER_VAR_ROUTINE_FIRE_URL: "https://routine.example.test/fire",
-  WORKER_VAR_WORKER_PUBLIC_URL: "https://worker.example.test",
-  WORKER_VAR_GITHUB_REPOSITORY: "example-owner/example-repo",
+  WORKER_ENV_DIRECTOR_MODE: "live",
+  WORKER_ENV_ROUTINE_FIRE_URL: "https://routine.example.test/fire",
+  WORKER_ENV_WORKER_PUBLIC_URL: "https://worker.example.test",
+  WORKER_ENV_GITHUB_REPOSITORY: "example-owner/example-repo",
 };
+
+/** FULL の Worker の値を、古い頭（変数なので WORKER_VAR_）で置いたもの */
+const FULL_LEGACY: Env = Object.fromEntries(
+  Object.entries(FULL).map(([k, v]) => [k.replace(/^WORKER_ENV_/, "WORKER_VAR_"), v]),
+);
+
+const LEAKED = "値はもう公開のログに出ている。漏れたものとして扱い、トークンなら作り直す。";
 
 const without = (env: Env, name: string): Env =>
   Object.fromEntries(Object.entries(env).filter(([k]) => k !== name));
@@ -133,7 +142,7 @@ describe("renderConfig", () => {
   it("渡さなくてよい vars も、渡せばその値", () => {
     const r = renderConfig(base(), {
       ...FULL,
-      WORKER_VAR_GITHUB_API_URL: "https://ghe.example.test/api/v3",
+      WORKER_ENV_GITHUB_API_URL: "https://ghe.example.test/api/v3",
     });
     assert.ok(r.ok);
     assert.equal(r.config.vars["GITHUB_API_URL"], "https://ghe.example.test/api/v3");
@@ -151,10 +160,10 @@ describe("renderConfig", () => {
     "D1_DATABASE_NAME",
     "D1_DATABASE_ID",
     "QUEUE_PREFIX",
-    "WORKER_VAR_DIRECTOR_MODE",
-    "WORKER_VAR_ROUTINE_FIRE_URL",
-    "WORKER_VAR_WORKER_PUBLIC_URL",
-    "WORKER_VAR_GITHUB_REPOSITORY",
+    "WORKER_ENV_DIRECTOR_MODE",
+    "WORKER_ENV_ROUTINE_FIRE_URL",
+    "WORKER_ENV_WORKER_PUBLIC_URL",
+    "WORKER_ENV_GITHUB_REPOSITORY",
   ]) {
     it(`${name} が欠けたら止まる`, () => {
       assert.deepEqual(errorsOf(without(FULL, name)), [`${name} が無い`]);
@@ -177,14 +186,14 @@ describe("renderConfig", () => {
       ...FULL,
       CLOUDFLARE_ACCOUNT_ID: original.account_id,
       D1_DATABASE_ID: original.d1_databases[0]?.database_id,
-      WORKER_VAR_ROUTINE_FIRE_URL: original.vars["ROUTINE_FIRE_URL"],
-      WORKER_VAR_WORKER_PUBLIC_URL: original.vars["WORKER_PUBLIC_URL"],
+      WORKER_ENV_ROUTINE_FIRE_URL: original.vars["ROUTINE_FIRE_URL"],
+      WORKER_ENV_WORKER_PUBLIC_URL: original.vars["WORKER_PUBLIC_URL"],
     });
     assert.deepEqual(errors, [
       "CLOUDFLARE_ACCOUNT_ID の形が違う（仮の値（0 だけ）のまま）",
       "D1_DATABASE_ID の形が違う（仮の値（0 だけ）のまま）",
-      "WORKER_VAR_ROUTINE_FIRE_URL の形が違う（wrangler.jsonc の仮の値のまま）",
-      "WORKER_VAR_WORKER_PUBLIC_URL の形が違う（wrangler.jsonc の仮の値のまま）",
+      "WORKER_ENV_ROUTINE_FIRE_URL の形が違う（wrangler.jsonc の仮の値のまま）",
+      "WORKER_ENV_WORKER_PUBLIC_URL の形が違う（wrangler.jsonc の仮の値のまま）",
     ]);
   });
 
@@ -195,9 +204,9 @@ describe("renderConfig", () => {
       WORKER_NAME: "Bad_Name",
       D1_DATABASE_ID: "not-a-uuid",
       QUEUE_PREFIX: "ends-with-",
-      WORKER_VAR_DIRECTOR_MODE: "Live",
-      WORKER_VAR_ROUTINE_FIRE_URL: "http://routine.example.test/fire",
-      WORKER_VAR_GITHUB_REPOSITORY: "example-repo",
+      WORKER_ENV_DIRECTOR_MODE: "Live",
+      WORKER_ENV_ROUTINE_FIRE_URL: "http://routine.example.test/fire",
+      WORKER_ENV_GITHUB_REPOSITORY: "example-repo",
     });
     assert.equal(errors.length, 7);
     for (const e of errors) {
@@ -207,21 +216,32 @@ describe("renderConfig", () => {
     }
   });
 
-  it("表に無い WORKER_VAR_*・WORKER_SECRET_* は書き間違いとして止まる", () => {
+  it("表に無い WORKER_ENV_*（古い頭も）は書き間違いとして止まる", () => {
     assert.deepEqual(
-      errorsOf({ ...FULL, WORKER_VAR_DIRECTR_MODE: "live", WORKER_SECRET_SIGNAL_KY: "x" }),
+      errorsOf({
+        ...FULL,
+        WORKER_ENV_SIGNAL_KY: "x",
+        WORKER_VAR_DIRECTR_MODE: "live",
+        WORKER_SECRET_SIGNAL_KY: "x",
+      }),
       [
-        "WORKER_SECRET_SIGNAL_KY は表（src/core/env-names.ts）に無い名前（書き間違い？）",
+        "WORKER_ENV_SIGNAL_KY は表（src/core/env-names.ts）に無い名前（書き間違い？）",
         "WORKER_VAR_DIRECTR_MODE は表（src/core/env-names.ts）に無い名前（書き間違い？）",
       ],
     );
   });
 
+  it("頭を 2 重にした名前（WORKER_ENV_VAR_ など）も、表に無い名前として止まる", () => {
+    assert.deepEqual(errorsOf({ ...FULL, WORKER_ENV_VAR_WIP_LIMIT_TOTAL: "3" }), [
+      "WORKER_ENV_VAR_WIP_LIMIT_TOTAL は表（src/core/env-names.ts）に無い名前（書き間違い？）",
+    ]);
+  });
+
   it("wrangler.jsonc の vars に無い表の変数も受ける（任意の調整）", () => {
     const r = renderConfig(base(), {
       ...FULL,
-      WORKER_VAR_WIP_LIMIT_TOTAL: "3",
-      WORKER_VAR_PLAN_WRITE_STATUS: "true",
+      WORKER_ENV_WIP_LIMIT_TOTAL: "3",
+      WORKER_ENV_PLAN_WRITE_STATUS: "true",
     });
     assert.ok(r.ok);
     assert.equal(r.config.vars["WIP_LIMIT_TOTAL"], "3");
@@ -229,11 +249,11 @@ describe("renderConfig", () => {
     assert.ok(r.names.vars.includes("WIP_LIMIT_TOTAL"));
   });
 
-  it("秘密の値は設定のファイルに入れず、別に返す。配る名前には GIT_SHA を足す", () => {
+  it("秘密の値（表の kind）は設定のファイルに入れず、別に返す。配る名前には GIT_SHA を足す", () => {
     const r = renderConfig(base(), {
       ...FULL,
-      WORKER_SECRET_SIGNAL_KEY: "k1",
-      WORKER_SECRET_SLACK_BOT_TOKEN: "xoxb-example",
+      WORKER_ENV_SIGNAL_KEY: "k1",
+      WORKER_ENV_SLACK_BOT_TOKEN: "xoxb-example",
     });
     assert.ok(r.ok);
     assert.deepEqual(r.secrets, { SIGNAL_KEY: "k1", SLACK_BOT_TOKEN: "xoxb-example" });
@@ -244,7 +264,7 @@ describe("renderConfig", () => {
     assert.ok(r.names.vars.includes("DIRECTOR_MODE"));
   });
 
-  it("頭が種類と違えば止まる（秘密の値を WORKER_VAR_ に置くと、値がログに出うる）", () => {
+  it("古い頭が種類と違えば止まり、新しい名前と置き場を言う", () => {
     assert.deepEqual(
       errorsOf({
         ...FULL,
@@ -253,23 +273,23 @@ describe("renderConfig", () => {
         WORKER_SECRET_SLACK_USERS: "{}",
       }),
       [
-        "WORKER_SECRET_SLACK_USERS は変数。WORKER_VAR_SLACK_USERS に置く",
-        "WORKER_SECRET_WIP_LIMIT_TOTAL は変数。WORKER_VAR_WIP_LIMIT_TOTAL に置く",
-        "WORKER_VAR_SIGNAL_KEY は秘密の値。WORKER_SECRET_SIGNAL_KEY として Secrets に置く",
+        "WORKER_SECRET_SLACK_USERS は変数。Secrets に WORKER_ENV_SLACK_USERS として置く",
+        "WORKER_SECRET_WIP_LIMIT_TOTAL は変数。Variables に WORKER_ENV_WIP_LIMIT_TOTAL として置く",
+        "WORKER_VAR_SIGNAL_KEY は秘密の値。Secrets に WORKER_ENV_SIGNAL_KEY として置く",
       ],
     );
   });
 
-  it("Slack の ID は、Secrets に WORKER_VAR_ で置くと、Worker の変数として配る", () => {
-    const { values, errors } = valuesOf({
+  it("Slack の ID は、Secrets に置くと、Worker の変数として配る", () => {
+    const { values, variables, errors } = valuesOf({
       GH_SECRETS: JSON.stringify({
         ...FULL,
-        WORKER_VAR_SLACK_USERS: '{"octocat":"U0123ABCD"}',
-        WORKER_VAR_SLACK_DIGEST_CHANNEL: "C0123ABCD",
+        WORKER_ENV_SLACK_USERS: '{"octocat":"U0123ABCD"}',
+        WORKER_ENV_SLACK_DIGEST_CHANNEL: "C0123ABCD",
       }),
     });
     assert.deepEqual(errors, []);
-    const r = renderConfig(base(), values);
+    const r = renderConfig(base(), values, variables);
     assert.ok(r.ok);
     assert.equal(r.config.vars["SLACK_USERS"], '{"octocat":"U0123ABCD"}');
     assert.equal(r.config.vars["SLACK_DIGEST_CHANNEL"], "C0123ABCD");
@@ -279,6 +299,9 @@ describe("renderConfig", () => {
   });
 
   it("GIT_SHA は環境に置けない（配りが入れる）", () => {
+    assert.deepEqual(errorsOf({ ...FULL, WORKER_ENV_GIT_SHA: "abc1234" }), [
+      "WORKER_ENV_GIT_SHA は配りが入れる。環境には置かない",
+    ]);
     assert.deepEqual(errorsOf({ ...FULL, WORKER_VAR_GIT_SHA: "abc1234" }), [
       "WORKER_VAR_GIT_SHA は配りが入れる。環境には置かない",
     ]);
@@ -286,11 +309,11 @@ describe("renderConfig", () => {
 
   it("入・切は true・false だけ（1 や yes は止める）", () => {
     for (const v of ["1", "yes", "TRUE"]) {
-      assert.deepEqual(errorsOf({ ...FULL, WORKER_VAR_PLAN_WRITE_STATUS: v }), [
-        "WORKER_VAR_PLAN_WRITE_STATUS の形が違う（true か false にする）",
+      assert.deepEqual(errorsOf({ ...FULL, WORKER_ENV_PLAN_WRITE_STATUS: v }), [
+        "WORKER_ENV_PLAN_WRITE_STATUS の形が違う（true か false にする）",
       ]);
     }
-    assert.ok(renderConfig(base(), { ...FULL, WORKER_VAR_PLAN_WRITE_STATUS: "false" }).ok);
+    assert.ok(renderConfig(base(), { ...FULL, WORKER_ENV_PLAN_WRITE_STATUS: "false" }).ok);
   });
 
   it("人ごとの口は ROUTINE_FIRE_PORTS_BY_LOGIN から、人ごとの秘密の値に分ける", () => {
@@ -309,6 +332,7 @@ describe("renderConfig", () => {
 
   it("名前にログイン名を入れた人ごとの口は止める（ログに出る）。誤りの文は前置きだけ", () => {
     for (const name of [
+      "WORKER_ENV_ROUTINE_FIRE_PORTS_EXAMPLE_USER",
       "WORKER_SECRET_ROUTINE_FIRE_PORTS_EXAMPLE_USER",
       "WORKER_VAR_ROUTINE_FIRE_PORTS_EXAMPLE_USER",
     ]) {
@@ -329,7 +353,7 @@ describe("renderConfig", () => {
       "ROUTINE_FIRE_PORTS_BY_LOGIN の 2 番めの鍵がログイン名の形でない",
     ]);
     assert.deepEqual(errorsFor('{"Default": []}'), [
-      "ROUTINE_FIRE_PORTS_BY_LOGIN の 1 番めの鍵に default は使えない（既定の口の控えは WORKER_SECRET_ROUTINE_FIRE_PORTS_DEFAULT に置く）",
+      "ROUTINE_FIRE_PORTS_BY_LOGIN の 1 番めの鍵に default は使えない（既定の口の控えは Secrets の WORKER_ENV_ROUTINE_FIRE_PORTS_DEFAULT に置く）",
     ]);
     assert.deepEqual(errorsFor('{"a-user": "x"}'), [
       "ROUTINE_FIRE_PORTS_BY_LOGIN の 1 番めの鍵の値が口の設定（JSON の並びかオブジェクト）でない",
@@ -361,15 +385,124 @@ describe("renderConfig", () => {
   });
 
   it("既定の口の控え（ROUTINE_FIRE_PORTS_DEFAULT）は、名前のまま置ける", () => {
-    const r = renderConfig(base(), { ...FULL, WORKER_SECRET_ROUTINE_FIRE_PORTS_DEFAULT: "[]" });
+    const r = renderConfig(base(), { ...FULL, WORKER_ENV_ROUTINE_FIRE_PORTS_DEFAULT: "[]" });
     assert.ok(r.ok);
     assert.equal(r.secrets["ROUTINE_FIRE_PORTS_DEFAULT"], "[]");
   });
 
   it("shadow も受ける", () => {
-    const r = renderConfig(base(), { ...FULL, WORKER_VAR_DIRECTOR_MODE: "shadow" });
+    const r = renderConfig(base(), { ...FULL, WORKER_ENV_DIRECTOR_MODE: "shadow" });
     assert.ok(r.ok);
     assert.equal(r.config.vars["DIRECTOR_MODE"], "shadow");
+  });
+
+  it("Variables に置いた秘密の値・伏せる変数は、漏れたものとして止める。名前のログイン名は伏せる", () => {
+    const variables = new Set([
+      "WORKER_ENV_SIGNAL_KEY",
+      "WORKER_ENV_SLACK_USERS",
+      "WORKER_ENV_ROUTINE_FIRE_PORTS_EXAMPLE_USER",
+      "ROUTINE_FIRE_PORTS_BY_LOGIN",
+    ]);
+    const r = renderConfig(
+      base(),
+      {
+        ...FULL,
+        WORKER_ENV_SIGNAL_KEY: "k",
+        WORKER_ENV_SLACK_USERS: "{}",
+        WORKER_ENV_ROUTINE_FIRE_PORTS_EXAMPLE_USER: "[]",
+        ROUTINE_FIRE_PORTS_BY_LOGIN: "{}",
+      },
+      variables,
+    );
+    assert.equal(r.ok, false);
+    const errors = r.ok ? [] : r.errors;
+    assert.ok(!errors.join().includes("EXAMPLE"));
+    assert.deepEqual(
+      errors.filter((e) => e.includes(LEAKED)),
+      [
+        `ROUTINE_FIRE_PORTS_BY_LOGIN が Variables にある。${LEAKED}Secrets の ROUTINE_FIRE_PORTS_BY_LOGIN に置く`,
+        `WORKER_ENV_ROUTINE_FIRE_PORTS_<…> が Variables にある。${LEAKED}Secrets の ROUTINE_FIRE_PORTS_BY_LOGIN に置く`,
+        `WORKER_ENV_SIGNAL_KEY が Variables にある。${LEAKED}Secrets に WORKER_ENV_SIGNAL_KEY として置く`,
+        `WORKER_ENV_SLACK_USERS が Variables にある。${LEAKED}Secrets に WORKER_ENV_SLACK_USERS として置く`,
+      ],
+    );
+  });
+
+  it("伏せる変数（hidden）は、Variables にあれば止め、Secrets にあれば変数として配る", () => {
+    for (const key of [
+      "SLACK_USERS",
+      "SLACK_DIGEST_CHANNEL",
+      "ROUTINE_FIRE_URL",
+      "WORKER_PUBLIC_URL",
+    ]) {
+      const name = `WORKER_ENV_${key}`;
+      const env = { ...FULL, [name]: FULL[name] ?? "x" };
+      assert.ok(renderConfig(base(), env).ok, key);
+      const r = renderConfig(base(), env, new Set([name]));
+      assert.deepEqual(r.ok ? [] : r.errors, [
+        `${name} が Variables にある。${LEAKED}Secrets に ${name} として置く`,
+      ]);
+    }
+  });
+
+  it("伏せない変数は、Variables にも Secrets にも置ける", () => {
+    for (const variables of [new Set<string>(), new Set(["WORKER_ENV_GITHUB_REPOSITORY"])]) {
+      const r = renderConfig(base(), FULL, variables);
+      assert.ok(r.ok);
+      assert.equal(r.config.vars["GITHUB_REPOSITORY"], "example-owner/example-repo");
+    }
+  });
+
+  it("古い頭の名前も Variables の判定に入る（WORKER_ENV_ に隠れて使わない名前も）", () => {
+    const r = renderConfig(
+      base(),
+      { ...FULL, WORKER_VAR_SLACK_USERS: "{}", WORKER_SECRET_SIGNAL_KY: "k" },
+      new Set(["WORKER_VAR_SLACK_USERS", "WORKER_SECRET_SIGNAL_KY", "WORKER_VAR_WIP_LIMIT_TOTAL"]),
+    );
+    assert.deepEqual(r.ok ? [] : r.errors, [
+      "WORKER_SECRET_SIGNAL_KY は表（src/core/env-names.ts）に無い名前（書き間違い？）",
+      `WORKER_SECRET_SIGNAL_KY が Variables にある。${LEAKED}Secrets に置く`,
+      `WORKER_VAR_SLACK_USERS が Variables にある。${LEAKED}Secrets に WORKER_ENV_SLACK_USERS として置く`,
+    ]);
+    const hidden = renderConfig(
+      base(),
+      { ...FULL, WORKER_VAR_WORKER_PUBLIC_URL: "https://old.example.test" },
+      new Set(["WORKER_VAR_WORKER_PUBLIC_URL"]),
+    );
+    assert.equal(hidden.ok, false);
+  });
+
+  it("古い頭（WORKER_VAR_・WORKER_SECRET_）も、同じ表の名前として受ける", () => {
+    const r = renderConfig(base(), {
+      ...FULL_LEGACY,
+      WORKER_SECRET_SIGNAL_KEY: "k1",
+      WORKER_VAR_WIP_LIMIT_TOTAL: "3",
+    });
+    assert.ok(r.ok);
+    const fresh = renderConfig(base(), {
+      ...FULL,
+      WORKER_ENV_SIGNAL_KEY: "k1",
+      WORKER_ENV_WIP_LIMIT_TOTAL: "3",
+    });
+    assert.ok(fresh.ok);
+    assert.deepEqual(r.config, fresh.config);
+    assert.deepEqual(r.secrets, fresh.secrets);
+    assert.deepEqual(r.names, fresh.names);
+    assert.ok(r.given.includes("WORKER_VAR_DIRECTOR_MODE"));
+  });
+
+  it("同じ名前が新旧の両方にあれば、新しい方を使う（古い方は確かめない）", () => {
+    const r = renderConfig(base(), {
+      ...FULL,
+      WORKER_VAR_DIRECTOR_MODE: "Live",
+      WORKER_ENV_SIGNAL_KEY: "new",
+      WORKER_SECRET_SIGNAL_KEY: "old",
+      WORKER_VAR_SIGNAL_KEY: "old",
+    });
+    assert.ok(r.ok);
+    assert.equal(r.config.vars["DIRECTOR_MODE"], "live");
+    assert.equal(r.secrets["SIGNAL_KEY"], "new");
+    assert.ok(!r.given.some((g) => g.startsWith("WORKER_VAR_") || g.startsWith("WORKER_SECRET_")));
   });
 
   it("元の設定のキューの終わりが知らない形なら止まる", () => {
@@ -389,46 +522,52 @@ describe("renderConfig", () => {
 });
 
 describe("valuesOf（ワークフローが渡す環境の Secrets・Variables）", () => {
-  it("両方の JSON を 1 つの表にする。渡されていなければ環境変数のまま", () => {
-    const { values, errors } = valuesOf({
+  it("両方の JSON を 1 つの表にし、Variables から来た名前を残す。渡されていなければ環境変数のまま", () => {
+    const { values, variables, errors } = valuesOf({
       GH_SECRETS: JSON.stringify({ WORKER_NAME: "w", github_token: "t" }),
-      GH_VARS: JSON.stringify({ WORKER_VAR_DIRECTOR_MODE: "live" }),
+      GH_VARS: JSON.stringify({ WORKER_ENV_DIRECTOR_MODE: "live" }),
       PATH: "/bin",
     });
     assert.deepEqual(errors, []);
     assert.equal(values["WORKER_NAME"], "w");
-    assert.equal(values["WORKER_VAR_DIRECTOR_MODE"], "live");
+    assert.equal(values["WORKER_ENV_DIRECTOR_MODE"], "live");
     assert.equal(values["PATH"], "/bin");
     assert.equal("GH_SECRETS" in values, false);
-    assert.deepEqual(valuesOf({ WORKER_NAME: "w" }).values, { WORKER_NAME: "w" });
+    assert.deepEqual([...variables], ["WORKER_ENV_DIRECTOR_MODE"]);
+    const local = valuesOf({ WORKER_NAME: "w", WORKER_ENV_SIGNAL_KEY: "k" });
+    assert.deepEqual(local.values, { WORKER_NAME: "w", WORKER_ENV_SIGNAL_KEY: "k" });
+    assert.equal(local.variables.size, 0);
   });
 
-  it("秘密の値を Variables に置いた・同じ名前が両方にあるときは誤り", () => {
+  it("同じ名前が両方にあるときは誤り。名前のログイン名は伏せる", () => {
     const { errors } = valuesOf({
-      GH_SECRETS: JSON.stringify({ WORKER_VAR_WORKER_PUBLIC_URL: "https://a.test" }),
+      GH_SECRETS: JSON.stringify({
+        WORKER_ENV_WORKER_PUBLIC_URL: "https://a.test",
+        WORKER_ENV_ROUTINE_FIRE_PORTS_EXAMPLE_USER: "[]",
+      }),
       GH_VARS: JSON.stringify({
-        WORKER_SECRET_SIGNAL_KEY: "k",
-        WORKER_VAR_WORKER_PUBLIC_URL: "https://b.test",
+        WORKER_ENV_WORKER_PUBLIC_URL: "https://b.test",
+        WORKER_ENV_ROUTINE_FIRE_PORTS_EXAMPLE_USER: "[]",
       }),
     });
     assert.deepEqual(errors, [
-      "WORKER_SECRET_SIGNAL_KEY が Variables にある（値がログに出る）。Secrets に置く",
-      "WORKER_VAR_WORKER_PUBLIC_URL が Secrets と Variables の両方にある。1 つにする",
+      "WORKER_ENV_ROUTINE_FIRE_PORTS_<…> が Secrets と Variables の両方にある。1 つにする",
+      "WORKER_ENV_WORKER_PUBLIC_URL が Secrets と Variables の両方にある。1 つにする",
     ]);
   });
 
-  it("人ごとの口を Variables に置いたときは誤り。名前のログイン名は伏せる", () => {
-    const { errors } = valuesOf({
-      GH_SECRETS: JSON.stringify({ WORKER_SECRET_ROUTINE_FIRE_PORTS_EXAMPLE_USER: "[]" }),
+  it("Variables の名前は、renderConfig で置き場を確かめる", () => {
+    const { values, variables, errors } = valuesOf({
+      GH_SECRETS: JSON.stringify(without(FULL, "WORKER_ENV_GITHUB_REPOSITORY")),
       GH_VARS: JSON.stringify({
-        ROUTINE_FIRE_PORTS_BY_LOGIN: "{}",
-        WORKER_SECRET_ROUTINE_FIRE_PORTS_EXAMPLE_USER: "[]",
+        WORKER_ENV_GITHUB_REPOSITORY: "example-owner/example-repo",
+        WORKER_ENV_STATE_READ_KEY: "k",
       }),
     });
-    assert.deepEqual(errors, [
-      "ROUTINE_FIRE_PORTS_BY_LOGIN が Variables にある（値がログに出る）。Secrets に置く",
-      "WORKER_SECRET_ROUTINE_FIRE_PORTS_<…> が Variables にある（値がログに出る）。Secrets に置く",
-      "WORKER_SECRET_ROUTINE_FIRE_PORTS_<…> が Secrets と Variables の両方にある。1 つにする",
+    assert.deepEqual(errors, []);
+    const r = renderConfig(base(), values, variables);
+    assert.deepEqual(r.ok ? [] : r.errors, [
+      `WORKER_ENV_STATE_READ_KEY が Variables にある。${LEAKED}Secrets に WORKER_ENV_STATE_READ_KEY として置く`,
     ]);
   });
 
@@ -437,6 +576,41 @@ describe("valuesOf（ワークフローが渡す環境の Secrets・Variables）
     assert.deepEqual(valuesOf({ GH_SECRETS: "{" }).errors, [
       "GH_SECRETS が JSON のオブジェクトでない",
     ]);
+  });
+});
+
+describe("legacyNames・legacySummary（古い名前の知らせ）", () => {
+  it("古い頭の名前だけを、名前の順に並べる。空の値と WORKER_ENV_ は入れない。ログイン名は伏せる", () => {
+    assert.deepEqual(
+      legacyNames({
+        ...FULL,
+        WORKER_VAR_WIP_LIMIT_TOTAL: "3",
+        WORKER_SECRET_SIGNAL_KEY: "k",
+        WORKER_VAR_DIRECTOR_MODE: "live",
+        WORKER_VAR_FIRE_LIMIT: " ",
+        WORKER_SECRET_ROUTINE_FIRE_PORTS_EXAMPLE_USER: "[]",
+        WORKER_SECRET_ROUTINE_FIRE_PORTS_OTHER: "[]",
+      }),
+      [
+        "WORKER_SECRET_ROUTINE_FIRE_PORTS_<…>",
+        "WORKER_SECRET_SIGNAL_KEY",
+        "WORKER_VAR_DIRECTOR_MODE",
+        "WORKER_VAR_WIP_LIMIT_TOTAL",
+      ],
+    );
+    assert.deepEqual(legacyNames(FULL), []);
+  });
+
+  it("まとめには名前だけを出す。古い名前が無ければ何も出さない", () => {
+    assert.equal(legacySummary([]), "");
+    const text = legacySummary(
+      legacyNames({ ...FULL_LEGACY, WORKER_SECRET_SIGNAL_KEY: "secret-value" }),
+    );
+    assert.match(text, /^## Worker の値の古い名前\n/);
+    assert.match(text, /`WORKER_ENV_<名前>`/);
+    assert.match(text, /`WORKER_SECRET_SIGNAL_KEY`・`WORKER_VAR_DIRECTOR_MODE`/);
+    for (const v of Object.values(FULL_LEGACY)) assert.ok(!text.includes(v ?? ""), v);
+    assert.ok(!text.includes("secret-value"));
   });
 });
 
@@ -464,6 +638,13 @@ describe("parseArgs", () => {
     assert.deepEqual(
       parseArgs(["--out", "out/wrangler.x.local.jsonc"]).out,
       "out/wrangler.x.local.jsonc",
+    );
+  });
+
+  it("まとめのファイルを受ける", () => {
+    assert.equal(
+      parseArgs(["--summary-out", "/tmp/run/summary.md"]).summaryOut,
+      "/tmp/run/summary.md",
     );
   });
 

@@ -67,10 +67,10 @@ Issue が人の番に入ったら、対応する人に DM を送ります。1 �
 ## 持ち主がすること
 
 1. Slack の App を作ります（https://api.slack.com/apps の「Create New App」）。「OAuth & Permissions」の Bot Token Scopes に `chat:write` と `im:write` を足し、ワークスペースに入れます。「App Home」で Messages Tab を有効にします（DM を App とのメッセージに出すため）。
-2. bot のトークン（`xoxb-` で始まる）を、Worker の GitHub の環境の Secrets に `WORKER_SECRET_SLACK_BOT_TOKEN` で置きます（[deploy.md](deploy.md)）。ファイルには書きません。
+2. bot のトークン（`xoxb-` で始まる）を、Worker の GitHub の環境の Secrets に `WORKER_ENV_SLACK_BOT_TOKEN` で置きます（[deploy.md](deploy.md)）。ファイルには書きません。
 
 3. まとめを出すチャンネルに App を招きます（チャンネルで `/invite @<App の名前>`）。
-4. 次の 2 つを、環境の Secrets に `WORKER_VAR_<名前>` で置き、配ります。漏れてもなりすましや書き込みはできないので Worker の変数ですが、人のログイン名と Slack の ID を公開のリポジトリにもログにも出さないよう、Variables ではなく Secrets に置きます（`WORKER_SECRET_` に置くと、配りが止まります）。
+4. 次の 2 つを、環境の Secrets に `WORKER_ENV_<名前>` で置き、配ります。漏れてもなりすましや書き込みはできないので Worker の変数ですが、人のログイン名と Slack の ID を公開のリポジトリにもログにも出さないよう、Variables ではなく Secrets に置きます（Variables に置くと、配りが止まります）。
 
    | 名前                   | 形                                                                  | 例（作り物）              |
    | ---------------------- | ------------------------------------------------------------------- | ------------------------- |

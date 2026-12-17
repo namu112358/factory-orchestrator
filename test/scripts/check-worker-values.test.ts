@@ -23,7 +23,7 @@ describe("checkValues", () => {
     assert.match(r.report, /置き場: GitHub の環境だけ/);
   });
 
-  it("Cloudflare にだけある変数があれば 2。移す先の名前を、表の種類で出す", () => {
+  it("Cloudflare にだけある変数があれば 2。移す先の名前と置き場を、表で出す", () => {
     const r = checkValues(
       bindings([
         ["plain_text", "WIP_LIMIT_TOTAL"],
@@ -34,16 +34,19 @@ describe("checkValues", () => {
       names([], required),
     );
     assert.equal(r.code, 2);
-    assert.match(r.report, /WIP_LIMIT_TOTAL → WORKER_VAR_WIP_LIMIT_TOTAL/);
-    assert.match(r.report, /SLACK_BOT_TOKEN → WORKER_SECRET_SLACK_BOT_TOKEN/);
-    assert.match(r.report, /SLACK_USERS → WORKER_VAR_SLACK_USERS/);
-    assert.match(r.report, /SLACK_DIGEST_CHANNEL → WORKER_VAR_SLACK_DIGEST_CHANNEL/);
+    assert.match(r.report, /WIP_LIMIT_TOTAL → Variables の WORKER_ENV_WIP_LIMIT_TOTAL/);
+    assert.match(r.report, /SLACK_BOT_TOKEN → Secrets の WORKER_ENV_SLACK_BOT_TOKEN/);
+    assert.match(r.report, /SLACK_USERS → Secrets の WORKER_ENV_SLACK_USERS/);
+    assert.match(r.report, /SLACK_DIGEST_CHANNEL → Secrets の WORKER_ENV_SLACK_DIGEST_CHANNEL/);
   });
 
   it("必ず要る秘密の値がどこにも無ければ 2", () => {
     const r = checkValues(bindings([]), names([], []));
     assert.equal(r.code, 2);
-    assert.match(r.report, /GitHub の環境にも Cloudflare にも無いもの（止める）: .*SIGNAL_KEY/);
+    assert.match(
+      r.report,
+      /GitHub の環境にも Cloudflare にも無いもの（止める）: .*SIGNAL_KEY.*。環境の Secrets に WORKER_ENV_<名前> として置く/,
+    );
   });
 
   it("Cloudflare にだけある秘密の値は止めずに出す。人ごとの名前は前置きだけ", () => {
@@ -57,7 +60,7 @@ describe("checkValues", () => {
     assert.equal(r.code, 0);
     assert.match(r.report, /Cloudflare にだけある秘密の値（止めない）/);
     assert.match(r.report, /ROUTINE_FIRE_PORTS_<…>/);
-    assert.match(r.report, /ROUTINE_FIRE_PORTS_<…> → ROUTINE_FIRE_PORTS_BY_LOGIN/);
+    assert.match(r.report, /ROUTINE_FIRE_PORTS_<…> → Secrets の ROUTINE_FIRE_PORTS_BY_LOGIN/);
     assert.ok(!r.report.includes("example-user"), "ログイン名を出さない");
     assert.ok(!r.report.includes("置き場: GitHub の環境だけ"));
   });
@@ -77,7 +80,7 @@ describe("checkValues", () => {
     );
   });
 
-  it("Cloudflare にだけある秘密の値は、表の種類に合う移し先を出す", () => {
+  it("Cloudflare にだけある秘密の値は、表に合う移し先を出す", () => {
     const r = checkValues(
       bindings([
         ...required.map((n): [string, string] => ["secret_text", n]),
@@ -89,7 +92,7 @@ describe("checkValues", () => {
     assert.equal(r.code, 0);
     assert.match(
       r.report,
-      /AXIOM_DOMAIN → WORKER_VAR_AXIOM_DOMAIN・AXIOM_TOKEN → WORKER_SECRET_AXIOM_TOKEN/,
+      /AXIOM_DOMAIN → Variables の WORKER_ENV_AXIOM_DOMAIN・AXIOM_TOKEN → Secrets の WORKER_ENV_AXIOM_TOKEN/,
     );
   });
 

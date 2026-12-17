@@ -45,7 +45,7 @@ Issue ごとに、だれの Routine に頼むかを決めます。上から順�
 | `WIP_LIMIT_TOTAL`            | 無し | 全体の作業中の上限（1 から 9999 の整数）。置くと、人ごとの空きがあっても、全体でこれ以上は通さない。数え方は人ごとの枠と同じ          |
 | `WIP_LIMIT_REFINE_PER_OWNER` | `3`  | 人ごとのリファインメントの枠の上限（1 から 9999 の整数。plan だけ。Issue #204）。置くと、`WIP_LIMIT_PER_OWNER` は実装の枠の上限になる |
 
-どちらも秘密でない、任意の設定の値です。合わない値は使わずに既定にし、Worker の記録（`console.error`）に出します（同じ値については 1 回だけ）。`wrangler.jsonc` には書かず、Worker の GitHub の環境に `WORKER_VAR_<名前>` で置きます（[deploy.md](deploy.md)）。今までの「全体で 3 件」と同じ動きにしたいときは `WIP_LIMIT_TOTAL` を `3` にします。
+どちらも秘密でない、任意の設定の値です。合わない値は使わずに既定にし、Worker の記録（`console.error`）に出します（同じ値については 1 回だけ）。`wrangler.jsonc` には書かず、Worker の GitHub の環境の Variables に `WORKER_ENV_<名前>` で置きます（[deploy.md](deploy.md)）。今までの「全体で 3 件」と同じ動きにしたいときは `WIP_LIMIT_TOTAL` を `3` にします。
 
 ## 人ごとの起動の口
 
@@ -172,7 +172,7 @@ Routine の起動の API は、1 つの口で 1 時間に約 30 回までです�
 | ---------------------- | ---- | ---------------------------------------------------------------------------------------------------------------- |
 | `ACCOUNT_REST_MINUTES` | `60` | 使用量の上限で休んだとみなしたアカウントの休みの長さ（分。1 から 1440 の整数）。合わない値は既定にし、記録に出す |
 
-`ACCOUNT_REST_MINUTES` は秘密でない任意の設定の値です（`wrangler.jsonc` には書かず、Worker の GitHub の環境に `WORKER_VAR_<名前>` で置く。[deploy.md](deploy.md)）。
+`ACCOUNT_REST_MINUTES` は秘密でない任意の設定の値です（`wrangler.jsonc` には書かず、Worker の GitHub の環境の Variables に `WORKER_ENV_<名前>` で置く。[deploy.md](deploy.md)）。
 
 ### 口を登録する手順（人の作業）
 
@@ -190,9 +190,9 @@ Routine の起動の API は、1 つの口で 1 時間に約 30 回までです�
    ```
 
 3. Worker の GitHub の環境の Secrets の `ROUTINE_FIRE_PORTS_BY_LOGIN` に、ログイン名を鍵にして、その人の並びを足し、配ります（例: `{"dev-a": [ … ], "dev-b": [ … ]}`。[deploy.md](deploy.md)）。配りが、人ごとの秘密の値 `ROUTINE_FIRE_PORTS_<名前>` に分けて入れます。名前は、ログイン名を大文字にし `-` を `_` に替えたものです（例: `dev-a` → `ROUTINE_FIRE_PORTS_DEV_A`。GitHub のログイン名に `_` は使えないので、重ならない）。
-   - 人ごとに `WORKER_SECRET_ROUTINE_FIRE_PORTS_<名前>` で置くと、配りの前に止まります。配りは環境の Secrets をまるごと渡し、GitHub は Secrets の名前（値は伏せる）をステップの頭の公開のログに出すので、名前にログイン名を入れないためです。配りのまとめにも、ログイン名を出しません。
+   - 人ごとに `WORKER_ENV_ROUTINE_FIRE_PORTS_<名前>` で置くと、配りの前に止まります。配りは環境の Secrets をまるごと渡し、GitHub は Secrets の名前（値は伏せる）をステップの頭の公開のログに出すので、名前にログイン名を入れないためです。配りのまとめにも、ログイン名を出しません。
 4. 人を足す・口を替えるときは、`ROUTINE_FIRE_PORTS_BY_LOGIN` のその人の鍵だけを書き換えて配ります。外すときは、その人の鍵を消して配り、Cloudflare の秘密の値も消します（`npx wrangler secret delete ROUTINE_FIRE_PORTS_DEV_A`。配りは秘密の値を消さないため。Cloudflare の文書の「Wrangler will not delete your secrets … unless you run `wrangler secret delete <key>`」）。
-5. 既定の口に控えを足すときは、同じ形の並びを `ROUTINE_FIRE_PORTS_DEFAULT`（環境では `WORKER_SECRET_ROUTINE_FIRE_PORTS_DEFAULT`）に入れます（1 つめは `ROUTINE_FIRE_URL`・`ROUTINE_FIRE_TOKEN` のまま）。そのため、ログイン名が `default` の人は登録できません（`ROUTINE_FIRE_PORTS_BY_LOGIN` の鍵にも使えない）。
+5. 既定の口に控えを足すときは、同じ形の並びを `ROUTINE_FIRE_PORTS_DEFAULT`（環境では Secrets の `WORKER_ENV_ROUTINE_FIRE_PORTS_DEFAULT`）に入れます（1 つめは `ROUTINE_FIRE_URL`・`ROUTINE_FIRE_TOKEN` のまま）。そのため、ログイン名が `default` の人は登録できません（`ROUTINE_FIRE_PORTS_BY_LOGIN` の鍵にも使えない）。
 6. 合わない値は使わず、Worker の記録（`console.error`）に、同じ値については 1 回だけ出します。人は名前の順で何人めか、口は何番めかだけを出します（ログイン名・URL・トークンは出しません）。
    - 値が JSON として読めない・口が 1 つも無い・使える口が 1 つも無い: その人は「登録はあるが使える口が無い」とし、既定の口では起動せず（既定の口はほかの人のアカウント）、起動せずに人の番にします（`routine_fire_attempts` の `detail` は `no-routine`）。ほかの人には響きません。
    - 名前の形が合わない（大文字・数字・`_` でない）: だれの値か分からないので、だれの登録にもしません。
@@ -203,7 +203,7 @@ Routine の起動の API は、1 つの口で 1 時間に約 30 回までです�
 | ---------------------- | ---- | ------------------------------------------------------------------------ |
 | `FIRE_PORTS_PER_OWNER` | `3`  | 1 人の口の数の上限（1 から 99 の整数）。合わない値は既定にし、記録に出す |
 
-`FIRE_PORTS_PER_OWNER` は秘密でない任意の設定の値です（`wrangler.jsonc` には書かず、Worker の GitHub の環境に `WORKER_VAR_<名前>` で置く。[deploy.md](deploy.md)）。
+`FIRE_PORTS_PER_OWNER` は秘密でない任意の設定の値です（`wrangler.jsonc` には書かず、Worker の GitHub の環境の Variables に `WORKER_ENV_<名前>` で置く。[deploy.md](deploy.md)）。
 
 手元の `wrangler dev` で人ごとの口を試すとき: `wrangler.jsonc` に `secrets` があると、Wrangler は `.dev.vars`・`.env` から、`secrets.required` か `vars` にある名前だけを読み、ほかの名前は捨てます（Cloudflare の文書 [Secrets の「Local development with secrets」](https://developers.cloudflare.com/workers/configuration/secrets/#local-development-with-secrets) の「Undeclared keys that are not in `secrets.required` or `vars` are excluded」。原稿は `cloudflare/cloudflare-docs` の `src/content/partials/workers/secrets-in-dev.mdx`）。そのため、手元では `wrangler.jsonc` の `secrets.required` に試す名前（`ROUTINE_FIRE_PORTS_DEV_A` など）を一時的に足し、値は `.dev.vars`（`.gitignore` 済み）にエディタで書きます。トークンをコマンドの引数（`--var` など）で渡すと、シェルの履歴に残るので使いません。足した名前は commit しません（足したままデプロイすると、その秘密の値が無い限り `wrangler deploy` が止まる）。
 

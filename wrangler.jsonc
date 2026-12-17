@@ -70,7 +70,7 @@
     "GITHUB_API_URL": "https://api.github.com",
   },
 
-  // 下の任意の設定は、ここには書かず、Worker の GitHub の環境に WORKER_VAR_<名前>（秘密の値は WORKER_SECRET_<名前>）で置く
+  // 下の任意の設定は、ここには書かず、Worker の GitHub の環境に WORKER_ENV_<名前> で置く（Secrets か Variables かは docs/deploy.md）
   // （名前は src/core/env-names.ts。docs/deploy.md）。
   // 名前の設定（ISSUE_BRANCH・ROUTINE_PR_AUTHOR・BASE_BRANCH・CI_CHECK_NAMES）は任意で、ここには書かない（無ければ今の値）。
   // 一覧と入れ方は docs/naming.md（Issue #121）
@@ -87,7 +87,7 @@
   // Axiom へ流す設定（AXIOM_DOMAIN・AXIOM_DATASET_LOGS・AXIOM_DATASET_TRACES・AXIOM_DATASET_METRICS）と AXIOM_TOKEN も
   // 任意の秘密の値で、ここには書かない（1 つでも無ければ流さない。Issue #320。docs/axiom.md）
 
-  // 秘密の値の名前だけを書く（値は Worker の GitHub の環境に WORKER_SECRET_<名前> で置く。docs/deploy.md）。
+  // 秘密の値の名前だけを書く（値は Worker の GitHub の環境の Secrets に WORKER_ENV_<名前> で置く。docs/deploy.md）。
   // 読み取りの GITHUB_READ_TOKEN は、ここには書かない（無ければ指揮が GitHub を読めず、何も決めない。毎時の突き合わせも飛ばして
   // 記録に残す。docs/director.md）。
   // 人の番の Slack の知らせ（Issue #71。docs/slack.md）の SLACK_BOT_TOKEN・SLACK_USERS（ログイン名 → 利用者の ID の JSON）・

@@ -112,14 +112,21 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
     );
   });
 
-  it("Worker の URL は、Secrets と Variables のどちらに置いても読む", () => {
+  it("Worker の URL は、新しい名前（Secrets）を先に読み、移す間は古い名前も読む", () => {
     const reads = worker.match(/WORKER_PUBLIC_URL: \$\{\{.*\}\}/g) ?? [];
     assert.equal(reads.length, 3);
     for (const r of reads)
       assert.equal(
         r,
-        "WORKER_PUBLIC_URL: ${{ secrets.WORKER_VAR_WORKER_PUBLIC_URL || vars.WORKER_VAR_WORKER_PUBLIC_URL }}",
+        "WORKER_PUBLIC_URL: ${{ secrets.WORKER_ENV_WORKER_PUBLIC_URL || secrets.WORKER_VAR_WORKER_PUBLIC_URL || vars.WORKER_VAR_WORKER_PUBLIC_URL }}",
       );
+  });
+
+  it("古い名前のまとめは、estimate の設定を作る段だけが出す", () => {
+    const renders = all.filter((s) => s.includes("render-wrangler-config.ts"));
+    const withSummary = renders.filter((s) => s.includes('--summary-out "$GITHUB_STEP_SUMMARY"'));
+    assert.equal(withSummary.length, 1);
+    assert.ok(steps(j.get("estimate") ?? "").includes(withSummary[0] ?? ""));
   });
 
   it("配りの出力の束ねの表に、変数の値（長い値の頭も）を出さない", () => {
