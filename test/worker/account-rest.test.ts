@@ -3,10 +3,13 @@
  * 受け口から指揮・起動の受け手・/claim まで流す。外は偽の /fire（口ごとに分ける）と偽の GitHub だけ。
  * ログイン名・URL・トークン・アカウントの名前はすべて作り物。
  */
+import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { START_DEADLINE_MS } from "../../src/core/rules.ts";
+import type { RestNotice, SlackNotice } from "../../src/core/slack.ts";
+import type { Director } from "../../src/director.ts";
 import { handleState } from "../../src/state.ts";
 import { clearRecords, Factory, MIN, rows } from "./support/factory.ts";
 import { FakeFire } from "./support/fake-fire.ts";
@@ -229,5 +232,176 @@ describe("account を書かない人は今と同じ", () => {
     expect((await state(f)).body.accountRests).toEqual([]);
     await start(f, 30842);
     expect(await firedPorts(30842)).toEqual(["login:dev-a"]);
+  });
+});
+
+/** 指揮が知らせのキューに渡す口を差し替え、渡した休みの知らせを箱に入れる（人待ちの DM は数えない） */
+async function restBox(f: Factory) {
+  const box = { notices: [] as RestNotice[], restCalls: 0 };
+  await runInDurableObject(f.stub, (instance: Director) => {
+    (instance as unknown as { notify: (n: SlackNotice[]) => Promise<void> }).notify = async (
+      notices,
+    ) => {
+      const rests = notices.filter((n): n is RestNotice => n.kind === "rest");
+      if (rests.length > 0) box.restCalls++;
+      box.notices.push(...rests);
+    };
+  });
+  return box;
+}
+
+/** 指揮の全部休みの行（Issue #326） */
+const restSpells = (f: Factory) =>
+  runInDurableObject(f.stub, (_instance: Director, state) =>
+    state.storage.sql
+      .exec<{ owner: string; id: string; queued: number }>(
+        "SELECT owner, id, queued FROM rest_notices ORDER BY owner",
+      )
+      .toArray(),
+  );
+
+const restRows = async () =>
+  (
+    await env.DB.prepare(
+      "SELECT id, kind, issue, result, detail FROM slack_notices WHERE kind = 'rest' ORDER BY id",
+    ).all()
+  ).results;
+
+describe("どのアカウントも休みになったら、持ち主に 1 回だけ知らせる（Issue #326）", () => {
+  it("全部休みに入ったとき 1 回だけ渡し、休みが続く間（見直し・試した回の失敗で休みが延びる）は 2 回めを出さない", async () => {
+    const f = await Factory.create("live");
+    setup(f);
+    const box = await restBox(f);
+    await twoUnclaimed(f, 32601);
+    // 1 つめのアカウントだけの休みでは知らせない
+    expect(box.notices).toEqual([]);
+    expect(await restSpells(f)).toEqual([]);
+
+    await start(f, 32602);
+    await f.advance(START_DEADLINE_MS);
+    await f.settle();
+    await f.advance(START_DEADLINE_MS);
+    const allAt = f.now;
+    await f.settle();
+    const rests = (await state(f)).body.accountRests;
+    expect(rests.map((r) => r.account)).toEqual(["a1", "a2"]);
+    const earliest = Math.min(...rests.map((r) => r.until));
+    expect(box.notices).toEqual([
+      {
+        kind: "rest",
+        id: expect.stringMatching(/^account-rest:dev-a:\d+$/),
+        owner: "dev-a",
+        until: earliest,
+      },
+    ]);
+    const id = box.notices[0]?.id ?? "";
+    const since = Number(id.split(":").at(-1));
+    expect(since).toBeGreaterThan(allAt - START_DEADLINE_MS);
+    expect(since).toBeLessThanOrEqual(f.now);
+    expect(await restSpells(f)).toEqual([{ owner: "dev-a", id, queued: 1 }]);
+
+    // 見直しをくり返しても 2 回めは出ない
+    await start(f, 32603);
+    await f.settle();
+    expect(box.restCalls).toBe(1);
+
+    // 休みの終わりに試した回も取る知らせが来ず、休みが延びても 2 回めは出ない
+    await f.advanceTo(earliest);
+    await f.settle();
+    await f.advance(START_DEADLINE_MS);
+    await f.settle();
+    const later = (await state(f)).body.accountRests;
+    expect(later.map((r) => r.account)).toEqual(["a1", "a2"]);
+    expect(Math.max(...later.map((r) => r.until))).toBeGreaterThan(earliest);
+    expect(box.restCalls).toBe(1);
+    expect(box.notices.map((n) => n.id)).toEqual([id]);
+  });
+
+  it("どれかの休みが解けた後に、また全部休みになると、新しい ID で 1 回出る", async () => {
+    const f = await Factory.create("live");
+    setup(f);
+    const box = await restBox(f);
+    await twoUnclaimed(f, 32611);
+    await twoUnclaimed(f, 32612);
+    expect(box.notices).toHaveLength(1);
+    const first = box.notices[0]?.id;
+    const rests = (await state(f)).body.accountRests;
+    const latest = Math.max(...rests.map((r) => r.until));
+
+    // どちらの休みの終わりも過ぎた後、1 つめのアカウントの口で起動した回が取れて、a1 の休みが解ける
+    await f.advanceTo(latest);
+    await start(f, 32613);
+    expect(await firedPorts(32613)).toEqual(["login:dev-a"]);
+    expect(await f.claim(32613, 1, "session-32613")).toMatchObject({ claimed: true });
+    await f.settle();
+    expect((await state(f)).body.accountRests.map((r) => r.account)).toEqual(["a2"]);
+    expect(await restSpells(f)).toEqual([]);
+    expect(box.notices).toHaveLength(1);
+
+    // a1 がまた休みになる（a2 は終わりを過ぎても行が残るので休みとして数える）→ 新しい ID で 1 回
+    await twoUnclaimed(f, 32614);
+    expect((await state(f)).body.accountRests.map((r) => r.account)).toEqual(["a1", "a2"]);
+    expect(box.notices).toHaveLength(2);
+    expect(box.notices[1]?.id).not.toBe(first);
+    expect(box.notices[1]).toMatchObject({ kind: "rest", owner: "dev-a" });
+  });
+
+  it("知らせのキューに渡せなければ、行を残して次に渡し直す（同じ ID）", async () => {
+    const f = await Factory.create("live");
+    setup(f);
+    const box = { ids: [] as string[], fail: true };
+    await runInDurableObject(f.stub, (instance: Director) => {
+      (instance as unknown as { notify: (n: SlackNotice[]) => Promise<void> }).notify = async (
+        notices,
+      ) => {
+        if (box.fail) throw new Error("知らせのキューに渡せない（試験）");
+        for (const n of notices) if (n.kind === "rest") box.ids.push(n.id);
+      };
+    });
+    await twoUnclaimed(f, 32621);
+    await twoUnclaimed(f, 32622);
+    expect(box.ids).toEqual([]);
+    const [spell] = await restSpells(f);
+    expect(spell).toMatchObject({ owner: "dev-a", queued: 0 });
+    box.fail = false;
+    await start(f, 32623);
+    await f.settle();
+    expect(box.ids).toEqual([spell?.id]);
+    expect(await restSpells(f)).toEqual([{ owner: "dev-a", id: spell?.id, queued: 1 }]);
+  });
+
+  it("影では送らず、送るはずだった記録を D1 に残す（skipped・not-live）", async () => {
+    const f = await Factory.create("live");
+    setup(f);
+    const box = await restBox(f);
+    await twoUnclaimed(f, 32631);
+    // 2 つめのアカウントの 2 回めの起動まで live で進め、期限切れを影で受ける
+    await start(f, 32632);
+    await f.advance(START_DEADLINE_MS);
+    await f.settle();
+    expect(await firedPorts(32632)).toEqual(["login:dev-a#2", "login:dev-a#2"]);
+    f.mode = "shadow";
+    await f.advance(START_DEADLINE_MS);
+    await f.settle();
+    expect((await state(f)).body.accountRests.map((r) => r.account)).toEqual(["a1", "a2"]);
+    expect(box.notices).toEqual([]);
+    const [spell] = await restSpells(f);
+    expect(spell).toMatchObject({ owner: "dev-a", queued: 1 });
+    expect(spell?.id).toMatch(/^account-rest:dev-a:\d+$/);
+    expect(await restRows()).toEqual([
+      { id: spell?.id, kind: "rest", issue: null, result: "skipped", detail: "not-live" },
+    ]);
+  });
+
+  it("account を書かない人は、休みにならないので知らせない", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = {
+      ROUTINE_FIRE_PORTS_DEV_A: JSON.stringify([{ url: URL_1, token: "test-token-1" }]),
+      WIP_LIMIT_PER_OWNER: "9",
+    };
+    const box = await restBox(f);
+    await twoUnclaimed(f, 32641);
+    expect(box.notices).toEqual([]);
+    expect(await restSpells(f)).toEqual([]);
   });
 });

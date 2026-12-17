@@ -98,3 +98,25 @@ export function allRestingUntil(
   }
   return until;
 }
+
+/**
+ * 持ち主の口のアカウントが、どれも休みか（Issue #326。休みの知らせを 1 回だけ出す「ひと続き」の判定）。
+ * accounts: 持ち主の口の帳面のアカウント（core/ports.ts の ownerAccounts。account を書いていない口は null）・
+ * resting: 休みの行（account_rests）があるアカウントの名前。休みの終わりを過ぎて試している最中のアカウントも、行が消える
+ * （lift）までは休みとして数える（試した回が失敗して休みが延びるたびに、知らせ直さないため）。
+ * 口が無い・account を書いていない口が 1 つでもある（休みにならない口がある）なら偽
+ */
+export function allAccountsResting(
+  accounts: readonly (string | null)[],
+  resting: ReadonlySet<string>,
+): boolean {
+  return accounts.length > 0 && accounts.every((a) => a !== null && resting.has(a));
+}
+
+/**
+ * 休みの知らせの ID（Issue #326）。owner: 持ち主（小文字のログイン名。既定の口は null）・since: 全部休みに入った時刻。
+ * 休みが続く間は変わらない（休みが延びても入った時刻は同じ）。どれかの休みが解けた後に、また全部休みになれば替わる
+ */
+export function restNoticeId(owner: string | null, since: number): string {
+  return `account-rest:${owner ?? ""}:${since}`;
+}

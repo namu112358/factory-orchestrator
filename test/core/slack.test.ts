@@ -27,6 +27,7 @@ import {
   queueStats,
   REASON_TEXT,
   remindId,
+  restDmText,
   SLACK_MAX_ATTEMPTS,
   slackError,
   slackUsersBroken,
@@ -389,6 +390,28 @@ describe("キューの中身", () => {
     );
     assert.ok(isSlackNotice({ kind: "digest", id: digestId(T), at: T, ...d }));
     assert.ok(!isSlackNotice({ kind: "digest", id: digestId(T), at: T, count: 0, groups: [] }));
+  });
+});
+
+describe("アカウントの休みの知らせ（Issue #326）", () => {
+  it("kind rest の形を見分ける。持ち主は文字列か null・until は数", () => {
+    assert.ok(
+      isSlackNotice({ kind: "rest", id: "account-rest:alice:1", owner: "alice", until: T }),
+    );
+    assert.ok(isSlackNotice({ kind: "rest", id: "account-rest::1", owner: null, until: T }));
+    assert.ok(!isSlackNotice({ kind: "rest", id: "x", owner: "alice", until: String(T) }));
+    assert.ok(!isSlackNotice({ kind: "rest", id: "x", owner: "alice", until: Number.NaN }));
+    assert.ok(!isSlackNotice({ kind: "rest", id: "x", owner: "alice" }));
+    assert.ok(!isSlackNotice({ kind: "rest", id: "x", owner: "", until: T }));
+    assert.ok(!isSlackNotice({ kind: "rest", id: "x", owner: 3, until: T }));
+    assert.ok(!isSlackNotice({ kind: "rest", id: "", owner: "alice", until: T }));
+  });
+
+  it("文面に、いちばん早く休みが解ける時刻が入る", () => {
+    const text = restDmText({ until: T });
+    assert.match(text, /休み/);
+    assert.ok(text.includes(new Date(T).toISOString()));
+    assert.ok(text.includes(`<!date^${Math.floor(T / 1000)}^`));
   });
 });
 

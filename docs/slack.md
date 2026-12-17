@@ -38,18 +38,24 @@ Issue が人の番に入ったら、対応する人に DM を送ります。1 �
 - **送る・送らない**: 人の番・Approve 待ち・待ちの列の**どれか**が 1 件以上なら送ります。3 つとも 0 件なら送りません（`runDigest` の答えは `empty`）。作業中の本数だけがあるときも送りません。
 - **開き直した PR**（Issue #225）: 人が閉じて開き直した係の PR が、チェックが通っているのに開き直した後に頭の commit が替わっていない（Mergify の列に戻っていない）とき、係は人待ちにして、理由 `reopened`（文は「開き直した PR が Mergify の列に戻っていない（土台を取り込むか、空でない commit を積む）」）で DM を送り、毎時のまとめにも同じ文を出します（[director.md](director.md) の「閉じて開き直した係の PR」）。
 - **マージされたが開いたままの Issue**（Issue #310）: 係の回が作った PR が、Issue を閉じる結び方をせずにマージされ、Issue が開いたままのとき、係は人待ちにして、理由 `pr-merged`（文は「PR はマージされたが Issue が開いたまま」）で DM を送り、毎時のまとめにも同じ文を出します（[human-wait.md](human-wait.md) の `pr-merged`）。
+- **どのアカウントも休みになった知らせ**（Issue #326）: ある人（持ち主）の口のアカウントが、どれも使用量の上限で休みになったとき（[routines.md](routines.md) の「使用量の上限で休んだアカウントの口を飛ばす」）、その人に DM を 1 回だけ送ります（文は「起動の口のアカウントが、どれも使用量の上限で休みになりました」と、いちばん早く休みが解ける時刻。時刻は Slack の日時の書き方で、読む人の時間帯で出る）。
+  - **いつ**: 指揮がアカウントを休ませた直後に、その持ち主の口の帳面のアカウントが、どれも休みの行（`account_rests`）を持つかを見ます（`src/core/account-rest.ts` の `allAccountsResting`）。休みの終わりを過ぎて試している最中のアカウントも、行が消える（試した回で取れて休みが解ける）までは休みとして数えます。`account` を書いていない口が 1 つでもある人は、全部休みになりません。
+  - **1 回だけの決め方**: 全部休みに入ったら、指揮の SQLite の `rest_notices`（持ち主ごとに 1 行）に、入った時刻と知らせの ID（`account-rest:<持ち主>:<入った時刻>`）を書きます。全部休みの間は行を作り直さないので、見直しをくり返しても・試した回が失敗して休みが延びても、2 回めは出ません。どれかのアカウントの休みが解けたら行を消し、次に全部休みになれば新しい ID で 1 回出ます。休みが解けたときの知らせは出しません。
+  - **だれに**: 持ち主のログイン名から `SLACK_USERS` で Slack の ID を引きます（GitHub は読まない）。持ち主なし（`ROUTINE_FIRE_PORTS_DEFAULT` の口）・`SLACK_USERS` に対応が無いときは送らず、`skipped`（`no-slack-user`）で残します。
+  - キューへの渡し方は人の番の DM と同じです（渡せなければ行を残して、次の書き込みかアラームで渡し直す。受け手が ID で重複を捨てる）。429・5xx の受け直しも同じです。
+  - **影**のとき（`DIRECTOR_MODE` が `live` でない）は、指揮が送らずに、送るはずだった記録（`kind` `rest`・`skipped`・`not-live`）を D1 に残します。受け手に届いたときも、影なら送らずに同じく残します。
 - 文面に入れるのは、Issue の番号・題・理由・Issue と PR の URL だけです（本文・コードは入れない。題の `<`・`>`・`&` は逃がし、メンションを効かせない）。
 - Slack が 429 を返したら `Retry-After` を待って受け直します。5xx・通信の失敗は間を空けて受け直します。やり直しても無駄な答え（`channel_not_found`・`not_in_channel`・`invalid_auth` など）と、受け直しの上限（20 回）では、あきらめて D1 に残します。
 - `DIRECTOR_MODE` が `live` でないとき・`SLACK_BOT_TOKEN` が無いときは、Slack を呼ばず、送るはずだった中身（宛先の種類・Issue の番号・理由。まとめは件数）だけを D1 に残します。
 
-## D1 の記録（`slack_notices`。`migrations/0018_slack_notices.sql`）
+## D1 の記録（`slack_notices`。`migrations/0018_slack_notices.sql`・`0029_rest_notice.sql`）
 
 1 通を 1 行に残します。文面・題・トークンは残しません。
 
 | 列            | 中身                                                                                                                                  |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `kind`        | `dm`・`digest`                                                                                                                        |
-| `issue`       | DM の Issue の番号                                                                                                                    |
+| `kind`        | `dm`・`digest`・`rest`（どのアカウントも休みになった知らせ。Issue #326）                                                              |
+| `issue`       | DM の Issue の番号（`digest`・`rest` は NULL）                                                                                        |
 | `count`       | まとめの件数（人の番と Approve 待ちの合計）                                                                                           |
 | `slack_id`    | 宛先の Slack の ID（DM は利用者・まとめはチャンネル。送らなかったときは NULL）                                                        |
 | `reason`      | DM の理由（`answer`・`help`・`expired`・`fire`・`pr-closed`・`reopened`・`pr-merged`・`approve`・`interactive`・`other`・`approval`） |
@@ -83,6 +89,7 @@ Issue が人の番に入ったら、対応する人に DM を送ります。1 �
 
 5. 知らせのキューを作ります: `npx wrangler queues create routines-metrics-slack`。
 6. D1 のマイグレーション（`0018_slack_notices.sql`）を当ててから、Worker をデプロイします（順を逆にすると、表が無い間の知らせは受け直しの上限の後に捨てられ、Worker のログにだけ残ります）。
+7. どのアカウントも休みになった知らせ（Issue #326）を含む Worker を配る前に、D1 のマイグレーション `0029_rest_notice.sql`（`slack_notices.kind` に `rest` を足す作り直し）を当てます。順を逆にすると、`rest` の行の書き込みが CHECK で落ちます（影の記録は指揮の送り待ちに残って書き直され、受け手の知らせは受け直しの上限の後にログにだけ残る）。
 
 DM の宛先を決めるために、受け手は GitHub の Issue を 1 件読みます（`GITHUB_READ_TOKEN`。無ければ `GITHUB_WRITE_TOKEN`）。毎時のまとめは、突き合わせ（`GITHUB_READ_TOKEN` が要る）が読んだ一覧を使います。
 
