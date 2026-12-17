@@ -13,6 +13,7 @@ import {
   digestId,
   digestText,
   digestWanted,
+  dmBlocks,
   dmText,
   entryIdOf,
   escapeSlack,
@@ -117,7 +118,7 @@ describe("Issue の姿", () => {
 });
 
 describe("文面", () => {
-  it("DM は、番号と題・理由・すること・Issue と PR の URL だけを入れる", () => {
+  it("DM の文は、番号と題・理由・すること だけを入れ、URL の行は入れない", () => {
     const text = dmText({ repository: REPO, issue: 12, title: "直す", reason: "answer", pr: 34 });
     assert.equal(
       text,
@@ -125,15 +126,50 @@ describe("文面", () => {
         "#12 直す",
         "人の番です（問いへの答え待ち）",
         "すること: Issue のコメントの問いに答え、答え終えたら needs:answer を外す",
-        `Issue: https://github.com/${REPO}/issues/12`,
-        `PR: https://github.com/${REPO}/pull/34`,
       ].join("\n"),
     );
-    assert.ok(
-      !dmText({ repository: REPO, issue: 12, title: "t", reason: "help", pr: null }).includes(
-        "PR:",
-      ),
+    assert.ok(!text.includes("https://"));
+  });
+
+  it("DM のブロックは、文の区画と、Issue のリンクのボタン（PR があるときだけ PR のボタン）", () => {
+    const input = { repository: REPO, issue: 12, title: "直す", reason: "answer", pr: 34 } as const;
+    assert.deepEqual(dmBlocks(input), [
+      { type: "section", text: { type: "mrkdwn", text: dmText(input) } },
+      {
+        type: "actions",
+        elements: [
+          {
+            type: "button",
+            text: { type: "plain_text", text: "Issue を開く" },
+            url: `https://github.com/${REPO}/issues/12`,
+          },
+          {
+            type: "button",
+            text: { type: "plain_text", text: "PR を開く" },
+            url: `https://github.com/${REPO}/pull/34`,
+          },
+        ],
+      },
+    ]);
+    const noPr = dmBlocks({ ...input, pr: null });
+    assert.deepEqual(
+      noPr[1].type === "actions" ? noPr[1].elements.map((e) => [e.text.text, e.url]) : null,
+      [["Issue を開く", `https://github.com/${REPO}/issues/12`]],
     );
+  });
+
+  it("DM のブロックの題は、記号を逃がしてメンションを効かせない", () => {
+    const [section] = dmBlocks({
+      repository: REPO,
+      issue: 12,
+      title: "<!channel> & <@U0AAAAAAA> <!here>",
+      reason: "help",
+      pr: null,
+    });
+    assert.ok(section.type === "section");
+    const first = section.text.text.split("\n")[0];
+    assert.equal(first, "#12 &lt;!channel&gt; &amp; &lt;@U0AAAAAAA&gt; &lt;!here&gt;");
+    assert.ok(!/<[!@]/.test(section.text.text));
   });
 
   it("開き直した PR の理由（reopened）の文が、DM と毎時のまとめに出る。すること は DM に出る（Issue #225・#353）", () => {
@@ -185,8 +221,6 @@ describe("文面", () => {
       "#12 直す",
       "人の番のまま 24 時間たちました（助けが要る）",
       `すること: ${ACTION_TEXT.help}`,
-      `Issue: https://github.com/${REPO}/issues/12`,
-      `PR: https://github.com/${REPO}/pull/34`,
     ]);
     const first = dmText({ repository: REPO, issue: 12, title: "直す", reason: "help", pr: 34 });
     assert.equal(first.split("\n")[1], "人の番です（助けが要る）");
