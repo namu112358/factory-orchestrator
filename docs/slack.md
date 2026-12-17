@@ -42,7 +42,10 @@ Issue が人の番に入ったら、対応する人に DM を送ります。1 �
   - **だれに**: 持ち主のログイン名から `SLACK_USERS` で Slack の ID を引きます（GitHub は読まない）。持ち主なし（`ROUTINE_FIRE_PORTS_DEFAULT` の口）・`SLACK_USERS` に対応が無いときは送らず、`skipped`（`no-slack-user`）で残します。
   - キューへの渡し方は人の番の DM と同じです（渡せなければ行を残して、次の書き込みかアラームで渡し直す。受け手が ID で重複を捨てる）。429・5xx の受け直しも同じです。
   - **影**のとき（`DIRECTOR_MODE` が `live` でない）は、指揮が送らずに、送るはずだった記録（`kind` `rest`・`skipped`・`not-live`）を D1 に残します。受け手に届いたときも、影なら送らずに同じく残します。
-- 文面に入れるのは、Issue の番号・題・理由の文・すること（`src/core/flow.json` の `slack` の `text` と `action`）・Issue と PR の URL だけです（本文・コードは入れない。題の `<`・`>`・`&` は逃がし、メンションを効かせない）。すること は、人待ちの DM・再通知・Approve 待ちの DM に出し、毎時のまとめには出しません。
+- 文面に入れるのは、Issue の番号・題・理由の文・すること（`src/core/flow.json` の `slack` の `text` と `action`）と、Issue と PR へのリンクだけです（本文・コードは入れない。題の `<`・`>`・`&` は逃がし、メンションを効かせない）。すること は、人待ちの DM・再通知・Approve 待ちの DM に出し、毎時のまとめには出しません。
+  - 人待ちの DM・再通知・Approve 待ちの DM は、Block Kit の `blocks` で送ります（Issue #402）。文の区画（番号と題・理由・すること）の下に、「Issue を開く」と、PR があるときだけ「PR を開く」のリンクのボタン（`url` 付きの `button`）を置き、1 回押すだけで開けるようにします。リンクのボタンは URL を開くだけで、押しても Worker には届きません。
+  - `text` には、URL を除いた同じ文（番号と題・理由・すること）を入れます。通知と、ブロックを出せない所に出る文です。
+  - 毎時のまとめと休みの DM は `blocks` を使わず、文のまま（まとめの番号は mrkdwn のリンク）です。
 - Slack が 429 を返したら `Retry-After` を待って受け直します。5xx・通信の失敗は間を空けて受け直します。やり直しても無駄な答え（`channel_not_found`・`not_in_channel`・`invalid_auth` など）と、受け直しの上限（20 回）では、あきらめて D1 に残します。
 - `DIRECTOR_MODE` が `live` でないとき・`SLACK_BOT_TOKEN` が無いときは、Slack を呼ばず、送るはずだった中身（宛先の種類・Issue の番号・理由。まとめは件数）だけを D1 に残します。
 
@@ -84,6 +87,8 @@ Issue が人の番に入ったら、対応する人に DM を送ります。1 �
 5. 知らせのキューを作ります: `npx wrangler queues create routines-metrics-slack`。
 6. D1 のマイグレーション（`0018_slack_notices.sql`）を当ててから、Worker をデプロイします（順を逆にすると、表が無い間の知らせは受け直しの上限の後に捨てられ、Worker のログにだけ残ります）。
 7. どのアカウントも休みになった知らせ（Issue #326）を含む Worker を配る前に、D1 のマイグレーション `0029_rest_notice.sql`（`slack_notices.kind` に `rest` を足す作り直し）を当てます。順を逆にすると、`rest` の行の書き込みが CHECK で落ちます（影の記録は指揮の送り待ちに残って書き直され、受け手の知らせは受け直しの上限の後にログにだけ残る）。
+
+8. DM をリンクのボタンにした Worker（Issue #402）を配った後、実際の Slack で人の番の DM を 1 通受け、「Issue を開く」「PR を開く」のボタンに警告の印が出ないか・押して開けるかを確かめます（App の「Interactivity & Shortcuts」を切ったままのとき）。印が出ても、mrkdwn のリンクには戻しません（Slack の受け口（Issue #404）を入れれば消える見込み）。
 
 DM の宛先を決めるために、受け手は GitHub の Issue を 1 件読みます（`GITHUB_READ_TOKEN`。無ければ `GITHUB_WRITE_TOKEN`）。毎時のまとめは、突き合わせ（`GITHUB_READ_TOKEN` が要る）が読んだ一覧を使います。
 

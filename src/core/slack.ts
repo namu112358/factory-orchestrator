@@ -7,7 +7,7 @@ import { APPROVAL_REMIND_MS, HUMAN_REMIND_MS } from "./rules.ts";
 import { usageAlerts, type UsageView } from "./sql-usage.ts";
 import type { IssueState } from "./types.ts";
 
-/** 文面には、Issue の番号・題・人の番の理由・Issue と PR の URL だけを入れる（本文・コードは入れない）。 */
+/** 文面には、Issue の番号・題・人の番の理由・Issue と PR の URL だけを入れる（本文・コードは入れない）。DM の URL はリンクのボタンに置く。 */
 
 /** approval は人の番の理由ではない（番は外の番のまま） */
 export const HUMAN_REASONS = [
@@ -134,28 +134,54 @@ export const humanRemindLine = (reason: HumanReason): string =>
 
 export const actionLine = (reason: HumanReason): string => `すること: ${ACTION_TEXT[reason]}`;
 
-export function dmText(input: {
+export type DmInput = {
   repository: string;
   issue: number;
   title: string;
   reason: HumanReason;
   pr: number | null;
   remind?: boolean;
-}): string {
+};
+
+const dmLines = (input: DmInput): string[] => {
   const second =
     input.reason === "approval"
       ? APPROVAL_DM_LINE
       : input.remind
         ? humanRemindLine(input.reason)
         : `人の番です（${REASON_TEXT[input.reason]}）`;
-  const lines = [
-    `#${input.issue} ${shortTitle(input.title)}`,
-    second,
-    actionLine(input.reason),
-    `Issue: ${issueUrl(input.repository, input.issue)}`,
+  return [`#${input.issue} ${shortTitle(input.title)}`, second, actionLine(input.reason)];
+};
+
+/** 通知と、ブロックを出せない所に出る文。URL はブロックのボタンに置く */
+export function dmText(input: DmInput): string {
+  return dmLines(input).join("\n");
+}
+
+export type LinkButton = {
+  type: "button";
+  text: { type: "plain_text"; text: string };
+  url: string;
+};
+
+export type DmBlock =
+  | { type: "section"; text: { type: "mrkdwn"; text: string } }
+  | { type: "actions"; elements: LinkButton[] };
+
+const linkButton = (text: string, url: string): LinkButton => ({
+  type: "button",
+  text: { type: "plain_text", text },
+  url,
+});
+
+/** リンクのボタンは押しても Worker に届かない（URL を開くだけ） */
+export function dmBlocks(input: DmInput): DmBlock[] {
+  const buttons = [linkButton("Issue を開く", issueUrl(input.repository, input.issue))];
+  if (input.pr !== null) buttons.push(linkButton("PR を開く", pullUrl(input.repository, input.pr)));
+  return [
+    { type: "section", text: { type: "mrkdwn", text: dmText(input) } },
+    { type: "actions", elements: buttons },
   ];
-  if (input.pr !== null) lines.push(`PR: ${pullUrl(input.repository, input.pr)}`);
-  return lines.join("\n");
 }
 
 /** Slack の日時の書き方で、読む人の時間帯で出す（読めない所では UTC の時刻を出す） */
