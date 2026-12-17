@@ -26,7 +26,6 @@
  */
 import { writeFileSync, readFileSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { displayEnvName, envNameRow, FLAG_VALUES, githubPlace } from "../src/core/env-names.ts";
 import { login } from "../src/core/person.ts";

@@ -89,7 +89,7 @@ const time = (v: unknown): number | null => {
 };
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
-const CATEGORIES: readonly StatusCategory[] = new Set([
+const CATEGORIES: ReadonlySet<string> = new Set([
   "backlog",
   "planned",
   "started",

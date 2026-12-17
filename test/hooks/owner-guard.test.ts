@@ -309,20 +309,20 @@ describe("フックをプロセスとして動かす（偽の係を HTTP で立�
   });
 
   it("ls などは、係に聞かずに 0 で通す（stale のセッションでも）", async () => {
-    const before = factory.seen.length;
+    const seenBefore = factory.seen.length;
     const r = await runHook(bash("ls -la", { session_id: "old-session" }), {
       FACTORY_WORKER_URL: url,
       FACTORY_CLAIM_KEY: KEY,
     });
     assert.deepEqual({ code: r.code, out: r.out, err: r.err }, { code: 0, out: "", err: "" });
-    assert.equal(factory.seen.length, before);
+    assert.equal(factory.seen.length, seenBefore);
   });
 
   it("環境変数が無ければ、何も出さずに 0 で通す（このリポジトリを開発するセッション）", async () => {
-    const before = factory.seen.length;
+    const seenBefore = factory.seen.length;
     const r = await runHook(bash("git push", { session_id: "old-session" }), {});
     assert.deepEqual({ code: r.code, out: r.out, err: r.err }, { code: 0, out: "", err: "" });
-    assert.equal(factory.seen.length, before);
+    assert.equal(factory.seen.length, seenBefore);
   });
 
   it("係が落ちている・4xx を返すときは、標準エラーに 1 行出して 0 で通す", async () => {

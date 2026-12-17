@@ -8,7 +8,6 @@
  * 題は環境変数で受ける（PR の題は誰でも書けるので、シェルの字に埋め込まない）。
  */
 import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { readReleaseConfig, type Scope, type Section } from "./release-config.ts";
 

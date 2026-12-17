@@ -162,7 +162,7 @@ function patchRun(ledger: Ledger, run: number, patch: (r: RunRow) => RunRow | nu
 export function awaitingFire(ledger: Ledger, run: number, job: Job): boolean {
   const r = ledger.runs.find((x) => x.run === run);
   return (
-    Boolean(r) && r.job === job && r.end === null && r.firedAt === null && r.claimedAt === null
+    r !== undefined && r.job === job && r.end === null && r.firedAt === null && r.claimedAt === null
   );
 }
 

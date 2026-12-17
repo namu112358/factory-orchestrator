@@ -162,7 +162,11 @@ describe("次の口に移る", () => {
     expect(p2.calls).toHaveLength(1);
     const results = await attempts(12821);
     expect(results.slice(0, MAX_FIRE_FAILURES)).toEqual(
-      Array(MAX_FIRE_FAILURES).fill({ port: "login:dev-a", result: "error", http_status: 503 }),
+      Array.from({ length: MAX_FIRE_FAILURES }, () => ({
+        port: "login:dev-a",
+        result: "error",
+        http_status: 503,
+      })),
     );
     expect(results.slice(MAX_FIRE_FAILURES)).toEqual([
       { port: "login:dev-a#2", result: "fired", http_status: 200 },

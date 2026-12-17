@@ -7,8 +7,7 @@
  */
 import type { FireRequest, LabelSync, ReadyRequest } from "./core/dispatch.ts";
 import { WAIT_DEF } from "./core/flow.ts";
-import type { SlotKind } from "./core/gate.ts";
-import { initialState } from "./core/gate.ts";
+import { initialState, type SlotKind } from "./core/gate.ts";
 import { interactiveNote } from "./core/interactive-note.ts";
 import {
   addingLeft,
@@ -20,8 +19,7 @@ import {
 import { LABELS } from "./core/labels.ts";
 import type { Naming } from "./core/naming.ts";
 import { carryConflict, type Observed } from "./core/observe.ts";
-import type { OwnerAnswer } from "./core/owner.ts";
-import { combineOwner } from "./core/owner.ts";
+import { combineOwner, type OwnerAnswer } from "./core/owner.ts";
 import {
   alive,
   applyPlan,
@@ -41,8 +39,16 @@ import {
   type PlanVars,
   waiting,
 } from "./core/plan-ledger.ts";
-import type { Ledger, Plan, RunEnd, RunRow, WaitReason, WaitRow } from "./core/plan.ts";
-import { gateState, gateWork } from "./core/plan.ts";
+import {
+  gateState,
+  gateWork,
+  type Ledger,
+  type Plan,
+  type RunEnd,
+  type RunRow,
+  type WaitReason,
+  type WaitRow,
+} from "./core/plan.ts";
 import type { Limits } from "./core/ports.ts";
 import type { CurrentRun } from "./core/pulls.ts";
 import {
@@ -873,13 +879,13 @@ export class PlanEngine {
     let approvalId = head.approval_id;
     if (passed && approvalId === null) {
       approvalId = crypto.randomUUID();
-      const pull = observed.pull;
+      const observedPull = observed.pull;
       this.host.enqueue({
         kind: "approval-enter",
         id: approvalId,
         issue,
-        pr: pull?.number ?? null,
-        sha: pull?.headSha ?? null,
+        pr: observedPull?.number ?? null,
+        sha: observedPull?.headSha ?? null,
         from: head.turn,
         reason,
         at: now,
@@ -993,13 +999,13 @@ export class PlanEngine {
       work: gateWork(r),
       passed: r.passed === 1,
     }));
-    const owners = new Map<number, string | null>(
-      others.map((s) => [
+    const owners = new Map<number, string | null>([
+      ...others.map((s): [number, string | null] => [
         s.issue,
         s.turn === "waiting" ? this.host.currentOwner(s.issue) : this.host.runOwner(s.issue),
       ]),
-    );
-    owners.set(issue, this.host.currentOwner(issue));
+      [issue, this.host.currentOwner(issue)],
+    ]);
     return { others, owners };
   }
 
@@ -1125,7 +1131,7 @@ export class PlanEngine {
     if (!this.issueRow(issue)) return false;
     const ledger = this.load(issue);
     const r = ledger.runs.find((x) => x.run === run);
-    return Boolean(r) && r.end === null && run === lastRun(ledger);
+    return r !== undefined && r.end === null && run === lastRun(ledger);
   }
 
   /** PR の版を積んだ回を決める（core/pulls.ts の revisionRun） */

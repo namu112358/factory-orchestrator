@@ -43,7 +43,8 @@ const prPayload = (
   sender: { login: "someone" },
 });
 /** check_run の pull_requests の 1 つ（本物では repo に full_name が無く、id で比べる） */
-const checkPull = (ref: string, number = 12, headRepo: unknown = { id: REPO.id }) => ({
+const DEFAULT_HEAD_REPO = { id: REPO.id };
+const checkPull = (ref: string, number = 12, headRepo: unknown = DEFAULT_HEAD_REPO) => ({
   number,
   head: { ref, repo: headRepo },
   base: { ref: "main", repo: { id: REPO.id } },

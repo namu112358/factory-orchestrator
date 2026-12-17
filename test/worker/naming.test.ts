@@ -30,7 +30,7 @@ const NAMED = {
   BASE_BRANCH: "probe/setup",
   CI_CHECK_NAMES: "ci-summary",
 };
-const named = Object.assign({}, env, NAMED);
+const named = { ...env, ...NAMED };
 
 /**
  * 合図のラベルを付け、実装の回 1 を起動する（まだ取られていない）。owner を渡すと、その人が合図を付けた（回の持ち主になる。

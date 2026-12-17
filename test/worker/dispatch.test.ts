@@ -257,7 +257,7 @@ describe("起動の受け手（/fire）", () => {
       rate_limit_remaining: number | null;
       rate_limit_reset_at: number | null;
     }>();
-    const rows = attempts.results.map((r) => ({
+    const mapped = attempts.results.map((r) => ({
       ...r,
       rate_limit_headers: r.rate_limit_headers === null ? null : JSON.parse(r.rate_limit_headers),
     }));
@@ -266,7 +266,7 @@ describe("起動の受け手（/fire）", () => {
       "anthropic-ratelimit-requests-remaining": "7",
       "anthropic-ratelimit-requests-reset": new Date(reset).toISOString(),
     };
-    expect(rows).toEqual([
+    expect(mapped).toEqual([
       {
         issue: 2011,
         result: "fired",

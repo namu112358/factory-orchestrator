@@ -2758,7 +2758,7 @@ export class Director extends DurableObject<Env> {
           this.noteD1Written(now, batch.length, rows.length);
           this.sql.exec(
             "DELETE FROM outbox WHERE seq <= ? AND dispatched IS NOT NULL",
-            rows.at(-1).seq,
+            rows.at(-1)!.seq,
           );
         });
       }
@@ -2881,7 +2881,7 @@ export class Director extends DurableObject<Env> {
     for (const seq of sent) this.sql.exec("UPDATE outbox SET dispatched = 1 WHERE seq = ?", seq);
     this.sql.exec(
       "UPDATE outbox SET dispatched = 0 WHERE dispatched IS NULL AND seq <= ?",
-      rows.at(-1).seq,
+      rows.at(-1)!.seq,
     );
     return true;
   }
@@ -3178,8 +3178,7 @@ export class Director extends DurableObject<Env> {
     if (this.draining) next = Math.min(next ?? now + DRAIN_MS, now + DRAIN_MS);
     // 書けない状態から戻った印があれば、すぐのアラームで読み直す（読み直しが失敗した回は RETRY_MS 後）
     if (!failed && this.catchUpMark() !== null) next = now;
-    if (next === null) await this.ctx.storage.deleteAlarm();
-    else await this.ctx.storage.setAlarm(next);
+    await (next === null ? this.ctx.storage.deleteAlarm() : this.ctx.storage.setAlarm(next));
   }
 
   static {
@@ -3199,7 +3198,7 @@ const encoder = new TextEncoder();
 /** 推し量れない合言葉（32 バイトの乱数を base64url にしたもの） */
 function newToken(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
-  return btoa(String.fromCharCode(...bytes))
+  return btoa(String.fromCodePoint(...bytes))
     .replaceAll("+", "-")
     .replaceAll("/", "_")
     .replace(/=+$/, "");

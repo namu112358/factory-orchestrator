@@ -80,10 +80,10 @@ export function digestChannel(text: string | undefined): string | null {
 }
 
 type Json = Record<string, unknown>;
-const obj = (v: unknown): Json | null =>
-  typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Json) : null;
-const pos = (v: unknown): number | null =>
-  typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : null;
+const obj = (x: unknown): Json | null =>
+  typeof x === "object" && x !== null && !Array.isArray(x) ? (x as Json) : null;
+const pos = (x: unknown): number | null =>
+  typeof x === "number" && Number.isSafeInteger(x) && x > 0 ? x : null;
 
 export const MAX_TITLE = 100;
 
@@ -476,13 +476,13 @@ export function digestText(
   if (usage !== null) lines.push(usage);
   const section = <T extends Entry & { title: string }>(
     heading: string,
-    count: number,
+    total: number,
     groups: readonly Group<T>[],
     detail: (item: T) => string,
   ) => {
-    if (count === 0) return;
+    if (total === 0) return;
     if (lines.length > 0) lines.push("");
-    lines.push(`${heading}（${count} 件）`);
+    lines.push(`${heading}（${total} 件）`);
     for (const g of groups) {
       const id = users.get(g.login.toLowerCase());
       const who = id ? `<@${id}>` : escapeSlack(g.login);

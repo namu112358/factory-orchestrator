@@ -8,7 +8,6 @@
  * 本文は環境変数で受ける（PR の題が入るので、シェルの字に埋め込まない）。
  */
 import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import {
   OTHER_EMOJI,
