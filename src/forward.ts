@@ -9,7 +9,7 @@ import {
   MISSING_METHOD_RETRY_WAIT_MS,
 } from "./core/retry.ts";
 import type { TurnEvent } from "./core/types.ts";
-import { DIRECTOR_NAME, type RecordStatement } from "./director.ts";
+import { DIRECTOR_NAME, type RecordStatement } from "./director-contract.ts";
 import { repositoryOf } from "./repository.ts";
 
 type InboxRow = {

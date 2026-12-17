@@ -33,6 +33,7 @@
         "src/ingest.ts",
         "src/forward.ts",
         "src/writer.ts",
+        "src/github-api.ts",
         "src/rejection.ts",
         "src/core/github.ts",
         "src/core/signal.ts",

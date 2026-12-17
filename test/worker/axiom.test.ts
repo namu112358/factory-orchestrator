@@ -38,7 +38,7 @@ const newSession = () => `session-axiom-${Date.now()}-${++seq}`;
 
 /** キューの代わりに、入れた件を控える口 */
 function fakeQueue() {
-  const sent: { body: AxiomMessage; contentType?: string }[] = [];
+  const sent: { body: AxiomMessage; contentType?: string | undefined }[] = [];
   let down = false;
   const queue = {
     send: async (body: AxiomMessage, options?: QueueSendOptions) => {

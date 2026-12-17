@@ -1,11 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 
-import {
-  type FireRateLimit,
-  type FireRequest,
-  type LabelSync,
-  type ReadyRequest,
-} from "./core/dispatch.ts";
+import { type FireRequest, type LabelSync, type ReadyRequest } from "./core/dispatch.ts";
 import { permissionFresh } from "./core/github.ts";
 import { readsCheck } from "./core/observe.ts";
 import {
@@ -128,9 +123,14 @@ import {
 import { countDroppedDeliveries } from "./deliveries.ts";
 import { readSweep, type ReconcileEnv, type RunStatus } from "./sweep.ts";
 import { sendNotices } from "./slack.ts";
-
-/** 指揮は 1 つだけ。受け口も `/state` も、この名前の指揮を使う */
-export const DIRECTOR_NAME = "main";
+import {
+  isShadow,
+  type BeginFire,
+  type BeginLabel,
+  type FireOutcome,
+  type FireResult,
+  type RecordStatement,
+} from "./director-contract.ts";
 
 /** 記録を D1 に書けなかったとき・アラームの処理が失敗したときに、次のアラームを掛ける間 */
 export const RETRY_MS = 60_000;
@@ -151,12 +151,6 @@ export type Delivery = {
   baseMoved?: true;
   receivedAt?: number;
 };
-
-/**
- * 受け口が D1 に書けなかった記録を、指揮の送り待ちに積んで後で書く。
- * 文は、同じ記録を 2 回書いても 1 行になる形（`ON CONFLICT ... DO NOTHING` など）にする
- */
-export type RecordStatement = { sql: string; params: (string | number | null)[] };
 
 /**
  * `GET /state` の `d1`。since: 今の状態（書ける・書けない）になった時刻（一度も書いていなければ null）・
@@ -245,47 +239,6 @@ export type AccountRestView = {
 
 /** ラベルを写す手が空いた時間。この間に同じ Issue の別の写しが来たら、後で受け直す（写しを 1 つずつ書く） */
 export const LABEL_LEASE_MS = 3 * 60_000;
-
-/**
- * go のときは、試みの ID（結果を渡すときに添える）と、次に試す起動の口の名前（core/ports.ts）を返す。受け手は、口の名前から
- * URL とトークンを引く（指揮は値を持たない）。
- * stale: その回はもう待っていない・busy: 別の受け手が起動している・待っている・どの口も起動の上限（429）で待っている
- * （retryAfterSeconds 秒後に受け直す）。回の持ち主の口も既定の口も無い・どの口も使い切ったなら、起動せずに人の番にして
- * failed を返す
- */
-export type BeginFire =
-  | { go: true; attemptId: string; port: string }
-  | { go: false; reason: "fired" | "failed" | "stale" }
-  | { go: false; reason: "busy"; retryAfterSeconds: number };
-
-/**
- * `/fire` を呼んだ結果（受け手が渡す）。httpStatus: 通信の失敗は null・
- * attemptId: beginFire が返した試みの ID（その試みの記録に結果を書く。無ければ別の行にする）・
- * port: 429 を口ごとに数える・rateLimit: 応答を受けたときだけ（core/dispatch.ts の fireRateLimit）
- */
-export type FireResult = (
-  | { kind: "fired"; sessionId: string | null; sessionUrl: string | null }
-  | { kind: "rate-limited"; delaySeconds: number }
-  | { kind: "error"; retryable: boolean }
-) & {
-  calledAt: number;
-  httpStatus: number | null;
-  attemptId?: string;
-  port?: string;
-  rateLimit?: FireRateLimit;
-};
-
-/**
- * stale: もっと新しい写しがある・もう書いた（受け取って捨てる）・
- * busy: 同じ Issue の別の写しを書いている（retryAfterSeconds 秒後に受け直す）
- */
-export type BeginLabel =
-  | { go: true }
-  | { go: false; reason: "stale" }
-  | { go: false; reason: "busy"; retryAfterSeconds: number };
-
-/** gaveUp: 起動をあきらめて人の番にした・delaySeconds: やり直さなければ null */
-export type FireOutcome = { gaveUp: boolean; delaySeconds: number | null };
 
 /**
  * 取れたときだけ、仕事の種類と、その回だけに効く合言葉と、ブランチの名前を決める材料（core/naming.ts の claimBranch）を返す
@@ -501,11 +454,6 @@ type LabelRow = {
 };
 
 type ClaimRow = { token_hash: string; job: Job; outcome: DoneOutcome | null };
-
-/** 影かどうか。設定の値（`DIRECTOR_MODE`）が "live" のときだけ影でない。ほかの値・値が無いときは影 */
-export function isShadow(mode: string | undefined): boolean {
-  return mode !== "live";
-}
 
 /**
  * 指揮。決め方は、今の姿を読んで決める形（src/director-plan.ts。判定は src/core/plan.ts・plan-ledger.ts。docs/director.md）。
@@ -910,7 +858,7 @@ export class Director extends DurableObject<Env> {
    * 見直しが失敗したときだけ、次のアラームを RETRY_MS 後に掛ける。D1 に書けないときは、いちばん近い見直しの時刻と
    * RETRY_MS 後の早い方に掛ける（送り待ちが残るので、RETRY_MS 後より遅くはならない）。
    */
-  async alarm(): Promise<void> {
+  override async alarm(): Promise<void> {
     let failed = false;
     // 読み書きの行は、見直し・送り待ちの書き戻し・そのほか（次のアラーム）に分けて数える
     this.meter.label("review");
