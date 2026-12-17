@@ -23,7 +23,8 @@ import { rejectJson } from "./rejection.ts";
  * 指揮には聞かない（Worker の env だけで決める）。
  * unavailable: 配り直しの直後で、指揮が前の版のまま動き、呼んだ関数が無かった項目の名前。その項目は答えから抜く
  * （fireLimits が無ければ ports を抜き、plan の各行の fireWait は null）。「関数が無い」以外の誤りは、そのまま落とす（500）。
- */ export async function handleState(request: Request, env: AxiomEnv): Promise<Response> {
+ */
+export async function handleState(request: Request, env: AxiomEnv): Promise<Response> {
   const auth = request.headers.get("authorization");
   const given = auth?.startsWith("Bearer ") ? auth.slice("Bearer ".length) : null;
   const keyFailure = await checkKey(env.STATE_READ_KEY, given);

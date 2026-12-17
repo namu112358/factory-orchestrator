@@ -47,7 +47,7 @@ export const MAX_FIXES = 3;
  */
 export const WIP_LIMIT = 3;
 
-/** 着手しない期限切れ・着手した後に黙った期限切れを、それぞれ数える */
+/** この回数だけ期限切れが続いたら人の番にする（着手しない期限切れ・着手した後に黙った期限切れを、それぞれ数える） */
 export const MAX_EXPIRED = 2;
 
 /**
