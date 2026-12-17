@@ -9,6 +9,7 @@
  */
 import type { FireRequest, LabelSync, ReadyRequest } from "./core/dispatch.ts";
 import { LABELS } from "./core/labels.ts";
+import { interactiveNote } from "./core/interactive-note.ts";
 import {
   AI_DEADLINE_MS,
   MAX_FIRE_WAIT_MS,
@@ -220,6 +221,7 @@ type IssueRow = {
   status_key: string | null;
   ready_key: string | null;
   mode_add: string | null;
+  note_run: number | null;
   approval_id: string | null;
   labels_at: number | null;
   conflict_sha: string | null;
@@ -359,6 +361,10 @@ export class PlanEngine {
       this.sql.exec(
         "ALTER TABLE plan_issues ADD COLUMN conflict_rechecks INTEGER NOT NULL DEFAULT 0",
       );
+    }
+    // note_run: refined-interactive を受けた回（決まった文のコメントを 1 回書くまで残す。Issue #332）
+    if (!columns.includes("note_run")) {
+      this.sql.exec("ALTER TABLE plan_issues ADD COLUMN note_run INTEGER");
     }
     // taken: 見直しを始めた（読み終えて決めるまで行を残す。途中で落ちても、TAKEN_LEASE_MS 後にもう一度見直す）。
     // 見直しの間に届いた合図は 0 に戻し、見直しの後も行を残す（次の 1 回）
@@ -834,6 +840,15 @@ export class PlanEngine {
         this.sql.exec("UPDATE plan_issues SET labels_at = ? WHERE issue = ?", now, issue);
       }
     }
+    // refined-interactive の決まった文のコメント（その回に 1 回だけ。送ったら印を消す。影でも書くはずだった中身を残す。Issue #332）
+    const noteAction: Action | null =
+      head.note_run === null
+        ? null
+        : { type: "comment", issue, run: head.note_run, body: interactiveNote(head.note_run) };
+    if (noteAction !== null) {
+      send(noteAction);
+      this.sql.exec("UPDATE plan_issues SET note_run = NULL WHERE issue = ?", issue);
+    }
     if (!waiting(next)) this.sql.exec("DELETE FROM human_entries WHERE issue = ?", issue);
 
     // 関門で数える番と、移りの記録
@@ -918,7 +933,16 @@ export class PlanEngine {
       for (const w of waitingIssues) this.signal(w.issue, "gate", true, now);
     }
     this.host.enqueue(
-      this.reviewRecord(issue, cause, read, p, { turn, passed, next }, now, timing),
+      this.reviewRecord(
+        issue,
+        cause,
+        read,
+        p,
+        { turn, passed, next },
+        now,
+        timing,
+        noteAction === null ? [] : [noteAction],
+      ),
     );
   }
 
@@ -1011,6 +1035,7 @@ export class PlanEngine {
     gate: { turn: Turn; passed: boolean; next: Ledger } | null,
     now: number,
     timing: ReviewTiming,
+    extra: readonly Action[] = [],
   ): PlanReviewRecord {
     const statusAct = p?.actions.find((a) => a.type === "status");
     return {
@@ -1025,7 +1050,7 @@ export class PlanEngine {
       phase: p?.phase ?? null,
       wait: p?.wait ?? null,
       job: p?.job ?? null,
-      actions: p === null ? null : JSON.stringify(p.actions),
+      actions: p === null ? null : JSON.stringify([...p.actions, ...extra]),
       nextAt: p?.nextAt ?? null,
       run: gate === null ? null : lastRun(gate.next),
       statusName: read.observed?.status?.name ?? null,
@@ -1111,6 +1136,9 @@ export class PlanEngine {
     this.save(got.ledger);
     if (outcome === "refined") {
       this.sql.exec("UPDATE plan_issues SET mode_add = ? WHERE issue = ?", LABELS.auto, issue);
+    }
+    if (outcome === "refined-interactive") {
+      this.sql.exec("UPDATE plan_issues SET note_run = ? WHERE issue = ?", run, issue);
     }
     this.signal(issue, `done:${outcome}`, true, now);
     return true;

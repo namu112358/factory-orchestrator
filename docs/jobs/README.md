@@ -21,7 +21,7 @@
 2. 指揮は、その Issue を待ちの番にし、次の仕事を `refine` にする。枠は、実装と同じ人ごとの 3 つを分け合う（待ち始めた順に通す。[../routines.md](../routines.md)）。
 3. 関門を通ると、指揮が Routine を起動する。`/claim` の答えの `job` は `refine`。
 4. Routine は Issue の本文を整える（[refine.md](refine.md)）。回を取ると、指揮は `refine` を外す（`status:in-progress` だけにする）。決められない点が残れば、質問をコメントして `blocked` で終える。指揮は人の番にし、`needs:answer` を写す。人が答えて `needs:answer` を外すと、整えの待ちに戻す（指揮が `refine` を付け直す）。
-5. 整え終えたら、AI の実装を勧めるときは `refined` で終える。指揮は `status:ready` と `implement:auto` を写し、待ちの番・次の仕事を `implement` にする。後は今までの流れ（関門 → 実装 → `pr-created`）。仕組みのファイルに触るときなどは `refined-interactive` で終える。指揮は `status:ready` と `implement:interactive` を写し、人の番にする（起動しない）。線の引き方は [refine.md](refine.md) の「実装の進め方を決める」。
+5. 整え終えたら、AI の実装を勧めるときは `refined` で終える。指揮は `status:ready` と `implement:auto` を写し、待ちの番・次の仕事を `implement` にする。後は今までの流れ（関門 → 実装 → `pr-created`）。仕組みのファイルに触るときなどは、理由と次の手を Issue にコメントで書いてから `refined-interactive` で終える（コメントの雛形は [refine.md](refine.md)。書き忘れに備え、係が決まった文を 1 回書く）。指揮は `status:ready` と `implement:interactive` を写し、人の番にする（起動しない）。線の引き方は [refine.md](refine.md) の「実装の進め方を決める」。
 
 回の番号・着手の合言葉・期限・古い回を受け流す決まりは、実装と同じに働きます。整えの期限は、実装と同じ値（着手まで 15 分・取った後は 20 分で、生存の知らせで延びる。#48）です。整えは実装より短く終わる見込みですが、値を分ける根拠がまだ無いので、同じにしています（測ってから変えます）。
 

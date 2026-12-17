@@ -1,3 +1,4 @@
+import { MAX_NOTE_LENGTH } from "./interactive-note.ts";
 import { isOwnPull, issueOfBranch } from "./github.ts";
 import { DEFAULT_NAMING, type Naming } from "./naming.ts";
 import { WRITTEN_LABELS } from "./rules.ts";
@@ -24,6 +25,26 @@ export type ReadyRequest = { kind: "ready"; issue: number; pr: number; sha: stri
  * 受け手は Issue の PATCH の status に name を渡す。書けなくても記録するだけで、ほかの処理を止めない
  */
 export type StatusRequest = { kind: "status"; issue: number; name: string };
+
+/**
+ * Issue にコメントを書く頼み（GitHub への写しのキューの中身。refined-interactive の決まった文。Issue #332）。
+ * 受け手は、同じ Issue・回のコメントをもう書いていれば書かない（同じ回で 2 回書かない）。影のときは書かずに捨てる
+ */
+export type CommentRequest = { kind: "comment"; issue: number; run: number; body: string };
+
+/** キューから受けた中身が、コメントを書く頼みの形か */
+export function isCommentRequest(v: unknown): v is CommentRequest {
+  const r = asRecord(v);
+  return (
+    !!r &&
+    r.kind === "comment" &&
+    positiveInt(r.issue) &&
+    positiveInt(r.run) &&
+    typeof r.body === "string" &&
+    r.body.length > 0 &&
+    r.body.length <= MAX_NOTE_LENGTH
+  );
+}
 
 /** ステータスの名前の長さの上限 */
 const MAX_STATUS_NAME = 100;
