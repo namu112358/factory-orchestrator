@@ -8,12 +8,14 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  bindingsOf,
+  checkPlacement,
+  displayEnvName,
   ENV_NAMES,
   isKnownEnvName,
   missingEnv,
-  missingSecrets,
   presentEnvNames,
-  secretNamesOfList,
+  type WorkerBinding,
 } from "../../src/core/env-names.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -88,54 +90,100 @@ describe("missingEnv（足りない名前の判定）", () => {
 const secretRequired = ENV_NAMES.filter(
   (r) => r.kind === "secret" && r.need === "required" && !r.prefix,
 ).map((r) => r.name);
-const secretOptional = ENV_NAMES.filter(
-  (r) => r.kind === "secret" && r.need === "optional" && !r.prefix,
-).map((r) => r.name);
-const varNames = ENV_NAMES.filter((r) => r.kind === "var").map((r) => r.name);
 
-/** wrangler secret list --format json の答えの形（値は入っていない） */
-const listOf = (names: readonly string[]): string =>
-  JSON.stringify(names.map((name) => ({ name, type: "secret_text" })));
+const secretsOf = (names: readonly string[]): WorkerBinding[] =>
+  names.map((name) => ({ name, type: "secret_text" }));
+const varsOf = (names: readonly string[]): WorkerBinding[] =>
+  names.map((name) => ({ name, type: "plain_text" }));
+const none = { vars: [], secrets: [] };
 
-describe("missingSecrets（配りの関門で、足りない秘密の値の判定）", () => {
-  it("秘密の値が全部あれば、どちらも空（変数が無くても止めない）", () => {
-    const present = new Set([...secretRequired, ...secretOptional]);
-    assert.deepEqual(missingSecrets(present), { required: [], optional: [] });
+describe("checkPlacement（Worker の今の名前と、GitHub の環境から配る名前の突き合わせ）", () => {
+  it("GitHub から変数で配る名前が Cloudflare に秘密の値で残っていれば、拾う（秘密の値で配る名前は拾わない）", () => {
+    const r = checkPlacement(
+      [
+        { name: "AXIOM_DOMAIN", type: "secret_text" },
+        { name: "AXIOM_TOKEN", type: "secret_text" },
+        { name: "WIP_LIMIT_TOTAL", type: "plain_text" },
+      ],
+      { vars: ["AXIOM_DOMAIN", "WIP_LIMIT_TOTAL"], secrets: ["AXIOM_TOKEN"] },
+    );
+    assert.deepEqual(r.secretsBlockingVars, ["AXIOM_DOMAIN"]);
   });
 
-  it("必ず要るものが欠けていれば、欠けた名前を名前の順で返す", () => {
-    const present = new Set(
-      [...secretRequired, ...secretOptional].filter(
-        (n) => n !== "STATE_READ_KEY" && n !== "GITHUB_WEBHOOK_SECRET",
-      ),
-    );
-    assert.deepEqual(missingSecrets(present), {
-      required: ["GITHUB_WEBHOOK_SECRET", "STATE_READ_KEY"],
-      optional: [],
+  it("全部 GitHub から配れば、何も出ない（Cloudflare にある名前は上書きされる）", () => {
+    const r = checkPlacement([...secretsOf(secretRequired), ...varsOf(["DIRECTOR_MODE"])], {
+      vars: ["DIRECTOR_MODE", "GIT_SHA"],
+      secrets: [...secretRequired],
+    });
+    assert.deepEqual(r, {
+      cloudflareOnlyVars: [],
+      cloudflareOnlySecrets: [],
+      unknownVars: [],
+      unknownSecrets: [],
+      missingRequired: [],
+      secretsBlockingVars: [],
     });
   });
 
-  it("機能を使うときだけ要るものだけ欠けていれば、required は空", () => {
-    const present = new Set(secretRequired);
-    const missing = missingSecrets(present);
-    assert.deepEqual(missing.required, []);
-    assert.deepEqual(missing.optional, [...secretOptional].sort());
-    assert.ok(missing.optional.includes("GITHUB_READ_TOKEN"));
+  it("Cloudflare にだけある表の変数は、配ると消えるので並べる（秘密の値の名前を変数に置いたものも）", () => {
+    const r = checkPlacement(varsOf(["WIP_LIMIT_TOTAL", "SLACK_USERS", "DIRECTOR_MODE"]), {
+      vars: ["DIRECTOR_MODE"],
+      secrets: [...secretRequired],
+    });
+    assert.deepEqual(r.cloudflareOnlyVars, ["SLACK_USERS", "WIP_LIMIT_TOTAL"]);
   });
 
-  it("何も無ければ、表の秘密の値が全部出る。変数の名前と前置きの行は出ない", () => {
-    const missing = missingSecrets(new Set());
-    assert.deepEqual(missing.required, [...secretRequired].sort());
-    assert.deepEqual(missing.optional, [...secretOptional].sort());
-    for (const name of [...missing.required, ...missing.optional]) {
-      assert.ok(!varNames.includes(name), `変数の名前が出た: ${name}`);
-    }
-    assert.ok(!missing.optional.includes("ROUTINE_FIRE_PORTS_"));
+  it("Cloudflare の変数を、GitHub から秘密の値で配るなら、並べない（配りで置き換わる）", () => {
+    const r = checkPlacement(varsOf(["SLACK_USERS"]), {
+      vars: [],
+      secrets: [...secretRequired, "SLACK_USERS"],
+    });
+    assert.deepEqual(r.cloudflareOnlyVars, []);
   });
 
-  it("表に無い名前（人ごとの口など）が Worker にあっても、判定は変わらない", () => {
-    const present = new Set([...secretRequired, "ROUTINE_FIRE_PORTS_example-user", "EXTRA"]);
-    assert.deepEqual(missingSecrets(present).required, []);
+  it("Cloudflare にだけある表の秘密の値は、別に並べる。必ず要るものは Cloudflare にあれば足りる（移す間）", () => {
+    const r = checkPlacement(secretsOf([...secretRequired, "SLACK_BOT_TOKEN"]), none);
+    assert.deepEqual(r.cloudflareOnlySecrets, [...secretRequired, "SLACK_BOT_TOKEN"].sort());
+    assert.deepEqual(r.missingRequired, []);
+    assert.deepEqual(r.cloudflareOnlyVars, []);
+  });
+
+  it("必ず要る秘密の値が、GitHub にも Cloudflare にも無ければ並べる（変数で置いても足りない）", () => {
+    const r = checkPlacement(varsOf(["SIGNAL_KEY"]), {
+      vars: [],
+      secrets: secretRequired.filter((n) => n !== "SIGNAL_KEY" && n !== "STATE_READ_KEY"),
+    });
+    assert.deepEqual(r.missingRequired, ["SIGNAL_KEY", "STATE_READ_KEY"]);
+  });
+
+  it("初めての配り（Worker が無い）は、GitHub の秘密の値だけで判定する", () => {
+    assert.deepEqual(checkPlacement([], none).missingRequired, [...secretRequired].sort());
+    assert.deepEqual(
+      checkPlacement([], { vars: [], secrets: [...secretRequired] }).missingRequired,
+      [],
+    );
+  });
+
+  it("表に無い名前は、変数と秘密の値に分けて並べる。人ごとの口は表の名前として扱う", () => {
+    const r = checkPlacement(
+      [...varsOf(["OLD_SETTING"]), ...secretsOf(["OLD_KEY", "ROUTINE_FIRE_PORTS_example-user"])],
+      { vars: [], secrets: [...secretRequired] },
+    );
+    assert.deepEqual(r.unknownVars, ["OLD_SETTING"]);
+    assert.deepEqual(r.unknownSecrets, ["OLD_KEY"]);
+    assert.deepEqual(r.cloudflareOnlySecrets, ["ROUTINE_FIRE_PORTS_example-user"]);
+  });
+
+  it("変数と秘密の値でないバインディング（D1・キューなど）は見ない", () => {
+    const r = checkPlacement(
+      [
+        { name: "DB", type: "d1" },
+        { name: "FIRE_QUEUE", type: "queue" },
+      ],
+      { vars: [], secrets: [...secretRequired] },
+    );
+    assert.deepEqual(r.unknownVars, []);
+    assert.deepEqual(r.unknownSecrets, []);
   });
 
   it("必ず要る秘密の値は、wrangler.jsonc の secrets.required と同じ 6 つ", () => {
@@ -144,30 +192,35 @@ describe("missingSecrets（配りの関門で、足りない秘密の値の判�
   });
 });
 
-describe("secretNamesOfList（wrangler secret list の答えを読む）", () => {
-  it("名前の一覧を読む（名前のほかの項目は読まない）", () => {
-    assert.deepEqual(secretNamesOfList(listOf(["A_KEY", "B_KEY"])), new Set(["A_KEY", "B_KEY"]));
-    assert.deepEqual(secretNamesOfList("[]"), new Set());
-  });
-
-  it("答えの前に JSON でない行があれば、[ で始まる最初の行から読む", () => {
-    const text = `▲ [WARNING] something\n${listOf(["A_KEY"])}\n`;
-    assert.deepEqual(secretNamesOfList(text), new Set(["A_KEY"]));
+describe("bindingsOf（Worker の名前と種類の JSON を読む）", () => {
+  it("名前と種類だけを読む（ほかの項目は捨てる）", () => {
+    assert.deepEqual(bindingsOf([{ name: "A", type: "plain_text", text: "v" }]), [
+      { name: "A", type: "plain_text" },
+    ]);
+    assert.deepEqual(bindingsOf([]), []);
   });
 
   it("形が違えば読めない（null）", () => {
-    for (const text of [
-      "",
-      "not json",
-      '{"name":"A_KEY"}',
-      '["A_KEY"]',
-      '[{"type":"secret_text"}]',
-      '[{"name":""}]',
-      '[{"name":1}]',
-      "[null]",
-    ]) {
-      assert.equal(secretNamesOfList(text), null, text);
+    for (const v of [null, {}, ["A"], [{ name: "A" }], [{ name: "", type: "x" }], [null]]) {
+      assert.equal(bindingsOf(v), null, JSON.stringify(v));
     }
+  });
+});
+
+describe("displayEnvName（ログに出す名前）", () => {
+  it("人ごとの名前は前置きだけにする（ログイン名を公開のログに出さない）", () => {
+    assert.equal(displayEnvName("ROUTINE_FIRE_PORTS_example-user"), "ROUTINE_FIRE_PORTS_<…>");
+    assert.equal(displayEnvName("ROUTINE_FIRE_PORTS_DEFAULT"), "ROUTINE_FIRE_PORTS_DEFAULT");
+    assert.equal(displayEnvName("SIGNAL_KEY"), "SIGNAL_KEY");
+    assert.equal(displayEnvName("UNKNOWN_NAME"), "UNKNOWN_NAME");
+  });
+});
+
+describe("入・切の名前", () => {
+  it("入・切の印は変数にだけ付く", () => {
+    const flags = ENV_NAMES.filter((r) => r.flag === true);
+    assert.ok(flags.some((r) => r.name === "PLAN_WRITE_STATUS"));
+    for (const r of flags) assert.equal(r.kind, "var", r.name);
   });
 });
 

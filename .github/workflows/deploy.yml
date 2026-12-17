@@ -1,20 +1,20 @@
 name: Deploy
 
 # 配り（手順は docs/deploy.md）。配る中身は deploy-worker.yml。
-# - 手の配り（workflow_dispatch）: 選んだ環境で、承認を 2 度待つ。マイグレーションがあれば見積もって当てる。
-# - 自動の配り（main への push）: 変数 AUTO_DEPLOY_ENVIRONMENTS（JSON の配列）に並べた環境へ、マイグレーションが無いときだけ配る。
-#   変数が無ければ動かない。マイグレーションを当てるのは、いつも手の配りで承認した後。
+# main への push と手の起動のどちらも、リポジトリの変数 DEPLOY_ENVIRONMENTS（JSON の配列）に並べた Worker の環境へ、
+# 1 つずつ順に配る。変数が無ければ動かない。当てていないマイグレーションがあるときだけ、承認の環境で人の承認を待つ。
 on:
   push:
     branches: [main]
   workflow_dispatch:
     inputs:
-      target:
-        description: 配る対象（GitHub の環境の名前。Worker 1 つに環境 1 つ。自動の配りの環境は選べない）
-        required: true
-        type: environment
+      only:
+        description: 1 つの Worker だけに配るときの、環境の名前（空なら DEPLOY_ENVIRONMENTS の全部）
+        required: false
+        type: string
+        default: ""
       d1_writes_remaining:
-        description: D1 の今日の書き込みの残り（行。ダッシュボードで見る）。空なら 1 日の上限（100000）と比べる
+        description: D1 の今日の書き込みの残り（行。空なら 1 日の上限 100,000 と比べる）
         required: false
         type: string
         default: ""
@@ -22,31 +22,67 @@ on:
 permissions:
   contents: read
 
-# 手と自動の配りを 1 列に並べる。手の配りが承認を待つ間に自動の配りが割り込むと、後から承認した手の配りが
-# 古い commit に戻したり、当てている途中のマイグレーションを見て自動の配りが飛んだりするため。
-# 待っているものは、後から来たものに置き換わる（main の先頭だけを配る）。
-# 何も配らない push（変数に環境が無い）は列に入れない。入れると、待っている手の配りを取り消してしまう
+# 配りを 1 列に並べる。待っているものは、後から来たものに置き換わる（main の先頭だけを配る）。
+# 何も配らない push（変数に環境が無い）は列に入れない。入れると、承認を待つ配りの後ろで待っているものを取り消してしまう
 concurrency:
-  group: ${{ github.event_name == 'push' && (vars.AUTO_DEPLOY_ENVIRONMENTS == '' || vars.AUTO_DEPLOY_ENVIRONMENTS == '[]') && format('deploy-noop-{0}', github.run_id) || 'deploy' }}
+  group: ${{ github.event_name == 'push' && (vars.DEPLOY_ENVIRONMENTS == '' || vars.DEPLOY_ENVIRONMENTS == '[]') && format('deploy-noop-{0}', github.run_id) || 'deploy' }}
   cancel-in-progress: false
 
 jobs:
-  manual:
-    if: github.event_name == 'workflow_dispatch'
-    uses: ./.github/workflows/deploy-worker.yml
-    with:
-      target: ${{ inputs.target }}
-      d1_writes_remaining: ${{ inputs.d1_writes_remaining }}
+  targets:
+    name: targets
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      list: ${{ steps.pick.outputs.list }}
+    steps:
+      - name: 配る Worker の環境を選ぶ
+        # 環境の名前は、リポジトリの変数に並べたものだけ。手の起動で無い名前を渡すと、GitHub が保護なしの環境を作るため
+        id: pick
+        env:
+          ALL: ${{ vars.DEPLOY_ENVIRONMENTS }}
+          ONLY: ${{ inputs.only }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          stop() {
+            echo "$1"
+            {
+              echo "## 配る Worker"
+              echo "**$1**（docs/deploy.md）。"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
+          if [ -z "$ALL" ] || [ "$ALL" = "[]" ]; then
+            if [ "$EVENT" = "push" ]; then
+              echo "list=[]" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            stop "リポジトリの変数 DEPLOY_ENVIRONMENTS が無いので、配る Worker が無い"
+          fi
+          if ! jq -e 'type == "array" and length > 0 and all(.[]; type == "string" and test("^[A-Za-z0-9_.-]+$"))' <<<"$ALL" > /dev/null 2>&1; then
+            stop "DEPLOY_ENVIRONMENTS が、環境の名前の JSON の配列でない"
+          fi
+          if [ -n "$ONLY" ]; then
+            if ! jq -e --arg t "$ONLY" 'index($t) != null' <<<"$ALL" > /dev/null; then
+              stop "\`$ONLY\` は DEPLOY_ENVIRONMENTS に無い"
+            fi
+            list="$(jq -cn --arg t "$ONLY" '[$t]')"
+          else
+            list="$(jq -c . <<<"$ALL")"
+          fi
+          echo "list=$list" >> "$GITHUB_OUTPUT"
 
-  auto:
-    # 空の配列のままだと matrix が空で落ちるので、変数を消したときと同じく動かさない
-    if: github.event_name == 'push' && vars.AUTO_DEPLOY_ENVIRONMENTS != '' && vars.AUTO_DEPLOY_ENVIRONMENTS != '[]'
+  deploy:
+    needs: targets
+    if: needs.targets.outputs.list != '[]'
     strategy:
       # 1 つの Worker で止まっても、ほかの Worker は配る
       fail-fast: false
+      # 1 つずつ順に配る。共有の D1 に当てるのは最初の Worker の回だけで、後の回は当てたものを見て当てずに配る
+      max-parallel: 1
       matrix:
-        target: ${{ fromJSON(vars.AUTO_DEPLOY_ENVIRONMENTS) }}
+        target: ${{ fromJSON(needs.targets.outputs.list) }}
     uses: ./.github/workflows/deploy-worker.yml
     with:
       target: ${{ matrix.target }}
-      auto: true
+      d1_writes_remaining: ${{ inputs.d1_writes_remaining }}

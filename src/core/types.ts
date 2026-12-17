@@ -83,7 +83,7 @@ export type Action =
   | { type: "fire"; issue: number; run: number; job: Job }
   | { type: "label"; issue: number; add: StatusLabel[]; remove: StatusLabel[]; seq?: number }
   | { type: "ready"; issue: number; pr: number; sha: string }
-  /** PLAN_WRITE_STATUS が "1" のときだけ */
+  /** PLAN_WRITE_STATUS が "true" のときだけ */
   | { type: "status"; issue: number; name: string }
   /** 整えの回が refined-interactive で終えたとき、1 回だけ書く */
   | { type: "comment"; issue: number; run: number; body: string };

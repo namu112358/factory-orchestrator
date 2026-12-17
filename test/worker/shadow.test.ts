@@ -84,7 +84,7 @@ async function deliver(
  */
 async function shadowFactory() {
   const f = await Factory.create("shadow");
-  f.extraVars = { PLAN_WRITE_STATUS: "1" };
+  f.extraVars = { PLAN_WRITE_STATUS: "true" };
   const box = { notified: 0 };
   await runInDurableObject(f.stub, (instance: Director) => {
     (instance as unknown as Patchable).notify = async () => {

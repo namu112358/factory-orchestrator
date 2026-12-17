@@ -1,137 +1,108 @@
-# 配る（GitHub Actions。Issue #322）
+# 配る（GitHub Actions）
 
-Worker を配るのは、GitHub Actions のワークフロー `.github/workflows/deploy.yml`（Deploy）です。だれが配っても、同じ設定の値で配るためです。配り方は 2 つです。
-
-- 手の配り: 人が起動し、承認を 2 度待ちます。マイグレーションを当てるのは、この配りだけです（下の「起動する」）。
-- 自動の配り: main への push（マージ）で動き、当てていないマイグレーションが無いときだけ配ります（下の「自動で配る」）。
-
-- 本物の値（アカウントの ID・Worker と D1 とキューの名前・D1 の ID・URL・リポジトリの名前）は、リポジトリのファイルに書きません。配る対象ごとの GitHub の環境（Environment）の Secrets・Variables に置きます。
-- ワークフローは、`scripts/render-wrangler-config.ts` で、リポジトリの `wrangler.jsonc` に環境の値を差し込んだ設定のファイル（`wrangler.deploy.local.jsonc`。commit しない）を作り、それで配ります。値が欠けている・形が違う・`wrangler.jsonc` の仮の値のままなら、作らずに止まります。
-- Worker の秘密の値（`GITHUB_WEBHOOK_SECRET` など）は、ワークフローでは入れません。今までどおり人が `wrangler secret put` で入れます。配りは秘密の値を消しません。
-- エージェントはワークフローを起動しません（自動の配りは、マージで GitHub が起動します）。
+Worker を配るのは、GitHub Actions のワークフロー `.github/workflows/deploy.yml`（Deploy）だけです。main にマージすると動き、リポジトリの変数 `DEPLOY_ENVIRONMENTS` に並べた Worker へ、1 つずつ順に配ります。当てていないマイグレーションがあるときだけ、人の承認を待ってから当てます。エージェントは Deploy を起動しません。
 
 この文書の名前と値は、どれも作り物です。
 
+## 置き場
+
+Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**に置きます。Cloudflare には手で置きません（配りが入れます）。
+
+| 置き場                                          | 置くもの                                                                                                                                                                  |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Worker の環境の **Secrets**                     | 下の「配りの値」6 つと、Worker の秘密の値 `WORKER_SECRET_<名前>`                                                                                                          |
+| Worker の環境の **Variables**（または Secrets） | Worker の変数 `WORKER_VAR_<名前>`。公開のログに値を出したくないもの（URL・リポジトリの名前）は Secrets に置きます（Variables の値は、ステップの頭のログにそのまま出ます） |
+| 承認の環境 `deploy-approval`                    | 必須のレビュアーと、Variables の印 `DEPLOY_APPROVAL` = `true` だけ。値は置きません                                                                                        |
+| リポジトリの Variables                          | `DEPLOY_ENVIRONMENTS`: 配る Worker の環境の名前の JSON の配列（例: `["worker-main", "worker-second"]`）                                                                   |
+
+- `<名前>` に使える名前と、秘密の値か変数か・要るか・用途は、`src/core/env-names.ts` の表 1 か所にあります。表に無い名前・頭の違う名前（秘密の値を `WORKER_VAR_` に置いたなど）は、配る前に止まります。GitHub の名前は `GITHUB_` で始められないので、頭を付けています。
+- 入・切の値は、どれも `true` か `false` で書きます。ほかの値（`1` など）は止まります。
+- Worker ごとに要るもの: 秘密の値は `wrangler.jsonc` の `secrets.required` の 6 つ、変数は `WORKER_VAR_DIRECTOR_MODE`（`live` か `shadow`）・`WORKER_VAR_ROUTINE_FIRE_URL`・`WORKER_VAR_WORKER_PUBLIC_URL`・`WORKER_VAR_GITHUB_REPOSITORY`。ほかは、使う機能のものだけ置きます。
+- 人ごとの起動の口（`ROUTINE_FIRE_PORTS_<ログイン名>`）だけは、名前にログイン名が入るので、Secrets の `ROUTINE_FIRE_PORTS_BY_LOGIN` に、ログイン名を鍵にした JSON でまとめて置きます（配りが人ごとに分けて入れる。[routines.md](routines.md) の「口を登録する手順」）。
+- リポジトリ全体の Secrets には置きません。Routine が作るブランチのワークフローからも読めるためです。環境の Secrets は、環境の Deployment branches（main だけ）からしか読めません。
+- 全 Worker で同じ値（API トークン・アカウント・D1）も、環境ごとに置きます（環境は値を引き継がない）。手元の一時ファイルから `gh secret set -f <ファイル> --env <環境>` で一度に入れられます（入れた後はファイルを消す）。
+
+### 配りの値（Secrets）
+
+| 名前                    | 値                                                                                                                                                    |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CLOUDFLARE_API_TOKEN`  | 配りに使う Cloudflare の API トークン。権限は Workers Scripts の編集・D1 の編集・Queues の編集（キューの受け手を付けるため）・Account Settings の読み |
+| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare のアカウントの ID（小文字の 16 進で 32 文字）                                                                                              |
+| `WORKER_NAME`           | Worker の名前                                                                                                                                         |
+| `D1_DATABASE_NAME`      | D1 の名前（共有の D1。どの環境も同じ値）                                                                                                              |
+| `D1_DATABASE_ID`        | D1 の ID（UUID。どの環境も同じ値）                                                                                                                    |
+| `QUEUE_PREFIX`          | キューの名前の頭。キューは `<頭>-fire`・`<頭>-github-sync`・`<頭>-slack`・`<頭>-axiom`（終わりは変えない。受け手は終わりで見分ける）                  |
+
 ## 流れ
 
-| ジョブ     | すること                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `estimate` | 承認を待つ → 設定のファイルを作る → `wrangler secret list` で Worker の秘密の値の名前を読み、必ず要るもの（`src/core/env-names.ts` の `required`）が欠けていれば止める（名前だけを読み、まとめに出す。機能を使うときだけ要るものは、欠けた名前を出すだけ）→ `wrangler d1 migrations list --remote` で当てていないマイグレーションを出す → あれば、`queries/table-row-counts.sql` で表の行数を読み、`scripts/estimate-d1-writes.ts` で書き込みの行数を見積もってジョブのまとめに出す。上限を超えた（終わりの値 2）・誤り（1）なら失敗にして止める |
-| `deploy`   | `estimate` が通った後に、もう一度承認を待つ → 当てていないマイグレーションがあれば `wrangler d1 migrations apply --remote` で先に当てる → `wrangler deploy --keep-vars --var GIT_SHA:<短い SHA>` で配る → `GET /health` の `version` が配った commit の短い SHA と合うことを確かめる（10 秒おきに 6 回まで）                                                                                                                                                                                                                                     |
+1 つの Worker ごとに、次のジョブが順に動きます（`.github/workflows/deploy-worker.yml`）。
 
-どちらのジョブも、起動のときに選んだ環境を使います。環境の必須のレビュアーを置くと、ジョブごとに人の承認を待ちます。`estimate` のまとめ（見積もり）を見てから、`deploy` を承認します。
+| ジョブ     | すること                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `estimate` | 環境の値から配りの設定のファイルを作る（`scripts/render-wrangler-config.ts`。commit しない `wrangler.deploy.local.jsonc`）→ Worker の今の値の名前を Cloudflare から読み、GitHub から配る名前と突き合わせる（`scripts/check-worker-values.ts`。下の「止まったとき」）→ 当てていないマイグレーションを出す → あれば、書き込みの行数を見積もってまとめに出す（`scripts/estimate-d1-writes.ts`。上限を超えたら止まる） |
+| `approve`  | 当てていないマイグレーションがあるときだけ動く。承認の環境で、人の承認を待つ                                                                                                                                                                                                                                                                                                                                       |
+| `deploy`   | 当てていないマイグレーションがあれば当てる → 変数と秘密の値を一緒に配る（`wrangler deploy --secrets-file`。ダッシュボードで足した変数は消える）→ `GET /health` の `version` が配った commit と合うことを確かめる                                                                                                                                                                                                   |
 
-## 環境を作る（初めの 1 度。リポジトリの持ち主）
+- Worker は 1 つずつ順に配ります。D1 は共有なので、マイグレーションを当てるのは最初の Worker の回だけで、承認も 1 度です。後の Worker は、当てたものを見て当てずに配ります。1 つの Worker で止まっても、ほかは配ります。
+- 配りは 1 列に並びます。承認を待っている間に次のマージが来たら、それは待ち、さらに次が来たら、待っていたものと入れ替わります（main の先頭だけを配る）。
+- ログには、本物の値を出しません（Secrets は GitHub が `***` に伏せる。wrangler の出す URL は `<URL>` に替える。人ごとの名前のログイン名は出さない）。ただし、Secrets の名前は、ステップの頭のログに出ます（環境の Secrets をまるごと渡すため）。名前に人の情報を入れません。
 
-配る対象（Worker）ごとに、GitHub の環境を 1 つ作ります。Worker は、見るリポジトリごとに 1 つです（[repositories.md](repositories.md)）。
+## 初めて入れる（持ち主。1 度）
 
-1. リポジトリの Settings → Environments → New environment で、環境を作ります。名前は Worker を見分けられるもの（例: `worker-main`・`worker-second`）にします。起動のときに、この名前を選びます。
-2. **Required reviewers** に、配ってよい人を置きます。配ってよい人は、ここで絞ります。「Prevent self-review」を付けると、起動した人と別の人の承認が要ります。
-3. **Deployment branches and tags** を「Selected branches and tags」にし、元のブランチ（`main`）だけを足します。ほかのブランチから配れなくなります。
-4. 下の Secrets と Variables を、その環境に置きます（リポジトリの Secrets・Variables ではなく、環境のもの）。
+1. **承認の環境を作る。** リポジトリの Settings → Environments → New environment で、名前を `deploy-approval` にします。
+   - Required reviewers に、マイグレーションを当ててよい人を置きます。
+   - Environment variables に、`DEPLOY_APPROVAL` = `true` を置きます（無いと、当てずに止まります）。
+2. **Worker の環境を作る。** New environment で、Worker を見分けられる名前（例: `worker-main`）にします。
+   - Required reviewers は置きません（マイグレーションの承認は 1 の環境で待ちます）。
+   - Deployment branches and tags は「Selected branches and tags」にし、`main` だけを足します。
+   - Environment secrets に、上の「配りの値」6 つと、`WORKER_SECRET_<名前>`（必ず要る 6 つと、使う機能のもの）を置きます。
+   - Environment variables（URL・リポジトリの名前は Secrets）に、`WORKER_VAR_<名前>` を置きます。
+3. **配る Worker を並べる。** Settings → Secrets and variables → Actions → Variables タブ → New repository variable で、`DEPLOY_ENVIRONMENTS` に、2 の名前を JSON の配列で置きます（例: `["worker-main"]`）。
+4. **配る。** Actions → Deploy → Run workflow を押します（下の「起動する」）。まとめの「Worker の値の置き場」で、Cloudflare にだけある名前が無いことを確かめます。
 
-### 環境の Secrets
+Worker を足すときは、2 と 3 だけを行います（[add-repository.md](add-repository.md)）。
 
-本物の値は、ログで伏せるために Secrets に置きます（Variables の値は、ステップの頭のログにそのまま出るため。公開のリポジトリの Actions のログは、だれでも読めます）。
+## Cloudflare に置いた値を移す
 
-**どれもリポジトリの Secrets・Variables には置きません（環境にだけ置く）。** `target` は、画面からの起動では今ある環境から選びますが、API（`gh workflow run -f target=...`）からはどんな名前でも渡せます。無い環境の名前を渡すと、GitHub は保護の決まりの無い環境をその名前で作り、承認を待たずにジョブを動かします。そのとき値がリポジトリにあると、それで配ってしまいます。環境にだけ置けば、値が欠けて「配りの設定のファイルを作る」で止まります。
+前は、Worker の秘密の値を `wrangler secret put` で、任意の変数を Cloudflare のダッシュボードで入れていました。この形で配ると、配りの前にまとめの「Worker の値の置き場」に、Cloudflare にだけある名前が出ます。
 
-| 名前                           | 値                                                                                                                                                    |
-| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `CLOUDFLARE_API_TOKEN`         | 配りに使う Cloudflare の API トークン。権限は Workers Scripts の編集・D1 の編集・Queues の編集（キューの受け手を付けるため）・Account Settings の読み |
-| `CLOUDFLARE_ACCOUNT_ID`        | Cloudflare のアカウントの ID（小文字の 16 進で 32 文字）                                                                                              |
-| `WORKER_NAME`                  | Worker の名前                                                                                                                                         |
-| `D1_DATABASE_NAME`             | D1 の名前（共有の D1。どの環境も同じ値）                                                                                                              |
-| `D1_DATABASE_ID`               | D1 の ID（UUID。どの環境も同じ値）                                                                                                                    |
-| `QUEUE_PREFIX`                 | キューの名前の頭。キューは `<頭>-fire`・`<頭>-github-sync`・`<頭>-slack`・`<頭>-axiom` になる（終わりは変えない。受け手は終わりで見分ける）           |
-| `WORKER_VAR_ROUTINE_FIRE_URL`  | `vars.ROUTINE_FIRE_URL`（Routine の起動の URL）                                                                                                       |
-| `WORKER_VAR_WORKER_PUBLIC_URL` | `vars.WORKER_PUBLIC_URL`（この Worker の URL。配った後の `/health` もここを読む）                                                                     |
-| `WORKER_VAR_GITHUB_REPOSITORY` | `vars.GITHUB_REPOSITORY`（見るリポジトリ。`owner/name`）                                                                                              |
-
-### 環境の Variables
-
-| 名前                           | 値                                                                                                  |
-| ------------------------------ | --------------------------------------------------------------------------------------------------- |
-| `WORKER_VAR_DIRECTOR_MODE`     | `vars.DIRECTOR_MODE`。`live` か `shadow`（要る。無いと止まる。入れたばかりのリポジトリは `shadow`） |
-| `WORKER_VAR_ROUTINE_FIRE_BETA` | 任意。`vars.ROUTINE_FIRE_BETA`。無ければ `wrangler.jsonc` の値                                      |
-| `WORKER_VAR_GITHUB_API_URL`    | 任意。`vars.GITHUB_API_URL`。無ければ `wrangler.jsonc` の値                                         |
-| `AUTO_DEPLOY`                  | 自動の配りの環境にだけ `true` を置く（下の「自動で配る」）。手の配りの環境には置かない              |
-
-- `WORKER_VAR_<名前>` は、`wrangler.jsonc` の `vars` の `<名前>` に入ります（GitHub の Secrets・Variables は `GITHUB_` で始められないので、頭を付けています）。`wrangler.jsonc` の `vars` に無い名前を置くと、書き間違いとして止まります。
-- `wrangler.jsonc` の `vars` に名前を足したときは、その値を環境に置き、`.github/workflows/deploy-worker.yml` の「配りの設定のファイルを作る」の `env` と、`scripts/render-wrangler-config.ts`（渡さなくてよい値なら `OPTIONAL_VARS`）を合わせて直します。
-- `ROUTINE_FIRE_BETA` を空にする（beta のヘッダを付けない）ことは、このワークフローではできません（空は「無い」と同じに読む）。要るときは `wrangler.jsonc` の値を直します。
-
-### `vars` 以外の任意の設定と、ダッシュボードの変数
-
-名前の設定（`ISSUE_BRANCH` など。[naming.md](naming.md)）・枠の設定（`WIP_LIMIT_*`。[routines.md](routines.md)）・指揮の設定（`PLAN_*`・`D1_WRITE_ROWS_PER_HOUR` など。[director.md](director.md)）は、`wrangler.jsonc` に書かない任意の値です。今までどおり、Cloudflare のダッシュボードで Worker の変数として置きます。
-
-ワークフローは `wrangler deploy --keep-vars` で配るので、ダッシュボードで足した変数は配りで消えません。ただし、`wrangler.jsonc` の `vars` にある名前（`DIRECTOR_MODE` など）は、配るたびに環境の値で上書きされます。これらはダッシュボードで変えず、環境の Secrets・Variables を変えて配り直します。
-
-### 秘密の値
-
-Worker の秘密の値は、今までどおり人が入れます。設定のファイルは、手元で同じ道具で作れます（値は手元の環境変数で渡し、シェルの履歴に残さない）。
-
-```bash
-node --experimental-strip-types scripts/render-wrangler-config.ts --out wrangler.deploy.local.jsonc
-npx wrangler secret put GITHUB_WEBHOOK_SECRET -c wrangler.deploy.local.jsonc
-```
-
-`wrangler.jsonc` の `secrets.required` の 6 つが Worker に無いと、`wrangler deploy` が止まります。ワークフローは、その前の `estimate` で名前を確かめ、マイグレーションを当てる前に止めます（`scripts/check-worker-secrets.ts`）。初めて配る Worker は、先に秘密の値を入れます（Worker が無いと、名前の一覧を読めずに止まります）。機能を使うときだけ要るもの（Slack・Axiom など）は、欠けていても止めず、名前をまとめに出すだけです。ダッシュボードで変数（平文）として置いた名前は `wrangler secret list` に出ないので、無いと出ても置いてあることがあります。Worker が読めているかは `GET /state` の `missingEnv` で確かめます。
+- **変数**（配ると消えるので、移すまで配りが止まります）: Cloudflare のダッシュボード（Worker の Settings → Variables and Secrets）で値を見て、まとめに出た移し先の名前で Worker の環境に置きます。秘密の値の名前（Slack の値など）は `WORKER_SECRET_<名前>` にします。入・切の `1` は `true` にします。
+- **秘密の値**（配りでは消えないので、止まりません）: Cloudflare では値を読めません。控えがあれば、まとめに出た移し先の名前（ふつうは `WORKER_SECRET_<名前>`）に置きます。控えが無ければ、新しい値を作って置き、同じ値を使う所（GitHub の Webhook の Secret・Routine の環境の鍵など）も替えます。移すまでは、Cloudflare の値のまま動きます。表で変数の名前（移し先が `WORKER_VAR_`。Axiom のドメインなど）を Cloudflare に秘密の値で置いていたときは、GitHub に置いた後、Cloudflare の秘密の値を消してから配ります（同じ名前の秘密の値と変数は並べられないので、残すと配りが止まる）。
+- もう読まない名前（表に無い名前）は、まとめに分けて出ます。変数は配ると消えます。秘密の値は残るので、要らなければ Cloudflare で消します。
 
 ## 起動する
 
-1. リポジトリの Actions → Deploy → Run workflow を開きます。
-2. ブランチは `main`（配る commit は、そのブランチの先頭）を選びます。
-3. `target` で、配る対象の環境を選びます。
-4. `d1_writes_remaining` に、D1 の今日の書き込みの残り（100,000 行から、Cloudflare のダッシュボードの D1 で見る今日の書き込みを引いた値）を入れます。当てていないマイグレーションが無いときは空でかまいません。空のときは、1 日の上限（100,000 行）と比べます。
-5. `estimate` の承認を求められたら、承認します。
-6. `estimate` のまとめ（Summary）で、当てていないマイグレーションと見積もりを読みます。下の「マイグレーションの順」に合うことも確かめます。
-7. `deploy` の承認を求められたら、承認します。止めるときは Reject します（何も当てず、配りません）。
-8. `deploy` のまとめで、`/health` の `version` が合ったこと・`mode` が思ったとおり（`live`・`shadow`）なことを確かめます。
+マージで動くほか、値を変えたときなどに手で起動します。
+
+1. Actions → Deploy → Run workflow を開き、ブランチは `main` を選びます。
+2. `only` は空のままにします（並べた全 Worker に配る）。1 つだけ配るときは、その環境の名前を入れます。
+3. `d1_writes_remaining` に、D1 の今日の書き込みの残り（100,000 行から、Cloudflare のダッシュボードの D1 で見る今日の書き込みを引いた値）を入れます。空のときは、1 日の上限（100,000 行）と比べます。マージで動いたときは空です。
+4. 当てていないマイグレーションがあると、`approve` が承認を待ちます。`estimate` のまとめ（Summary）で、当てるファイルと見積もりを読み、下の「マイグレーションの順」に合うことも確かめてから、Review deployments で承認します。止めるときは Reject します（何も当てず、配りません）。
+5. `deploy` のまとめで、`/health` の `version` が合ったこと・`mode` が思ったとおり（`live`・`shadow`）なことを確かめます。
 
 ### マイグレーションの順
 
 ワークフローは、いつも **先に当て、その後で Worker を配り**ます。
 
-- マイグレーションのファイルの頭に「Worker を先に配り、その後で当てる」と書いてあるもの（`0019_runs.sql` など。README の「D1 の表を作る」）は、このワークフローでは当てません。`estimate` のまとめにそのファイルが出たら、`deploy` を Reject し、ファイルの頭の手順に従って人が当てます。
+- マイグレーションのファイルの頭に「Worker を先に配り、その後で当てる」と書いてあるもの（`0019_runs.sql` など。README の「D1 の表を作る」）は、このワークフローでは当てません。`estimate` のまとめにそのファイルが出たら Reject し、ファイルの頭の手順に従って人が当てます。
 - 当てる前後に人が流す問い合わせがあるもの（`0025_repository.sql` の確かめと埋め直し。[repositories.md](repositories.md)）も、そのファイルの手順に従います。
-- D1 は Worker の間で共有です。ある環境で当てると、ほかの Worker は古い版のまま新しい表を使うことになります。当てた後は、D1 を使うすべての Worker を続けて配ります（どの環境で起動しても、当てたものは飛ばされます）。
-
-## 自動で配る（マイグレーションが無いとき）
-
-人の目が要るのは、マイグレーションのほうです。戻せず、共有の D1 の 1 日の書き込みの上限を食います。Worker だけの配りは、元に戻す PR（revert）をマージすれば、それも自動で配られて戻ります。そこで、マイグレーションが無い配りは承認を待たずに配ります。
-
-- main への push ごとに、リポジトリの変数 `AUTO_DEPLOY_ENVIRONMENTS` に並べた環境へ、それぞれ配ります。変数が無ければ動きません。
-- 秘密の値の名前と、当てていないマイグレーションの確かめは、手の配りと同じです。自動の配りは、マイグレーションを当てません。
-- 当てていないマイグレーションがあれば配りません。名前は、まとめと注意の印（warning）に出ます。ワークフローは成功で終わるので、`/health` の `version` と main の先頭を見比べて気づきます。手の配りで当てて配ります。
-- 手と自動の配りは 1 列に並びます。手の配りが承認を待っている間は、自動の配りも待ち、その後で main の先頭を配ります。待っている間に次の push や起動が来たら、待っていたものは取り消され、新しいものだけが動きます（手の起動が取り消されたときは、起動し直します）。列は Worker をまたいで 1 つなので、マイグレーションを当てた後に Worker を続けて配るときは、前の起動が終わってから次を起動します。
-- 自動の配りの環境には承認が無いので、main に入ったものは、だれがマージしても配られます。
-- 自動の配りの環境には、環境の Variables に印 `AUTO_DEPLOY=true` を置きます。手の配りで印のある環境（または `AUTO_DEPLOY_ENVIRONMENTS` に並んだ環境）を選ぶと、最初の段で止まります（承認なしでマイグレーションを当てないため）。自動の配りは、印の無い環境には配りません。
-
-入れ方（リポジトリの持ち主。Worker ごとに 1 度）:
-
-1. Settings → Environments で、自動の配りの環境を作ります（名前の例: `worker-main-auto`）。Required reviewers は置きません。Deployment branches and tags は「Selected branches and tags」にし、`main` だけを足します。
-2. その環境に、同じ Worker の手の配りの環境と同じ Secrets・Variables を置きます（上の「環境の Secrets」「環境の Variables」）。加えて、Variables に `AUTO_DEPLOY` = `true` を置きます。API トークンを替えるときは、両方の環境で替えます。
-3. Settings → Secrets and variables → Actions → Variables で、リポジトリの変数 `AUTO_DEPLOY_ENVIRONMENTS` に、自動の配りの環境の名前を JSON の配列で置きます（例: `["worker-main-auto"]`。Worker が複数なら並べる）。止めるときは、変数を消します（環境が残っても、印があるので手の配りでは選べません）。
 
 ## 止まったとき
 
-| 止まった所                         | 見方                                                                                                                                                                                                                                                                                          |
-| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 承認を待ったまま                   | 環境の Required reviewers の人が、Actions の画面で承認する。承認されないまま 30 日たつと、ジョブは取り消される                                                                                                                                                                                |
-| 配りの設定のファイルを作る         | ログに、欠けた・形が違う値の **名前** が並ぶ（値は出さない）。環境の Secrets・Variables を直して、起動し直す                                                                                                                                                                                  |
-| Worker の秘密の値の名前を確かめる  | まとめに、欠けている必ず要る秘密の値の **名前** が出る（値は読まない）。上の「秘密の値」の道具で `wrangler secret put` して、起動し直す。一覧を読めなかったときは、ログで API トークンの権限（Workers Scripts の読み）と、Worker があるか（初めて配る Worker は、先に秘密の値を入れる）を見る |
-| 当てていないマイグレーションを出す | API トークンの権限・D1 の名前と ID を見る                                                                                                                                                                                                                                                     |
-| 見積もり（終わりの値 1）           | 「行数が渡されていない表がある」なら、`queries/table-row-counts.sql` に、見積もるファイルが作り直す・索引を作る・UPDATE・DELETE する表を足す PR を作る（見本は見積もるファイルに合わせて並べ直す。`scripts/estimate-d1-writes.ts` の頭の説明。Issue #299）                                    |
-| 見積もり（終わりの値 2）           | 1 日の残りを超える。ファイルを分ける PR を作り、日をまたいで（0 時 UTC の後に）配り直す                                                                                                                                                                                                       |
-| マイグレーションを当てる           | 途中で止まったときは、そのファイルの頭と [repositories.md](repositories.md) の「0025 が途中で止まったとき」の考え方で、`d1_migrations` の表と表の形を見る。Worker はまだ配っていない                                                                                                          |
-| 配る                               | wrangler の誤りを読む。秘密の値が足りない（`secrets.required`）・キューが無い（`npx wrangler queues create <頭>-fire` などで先に作る）・トークンの権限が足りない                                                                                                                              |
-| `/health` の `version` が合わない  | 6 回読んでも合わなかった。`WORKER_VAR_WORKER_PUBLIC_URL` がこの Worker の URL か・別の Worker に向いていないかを見る。手元で `curl <URL>/health` を読み、`version` が古いままなら、Cloudflare のダッシュボードで Worker の配りの履歴を見る。配りは済んでいるので、起動し直してよい            |
-
-ログには、本物の値を出しません（Secrets は GitHub が `***` に伏せる。wrangler の出す URL は `<URL>` に替える）。ジョブのまとめにも、ファイルの名前・表の名前・行数・commit の短い SHA・`mode` だけを出します。
+| 止まった所                         | 見方                                                                                                                                                                                                                                                                                         |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 配る Worker の環境を選ぶ           | `DEPLOY_ENVIRONMENTS` が無い・形が違う・`only` の名前が並んでいない                                                                                                                                                                                                                          |
+| 配りの設定のファイルを作る         | ログに、欠けた・形が違う・表に無い値の **名前** が並ぶ（値は出さない）。環境の Secrets・Variables を直して、起動し直す                                                                                                                                                                       |
+| Cloudflare にだけある値を確かめる  | まとめに名前が出る。必ず要る秘密の値がどこにも無い・Cloudflare にだけある変数がある・GitHub から変数で配る名前が Cloudflare に秘密の値で残っているときに止まる（上の「Cloudflare に置いた値を移す」）。Worker の設定を読めなかったときは、API トークンの権限（Workers Scripts の読み）を見る |
+| 当てていないマイグレーションを出す | API トークンの権限・D1 の名前と ID を見る                                                                                                                                                                                                                                                    |
+| 見積もり（終わりの値 1）           | 「行数が渡されていない表がある」なら、`queries/table-row-counts.sql` に、見積もるファイルが作り直す・索引を作る・UPDATE・DELETE する表を足す PR を作る（`scripts/estimate-d1-writes.ts` の頭の説明）                                                                                         |
+| 見積もり（終わりの値 2）           | 1 日の残りを超える。ファイルを分ける PR を作り、日をまたいで（0 時 UTC の後に）配り直す                                                                                                                                                                                                      |
+| `approve` が承認を待ったまま       | 承認の環境の Required reviewers の人が、Actions の画面で承認する。承認されないまま 30 日たつと、ジョブは取り消される                                                                                                                                                                         |
+| `approve` が印で止まった           | 承認の環境 `deploy-approval` が無い（GitHub が保護なしで作った）か、印が無い。上の「初めて入れる」の 1 を行う                                                                                                                                                                                |
+| マイグレーションを当てる           | 途中で止まったときは、そのファイルの頭と [repositories.md](repositories.md) の「0025 が途中で止まったとき」の考え方で、`d1_migrations` の表と表の形を見る。Worker はまだ配っていない                                                                                                         |
+| 配る                               | wrangler の誤りを読む。キューが無い（`npx wrangler queues create <頭>-fire` などで先に作る）・トークンの権限が足りない                                                                                                                                                                       |
+| `/health` の `version` が合わない  | 6 回読んでも合わなかった。`WORKER_VAR_WORKER_PUBLIC_URL` がこの Worker の URL か・別の Worker に向いていないかを見る。手元で `curl <URL>/health` を読み、`version` が古いままなら、Cloudflare のダッシュボードで Worker の配りの履歴を見る。配りは済んでいるので、起動し直してよい           |
 
 ## 戻す
 
-自動の配りで入った変更は、元に戻す PR（revert）をマージして戻します。それも自動で配られます。
-
-手の配りでは、前の commit を選んで起動し直します（Run workflow のブランチの代わりに、前の版のタグやブランチを選ぶ。環境の Deployment branches に足してある必要がある）。ワークフローは選んだ ref にあるファイルで動くので、`deploy.yml` と `scripts/render-wrangler-config.ts` が入る前（Issue #322 の前）の commit には、この形では戻せません。その版へ戻すときは、手元で設定のファイルを作り（上の「秘密の値」と同じ道具）、人が `npx wrangler deploy -c wrangler.deploy.local.jsonc --keep-vars --var GIT_SHA:<短い SHA>` で配ります。マイグレーションは戻しません（当てたものは当てたまま）。動き方だけを戻すとき（`live` → `shadow`）は、環境の Variables の `WORKER_VAR_DIRECTOR_MODE` を `shadow` に替えて配り直します（[runbook-live.md](runbook-live.md) の「止め方」）。
+元に戻す PR（revert）をマージします。それも配られます。マイグレーションは戻しません（当てたものは当てたまま）。動き方だけを戻すとき（`live` → `shadow`）は、Worker の環境の `WORKER_VAR_DIRECTOR_MODE` を `shadow` に替えて、Run workflow で配り直します（[runbook-live.md](runbook-live.md) の「止め方」）。

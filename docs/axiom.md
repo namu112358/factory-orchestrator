@@ -45,18 +45,18 @@ OTLP の送り手の送り直しと、キューの受け直しで、同じ記録
 
 ## 設定（持ち主の作業）
 
-値は、リポジトリ（`wrangler.jsonc`・文書・テスト）に書きません。配り直しで消えないよう、どれも Cloudflare の秘密の値として入れます。5 つのうち 1 つでも無い・空のとき、またはドメインにスキーム（`https://`）・パス・空白が混じるときは、流しません。
+値は、リポジトリ（`wrangler.jsonc`・文書・テスト）に書きません。Worker の GitHub の環境に置き、配ります（トークンは Secrets、ほかは Variables か Secrets。[deploy.md](deploy.md)）。5 つのうち 1 つでも無い・空のとき、またはドメインにスキーム（`https://`）・パス・空白が混じるときは、流しません。
 
-```bash
-npx wrangler secret put AXIOM_DOMAIN            # 取り込み先のドメイン（地域の edge のホスト名。https:// とパスは付けない）
-npx wrangler secret put AXIOM_TOKEN             # 3 つのデータセットに書けるトークン
-npx wrangler secret put AXIOM_DATASET_LOGS      # ログのデータセットの名前
-npx wrangler secret put AXIOM_DATASET_TRACES    # トレースのデータセットの名前
-npx wrangler secret put AXIOM_DATASET_METRICS   # メトリクスのデータセットの名前
-```
+| 環境の名前                         | 値                                                                                                                                                                                                    |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `WORKER_VAR_AXIOM_DOMAIN`          | 取り込み先のドメイン。地域の edge のホスト名（`us-east-1.aws.edge.axiom.co` か `eu-central-1.aws.edge.axiom.co`。Axiom の Settings → General の Edge deployment で見る）。`https://` とパスは付けない |
+| `WORKER_SECRET_AXIOM_TOKEN`        | Basic の API トークン。Dataset access で 3 つのデータセットの ingest だけを許す（edge の取り込みは個人のトークンを受けない）                                                                          |
+| `WORKER_VAR_AXIOM_DATASET_LOGS`    | ログのデータセットの名前（種類は Events）                                                                                                                                                             |
+| `WORKER_VAR_AXIOM_DATASET_TRACES`  | トレースのデータセットの名前（種類は Events）                                                                                                                                                         |
+| `WORKER_VAR_AXIOM_DATASET_METRICS` | メトリクスのデータセットの名前（種類は Metrics。Events のデータセットは使えない）                                                                                                                     |
 
 - キューは、配る前に作ります: `npx wrangler queues create routines-metrics-axiom`（2 つめのリポジトリでは、名前の頭をそのリポジトリのものにする。`docs/repositories.md`）。
-- 止めるときは、どれか 1 つを消します（`npx wrangler secret delete AXIOM_TOKEN`）。キューに残った件は、受け手が「設定が無い」として諦めて数えます。
+- 止めるときは、環境から `WORKER_SECRET_AXIOM_TOKEN` を消して配り、Cloudflare の秘密の値 `AXIOM_TOKEN` も消します（`npx wrangler secret delete AXIOM_TOKEN`。配りは秘密の値を消さないため）。キューに残った件は、受け手が「設定が無い」として諦めて数えます。
 
 ## `GET /state` の `axiom`
 

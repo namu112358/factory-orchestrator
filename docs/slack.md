@@ -67,14 +67,10 @@ Issue が人の番に入ったら、対応する人に DM を送ります。1 �
 ## 持ち主がすること
 
 1. Slack の App を作ります（https://api.slack.com/apps の「Create New App」）。「OAuth & Permissions」の Bot Token Scopes に `chat:write` と `im:write` を足し、ワークスペースに入れます。「App Home」で Messages Tab を有効にします（DM を App とのメッセージに出すため）。
-2. bot のトークン（`xoxb-` で始まる）を、Worker の秘密の値に入れます。ファイルには書きません。
-
-   ```sh
-   npx wrangler secret put SLACK_BOT_TOKEN
-   ```
+2. bot のトークン（`xoxb-` で始まる）を、Worker の GitHub の環境の Secrets に `WORKER_SECRET_SLACK_BOT_TOKEN` で置きます（[deploy.md](deploy.md)）。ファイルには書きません。
 
 3. まとめを出すチャンネルに App を招きます（チャンネルで `/invite @<App の名前>`）。
-4. 次の 2 つも、秘密の値として入れます（`npx wrangler secret put <名前>`）。人のログイン名と Slack の ID を、public のリポジトリ（`wrangler.jsonc`）に書かないためです。
+4. 次の 2 つも、環境の Secrets に `WORKER_SECRET_<名前>` で置き、配ります。人のログイン名と Slack の ID を、公開のリポジトリにもログにも出さないためです。
 
    | 名前                   | 形                                                                  | 例（作り物）              |
    | ---------------------- | ------------------------------------------------------------------- | ------------------------- |

@@ -1,7 +1,7 @@
 // Issue の番と期限を Cloudflare に持たせる基盤の PoC（Epic #2）の Worker の設定。
 // 「仮」と書いた値は、ここでは置き換えない。配りは GitHub Actions の Deploy（.github/workflows/deploy.yml）で、
 // 本物の値を GitHub の環境の Secrets・Variables から差し込んだ設定のファイルを作って配る（docs/deploy.md。Issue #322）。
-// 秘密の値は、ここに書かない。`wrangler secret put` で Cloudflare の秘密の値の置き場に入れる。
+// 秘密の値は、ここに書かない。Worker の GitHub の環境に置き、配りが入れる（docs/deploy.md）。
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "routines-metrics",
@@ -70,6 +70,8 @@
     "GITHUB_API_URL": "https://api.github.com",
   },
 
+  // 下の任意の設定は、ここには書かず、Worker の GitHub の環境に WORKER_VAR_<名前>（秘密の値は WORKER_SECRET_<名前>）で置く
+  // （名前は src/core/env-names.ts。docs/deploy.md）。
   // 名前の設定（ISSUE_BRANCH・ROUTINE_PR_AUTHOR・BASE_BRANCH・CI_CHECK_NAMES）は任意で、ここには書かない（無ければ今の値）。
   // 一覧と入れ方は docs/naming.md（Issue #121）
   // 枠の設定（WIP_LIMIT_PER_OWNER・WIP_LIMIT_REFINE_PER_OWNER・WIP_LIMIT_TOTAL）も任意で、ここには書かない（無ければ人ごとに 3・全体は上限無し。docs/routines.md）
@@ -80,13 +82,12 @@
   // 指揮の溜め置きの行の上限（DIRECTOR_OUTBOX_LIMIT）と、書く量を絞るしきい値（DIRECTOR_THROTTLE_RATIO）も任意で、ここには書かない
   // （無ければ 1 日の書き込みの上限の 10% と 0.9。Issue #321。docs/director.md）
   // 配った commit の短い SHA（GIT_SHA。GET /health の version に出る）も任意で、ここには書かない。配りのワークフローが
-  // `wrangler deploy --keep-vars --var GIT_SHA:<短い SHA>` で渡す（無ければ "unknown"。Issue #189。docs/deploy.md）。
-  // --keep-vars なので、ここに書かない任意の値をダッシュボードで置いても、配りで消えない
-  // Axiom へ流す設定（AXIOM_DOMAIN・AXIOM_DATASET_LOGS・AXIOM_DATASET_TRACES・AXIOM_DATASET_METRICS）と秘密の値 AXIOM_TOKEN も
-  // 任意で、ここには書かない（1 つでも無ければ流さない。配り直しで消えないよう、どれも `wrangler secret put` で入れる。
-  // Issue #320。docs/axiom.md）
+  // `wrangler deploy --var GIT_SHA:<短い SHA>` で渡す（無ければ "unknown"。Issue #189。docs/deploy.md）。
+  // 配りは --keep-vars を付けないので、ダッシュボードで置いた変数は配ると消える（配りの前に止めて名前を出す）
+  // Axiom へ流す設定（AXIOM_DOMAIN・AXIOM_DATASET_LOGS・AXIOM_DATASET_TRACES・AXIOM_DATASET_METRICS）と AXIOM_TOKEN も
+  // 任意の秘密の値で、ここには書かない（1 つでも無ければ流さない。Issue #320。docs/axiom.md）
 
-  // 秘密の値の名前だけを書く（値は `wrangler secret put` で入れる。README の「秘密の値を置く」）。
+  // 秘密の値の名前だけを書く（値は Worker の GitHub の環境に WORKER_SECRET_<名前> で置く。docs/deploy.md）。
   // 読み取りの GITHUB_READ_TOKEN は、ここには書かない（無ければ指揮が GitHub を読めず、何も決めない。毎時の突き合わせも飛ばして
   // 記録に残す。docs/director.md）。
   // 人の番の Slack の知らせ（Issue #71。docs/slack.md）の SLACK_BOT_TOKEN・SLACK_USERS（ログイン名 → 利用者の ID の JSON）・
