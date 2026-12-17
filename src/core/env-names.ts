@@ -88,6 +88,12 @@ export const ENV_NAMES: readonly EnvName[] = [
     use: "Axiom のメトリクスのデータセット",
   },
   { name: "SLACK_BOT_TOKEN", kind: "secret", need: "optional", use: "人待ちの Slack の知らせ" },
+  {
+    name: "SLACK_SIGNING_SECRET",
+    kind: "secret",
+    need: "optional",
+    use: "POST /slack の署名の秘密の値（無ければ全部断る）",
+  },
   // ID は漏れてもなりすませないので変数
   {
     name: "SLACK_USERS",
