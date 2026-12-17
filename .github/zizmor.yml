@@ -1,0 +1,24 @@
+# zizmor の個別の除外。ルールごと・場所ごとに、理由を添えて除く（一括の無効化はしない）。
+# 場所は行の番号で指す。配りのワークフローの行がずれたら、ここの番号も合わせる（ずれると指摘がまた出て、check が落ちる）。
+rules:
+  # 配りの値は GitHub の環境の Secrets・Variables を名前で選んで渡す（docs/deploy.md）。
+  # 名前の表は src/core/env-names.ts で、表に無い名前は scripts/render-wrangler-config.ts が止める
+  overprovisioned-secrets:
+    ignore:
+      - deploy-worker.yml:65
+  # 呼ばれる側（deploy-worker.yml）が環境の Secrets を読むので、呼ぶ側が全部を渡す必要がある。
+  # 呼ぶのは同じリポジトリの、人が承認した版の配りだけ
+  secrets-inherit:
+    ignore:
+      - deploy.yml:94
+      - release.yml:68
+  # `./` の形は、今の配りの書き方と、test/core/deploy-workflow.test.ts が読む形に合わせる
+  self-repository:
+    ignore:
+      - deploy.yml:91
+      - release.yml:66
+  # pullfrog.yml は Pullfrog が入れたファイルで、手で編集しない（Issue #381）。
+  # 指摘は Action を commit の SHA で固定していないことだけで、こちらでは直せないので、このファイルの分だけ除く
+  unpinned-uses:
+    ignore:
+      - pullfrog.yml

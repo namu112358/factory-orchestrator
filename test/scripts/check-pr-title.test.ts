@@ -1,5 +1,5 @@
 /**
- * PR の題の確かめ。種類は release-please-config.json の changelog-sections から読む。
+ * PR の題の確かめ。種類は release-please-config.json の changelog-sections、scope は release-scopes.json から読む。
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -7,56 +7,181 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 
-import { titleProblem, titleTypes } from "../../scripts/check-pr-title.ts";
+import { titleProblem } from "../../scripts/check-pr-title.ts";
+import {
+  changelogSections,
+  OTHER_HEADING,
+  matchesGlob,
+  pathProblems,
+  readReleaseConfig,
+  releaseScopes,
+} from "../../scripts/release-config.ts";
 
 const config: unknown = JSON.parse(
   readFileSync(new URL("../../release-please-config.json", import.meta.url), "utf8"),
 );
-const types = titleTypes(config);
+const { sections, scopes } = readReleaseConfig();
 
-describe("titleTypes", () => {
-  it("changelog-sections の種類を、並びのまま読む", () => {
+describe("changelogSections", () => {
+  it("changelog-sections を、並びのまま読む", () => {
     assert.deepEqual(
-      titleTypes({ "changelog-sections": [{ type: "feat" }, { type: "fix", hidden: true }] }),
-      ["feat", "fix"],
+      changelogSections({
+        "changelog-sections": [
+          { type: "feat", section: "足したこと" },
+          { type: "fix", section: "直したこと", hidden: true },
+        ],
+      }),
+      [
+        { type: "feat", section: "足したこと", hidden: false },
+        { type: "fix", section: "直したこと", hidden: true },
+      ],
     );
   });
 
   it("利用者に関わらない種類は、変更履歴に出さない", () => {
-    const sections = (config as { "changelog-sections": { type: string; hidden?: boolean }[] })[
-      "changelog-sections"
-    ];
-    const hidden = sections.filter((s) => s.hidden === true).map((s) => s.type);
+    const hidden = sections.filter((s) => s.hidden).map((s) => s.type);
     assert.deepEqual(hidden.sort(), ["build", "chore", "ci", "docs", "refactor", "style", "test"]);
-    assert.deepEqual(types.filter((t) => !hidden.includes(t)).sort(), [
-      "feat",
-      "fix",
-      "perf",
-      "revert",
-    ]);
+    assert.deepEqual(
+      sections
+        .filter((s) => !s.hidden)
+        .map((s) => s.type)
+        .sort(),
+      ["feat", "fix", "perf", "revert"],
+    );
   });
 
   it("タグと版の PR の題に、部品の名前を入れない（v<版>・`chore(main): release <版>`。docs/deploy.md）", () => {
     assert.equal((config as Record<string, unknown>)["include-component-in-tag"], false);
   });
 
-  it("changelog-sections が無い・種類の形が違うときは止まる", () => {
-    assert.throws(() => titleTypes({}));
-    assert.throws(() => titleTypes({ "changelog-sections": [] }));
-    assert.throws(() => titleTypes({ "changelog-sections": [{ type: "Feat" }] }));
-    assert.throws(() => titleTypes({ "changelog-sections": [{ section: "x" }] }));
+  it("changelog-sections が無い・種類の形が違う・見出しが無いときは止まる", () => {
+    assert.throws(() => changelogSections({}));
+    assert.throws(() => changelogSections({ "changelog-sections": [] }));
+    assert.throws(() =>
+      changelogSections({ "changelog-sections": [{ type: "Feat", section: "x" }] }),
+    );
+    assert.throws(() => changelogSections({ "changelog-sections": [{ section: "x" }] }));
+    assert.throws(() => changelogSections({ "changelog-sections": [{ type: "feat" }] }));
+  });
+});
+
+describe("releaseScopes", () => {
+  const one = (scope: string, heading: string) => ({
+    scope,
+    heading,
+    description: "x",
+    paths: ["x"],
+  });
+
+  it("release-scopes.json の scope と見出しは重ならず、どれも「その他」と重ならない", () => {
+    assert.equal(new Set(scopes.map((s) => s.scope)).size, scopes.length);
+    assert.equal(new Set(scopes.map((s) => s.heading)).size, scopes.length);
+    assert.ok(scopes.every((s) => s.heading !== OTHER_HEADING));
+  });
+
+  it("scope・見出しの重なり・「その他」・ASCII でない scope・paths の無いものは止まる", () => {
+    assert.throws(
+      () => releaseScopes({ scopes: [one("a", "甲"), one("a", "乙")] }),
+      /scope が重なる/,
+    );
+    assert.throws(
+      () => releaseScopes({ scopes: [one("a", "甲"), one("b", "甲")] }),
+      /heading が重なる/,
+    );
+    assert.throws(() => releaseScopes({ scopes: [one("a", OTHER_HEADING)] }));
+    assert.throws(() => releaseScopes({ scopes: [one("指揮", "指揮")] }));
+    assert.throws(() => releaseScopes({ scopes: [one("A", "甲")] }));
+    assert.throws(() =>
+      releaseScopes({ scopes: [{ scope: "a", heading: "甲", description: "x", paths: [] }] }),
+    );
+    assert.throws(() => releaseScopes({ scopes: [] }));
+    assert.throws(() => releaseScopes({}));
+  });
+});
+
+describe("release-scopes.json の paths", () => {
+  const tracked = spawnSync("git", ["ls-files"], {
+    cwd: fileURLToPath(new URL("../..", import.meta.url)),
+    encoding: "utf8",
+  })
+    .stdout.split("\n")
+    .filter((p) => p !== "");
+  // 機能に割り振る場所。ここのファイルは、どれもちょうど 1 つの機能に入る
+  const AREAS = [
+    "src/",
+    "scripts/",
+    "migrations/",
+    ".github/workflows/",
+    "docs/jobs/",
+    ".claude/hooks/",
+    "wrangler.jsonc",
+    "release-please-config.json",
+    "release-scopes.json",
+    ".mergify.yml",
+    ".pullfrog/",
+  ];
+  const inAreas = tracked.filter((p) =>
+    AREAS.some((a) => (a.endsWith("/") ? p.startsWith(a) : p === a)),
+  );
+
+  it("glob: `*` は `/` を越えず、`**` は越える", () => {
+    assert.ok(matchesGlob("docs/jobs/**", "docs/jobs/fix.md"));
+    assert.ok(matchesGlob("docs/jobs/**", "docs/jobs/a/b.md"));
+    assert.ok(!matchesGlob("docs/jobs/**", "docs/jobs.md"));
+    assert.ok(matchesGlob("src/director*.ts", "src/director-plan.ts"));
+    assert.ok(!matchesGlob("src/director*.ts", "src/director/x.ts"));
+    assert.ok(!matchesGlob("src/index.ts", "src/indexXts"));
+  });
+
+  it("割り振るファイルはどれもちょうど 1 つの機能に入り、どの glob も 1 つ以上のファイルに当たる", () => {
+    assert.ok(inAreas.length > 0 && AREAS.every((a) => inAreas.some((p) => p.startsWith(a))));
+    const problems = pathProblems(inAreas, tracked, scopes);
+    assert.equal(
+      problems.length,
+      0,
+      `release-scopes.json の paths を直す:\n${problems.join("\n")}`,
+    );
+  });
+
+  it("ずれは、入らないファイル・2 つに入るファイル・当たらない glob として出す", () => {
+    const two = [
+      { scope: "a", heading: "甲", description: "x", paths: ["src/**", "old/*.ts"] },
+      { scope: "b", heading: "乙", description: "x", paths: ["src/b.ts"] },
+    ];
+    assert.deepEqual(
+      pathProblems(["src/a.ts", "src/b.ts", "x.ts"], ["src/a.ts", "src/b.ts", "x.ts"], two),
+      [
+        "2 つの機能に入る: src/b.ts（a・b）",
+        "どの機能にも入らない: x.ts",
+        "どのファイルにも当たらない: a の old/*.ts",
+      ],
+    );
   });
 });
 
 describe("titleProblem", () => {
-  it("`<種類>: <題>`・scope 付き・`!` 付きは通す", () => {
+  const problem = (title: string) => titleProblem(title, sections, scopes);
+
+  it("変更履歴に出る種類は一覧の scope 付き、出ない種類は scope を省いても通す（`!` も可）", () => {
     for (const title of [
-      "feat: release-please を入れ、版（Release）を作ったときに配る",
+      "feat(deploy): release-please を入れ、版（Release）を作ったときに配る",
       "fix(director): 期限の数え違いを直す",
-      "feat!: 受け口の形を変える",
-      "chore(deps)!: 依存を上げる",
+      "feat(ingest)!: 受け口の形を変える",
+      "docs: 手順を足す",
+      "chore(release)!: 依存を上げる",
+      "ci: 段を足す",
     ])
-      assert.equal(titleProblem(title, types), undefined, title);
+      assert.equal(problem(title), undefined, title);
+  });
+
+  it("scope の無い feat・fix は落とす", () => {
+    for (const title of ["feat: 題", "fix: 題", "feat!: 題"])
+      assert.match(problem(title) ?? "", /変更履歴に出るので、scope を/, title);
+  });
+
+  it("一覧に無い scope は、種類が変更履歴に出なくても落とす", () => {
+    assert.match(problem("feat(deps): 題") ?? "", /scope `deps` は release-scopes\.json に無い/);
+    assert.match(problem("chore(deps): 題") ?? "", /scope `deps` は release-scopes\.json に無い/);
   });
 
   it("形の違う題・設定に無い種類は落とす", () => {
@@ -70,11 +195,8 @@ describe("titleProblem", () => {
       " feat: 題",
       "[WIP] feat: 題",
     ])
-      assert.match(titleProblem(title, types) ?? "", /形でない/, title);
-    assert.match(
-      titleProblem("wip: 題", types) ?? "",
-      /`wip` は release-please-config\.json に無い/,
-    );
+      assert.match(problem(title) ?? "", /形でない/, title);
+    assert.match(problem("wip: 題") ?? "", /`wip` は release-please-config\.json に無い/);
   });
 });
 
@@ -90,12 +212,16 @@ describe("道具として流す", () => {
       { env: { PATH: process.env.PATH ?? "", PR_TITLE: title }, encoding: "utf8" },
     );
 
-  it("合えば 0、合わなければ 1 で、理由と種類の一覧を出す", () => {
+  it("合えば 0、合わなければ 1 で、理由と種類・scope の一覧を出す", () => {
     assert.equal(run("docs: 手順を足す").status, 0);
+    assert.equal(run("feat(director): 題").status, 0);
     const r = run("手順を足す");
     assert.equal(r.status, 1);
     assert.match(r.stderr, /形でない.*: "手順を足す"/);
     assert.match(r.stderr, /種類: feat, fix, /);
+    assert.match(r.stderr, /scope が要る種類: feat, fix, perf, revert/);
+    assert.match(r.stderr, /\n {2}director（指揮）: .*src\/director\*\.ts/);
+    assert.match(run("feat: 題").stderr, /\n {2}hooks（フック）: .*\.claude\/hooks\//);
   });
 });
 
@@ -105,11 +231,22 @@ describe("ci.yml の check", () => {
 
   it("PR のときだけ、題を環境変数で渡して確かめる（push の check・題の無い出来事では落とさない）", () => {
     assert.ok(step.length > 0 && step.length < ci.length);
-    assert.match(step, /\n {8}if: github\.event_name == 'pull_request'\n/);
+    assert.match(step, /\n {8}if: github\.event_name == 'pull_request' && /);
     assert.match(step, /\n {10}PR_TITLE: \$\{\{ github\.event\.pull_request\.title \}\}\n/);
     assert.match(step, /\n {8}run: node .*scripts\/check-pr-title\.ts\n/);
     // 題を run の字に埋め込まない
     assert.equal(ci.match(/pull_request\.title/g)?.length, 1);
+  });
+
+  it("Mergify の列の試しの PR（頭のブランチが mergify/merge-queue/）では、題を確かめない", () => {
+    assert.match(
+      step,
+      /\n {8}if: .*&& !startsWith\(github\.head_ref, 'mergify\/merge-queue\/'\)[ &]/,
+    );
+  });
+
+  it("release-please の版の PR（頭のブランチが release-please--）では、題を確かめない（題は `chore(main): release <版>`）", () => {
+    assert.match(step, /\n {8}if: .*&& !startsWith\(github\.head_ref, 'release-please--'\)\n/);
   });
 
   it("題を直したら確かめ直す", () => {
