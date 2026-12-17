@@ -1,5 +1,5 @@
 import { renderBoard } from "./core/board.ts";
-import { DIRECTOR_NAME } from "./director.ts";
+import { DIRECTOR_NAME } from "./director-contract.ts";
 import { checkKey } from "./ingest.ts";
 import { rejectJson } from "./rejection.ts";
 

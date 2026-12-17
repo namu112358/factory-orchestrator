@@ -1,7 +1,7 @@
 import { claimBranch } from "./core/naming.ts";
 import { parseOwnerInput } from "./core/owner.ts";
 import { parseClaimInput, parseDoneInput } from "./core/run.ts";
-import { DIRECTOR_NAME } from "./director.ts";
+import { DIRECTOR_NAME } from "./director-contract.ts";
 import { checkKey, credential } from "./ingest.ts";
 import { namingOf } from "./naming.ts";
 import { reject, rejectJson } from "./rejection.ts";

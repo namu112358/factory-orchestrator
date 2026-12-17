@@ -13,7 +13,7 @@ import { keepGithubEvent } from "./core/d1-writes.ts";
 import { eventDiffSize, eventSha, prFact } from "./core/pulls.ts";
 import { parseSignal, signalToTurnEvent, type Signal } from "./core/signal.ts";
 import { keyReason, type RejectReason } from "./core/rejection.ts";
-import { DIRECTOR_NAME, type RecordStatement } from "./director.ts";
+import { DIRECTOR_NAME, type RecordStatement } from "./director-contract.ts";
 import { handOver, type InboxInput, prepareRecord } from "./forward.ts";
 import { peopleOf } from "./core/person.ts";
 import { namingOf } from "./naming.ts";
