@@ -108,6 +108,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
         fireAccounts: async () => [],
         d1Status: async () => ({ failing: false }),
         sqlUsage: async () => ({ day: "1970-01-01" }),
+        catchUpStatus: async () => ({ pending: null, last: null }),
         axiomCounts: async () => ({
           enqueued: 0,
           sent: 0,
@@ -133,6 +134,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
       "firePortOrder",
       "d1",
       "sqlUsage",
+      "catchUp",
       "axiom",
       "d1Writes",
       "missingEnv",
@@ -158,6 +160,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
       "firePortOrder",
       "d1",
       "sqlUsage",
+      "catchUp",
       "axiom",
       "d1Writes",
       "missingEnv",
@@ -179,6 +182,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
       "fireAccounts",
       "firePortOrder",
       "d1",
+      "catchUp",
       "axiom",
       "d1Writes",
       "missingEnv",
@@ -201,6 +205,14 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
     expect("fireAccounts" in body).toBe(false);
     expect(body.unavailable).toEqual(["fireAccounts"]);
     expect(body.firePortOrder).toBe("first");
+  });
+
+  it("catchUpStatus（後から足した関数。Issue #327）が「関数が無い」で落ちたら、catchUp を抜いて unavailable に入れる", async () => {
+    const response = await handleState(request(), directorWith({ catchUpStatus: missing }));
+    expect(response.status).toBe(200);
+    const body = await response.json<Record<string, unknown>>();
+    expect("catchUp" in body).toBe(false);
+    expect(body.unavailable).toEqual(["catchUp"]);
   });
 
   it("fireLimits が「関数が無い」で落ちたら、ports を抜き、plan の各行の fireWait は null", async () => {
