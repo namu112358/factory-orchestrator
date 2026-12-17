@@ -27,7 +27,7 @@ afterEach(() => {
 const NAMED = {
   ISSUE_BRANCH: "{login}/issue-{issue}",
   ROUTINE_PR_AUTHOR: "factory-bot",
-  BASE_BRANCH: "main",
+  BASE_BRANCH: "probe/setup",
   CI_CHECK_NAMES: "ci-summary",
 };
 const named = Object.assign({}, env, NAMED);
@@ -72,7 +72,7 @@ async function namedFactory(extra: Record<string, string> = {}): Promise<Factory
 }
 
 describe("/claim の答えのブランチと向き先", () => {
-  it("既定: claude/issue-<番号> と probe/setup", async () => {
+  it("既定: claude/issue-<番号> と main", async () => {
     const f = await Factory.create("live");
     await seed(f, 12101, "dev-a");
     const ctx = createExecutionContext();
@@ -86,7 +86,7 @@ describe("/claim の答えのブランチと向き先", () => {
       claimed: true,
       issue: 12101,
       branch: "claude/issue-12101",
-      base: "probe/setup",
+      base: "main",
     });
   });
 
@@ -98,7 +98,7 @@ describe("/claim の答えのブランチと向き先", () => {
       claimed: true,
       issue: 12102,
       branch: "dev-a/issue-12102",
-      base: "main",
+      base: "probe/setup",
     });
   });
 
@@ -136,7 +136,7 @@ describe("/claim の答えのブランチと向き先", () => {
           merged: false,
           merged_at: null,
           head: { ref: "dev-c/issue-12105-r2", sha: "c".repeat(40), repo: headRepo },
-          base: { ref: "main", repo: { id: 1, full_name: "owner/repo" } },
+          base: { ref: "probe/setup", repo: { id: 1, full_name: "owner/repo" } },
         },
         sender: { login: "dev-c" },
       },
@@ -186,7 +186,7 @@ const opened = (pr: number, ref: string, headRepo = REPO) => ({
     draft: true,
     user: { login: "dev-a" },
     head: { ref, sha: "a".repeat(40), repo: headRepo },
-    base: { ref: "main", repo: REPO },
+    base: { ref: "probe/setup", repo: REPO },
   },
   sender: { login: "dev-a" },
 });

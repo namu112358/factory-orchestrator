@@ -27,7 +27,7 @@ const FORK = { id: 2, full_name: "stranger/repo" };
 const PER_LOGIN = parseNaming({
   ISSUE_BRANCH: "{login}/issue-{issue}",
   ROUTINE_PR_AUTHOR: "factory-bot",
-  BASE_BRANCH: "main",
+  BASE_BRANCH: "probe/setup",
   CI_CHECK_NAMES: "ci-summary",
 });
 
@@ -38,7 +38,7 @@ const pull = (ref: string, headRepo: unknown = REPO, extra: Record<string, unkno
   node_id: "PR_node",
   user: { login: "dev-a" },
   head: { ref, sha: SHA, repo: headRepo },
-  base: { ref: "main", repo: REPO },
+  base: { ref: "probe/setup", repo: REPO },
   ...extra,
 });
 const prPayload = (action: string, ref: string, headRepo: unknown = REPO) => ({
@@ -58,7 +58,7 @@ const checkPayload = (name: string, conclusion: string, ref: string) => ({
       {
         number: 30,
         head: { ref, sha: SHA, repo: { id: REPO.id } },
-        base: { ref: "main", repo: { id: REPO.id } },
+        base: { ref: "probe/setup", repo: { id: REPO.id } },
       },
     ],
   },
@@ -73,7 +73,7 @@ describe("parseNaming（設定の環境変数を読む）", () => {
     }
     assert.deepEqual(DEFAULT_NAMING.branches, ["claude/issue-{issue}"]);
     assert.equal(DEFAULT_NAMING.prAuthor, ROUTINE_PR_AUTHOR);
-    assert.equal(DEFAULT_NAMING.baseBranch, "probe/setup");
+    assert.equal(DEFAULT_NAMING.baseBranch, "main");
     assert.deepEqual(DEFAULT_NAMING.ciChecks, CI_CHECK_NAMES);
   });
 
@@ -81,14 +81,14 @@ describe("parseNaming（設定の環境変数を読む）", () => {
     const { naming, problems } = parseNaming({
       ISSUE_BRANCH: " {login}/issue-{issue} , claude/issue-{issue} ",
       ROUTINE_PR_AUTHOR: "factory-bot[bot]",
-      BASE_BRANCH: "main",
+      BASE_BRANCH: "probe/setup",
       CI_CHECK_NAMES: "ci-summary, lint",
     });
     assert.deepEqual(problems, []);
     assert.deepEqual(naming, {
       branches: ["{login}/issue-{issue}", "claude/issue-{issue}"],
       prAuthor: "factory-bot[bot]",
-      baseBranch: "main",
+      baseBranch: "probe/setup",
       ciChecks: ["ci-summary", "lint"],
       queueCheck: DEFAULT_NAMING.queueCheck,
       queueFailedTitles: DEFAULT_NAMING.queueFailedTitles,
@@ -304,12 +304,22 @@ describe("設定を替えたときの番の出来事", () => {
   });
 });
 
-describe("既定の設定と .mergify.yml", () => {
+describe("既定の設定と .mergify.yml・ci.yml", () => {
   it("元のブランチとブランチの形が、Mergify の条件と合う（Mergify の設定は変数を読めないので、両方に書く）", () => {
     const mergify = readFileSync(new URL("../../.mergify.yml", import.meta.url), "utf8");
     const prefix = DEFAULT_NAMING.branches[0].replace("{issue}", "");
     assert.ok(mergify.includes(`base=${DEFAULT_NAMING.baseBranch}`));
     assert.ok(mergify.includes(`head~=^${prefix}`));
     assert.ok(mergify.includes(`author=${DEFAULT_NAMING.prAuthor}`));
+  });
+
+  it("CI の push の対象が、既定の元のブランチ（.github/workflows/ci.yml。土台の commit にも CI を流す）", () => {
+    const ci = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
+    const branches = ci.match(/^ {2}push:\n {4}branches: \[([^\]\n]*)\]$/m);
+    assert.ok(branches, "on.push.branches が 1 行の配列で書かれている");
+    assert.deepEqual(
+      branches[1].split(",").map((x) => x.trim()),
+      [DEFAULT_NAMING.baseBranch],
+    );
   });
 });

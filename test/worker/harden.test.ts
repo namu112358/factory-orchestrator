@@ -74,7 +74,7 @@ const checkRun = (
         {
           number: o.pr ?? PR(issue),
           head: { ref: `claude/issue-${issue}`, sha: o.sha ?? SHA1, repo: { id: o.fork ? 2 : 1 } },
-          base: { ref: "probe/setup", repo: { id: 1 } },
+          base: { ref: "main", repo: { id: 1 } },
         },
       ],
     },

@@ -255,7 +255,7 @@ export class FakeGithub {
         sha: p.sha,
         repo: { full_name: p.fork ? "stranger/repo" : FAKE_REPOSITORY },
       },
-      base: { ref: "probe/setup", repo: { full_name: FAKE_REPOSITORY } },
+      base: { ref: "main", repo: { full_name: FAKE_REPOSITORY } },
     };
   }
 

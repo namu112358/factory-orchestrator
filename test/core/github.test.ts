@@ -37,7 +37,7 @@ const prPayload = (
     title: BODY,
     body: BODY,
     head: { ref, sha: "abc", repo: headRepo },
-    base: { ref: "probe/setup", repo: REPO },
+    base: { ref: "main", repo: REPO },
     ...extra,
   },
   sender: { login: "someone" },
@@ -46,7 +46,7 @@ const prPayload = (
 const checkPull = (ref: string, number = 12, headRepo: unknown = { id: REPO.id }) => ({
   number,
   head: { ref, repo: headRepo },
-  base: { ref: "probe/setup", repo: { id: REPO.id } },
+  base: { ref: "main", repo: { id: REPO.id } },
 });
 const checkPayload = (
   conclusion: string | null,
@@ -73,7 +73,7 @@ const reviewPayload = (
   pull_request: {
     number: 12,
     head: { ref, sha: "abc", repo: headRepo },
-    base: { ref: "probe/setup", repo: REPO },
+    base: { ref: "main", repo: REPO },
   },
   sender: { login: "reviewer" },
 });

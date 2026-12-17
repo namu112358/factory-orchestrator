@@ -2,7 +2,8 @@
  * 名前の設定（Issue #121）。PR のブランチから Issue を引く形・係の Routine が PR を作るアカウント・
  * PR の向き先（元のブランチ）・CI のチェックの名前・マージの列のチェックの名前と、落ちたと読む題（Issue #270）。
  * core は環境変数を読まない。Worker が環境変数の文字列を parseNaming に渡し、できた Naming を core の関数に引数で渡す。
- * 既定（DEFAULT_NAMING）は、設定を足す前の値（`claude/issue-<番号>`・rules.ts の ROUTINE_PR_AUTHOR・`probe/setup`・`check`）。
+ * 既定（DEFAULT_NAMING）は、設定を足す前の値（`claude/issue-<番号>`・rules.ts の ROUTINE_PR_AUTHOR・`main`・`check`）。
+ * 元のブランチの既定は、2026-12-17 に `probe/setup` から `main` に替えた（.mergify.yml の `base=` と合わせる。Epic #52）。
  */
 import {
   CI_CHECK_NAMES,
@@ -40,7 +41,7 @@ export type NamingVars = {
 /** 既定のブランチの形 */
 export const DEFAULT_BRANCH = "claude/issue-{issue}";
 /** 既定の元のブランチ */
-export const DEFAULT_BASE_BRANCH = "probe/setup";
+export const DEFAULT_BASE_BRANCH = "main";
 
 export const DEFAULT_NAMING: Naming = {
   branches: [DEFAULT_BRANCH],
