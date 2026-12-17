@@ -14,7 +14,6 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import {
   bindingsOf,
@@ -216,11 +215,11 @@ const main = (): number => {
   return code;
 };
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
   try {
     process.exitCode = main();
-  } catch (e) {
-    console.error(e instanceof Error ? e.message : e);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;
   }
 }

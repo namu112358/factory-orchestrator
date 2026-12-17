@@ -7,7 +7,7 @@
  */
 import type { FireRequest, LabelSync, ReadyRequest } from "./core/dispatch.ts";
 import { WAIT_DEF } from "./core/flow.ts";
-import { LABELS } from "./core/labels.ts";
+import { initialState, type SlotKind } from "./core/gate.ts";
 import { interactiveNote } from "./core/interactive-note.ts";
 import {
   addingLeft,
@@ -16,17 +16,10 @@ import {
   parseAdding,
   refinedLabels,
 } from "./core/label-of.ts";
-import {
-  AI_DEADLINE_MS,
-  MAX_FIRE_WAIT_MS,
-  START_DEADLINE_MS,
-  WRITTEN_LABELS,
-} from "./core/rules.ts";
+import { LABELS } from "./core/labels.ts";
+import type { Naming } from "./core/naming.ts";
 import { carryConflict, type Observed } from "./core/observe.ts";
-import type { OwnerAnswer } from "./core/owner.ts";
-import { combineOwner } from "./core/owner.ts";
-import type { Ledger, Plan, RunEnd, RunRow, WaitReason, WaitRow } from "./core/plan.ts";
-import { gateState, gateWork } from "./core/plan.ts";
+import { combineOwner, type OwnerAnswer } from "./core/owner.ts";
 import {
   alive,
   applyPlan,
@@ -46,15 +39,28 @@ import {
   type PlanVars,
   waiting,
 } from "./core/plan-ledger.ts";
-import type { SlotKind } from "./core/gate.ts";
+import {
+  gateState,
+  gateWork,
+  type Ledger,
+  type Plan,
+  type RunEnd,
+  type RunRow,
+  type WaitReason,
+  type WaitRow,
+} from "./core/plan.ts";
 import type { Limits } from "./core/ports.ts";
+import type { CurrentRun } from "./core/pulls.ts";
+import {
+  AI_DEADLINE_MS,
+  MAX_FIRE_WAIT_MS,
+  START_DEADLINE_MS,
+  WRITTEN_LABELS,
+} from "./core/rules.ts";
 import type { DoneOutcome } from "./core/run.ts";
 import type { RunEndKind } from "./core/runs.ts";
 import { type HumanReason, type QueueStats, queueStats } from "./core/slack.ts";
-import { initialState } from "./core/gate.ts";
-import type { CurrentRun } from "./core/pulls.ts";
 import type { Action, IssueState, Job, StatusLabel, Turn, Work } from "./core/types.ts";
-import type { Naming } from "./core/naming.ts";
 import { readObserved, type ObservedRead, type ReadEnv, type WriterAnswer } from "./observe.ts";
 import { refineLimitOf } from "./ports.ts";
 
@@ -768,20 +774,22 @@ export class PlanEngine {
     for (const label of adding) if (!add.includes(label)) add.push(label);
     for (const a of p.actions) {
       switch (a.type) {
-        case "fire":
+        case "fire": {
           send({ type: "fire", issue, run: a.run, job: a.job }, { owner });
           break;
+        }
         case "ready": {
           readyKey = `${a.pr}:${a.sha}`;
           if (head.ready_key !== readyKey) send({ type: "ready", issue, pr: a.pr, sha: a.sha });
           break;
         }
-        case "status":
+        case "status": {
           if (!settings.writeStatus) break;
           statusKey = a.name;
           if (head.status_key !== statusKey) send({ type: "status", issue, name: a.name });
           break;
-        case "end-run":
+        }
+        case "end-run": {
           // 取る知らせの来ない期限切れ（起動はできた回）は、起動した口のアカウントの休みの材料
           if (a.end === "expired") {
             const r = ledger.runs.find((x) => x.run === a.run);
@@ -797,11 +805,14 @@ export class PlanEngine {
             at: a.at,
           });
           break;
-        case "wait":
+        }
+        case "wait": {
           this.host.enterHuman(issue, WAIT_DEF[a.reason].slack, now);
           break;
-        default:
+        }
+        default: {
           break;
+        }
       }
     }
     if (add.length > 0 || remove.length > 0) {
@@ -868,13 +879,13 @@ export class PlanEngine {
     let approvalId = head.approval_id;
     if (passed && approvalId === null) {
       approvalId = crypto.randomUUID();
-      const pull = observed.pull;
+      const observedPull = observed.pull;
       this.host.enqueue({
         kind: "approval-enter",
         id: approvalId,
         issue,
-        pr: pull?.number ?? null,
-        sha: pull?.headSha ?? null,
+        pr: observedPull?.number ?? null,
+        sha: observedPull?.headSha ?? null,
         from: head.turn,
         reason,
         at: now,
@@ -988,13 +999,13 @@ export class PlanEngine {
       work: gateWork(r),
       passed: r.passed === 1,
     }));
-    const owners = new Map<number, string | null>(
-      others.map((s) => [
+    const owners = new Map<number, string | null>([
+      ...others.map((s): [number, string | null] => [
         s.issue,
         s.turn === "waiting" ? this.host.currentOwner(s.issue) : this.host.runOwner(s.issue),
       ]),
-    );
-    owners.set(issue, this.host.currentOwner(issue));
+      [issue, this.host.currentOwner(issue)],
+    ]);
     return { others, owners };
   }
 
@@ -1120,7 +1131,7 @@ export class PlanEngine {
     if (!this.issueRow(issue)) return false;
     const ledger = this.load(issue);
     const r = ledger.runs.find((x) => x.run === run);
-    return !!r && r.end === null && run === lastRun(ledger);
+    return r !== undefined && r.end === null && run === lastRun(ledger);
   }
 
   /** PR の版を積んだ回を決める（core/pulls.ts の revisionRun） */

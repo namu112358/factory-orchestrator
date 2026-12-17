@@ -8,6 +8,7 @@ import { describe, it } from "node:test";
 import { labelOf } from "../../src/core/label-of.ts";
 import { LABELS } from "../../src/core/labels.ts";
 import type { Observed, ObservedPull } from "../../src/core/observe.ts";
+import { applyPlan, emptyLedger } from "../../src/core/plan-ledger.ts";
 import {
   plan,
   type Ledger,
@@ -16,7 +17,6 @@ import {
   type PlanOptions,
   type RunRow,
 } from "../../src/core/plan.ts";
-import { applyPlan, emptyLedger } from "../../src/core/plan-ledger.ts";
 
 const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);
 const MIN = 60_000;

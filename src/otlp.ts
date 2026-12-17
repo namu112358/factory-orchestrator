@@ -1,3 +1,7 @@
+import { type AxiomEnv, enqueueAxiom, type SessionLookup } from "./axiom.ts";
+import type { SessionRun } from "./core/axiom.ts";
+import { keepOtelEvent } from "./core/d1-writes.ts";
+import type { IssueTurnEvent } from "./core/github.ts";
 import {
   fingerprint,
   heartbeatDeliveryId,
@@ -11,10 +15,6 @@ import {
   parseTraces,
   TOO_MANY,
 } from "./core/otlp.ts";
-import { keepOtelEvent } from "./core/d1-writes.ts";
-import type { IssueTurnEvent } from "./core/github.ts";
-import type { SessionRun } from "./core/axiom.ts";
-import { type AxiomEnv, enqueueAxiom, type SessionLookup } from "./axiom.ts";
 import { DIRECTOR_NAME } from "./director-contract.ts";
 import { handOver } from "./forward.ts";
 import { checkKey } from "./ingest.ts";

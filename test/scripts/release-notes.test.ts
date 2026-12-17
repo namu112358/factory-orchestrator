@@ -6,8 +6,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { readReleaseConfig } from "../../scripts/release-config.ts";
 import { rewriteNotes } from "../../scripts/release-notes.ts";

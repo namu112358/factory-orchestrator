@@ -1,6 +1,7 @@
 import * as v from "valibot";
-import { MAX_NOTE_LENGTH } from "./interactive-note.ts";
+
 import { isOwnPull, issueOfBranch } from "./github.ts";
+import { MAX_NOTE_LENGTH } from "./interactive-note.ts";
 import { DEFAULT_NAMING, type Naming } from "./naming.ts";
 import { WRITTEN_LABELS } from "./rules.ts";
 import { nonEmptyText, positiveInt, record } from "./schema.ts";
@@ -84,8 +85,8 @@ export const MAX_BACKOFF_SECONDS = 15 * 60;
 
 export const MAX_FIRE_TEXT = 65_536;
 
-const asRecord = (v: unknown): Record<string, unknown> | null =>
-  typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+const asRecord = (x: unknown): Record<string, unknown> | null =>
+  typeof x === "object" && x !== null && !Array.isArray(x) ? (x as Record<string, unknown>) : null;
 
 /** 指揮と D1 で、同じ依頼を 1 行にまとめる鍵 */
 export function fireKey(r: FireRequest): string {
@@ -146,7 +147,7 @@ export function graphqlError(body: unknown): GraphqlError | null {
   const errors = asRecord(body)?.errors;
   if (!Array.isArray(errors) || errors.length === 0) return null;
   const first = asRecord(errors[0]);
-  const text = (v: unknown) => (typeof v === "string" && v.length > 0 ? v : null);
+  const text = (x: unknown) => (typeof x === "string" && x.length > 0 ? x : null);
   return {
     type: text(first?.type),
     message: text(first?.message)?.slice(0, MAX_GRAPHQL_MESSAGE) ?? null,
@@ -226,7 +227,7 @@ export function parseFireResponse(body: unknown): {
   sessionUrl: string | null;
 } {
   const r = asRecord(body);
-  const text = (v: unknown) => (typeof v === "string" && v.length > 0 ? v : null);
+  const text = (x: unknown) => (typeof x === "string" && x.length > 0 ? x : null);
   return {
     sessionId: text(r?.claude_code_session_id),
     sessionUrl: text(r?.claude_code_session_url),
@@ -308,20 +309,20 @@ const isRateLimitHeader = (name: string): boolean =>
   name === "retry-after" || RATE_LIMIT_PREFIXES.some((p) => name.startsWith(p));
 
 const nonNegativeInt = (value: string): number | null => {
-  const v = value.trim();
-  if (!/^\d+$/.test(v)) return null;
-  const n = Number(v);
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const n = Number(trimmed);
   return Number.isSafeInteger(n) ? n : null;
 };
 
 /** 整数は、10^12 以上をエポックのミリ秒・10^9 以上をエポックの秒・それ未満を今からの秒数と読む */
 export function rateLimitResetAt(value: string, now: number): number | null {
-  const v = value.trim();
-  if (RFC3339.test(v)) {
-    const at = Date.parse(v);
+  const trimmed = value.trim();
+  if (RFC3339.test(trimmed)) {
+    const at = Date.parse(trimmed);
     return Number.isFinite(at) ? at : null;
   }
-  const n = nonNegativeInt(v);
+  const n = nonNegativeInt(trimmed);
   if (n === null) return null;
   if (n >= 1e12) return n;
   if (n >= 1e9) return n * 1000;
@@ -352,6 +353,6 @@ export function fireRateLimit(headers: Iterable<[string, string]>, now: number):
   return {
     headers: JSON.stringify(kept),
     remaining: first(REMAINING_HEADERS, nonNegativeInt),
-    resetAt: first(RESET_HEADERS, (v) => rateLimitResetAt(v, now)),
+    resetAt: first(RESET_HEADERS, (header) => rateLimitResetAt(header, now)),
   };
 }

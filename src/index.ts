@@ -1,8 +1,8 @@
 import { handleAxiomBatch } from "./axiom.ts";
 import { handleBoard } from "./board.ts";
 import { queueKind } from "./core/queues.ts";
-import { handleFireBatch, handleGithubSyncBatch } from "./dispatch.ts";
 import { readRowids } from "./d1-usage.ts";
+import { handleFireBatch, handleGithubSyncBatch } from "./dispatch.ts";
 import { forwardPendingSafely } from "./forward.ts";
 import { handleHealth } from "./health.ts";
 import { handleGithub, handleSignal } from "./ingest.ts";

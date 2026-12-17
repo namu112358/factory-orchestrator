@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { backoffSeconds, MAX_FIRE_FAILURES } from "../../src/core/dispatch.ts";
 import {
   candidatePorts,
   DEFAULT_LIMITS,
@@ -26,7 +27,6 @@ import {
   portsVarName,
   type PortVars,
 } from "../../src/core/ports.ts";
-import { backoffSeconds, MAX_FIRE_FAILURES } from "../../src/core/dispatch.ts";
 
 const URL_A = "https://fire-a.invalid/v1/claude_code/routines/trig_a/fire";
 const URL_B = "https://fire-b.invalid/v1/claude_code/routines/trig_b/fire";

@@ -28,7 +28,6 @@
  */
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import type { LabelSpec } from "../src/core/labels.ts";
 import {
@@ -161,7 +160,8 @@ export const parseQueueTable = (text: string): string[] => {
     );
   if (rows.length === 0) return [];
   const col = rows[0]!.indexOf("name");
-  if (col < 0) throw new Error("wrangler queues list の表に name の列が無い（出力の形が変わった）");
+  if (col === -1)
+    throw new Error("wrangler queues list の表に name の列が無い（出力の形が変わった）");
   return rows
     .slice(1)
     .map((r) => r[col] ?? "")
@@ -341,16 +341,16 @@ export const provision = async (
   return code;
 };
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
   try {
     const opts = parseArgs(process.argv.slice(2), process.env);
     process.exitCode = await provision(opts, commandOps(opts.accountId), process.env, {
       log: (t) => console.log(t),
       error: (t) => console.error(t),
     });
-  } catch (e) {
+  } catch (error) {
     const secret = process.env["GITHUB_WEBHOOK_SECRET"];
-    console.error(redact(e instanceof Error ? e.message : String(e), secret));
+    console.error(redact(error instanceof Error ? error.message : String(error), secret));
     process.exitCode = 1;
   }
 }

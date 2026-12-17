@@ -1,9 +1,9 @@
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
+import spansByIssue from "../../queries/otel-spans-by-issue.sql?raw";
 import { MAX_RECORDS } from "../../src/core/otlp.ts";
 import { handleOtlpTraces, MAX_OTLP_BODY, type OtlpEnv } from "../../src/otlp.ts";
-import spansByIssue from "../../queries/otel-spans-by-issue.sql?raw";
 
 const URL_BASE = "https://worker.example";
 /** テストだけの鍵（本物ではない） */
@@ -92,7 +92,7 @@ describe("POST /otlp/v1/traces の鍵と形", () => {
 
   it("protobuf・圧縮は 415", async () => {
     const proto = await handleOtlpTraces(
-      request("\x0a\x00", { type: "application/x-protobuf" }),
+      request("\u000A\u0000", { type: "application/x-protobuf" }),
       otlpEnv,
     );
     expect(proto.status).toBe(415);

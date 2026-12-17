@@ -1,13 +1,52 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript", "unicorn", "oxc", "import"],
+  "categories": { "correctness": "error", "suspicious": "error", "perf": "error" },
   "rules": {
-    "import/no-cycle": [
+    "prefer-string-replace-all": "error",
+    "prefer-import-meta-properties": "error",
+    "prefer-at": "error",
+    "escape-case": "error",
+    "no-hex-escape": "error",
+    "no-immediate-mutation": "error",
+    "new-for-builtins": "error",
+    "no-lonely-if": "error",
+    "no-unnecessary-array-splice-count": "error",
+    "prefer-code-point": "error",
+    "no-object-as-default-parameter": "error",
+    "consistent-existence-index-check": "error",
+    "catch-error-name": "error",
+    "prefer-string-raw": "error",
+    "no-duplicate-imports": "error",
+    "consistent-indexed-object-style": "error",
+    "require-array-join-separator": "error",
+    "array-type": "error",
+    "prefer-ternary": "error",
+    "relative-url-style": "error",
+    "yoda": "error",
+    "prefer-object-spread": "error",
+    "no-inferrable-types": "error",
+    "prefer-const": "error",
+    "switch-case-braces": "error",
+    "no-duplicates": "error",
+    // 128 件。件数が多いので、この Issue では直さない
+    "consistent-function-scoping": "off",
+    // 53 件。toSorted にすると元の配列を変えなくなり、振る舞いが変わりうる
+    "no-array-sort": "off",
+    // 167 件。順に待つのが正しい所が多く、並列にすると D1・GitHub・Queues を呼ぶ順が変わる
+    "no-await-in-loop": "off",
+    // 11 件。{ ...x, k: v } のコピーが読みやすく、Object.assign に替えても得るものが無い
+    "no-map-spread": "off",
+    "import/no-cycle": ["error", { "ignoreTypes": true }],
+    "max-lines": ["error", { "max": 500, "skipBlankLines": true, "skipComments": true }],
+    "max-lines-per-function": [
       "error",
-      {
-        "ignoreTypes": true
-      }
-    ]
+      { "max": 60, "skipBlankLines": true, "skipComments": true }
+    ],
+    "complexity": ["error", { "max": 15 }],
+    "max-depth": ["error", { "max": 3 }],
+    "max-params": ["error", { "max": 4 }],
+    "max-nested-callbacks": ["error", { "max": 4 }]
   },
   "overrides": [
     {
@@ -25,6 +64,462 @@
           }
         ]
       }
+    },
+    {
+      "files": ["test/**/*.ts"],
+      "rules": {
+        "max-lines": ["error", { "max": 1000, "skipBlankLines": true, "skipComments": true }],
+        "max-lines-per-function": [
+          "error",
+          { "max": 150, "skipBlankLines": true, "skipComments": true }
+        ],
+        "complexity": ["error", { "max": 15 }],
+        "max-depth": ["error", { "max": 3 }],
+        "max-params": ["error", { "max": 4 }],
+        "max-nested-callbacks": ["error", { "max": 4 }]
+      }
+    },
+    // これ以上は大きくできない。小さくしたら上限も下げる。ファイルを割るときは同じ PR で例外の行も消す
+    {
+      "files": [".claude/hooks/owner-guard.mjs"],
+      "rules": {
+        "max-lines-per-function": [
+          "error",
+          { "max": 70, "skipBlankLines": true, "skipComments": true }
+        ],
+        "complexity": ["error", { "max": 25 }]
+      }
+    },
+    {
+      "files": ["scripts/d1-writes.ts"],
+      "rules": {
+        "max-lines": ["error", { "max": 550, "skipBlankLines": true, "skipComments": true }],
+        "max-lines-per-function": [
+          "error",
+          { "max": 125, "skipBlankLines": true, "skipComments": true }
+        ],
+        "complexity": ["error", { "max": 33 }],
+        "max-depth": ["error", { "max": 5 }]
+      }
+    },
+    {
+      "files": ["scripts/provision-repository.ts"],
+      "rules": {
+        "max-lines-per-function": [
+          "error",
+          { "max": 90, "skipBlankLines": true, "skipComments": true }
+        ],
+        "complexity": ["error", { "max": 16 }],
+        "max-params": ["error", { "max": 5 }]
+      }
+    },
+    {
+      "files": ["scripts/release-notes.ts"],
+      "rules": {
+        "max-lines-per-function": [
+          "error",
+          { "max": 70, "skipBlankLines": true, "skipComments": true }
+        ],
+        "complexity": ["error", { "max": 21 }]
+      }
+    },
+    {
+      "files": ["scripts/render-wrangler-config.ts"],
+      "rules": {
+        "max-lines-per-function": [
+          "error",
+          { "max": 140, "skipBlankLines": true, "skipComments": true }
+        ],
+        "complexity": ["error", { "max": 28 }]
+      }
+    },
+    {
+      "files": ["src/core/axiom.ts"],
+      "rules": {
+        "max-lines-per-function": [
+          "error",
+          { "max": 70, "skipBlankLines": true, "skipComments": true }
+        ],
+        "max-depth": ["error", { "max": 4 }]
+      }
+    },
+    { "files": ["src/core/fire-budget.ts"], "rules": { "max-params": ["error", { "max": 8 }] } },
+    {
+      "files": ["src/core/flow.ts"],
+      "rules": {
+        "max-lines-per-function": [
+          "error",
+          { "max": 65, "skipBlankLines": true, "skipComments": true }
+        ]
+      }
+    },
+    {
+      "files": ["src/core/github.ts"],
+      "rules": { "complexity": ["error", { "max": 27 }], "max-params": ["error", { "max": 5 }] }
+    },
+    { "files": ["src/core/label-of.ts"], "rules": { "complexity": ["error", { "max": 22 }] } },
+    { "files": ["src/core/naming.ts"], "rules": { "complexity": ["error", { "max": 17 }] } },
+    { "files": ["src/core/observe.ts"], "rules": { "complexity": ["error", { "max": 20 }] } },
+    {
+      "files": ["src/core/otlp.ts"],
+      "rules": {
+        "max-lines": ["error", { "max": 600, "skipBlankLines": true, "skipComments": true }],
+        "max-lines-per-function": [
+          "error",
+          { "max": 75, "skipBlankLines": true, "skipComments": true }
+        ],
+        "complexity": ["error", { "max": 27 }],
+        "max-depth": ["error", { "max": 5 }]
+      }
+    },
+    {
+      "files": ["src/core/plan-ledger.ts"],
+      "rules": {
+        "max-lines-per-function": [
+          "error",
+          { "max": 95, "skipBlankLines": true, "skipComments": true }
+        ],
+        "complexity": ["error", { "max": 24 }],
+        "max-depth": ["error", { "max": 4 }],
+        "max-params": ["error", { "max": 9 }]
+      }
+    },
+    {
+      "files": ["src/core/plan.ts"],
+      "rules": {
+        "max-lines": ["error", { "max": 600, "skipBlankLines": true, "skipComments": true }],
+        "max-lines-per-function": [
+          "error",
+          { "max": 265, "skipBlankLines": true, "skipComments": true }
+        ],
+        "complexity": ["error", { "max": 114 }],
+        "max-depth": ["error", { "max": 5 }],
+        "max-params": ["error", { "max": 6 }]
+      }
+    },
+    { "files": ["src/core/ports.ts"], "rules": { "max-params": ["error", { "max": 5 }] } },
+    { "files": ["src/core/pulls.ts"], "rules": { "complexity": ["error", { "max": 17 }] } },
+    { "files": ["src/core/slack.ts"], "rules": { "max-params": ["error", { "max": 5 }] } },
+    {
+      "files": ["src/director-plan.ts"],
+      "rules": {
+        "max-lines": ["error", { "max": 1150, "skipBlankLines": true, "skipComments": true }],
+        "max-lines-per-function": [
+          "error",
+          { "max": 240, "skipBlankLines": true, "skipComments": true }
+        ],
+        "complexity": ["error", { "max": 60 }],
+        "max-depth": ["error", { "max": 4 }],
+        "max-params": ["error", { "max": 8 }]
+      }
+    },
+    {
+      "files": ["src/director.ts"],
+      "rules": {
+        "max-lines": ["error", { "max": 2900, "skipBlankLines": true, "skipComments": true }],
+        "max-lines-per-function": [
+          "error",
+          { "max": 265, "skipBlankLines": true, "skipComments": true }
+        ],
+        "complexity": ["error", { "max": 47 }],
+        "max-depth": ["error", { "max": 4 }],
+        "max-params": ["error", { "max": 8 }]
+      }
+    },
+    {
+      "files": ["src/dispatch.ts"],
+      "rules": {
+        "max-lines": ["error", { "max": 700, "skipBlankLines": true, "skipComments": true }],
+        "max-lines-per-function": [
+          "error",
+          { "max": 85, "skipBlankLines": true, "skipComments": true }
+        ],
+        "complexity": ["error", { "max": 17 }],
+        "max-params": ["error", { "max": 5 }]
+      }
+    },
+    {
+      "files": ["src/forward.ts"],
+      "rules": {
+        "complexity": ["error", { "max": 18 }],
+        "max-depth": ["error", { "max": 4 }],
+        "max-params": ["error", { "max": 5 }]
+      }
+    },
+    {
+      "files": ["src/ingest.ts"],
+      "rules": {
+        "max-lines-per-function": [
+          "error",
+          { "max": 135, "skipBlankLines": true, "skipComments": true }
+        ],
+        "complexity": ["error", { "max": 40 }]
+      }
+    },
+    {
+      "files": ["src/observe.ts"],
+      "rules": {
+        "max-lines-per-function": [
+          "error",
+          { "max": 105, "skipBlankLines": true, "skipComments": true }
+        ],
+        "complexity": ["error", { "max": 31 }],
+        "max-depth": ["error", { "max": 5 }],
+        "max-params": ["error", { "max": 5 }]
+      }
+    },
+    { "files": ["src/reconcile.ts"], "rules": { "max-params": ["error", { "max": 6 }] } },
+    { "files": ["src/slack.ts"], "rules": { "max-params": ["error", { "max": 6 }] } },
+    {
+      "files": ["test/core/axiom.test.ts"],
+      "rules": { "max-nested-callbacks": ["error", { "max": 6 }] }
+    },
+    {
+      "files": ["test/core/deploy-workflow.test.ts"],
+      "rules": {
+        "max-lines-per-function": [
+          "error",
+          { "max": 195, "skipBlankLines": true, "skipComments": true }
+        ]
+      }
+    },
+    {
+      "files": ["test/core/mergify.ts"],
+      "rules": { "complexity": ["error", { "max": 19 }], "max-depth": ["error", { "max": 4 }] }
+    },
+    {
+      "files": ["test/core/observe.test.ts"],
+      "rules": {
+        "max-lines-per-function": [
+          "error",
+          { "max": 200, "skipBlankLines": true, "skipComments": true }
+        ]
+      }
+    },
+    {
+      "files": ["test/core/otlp.test.ts"],
+      "rules": {
+        "max-lines-per-function": [
+          "error",
+          { "max": 200, "skipBlankLines": true, "skipComments": true }
+        ]
+      }
+    },
+    {
+      "files": ["test/core/plan.test.ts"],
+      "rules": {
+        "max-lines": ["error", { "max": 1150, "skipBlankLines": true, "skipComments": true }],
+        "max-lines-per-function": [
+          "error",
+          { "max": 295, "skipBlankLines": true, "skipComments": true }
+        ]
+      }
+    },
+    {
+      "files": ["test/core/pulls.test.ts"],
+      "rules": {
+        "max-lines-per-function": [
+          "error",
+          { "max": 165, "skipBlankLines": true, "skipComments": true }
+        ]
+      }
+    },
+    {
+      "files": ["test/scripts/render-wrangler-config.test.ts"],
+      "rules": {
+        "max-lines-per-function": [
+          "error",
+          { "max": 280, "skipBlankLines": true, "skipComments": true }
+        ]
+      }
+    },
+    {
+      "files": ["test/worker/account-rest.test.ts"],
+      "rules": { "max-params": ["error", { "max": 5 }] }
+    },
+    {
+      "files": ["test/worker/axiom.test.ts"],
+      "rules": { "max-nested-callbacks": ["error", { "max": 7 }] }
+    },
+    {
+      "files": ["test/worker/d1-down.test.ts"],
+      "rules": { "max-params": ["error", { "max": 5 }] }
+    },
+    {
+      "files": ["test/worker/dispatch.test.ts"],
+      "rules": {
+        "max-lines-per-function": [
+          "error",
+          { "max": 230, "skipBlankLines": true, "skipComments": true }
+        ],
+        "max-params": ["error", { "max": 5 }]
+      }
+    },
+    {
+      "files": ["test/worker/fire-ports.test.ts"],
+      "rules": {
+        "max-lines-per-function": [
+          "error",
+          { "max": 200, "skipBlankLines": true, "skipComments": true }
+        ],
+        "max-params": ["error", { "max": 5 }]
+      }
+    },
+    { "files": ["test/worker/harden.test.ts"], "rules": { "max-params": ["error", { "max": 5 }] } },
+    {
+      "files": ["test/worker/human-waits-queries.test.ts"],
+      "rules": {
+        "max-lines-per-function": [
+          "error",
+          { "max": 155, "skipBlankLines": true, "skipComments": true }
+        ]
+      }
+    },
+    {
+      "files": ["test/worker/ingest.test.ts"],
+      "rules": {
+        "max-lines-per-function": [
+          "error",
+          { "max": 200, "skipBlankLines": true, "skipComments": true }
+        ]
+      }
+    },
+    {
+      "files": ["test/worker/otel-queries.test.ts"],
+      "rules": { "complexity": ["error", { "max": 17 }], "max-params": ["error", { "max": 5 }] }
+    },
+    {
+      "files": ["test/worker/otlp-traces.test.ts"],
+      "rules": {
+        "max-lines-per-function": [
+          "error",
+          { "max": 180, "skipBlankLines": true, "skipComments": true }
+        ],
+        "max-params": ["error", { "max": 7 }]
+      }
+    },
+    {
+      "files": ["test/worker/otlp.test.ts"],
+      "rules": {
+        "max-lines-per-function": [
+          "error",
+          { "max": 420, "skipBlankLines": true, "skipComments": true }
+        ]
+      }
+    },
+    { "files": ["test/worker/owners.test.ts"], "rules": { "max-params": ["error", { "max": 6 }] } },
+    {
+      "files": ["test/worker/plan-engine.test.ts"],
+      "rules": {
+        "max-lines": ["error", { "max": 1450, "skipBlankLines": true, "skipComments": true }],
+        "max-lines-per-function": [
+          "error",
+          { "max": 340, "skipBlankLines": true, "skipComments": true }
+        ],
+        "max-params": ["error", { "max": 5 }]
+      }
+    },
+    {
+      "files": ["test/worker/port-kinds.test.ts"],
+      "rules": { "max-params": ["error", { "max": 5 }] }
+    },
+    {
+      "files": ["test/worker/pulls.test.ts"],
+      "rules": {
+        "max-lines-per-function": [
+          "error",
+          { "max": 185, "skipBlankLines": true, "skipComments": true }
+        ],
+        "max-params": ["error", { "max": 8 }]
+      }
+    },
+    {
+      "files": ["test/worker/queries.test.ts"],
+      "rules": {
+        "max-lines": ["error", { "max": 1200, "skipBlankLines": true, "skipComments": true }],
+        "max-lines-per-function": [
+          "error",
+          { "max": 170, "skipBlankLines": true, "skipComments": true }
+        ],
+        "max-params": ["error", { "max": 7 }]
+      }
+    },
+    {
+      "files": ["test/worker/reconcile.test.ts"],
+      "rules": {
+        "max-lines-per-function": [
+          "error",
+          { "max": 155, "skipBlankLines": true, "skipComments": true }
+        ]
+      }
+    },
+    {
+      "files": ["test/worker/repositories.test.ts"],
+      "rules": {
+        "max-lines-per-function": [
+          "error",
+          { "max": 200, "skipBlankLines": true, "skipComments": true }
+        ]
+      }
+    },
+    {
+      "files": ["test/worker/review-fix-queries.test.ts"],
+      "rules": {
+        "max-lines-per-function": [
+          "error",
+          { "max": 155, "skipBlankLines": true, "skipComments": true }
+        ],
+        "max-params": ["error", { "max": 5 }]
+      }
+    },
+    {
+      "files": ["test/worker/review-writers.test.ts"],
+      "rules": { "max-params": ["error", { "max": 5 }] }
+    },
+    {
+      "files": ["test/worker/reviewer-permission.test.ts"],
+      "rules": { "max-params": ["error", { "max": 5 }] }
+    },
+    {
+      "files": ["test/worker/routine.test.ts"],
+      "rules": { "max-params": ["error", { "max": 5 }] }
+    },
+    {
+      "files": ["test/worker/runs.test.ts"],
+      "rules": {
+        "max-lines-per-function": [
+          "error",
+          { "max": 290, "skipBlankLines": true, "skipComments": true }
+        ],
+        "max-params": ["error", { "max": 6 }]
+      }
+    },
+    {
+      "files": ["test/worker/scenario-nine.test.ts"],
+      "rules": {
+        "max-lines-per-function": [
+          "error",
+          { "max": 220, "skipBlankLines": true, "skipComments": true }
+        ]
+      }
+    },
+    {
+      "files": ["test/worker/slack.test.ts"],
+      "rules": {
+        "max-lines-per-function": [
+          "error",
+          { "max": 250, "skipBlankLines": true, "skipComments": true }
+        ],
+        "max-params": ["error", { "max": 5 }]
+      }
+    },
+    {
+      "files": ["test/worker/support/factory.ts"],
+      "rules": { "max-params": ["error", { "max": 5 }] }
+    },
+    {
+      "files": ["test/worker/support/fake-github.ts"],
+      "rules": { "complexity": ["error", { "max": 35 }] }
     }
   ]
 }

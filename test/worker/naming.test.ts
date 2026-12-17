@@ -6,8 +6,8 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Delivery } from "../../src/director.ts";
-import { handleGithub } from "../../src/ingest.ts";
 import worker from "../../src/index.ts";
+import { handleGithub } from "../../src/ingest.ts";
 import { handleClaim } from "../../src/routine.ts";
 import { clearRecords, Factory, issueLabel, pullRepos } from "./support/factory.ts";
 import { GO } from "./support/plan-flow.ts";
@@ -30,7 +30,7 @@ const NAMED = {
   BASE_BRANCH: "probe/setup",
   CI_CHECK_NAMES: "ci-summary",
 };
-const named = Object.assign({}, env, NAMED);
+const named = { ...env, ...NAMED };
 
 /**
  * 合図のラベルを付け、実装の回 1 を起動する（まだ取られていない）。owner を渡すと、その人が合図を付けた（回の持ち主になる。

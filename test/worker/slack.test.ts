@@ -162,7 +162,7 @@ async function deliver(
   bodies: SlackNotice[],
   workerEnv: SlackEnv,
   attempts = 1,
-  director: NoticeDirector = alwaysCurrent,
+  noticeDirector: NoticeDirector = alwaysCurrent,
 ) {
   const messages = bodies.map((body) => ({
     id: `m-${++messageSeq}`,
@@ -182,7 +182,11 @@ async function deliver(
     });
   }
   const ctx = createExecutionContext();
-  await handleSlackBatch(batch, workerEnv, { fetch: fake.fetch, now: () => T0, director });
+  await handleSlackBatch(batch, workerEnv, {
+    fetch: fake.fetch,
+    now: () => T0,
+    director: noticeDirector,
+  });
   const result = await getQueueResult(batch, ctx);
   return {
     ...result,

@@ -358,16 +358,21 @@ function turnEventWith(
   const p = obj(payload);
   if (p === null) return null;
   switch (event) {
-    case "issues":
+    case "issues": {
       return fromIssues(p, time);
-    case "pull_request":
+    }
+    case "pull_request": {
       return fromPullRequest(p, time, loose);
-    case "check_run":
+    }
+    case "check_run": {
       return fromCheckRun(p, time, loose);
-    case "pull_request_review":
+    }
+    case "pull_request_review": {
       return fromReview(p, time, loose);
-    default:
+    }
+    default: {
       return null;
+    }
   }
 }
 
@@ -434,11 +439,12 @@ export function githubEventTime(event: string, payload: unknown): number | null 
   if (p === null) return null;
   const action = p["action"];
   switch (event) {
-    case "issues":
+    case "issues": {
       return (
         (action === "closed" ? isoTime(at(p, "issue", "closed_at")) : null) ??
         isoTime(at(p, "issue", "updated_at"))
       );
+    }
     case "pull_request": {
       const key =
         action === "opened"
@@ -450,12 +456,15 @@ export function githubEventTime(event: string, payload: unknown): number | null 
             : "updated_at";
       return isoTime(at(p, "pull_request", key)) ?? isoTime(at(p, "pull_request", "updated_at"));
     }
-    case "check_run":
+    case "check_run": {
       return isoTime(at(p, "check_run", "completed_at"));
-    case "pull_request_review":
+    }
+    case "pull_request_review": {
       return isoTime(at(p, "review", "submitted_at"));
-    default:
+    }
+    default: {
       return null;
+    }
   }
 }
 
@@ -471,15 +480,18 @@ export function baseAdvanced(
   const p = obj(payload);
   if (p === null) return false;
   switch (event) {
-    case "pull_request":
+    case "pull_request": {
       return (
         p["action"] === "closed" &&
         at(p, "pull_request", "merged") === true &&
         at(p, "pull_request", "base", "ref") === naming.baseBranch
       );
-    case "push":
+    }
+    case "push": {
       return p["ref"] === `refs/heads/${naming.baseBranch}` && p["deleted"] !== true;
-    default:
+    }
+    default: {
       return false;
+    }
   }
 }

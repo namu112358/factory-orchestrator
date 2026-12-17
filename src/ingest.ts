@@ -1,3 +1,4 @@
+import { keepGithubEvent } from "./core/d1-writes.ts";
 import {
   baseAdvanced,
   githubEventTime,
@@ -9,13 +10,12 @@ import {
   taskLabels,
   toTurnEvent,
 } from "./core/github.ts";
-import { keepGithubEvent } from "./core/d1-writes.ts";
+import { peopleOf } from "./core/person.ts";
 import { eventDiffSize, eventSha, prFact } from "./core/pulls.ts";
-import { parseSignal, signalToTurnEvent, type Signal } from "./core/signal.ts";
 import { keyReason, type RejectReason } from "./core/rejection.ts";
+import { parseSignal, signalToTurnEvent, type Signal } from "./core/signal.ts";
 import { DIRECTOR_NAME, type RecordStatement } from "./director-contract.ts";
 import { handOver, type InboxInput, prepareRecord } from "./forward.ts";
-import { peopleOf } from "./core/person.ts";
 import { namingOf } from "./naming.ts";
 import { rejectJson } from "./rejection.ts";
 import { repositoryOf } from "./repository.ts";

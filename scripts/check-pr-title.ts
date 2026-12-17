@@ -8,7 +8,6 @@
  * 題は環境変数で受ける（PR の題は誰でも書けるので、シェルの字に埋め込まない）。
  */
 import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { readReleaseConfig, type Scope, type Section } from "./release-config.ts";
 
@@ -51,11 +50,11 @@ const main = (): number => {
   return 1;
 };
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
   try {
     process.exitCode = main();
-  } catch (e) {
-    console.error(e instanceof Error ? e.message : e);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;
   }
 }

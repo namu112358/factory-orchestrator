@@ -11,6 +11,8 @@ import {
   statusOf,
   writesOf,
 } from "../../src/core/label-of.ts";
+import { LABELS } from "../../src/core/labels.ts";
+import { parseNaming } from "../../src/core/naming.ts";
 import {
   observe,
   pickPull,
@@ -21,8 +23,6 @@ import {
   readReopenedAt,
   reviewersToAsk,
 } from "../../src/core/observe.ts";
-import { LABELS } from "../../src/core/labels.ts";
-import { parseNaming } from "../../src/core/naming.ts";
 
 const repo = { full_name: "owner/repo", id: 1 };
 const pr = (number: number, ref: string, o: Record<string, unknown> = {}) => ({

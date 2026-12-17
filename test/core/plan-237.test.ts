@@ -16,8 +16,8 @@ import {
   type Observed,
   type ObservedPull,
 } from "../../src/core/observe.ts";
-import { plan, type Ledger, type Plan, type PlanAction, type RunRow } from "../../src/core/plan.ts";
 import { emptyLedger } from "../../src/core/plan-ledger.ts";
+import { plan, type Ledger, type Plan, type PlanAction, type RunRow } from "../../src/core/plan.ts";
 import { MAX_FIXES } from "../../src/core/rules.ts";
 
 const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);

@@ -375,9 +375,9 @@ describe("問い合わせ", () => {
   for (const f of files) {
     it(`${f} は人に結びつく列を選ばず、repository と期間の始まりで絞る`, () => {
       const s = statement(sqlOf(f));
-      const select = s.slice(s.indexOf("SELECT"), s.indexOf("FROM"));
+      const select = new Set(s.slice(s.indexOf("SELECT"), s.indexOf("FROM")));
       for (const col of ["session_id", "ccr_session_id", "owner", "attributes", "*"]) {
-        assert.ok(!select.includes(col), `${f} が ${col} を選ぶ`);
+        assert.ok(!select.has(col), `${f} が ${col} を選ぶ`);
       }
       assert.match(s, /WHERE repository='__REPOSITORY__'/);
       assert.match(s, />=__SINCE__/);

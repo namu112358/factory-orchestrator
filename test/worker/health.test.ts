@@ -1,5 +1,6 @@
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+
 import { handleHealth } from "../../src/health.ts";
 
 async function healthWith(vars: Record<string, string>): Promise<unknown> {

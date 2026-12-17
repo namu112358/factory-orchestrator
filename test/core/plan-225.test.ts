@@ -10,6 +10,7 @@ import { describe, it } from "node:test";
 
 import { LABELS } from "../../src/core/labels.ts";
 import { needsReopenRead, type Observed, type ObservedPull } from "../../src/core/observe.ts";
+import { applyPlan, emptyLedger } from "../../src/core/plan-ledger.ts";
 import {
   plan,
   planAll,
@@ -19,7 +20,6 @@ import {
   type RunRow,
   type WaitRow,
 } from "../../src/core/plan.ts";
-import { applyPlan, emptyLedger } from "../../src/core/plan-ledger.ts";
 
 const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);
 const MIN = 60_000;

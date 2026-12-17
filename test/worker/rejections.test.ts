@@ -2,12 +2,12 @@ import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test"
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import rebuildForTraces from "../../migrations/0009_rejections_traces.sql?raw";
+import rejections from "../../queries/rejections.sql?raw";
 import { MAX_RECORDS } from "../../src/core/otlp.ts";
 import { REJECTION_BUCKET_MS } from "../../src/core/rejection.ts";
 import worker from "../../src/index.ts";
 import { MAX_OTLP_BODY, type OtlpEnv } from "../../src/otlp.ts";
-import rejections from "../../queries/rejections.sql?raw";
-import rebuildForTraces from "../../migrations/0009_rejections_traces.sql?raw";
 
 const URL_BASE = "https://worker.example";
 /** テストだけの鍵（本物ではない） */

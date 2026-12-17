@@ -115,16 +115,21 @@ const pullIssue = (pull: unknown, naming: Naming): number | null =>
  */
 export function eventSha(event: string, payload: unknown): string | null {
   switch (event) {
-    case "pull_request":
+    case "pull_request": {
       return str(at(payload, "pull_request", "head", "sha"));
-    case "check_run":
+    }
+    case "check_run": {
       return str(at(payload, "check_run", "head_sha"));
-    case "check_suite":
+    }
+    case "check_suite": {
       return str(at(payload, "check_suite", "head_sha"));
-    case "pull_request_review":
+    }
+    case "pull_request_review": {
       return str(at(payload, "review", "commit_id"));
-    default:
+    }
+    default: {
       return null;
+    }
   }
 }
 
@@ -247,14 +252,18 @@ export function prFact(
   const p = obj(payload);
   if (p === null) return null;
   switch (event) {
-    case "pull_request":
+    case "pull_request": {
       return pullFact(p, naming);
-    case "check_run":
+    }
+    case "check_run": {
       return checkFact(p, naming);
-    case "pull_request_review":
+    }
+    case "pull_request_review": {
       return reviewFact(p, naming);
-    default:
+    }
+    default: {
       return null;
+    }
   }
 }
 
@@ -318,7 +327,7 @@ function itemsUnder(lines: readonly string[], heading: RegExp): number | null {
     const m = HEADING.exec(line.trim());
     return m !== null && heading.test(m[1].trim());
   });
-  if (start < 0) return null;
+  if (start === -1) return null;
   let n = 0;
   for (const line of lines.slice(start + 1)) {
     if (HEADING.test(line.trim()) || line.startsWith("<!--")) break;
@@ -346,9 +355,9 @@ const IMPORTANT = /^\[!(?:IMPORTANT|CAUTION|WARNING)\]/i;
 export function countFindings(body: unknown): Findings {
   const unreadable: Findings = { blocking: null, nonblocking: null, parsed: 0 };
   if (typeof body !== "string") return unreadable;
-  const lines = body.replace(/\r\n?/g, "\n").split("\n");
+  const lines = body.replaceAll(/\r\n?/g, "\n").split("\n");
   const first = lines.findIndex((line) => line.trim() !== "");
-  if (first < 0) return unreadable;
+  if (first === -1) return unreadable;
   const quote: string[] = [];
   for (const line of lines.slice(first)) {
     const m = /^>\s?(.*)$/.exec(line.trim());

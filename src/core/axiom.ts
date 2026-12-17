@@ -1,6 +1,7 @@
 /** OTel の細かい記録を Axiom へ流すときの決め方（docs/runbooks/axiom.md）。受け口と受け手は src/axiom.ts */
 
 import * as v from "valibot";
+
 import { record } from "./schema.ts";
 
 export type AxiomKind = "logs" | "traces" | "metrics";
@@ -25,8 +26,8 @@ export type AxiomVars = {
 /** ホスト名（と任意のポート）だけを受ける。パス・スキーム・空白が混じる値は、設定の誤りとして流さない */
 const DOMAIN = /^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::\d{1,5})?$/;
 
-const text = (v: unknown): string | null =>
-  typeof v === "string" && v.trim() !== "" ? v.trim() : null;
+const text = (x: unknown): string | null =>
+  typeof x === "string" && x.trim() !== "" ? x.trim() : null;
 
 /** どれか 1 つでも欠ければ null（流さず、今の動きのまま） */
 export function axiomConfigOf(vars: AxiomVars): AxiomConfig | null {
@@ -64,21 +65,22 @@ const LAYOUT: Record<AxiomKind, { resources: string; scopes: string; records: st
 
 type Json = Record<string, unknown>;
 
-const isObject = (v: unknown): v is Json =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
+const isObject = (x: unknown): x is Json =>
+  typeof x === "object" && x !== null && !Array.isArray(x);
 
 const arrayOf = (o: Json, key: string): unknown[] => {
-  const v = o[key];
-  return Array.isArray(v) ? v : [];
+  const value = o[key];
+  return Array.isArray(value) ? value : [];
 };
 
 function attributeText(list: unknown, key: string): string | null {
   if (!Array.isArray(list)) return null;
   for (const kv of list) {
     if (!isObject(kv) || kv.key !== key || !isObject(kv.value)) continue;
-    const v = kv.value;
-    if (typeof v.stringValue === "string" && v.stringValue !== "") return v.stringValue;
-    if (typeof v.intValue === "string" || typeof v.intValue === "number") return String(v.intValue);
+    const value = kv.value;
+    if (typeof value.stringValue === "string" && value.stringValue !== "") return value.stringValue;
+    if (typeof value.intValue === "string" || typeof value.intValue === "number")
+      return String(value.intValue);
   }
   return null;
 }
@@ -93,11 +95,11 @@ function hasFactory(resource: unknown): boolean {
   );
 }
 
-function recordAttributeLists(kind: AxiomKind, record: unknown): unknown[] {
-  if (!isObject(record)) return [];
-  if (kind !== "metrics") return [record.attributes];
+function recordAttributeLists(kind: AxiomKind, entry: unknown): unknown[] {
+  if (!isObject(entry)) return [];
+  if (kind !== "metrics") return [entry.attributes];
   const out: unknown[] = [];
-  for (const data of Object.values(record)) {
+  for (const data of Object.values(entry)) {
     if (!isObject(data)) continue;
     for (const p of arrayOf(data, "dataPoints")) if (isObject(p)) out.push(p.attributes);
   }
@@ -120,8 +122,8 @@ export function sessionIdsByResource(kind: AxiomKind, input: unknown): string[][
     add(isObject(r.resource) ? r.resource.attributes : undefined);
     for (const s of arrayOf(r, layout.scopes)) {
       if (!isObject(s)) continue;
-      for (const record of arrayOf(s, layout.records)) {
-        for (const list of recordAttributeLists(kind, record)) add(list);
+      for (const entry of arrayOf(s, layout.records)) {
+        for (const list of recordAttributeLists(kind, entry)) add(list);
       }
     }
     return ids;
@@ -177,7 +179,7 @@ export function withFactory(
 export const AXIOM_CHUNK_BYTES = 120_000;
 
 const encoder = new TextEncoder();
-const bytesOf = (v: unknown): number => encoder.encode(JSON.stringify(v)).byteLength;
+const bytesOf = (x: unknown): number => encoder.encode(JSON.stringify(x)).byteLength;
 
 /**
  * OTLP の JSON を、上限のバイトに収まる複数の本文に、記録の単位で分ける（resource・scope の形は保つ）。1 件の記録だけで
@@ -230,8 +232,8 @@ export function splitOtlp(
       const scopeShell: Json = { ...s, [layout.records]: [] };
       const scopeBytes = bytesOf(scopeShell) + 1;
       openScope = null;
-      for (const record of arrayOf(s, layout.records)) {
-        const recordBytes = bytesOf(record) + 1;
+      for (const entry of arrayOf(s, layout.records)) {
+        const recordBytes = bytesOf(entry) + 1;
         if (topBytes + resourceBytes + scopeBytes + recordBytes > maxBytes) {
           tooLarge++;
           continue;
@@ -248,7 +250,7 @@ export function splitOtlp(
           openScope = { scope: scopeShell, records: [] };
           openResource.scopes.push(openScope);
         }
-        openScope.records.push(record);
+        openScope.records.push(entry);
       }
     }
   }
@@ -360,7 +362,7 @@ export function axiomView(enabled: boolean, c: AxiomCounts): AxiomView {
 
 /** 指揮が受ける足し分の確かめ（負でない整数に揃える） */
 export function axiomDelta(delta: Partial<AxiomCounts>): AxiomCounts {
-  const n = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : 0);
+  const n = (x: unknown) => (typeof x === "number" && Number.isSafeInteger(x) && x > 0 ? x : 0);
   return {
     enqueued: n(delta.enqueued),
     sent: n(delta.sent),

@@ -149,9 +149,7 @@ export const pendingCount = (diff: ProvisionDiff): number =>
 /** 秘密の値は受け取らない（出力に入りようがない）。apply でも「作った」とは書かない（結果は道具が別に出す） */
 export const renderPlan = (repo: string, diff: ProvisionDiff, apply: boolean): string => {
   const verb = apply ? "作る" : "作る（dry-run。作らない）";
-  const lines: string[] = [`対象のリポジトリ: ${repo}`, ""];
-
-  lines.push("キュー:");
+  const lines: string[] = [`対象のリポジトリ: ${repo}`, "", "キュー:"];
   for (const q of diff.queues.create) lines.push(`  - ${verb}: ${q}`);
   for (const q of diff.queues.ok) lines.push(`  - ある: ${q}`);
 

@@ -403,7 +403,10 @@ describe("D. 書き込みの結果を残す", () => {
     }
     f.github.failNext = { count: 0, status: 503 };
     const writes = await writesOf(6211);
-    expect(writes.map((w) => w.result)).toEqual([...Array(9).fill("retry"), "gave-up"]);
+    expect(writes.map((w) => w.result)).toEqual([
+      ...Array.from({ length: 9 }, () => "retry"),
+      "gave-up",
+    ]);
     expect(writes.at(-1)).toMatchObject({ http_status: 503, attempts: 10 });
     expect(f.syncQueue).toHaveLength(0);
   });
@@ -442,14 +445,14 @@ describe("D. 書き込みの結果を残す", () => {
       checkRun(6213, PULLFROG_CHECK_NAME, "success", f.now + 2 * MIN, { slug: PULLFROG_APP_SLUG }),
     );
     await f.settle();
-    const [ready] = (await writesOf(6213)).filter((w) => w.kind === "ready");
+    const ready = (await writesOf(6213)).find((w) => w.kind === "ready");
     expect(ready).toMatchObject({
       result: "gave-up",
       http_status: 200,
       graphql_error_type: "FORBIDDEN",
     });
-    expect(ready.graphql_error_message).toHaveLength(200);
-    expect(ready.graphql_error_message?.startsWith("Resource not accessible")).toBe(true);
+    expect(ready?.graphql_error_message).toHaveLength(200);
+    expect(ready?.graphql_error_message?.startsWith("Resource not accessible")).toBe(true);
     expect(await f.planOf(6213)).toMatchObject({
       phase: "human-wait",
       wait: "ready-failed",
@@ -477,7 +480,7 @@ describe("D. 書き込みの結果を残す", () => {
     const pull = pullOf(f, 6214);
     if (pull) pull.sha = SHA2;
     await f.pump();
-    const [ready] = (await writesOf(6214)).filter((w) => w.kind === "ready");
+    const ready = (await writesOf(6214)).find((w) => w.kind === "ready");
     expect(ready).toMatchObject({ result: "stale", http_status: 200 });
     expect(pull?.draft, "Ready にしない").toBe(true);
     await poke(f, 6214);

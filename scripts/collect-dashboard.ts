@@ -93,7 +93,7 @@ const main = (): void => {
 
 try {
   main();
-} catch (e) {
-  console.error(e instanceof Error ? e.message : e);
+} catch (error) {
+  console.error(error instanceof Error ? error.message : error);
   process.exitCode = 1;
 }
