@@ -14,6 +14,7 @@ import {
   releaseKindOf,
   slackContinue,
   verifySlackSignature,
+  type ActionButton,
 } from "../../src/core/slack-action.ts";
 import { dmBlocks, type DmInput, HUMAN_REASONS, parseSlackUsers } from "../../src/core/slack.ts";
 
@@ -95,7 +96,11 @@ const base: DmInput = {
 
 const continueButtons = (input: DmInput) =>
   dmBlocks(input).flatMap((b) =>
-    b.type === "actions" ? b.elements.filter((e) => "action_id" in e) : [],
+    b.type === "actions"
+      ? b.elements.filter(
+          (e): e is ActionButton => "action_id" in e && e.action_id === CONTINUE_ACTION_ID,
+        )
+      : [],
   );
 
 describe("dmBlocks の「答えた・続ける」のボタン", () => {

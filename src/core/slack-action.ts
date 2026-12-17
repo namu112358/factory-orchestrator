@@ -4,7 +4,7 @@ import { FLOW } from "./flow.ts";
 import type { WaitKind } from "./label-of.ts";
 import { LABELS } from "./labels.ts";
 import { nonEmptyText, positiveInt, record } from "./schema.ts";
-import type { HumanReason } from "./slack.ts";
+import type { DmInput, HumanReason } from "./slack.ts";
 
 /** Slack が勧める古さの上限（送り直しの使い回しを断る） */
 const SLACK_SIGNATURE_MAX_AGE_SECONDS = 5 * 60;
@@ -86,6 +86,31 @@ export function parseContinueValue(text: string): ContinueValue | null {
   return parsed.success ? parsed.output : null;
 }
 
+/** 「答える」のボタンの action_id（src/core/slack-answer.ts） */
+export const ANSWER_ACTION_ID = "factory-answer";
+
+const AnswerValueSchema = record({
+  issue: positiveInt,
+  entry: nonEmptyText(MAX_ENTRY),
+  comment: v.nullable(positiveInt),
+});
+
+/** comment: 問いを書いたコメントの番号（human_entries.comment_id。文は持たない） */
+export type AnswerValue = v.InferOutput<typeof AnswerValueSchema>;
+
+const answerValue = (value: AnswerValue): string => JSON.stringify(value);
+
+export function parseAnswerValue(text: string): AnswerValue | null {
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const parsed = v.safeParse(AnswerValueSchema, json);
+  return parsed.success ? parsed.output : null;
+}
+
 /** 同じ DM の 2 回の押し・Slack の送り直し・1 通めと再通知の押しは、同じ鍵になる */
 export const actionKey = (value: ContinueValue): string => `${value.entry}:${value.wait}`;
 
@@ -99,9 +124,9 @@ export function loginOfSlackId(users: ReadonlyMap<string, string>, slackId: stri
 export const isIssuePerson = (people: readonly string[], login: string): boolean =>
   people.some((p) => p.toLowerCase() === login.toLowerCase());
 
-const SLACK_ID = v.pipe(v.string(), v.regex(/^[A-Z0-9]{2,}$/));
+export const SLACK_ID = v.pipe(v.string(), v.regex(/^[A-Z0-9]{2,}$/));
 /** 外の送り先へは書かない（Slack の答えの URL に限る） */
-const RESPONSE_URL = v.pipe(v.string(), v.startsWith("https://hooks.slack.com/"));
+export const RESPONSE_URL = v.pipe(v.string(), v.startsWith("https://hooks.slack.com/"));
 
 const ActionSchema = v.object({ action_id: v.string(), value: v.optional(v.string()) });
 
@@ -113,7 +138,23 @@ const BlockActionsSchema = v.object({
   response_url: v.optional(RESPONSE_URL),
   channel: v.optional(v.object({ id: SLACK_ID })),
   container: v.optional(v.object({ message_ts: v.optional(nonEmptyText(64)) })),
+  trigger_id: v.optional(nonEmptyText(256)),
 });
+
+export type BlockActions = v.InferOutput<typeof BlockActionsSchema>;
+
+/** form の `payload` の JSON を、block_actions として読む。ほかの種類・形の合わない値は null */
+export function readBlockActions(payload: string | null): BlockActions | null {
+  if (payload === null) return null;
+  let json: unknown;
+  try {
+    json = JSON.parse(payload);
+  } catch {
+    return null;
+  }
+  const parsed = v.safeParse(BlockActionsSchema, json);
+  return parsed.success ? parsed.output : null;
+}
 
 /** 押しを受けて積むもの（`ts`・`channel` は押した DM。無ければ書き換えない） */
 export type ContinuePress = {
@@ -129,16 +170,8 @@ export type ContinuePress = {
  * ほか（別のボタン・別の種類・形の合わない値）は null（受け口は 200 で何もしない）
  */
 export function continuePress(payload: string | null): ContinuePress | null {
-  if (payload === null) return null;
-  let json: unknown;
-  try {
-    json = JSON.parse(payload);
-  } catch {
-    return null;
-  }
-  const parsed = v.safeParse(BlockActionsSchema, json);
-  if (!parsed.success) return null;
-  const p = parsed.output;
+  const p = readBlockActions(payload);
+  if (p === null) return null;
   const action = p.actions.find((a) => a.action_id === CONTINUE_ACTION_ID);
   const value = action?.value === undefined ? null : parseContinueValue(action.value);
   if (value === null) return null;
@@ -206,3 +239,44 @@ export const ephemeral = (text: string) => ({
 export function continuedText(issue: number, wait: WaitKind, slackId: string): string {
   return `#${issue} の ${releaseLabel(wait)} を外し、続けるよう頼みました（<@${slackId}>）`;
 }
+
+/** 押すと Worker の `POST /slack` に届く */
+export type ActionButton = {
+  type: "button";
+  text: { type: "plain_text"; text: string };
+  action_id: string;
+  value: string;
+  style?: "primary";
+};
+
+/** 人が外すと続く人の番だけに出す（Approve 待ち・外して続かない理由には出さない） */
+function continueButton(input: DmInput): ActionButton | null {
+  const wait = input.reason === "approval" ? null : releaseKindOf(input.reason);
+  if (wait === null || input.entry === undefined) return null;
+  return {
+    type: "button",
+    text: { type: "plain_text", text: "答えた・続ける" },
+    action_id: CONTINUE_ACTION_ID,
+    value: continueValue({ issue: input.issue, entry: input.entry, wait }),
+    style: "primary",
+  };
+}
+
+/** 答え待ちだけに出す。押すと入力欄が開き、答えを Issue のコメントにする（ラベルは外さない） */
+function answerButton(input: DmInput): ActionButton | null {
+  if (input.reason !== "answer" || input.entry === undefined) return null;
+  return {
+    type: "button",
+    text: { type: "plain_text", text: "答える" },
+    action_id: ANSWER_ACTION_ID,
+    value: answerValue({
+      issue: input.issue,
+      entry: input.entry,
+      comment: input.commentId ?? null,
+    }),
+  };
+}
+
+/** DM の「答える」「答えた・続ける」のボタン（出すものだけ） */
+export const actionButtons = (input: DmInput): ActionButton[] =>
+  [answerButton(input), continueButton(input)].filter((b) => b !== null);

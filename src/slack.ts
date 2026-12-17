@@ -403,6 +403,7 @@ async function handleDm(
     pr: notice.pr,
     remind: notice.remind === true,
     entry: entryIdOf(notice.id),
+    commentId: notice.commentId,
     ...(question === null ? {} : { question }),
   };
   const dm = { text: dmText(input), blocks: dmBlocks(input) };
