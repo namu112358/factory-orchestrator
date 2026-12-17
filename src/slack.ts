@@ -258,7 +258,6 @@ async function sendOne(
   if (claim === "busy") return { kind: "retry", delaySeconds: SLACK_LEASE_MS / 1000 };
   const sent = await postMessage(token, row.slackId, message, attempts, d);
   const result = noticeResult(sent.verdict, attempts);
-  // 後から書き換えるのは人の番の DM だけ
   const ref = row.kind === "dm" ? sent.ref : null;
   await finishRow(env, row.id, { ...sent, result, ref }, d.now());
   if (result === "gave-up") console.error("Slack の知らせをあきらめました", row.kind, row.id);

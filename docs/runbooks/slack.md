@@ -69,7 +69,7 @@ Issue が人の番に入ったら、対応する人に DM を送ります。1 �
 | `http_status` | 最後に受けた Slack の応答の状態                                                                                                       |
 | `slack_error` | Slack の答えの `error` の語                                                                                                           |
 | `channel`     | 送った人の番の DM の会話の ID（後から DM を書き換えるため。`digest`・`rest`・答えに無いときは NULL）                                  |
-| `ts`          | 送った人の番の DM の時刻の印（`channel` と同じ。Issue #430）                                                                          |
+| `ts`          | 送った人の番の DM の時刻の印（`channel` と同じ）                                                                                      |
 | `attempts`    | Slack を呼んだ回数                                                                                                                    |
 | `at`          | 結果が決まった時刻                                                                                                                    |
 
