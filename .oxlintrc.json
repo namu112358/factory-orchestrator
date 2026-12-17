@@ -29,6 +29,57 @@
     "prefer-const": "error",
     "switch-case-braces": "error",
     "no-duplicates": "error",
+    "typescript/no-floating-promises": [
+      "error",
+      {
+        // node:test の test・describe などの戻り値は、テストの走り手が待つ
+        "allowForKnownSafeCalls": [
+          {
+            "from": "package",
+            "package": "node:test",
+            "name": [
+              "test",
+              "describe",
+              "it",
+              "suite",
+              "before",
+              "after",
+              "beforeEach",
+              "afterEach"
+            ]
+          }
+        ]
+      }
+    ],
+    "typescript/no-misused-promises": "error",
+    "typescript/switch-exhaustiveness-check": "error",
+    "typescript/await-thenable": "error",
+    // 型を使うルールは上の 4 つだけにする（ほかを入れるかは件数を見て別に決める）。categories で入るものを切る
+    "typescript/no-array-delete": "off",
+    "typescript/no-base-to-string": "off",
+    "typescript/no-duplicate-type-constituents": "off",
+    "typescript/no-for-in-array": "off",
+    "typescript/no-implied-eval": "off",
+    "typescript/no-meaningless-void-operator": "off",
+    "typescript/no-misused-spread": "off",
+    "typescript/no-redundant-type-constituents": "off",
+    "typescript/no-unsafe-unary-minus": "off",
+    "typescript/no-useless-default-assignment": "off",
+    "typescript/require-array-sort-compare": "off",
+    "typescript/restrict-template-expressions": "off",
+    "typescript/unbound-method": "off",
+    "typescript/consistent-return": "off",
+    "typescript/no-generated-empty-object-type": "off",
+    "typescript/no-unnecessary-boolean-literal-compare": "off",
+    "typescript/no-unnecessary-template-expression": "off",
+    "typescript/no-unnecessary-type-arguments": "off",
+    "typescript/no-unnecessary-type-assertion": "off",
+    "typescript/no-unnecessary-type-conversion": "off",
+    "typescript/no-unnecessary-type-parameters": "off",
+    "typescript/no-unsafe-class-instance-assignment": "off",
+    "typescript/no-unsafe-enum-assignment": "off",
+    "typescript/no-unsafe-enum-comparison": "off",
+    "typescript/no-unsafe-type-assertion": "off",
     // 128 件。件数が多いので、この Issue では直さない
     "consistent-function-scoping": "off",
     // 53 件。toSorted にすると元の配列を変えなくなり、振る舞いが変わりうる
@@ -175,11 +226,7 @@
     {
       "files": ["src/core/plan-ledger.ts"],
       "rules": {
-        "max-lines-per-function": [
-          "error",
-          { "max": 95, "skipBlankLines": true, "skipComments": true }
-        ],
-        "complexity": ["error", { "max": 24 }],
+        "complexity": ["error", { "max": 19 }],
         "max-depth": ["error", { "max": 4 }],
         "max-params": ["error", { "max": 9 }]
       }
@@ -209,12 +256,12 @@
     {
       "files": ["src/director-plan.ts"],
       "rules": {
-        "max-lines": ["error", { "max": 1150, "skipBlankLines": true, "skipComments": true }],
+        "max-lines": ["error", { "max": 1200, "skipBlankLines": true, "skipComments": true }],
         "max-lines-per-function": [
           "error",
-          { "max": 240, "skipBlankLines": true, "skipComments": true }
+          { "max": 195, "skipBlankLines": true, "skipComments": true }
         ],
-        "complexity": ["error", { "max": 60 }],
+        "complexity": ["error", { "max": 46 }],
         "max-depth": ["error", { "max": 4 }],
         "max-params": ["error", { "max": 8 }]
       }

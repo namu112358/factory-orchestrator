@@ -9,11 +9,13 @@ import type { OwnerAnswer } from "./owner.ts";
 import {
   gateState,
   plan,
+  type HeadRow,
   type Ledger,
   type Plan,
   type PlanAction,
   type PlanOptions,
   type RunRow,
+  type WaitRow,
 } from "./plan.ts";
 import type { Limits } from "./ports.ts";
 import type { DoneOutcome } from "./run.ts";
@@ -44,93 +46,120 @@ export function applyPlan(
   now: number,
   owner: string | null = null,
 ): Ledger {
-  const runs = ledger.runs.map((r) => ({ ...r }));
-  const waits = ledger.waits.map((w) => ({ ...w }));
-  const heads = ledger.heads.map((h) => ({ ...h }));
-  let closedAt = ledger.closedAt;
-  const view = (): Ledger => ({ issue: ledger.issue, runs, waits, heads, closedAt });
-  for (const a of actions) {
-    switch (a.type) {
-      case "fire": {
-        runs.push({
-          run: a.run,
-          job: a.job,
-          owner,
-          pr: a.pr,
-          sha: a.sha,
-          requestedAt: now,
-          firedAt: null,
-          claimedAt: null,
-          aliveAt: null,
-          end: null,
-          endedAt: null,
-          madePr: null,
-        });
-        break;
+  const next: Draft = {
+    issue: ledger.issue,
+    runs: ledger.runs.map((r) => ({ ...r })),
+    waits: ledger.waits.map((w) => ({ ...w })),
+    heads: ledger.heads.map((h) => ({ ...h })),
+    closedAt: ledger.closedAt,
+  };
+  for (const a of actions) applyAction(next, a, now, owner);
+  return next;
+}
+
+/** applyPlan が写した台帳。写しだけを書き換える */
+type Draft = Ledger & { runs: RunRow[]; waits: WaitRow[]; heads: HeadRow[] };
+
+function applyAction(next: Draft, a: PlanAction, now: number, owner: string | null): void {
+  switch (a.type) {
+    case "fire": {
+      next.runs.push({
+        run: a.run,
+        job: a.job,
+        owner,
+        pr: a.pr,
+        sha: a.sha,
+        requestedAt: now,
+        firedAt: null,
+        claimedAt: null,
+        aliveAt: null,
+        end: null,
+        endedAt: null,
+        madePr: null,
+      });
+      break;
+    }
+    case "end-run": {
+      const r = next.runs.find((x) => x.run === a.run);
+      if (r && r.end === null) {
+        r.end = a.end;
+        r.endedAt = a.at;
       }
-      case "end-run": {
-        const r = runs.find((x) => x.run === a.run);
-        if (r && r.end === null) {
-          r.end = a.end;
-          r.endedAt = a.at;
-        }
-        break;
+      break;
+    }
+    case "bind-pr": {
+      const r = next.runs.find((x) => x.run === a.run);
+      if (r) r.madePr = a.pr;
+      break;
+    }
+    case "wait":
+    case "unwait":
+    case "label-cleared":
+    case "tell": {
+      applyWaitAction(next, a, now);
+      break;
+    }
+    case "see-head": {
+      if (!next.heads.some((h) => h.pr === a.pr && h.sha === a.sha)) {
+        next.heads.push({ pr: a.pr, sha: a.sha, firstSeenAt: now });
       }
-      case "bind-pr": {
-        const r = runs.find((x) => x.run === a.run);
-        if (r) r.madePr = a.pr;
-        break;
-      }
-      case "wait": {
-        waits.push({
-          reason: a.reason,
-          since: now,
-          labelWrittenAt: a.labelWritten ? now : null,
-          releasedAt: null,
-          labelClearedAt: null,
-          run: a.run,
-          sha: a.sha,
-          toldAt: null,
-        });
-        break;
-      }
-      case "unwait": {
-        const w = waits[currentWait(view())];
-        if (w) {
-          w.releasedAt = now;
-          if (a.labelCleared) w.labelClearedAt = now;
-        }
-        break;
-      }
-      case "label-cleared": {
-        for (const w of waits) {
-          if (w.since === a.since && w.releasedAt !== null && w.labelClearedAt === null) {
-            w.labelClearedAt = now;
-          }
-        }
-        break;
-      }
-      case "see-head": {
-        if (!heads.some((h) => h.pr === a.pr && h.sha === a.sha)) {
-          heads.push({ pr: a.pr, sha: a.sha, firstSeenAt: now });
-        }
-        break;
-      }
-      case "close": {
-        closedAt = now;
-        break;
-      }
-      case "tell": {
-        const w = waits[currentWait(view())];
-        if (w) w.toldAt = now;
-        break;
-      }
-      default: {
-        break;
-      }
+      break;
+    }
+    case "close": {
+      next.closedAt = now;
+      break;
+    }
+    case "field":
+    case "labels":
+    case "ready":
+    case "status":
+    case "stop-run": {
+      break;
     }
   }
-  return view();
+}
+
+function applyWaitAction(
+  next: Draft,
+  a: Extract<PlanAction, { type: "wait" | "unwait" | "label-cleared" | "tell" }>,
+  now: number,
+): void {
+  switch (a.type) {
+    case "wait": {
+      next.waits.push({
+        reason: a.reason,
+        since: now,
+        labelWrittenAt: a.labelWritten ? now : null,
+        releasedAt: null,
+        labelClearedAt: null,
+        run: a.run,
+        sha: a.sha,
+        toldAt: null,
+      });
+      break;
+    }
+    case "unwait": {
+      const w = next.waits[currentWait(next)];
+      if (w) {
+        w.releasedAt = now;
+        if (a.labelCleared) w.labelClearedAt = now;
+      }
+      break;
+    }
+    case "label-cleared": {
+      for (const w of next.waits) {
+        if (w.since === a.since && w.releasedAt !== null && w.labelClearedAt === null) {
+          w.labelClearedAt = now;
+        }
+      }
+      break;
+    }
+    case "tell": {
+      const w = next.waits[currentWait(next)];
+      if (w) w.toldAt = now;
+      break;
+    }
+  }
 }
 
 /**
