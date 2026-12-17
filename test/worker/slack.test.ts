@@ -109,7 +109,7 @@ const alwaysCurrent = { isHumanEntry: async () => true };
 
 /** 偽の Slack と偽の GitHub。Slack への POST と GitHub の読みを数え、決めた答えを返す */
 class FakeSlack {
-  posts: { channel: string; text: string; auth: string | null }[] = [];
+  posts: { channel: string; text: string; blocks?: unknown; auth: string | null }[] = [];
   githubReads = 0;
   /** 次の Slack の答え（空になったら ok: true） */
   answers: (() => Response)[] = [];
@@ -118,11 +118,15 @@ class FakeSlack {
   fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = String(input instanceof Request ? input.url : input);
     if (url === SLACK_POST_URL) {
-      const body = JSON.parse(String(init?.body)) as { channel: string; text: string };
+      const body = JSON.parse(String(init?.body)) as {
+        channel: string;
+        text: string;
+        blocks?: unknown;
+      };
       const auth = new Headers(init?.headers).get("authorization");
       const answer = this.answers.shift();
       if (answer) return answer();
-      this.posts.push({ channel: body.channel, text: body.text, auth });
+      this.posts.push({ channel: body.channel, text: body.text, blocks: body.blocks, auth });
       return Response.json({ ok: true });
     }
     const m = /\/repos\/test-owner\/test-repo\/issues\/(\d+)$/.exec(url);
@@ -210,8 +214,21 @@ describe("人の番に入ったときの DM", () => {
     expect(fake.posts[0].auth).toBe(`Bearer ${TOKEN}`);
     expect(fake.posts[0].text).toContain("#101 題 101");
     expect(fake.posts[0].text).toContain("助けが要る");
-    expect(fake.posts[0].text).toContain("https://github.com/test-owner/test-repo/issues/101");
+    expect(fake.posts[0].text).not.toContain("https://");
     expect(fake.posts[0].text).not.toContain("本文");
+    expect(fake.posts[0].blocks).toEqual([
+      { type: "section", text: { type: "mrkdwn", text: fake.posts[0].text } },
+      {
+        type: "actions",
+        elements: [
+          {
+            type: "button",
+            text: { type: "plain_text", text: "Issue を開く" },
+            url: "https://github.com/test-owner/test-repo/issues/101",
+          },
+        ],
+      },
+    ]);
     const id = box.notices[0].id;
     expect(await rows("id = ?", `${id}:U0AAAAAAA`)).toEqual([
       expect.objectContaining({
@@ -348,7 +365,9 @@ describe("人の番に入ったときの DM", () => {
     const notice: DmNotice = { kind: "dm", id: "n-106", issue: 106, reason: "approve", pr: 12 };
     await deliver(fake, [notice], slackEnv());
     expect(fake.posts.map((p) => p.channel).sort()).toEqual(["U0AAAAAAA", "U0BBBBBBB"]);
-    expect(fake.posts[0].text).toContain("https://github.com/test-owner/test-repo/pull/12");
+    expect(JSON.stringify(fake.posts[0].blocks)).toContain(
+      "https://github.com/test-owner/test-repo/pull/12",
+    );
   });
 
   it("Slack が 429 なら Retry-After を待って受け直し、次に送る。送れた宛先には送り直さない", async () => {
@@ -472,6 +491,7 @@ describe("どのアカウントも休みになった知らせ（Issue #326）", 
         auth: `Bearer ${TOKEN}`,
       },
     ]);
+    expect(fake.posts[0].blocks).toBeUndefined();
     expect(await rows("id = ?", notice.id)).toEqual([
       expect.objectContaining({ kind: "rest", issue: null, slack_id: "U0AAAAAAA", result: "sent" }),
     ]);
@@ -691,6 +711,7 @@ describe("毎時のまとめ", () => {
     await deliver(fake, sent as SlackNotice[], slackEnv());
     expect(fake.posts).toHaveLength(1);
     expect(fake.posts[0].channel).toBe(CHANNEL);
+    expect(fake.posts[0].blocks).toBeUndefined();
     const lines = fake.posts[0].text.split("\n");
     expect(lines[0]).toBe("人の番の Issue（3 件）");
     expect(lines).toContain("<@U0AAAAAAA>（2 件）");

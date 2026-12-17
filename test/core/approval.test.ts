@@ -11,6 +11,7 @@ import {
   digestCount,
   digestId,
   digestText,
+  dmBlocks,
   dmText,
   isSlackNotice,
   type IssueMeta,
@@ -76,9 +77,9 @@ describe("Approve 待ちの Slack の知らせ", () => {
 
   it("24 時間動かないときの DM は、人の番とは別の文にする", () => {
     assert.equal(APPROVAL_REMIND_MS, 24 * HOUR);
-    const text = dmText({ repository: REPO, issue: 2, title: "二", reason: "approval", pr: 40 });
-    assert.equal(text.split("\n")[1], APPROVAL_DM_LINE);
-    assert.ok(text.includes(`https://github.com/${REPO}/pull/40`));
+    const input = { repository: REPO, issue: 2, title: "二", reason: "approval", pr: 40 } as const;
+    assert.equal(dmText(input).split("\n")[1], APPROVAL_DM_LINE);
+    assert.ok(JSON.stringify(dmBlocks(input)).includes(`https://github.com/${REPO}/pull/40`));
     assert.ok(isSlackNotice({ kind: "dm", id: "x", issue: 2, reason: "approval", pr: 40 }));
   });
 });

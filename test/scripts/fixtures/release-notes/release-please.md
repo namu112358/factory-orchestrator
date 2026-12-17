@@ -4,11 +4,12 @@
 ### ⚠ BREAKING CHANGES
 
 * **ingest:** 受け口の形を変える
+* scope の無い互換を壊す変更
 
 ### 足したこと
 
-* **deploy:** リリースのたびに配る ([#378](https://github.com/example/repo/issues/378)) ([545f643](https://github.com/example/repo/commit/545f643aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa))
-* **director:** 期限を延ばす ([#12](https://github.com/example/repo/issues/12)) ([1111111](https://github.com/example/repo/commit/1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa))
+* **deploy:** リリースのたびに配る ([#378](https://github.com/example/repo/issues/378)) ([545f643](https://github.com/example/repo/commit/545f643aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)), closes [#376](https://github.com/example/repo/issues/376) [#377](https://github.com/example/repo/issues/377)
+* **director:** 期限を延ばす ([#12](https://github.com/example/repo/issues/12)) ([1111111](https://github.com/example/repo/commit/1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)), closes [#11](https://github.com/example/repo/issues/11)
 * **ingest:** 受け口の形を変える ([#20](https://github.com/example/repo/issues/20)) ([2222222](https://github.com/example/repo/commit/2222222aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa))
 * scope の無い変更 ([#30](https://github.com/example/repo/issues/30)) ([3333333](https://github.com/example/repo/commit/3333333aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa))
 

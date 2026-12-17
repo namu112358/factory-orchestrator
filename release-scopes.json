@@ -3,6 +3,7 @@
     {
       "scope": "director",
       "heading": "指揮",
+      "emoji": "🧭",
       "description": "指揮の Durable Object と見直しの判定",
       "paths": [
         "src/director*.ts",
@@ -27,6 +28,7 @@
     {
       "scope": "ingest",
       "heading": "受け口",
+      "emoji": "📥",
       "description": "Worker の入り口・POST /github・POST /signal・指揮へ渡す",
       "paths": [
         "src/index.ts",
@@ -45,6 +47,7 @@
     {
       "scope": "reconcile",
       "heading": "突き合わせ",
+      "emoji": "🔄",
       "description": "毎時の突き合わせ・追いつき",
       "paths": [
         "src/reconcile.ts",
@@ -57,6 +60,7 @@
     {
       "scope": "dispatch",
       "heading": "起動",
+      "emoji": "🚀",
       "description": "キューの受け手・Routine の起動・POST /claim・POST /done",
       "paths": [
         "src/dispatch.ts",
@@ -71,12 +75,14 @@
     {
       "scope": "slack",
       "heading": "Slack",
+      "emoji": "💬",
       "description": "Slack への知らせ",
       "paths": ["src/slack.ts", "src/core/slack.ts"]
     },
     {
       "scope": "telemetry",
       "heading": "観測",
+      "emoji": "📈",
       "description": "Axiom・/state・/health・盤面・ダッシュボード",
       "paths": [
         "src/axiom.ts",
@@ -94,6 +100,7 @@
     {
       "scope": "d1",
       "heading": "D1",
+      "emoji": "🗄️",
       "description": "マイグレーション・書き込みの量",
       "paths": [
         "migrations/**",
@@ -113,6 +120,7 @@
     {
       "scope": "repository",
       "heading": "リポジトリ",
+      "emoji": "📦",
       "description": "複数のリポジトリの設定と用意",
       "paths": [
         "src/repository.ts",
@@ -127,6 +135,7 @@
     {
       "scope": "deploy",
       "heading": "配り",
+      "emoji": "🚚",
       "description": "Worker の設定・Deploy のワークフロー・配りの値",
       "paths": [
         "wrangler.jsonc",
@@ -140,6 +149,7 @@
     {
       "scope": "release",
       "heading": "CI とリリース",
+      "emoji": "🏷️",
       "description": "CI・版・マージの条件・PR の題の検査",
       "paths": [
         ".github/workflows/ci.yml",
@@ -151,6 +161,7 @@
         "release-scopes.json",
         ".mergify.yml",
         ".pullfrog/**",
+        "src/core/web-globals.d.ts",
         "scripts/check-pr-title.ts",
         "scripts/release-config.ts",
         "scripts/release-notes.ts"
@@ -159,12 +170,14 @@
     {
       "scope": "jobs",
       "heading": "仕事の手順",
+      "emoji": "📋",
       "description": "Routine の仕事ごとの手順",
       "paths": ["docs/jobs/**"]
     },
     {
       "scope": "hooks",
       "heading": "フック",
+      "emoji": "🪝",
       "description": "Claude Code のフック",
       "paths": [".claude/hooks/**"]
     }

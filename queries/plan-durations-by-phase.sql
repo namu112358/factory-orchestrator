@@ -3,7 +3,6 @@
 -- 何が分かるか:
 --   決め方を plan に替えた後（Issue #136。docs/director.md）、Issue が plan の各状態（src/core/label-of.ts の PHASES）に
 --   何ミリ秒居たか。人待ち（human-wait）は、理由（wait 列。answer・help など）ごとに分けた行も出す。
---   使い方と読み方の注意は docs/plan-durations.md にある。
 --
 -- 読み方:
 --   phase      状態の名前（done を除く 10 の状態）
