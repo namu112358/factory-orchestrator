@@ -748,9 +748,6 @@ export class Director extends DurableObject<Env> {
         since INTEGER NOT NULL,
         PRIMARY KEY (owner, account)
       );
-      -- 持ち主の口のアカウントがどれも休みになった「ひと続き」と、その知らせ（Issue #326。core/account-rest.ts の allAccountsResting）。
-      -- 持ち主ごとに 1 行。owner: account_rests と同じ（既定の口は ''）・since: 全部休みに入った時刻・id: 知らせの ID
-      -- （restNoticeId）・queued: 知らせをキューに渡したら 1（影では送らない記録を積んで 1）。どれかの休みが解けたら行を消す
       -- Axiom へ流した数（Issue #320。1 行だけ。docs/axiom.md）。受け口がキューに入れた件・受け手が送れた件・受け手が諦めた件・
       -- 1 件の記録だけで上限を超えて入れなかった記録・キューに入れられなかった件。D1 に書かず、ここに持つ（D1 の書き込みを増やさない）
       CREATE TABLE IF NOT EXISTS axiom_counts (
@@ -761,6 +758,9 @@ export class Director extends DurableObject<Env> {
         too_large INTEGER NOT NULL DEFAULT 0,
         enqueue_failed INTEGER NOT NULL DEFAULT 0
       );
+      -- 持ち主の口のアカウントがどれも休みになった「ひと続き」と、その知らせ（Issue #326。core/account-rest.ts の allAccountsResting）。
+      -- 持ち主ごとに 1 行。owner: account_rests と同じ（既定の口は ''）・since: 全部休みに入った時刻・id: 知らせの ID
+      -- （restNoticeId）・queued: 知らせをキューに渡したら 1（影では送らない記録を積んで 1）。どれかの休みが解けたら行を消す
       CREATE TABLE IF NOT EXISTS rest_notices (
         owner TEXT PRIMARY KEY,
         since INTEGER NOT NULL,
