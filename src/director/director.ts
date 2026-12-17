@@ -56,7 +56,6 @@ import {
   outcomeFits,
   type ClaimInput,
   type DoneInput,
-  type DoneOutcome,
 } from "../dispatch/core/run.ts";
 import { sendActions } from "../dispatch/dispatch.ts";
 import {
@@ -78,7 +77,15 @@ import {
   type People,
 } from "../flow/core/person.ts";
 import { HUMAN_REMIND_MS } from "../flow/core/rules.ts";
-import type { Action, Job, Turn, TurnEvent, Work } from "../flow/core/types.ts";
+import type {
+  Action,
+  DoneOutcome,
+  HumanReason,
+  Job,
+  Turn,
+  TurnEvent,
+  Work,
+} from "../flow/core/types.ts";
 import { permissionFresh } from "../github/core/github.ts";
 import { readsCheck } from "../github/core/observe.ts";
 import {
@@ -111,7 +118,6 @@ import {
   type ApprovalEntry,
   type DmNotice,
   type HumanEntry,
-  type HumanReason,
   type QueueStats,
   type RestNotice,
 } from "../slack/core/slack.ts";

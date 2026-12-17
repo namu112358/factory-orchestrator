@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import { initialState } from "../../src/director/core/gate.ts";
-import type { IssueState } from "../../src/flow/core/types.ts";
+import type { HumanReason, IssueState } from "../../src/flow/core/types.ts";
 import {
   ACTION_TEXT,
   classifySlack,
@@ -42,7 +42,6 @@ import {
   slackMessageRef,
   slackUsersBroken,
   type HumanEntry,
-  type HumanReason,
   type IssueMeta,
   type QueueStats,
 } from "../../src/slack/core/slack.ts";

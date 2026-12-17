@@ -6,6 +6,7 @@ import { parseQuestions, questionMark } from "../../src/slack/core/questions.ts"
 import {
   type ActionButton,
   ANSWER_ACTION_ID,
+  type DmInput,
   parseAnswerValue,
 } from "../../src/slack/core/slack-action.ts";
 import {
@@ -20,7 +21,7 @@ import {
   type SlackAnswer,
   type Submission,
 } from "../../src/slack/core/slack-answer.ts";
-import { dmBlocks, type DmInput } from "../../src/slack/core/slack.ts";
+import { dmBlocks } from "../../src/slack/core/slack.ts";
 
 const MIXED = [
   questionMark(2),

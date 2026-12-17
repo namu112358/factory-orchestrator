@@ -1,13 +1,15 @@
 import { beforeD1RowidsMigration, type RowidSnapshot } from "../d1/core/d1-writes.ts";
 import { DIRECTOR_NAME } from "../director/contract.ts";
 import type { RunStatus } from "../github/reader.ts";
-import type { ForwardResult } from "../ingest/forward.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import { reconcileWindow } from "../slack/core/reconcile-window.ts";
 import type { IssueMeta } from "../slack/core/slack.ts";
 import { githubConfig, readSweep, type ReconcileEnv } from "./sweep.ts";
 
 export { MAX_ISSUE_PAGES, sweepIssues, type ReconcileEnv } from "./sweep.ts";
+
+/** 受け箱から渡し直した数。ingest の forwardPending の答えと同じ形（reconcile は ingest を読まないので、受ける形をここに持つ） */
+type ForwardCounts = { forwarded: number; failed: number; skipped: number; more: boolean };
 
 /**
  * reconcile_runs に書く中身。swept: 台帳の Issue を含む（GitHub を読めなかった回も積む）
@@ -56,7 +58,7 @@ export async function recordReconcile(
   scheduledTime: number,
   startedAt: number,
   result: ReconcileResult,
-  forward: ForwardResult,
+  forward: ForwardCounts,
   rowids: RowidSnapshot | null = null,
 ): Promise<string> {
   const window = reconcileWindow(scheduledTime);

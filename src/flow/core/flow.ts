@@ -1,12 +1,17 @@
-import type { Phase, WaitKind } from "../../director/core/label-of.ts";
-import type { RunEnd, WaitReason } from "../../director/core/plan.ts";
-import type { HumanReason } from "../../slack/core/slack.ts";
 /**
  * 流れの定義（flow.json）を型つきで読む。コードは種類の一覧（WAIT_REASONS・DONE_OUTCOMES・JOBS・HUMAN_REASONS・PHASES・LABELS）
  * だけを持ち、意味・文・つながりは flow.json から引く。両者が一致することは flowErrors で確かめる（test/core/flow.test.ts）
  */
 import data from "./flow.json" with { type: "json" };
-import type { Job, StatusLabel } from "./types.ts";
+import type {
+  HumanReason,
+  Job,
+  Phase,
+  RunEnd,
+  StatusLabel,
+  WaitKind,
+  WaitReason,
+} from "./types.ts";
 
 type Actor = "human" | "director";
 

@@ -1,5 +1,4 @@
 import type { Limits } from "../../dispatch/core/ports.ts";
-import type { DoneOutcome } from "../../dispatch/core/run.ts";
 import type { Owners } from "../../dispatch/core/slot.ts";
 /**
  * GitHub の今の姿を読んで、次にすることを決める。今の決まり（turn.ts・deadline.ts・run.ts）の隣に置き、置き換えない。
@@ -36,24 +35,28 @@ import {
   OUTSIDE_DEADLINE_MS,
   START_DEADLINE_MS,
 } from "../../flow/core/rules.ts";
-import type { IssueState, Job, Turn, Work } from "../../flow/core/types.ts";
+import {
+  type IssueState,
+  type Job,
+  type Phase,
+  type RunEnd,
+  type Turn,
+  WAIT_REASONS,
+  type WaitKind,
+  type WaitReason,
+  type Work,
+} from "../../flow/core/types.ts";
 import type { Check, Observed, ObservedPull } from "../../github/core/observe.ts";
 import { initialState, selectToStart } from "./gate.ts";
 import {
   DEFAULT_STATUS_NAMES,
   LABEL_SINK,
-  type Phase,
   type Sink,
   type Stake,
   type StatusNames,
-  type WaitKind,
   type Write,
   writesOf,
 } from "./label-of.ts";
-
-export const DIRECTOR_ENDS = ["expired", "fire-failed", "stopped"] as const;
-
-export type RunEnd = DoneOutcome | (typeof DIRECTOR_ENDS)[number];
 
 /**
  * 台帳の回の行（時刻はどれも係の時計）。firedAt: `/fire` が受けた時刻。pr・sha: 頼んだときの PR と頭の commit（直しの回数を
@@ -74,25 +77,6 @@ export type RunRow = {
   endedAt: number | null;
   madePr: number | null;
 };
-
-/** 台帳に持つ人待ちの理由（定義は flow.json の waits） */
-export const WAIT_REASONS = [
-  "answer",
-  "routine-failed",
-  "expired",
-  "fire-failed",
-  "check-halted",
-  "fix-limit",
-  "ready-failed",
-  "pr-closed",
-  "human",
-  "missing",
-  "pr-missing",
-  "reopened",
-  "pr-merged",
-] as const;
-
-export type WaitReason = (typeof WAIT_REASONS)[number];
 
 /**
  * 台帳の人待ちの行（時刻はどれも係の時計）。labelWrittenAt: 人が止めた・足りないもののときは入った時刻。releasedAt: 解いた行も
