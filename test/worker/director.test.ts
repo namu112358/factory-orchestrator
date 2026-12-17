@@ -175,6 +175,8 @@ describe("GET /state", () => {
       "ports",
       "accountRests",
       "firePorts",
+      "fireAccounts",
+      "firePortOrder",
       "d1",
       "sqlUsage",
       "unavailable",

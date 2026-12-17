@@ -19,6 +19,7 @@ import {
   pickPort,
   formatPort,
   parsePort,
+  portAccounts,
   portOf,
   portKindOf,
   portSpent,
@@ -470,6 +471,79 @@ describe("口の種類（refine・implement。Issue #129）", () => {
     assert.deepEqual(candidatePorts("dev-b", "implement", b), ["default"]);
     assert.deepEqual(portOf("default/refine#2", b), port(URL_C, "tok-r2"));
     assert.deepEqual(portOf("default", b), port(URL_A, "tok-1"));
+  });
+});
+
+describe("口のアカウントの名前（account。Issue #306）", () => {
+  it("正しい名前は口に持たせ、口の名前 → アカウントの名前の引きを作る（人の口・既定の口・種類ごとの並び）", () => {
+    const { book: b, problems } = book({
+      people: [
+        [
+          "DEV_A",
+          JSON.stringify([
+            { url: URL_A, token: "token-a", account: "a1" },
+            { url: URL_B, token: "token-b", account: "a2" },
+            { url: URL_C, token: "token-c" },
+          ]),
+        ],
+        ["DEV_B", JSON.stringify({ refine: { url: URL_D, token: "token-d", account: "b_1-x" } })],
+      ],
+      defaultUrl: URL_A,
+      defaultToken: "token-0",
+      defaultList: JSON.stringify([{ url: URL_B, token: "token-1", account: "a1" }]),
+    });
+    assert.deepEqual(problems, []);
+    assert.deepEqual(b.people.get("dev-a")?.shared, [
+      { index: 0, port: port(URL_A, "token-a"), account: "a1" },
+      { index: 1, port: port(URL_B, "token-b"), account: "a2" },
+      slot(2, URL_C, "token-c"),
+    ]);
+    assert.deepEqual(
+      portAccounts(b),
+      new Map([
+        ["login:dev-a", "a1"],
+        ["login:dev-a#2", "a2"],
+        ["login:dev-b/refine", "b_1-x"],
+        ["default#2", "a1"],
+      ]),
+    );
+    // 引きの口の名前は、試す口の並び（candidatePorts）と同じ形
+    assert.deepEqual(candidatePorts("dev-b", "refine", b), ["login:dev-b/refine"]);
+    assert.deepEqual(candidatePorts("dev-z", "implement", b), ["default", "default#2"]);
+  });
+
+  it("形の合わない名前は「名前無し」にし（口は使う）、理由を残す。理由に名前・URL・トークンを入れない", () => {
+    const bad = ["", "-a", "a b", "x".repeat(33), "あ", 12, null, true];
+    const { book: b, problems } = book({
+      people: [
+        [
+          "DEV_A",
+          JSON.stringify(bad.map((account, i) => ({ url: URL_A, token: `token-${i}`, account }))),
+        ],
+      ],
+      perOwner: "9",
+    });
+    assert.equal(b.people.get("dev-a")?.shared?.length, bad.length);
+    assert.ok(b.people.get("dev-a")?.shared?.every((s) => !("account" in s)));
+    assert.deepEqual(portAccounts(b), new Map());
+    assert.equal(problems.length, bad.length);
+    assert.match(problems[0] ?? "", /1 番めの口のアカウントの名前の形が合いません/);
+    for (const problem of problems) {
+      for (const secret of ["dev-a", "fire-a", "token", "a b", "-a"]) {
+        assert.ok(!problem.includes(secret), `${problem} に ${secret} が無い`);
+      }
+    }
+  });
+
+  it("account が無ければ名前無し（今の登録のまま。引きは空）", () => {
+    const { book: b, problems } = book({
+      people: [["DEV_A", JSON.stringify({ url: URL_A, token: "token-a" })]],
+      defaultUrl: URL_B,
+      defaultToken: "token-0",
+    });
+    assert.deepEqual(problems, []);
+    assert.deepEqual(b.people.get("dev-a")?.shared, [slot(0, URL_A, "token-a")]);
+    assert.deepEqual(portAccounts(b), new Map());
   });
 });
 

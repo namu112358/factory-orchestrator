@@ -1,5 +1,11 @@
 import { parseAccountRest } from "./core/account-rest.ts";
-import { parseFireBudget, type FireBudget, type FireBudgetVars } from "./core/fire-budget.ts";
+import {
+  parseFireBudget,
+  parseFirePortOrder,
+  type FireBudget,
+  type FireBudgetVars,
+  type FirePortOrder,
+} from "./core/fire-budget.ts";
 import {
   DIRECTOR_USAGE_DEFAULTS,
   parseUsageLimits,
@@ -11,9 +17,11 @@ import {
   parseLimits,
   parsePortBook,
   parseRefineLimit,
+  portAccounts,
   PORTS_PREFIX,
   type LimitVars,
   type Limits,
+  type PortAccounts,
   type PortBook,
   type PortVars,
 } from "./core/ports.ts";
@@ -32,6 +40,8 @@ let refineMemo: { key: string | undefined; limit: number } | null = null;
 let budgetMemo: { key: string; budget: FireBudget } | null = null;
 let usageMemo: { key: string; limits: UsageLimits } | null = null;
 let restMemo: { key: string | undefined; restMs: number } | null = null;
+let orderMemo: { key: string | undefined; order: FirePortOrder } | null = null;
+const accountsMemo = new WeakMap<PortBook, PortAccounts>();
 
 /** 環境の値から、起動の口の設定を集める */
 export function portVarsOf(env: object): PortVars {
@@ -62,6 +72,27 @@ export function portBookOf(env: object): PortBook {
   return book;
 }
 
+/** 口の名前 → アカウントの名前の引き（口の値の `account`。Issue #306）。口の帳面ごとに 1 回だけ作る */
+export function portAccountsOf(env: object): PortAccounts {
+  const book = portBookOf(env);
+  const known = accountsMemo.get(book);
+  if (known) return known;
+  const accounts = portAccounts(book);
+  accountsMemo.set(book, accounts);
+  return accounts;
+}
+
+/** 口の選び方（FIRE_PORT_ORDER。無い・知らない値なら first。Issue #306） */
+export function firePortOrderOf(env: object): FirePortOrder {
+  const raw = str((env as Record<string, unknown>)["FIRE_PORT_ORDER"]);
+  if (orderMemo && orderMemo.key === raw) return orderMemo.order;
+  const { order, problems } = parseFirePortOrder(raw);
+  for (const problem of problems)
+    console.error(`起動の口の選び方の設定: ${problem}。first を使います`);
+  orderMemo = { key: raw, order };
+  return order;
+}
+
 export function limitsOf(env: object): Limits {
   const vars = env as LimitVars;
   const input = {
@@ -90,8 +121,9 @@ export function refineLimitOf(env: object): number {
 }
 
 /**
- * 起動の回数の設定（FIRE_LIMIT・FIRE_LIMIT_WINDOW_MINUTES・FIRE_HOLD_REFINE_AT・FIRE_HOLD_IMPLEMENT_AT。Issue #238。
- * 無ければ 1 時間に 30 回・残り 10 回でリファインメントを、残り 4 回で実装を待たせる）
+ * 起動の回数の設定（FIRE_LIMIT・FIRE_LIMIT_WINDOW_MINUTES・FIRE_HOLD_REFINE_AT・FIRE_HOLD_IMPLEMENT_AT・
+ * FIRE_LIMIT_PER_ACCOUNT。Issue #238・#306。無ければ 1 時間に口ごと 30 回・アカウントごと 100 回、
+ * 残り 10 回でリファインメントを、残り 4 回で実装を待たせる）
  */
 export function fireBudgetOf(env: object): FireBudget {
   const vars = env as Record<string, unknown>;
@@ -100,6 +132,7 @@ export function fireBudgetOf(env: object): FireBudget {
     FIRE_LIMIT_WINDOW_MINUTES: str(vars["FIRE_LIMIT_WINDOW_MINUTES"]),
     FIRE_HOLD_REFINE_AT: str(vars["FIRE_HOLD_REFINE_AT"]),
     FIRE_HOLD_IMPLEMENT_AT: str(vars["FIRE_HOLD_IMPLEMENT_AT"]),
+    FIRE_LIMIT_PER_ACCOUNT: str(vars["FIRE_LIMIT_PER_ACCOUNT"]),
   };
   const key = JSON.stringify(input);
   if (budgetMemo && budgetMemo.key === key) return budgetMemo.budget;

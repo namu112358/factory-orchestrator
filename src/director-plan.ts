@@ -67,6 +67,9 @@ export const BASE_MOVED_DELAY_MS = 60_000;
 /** 送ったラベルの書き込みを、書き終えないまま、送り直すまでの間（写しが失われたとき） */
 export const LABEL_RESEND_MS = 10 * 60_000;
 
+/** 控え（views）に出す、済んだ Issue の数の上限（見直した新しい順。Issue #309） */
+export const VIEW_DONE_LIMIT = 20;
+
 const HOUR_MS = 3_600_000;
 
 /**
@@ -363,6 +366,12 @@ export class PlanEngine {
     if (!pending.includes("taken")) {
       this.sql.exec("ALTER TABLE plan_pending ADD COLUMN taken INTEGER NOT NULL DEFAULT 0");
     }
+    // 控え（views。GET /state・GET /board）が、済んだ Issue を全部は読まないための部分索引（Issue #309）。
+    // 済んでいない Issue は番号の順に、済んだ Issue は見直した新しい順に、その行だけを読む
+    this.sql.exec(`
+      CREATE INDEX IF NOT EXISTS plan_issues_open ON plan_issues (issue) WHERE turn != 'done';
+      CREATE INDEX IF NOT EXISTS plan_issues_done ON plan_issues (reviewed_at) WHERE turn = 'done';
+    `);
   }
 
   settings(): PlanSettings {
@@ -1265,9 +1274,21 @@ export class PlanEngine {
       .toArray();
   }
 
-  /** Issue ごとの見直しの答えの控え（番号の小さい順） */
+  /**
+   * Issue ごとの見直しの答えの控え（番号の小さい順）。済んでいない Issue は全部、済んだ Issue（turn が done）は見直した
+   * 新しい順に VIEW_DONE_LIMIT 件まで（読みの行を、済んだ Issue の数に比例させない。Issue #309）
+   */
   views(): PlanView[] {
-    const rows = this.sql.exec<IssueRow>("SELECT * FROM plan_issues ORDER BY issue").toArray();
+    const open = this.sql
+      .exec<IssueRow>("SELECT * FROM plan_issues WHERE turn != 'done' ORDER BY issue")
+      .toArray();
+    const done = this.sql
+      .exec<IssueRow>(
+        "SELECT * FROM plan_issues WHERE turn = 'done' ORDER BY reviewed_at DESC LIMIT ?",
+        VIEW_DONE_LIMIT,
+      )
+      .toArray();
+    const rows = [...open, ...done].sort((a, b) => a.issue - b.issue);
     return rows.map((r) => {
       const active =
         this.sql

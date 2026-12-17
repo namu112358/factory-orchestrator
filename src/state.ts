@@ -1,5 +1,6 @@
 import { isMissingMethodError } from "./core/retry.ts";
 import { DIRECTOR_NAME } from "./director.ts";
+import { firePortOrderOf } from "./ports.ts";
 import { checkKey } from "./ingest.ts";
 import { rejectJson } from "./rejection.ts";
 
@@ -9,7 +10,11 @@ import { rejectJson } from "./rejection.ts";
  * 合わなければ 401。時刻は UNIX 時刻のミリ秒。
  * labelGaveUp: ラベルの写しの受け手が書くのをあきらめ、まだ後の写しで書き直していない写し（番号と時刻。無ければ null）。
  * GitHub のラベルが、見直しで決めたものと食い違っているかもしれない印（書き込みの結果は D1 の github_writes にもある）。
- * firePorts: 起動の口ごとの、この時間の幅に呼んだ回数・残り・待たせている仕事（Issue #238。呼んだ口だけ）。
+ * firePorts: 起動の口ごとの、この時間の幅に呼んだ回数・残り・待たせている仕事（Issue #238。呼んだ口だけ。
+ * 待たせている仕事は、アカウントの残りも含めた判断。Issue #306）。
+ * fireAccounts: アカウント（口の値の `account`）ごとの、この時間の幅に呼んだ回数・残り・待たせている仕事
+ * （Issue #306。呼んだアカウントだけ。アカウントの名前の順）。
+ * firePortOrder: 今の口の選び方（FIRE_PORT_ORDER。first・most-room。Issue #306）。
  * d1: 指揮が D1 に書けているか・送り待ちの記録の数・最後に書けた時刻と書けなかった時刻・この時間帯に書いた行と上限・
  * 書き終える見込み（Issue #249・#284。D1 に書けない間は failing が true になり、pending が溜まる）。
  * ports: 起動の上限（429）で今待っている口の名前（D1 の routine_fire_attempts.port と同じ）と、待つ終わりの時刻
@@ -19,8 +24,8 @@ import { rejectJson } from "./rejection.ts";
  * 口の値の URL・トークンは出さない。fireLimits が無ければ ports と一緒に抜く（前の版の指揮で、fireLimits が返さなければ空の配列）。
  * plan の各行の fireWait: 上限で起動を待っている間だけ、受け直す時刻（until）と待たせた口（port。決まらなければ null）。
  * 起動中の借り・待っていないときは null（Issue #201）。読むだけで、指揮には書き込まない。
- * sqlUsage: 指揮の SQLite の今日（UTC）の読み・書きの行・上限・上限に対する割合・しきい値（Issue #285。docs/director.md）。
- * 読んだこと自体も、指揮の今日の数えに入る（合図の終わりに sql_usage の 1 行を書く）。
+ * sqlUsage: 指揮の SQLite の今日（UTC）の読み・書きの行・上限・上限に対する割合・しきい値と、動きごとの読み・書きの行
+ * （byOp。Issue #285・#309。docs/director.md）。読んだこと自体も、指揮の今日の数えに入る（合図の終わりに sql_usage_ops の行を書く）。
  * unavailable: 配り直しの直後で、指揮が前の版のまま動き、呼んだ関数が無かった（Issue #272）項目の名前。その項目は答えから抜く
  * （fireLimits が無ければ ports を抜き、plan の各行の fireWait は null）。抜いていなければ空の配列。
  * 「関数が無い」以外の誤りは、そのまま落とす（500）。
@@ -47,6 +52,7 @@ export async function handleState(request: Request, env: Env): Promise<Response>
   const plan = await read("plan", () => director.planSnapshot());
   const limits = await read("ports", () => director.fireLimits());
   const firePorts = await read("firePorts", () => director.firePorts());
+  const fireAccounts = await read("fireAccounts", () => director.fireAccounts());
   const d1 = await read("d1", () => director.d1Status());
   const sqlUsage = await read("sqlUsage", () => director.sqlUsage());
   const waits = new Map((limits?.waits ?? []).map((w) => [`${w.issue}/${w.run}`, w.wait]));
@@ -63,6 +69,8 @@ export async function handleState(request: Request, env: Env): Promise<Response>
       ? {}
       : { ports: limits.ports, accountRests: limits.accountRests ?? [] }),
     ...(firePorts === undefined ? {} : { firePorts }),
+    ...(fireAccounts === undefined ? {} : { fireAccounts }),
+    firePortOrder: firePortOrderOf(env),
     ...(d1 === undefined ? {} : { d1 }),
     ...(sqlUsage === undefined ? {} : { sqlUsage }),
     unavailable,

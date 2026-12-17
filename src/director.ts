@@ -49,9 +49,11 @@ import {
   restingPorts,
 } from "./core/ports.ts";
 import {
+  fireAccountViews,
   fireHoldUntil,
   firePortViews,
   orderByRoom,
+  type FireAccountView,
   type FireCalls,
   type FirePortView,
 } from "./core/fire-budget.ts";
@@ -89,12 +91,14 @@ import {
   accountRestMsOf,
   directorUsageLimitsOf,
   fireBudgetOf,
+  firePortOrderOf,
   limitsOf,
+  portAccountsOf,
   portBookOf,
   refineLimitOf,
 } from "./ports.ts";
 import { meterMethods, SQL_USAGE_TABLE, SqlMeter, type SqlExec } from "./sql-meter.ts";
-import { usageView, type UsageView } from "./core/sql-usage.ts";
+import { usageView, type OpRows, type UsageView } from "./core/sql-usage.ts";
 import { repositoryOf } from "./repository.ts";
 import { sendNotices } from "./slack.ts";
 
@@ -147,6 +151,9 @@ export type D1Status = {
   rowsPerHour: number;
   drainEndsAt: number | null;
 };
+
+/** 送り待ちの数を、1 行ずつ数える上限（それより多ければ番号の幅で数える。Issue #309） */
+export const OUTBOX_COUNT_CAP = 50;
 
 /** 1 回の flush で D1 に書く batch の数の上限（1 batch は 50 行。残りは次のアラームで続ける。Issue #249） */
 export const FLUSH_MAX_BATCHES = 20;
@@ -469,6 +476,8 @@ export class Director extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.meter = new SqlMeter(ctx.storage.sql, () => this.now());
+    // 作ったときのスキーマ作成の行は、次の合図の書き出しで `schema` として数える（Issue #309）
+    this.meter.label("schema");
     this.planner = new PlanEngine({
       sql: this.meter.sql,
       env: () => this.env,
@@ -784,16 +793,20 @@ export class Director extends DurableObject<Env> {
    */
   async alarm(): Promise<void> {
     let failed = false;
+    // 読み書きの行は、見直し・送り待ちの書き戻し・そのほか（次のアラーム）に分けて数える（Issue #309）
+    this.meter.label("review");
     try {
       await this.planner.runDue();
     } catch (error) {
       failed = true;
       console.error("指揮のアラームの見直しが失敗しました", error);
     }
+    this.meter.label("outbox");
     try {
       // 何度書いても落ちる記録の回数は、アラームのときだけ数える（出来事のたびの flush では数えない）
       await this.flushSafely({ countFailures: true });
     } finally {
+      this.meter.label("alarm");
       await this.scheduleAlarm(this.now(), failed);
     }
   }
@@ -1616,9 +1629,21 @@ export class Director extends DurableObject<Env> {
     this.sql.exec("INSERT INTO fire_calls (port, at) VALUES (?, ?)", port, now);
   }
 
-  /** 試す口の並びを、その仕事を呼べる口が先になるよう並べ直す（残りが少ない口は後ろ。Issue #238） */
+  /**
+   * 試す口の並びを、口の選び方（FIRE_PORT_ORDER）で並べ直す（既定は、その仕事を呼べる口が先・残りが少ない口は後ろ。
+   * 残りはアカウントの残りも含める。Issue #238・#306）
+   */
   private byRoom(candidates: readonly string[], job: Job, now: number): string[] {
-    return orderByRoom(candidates, this.fireCalls(now), job, fireBudgetOf(this.env), now);
+    return orderByRoom(
+      candidates,
+      this.fireCalls(now),
+      job,
+      fireBudgetOf(this.env),
+      now,
+      portAccountsOf(this.env),
+      firePortOrderOf(this.env),
+      this.limitedPorts(now),
+    );
   }
 
   /**
@@ -1634,8 +1659,15 @@ export class Director extends DurableObject<Env> {
     const blocked = new Map(this.limitedPorts(now));
     for (const [port, until] of resting) blocked.set(port, Math.max(blocked.get(port) ?? 0, until));
     return (
-      fireHoldUntil(candidates, this.fireCalls(now), job, fireBudgetOf(this.env), now, blocked) ??
-      allRestingUntil(candidates, resting)
+      fireHoldUntil(
+        candidates,
+        this.fireCalls(now),
+        job,
+        fireBudgetOf(this.env),
+        now,
+        blocked,
+        portAccountsOf(this.env),
+      ) ?? allRestingUntil(candidates, resting)
     );
   }
 
@@ -1737,10 +1769,26 @@ export class Director extends DurableObject<Env> {
     }
   }
 
-  /** 口ごとの、この時間の幅に呼んだ回数と、待たせている仕事（`GET /state`。Issue #238） */
+  /** 口ごとの、この時間の幅に呼んだ回数と、待たせている仕事（`GET /state`。Issue #238。待たせる判断はアカウントの残りも含める） */
   async firePorts(): Promise<FirePortView[]> {
     const now = this.now();
-    return firePortViews(this.fireCalls(now), fireBudgetOf(this.env), now);
+    return firePortViews(
+      this.fireCalls(now),
+      fireBudgetOf(this.env),
+      now,
+      portAccountsOf(this.env),
+    );
+  }
+
+  /** アカウントごとの、この時間の幅に呼んだ回数・残り・待たせている仕事（`GET /state` の fireAccounts。Issue #306） */
+  async fireAccounts(): Promise<FireAccountView[]> {
+    const now = this.now();
+    return fireAccountViews(
+      this.fireCalls(now),
+      fireBudgetOf(this.env),
+      now,
+      portAccountsOf(this.env),
+    );
   }
 
   /**
@@ -1989,12 +2037,13 @@ export class Director extends DurableObject<Env> {
    * 今日（UTC）の SQLite の読み書きの行と、上限に対する割合・しきい値（`GET /state` の `sqlUsage` と毎時のまとめが読む。
    * Issue #285）。読むこと自体も今日の数えに入る
    */
-  async sqlUsage(): Promise<UsageView & { alertRatio: number }> {
+  async sqlUsage(): Promise<UsageView & { alertRatio: number; byOp: Record<string, OpRows> }> {
     const limits = directorUsageLimitsOf(this.env);
     const today = this.meter.today();
     return {
       ...usageView(today.day, today.rowsRead, today.rowsWritten, limits),
       alertRatio: limits.alertRatio,
+      byOp: today.ops,
     };
   }
 
@@ -2162,10 +2211,32 @@ export class Director extends DurableObject<Env> {
     );
   }
 
-  /** 送り待ちの数（送り待ちを全部読むので、`GET /state` と、間隔を置いたログだけで使う） */
+  /**
+   * 送り待ちの数（`GET /state` と、間隔を置いたログだけで使う）。送り待ちを全部読まない（Issue #309）:
+   * OUTBOX_COUNT_CAP 行までは数え、それより多ければ、番号の幅（最後の番号 − 最初の番号 + 1。主キーの両端だけを読む）を使う。
+   * 送り待ちは古い順に消すので、幅は数と同じ（途中が抜けていれば、幅は数より大きい見積もり）。
+   * まだ決めていない数は、索引 outbox_dispatched でその行だけを読む
+   */
   private outboxCounts(): { pending: number; undispatched: number } {
+    const head = this.sql
+      .exec<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM (SELECT 1 FROM outbox LIMIT ?)",
+        OUTBOX_COUNT_CAP + 1,
+      )
+      .one().n;
+    const pending =
+      head <= OUTBOX_COUNT_CAP
+        ? head
+        : Math.max(
+            head,
+            this.sql
+              .exec<{ n: number }>(
+                "SELECT (SELECT seq FROM outbox ORDER BY seq DESC LIMIT 1) - (SELECT seq FROM outbox ORDER BY seq LIMIT 1) + 1 AS n",
+              )
+              .one().n,
+          );
     return {
-      pending: this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM outbox").one().n,
+      pending,
       undispatched: this.sql
         .exec<{ n: number }>("SELECT COUNT(*) AS n FROM outbox WHERE dispatched IS NULL")
         .one().n,

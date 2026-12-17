@@ -154,7 +154,7 @@ describe("口の account（Issue #306・#308）", () => {
     });
     assert.equal(problems.length, 2);
     for (const p of problems) {
-      assert.match(p, /account の形が合いません/);
+      assert.match(p, /アカウントの名前の形が合いません/);
       assert.doesNotMatch(p, /名前"|invalid|t1|t2|dev-a/);
     }
     assert.equal(portAccount("login:dev-a", book), null);
