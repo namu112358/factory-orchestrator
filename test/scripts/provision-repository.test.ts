@@ -240,8 +240,8 @@ describe("commandOps", () => {
     const runs: {
       cmd: string;
       args: readonly string[];
-      input?: string;
-      env?: Readonly<Record<string, string>>;
+      input?: string | undefined;
+      env?: Readonly<Record<string, string>> | undefined;
     }[] = [];
     const run: Runner = (cmd, args, input, env) => {
       runs.push({ cmd, args, input, env });

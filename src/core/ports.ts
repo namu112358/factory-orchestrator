@@ -219,10 +219,10 @@ const hasAny = (set: PortSet): boolean =>
  */
 export type PortVars = {
   people: ReadonlyArray<readonly [suffix: string, raw: string]>;
-  defaultUrl?: string;
-  defaultToken?: string;
-  defaultList?: string;
-  perOwner?: string;
+  defaultUrl?: string | undefined;
+  defaultToken?: string | undefined;
+  defaultList?: string | undefined;
+  perOwner?: string | undefined;
   legacy?: boolean;
 };
 
@@ -473,7 +473,10 @@ export const DEFAULT_LIMITS: Limits = { perOwner: WIP_LIMIT, total: null };
 export const DEFAULT_REFINE_LIMIT = 3;
 
 /** どれも秘密でない。空・無しなら既定 */
-export type LimitVars = { WIP_LIMIT_PER_OWNER?: string; WIP_LIMIT_TOTAL?: string };
+export type LimitVars = {
+  WIP_LIMIT_PER_OWNER?: string | undefined;
+  WIP_LIMIT_TOTAL?: string | undefined;
+};
 
 const count = (raw: string | undefined): number | null | undefined => {
   const v = (raw ?? "").trim();
