@@ -24,9 +24,10 @@ permissions:
 
 # 手と自動の配りを 1 列に並べる。手の配りが承認を待つ間に自動の配りが割り込むと、後から承認した手の配りが
 # 古い commit に戻したり、当てている途中のマイグレーションを見て自動の配りが飛んだりするため。
-# 待っているものは、後から来たものに置き換わる（main の先頭だけを配る）
+# 待っているものは、後から来たものに置き換わる（main の先頭だけを配る）。
+# 何も配らない push（変数に環境が無い）は列に入れない。入れると、待っている手の配りを取り消してしまう
 concurrency:
-  group: deploy
+  group: ${{ github.event_name == 'push' && (vars.AUTO_DEPLOY_ENVIRONMENTS == '' || vars.AUTO_DEPLOY_ENVIRONMENTS == '[]') && format('deploy-noop-{0}', github.run_id) || 'deploy' }}
   cancel-in-progress: false
 
 jobs:

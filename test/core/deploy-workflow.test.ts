@@ -140,8 +140,14 @@ describe("deploy.yml（起動のしかた）", () => {
     assert.match(auto, /\n {6}auto: true\n?/);
   });
 
-  it("手と自動の配りは 1 列に並ぶ（取り消さない）", () => {
-    assert.match(caller, /\nconcurrency:\n {2}group: deploy\n {2}cancel-in-progress: false\n/);
+  it("手と自動の配りは 1 列に並ぶ（取り消さない）。何も配らない push は列に入れない", () => {
+    const group = /\nconcurrency:\n {2}group: (.*)\n {2}cancel-in-progress: false\n/.exec(
+      caller,
+    )?.[1];
+    assert.equal(
+      group,
+      "${{ github.event_name == 'push' && (vars.AUTO_DEPLOY_ENVIRONMENTS == '' || vars.AUTO_DEPLOY_ENVIRONMENTS == '[]') && format('deploy-noop-{0}', github.run_id) || 'deploy' }}",
+    );
   });
 
   it("push は main だけ", () => {
