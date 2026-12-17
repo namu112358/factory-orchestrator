@@ -20,7 +20,9 @@ jobs:
       group: release-please
       cancel-in-progress: false
     permissions:
+      # issues: write は、版の PR のラベル（autorelease: pending など）を作って付けるため
       contents: write
+      issues: write
       pull-requests: write
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}

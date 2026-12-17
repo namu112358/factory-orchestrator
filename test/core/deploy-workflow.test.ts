@@ -358,7 +358,7 @@ describe("release.yml（版を作ったときに配る）", () => {
       job,
       /\n {6}- uses: googleapis\/release-please-action@[0-9a-f]{40} # v\d+\.\d+\.\d+\n/,
     );
-    assert.match(job, /\n {6}contents: write\n {6}pull-requests: write\n/);
+    assert.match(job, /\n {6}contents: write\n {6}issues: write\n {6}pull-requests: write\n/);
     assert.match(
       job,
       /\n {6}release_created: \$\{\{ steps\.release\.outputs\.release_created \}\}\n/,

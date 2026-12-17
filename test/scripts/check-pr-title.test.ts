@@ -36,6 +36,10 @@ describe("titleTypes", () => {
     ]);
   });
 
+  it("タグと版の PR の題に、部品の名前を入れない（v<版>・`chore(main): release <版>`。docs/deploy.md）", () => {
+    assert.equal((config as Record<string, unknown>)["include-component-in-tag"], false);
+  });
+
   it("changelog-sections が無い・種類の形が違うときは止まる", () => {
     assert.throws(() => titleTypes({}));
     assert.throws(() => titleTypes({ "changelog-sections": [] }));
