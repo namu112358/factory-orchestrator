@@ -12,6 +12,7 @@ import { toTurnEvent } from "../../src/core/github.ts";
 import {
   isHumanLabel,
   isSignalLabel,
+  LABEL_SPECS,
   LABELS,
   labelFlags,
   startSignal,
@@ -183,6 +184,25 @@ describe("docs/labels.md", () => {
         doc,
         new RegExp(`-f name='${label}' -f color='[0-9a-f]{6}' -f description='[^']+'`),
         label,
+      );
+    }
+  });
+
+  it("LABEL_SPECS の名前は LABELS と同じ組で、色と説明は表と作るコマンドと同じ（Issue #349）", () => {
+    assert.deepEqual(new Set(LABEL_SPECS.map((l) => l.name)), new Set(Object.values(LABELS)));
+    assert.equal(LABEL_SPECS.length, Object.values(LABELS).length);
+    for (const spec of LABEL_SPECS) {
+      // 表の行: | `名前` | 意味 | だれが付ける | `色` |
+      const row = doc.split("\n").find((line) => line.startsWith(`| \`${spec.name}\``));
+      assert.ok(row, spec.name);
+      const cells = row.split("|").map((c) => c.trim());
+      assert.equal(cells[4], `\`${spec.color}\``, spec.name);
+      // 作るコマンド
+      assert.ok(
+        doc.includes(
+          `-f name='${spec.name}' -f color='${spec.color}' -f description='${spec.description}'`,
+        ),
+        spec.name,
       );
     }
   });
