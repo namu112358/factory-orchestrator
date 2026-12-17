@@ -11,6 +11,13 @@ import type { FireRequest, LabelSync, ReadyRequest } from "./core/dispatch.ts";
 import { LABELS } from "./core/labels.ts";
 import { interactiveNote } from "./core/interactive-note.ts";
 import {
+  addingLeft,
+  addingNow,
+  encodeAdding,
+  parseAdding,
+  refinedLabels,
+} from "./core/label-of.ts";
+import {
   AI_DEADLINE_MS,
   MAX_FIRE_WAIT_MS,
   START_DEADLINE_MS,
@@ -304,7 +311,8 @@ export class PlanEngine {
       -- run_floor: 台帳を作った時に、その Issue で前に使っていた回の番号（起動する回をこれより上にする）。
       -- turn・waiting_since・passed: 関門で数える番（待ちの順は、待ちに入った時刻を持つ。#125 と同じ決め方）。
       -- labels_key・labels_seq・status_key・ready_key: 送ったばかりの書き込み（同じ書き込みを 2 度送らない）。
-      -- mode_add: /done の refined で 1 度だけ書く進め方のラベル（書き終えるか、今の姿にあれば消す）
+      -- mode_add: 整えの回の終わり（/done の refined・refined-interactive）で 1 度だけ書くラベル（status:ready と進め方。
+      -- カンマでつなぐ。前の版の 1 つだけの値も読める。書き終えるか、今の姿にあれば、そのラベルを消す。Issue #353）
       CREATE TABLE IF NOT EXISTS plan_issues (
         issue INTEGER PRIMARY KEY,
         closed_at INTEGER,
@@ -738,9 +746,9 @@ export class PlanEngine {
     const waitingSince =
       head.turn === "waiting" && head.waiting_since !== null ? head.waiting_since : now;
     const settings = this.settings();
-    // /done の refined で書く進め方のラベル（1 度だけ。今の姿にあれば書かない）。足りないものには数えない（Issue #147）
-    let modeAdd = head.mode_add;
-    if (modeAdd !== null && observed.labels.includes(modeAdd)) modeAdd = null;
+    // 整えの回の終わりで書くラベル（status:ready と進め方。1 度だけ。今の姿にあるものは書かない）。plan は、これを付いたものと
+    // して決める（書き終える前の見直しでも、整えの後の待ちに進む。Issue #147・#353）
+    const pending = addingLeft(parseAdding(head.mode_add), observed.labels);
     // 起動の口の残りが少なければ、リファインメントと実装を待たせ、口が空く時刻に見直す（Issue #238）
     const hold: { until: number | null } = { until: null };
     const held = (job: Job) => {
@@ -756,7 +764,7 @@ export class PlanEngine {
         waitingSince,
         owners,
         this.limits(),
-        { adding: modeAdd === null ? [] : [modeAdd] },
+        { adding: pending },
         held,
       ),
       Math.max(head.run_floor, 0),
@@ -793,7 +801,9 @@ export class PlanEngine {
             WRITTEN_LABELS.includes(l as StatusLabel),
           ) as StatusLabel[])
         : [];
-    if (modeAdd !== null && !add.includes(modeAdd as StatusLabel)) add.push(modeAdd as StatusLabel);
+    // 閉じた Issue には書かない（控えも捨てる）
+    const adding = addingNow(p.phase, pending, observed.labels);
+    for (const label of adding) if (!add.includes(label)) add.push(label);
     for (const a of p.actions) {
       switch (a.type) {
         case "fire":
@@ -889,7 +899,7 @@ export class PlanEngine {
       labelsSeq,
       statusKey,
       readyKey,
-      modeAdd,
+      encodeAdding(adding),
       issue,
     );
     // Approve 待ちの入りと出（D1 の approval_waits）
@@ -1126,16 +1136,17 @@ export class PlanEngine {
   }
 
   /**
-   * 終わりを受ける（`/done`）。stale: 回が無い・もう終わった・新しい回がある。refined なら、進め方のラベル（implement:auto）を
-   * 1 度だけ書く（次の見直しのラベルの書き込みに足す）
+   * 終わりを受ける（`/done`）。stale: 回が無い・もう終わった・新しい回がある。整えの回の終わり（refined・refined-interactive）なら、
+   * status:ready と進め方のラベル（refinedLabels）を 1 度だけ書く（次の見直しのラベルの書き込みに足す。Issue #353）
    */
   finish(issue: number, run: number, outcome: DoneOutcome, now: number): boolean {
     this.ensure(issue);
     const got = finished(this.load(issue), run, outcome, now);
     if (got.stale) return false;
     this.save(got.ledger);
-    if (outcome === "refined") {
-      this.sql.exec("UPDATE plan_issues SET mode_add = ? WHERE issue = ?", LABELS.auto, issue);
+    const adding = encodeAdding(refinedLabels(outcome));
+    if (adding !== null) {
+      this.sql.exec("UPDATE plan_issues SET mode_add = ? WHERE issue = ?", adding, issue);
     }
     if (outcome === "refined-interactive") {
       this.sql.exec("UPDATE plan_issues SET note_run = ? WHERE issue = ?", run, issue);
@@ -1241,11 +1252,14 @@ export class PlanEngine {
     // マージの後に status:ready を外し終えたら、ここで仕事のまとまりを閉じる（後で人が付け直したものは、新しい合図。Issue #155）
     const phase = this.issueRow(sync.issue)?.phase ?? null;
     this.save(readyCleared({ ...ledger, waits }, sync.remove, phase, now));
-    if (sync.add.includes(LABELS.auto)) {
+    // 整えの回の終わりで書くラベルを書き終えたら、控えから消す（後で人が外しても、付け直さない。Issue #353）
+    const pending = parseAdding(this.issueRow(sync.issue)?.mode_add ?? null);
+    const left = addingLeft(pending, sync.add);
+    if (left.length !== pending.length) {
       this.sql.exec(
-        "UPDATE plan_issues SET mode_add = NULL WHERE issue = ? AND mode_add = ?",
+        "UPDATE plan_issues SET mode_add = ? WHERE issue = ?",
+        encodeAdding(left),
         sync.issue,
-        LABELS.auto,
       );
     }
     this.signal(sync.issue, "label-written", true, now);

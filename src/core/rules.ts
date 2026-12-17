@@ -53,10 +53,11 @@ export const WIP_LIMIT = 3;
 export const MAX_EXPIRED = 2;
 
 /**
- * 指揮が写す「今の番を表すラベル」の組（Issue #66）。写すときは、付ける 1 つのほかを、すべて外す。
- * 写しは「この Issue の番のラベルはこれ 1 つ」という形なので、新しい写しだけを書けば足り、古い写しは捨ててよい。
- * refine も含む（整えの回を取ったら外す。人の番から整えの待ちに戻すときだけ、指揮が付け直す）。
- * implement:auto・implement:interactive は含まない（人も付ける。指揮は整え終えたときに付けるだけで、外さない）。
+ * 指揮が付ける・外すことのある、状態と番を表すラベルの組（Issue #66）。今の決め方（plan）での使われ方:
+ * status:in-progress と needs:* は、係が番として持つ（label-of.ts の OWN_LABELS。付ける 1 つのほかを外す）。
+ * status:ready は、整えの回が終わったときに 1 度だけ付け、Issue が閉じたとき・係の PR がマージされて Issue が開いたままの
+ * ときに外す（Issue #155・#310・#353）。refine は、整えの回を取ったとき・Issue が閉じたときに外す（付け直さない）。
+ * implement:auto・implement:interactive は含まない（WRITTEN_LABELS で足す）。写しの受け手が受けてよいラベルの検査に使う。
  */
 export const STATUS_LABELS: readonly StatusLabel[] = [
   LABELS.ready,

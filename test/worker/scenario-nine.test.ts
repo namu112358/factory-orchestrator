@@ -283,20 +283,17 @@ describe("9 件を同時に流した本物の流れ（Issue #194）", () => {
     await merged(1);
     await done(9, "refined");
     await step("段 8（refined）");
-    // 係が implement:auto を書き足す。status:ready は人が付けるまで待つ（足りないものの人待ち。枠は使わない）
-    expect(await plan(9)).toMatchObject({ phase: "human-wait", wait: "missing" });
-    expect(f.github.labelsOf(I(9))).toEqual(["implement:auto"]);
+    // 係が status:ready と implement:auto を写し、同じ見直しで実装を起動する（人の門は無い。Issue #353）。
+    // 作業中は I(2)・I(7) の 2 件なので、空いた 3 つめの枠に入る
+    expect(f.github.labelsOf(I(9))).toEqual(
+      expect.arrayContaining(["status:ready", "implement:auto"]),
+    );
+    await startedRun(9, 3, "implement");
 
     await implemented(2);
     await merged(2);
     await implemented(7);
     await merged(7);
-
-    // 段 8 の続き: 人が status:ready を付ける → 実装
-    f.github.addLabel(I(9), "status:ready");
-    await poke(f, I(9));
-    await step("段 8（実装）");
-    await startedRun(9, 3, "implement");
     await implemented(9);
     await merged(9);
     expect(firesOf(9)).toEqual([`${I(9)}:1`, `${I(9)}:2`, `${I(9)}:3`]);

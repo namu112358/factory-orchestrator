@@ -62,6 +62,20 @@ describe("refined-interactive の決まった文のコメント（Issue #332）"
     ).toEqual([{ result: "written" }, { result: "unchanged" }]);
   });
 
+  it("status:ready と implement:interactive を 1 度だけ書き、人が進めている（起動しない。Issue #353）", async () => {
+    const f = await Factory.create("live");
+    await refineUntilDone(f, 33205, "refined-interactive");
+    expect(f.github.labelsOf(33205).toSorted()).toEqual(["implement:interactive", "status:ready"]);
+    expect(await f.planOf(33205)).toMatchObject({ phase: "human-driven" });
+    expect(f.fire.fired).toBe(1);
+    // 人が implement:interactive を外して implement:auto を付けたら、実装へ進む（status:ready は付いたまま）
+    f.github.removeLabel(33205, "implement:interactive");
+    f.github.addLabel(33205, "implement:auto");
+    await poke(f, 33205);
+    await f.settle();
+    expect(await f.planOf(33205)).toMatchObject({ turn: "ai", run: 2, job: "implement" });
+  });
+
   it("refined（自動に回す）では書かない", async () => {
     const f = await Factory.create("live");
     await refineUntilDone(f, 33203, "refined");

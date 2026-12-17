@@ -5,7 +5,7 @@
 ## 共通の決まり
 
 - 書き先のラベルは、理由ごとの種類（`src/core/plan.ts` の `waitKindOf`）で決まります。`answer` なら `needs:answer`、`help` なら `needs:help` を係が付けます。種類が無い理由（`human`・`missing`）は、係はラベルを書きません。ラベルの意味と色は [labels.md](labels.md) にあります。
-- Slack の DM は、係が人待ちに入れたときに送ります（人が自分で止めたときは送りません）。宛先・文面・毎時のまとめは [slack.md](slack.md) にあります。
+- Slack の DM は、係が人待ちに入れたときに送ります（人が自分で止めたときは送りません）。DM には、理由と、理由ごとのすること（この文書の「人がすること」を 1 行に縮めたもの。`src/core/slack.ts` の `ACTION_TEXT`）を入れます。宛先・文面・毎時のまとめは [slack.md](slack.md) にあります。
 - 解け方は 3 通りです（`src/core/plan.ts` の `selfUnlocks` と `UNLOCKS`）。
   - `answer`・`human`: 係は解きません。人がラベルを外すまで待ちます。
   - `missing`: 人がラベルを外しても解けません。合図（`refine`、または `status:ready` と `implement:auto`）がそろうと解けます。
@@ -80,8 +80,8 @@
 
 ### `missing`
 
-- **どう見えるか**: 係はラベルを書きません。Slack の DM（理由 `missing`「続けるのに要るラベルが足りない」）と、足りないラベルの知らせ（1 回だけ）。
-- **原因**: 係が着手した後で、続けるのに要る合図（`refine`、または `status:ready` と `implement:auto`）が足りなくなりました。
+- **どう見えるか**: 係はラベルを書きません。Slack の DM（理由 `missing`「続けるのに要る合図（status:ready と implement:auto）がそろっていない」と、すること）と、足りないラベルの知らせ（1 回だけ）。
+- **原因**: 係が着手した後で、続けるのに要る合図（`refine`、または `status:ready` と `implement:auto`）が足りなくなりました。整えの回が終わったときは、係が `status:ready` と進め方のラベルを書くので（Issue #353）、ふつうは人が `status:ready` か `implement:auto` を外したときに起きます。
 - **人がすること**: 続けさせるなら、`refine` か、`status:ready` と `implement:auto` を付けます。人が進めるなら、何もしなくてかまいません。
 - **解けた後の係の動き**: 人がラベルを外しても解けません。合図がそろうと係が解き、リファインメントか実装の待ちにします。
 
@@ -94,7 +94,7 @@
 
 ### `reopened`
 
-- **どう見えるか**: `needs:help`。Slack の DM（理由 `reopened`「開き直した PR が Mergify の列に戻っていない（土台を取り込むか、空でない commit を積む）」）。毎時のまとめにも同じ文が出ます。
+- **どう見えるか**: `needs:help`。Slack の DM（理由 `reopened`「開き直した PR が Mergify の列に戻っていない」と、すること「PR のブランチに土台の最新を取り込むか、空でない commit を積む」）。毎時のまとめにも理由の文が出ます。
 - **原因**: 人が係の PR を閉じて開き直しました。チェックは通っていますが、開き直した後に頭の commit が替わっていません。Mergify は、手で閉じた PR を列から外し、新しい commit が積まれるまで列に入れ直しません（Issue #225）。
 - **人がすること**: PR のブランチに、土台の最新を取り込む（GitHub の「Update branch」など）か、空でない commit を積みます。マージしないことにしたなら、PR を閉じるか、進め方を Issue に書いて `needs:help` を外します。
 - **解けた後の係の動き**: 頭の commit が替わる・PR が開いていない・直しが要る（チェックが落ちた・変更を求めるレビュー・衝突）・チェックが止まった、のどれかで（開き直しで CI が走り直す `pending` では解きません）、係が自分で解いて `needs:help` を外します。人がラベルを外しても解けます（同じ頭の commit では、もう出し直しません。Approve 待ちに戻します）。解いた後は、PR の事実（チェック・Approve 待ち）で次を決めます。

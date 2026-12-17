@@ -104,7 +104,7 @@ const checkRun = (
 });
 
 describe("runs（回の表）", () => {
-  it("起票 → 整える → 人が着手の合図 → 実装 → PR → チェックが落ちる → 直し → 通る → マージ で、回が 3 行になり、時刻と終わり方が出来事と合う", async () => {
+  it("起票 → 整える → 係が着手の合図を写す → 実装 → PR → チェックが落ちる → 直し → 通る → マージ で、回が 3 行になり、時刻と終わり方が出来事と合う", async () => {
     const f = await Factory.create("live");
     const issue = 9601;
     const pr = 961;
@@ -126,21 +126,17 @@ describe("runs（回の表）", () => {
     await f.advance(MIN);
     const done1 = f.now;
     expect(await f.done(issue, 1, "refined", refine.token as string)).toBe(200);
-    await f.settle();
-    // 係は implement:auto を書き、status:ready は人が付けるまで待つ（足りないものの人待ち）
-    expect(await f.planOf(issue)).toMatchObject({ phase: "human-wait", wait: "missing" });
-    expect(f.github.labelsOf(issue)).toEqual(["implement:auto"]);
 
-    // 人が status:ready を付けた → 実装の回 2
-    await f.advance(MIN);
-    const t2 = f.now;
-    await label(f, issue, GO);
+    // 係は status:ready と implement:auto を写し、同じ見直しで実装の回 2 を頼む（人の門は無い。Issue #353）
     await f.advance(PLAN_COALESCE_MS);
-    const requested2 = t2 + PLAN_COALESCE_MS;
+    const requested2 = done1 + PLAN_COALESCE_MS;
     expect(await f.planOf(issue)).toMatchObject({ turn: "ai", run: 2, job: "implement" });
     await f.advance(MIN);
     const fired2 = f.now;
     await f.pump();
+    expect(f.github.labelsOf(issue)).toEqual(
+      expect.arrayContaining(["status:ready", "implement:auto"]),
+    );
     await f.advance(MIN);
     const claimed2 = f.now;
     const implement = await f.claim(issue, 2, "session-implement");
@@ -155,7 +151,8 @@ describe("runs（回の表）", () => {
       mergedAt: null,
     });
     await f.advance(MIN);
-    await f.webhook(pullRequest(issue, pr, f.now, "opened"));
+    const opened = f.now;
+    await f.webhook(pullRequest(issue, pr, opened, "opened"));
     await f.settle();
     await f.advance(MIN);
     const done2 = f.now;
@@ -266,14 +263,15 @@ describe("runs（回の表）", () => {
       issue,
     );
     expect(intervals).toHaveLength(moves[0].n);
-    // 最初の区間: 整えの回 1 を頼んだ見直しから、/done の refined の後の見直し（足りないものの人待ち）まで
+    // 最初の区間: 整えの回 1 を頼んだ見直しから、実装の回 2 の PR が開いたのを見た見直し（レビュー待ち）まで。
+    // 整えの後に人の番を挟まず、同じ見直しで実装を頼むので、AI の番が続く（番が変わらない移りは記録しない。Issue #353）
     expect(intervals[0]).toEqual({
       turn: "ai",
       run: 1,
-      to_at: done1 + PLAN_COALESCE_MS,
-      ms: done1 - t1,
+      to_at: opened + PLAN_COALESCE_MS,
+      ms: opened - t1,
       enter_reason: "plan:refine-wait",
-      exit_reason: "plan:human-wait",
+      exit_reason: "plan:review-wait",
     });
     expect(intervals.at(-1)).toMatchObject({
       turn: "done",

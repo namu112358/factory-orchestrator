@@ -70,13 +70,12 @@ const pullfrogFailed = (issue: number, pr: number, at: number) => ({
   },
 });
 
-/** 整えの後に、sender が status:ready を付けた（係が implement:auto を書いた後。足りないものの人待ちを解く） */
-async function ready(f: Factory, issue: number, sender: string): Promise<void> {
-  expect(await f.planOf(issue)).toMatchObject({ phase: "human-wait", wait: "missing" });
-  expect(f.github.labelsOf(issue), "係が implement:auto を書いた").toContain("implement:auto");
-  f.github.addLabel(issue, "status:ready");
-  await f.webhook(labeled(issue, "status:ready", f.now, sender, ["implement:auto"]));
-  await f.settle();
+/** 整えの後に、係が status:ready と implement:auto を写し、同じ見直しで実装（run 2）へ進んだ（人の門は無い。Issue #353） */
+async function readied(f: Factory, issue: number): Promise<void> {
+  expect(f.github.labelsOf(issue), "係が status:ready と implement:auto を写した").toEqual(
+    expect.arrayContaining(["status:ready", "implement:auto"]),
+  );
+  expect(await f.planOf(issue)).toMatchObject({ turn: "ai", run: 2 });
 }
 
 /** 起動の試みの記録（呼んだ口・仕事。呼んだ順） */
@@ -110,8 +109,8 @@ describe("種類ごとの口", () => {
     expect(await f.done(12901, 1, "refined", refining.token!)).toBe(200);
     await f.settle();
 
-    // 整えの後、人が status:ready を付けて実装（run 2）
-    await ready(f, 12901, "dev-a");
+    // 整えの後、係が合図を写して実装（run 2）
+    await readied(f, 12901);
     const implementing = await f.claim(12901, 2);
     expect(implementing).toMatchObject({ claimed: true, job: "implement" });
     await f.settle();
@@ -162,7 +161,7 @@ describe("種類ごとの口", () => {
     await f.advance(MIN);
     expect(await f.done(12911, 1, "refined", refining.token!)).toBe(200);
     await f.settle();
-    await ready(f, 12911, "dev-a");
+    await readied(f, 12911);
     expect(await attempts(12911)).toEqual([
       { run: 1, job: "refine", port: "login:dev-a", result: "fired" },
       { run: 2, job: "implement", port: "login:dev-a", result: "fired" },

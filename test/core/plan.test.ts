@@ -1168,7 +1168,7 @@ describe("流れ（台帳と今の姿を順に進める）", () => {
       "approve-wait",
       "done",
     ]);
-    // status:ready は人の入力なので、着手では外さない。閉じたときに、implement:auto と一緒に外す（Issue #155）
+    // status:ready は Issue の状態（整った）なので、着手では外さない。閉じたときに、implement:auto と一緒に外す（Issue #155）
     assert.deepEqual(o.labels, []);
   });
 

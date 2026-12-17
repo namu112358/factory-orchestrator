@@ -27,15 +27,19 @@ const SMALL = {
   WIP_LIMIT_REFINE_PER_OWNER: "9",
 };
 
-/** リファインメントを起動し、取って refined で終える（その後は人が status:ready を付けるまで起動しない） */
+/**
+ * リファインメントを起動し、取って refined-interactive で終える（その後は人が対話のセッションで進めるので、起動しない）。
+ * refined で終えると、係が着手の合図を写して同じ見直しで実装を起動する（Issue #353）ので、起動の回数を数えるこの試験では使わない
+ */
 async function refined(f: Factory, issue: number): Promise<void> {
   await label(f, issue, ["refine"]);
   await f.settle();
   const claim = await f.claim(issue, 1, `session-${issue}`);
   expect(claim).toMatchObject({ claimed: true, job: "refine" });
   await f.settle();
-  expect(await f.done(issue, 1, "refined", claim.token as string)).toBe(200);
+  expect(await f.done(issue, 1, "refined-interactive", claim.token as string)).toBe(200);
   await f.settle();
+  expect(await f.planOf(issue)).toMatchObject({ phase: "human-driven" });
 }
 
 describe("起動の回数を数えて絞る", () => {
