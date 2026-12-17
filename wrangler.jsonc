@@ -28,6 +28,8 @@
       { "binding": "GITHUB_SYNC_QUEUE", "queue": "routines-metrics-github-sync" },
       // 人の番の Slack の知らせ（DM と毎時のまとめ。Issue #71）
       { "binding": "SLACK_QUEUE", "queue": "routines-metrics-slack" },
+      // OTel の細かい記録を Axiom へ流す（Issue #320。docs/axiom.md）。設定が 1 つでも欠けると、何も入れない
+      { "binding": "AXIOM_QUEUE", "queue": "routines-metrics-axiom" },
     ],
     "consumers": [
       // 429 で遅らせて受け直すたびに数えるので、上限（100）まで上げる（依頼を消さない）
@@ -36,6 +38,8 @@
       { "queue": "routines-metrics-github-sync", "max_retries": 10 },
       // 429 は Retry-After を待って受け直す。上限で、あきらめたとして D1 に残す（番の移りには関わらない）
       { "queue": "routines-metrics-slack", "max_retries": 20 },
+      // 429・5xx・届かないときは間をおいて受け直す。上限で諦めて数える（src/core/axiom.ts の AXIOM_MAX_RETRIES と合わせる）
+      { "queue": "routines-metrics-axiom", "max_retries": 5 },
     ],
   },
 
@@ -78,6 +82,9 @@
   // 配った commit の短い SHA（GIT_SHA。GET /health の version に出る）も任意で、ここには書かない。配りのワークフローが
   // `wrangler deploy --keep-vars --var GIT_SHA:<短い SHA>` で渡す（無ければ "unknown"。Issue #189。docs/deploy.md）。
   // --keep-vars なので、ここに書かない任意の値をダッシュボードで置いても、配りで消えない
+  // Axiom へ流す設定（AXIOM_DOMAIN・AXIOM_DATASET_LOGS・AXIOM_DATASET_TRACES・AXIOM_DATASET_METRICS）と秘密の値 AXIOM_TOKEN も
+  // 任意で、ここには書かない（1 つでも無ければ流さない。配り直しで消えないよう、どれも `wrangler secret put` で入れる。
+  // Issue #320。docs/axiom.md）
 
   // 秘密の値の名前だけを書く（値は `wrangler secret put` で入れる。README の「秘密の値を置く」）。
   // 読み取りの GITHUB_READ_TOKEN は、ここには書かない（無ければ指揮が GitHub を読めず、何も決めない。毎時の突き合わせも飛ばして

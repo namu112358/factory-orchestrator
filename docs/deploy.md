@@ -40,7 +40,7 @@ Worker を配るのは、GitHub Actions のワークフロー `.github/workflows
 | `WORKER_NAME`                  | Worker の名前                                                                                                                                         |
 | `D1_DATABASE_NAME`             | D1 の名前（共有の D1。どの環境も同じ値）                                                                                                              |
 | `D1_DATABASE_ID`               | D1 の ID（UUID。どの環境も同じ値）                                                                                                                    |
-| `QUEUE_PREFIX`                 | キューの名前の頭。キューは `<頭>-fire`・`<頭>-github-sync`・`<頭>-slack` になる（終わりは変えない。受け手は終わりで見分ける）                         |
+| `QUEUE_PREFIX`                 | キューの名前の頭。キューは `<頭>-fire`・`<頭>-github-sync`・`<頭>-slack`・`<頭>-axiom` になる（終わりは変えない。受け手は終わりで見分ける）           |
 | `WORKER_VAR_ROUTINE_FIRE_URL`  | `vars.ROUTINE_FIRE_URL`（Routine の起動の URL）                                                                                                       |
 | `WORKER_VAR_WORKER_PUBLIC_URL` | `vars.WORKER_PUBLIC_URL`（この Worker の URL。配った後の `/health` もここを読む）                                                                     |
 | `WORKER_VAR_GITHUB_REPOSITORY` | `vars.GITHUB_REPOSITORY`（見るリポジトリ。`owner/name`）                                                                                              |

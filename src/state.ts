@@ -1,3 +1,6 @@
+import { axiomConfig, type AxiomEnv } from "./axiom.ts";
+import { axiomView } from "./core/axiom.ts";
+import { missingEnv, presentEnvNames } from "./core/env-names.ts";
 import { isMissingMethodError } from "./core/retry.ts";
 import { d1UsageSafely } from "./d1-usage.ts";
 import { DIRECTOR_NAME } from "./director.ts";
@@ -28,17 +31,23 @@ import { rejectJson } from "./rejection.ts";
  * 起動中の借り・待っていないときは null（Issue #201）。読むだけで、指揮には書き込まない。
  * sqlUsage: 指揮の SQLite の今日（UTC）の読み・書きの行・上限・上限に対する割合・しきい値と、動きごとの読み・書きの行
  * （byOp。Issue #285・#309。docs/director.md）と、書く量を絞っているか（throttle。Issue #321）。読んだこと自体も、指揮の今日の数えに入る（合図の終わりに sql_usage_ops の行を書く）。
+ * axiom: OTel の細かい記録を Axiom へ流した数（Issue #320。docs/axiom.md）。enabled: 設定がそろっているか・enqueued: キューに
+ * 入れた件・sent: 送れた件・gaveUp: 諦めた数の合計（内訳は gaveUpBy）・pending: 入れた件 − 送れた件 − 受け手が諦めた件。
+ * 数は指揮が持つ（D1 には書かない）。
  * d1Writes: D1 全体（受け口・指揮・Cron と、D1 を共有するほかのリポジトリの Worker の分も入る）に今日（UTC）入れた行を、
  * 索引に書いた行を含めて見積もった数と、1 日の上限（D1_DAILY_WRITE_LIMIT。既定 10 万行）に対する割合（Issue #271。
  * src/d1-usage.ts・docs/d1-writes.md。行を入れた分だけで、書き換えた分は入らない。読めなければ null）。
  * D1 の書き込みの数は d1 にもあるが、範囲と単位が違う: d1.writtenThisHour は、指揮が送り待ちからこの時間帯に D1 へ流した
  * 文（statement）の数で、1 時間の上限（rowsPerHour）と比べるためのもの（索引の行は数えない。受け口・Cron の書き込みは入らない）。
  * d1Writes.writes は、1 日の上限と比べる、D1 全体の「表の行 + 索引の行」の見積もり。
+ * missingEnv: Worker が読む秘密の値・変数のうち、値の入っていない名前（Issue #323。required: 必ず要るもの・optional: 機能を使うときだけ
+ * 要るか既定の値があるもの。どちらも名前の順。表と判定は src/core/env-names.ts）。名前だけを返し、値・値の長さ・値の一部は返さない。
+ * 空の文字列は無いとみなす。人ごとの ROUTINE_FIRE_PORTS_<ログイン名> は判定に入れない。指揮には聞かない（Worker の env だけで決める）。
  * unavailable: 配り直しの直後で、指揮が前の版のまま動き、呼んだ関数が無かった（Issue #272）項目の名前。その項目は答えから抜く
  * （fireLimits が無ければ ports を抜き、plan の各行の fireWait は null）。抜いていなければ空の配列。
  * 「関数が無い」以外の誤りは、そのまま落とす（500）。
  */
-export async function handleState(request: Request, env: Env): Promise<Response> {
+export async function handleState(request: Request, env: AxiomEnv): Promise<Response> {
   const auth = request.headers.get("authorization");
   const given = auth?.startsWith("Bearer ") ? auth.slice("Bearer ".length) : null;
   const keyFailure = await checkKey(env.STATE_READ_KEY, given);
@@ -63,6 +72,7 @@ export async function handleState(request: Request, env: Env): Promise<Response>
   const fireAccounts = await read("fireAccounts", () => director.fireAccounts());
   const d1 = await read("d1", () => director.d1Status());
   const sqlUsage = await read("sqlUsage", () => director.sqlUsage());
+  const axiom = await read("axiom", () => director.axiomCounts());
   const waits = new Map((limits?.waits ?? []).map((w) => [`${w.issue}/${w.run}`, w.wait]));
   return Response.json({
     ...(plan === undefined
@@ -81,7 +91,9 @@ export async function handleState(request: Request, env: Env): Promise<Response>
     firePortOrder: firePortOrderOf(env),
     ...(d1 === undefined ? {} : { d1 }),
     ...(sqlUsage === undefined ? {} : { sqlUsage }),
+    ...(axiom === undefined ? {} : { axiom: axiomView(axiomConfig(env) !== null, axiom) }),
     d1Writes: await d1UsageSafely(env, Date.now()),
+    missingEnv: missingEnv(presentEnvNames(env as unknown as Record<string, unknown>)),
     unavailable,
   });
 }

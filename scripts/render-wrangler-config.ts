@@ -13,7 +13,7 @@
  * - CLOUDFLARE_ACCOUNT_ID: account_id
  * - WORKER_NAME: name（Worker の名前）
  * - D1_DATABASE_NAME・D1_DATABASE_ID: d1_databases の DB
- * - QUEUE_PREFIX: キューの名前の頭（終わりの `-fire`・`-github-sync`・`-slack` は wrangler.jsonc のまま）
+ * - QUEUE_PREFIX: キューの名前の頭（終わりの `-fire`・`-github-sync`・`-slack`・`-axiom` は wrangler.jsonc のまま）
  * - WORKER_VAR_<名前>: vars の <名前>（wrangler.jsonc の vars にある名前だけ。GitHub の Variables は GITHUB_ で始められないため、頭を付ける）
  */
 import { readFileSync, writeFileSync } from "node:fs";
@@ -27,7 +27,7 @@ export const VAR_PREFIX = "WORKER_VAR_";
 export const OPTIONAL_VARS: ReadonlySet<string> = new Set(["ROUTINE_FIRE_BETA", "GITHUB_API_URL"]);
 
 /** キューの名前の終わり。受け手は名前の終わりで見分ける（src/core/queues.ts）ので変えない */
-export const QUEUE_SUFFIXES = ["-github-sync", "-fire", "-slack"] as const;
+export const QUEUE_SUFFIXES = ["-github-sync", "-fire", "-slack", "-axiom"] as const;
 
 /** 差し込む D1 の binding */
 const D1_BINDING = "DB";
