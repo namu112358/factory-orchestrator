@@ -455,6 +455,24 @@ type LabelRow = {
 
 type ClaimRow = { token_hash: string; job: Job; outcome: DoneOutcome | null };
 
+type HumanEntryRow = {
+  issue: number;
+  id: string;
+  reason: HumanReason;
+  pr: number | null;
+  comment_id: number | null;
+};
+
+/** 問いのコメントの番号は、答え待ちの入りだけが持つ */
+const dmNotice = (r: HumanEntryRow, id: string): DmNotice => ({
+  kind: "dm",
+  id,
+  issue: r.issue,
+  reason: r.reason,
+  pr: r.pr,
+  ...(r.comment_id === null ? {} : { commentId: r.comment_id }),
+});
+
 /**
  * 指揮。決め方は、今の姿を読んで決める形（src/director-plan.ts。判定は src/core/plan.ts・plan-ledger.ts。docs/director.md）。
  * 出来事・`/claim`・`/done`・起動の結果・ラベルを書き終えたことを、Issue ごとの見直しの合図にし、アラームで見直す。
@@ -605,6 +623,10 @@ export class Director extends DurableObject<Env> {
     // human_entries.reminded: 再通知をキューに渡したか（1: 渡した・送らないと決めた。0: まだ。前からある行は 0）
     addColumn("human_entries", "remind_at", "INTEGER");
     addColumn("human_entries", "reminded", "INTEGER NOT NULL DEFAULT 0");
+    // claims.comment_id: `/done` が渡した、問いを書いたコメントの番号（文は持たない。無ければ NULL）。
+    // human_entries.comment_id: 答え待ちの入りに、入ったときのいちばん新しい回の claims.comment_id を写したもの（DM に問いの文を出す）
+    addColumn("claims", "comment_id", "INTEGER");
+    addColumn("human_entries", "comment_id", "INTEGER");
     // labels.gave_up_seq・gave_up_at: 受け手が書くのをあきらめた、いちばん新しい写しの番号と時刻（無い行は NULL）
     addColumn("labels", "gave_up_seq", "INTEGER");
     addColumn("labels", "gave_up_at", "INTEGER");
@@ -1538,6 +1560,15 @@ export class Director extends DurableObject<Env> {
         return { ok: false, reason: "mismatch" };
       }
       log("accepted");
+      // 人待ちの入り（enterHuman）が読むので、見直しに渡す前に書く
+      if (input.commentId !== undefined) {
+        this.sql.exec(
+          "UPDATE claims SET comment_id = ? WHERE issue = ? AND run = ?",
+          input.commentId,
+          input.issue,
+          input.run,
+        );
+      }
       this.planner.finish(input.issue, input.run, input.outcome, now);
       this.sql.exec(
         "UPDATE claims SET outcome = ?, done_at = ? WHERE issue = ? AND run = ?",
@@ -2397,12 +2428,23 @@ export class Director extends DurableObject<Env> {
           issue,
         )
         .toArray()[0]?.pr ?? null;
+    // 答え待ちは、止めた回（いちばん新しい回）が `/done` で渡した問いのコメント
+    const commentId =
+      why === "answer"
+        ? (this.sql
+            .exec<{ comment_id: number | null }>(
+              "SELECT comment_id FROM claims WHERE issue = ? ORDER BY run DESC LIMIT 1",
+              issue,
+            )
+            .toArray()[0]?.comment_id ?? null)
+        : null;
     this.sql.exec(
-      `INSERT INTO human_entries (issue, id, reason, since, pr, queued, remind_at, reminded)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+      `INSERT INTO human_entries (issue, id, reason, since, pr, queued, remind_at, reminded, comment_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
        ON CONFLICT (issue) DO UPDATE SET
          id = excluded.id, reason = excluded.reason, since = excluded.since, pr = excluded.pr,
-         queued = excluded.queued, remind_at = excluded.remind_at, reminded = 0`,
+         queued = excluded.queued, remind_at = excluded.remind_at, reminded = 0,
+         comment_id = excluded.comment_id`,
       issue,
       id,
       why,
@@ -2410,6 +2452,7 @@ export class Director extends DurableObject<Env> {
       pr,
       why === null || shadow ? 1 : 0,
       why === null ? null : now + HUMAN_REMIND_MS,
+      commentId,
     );
     if (why !== null && shadow) this.enqueue({ kind: "notice", id, issue, reason: why, at: now });
   }
@@ -2488,17 +2531,15 @@ export class Director extends DurableObject<Env> {
     await this.sendDueReminders();
     await this.sendRestNotices();
     const rows = this.sql
-      .exec<{ issue: number; id: string; reason: HumanReason; pr: number | null }>(
-        "SELECT issue, id, reason, pr FROM human_entries WHERE queued = 0 ORDER BY since LIMIT ?",
+      .exec<HumanEntryRow>(
+        "SELECT issue, id, reason, pr, comment_id FROM human_entries WHERE queued = 0 ORDER BY since LIMIT ?",
         DISPATCH_CHUNK,
       )
       .toArray();
     if (rows.length === 0) return;
     if (isShadow(this.env.DIRECTOR_MODE)) return;
     try {
-      await this.notify(
-        rows.map((r) => ({ kind: "dm", id: r.id, issue: r.issue, reason: r.reason, pr: r.pr })),
-      );
+      await this.notify(rows.map((r) => dmNotice(r, r.id)));
     } catch (error) {
       console.error("人待ちの知らせをキューに渡せませんでした", error);
       return;
@@ -2551,8 +2592,8 @@ export class Director extends DurableObject<Env> {
   private async sendDueReminders(): Promise<void> {
     const now = this.now();
     const rows = this.sql
-      .exec<{ issue: number; id: string; reason: HumanReason; pr: number | null }>(
-        `SELECT issue, id, reason, pr FROM human_entries
+      .exec<HumanEntryRow>(
+        `SELECT issue, id, reason, pr, comment_id FROM human_entries
          WHERE reminded = 0 AND remind_at IS NOT NULL AND remind_at <= ? AND reason IS NOT NULL
          ORDER BY remind_at LIMIT ?`,
         now,
@@ -2586,16 +2627,7 @@ export class Director extends DurableObject<Env> {
       return;
     }
     try {
-      await this.notify(
-        due.map((r) => ({
-          kind: "dm",
-          id: remindId(r.id),
-          issue: r.issue,
-          reason: r.reason,
-          pr: r.pr,
-          remind: true,
-        })),
-      );
+      await this.notify(due.map((r) => ({ ...dmNotice(r, remindId(r.id)), remind: true })));
     } catch (error) {
       console.error("人待ちの再通知をキューに渡せませんでした", error);
       return;

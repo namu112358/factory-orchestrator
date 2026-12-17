@@ -54,6 +54,7 @@ export async function handleClaim(request: Request, env: Env): Promise<Response>
 /**
  * POST /done: 合言葉（`/claim` が返した token）は `X-Factory-Done-Token` で受ける（無ければ `Authorization: Bearer`）。
  * 任意の `prereview`（push の前のレビューの結果）は、形の合う項目だけを D1 に残し、合わない値は捨てて `/done` そのものは受ける。
+ * 任意の `comment_id`（問いを書いたコメントの番号）は、指揮が答え待ちの入りに持ち、人の番の DM に文を出すのに使う（形が合わなければ捨てる）。
  * 同じ `/done` を 2 回受けても、答えは同じ。
  */
 export async function handleDone(request: Request, env: Env): Promise<Response> {

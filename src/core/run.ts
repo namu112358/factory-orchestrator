@@ -31,12 +31,16 @@ export type ClaimInput = { issue: number; run: number; sessionId?: string };
 
 export const SESSION_ID = /^[A-Za-z0-9_.:-]{1,200}$/;
 
-/** 合言葉はヘッダで受ける。prereview は、合う項目が 1 つも無ければキーごと持たない */
+/**
+ * 合言葉はヘッダで受ける。prereview は、合う項目が 1 つも無ければキーごと持たない。
+ * commentId: 問いを書いた Issue のコメントの番号（人の番の DM に文を出すのに使う。文は持たない）
+ */
 export type DoneInput = {
   issue: number;
   run: number;
   outcome: DoneOutcome;
   prereview?: PreReview;
+  commentId?: number;
 };
 
 const positiveInt = (v: unknown): v is number =>
@@ -56,7 +60,7 @@ export function parseClaimInput(input: unknown): ClaimInput | null {
   return { issue: r.issue, run: r.run, sessionId };
 }
 
-/** prereview の形が合わなくても `/done` は断らない（合う項目だけを拾う） */
+/** prereview・comment_id の形が合わなくても `/done` は断らない（合う項目だけを拾う） */
 export function parseDoneInput(input: unknown): DoneInput | null {
   const r = asRecord(input);
   const outcome = r?.outcome;
@@ -65,7 +69,11 @@ export function parseDoneInput(input: unknown): DoneInput | null {
   if (!(DONE_OUTCOMES as readonly string[]).includes(outcome)) return null;
   const done: DoneInput = { issue: r.issue, run: r.run, outcome: outcome as DoneOutcome };
   const prereview = parsePreReview(r.prereview);
-  return prereview ? { ...done, prereview } : done;
+  return {
+    ...done,
+    ...(prereview ? { prereview } : {}),
+    ...(positiveInt(r.comment_id) ? { commentId: r.comment_id } : {}),
+  };
 }
 
 /** since は、その回の起動を最初に試みた時刻 */
