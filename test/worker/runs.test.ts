@@ -359,7 +359,7 @@ describe("runs（回の表）", () => {
       sessionUrl: null,
       calledAt,
       httpStatus: 200,
-      attemptId: begin.go ? begin.attemptId : undefined,
+      ...(begin.go ? { attemptId: begin.attemptId } : {}),
     });
     expect(await runsOf(9606)).toEqual([
       expect.objectContaining({ run: 1, fired_at: calledAt, session_id: "session-skew" }),

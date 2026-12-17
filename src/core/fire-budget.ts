@@ -31,11 +31,11 @@ export const DEFAULT_FIRE_BUDGET: FireBudget = {
 
 /** どれも秘密でない。空・無しなら既定 */
 export type FireBudgetVars = {
-  FIRE_LIMIT?: string;
-  FIRE_LIMIT_WINDOW_MINUTES?: string;
-  FIRE_HOLD_REFINE_AT?: string;
-  FIRE_HOLD_IMPLEMENT_AT?: string;
-  FIRE_LIMIT_PER_ACCOUNT?: string;
+  FIRE_LIMIT?: string | undefined;
+  FIRE_LIMIT_WINDOW_MINUTES?: string | undefined;
+  FIRE_HOLD_REFINE_AT?: string | undefined;
+  FIRE_HOLD_IMPLEMENT_AT?: string | undefined;
+  FIRE_LIMIT_PER_ACCOUNT?: string | undefined;
 };
 
 /** 0 から 9999 の整数（空・無しは undefined・合わなければ null） */
