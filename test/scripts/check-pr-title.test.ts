@@ -10,6 +10,7 @@ import { describe, it } from "node:test";
 import { titleProblem } from "../../scripts/check-pr-title.ts";
 import {
   changelogSections,
+  OTHER_EMOJI,
   OTHER_HEADING,
   matchesGlob,
   pathProblems,
@@ -66,33 +67,47 @@ describe("changelogSections", () => {
 });
 
 describe("releaseScopes", () => {
-  const one = (scope: string, heading: string) => ({
+  const one = (scope: string, heading: string, emoji = "🧭") => ({
     scope,
     heading,
+    emoji,
     description: "x",
     paths: ["x"],
   });
 
-  it("release-scopes.json の scope と見出しは重ならず、どれも「その他」と重ならない", () => {
+  it("release-scopes.json の scope・見出し・絵文字は重ならず、どれも「その他」と重ならない", () => {
     assert.equal(new Set(scopes.map((s) => s.scope)).size, scopes.length);
     assert.equal(new Set(scopes.map((s) => s.heading)).size, scopes.length);
-    assert.ok(scopes.every((s) => s.heading !== OTHER_HEADING));
+    assert.equal(new Set(scopes.map((s) => s.emoji)).size, scopes.length);
+    assert.ok(scopes.every((s) => s.heading !== OTHER_HEADING && s.emoji !== OTHER_EMOJI));
+  });
+
+  it("絵文字は 1 つ（異体字セレクタ付きも可）。無い・2 つ・字・重なり・「その他」の絵文字は止まる", () => {
+    assert.equal(releaseScopes({ scopes: [one("a", "甲", "🗄️")] })[0]!.emoji, "🗄️");
+    for (const emoji of ["", "🧭🧭", "A", "指", OTHER_EMOJI])
+      assert.throws(() => releaseScopes({ scopes: [one("a", "甲", emoji)] }), /emoji/, emoji);
+    assert.throws(
+      () => releaseScopes({ scopes: [one("a", "甲", "📥"), one("b", "乙", "📥")] }),
+      /emoji が重なる/,
+    );
   });
 
   it("scope・見出しの重なり・「その他」・ASCII でない scope・paths の無いものは止まる", () => {
     assert.throws(
-      () => releaseScopes({ scopes: [one("a", "甲"), one("a", "乙")] }),
+      () => releaseScopes({ scopes: [one("a", "甲", "📥"), one("a", "乙", "📤")] }),
       /scope が重なる/,
     );
     assert.throws(
-      () => releaseScopes({ scopes: [one("a", "甲"), one("b", "甲")] }),
+      () => releaseScopes({ scopes: [one("a", "甲", "📥"), one("b", "甲", "📤")] }),
       /heading が重なる/,
     );
     assert.throws(() => releaseScopes({ scopes: [one("a", OTHER_HEADING)] }));
     assert.throws(() => releaseScopes({ scopes: [one("指揮", "指揮")] }));
     assert.throws(() => releaseScopes({ scopes: [one("A", "甲")] }));
     assert.throws(() =>
-      releaseScopes({ scopes: [{ scope: "a", heading: "甲", description: "x", paths: [] }] }),
+      releaseScopes({
+        scopes: [{ scope: "a", heading: "甲", emoji: "🧭", description: "x", paths: [] }],
+      }),
     );
     assert.throws(() => releaseScopes({ scopes: [] }));
     assert.throws(() => releaseScopes({}));
@@ -145,8 +160,8 @@ describe("release-scopes.json の paths", () => {
 
   it("ずれは、入らないファイル・2 つに入るファイル・当たらない glob として出す", () => {
     const two = [
-      { scope: "a", heading: "甲", description: "x", paths: ["src/**", "old/*.ts"] },
-      { scope: "b", heading: "乙", description: "x", paths: ["src/b.ts"] },
+      { scope: "a", heading: "甲", emoji: "🧭", description: "x", paths: ["src/**", "old/*.ts"] },
+      { scope: "b", heading: "乙", emoji: "📥", description: "x", paths: ["src/b.ts"] },
     ];
     assert.deepEqual(
       pathProblems(["src/a.ts", "src/b.ts", "x.ts"], ["src/a.ts", "src/b.ts", "x.ts"], two),

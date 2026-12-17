@@ -6,10 +6,20 @@ import { readFileSync } from "node:fs";
 
 export type Section = { type: string; section: string; hidden: boolean };
 /** paths は、リポジトリの根からの glob。`*` は `/` を越えず、`**` は越える */
-export type Scope = { scope: string; heading: string; description: string; paths: string[] };
+export type Scope = {
+  scope: string;
+  heading: string;
+  /** Release の本文の見出しに付ける絵文字 1 つ */
+  emoji: string;
+  description: string;
+  paths: string[];
+};
 
-/** 一覧に無い scope・scope の無い変更を入れる見出し。一覧の見出しと重ねない */
+/** 一覧に無い scope・scope の無い変更を入れる見出しと絵文字。一覧の見出し・絵文字と重ねない */
 export const OTHER_HEADING = "その他";
+export const OTHER_EMOJI = "🧩";
+
+const ONE_EMOJI = /^\p{Extended_Pictographic}\uFE0F?$/u;
 
 export const changelogSections = (config: unknown): Section[] => {
   const sections = (config as { "changelog-sections"?: unknown })?.["changelog-sections"];
@@ -30,11 +40,15 @@ export const releaseScopes = (json: unknown): Scope[] => {
   if (!Array.isArray(scopes) || scopes.length === 0)
     throw new Error("release-scopes.json に scopes が無い");
   const out = scopes.map((s: unknown): Scope => {
-    const { scope, heading, description, paths } = (s ?? {}) as Record<string, unknown>;
+    const { scope, heading, emoji, description, paths } = (s ?? {}) as Record<string, unknown>;
     if (typeof scope !== "string" || !/^[a-z][a-z0-9-]*$/.test(scope))
       throw new Error(`scope は ASCII の小文字の短い名前にする: ${JSON.stringify(s)}`);
     if (typeof heading !== "string" || heading.trim() === "" || heading === OTHER_HEADING)
       throw new Error(`見出しが無い、または「${OTHER_HEADING}」と重なる: ${JSON.stringify(s)}`);
+    if (typeof emoji !== "string" || !ONE_EMOJI.test(emoji) || emoji === OTHER_EMOJI)
+      throw new Error(
+        `emoji が 1 つの絵文字でない、または「${OTHER_HEADING}」の絵文字と重なる: ${JSON.stringify(s)}`,
+      );
     if (typeof description !== "string" || description.trim() === "")
       throw new Error(`description が無い: ${JSON.stringify(s)}`);
     if (
@@ -43,9 +57,9 @@ export const releaseScopes = (json: unknown): Scope[] => {
       !paths.every((p) => typeof p === "string" && /^[^\s/][^\s]*$/.test(p))
     )
       throw new Error(`paths（空白の無い、根からの glob）が無い: ${JSON.stringify(s)}`);
-    return { scope, heading, description, paths };
+    return { scope, heading, emoji, description, paths };
   });
-  for (const key of ["scope", "heading"] as const) {
+  for (const key of ["scope", "heading", "emoji"] as const) {
     const seen = new Set<string>();
     for (const s of out) {
       if (seen.has(s[key])) throw new Error(`release-scopes.json の ${key} が重なる: ${s[key]}`);
