@@ -1,8 +1,8 @@
 /**
- * 配りのワークフローの守り。自動の配りは承認の無い環境で動くので、マイグレーションを当てる段と、
- * 当てていないものがあるときの配りが、自動では動かないことを確かめる。
+ * 配りのワークフローの守り。Worker の環境は承認なしで動くので、マイグレーションを当てるのは承認の後だけで、
+ * 承認の環境が用意されていなければ止まることを確かめる。
  * 字の形で見る（YAML の読み手を依存に足さないため。段の書き方を変えたら、ここも合わせる）。
- * 環境を確かめる段だけは、中のスクリプトを bash で流して確かめる（jq を使う）。
+ * 名前や印を確かめる段だけは、中のスクリプトを bash で流して確かめる（jq を使う）。
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -44,109 +44,148 @@ function runOf(step: string): string {
   return body.join("\n");
 }
 
-/** GitHub の bash と同じ形（-eo pipefail）で流し、終わりの値とまとめを返す */
-function runBash(script: string, env: Record<string, string>): { code: number; summary: string } {
-  const summaryFile = join(mkdtempSync(join(tmpdir(), "deploy-guard-")), "summary.md");
+/** GitHub の bash と同じ形（-eo pipefail）で流し、終わりの値・まとめ・出力（GITHUB_OUTPUT）を返す */
+function runBash(
+  script: string,
+  env: Record<string, string>,
+): { code: number; summary: string; output: string } {
+  const dir = mkdtempSync(join(tmpdir(), "deploy-guard-"));
+  const files = { GITHUB_STEP_SUMMARY: join(dir, "summary.md"), GITHUB_OUTPUT: join(dir, "out") };
   const r = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
-    env: { PATH: process.env.PATH ?? "", GITHUB_STEP_SUMMARY: summaryFile, ...env },
+    env: { PATH: process.env.PATH ?? "", ...files, ...env },
     encoding: "utf8",
   });
-  let summary = "";
-  try {
-    summary = readFileSync(summaryFile, "utf8");
-  } catch {
-    // 書かなかった
-  }
-  return { code: r.status ?? -1, summary };
+  const readOr = (path: string): string => {
+    try {
+      return readFileSync(path, "utf8");
+    } catch {
+      return "";
+    }
+  };
+  return {
+    code: r.status ?? -1,
+    summary: readOr(files.GITHUB_STEP_SUMMARY),
+    output: readOr(files.GITHUB_OUTPUT),
+  };
 }
 
 describe("deploy-worker.yml（1 つの Worker に配る）", () => {
   const j = jobs(worker);
+  const all = [...j.values()].flatMap(steps);
 
-  it("マイグレーションを当てる段は 1 つだけで、自動の配りでは動かない", () => {
-    const apply = [...j.values()].flatMap(steps).filter((s) => s.includes("d1 migrations apply"));
+  it("マイグレーションを当てる段は 1 つだけで、配るジョブにあり、当てていないものがあるときだけ動く", () => {
+    const apply = all.filter((s) => s.includes("d1 migrations apply"));
     assert.equal(apply.length, 1);
-    assert.match(ifOf(apply[0]) ?? "", /^\$\{\{ !inputs\.auto && /);
+    assert.ok(steps(j.get("deploy") ?? "").includes(apply[0] ?? ""));
+    assert.equal(ifOf(apply[0] ?? ""), "${{ needs.estimate.outputs.pending != '' }}");
   });
 
-  it("配るジョブは、自動の配りでは当てていないマイグレーションが無いときだけ動く", () => {
+  it("配るジョブは、承認が通ったか、当てるものが無くて承認を飛ばしたときだけ動く", () => {
     const deploy = j.get("deploy") ?? "";
-    assert.ok(deploy.includes("wrangler deploy"));
     const header = deploy.slice(0, deploy.indexOf("\n    steps:"));
-    assert.equal(ifOf(header), "${{ !inputs.auto || needs.estimate.outputs.pending == '' }}");
+    assert.match(header, /\n {4}needs: \[estimate, approve\]\n/);
+    assert.equal(
+      ifOf(header),
+      "${{ !cancelled() && needs.estimate.result == 'success' && (needs.approve.result == 'success' || needs.approve.result == 'skipped') }}",
+    );
+    assert.ok(deploy.includes("wrangler deploy"));
     const others = [...j.entries()].filter(([name]) => name !== "deploy");
     assert.ok(others.every(([, text]) => !text.includes("wrangler deploy")));
   });
 
-  describe("最初の段で、配る対象の環境が配り方に合うかを確かめる", () => {
-    const first = steps(j.get("estimate") ?? "")[0] ?? "";
-    const script = runOf(first);
-    const guard = (auto: boolean, mark: string, envs: string) =>
-      runBash(script, { AUTO: String(auto), MARK: mark, AUTO_ENVS: envs, TARGET: "w-auto" });
-
-    it("どちらの配りでも、チェックアウトより前に流れる", () => {
-      assert.equal(ifOf(first), undefined);
-      assert.ok(first.includes("${{ vars.AUTO_DEPLOY }}"));
-      assert.ok(first.includes("${{ vars.AUTO_DEPLOY_ENVIRONMENTS }}"));
-    });
-
-    it("手の配りは、印のある環境を断る（リポジトリの変数を消した後も）", () => {
-      const r = guard(false, "true", "");
-      assert.equal(r.code, 1);
-      assert.match(r.summary, /手では配らない/);
-    });
-
-    it("手の配りは、リポジトリの変数に並んだ環境を断る（印が無くても）", () => {
-      assert.equal(guard(false, "", '["w-auto"]').code, 1);
-    });
-
-    it("手の配りは、印も無く並んでもいない環境なら通す（変数が壊れていても）", () => {
-      assert.equal(guard(false, "", "").code, 0);
-      assert.equal(guard(false, "", '["other"]').code, 0);
-      assert.equal(guard(false, "", "not json").code, 0);
-    });
-
-    it("自動の配りは、印のある環境だけに配る", () => {
-      assert.equal(guard(true, "true", '["w-auto"]').code, 0);
-      const r = guard(true, "", '["w-auto"]');
-      assert.equal(r.code, 1);
-      assert.match(r.summary, /自動では配らない/);
-    });
+  it("Worker の値は、ダッシュボードの変数を残さず、秘密の値も一緒に配る", () => {
+    const commands = worker.split("\n").filter((l) => !l.trim().startsWith("#"));
+    assert.ok(!commands.some((l) => l.includes("--keep-vars")));
+    assert.ok(all.some((s) => s.includes("--secrets-file")));
+    const cleanup = all.find((s) => s.includes("秘密の値のファイルを消す")) ?? "";
+    assert.equal(ifOf(cleanup), "always()");
   });
 
-  it("見積もりは手の配りだけ", () => {
-    const estimate = steps(j.get("estimate") ?? "").find((s) =>
-      s.includes("書き込みの行数を見積もる"),
+  it("設定のファイルは、環境の Secrets・Variables をまるごと渡して作る（名前を並べない）", () => {
+    const renders = all.filter((s) => s.includes("render-wrangler-config.ts"));
+    assert.equal(renders.length, 2);
+    assert.match(worker, /\n {10}GH_SECRETS: \$\{\{ toJSON\(secrets\) \}\}\n/);
+    assert.match(worker, /\n {10}GH_VARS: \$\{\{ toJSON\(vars\) \}\}\n/);
+    assert.ok(
+      renders.every((s) => s.includes("env: &worker-values") || s.includes("env: *worker-values")),
     );
-    assert.equal(ifOf(estimate ?? ""), "${{ !inputs.auto }}");
+  });
+
+  it("Cloudflare にだけある値の確かめは、マイグレーションの前に流れる", () => {
+    const names = steps(j.get("estimate") ?? "").map((s) => /- name: (.*)/.exec(s)?.[1] ?? "");
+    const check = names.indexOf("Cloudflare にだけある値を確かめる");
+    assert.ok(check >= 0);
+    assert.ok(check < names.indexOf("当てていないマイグレーションを出す"));
+  });
+
+  describe("承認のジョブ", () => {
+    const approve = j.get("approve") ?? "";
+    const script = runOf(steps(approve)[0] ?? "");
+
+    it("当てていないマイグレーションがあるときだけ、値を持たない承認の環境で待つ", () => {
+      const header = approve.slice(0, approve.indexOf("\n    steps:"));
+      assert.equal(ifOf(header), "needs.estimate.outputs.pending != ''");
+      assert.match(header, /\n {4}environment: deploy-approval$/);
+      assert.ok(!approve.includes("secrets."));
+    });
+
+    it("印の無い承認の環境（GitHub が保護なしで作ったものなど）では止まる", () => {
+      const r = runBash(script, { MARK: "", PENDING: "0026_x.sql" });
+      assert.equal(r.code, 1);
+      assert.match(r.summary, /印.*が無いので、当てずに止めた/);
+      assert.equal(runBash(script, { MARK: "1", PENDING: "0026_x.sql" }).code, 1);
+      assert.equal(runBash(script, { MARK: "true", PENDING: "0026_x.sql" }).code, 0);
+    });
   });
 });
 
 describe("deploy.yml（起動のしかた）", () => {
   const j = jobs(caller);
+  const pick = runOf(steps(j.get("targets") ?? "")[0] ?? "");
+  const run = (env: Record<string, string>) => runBash(pick, { ONLY: "", ...env });
+  const listOf = (output: string) => /^list=(.*)$/m.exec(output)?.[1];
 
-  it("手の配りは workflow_dispatch だけで、auto を渡さない", () => {
-    const manual = j.get("manual") ?? "";
-    assert.equal(ifOf(manual), "github.event_name == 'workflow_dispatch'");
-    assert.ok(!/\bauto:/.test(manual));
-  });
-
-  it("自動の配りは push だけで、変数に環境が無ければ動かない", () => {
-    const auto = j.get("auto") ?? "";
+  it("並べた全 Worker に配る。手の起動では、並んだ名前の 1 つに絞れる", () => {
+    const all = '["w-main", "w-second"]';
+    assert.equal(listOf(run({ ALL: all, EVENT: "push" }).output), '["w-main","w-second"]');
     assert.equal(
-      ifOf(auto),
-      "github.event_name == 'push' && vars.AUTO_DEPLOY_ENVIRONMENTS != '' && vars.AUTO_DEPLOY_ENVIRONMENTS != '[]'",
+      listOf(run({ ALL: all, EVENT: "workflow_dispatch", ONLY: "w-second" }).output),
+      '["w-second"]',
     );
-    assert.match(auto, /\n {6}auto: true\n?/);
   });
 
-  it("手と自動の配りは 1 列に並ぶ（取り消さない）。何も配らない push は列に入れない", () => {
+  it("並んでいない名前・形の違う変数では止まる", () => {
+    const r = run({ ALL: '["w-main"]', EVENT: "workflow_dispatch", ONLY: "w-other" });
+    assert.equal(r.code, 1);
+    assert.match(r.summary, /DEPLOY_ENVIRONMENTS に無い/);
+    for (const all of ["not json", '"w-main"', "[1]", '["a b"]'])
+      assert.equal(run({ ALL: all, EVENT: "push" }).code, 1, all);
+  });
+
+  it("変数が無ければ、push では何も配らずに終わり、手の起動では止まる", () => {
+    for (const all of ["", "[]"]) {
+      const push = run({ ALL: all, EVENT: "push" });
+      assert.equal(push.code, 0);
+      assert.equal(listOf(push.output), "[]");
+      assert.equal(run({ ALL: all, EVENT: "workflow_dispatch" }).code, 1);
+    }
+  });
+
+  it("配るジョブは、選んだ環境を 1 つずつ順に、止まっても続けて配る", () => {
+    const deploy = j.get("deploy") ?? "";
+    assert.equal(ifOf(deploy), "needs.targets.outputs.list != '[]'");
+    assert.match(deploy, /\n {6}fail-fast: false\n/);
+    assert.match(deploy, /\n {6}max-parallel: 1\n/);
+    assert.match(deploy, /\n {8}target: \$\{\{ fromJSON\(needs\.targets\.outputs\.list\) \}\}\n/);
+  });
+
+  it("配りは 1 列に並ぶ（取り消さない）。何も配らない push は列に入れない", () => {
     const group = /\nconcurrency:\n {2}group: (.*)\n {2}cancel-in-progress: false\n/.exec(
       caller,
     )?.[1];
     assert.equal(
       group,
-      "${{ github.event_name == 'push' && (vars.AUTO_DEPLOY_ENVIRONMENTS == '' || vars.AUTO_DEPLOY_ENVIRONMENTS == '[]') && format('deploy-noop-{0}', github.run_id) || 'deploy' }}",
+      "${{ github.event_name == 'push' && (vars.DEPLOY_ENVIRONMENTS == '' || vars.DEPLOY_ENVIRONMENTS == '[]') && format('deploy-noop-{0}', github.run_id) || 'deploy' }}",
     );
   });
 

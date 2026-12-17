@@ -24,24 +24,23 @@
 
 ## 2. Worker を分けて作る
 
-[deploy.md](deploy.md) の「環境を作る」に従い、このリポジトリの Worker の GitHub の環境を作り、キューを作ります（[repositories.md](repositories.md) の「2 つめのリポジトリに配る手順」）。環境の Secrets・Variables で、次の値を置きます（`vars` の `<名前>` は `WORKER_VAR_<名前>`、キューは `QUEUE_PREFIX`）。
+[deploy.md](deploy.md) の「初めて入れる」の 2 に従い、このリポジトリの Worker の GitHub の環境を作り、キューを作ります（[repositories.md](repositories.md) の「2 つめのリポジトリに配る手順」）。環境に、次の値を置きます。
 
-| 設定                            | 値                                                                                    |
-| ------------------------------- | ------------------------------------------------------------------------------------- |
-| `name`                          | このリポジトリの Worker の名前                                                        |
-| `queues.producers`・`consumers` | このリポジトリのキュー（終わりは `-fire`・`-github-sync`・`-slack`・`-axiom` のまま） |
-| `d1_databases`                  | 共有の D1（`wrangler.jsonc` と同じ）                                                  |
-| `vars.DIRECTOR_MODE`            | `shadow`（**影。ここを `live` にしない**）                                            |
-| `vars.GITHUB_REPOSITORY`        | 入れる先のリポジトリ（`owner/name`）。D1 の `repository` の列に入る                   |
-| `vars.WORKER_PUBLIC_URL`        | この Worker の URL                                                                    |
-| `vars.ROUTINE_FIRE_URL`         | 影の間は呼ばない。live に替えるときに、このリポジトリの Routine の URL にする         |
-| `vars.GITHUB_API_URL`           | `https://api.github.com`（そのまま）                                                  |
+| 名前                                 | 値                                                                                        |
+| ------------------------------------ | ----------------------------------------------------------------------------------------- |
+| `WORKER_NAME`                        | このリポジトリの Worker の名前                                                            |
+| `QUEUE_PREFIX`                       | このリポジトリのキューの頭（終わりは `-fire`・`-github-sync`・`-slack`・`-axiom` のまま） |
+| `D1_DATABASE_NAME`・`D1_DATABASE_ID` | 共有の D1（1 つめの Worker と同じ）                                                       |
+| `WORKER_VAR_DIRECTOR_MODE`           | `shadow`（**影。ここを `live` にしない**）                                                |
+| `WORKER_VAR_GITHUB_REPOSITORY`       | 入れる先のリポジトリ（`owner/name`）。D1 の `repository` の列に入る                       |
+| `WORKER_VAR_WORKER_PUBLIC_URL`       | この Worker の URL                                                                        |
+| `WORKER_VAR_ROUTINE_FIRE_URL`        | 影の間は呼ばない。live に替えるときに、このリポジトリの Routine の URL にする             |
 
 名前の設定（ブランチの形・PR を作るアカウント・元のブランチ・CI のチェックの名前。`ISSUE_BRANCH`・`ROUTINE_PR_AUTHOR`・`BASE_BRANCH`・`CI_CHECK_NAMES`・`MERGE_QUEUE_CHECK`・`MERGE_QUEUE_FAILED_TITLES`）は、入れる先のリポジトリに合わせて置きます（[naming.md](naming.md)）。合わないと、影の決めたことが今の仕組みとずれて見えます。
 
 ## 3. 秘密の値（名前だけ）
 
-秘密の値は Worker ごとに、写した設定のファイルを指して入れます（`npx wrangler secret put <名前> -c <設定のファイル>`。値は対話で入れ、ファイルにもコマンドの履歴にも残さない）。鍵は、ほかのリポジトリと別の値にします。
+秘密の値は Worker ごとに、その Worker の環境の Secrets に `WORKER_SECRET_<名前>` で置きます（配りが入れる）。鍵は、ほかのリポジトリと別の値にします。
 
 | 名前                                                                                         | 影の間                                                                                                             |
 | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -71,7 +70,7 @@ Webhook を取りこぼしても、毎時の突き合わせ（Cron）が開い�
 
 ## 5. 配って確かめる
 
-この配りは人が起動します。GitHub Actions の Deploy を、このリポジトリの環境を選んで起動し、承認します（[deploy.md](deploy.md)）。配った後、次の順に確かめます。
+この配りは人が起動します。環境の名前をリポジトリの変数 `DEPLOY_ENVIRONMENTS` に足し、GitHub Actions の Deploy を、`only` にこの環境の名前を入れて起動します（マイグレーションがあれば approve で承認する。[deploy.md](deploy.md)）。配った後、次の順に確かめます。
 
 | 順  | 確かめること                          | 見るところ                                                                                                                                                                                                                                                                   |
 | --- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

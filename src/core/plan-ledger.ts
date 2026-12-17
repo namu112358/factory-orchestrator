@@ -296,7 +296,7 @@ export function planSettings(vars: PlanVars): PlanSettings {
   return {
     coalesceMs: nonNegative(vars.PLAN_COALESCE_MS, DEFAULT_COALESCE_MS),
     readsPerHour: Math.max(1, nonNegative(vars.PLAN_READS_PER_HOUR, DEFAULT_READS_PER_HOUR)),
-    writeStatus: vars.PLAN_WRITE_STATUS === "1",
+    writeStatus: vars.PLAN_WRITE_STATUS === "true",
     conflictRecheckMs: Math.max(
       1_000,
       nonNegative(vars.PLAN_CONFLICT_RECHECK_MS, DEFAULT_CONFLICT_RECHECK_MS),

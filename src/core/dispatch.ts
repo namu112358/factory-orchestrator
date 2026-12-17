@@ -21,7 +21,7 @@ export type LabelSync = { issue: number; add: StatusLabel[]; remove: StatusLabel
 export type ReadyRequest = { kind: "ready"; issue: number; pr: number; sha: string };
 
 /**
- * PLAN_WRITE_STATUS が "1" のときだけ送る。受け手は Issue の PATCH の status に name を渡す。書けなくても記録するだけで、
+ * PLAN_WRITE_STATUS が "true" のときだけ送る。受け手は Issue の PATCH の status に name を渡す。書けなくても記録するだけで、
  * ほかの処理を止めない
  */
 export type StatusRequest = { kind: "status"; issue: number; name: string };

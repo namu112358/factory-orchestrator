@@ -84,29 +84,29 @@ D1 は 1 つなので、マイグレーションも 1 度だけ流します（�
 
 ## 2 つめのリポジトリに配る手順
 
-### 設定のファイルを分ける（`env` は使わない）
+### 値を分ける（Worker ごとの GitHub の環境。`env` は使わない）
 
-`wrangler.jsonc` を写して、リポジトリごとの設定のファイルを作ります。名前は `wrangler.<短い名前>.local.jsonc` にします（`.gitignore` 済み。commit しない）。
+Worker ごとに GitHub の環境（Environment）を 1 つ作り、そこに値を置きます。配りが、`wrangler.jsonc` とその環境の値から、Worker ごとの設定のファイルを作ります（`scripts/render-wrangler-config.ts`。[deploy.md](deploy.md)）。
 
 `wrangler.jsonc` の環境（`env`）で分ける形は選びませんでした。理由は次のとおりです。
 
 - 分けたいもの（Durable Object・Queues・D1・`vars`）は、どれも `env` に引き継がれない設定なので、`env` ごとに全部を書き直すことになり、ファイルが 1 つでも食い違いは減りません。
-- `env` に書くと、リポジトリの名前・Worker の URL・キューの名前が、公開のリポジトリの `wrangler.jsonc` に入ります。ファイルを分ければ、本物の値を手元だけに置けます。
-- 配る・秘密の値を置くコマンドが、`-c <ファイル>` で、どのリポジトリのものかがはっきりします。
+- `env` に書くと、リポジトリの名前・Worker の URL・キューの名前が、公開のリポジトリの `wrangler.jsonc` に入ります。GitHub の環境に置けば、本物の値はリポジトリに入りません。
 
-### 写したファイルで変える値
+### 環境に置く値
 
-| 設定                     | 値の例（作り物）                                       | 説明                                                                                                                   |
-| ------------------------ | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| `name`                   | `routines-metrics-second`                              | Worker の名前。リポジトリごとに別にする（Durable Object の指揮も別になる）                                             |
-| `queues.producers`       | `routines-metrics-second-fire` など 4 つ               | キューの名前はアカウントの中で 1 つなので、頭を変える。**終わりは `-fire`・`-github-sync`・`-slack`・`-axiom` のまま** |
-| `queues.consumers`       | 上と同じ 4 つ                                          | 受け手は名前の終わりで見分ける（`src/core/queues.ts`）                                                                 |
-| `d1_databases`           | `wrangler.jsonc` と同じ `database_name`・`database_id` | D1 は共有する                                                                                                          |
-| `vars.GITHUB_REPOSITORY` | `example-owner/second-repo`                            | このリポジトリ。D1 の `repository` の列に入る                                                                          |
-| `vars.WORKER_PUBLIC_URL` | `https://routines-metrics-second.example.workers.dev`  | この Worker の URL                                                                                                     |
-| `vars.ROUTINE_FIRE_URL`  | このリポジトリの Routine の起動の URL                  | 起動する Routine                                                                                                       |
+| 名前                                 | 値の例（作り物）                                      | 説明                                                                                                                                                                                          |
+| ------------------------------------ | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `WORKER_NAME`                        | `routines-metrics-second`                             | Worker の名前。リポジトリごとに別にする（Durable Object の指揮も別になる）                                                                                                                    |
+| `QUEUE_PREFIX`                       | `routines-metrics-second`                             | キューの名前の頭。キューの名前はアカウントの中で 1 つなので、リポジトリごとに変える。終わり（`-fire` など）は `wrangler.jsonc` のまま（受け手は名前の終わりで見分ける。`src/core/queues.ts`） |
+| `D1_DATABASE_NAME`・`D1_DATABASE_ID` | 1 つめの Worker と同じ                                | D1 は共有する                                                                                                                                                                                 |
+| `WORKER_VAR_GITHUB_REPOSITORY`       | `example-owner/second-repo`                           | このリポジトリ。D1 の `repository` の列に入る                                                                                                                                                 |
+| `WORKER_VAR_WORKER_PUBLIC_URL`       | `https://routines-metrics-second.example.workers.dev` | この Worker の URL                                                                                                                                                                            |
+| `WORKER_VAR_ROUTINE_FIRE_URL`        | このリポジトリの Routine の起動の URL                 | 起動する Routine                                                                                                                                                                              |
 
-キューを作ります（名前は作り物）。
+ほかの配りの値（API トークン・アカウント）と、置き場の決まり（URL・リポジトリの名前は Secrets に置く）は [deploy.md](deploy.md) の「置き場」にあります。
+
+キューを作ります（名前は作り物。`scripts/provision-repository.ts` でも作れる。[add-repository.md](add-repository.md)）。
 
 ```bash
 npx wrangler queues create routines-metrics-second-fire
@@ -117,15 +117,11 @@ npx wrangler queues create routines-metrics-second-axiom
 
 ### 秘密の値
 
-秘密の値は Worker ごとです。`secrets.required` の 6 つ（`GITHUB_WEBHOOK_SECRET`・`SIGNAL_KEY`・`STATE_READ_KEY`・`ROUTINE_FIRE_TOKEN`・`ROUTINE_CLAIM_KEY`・`GITHUB_WRITE_TOKEN`）と、使う任意の値（`GITHUB_READ_TOKEN`・`OTLP_KEY`・`ROUTINE_FIRE_PORTS_*`・Slack の値）を、写したファイルを指して入れます。鍵は、1 つめのリポジトリと別の値にします（片方が漏れても、もう片方に届かない）。
-
-```bash
-npx wrangler secret put GITHUB_WEBHOOK_SECRET -c wrangler.second.local.jsonc
-```
+秘密の値は Worker ごとです。`secrets.required` の 6 つ（`GITHUB_WEBHOOK_SECRET`・`SIGNAL_KEY`・`STATE_READ_KEY`・`ROUTINE_FIRE_TOKEN`・`ROUTINE_CLAIM_KEY`・`GITHUB_WRITE_TOKEN`）と、使う任意の値（`GITHUB_READ_TOKEN`・`OTLP_KEY`・`ROUTINE_FIRE_PORTS_*`・Slack の値）を、その Worker の環境の Secrets に `WORKER_SECRET_<名前>` で置きます。配りが入れます。鍵は、1 つめのリポジトリと別の値にします（片方が漏れても、もう片方に届かない）。
 
 GitHub のトークンは、そのリポジトリだけに権限のあるものにします。
 
-Worker が読む秘密の値・変数の名前と、要るかどうか（`required`・`optional`）・用途の一覧は、`src/core/env-names.ts` の表 1 か所にあります（Issue #323）。入れた後、鍵のある `GET /state` の `missingEnv` で、値の入っていない名前を確かめます（`required`: 必ず要るもの・`optional`: 機能を使うときだけ要るか既定の値があるもの。名前だけで、値は出ません。空の文字列は無いとみなします）。`required` が空なら、必ず要る秘密の値はそろっています。人ごとの `ROUTINE_FIRE_PORTS_<ログイン名>` は名前が変わるので、判定に入りません。`GET /health` には出しません（鍵なしの公開 URL のため）。
+Worker が読む秘密の値・変数の名前と、要るかどうか（`required`・`optional`）・用途の一覧は、`src/core/env-names.ts` の表 1 か所にあります（Issue #323）。配った後、鍵のある `GET /state` の `missingEnv` で、値の入っていない名前を確かめます（`required`: 必ず要るもの・`optional`: 機能を使うときだけ要るか既定の値があるもの。名前だけで、値は出ません。空の文字列は無いとみなします）。`required` が空なら、必ず要る秘密の値はそろっています。人ごとの `ROUTINE_FIRE_PORTS_<ログイン名>` は名前が変わるので、判定に入りません。`GET /health` には出しません（鍵なしの公開 URL のため）。
 
 ```bash
 curl -sS -H "Authorization: Bearer $STATE_READ_KEY" https://<Worker の URL>/state | jq .missingEnv
@@ -138,11 +134,9 @@ curl -sS -H "Authorization: Bearer $STATE_READ_KEY" https://<Worker の URL>/sta
 
 ### 配る
 
-初めての配りは、人が GitHub Actions の Deploy を起動します（[deploy.md](deploy.md)）。2 つめのリポジトリの Worker の GitHub の環境を作り、上の表の値をその環境の Secrets・Variables に置きます（`name` は `WORKER_NAME`、キューの頭は `QUEUE_PREFIX`、`vars` の `<名前>` は `WORKER_VAR_<名前>`）。設定のファイルは、ワークフローが `scripts/render-wrangler-config.ts` で `wrangler.jsonc` から作ります。上の手順で写した手元の設定のファイルは、秘密の値を入れるときだけ使います。
+環境の名前を、リポジトリの変数 `DEPLOY_ENVIRONMENTS` の並びに足します。初めての配りは、人が GitHub Actions の Deploy を起動します（`only` にこの環境の名前を入れると、この Worker だけに配る。[deploy.md](deploy.md) の「起動する」）。その後は、main へのマージで、並べた Worker すべてに配ります。
 
 D1 のマイグレーションは、もう当ててあれば、ワークフローは当てずに配ります（当てたものは飛ばされます）。
-
-その後もマージで自動で配るなら、この Worker の自動の配りの環境を作り、リポジトリの変数 `AUTO_DEPLOY_ENVIRONMENTS` に足します（[deploy.md](deploy.md) の「自動で配る」）。
 
 ## 問い合わせで絞る・分ける（`queries/`）
 

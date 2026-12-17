@@ -45,7 +45,7 @@ Issue ごとに、だれの Routine に頼むかを決めます。上から順�
 | `WIP_LIMIT_TOTAL`            | 無し | 全体の作業中の上限（1 から 9999 の整数）。置くと、人ごとの空きがあっても、全体でこれ以上は通さない。数え方は人ごとの枠と同じ          |
 | `WIP_LIMIT_REFINE_PER_OWNER` | `3`  | 人ごとのリファインメントの枠の上限（1 から 9999 の整数。plan だけ。Issue #204）。置くと、`WIP_LIMIT_PER_OWNER` は実装の枠の上限になる |
 
-どちらも秘密でない、任意の設定の値です。合わない値は使わずに既定にし、Worker の記録（`console.error`）に出します（同じ値については 1 回だけ）。`wrangler.jsonc` には書かず、Cloudflare のダッシュボードの変数か `wrangler deploy --var 名前:値` で入れます。今までの「全体で 3 件」と同じ動きにしたいときは `WIP_LIMIT_TOTAL` を `3` にします。
+どちらも秘密でない、任意の設定の値です。合わない値は使わずに既定にし、Worker の記録（`console.error`）に出します（同じ値については 1 回だけ）。`wrangler.jsonc` には書かず、Worker の GitHub の環境に `WORKER_VAR_<名前>` で置きます（[deploy.md](deploy.md)）。今までの「全体で 3 件」と同じ動きにしたいときは `WIP_LIMIT_TOTAL` を `3` にします。
 
 ## 人ごとの起動の口
 
@@ -172,7 +172,7 @@ Routine の起動の API は、1 つの口で 1 時間に約 30 回までです�
 | ---------------------- | ---- | ---------------------------------------------------------------------------------------------------------------- |
 | `ACCOUNT_REST_MINUTES` | `60` | 使用量の上限で休んだとみなしたアカウントの休みの長さ（分。1 から 1440 の整数）。合わない値は既定にし、記録に出す |
 
-`ACCOUNT_REST_MINUTES` は秘密でない任意の設定の値です（`wrangler.jsonc` には書かず、ダッシュボードの変数か `wrangler deploy --var` で入れる）。
+`ACCOUNT_REST_MINUTES` は秘密でない任意の設定の値です（`wrangler.jsonc` には書かず、Worker の GitHub の環境に `WORKER_VAR_<名前>` で置く。[deploy.md](deploy.md)）。
 
 ### 口を登録する手順（人の作業）
 
@@ -189,13 +189,8 @@ Routine の起動の API は、1 つの口で 1 時間に約 30 回までです�
    ]
    ```
 
-3. その人の秘密の値として入れます（標準入力から渡し、シェルの履歴やファイルに残さない）。名前は `ROUTINE_FIRE_PORTS_` の後ろに、ログイン名を大文字にし `-` を `_` に替えたものを付けます（例: `dev-a` → `ROUTINE_FIRE_PORTS_DEV_A`。GitHub のログイン名に `_` は使えないので、重ならない）。
-
-   ```bash
-   npx wrangler secret put ROUTINE_FIRE_PORTS_DEV_A
-   ```
-
-4. 人を足す・外す・口を替えるときは、その人の値だけを `secret put`・`secret delete` します。ほかの人の値には触りません。`wrangler deploy` は、`secrets.required` に無い秘密の値を消しません（Cloudflare の文書の「Wrangler will not delete your secrets … unless you run `wrangler secret delete <key>`」）。
+3. その人の秘密の値として、Worker の GitHub の環境の Secrets に `WORKER_SECRET_ROUTINE_FIRE_PORTS_<名前>` で置き、配ります（[deploy.md](deploy.md)）。名前は、ログイン名を大文字にし `-` を `_` に替えたものです（例: `dev-a` → `WORKER_SECRET_ROUTINE_FIRE_PORTS_DEV_A`。GitHub のログイン名に `_` は使えないので、重ならない）。配りのログとまとめには、この名前の後ろ（ログイン名）を出しません。
+4. 人を足す・口を替えるときは、その人の値だけを置き直して配ります。外すときは、環境から消し、Cloudflare の秘密の値も消します（`npx wrangler secret delete ROUTINE_FIRE_PORTS_DEV_A`。配りは秘密の値を消さないため。Cloudflare の文書の「Wrangler will not delete your secrets … unless you run `wrangler secret delete <key>`」）。
 5. 既定の口に控えを足すときは、同じ形の並びを `ROUTINE_FIRE_PORTS_DEFAULT` に入れます（1 つめは `ROUTINE_FIRE_URL`・`ROUTINE_FIRE_TOKEN` のまま）。そのため、ログイン名が `default` の人は登録できません。
 6. 合わない値は使わず、Worker の記録（`console.error`）に、同じ値については 1 回だけ出します。人は名前の順で何人めか、口は何番めかだけを出します（ログイン名・URL・トークンは出しません）。
    - 値が JSON として読めない・口が 1 つも無い・使える口が 1 つも無い: その人は「登録はあるが使える口が無い」とし、既定の口では起動せず（既定の口はほかの人のアカウント）、起動せずに人の番にします（`routine_fire_attempts` の `detail` は `no-routine`）。ほかの人には響きません。
@@ -207,7 +202,7 @@ Routine の起動の API は、1 つの口で 1 時間に約 30 回までです�
 | ---------------------- | ---- | ------------------------------------------------------------------------ |
 | `FIRE_PORTS_PER_OWNER` | `3`  | 1 人の口の数の上限（1 から 99 の整数）。合わない値は既定にし、記録に出す |
 
-`FIRE_PORTS_PER_OWNER` は秘密でない任意の設定の値です（`wrangler.jsonc` には書かず、ダッシュボードの変数か `wrangler deploy --var` で入れる）。
+`FIRE_PORTS_PER_OWNER` は秘密でない任意の設定の値です（`wrangler.jsonc` には書かず、Worker の GitHub の環境に `WORKER_VAR_<名前>` で置く。[deploy.md](deploy.md)）。
 
 手元の `wrangler dev` で人ごとの口を試すとき: `wrangler.jsonc` に `secrets` があると、Wrangler は `.dev.vars`・`.env` から、`secrets.required` か `vars` にある名前だけを読み、ほかの名前は捨てます（Cloudflare の文書 [Secrets の「Local development with secrets」](https://developers.cloudflare.com/workers/configuration/secrets/#local-development-with-secrets) の「Undeclared keys that are not in `secrets.required` or `vars` are excluded」。原稿は `cloudflare/cloudflare-docs` の `src/content/partials/workers/secrets-in-dev.mdx`）。そのため、手元では `wrangler.jsonc` の `secrets.required` に試す名前（`ROUTINE_FIRE_PORTS_DEV_A` など）を一時的に足し、値は `.dev.vars`（`.gitignore` 済み）にエディタで書きます。トークンをコマンドの引数（`--var` など）で渡すと、シェルの履歴に残るので使いません。足した名前は commit しません（足したままデプロイすると、その秘密の値が無い限り `wrangler deploy` が止まる）。
 
@@ -244,7 +239,7 @@ Routine のモデルと権限は Routine ごとに決まるので、リファイ
    - **モデル**: 判断が要るので、上のモデルを選びます。
    - **指示文**: 実装の Routine と同じ `docs/routine-prompt.md` の「指示文」を貼ります。
    - **環境**: 実装の Routine と同じ環境変数（`FACTORY_WORKER_URL`・`FACTORY_CLAIM_KEY`・OpenTelemetry の設定・フックの鍵）とネットワークの設定を置きます。ただし、次の「要らない権限」を外した、別の環境にします。
-3. 2 つのトリガーの URL とトークンを、上の形の値に入れて、その人の秘密の値として `secret put` します（「口を登録する手順」の 3）。
+3. 2 つのトリガーの URL とトークンを、上の形の値に入れて、その人の秘密の値として環境に置きます（「口を登録する手順」の 3）。
 
 リファインメントの Routine に要らない権限（`docs/jobs/refine.md`: コードは変えず、ブランチ・コミット・PR を作らない。変えるのは Issue の本文とコメントだけ）:
 

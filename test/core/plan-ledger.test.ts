@@ -67,7 +67,11 @@ describe("設定", () => {
       conflictRecheckMs: DEFAULT_CONFLICT_RECHECK_MS,
     });
     assert.deepEqual(
-      planSettings({ PLAN_COALESCE_MS: "500", PLAN_READS_PER_HOUR: "10", PLAN_WRITE_STATUS: "1" }),
+      planSettings({
+        PLAN_COALESCE_MS: "500",
+        PLAN_READS_PER_HOUR: "10",
+        PLAN_WRITE_STATUS: "true",
+      }),
       {
         coalesceMs: 500,
         readsPerHour: 10,
@@ -75,6 +79,8 @@ describe("設定", () => {
         conflictRecheckMs: DEFAULT_CONFLICT_RECHECK_MS,
       },
     );
+    // 入・切は true だけが入（前の書き方の 1 は切。配りの段で止まる）
+    assert.equal(planSettings({ PLAN_WRITE_STATUS: "1" }).writeStatus, false);
     assert.equal(planSettings({ PLAN_COALESCE_MS: "-1" }).coalesceMs, DEFAULT_COALESCE_MS);
     assert.equal(planSettings({ PLAN_READS_PER_HOUR: "0" }).readsPerHour, 1);
   });

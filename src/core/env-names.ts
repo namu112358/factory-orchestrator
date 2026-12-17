@@ -6,7 +6,7 @@
  * `src/` の `env.<名前>` は、すべてこの表にある（同じテストで縛る）。
  */
 
-/** secret は `wrangler secret put`、var は wrangler.jsonc の vars・`--var`・ダッシュボードで入れる */
+/** 値は Worker ごとの GitHub の環境に置く（secret は `WORKER_SECRET_<名前>`、var は `WORKER_VAR_<名前>`。docs/deploy.md） */
 export type EnvKind = "secret" | "var";
 
 /** optional は、機能を使うときだけ要るか、既定の値がある */
@@ -21,6 +21,8 @@ export type EnvName = {
   use: string;
   /** 前置きの規則の行（人ごとに名前が変わるもの）。足りないかの判定には使わない */
   prefix?: true;
+  /** 入・切の値。`true`・`false` だけを受ける（ほかの値を黙って切にしないよう、配りの段で止める） */
+  flag?: true;
 };
 
 export const ENV_NAMES: readonly EnvName[] = [
@@ -176,7 +178,13 @@ export const ENV_NAMES: readonly EnvName[] = [
     need: "optional",
     use: "1 時間の GitHub の読みの上限",
   },
-  { name: "PLAN_WRITE_STATUS", kind: "var", need: "optional", use: "Issue のステータスを書くか" },
+  {
+    name: "PLAN_WRITE_STATUS",
+    kind: "var",
+    need: "optional",
+    use: "Issue のステータスを書くか",
+    flag: true,
+  },
   {
     name: "PLAN_CONFLICT_RECHECK_MS",
     kind: "var",
@@ -223,9 +231,21 @@ export const ENV_NAMES: readonly EnvName[] = [
   },
 ];
 
-export function isKnownEnvName(name: string): boolean {
-  return ENV_NAMES.some((row) => (row.prefix ? name.startsWith(row.name) : row.name === name));
+export function envNameRow(name: string): EnvName | undefined {
+  return ENV_NAMES.find((row) => (row.prefix ? name.startsWith(row.name) : row.name === name));
 }
+
+/** ログ・まとめに出す名前。前置きの規則の名前（人ごとのログイン名を含む）は、前置きだけにする */
+export function displayEnvName(name: string): string {
+  const row = envNameRow(name);
+  return row?.prefix === true ? `${row.name}<…>` : name;
+}
+
+export function isKnownEnvName(name: string): boolean {
+  return envNameRow(name) !== undefined;
+}
+
+export const FLAG_VALUES: ReadonlySet<string> = new Set(["true", "false"]);
 
 export type MissingEnv = { required: string[]; optional: string[] };
 
@@ -242,17 +262,6 @@ export function missingEnv(present: ReadonlySet<string>): MissingEnv {
   return missingOf(ENV_NAMES, present);
 }
 
-/**
- * 配りのワークフローの関門。変数は判定しない（`wrangler secret list` に出ないため。
- * wrangler.jsonc の vars は配りの設定のファイルを作る道具が確かめる）。
- */
-export function missingSecrets(present: ReadonlySet<string>): MissingEnv {
-  return missingOf(
-    ENV_NAMES.filter((row) => row.kind === "secret"),
-    present,
-  );
-}
-
 function missingOf(rows: readonly EnvName[], present: ReadonlySet<string>): MissingEnv {
   const required: string[] = [];
   const optional: string[] = [];
@@ -263,35 +272,73 @@ function missingOf(rows: readonly EnvName[], present: ReadonlySet<string>): Miss
   return { required: required.sort(), optional: optional.sort() };
 }
 
-/**
- * `wrangler secret list --format json` の答え（`[{ "name": "…", "type": "secret_text" }, …]`）を読む。答えに値は入っていない。
- * 答えの前に JSON でない行（警告など）があれば、`[` で始まる最初の行から読む。
- * 形が違う（配列でない・名前の無い要素がある）なら null
- */
-export function secretNamesOfList(text: string): Set<string> | null {
-  const parsed = parseJsonArray(text);
-  if (parsed === null) return null;
-  const names = new Set<string>();
-  for (const item of parsed) {
-    if (typeof item !== "object" || item === null) return null;
-    const name: unknown = (item as { name?: unknown }).name;
-    if (typeof name !== "string" || name.trim() === "") return null;
-    names.add(name);
+/** Cloudflare の Worker の設定の答え（`result.bindings`）から、名前と種類だけを写したもの */
+export type WorkerBinding = { name: string; type: string };
+
+/** GitHub の環境から配る名前（値は持たない） */
+export type ProvidedNames = { vars: readonly string[]; secrets: readonly string[] };
+
+export type PlacementCheck = {
+  /** 表にある変数で、Cloudflare にだけあるもの。配ると消えるので、配る前に止める */
+  cloudflareOnlyVars: string[];
+  /** 表にある秘密の値で、Cloudflare にだけあるもの。配りでは消えないので止めない */
+  cloudflareOnlySecrets: string[];
+  /** 表に無い名前で Cloudflare にあるもの（もう読まない）。変数は配ると消え、秘密の値は残る */
+  unknownVars: string[];
+  unknownSecrets: string[];
+  /** 必ず要る秘密の値で、GitHub にも Cloudflare にも無いもの */
+  missingRequired: string[];
+};
+
+/** 変数は wrangler.jsonc の vars が `plain_text`・`json` になる。ほかの種類（D1・キューなど）は見ない */
+const VAR_BINDINGS: ReadonlySet<string> = new Set(["plain_text", "json"]);
+const SECRET_BINDINGS: ReadonlySet<string> = new Set(["secret_text"]);
+
+/** Worker の今の名前と、GitHub の環境から配る名前を突き合わせる */
+export function checkPlacement(
+  cloudflare: readonly WorkerBinding[],
+  provided: ProvidedNames,
+): PlacementCheck {
+  const given = new Set([...provided.vars, ...provided.secrets]);
+  const out: PlacementCheck = {
+    cloudflareOnlyVars: [],
+    cloudflareOnlySecrets: [],
+    unknownVars: [],
+    unknownSecrets: [],
+    missingRequired: [],
+  };
+  const cloudflareSecrets = new Set<string>();
+  for (const { name, type } of cloudflare) {
+    const isVar = VAR_BINDINGS.has(type);
+    const isSecret = SECRET_BINDINGS.has(type);
+    if (!isVar && !isSecret) continue;
+    if (isSecret) cloudflareSecrets.add(name);
+    if (given.has(name)) continue;
+    const known = isKnownEnvName(name);
+    if (isVar) (known ? out.cloudflareOnlyVars : out.unknownVars).push(name);
+    else (known ? out.cloudflareOnlySecrets : out.unknownSecrets).push(name);
   }
-  return names;
+  const secrets = new Set([...provided.secrets, ...cloudflareSecrets]);
+  out.missingRequired = missingOf(
+    ENV_NAMES.filter((row) => row.kind === "secret" && row.need === "required"),
+    secrets,
+  ).required;
+  for (const list of Object.values(out)) list.sort();
+  return out;
 }
 
-function parseJsonArray(text: string): unknown[] | null {
-  const tryParse = (s: string): unknown[] | null => {
-    try {
-      const v: unknown = JSON.parse(s);
-      return Array.isArray(v) ? v : null;
-    } catch {
-      return null;
-    }
-  };
-  const whole = tryParse(text);
-  if (whole !== null) return whole;
-  const start = text.search(/^\[/m);
-  return start > 0 ? tryParse(text.slice(start)) : null;
+/**
+ * Cloudflare の Worker の設定の答えを、名前と種類だけの配列に読む（値は捨てる）。
+ * Worker がまだ無い（初めての配り）ときは、ワークフローが `[]` を渡す。形が違えば null
+ */
+export function bindingsOf(value: unknown): WorkerBinding[] | null {
+  if (!Array.isArray(value)) return null;
+  const out: WorkerBinding[] = [];
+  for (const item of value) {
+    if (typeof item !== "object" || item === null) return null;
+    const { name, type } = item as { name?: unknown; type?: unknown };
+    if (typeof name !== "string" || typeof type !== "string" || name.trim() === "") return null;
+    out.push({ name, type });
+  }
+  return out;
 }

@@ -492,9 +492,9 @@ describe("場面の表（Issue #133）を plan で流す", () => {
     expect(fires(f, 9143)).toHaveLength(2);
   });
 
-  it("T1・T2: ステータス（PLAN_WRITE_STATUS=1）。担当者で Todo になっても起動しない。係が書いた後の status_changed では何もしない", async () => {
+  it("T1・T2: ステータス（PLAN_WRITE_STATUS=true）。担当者で Todo になっても起動しない。係が書いた後の status_changed では何もしない", async () => {
     const f = await Factory.create("live");
-    f.extraVars = { PLAN_WRITE_STATUS: "1" };
+    f.extraVars = { PLAN_WRITE_STATUS: "true" };
     f.github.labels.set(9151, new Set());
     f.github.statuses.set(9151, { id: 1, name: "Todo", category: "planned" });
     await poke(f, 9151);

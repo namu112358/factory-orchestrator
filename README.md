@@ -328,9 +328,9 @@ npx wrangler d1 execute routines-metrics --remote --file=queries/phase-durations
 
 ### デプロイの前に人がすること
 
-初めて配るまでの準備（下の表の値・秘密の値・D1）は人の作業です。その後は、マイグレーションが無ければ、main へのマージで自動で配れます（[docs/deploy.md](docs/deploy.md) の「自動で配る」）。
+初めて配るまでの準備（Worker の GitHub の環境・D1）は人の作業です。その後は、main へのマージで配られます（当てていないマイグレーションがあるときだけ、人の承認を待つ）。
 
-配るのは GitHub Actions の Deploy（`.github/workflows/deploy.yml`）です。手順・GitHub の環境に置く Secrets と Variables は [docs/deploy.md](docs/deploy.md) にあります（Issue #322）。下の表の値は `wrangler.jsonc` では置き換えず、環境の Secrets・Variables に置きます（ワークフローが差し込んだ設定のファイルを作る）。
+配るのは GitHub Actions の Deploy（`.github/workflows/deploy.yml`）です。Worker の値（下の表の値・秘密の値・任意の設定）は、どれも Worker ごとの GitHub の環境に置きます。手順と名前は [docs/deploy.md](docs/deploy.md) にあります。下の表の値は `wrangler.jsonc` では置き換えず、環境に置きます（ワークフローが差し込んだ設定のファイルを作る）。
 
 #### `wrangler.jsonc` の仮の値を置き換える
 
@@ -353,7 +353,7 @@ PR のブランチの形・PR を作るアカウント・元のブランチ・CI
 配るときに、commit の短い SHA を設定の値 `GIT_SHA` で渡します（`wrangler.jsonc` の `vars` には書きません。コミットのたびに設定が変わるのを避けるため）。配りのワークフローが、次の形で渡し、配った後に `/health` の `version` を確かめます（[docs/deploy.md](docs/deploy.md)）。
 
 ```bash
-npx wrangler deploy -c wrangler.deploy.local.jsonc --keep-vars --var GIT_SHA:$(git rev-parse --short HEAD)
+npx wrangler deploy -c wrangler.deploy.local.jsonc --secrets-file <秘密の値の JSON> --var GIT_SHA:$(git rev-parse --short HEAD)
 ```
 
 `GET /health`（鍵なし）は、`{ "status": "ok", "version": "<短い SHA>", "mode": "live" | "shadow", "engine": "plan" }` を返します（Issue #189）。
@@ -397,7 +397,7 @@ node --experimental-strip-types scripts/estimate-d1-writes.ts migrations/00NN_xx
 
 #### 秘密の値を置く
 
-秘密の値は、ファイルに書きません。`wrangler.jsonc` の `secrets.required` には名前だけを書きます。`npx wrangler secret put <名前>` で、Cloudflare の秘密の値の置き場に入れます。手元で試すときは `.dev.vars` に書きます（`.gitignore` 済み。commit しない）。
+秘密の値は、ファイルに書きません。`wrangler.jsonc` の `secrets.required` には名前だけを書きます。値は Worker の GitHub の環境の Secrets に `WORKER_SECRET_<名前>` で置き、配りが入れます（[docs/deploy.md](docs/deploy.md)）。手元で試すときは `.dev.vars` に書きます（`.gitignore` 済み。commit しない）。
 
 | 名前                              | 中身                                                                                                                                                                                                                                                                                                                                                                                        | 使い始める段階 |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
@@ -446,7 +446,7 @@ Claude Code の OpenTelemetry（OTLP/HTTP の JSON）を受け、D1 に残しま
 
 #### OTLP の受け口を使う（持ち主の作業）
 
-1. `npx wrangler secret put OTLP_KEY` で鍵を置きます（任意の秘密の値なので `secrets.required` には書かない。置かなければ受け口はすべて断る）。
+1. Worker の GitHub の環境の Secrets に `WORKER_SECRET_OTLP_KEY` で鍵を置き、配ります（任意の秘密の値なので `secrets.required` には書かない。置かなければ受け口はすべて断る）。
 2. Routine の環境に、次の環境変数を置きます。
 
 | 環境変数                              | 値                                                                                        |
