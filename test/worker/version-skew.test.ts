@@ -108,6 +108,13 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
         fireAccounts: async () => [],
         d1Status: async () => ({ failing: false }),
         sqlUsage: async () => ({ day: "1970-01-01" }),
+        axiomCounts: async () => ({
+          enqueued: 0,
+          sent: 0,
+          gaveUp: 0,
+          tooLarge: 0,
+          enqueueFailed: 0,
+        }),
         ...overrides,
       }),
     } as unknown as Env["DIRECTOR"],
@@ -126,6 +133,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
       "firePortOrder",
       "d1",
       "sqlUsage",
+      "axiom",
       "d1Writes",
       "missingEnv",
       "unavailable",
@@ -150,6 +158,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
       "firePortOrder",
       "d1",
       "sqlUsage",
+      "axiom",
       "d1Writes",
       "missingEnv",
       "unavailable",
@@ -170,10 +179,19 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
       "fireAccounts",
       "firePortOrder",
       "d1",
+      "axiom",
       "d1Writes",
       "missingEnv",
       "unavailable",
     ]);
+  });
+
+  it("axiomCounts（後から足した関数。Issue #320）が「関数が無い」で落ちたら、axiom を抜いて unavailable に入れる", async () => {
+    const response = await handleState(request(), directorWith({ axiomCounts: missing }));
+    expect(response.status).toBe(200);
+    const body = await response.json<Record<string, unknown>>();
+    expect("axiom" in body).toBe(false);
+    expect(body.unavailable).toEqual(["axiom"]);
   });
 
   it("fireAccounts（後から足した関数。Issue #306）が「関数が無い」で落ちたら、fireAccounts を抜いて unavailable に入れる（firePortOrder は出す）", async () => {
