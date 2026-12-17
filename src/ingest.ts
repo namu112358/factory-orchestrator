@@ -9,6 +9,7 @@ import {
   taskLabels,
   toTurnEvent,
 } from "./core/github.ts";
+import { keepGithubEvent } from "./core/d1-writes.ts";
 import { eventDiffSize, eventSha, prFact } from "./core/pulls.ts";
 import { parseSignal, signalToTurnEvent, type Signal } from "./core/signal.ts";
 import { keyReason, type RejectReason } from "./core/rejection.ts";
@@ -119,6 +120,9 @@ function parsePayload(raw: ArrayBuffer, contentType: string | null): unknown {
  * 指揮に届かなければ受け箱（`director_inbox`）に入れ、毎時の Cron が渡し直す（#79）。番の出来事を指揮へ渡せなければ 500。
  * 事実だけの出来事（PR・チェック・レビューの事実。番は動かさない）は、受け箱に入れられれば 200 を返す。
  * 記録を D1 にも指揮にも残せなければ 500。
+ * 番の出来事にも事実にもならず、Issue の出来事でもなく、捨てた理由も無い出来事（コメント・チェックの途中経過など）は、
+ * D1 に書かず `{ stored: false, skipped: true }` を返す（Issue #271。D1 の 1 日の書き込みの上限のため）。指揮へ渡す出来事
+ * （土台が進んだ合図。Issue #270）は、書かなくても渡す。
  */
 export async function handleGithub(
   request: Request,
@@ -223,22 +227,32 @@ export async function handleGithub(
         ? { issue: 0, event: null, ...base }
         : null;
 
-  // 記録は D1 に書く。書けなければ指揮の送り待ちに積む（Issue #249）
+  // 読まれない出来事（番にも事実にもならず、捨てた理由も無い）は D1 に書かない（Issue #271。core/d1-writes.ts）
+  const keep = keepGithubEvent({
+    turn: turn !== null,
+    fact: fact !== null,
+    task: task !== null,
+    ignored: ignored !== null,
+  });
+
+  // 記録は D1 に書く。書けなければ指揮の送り待ちに積む（Issue #249）。書かない出来事でも、指揮へ渡すもの（土台が進んだ合図）は渡す
   let duplicate = false;
   let deferred = false;
-  try {
-    const [inserted] = await env.DB.batch(records.map((x) => prepareRecord(env.DB, x)));
-    duplicate = inserted.meta.changes === 0;
-    if (check !== null && !duplicate) await writePermissionCheck(env, delivery, check);
-  } catch (error) {
-    console.error("出来事の記録を D1 に書けないので、指揮の送り待ちに積みます", delivery, error);
-    deferred = true;
-    if (check !== null) records.push(permissionRecord(delivery, check));
+  if (keep) {
     try {
-      await env.DIRECTOR.getByName(DIRECTOR_NAME).defer(records);
-    } catch (deferError) {
-      console.error("出来事の記録を D1 にも指揮にも残せませんでした", delivery, deferError);
-      return json({ error: "記録を残せませんでした" }, 500);
+      const [inserted] = await env.DB.batch(records.map((x) => prepareRecord(env.DB, x)));
+      duplicate = inserted.meta.changes === 0;
+      if (check !== null && !duplicate) await writePermissionCheck(env, delivery, check);
+    } catch (error) {
+      console.error("出来事の記録を D1 に書けないので、指揮の送り待ちに積みます", delivery, error);
+      deferred = true;
+      if (check !== null) records.push(permissionRecord(delivery, check));
+      try {
+        await env.DIRECTOR.getByName(DIRECTOR_NAME).defer(records);
+      } catch (deferError) {
+        console.error("出来事の記録を D1 にも指揮にも残せませんでした", delivery, deferError);
+        return json({ error: "記録を残せませんでした" }, 500);
+      }
     }
   }
 
@@ -251,6 +265,7 @@ export async function handleGithub(
     }
   }
   if (duplicate) return json({ stored: false, duplicate: true });
+  if (!keep) return json({ stored: false, skipped: true });
   return json(deferred ? { stored: true, deferred: true } : { stored: true });
 }
 
