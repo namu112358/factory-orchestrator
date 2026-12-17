@@ -35,7 +35,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `test/worker/`                                          | Worker のテスト（Vitest。`support/` は偽の `/fire`・偽の GitHub・壊す試験の台）                                        |
 | `docs/`                                                 | 決めた理由・人の手順・試しの記録                                                                                       |
 | `docs/jobs/`                                            | Routine の仕事ごとの手順（指示文が読む。仕事を足すときはここ）                                                         |
-| `migrations/`・`migrations-next/`                       | D1 のマイグレーションと、後で当てるもの（`docs/repositories.md`）                                                      |
+| `migrations/`                                           | D1 のマイグレーション（`docs/repositories.md`）                                                                        |
 | `.mergify.yml`                                          | Mergify のマージの条件（チェックの名前・PR を作るアカウントは `src/core/rules.ts` に合わせる）                         |
 | `.pullfrog/review.md`                                   | Pullfrog のレビューの基準                                                                                              |
 

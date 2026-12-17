@@ -16,7 +16,7 @@
 --   1. 埋めるのは、リポジトリの列が既定の値（''）の行だけ。もう埋まった行には触らない（2 度流しても同じ）。
 --   2. 0025 の前の行は、どれも 1 つめのリポジトリの行（D1 を共有する前なので）。
 --   3. 主キーにリポジトリを含む表（runs・pull_requests・pr_revisions・director_inbox・slack_notices・rejected_requests）も、
---      ぶつからない。0026 を当てるまでは、前の鍵の一意の索引（*_single）があるので、同じ前の鍵の '' の行と埋まった行は並ばない。
+--      ぶつからない。0031 を当てるまでは、前の鍵の一意の索引（*_single）があるので、同じ前の鍵の '' の行と埋まった行は並ばない。
 UPDATE github_events SET repository = '__REPOSITORY__' WHERE repository = '';
 UPDATE session_signals SET repository = '__REPOSITORY__' WHERE repository = '';
 UPDATE tasks SET repository = '__REPOSITORY__' WHERE repository = '';

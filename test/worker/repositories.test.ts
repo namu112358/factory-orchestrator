@@ -3,9 +3,8 @@
 // マイグレーションの前の行が当てた後も読め、埋める問い合わせで埋まることを確かめる。リポジトリの名前は作り物。
 import { applyD1Migrations, createMessageBatch } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import split from "../../migrations-next/0026_repository_split.sql?raw";
 import backfill from "../../queries/backfill-repository.sql?raw";
 import rebuildRuns from "../../queries/rebuild-runs.sql?raw";
 import { pullStatement, runStatement } from "../../src/director.ts";
@@ -40,10 +39,13 @@ const statements = (sql: string) =>
     .map((s) => s.trim())
     .filter((s) => s.length > 0);
 
-describe("2 つのリポジトリの記録（同じ D1・0026 を当てた後）", () => {
-  // 2 つめのリポジトリを配る前に、移る間の一意の索引を消す（migrations-next/0026_repository_split.sql）
-  beforeEach(async () => {
-    await env.DB.batch(statements(split).map((s) => env.DB.prepare(s)));
+// 0029_rest_notice.sql が slack_notices_single を作り直すので、名前の順で当てた後に 1 つも残らないことを見る
+const singleIndexes = (db: D1Database) =>
+  rows(db, "SELECT name FROM sqlite_master WHERE type = 'index' AND name GLOB '*_single'");
+
+describe("2 つのリポジトリの記録（同じ D1・migrations/ をすべて当てた後）", () => {
+  it("移る間の一意の索引が 1 つも残らない", async () => {
+    expect(await singleIndexes(env.DB)).toEqual([]);
   });
 
   it("同じ Issue・回・PR・配送の ID・知らせの ID・分の記録が、リポジトリごとに別の行で入り、相手の行を書き換えない", async () => {
@@ -218,7 +220,7 @@ describe("2 つのリポジトリの記録（同じ D1・0026 を当てた後）
 });
 
 describe("マイグレーション 0025 の前の行", () => {
-  it("当てた後も読め（リポジトリは ''）、前の版の書き込みも通り、埋める問い合わせで今のリポジトリになり、0026 の後に別のリポジトリが入る", async () => {
+  it("当てた後も読め（リポジトリは ''）、前の版の書き込みも通り、埋める問い合わせで今のリポジトリになり、0031 の後に別のリポジトリが入る", async () => {
     const db = env.MIGRATION_DB;
     await applyD1Migrations(
       db,
@@ -275,7 +277,11 @@ describe("マイグレーション 0025 の前の行", () => {
         .bind(T, T, T),
     ]);
 
-    await applyD1Migrations(db, env.TEST_MIGRATIONS);
+    await applyD1Migrations(
+      db,
+      env.TEST_MIGRATIONS.filter((m) => m.name < "0031"),
+    );
+    expect(await singleIndexes(db)).toHaveLength(6);
 
     expect(await rows(db, "SELECT * FROM runs")).toEqual([
       {
@@ -407,11 +413,12 @@ describe("マイグレーション 0025 の前の行", () => {
         { repository: A },
       ]);
     }
-    // 0026 の前は、移る間の一意の索引が、別のリポジトリの同じ番号を断る。0026 を当てた後は入る
+    // 0031 の前は、移る間の一意の索引が、別のリポジトリの同じ番号を断る。0031 を当てた後は入る
     await expect(
       runStatement(db, B, { issue: 51, run: 1, job: "fix", requestedAt: T + 5 }).run(),
     ).rejects.toThrow(/UNIQUE/);
-    await db.batch(statements(split).map((s) => db.prepare(s)));
+    await applyD1Migrations(db, env.TEST_MIGRATIONS);
+    expect(await singleIndexes(db)).toEqual([]);
     await runStatement(db, B, { issue: 51, run: 1, job: "fix", requestedAt: T + 5 }).run();
     expect(await rows(db, "SELECT repository, job FROM runs ORDER BY repository")).toEqual([
       { repository: A, job: "implement" },
