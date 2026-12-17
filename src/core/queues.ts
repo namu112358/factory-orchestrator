@@ -13,6 +13,12 @@ const SUFFIXES: readonly [string, QueueKind][] = [
   ["-axiom", "axiom"],
 ];
 
+/**
+ * キューの名前の終わりの一覧（-github-sync・-fire・-slack・-axiom）。新しいリポジトリのキューを作る道具
+ * （scripts/provision-repository.ts。Issue #349）が、ここから名前を作る（写さない）
+ */
+export const QUEUE_SUFFIXES: readonly string[] = SUFFIXES.map(([suffix]) => suffix);
+
 /** キューの名前の受け手の種類。どれにも合わなければ null（知らないキュー） */
 export function queueKind(name: string): QueueKind | null {
   for (const [suffix, kind] of SUFFIXES) {

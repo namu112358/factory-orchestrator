@@ -1,0 +1,317 @@
+/**
+ * 新しいリポジトリに係を入れるときの一式（キュー 4 つ・ラベル 7 つ・Webhook 1 つ）を作る道具（Issue #349）。
+ * 手順は docs/add-repository.md。
+ *
+ *   node --experimental-strip-types scripts/provision-repository.ts \
+ *     --repo <owner/name> --queue-prefix <キューの名前の頭> --worker-url <https://Worker の URL> [--apply]
+ *
+ * 値は引数か環境変数（PROVISION_REPOSITORY・QUEUE_PREFIX・WORKER_PUBLIC_URL）で渡す。リポジトリに書かない。欠けたら止まる。
+ *
+ * - 既定は dry-run: 今あるものを読み（`npx wrangler queues list`・`gh api` でラベルと Webhook）、作るもの・ずれているものを出す。
+ *   何も作らない・直さない。
+ * - `--apply`: 無いものだけを作る（`npx wrangler queues create`・`gh api` で POST）。ラベルの色・説明がずれていれば `PATCH` で直す。
+ *   Webhook がずれていれば、出すだけで直さない（人が直す）。今ある Webhook・ラベルは消さない。
+ * - Webhook を作るときだけ、秘密の値を環境変数 GITHUB_WEBHOOK_SECRET（人が入れた値）から読み、`gh api --input -` の標準入力で渡す。
+ *   引数・出力・ログには出さない。値が無ければ、Webhook だけ作らずに理由を出す。
+ * - `gh` は流す人のログインを使う。新しいトークンは作らない。
+ *
+ * 差分の判定は src/core/provision.ts（純な関数）。ここは入出力だけ。
+ *
+ * 終わりの値: 0 はそろった（dry-run は差分を出せた）。1 は誤り（入力が欠けた・外の呼び出しが落ちた・Webhook の秘密の値が無い）。
+ * 2 は Webhook がずれていて、人が直す必要がある（--apply のとき）。
+ */
+import { spawnSync } from "node:child_process";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import type { LabelSpec } from "../src/core/labels.ts";
+import {
+  type Current,
+  type CurrentLabel,
+  type CurrentWebhook,
+  desiredSet,
+  diffProvision,
+  inputErrors,
+  renderPlan,
+  type WebhookSpec,
+} from "../src/core/provision.ts";
+
+// ---- 引数 ----
+
+export type Options = { repo: string; queuePrefix: string; workerUrl: string; apply: boolean };
+
+const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+/** 引数と環境変数から入力を読む。欠けた・形が違うときは投げる（何も呼ばずに止まる） */
+export const parseArgs = (
+  argv: readonly string[],
+  env: Readonly<Record<string, string | undefined>>,
+): Options => {
+  const given: { repo?: string; queuePrefix?: string; workerUrl?: string } = {};
+  let apply = false;
+  const keys: Record<string, keyof typeof given> = {
+    "--repo": "repo",
+    "--queue-prefix": "queuePrefix",
+    "--worker-url": "workerUrl",
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    const key = keys[arg];
+    const v = argv[i + 1];
+    if (arg === "--apply") apply = true;
+    else if (key !== undefined && v !== undefined && !v.startsWith("--")) {
+      given[key] = v;
+      i++;
+    } else
+      throw new Error(
+        `知らない引数: ${arg}（--repo <owner/name> --queue-prefix <頭> --worker-url <URL> [--apply]）`,
+      );
+  }
+  const pick = (v: string | undefined, name: string): string => (v ?? env[name] ?? "").trim();
+  const repo = pick(given.repo, "PROVISION_REPOSITORY");
+  const queuePrefix = pick(given.queuePrefix, "QUEUE_PREFIX");
+  const workerUrl = pick(given.workerUrl, "WORKER_PUBLIC_URL");
+
+  const errors: string[] = [];
+  if (repo === "") errors.push("リポジトリが無い（--repo か PROVISION_REPOSITORY）");
+  else if (!REPO_RE.test(repo)) errors.push("リポジトリは owner/name の形にする");
+  if (queuePrefix === "") errors.push("キューの名前の頭が無い（--queue-prefix か QUEUE_PREFIX）");
+  if (workerUrl === "") errors.push("Worker の URL が無い（--worker-url か WORKER_PUBLIC_URL）");
+  if (queuePrefix !== "" && workerUrl !== "") errors.push(...inputErrors(queuePrefix, workerUrl));
+  if (errors.length > 0) throw new Error(`入力が足りない・形が違う:\n- ${errors.join("\n- ")}`);
+  return { repo, queuePrefix, workerUrl, apply };
+};
+
+// ---- 外の呼び出し（差し替えられる） ----
+
+/** 外の呼び出しの束。テストで差し替えて数える */
+export type Ops = {
+  listQueues(): Promise<string[]>;
+  createQueue(name: string): Promise<void>;
+  listLabels(repo: string): Promise<CurrentLabel[]>;
+  createLabel(repo: string, spec: LabelSpec): Promise<void>;
+  updateLabel(repo: string, spec: LabelSpec): Promise<void>;
+  listWebhooks(repo: string): Promise<CurrentWebhook[]>;
+  createWebhook(repo: string, spec: WebhookSpec, secret: string): Promise<void>;
+};
+
+/** コマンドを流した結果 */
+export type RunResult = { status: number | null; stdout: string; stderr: string };
+/** コマンドを流す関数（input は標準入力に渡す） */
+export type Runner = (cmd: string, args: readonly string[], input?: string) => RunResult;
+
+const spawnRunner: Runner = (cmd, args, input) => {
+  const r = spawnSync(cmd, args, {
+    encoding: "utf8",
+    input,
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  if (r.error !== undefined) throw r.error;
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+};
+
+/** 秘密の値を伏せる（落ちたときの文に、万一入っていても出さない） */
+const redact = (text: string, secret: string | undefined): string =>
+  secret === undefined || secret === "" ? text : text.split(secret).join("***");
+
+/**
+ * `npx wrangler queues list` の表から、name の列を読む。表が無い（キューが 0）なら空。
+ * 罫線の表に name の見出しが無ければ投げる（形が変わったのに「無い」と読まない）
+ */
+export const parseQueueTable = (text: string): string[] => {
+  const rows = text
+    .split("\n")
+    .filter((line) => line.includes("│"))
+    .map((line) =>
+      line
+        .split("│")
+        .slice(1, -1)
+        .map((c) => c.trim()),
+    );
+  if (rows.length === 0) return [];
+  const col = rows[0]!.indexOf("name");
+  if (col < 0) throw new Error("wrangler queues list の表に name の列が無い（出力の形が変わった）");
+  return rows
+    .slice(1)
+    .map((r) => r[col] ?? "")
+    .filter((n) => n !== "");
+};
+
+/** 1 行に 1 つの JSON（`gh api --jq '.[] | {…}'` の出力）を読む */
+const jsonLines = (text: string): unknown[] =>
+  text
+    .split("\n")
+    .filter((l) => l.trim() !== "")
+    .map((l) => JSON.parse(l) as unknown);
+
+/** Webhook を作る `gh api` の引数と標準入力。秘密の値は標準入力にだけ入る */
+export const webhookRequest = (
+  repo: string,
+  spec: WebhookSpec,
+  secret: string,
+): { args: string[]; input: string } => ({
+  args: ["api", "-X", "POST", `repos/${repo}/hooks`, "--input", "-"],
+  input: JSON.stringify({
+    name: "web",
+    active: true,
+    events: spec.events,
+    config: { url: spec.url, content_type: spec.contentType, secret, insecure_ssl: "0" },
+  }),
+});
+
+const PAGE_LIMIT = 50;
+
+/** 本物の呼び出し（wrangler と gh）。runner を差し替えると、流すコマンドを確かめられる */
+export const commandOps = (run: Runner = spawnRunner): Ops => {
+  const call = (cmd: string, args: readonly string[], input?: string, secret?: string): string => {
+    const r = run(cmd, args, input);
+    if (r.status !== 0)
+      throw new Error(
+        `${cmd} ${args.join(" ")} が落ちた（終わりの値 ${r.status}）: ${redact(r.stderr.trim(), secret)}`,
+      );
+    return r.stdout;
+  };
+  return {
+    async listQueues() {
+      const names: string[] = [];
+      for (let page = 1; page <= PAGE_LIMIT; page++) {
+        const got = parseQueueTable(
+          call("npx", ["wrangler", "queues", "list", "--page", String(page)]),
+        );
+        const fresh = got.filter((n) => !names.includes(n));
+        if (fresh.length === 0) break;
+        names.push(...fresh);
+      }
+      return names;
+    },
+    async createQueue(name) {
+      call("npx", ["wrangler", "queues", "create", name]);
+    },
+    async listLabels(repo) {
+      const out = call("gh", [
+        "api",
+        `repos/${repo}/labels?per_page=100`,
+        "--paginate",
+        "--jq",
+        ".[] | {name, color, description}",
+      ]);
+      return jsonLines(out) as CurrentLabel[];
+    },
+    async createLabel(repo, spec) {
+      call("gh", [
+        "api",
+        "-X",
+        "POST",
+        `repos/${repo}/labels`,
+        "-f",
+        `name=${spec.name}`,
+        "-f",
+        `color=${spec.color}`,
+        "-f",
+        `description=${spec.description}`,
+      ]);
+    },
+    async updateLabel(repo, spec) {
+      call("gh", [
+        "api",
+        "-X",
+        "PATCH",
+        `repos/${repo}/labels/${encodeURIComponent(spec.name)}`,
+        "-f",
+        `color=${spec.color}`,
+        "-f",
+        `description=${spec.description}`,
+      ]);
+    },
+    async listWebhooks(repo) {
+      const out = call("gh", [
+        "api",
+        `repos/${repo}/hooks?per_page=100`,
+        "--paginate",
+        "--jq",
+        ".[] | {id, active, events, url: .config.url, contentType: .config.content_type}",
+      ]);
+      return (jsonLines(out) as Partial<CurrentWebhook>[]).map((h) => ({
+        id: h.id ?? 0,
+        url: h.url ?? "",
+        contentType: h.contentType ?? "",
+        events: h.events ?? [],
+        active: h.active ?? false,
+      }));
+    },
+    async createWebhook(repo, spec, secret) {
+      const req = webhookRequest(repo, spec, secret);
+      // 答え（config を含む）は出さない
+      call("gh", req.args, req.input, secret);
+    },
+  };
+};
+
+// ---- 流れ ----
+
+/** 出力の先（標準出力・標準エラー）。テストで差し替えて、秘密の値が入らないことを確かめる */
+export type Output = { log(text: string): void; error(text: string): void };
+
+/** 一式を読み、差分を出し、--apply なら作る・直す。終わりの値を返す */
+export const provision = async (
+  opts: Options,
+  ops: Ops,
+  env: Readonly<Record<string, string | undefined>>,
+  out: Output,
+): Promise<number> => {
+  const desired = desiredSet(opts.queuePrefix, opts.workerUrl);
+  const current: Current = {
+    queues: await ops.listQueues(),
+    labels: await ops.listLabels(opts.repo),
+    webhooks: await ops.listWebhooks(opts.repo),
+  };
+  const diff = diffProvision(desired, current);
+  out.log(renderPlan(opts.repo, diff, opts.apply));
+  if (!opts.apply) return 0;
+
+  let code = 0;
+  for (const q of diff.queues.create) {
+    await ops.createQueue(q);
+    out.log(`作った: キュー ${q}`);
+  }
+  for (const l of diff.labels.create) {
+    await ops.createLabel(opts.repo, l);
+    out.log(`作った: ラベル ${l.name}`);
+  }
+  for (const { spec } of diff.labels.fix) {
+    await ops.updateLabel(opts.repo, spec);
+    out.log(`直した: ラベル ${spec.name}`);
+  }
+  const w = diff.webhook;
+  if (w.state === "create") {
+    const secret = env["GITHUB_WEBHOOK_SECRET"] ?? "";
+    if (secret === "") {
+      out.error(
+        "Webhook は作らなかった: 環境変数 GITHUB_WEBHOOK_SECRET が無い（Worker の GITHUB_WEBHOOK_SECRET と同じ値を入れて、もう一度流す）",
+      );
+      code = 1;
+    } else {
+      await ops.createWebhook(opts.repo, w.spec, secret);
+      out.log(`作った: Webhook ${w.spec.url}`);
+    }
+  } else if (w.state === "drift") {
+    out.error(`Webhook がずれている（id ${w.id}）。GitHub の画面で人が直す（この道具は直さない）`);
+    code = 2;
+  }
+  return code;
+};
+
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    const opts = parseArgs(process.argv.slice(2), process.env);
+    process.exitCode = await provision(opts, commandOps(), process.env, {
+      log: (t) => console.log(t),
+      error: (t) => console.error(t),
+    });
+  } catch (e) {
+    const secret = process.env["GITHUB_WEBHOOK_SECRET"];
+    console.error(redact(e instanceof Error ? e.message : String(e), secret));
+    process.exitCode = 1;
+  }
+}

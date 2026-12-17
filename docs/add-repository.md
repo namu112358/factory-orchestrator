@@ -1,0 +1,63 @@
+# 新しいリポジトリを足す（Issue #349）
+
+係を新しいリポジトリに入れるときの流れを、順に 1 本で示します。中身は、それぞれの段の文書にあります。この文書は、どの段でどれを読むかと、何をスクリプトで作り何を人が手で行うかだけを書きます。
+
+この文書の値（リポジトリの名前・キューの名前・URL）は、どれも作り物です。本物の値は、リポジトリに書きません。
+
+## 分け方
+
+| だれが                                                          | 何を                                                                                    |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| スクリプト（`scripts/provision-repository.ts`。人が手元で流す） | キュー 4 つ・見るリポジトリのラベル 7 つ・見るリポジトリの Webhook 1 つ                 |
+| 人の手                                                          | GitHub の環境と配りの値・Worker の秘密の値・配る・Routine・クラウドの環境・Slack・Axiom |
+
+D1 は作りません（共有の 1 つ。[repositories.md](repositories.md)）。
+
+## 流れ
+
+1. **決める**: 見るリポジトリ（`owner/name`）・Worker の名前・キューの名前の頭（`QUEUE_PREFIX`）を決めます。分けて配る考え方とキューの名前の付け方は [repositories.md](repositories.md) の「決めたこと」「2 つめのリポジトリに配る手順」にあります。今の仕組みが動いているリポジトリに影で並べるときは、先に [runbook-shadow.md](runbook-shadow.md) の「先に結論」「前提」を読みます。
+2. **D1 の形を確かめる**: 2 つめのリポジトリを配る前に済ませておくマイグレーション（`0025`・`0026`）は、[repositories.md](repositories.md) の「当てる順」にあります。
+3. **GitHub の環境と配りの値（人）**: [deploy.md](deploy.md) の「環境を作る」に従い、Worker の GitHub の環境を作り、Secrets・Variables を置きます。
+4. **キューを作る（スクリプト）**: 下の「スクリプトで作る」を、まず dry-run で流し、`--apply` で作ります。この段で、ラベルと Webhook も一緒に作れます。Webhook の秘密の値がまだ無ければ、Webhook だけ後（6 の後）で、もう一度流して作ります。
+5. **配る（人）**: [deploy.md](deploy.md) の「起動する」で Deploy を流します。エージェントは配りません。
+6. **Worker の秘密の値を入れる（人）**: 秘密の値の名前・要るかどうか・用途は、`src/core/env-names.ts` の表 1 か所にあります（ここには書き写しません）。入れ方は [repositories.md](repositories.md) の「秘密の値」と [deploy.md](deploy.md) の「秘密の値」です。入れた後、鍵のある `GET /state` の `missingEnv` で、足りない名前が無いことを確かめます（`required` が空なら、必ず要るものはそろっています）。
+7. **Webhook を作る（スクリプト）**: 4 で作っていなければ、Worker に入れたのと同じ `GITHUB_WEBHOOK_SECRET` を環境変数に置いて、`--apply` でもう一度流します。
+8. **Routine とクラウドの環境（人）**: Routine の環境の `FACTORY_WORKER_URL`・`FACTORY_SIGNAL_URL`・鍵・OpenTelemetry の送り先を、この Worker に向けます（[repositories.md](repositories.md) の「Webhook と Routine の環境」・[routines.md](routines.md)）。
+9. **Slack・Axiom（人。使うときだけ）**: [slack.md](slack.md)・[axiom.md](axiom.md) に従います。
+10. **確かめる**: 影で入れたときは [runbook-shadow.md](runbook-shadow.md) の「配って確かめる」「突き合わせ方」、書き込みありに替えるときは「書き込みありに替える」に従います。
+
+## スクリプトで作る（`scripts/provision-repository.ts`）
+
+流す人の `gh` のログインと、`npx wrangler` のログイン（キューを作れる Cloudflare のアカウント）を使います。新しいトークンは作りません。
+
+```bash
+# dry-run（既定）。今あるものを読み、作るもの・ずれているものを出す。何も作らない
+node --experimental-strip-types scripts/provision-repository.ts \
+  --repo example-owner/example-repo \
+  --queue-prefix example-worker \
+  --worker-url https://example-worker.example.workers.dev
+
+# 作る。Webhook を作るときだけ、秘密の値を環境変数から読む（引数・出力に出さない）
+read -rs GITHUB_WEBHOOK_SECRET && export GITHUB_WEBHOOK_SECRET
+node --experimental-strip-types scripts/provision-repository.ts \
+  --repo example-owner/example-repo \
+  --queue-prefix example-worker \
+  --worker-url https://example-worker.example.workers.dev \
+  --apply
+```
+
+- 値は、引数の代わりに環境変数 `PROVISION_REPOSITORY`・`QUEUE_PREFIX`・`WORKER_PUBLIC_URL` でも渡せます。欠けたら、何も読まずに止まります。
+- 作るもの:
+  - キュー: `<頭>-github-sync`・`<頭>-fire`・`<頭>-slack`・`<頭>-axiom`（名前の終わりは `src/core/queues.ts` から取る）。
+  - ラベル: `src/core/labels.ts` の `LABEL_SPECS`（色と説明は [labels.md](labels.md) の「ラベルを作る」と同じ）。
+  - Webhook: 送り先 `<Worker の URL>/github`・Content type `json`・出来事は Issues・Pull requests・Pull request reviews・Issue comments・Check runs・Check suites（README の「GitHub の Webhook を置く」と同じ）。今ある Webhook は送り先の URL で見分けます。
+- 何度流しても同じ結果になります。あるものは作り直しません。ラベルの色・説明がずれていれば、dry-run で出し、`--apply` で直します（`PATCH`）。
+- Webhook がずれている（出来事・Content type・止まっている）ときは、出すだけで直しません。GitHub の画面で人が直します。今ある Webhook・ラベルは消しません。
+- `--apply` で Webhook を作る必要があるのに `GITHUB_WEBHOOK_SECRET` が無ければ、Webhook だけ作らずに理由を出します（キューとラベルは作ります）。
+- 判定（あるべき一式と、今あるものとの差分）は `src/core/provision.ts` にあります。
+
+| 終わりの値 | 意味                                                                           |
+| ---------- | ------------------------------------------------------------------------------ |
+| `0`        | そろった（dry-run は差分を出せた）                                             |
+| `1`        | 誤り（入力が欠けた・形が違う・外の呼び出しが落ちた・Webhook の秘密の値が無い） |
+| `2`        | Webhook がずれていて、人が直す必要がある（`--apply` のとき）                   |
