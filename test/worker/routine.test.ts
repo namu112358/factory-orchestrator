@@ -234,6 +234,52 @@ describe("POST /done", () => {
     expect(f.github.labelsOf(4102), "影なので GitHub には書かない").toEqual(GO.toSorted());
   });
 
+  it("comment_id は、その回に番号だけを持つ。形が合わなければ捨てて /done は受ける", async () => {
+    const f = await seed(4104);
+    const token = await claimToken(f, 4104, 1);
+    const response = await call(
+      f,
+      "/done",
+      { issue: 4104, run: 1, outcome: "blocked", comment_id: "問いの文" },
+      bearer(token),
+    );
+    expect(response.status).toBe(200);
+    await f.settle();
+    expect(await f.planOf(4104)).toMatchObject({ phase: "human-wait", wait: "answer" });
+    const commentIds = async () =>
+      runInDurableObject(f.stub, (_: unknown, state: DurableObjectState) => ({
+        claims: state.storage.sql
+          .exec("SELECT comment_id FROM claims WHERE issue = 4104")
+          .toArray(),
+        entries: state.storage.sql
+          .exec("SELECT comment_id FROM human_entries WHERE issue = 4104")
+          .toArray(),
+      }));
+    expect(await commentIds()).toEqual({
+      claims: [{ comment_id: null }],
+      entries: [{ comment_id: null }],
+    });
+
+    const g = await seed(4105);
+    const token2 = await claimToken(g, 4105, 1);
+    const ok = await call(
+      g,
+      "/done",
+      { issue: 4105, run: 1, outcome: "blocked", comment_id: 77 },
+      bearer(token2),
+    );
+    expect(ok.status).toBe(200);
+    await g.settle();
+    const held = await runInDurableObject(g.stub, (_: unknown, state: DurableObjectState) =>
+      state.storage.sql
+        .exec(
+          "SELECT h.comment_id AS entry, c.comment_id AS claim FROM human_entries h JOIN claims c ON c.issue = h.issue WHERE h.issue = 4105",
+        )
+        .toArray(),
+    );
+    expect(held).toEqual([{ entry: 77, claim: 77 }]);
+  });
+
   it("違う合言葉・合言葉が無いときは 401 で、何も変えない", async () => {
     const f = await seed(4103);
     const token = await claimToken(f, 4103, 1);
