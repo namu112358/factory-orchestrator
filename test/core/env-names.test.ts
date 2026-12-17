@@ -101,7 +101,7 @@ describe("表とほかの所の突き合わせ", () => {
     assert.equal(wrangler.length, 6);
   });
 
-  it("src/ の .ts の env.<名前>（大文字と _）が、バインディングを除いて、すべて表にある", () => {
+  it("src/ の .ts で読む名前（env.X・vars.X・[名前] の形。大文字と _）が、バインディングと古い名前を除いて、すべて表にある", () => {
     const text = readFileSync(join(root, "wrangler.jsonc"), "utf8");
     // バインディングの名前（"binding": "..."・"class_name" を持つ Durable Object の "name"）
     const bindings = new Set([
@@ -115,10 +115,18 @@ describe("表とほかの所の突き合わせ", () => {
     const used = new Set<string>();
     for (const file of files) {
       const source = readFileSync(join(root, "src", file), "utf8");
-      for (const m of source.matchAll(/\benv\.([A-Z][A-Z0-9_]*)\b/g)) used.add(m[1]);
+      // env.X だけでなく、vars.X・record?.X・vars["X"]・(env as Record<string, unknown>)["X"] の形も拾う
+      // （src/naming.ts・src/ports.ts・src/core/plan-ledger.ts はこの形で読む）
+      for (const m of source.matchAll(/\b[a-z][A-Za-z]*\??\.([A-Z][A-Z0-9_]{3,})\b/g))
+        used.add(m[1]);
+      for (const m of source.matchAll(/\["([A-Z][A-Z0-9_]{3,})"\]/g)) used.add(m[1]);
     }
-    assert.ok(used.size > 0, "env.<名前> を拾えている");
-    const unknown = [...used].filter((n) => !bindings.has(n) && !isKnownEnvName(n)).sort();
+    assert.ok(used.has("PLAN_CONFLICT_RECHECK_MS"), "vars.<名前> の形も拾えている");
+    // 表に入れない名前: 古い設定の有無を見るだけの ROUTINE_FIRE_PORTS（src/ports.ts）
+    const ignored = new Set(["ROUTINE_FIRE_PORTS"]);
+    const unknown = [...used]
+      .filter((n) => !bindings.has(n) && !ignored.has(n) && !isKnownEnvName(n))
+      .sort();
     assert.deepEqual(unknown, [], "表に無い名前");
   });
 });

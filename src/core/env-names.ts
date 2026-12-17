@@ -158,10 +158,23 @@ export const ENV_NAMES: readonly EnvName[] = [
   },
   { name: "PLAN_WRITE_STATUS", kind: "var", need: "optional", use: "Issue のステータスを書くか" },
   {
+    name: "PLAN_CONFLICT_RECHECK_MS",
+    kind: "var",
+    need: "optional",
+    use: "衝突の確かめ直しを待つ時間",
+  },
+  {
     name: "D1_WRITE_ROWS_PER_HOUR",
     kind: "var",
     need: "optional",
     use: "1 時間に D1 に書く行の上限",
+  },
+  // D1 の 1 日の書き込みの見積もり（src/d1-usage.ts。docs/d1-writes.md）
+  {
+    name: "D1_DAILY_WRITE_LIMIT",
+    kind: "var",
+    need: "optional",
+    use: "D1 の 1 日の書き込みの上限",
   },
   {
     name: "DIRECTOR_ROWS_READ_LIMIT",
