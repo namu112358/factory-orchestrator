@@ -24,7 +24,7 @@ Worker を配るのは、GitHub Actions のワークフロー `.github/workflows
 
 1. リポジトリの Settings → Environments → New environment で、環境を作ります。名前は Worker を見分けられるもの（例: `worker-main`・`worker-second`）にします。起動のときに、この名前を選びます。
 2. **Required reviewers** に、配ってよい人を置きます。配ってよい人は、ここで絞ります。「Prevent self-review」を付けると、起動した人と別の人の承認が要ります。
-3. **Deployment branches and tags** を「Selected branches and tags」にし、元のブランチ（`probe/setup`）だけを足します。ほかのブランチから配れなくなります。
+3. **Deployment branches and tags** を「Selected branches and tags」にし、元のブランチ（`main`）だけを足します。ほかのブランチから配れなくなります。
 4. 下の Secrets と Variables を、その環境に置きます（リポジトリの Secrets・Variables ではなく、環境のもの）。
 
 ### 環境の Secrets
@@ -77,7 +77,7 @@ npx wrangler secret put GITHUB_WEBHOOK_SECRET -c wrangler.deploy.local.jsonc
 ## 起動する
 
 1. リポジトリの Actions → Deploy → Run workflow を開きます。
-2. ブランチは `probe/setup`（配る commit は、そのブランチの先頭）を選びます。
+2. ブランチは `main`（配る commit は、そのブランチの先頭）を選びます。
 3. `target` で、配る対象の環境を選びます。
 4. `d1_writes_remaining` に、D1 の今日の書き込みの残り（100,000 行から、Cloudflare のダッシュボードの D1 で見る今日の書き込みを引いた値）を入れます。当てていないマイグレーションが無いときは空でかまいません。空のときは、1 日の上限（100,000 行）と比べます。
 5. `estimate` の承認を求められたら、承認します。

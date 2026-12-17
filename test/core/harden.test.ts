@@ -116,7 +116,7 @@ function checkGates(c: MergifyConfig): void {
   assert.equal(repos.size, 1, "リポジトリの名前は 1 つ");
   // 規則の対象・自分で列に入れる・列に入れる: 元のブランチ・係のブランチの名前（列に入れる 2 つは draft を除く）
   for (const name of ["protect", "auto", "queue"] as const) {
-    for (const gate of ["base=probe/setup", "head~=^claude/issue-"]) {
+    for (const gate of ["base=main", "head~=^claude/issue-"]) {
       assert.ok(sections[name].includes(gate), `${name}: ${gate}`);
     }
   }

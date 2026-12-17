@@ -113,7 +113,7 @@ const queueCheckRun = (issue: number, pr: number, sha: string, title: string) =>
         {
           number: pr,
           head: { ref: `claude/issue-${issue}`, sha, repo: { id: 1, name: "repo" } },
-          base: { ref: "probe/setup", repo: { id: 1, name: "repo" } },
+          base: { ref: "main", repo: { id: 1, name: "repo" } },
         },
       ],
     },
@@ -146,7 +146,7 @@ describe("土台が進んだら、開いた PR のある Issue を見直す（Is
     const readsBefore = { 9802: await reads(9802), 9803: await reads(9803) };
     // 同じマージで、PR のマージと土台への送りが届く（2 つの出来事）
     expect((await f.webhook(mergedElsewhere(555, Date.now()))).status).toBe(200);
-    expect((await f.webhook(pushTo("probe/setup"))).status).toBe(200);
+    expect((await f.webhook(pushTo("main"))).status).toBe(200);
     // 衝突を計算し終えるのを待ってから見直す
     await f.settle(3);
     expect(await reviews(9801), "待つ間は見直さない").toBe(before[9801]);
@@ -172,7 +172,7 @@ describe("土台が進んだら、開いた PR のある Issue を見直す（Is
     await approvable(f, 9811);
     const before = await reviews(9811);
     await f.webhook(pushTo("feature/x"));
-    await f.webhook(pushTo("probe/setup", true));
+    await f.webhook(pushTo("main", true));
     await f.advance(BASE_MOVED_DELAY_MS);
     await f.settle();
     expect(await reviews(9811)).toBe(before);
@@ -239,7 +239,7 @@ describe("土台が進んだ直後、GitHub が衝突を計算中（mergeable �
     const f = await Factory.create("live");
     await approvable(f, 9831);
     setMergeable(f, 9831, "unknown");
-    await f.webhook(pushTo("probe/setup"));
+    await f.webhook(pushTo("main"));
     await f.advance(BASE_MOVED_DELAY_MS);
     await f.settle();
     expect(await f.planOf(9831), "計算中は起動しない").toMatchObject({ phase: "approve-wait" });
@@ -257,7 +257,7 @@ describe("土台が進んだ直後、GitHub が衝突を計算中（mergeable �
     await approvable(f, 9832);
     setMergeable(f, 9832, "unknown");
     const before = await reviews(9832);
-    await f.webhook(pushTo("probe/setup"));
+    await f.webhook(pushTo("main"));
     await f.advance(BASE_MOVED_DELAY_MS);
     await f.settle();
     for (let i = 0; i < MAX_CONFLICT_RECHECKS + 3; i++) {

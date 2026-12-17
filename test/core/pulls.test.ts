@@ -39,7 +39,7 @@ const pull = (o: Record<string, unknown> = {}) => ({
   deletions: 4,
   changed_files: 3,
   head: { ref: "claude/issue-7-x", sha: A, repo: REPO },
-  base: { ref: "probe/setup", repo: REPO },
+  base: { ref: "main", repo: REPO },
   ...o,
 });
 

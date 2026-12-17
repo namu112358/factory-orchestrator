@@ -306,26 +306,26 @@ describe("土台が進んだ出来事（baseAdvanced）", () => {
   });
 
   it("土台へ向けた PR のマージ・土台への送りなら真", () => {
-    assert.ok(baseAdvanced("pull_request", merged("probe/setup")));
-    assert.ok(baseAdvanced("push", { ref: "refs/heads/probe/setup", deleted: false }));
+    assert.ok(baseAdvanced("pull_request", merged("main")));
+    assert.ok(baseAdvanced("push", { ref: "refs/heads/main", deleted: false }));
   });
 
   it("ほかのブランチへのマージ・マージせずに閉じた・開いた・ほかのブランチへの送り・ブランチを消した送り・ほかの出来事なら偽", () => {
-    assert.ok(!baseAdvanced("pull_request", merged("main")));
-    assert.ok(!baseAdvanced("pull_request", merged("probe/setup", false)));
-    assert.ok(!baseAdvanced("pull_request", merged("probe/setup", false, "opened")));
+    assert.ok(!baseAdvanced("pull_request", merged("probe/setup")));
+    assert.ok(!baseAdvanced("pull_request", merged("main", false)));
+    assert.ok(!baseAdvanced("pull_request", merged("main", false, "opened")));
     assert.ok(!baseAdvanced("push", { ref: "refs/heads/feature/x" }));
-    assert.ok(!baseAdvanced("push", { ref: "refs/heads/probe/setup", deleted: true }));
-    assert.ok(!baseAdvanced("push", { ref: "refs/tags/probe/setup" }));
-    assert.ok(!baseAdvanced("check_run", { ref: "refs/heads/probe/setup" }));
+    assert.ok(!baseAdvanced("push", { ref: "refs/heads/main", deleted: true }));
+    assert.ok(!baseAdvanced("push", { ref: "refs/tags/main" }));
+    assert.ok(!baseAdvanced("check_run", { ref: "refs/heads/main" }));
     assert.ok(!baseAdvanced("push", null));
   });
 
   it("土台のブランチは設定（BASE_BRANCH）に従う", () => {
-    const { naming } = parseNaming({ BASE_BRANCH: "main" });
-    assert.ok(baseAdvanced("push", { ref: "refs/heads/main" }, naming));
-    assert.ok(baseAdvanced("pull_request", merged("main"), naming));
-    assert.ok(!baseAdvanced("push", { ref: "refs/heads/probe/setup" }, naming));
+    const { naming } = parseNaming({ BASE_BRANCH: "probe/setup" });
+    assert.ok(baseAdvanced("push", { ref: "refs/heads/probe/setup" }, naming));
+    assert.ok(baseAdvanced("pull_request", merged("probe/setup"), naming));
+    assert.ok(!baseAdvanced("push", { ref: "refs/heads/main" }, naming));
   });
 });
 

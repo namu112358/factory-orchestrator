@@ -17,7 +17,7 @@
 merge_protections:
   - name: 係の PR は CI と Pullfrog の合否を通す
     if:
-      - base=probe/setup
+      - base=main
       - head~=^claude/issue-
       - head-repo-full-name=namu112358/poc-routines-metrics-20261215
       - author=namu112358
@@ -27,7 +27,7 @@ merge_protections:
 
 merge_protections_settings:
   auto_merge_conditions:
-    - base=probe/setup
+    - base=main
     - -draft
     # 係の Routine が作る PR だけ（ブランチの名前で Issue に結ぶ。人の PR は人がマージする）
     - head~=^claude/issue-
@@ -40,7 +40,7 @@ queue_rules:
   - name: default
     merge_method: squash
     queue_conditions:
-      - base=probe/setup
+      - base=main
       - -draft
       - head~=^claude/issue-
       - head-repo-full-name=namu112358/poc-routines-metrics-20261215

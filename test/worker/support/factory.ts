@@ -107,7 +107,7 @@ export const issueLabel = (
 /** PR の頭と元のリポジトリ（Webhook の pull_request の head.repo・base.repo）。fork なら頭が別のリポジトリ */
 export const pullRepos = (fork = false) => ({
   headRepo: { id: fork ? 2 : 1, full_name: fork ? "stranger/repo" : FAKE_REPOSITORY },
-  base: { ref: "probe/setup", repo: { id: 1, full_name: FAKE_REPOSITORY } },
+  base: { ref: "main", repo: { id: 1, full_name: FAKE_REPOSITORY } },
 });
 
 /**
