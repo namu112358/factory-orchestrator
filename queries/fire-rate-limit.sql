@@ -20,7 +20,7 @@
 --      決めた名前の順で最初に読めた値。
 --   4. migrations/0027_fire_rate_limit.sql を当てる前の行は、min_remaining に入らない（列が NULL）。
 WITH
--- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/repositories.md）
+-- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/design/repositories.md）
 scope(pattern) AS (VALUES ('*')),
 calls AS (
   SELECT

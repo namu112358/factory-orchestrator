@@ -162,7 +162,7 @@
       "humanRelease": true,
       "unlock": "今の PR が通った",
       "cause": "Routine の起動（/fire）が受け付けられないまま、起動を待つ上限を過ぎた",
-      "todo": "起動の口の設定（docs/routines.md）と Routine の状態を確かめて直し、needs:help を外す"
+      "todo": "起動の口の設定（docs/design/routines.md）と Routine の状態を確かめて直し、needs:help を外す"
     },
     {
       "id": "check-halted",
@@ -225,7 +225,7 @@
       "humanRelease": true,
       "unlock": "今の PR が見える",
       "cause": "実装の回が PR を作ったと終えたのに、外の番の期限（OUTSIDE_DEADLINE_MS）を過ぎても、その PR が見えない",
-      "todo": "ブランチの名前（docs/naming.md）と PR があるかを確かめ、無ければ PR を作る。続けてよければ needs:help を外す"
+      "todo": "ブランチの名前（docs/design/naming.md）と PR があるかを確かめ、無ければ PR を作る。続けてよければ needs:help を外す"
     },
     {
       "id": "reopened",

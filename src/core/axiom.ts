@@ -1,4 +1,4 @@
-/** OTel の細かい記録を Axiom へ流すときの決め方（docs/axiom.md）。受け口と受け手は src/axiom.ts */
+/** OTel の細かい記録を Axiom へ流すときの決め方（docs/runbooks/axiom.md）。受け口と受け手は src/axiom.ts */
 
 export type AxiomKind = "logs" | "traces" | "metrics";
 

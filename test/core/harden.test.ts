@@ -309,7 +309,7 @@ describe("G. 直す仕事が PR を探す形（docs/jobs/fix.md）", () => {
     assert.match(fix, /`\/claim` の答えの `branch`/);
     assert.match(fix, /BRANCH=<branch の値>/);
     assert.match(fix, /`\$ISSUE` は、指示文/);
-    assert.match(read("docs/routine-prompt.md"), /ISSUE=<issue の値>/);
+    assert.match(read("docs/routine/prompt.md"), /ISSUE=<issue の値>/);
   });
 });
 

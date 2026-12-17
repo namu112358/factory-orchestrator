@@ -20,7 +20,7 @@
 --      Workers では同期の計算の間は時計が進まないので、決める時間はほぼ 0 に見え、total_ms は主に読む時間と待ちになる。
 --   4. D1（SQLite）には PERCENTILE が無いので、中央値は ROW_NUMBER() と COUNT() の窓関数で出す。
 WITH
--- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/repositories.md）
+-- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/design/repositories.md）
 scope(pattern) AS (VALUES ('*')),
 reviews AS (
   SELECT

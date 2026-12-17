@@ -8,7 +8,7 @@ import {
   utcDayStart,
 } from "./core/d1-writes.ts";
 
-/** 1 日の書き込みの上限の設定（任意。無ければ 10 万行。docs/d1-writes.md） */
+/** 1 日の書き込みの上限の設定（任意。無ければ 10 万行。docs/design/d1-writes.md） */
 export type D1UsageEnv = Env & { D1_DAILY_WRITE_LIMIT?: string };
 
 /** 読める表の名前（SQLite の内部の表・D1 の内部の表（_cf_ で始まる）は除く） */

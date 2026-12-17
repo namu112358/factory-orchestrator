@@ -4,9 +4,9 @@
 
 この文書の値（リポジトリの名前・キューの名前・URL）は、どれも作り物です。本物の値は、リポジトリに書きません。
 
-新しいリポジトリを足す流れ（どの段でどの文書を読むか・キューとラベルと Webhook を作るスクリプト）は、[add-repository.md](add-repository.md) にあります。
+新しいリポジトリを足す流れ（どの段でどの文書を読むか・キューとラベルと Webhook を作るスクリプト）は、[add-repository.md](../runbooks/add-repository.md) にあります。
 
-今の仕組みで動いている別のリポジトリに、まず影（書き込みと起動をしない）で並べて入れるときは、[runbook-shadow.md](runbook-shadow.md) の手順に従います。
+今の仕組みで動いている別のリポジトリに、まず影（書き込みと起動をしない）で並べて入れるときは、[runbook-shadow.md](../runbooks/shadow.md) の手順に従います。
 
 ## 決めたこと
 
@@ -86,7 +86,7 @@ D1 は 1 つなので、マイグレーションも 1 度だけ流します（�
 
 ### 値を分ける（Worker ごとの GitHub の環境。`env` は使わない）
 
-Worker ごとに GitHub の環境（Environment）を 1 つ作り、そこに値を置きます。配りが、`wrangler.jsonc` とその環境の値から、Worker ごとの設定のファイルを作ります（`scripts/render-wrangler-config.ts`。[deploy.md](deploy.md)）。
+Worker ごとに GitHub の環境（Environment）を 1 つ作り、そこに値を置きます。配りが、`wrangler.jsonc` とその環境の値から、Worker ごとの設定のファイルを作ります（`scripts/render-wrangler-config.ts`。[deploy.md](../runbooks/deploy.md)）。
 
 `wrangler.jsonc` の環境（`env`）で分ける形は選びませんでした。理由は次のとおりです。
 
@@ -104,9 +104,9 @@ Worker ごとに GitHub の環境（Environment）を 1 つ作り、そこに値
 | `WORKER_VAR_WORKER_PUBLIC_URL`       | `https://routines-metrics-second.example.workers.dev` | この Worker の URL                                                                                                                                                                            |
 | `WORKER_VAR_ROUTINE_FIRE_URL`        | このリポジトリの Routine の起動の URL                 | 起動する Routine                                                                                                                                                                              |
 
-ほかの配りの値（API トークン・アカウント）と、置き場の規則は [deploy.md](deploy.md) の「置き場」にあります。
+ほかの配りの値（API トークン・アカウント）と、置き場の規則は [deploy.md](../runbooks/deploy.md) の「置き場」にあります。
 
-キューを作ります（名前は作り物。`scripts/provision-repository.ts` でも作れる。[add-repository.md](add-repository.md)）。
+キューを作ります（名前は作り物。`scripts/provision-repository.ts` でも作れる。[add-repository.md](../runbooks/add-repository.md)）。
 
 ```bash
 npx wrangler queues create routines-metrics-second-fire
@@ -134,7 +134,7 @@ curl -sS -H "Authorization: Bearer $STATE_READ_KEY" https://<Worker の URL>/sta
 
 ### 配る
 
-環境の名前を、リポジトリの変数 `DEPLOY_ENVIRONMENTS` の並びに足します。初めての配りは、人が GitHub Actions の Deploy を起動します（`only` にこの環境の名前を入れると、この Worker だけに配る。[deploy.md](deploy.md) の「起動する」）。その後は、版を出したときに、並べた Worker すべてに配ります。
+環境の名前を、リポジトリの変数 `DEPLOY_ENVIRONMENTS` の並びに足します。初めての配りは、人が GitHub Actions の Deploy を起動します（`only` にこの環境の名前を入れると、この Worker だけに配る。[deploy.md](../runbooks/deploy.md) の「起動する」）。その後は、版を出したときに、並べた Worker すべてに配ります。
 
 D1 のマイグレーションは、もう当ててあれば、ワークフローは当てずに配ります（当てたものは飛ばされます）。
 

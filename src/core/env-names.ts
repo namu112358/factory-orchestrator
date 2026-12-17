@@ -6,7 +6,7 @@
  * `src/` の `env.<名前>` は、すべてこの表にある（同じテストで縛る）。
  */
 
-/** 値は Worker ごとの GitHub の環境に置く（secret は `WORKER_SECRET_<名前>`、var は `WORKER_VAR_<名前>`。docs/deploy.md） */
+/** 値は Worker ごとの GitHub の環境に置く（secret は `WORKER_SECRET_<名前>`、var は `WORKER_VAR_<名前>`。docs/runbooks/deploy.md） */
 export type EnvKind = "secret" | "var";
 
 /** optional は、機能を使うときだけ要るか、既定の値がある */
@@ -66,7 +66,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     use: "指揮の見直し・毎時の突き合わせで GitHub を読むトークン",
   },
   { name: "OTLP_KEY", kind: "secret", need: "optional", use: "OpenTelemetry の受け口の鍵" },
-  // 5 つそろったときだけ Axiom へ流す（docs/axiom.md）。秘密はトークンだけ
+  // 5 つそろったときだけ Axiom へ流す（docs/runbooks/axiom.md）。秘密はトークンだけ
   { name: "AXIOM_DOMAIN", kind: "var", need: "optional", use: "Axiom の取り込み先のドメイン" },
   { name: "AXIOM_TOKEN", kind: "secret", need: "optional", use: "Axiom に書くトークン" },
   {
@@ -141,7 +141,7 @@ export const ENV_NAMES: readonly EnvName[] = [
   },
   { name: "GITHUB_API_URL", kind: "var", need: "optional", use: "GitHub の API の URL" },
   { name: "GIT_SHA", kind: "var", need: "optional", use: "配った commit の短い SHA" },
-  // 名前の設定（src/naming.ts。docs/naming.md）
+  // 名前の設定（src/naming.ts。docs/design/naming.md）
   { name: "ISSUE_BRANCH", kind: "var", need: "optional", use: "Issue のブランチの形" },
   { name: "ROUTINE_PR_AUTHOR", kind: "var", need: "optional", use: "PR を作るアカウント" },
   { name: "BASE_BRANCH", kind: "var", need: "optional", use: "元のブランチ" },
@@ -153,7 +153,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     need: "optional",
     use: "マージキューの失敗の題",
   },
-  // 起動の口・枠・起動の回数・休みの設定（src/ports.ts。docs/routines.md）
+  // 起動の口・枠・起動の回数・休みの設定（src/ports.ts。docs/design/routines.md）
   { name: "FIRE_PORTS_PER_OWNER", kind: "var", need: "optional", use: "人ごとの口の数" },
   { name: "FIRE_PORT_ORDER", kind: "var", need: "optional", use: "口の選び方" },
   { name: "WIP_LIMIT_PER_OWNER", kind: "var", need: "optional", use: "人ごとの作業中の上限" },
@@ -185,7 +185,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     use: "アカウントごとの起動の回数の上限",
   },
   { name: "ACCOUNT_REST_MINUTES", kind: "var", need: "optional", use: "アカウントの休みの長さ" },
-  // 指揮の設定（docs/director.md）
+  // 指揮の設定（docs/design/director.md）
   { name: "PLAN_COALESCE_MS", kind: "var", need: "optional", use: "合図をまとめる時間" },
   {
     name: "PLAN_READS_PER_HOUR",
@@ -212,7 +212,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     need: "optional",
     use: "1 時間に D1 に書く行の上限",
   },
-  // D1 の 1 日の書き込みの見積もり（src/d1-usage.ts。docs/d1-writes.md）
+  // D1 の 1 日の書き込みの見積もり（src/d1-usage.ts。docs/design/d1-writes.md）
   {
     name: "D1_DAILY_WRITE_LIMIT",
     kind: "var",

@@ -37,7 +37,7 @@ Issue #198 の本文は `--file` で流す形でしたが、`--command` に変�
 | `--database <名前>`       | 任意   | `routines-metrics` | D1 の名前（`wrangler.jsonc` の `database_name`）                                        |
 | `--deny-logins <a,b>`     | 任意   | なし               | 出さないログイン名（カンマ区切り）。出す前の守りに渡す                                  |
 
-期間の終わりは、道具を動かした時刻（`until`）です。どの問い合わせも `repository` と期間の始まりで絞ります（D1 は複数のリポジトリで共有する。[repositories.md](repositories.md)）。
+期間の終わりは、道具を動かした時刻（`until`）です。どの問い合わせも `repository` と期間の始まりで絞ります（D1 は複数のリポジトリで共有する。[repositories.md](../design/repositories.md)）。
 
 ## 5 つの JSON の形
 

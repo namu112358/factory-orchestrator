@@ -79,7 +79,7 @@ Routine が動いている間に人が止めたら（`needs:*` を付けた・`i
 - **見直さない出来事**: 見直しが読まないチェック（CI のまとめの名前でも、Pullfrog の App が付けた合否でもないもの。Pullfrog の実行そのもの・ほかの App のチェック）が終わった出来事は、事実を書くだけで、見直しません（GitHub を読まない。`src/core/observe.ts` の `readsCheck`。Issue #155）。終わっていないチェックの出来事と `check_suite` は、受け口が指揮へ渡しません。
 - **まとめる**: 同じ Issue の合図は、最初の合図から `PLAN_COALESCE_MS`（既定 3 秒）後の 1 回の見直しにまとめます（指揮の表 `plan_pending`。アラームで流す）。見直しの間に届いた合図は、次の 1 回にします。
 - **読む**: `src/observe.ts` の `readObserved`（読み取りのトークン `GITHUB_READ_TOKEN`）。読めなければ何も決めず、1 分・2 分後に読み直します（3 回まで）。超えたら見直しの記録に残し、毎時の突き合わせに任せます。
-- **決める**: `planOne`（`src/core/plan-ledger.ts`）。`plan` を関門（人ごとの枠・全体の枠。`gate.ts` の `selectToStart`）と合わせて呼びます。人ごとの枠は、リファインメントと実装で分けて数えます（Issue #204。`docs/routines.md`）。待ちの Issue は、直し・レビューの起こし直しの待ちを先に、実装の待ちを後に、同じ種類の中は待ち始めた順に通します（Issue #253）。ほかの Issue は、前の見直しで導いた番で数えます。待ちの順は、待ちに入った時刻を台帳に持ちます（#125 と同じ決め方）。回の持ち主も #125 と同じ（`issue_owners`）。
+- **決める**: `planOne`（`src/core/plan-ledger.ts`）。`plan` を関門（人ごとの枠・全体の枠。`gate.ts` の `selectToStart`）と合わせて呼びます。人ごとの枠は、リファインメントと実装で分けて数えます（Issue #204。`docs/design/routines.md`）。待ちの Issue は、直し・レビューの起こし直しの待ちを先に、実装の待ちを後に、同じ種類の中は待ち始めた順に通します（Issue #253）。ほかの Issue は、前の見直しで導いた番で数えます。待ちの順は、待ちに入った時刻を台帳に持ちます（#125 と同じ決め方）。回の持ち主も #125 と同じ（`issue_owners`）。
 - **書く**: `plan` の「台帳に書くこと」を `applyPlan` でそのまま当て、することを今ある送る口に渡します。決めることと台帳の書き込みは、1 つのトランザクションの中で済ませます。
 - **枠が空いたら**: 作業中だった Issue が作業中でなくなったら、待ちの Issue を見直します（関門を回す）。
 
@@ -94,7 +94,7 @@ Routine が動いている間に人が止めたら（`needs:*` を付けた・`i
 | 人待ちとラベルの順             | 台帳に人待ちの行を書く → ラベルを書く → 書き終えた時刻を台帳に書く（`endLabel`）。解くときも同じ（台帳 → ラベル → 外し終えた時刻）                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | Ready                          | 今ある口。Ready の失敗は、受け手があきらめたら人待ち（Ready の失敗）に入る                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ステータス                     | `PLAN_WRITE_STATUS` が `true` のときだけ、`statusOf` の差分を Issue の PATCH で書く（写しのキュー）。書けなくても記録するだけ                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| Slack                          | 人待ちに入ったとき（人が止めたものは知らせない）・足りないもの（理由 `missing`）。人待ちの行ごとに 1 回。DM には理由と、理由ごとのすること（`src/core/slack.ts` の `ACTION_TEXT`）を入れる。理由のある人待ちが暦の 24 時間続いたら、再通知を入りごとに 1 回（[slack.md](slack.md)）                                                                                                                                                                                                                                                                                                                      |
+| Slack                          | 人待ちに入ったとき（人が止めたものは知らせない）・足りないもの（理由 `missing`）。人待ちの行ごとに 1 回。DM には理由と、理由ごとのすること（`src/core/slack.ts` の `ACTION_TEXT`）を入れる。理由のある人待ちが暦の 24 時間続いたら、再通知を入りごとに 1 回（[slack.md](../runbooks/slack.md)）                                                                                                                                                                                                                                                                                                          |
 | 降ろす                         | 人が止めた回は「止めた」（`stopped`）で終える。そのセッションの `/owner` は `stale` になり、外へ送る前に降りる（Issue #65 の降ろし方）                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 同じ書き込み（ラベル・ステータス・Ready）は、受け手が書き終えるまで 2 度送りません。
@@ -127,7 +127,7 @@ Routine が動いている間に人が止めたら（`needs:*` を付けた・`i
 - **時計**: 頭を見た時刻は係の時計、`reopenedAt` は GitHub の時刻なので、ここだけは 2 つの時計を比べます（ほかの決め方は比べません）。ずれは秒の単位で、開き直しの直前・直後に頭を替えたときだけ見分けを誤りえます。閉じている間は頭を見ないので、閉じる前に見た頭のまま開き直せば、必ず「開き直した時刻より前に見た」になります。
 - **読む回数**: 出来事は、開いた PR のチェックが通った（CI と Pullfrog の合否が success・変更を求めるレビューが無い・土台と衝突していない）ときだけ読みます（`needsReopenRead`）。ほかのときは読みません。100 件を超えて `Link` に `rel="last"` があれば、いちばん後ろのページも読み、新しいほうの `reopened` を使います（同じ API の URL のときだけ）。
 - **解け方**: 頭の commit が替わる・PR が開いていない・直しが要る（`failed`。チェックが落ちた・変更を求めるレビュー・土台との衝突）・チェックが止まった（`cancelled`・`action_required`）、のどれかで係が解きます（`UNLOCKS.reopened`）。チェックが `pending` に戻っただけでは解きません。開き直すと CI が同じ頭で走り直すので、`pending` で解くと、通った後に同じ頭では出し直されず、黙って Approve 待ちで止まるためです。人が `needs:help` を外しても解け、同じ頭の commit では出し直さず Approve 待ちに戻します。
-- **知らせ**: Slack の DM と毎時のまとめに、理由 `reopened`「開き直した PR が Mergify の列に戻っていない」を出します（DM には、すること「PR のブランチに土台の最新を取り込むか、空でない commit を積む」も入れる）（[slack.md](slack.md)）。
+- **知らせ**: Slack の DM と毎時のまとめに、理由 `reopened`「開き直した PR が Mergify の列に戻っていない」を出します（DM には、すること「PR のブランチに土台の最新を取り込むか、空でない commit を積む」も入れる）（[slack.md](../runbooks/slack.md)）。
 - **人が列に戻す手順**: PR のブランチに土台の最新を取り込む（GitHub の「Update branch」など）か、空でない commit を積みます。頭が替わると係が人待ちを解き、新しい頭でチェックが通れば Approve 待ちに戻り、Mergify が列に入れ直します。人がすることは `src/core/flow.json` の `waits` の `reopened` にあります。
 - **しないこと**: Mergify のチェック（列の様子）は読みません。係が土台を取り込む・commit を積むこともしません（書き込みを増やさない）。`pull_request` の `reopened` の Webhook は、見直しの合図にするだけで、番の出来事には直しません。
 - **枠（関門）**: レビュー待ち（枠を使う）の PR を閉じると人待ち `pr-closed` になり、枠が空いて待ちの Issue が始まることがあります。その後で PR を開き直すと、PR は関門を通らずにレビュー待ちに戻り、作業中が枠の数を 1 つ超えることがあります。**開き直した PR は関門に通さず、超えたままにします。** 関門は Routine を新しく起動するかを決めるもので、もう開いている PR を待たせても、人のレビューやチェックは止まらず、意味が薄いからです。超えている間は、枠が上限を下回るまで、待ちの Issue を新しく起動しません（直しの回も関門の候補なので、同じに待ちます）。
@@ -214,7 +214,7 @@ curl -H "Authorization: Bearer $STATE_READ_KEY" https://<worker>/board > board.h
 - 書き手の権限は、レビューを読んだ後、頭の commit への「変更を求める」・Approve のうち、author_association が `REVIEW_WRITERS` でなく Pullfrog でもない人だけを聞きます（`src/core/observe.ts` の `reviewersToAsk`）。指揮の覚え（`reviewer_permissions`。受け口と共有）があれば聞かず、聞けた答えを覚えます。権限がある人のレビューは数え、無い・聞けない人は数えません。GitHub に聞いた回数だけ、見直しの読む回数に足します（Issue #216）。
 - 土台との衝突は、PR の一覧の答え（`pull-request-simple`）に入っていないので、一覧と同じ答えからは取れません（Issue #237 を書いたときの見込みと違う）。そのため、衝突が決め手になりうるときだけ、PR 1 つの答えを 1 回足して読みます（`src/core/observe.ts` の `needsConflictRead`）。読むのは、(1) CI と Pullfrog の合否が通ったとき（読まなければ Approve 待ち）と、(2) 頭の commit に CI のチェックが 1 つも無いとき（土台と衝突した PR では GitHub Actions が CI を起動しないので、読まなければレビュー待ちのまま止まり、実装の枠をふさぐ）です。CI が流れている途中・落ちた・取り消し・承認待ち・Pullfrog が落ちた・変更を求めるレビューがあるときは読みません（4 回のまま。`test/worker/plan-engine.test.ts` の「読む回数」）。Approve 待ちの Issue と CI の無いレビュー待ちの Issue は出来事が少なく、毎時の突き合わせで 1 時間に 1 回ほど見直すので、増えるのはその Issue 1 本につき 1 時間に 1 回ほど（と、PR を開いてから CI が始まるまでの見直し）です。
 - ステータスとフィールドは、Issue を読む 1 回の答え（`status`・`issue_field_values`）に入っていて、回数は増えません。開いている Issue の一覧（`GET /issues?state=open`）の行にも `status` が入っていることを確かめました。
-- PR は `head={owner}:{branch}` で絞って読みます（更新の新しい順の一覧は、100 件の外に出た PR を「無い」と読むため）。ブランチの名前は、設定の形（`docs/naming.md`）に Issue の番号を入れたもの。`{login}` を含む形は、回の持ち主と担当者ごとに作ります。係が知っている作り直しのブランチ（`-r<n>`）も読むので、その分だけ増えます。
+- PR は `head={owner}:{branch}` で絞って読みます（更新の新しい順の一覧は、100 件の外に出た PR を「無い」と読むため）。ブランチの名前は、設定の形（`docs/design/naming.md`）に Issue の番号を入れたもの。`{login}` を含む形は、回の持ち主と担当者ごとに作ります。係が知っている作り直しのブランチ（`-r<n>`）も読むので、その分だけ増えます。
 - **GraphQL なら 1 回にできる見込み**: `repository { issue(number:) { state closedAt labels assignees } pullRequests(headRefName:, last:) { isDraft headRefOid mergedAt closedAt reviews { … } commits(last:1) { … checkSuites { … checkRuns { … } } } } }` を 1 つの問い合わせにまとめられます。ただし、Issue のステータスとフィールドを GraphQL で読めるかは確かめていません（この環境では GraphQL を呼べないため）。
 
 ### 開いている Issue 50 本を、全部見直したときの 1 時間の回数
@@ -352,7 +352,7 @@ Queues でなく指揮に移した理由: 指揮は、配送の ID で重複を�
 - **動き**: 合図の外側のメソッドの名前で分けます（`src/core/sql-usage.ts` の `directorOpOf`）。`signal`（合図の受け取り: `receive`・`defer`）・`review`（見直し: アラームの中の時刻の来た見直し・毎時の突き合わせ `planSweep`）・`outbox`（送り待ちの書き戻し: アラームの中の D1 への書き込みと「すること」の送り）・`alarm`（アラームのうち、次のアラームを掛けるなど）・`state`（`GET /state`・`GET /board` の読み）・`fire`（起動）・`label`（ラベルの写し・Ready の失敗）・`routine`（`/claim`・`/done`・`/owner`）・`digest`（毎時のまとめ・人待ちの知らせ）・`axiom`（Axiom へ流した数の足し込みと読み。Issue #320）・`meter`（数えそのもの）・`schema`（指揮を作ったときのスキーマ作成。次の合図で数える）・`other`（そのほか）。アラームの 1 回は、中で `SqlMeter.label` を呼んで、見直し・書き戻し・そのほかに分けます。合図が重なったときは、後から入った合図の動きに寄せます（合計は変わらない）。
 - **日の境**: 行の日付は、書き出したときの時刻の UTC の日付（`src/core/sql-usage.ts` の `usageDay`。例 `2026-12-16`）です。日が替われば別の行なので、新しい日の数えは 0 から始まります。
 - **表**: `sql_usage_ops(day TEXT, op TEXT, rows_read INTEGER, rows_written INTEGER, meter_written INTEGER, PRIMARY KEY (day, op)) WITHOUT ROWID`。指揮のスキーマ作成で作ります（D1 の `migrations/` には足さない）。1 日に動きの数の行で、古い日の行は残します。前の形の `sql_usage(day, rows_read, rows_written)`（Issue #285）は、もう書きません。配った日の前の版の分は、今日の合計に足して読みます。
-- **見える所**: `GET /state` の `sqlUsage`（`day`・`rowsRead`・`rowsWritten`・`readLimit`・`writtenLimit`・`readRatio`・`writtenRatio`・`alertRatio`・`byOp`。割合は上限に対する比で、上限が 0 以下なら `null`。`byOp` は動きごとの `{ rowsRead, rowsWritten }` で、行が 0 の動きは出さず、読みの多い順に並べる。`meter` の `rowsWritten` は `meter_written` の合計）。書いた行に、まだ書いていない今の合図の分を足して返します。`/state` を読むこと自体も今日の数えに入ります。毎時のまとめには、読み・書きのどちらかの割合がしきい値を**超えた**ときだけ 1 行足します（ちょうどしきい値は足さない。[slack.md](slack.md)）。
+- **見える所**: `GET /state` の `sqlUsage`（`day`・`rowsRead`・`rowsWritten`・`readLimit`・`writtenLimit`・`readRatio`・`writtenRatio`・`alertRatio`・`byOp`。割合は上限に対する比で、上限が 0 以下なら `null`。`byOp` は動きごとの `{ rowsRead, rowsWritten }` で、行が 0 の動きは出さず、読みの多い順に並べる。`meter` の `rowsWritten` は `meter_written` の合計）。書いた行に、まだ書いていない今の合図の分を足して返します。`/state` を読むこと自体も今日の数えに入ります。毎時のまとめには、読み・書きのどちらかの割合がしきい値を**超えた**ときだけ 1 行足します（ちょうどしきい値は足さない。[slack.md](../runbooks/slack.md)）。
 
 | 設定（任意。環境変数）        | 既定      | 意味                                                          |
 | ----------------------------- | --------- | ------------------------------------------------------------- |
@@ -361,7 +361,7 @@ Queues でなく指揮に移した理由: 指揮は、配送の ID で重複を�
 | `DIRECTOR_ROWS_ALERT_RATIO`   | `0.8`     | 上限に対する割合のしきい値（超えたら毎時のまとめに 1 行足す） |
 
 - 既定の上限は、Durable Objects の SQLite の Workers Free の 1 日の上限（読み 5,000,000 行/日・書き 100,000 行/日）です。出どころ: <https://developers.cloudflare.com/durable-objects/platform/pricing/> と <https://developers.cloudflare.com/durable-objects/platform/limits/>。Workers Paid では日ごとの上限でなく月ごとの課金なので、目安にしたい値を置きます。
-- 値が数でない・0 以下のときは既定を使い、ログ（「読み書きの行の設定: … が正の数ではありません。既定を使います」）に出します。値は `wrangler.jsonc` に書かず、Worker の GitHub の環境に `WORKER_VAR_<名前>` で置きます（[deploy.md](deploy.md)）。
+- 値が数でない・0 以下のときは既定を使い、ログ（「読み書きの行の設定: … が正の数ではありません。既定を使います」）に出します。値は `wrangler.jsonc` に書かず、Worker の GitHub の環境に `WORKER_VAR_<名前>` で置きます（[deploy.md](../runbooks/deploy.md)）。
 - 判定（日付のキー・割合・しきい値）は `src/core/sql-usage.ts` にあり、対象（指揮の SQLite か D1 か）に依らない形です（D1 の見える化 #271 で使い回す）。
 
 ### 溜め置きの上限と書く量の絞り（Issue #321）
@@ -381,7 +381,7 @@ Queues でなく指揮に移した理由: 指揮は、配送の ID で重複を�
 | `DIRECTOR_OUTBOX_LIMIT`   | 1 日の書き込みの上限の 10%（`10000`） | 送り待ちの行の数の上限（細かい記録だけに効く。正の整数）                                  |
 | `DIRECTOR_THROTTLE_RATIO` | `0.9`                                 | 書き込みの割合のしきい値（超えたら日が替わるまで絞る。毎時のまとめの `0.8` より上に置く） |
 
-- 値が合わない（数でない・0 以下・上限が整数でない）ときは既定を使い、ログ（「書く量を絞る設定: … ではありません。既定を使います」）に出します。値は `wrangler.jsonc` に書かず、Worker の GitHub の環境に `WORKER_VAR_<名前>` で置きます（[deploy.md](deploy.md)）。
+- 値が合わない（数でない・0 以下・上限が整数でない）ときは既定を使い、ログ（「書く量を絞る設定: … ではありません。既定を使います」）に出します。値は `wrangler.jsonc` に書かず、Worker の GitHub の環境に `WORKER_VAR_<名前>` で置きます（[deploy.md](../runbooks/deploy.md)）。
 
 ### 減らした所と、直した前後の数（Issue #309）
 
@@ -410,7 +410,7 @@ Queues でなく指揮に移した理由: 指揮は、配送の ID で重複を�
 - マイグレーション `migrations/0023_plan_shadow.sql`・`0024_plan_engine.sql` を当てます（見直しの記録 `plan_shadow` と `status_writes`）。
 - マイグレーション `migrations/0028_plan_review_durations.sql` を、Worker を配る前に当てます（見直しの時間の列 `read_ms`・`total_ms`。逆の順だと、見直しの記録の書き込みが無い列で落ちます）。
 - 任意: 指揮の読み書きの行の上限としきい値（`DIRECTOR_ROWS_READ_LIMIT`・`DIRECTOR_ROWS_WRITTEN_LIMIT`・`DIRECTOR_ROWS_ALERT_RATIO`。「指揮の読み書きの行の数え」）と、溜め置きの上限・絞りのしきい値（`DIRECTOR_OUTBOX_LIMIT`・`DIRECTOR_THROTTLE_RATIO`。「溜め置きの上限と書く量の絞り」）。
-- 任意: `PLAN_COALESCE_MS`（合図から見直すまで。既定 3 秒）・`PLAN_READS_PER_HOUR`（1 時間に読む回数の上限。既定 1,200）・`PLAN_WRITE_STATUS`（`true` のときだけステータスを書く）・`PLAN_CONFLICT_RECHECK_MS`（衝突が計算中だったとき、もう一度見直すまで。既定 45 秒。Issue #270）・`D1_WRITE_ROWS_PER_HOUR`（1 時間に指揮が D1 に書く行の上限。既定 5,000。数でない・1 未満の値は既定。Issue #284）。値は `wrangler.jsonc` に書かず、Worker の GitHub の環境に `WORKER_VAR_<名前>` で置きます（[deploy.md](deploy.md)）。
+- 任意: `PLAN_COALESCE_MS`（合図から見直すまで。既定 3 秒）・`PLAN_READS_PER_HOUR`（1 時間に読む回数の上限。既定 1,200）・`PLAN_WRITE_STATUS`（`true` のときだけステータスを書く）・`PLAN_CONFLICT_RECHECK_MS`（衝突が計算中だったとき、もう一度見直すまで。既定 45 秒。Issue #270）・`D1_WRITE_ROWS_PER_HOUR`（1 時間に指揮が D1 に書く行の上限。既定 5,000。数でない・1 未満の値は既定。Issue #284）。値は `wrangler.jsonc` に書かず、Worker の GitHub の環境に `WORKER_VAR_<名前>` で置きます（[deploy.md](../runbooks/deploy.md)）。
 - 前の設定 `DIRECTOR_ENGINE`・`PLAN_SHADOW` は、もう読みません（置いたままでも効きません）。
 
 ## 配り直し（Issue #154）

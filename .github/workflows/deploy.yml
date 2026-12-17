@@ -1,6 +1,6 @@
 name: Deploy
 
-# 配り（手順は docs/deploy.md）。配る中身は deploy-worker.yml。
+# 配り（手順は docs/runbooks/deploy.md）。配る中身は deploy-worker.yml。
 # 版（Release）を作った実行（release.yml）からの呼び出しと手の起動のどちらも、リポジトリの変数 DEPLOY_ENVIRONMENTS（JSON の配列）に
 # 並べた Worker の環境へ、1 つずつ順に配る。変数が無ければ動かない。当てていないマイグレーションがあるときだけ、承認の環境で人の承認を待つ。
 # 呼ばれたときの github.event_name は、呼んだ実行の出来事（push）になる。
@@ -54,7 +54,7 @@ jobs:
             echo "$1"
             {
               echo "## 配る Worker"
-              echo "**$1**（docs/deploy.md）。"
+              echo "**$1**（docs/runbooks/deploy.md）。"
             } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           }

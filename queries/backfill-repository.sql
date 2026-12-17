@@ -1,4 +1,4 @@
--- 今ある行のリポジトリの列を、今の GITHUB_REPOSITORY の値で埋める（Issue #135。docs/repositories.md）
+-- 今ある行のリポジトリの列を、今の GITHUB_REPOSITORY の値で埋める（Issue #135。docs/design/repositories.md）
 --
 -- 使い方:
 --   migrations/0025_repository.sql を当てた直後と、新しい Worker を配った直後の 2 度流す（2 度めは、その間に前の Worker が書いた

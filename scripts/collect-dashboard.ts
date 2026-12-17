@@ -1,5 +1,5 @@
 /**
- * 監視のダッシュボードの材料を D1 から集め、5 つの JSON を書く道具（使い方は docs/dashboard-data.md）。
+ * 監視のダッシュボードの材料を D1 から集め、5 つの JSON を書く道具（使い方は docs/runbooks/dashboard.md）。
  *
  *   node --experimental-strip-types scripts/collect-dashboard.ts --repository owner/name --out ./dashboard
  *

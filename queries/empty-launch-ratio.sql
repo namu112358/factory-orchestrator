@@ -22,7 +22,7 @@
 --      director_actions の fire にあるが、着手が起きないので、この割合には入れない。
 --   5. rereview の起動は数えない（外の番の起こし直しで、回を取らないこともある仕事のため）。
 WITH
--- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/repositories.md）
+-- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/design/repositories.md）
 scope(pattern) AS (VALUES ('*')),
 launches AS (
   SELECT

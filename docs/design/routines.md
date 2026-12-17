@@ -45,7 +45,7 @@ Issue ごとに、だれの Routine に頼むかを決めます。上から順�
 | `WIP_LIMIT_TOTAL`            | 無し | 全体の作業中の上限（1 から 9999 の整数）。置くと、人ごとの空きがあっても、全体でこれ以上は通さない。数え方は人ごとの枠と同じ          |
 | `WIP_LIMIT_REFINE_PER_OWNER` | `3`  | 人ごとのリファインメントの枠の上限（1 から 9999 の整数。plan だけ。Issue #204）。置くと、`WIP_LIMIT_PER_OWNER` は実装の枠の上限になる |
 
-どちらも秘密でない、任意の設定の値です。合わない値は使わずに既定にし、Worker の記録（`console.error`）に出します（同じ値については 1 回だけ）。`wrangler.jsonc` には書かず、Worker の GitHub の環境に `WORKER_VAR_<名前>` で置きます（[deploy.md](deploy.md)）。今までの「全体で 3 件」と同じ動きにしたいときは `WIP_LIMIT_TOTAL` を `3` にします。
+どちらも秘密でない、任意の設定の値です。合わない値は使わずに既定にし、Worker の記録（`console.error`）に出します（同じ値については 1 回だけ）。`wrangler.jsonc` には書かず、Worker の GitHub の環境に `WORKER_VAR_<名前>` で置きます（[deploy.md](../runbooks/deploy.md)）。今までの「全体で 3 件」と同じ動きにしたいときは `WIP_LIMIT_TOTAL` を `3` にします。
 
 ## 人ごとの起動の口
 
@@ -163,7 +163,7 @@ Routine の起動の API は、1 つの口で 1 時間に約 30 回までです�
 - **どのアカウントも休みのとき**: 人待ちにしません。見直し（`plan`）が起動を決めるとき、今の持ち主のその仕事の口がどれも休みなら、起動せずに待ちの番（`turn` が `waiting`）にし、いちばん早く休みが解ける時刻に見直しの合図（`fire-budget`）を積みます。解けたら、係が自分で起動を再開します（起動の回数を数えて絞るときと同じ道）。
   - 期限切れの出し直しは、見直しで待たせません（上の Issue #238 と同じ）。起動の受け手が、休みの口を 429 の待ちと同じに扱い、いちばん早く休みが解ける時刻まで依頼を遅らせます（待つ長さの上限は今までどおり、最初に試みてから 60 分）。
   - 同じ Issue の期限切れが続いたときの人待ち（`expired`。`MAX_EXPIRED`）は今のままです。1 つめのアカウントを休みにした 2 回の期限切れが同じ Issue なら、その Issue は人待ちになります（ほかの Issue は 2 つめのアカウントの口で起動する）。
-  - どのアカウントも休みになったら、その人に Slack の DM を 1 回だけ送ります（Issue #326。いちばん早く休みが解ける時刻を添える）。休みが続く間（見直しをくり返す・試した回が失敗して休みが延びる）は 2 回めを出さず、どれかの休みが解けてから、また全部休みになると、もう 1 回出します。休みの終わりを過ぎて試している最中のアカウントも、休みが解けるまでは休みとして数えます。持ち主なし（既定の口）と `SLACK_USERS` に対応の無い人には送りません。影では送らず、送るはずだった記録だけを残します。決め方の詳しいところは [slack.md](slack.md) の「どのアカウントも休みになった知らせ」にあります。
+  - どのアカウントも休みになったら、その人に Slack の DM を 1 回だけ送ります（Issue #326。いちばん早く休みが解ける時刻を添える）。休みが続く間（見直しをくり返す・試した回が失敗して休みが延びる）は 2 回めを出さず、どれかの休みが解けてから、また全部休みになると、もう 1 回出します。休みの終わりを過ぎて試している最中のアカウントも、休みが解けるまでは休みとして数えます。持ち主なし（既定の口）と `SLACK_USERS` に対応の無い人には送りません。影では送らず、送るはずだった記録だけを残します。決め方の詳しいところは [slack.md](../runbooks/slack.md) の「どのアカウントも休みになった知らせ」にあります。
 - **持つ場所**（指揮の SQLite）: 回を起動した口とアカウント・取れたかは `run_ports`（起動できた回ごとに 1 行。7 日より古い行は消す）、休みは `account_rests`（人・アカウント・休みの終わりの時刻。口ごとの 429 の `fire_ports` とは混ぜない）、全部休みのひと続きと知らせは `rest_notices`（人ごとに 1 行。Issue #326）。人は口の持ち主のログイン名で、既定の口は空文字で持ちます。
 - **見る**: `GET /state` の `accountRests`（`ports` と並ぶ）に、休みのアカウントごとに `{ owner, account, until, resting }` が出ます。`owner` は口の持ち主のログイン名（既定の口は `null`）、`until` は休みが解ける見込みの時刻（UNIX 時刻のミリ秒）、`resting` は休みの中か（`false` は、終わりを過ぎて試しているところ。試した回で取る知らせが来たら行が消える）です。口の URL・トークンは出ません。
 
@@ -171,13 +171,13 @@ Routine の起動の API は、1 つの口で 1 時間に約 30 回までです�
 | ---------------------- | ---- | ---------------------------------------------------------------------------------------------------------------- |
 | `ACCOUNT_REST_MINUTES` | `60` | 使用量の上限で休んだとみなしたアカウントの休みの長さ（分。1 から 1440 の整数）。合わない値は既定にし、記録に出す |
 
-`ACCOUNT_REST_MINUTES` は秘密でない任意の設定の値です（`wrangler.jsonc` には書かず、Worker の GitHub の環境に `WORKER_VAR_<名前>` で置く。[deploy.md](deploy.md)）。
+`ACCOUNT_REST_MINUTES` は秘密でない任意の設定の値です（`wrangler.jsonc` には書かず、Worker の GitHub の環境に `WORKER_VAR_<名前>` で置く。[deploy.md](../runbooks/deploy.md)）。
 
 ### 口を登録する手順（人の作業）
 
 値の実物は、このリポジトリ（公開）・Issue・PR・コメントに書きません。
 
-1. 登録する人ごとに、その人のアカウントで実装の Routine を作り、API のトリガーを足して、トリガーの URL とトークンを控えます（作り方は `docs/runbook-live.md` の 2-1。指示文は同じ `docs/routine-prompt.md`）。控えの口は、別の Routine（同じ人の別のアカウントなど）を同じように作ります。Routine の環境には、`/claim` の鍵（`FACTORY_CLAIM_KEY`）と知らせの鍵（`FACTORY_SIGNAL_KEY`）も、ほかの Routine と同じ値で置きます。
+1. 登録する人ごとに、その人のアカウントで実装の Routine を作り、API のトリガーを足して、トリガーの URL とトークンを控えます（作り方は `docs/runbooks/live.md` の 2-1。指示文は同じ `docs/routine/prompt.md`）。控えの口は、別の Routine（同じ人の別のアカウントなど）を同じように作ります。Routine の環境には、`/claim` の鍵（`FACTORY_CLAIM_KEY`）と知らせの鍵（`FACTORY_SIGNAL_KEY`）も、ほかの Routine と同じ値で置きます。
 2. 手元で、その人の口の並びの JSON を作ります（ここに書いたのは形だけの作り物です）。並びの順が試す順です。`url` は `https://` で始まるトリガーの URL、`token` はトリガーのトークンです。1 組だけなら、並びにせず `{ "url": …, "token": … }` でも書けます。
 
    ```json
@@ -188,7 +188,7 @@ Routine の起動の API は、1 つの口で 1 時間に約 30 回までです�
    ]
    ```
 
-3. Worker の GitHub の環境の Secrets の `ROUTINE_FIRE_PORTS_BY_LOGIN` に、ログイン名を鍵にして、その人の並びを足し、配ります（例: `{"dev-a": [ … ], "dev-b": [ … ]}`。[deploy.md](deploy.md)）。配りが、人ごとの秘密の値 `ROUTINE_FIRE_PORTS_<名前>` に分けて入れます。名前は、ログイン名を大文字にし `-` を `_` に替えたものです（例: `dev-a` → `ROUTINE_FIRE_PORTS_DEV_A`。GitHub のログイン名に `_` は使えないので、重ならない）。
+3. Worker の GitHub の環境の Secrets の `ROUTINE_FIRE_PORTS_BY_LOGIN` に、ログイン名を鍵にして、その人の並びを足し、配ります（例: `{"dev-a": [ … ], "dev-b": [ … ]}`。[deploy.md](../runbooks/deploy.md)）。配りが、人ごとの秘密の値 `ROUTINE_FIRE_PORTS_<名前>` に分けて入れます。名前は、ログイン名を大文字にし `-` を `_` に替えたものです（例: `dev-a` → `ROUTINE_FIRE_PORTS_DEV_A`。GitHub のログイン名に `_` は使えないので、重ならない）。
    - 人ごとに `WORKER_SECRET_ROUTINE_FIRE_PORTS_<名前>` で置くと、配りの前に止まります。配りは環境の Secrets をまるごと渡し、GitHub は Secrets の名前（値は伏せる）をステップの頭の公開のログに出すので、名前にログイン名を入れないためです。配りのまとめにも、ログイン名を出しません。
 4. 人を足す・口を替えるときは、`ROUTINE_FIRE_PORTS_BY_LOGIN` のその人の鍵だけを書き換えて配ります。外すときは、その人の鍵を消して配り、Cloudflare の秘密の値も消します（`npx wrangler secret delete ROUTINE_FIRE_PORTS_DEV_A`。配りは秘密の値を消さないため。Cloudflare の文書の「Wrangler will not delete your secrets … unless you run `wrangler secret delete <key>`」）。
 5. 既定の口に控えを足すときは、同じ形の並びを `ROUTINE_FIRE_PORTS_DEFAULT`（環境では `WORKER_SECRET_ROUTINE_FIRE_PORTS_DEFAULT`）に入れます（1 つめは `ROUTINE_FIRE_URL`・`ROUTINE_FIRE_TOKEN` のまま）。そのため、ログイン名が `default` の人は登録できません（`ROUTINE_FIRE_PORTS_BY_LOGIN` の鍵にも使えない）。
@@ -202,7 +202,7 @@ Routine の起動の API は、1 つの口で 1 時間に約 30 回までです�
 | ---------------------- | ---- | ------------------------------------------------------------------------ |
 | `FIRE_PORTS_PER_OWNER` | `3`  | 1 人の口の数の上限（1 から 99 の整数）。合わない値は既定にし、記録に出す |
 
-`FIRE_PORTS_PER_OWNER` は秘密でない任意の設定の値です（`wrangler.jsonc` には書かず、Worker の GitHub の環境に `WORKER_VAR_<名前>` で置く。[deploy.md](deploy.md)）。
+`FIRE_PORTS_PER_OWNER` は秘密でない任意の設定の値です（`wrangler.jsonc` には書かず、Worker の GitHub の環境に `WORKER_VAR_<名前>` で置く。[deploy.md](../runbooks/deploy.md)）。
 
 手元の `wrangler dev` で人ごとの口を試すとき: `wrangler.jsonc` に `secrets` があると、Wrangler は `.dev.vars`・`.env` から、`secrets.required` か `vars` にある名前だけを読み、ほかの名前は捨てます（Cloudflare の文書 [Secrets の「Local development with secrets」](https://developers.cloudflare.com/workers/configuration/secrets/#local-development-with-secrets) の「Undeclared keys that are not in `secrets.required` or `vars` are excluded」。原稿は `cloudflare/cloudflare-docs` の `src/content/partials/workers/secrets-in-dev.mdx`）。そのため、手元では `wrangler.jsonc` の `secrets.required` に試す名前（`ROUTINE_FIRE_PORTS_DEV_A` など）を一時的に足し、値は `.dev.vars`（`.gitignore` 済み）にエディタで書きます。トークンをコマンドの引数（`--var` など）で渡すと、シェルの履歴に残るので使いません。足した名前は commit しません（足したままデプロイすると、その秘密の値が無い限り `wrangler deploy` が止まる）。
 
@@ -232,12 +232,12 @@ Routine のモデルと権限は Routine ごとに決まるので、リファイ
 
 #### リファインメントの Routine と実装の Routine を作る（人の作業）
 
-指示文（`docs/routine-prompt.md`）は 1 つのままです。仕事ごとの違いは、回を取った後に読む手順書（`docs/jobs/`）で分かれています。2 つの Routine で変えるのは、環境とモデルだけです。
+指示文（`docs/routine/prompt.md`）は 1 つのままです。仕事ごとの違いは、回を取った後に読む手順書（`docs/jobs/`）で分かれています。2 つの Routine で変えるのは、環境とモデルだけです。
 
-1. 実装の Routine は、今までどおり作ります（`docs/runbook-live.md` の 2-1・2-2）。
+1. 実装の Routine は、今までどおり作ります（`docs/runbooks/live.md` の 2-1・2-2）。
 2. リファインメントの Routine を、同じ手順でもう 1 つ作ります。違いは次のとおりです。
    - **モデル**: 判断が要るので、上のモデルを選びます。
-   - **指示文**: 実装の Routine と同じ `docs/routine-prompt.md` の「指示文」を貼ります。
+   - **指示文**: 実装の Routine と同じ `docs/routine/prompt.md` の「指示文」を貼ります。
    - **環境**: 実装の Routine と同じ環境変数（`FACTORY_WORKER_URL`・`FACTORY_CLAIM_KEY`・OpenTelemetry の設定・フックの鍵）とネットワークの設定を置きます。ただし、次の「要らない権限」を外した、別の環境にします。
 3. 2 つのトリガーの URL とトークンを、上の形の値に入れて、その人の秘密の値として環境に置きます（「口を登録する手順」の 3）。
 
@@ -277,12 +277,12 @@ Worker は `ROUTINE_FIRE_PORTS_` で始まる環境の値を、`Object.keys(env)
 
 ## Routine に渡すブランチ
 
-`/claim` の答えの `branch` は、次のとおりです（`src/core/naming.ts` の `claimBranch`。名前の設定は `docs/naming.md`）。
+`/claim` の答えの `branch` は、次のとおりです（`src/core/naming.ts` の `claimBranch`。名前の設定は `docs/design/naming.md`）。
 
 1. その Issue の開いている PR があれば、その PR のブランチ（いちばん新しい PR）。直し（`fix`）・レビューの起こし直し（`rereview`）の回は、今ある PR を探せます。
 2. 無ければ、`ISSUE_BRANCH` の先頭の形に、Issue の番号と回の持ち主のログイン名を入れたもの。
 
-PR を作るアカウント（`ROUTINE_PR_AUTHOR`。bot のことがある）の名前は、ブランチに使いません。先頭の形に `{login}` があるのに持ち主が分からないときは、`{login}` を含まない最初の形を使います。`ISSUE_BRANCH` が `{login}` を含む形だけのときは、既定の形（`claude/issue-{issue}`）を後ろに足して読むので（`docs/naming.md`）、渡す名前はいつも設定の形でその Issue に戻ります。
+PR を作るアカウント（`ROUTINE_PR_AUTHOR`。bot のことがある）の名前は、ブランチに使いません。先頭の形に `{login}` があるのに持ち主が分からないときは、`{login}` を含まない最初の形を使います。`ISSUE_BRANCH` が `{login}` を含む形だけのときは、既定の形（`claude/issue-{issue}`）を後ろに足して読むので（`docs/design/naming.md`）、渡す名前はいつも設定の形でその Issue に戻ります。
 
 ## 配る順
 

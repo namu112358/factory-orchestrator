@@ -1,4 +1,4 @@
--- 移る間の一意の索引（*_single）を消し、2 つめのリポジトリの行を入れられるようにする（Issue #135・#367。docs/repositories.md）。
+-- 移る間の一意の索引（*_single）を消し、2 つめのリポジトリの行を入れられるようにする（Issue #135・#367。docs/design/repositories.md）。
 --
 -- 0025_repository.sql は、前の Worker が前の鍵の ON CONFLICT で書けるよう、作り直した表に前の鍵の一意の索引を足した。
 -- この索引は、別のリポジトリの同じ番号（Issue・回・PR・配送の ID・知らせの ID・分）を断るので、2 つめのリポジトリの Worker を

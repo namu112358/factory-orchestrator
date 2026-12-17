@@ -1,6 +1,6 @@
 /**
  * 監視のダッシュボードに載せる JSON を、D1 の行から作る純な関数。D1 を読み、ファイルに書くのは scripts/collect-dashboard.ts。
- * JSON の形は docs/dashboard-data.md。
+ * JSON の形は docs/runbooks/dashboard.md。
  */
 
 /** 見直しの行（queries/dashboard-reviews.sql） */

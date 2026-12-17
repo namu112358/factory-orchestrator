@@ -15,7 +15,7 @@ export type UsageLimitVars = {
 /**
  * 指揮の SQLite の既定の上限。Durable Objects の SQLite の Workers Free の 1 日の上限（読み 5,000,000 行・書き 100,000 行）。
  * 出どころ: https://developers.cloudflare.com/durable-objects/platform/pricing/ と
- * https://developers.cloudflare.com/durable-objects/platform/limits/ （docs/director.md）
+ * https://developers.cloudflare.com/durable-objects/platform/limits/ （docs/design/director.md）
  */
 export const DIRECTOR_USAGE_DEFAULTS: UsageLimits = {
   readLimit: 5_000_000,
