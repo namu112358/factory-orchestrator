@@ -6,14 +6,17 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  allAccountsResting,
   allRestingUntil,
   DEFAULT_ACCOUNT_REST_MINUTES,
   judgeAccountRest,
   parseAccountRest,
+  restNoticeId,
   type AccountRun,
 } from "../../src/core/account-rest.ts";
 import {
   candidatePorts,
+  ownerAccounts,
   parsePortBook,
   pickPort,
   portAccount,
@@ -248,5 +251,62 @@ describe("休みのアカウントの口を飛ばす（restingPorts・pickPort�
       port: "login:dev-b",
     });
     assert.deepEqual(pickPort(b, new Set(), new Map()), { kind: "go", port: "login:dev-b" });
+  });
+});
+
+describe("全部休みの判定（allAccountsResting・ownerAccounts・restNoticeId。Issue #326）", () => {
+  const { book } = parsePortBook(vars);
+
+  it("持ち主の口の帳面のアカウントを集める。account を書いていない口は null・登録の無い人は空", () => {
+    assert.deepEqual(ownerAccounts("dev-a", book), ["a1", "a1", "a2", "a2"]);
+    assert.deepEqual(ownerAccounts("dev-b", book), [null]);
+    assert.deepEqual(ownerAccounts("dev-z", book), []);
+  });
+
+  it("種類ごとの並びがあれば、その並びの口のアカウントも集める（同じ口は重ねない）", () => {
+    const { book: kinds } = parsePortBook({
+      people: [
+        [
+          "DEV_A",
+          JSON.stringify({
+            refine: [{ url: URL_1, token: "t1", account: "r1" }],
+            implement: [{ url: URL_2, token: "t2", account: "i1" }],
+          }),
+        ],
+      ],
+      perOwner: "4",
+    });
+    assert.deepEqual(ownerAccounts("dev-a", kinds), ["r1", "i1"]);
+  });
+
+  it("全部のアカウントに休みの行があるとき真、1 つでも行が無いとき偽", () => {
+    const accounts = ownerAccounts("dev-a", book);
+    assert.equal(allAccountsResting(accounts, new Set(["a1", "a2"])), true);
+    assert.equal(allAccountsResting(accounts, new Set(["a1"])), false);
+    assert.equal(allAccountsResting(accounts, new Set()), false);
+  });
+
+  it("休みの終わりを過ぎていても、行があれば休みとして数える（行の有無だけを見る）", () => {
+    // 行の集まりは account_rests の行そのもの（until は見ない）。終わりを過ぎて試している a1 も休みのまま
+    const rests = [
+      { account: "a1", until: T - MIN },
+      { account: "a2", until: T + REST },
+    ];
+    assert.equal(
+      allAccountsResting(ownerAccounts("dev-a", book), new Set(rests.map((r) => r.account))),
+      true,
+    );
+  });
+
+  it("口が無い・account を書いていない口があるなら偽", () => {
+    assert.equal(allAccountsResting([], new Set(["a1"])), false);
+    assert.equal(allAccountsResting(ownerAccounts("dev-b", book), new Set(["a1"])), false);
+    assert.equal(allAccountsResting(["a1", null], new Set(["a1"])), false);
+  });
+
+  it("知らせの ID は持ち主と全部休みに入った時刻で決まる（既定の口は持ち主を空にする）", () => {
+    assert.equal(restNoticeId("dev-a", T), `account-rest:dev-a:${T}`);
+    assert.equal(restNoticeId(null, T), `account-rest::${T}`);
+    assert.notEqual(restNoticeId("dev-a", T), restNoticeId("dev-a", T + 1));
   });
 });

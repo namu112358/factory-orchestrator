@@ -360,6 +360,28 @@ export function portAccounts(book: PortBook): PortAccounts {
   return accounts;
 }
 
+/**
+ * 持ち主の口の帳面にあるアカウント（Issue #326）。owner: 小文字のログイン名（既定の口は null。account_rests の owner と同じ形）。
+ * 仕事の種類ごとに試す並び（種類の並びがあればそれ、無ければ種類を分けない並び）の口を集める（重ねない）。
+ * account を書いていない口は null として入れる（その口は休みにならない）。登録の無い持ち主は空
+ */
+export function ownerAccounts(owner: string | null, book: PortBook): (string | null)[] {
+  const set = owner === null ? book.fallback : book.people.get(owner);
+  if (set === undefined) return [];
+  const seen = new Set<string>();
+  const accounts: (string | null)[] = [];
+  for (const kind of PORT_KINDS) {
+    const { kind: listKind, slots } = listFor(set, kind);
+    for (const slot of slots) {
+      const name = formatPort({ owner, kind: listKind, index: slot.index });
+      if (seen.has(name)) continue;
+      seen.add(name);
+      accounts.push(slot.account ?? null);
+    }
+  }
+  return accounts;
+}
+
 /** 口の名前から、帳面の中の口を引く（無ければ null） */
 function slotOf(port: string, book: PortBook): PortSlot | null {
   const ref = parsePort(port);

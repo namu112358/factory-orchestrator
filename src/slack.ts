@@ -20,6 +20,8 @@ import {
   noticeResult,
   parseSlackUsers,
   type QueueStats,
+  restDmText,
+  type RestNotice,
   type SqlUsage,
   SLACK_MAX_ATTEMPTS,
   slackUsersBroken,
@@ -58,8 +60,14 @@ export type SlackEnv = Omit<Env, "GITHUB_REPOSITORY"> & {
   GITHUB_READ_TOKEN?: string;
 };
 
-/** DM の知らせを、知らせのキューに送る（指揮が、人の番に入った Issue の知らせを渡す。影のときは呼ばない） */
-export async function sendNotices(env: Env, notices: readonly DmNotice[]): Promise<void> {
+/**
+ * DM の知らせを、知らせのキューに送る（指揮が、人の番に入った Issue の知らせと、アカウントがどれも休みになった知らせ
+ * （Issue #326）を渡す。影のときは呼ばない）
+ */
+export async function sendNotices(
+  env: Env,
+  notices: readonly (DmNotice | RestNotice)[],
+): Promise<void> {
   if (notices.length > 0) await env.SLACK_QUEUE.sendBatch(notices.map((body) => ({ body })));
 }
 
@@ -77,7 +85,7 @@ const defaultDeps = (): SlackDeps => ({
 /** D1 の slack_notices の 1 行の中身（文面は持たない） */
 type NoticeRow = {
   id: string;
-  kind: "dm" | "digest";
+  kind: "dm" | "digest" | "rest";
   issue?: number | null;
   count?: number | null;
   slackId?: string | null;
@@ -371,7 +379,42 @@ async function handleDigest(
 }
 
 /**
- * 人の番の知らせのキューの受け手（DM と毎時のまとめ）。Slack に書けなくても、番の移り・起動・ラベルの写しには関わらない
+ * 持ち主の口のアカウントがどれも休みになった知らせ（Issue #326）。持ち主に DM を 1 通送る。GitHub は読まない。
+ * - 影・トークンが無いときは送らず、送るはずだった知らせを残す（skipped: not-live・no-token）。
+ * - 持ち主なし（既定の口）・SLACK_USERS に対応が無いときは送らない（skipped: no-slack-user。設定の誤りは bad-slack-users）。
+ * - 行の id は知らせの ID（休みのひと続きごと）。配り直しでも 2 通にしない。429・5xx の受け直しは人の番の DM と同じ。
+ */
+async function handleRest(
+  message: Message<unknown>,
+  notice: RestNotice,
+  env: SlackEnv,
+  d: SlackDeps,
+): Promise<void> {
+  const base = { id: notice.id, kind: "rest" as const };
+  const skip = async (detail: string) => {
+    await recordSkipped(env, base, detail, d.now());
+    message.ack();
+  };
+  if (isShadow(env.DIRECTOR_MODE)) return skip("not-live");
+  const token = env.SLACK_BOT_TOKEN;
+  if (!token) return skip("no-token");
+  if (slackUsersBroken(env.SLACK_USERS)) {
+    console.error("SLACK_USERS が読めません（設定の誤り）。休みの知らせを送りません");
+    return skip("bad-slack-users");
+  }
+  const slackId =
+    notice.owner === null
+      ? undefined
+      : parseSlackUsers(env.SLACK_USERS).get(notice.owner.toLowerCase());
+  if (slackId === undefined) return skip("no-slack-user");
+  const text = restDmText({ until: notice.until });
+  const sent = await sendOne(env, token, { ...base, slackId }, text, message.attempts, d);
+  if (sent.kind === "retry") message.retry({ delaySeconds: sent.delaySeconds });
+  else message.ack();
+}
+
+/**
+ * 人の番の知らせのキューの受け手（DM と毎時のまとめ。アカウントの休みの知らせも）。Slack に書けなくても、番の移り・起動・ラベルの写しには関わらない
  * （別のキュー。指揮は知らせを渡すだけ）。D1 に書けない（印を取れない）ときは、後で受け直す。
  */
 export async function handleSlackBatch(
@@ -390,6 +433,7 @@ export async function handleSlackBatch(
     }
     try {
       if (notice.kind === "dm") await handleDm(message, notice, env, d, director);
+      else if (notice.kind === "rest") await handleRest(message, notice, env, d);
       else await handleDigest(message, notice, env, d);
     } catch (error) {
       // D1・指揮に届かない。受け直しの上限なら、キューが黙って捨てる前に、何を捨てたかをログに残して受け取る
