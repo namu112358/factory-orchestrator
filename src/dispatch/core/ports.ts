@@ -481,8 +481,9 @@ export type LimitVars = {
   WIP_LIMIT_TOTAL?: string | undefined;
 };
 
-const count = (raw: string | undefined): number | null | undefined =>
-  envValue(decimalInt(1, 9999), raw);
+const countSchema = decimalInt(1, 9999);
+
+const count = (raw: string | undefined): number | null | undefined => envValue(countSchema, raw);
 
 /** 1 から 9999 の整数だけ。合わない値は使わず既定にする */
 export function parseLimits(vars: LimitVars): { limits: Limits; problems: string[] } {
