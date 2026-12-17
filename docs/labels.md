@@ -19,7 +19,7 @@ PoC のラベルを、本番のリポジトリの新しいラベルの組にそ�
 - **`status:ready` は Issue の状態（整った・着手してよい条件を満たした）で、だれかの許可の印ではない。** 進め方（`implement:auto`・`implement:interactive`）は、整えの回がリスクと難易度で決める（線の引き方は [jobs/refine.md](jobs/refine.md)）。整えの回が終わったら、係が `status:ready` と進め方を 1 度だけ付ける（`refined` なら `implement:auto`、`refined-interactive` なら `implement:interactive`。Issue #353）。付けた後に人が外しても、係は付け直さない。整えの後に人の門は無い。
 - **着手の合図は、`status:ready` と `implement:auto` がそろうこと。** 片方だけでは、実装の待ちに入れない。まだ起動していない待ちの間に片方を外すと、係はその Issue を待ちから外す（係が着手したことのある Issue なら人待ち `missing` にして、足りないラベルを知らせる）。起動した回は止めない（止めるのは `needs:*` か `implement:interactive`）。
 - `needs:answer`・`needs:help`・`implement:interactive` がある Issue は、待ちに入れない・起動しない。人が `needs:*` か `implement:interactive` を付けると、動いている回も止める（次の生存の知らせで降ろす）。
-- **人の番からの戻し方**: 人が `needs:answer`・`needs:help` を外して人待ちが解けると、係は台帳（前の回の仕事と終わり方）と今の姿で、次を決め直す（決め方の順は [plan-engine.md](plan-engine.md)）。係はラベルを付け直さない（`refine` も `status:ready` も）。
+- **人の番からの戻し方**: 人が `needs:answer`・`needs:help` を外して人待ちが解けると、係は台帳（前の回の仕事と終わり方）と今の姿で、次を決め直す（決め方の順は [director.md](director.md) の「形」と、`src/core/plan.ts` の先頭の 8 段）。係はラベルを付け直さない（`refine` も `status:ready` も）。
   - 係の PR が開いていれば、PR の事実で決める（落ちていれば直しの待ち、通っていれば Approve 待ち）。新しい PR は作らない。PR がマージされずに閉じていれば、人待ち（`pr-closed`）。
   - `refine` が付いていれば、整えの待ち。
   - 着手の合図（`status:ready` と `implement:auto`）がそろっていれば、整えの途中でも実装の待ち（合図と `needs:*` の外しの、どちらが先でも同じ結果）。
