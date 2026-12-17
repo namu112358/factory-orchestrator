@@ -1,3 +1,4 @@
+import { parseAccountRest } from "./core/account-rest.ts";
 import {
   parseFireBudget,
   parseFirePortOrder,
@@ -38,6 +39,7 @@ let limitsMemo: { key: string; limits: Limits } | null = null;
 let refineMemo: { key: string | undefined; limit: number } | null = null;
 let budgetMemo: { key: string; budget: FireBudget } | null = null;
 let usageMemo: { key: string; limits: UsageLimits } | null = null;
+let restMemo: { key: string | undefined; restMs: number } | null = null;
 let orderMemo: { key: string | undefined; order: FirePortOrder } | null = null;
 const accountsMemo = new WeakMap<PortBook, PortAccounts>();
 
@@ -161,6 +163,19 @@ export function directorUsageLimitsOf(env: object): UsageLimits {
   for (const problem of problems) console.error(`読み書きの行の設定: ${problem}。既定を使います`);
   usageMemo = { key, limits };
   return limits;
+}
+
+/**
+ * 使用量の上限で休んだアカウントの休みの長さ（ACCOUNT_REST_MINUTES。無ければ 60 分。Issue #308。core/account-rest.ts）
+ */
+export function accountRestMsOf(env: object): number {
+  const raw = str((env as Record<string, unknown>)["ACCOUNT_REST_MINUTES"]);
+  if (restMemo && restMemo.key === raw) return restMemo.restMs;
+  const { restMs, problems } = parseAccountRest(raw);
+  for (const problem of problems)
+    console.error(`アカウントの休みの設定: ${problem}。既定を使います`);
+  restMemo = { key: raw, restMs };
+  return restMs;
 }
 
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
