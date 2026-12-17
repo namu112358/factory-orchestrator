@@ -14,3 +14,5 @@
 | `pr-created` | 起こし直しを終えた                                              |
 | `blocked`    | 人に確かめることがあって止まった（確認事項を Issue に書いた後） |
 | `failed`     | PR が見つからない・続けられない失敗で止まった                   |
+
+`blocked` で終えるときのコメントの形と、`/done` での知らせ方は [questions.md](questions.md) にあります。
