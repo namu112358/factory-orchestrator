@@ -160,6 +160,7 @@
         "release-scopes.json",
         ".mergify.yml",
         ".pullfrog/**",
+        "src/core/web-globals.d.ts",
         "scripts/check-pr-title.ts",
         "scripts/release-config.ts",
         "scripts/release-notes.ts"

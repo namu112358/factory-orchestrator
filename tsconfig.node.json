@@ -24,5 +24,6 @@
     "test/hooks/**/*.ts",
     "scripts/**/*.ts",
     "test/scripts/**/*.ts"
-  ]
+  ],
+  "exclude": ["src/core/web-globals.d.ts"]
 }
