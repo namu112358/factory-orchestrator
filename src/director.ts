@@ -106,6 +106,7 @@ import {
   portBookOf,
   refineLimitOf,
 } from "./ports.ts";
+import { axiomDelta, type AxiomCounts, ZERO_AXIOM_COUNTS } from "./core/axiom.ts";
 import { meterMethods, SQL_USAGE_TABLE, SqlMeter, type SqlExec } from "./sql-meter.ts";
 import { usageDay, usageView, type OpRows, type UsageView } from "./core/sql-usage.ts";
 import {
@@ -747,6 +748,16 @@ export class Director extends DurableObject<Env> {
         since INTEGER NOT NULL,
         PRIMARY KEY (owner, account)
       );
+      -- Axiom へ流した数（Issue #320。1 行だけ。docs/axiom.md）。受け口がキューに入れた件・受け手が送れた件・受け手が諦めた件・
+      -- 1 件の記録だけで上限を超えて入れなかった記録・キューに入れられなかった件。D1 に書かず、ここに持つ（D1 の書き込みを増やさない）
+      CREATE TABLE IF NOT EXISTS axiom_counts (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        enqueued INTEGER NOT NULL DEFAULT 0,
+        sent INTEGER NOT NULL DEFAULT 0,
+        gave_up INTEGER NOT NULL DEFAULT 0,
+        too_large INTEGER NOT NULL DEFAULT 0,
+        enqueue_failed INTEGER NOT NULL DEFAULT 0
+      );
       -- 持ち主の口のアカウントがどれも休みになった「ひと続き」と、その知らせ（Issue #326。core/account-rest.ts の allAccountsResting）。
       -- 持ち主ごとに 1 行。owner: account_rests と同じ（既定の口は ''）・since: 全部休みに入った時刻・id: 知らせの ID
       -- （restNoticeId）・queued: 知らせをキューに渡したら 1（影では送らない記録を積んで 1）。どれかの休みが解けたら行を消す
@@ -1238,6 +1249,49 @@ export class Director extends DurableObject<Env> {
    */
   async sessionRun(sessionId: string): Promise<{ issue: number; run: number } | null> {
     return this.planner.sessionRun(sessionId);
+  }
+
+  /**
+   * Axiom へ流した数に足す（Issue #320。受け口は 1 回の受け取りにつき 1 回、受け手は 1 つの batch につき 1 回呼ぶ）。
+   * 足す分が全部 0 なら書かない。負・整数でない値は 0 として扱う（core の axiomDelta）
+   */
+  async axiomCount(delta: Partial<AxiomCounts>): Promise<void> {
+    const d = axiomDelta(delta);
+    if (Object.values(d).every((v) => v === 0)) return;
+    this.sql.exec(
+      `INSERT INTO axiom_counts (id, enqueued, sent, gave_up, too_large, enqueue_failed)
+       VALUES (1, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET
+         enqueued = enqueued + excluded.enqueued, sent = sent + excluded.sent,
+         gave_up = gave_up + excluded.gave_up, too_large = too_large + excluded.too_large,
+         enqueue_failed = enqueue_failed + excluded.enqueue_failed`,
+      d.enqueued,
+      d.sent,
+      d.gaveUp,
+      d.tooLarge,
+      d.enqueueFailed,
+    );
+  }
+
+  /** Axiom へ流した数（`GET /state` の axiom の元。Issue #320）。まだ 1 度も足していなければ全部 0 */
+  async axiomCounts(): Promise<AxiomCounts> {
+    const row = this.sql
+      .exec<{
+        enqueued: number;
+        sent: number;
+        gave_up: number;
+        too_large: number;
+        enqueue_failed: number;
+      }>("SELECT enqueued, sent, gave_up, too_large, enqueue_failed FROM axiom_counts WHERE id = 1")
+      .toArray()[0];
+    if (!row) return { ...ZERO_AXIOM_COUNTS };
+    return {
+      enqueued: row.enqueued,
+      sent: row.sent,
+      gaveUp: row.gave_up,
+      tooLarge: row.too_large,
+      enqueueFailed: row.enqueue_failed,
+    };
   }
 
   /**

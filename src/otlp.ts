@@ -13,6 +13,8 @@ import {
 } from "./core/otlp.ts";
 import { keepOtelEvent } from "./core/d1-writes.ts";
 import type { IssueTurnEvent } from "./core/github.ts";
+import type { SessionRun } from "./core/axiom.ts";
+import { type AxiomEnv, enqueueAxiom, type SessionLookup } from "./axiom.ts";
 import { DIRECTOR_NAME } from "./director.ts";
 import { handOver } from "./forward.ts";
 import { checkKey } from "./ingest.ts";
@@ -20,8 +22,11 @@ import { rejectJson } from "./rejection.ts";
 import { repositoryOf } from "./repository.ts";
 import { type RunColumn, withRunColumn } from "./run-column.ts";
 
-/** OTLP の受け口が読む設定。OTLP_KEY は任意の秘密の値なので、生成した Env の型には無い（無ければすべて断る） */
-export type OtlpEnv = Env & { OTLP_KEY?: string };
+/**
+ * OTLP の受け口が読む設定。OTLP_KEY は任意の秘密の値なので、生成した Env の型には無い（無ければすべて断る）。
+ * Axiom へ流す設定（AXIOM_*。Issue #320）も任意（1 つでも無ければ流さない。src/axiom.ts）
+ */
+export type OtlpEnv = AxiomEnv & { OTLP_KEY?: string };
 
 /** 本文の大きさの上限（バイト）。超えたら 413 */
 export const MAX_OTLP_BODY = 1024 * 1024;
@@ -229,6 +234,7 @@ async function metricStatement(
  * heartbeat は指揮へ直に渡す（Issue #249。重複は、指揮が 1 分ごとの配送の ID で捨てる）。指揮に届かなければ受け箱に入れ
  * （毎時の Cron が渡し直す）、503 を返す（OTLP の送り手が送り直す。記録は重複として捨てる）。
  * D1 に書けなければ記録を落とし（数をログと partialSuccess に出す）、heartbeat だけを渡す。
+ * Axiom へ流す設定があれば、受けた記録を Axiom へ流すキューにも入れる（src/axiom.ts。Issue #320）。
  */
 export async function handleOtlpLogs(request: Request, env: OtlpEnv): Promise<Response> {
   const read = await readOtlp(request, env);
@@ -238,8 +244,9 @@ export async function handleOtlpLogs(request: Request, env: OtlpEnv): Promise<Re
   if (events === null) return rejectJson("OTLP の logs の形が合いません", 400, "bad-shape");
   if (events === TOO_MANY) return rejectJson("記録が多すぎます", 413, "too-many");
 
+  const lookup = sessionLookup(env);
   const heartbeats = heartbeatsFrom(events, receivedAt);
-  for (const h of await sessionHeartbeats(env, events, receivedAt)) {
+  for (const h of await sessionHeartbeats(lookup, events, receivedAt)) {
     if (!heartbeats.some((x) => x.deliveryId === h.deliveryId)) heartbeats.push(h);
   }
   // 分析に使わない記録（断っていない許可の判定）は書かない（Issue #271。core/d1-writes.ts の keepOtelEvent）
@@ -253,6 +260,8 @@ export async function handleOtlpLogs(request: Request, env: OtlpEnv): Promise<Re
     if (column === "run") statements.push(...sessionIds.map((id) => sessionStatement(env, id)));
     await runInBatches(env, statements);
   });
+  // Axiom へ流す（設定があるときだけ。入れられなくても、答え・生存の印は変えない。Issue #320）
+  await enqueueAxiom(env, "logs", read.input, lookup);
 
   let forwarded = true;
   for (const h of heartbeats) {
@@ -265,25 +274,39 @@ export async function handleOtlpLogs(request: Request, env: OtlpEnv): Promise<Re
 }
 
 /**
+ * セッションの ID から、指揮が知っている回を引く口を作る（1 回の受け取りの間だけ、聞けた答えを覚える。生存の印と Axiom の属性で共用）。
+ * 指揮に聞けなかったときは undefined を返し、覚えない（次に聞いたとき、また聞く）
+ */
+function sessionLookup(env: Env): SessionLookup {
+  const known = new Map<string, SessionRun | null>();
+  const director = env.DIRECTOR.getByName(DIRECTOR_NAME);
+  return async (id) => {
+    if (known.has(id)) return known.get(id);
+    try {
+      const found = await director.sessionRun(id);
+      known.set(id, found);
+      return found;
+    } catch (error) {
+      console.error("セッションの回を指揮に聞けませんでした", error);
+      return undefined;
+    }
+  };
+}
+
+/**
  * Issue と回の属性が無い、生存にする記録（道具の結果・API の呼び出し）を、セッションの ID から、指揮が知っている回の heartbeat にする。
  * 指揮に聞けなかった記録は、heartbeat にしない（記録は残す。次の記録で、また聞く）。
  */
 async function sessionHeartbeats(
-  env: Env,
+  lookup: SessionLookup,
   events: readonly OtelEvent[],
   receivedAt: number,
 ): Promise<{ deliveryId: string; turn: IssueTurnEvent }[]> {
   const out: { deliveryId: string; turn: IssueTurnEvent }[] = [];
-  const director = env.DIRECTOR.getByName(DIRECTOR_NAME);
   for (const ids of sessionsToResolve(events)) {
     for (const id of ids) {
-      let found: { issue: number; run: number } | null;
-      try {
-        found = await director.sessionRun(id);
-      } catch (error) {
-        console.error("セッションの回を指揮に聞けませんでした", error);
-        break;
-      }
+      const found = await lookup(id);
+      if (found === undefined) break;
       if (!found) continue;
       out.push({
         deliveryId: heartbeatDeliveryId(found.issue, found.run, receivedAt),
@@ -298,7 +321,10 @@ async function sessionHeartbeats(
   return out;
 }
 
-/** POST /otlp/v1/metrics: メトリクスの点を D1 の otel_metrics に残す（同じ点の 2 回めは捨てる。D1 に書けなければ落とす） */
+/**
+ * POST /otlp/v1/metrics: メトリクスの点を D1 の otel_metrics に残す（同じ点の 2 回めは捨てる。D1 に書けなければ落とす）。
+ * Axiom へ流す設定があれば、Axiom へ流すキューにも入れる（Issue #320）
+ */
 export async function handleOtlpMetrics(request: Request, env: OtlpEnv): Promise<Response> {
   const read = await readOtlp(request, env);
   if ("response" in read) return read.response;
@@ -312,6 +338,7 @@ export async function handleOtlpMetrics(request: Request, env: OtlpEnv): Promise
       await Promise.all(points.map((p) => metricStatement(env, p, receivedAt, column))),
     ),
   );
+  await enqueueAxiom(env, "metrics", read.input, sessionLookup(env));
   return json(partial("rejectedDataPoints", dropped));
 }
 
@@ -364,7 +391,7 @@ async function spanStatement(
 /**
  * POST /otlp/v1/traces: スパンを D1 の otel_spans に 1 行ずつ残す（同じスパンの 2 回めは捨てる）。
  * 鍵・本文の種類・大きさの確かめ方は logs と同じ。スパンから指揮へは何も渡さない（生存は logs から渡す）。
- * D1 に書けなければ落とす（数をログと partialSuccess に出す）。
+ * D1 に書けなければ落とす（数をログと partialSuccess に出す）。Axiom へ流す設定があれば、キューにも入れる（Issue #320）。
  */
 export async function handleOtlpTraces(request: Request, env: OtlpEnv): Promise<Response> {
   const read = await readOtlp(request, env);
@@ -379,6 +406,7 @@ export async function handleOtlpTraces(request: Request, env: OtlpEnv): Promise<
       await Promise.all(spans.map((s) => spanStatement(env, s, receivedAt, column))),
     ),
   );
+  await enqueueAxiom(env, "traces", read.input, sessionLookup(env));
   // ExportTraceServiceResponse（全部受けたら partialSuccess は無し）
   return json(partial("rejectedSpans", dropped));
 }

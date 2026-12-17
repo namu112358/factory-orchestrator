@@ -187,6 +187,8 @@ describe("動きの分け方（Issue #309）", () => {
     assert.equal(directorOpOf("endLabel"), "label");
     assert.equal(directorOpOf("claim"), "routine");
     assert.equal(directorOpOf("queueStats"), "digest");
+    assert.equal(directorOpOf("axiomCount"), "axiom");
+    assert.equal(directorOpOf("axiomCounts"), "axiom");
     assert.equal(directorOpOf("reviewerPermission"), "other");
     assert.equal(directorOpOf("flushSafely"), null);
     assert.equal(directorOpOf("toString"), null, "Object の prototype の名前は知らない名前");
