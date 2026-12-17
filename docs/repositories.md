@@ -122,6 +122,12 @@ npx wrangler secret put GITHUB_WEBHOOK_SECRET -c wrangler.second.local.jsonc
 
 GitHub のトークンは、そのリポジトリだけに権限のあるものにします。
 
+Worker が読む秘密の値・変数の名前と、要るかどうか（`required`・`optional`）・用途の一覧は、`src/core/env-names.ts` の表 1 か所にあります（Issue #323）。入れた後、鍵のある `GET /state` の `missingEnv` で、値の入っていない名前を確かめます（`required`: 必ず要るもの・`optional`: 機能を使うときだけ要るか既定の値があるもの。名前だけで、値は出ません。空の文字列は無いとみなします）。`required` が空なら、必ず要る秘密の値はそろっています。人ごとの `ROUTINE_FIRE_PORTS_<ログイン名>` は名前が変わるので、判定に入りません。`GET /health` には出しません（鍵なしの公開 URL のため）。
+
+```bash
+curl -sS -H "Authorization: Bearer $STATE_READ_KEY" https://<Worker の URL>/state | jq .missingEnv
+```
+
 ### Webhook と Routine の環境
 
 - 2 つめのリポジトリの Webhook の送り先を、2 つめの Worker の `/github` にします（Secret は、その Worker の `GITHUB_WEBHOOK_SECRET`）。出来事の選び方は README の「GitHub の Webhook を置く」と同じです。
@@ -138,4 +144,5 @@ npx wrangler deploy -c wrangler.second.local.jsonc
 ## 問い合わせで絞る・分ける（`queries/`）
 
 - 1 行が Issue・回・PR などの問い合わせ（`approval-waits`・`ignored-events`・`otel-*`・`plan-durations-by-issue`・`rejections`・`rebuild-*`・`review-fix-by-issue`（#199））は、出す列の頭に `repository` を足し、リポジトリごとに分けて出します。1 つのリポジトリだけを見るときは、`SELECT * FROM (問い合わせ) WHERE repository = 'owner/name'` で絞ります。
+- D1 の書き込みの量（`d1-writes-by-day`・`otel-events-by-name`・`GET /state` の `d1Writes`。#271。[d1-writes.md](d1-writes.md)）は、リポジトリで分けず、D1 全体で数えます（1 日の書き込みの上限を、リポジトリをまたいで共有するため）。`otel-events-by-name` は `otel-*` の中で、これだけが `repository` の列を出しません。
 - 全体を 1 つの数にまとめる問い合わせ（`double-launch`・`empty-launch-ratio`・`inbox-backlog`・`phase-durations`・`phase-durations-by-task`・`plan-durations-by-phase`・`ready-to-launch`・`stop-reasons`）は、頭の `scope` の `'*'` を `'owner/name'` に替えると、そのリポジトリだけに絞ります（`'*'` のままなら全部）。Issue をまたいで数えるときも、Issue はリポジトリと組で数えます（別のリポジトリの同じ番号を 1 つにしない）。`phase-durations*`・`plan-durations-by-phase` は、いちばん長かった Issue のリポジトリ（`max_repository`）も出します。

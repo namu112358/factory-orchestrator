@@ -2,6 +2,7 @@ import { handleAxiomBatch } from "./axiom.ts";
 import { handleBoard } from "./board.ts";
 import { queueKind } from "./core/queues.ts";
 import { handleFireBatch, handleGithubSyncBatch } from "./dispatch.ts";
+import { readRowids } from "./d1-usage.ts";
 import { forwardPendingSafely } from "./forward.ts";
 import { handleHealth } from "./health.ts";
 import { handleGithub, handleSignal } from "./ingest.ts";
@@ -58,11 +59,16 @@ export default {
   },
 
   /**
-   * 毎時: まだ指揮に渡せていない出来事を渡し直し、開いている Issue と台帳の Issue を見直しに積む（src/reconcile.ts）。
+   * 毎時: 表ごとの rowid の最大を読み（1 日の書き込みの見積もりの目印。src/d1-usage.ts）、まだ指揮に渡せていない出来事を渡し直し、開いている Issue と台帳の Issue を見直しに積む（src/reconcile.ts）。
    * 続けて、人待ちの Issue を人ごとにまとめて Slack に出す（src/slack.ts。失敗しても突き合わせの記録は残す）
    */
   async scheduled(controller, env): Promise<void> {
     const startedAt = Date.now();
+    // 1 日の書き込みの見積もりの目印（表ごとの rowid の最大）を、書く前に読む（Issue #271。読めなければ残さない）
+    const rowids = await readRowids(env.DB).catch((error: unknown) => {
+      console.error("表ごとの rowid を読めませんでした", error);
+      return null;
+    });
     // 渡し直しが落ちても（受け箱を読めないなど）、突き合わせは続ける（Issue #249）
     const forward = await forwardPendingSafely(env);
     const result = await runReconcile(env);
@@ -77,7 +83,7 @@ export default {
       console.error("人待ちのまとめを出せませんでした", error);
     }
     try {
-      await recordReconcile(env, controller.scheduledTime, startedAt, result, forward);
+      await recordReconcile(env, controller.scheduledTime, startedAt, result, forward, rowids);
     } catch (error) {
       // D1 に書けなくても、突き合わせ（見直しに積む）は済んでいる。記録は落とす（Issue #249）
       console.error("突き合わせの記録を D1 に書けませんでした", error);
