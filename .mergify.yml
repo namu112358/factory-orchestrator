@@ -54,3 +54,20 @@ queue_rules:
       - author=namu112358
       - check-success=@github-actions/check
       - check-success=@pullfrog/pullfrog-approval
+
+# 衝突を PR の出来事にする。土台が進んで衝突しても GitHub は Webhook を出さないので、PR を購読しているセッションは起きない
+# （Issue #311 の調べ）。Mergify が衝突を見つけたらコメントし、購読しているセッションに届く出来事にする。
+# 条件は、上の門と同じく係の PR に絞る。
+# queue の動作は使わない（列に入らなかった形。Issue #76）。
+pull_request_rules:
+  - name: 係の PR が土台と衝突したら、PR にコメントする
+    conditions:
+      - conflict
+      - -closed
+      - base=main
+      - head~=^claude/issue-
+      - head-repo-full-name=namu112358/poc-routines-metrics-20261215
+      - author=namu112358
+    actions:
+      comment:
+        message: "この PR は土台（main）と衝突しています。main を取り込んで衝突を解くまで、CI は動かず、マージの列にも入りません。"

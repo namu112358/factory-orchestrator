@@ -114,6 +114,8 @@ export type MergifyConfig = {
   /** queue_rules の default */
   queue: { name: string; mergeMethod: string; keys: string[]; queue: string[]; merge: string[] };
   queueCount: number;
+  /** pull_request_rules（衝突を知らせる規則だけ。無ければ null） */
+  rules: { name: string; conditions: string[]; actions: string[]; message: string }[] | null;
 };
 
 /** 形が違えば投げる */
@@ -131,6 +133,9 @@ export function readMergify(source: string): MergifyConfig {
   if (!Array.isArray(rules)) throw new Error("queue_rules が並びでない");
   const rule = rules.find((r) => isMap(r) && r.name === "default");
   if (!isMap(rule)) throw new Error("queue_rules に default が無い");
+  const prRules = root.pull_request_rules;
+  if (prRules !== undefined && !Array.isArray(prRules))
+    throw new Error("pull_request_rules が並びでない");
   return {
     top: Object.keys(root),
     protection: {
@@ -147,6 +152,19 @@ export function readMergify(source: string): MergifyConfig {
       merge: strings(rule.merge_conditions, "merge_conditions"),
     },
     queueCount: rules.length,
+    rules:
+      prRules === undefined
+        ? null
+        : prRules.map((r, i) => {
+            if (!isMap(r) || !isMap(r.actions)) throw new Error(`pull_request_rules[${i}] の形`);
+            const comment = r.actions.comment;
+            return {
+              name: String(r.name),
+              conditions: strings(r.conditions, `pull_request_rules[${i}].conditions`),
+              actions: Object.keys(r.actions),
+              message: isMap(comment) && typeof comment.message === "string" ? comment.message : "",
+            };
+          }),
   };
 }
 

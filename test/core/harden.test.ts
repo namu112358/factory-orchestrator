@@ -95,12 +95,20 @@ function checkGates(c: MergifyConfig): void {
     auto: c.autoMerge,
     queue: c.queue.queue,
     merge: c.queue.merge,
+    conflict: c.rules?.[0]?.conditions ?? [],
   };
   assert.deepEqual(
     c.top.toSorted(),
-    ["merge_protections", "merge_protections_settings", "queue_rules"],
+    ["merge_protections", "merge_protections_settings", "pull_request_rules", "queue_rules"],
     "一番上の鍵",
   );
+  // 衝突を知らせる規則は 1 つで、コメントだけ（queue の動作は使わない。Issue #76）
+  assert.equal(c.rules?.length, 1, "pull_request_rules の規則は 1 つ");
+  assert.deepEqual(c.rules[0].actions, ["comment"], "衝突の規則の動作");
+  assert.notEqual(c.rules[0].message, "", "衝突の規則のコメントの文");
+  for (const gate of ["conflict", "-closed"]) {
+    assert.ok(sections.conflict.includes(gate), `conflict: ${gate}`);
+  }
   assert.equal(c.protectionCount, 1, "merge_protections の規則は 1 つ");
   assert.equal(c.queueCount, 1, "列は 1 つ");
   assert.equal(c.queue.mergeMethod, "squash");
@@ -119,7 +127,7 @@ function checkGates(c: MergifyConfig): void {
   );
   assert.equal(repos.size, 1, "リポジトリの名前は 1 つ");
   // 規則の対象・自分で列に入れる・列に入れる: 元のブランチ・係のブランチの名前（列に入れる 2 つは draft を除く）
-  for (const name of ["protect", "auto", "queue"] as const) {
+  for (const name of ["protect", "auto", "queue", "conflict"] as const) {
     for (const gate of ["base=main", "head~=^claude/issue-"]) {
       assert.ok(sections[name].includes(gate), `${name}: ${gate}`);
     }
@@ -146,7 +154,7 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
   });
 
   it("pull_request_rules の queue の動作は使わない（列に入らなかった形。Issue #76）", () => {
-    assert.doesNotMatch(source, /^pull_request_rules:/m);
+    assert.doesNotMatch(source, /^\s+queue:/m);
   });
 
   it("どの条件の行を 1 つ消しても、確かめが落ちる", () => {
