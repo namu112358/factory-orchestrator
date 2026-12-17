@@ -53,7 +53,7 @@ Issue が人の番に入ったら、対応する人に DM を送ります。1 �
 - Slack が 429 を返したら `Retry-After` を待って受け直します。5xx・通信の失敗は間を空けて受け直します。やり直しても無駄な答え（`channel_not_found`・`not_in_channel`・`invalid_auth` など）と、受け直しの上限（20 回）では、あきらめて D1 に残します。
 - `DIRECTOR_MODE` が `live` でないとき・`SLACK_BOT_TOKEN` が無いときは、Slack を呼ばず、送るはずだった中身（宛先の種類・Issue の番号・理由。まとめは件数）だけを D1 に残します。
 
-## D1 の記録（`slack_notices`。`migrations/0018_slack_notices.sql`・`0029_rest_notice.sql`）
+## D1 の記録（`slack_notices`。`migrations/0018_slack_notices.sql`・`0029_rest_notice.sql`・`0032_slack_message_ref.sql`）
 
 1 通を 1 行に残します。文面・題・トークンは残しません。
 
@@ -68,6 +68,8 @@ Issue が人の番に入ったら、対応する人に DM を送ります。1 �
 | `detail`      | `skipped` の理由（`not-live`・`no-token`・`left`・`bad-slack-users`・`no-slack-user`・`no-channel`・`closed`・`github`）              |
 | `http_status` | 最後に受けた Slack の応答の状態                                                                                                       |
 | `slack_error` | Slack の答えの `error` の語                                                                                                           |
+| `channel`     | 送った人の番の DM の会話の ID（後から DM を書き換えるため。`digest`・`rest`・答えに無いときは NULL）                                  |
+| `ts`          | 送った人の番の DM の時刻の印（`channel` と同じ。Issue #430）                                                                          |
 | `attempts`    | Slack を呼んだ回数                                                                                                                    |
 | `at`          | 結果が決まった時刻                                                                                                                    |
 
@@ -91,8 +93,9 @@ Issue が人の番に入ったら、対応する人に DM を送ります。1 �
 5. 知らせのキューを作ります: `npx wrangler queues create routines-metrics-slack`。
 6. D1 のマイグレーション（`0018_slack_notices.sql`）を当ててから、Worker をデプロイします（順を逆にすると、表が無い間の知らせは受け直しの上限の後に捨てられ、Worker のログにだけ残ります）。
 7. どのアカウントも休みになった知らせ（Issue #326）を含む Worker を配る前に、D1 のマイグレーション `0029_rest_notice.sql`（`slack_notices.kind` に `rest` を足す作り直し）を当てます。順を逆にすると、`rest` の行の書き込みが CHECK で落ちます（影の記録は指揮の送り待ちに残って書き直され、受け手の知らせは受け直しの上限の後にログにだけ残る）。
+8. 送った DM の `channel`・`ts` を残す Worker（Issue #430）を配る前に、D1 のマイグレーション `0032_slack_message_ref.sql`（`slack_notices` に `channel`・`ts` を足し、押しの鍵の表 `slack_actions` を作る）を当てます。順を逆にすると、結果を書く `UPDATE` が列の無い表に当たって落ち、DM は送られますが `sent` の記録が欠けます。
 
-8. DM をリンクのボタンにした Worker（Issue #402）を配った後、実際の Slack で人の番の DM を 1 通受け、「Issue を開く」「PR を開く」のボタンに警告の印が出ないか・押して開けるかを確かめます（App の「Interactivity & Shortcuts」を切ったままのとき）。印が出ても、mrkdwn のリンクには戻しません（Slack の受け口（Issue #404）を入れれば消える見込み）。
+9. DM をリンクのボタンにした Worker（Issue #402）を配った後、実際の Slack で人の番の DM を 1 通受け、「Issue を開く」「PR を開く」のボタンに警告の印が出ないか・押して開けるかを確かめます（App の「Interactivity & Shortcuts」を切ったままのとき）。印が出ても、mrkdwn のリンクには戻しません（Slack の受け口（Issue #404）を入れれば消える見込み）。
 
 DM の宛先を決めるために、受け手は GitHub の Issue を 1 件読みます（`GITHUB_READ_TOKEN`。無ければ `GITHUB_WRITE_TOKEN`）。毎時のまとめは、突き合わせ（`GITHUB_READ_TOKEN` が要る）が読んだ一覧を使います。
 

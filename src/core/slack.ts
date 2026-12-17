@@ -641,6 +641,18 @@ export function slackError(body: unknown): string | null {
   return typeof e === "string" && /^[a-z0-9_]{1,64}$/.test(e) ? e : null;
 }
 
+/** 送った DM を後から書き換えるための宛先と時刻の印。ok で、どちらも空でない文字列のときだけ返す */
+export type SlackMessageRef = { channel: string; ts: string };
+
+export function slackMessageRef(body: unknown): SlackMessageRef | null {
+  const r = obj(body);
+  if (r?.ok !== true) return null;
+  const { channel, ts } = r;
+  return typeof channel === "string" && channel !== "" && typeof ts === "string" && ts !== ""
+    ? { channel, ts }
+    : null;
+}
+
 /** `chat.postMessage` は 200 でも ok が false なら失敗 */
 export function classifySlack(
   status: number,

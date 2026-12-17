@@ -130,7 +130,11 @@ class FakeSlack {
       const answer = this.answers.shift();
       if (answer) return answer();
       this.posts.push({ channel: body.channel, text: body.text, blocks: body.blocks, auth });
-      return Response.json({ ok: true });
+      return Response.json({
+        ok: true,
+        channel: dmChannel(body.channel),
+        ts: `${this.posts.length}.000100`,
+      });
     }
     if (/\/repos\/[^/]+\/[^/]+\/issues\/comments\/\d+$/.test(url))
       return this.github.fetch(input, init);
@@ -154,6 +158,9 @@ class FakeSlack {
     });
   }
 }
+
+/** chat.postMessage は、利用者の ID に送ると、DM の会話の ID（D で始まる）を答えに返す */
+const dmChannel = (id: string) => id.replace(/^U/, "D");
 
 let messageSeq = 0;
 /** 知らせのキューの受け手に 1 つの batch を渡し、受け取り・受け直しの結果を返す */
@@ -199,6 +206,16 @@ const rows = async (where: string, ...binds: unknown[]) =>
     await env.DB.prepare(
       `SELECT id, kind, issue, count, slack_id, reason, result, detail, http_status, slack_error, attempts
        FROM slack_notices WHERE ${where} ORDER BY id`,
+    )
+      .bind(...binds)
+      .all()
+  ).results;
+
+/** 後から書き換えるために残した、送った DM の宛先と時刻の印 */
+const refs = async (where: string, ...binds: unknown[]) =>
+  (
+    await env.DB.prepare(
+      `SELECT id, kind, result, channel, ts FROM slack_notices WHERE ${where} ORDER BY id`,
     )
       .bind(...binds)
       .all()
@@ -478,6 +495,74 @@ describe("人の番に入ったときの DM", () => {
 
 /** 人待ちの再通知の知らせだけ */
 const reminders = (notices: DmNotice[]) => notices.filter((n) => n.remind === true);
+
+describe("送った DM の channel と ts を残す（Issue #430）", () => {
+  const dm = (id: string, issue: number): DmNotice => ({
+    kind: "dm",
+    id,
+    issue,
+    reason: "help",
+    pr: null,
+  });
+
+  it("人の番の DM を送ると、その行に答えの channel と ts が入る", async () => {
+    const fake = new FakeSlack();
+    fake.issue(431, { assignees: ["alice", "bob"] });
+    const result = await deliver(fake, [dm("ref-431", 431)], slackEnv());
+    expect(result.explicitAcks).toHaveLength(1);
+    expect(await refs("id LIKE 'ref-431:%'")).toEqual([
+      { id: "ref-431:U0AAAAAAA", kind: "dm", result: "sent", channel: "D0AAAAAAA", ts: "1.000100" },
+      { id: "ref-431:U0BBBBBBB", kind: "dm", result: "sent", channel: "D0BBBBBBB", ts: "2.000100" },
+    ]);
+  });
+
+  it("答えに channel・ts が無い・形が合わないときも sent で残り、channel・ts は NULL", async () => {
+    const fake = new FakeSlack();
+    fake.answers.push(
+      () => Response.json({ ok: true }),
+      () => Response.json({ ok: true, channel: "", ts: 1700000000 }),
+      () => new Response("ok", { status: 200 }),
+    );
+    for (const [i, issue] of [432, 433, 434].entries()) {
+      fake.issue(issue, { assignees: ["alice"] });
+      await deliver(fake, [dm(`ref-${issue}`, issue)], slackEnv(), i + 1);
+    }
+    expect(await refs("id IN (?, ?)", "ref-432:U0AAAAAAA", "ref-433:U0AAAAAAA")).toEqual([
+      { id: "ref-432:U0AAAAAAA", kind: "dm", result: "sent", channel: null, ts: null },
+      { id: "ref-433:U0AAAAAAA", kind: "dm", result: "sent", channel: null, ts: null },
+    ]);
+    // 本文が JSON として読めない 200 は、今までどおり送れなかったとする（classifySlack の判定は変えない）
+    expect(await refs("id = ?", "ref-434:U0AAAAAAA")).toEqual([
+      { id: "ref-434:U0AAAAAAA", kind: "dm", result: "gave-up", channel: null, ts: null },
+    ]);
+  });
+
+  it("まとめと休みの DM は、答えに channel・ts があっても残さない", async () => {
+    const fake = new FakeSlack();
+    const digestNotice: DigestNotice = {
+      kind: "digest",
+      id: digestId(Date.UTC(2031, 0, 8, 3)),
+      at: T0,
+      count: 1,
+      groups: [
+        { login: "alice", total: 1, items: [{ issue: 1, title: "t", reason: "help", since: T0 }] },
+      ],
+    };
+    const restNotice: RestNotice = {
+      kind: "rest",
+      id: "account-rest:alice:430",
+      owner: "alice",
+      until: T0 + HOUR,
+    };
+    const result = await deliver(fake, [digestNotice, restNotice], slackEnv());
+    expect(result.explicitAcks).toHaveLength(2);
+    expect(fake.posts.map((p) => p.channel)).toEqual([CHANNEL, "U0AAAAAAA"]);
+    expect(await refs("id IN (?, ?)", restNotice.id, digestNotice.id)).toEqual([
+      { id: restNotice.id, kind: "rest", result: "sent", channel: null, ts: null },
+      { id: digestNotice.id, kind: "digest", result: "sent", channel: null, ts: null },
+    ]);
+  });
+});
 
 describe("どのアカウントも休みになった知らせ（Issue #326）", () => {
   const rest = (id: string, owner: string | null): RestNotice => ({
