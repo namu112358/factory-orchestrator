@@ -22,7 +22,13 @@ export type RoutinePort = { url: string; token: string };
  * 並びの中の 1 つの口。index: 値（JSON）の中の位置（0 から。既定の口の並びは ROUTINE_FIRE_URL が 0、控えの 1 番めが 1）。
  * 口の名前の番号（`#<index + 1>`）はこの位置から作るので、形の合わない口を飛ばしても、D1 の番号と JSON の中の位置がずれない
  */
-export type PortSlot = { index: number; port: RoutinePort };
+export type PortSlot = { index: number; port: RoutinePort; account?: string };
+
+/**
+ * 口のアカウントの名前（Issue #306）。設定で付ける短い名前（実物のアカウント名ではない）。英数字で始まる、英数字・`-`・`_` の 1 から 32 文字。
+ * 同じ名前の口は、起動の回数をアカウントの段（FIRE_LIMIT_PER_ACCOUNT）で合わせて数える
+ */
+export const ACCOUNT_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
 
 /**
  * 口の種類（Issue #129）。refine: リファインメント（仕事 refine）・implement: 実装・直し・レビューの起こし直し
@@ -118,16 +124,26 @@ function fireUrl(v: unknown): string | null {
   }
 }
 
+/** 1 組の値をオブジェクトとして読む（オブジェクトでなければ null） */
+const entryOf = (v: unknown): Record<string, unknown> | null =>
+  typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+
 /** 1 つの口の形（url は https・token は空でない）。合わなければ null */
 function routinePort(v: unknown): RoutinePort | null {
-  const entry =
-    typeof v === "object" && v !== null && !Array.isArray(v)
-      ? (v as Record<string, unknown>)
-      : null;
+  const entry = entryOf(v);
   const url = fireUrl(entry?.["url"]);
   const token = entry?.["token"];
   if (url === null || typeof token !== "string" || token.trim() === "") return null;
   return { url, token: token.trim() };
+}
+
+/**
+ * 1 組の値の `account`（Issue #306）。無ければ undefined・形の合わない名前は null（「名前無し」として扱い、設定の誤りにする）
+ */
+function accountOf(v: unknown): string | null | undefined {
+  const raw = entryOf(v)?.["account"];
+  if (raw === undefined) return undefined;
+  return typeof raw === "string" && ACCOUNT_NAME.test(raw) ? raw : null;
 }
 
 /**
@@ -156,7 +172,12 @@ function parseItems(
       problems.push(`${what}の ${i + 1} 番めの口の形が合いません`);
       return;
     }
-    slots.push({ index, port });
+    const account = accountOf(item);
+    if (account === null) {
+      // 名前そのものは記録に出さない。口は使い、アカウントの段では数えない
+      problems.push(`${what}の ${i + 1} 番めの口のアカウントの名前の形が合いません`);
+    }
+    slots.push(typeof account === "string" ? { index, port, account } : { index, port });
   });
   return { slots, problems };
 }
@@ -172,6 +193,7 @@ function isKindForm(v: unknown): v is Partial<Record<PortKind, unknown>> {
  * 口の値を読む。形は 3 つ:
  * - 並び `[{ "url": "https://…/fire", "token": "…" }, …]`・1 組だけ `{ "url": …, "token": … }`: 種類を分けない（shared）
  * - 種類ごとの並び `{ "refine": [...], "implement": [...] }`（Issue #129。片方だけでもよい。各種類も 1 組だけで書ける）
+ * 1 組ごとに、任意の `account`（アカウントの名前。Issue #306）を書ける。形の合わない名前は名前無しにし、problems に理由を残す。
  * 上限は並びごと（種類ごと）に数える。sharedOffset: 種類を分けない並びの 1 番めの位置（既定の控えは 1）。
  * JSON として読めなければ、種類を分けない空の並び（使える口が無い）にする
  */
@@ -307,6 +329,32 @@ export function candidatePorts(owner: string | null, job: Job, book: PortBook): 
   const who = own === undefined ? null : key;
   const { kind, slots } = listFor(set, portKindOf(job));
   return slots.map(({ index }) => formatPort({ owner: who, kind, index }));
+}
+
+/** 口の名前 → アカウントの名前の引き（Issue #306）。アカウントの名前の無い口は入れない */
+export type PortAccounts = ReadonlyMap<string, string>;
+
+/**
+ * 口の帳面から、口の名前 → アカウントの名前の引きを作る（人の口も既定の口も。種類ごとの並びの口も）。
+ * 口の名前は candidatePorts と同じ形（formatPort）
+ */
+export function portAccounts(book: PortBook): PortAccounts {
+  const accounts = new Map<string, string>();
+  const add = (owner: string | null, set: PortSet) => {
+    const lists: [PortKind | null, readonly PortSlot[] | null | undefined][] = [
+      [null, set.shared],
+      ...PORT_KINDS.map((k): [PortKind, readonly PortSlot[] | undefined] => [k, set.kinds[k]]),
+    ];
+    for (const [kind, slots] of lists) {
+      for (const slot of slots ?? []) {
+        if (slot.account !== undefined)
+          accounts.set(formatPort({ owner, kind, index: slot.index }), slot.account);
+      }
+    }
+  };
+  for (const [owner, set] of book.people) add(owner, set);
+  add(null, book.fallback);
+  return accounts;
 }
 
 /** 口の名前から、起動の URL とトークンを引く（無ければ null） */
