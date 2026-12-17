@@ -35,6 +35,10 @@ import { rejectJson } from "./rejection.ts";
  * D1 の書き込みの数は d1 にもあるが、範囲と単位が違う: d1.writtenThisHour は、指揮が送り待ちからこの時間帯に D1 へ流した
  * 文（statement）の数で、1 時間の上限（rowsPerHour）と比べるためのもの（索引の行は数えない。受け口・Cron の書き込みは入らない）。
  * d1Writes.writes は、1 日の上限と比べる、D1 全体の「表の行 + 索引の行」の見積もり。
+ * catchUp: 書けない状態（D1 に書けない・書く量の絞り）から戻ったときの追いつき（Issue #327。docs/director.md）。pending: まだ使って
+ * いない追いつき待ちの印（cause・書けなくなった時刻 since・戻った時刻 at。無ければ null）・last: 最後の追いつきの結果（見直しに
+ * 積んだ数 swept・開いている Issue の一覧を読めたか sweepStatus・since 以降に失敗した Webhook の配達の数 dropped（読めなければ
+ * null）・読み切ったか complete・読めなかった理由 unreadable（no-token・forbidden・not-found・ambiguous・api-error）。無ければ null）。
  * missingEnv: Worker が読む秘密の値・変数のうち、値の入っていない名前（Issue #323。required: 必ず要るもの・optional: 機能を使うときだけ
  * 要るか既定の値があるもの。どちらも名前の順。表と判定は src/core/env-names.ts）。名前だけを返し、値・値の長さ・値の一部は返さない。
  * 空の文字列は無いとみなす。人ごとの ROUTINE_FIRE_PORTS_<ログイン名> は判定に入れない。指揮には聞かない（Worker の env だけで決める）。
@@ -67,6 +71,7 @@ export async function handleState(request: Request, env: Env): Promise<Response>
   const fireAccounts = await read("fireAccounts", () => director.fireAccounts());
   const d1 = await read("d1", () => director.d1Status());
   const sqlUsage = await read("sqlUsage", () => director.sqlUsage());
+  const catchUp = await read("catchUp", () => director.catchUpStatus());
   const waits = new Map((limits?.waits ?? []).map((w) => [`${w.issue}/${w.run}`, w.wait]));
   return Response.json({
     ...(plan === undefined
@@ -85,6 +90,7 @@ export async function handleState(request: Request, env: Env): Promise<Response>
     firePortOrder: firePortOrderOf(env),
     ...(d1 === undefined ? {} : { d1 }),
     ...(sqlUsage === undefined ? {} : { sqlUsage }),
+    ...(catchUp === undefined ? {} : { catchUp }),
     d1Writes: await d1UsageSafely(env, Date.now()),
     missingEnv: missingEnv(presentEnvNames(env as unknown as Record<string, unknown>)),
     unavailable,

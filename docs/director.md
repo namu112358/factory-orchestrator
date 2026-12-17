@@ -174,13 +174,13 @@ Routine が動いている間に人が止めたら（`needs:*` を付けた・`i
 
 ### 毎時の突き合わせ
 
-開いている Issue の一覧だけを読み、次の Issue を急がない見直しに積みます（`src/reconcile.ts` の `sweepIssues` と、指揮の `planSweep`）。
+開いている Issue の一覧だけを読み、次の Issue を急がない見直しに積みます（`src/sweep.ts` の `sweepIssues`・`readSweep` と、指揮の `planSweep`。読み方は、書けない状態から戻ったときの追いつき（下の「書けない状態から戻ったときの追いつき」）と同じ）。
 
 - 台帳に終わっていない回・解いていない人待ちがある Issue
 - 前の見直しで、終わり・人が進めている以外だった Issue（レビュー待ち・Approve 待ちなど。マージ・閉じたの Webhook が落ちても拾う）
 - 開いていて、合図のラベル（`refine`、または `status:ready` と `implement:auto`）か、係が書くラベル（`status:in-progress`・`needs:*`）がある Issue
 
-- 網（Issue #202）: 直近 1 時間に、自分のリポジトリ（`github_events.repository`）で Issue の出来事（受け口で捨てた `ignored` の出来事を除く）を受けたのに、その Issue の最後の出来事より後の見直しの記録（`plan_shadow` の `engine = plan`・同じリポジトリ）が無い Issue。ラベルで拾われない Issue（係のラベルの無い、人が進めている Issue など）でも拾い、指揮に届かなかった合図や、見直しの前に落ちた合図を見直します。D1 から読むのは `src/reconcile.ts` の `readNetIssues`、ラベルで拾った Issue と合わせて上限（`NET_LIMIT`。50 件）で切るのは `src/core/reconcile.ts` の `withNet` です。網から足すのは古い出来事の順に上限まで。超えた分は、その回の記録（`reconcile_runs.detail`）に件数を書き、次の回に任せます。
+- 網（Issue #202）: 直近 1 時間に、自分のリポジトリ（`github_events.repository`）で Issue の出来事（受け口で捨てた `ignored` の出来事を除く）を受けたのに、その Issue の最後の出来事より後の見直しの記録（`plan_shadow` の `engine = plan`・同じリポジトリ）が無い Issue。ラベルで拾われない Issue（係のラベルの無い、人が進めている Issue など）でも拾い、指揮に届かなかった合図や、見直しの前に落ちた合図を見直します。D1 から読むのは `src/sweep.ts` の `readNetIssues`、ラベルで拾った Issue と合わせて上限（`NET_LIMIT`。50 件）で切るのは `src/core/reconcile.ts` の `withNet` です。網から足すのは古い出来事の順に上限まで。超えた分は、その回の記録（`reconcile_runs.detail`）に件数を書き、次の回に任せます。
 
 開いている Issue の一覧を読めなかったときも、台帳の Issue と網の Issue は見直します。毎時のまとめ（Slack）は今までどおり出します（人待ちの Issue と Approve 待ちの Issue は、plan の台帳から）。
 
@@ -340,6 +340,17 @@ D1 は分析のための記録です。係を動かす道（出来事 → 見直
 - **見える所**: `GET /state` の `d1`（`failing`: 最後の書き込みが失敗した・`since`: 今の状態になった時刻・`error`: 書けなくなったときの誤り・`pending`: 送り待ちの数・`undispatched`: そのうち、まだ「すること」を送ったか決めていない数・`dead`: `outbox_dead` へ移した数・`writtenThisHour`: この時間帯に D1 に書いた行の数・`rowsPerHour`: 1 時間に書く行の上限・`drainEndsAt`: 今のペースで送り待ちを書き終える見込みの時刻（ミリ秒。送り待ちが空なら `null`。1 つの記録の行の数を、この時間帯に書いた行 ÷ 記録（書いていなければ 1）とみなし、この時間帯の残りの枠に収まれば今、収まらなければ 1 時間ごとの上限で割り付けた、最後の時間帯の始まり））。`d1_status` は、状態（書ける ⇔ 書けない）が変わったときだけ書きます。ログは、書けなくなったとき（送り待ちの数を添える）・その後 10 分ごと・書けるようになったときに出します。
 - 「すること」（起動・ラベル・Ready・ステータス）は、D1 に書くより先に送ります（Issue #79）。送り待ちが溜まっても、起動は止まりません。
 
+### 書けない状態から戻ったときの追いつき（Issue #327）
+
+書けない間に落とした Webhook（受け口が指揮に渡せなかった出来事など）を、毎時の突き合わせを待たずに拾います。
+
+- **書けない状態（扱う範囲）**: D1 に書けない（`d1_status` の `failing`）と、書く量の絞り（下の「溜め置きの上限と書く量の絞り」）の 2 つです。指揮自身の SQLite の 1 日の書き込みの上限に当たった状態（指揮が何も書けない）は扱いません（絞りが手前で止めるため）。
+- **戻りの印**: D1 に書けない → 書ける、に変わったとき（`noteD1`）と、絞りが日替わりで解けたとき（`throttleGate`）に、指揮の表 `catch_up`（1 行。`cause`: `d1`・`throttle`・`since`: 書けなくなった時刻・`at`: 戻った時刻）に印を立てます。判定は `src/core/catch-up.ts` の `d1Recovery`・`throttleRecovery`。使う前に別の戻りが来たら 1 つにまとめます（`mergeMark`。`since` は早い方）。印は永続するので、指揮が作り直されても残り、作り直した後のアラームで使います。
+- **読み直し**: 印を立てたら、すぐのアラームを掛けます。印がある最初のアラームで、毎時の突き合わせと同じ読み方（`src/sweep.ts` の `readSweep`。開いている Issue の一覧と網）と同じ積み方（`planSweep`。台帳の Issue も足す）で見直しに積み、同じトランザクションで印を下ろします。2 回め以降のアラーム・合図では積みません。一覧を読めない（`GITHUB_READ_TOKEN` が無い・API の失敗）ときも、台帳と網の Issue は積み、印は下ろします（何度も読み直さない）。
+- **落とした Webhook の数え**: 同じ回に、リポジトリの Webhook（README の「GitHub の Webhook を置く」で置くもの。GitHub App ではない）の配達の一覧を読みます（`src/deliveries.ts`）。`GET /repos/{owner}/{repo}/hooks` から、`config.url` の道が `/github` で終わる Webhook を 1 つ選び（見つからない・2 つ以上なら読めない）、`GET .../hooks/{id}/deliveries` を新しい順に読み、`delivered_at` が `since` 以降で `status_code` が 2xx でない配達を数えます。`since` より前の配達に出たら止め、読むのは 5 ページ（`MAX_DELIVERY_PAGES`。500 件）までです（読み切れなければ `complete: false`）。数え方は `src/core/catch-up.ts` の `findHookId`・`countFailedDeliveries`。配り直し（redeliver）はしません（読み直しで足りる）。
+- **読めないとき**: 例外にせず、理由を残します（`no-token`: 読みのトークンが無い・`forbidden`: 権限が無い（401・403・404。GitHub は権限の無い hooks を 404 で返す）・`not-found`: 受け口の Webhook が無い・`ambiguous`: 2 つ以上ある・`api-error`: そのほかの API の失敗）。読み直しは止めません。配達の一覧を読むには、`GITHUB_READ_TOKEN` にリポジトリの Webhooks の read の権限が要ります（任意。足すかは持ち主が決める）。
+- **見える所**: `GET /state` の `catchUp`（`pending`: まだ使っていない印（無ければ `null`）・`last`: 最後の追いつきの結果。`cause`・`since`・`recoveredAt`・`ranAt`・`swept`: 見直しに積んだ数・`sweepStatus`: 一覧を読めたか（`ok`・`skipped`・`failed`・`rate-limited`）・`sweepDetail`・`dropped`: 落とした配達の数（読めなければ `null`）・`complete`・`unreadable`: 読めなかった理由）。結果は指揮の表 `catch_up_last`（1 行）に残します。
+
 Queues でなく指揮に移した理由: 指揮は、配送の ID で重複を捨てる表と、D1 に書けない記録を溜めて古い順に書く送り待ちを、もう持っています。Queues に移すと、新しいキューと受け手と設定（人の作業）が要り、重複を捨てるのは結局指揮になります。
 
 ## 指揮の読み書きの行の数え（Issue #285・#309）
@@ -370,7 +381,7 @@ Queues でなく指揮に移した理由: 指揮は、配送の ID で重複を�
 - **細かい記録**: 受け口が D1 に書けなかった記録（送り待ちの `kind: "d1"`。`defer` が積む。OTel・Webhook の記録・セッションの知らせなど）です。番を変える記録（`transition`・`action`・回の終わり・`claim`・`done`・`fire` など、ほかの種類全部）は、上限・絞りに依らず、いつも溜めます。
 - **溜め置きの上限**: 細かい記録を積む前に、送り待ちの行の数を番号の幅（主キーの両端の 2 行だけを読む。途中が抜けていれば数より大きい見積もり）で見て、上限 `DIRECTOR_OUTBOX_LIMIT` 以上なら積まずに捨てます。
 - **書く量の絞り**: 合図の終わりに数えを書く前に（`SqlMeter` の関門）、今日の書き込みの行（書いた分とこの合図の分）の、上限 `DIRECTOR_ROWS_WRITTEN_LIMIT` に対する割合を見ます。しきい値 `DIRECTOR_THROTTLE_RATIO` を**超えたら**絞りに入り、指揮の表 `throttle`（1 行。`day`・`since`）に印を書きます。絞っている間は、細かい記録を積まず、数え（`sql_usage_ops`）も書きません。見直し・番・回の記録（台帳と、番を変える記録の送り待ち）は今までどおり書きます。
-- **戻し方**: 数えを書かないので、絞っている間は割合が増えません。そこで、絞りに入った UTC の日のうちは絞り続け、日が替わった後の最初の合図で印を消して戻します（新しい日の数えは 0 から）。
+- **戻し方**: 数えを書かないので、絞っている間は割合が増えません。そこで、絞りに入った UTC の日のうちは絞り続け、日が替わった後の最初の合図で印を消して戻します（新しい日の数えは 0 から）。戻したときは、追いつきの印を立てて開いている Issue を読み直します（上の「書けない状態から戻ったときの追いつき」。Issue #327）。
 - **捨てた数**: 細かい記録を捨てるたびに、指揮の表 `outbox_drops`（UTC の日ごとに 1 行。`over_limit`: 上限に達していた・`throttled`: 絞っていた）に 1 を足します（1 行の書き込み）。ログは、理由ごとに 1 日の最初の 1 件だけ出します（「送り待ちが上限に達したので…」「書く量を絞っているので…」）。絞りに入ったとき・戻したときもログに出します。
 - **見える所**: `GET /state` の `sqlUsage.throttle`（`active`: 今絞っているか・`since`: 絞りに入った時刻（絞っていなければ `null`）・`ratio`: しきい値）と、`d1.outboxLimit`（溜め置きの上限）・`d1.dropped`（今日捨てた数。`day`・`overLimit`・`throttled`）。
 - 捨てた細かい記録は後で書き直しません（D1 の分析の記録が欠けるだけで、係を動かす道は止めない）。
