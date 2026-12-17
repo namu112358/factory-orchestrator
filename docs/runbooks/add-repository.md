@@ -15,7 +15,7 @@ D1 は作りません（共有の 1 つ。[repositories.md](../design/repositori
 
 ## 流れ
 
-1. **決める**: 見るリポジトリ（`owner/name`）・Worker の名前・キューの名前の頭（`QUEUE_PREFIX`）を決めます。分けて配る考え方とキューの名前の付け方は [repositories.md](../design/repositories.md) の「決めたこと」「2 つめのリポジトリに配る手順」にあります。今の仕組みが動いているリポジトリに影で並べるときは、先に [runbook-shadow.md](shadow.md) の「先に結論」「前提」を読みます。
+1. **決める**: 見るリポジトリ（`owner/name`）・Worker の名前・キューの名前の頭（`QUEUE_PREFIX`）を決めます。分けて配る考え方とキューの名前の付け方は [repositories.md](../design/repositories.md) の「決めたこと」「2 つめのリポジトリに配る手順」にあります。今の仕組みが動いているリポジトリに影で並べるときは、先に [shadow.md](shadow.md) の「先に結論」「前提」を読みます。
 2. **D1 の形を確かめる**: 2 つめのリポジトリを配る前に済ませておくマイグレーション（`0025`・`0031`）は、[repositories.md](../design/repositories.md) の「当てる順」にあります。
 3. **GitHub の環境と値（人）**: [deploy.md](deploy.md) の「初めて入れる」の 2 に従い、Worker の GitHub の環境を作り、配りの値と Worker の値（`WORKER_SECRET_<名前>`・`WORKER_VAR_<名前>`）を置きます。どの値を置くかは [repositories.md](../design/repositories.md) の「環境に置く値」「秘密の値」です。
 4. **キューを作る（スクリプト）**: 下の「スクリプトで作る」を、まず dry-run で流し、`--apply` で作ります。この段で、ラベルと Webhook も一緒に作れます。Webhook の秘密の値がまだ無ければ、Webhook だけ後（6 で配った後）で、もう一度流して作ります。
@@ -24,7 +24,7 @@ D1 は作りません（共有の 1 つ。[repositories.md](../design/repositori
 7. **Webhook を作る（スクリプト）**: 4 で作っていなければ、Worker の環境に置いたのと同じ `GITHUB_WEBHOOK_SECRET` を手元の環境変数に置いて、`--apply` でもう一度流します。
 8. **Routine とクラウドの環境（人）**: Routine の環境の `FACTORY_WORKER_URL`・`FACTORY_SIGNAL_URL`・鍵・OpenTelemetry の送り先を、この Worker に向けます（[repositories.md](../design/repositories.md) の「Webhook と Routine の環境」・[routines.md](../design/routines.md)）。
 9. **Slack・Axiom（人。使うときだけ）**: [slack.md](slack.md)・[axiom.md](axiom.md) に従います。
-10. **確かめる**: 影で入れたときは [runbook-shadow.md](shadow.md) の「配って確かめる」「突き合わせ方」、書き込みありに替えるときは「書き込みありに替える」に従います。
+10. **確かめる**: 影で入れたときは [shadow.md](shadow.md) の「配って確かめる」「突き合わせ方」、書き込みありに替えるときは「書き込みありに替える」に従います。
 
 ## スクリプトで作る（`scripts/provision-repository.ts`）
 

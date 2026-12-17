@@ -9,7 +9,7 @@
 - 影の設定は `DIRECTOR_MODE` の 1 つだけです。`live` 以外の値・値が無いときは影です（`src/director.ts` の `isShadow`。`wrangler.jsonc` の既定は `shadow`）。新しい設定はありません。
 - 配り方は [repositories.md](../design/repositories.md) のとおりです。Worker・指揮（Durable Object）・Queues はリポジトリごと、D1 は共有します。
 - 影の間にしようとした書き込みは、`queries/shadow-writes.sql` で Issue・時刻・種類・中身として引けます。影の記録のために表・列は足していません（D1 の書き込みは、見直し 1 回あたり今と同じ）。
-- 書き込みありに替える条件は数で決めていません。人が突き合わせて決め、替える手順は [runbook-live.md](live.md) に従います。
+- 書き込みありに替える条件は数で決めていません。人が突き合わせて決め、替える手順は [live.md](live.md) に従います。
 
 ## 1. 前提
 
@@ -101,8 +101,8 @@ npx wrangler d1 execute routines-metrics --remote --file=queries/shadow-writes.s
 ## 7. 書き込みありに替える
 
 - **条件**: 人が、上の突き合わせの結果を見て決めます。日数や食い違いの件数の決まりは置いていません。
-- **手順**: [runbook-live.md](live.md) に従います（Routine・Routine の環境・本物の秘密の値（`ROUTINE_FIRE_TOKEN`・`GITHUB_WRITE_TOKEN`）・`vars.ROUTINE_FIRE_URL`・ラベルを作る・`DIRECTOR_MODE` を `live`）。今の仕組み（ラベルで起動する Routine など）は、替える前に止めます（同じ Issue に 2 つのセッションが着手しないため）。
-- **戻す**: `DIRECTOR_MODE` を `shadow` に戻して配ります（[runbook-live.md](live.md) の「止め方」）。
+- **手順**: [live.md](live.md) に従います（Routine・Routine の環境・本物の秘密の値（`ROUTINE_FIRE_TOKEN`・`GITHUB_WRITE_TOKEN`）・`vars.ROUTINE_FIRE_URL`・ラベルを作る・`DIRECTOR_MODE` を `live`）。今の仕組み（ラベルで起動する Routine など）は、替える前に止めます（同じ Issue に 2 つのセッションが着手しないため）。
+- **戻す**: `DIRECTOR_MODE` を `shadow` に戻して配ります（[live.md](live.md) の「止め方」）。
 
 ## 影で止まっていることの確かめ（テスト）
 

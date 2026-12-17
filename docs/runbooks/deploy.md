@@ -126,4 +126,4 @@ Worker を足すときは、3 と 4 だけを行います（[add-repository.md](
 
 ## 戻す
 
-元に戻す PR（revert。題は `revert: <題>`）をマージし、版を出します。急ぐときは、マージの後に Run workflow で配ります。マイグレーションは戻しません（当てたものは当てたまま）。動き方だけを戻すとき（`live` → `shadow`）は、Worker の環境の `WORKER_VAR_DIRECTOR_MODE` を `shadow` に替えて、Run workflow で配り直します（[runbook-live.md](live.md) の「止め方」）。
+元に戻す PR（revert。題は `revert: <題>`）をマージし、版を出します。急ぐときは、マージの後に Run workflow で配ります。マイグレーションは戻しません（当てたものは当てたまま）。動き方だけを戻すとき（`live` → `shadow`）は、Worker の環境の `WORKER_VAR_DIRECTOR_MODE` を `shadow` に替えて、Run workflow で配り直します（[live.md](live.md) の「止め方」）。

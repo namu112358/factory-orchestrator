@@ -6,7 +6,7 @@
 
 新しいリポジトリを足す流れ（どの段でどの文書を読むか・キューとラベルと Webhook を作るスクリプト）は、[add-repository.md](../runbooks/add-repository.md) にあります。
 
-今の仕組みで動いている別のリポジトリに、まず影（書き込みと起動をしない）で並べて入れるときは、[runbook-shadow.md](../runbooks/shadow.md) の手順に従います。
+今の仕組みで動いている別のリポジトリに、まず影（書き込みと起動をしない）で並べて入れるときは、[shadow.md](../runbooks/shadow.md) の手順に従います。
 
 ## 決めたこと
 
