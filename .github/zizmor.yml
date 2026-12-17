@@ -11,12 +11,12 @@ rules:
   secrets-inherit:
     ignore:
       - deploy.yml:94
-      - release.yml:42
+      - release.yml:68
   # `./` の形は、今の配りの書き方と、test/core/deploy-workflow.test.ts が読む形に合わせる
   self-repository:
     ignore:
       - deploy.yml:91
-      - release.yml:40
+      - release.yml:66
   # pullfrog.yml は Pullfrog が入れたファイルで、手で編集しない（Issue #381）。
   # 指摘は Action を commit の SHA で固定していないことだけで、こちらでは直せないので、このファイルの分だけ除く
   unpinned-uses:

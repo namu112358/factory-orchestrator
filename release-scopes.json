@@ -1,0 +1,170 @@
+{
+  "scopes": [
+    {
+      "scope": "director",
+      "heading": "指揮",
+      "description": "指揮の Durable Object と見直しの判定",
+      "paths": [
+        "src/director*.ts",
+        "src/core/flow.json",
+        "src/core/flow.ts",
+        "src/core/gate.ts",
+        "src/core/interactive-note.ts",
+        "src/core/label-of.ts",
+        "src/core/labels.ts",
+        "src/core/observe.ts",
+        "src/core/owner.ts",
+        "src/core/person.ts",
+        "src/core/plan-ledger.ts",
+        "src/core/plan.ts",
+        "src/core/prereview.ts",
+        "src/core/pulls.ts",
+        "src/core/rules.ts",
+        "src/core/run.ts",
+        "src/core/types.ts"
+      ]
+    },
+    {
+      "scope": "ingest",
+      "heading": "受け口",
+      "description": "Worker の入り口・POST /github・POST /signal・指揮へ渡す",
+      "paths": [
+        "src/index.ts",
+        "src/ingest.ts",
+        "src/forward.ts",
+        "src/writer.ts",
+        "src/rejection.ts",
+        "src/core/github.ts",
+        "src/core/signal.ts",
+        "src/core/rejection.ts",
+        "src/core/retry.ts"
+      ]
+    },
+    {
+      "scope": "reconcile",
+      "heading": "突き合わせ",
+      "description": "毎時の突き合わせ・追いつき",
+      "paths": [
+        "src/reconcile.ts",
+        "src/sweep.ts",
+        "src/deliveries.ts",
+        "src/core/reconcile.ts",
+        "src/core/catch-up.ts"
+      ]
+    },
+    {
+      "scope": "dispatch",
+      "heading": "起動",
+      "description": "キューの受け手・Routine の起動・POST /claim・POST /done",
+      "paths": [
+        "src/dispatch.ts",
+        "src/routine.ts",
+        "src/observe.ts",
+        "src/core/dispatch.ts",
+        "src/core/queues.ts",
+        "src/core/fire-budget.ts",
+        "src/core/account-rest.ts"
+      ]
+    },
+    {
+      "scope": "slack",
+      "heading": "Slack",
+      "description": "Slack への知らせ",
+      "paths": ["src/slack.ts", "src/core/slack.ts"]
+    },
+    {
+      "scope": "telemetry",
+      "heading": "観測",
+      "description": "Axiom・/state・/health・盤面・ダッシュボード",
+      "paths": [
+        "src/axiom.ts",
+        "src/otlp.ts",
+        "src/state.ts",
+        "src/health.ts",
+        "src/board.ts",
+        "src/core/axiom.ts",
+        "src/core/otlp.ts",
+        "src/core/board.ts",
+        "scripts/dashboard.ts",
+        "scripts/collect-dashboard.ts"
+      ]
+    },
+    {
+      "scope": "d1",
+      "heading": "D1",
+      "description": "マイグレーション・書き込みの量",
+      "paths": [
+        "migrations/**",
+        "src/d1-usage.ts",
+        "src/sql-meter.ts",
+        "src/run-column.ts",
+        "src/core/d1-pace.ts",
+        "src/core/d1-writes.ts",
+        "src/core/migrations.ts",
+        "src/core/runs.ts",
+        "src/core/sql-usage.ts",
+        "src/core/throttle.ts",
+        "scripts/d1-writes.ts",
+        "scripts/estimate-d1-writes.ts"
+      ]
+    },
+    {
+      "scope": "repository",
+      "heading": "リポジトリ",
+      "description": "複数のリポジトリの設定と用意",
+      "paths": [
+        "src/repository.ts",
+        "src/naming.ts",
+        "src/ports.ts",
+        "src/core/naming.ts",
+        "src/core/ports.ts",
+        "src/core/provision.ts",
+        "scripts/provision-repository.ts"
+      ]
+    },
+    {
+      "scope": "deploy",
+      "heading": "配り",
+      "description": "Worker の設定・Deploy のワークフロー・配りの値",
+      "paths": [
+        "wrangler.jsonc",
+        ".github/workflows/deploy.yml",
+        ".github/workflows/deploy-worker.yml",
+        "src/core/env-names.ts",
+        "scripts/render-wrangler-config.ts",
+        "scripts/check-worker-values.ts"
+      ]
+    },
+    {
+      "scope": "release",
+      "heading": "CI とリリース",
+      "description": "CI・版・マージの条件・PR の題の検査",
+      "paths": [
+        ".github/workflows/ci.yml",
+        ".github/workflows/release.yml",
+        ".github/workflows/pullfrog.yml",
+        ".github/zizmor.yml",
+        ".github/tools/**",
+        "release-please-config.json",
+        "release-scopes.json",
+        ".mergify.yml",
+        ".pullfrog/**",
+        "scripts/check-pr-title.ts",
+        "scripts/release-config.ts",
+        "scripts/release-notes.ts"
+      ]
+    },
+    {
+      "scope": "jobs",
+      "heading": "仕事の手順",
+      "description": "Routine の仕事ごとの手順",
+      "paths": ["docs/jobs/**"]
+    },
+    {
+      "scope": "hooks",
+      "heading": "フック",
+      "description": "Claude Code のフック",
+      "paths": [".claude/hooks/**"]
+    }
+  ]
+}

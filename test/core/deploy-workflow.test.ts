@@ -376,6 +376,28 @@ describe("release.yml（版を作ったときに配る）", () => {
     assert.equal(release.match(/workflows\/deploy\.yml/g)?.length, 1);
   });
 
+  it("版を作ったときだけ、Release の本文を機能ごとに括り直す。失敗しても配りを止めない", () => {
+    const job = j.get("release-please") ?? "";
+    const added = steps(job).slice(1);
+    assert.equal(added.length, 3);
+    for (const step of added) {
+      assert.equal(ifOf(step), "steps.release.outputs.release_created == 'true'");
+      assert.match(step, /\n {8}continue-on-error: true\n/);
+    }
+    assert.match(added[0]!, /\n {10}persist-credentials: false$/);
+    const rewrite = added[2]!;
+    assert.match(rewrite, /\n {10}TAG_NAME: \$\{\{ steps\.release\.outputs\.tag_name \}\}\n/);
+    assert.match(rewrite, /\n {10}RELEASE_BODY: \$\{\{ steps\.release\.outputs\.body \}\}\n/);
+    const script = runOf(rewrite);
+    // 式の値は env で渡し、run の字に埋め込まない
+    assert.ok(!script.includes("${{"));
+    assert.match(script, /scripts\/release-notes\.ts > "\$RUNNER_TEMP\/release-notes\.md"\n/);
+    assert.match(
+      script,
+      /gh release edit "\$TAG_NAME" .*--notes-file "\$RUNNER_TEMP\/release-notes\.md"/,
+    );
+  });
+
   it("配りの列（deploy）は、呼ばれる deploy.yml の側だけに置く（同じ group を両方に置くと行き詰まる）", () => {
     assert.ok(!/group: .*deploy/.test(release));
     assert.ok(!/\nconcurrency:/.test(release));

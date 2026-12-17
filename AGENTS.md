@@ -20,6 +20,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | `wrangler.jsonc`                                              | Worker・Durable Object・Queues・D1・Cron の設定                                                                            |
 | `.github/workflows/release.yml`・`release-please-config.json` | 版（release-please。版の PR を人がマージすると、Release を作って Deploy を呼ぶ。PR の題の種類の一覧）                      |
+| `release-scopes.json`                                         | 機能（PR の題の scope）の一覧。題の検査と Release の本文の括り（`scripts/release-notes.ts`）が読む                         |
 | `.github/workflows/deploy.yml`・`deploy-worker.yml`           | 配りのワークフロー（版を出したときと手の起動で全 Worker に配る。マイグレーションは人の承認の後に当てる。`docs/deploy.md`） |
 | `scripts/render-wrangler-config.ts`                           | 配りの設定のファイル（commit しない）を、`wrangler.jsonc` と環境変数から作る                                               |
 | `src/index.ts`                                                | Worker の入り口                                                                                                            |
@@ -43,7 +44,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 ## 決まり
 
 - 応答と文書は日本語で書く。
-- PR の題は `<種類>: <題>`（`<種類>(<scope>): <題>` も可。題は日本語）。種類は `release-please-config.json` の `changelog-sections` から選ぶ（CI の `check` が確かめる。版と変更履歴は題から作る）。
+- PR の題は `<種類>(<scope>): <題>`（題は日本語）。種類は `release-please-config.json` の `changelog-sections` から、scope は `release-scopes.json` から選ぶ。変更履歴に出ない種類（`hidden`）は scope を省いてよい（CI の `check` が確かめる。版と変更履歴と Release の本文の括りは題から作る）。
 - 秘密の値はファイルに書かない（公開リポジトリ）。Worker の値（秘密の値・変数）は、Worker ごとの GitHub の環境に置き、配りが入れる（`docs/deploy.md`）。
 - Cloudflare へ配るのは Deploy のワークフローだけ（版の PR を人がマージして版（Release）ができたときに、`release.yml` から呼ばれる。マイグレーションは人が承認して当てる）。エージェントは Deploy を起動せず、`wrangler deploy`・`wrangler d1 migrations apply` も流さない。
 - 判定は `src/core/` の関数に置く。`src/core/` は GitHub も Cloudflare も読まず、時刻は引数で受ける。

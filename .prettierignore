@@ -6,3 +6,6 @@
 
 # release-please が書く変更履歴。版の PR では CI が動かないので、整形の形に合わせられない
 CHANGELOG.md
+
+# release-please が作る Release の本文の見本と、組み直した期待の本文。整形で形を変えると見本にならない
+test/scripts/fixtures/release-notes/
