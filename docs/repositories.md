@@ -134,7 +134,7 @@ curl -sS -H "Authorization: Bearer $STATE_READ_KEY" https://<Worker の URL>/sta
 
 ### 配る
 
-環境の名前を、リポジトリの変数 `DEPLOY_ENVIRONMENTS` の並びに足します。初めての配りは、人が GitHub Actions の Deploy を起動します（`only` にこの環境の名前を入れると、この Worker だけに配る。[deploy.md](deploy.md) の「起動する」）。その後は、main へのマージで、並べた Worker すべてに配ります。
+環境の名前を、リポジトリの変数 `DEPLOY_ENVIRONMENTS` の並びに足します。初めての配りは、人が GitHub Actions の Deploy を起動します（`only` にこの環境の名前を入れると、この Worker だけに配る。[deploy.md](deploy.md) の「起動する」）。その後は、版を出したときに、並べた Worker すべてに配ります。
 
 D1 のマイグレーションは、もう当ててあれば、ワークフローは当てずに配ります（当てたものは飛ばされます）。
 

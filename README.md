@@ -328,7 +328,7 @@ npx wrangler d1 execute routines-metrics --remote --file=queries/phase-durations
 
 ### デプロイの前に人がすること
 
-初めて配るまでの準備（Worker の GitHub の環境・D1）は人の作業です。その後は、main へのマージで配られます（当てていないマイグレーションがあるときだけ、人の承認を待つ）。
+初めて配るまでの準備（Worker の GitHub の環境・D1）は人の作業です。その後は、版（Release）を出したときに配られます（版の PR を人がマージする。[docs/deploy.md](docs/deploy.md) の「いつ配るか」。当てていないマイグレーションがあるときだけ、人の承認を待つ）。
 
 配るのは GitHub Actions の Deploy（`.github/workflows/deploy.yml`）です。Worker の値（下の表の値・秘密の値・任意の設定）は、どれも Worker ごとの GitHub の環境に置きます。手順と名前は [docs/deploy.md](docs/deploy.md) にあります。下の表の値は `wrangler.jsonc` では置き換えず、環境に置きます（ワークフローが差し込んだ設定のファイルを作る）。
 

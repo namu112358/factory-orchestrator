@@ -1,8 +1,10 @@
 name: CI
 
-# 型チェック・テスト・整形・lint を流す。秘密の値は使わない。
+# 型チェック・テスト・整形・lint と、PR の題の形を確かめる。秘密の値は使わない。
 on:
   pull_request:
+    # 題を直したら確かめ直す（edited）
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
 
@@ -30,3 +32,10 @@ jobs:
       - run: npm test
       - run: npm run format:check
       - run: npm run lint
+      # release-please は、squash の commit の題（= PR の題）がこの形のものしか版と変更履歴に入れない。
+      # 最後に置く（題が違っても、ほかの確かめの結果は出す）
+      - name: PR の題の形を確かめる
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: node --experimental-strip-types --no-warnings scripts/check-pr-title.ts

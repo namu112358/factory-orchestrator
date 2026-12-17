@@ -1,8 +1,18 @@
 # 配る（GitHub Actions）
 
-Worker を配るのは、GitHub Actions のワークフロー `.github/workflows/deploy.yml`（Deploy）だけです。main にマージすると動き、リポジトリの変数 `DEPLOY_ENVIRONMENTS` に並べた Worker へ、1 つずつ順に配ります。当てていないマイグレーションがあるときだけ、人の承認を待ってから当てます。エージェントは Deploy を起動しません。
+Worker を配るのは、GitHub Actions のワークフロー `.github/workflows/deploy.yml`（Deploy）だけです。版（Release）を出すと動き（下の「いつ配るか」）、リポジトリの変数 `DEPLOY_ENVIRONMENTS` に並べた Worker へ、1 つずつ順に配ります。当てていないマイグレーションがあるときだけ、人の承認を待ってから当てます。エージェントは Deploy を起動しません。
 
 この文書の名前と値は、どれも作り物です。
+
+## いつ配るか
+
+main への push では配りません。配るのは、版を出したときと、手で起動したとき（下の「起動する」）だけです。
+
+1. main への push ごとに、`.github/workflows/release.yml`（Release）の release-please が、版の PR（題は `chore(main): release <版>`）を作り直します。版の PR には、前の版からの変更履歴（`CHANGELOG.md`）と、`package.json` の版の上げが入ります。
+2. 版の PR は `GITHUB_TOKEN` で作るので、CI と Pullfrog は動かず、Mergify もマージしません（作った人とブランチが条件に合わない）。**版の PR をマージするのは人**で、それが「この版を配る」判断です。マージの前に、変更履歴と、当てていないマイグレーション（`migrations/`）が入っていないかを読みます。
+3. マージした push で、release-please がタグと GitHub Release を作り、同じ実行の中で Deploy を呼びます（`GITHUB_TOKEN` で作った Release は、`release` の出来事でほかのワークフローを起こさないため）。
+
+版と変更履歴は、PR の題（squash の commit の題）から作ります。題は `<種類>: <題>`（`<種類>(<scope>): <題>` も可）にします。種類は `release-please-config.json` の `changelog-sections` にあるものだけで、PR の CI の `check` が確かめます。`feat`（版の 2 つ目の数を上げる）・`fix`・`perf`・`revert` が変更履歴に出ます。ほか（`docs`・`ci`・`chore` など）は出ません。
 
 ## 置き場
 
@@ -51,23 +61,24 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 | `deploy`   | 当てていないマイグレーションがあれば当てる → 変数と秘密の値を一緒に配る（`wrangler deploy --secrets-file`。ダッシュボードで足した変数は消える）→ `GET /health` の `version` が配った commit と合うことを確かめる                                                                                                                                                                                                   |
 
 - Worker は 1 つずつ順に配ります。D1 は共有なので、マイグレーションを当てるのは最初の Worker の回だけで、承認も 1 度です。後の Worker は、当てたものを見て当てずに配ります。1 つの Worker で止まっても、ほかは配ります。
-- 配りは 1 列に並びます。承認を待っている間に次のマージが来たら、それは待ち、さらに次が来たら、待っていたものと入れ替わります（main の先頭だけを配る）。
+- 配りは 1 列に並びます。承認を待っている間に次の版が来たら、それは待ち、さらに次が来たら、待っていたものと入れ替わります（新しい版だけを配る）。版の PR は、承認を待っている間も直されます。
 - ログには、本物の値を出しません（Secrets は GitHub が `***` に伏せる。wrangler の出す URL は `<URL>` に替える。人ごとの名前のログイン名は出さない）。ただし、Secrets の名前は、ステップの頭のログに出ます（環境の Secrets をまるごと渡すため）。名前に人の情報を入れません。
 
 ## 初めて入れる（持ち主。1 度）
 
-1. **承認の環境を作る。** リポジトリの Settings → Environments → New environment で、名前を `deploy-approval` にします。
+1. **Actions に PR を作らせる。** リポジトリの Settings → Actions → General → Workflow permissions で、「Allow GitHub Actions to create and approve pull requests」を入れます（無いと、release-please が版の PR を作れずに止まる）。
+2. **承認の環境を作る。** リポジトリの Settings → Environments → New environment で、名前を `deploy-approval` にします。
    - Required reviewers に、マイグレーションを当ててよい人を置きます。
    - Environment variables に、`DEPLOY_APPROVAL` = `true` を置きます（無いと、当てずに止まります）。
-2. **Worker の環境を作る。** New environment で、Worker を見分けられる名前（例: `worker-main`）にします。
-   - Required reviewers は置きません（マイグレーションの承認は 1 の環境で待ちます）。
+3. **Worker の環境を作る。** New environment で、Worker を見分けられる名前（例: `worker-main`）にします。
+   - Required reviewers は置きません（マイグレーションの承認は 2 の環境で待ちます）。
    - Deployment branches and tags は「Selected branches and tags」にし、`main` だけを足します。
    - Environment secrets に、上の「配りの値」6 つと、`WORKER_SECRET_<名前>`（必ず要る 6 つと、使う機能のもの）と、`hidden` の `WORKER_VAR_<名前>` を置きます。
    - Environment variables に、ほかの `WORKER_VAR_<名前>` を置きます。どれをどちらに置くかは、配りのまとめの「置き場の一覧」でも見られます。
-3. **配る Worker を並べる。** Settings → Secrets and variables → Actions → Variables タブ → New repository variable で、`DEPLOY_ENVIRONMENTS` に、2 の名前を JSON の配列で置きます（例: `["worker-main"]`）。
-4. **配る。** Actions → Deploy → Run workflow を押します（下の「起動する」）。まとめの「Worker の値の置き場」で、Cloudflare にだけある名前が無いことを確かめます。
+4. **配る Worker を並べる。** Settings → Secrets and variables → Actions → Variables タブ → New repository variable で、`DEPLOY_ENVIRONMENTS` に、3 の名前を JSON の配列で置きます（例: `["worker-main"]`）。
+5. **配る。** Actions → Deploy → Run workflow を押します（下の「起動する」）。まとめの「Worker の値の置き場」で、Cloudflare にだけある名前が無いことを確かめます。
 
-Worker を足すときは、2 と 3 だけを行います（[add-repository.md](add-repository.md)）。
+Worker を足すときは、3 と 4 だけを行います（[add-repository.md](add-repository.md)）。
 
 ## Cloudflare に置いた値を移す
 
@@ -79,11 +90,11 @@ Worker を足すときは、2 と 3 だけを行います（[add-repository.md](
 
 ## 起動する
 
-マージで動くほか、値を変えたときなどに手で起動します。
+版を出したときに動くほか、値を変えたときなどに手で起動します。手の起動では、版を作らずに main の先頭を配ります。
 
 1. Actions → Deploy → Run workflow を開き、ブランチは `main` を選びます。
 2. `only` は空のままにします（並べた全 Worker に配る）。1 つだけ配るときは、その環境の名前を入れます。
-3. `d1_writes_remaining` に、D1 の今日の書き込みの残り（100,000 行から、Cloudflare のダッシュボードの D1 で見る今日の書き込みを引いた値）を入れます。空のときは、1 日の上限（100,000 行）と比べます。マージで動いたときは空です。
+3. `d1_writes_remaining` に、D1 の今日の書き込みの残り（100,000 行から、Cloudflare のダッシュボードの D1 で見る今日の書き込みを引いた値）を入れます。空のときは、1 日の上限（100,000 行）と比べます。版を出して動いたときは空です。
 4. 当てていないマイグレーションがあると、`approve` が承認を待ちます。`estimate` のまとめ（Summary）で、当てるファイルと見積もりを読み、下の「マイグレーションの順」に合うことも確かめてから、Review deployments で承認します。止めるときは Reject します（何も当てず、配りません）。
 5. `deploy` のまとめで、`/health` の `version` が合ったこと・`mode` が思ったとおり（`live`・`shadow`）なことを確かめます。
 
@@ -104,12 +115,13 @@ Worker を足すときは、2 と 3 だけを行います（[add-repository.md](
 | 当てていないマイグレーションを出す | API トークンの権限・D1 の名前と ID を見る                                                                                                                                                                                                                                                    |
 | 見積もり（終わりの値 1）           | 「行数が渡されていない表がある」なら、`queries/table-row-counts.sql` に、見積もるファイルが作り直す・索引を作る・UPDATE・DELETE する表を足す PR を作る（`scripts/estimate-d1-writes.ts` の頭の説明）                                                                                         |
 | 見積もり（終わりの値 2）           | 1 日の残りを超える。ファイルを分ける PR を作り、日をまたいで（0 時 UTC の後に）配り直す                                                                                                                                                                                                      |
+| 版の PR ができない                 | Release の `release-please` のログを読む。PR を作れないと言われたら、上の「初めて入れる」の 1 を行う                                                                                                                                                                                         |
 | `approve` が承認を待ったまま       | 承認の環境の Required reviewers の人が、Actions の画面で承認する。承認されないまま 30 日たつと、ジョブは取り消される                                                                                                                                                                         |
-| `approve` が印で止まった           | 承認の環境 `deploy-approval` が無い（GitHub が保護なしで作った）か、印が無い。上の「初めて入れる」の 1 を行う                                                                                                                                                                                |
+| `approve` が印で止まった           | 承認の環境 `deploy-approval` が無い（GitHub が保護なしで作った）か、印が無い。上の「初めて入れる」の 2 を行う                                                                                                                                                                                |
 | マイグレーションを当てる           | 途中で止まったときは、そのファイルの頭と [repositories.md](repositories.md) の「0025 が途中で止まったとき」の考え方で、`d1_migrations` の表と表の形を見る。Worker はまだ配っていない                                                                                                         |
 | 配る                               | wrangler の誤りを読む。キューが無い（`npx wrangler queues create <頭>-fire` などで先に作る）・トークンの権限が足りない                                                                                                                                                                       |
 | `/health` の `version` が合わない  | 6 回読んでも合わなかった。`WORKER_VAR_WORKER_PUBLIC_URL` がこの Worker の URL か・別の Worker に向いていないかを見る。手元で `curl <URL>/health` を読み、`version` が古いままなら、Cloudflare のダッシュボードで Worker の配りの履歴を見る。配りは済んでいるので、起動し直してよい           |
 
 ## 戻す
 
-元に戻す PR（revert）をマージします。それも配られます。マイグレーションは戻しません（当てたものは当てたまま）。動き方だけを戻すとき（`live` → `shadow`）は、Worker の環境の `WORKER_VAR_DIRECTOR_MODE` を `shadow` に替えて、Run workflow で配り直します（[runbook-live.md](runbook-live.md) の「止め方」）。
+元に戻す PR（revert。題は `revert: <題>`）をマージし、版を出します。急ぐときは、マージの後に Run workflow で配ります。マイグレーションは戻しません（当てたものは当てたまま）。動き方だけを戻すとき（`live` → `shadow`）は、Worker の環境の `WORKER_VAR_DIRECTOR_MODE` を `shadow` に替えて、Run workflow で配り直します（[runbook-live.md](runbook-live.md) の「止め方」）。

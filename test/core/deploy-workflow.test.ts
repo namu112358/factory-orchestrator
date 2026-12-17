@@ -14,6 +14,7 @@ import { describe, it } from "node:test";
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 const worker = read(".github/workflows/deploy-worker.yml");
 const caller = read(".github/workflows/deploy.yml");
+const release = read(".github/workflows/release.yml");
 
 /** ジョブ（字下げ 2 の `<名前>:`）ごとの字 */
 function jobs(yaml: string): Map<string, string> {
@@ -308,7 +309,8 @@ describe("deploy.yml（起動のしかた）", () => {
       assert.equal(run({ ALL: all, EVENT: "push" }).code, 1, all);
   });
 
-  it("変数が無ければ、push では何も配らずに終わり、手の起動では止まる", () => {
+  // 呼ばれたときの github.event_name は、呼んだ実行の出来事（push）になる
+  it("変数が無ければ、版の実行からの呼び出しでは何も配らずに終わり、手の起動では止まる", () => {
     for (const all of ["", "[]"]) {
       const push = run({ ALL: all, EVENT: "push" });
       assert.equal(push.code, 0);
@@ -327,17 +329,55 @@ describe("deploy.yml（起動のしかた）", () => {
     assert.match(deploy, /\n {8}target: \$\{\{ fromJSON\(needs\.targets\.outputs\.list\) \}\}\n/);
   });
 
-  it("配りは 1 列に並ぶ（取り消さない）。何も配らない push は列に入れない", () => {
+  it("配りは 1 列に並ぶ（取り消さない）。何も配らない呼び出しは列に入れない", () => {
     const group = /\nconcurrency:\n {2}group: (.*)\n {2}cancel-in-progress: false\n/.exec(
       caller,
     )?.[1];
     assert.equal(
       group,
-      "${{ github.event_name == 'push' && (vars.DEPLOY_ENVIRONMENTS == '' || vars.DEPLOY_ENVIRONMENTS == '[]') && format('deploy-noop-{0}', github.run_id) || 'deploy' }}",
+      "${{ github.event_name != 'workflow_dispatch' && (vars.DEPLOY_ENVIRONMENTS == '' || vars.DEPLOY_ENVIRONMENTS == '[]') && format('deploy-noop-{0}', github.run_id) || 'deploy' }}",
     );
   });
 
-  it("push は main だけ", () => {
-    assert.match(caller, /\n {2}push:\n {4}branches: \[main\]\n/);
+  it("push では動かない。版の実行からの呼び出しと手の起動で動く", () => {
+    const on = caller.slice(caller.indexOf("\non:\n"), caller.indexOf("\npermissions:\n"));
+    assert.deepEqual(
+      [...on.matchAll(/^ {2}([\w-]+):/gm)].map((m) => m[1]),
+      ["workflow_call", "workflow_dispatch"],
+    );
+  });
+});
+
+describe("release.yml（版を作ったときに配る）", () => {
+  const j = jobs(release);
+
+  it("main への push で release-please を、固定した版で動かす", () => {
+    assert.match(release, /\non:\n {2}push:\n {4}branches: \[main\]\n\n/);
+    const job = j.get("release-please") ?? "";
+    assert.match(
+      job,
+      /\n {6}- uses: googleapis\/release-please-action@[0-9a-f]{40} # v\d+\.\d+\.\d+\n/,
+    );
+    assert.match(job, /\n {6}contents: write\n {6}pull-requests: write\n/);
+    assert.match(
+      job,
+      /\n {6}release_created: \$\{\{ steps\.release\.outputs\.release_created \}\}\n/,
+    );
+  });
+
+  it("Release ができたときだけ、deploy.yml を Secrets ごと呼ぶ", () => {
+    const deploy = j.get("deploy") ?? "";
+    assert.equal(ifOf(deploy), "needs.release-please.outputs.release_created == 'true'");
+    assert.match(deploy, /\n {4}uses: \.\/\.github\/workflows\/deploy\.yml\n/);
+    // 渡さないと、Worker の環境の Secrets が deploy-worker.yml に届かない
+    assert.match(deploy, /\n {4}secrets: inherit\n/);
+    assert.match(deploy, /\n {4}permissions:\n {6}contents: read\n/);
+    // 呼ぶのはこのジョブだけ
+    assert.equal(release.match(/workflows\/deploy\.yml/g)?.length, 1);
+  });
+
+  it("配りの列（deploy）は、呼ばれる deploy.yml の側だけに置く（同じ group を両方に置くと行き詰まる）", () => {
+    assert.ok(!/group: .*deploy/.test(release));
+    assert.ok(!/\nconcurrency:/.test(release));
   });
 });

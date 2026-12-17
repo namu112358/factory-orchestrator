@@ -1,0 +1,40 @@
+name: Release
+
+# main への push で release-please が版の PR を作る・直す。版の PR をマージした push では、タグと GitHub Release を作り、
+# 同じ実行の中で Deploy（deploy.yml）を呼ぶ（手順は docs/deploy.md）。
+# GITHUB_TOKEN で作った Release は、release の出来事でほかのワークフローを起こさないので、出来事では起こさない。
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  release-please:
+    name: release-please
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # 版の PR を書くのは 1 つずつ。配り（deploy）の待ちとは分ける（承認の待ちの間も版の PR を直せる）
+    concurrency:
+      group: release-please
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+    steps:
+      - uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
+        id: release
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  deploy:
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/deploy.yml
+    # 渡さないと、Worker の環境の Secrets が deploy-worker.yml に届かない
+    secrets: inherit
