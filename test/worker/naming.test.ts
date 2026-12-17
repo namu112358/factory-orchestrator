@@ -6,8 +6,8 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Delivery } from "../../src/director.ts";
-import { handleGithub } from "../../src/ingest.ts";
 import worker from "../../src/index.ts";
+import { handleGithub } from "../../src/ingest.ts";
 import { handleClaim } from "../../src/routine.ts";
 import { clearRecords, Factory, issueLabel, pullRepos } from "./support/factory.ts";
 import { GO } from "./support/plan-flow.ts";

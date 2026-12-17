@@ -26,12 +26,8 @@ import {
   type StatusRequest,
   type WriteResult,
 } from "./core/dispatch.ts";
-import type { Action } from "./core/types.ts";
 import { portOf } from "./core/ports.ts";
-import { namingOf } from "./naming.ts";
-import { portBookOf } from "./ports.ts";
-import { repositoryOf } from "./repository.ts";
-import { GITHUB_API_VERSION } from "./github-api.ts";
+import type { Action } from "./core/types.ts";
 import {
   DIRECTOR_NAME,
   isShadow,
@@ -40,6 +36,10 @@ import {
   type FireOutcome,
   type FireResult,
 } from "./director-contract.ts";
+import { GITHUB_API_VERSION } from "./github-api.ts";
+import { namingOf } from "./naming.ts";
+import { portBookOf } from "./ports.ts";
+import { repositoryOf } from "./repository.ts";
 
 /** 起動の依頼のキューの名前（wrangler.jsonc の queues。1 つめのリポジトリの名前。受け手は名前の終わりで見分ける: src/core/queues.ts） */
 export const FIRE_QUEUE_NAME = "routines-metrics-fire";

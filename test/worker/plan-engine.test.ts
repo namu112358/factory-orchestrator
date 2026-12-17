@@ -15,8 +15,8 @@ import {
   START_DEADLINE_MS,
 } from "../../src/core/rules.ts";
 import type { DmNotice } from "../../src/core/slack.ts";
-import type { Director } from "../../src/director.ts";
 import { READ_RETRY_MS } from "../../src/director-plan.ts";
+import type { Director } from "../../src/director.ts";
 import {
   clearRecords,
   count,

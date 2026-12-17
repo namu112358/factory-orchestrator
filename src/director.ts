@@ -1,17 +1,22 @@
 import { DurableObject } from "cloudflare:workers";
 
-import { type FireRequest, type LabelSync, type ReadyRequest } from "./core/dispatch.ts";
-import { permissionFresh } from "./core/github.ts";
-import { readsCheck } from "./core/observe.ts";
 import {
-  revisionOf,
-  revisionRun,
-  type CheckFact,
-  type PrFact,
-  type PullFact,
-  type ReviewFact,
-  type RunDone,
-} from "./core/pulls.ts";
+  allAccountsResting,
+  allRestingUntil,
+  judgeAccountRest,
+  restNoticeId,
+  type AccountRun,
+} from "./core/account-rest.ts";
+import { axiomDelta, type AxiomCounts, ZERO_AXIOM_COUNTS } from "./core/axiom.ts";
+import type { BoardSnapshot } from "./core/board.ts";
+import {
+  d1Recovery,
+  mergeMark,
+  throttleRecovery,
+  type CatchUpCause,
+  type CatchUpMark,
+  type DeliveryReadFailure,
+} from "./core/catch-up.ts";
 import {
   d1DrainEndsAt,
   d1Take,
@@ -19,8 +24,18 @@ import {
   d1WriteRowsPerHour,
   hourOf,
 } from "./core/d1-pace.ts";
-import { D1_DEAD_AFTER, isPermanentD1Error } from "./core/retry.ts";
-import type { RunEndKind } from "./core/runs.ts";
+import { type FireRequest, type LabelSync, type ReadyRequest } from "./core/dispatch.ts";
+import {
+  fireAccountViews,
+  fireHoldUntil,
+  firePortViews,
+  orderByRoom,
+  type FireAccountView,
+  type FireCalls,
+  type FirePortView,
+} from "./core/fire-budget.ts";
+import { permissionFresh } from "./core/github.ts";
+import { readsCheck } from "./core/observe.ts";
 import type { OwnerAnswer } from "./core/owner.ts";
 import {
   EMPTY_OWNER,
@@ -29,13 +44,6 @@ import {
   type OwnerRecord,
   type People,
 } from "./core/person.ts";
-import {
-  allAccountsResting,
-  allRestingUntil,
-  judgeAccountRest,
-  restNoticeId,
-  type AccountRun,
-} from "./core/account-rest.ts";
 import {
   type AccountRest,
   candidatePorts,
@@ -50,15 +58,18 @@ import {
   portSpent,
   restingPorts,
 } from "./core/ports.ts";
+import type { PreReview } from "./core/prereview.ts";
 import {
-  fireAccountViews,
-  fireHoldUntil,
-  firePortViews,
-  orderByRoom,
-  type FireAccountView,
-  type FireCalls,
-  type FirePortView,
-} from "./core/fire-budget.ts";
+  revisionOf,
+  revisionRun,
+  type CheckFact,
+  type PrFact,
+  type PullFact,
+  type ReviewFact,
+  type RunDone,
+} from "./core/pulls.ts";
+import { D1_DEAD_AFTER, isPermanentD1Error } from "./core/retry.ts";
+import { HUMAN_REMIND_MS } from "./core/rules.ts";
 import {
   fireWaitedTooLong,
   outcomeFits,
@@ -66,8 +77,7 @@ import {
   type DoneInput,
   type DoneOutcome,
 } from "./core/run.ts";
-import type { PreReview } from "./core/prereview.ts";
-import { HUMAN_REMIND_MS } from "./core/rules.ts";
+import type { RunEndKind } from "./core/runs.ts";
 import {
   entryIdOf,
   remindId,
@@ -78,18 +88,33 @@ import {
   type QueueStats,
   type RestNotice,
 } from "./core/slack.ts";
+import { usageDay, usageView, type OpRows, type UsageView } from "./core/sql-usage.ts";
+import {
+  isFineRecord,
+  isThrottled,
+  nextThrottle,
+  outboxAdmit,
+  type ThrottleState,
+} from "./core/throttle.ts";
 import type { Action, Job, Turn, TurnEvent, Work } from "./core/types.ts";
-import { sendActions } from "./dispatch.ts";
+import { countDroppedDeliveries } from "./deliveries.ts";
+import {
+  isShadow,
+  type BeginFire,
+  type BeginLabel,
+  type FireOutcome,
+  type FireResult,
+  type RecordStatement,
+} from "./director-contract.ts";
 import {
   PlanEngine,
   type PlanReviewRecord,
   type PlanView,
   type RunEndRecord,
 } from "./director-plan.ts";
-import type { BoardSnapshot } from "./core/board.ts";
+import { sendActions } from "./dispatch.ts";
 import { namingOf } from "./naming.ts";
 import { READ_TIMEOUT_MS, type ReadEnv, type WriterAnswer } from "./observe.ts";
-import { fetchWriter } from "./writer.ts";
 import {
   accountRestMsOf,
   directorThrottleOf,
@@ -101,36 +126,11 @@ import {
   portBookOf,
   refineLimitOf,
 } from "./ports.ts";
-import { axiomDelta, type AxiomCounts, ZERO_AXIOM_COUNTS } from "./core/axiom.ts";
-import { meterMethods, SQL_USAGE_TABLE, SqlMeter, type SqlExec } from "./sql-meter.ts";
-import { usageDay, usageView, type OpRows, type UsageView } from "./core/sql-usage.ts";
-import {
-  isFineRecord,
-  isThrottled,
-  nextThrottle,
-  outboxAdmit,
-  type ThrottleState,
-} from "./core/throttle.ts";
 import { repositoryOf } from "./repository.ts";
-import {
-  d1Recovery,
-  mergeMark,
-  throttleRecovery,
-  type CatchUpCause,
-  type CatchUpMark,
-  type DeliveryReadFailure,
-} from "./core/catch-up.ts";
-import { countDroppedDeliveries } from "./deliveries.ts";
-import { readSweep, type ReconcileEnv, type RunStatus } from "./sweep.ts";
 import { sendNotices } from "./slack.ts";
-import {
-  isShadow,
-  type BeginFire,
-  type BeginLabel,
-  type FireOutcome,
-  type FireResult,
-  type RecordStatement,
-} from "./director-contract.ts";
+import { meterMethods, SQL_USAGE_TABLE, SqlMeter, type SqlExec } from "./sql-meter.ts";
+import { readSweep, type ReconcileEnv, type RunStatus } from "./sweep.ts";
+import { fetchWriter } from "./writer.ts";
 
 /** 記録を D1 に書けなかったとき・アラームの処理が失敗したときに、次のアラームを掛ける間 */
 export const RETRY_MS = 60_000;

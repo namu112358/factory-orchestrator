@@ -1,9 +1,9 @@
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
+import spansByIssue from "../../queries/otel-spans-by-issue.sql?raw";
 import { MAX_RECORDS } from "../../src/core/otlp.ts";
 import { handleOtlpTraces, MAX_OTLP_BODY, type OtlpEnv } from "../../src/otlp.ts";
-import spansByIssue from "../../queries/otel-spans-by-issue.sql?raw";
 
 const URL_BASE = "https://worker.example";
 /** テストだけの鍵（本物ではない） */

@@ -1,6 +1,7 @@
 import * as v from "valibot";
-import { MAX_NOTE_LENGTH } from "./interactive-note.ts";
+
 import { isOwnPull, issueOfBranch } from "./github.ts";
+import { MAX_NOTE_LENGTH } from "./interactive-note.ts";
 import { DEFAULT_NAMING, type Naming } from "./naming.ts";
 import { WRITTEN_LABELS } from "./rules.ts";
 import { nonEmptyText, positiveInt, record } from "./schema.ts";

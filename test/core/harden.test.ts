@@ -22,7 +22,6 @@ import {
   PULLFROG_REVIEWER,
   ROUTINE_PR_AUTHOR,
 } from "../../src/core/rules.ts";
-
 import { parseYaml, readMergify, type MergifyConfig } from "./mergify.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);

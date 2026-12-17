@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_FIRE_FAILURES, type FireRequest, type LabelSync } from "../../src/core/dispatch.ts";
 import { START_DEADLINE_MS } from "../../src/core/rules.ts";
 import type { Action } from "../../src/core/types.ts";
+import { RETRY_MS, type Director } from "../../src/director.ts";
 import {
   FIRE_QUEUE_NAME,
   GITHUB_SYNC_QUEUE_NAME,
@@ -22,7 +23,6 @@ import {
   sendActions,
   type LabelDirector,
 } from "../../src/dispatch.ts";
-import { RETRY_MS, type Director } from "../../src/director.ts";
 import { clearRecords, Factory, MIN, PLAN_COALESCE_MS, rows } from "./support/factory.ts";
 import { FakeFire } from "./support/fake-fire.ts";
 import { FakeGithub } from "./support/fake-github.ts";

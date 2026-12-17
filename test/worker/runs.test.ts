@@ -11,9 +11,9 @@ import rebuildRunOwners from "../../queries/rebuild-run-owners.sql?raw";
 import rebuildRuns from "../../queries/rebuild-runs.sql?raw";
 import rebuildSessions from "../../queries/rebuild-sessions.sql?raw";
 import { PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME, START_DEADLINE_MS } from "../../src/core/rules.ts";
+import { RETRY_MS } from "../../src/director.ts";
 import { handleSignal } from "../../src/ingest.ts";
 import { handleOtlpLogs, type OtlpEnv } from "../../src/otlp.ts";
-import { RETRY_MS } from "../../src/director.ts";
 import {
   clearRecords,
   Factory,

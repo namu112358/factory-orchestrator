@@ -6,6 +6,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { LABELS } from "../../src/core/labels.ts";
+import type { Check, Observed, ObservedPull } from "../../src/core/observe.ts";
 import {
   type HeadRow,
   type Ledger,
@@ -16,8 +18,6 @@ import {
   type RunRow,
   type WaitRow,
 } from "../../src/core/plan.ts";
-import type { Check, Observed, ObservedPull } from "../../src/core/observe.ts";
-import { LABELS } from "../../src/core/labels.ts";
 import {
   AI_DEADLINE_MS,
   MAX_FIRE_WAIT_MS,

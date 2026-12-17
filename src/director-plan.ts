@@ -7,7 +7,8 @@
  */
 import type { FireRequest, LabelSync, ReadyRequest } from "./core/dispatch.ts";
 import { WAIT_DEF } from "./core/flow.ts";
-import { LABELS } from "./core/labels.ts";
+import type { SlotKind } from "./core/gate.ts";
+import { initialState } from "./core/gate.ts";
 import { interactiveNote } from "./core/interactive-note.ts";
 import {
   addingLeft,
@@ -16,17 +17,11 @@ import {
   parseAdding,
   refinedLabels,
 } from "./core/label-of.ts";
-import {
-  AI_DEADLINE_MS,
-  MAX_FIRE_WAIT_MS,
-  START_DEADLINE_MS,
-  WRITTEN_LABELS,
-} from "./core/rules.ts";
+import { LABELS } from "./core/labels.ts";
+import type { Naming } from "./core/naming.ts";
 import { carryConflict, type Observed } from "./core/observe.ts";
 import type { OwnerAnswer } from "./core/owner.ts";
 import { combineOwner } from "./core/owner.ts";
-import type { Ledger, Plan, RunEnd, RunRow, WaitReason, WaitRow } from "./core/plan.ts";
-import { gateState, gateWork } from "./core/plan.ts";
 import {
   alive,
   applyPlan,
@@ -46,15 +41,20 @@ import {
   type PlanVars,
   waiting,
 } from "./core/plan-ledger.ts";
-import type { SlotKind } from "./core/gate.ts";
+import type { Ledger, Plan, RunEnd, RunRow, WaitReason, WaitRow } from "./core/plan.ts";
+import { gateState, gateWork } from "./core/plan.ts";
 import type { Limits } from "./core/ports.ts";
+import type { CurrentRun } from "./core/pulls.ts";
+import {
+  AI_DEADLINE_MS,
+  MAX_FIRE_WAIT_MS,
+  START_DEADLINE_MS,
+  WRITTEN_LABELS,
+} from "./core/rules.ts";
 import type { DoneOutcome } from "./core/run.ts";
 import type { RunEndKind } from "./core/runs.ts";
 import { type HumanReason, type QueueStats, queueStats } from "./core/slack.ts";
-import { initialState } from "./core/gate.ts";
-import type { CurrentRun } from "./core/pulls.ts";
 import type { Action, IssueState, Job, StatusLabel, Turn, Work } from "./core/types.ts";
-import type { Naming } from "./core/naming.ts";
 import { readObserved, type ObservedRead, type ReadEnv, type WriterAnswer } from "./observe.ts";
 import { refineLimitOf } from "./ports.ts";
 

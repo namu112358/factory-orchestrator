@@ -6,8 +6,8 @@ import { createExecutionContext, createMessageBatch, getQueueResult } from "clou
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { AXIOM_MAX_RETRIES, type AxiomMessage } from "../../src/core/axiom.ts";
 import { handleAxiomBatch } from "../../src/axiom.ts";
+import { AXIOM_MAX_RETRIES, type AxiomMessage } from "../../src/core/axiom.ts";
 import {
   handleOtlpLogs,
   handleOtlpMetrics,
