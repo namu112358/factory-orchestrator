@@ -83,6 +83,9 @@ jobs:
       matrix:
         target: ${{ fromJSON(needs.targets.outputs.list) }}
     uses: ./.github/workflows/deploy-worker.yml
+    # 渡さないと、呼ばれる側のジョブが environment を持っていても、環境の Secrets が secrets に入らない（Variables は入る）。
+    # 名前は環境ごとに違い、toJSON(secrets) でまるごと読むので、名前を並べて渡す形にはできない
+    secrets: inherit
     with:
       target: ${{ matrix.target }}
       d1_writes_remaining: ${{ inputs.d1_writes_remaining }}
