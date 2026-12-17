@@ -106,6 +106,7 @@
         ".github/workflows/pullfrog.yml",
         ".github/zizmor.yml",
         ".github/tools/**",
+        ".dependency-cruiser.cjs",
         "release-please-config.json",
         "release-scopes.json",
         ".mergify.yml",

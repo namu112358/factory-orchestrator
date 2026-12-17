@@ -9,7 +9,7 @@ npm ci
 npm run typecheck     # wrangler types で Workers の型を作ってから tsc
 npm test              # test/core（node:test）→ test/worker（Vitest。Worker の実行環境）
 npm run format:check  # Oxfmt（直すときは npm run format）
-npm run lint          # Oxlint（警告も落とす）
+npm run lint          # Oxlint（警告も落とす）・knip・dependency-cruiser（モジュールの向き）
 ```
 
 CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを流します。
@@ -44,6 +44,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `migrations/`                                                                         | D1 のマイグレーション（`docs/design/repositories.md`）                                                                              |
 | `.mergify.yml`                                                                        | Mergify のマージの条件（チェックの名前・PR を作るアカウントは `src/flow/core/rules.ts` に合わせる）                                 |
 | `.pullfrog/review.md`                                                                 | Pullfrog のレビューの基準                                                                                                           |
+| `.dependency-cruiser.cjs`                                                             | モジュールの向きの規則（読んでよい先の表・core の純粋さ・director は contract.ts だけ・循環・孤立）と、型だけの名指しの例外         |
 
 ## 決まり
 

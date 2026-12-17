@@ -10,11 +10,6 @@ import type { Action } from "../flow/core/types.ts";
 import { GITHUB_API_VERSION } from "../github/api.ts";
 import { namingOf } from "../repository/naming.ts";
 import { repositoryOf } from "../repository/repository.ts";
-import { isSlackContinue } from "../slack/core/slack-action.ts";
-import { isSlackAnswer } from "../slack/core/slack-answer.ts";
-import { handleSlackContinue } from "../slack/slack-action.ts";
-import { handleSlackAnswer } from "../slack/slack-answer.ts";
-import type { NoticeDirector } from "../slack/slack.ts";
 import {
   classifyFireStatus,
   classifyGithubResponse,
@@ -283,21 +278,15 @@ async function callFire(
   return { kind: "error", retryable: kind === "retry", calledAt, httpStatus, rateLimit };
 }
 
-/** ラベルの写しでない件（Ready・状態・コメント・Slack の押し）を受けたら true */
+/** ラベルの写しでない件（Ready・状態・コメント）を受けたら true */
 async function handleOtherKind(
   message: Message<unknown>,
   env: Env,
   director: LabelDirector,
-  d: Deps & { noticeDirector?: NoticeDirector },
+  d: Deps,
 ): Promise<boolean> {
   const body = message.body;
-  if (isSlackContinue(body)) {
-    const notice = d.noticeDirector ? { director: d.noticeDirector } : {};
-    await handleSlackContinue(message, body, env, { fetch: d.fetch, now: d.now, ...notice });
-  } else if (isSlackAnswer(body)) {
-    const notice = d.noticeDirector ? { director: d.noticeDirector } : {};
-    await handleSlackAnswer(message, body, env, { fetch: d.fetch, now: d.now, ...notice });
-  } else if (isReadyRequest(body)) await handleReady(message, body, env, director, d);
+  if (isReadyRequest(body)) await handleReady(message, body, env, director, d);
   else if (isStatusRequest(body)) await handleStatus(message, body, env, d);
   else if (isCommentRequest(body)) await handleComment(message, body, env, d);
   else return false;
@@ -315,15 +304,21 @@ async function handleOtherKind(
  * あきらめた写しは、指揮に知らせて `GET /state` に出す（人待ちにはしない。人待ちの写しも、同じ理由で書けないことが多いため）。
  * 書き終えないまま時間が過ぎた写しは、次の見直しで送り直す。
  * 結果は、受け取るたびに D1 の github_writes に残す（後回しにした受け取りは残さない）。
+ * 同じキューに積まれる Slack の押しは、dispatch が slack を読めない（モジュールの向き）ので、呼ぶ側が `slackPress` で渡す
+ * （受けたら true）。ほかの種類より先に見る。
  */
 export async function handleGithubSyncBatch(
   batch: MessageBatch<unknown>,
   env: Env,
-  deps: Partial<Deps> & { director?: LabelDirector; noticeDirector?: NoticeDirector } = {},
+  deps: Partial<Deps> & {
+    director?: LabelDirector;
+    slackPress?: (message: Message<unknown>) => Promise<boolean>;
+  } = {},
 ): Promise<void> {
   const d = { ...defaultDeps(), ...deps };
   const director = deps.director ?? env.DIRECTOR.getByName(DIRECTOR_NAME);
   for (const message of batch.messages) {
+    if (deps.slackPress && (await deps.slackPress(message))) continue;
     if (await handleOtherKind(message, env, director, d)) continue;
     if (!isLabelSync(message.body)) {
       console.error("ラベルの写しの形が合いません", message.id);

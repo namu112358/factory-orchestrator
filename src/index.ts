@@ -6,7 +6,7 @@ import { handleGithub, handleSignal } from "./ingest/ingest.ts";
 import { recordRejection, reject, rejectJson } from "./ingest/rejection.ts";
 import { recordReconcile, runReconcile } from "./reconcile/reconcile.ts";
 import { queueKind } from "./repository/core/queues.ts";
-import { handleSlackRequest } from "./slack/slack-action.ts";
+import { handleSlackPress, handleSlackRequest } from "./slack/slack-action.ts";
 import { handleSlackBatch, runDigest } from "./slack/slack.ts";
 import { handleAxiomBatch } from "./telemetry/axiom.ts";
 import { handleBoard } from "./telemetry/board.ts";
@@ -35,7 +35,10 @@ const ROUTES: Record<
     method: "POST",
     // 入力欄を開いた後の中身の書き込み（GitHub を読む）は、答えを返した後に回す（Slack は 3 秒で待つのをやめる）
     handle: (request, env, ctx) =>
-      handleSlackRequest(request, env, { waitUntil: (p) => ctx.waitUntil(p) }),
+      handleSlackRequest(request, env, {
+        waitUntil: (p) => ctx.waitUntil(p),
+        reject: rejectJson,
+      }),
   },
   "/otlp/v1/logs": { method: "POST", handle: handleOtlpLogs },
   "/otlp/v1/metrics": { method: "POST", handle: handleOtlpMetrics },
@@ -108,7 +111,11 @@ export default {
   async queue(batch, env): Promise<void> {
     const kind = queueKind(batch.queue);
     if (kind === "fire") return handleFireBatch(batch, env);
-    if (kind === "github-sync") return handleGithubSyncBatch(batch, env);
+    if (kind === "github-sync") {
+      return handleGithubSyncBatch(batch, env, {
+        slackPress: (message) => handleSlackPress(message, env),
+      });
+    }
     if (kind === "slack") return handleSlackBatch(batch, env);
     if (kind === "axiom") return handleAxiomBatch(batch, env);
     throw new Error(`知らないキューです: ${batch.queue}`);
