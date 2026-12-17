@@ -1,19 +1,18 @@
 /**
- * PR・PR の版（頭の commit）・チェック・レビューの事実を、GitHub の出来事から取り出す関数（Issue #79）。
+ * PR・PR の版（頭の commit）・チェック・レビューの事実を、GitHub の出来事から取り出す。
  * 本文・コメントの文・タイトルは持たない（Pullfrog のレビューの本文は、指摘の件数を数えるのに読むだけで、残さない）。
- * GitHub も Cloudflare も読まない。時刻は本文の時刻（UNIX 時刻のミリ秒）。
+ * 時刻は本文の時刻（UNIX 時刻のミリ秒）。
  */
 import { isOwnPull } from "./github.ts";
 import { DEFAULT_NAMING, isQueueCheck, matchBranch, type Naming } from "./naming.ts";
 import { PULLFROG_REVIEWER } from "./rules.ts";
 
 /**
- * PR の今の姿（pull_request の出来事 1 つから）。updatedAt（本文の updated_at）が新しいものだけで書き直す。
+ * updatedAt（本文の updated_at）が新しいものだけで書き直す。
  * readyAt は、draft でなく開いた・Ready にした出来事の時刻（ほかは null。最初のものを残す）。
  * mergeSha は、マージされたときだけ（GitHub は、マージしていない PR にも試しのマージの commit を入れるので）。
- * additions・deletions・changedFiles は、その時の PR の頭（headSha）での差分の大きさ。
- * branchLogin・branchRemake は、ブランチの名前の `{login}` の部分と、作り直しの末尾 `-r<n>` の n（Issue #121。
- * 形に無い・Issue を引けないなら項目ごと無い）。回を取った人（#120 の A2）と照らすために残す（今は読んで覚えるだけ）。
+ * branchLogin・branchRemake は、ブランチの名前の `{login}` の部分と、作り直しの末尾 `-r<n>` の n（形に無い・Issue を引けない
+ * なら項目ごと無い）。回を取った人と照らすために残す（今は読んで覚えるだけ）。
  */
 export type PullFact = {
   kind: "pull";
@@ -37,9 +36,8 @@ export type PullFact = {
 };
 
 /**
- * 終わったチェック 1 つ（check_run の completed だけ）。id は GitHub のチェックの ID。
- * title は、マージの列のチェック（naming.ts の queueCheck）の題（`output.title`）だけ。見直すかを決めるのに使う（Issue #270。
- * ほかのチェックの題は残さない）
+ * check_run の completed だけ。title は、マージの列のチェック（naming.ts の queueCheck）の題（`output.title`）だけ残す
+ * （見直すかを決めるのに使う）
  */
 export type CheckFact = {
   kind: "check";
@@ -55,12 +53,12 @@ export type CheckFact = {
   title?: string;
 };
 
-/** レビューの書き手の種類。pullfrog: Pullfrog・human: 人（GitHub の User）・other: ほかの bot など */
+/** human: GitHub の User・other: ほかの bot など */
 export type ReviewerKind = "pullfrog" | "human" | "other";
 
 /**
- * 出したレビュー 1 つ（pull_request_review の submitted だけ）。id は GitHub のレビューの ID。
- * blocking・nonblocking・parsed は countFindings の答え（本文のある Pullfrog のレビューだけ。ほかは null）
+ * pull_request_review の submitted だけ。blocking・nonblocking・parsed は countFindings の答え（本文のある Pullfrog のレビュー
+ * だけ。ほかは null）
  */
 export type ReviewFact = {
   kind: "review";
@@ -79,10 +77,9 @@ export type ReviewFact = {
 
 export type PrFact = PullFact | CheckFact | ReviewFact;
 
-/** PR の版の鍵（PR と頭の commit） */
 export type RevisionKey = { pr: number; sha: string };
 
-/** Pullfrog の指摘の件数。parsed が 0 のときは、読めない書式なので件数を null にする（0 件と区別する） */
+/** parsed が 0 のときは、読めない書式なので件数を null にする（0 件と区別する） */
 export type Findings = { blocking: number | null; nonblocking: number | null; parsed: 0 | 1 };
 
 type Json = Record<string, unknown>;
@@ -90,10 +87,10 @@ type Json = Record<string, unknown>;
 const obj = (v: unknown): Json | null =>
   typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Json) : null;
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
-/** 番号・ID（1 以上の整数） */
+/** 1 以上の整数 */
 const id = (v: unknown): number | null =>
   typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : null;
-/** 件数（0 以上の整数） */
+/** 0 以上の整数 */
 const size = (v: unknown): number | null =>
   typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null;
 const at = (v: unknown, ...keys: string[]): unknown =>
@@ -104,17 +101,17 @@ const time = (v: unknown): number | null => {
   return Number.isFinite(t) ? t : null;
 };
 
-/** PR のブランチの名前を読む（このリポジトリのブランチで、設定の形に合う PR だけ。fork は null） */
+/** このリポジトリのブランチで、設定の形に合う PR だけ。fork は null */
 const pullBranch = (pull: unknown, naming: Naming) =>
   isOwnPull(pull) ? matchBranch(at(pull, "head", "ref"), naming) : null;
 
-/** PR から Issue を引く（このリポジトリのブランチで、設定の形（既定は `claude/issue-<番号>`）の PR だけ。fork は null） */
+/** このリポジトリのブランチで、設定の形に合う PR だけ。fork は null */
 const pullIssue = (pull: unknown, naming: Naming): number | null =>
   pullBranch(pull, naming)?.issue ?? null;
 
 /**
- * 出来事の commit（github_events.sha）。pull_request は PR の頭・check_run と check_suite は head_sha・
- * pull_request_review はレビューの対象の commit（commit_id）。ほかは null
+ * github_events.sha。pull_request は PR の頭・check_run と check_suite は head_sha・pull_request_review はレビューの対象の
+ * commit（commit_id）
  */
 export function eventSha(event: string, payload: unknown): string | null {
   switch (event) {
@@ -131,7 +128,7 @@ export function eventSha(event: string, payload: unknown): string | null {
   }
 }
 
-/** pull_request の出来事の差分の大きさ（github_events の additions・deletions・changed_files）。ほかの出来事は null */
+/** github_events の additions・deletions・changed_files。pull_request のほかは null */
 export function eventDiffSize(
   event: string,
   payload: unknown,
@@ -203,7 +200,7 @@ function checkFact(p: Json, naming: Naming): CheckFact | null {
   };
 }
 
-/** レビューの書き手の種類。login は大文字と小文字を区別しないので、そろえて比べる */
+/** login は大文字と小文字を区別しないので、そろえて比べる */
 export function reviewerKind(user: unknown): ReviewerKind {
   const login = str(at(user, "login"));
   if (login !== null && login.toLowerCase() === PULLFROG_REVIEWER) return "pullfrog";
@@ -240,12 +237,7 @@ function reviewFact(p: Json, naming: Naming): ReviewFact | null {
 }
 
 /**
- * GitHub の出来事から、PR・チェック・レビューの事実を取り出す。残さない出来事は null。
- * - pull_request（どの action も）→ PR の今の姿（PullFact）
- * - check_run の completed（ID と名前があるもの）→ CheckFact（PR は、付いた PR の最初の 1 つ）
- * - pull_request_review の submitted（ID と PR の番号があるもの）→ ReviewFact
  * fork から出た PR も残す（番は動かさないが、事実としては起きた）。Issue は、このリポジトリのブランチから引けたときだけ
- * （ブランチの形は naming。既定は `claude/issue-<番号>`）
  */
 export function prFact(
   event: string,
@@ -266,7 +258,6 @@ export function prFact(
   }
 }
 
-/** 事実が指す PR の版（PR と commit の両方があるときだけ） */
 export function revisionOf(fact: PrFact): RevisionKey | null {
   const sha = fact.kind === "pull" ? fact.headSha : fact.sha;
   return fact.pr !== null && sha !== null ? { pr: fact.pr, sha } : null;
@@ -278,16 +269,11 @@ export function revisionOf(fact: PrFact): RevisionKey | null {
  */
 export const REVISION_GRACE_MS = 10 * 60_000;
 
-/** 回の終わり（`/done` を受けた回・終わり方・受けた時刻） */
 export type RunDone = { run: number; outcome: string; at: number };
 
-/** 版を積む終わり方（PR を作った・直して送った） */
 const PUSHING_OUTCOMES = new Set(["pr-created", "fixed"]);
 
-/**
- * Issue のいちばん新しい回（指揮の台帳の回の行）。claimedAt: 取った時刻（取られていなければ null）・open: まだ終わっていないか・
- * pushes: commit を積む仕事か（実装・直し・リファインメント。レビューの起こし直し rereview は commit を積まない）
- */
+/** pushes: commit を積む仕事か（レビューの起こし直しは commit を積まない） */
 export type CurrentRun = { run: number; claimedAt: number | null; open: boolean; pushes: boolean };
 
 /**

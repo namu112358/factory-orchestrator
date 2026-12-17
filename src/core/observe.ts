@@ -1,6 +1,5 @@
 /**
- * GitHub の今の姿（Issue #133 の試作）。Issue 1 つを見直すときに読むものと、REST の答えからの読み。
- * 出来事は使わない（出来事は「この Issue を見直せ」という合図だけにする）。GitHub も Cloudflare も読まない（答えの JSON を受ける）。
+ * GitHub の今の姿を、REST の答えの JSON から読む。出来事は使わない（出来事は「この Issue を見直せ」という合図だけにする）。
  * 本文・題・コメントの文は読まない。
  */
 import { isOwnPull } from "./github.ts";
@@ -19,11 +18,7 @@ import {
   REVIEW_WRITERS,
 } from "./rules.ts";
 
-/**
- * チェックの今の結果（頭の commit の、CI のまとめか Pullfrog の合否）。
- * success: 通った・failure: 落ちた（failure・timed_out）・pending: まだ（流れている・待っている）・
- * cancelled: 取り消し・action_required: 人の承認待ち・none: チェックが無い
- */
+/** 頭の commit の、CI のまとめか Pullfrog の合否。failure は failure・timed_out。none はチェックが無い */
 export type CheckState =
   | "success"
   | "failure"
@@ -32,32 +27,27 @@ export type CheckState =
   | "action_required"
   | "none";
 
-/** チェックの結果と、いちばん新しく終わった時刻（終わったものが無ければ null） */
+/** completedAt は、いちばん新しく終わったチェックの時刻 */
 export type Check = { state: CheckState; completedAt: number | null };
 
-/** Issue のステータスの分類（GitHub の Issue の `status.category`） */
+/** GitHub の Issue の `status.category` */
 export type StatusCategory = "backlog" | "planned" | "started" | "completed" | "not_planned";
 
-/** Issue のステータス（名前は表示のため。比べるのは分類） */
+/** 名前は表示のため。比べるのは分類 */
 export type IssueStatus = { name: string; category: StatusCategory };
 
-/** 組織で決めるフィールドの値（`issue_field_values`。名前 → 値。個人のリポジトリでは空） */
+/** `issue_field_values`（名前 → 値）。個人のリポジトリでは空 */
 export type FieldValues = Readonly<Record<string, string | number | null>>;
 
 /**
- * その Issue のブランチの PR の今の姿。
- * changesRequestedAt: 頭の commit に対する、書き込みの権限のある人（と Pullfrog）の「変更を求める」レビューの、いちばん新しい時刻
- * （無ければ null。後の Approve で消えたものも数えない）。
- * closedAt: 閉じた・マージされた時刻（開いていれば null）。
- * conflict: 土台と衝突している（PR の `mergeable` が false か `mergeable_state` が dirty。Issue #237）。GitHub が計算中
- * （`mergeable` が null・`mergeable_state` が unknown）・読まなかったときは false（衝突していないものとして扱い、次の見直しで読み直す）。
- * reopenedAt: PR を最後に開き直した時刻（PR の出来事の `reopened` のいちばん新しい `created_at`。無ければ・読まなかったときは null。
- * Issue #225。needsReopenRead のときだけ読む）
- * conflictPending: 衝突を読んだが、GitHub が計算中だった（`mergeable` が null・`mergeable_state` が unknown。土台が進んだ直後に
- * 多い）。指揮は少し後に読み直し（plan-ledger.ts の conflictRecheck）、前の見直しで同じ頭に衝突を読んでいれば、衝突のままとする
- * （carryConflict。Issue #270）。
- * queueFailed: マージの列のチェック（naming.ts の queueCheck）が、頭の commit で「列のテストで落ちて外れた」を示している
- * （題が queueFailedTitles のどれかで始まる。Issue #270）。列のチェックが無い・待っている・ほかの理由で外れたときは false
+ * changesRequestedAt: 頭の commit に対する、書き込みの権限のある人（と Pullfrog）の「変更を求める」レビューの、いちばん新しい
+ * 時刻（後の Approve で消えたものは数えない）。
+ * conflict: `mergeable` が false か `mergeable_state` が dirty。GitHub が計算中・読まなかったときは false（次の見直しで読み直す）。
+ * reopenedAt: needsReopenRead のときだけ読む（読まなければ null）。
+ * conflictPending: 衝突を読んだが、GitHub が計算中だった（土台が進んだ直後に多い）。指揮は少し後に読み直し（plan-ledger.ts の
+ * conflictRecheck）、前の見直しで同じ頭に衝突を読んでいれば、衝突のままとする（carryConflict）。
+ * queueFailed: マージの列のチェックの題が queueFailedTitles のどれかで始まる。列のチェックが無い・待っている・ほかの理由で
+ * 外れたときは false
  */
 export type ObservedPull = {
   number: number;
@@ -74,10 +64,7 @@ export type ObservedPull = {
   queueFailed: boolean;
 };
 
-/**
- * Issue の今の姿。labels は付いているラベルの名前そのまま（labels.ts の labelFlags で読む）。
- * pull は Issue のブランチの PR のうち、いちばん新しい（番号の大きい）開いた PR。開いた PR が無ければ、いちばん新しい PR（無ければ null）
- */
+/** pull: Issue のブランチの PR のうち、いちばん新しい開いた PR。開いた PR が無ければ、いちばん新しい PR */
 export type Observed = {
   issue: number;
   open: boolean;
@@ -110,7 +97,6 @@ const CATEGORIES: readonly StatusCategory[] = [
   "not_planned",
 ];
 
-/** Issue の答えの `status` を読む（形が合わなければ null） */
 export function readStatus(v: unknown): IssueStatus | null {
   const s = obj(v);
   const name = str(s?.["name"]);
@@ -121,10 +107,7 @@ export function readStatus(v: unknown): IssueStatus | null {
     : null;
 }
 
-/**
- * `issue_field_values` を読む。形は組織ごとに確かめていない（このリポジトリには無い）ので、
- * 名前（`field.name` か `name`）と値（`value`・`single_select_option.name`・`text`・`number`・`date` のどれか）を広く読む
- */
+/** 形は組織ごとに確かめていない（このリポジトリには無い）ので、名前と値の置き場を広く読む */
 export function readFields(v: unknown): FieldValues {
   const out: Record<string, string | number | null> = {};
   for (const row of list(v)) {
@@ -138,10 +121,7 @@ export function readFields(v: unknown): FieldValues {
   return out;
 }
 
-/**
- * `GET /repos/{owner}/{repo}/issues/{n}` の答え（一覧の 1 行でもよい）を、Issue の今の姿（PR を除く）に直す。
- * PR の行・形の合わない答えは null
- */
+/** `GET /repos/{owner}/{repo}/issues/{n}` の答え（一覧の 1 行でもよい）を読む。PR の行は null */
 export function readIssue(json: unknown): Omit<Observed, "pull"> | null {
   const r = obj(json);
   const issue = pos(r?.["number"]);
@@ -177,10 +157,7 @@ export type PullRow = Omit<
   | "queueFailed"
 >;
 
-/**
- * `GET /repos/{owner}/{repo}/pulls?state=all` の答えから、Issue のブランチ（設定の形。naming.ts）の PR を選ぶ。
- * fork から出た PR は数えない。いちばん新しい開いた PR、無ければいちばん新しい PR（無ければ null）
- */
+/** `GET /repos/{owner}/{repo}/pulls?state=all` の答えから、Issue のブランチの PR を選ぶ。fork から出た PR は数えない */
 export function pickPull(
   json: unknown,
   issue: number,
@@ -213,7 +190,6 @@ export function pickPull(
 
 const FAILED = new Set(["failure", "timed_out"]);
 
-/** チェックの 1 つを結果に直す */
 function stateOf(run: Json): CheckState {
   if (run["status"] !== "completed") return "pending";
   const c = str(run["conclusion"]);
@@ -225,7 +201,7 @@ function stateOf(run: Json): CheckState {
   return "pending";
 }
 
-/** 結果のまとめ（強い順: 落ちた・取り消し・承認待ち・まだ・通った） */
+/** 強い順（まとめは、含まれるいちばん強いもの） */
 const ORDER: readonly CheckState[] = [
   "failure",
   "cancelled",
@@ -249,11 +225,9 @@ const isReviewCheck = (name: unknown, appSlug: string | null): boolean =>
   name === PULLFROG_CHECK_NAME && appSlug === PULLFROG_APP_SLUG;
 
 /**
- * 終わったチェックの出来事が、見直しの答えを変えうるか（Issue #155）。readChecks が読むチェック（CI のまとめの名前と、
- * Pullfrog の App が付けた合否）だけが変えうる。ほかのチェック（Pullfrog の実行そのもの・ほかの App のチェック）は、
- * 届いても見直さない（GitHub を読まない）。
- * マージの列のチェック（Issue #270）は、題が「列のテストで落ちて外れた」を示すときだけ見直す（列が動くたびに題が変わるので、
- * 待っている間の出来事では読まない）。題の無い事実（題を残す前の受け箱の行）は、見直す
+ * 終わったチェックの出来事が、見直しの答えを変えうるか。readChecks が読むチェックだけが変えうるので、ほかは届いても見直さない
+ * （GitHub を読まない）。マージの列のチェックは、題が「列のテストで落ちて外れた」を示すときだけ見直す（列が動くたびに題が変わる
+ * ので、待っている間の出来事では読まない）。題の無い事実（題を残す前の受け箱の行）は、見直す
  */
 export function readsCheck(
   check: { name: string; appSlug: string | null; title?: string | null },
@@ -266,11 +240,8 @@ export function readsCheck(
 }
 
 /**
- * `GET /repos/{owner}/{repo}/commits/{sha}/check-runs` の答えから、CI のまとめ（設定の名前のチェック）と Pullfrog の合否
- * （名前が pullfrog-approval で、Pullfrog の App が付けたもの）を読む。同じ名前のチェックが何度も流れたら、いちばん新しく
- * 始まったものだけを読む（流し直しで前の結果を上書きする）。
- * 同じ答えから、マージの列のチェック（設定の名前。Issue #270）の題も読む（読む回数は増やさない）。いちばん新しく始まった列の
- * チェックの `output.title` が、落ちたと読む題で始まれば queueFailed。列のチェックが無ければ false
+ * `GET /repos/{owner}/{repo}/commits/{sha}/check-runs` の答えから読む。同じ名前のチェックが何度も流れたら、いちばん新しく
+ * 始まったものだけを読む（流し直しで前の結果を上書きする）。マージの列のチェックの題も同じ答えから読む（読む回数は増やさない）
  */
 export function readChecks(
   json: unknown,
@@ -299,9 +270,8 @@ export function readChecks(
 }
 
 /**
- * `GET /repos/{owner}/{repo}/pulls/{n}/reviews` の答えから、頭の commit に対する「変更を求める」レビューの時刻を読む。
- * 数えるのは、書き込みの権限のある人（author_association が REVIEW_WRITERS。ほかの人は writers で渡す。Issue #118）と Pullfrog。
- * 同じ人が後で同じ commit に Approve したら、その人の「変更を求める」は数えない。無ければ null
+ * `GET /repos/{owner}/{repo}/pulls/{n}/reviews` の答えから読む。author_association が REVIEW_WRITERS でない書き手は、権限が
+ * あると分かった人を writers で渡す。同じ人が後で同じ commit に Approve したら、その人の「変更を求める」は数えない
  */
 export function readChangesRequested(
   json: unknown,
@@ -329,9 +299,8 @@ export function readChangesRequested(
 }
 
 /**
- * `GET /repos/{owner}/{repo}/pulls/{n}/reviews` の答えから、書き込みの権限を聞く人（小文字のログイン名。重ねない）を集める（Issue #216）。
- * 頭の commit に対する「変更を求める」・Approve のうち、author_association が REVIEW_WRITERS でなく、Pullfrog でもない人。
- * 聞いて権限があると分かった人を Reads.writers で渡すと、readChangesRequested が数える
+ * 書き込みの権限を聞く人（小文字のログイン名）を集める。聞いて権限があると分かった人を Reads.writers で渡すと、
+ * readChangesRequested が数える
  */
 export function reviewersToAsk(json: unknown, headSha: string): string[] {
   const logins = new Set<string>();
@@ -348,19 +317,12 @@ export function reviewersToAsk(json: unknown, headSha: string): string[] {
   return [...logins];
 }
 
-/**
- * `GET /repos/{owner}/{repo}/pulls/{n}` の答えから、土台と衝突しているかを読む（Issue #237）。`mergeable` が false か
- * `mergeable_state` が dirty なら衝突。GitHub が計算中（`mergeable` が null・`mergeable_state` が unknown）・答えの頭の commit が
- * 一覧で読んだ頭と違う（読む間に送られた）・形が合わないときは、衝突していないものとする（次の見直しで読み直す）
- */
+/** `GET /repos/{owner}/{repo}/pulls/{n}` の答えから読む。計算中も衝突していないものとする（次の見直しで読み直す） */
 export function readConflict(json: unknown, headSha: string): boolean {
   return readMergeable(json, headSha) === "conflict";
 }
 
-/**
- * 土台との衝突の読み（Issue #270）。conflict: 衝突している・clean: 衝突していない（頭の commit が一覧と違う・形が合わないときも。
- * 頭が変われば PR の出来事が届く）・unknown: GitHub が計算中（`mergeable_state` が unknown、または `mergeable` が null で dirty でない）
- */
+/** 頭の commit が一覧と違う・形が合わないときも clean（頭が変われば PR の出来事が届く）。unknown は GitHub が計算中 */
 export function readMergeable(json: unknown, headSha: string): "conflict" | "clean" | "unknown" {
   const r = obj(json);
   if (r === null || str(obj(r["head"])?.["sha"]) !== headSha) return "clean";
@@ -371,8 +333,8 @@ export function readMergeable(json: unknown, headSha: string): "conflict" | "cle
 }
 
 /**
- * GitHub が計算中で衝突を読めなかった見直しで、前の見直しが同じ頭の commit に衝突を読んでいれば（knownConflictSha）、衝突のままと
- * する（Issue #270）。直しの待ちにいた PR を、計算中だけを理由にレビュー待ち・Approve 待ちへ戻さない。ほかは変えない
+ * GitHub が計算中で衝突を読めなかった見直しで、前の見直しが同じ頭の commit に衝突を読んでいれば、衝突のままとする。直しの待ちに
+ * いた PR を、計算中だけを理由にレビュー待ち・Approve 待ちへ戻さない
  */
 export function carryConflict(observed: Observed, knownConflictSha: string | null): Observed {
   const pull = observed.pull;
@@ -382,14 +344,13 @@ export function carryConflict(observed: Observed, knownConflictSha: string | nul
 }
 
 /**
- * 土台と衝突しているかを読むか（Issue #237）。PR の一覧の答え（`pull-request-simple`）には `mergeable` が無く、1 つの PR の答え
+ * 土台と衝突しているかを読むか。PR の一覧の答え（`pull-request-simple`）には `mergeable` が無く、1 つの PR の答え
  * （`GET /pulls/{n}`）にしか無いので、衝突が決め手になりうるときだけ読む。開いた PR で、変更を求めるレビューが無く、次のどちらか:
  * - CI と Pullfrog の合否が通った（読まなければ Approve 待ち）
  * - 頭の commit に CI のチェックが 1 つも無い（土台と衝突した PR では GitHub Actions が CI を起動しないので、読まなければ
- *   レビュー待ちのまま止まる）。Pullfrog の合否は、通った・まだ・無いのどれでもよい
- * 失敗が分かっている（CI か Pullfrog が落ちた・取り消し・承認待ち・変更を求めるレビュー）ときと、CI が流れている途中
- * （まだ）のときは読まない（読む回数を増やさない。CI が流れていれば、その頭では衝突していなかった）。
- * マージの列のテストで落ちて外れた（queueFailed。Issue #270）ときも、直しが要ると分かっているので読まない
+ *   レビュー待ちのまま止まる）
+ * 直しが要ると分かっているときと、CI が流れている途中のときは読まない（読む回数を増やさない。CI が流れていれば、その頭では
+ * 衝突していなかった）
  */
 export function needsConflictRead(pull: ObservedPull | null): pull is ObservedPull {
   if (pull === null || pull.state !== "open" || pull.changesRequestedAt !== null) return false;
@@ -398,11 +359,7 @@ export function needsConflictRead(pull: ObservedPull | null): pull is ObservedPu
   return pull.ci.state === "none" && ["none", "pending", "success"].includes(pull.review.state);
 }
 
-/**
- * `GET /repos/{owner}/{repo}/issues/{PR の番号}/events` の答え（1 ページか、いくつかのページをつないだもの）から、
- * PR を最後に開き直した時刻（`event` が `reopened` の行のいちばん新しい `created_at`）を読む（Issue #225）。
- * 形の合わない行は読み飛ばす。`reopened` が無ければ null
- */
+/** `GET /repos/{owner}/{repo}/issues/{PR の番号}/events` の答え（いくつかのページをつないだものでもよい）から読む */
 export function readReopenedAt(json: unknown): number | null {
   const times = list(json).flatMap((row) => {
     const r = obj(row);
@@ -413,9 +370,8 @@ export function readReopenedAt(json: unknown): number | null {
 }
 
 /**
- * PR を開き直した時刻を読むか（Issue #225）。開き直した時刻は、Approve 待ちで止まっているか（Mergify の列に戻っていないか）を
- * 見分けるのにだけ使うので、開いた PR が通った（plan.ts の passed と同じ: CI と Pullfrog の合否が success・変更を求めるレビューが
- * 無い・土台と衝突していない・マージの列のテストで落ちていない）ときだけ読む。ほかのときは読まない（読む回数を増やさない）
+ * 開き直した時刻は、Approve 待ちで止まっているか（Mergify の列に戻っていないか）を見分けるのにだけ使うので、開いた PR が通った
+ * （plan.ts の passed と同じ条件）ときだけ読む
  */
 export function needsReopenRead(pull: ObservedPull | null): pull is ObservedPull {
   return (
@@ -435,20 +391,16 @@ export type Reads = {
   pulls: unknown;
   checks?: unknown;
   reviews?: unknown;
-  /** 開いた PR 1 つの答え（`GET /pulls/{n}`。土台と衝突しているかを読む。needsConflictRead のときだけ。Issue #237） */
+  /** `GET /pulls/{n}` の答え（needsConflictRead のときだけ読む） */
   pull?: unknown;
-  /** 開いた PR の出来事（`GET /issues/{PR の番号}/events`。開き直した時刻を読む。needsReopenRead のときだけ。Issue #225） */
+  /** `GET /issues/{PR の番号}/events` の答え（needsReopenRead のときだけ読む） */
   events?: unknown;
   /** author_association では数えなかった書き手のうち、書き込みの権限があると分かった人（小文字） */
   writers?: ReadonlySet<string>;
 };
 
 /**
- * 読んだ答えを、Issue の今の姿にまとめる（observe）。Issue が読めなければ null。
- * 開いた PR の頭の commit のチェックとレビューは、読んだときだけ入れる（読まなければ none・null）。
- * 土台との衝突は、PR 1 つの答えを読んだときだけ入れる（読まなければ false）。列のチェックの落ちは、チェックの答えから読む（読まなければ false）。
- * 開き直した時刻は、PR の出来事を読んだときだけ入れる（読まなければ null）。
- * 閉じた・マージされた PR のチェックとレビューは読まない（決めるのに使わない）
+ * 読まなかった答えの値は none・null・false にする。閉じた・マージされた PR のチェックとレビューは読まない（決めるのに使わない）
  */
 export function observe(reads: Reads, naming: Naming = DEFAULT_NAMING): Observed | null {
   const issue = readIssue(reads.issue);
@@ -478,15 +430,13 @@ export function observe(reads: Reads, naming: Naming = DEFAULT_NAMING): Observed
   };
 }
 
-/** 開いた PR のチェックとレビューを読むか（閉じた・マージされた PR では読まない） */
 export function needsPullDetail(row: PullRow | null): row is PullRow {
   return row !== null && row.state === "open";
 }
 
 /**
- * PR を `head=` で絞って読むブランチの名前（Issue #133）。設定の形（naming.ts）に Issue の番号を入れたもの。`{login}` を含む形は、
- * 渡された人（回の持ち主・担当者）ごとに作る。known は、係がもう知っているその Issue の PR のブランチ（作り直しの `-r<n>` など、
- * 形から作れないもの）。重ねない
+ * PR を `head=` で絞って読むブランチの名前。`{login}` を含む形は、渡された人（回の持ち主・担当者）ごとに作る。known は、係が
+ * もう知っているその Issue の PR のブランチ（作り直しの `-r<n>` など、形から作れないもの）
  */
 export function candidateRefs(
   issue: number,

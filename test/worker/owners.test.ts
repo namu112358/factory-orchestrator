@@ -1,5 +1,5 @@
 /**
- * 人ごとの Routine を起動し、並行の上限を人ごとに数える（Issue #125。口の値の形は #128）。受け口から指揮・起動の受け手・/claim まで端から端まで流す。
+ * 人ごとの Routine を起動し、並行の上限を人ごとに数える。受け口から指揮・起動の受け手・/claim まで端から端まで流す。
  * 外は偽の /fire（口ごとに分けられる）と偽の GitHub だけ（test/worker/support/factory.ts）。ログイン名・URL・トークンはすべて作り物。
  */
 import { env } from "cloudflare:workers";
@@ -21,11 +21,11 @@ afterEach(() => {
 
 const URL_A = "https://fire-a.invalid/v1/claude_code/routines/trig_a/fire";
 const URL_B = "https://fire-b.invalid/v1/claude_code/routines/trig_b/fire";
-/** 既定の口（vitest.config.ts の ROUTINE_FIRE_URL・ROUTINE_FIRE_TOKEN。テストだけの値） */
+/** vitest.config.ts の ROUTINE_FIRE_URL・ROUTINE_FIRE_TOKEN */
 const URL_DEFAULT = "https://fire.invalid/v1/claude_code/routines/trig_test/fire";
 const TOKEN_DEFAULT = "test-routine-fire-token";
 
-/** 人ごとの起動の口（人ごとの秘密の値 ROUTINE_FIRE_PORTS_<ログイン名> の形。1 組だけの値と、並びの値。Issue #128） */
+/** ROUTINE_FIRE_PORTS_<ログイン名> の形。1 組だけの値と、並びの値 */
 const PORTS = {
   ROUTINE_FIRE_PORTS_DEV_A: JSON.stringify({ url: URL_A, token: "test-token-a" }),
   ROUTINE_FIRE_PORTS_DEV_B: JSON.stringify([{ url: URL_B, token: "test-token-b" }]),
@@ -33,7 +33,7 @@ const PORTS = {
 
 const iso = (t: number) => new Date(t).toISOString();
 
-/** GitHub の Webhook の本文（Issue のラベルを付けた）。sender: 付けた人・author: Issue を作った人 */
+/** sender: 付けた人・author: Issue を作った人 */
 const labeled = (
   issue: number,
   label: string,
@@ -71,7 +71,7 @@ async function start(f: Factory, issue: number, sender: string, author = "dev-z"
 const turns = async (f: Factory, issues: number[]) =>
   Promise.all(issues.map(async (issue) => (await f.planOf(issue))?.turn));
 
-/** 係の PR を偽の GitHub に開き、その Webhook を届ける（頭の commit は `sha-<PR の番号>`） */
+/** 頭の commit は `sha-<PR の番号>` */
 async function openPr(f: Factory, issue: number, pr: number, ref = `claude/issue-${issue}`) {
   f.github.pulls.push({
     number: pr,
@@ -86,7 +86,6 @@ async function openPr(f: Factory, issue: number, pr: number, ref = `claude/issue
   await f.webhook(opened);
 }
 
-/** 偽の /fire に届いた起動（URL・トークン・Issue） */
 const fired = (fire: FakeFire) =>
   fire.calls.map((c) => ({
     url: c.url,
@@ -169,8 +168,8 @@ describe("人ごとの枠", () => {
     expect(await f.planOf(12525)).toMatchObject({ turn: "waiting" });
     expect(await busy()).toBe(3);
 
-    // レビュー待ちの 2 件に失敗が届くと、直しの待ちも関門の前に並ぶ。空いた枠は、先に待っていた実装より直しの待ちが先に取る
-    // （Issue #253）。作業中は 3 のまま
+    // レビュー待ちの 2 件に失敗が届くと、直しの待ちも関門の前に並ぶ。空いた枠は、先に待っていた実装より直しの待ちが先に取る。
+    // 作業中は 3 のまま
     await f.advance(60_000);
     for (const issue of [12522, 12523]) {
       checks(f, `sha-${issue + 80000}`, "failure", "success");
@@ -211,7 +210,7 @@ describe("人ごとの枠", () => {
 });
 
 describe("整えの完了", () => {
-  it("係が implement:auto を書いた後、人が status:ready を付けると、整えを頼んだ人の Routine で実装を起動する", async () => {
+  it("係が status:ready と implement:auto を書き、同じ見直しで、整えを頼んだ人の Routine で実装を起動する（Issue #353）", async () => {
     const f = await Factory.create("live");
     f.extraVars = { ...PORTS };
     f.github.addLabel(12601, "refine");
@@ -223,13 +222,11 @@ describe("整えの完了", () => {
     await f.advance(60_000);
     expect(await f.done(12601, 1, "refined", refining.token!)).toBe(200);
     await f.settle();
-    // 係は implement:auto だけを書き、status:ready は人が付けるまで待つ
-    expect(f.github.labelsOf(12601)).toEqual(["implement:auto"]);
-    expect(await f.planOf(12601)).toMatchObject({ phase: "human-wait", wait: "missing" });
-    // 人（札を付けた人とは別の人）が status:ready を付けた。status:ready は札ではないので、持ち主は変わらない
-    f.github.addLabel(12601, "status:ready");
-    await f.webhook(labeled(12601, "status:ready", f.now, "dev-a", ["implement:auto"]));
-    await f.settle();
+    // 係が status:ready と implement:auto を書く（人の門は無い）。写したラベルは札ではないので、持ち主は整えを頼んだ人のまま
+    expect(f.github.labelsOf(12601)).toEqual(
+      expect.arrayContaining(["status:ready", "implement:auto"]),
+    );
+    expect(await f.planOf(12601)).toMatchObject({ turn: "ai", run: 2 });
     expect(fired(f.fire).map((c) => [c.issue, c.url])).toEqual([
       [12601, URL_B],
       [12601, URL_B],
@@ -326,7 +323,7 @@ describe("設定の誤りの記録", () => {
       expect(lines.filter((l) => l.startsWith("枠の設定"))).toEqual([
         "枠の設定: WIP_LIMIT_TOTAL が合いません。既定を使います",
       ]);
-      // その人の値が読めなければ、既定の口（ほかの人のアカウント）では起動せず、人待ちにする（Issue #128）
+      // その人の値が読めなければ、既定の口（ほかの人のアカウント）では起動せず、人待ちにする
       expect(fired(f.fire)).toEqual([]);
       const phases = await Promise.all(
         [12611, 12612, 12613].map(async (issue) => (await f.planOf(issue))?.wait),
@@ -377,7 +374,7 @@ describe("Routine に渡すブランチ", () => {
   });
 });
 
-/** /claim を呼び、答えを返す（Factory.claim は branch を返さないので、受け口を直に呼ぶ） */
+/** Factory.claim は branch を返さないので、受け口を直に呼ぶ */
 async function claim(f: Factory, issue: number, run: number) {
   const request = new Request("https://worker.example/claim", {
     method: "POST",
@@ -395,7 +392,7 @@ async function claim(f: Factory, issue: number, run: number) {
   };
 }
 
-/** チェックが終わった（PR の頭の commit で）。既定は CI（check）の失敗 */
+/** PR の頭の commit で。既定は CI（check）の失敗 */
 const checkRun = (
   pr: number,
   ref: string,

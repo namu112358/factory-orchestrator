@@ -82,7 +82,7 @@ describe("指揮: 出来事を受ける", () => {
     f.directorDbDown = false;
     await f.advance(RETRY_MS);
     expect(await reviews(1014), "溜めておいた見直しの記録が書かれる").toBeGreaterThan(0);
-    // D1 が戻った後の読み直し（Issue #327）で、ラベルの写しの記録が足されることがある。起動の記録だけを数える
+    // D1 が戻った後の読み直しで、ラベルの写しの記録が足されることがある。起動の記録だけを数える
     const fires = (await actions(1014)).filter((a) => a.type === "fire");
     expect(fires, "起動の記録は 1 回だけ").toEqual([
       { type: "fire", run: 1, job: "implement", shadow: 0 },
@@ -191,7 +191,7 @@ describe("GET /state", () => {
       ["limit", "ratio", "rows", "since", "tables", "uncounted", "writes"].sort(),
     );
     expect(body.unavailable, "指揮に関数が揃っていれば空（Issue #272）").toEqual([]);
-    // Axiom の設定が無いテストの env では、流していない（Issue #320）
+    // Axiom の設定が無いテストの env では、流していない
     expect(body.axiom).toMatchObject({ enabled: false });
     expect(Array.isArray(body.plan)).toBe(true);
     expect(Array.isArray(body.ports)).toBe(true);
@@ -204,11 +204,11 @@ describe("GET /state", () => {
         "pending",
         "since",
         "undispatched",
-        // 書き戻しのペース（Issue #284）
+        // 書き戻しのペース
         "writtenThisHour",
         "rowsPerHour",
         "drainEndsAt",
-        // 溜め置きの上限と、捨てた細かい記録の数（Issue #321）
+        // 溜め置きの上限と、捨てた細かい記録の数
         "outboxLimit",
         "dropped",
       ].sort(),
@@ -230,7 +230,7 @@ describe("GET /state", () => {
       plan: Record<string, unknown>[];
       firePorts: Record<string, unknown>[];
     }>();
-    // 起動の口ごとの、この 1 時間に呼んだ回数と、絞っているか（Issue #238）
+    // 起動の口ごとの、この 1 時間に呼んだ回数と、絞っているか
     expect(body.firePorts).toEqual([{ port: "default", calls: 1, remaining: 29, holding: [] }]);
     const issue = body.plan.find((s) => s.issue === 1041);
     expect(issue).toMatchObject({
@@ -240,7 +240,7 @@ describe("GET /state", () => {
       run: 1,
       turn: "ai",
       labelGaveUp: null,
-      // 上限（429）で待っていない（Issue #201）
+      // 上限（429）で待っていない
       fireWait: null,
     });
     expect(typeof issue?.reviewedAt, "見直した時刻がある").toBe("number");

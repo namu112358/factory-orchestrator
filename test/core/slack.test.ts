@@ -1,11 +1,12 @@
 /**
- * 人の番を Slack で知らせる（Issue #71）の判定と文面。値はすべて作り物（本物の ID・ログイン名ではない）。
+ * 人の番を Slack で知らせる判定と文面。値はすべて作り物（本物の ID・ログイン名ではない）。
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import {
+  ACTION_TEXT,
   classifySlack,
   digest,
   digestChannel,
@@ -32,6 +33,7 @@ import {
   slackError,
   slackUsersBroken,
   type HumanEntry,
+  type HumanReason,
   type IssueMeta,
   type QueueStats,
 } from "../../src/core/slack.ts";
@@ -115,13 +117,14 @@ describe("Issue の姿", () => {
 });
 
 describe("文面", () => {
-  it("DM は、番号と題・理由・Issue と PR の URL だけを入れる", () => {
+  it("DM は、番号と題・理由・すること・Issue と PR の URL だけを入れる", () => {
     const text = dmText({ repository: REPO, issue: 12, title: "直す", reason: "answer", pr: 34 });
     assert.equal(
       text,
       [
         "#12 直す",
         "人の番です（問いへの答え待ち）",
+        "すること: Issue のコメントの問いに答え、答え終えたら needs:answer を外す",
         `Issue: https://github.com/${REPO}/issues/12`,
         `PR: https://github.com/${REPO}/pull/34`,
       ].join("\n"),
@@ -133,12 +136,15 @@ describe("文面", () => {
     );
   });
 
-  it("開き直した PR の理由（reopened）の文が、DM と毎時のまとめに出る（Issue #225）", () => {
-    const line =
-      "開き直した PR が Mergify の列に戻っていない（土台を取り込むか、空でない commit を積む）";
+  it("開き直した PR の理由（reopened）の文が、DM と毎時のまとめに出る。すること は DM に出る（Issue #225・#353）", () => {
+    const line = "開き直した PR が Mergify の列に戻っていない";
     assert.equal(REASON_TEXT.reopened, line);
     const dm = dmText({ repository: REPO, issue: 12, title: "直す", reason: "reopened", pr: 34 });
     assert.equal(dm.split("\n")[1], `人の番です（${line}）`);
+    assert.equal(
+      dm.split("\n")[2],
+      "すること: PR のブランチに土台の最新を取り込むか、空でない commit を積む",
+    );
     const d = digest(
       [{ issue: 12, reason: "reopened", since: T - 2 * HOUR }],
       [{ issue: 12, title: "直す", people: ["alice"], open: true }],
@@ -178,11 +184,28 @@ describe("文面", () => {
     assert.deepEqual(remind.split("\n"), [
       "#12 直す",
       "人の番のまま 24 時間たちました（助けが要る）",
+      `すること: ${ACTION_TEXT.help}`,
       `Issue: https://github.com/${REPO}/issues/12`,
       `PR: https://github.com/${REPO}/pull/34`,
     ]);
     const first = dmText({ repository: REPO, issue: 12, title: "直す", reason: "help", pr: 34 });
     assert.equal(first.split("\n")[1], "人の番です（助けが要る）");
+  });
+
+  it("どの理由にも「すること」があり、DM の 3 行めに出る（Issue #353）", () => {
+    for (const reason of Object.keys(REASON_TEXT) as HumanReason[]) {
+      assert.ok(ACTION_TEXT[reason].length > 0, reason);
+      const dm = dmText({ repository: REPO, issue: 12, title: "直す", reason, pr: null });
+      assert.equal(dm.split("\n")[2], `すること: ${ACTION_TEXT[reason]}`, reason);
+    }
+  });
+
+  it("合図が足りない（missing）の DM は、足りない合図と付け方を書く（Issue #353）", () => {
+    const dm = dmText({ repository: REPO, issue: 12, title: "直す", reason: "missing", pr: null });
+    assert.deepEqual(dm.split("\n").slice(1, 3), [
+      "人の番です（続けるのに要る合図（status:ready と implement:auto）がそろっていない）",
+      "すること: AI に続けさせるなら status:ready と implement:auto を付ける（整え直すなら refine）。人が進めるなら何もしない",
+    ]);
   });
 
   it("人の番に入ってからの時間", () => {
@@ -367,7 +390,7 @@ describe("キューの中身", () => {
     assert.ok(isSlackNotice({ kind: "dm", id: "x", issue: 1, reason: "help", pr: 3 }));
     assert.ok(!isSlackNotice({ kind: "dm", id: "x", issue: 1, reason: "nope", pr: null }));
     assert.ok(!isSlackNotice({ kind: "dm", id: "", issue: 1, reason: "help", pr: null }));
-    // 人待ちの再通知（Issue #197）。remind は true だけを受ける
+    // 人待ちの再通知。remind は true だけを受ける
     assert.ok(
       isSlackNotice({
         kind: "dm",

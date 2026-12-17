@@ -1,5 +1,5 @@
 /**
- * 回の持ち主（Issue #125。core/person.ts）。ログイン名はすべて作り物。
+ * 回の持ち主（core/person.ts）。ログイン名はすべて作り物。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";

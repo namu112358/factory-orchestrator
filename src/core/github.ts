@@ -18,12 +18,7 @@ import {
 } from "./rules.ts";
 import type { TurnEvent } from "./types.ts";
 
-/**
- * GitHub の出来事から残す項目。本文・コメントの文・タイトルは持たない。
- * issue と pr は、出来事が指す Issue・PR の番号（どちらか、または両方が null）。
- * label は、ラベルを付けた・外した出来事のラベルの名前。checkName・checkConclusion は、チェックの名前と結論。
- * reviewState は、レビューの種類（approved・changes_requested・commented）。merged は、PR を閉じた出来事でマージされたか。
- */
+/** 本文・コメントの文・タイトルは持たない */
 export type GithubRecord = {
   event: string;
   action: string | null;
@@ -37,7 +32,7 @@ export type GithubRecord = {
   sender: string | null;
 };
 
-/** Issue の種類・リスク・難しさのラベル（接頭辞を外した値。同じ接頭辞が 2 つ以上あれば「,」でつなぐ。無ければ null） */
+/** 接頭辞を外した値。同じ接頭辞が 2 つ以上あれば「,」でつなぐ */
 export type TaskLabels = {
   issue: number;
   type: string | null;
@@ -45,37 +40,29 @@ export type TaskLabels = {
   difficulty: string | null;
 };
 
-/** 番の出来事と、それが指す Issue の番号 */
 export type IssueTurnEvent = { issue: number; event: TurnEvent };
 
 /**
- * 数えずに捨てた出来事の理由（github_events.ignored。Issue #70）。
- * echo: 係の書き込みのこだまとして受け流した（前の決まりの指揮が付けた。Issue #154 からは付けない。古い行のために残す）・
- * no-permission: 書き手に書き込みの権限が無いので数えなかった（変更を求めるレビュー）・
- * fork: fork から出た PR の出来事なので数えなかった・
- * wrong-app: 合否のチェックの名前でも、決めた App が付けたものでないので数えなかった
+ * github_events.ignored。wrong-app: 合否のチェックの名前でも、決めた App が付けたものでない。
+ * echo は今は付けない（古い行のために残す）
  */
 export type IgnoredReason = "echo" | "no-permission" | "fork" | "wrong-app";
 
 /**
- * author_association で数えなかった書き手について、GitHub に権限を聞いた結果（github_events.permission_check。Issue #118）。
- * write: 書き込みの権限があったので数えた（ignored は NULL）・
- * denied: 書き込みの権限が無かった（ignored は no-permission）・
- * unverified: 聞けなかった（上限・誤り・読むトークンが無い。数えず、ignored は no-permission）
+ * author_association で数えなかった書き手について、GitHub に権限を聞いた結果（github_events.permission_check）。
+ * unverified: 聞けなかった（上限・誤り・読むトークンが無い）。数えない
  */
 export type PermissionCheck = "write" | "denied" | "unverified";
 
 /**
- * 番の出来事に直すときに、受け口が確かめて足す事実。
  * writer: 変更を求めるレビューの書き手に、書き込みの権限があると GitHub に聞いて確かめた（author_association に依らず数える）
  */
 export type Verified = { writer?: boolean };
 
-/** 失敗として読むチェックの結論（直す仕事を起動する） */
+/** 直す仕事を起動する */
 const FAILED_CONCLUSIONS = new Set(["failure", "timed_out"]);
 /**
- * 止まったとして読むチェックの結論（人の番にする）。cancelled: 人か仕組みが取り消した・action_required: 人の承認を待つ。
- * どちらも、コードを直しても通らない（直す仕事を起動しても、同じ commit で流し直されない）ので、失敗とは分ける。
+ * 人の番にする。どちらも、コードを直しても通らない（直す仕事を起動しても、同じ commit で流し直されない）ので、失敗とは分ける。
  * neutral・skipped は読まない（失敗ではない。通ってもいないので、Mergify は入れず、外の番の期限で起こし直してから人の番になる）
  */
 const HALTED_CONCLUSIONS = new Set(["cancelled", "action_required"]);
@@ -109,13 +96,12 @@ export function isOwnPull(pull: unknown): boolean {
   return headId !== null && headId === num(at(base, "id"));
 }
 
-/** チェック（check_run・check_suite）が付いた PR の番号（最初の 1 つ） */
 function checkPr(check: Json | null): number | null {
   const prs = check?.["pull_requests"];
   return Array.isArray(prs) ? num(at(prs[0], "number")) : null;
 }
 
-/** 出来事が指す Issue・PR の番号。issue_comment は、PR へのコメントなら PR の番号にする */
+/** issue_comment は、PR へのコメントなら PR の番号にする */
 function numbers(event: string, payload: Json): { issue: number | null; pr: number | null } {
   const pr = num(at(payload, "pull_request", "number"));
   if (pr !== null) return { issue: null, pr };
@@ -128,10 +114,7 @@ function numbers(event: string, payload: Json): { issue: number | null; pr: numb
   return { issue: null, pr: checkPr(check) };
 }
 
-/**
- * GitHub の出来事（`X-GitHub-Event` の値と、本文の JSON）から、残す項目だけを取り出す。
- * 本文・コメントの文・タイトルは読まない。形が合わない値は null にする。
- */
+/** 本文・コメントの文・タイトルは読まない。形が合わない値は null にする */
 export function githubRecord(event: string, payload: unknown): GithubRecord {
   const p = obj(payload) ?? {};
   const checkRun = obj(p["check_run"]);
@@ -160,10 +143,7 @@ function pick(names: string[], prefix: string): string | null {
   return values.length > 0 ? values.join(",") : null;
 }
 
-/**
- * Issue の出来事（issues）なら、その時点の Issue の種類・リスク・難しさのラベルを写す。ほかの出来事は null。
- * PR の出来事は、PR に付いたラベルなので写さない。
- */
+/** PR の出来事は、PR に付いたラベルなので写さない */
 export function taskLabels(event: string, payload: unknown): TaskLabels | null {
   if (event !== "issues") return null;
   const issue = obj(at(payload, "issue"));
@@ -181,15 +161,11 @@ export function taskLabels(event: string, payload: unknown): TaskLabels | null {
   };
 }
 
-/**
- * PR のブランチの名前から Issue の番号を引く（設定のブランチの形に合わなければ null。既定は `claude/issue-<番号>` で始まる形。
- * core/naming.ts の matchBranch）
- */
+/** 設定のブランチの形（core/naming.ts の matchBranch）に合わなければ null */
 export function issueOfBranch(ref: unknown, naming: Naming = DEFAULT_NAMING): number | null {
   return matchBranch(ref, naming)?.issue ?? null;
 }
 
-/** Issue に付いているラベルの名前（Issue の出来事の本文の issue.labels） */
 function issueLabelNames(p: Json): string[] {
   const raw = at(p, "issue", "labels");
   return Array.isArray(raw)
@@ -197,10 +173,7 @@ function issueLabelNames(p: Json): string[] {
     : [];
 }
 
-/**
- * Issue の出来事を番の出来事に直す。ラベルは、Issue #66 の組の名前をそのまま読む（core/labels.ts）。
- * issue.labels は、ラベルを付けた・外した後のラベルの一覧（GitHub の出来事の本文）。
- */
+/** issue.labels は、ラベルを付けた・外した後のラベルの一覧 */
 function fromIssues(p: Json, time: number): IssueTurnEvent | null {
   const issue = num(at(p, "issue", "number"));
   if (issue === null) return null;
@@ -210,7 +183,6 @@ function fromIssues(p: Json, time: number): IssueTurnEvent | null {
   if (action === "closed") return { issue, event: { type: "closed", at: time } };
   const flags = labelFlags(issueLabelNames(p));
   const label = raw;
-  // refine を付けた（付けて開いた）: 整えの待ちへ。人の番のラベルが残っていれば、待ちに入れない
   if ((action === "opened" && flags.refine) || (action === "labeled" && label === LABELS.refine)) {
     return humanHeld(flags) ? null : { issue, event: { type: "refine", at: time } };
   }
@@ -225,7 +197,6 @@ function fromIssues(p: Json, time: number): IssueTurnEvent | null {
     return { issue, event: { type: "hold", at: time } };
   }
   if (action === "unlabeled" && raw !== null && isHumanLabel(raw)) {
-    // 人の番のラベルが、もう残っていない: 人の番の出口。refine が付いていれば整えから、ほかは前の仕事の待ちに戻す
     if (humanHeld(flags)) return null;
     if (flags.refine) return { issue, event: { type: "refine", at: time } };
     return {
@@ -234,10 +205,9 @@ function fromIssues(p: Json, time: number): IssueTurnEvent | null {
     };
   }
   if ((action === "labeled" || action === "unlabeled") && raw !== null && isSignalLabel(raw)) {
-    // 着手の合図（status:ready と implement:auto がそろい、implement:interactive と人の番のラベルが無い）を読み直す
     return { issue, event: { type: startSignal(flags) ? "ready" : "unready", at: time } };
   }
-  // ほかのラベル（上のどの分岐にも当たらないもの）の付け外しは、番を動かさない見直しの合図にする（Issue #188）
+  // ほかのラベルの付け外しは、番を動かさない見直しの合図にする
   if (action === "labeled" || action === "unlabeled") {
     return { issue, event: { type: "touch", at: time } };
   }
@@ -246,19 +216,17 @@ function fromIssues(p: Json, time: number): IssueTurnEvent | null {
 
 /**
  * だれの操作か・どこから来たかの見分けのうち、外して読むもの（ignoredReason が「見分けが無ければ番の出来事になったか」を
- * 同じ判定で確かめるため。toTurnEvent は、どれも外さない）。
- * fork: fork から出た PR も読む・anyReviewer: 書き込みの権限の無い書き手のレビューも読む・anyApp: 合否のチェックの名前なら、どの App のものも読む
+ * 同じ判定で確かめるため。toTurnEvent は、どれも外さない）
  */
 type Loosen = { fork?: boolean; anyReviewer?: boolean; anyApp?: boolean; naming?: Naming };
 
-/** PR から Issue を引く。このリポジトリのブランチから出た PR（isOwnPull）でなければ null（loose.fork のときは fork も読む） */
+/** このリポジトリのブランチから出た PR（isOwnPull）でなければ null */
 function pullIssue(pull: unknown, loose: Loosen): number | null {
   return loose.fork || isOwnPull(pull)
     ? issueOfBranch(at(pull, "head", "ref"), loose.naming ?? DEFAULT_NAMING)
     : null;
 }
 
-/** 出来事の PR から Issue を引く */
 function ownPullIssue(p: Json, loose: Loosen = {}): number | null {
   return pullIssue(at(p, "pull_request"), loose);
 }
@@ -276,10 +244,7 @@ function fromPullRequest(p: Json, time: number, loose: Loosen = {}): IssueTurnEv
   return null;
 }
 
-/**
- * チェックが付いた PR のうち、このリポジトリのブランチから出て（isOwnPull）、ブランチの名前から Issue を引けた最初のもの
- * （PR の番号と、その時の PR の頭の commit も）
- */
+/** チェックが付いた PR のうち、このリポジトリのブランチから出て、ブランチの名前から Issue を引けた最初のもの */
 function checkPull(
   run: Json | null,
   loose: Loosen = {},
@@ -295,7 +260,6 @@ function checkPull(
   return null;
 }
 
-/** Pullfrog の合否のチェック（名前が PULLFROG_CHECK_NAME で、App の slug が PULLFROG_APP_SLUG）か */
 export function isPullfrogApproval(run: unknown): boolean {
   return (
     str(at(run, "name")) === PULLFROG_CHECK_NAME &&
@@ -304,7 +268,6 @@ export function isPullfrogApproval(run: unknown): boolean {
 }
 
 /**
- * 終わったチェックを番の出来事に直す。数えないチェック・結論なら null。
  * チェックの commit（head_sha）と、その時の PR の頭（pull_requests の head.sha）が両方あって違えば、古い commit の結果なので null。
  * 成功は、どの commit で通ったかが要るので、チェックの commit と PR の番号が無ければ null。
  */
@@ -342,10 +305,7 @@ function fromCheckRun(p: Json, time: number, loose: Loosen = {}): IssueTurnEvent
   return pull === null || event === null ? null : { issue: pull.issue, event };
 }
 
-/**
- * レビューの書き手を数えるか。書き込みの権限のある人（author_association が REVIEW_WRITERS）か、Pullfrog（PULLFROG_REVIEWER）だけ。
- * login は大文字と小文字を区別しないので、そろえて比べる
- */
+/** login は大文字と小文字を区別しないので、そろえて比べる */
 function countedReviewer(review: unknown): boolean {
   const association = str(at(review, "author_association"));
   if (association !== null && REVIEW_WRITERS.includes(association)) return true;
@@ -354,8 +314,8 @@ function countedReviewer(review: unknown): boolean {
 }
 
 /**
- * 変更を求めるレビューを番の出来事に直す。数えるのは、このリポジトリのブランチから出た PR で、書き手が countedReviewer で、
- * レビューの対象の commit（review.commit_id）がその時の PR の頭（pull_request.head.sha）と同じものだけ（どちらかが無ければ数えない）
+ * レビューの対象の commit（review.commit_id）がその時の PR の頭（pull_request.head.sha）と同じものだけ数える（どちらかが無ければ
+ * 数えない）
  */
 function fromReview(p: Json, time: number, loose: Loosen = {}): IssueTurnEvent | null {
   const issue = ownPullIssue(p, loose);
@@ -369,26 +329,10 @@ function fromReview(p: Json, time: number, loose: Loosen = {}): IssueTurnEvent |
 }
 
 /**
- * GitHub の出来事を、指揮が受ける番の出来事に直す。直せない出来事は null（「無し」）。time は出来事の時刻（UNIX 時刻のミリ秒。受け口は githubEventTime、読めなければ受けた時刻を渡す）。
- * - issues（ラベルは Issue #66 の組）:
- *   status:ready・implement:auto・implement:interactive を付けた・外した → 着手の合図（core/labels.ts の startSignal）がそろえば ready、
- *   そろわなければ unready。needs:answer を付けた → blocked、needs:help を付けた → hold、
- *   needs:answer・needs:help を外して、もう残っていない → resume（refine が付いていれば refine）、閉じた → closed、
- *   refine を付けた・付けて開いた → refine（人の番のラベルが残っていれば直さない）、外した → unrefine。
- *   送り手（sender）では捨てない（出来事は見直しの合図にするだけ。係の書き込みも、見直しが今の姿を読み直すだけ）
- * - pull_request: 開いた → pr-opened、Ready にした → pr-ready、マージされた → merged、マージせずに閉じた → pr-closed
- * - check_run: CI のチェック・Pullfrog の合否が cancelled か action_required で終わった → check-halted（人の番にする）。
- *   CI のチェック（rules.ts の CI_CHECK_NAMES）が終わって failure か timed_out → ci-failed、success → ci-passed。
- *   Pullfrog の合否（rules.ts の PULLFROG_CHECK_NAME。App の slug が PULLFROG_APP_SLUG のものだけ）が終わって success → review-passed
- *   （人が確かめる PR ではない、として読む）、failure か timed_out → review-changes。ほかのチェック（Pullfrog の実行そのものの
- *   `pullfrog` を含む）は直さない。成功には、PR の番号とチェックの commit（head）を添える（無ければ直さない）。
- *   チェックの commit が、その時の PR の頭と違えば（古い commit の結果）、直さない
- * - pull_request_review: 変更を求めた → review-changes（承認・コメントだけのレビューは直さない。合否はチェックで読む）。
- *   書き込みの権限のある人か Pullfrog のレビューで、対象の commit が PR の頭のものだけ
- *   verified.writer（受け口が GitHub に聞いて、書き込みの権限があると確かめた。Issue #118）なら、author_association に依らず数える
- * PR から Issue は、PR のブランチの名前（naming のブランチの形。既定は `claude/issue-<番号>`）で引く（チェックは、付いた PR のうち引けた最初のもの）。引けなければ null。
- * CI のチェックの名前も naming のもの（既定は rules.ts の CI_CHECK_NAMES）。
- * fork から出た PR（isOwnPull でない）は、どの出来事も直さない（他人が、名前の合うブランチで番を動かせないように）。
+ * time は出来事の時刻（UNIX 時刻のミリ秒。受け口は githubEventTime、読めなければ受けた時刻を渡す）。
+ * 送り手（sender）では捨てない（出来事は見直しの合図にするだけ。係の書き込みも、見直しが今の姿を読み直すだけ）。
+ * Pullfrog の合否の success は、人が確かめる PR ではない、として読む。承認・コメントだけのレビューは直さない（合否はチェックで読む）。
+ * fork から出た PR は、どの出来事も直さない（他人が、名前の合うブランチで番を動かせないように）。
  */
 export function toTurnEvent(
   event: string,
@@ -428,12 +372,8 @@ function turnEventWith(
 }
 
 /**
- * 番の出来事に直さずに捨てる理由のうち、受け口で決まるもの（Issue #70。github_events.ignored に残し、理由ごとに数える）。
  * toTurnEvent と同じ判定で、「その見分けが無ければ番の出来事になった」ものだけに理由を付ける（もともと読まない出来事
  * （fork の PR の synchronize・Issue のブランチでない PR のチェックなど）には付けない）。
- * - fork: fork から出た PR の出来事（PR を開いた・閉じた・チェック・変更を求めるレビュー）
- * - no-permission: 書き込みの権限の無い書き手（Pullfrog でもない）の、変更を求めるレビュー
- * - wrong-app: 合否のチェックの名前（PULLFROG_CHECK_NAME）でも、決めた App（PULLFROG_APP_SLUG）が付けたものでない
  */
 export function ignoredReason(
   event: string,
@@ -449,9 +389,7 @@ export function ignoredReason(
 }
 
 /**
- * 書き込みの権限を GitHub に聞く書き手の login（小文字にそろえる。Issue #118）。
- * ignoredReason が no-permission になる出来事（書き手の author_association だけで数えなかった、変更を求めるレビュー）だけ。
- * ほかの出来事・login が読めないものは null（聞かない）。
+ * 小文字にそろえる。ignoredReason が no-permission になる出来事だけ。ほかは null（聞かない）。
  */
 export function reviewerToAsk(
   event: string,
@@ -464,9 +402,8 @@ export function reviewerToAsk(
 }
 
 /**
- * `GET /repos/{owner}/{repo}/collaborators/{username}/permission` の答えから、書き込みの権限があるかを読む。
- * role_name（admin・maintain・write・triage・read。独自の役割の名前もある）を先に見て、無ければ permission（admin・write・read・none）を見る。
- * WRITE_ROLES にあれば true、読めて無ければ false、どちらも読めなければ null（聞けなかったとして扱う）。
+ * `GET /repos/{owner}/{repo}/collaborators/{username}/permission` の答え。role_name を先に見て、無ければ permission を見る。
+ * どちらも読めなければ null（聞けなかったとして扱う）。
  * 独自の役割（WRITE_ROLES にない role_name）は、permission が write 以上なら数える（独自の役割は write を元に作れる）
  */
 export function writerFromPermission(json: unknown): boolean | null {
@@ -476,7 +413,7 @@ export function writerFromPermission(json: unknown): boolean | null {
   return [role, permission].some((v) => v !== null && WRITE_ROLES.includes(v));
 }
 
-/** 覚えた権限が、まだ使えるか（聞いた時刻から PERMISSION_CACHE_MS の間。時計が戻ったときは使わない） */
+/** 時計が戻ったときは使わない */
 export function permissionFresh(askedAt: number, now: number): boolean {
   return askedAt <= now && now - askedAt < PERMISSION_CACHE_MS;
 }
@@ -488,13 +425,9 @@ const isoTime = (v: unknown): number | null => {
 };
 
 /**
- * GitHub で出来事が起きた時刻（UNIX 時刻のミリ秒。GitHub の本文の時刻なので秒の精度）。読めなければ null。
+ * UNIX 時刻のミリ秒（GitHub の本文の時刻なので秒の精度）。
  * 受けた時刻ではなくこちらを番の出来事の時刻に使うのは、送り直し（GitHub の再配送を含む）・届く順の入れ替わりでも、
  * 出来事の前後が変わらないようにするため（src/core/order.ts の決まりで、古い出来事を捨てる）。
- * - issues: 閉じた → issue.closed_at、ほか → issue.updated_at
- * - pull_request: 開いた → pull_request.created_at、マージされた → merged_at、マージせずに閉じた → closed_at、ほか → updated_at
- * - check_run: check_run.completed_at
- * - pull_request_review: review.submitted_at
  */
 export function githubEventTime(event: string, payload: unknown): number | null {
   const p = obj(payload);
@@ -527,10 +460,8 @@ export function githubEventTime(event: string, payload: unknown): number | null 
 }
 
 /**
- * 土台のブランチ（naming の baseBranch）が進んだ出来事か（Issue #270）。進むと、開いている PR が衝突したり、列のテストが
- * 変わったりするのに、その PR には出来事が届かない。指揮は、開いた PR のある Issue を見直す（合図をまとめる）。
- * - pull_request: 土台へ向けた PR がマージされた（closed・merged。fork から出た PR でも、土台は進む）
- * - push: 土台のブランチへの送り（ブランチを消した送りは数えない）。Webhook が push を送るのは、受け口で選んだときだけ
+ * 土台が進むと、開いている PR が衝突したり、列のテストが変わったりするのに、その PR には出来事が届かない。
+ * fork から出た PR のマージでも、土台は進む。Webhook が push を送るのは、受け口で選んだときだけ
  */
 export function baseAdvanced(
   event: string,

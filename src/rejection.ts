@@ -1,24 +1,21 @@
 import { isRejection, rejectionKey, type RejectReason } from "./core/rejection.ts";
 import { repositoryOf } from "./repository.ts";
 
-/** 受け口が付けた「断った理由」の印（応答 → 理由）。応答そのものは変えない */
+/** 応答 → 断った理由。応答そのものは変えずに印を付ける */
 const reasons = new WeakMap<Response, RejectReason>();
 
-/** 断る応答に理由の印を付けて、そのまま返す */
 export function reject(response: Response, reason: RejectReason): Response {
   reasons.set(response, reason);
   return response;
 }
 
-/** 断る応答（JSON の { error }）を作り、理由の印を付ける */
 export function rejectJson(error: string, status: number, reason: RejectReason): Response {
   return reject(Response.json({ error }, { status }), reason);
 }
 
 /**
- * 断った応答なら、rejected_requests に数を 1 足す（同じ分・口・メソッド・状態・理由・鍵の種類は 1 行にまとめる）。
- * 残すのはパス・メソッドを丸めた名前・状態・理由・鍵の来方だけ（値は読まない）。
- * 書き込みに失敗しても投げない（応答はもう決まっている。断る応答を返すことが先）。
+ * 同じ分・口・メソッド・状態・理由・鍵の種類は 1 行にまとめる。残すのはパス・メソッドを丸めた名前・状態・理由・鍵の来方だけ
+ * （値は読まない）。書き込みに失敗しても投げない（応答はもう決まっている）。
  */
 export async function recordRejection(
   env: Env,

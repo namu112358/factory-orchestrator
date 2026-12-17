@@ -1,5 +1,5 @@
 /**
- * plan を本物で動かして見つかった小さな残り（Issue #155）。
+ * plan を本物で動かして見つかった小さな残り。
  * 1. マージの後に status:ready を外し終えた後で、人が付け直した status:ready は、新しいまとまりの合図として読む
  * 2. 見直しが読まないチェックの終わりでは見直さない（readsCheck）
  * 3. 閉じた Issue（終わり）では、implement:auto・implement:interactive も外す
@@ -94,7 +94,7 @@ describe("1. マージの後の status:ready の付け直し", () => {
   it("外し終えたら台帳のまとまりを閉じ、その後に人が付け直した status:ready は新しいまとまりの合図として読む", () => {
     const closed = readyCleared(l, [LABELS.inProgress, LABELS.ready], "human-driven", now + MIN);
     assert.equal(closed.closedAt, now + MIN);
-    // 閉じる前の台帳のままだと、付け直した status:ready を、もう一度外してしまう（PR #150 の指摘）
+    // 閉じる前の台帳のままだと、付け直した status:ready を、もう一度外してしまう
     const before = plan(l, observed({ labels: GO, pull: merged() }), now + 2 * MIN);
     assert.deepEqual(labelWrites(before)[0]?.remove, [LABELS.ready]);
     // 閉じた台帳では、外さずに実装を起動する

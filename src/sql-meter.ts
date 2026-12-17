@@ -1,12 +1,12 @@
 import { directorOpOf, opsView, usageDay, type OpRows } from "./core/sql-usage.ts";
 
-/** 指揮が使う SQLite の口（`exec` だけ）。数える包み（SqlMeter.sql）と本物の両方がこの形 */
+/** 数える包み（SqlMeter.sql）と本物の両方がこの形 */
 export type SqlExec = Pick<SqlStorage, "exec">;
 
 /**
  * 数えの表（指揮のスキーマ作成で作る。docs/director.md）。
- * sql_usage: 1 日 1 行の合計（Issue #285 の形。今は書かず、配った日の前の版の分を読むだけ）。
- * sql_usage_ops: 日と動きごとの行（Issue #309。合計は、この表の日の行と sql_usage の日の行を足したもの）。
+ * sql_usage: 1 日 1 行の合計（今は書かず、前の版が書いた分を読むだけ）。
+ * sql_usage_ops: 日と動きごとの行（合計は、この表の日の行と sql_usage の日の行を足したもの）。
  * meter_written: 数えそのものの書き込みの行（動き `meter`）。別の行にすると 1 合図の書き込みが 2 行になるので、
  * その合図の動きの行に足して持つ
  */
@@ -26,7 +26,6 @@ export const SQL_USAGE_TABLE = `
   ) WITHOUT ROWID;
 `;
 
-/** 数えの書き込みの動き */
 const METER_OP = "meter";
 
 /** 合図の外側で、名前を知らないときの動き */
@@ -34,11 +33,10 @@ const OTHER_OP = "other";
 
 type Tracked = { cursor: SqlStorageCursor<Record<string, SqlStorageValue>>; op: string };
 
-/** 1 回に書き出す、動きごとの行 */
 export type OpWrite = { op: string } & OpRows;
 
 /**
- * 指揮の SQLite の読み書きの行を、UTC の日と動きごとに数える薄い包み（Issue #285・#309）。
+ * 指揮の SQLite の読み書きの行を、UTC の日と動きごとに数える薄い包み。
  * `exec` が返したカーソルを、そのときの動きと一緒に覚えておき、合図の終わり（enter と leave が釣り合ったとき）に、
  * 覚えたカーソルの `rowsRead`・`rowsWritten`（カーソルを読み進めた後に確定する）を動きごとに合計して、
  * sql_usage_ops の日と動きの行へ 1 回の文で足す。この書き込み自体の行も、次の書き出しで動き `meter` として数えに含める
@@ -47,20 +45,19 @@ export type OpWrite = { op: string } & OpRows;
  * await の間に次の合図が来た）ときは、全部が終わったときに 1 回だけ書き、後から入った合図の動きに寄せる（合計は変わらない）。
  */
 export class SqlMeter {
-  /** 数える包み。呼び出し側の読み方は本物と同じ */
+  /** 呼び出し側の読み方は本物と同じ */
   readonly sql: SqlExec;
   private tracked: Tracked[] = [];
   private depth = 0;
   /** 包んだメソッドを同期で実行している深さ（0 なら、合図の外側か await の後） */
   private syncDepth = 0;
-  /** 今の動き */
   private current: string = OTHER_OP;
   /** 書かずに持ち越した、数えそのものの書き込みの行 */
   private carry = 0;
   private readonly real: SqlExec;
   private readonly now: () => number;
   /**
-   * 書き出す前に聞く関門（Issue #321）。今日の書き込みの行（書いた分とこれから書く分）を渡し、false なら書かずに捨てる
+   * 今日の書き込みの行（書いた分とこれから書く分）を渡し、false なら書かずに捨てる
    * （絞っている間は数えを書かない）。無ければ、いつも書く
    */
   private gate: ((written: number) => boolean) | null = null;
@@ -95,7 +92,7 @@ export class SqlMeter {
     this.depth++;
   }
 
-  /** 合図の終わり。重なった合図が全部終わったら書き出す */
+  /** 重なった合図が全部終わったら書き出す */
   leave(): void {
     this.depth = Math.max(0, this.depth - 1);
     if (this.depth === 0) this.flush();
@@ -106,7 +103,7 @@ export class SqlMeter {
     this.current = op;
   }
 
-  /** 包んだメソッドを同期で実行する（その間に中から呼ぶメソッドは、動きを変えない） */
+  /** その間に中から呼ぶメソッドは、動きを変えない */
   runSync<R>(fn: () => R): R {
     this.syncDepth++;
     try {
@@ -116,7 +113,7 @@ export class SqlMeter {
     }
   }
 
-  /** 書き出す前に聞く関門を置く（Issue #321。指揮が絞っているかを決める） */
+  /** 指揮が絞っているかを決める */
   setGate(gate: (written: number) => boolean): void {
     this.gate = gate;
   }
@@ -150,7 +147,7 @@ export class SqlMeter {
     }
   }
 
-  /** その日に書いた書き込みの行の合計（控えが無い・別の日なら、表から読み直す。読みは数えに入れない） */
+  /** 控えが無い・別の日なら、表から読み直す（読みは数えに入れない） */
   private writtenOf(day: string): number {
     if (this.recorded?.day === day) return this.recorded.written;
     const legacy =
@@ -168,7 +165,7 @@ export class SqlMeter {
     return this.recorded.written;
   }
 
-  /** 今日の数え（書いた行と、まだ書いていない分の合計）と、動きごとの数え */
+  /** 書いた行と、まだ書いていない分の合計 */
   today(): { day: string; rowsRead: number; rowsWritten: number; ops: Record<string, OpRows> } {
     const day = usageDay(this.now());
     const legacy = this.real
@@ -201,7 +198,7 @@ export class SqlMeter {
     return { day, rowsRead, rowsWritten, ops };
   }
 
-  /** まだ書いていない、動きごとの行（行が 0 の動きは除く） */
+  /** 行が 0 の動きは除く */
   private pending(): OpWrite[] {
     const sum = new Map<string, OpRows>();
     for (const { cursor, op } of this.tracked) {
@@ -217,7 +214,7 @@ export class SqlMeter {
   }
 
   /**
-   * 日と動きの行へ足す（1 合図につき 1 回の文。テストで回数を数える）。meter: 前の書き出しの書き込みの行（最初の動きの行に足す）
+   * 1 合図につき 1 回の文（テストで回数を数える）。meter: 前の書き出しの書き込みの行（最初の動きの行に足す）
    */
   private write(day: string, ops: readonly OpWrite[], meter: number): void {
     const values = ops.map(() => "(?, ?, ?, ?, ?)").join(", ");

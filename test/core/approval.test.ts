@@ -1,5 +1,5 @@
 /**
- * Approve 待ちの番・外の番の期限・期限切れの人の番からの戻り（Issue #122）。値はすべて作り物。
+ * Approve 待ちの番・外の番の期限・期限切れの人の番からの戻り。値はすべて作り物。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";

@@ -8,7 +8,6 @@ import { type Factory, issueLabel } from "./factory.ts";
 
 export const SHA = (n: number) => n.toString(16).padStart(40, "0");
 export const PR = (issue: number) => 100 + (issue % 100);
-/** 着手の合図（人が付ける status:ready と implement:auto） */
 export const GO = ["status:ready", "implement:auto"];
 
 export type CheckState = "success" | "failure" | "cancelled" | "pending";

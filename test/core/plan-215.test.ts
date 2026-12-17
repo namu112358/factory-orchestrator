@@ -1,6 +1,6 @@
 /**
  * 直しなどの回が期限切れで終わった後、係の PR がもう閉じている（マージされずに閉じた）なら、同じ仕事を出し直さずに
- * 人待ち（理由 pr-closed）にする（Issue #215）。PR が開いているときの出し直しは今のまま。
+ * 人待ち（理由 pr-closed）にする。PR が開いているときは出し直す。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";

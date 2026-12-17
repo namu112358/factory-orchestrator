@@ -1,5 +1,5 @@
 /**
- * 配りの設定のファイルを作る道具（Issue #322。手順は docs/deploy.md）。
+ * 配りの設定のファイルを作る道具（手順は docs/deploy.md）。
  *
  *   node --experimental-strip-types scripts/render-wrangler-config.ts [--base wrangler.jsonc] [--out wrangler.deploy.local.jsonc]
  *
@@ -20,7 +20,6 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** vars の値を渡す環境変数の頭 */
 export const VAR_PREFIX = "WORKER_VAR_";
 
 /** 渡さなくてよい vars（wrangler.jsonc の値がそのまま使える。渡せばその値） */
@@ -29,7 +28,6 @@ export const OPTIONAL_VARS: ReadonlySet<string> = new Set(["ROUTINE_FIRE_BETA", 
 /** キューの名前の終わり。受け手は名前の終わりで見分ける（src/core/queues.ts）ので変えない */
 export const QUEUE_SUFFIXES = ["-github-sync", "-fire", "-slack", "-axiom"] as const;
 
-/** 差し込む D1 の binding */
 const D1_BINDING = "DB";
 
 /** JSONC（コメント・終わりのコンマ）を読む。文字列の中の `//`・`/*` はそのまま */

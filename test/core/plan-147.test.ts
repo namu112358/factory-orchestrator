@@ -1,5 +1,5 @@
 /**
- * 係の回が終わった後に status:in-progress が残る（Issue #147）。台帳は applyPlan（src/core/plan-ledger.ts）で書き換え、
+ * 係の回が終わった後に status:in-progress が残る。台帳は applyPlan（src/core/plan-ledger.ts）で書き換え、
  * GitHub への書き込みは今の姿に当てて、plan を順に呼ぶ。
  */
 import assert from "node:assert/strict";
@@ -73,7 +73,7 @@ const fires = (p: Plan) =>
   p.actions.filter((a): a is Extract<PlanAction, { type: "fire" }> => a.type === "fire");
 const types = (p: Plan) => p.actions.map((a) => a.type);
 
-/** 係が人待ちの理由のラベルを書き終えた（指揮の labelWritten の代わり） */
+/** 指揮の labelWritten の代わり */
 const labelsWritten = (l: Ledger, at: number): Ledger => ({
   ...l,
   waits: l.waits.map((w) => (w.labelWrittenAt === null ? { ...w, labelWrittenAt: at } : w)),
@@ -111,7 +111,7 @@ describe("labelOf: 係の回の後の status:in-progress（Issue #147）", () =>
       kind: "drop",
       labels: [LABELS.inProgress, LABELS.ready],
     });
-    // 人待ち pr-merged の間も、status:ready を一緒に外す（Issue #310）
+    // 人待ち pr-merged の間も、status:ready を一緒に外す
     assert.deepEqual(labelOf("human-wait", "help", undefined, "merged"), {
       kind: "set",
       label: LABELS.help,
@@ -135,7 +135,7 @@ describe("係の回が作った PR がマージされ、Issue が開いたまま
   const o = observed({ labels: [...GO, LABELS.inProgress], pull: merged() });
 
   it("status:in-progress と status:ready を 1 度だけ外し、起動しない。人待ち pr-merged を解いてから、仕事のまとまりを終える", () => {
-    // まず人待ち pr-merged（needs:help）にして知らせる（Issue #310）
+    // まず人待ち pr-merged（needs:help）にして知らせる
     const first = step(l, o, T0 + 3 * HOUR);
     assert.equal(first.p.phase, "human-wait");
     assert.equal(first.p.wait, "pr-merged");
@@ -153,7 +153,7 @@ describe("係の回が作った PR がマージされ、Issue が開いたまま
     assert.deepEqual(
       first.observed.labels,
       [LABELS.auto, LABELS.help],
-      "implement:auto は人の入力なので残す",
+      "implement:auto は進め方の記録なので残す",
     );
     const written = labelsWritten(first.ledger, T0 + 3 * HOUR);
     const held = plan(written, first.observed, T0 + 3 * HOUR + MIN);
@@ -207,42 +207,74 @@ describe("係の回が作った PR がマージされ、Issue が開いたまま
   });
 });
 
-describe("リファインメントの回が refined で終わり、着手の合図を待つ（#144 の場面）", () => {
+describe("リファインメントの回が整って終わる（#144・#353 の場面）", () => {
   const l = withRuns(run({ run: 1, job: "refine", end: "refined", endedAt: T0 + 10 * MIN }));
 
-  it("status:in-progress を 1 度だけ外す。足りないものに、係が書き足す implement:auto を入れない", () => {
-    // /done の refined の後: 係が implement:auto を書き足す（指揮が adding で渡す）
+  it("refined: 係が書き足す status:ready と implement:auto を付いたものとして決め、実装の待ちに進む（人の番にしない）", () => {
+    // /done の refined の後: 係が status:ready と implement:auto を書き足す（指揮が adding で渡す）
     const first = step(l, observed({ labels: [LABELS.inProgress] }), T0 + 11 * MIN, {
-      adding: [LABELS.auto],
+      adding: [LABELS.ready, LABELS.auto],
     });
-    assert.equal(first.p.phase, "human-wait");
-    assert.equal(first.p.wait, "missing");
-    assert.deepEqual(fires(first.p), []);
+    assert.equal(first.p.phase, "implement-wait");
+    assert.equal(first.p.wait, null);
+    assert.deepEqual(
+      fires(first.p).map((a) => [a.job, a.run]),
+      [["implement", 2]],
+    );
+    // 書くことの差分は本当の今の姿と比べる（書き足すラベルは指揮が足す。plan は status:in-progress を外すだけ）
     assert.deepEqual(labelWrites(first.p), [
       { type: "labels", issue: ISSUE, add: [], remove: [LABELS.inProgress] },
     ]);
-    assert.deepEqual(
-      first.p.actions.find((a) => a.type === "tell"),
-      { type: "tell", issue: ISSUE, missing: [LABELS.ready] },
-    );
+    assert.ok(!types(first.p).includes("tell"));
+    assert.ok(!types(first.p).includes("wait"));
 
-    // implement:auto を書き終えた後の見直し: もう何も書かない・知らせない
-    const written = { ...first.observed, labels: [...first.observed.labels, LABELS.auto] };
+    // ラベルを書き終えた後の見直し: 人待ちにしない・知らせない
+    const written = { ...first.observed, labels: GO };
     const second = plan(first.ledger, written, T0 + 12 * MIN);
-    assert.equal(second.phase, "human-wait");
-    assert.deepEqual(second.actions, []);
-
-    // 人が status:ready を付けた: 実装の待ち
-    const go = plan(first.ledger, { ...written, labels: GO }, T0 + HOUR);
-    assert.equal(go.phase, "implement-wait");
+    assert.notEqual(second.phase, "human-wait");
+    assert.ok(!types(second).includes("tell"));
   });
 
-  it("今の姿にもうあるラベルは、足りないものに入れない", () => {
+  it("今の姿にもうあるラベルは、書き足すものとして重ねない", () => {
+    const p = plan(l, observed({ labels: [...GO, LABELS.inProgress] }), T0 + 11 * MIN, {
+      adding: [LABELS.ready, LABELS.auto],
+    });
+    assert.equal(p.phase, "implement-wait");
+    assert.deepEqual(labelWrites(p), [
+      { type: "labels", issue: ISSUE, add: [], remove: [LABELS.inProgress] },
+    ]);
+  });
+
+  it("refined-interactive: 係が書き足す status:ready と implement:interactive を付いたものとして決め、人が進めている（起動しない）", () => {
+    const li = withRuns(
+      run({ run: 1, job: "refine", end: "refined-interactive", endedAt: T0 + 10 * MIN }),
+    );
+    const p = plan(li, observed({ labels: [LABELS.inProgress] }), T0 + 11 * MIN, {
+      adding: [LABELS.ready, LABELS.interactive],
+    });
+    assert.equal(p.phase, "human-driven");
+    assert.deepEqual(fires(p), []);
+    assert.ok(!types(p).includes("tell"));
+    assert.deepEqual(labelWrites(p), [
+      { type: "labels", issue: ISSUE, add: [], remove: [LABELS.inProgress] },
+    ]);
+  });
+
+  it("書き終えた後に人が status:ready を外した: 足りないものを知らせる（人が着手の合図を崩した）", () => {
     const p = plan(l, observed({ labels: [LABELS.auto, LABELS.inProgress] }), T0 + 11 * MIN);
+    assert.equal(p.wait, "missing");
     assert.deepEqual(
       p.actions.find((a) => a.type === "tell"),
       { type: "tell", issue: ISSUE, missing: [LABELS.ready] },
     );
+  });
+
+  it("Issue が閉じていれば、書き足すラベルがあっても終わり（着手の合図を付けない）", () => {
+    const p = plan(l, observed({ open: false, closedAt: T0 + 11 * MIN }), T0 + 12 * MIN, {
+      adding: [LABELS.ready, LABELS.auto],
+    });
+    assert.equal(p.phase, "done");
+    assert.deepEqual(fires(p), []);
   });
 });
 

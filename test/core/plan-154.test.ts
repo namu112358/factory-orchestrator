@@ -1,5 +1,5 @@
 /**
- * 前の決まり（Issue #154 で消した src/core/turn.ts・deadline.ts・run.ts ほか）のテストが確かめていた場面のうち、plan のテスト
+ * 前の決まり（消した src/core/turn.ts・deadline.ts・run.ts ほか）のテストが確かめていた場面のうち、plan のテスト
  * （plan.test.ts・plan-136.test.ts・plan-147.test.ts・plan-ledger.test.ts）に無かったものを、plan の場面として確かめる。
  * plan の決め方は変えない（今の決め方で、前の決まりと同じ答えになることを確かめる）。値はすべて作り物。
  */
@@ -143,13 +143,12 @@ describe("直しの回（前の決まりの fix.test.ts・harden.test.ts から�
     const alive = plan(ledger([implemented, fixing]), o, T0 + HOUR + 6 * MIN);
     assert.equal(alive.phase, "fixing");
     assert.deepEqual(fires(alive), []);
-    // 回が終えた後
     const ended = { ...fixing, end: "fixed" as const, endedAt: T0 + HOUR + 10 * MIN };
     const done = plan(ledger([implemented, ended]), o, T0 + HOUR + 11 * MIN);
     assert.equal(done.phase, "human-wait");
     assert.equal(done.wait, "pr-closed");
     assert.deepEqual(fires(done), []);
-    // 回が黙った後（期限切れ）の答えは、前の決まりと違う（直しを出し直す）ので、ここでは確かめない（Issue #154 の PR の本文）
+    // 回が黙った後（期限切れ）の答えは、前の決まりと違う（直しを出し直す）ので、ここでは確かめない
   });
 
   it("直しの回が問いで止まった → 答え待ちの人待ち", () => {

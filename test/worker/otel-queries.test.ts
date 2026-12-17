@@ -141,7 +141,7 @@ describe("queries/otel-stop-reasons.sql（止まった理由の種類）", () =>
 
     expect(await run(stopReasons)).toEqual([
       {
-        // 記録を直に入れたので、リポジトリの列は既定の値（Issue #135）
+        // 記録を直に入れたので、リポジトリの列は既定の値
         repository: "",
         issue: null,
         run: null,
@@ -154,7 +154,7 @@ describe("queries/otel-stop-reasons.sql（止まった理由の種類）", () =>
         meaning: "API の失敗",
       },
       {
-        // 記録を直に入れたので、リポジトリの列は既定の値（Issue #135）
+        // 記録を直に入れたので、リポジトリの列は既定の値
         repository: "",
         issue: 7,
         run: 1,
@@ -167,7 +167,7 @@ describe("queries/otel-stop-reasons.sql（止まった理由の種類）", () =>
         meaning: "道具の失敗",
       },
       {
-        // 記録を直に入れたので、リポジトリの列は既定の値（Issue #135）
+        // 記録を直に入れたので、リポジトリの列は既定の値
         repository: "",
         issue: 7,
         run: 1,
@@ -180,7 +180,7 @@ describe("queries/otel-stop-reasons.sql（止まった理由の種類）", () =>
         meaning: "断られた操作",
       },
       {
-        // 記録を直に入れたので、リポジトリの列は既定の値（Issue #135）
+        // 記録を直に入れたので、リポジトリの列は既定の値
         repository: "",
         issue: 7,
         run: 1,
@@ -193,7 +193,7 @@ describe("queries/otel-stop-reasons.sql（止まった理由の種類）", () =>
         meaning: "API の失敗",
       },
       {
-        // 記録を直に入れたので、リポジトリの列は既定の値（Issue #135）
+        // 記録を直に入れたので、リポジトリの列は既定の値
         repository: "",
         issue: 7,
         run: 1,
@@ -256,7 +256,7 @@ describe("queries/otel-cost-by-issue.sql（Issue と回ごとの費用とトー�
 
     expect(await run(costByIssue)).toEqual([
       {
-        // 記録を直に入れたので、リポジトリの列は既定の値（Issue #135）
+        // 記録を直に入れたので、リポジトリの列は既定の値
         repository: "",
         issue: null,
         run: null,
@@ -271,7 +271,7 @@ describe("queries/otel-cost-by-issue.sql（Issue と回ごとの費用とトー�
         last_at: 40,
       },
       {
-        // 記録を直に入れたので、リポジトリの列は既定の値（Issue #135）
+        // 記録を直に入れたので、リポジトリの列は既定の値
         repository: "",
         issue: 7,
         run: 1,
@@ -286,7 +286,7 @@ describe("queries/otel-cost-by-issue.sql（Issue と回ごとの費用とトー�
         last_at: 20,
       },
       {
-        // 記録を直に入れたので、リポジトリの列は既定の値（Issue #135）
+        // 記録を直に入れたので、リポジトリの列は既定の値
         repository: "",
         issue: 7,
         run: 2,
@@ -313,11 +313,10 @@ describe("queries/cost-by-job.sql（仕事ごとの費用とトークン・そ�
     ]);
   });
 
-  /** 回の行（runs） */
   const runRow = (issue: number, runNo: number, job: string | null) =>
     env.DB.prepare("INSERT INTO runs (issue, run, job) VALUES (?, ?, ?)").bind(issue, runNo, job);
 
-  /** セッションの行（sessions。受け口が otel_events から書く形を、ここでは直に入れる） */
+  /** 受け口が otel_events から書く形を、ここでは直に入れる */
   const sessionRow = (id: string, issue: number | null, runNo: number | null) =>
     env.DB.prepare("INSERT INTO sessions (session_id, issue, run) VALUES (?, ?, ?)").bind(
       id,
@@ -325,7 +324,6 @@ describe("queries/cost-by-job.sql（仕事ごとの費用とトークン・そ�
       runNo,
     );
 
-  /** /claim の記録（routine_claims） */
   const claimRow = (id: string, issue: number, runNo: number, claimed: boolean, session: string) =>
     env.DB.prepare(
       `INSERT INTO routine_claims (id, issue, run, job, claimed, session_id, received_at)
@@ -378,7 +376,7 @@ describe("queries/cost-by-job.sql（仕事ごとの費用とトークン・そ�
     ]);
 
     const rows = await run<{ bucket: string; job: string | null; cost_usd: number }>(costByJob);
-    // 記録を直に入れたので、リポジトリの列は既定の値（Issue #135）
+    // 記録を直に入れたので、リポジトリの列は既定の値
     expect(rows).toEqual([
       {
         bucket: "job",

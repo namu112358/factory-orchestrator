@@ -164,7 +164,7 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 - 取れるのは、台帳のいちばん新しい回で、まだ終わらず取られていないときだけです。取った後は、生存の知らせで最後の生存の時刻を進めます（取ってから・最後の生存から 20 分で、見直しが期限切れとして出し直す）。
 - 合言葉は 32 バイトの乱数（base64url）です。指揮は SHA-256 だけを持ちます。
 
-`/done` の `outcome` は `pr-created`（PR を作った）・`refined`（リファインメントを終え、AI の実装を勧める。係が `implement:auto` を 1 度だけ書き、`status:ready` は人が付けるまで待つ）・`refined-interactive`（リファインメントを終え、人と対話するセッションで進める）・`fixed`（直し終えた）・`blocked`（確認事項で止まった。見直しで答え待ちの人待ちにして `needs:answer`）・`failed`（失敗した。人待ちにして `needs:help`）です。答えは 200 の `{ "done": true, "issue": 7, "run": 2, "outcome": "..." }` で、同じ `/done` を 2 回受けても答えも台帳も同じです。合言葉が合わなければ 401、回が古い（期限切れで出し直した後など）か前に違う終わり方を受けていれば 409、本文の形が合わなければ 400 です。
+`/done` の `outcome` は、`src/core/flow.json` の `ends` のうち `by` が `routine` のもので、回を取ったときの仕事が受けるもの（`jobs`）です。答えは 200 の `{ "done": true, "issue": 7, "run": 2, "outcome": "..." }` で、同じ `/done` を 2 回受けても答えも台帳も同じです。合言葉が合わなければ 401、回が古い（期限切れで出し直した後など）か前に違う終わり方を受けていれば 409、本文の形が合わなければ 400 です。
 
 ### `POST /owner`（古い回のセッションが降りる。Issue #65）
 
@@ -389,7 +389,7 @@ node --experimental-strip-types scripts/estimate-d1-writes.ts migrations/00NN_xx
 
 道具は D1 にも外のサービスにもつながず、ファイルを読むだけです。`WHERE` は見ず表のすべての行を数えるので、見積もりは多めに出ます。行数が渡されていない表があると、その表の名前を出して止まります（終わりの値 1）。合計が `--remaining` を超えると、終わりの値が 2 になります。
 
-2 つめのリポジトリに分けて配る（D1 は共有する）ときの手順・設定の値・秘密の値・Webhook・キューの名前の付け方は、`docs/repositories.md` にあります（Issue #135）。
+2 つめのリポジトリに分けて配る（D1 は共有する）ときの手順・設定の値・秘密の値・Webhook・キューの名前の付け方は、`docs/repositories.md` にあります（Issue #135）。新しいリポジトリを足す流れと、キュー・ラベル・Webhook を作るスクリプトは、`docs/add-repository.md` にあります（Issue #349）。
 
 #### GitHub の Webhook を置く
 

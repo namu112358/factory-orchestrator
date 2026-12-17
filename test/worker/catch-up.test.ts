@@ -1,5 +1,5 @@
 /**
- * 書けない状態から戻ったときの追いつき（Issue #327）。D1 に書けない状態・書く量の絞り（Issue #321）から戻った最初の回で、
+ * 書けない状態から戻ったときの追いつき。D1 に書けない状態・書く量の絞りから戻った最初の回で、
  * 開いている Issue を全部見直しに積み（2 回め以降は積まない）、書けなくなった時刻以降に失敗した Webhook の配達を数えて
  * `GET /state` の `catchUp` に出す。印は指揮の作り直しをまたいで残り、1 回だけ使われる。配達の一覧を読めなくても見直しは進む。
  */
@@ -21,23 +21,22 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** 受け口が D1 に書けなかった記録（session_signals の 1 行）の文 */
+/** session_signals の 1 行 */
 const statement = (id: string) => ({
   sql: `INSERT INTO session_signals (kind, session_id, hook, at, received_at, repository)
         VALUES ('alive', ?, 'PostToolUse', 1, 1, 'test')`,
   params: [id],
 });
 
-/** 開いている Issue の一覧を読んだ回数（毎時の突き合わせと追いつきが読む） */
+/** 毎時の突き合わせと追いつきが読む */
 const openListReads = (f: Factory) =>
   f.github.calls.filter((c) => c.method === "GET" && c.path === `/repos/${FAKE_REPOSITORY}/issues`)
     .length;
 
-/** 配達の一覧を読んだ回数 */
 const deliveryReads = (f: Factory) =>
   f.github.calls.filter((c) => /\/hooks\/\d+\/deliveries$/.test(c.path)).length;
 
-/** 指揮の D1 を落とし、アラームの書き込みで「書けない」にする。書けなくなった時刻を返す */
+/** アラームの書き込みで「書けない」にする。書けなくなった時刻を返す */
 async function d1GoesDown(f: Factory): Promise<number> {
   f.directorDbDown = true;
   await f.stub.defer([statement(`down-${f.now}`)]);
@@ -54,7 +53,7 @@ async function d1ComesBack(f: Factory): Promise<void> {
   expect((await f.stub.d1Status()).failing, "D1 に書ける").toBe(false);
 }
 
-/** 書く量の絞りに入れる（今日の書き込みの上限を、今日書いた行に下げる） */
+/** 今日の書き込みの上限を、今日書いた行に下げる */
 async function throttleOn(f: Factory): Promise<number> {
   await f.stub.receive({ deliveryId: `warm-${f.now}`, issue: 3279, event: null });
   const written = (await f.stub.sqlUsage()).rowsWritten;
@@ -66,7 +65,7 @@ async function throttleOn(f: Factory): Promise<number> {
   return throttle.since as number;
 }
 
-/** 次の UTC の日に替える（T0 は 2031-01-06） */
+/** T0 は 2031-01-06 */
 const NEXT_DAY = Date.UTC(2031, 0, 7, 0, 0, 1);
 
 const stateOf = async (f: Factory) => {
@@ -81,7 +80,7 @@ const stateOf = async (f: Factory) => {
   return response.json<{ catchUp: Awaited<ReturnType<typeof f.stub.catchUpStatus>> }>();
 };
 
-/** 受け口に送る Webhook（本物の ID・ホストではない） */
+/** 本物の ID・ホストではない */
 const INGEST_HOOK = { id: 41, config: { url: "https://worker.example/github" } };
 
 describe("D1 に書けない状態からの戻り（Issue #327）", () => {

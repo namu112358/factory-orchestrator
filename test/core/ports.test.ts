@@ -1,5 +1,5 @@
 /**
- * 人ごとの起動の口と枠の設定（Issue #125・#128。core/ports.ts）。URL・トークン・ログイン名はすべて作り物。
+ * 人ごとの起動の口と枠の設定（core/ports.ts）。URL・トークン・ログイン名はすべて作り物。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";

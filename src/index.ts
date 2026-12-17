@@ -64,12 +64,12 @@ export default {
    */
   async scheduled(controller, env): Promise<void> {
     const startedAt = Date.now();
-    // 1 日の書き込みの見積もりの目印（表ごとの rowid の最大）を、書く前に読む（Issue #271。読めなければ残さない）
+    // 1 日の書き込みの見積もりの目印は、書く前に読む（読めなければ残さない）
     const rowids = await readRowids(env.DB).catch((error: unknown) => {
       console.error("表ごとの rowid を読めませんでした", error);
       return null;
     });
-    // 渡し直しが落ちても（受け箱を読めないなど）、突き合わせは続ける（Issue #249）
+    // 渡し直しが落ちても（受け箱を読めないなど）、突き合わせは続ける
     const forward = await forwardPendingSafely(env);
     const result = await runReconcile(env);
     if (result.status !== "ok")
@@ -85,15 +85,15 @@ export default {
     try {
       await recordReconcile(env, controller.scheduledTime, startedAt, result, forward, rowids);
     } catch (error) {
-      // D1 に書けなくても、突き合わせ（見直しに積む）は済んでいる。記録は落とす（Issue #249）
+      // D1 に書けなくても、突き合わせ（見直しに積む）は済んでいる。記録は落とす
       console.error("突き合わせの記録を D1 に書けませんでした", error);
     }
   },
 
   /**
    * キューの受け手: 起動の依頼は `/fire` を呼び、GitHub への写しはラベルを付け外しし、人待ちの知らせは Slack に送る。
-   * OTel の細かい記録は Axiom へ送る（src/axiom.ts。Issue #320）。
-   * キューの名前はリポジトリごとに違うので、名前の終わりで見分ける（src/core/queues.ts。Issue #135）
+   * OTel の細かい記録は Axiom へ送る（src/axiom.ts）。
+   * キューの名前はリポジトリごとに違うので、名前の終わりで見分ける（src/core/queues.ts）
    */
   async queue(batch, env): Promise<void> {
     const kind = queueKind(batch.queue);

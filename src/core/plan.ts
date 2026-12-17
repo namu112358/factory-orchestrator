@@ -1,31 +1,29 @@
 /**
- * 「GitHub の今の姿を読んで、次にすることを決める」形の試作（Issue #133）。今の決まり（turn.ts・deadline.ts・run.ts）の隣に置き、
- * 置き換えない。plan は純関数で、台帳（GitHub が知らないことだけ）と今の姿（observe.ts）と今の時刻から、状態の名前・すること・
- * 次に見直す時刻を返す。環境変数も時計も読まない。
+ * GitHub の今の姿を読んで、次にすることを決める。今の決まり（turn.ts・deadline.ts・run.ts）の隣に置き、置き換えない。
+ * 純関数で、台帳（GitHub が知らないことだけ）と今の姿と今の時刻から決める。環境変数も時計も読まない。
  *
  * 決め方（上から順に、最初に当たったもの。場面ごとの枝は持たない）:
- * 1. Issue が閉じている → 終わり（仕事のまとまりを閉じ、着手の合図を外す）。台帳は、最後に閉じた後のものだけを読む。
- * 2. 進行中の回の期限（起動を待つ上限・取るまで・生存）が切れていれば、その回を「期限切れ」「起動の失敗」で終える。
+ * 1. Issue が閉じている → 終わり。台帳は、最後に閉じた後のものだけを読む。
+ * 2. 進行中の回の期限が切れていれば、その回を終える。
  * 3. implement:interactive がある → 人が進めている（動いている回は、次の生存の知らせで降ろす）。
- * 4. 人待ち: 台帳の人待ちが、理由ごとの述語（UNLOCKS。今の姿で原因が消えたか。時刻は使わない）か、人がラベルを外した
- *    （係が書き終えた後）なら解く。解けなければ人待ち。台帳が人待ちでないのに needs:* があれば、人が止めたとして人待ちにする。
- *    ただし、そのラベルが、最後に終わった回の終わり方が求める人待ちのもの（Routine が自分で付けて止まった）なら、その理由の
- *    人待ちにする（Issue #136）。解いた人待ちの理由のラベルが今の姿に無ければ、外し終えたとして記録する。
+ * 4. 人待ち: 原因が今の姿から消えたか（時刻は使わない）、人がラベルを外した（係が書き終えた後）なら解く。台帳が人待ちでないのに
+ *    needs:* があれば、人が止めたとして人待ちにする。ただし、最後に終わった回の終わり方が求める人待ちのラベル（Routine が自分で
+ *    付けて止まった）なら、その理由の人待ちにする。
  * 5. 進行中の回があれば、その仕事の「中」（実装の回は、PR が開いていれば PR の事実に任せる）。
- * 6. 最後に終わった回の終わり方から、係が出す人待ち（問いで止まった・失敗・期限切れが続いた・起動の失敗）。期限切れが 1 回目なら出し直す。
- * 7. PR の事実（PR を開いた実装の回が、まだ終わりを知らせず生きている間は、その回に任せてレビュー待ち。Issue #136）: 今の PR（このまとまりで最後に PR を作った実装の回に結んだ番号の PR）→ チェックの取り消し・落ちた
- *    か土台と衝突したかマージの列のテストで落ちて外れた（直しの上限。衝突は Issue #237・列は Issue #270）・通った（開き直した後に頭の commit が替わっていなければ人待ち。Issue #225）・まだ。マージされずに閉じた → 人待ち。マージされて Issue が開いたまま → 仕事のまとまりを終える
- *    （人が進めている。status:ready を外し、外れたのを見てから台帳のまとまりを閉じる。Issue は閉じない。Issue #147）。
- *    作ったと終えた PR がまだ見えない → 外の番の期限まで待ち、過ぎたら人待ち。係の回が無いのに開いた PR → 人が進めている。
- * 8. 次の仕事: 合図（今の姿のラベルだけ。refine → リファインメントの待ち、status:ready と implement:auto → 実装の待ち）と、
- *    最後に終わった回の仕事と終わり方（リファインメントが終わっていなければ、リファインメントの待ち）。係が着手した後で合図が
- *    足りなければ人待ち（足りないものを 1 回だけ知らせる）。どれも無ければ人が進めている。
+ * 6. 最後に終わった回の終わり方から、係が出す人待ち。期限切れが 1 回目なら出し直す。
+ * 7. PR の事実（PR を開いた実装の回が、まだ終わりを知らせず生きている間は、その回に任せてレビュー待ち）。マージされて Issue が
+ *    開いたまま → 仕事のまとまりを終える（Issue は閉じない）。作ったと終えた PR がまだ見えない → 外の番の期限まで待ち、過ぎたら
+ *    人待ち。係の回が無いのに開いた PR → 人が進めている。
+ * 8. 次の仕事: 合図（今の姿のラベルだけ）と、最後に終わった回の仕事と終わり方。係が着手した後で合図が足りなければ人待ち
+ *    （足りないものを 1 回だけ知らせる）。どれも無ければ人が進めている。
  *
- * 理由のラベルを書かない人待ちと人が進めているは、このまとまりに係の回があれば、係が書いた status:in-progress を外す（Issue #147）。
+ * 整えの回が終わった直後は、係が 1 度だけ書くラベル（options.adding）を、今の姿に付いたものとして決める（書き終える前の見直しでも、
+ * 整えの後の待ちに進む）。
+ *
  * 係が出す人待ちは、同じ理由・回・頭の commit で人が解いたものを、出し直さない。原因がもう今の姿に無ければ出さない。
- * 同じ頭の commit に、直しを 2 度頼まない（回の行の頭の commit で見分ける）。GitHub の時刻と係の時計は比べない
- * （例外は、開き直した PR の見分け。pullPhase。Issue #225）。
+ * 同じ頭の commit に、直しを 2 度頼まない。GitHub の時刻と係の時計は比べない（例外は、開き直した PR の見分け。pullPhase）。
  */
+import { END_DEF, JOB_DEF, WAIT_DEF } from "./flow.ts";
 import { initialState, selectToStart, type Owners } from "./gate.ts";
 import { type LabelFlags, labelFlags } from "./labels.ts";
 import {
@@ -52,17 +50,14 @@ import {
 } from "./rules.ts";
 import type { IssueState, Job, Turn, Work } from "./types.ts";
 
-/**
- * 回の終わり方（Routine の終わり方と、係が決める期限切れ・起動の失敗・止めた）。stopped: 人が止めた（needs:* を付けた・引き取った・
- * Issue を閉じた）ので、係が降ろした。期限切れに数えず、出し直さない
- */
-export type RunEnd = DoneOutcome | "expired" | "fire-failed" | "stopped";
+export const DIRECTOR_ENDS = ["expired", "fire-failed", "stopped"] as const;
+
+export type RunEnd = DoneOutcome | (typeof DIRECTOR_ENDS)[number];
 
 /**
- * 台帳の回の行（時刻はどれも係の時計）。requestedAt: 頼んだ・firedAt: 起動した（`/fire` が受けた）・claimedAt: 取った・
- * aliveAt: 最後の生存・end・endedAt: 終わり方と時刻（まだなら null）。pr・sha: 頼んだときの PR と頭の commit（無ければ null。
- * 直しの回数を今の PR について数え、同じ頭に直しを 2 度頼まない）。madePr: PR を作って終えた実装の回が作った PR の番号
- * （/done が渡す。渡されなければ、係がその後に最初に見た開いた PR を結ぶ。まだなら null）。「今の PR」は、これで決める
+ * 台帳の回の行（時刻はどれも係の時計）。firedAt: `/fire` が受けた時刻。pr・sha: 頼んだときの PR と頭の commit（直しの回数を
+ * 今の PR について数え、同じ頭に直しを 2 度頼まないため）。madePr: PR を作って終えた実装の回が作った PR（/done が渡さなければ、
+ * 係がその後に最初に見た開いた PR を結ぶ）。「今の PR」は、これで決める
  */
 export type RunRow = {
   run: number;
@@ -79,16 +74,7 @@ export type RunRow = {
   madePr: number | null;
 };
 
-/**
- * 人待ちの理由（台帳に持つ）。answer: Routine が問いで止まった・routine-failed: Routine の失敗・expired: 期限切れが続いた・
- * fire-failed: 起動の失敗・check-halted: チェックの取り消し・承認待ち・fix-limit: 直しの上限・ready-failed: Ready の失敗・
- * pr-closed: 係の PR がマージされずに閉じた・human: 人が止めた（人が needs:* を付けた）・
- * missing: 係が着手した後で、続けるのに要る合図が足りない・pr-missing: 実装の回が PR を作ったと終えたのに、外の番の期限
- * （OUTSIDE_DEADLINE_MS）を過ぎても、その PR が見えない・reopened: 人が閉じて開き直した係の PR が、チェックが通っているのに、
- * 開き直した後に頭の commit が替わっていない（Mergify は新しい commit が積まれるまでマージの列に入れ直さない。Issue #225）・
- * pr-merged: 係の回が作った PR がマージされたが、Issue が開いたまま（PR の本文が Refs など。係は Issue を閉じず、知らせるだけ。
- * Issue #310）
- */
+/** 台帳に持つ人待ちの理由（定義は flow.json の waits） */
 export const WAIT_REASONS = [
   "answer",
   "routine-failed",
@@ -105,14 +91,12 @@ export const WAIT_REASONS = [
   "pr-merged",
 ] as const;
 
-/** 人待ちの理由の型（WAIT_REASONS から導く。人が何をするかの手引きは docs/human-wait.md） */
 export type WaitReason = (typeof WAIT_REASONS)[number];
 
 /**
- * 台帳の人待ちの行（時刻はどれも係の時計）。since: 入った時刻・labelWrittenAt: 係がラベルを書き終えた時刻（人が止めた・
- * 足りないもののときは入った時刻）・releasedAt: 解いた時刻（まだなら null。解いた行も残す）・labelClearedAt: 解いた後に、
- * 係が理由のラベルを外し終えた時刻（まだなら null。外し終えるまでは、残ったラベルを係のものとして読む）・run・sha: 入ったときの回と
- * PR の頭の commit（無ければ null。同じ原因で出し直さない・頭が替わったら解く）・toldAt: 足りないものを知らせた時刻
+ * 台帳の人待ちの行（時刻はどれも係の時計）。labelWrittenAt: 人が止めた・足りないもののときは入った時刻。releasedAt: 解いた行も
+ * 残す。labelClearedAt: 解いた後に係が理由のラベルを外し終えた時刻（外し終えるまでは、残ったラベルを係のものとして読む）。
+ * run・sha: 入ったときの回と PR の頭の commit（同じ原因で出し直さない・頭が替わったら解くため）
  */
 export type WaitRow = {
   reason: WaitReason;
@@ -125,12 +109,12 @@ export type WaitRow = {
   toldAt: number | null;
 };
 
-/** 台帳の頭の commit の行: 係がその PR の頭の commit を最初に見た時刻（係の時計） */
+/** firstSeenAt は係の時計 */
 export type HeadRow = { pr: number; sha: string; firstSeenAt: number };
 
 /**
- * 台帳（GitHub が知らないことだけ）。closedAt: 係が Issue が閉じたのを見た最後の時刻（仕事のまとまりの終わり。無ければ null）。
- * 通った commit・Approve 待ちの印・前の仕事・期限・PR とラベルの写しは持たない
+ * 台帳（GitHub が知らないことだけ。通った commit・期限・PR とラベルの写しは持たない）。closedAt: 係が Issue が閉じたのを見た
+ * 最後の時刻（仕事のまとまりの区切り）
  */
 export type Ledger = {
   issue: number;
@@ -140,30 +124,12 @@ export type Ledger = {
   closedAt: number | null;
 };
 
-/** 人待ちの、書き先に出す理由（人が止めた・足りないものは、人が付けたものに触らない） */
-const WAIT_KIND: Readonly<Record<WaitReason, WaitKind | null>> = {
-  answer: "answer",
-  "routine-failed": "help",
-  expired: "help",
-  "fire-failed": "help",
-  "check-halted": "help",
-  "fix-limit": "help",
-  "ready-failed": "help",
-  "pr-closed": "help",
-  human: null,
-  missing: null,
-  "pr-missing": "help",
-  reopened: "help",
-  "pr-merged": "help",
-};
+const WAIT_KIND = Object.fromEntries(WAIT_REASONS.map((r) => [r, WAIT_DEF[r].kind])) as Readonly<
+  Record<WaitReason, WaitKind | null>
+>;
 
-/** 人待ちの原因を見る今の姿 */
 type Now = { pull: ObservedPull | null; flags: LabelFlags };
 
-/**
- * 通った: 頭の commit で CI と Pullfrog の合否が通り、変更を求めるレビューが無く、土台と衝突していない（Issue #237）。
- * マージの列のテストで落ちて外れた頭は、通ったと読まない（Issue #270）
- */
 const passed = (pull: ObservedPull | null): boolean =>
   pull !== null &&
   pull.ci.state === "success" &&
@@ -175,10 +141,7 @@ const headChanged = (row: { sha: string | null }, pull: ObservedPull | null): bo
   row.sha !== null && pull !== null && pull.headSha !== row.sha;
 const signalled = (f: LabelFlags): boolean => f.refine || (f.ready && f.auto);
 const halted = (c: Check): boolean => c.state === "cancelled" || c.state === "action_required";
-/**
- * 直しが要る: チェックが落ちた・変更を求めるレビューがある・土台と衝突した（衝突は、チェックが通ったか CI のチェックが無いときだけ
- * 読む。Issue #237）・マージの列のテストで落ちて外れた（列のチェックの題。Issue #270）
- */
+/** 衝突は、チェックが通ったか CI のチェックが無いときだけ読む */
 const failed = (pull: ObservedPull): boolean =>
   pull.ci.state === "failure" ||
   pull.review.state === "failure" ||
@@ -187,8 +150,8 @@ const failed = (pull: ObservedPull): boolean =>
   pull.queueFailed;
 
 /**
- * 理由ごとの「原因が今の姿から消えたか」（係が人がラベルを外さなくても解く条件）。時刻は使わない。null は係が解かない
- * （人がラベルを外すまで待つ）
+ * 原因が今の姿から消えたか（flow.json の waits の unlock を述語にしたもの。時刻は使わない）。null は係が解かない（人がラベルを
+ * 外すまで待つ）
  */
 const UNLOCKS: Readonly<Record<WaitReason, ((row: WaitRow, now: Now) => boolean) | null>> = {
   expired: (_, n) => passed(n.pull),
@@ -209,30 +172,23 @@ const UNLOCKS: Readonly<Record<WaitReason, ((row: WaitRow, now: Now) => boolean)
     failed(n.pull) ||
     halted(n.pull.ci) ||
     halted(n.pull.review),
-  // 受入条件を満たしたかは係には分からないので、係は解かない（人が Issue を閉じるか、needs:help を外すまで待つ。Issue #310）
+  // 受入条件を満たしたかは係には分からないので、係は解かない
   "pr-merged": null,
   answer: null,
   human: null,
 };
 
-/** 係が自分で解く理由か（原因が今の姿から消えたら解く）。偽なら、人がラベルを外すまで待つ */
 export const selfUnlocks = (reason: WaitReason): boolean => UNLOCKS[reason] !== null;
 
-/** 人待ちの理由の書き先のラベルの種類（answer → needs:answer・help → needs:help・null → 係はラベルを書かない） */
+/** null は係がラベルを書かない理由 */
 export const waitKindOf = (reason: WaitReason): WaitKind | null => WAIT_KIND[reason];
 
-/** 人がラベルを外して解ける理由（足りないものは、合図がそろうまで解かない） */
-const humanReleasable = (reason: WaitReason): boolean => reason !== "missing";
+const humanReleasable = (reason: WaitReason): boolean => WAIT_DEF[reason].humanRelease;
 
 /**
- * 係がすること（台帳に書くものと、GitHub に書くもの）。
- * fire: Routine の起動を頼む（台帳に回の行を作る）・end-run: 回を期限切れ・起動の失敗で終える（台帳）・
- * stop-run: 動いている回を、次の生存の知らせで降ろす（台帳の回を「止めた」で終え、生存の返事で伝える）・
- * bind-pr: PR を作って終えた回に、作った PR の番号を結ぶ（/done が渡さなかったとき。台帳）・
- * wait: 人待ちに入る（台帳）・unwait: 人待ちを解く（台帳。labelCleared: 理由のラベルがもう無い）・
- * label-cleared: 解いた人待ち（入った時刻 since）の理由のラベルが、今の姿にもう無い（外し終えた。台帳）・see-head: PR の頭の commit を初めて見た（台帳）・
- * close: 仕事のまとまりを閉じる（台帳）・ready: PR を Ready にする・tell: 足りないものを知らせる（1 回だけ）・
- * labels・status・field: GitHub に書く差分（label-of.ts）
+ * 係がすること（台帳に書くものと、GitHub に書くもの）。stop-run: 動いている回を、次の生存の知らせの返事で降ろす。
+ * bind-pr: /done が PR の番号を渡さなかったときに結ぶ。unwait の labelCleared: 理由のラベルがもう無い。label-cleared の since:
+ * 解いた人待ちの入った時刻。Write は GitHub に書く差分（label-of.ts）
  */
 export type PlanAction =
   | { type: "fire"; issue: number; run: number; job: Job; pr: number | null; sha: string | null }
@@ -261,10 +217,7 @@ export type PlanAction =
   | { type: "tell"; issue: number; missing: string[] }
   | Write;
 
-/**
- * plan の答え。phase: 状態の名前・wait: 人待ちの理由（人待ちでなければ null）・
- * job: 待ち（関門の前）で、通ったら起動する仕事（待ちでなければ null）・nextAt: 次に見直す時刻（期限が無ければ null）
- */
+/** job: 待ち（関門の前）で、関門を通ったら起動する仕事。nextAt: 次に見直す時刻（期限が無ければ null） */
 export type Plan = {
   issue: number;
   phase: Phase;
@@ -275,8 +228,8 @@ export type Plan = {
 };
 
 /**
- * plan の設定。room: 関門に空きがあるか（待ちなら起動する）・sink: 人待ちの理由と進め方の書き先・statusNames: ステータスの名前・
- * adding: 係がこの見直しで書き足すラベル（/done の refined の後の implement:auto。足りないものに数えない。Issue #147）
+ * room: 関門に空きがあるか（待ちなら起動する）。adding: 係がこの見直しで書き足すラベル（整えの回の終わりの status:ready と
+ * 進め方）。付いたものとして決める
  */
 export type PlanOptions = {
   room?: boolean;
@@ -285,7 +238,6 @@ export type PlanOptions = {
   adding?: readonly string[];
 };
 
-/** 導いた状態（書くことを決める前） */
 type Derived = {
   phase: Phase;
   wait: WaitReason | null;
@@ -294,7 +246,7 @@ type Derived = {
   reissue: Job | null;
   ledger: PlanAction[];
   nextAt: number | null;
-  /** この仕事のまとまりと係の回のかかわり（labelOf。係の回が作業中に書いた status:in-progress を外すか） */
+  /** 係の回が作業中に書いた status:in-progress を外すか（labelOf） */
   stake: Stake;
 };
 type Partial_ = Partial<Derived> & { phase: Phase };
@@ -304,7 +256,6 @@ const max = (...xs: (number | null | undefined)[]): number | null => {
   return ns.length === 0 ? null : Math.max(...ns);
 };
 
-/** 回の期限（起動を待つ上限・取るまで・生存）と、過ぎたときの終わり方 */
 function runDeadline(run: RunRow): { at: number; end: "expired" | "fire-failed" } {
   if (run.firedAt === null) return { at: run.requestedAt + MAX_FIRE_WAIT_MS, end: "fire-failed" };
   if (run.claimedAt === null) return { at: run.firedAt + START_DEADLINE_MS, end: "expired" };
@@ -314,7 +265,6 @@ function runDeadline(run: RunRow): { at: number; end: "expired" | "fire-failed" 
   };
 }
 
-/** 終わりに続いた期限切れの回の数（後ろから数える。起こし直しは数えない） */
 function expiredTail(runs: readonly RunRow[]): number {
   let n = 0;
   for (const run of runs.toReversed()) {
@@ -325,21 +275,12 @@ function expiredTail(runs: readonly RunRow[]): number {
   return n;
 }
 
-/** 回の終わり方から、係が出す人待ちの理由 */
-const WAIT_OF_END: Partial<Record<RunEnd, WaitReason>> = {
-  blocked: "answer",
-  failed: "routine-failed",
-  "fire-failed": "fire-failed",
-};
+const WAIT_OF_END: Partial<Record<RunEnd, WaitReason>> = Object.fromEntries(
+  Object.values(END_DEF).flatMap((e) => (e.wait === null ? [] : [[e.id, e.wait]])),
+);
 
-const phaseOfJob: Readonly<Record<Job, Phase>> = {
-  refine: "refining",
-  implement: "implementing",
-  fix: "fixing",
-  rereview: "review-wait",
-};
+const phaseOfJob = (job: Job): Phase => JOB_DEF[job].phase;
 
-/** 状態を導く（書くことは決めない） */
 function derive(ledger: Ledger, obs: Observed, now: number): Derived {
   const issue = obs.issue;
   const acts: PlanAction[] = [];
@@ -364,8 +305,7 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
   const f = labelFlags(obs.labels);
   const mine = runs.some((r) => r.job === "implement");
 
-  // 今の PR: このまとまりで最後に PR を作った実装の回の PR（回に結んだ番号で決める）。まだ結んでいなければ、開いた PR を結ぶ。
-  // PR を作った回が無ければ、係の実装の回があるときの開いた PR（回が PR を作って、まだ終わりを知らせていない）
+  // PR を作った回が無くても、係の実装の回があれば、開いた PR を今の PR とする（回が PR を作って、まだ終わりを知らせていない）
   const made = runs.filter((r) => r.job === "implement" && r.end === "pr-created");
   const lastMade = made.at(-1) ?? null;
   let pull: ObservedPull | null = null;
@@ -410,10 +350,7 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
       runNextAt = due.at;
     }
   }
-  /**
-   * 人が止めたときに、動いている回を「止めた」で終え、次の生存の知らせで降ろす（終えたので 1 度だけ）。PR を開いて /done の前の
-   * 実装の回（PR をその回に任せている）も降ろす
-   */
+  /** 人が止めたときに、動いている回を降ろす（終えたので 1 度だけ）。PR をその回に任せている /done の前の実装の回も降ろす */
   const stop = (): PlanAction[] => {
     const target =
       active ?? (lastRow !== null && lastRow.end === null && handedOver(lastRow) ? lastRow : null);
@@ -473,7 +410,6 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
         wait: current.reason,
         nextAt: runNextAt,
         ledger: stopped,
-        // マージ済みの人待ちの間も、status:ready・status:in-progress を外したままにする（Issue #310）
         ...(current.reason === "pr-merged" ? { stake: "merged" as const } : {}),
       });
     }
@@ -523,9 +459,6 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
       ],
     });
   }
-  /**
-   * 係が出す人待ち。原因が今の姿にもう無い・同じ理由と回と頭の commit で人が解いた（今解いたものを含む）なら出さない
-   */
   const raise = (reason: WaitReason, run: number | null, sha: string | null): Partial_ | null => {
     const row: WaitRow = {
       reason,
@@ -563,15 +496,11 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
     };
   };
 
-  /**
-   * 係の PR がマージされずに閉じた人待ち（「6.」の期限切れの出し直しと「7. PR の事実」から呼ぶ。Issue #215）。
-   * 閉じていない・人がもう解いた同じ人待ちなら null
-   */
   const closedPullWait = (): Partial_ | null =>
     pull?.state === "closed" ? raise("pr-closed", null, pull.headSha) : null;
 
   // 5. 進行中の回
-  if (active !== null) return result({ phase: phaseOfJob[active.job], nextAt: runNextAt });
+  if (active !== null) return result({ phase: phaseOfJob(active.job), nextAt: runNextAt });
 
   // 6. 最後に終わった回の終わり方（止めた回は、期限切れに数えず、出し直さない。人が解いたら、合図と関門で決める）
   const work = runs.filter((r) => r.job !== "rereview");
@@ -586,13 +515,13 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
   if (last !== null && last.end !== null) {
     if (last.end === "expired") {
       if (expiredTail(runs) < MAX_EXPIRED) {
-        // 係の PR がもう閉じていれば、閉じた PR に向けて出し直さない（Issue #215）。人が解いた後は「7.」へ進む
+        // 係の PR がもう閉じていれば、閉じた PR に向けて出し直さない。人が解いた後は「7.」へ進む
         if (pull?.state === "closed") {
           const closed = closedPullWait();
           if (closed) return result(closed);
         } else {
           return result({
-            phase: phaseOfJob[last.job],
+            phase: phaseOfJob(last.job),
             reissue: last.job,
             nextAt: now + START_DEADLINE_MS,
           });
@@ -614,12 +543,10 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
   if (openPull !== null && holding) return result({ phase: "review-wait", nextAt: holdingDue });
   if (openPull !== null) return result(pullPhase(runs, waits, openPull, headSeenAt, now, raise));
   if (pull !== null) {
-    // 係の回が作った PR がマージされ、Issue が開いたまま（PR の本文が Refs など）: 仕事のまとまりを終える（Issue #147）。
-    // 起動はしない。status:ready と status:in-progress を外し、status:ready が今の姿から外れたのを見てから、台帳のまとまりを
-    // 閉じる（外れる前に閉じると、残った合図を新しいまとまりの着手の合図と読んでしまう）。係が外し終えたときは、写しを書き終えた
-    // ところで閉じる（plan-ledger.ts の readyCleared。外し終えた後に人が付け直した合図は、新しいまとまりとして始める。Issue #155）
-    // 先に人待ち pr-merged に入れて人に知らせる（台帳のまとまりは閉じない。stake merged で status:ready・status:in-progress を
-    // 外す）。人が needs:help を外して解いた後は、同じ回・頭では出し直さず、下の終わり方へ進む（Issue #310）
+    // 係の回が作った PR がマージされ、Issue が開いたまま（PR の本文が Refs など）: 起動せず、仕事のまとまりを終える。
+    // status:ready が今の姿から外れたのを見てから台帳のまとまりを閉じる（外れる前に閉じると、残った合図を新しいまとまりの
+    // 着手の合図と読んでしまう）。係が外し終えたときは、写しを書き終えたところで閉じる（plan-ledger.ts の readyCleared）。
+    // 先に人待ち pr-merged に入れて人に知らせる。人が解いた後は、同じ回・頭では出し直さず、下の終わり方へ進む
     if (pull.state === "merged") {
       const waited = raise("pr-merged", lastMade?.run ?? null, pull.headSha);
       if (waited) return result({ ...waited, stake: "merged" });
@@ -656,7 +583,6 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
   return result({ phase: "human-driven" });
 }
 
-/** 開いた係の PR の事実から、状態を導く */
 function pullPhase(
   runs: readonly RunRow[],
   waits: readonly WaitRow[],
@@ -683,7 +609,7 @@ function pullPhase(
   }
   if (passed(pull)) {
     // 人が閉じて開き直した PR は、新しい commit が積まれるまで Mergify の列に戻らない。開き直した後に頭の commit が替わって
-    // いなければ、Approve 待ちにせず人待ちにする（Issue #225）。headSeenAt は係の時計、reopenedAt は GitHub の時刻なので、
+    // いなければ、Approve 待ちにせず人待ちにする。headSeenAt は係の時計、reopenedAt は GitHub の時刻なので、
     // ここだけは 2 つの時計を比べる（ずれは秒の単位。開き直しの前後に頭を替えた直後だけ、見分けを誤りうる）
     if (pull.reopenedAt !== null && headSeenAt <= pull.reopenedAt) {
       const waited = raise("reopened", null, head);
@@ -708,22 +634,19 @@ function pullPhase(
   return { phase: "review-wait", reissue: "rereview", nextAt: now + OUTSIDE_DEADLINE_MS };
 }
 
-/** 次の回の番号 */
 const nextRun = (ledger: Ledger): number => (max(...ledger.runs.map((r) => r.run)) ?? 0) + 1;
 
-/** 係が続けるのに足りない、人が付けるラベル */
 function missingOf(f: LabelFlags): string[] {
   return [...(f.ready ? [] : ["status:ready"]), ...(f.auto ? [] : ["implement:auto"])];
 }
 
-/**
- * 1 つの Issue を決める（plan）。台帳・今の姿・今の時刻から、状態の名前・すること・次に見直す時刻を返す。
- * 待ち（関門の前）は、room が true なら起動する（関門をまたいで数えるのは planAll）。
- * 書くことは、今の姿との差分だけ（label-of.ts）
- */
+/** 1 つの Issue を決める。関門をまたいで数えるのは planAll。書くことは、今の姿との差分だけ（label-of.ts） */
 export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOptions = {}): Plan {
   const sink = options.sink ?? LABEL_SINK;
-  const d = derive(ledger, obs, now);
+  // 係がこの見直しで書き足すラベルは、付いたものとして決める（書くことの差分は、本当の今の姿 obs と比べる）
+  const adding = (options.adding ?? []).filter((l) => !obs.labels.includes(l));
+  const seen: Observed = adding.length === 0 ? obs : { ...obs, labels: [...obs.labels, ...adding] };
+  const d = derive(ledger, seen, now);
   const actions: PlanAction[] = [...d.ledger];
   const fire = d.reissue ?? (options.room !== false ? d.job : null);
   if (fire !== null) {
@@ -743,9 +666,8 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   }
   // 足りないものは、人待ちに入るときに 1 回だけ知らせる
   if (actions.some((a) => a.type === "wait" && a.reason === "missing")) {
-    // 係がこの見直しで書き足すラベル（/done の refined の後の implement:auto）は、足りないものに数えない
-    const labels = [...obs.labels, ...(options.adding ?? [])];
-    actions.push({ type: "tell", issue: obs.issue, missing: missingOf(labelFlags(labels)) });
+    // 係がこの見直しで書き足すラベルは、足りないものに数えない
+    actions.push({ type: "tell", issue: obs.issue, missing: missingOf(labelFlags(seen.labels)) });
   }
   const wait = d.wait === null ? null : WAIT_KIND[d.wait];
   actions.push(
@@ -759,16 +681,13 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   return { issue: obs.issue, phase: d.phase, wait: d.wait, job: d.job, actions, nextAt: d.nextAt };
 }
 
-/**
- * 関門の枠の種類を決める仕事（Issue #204）。待ちの仕事か動いている仕事が refine ならリファインメント、ほかは実装
- * （直し・見直し・レビュー待ちは実装の枠）
- */
+/** 関門の枠の種類（直し・見直し・レビュー待ちは実装の枠） */
 export function gateWork(p: { phase: string | null; job: Job | null }): Work {
   if (p.job === "refine" || p.phase === "refining") return "refine";
   return p.job === "fix" || p.job === "rereview" || p.phase === "fixing" ? "fix" : "implement";
 }
 
-/** 関門に渡す、導いた状態の形（gate.ts は今の決まりの IssueState で数える） */
+/** gate.ts は今の決まりの IssueState で数えるので、導いた状態をその形にする */
 export function gateState(p: Plan, ledger: Ledger): IssueState {
   const turn: Turn =
     p.phase === "done"
@@ -793,9 +712,8 @@ export function gateState(p: Plan, ledger: Ledger): IssueState {
 }
 
 /**
- * 開いている Issue をまとめて決める。関門（gate.ts の selectToStart。人ごとの上限と全体の上限）を、導いた状態から回す。
- * 作業中に数えるのは、リファインメント中・実装中・直し中と、Approve 待ちでない PR（レビュー待ち）。
- * 直しの待ちは、関門の候補にはするが、作業中には数えない（数えると、自分の枠で自分が止まる）
+ * 開いている Issue をまとめて決め、関門（gate.ts の selectToStart）を導いた状態から回す。直しの待ちは、関門の候補にはするが、
+ * 作業中には数えない（数えると、自分の枠で自分が止まる）
  */
 export function planAll(
   items: readonly { ledger: Ledger; observed: Observed }[],

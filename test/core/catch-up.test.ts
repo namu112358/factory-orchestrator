@@ -1,5 +1,5 @@
 /**
- * 書けない状態から戻ったときの追いつきの判定（src/core/catch-up.ts。Issue #327）。
+ * 書けない状態から戻ったときの追いつきの判定（src/core/catch-up.ts）。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";

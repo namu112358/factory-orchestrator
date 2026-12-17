@@ -1,5 +1,5 @@
 /**
- * 名前の設定（Issue #121）。ブランチの形・PR を作るアカウント・元のブランチ・CI のチェックの名前を、設定の値から読む。
+ * 名前の設定。ブランチの形・PR を作るアカウント・元のブランチ・CI のチェックの名前を、設定の値から読む。
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

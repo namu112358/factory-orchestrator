@@ -1,5 +1,5 @@
 /**
- * 「今の姿を読んで決める」形の場面の表（Issue #133）。どの場面も、台帳と今の姿を作って plan を呼び、状態の名前とすることを確かめる。
+ * 「今の姿を読んで決める」形の場面の表。どの場面も、台帳と今の姿を作って plan を呼び、状態の名前とすることを確かめる。
  * 時間の進む場面は、plan のすること（台帳と GitHub への書き込み）を当てた後の姿で、plan を順に呼ぶ。
  * plan には場面ごとの枝を足していない（src/core/plan.ts の先頭の「決め方」だけで通す）。
  */
@@ -38,7 +38,7 @@ const PASS = (at: number) => check("success", at);
 const FAIL = (at: number) => check("failure", at);
 const PENDING = check("pending");
 
-/** 合図（人が付ける status:ready と implement:auto）と、係の status:in-progress */
+/** 人が付ける合図 */
 const GO = [LABELS.ready, LABELS.auto];
 const WORKING = [...GO, LABELS.inProgress];
 
@@ -114,7 +114,7 @@ const ledger = (
   closedAt: o.closedAt ?? null,
 });
 
-/** 実装の回が PR を作って終えた台帳（係の PR） */
+/** 係の PR */
 const implemented = (at = T0): RunRow =>
   run({
     run: 1,
@@ -143,7 +143,7 @@ function afterWrites(o: Observed, p: Plan): Observed {
   return { ...o, labels, status, pull: pr };
 }
 
-/** plan のすることのうち、台帳への書き込みを当てた後の台帳（係がラベルを書き終えた時刻も、その時刻にする） */
+/** 係がラベルを書き終えた時刻も、now にする */
 function afterLedger(l: Ledger, p: Plan, now: number): Ledger {
   let runs = [...l.runs];
   let waits = [...l.waits];
@@ -404,7 +404,7 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
       );
       assert.equal(closing.p.phase, "done");
       assert.ok(types(closing.p).includes("close"));
-      // 進め方のラベル implement:auto も外す（Issue #155）
+      // 進め方のラベル implement:auto も外す
       assert.deepEqual(firstOf(closing.p, "labels")?.remove.toSorted(), [
         LABELS.auto,
         LABELS.inProgress,
@@ -457,7 +457,7 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
     const working = ledger([run({ run: 1, job: "implement" })]);
     const s = step(working, observed({ labels: [...WORKING, LABELS.interactive] }), T0 + 5 * MIN);
     assert.equal(s.p.phase, "human-driven");
-    // 係の回が書いた status:in-progress を外す（Issue #147。人が付けた implement:interactive などには触らない）
+    // 係の回が書いた status:in-progress を外す（人が付けた implement:interactive などには触らない）
     assert.deepEqual(s.p.actions, [
       { type: "end-run", issue: ISSUE, run: 1, end: "stopped", at: T0 + 5 * MIN },
       { type: "stop-run", issue: ISSUE, run: 1 },
@@ -481,7 +481,7 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
     );
     assert.equal(s.p.phase, "human-wait");
     assert.equal(s.p.wait, "human");
-    // 人が付けたもの（needs:help・status:ready・implement:auto）に触らない。係の回が書いた status:in-progress は外す（Issue #147）
+    // 人が付けたもの（needs:help・status:ready・implement:auto）に触らない。係の回が書いた status:in-progress は外す
     assert.deepEqual(s.p.actions, [
       { type: "wait", issue: ISSUE, reason: "human", labelWritten: true, run: null, sha: "a1" },
       { type: "labels", issue: ISSUE, add: [], remove: [LABELS.inProgress] },
@@ -601,7 +601,7 @@ describe("場面の表 P（出来事の順・遅れ・落ち）", () => {
       "approve-wait",
     );
     const merged = pull({ state: "merged", draft: false, closedAt: T0 + 2 * HOUR });
-    // 係の PR がマージされ、Issue が開いたまま: 人待ち pr-merged で知らせる（Issue #310）
+    // 係の PR がマージされ、Issue が開いたまま: 人待ち pr-merged で知らせる
     const open = plan(l, { ...base, pull: merged }, T0 + 5 * HOUR);
     assert.equal(open.phase, "human-wait");
     assert.equal(open.wait, "pr-merged");
@@ -1168,7 +1168,7 @@ describe("流れ（台帳と今の姿を順に進める）", () => {
       "approve-wait",
       "done",
     ]);
-    // status:ready は人の入力なので、着手では外さない。閉じたときに、implement:auto と一緒に外す（Issue #155）
+    // status:ready は Issue の状態（整った）なので、着手では外さない。閉じたときに、implement:auto と一緒に外す
     assert.deepEqual(o.labels, []);
   });
 

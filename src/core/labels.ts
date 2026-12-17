@@ -1,13 +1,7 @@
+import { FLOW } from "./flow.ts";
 import type { StatusLabel } from "./types.ts";
 
-/**
- * ラベルの組（Issue #66。本番のリポジトリの組にそろえた）。名前・説明・色の一覧と、作るコマンドは docs/labels.md にある。
- * - refine: リファインメントの仕事を頼む札（人が付ける。回を取ったら係が外す）
- * - status:ready: 整った（着手してよい条件を満たした）
- * - implement:auto: AI に実装させてよい・implement:interactive: 人と対話するセッションで進める（係は起動しない）
- * - needs:answer: 人が問いに答えるのを待つ・needs:help: 人の助けが要る（人の番のラベル）
- * - status:in-progress: AI が回を取って作業中（PoC だけのラベル）
- */
+/** 色・説明・だれが付けるかは flow.json の labels */
 export const LABELS = {
   refine: "refine",
   ready: "status:ready",
@@ -18,7 +12,18 @@ export const LABELS = {
   help: "needs:help",
 } as const satisfies Record<string, StatusLabel>;
 
-/** Issue のラベルのうち、係が見るもの（名前をそのまま読む） */
+/** color は 6 桁の 16 進（# なし） */
+export type LabelSpec = { name: StatusLabel; color: string; description: string };
+
+/** scripts/provision-repository.ts が読む */
+export const LABEL_SPECS: readonly LabelSpec[] = FLOW.labels.map(
+  ({ name, color, description }) => ({
+    name,
+    color,
+    description,
+  }),
+);
+
 export type LabelFlags = {
   refine: boolean;
   ready: boolean;
@@ -40,30 +45,25 @@ export function labelFlags(names: readonly string[]): LabelFlags {
   };
 }
 
-/** 人の番のラベル（needs:answer・needs:help）があるか。ある Issue は、待ちに入れない・起動しない */
+/** ある Issue は、待ちに入れない・起動しない */
 export function humanHeld(f: LabelFlags): boolean {
   return f.answer || f.help;
 }
 
-/** AI に実装させてよいか（implement:auto があり、implement:interactive が無い） */
 export function autoImplement(f: LabelFlags): boolean {
   return f.auto && !f.interactive;
 }
 
-/**
- * 着手の合図（実装の待ちに入れてよい）。status:ready と implement:auto がそろい、implement:interactive と
- * 人の番のラベルが無いときだけ。片方だけでは、待ちに入れない
- */
+/** 着手の合図（実装の待ちに入れてよい） */
 export function startSignal(f: LabelFlags): boolean {
   return f.ready && autoImplement(f) && !humanHeld(f);
 }
 
-/** 人の番のラベル（needs:answer・needs:help） */
 export function isHumanLabel(name: string): boolean {
   return name === LABELS.answer || name === LABELS.help;
 }
 
-/** 着手の合図に関わるラベル（付けた・外したときに、合図がそろったかを読み直す） */
+/** 付けた・外したときに、合図がそろったかを読み直すラベル */
 export function isSignalLabel(name: string): boolean {
   return name === LABELS.ready || name === LABELS.auto || name === LABELS.interactive;
 }

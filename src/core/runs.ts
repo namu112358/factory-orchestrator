@@ -1,7 +1,4 @@
-/**
- * 回（Issue の 1 回の仕事）の終わり方（D1 の runs.end_kind。Issue #96）。
- * done: /done を受けた・expired: 期限切れ・fire-failed: 起動をあきらめた・superseded: 人が止めた（plan の stopped）
- */
+/** D1 の runs.end_kind。superseded: 人が止めた（plan の stopped） */
 export type RunEndKind = "done" | "expired" | "fire-failed" | "superseded";
 
 /**

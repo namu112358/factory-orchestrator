@@ -4,6 +4,8 @@
 
 この文書の値（リポジトリの名前・キューの名前・URL）は、どれも作り物です。本物の値は、リポジトリに書きません。
 
+新しいリポジトリを足す流れ（どの段でどの文書を読むか・キューとラベルと Webhook を作るスクリプト）は、[add-repository.md](add-repository.md) にあります。
+
 今の仕組みで動いている別のリポジトリに、まず影（書き込みと起動をしない）で並べて入れるときは、[runbook-shadow.md](runbook-shadow.md) の手順に従います。
 
 ## 決めたこと
@@ -94,15 +96,15 @@ D1 は 1 つなので、マイグレーションも 1 度だけ流します（�
 
 ### 写したファイルで変える値
 
-| 設定                     | 値の例（作り物）                                       | 説明                                                                                                         |
-| ------------------------ | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
-| `name`                   | `routines-metrics-second`                              | Worker の名前。リポジトリごとに別にする（Durable Object の指揮も別になる）                                   |
-| `queues.producers`       | `routines-metrics-second-fire` など 3 つ               | キューの名前はアカウントの中で 1 つなので、頭を変える。**終わりは `-fire`・`-github-sync`・`-slack` のまま** |
-| `queues.consumers`       | 上と同じ 3 つ                                          | 受け手は名前の終わりで見分ける（`src/core/queues.ts`）                                                       |
-| `d1_databases`           | `wrangler.jsonc` と同じ `database_name`・`database_id` | D1 は共有する                                                                                                |
-| `vars.GITHUB_REPOSITORY` | `example-owner/second-repo`                            | このリポジトリ。D1 の `repository` の列に入る                                                                |
-| `vars.WORKER_PUBLIC_URL` | `https://routines-metrics-second.example.workers.dev`  | この Worker の URL                                                                                           |
-| `vars.ROUTINE_FIRE_URL`  | このリポジトリの Routine の起動の URL                  | 起動する Routine                                                                                             |
+| 設定                     | 値の例（作り物）                                       | 説明                                                                                                                   |
+| ------------------------ | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `name`                   | `routines-metrics-second`                              | Worker の名前。リポジトリごとに別にする（Durable Object の指揮も別になる）                                             |
+| `queues.producers`       | `routines-metrics-second-fire` など 4 つ               | キューの名前はアカウントの中で 1 つなので、頭を変える。**終わりは `-fire`・`-github-sync`・`-slack`・`-axiom` のまま** |
+| `queues.consumers`       | 上と同じ 4 つ                                          | 受け手は名前の終わりで見分ける（`src/core/queues.ts`）                                                                 |
+| `d1_databases`           | `wrangler.jsonc` と同じ `database_name`・`database_id` | D1 は共有する                                                                                                          |
+| `vars.GITHUB_REPOSITORY` | `example-owner/second-repo`                            | このリポジトリ。D1 の `repository` の列に入る                                                                          |
+| `vars.WORKER_PUBLIC_URL` | `https://routines-metrics-second.example.workers.dev`  | この Worker の URL                                                                                                     |
+| `vars.ROUTINE_FIRE_URL`  | このリポジトリの Routine の起動の URL                  | 起動する Routine                                                                                                       |
 
 キューを作ります（名前は作り物）。
 
@@ -110,6 +112,7 @@ D1 は 1 つなので、マイグレーションも 1 度だけ流します（�
 npx wrangler queues create routines-metrics-second-fire
 npx wrangler queues create routines-metrics-second-github-sync
 npx wrangler queues create routines-metrics-second-slack
+npx wrangler queues create routines-metrics-second-axiom
 ```
 
 ### 秘密の値

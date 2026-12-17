@@ -1,7 +1,4 @@
-/**
- * plan の台帳を書き換える関数（Issue #136。src/core/plan-ledger.ts）。plan の「すること」をそのまま当てる applyPlan と、
- * GitHub から読めないこと（起動・取った・生存・終わり）を回の行に書く関数、関門を含めた planOne、設定の読み。
- */
+/** plan の台帳を書き換える関数（src/core/plan-ledger.ts） */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 

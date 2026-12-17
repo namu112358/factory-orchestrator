@@ -4,12 +4,7 @@
 
 ## 仕事の一覧
 
-| `job`       | 手順                         | いつ起動するか                                                                                                          | 受ける終わり方（`/done` の `outcome`）                |
-| ----------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| `refine`    | [refine.md](refine.md)       | `refine` の付いた Issue が関門を通った（期限切れの出し直し）・人が `needs:*` を外した                                   | `refined`・`refined-interactive`・`blocked`・`failed` |
-| `implement` | [implement.md](implement.md) | `status:ready` と `implement:auto` がそろった Issue が関門を通った・リファインメントを終えた後・人が `needs:*` を外した | `pr-created`・`blocked`・`failed`                     |
-| `fix`       | [fix.md](fix.md)             | 外の番で、Pullfrog の合否か CI が失敗した・係の PR が土台と衝突した（期限切れの出し直し）                               | `fixed`・`blocked`・`failed`                          |
-| `rereview`  | [rereview.md](rereview.md)   | PR を作った後（外の番）の期限が切れた                                                                                   | `pr-created`・`blocked`・`failed`                     |
+仕事・意味・受ける終わり方は `src/core/flow.json` の `jobs` と `ends`、手順はこのディレクトリの `<job>.md` です。
 
 仕事に合わない終わり方（例: `refine` の回の `pr-created`）は、Worker が 409 で受けません。そのときは、同じ合言葉で `failed` を送り直せます。
 
@@ -20,7 +15,7 @@
 1. 人が、ラベル `refine` を付けて Issue を作る（後から付けてもよい）。
 2. 指揮は、その Issue を待ちの番にし、次の仕事を `refine` にする。枠は、実装と同じ人ごとの 3 つを分け合う（待ち始めた順に通す。[../routines.md](../routines.md)）。
 3. 関門を通ると、指揮が Routine を起動する。`/claim` の答えの `job` は `refine`。
-4. Routine は Issue の本文を整える（[refine.md](refine.md)）。回を取ると、指揮は `refine` を外す（`status:in-progress` だけにする）。決められない点が残れば、質問をコメントして `blocked` で終える。指揮は人の番にし、`needs:answer` を写す。人が答えて `needs:answer` を外すと、整えの待ちに戻す（指揮が `refine` を付け直す）。
+4. Routine は Issue の本文を整える（[refine.md](refine.md)）。回を取ると、指揮は `refine` を外す（`status:in-progress` だけにする）。決められない点が残れば、質問をコメントして `blocked` で終える。指揮は人の番にし、`needs:answer` を写す。人が答えて `needs:answer` を外すと、整えの待ちに戻す（`refine` は付け直さない。台帳で、整えの回が整い終えていないと分かるため）。
 5. 整え終えたら、AI の実装を勧めるときは `refined` で終える。指揮は `status:ready` と `implement:auto` を写し、待ちの番・次の仕事を `implement` にする。後は今までの流れ（関門 → 実装 → `pr-created`）。仕組みのファイルに触るときなどは、理由と次の手を Issue にコメントで書いてから `refined-interactive` で終える（コメントの雛形は [refine.md](refine.md)。書き忘れに備え、係が決まった文を 1 回書く）。指揮は `status:ready` と `implement:interactive` を写し、人の番にする（起動しない）。線の引き方は [refine.md](refine.md) の「実装の進め方を決める」。
 
 回の番号・着手の合言葉・期限・古い回を受け流す決まりは、実装と同じに働きます。整えの期限は、実装と同じ値（着手まで 15 分・取った後は 20 分で、生存の知らせで延びる。#48）です。整えは実装より短く終わる見込みですが、値を分ける根拠がまだ無いので、同じにしています（測ってから変えます）。
@@ -34,7 +29,7 @@
 | 着手の合図が崩れた                   | 何もしない                                                    | 何もしない                                       | 何もしない                                       |
 
 - やめた回の起動・`/claim`・`/done` は、回の番号が合わないので受け流します。
-- 着手の合図は、`status:ready` と `implement:auto` がそろい、`implement:interactive`・`needs:answer`・`needs:help` が無いことです（[../labels.md](../labels.md)）。人が合図を直にそろえた Issue（`refine` が無い）は、実装へ進みます。合図と `refine` が両方あれば、合図が勝ちます（実装へ進む）。
+- 着手の合図は、`status:ready` と `implement:auto` がそろい、`implement:interactive`・`needs:answer`・`needs:help` が無いことです（`src/core/labels.ts` の `startSignal`）。人が合図を直にそろえた Issue（`refine` が無い）は、実装へ進みます。合図と `refine` が両方あれば、合図が勝ちます（実装へ進む）。
 - 整えが `blocked` で止まった後（人の番）に、質問に答えて先へ進めるには、`needs:answer` を外す（もう一度整える）か、`needs:answer` を外して合図をそろえる（実装へ進む）。
 - 整えの AI の番の間に、PR やレビューの出来事が来ても、番を動かしません（整えは PR を作らない）。
 - 指揮が写した `status:ready`・`implement:auto` の Webhook が戻ってきても、実装の待ち・実装の AI の番は動きません。
@@ -87,7 +82,6 @@
 
 ## 仕事を足すとき
 
-1. `src/core/types.ts` の `Job`（AI の番の仕事なら `Work` も）に足す。
-2. `src/core/run.ts` の `OUTCOMES_BY_JOB` に、その仕事が受ける終わり方を足す（新しい終わり方なら `DoneOutcome` と、`migrations/` で `routine_dones` の CHECK を作り直す）。
-3. `src/core/dispatch.ts` の `JOBS`（キューの中身の確かめ）に足す。
-4. このディレクトリに `<job>.md` を足し、上の表に行を足す。指示文は貼り替えない。
+1. `src/core/types.ts` の `JOBS` に足す。
+2. `src/core/flow.json` の `jobs` に行を足し、その仕事が受ける終わり方の `ends[].jobs` に足す（新しい終わり方なら `DoneOutcome` と `ends` に足し、`migrations/` で `routine_dones` の CHECK を作り直す）。
+3. このディレクトリに `<job>.md` を足す。指示文は貼り替えない。

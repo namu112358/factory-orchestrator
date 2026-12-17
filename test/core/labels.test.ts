@@ -1,27 +1,20 @@
 /**
- * ラベルを本番の組にそろえる（Issue #66）の決まり。
+ * ラベルの決まり。
  * 着手の合図（status:ready と implement:auto）・人の番のラベル（needs:answer・needs:help）・implement:interactive・
  * 人の番からの戻し方（resume）・整える仕事の終わり方・前の名前のラベルを読み替えないこと、を確かめる。
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import { labelNames } from "../../src/core/dispatch.ts";
 import { toTurnEvent } from "../../src/core/github.ts";
-import {
-  isHumanLabel,
-  isSignalLabel,
-  LABELS,
-  labelFlags,
-  startSignal,
-} from "../../src/core/labels.ts";
+import { isHumanLabel, isSignalLabel, labelFlags, startSignal } from "../../src/core/labels.ts";
 import { STATUS_LABELS, WRITTEN_LABELS } from "../../src/core/rules.ts";
 import { DONE_OUTCOMES, outcomeFits, parseDoneInput } from "../../src/core/run.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 
-/** 前の名前のラベル（Issue #192 で読み替えをやめた） */
+/** 前の名前のラベル（読み替えない） */
 const OLD_NAMES = ["refine:auto", "status:blocked-question", "status:needs-human"];
 
 /** Issue のラベルの出来事（labels は付けた・外した後の一覧） */
@@ -171,19 +164,5 @@ describe("ラベルの写しの答え（labelNames）", () => {
     assert.equal(labelNames({ message: "x" }), null);
     assert.equal(labelNames([{ id: 1 }]), null);
     assert.equal(labelNames(null), null);
-  });
-});
-
-describe("docs/labels.md", () => {
-  const doc = readFileSync(new URL("../../docs/labels.md", import.meta.url), "utf8");
-
-  it("係が書くラベルのすべてについて、作るコマンド（名前・説明・色）がある", () => {
-    for (const label of Object.values(LABELS)) {
-      assert.match(
-        doc,
-        new RegExp(`-f name='${label}' -f color='[0-9a-f]{6}' -f description='[^']+'`),
-        label,
-      );
-    }
   });
 });

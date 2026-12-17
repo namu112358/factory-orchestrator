@@ -1,5 +1,5 @@
 /**
- * Worker が読む秘密の値・変数の名前の表と、足りない名前の判定（Issue #323。src/core/env-names.ts）
+ * Worker が読む秘密の値・変数の名前の表と、足りない名前の判定（src/core/env-names.ts）
  */
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";

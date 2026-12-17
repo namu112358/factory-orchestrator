@@ -67,8 +67,7 @@ export async function sameKey(
 }
 
 /**
- * 鍵を確かめ、断るなら理由（not-configured・no-key・bad-key）を返す。合っていれば null。
- * 比べ方は sameKey と同じ（時間の差が出ない）。
+ * 断るなら理由を返す。合っていれば null。比べ方は sameKey と同じ（時間の差が出ない）。
  */
 export async function checkKey(
   expected: string | undefined,
@@ -110,19 +109,19 @@ function parsePayload(raw: ArrayBuffer, contentType: string | null): unknown {
 /**
  * POST /github: 署名が合えば、出来事の残す項目だけを D1 に入れる。
  * 署名が合わなければ 401 で、何も入れない。同じ配送の ID は、2 回めは入れずに 200 を返す。
- * 番の出来事に直せるもの・PR の事実は、指揮へ直に渡す（Issue #249。重複は指揮が配送の ID で捨てる）。
- * 送り手（sender）では捨てない（人も係も同じアカウントで動く。Issue #70。出来事は指揮の見直しの合図にするだけ）。
+ * 番の出来事に直せるもの・PR の事実は、指揮へ直に渡す（重複は指揮が配送の ID で捨てる）。
+ * 送り手（sender）では捨てない（人も係も同じアカウントで動く。出来事は指揮の見直しの合図にするだけ）。
  * 受け口で決まる捨てる理由（core/github.ts の ignoredReason）は、
  * `ignored` に残す（`own` は残さない。NULL）。
- * author_association で数えなかった「変更を求める」レビューは、書き手の書き込みの権限を確かめる（askWriter。Issue #118）。
+ * author_association で数えなかった「変更を求める」レビューは、書き手の書き込みの権限を確かめる（askWriter）。
  * 権限があれば番の出来事にし、無い・聞けなければ no-permission のまま残す（結果は `permission_check` に書く）。
  * D1 に書けなければ、記録は指揮の送り待ちに積み（D1 が戻ったら書く）、出来事はそのまま指揮へ渡す（`deferred: true` を返す）。
- * 指揮に届かなければ受け箱（`director_inbox`）に入れ、毎時の Cron が渡し直す（#79）。番の出来事を指揮へ渡せなければ 500。
+ * 指揮に届かなければ受け箱（`director_inbox`）に入れ、毎時の Cron が渡し直す。番の出来事を指揮へ渡せなければ 500。
  * 事実だけの出来事（PR・チェック・レビューの事実。番は動かさない）は、受け箱に入れられれば 200 を返す。
  * 記録を D1 にも指揮にも残せなければ 500。
  * 番の出来事にも事実にもならず、Issue の出来事でもなく、捨てた理由も無い出来事（コメント・チェックの途中経過など）は、
- * D1 に書かず `{ stored: false, skipped: true }` を返す（Issue #271。D1 の 1 日の書き込みの上限のため）。指揮へ渡す出来事
- * （土台が進んだ合図。Issue #270）は、書かなくても渡す。
+ * D1 に書かず `{ stored: false, skipped: true }` を返す（D1 の 1 日の書き込みの上限のため）。指揮へ渡す出来事
+ * （土台が進んだ合図）は、書かなくても渡す。
  */
 export async function handleGithub(
   request: Request,
@@ -145,7 +144,6 @@ export async function handleGithub(
 
   const receivedAt = Date.now();
   const naming = namingOf(env);
-  // author_association で数えなかったレビューの書き手は、書き込みの権限を確かめる（Issue #118）
   const reviewer = reviewerToAsk(event, payload, naming);
   const writer =
     reviewer === null ? null : await askWriter(env, reviewer, fetcher, permissionTimeoutMs);
@@ -214,9 +212,9 @@ export async function handleGithub(
   // PR・チェック・レビューの事実は、番の出来事と同じ道（指揮 → 指揮の記録）で D1 の表に書く。
   // 番の出来事にならない出来事（PR に commit を積んだ・数えないチェックなど）も、事実だけを渡す（Issue を引けなければ 0）
   const pull = fact === null ? {} : { pull: fact };
-  // Issue の出来事の人（送り手・担当者・作った人）。指揮が回の持ち主を決める（Issue #125。core/person.ts）
+  // 指揮が回の持ち主を決める材料（送り手・担当者・作った人。core/person.ts）
   const people = turn ? peopleOf(event, payload) : null;
-  // 土台のブランチが進んだ（土台へ向けた PR のマージ・土台への送り）。指揮が、開いた PR のある Issue を見直す（Issue #270）
+  // 土台のブランチが進んだ（土台へ向けた PR のマージ・土台への送り）。指揮が、開いた PR のある Issue を見直す
   const moved = baseAdvanced(event, payload, naming);
   const base = moved ? { baseMoved: true as const } : {};
   const input: InboxInput | null = turn
@@ -227,7 +225,7 @@ export async function handleGithub(
         ? { issue: 0, event: null, ...base }
         : null;
 
-  // 読まれない出来事（番にも事実にもならず、捨てた理由も無い）は D1 に書かない（Issue #271。core/d1-writes.ts）
+  // 読まれない出来事（番にも事実にもならず、捨てた理由も無い）は D1 に書かない（core/d1-writes.ts）
   const keep = keepGithubEvent({
     turn: turn !== null,
     fact: fact !== null,
@@ -235,7 +233,7 @@ export async function handleGithub(
     ignored: ignored !== null,
   });
 
-  // 記録は D1 に書く。書けなければ指揮の送り待ちに積む（Issue #249）。書かない出来事でも、指揮へ渡すもの（土台が進んだ合図）は渡す
+  // 書けなければ指揮の送り待ちに積む。書かない出来事でも、指揮へ渡すもの（土台が進んだ合図）は渡す
   let duplicate = false;
   let deferred = false;
   if (keep) {
@@ -276,7 +274,7 @@ export async function handleGithub(
 export const PERMISSION_TIMEOUT_MS = 5_000;
 
 /**
- * レビューの書き手に、このリポジトリへの書き込みの権限があるか（Issue #118）。true・false、聞けなければ null。
+ * レビューの書き手に、このリポジトリへの書き込みの権限があるか。true・false、聞けなければ null。
  * まず指揮が覚えている答え（人ごとに PERMISSION_CACHE_MS の間）を使い、無ければ GitHub に聞いて、聞けた答えを指揮に覚えさせる。
  * 指揮に届かなくても、GitHub には聞く（覚えられないだけ）。
  */
@@ -356,7 +354,7 @@ async function sessionTurn(
  * POST /signal: 鍵（`X-Factory-Signal-Key`。無ければ `Authorization: Bearer <鍵>`）が合えば、知らせを D1 に入れる（本文の round は列 run へ）。合わなければ 401。
  * Issue と回のある生存の知らせは、指揮へ直に渡す（AI の番の期限を延ばす。配送の ID は `signal:<乱数>`）。
  * 指揮に届かなければ受け箱に入れ（毎時の Cron が渡し直す）、500 を返す。
- * D1 に書けなければ、知らせの記録は指揮の送り待ちに積む（Issue #249）。D1 にも指揮にも残せなければ 500。
+ * D1 に書けなければ、知らせの記録は指揮の送り待ちに積む。D1 にも指揮にも残せなければ 500。
  */
 export async function handleSignal(request: Request, env: Env): Promise<Response> {
   const keyFailure = await checkKey(env.SIGNAL_KEY, credential(request, SIGNAL_KEY_HEADER));
@@ -372,9 +370,9 @@ export async function handleSignal(request: Request, env: Env): Promise<Response
   if (!signal) return badRequest("知らせの形が合いません", "bad-shape");
 
   const receivedAt = Date.now();
-  // 知らせの round（外から届く名前。指示文と環境変数を替えないため変えない）は、回の列 run に入れる（Issue #96）。
+  // 知らせの round（外から届く名前。指示文と環境変数を替えないため変えない）は、回の列 run に入れる。
   // 指揮の送り待ちから 2 回書いても 1 行になるよう、同じセッション・時刻・受けた時刻・種類・フック・道具の行があれば入れない
-  // （Issue #249。索引 session_signals_session で引く）
+  // （索引 session_signals_session で引く）
   const signalRecord = (column: "run" | "round"): RecordStatement => ({
     sql: `INSERT INTO session_signals
          (kind, session_id, hook, tool, issue, ${column}, at, received_at, repository)

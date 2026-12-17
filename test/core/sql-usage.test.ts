@@ -1,5 +1,5 @@
 /**
- * 1 日の読み書きの行の数え（src/core/sql-usage.ts。Issue #285）と、毎時のまとめの 1 行（src/core/slack.ts の sqlUsageLine）。
+ * 1 日の読み書きの行の数え（src/core/sql-usage.ts）と、毎時のまとめの 1 行（src/core/slack.ts の sqlUsageLine）。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";

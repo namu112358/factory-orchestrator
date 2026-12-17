@@ -1,5 +1,5 @@
 /**
- * Approve 待ちで止まった係の PR（Issue #270）。
+ * Approve 待ちで止まった係の PR。
  * - マージの列のチェック（既定は Mergify の `Mergify Merge Queue`）の題が「列のテストで落ちて外れた」を示していたら、直しの回を
  *   起動する。列のチェックは、今あるチェックの答え（頭の commit の check-runs）から読む（読む回数を増やさない）
  * - 待っているだけ・人が外した・条件が外れた・列のチェックが無いときは起動しない
@@ -84,7 +84,7 @@ const run = (o: Partial<RunRow> & Pick<RunRow, "run" | "job">): RunRow => ({
   ...o,
 });
 
-/** 係の実装の回が PR 20 を作って終えた台帳（ほかの回を後ろに足せる） */
+/** ほかの回を後ろに足せる */
 const ledger = (...more: RunRow[]): Ledger => ({
   ...emptyLedger(ISSUE),
   runs: [
@@ -99,7 +99,7 @@ const fires = (p: Plan) =>
 
 const NOW = T0 + 3 * HOUR;
 
-/** 頭の commit の check-runs の答え（CI と Pullfrog が通り、列のチェックが title の題。title が無ければ列のチェックは無い） */
+/** CI と Pullfrog が通り、列のチェックが title の題。title が無ければ列のチェックは無い */
 const checkRuns = (title?: string | null, name = MERGE_QUEUE_CHECK, startedAt = T0) => ({
   total_count: 3,
   check_runs: [

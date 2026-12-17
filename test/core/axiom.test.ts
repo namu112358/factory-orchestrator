@@ -1,5 +1,5 @@
 /**
- * OTel の細かい記録を Axiom へ流すときの決め方（Issue #320）。値はすべて作り物（本物のホスト名・データセット・トークンではない）。
+ * OTel の細かい記録を Axiom へ流すときの決め方。値はすべて作り物（本物のホスト名・データセット・トークンではない）。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";

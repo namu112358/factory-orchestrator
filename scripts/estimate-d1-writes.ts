@@ -1,5 +1,5 @@
 /**
- * マイグレーションを当てる前に、D1 に書く行数（索引の行を含む）を見積もる道具（Issue #299）。
+ * マイグレーションを当てる前に、D1 に書く行数（索引の行を含む）を見積もる道具。
  *
  *   node --experimental-strip-types scripts/estimate-d1-writes.ts migrations/00NN_xxx.sql \
  *     --rows runs=1234 --rows director_inbox=56 [--rows-file counts.json] [--remaining 80000] [--schema-dir migrations]

@@ -1,5 +1,5 @@
 /**
- * 指揮の決め方（今の姿を読んで決める形。Issue #136）の流れ。受け口から指揮・キュー・
+ * 指揮の決め方（今の姿を読んで決める形）の流れ。受け口から指揮・キュー・
  * /claim・/done・偽の GitHub まで通す。確かめるのは、起動の回数・GitHub への書き込み・台帳（plan の答え）。
  * 場面の記号は Issue #133 の表（R1〜R8・S1・S2・S5・P1〜P3・B3・E1・E2・T1・T2）と、PR #134 のレビューで足した場面。
  */
@@ -269,7 +269,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
       phase: "human-driven",
     });
     expect(f.fire.fired).toBe(1);
-    // 閉じたときに implement:auto も外した（Issue #155）ので、人は着手の合図を両方付け直す
+    // 閉じたときに implement:auto も外したので、人は着手の合図を両方付け直す
     expect(f.github.labelsOf(9106)).toEqual([]);
     f.github.addLabel(9106, "status:ready");
     f.github.addLabel(9106, "implement:auto");
@@ -563,7 +563,7 @@ describe("PR #134 のレビューで足した場面を plan で流す", () => {
     expect(f.github.labelsOf(9162)).toContain("needs:help");
   });
 
-  it("リファインメント: refine → 起動 → refined → implement:auto を 1 度だけ書く。status:ready は人が付けるまで待つ", async () => {
+  it("リファインメント: refine → 起動 → refined → status:ready と implement:auto を 1 度だけ書き、実装へ進む（人の番にしない。Issue #353）", async () => {
     const f = await Factory.create("live");
     await label(f, 9163, ["refine"]);
     await f.settle();
@@ -573,31 +573,34 @@ describe("PR #134 のレビューで足した場面を plan で流す", () => {
     expect(f.github.labelsOf(9163), "refine を外した").toEqual(["status:in-progress"]);
     expect(await f.done(9163, 1, "refined", claim.token as string)).toBe(200);
     await f.settle();
-    // 足りないものの人待ち: 係の回が書いた status:in-progress を外す（Issue #147。書き込みは implement:auto と一緒の 1 度）
-    expect(f.github.labelsOf(9163)).toEqual(["implement:auto"]);
-    expect(await f.planOf(9163)).toMatchObject({ phase: "human-wait", wait: "missing" });
-    const writes = labelWrites(f, 9163).length;
-    // 足りないものの知らせに、係が書き足す implement:auto を入れない（Issue #147）
-    const tells = (
+    // 整った（status:ready）と、整えの回が決めた進め方（implement:auto）を書き、同じ見直しで実装を起動する
+    expect(f.github.labelsOf(9163)).toEqual(
+      expect.arrayContaining(["status:ready", "implement:auto"]),
+    );
+    expect(await f.planOf(9163)).toMatchObject({ turn: "ai", run: 2 });
+    expect(f.fire.fired).toBe(2);
+    // 人待ちに入らず、足りないものも知らせない
+    const planned = (
       await rows<{ actions: string }>(
         "SELECT actions FROM plan_shadow WHERE issue = 9163 AND engine = 'plan' ORDER BY at",
       )
     ).flatMap((r) =>
-      (JSON.parse(r.actions) as { type: string; missing?: string[] }[]).filter(
-        (a) => a.type === "tell",
+      (JSON.parse(r.actions) as { type: string }[]).filter(
+        (a) => a.type === "tell" || a.type === "wait",
       ),
     );
-    expect(tells).toEqual([{ type: "tell", issue: 9163, missing: ["status:ready"] }]);
-    // 人が implement:auto を外しても、付け直さない。status:in-progress も、もう書かない
+    expect(planned).toEqual([]);
+    // 書き終えた後に人が implement:auto を外しても、付け直さない（1 度だけ）
+    const writes = labelWrites(f, 9163).length;
     f.github.removeLabel(9163, "implement:auto");
     await poke(f, 9163);
     await f.settle();
-    expect(f.github.labelsOf(9163)).toEqual([]);
-    expect(labelWrites(f, 9163)).toHaveLength(writes);
-    f.github.labels.set(9163, new Set(GO));
-    await poke(f, 9163);
-    await f.settle();
-    expect(await f.planOf(9163)).toMatchObject({ turn: "ai", run: 2, job: "implement" });
+    expect(f.github.labelsOf(9163)).not.toContain("implement:auto");
+    expect(
+      labelWrites(f, 9163)
+        .slice(writes)
+        .some((w) => JSON.stringify(w).includes("implement:auto")),
+    ).toBe(false);
   });
 
   it("関門: 人ごとの枠が埋まっていれば待ち、空いたら待ちの順に起動する", async () => {
@@ -643,7 +646,7 @@ describe("PR #134 のレビューで足した場面を plan で流す", () => {
       slot: "refine",
     });
     expect(f.fire.fired).toBe(2);
-    // 見直しの記録では、状態の名前と待ちの仕事で分かる（turn・work の列は Issue #154 から書かない）
+    // 見直しの記録では、状態の名前と待ちの仕事で分かる（turn・work の列は書かない）
     const reviews = await rows<{ phase: string; job: string; turn: null; work: null }>(
       "SELECT phase, job, turn, work FROM plan_shadow WHERE issue = 9176 AND engine = 'plan' ORDER BY at DESC LIMIT 1",
     );
@@ -1144,9 +1147,9 @@ describe("係の回の後の status:in-progress（Issue #147）を plan で流�
     }
     await poke(f, 9501);
     await f.settle();
-    // まず人待ち pr-merged で知らせる（Issue #310）
+    // まず人待ち pr-merged で知らせる
     expect(await f.planOf(9501)).toMatchObject({ phase: "human-wait", wait: "pr-merged" });
-    expect(f.github.labelsOf(9501).toSorted(), "implement:auto は人の入力なので残す").toEqual([
+    expect(f.github.labelsOf(9501).toSorted(), "implement:auto は進め方の記録なので残す").toEqual([
       "implement:auto",
       "needs:help",
     ]);
@@ -1233,7 +1236,7 @@ describe("本物で見つかった小さな残り（Issue #155）を plan で流
     // 見直し（人待ち pr-merged。status:ready と status:in-progress を外す）→ ラベルの写しを書き終える、まで流す
     await f.settle();
     expect(await f.planOf(9601)).toMatchObject({ phase: "human-wait", wait: "pr-merged" });
-    // 人が needs:help を外した → 見直し（解いて、まとまりを閉じる）まで流す（Issue #310）
+    // 人が needs:help を外した → 見直し（解いて、まとまりを閉じる）まで流す
     await label(f, 9601, ["implement:auto"]);
     await f.advance(PLAN_COALESCE_MS);
     await f.pump();
@@ -1264,14 +1267,14 @@ describe("本物で見つかった小さな残り（Issue #155）を plan で流
       await f.settle();
     }
     expect((await reads(9602)) - before, "読まないチェックでは見直さない").toBe(0);
-    // 見直しが読むチェック（CI のまとめ・Pullfrog の合否）では、今までどおり見直す
+    // 見直しが読むチェック（CI のまとめ・Pullfrog の合否）では見直す
     checks(f, sha, "success");
     await f.webhook(checkDone(9602, sha, "check", "github-actions"));
     await f.settle();
     await f.webhook(checkDone(9602, sha, PULLFROG_CHECK_NAME, PULLFROG_APP_SLUG));
     await f.settle();
-    // 両方が通った PR の見直しは、土台との衝突を PR 1 つの答えで読む 1 回（Issue #237）と、開き直した時刻を PR の出来事で
-    // 読む 1 回（Issue #225）が足される（1 回に 6 回読む）
+    // 両方が通った PR の見直しは、土台との衝突を PR 1 つの答えで読む 1 回と、開き直した時刻を PR の出来事で
+    // 読む 1 回が足される（1 回に 6 回読む）
     expect((await reads(9602)) - before, "読むチェックの 2 回だけ見直す（1 回に 6 回読む）").toBe(
       12,
     );

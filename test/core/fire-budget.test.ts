@@ -1,5 +1,5 @@
 /**
- * 起動の口ごとの回数の見積もり（Issue #238。core/fire-budget.ts）。口の名前はすべて作り物。
+ * 起動の口ごとの回数の見積もり（core/fire-budget.ts）。口の名前はすべて作り物。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";

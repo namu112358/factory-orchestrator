@@ -1,6 +1,6 @@
 /**
  * 見直しに積む Issue を読む（開いている Issue の一覧と網）。毎時の突き合わせ（src/reconcile.ts）と、指揮が書けない状態から
- * 戻ったときの追いつき（Issue #327。src/director.ts）が使う。指揮は呼ばない（積むのは呼んだ側）。
+ * 戻ったときの追いつき（src/director.ts）が使う。指揮は呼ばない（積むのは呼んだ側）。
  */
 import {
   NET_LIMIT,
@@ -13,22 +13,18 @@ import { issueMetas, type IssueMeta } from "./core/slack.ts";
 import { labelFlags } from "./core/labels.ts";
 import { repositoryOf } from "./repository.ts";
 
-/** 開いている Issue を読むページの上限（1 ページ 100 件） */
+/** 1 ページ 100 件 */
 export const MAX_ISSUE_PAGES = 5;
 
 const API = "https://api.github.com";
 export const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
-/** 突き合わせが読む設定。GITHUB_READ_TOKEN は任意の秘密の値なので、生成した Env の型には無い（GITHUB_REPOSITORY は仮の値の型になる） */
+/** GITHUB_READ_TOKEN は任意の秘密の値なので、生成した Env の型には無い（GITHUB_REPOSITORY は仮の値の型になる） */
 export type ReconcileEnv = Omit<Env, "GITHUB_REPOSITORY"> & {
   GITHUB_REPOSITORY?: string;
   GITHUB_READ_TOKEN?: string;
 };
 
-/**
- * 毎時の見直しに積む Issue（開いていて、合図のラベル（refine、または status:ready と implement:auto）か、
- * 係が書くラベル（status:in-progress・needs:*）が付いている）。Issue #136
- */
 export function sweepIssues(issues: readonly IssueView[]): number[] {
   return issues
     .filter((v) => {
@@ -44,12 +40,12 @@ export function sweepIssues(issues: readonly IssueView[]): number[] {
     .map((v) => v.issue);
 }
 
-/** 網の Issue を D1 から読む行数の上限（足すのは core/reconcile.ts の NET_LIMIT まで。超えた分を数えるため、少し多めに読む） */
+/** 足すのは NET_LIMIT までだが、超えた分を数えるため、多めに読む */
 const NET_READ_LIMIT = NET_LIMIT * 4;
 
 /**
- * 網（Issue #202）: 自分のリポジトリで、since 以後に Issue の出来事（捨てた出来事を除く）を受けたのに、その Issue の最後の
- * 出来事より後の見直しの記録（plan_shadow の engine = plan）が無い Issue。古い出来事の順。読めなければ空（突き合わせは止めない）
+ * 網: since 以後に Issue の出来事を受けたのに、その Issue の最後の出来事より後の見直しの記録が無い Issue。読めなければ空
+ * （突き合わせは止めない）
  */
 export async function readNetIssues(
   db: D1Database,
@@ -79,7 +75,6 @@ export async function readNetIssues(
   }
 }
 
-/** 網の Issue を足した見直しの一覧と、上限で次の回へ回した数の控え（無ければ null） */
 export async function sweepWithNet(
   env: ReconcileEnv,
   swept: readonly number[],
@@ -93,7 +88,7 @@ export async function sweepWithNet(
   return { issues: merged.issues, note };
 }
 
-/** GitHub の API が失敗した・上限に当たった（その回を諦める） */
+/** これを投げたら、その回を諦める */
 export class GithubApiError extends Error {
   readonly rateLimited: boolean;
   /** GitHub が返した status（届かなかった・答えの形が合わないときは null） */
@@ -108,7 +103,7 @@ export class GithubApiError extends Error {
 
 export type RunStatus = "ok" | "skipped" | "failed" | "rate-limited";
 
-/** GitHub の API を読むだけの小さな口。呼んだ回数を数える。fetcher はテストで偽の応答に差し替える */
+/** fetcher はテストで偽の応答に差し替える */
 export class GithubReader {
   calls = 0;
   private readonly token: string;
@@ -158,7 +153,7 @@ export class GithubReader {
   }
 }
 
-/** 一覧の答えを配列として読む。200 でも配列でなければ、API の失敗としてその回を諦める */
+/** 200 でも配列でなければ、API の失敗としてその回を諦める */
 export async function getList(reader: GithubReader, path: string): Promise<unknown[]> {
   const json = await reader.get(path);
   if (!Array.isArray(json))
@@ -170,8 +165,8 @@ export async function getList(reader: GithubReader, path: string): Promise<unkno
 }
 
 /**
- * 開いている Issue の一覧を読む（MAX_ISSUE_PAGES ページまで）。読めない・上限に当たったら例外（読んだ分は使わない）。
- * 同じ一覧から、人待ちのまとめに使う題・担当者・作った人を読む（API を余計に呼ばない。本文は読まない）
+ * 読めない・上限に当たったら例外（読んだ分は使わない）。人待ちのまとめに使う題・担当者・作った人も、同じ一覧から読む
+ * （API を余計に呼ばない。本文は読まない）
  */
 async function readOpenIssues(reader: GithubReader, metas: IssueMeta[]): Promise<IssueView[]> {
   const issues: IssueView[] = [];
@@ -184,7 +179,6 @@ async function readOpenIssues(reader: GithubReader, metas: IssueMeta[]): Promise
   return issues;
 }
 
-/** GitHub を読む設定（秘密の値とリポジトリの名前）。無い・形が合わなければ、その理由 */
 export function githubConfig(
   env: ReconcileEnv,
 ): { token: string; repository: string } | { skipped: string } {
@@ -197,27 +191,20 @@ export function githubConfig(
   return { token, repository };
 }
 
-/**
- * 見直しに積む Issue の読み。sweep: 積む Issue（開いていて合図か係のラベルがある Issue と網の Issue。台帳の Issue は、積む側の
- * 指揮の planSweep が足す）・issues: 読んだ開いている Issue の数（読めなければ null）・apiCalls: GitHub の API を呼んだ回数
- */
+/** sweep に台帳の Issue は入らない（積む側の指揮の planSweep が足す） */
 export type SweepRead = {
   status: RunStatus;
   detail: string | null;
   apiCalls: number;
   issues: number | null;
   sweep: number[];
-  /** 開いている Issue の題・担当者・作った人（GitHub を読めた回だけ） */
+  /** GitHub を読めた回だけ */
   issueMeta?: IssueMeta[];
 };
 
 const joined = (a: string, b: string | null) => (b === null ? a : `${a}。${b}`);
 
-/**
- * 開いている Issue の一覧を読み、網の Issue を足して、見直しに積む Issue を返す。
- * - 秘密の値かリポジトリの名前が無ければ、GitHub を読まず、網の Issue だけを返す（status: skipped）。
- * - 一覧を読めなかった・上限に当たったときも、網の Issue は返す（status: failed・rate-limited）。
- */
+/** GitHub を読めない・読まないときも、網の Issue は返す */
 export async function readSweep(
   env: ReconcileEnv,
   fetcher: typeof fetch,
@@ -241,7 +228,6 @@ export async function readSweep(
     issues = await readOpenIssues(reader, issueMeta);
   } catch (error) {
     if (!(error instanceof GithubApiError)) throw error;
-    // 一覧を読めなくても、網の Issue は積む（Issue #202）
     const net = await sweepWithNet(env, [], now);
     return {
       status: error.rateLimited ? "rate-limited" : "failed",

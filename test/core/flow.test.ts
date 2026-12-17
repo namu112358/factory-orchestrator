@@ -1,0 +1,149 @@
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { describe, it } from "node:test";
+
+import { type CodeLists, FLOW, flowErrors, WAIT_DEF } from "../../src/core/flow.ts";
+import { OWN_LABELS, PHASES, refinedLabels } from "../../src/core/label-of.ts";
+import { LABEL_SPECS, LABELS } from "../../src/core/labels.ts";
+import { DIRECTOR_ENDS, selfUnlocks, WAIT_REASONS, waitKindOf } from "../../src/core/plan.ts";
+import { DONE_OUTCOMES, outcomeFits } from "../../src/core/run.ts";
+import { ACTION_TEXT, HUMAN_REASONS, REASON_TEXT } from "../../src/core/slack.ts";
+import { JOBS } from "../../src/core/types.ts";
+
+const CODE: CodeLists = {
+  labels: Object.values(LABELS),
+  ownLabels: OWN_LABELS,
+  jobs: JOBS,
+  phases: PHASES,
+  doneOutcomes: DONE_OUTCOMES,
+  directorEnds: DIRECTOR_ENDS,
+  waits: WAIT_REASONS,
+  waitKinds: ["answer", "help"],
+  slack: HUMAN_REASONS,
+  selfUnlocks: WAIT_REASONS.filter(selfUnlocks),
+};
+
+const copy = (): Record<string, Record<string, unknown>[]> => structuredClone(FLOW) as never;
+const errorsOf = (change: (f: Record<string, Record<string, unknown>[]>) => void): string[] => {
+  const f = copy();
+  change(f);
+  return flowErrors(f, CODE);
+};
+
+describe("flow.json", () => {
+  it("形とコードの一覧に合う", () => {
+    assert.deepEqual(flowErrors(FLOW, CODE), []);
+  });
+
+  it("壊すと誤りになる（項目を消す・知らない項目・理由を足す・ID を重ねる）", () => {
+    assert.match(errorsOf((f) => delete f.waits[0].todo).join("\n"), /waits\[0\] に todo が無い/);
+    assert.match(
+      errorsOf((f) => (f.labels[0].extra = "x")).join("\n"),
+      /labels\[0\] に知らない項目 extra/,
+    );
+    assert.match(
+      errorsOf((f) => f.waits.push({ ...f.waits[0], id: "new-reason" })).join("\n"),
+      /waits の new-reason はコードに無い/,
+    );
+    assert.match(
+      errorsOf((f) => f.slack.push({ ...f.slack[0] })).join("\n"),
+      /slack の approval が重なっている/,
+    );
+    assert.match(
+      errorsOf((f) => (f.jobs = f.jobs.filter((j) => j.id !== "fix"))).join("\n"),
+      /jobs に fix が無い/,
+    );
+  });
+
+  it("壊すと誤りになる（値とつながり）", () => {
+    const at = (section: string, id: string) => (f: Record<string, Record<string, unknown>[]>) =>
+      f[section].find((r) => r.id === id || r.name === id)!;
+    const cases: [(f: Record<string, Record<string, unknown>[]>) => void, RegExp][] = [
+      [(f) => (at("labels", "refine")(f).color = "red"), /refine の色/],
+      [(f) => (at("labels", "refine")(f).addedBy = ["human", "director"]), /refine の addedBy/],
+      [(f) => (at("labels", "needs:help")(f).addedBy = ["human"]), /needs:help の addedBy/],
+      [(f) => (at("jobs", "fix")(f).phase = "repairing"), /phase の repairing/],
+      [(f) => (at("ends", "fixed")(f).jobs = []), /fixed を受ける仕事が無い/],
+      [(f) => (at("ends", "stopped")(f).jobs = ["fix"]), /stopped は係の終わり方/],
+      [(f) => (at("ends", "blocked")(f).wait = "asking"), /blocked の wait の asking/],
+      [(f) => (at("ends", "refined")(f).adds = ["status:done"]), /refined の adds の status:done/],
+      [(f) => (at("ends", "expired")(f).by = "routine"), /ends（routine） の expired/],
+      [(f) => (at("waits", "answer")(f).unlock = "答えた"), /answer の unlock/],
+      [(f) => (at("waits", "expired")(f).unlock = null), /expired の unlock/],
+      [(f) => (at("waits", "missing")(f).slack = "lost"), /missing の slack の lost/],
+      [(f) => (at("waits", "human")(f).kind = "stop"), /human の kind の stop/],
+      [(f) => (at("waits", "human")(f).humanRelease = "yes"), /humanRelease が真偽でない/],
+      [
+        (f) => {
+          at("waits", "answer")(f).humanRelease = false;
+        },
+        /answer は人も係も解けない/,
+      ],
+    ];
+    for (const [change, want] of cases) assert.match(errorsOf(change).join("\n"), want);
+  });
+
+  it("仕事ごとに手順のファイル（docs/jobs/<仕事>.md）がある", () => {
+    for (const job of JOBS) {
+      assert.ok(existsSync(new URL(`../../docs/jobs/${job}.md`, import.meta.url)), job);
+    }
+  });
+
+  it("係が解かない理由は answer・human・pr-merged で、人がラベルを外して解けないのは missing だけ", () => {
+    assert.deepEqual(WAIT_REASONS.filter((r) => !selfUnlocks(r)).toSorted(), [
+      "answer",
+      "human",
+      "pr-merged",
+    ]);
+    assert.deepEqual(
+      WAIT_REASONS.filter((r) => !WAIT_DEF[r].humanRelease),
+      ["missing"],
+    );
+  });
+});
+
+describe("flow.json から作る値", () => {
+  it("人待ちの書き先のラベルの種類", () => {
+    for (const reason of WAIT_REASONS) assert.equal(waitKindOf(reason), WAIT_DEF[reason].kind);
+    assert.equal(waitKindOf("answer"), "answer");
+    assert.equal(waitKindOf("pr-closed"), "help");
+    assert.equal(waitKindOf("missing"), null);
+  });
+
+  it("Slack の理由の文と、すること", () => {
+    assert.deepEqual(Object.keys(REASON_TEXT).toSorted(), [...HUMAN_REASONS].toSorted());
+    assert.equal(REASON_TEXT.answer, "問いへの答え待ち");
+    assert.equal(
+      ACTION_TEXT.reopened,
+      "PR のブランチに土台の最新を取り込むか、空でない commit を積む",
+    );
+  });
+
+  it("仕事ごとに受ける終わり方", () => {
+    const fits = (job: (typeof JOBS)[number]) => DONE_OUTCOMES.filter((o) => outcomeFits(job, o));
+    assert.deepEqual(fits("refine"), ["refined", "refined-interactive", "blocked", "failed"]);
+    assert.deepEqual(fits("implement"), ["pr-created", "blocked", "failed"]);
+    assert.deepEqual(fits("fix"), ["fixed", "blocked", "failed"]);
+    assert.deepEqual(fits("rereview"), ["pr-created", "blocked", "failed"]);
+  });
+
+  it("整えの終わり方から書くラベル", () => {
+    assert.deepEqual(refinedLabels("refined"), [LABELS.ready, LABELS.auto]);
+    assert.deepEqual(refinedLabels("refined-interactive"), [LABELS.ready, LABELS.interactive]);
+    for (const o of DONE_OUTCOMES.filter((o) => !o.startsWith("refined"))) {
+      assert.deepEqual(refinedLabels(o), [], o);
+    }
+  });
+
+  it("作るラベルの組（名前・色・説明）", () => {
+    assert.deepEqual(new Set(LABEL_SPECS.map((l) => l.name)), new Set(Object.values(LABELS)));
+    assert.deepEqual(
+      LABEL_SPECS.find((l) => l.name === LABELS.ready),
+      {
+        name: "status:ready",
+        color: "0e8a16",
+        description: "整った（着手してよい条件を満たした）",
+      },
+    );
+  });
+});

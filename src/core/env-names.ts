@@ -1,25 +1,23 @@
 /**
- * Worker が読む秘密の値・変数の名前の表と、足りない名前の判定（Issue #323）。
- * 新しいリポジトリへ配るときに、入れ忘れた秘密の値が分かるようにするための 1 か所の表。
- * 判定は `GET /state` の `missingEnv` に出る（名前だけ。値は出さない。src/state.ts）。
- * 秘密の値だけの判定（missingSecrets）は、配りのワークフローの関門に使う（Issue #350。scripts/check-worker-secrets.ts）。
+ * Worker が読む秘密の値・変数の名前の表と、足りない名前の判定。新しいリポジトリへ配るときに、入れ忘れた秘密の値が分かるように
+ * するための 1 か所の表。判定は `GET /state` の `missingEnv` に出る（名前だけ。値は出さない）。
  * バインディング（DB・DIRECTOR・Queue）は表に入れない。
  * `required` の秘密の値は、wrangler.jsonc の `secrets.required` と同じ（test/core/env-names.test.ts で縛る）。
  * `src/` の `env.<名前>` は、すべてこの表にある（同じテストで縛る）。
  */
 
-/** 種類: 秘密の値（`wrangler secret put`）か、変数（wrangler.jsonc の vars・`--var`・ダッシュボード） */
+/** secret は `wrangler secret put`、var は wrangler.jsonc の vars・`--var`・ダッシュボードで入れる */
 export type EnvKind = "secret" | "var";
 
-/** 要るかどうか: 必ず要る／機能を使うときだけ要る・既定の値がある */
+/** optional は、機能を使うときだけ要るか、既定の値がある */
 export type EnvNeed = "required" | "optional";
 
 export type EnvName = {
-  /** 名前。`prefix` が true なら前置き（この前置きで始まる名前の規則） */
+  /** `prefix` が true なら、この前置きで始まる名前の規則 */
   name: string;
   kind: EnvKind;
   need: EnvNeed;
-  /** 用途（短い日本語） */
+  /** 短い日本語 */
   use: string;
   /** 前置きの規則の行（人ごとに名前が変わるもの）。足りないかの判定には使わない */
   prefix?: true;
@@ -61,7 +59,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     use: "指揮の見直し・毎時の突き合わせで GitHub を読むトークン",
   },
   { name: "OTLP_KEY", kind: "secret", need: "optional", use: "OpenTelemetry の受け口の鍵" },
-  // Axiom へ流す設定（5 つそろったときだけ流す。Issue #320。docs/axiom.md）
+  // 5 つそろったときだけ Axiom へ流す（docs/axiom.md）
   { name: "AXIOM_DOMAIN", kind: "secret", need: "optional", use: "Axiom の取り込み先のドメイン" },
   { name: "AXIOM_TOKEN", kind: "secret", need: "optional", use: "Axiom に書くトークン" },
   {
@@ -225,17 +223,13 @@ export const ENV_NAMES: readonly EnvName[] = [
   },
 ];
 
-/** 名前が表にあるか（前置きの行に合う名前も、表にあるとみなす） */
 export function isKnownEnvName(name: string): boolean {
   return ENV_NAMES.some((row) => (row.prefix ? name.startsWith(row.name) : row.name === name));
 }
 
 export type MissingEnv = { required: string[]; optional: string[] };
 
-/**
- * 環境から、値の入っている名前の集合を作る。値が文字列で、空白を除いて空でない名前だけを入れる
- * （空の文字列は「無い」とみなす。バインディングなど文字列でない値も入れない）。値そのものは持たない
- */
+/** 空白だけの文字列は「無い」とみなす。値そのものは持たない */
 export function presentEnvNames(env: Readonly<Record<string, unknown>>): Set<string> {
   const present = new Set<string>();
   for (const [name, value] of Object.entries(env)) {
@@ -244,19 +238,13 @@ export function presentEnvNames(env: Readonly<Record<string, unknown>>): Set<str
   return present;
 }
 
-/**
- * 足りない名前を返す。present: 値の入っている名前の集合（presentEnvNames で作る）。
- * 前置きの行は判定に使わない。どちらも名前の順
- */
 export function missingEnv(present: ReadonlySet<string>): MissingEnv {
   return missingOf(ENV_NAMES, present);
 }
 
 /**
- * 足りない秘密の値を返す（配りのワークフローの関門。Issue #350）。present: Worker にある秘密の値の名前
- * （secretNamesOfList で作る）。表の秘密の値（`kind: "secret"`）だけを見る。変数は判定しない
- * （`wrangler secret list` に出ないため。wrangler.jsonc の vars は配りの設定のファイルを作る道具が確かめる）。
- * 前置きの行は使わない。どちらも名前の順
+ * 配りのワークフローの関門。変数は判定しない（`wrangler secret list` に出ないため。
+ * wrangler.jsonc の vars は配りの設定のファイルを作る道具が確かめる）。
  */
 export function missingSecrets(present: ReadonlySet<string>): MissingEnv {
   return missingOf(

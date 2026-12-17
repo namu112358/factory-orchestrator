@@ -32,7 +32,7 @@ type Row = {
 const rows = async () =>
   (
     await env.DB.prepare(
-      // リポジトリの列（Issue #135）は、下の作り替えの確かめ（0009 を流し直すと列が無くなる）で比べないので、選ばない
+      // リポジトリの列は、下の作り替えの確かめ（0009 を流し直すと列が無くなる）で比べないので、選ばない
       `SELECT minute, port, method, status, reason, key_kind, count, first_at, last_at
        FROM rejected_requests ORDER BY minute, port, method, status, reason, key_kind`,
     ).all<Row>()
