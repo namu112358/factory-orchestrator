@@ -304,12 +304,22 @@ describe("設定を替えたときの番の出来事", () => {
   });
 });
 
-describe("既定の設定と .mergify.yml", () => {
+describe("既定の設定と .mergify.yml・ci.yml", () => {
   it("元のブランチとブランチの形が、Mergify の条件と合う（Mergify の設定は変数を読めないので、両方に書く）", () => {
     const mergify = readFileSync(new URL("../../.mergify.yml", import.meta.url), "utf8");
     const prefix = DEFAULT_NAMING.branches[0].replace("{issue}", "");
     assert.ok(mergify.includes(`base=${DEFAULT_NAMING.baseBranch}`));
     assert.ok(mergify.includes(`head~=^${prefix}`));
     assert.ok(mergify.includes(`author=${DEFAULT_NAMING.prAuthor}`));
+  });
+
+  it("CI の push の対象が、既定の元のブランチ（.github/workflows/ci.yml。土台の commit にも CI を流す）", () => {
+    const ci = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
+    const branches = ci.match(/^ {2}push:\n {4}branches: \[([^\]\n]*)\]$/m);
+    assert.ok(branches, "on.push.branches が 1 行の配列で書かれている");
+    assert.deepEqual(
+      branches[1].split(",").map((x) => x.trim()),
+      [DEFAULT_NAMING.baseBranch],
+    );
   });
 });

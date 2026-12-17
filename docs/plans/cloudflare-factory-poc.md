@@ -1,6 +1,6 @@
 # Cloudflare 基盤の PoC の計画
 
-> この PoC の土台は、元の poc-software-factory-20261112 から、このリポジトリに移しました（元の PR は [#677](https://github.com/namu112358/poc-software-factory-20261112/pull/677)）。Pullfrog と Mergify はここには無いので、文中の「マージの門」や Pullfrog の指摘の扱いは、元のリポジトリでの前提のままです。このリポジトリの既定のブランチは今 `probe/setup` で、文中の `factory-cf/` はこのリポジトリの直下を、`#665`〜`#676` は元のリポジトリの Issue を指します。
+> この PoC の土台は、元の poc-software-factory-20261112 から、このリポジトリに移しました（元の PR は [#677](https://github.com/namu112358/poc-software-factory-20261112/pull/677)）。Pullfrog と Mergify はここには無いので、文中の「マージの門」や Pullfrog の指摘の扱いは、元のリポジトリでの前提のままです。このリポジトリの既定のブランチは、書いた当時は `probe/setup` で、今は `main` です（2026-12-17 に移した。Epic #52）。文中の `factory-cf/` はこのリポジトリの直下を、`#665`〜`#676` は元のリポジトリの Issue を指します。
 
 poc-software-factory-20261112 で、状態の置き場を GitHub のラベルから Cloudflare へ移せるかを確かめます。計測だけを先に入れ、影で並べて比べてから、起動を切り替えます。
 

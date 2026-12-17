@@ -18,7 +18,7 @@ PR のブランチから Issue を引く形・係の Routine が PR を作るア
 - `{login}` を含む形だけを書いたときは、既定の形（`claude/issue-{issue}`）を後ろに足して読みます（回の持ち主が分からない Issue に渡すブランチを、設定の形でその Issue に戻せるように。Issue #125）。Mergify の `head~=` も、足した形に合わせます。
 - 合わない値（`{issue}` で終わらない形・知らない `{…}`・ブランチの名前に使えない字（形には `.` も使えない。Issue #125）・`{login}{issue}` のように区切りの無い形など）は使わずに既定にし、Worker の記録（`console.error`）に出します。形を複数書いて一部だけ合わないときは、合う形だけを使います。
 - 値は `wrangler.jsonc` に書きません（このリポジトリは公開。本物のログイン名を書かない）。デプロイのときに、Cloudflare のダッシュボードの変数か `wrangler deploy --var 名前:値` で入れます。
-- このリポジトリの元のブランチは `main` です（2026-12-17 に `probe/setup` から移し、既定の値も `main` にしました。Epic #52）。このリポジトリの Worker には `BASE_BRANCH` を置かず、既定で動かします。`.mergify.yml` の `base=`（3 か所）と `.github/workflows/ci.yml` の `push` の `branches` は、既定の値に合わせます（`test/core/naming.test.ts` と `test/core/harden.test.ts` が確かめます）。ほかの元のブランチを使うリポジトリでは、`BASE_BRANCH` を置き、そのリポジトリの Mergify の条件も合わせます。
+- このリポジトリの元のブランチは `main` です（2026-12-17 に `probe/setup` から移し、既定の値も `main` にしました。Epic #52）。このリポジトリの Worker には `BASE_BRANCH` を置かず、既定で動かします。`.mergify.yml` の `base=`（3 か所）と `.github/workflows/ci.yml` の `push` の `branches` は、既定の値に合わせます（`.mergify.yml` は `test/core/naming.test.ts` と `test/core/harden.test.ts` が、`ci.yml` は `test/core/naming.test.ts` が確かめます）。ほかの元のブランチを使うリポジトリでは、`BASE_BRANCH` を置き、そのリポジトリの Mergify の条件も合わせます。
 
 ## ブランチの形の読み方
 
