@@ -12,3 +12,14 @@ declare class URL {
 declare class TextEncoder {
   encode(input?: string): Uint8Array;
 }
+
+// core は使わないが、valibot の型定義（blob・file・size のスキーマ）が名前を読む。
+interface Blob {
+  readonly size: number;
+  readonly type: string;
+}
+
+interface File extends Blob {
+  readonly name: string;
+  readonly lastModified: number;
+}
