@@ -18,11 +18,8 @@ import {
 } from "../../src/core/slack-action.ts";
 import { GITHUB_SYNC_QUEUE_NAME, handleGithubSyncBatch } from "../../src/dispatch.ts";
 import worker from "../../src/index.ts";
-import {
-  handleSlackRequest,
-  SLACK_UPDATE_URL,
-  type SlackActionEnv,
-} from "../../src/slack-action.ts";
+import { handleSlackRequest, SLACK_UPDATE_URL } from "../../src/slack-action.ts";
+import type { SlackActionEnv } from "../../src/slack-edge.ts";
 import { FakeGithub } from "./support/fake-github.ts";
 
 const SECRET = "test-slack-signing-secret";
