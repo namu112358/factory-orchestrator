@@ -24,7 +24,7 @@
  * 同じ頭の commit に、直しを 2 度頼まない。GitHub の時刻と係の時計は比べない（例外は、開き直した PR の見分け。pullPhase）。
  */
 import { END_DEF, JOB_DEF, WAIT_DEF } from "./flow.ts";
-import { initialState, selectToStart, type Owners } from "./gate.ts";
+import { initialState, selectToStart } from "./gate.ts";
 import {
   DEFAULT_STATUS_NAMES,
   LABEL_SINK,
@@ -48,6 +48,7 @@ import {
   START_DEADLINE_MS,
 } from "./rules.ts";
 import type { DoneOutcome } from "./run.ts";
+import type { Owners } from "./slot.ts";
 import type { IssueState, Job, Turn, Work } from "./types.ts";
 
 export const DIRECTOR_ENDS = ["expired", "fire-failed", "stopped"] as const;

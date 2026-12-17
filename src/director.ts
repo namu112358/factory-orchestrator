@@ -113,6 +113,7 @@ import {
   type RunEndRecord,
 } from "./director-plan.ts";
 import { sendActions } from "./dispatch.ts";
+import type { RunStatus } from "./github-reader.ts";
 import { namingOf } from "./naming.ts";
 import { READ_TIMEOUT_MS, type ReadEnv, type WriterAnswer } from "./observe.ts";
 import {
@@ -129,7 +130,7 @@ import {
 import { repositoryOf } from "./repository.ts";
 import { sendNotices } from "./slack.ts";
 import { meterMethods, SQL_USAGE_TABLE, SqlMeter, type SqlExec } from "./sql-meter.ts";
-import { readSweep, type ReconcileEnv, type RunStatus } from "./sweep.ts";
+import { readSweep, type ReconcileEnv } from "./sweep.ts";
 import { fetchWriter } from "./writer.ts";
 
 /** 記録を D1 に書けなかったとき・アラームの処理が失敗したときに、次のアラームを掛ける間 */

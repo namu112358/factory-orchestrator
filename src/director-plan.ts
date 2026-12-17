@@ -7,7 +7,7 @@
  */
 import type { FireRequest, LabelSync, ReadyRequest } from "./core/dispatch.ts";
 import { WAIT_DEF } from "./core/flow.ts";
-import { initialState, type SlotKind } from "./core/gate.ts";
+import { initialState } from "./core/gate.ts";
 import { interactiveNote } from "./core/interactive-note.ts";
 import {
   addingLeft,
@@ -60,6 +60,7 @@ import {
 import type { DoneOutcome } from "./core/run.ts";
 import type { RunEndKind } from "./core/runs.ts";
 import { type HumanReason, type QueueStats, queueStats } from "./core/slack.ts";
+import type { SlotKind } from "./core/slot.ts";
 import type { Action, IssueState, Job, StatusLabel, Turn, Work } from "./core/types.ts";
 import { readObserved, type ObservedRead, type ReadEnv, type WriterAnswer } from "./observe.ts";
 import { refineLimitOf } from "./ports.ts";

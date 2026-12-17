@@ -53,6 +53,7 @@
         "src/reconcile.ts",
         "src/sweep.ts",
         "src/deliveries.ts",
+        "src/github-reader.ts",
         "src/core/reconcile.ts",
         "src/core/catch-up.ts"
       ]
@@ -67,7 +68,7 @@
         "src/routine.ts",
         "src/observe.ts",
         "src/core/dispatch.ts",
-        "src/core/queues.ts",
+        "src/core/slot.ts",
         "src/core/fire-budget.ts",
         "src/core/account-rest.ts"
       ]
@@ -82,6 +83,7 @@
         "src/slack-action.ts",
         "src/core/slack.ts",
         "src/core/slack-action.ts",
+        "src/core/reconcile-window.ts",
         "src/slack-answer.ts",
         "src/slack-edge.ts",
         "src/core/slack-answer.ts",
@@ -138,6 +140,7 @@
         "src/core/naming.ts",
         "src/core/ports.ts",
         "src/core/provision.ts",
+        "src/core/queues.ts",
         "scripts/provision-repository.ts"
       ]
     },
