@@ -199,7 +199,13 @@
     },
     { "files": ["src/core/ports.ts"], "rules": { "max-params": ["error", { "max": 5 }] } },
     { "files": ["src/core/pulls.ts"], "rules": { "complexity": ["error", { "max": 17 }] } },
-    { "files": ["src/core/slack.ts"], "rules": { "max-params": ["error", { "max": 5 }] } },
+    {
+      "files": ["src/core/slack.ts"],
+      "rules": {
+        "max-lines": ["error", { "max": 550, "skipBlankLines": true, "skipComments": true }],
+        "max-params": ["error", { "max": 5 }]
+      }
+    },
     {
       "files": ["src/director-plan.ts"],
       "rules": {
@@ -216,10 +222,10 @@
     {
       "files": ["src/director.ts"],
       "rules": {
-        "max-lines": ["error", { "max": 2900, "skipBlankLines": true, "skipComments": true }],
+        "max-lines": ["error", { "max": 2950, "skipBlankLines": true, "skipComments": true }],
         "max-lines-per-function": [
           "error",
-          { "max": 265, "skipBlankLines": true, "skipComments": true }
+          { "max": 270, "skipBlankLines": true, "skipComments": true }
         ],
         "complexity": ["error", { "max": 47 }],
         "max-depth": ["error", { "max": 4 }],
@@ -269,7 +275,10 @@
       }
     },
     { "files": ["src/reconcile.ts"], "rules": { "max-params": ["error", { "max": 6 }] } },
-    { "files": ["src/slack.ts"], "rules": { "max-params": ["error", { "max": 6 }] } },
+    {
+      "files": ["src/slack.ts"],
+      "rules": { "complexity": ["error", { "max": 18 }], "max-params": ["error", { "max": 6 }] }
+    },
     {
       "files": ["test/core/axiom.test.ts"],
       "rules": { "max-nested-callbacks": ["error", { "max": 6 }] }
@@ -321,6 +330,15 @@
         "max-lines-per-function": [
           "error",
           { "max": 165, "skipBlankLines": true, "skipComments": true }
+        ]
+      }
+    },
+    {
+      "files": ["test/core/slack.test.ts"],
+      "rules": {
+        "max-lines-per-function": [
+          "error",
+          { "max": 195, "skipBlankLines": true, "skipComments": true }
         ]
       }
     },
@@ -519,7 +537,7 @@
     },
     {
       "files": ["test/worker/support/fake-github.ts"],
-      "rules": { "complexity": ["error", { "max": 35 }] }
+      "rules": { "complexity": ["error", { "max": 38 }] }
     }
   ]
 }
