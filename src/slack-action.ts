@@ -12,48 +12,37 @@ import {
 import {
   continuedText,
   continuePress,
-  type ContinuePress,
   ephemeral,
-  isIssuePerson,
-  loginOfSlackId,
-  type Refusal,
   REFUSAL_TEXT,
   releaseLabel,
   slackContinue,
   type SlackContinue,
   verifySlackSignature,
 } from "./core/slack-action.ts";
-import { issueMeta, parseSlackUsers } from "./core/slack.ts";
 import { DIRECTOR_NAME, isShadow } from "./director-contract.ts";
-import { GITHUB_API_VERSION } from "./github-api.ts";
 import { rejectJson } from "./rejection.ts";
 import { repositoryOf } from "./repository.ts";
-import type { NoticeDirector, SlackEnv } from "./slack.ts";
-import { fetchWriter } from "./writer.ts";
+import { handleAnswerPayload } from "./slack-answer.ts";
+import {
+  CALL_TIMEOUT_MS,
+  defaultDeps,
+  EDGE_TIMEOUT_MS,
+  githubApi,
+  githubHeaders,
+  refusalOf,
+  releaseKey,
+  REPOSITORY,
+  type SlackActionDeps,
+  type SlackActionEnv,
+  takeKey,
+  tellPresser,
+} from "./slack-edge.ts";
+import type { NoticeDirector } from "./slack.ts";
 
 export const SLACK_UPDATE_URL = "https://slack.com/api/chat.update";
 
-/** Slack の答えの 3 秒に収めるため、受け口から外へ呼ぶ 1 回の上限は短くする */
-const EDGE_TIMEOUT_MS = 800;
-const CALL_TIMEOUT_MS = 30_000;
 /** Slack の block_actions の payload は、元のメッセージのブロックを含むので数十 KB になりうる */
 const MAX_BODY_BYTES = 256 * 1024;
-
-const REPOSITORY = /^[\w.-]+\/[\w.-]+$/;
-
-export type SlackActionEnv = SlackEnv & { SLACK_SIGNING_SECRET?: string };
-
-/** テストで、偽の Slack・偽の GitHub・別の名前の指揮に差し替える */
-export type SlackActionDeps = {
-  fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
-  now: () => number;
-  director?: NoticeDirector;
-};
-
-const defaultDeps = (): SlackActionDeps => ({
-  fetch: (input, init) => fetch(input, init),
-  now: Date.now,
-});
 
 const encoder = new TextEncoder();
 
@@ -67,74 +56,6 @@ async function hmacHex(secret: string, message: string): Promise<string> {
   );
   const mac = await crypto.subtle.sign("HMAC", key, encoder.encode(message));
   return [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-const githubHeaders = (token: string) => ({
-  accept: "application/vnd.github+json",
-  authorization: `Bearer ${token}`,
-  "x-github-api-version": GITHUB_API_VERSION,
-  "user-agent": "routines-metrics-slack",
-});
-
-/** 押した人にだけ見える文を送る。届かなくても押しの扱いは変えない */
-async function tellPresser(
-  d: SlackActionDeps,
-  responseUrl: string | null,
-  text: string,
-  timeoutMs: number,
-): Promise<void> {
-  if (responseUrl === null) return;
-  try {
-    const response = await d.fetch(responseUrl, {
-      method: "POST",
-      headers: { "content-type": "application/json; charset=utf-8" },
-      body: JSON.stringify(ephemeral(text)),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    await response.body?.cancel();
-  } catch (error) {
-    console.warn("押した人に文を送れませんでした", error);
-  }
-}
-
-/** 担当者（いなければ作った人）のログイン名。読めなければ null */
-async function issuePeople(
-  env: SlackActionEnv,
-  issue: number,
-  d: SlackActionDeps,
-): Promise<string[] | null> {
-  const token = env.GITHUB_READ_TOKEN || env.GITHUB_WRITE_TOKEN;
-  const repository = env.GITHUB_REPOSITORY ?? "";
-  if (!token || !REPOSITORY.test(repository)) return null;
-  try {
-    const response = await d.fetch(
-      `${env.GITHUB_API_URL || "https://api.github.com"}/repos/${repository}/issues/${issue}`,
-      { headers: githubHeaders(token), signal: AbortSignal.timeout(EDGE_TIMEOUT_MS) },
-    );
-    if (!response.ok) {
-      await response.body?.cancel();
-      return null;
-    }
-    return issueMeta(await response.json().catch(() => null))?.people ?? null;
-  } catch (error) {
-    console.warn("押しの Issue を読めませんでした", issue, error);
-    return null;
-  }
-}
-
-/** 通れば null。担当者でなければ、書き込みの権限を聞く（聞けなければ断る側に倒す） */
-async function refusalOf(
-  env: SlackActionEnv,
-  press: ContinuePress,
-  d: SlackActionDeps,
-): Promise<Refusal | null> {
-  const login = loginOfSlackId(parseSlackUsers(env.SLACK_USERS), press.user);
-  if (login === null) return "unknown-user";
-  const people = await issuePeople(env, press.value.issue, d);
-  if (people !== null && isIssuePerson(people, login)) return null;
-  const writer = await fetchWriter(env, login, d.fetch, EDGE_TIMEOUT_MS);
-  if (writer === true) return null;
-  return people === null || writer === null ? "unverified" : "not-allowed";
 }
 
 /**
@@ -166,37 +87,18 @@ export async function handleSlackRequest(
     hmac: hmacHex,
   });
   if (!verified) return rejectJson("署名が合いません", 401, "bad-signature");
-  const press = continuePress(new URLSearchParams(body).get("payload"));
+  const payload = new URLSearchParams(body).get("payload");
+  const answered = await handleAnswerPayload(payload, env, d);
+  if (answered !== null) return answered;
+  const press = continuePress(payload);
   if (press === null) return new Response(null, { status: 200 });
-  const refusal = await refusalOf(env, press, d);
+  const refusal = await refusalOf(env, { user: press.user, issue: press.value.issue }, d);
   if (refusal !== null) {
     await tellPresser(d, press.responseUrl, REFUSAL_TEXT[refusal], EDGE_TIMEOUT_MS);
     return Response.json(ephemeral(REFUSAL_TEXT[refusal]));
   }
   await env.GITHUB_SYNC_QUEUE.send(slackContinue(press));
   return new Response(null, { status: 200 });
-}
-
-/** 取れたら true。もう取られていれば false */
-async function takeKey(env: SlackActionEnv, press: SlackContinue, now: number): Promise<boolean> {
-  const result = await env.DB.prepare(
-    `INSERT OR IGNORE INTO slack_actions (repository, key, kind, issue, at)
-     VALUES (?, ?, 'continue', ?, ?)`,
-  )
-    .bind(repositoryOf(env), press.key, press.issue, now)
-    .run();
-  return result.meta.changes > 0;
-}
-
-/** 戻せなければ、同じ押しはもう書かれない（ログに残す。人は GitHub でラベルを外せる） */
-async function releaseKey(env: SlackActionEnv, press: SlackContinue): Promise<void> {
-  try {
-    await env.DB.prepare("DELETE FROM slack_actions WHERE repository = ? AND key = ?")
-      .bind(repositoryOf(env), press.key)
-      .run();
-  } catch (error) {
-    console.error("押しの鍵を戻せませんでした", press.issue, press.key, error);
-  }
 }
 
 /** 理由に合うラベルだけを外す。もう無い（404）は外せたものとする */
@@ -211,7 +113,7 @@ async function removeLabel(
   if (!token || !REPOSITORY.test(repository)) return { result: "gave-up", delaySeconds: 0 };
   const label = encodeURIComponent(releaseLabel(press.wait));
   const response = await d.fetch(
-    `${env.GITHUB_API_URL || "https://api.github.com"}/repos/${repository}/issues/${press.issue}/labels/${label}`,
+    `${githubApi(env)}/repos/${repository}/issues/${press.issue}/labels/${label}`,
     {
       method: "DELETE",
       headers: githubHeaders(token),
@@ -318,7 +220,7 @@ export async function handleSlackContinue(
   };
   let taken: boolean;
   try {
-    taken = await takeKey(env, press, d.now());
+    taken = await takeKey(env, press, "continue", d.now());
   } catch (error) {
     console.error("押しの鍵を取れませんでした", press.issue, error);
     message.retry({ delaySeconds: DEFAULT_RETRY_AFTER_SECONDS });

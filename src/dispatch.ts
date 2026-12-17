@@ -28,6 +28,7 @@ import {
 } from "./core/dispatch.ts";
 import { portOf } from "./core/ports.ts";
 import { isSlackContinue } from "./core/slack-action.ts";
+import { isSlackAnswer } from "./core/slack-answer.ts";
 import type { Action } from "./core/types.ts";
 import {
   DIRECTOR_NAME,
@@ -42,6 +43,7 @@ import { namingOf } from "./naming.ts";
 import { portBookOf } from "./ports.ts";
 import { repositoryOf } from "./repository.ts";
 import { handleSlackContinue } from "./slack-action.ts";
+import { handleSlackAnswer } from "./slack-answer.ts";
 import type { NoticeDirector } from "./slack.ts";
 
 /** 起動の依頼のキューの名前（wrangler.jsonc の queues。1 つめのリポジトリの名前。受け手は名前の終わりで見分ける: src/core/queues.ts） */
@@ -292,6 +294,9 @@ async function handleOtherKind(
   if (isSlackContinue(body)) {
     const notice = d.noticeDirector ? { director: d.noticeDirector } : {};
     await handleSlackContinue(message, body, env, { fetch: d.fetch, now: d.now, ...notice });
+  } else if (isSlackAnswer(body)) {
+    const notice = d.noticeDirector ? { director: d.noticeDirector } : {};
+    await handleSlackAnswer(message, body, env, { fetch: d.fetch, now: d.now, ...notice });
   } else if (isReadyRequest(body)) await handleReady(message, body, env, director, d);
   else if (isStatusRequest(body)) await handleStatus(message, body, env, d);
   else if (isCommentRequest(body)) await handleComment(message, body, env, d);
