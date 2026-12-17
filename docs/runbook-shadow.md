@@ -26,16 +26,16 @@
 
 [deploy.md](deploy.md) の「環境を作る」に従い、このリポジトリの Worker の GitHub の環境を作り、キューを作ります（[repositories.md](repositories.md) の「2 つめのリポジトリに配る手順」）。環境の Secrets・Variables で、次の値を置きます（`vars` の `<名前>` は `WORKER_VAR_<名前>`、キューは `QUEUE_PREFIX`）。
 
-| 設定                            | 値                                                                            |
-| ------------------------------- | ----------------------------------------------------------------------------- |
-| `name`                          | このリポジトリの Worker の名前                                                |
-| `queues.producers`・`consumers` | このリポジトリのキュー（終わりは `-fire`・`-github-sync`・`-slack` のまま）   |
-| `d1_databases`                  | 共有の D1（`wrangler.jsonc` と同じ）                                          |
-| `vars.DIRECTOR_MODE`            | `shadow`（**影。ここを `live` にしない**）                                    |
-| `vars.GITHUB_REPOSITORY`        | 入れる先のリポジトリ（`owner/name`）。D1 の `repository` の列に入る           |
-| `vars.WORKER_PUBLIC_URL`        | この Worker の URL                                                            |
-| `vars.ROUTINE_FIRE_URL`         | 影の間は呼ばない。live に替えるときに、このリポジトリの Routine の URL にする |
-| `vars.GITHUB_API_URL`           | `https://api.github.com`（そのまま）                                          |
+| 設定                            | 値                                                                                    |
+| ------------------------------- | ------------------------------------------------------------------------------------- |
+| `name`                          | このリポジトリの Worker の名前                                                        |
+| `queues.producers`・`consumers` | このリポジトリのキュー（終わりは `-fire`・`-github-sync`・`-slack`・`-axiom` のまま） |
+| `d1_databases`                  | 共有の D1（`wrangler.jsonc` と同じ）                                                  |
+| `vars.DIRECTOR_MODE`            | `shadow`（**影。ここを `live` にしない**）                                            |
+| `vars.GITHUB_REPOSITORY`        | 入れる先のリポジトリ（`owner/name`）。D1 の `repository` の列に入る                   |
+| `vars.WORKER_PUBLIC_URL`        | この Worker の URL                                                                    |
+| `vars.ROUTINE_FIRE_URL`         | 影の間は呼ばない。live に替えるときに、このリポジトリの Routine の URL にする         |
+| `vars.GITHUB_API_URL`           | `https://api.github.com`（そのまま）                                                  |
 
 名前の設定（ブランチの形・PR を作るアカウント・元のブランチ・CI のチェックの名前。`ISSUE_BRANCH`・`ROUTINE_PR_AUTHOR`・`BASE_BRANCH`・`CI_CHECK_NAMES`・`MERGE_QUEUE_CHECK`・`MERGE_QUEUE_FAILED_TITLES`）は、入れる先のリポジトリに合わせて置きます（[naming.md](naming.md)）。合わないと、影の決めたことが今の仕組みとずれて見えます。
 
