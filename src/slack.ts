@@ -46,8 +46,8 @@ const CALL_TIMEOUT_MS = 30_000;
 const REPOSITORY = /^[\w.-]+\/[\w.-]+$/;
 
 /**
- * 知らせが読む設定。SLACK_BOT_TOKEN・SLACK_USERS・SLACK_DIGEST_CHANNEL（どれも秘密の値。利用者・チャンネルの ID とログイン名を
- * public のリポジトリに書かないため）と GITHUB_READ_TOKEN は任意なので、生成した Env の型には無い。
+ * 知らせが読む設定。SLACK_BOT_TOKEN・SLACK_USERS・SLACK_DIGEST_CHANNEL（利用者・チャンネルの ID とログイン名を
+ * public のリポジトリに書かないため、wrangler.jsonc に置かない）と GITHUB_READ_TOKEN は任意なので、生成した Env の型には無い。
  * GITHUB_REPOSITORY は、仮の値（空）の型になるので、文字列として読み直す
  */
 export type SlackEnv = Omit<Env, "GITHUB_REPOSITORY"> & {

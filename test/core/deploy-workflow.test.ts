@@ -48,7 +48,7 @@ function runOf(step: string): string {
 function runBash(
   script: string,
   env: Record<string, string>,
-): { code: number; summary: string; output: string } {
+): { code: number; stdout: string; summary: string; output: string } {
   const dir = mkdtempSync(join(tmpdir(), "deploy-guard-"));
   const files = { GITHUB_STEP_SUMMARY: join(dir, "summary.md"), GITHUB_OUTPUT: join(dir, "out") };
   const r = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
@@ -64,6 +64,7 @@ function runBash(
   };
   return {
     code: r.status ?? -1,
+    stdout: r.stdout,
     summary: readOr(files.GITHUB_STEP_SUMMARY),
     output: readOr(files.GITHUB_OUTPUT),
   };
@@ -119,6 +120,29 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
         r,
         "WORKER_PUBLIC_URL: ${{ secrets.WORKER_VAR_WORKER_PUBLIC_URL || vars.WORKER_VAR_WORKER_PUBLIC_URL }}",
       );
+  });
+
+  it("配りの出力の束ねの表に、変数の値（長い値の頭も）を出さない", () => {
+    const deploy = all.find((s) => s.includes("npx wrangler deploy")) ?? "";
+    const filter = /\| (sed -E .*)$/m.exec(runOf(deploy))?.[1];
+    assert.ok(filter !== undefined);
+    // wrangler 4 の --dry-run の出力の形（値は作り物）
+    const table = [
+      "Your Worker has access to the following bindings:",
+      "Binding                                                      Resource",
+      'env.SLACK_USERS ("{"octocat":"U0123ABCD","alice":"U0456...")      Environment Variable',
+      'env.SLACK_DIGEST_CHANNEL ("C0123ABCD")                            Environment Variable',
+      'env.ROUTINE_FIRE_URL ("https://example.invalid/v1/routines/t...")  Environment Variable',
+      'env.NOTE ("a (b) "c")")                                            Environment Variable',
+      "env.DB (example-db)                                               D1 Database",
+    ].join("\n");
+    const r = runBash(`printf '%s\\n' "$TABLE" | ${filter}`, { TABLE: table });
+    assert.equal(r.code, 0);
+    for (const value of ["octocat", "U0123ABCD", "C0123ABCD", "example.invalid", "a (b)"])
+      assert.ok(!r.stdout.includes(value), value);
+    for (const name of ["SLACK_USERS", "SLACK_DIGEST_CHANNEL", "ROUTINE_FIRE_URL", "NOTE"])
+      assert.match(r.stdout, new RegExp(`^env\\.${name} \\(<…>\\) +Environment Variable$`, "m"));
+    assert.match(r.stdout, /^env\.DB \(example-db\)/m);
   });
 
   it("Cloudflare にだけある値の確かめは、マイグレーションの前に流れる", () => {

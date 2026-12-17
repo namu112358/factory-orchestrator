@@ -267,9 +267,10 @@ jobs:
           if jq -e 'length > 0' "$RUNNER_TEMP/worker-secrets.json" > /dev/null; then
             secrets=(--secrets-file "$RUNNER_TEMP/worker-secrets.json")
           fi
-          # 出力の URL（Worker の URL）と、人ごとの名前のログイン名はログに残さない
+          # 出力の URL（Worker の URL）と、人ごとの名前のログイン名はログに残さない。変数の値も束ねの表に出さない
+          # （wrangler は 40 字を超える値の頭を出し、GitHub の伏せ字は Secrets の値の全体と一致する字にしか当たらない）
           npx wrangler deploy -c "$CONFIG" "${secrets[@]}" --var "GIT_SHA:$sha" 2>&1 \
-            | sed -E -e 's#https?://[^[:space:]]+#<URL>#g' -e 's#ROUTINE_FIRE_PORTS_[A-Za-z0-9_-]+#ROUTINE_FIRE_PORTS_<…>#g'
+            | sed -E -e 's#^(env\.[A-Za-z0-9_]+) \(.*\)( +Environment Variable)#\1 (<…>)\2#' -e 's#https?://[^[:space:]]+#<URL>#g' -e 's#ROUTINE_FIRE_PORTS_[A-Za-z0-9_-]+#ROUTINE_FIRE_PORTS_<…>#g'
 
       - name: 秘密の値のファイルを消す
         if: always()

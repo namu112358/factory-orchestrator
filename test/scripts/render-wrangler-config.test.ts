@@ -233,25 +233,49 @@ describe("renderConfig", () => {
     const r = renderConfig(base(), {
       ...FULL,
       WORKER_SECRET_SIGNAL_KEY: "k1",
-      WORKER_SECRET_SLACK_USERS: "{}",
+      WORKER_SECRET_SLACK_BOT_TOKEN: "xoxb-example",
     });
     assert.ok(r.ok);
-    assert.deepEqual(r.secrets, { SIGNAL_KEY: "k1", SLACK_USERS: "{}" });
+    assert.deepEqual(r.secrets, { SIGNAL_KEY: "k1", SLACK_BOT_TOKEN: "xoxb-example" });
     assert.equal("SIGNAL_KEY" in r.config.vars, false);
     assert.equal(JSON.stringify(r.config).includes("k1"), false);
-    assert.deepEqual(r.names.secrets, ["SIGNAL_KEY", "SLACK_USERS"]);
+    assert.deepEqual(r.names.secrets, ["SIGNAL_KEY", "SLACK_BOT_TOKEN"]);
     assert.ok(r.names.vars.includes("GIT_SHA"));
     assert.ok(r.names.vars.includes("DIRECTOR_MODE"));
   });
 
   it("頭が種類と違えば止まる（秘密の値を WORKER_VAR_ に置くと、値がログに出うる）", () => {
     assert.deepEqual(
-      errorsOf({ ...FULL, WORKER_VAR_SIGNAL_KEY: "k", WORKER_SECRET_WIP_LIMIT_TOTAL: "3" }),
+      errorsOf({
+        ...FULL,
+        WORKER_VAR_SIGNAL_KEY: "k",
+        WORKER_SECRET_WIP_LIMIT_TOTAL: "3",
+        WORKER_SECRET_SLACK_USERS: "{}",
+      }),
       [
+        "WORKER_SECRET_SLACK_USERS は変数。WORKER_VAR_SLACK_USERS に置く",
         "WORKER_SECRET_WIP_LIMIT_TOTAL は変数。WORKER_VAR_WIP_LIMIT_TOTAL に置く",
         "WORKER_VAR_SIGNAL_KEY は秘密の値。WORKER_SECRET_SIGNAL_KEY として Secrets に置く",
       ],
     );
+  });
+
+  it("Slack の ID は、Secrets に WORKER_VAR_ で置くと、Worker の変数として配る", () => {
+    const { values, errors } = valuesOf({
+      GH_SECRETS: JSON.stringify({
+        ...FULL,
+        WORKER_VAR_SLACK_USERS: '{"octocat":"U0123ABCD"}',
+        WORKER_VAR_SLACK_DIGEST_CHANNEL: "C0123ABCD",
+      }),
+    });
+    assert.deepEqual(errors, []);
+    const r = renderConfig(base(), values);
+    assert.ok(r.ok);
+    assert.equal(r.config.vars["SLACK_USERS"], '{"octocat":"U0123ABCD"}');
+    assert.equal(r.config.vars["SLACK_DIGEST_CHANNEL"], "C0123ABCD");
+    assert.ok(r.names.vars.includes("SLACK_USERS"));
+    assert.ok(r.names.vars.includes("SLACK_DIGEST_CHANNEL"));
+    assert.deepEqual(r.secrets, {});
   });
 
   it("GIT_SHA は環境に置けない（配りが入れる）", () => {

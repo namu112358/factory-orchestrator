@@ -126,17 +126,17 @@ describe("checkPlacement（Worker の今の名前と、GitHub の環境から配
   });
 
   it("Cloudflare にだけある表の変数は、配ると消えるので並べる（秘密の値の名前を変数に置いたものも）", () => {
-    const r = checkPlacement(varsOf(["WIP_LIMIT_TOTAL", "SLACK_USERS", "DIRECTOR_MODE"]), {
+    const r = checkPlacement(varsOf(["WIP_LIMIT_TOTAL", "SLACK_BOT_TOKEN", "DIRECTOR_MODE"]), {
       vars: ["DIRECTOR_MODE"],
       secrets: [...secretRequired],
     });
-    assert.deepEqual(r.cloudflareOnlyVars, ["SLACK_USERS", "WIP_LIMIT_TOTAL"]);
+    assert.deepEqual(r.cloudflareOnlyVars, ["SLACK_BOT_TOKEN", "WIP_LIMIT_TOTAL"]);
   });
 
   it("Cloudflare の変数を、GitHub から秘密の値で配るなら、並べない（配りで置き換わる）", () => {
-    const r = checkPlacement(varsOf(["SLACK_USERS"]), {
+    const r = checkPlacement(varsOf(["SLACK_BOT_TOKEN"]), {
       vars: [],
-      secrets: [...secretRequired, "SLACK_USERS"],
+      secrets: [...secretRequired, "SLACK_BOT_TOKEN"],
     });
     assert.deepEqual(r.cloudflareOnlyVars, []);
   });

@@ -8,12 +8,12 @@ Worker を配るのは、GitHub Actions のワークフロー `.github/workflows
 
 Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**に置きます。Cloudflare には手で置きません（配りが入れます）。
 
-| 置き場                                          | 置くもの                                                                                                                                                                  |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Worker の環境の **Secrets**                     | 下の「配りの値」6 つと、Worker の秘密の値 `WORKER_SECRET_<名前>`                                                                                                          |
-| Worker の環境の **Variables**（または Secrets） | Worker の変数 `WORKER_VAR_<名前>`。公開のログに値を出したくないもの（URL・リポジトリの名前）は Secrets に置きます（Variables の値は、ステップの頭のログにそのまま出ます） |
-| 承認の環境 `deploy-approval`                    | 必須のレビュアーと、Variables の印 `DEPLOY_APPROVAL` = `true` だけ。値は置きません                                                                                        |
-| リポジトリの Variables                          | `DEPLOY_ENVIRONMENTS`: 配る Worker の環境の名前の JSON の配列（例: `["worker-main", "worker-second"]`）                                                                   |
+| 置き場                                          | 置くもの                                                                                                                                                                               |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Worker の環境の **Secrets**                     | 下の「配りの値」6 つと、Worker の秘密の値 `WORKER_SECRET_<名前>`                                                                                                                       |
+| Worker の環境の **Variables**（または Secrets） | Worker の変数 `WORKER_VAR_<名前>`。公開のログに値を出したくないもの（URL・リポジトリの名前・Slack の ID）は Secrets に置きます（Variables の値は、ステップの頭のログにそのまま出ます） |
+| 承認の環境 `deploy-approval`                    | 必須のレビュアーと、Variables の印 `DEPLOY_APPROVAL` = `true` だけ。値は置きません                                                                                                     |
+| リポジトリの Variables                          | `DEPLOY_ENVIRONMENTS`: 配る Worker の環境の名前の JSON の配列（例: `["worker-main", "worker-second"]`）                                                                                |
 
 - `<名前>` に使える名前と、秘密の値か変数か・要るか・用途は、`src/core/env-names.ts` の表 1 か所にあります。表に無い名前・頭の違う名前（秘密の値を `WORKER_VAR_` に置いたなど）は、配る前に止まります。GitHub の名前は `GITHUB_` で始められないので、頭を付けています。
 - 入・切の値は、どれも `true` か `false` で書きます。ほかの値（`1` など）は止まります。
@@ -56,7 +56,7 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
    - Required reviewers は置きません（マイグレーションの承認は 1 の環境で待ちます）。
    - Deployment branches and tags は「Selected branches and tags」にし、`main` だけを足します。
    - Environment secrets に、上の「配りの値」6 つと、`WORKER_SECRET_<名前>`（必ず要る 6 つと、使う機能のもの）を置きます。
-   - Environment variables（URL・リポジトリの名前は Secrets）に、`WORKER_VAR_<名前>` を置きます。
+   - Environment variables（URL・リポジトリの名前・Slack の ID は Secrets）に、`WORKER_VAR_<名前>` を置きます。
 3. **配る Worker を並べる。** Settings → Secrets and variables → Actions → Variables タブ → New repository variable で、`DEPLOY_ENVIRONMENTS` に、2 の名前を JSON の配列で置きます（例: `["worker-main"]`）。
 4. **配る。** Actions → Deploy → Run workflow を押します（下の「起動する」）。まとめの「Worker の値の置き場」で、Cloudflare にだけある名前が無いことを確かめます。
 
