@@ -14,6 +14,8 @@
  *   すべて持つもの（本物と同じ。labels が無ければ閉じた Issue のすべて）
  * - `GET /repos/{owner}/{repo}/issues/{n}`: 1 つの Issue の開閉（知らない番号は 404）
  * - `GET /repos/{owner}/{repo}/issues/{n}/labels`: 1 つの Issue に付いているラベル（ラベルの写しの受け手も呼ぶ）
+ * - `GET /repos/{owner}/{repo}/issues/comments/{id}`: 1 つのコメント（`issueComments` に置いたもの。知らない番号は 404。
+ *   `issue_url` は、置いた `repository`（無ければ呼ばれたリポジトリ）のその Issue）
  * - `GET /repos/{owner}/{repo}/pulls`: PR（`pulls` に置いたもの）
  * - `GET /repos/{owner}/{repo}/pulls/{n}`: 1 つの PR（知らない番号は 404。土台との衝突 `mergeable`・`mergeable_state` はここだけ）
  * - `GET /repos/{owner}/{repo}/commits/{sha}/check-runs`: チェック（`checks` に置いたもの。無ければ空）
@@ -114,6 +116,9 @@ export class FakeGithub {
 
   /** POST /issues/{n}/comments */
   readonly comments = new Map<number, string[]>();
+
+  /** コメントの番号 → `GET /issues/comments/{id}` の答えの元 */
+  readonly issueComments = new Map<number, { issue: number; body: string; repository?: string }>();
 
   labelsOf(issue: number): string[] {
     return [...(this.labels.get(issue) ?? [])].sort();
@@ -275,6 +280,17 @@ export class FakeGithub {
       return Response.json(
         found.slice((page - 1) * perPage, page * perPage).map((n) => this.issueJson(n)),
       );
+    }
+    const comment = /^\/issues\/comments\/(\d+)$/.exec(path);
+    if (comment) {
+      const found = this.issueComments.get(Number(comment[1]));
+      if (!found) return Response.json({ message: "Not Found" }, { status: 404 });
+      const repository = found.repository ?? pathname.split("/").slice(2, 4).join("/");
+      return Response.json({
+        id: Number(comment[1]),
+        body: found.body,
+        issue_url: `https://api.github.com/repos/${repository}/issues/${found.issue}`,
+      });
     }
     const issueLabels = /^\/issues\/(\d+)\/labels$/.exec(path);
     if (issueLabels) {

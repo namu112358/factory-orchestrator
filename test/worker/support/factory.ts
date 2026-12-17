@@ -468,12 +468,18 @@ export class Factory {
     return response.json();
   }
 
-  /** 合言葉は /claim が返したもの */
-  async done(issue: number, run: number, outcome: string, token: string): Promise<number> {
+  /** 合言葉は /claim が返したもの。extra は本文に足す任意の項目（comment_id など） */
+  async done(
+    issue: number,
+    run: number,
+    outcome: string,
+    token: string,
+    extra: Record<string, unknown> = {},
+  ): Promise<number> {
     const request = new Request("https://worker.example/done", {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-      body: JSON.stringify({ issue, run, outcome }),
+      body: JSON.stringify({ issue, run, outcome, ...extra }),
     });
     return (await handleDone(request, this.workerEnv())).status;
   }
