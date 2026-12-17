@@ -7,7 +7,7 @@
   "scripts": {
     "types": "wrangler types",
     "typecheck": "wrangler types && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.core.json",
-    "lint": "oxlint --type-aware --deny-warnings",
+    "lint": "oxlint --type-aware --deny-warnings && knip",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "test": "npm run test:core && npm run test:hooks && npm run test:scripts && npm run test:worker",
@@ -22,6 +22,7 @@
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.11.3",
     "@types/node": "22.20.8",
+    "knip": "6.55.0",
     "oxfmt": "0.83.0",
     "oxlint": "1.98.0",
     "oxlint-tsgolint": "7.0.2009",

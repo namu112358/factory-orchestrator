@@ -177,7 +177,7 @@ export type D1Status = {
 export type ThrottleView = { active: boolean; since: number | null; ratio: number };
 
 /** 送り待ちの数を、1 行ずつ数える上限（それより多ければ番号の幅で数える） */
-export const OUTBOX_COUNT_CAP = 50;
+const OUTBOX_COUNT_CAP = 50;
 
 /** 1 回の flush で D1 に書く batch の数の上限（1 batch は 50 行。残りは次のアラームで続ける） */
 export const FLUSH_MAX_BATCHES = 20;
@@ -238,7 +238,7 @@ export type AccountRestView = {
 };
 
 /** ラベルを写す手が空いた時間。この間に同じ Issue の別の写しが来たら、後で受け直す（写しを 1 つずつ書く） */
-export const LABEL_LEASE_MS = 3 * 60_000;
+const LABEL_LEASE_MS = 3 * 60_000;
 
 /**
  * 取れたときだけ、仕事の種類と、その回だけに効く合言葉と、ブランチの名前を決める材料（core/naming.ts の claimBranch）を返す

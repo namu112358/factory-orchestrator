@@ -31,6 +31,8 @@ import {
   type SlackNotice,
   type SlackVerdict,
   slackError,
+  slackMessageRef,
+  type SlackMessageRef,
   unreachable,
 } from "./core/slack.ts";
 import { DIRECTOR_NAME, isShadow } from "./director-contract.ts";
@@ -42,7 +44,7 @@ export const SLACK_QUEUE_NAME = "routines-metrics-slack";
 export const SLACK_POST_URL = "https://slack.com/api/chat.postMessage";
 
 /** 1 通を送っている受け手の印の長さ。この間に同じ知らせが来たら、後で受け直す（2 通送らない） */
-export const SLACK_LEASE_MS = 2 * 60_000;
+const SLACK_LEASE_MS = 2 * 60_000;
 
 const CALL_TIMEOUT_MS = 30_000;
 
@@ -155,27 +157,47 @@ async function claimRow(
   return current?.result === null || current?.result === "retry" ? "busy" : "final";
 }
 
-/** 書けなくても受け手は止めない（送った後に書けないとき、送り直さないため） */
+/**
+ * 書けなくても受け手は止めない（送った後に書けないとき、送り直さないため）。
+ * channel・ts は結果と同じ 1 回の書き込みで残す（別に書くと、2 つめだけ落ちて欠ける）。再送の NULL で前の値を消さない
+ */
 async function finishRow(
   env: SlackEnv,
   id: string,
-  result: NoticeResult,
-  httpStatus: number | null,
-  error: string | null,
+  outcome: Omit<Posted, "verdict"> & { result: NoticeResult },
   at: number,
 ) {
+  const { result, httpStatus, error, ref } = outcome;
   try {
     await env.DB.prepare(
       `UPDATE slack_notices SET result = ?, http_status = ?, slack_error = ?,
+         channel = COALESCE(?, channel), ts = COALESCE(?, ts),
          attempts = attempts + 1, lease_until = NULL, at = ?
        WHERE repository = ? AND id = ?`,
     )
-      .bind(result, httpStatus, error, at, repositoryOf(env), id)
+      .bind(
+        result,
+        httpStatus,
+        error,
+        ref?.channel ?? null,
+        ref?.ts ?? null,
+        at,
+        repositoryOf(env),
+        id,
+      )
       .run();
   } catch (error_) {
     console.error("知らせの結果を D1 に残せませんでした", id, result, error_);
   }
 }
+
+/** Slack の答えのうち D1 に残すもの。本文は残さない */
+type Posted = {
+  verdict: SlackVerdict;
+  httpStatus: number | null;
+  error: string | null;
+  ref: SlackMessageRef | null;
+};
 
 /** 何を送るか。blocks があれば、text は通知とブロックを出せない所の文になる */
 type SlackMessage = { text: string; blocks?: DmBlock[] };
@@ -187,7 +209,7 @@ async function postMessage(
   message: SlackMessage,
   attempts: number,
   d: SlackDeps,
-): Promise<{ verdict: SlackVerdict; httpStatus: number | null; error: string | null }> {
+): Promise<Posted> {
   let response: Response;
   try {
     response = await d.fetch(SLACK_POST_URL, {
@@ -201,7 +223,7 @@ async function postMessage(
     });
   } catch (error) {
     console.error("Slack に届きませんでした", error);
-    return { verdict: unreachable(attempts), httpStatus: null, error: null };
+    return { verdict: unreachable(attempts), httpStatus: null, error: null, ref: null };
   }
   const body: unknown = response.ok ? await response.json().catch(() => null) : null;
   if (!response.ok) await response.body?.cancel();
@@ -212,7 +234,12 @@ async function postMessage(
     attempts,
     d.now(),
   );
-  return { verdict, httpStatus: response.status, error: slackError(body) };
+  return {
+    verdict,
+    httpStatus: response.status,
+    error: slackError(body),
+    ref: slackMessageRef(body),
+  };
 }
 
 /** done: 送った・もう送った・あきらめた */
@@ -231,7 +258,8 @@ async function sendOne(
   if (claim === "busy") return { kind: "retry", delaySeconds: SLACK_LEASE_MS / 1000 };
   const sent = await postMessage(token, row.slackId, message, attempts, d);
   const result = noticeResult(sent.verdict, attempts);
-  await finishRow(env, row.id, result, sent.httpStatus, sent.error, d.now());
+  const ref = row.kind === "dm" ? sent.ref : null;
+  await finishRow(env, row.id, { ...sent, result, ref }, d.now());
   if (result === "gave-up") console.error("Slack の知らせをあきらめました", row.kind, row.id);
   return result === "retry" && sent.verdict.kind === "retry"
     ? { kind: "retry", delaySeconds: sent.verdict.delaySeconds }

@@ -54,7 +54,7 @@ const obj = (v: unknown): Json | null =>
   typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Json) : null;
 
 /** Webhook の config.url の道がこれで終わるものを探す */
-export const INGEST_PATH = "/github";
+const INGEST_PATH = "/github";
 
 /** `GET /repos/{owner}/{repo}/hooks` の答えを読む */
 export function findHookId(json: unknown): { id: number } | { failure: "not-found" | "ambiguous" } {
@@ -72,9 +72,9 @@ export function findHookId(json: unknown): { id: number } | { failure: "not-foun
     }
     return path.replace(/\/+$/, "").endsWith(INGEST_PATH) ? [id] : [];
   });
-  if (ids.length === 0) return { failure: "not-found" };
   if (ids.length > 1) return { failure: "ambiguous" };
-  return { id: ids[0] };
+  const [id] = ids;
+  return id === undefined ? { failure: "not-found" } : { id };
 }
 
 /** reachedSince: since より前の配達に出会った（次のページは読まない） */

@@ -34,7 +34,7 @@ export type BoardSnapshot = {
 export const DONE_ROWS = 20;
 
 /** 秒 */
-export const REFRESH_SECONDS = 30;
+const REFRESH_SECONDS = 30;
 
 const GROUP: Readonly<Record<Turn, number>> = { ai: 0, waiting: 1, outside: 2, human: 3, done: 4 };
 

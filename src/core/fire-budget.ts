@@ -107,14 +107,14 @@ export function parseFireBudget(vars: FireBudgetVars): { budget: FireBudget; pro
 }
 
 /** 残りがこの数以下なら待たせる。直し・レビューの起こし直しは絞らない（null） */
-export function holdAtOf(job: Job, budget: FireBudget): number | null {
+function holdAtOf(job: Job, budget: FireBudget): number | null {
   if (job === "refine") return budget.holdRefineAt;
   if (job === "implement") return budget.holdImplementAt;
   return null;
 }
 
 /** アカウントの名前の無い口は、accountCalls が undefined */
-export const remainingOf = (calls: number, budget: FireBudget, accountCalls?: number): number =>
+const remainingOf = (calls: number, budget: FireBudget, accountCalls?: number): number =>
   Math.min(
     budget.limit - calls,
     accountCalls === undefined ? Infinity : budget.accountLimit - accountCalls,
@@ -246,7 +246,7 @@ export const FIRE_PORT_ORDERS = {
 
 export type FirePortOrder = keyof typeof FIRE_PORT_ORDERS;
 
-export const DEFAULT_FIRE_PORT_ORDER: FirePortOrder = "first";
+const DEFAULT_FIRE_PORT_ORDER: FirePortOrder = "first";
 
 const isFirePortOrder = (v: string): v is FirePortOrder => Object.hasOwn(FIRE_PORT_ORDERS, v);
 

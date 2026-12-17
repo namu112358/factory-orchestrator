@@ -35,8 +35,8 @@ export type NamingVars = {
   MERGE_QUEUE_FAILED_TITLES?: string | undefined;
 };
 
-export const DEFAULT_BRANCH = "claude/issue-{issue}";
-export const DEFAULT_BASE_BRANCH = "main";
+const DEFAULT_BRANCH = "claude/issue-{issue}";
+const DEFAULT_BASE_BRANCH = "main";
 
 export const DEFAULT_NAMING: Naming = {
   branches: [DEFAULT_BRANCH],
@@ -63,7 +63,7 @@ const BRANCH_VALUE = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
  * Routine に渡すブランチの名前（`/claim` の答えの branch）に使える字。docs/jobs/fix.md の確かめ
  * （`^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$`）と同じ。手順書は、この名前を正規表現の頭に入れて PR を探すので、`.` を入れない
  */
-export const ROUTINE_BRANCH = /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/;
+const ROUTINE_BRANCH = /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/;
 const CHECK_VALUE = /^[^,]+$/;
 
 const escape = (s: string): string => s.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);

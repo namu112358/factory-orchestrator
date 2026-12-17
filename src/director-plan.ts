@@ -65,11 +65,11 @@ import { readObserved, type ObservedRead, type ReadEnv, type WriterAnswer } from
 import { refineLimitOf } from "./ports.ts";
 
 /** 超えたら記録して、毎時の突き合わせに任せる */
-export const MAX_READ_ATTEMPTS = 3;
+const MAX_READ_ATTEMPTS = 3;
 /** 回数ごとに延ばす */
 export const READ_RETRY_MS = 60_000;
 /** 残りは次のアラーム */
-export const REVIEWS_PER_ALARM = 20;
+const REVIEWS_PER_ALARM = 20;
 /** 見直しが終わらないまま（指揮が落ちた）、もう一度見直すまでの間 */
 export const TAKEN_LEASE_MS = 5 * 60_000;
 /**
@@ -78,10 +78,10 @@ export const TAKEN_LEASE_MS = 5 * 60_000;
  */
 export const BASE_MOVED_DELAY_MS = 60_000;
 /** 写しが失われたときに、ラベルの書き込みを送り直すまでの間 */
-export const LABEL_RESEND_MS = 10 * 60_000;
+const LABEL_RESEND_MS = 10 * 60_000;
 
 /** 控え（views）に出す済んだ Issue は、見直した新しい順にこの数まで */
-export const VIEW_DONE_LIMIT = 20;
+const VIEW_DONE_LIMIT = 20;
 
 const HOUR_MS = 3_600_000;
 
@@ -133,7 +133,7 @@ export type RunEndRecord = {
 };
 
 /** 形は src/director.ts の OutboxRecord に合わせる */
-export type PlanOutbox =
+type PlanOutbox =
   | PlanReviewRecord
   | RunEndRecord
   | {

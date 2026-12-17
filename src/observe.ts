@@ -44,7 +44,7 @@ export type ObservedRead = {
  * 答えの `Link` から、`rel="last"` のページの URL を取る（GitHub は `/repositories/{id}/…` の形で返すことがある）。
  * 同じ API（base）の URL でなければ null（知らない送り先にトークンを送らない）
  */
-export function lastPage(link: string | null, base: string): string | null {
+function lastPage(link: string | null, base: string): string | null {
   if (link === null) return null;
   for (const part of link.split(",")) {
     const m = /^\s*<([^>]+)>\s*;\s*rel="last"\s*$/.exec(part);

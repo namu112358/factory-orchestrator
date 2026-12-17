@@ -19,23 +19,23 @@ export type RoutinePort = { url: string; token: string };
  * index: 値（JSON）の中の位置（0 から。既定の口の並びは ROUTINE_FIRE_URL が 0、控えの 1 番めが 1）。
  * 口の名前の番号（`#<index + 1>`）はこの位置から作るので、形の合わない口を飛ばしても、D1 の番号と JSON の中の位置がずれない。
  */
-export type PortSlot = { index: number; port: RoutinePort; account?: string };
+type PortSlot = { index: number; port: RoutinePort; account?: string };
 
 /**
  * 設定で付ける短い名前（実物のアカウント名ではない）。
  * 同じ名前の口は、起動の回数をアカウントの段（FIRE_LIMIT_PER_ACCOUNT）で合わせて数える
  */
-export const ACCOUNT_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
+const ACCOUNT_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
 
 /** 直しとレビューの起こし直しは、実装と同じブランチと権限を使うので implement から分けない */
 export type PortKind = "refine" | "implement";
 
-export const PORT_KINDS: readonly PortKind[] = ["refine", "implement"];
+const PORT_KINDS: readonly PortKind[] = ["refine", "implement"];
 
 export const portKindOf = (job: Job): PortKind => (job === "refine" ? "refine" : "implement");
 
 /** 仕事の種類の並び（kinds）があればそれを、無ければ種類を分けない並び（shared）を使う */
-export type PortSet = {
+type PortSet = {
   shared: readonly PortSlot[] | null;
   kinds: Partial<Record<PortKind, readonly PortSlot[]>>;
 };
@@ -53,7 +53,7 @@ export const PORTS_PREFIX = "ROUTINE_FIRE_PORTS_";
 export const DEFAULT_PORTS_NAME = `${PORTS_PREFIX}DEFAULT`;
 
 /** FIRE_PORTS_PER_OWNER の既定 */
-export const DEFAULT_PORTS_PER_OWNER = 3;
+const DEFAULT_PORTS_PER_OWNER = 3;
 
 /** owner: 小文字のログイン名（既定の口は null）・kind: 種類を分けない並びの口は null・index: 0 から */
 export type PortRef = { owner: string | null; kind: PortKind | null; index: number };

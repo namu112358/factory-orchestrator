@@ -38,6 +38,7 @@ import {
   restDmText,
   SLACK_MAX_ATTEMPTS,
   slackError,
+  slackMessageRef,
   slackUsersBroken,
   type HumanEntry,
   type HumanReason,
@@ -593,6 +594,16 @@ describe("Slack の答え", () => {
     assert.equal(slackError({ ok: false, error: "not_in_channel" }), "not_in_channel");
     assert.equal(slackError({ ok: false, error: "x".repeat(100) }), null);
     assert.equal(slackError({ ok: true }), null);
+  });
+
+  it("channel と ts は、ok で、どちらも空でない文字列のときだけ返す", () => {
+    const ref = { channel: "D0AAAAAAA", ts: "1700000000.000100" };
+    assert.deepEqual(slackMessageRef({ ok: true, ...ref }), ref);
+    assert.equal(slackMessageRef({ ok: false, ...ref }), null);
+    assert.equal(slackMessageRef({ ok: true, channel: ref.channel }), null);
+    assert.equal(slackMessageRef({ ok: true, channel: "", ts: ref.ts }), null);
+    assert.equal(slackMessageRef({ ok: true, channel: ref.channel, ts: 1700000000 }), null);
+    assert.equal(slackMessageRef(null), null);
   });
 
   it("受け直しの上限で、やり直す答えもあきらめたとする", () => {
