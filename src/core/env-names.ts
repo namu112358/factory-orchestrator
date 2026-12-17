@@ -264,10 +264,9 @@ function missingOf(rows: readonly EnvName[], present: ReadonlySet<string>): Miss
 }
 
 /**
- * `wrangler secret list --format json` の答え（`[{ "name": "…", "type": "secret_text" }, …]`）から、
- * 秘密の値の名前の集合を作る（Issue #350）。答えに値は入っていない。名前のほかの項目は読まない。
+ * `wrangler secret list --format json` の答え（`[{ "name": "…", "type": "secret_text" }, …]`）を読む。答えに値は入っていない。
  * 答えの前に JSON でない行（警告など）があれば、`[` で始まる最初の行から読む。
- * 形が違う（配列でない・名前の無い要素がある）なら null（読めない）
+ * 形が違う（配列でない・名前の無い要素がある）なら null
  */
 export function secretNamesOfList(text: string): Set<string> | null {
   const parsed = parseJsonArray(text);

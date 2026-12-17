@@ -80,7 +80,7 @@ jobs:
         run: node --experimental-strip-types --no-warnings scripts/render-wrangler-config.ts --out "$CONFIG"
 
       - name: Worker の秘密の値の名前を確かめる
-        # 必ず要るもの（src/core/env-names.ts の required）が欠けていれば、マイグレーションを当てる前に止める（Issue #350）。
+        # 必ず要るもの（src/core/env-names.ts の required）が欠けていれば、マイグレーションを当てる前に止める。
         # wrangler secret list の答えは名前と種類だけ（値は入っていない）。まとめに出すのも名前だけ
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

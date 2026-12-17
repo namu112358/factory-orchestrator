@@ -97,7 +97,7 @@ const varNames = ENV_NAMES.filter((r) => r.kind === "var").map((r) => r.name);
 const listOf = (names: readonly string[]): string =>
   JSON.stringify(names.map((name) => ({ name, type: "secret_text" })));
 
-describe("missingSecrets（配りの関門で、足りない秘密の値の判定。Issue #350）", () => {
+describe("missingSecrets（配りの関門で、足りない秘密の値の判定）", () => {
   it("秘密の値が全部あれば、どちらも空（変数が無くても止めない）", () => {
     const present = new Set([...secretRequired, ...secretOptional]);
     assert.deepEqual(missingSecrets(present), { required: [], optional: [] });
@@ -144,7 +144,7 @@ describe("missingSecrets（配りの関門で、足りない秘密の値の判�
   });
 });
 
-describe("secretNamesOfList（wrangler secret list の答えを読む。Issue #350）", () => {
+describe("secretNamesOfList（wrangler secret list の答えを読む）", () => {
   it("名前の一覧を読む（名前のほかの項目は読まない）", () => {
     assert.deepEqual(secretNamesOfList(listOf(["A_KEY", "B_KEY"])), new Set(["A_KEY", "B_KEY"]));
     assert.deepEqual(secretNamesOfList("[]"), new Set());

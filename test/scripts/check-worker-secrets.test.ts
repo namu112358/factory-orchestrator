@@ -1,5 +1,4 @@
 /**
- * 配りの前に、Worker に必ず要る秘密の値がそろっているかを確かめる道具（Issue #350。scripts/check-worker-secrets.ts）。
  * 名前と値はすべて作り物。
  */
 import assert from "node:assert/strict";
