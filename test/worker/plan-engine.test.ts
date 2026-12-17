@@ -7,16 +7,16 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { Director } from "../../src/director/director.ts";
+import { READ_RETRY_MS } from "../../src/director/plan.ts";
 import {
   AI_DEADLINE_MS,
   OUTSIDE_DEADLINE_MS,
   PULLFROG_APP_SLUG,
   PULLFROG_CHECK_NAME,
   START_DEADLINE_MS,
-} from "../../src/core/rules.ts";
-import type { DmNotice } from "../../src/core/slack.ts";
-import { READ_RETRY_MS } from "../../src/director-plan.ts";
-import type { Director } from "../../src/director.ts";
+} from "../../src/flow/core/rules.ts";
+import type { DmNotice } from "../../src/slack/core/slack.ts";
 import {
   clearRecords,
   count,

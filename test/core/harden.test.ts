@@ -12,16 +12,21 @@ import {
   MAX_GRAPHQL_MESSAGE,
   readyCheck,
   writeResult,
-} from "../../src/core/dispatch.ts";
-import { githubEventTime, isOwnPull, issueOfBranch, toTurnEvent } from "../../src/core/github.ts";
-import { branchFor } from "../../src/core/naming.ts";
+} from "../../src/dispatch/core/dispatch.ts";
 import {
   CI_CHECK_NAMES,
   PULLFROG_APP_SLUG,
   PULLFROG_CHECK_NAME,
   PULLFROG_REVIEWER,
   ROUTINE_PR_AUTHOR,
-} from "../../src/core/rules.ts";
+} from "../../src/flow/core/rules.ts";
+import {
+  githubEventTime,
+  isOwnPull,
+  issueOfBranch,
+  toTurnEvent,
+} from "../../src/github/core/github.ts";
+import { branchFor } from "../../src/repository/core/naming.ts";
 import { parseYaml, readMergify, type MergifyConfig } from "./mergify.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);

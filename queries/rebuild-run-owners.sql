@@ -3,7 +3,7 @@
 -- 何が分かるか:
 --   回の持ち主（だれの Routine に頼んだか）。指揮が書いた runs.owner と同じ値になる。
 --
--- 前提（指揮の決め方は src/director.ts の runStatement）:
+-- 前提（指揮の決め方は src/director/director.ts の runStatement）:
 --   回の持ち主は、その回の起動の依頼（director_actions の fire）のうち、持ち主の分かったいちばん先のもの（書いた順）の owner。
 --   分からなければ NULL。
 UPDATE runs SET owner = (

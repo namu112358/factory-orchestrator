@@ -17,7 +17,7 @@ import {
   sessionIdsByResource,
   splitOtlp,
   withFactory,
-} from "../../src/core/axiom.ts";
+} from "../../src/telemetry/core/axiom.ts";
 
 const VARS = {
   AXIOM_DOMAIN: "axiom.invalid",

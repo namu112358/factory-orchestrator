@@ -5,8 +5,8 @@ import {
   MAX_PRE_REVIEW_BLOCKING,
   MAX_PRE_REVIEW_ROUNDS,
   parsePreReview,
-} from "../../src/core/prereview.ts";
-import { parseDoneInput } from "../../src/core/run.ts";
+} from "../../src/dispatch/core/prereview.ts";
+import { parseDoneInput } from "../../src/dispatch/core/run.ts";
 
 describe("parsePreReview（push の前のレビューの結果。Issue #68）", () => {
   it("形の合う項目をすべて拾う", () => {

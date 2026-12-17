@@ -9,7 +9,7 @@
 --   2. first_seen_at は、その版の出来事を最初に受けた時刻。seq は、PR ごとに first_seen_at の順（同じなら配送の ID の順）。
 --      指揮は受け口が受けた時刻で決めるので、同じ値になる（受け口が受けた順と、指揮が処理した順が違うときだけ、seq がずれうる）。
 --   3. 差分の大きさは、その版の pull_request の出来事のうち、受けた時刻がいちばん後のもの。
---   4. run（版を積んだ回）は、指揮の台帳が無いので記録から近い値を出す（指揮の決め方は src/core/pulls.ts の revisionRun）:
+--   4. run（版を積んだ回）は、指揮の台帳が無いので記録から近い値を出す（指揮の決め方は src/github/core/pulls.ts の revisionRun）:
 --      a. その Issue で、最初に見た時刻までに取られた（routine_claims の claimed = 1）いちばん新しい回で、その時刻より前に、
 --         その回の AI の番を出た移り（turn_transitions の from_turn = 'ai'。processed_at で比べる）が無いもの。
 --      b. a が無ければ、最初に見た時刻の前 10 分（REVISION_GRACE_MS）の内に pr-created・fixed で受けた /done

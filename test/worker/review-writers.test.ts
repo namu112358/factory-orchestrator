@@ -7,7 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { PULLFROG_REVIEWER } from "../../src/core/rules.ts";
+import { PULLFROG_REVIEWER } from "../../src/flow/core/rules.ts";
 import { clearRecords, count, Factory } from "./support/factory.ts";
 import { checks, fires, implemented, poke, PR, SHA } from "./support/plan-flow.ts";
 

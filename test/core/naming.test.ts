@@ -5,8 +5,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
-import { readyCheck } from "../../src/core/dispatch.ts";
-import { ignoredReason, issueOfBranch, toTurnEvent } from "../../src/core/github.ts";
+import { readyCheck } from "../../src/dispatch/core/dispatch.ts";
+import { CI_CHECK_NAMES, ROUTINE_PR_AUTHOR } from "../../src/flow/core/rules.ts";
+import { ignoredReason, issueOfBranch, toTurnEvent } from "../../src/github/core/github.ts";
+import { prFact } from "../../src/github/core/pulls.ts";
 import {
   branchFor,
   claimBranch,
@@ -14,9 +16,7 @@ import {
   matchBranch,
   parseNaming,
   type Naming,
-} from "../../src/core/naming.ts";
-import { prFact } from "../../src/core/pulls.ts";
-import { CI_CHECK_NAMES, ROUTINE_PR_AUTHOR } from "../../src/core/rules.ts";
+} from "../../src/repository/core/naming.ts";
 
 const T = Date.UTC(2026, 11, 16, 1, 0, 0);
 const SHA = "a".repeat(40);

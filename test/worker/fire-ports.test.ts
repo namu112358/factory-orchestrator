@@ -7,10 +7,10 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { MAX_FIRE_FAILURES } from "../../src/core/dispatch.ts";
-import { FIRE_LEASE_MS } from "../../src/director.ts";
-import { portBookOf, portVarsOf } from "../../src/ports.ts";
-import { handleState } from "../../src/state.ts";
+import { FIRE_LEASE_MS } from "../../src/director/director.ts";
+import { MAX_FIRE_FAILURES } from "../../src/dispatch/core/dispatch.ts";
+import { portBookOf, portVarsOf } from "../../src/dispatch/ports.ts";
+import { handleState } from "../../src/telemetry/state.ts";
 import { clearRecords, count, Factory, rows } from "./support/factory.ts";
 import { FakeFire } from "./support/fake-fire.ts";
 

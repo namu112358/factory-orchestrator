@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { parseSignal, signalToTurnEvent } from "../../src/core/signal.ts";
+import { parseSignal, signalToTurnEvent } from "../../src/ingest/core/signal.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 const AT = "2026-12-15T01:02:03.456Z";

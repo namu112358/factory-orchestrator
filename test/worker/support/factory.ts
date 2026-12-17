@@ -21,28 +21,32 @@ import {
 import { env } from "cloudflare:workers";
 import { vi } from "vitest";
 
+import type { FireOutcome, FireResult } from "../../../src/director/contract.ts";
+import type { Delivery, Director } from "../../../src/director/director.ts";
 import type {
   FireRequest,
   LabelSync,
   ReadyRequest,
   StatusRequest,
   CommentRequest,
-} from "../../../src/core/dispatch.ts";
-import { AI_DEADLINE_MS } from "../../../src/core/rules.ts";
-import type { Action } from "../../../src/core/types.ts";
-import type { FireOutcome, FireResult } from "../../../src/director-contract.ts";
-import type { Delivery, Director } from "../../../src/director.ts";
+} from "../../../src/dispatch/core/dispatch.ts";
 import {
   FIRE_QUEUE_NAME,
   GITHUB_SYNC_QUEUE_NAME,
   handleFireBatch,
   handleGithubSyncBatch,
-} from "../../../src/dispatch.ts";
-import { forwardPendingSafely } from "../../../src/forward.ts";
-import { handleGithub, handleSignal } from "../../../src/ingest.ts";
-import { handleOtlpLogs, type OtlpEnv } from "../../../src/otlp.ts";
-import { recordReconcile, runReconcile, type ReconcileResult } from "../../../src/reconcile.ts";
-import { handleClaim, handleDone } from "../../../src/routine.ts";
+} from "../../../src/dispatch/dispatch.ts";
+import { handleClaim, handleDone } from "../../../src/dispatch/routine.ts";
+import { AI_DEADLINE_MS } from "../../../src/flow/core/rules.ts";
+import type { Action } from "../../../src/flow/core/types.ts";
+import { forwardPendingSafely } from "../../../src/ingest/forward.ts";
+import { handleGithub, handleSignal } from "../../../src/ingest/ingest.ts";
+import {
+  recordReconcile,
+  runReconcile,
+  type ReconcileResult,
+} from "../../../src/reconcile/reconcile.ts";
+import { handleOtlpLogs, type OtlpEnv } from "../../../src/telemetry/otlp.ts";
 import { FakeFire } from "./fake-fire.ts";
 import { FAKE_REPOSITORY, FakeGithub } from "./fake-github.ts";
 

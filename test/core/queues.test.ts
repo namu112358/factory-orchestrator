@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { queueKind } from "../../src/core/queues.ts";
+import { queueKind } from "../../src/repository/core/queues.ts";
 
 describe("queueKind", () => {
   it("今の名前（1 つめのリポジトリ）を見分ける", () => {

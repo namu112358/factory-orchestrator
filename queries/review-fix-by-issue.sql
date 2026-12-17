@@ -27,7 +27,7 @@
 --   3. 版の大きさは pull_request の出来事で分かったときだけ入る。NULL を 0 にせず（COALESCE しない）、分かった版の数を並べる。
 --   4. 直しの回は runs の job = 'fix' の回を数える（版の数 − 1 は人の push でも増えるので使わない）。
 --   5. CI の失敗は check_results の name = 'check' AND app_slug = 'github-actions' AND conclusion = 'failure' の行を、
---      pull_requests に repository・pr で結んで Issue を引く（src/core/rules.ts の CI_CHECK_NAMES と github-actions）。
+--      pull_requests に repository・pr で結んで Issue を引く（src/flow/core/rules.ts の CI_CHECK_NAMES と github-actions）。
 --      PR の無いチェック・Issue に結べない PR のチェックは数えない。
 WITH
 rounds AS (

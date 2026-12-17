@@ -10,8 +10,8 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import ignoredEvents from "../../queries/ignored-events.sql?raw";
-import { PERMISSION_CACHE_MS } from "../../src/core/rules.ts";
-import { PERMISSION_TIMEOUT_MS } from "../../src/ingest.ts";
+import { PERMISSION_CACHE_MS } from "../../src/flow/core/rules.ts";
+import { PERMISSION_TIMEOUT_MS } from "../../src/ingest/ingest.ts";
 import { clearRecords, Factory, MIN, rows } from "./support/factory.ts";
 import { fires, implemented, PR, SHA } from "./support/plan-flow.ts";
 

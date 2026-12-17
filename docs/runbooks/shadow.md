@@ -6,7 +6,7 @@
 
 ## 先に結論
 
-- 影の設定は `DIRECTOR_MODE` の 1 つだけです。`live` 以外の値・値が無いときは影です（`src/director.ts` の `isShadow`。`wrangler.jsonc` の既定は `shadow`）。新しい設定はありません。
+- 影の設定は `DIRECTOR_MODE` の 1 つだけです。`live` 以外の値・値が無いときは影です（`src/director/director.ts` の `isShadow`。`wrangler.jsonc` の既定は `shadow`）。新しい設定はありません。
 - 配り方は [repositories.md](../design/repositories.md) のとおりです。Worker・指揮（Durable Object）・Queues はリポジトリごと、D1 は共有します。
 - 影の間にしようとした書き込みは、`queries/shadow-writes.sql` で Issue・時刻・種類・中身として引けます。影の記録のために表・列は足していません（D1 の書き込みは、見直し 1 回あたり今と同じ）。
 - 書き込みありに替える条件は数で決めていません。人が突き合わせて決め、替える手順は [live.md](live.md) に従います。

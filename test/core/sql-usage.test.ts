@@ -1,10 +1,9 @@
 /**
- * 1 日の読み書きの行の数え（src/core/sql-usage.ts）と、毎時のまとめの 1 行（src/core/slack.ts の sqlUsageLine）。
+ * 1 日の読み書きの行の数え（src/d1/core/sql-usage.ts）と、毎時のまとめの 1 行（src/slack/core/slack.ts の sqlUsageLine）。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { digest, digestText, isSlackNotice, sqlUsageLine } from "../../src/core/slack.ts";
 import {
   DIRECTOR_OPS,
   DIRECTOR_USAGE_DEFAULTS,
@@ -16,7 +15,8 @@ import {
   usageDay,
   usageRatio,
   usageView,
-} from "../../src/core/sql-usage.ts";
+} from "../../src/d1/core/sql-usage.ts";
+import { digest, digestText, isSlackNotice, sqlUsageLine } from "../../src/slack/core/slack.ts";
 
 const REPO = "owner/repo";
 const T = Date.UTC(2026, 11, 16, 9);

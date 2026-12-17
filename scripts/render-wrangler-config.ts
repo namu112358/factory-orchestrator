@@ -19,7 +19,7 @@
  * - D1_DATABASE_NAME・D1_DATABASE_ID: d1_databases の DB
  * - QUEUE_PREFIX: キューの名前の頭（終わりの `-fire`・`-github-sync`・`-slack`・`-axiom` は wrangler.jsonc のまま）
  * - WORKER_VAR_<名前>: Worker の変数。WORKER_SECRET_<名前>: Worker の秘密の値（Secrets だけ）。
- *   どちらも src/core/env-names.ts の表にある名前だけ（GitHub の名前は GITHUB_ で始められないため、頭を付ける）。
+ *   どちらも src/repository/core/env-names.ts の表にある名前だけ（GitHub の名前は GITHUB_ で始められないため、頭を付ける）。
  *   表で hidden の変数も Secrets だけ（表の githubPlace）
  * - ROUTINE_FIRE_PORTS_BY_LOGIN: 人ごとの起動の口（Secrets だけ）。`{"<ログイン名>": [口の並び]}` を、
  *   人ごとの秘密の値 ROUTINE_FIRE_PORTS_<ログイン名> に分けて入れる
@@ -27,9 +27,14 @@
 import { writeFileSync, readFileSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 
-import { displayEnvName, envNameRow, FLAG_VALUES, githubPlace } from "../src/core/env-names.ts";
-import { login } from "../src/core/person.ts";
-import { portsVarName } from "../src/core/ports.ts";
+import { portsVarName } from "../src/dispatch/core/ports.ts";
+import { login } from "../src/flow/core/person.ts";
+import {
+  displayEnvName,
+  envNameRow,
+  FLAG_VALUES,
+  githubPlace,
+} from "../src/repository/core/env-names.ts";
 
 export const VAR_PREFIX = "WORKER_VAR_";
 export const SECRET_PREFIX = "WORKER_SECRET_";
@@ -89,7 +94,7 @@ export const DEPLOY_SET_VARS: ReadonlySet<string> = new Set(["GIT_SHA"]);
 /** 渡さなくてよい vars（wrangler.jsonc の値がそのまま使える。渡せばその値） */
 export const OPTIONAL_VARS: ReadonlySet<string> = new Set(["ROUTINE_FIRE_BETA", "GITHUB_API_URL"]);
 
-/** キューの名前の終わり。受け手は名前の終わりで見分ける（src/core/queues.ts）ので変えない */
+/** キューの名前の終わり。受け手は名前の終わりで見分ける（src/repository/core/queues.ts）ので変えない */
 export const QUEUE_SUFFIXES = ["-github-sync", "-fire", "-slack", "-axiom"] as const;
 
 const D1_BINDING = "DB";
@@ -346,7 +351,7 @@ export const renderConfig = (
     from(name, key);
   }
 
-  // wrangler.jsonc の vars に無い変数と、秘密の値。表（src/core/env-names.ts）にある名前だけを受ける
+  // wrangler.jsonc の vars に無い変数と、秘密の値。表（src/repository/core/env-names.ts）にある名前だけを受ける
   const secrets: Record<string, string> = {};
   for (const name of Object.keys(env).sort()) {
     const isVar = name.startsWith(VAR_PREFIX);
@@ -357,7 +362,7 @@ export const renderConfig = (
     const shown = shownName(name);
     const row = envNameRow(key);
     if (row === undefined) {
-      errors.push(`${shown} は表（src/core/env-names.ts）に無い名前（書き間違い？）`);
+      errors.push(`${shown} は表（src/repository/core/env-names.ts）に無い名前（書き間違い？）`);
     } else if (row.prefix) {
       errors.push(
         `${shown} は名前にログイン名が入り、配りのログに出る。${PORTS_BY_LOGIN} に、ログイン名を鍵にした JSON でまとめて置く（docs/design/routines.md）`,

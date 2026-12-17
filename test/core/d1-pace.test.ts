@@ -8,7 +8,7 @@ import {
   d1WriteRowsPerHour,
   DEFAULT_D1_WRITE_ROWS_PER_HOUR,
   HOUR_MS,
-} from "../../src/core/d1-pace.ts";
+} from "../../src/d1/core/d1-pace.ts";
 
 /** 時間帯の途中の時刻（10 時 15 分） */
 const T = 10 * HOUR_MS + 15 * 60_000;

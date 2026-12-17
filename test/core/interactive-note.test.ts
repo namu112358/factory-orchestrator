@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { isCommentRequest } from "../../src/core/dispatch.ts";
-import { interactiveNote, MAX_NOTE_LENGTH } from "../../src/core/interactive-note.ts";
+import { isCommentRequest } from "../../src/dispatch/core/dispatch.ts";
+import { interactiveNote, MAX_NOTE_LENGTH } from "../../src/flow/core/interactive-note.ts";
 
 describe("interactiveNote（refined-interactive の決まった文。Issue #332）", () => {
   it("人が進める形になったこと・implement:interactive の意味・自動に回すラベルを書く", () => {

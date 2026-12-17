@@ -211,8 +211,8 @@ describe("renderConfig", () => {
     assert.deepEqual(
       errorsOf({ ...FULL, WORKER_VAR_DIRECTR_MODE: "live", WORKER_SECRET_SIGNAL_KY: "x" }),
       [
-        "WORKER_SECRET_SIGNAL_KY は表（src/core/env-names.ts）に無い名前（書き間違い？）",
-        "WORKER_VAR_DIRECTR_MODE は表（src/core/env-names.ts）に無い名前（書き間違い？）",
+        "WORKER_SECRET_SIGNAL_KY は表（src/repository/core/env-names.ts）に無い名前（書き間違い？）",
+        "WORKER_VAR_DIRECTR_MODE は表（src/repository/core/env-names.ts）に無い名前（書き間違い？）",
       ],
     );
   });
@@ -339,7 +339,7 @@ describe("renderConfig", () => {
     ]);
     for (const bad of ["-a", "a-", "a_b", "a".repeat(40)])
       assert.equal(errorsFor(JSON.stringify({ [bad]: [] })).length, 1, bad);
-    // ログイン名の形は Worker と同じ判定（src/core/person.ts の login）。古いアカウントの `--` も受ける
+    // ログイン名の形は Worker と同じ判定（src/flow/core/person.ts の login）。古いアカウントの `--` も受ける
     for (const ok of ["a".repeat(39), "old--user"])
       assert.ok(
         renderConfig(base(), { ...FULL, ROUTINE_FIRE_PORTS_BY_LOGIN: JSON.stringify({ [ok]: [] }) })

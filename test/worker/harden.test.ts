@@ -14,8 +14,8 @@ import {
   PULLFROG_APP_SLUG,
   PULLFROG_CHECK_NAME,
   PULLFROG_REVIEWER,
-} from "../../src/core/rules.ts";
-import { handleState } from "../../src/state.ts";
+} from "../../src/flow/core/rules.ts";
+import { handleState } from "../../src/telemetry/state.ts";
 import {
   clearRecords,
   Factory,

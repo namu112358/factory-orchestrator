@@ -1,5 +1,5 @@
 /**
- * Worker が読む秘密の値・変数の名前の表と、足りない名前の判定（src/core/env-names.ts）
+ * Worker が読む秘密の値・変数の名前の表と、足りない名前の判定（src/repository/core/env-names.ts）
  */
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -17,7 +17,7 @@ import {
   missingEnv,
   presentEnvNames,
   type WorkerBinding,
-} from "../../src/core/env-names.ts";
+} from "../../src/repository/core/env-names.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const requiredNames = ENV_NAMES.filter((r) => r.need === "required" && !r.prefix).map(
@@ -284,13 +284,13 @@ describe("表とほかの所の突き合わせ", () => {
     for (const file of files) {
       const source = readFileSync(join(root, "src", file), "utf8");
       // env.X だけでなく、vars.X・record?.X・vars["X"]・(env as Record<string, unknown>)["X"] の形も拾う
-      // （src/naming.ts・src/ports.ts・src/core/plan-ledger.ts はこの形で読む）
+      // （src/repository/naming.ts・src/dispatch/ports.ts・src/director/core/plan-ledger.ts はこの形で読む）
       for (const m of source.matchAll(/\b[a-z][A-Za-z]*\??\.([A-Z][A-Z0-9_]{3,})\b/g))
         used.add(m[1]);
       for (const m of source.matchAll(/\["([A-Z][A-Z0-9_]{3,})"\]/g)) used.add(m[1]);
     }
     assert.ok(used.has("PLAN_CONFLICT_RECHECK_MS"), "vars.<名前> の形も拾えている");
-    // 表に入れない名前: 古い設定の有無を見るだけの ROUTINE_FIRE_PORTS（src/ports.ts）
+    // 表に入れない名前: 古い設定の有無を見るだけの ROUTINE_FIRE_PORTS（src/dispatch/ports.ts）
     const ignored = new Set(["ROUTINE_FIRE_PORTS"]);
     const unknown = [...used]
       .filter((n) => !bindings.has(n) && !ignored.has(n) && !isKnownEnvName(n))

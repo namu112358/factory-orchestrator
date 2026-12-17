@@ -19,7 +19,7 @@ D1 は作りません（共有の 1 つ。[repositories.md](../design/repositori
 2. **D1 の形を確かめる**: 2 つめのリポジトリを配る前に済ませておくマイグレーション（`0025`・`0031`）は、[repositories.md](../design/repositories.md) の「当てる順」にあります。
 3. **GitHub の環境と値（人）**: [deploy.md](deploy.md) の「初めて入れる」の 2 に従い、Worker の GitHub の環境を作り、配りの値と Worker の値（`WORKER_SECRET_<名前>`・`WORKER_VAR_<名前>`）を置きます。どの値を置くかは [repositories.md](../design/repositories.md) の「環境に置く値」「秘密の値」です。
 4. **キューを作る（スクリプト）**: 下の「スクリプトで作る」を、まず dry-run で流し、`--apply` で作ります。この段で、ラベルと Webhook も一緒に作れます。Webhook の秘密の値がまだ無ければ、Webhook だけ後（6 で配った後）で、もう一度流して作ります。
-5. **配る Worker に並べる（人）**: 環境の名前を、リポジトリの変数 `DEPLOY_ENVIRONMENTS` に足します。配りは、必ず要る秘密の値が環境に無いと止まります（名前・要るかどうか・用途は `src/core/env-names.ts` の表 1 か所）。
+5. **配る Worker に並べる（人）**: 環境の名前を、リポジトリの変数 `DEPLOY_ENVIRONMENTS` に足します。配りは、必ず要る秘密の値が環境に無いと止まります（名前・要るかどうか・用途は `src/repository/core/env-names.ts` の表 1 か所）。
 6. **配る（人）**: [deploy.md](deploy.md) の「起動する」で、`only` にこの環境の名前を入れて Deploy を流します。エージェントは配りません。配った後、鍵のある `GET /state` の `missingEnv` で、足りない名前が無いことを確かめます（`required` が空なら、必ず要るものはそろっています）。その後は、版を出したときに、並べた Worker すべてに配ります。
 7. **Webhook を作る（スクリプト）**: 4 で作っていなければ、Worker の環境に置いたのと同じ `GITHUB_WEBHOOK_SECRET` を手元の環境変数に置いて、`--apply` でもう一度流します。
 8. **Routine とクラウドの環境（人）**: Routine の環境の `FACTORY_WORKER_URL`・`FACTORY_SIGNAL_URL`・鍵・OpenTelemetry の送り先を、この Worker に向けます（[repositories.md](../design/repositories.md) の「Webhook と Routine の環境」・[routines.md](../design/routines.md)）。
@@ -52,13 +52,13 @@ node --experimental-strip-types scripts/provision-repository.ts \
 
 - 値は、引数の代わりに環境変数 `PROVISION_REPOSITORY`・`QUEUE_PREFIX`・`WORKER_PUBLIC_URL`・`CLOUDFLARE_ACCOUNT_ID` でも渡せます。欠けたら、何も読まずに止まります。
 - 作るもの:
-  - キュー: `<頭>-github-sync`・`<頭>-fire`・`<頭>-slack`・`<頭>-axiom`（名前の終わりは `src/core/queues.ts` から取る）。
-  - ラベル: `src/core/labels.ts` の `LABEL_SPECS`（色と説明は `src/core/flow.json` の `labels`）。
+  - キュー: `<頭>-github-sync`・`<頭>-fire`・`<頭>-slack`・`<頭>-axiom`（名前の終わりは `src/repository/core/queues.ts` から取る）。
+  - ラベル: `src/flow/core/labels.ts` の `LABEL_SPECS`（色と説明は `src/flow/core/flow.json` の `labels`）。
   - Webhook: 送り先 `<Worker の URL>/github`・Content type `json`・出来事は Issues・Pull requests・Pull request reviews・Issue comments・Check runs・Check suites（README の「GitHub の Webhook を置く」と同じ）。今ある Webhook は送り先の URL で見分けます。
 - 何度流しても同じ結果になります。あるものは作り直しません。ラベルの色・説明がずれていれば、dry-run で出し、`--apply` で直します（`PATCH`）。
 - Webhook がずれている（出来事・Content type・止まっている）ときは、出すだけで直しません。GitHub の画面で人が直します。今ある Webhook・ラベルは消しません。
 - `--apply` で Webhook を作る必要があるのに `GITHUB_WEBHOOK_SECRET` が無ければ、Webhook だけ作らずに理由を出します（キューとラベルは作ります）。
-- 判定（あるべき一式と、今あるものとの差分）は `src/core/provision.ts` にあります。
+- 判定（あるべき一式と、今あるものとの差分）は `src/repository/core/provision.ts` にあります。
 
 | 終わりの値 | 意味                                                                           |
 | ---------- | ------------------------------------------------------------------------------ |

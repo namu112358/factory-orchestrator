@@ -18,7 +18,7 @@ Issue #320 の元の本文の表です。この段で作るのは「Axiom」の�
 ## 流れ
 
 1. 受け口は、今までどおり記録を D1 に書き、生存の印を指揮へ渡します。
-2. 設定があれば、受けた OTLP の JSON をキュー（名前の終わりが `-axiom`。1 つめのリポジトリでは `routines-metrics-axiom`）に入れます（`src/axiom.ts` の `enqueueAxiom`）。
+2. 設定があれば、受けた OTLP の JSON をキュー（名前の終わりが `-axiom`。1 つめのリポジトリでは `routines-metrics-axiom`）に入れます（`src/telemetry/axiom.ts` の `enqueueAxiom`）。
    - resource に `factory.issue`・`factory.round` が無ければ、resource と記録の `session.id`・`ccr.session.id` で指揮に回を聞き（`sessionRun`。生存の印と同じ）、分かった回がちょうど 1 つなら、resource の属性に `factory.issue`・`factory.round` を文字列で足します。聞けない・分からない・違う回が混じるときは足さずに送ります。どちらかが既にある resource は、そのままです。
    - キューの 1 件の上限（128KB）に収まるよう、本文が 120,000 バイトを超えたら、記録の件数で分けて複数の件に入れます（resource・scope の形は保つ。メトリクスは 1 つのメトリクスを 1 件の記録として数える）。1 件の記録だけで上限を超えるものは送らず、数えます（`tooLarge`）。
    - 本文は UTF-8 のバイト列にして、`contentType: "v8"` で入れます（文字列で入れると、日本語が混じったときにキューが 1 字 2 バイトで数えるため）。
@@ -32,8 +32,8 @@ Issue #320 の元の本文の表です。この段で作るのは「Axiom」の�
 | メトリクス | `https://<AXIOM_DOMAIN>/v1/metrics` | `x-axiom-metrics-dataset` |
 
 - ヘッダーは `Authorization: Bearer <AXIOM_TOKEN>`・`Content-Type: application/json` と、上のデータセットのヘッダーです。
-- 2xx は送れた（`sent`）。429・5xx・届かないときは、30 秒・60 秒…と倍の間をおき（10 分で止める）、キューの `max_retries`（5。`src/core/axiom.ts` の `AXIOM_MAX_RETRIES` と合わせる）まで受け直します。上限で諦めて数えます（`gaveUp`）。429 以外の 4xx（認証・データセット・形式の誤り）は、受け直さずに諦めます。
-- 判定（分け方・属性の足し方・受け直すか・送り先とヘッダー）は `src/core/axiom.ts`、テストは `test/core/axiom.test.ts`・`test/worker/axiom.test.ts` です。
+- 2xx は送れた（`sent`）。429・5xx・届かないときは、30 秒・60 秒…と倍の間をおき（10 分で止める）、キューの `max_retries`（5。`src/telemetry/core/axiom.ts` の `AXIOM_MAX_RETRIES` と合わせる）まで受け直します。上限で諦めて数えます（`gaveUp`）。429 以外の 4xx（認証・データセット・形式の誤り）は、受け直さずに諦めます。
+- 判定（分け方・属性の足し方・受け直すか・送り先とヘッダー）は `src/telemetry/core/axiom.ts`、テストは `test/core/axiom.test.ts`・`test/worker/axiom.test.ts` です。
 
 ### 送る形式（JSON）
 

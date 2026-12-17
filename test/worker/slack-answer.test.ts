@@ -6,13 +6,13 @@ import { createExecutionContext, createMessageBatch, getQueueResult } from "clou
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { questionMark } from "../../src/core/questions.ts";
-import { ANSWER_ACTION_ID } from "../../src/core/slack-action.ts";
-import { ANSWER_CALLBACK_ID, type SlackAnswer } from "../../src/core/slack-answer.ts";
-import { GITHUB_SYNC_QUEUE_NAME, handleGithubSyncBatch } from "../../src/dispatch.ts";
-import { handleSlackRequest } from "../../src/slack-action.ts";
-import { SLACK_VIEWS_OPEN_URL, SLACK_VIEWS_UPDATE_URL } from "../../src/slack-answer.ts";
-import type { SlackActionEnv } from "../../src/slack-edge.ts";
+import { GITHUB_SYNC_QUEUE_NAME, handleGithubSyncBatch } from "../../src/dispatch/dispatch.ts";
+import { questionMark } from "../../src/slack/core/questions.ts";
+import { ANSWER_ACTION_ID } from "../../src/slack/core/slack-action.ts";
+import { ANSWER_CALLBACK_ID, type SlackAnswer } from "../../src/slack/core/slack-answer.ts";
+import { handleSlackRequest } from "../../src/slack/slack-action.ts";
+import { SLACK_VIEWS_OPEN_URL, SLACK_VIEWS_UPDATE_URL } from "../../src/slack/slack-answer.ts";
+import type { SlackActionEnv } from "../../src/slack/slack-edge.ts";
 import { FakeGithub } from "./support/fake-github.ts";
 
 const SECRET = "test-slack-signing-secret";
