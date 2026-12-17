@@ -9,7 +9,10 @@ import { finiteNumber, intAtLeast, nonEmptyText, positiveInt, record } from "./s
 import { usageAlerts } from "./sql-usage.ts";
 import type { IssueState } from "./types.ts";
 
-/** 文面には、Issue の番号・題・人の番の理由・Issue と PR の URL だけを入れる（本文・コードは入れない）。DM の URL はリンクのボタンに置く。 */
+/**
+ * 文面には、Issue の番号・題・人の番の理由・Issue と PR の URL だけを入れる（本文・コードは入れない）。DM の URL はリンクのボタンに置く。
+ * 例外は、答え待ちの人の番の DM と再通知に出す問いの文（送るときに GitHub から読み、D1・指揮には残さない）。
+ */
 
 /** approval は人の番の理由ではない（番は外の番のまま） */
 export const HUMAN_REASONS = [
@@ -140,6 +143,8 @@ export type DmInput = {
   reason: HumanReason;
   pr: number | null;
   remind?: boolean;
+  /** 問いを書いたコメントの文（逃がす前）。読めなかったときは持たない */
+  question?: string;
 };
 
 const dmLines = (input: DmInput): string[] => {
@@ -177,10 +182,57 @@ const linkButton = (text: string, url: string): LinkButton => ({
 export function dmBlocks(input: DmInput): DmBlock[] {
   const buttons = [linkButton("Issue を開く", issueUrl(input.repository, input.issue))];
   if (input.pr !== null) buttons.push(linkButton("PR を開く", pullUrl(input.repository, input.pr)));
+  const question = input.question === undefined ? null : questionText(input.question);
   return [
     { type: "section", text: { type: "mrkdwn", text: dmText(input) } },
+    ...(question === null
+      ? []
+      : [{ type: "section" as const, text: { type: "mrkdwn" as const, text: question } }]),
     { type: "actions", elements: buttons },
   ];
+}
+
+/** Slack の section の文の上限 */
+export const MAX_SECTION_TEXT = 3000;
+
+export const QUESTION_HEAD = "*問い*（Issue のコメント）\n";
+export const QUESTION_MORE = "\n…（続きは Issue）";
+
+/**
+ * 問いの文を、逃がした後の長さで区画の上限（見出しと「続きは Issue」を含む）に収める。空なら null。
+ * 切る位置は逃がす前の文の文字（サロゲートの組を割らない）で決めるので、`&amp;` やリンクの途中では切れない
+ */
+export function questionText(body: string): string | null {
+  const raw = body.trim();
+  if (raw.length === 0) return null;
+  const whole = escapeSlack(raw);
+  if (QUESTION_HEAD.length + whole.length <= MAX_SECTION_TEXT) return QUESTION_HEAD + whole;
+  const room = MAX_SECTION_TEXT - QUESTION_HEAD.length - QUESTION_MORE.length;
+  let kept = "";
+  for (const ch of raw) {
+    const next = escapeSlack(ch);
+    if (kept.length + next.length > room) break;
+    kept += next;
+  }
+  return QUESTION_HEAD + kept.trimEnd() + QUESTION_MORE;
+}
+
+/**
+ * `GET /repos/{owner}/{repo}/issues/comments/{id}` の答えから文を読む。`issue_url` がそのリポジトリのその Issue でなければ
+ * null（別の Issue・PR・リポジトリのコメントを出さない）。リポジトリの名前は大文字と小文字を区別しない
+ */
+export function commentBody(json: unknown, repository: string, issue: number): string | null {
+  const r = obj(json);
+  const url = r?.["issue_url"];
+  const body = r?.["body"];
+  if (typeof url !== "string" || typeof body !== "string") return null;
+  let path: string;
+  try {
+    path = new URL(url).pathname;
+  } catch {
+    return null;
+  }
+  return path.toLowerCase() === `/repos/${repository}/issues/${issue}`.toLowerCase() ? body : null;
 }
 
 /** Slack の日時の書き方で、読む人の時間帯で出す（読めない所では UTC の時刻を出す） */
@@ -508,6 +560,8 @@ const DmNoticeSchema = record({
   reason: v.picklist(HUMAN_REASONS),
   pr: v.nullable(positiveInt),
   remind: v.optional(v.literal(true)),
+  /** 理由が answer のときだけ。問いを書いたコメントの番号（文は持たない） */
+  commentId: v.optional(positiveInt),
 });
 
 const DigestNoticeSchema = v.pipe(
