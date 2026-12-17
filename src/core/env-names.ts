@@ -2,6 +2,7 @@
  * Worker が読む秘密の値・変数の名前の表と、足りない名前の判定（Issue #323）。
  * 新しいリポジトリへ配るときに、入れ忘れた秘密の値が分かるようにするための 1 か所の表。
  * 判定は `GET /state` の `missingEnv` に出る（名前だけ。値は出さない。src/state.ts）。
+ * 秘密の値だけの判定（missingSecrets）は、配りのワークフローの関門に使う（Issue #350。scripts/check-worker-secrets.ts）。
  * バインディング（DB・DIRECTOR・Queue）は表に入れない。
  * `required` の秘密の値は、wrangler.jsonc の `secrets.required` と同じ（test/core/env-names.test.ts で縛る）。
  * `src/` の `env.<名前>` は、すべてこの表にある（同じテストで縛る）。
@@ -248,11 +249,62 @@ export function presentEnvNames(env: Readonly<Record<string, unknown>>): Set<str
  * 前置きの行は判定に使わない。どちらも名前の順
  */
 export function missingEnv(present: ReadonlySet<string>): MissingEnv {
+  return missingOf(ENV_NAMES, present);
+}
+
+/**
+ * 足りない秘密の値を返す（配りのワークフローの関門。Issue #350）。present: Worker にある秘密の値の名前
+ * （secretNamesOfList で作る）。表の秘密の値（`kind: "secret"`）だけを見る。変数は判定しない
+ * （`wrangler secret list` に出ないため。wrangler.jsonc の vars は配りの設定のファイルを作る道具が確かめる）。
+ * 前置きの行は使わない。どちらも名前の順
+ */
+export function missingSecrets(present: ReadonlySet<string>): MissingEnv {
+  return missingOf(
+    ENV_NAMES.filter((row) => row.kind === "secret"),
+    present,
+  );
+}
+
+function missingOf(rows: readonly EnvName[], present: ReadonlySet<string>): MissingEnv {
   const required: string[] = [];
   const optional: string[] = [];
-  for (const row of ENV_NAMES) {
+  for (const row of rows) {
     if (row.prefix || present.has(row.name)) continue;
     (row.need === "required" ? required : optional).push(row.name);
   }
   return { required: required.sort(), optional: optional.sort() };
+}
+
+/**
+ * `wrangler secret list --format json` の答え（`[{ "name": "…", "type": "secret_text" }, …]`）から、
+ * 秘密の値の名前の集合を作る（Issue #350）。答えに値は入っていない。名前のほかの項目は読まない。
+ * 答えの前に JSON でない行（警告など）があれば、`[` で始まる最初の行から読む。
+ * 形が違う（配列でない・名前の無い要素がある）なら null（読めない）
+ */
+export function secretNamesOfList(text: string): Set<string> | null {
+  const parsed = parseJsonArray(text);
+  if (parsed === null) return null;
+  const names = new Set<string>();
+  for (const item of parsed) {
+    if (typeof item !== "object" || item === null) return null;
+    const name: unknown = (item as { name?: unknown }).name;
+    if (typeof name !== "string" || name.trim() === "") return null;
+    names.add(name);
+  }
+  return names;
+}
+
+function parseJsonArray(text: string): unknown[] | null {
+  const tryParse = (s: string): unknown[] | null => {
+    try {
+      const v: unknown = JSON.parse(s);
+      return Array.isArray(v) ? v : null;
+    } catch {
+      return null;
+    }
+  };
+  const whole = tryParse(text);
+  if (whole !== null) return whole;
+  const start = text.search(/^\[/m);
+  return start > 0 ? tryParse(text.slice(start)) : null;
 }
