@@ -3437,7 +3437,18 @@ function runPatch(record: OutboxRecord): RunPatch | null {
         outcome: record.outcome,
       };
     }
-    default: {
+    case "approval-enter":
+    case "approval-leave":
+    case "check":
+    case "d1":
+    case "fire-attempt":
+    case "notice":
+    case "plan-review":
+    case "pull":
+    case "rest-notice":
+    case "review":
+    case "revision":
+    case "transition": {
       return null;
     }
   }
