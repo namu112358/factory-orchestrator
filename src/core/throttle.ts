@@ -6,7 +6,7 @@
 import { usageDay, usageRatio } from "./sql-usage.ts";
 
 /** 溜め置きの上限の既定は、指揮の 1 日の書き込みの上限に対するこの割合 */
-export const OUTBOX_LIMIT_RATIO = 0.1;
+const OUTBOX_LIMIT_RATIO = 0.1;
 
 /** 今日の書き込みの、上限に対する割合。毎時のまとめの alertRatio 0.8 より上にする */
 export const THROTTLE_RATIO_DEFAULT = 0.9;

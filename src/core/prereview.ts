@@ -4,7 +4,7 @@ import { intAtLeast, record } from "./schema.ts";
 
 export type PreReviewResult = "passed" | "skipped" | "gave-up";
 
-export const PRE_REVIEW_RESULTS: readonly PreReviewResult[] = ["passed", "skipped", "gave-up"];
+const PRE_REVIEW_RESULTS: readonly PreReviewResult[] = ["passed", "skipped", "gave-up"];
 
 /** 回数の上限（これより大きい値は、形が合わないとして捨てる）。手順では 3 回で止めるので、十分に大きく取る */
 export const MAX_PRE_REVIEW_ROUNDS = 100;

@@ -83,8 +83,6 @@ export const MAX_FIRE_FAILURES = 5;
 
 export const MAX_BACKOFF_SECONDS = 15 * 60;
 
-export const MAX_FIRE_TEXT = 65_536;
-
 const asRecord = (x: unknown): Record<string, unknown> | null =>
   typeof x === "object" && x !== null && !Array.isArray(x) ? (x as Record<string, unknown>) : null;
 

@@ -42,9 +42,9 @@ export type Current = {
   webhooks: readonly CurrentWebhook[];
 };
 
-export type LabelDrift = { spec: LabelSpec; current: CurrentLabel };
+type LabelDrift = { spec: LabelSpec; current: CurrentLabel };
 
-export type WebhookDiff =
+type WebhookDiff =
   | { state: "create"; spec: WebhookSpec }
   | { state: "ok"; id: number }
   | { state: "drift"; id: number; problems: string[] };

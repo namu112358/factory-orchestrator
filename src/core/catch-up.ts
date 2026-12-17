@@ -54,7 +54,7 @@ const obj = (v: unknown): Json | null =>
   typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Json) : null;
 
 /** Webhook の config.url の道がこれで終わるものを探す */
-export const INGEST_PATH = "/github";
+const INGEST_PATH = "/github";
 
 /** `GET /repos/{owner}/{repo}/hooks` の答えを読む */
 export function findHookId(json: unknown): { id: number } | { failure: "not-found" | "ambiguous" } {
