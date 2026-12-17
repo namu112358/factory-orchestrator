@@ -105,6 +105,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
           waits: [{ issue: 2722, run: 1, wait: { until: 5, port: "default" } }],
         }),
         firePorts: async () => [],
+        fireAccounts: async () => [],
         d1Status: async () => ({ failing: false }),
         sqlUsage: async () => ({ day: "1970-01-01" }),
         ...overrides,
@@ -119,7 +120,10 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
     expect(Object.keys(body)).toEqual([
       "plan",
       "ports",
+      "accountRests",
       "firePorts",
+      "fireAccounts",
+      "firePortOrder",
       "d1",
       "sqlUsage",
       "d1Writes",
@@ -127,6 +131,8 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
     ]);
     expect(body.unavailable).toEqual([]);
     expect(body.plan).toEqual([{ issue: 2722, run: 1, fireWait: { until: 5, port: "default" } }]);
+    // 前の版の指揮の fireLimits は accountRests を返さない（Issue #308）。そのときは空の配列
+    expect(body.accountRests).toEqual([]);
   });
 
   it("firePorts が「関数が無い」で落ちたら、200 を返し、firePorts を抜いて unavailable に入れる", async () => {
@@ -138,6 +144,9 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
     expect(Object.keys(body)).toEqual([
       "plan",
       "ports",
+      "accountRests",
+      "fireAccounts",
+      "firePortOrder",
       "d1",
       "sqlUsage",
       "d1Writes",
@@ -154,11 +163,23 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
     expect(Object.keys(body)).toEqual([
       "plan",
       "ports",
+      "accountRests",
       "firePorts",
+      "fireAccounts",
+      "firePortOrder",
       "d1",
       "d1Writes",
       "unavailable",
     ]);
+  });
+
+  it("fireAccounts（後から足した関数。Issue #306）が「関数が無い」で落ちたら、fireAccounts を抜いて unavailable に入れる（firePortOrder は出す）", async () => {
+    const response = await handleState(request(), directorWith({ fireAccounts: missing }));
+    expect(response.status).toBe(200);
+    const body = await response.json<Record<string, unknown>>();
+    expect("fireAccounts" in body).toBe(false);
+    expect(body.unavailable).toEqual(["fireAccounts"]);
+    expect(body.firePortOrder).toBe("first");
   });
 
   it("fireLimits が「関数が無い」で落ちたら、ports を抜き、plan の各行の fireWait は null", async () => {
@@ -166,6 +187,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
     expect(response.status).toBe(200);
     const body = await response.json<Record<string, unknown>>();
     expect("ports" in body).toBe(false);
+    expect("accountRests" in body).toBe(false);
     expect(body.unavailable).toEqual(["ports"]);
     expect(body.plan).toEqual([{ issue: 2722, run: 1, fireWait: null }]);
   });

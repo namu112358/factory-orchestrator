@@ -6,6 +6,8 @@
  * 登録の無い人は、既定の口の並び（ROUTINE_FIRE_URL・ROUTINE_FIRE_TOKEN を 1 つめに、ROUTINE_FIRE_PORTS_DEFAULT を後ろに）で起動する。
  * 人の口がどれも使えなくても、既定の口には移らない（ほかの人のアカウントで起動しない）。どの口も無ければ、起動せずに人の番にする。
  * 口の並びは、種類（refine: リファインメント・implement: 実装・直し・レビューの起こし直し）ごとにも書ける（Issue #129）。
+ * 口の 1 組ごとに、任意の `account`（設定で付ける短いアカウントの名前。Issue #306・#308）を書ける。使用量の上限で休んだアカウントの
+ * 口を飛ばすのに使う（core/account-rest.ts）。
  * 枠: WIP_LIMIT_PER_OWNER（人ごとの作業中の上限。既定 3）・WIP_LIMIT_TOTAL（全体の作業中の上限。既定は無し）。
  *
  * core は環境変数を読まない。Worker（src/ports.ts）が文字列を渡し、できた値を指揮と起動の受け手に渡す。
@@ -20,9 +22,16 @@ export type RoutinePort = { url: string; token: string };
 
 /**
  * 並びの中の 1 つの口。index: 値（JSON）の中の位置（0 から。既定の口の並びは ROUTINE_FIRE_URL が 0、控えの 1 番めが 1）。
- * 口の名前の番号（`#<index + 1>`）はこの位置から作るので、形の合わない口を飛ばしても、D1 の番号と JSON の中の位置がずれない
+ * 口の名前の番号（`#<index + 1>`）はこの位置から作るので、形の合わない口を飛ばしても、D1 の番号と JSON の中の位置がずれない。
+ * account: 口のアカウントの名前（Issue #306・#308。書いていない・形が合わない口には無い）
  */
-export type PortSlot = { index: number; port: RoutinePort };
+export type PortSlot = { index: number; port: RoutinePort; account?: string };
+
+/**
+ * 口のアカウントの名前（Issue #306）。設定で付ける短い名前（実物のアカウント名ではない）。英数字で始まる、英数字・`-`・`_` の 1 から 32 文字。
+ * 同じ名前の口は、起動の回数をアカウントの段（FIRE_LIMIT_PER_ACCOUNT）で合わせて数える
+ */
+export const ACCOUNT_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
 
 /**
  * 口の種類（Issue #129）。refine: リファインメント（仕事 refine）・implement: 実装・直し・レビューの起こし直し
@@ -118,16 +127,26 @@ function fireUrl(v: unknown): string | null {
   }
 }
 
+/** 1 組の値をオブジェクトとして読む（オブジェクトでなければ null） */
+const entryOf = (v: unknown): Record<string, unknown> | null =>
+  typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+
 /** 1 つの口の形（url は https・token は空でない）。合わなければ null */
 function routinePort(v: unknown): RoutinePort | null {
-  const entry =
-    typeof v === "object" && v !== null && !Array.isArray(v)
-      ? (v as Record<string, unknown>)
-      : null;
+  const entry = entryOf(v);
   const url = fireUrl(entry?.["url"]);
   const token = entry?.["token"];
   if (url === null || typeof token !== "string" || token.trim() === "") return null;
   return { url, token: token.trim() };
+}
+
+/**
+ * 1 組の値の `account`（Issue #306）。無ければ undefined・形の合わない名前は null（「名前無し」として扱い、設定の誤りにする）
+ */
+function accountOf(v: unknown): string | null | undefined {
+  const raw = entryOf(v)?.["account"];
+  if (raw === undefined) return undefined;
+  return typeof raw === "string" && ACCOUNT_NAME.test(raw) ? raw : null;
 }
 
 /**
@@ -156,7 +175,12 @@ function parseItems(
       problems.push(`${what}の ${i + 1} 番めの口の形が合いません`);
       return;
     }
-    slots.push({ index, port });
+    const account = accountOf(item);
+    if (account === null) {
+      // 名前そのものは記録に出さない。口は使い、アカウントの段では数えない
+      problems.push(`${what}の ${i + 1} 番めの口のアカウントの名前の形が合いません`);
+    }
+    slots.push(typeof account === "string" ? { index, port, account } : { index, port });
   });
   return { slots, problems };
 }
@@ -172,6 +196,7 @@ function isKindForm(v: unknown): v is Partial<Record<PortKind, unknown>> {
  * 口の値を読む。形は 3 つ:
  * - 並び `[{ "url": "https://…/fire", "token": "…" }, …]`・1 組だけ `{ "url": …, "token": … }`: 種類を分けない（shared）
  * - 種類ごとの並び `{ "refine": [...], "implement": [...] }`（Issue #129。片方だけでもよい。各種類も 1 組だけで書ける）
+ * 1 組ごとに、任意の `account`（アカウントの名前。Issue #306）を書ける。形の合わない名前は名前無しにし、problems に理由を残す。
  * 上限は並びごと（種類ごと）に数える。sharedOffset: 種類を分けない並びの 1 番めの位置（既定の控えは 1）。
  * JSON として読めなければ、種類を分けない空の並び（使える口が無い）にする
  */
@@ -309,17 +334,110 @@ export function candidatePorts(owner: string | null, job: Job, book: PortBook): 
   return slots.map(({ index }) => formatPort({ owner: who, kind, index }));
 }
 
-/** 口の名前から、起動の URL とトークンを引く（無ければ null） */
-export function portOf(port: string, book: PortBook): RoutinePort | null {
+/** 口の名前 → アカウントの名前の引き（Issue #306）。アカウントの名前の無い口は入れない */
+export type PortAccounts = ReadonlyMap<string, string>;
+
+/**
+ * 口の帳面から、口の名前 → アカウントの名前の引きを作る（人の口も既定の口も。種類ごとの並びの口も）。
+ * 口の名前は candidatePorts と同じ形（formatPort）
+ */
+export function portAccounts(book: PortBook): PortAccounts {
+  const accounts = new Map<string, string>();
+  const add = (owner: string | null, set: PortSet) => {
+    const lists: [PortKind | null, readonly PortSlot[] | null | undefined][] = [
+      [null, set.shared],
+      ...PORT_KINDS.map((k): [PortKind, readonly PortSlot[] | undefined] => [k, set.kinds[k]]),
+    ];
+    for (const [kind, slots] of lists) {
+      for (const slot of slots ?? []) {
+        if (slot.account !== undefined)
+          accounts.set(formatPort({ owner, kind, index: slot.index }), slot.account);
+      }
+    }
+  };
+  for (const [owner, set] of book.people) add(owner, set);
+  add(null, book.fallback);
+  return accounts;
+}
+
+/**
+ * 持ち主の口の帳面にあるアカウント（Issue #326）。owner: 小文字のログイン名（既定の口は null。account_rests の owner と同じ形）。
+ * 仕事の種類ごとに試す並び（種類の並びがあればそれ、無ければ種類を分けない並び）の口を集める（重ねない）。
+ * account を書いていない口は null として入れる（その口は休みにならない）。登録の無い持ち主は空
+ */
+export function ownerAccounts(owner: string | null, book: PortBook): (string | null)[] {
+  const set = owner === null ? book.fallback : book.people.get(owner);
+  if (set === undefined) return [];
+  const seen = new Set<string>();
+  const accounts: (string | null)[] = [];
+  for (const kind of PORT_KINDS) {
+    const { kind: listKind, slots } = listFor(set, kind);
+    for (const slot of slots) {
+      const name = formatPort({ owner, kind: listKind, index: slot.index });
+      if (seen.has(name)) continue;
+      seen.add(name);
+      accounts.push(slot.account ?? null);
+    }
+  }
+  return accounts;
+}
+
+/** 口の名前から、帳面の中の口を引く（無ければ null） */
+function slotOf(port: string, book: PortBook): PortSlot | null {
   const ref = parsePort(port);
   if (ref === null) return null;
   const set = ref.owner === null ? book.fallback : book.people.get(ref.owner);
   const list = set === undefined ? undefined : ref.kind === null ? set.shared : set.kinds[ref.kind];
-  return list?.find((slot) => slot.index === ref.index)?.port ?? null;
+  return list?.find((slot) => slot.index === ref.index) ?? null;
+}
+
+/** 口の名前から、起動の URL とトークンを引く（無ければ null） */
+export function portOf(port: string, book: PortBook): RoutinePort | null {
+  return slotOf(port, book)?.port ?? null;
 }
 
 /**
- * 次に呼ぶ口。go: その口を呼ぶ・wait: どの口も起動の上限（429）で待っている（until にいちばん早く空く）・
+ * 口のアカウント（Issue #308）。owner: 口の持ち主（小文字のログイン名。既定の口は null）・account: アカウントの名前。
+ * アカウントの休みは、この 2 つの組ごとに持つ（ほかの人の同じ名前のアカウントとは混ぜない）
+ */
+export type PortAccount = { owner: string | null; account: string };
+
+/** 口の名前から、その口のアカウントを引く（account を書いていない口・帳面に無い口は null） */
+export function portAccount(port: string, book: PortBook): PortAccount | null {
+  const ref = parsePort(port);
+  const account = slotOf(port, book)?.account;
+  if (ref === null || account === undefined) return null;
+  return { owner: ref.owner, account };
+}
+
+/** アカウントの休み（Issue #308）。until: 休みの終わりの時刻（過ぎたら、そのアカウントの口を試す） */
+export type AccountRest = PortAccount & { until: number };
+
+/**
+ * 試す口のうち、休みのアカウントの口と、休みの終わりの時刻（口の名前 → 時刻。Issue #308）。休みの終わりを過ぎた
+ * アカウントの口・account を書いていない口は入れない（今の動き）。pickPort の resting に渡す
+ */
+export function restingPorts(
+  candidates: readonly string[],
+  book: PortBook,
+  rests: readonly AccountRest[],
+  now: number,
+): Map<string, number> {
+  const resting = new Map<string, number>();
+  for (const port of candidates) {
+    const acc = portAccount(port, book);
+    if (acc === null) continue;
+    const rest = rests.find(
+      (r) => r.owner === acc.owner && r.account === acc.account && r.until > now,
+    );
+    if (rest !== undefined) resting.set(port, rest.until);
+  }
+  return resting;
+}
+
+/**
+ * 次に呼ぶ口。go: その口を呼ぶ・wait: どの口も起動の上限（429）かアカウントの休み（Issue #308）で待っている
+ * （until にいちばん早く空く）・
  * none: どの口も使えない（やり直しても無駄な答え・続く 5xx で使い切った。人の番にする）
  */
 export type PortPick =
@@ -328,19 +446,23 @@ export type PortPick =
   | { kind: "none" };
 
 /**
- * 試す順に見て、使い切っていない（spent に無い）・上限で待っていない（limited に無い）最初の口を選ぶ。
- * limited は、口の名前 → 待つ終わりの時刻（まだ過ぎていないものだけ）
+ * 試す順に見て、使い切っていない（spent に無い）・上限で待っていない（limited に無い）・休みのアカウントの口でない
+ * （resting に無い。Issue #308）最初の口を選ぶ。limited・resting は、口の名前 → 待つ終わりの時刻（まだ過ぎていないものだけ）。
+ * 休みが解ければ resting から外れるので、並びの先頭（1 つめのアカウント）の口に戻る
  */
 export function pickPort(
   candidates: readonly string[],
   spent: ReadonlySet<string>,
   limited: ReadonlyMap<string, number>,
+  resting: ReadonlyMap<string, number> = new Map(),
 ): PortPick {
   let until: number | null = null;
   for (const port of candidates) {
     if (spent.has(port)) continue;
-    const t = limited.get(port);
-    if (t === undefined) return { kind: "go", port };
+    const a = limited.get(port);
+    const b = resting.get(port);
+    if (a === undefined && b === undefined) return { kind: "go", port };
+    const t = Math.max(a ?? 0, b ?? 0);
     until = until === null ? t : Math.min(until, t);
   }
   return until === null ? { kind: "none" } : { kind: "wait", until };

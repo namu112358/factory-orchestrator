@@ -192,6 +192,19 @@ export function dmText(input: {
   return lines.join("\n");
 }
 
+/**
+ * 休みの知らせの文面（Issue #326）。until: いちばん早く休みが解ける時刻。Slack の日時の書き方で、読む人の時間帯で出す
+ * （読めない所では UTC の時刻を出す）
+ */
+export function restDmText(input: { until: number }): string {
+  const iso = new Date(input.until).toISOString();
+  const seconds = Math.floor(input.until / 1000);
+  return [
+    "起動の口のアカウントが、どれも使用量の上限で休みになりました。休みが解けるまで、起動を待たせます。",
+    `いちばん早く休みが解ける時刻: <!date^${seconds}^{date_num} {time}|${iso}>`,
+  ].join("\n");
+}
+
 /** 人の番に入ってからの時間（分・時間・日） */
 export function formatAge(ms: number): string {
   const minutes = Math.max(0, Math.floor(ms / 60_000));
@@ -492,7 +505,12 @@ export type DmNotice = {
   remind?: true;
 };
 export type DigestNotice = { kind: "digest"; id: string; at: number } & Digest;
-export type SlackNotice = DmNotice | DigestNotice;
+/**
+ * rest: 持ち主の口のアカウントがどれも使用量の上限で休みになった、1 回の知らせ（Issue #326。id は core/account-rest.ts の
+ * restNoticeId。休みが続く間は同じ）。owner: 持ち主（小文字のログイン名。既定の口は null）・until: いちばん早く休みが解ける時刻
+ */
+export type RestNotice = { kind: "rest"; id: string; owner: string | null; until: number };
+export type SlackNotice = DmNotice | DigestNotice | RestNotice;
 
 /** 人待ちの再通知の ID に付ける印（入りの id の後ろに付ける。1 通めと別の ID にする） */
 export const REMIND_SUFFIX = ":remind";
@@ -616,6 +634,11 @@ export function isSlackNotice(v: unknown): v is SlackNotice {
       isReason(r.reason) &&
       (r.pr === null || pos(r.pr) !== null) &&
       (r.remind === undefined || r.remind === true)
+    );
+  }
+  if (r.kind === "rest") {
+    return (
+      (r.owner === null || text(r.owner)) && typeof r.until === "number" && Number.isFinite(r.until)
     );
   }
   const human = count(r.count);

@@ -173,7 +173,10 @@ describe("GET /state", () => {
     expect(Object.keys(body)).toEqual([
       "plan",
       "ports",
+      "accountRests",
       "firePorts",
+      "fireAccounts",
+      "firePortOrder",
       "d1",
       "sqlUsage",
       "d1Writes",
