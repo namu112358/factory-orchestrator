@@ -37,6 +37,7 @@
         "src/rejection.ts",
         "src/core/github.ts",
         "src/core/signal.ts",
+        "src/core/schema.ts",
         "src/core/rejection.ts",
         "src/core/retry.ts"
       ]
