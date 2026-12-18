@@ -15,7 +15,7 @@ D1 は作りません（同じアカウントの Worker は 1 つを共有する
 
 ## 流れ
 
-1. **決める**: 見るリポジトリ（`owner/name`）・Worker の名前・キューの名前の頭（`QUEUE_PREFIX`）を決めます。分けて配る考え方とキューの名前の付け方は [repositories.md](../design/repositories.md) の「決めたこと」「2 つめのリポジトリに配る手順」にあります。今の仕組みが動いているリポジトリに影で並べるときは、先に [shadow.md](shadow.md) の「先に結論」「前提」を読みます。
+1. **決める**: 見るリポジトリ（`owner/name`）・Worker の名前・キューの名前の頭（`QUEUE_PREFIX`）を決めます（付け方は [deploy.md](deploy.md) の「名前の決め方」）。分けて配る考え方とキューの名前の付け方は [repositories.md](../design/repositories.md) の「決めたこと」「2 つめのリポジトリに配る手順」にあります。今の仕組みが動いているリポジトリに影で並べるときは、先に [shadow.md](shadow.md) の「先に結論」「前提」を読みます。
 2. **D1 の形を確かめる**: 2 つめのリポジトリを配る前に済ませておくマイグレーション（`0025`・`0031`）は、[repositories.md](../design/repositories.md) の「当てる順」にあります。
 3. **GitHub の環境と値（人）**: [deploy.md](deploy.md) の「初めて入れる」の 2 に従い、Worker の GitHub の環境を作り、配りの値と Worker の値（`WORKER_SECRET_<名前>`・`WORKER_VAR_<名前>`）を置きます。どの値を置くかは [repositories.md](../design/repositories.md) の「環境に置く値」「秘密の値」です。
 4. **キューを作る（スクリプト）**: 下の「スクリプトで作る」を、まず dry-run で流し、`--apply` で作ります。この段で、ラベルと Webhook も一緒に作れます。Webhook の秘密の値がまだ無ければ、Webhook だけ後（6 で配った後）で、もう一度流して作ります。
@@ -36,16 +36,16 @@ D1 は作りません（同じアカウントの Worker は 1 つを共有する
 # dry-run（既定）。今あるものを読み、作るもの・ずれているものを出す。何も作らない
 node --experimental-strip-types scripts/provision-repository.ts \
   --repo example-owner/example-repo \
-  --queue-prefix example-worker \
-  --worker-url https://example-worker.example.workers.dev \
+  --queue-prefix factory-example-app \
+  --worker-url https://factory-example-app.example.workers.dev \
   --account-id 0123456789abcdef0123456789abcdef
 
 # 作る。Webhook を作るときだけ、秘密の値を環境変数から読む（引数・出力に出さない）
 read -rs GITHUB_WEBHOOK_SECRET && export GITHUB_WEBHOOK_SECRET
 node --experimental-strip-types scripts/provision-repository.ts \
   --repo example-owner/example-repo \
-  --queue-prefix example-worker \
-  --worker-url https://example-worker.example.workers.dev \
+  --queue-prefix factory-example-app \
+  --worker-url https://factory-example-app.example.workers.dev \
   --account-id 0123456789abcdef0123456789abcdef \
   --apply
 ```
