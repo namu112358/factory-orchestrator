@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import backfill from "../../queries/backfill-repository.sql?raw";
 import rebuildRuns from "../../queries/rebuild-runs.sql?raw";
-import { pullStatement, runStatement } from "../../src/director/director.ts";
+import { pullStatement, runStatement } from "../../src/director/records.ts";
 import { forwardPending, inboxStatement } from "../../src/ingest/forward.ts";
 import { recordRejection, rejectJson } from "../../src/ingest/rejection.ts";
 import { handleSlackBatch, SLACK_QUEUE_NAME, type SlackEnv } from "../../src/slack/slack.ts";
