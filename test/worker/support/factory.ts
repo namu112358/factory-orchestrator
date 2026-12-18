@@ -31,12 +31,9 @@ import type {
   CommentRequest,
 } from "../../../src/dispatch/core/dispatch.ts";
 import type { UpdateBranchRequest } from "../../../src/dispatch/core/update-branch.ts";
-import {
-  FIRE_QUEUE_NAME,
-  GITHUB_SYNC_QUEUE_NAME,
-  handleFireBatch,
-  handleGithubSyncBatch,
-} from "../../../src/dispatch/dispatch.ts";
+import { FIRE_QUEUE_NAME, GITHUB_SYNC_QUEUE_NAME } from "../../../src/dispatch/dispatch.ts";
+import { handleFireBatch } from "../../../src/dispatch/fire.ts";
+import { handleGithubSyncBatch } from "../../../src/dispatch/github-sync.ts";
 import { handleClaim, handleDone } from "../../../src/dispatch/routine.ts";
 import { promiseOf } from "../../../src/flow/core/promise.ts";
 import { AI_DEADLINE_MS } from "../../../src/flow/core/rules.ts";

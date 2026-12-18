@@ -156,7 +156,7 @@ describe("provision", () => {
     );
     assert.equal(code, 0);
     const of = (op: string) => f.calls.filter((x) => x.op === op).map((x) => x.args);
-    assert.deepEqual(of("createQueue"), [[desired.queues[1]], [desired.queues[3]]]);
+    assert.deepEqual(of("createQueue"), [[desired.queues[1]]]);
     assert.deepEqual(
       of("createLabel").map(([, spec]) => (spec as { name: string }).name),
       [LABEL_SPECS[0]!.name, LABEL_SPECS[1]!.name],
@@ -214,7 +214,7 @@ describe("provision", () => {
     const code = await provision({ ...OPTS, apply: true }, f.ops, {}, c.out);
     assert.equal(code, 1);
     assert.equal(f.calls.filter((x) => x.op === "createWebhook").length, 0);
-    assert.equal(f.calls.filter((x) => x.op === "createQueue").length, 4);
+    assert.equal(f.calls.filter((x) => x.op === "createQueue").length, 3);
     assert.equal(f.calls.filter((x) => x.op === "createLabel").length, 7);
     assert.match(c.text(), /Webhook は作らなかった: 環境変数 GITHUB_WEBHOOK_SECRET が無い/u);
   });
