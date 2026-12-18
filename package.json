@@ -1,8 +1,8 @@
 {
-  "name": "poc-routines-metrics",
+  "name": "factory-orchestrator",
   "version": "0.9.0",
   "private": true,
-  "description": "Issue の番と期限を Cloudflare（Worker・Durable Object・Queues・D1）に持たせる基盤の PoC",
+  "description": "Issue の番と期限を Cloudflare（Worker・Durable Object・Queues・D1）に持たせる基盤",
   "type": "module",
   "scripts": {
     "types": "wrangler types",

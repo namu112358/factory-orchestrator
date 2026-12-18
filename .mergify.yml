@@ -21,7 +21,7 @@ merge_protections:
     if:
       - base=main
       - head~=^claude/issue-
-      - head-repo-full-name=namu112358/poc-routines-metrics-20261215
+      - head-repo-full-name=namu112358/factory-orchestrator
       - author=namu112358
     success_conditions:
       - check-success=@github-actions/check
@@ -34,7 +34,7 @@ merge_protections_settings:
     # 係の Routine が作る PR だけ（ブランチの名前で Issue に結ぶ。人の PR は人がマージする）
     - head~=^claude/issue-
     # このリポジトリのブランチから出た PR だけ（fork から同じ名前のブランチで出した PR を入れない）
-    - head-repo-full-name=namu112358/poc-routines-metrics-20261215
+    - head-repo-full-name=namu112358/factory-orchestrator
     # 係の Routine が PR を作るアカウントが作った PR だけ
     - author=namu112358
 
@@ -45,7 +45,7 @@ queue_rules:
       - base=main
       - -draft
       - head~=^claude/issue-
-      - head-repo-full-name=namu112358/poc-routines-metrics-20261215
+      - head-repo-full-name=namu112358/factory-orchestrator
       - author=namu112358
       - check-success=@github-actions/check
       - check-success=@github-actions/pr-title
@@ -53,7 +53,7 @@ queue_rules:
       # 人が変更を求めたレビューがあれば入れない
       - "#changes-requested-reviews-by=0"
     merge_conditions:
-      - head-repo-full-name=namu112358/poc-routines-metrics-20261215
+      - head-repo-full-name=namu112358/factory-orchestrator
       - author=namu112358
       - check-success=@github-actions/check
       - check-success=@pullfrog/pullfrog-approval

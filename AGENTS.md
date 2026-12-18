@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Issue の番と期限を Cloudflare（Worker・Durable Object・Queues・D1）に持たせる基盤の PoC です。計画は Issue #2（Epic）にあります。
+Issue の番と期限を Cloudflare（Worker・Durable Object・Queues・D1）に持たせる基盤です。計画は Issue #2（Epic）にあります。
 
 ## コマンド
 

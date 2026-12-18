@@ -1,4 +1,4 @@
-# poc-routines-metrics-20261215
+# factory-orchestrator
 
 Routine の中で、Claude Code のフックが呼ばれるかを確かめる試し用のリポジトリです。
 
