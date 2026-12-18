@@ -16,11 +16,13 @@
  * 名前（docs/runbooks/deploy.md）:
  * - CLOUDFLARE_ACCOUNT_ID: account_id
  * - WORKER_NAME: name（Worker の名前）。無ければ、GitHub の環境の名前（ワークフローが DEPLOY_ENVIRONMENT で渡す）
- * - D1_DATABASE_NAME・D1_DATABASE_ID: d1_databases の DB
+ * - D1_DATABASE_NAME・D1_DATABASE_ID: d1_databases の DB。名前が無ければ factory-records。ID が無ければ、Cloudflare の API から
+ *   名前の完全一致で引く（scripts/deploy-lookups.ts）
  * - QUEUE_PREFIX: キューの名前の頭。無ければ、Worker の名前（終わりの `-fire`・`-github-sync`・`-slack` は wrangler.jsonc のまま）
  * - WORKER_VAR_<名前>: Worker の変数。WORKER_SECRET_<名前>: Worker の秘密の値（Secrets だけ）。
  *   どちらも src/repository/core/env-names.ts の表にある名前だけ（GitHub の名前は GITHUB_ で始められないため、頭を付ける）。
- *   表で hidden の変数も Secrets だけ（表の githubPlace）
+ *   表で hidden の変数も Secrets だけ（表の githubPlace）。WORKER_VAR_WORKER_PUBLIC_URL が無ければ、アカウントの workers.dev の
+ *   サブドメインを Cloudflare の API から読み、Worker の名前と組み立てる（伏せ字の命令 `::add-mask::` を先に出す）
  * - ROUTINE_FIRE_PORTS_BY_LOGIN: 人ごとの起動の口（Secrets だけ）。`{"<ログイン名>": [口の並び]}` を、
  *   人ごとの秘密の値 ROUTINE_FIRE_PORTS_<ログイン名> に分けて入れる
  */
@@ -35,6 +37,7 @@ import {
   FLAG_VALUES,
   githubPlace,
 } from "../src/repository/core/env-names.ts";
+import { DEFAULT_D1_NAME, type Derived, derive, type Wanted } from "./deploy-lookups.ts";
 
 export const VAR_PREFIX = "WORKER_VAR_";
 export const SECRET_PREFIX = "WORKER_SECRET_";
@@ -93,6 +96,11 @@ export const DEPLOY_SET_VARS: ReadonlySet<string> = new Set(["GIT_SHA"]);
 
 /** 渡さなくてよい vars（wrangler.jsonc の値がそのまま使える。渡せばその値） */
 export const OPTIONAL_VARS: ReadonlySet<string> = new Set(["ROUTINE_FIRE_BETA", "GITHUB_API_URL"]);
+
+/** 置かなければ、配りが Cloudflare から組み立てる vars（`Derived` の鍵） */
+const DERIVED_VARS: Readonly<Record<string, keyof Derived>> = {
+  WORKER_PUBLIC_URL: "workerPublicUrl",
+};
 
 /** キューの名前の終わり。受け手は名前の終わりで見分ける（src/repository/core/queues.ts）ので変えない */
 export const QUEUE_SUFFIXES = ["-github-sync", "-fire", "-slack"] as const;
@@ -307,6 +315,8 @@ export const renderConfig = (
   env: Env,
   /** Variables から受けた名前（valuesOf）。ほかは Secrets から受けたとみなす */
   variables: ReadonlySet<string> = new Set(),
+  /** 置いていない値のうち、Cloudflare から引けたもの（lookupsFor で決めたものを引く） */
+  derived: Derived = {},
 ): Rendered => {
   const baseErrors = checkBase(base);
   if (baseErrors.length > 0) return { ok: false, errors: baseErrors };
@@ -335,11 +345,16 @@ export const renderConfig = (
     nameProblem,
   );
 
-  const dbName = required("D1_DATABASE_NAME", (v) =>
-    RESOURCE_NAME.test(v) ? undefined : "小文字・数字・- にする",
+  const dbName = requiredOr(
+    "D1_DATABASE_NAME",
+    { value: DEFAULT_D1_NAME, label: "既定の名前" },
+    nameProblem,
   );
-  const dbId = required("D1_DATABASE_ID", (v) =>
-    !UUID.test(v) ? "小文字の UUID にする" : ZEROS.test(v) ? "仮の値（0 だけ）のまま" : undefined,
+  const dbId = requiredOr(
+    "D1_DATABASE_ID",
+    { value: derived.d1DatabaseId, label: "Cloudflare から名前で引いた ID" },
+    (v) =>
+      !UUID.test(v) ? "小文字の UUID にする" : ZEROS.test(v) ? "仮の値（0 だけ）のまま" : undefined,
   );
   config.d1_databases = config.d1_databases.map((d) =>
     d.binding === D1_BINDING ? { ...d, database_name: dbName, database_id: dbId } : d,
@@ -368,22 +383,24 @@ export const renderConfig = (
   };
 
   const vars: Record<string, string> = {};
-  for (const [key, baseValue] of Object.entries(original.vars)) {
+  Object.entries(original.vars).forEach(([key, baseValue]) => {
     const name = `${VAR_PREFIX}${key}`;
-    const v = read(name);
+    const placed = read(name);
+    const derivedKey = DERIVED_VARS[key];
+    const v = placed ?? (derivedKey === undefined ? undefined : derived[derivedKey]);
     if (v === undefined) {
       if (OPTIONAL_VARS.has(key)) vars[key] = baseValue;
       else errors.push(`${name} が無い`);
-      continue;
+      return;
     }
     const problem =
       varProblem(key, v) ??
       (PLACEHOLDER_VARS.has(key) && v === baseValue ? "wrangler.jsonc の仮の値のまま" : undefined);
     if (problem !== undefined) errors.push(`${name} の形が違う（${problem}）`);
-    else given.push(name);
+    else given.push(placed === undefined ? `${name}（Cloudflare から組み立てた）` : name);
     vars[key] = v;
-    from(name, key);
-  }
+    if (placed !== undefined) from(name, key);
+  });
 
   // wrangler.jsonc の vars に無い変数と、秘密の値。表（src/repository/core/env-names.ts）にある名前だけを受ける
   const secrets: Record<string, string> = {};
@@ -435,11 +452,29 @@ export const renderConfig = (
     fromSecrets: fromSecrets.sort(),
     fromVariables: fromVariables.sort(),
     requiredVars: Object.keys(original.vars)
-      .filter((key) => !OPTIONAL_VARS.has(key))
+      .filter((key) => !OPTIONAL_VARS.has(key) && !(key in DERIVED_VARS))
       .sort(),
   };
   if (errors.length > 0) return { ok: false, errors, names };
   return { ok: true, config, secrets, names, given };
+};
+
+/**
+ * 置いていない値のうち、Cloudflare から引くもの（置いた値が先）。アカウントの ID・名前が無い・形が違うときは引かない
+ * （その誤りは renderConfig が出す）
+ */
+export const lookupsFor = (env: Env): Wanted | undefined => {
+  const { read } = readers(env, [], []);
+  const accountId = read("CLOUDFLARE_ACCOUNT_ID");
+  if (accountId === undefined || !ACCOUNT_ID.test(accountId)) return undefined;
+  const wanted: Wanted = { accountId };
+  const workerName = usableName(read("WORKER_NAME") ?? read(ENVIRONMENT_NAME) ?? "");
+  if (read(`${VAR_PREFIX}WORKER_PUBLIC_URL`) === undefined && workerName !== undefined)
+    wanted.workerName = workerName;
+  const databaseName = usableName(read("D1_DATABASE_NAME") ?? DEFAULT_D1_NAME);
+  if (read("D1_DATABASE_ID") === undefined && databaseName !== undefined)
+    wanted.databaseName = databaseName;
+  return wanted.workerName === undefined && wanted.databaseName === undefined ? undefined : wanted;
 };
 
 /**
@@ -536,10 +571,18 @@ export const parseArgs = (argv: readonly string[], cwd: string = process.cwd()):
   return opts;
 };
 
-const main = (): number => {
+const main = async (): Promise<number> => {
   const opts = parseArgs(process.argv.slice(2));
   const { values, variables, errors } = valuesOf(process.env);
-  const rendered = renderConfig(parseJsonc(readFileSync(opts.base, "utf8")), values, variables);
+  const wanted = lookupsFor(values);
+  const derived =
+    wanted === undefined ? {} : await derive(wanted, values["CLOUDFLARE_API_TOKEN"], errors);
+  const rendered = renderConfig(
+    parseJsonc(readFileSync(opts.base, "utf8")),
+    values,
+    variables,
+    derived,
+  );
   if (!rendered.ok) errors.push(...rendered.errors);
   if (opts.namesOut !== undefined && rendered.names !== undefined)
     writeFileSync(opts.namesOut, JSON.stringify(rendered.names));
@@ -559,7 +602,7 @@ const main = (): number => {
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
   try {
-    process.exitCode = main();
+    process.exitCode = await main();
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;

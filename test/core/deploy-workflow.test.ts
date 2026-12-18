@@ -18,6 +18,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
+import { renderFile, type WranglerConfig } from "../../scripts/render-wrangler-config.ts";
+
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 const worker = read(".github/workflows/deploy-worker.yml");
 const caller = read(".github/workflows/deploy.yml");
@@ -120,14 +122,19 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
     );
   });
 
-  it("Worker の URL は、Secrets と Variables のどちらに置いても読む", () => {
+  it("置いた Worker の URL のホストは、Secrets と Variables のどちらに置いても、設定のファイルを作る前に伏せる", () => {
     const reads = worker.match(/WORKER_PUBLIC_URL: \$\{\{.*\}\}/gu) ?? [];
-    assert.equal(reads.length, 3);
+    assert.equal(reads.length, 2);
     for (const r of reads)
       assert.equal(
         r,
         "WORKER_PUBLIC_URL: ${{ secrets.WORKER_VAR_WORKER_PUBLIC_URL || vars.WORKER_VAR_WORKER_PUBLIC_URL }}",
       );
+    for (const name of ["estimate", "deploy"]) {
+      const names = steps(j.get(name) ?? "").map((s) => /- name: (.*)/u.exec(s)?.[1] ?? "");
+      const mask = names.indexOf("Worker の URL のホストをログで伏せる");
+      assert.ok(mask !== -1 && mask < names.indexOf("配りの設定のファイルを作る"), name);
+    }
   });
 
   it("配りの出力の束ねの表に、変数の値（長い値の頭も）を出さない", () => {
@@ -195,7 +202,7 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
       secrets: [],
       fromSecrets: [],
       fromVariables: ["DIRECTOR_MODE"],
-      requiredVars: ["DIRECTOR_MODE", "WORKER_PUBLIC_URL"],
+      requiredVars: ["DIRECTOR_MODE", "GITHUB_REPOSITORY"],
     };
 
     it("設定のファイルを作る段の後に、作る段が値の誤りで止まっても動く", () => {
@@ -219,7 +226,7 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
       assert.match(r.summary, /### 置き場の一覧/u);
       assert.match(
         r.summary,
-        /\| `WORKER_VAR_WORKER_PUBLIC_URL` \| Secrets \| 変数 \| 必ず（配りが要る） \| 無い \|/u,
+        /\| `WORKER_VAR_GITHUB_REPOSITORY` \| Variables（Secrets でも通る） \| 変数 \| 必ず（配りが要る） \| 無い \|/u,
       );
       assert.match(r.summary, /\| `WORKER_VAR_FIRE_LIMIT` \|.*\| Cloudflare \|/u);
       assert.ok(!r.summary.includes("GitHub の環境から配る:"));
@@ -285,6 +292,47 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
     const check = names.indexOf("Cloudflare にだけある値を確かめる");
     assert.ok(check !== -1);
     assert.ok(check < names.indexOf("当てていないマイグレーションを出す"));
+  });
+});
+
+describe("deploy-worker.yml（/health の version を確かめる段）", () => {
+  const all = [...jobs(worker).values()].flatMap(steps);
+  const step = all.find((s) => s.includes("- name: /health の version を確かめる")) ?? "";
+  /** 偽の curl（呼ばれた URL を残し、version を返す）と、作った設定のファイルで段を流す */
+  const runHealth = (config: string | undefined) => {
+    const dir = mkdtempSync(join(tmpdir(), "deploy-health-"));
+    const asked = join(dir, "asked");
+    writeFileSync(
+      join(dir, "curl"),
+      `#!/bin/sh\nfor a in "$@"; do last="$a"; done\necho "$last" >> "${asked}"\necho '{"version":"abc1234","mode":"shadow"}'\n`,
+    );
+    chmodSync(join(dir, "curl"), 0o755);
+    const path = join(dir, "wrangler.deploy.local.jsonc");
+    if (config !== undefined) writeFileSync(path, config);
+    const r = runBash(runOf(step), {
+      PATH: `${dir}:${process.env.PATH ?? ""}`,
+      CONFIG: path,
+      SHA: "abc1234",
+    });
+    return { ...r, asked: existsSync(asked) ? readFileSync(asked, "utf8").trim() : "" };
+  };
+
+  it("Worker の URL は、配った設定のファイルから読む（置いた値でも、組み立てた値でも）", () => {
+    assert.ok(!step.includes("secrets."));
+    const config = {
+      vars: { WORKER_PUBLIC_URL: "https://factory-example-app.example-sub.workers.dev/" },
+    };
+    const r = runHealth(renderFile(config as unknown as WranglerConfig));
+    assert.equal(r.code, 0, r.stdout);
+    assert.equal(r.asked, "https://factory-example-app.example-sub.workers.dev/health");
+    assert.match(r.summary, /version が合った/u);
+  });
+
+  it("設定のファイルに URL が無ければ、読まずに止まる", () => {
+    const r = runHealth(renderFile({ vars: {} } as unknown as WranglerConfig));
+    assert.equal(r.code, 1);
+    assert.equal(r.asked, "");
+    assert.equal(runHealth(undefined).code, 1);
   });
 });
 

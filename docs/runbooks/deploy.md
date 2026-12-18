@@ -36,7 +36,7 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 
 - `<名前>` に使える名前と、秘密の値か変数か・`hidden` か・要るか・用途は、`src/repository/core/env-names.ts` の表 1 か所にあります。表に無い名前・頭の違う名前（秘密の値を `WORKER_VAR_` に置いたなど）は、配る前に止まります。GitHub の名前は `GITHUB_` で始められないので、頭を付けています。
 - 入・切の値は、どれも `true` か `false` で書きます。ほかの値（`1` など）は止まります。
-- Worker ごとに要るもの: 秘密の値は `wrangler.jsonc` の `secrets.required` の 6 つ、変数は `WORKER_VAR_DIRECTOR_MODE`（`live` か `shadow`）・`WORKER_VAR_ROUTINE_FIRE_URL`・`WORKER_VAR_WORKER_PUBLIC_URL`・`WORKER_VAR_GITHUB_REPOSITORY`。ほかは、使う機能のものだけ置きます。
+- Worker ごとに要るもの: 秘密の値は `wrangler.jsonc` の `secrets.required` の 6 つ、変数は `WORKER_VAR_DIRECTOR_MODE`（`live` か `shadow`）・`WORKER_VAR_ROUTINE_FIRE_URL`・`WORKER_VAR_GITHUB_REPOSITORY`。ほかは、使う機能のものだけ置きます。
 - 人ごとの起動の口（`ROUTINE_FIRE_PORTS_<ログイン名>`）だけは、名前にログイン名が入るので、Secrets の `ROUTINE_FIRE_PORTS_BY_LOGIN` に、ログイン名を鍵にした JSON でまとめて置きます（配りが人ごとに分けて入れる。[routines.md](../design/routines.md) の「口を登録する手順」）。
 - リポジトリ全体の Secrets には置きません。Routine が作るブランチのワークフローからも読めるためです。環境の Secrets は、環境の Deployment branches（main だけ）からしか読めません。
 - 全 Worker で同じ値（API トークン・アカウント・D1）も、環境ごとに置きます（環境は値を引き継がない）。環境ごとに別の Cloudflare アカウントの値を置けば、アカウントを分けて配れます（下の「別の Cloudflare アカウントに配る」）。手元の一時ファイルから `gh secret set -f <ファイル> --env <環境>` で一度に入れられます（入れた後はファイルを消す）。
@@ -48,8 +48,8 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 | `CLOUDFLARE_API_TOKEN`  | 配りに使う Cloudflare の API トークン。権限は Workers Scripts の編集・D1 の編集・Queues の編集（キューの受け手を付けるため）・Account Settings の読み |
 | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare のアカウントの ID（小文字の 16 進で 32 文字）                                                                                              |
 | `WORKER_NAME`           | Worker の名前。無ければ、環境の名前（下の「名前の決め方」）                                                                                           |
-| `D1_DATABASE_NAME`      | D1 の名前（同じアカウントの Worker は 1 つを共有するので、同じ値）                                                                                    |
-| `D1_DATABASE_ID`        | D1 の ID（UUID。同上）                                                                                                                                |
+| `D1_DATABASE_NAME`      | D1 の名前。無ければ、`factory-records`（下の「名前の決め方」）                                                                                        |
+| `D1_DATABASE_ID`        | D1 の ID（UUID）。無ければ、配りが Cloudflare の API から、上の名前と完全に同じ名前の D1 の ID を引く（無い・2 つ以上あるときは止まる）               |
 | `QUEUE_PREFIX`          | キューの名前の頭。無ければ、Worker の名前。キューは `<頭>-fire`・`<頭>-github-sync`・`<頭>-slack`（終わりは変えない。受け手は終わりで見分ける）       |
 
 ### 名前の決め方
@@ -64,10 +64,12 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 | D1（`D1_DATABASE_NAME`）       | `factory-records`                        | Cloudflare のアカウントに 1 つ       |
 | Cloudflare のタグ（`factory`） | Worker とキューは `<先>`、D1 は `shared` | 鍵は `factory`、値で持ち主を見分ける |
 
-- 環境の名前を `factory-<先>` にすれば、`WORKER_NAME` と `QUEUE_PREFIX` は置かなくて済みます（置いた値が先）。Worker の名前に使えない環境の名前（大文字・空白など）は、直さずに配る前に止まります。
+- 環境の名前を `factory-<先>`、D1 の名前を `factory-records` にすれば、`WORKER_NAME`・`QUEUE_PREFIX`・`D1_DATABASE_NAME`・`D1_DATABASE_ID`・`WORKER_VAR_WORKER_PUBLIC_URL` は置かなくて済みます（置いた値が先）。Worker の名前に使えない環境の名前（大文字・空白など）は、直さずに配る前に止まります。
 - 環境の名前を替えると、別の Worker が新しくでき、前の Worker は残ります（指揮の台帳も別）。替えるときは `WORKER_NAME` と `QUEUE_PREFIX` に前の名前を置きます。配りのまとめは、Worker の名前が環境の名前のときにそう出します。
 - `<先>` に `records`・`shared` は使いません（共有の物の名前と重なる）。
 - Worker の名前は URL（`https://factory-<先>.<サブドメイン>.workers.dev`）に入り、Webhook と Routine の向け先になります。配った後は替えません。
+- `WORKER_VAR_WORKER_PUBLIC_URL` が無ければ、配りがアカウントの workers.dev のサブドメインを Cloudflare の API から読み、上の形の URL を Worker に渡します（`/health` の確かめも同じ URL を読む）。独自ドメインで受けるときは、その URL を置きます。サブドメインは、Cloudflare の画面で Workers & Pages を初めて開いたときに決まります。まだ無いアカウントでは、当て推量で配らずに止まります。
+- 引いたサブドメイン・URL のホスト・D1 の ID は、置いた値と同じくログで伏せます。
 - 環境の名前と Secrets の名前は公開のログに出るので、`<先>` に人の情報を入れません。
 - 引っ越し（[move-account.md](move-account.md)）で同じ Worker の環境が 2 つ要る間は、新しい方の終わりに `-next` を付け、`WORKER_NAME` と `QUEUE_PREFIX` に `factory-<先>` を置きます。
 - タグは配りでは付きません。作った人が Cloudflare の画面か API で付けます（無くても動く）。
@@ -106,7 +108,7 @@ Worker を足すときは、3 と 4 だけを行います（[add-repository.md](
 
 アカウントと API トークンは Worker の環境ごとの値なので、環境を分ければ、アカウントの違う Worker を 1 回の Deploy で並べて配れます。今の Worker を別のアカウントへ引っ越す手順は [move-account.md](move-account.md) です。
 
-- D1 とキューは、アカウントをまたいで束ねられません。アカウントごとに D1 を 1 つとキュー 3 つを作り（キューは `scripts/provision-repository.ts` に `--account-id` を渡す）、API トークンもそのアカウントで作ります。
+- D1 とキューは、アカウントをまたいで束ねられません。アカウントごとに D1 を 1 つとキュー 3 つを作り（キューは `scripts/provision-repository.ts` に `--account-id` を渡す）、API トークンもそのアカウントで作ります。D1 の ID と Worker の URL は、環境の `CLOUDFLARE_ACCOUNT_ID` のアカウントから引くので、アカウントごとに置き分けなくて済みます。
 - 記録は D1 ごとに分かれます。問い合わせ（`queries/`）とダッシュボードは 1 つの D1 しか読まないので、アカウントをまたいだ分析はできません。D1 の 1 日の書き込みの上限も、アカウントごとに効きます。
 - 空の D1 への初めての配りは、`estimate` が最初のマイグレーションから全部を出し、承認の後に当ててから Worker を配ります。表がまだ無いので、行数は読まず 0 行と数えます。下の「マイグレーションの順」の、人が当てるファイルの決まりは、動いている Worker と行のある D1 のためのもので、空の D1 では承認して構いません。
 
@@ -140,7 +142,7 @@ Worker を足すときは、3 と 4 だけを行います（[add-repository.md](
 | 止まった所                         | 見方                                                                                                                                                                                                                                                                                         |
 | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 配る Worker の環境を選ぶ           | `DEPLOY_ENVIRONMENTS` が無い・形が違う・`only` の名前が並んでいない                                                                                                                                                                                                                          |
-| 配りの設定のファイルを作る         | ログに、欠けた・形が違う・表に無い値の **名前** が並ぶ（値は出さない）。環境の Secrets・Variables を直して、起動し直す                                                                                                                                                                       |
+| 配りの設定のファイルを作る         | ログに、欠けた・形が違う・表に無い値の **名前** が並ぶ（値は出さない）。環境の Secrets・Variables を直して、起動し直す。置いていない値を Cloudflare から引けなかったときは、まとめの「Cloudflare から引く値」の理由を直すか、その値を環境に置く                                              |
 | Cloudflare にだけある値を確かめる  | まとめに名前が出る。必ず要る秘密の値がどこにも無い・Cloudflare にだけある変数がある・GitHub から変数で配る名前が Cloudflare に秘密の値で残っているときに止まる（上の「Cloudflare に置いた値を移す」）。Worker の設定を読めなかったときは、API トークンの権限（Workers Scripts の読み）を見る |
 | 当てていないマイグレーションを出す | API トークンの権限・D1 の名前と ID を見る                                                                                                                                                                                                                                                    |
 | 見積もり（終わりの値 1）           | 「行数が渡されていない表がある」なら、`queries/table-row-counts.sql` に、見積もるファイルが作り直す・索引を作る・UPDATE・DELETE する表を足す PR を作る（`scripts/estimate-d1-writes.ts` の頭の説明）                                                                                         |
@@ -150,7 +152,7 @@ Worker を足すときは、3 と 4 だけを行います（[add-repository.md](
 | `approve` が印で止まった           | 承認の環境 `deploy-approval` が無い（GitHub が保護なしで作った）か、印が無い。上の「初めて入れる」の 2 を行う                                                                                                                                                                                |
 | マイグレーションを当てる           | 途中で止まったときは、そのファイルの頭と [repositories.md](../design/repositories.md) の「0025 が途中で止まったとき」の考え方で、`d1_migrations` の表と表の形を見る。Worker はまだ配っていない                                                                                               |
 | 配る                               | wrangler の誤りを読む。キューが無い（`npx wrangler queues create <頭>-fire` などで先に作る）・トークンの権限が足りない                                                                                                                                                                       |
-| `/health` の `version` が合わない  | 6 回読んでも合わなかった。`WORKER_VAR_WORKER_PUBLIC_URL` がこの Worker の URL か・別の Worker に向いていないかを見る。手元で `curl <URL>/health` を読み、`version` が古いままなら、Cloudflare のダッシュボードで Worker の配りの履歴を見る。配りは済んでいるので、起動し直してよい           |
+| `/health` の `version` が合わない  | 6 回読んでも合わなかった。置いた `WORKER_VAR_WORKER_PUBLIC_URL` がこの Worker の URL か・別の Worker に向いていないかを見る。手元で `curl <URL>/health` を読み、`version` が古いままなら、Cloudflare のダッシュボードで Worker の配りの履歴を見る。配りは済んでいるので、起動し直してよい    |
 
 ## 戻す
 

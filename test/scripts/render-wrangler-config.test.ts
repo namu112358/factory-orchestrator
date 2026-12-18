@@ -7,6 +7,7 @@ import { describe, it } from "node:test";
 
 import {
   type Env,
+  lookupsFor,
   parseArgs,
   parseJsonc,
   renameQueue,
@@ -145,7 +146,6 @@ describe("renderConfig", () => {
   for (const name of [
     "CLOUDFLARE_ACCOUNT_ID",
     "WORKER_NAME",
-    "D1_DATABASE_NAME",
     "D1_DATABASE_ID",
     "WORKER_VAR_DIRECTOR_MODE",
     "WORKER_VAR_ROUTINE_FIRE_URL",
@@ -163,7 +163,7 @@ describe("renderConfig", () => {
 
   it("値が何も無ければ、欠けたものをすべて並べる", () => {
     const errors = errorsOf({});
-    assert.equal(errors.length, 9);
+    assert.equal(errors.length, 8);
     assert.ok(errors.every((e) => e.endsWith("が無い")));
   });
 
@@ -527,11 +527,11 @@ describe("valuesOf（ワークフローが渡す環境の Secrets・Variables）
   it("配りが要る変数は、wrangler.jsonc の vars のうち渡さなくてよいもの以外", () => {
     const r = renderConfig(base(), FULL);
     assert.ok(r.ok);
+    // WORKER_PUBLIC_URL は、置かなければ配りが組み立てる
     assert.deepEqual(r.names.requiredVars, [
       "DIRECTOR_MODE",
       "GITHUB_REPOSITORY",
       "ROUTINE_FIRE_URL",
-      "WORKER_PUBLIC_URL",
     ]);
   });
 
@@ -558,6 +558,91 @@ describe("valuesOf（ワークフローが渡す環境の Secrets・Variables）
     assert.deepEqual(valuesOf({ GH_SECRETS: "{" }).errors, [
       "GH_SECRETS が JSON のオブジェクトでない",
     ]);
+  });
+});
+
+describe("renderConfig（置かなくてよい値）", () => {
+  const derived = {
+    workerPublicUrl: "https://example-worker.example-sub.workers.dev",
+    d1DatabaseId: "abcdef01-2345-6789-abcd-ef0123456789",
+  };
+  const bare = without(without(FULL, "D1_DATABASE_ID"), "WORKER_VAR_WORKER_PUBLIC_URL");
+
+  it("D1_DATABASE_NAME が無ければ factory-records。置いた値が先", () => {
+    const r = renderConfig(base(), without(FULL, "D1_DATABASE_NAME"));
+    assert.ok(r.ok);
+    assert.equal(r.config.d1_databases[0]?.database_name, "factory-records");
+    assert.ok(r.given.includes("D1_DATABASE_NAME（既定の名前）"));
+    assert.deepEqual(errorsOf({ ...FULL, D1_DATABASE_NAME: "Bad_Name" }), [
+      "D1_DATABASE_NAME の形が違う（小文字・数字・- にする）",
+    ]);
+  });
+
+  it("置いていない Worker の URL と D1 の ID に使い、GitHub から受けた名前には入れない", () => {
+    const r = renderConfig(base(), bare, new Set(), derived);
+    assert.ok(r.ok);
+    assert.equal(r.config.vars["WORKER_PUBLIC_URL"], derived.workerPublicUrl);
+    assert.equal(r.config.d1_databases[0]?.database_id, derived.d1DatabaseId);
+    assert.ok(r.names.vars.includes("WORKER_PUBLIC_URL"));
+    assert.ok(!r.names.fromSecrets.includes("WORKER_PUBLIC_URL"));
+    assert.ok(r.given.includes("WORKER_VAR_WORKER_PUBLIC_URL（Cloudflare から組み立てた）"));
+    assert.ok(r.given.includes("D1_DATABASE_ID（Cloudflare から名前で引いた ID）"));
+  });
+
+  it("置いた値が先", () => {
+    const r = renderConfig(base(), FULL, new Set(), derived);
+    assert.ok(r.ok);
+    assert.equal(r.config.vars["WORKER_PUBLIC_URL"], FULL["WORKER_VAR_WORKER_PUBLIC_URL"]);
+    assert.equal(r.config.d1_databases[0]?.database_id, FULL["D1_DATABASE_ID"]);
+    assert.ok(r.names.fromSecrets.includes("WORKER_PUBLIC_URL"));
+  });
+
+  it("引けていなければ、欠けたまま止まる", () => {
+    assert.deepEqual(errorsOf(bare), [
+      "D1_DATABASE_ID が無い",
+      "WORKER_VAR_WORKER_PUBLIC_URL が無い",
+    ]);
+  });
+});
+
+describe("lookupsFor（Cloudflare から引くもの）", () => {
+  const account = FULL["CLOUDFLARE_ACCOUNT_ID"] ?? "";
+
+  it("置いた値があれば引かない", () => {
+    assert.equal(lookupsFor(FULL), undefined);
+  });
+
+  it("Worker の URL が無ければ Worker の名前（無ければ環境の名前）で、D1 の ID が無ければ D1 の名前で引く", () => {
+    assert.deepEqual(lookupsFor(without(FULL, "WORKER_VAR_WORKER_PUBLIC_URL")), {
+      accountId: account,
+      workerName: "example-worker",
+    });
+    assert.deepEqual(lookupsFor(without(FULL, "D1_DATABASE_ID")), {
+      accountId: account,
+      databaseName: "example-db",
+    });
+    assert.deepEqual(
+      lookupsFor({ CLOUDFLARE_ACCOUNT_ID: account, DEPLOY_ENVIRONMENT: "factory-example-app" }),
+      { accountId: account, workerName: "factory-example-app", databaseName: "factory-records" },
+    );
+  });
+
+  it("アカウントの ID・名前が無い・形が違うものは引かない（作る段がその誤りを出す）", () => {
+    const bare = without(without(FULL, "D1_DATABASE_ID"), "WORKER_VAR_WORKER_PUBLIC_URL");
+    assert.equal(lookupsFor(without(bare, "CLOUDFLARE_ACCOUNT_ID")), undefined);
+    assert.equal(lookupsFor({ ...bare, CLOUDFLARE_ACCOUNT_ID: "../x" }), undefined);
+    assert.deepEqual(lookupsFor({ ...bare, WORKER_NAME: "Bad_Name" }), {
+      accountId: account,
+      databaseName: "example-db",
+    });
+    assert.deepEqual(lookupsFor({ ...bare, D1_DATABASE_NAME: "bad name&x=1" }), {
+      accountId: account,
+      workerName: "example-worker",
+    });
+    assert.equal(
+      lookupsFor({ ...without(bare, "WORKER_NAME"), D1_DATABASE_NAME: "x_" }),
+      undefined,
+    );
   });
 });
 
