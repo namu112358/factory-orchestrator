@@ -17,29 +17,11 @@ import {
   type ThrottleState,
 } from "../d1/core/throttle.ts";
 import { meterMethods, SqlMeter, type SqlExec } from "../d1/sql-meter.ts";
-import { AccountRestStore, type AccountRestView } from "../dispatch/account-rest-store.ts";
-import { allRestingUntil } from "../dispatch/core/account-rest.ts";
+import { AccountRestStore } from "../dispatch/account-rest-store.ts";
 import { type FireRequest, type LabelSync, type ReadyRequest } from "../dispatch/core/dispatch.ts";
-import {
-  fireAccountViews,
-  fireHoldUntil,
-  firePortViews,
-  orderByRoom,
-  type FireAccountView,
-  type FireCalls,
-  type FirePortView,
-} from "../dispatch/core/fire-budget.ts";
+import type { FireAccountView, FirePortView } from "../dispatch/core/fire-budget.ts";
 import type { OwnerAnswer } from "../dispatch/core/owner.ts";
-import {
-  candidatePorts,
-  type FireWait,
-  fireRetryDelay,
-  fireWaitOf,
-  fireWaitPort,
-  type LimitedPortView,
-  pickPort,
-  portSpent,
-} from "../dispatch/core/ports.ts";
+import { candidatePorts, fireRetryDelay, fireWaitPort, pickPort } from "../dispatch/core/ports.ts";
 import {
   fireWaitedTooLong,
   outcomeFits,
@@ -47,23 +29,16 @@ import {
   type DoneInput,
 } from "../dispatch/core/run.ts";
 import { sendActions } from "../dispatch/dispatch.ts";
+import { FIRE_LEASE_MS, FireStore, type FireLimits } from "../dispatch/fire-store.ts";
+import { OwnerStore } from "../dispatch/owner-store.ts";
 import {
   directorThrottleOf,
   directorUsageLimitsOf,
-  fireBudgetOf,
-  firePortOrderOf,
   limitsOf,
-  portAccountsOf,
   portBookOf,
   refineLimitOf,
 } from "../dispatch/ports.ts";
-import {
-  EMPTY_OWNER,
-  noteOwner,
-  ownerOf as runOwnerOf,
-  type OwnerRecord,
-  type People,
-} from "../flow/core/person.ts";
+import type { People } from "../flow/core/person.ts";
 import { promiseOf } from "../flow/core/promise.ts";
 import { HUMAN_REMIND_MS } from "../flow/core/rules.ts";
 import type { Action, DoneOutcome, HumanReason, Job, TurnEvent } from "../flow/core/types.ts";
@@ -194,9 +169,6 @@ export type ReceiveResult = { duplicate: boolean; accepted: boolean };
 
 /** 送り待ちの「すること」を送る 1 区切りの行の数（キューの sendBatch は 1 回に 100 件まで） */
 const DISPATCH_CHUNK = 50;
-/** 起動の手が空いた時間。この間に同じ依頼が来たら、後で受け直す（同じ依頼で `/fire` を 2 回呼ばない） */
-export const FIRE_LEASE_MS = 2 * 60_000;
-
 /** ラベルを写す手が空いた時間。この間に同じ Issue の別の写しが来たら、後で受け直す（写しを 1 つずつ書く） */
 const LABEL_LEASE_MS = 3 * 60_000;
 
@@ -222,14 +194,6 @@ export type ClaimResult =
 export type FinishResult =
   | { ok: true; outcome: DoneOutcome }
   | { ok: false; reason: "unauthorized" | "stale" | "conflict" | "mismatch" };
-
-type FireRow = {
-  status: "pending" | "fired" | "failed";
-  lease_until: number | null;
-  failures: number;
-  started_at: number | null;
-  updated_at: number;
-};
 
 type LabelRow = {
   seq: number;
@@ -279,6 +243,8 @@ export class Director extends DurableObject<Env> {
   /** 合図の終わりに sql_usage へ 1 回書く */
   private readonly meter: SqlMeter;
   private readonly accountRest: AccountRestStore;
+  private readonly fires: FireStore;
+  private readonly owners: OwnerStore;
   /** throttle の表の写し（undefined は、まだ読んでいない） */
   private throttle: ThrottleState | null | undefined = undefined;
   /** 溜めずに捨てたことを、最後にログに出した日と理由（1 日 1 回だけ出す） */
@@ -305,10 +271,10 @@ export class Director extends DurableObject<Env> {
       limits: () => limitsOf(this.env),
       naming: () => namingOf(this.env),
       nextLabelSeq: (issue) => this.nextLabelSeq(issue),
-      currentOwner: (issue) => this.currentOwner(issue),
-      runOwner: (issue) => this.runOwner(issue),
-      fixRunOwner: (issue) => this.fixRunOwner(issue),
-      fireHold: (issue, job, now) => this.fireHold(issue, job, now),
+      currentOwner: (issue) => this.owners.currentOwner(issue),
+      runOwner: (issue) => this.owners.runOwner(issue),
+      fixRunOwner: (issue) => this.owners.fixRunOwner(issue),
+      fireHold: (issue, job, now) => this.fires.fireHold(issue, job, now),
       knownRefs: (issue) => this.knownRefs(issue),
       runFloor: (issue) => this.runFloor(issue),
       enterHuman: (issue, why, now) => this.enterHuman(issue, why, now),
@@ -322,6 +288,15 @@ export class Director extends DurableObject<Env> {
       env: () => this.env,
       enqueue: (record) => this.enqueue(record),
       shadow: () => isShadow(this.env.DIRECTOR_MODE),
+    });
+    this.owners = new OwnerStore({ sql: this.meter.sql });
+    this.fires = new FireStore({
+      sql: this.meter.sql,
+      env: () => this.env,
+      enqueue: (record) => this.enqueue(record),
+      fireGaveUp: (request, now) => this.planner.fireGaveUp(request, now),
+      currentOwner: (issue) => this.owners.currentOwner(issue),
+      accountRest: () => this.accountRest,
     });
     initDirectorSchema(this.sql);
     this.planner.init();
@@ -356,7 +331,7 @@ export class Director extends DurableObject<Env> {
       const issue = delivery.issue > 0 ? delivery.issue : (delivery.pull?.issue ?? 0);
       const event = delivery.event;
       if (event !== null && delivery.people) {
-        this.notePeople(delivery.issue, delivery.people, event.at);
+        this.owners.notePeople(delivery.issue, delivery.people, event.at);
       }
       const moved = delivery.baseMoved === true ? this.planner.baseMoved(now) : 0;
       if (issue <= 0) return { duplicate: false, accepted: moved > 0 };
@@ -487,7 +462,10 @@ export class Director extends DurableObject<Env> {
           run: v.run,
           turn: v.turn,
           slot: v.slot,
-          owner: v.turn === "waiting" ? this.currentOwner(v.issue) : this.runOwner(v.issue),
+          owner:
+            v.turn === "waiting"
+              ? this.owners.currentOwner(v.issue)
+              : this.owners.runOwner(v.issue),
           nextAt: v.nextAt,
           reviewedAt: v.reviewedAt,
         })),
@@ -637,17 +615,17 @@ export class Director extends DurableObject<Env> {
   async beginFire(request: FireRequest): Promise<BeginFire> {
     const now = this.now();
     const begin = this.ctx.storage.transactionSync((): BeginFire => {
-      const row = this.loadFire(request);
+      const row = this.fires.loadFire(request);
       if (row?.status === "fired" || row?.status === "failed")
         return { go: false, reason: row.status };
       if (!this.planner.awaitingFire(request)) {
         // その回をもう待っていない依頼は終わり。口ごとの失敗も、もう要らない
-        this.clearPortTries(request);
+        this.fires.clearPortTries(request);
         return { go: false, reason: "stale" };
       }
       // 起動を待つ長さの上限を過ぎていれば、呼ばずにあきらめて人の番にする（アラームより先に依頼が届いたとき）
       if (row && fireWaitedTooLong(row.started_at ?? row.updated_at, now)) {
-        this.giveUpFire(request, row.failures, now);
+        this.fires.giveUpFire(request, row.failures, now);
         return { go: false, reason: "failed" };
       }
       if (row && row.lease_until !== null && row.lease_until > now) {
@@ -656,12 +634,12 @@ export class Director extends DurableObject<Env> {
       }
       // 起動の口は、回の持ち主の口の並びか既定の口の並び。どちらも無ければ、呼ばずにあきらめて人の番にする
       const candidates = candidatePorts(
-        this.runOwner(request.issue),
+        this.owners.runOwner(request.issue),
         request.job,
         portBookOf(this.env),
       );
       if (candidates.length === 0) {
-        this.holdFire(request, now, now);
+        this.fires.holdFire(request, now, now);
         this.enqueue({
           kind: "fire-attempt",
           id: crypto.randomUUID(),
@@ -674,31 +652,31 @@ export class Director extends DurableObject<Env> {
           port: null,
           detail: "no-routine",
         });
-        this.giveUpFire(request, row?.failures ?? 0, now);
+        this.fires.giveUpFire(request, row?.failures ?? 0, now);
         return { go: false, reason: "failed" };
       }
       // 試す順に、使い切っていない・上限（429）で待っていない口を選ぶ。どれも待っていれば、いちばん早く空く時刻まで待たせる
       // （ほかの人の口の起動は進む）。どれも使い切っていれば（設定が変わって口が減ったときなど）、呼ばずにあきらめて人の番にする
-      const spent = this.spentPorts(request);
+      const spent = this.fires.spentPorts(request);
       const pick = pickPort(
-        this.byRoom(candidates, request.job, now),
+        this.fires.byRoom(candidates, request.job, now),
         spent,
-        this.limitedPorts(now),
+        this.fires.limitedPorts(now),
         this.accountRest.restingPorts(candidates, now),
       );
       if (pick.kind === "none") {
-        this.giveUpFire(request, row?.failures ?? 0, now);
+        this.fires.giveUpFire(request, row?.failures ?? 0, now);
         return { go: false, reason: "failed" };
       }
       if (pick.kind === "wait") {
         const limited = pick.until;
-        this.holdFire(request, limited, now, { port: fireWaitPort(candidates, spent) });
+        this.fires.holdFire(request, limited, now, { port: fireWaitPort(candidates, spent) });
         const retryAfterSeconds = Math.max(1, Math.ceil((limited - now) / 1000));
         return { go: false, reason: "busy", retryAfterSeconds };
       }
       const port = pick.port;
-      this.holdFire(request, now + FIRE_LEASE_MS, now);
-      this.countCall(port, now);
+      this.fires.holdFire(request, now + FIRE_LEASE_MS, now);
+      this.fires.countCall(port, now);
       // /fire を呼ぶ前に、結果の分からない試みとして残す（結果を渡す前に受け手が落ちても、起動を数えられる）
       const attemptId = crypto.randomUUID();
       this.enqueue({
@@ -752,30 +730,25 @@ export class Director extends DurableObject<Env> {
       // 起動の上限（429）は、口ごとに覚える（同じ口のほかの依頼も、その間は呼ばずに待たせる）
       if (result.port !== undefined) {
         if (result.kind === "rate-limited") {
-          this.limitPort(result.port, now + result.delaySeconds * 1000);
+          this.fires.limitPort(result.port, now + result.delaySeconds * 1000);
         } else if (result.kind === "fired") {
           // 回を起動した口を残す（取る知らせが来ない回が同じアカウントで続いたら、そのアカウントを休ませる）
           this.accountRest.recordRunPort(request, result.port, now);
-          // 過ぎた覚えだけを消す（同じ口を同時に呼んだ別の依頼が、先に 429 で付けた覚えを消さない）
-          this.sql.exec(
-            "DELETE FROM fire_ports WHERE port = ? AND limited_until <= ?",
-            result.port,
-            now,
-          );
+          this.fires.firedOnPort(result.port, now);
         }
       }
-      const row = this.loadFire(request);
+      const row = this.fires.loadFire(request);
       if (!row || row.status !== "pending") return { gaveUp: false, delaySeconds: null };
       if (result.kind === "fired") {
-        this.updateFire(
+        this.fires.updateFire({
           request,
-          "fired",
-          row.failures,
+          status: "fired",
+          failures: row.failures,
           now,
-          result.sessionId,
-          result.sessionUrl,
-          result.calledAt,
-        );
+          sessionId: result.sessionId,
+          sessionUrl: result.sessionUrl,
+          firedAt: result.calledAt,
+        });
         // 取るまでの期限は、起動できた時刻から数える（回の行に起動した時刻を書く）
         this.planner.fired(request, now);
         return { gaveUp: false, delaySeconds: null };
@@ -786,45 +759,39 @@ export class Director extends DurableObject<Env> {
       const port = result.port ?? null;
       const portFailures =
         result.kind === "error" && port !== null
-          ? this.failPort(request, port, result.retryable)
+          ? this.fires.failPort(request, port, result.retryable)
           : failures;
       // 結果を受けた後に次に試す口（その口を使い切った・待たせたことを書いた後に選ぶ）
       const candidates =
         port === null
           ? []
-          : candidatePorts(this.runOwner(request.issue), request.job, portBookOf(this.env));
-      const spent = this.spentPorts(request);
+          : candidatePorts(this.owners.runOwner(request.issue), request.job, portBookOf(this.env));
+      const spent = this.fires.spentPorts(request);
       const pick =
         port === null
           ? null
           : pickPort(
-              this.byRoom(candidates, request.job, now),
+              this.fires.byRoom(candidates, request.job, now),
               spent,
-              this.limitedPorts(now),
+              this.fires.limitedPorts(now),
               this.accountRest.restingPorts(candidates, now),
             );
       const delay = fireRetryDelay(result, pick, port, portFailures, now);
       if (delay === null || fireWaitedTooLong(since, now)) {
-        this.giveUpFire(request, failures, now);
+        this.fires.giveUpFire(request, failures, now);
         return { gaveUp: true, delaySeconds: null };
       }
       const delaySeconds = delay;
       // 上限で待たせるのは、どの口も上限で待っている（次の口が無い）か、口を知らない結果の 429 のとき。
       // 同じ口でのやり直し（5xx の間を空ける）・すぐ次の口に移るときは、上限の待ちではない
       const rateLimited = pick === null ? result.kind === "rate-limited" : pick.kind === "wait";
-      // 遅らせる間は印を持ったままにする（待つ間に同じ依頼の 2 通めが届いても、/fire を呼ばずに後へ回す）
-      this.sql.exec(
-        `UPDATE fires SET lease_until = ?, failures = ?, updated_at = ?, rate_limited = ?, wait_port = ?
-         WHERE issue = ? AND run = ? AND job = ?`,
-        now + delaySeconds * 1000,
+      this.fires.delayFire(request, {
+        until: now + delaySeconds * 1000,
         failures,
         now,
-        rateLimited ? 1 : 0,
-        rateLimited ? fireWaitPort(candidates, spent) : null,
-        request.issue,
-        request.run,
-        request.job,
-      );
+        rateLimited,
+        waitPort: rateLimited ? fireWaitPort(candidates, spent) : null,
+      });
       return { gaveUp: false, delaySeconds };
     });
     await this.afterWrite(now);
@@ -838,16 +805,7 @@ export class Director extends DurableObject<Env> {
   async dropFire(request: FireRequest): Promise<void> {
     const now = this.now();
     this.ctx.storage.transactionSync(() => {
-      this.enqueue({
-        kind: "fire-attempt",
-        id: crypto.randomUUID(),
-        ...request,
-        result: "dropped-shadow",
-        httpStatus: null,
-        retryAfterSeconds: null,
-        sessionId: null,
-        at: now,
-      });
+      this.fires.dropFire(request, now);
     });
     await this.afterWrite(now);
   }
@@ -1074,7 +1032,7 @@ export class Director extends DurableObject<Env> {
           input.issue,
         )
         .toArray()[0]?.head_ref ?? null;
-    return { claimed: true, job, token, owner: this.runOwner(input.issue), pullRef };
+    return { claimed: true, job, token, owner: this.owners.runOwner(input.issue), pullRef };
   }
 
   /**
@@ -1339,353 +1297,19 @@ export class Director extends DurableObject<Env> {
     );
   }
 
-  /**
-   * 起動の依頼を、まだ終わっていない形（pending）で持ち、until まで別の受け手に起動させない（同じ依頼で `/fire` を 2 回呼ばない）。
-   * 最初に起動を試みた時刻（started_at）は、前からあればそのまま。
-   * wait: 上限（429）で待たせるとき、待たせた口（上限の印を立てる）。null なら起動中の借りか、待たない（印を下ろす）
-   */
-  private holdFire(
-    r: FireRequest,
-    until: number,
-    now: number,
-    wait: { port: string | null } | null = null,
-  ): void {
-    this.sql.exec(
-      `INSERT INTO fires (issue, run, job, status, lease_until, failures, updated_at, started_at, rate_limited, wait_port)
-       VALUES (?, ?, ?, 'pending', ?, 0, ?, ?, ?, ?)
-       ON CONFLICT (issue, run, job) DO UPDATE SET
-         lease_until = excluded.lease_until, updated_at = excluded.updated_at,
-         started_at = COALESCE(fires.started_at, excluded.started_at),
-         rate_limited = excluded.rate_limited, wait_port = excluded.wait_port`,
-      r.issue,
-      r.run,
-      r.job,
-      until,
-      now,
-      now,
-      wait === null ? 0 : 1,
-      wait?.port ?? null,
-    );
-  }
-
-  /** 起動の上限で待っている口と、待つ終わりの時刻（過ぎた覚えは消す） */
-  private limitedPorts(now: number): Map<string, number> {
-    this.sql.exec("DELETE FROM fire_ports WHERE limited_until <= ?", now);
-    const rows = this.sql
-      .exec<{ port: string; limited_until: number }>("SELECT port, limited_until FROM fire_ports")
-      .toArray();
-    return new Map(rows.map((r) => [r.port, r.limited_until]));
-  }
-
-  /** 依頼の口ごとの失敗を消す（起動した・あきらめた・その回をもう待っていないとき） */
-  private clearPortTries(r: FireRequest): void {
-    this.sql.exec(
-      "DELETE FROM fire_port_tries WHERE issue = ? AND run = ? AND job = ?",
-      r.issue,
-      r.run,
-      r.job,
-    );
-  }
-
-  private spentPorts(r: FireRequest): Set<string> {
-    const rows = this.sql
-      .exec<{ port: string }>(
-        "SELECT port FROM fire_port_tries WHERE issue = ? AND run = ? AND job = ? AND spent = 1",
-        r.issue,
-        r.run,
-        r.job,
-      )
-      .toArray();
-    return new Set(rows.map((row) => row.port));
-  }
-
-  /**
-   * 口が失敗を返した（5xx・通信の失敗・やり直しても無駄な答え）。その口で続いた失敗を数え、使い切ったら覚える。
-   * 返すのは、その口で続いた失敗の数
-   */
-  private failPort(r: FireRequest, port: string, retryable: boolean): number {
-    const prev =
-      this.sql
-        .exec<{ failures: number }>(
-          "SELECT failures FROM fire_port_tries WHERE issue = ? AND run = ? AND job = ? AND port = ?",
-          r.issue,
-          r.run,
-          r.job,
-          port,
-        )
-        .toArray()[0]?.failures ?? 0;
-    const failures = prev + 1;
-    this.sql.exec(
-      `INSERT INTO fire_port_tries (issue, run, job, port, failures, spent) VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT (issue, run, job, port) DO UPDATE SET failures = excluded.failures, spent = excluded.spent`,
-      r.issue,
-      r.run,
-      r.job,
-      port,
-      failures,
-      portSpent(retryable, failures) ? 1 : 0,
-    );
-    return failures;
-  }
-
-  /** 口ごとの、数える時間の幅の中で呼んだ時刻（古い順） */
-  private fireCalls(now: number): FireCalls {
-    const since = now - fireBudgetOf(this.env).windowMs;
-    const calls = new Map<string, number[]>();
-    for (const row of this.sql
-      .exec<{ port: string; at: number }>(
-        "SELECT port, at FROM fire_calls WHERE at > ? ORDER BY at, seq",
-        since,
-      )
-      .toArray()) {
-      calls.set(row.port, [...(calls.get(row.port) ?? []), row.at]);
-    }
-    return calls;
-  }
-
-  /** 口を呼んだことを数える（幅の外へ出た行は消す） */
-  private countCall(port: string, now: number): void {
-    this.sql.exec("DELETE FROM fire_calls WHERE at <= ?", now - fireBudgetOf(this.env).windowMs);
-    this.sql.exec("INSERT INTO fire_calls (port, at) VALUES (?, ?)", port, now);
-  }
-
-  /**
-   * 試す口の並びを、口の選び方（FIRE_PORT_ORDER）で並べ直す（既定は、その仕事を呼べる口が先・残りが少ない口は後ろ。
-   * 残りはアカウントの残りも含める）
-   */
-  private byRoom(candidates: readonly string[], job: Job, now: number): string[] {
-    return orderByRoom(
-      candidates,
-      this.fireCalls(now),
-      job,
-      fireBudgetOf(this.env),
-      now,
-      portAccountsOf(this.env),
-      firePortOrderOf(this.env),
-      this.limitedPorts(now),
-    );
-  }
-
-  /**
-   * 見直しが起動を決める前に聞く: 今の持ち主のその仕事の口が、どれも残りが少ない（429 の待ちの中を含む）なら、
-   * 空くいちばん早い時刻（待たせる）。待たせないなら null（src/dispatch/core/fire-budget.ts）
-   */
-  private fireHold(issue: number, job: Job, now: number): number | null {
-    const candidates = candidatePorts(this.currentOwner(issue), job, portBookOf(this.env));
-    // どのアカウントも休みなら、いちばん早く休みが解ける時刻まで待たせる（人待ちにしない）。
-    // 回数の絞りには、休みの口を待っている口として渡す
-    const resting = this.accountRest.restingPorts(candidates, now);
-    const blocked = new Map(this.limitedPorts(now));
-    for (const [port, until] of resting) blocked.set(port, Math.max(blocked.get(port) ?? 0, until));
-    return (
-      fireHoldUntil(
-        candidates,
-        this.fireCalls(now),
-        job,
-        fireBudgetOf(this.env),
-        now,
-        blocked,
-        portAccountsOf(this.env),
-      ) ?? allRestingUntil(candidates, resting)
-    );
-  }
-
   /** 口ごとの、この時間の幅に呼んだ回数と、待たせている仕事（`GET /state`。待たせる判断はアカウントの残りも含める） */
   firePorts(): Promise<FirePortView[]> {
-    return promiseOf(() => {
-      const now = this.now();
-      return firePortViews(
-        this.fireCalls(now),
-        fireBudgetOf(this.env),
-        now,
-        portAccountsOf(this.env),
-      );
-    });
+    return promiseOf(() => this.fires.firePorts(this.now()));
   }
 
   /** アカウントごとの、この時間の幅に呼んだ回数・残り・待たせている仕事（`GET /state` の fireAccounts） */
   fireAccounts(): Promise<FireAccountView[]> {
-    return promiseOf(() => {
-      const now = this.now();
-      return fireAccountViews(
-        this.fireCalls(now),
-        fireBudgetOf(this.env),
-        now,
-        portAccountsOf(this.env),
-      );
-    });
+    return promiseOf(() => this.fires.fireAccounts(this.now()));
   }
 
-  /**
-   * 上限（429）の待ち（`GET /state`）。読むだけで書かない（過ぎた覚えを消す limitedPorts とは別）。
-   * ports: 過ぎた口は出さない
-   */
-  fireLimits(): Promise<{
-    ports: LimitedPortView[];
-    waits: { issue: number; run: number; wait: FireWait }[];
-    accountRests: AccountRestView[];
-  }> {
-    return promiseOf(() => {
-      const now = this.now();
-      const ports = this.sql
-        .exec<{ port: string; limited_until: number }>(
-          "SELECT port, limited_until FROM fire_ports WHERE limited_until > ? ORDER BY port",
-          now,
-        )
-        .toArray()
-        .map((r) => ({ port: r.port, limitedUntil: r.limited_until }));
-      const waits = this.sql
-        .exec<{ issue: number; run: number; lease_until: number | null; wait_port: string | null }>(
-          `SELECT issue, run, lease_until, wait_port FROM fires
-           WHERE status = 'pending' AND rate_limited = 1 AND lease_until > ?
-           ORDER BY issue, run`,
-          now,
-        )
-        .toArray()
-        .flatMap((r) => {
-          const wait = fireWaitOf(
-            { rateLimited: true, leaseUntil: r.lease_until, port: r.wait_port },
-            now,
-          );
-          return wait === null ? [] : [{ issue: r.issue, run: r.run, wait }];
-        });
-      const accountRests = this.accountRest.accountRestViews(now);
-      return { ports, waits, accountRests };
-    });
-  }
-
-  /** 口が起動の上限（429）を返した。until まで、その口の起動を待たせる（前の覚えより短くしない） */
-  private limitPort(port: string, until: number): void {
-    this.sql.exec(
-      `INSERT INTO fire_ports (port, limited_until) VALUES (?, ?)
-       ON CONFLICT (port) DO UPDATE SET limited_until = MAX(fire_ports.limited_until, excluded.limited_until)`,
-      port,
-      until,
-    );
-  }
-
-  private loadOwner(issue: number): (OwnerRecord & { runOwner: string | null }) | null {
-    const row = this.sql
-      .exec<{
-        marked_by: string | null;
-        marked_at: number | null;
-        assignee: string | null;
-        author: string | null;
-        seen_at: number | null;
-        run_owner: string | null;
-      }>("SELECT * FROM issue_owners WHERE issue = ?", issue)
-      .toArray()[0];
-    if (!row) return null;
-    return {
-      markedBy: row.marked_by,
-      markedAt: row.marked_at,
-      assignee: row.assignee,
-      author: row.author,
-      seenAt: row.seen_at,
-      runOwner: row.run_owner,
-    };
-  }
-
-  /** Issue の出来事の人を、回の持ち主の材料に足す（src/flow/core/person.ts の noteOwner） */
-  private notePeople(issue: number, people: People, at: number): void {
-    const known = this.loadOwner(issue);
-    const next = noteOwner(known ?? EMPTY_OWNER, people, at);
-    this.sql.exec(
-      `INSERT INTO issue_owners (issue, marked_by, marked_at, assignee, author, seen_at, run_owner)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (issue) DO UPDATE SET
-         marked_by = excluded.marked_by, marked_at = excluded.marked_at, assignee = excluded.assignee,
-         author = excluded.author, seen_at = excluded.seen_at`,
-      issue,
-      next.markedBy,
-      next.markedAt,
-      next.assignee,
-      next.author,
-      next.seenAt,
-      known?.runOwner ?? null,
-    );
-  }
-
-  /** 今の持ち主（札を付けた人 → 担当者 → 作った人。分からなければ null） */
-  private currentOwner(issue: number): string | null {
-    return runOwnerOf(this.loadOwner(issue))?.login ?? null;
-  }
-
-  /** 今の回の持ち主（回を起動したときの持ち主。まだ起動していなければ今の持ち主） */
-  private runOwner(issue: number): string | null {
-    const record = this.loadOwner(issue);
-    return record?.runOwner ?? runOwnerOf(record)?.login ?? null;
-  }
-
-  /** 起動を頼むときに、今の持ち主をその回の持ち主として覚え、返す */
-  private fixRunOwner(issue: number): string | null {
-    const owner = this.currentOwner(issue);
-    this.sql.exec(
-      `INSERT INTO issue_owners (issue, run_owner) VALUES (?, ?)
-       ON CONFLICT (issue) DO UPDATE SET run_owner = excluded.run_owner`,
-      issue,
-      owner,
-    );
-    return owner;
-  }
-
-  private loadFire(r: FireRequest): FireRow | null {
-    const rows = this.sql
-      .exec<FireRow>(
-        `SELECT status, lease_until, failures, started_at, updated_at FROM fires
-         WHERE issue = ? AND run = ? AND job = ?`,
-        r.issue,
-        r.run,
-        r.job,
-      )
-      .toArray();
-    return rows[0] ?? null;
-  }
-
-  /**
-   * 起動をあきらめる（依頼を failed にする）。台帳でその回の起動をまだ待っていれば「起動の失敗」で終え、見直す（人待ちは plan が
-   * 決める）。もう待っていなかった回には、起動の失敗の数を書かない（queries/rebuild-runs.sql と同じ）
-   */
-  private giveUpFire(request: FireRequest, failures: number, now: number): void {
-    const ended = this.planner.fireGaveUp(request, now);
-    this.updateFire(request, "failed", failures, now, null, null, undefined, ended);
-  }
-
-  /** 起動の依頼を終わりの形（起動した・あきらめた）にし、D1 に書く記録を積む */
-  private updateFire(
-    r: FireRequest,
-    status: "fired" | "failed",
-    failures: number,
-    now: number,
-    sessionId: string | null,
-    sessionUrl: string | null,
-    firedAt?: number,
-    countFailures = true,
-  ): void {
-    // 終わった依頼の口ごとの失敗は、もう要らない
-    this.clearPortTries(r);
-    this.sql.exec(
-      `UPDATE fires SET status = ?, lease_until = NULL, rate_limited = 0, wait_port = NULL, failures = ?,
-         session_id = ?, session_url = ?, updated_at = ? WHERE issue = ? AND run = ? AND job = ?`,
-      status,
-      failures,
-      sessionId,
-      sessionUrl,
-      now,
-      r.issue,
-      r.run,
-      r.job,
-    );
-    this.enqueue({
-      kind: "fire",
-      ...r,
-      status,
-      sessionId,
-      failures,
-      at: now,
-      ...(firedAt === undefined ? {} : { firedAt }),
-      ...(countFailures ? {} : { countFailures }),
-    });
+  /** 上限（429）の待ち（`GET /state`） */
+  fireLimits(): Promise<FireLimits> {
+    return promiseOf(() => this.fires.fireLimits(this.now()));
   }
 
   private loadClaim(issue: number, run: number): ClaimRow | null {

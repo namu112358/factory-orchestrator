@@ -1,6 +1,7 @@
 import type { RunEndKind } from "../d1/core/runs.ts";
 import type { RestNoticeRecord } from "../dispatch/account-rest-store.ts";
 import type { PreReview } from "../dispatch/core/prereview.ts";
+import type { FireAttemptRecord, FireRecord } from "../dispatch/fire-store.ts";
 import type { Action, DoneOutcome, HumanReason, Job, Turn, Work } from "../flow/core/types.ts";
 import type { CheckFact, PullFact, ReviewFact } from "../github/core/pulls.ts";
 import type { RecordStatement } from "./contract.ts";
@@ -42,49 +43,8 @@ export type OutboxRecord =
       /** 起動の依頼の回の持ち主（分からない・起動でなければ無い） */
       owner?: string | null;
     }
-  | {
-      kind: "fire";
-      issue: number;
-      run: number;
-      job: Job;
-      status: "fired" | "failed";
-      sessionId: string | null;
-      failures: number;
-      at: number;
-      /** 起動したときの、/fire を呼んだ時刻（D1 の runs.fired_at。無い古い記録は at） */
-      firedAt?: number;
-      /** false: 起動の失敗の数を runs に書かない（あきらめたが、その回をもう待っていなかった。無ければ書く） */
-      countFailures?: boolean;
-    }
-  | {
-      /**
-       * `/fire` を 1 回呼んだ（やり直しも 1 回ずつ）。呼ぶ前に result を null で書き、結果を受けたら同じ id の行に書く。
-       * 結果が届かなかった（受け手が落ちた）試みは、null のまま残る。
-       * at は、呼ぶ前は始めてよいと決めた時刻、結果を受けたら受け手が /fire を呼んだ時刻（D1 の called_at を書き直す。
-       * runs.fired_at と queries/rebuild-runs.sql の fired_at が同じ値になるように）
-       */
-      kind: "fire-attempt";
-      id: string;
-      issue: number;
-      run: number;
-      job: Job;
-      result: "fired" | "rate-limited" | "error" | "fatal" | "dropped-shadow" | null;
-      httpStatus: number | null;
-      retryAfterSeconds: number | null;
-      sessionId: string | null;
-      at: number;
-      /** 呼んだ起動の口の名前（無い古い記録・口が決まらなかった試みは無い） */
-      port?: string | null;
-      /** 呼ばずに決めた結果の理由（no-routine: 回の持ち主の口も既定の口も無い） */
-      detail?: "no-routine";
-      /**
-       * 答えの上限に関わるヘッダー（許可リストに合ったものの JSON）・残りの回数・上限が戻る時刻（ミリ秒）。
-       * 応答を受けなかった試み・無い古い記録は無い（D1 は NULL）
-       */
-      rateLimitHeaders?: string | null;
-      rateLimitRemaining?: number | null;
-      rateLimitResetAt?: number | null;
-    }
+  | FireRecord
+  | FireAttemptRecord
   | {
       /** `/claim` を受けた（取れなかった呼び出しも残す） */
       kind: "claim";
