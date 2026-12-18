@@ -1,21 +1,17 @@
-/** 「答えた・続ける」のボタンの判定（署名・ボタン・押しの読み方）。秘密の値・ID はすべて作り物 */
+/** Slack のボタンの判定（署名・ボタン・押しの読み方）。秘密の値・ID はすべて作り物 */
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { describe, it } from "node:test";
 
 import { HUMAN_REASONS } from "../../src/flow/core/types.ts";
 import {
-  actionKey,
   CONSULT_ACTION_ID,
-  CONTINUE_ACTION_ID,
-  continuePress,
-  continueValue,
-  isSlackContinue,
+  retiredMessage,
   loginOfSlackId,
   parseConsultValue,
-  parseContinueValue,
-  releaseKindOf,
-  slackContinue,
+  RETIRED_TEXT,
+  retiredPress,
+  retiredView,
   verifySlackSignature,
   type ActionButton,
   type DmInput,
@@ -76,18 +72,6 @@ describe("verifySlackSignature（Slack の署名）", () => {
   });
 });
 
-describe("releaseKindOf（外すと続く待ちの種類）", () => {
-  it("答え待ちは needs:answer・助けが要るほうは needs:help。外して続かない理由は null", () => {
-    assert.equal(releaseKindOf("answer"), "answer");
-    for (const r of ["help", "expired", "fire", "pr-closed", "reopened", "pr-merged"] as const) {
-      assert.equal(releaseKindOf(r), "help", r);
-    }
-    for (const r of ["approval", "approve", "interactive", "missing", "other"] as const) {
-      assert.equal(releaseKindOf(r), null, r);
-    }
-  });
-});
-
 const REPO = "test-owner/test-repo";
 const base: DmInput = {
   repository: REPO,
@@ -98,29 +82,20 @@ const base: DmInput = {
   entry: "e-12",
 };
 
-const continueButtons = (input: DmInput) =>
+const actionIds = (input: DmInput) =>
   dmBlocks(input).flatMap((b) =>
-    b.type === "actions"
-      ? b.elements.filter(
-          (e): e is ActionButton => "action_id" in e && e.action_id === CONTINUE_ACTION_ID,
-        )
-      : [],
+    b.type === "actions" ? b.elements.flatMap((e) => ("action_id" in e ? [e.action_id] : [])) : [],
   );
 
-describe("dmBlocks の「答えた・続ける」のボタン", () => {
-  it("どの理由の DM（再通知も）にも出さない", () => {
+describe("dmBlocks の押すボタン", () => {
+  it("どの理由の DM（再通知も）にも、「相談の文を出す」のほかは出さない", () => {
     for (const reason of HUMAN_REASONS) {
       for (const remind of [false, true]) {
-        assert.deepEqual(continueButtons({ ...base, reason, pr: 34, remind }), []);
+        for (const id of actionIds({ ...base, reason, pr: 34, remind })) {
+          assert.equal(id, CONSULT_ACTION_ID);
+        }
       }
     }
-  });
-
-  it("古い DM の押しのために、value の読み書きは Slack の上限（2000 字）に収まり、長すぎる入りの id は読まない", () => {
-    const text = continueValue({ ...value, entry: "x".repeat(200) });
-    assert.ok(text.length <= 2000);
-    assert.deepEqual(parseContinueValue(text), { ...value, entry: "x".repeat(200) });
-    assert.equal(parseContinueValue(continueValue({ ...value, entry: "x".repeat(201) })), null);
   });
 });
 
@@ -159,49 +134,76 @@ describe("dmBlocks の「相談の文を出す」のボタン", () => {
   });
 });
 
-const value = { issue: 12, entry: "e-12", wait: "help" } as const;
+const RESPONSE_URL = "https://hooks.slack.com/actions/T0/1/abc";
 
-const payload = (over: Record<string, unknown> = {}) =>
+const blockActions = (actionId: string, over: Record<string, unknown> = {}) =>
   JSON.stringify({
     type: "block_actions",
     user: { id: "U0AAAAAAA" },
-    actions: [{ action_id: CONTINUE_ACTION_ID, value: continueValue(value) }],
-    response_url: "https://hooks.slack.com/actions/T0/1/abc",
-    channel: { id: "D0AAAAAAA" },
-    container: { message_ts: "1.000100" },
+    actions: [{ action_id: actionId, value: JSON.stringify({ issue: 12, entry: "e-12" }) }],
+    response_url: RESPONSE_URL,
     ...over,
   });
 
-describe("continuePress（押しの読み方）", () => {
-  it("このボタンの押しを読み、積む件に直す（押しの鍵は入りの id と待ちの種類）", () => {
-    const press = continuePress(payload());
-    assert.deepEqual(press, {
-      user: "U0AAAAAAA",
-      value,
-      responseUrl: "https://hooks.slack.com/actions/T0/1/abc",
-      channel: "D0AAAAAAA",
-      ts: "1.000100",
+const submission = (callbackId: string) =>
+  JSON.stringify({
+    type: "view_submission",
+    user: { id: "U0AAAAAAA" },
+    view: { id: "V0AAAAAAA", callback_id: callbackId, private_metadata: "{}", state: {} },
+  });
+
+describe("retiredPress（使わなくなったボタンと入力欄）", () => {
+  it("「答えた・続ける」「答える」の押しは、value を読まずに断る側にする", () => {
+    for (const id of ["factory-continue", "factory-answer"]) {
+      assert.deepEqual(retiredPress(blockActions(id)), {
+        kind: "action",
+        responseUrl: RESPONSE_URL,
+      });
+      assert.deepEqual(retiredPress(blockActions(id, { response_url: undefined })), {
+        kind: "action",
+        responseUrl: null,
+      });
+    }
+  });
+
+  it("「答える」の入力欄の送りは view", () => {
+    assert.deepEqual(retiredPress(submission("factory-answer")), { kind: "view" });
+  });
+
+  it("「相談の文を出す」・リンクのボタン・ほかの入力欄・JSON でないものは null", () => {
+    assert.equal(retiredPress(blockActions(CONSULT_ACTION_ID)), null);
+    assert.equal(retiredPress(blockActions("other")), null);
+    assert.equal(retiredPress(submission("other")), null);
+    assert.equal(retiredPress(null), null);
+    assert.equal(retiredPress("{"), null);
+  });
+
+  it("入力欄の答えは、断りの文だけの中身に置き換える", () => {
+    const answer = retiredView();
+    assert.equal(answer.response_action, "update");
+    assert.deepEqual(answer.view.blocks, [
+      { type: "section", text: { type: "plain_text", text: RETIRED_TEXT } },
+    ]);
+  });
+});
+
+describe("retiredMessage（キューに残った古い伝言）", () => {
+  it("「答えた・続ける」の押し・「答える」の送りだけを古い伝言とし、種類と Issue だけを返す（打った文は返さない）", () => {
+    assert.deepEqual(retiredMessage({ kind: "slack-continue", issue: 7 }), {
+      kind: "slack-continue",
+      issue: 7,
     });
-    assert.ok(press);
-    const item = slackContinue(press);
-    assert.equal(item.key, actionKey(value));
-    assert.equal(item.key, "e-12:help");
-    assert.ok(isSlackContinue(item));
-  });
-
-  it("別の種類・別のボタン・読めない value・JSON でないものは null", () => {
-    assert.equal(continuePress(null), null);
-    assert.equal(continuePress("{"), null);
-    assert.equal(continuePress(payload({ type: "view_submission" })), null);
-    assert.equal(continuePress(payload({ actions: [{ action_id: "other", value: "x" }] })), null);
-    assert.equal(
-      continuePress(payload({ actions: [{ action_id: CONTINUE_ACTION_ID, value: "{}" }] })),
-      null,
+    assert.deepEqual(
+      retiredMessage({ kind: "slack-answer", issue: 9, answers: [{ text: "答え" }] }),
+      { kind: "slack-answer", issue: 9 },
     );
-  });
-
-  it("Slack の外の response_url は受けない", () => {
-    assert.equal(continuePress(payload({ response_url: "https://evil.example/x" })), null);
+    assert.deepEqual(retiredMessage({ kind: "slack-answer" }), {
+      kind: "slack-answer",
+      issue: null,
+    });
+    for (const x of [{ kind: "other" }, { kind: 1 }, null, "slack-answer", {}]) {
+      assert.equal(retiredMessage(x), null, JSON.stringify(x));
+    }
   });
 });
 
