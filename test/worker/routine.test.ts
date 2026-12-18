@@ -6,6 +6,7 @@ import {
 import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { MAX_RECLAIMS } from "../../src/dispatch/claim-store.ts";
 import { handleClaim } from "../../src/dispatch/routine.ts";
 import {
   AI_DEADLINE_MS,
@@ -74,7 +75,7 @@ async function claimToken(f: Factory, issue: number, run: number): Promise<strin
 
 describe("手順の文（/claim の guides）", () => {
   it("どの仕事にも手順があり、手順が参照する同じディレクトリの手順も入っている", () => {
-    for (const job of JOBS) expect(JOB_GUIDES[`${job}.md`], job).toMatch(/^# /u);
+    for (const job of [...JOBS, "start"]) expect(JOB_GUIDES[`${job}.md`], job).toMatch(/^# /u);
     for (const [name, text] of Object.entries(JOB_GUIDES)) {
       for (const link of text.matchAll(/\]\(([a-z0-9-]+\.md)(?:#[^)]*)?\)/gu)) {
         expect(Object.keys(JOB_GUIDES), `${name} → ${link[1]}`).toContain(link[1]);
@@ -187,6 +188,75 @@ describe("POST /claim", () => {
       body: JSON.stringify({ issue: "7", run: 1 }),
     });
     expect(response.status).toBe(400);
+  });
+});
+
+describe("POST /claim の呼び直し", () => {
+  it("取ったのと同じセッションの呼び直しは、取れたものとして答え、合言葉を足す（前の合言葉も効く）", async () => {
+    const f = await seed(4005);
+    const asSession = (sessionId?: string) =>
+      call(
+        f,
+        "/claim",
+        { issue: 4005, run: 1, ...(sessionId === undefined ? {} : { session_id: sessionId }) },
+        bearer(env.ROUTINE_CLAIM_KEY),
+      );
+    const first = await (await asSession("session-a")).json<Claimed>();
+    expect(first).toMatchObject({ claimed: true, job: "implement" });
+    await f.settle();
+    const again = await (await asSession("session-a")).json<Claimed>();
+    expect(again).toMatchObject({ claimed: true, action: "work", job: "implement" });
+    expect(again.token, "合言葉はハッシュしか持たないので、出し直す").not.toBe(first.token);
+    for (let i = 1; i < MAX_RECLAIMS; i++) {
+      expect(await (await asSession("session-a")).json()).toMatchObject({ claimed: true });
+    }
+    expect(await (await asSession("session-a")).json(), "足せる数を越えたら取れない").toEqual({
+      claimed: false,
+      action: "exit",
+    });
+    for (const other of ["session-b", undefined]) {
+      expect(await (await asSession(other)).json(), `別のセッション ${other}`).toEqual({
+        claimed: false,
+        action: "exit",
+      });
+    }
+    await f.settle();
+    expect(await f.planOf(4005)).toMatchObject({ phase: "implementing", run: 1 });
+
+    expect((await done(f, 4005, 1, "failed", first.token)).status, "前の合言葉も効く").toBe(200);
+    expect((await done(f, 4005, 1, "failed", again.token)).status, "同じ /done").toBe(200);
+    await f.settle();
+    expect(await (await asSession("session-a")).json(), "終えた回は取れない").toEqual({
+      claimed: false,
+      action: "exit",
+    });
+    const logged = await env.DB.prepare(
+      "SELECT claimed, session_id FROM routine_claims WHERE issue = ? ORDER BY received_at, rowid",
+    )
+      .bind(4005)
+      .all();
+    expect(logged.results).toEqual([
+      ...Array.from({ length: MAX_RECLAIMS + 1 }, () => ({ claimed: 1, session_id: "session-a" })),
+      { claimed: 0, session_id: "session-a" },
+      { claimed: 0, session_id: "session-b" },
+      { claimed: 0, session_id: null },
+      { claimed: 0, session_id: "session-a" },
+    ]);
+  });
+
+  it("取ったセッションでも、期限切れで出し直した後の古い回は取り直せない", async () => {
+    const f = await seed(4006);
+    const body = { issue: 4006, run: 1, session_id: "session-a" };
+    const headers = bearer(env.ROUTINE_CLAIM_KEY);
+    expect(await (await call(f, "/claim", body, headers)).json()).toMatchObject({ claimed: true });
+    await f.settle();
+    await f.advance(AI_DEADLINE_MS);
+    await f.settle();
+    expect(await f.planOf(4006)).toMatchObject({ turn: "ai", run: 2 });
+    expect(await (await call(f, "/claim", body, headers)).json()).toEqual({
+      claimed: false,
+      action: "exit",
+    });
   });
 });
 
@@ -378,14 +448,18 @@ describe("口ごとの鍵のヘッダ（同じホストへの Authorization に�
     expect(await f.planOf(4202)).toMatchObject({ phase: "implement-wait", run: 1 });
   });
 
-  it("/claim の session_id は任意。形が合わなければ 400", async () => {
+  it("/claim の session_id は任意。形が合わなければ捨てて、回は取らせる", async () => {
     const f = await seed(4203);
     const headers = { "x-factory-claim-key": env.ROUTINE_CLAIM_KEY };
     for (const sessionId of ["", "a b", "x".repeat(201), 7]) {
       const r = await call(f, "/claim", { issue: 4203, run: 1, session_id: sessionId }, headers);
-      expect(r.status, `session_id ${JSON.stringify(sessionId)}`).toBe(400);
+      expect(r.status, `session_id ${JSON.stringify(sessionId)}`).toBe(200);
     }
-    expect((await call(f, "/claim", { issue: 4203, run: 1 }, headers)).status).toBe(200);
+    await f.settle();
+    const kept = await env.DB.prepare(
+      "SELECT session_id FROM routine_claims WHERE issue = 4203 AND session_id IS NOT NULL",
+    ).all();
+    expect(kept.results, "形の合わない値は残さない").toEqual([]);
   });
 
   it("/done は X-Factory-Done-Token だけで決まる", async () => {

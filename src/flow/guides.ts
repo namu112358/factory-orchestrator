@@ -5,6 +5,7 @@ import prereview from "../../docs/jobs/prereview.md";
 import questions from "../../docs/jobs/questions.md";
 import refine from "../../docs/jobs/refine.md";
 import rereview from "../../docs/jobs/rereview.md";
+import start from "../../docs/jobs/start.md";
 
 /**
  * 手順の文を Worker に束ねる。仕事をするリポジトリに docs/jobs/ が無くても、係が `/claim` の答えと相談の文で渡せるようにするため
@@ -17,6 +18,7 @@ export const JOB_GUIDES: Readonly<Record<string, string>> = {
   "questions.md": questions,
   "refine.md": refine,
   "rereview.md": rereview,
+  "start.md": start,
 };
 
 export const CONSULT_GUIDE: string = consult;
