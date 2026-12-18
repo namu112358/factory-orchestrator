@@ -130,19 +130,23 @@ const humanRemindLine = (reason: HumanReason): string =>
 
 const actionLine = (reason: HumanReason): string => `すること: ${ACTION_TEXT[reason]}`;
 
-const dmLines = (input: DmInput): string[] => {
+/** 通知の文ではリンクの記号がそのまま見えうるので、番号をリンクにするのはブロックだけ */
+const dmLines = (input: DmInput, link: boolean): string[] => {
+  const number = link
+    ? `<${issueUrl(input.repository, input.issue)}|#${input.issue}>`
+    : `#${input.issue}`;
   const second =
     input.reason === "approval"
       ? APPROVAL_DM_LINE
       : input.remind
         ? humanRemindLine(input.reason)
         : `人の番です（${REASON_TEXT[input.reason]}）`;
-  return [`#${input.issue} ${shortTitle(input.title)}`, second, actionLine(input.reason)];
+  return [`${number} ${shortTitle(input.title)}`, second, actionLine(input.reason)];
 };
 
 /** 通知と、ブロックを出せない所に出る文。URL はブロックのボタンに置く */
 export function dmText(input: DmInput): string {
-  return dmLines(input).join("\n");
+  return dmLines(input, false).join("\n");
 }
 
 type LinkButton = {
@@ -170,7 +174,7 @@ export function dmBlocks(input: DmInput): DmBlock[] {
   if (input.pr !== null) buttons.push(linkButton("PR を開く", pullUrl(input.repository, input.pr)));
   const question = input.question === undefined ? null : questionText(input.question);
   return [
-    { type: "section", text: { type: "mrkdwn", text: dmText(input) } },
+    { type: "section", text: { type: "mrkdwn", text: dmLines(input, true).join("\n") } },
     ...(question === null
       ? []
       : [{ type: "section" as const, text: { type: "mrkdwn" as const, text: question } }]),

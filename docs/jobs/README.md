@@ -10,6 +10,10 @@
 
 `implement` と `fix` は、commit の後・push の前に、差分を別の文脈のサブエージェントに見せます（[prereview.md](prereview.md)。Issue #68）。3 回続けて差し戻されたら、push せずに `blocked` で終えます。回数と結果は `/done` の任意の項目 `prereview` で知らせ、係は D1 の `routine_dones` の `prereview_*` の列に残します（項目が無い `/done` も、今までどおり受けます）。
 
+人が Slack の DM から自分のセッションで相談するときの手順は [consult.md](consult.md) です（係の回ではありません）。
+
+人に確かめることがあって `blocked` で終えるときは、確認事項のコメントを決まった形で書き、その番号を `/done` の任意の項目 `comment_id` で知らせます（[questions.md](questions.md)）。係は、その文を人の番の Slack の DM に出します。
+
 ## 整える仕事の流れ（Issue #50）
 
 1. 人が、ラベル `refine` を付けて Issue を作る（後から付けてもよい）。

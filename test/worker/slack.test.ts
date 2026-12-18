@@ -224,6 +224,13 @@ const refs = async (where: string, ...binds: unknown[]) =>
       .all()
   ).results;
 
+/** 通知の文の 1 行めの番号を、ブロックのリンクの形にしたもの */
+const linked = (text: string, issue: number): string =>
+  text.replace(
+    `#${issue} `,
+    `<https://github.com/test-owner/test-repo/issues/${issue}|#${issue}> `,
+  );
+
 describe("人の番に入ったときの DM", () => {
   it("人待ちに入ると、DM の知らせが 1 つ送られ、宛先に 1 通届く（本文は入れない）", async () => {
     const { f, box } = await director();
@@ -246,7 +253,7 @@ describe("人の番に入ったときの DM", () => {
     expect(fake.posts[0].text).not.toContain("https://");
     expect(fake.posts[0].text).not.toContain("本文");
     expect(fake.posts[0].blocks).toEqual([
-      { type: "section", text: { type: "mrkdwn", text: fake.posts[0].text } },
+      { type: "section", text: { type: "mrkdwn", text: linked(fake.posts[0].text, 101) } },
       {
         type: "actions",
         elements: [
