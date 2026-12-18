@@ -143,7 +143,7 @@ export class HumanEntryStore {
 
   /**
    * 人待ちの Issue のうち、知らせる理由のもの。人待ちに入った古い順。
-   * 見直しの表 plan_issues（src/director/plan.ts が持つ）と JOIN して、今の番が人待ちの入りだけを返す
+   * 見直しの表 plan_issues（src/director/plan-store.ts が作る）と JOIN して、今の番が人待ちの入りだけを返す
    */
   entries(): HumanEntry[] {
     return this.sql
