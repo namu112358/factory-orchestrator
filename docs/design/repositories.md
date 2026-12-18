@@ -12,6 +12,7 @@
 
 - コードは 1 つです。配るのはリポジトリごとで、Worker・Durable Object（指揮）・Queues を分けます。障害と秘密の値が、リポジトリの中に閉じます。台帳・枠・起動の口の決まりに、リポジトリの軸を足さずに済みます。
 - D1 は 1 つを共有します。記録の表に `repository` の列を足し、書く所は、Worker の設定 `GITHUB_REPOSITORY` の値を入れます（`src/repository/repository.ts`）。
+- 共有できるのは、同じ Cloudflare アカウントの Worker の間だけです（D1 はアカウントをまたいで束ねられない）。別のアカウントに置く Worker は、そのアカウントの D1 を使い、記録も分析もアカウントごとに分かれます（[deploy.md](../runbooks/deploy.md) の「別の Cloudflare アカウントに配る」）。
 - 1 つのリポジトリで動く今の配り方は、そのまま動きます（列が増えるだけ）。
 
 ## D1 のリポジトリの列（`migrations/0025_repository.sql`）
@@ -99,7 +100,7 @@ Worker ごとに GitHub の環境（Environment）を 1 つ作り、そこに値
 | ------------------------------------ | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `WORKER_NAME`                        | `routines-metrics-second`                             | Worker の名前。リポジトリごとに別にする（Durable Object の指揮も別になる）                                                                                                                               |
 | `QUEUE_PREFIX`                       | `routines-metrics-second`                             | キューの名前の頭。キューの名前はアカウントの中で 1 つなので、リポジトリごとに変える。終わり（`-fire` など）は `wrangler.jsonc` のまま（受け手は名前の終わりで見分ける。`src/repository/core/queues.ts`） |
-| `D1_DATABASE_NAME`・`D1_DATABASE_ID` | 1 つめの Worker と同じ                                | D1 は共有する                                                                                                                                                                                            |
+| `D1_DATABASE_NAME`・`D1_DATABASE_ID` | 同じアカウントの 1 つめの Worker と同じ               | D1 は共有する（別のアカウントに置くときは、そのアカウントの D1）                                                                                                                                         |
 | `WORKER_VAR_GITHUB_REPOSITORY`       | `example-owner/second-repo`                           | このリポジトリ。D1 の `repository` の列に入る                                                                                                                                                            |
 | `WORKER_VAR_WORKER_PUBLIC_URL`       | `https://routines-metrics-second.example.workers.dev` | この Worker の URL                                                                                                                                                                                       |
 | `WORKER_VAR_ROUTINE_FIRE_URL`        | このリポジトリの Routine の起動の URL                 | 起動する Routine                                                                                                                                                                                         |
