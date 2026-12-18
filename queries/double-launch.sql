@@ -1,8 +1,8 @@
 -- 二重の着手の数（同じ Issue の同じ回を、2 つ以上のセッションが取ったもの）
 --
 -- 何が分かるか:
---   routine_claims（/claim を受けるたびに 1 行）で、同じ Issue・同じ回（run）を取れた（claimed = 1）呼び出しが
---   2 つ以上あった組の数。合格の線は 0 件。あわせて、重なりが起きかけた跡（取れずに帰したセッション・
+--   routine_claims（/claim を受けるたびに 1 行）で、同じ Issue・同じ回（run）を取れた（claimed = 1）セッションが
+--   2 つ以上あった組の数（取ったセッションが呼び直して取れたものは、同じ 1 つに数える）。合格の線は 0 件。あわせて、重なりが起きかけた跡（取れずに帰したセッション・
 --   同じ依頼での 2 回めの起動・同じ回の起動の依頼の重なり）を数える。
 --
 -- 読み方（1 行だけ返る。記録が 0 件でも 1 行で、どれも 0）:
@@ -22,11 +22,15 @@
 --      実際に 2 つめのセッションが /claim した跡は turned_away で見る。
 --   3. 仕事（job）は分けない。出し直し（implement）も起こし直し（rereview）も同じ数え方。
 --   4. 指揮は id で重複を捨てて書くので、D1 に書き直しただけでは増えない。
+--   5. 取ったのと同じ session_id の呼び直しは、指揮が取れたものとして答える（src/dispatch/claim-store.ts の reclaim）。
+--      session_id の無い呼び出しは、1 つずつ別のセッションに数える。
 WITH
 -- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/design/repositories.md）
 scope(pattern) AS (VALUES ('*')),
 claims AS (
-  SELECT repository, issue, run, SUM(claimed) AS won, SUM(1 - claimed) AS lost
+  SELECT repository, issue, run,
+         COUNT(DISTINCT CASE WHEN claimed = 1 THEN COALESCE(session_id, id) END) AS won,
+         SUM(1 - claimed) AS lost
   FROM routine_claims
   WHERE repository GLOB (SELECT pattern FROM scope)
   GROUP BY repository, issue, run

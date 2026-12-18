@@ -55,7 +55,12 @@ export type DoneRecord = {
   at: number;
 };
 
-type ClaimRow = { token_hash: string; job: Job; outcome: DoneOutcome | null };
+type ClaimRow = {
+  token_hash: string;
+  job: Job;
+  outcome: DoneOutcome | null;
+  session_id: string | null;
+};
 
 /** 指揮が渡すもの。差し替えの口を引けるよう、enqueue などは呼ぶたびに指揮から引く */
 export type ClaimStoreHost = {
@@ -85,8 +90,19 @@ export function initClaimsTable(sql: SqlExec): void {
         done_at INTEGER,
         PRIMARY KEY (issue, run)
       );
+      CREATE TABLE IF NOT EXISTS claim_tokens (
+        issue INTEGER NOT NULL,
+        run INTEGER NOT NULL,
+        token_hash TEXT NOT NULL,
+        PRIMARY KEY (issue, run, token_hash)
+      );
     `);
 }
+
+/**
+ * 同じセッションの呼び直しで足せる合言葉の数。呼び直し続けるセッションでも、合言葉の行が際限なく増えないように
+ */
+export const MAX_RECLAIMS = 5;
 
 // claims.session_id: 回を取ったセッションが名乗った ID（生存の知らせを、Issue と回に結ぶ）
 export function addClaimSessionColumn(
@@ -160,7 +176,8 @@ export class ClaimStore {
   }
 
   private claimSync(input: ClaimInput, token: string, tokenHash: string, now: number): ClaimResult {
-    if (this.loadClaim(input.issue, input.run)) return { claimed: false };
+    const held = this.loadClaim(input.issue, input.run);
+    if (held) return this.reclaim(held, input, token, tokenHash);
     // いちばん新しい回で、まだ終わらず取られていなければ取れる
     const job = this.host.claim(input.issue, input.run, now);
     if (job === null) return { claimed: false };
@@ -179,10 +196,37 @@ export class ClaimStore {
     return { claimed: true, job, token, owner: this.host.runOwner(input.issue), pullRef };
   }
 
+  /**
+   * 取った回への呼び直し。取ったのと同じセッションが名乗っていて、回がまだ終わっていなければ、取れたものとして答える
+   * （Bash は呼び出しをまたいで変数を持ち越さず、合言葉を取り直そうと呼び直したセッションが「取れない」に従って黙って止まった）。
+   * 合言葉はハッシュしか持たないので出し直し、前の合言葉も効いたままにする（前の答えの合言葉で /done を送るセッションがある）。
+   * 取った時刻・台帳には触らない（呼び直しで期限を延ばさない）
+   */
+  private reclaim(
+    held: ClaimRow,
+    input: ClaimInput,
+    token: string,
+    tokenHash: string,
+  ): ClaimResult {
+    const same = input.sessionId !== undefined && held.session_id === input.sessionId;
+    if (!same || held.outcome !== null || !this.host.canFinish(input.issue, input.run)) {
+      return { claimed: false };
+    }
+    if (this.extraHashes(input.issue, input.run).length >= MAX_RECLAIMS) return { claimed: false };
+    this.sql.exec(
+      "INSERT INTO claim_tokens (issue, run, token_hash) VALUES (?, ?, ?)",
+      input.issue,
+      input.run,
+      tokenHash,
+    );
+    const pullRef = this.host.pulls().openPullRef(input.issue);
+    return { claimed: true, job: held.job, token, owner: this.host.runOwner(input.issue), pullRef };
+  }
+
   /** 終わりを受ける。given: 渡された合言葉の SHA-256 */
   finish(input: DoneInput & { token: string }, given: ArrayBuffer, now: number): FinishResult {
     const row = this.loadClaim(input.issue, input.run);
-    if (!row || !crypto.subtle.timingSafeEqual(fromHex(row.token_hash), given)) {
+    if (!row || !this.tokenFits(row, input, given)) {
       return { ok: false, reason: "unauthorized" };
     }
     const log = (r: "accepted" | "duplicate" | "stale" | "conflict" | "mismatch") =>
@@ -260,10 +304,26 @@ export class ClaimStore {
     );
   }
 
+  private tokenFits(row: ClaimRow, input: DoneInput, given: ArrayBuffer): boolean {
+    const hashes = [row.token_hash, ...this.extraHashes(input.issue, input.run)];
+    return hashes.some((h) => crypto.subtle.timingSafeEqual(fromHex(h), given));
+  }
+
+  private extraHashes(issue: number, run: number): string[] {
+    return this.sql
+      .exec<{ token_hash: string }>(
+        "SELECT token_hash FROM claim_tokens WHERE issue = ? AND run = ?",
+        issue,
+        run,
+      )
+      .toArray()
+      .map((r) => r.token_hash);
+  }
+
   private loadClaim(issue: number, run: number): ClaimRow | null {
     const rows = this.sql
       .exec<ClaimRow>(
-        "SELECT token_hash, job, outcome FROM claims WHERE issue = ? AND run = ?",
+        "SELECT token_hash, job, outcome, session_id FROM claims WHERE issue = ? AND run = ?",
         issue,
         run,
       )

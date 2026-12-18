@@ -6,6 +6,7 @@ import {
 import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { MAX_RECLAIMS } from "../../src/dispatch/claim-store.ts";
 import { handleClaim } from "../../src/dispatch/routine.ts";
 import {
   AI_DEADLINE_MS,
@@ -187,6 +188,75 @@ describe("POST /claim", () => {
       body: JSON.stringify({ issue: "7", run: 1 }),
     });
     expect(response.status).toBe(400);
+  });
+});
+
+describe("POST /claim の呼び直し", () => {
+  it("取ったのと同じセッションの呼び直しは、取れたものとして答え、合言葉を足す（前の合言葉も効く）", async () => {
+    const f = await seed(4005);
+    const asSession = (sessionId?: string) =>
+      call(
+        f,
+        "/claim",
+        { issue: 4005, run: 1, ...(sessionId === undefined ? {} : { session_id: sessionId }) },
+        bearer(env.ROUTINE_CLAIM_KEY),
+      );
+    const first = await (await asSession("session-a")).json<Claimed>();
+    expect(first).toMatchObject({ claimed: true, job: "implement" });
+    await f.settle();
+    const again = await (await asSession("session-a")).json<Claimed>();
+    expect(again).toMatchObject({ claimed: true, action: "work", job: "implement" });
+    expect(again.token, "合言葉はハッシュしか持たないので、出し直す").not.toBe(first.token);
+    for (let i = 1; i < MAX_RECLAIMS; i++) {
+      expect(await (await asSession("session-a")).json()).toMatchObject({ claimed: true });
+    }
+    expect(await (await asSession("session-a")).json(), "足せる数を越えたら取れない").toEqual({
+      claimed: false,
+      action: "exit",
+    });
+    for (const other of ["session-b", undefined]) {
+      expect(await (await asSession(other)).json(), `別のセッション ${other}`).toEqual({
+        claimed: false,
+        action: "exit",
+      });
+    }
+    await f.settle();
+    expect(await f.planOf(4005)).toMatchObject({ phase: "implementing", run: 1 });
+
+    expect((await done(f, 4005, 1, "failed", first.token)).status, "前の合言葉も効く").toBe(200);
+    expect((await done(f, 4005, 1, "failed", again.token)).status, "同じ /done").toBe(200);
+    await f.settle();
+    expect(await (await asSession("session-a")).json(), "終えた回は取れない").toEqual({
+      claimed: false,
+      action: "exit",
+    });
+    const logged = await env.DB.prepare(
+      "SELECT claimed, session_id FROM routine_claims WHERE issue = ? ORDER BY received_at, rowid",
+    )
+      .bind(4005)
+      .all();
+    expect(logged.results).toEqual([
+      ...Array.from({ length: MAX_RECLAIMS + 1 }, () => ({ claimed: 1, session_id: "session-a" })),
+      { claimed: 0, session_id: "session-a" },
+      { claimed: 0, session_id: "session-b" },
+      { claimed: 0, session_id: null },
+      { claimed: 0, session_id: "session-a" },
+    ]);
+  });
+
+  it("取ったセッションでも、期限切れで出し直した後の古い回は取り直せない", async () => {
+    const f = await seed(4006);
+    const body = { issue: 4006, run: 1, session_id: "session-a" };
+    const headers = bearer(env.ROUTINE_CLAIM_KEY);
+    expect(await (await call(f, "/claim", body, headers)).json()).toMatchObject({ claimed: true });
+    await f.settle();
+    await f.advance(AI_DEADLINE_MS);
+    await f.settle();
+    expect(await f.planOf(4006)).toMatchObject({ turn: "ai", run: 2 });
+    expect(await (await call(f, "/claim", body, headers)).json()).toEqual({
+      claimed: false,
+      action: "exit",
+    });
   });
 });
 

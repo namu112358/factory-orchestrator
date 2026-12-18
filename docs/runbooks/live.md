@@ -78,7 +78,10 @@
 ```sql
 SELECT c.issue, c.run, e.name, COUNT(*) AS events, SUM(e.cost_usd) AS cost_usd
 FROM otel_events e
-JOIN routine_claims c ON c.session_id = e.session_id AND c.claimed = 1
+JOIN (
+  -- 回を取ったセッションの呼び直しも claimed = 1 で残るので、重ねて足さないよう畳む
+  SELECT DISTINCT issue, run, session_id FROM routine_claims WHERE claimed = 1
+) c ON c.session_id = e.session_id
 GROUP BY c.issue, c.run, e.name
 ORDER BY c.issue, c.run, e.name;
 ```
