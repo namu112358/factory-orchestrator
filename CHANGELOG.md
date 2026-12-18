@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.8.0](https://github.com/namu112358/poc-routines-metrics-20261215/compare/v0.7.0...v0.8.0) (2026-12-18)
+
+
+### 足したこと
+
+* **director:** 優先度を priority:p0〜p3、手間を effort:* にし、ラベルの語の被りをなくす ([#587](https://github.com/namu112358/poc-routines-metrics-20261215/issues/587)) ([e193819](https://github.com/namu112358/poc-routines-metrics-20261215/commit/e1938191370399458e237c0ae4a3e4f5bd44ffb2))
+* **dispatch:** 指示文を短くし、回の進め方を /claim の答えで渡す ([#591](https://github.com/namu112358/poc-routines-metrics-20261215/issues/591)) ([f0a4ea3](https://github.com/namu112358/poc-routines-metrics-20261215/commit/f0a4ea3e6b9ee6095dcff8b3b096bf40393dc178))
+
+
+### 直したこと
+
+* **dispatch:** 回を取ったセッションの /claim の呼び直しを、取れたものとして答える ([#590](https://github.com/namu112358/poc-routines-metrics-20261215/issues/590)) ([af9780d](https://github.com/namu112358/poc-routines-metrics-20261215/commit/af9780d6c5bd355cb307a9ff488cd2a2aaec647a))
+
 ## [0.7.0](https://github.com/namu112358/poc-routines-metrics-20261215/compare/v0.6.0...v0.7.0) (2026-12-18)
 
 
