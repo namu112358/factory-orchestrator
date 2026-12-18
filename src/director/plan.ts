@@ -1,4 +1,3 @@
-import type { RunEndKind } from "../d1/core/runs.ts";
 /**
  * 指揮の決め方（今の姿を読んで決める形。docs/design/director.md）。指揮（src/director/director.ts）の中で動き、台帳（plan の Ledger を
  * そのまま表にしたもの）を指揮の SQLite に持つ。
@@ -8,72 +7,39 @@ import type { RunEndKind } from "../d1/core/runs.ts";
  */
 import type { FireRequest, LabelSync, ReadyRequest } from "../dispatch/core/dispatch.ts";
 import type { OwnerAnswer } from "../dispatch/core/owner.ts";
-import type { Limits } from "../dispatch/core/ports.ts";
-import { refineLimitOf } from "../dispatch/ports.ts";
-import { WAIT_DEF } from "../flow/core/flow.ts";
-import { interactiveNote } from "../flow/core/interactive-note.ts";
 import { LABELS } from "../flow/core/labels.ts";
-import {
-  AI_DEADLINE_MS,
-  MAX_FIRE_WAIT_MS,
-  START_DEADLINE_MS,
-  WRITTEN_LABELS,
-} from "../flow/core/rules.ts";
-import type {
-  Action,
-  DoneOutcome,
-  HumanReason,
-  Job,
-  StatusLabel,
-  Turn,
-  Work,
-} from "../flow/core/types.ts";
-import { carryConflict, type Observed } from "../github/core/observe.ts";
+import { AI_DEADLINE_MS, START_DEADLINE_MS } from "../flow/core/rules.ts";
+import type { DoneOutcome, Job } from "../flow/core/types.ts";
 import type { CurrentRun } from "../github/core/pulls.ts";
-import {
-  readObserved,
-  type ObservedRead,
-  type ReadEnv,
-  type WriterAnswer,
-} from "../github/observe.ts";
-import type { Naming } from "../repository/core/naming.ts";
+import { readObserved, type ObservedRead, type ReadEnv } from "../github/observe.ts";
 import type { QueueStats } from "../slack/core/slack.ts";
-import {
-  addingLeft,
-  addingNow,
-  encodeAdding,
-  parseAdding,
-  refinedLabels,
-} from "./core/label-of.ts";
+import { addingLeft, encodeAdding, parseAdding, refinedLabels } from "./core/label-of.ts";
 import {
   alive,
   applyPlan,
   awaitingFire,
-  conflictRecheck,
   claimed,
   finished,
   fireGaveUp,
   fired,
   lastRun,
-  liftRuns,
-  planOne,
   planSettings,
   readyCleared,
   type PlanSettings,
   type PlanVars,
   waiting,
 } from "./core/plan-ledger.ts";
-import { gateState, gateWork, type Ledger, type Plan, type WaitRow } from "./core/plan.ts";
+import type { Ledger, WaitRow } from "./core/plan.ts";
+import { PlanDecide, planLimits } from "./plan-decide.ts";
+import type { PlanHost } from "./plan-host.ts";
 import { initPlanTables, issueRow, type IssueRow, loadLedger, saveLedger } from "./plan-store.ts";
 import {
   approvalsOf,
   awaitingFireOf,
   canFinishOf,
   currentRunOf,
-  gateInputs,
   HOUR_MS,
   jobOfRun,
-  occupies,
   ownerOf,
   type PlanView,
   queueStatsOf,
@@ -98,144 +64,14 @@ export const TAKEN_LEASE_MS = 5 * 60_000;
  * なりやすい
  */
 export const BASE_MOVED_DELAY_MS = 60_000;
-/** 写しが失われたときに、ラベルの書き込みを送り直すまでの間 */
-const LABEL_RESEND_MS = 10 * 60_000;
-
-/**
- * D1 の plan_shadow に engine = plan で残す。列 turn・work・passed・rule_phase・agree は使わない（NULL のまま。列は残す）
- */
-export type PlanReviewRecord = {
-  kind: "plan-review";
-  id: string;
-  issue: number;
-  at: number;
-  cause: string;
-  outcome: ObservedRead["outcome"];
-  detail: string | null;
-  calls: number;
-  phase: string | null;
-  wait: string | null;
-  job: string | null;
-  actions: string | null;
-  nextAt: number | null;
-  run: number | null;
-  statusName: string | null;
-  statusCategory: string | null;
-  wantCategory: string | null;
-  statusDiffers: number | null;
-  /** GitHub を読み始めてから読み終えるまで（ミリ秒。読めなかったときも測る） */
-  readMs: number;
-  /** GitHub を読み始めてから、この記録を作るまで（ミリ秒。D1 への書き込みは入らない） */
-  totalMs: number;
-};
-
-type ReviewTiming = { started: number; readMs: number };
-type SendContext = {
-  issue: number;
-  head: IssueRow;
-  ledger: Ledger;
-  owner: string | null;
-  now: number;
-  send: (action: Action, extra?: { owner?: string | null }) => void;
-};
-
-/** D1 の runs の end_kind に書く */
-export type RunEndRecord = {
-  kind: "run-end";
-  issue: number;
-  run: number;
-  end: RunEndKind;
-  at: number;
-};
-
-/** 形は src/director/records.ts の OutboxRecord に合わせる */
-type PlanOutbox =
-  | PlanReviewRecord
-  | RunEndRecord
-  | {
-      kind: "approval-enter";
-      id: string;
-      issue: number;
-      pr: number | null;
-      sha: string | null;
-      from: Turn;
-      reason: string;
-      at: number;
-    }
-  | { kind: "approval-leave"; id: string; to: Turn; reason: string; at: number }
-  | {
-      kind: "action";
-      id: string;
-      action: Action;
-      reason: string;
-      deliveryId: string | null;
-      at: number;
-      processedAt?: number;
-      shadow?: boolean;
-      owner?: string | null;
-    }
-  | {
-      kind: "transition";
-      id: string;
-      issue: number;
-      from: Turn;
-      to: Turn;
-      reason: string;
-      run: number;
-      deliveryId: string | null;
-      at: number;
-      processedAt?: number;
-      work?: Work;
-    };
-
-export type PlanHost = {
-  /** 指揮の数える包み（読み書きの行を数える） */
-  sql: Pick<SqlStorage, "exec">;
-  env(): Env;
-  now(): number;
-  transaction<T>(fn: () => T): T;
-  enqueue(record: PlanOutbox): void;
-  shadow(): boolean;
-  limits(): Limits;
-  naming(): Naming;
-  nextLabelSeq(issue: number): number;
-  currentOwner(issue: number): string | null;
-  runOwner(issue: number): string | null;
-  fixRunOwner(issue: number): string | null;
-  /** 起動を待たせるなら、口が空くいちばん早い時刻（待たせないなら null） */
-  fireHold(issue: number, job: Job, now: number): number | null;
-  knownRefs(issue: number): string[];
-  /** その Issue で前に使った回の番号のいちばん大きいもの（台帳を作るとき、起動する回をこれより上にする） */
-  runFloor(issue: number): number;
-  enterHuman(issue: number, why: HumanReason | null, now: number): void;
-  /** 回が、取る知らせの来ないまま期限切れで終わった（起動した口のアカウントを休ませるかを決める） */
-  unclaimedExpired?(issue: number, run: number, now: number): void;
-  githubFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
-  /** 覚え → 無ければ GitHub に聞く */
-  isWriter(login: string): Promise<WriterAnswer>;
-};
-
-/** 止めた回は、人の操作で先へ進んだ回として superseded */
-/** 係が引き取った実装の回（pr-created）は、/done を受けていないので superseded として残す */
-const END_KIND: Readonly<Record<"expired" | "fire-failed" | "stopped" | "pr-created", RunEndKind>> =
-  {
-    expired: "expired",
-    "fire-failed": "fire-failed",
-    stopped: "superseded",
-    "pr-created": "superseded",
-  };
-
-/** 関門と移りの記録のため */
-const workOf = (p: Plan, ledger: Ledger): Work => {
-  const j = p.job ?? ledger.runs.at(-1)?.job ?? "implement";
-  return j === "rereview" ? "fix" : j;
-};
 
 export class PlanEngine {
   private readonly host: PlanHost;
+  private readonly decider: PlanDecide;
 
   constructor(host: PlanHost) {
     this.host = host;
+    this.decider = new PlanDecide(host, this);
   }
 
   private get sql(): Pick<SqlStorage, "exec"> {
@@ -453,353 +289,16 @@ export class PlanEngine {
             cause,
           );
         }
-        this.host.enqueue(this.reviewRecord(issue, cause, read, null, null, now, timing));
+        this.host.enqueue(this.decider.reviewRecord(read, { issue, cause, now, timing }, null));
         return;
       }
-      this.decide(issue, read.observed, cause, read, now, timing);
+      this.decider.decide(read, read.observed, { issue, cause, now, timing });
     });
-  }
-
-  /** plan の動きのうち、送り先のあるものを送る。ready・status は、書いた印を返す */
-  private sendActions(
-    p: Plan,
-    c: SendContext,
-  ): { readyKey: string | null; statusKey: string | null } {
-    const { issue, head, ledger, owner, now, send } = c;
-    let statusKey: string | null = null;
-    let readyKey: string | null = null;
-    for (const a of p.actions) {
-      switch (a.type) {
-        case "fire": {
-          send({ type: "fire", issue, run: a.run, job: a.job }, { owner });
-          break;
-        }
-        case "ready": {
-          readyKey = `${a.pr}:${a.sha}`;
-          if (head.ready_key !== readyKey) send({ type: "ready", issue, pr: a.pr, sha: a.sha });
-          break;
-        }
-        // 台帳（update_key）に書いたので、plan は同じ PR に 2 度出さない
-        case "update-branch": {
-          send({ type: "update-branch", issue, pr: a.pr, sha: a.sha });
-          break;
-        }
-        case "status": {
-          if (!this.settings().writeStatus) break;
-          statusKey = a.name;
-          if (head.status_key !== statusKey) send({ type: "status", issue, name: a.name });
-          break;
-        }
-        case "end-run": {
-          // 取る知らせの来ない期限切れ（起動はできた回）は、起動した口のアカウントの休みの材料
-          if (a.end === "expired") {
-            const r = ledger.runs.find((x) => x.run === a.run);
-            if (r !== undefined && r.firedAt !== null && r.claimedAt === null) {
-              this.host.unclaimedExpired?.(issue, a.run, now);
-            }
-          }
-          this.host.enqueue({
-            kind: "run-end",
-            issue,
-            run: a.run,
-            end: END_KIND[a.end],
-            at: a.at,
-          });
-          break;
-        }
-        case "wait": {
-          this.host.enterHuman(issue, WAIT_DEF[a.reason].slack, now);
-          break;
-        }
-        case "bind-pr":
-        case "close":
-        case "field":
-        case "label-cleared":
-        case "labels":
-        case "see-head":
-        case "stop-run":
-        case "tell":
-        case "unwait": {
-          break;
-        }
-      }
-    }
-    return { readyKey, statusKey };
-  }
-
-  /** トランザクションの中で呼ぶ */
-  private decide(
-    issue: number,
-    seen: Observed,
-    cause: string,
-    read: ObservedRead,
-    now: number,
-    timing: ReviewTiming,
-  ): void {
-    const head = this.ensure(issue);
-    // 衝突が計算中なら、前の見直しで同じ頭に読んだ衝突を捨てない。計算中は少し後に読み直す（上限まで）
-    const observed = carryConflict(seen, head.conflict_sha);
-    const pull = seen.pull?.state === "open" ? seen.pull : null;
-    const recheck = conflictRecheck(
-      pull?.conflictPending === true,
-      head.conflict_rechecks,
-      now,
-      this.settings().conflictRecheckMs,
-    );
-    const conflictSha =
-      pull === null
-        ? null
-        : pull.conflictPending
-          ? head.conflict_sha
-          : pull.conflict
-            ? pull.headSha
-            : null;
-    this.sql.exec(
-      "UPDATE plan_issues SET conflict_sha = ?, conflict_rechecks = ? WHERE issue = ?",
-      conflictSha,
-      recheck.count,
-      issue,
-    );
-    if (recheck.at !== null) this.signal(issue, "conflict-pending", true, now, recheck.at);
-    const ledger = this.load(issue);
-    const { others, owners } = gateInputs(this.sql, this.host, issue, now);
-    const waitingSince =
-      head.turn === "waiting" && head.waiting_since !== null ? head.waiting_since : now;
-    // 整えの回の終わりで書くラベル（1 度だけ。今の姿にあるものは書かない）。plan は、これを付いたものとして決める
-    // （書き終える前の見直しでも、整えの後の待ちに進む）
-    const pending = addingLeft(parseAdding(head.mode_add), observed.labels);
-    // 起動の口の残りが少なければ、リファインメントと実装を待たせ、口が空く時刻に見直す
-    const hold: { until: number | null } = { until: null };
-    const held = (job: Job) => {
-      hold.until = this.host.fireHold(issue, job, now);
-      return hold.until !== null;
-    };
-    const p = liftRuns(
-      planOne(
-        ledger,
-        observed,
-        now,
-        others,
-        waitingSince,
-        owners,
-        this.limits(),
-        { adding: pending },
-        held,
-      ),
-      Math.max(head.run_floor, 0),
-    );
-    if (hold.until !== null) this.signal(issue, "fire-budget", true, now, hold.until);
-    const fire = p.actions.find((a) => a.type === "fire");
-    const owner = fire ? this.host.fixRunOwner(issue) : null;
-    const next = applyPlan(ledger, p.actions, now, owner);
-    this.save(next);
-
-    const shadow = this.host.shadow();
-    const reason = `plan:${p.phase}`;
-    const send = (action: Action, extra: { owner?: string | null } = {}) =>
-      this.host.enqueue({
-        kind: "action",
-        id: crypto.randomUUID(),
-        action,
-        reason,
-        deliveryId: null,
-        at: now,
-        processedAt: now,
-        shadow,
-        ...extra,
-      });
-    let labelsKey: string | null = null;
-    let labelsSeq = head.labels_seq;
-    const labelWrite = p.actions.find((a) => a.type === "labels");
-    const add: StatusLabel[] = labelWrite?.type === "labels" ? [...labelWrite.add] : [];
-    const remove: StatusLabel[] =
-      labelWrite?.type === "labels"
-        ? (labelWrite.remove.filter((l) =>
-            WRITTEN_LABELS.includes(l as StatusLabel),
-          ) as StatusLabel[])
-        : [];
-    // 閉じた Issue には書かない（控えも捨てる）
-    const adding = addingNow(p.phase, pending, observed.labels);
-    for (const label of adding) if (!add.includes(label)) add.push(label);
-    const { readyKey, statusKey } = this.sendActions(p, { issue, head, ledger, owner, now, send });
-    if (add.length > 0 || remove.length > 0) {
-      labelsKey = JSON.stringify({ add: add.toSorted(), remove: remove.toSorted() });
-      if (head.labels_key !== labelsKey || !this.labelPending(issue, head, now)) {
-        labelsSeq = this.host.nextLabelSeq(issue);
-        send({ type: "label", issue, add, remove, seq: labelsSeq });
-        this.sql.exec("UPDATE plan_issues SET labels_at = ? WHERE issue = ?", now, issue);
-      }
-    }
-    // refined-interactive の決まった文のコメント（その回に 1 回だけ。送ったら印を消す）
-    const noteAction: Action | null =
-      head.note_run === null
-        ? null
-        : { type: "comment", issue, run: head.note_run, body: interactiveNote(head.note_run) };
-    if (noteAction !== null) {
-      send(noteAction);
-      this.sql.exec("UPDATE plan_issues SET note_run = NULL WHERE issue = ?", issue);
-    }
-    if (!waiting(next)) this.sql.exec("DELETE FROM human_entries WHERE issue = ?", issue);
-
-    // 関門で数える番と、移りの記録
-    const turn: Turn = fire ? "ai" : gateState(p, next).turn;
-    const passed = p.phase === "approve-wait";
-    const lastRunNo = lastRun(next);
-    if (turn !== head.turn) {
-      this.host.enqueue({
-        kind: "transition",
-        id: crypto.randomUUID(),
-        issue,
-        from: head.turn,
-        to: turn,
-        reason,
-        run: lastRunNo,
-        deliveryId: null,
-        at: now,
-        processedAt: now,
-        work: workOf(p, next),
-      });
-    }
-    this.sql.exec(
-      `UPDATE plan_issues SET phase = ?, wait = ?, job = ?, next_at = ?, reviewed_at = ?, turn = ?,
-         waiting_since = ?, passed = ?, phase_since = CASE WHEN phase = ? THEN phase_since ELSE ? END,
-         labels_key = ?, labels_seq = ?, status_key = ?, ready_key = ?, mode_add = ?
-       WHERE issue = ?`,
-      p.phase,
-      p.wait,
-      p.job,
-      p.nextAt,
-      now,
-      turn,
-      turn === "waiting" ? waitingSince : null,
-      passed ? 1 : 0,
-      p.phase,
-      now,
-      labelsKey,
-      labelsSeq,
-      statusKey,
-      readyKey,
-      encodeAdding(adding),
-      issue,
-    );
-    // Approve 待ちの入りと出（D1 の approval_waits）
-    let approvalId = head.approval_id;
-    if (passed && approvalId === null) {
-      approvalId = crypto.randomUUID();
-      const observedPull = observed.pull;
-      this.host.enqueue({
-        kind: "approval-enter",
-        id: approvalId,
-        issue,
-        pr: observedPull?.number ?? null,
-        sha: observedPull?.headSha ?? null,
-        from: head.turn,
-        reason,
-        at: now,
-      });
-    } else if (!passed && approvalId !== null) {
-      this.host.enqueue({ kind: "approval-leave", id: approvalId, to: turn, reason, at: now });
-      approvalId = null;
-    }
-    this.sql.exec("UPDATE plan_issues SET approval_id = ? WHERE issue = ?", approvalId, issue);
-    // 次に見直す時刻（期限）。起動を頼んだら、起動を待つ上限で見直す（起動できたら、取るまでの期限に早める）
-    if (p.nextAt !== null) this.signal(issue, "deadline", true, now, p.nextAt);
-    if (fire) this.signal(issue, "deadline", true, now, now + MAX_FIRE_WAIT_MS);
-    // 枠が空いたら、待ちの Issue を見直す（関門を回す）。作業中のまま枠の種類が替わった（リファインメントが refined で終わり、
-    // 同じ見直しで実装を起動した）ときも、リファインメントの枠が空くので見直す
-    const wasOccupying = occupies(head.turn, head.passed === 1);
-    const isOccupying = occupies(turn, passed);
-    const refineSlot = (x: { phase: string | null; job: Job | null }) => gateWork(x) === "refine";
-    if (
-      wasOccupying &&
-      (!isOccupying || refineSlot(head) !== refineSlot({ phase: p.phase, job: fire?.job ?? p.job }))
-    ) {
-      const waitingIssues = this.sql
-        .exec<{ issue: number }>(
-          "SELECT issue FROM plan_issues WHERE turn = 'waiting' AND issue != ? ORDER BY waiting_since, issue",
-          issue,
-        )
-        .toArray();
-      for (const w of waitingIssues) this.signal(w.issue, "gate", true, now);
-    }
-    this.host.enqueue(
-      this.reviewRecord(
-        issue,
-        cause,
-        read,
-        p,
-        { turn, passed, next },
-        now,
-        timing,
-        noteAction === null ? [] : [noteAction],
-      ),
-    );
-  }
-
-  /**
-   * 前に送ったラベルの書き込みを、受け手がまだ書き終えていない（あきらめてもいない）か。送ってから LABEL_RESEND_MS を過ぎたら、
-   * 写しが失われたとして、待っていないとする（送り直す）
-   */
-  private labelPending(issue: number, head: IssueRow, now: number): boolean {
-    const seq = head.labels_seq;
-    if (seq === null) return false;
-    if (head.labels_at === null || now - head.labels_at >= LABEL_RESEND_MS) return false;
-    const row = this.sql
-      .exec<{ written_seq: number; gave_up_seq: number | null }>(
-        "SELECT written_seq, gave_up_seq FROM labels WHERE issue = ?",
-        issue,
-      )
-      .toArray()[0];
-    if (!row) return false;
-    return row.written_seq < seq && (row.gave_up_seq ?? 0) < seq;
-  }
-
-  /** リファインメントと実装の枠を分けて数える */
-  private limits(): Limits {
-    return { ...this.host.limits(), refinePerOwner: refineLimitOf(this.host.env()) };
   }
 
   /** 毎時のまとめ */
   queueStats(): QueueStats {
-    return queueStatsOf(this.sql, this.host, this.limits());
-  }
-
-  private reviewRecord(
-    issue: number,
-    cause: string,
-    read: ObservedRead,
-    p: Plan | null,
-    gate: { turn: Turn; passed: boolean; next: Ledger } | null,
-    now: number,
-    timing: ReviewTiming,
-    extra: readonly Action[] = [],
-  ): PlanReviewRecord {
-    const statusAct = p?.actions.find((a) => a.type === "status");
-    return {
-      kind: "plan-review",
-      id: crypto.randomUUID(),
-      issue,
-      at: now,
-      cause,
-      outcome: read.outcome,
-      detail: read.detail,
-      calls: read.calls,
-      phase: p?.phase ?? null,
-      wait: p?.wait ?? null,
-      job: p?.job ?? null,
-      actions: p === null ? null : JSON.stringify([...p.actions, ...extra]),
-      nextAt: p?.nextAt ?? null,
-      run: gate === null ? null : lastRun(gate.next),
-      statusName: read.observed?.status?.name ?? null,
-      statusCategory: read.observed?.status?.category ?? null,
-      wantCategory:
-        statusAct?.type === "status"
-          ? statusAct.category
-          : (read.observed?.status?.category ?? null),
-      statusDiffers: p === null ? null : statusAct ? 1 : 0,
-      readMs: timing.readMs,
-      totalMs: this.host.now() - timing.started,
-    };
+    return queueStatsOf(this.sql, this.host, planLimits(this.host));
   }
 
   // ---- GitHub から読めないこと（回の行に書いてから見直す） ----

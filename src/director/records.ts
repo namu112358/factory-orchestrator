@@ -11,7 +11,7 @@ import type {
 } from "../github/pull-ledger.ts";
 import type { NoticeRecord } from "../slack/human-entries.ts";
 import type { RecordStatement } from "./contract.ts";
-import type { PlanReviewRecord, RunEndRecord } from "./plan.ts";
+import type { PlanReviewRecord, RunEndRecord } from "./plan-host.ts";
 
 /** 番の移り・することを D1 に書くまで、指揮の中に溜めておく記録 */
 export type OutboxRecord =
