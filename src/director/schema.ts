@@ -9,6 +9,7 @@ import { addFireColumns, initFirePortTables, initFiresTable } from "../dispatch/
 import { addLabelColumns, initLabelsTable } from "../dispatch/label-store.ts";
 import { initOwnerTables } from "../dispatch/owner-store.ts";
 import { addPullColumns, initPullTables } from "../github/pull-ledger.ts";
+import { initCatchUpTables } from "../reconcile/catch-up-store.ts";
 import {
   addHumanEntryCommentColumn,
   addHumanEntryRemindColumns,
@@ -52,29 +53,9 @@ const LATE_TABLES = `
         day TEXT NOT NULL,
         since INTEGER NOT NULL
       );
-      -- 追いつき待ちの印（Issue #327。1 行だけ）。書けない状態（D1 に書けない・書く量の絞り）から戻ったときに立て、印がある
-      -- 最初のアラームで開いている Issue を全部見直しに積んで消す。cause: d1・throttle・since: 書けなくなった時刻・at: 戻った時刻
-      CREATE TABLE IF NOT EXISTS catch_up (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        cause TEXT NOT NULL,
-        since INTEGER NOT NULL,
-        at INTEGER NOT NULL
-      );
-      -- 最後の追いつきの結果（Issue #327。1 行だけ。GET /state の catchUp.last）。dropped: since 以降に失敗した Webhook の配達の
-      -- 数（読めなければ NULL）・complete: since まで読み切ったら 1・unreadable: 配達の一覧を読めなかった理由
-      CREATE TABLE IF NOT EXISTS catch_up_last (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        cause TEXT NOT NULL,
-        since INTEGER NOT NULL,
-        recovered_at INTEGER NOT NULL,
-        ran_at INTEGER NOT NULL,
-        swept INTEGER NOT NULL,
-        sweep_status TEXT NOT NULL,
-        sweep_detail TEXT,
-        dropped INTEGER,
-        complete INTEGER NOT NULL,
-        unreadable TEXT
-      );
+    `;
+
+const AFTER_CATCH_UP_TABLES = `
       -- 溜め置きに積まずに捨てた細かい記録の数（Issue #321。UTC の日ごと）。over_limit: 上限に達していた・throttled: 絞っていた
       CREATE TABLE IF NOT EXISTS outbox_drops (
         day TEXT PRIMARY KEY,
@@ -122,6 +103,8 @@ export function initDirectorSchema(sql: SqlExec): void {
   initOwnerTables(sql);
   initFirePortTables(sql);
   sql.exec(LATE_TABLES);
+  initCatchUpTables(sql);
+  sql.exec(AFTER_CATCH_UP_TABLES);
 }
 
 // 前からある指揮の表に、列を足す（行は壊さない）
