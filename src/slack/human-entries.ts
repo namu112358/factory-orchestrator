@@ -274,8 +274,8 @@ export class HumanEntryStore {
   }
 
   /**
-   * まだ来ていない人待ちの再通知の、いちばん近い時刻（無ければ null）。時刻の来た再通知は unsentNoticeCount が数え、
-   * 渡せなければ RETRY_MS 後に渡し直す（過ぎた時刻でアラームを詰めて回さない）
+   * まだ来ていない人待ちの再通知の、いちばん近い時刻（無ければ null）。時刻の来た再通知は hasUnsent が見て、
+   * 渡せなければ指揮が RETRY_MS 後に渡し直す（過ぎた時刻でアラームを詰めて回さない）
    */
   nextReminder(now: number): number | null {
     return this.sql
