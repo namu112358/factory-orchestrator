@@ -1,0 +1,33 @@
+name: PR title
+
+# PR の題の形を確かめる。秘密の値は使わない。
+# release-please は、squash の commit の題（= PR の題）がこの形のものしか版と変更履歴に入れない。
+# 題を直したら確かめ直す（edited）ために、重い ci.yml の check と分けた（Issue #467）。
+# 頭の commit ごとに結果が要る（係と Mergify は頭の commit のチェックを読む）ので、synchronize でも流す。
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-title:
+    name: pr-title
+    # Mergify の列の試しの PR と release-please の版の PR は、題をそれぞれが付ける。見分けは題でなく頭のブランチでする。
+    # 列の試しの PR では Mergify が本文を何度も書き換える（edited）。ここが飛ばす（skipped）だけで、check は流れ直さない。
+    # 列の試しの PR のマージの条件（merge_conditions）は pr-title を求めないので、skipped は列を止めない
+    if: ${{ !startsWith(github.head_ref, 'mergify/merge-queue/') && !startsWith(github.head_ref, 'release-please--') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: PR の題の形を確かめる
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: node --experimental-strip-types --no-warnings scripts/check-pr-title.ts

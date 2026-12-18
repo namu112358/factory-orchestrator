@@ -15,6 +15,7 @@ import {
 } from "../../src/dispatch/core/dispatch.ts";
 import {
   CI_CHECK_NAMES,
+  TITLE_CHECK_NAME,
   PULLFROG_APP_SLUG,
   PULLFROG_CHECK_NAME,
   PULLFROG_REVIEWER,
@@ -127,12 +128,20 @@ function checkGates(c: MergifyConfig): void {
   for (const name of ["auto", "queue"] as const) assert.ok(sections[name].includes("-draft"), name);
   assert.ok(c.queue.queue.includes("#changes-requested-reviews-by=0"), "変更を求めるレビューが 0");
   // チェックは、付けた App まで縛る（列に入れる・マージする）
-  const checks = [
-    ...CI_CHECK_NAMES.map((name) => `check-success=@${CI_APP_SLUG}/${name}`),
-    `check-success=@${PULLFROG_APP_SLUG}/${PULLFROG_CHECK_NAME}`,
-  ].toSorted();
-  const checked = { queue: c.queue.queue, merge: c.queue.merge, success: c.protection.success };
-  for (const [name, conditions] of Object.entries(checked)) {
+  // 題の検査は列の試しの PR で流さないので、列の試しの PR で確かめるマージの条件には置かない
+  const checksOf = (names: readonly string[]) =>
+    [
+      ...names.map((name) => `check-success=@${CI_APP_SLUG}/${name}`),
+      `check-success=@${PULLFROG_APP_SLUG}/${PULLFROG_CHECK_NAME}`,
+    ].toSorted();
+  const all = checksOf(CI_CHECK_NAMES);
+  const onTrial = checksOf(CI_CHECK_NAMES.filter((name) => name !== TITLE_CHECK_NAME));
+  const checked = {
+    queue: [c.queue.queue, all],
+    merge: [c.queue.merge, onTrial],
+    success: [c.protection.success, all],
+  } as const;
+  for (const [name, [conditions, checks]] of Object.entries(checked)) {
     const found = conditions.filter((x) => x.startsWith("check-")).toSorted();
     assert.deepEqual(found, checks, `${name}: チェック`);
   }
