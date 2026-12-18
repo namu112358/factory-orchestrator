@@ -19,6 +19,51 @@ const ALLOWED = {
   telemetry: [...SHARED, "ingest", "dispatch"],
 };
 
+/**
+ * モジュールごとの、ほかのモジュールから読んでよい殻（core/ の外）のファイル。束ねた index.ts を足さず、名指しで固定する。
+ * 読まれる殻がこれ以上増えないようにするため、glob で広げない。director は規則 director-contract-only が受け持つ
+ */
+const EXPOSED = {
+  flow: [],
+  repository: ["naming.ts", "repository.ts"],
+  github: [
+    "api.ts",
+    "observe.ts",
+    "pull-ledger.ts",
+    "reader.ts",
+    "reviewer-permissions.ts",
+    "writer.ts",
+  ],
+  d1: ["d1-health.ts", "d1-usage.ts", "run-column.ts", "sql-meter.ts", "throttle-gate.ts"],
+  ingest: ["forward.ts", "ingest.ts", "rejection.ts"],
+  dispatch: [
+    "account-rest-store.ts",
+    "claim-store.ts",
+    "dispatch.ts",
+    "fire-flow.ts",
+    "fire-store.ts",
+    "label-store.ts",
+    "owner-store.ts",
+    "ports.ts",
+  ],
+  slack: ["human-entries.ts", "slack.ts"],
+  reconcile: ["catch-up-store.ts"],
+  telemetry: ["axiom-counts.ts"],
+};
+
+const escape = (text) => text.replaceAll(".", String.raw`\.`);
+
+const exposure = Object.entries(EXPOSED).map(([module, files]) => ({
+  name: "module-exposed-only",
+  comment: `${module} の外（src/index.ts を除く）は、${module} を core/ と ${files.join("・") || "（なし）"} からだけ読む`,
+  severity: "error",
+  from: { path: "^src/", pathNot: [`^src/${module}/`, String.raw`^src/index\.ts$`] },
+  to: {
+    path: `^src/${module}/`,
+    pathNot: [`^src/${module}/core/`, ...files.map((file) => `^src/${module}/${escape(file)}$`)],
+  },
+}));
+
 const others = (module, allowed) => {
   const keep = [module, ...allowed, ...(SHARED.includes(module) ? [] : ["director"])];
   return `^src/(?!(?:${keep.join("|")})/)[^/]+/`;
@@ -71,6 +116,7 @@ module.exports = {
       to: { path: "^src/director/", pathNot: String.raw`^src/director/contract\.ts$` },
     },
     ...direction,
+    ...exposure,
     {
       name: "no-index-import",
       comment: "Worker の入り口（src/index.ts）を読まない",
