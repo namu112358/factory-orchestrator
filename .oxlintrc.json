@@ -288,13 +288,8 @@
     {
       "files": ["src/director/director.ts"],
       "rules": {
-        "max-lines": ["error", { "max": 882, "skipBlankLines": true, "skipComments": true }],
-        "max-lines-per-function": [
-          "error",
-          { "max": 68, "skipBlankLines": true, "skipComments": true }
-        ],
-        "complexity": ["error", { "max": 20 }],
-        "max-depth": ["error", { "max": 4 }]
+        "max-lines": ["error", { "max": 659, "skipBlankLines": true, "skipComments": true }],
+        "complexity": ["error", { "max": 20 }]
       }
     },
     {
