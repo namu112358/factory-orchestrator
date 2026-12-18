@@ -518,14 +518,20 @@
       }
     },
     {
-      "files": ["test/worker/queries.test.ts"],
+      "files": ["test/worker/support/queries.ts", "test/worker/launch-queries.test.ts"],
+      "rules": { "max-params": ["error", { "max": 5 }] }
+    },
+    {
+      "files": ["test/worker/plan-queries.test.ts"],
+      "rules": { "max-params": ["error", { "max": 7 }] }
+    },
+    {
+      "files": ["test/worker/shadow-writes-queries.test.ts"],
       "rules": {
-        "max-lines": ["error", { "max": 1200, "skipBlankLines": true, "skipComments": true }],
         "max-lines-per-function": [
           "error",
           { "max": 170, "skipBlankLines": true, "skipComments": true }
-        ],
-        "max-params": ["error", { "max": 7 }]
+        ]
       }
     },
     {
