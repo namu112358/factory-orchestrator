@@ -1,9 +1,14 @@
 import type { RunEndKind } from "../d1/core/runs.ts";
 import type { RestNoticeRecord } from "../dispatch/account-rest-store.ts";
-import type { PreReview } from "../dispatch/core/prereview.ts";
+import type { ClaimRecord, DoneRecord } from "../dispatch/claim-store.ts";
 import type { FireAttemptRecord, FireRecord } from "../dispatch/fire-store.ts";
 import type { Action, DoneOutcome, Job, Turn, Work } from "../flow/core/types.ts";
-import type { CheckFact, PullFact, ReviewFact } from "../github/core/pulls.ts";
+import type {
+  CheckRecord,
+  PullRecord,
+  ReviewRecord,
+  RevisionRecord,
+} from "../github/pull-ledger.ts";
 import type { NoticeRecord } from "../slack/human-entries.ts";
 import type { RecordStatement } from "./contract.ts";
 import type { PlanReviewRecord, RunEndRecord } from "./plan.ts";
@@ -46,58 +51,12 @@ export type OutboxRecord =
     }
   | FireRecord
   | FireAttemptRecord
-  | {
-      /** `/claim` を受けた（取れなかった呼び出しも残す） */
-      kind: "claim";
-      id: string;
-      issue: number;
-      run: number;
-      job: Job | null;
-      claimed: boolean;
-      /** 呼んだセッションが名乗った ID（無ければ null） */
-      sessionId?: string | null;
-      at: number;
-    }
-  | {
-      /** 合言葉が合った `/done` を受けた */
-      kind: "done";
-      id: string;
-      issue: number;
-      run: number;
-      outcome: DoneOutcome;
-      result: "accepted" | "duplicate" | "stale" | "conflict" | "mismatch";
-      /** push の前のレビューの結果（形の合う項目だけ。無ければ持たない） */
-      prereview?: PreReview;
-      at: number;
-    }
-  | {
-      /** PR の今の姿（D1 の pull_requests。updated_at が新しいときだけ書き直す） */
-      kind: "pull";
-      fact: PullFact;
-    }
-  | {
-      /** PR の版（D1 の pr_revisions。差分の大きさは、分かったときに埋める） */
-      kind: "revision";
-      pr: number;
-      sha: string;
-      seq: number;
-      issue: number | null;
-      run: number | null;
-      additions: number | null;
-      deletions: number | null;
-      changedFiles: number | null;
-      firstSeenAt: number;
-    }
-  | {
-      /** 終わったチェック（D1 の check_results。足すだけ） */
-      kind: "check";
-      fact: CheckFact;
-    }
-  | {
-      /** 出したレビュー（D1 の reviews。足すだけ） */
-      kind: "review";
-      fact: ReviewFact;
-    }
+  | ClaimRecord
+  | DoneRecord
+  | PullRecord
+  | RevisionRecord
+  | CheckRecord
+  | ReviewRecord
   | NoticeRecord
   | RestNoticeRecord
   | {

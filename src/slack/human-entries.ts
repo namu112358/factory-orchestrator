@@ -1,7 +1,9 @@
 import type { SqlExec } from "../d1/sql-meter.ts";
 import type { AccountRestStore } from "../dispatch/account-rest-store.ts";
+import type { ClaimStore } from "../dispatch/claim-store.ts";
 import { HUMAN_REMIND_MS } from "../flow/core/rules.ts";
 import type { HumanReason } from "../flow/core/types.ts";
+import type { PullLedger } from "../github/pull-ledger.ts";
 import {
   entryIdOf,
   remindId,
@@ -55,6 +57,8 @@ export type HumanEntriesHost = {
   /** 台帳でその Issue が今も人待ちか */
   waitingNow(issue: number): boolean;
   accountRest(): AccountRestStore;
+  pulls(): PullLedger;
+  claims(): ClaimStore;
 };
 
 // 人待ちの入り（Issue #71）。人待ちにいる Issue ごとに 1 行。入るたびに作り直す。
@@ -114,23 +118,9 @@ export class HumanEntryStore {
     const id = crypto.randomUUID();
     const shadow = this.host.shadow();
     // その Issue の PR（いちばん新しいもの。閉じた PR も。PR が閉じて人待ちになったときに、その PR を示す）
-    const pr =
-      this.sql
-        .exec<{ pr: number }>(
-          "SELECT pr FROM pulls WHERE issue = ? ORDER BY pr DESC LIMIT 1",
-          issue,
-        )
-        .toArray()[0]?.pr ?? null;
+    const pr = this.host.pulls().latestPull(issue);
     // 答え待ちは、止めた回（いちばん新しい回）が `/done` で渡した問いのコメント
-    const commentId =
-      why === "answer"
-        ? (this.sql
-            .exec<{ comment_id: number | null }>(
-              "SELECT comment_id FROM claims WHERE issue = ? ORDER BY run DESC LIMIT 1",
-              issue,
-            )
-            .toArray()[0]?.comment_id ?? null)
-        : null;
+    const commentId = why === "answer" ? this.host.claims().lastCommentId(issue) : null;
     this.sql.exec(
       `INSERT INTO human_entries (issue, id, reason, since, pr, queued, remind_at, reminded, comment_id)
        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
