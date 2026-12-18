@@ -275,7 +275,7 @@
     {
       "files": ["src/director/plan.ts"],
       "rules": {
-        "max-lines": ["error", { "max": 1200, "skipBlankLines": true, "skipComments": true }],
+        "max-lines": ["error", { "max": 964, "skipBlankLines": true, "skipComments": true }],
         "max-lines-per-function": [
           "error",
           { "max": 195, "skipBlankLines": true, "skipComments": true }
