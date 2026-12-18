@@ -24,6 +24,7 @@ import {
 } from "./core/slack-action.ts";
 import { isSlackAnswer } from "./core/slack-answer.ts";
 import { handleAnswerPayload, handleSlackAnswer } from "./slack-answer.ts";
+import { handleConsultPayload } from "./slack-consult.ts";
 import {
   CALL_TIMEOUT_MS,
   defaultDeps,
@@ -101,6 +102,8 @@ export async function handleSlackRequest(
   const payload = new URLSearchParams(body).get("payload");
   const answered = await handleAnswerPayload(payload, env, d);
   if (answered !== null) return answered;
+  const consulted = await handleConsultPayload(payload, env, d);
+  if (consulted !== null) return consulted;
   const press = continuePress(payload);
   if (press === null) return new Response(null, { status: 200 });
   const refusal = await refusalOf(env, { user: press.user, issue: press.value.issue }, d);
