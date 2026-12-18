@@ -1,0 +1,94 @@
+# 初めて入れる前に人がすること
+
+Worker を初めて配るまでに、人が用意するものです。配りそのものは [deploy.md](deploy.md)、影から書き込みありに替えるのは [live.md](live.md) にあります。
+
+初めて配るまでの準備（Worker の GitHub の環境・D1）は人の作業です。その後は、版（Release）を出したときに配られます（版の PR を人がマージする。[docs/runbooks/deploy.md](deploy.md) の「いつ配るか」。当てていないマイグレーションがあるときだけ、人の承認を待つ）。
+
+配るのは GitHub Actions の Deploy（`.github/workflows/deploy.yml`）です。Worker の値（下の表の値・秘密の値・任意の設定）は、どれも Worker ごとの GitHub の環境に置きます。手順と名前は [docs/runbooks/deploy.md](deploy.md) にあります。下の表の値は `wrangler.jsonc` では置き換えず、環境に置きます（ワークフローが差し込んだ設定のファイルを作る）。
+
+## Worker の環境に置く値（`wrangler.jsonc` の仮の値）
+
+| 項目                          | 今の値                | 置き換える値                                                         |
+| ----------------------------- | --------------------- | -------------------------------------------------------------------- |
+| `account_id`                  | 0 が 32 個            | Cloudflare のアカウントの ID                                         |
+| `d1_databases[0].database_id` | 0 の UUID             | `npx wrangler d1 create routines-metrics` が返す ID                  |
+| `vars.ROUTINE_FIRE_URL`       | `trig_` の後ろが 0    | 実装の Routine の `/fire` の URL（壊す試験では偽の `/fire` の URL）  |
+| `vars.WORKER_PUBLIC_URL`      | `example.workers.dev` | この Worker の URL（`/fire` の本文に `/claim` の送り先として入れる） |
+| `vars.GITHUB_REPOSITORY`      | 空                    | 突き合わせで読み、ラベルを写すリポジトリ（`owner/name`）             |
+
+`vars.ROUTINE_FIRE_BETA`（`/fire` に付ける beta のヘッダ。空にすると付けない）と `vars.GITHUB_API_URL` は、そのままで使えます。
+
+PR のブランチの形・PR を作るアカウント・元のブランチ・CI のチェックの名前（`ISSUE_BRANCH`・`ROUTINE_PR_AUTHOR`・`BASE_BRANCH`・`CI_CHECK_NAMES`）は、任意の設定の値です。無ければ今の値で動きます。一覧と入れ方は `docs/design/naming.md` にあります（Issue #121）。
+
+並行の上限（人ごとの作業中の上限 `WIP_LIMIT_PER_OWNER`。既定 3・人ごとのリファインメントの上限 `WIP_LIMIT_REFINE_PER_OWNER`。既定 3（Issue #204）・全体の上限 `WIP_LIMIT_TOTAL`。既定は無し）も、任意の設定の値です。人ごとの起動の口（人ごとの秘密の値 `ROUTINE_FIRE_PORTS_<ログイン名>`・1 人の口の数の上限 `FIRE_PORTS_PER_OWNER`。どれも任意）の登録の手順と、回の持ち主の決め方は `docs/design/routines.md` にあります（Issue #125・#128）。
+
+Queues は、`npx wrangler queues create <名前>` で先に作ります。名前は `routines-metrics-fire`（起動の依頼）と `routines-metrics-github-sync`（GitHub への写し）と `routines-metrics-slack`（人待ちの Slack の知らせ）です。
+
+人待ちの Slack の知らせ（DM と毎時のまとめ。Issue #71）の App の作り方・`SLACK_BOT_TOKEN`（秘密の値）・`SLACK_USERS`・`SLACK_DIGEST_CHANNEL`（変数）の入れ方は、`docs/runbooks/slack.md` にあります。トークンが無い間は Slack を呼ばず、送るはずだった中身を D1 の `slack_notices` に残します。
+
+## D1 の表を作る
+
+`npx wrangler d1 migrations apply routines-metrics --remote` で、`migrations/` を当てます。初めて置くときは、Worker をデプロイする前に当てます（表が無いと、受け口が出来事・知らせ・記録を D1 に書けない）。動いている Worker に後から足したマイグレーションを当てるときは、そのファイルの頭に書いた配る順に従います（`0019_runs.sql` は **Worker を先に配り、その後で当てる**。先に当てると、配るまでの間、前の Worker の `/signal` が 500 を返し、OTel の記録の書き込みも 5xx で落ちる。`0022_owners.sql` は **先に当て、その後で Worker を配る**。逆にすると、受け箱（`director_inbox`）に新しい列で読み書きできず、受け箱に入れる GitHub の Webhook すべて・`/signal`・OTLP の記録・毎時の突き合わせと渡し直しが落ちる。`0025_repository.sql` は **`queries/repository-precheck.sql` で確かめてから当て、続けて `queries/backfill-repository.sql` を流し、すぐに Worker を配り、配った直後にもう 1 度 `backfill-repository.sql` を流す**。手順は `docs/design/repositories.md`。`0031_repository_split.sql` は **2 つめのリポジトリを配る前に当てる**。索引を消すだけなので、Worker と先後はどちらでもよい。`0027_fire_rate_limit.sql` は **先に当て、その後で Worker を配る**。逆にすると、配った Worker の `routine_fire_attempts` への書き込みが無い列で落ちる）。
+
+**マイグレーションを足すときの番号の取り方（Issue #333）。** 新しいファイルの番号は、元のブランチ（PR の base）の `migrations/` の最新の番号 + 1 にします（例: 最新が `0029` なら `0030_xxx.sql`）。並んで進む PR が同じ番号を取ると、名前の順で当たり、番号で順を読む人が取り違えます。`npm test` の `test/core/migrations.test.ts` が、`migrations/` の番号の重なりで落ちます（判定は `src/d1/core/migrations.ts`。欠番は落とさない）。
+
+- 重なったら、**まだ本物の D1 に当てていない側**の番号を上げます（元のブランチの最新の番号 + 1 に付け直す）。当て済みのファイルの名前・中身は変えません（D1 は当てたファイルを名前で覚えているので、名前を変えると、もう一度当てようとする）。
+- 両方とも当て済みで変えられないときだけ、`src/d1/core/migrations.ts` の `APPLIED_OVERLAPS` にファイル名を足して許します。今は `0029_fewer_writes.sql` と `0029_rest_notice.sql` の 2 つです。例外はファイル名で持つので、同じ番号に 3 つめを足すと落ちます。
+- 元のブランチより古い番号を取ったまま、元のブランチに追いつかずに入ることがあります。重なりの検査は、元のブランチに追いついたときに落ちます（PR を作る前に、元のブランチの最新の番号を見て取り直す）。
+
+**当てる前に、書く行数を見積もります（Issue #299）。** D1 の無料枠の書き込みは 1 日 100,000 行で、索引に書く行も 1 行と数えます。表の作り直し・索引の作り直し・行の埋め直しをするマイグレーションは、1 回で上限に当たり、0 時 UTC まで記録を書けなくなることがあります。当てる前に見積もりを出し、1 日の残り（100,000 行から、Cloudflare のダッシュボードの D1 で見る今日の書き込みを引いた値）と比べます。超えるなら、ファイルを分けて、日をまたいで当てます。
+
+```bash
+# 見積もりに要る表の行数を取る（queries/table-row-counts.sql は見本。見積もるファイルに合わせて表を並べ直す）
+# --file ではなく --command で流す（--remote --file は取り込みの API を使い、SELECT の行を返さない）
+npx wrangler d1 execute routines-metrics --remote --json --command="$(cat queries/table-row-counts.sql)" > counts.json
+# 見積もる（行数は --rows 表=行数 でも渡せる。migrations/ の外のファイルは --schema-dir migrations を足す）
+node --experimental-strip-types scripts/estimate-d1-writes.ts migrations/00NN_xxx.sql --rows-file counts.json --remaining <1 日の残り>
+```
+
+道具は D1 にも外のサービスにもつながず、ファイルを読むだけです。`WHERE` は見ず表のすべての行を数えるので、見積もりは多めに出ます。行数が渡されていない表があると、その表の名前を出して止まります（終わりの値 1）。合計が `--remaining` を超えると、終わりの値が 2 になります。
+
+2 つめのリポジトリに分けて配る（D1 は共有する）ときの手順・設定の値・秘密の値・Webhook・キューの名前の付け方は、`docs/design/repositories.md` にあります（Issue #135）。新しいリポジトリを足す流れと、キュー・ラベル・Webhook を作るスクリプトは、`docs/runbooks/add-repository.md` にあります（Issue #349）。
+
+## GitHub の Webhook を置く
+
+リポジトリの Webhook の送り先を `https://<Worker の URL>/github`、Content type を `application/json`、Secret を `GITHUB_WEBHOOK_SECRET` と同じ値にします。出来事は、Issues・Pull requests・Pull request reviews・Issue comments・Check runs・Check suites を選びます。
+
+## 秘密の値を置く
+
+秘密の値は、ファイルに書きません。`wrangler.jsonc` の `secrets.required` には名前だけを書きます。値は Worker の GitHub の環境の Secrets に `WORKER_SECRET_<名前>` で置き、配りが入れます（[docs/runbooks/deploy.md](deploy.md)）。手元で試すときは `.dev.vars` に書きます（`.gitignore` 済み。commit しない）。
+
+名前・要るか・使いみちは `src/repository/core/env-names.ts` の `ENV_NAMES` にあります（`GET /state` の `missingEnv` が、足りない名前を出します）。Routine の側にも同じ値を置くもの（`SIGNAL_KEY`・`ROUTINE_CLAIM_KEY` など）は [docs/runbooks/live.md](live.md) の「値の対応」にあります。
+
+- `GITHUB_WRITE_TOKEN` は、Issues と Pull requests の書き込みの権限が要ります。PR のブランチに土台を取り込む（`update-branch`）のも、GitHub の文書の上ではこの権限で足ります（GitHub App のトークンなら Contents の書き込みも要ります。実地では確かめていないので、`update-branch` が 403 になったら Contents の書き込みを足します）。書き込みの権限が要るのはこれだけで、読むだけの `GITHUB_READ_TOKEN` とは分けます。
+- `GITHUB_READ_TOKEN` は、Issues・Pull requests・Checks の read で足ります。リポジトリの Webhooks の read を足すと、指揮が書けない状態から戻ったときに、落とした Webhook の配達を数えます（無ければ `/state` の `catchUp.last.unreadable` が `forbidden`。`docs/design/director.md`）。
+- `ROUTINE_FIRE_PORTS_<ログイン名>` の形は `docs/design/routines.md` にあります。
+
+## フックの知らせを有効にする（持ち主の作業）
+
+受け口をデプロイした後に、持ち主が行います。
+
+1. Routine の環境に、環境変数 `FACTORY_SIGNAL_URL`（受け口の URL）と `FACTORY_SIGNAL_KEY`（`SIGNAL_KEY` と同じ値）を置きます。任意で `FACTORY_ISSUE`・`FACTORY_ROUND` も置けます。
+2. `.claude/settings.json` の `PostToolUse`・`Notification`・`Stop`・`SessionEnd` のそれぞれに、今ある `probe.mjs` のフックと並べて、次のコマンドのフック（`type` は `command`）を足します。
+
+```text
+node "$CLAUDE_PROJECT_DIR/.claude/hooks/notify.mjs"
+```
+
+## OTLP の受け口を使う（持ち主の作業）
+
+1. Worker の GitHub の環境の Secrets に `WORKER_SECRET_OTLP_KEY` で鍵を置き、配ります（任意の秘密の値なので `secrets.required` には書かない。置かなければ受け口はすべて断る）。
+2. Routine の環境に、次の環境変数を置きます。
+
+| 環境変数                              | 値                                                                                        |
+| ------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `CLAUDE_CODE_ENABLE_TELEMETRY`        | `1`                                                                                       |
+| `OTEL_LOGS_EXPORTER`                  | `otlp`                                                                                    |
+| `OTEL_METRICS_EXPORTER`               | `otlp`                                                                                    |
+| `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA` | `1`（トレースを出す。ベータ）                                                             |
+| `OTEL_TRACES_EXPORTER`                | `otlp`（トレースを `/v1/traces` へ送る）                                                  |
+| `OTEL_EXPORTER_OTLP_PROTOCOL`         | `http/json`                                                                               |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`         | `https://<Worker の URL>/otlp`（送り手が `/v1/logs`・`/v1/metrics`・`/v1/traces` を足す） |
+| `OTEL_RESOURCE_ATTRIBUTES`            | 任意。`factory.issue=<Issue の番号>,factory.round=<回>`                                   |
+
+3. 鍵は環境変数（`OTEL_EXPORTER_OTLP_HEADERS` など）に書きません。環境のネットワークの秘密の値として、Worker の URL のホストに `Authorization: Bearer <OTLP_KEY>` を置きます（ネットワークの代理が送るときに付ける）。Worker のホストをネットワークの許可にも足します。

@@ -129,7 +129,7 @@ curl -sS -H "Authorization: Bearer $STATE_READ_KEY" https://<Worker の URL>/sta
 
 ### Webhook と Routine の環境
 
-- 2 つめのリポジトリの Webhook の送り先を、2 つめの Worker の `/github` にします（Secret は、その Worker の `GITHUB_WEBHOOK_SECRET`）。出来事の選び方は README の「GitHub の Webhook を置く」と同じです。
+- 2 つめのリポジトリの Webhook の送り先を、2 つめの Worker の `/github` にします（Secret は、その Worker の `GITHUB_WEBHOOK_SECRET`）。出来事の選び方は [setup.md](../runbooks/setup.md) の「GitHub の Webhook を置く」と同じです。
 - 2 つめのリポジトリの Routine の環境の `FACTORY_SIGNAL_URL`・`FACTORY_WORKER_URL`・鍵・OpenTelemetry の送り先を、2 つめの Worker に向けます。
 
 ### 配る

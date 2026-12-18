@@ -90,9 +90,9 @@ ORDER BY c.issue, c.run, e.name;
 
 ## 3. Cloudflare の側ですること
 
-1. D1 のマイグレーションが当たっていることを確かめます（前提の表。まだなら、Worker をデプロイする前に当てる。今ある行は壊さない）。ただし `0019_runs.sql`（Issue #96）だけは逆で、**Worker を先にデプロイし、その後で当てます**（先に当てると、前の Worker の `/signal` と OTLP の logs が、回の列の名前が替わって落ち、生存の知らせが指揮に届かない。ファイルの頭と README の「回とセッション」を参照）。
+1. D1 のマイグレーションが当たっていることを確かめます（前提の表。まだなら、Worker をデプロイする前に当てる。今ある行は壊さない）。ただし `0019_runs.sql`（Issue #96）だけは逆で、**Worker を先にデプロイし、その後で当てます**（先に当てると、前の Worker の `/signal` と OTLP の logs が、回の列の名前が替わって落ち、生存の知らせが指揮に届かない。ファイルの頭と [records.md](../design/records.md) の「回とセッション」を参照）。
 
-   当てる前に、書く行数を見積もり、1 日の残りと比べます（Issue #299。D1 の無料枠は 1 日 100,000 行で、索引の行も数える。今日の書き込みは Cloudflare のダッシュボードの D1 で見る）。超えるなら、ファイルを分けて、日をまたいで当てます。手順と道具（`scripts/estimate-d1-writes.ts`・`queries/table-row-counts.sql`）は README の「D1 の表を作る」にあります。
+   当てる前に、書く行数を見積もり、1 日の残りと比べます（Issue #299。D1 の無料枠は 1 日 100,000 行で、索引の行も数える。今日の書き込みは Cloudflare のダッシュボードの D1 で見る）。超えるなら、ファイルを分けて、日をまたいで当てます。手順と道具（`scripts/estimate-d1-writes.ts`・`queries/table-row-counts.sql`）は [setup.md](setup.md) の「D1 の表を作る」にあります。
 
    ```bash
    npx wrangler d1 execute routines-metrics --remote --json --command="$(cat queries/table-row-counts.sql)" > counts.json
@@ -143,7 +143,7 @@ ORDER BY c.issue, c.run, e.name;
 | 5   | Routine が終わりを知らせる | D1 の `routine_dones`（`result` が `accepted`）。`GET /state` の `turn` が `outside`（PR を作った）か `human`                                                                       |
 
 - 起動から着手まで 15 分を過ぎても `routine_claims` に行が無ければ、指揮は回 2 で出し直します（`runs` の回 1 の `end_kind` が `expired`）。2 回続くと人待ち（期限切れ）になり、`state:needs-help` を書きます。
-- 集計は `queries/` の SQL で見ます（`README.md` の「集計の問い合わせ」）。
+- 集計は `queries/` の SQL で見ます（[records.md](../design/records.md) の「集計の問い合わせ」）。
 
 ### 4-1. 古い回のセッションが降りるか（Issue #65）
 
