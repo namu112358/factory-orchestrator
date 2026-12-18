@@ -102,12 +102,12 @@ ORDER BY c.issue, c.run, e.name;
 
 2. Worker の GitHub の環境の Secrets に、秘密の値を本物にして置きます（名前は `WORKER_SECRET_` の後ろに下の名前を付ける。[deploy.md](deploy.md) の「置き場」）。
 
-   | 名前                 | 中身                                                                                                           |
-   | -------------------- | -------------------------------------------------------------------------------------------------------------- |
-   | `ROUTINE_FIRE_TOKEN` | 2-1 で控えた Routine のトリガーのトークン                                                                      |
-   | `GITHUB_WRITE_TOKEN` | Issue のラベルを書け、PR を Ready にできるトークン（対象のリポジトリだけ。Issues と Pull requests の書き込み） |
-   | `ROUTINE_CLAIM_KEY`  | `/claim` の鍵（Routine の環境の `FACTORY_CLAIM_KEY` と同じ）                                                   |
-   | `OTLP_KEY`           | OpenTelemetry の鍵（ネットワークの秘密の値と同じ）                                                             |
+   | 名前                 | 中身                                                                                                                                                                                                                                                                              |
+   | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | `ROUTINE_FIRE_TOKEN` | 2-1 で控えた Routine のトリガーのトークン                                                                                                                                                                                                                                         |
+   | `GITHUB_WRITE_TOKEN` | Issue のラベルを書け、PR を Ready にし、PR のブランチに土台を取り込める（`update-branch`）トークン（対象のリポジトリだけ。Issues と Pull requests の書き込み。GitHub App のトークンなら Contents の書き込みも要る。実地で `update-branch` が 403 なら Contents の書き込みを足す） |
+   | `ROUTINE_CLAIM_KEY`  | `/claim` の鍵（Routine の環境の `FACTORY_CLAIM_KEY` と同じ）                                                                                                                                                                                                                      |
+   | `OTLP_KEY`           | OpenTelemetry の鍵（ネットワークの秘密の値と同じ）                                                                                                                                                                                                                                |
 
 3. live に替える前に、次を確かめます。
 
