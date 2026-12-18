@@ -3,6 +3,9 @@
  * - 溜め置き（outbox）の行の数の上限: 上限に達したら、細かい記録（受け口が D1 に書けなかった記録 `kind: "d1"`）から先に溜めるのを止める。
  * - 絞り: 今日の書き込みの割合がしきい値を超えたら、UTC の日が替わるまで、溜め置きの細かい記録と数え（sql_usage_ops）を書かない。
  */
+import * as v from "valibot";
+
+import { envValue, positiveNumberText } from "../../flow/core/schema.ts";
 import { usageDay, usageRatio } from "./sql-usage.ts";
 
 /** 溜め置きの上限の既定は、指揮の 1 日の書き込みの上限に対するこの割合 */
@@ -17,6 +20,8 @@ const FINE_KINDS: ReadonlySet<string> = new Set(["d1"]);
 export function isFineRecord(kind: string): boolean {
   return FINE_KINDS.has(kind);
 }
+
+const positiveIntText = v.pipe(positiveNumberText, v.integer());
 
 /** 環境変数の文字列 */
 export type ThrottleVars = {
@@ -35,12 +40,9 @@ export function parseThrottle(
   const problems: string[] = [];
   const outboxDefault = Math.max(1, Math.floor(writtenLimit * OUTBOX_LIMIT_RATIO));
   const read = (key: keyof ThrottleVars, fallback: number, integer: boolean): number => {
-    const raw = vars[key];
-    if (raw === undefined || raw.trim() === "") return fallback;
-    const n = Number(raw.trim());
-    if (Number.isFinite(n) && n > 0 && (!integer || Number.isInteger(n))) return n;
-    problems.push(`${names[key]} が正の${integer ? "整数" : "数"}ではありません`);
-    return fallback;
+    const n = envValue(integer ? positiveIntText : positiveNumberText, vars[key]);
+    if (n === null) problems.push(`${names[key]} が正の${integer ? "整数" : "数"}ではありません`);
+    return n ?? fallback;
   };
   return {
     limits: {
