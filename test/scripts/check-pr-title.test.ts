@@ -17,6 +17,7 @@ import {
   readReleaseConfig,
   releaseScopes,
 } from "../../scripts/release-config.ts";
+import { TITLE_CHECK_NAME } from "../../src/flow/core/rules.ts";
 
 const config: unknown = JSON.parse(
   readFileSync(new URL("../../release-please-config.json", import.meta.url), "utf8"),
@@ -240,34 +241,39 @@ describe("道具として流す", () => {
   });
 });
 
-describe("ci.yml の check", () => {
-  const ci = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
-  const step = ci.slice(ci.indexOf("      - name: PR の題の形を確かめる\n"));
+describe("pr-title.yml と ci.yml", () => {
+  const read = (name: string) =>
+    readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8");
+  const workflow = read("pr-title.yml");
+  const ci = read("ci.yml");
+  const job = workflow.slice(workflow.indexOf("\n  pr-title:\n"));
 
-  it("PR のときだけ、題を環境変数で渡して確かめる（push の check・題の無い出来事では落とさない）", () => {
-    assert.ok(step.length > 0 && step.length < ci.length);
-    assert.match(step, /\n {8}if: github\.event_name == 'pull_request' && /u);
-    assert.match(step, /\n {10}PR_TITLE: \$\{\{ github\.event\.pull_request\.title \}\}\n/u);
-    assert.match(step, /\n {8}run: node .*scripts\/check-pr-title\.ts\n/u);
-    // 題を run の字に埋め込まない
-    assert.equal(ci.match(/pull_request\.title/gu)?.length, 1);
+  it("ジョブの名前が、係と Mergify の読む題の検査のチェックの名前", () => {
+    assert.match(job, new RegExp(`\\n {4}name: ${TITLE_CHECK_NAME}\\n`, "u"));
   });
 
-  it("Mergify の列の試しの PR（頭のブランチが mergify/merge-queue/）では、題を確かめない", () => {
+  it("題を環境変数で渡して確かめる（題を run の字に埋め込まない）", () => {
+    assert.match(job, /\n {10}PR_TITLE: \$\{\{ github\.event\.pull_request\.title \}\}\n/u);
+    assert.match(job, /\n {8}run: node .*scripts\/check-pr-title\.ts\n/u);
+    assert.equal(workflow.match(/pull_request\.title/gu)?.length, 1);
+  });
+
+  it("Mergify の列の試しの PR（頭のブランチが mergify/merge-queue/）と release-please の版の PR（release-please--）では、題を確かめない", () => {
     assert.match(
-      step,
-      /\n {8}if: .*&& !startsWith\(github\.head_ref, 'mergify\/merge-queue\/'\)[ &]/u,
+      job,
+      /\n {4}if: \$\{\{ !startsWith\(github\.head_ref, 'mergify\/merge-queue\/'\) && !startsWith\(github\.head_ref, 'release-please--'\) \}\}\n/u,
     );
   });
 
-  it("release-please の版の PR（頭のブランチが release-please--）では、題を確かめない（題は `chore(main): release <版>`）", () => {
-    assert.match(step, /\n {8}if: .*&& !startsWith\(github\.head_ref, 'release-please--'\)\n/u);
+  it("題を直したら確かめ直し、頭の commit ごとにも確かめる", () => {
+    assert.match(
+      workflow,
+      /\n {2}pull_request:\n {4}types: \[opened, synchronize, reopened, edited\]\n/u,
+    );
   });
 
-  it("題を直したら確かめ直す", () => {
-    assert.match(
-      ci,
-      /\n {2}pull_request:\n(?: +#.*\n)? {4}types: \[opened, synchronize, reopened, edited\]\n/u,
-    );
+  it("ci.yml は本文の書き換え（edited）で流れ直さず、題を確かめない（列の試しの PR で check が落ち着かなくなる。Issue #467）", () => {
+    assert.match(ci, /\n {2}pull_request:\n {4}types: \[opened, synchronize, reopened\]\n/u);
+    assert.doesNotMatch(ci, /check-pr-title/u);
   });
 });

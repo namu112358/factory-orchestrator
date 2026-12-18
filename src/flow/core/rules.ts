@@ -76,10 +76,16 @@ export const WRITTEN_LABELS: readonly StatusLabel[] = [
 export const MAX_FIRE_WAIT_MS = 60 * MINUTE_MS;
 
 /**
- * .github/workflows/ci.yml のジョブ。これらが失敗したときだけ、外の番から AI の番に戻す。
+ * .github/workflows/pr-title.yml のジョブ（PR の題の形）。Mergify の列の試しの PR では流さない（skipped）ので、
+ * `.mergify.yml` では元の PR で確かめる列に入れる条件にだけ置き、列の試しの PR でも確かめるマージの条件と規則の成功の条件には置かない
+ */
+export const TITLE_CHECK_NAME = "pr-title";
+
+/**
+ * .github/workflows/ci.yml・pr-title.yml のジョブ。これらが失敗したときだけ、外の番から AI の番に戻す。
  * 環境変数で替えられる（core/naming.ts）
  */
-export const CI_CHECK_NAMES: readonly string[] = ["check"];
+export const CI_CHECK_NAMES: readonly string[] = ["check", TITLE_CHECK_NAME];
 
 /**
  * この名前のチェックでも、この App が付けたものでなければ数えない。同じ App の実行そのもののチェック（`pullfrog`）は数えない。
