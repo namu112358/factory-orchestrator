@@ -6,7 +6,7 @@
 
 仕事・意味・受ける終わり方は `src/flow/core/flow.json` の `jobs` と `ends`、手順はこのディレクトリの `<job>.md` です。
 
-仕事に合わない終わり方（例: `next:refine` の回の `pr-created`）は、Worker が 409 で受けません。そのときは、同じ合言葉で `failed` を送り直せます。
+仕事に合わない終わり方（例: `refine` の回の `pr-created`）は、Worker が 409 で受けません。そのときは、同じ合言葉で `failed` を送り直せます。
 
 `implement` と `fix` は、commit の後・push の前に、差分を別の文脈のサブエージェントに見せます（[prereview.md](prereview.md)。Issue #68）。3 回続けて差し戻されたら、push せずに `blocked` で終えます。回数と結果は `/done` の任意の項目 `prereview` で知らせ、係は D1 の `routine_dones` の `prereview_*` の列に残します（項目が無い `/done` も、今までどおり受けます）。
 
@@ -17,8 +17,8 @@
 ## 整える仕事の流れ（Issue #50）
 
 1. 人が、ラベル `next:refine` を付けて Issue を作る（後から付けてもよい）。
-2. 指揮は、その Issue を待ちの番にし、次の仕事を `next:refine` にする。枠は、実装と同じ人ごとの 3 つを分け合う（待ち始めた順に通す。[../routines.md](../design/routines.md)）。
-3. 関門を通ると、指揮が Routine を起動する。`/claim` の答えの `job` は `next:refine`。
+2. 指揮は、その Issue を待ちの番にし、次の仕事を `refine` にする。枠は、実装と同じ人ごとの 3 つを分け合う（待ち始めた順に通す。[../routines.md](../design/routines.md)）。
+3. 関門を通ると、指揮が Routine を起動する。`/claim` の答えの `job` は `refine`。
 4. Routine は Issue の本文を整える（[refine.md](refine.md)）。回を取ると、指揮は `next:refine` を外す（`state:working` だけにする）。決められない点が残れば、質問をコメントして `blocked` で終える。指揮は人の番にし、`state:needs-answer` を写す。人が答えて `state:needs-answer` を外すと、整えの待ちに戻す（`next:refine` は付け直さない。台帳で、整えの回が整い終えていないと分かるため）。
 5. 整え終えたら、AI の実装を勧めるときは `refined` で終える。指揮は `next:implement` を写し、待ちの番・次の仕事を `implement` にする。後は今までの流れ（関門 → 実装 → `pr-created`）。仕組みのファイルに触るときなどは、理由と次の手を Issue にコメントで書いてから `refined-interactive` で終える（コメントの雛形は [refine.md](refine.md)。書き忘れに備え、係が決まった文を 1 回書く）。指揮は `next:human` を写し、人の番にする（起動しない）。線の引き方は [refine.md](refine.md) の「実装の進め方を決める」。
 
@@ -33,7 +33,7 @@
 | 着手の合図が崩れた                   | 何もしない                                                    | 何もしない                                       | 何もしない                                       |
 
 - やめた回の起動・`/claim`・`/done` は、回の番号が合わないので受け流します。
-- 着手の合図は、`next:implement` がそろい、`next:human`・`state:needs-answer`・`state:needs-help` が無いことです（`src/flow/core/labels.ts` の `startSignal`）。人が合図を直にそろえた Issue（`next:refine` が無い）は、実装へ進みます。合図と `next:refine` が両方あれば、合図が勝ちます（実装へ進む）。
+- 着手の合図は、`next:implement` があり、`next:human`・`state:needs-answer`・`state:needs-help` が無いことです（`src/flow/core/labels.ts` の `startSignal`）。人が合図を直にそろえた Issue（`next:refine` が無い）は、実装へ進みます。合図と `next:refine` が両方あれば、合図が勝ちます（実装へ進む）。
 - 整えが `blocked` で止まった後（人の番）に、質問に答えて先へ進めるには、`state:needs-answer` を外す（もう一度整える）か、`state:needs-answer` を外して合図をそろえる（実装へ進む）。
 - 整えの AI の番の間に、PR やレビューの出来事が来ても、番を動かしません（整えは PR を作らない）。
 - 指揮が写した `next:implement` の Webhook が戻ってきても、実装の待ち・実装の AI の番は動きません。

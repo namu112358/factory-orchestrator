@@ -1,6 +1,6 @@
-# 仕事 `next:refine`（Issue のリファインメント）
+# 仕事 `refine`（Issue のリファインメント）
 
-`/claim` の答えの `job` が `next:refine` のときの手順です。Issue の本文を、実装に着手できる形に直します（リファインメント）。指示文（`docs/routine/prompt.md`）の「仕事の手順に従う」から読まれます。
+`/claim` の答えの `job` が `refine` のときの手順です。Issue の本文を、実装に着手できる形に直します（リファインメント）。指示文（`docs/routine/prompt.md`）の「仕事の手順に従う」から読まれます。
 
 ## 守ること
 

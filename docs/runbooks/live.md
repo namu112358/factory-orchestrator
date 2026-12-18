@@ -178,3 +178,24 @@ ORDER BY c.issue, c.run, e.name;
    - キューに残っていた起動の依頼は、`/fire` を呼ばずに捨てます（`routine_fire_attempts` に `dropped-shadow` で残る）。ラベルの写しも、GitHub に書かずに捨てます。
    - もう起動したセッションは止まりません。そのセッションの `/claim`・`/done` は、今までどおり受けます。止めるときは、Routine の画面でセッションを止めます。
 3. 急ぐときは、Routine のトリガーを無効にします。人ごとの口に控えがあると（Issue #128）、1 つのトリガーが 4xx を返しても、指揮は次の口で起動します。止めるときは、その人の口のトリガーをすべて無効にし、登録の無い人の Issue も止めるなら既定の口のトリガー（`ROUTINE_FIRE_URL` と `ROUTINE_FIRE_PORTS_DEFAULT` の控え）もすべて無効にします。どの口も 4xx を返せば、指揮はすぐに起動をあきらめて人の番にします（5xx なら、口ごとに 5 回やり直した後か、起動を待つ上限の 1 時間の後）。秘密の値 `ROUTINE_FIRE_PORTS_<ログイン名>` を消しても止まりません（その人は登録の無い人になり、既定の口で起動する）。口の移り方は `docs/design/routines.md` の「次の口に移るとき」。
+
+## 7. 流れのラベルの名前を替える版を配る
+
+流れのラベルを `next:*`・`state:*` に替えた版は、前の名前のラベルを読みません。配った後に前の名前のまま残っていると、係が書き終えた `needs:*` が今の姿から消えたように見え、「人がラベルを外した」と読んで人待ちを解き、直しや実装を起動しえます。配る前に付け替えても、前の版の指揮が同じように解きます。そのため、影の間に配って付け替えます。
+
+1. [6. 止め方](#6-止め方) の 1 と同じに、`WORKER_VAR_DIRECTOR_MODE` を `shadow` にして配り直します。
+2. 新しい版を、影のまま配ります（版の PR をマージして Deploy が流れる）。
+3. 新しいラベルを作ります（[add-repository.md](add-repository.md) の一式を作るスクリプト。今あるラベルは消さない）。
+4. 開いている Issue のラベルを付け替えます。新しいラベルを付けてから、前のラベルを外します。
+
+   | 前のラベル                                           | 新しいラベル                                                              |
+   | ---------------------------------------------------- | ------------------------------------------------------------------------- |
+   | `refine`                                             | `next:refine`                                                             |
+   | `status:ready` と `implement:auto`                   | `next:implement`                                                          |
+   | `implement:interactive`（`status:ready` があっても） | `next:human`                                                              |
+   | `status:ready` だけ                                  | 付けない（進め方を人が決めて、`next:implement` か `next:human` を付ける） |
+   | `status:in-progress`                                 | `state:working`                                                           |
+   | `needs:answer`・`needs:help`                         | `state:needs-answer`・`state:needs-help`                                  |
+
+5. `GET /state` で、人待ちの Issue と待ちの Issue を確かめます。影の間に前の名前の人待ちは解けたと記録されるので、付け替えた `state:needs-*` は「人が止めた」人待ちとして読み直されます（理由は替わるが、起動はしない）。理由が要る Issue は、Slack の知らせと Issue のコメントで確かめます。
+6. 付け替えを終えたら、前の名前のラベルを消し、`WORKER_VAR_DIRECTOR_MODE` を `live` に戻して配り直します。
