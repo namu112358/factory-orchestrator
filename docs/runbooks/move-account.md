@@ -16,9 +16,9 @@
 
 ## 手順
 
-1. **新しいアカウントに作る。** D1 を 1 つ作り（名前は [deploy.md](deploy.md) の「名前の決め方」）、配りの API トークンを作ります（権限は [deploy.md](deploy.md) の「配りの値」）。キュー 3 つは、新しいアカウントに `wrangler login` してから、[add-repository.md](add-repository.md) のスクリプトに `--account-id <新しい ID>` と新しい Worker の URL を渡して作ります（Webhook は 4 で作る）。
+1. **新しいアカウントに作る。** Cloudflare の画面で Workers & Pages を開き、workers.dev のサブドメインを決めます（無いと、Worker の URL が決まらない）。D1 を 1 つ作り（名前は [deploy.md](deploy.md) の「名前の決め方」）、配りの API トークンを作ります（権限は [deploy.md](deploy.md) の「配りの値」）。キュー 3 つは、新しいアカウントに `wrangler login` してから、[add-repository.md](add-repository.md) のスクリプトに `--account-id <新しい ID>` と新しい Worker の URL を渡して作ります（Webhook は 4 で作る）。
 2. **Worker の環境を作る。** [deploy.md](deploy.md) の「初めて入れる」の 3 に従い、終わりに `-next` を付けた名前の環境（例: `factory-example-app-next`。[deploy.md](deploy.md) の「名前の決め方」）を作ります。
-   - 配りの値のうち `CLOUDFLARE_API_TOKEN`・`CLOUDFLARE_ACCOUNT_ID`・`D1_DATABASE_NAME`・`D1_DATABASE_ID` は新しいアカウントのもの、`WORKER_VAR_WORKER_PUBLIC_URL` は新しい Worker の URL にします。
+   - 配りの値のうち `CLOUDFLARE_API_TOKEN`・`CLOUDFLARE_ACCOUNT_ID` は新しいアカウントのものにします。D1 の ID と Worker の URL は、置かなければ配りが新しいアカウントから引きます（[deploy.md](deploy.md) の「配りの値」「名前の決め方」）。前の環境に `D1_DATABASE_ID`・`WORKER_VAR_WORKER_PUBLIC_URL` を置いていても、新しい環境には写しません（写すなら新しいアカウントの値にする）。
    - `WORKER_VAR_DIRECTOR_MODE` は `shadow` にします。
    - ほかの値は、前の環境と同じものを置きます。GitHub の Secrets は読み出せないので、控えが無い鍵は新しく作り、同じ値を置く所（[live.md](live.md) の「値の対応」）も 5 で替えます。
 3. **影で配る。** 環境の名前を `DEPLOY_ENVIRONMENTS` に足し、`only` にその名前を入れて Deploy を起動します。`approve` で、空の D1 にすべてのマイグレーションを当てることを承認します。配った後、`GET /state` の `missingEnv` を確かめます。

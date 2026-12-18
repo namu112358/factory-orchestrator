@@ -91,6 +91,7 @@
         ".github/workflows/deploy.yml",
         ".github/workflows/deploy-worker.yml",
         "src/repository/core/env-names.ts",
+        "scripts/deploy-lookups.ts",
         "scripts/render-wrangler-config.ts",
         "scripts/check-worker-values.ts"
       ]

@@ -49,6 +49,7 @@ jobs:
       - run: npm ci
 
       - name: Worker の URL のホストをログで伏せる
+        # 置いた値のホスト。置いていなければ、設定のファイルを作る段が、組み立てた URL のホストを出す前に伏せる
         env:
           WORKER_PUBLIC_URL: ${{ secrets.WORKER_VAR_WORKER_PUBLIC_URL || vars.WORKER_VAR_WORKER_PUBLIC_URL }}
         run: |
@@ -60,6 +61,7 @@ jobs:
         id: render
         # 環境の Secrets・Variables をまるごと渡し、道具が名前で選ぶ（名前は scripts/render-wrangler-config.ts の頭）。
         # 表（src/repository/core/env-names.ts）に無い名前・欠けた値・形の違う値・Variables に置いてはいけない値があれば、ここで止まる。
+        # 置いていない Worker の URL・D1 の ID は Cloudflare から引き、引けなければ理由をまとめに出して止まる（scripts/deploy-lookups.ts）。
         # 止まるときも、名前（--names-out）は書く（次の段が置き場の一覧を出す）
         env: &worker-values
           GH_SECRETS: ${{ toJSON(secrets) }}
@@ -272,6 +274,7 @@ jobs:
       - run: npm ci
 
       - name: Worker の URL のホストをログで伏せる
+        # 置いた値のホスト。置いていなければ、設定のファイルを作る段が、組み立てた URL のホストを出す前に伏せる
         env:
           WORKER_PUBLIC_URL: ${{ secrets.WORKER_VAR_WORKER_PUBLIC_URL || vars.WORKER_VAR_WORKER_PUBLIC_URL }}
         run: |
@@ -316,10 +319,15 @@ jobs:
 
       - name: /health の version を確かめる
         env:
-          WORKER_PUBLIC_URL: ${{ secrets.WORKER_VAR_WORKER_PUBLIC_URL || vars.WORKER_VAR_WORKER_PUBLIC_URL }}
           SHA: ${{ steps.deploy.outputs.sha }}
         run: |
-          url="${WORKER_PUBLIC_URL%/}/health"
+          # 配った設定のファイルの URL を読む（置いた値でも、配りが組み立てた値でも同じ所にある）。頭の行はコメント
+          base="$(tail -n +2 "$CONFIG" | jq -r '.vars.WORKER_PUBLIC_URL // empty')"
+          if [ -z "$base" ]; then
+            echo "配りの設定のファイルから Worker の URL を読めない"
+            exit 1
+          fi
+          url="${base%/}/health"
           # 反映を待つため、10 秒おきに 6 回まで読む
           for i in 1 2 3 4 5 6; do
             body="$(curl -fsS --max-time 10 "$url" || true)"
