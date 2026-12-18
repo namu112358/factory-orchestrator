@@ -108,36 +108,18 @@ const continueButtons = (input: DmInput) =>
   );
 
 describe("dmBlocks の「答えた・続ける」のボタン", () => {
-  it("人の番の DM と再通知には、Issue・入りの id・待ちの種類を value に入れたボタンがある", () => {
-    for (const remind of [false, true]) {
-      const [button, ...rest] = continueButtons({ ...base, remind });
-      assert.equal(rest.length, 0);
-      assert.equal(button?.action_id, CONTINUE_ACTION_ID);
-      assert.equal(button?.text.text, "答えた・続ける");
-      assert.deepEqual(parseContinueValue(button?.value ?? ""), {
-        issue: 12,
-        entry: "e-12",
-        wait: "help",
-      });
-    }
-    const answer = continueButtons({ ...base, reason: "answer" });
-    assert.equal(parseContinueValue(answer[0]?.value ?? "")?.wait, "answer");
-  });
-
-  it("Approve 待ちの DM・外して続かない理由・入りの id が無いときはボタンが無い", () => {
-    assert.deepEqual(continueButtons({ ...base, reason: "approval", pr: 34 }), []);
-    assert.deepEqual(continueButtons({ ...base, reason: "approval", remind: true }), []);
-    assert.deepEqual(continueButtons({ ...base, reason: "interactive" }), []);
-    const { entry: _entry, ...noEntry } = base;
-    assert.deepEqual(continueButtons(noEntry), []);
-  });
-
-  it("value は Slack の上限（2000 字）に収まる", () => {
+  it("どの理由の DM（再通知も）にも出さない", () => {
     for (const reason of HUMAN_REASONS) {
-      for (const b of continueButtons({ ...base, reason, entry: "x".repeat(200) })) {
-        assert.ok(b.value.length <= 2000);
+      for (const remind of [false, true]) {
+        assert.deepEqual(continueButtons({ ...base, reason, pr: 34, remind }), []);
       }
     }
+  });
+
+  it("古い DM の押しのために、value の読み書きは Slack の上限（2000 字）に収まり、長すぎる入りの id は読まない", () => {
+    const text = continueValue({ ...value, entry: "x".repeat(200) });
+    assert.ok(text.length <= 2000);
+    assert.deepEqual(parseContinueValue(text), { ...value, entry: "x".repeat(200) });
     assert.equal(parseContinueValue(continueValue({ ...value, entry: "x".repeat(201) })), null);
   });
 });

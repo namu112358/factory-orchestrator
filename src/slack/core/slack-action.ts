@@ -113,8 +113,6 @@ const AnswerValueSchema = record({
 /** comment: 問いを書いたコメントの番号（human_entries.comment_id。文は持たない） */
 export type AnswerValue = v.InferOutput<typeof AnswerValueSchema>;
 
-const answerValue = (value: AnswerValue): string => JSON.stringify(value);
-
 export function parseAnswerValue(text: string): AnswerValue | null {
   let json: unknown;
   try {
@@ -285,35 +283,7 @@ export type ActionButton = {
   style?: "primary";
 };
 
-/** 人が外すと続く人の番だけに出す（Approve 待ち・外して続かない理由には出さない） */
-function continueButton(input: DmInput): ActionButton | null {
-  const wait = input.reason === "approval" ? null : releaseKindOf(input.reason);
-  if (wait === null || input.entry === undefined) return null;
-  return {
-    type: "button",
-    text: { type: "plain_text", text: "答えた・続ける" },
-    action_id: CONTINUE_ACTION_ID,
-    value: continueValue({ issue: input.issue, entry: input.entry, wait }),
-    style: "primary",
-  };
-}
-
-/** 答え待ちだけに出す。押すと入力欄が開き、答えを Issue のコメントにする（「まだ続けない」を選ばなければ、needs:answer も外す） */
-function answerButton(input: DmInput): ActionButton | null {
-  if (input.reason !== "answer" || input.entry === undefined) return null;
-  return {
-    type: "button",
-    text: { type: "plain_text", text: "答える" },
-    action_id: ANSWER_ACTION_ID,
-    value: answerValue({
-      issue: input.issue,
-      entry: input.entry,
-      comment: input.commentId ?? null,
-    }),
-  };
-}
-
-/** 「答える」と同じ DM に出す。押すと、Claude のセッションに貼る文を押した人にだけ見せる（GitHub にも D1 にも書かない） */
+/** 答え待ちだけに出す。押すと、Claude のセッションに貼る文を押した人にだけ見せる（GitHub にも D1 にも書かない） */
 function consultButton(input: DmInput): ActionButton | null {
   if (input.reason !== "answer" || input.entry === undefined) return null;
   return {
@@ -324,6 +294,9 @@ function consultButton(input: DmInput): ActionButton | null {
   };
 }
 
-/** DM の「答える」「答えた・続ける」「相談の文を出す」のボタン（出すものだけ） */
+/**
+ * DM の「相談の文を出す」のボタン（出すときだけ）。「答える」「答えた・続ける」は出さない
+ * （受け口と受け手は、配る前に届いた古い DM の押しのために残す）
+ */
 export const actionButtons = (input: DmInput): ActionButton[] =>
-  [answerButton(input), continueButton(input), consultButton(input)].filter((b) => b !== null);
+  [consultButton(input)].filter((b) => b !== null);
