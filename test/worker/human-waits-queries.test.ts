@@ -5,7 +5,6 @@ import humanWaitsByDay from "../../queries/human-waits-by-day.sql?raw";
 import humanWaits from "../../queries/human-waits.sql?raw";
 
 // 問い合わせは queries/human-waits*.sql をそのまま流す（ここには書き写さない）。期待の値は、下の見本の行から手で計算したもの。
-// queries.test.ts とぶつからないよう、別のファイルにしている。
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
 const DAY0 = Date.UTC(2026, 0, 1);

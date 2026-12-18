@@ -323,7 +323,7 @@ npx wrangler d1 execute routines-metrics --remote --file=queries/phase-durations
 
 - 手元の D1 に流すときは、`--remote` を `--local` に替えます（既定は手元です）。
 - 記録はリポジトリ（`repository`）ごとです。リポジトリで絞る・分ける形は `docs/design/repositories.md` の「問い合わせで絞る・分ける」にあります（#135）。結果の使い方は `docs/results/cloudflare-factory-poc.md` にあります。
-- テストは `test/worker/queries.test.ts`（`human-waits` の 2 本は `test/worker/human-waits-queries.test.ts`）で、同じ SQL のファイルを読んで、見本の行に流します。
+- テストは `test/worker/*-queries.test.ts`（問いのまとまりごと。`launch`・`plan`・`phase-durations`・`shadow-writes`・`review-fix`・`human-waits`・`otel`）で、同じ SQL のファイルを読んで、見本の行に流します。
 
 ### デプロイの前に人がすること
 
