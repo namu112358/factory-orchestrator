@@ -349,3 +349,9 @@ jobs:
             echo "**\`/health\` の version が、配った commit \`$SHA\` と合わない。** docs/runbooks/deploy.md の「止まったとき」を見る。"
           } >> "$GITHUB_STEP_SUMMARY"
           exit 1
+
+      - name: 配った物にタグを付ける
+        # タグは無くても動くので、付けられなくても配りは止めない（道具はいつも 0 で終わり、理由をまとめに出す）
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node --experimental-strip-types --no-warnings scripts/tag-resources.ts "$CONFIG"

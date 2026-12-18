@@ -1,0 +1,144 @@
+/**
+ * 配った物に付けるタグの決め方。値はすべて作り物。
+ */
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import type { Answer } from "../../scripts/deploy-lookups.ts";
+import { type Call, tagAll, tagSummary, targetsOf } from "../../scripts/tag-resources.ts";
+
+const ACCOUNT = "0123456789abcdef0123456789abcdef";
+const D1_ID = "abcdef01-2345-6789-abcd-ef0123456789";
+const ok = (result: unknown): Answer => ({ status: 200, body: { success: true, result } });
+
+const config = {
+  name: "factory-example-app",
+  account_id: ACCOUNT,
+  vars: { GITHUB_REPOSITORY: "example-owner/example-app" },
+  queues: {
+    producers: [
+      { binding: "FIRE_QUEUE", queue: "factory-example-app-fire" },
+      { binding: "SLACK_QUEUE", queue: "factory-example-app-slack" },
+    ],
+    consumers: [{ queue: "factory-example-app-fire", max_retries: 100 }],
+  },
+  d1_databases: [{ binding: "DB", database_name: "factory-records", database_id: D1_ID }],
+};
+
+const OWN = {
+  "managed-by": "factory-orchestrator",
+  "target-repository": "example-owner/example-app",
+};
+
+type Put = { resource_type: string; resource_id: string; tags: Record<string, string> };
+
+/** 偽の API。今のタグを `current`（鍵は resource_id）から答え、PUT の本文を残す */
+const fake = (opts: {
+  current?: Record<string, Record<string, string>>;
+  queues?: Answer;
+  putStatus?: number;
+}) => {
+  const puts: Put[] = [];
+  const call: Call = (method, path, body) => {
+    if (method === "PUT") {
+      puts.push(body as Put);
+      return Promise.resolve({ status: opts.putStatus ?? 200, body: undefined });
+    }
+    if (path.includes("/queues?"))
+      return Promise.resolve(
+        opts.queues ??
+          ok([
+            { queue_id: "q-fire", queue_name: "factory-example-app-fire" },
+            { queue_id: "q-slack", queue_name: "factory-example-app-slack" },
+            { queue_id: "q-other", queue_name: "factory-second-app-fire" },
+          ]),
+      );
+    const id = new URLSearchParams(path.split("?")[1]).get("resource_id") ?? "";
+    return Promise.resolve(ok({ tags: opts.current?.[id] ?? {} }));
+  };
+  return { puts, call };
+};
+
+describe("targetsOf", () => {
+  it("Worker とキューには見るリポジトリも付け、共有の D1 には付けない", () => {
+    assert.deepEqual(targetsOf(config), [
+      { type: "worker", name: "factory-example-app", id: "factory-example-app", tags: OWN },
+      { type: "queue", name: "factory-example-app-fire", tags: OWN },
+      { type: "queue", name: "factory-example-app-slack", tags: OWN },
+      {
+        type: "d1_database",
+        name: "factory-records",
+        id: D1_ID,
+        tags: { "managed-by": "factory-orchestrator" },
+      },
+    ]);
+  });
+
+  it("読めない設定からは、何も決めない", () => {
+    assert.deepEqual(targetsOf(undefined), []);
+    assert.deepEqual(targetsOf({}), []);
+  });
+});
+
+describe("tagAll", () => {
+  it("今のタグを残して、係の鍵だけを足す", async () => {
+    const api = fake({ current: { "q-fire": { team: "platform", "managed-by": "old" } } });
+    const outcome = await tagAll(ACCOUNT, targetsOf(config), api.call);
+    assert.deepEqual(outcome.failed, []);
+    assert.equal(outcome.tagged.length, 4);
+    assert.deepEqual(
+      api.puts.find((p) => p.resource_id === "q-fire"),
+      { resource_type: "queue", resource_id: "q-fire", tags: { team: "platform", ...OWN } },
+    );
+    assert.deepEqual(
+      api.puts.map((p) => p.resource_id),
+      ["factory-example-app", "q-fire", "q-slack", D1_ID],
+    );
+  });
+
+  it("もう付いている物には書かない", async () => {
+    const api = fake({
+      current: {
+        "factory-example-app": OWN,
+        "q-fire": OWN,
+        "q-slack": OWN,
+        [D1_ID]: { "managed-by": "factory-orchestrator" },
+      },
+    });
+    const outcome = await tagAll(ACCOUNT, targetsOf(config), api.call);
+    assert.deepEqual(api.puts, []);
+    assert.equal(outcome.tagged.length, 4);
+  });
+
+  it("書けないときは、物ごとに理由を返す（投げない）", async () => {
+    const outcome = await tagAll(ACCOUNT, targetsOf(config), fake({ putStatus: 403 }).call);
+    assert.deepEqual(outcome.tagged, []);
+    assert.equal(outcome.failed.length, 4);
+    assert.match(outcome.failed[0] ?? "", /HTTP 403.*Tag の編集/u);
+  });
+
+  it("キューの一覧を読めないときも、Worker と D1 には付ける", async () => {
+    const api = fake({ queues: { status: 403, body: undefined } });
+    const outcome = await tagAll(ACCOUNT, targetsOf(config), api.call);
+    assert.deepEqual(outcome.tagged, ["factory-example-app", "factory-records"]);
+    assert.equal(outcome.failed.length, 2);
+  });
+
+  it("アカウントに無いキューは、当てずに理由を返す", async () => {
+    const api = fake({
+      queues: ok([{ queue_id: "q-fire", queue_name: "factory-example-app-fire" }]),
+    });
+    const outcome = await tagAll(ACCOUNT, targetsOf(config), api.call);
+    assert.deepEqual(outcome.failed, [
+      "factory-example-app-slack: その名前のキューがアカウントに無い",
+    ]);
+  });
+});
+
+describe("tagSummary", () => {
+  it("付けられない物があれば、配りは済んでいると分かる文にする", () => {
+    const text = tagSummary({ tagged: ["a"], failed: ["b: HTTP 500"] });
+    assert.match(text, /配りは済んでいる/u);
+    assert.match(text, /- b: HTTP 500/u);
+  });
+});
