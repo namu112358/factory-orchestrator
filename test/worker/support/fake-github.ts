@@ -6,12 +6,13 @@
  * - `POST /repos/{owner}/{repo}/issues/{n}/labels`（`{ labels: [...] }`）: 足して 200。付いていても同じ。
  * - `POST /graphql`（`markPullRequestReadyForReview`。変数 id は PR の node_id `PR_<番号>`）: その PR の draft を外す。
  * - `PATCH /repos/{owner}/{repo}/issues/{n}`（`{ status: 名前 }`）: Issue のステータスを、その名前にする（分類は既定の名前から。
- *   知らない番号は 404）。
+ *   知らない番号は 404）。`{ state: "closed" }` なら閉じる。
+ * - `POST /repos/{owner}/{repo}/issues`（`{ title, body, labels }`）: 次の番号で Issue を作り、`created` に積んで 201。
  * - `PUT /repos/{owner}/{repo}/pulls/{n}/update-branch`（`{ expected_head_sha }`）: 本物と同じに、頭が expected_head_sha と違う・
  *   土台より遅れていない（`behindBy` が 0）なら 422。取り込めたら、頭の commit を `mergedSha` にし、遅れを 0 にして 202。
  *
  * 読む口（毎時の突き合わせが呼ぶ。ラベルは書く口と同じものを返す）:
- * - `GET /repos/{owner}/{repo}/issues?state=open&per_page=&page=`: 開いている Issue とラベル
+ * - `GET /repos/{owner}/{repo}/issues?state=open&per_page=&page=`: 開いている Issue とラベル（`bodies` に置いた Issue は本文も）
  * - `GET /repos/{owner}/{repo}/issues?state=closed&labels=&per_page=&page=`: 閉じた Issue のうち、labels（`,` 区切り）を
  *   すべて持つもの（本物と同じ。labels が無ければ閉じた Issue のすべて）
  * - `GET /repos/{owner}/{repo}/issues/{n}`: 1 つの Issue の開閉（知らない番号は 404）
@@ -20,7 +21,7 @@
  *   `issue_url` は、置いた `repository`（無ければ呼ばれたリポジトリ）のその Issue）
  * - `GET /repos/{owner}/{repo}/pulls`: PR（`pulls` に置いたもの）
  * - `GET /repos/{owner}/{repo}/pulls/{n}`: 1 つの PR（知らない番号は 404。土台との衝突 `mergeable`・`mergeable_state` はここだけ）
- * - `GET /repos/{owner}/{repo}/commits/{sha}/check-runs`: チェック（`checks` に置いたもの。無ければ空）
+ * - `GET /repos/{owner}/{repo}/commits/{ref}/check-runs`: チェック（`checks` に ref（SHA かブランチの名前）で置いたもの。無ければ空）
  * - `GET /repos/{owner}/{repo}/compare/{base}...{head}`: 頭が head の PR の `behindBy`（無ければ 0）を behind_by に返す
  * - `GET /repos/{owner}/{repo}/pulls/{n}/reviews`: レビュー（`reviews` に置いたもの。無ければ空）
  * - `GET /repos/{owner}/{repo}/issues/{n}/events?per_page=&page=`: 出来事（`events` に置いたもの。古い順。無ければ空。
@@ -88,8 +89,14 @@ export class FakeGithub {
       started_at?: string;
       completed_at?: string;
       output?: { title: string | null };
+      head_sha?: string;
+      details_url?: string;
     }[]
   >();
+  /** 置いた Issue だけ、Issue の答えに body が入る */
+  readonly bodies = new Map<number, string>();
+  /** `POST /issues` で作った Issue */
+  readonly created: { number: number; title: string; body: string; labels: string[] }[] = [];
   /** 置いた Issue だけ、Issue の答えに status が入る */
   readonly statuses = new Map<number, { id: number; name: string; category: string }>();
   /** PR の番号 → `GET /pulls/{n}/reviews` の答え */
@@ -184,11 +191,15 @@ export class FakeGithub {
       this.comments.set(issue, list);
       return Response.json({ id: list.length }, { status: 201 });
     }
+    if (request.method === "POST" && /^\/repos\/[^/]+\/[^/]+\/issues$/u.test(pathname)) {
+      return this.createIssue(request);
+    }
     const patched = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)$/u.exec(pathname);
     if (request.method === "PATCH" && patched) {
       const issue = Number(patched[1]);
       if (!this.labels.has(issue)) return Response.json({ message: "Not Found" }, { status: 404 });
-      const body = await request.json<{ status?: string }>();
+      const body = await request.json<{ status?: string; state?: string }>();
+      if (body.state === "closed") this.closed.add(issue);
       const category: Record<string, string> = {
         Backlog: "backlog",
         Todo: "planned",
@@ -227,6 +238,16 @@ export class FakeGithub {
     }
     return new Response(null, { status: 405 });
   };
+
+  private async createIssue(request: Request): Promise<Response> {
+    const body = await request.json<{ title: string; body: string; labels?: string[] }>();
+    const number = Math.max(9000, ...this.labels.keys()) + 1;
+    const labels = body.labels ?? [];
+    this.labels.set(number, new Set(labels));
+    this.bodies.set(number, body.body);
+    this.created.push({ number, title: body.title, body: body.body, labels });
+    return Response.json(this.issueJson(number), { status: 201 });
+  }
 
   private echo(issue: number, label: string, action: "labeled" | "unlabeled"): void {
     this.echoes.push({ issue, label, action, labels: this.labelsOf(issue), at: Date.now() });
@@ -287,6 +308,7 @@ export class FakeGithub {
       number: issue,
       state: this.closed.has(issue) ? "closed" : "open",
       labels: this.labelsOf(issue).map((name) => ({ name })),
+      ...(this.bodies.has(issue) ? { body: this.bodies.get(issue) } : {}),
       ...(this.statuses.has(issue) ? { status: this.statuses.get(issue) } : {}),
     };
   }

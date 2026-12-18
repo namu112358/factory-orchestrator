@@ -1,0 +1,55 @@
+import type { MainCiRequest } from "../github/core/main-ci-request.ts";
+import { readBranchCi } from "../github/core/observe.ts";
+import { GithubApiError, type GithubReader } from "../github/reader.ts";
+import { namingOf } from "../repository/naming.ts";
+import { decideMainCi } from "./core/main-ci.ts";
+import type { ReconcileEnv } from "./sweep.ts";
+
+/**
+ * 毎時の突き合わせで、土台のブランチの頭の commit の CI を 1 回読み、Issue を作る・閉じる頼みを GitHub への写しのキューに積む
+ * （書くのは写しの受け手。影なら受け手が書かずに捨てる）。open は同じ回の開いている Issue の一覧から読んだもの。
+ * 読めない・積めないときは記録だけ残して、突き合わせは止めない
+ */
+export async function checkMainCi(
+  env: ReconcileEnv,
+  reader: GithubReader,
+  open: readonly number[],
+  now: number,
+): Promise<void> {
+  const naming = namingOf(env);
+  let json: unknown;
+  try {
+    json = await reader.get(
+      `/commits/${encodeURIComponent(naming.baseBranch)}/check-runs?per_page=100`,
+    );
+  } catch (error) {
+    if (!(error instanceof GithubApiError)) throw error;
+    console.error("土台のブランチの CI を読めませんでした", error.message);
+    return;
+  }
+  const decision = decideMainCi(
+    { branch: naming.baseBranch, ...readBranchCi(json, naming), open },
+    now,
+  );
+  const requests: MainCiRequest[] =
+    decision.kind === "create"
+      ? [
+          {
+            kind: "main-ci-issue",
+            action: "create",
+            sha: decision.sha,
+            title: decision.title,
+            body: decision.body,
+          },
+        ]
+      : decision.kind === "close"
+        ? decision.issues.map((issue) => ({ kind: "main-ci-issue", action: "close", issue }))
+        : [];
+  if (requests.length > 0) {
+    try {
+      await env.GITHUB_SYNC_QUEUE.sendBatch(requests.map((body) => ({ body })));
+    } catch (error) {
+      console.error("土台のブランチの CI の Issue の頼みを積めませんでした", decision.kind, error);
+    }
+  }
+}

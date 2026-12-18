@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MAX_FORWARD_ATTEMPTS } from "../../src/d1/core/retry.ts";
 import { promiseOf } from "../../src/flow/core/promise.ts";
+import { MAIN_CI_LABEL, mainCiMarker, markedSha } from "../../src/github/core/main-ci-request.ts";
 import worker from "../../src/index.ts";
 import { forwardPending } from "../../src/ingest/forward.ts";
 import { NET_LIMIT } from "../../src/reconcile/core/reconcile.ts";
@@ -43,13 +44,19 @@ const issueRow = (n: number, labels: string[] = []): Row => ({
   title: `題 ${n}`,
 });
 
-/** 一覧のページごとの答えを返す偽の GitHub。外へは出ない。呼ばれた URL（パスと問い）を残す */
+/** 土台のブランチの頭の commit のチェックを読むパス（毎時の突き合わせが、一覧の後に 1 回読む） */
+const MAIN_CHECKS = `/repos/${FAKE_REPOSITORY}/commits/main/check-runs?per_page=100`;
+
+/**
+ * 一覧のページごとの答えを返す偽の GitHub。外へは出ない。呼ばれた URL（パスと問い）を残す。土台のチェックは空で答える
+ */
 function pagedGithub(page: (n: number) => Response | Promise<Response>) {
   const calls: string[] = [];
   const fetcher = ((input: RequestInfo | URL) =>
     promiseOf(() => {
       const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
       calls.push(`${url.pathname}${url.search}`);
+      if (url.pathname.endsWith("/check-runs")) return Response.json({ check_runs: [] });
       return page(Number(url.searchParams.get("page") ?? 1));
     })) as typeof fetch;
   return { fetcher, calls };
@@ -103,7 +110,7 @@ describe("毎時の突き合わせ", () => {
     expect(result).toMatchObject({
       status: "ok",
       detail: null,
-      apiCalls: 1,
+      apiCalls: 2,
       issues: 3,
       swept: 2,
     });
@@ -131,6 +138,7 @@ describe("毎時の突き合わせ", () => {
     expect(result.issueMeta).toEqual([{ issue: 2021, title: "題 2021", people: [], open: true }]);
     expect(github.calls).toEqual([
       `/repos/${FAKE_REPOSITORY}/issues?state=open&per_page=100&page=1`,
+      MAIN_CHECKS,
     ]);
   });
 
@@ -142,7 +150,7 @@ describe("毎時の突き合わせ", () => {
     const two = pagedGithub((page) => (page === 1 ? full(1) : Response.json([issueRow(9999)])));
     expect(await runReconcile(f.workerEnv(), two.fetcher)).toMatchObject({
       status: "ok",
-      apiCalls: 2,
+      apiCalls: 3,
       issues: 101,
       swept: 0,
     });
@@ -151,12 +159,11 @@ describe("毎時の突き合わせ", () => {
     const result = await runReconcile(f.workerEnv(), endless.fetcher);
     expect(result).toMatchObject({
       status: "ok",
-      apiCalls: MAX_ISSUE_PAGES,
+      apiCalls: MAX_ISSUE_PAGES + 1,
       issues: 100 * MAX_ISSUE_PAGES,
     });
-    expect(endless.calls.map((c) => new URL(c, "https://x").searchParams.get("page"))).toEqual(
-      Array.from({ length: MAX_ISSUE_PAGES }, (_, i) => String(i + 1)),
-    );
+    const pages = endless.calls.map((c) => new URL(c, "https://x").searchParams.get("page"));
+    expect(pages).toEqual([...Array.from({ length: MAX_ISSUE_PAGES }, (_, i) => `${i + 1}`), null]);
   });
 
   it("GitHub の API が失敗した・上限に当たったら、その回を諦め、台帳の Issue だけを見直しに積む", async () => {
@@ -396,6 +403,92 @@ describe("毎時の突き合わせの網（Issue #202）", () => {
   });
 });
 
+describe("土台のブランチの CI の落ちを Issue にする（Issue #617）", () => {
+  const SHA = "c".repeat(40);
+  const ciRun = (conclusion: string) => ({
+    name: "check",
+    status: "completed",
+    conclusion,
+    head_sha: SHA,
+    started_at: new Date(Date.now()).toISOString(),
+    details_url: "https://ci.test/runs/1",
+  });
+  /** 係の書き込み（Issue を作る・閉じる） */
+  const issueWrites = (f: Factory) =>
+    f.github.writes.filter((w) => /\/issues(?:\/\d+)?$/u.test(w.path));
+
+  it("落ちた main の突き合わせを 2 回流しても Issue は 1 つだけ。通った次の突き合わせで、その Issue だけを閉じる", async () => {
+    const f = await Factory.create("live");
+    f.github.checks.set("main", [ciRun("failure")]);
+    await f.cron();
+    await f.pump();
+    await f.cron();
+    await f.pump();
+
+    expect(f.github.created).toHaveLength(1);
+    const [made] = f.github.created;
+    expect(made?.labels).toEqual([MAIN_CI_LABEL]);
+    expect(made?.title).toBe("fix: main の CI が落ちている（ccccccc）");
+    expect(markedSha(made?.body ?? null)).toBe(SHA);
+    expect(made?.body).toContain("https://ci.test/runs/1");
+
+    // 人が本文に印を写した Issue（ラベルは無い）は、係の Issue として数えない
+    f.github.labels.set(8001, new Set());
+    f.github.bodies.set(8001, mainCiMarker(SHA));
+    f.github.checks.set("main", [ciRun("success")]);
+    await f.cron();
+    await f.pump();
+    expect(f.github.closed.has(made?.number ?? 0)).toBe(true);
+    expect(f.github.closed.has(8001)).toBe(false);
+
+    await f.cron();
+    await f.pump();
+    expect(issueWrites(f), "閉じた後は、作りも閉じもしない").toHaveLength(2);
+  });
+
+  it("書く前に 2 回の突き合わせが作る頼みを積んでも、受け手が開いている Issue を読み直すので 1 つだけ作る", async () => {
+    const f = await Factory.create("live");
+    f.github.checks.set("main", [ciRun("failure")]);
+    await f.cron();
+    await f.cron();
+    expect(f.statusQueue).toHaveLength(2);
+    await f.pump();
+    expect(f.github.created).toHaveLength(1);
+  });
+
+  it("影のときは、GitHub に Issue を作らない・閉じない（頼みは受け取って捨てる）", async () => {
+    const f = await Factory.create("shadow");
+    f.github.checks.set("main", [ciRun("failure")]);
+    await f.cron();
+    expect(f.statusQueue, "頼みは積む").toHaveLength(1);
+    await f.pump();
+    expect(f.github.created).toEqual([]);
+
+    f.github.labels.set(8002, new Set([MAIN_CI_LABEL]));
+    f.github.bodies.set(8002, mainCiMarker(SHA));
+    f.github.checks.set("main", [ciRun("success")]);
+    await f.cron();
+    await f.pump();
+    expect(f.github.closed.has(8002)).toBe(false);
+    expect(issueWrites(f)).toEqual([]);
+    expect(f.statusQueue).toEqual([]);
+  });
+
+  it("土台のチェックを読めなくても、突き合わせは続け、何も積まない", async () => {
+    const f = await Factory.create("live");
+    const github = pagedGithub(() => Response.json([issueRow(2081, GO)]));
+    const fetcher = ((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      return url.includes("/check-runs")
+        ? Promise.resolve(new Response(null, { status: 502 }))
+        : github.fetcher(input, init);
+    }) as typeof fetch;
+    const result = await runReconcile(f.workerEnv(), fetcher);
+    expect(result).toMatchObject({ status: "ok", apiCalls: 2, issues: 1, swept: 1 });
+    expect(f.statusQueue).toEqual([]);
+  });
+});
+
 describe("突き合わせの記録（recordReconcile）", () => {
   it("reconcile_runs に 1 行だけ書く（prs は NULL・fixes と records は 0）。reconcile_fixes には書かない", async () => {
     const scheduled = Date.UTC(2031, 0, 6, 10, 0, 30);
@@ -466,7 +559,7 @@ describe("突き合わせの記録（recordReconcile）", () => {
     expect(result).toMatchObject({ status: "ok", issues: 2, swept: 1 });
     expect(
       await rows("SELECT status, api_calls, issues, forwarded, forward_failed FROM reconcile_runs"),
-    ).toEqual([{ status: "ok", api_calls: 1, issues: 2, forwarded: 1, forward_failed: 0 }]);
+    ).toEqual([{ status: "ok", api_calls: 2, issues: 2, forwarded: 1, forward_failed: 0 }]);
     await f.settle();
     expect(f.fire.fired, "渡し直しと突き合わせが同じ Issue でも、起動は 1 回").toBe(1);
   });
@@ -490,8 +583,11 @@ describe("毎時の突き合わせの既定の fetch", () => {
     vi.stubGlobal("fetch", strictFetch);
 
     const result = await runReconcile(f.workerEnv());
-    expect(result).toMatchObject({ status: "ok", detail: null, apiCalls: 1, issues: 0 });
-    expect(calls.map((c) => new URL(c).pathname)).toEqual([`/repos/${FAKE_REPOSITORY}/issues`]);
+    expect(result).toMatchObject({ status: "ok", detail: null, apiCalls: 2, issues: 0 });
+    expect(calls.map((c) => new URL(c).pathname)).toEqual([
+      `/repos/${FAKE_REPOSITORY}/issues`,
+      `/repos/${FAKE_REPOSITORY}/commits/main/check-runs`,
+    ]);
   });
 });
 

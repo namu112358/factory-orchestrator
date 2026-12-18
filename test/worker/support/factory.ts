@@ -38,6 +38,7 @@ import { handleClaim, handleDone } from "../../../src/dispatch/routine.ts";
 import { promiseOf } from "../../../src/flow/core/promise.ts";
 import { AI_DEADLINE_MS } from "../../../src/flow/core/rules.ts";
 import type { Action } from "../../../src/flow/core/types.ts";
+import type { MainCiRequest } from "../../../src/github/core/main-ci-request.ts";
 import { forwardPendingSafely } from "../../../src/ingest/forward.ts";
 import { handleGithub, handleSignal } from "../../../src/ingest/ingest.ts";
 import {
@@ -178,8 +179,10 @@ export class Factory {
   readonly github = new FakeGithub();
   readonly fireQueue: Queued<FireRequest>[] = [];
   readonly syncQueue: Queued<LabelSync>[] = [];
-  /** 本物では syncQueue と同じキュー */
-  readonly statusQueue: Queued<StatusRequest | CommentRequest | UpdateBranchRequest>[] = [];
+  /** 本物では syncQueue と同じキュー。突き合わせが積む土台の CI の Issue の頼みも、ここに入る */
+  readonly statusQueue: Queued<
+    StatusRequest | CommentRequest | UpdateBranchRequest | MainCiRequest
+  >[] = [];
   /** 本物では syncQueue と同じキュー（受け手も同じ handleGithubSyncBatch） */
   readonly readyQueue: Queued<ReadyRequest>[] = [];
   /** 送れたものだけ */
@@ -305,10 +308,25 @@ export class Factory {
     const director = {
       getByName: () => (this.directorDown ? down : watched),
     } as unknown as Env["DIRECTOR"];
+    const syncQueue = {
+      sendBatch: (messages: Iterable<MessageSendRequest<MainCiRequest>>) =>
+        promiseOf(() => {
+          if (this.queueDown) throw new Error("キューに送れない（試験）");
+          for (const m of messages) {
+            this.statusQueue.push({
+              id: `msg-${++seq}`,
+              notBefore: Date.now(),
+              attempts: 1,
+              body: m.body,
+            });
+          }
+        }),
+    } as unknown as Env["GITHUB_SYNC_QUEUE"];
     return {
       ...env,
       DIRECTOR_MODE: this.mode,
       DIRECTOR: director,
+      GITHUB_SYNC_QUEUE: syncQueue,
       DB: this.workerDbDown ? writeFailingD1(env.DB, this.d1Error) : env.DB,
       GITHUB_READ_TOKEN: "test-read-token",
       ...this.engineVars(),
