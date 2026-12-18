@@ -1,0 +1,257 @@
+import type { Job, RunEnd, Turn, WaitReason } from "../flow/core/types.ts";
+import type { Ledger, RunRow, WaitRow } from "./core/plan.ts";
+import { encodeRequested, parseRequested } from "./core/requeue.ts";
+
+/** 台帳の表（src/director/plan.ts の PlanEngine が持つ）。指揮の数える包みを受ける */
+type PlanSql = Pick<SqlStorage, "exec">;
+
+export type IssueRow = {
+  issue: number;
+  closed_at: number | null;
+  run_floor: number;
+  phase: string | null;
+  wait: string | null;
+  job: Job | null;
+  next_at: number | null;
+  reviewed_at: number | null;
+  turn: Turn;
+  waiting_since: number | null;
+  passed: number;
+  phase_since: number | null;
+  labels_key: string | null;
+  labels_seq: number | null;
+  status_key: string | null;
+  ready_key: string | null;
+  mode_add: string | null;
+  note_run: number | null;
+  approval_id: string | null;
+  labels_at: number | null;
+  conflict_sha: string | null;
+  conflict_rechecks: number;
+  update_key: string | null;
+};
+
+type RunTableRow = {
+  run: number;
+  job: Job;
+  owner: string | null;
+  pr: number | null;
+  sha: string | null;
+  requested_at: number;
+  fired_at: number | null;
+  claimed_at: number | null;
+  alive_at: number | null;
+  end: RunEnd | null;
+  ended_at: number | null;
+  made_pr: number | null;
+};
+
+type WaitTableRow = {
+  reason: WaitReason;
+  since: number;
+  label_written_at: number | null;
+  released_at: number | null;
+  label_cleared_at: number | null;
+  run: number | null;
+  sha: string | null;
+  told_at: number | null;
+};
+
+export function initPlanTables(sql: PlanSql): void {
+  createPlanTables(sql);
+  addPlanColumns(sql);
+  // 控え（views。GET /state・GET /board）が、済んだ Issue を全部は読まないための部分索引
+  sql.exec(`
+    CREATE INDEX IF NOT EXISTS plan_issues_open ON plan_issues (issue) WHERE turn != 'done';
+    CREATE INDEX IF NOT EXISTS plan_issues_done ON plan_issues (reviewed_at) WHERE turn = 'done';
+  `);
+}
+
+function createPlanTables(sql: PlanSql): void {
+  sql.exec(`
+    -- Issue ごとの台帳の頭（仕事のまとまりの終わり closed_at）と、見直しの答えの控え（決めるのには使わない）。
+    -- run_floor: 台帳を作った時に、その Issue で前に使っていた回の番号（起動する回をこれより上にする）。
+    -- turn・waiting_since・passed: 関門で数える番（待ちの順は、待ちに入った時刻を持つ。#125 と同じ決め方）。
+    -- labels_key・labels_seq・status_key・ready_key: 送ったばかりの書き込み（同じ書き込みを 2 度送らない）。
+    -- mode_add: 整えの回の終わり（/done の refined・refined-interactive）で 1 度だけ書くラベル（status:ready と進め方。
+    -- カンマでつなぐ。前の版の 1 つだけの値も読める。書き終えるか、今の姿にあれば、そのラベルを消す。Issue #353）
+    CREATE TABLE IF NOT EXISTS plan_issues (
+      issue INTEGER PRIMARY KEY,
+      closed_at INTEGER,
+      run_floor INTEGER NOT NULL DEFAULT 0,
+      phase TEXT, wait TEXT, job TEXT, next_at INTEGER, reviewed_at INTEGER,
+      turn TEXT NOT NULL DEFAULT 'human',
+      waiting_since INTEGER,
+      passed INTEGER NOT NULL DEFAULT 0,
+      phase_since INTEGER,
+      labels_key TEXT, labels_seq INTEGER, status_key TEXT, ready_key TEXT, mode_add TEXT
+    );
+    -- 回の行（core/plan.ts の RunRow）。fire_status: 起動の結果（pending・fired・failed。plan は読まない）
+    CREATE TABLE IF NOT EXISTS plan_runs (
+      issue INTEGER NOT NULL, run INTEGER NOT NULL, job TEXT NOT NULL, owner TEXT,
+      pr INTEGER, sha TEXT, requested_at INTEGER NOT NULL, fired_at INTEGER, claimed_at INTEGER,
+      alive_at INTEGER, end TEXT, ended_at INTEGER, made_pr INTEGER,
+      PRIMARY KEY (issue, run)
+    );
+    -- 人待ちの行（core/plan.ts の WaitRow。解いた行も残す。seq は Issue の中の順）
+    CREATE TABLE IF NOT EXISTS plan_waits (
+      issue INTEGER NOT NULL, seq INTEGER NOT NULL, reason TEXT NOT NULL, since INTEGER NOT NULL,
+      label_written_at INTEGER, released_at INTEGER, label_cleared_at INTEGER,
+      run INTEGER, sha TEXT, told_at INTEGER,
+      PRIMARY KEY (issue, seq)
+    );
+    -- 頭の commit の行（core/plan.ts の HeadRow）
+    CREATE TABLE IF NOT EXISTS plan_heads (
+      issue INTEGER NOT NULL, pr INTEGER NOT NULL, sha TEXT NOT NULL, first_seen_at INTEGER NOT NULL,
+      PRIMARY KEY (issue, pr, sha)
+    );
+    -- 見直しの待ち。同じ Issue の合図は 1 行にまとめる（due_at は早いほう）。urgent: 0 は急がない（毎時の突き合わせ・生存の知らせ）
+    CREATE TABLE IF NOT EXISTS plan_pending (
+      issue INTEGER PRIMARY KEY, due_at INTEGER NOT NULL, urgent INTEGER NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0, cause TEXT NOT NULL
+    );
+    -- 時間帯ごとに GitHub を読んだ回数
+    CREATE TABLE IF NOT EXISTS plan_reads (hour INTEGER PRIMARY KEY, calls INTEGER NOT NULL);
+  `);
+}
+
+function addPlanColumns(sql: PlanSql): void {
+  // approval_id: Approve 待ちの入りの ID（D1 の approval_waits の行。入るたびに作り、出たら消す）
+  const columns = sql.exec("SELECT * FROM plan_issues LIMIT 0").columnNames;
+  if (!columns.includes("approval_id")) {
+    sql.exec("ALTER TABLE plan_issues ADD COLUMN approval_id TEXT");
+  }
+  // labels_at: ラベルの書き込みを送った時刻（書き終えないまま LABEL_RESEND_MS を過ぎたら、送り直す）
+  if (!columns.includes("labels_at")) {
+    sql.exec("ALTER TABLE plan_issues ADD COLUMN labels_at INTEGER");
+  }
+  // conflict_sha: 前の見直しで土台との衝突を読んだ頭の commit（衝突していないと読んだら NULL）・conflict_rechecks: 衝突が計算中で
+  // 続けて読み直した回数
+  if (!columns.includes("conflict_sha")) {
+    sql.exec("ALTER TABLE plan_issues ADD COLUMN conflict_sha TEXT");
+  }
+  if (!columns.includes("conflict_rechecks")) {
+    sql.exec("ALTER TABLE plan_issues ADD COLUMN conflict_rechecks INTEGER NOT NULL DEFAULT 0");
+  }
+  // update_key: 係が最後に土台の取り込みを頼んだ PR・頭の commit・時刻（core/requeue.ts。消さない）
+  if (!columns.includes("update_key")) {
+    sql.exec("ALTER TABLE plan_issues ADD COLUMN update_key TEXT");
+  }
+  // note_run: refined-interactive を受けた回（決まった文のコメントを 1 回書くまで残す）
+  if (!columns.includes("note_run")) {
+    sql.exec("ALTER TABLE plan_issues ADD COLUMN note_run INTEGER");
+  }
+  // taken: 見直しを始めた（読み終えて決めるまで行を残す。途中で落ちても、TAKEN_LEASE_MS 後にもう一度見直す）。
+  // 見直しの間に届いた合図は 0 に戻し、見直しの後も行を残す（次の 1 回）
+  const pending = sql.exec("SELECT * FROM plan_pending LIMIT 0").columnNames;
+  if (!pending.includes("taken")) {
+    sql.exec("ALTER TABLE plan_pending ADD COLUMN taken INTEGER NOT NULL DEFAULT 0");
+  }
+}
+
+export function issueRow(sql: PlanSql, issue: number): IssueRow | null {
+  return (
+    sql.exec<IssueRow>("SELECT * FROM plan_issues WHERE issue = ?", issue).toArray()[0] ?? null
+  );
+}
+
+export function loadLedger(sql: PlanSql, issue: number): Ledger {
+  const head = issueRow(sql, issue);
+  const runs = sql
+    .exec<RunTableRow>("SELECT * FROM plan_runs WHERE issue = ? ORDER BY run", issue)
+    .toArray()
+    .map((r): RunRow => ({
+      run: r.run,
+      job: r.job,
+      owner: r.owner,
+      pr: r.pr,
+      sha: r.sha,
+      requestedAt: r.requested_at,
+      firedAt: r.fired_at,
+      claimedAt: r.claimed_at,
+      aliveAt: r.alive_at,
+      end: r.end,
+      endedAt: r.ended_at,
+      madePr: r.made_pr,
+    }));
+  const waits = sql
+    .exec<WaitTableRow>("SELECT * FROM plan_waits WHERE issue = ? ORDER BY seq", issue)
+    .toArray()
+    .map((w): WaitRow => ({
+      reason: w.reason,
+      since: w.since,
+      labelWrittenAt: w.label_written_at,
+      releasedAt: w.released_at,
+      labelClearedAt: w.label_cleared_at,
+      run: w.run,
+      sha: w.sha,
+      toldAt: w.told_at,
+    }));
+  const heads = sql
+    .exec<{ pr: number; sha: string; first_seen_at: number }>(
+      "SELECT pr, sha, first_seen_at FROM plan_heads WHERE issue = ?",
+      issue,
+    )
+    .toArray()
+    .map((h) => ({ pr: h.pr, sha: h.sha, firstSeenAt: h.first_seen_at }));
+  const updateRequested = parseRequested(head?.update_key ?? null);
+  return { issue, runs, waits, heads, closedAt: head?.closed_at ?? null, updateRequested };
+}
+
+/** 行は小さいので、差分を取らずに Issue の分を全部入れ直す */
+export function saveLedger(sql: PlanSql, ledger: Ledger): void {
+  const issue = ledger.issue;
+  sql.exec("DELETE FROM plan_runs WHERE issue = ?", issue);
+  sql.exec("DELETE FROM plan_waits WHERE issue = ?", issue);
+  sql.exec("DELETE FROM plan_heads WHERE issue = ?", issue);
+  for (const r of ledger.runs) {
+    sql.exec(
+      `INSERT INTO plan_runs (issue, run, job, owner, pr, sha, requested_at, fired_at, claimed_at,
+         alive_at, end, ended_at, made_pr) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      issue,
+      r.run,
+      r.job,
+      r.owner,
+      r.pr,
+      r.sha,
+      r.requestedAt,
+      r.firedAt,
+      r.claimedAt,
+      r.aliveAt,
+      r.end,
+      r.endedAt,
+      r.madePr,
+    );
+  }
+  ledger.waits.forEach((w, seq) => {
+    sql.exec(
+      `INSERT INTO plan_waits (issue, seq, reason, since, label_written_at, released_at,
+         label_cleared_at, run, sha, told_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      issue,
+      seq,
+      w.reason,
+      w.since,
+      w.labelWrittenAt,
+      w.releasedAt,
+      w.labelClearedAt,
+      w.run,
+      w.sha,
+      w.toldAt,
+    );
+  });
+  for (const h of ledger.heads) {
+    sql.exec(
+      "INSERT OR IGNORE INTO plan_heads (issue, pr, sha, first_seen_at) VALUES (?, ?, ?, ?)",
+      issue,
+      h.pr,
+      h.sha,
+      h.firstSeenAt,
+    );
+  }
+  sql.exec(
+    "UPDATE plan_issues SET closed_at = ?, update_key = COALESCE(?, update_key) WHERE issue = ?",
+    ledger.closedAt,
+    encodeRequested(ledger.updateRequested),
+    issue,
+  );
+}
