@@ -103,6 +103,18 @@ export const ROUTINE_PR_AUTHOR = "namu112358";
 export const MERGE_QUEUE_CHECK = "Mergify Merge Queue";
 export const MERGE_QUEUE_FAILED_TITLES: readonly string[] = ["Dequeued — checks failed"];
 
+/**
+ * 列から外れたと読む題のうち、落ちた題（MERGE_QUEUE_FAILED_TITLES）のほかのもの。本物で、列の試しの CI が Mergify の時間切れに
+ * 掛かると、この題で外れ、頭の commit が合格のまま止まった（PR #464）。人が外した・条件が外れたは入れない（人の意図・直しの流れ）
+ */
+export const MERGE_QUEUE_LEFT_TITLES: readonly string[] = ["Dequeued — checks timeout"];
+
+/**
+ * 係が土台の取り込み（update-branch）を頼んでから、頭の commit が替わるのを待つ長さ。GitHub の取り込みは数秒で済むので、
+ * 過ぎても替わらなければ、取り込めなかったとして人待ちにする
+ */
+export const REQUEUE_HOLD_MS = 10 * MINUTE_MS;
+
 /** この書き手の「変更を求める」レビューは、書き込みの権限の有無にかかわらず数える */
 export const PULLFROG_REVIEWER = "pullfrog[bot]";
 
