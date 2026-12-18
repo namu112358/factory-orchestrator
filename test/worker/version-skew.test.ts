@@ -7,6 +7,7 @@ import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { MISSING_METHOD_RETRIES, MISSING_METHOD_RETRY_WAIT_MS } from "../../src/d1/core/retry.ts";
+import { promiseOf } from "../../src/flow/core/promise.ts";
 import { handOver } from "../../src/ingest/forward.ts";
 import { handleState } from "../../src/telemetry/state.ts";
 import { clearRecords } from "./support/factory.ts";
@@ -20,11 +21,12 @@ function flakyDirector(failures: number, message: string) {
     ...env,
     DIRECTOR: {
       getByName: () => ({
-        receive: async () => {
-          calls++;
-          if (calls <= failures) throw new Error(message);
-          return { duplicate: false };
-        },
+        receive: () =>
+          promiseOf(() => {
+            calls++;
+            if (calls <= failures) throw new Error(message);
+            return { duplicate: false };
+          }),
       }),
     } as unknown as Env["DIRECTOR"],
   };
@@ -34,7 +36,13 @@ function flakyDirector(failures: number, message: string) {
 /** 待った時間を数え、実時間は待たない */
 function recordingSleep() {
   const waits: number[] = [];
-  return { waits, sleep: async (ms: number) => void waits.push(ms) };
+  return {
+    waits,
+    sleep: (ms: number) => {
+      waits.push(ms);
+      return Promise.resolve();
+    },
+  };
 }
 
 let seq = 0;
@@ -91,31 +99,32 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
     new Request("https://worker.example/state", {
       headers: { authorization: `Bearer ${env.STATE_READ_KEY}` },
     });
-  const missing = async () => {
-    throw new Error('The RPC receiver does not implement the method "firePorts".');
-  };
+  const missing = () =>
+    Promise.reject(new Error('The RPC receiver does not implement the method "firePorts".'));
   /** 指揮の関数の一部を差し替えた env */
   const directorWith = (overrides: Record<string, () => Promise<unknown>>) => ({
     ...env,
     DIRECTOR: {
       getByName: () => ({
-        planSnapshot: async () => [{ issue: 2722, run: 1 }],
-        fireLimits: async () => ({
-          ports: [],
-          waits: [{ issue: 2722, run: 1, wait: { until: 5, port: "default" } }],
-        }),
-        firePorts: async () => [],
-        fireAccounts: async () => [],
-        d1Status: async () => ({ failing: false }),
-        sqlUsage: async () => ({ day: "1970-01-01" }),
-        catchUpStatus: async () => ({ pending: null, last: null }),
-        axiomCounts: async () => ({
-          enqueued: 0,
-          sent: 0,
-          gaveUp: 0,
-          tooLarge: 0,
-          enqueueFailed: 0,
-        }),
+        planSnapshot: () => Promise.resolve([{ issue: 2722, run: 1 }]),
+        fireLimits: () =>
+          Promise.resolve({
+            ports: [],
+            waits: [{ issue: 2722, run: 1, wait: { until: 5, port: "default" } }],
+          }),
+        firePorts: () => Promise.resolve([]),
+        fireAccounts: () => Promise.resolve([]),
+        d1Status: () => Promise.resolve({ failing: false }),
+        sqlUsage: () => Promise.resolve({ day: "1970-01-01" }),
+        catchUpStatus: () => Promise.resolve({ pending: null, last: null }),
+        axiomCounts: () =>
+          Promise.resolve({
+            enqueued: 0,
+            sent: 0,
+            gaveUp: 0,
+            tooLarge: 0,
+            enqueueFailed: 0,
+          }),
         ...overrides,
       }),
     } as unknown as Env["DIRECTOR"],
@@ -227,9 +236,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
 
   it("「関数が無い」以外の誤りは、今と同じく落とす", async () => {
     const env2 = directorWith({
-      d1Status: async () => {
-        throw new Error("指揮に届かない（テストで起こす）");
-      },
+      d1Status: () => Promise.reject(new Error("指揮に届かない（テストで起こす）")),
     });
     await expect(handleState(request(), env2)).rejects.toThrow("指揮に届かない");
   });

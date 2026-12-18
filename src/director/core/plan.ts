@@ -57,6 +57,7 @@ import {
   type Write,
   writesOf,
 } from "./label-of.ts";
+import { type Requested, requeueStep } from "./requeue.ts";
 
 /**
  * 台帳の回の行（時刻はどれも係の時計）。firedAt: `/fire` が受けた時刻。pr・sha: 頼んだときの PR と頭の commit（直しの回数を
@@ -99,7 +100,7 @@ export type HeadRow = { pr: number; sha: string; firstSeenAt: number };
 
 /**
  * 台帳（GitHub が知らないことだけ。通った commit・期限・PR とラベルの写しは持たない）。closedAt: 係が Issue が閉じたのを見た
- * 最後の時刻（仕事のまとまりの区切り）
+ * 最後の時刻（仕事のまとまりの区切り）。updateRequested: 係が最後に土台の取り込みを頼んだ PR（requeue.ts。1 つの PR に 1 回）
  */
 export type Ledger = {
   issue: number;
@@ -107,6 +108,7 @@ export type Ledger = {
   waits: readonly WaitRow[];
   heads: readonly HeadRow[];
   closedAt: number | null;
+  updateRequested?: Requested | null;
 };
 
 const WAIT_KIND = Object.fromEntries(WAIT_REASONS.map((r) => [r, WAIT_DEF[r].kind])) as Readonly<
@@ -199,6 +201,7 @@ export type PlanAction =
   | { type: "see-head"; issue: number; pr: number; sha: string }
   | { type: "close"; issue: number }
   | { type: "ready"; issue: number; pr: number; sha: string }
+  | { type: "update-branch"; issue: number; pr: number; sha: string }
   | { type: "tell"; issue: number; missing: string[] }
   | Write;
 
@@ -625,13 +628,21 @@ function missingOf(f: LabelFlags): string[] {
   return [...(f.ready ? [] : ["status:ready"]), ...(f.auto ? [] : ["implement:auto"])];
 }
 
+/** 列から外れた係の PR（requeue.ts）は、取り込みを頼む・頭が替わるのを待つ・人待ちにする。直しも起こし直しもしない */
+function requeued(d: Derived, ledger: Ledger, obs: Observed, now: number): Derived {
+  const input = { ...ledger, phase: d.phase, actions: d.ledger };
+  const step = requeueStep(input, obs.pull, now);
+  if (step === null) return d;
+  return { ...d, ...step, job: null, reissue: null, ledger: [...d.ledger, ...step.ledger] };
+}
+
 /** 1 つの Issue を決める。関門をまたいで数えるのは planAll。書くことは、今の姿との差分だけ（label-of.ts） */
 export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOptions = {}): Plan {
   const sink = options.sink ?? LABEL_SINK;
   // 係がこの見直しで書き足すラベルは、付いたものとして決める（書くことの差分は、本当の今の姿 obs と比べる）
   const adding = (options.adding ?? []).filter((l) => !obs.labels.includes(l));
   const seen: Observed = adding.length === 0 ? obs : { ...obs, labels: [...obs.labels, ...adding] };
-  const d = derive(ledger, seen, now);
+  const d = requeued(derive(ledger, seen, now), ledger, obs, now);
   const actions: PlanAction[] = [...d.ledger];
   const fire = d.reissue ?? (options.room !== false ? d.job : null);
   if (fire !== null) {

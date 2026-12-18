@@ -264,9 +264,9 @@ describe("次の口に移る", () => {
       expect(await f.planOf(12861)).toMatchObject({ phase: "human-wait", wait: "fire-failed" });
       const lines = logged.mock.calls.map((c) => String(c[0]));
       expect(lines.filter((l) => l.startsWith("起動の口の設定"))).toContainEqual(
-        expect.stringMatching(/3 番めの口は、上限（2）を超えるので使いません$/),
+        expect.stringMatching(/3 番めの口は、上限（2）を超えるので使いません$/u),
       );
-      for (const l of lines) expect(l).not.toMatch(/dev-a|DEV_A|test-token|fire-3/);
+      for (const l of lines) expect(l).not.toMatch(/dev-a|DEV_A|test-token|fire-3/u);
     } finally {
       logged.mockRestore();
     }

@@ -68,7 +68,7 @@ describe("parseJsonc", () => {
   });
 
   it("閉じていないコメントは誤り", () => {
-    assert.throws(() => parseJsonc('{ "a": 1 /* '), /閉じていないコメント/);
+    assert.throws(() => parseJsonc('{ "a": 1 /* '), /閉じていないコメント/u);
   });
 });
 
@@ -201,7 +201,7 @@ describe("renderConfig", () => {
     });
     assert.equal(errors.length, 7);
     for (const e of errors) {
-      assert.match(e, /の形が違う/);
+      assert.match(e, /の形が違う/u);
       for (const v of ["secret-looking-value", "Bad_Name", "not-a-uuid", "http://"])
         assert.equal(e.includes(v), false);
     }
@@ -314,7 +314,7 @@ describe("renderConfig", () => {
     ]) {
       const errors = errorsOf({ ...FULL, [name]: "[]" });
       assert.equal(errors.length, 1);
-      assert.match(errors[0] ?? "", /ROUTINE_FIRE_PORTS_<…> は名前にログイン名が入り/);
+      assert.match(errors[0] ?? "", /ROUTINE_FIRE_PORTS_<…> は名前にログイン名が入り/u);
       assert.ok(!errors.join(",").includes("EXAMPLE"));
     }
   });
@@ -377,7 +377,7 @@ describe("renderConfig", () => {
     c.queues.producers = [{ binding: "X", queue: "routines-metrics-other" }];
     const r = renderConfig(c, FULL);
     assert.equal(r.ok, false);
-    assert.match(r.ok ? "" : (r.errors[0] ?? ""), /routines-metrics-other の終わり/);
+    assert.match(r.ok ? "" : (r.errors[0] ?? ""), /routines-metrics-other の終わり/u);
   });
 
   it("元の設定に D1 の DB が無ければ止まる", () => {
@@ -527,7 +527,7 @@ describe("renderFile", () => {
     const r = renderConfig(base(), FULL);
     assert.ok(r.ok);
     const text = renderFile(r.config);
-    assert.match(text, /^\/\/ .*commit しない/);
+    assert.match(text, /^\/\/ .*commit しない/u);
     assert.deepEqual(parseJsonc(text), r.config);
   });
 });
@@ -541,8 +541,8 @@ describe("parseArgs", () => {
   });
 
   it("作るファイルは .gitignore に入る名前に限る", () => {
-    assert.throws(() => parseArgs(["--out", "wrangler.jsonc"]), /wrangler\.<名前>\.local\.jsonc/);
-    assert.throws(() => parseArgs(["--out", "deploy.json"]), /wrangler\.<名前>\.local\.jsonc/);
+    assert.throws(() => parseArgs(["--out", "wrangler.jsonc"]), /wrangler\.<名前>\.local\.jsonc/u);
+    assert.throws(() => parseArgs(["--out", "deploy.json"]), /wrangler\.<名前>\.local\.jsonc/u);
     assert.deepEqual(
       parseArgs(["--out", "out/wrangler.x.local.jsonc"]).out,
       "out/wrangler.x.local.jsonc",
@@ -550,7 +550,7 @@ describe("parseArgs", () => {
   });
 
   it("知らない引数は誤り", () => {
-    assert.throws(() => parseArgs(["--remote"]), /知らない引数/);
+    assert.throws(() => parseArgs(["--remote"]), /知らない引数/u);
   });
 
   it("秘密の値のファイルは、今のディレクトリの外の絶対パスに限る", () => {
@@ -560,6 +560,6 @@ describe("parseArgs", () => {
       "/tmp/run/s.json",
     );
     for (const p of ["s.json", "/work/repo/s.json", "/work/repo/x/s.json"])
-      assert.throws(() => parseArgs(["--secrets-out", p], cwd), /外の絶対パス/, p);
+      assert.throws(() => parseArgs(["--secrets-out", p], cwd), /外の絶対パス/u, p);
   });
 });

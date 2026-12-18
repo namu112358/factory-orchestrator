@@ -73,7 +73,7 @@ describe("GET /board", () => {
     expect(response.headers.get("referrer-policy")).toBe("no-referrer");
     const html = await response.text();
     expect(html).toMatch(
-      /<tr class="ai"><td>9721<\/td><td>実装の待ち<\/td><td>implement<\/td><td>1<\/td><td>someone<\/td>/,
+      /<tr class="ai"><td>9721<\/td><td>実装の待ち<\/td><td>implement<\/td><td>1<\/td><td>someone<\/td>/u,
     );
     expect(html).toContain("<td>someone</td><td>1 / 2</td>");
     expect(html).toContain("全体: 1 / 5");
@@ -85,7 +85,7 @@ describe("GET /board", () => {
 });
 
 /** 指揮の台帳の、この時間帯の読みの回数 */
-async function planReads(f: Factory): Promise<number[]> {
+function planReads(f: Factory): Promise<number[]> {
   return runInDurableObject(f.stub, (_instance, state) =>
     state.storage.sql
       .exec<{ calls: number }>(

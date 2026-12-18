@@ -49,7 +49,7 @@ const SLACK_LEASE_MS = 2 * 60_000;
 
 const CALL_TIMEOUT_MS = 30_000;
 
-const REPOSITORY = /^[\w.-]+\/[\w.-]+$/;
+const REPOSITORY = /^[\w.-]+\/[\w.-]+$/u;
 
 /**
  * 知らせが読む設定。SLACK_BOT_TOKEN・SLACK_USERS・SLACK_DIGEST_CHANNEL（利用者・チャンネルの ID とログイン名を

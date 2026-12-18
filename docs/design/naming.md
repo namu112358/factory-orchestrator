@@ -11,7 +11,7 @@ PR のブランチから Issue を引く形・係の Routine が PR を作るア
 | `ISSUE_BRANCH`              | `claude/issue-{issue}`                                                                | PR のブランチの形。`{issue}`（Issue の番号）で終わり、任意で `{login}`（ログイン名）を 1 つ含む。「,」で区切って複数書ける（先に書いた形から当てる） |
 | `ROUTINE_PR_AUTHOR`         | `src/flow/core/rules.ts` の `ROUTINE_PR_AUTHOR`                                       | 係の Routine が PR を作る GitHub のアカウントの login（`[bot]` で終わってもよい）。Routine に渡すブランチの名前には使わない（Issue #125）            |
 | `BASE_BRANCH`               | `main`                                                                                | PR の向き先（元のブランチ）。`/claim` の答えの `base` で Routine に渡す                                                                              |
-| `CI_CHECK_NAMES`            | `check`（`src/flow/core/rules.ts` の `CI_CHECK_NAMES`）                               | CI のチェックの名前（「,」で区切って複数）。これらが失敗したときだけ、外の番から AI の番に戻す。毎時の突き合わせも、この名前のチェックの結論を読む   |
+| `CI_CHECK_NAMES`            | `check,pr-title`（`src/flow/core/rules.ts` の `CI_CHECK_NAMES`）                      | CI のチェックの名前（「,」で区切って複数）。これらが失敗したときだけ、外の番から AI の番に戻す。毎時の突き合わせも、この名前のチェックの結論を読む   |
 | `MERGE_QUEUE_CHECK`         | `Mergify Merge Queue`（`src/flow/core/rules.ts` の `MERGE_QUEUE_CHECK`）              | マージの列のチェックの名前（Issue #270）。頭の commit にこの名前のチェックが無ければ、列では何もしない                                               |
 | `MERGE_QUEUE_FAILED_TITLES` | `Dequeued — checks failed`（`src/flow/core/rules.ts` の `MERGE_QUEUE_FAILED_TITLES`） | 列のチェックの題（`output.title`）のうち、「列のテストで落ちて外れた」と読む頭（「,」で区切って複数）。題がどれかで始まれば、直しの回を起動する      |
 

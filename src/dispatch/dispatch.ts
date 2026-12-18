@@ -7,7 +7,6 @@ import {
   type FireResult,
 } from "../director/contract.ts";
 import type { Action } from "../flow/core/types.ts";
-import { GITHUB_API_VERSION } from "../github/api.ts";
 import { namingOf } from "../repository/naming.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import {
@@ -39,7 +38,10 @@ import {
   type WriteResult,
 } from "./core/dispatch.ts";
 import { portOf } from "./core/ports.ts";
+import { isUpdateBranchRequest, type UpdateBranchRequest } from "./core/update-branch.ts";
+import { CALL_TIMEOUT_MS, githubCall, githubHeaders } from "./github-call.ts";
 import { portBookOf } from "./ports.ts";
+import { handleUpdateBranch } from "./update-branch.ts";
 
 /** 起動の依頼のキューの名前（wrangler.jsonc の queues。1 つめのリポジトリの名前。受け手は名前の終わりで見分ける: src/repository/core/queues.ts） */
 export const FIRE_QUEUE_NAME = "routines-metrics-fire";
@@ -48,7 +50,6 @@ export const GITHUB_SYNC_QUEUE_NAME = "routines-metrics-github-sync";
 
 /** `/fire` に付ける API の版 */
 const ANTHROPIC_VERSION = "2023-06-01";
-const CALL_TIMEOUT_MS = 30_000;
 
 /**
  * 影でないとき（`DIRECTOR_MODE` が "live"）に、指揮が決めた「すること」をキューに送る口。
@@ -59,8 +60,9 @@ const CALL_TIMEOUT_MS = 30_000;
  */
 export async function sendActions(env: Env, actions: readonly Action[]): Promise<void> {
   const fires: MessageSendRequest<FireRequest>[] = [];
-  const labels: MessageSendRequest<LabelSync | ReadyRequest | StatusRequest | CommentRequest>[] =
-    [];
+  const labels: MessageSendRequest<
+    LabelSync | ReadyRequest | StatusRequest | CommentRequest | UpdateBranchRequest
+  >[] = [];
   for (const a of actions) {
     if (a.type === "fire") fires.push({ body: { issue: a.issue, run: a.run, job: a.job } });
     else if (a.type === "ready") {
@@ -69,6 +71,8 @@ export async function sendActions(env: Env, actions: readonly Action[]): Promise
       labels.push({ body: { kind: "status", issue: a.issue, name: a.name } });
     } else if (a.type === "comment") {
       labels.push({ body: { kind: "comment", issue: a.issue, run: a.run, body: a.body } });
+    } else if (a.type === "update-branch") {
+      labels.push({ body: { kind: "update-branch", issue: a.issue, pr: a.pr, sha: a.sha } });
     } else if (a.seq === undefined) console.error("番号の無いラベルの写しは送りません", a);
     else labels.push({ body: { issue: a.issue, add: a.add, remove: a.remove, seq: a.seq } });
   }
@@ -278,7 +282,7 @@ async function callFire(
   return { kind: "error", retryable: kind === "retry", calledAt, httpStatus, rateLimit };
 }
 
-/** ラベルの写しでない件（Ready・状態・コメント）を受けたら true */
+/** ラベルの写しでない件（Ready・状態・コメント・土台の取り込み）を受けたら true */
 async function handleOtherKind(
   message: Message<unknown>,
   env: Env,
@@ -289,6 +293,7 @@ async function handleOtherKind(
   if (isReadyRequest(body)) await handleReady(message, body, env, director, d);
   else if (isStatusRequest(body)) await handleStatus(message, body, env, d);
   else if (isCommentRequest(body)) await handleComment(message, body, env, d);
+  else if (isUpdateBranchRequest(body)) await handleUpdateBranch(message, body, env, d);
   else return false;
   return true;
 }
@@ -386,7 +391,7 @@ export async function handleGithubSyncBatch(
   }
 }
 
-const REPOSITORY = /^[\w.-]+\/[\w.-]+$/;
+const REPOSITORY = /^[\w.-]+\/[\w.-]+$/u;
 
 /**
  * PR を Ready for Review にする頼みを受ける（GitHub への写しのキュー）。影のときは書かずに捨てる。
@@ -602,39 +607,6 @@ async function commentWritten(
     console.error("書いたコメントを D1 から読めませんでした", request.issue, error);
     return false;
   }
-}
-
-function githubHeaders(token: string): Record<string, string> {
-  return {
-    accept: "application/vnd.github+json",
-    authorization: `Bearer ${token}`,
-    "x-github-api-version": GITHUB_API_VERSION,
-    "user-agent": "routines-metrics",
-  };
-}
-
-async function githubCall(
-  d: Deps,
-  url: string,
-  init: RequestInit,
-  attempts: number,
-): Promise<{ verdict: GithubVerdict; body: unknown; status: number }> {
-  const response = await d.fetch(url, { ...init, signal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
-  const body: unknown = response.ok ? await response.json().catch(() => null) : null;
-  if (!response.ok) await response.body?.cancel();
-  const h = response.headers;
-  const verdict = classifyGithubResponse(
-    {
-      status: response.status,
-      retryAfter: h.get("retry-after"),
-      rateLimitRemaining: h.get("x-ratelimit-remaining"),
-      rateLimitReset: h.get("x-ratelimit-reset"),
-    },
-    false,
-    attempts,
-    d.now(),
-  );
-  return { verdict, body, status: response.status };
 }
 
 const notConfigured = (): WriteOutcome => {

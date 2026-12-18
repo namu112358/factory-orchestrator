@@ -183,7 +183,7 @@ export function flowErrors(raw: unknown, code: CodeLists): string[] {
     ...sameSet("labels", labelNames, code.labels),
     ...f.labels.flatMap((l) => [
       ...within(`labels ${l.name} の addedBy`, l.addedBy, ["human", "director"]),
-      ...(/^[0-9a-f]{6}$/.test(l.color) ? [] : [`labels ${l.name} の色が 6 桁の 16 進でない`]),
+      ...(/^[0-9a-f]{6}$/u.test(l.color) ? [] : [`labels ${l.name} の色が 6 桁の 16 進でない`]),
       ...(l.addedBy.includes("director") === directorAdds.has(l.name)
         ? []
         : [`labels ${l.name} の addedBy の director が、係が書くかと合わない`]),

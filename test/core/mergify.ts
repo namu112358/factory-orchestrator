@@ -13,10 +13,10 @@ type Line = { indent: number; text: string; no: number };
 function scalar(raw: string, no: number): string {
   const text = raw.trim();
   if (text.startsWith('"')) {
-    if (!/^"[^"\\]*"$/.test(text)) throw new Error(`${no} 行: 読めない文字列 ${text}`);
+    if (!/^"[^"\\]*"$/u.test(text)) throw new Error(`${no} 行: 読めない文字列 ${text}`);
     return text.slice(1, -1);
   }
-  if (text === "" || /^[[{|>&*!'%@`]/.test(text) || /\s#/.test(text)) {
+  if (text === "" || /^[[{|>&*!'%@`]/u.test(text) || /\s#/u.test(text)) {
     throw new Error(`${no} 行: この読み手では読まない値 ${text}`);
   }
   return text;
@@ -35,7 +35,7 @@ function lines(source: string): Line[] {
   return out;
 }
 
-const KEY = /^([A-Za-z_][\w-]*):(?:\s+(.*))?$/;
+const KEY = /^([A-Za-z_][\w-]*):(?:\s+(.*))?$/u;
 
 /** lines[at] から、字下げ indent の塊を読む。返すのは値と、次に読む位置 */
 function block(ls: Line[], at: number, indent: number): [Yaml, number] {

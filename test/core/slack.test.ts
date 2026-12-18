@@ -176,7 +176,7 @@ describe("文面", () => {
     assert.ok(section.type === "section");
     const first = section.text.text.split("\n")[0];
     assert.equal(first, "#12 &lt;!channel&gt; &amp; &lt;@U0AAAAAAA&gt; &lt;!here&gt;");
-    assert.ok(!/<[!@]/.test(section.text.text));
+    assert.ok(!/<[!@]/u.test(section.text.text));
   });
 
   it("問いの文があれば、文の区画の次に問いの区画を置く。通知の文（text）には入れない", () => {
@@ -206,7 +206,7 @@ describe("文面", () => {
       text,
       `${QUESTION_HEAD}&lt;!channel&gt; &lt;@U0AAAAAAA&gt; &lt;!here&gt; &lt;https://example.com|押す&gt; &amp; 答えて`,
     );
-    assert.ok(!/<[!@h]/.test(text ?? ""));
+    assert.ok(!/<[!@h]/u.test(text ?? ""));
   });
 
   it("3,000 字を超える問いは、「続きは Issue」込みで上限に収まるよう切る", () => {
@@ -227,7 +227,7 @@ describe("文面", () => {
       const text = questionText("x".repeat(room - pad) + "&".repeat(10)) ?? "";
       assert.ok(text.length <= MAX_SECTION_TEXT, `pad ${pad}`);
       const kept = text.slice(QUESTION_HEAD.length, -QUESTION_MORE.length);
-      assert.match(kept, /^x*(&amp;)*$/, `pad ${pad}`);
+      assert.match(kept, /^x*(&amp;)*$/u, `pad ${pad}`);
     }
     const emoji = questionText("x".repeat(room - 1) + "😀".repeat(10)) ?? "";
     const kept = emoji.slice(QUESTION_HEAD.length, -QUESTION_MORE.length);
@@ -255,8 +255,8 @@ describe("文面", () => {
     }
   });
 
-  it("開き直した PR の理由（reopened）の文が、DM と毎時のまとめに出る。すること は DM に出る（Issue #225・#353）", () => {
-    const line = "開き直した PR が Mergify の列に戻っていない";
+  it("列に戻っていない PR の理由（reopened）の文が、DM と毎時のまとめに出る。すること は DM に出る（Issue #225・#353・#460）", () => {
+    const line = "係の PR が Mergify の列に戻っていない（開き直した・列から外れた）";
     assert.equal(REASON_TEXT.reopened, line);
     const dm = dmText({ repository: REPO, issue: 12, title: "直す", reason: "reopened", pr: 34 });
     assert.equal(dm.split("\n")[1], `人の番です（${line}）`);
@@ -549,7 +549,7 @@ describe("アカウントの休みの知らせ（Issue #326）", () => {
 
   it("文面に、いちばん早く休みが解ける時刻が入る", () => {
     const text = restDmText({ until: T });
-    assert.match(text, /休み/);
+    assert.match(text, /休み/u);
     assert.ok(text.includes(new Date(T).toISOString()));
     assert.ok(text.includes(`<!date^${Math.floor(T / 1000)}^`));
   });
@@ -617,7 +617,7 @@ describe("Slack の答え", () => {
 
   it("受け直しの上限は、wrangler.jsonc の知らせのキューの max_retries と同じ", () => {
     const wrangler = readFileSync(new URL("../../wrangler.jsonc", import.meta.url), "utf8");
-    const match = /"queue": "routines-metrics-slack", "max_retries": (\d+)/.exec(wrangler);
+    const match = /"queue": "routines-metrics-slack", "max_retries": (\d+)/u.exec(wrangler);
     assert.ok(match);
     assert.equal(Number(match[1]), SLACK_MAX_ATTEMPTS);
   });

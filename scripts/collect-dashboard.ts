@@ -58,7 +58,7 @@ const readTitle = (repository: string, issue: number): string | null => {
         stdio: ["ignore", "pipe", "ignore"],
       },
     );
-    return out.replace(/\n$/, "") || null;
+    return out.replace(/\n$/u, "") || null;
   } catch {
     return null;
   }

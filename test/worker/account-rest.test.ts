@@ -8,6 +8,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Director } from "../../src/director/director.ts";
+import { promiseOf } from "../../src/flow/core/promise.ts";
 import { START_DEADLINE_MS } from "../../src/flow/core/rules.ts";
 import type { RestNotice, SlackNotice } from "../../src/slack/core/slack.ts";
 import { handleState } from "../../src/telemetry/state.ts";
@@ -239,13 +240,12 @@ describe("account を書かない人は今と同じ", () => {
 async function restBox(f: Factory) {
   const box = { notices: [] as RestNotice[], restCalls: 0 };
   await runInDurableObject(f.stub, (instance: Director) => {
-    (instance as unknown as { notify: (n: SlackNotice[]) => Promise<void> }).notify = async (
-      notices,
-    ) => {
-      const rests = notices.filter((n): n is RestNotice => n.kind === "rest");
-      if (rests.length > 0) box.restCalls++;
-      box.notices.push(...rests);
-    };
+    (instance as unknown as { notify: (n: SlackNotice[]) => Promise<void> }).notify = (notices) =>
+      promiseOf(() => {
+        const rests = notices.filter((n): n is RestNotice => n.kind === "rest");
+        if (rests.length > 0) box.restCalls++;
+        box.notices.push(...rests);
+      });
   });
   return box;
 }
@@ -289,7 +289,7 @@ describe("どのアカウントも休みになったら、持ち主に 1 回だ�
     expect(box.notices).toEqual([
       {
         kind: "rest",
-        id: expect.stringMatching(/^account-rest:dev-a:\d+$/),
+        id: expect.stringMatching(/^account-rest:dev-a:\d+$/u),
         owner: "dev-a",
         until: earliest,
       },
@@ -351,12 +351,11 @@ describe("どのアカウントも休みになったら、持ち主に 1 回だ�
     setup(f);
     const box = { ids: [] as string[], fail: true };
     await runInDurableObject(f.stub, (instance: Director) => {
-      (instance as unknown as { notify: (n: SlackNotice[]) => Promise<void> }).notify = async (
-        notices,
-      ) => {
-        if (box.fail) throw new Error("知らせのキューに渡せない（試験）");
-        for (const n of notices) if (n.kind === "rest") box.ids.push(n.id);
-      };
+      (instance as unknown as { notify: (n: SlackNotice[]) => Promise<void> }).notify = (notices) =>
+        promiseOf(() => {
+          if (box.fail) throw new Error("知らせのキューに渡せない（試験）");
+          for (const n of notices) if (n.kind === "rest") box.ids.push(n.id);
+        });
     });
     await twoUnclaimed(f, 32621);
     await twoUnclaimed(f, 32622);
@@ -387,7 +386,7 @@ describe("どのアカウントも休みになったら、持ち主に 1 回だ�
     expect(box.notices).toEqual([]);
     const [spell] = await restSpells(f);
     expect(spell).toMatchObject({ owner: "dev-a", queued: 1 });
-    expect(spell?.id).toMatch(/^account-rest:dev-a:\d+$/);
+    expect(spell?.id).toMatch(/^account-rest:dev-a:\d+$/u);
     expect(await restRows()).toEqual([
       { id: spell?.id, kind: "rest", issue: null, result: "skipped", detail: "not-live" },
     ]);

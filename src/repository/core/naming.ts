@@ -3,12 +3,15 @@
  * core は環境変数を読まない。Worker が環境変数の文字列を parseNaming に渡し、できた Naming を core の関数に引数で渡す。
  * 元のブランチの既定は、.mergify.yml の `base=` と合わせる。
  */
+import * as v from "valibot";
+
 import {
   CI_CHECK_NAMES,
   MERGE_QUEUE_CHECK,
   MERGE_QUEUE_FAILED_TITLES,
   ROUTINE_PR_AUTHOR,
 } from "../../flow/core/rules.ts";
+import { envValue } from "../../flow/core/schema.ts";
 
 export type Naming = {
   /** ブランチの形（`{issue}` で終わり、任意で `{login}` を 1 つ含む）。先に書いたものから当てる。先頭が Routine に渡す形 */
@@ -54,19 +57,26 @@ const LOGIN = "[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?";
 /**
  * 形の地の部分に使える字。`.` は入れない（Routine に渡す名前は、docs/jobs/fix.md の確かめ（ROUTINE_BRANCH）に通るものだけにする）
  */
-const LITERAL = /^[A-Za-z0-9_/-]*$/;
+const LITERAL = /^[A-Za-z0-9_/-]*$/u;
 /** `[bot]` で終わる App のアカウントも読む */
-const LOGIN_VALUE = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\[bot\])?$/;
+const LOGIN_VALUE = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\[bot\])?$/u;
 /** git の決まりのうち、ここで使う素直なもの */
-const BRANCH_VALUE = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
+const BRANCH_VALUE = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/u;
 /**
  * Routine に渡すブランチの名前（`/claim` の答えの branch）に使える字。docs/jobs/fix.md の確かめ
  * （`^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$`）と同じ。手順書は、この名前を正規表現の頭に入れて PR を探すので、`.` を入れない
  */
-const ROUTINE_BRANCH = /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/;
-const CHECK_VALUE = /^[^,]+$/;
+const ROUTINE_BRANCH = /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/u;
+const loginValue = v.pipe(v.string(), v.regex(LOGIN_VALUE));
+const branchValue = v.pipe(v.string(), v.regex(BRANCH_VALUE));
+const checkValue = v.pipe(v.string(), v.regex(/^[^,]+$/u));
+/** `{issue}`・`{login}` の穴の確かめは compile に残す（穴の数と並びは、正規表現の 1 つの形にならない） */
+const branchPattern = v.pipe(
+  v.string(),
+  v.check((p) => compile(p) !== null),
+);
 
-const escape = (s: string): string => s.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+const escape = (s: string): string => s.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
 
 /**
  * 合わない形なら null。`{issue}` の後は、終わりか `-` か `/`（Issue 1 の形が `…issue-12` に当たらない）。
@@ -74,7 +84,7 @@ const escape = (s: string): string => s.replaceAll(/[.*+?^${}()|[\]\\]/g, String
  */
 function compile(pattern: string): RegExp | null {
   if (!pattern.endsWith("{issue}")) return null;
-  const parts = pattern.split(/(\{[a-z]+\})/);
+  const parts = pattern.split(/(\{[a-z]+\})/u);
   const holes = parts.filter((p) => p.startsWith("{"));
   if (holes.filter((h) => h === "{issue}").length !== 1) return null;
   if (holes.filter((h) => h === "{login}").length > 1) return null;
@@ -87,7 +97,7 @@ function compile(pattern: string): RegExp | null {
     else if (LITERAL.test(part)) source += escape(part);
     else return null;
   }
-  return new RegExp(`${source}(?:-r(?<remake>[1-9][0-9]*)(?=[-/]|$))?(?:[-/]|$)`);
+  return new RegExp(`${source}(?:-r(?<remake>[1-9][0-9]*)(?=[-/]|$))?(?:[-/]|$)`, "u");
 }
 
 const hasLogin = (pattern: string): boolean => pattern.includes("{login}");
@@ -107,16 +117,16 @@ export function parseNaming(vars: NamingVars): { naming: Naming; problems: strin
   const problems: string[] = [];
   const patterns = list(vars.ISSUE_BRANCH);
   const branches = patterns.filter((p) => {
-    const ok = compile(p) !== null;
+    const ok = v.is(branchPattern, p);
     if (!ok) problems.push(`ISSUE_BRANCH の形が合いません: ${p}`);
     return ok;
   });
-  const author = (vars.ROUTINE_PR_AUTHOR ?? "").trim();
-  if (author !== "" && !LOGIN_VALUE.test(author)) problems.push("ROUTINE_PR_AUTHOR が合いません");
-  const base = (vars.BASE_BRANCH ?? "").trim();
-  if (base !== "" && !BRANCH_VALUE.test(base)) problems.push("BASE_BRANCH が合いません");
-  const checks = list(vars.CI_CHECK_NAMES).filter((c) => CHECK_VALUE.test(c));
-  const queue = (vars.MERGE_QUEUE_CHECK ?? "").trim();
+  const author = envValue(loginValue, vars.ROUTINE_PR_AUTHOR);
+  if (author === null) problems.push("ROUTINE_PR_AUTHOR が合いません");
+  const base = envValue(branchValue, vars.BASE_BRANCH);
+  if (base === null) problems.push("BASE_BRANCH が合いません");
+  const checks = list(vars.CI_CHECK_NAMES).filter((c) => v.is(checkValue, c));
+  const queue = envValue(v.string(), vars.MERGE_QUEUE_CHECK);
   const titles = list(vars.MERGE_QUEUE_FAILED_TITLES);
   return {
     naming: {
@@ -126,10 +136,10 @@ export function parseNaming(vars: NamingVars): { naming: Naming; problems: strin
           : branches.some((p) => !hasLogin(p))
             ? branches
             : [...branches, DEFAULT_BRANCH],
-      prAuthor: author !== "" && LOGIN_VALUE.test(author) ? author : DEFAULT_NAMING.prAuthor,
-      baseBranch: base !== "" && BRANCH_VALUE.test(base) ? base : DEFAULT_NAMING.baseBranch,
+      prAuthor: author ?? DEFAULT_NAMING.prAuthor,
+      baseBranch: base ?? DEFAULT_NAMING.baseBranch,
       ciChecks: checks.length > 0 ? checks : DEFAULT_NAMING.ciChecks,
-      queueCheck: queue !== "" ? queue : DEFAULT_NAMING.queueCheck,
+      queueCheck: queue ?? DEFAULT_NAMING.queueCheck,
       queueFailedTitles: titles.length > 0 ? titles : DEFAULT_NAMING.queueFailedTitles,
     },
     problems,
@@ -169,7 +179,7 @@ export function branchFor(
   naming: Naming = DEFAULT_NAMING,
   login?: string | null,
 ): string {
-  const who = typeof login === "string" && new RegExp(`^${LOGIN}$`).test(login) ? login : null;
+  const who = typeof login === "string" && new RegExp(`^${LOGIN}$`, "u").test(login) ? login : null;
   const pattern =
     who !== null
       ? (naming.branches[0] ?? DEFAULT_BRANCH)

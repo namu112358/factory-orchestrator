@@ -116,7 +116,7 @@ Routine が動いている間に人が止めたら（`needs:*` を付けた・`i
 - 係の PR（今の PR）が衝突していたら、チェックが通っていても（CI のチェックが無くても）Approve 待ち・レビュー待ちにせず、直しの待ち（`fix-wait`）にして、直しの回を起動します。直しの指示（`docs/jobs/fix.md`）は、土台を merge で取り込んで衝突を解きます（rebase と force はしない）。衝突が解けて新しい頭の commit でチェックが通ると、Approve 待ちに戻ります。
 - 直しの回数・上限（`MAX_FIXES`。超えたら人待ち `fix-limit`）・同じ頭の commit に直しを 2 度頼まない・直しが失敗したときの人待ちは、チェックが落ちたときの直しと同じです（`plan.ts` の `failed` に衝突を足しただけ。場面ごとの枝は足していない）。直しが送らずに終え、同じ頭のまま衝突していれば、レビュー待ちのまま外の番の期限で人待ち（期限切れ）になります。
 - 人が進めている PR（係の回が無い・`implement:interactive`）では、今までどおり起動せず、人待ちにもしません。
-- Mergify の列の様子は読みません。係が自分で土台を取り込むこともしません（書き込みを増やさない）。
+- 衝突した PR では、係は土台を取り込みません（直しの回が解く）。列から外れた PR の取り込みは、下の Issue #460 の節。
 - テストは `test/core/plan-237.test.ts` と `test/worker/plan-engine.test.ts`（「土台と衝突した係の PR」）にあります。
 
 ### 閉じて開き直した係の PR（Issue #225）
@@ -129,7 +129,7 @@ Routine が動いている間に人が止めたら（`needs:*` を付けた・`i
 - **解け方**: 頭の commit が替わる・PR が開いていない・直しが要る（`failed`。チェックが落ちた・変更を求めるレビュー・土台との衝突）・チェックが止まった（`cancelled`・`action_required`）、のどれかで係が解きます（`UNLOCKS.reopened`）。チェックが `pending` に戻っただけでは解きません。開き直すと CI が同じ頭で走り直すので、`pending` で解くと、通った後に同じ頭では出し直されず、黙って Approve 待ちで止まるためです。人が `needs:help` を外しても解け、同じ頭の commit では出し直さず Approve 待ちに戻します。
 - **知らせ**: Slack の DM と毎時のまとめに、理由 `reopened`「開き直した PR が Mergify の列に戻っていない」を出します（DM には、すること「PR のブランチに土台の最新を取り込むか、空でない commit を積む」も入れる）（[slack.md](../runbooks/slack.md)）。
 - **人が列に戻す手順**: PR のブランチに土台の最新を取り込む（GitHub の「Update branch」など）か、空でない commit を積みます。頭が替わると係が人待ちを解き、新しい頭でチェックが通れば Approve 待ちに戻り、Mergify が列に入れ直します。人がすることは `src/flow/core/flow.json` の `waits` の `reopened` にあります。
-- **しないこと**: Mergify のチェック（列の様子）は読みません。係が土台を取り込む・commit を積むこともしません（書き込みを増やさない）。`pull_request` の `reopened` の Webhook は、見直しの合図にするだけで、番の出来事には直しません。
+- **しないこと**: 開き直した PR では、係は土台を取り込まず・commit も積みません（人が閉じた意図を尊ぶ）。`pull_request` の `reopened` の Webhook は、見直しの合図にするだけで、番の出来事には直しません。
 - **枠（関門）**: レビュー待ち（枠を使う）の PR を閉じると人待ち `pr-closed` になり、枠が空いて待ちの Issue が始まることがあります。その後で PR を開き直すと、PR は関門を通らずにレビュー待ちに戻り、作業中が枠の数を 1 つ超えることがあります。**開き直した PR は関門に通さず、超えたままにします。** 関門は Routine を新しく起動するかを決めるもので、もう開いている PR を待たせても、人のレビューやチェックは止まらず、意味が薄いからです。超えている間は、枠が上限を下回るまで、待ちの Issue を新しく起動しません（直しの回も関門の候補なので、同じに待ちます）。
 - テストは `test/core/plan-225.test.ts`・`test/core/observe.test.ts`・`test/core/slack.test.ts` と `test/worker/plan-engine.test.ts`（「閉じて開き直した係の PR」）にあります。
 
@@ -154,6 +154,17 @@ Routine が動いている間に人が止めたら（`needs:*` を付けた・`i
 - 列のチェックの出来事（`check_run` の `completed`）は、題が落ちたと読む題のときだけ見直しの合図にします（列が動くたびに題が変わるので。`readsCheck`）。チェックの事実（`CheckFact`）には、列のチェックの題だけを `title` として残します。
 - 閉じて開き直した PR が列に戻らない件は、上の「閉じて開き直した係の PR（Issue #225）」で扱います。
 - テストは `test/core/plan-270.test.ts` と `test/worker/plan-270.test.ts` にあります。
+
+### 列から外れたが頭は合格の係の PR（Issue #460）
+
+列の試し（先の PR と合わせた draft PR）が落ちるか時間切れになると、Mergify は PR を列から外し、頭の commit が替わるまで入れ直しません。頭の commit は `check`・`pullfrog-approval` とも合格のままなので、直しの回は直すものが無く push せず、だれかが手を出すまで止まります（PR #382 は 50 分、PR #464 は時間切れで外れて止まった）。
+
+- **外れたことの見分け**: 頭の commit の列のチェック（`Mergify Merge Queue`）のうち、いちばん新しく始まったものの題で読みます（`queueLeft`。落ちた題 `queueFailed` に、時間切れの題 `MERGE_QUEUE_LEFT_TITLES` を足したもの）。本物の PR #382・#422（`Dequeued — checks failed`）と PR #464（`Dequeued — checks timeout`）で確かめました。ラベル `dequeued` とコメントの payload も同じことを示しますが、ラベルは頭の commit に結ばれず、人が外しても Mergify が付け直すだけで列に戻らず（PR #464 で 23:59 に外し、00:00 に付け直された）、コメントは読む回数が増えるので使いません。人が外した・条件が外れたは、人の意図か直しの流れなので含めません。
+- **遅れの見分け**: `GET /compare/{土台}...{頭}` の `behind_by` で読みます。このリポジトリには土台に追いつくことを求める保護の規則が無く、`GET /pulls/{n}` の `mergeable_state` は遅れていても `clean` を返すため（PR #464 は `clean` で `behind_by` 1）。読むのは、外れた・通った・衝突していない・draft でない PR のときだけ（1 回）です。
+- **すること**（`src/director/core/requeue.ts`。`plan` の導いた状態が Approve 待ち・直しの待ち・レビュー待ちで、係の回が動いていないときだけ）: 遅れていれば、係が `PUT /pulls/{n}/update-branch`（`expected_head_sha` 付き。merge commit）を頼み、直しの回は起動しません。1 つの PR に 1 回までです（印は指揮の表 `plan_issues.update_key`。消さない）。頼んだ後は、頭が替わるのを `REQUEUE_HOLD_MS`（10 分）までレビュー待ちで待ちます。
+- **戻せないとき**: 取り込んでも頭が替わらない・取り込んだ後にまた外れた・遅れていない（取り込むものが無い）ときは、人待ち `reopened`（列に戻っていない。人がすることは同じ）にします。列のテストで落ちた（`queueFailed`）ときは、新しい理由を足さず、今の直しの流れ（直しの回・上限・人待ち）に任せます。Mergify の Requeue は係から呼びません。
+- 受け手（`src/dispatch/update-branch.ts`）は、PR がまだ Issue のブランチで開いていて、draft でなく、頭が頼みの sha のときだけ呼びます。422（頭が替わった・追いついている・衝突）は古い頼みとして捨て、5xx・上限は今の再試行に乗せます。影のときは呼びません。結果はログと見直しの記録の actions に残します（D1 の `github_writes`・`director_actions` は `type`・`kind` の CHECK に無いので入れない）。
+- テストは `test/core/plan-460.test.ts` と `test/worker/plan-460.test.ts` にあります。
 
 ### 係の回の後のラベル（Issue #147）
 

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { handleHealth } from "../../src/telemetry/health.ts";
 
-async function healthWith(vars: Record<string, string>): Promise<unknown> {
+function healthWith(vars: Record<string, string>): Promise<unknown> {
   const response = handleHealth(new Request("https://worker.example/health"), {
     ...env,
     ...vars,

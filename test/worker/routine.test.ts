@@ -88,7 +88,7 @@ describe("POST /claim", () => {
       job: "implement",
       done_url: "https://worker.example/done",
     });
-    expect(won[0].token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(won[0].token).toMatch(/^[A-Za-z0-9_-]{43}$/u);
     await f.settle();
     const view = await f.planOf(4001);
     expect(view).toMatchObject({ phase: "implementing", turn: "ai", run: 1 });
@@ -100,7 +100,7 @@ describe("POST /claim", () => {
       state.storage.sql.exec("SELECT token_hash FROM claims WHERE issue = 4001").one(),
     );
     expect(stored.token_hash, "合言葉そのものは持たず、ハッシュだけを持つ").not.toBe(won[0].token);
-    expect(stored.token_hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(stored.token_hash).toMatch(/^[0-9a-f]{64}$/u);
     const logged = await env.DB.prepare(
       "SELECT run, job, claimed FROM routine_claims WHERE issue = ? ORDER BY claimed DESC",
     )
@@ -250,7 +250,7 @@ describe("POST /done", () => {
     expect(response.status).toBe(200);
     await f.settle();
     expect(await f.planOf(4104)).toMatchObject({ phase: "human-wait", wait: "answer" });
-    const commentIds = async () =>
+    const commentIds = () =>
       runInDurableObject(f.stub, (_: unknown, state: DurableObjectState) => ({
         claims: state.storage.sql
           .exec("SELECT comment_id FROM claims WHERE issue = 4104")

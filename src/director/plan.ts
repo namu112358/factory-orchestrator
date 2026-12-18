@@ -77,6 +77,7 @@ import {
   type RunRow,
   type WaitRow,
 } from "./core/plan.ts";
+import { encodeRequested, parseRequested } from "./core/requeue.ts";
 
 /** 超えたら記録して、毎時の突き合わせに任せる */
 const MAX_READ_ATTEMPTS = 3;
@@ -146,7 +147,7 @@ export type RunEndRecord = {
   at: number;
 };
 
-/** 形は src/director/director.ts の OutboxRecord に合わせる */
+/** 形は src/director/records.ts の OutboxRecord に合わせる */
 type PlanOutbox =
   | PlanReviewRecord
   | RunEndRecord
@@ -251,6 +252,7 @@ type IssueRow = {
   labels_at: number | null;
   conflict_sha: string | null;
   conflict_rechecks: number;
+  update_key: string | null;
 };
 
 type RunTableRow = {
@@ -371,6 +373,10 @@ export class PlanEngine {
         "ALTER TABLE plan_issues ADD COLUMN conflict_rechecks INTEGER NOT NULL DEFAULT 0",
       );
     }
+    // update_key: 係が最後に土台の取り込みを頼んだ PR・頭の commit・時刻（core/requeue.ts。消さない）
+    if (!columns.includes("update_key")) {
+      this.sql.exec("ALTER TABLE plan_issues ADD COLUMN update_key TEXT");
+    }
     // note_run: refined-interactive を受けた回（決まった文のコメントを 1 回書くまで残す）
     if (!columns.includes("note_run")) {
       this.sql.exec("ALTER TABLE plan_issues ADD COLUMN note_run INTEGER");
@@ -452,7 +458,8 @@ export class PlanEngine {
       )
       .toArray()
       .map((h) => ({ pr: h.pr, sha: h.sha, firstSeenAt: h.first_seen_at }));
-    return { issue, runs, waits, heads, closedAt: head?.closed_at ?? null };
+    const updateRequested = parseRequested(head?.update_key ?? null);
+    return { issue, runs, waits, heads, closedAt: head?.closed_at ?? null, updateRequested };
   }
 
   /** 行は小さいので、差分を取らずに Issue の分を全部入れ直す */
@@ -505,7 +512,12 @@ export class PlanEngine {
         h.firstSeenAt,
       );
     }
-    this.sql.exec("UPDATE plan_issues SET closed_at = ? WHERE issue = ?", ledger.closedAt, issue);
+    this.sql.exec(
+      "UPDATE plan_issues SET closed_at = ?, update_key = COALESCE(?, update_key) WHERE issue = ?",
+      ledger.closedAt,
+      encodeRequested(ledger.updateRequested),
+      issue,
+    );
   }
 
   // ---- 合図 ----
@@ -714,6 +726,11 @@ export class PlanEngine {
         case "ready": {
           readyKey = `${a.pr}:${a.sha}`;
           if (head.ready_key !== readyKey) send({ type: "ready", issue, pr: a.pr, sha: a.sha });
+          break;
+        }
+        // 台帳（update_key）に書いたので、plan は同じ PR に 2 度出さない
+        case "update-branch": {
+          send({ type: "update-branch", issue, pr: a.pr, sha: a.sha });
           break;
         }
         case "status": {

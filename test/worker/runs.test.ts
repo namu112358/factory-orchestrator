@@ -11,6 +11,7 @@ import rebuildRunOwners from "../../queries/rebuild-run-owners.sql?raw";
 import rebuildRuns from "../../queries/rebuild-runs.sql?raw";
 import rebuildSessions from "../../queries/rebuild-sessions.sql?raw";
 import { RETRY_MS } from "../../src/director/director.ts";
+import { promiseOf } from "../../src/flow/core/promise.ts";
 import {
   PULLFROG_APP_SLUG,
   PULLFROG_CHECK_NAME,
@@ -202,7 +203,7 @@ describe("runs（回の表）", () => {
     await f.settle();
     expect(await f.planOf(issue)).toMatchObject({ phase: "done", turn: "done" });
 
-    const session = expect.stringMatching(/./);
+    const session = expect.stringMatching(/./u);
     expect(await runsOf(issue)).toEqual([
       {
         issue,
@@ -659,9 +660,9 @@ describe("withRunColumn", () => {
     const { withRunColumn } = await import("../../src/d1/run-column.ts");
     const first = new Error("D1_ERROR: table otel_events has no column named run: SQLITE_ERROR");
     const second = new Error("D1_ERROR: network connection lost");
-    const thrown = await withRunColumn(async (column) => {
-      throw column === "run" ? first : second;
-    }).catch((error: unknown) => error);
+    const thrown = await withRunColumn((column) =>
+      Promise.reject(column === "run" ? first : second),
+    ).catch((error: unknown) => error);
     expect(thrown).toBeInstanceOf(AggregateError);
     expect((thrown as AggregateError).errors).toEqual([first, second]);
   });
@@ -671,10 +672,12 @@ describe("withRunColumn", () => {
     const other = new Error("D1_ERROR: network connection lost");
     const columns: string[] = [];
     await expect(
-      withRunColumn(async (column) => {
-        columns.push(column);
-        throw other;
-      }),
+      withRunColumn((column) =>
+        promiseOf(() => {
+          columns.push(column);
+          throw other;
+        }),
+      ),
     ).rejects.toBe(other);
     expect(columns).toEqual(["run"]);
   });

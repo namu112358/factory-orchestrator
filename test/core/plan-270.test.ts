@@ -61,6 +61,8 @@ const pull = (o: Partial<ObservedPull> = {}): ObservedPull => ({
   reopenedAt: null,
   conflictPending: false,
   queueFailed: false,
+  queueLeft: false,
+  behind: false,
   ...o,
 });
 
@@ -191,7 +193,7 @@ describe("列のチェックの読み（readChecks。今あるチェックの答
     assert.deepEqual(DEFAULT_NAMING.queueFailedTitles, [FAILED]);
   });
 
-  it("observe: チェックの答えを読んだときだけ入れる（読まなければ false）。落ちたと分かっていれば衝突は読まない", () => {
+  it("observe: チェックの答えを読んだときだけ入れる（読まなければ false）。列で落ちても、チェックが通っていれば衝突を読む（Issue #460）", () => {
     const issue = { number: ISSUE, state: "open", labels: [], assignees: [] };
     const pulls = [
       {
@@ -204,7 +206,8 @@ describe("列のチェックの読み（readChecks。今あるチェックの答
     ];
     const read = observe({ issue, pulls, checks: checkRuns(FAILED), reviews: [] });
     assert.equal(read?.pull?.queueFailed, true);
-    assert.equal(needsConflictRead(read?.pull ?? null), false);
+    assert.equal(read?.pull?.queueLeft, true);
+    assert.equal(needsConflictRead(read?.pull ?? null), true);
     assert.equal(observe({ issue, pulls })?.pull?.queueFailed, false);
   });
 });

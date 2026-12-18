@@ -1,10 +1,11 @@
 name: CI
 
-# 型チェック・テスト・整形・lint と、PR の題の形を確かめる。秘密の値は使わない。
+# 型チェック・テスト・整形・lint を確かめる。秘密の値は使わない。
+# PR の題の形は pr-title.yml が確かめる。edited で流すと、Mergify が列の試しの PR の本文を書き換えるたびに check が
+# 流れ直し、合格で落ち着かずに列の時間切れ（10 分）に掛かるため、ここでは edited で流さない（Issue #467）
 on:
   pull_request:
-    # 題を直したら確かめ直す（edited）
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
   push:
     branches: [main]
 
@@ -51,11 +52,3 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             $gitleaks git . --no-banner --redact --log-opts="-m --first-parent -1"
           fi
-      # release-please は、squash の commit の題（= PR の題）がこの形のものしか版と変更履歴に入れない。
-      # 最後に置く（題が違っても、ほかの確かめの結果は出す）
-      # Mergify の列の試しの PR と release-please の版の PR は、題をそれぞれが付ける。見分けは題でなく頭のブランチでする
-      - name: PR の題の形を確かめる
-        if: github.event_name == 'pull_request' && !startsWith(github.head_ref, 'mergify/merge-queue/') && !startsWith(github.head_ref, 'release-please--')
-        env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-        run: node --experimental-strip-types --no-warnings scripts/check-pr-title.ts

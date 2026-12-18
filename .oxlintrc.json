@@ -97,9 +97,16 @@
     "complexity": ["error", { "max": 15 }],
     "max-depth": ["error", { "max": 3 }],
     "max-params": ["error", { "max": 4 }],
-    "max-nested-callbacks": ["error", { "max": 4 }]
+    "max-nested-callbacks": ["error", { "max": 4 }],
+    "require-unicode-regexp": "error",
+    "require-await": "error"
   },
   "overrides": [
+    // .claude/ のフックは試しに使っている仕組みのファイルで、この直しでは変えない
+    {
+      "files": [".claude/**"],
+      "rules": { "require-unicode-regexp": "off", "require-await": "off" }
+    },
     {
       "files": ["src/*/core/**/*.ts"],
       "rules": {
@@ -281,12 +288,12 @@
     {
       "files": ["src/director/director.ts"],
       "rules": {
-        "max-lines": ["error", { "max": 2950, "skipBlankLines": true, "skipComments": true }],
+        "max-lines": ["error", { "max": 2364, "skipBlankLines": true, "skipComments": true }],
         "max-lines-per-function": [
           "error",
-          { "max": 270, "skipBlankLines": true, "skipComments": true }
+          { "max": 267, "skipBlankLines": true, "skipComments": true }
         ],
-        "complexity": ["error", { "max": 47 }],
+        "complexity": ["error", { "max": 27 }],
         "max-depth": ["error", { "max": 4 }],
         "max-params": ["error", { "max": 8 }]
       }

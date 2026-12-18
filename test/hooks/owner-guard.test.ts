@@ -9,6 +9,7 @@ import { after, before, describe, it } from "node:test";
 
 // @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
 import { decide, DENY_REASON, isOutward, ownerBody } from "../../.claude/hooks/owner-guard.mjs";
+import { promiseOf } from "../../src/flow/core/promise.ts";
 
 const HOOK = join(import.meta.dirname, "..", "..", ".claude", "hooks", "owner-guard.mjs");
 const KEY = "test-claim-key-not-real";
@@ -177,10 +178,11 @@ describe("フックの判定（偽の係を関数で渡す）", () => {
   const env = { FACTORY_WORKER_URL: "http://factory.invalid/", FACTORY_CLAIM_KEY: KEY };
   const answering = (owner: string) => {
     const calls: { url: string; init: { headers: Record<string, string>; body: string } }[] = [];
-    const send = async (url: string, init: (typeof calls)[number]["init"]) => {
-      calls.push({ url, init });
-      return { ok: true, status: 200, json: async () => ({ owner }) };
-    };
+    const send = (url: string, init: (typeof calls)[number]["init"]) =>
+      promiseOf(() => {
+        calls.push({ url, init });
+        return { ok: true, status: 200, json: () => Promise.resolve({ owner }) };
+      });
     return { calls, send };
   };
 
@@ -227,18 +229,17 @@ describe("フックの判定（偽の係を関数で渡す）", () => {
 
   it("係が落ちている・4xx/5xx・答えの形が違うときは通し、その旨を note に残す（鍵は出さない）", async () => {
     const sends = [
-      async () => {
-        throw new TypeError("fetch failed");
-      },
-      async () => ({ ok: false, status: 503, json: async () => ({}) }),
-      async () => ({ ok: true, status: 200, json: async () => ({ owner: "maybe" }) }),
+      () => Promise.reject(new TypeError("fetch failed")),
+      () => Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve({}) }),
+      () =>
+        Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ owner: "maybe" }) }),
     ];
     for (const send of sends) {
       const r = await decide(bash("git push"), { env, send });
       assert.equal(r.decision, "pass");
       assert.equal(r.asked, true);
-      assert.match(r.note, /通します/);
-      assert.doesNotMatch(r.note, new RegExp(KEY));
+      assert.match(r.note, /通します/u);
+      assert.doesNotMatch(r.note, new RegExp(KEY, "u"));
     }
   });
 });
@@ -266,7 +267,7 @@ describe("フックをプロセスとして動かす（偽の係を HTTP で立�
         },
       });
       assert.equal(r.err.trim(), DENY_REASON);
-      assert.doesNotMatch(r.out + r.err, new RegExp(KEY));
+      assert.doesNotMatch(r.out + r.err, new RegExp(KEY, "u"));
     }
     const last = factory.seen.at(-1);
     assert.equal(last?.path, "/owner");
@@ -333,7 +334,7 @@ describe("フックをプロセスとして動かす（偽の係を HTTP で立�
     assert.equal(down.code, 0);
     assert.equal(down.out, "");
     assert.equal(down.err.trim().split("\n").length, 1);
-    assert.match(down.err, /owner-guard: .*通します/);
+    assert.match(down.err, /owner-guard: .*通します/u);
 
     const refusing = fakeFactory({ "old-session": "stale" }, { status: 401 });
     const refusingUrl = await refusing.start();
@@ -343,8 +344,8 @@ describe("フックをプロセスとして動かす（偽の係を HTTP で立�
         FACTORY_CLAIM_KEY: KEY,
       });
       assert.equal(r.code, 0);
-      assert.match(r.err, /401/);
-      assert.doesNotMatch(r.err, new RegExp(KEY));
+      assert.match(r.err, /401/u);
+      assert.doesNotMatch(r.err, new RegExp(KEY, "u"));
     } finally {
       await refusing.stop();
     }
@@ -360,7 +361,7 @@ describe("フックをプロセスとして動かす（偽の係を HTTP で立�
       });
       assert.equal(r.code, 0);
       assert.equal(r.out, "");
-      assert.match(r.err, /遅い/);
+      assert.match(r.err, /遅い/u);
       assert.ok(r.ms < 4_500, `${r.ms} ms`);
     } finally {
       await slow.stop();
