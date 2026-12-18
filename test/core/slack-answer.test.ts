@@ -2,13 +2,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { HUMAN_REASONS } from "../../src/flow/core/types.ts";
 import { parseQuestions, questionMark } from "../../src/slack/core/questions.ts";
 import {
   type ActionButton,
   ANSWER_ACTION_ID,
   type DmInput,
   isSlackContinue,
-  parseAnswerValue,
 } from "../../src/slack/core/slack-action.ts";
 import {
   ANSWER_CALLBACK_ID,
@@ -391,25 +391,11 @@ describe("dmBlocks の「答える」のボタン", () => {
         : [],
     );
 
-  it("答え待ちの DM には、問いのコメントの番号を value に入れた「答える」を「答えた・続ける」の隣に置く", () => {
-    const [button, ...rest] = answerButtons(base);
-    assert.equal(rest.length, 0);
-    assert.equal(button?.text.text, "答える");
-    assert.deepEqual(parseAnswerValue(button?.value ?? ""), {
-      issue: 12,
-      entry: "e-12",
-      comment: 99,
-    });
-    const actions = dmBlocks(base).find((b) => b.type === "actions");
-    const labels = actions?.type === "actions" ? actions.elements.map((e) => e.text.text) : [];
-    assert.deepEqual(labels.slice(0, 2), ["答える", "答えた・続ける"]);
-    const { commentId: _c, ...noComment } = base;
-    assert.equal(parseAnswerValue(answerButtons(noComment)[0]?.value ?? "")?.comment, null);
-  });
-
-  it("答え待ちでない DM・入りの id が無いときは「答える」が無い", () => {
-    assert.deepEqual(answerButtons({ ...base, reason: "help" }), []);
-    const { entry: _e, ...noEntry } = base;
-    assert.deepEqual(answerButtons(noEntry), []);
+  it("どの理由の DM（再通知も）にも「答える」を出さない", () => {
+    for (const reason of HUMAN_REASONS) {
+      for (const remind of [false, true]) {
+        assert.deepEqual(answerButtons({ ...base, reason, pr: 34, remind }), []);
+      }
+    }
   });
 });
