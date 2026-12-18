@@ -1,4 +1,5 @@
 import type { RunEndKind } from "../d1/core/runs.ts";
+import type { RestNoticeRecord } from "../dispatch/account-rest-store.ts";
 import type { PreReview } from "../dispatch/core/prereview.ts";
 import type { Action, DoneOutcome, HumanReason, Job, Turn, Work } from "../flow/core/types.ts";
 import type { CheckFact, PullFact, ReviewFact } from "../github/core/pulls.ts";
@@ -147,15 +148,7 @@ export type OutboxRecord =
       reason: HumanReason;
       at: number;
     }
-  | {
-      /**
-       * 影の間に、持ち主の口のアカウントがどれも休みになった、送らなかった知らせ（D1 の slack_notices に
-       * kind rest・issue NULL・skipped で残す）。live のときは積まない（知らせは rest_notices から送り、結果はキューの受け手が残す）
-       */
-      kind: "rest-notice";
-      id: string;
-      at: number;
-    }
+  | RestNoticeRecord
   | {
       /**
        * Approve 待ちに入った（D1 の approval_waits に 1 行を作る）。from: 入る前の番（outside か、期限切れの人の番から戻した human）。

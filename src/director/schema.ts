@@ -1,4 +1,5 @@
 import { SQL_USAGE_TABLE, type SqlExec } from "../d1/sql-meter.ts";
+import { initAccountRestTables } from "../dispatch/account-rest-store.ts";
 
 const FIRST_TABLES = `
       CREATE TABLE IF NOT EXISTS deliveries (
@@ -176,30 +177,6 @@ const LATE_TABLES = `
         rows INTEGER NOT NULL,
         records INTEGER NOT NULL DEFAULT 0
       );
-      -- 回を起動した口（Issue #308）。起動できた回ごとに 1 行。owner・account: 口の持ち主（小文字のログイン名。既定の口は ''）と
-      -- アカウントの名前（account を書いていない口は NULL）・fired_at: 起動した時刻・result: claimed（取る知らせが来た）・
-      -- unclaimed（取る知らせが来ないまま期限切れ）・NULL（まだ分からない）。RUN_PORTS_KEEP_MS より古い行は、足すたびに消す
-      CREATE TABLE IF NOT EXISTS run_ports (
-        issue INTEGER NOT NULL,
-        run INTEGER NOT NULL,
-        port TEXT NOT NULL,
-        owner TEXT NOT NULL,
-        account TEXT,
-        fired_at INTEGER NOT NULL,
-        result TEXT,
-        PRIMARY KEY (issue, run)
-      );
-      CREATE INDEX IF NOT EXISTS run_ports_account ON run_ports (owner, account, fired_at);
-      -- アカウントの休み（Issue #308。core/account-rest.ts）。使用量の上限で休んだとみなしたアカウントごとに 1 行。
-      -- 口ごとの起動の上限（429）の fire_ports とは、理由も解け方も違うので混ぜない。owner: 口の持ち主（既定の口は ''）・
-      -- until: 休みの終わりの時刻（過ぎたら試す。試した回で取る知らせが来たら行を消す）・since: 休みにした時刻
-      CREATE TABLE IF NOT EXISTS account_rests (
-        owner TEXT NOT NULL,
-        account TEXT NOT NULL,
-        until INTEGER NOT NULL,
-        since INTEGER NOT NULL,
-        PRIMARY KEY (owner, account)
-      );
       -- Axiom へ流した数（Issue #320。1 行だけ。docs/runbooks/axiom.md）。受け口がキューに入れた件・受け手が送れた件・受け手が諦めた件・
       -- 1 件の記録だけで上限を超えて入れなかった記録・キューに入れられなかった件。D1 に書かず、ここに持つ（D1 の書き込みを増やさない）
       CREATE TABLE IF NOT EXISTS axiom_counts (
@@ -210,16 +187,6 @@ const LATE_TABLES = `
         too_large INTEGER NOT NULL DEFAULT 0,
         enqueue_failed INTEGER NOT NULL DEFAULT 0
       );
-      -- 持ち主の口のアカウントがどれも休みになった「ひと続き」と、その知らせ（Issue #326。core/account-rest.ts の allAccountsResting）。
-      -- 持ち主ごとに 1 行。owner: account_rests と同じ（既定の口は ''）・since: 全部休みに入った時刻・id: 知らせの ID
-      -- （restNoticeId）・queued: 知らせをキューに渡したら 1（影では送らない記録を積んで 1）。どれかの休みが解けたら行を消す
-      CREATE TABLE IF NOT EXISTS rest_notices (
-        owner TEXT PRIMARY KEY,
-        since INTEGER NOT NULL,
-        id TEXT NOT NULL,
-        until INTEGER NOT NULL,
-        queued INTEGER NOT NULL
-      );
     `;
 
 export function initDirectorSchema(sql: SqlExec): void {
@@ -227,6 +194,7 @@ export function initDirectorSchema(sql: SqlExec): void {
   // director_meta）は、作らず、読み書きもしない（今ある表は残る。落とすマイグレーションは別にする）
   sql.exec(SQL_USAGE_TABLE);
   sql.exec(FIRST_TABLES);
+  initAccountRestTables(sql);
   addColumns(sql);
   sql.exec(LATE_TABLES);
 }
