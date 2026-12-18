@@ -322,9 +322,9 @@ export function revisionRun(
 }
 
 /** 見出し（`#` で始まる行） */
-const HEADING = /^#{1,6}\s+(.*)$/;
+const HEADING = /^#{1,6}\s+(.*)$/u;
 /** 上の段の項目（字下げの無い `- `・`* `・`1. `） */
-const ITEM = /^(?:[-*]|\d+\.)\s+\S/;
+const ITEM = /^(?:[-*]|\d+\.)\s+\S/u;
 
 /** 見出しの下の、上の段の項目の数（次の見出し・HTML のコメントまで） */
 function itemsUnder(lines: readonly string[], heading: RegExp): number | null {
@@ -341,11 +341,11 @@ function itemsUnder(lines: readonly string[], heading: RegExp): number | null {
   return n;
 }
 
-const NONBLOCKING = /^non[- ]?blocking\b/i;
-const BLOCKING = /^blocking\b/i;
+const NONBLOCKING = /^non[- ]?blocking\b/iu;
+const BLOCKING = /^blocking\b/iu;
 /** 頭の引用（`> `）の 1 行めの印 */
 const CLEAR = /^(?:✅|ℹ️|ℹ)/u;
-const IMPORTANT = /^\[!(?:IMPORTANT|CAUTION|WARNING)\]/i;
+const IMPORTANT = /^\[!(?:IMPORTANT|CAUTION|WARNING)\]/iu;
 
 /**
  * Pullfrog のレビューの本文から、止める指摘と止めない指摘の件数を数える（本文は残さない）。
@@ -360,12 +360,12 @@ const IMPORTANT = /^\[!(?:IMPORTANT|CAUTION|WARNING)\]/i;
 export function countFindings(body: unknown): Findings {
   const unreadable: Findings = { blocking: null, nonblocking: null, parsed: 0 };
   if (typeof body !== "string") return unreadable;
-  const lines = body.replaceAll(/\r\n?/g, "\n").split("\n");
+  const lines = body.replaceAll(/\r\n?/gu, "\n").split("\n");
   const first = lines.findIndex((line) => line.trim() !== "");
   if (first === -1) return unreadable;
   const quote: string[] = [];
   for (const line of lines.slice(first)) {
-    const text = /^>\s?(.*)$/.exec(line.trim())?.[1];
+    const text = /^>\s?(.*)$/u.exec(line.trim())?.[1];
     if (text === undefined) break;
     quote.push(text.trim());
   }

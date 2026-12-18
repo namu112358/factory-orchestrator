@@ -17,7 +17,7 @@ export const titleProblem = (
   sections: readonly Section[],
   scopes: readonly Scope[],
 ): string | undefined => {
-  const m = /^([a-z]+)(?:\(([^()\s][^()]*)\))?!?: (\S.*)$/.exec(title);
+  const m = /^([a-z]+)(?:\(([^()\s][^()]*)\))?!?: (\S.*)$/u.exec(title);
   if (m === null) return "題が `<種類>(<scope>): <題>` の形でない";
   const [, type, scope] = m;
   const section = sections.find((s) => s.type === type);

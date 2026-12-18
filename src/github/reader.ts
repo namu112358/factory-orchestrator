@@ -60,7 +60,7 @@ export class GithubReader {
         response.status,
       );
     }
-    const next = /<([^>]+)>;\s*rel="next"/.exec(response.headers.get("link") ?? "")?.[1] ?? null;
+    const next = /<([^>]+)>;\s*rel="next"/u.exec(response.headers.get("link") ?? "")?.[1] ?? null;
     return { json: await response.json(), next };
   }
 }

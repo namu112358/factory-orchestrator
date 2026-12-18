@@ -266,14 +266,14 @@ describe("出すものの守り", () => {
 
   for (const key of ["session_id", "ccr_session_id", "owner", "login", "host", "Session_Id"]) {
     it(`禁止のキー ${key} を断る`, () => {
-      assert.throws(() => assertSafe({ issues: [{ issue: 1, [key]: "x" }] }, []), /出さないキー/);
+      assert.throws(() => assertSafe({ issues: [{ issue: 1, [key]: "x" }] }, []), /出さないキー/u);
     });
   }
 
   it("ログイン名の値を断る（大文字小文字を問わない・文の中でも）", () => {
-    assert.throws(() => assertSafe({ title: "Someone の確認" }, ["someone"]), /ログイン名/);
-    assert.throws(() => assertSafe([{ a: ["x", "SOMEONE"] }], ["someone"]), /ログイン名/);
-    assert.throws(() => assertSafe({ waits: { someone: 1 } }, ["someone"]), /ログイン名/);
+    assert.throws(() => assertSafe({ title: "Someone の確認" }, ["someone"]), /ログイン名/u);
+    assert.throws(() => assertSafe([{ a: ["x", "SOMEONE"] }], ["someone"]), /ログイン名/u);
+    assert.throws(() => assertSafe({ waits: { someone: 1 } }, ["someone"]), /ログイン名/u);
   });
 
   it("ログイン名を含む別の語は断らない", () => {
@@ -283,7 +283,7 @@ describe("出すものの守り", () => {
   it("許した値と違う、リポジトリの持ち主を含む文は断る", () => {
     assert.throws(
       () => assertSafe({ title: "test-owner/other" }, ["test-owner"], [REPO]),
-      /ログイン名/,
+      /ログイン名/u,
     );
   });
 });
@@ -335,24 +335,24 @@ describe("引数", () => {
     " owner/name",
   ]) {
     it(`--repository の形が合わない値 ${JSON.stringify(bad)} を断る`, () => {
-      assert.throws(() => parseArgs(["--repository", bad, "--out", "o"], NOW), /--repository/);
+      assert.throws(() => parseArgs(["--repository", bad, "--out", "o"], NOW), /--repository/u);
     });
   }
 
   it("--repository・--out が無い・知らない引数・読めない --since を断る", () => {
-    assert.throws(() => parseArgs(["--out", "o"], NOW), /--repository が要る/);
-    assert.throws(() => parseArgs(["--repository", "a/b"], NOW), /--out が要る/);
+    assert.throws(() => parseArgs(["--out", "o"], NOW), /--repository が要る/u);
+    assert.throws(() => parseArgs(["--repository", "a/b"], NOW), /--out が要る/u);
     assert.throws(
       () => parseArgs(["--repository", "a/b", "--out", "o", "--x"], NOW),
-      /知らない引数/,
+      /知らない引数/u,
     );
     assert.throws(
       () => parseArgs(["--repository", "a/b", "--out", "o", "--since", "昨日"], NOW),
-      /--since/,
+      /--since/u,
     );
     assert.throws(
       () => parseArgs(["--repository", "a/b", "--out", "o", "--database", "a b"], NOW),
-      /--database/,
+      /--database/u,
     );
   });
 });
@@ -379,8 +379,8 @@ describe("問い合わせ", () => {
       for (const col of ["session_id", "ccr_session_id", "owner", "attributes", "*"]) {
         assert.ok(!select.has(col), `${f} が ${col} を選ぶ`);
       }
-      assert.match(s, /WHERE repository='__REPOSITORY__'/);
-      assert.match(s, />=__SINCE__/);
+      assert.match(s, /WHERE repository='__REPOSITORY__'/u);
+      assert.match(s, />=__SINCE__/u);
     });
 
     it(`${f} の仮の文字を置き換える`, () => {
@@ -392,9 +392,9 @@ describe("問い合わせ", () => {
   }
 
   it("置き換えで形の合わないリポジトリと期間を断る", () => {
-    assert.throws(() => renderQuery("x", "a/b'", 0), /リポジトリ/);
-    assert.throws(() => renderQuery("x", "a/b", -1), /期間/);
-    assert.throws(() => renderQuery("__OTHER__", "a/b", 0), /仮の文字/);
+    assert.throws(() => renderQuery("x", "a/b'", 0), /リポジトリ/u);
+    assert.throws(() => renderQuery("x", "a/b", -1), /期間/u);
+    assert.throws(() => renderQuery("__OTHER__", "a/b", 0), /仮の文字/u);
   });
 });
 
@@ -405,8 +405,8 @@ describe("wrangler の出力と行", () => {
       { results: [], success: true },
     ]);
     assert.deepEqual(rowsOfWranglerJson(out), [{ at: 1, api_calls: 2 }]);
-    assert.throws(() => rowsOfWranglerJson("error"), /JSON/);
-    assert.throws(() => rowsOfWranglerJson("[{}]"), /results/);
+    assert.throws(() => rowsOfWranglerJson("error"), /JSON/u);
+    assert.throws(() => rowsOfWranglerJson("[{}]"), /results/u);
   });
 
   it("行の型を確かめる", () => {
@@ -428,7 +428,7 @@ describe("wrangler の出力と行", () => {
     );
     assert.throws(
       () => toFireRow({ issue: "1", job: "x", result: "fired", http_status: null, called_at: 1 }),
-      /issue/,
+      /issue/u,
     );
   });
 });

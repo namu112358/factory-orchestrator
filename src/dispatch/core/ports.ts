@@ -25,7 +25,7 @@ type PortSlot = { index: number; port: RoutinePort; account?: string };
  * 設定で付ける短い名前（実物のアカウント名ではない）。
  * 同じ名前の口は、起動の回数をアカウントの段（FIRE_LIMIT_PER_ACCOUNT）で合わせて数える
  */
-const ACCOUNT_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
+const ACCOUNT_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/u;
 
 /** 直しとレビューの起こし直しは、実装と同じブランチと権限を使うので implement から分けない */
 export type PortKind = "refine" | "implement";
@@ -72,7 +72,7 @@ export function formatPort(ref: PortRef): string {
 
 /** formatPort の逆。形の合わない名前は null */
 export function parsePort(name: string): PortRef | null {
-  const m = /^(?:default|login:([^#/]+))(?:\/(refine|implement))?(?:#([2-9]|[1-9][0-9]))?$/.exec(
+  const m = /^(?:default|login:([^#/]+))(?:\/(refine|implement))?(?:#([2-9]|[1-9][0-9]))?$/u.exec(
     name,
   );
   if (!m) return null;
@@ -89,7 +89,7 @@ export const portsVarName = (name: string): string =>
 
 /** `DEV_A` → `dev-a`。GitHub のログイン名に `_` は使えないので、`-` と `_` の入れ替えで重ならない */
 export function loginOfVarSuffix(suffix: string): string | null {
-  if (!/^[A-Z0-9_]+$/.test(suffix)) return null;
+  if (!/^[A-Z0-9_]+$/u.test(suffix)) return null;
   const who = login(suffix.toLowerCase().replaceAll("_", "-"));
   return who === null ? null : loginKey(who);
 }
@@ -238,7 +238,7 @@ export function parsePortBook(vars: PortVars): { book: PortBook; problems: strin
   const perOwnerRaw = (vars.perOwner ?? "").trim();
   let limit = DEFAULT_PORTS_PER_OWNER;
   if (perOwnerRaw !== "") {
-    if (/^[1-9][0-9]?$/.test(perOwnerRaw)) limit = Number(perOwnerRaw);
+    if (/^[1-9][0-9]?$/u.test(perOwnerRaw)) limit = Number(perOwnerRaw);
     else
       problems.push(
         `FIRE_PORTS_PER_OWNER が合いません。既定（${DEFAULT_PORTS_PER_OWNER}）を使います`,
@@ -481,7 +481,7 @@ export type LimitVars = {
 const count = (raw: string | undefined): number | null | undefined => {
   const v = (raw ?? "").trim();
   if (v === "") return undefined;
-  return /^[1-9][0-9]{0,3}$/.test(v) ? Number(v) : null;
+  return /^[1-9][0-9]{0,3}$/u.test(v) ? Number(v) : null;
 };
 
 /** 1 から 9999 の整数だけ。合わない値は使わず既定にする */

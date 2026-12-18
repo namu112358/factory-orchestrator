@@ -3235,7 +3235,7 @@ function newToken(): string {
   return btoa(String.fromCodePoint(...bytes))
     .replaceAll("+", "-")
     .replaceAll("/", "_")
-    .replace(/=+$/, "");
+    .replace(/=+$/u, "");
 }
 
 async function sha256(text: string): Promise<ArrayBuffer> {

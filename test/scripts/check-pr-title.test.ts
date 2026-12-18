@@ -86,21 +86,21 @@ describe("releaseScopes", () => {
   it("絵文字は 1 つ（異体字セレクタ付きも可）。無い・2 つ・字・重なり・「その他」の絵文字は止まる", () => {
     assert.equal(releaseScopes({ scopes: [one("a", "甲", "🗄️")] })[0]!.emoji, "🗄️");
     for (const emoji of ["", "🧭🧭", "A", "指", OTHER_EMOJI])
-      assert.throws(() => releaseScopes({ scopes: [one("a", "甲", emoji)] }), /emoji/, emoji);
+      assert.throws(() => releaseScopes({ scopes: [one("a", "甲", emoji)] }), /emoji/u, emoji);
     assert.throws(
       () => releaseScopes({ scopes: [one("a", "甲", "📥"), one("b", "乙", "📥")] }),
-      /emoji が重なる/,
+      /emoji が重なる/u,
     );
   });
 
   it("scope・見出しの重なり・「その他」・ASCII でない scope・paths の無いものは止まる", () => {
     assert.throws(
       () => releaseScopes({ scopes: [one("a", "甲", "📥"), one("a", "乙", "📤")] }),
-      /scope が重なる/,
+      /scope が重なる/u,
     );
     assert.throws(
       () => releaseScopes({ scopes: [one("a", "甲", "📥"), one("b", "甲", "📤")] }),
-      /heading が重なる/,
+      /heading が重なる/u,
     );
     assert.throws(() => releaseScopes({ scopes: [one("a", OTHER_HEADING)] }));
     assert.throws(() => releaseScopes({ scopes: [one("指揮", "指揮")] }));
@@ -192,12 +192,12 @@ describe("titleProblem", () => {
 
   it("scope の無い feat・fix は落とす", () => {
     for (const title of ["feat: 題", "fix: 題", "feat!: 題"])
-      assert.match(problem(title) ?? "", /変更履歴に出るので、scope を/, title);
+      assert.match(problem(title) ?? "", /変更履歴に出るので、scope を/u, title);
   });
 
   it("一覧に無い scope は、種類が変更履歴に出なくても落とす", () => {
-    assert.match(problem("feat(deps): 題") ?? "", /scope `deps` は release-scopes\.json に無い/);
-    assert.match(problem("chore(deps): 題") ?? "", /scope `deps` は release-scopes\.json に無い/);
+    assert.match(problem("feat(deps): 題") ?? "", /scope `deps` は release-scopes\.json に無い/u);
+    assert.match(problem("chore(deps): 題") ?? "", /scope `deps` は release-scopes\.json に無い/u);
   });
 
   it("形の違う題・設定に無い種類は落とす", () => {
@@ -211,8 +211,8 @@ describe("titleProblem", () => {
       " feat: 題",
       "[WIP] feat: 題",
     ])
-      assert.match(problem(title) ?? "", /形でない/, title);
-    assert.match(problem("wip: 題") ?? "", /`wip` は release-please-config\.json に無い/);
+      assert.match(problem(title) ?? "", /形でない/u, title);
+    assert.match(problem("wip: 題") ?? "", /`wip` は release-please-config\.json に無い/u);
   });
 });
 
@@ -233,11 +233,11 @@ describe("道具として流す", () => {
     assert.equal(run("feat(director): 題").status, 0);
     const r = run("手順を足す");
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /形でない.*: "手順を足す"/);
-    assert.match(r.stderr, /種類: feat, fix, /);
-    assert.match(r.stderr, /scope が要る種類: feat, fix, perf, revert/);
-    assert.match(r.stderr, /\n {2}director（指揮）: .*src\/director\/\*\*/);
-    assert.match(run("feat: 題").stderr, /\n {2}hooks（フック）: .*\.claude\/hooks\//);
+    assert.match(r.stderr, /形でない.*: "手順を足す"/u);
+    assert.match(r.stderr, /種類: feat, fix, /u);
+    assert.match(r.stderr, /scope が要る種類: feat, fix, perf, revert/u);
+    assert.match(r.stderr, /\n {2}director（指揮）: .*src\/director\/\*\*/u);
+    assert.match(run("feat: 題").stderr, /\n {2}hooks（フック）: .*\.claude\/hooks\//u);
   });
 });
 
@@ -249,31 +249,31 @@ describe("pr-title.yml と ci.yml", () => {
   const job = workflow.slice(workflow.indexOf("\n  pr-title:\n"));
 
   it("ジョブの名前が、係と Mergify の読む題の検査のチェックの名前", () => {
-    assert.match(job, new RegExp(`\\n {4}name: ${TITLE_CHECK_NAME}\\n`));
+    assert.match(job, new RegExp(`\\n {4}name: ${TITLE_CHECK_NAME}\\n`, "u"));
   });
 
   it("題を環境変数で渡して確かめる（題を run の字に埋め込まない）", () => {
-    assert.match(job, /\n {10}PR_TITLE: \$\{\{ github\.event\.pull_request\.title \}\}\n/);
-    assert.match(job, /\n {8}run: node .*scripts\/check-pr-title\.ts\n/);
-    assert.equal(workflow.match(/pull_request\.title/g)?.length, 1);
+    assert.match(job, /\n {10}PR_TITLE: \$\{\{ github\.event\.pull_request\.title \}\}\n/u);
+    assert.match(job, /\n {8}run: node .*scripts\/check-pr-title\.ts\n/u);
+    assert.equal(workflow.match(/pull_request\.title/gu)?.length, 1);
   });
 
   it("Mergify の列の試しの PR（頭のブランチが mergify/merge-queue/）と release-please の版の PR（release-please--）では、題を確かめない", () => {
     assert.match(
       job,
-      /\n {4}if: \$\{\{ !startsWith\(github\.head_ref, 'mergify\/merge-queue\/'\) && !startsWith\(github\.head_ref, 'release-please--'\) \}\}\n/,
+      /\n {4}if: \$\{\{ !startsWith\(github\.head_ref, 'mergify\/merge-queue\/'\) && !startsWith\(github\.head_ref, 'release-please--'\) \}\}\n/u,
     );
   });
 
   it("題を直したら確かめ直し、頭の commit ごとにも確かめる", () => {
     assert.match(
       workflow,
-      /\n {2}pull_request:\n {4}types: \[opened, synchronize, reopened, edited\]\n/,
+      /\n {2}pull_request:\n {4}types: \[opened, synchronize, reopened, edited\]\n/u,
     );
   });
 
   it("ci.yml は本文の書き換え（edited）で流れ直さず、題を確かめない（列の試しの PR で check が落ち着かなくなる。Issue #467）", () => {
-    assert.match(ci, /\n {2}pull_request:\n {4}types: \[opened, synchronize, reopened\]\n/);
-    assert.doesNotMatch(ci, /check-pr-title/);
+    assert.match(ci, /\n {2}pull_request:\n {4}types: \[opened, synchronize, reopened\]\n/u);
+    assert.doesNotMatch(ci, /check-pr-title/u);
   });
 });

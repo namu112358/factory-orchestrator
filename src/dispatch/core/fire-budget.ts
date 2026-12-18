@@ -42,7 +42,7 @@ export type FireBudgetVars = {
 const whole = (raw: string | undefined): number | null | undefined => {
   const v = (raw ?? "").trim();
   if (v === "") return undefined;
-  return /^(0|[1-9][0-9]{0,3})$/.test(v) ? Number(v) : null;
+  return /^(0|[1-9][0-9]{0,3})$/u.test(v) ? Number(v) : null;
 };
 
 /**

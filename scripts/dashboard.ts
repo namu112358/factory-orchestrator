@@ -111,7 +111,7 @@ export const UNKNOWN_PHASE = "(unknown)";
 
 const HOUR_MS = 60 * 60 * 1000;
 
-export const REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+export const REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 
 /** 出さないキー（人やセッション・ホストに結びつく） */
 export const FORBIDDEN_KEYS = [
@@ -282,7 +282,7 @@ export const issuesNeedingTitles = (rows: Rows): number[] =>
 const tokens = (s: string): string[] =>
   s
     .toLowerCase()
-    .split(/[^a-z0-9-]+/)
+    .split(/[^a-z0-9-]+/u)
     .filter(Boolean);
 
 /**
@@ -335,7 +335,7 @@ const DAY_MS = 24 * HOUR_MS;
 
 /** ISO 8601 か UNIX 時刻のミリ秒 */
 export const parseSince = (value: string): number => {
-  const ms = /^\d+$/.test(value) ? Number(value) : Date.parse(value);
+  const ms = /^\d+$/u.test(value) ? Number(value) : Date.parse(value);
   if (!Number.isSafeInteger(ms) || ms < 0) throw new Error(`--since が読めない: ${value}`);
   return ms;
 };
@@ -395,7 +395,7 @@ export const parseArgs = (argv: readonly string[], now: number): Options => {
   if (!REPOSITORY_PATTERN.test(opts.repository))
     throw new Error(`--repository の形が合わない: ${opts.repository}`);
   if (opts.out === undefined) throw new Error("--out が要る");
-  if (!/^[A-Za-z0-9_-]+$/.test(opts.database!))
+  if (!/^[A-Za-z0-9_-]+$/u.test(opts.database!))
     throw new Error(`--database の形が合わない: ${opts.database}`);
   return opts as Options;
 };
@@ -406,7 +406,7 @@ export const renderQuery = (sql: string, repository: string, since: number): str
   if (!Number.isSafeInteger(since) || since < 0)
     throw new Error(`期間の始まりが合わない: ${since}`);
   const out = sql.replaceAll("__REPOSITORY__", repository).replaceAll("__SINCE__", String(since));
-  if (/__[A-Z]+__/.test(out)) throw new Error("置き換えていない仮の文字がある");
+  if (/__[A-Z]+__/u.test(out)) throw new Error("置き換えていない仮の文字がある");
   return out;
 };
 

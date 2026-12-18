@@ -64,7 +64,7 @@ describe("rewriteNotes", () => {
     ].join("\n");
     assert.match(
       rewrite(body),
-      /\| `feat` \| 足した \|  \|  \|\n\| 知らない節 \| 何か \|  \|  \|\n$/,
+      /\| `feat` \| 足した \|  \|  \|\n\| 知らない節 \| 何か \|  \|  \|\n$/u,
     );
   });
 
