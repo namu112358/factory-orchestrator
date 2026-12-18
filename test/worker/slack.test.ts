@@ -266,7 +266,7 @@ describe("人の番に入ったときの DM", () => {
     ]);
     expect(blocks[4]).toEqual({
       type: "actions",
-      elements: [expect.objectContaining({ action_id: "factory-continue" }), issueButton(101)],
+      elements: [issueButton(101)],
     });
     const id = box.notices[0].id;
     expect(await rows("id = ?", `${id}:U0AAAAAAA`)).toEqual([
