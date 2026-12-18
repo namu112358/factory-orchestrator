@@ -161,6 +161,51 @@ describe("指揮: 影", () => {
   });
 });
 
+describe("指揮: 送り待ちの印", () => {
+  /** flush を止めて、積んだときの印を読む */
+  const queued = async (f: Factory) =>
+    (
+      await runInDurableObject(f.stub, (_instance, state) =>
+        state.storage.sql
+          .exec<{ record: string; dispatched: number | null }>(
+            "SELECT record, dispatched FROM outbox ORDER BY seq",
+          )
+          .toArray(),
+      )
+    ).map((r) => ({
+      kind: (JSON.parse(r.record) as { kind: string }).kind,
+      dispatched: r.dispatched,
+    }));
+  const hold = (f: Factory) =>
+    patch(f, (instance) => {
+      instance.flush = () => Promise.resolve();
+    });
+
+  it("影でない「すること」だけを、まだ決めていない（NULL）で積む。ほかの記録は、積むときに送らない印（0）を付ける", async () => {
+    const f = await Factory.create("live");
+    await hold(f);
+    await label(f, 1035, GO);
+    await f.advance(2_000);
+
+    const records = await queued(f);
+    expect(records.filter((r) => r.kind === "action").length).toBeGreaterThan(0);
+    expect(records.filter((r) => r.kind !== "action").length).toBeGreaterThan(0);
+    for (const r of records)
+      expect(r).toEqual({ kind: r.kind, dispatched: r.kind === "action" ? null : 0 });
+  });
+
+  it("影のときは、「すること」も積むときに送らない印（0）を付ける", async () => {
+    const f = await Factory.create("shadow");
+    await hold(f);
+    await label(f, 1036, GO);
+    await f.advance(2_000);
+
+    const records = await queued(f);
+    expect(records.filter((r) => r.kind === "action").length).toBeGreaterThan(0);
+    expect(records.every((r) => r.dispatched === 0)).toBe(true);
+  });
+});
+
 describe("GET /state", () => {
   const getState = (key: string | null) =>
     exports.default.fetch("https://worker.example/state", {

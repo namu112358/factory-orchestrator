@@ -1,4 +1,5 @@
 import { DIRECTOR_NAME } from "../director/contract.ts";
+import { CONSULT_GUIDE } from "../flow/guides.ts";
 /**
  * Slack の「相談の文を出す」のボタン（docs/runbooks/slack.md）。受け口で押した人と古さを確かめ、貼る文を押した人にだけ見せる。
  * GitHub・D1 には書かず、キューにも積まない（何度押しても同じ文が出るだけ）
@@ -54,5 +55,5 @@ export async function handleConsultPayload(
     (await refusalOf(env, { user: press.user, issue: press.value.issue }, d)) ??
     (await staleness(press, env, d));
   if (refusal !== null) return reply(d, press, REFUSAL_TEXT[refusal]);
-  return reply(d, press, consultText(repository, press.value.issue));
+  return reply(d, press, consultText(repository, press.value.issue, CONSULT_GUIDE));
 }

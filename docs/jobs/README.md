@@ -1,6 +1,6 @@
 # Routine の仕事ごとの手順
 
-指揮（Worker）は、Routine を起動すると、`/claim` の答えの `job` で「この回の仕事」を渡します。Routine に貼る指示文（`docs/routine/prompt.md` の「指示文」の節）は、仕事の中身を持ちません。`job` に合う手順のファイル（このディレクトリの `<job>.md`）を読んで、それに従います。仕事を足すときは、指示文を貼り替えずに、ここにファイルを足します。
+指揮（Worker）は、Routine を起動すると、`/claim` の答えの `job` で「この回の仕事」を渡します。Routine に貼る指示文（`docs/routine/prompt.md` の「指示文」の節）は、仕事の中身を持ちません。`job` に合う手順（このディレクトリの `<job>.md`）を読んで、それに従います。手順の文は、Worker に束ねて `/claim` の答え（`guides`）で渡します（`src/flow/guides.ts`）。Routine は、仕事をするリポジトリの `docs/jobs/` を読みません。ここを直しても、配るまで Routine には届きません。仕事を足すときは、指示文を貼り替えずに、ここにファイルを足します。
 
 ## 仕事の一覧
 
@@ -10,7 +10,7 @@
 
 `implement` と `fix` は、commit の後・push の前に、差分を別の文脈のサブエージェントに見せます（[prereview.md](prereview.md)。Issue #68）。3 回続けて差し戻されたら、push せずに `blocked` で終えます。回数と結果は `/done` の任意の項目 `prereview` で知らせ、係は D1 の `routine_dones` の `prereview_*` の列に残します（項目が無い `/done` も、今までどおり受けます）。
 
-人が Slack の DM から自分のセッションで相談するときの手順は [consult.md](consult.md) です（係の回ではありません）。
+人が Slack の DM から自分のセッションで相談するときの手順は [consult.md](consult.md) です（係の回ではありません）。係が貼る文にそのまま入れるので、コードの囲み（` ``` `）を使いません。
 
 人に確かめることがあって `blocked` で終えるときは、確認事項のコメントを決まった形で書き、その番号を `/done` の任意の項目 `comment_id` で知らせます（[questions.md](questions.md)）。係は、その文を人の番の Slack の DM に出します。
 
@@ -88,4 +88,4 @@
 
 1. `src/flow/core/types.ts` の `JOBS` に足す。
 2. `src/flow/core/flow.json` の `jobs` に行を足し、その仕事が受ける終わり方の `ends[].jobs` に足す（新しい終わり方なら `DoneOutcome` と `ends` に足し、`migrations/` で `routine_dones` の CHECK を作り直す）。
-3. このディレクトリに `<job>.md` を足す。指示文は貼り替えない。
+3. このディレクトリに `<job>.md` を足し、`src/flow/guides.ts` に足す。指示文は貼り替えない。

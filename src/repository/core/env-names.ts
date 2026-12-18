@@ -257,6 +257,13 @@ export const ENV_NAMES: readonly EnvName[] = [
     need: "optional",
     use: "書く量を絞るしきい値",
   },
+  {
+    name: "INGEST_FORWARD_ALL_CHECKS",
+    kind: "var",
+    need: "optional",
+    use: "見直しが読まないチェックも指揮へ渡すか",
+    flag: true,
+  },
 ];
 
 export function envNameRow(name: string): EnvName | undefined {

@@ -13,6 +13,8 @@ import {
   OUTSIDE_DEADLINE_MS,
   START_DEADLINE_MS,
 } from "../../src/flow/core/rules.ts";
+import { JOBS } from "../../src/flow/core/types.ts";
+import { JOB_GUIDES } from "../../src/flow/guides.ts";
 import worker from "../../src/index.ts";
 import { clearRecords, Factory, MIN, type Mode, rows } from "./support/factory.ts";
 import { fires, GO, implemented, label, openPull, SHA } from "./support/plan-flow.ts";
@@ -71,6 +73,17 @@ async function claimToken(f: Factory, issue: number, run: number): Promise<strin
   return body.token;
 }
 
+describe("手順の文（/claim の guides）", () => {
+  it("どの仕事にも手順があり、手順が参照する同じディレクトリの手順も入っている", () => {
+    for (const job of JOBS) expect(JOB_GUIDES[`${job}.md`], job).toMatch(/^# /u);
+    for (const [name, text] of Object.entries(JOB_GUIDES)) {
+      for (const link of text.matchAll(/\]\(([a-z0-9-]+\.md)(?:#[^)]*)?\)/gu)) {
+        expect(Object.keys(JOB_GUIDES), `${name} → ${link[1]}`).toContain(link[1]);
+      }
+    }
+  });
+});
+
 describe("POST /claim", () => {
   it("2 つが同時に呼んでも、取れるのは 1 つだけ。取れた方に仕事の中身と合言葉を返す", async () => {
     const f = await seed(4001);
@@ -90,6 +103,7 @@ describe("POST /claim", () => {
       done_url: "https://worker.example/done",
     });
     expect(won[0].token).toMatch(/^[A-Za-z0-9_-]{43}$/u);
+    expect(won[0].guides).toEqual(JOB_GUIDES);
     await f.settle();
     const view = await f.planOf(4001);
     expect(view).toMatchObject({ phase: "implementing", turn: "ai", run: 1 });

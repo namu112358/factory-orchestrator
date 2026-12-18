@@ -1,4 +1,5 @@
 import { DIRECTOR_NAME } from "../director/contract.ts";
+import { JOB_GUIDES } from "../flow/guides.ts";
 import { checkKey, credential } from "../ingest/ingest.ts";
 import { reject, rejectJson } from "../ingest/rejection.ts";
 import { claimBranch } from "../repository/core/naming.ts";
@@ -28,6 +29,8 @@ const badInput = (raw: unknown) =>
  * 本文は `{ "issue": 7, "run": 2, "session_id": "<任意>" }`。session_id は routine_claims に残し、
  * OpenTelemetry の記録（otel_events.session_id）を Issue と回に結ぶのに使う。
  * 取れなくても 200（「何もせずに終える」を返す）。
+ * 取れたら、手順の文（`guides`。docs/jobs/ のファイル名 → 中身）も返す。Routine は、リポジトリの docs/jobs/ ではなく、これを読む。
+ * 仕事の手順は互いを参照するので、仕事ごとに絞らず全部を返す（Routine は答えをファイルに置き、要る手順だけを取り出して読む）。
  */
 export async function handleClaim(request: Request, env: Env): Promise<Response> {
   const keyFailure = await checkKey(env.ROUTINE_CLAIM_KEY, credential(request, CLAIM_KEY_HEADER));
@@ -48,6 +51,7 @@ export async function handleClaim(request: Request, env: Env): Promise<Response>
     base: naming.baseBranch,
     token: result.token,
     done_url: new URL("/done", request.url).href,
+    guides: JOB_GUIDES,
   });
 }
 

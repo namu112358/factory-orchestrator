@@ -1,27 +1,22 @@
 import { GITHUB_API_VERSION } from "../github/api.ts";
 import { fetchWriter } from "../github/writer.ts";
-import { repositoryOf } from "../repository/repository.ts";
-/**
- * Slack のボタン（「答えた・続ける」src/slack/slack-action.ts・「答える」src/slack/slack-answer.ts）の受け口と受け手が共に使うもの
- */
+/** Slack のボタンの受け口（src/slack/slack-action.ts・src/slack/slack-consult.ts）が共に使うもの */
 import { ephemeral, isIssuePerson, loginOfSlackId, type Refusal } from "./core/slack-action.ts";
 import { issueMeta, parseSlackUsers } from "./core/slack.ts";
 import type { NoticeDirector, SlackEnv } from "./slack.ts";
 
 /** Slack の答えの 3 秒に収めるため、受け口から外へ呼ぶ 1 回の上限は短くする */
 export const EDGE_TIMEOUT_MS = 800;
-export const CALL_TIMEOUT_MS = 30_000;
 
 export const REPOSITORY = /^[\w.-]+\/[\w.-]+$/u;
 
 export type SlackActionEnv = SlackEnv & { SLACK_SIGNING_SECRET?: string };
 
-/** テストで、偽の Slack・偽の GitHub・別の名前の指揮に差し替える。waitUntil が無ければ、後の仕事も待ってから答える */
+/** テストで、偽の Slack・偽の GitHub・別の名前の指揮に差し替える */
 export type SlackActionDeps = {
   fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   now: () => number;
   director?: NoticeDirector;
-  waitUntil?: (promise: Promise<unknown>) => void;
 };
 
 export const defaultDeps = (): SlackActionDeps => ({
@@ -29,10 +24,9 @@ export const defaultDeps = (): SlackActionDeps => ({
   now: Date.now,
 });
 
-export const githubApi = (env: SlackActionEnv): string =>
-  env.GITHUB_API_URL || "https://api.github.com";
+const githubApi = (env: SlackActionEnv): string => env.GITHUB_API_URL || "https://api.github.com";
 
-export const githubHeaders = (token: string) => ({
+const githubHeaders = (token: string) => ({
   accept: "application/vnd.github+json",
   authorization: `Bearer ${token}`,
   "x-github-api-version": GITHUB_API_VERSION,
@@ -98,33 +92,4 @@ export async function refusalOf(
   const writer = await fetchWriter(env, login, d.fetch, EDGE_TIMEOUT_MS);
   if (writer === true) return null;
   return people === null || writer === null ? "unverified" : "not-allowed";
-}
-
-/** 押しの鍵を slack_actions に取る。取れたら true。もう取られていれば false */
-export async function takeKey(
-  env: SlackActionEnv,
-  press: { key: string; issue: number },
-  kind: "continue" | "answer",
-  now: number,
-): Promise<boolean> {
-  const result = await env.DB.prepare(
-    `INSERT OR IGNORE INTO slack_actions (repository, key, kind, issue, at) VALUES (?, ?, ?, ?, ?)`,
-  )
-    .bind(repositoryOf(env), press.key, kind, press.issue, now)
-    .run();
-  return result.meta.changes > 0;
-}
-
-/** 戻せなければ、同じ押しはもう書かれない（ログに残す。人は GitHub で書ける） */
-export async function releaseKey(
-  env: SlackActionEnv,
-  press: { key: string; issue: number },
-): Promise<void> {
-  try {
-    await env.DB.prepare("DELETE FROM slack_actions WHERE repository = ? AND key = ?")
-      .bind(repositoryOf(env), press.key)
-      .run();
-  } catch (error) {
-    console.error("押しの鍵を戻せませんでした", press.issue, press.key, error);
-  }
 }

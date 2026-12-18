@@ -61,6 +61,33 @@ export type CheckFact = {
   title?: string;
 };
 
+/**
+ * チェックの記録を D1 の check_results に書く文（同じチェックの ID は 1 行）。見直しが読むチェックは指揮が、読まないチェックは
+ * 受け口が書くので、文を 1 つにする
+ */
+export function checkResultStatement(
+  repository: string,
+  f: CheckFact,
+): { sql: string; params: (string | number | null)[] } {
+  return {
+    sql: `INSERT INTO check_results
+           (repository, id, pr, sha, name, app_slug, conclusion, started_at, completed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO NOTHING`,
+    params: [
+      repository,
+      f.id,
+      f.pr,
+      f.sha,
+      f.name,
+      f.appSlug,
+      f.conclusion,
+      f.startedAt,
+      f.completedAt,
+    ],
+  };
+}
+
 /** human: GitHub の User・other: ほかの bot など */
 export type ReviewerKind = "pullfrog" | "human" | "other";
 

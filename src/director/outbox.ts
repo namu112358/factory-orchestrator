@@ -60,7 +60,8 @@ export function initOutboxTable(sql: SqlExec): void {
     `);
 }
 
-// outbox.dispatched: 「すること」を送ったか（1: 送った・0: 送らない記録・NULL: まだ決めていない。前からある行は NULL）。
+// outbox.dispatched: 「すること」を送ったか（1: 送った・0: 送らない記録・NULL: まだ決めていない。前からある行は NULL。
+// 送る口に渡しえない記録は、積むときに 0）。
 // 送るのを D1 に書くのより先に、送り待ちの量に依らず済ませる（flush）
 export function addOutboxColumns(
   sql: SqlExec,
@@ -137,7 +138,12 @@ export class Outbox {
         return;
       }
     }
-    this.sql.exec("INSERT INTO outbox (record) VALUES (?)", JSON.stringify(record));
+    // 送る口に渡しえない記録は、積むときに送らない印（0）を付ける（後から印を書き直すと、1 件で 2 行多く書く）
+    this.sql.exec(
+      "INSERT INTO outbox (record, dispatched) VALUES (?, ?)",
+      JSON.stringify(record),
+      mayDispatch(record) ? null : 0,
+    );
   }
 
   /**
@@ -237,7 +243,8 @@ export class Outbox {
 
   /**
    * 積んだ記録を送り、D1 に書く。2 段に分ける。
-   * 1. まだ決めていない記録（dispatched が NULL）を 50 行ずつ全部読み、判定した時も今も影でない「すること」を送る口に渡し、
+   * 1. まだ決めていない記録（dispatched が NULL。判定した時に影でなかった「すること」と、前からある行）を 50 行ずつ全部読み、
+   *    今も影でないなら送る口に渡し、
    *    送ったものに dispatched = 1、ほかに 0 を付ける。D1 より先に、送り待ちの量に依らず送る
    *    （D1 に書けない間に記録が溜まっても、起動・ラベルの写し・Ready が待たされない）。
    * 2. 決めた記録を古い順に 50 件ずつ D1 に書き、書けた分だけ消す（影の印は dispatched が 1 でないもの）。
@@ -281,7 +288,7 @@ export class Outbox {
     }
   }
 
-  /** dispatched は古い順に付くので、まだ決めていない行は送り待ちの後ろにだけある。先頭から、決めた行だけを取る */
+  /** 先頭から、まだ決めていない行の手前までを取る（「すること」を送るか決める前に、その記録を D1 に書かない） */
   private decidedHead(): OutboxRow[] {
     const head = this.sql
       .exec<OutboxRow>("SELECT seq, record, dispatched, failures FROM outbox ORDER BY seq LIMIT 50")
@@ -415,7 +422,7 @@ export class Outbox {
     const actions: Action[] = [];
     for (const row of rows) {
       const r = JSON.parse(row.record) as OutboxRecord;
-      if (live && r.kind === "action" && r.shadow === false) {
+      if (live && mayDispatch(r)) {
         actions.push(r.action);
         sent.push(row.seq);
       }
@@ -428,4 +435,9 @@ export class Outbox {
     );
     return true;
   }
+}
+
+/** 送る口に渡しうる記録（判定した時に影でなかった「すること」）。送るかは、送るときの DIRECTOR_MODE でも決まる */
+function mayDispatch(r: OutboxRecord): r is Extract<OutboxRecord, { kind: "action" }> {
+  return r.kind === "action" && r.shadow === false;
 }
