@@ -8,6 +8,7 @@
  *
  * 見分けは judgeAccountRest の 1 つにまとめる。後から別の材料（OTel の記録など）を足すときは、回の並びの結果の種類を足す。
  */
+import { decimalInt, envValue } from "../../flow/core/schema.ts";
 
 const REST_STRIKES = 2;
 
@@ -19,13 +20,11 @@ export function parseAccountRest(raw: string | undefined): {
   restMs: number;
   problems: string[];
 } {
-  const v = (raw ?? "").trim();
-  const fallback = DEFAULT_ACCOUNT_REST_MINUTES * 60_000;
-  if (v === "") return { restMs: fallback, problems: [] };
-  if (/^[1-9][0-9]{0,3}$/u.test(v) && Number(v) <= MAX_ACCOUNT_REST_MINUTES) {
-    return { restMs: Number(v) * 60_000, problems: [] };
-  }
-  return { restMs: fallback, problems: ["ACCOUNT_REST_MINUTES が合いません"] };
+  const minutes = envValue(decimalInt(1, MAX_ACCOUNT_REST_MINUTES), raw);
+  return {
+    restMs: (minutes ?? DEFAULT_ACCOUNT_REST_MINUTES) * 60_000,
+    problems: minutes === null ? ["ACCOUNT_REST_MINUTES が合いません"] : [],
+  };
 }
 
 /** unclaimed: 取る知らせが来ないまま期限切れ・pending: まだ分からない */

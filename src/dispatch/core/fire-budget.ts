@@ -1,3 +1,6 @@
+import * as v from "valibot";
+
+import { decimalInt, envValue } from "../../flow/core/schema.ts";
 import type { Job } from "../../flow/core/types.ts";
 /**
  * 起動の口ごとの回数の見積もり（docs/design/routines.md の「起動の回数を数える」）。
@@ -38,12 +41,7 @@ export type FireBudgetVars = {
   FIRE_LIMIT_PER_ACCOUNT?: string | undefined;
 };
 
-/** 0 から 9999 の整数（空・無しは undefined・合わなければ null） */
-const whole = (raw: string | undefined): number | null | undefined => {
-  const v = (raw ?? "").trim();
-  if (v === "") return undefined;
-  return /^(0|[1-9][0-9]{0,3})$/u.test(v) ? Number(v) : null;
-};
+const whole = decimalInt(0, 9999);
 
 /**
  * アカウントの上限は、リファインメントのしきい値より大きくする（しきい値以下だと、アカウントの名前のある口がいつまでも
@@ -56,13 +54,9 @@ export function parseFireBudget(vars: FireBudgetVars): { budget: FireBudget; pro
     fallback: number,
     ok: (n: number) => boolean,
   ): number => {
-    const n = whole(vars[name]);
-    if (n === undefined) return fallback;
-    if (n === null || !ok(n)) {
-      problems.push(`${name} が合いません`);
-      return fallback;
-    }
-    return n;
+    const n = envValue(v.pipe(whole, v.check(ok)), vars[name]);
+    if (n === null) problems.push(`${name} が合いません`);
+    return n ?? fallback;
   };
   const limit = pick("FIRE_LIMIT", DEFAULT_FIRE_BUDGET.limit, (n) => n >= 1);
   const minutes = pick(
@@ -248,17 +242,18 @@ export type FirePortOrder = keyof typeof FIRE_PORT_ORDERS;
 
 const DEFAULT_FIRE_PORT_ORDER: FirePortOrder = "first";
 
-const isFirePortOrder = (v: string): v is FirePortOrder => Object.hasOwn(FIRE_PORT_ORDERS, v);
+const firePortOrder = v.picklist(Object.keys(FIRE_PORT_ORDERS) as FirePortOrder[]);
 
 /** 知らない値は既定にし、problems に理由を残す */
 export function parseFirePortOrder(raw: string | undefined): {
   order: FirePortOrder;
   problems: string[];
 } {
-  const v = (raw ?? "").trim();
-  if (v === "") return { order: DEFAULT_FIRE_PORT_ORDER, problems: [] };
-  if (isFirePortOrder(v)) return { order: v, problems: [] };
-  return { order: DEFAULT_FIRE_PORT_ORDER, problems: ["FIRE_PORT_ORDER が合いません"] };
+  const order = envValue(firePortOrder, raw);
+  return {
+    order: order ?? DEFAULT_FIRE_PORT_ORDER,
+    problems: order === null ? ["FIRE_PORT_ORDER が合いません"] : [],
+  };
 }
 
 /** limited: 起動の上限（429）で待っている口と、待つ終わりの時刻 */
@@ -305,7 +300,7 @@ export function firePortViews(
       const holding = holdingOf((job) => roomOf(count, job, budget));
       return { port, calls: n, remaining: Math.max(0, budget.limit - n), holding };
     })
-    .filter((v) => v.calls > 0);
+    .filter((view) => view.calls > 0);
 }
 
 /** `GET /state` の fireAccounts */
@@ -332,5 +327,5 @@ export function fireAccountViews(
       const holding = holdingOf((job) => left > (holdAtOf(job, budget) ?? 0));
       return { account, calls: n, remaining: Math.max(0, left), holding };
     })
-    .filter((v) => v.calls > 0);
+    .filter((view) => view.calls > 0);
 }
