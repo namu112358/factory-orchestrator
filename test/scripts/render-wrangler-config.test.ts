@@ -147,7 +147,6 @@ describe("renderConfig", () => {
     "WORKER_NAME",
     "D1_DATABASE_NAME",
     "D1_DATABASE_ID",
-    "QUEUE_PREFIX",
     "WORKER_VAR_DIRECTOR_MODE",
     "WORKER_VAR_ROUTINE_FIRE_URL",
     "WORKER_VAR_WORKER_PUBLIC_URL",
@@ -382,6 +381,49 @@ describe("renderConfig", () => {
     c.d1_databases = [];
     const r = renderConfig(c, FULL);
     assert.equal(r.ok, false);
+  });
+});
+
+describe("renderConfig（名前の既定）", () => {
+  it("WORKER_NAME が無ければ、環境の名前を Worker の名前にする", () => {
+    const r = renderConfig(base(), {
+      ...without(FULL, "WORKER_NAME"),
+      DEPLOY_ENVIRONMENT: "factory-example-app",
+    });
+    assert.ok(r.ok);
+    assert.equal(r.config.name, "factory-example-app");
+    assert.ok(r.given.includes("WORKER_NAME（環境の名前）"));
+  });
+
+  it("WORKER_NAME があれば、環境の名前より先に使う", () => {
+    const r = renderConfig(base(), { ...FULL, DEPLOY_ENVIRONMENT: "factory-example-app-next" });
+    assert.ok(r.ok);
+    assert.equal(r.config.name, "example-worker");
+    assert.ok(r.given.includes("WORKER_NAME"));
+  });
+
+  it("Worker の名前に使えない環境の名前は、直さずに止まる。誤りの文に名前を入れない", () => {
+    const errors = errorsOf({
+      ...without(without(FULL, "WORKER_NAME"), "QUEUE_PREFIX"),
+      DEPLOY_ENVIRONMENT: "Worker Main",
+    });
+    assert.equal(errors.length, 2);
+    assert.match(errors[0] ?? "", /^WORKER_NAME が無く、代わりの環境の名前は使えない/u);
+    assert.equal(errors[1], "QUEUE_PREFIX が無い");
+    for (const e of errors) assert.ok(!e.includes("Worker Main"));
+  });
+
+  it("QUEUE_PREFIX が無ければ、Worker の名前をキューの頭にする", () => {
+    const r = renderConfig(base(), {
+      ...without(without(FULL, "WORKER_NAME"), "QUEUE_PREFIX"),
+      DEPLOY_ENVIRONMENT: "factory-example-app",
+    });
+    assert.ok(r.ok);
+    assert.deepEqual(
+      r.config.queues.producers.map((q) => q.queue),
+      ["factory-example-app-fire", "factory-example-app-github-sync", "factory-example-app-slack"],
+    );
+    assert.ok(r.given.includes("QUEUE_PREFIX（Worker の名前）"));
   });
 });
 

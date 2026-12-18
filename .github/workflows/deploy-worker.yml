@@ -64,6 +64,8 @@ jobs:
         env: &worker-values
           GH_SECRETS: ${{ toJSON(secrets) }}
           GH_VARS: ${{ toJSON(vars) }}
+          # WORKER_NAME が無いときの Worker の名前（docs/runbooks/deploy.md の「名前の決め方」）
+          DEPLOY_ENVIRONMENT: ${{ inputs.target }}
         run: >-
           node --experimental-strip-types --no-warnings scripts/render-wrangler-config.ts
           --out "$CONFIG" --names-out "$RUNNER_TEMP/worker-names.json"
@@ -77,11 +79,16 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          WORKER_NAME: ${{ secrets.WORKER_NAME }}
+          WORKER_NAME: ${{ secrets.WORKER_NAME || inputs.target }}
+          WORKER_NAME_GIVEN: ${{ secrets.WORKER_NAME != '' }}
           RENDER: ${{ steps.render.outcome }}
         run: |
           summary() { echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
           summary "## Worker の値の置き場"
+          # 環境の名前を替えると別の Worker ができるので、どの名前で配るかを毎回出す（環境の名前は秘密でない）
+          if [ "$WORKER_NAME_GIVEN" != "true" ]; then
+            summary "Worker の名前は、環境の名前（\`WORKER_NAME\` が無い）。"
+          fi
           settings="$RUNNER_TEMP/worker-settings.json"
           bindings="$RUNNER_TEMP/worker-bindings.json"
           if [ -z "$CLOUDFLARE_ACCOUNT_ID" ] || [ -z "$WORKER_NAME" ]; then
