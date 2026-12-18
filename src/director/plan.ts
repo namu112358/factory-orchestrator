@@ -282,11 +282,14 @@ type WaitTableRow = {
 };
 
 /** 止めた回は、人の操作で先へ進んだ回として superseded */
-const END_KIND: Readonly<Record<"expired" | "fire-failed" | "stopped", RunEndKind>> = {
-  expired: "expired",
-  "fire-failed": "fire-failed",
-  stopped: "superseded",
-};
+/** 係が引き取った実装の回（pr-created）は、/done を受けていないので superseded として残す */
+const END_KIND: Readonly<Record<"expired" | "fire-failed" | "stopped" | "pr-created", RunEndKind>> =
+  {
+    expired: "expired",
+    "fire-failed": "fire-failed",
+    stopped: "superseded",
+    "pr-created": "superseded",
+  };
 
 /** 関門と移りの記録のため */
 const workOf = (p: Plan, ledger: Ledger): Work => {

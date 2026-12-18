@@ -48,6 +48,7 @@ import {
 } from "../../flow/core/types.ts";
 import type { Check, Observed, ObservedPull } from "../../github/core/observe.ts";
 import { initialState, selectToStart } from "./gate.ts";
+import { handover } from "./handover.ts";
 import {
   DEFAULT_STATUS_NAMES,
   LABEL_SINK,
@@ -183,7 +184,7 @@ export type PlanAction =
       type: "end-run";
       issue: number;
       run: number;
-      end: "expired" | "fire-failed" | "stopped";
+      end: "expired" | "fire-failed" | "stopped" | "pr-created";
       at: number;
     }
   | { type: "bind-pr"; issue: number; run: number; pr: number }
@@ -314,14 +315,11 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
 
   // 2. 進行中の回の期限
   const handedOver = (r: RunRow) => r.job === "implement" && openPull !== null;
-  // PR を開いた実装の回が、まだ終わりを知らせず生きている間（取った・最後の生存から AI_DEADLINE_MS）は、PR をその回に任せる
-  // （直しも Ready もしない。黙ったら PR の事実で決める）
   const lastRow = runs.at(-1) ?? null;
-  const holdingDue =
-    lastRow !== null && lastRow.end === null && handedOver(lastRow)
-      ? (max(lastRow.claimedAt, lastRow.aliveAt) ?? lastRow.requestedAt) + AI_DEADLINE_MS
-      : null;
-  const holding = holdingDue !== null && now < holdingDue;
+  const taken = handover({ issue, run: lastRow, pr: openPull?.number ?? null, heads, now });
+  acts.push(...taken.actions);
+  const holdingDue = taken.holdingDue;
+  const holding = holdingDue !== null;
   let active = runs.at(-1) ?? null;
   if (active !== null && (active.end !== null || active.job === "rereview" || handedOver(active))) {
     active = null;
