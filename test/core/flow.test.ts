@@ -66,7 +66,7 @@ describe("flow.json", () => {
     const at = (section: string, id: string) => (f: Record<string, Record<string, unknown>[]>) =>
       f[section].find((r) => r.id === id || r.name === id)!;
     const cases: [(f: Record<string, Record<string, unknown>[]>) => void, RegExp][] = [
-      [(f) => (at("labels", "refine")(f).color = "red"), /refine の色/u],
+      [(f) => (at("labels", "refine")(f).color = "red"), /labels\[\d+\]\.color が色の形/u],
       [(f) => (at("labels", "refine")(f).addedBy = ["human", "director"]), /refine の addedBy/u],
       [(f) => (at("labels", "needs:help")(f).addedBy = ["human"]), /needs:help の addedBy/u],
       [(f) => (at("jobs", "fix")(f).phase = "repairing"), /phase の repairing/u],
