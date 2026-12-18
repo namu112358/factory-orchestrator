@@ -1,7 +1,20 @@
 import { SQL_USAGE_TABLE, type SqlExec } from "../d1/sql-meter.ts";
 import { initAccountRestTables } from "../dispatch/account-rest-store.ts";
+import {
+  addClaimCommentColumn,
+  addClaimSessionColumn,
+  initClaimsTable,
+} from "../dispatch/claim-store.ts";
 import { addFireColumns, initFirePortTables, initFiresTable } from "../dispatch/fire-store.ts";
+import { addLabelColumns, initLabelsTable } from "../dispatch/label-store.ts";
 import { initOwnerTables } from "../dispatch/owner-store.ts";
+import { addPullColumns, initPullTables } from "../github/pull-ledger.ts";
+import { initCatchUpTables } from "../reconcile/catch-up-store.ts";
+import {
+  addHumanEntryCommentColumn,
+  addHumanEntryRemindColumns,
+  initHumanEntriesTable,
+} from "../slack/human-entries.ts";
 
 const FIRST_TABLES = `
       CREATE TABLE IF NOT EXISTS deliveries (
@@ -11,59 +24,6 @@ const FIRST_TABLES = `
       CREATE TABLE IF NOT EXISTS outbox (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
         record TEXT NOT NULL
-      );
-    `;
-
-const SECOND_TABLES = `
-      CREATE TABLE IF NOT EXISTS claims (
-        issue INTEGER NOT NULL,
-        run INTEGER NOT NULL,
-        job TEXT NOT NULL,
-        token_hash TEXT NOT NULL,
-        claimed_at INTEGER NOT NULL,
-        outcome TEXT,
-        done_at INTEGER,
-        PRIMARY KEY (issue, run)
-      );
-      CREATE TABLE IF NOT EXISTS labels (
-        issue INTEGER PRIMARY KEY,
-        seq INTEGER NOT NULL,
-        written_seq INTEGER NOT NULL DEFAULT 0,
-        written_at INTEGER,
-        lease_seq INTEGER,
-        lease_until INTEGER
-      );
-      -- PR ごとの台帳（Issue #79）。issue: ブランチから引いた Issue（引けなければ NULL）・head_sha: 頭の commit・
-      -- open: 開いているか（1・0）・at: 書き直しに使った出来事の updated_at（古い出来事では書き直さない）
-      CREATE TABLE IF NOT EXISTS pulls (
-        pr INTEGER PRIMARY KEY,
-        issue INTEGER,
-        head_sha TEXT,
-        open INTEGER NOT NULL,
-        at INTEGER
-      );
-      -- 指揮が見た PR の版（D1 の pr_revisions の seq・run・最初に見た時刻を、ここで 1 度だけ決める）
-      CREATE TABLE IF NOT EXISTS pull_revisions (
-        pr INTEGER NOT NULL,
-        sha TEXT NOT NULL,
-        seq INTEGER NOT NULL,
-        issue INTEGER,
-        run INTEGER,
-        first_seen_at INTEGER NOT NULL,
-        PRIMARY KEY (pr, sha)
-      );
-      -- 人待ちの入り（Issue #71）。人待ちにいる Issue ごとに 1 行。入るたびに作り直す。
-      -- id: 入りごとの ID（DM の知らせの ID。配り直しでも同じ）・reason: 知らせる理由（core/slack.ts。NULL は知らせない）・
-      -- since: 入った時刻（指揮の時計）・pr: 入った時の Issue の PR（無ければ NULL）・
-      -- queued: DM の知らせをキューに渡したか（1: 渡した・送らないと決めた。0: まだ。渡せなければ次の書き込みで渡し直す）
-      -- remind_at・reminded は後から足した列（下の addColumn。Issue #197）
-      CREATE TABLE IF NOT EXISTS human_entries (
-        issue INTEGER PRIMARY KEY,
-        id TEXT NOT NULL,
-        reason TEXT,
-        since INTEGER NOT NULL,
-        pr INTEGER,
-        queued INTEGER NOT NULL
       );
     `;
 
@@ -93,29 +53,9 @@ const LATE_TABLES = `
         day TEXT NOT NULL,
         since INTEGER NOT NULL
       );
-      -- 追いつき待ちの印（Issue #327。1 行だけ）。書けない状態（D1 に書けない・書く量の絞り）から戻ったときに立て、印がある
-      -- 最初のアラームで開いている Issue を全部見直しに積んで消す。cause: d1・throttle・since: 書けなくなった時刻・at: 戻った時刻
-      CREATE TABLE IF NOT EXISTS catch_up (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        cause TEXT NOT NULL,
-        since INTEGER NOT NULL,
-        at INTEGER NOT NULL
-      );
-      -- 最後の追いつきの結果（Issue #327。1 行だけ。GET /state の catchUp.last）。dropped: since 以降に失敗した Webhook の配達の
-      -- 数（読めなければ NULL）・complete: since まで読み切ったら 1・unreadable: 配達の一覧を読めなかった理由
-      CREATE TABLE IF NOT EXISTS catch_up_last (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        cause TEXT NOT NULL,
-        since INTEGER NOT NULL,
-        recovered_at INTEGER NOT NULL,
-        ran_at INTEGER NOT NULL,
-        swept INTEGER NOT NULL,
-        sweep_status TEXT NOT NULL,
-        sweep_detail TEXT,
-        dropped INTEGER,
-        complete INTEGER NOT NULL,
-        unreadable TEXT
-      );
+    `;
+
+const AFTER_CATCH_UP_TABLES = `
       -- 溜め置きに積まずに捨てた細かい記録の数（Issue #321。UTC の日ごと）。over_limit: 上限に達していた・throttled: 絞っていた
       CREATE TABLE IF NOT EXISTS outbox_drops (
         day TEXT PRIMARY KEY,
@@ -153,31 +93,29 @@ export function initDirectorSchema(sql: SqlExec): void {
   sql.exec(SQL_USAGE_TABLE);
   sql.exec(FIRST_TABLES);
   initFiresTable(sql);
-  sql.exec(SECOND_TABLES);
+  initClaimsTable(sql);
+  initLabelsTable(sql);
+  initPullTables(sql);
+  initHumanEntriesTable(sql);
   initAccountRestTables(sql);
   addColumns(sql);
   sql.exec(PERMISSION_TABLES);
   initOwnerTables(sql);
   initFirePortTables(sql);
   sql.exec(LATE_TABLES);
+  initCatchUpTables(sql);
+  sql.exec(AFTER_CATCH_UP_TABLES);
 }
 
-// 前からある指揮の表に、列を足す（行は壊さない）。
-// claims.session_id: 回を取ったセッションが名乗った ID（生存の知らせを、Issue と回に結ぶ）
+// 前からある指揮の表に、列を足す（行は壊さない）
 function addColumns(sql: SqlExec): void {
-  addFireColumns((table, column, type) => addColumn(sql, table, column, type));
-  addColumn(sql, "claims", "session_id", "TEXT");
-  // human_entries.remind_at: 人待ちの再通知を送る時刻（入った時刻 + HUMAN_REMIND_MS。NULL は送らない。前からある行は NULL）
-  // human_entries.reminded: 再通知をキューに渡したか（1: 渡した・送らないと決めた。0: まだ。前からある行は 0）
-  addColumn(sql, "human_entries", "remind_at", "INTEGER");
-  addColumn(sql, "human_entries", "reminded", "INTEGER NOT NULL DEFAULT 0");
-  // claims.comment_id: `/done` が渡した、問いを書いたコメントの番号（文は持たない。無ければ NULL）。
-  // human_entries.comment_id: 答え待ちの入りに、入ったときのいちばん新しい回の claims.comment_id を写したもの（DM に問いの文を出す）
-  addColumn(sql, "claims", "comment_id", "INTEGER");
-  addColumn(sql, "human_entries", "comment_id", "INTEGER");
-  // labels.gave_up_seq・gave_up_at: 受け手が書くのをあきらめた、いちばん新しい写しの番号と時刻（無い行は NULL）
-  addColumn(sql, "labels", "gave_up_seq", "INTEGER");
-  addColumn(sql, "labels", "gave_up_at", "INTEGER");
+  const add = (table: string, column: string, type: string) => addColumn(sql, table, column, type);
+  addFireColumns(add);
+  addClaimSessionColumn(add);
+  addHumanEntryRemindColumns(add);
+  addClaimCommentColumn(add);
+  addHumanEntryCommentColumn(add);
+  addLabelColumns(add);
   // outbox.dispatched: 「すること」を送ったか（1: 送った・0: 送らない記録・NULL: まだ決めていない。前からある行は NULL）。
   // 送るのを D1 に書くのより先に、送り待ちの量に依らず済ませる（flush）
   addColumn(sql, "outbox", "dispatched", "INTEGER");
@@ -185,8 +123,7 @@ function addColumns(sql: SqlExec): void {
   addColumn(sql, "outbox", "failures", "INTEGER");
   // まだ決めていない記録を、送り待ちの量に依らず引く（D1 に書けない間は送り待ちが溜まる）
   sql.exec("CREATE INDEX IF NOT EXISTS outbox_dispatched ON outbox (dispatched, seq)");
-  // pulls.head_ref: 直しの回の /claim に、今ある PR のブランチを返す（無い行は NULL）
-  addColumn(sql, "pulls", "head_ref", "TEXT");
+  addPullColumns(add);
 }
 
 function addColumn(sql: SqlExec, table: string, column: string, type: string): void {

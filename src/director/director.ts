@@ -18,13 +18,22 @@ import {
 } from "../d1/core/throttle.ts";
 import { meterMethods, SqlMeter, type SqlExec } from "../d1/sql-meter.ts";
 import { AccountRestStore } from "../dispatch/account-rest-store.ts";
+import {
+  ClaimStore,
+  newToken,
+  sha256,
+  toHex,
+  type ClaimResult,
+  type FinishResult,
+} from "../dispatch/claim-store.ts";
 import { type FireRequest, type LabelSync, type ReadyRequest } from "../dispatch/core/dispatch.ts";
 import type { FireAccountView, FirePortView } from "../dispatch/core/fire-budget.ts";
 import type { OwnerAnswer } from "../dispatch/core/owner.ts";
-import { outcomeFits, type ClaimInput, type DoneInput } from "../dispatch/core/run.ts";
+import type { ClaimInput, DoneInput } from "../dispatch/core/run.ts";
 import { sendActions } from "../dispatch/dispatch.ts";
 import { FireFlow } from "../dispatch/fire-flow.ts";
 import { FireStore, type FireLimits } from "../dispatch/fire-store.ts";
+import { LabelStore } from "../dispatch/label-store.ts";
 import { OwnerStore } from "../dispatch/owner-store.ts";
 import {
   directorThrottleOf,
@@ -34,35 +43,25 @@ import {
 } from "../dispatch/ports.ts";
 import type { People } from "../flow/core/person.ts";
 import { promiseOf } from "../flow/core/promise.ts";
-import { HUMAN_REMIND_MS } from "../flow/core/rules.ts";
-import type { Action, DoneOutcome, HumanReason, Job, TurnEvent } from "../flow/core/types.ts";
+import type { Action, TurnEvent } from "../flow/core/types.ts";
 import { permissionFresh } from "../github/core/github.ts";
 import { readsCheck } from "../github/core/observe.ts";
-import { revisionOf, revisionRun, type PrFact, type RunDone } from "../github/core/pulls.ts";
+import type { PrFact } from "../github/core/pulls.ts";
 import { READ_TIMEOUT_MS, type ReadEnv, type WriterAnswer } from "../github/observe.ts";
-import type { RunStatus } from "../github/reader.ts";
+import { PullLedger } from "../github/pull-ledger.ts";
 import { fetchWriter } from "../github/writer.ts";
-import {
-  d1Recovery,
-  mergeMark,
-  throttleRecovery,
-  type CatchUpCause,
-  type CatchUpMark,
-  type DeliveryReadFailure,
-} from "../reconcile/core/catch-up.ts";
-import { countDroppedDeliveries } from "../reconcile/deliveries.ts";
-import { readSweep, type ReconcileEnv } from "../reconcile/sweep.ts";
+import { CatchUpStore, type CatchUpView } from "../reconcile/catch-up-store.ts";
+import { d1Recovery, throttleRecovery } from "../reconcile/core/catch-up.ts";
 import { namingOf } from "../repository/naming.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import {
-  entryIdOf,
-  remindId,
   type ApprovalEntry,
   type DmNotice,
   type HumanEntry,
   type QueueStats,
   type RestNotice,
 } from "../slack/core/slack.ts";
+import { HumanEntryStore } from "../slack/human-entries.ts";
 import { sendNotices } from "../slack/slack.ts";
 import { axiomDelta, type AxiomCounts, ZERO_AXIOM_COUNTS } from "../telemetry/core/axiom.ts";
 import type { BoardSnapshot } from "../telemetry/core/board.ts";
@@ -135,26 +134,6 @@ export const DRAIN_MS = 1_000;
 /** D1 に書けない間に、送り待ちの数をログに出す間隔（書けなくなったときは、すぐ出す） */
 const D1_LOG_INTERVAL_MS = 10 * 60_000;
 
-/**
- * 書けない状態から戻ったときの追いつき（`GET /state` の `catchUp`）。pending: まだ使っていない印。
- * last.dropped: since 以降に失敗した Webhook の配達の数（読めなければ null）・last.complete: since まで読み切ったか
- */
-export type CatchUpView = {
-  pending: CatchUpMark | null;
-  last: {
-    cause: CatchUpCause;
-    since: number;
-    recoveredAt: number;
-    ranAt: number;
-    swept: number;
-    sweepStatus: RunStatus;
-    sweepDetail: string | null;
-    dropped: number | null;
-    complete: boolean;
-    unreadable: DeliveryReadFailure | null;
-  } | null;
-};
-
 /** flush が D1 に書けなかった印（flushSafely は、ログを noteD1 に任せる） */
 class D1WriteError extends Error {}
 
@@ -163,60 +142,6 @@ export type ReceiveResult = { duplicate: boolean; accepted: boolean };
 
 /** 送り待ちの「すること」を送る 1 区切りの行の数（キューの sendBatch は 1 回に 100 件まで） */
 const DISPATCH_CHUNK = 50;
-/** ラベルを写す手が空いた時間。この間に同じ Issue の別の写しが来たら、後で受け直す（写しを 1 つずつ書く） */
-const LABEL_LEASE_MS = 3 * 60_000;
-
-/**
- * 取れたときだけ、仕事の種類と、その回だけに効く合言葉と、ブランチの名前を決める材料（src/repository/core/naming.ts の claimBranch）を返す
- */
-export type ClaimResult =
-  | { claimed: false }
-  | {
-      claimed: true;
-      job: Job;
-      token: string;
-      /** 回の持ち主のログイン名（分からなければ null） */
-      owner?: string | null;
-      /** その Issue の開いている PR のブランチ（いちばん新しい PR。無ければ null） */
-      pullRef?: string | null;
-    };
-
-/**
- * conflict: 前に違う終わり方を受けた・
- * mismatch: 終わり方が、回を取ったときの仕事に合わない（例: 整えの回の pr-created。受けないので、Routine は failed で呼び直せる）
- */
-export type FinishResult =
-  | { ok: true; outcome: DoneOutcome }
-  | { ok: false; reason: "unauthorized" | "stale" | "conflict" | "mismatch" };
-
-type LabelRow = {
-  seq: number;
-  written_seq: number;
-  written_at: number | null;
-  lease_seq: number | null;
-  lease_until: number | null;
-};
-
-type ClaimRow = { token_hash: string; job: Job; outcome: DoneOutcome | null };
-
-type HumanEntryRow = {
-  issue: number;
-  id: string;
-  reason: HumanReason;
-  pr: number | null;
-  comment_id: number | null;
-};
-
-/** 問いのコメントの番号は、答え待ちの入りだけが持つ */
-const dmNotice = (r: HumanEntryRow, id: string): DmNotice => ({
-  kind: "dm",
-  id,
-  issue: r.issue,
-  reason: r.reason,
-  pr: r.pr,
-  ...(r.comment_id === null ? {} : { commentId: r.comment_id }),
-});
-
 /**
  * 指揮。決め方は、今の姿を読んで決める形（src/director/plan.ts。判定は src/director/core/plan.ts・plan-ledger.ts。docs/design/director.md）。
  * 出来事・`/claim`・`/done`・起動の結果・ラベルを書き終えたことを、Issue ごとの見直しの合図にし、アラームで見直す。
@@ -240,14 +165,15 @@ export class Director extends DurableObject<Env> {
   private readonly fires: FireStore;
   private readonly owners: OwnerStore;
   private readonly fireFlow: FireFlow;
+  private readonly humans: HumanEntryStore;
+  private readonly pulls: PullLedger;
+  private readonly claims: ClaimStore;
+  private readonly labels: LabelStore;
+  private readonly catchUp: CatchUpStore;
   /** throttle の表の写し（undefined は、まだ読んでいない） */
   private throttle: ThrottleState | null | undefined = undefined;
   /** 溜めずに捨てたことを、最後にログに出した日と理由（1 日 1 回だけ出す） */
   private dropLogged = new Set<string>();
-  /** catch_up の表の写し（undefined は、まだ読んでいない） */
-  private catchUpPending: CatchUpMark | null | undefined = undefined;
-  /** 追いつきの読み直しをしている間（同じ印で 2 回読まない） */
-  private catchingUp = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -265,14 +191,14 @@ export class Director extends DurableObject<Env> {
       shadow: () => isShadow(this.env.DIRECTOR_MODE),
       limits: () => limitsOf(this.env),
       naming: () => namingOf(this.env),
-      nextLabelSeq: (issue) => this.nextLabelSeq(issue),
+      nextLabelSeq: (issue) => this.labels.nextLabelSeq(issue),
       currentOwner: (issue) => this.owners.currentOwner(issue),
       runOwner: (issue) => this.owners.runOwner(issue),
       fixRunOwner: (issue) => this.owners.fixRunOwner(issue),
       fireHold: (issue, job, now) => this.fires.fireHold(issue, job, now),
-      knownRefs: (issue) => this.knownRefs(issue),
+      knownRefs: (issue) => this.pulls.knownRefs(issue),
       runFloor: (issue) => this.runFloor(issue),
-      enterHuman: (issue, why, now) => this.enterHuman(issue, why, now),
+      enterHuman: (issue, why, now) => this.humans.enter(issue, why, now),
       unclaimedExpired: (issue, run, now) =>
         this.accountRest.runResolved(issue, run, "unclaimed", now),
       githubFetch: (input, init) => this.githubFetch(input, init),
@@ -293,20 +219,85 @@ export class Director extends DurableObject<Env> {
       currentOwner: (issue) => this.owners.currentOwner(issue),
       accountRest: () => this.accountRest,
     });
-    this.fireFlow = new FireFlow({
-      env: () => this.env,
-      enqueue: (record) => this.enqueue(record),
-      fires: () => this.fires,
-      accountRest: () => this.accountRest,
-      runOwner: (issue) => this.owners.runOwner(issue),
-      awaitingFire: (request) => this.planner.awaitingFire(request),
-      fired: (request, now) => this.planner.fired(request, now),
-    });
+    this.fireFlow = Director.fireFlowOf(this);
+    this.pulls = Director.pullsOf(this);
+    this.claims = Director.claimsOf(this);
+    this.labels = Director.labelsOf(this);
+    this.humans = Director.humansOf(this);
+    this.catchUp = Director.catchUpOf(this);
     initDirectorSchema(this.sql);
     this.planner.init();
     // 作り直された後の最初の呼び出し（アラームを含む）の前に、見直しの待ちに合うアラームを掛け直す
     // （合図を台帳に書いた後、アラームを張る前に落ちても、残った待ちを流す）
     void ctx.blockConcurrencyWhile(() => this.ensureAlarm());
+  }
+
+  // 部品は static で作る（prototype のメソッドは meterMethods が包むので、作る途中で呼ぶと数えを書き出してしまう）
+  private static fireFlowOf(self: Director): FireFlow {
+    return new FireFlow({
+      env: () => self.env,
+      enqueue: (record) => self.enqueue(record),
+      fires: () => self.fires,
+      accountRest: () => self.accountRest,
+      runOwner: (issue) => self.owners.runOwner(issue),
+      awaitingFire: (request) => self.planner.awaitingFire(request),
+      fired: (request, now) => self.planner.fired(request, now),
+    });
+  }
+
+  private static pullsOf(self: Director): PullLedger {
+    return new PullLedger({
+      sql: self.meter.sql,
+      enqueue: (record) => self.enqueue(record),
+      currentRun: (issue) => self.planner.currentRun(issue),
+      lastDone: (issue) => self.claims.lastDone(issue),
+    });
+  }
+
+  private static claimsOf(self: Director): ClaimStore {
+    return new ClaimStore({
+      sql: self.meter.sql,
+      enqueue: (record) => self.enqueue(record),
+      claim: (issue, run, now) => self.planner.claim(issue, run, now),
+      canFinish: (issue, run) => self.planner.canFinish(issue, run),
+      finish: (issue, run, outcome, now) => self.planner.finish(issue, run, outcome, now),
+      runOwner: (issue) => self.owners.runOwner(issue),
+      accountRest: () => self.accountRest,
+      pulls: () => self.pulls,
+    });
+  }
+
+  private static labelsOf(self: Director): LabelStore {
+    return new LabelStore({
+      sql: self.meter.sql,
+      labelWritten: (sync, now) => self.planner.labelWritten(sync, now),
+    });
+  }
+
+  private static catchUpOf(self: Director): CatchUpStore {
+    return new CatchUpStore({
+      sql: self.meter.sql,
+      real: self.ctx.storage.sql,
+      env: () => self.env,
+      now: () => self.now(),
+      githubFetch: (input, init) => self.githubFetch(input, init),
+      transaction: (fn) => self.ctx.storage.transactionSync(fn),
+      sweep: (issues, now) => self.planner.sweep(issues, now),
+    });
+  }
+
+  private static humansOf(self: Director): HumanEntryStore {
+    return new HumanEntryStore({
+      sql: self.meter.sql,
+      now: () => self.now(),
+      shadow: () => isShadow(self.env.DIRECTOR_MODE),
+      enqueue: (record) => self.enqueue(record),
+      notify: (notices) => self.notify(notices),
+      waitingNow: (issue) => self.planner.waitingNow(issue),
+      accountRest: () => self.accountRest,
+      pulls: () => self.pulls,
+      claims: () => self.claims,
+    });
   }
 
   /** 今の時刻。指揮が時計を読むのはここだけ（テストで差し替える） */
@@ -331,7 +322,7 @@ export class Director extends DurableObject<Env> {
         delivery.deliveryId,
         now,
       );
-      if (delivery.pull) this.notePull(delivery.pull, delivery.receivedAt ?? now);
+      if (delivery.pull) this.pulls.note(delivery.pull, delivery.receivedAt ?? now);
       const issue = delivery.issue > 0 ? delivery.issue : (delivery.pull?.issue ?? 0);
       const event = delivery.event;
       if (event !== null && delivery.people) {
@@ -415,7 +406,7 @@ export class Director extends DurableObject<Env> {
       // 書けない状態から戻った印があれば、開いている Issue を全部見直しに積む（D1 が戻ったのが今の flush でも）
       this.meter.label("catch-up");
       try {
-        await this.catchUp();
+        await this.catchUp.run();
       } catch (error) {
         failed = true;
         console.error("書けない状態から戻った後の読み直しが失敗しました", error);
@@ -432,15 +423,7 @@ export class Director extends DurableObject<Env> {
    */
   planSnapshot(): Promise<(PlanView & { labelGaveUp: { seq: number; at: number } | null })[]> {
     return promiseOf(() => {
-      const gaveUp = new Map(
-        this.sql
-          .exec<{ issue: number; gave_up_seq: number; gave_up_at: number }>(
-            `SELECT issue, gave_up_seq, gave_up_at FROM labels
-             WHERE gave_up_seq IS NOT NULL AND gave_up_at IS NOT NULL AND gave_up_seq > written_seq`,
-          )
-          .toArray()
-          .map((r) => [r.issue, { seq: r.gave_up_seq, at: r.gave_up_at }] as const),
-      );
+      const gaveUp = this.labels.gaveUp();
       return this.planner.views().map((v) => ({ ...v, labelGaveUp: gaveUp.get(v.issue) ?? null }));
     });
   }
@@ -492,124 +475,7 @@ export class Director extends DurableObject<Env> {
 
   /** 書けない状態から戻ったときの追いつき（`GET /state` の `catchUp`） */
   catchUpStatus(): Promise<CatchUpView> {
-    return promiseOf(() => {
-      const row = this.sql
-        .exec<{
-          cause: CatchUpCause;
-          since: number;
-          recovered_at: number;
-          ran_at: number;
-          swept: number;
-          sweep_status: RunStatus;
-          sweep_detail: string | null;
-          dropped: number | null;
-          complete: number;
-          unreadable: DeliveryReadFailure | null;
-        }>("SELECT * FROM catch_up_last WHERE id = 1")
-        .toArray()[0];
-      return {
-        pending: this.catchUpMark(),
-        last:
-          row === undefined
-            ? null
-            : {
-                cause: row.cause,
-                since: row.since,
-                recoveredAt: row.recovered_at,
-                ranAt: row.ran_at,
-                swept: row.swept,
-                sweepStatus: row.sweep_status,
-                sweepDetail: row.sweep_detail,
-                dropped: row.dropped,
-                complete: row.complete === 1,
-                unreadable: row.unreadable,
-              },
-      };
-    });
-  }
-
-  /** 追いつき待ちの印（catch_up の表。最初の 1 回だけ読む。数えに入れない本物の SQLite で読み書きする） */
-  private catchUpMark(): CatchUpMark | null {
-    if (this.catchUpPending === undefined) {
-      const row = this.ctx.storage.sql
-        .exec<CatchUpMark>("SELECT cause, since, at FROM catch_up WHERE id = 1")
-        .toArray()[0];
-      this.catchUpPending = row ? { cause: row.cause, since: row.since, at: row.at } : null;
-    }
-    return this.catchUpPending;
-  }
-
-  /**
-   * 書けない状態から戻ったので、追いつき待ちの印を立てる。使う前の印があれば重ねる（src/reconcile/core/catch-up.ts の mergeMark）。
-   * 印は永続させ、指揮が作り直されても、印がある最初のアラームで 1 回だけ使う
-   */
-  private markCatchUp(mark: CatchUpMark): void {
-    const next = mergeMark(this.catchUpMark(), mark);
-    try {
-      this.ctx.storage.sql.exec(
-        "INSERT OR REPLACE INTO catch_up (id, cause, since, at) VALUES (1, ?, ?, ?)",
-        next.cause,
-        next.since,
-        next.at,
-      );
-    } catch (error) {
-      console.error("追いつき待ちの印を書けませんでした", error);
-      return;
-    }
-    this.catchUpPending = next;
-    console.log("書けない状態から戻ったので、開いている Issue を読み直します", next);
-  }
-
-  /**
-   * 追いつき待ちの印があれば、毎時の突き合わせと同じ読み方（src/reconcile/sweep.ts の readSweep）で開いている Issue と網の Issue を読み、
-   * 同じ積み方（planSweep）で見直しに積み、印を下ろす。同じ回に、書けなくなった時刻以降に失敗した Webhook の
-   * 配達を数えて残す。一覧・配達を読めなくても、台帳と網の Issue は積み、印は下ろす（何度も読み直さない）。
-   * 読んでいる間に新しい戻りで印が重なったら、その印は残す（次のアラームで使う）
-   */
-  private async catchUp(): Promise<void> {
-    const mark = this.catchUpMark();
-    if (mark === null || this.catchingUp) return;
-    this.catchingUp = true;
-    try {
-      const env = this.env as unknown as ReconcileEnv;
-      const fetcher: typeof fetch = (input, init) => this.githubFetch(input, init);
-      const read = await readSweep(env, fetcher, this.now());
-      const deliveries = await countDroppedDeliveries(env, fetcher, mark.since);
-      const now = this.now();
-      const swept = this.ctx.storage.transactionSync(() => {
-        const n = this.planner.sweep(read.sweep, now);
-        this.sql.exec(
-          `INSERT OR REPLACE INTO catch_up_last (id, cause, since, recovered_at, ran_at, swept,
-             sweep_status, sweep_detail, dropped, complete, unreadable)
-           VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          mark.cause,
-          mark.since,
-          mark.at,
-          now,
-          n,
-          read.status,
-          read.detail,
-          deliveries.failed,
-          deliveries.complete ? 1 : 0,
-          deliveries.reason,
-        );
-        this.ctx.storage.sql.exec("DELETE FROM catch_up WHERE id = 1 AND at = ?", mark.at);
-        return n;
-      });
-      const current = this.catchUpPending;
-      if (current !== undefined && current !== null && current.at === mark.at) {
-        this.catchUpPending = null;
-      }
-      console.log("書けない状態から戻った後の読み直しを終えました", {
-        cause: mark.cause,
-        swept,
-        sweepStatus: read.status,
-        dropped: deliveries.failed,
-        unreadable: deliveries.reason,
-      });
-    } finally {
-      this.catchingUp = false;
-    }
+    return promiseOf(() => this.catchUp.status());
   }
 
   /**
@@ -664,24 +530,7 @@ export class Director extends DurableObject<Env> {
   beginLabel(sync: LabelSync): Promise<BeginLabel> {
     return promiseOf(() => {
       const now = this.now();
-      return this.ctx.storage.transactionSync((): BeginLabel => {
-        const row = this.loadLabel(sync.issue);
-        if (!row || sync.seq < row.seq || sync.seq <= row.written_seq) {
-          return { go: false, reason: "stale" };
-        }
-        // 写しは今の姿との差分で、書いてよいかは見直しで決めた
-        if (row.lease_until !== null && row.lease_until > now && row.lease_seq !== sync.seq) {
-          const retryAfterSeconds = Math.max(1, Math.ceil((row.lease_until - now) / 1000));
-          return { go: false, reason: "busy", retryAfterSeconds };
-        }
-        this.sql.exec(
-          "UPDATE labels SET lease_seq = ?, lease_until = ? WHERE issue = ?",
-          sync.seq,
-          now + LABEL_LEASE_MS,
-          sync.issue,
-        );
-        return { go: true };
-      });
+      return this.ctx.storage.transactionSync((): BeginLabel => this.labels.begin(sync, now));
     });
   }
 
@@ -692,34 +541,7 @@ export class Director extends DurableObject<Env> {
   async endLabel(sync: LabelSync, written: boolean, gaveUp = false): Promise<void> {
     const now = this.now();
     this.ctx.storage.transactionSync(() => {
-      if (gaveUp && !written) {
-        this.sql.exec(
-          `UPDATE labels SET gave_up_seq = ?, gave_up_at = ?
-           WHERE issue = ? AND (gave_up_seq IS NULL OR gave_up_seq < ?)`,
-          sync.seq,
-          now,
-          sync.issue,
-          sync.seq,
-        );
-      }
-      this.sql.exec(
-        `UPDATE labels SET lease_seq = NULL, lease_until = NULL
-         WHERE issue = ? AND lease_seq = ?`,
-        sync.issue,
-        sync.seq,
-      );
-      if (written) {
-        this.sql.exec(
-          `UPDATE labels SET written_seq = ?, written_at = ?
-           WHERE issue = ? AND written_seq < ?`,
-          sync.seq,
-          now,
-          sync.issue,
-          sync.seq,
-        );
-        // 人待ちの理由のラベルを書き終えた・外し終えた時刻を台帳に書く
-        this.planner.labelWritten(sync, now);
-      }
+      this.labels.end(sync, written, gaveUp, now);
     });
     await this.scheduleAlarm(now, false);
   }
@@ -836,49 +658,11 @@ export class Director extends DurableObject<Env> {
     const token = newToken();
     const tokenHash = toHex(await sha256(token));
     const now = this.now();
-    const result = this.ctx.storage.transactionSync((): ClaimResult => {
-      const r = this.claimSync(input, token, tokenHash, now);
-      this.enqueue({
-        kind: "claim",
-        id: crypto.randomUUID(),
-        issue: input.issue,
-        run: input.run,
-        job: r.claimed ? r.job : null,
-        claimed: r.claimed,
-        sessionId: input.sessionId ?? null,
-        at: now,
-      });
-      return r;
-    });
+    const result = this.ctx.storage.transactionSync((): ClaimResult =>
+      this.claims.claim(input, token, tokenHash, now),
+    );
     await this.afterWrite(now);
     return result;
-  }
-
-  /** 回を取れるかを決め、取れたら記録する（claim のトランザクションの中で呼ぶ） */
-  private claimSync(input: ClaimInput, token: string, tokenHash: string, now: number): ClaimResult {
-    if (this.loadClaim(input.issue, input.run)) return { claimed: false };
-    // いちばん新しい回で、まだ終わらず取られていなければ取れる
-    const job = this.planner.claim(input.issue, input.run, now);
-    if (job === null) return { claimed: false };
-    this.sql.exec(
-      `INSERT INTO claims (issue, run, job, token_hash, claimed_at, session_id) VALUES (?, ?, ?, ?, ?, ?)`,
-      input.issue,
-      input.run,
-      job,
-      tokenHash,
-      now,
-      input.sessionId ?? null,
-    );
-    // 取る知らせが来た（そのアカウントの休みを解く・続いた期限切れを数え直す）
-    this.accountRest.runResolved(input.issue, input.run, "claimed", now);
-    const pullRef =
-      this.sql
-        .exec<{ head_ref: string | null }>(
-          "SELECT head_ref FROM pulls WHERE issue = ? AND open = 1 ORDER BY pr DESC LIMIT 1",
-          input.issue,
-        )
-        .toArray()[0]?.head_ref ?? null;
-    return { claimed: true, job, token, owner: this.owners.runOwner(input.issue), pullRef };
   }
 
   /**
@@ -888,66 +672,11 @@ export class Director extends DurableObject<Env> {
   async finish(input: DoneInput & { token: string }): Promise<FinishResult> {
     const given = await sha256(input.token);
     const now = this.now();
-    const result = this.ctx.storage.transactionSync((): FinishResult => {
-      const row = this.loadClaim(input.issue, input.run);
-      if (!row || !crypto.subtle.timingSafeEqual(fromHex(row.token_hash), given)) {
-        return { ok: false, reason: "unauthorized" };
-      }
-      const log = (r: "accepted" | "duplicate" | "stale" | "conflict" | "mismatch") =>
-        this.enqueue({
-          kind: "done",
-          id: crypto.randomUUID(),
-          issue: input.issue,
-          run: input.run,
-          outcome: input.outcome,
-          result: r,
-          ...(input.prereview ? { prereview: input.prereview } : {}),
-          at: now,
-        });
-      if (row.outcome !== null) {
-        const same = row.outcome === input.outcome;
-        log(same ? "duplicate" : "conflict");
-        return same ? { ok: true, outcome: row.outcome } : { ok: false, reason: "conflict" };
-      }
-      if (!this.planner.canFinish(input.issue, input.run)) {
-        log("stale");
-        return { ok: false, reason: "stale" };
-      }
-      // 終わり方が、回を取ったときの仕事に合わなければ受けない（終わり方を残さないので、合う終わり方で呼び直せる）
-      if (!outcomeFits(row.job, input.outcome)) {
-        log("mismatch");
-        return { ok: false, reason: "mismatch" };
-      }
-      log("accepted");
-      // 人待ちの入り（enterHuman）が読むので、見直しに渡す前に書く
-      if (input.commentId !== undefined) {
-        this.sql.exec(
-          "UPDATE claims SET comment_id = ? WHERE issue = ? AND run = ?",
-          input.commentId,
-          input.issue,
-          input.run,
-        );
-      }
-      this.planner.finish(input.issue, input.run, input.outcome, now);
-      this.sql.exec(
-        "UPDATE claims SET outcome = ?, done_at = ? WHERE issue = ? AND run = ?",
-        input.outcome,
-        now,
-        input.issue,
-        input.run,
-      );
-      return { ok: true, outcome: input.outcome };
-    });
+    const result = this.ctx.storage.transactionSync((): FinishResult =>
+      this.claims.finish(input, given, now),
+    );
     await this.afterWrite(now);
     return result;
-  }
-
-  /** その Issue の、係が知っている PR のブランチ（作り直しの `-r<n>` など、形から作れないものを含む） */
-  private knownRefs(issue: number): string[] {
-    return this.sql
-      .exec<{ head_ref: string | null }>("SELECT head_ref FROM pulls WHERE issue = ?", issue)
-      .toArray()
-      .flatMap((r) => (r.head_ref === null ? [] : [r.head_ref]));
   }
 
   /**
@@ -985,135 +714,6 @@ export class Director extends DurableObject<Env> {
   /** 数える包み */
   private get sql(): SqlExec {
     return this.meter.sql;
-  }
-
-  /**
-   * PR・チェック・レビューの事実を、台帳の pulls・pull_revisions に書き、D1 に書く記録を積む。
-   * PR の今の姿は、覚えた出来事より古い（updated_at が前の）ものでは書き直さない（順が入れ替わって届いても、閉じた PR を開き直さない）。
-   * PR の版は、その commit を最初に見たときに、何番めの版か（seq）と、積んだ回（core の revisionRun）を決める。
-   * Issue を事実から引けなければ、台帳の PR の Issue を使う（チェックが付いた PR が fork でないかは、受け口が見た）
-   */
-  private notePull(fact: PrFact, seenAt: number): void {
-    const known = fact.pr === null ? undefined : this.loadPull(fact.pr);
-    const issue = fact.issue ?? known?.issue ?? null;
-    if (fact.kind === "pull") {
-      if (!known || known.at === null || fact.updatedAt === null || fact.updatedAt >= known.at) {
-        this.sql.exec(
-          `INSERT INTO pulls (pr, issue, head_sha, open, at, head_ref) VALUES (?, ?, ?, ?, ?, ?)
-           ON CONFLICT (pr) DO UPDATE SET
-             issue = COALESCE(excluded.issue, pulls.issue), head_sha = excluded.head_sha,
-             open = excluded.open, at = COALESCE(excluded.at, pulls.at),
-             head_ref = COALESCE(excluded.head_ref, pulls.head_ref)`,
-          fact.pr,
-          issue,
-          fact.headSha,
-          fact.open ? 1 : 0,
-          fact.updatedAt,
-          fact.headRef,
-        );
-      }
-      this.enqueue({ kind: "pull", fact });
-    } else {
-      this.enqueue(fact.kind === "check" ? { kind: "check", fact } : { kind: "review", fact });
-    }
-    const key = revisionOf(fact);
-    if (key === null) return;
-    let revision = this.sql
-      .exec<{ seq: number; issue: number | null; run: number | null; first_seen_at: number }>(
-        "SELECT seq, issue, run, first_seen_at FROM pull_revisions WHERE pr = ? AND sha = ?",
-        key.pr,
-        key.sha,
-      )
-      .toArray()[0];
-    const created = !revision;
-    if (!revision) {
-      const seq =
-        this.sql
-          .exec<{ n: number | null }>(
-            "SELECT MAX(seq) AS n FROM pull_revisions WHERE pr = ?",
-            key.pr,
-          )
-          .one().n ?? 0;
-      revision = {
-        seq: seq + 1,
-        issue,
-        run:
-          issue === null
-            ? null
-            : revisionRun(this.planner.currentRun(issue), this.lastDone(issue), seenAt),
-        first_seen_at: seenAt,
-      };
-      this.sql.exec(
-        `INSERT INTO pull_revisions (pr, sha, seq, issue, run, first_seen_at) VALUES (?, ?, ?, ?, ?, ?)`,
-        key.pr,
-        key.sha,
-        revision.seq,
-        revision.issue,
-        revision.run,
-        revision.first_seen_at,
-      );
-    }
-    const sized = fact.kind === "pull" && fact.additions !== null ? fact : null;
-    // 前から知っている版で、足す中身（差分の大きさ）も無ければ、記録を積まない（送り待ちを、事実の記録で膨らませない）
-    if (!created && sized === null) return;
-    this.enqueue({
-      kind: "revision",
-      pr: key.pr,
-      sha: key.sha,
-      seq: revision.seq,
-      issue: revision.issue ?? issue,
-      run: revision.run,
-      additions: sized?.additions ?? null,
-      deletions: sized?.deletions ?? null,
-      changedFiles: sized?.changedFiles ?? null,
-      firstSeenAt: revision.first_seen_at,
-    });
-  }
-
-  /** Issue のいちばん新しい、終わりを受けた回（版を積んだ回を決めるのに使う。core の revisionRun） */
-  private lastDone(issue: number): RunDone | null {
-    const row = this.sql
-      .exec<{ run: number; outcome: string; done_at: number }>(
-        `SELECT run, outcome, done_at FROM claims
-         WHERE issue = ? AND outcome IS NOT NULL AND done_at IS NOT NULL
-         ORDER BY run DESC LIMIT 1`,
-        issue,
-      )
-      .toArray()[0];
-    return row ? { run: row.run, outcome: row.outcome, at: row.done_at } : null;
-  }
-
-  private loadPull(
-    pr: number,
-  ): { issue: number | null; open: number; at: number | null } | undefined {
-    return this.sql
-      .exec<{ issue: number | null; open: number; at: number | null }>(
-        "SELECT issue, open, at FROM pulls WHERE pr = ?",
-        pr,
-      )
-      .toArray()[0];
-  }
-
-  private loadLabel(issue: number): LabelRow | null {
-    const rows = this.sql
-      .exec<LabelRow>(
-        "SELECT seq, written_seq, written_at, lease_seq, lease_until FROM labels WHERE issue = ?",
-        issue,
-      )
-      .toArray();
-    return rows[0] ?? null;
-  }
-
-  /** ラベルの写しに、Issue ごとの番号を付ける（いちばん新しい写しが、いちばん大きい番号） */
-  private nextLabelSeq(issue: number): number {
-    return this.sql
-      .exec<{ seq: number }>(
-        `INSERT INTO labels (issue, seq) VALUES (?, 1)
-         ON CONFLICT (issue) DO UPDATE SET seq = seq + 1
-         RETURNING seq`,
-        issue,
-      )
-      .one().seq;
   }
 
   /**
@@ -1156,17 +756,6 @@ export class Director extends DurableObject<Env> {
   /** 上限（429）の待ち（`GET /state`） */
   fireLimits(): Promise<FireLimits> {
     return promiseOf(() => this.fires.fireLimits(this.now()));
-  }
-
-  private loadClaim(issue: number, run: number): ClaimRow | null {
-    const rows = this.sql
-      .exec<ClaimRow>(
-        "SELECT token_hash, job, outcome FROM claims WHERE issue = ? AND run = ?",
-        issue,
-        run,
-      )
-      .toArray();
-    return rows[0] ?? null;
   }
 
   /**
@@ -1270,7 +859,7 @@ export class Director extends DurableObject<Env> {
           // 絞りから戻ったので、すぐのアラームで開いている Issue を読み直す
           const mark = throttleRecovery(current, next, now);
           if (mark !== null) {
-            this.markCatchUp(mark);
+            this.catchUp.raise(mark);
             void this.ctx.storage.setAlarm(now);
           }
         } else {
@@ -1291,50 +880,6 @@ export class Director extends DurableObject<Env> {
       this.throttle = next;
     }
     return !isThrottled(next, now);
-  }
-
-  /**
-   * 人待ちの入りを書き直す。why: 知らせる理由（null は知らせない）。
-   * 理由のある入りは、入ってから HUMAN_REMIND_MS 後に再通知を 1 回送る（入り直すたびに作り直す）
-   */
-  private enterHuman(issue: number, why: HumanReason | null, now: number): void {
-    const id = crypto.randomUUID();
-    const shadow = isShadow(this.env.DIRECTOR_MODE);
-    // その Issue の PR（いちばん新しいもの。閉じた PR も。PR が閉じて人待ちになったときに、その PR を示す）
-    const pr =
-      this.sql
-        .exec<{ pr: number }>(
-          "SELECT pr FROM pulls WHERE issue = ? ORDER BY pr DESC LIMIT 1",
-          issue,
-        )
-        .toArray()[0]?.pr ?? null;
-    // 答え待ちは、止めた回（いちばん新しい回）が `/done` で渡した問いのコメント
-    const commentId =
-      why === "answer"
-        ? (this.sql
-            .exec<{ comment_id: number | null }>(
-              "SELECT comment_id FROM claims WHERE issue = ? ORDER BY run DESC LIMIT 1",
-              issue,
-            )
-            .toArray()[0]?.comment_id ?? null)
-        : null;
-    this.sql.exec(
-      `INSERT INTO human_entries (issue, id, reason, since, pr, queued, remind_at, reminded, comment_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
-       ON CONFLICT (issue) DO UPDATE SET
-         id = excluded.id, reason = excluded.reason, since = excluded.since, pr = excluded.pr,
-         queued = excluded.queued, remind_at = excluded.remind_at, reminded = 0,
-         comment_id = excluded.comment_id`,
-      issue,
-      id,
-      why,
-      now,
-      pr,
-      why === null || shadow ? 1 : 0,
-      why === null ? null : now + HUMAN_REMIND_MS,
-      commentId,
-    );
-    if (why !== null && shadow) this.enqueue({ kind: "notice", id, issue, reason: why, at: now });
   }
 
   /** Approve 待ちの Issue（毎時のまとめが読む）。入った古い順 */
@@ -1380,15 +925,7 @@ export class Director extends DurableObject<Env> {
    * 影のときも返す（まとめの受け手が、影なら送らずに記録だけ残す）
    */
   humanEntries(): Promise<HumanEntry[]> {
-    return promiseOf(() => {
-      return this.sql
-        .exec<{ issue: number; reason: HumanReason; since: number }>(
-          `SELECT h.issue, h.reason, h.since FROM human_entries h JOIN plan_issues i ON i.issue = h.issue
-           WHERE h.reason IS NOT NULL AND i.phase = 'human-wait' ORDER BY h.since, h.issue`,
-        )
-        .toArray()
-        .map((r) => ({ issue: r.issue, reason: r.reason, since: r.since }));
-    });
+    return promiseOf(() => this.humans.entries());
   }
 
   /**
@@ -1396,161 +933,12 @@ export class Director extends DurableObject<Env> {
    * 送らない。再通知の ID（`:remind` 付き）は、印を外した入りの id で確かめる
    */
   isHumanEntry(issue: number, id: string): Promise<boolean> {
-    return promiseOf(() => {
-      const found = this.sql
-        .exec("SELECT 1 FROM human_entries WHERE issue = ? AND id = ?", issue, entryIdOf(id))
-        .toArray();
-      return found.length > 0 && this.planner.waitingNow(issue);
-    });
+    return promiseOf(() => this.humans.isEntry(issue, id));
   }
 
   /** 影でないときに、DM の知らせを送る口（中身は slack.ts の sendNotices。テストで差し替える） */
   protected async notify(notices: (DmNotice | RestNotice)[]): Promise<void> {
     await sendNotices(this.env, notices);
-  }
-
-  /**
-   * まだキューに渡していない DM の知らせを渡す。渡せなくても例外を投げない（起動・ラベルの写しを止めない。
-   * 送り待ちのまま残り、次の書き込みかアラームで渡し直す。受け手が知らせの ID で重複を捨てる）
-   */
-  private async sendPendingNotices(): Promise<void> {
-    await this.sendDueReminders();
-    await this.sendRestNotices();
-    const rows = this.sql
-      .exec<HumanEntryRow>(
-        "SELECT issue, id, reason, pr, comment_id FROM human_entries WHERE queued = 0 ORDER BY since LIMIT ?",
-        DISPATCH_CHUNK,
-      )
-      .toArray();
-    if (rows.length === 0) return;
-    if (isShadow(this.env.DIRECTOR_MODE)) return;
-    try {
-      await this.notify(rows.map((r) => dmNotice(r, r.id)));
-    } catch (error) {
-      console.error("人待ちの知らせをキューに渡せませんでした", error);
-      return;
-    }
-    for (const r of rows) {
-      // 渡している間に入り直した（id が替わった）行は、新しい入りなので印を付けない
-      this.sql.exec(
-        "UPDATE human_entries SET queued = 1 WHERE issue = ? AND id = ?",
-        r.issue,
-        r.id,
-      );
-    }
-  }
-
-  /**
-   * まだキューに渡していない休みの知らせを渡す（持ち主ごと・全部休みのひと続きごとに 1 回）。影では行を作るときに
-   * 印を付けるので、ここには来ない。渡せなくても例外を投げない（残して、次の書き込みかアラームで渡し直す。受け手が ID で重複を捨てる）
-   */
-  private async sendRestNotices(): Promise<void> {
-    const rows = this.sql
-      .exec<{ owner: string; id: string; until: number }>(
-        "SELECT owner, id, until FROM rest_notices WHERE queued = 0 ORDER BY since",
-      )
-      .toArray();
-    if (rows.length === 0 || isShadow(this.env.DIRECTOR_MODE)) return;
-    try {
-      await this.notify(
-        rows.map((r) => ({
-          kind: "rest",
-          id: r.id,
-          owner: r.owner === "" ? null : r.owner,
-          until: r.until,
-        })),
-      );
-    } catch (error) {
-      console.error("休みの知らせをキューに渡せませんでした", error);
-      return;
-    }
-    // 渡している間に解けて入り直した（id が替わった）行は、新しいひと続きなので印を付けない
-    for (const r of rows) {
-      this.sql.exec("UPDATE rest_notices SET queued = 1 WHERE owner = ? AND id = ?", r.owner, r.id);
-    }
-  }
-
-  /**
-   * 時刻の来た人待ちの再通知を渡す（入りごとに 1 回。知らせの ID は入りの id に `:remind` を付けたもの）。
-   * もう人待ちでない Issue の行は、送らずに印だけ付ける。影のときは送らず、送らないと決めた記録を積む。
-   * 渡せなくても例外を投げない（送り待ちのまま残り、次の書き込みかアラームで渡し直す。受け手が知らせの ID で重複を捨てる）
-   */
-  private async sendDueReminders(): Promise<void> {
-    const now = this.now();
-    const rows = this.sql
-      .exec<HumanEntryRow>(
-        `SELECT issue, id, reason, pr, comment_id FROM human_entries
-         WHERE reminded = 0 AND remind_at IS NOT NULL AND remind_at <= ? AND reason IS NOT NULL
-         ORDER BY remind_at LIMIT ?`,
-        now,
-        DISPATCH_CHUNK,
-      )
-      .toArray();
-    if (rows.length === 0) return;
-    const mark = (r: { issue: number; id: string }) =>
-      this.sql.exec(
-        "UPDATE human_entries SET reminded = 1 WHERE issue = ? AND id = ?",
-        r.issue,
-        r.id,
-      );
-    const due = rows.filter((r) => {
-      if (this.planner.waitingNow(r.issue)) return true;
-      mark(r);
-      return false;
-    });
-    if (due.length === 0) return;
-    if (isShadow(this.env.DIRECTOR_MODE)) {
-      for (const r of due) {
-        this.enqueue({
-          kind: "notice",
-          id: remindId(r.id),
-          issue: r.issue,
-          reason: r.reason,
-          at: now,
-        });
-        mark(r);
-      }
-      return;
-    }
-    try {
-      await this.notify(due.map((r) => ({ ...dmNotice(r, remindId(r.id)), remind: true })));
-    } catch (error) {
-      console.error("人待ちの再通知をキューに渡せませんでした", error);
-      return;
-    }
-    // 渡している間に入り直した（id が替わった）行は、新しい入りなので印を付けない
-    for (const r of due) mark(r);
-  }
-
-  /**
-   * まだ来ていない人待ちの再通知の、いちばん近い時刻（無ければ null）。時刻の来た再通知は unsentNoticeCount が数え、
-   * 渡せなければ RETRY_MS 後に渡し直す（過ぎた時刻でアラームを詰めて回さない）
-   */
-  private nextHumanReminder(now: number): number | null {
-    return this.sql
-      .exec<{ at: number | null }>(
-        `SELECT MIN(remind_at) AS at FROM human_entries
-         WHERE reminded = 0 AND remind_at IS NOT NULL AND remind_at > ? AND reason IS NOT NULL`,
-        now,
-      )
-      .one().at;
-  }
-
-  /** 時刻の来た再通知・休みの知らせを含む */
-  private hasUnsentNotice(): boolean {
-    if (this.sql.exec("SELECT 1 FROM rest_notices WHERE queued = 0 LIMIT 1").toArray().length > 0)
-      return true;
-    return (
-      this.sql
-        .exec(
-          `SELECT 1 FROM human_entries
-           WHERE queued = 0
-              OR (reminded = 0 AND remind_at IS NOT NULL AND remind_at <= ? AND reason IS NOT NULL)
-           LIMIT 1`,
-          this.now(),
-        )
-        .toArray().length > 0
-    );
   }
 
   /** 数えない（送り待ちの量に依らず 1 行だけ読む） */
@@ -1618,7 +1006,7 @@ export class Director extends DurableObject<Env> {
     this.draining = false;
     this.pacedUntil = null;
     try {
-      await this.sendPendingNotices();
+      await this.humans.sendPending();
       for (let batches = 0; ;) {
         await this.dispatchPending();
         // dispatched は古い順に付くので、まだ決めていない行は送り待ちの後ろにだけある。先頭から、決めた行だけを取る
@@ -1833,7 +1221,7 @@ export class Director extends DurableObject<Env> {
    */
   private async ensureAlarm(): Promise<void> {
     // 追いつき待ちの印が残っていれば（印を立てた後に作り直された）、すぐ鳴らす
-    const next = this.catchUpMark() !== null ? this.now() : this.planner.nextDue();
+    const next = this.catchUp.mark() !== null ? this.now() : this.planner.nextDue();
     if (next === null) return;
     const alarm = await this.ctx.storage.getAlarm();
     if (alarm === null || alarm > next) await this.ctx.storage.setAlarm(next);
@@ -1865,7 +1253,7 @@ export class Director extends DurableObject<Env> {
         before === undefined
           ? null
           : d1Recovery({ failing: before.failing === 1, since: before.since }, failing, now);
-      if (mark !== null) this.markCatchUp(mark);
+      if (mark !== null) this.catchUp.raise(mark);
     }
     if (!failing) {
       if (changed) console.log("指揮が D1 に書けるようになりました");
@@ -1898,7 +1286,7 @@ export class Director extends DurableObject<Env> {
     // いちばん近い見直しの時刻（期限は plan の「次に見直す時刻」として見直しに積んである）
     let next = failed ? retry : this.planner.nextDue();
     // 人待ちの再通知の時刻（影のときも、送らないと決めた記録を残すために鳴らす）
-    const remind = this.nextHumanReminder(now);
+    const remind = this.humans.nextReminder(now);
     if (!failed && remind !== null) next = next === null ? remind : Math.min(next, remind);
     // 1 時間に書く行の上限で止めている間は、送り待ちの書き直しを、次に書ける時刻（次の時間帯の始まり）まで待つ
     const paced = this.pacedUntil !== null && this.pacedUntil > now ? this.pacedUntil : null;
@@ -1906,51 +1294,19 @@ export class Director extends DurableObject<Env> {
     if (pending && paced !== null) next = next === null ? paced : Math.min(next, paced);
     if (
       (pending && paced === null) ||
-      (!isShadow(this.env.DIRECTOR_MODE) && this.hasUnsentNotice())
+      (!isShadow(this.env.DIRECTOR_MODE) && this.humans.hasUnsent())
     ) {
       next = next === null ? retry : Math.min(next, retry);
     }
     // flush が上限で止めた（D1 が戻った後の溜まった記録）なら、続きをすぐ書く
     if (this.draining) next = Math.min(next ?? now + DRAIN_MS, now + DRAIN_MS);
     // 書けない状態から戻った印があれば、すぐのアラームで読み直す（読み直しが失敗した回は RETRY_MS 後）
-    if (!failed && this.catchUpMark() !== null) next = now;
+    if (!failed && this.catchUp.mark() !== null) next = now;
     await (next === null ? this.ctx.storage.deleteAlarm() : this.ctx.storage.setAlarm(next));
   }
 
   static {
     // RPC の 1 回の呼び出し・alarm() の 1 回を合図として、終わりに読み書きの行を 1 回だけ書く
-    meterMethods(Director.prototype, (self) => self.meter, [
-      "now",
-      "throttleGate",
-      "loadThrottle",
-      "markCatchUp",
-      "catchUpMark",
-    ]);
+    meterMethods(Director.prototype, (self) => self.meter, ["now", "throttleGate", "loadThrottle"]);
   }
-}
-
-const encoder = new TextEncoder();
-
-/** 推し量れない合言葉（32 バイトの乱数を base64url にしたもの） */
-function newToken(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  return btoa(String.fromCodePoint(...bytes))
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replace(/=+$/u, "");
-}
-
-function sha256(text: string): Promise<ArrayBuffer> {
-  return crypto.subtle.digest("SHA-256", encoder.encode(text));
-}
-
-function toHex(buffer: ArrayBuffer): string {
-  return [...new Uint8Array(buffer)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-function fromHex(hex: string): ArrayBuffer {
-  const bytes = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < bytes.length; i++)
-    bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-  return bytes.buffer;
 }
