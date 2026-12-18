@@ -63,6 +63,7 @@ Issue #50 で、指示文は仕事の中身を持たない形にしました。�
 3. **仕事の手順に従う。** `job` が英小文字と `-` だけの語であることを確かめ、答えの `guides` から、その仕事の手順（`<job>.md`。例: `job` が `refine` なら `refine.md`）を取り出して読み、その手順に従って作業します。手順に書かれた終わり方（`outcome`）のどれかで終えます。
 
    ```bash
+   JOB=$(jq -r .job /tmp/claim.json)
    jq -r --arg name "$JOB.md" '.guides[$name] // empty' /tmp/claim.json > /tmp/guide.md
    ```
 
