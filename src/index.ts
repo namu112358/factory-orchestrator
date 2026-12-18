@@ -1,5 +1,6 @@
 import { readRowids } from "./d1/d1-usage.ts";
-import { handleFireBatch, handleGithubSyncBatch } from "./dispatch/dispatch.ts";
+import { handleFireBatch } from "./dispatch/fire.ts";
+import { handleGithubSyncBatch } from "./dispatch/github-sync.ts";
 import { handleClaim, handleDone, handleOwner } from "./dispatch/routine.ts";
 import { forwardPendingSafely } from "./ingest/forward.ts";
 import { handleGithub, handleSignal } from "./ingest/ingest.ts";
@@ -8,7 +9,6 @@ import { recordReconcile, runReconcile } from "./reconcile/reconcile.ts";
 import { queueKind } from "./repository/core/queues.ts";
 import { handleSlackPress, handleSlackRequest } from "./slack/slack-action.ts";
 import { handleSlackBatch, runDigest } from "./slack/slack.ts";
-import { handleAxiomBatch } from "./telemetry/axiom.ts";
 import { handleBoard } from "./telemetry/board.ts";
 import { handleHealth } from "./telemetry/health.ts";
 import { handleOtlpLogs, handleOtlpMetrics, handleOtlpTraces } from "./telemetry/otlp.ts";
@@ -105,7 +105,6 @@ export default {
 
   /**
    * キューの受け手: 起動の依頼は `/fire` を呼び、GitHub への写しはラベルを付け外しし、人待ちの知らせは Slack に送る。
-   * OTel の細かい記録は Axiom へ送る（src/telemetry/axiom.ts）。
    * キューの名前はリポジトリごとに違うので、名前の終わりで見分ける（src/repository/core/queues.ts）
    */
   async queue(batch, env): Promise<void> {
@@ -117,7 +116,6 @@ export default {
       });
     }
     if (kind === "slack") return await handleSlackBatch(batch, env);
-    if (kind === "axiom") return await handleAxiomBatch(batch, env);
     throw new Error(`知らないキューです: ${batch.queue}`);
   },
 } satisfies ExportedHandler<Env>;

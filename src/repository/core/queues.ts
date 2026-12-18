@@ -3,14 +3,12 @@
  * リポジトリごとに違う（Cloudflare のアカウントの中で名前は 1 つ）。名前の終わりで見分ける。1 つめのリポジトリの今の名前
  * （routines-metrics-fire など）も、この形に合う。
  */
-export type QueueKind = "fire" | "github-sync" | "slack" | "axiom";
+export type QueueKind = "fire" | "github-sync" | "slack";
 
 const SUFFIXES: readonly [string, QueueKind][] = [
   ["-github-sync", "github-sync"],
   ["-fire", "fire"],
   ["-slack", "slack"],
-  // docs/runbooks/axiom.md
-  ["-axiom", "axiom"],
 ];
 
 /** 新しいリポジトリのキューを作る道具（scripts/provision-repository.ts）が、ここから名前を作る（写さない） */

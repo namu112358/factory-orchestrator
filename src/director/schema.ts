@@ -127,8 +127,8 @@ const LATE_TABLES = `
         rows INTEGER NOT NULL,
         records INTEGER NOT NULL DEFAULT 0
       );
-      -- Axiom へ流した数（Issue #320。1 行だけ。docs/runbooks/axiom.md）。受け口がキューに入れた件・受け手が送れた件・受け手が諦めた件・
-      -- 1 件の記録だけで上限を超えて入れなかった記録・キューに入れられなかった件。D1 に書かず、ここに持つ（D1 の書き込みを増やさない）
+      -- Axiom へ流した数（Issue #320。1 行だけ。docs/runbooks/axiom.md）。列の意味は src/telemetry/core/axiom.ts の AxiomCounts
+      -- （列の名前はキューを通していた頃のまま）。D1 に書かず、ここに持つ（D1 の書き込みを増やさない）
       CREATE TABLE IF NOT EXISTS axiom_counts (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         enqueued INTEGER NOT NULL DEFAULT 0,

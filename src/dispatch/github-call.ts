@@ -1,5 +1,5 @@
 /**
- * 写しの受け手（dispatch.ts・update-branch.ts）が GitHub の REST を 1 回呼ぶ口。答えの読み方は core/dispatch.ts の
+ * 写しの受け手（ready.ts・status.ts・comment.ts・update-branch.ts）が GitHub の REST を 1 回呼ぶ口。答えの読み方は core/dispatch.ts の
  * classifyGithubResponse
  */
 import { GITHUB_API_VERSION } from "../github/api.ts";

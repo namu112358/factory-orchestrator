@@ -112,7 +112,6 @@ Worker ごとに GitHub の環境（Environment）を 1 つ作り、そこに値
 npx wrangler queues create routines-metrics-second-fire
 npx wrangler queues create routines-metrics-second-github-sync
 npx wrangler queues create routines-metrics-second-slack
-npx wrangler queues create routines-metrics-second-axiom
 ```
 
 ### 秘密の値

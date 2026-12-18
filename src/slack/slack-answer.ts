@@ -1,7 +1,8 @@
 import { DIRECTOR_NAME, isShadow } from "../director/contract.ts";
 /**
  * Slack の「答える」のボタン（docs/runbooks/slack.md）。受け口は署名と押した人を確かめて入力欄を開き、送りを GITHUB_SYNC_QUEUE に
- * 積むだけにする（Slack は 3 秒で答えを待つのをやめる）。受け手が答えを Issue のコメントに書く。needs:answer は外さない
+ * 積むだけにする（Slack は 3 秒で答えを待つのをやめる）。受け手が答えを Issue のコメントに書き、「まだ続けない」でなければ、
+ * needs:answer を外す「答えた・続ける」の押しを同じキューに積む（外すのは src/slack/slack-action.ts）
  */
 import {
   classifyGithubResponse,
@@ -19,6 +20,7 @@ import {
   answerPress,
   type AnswerPress,
   answerView,
+  continueOfAnswer,
   loadingView,
   readSubmission,
   slackAnswer,
@@ -249,10 +251,29 @@ async function answerOnce(
   }
   const questions = read.kind === "ok" ? parseQuestions(read.body) : null;
   const step = await postAnswer(env, item, { questions, attempts }, d);
-  if (step.kind === "written")
-    await tellPresser(d, item.responseUrl, ANSWER_TEXT.written, CALL_TIMEOUT_MS);
+  if (step.kind === "written") {
+    const text = item.release === true ? await askContinue(env, item) : ANSWER_TEXT.written;
+    await tellPresser(d, item.responseUrl, text, CALL_TIMEOUT_MS);
+  }
   if (step.kind === "gave-up") console.error("Slack の答えを書くのをあきらめました", item.issue);
   return step;
+}
+
+/**
+ * 外すのは別の件にする: この件の鍵はコメントを書けた後は戻せない（戻すと、受け直しでコメントが 2 つになる）ので、
+ * 外す段の受け直しは、外す件の鍵で数える。積めなければ、押した人に DM のボタンで続けさせる
+ */
+async function askContinue(
+  env: SlackActionEnv,
+  item: SlackAnswer,
+): Promise<(typeof ANSWER_TEXT)["continued" | "cannot-continue"]> {
+  try {
+    await env.GITHUB_SYNC_QUEUE.send(continueOfAnswer(item));
+    return ANSWER_TEXT.continued;
+  } catch (error) {
+    console.error("needs:answer を外す件を積めませんでした", item.issue, error);
+    return ANSWER_TEXT["cannot-continue"];
+  }
 }
 
 /**

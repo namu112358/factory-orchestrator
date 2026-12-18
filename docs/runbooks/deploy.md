@@ -50,7 +50,7 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 | `WORKER_NAME`           | Worker の名前                                                                                                                                         |
 | `D1_DATABASE_NAME`      | D1 の名前（共有の D1。どの環境も同じ値）                                                                                                              |
 | `D1_DATABASE_ID`        | D1 の ID（UUID。どの環境も同じ値）                                                                                                                    |
-| `QUEUE_PREFIX`          | キューの名前の頭。キューは `<頭>-fire`・`<頭>-github-sync`・`<頭>-slack`・`<頭>-axiom`（終わりは変えない。受け手は終わりで見分ける）                  |
+| `QUEUE_PREFIX`          | キューの名前の頭。キューは `<頭>-fire`・`<頭>-github-sync`・`<頭>-slack`（終わりは変えない。受け手は終わりで見分ける）                                |
 
 ## 流れ
 
