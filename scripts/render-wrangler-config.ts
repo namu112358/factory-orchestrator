@@ -17,7 +17,7 @@
  * - CLOUDFLARE_ACCOUNT_ID: account_id
  * - WORKER_NAME: name（Worker の名前）
  * - D1_DATABASE_NAME・D1_DATABASE_ID: d1_databases の DB
- * - QUEUE_PREFIX: キューの名前の頭（終わりの `-fire`・`-github-sync`・`-slack`・`-axiom` は wrangler.jsonc のまま）
+ * - QUEUE_PREFIX: キューの名前の頭（終わりの `-fire`・`-github-sync`・`-slack` は wrangler.jsonc のまま）
  * - WORKER_VAR_<名前>: Worker の変数。WORKER_SECRET_<名前>: Worker の秘密の値（Secrets だけ）。
  *   どちらも src/repository/core/env-names.ts の表にある名前だけ（GitHub の名前は GITHUB_ で始められないため、頭を付ける）。
  *   表で hidden の変数も Secrets だけ（表の githubPlace）
@@ -95,7 +95,7 @@ export const DEPLOY_SET_VARS: ReadonlySet<string> = new Set(["GIT_SHA"]);
 export const OPTIONAL_VARS: ReadonlySet<string> = new Set(["ROUTINE_FIRE_BETA", "GITHUB_API_URL"]);
 
 /** キューの名前の終わり。受け手は名前の終わりで見分ける（src/repository/core/queues.ts）ので変えない */
-export const QUEUE_SUFFIXES = ["-github-sync", "-fire", "-slack", "-axiom"] as const;
+export const QUEUE_SUFFIXES = ["-github-sync", "-fire", "-slack"] as const;
 
 const D1_BINDING = "DB";
 
