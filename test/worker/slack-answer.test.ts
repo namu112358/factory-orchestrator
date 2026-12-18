@@ -6,7 +6,8 @@ import { createExecutionContext, createMessageBatch, getQueueResult } from "clou
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { GITHUB_SYNC_QUEUE_NAME, handleGithubSyncBatch } from "../../src/dispatch/dispatch.ts";
+import { GITHUB_SYNC_QUEUE_NAME } from "../../src/dispatch/dispatch.ts";
+import { handleGithubSyncBatch } from "../../src/dispatch/github-sync.ts";
 import { promiseOf } from "../../src/flow/core/promise.ts";
 import { rejectJson } from "../../src/ingest/rejection.ts";
 import { questionMark } from "../../src/slack/core/questions.ts";
