@@ -277,7 +277,7 @@ function continueButton(input: DmInput): ActionButton | null {
   };
 }
 
-/** 答え待ちだけに出す。押すと入力欄が開き、答えを Issue のコメントにする（ラベルは外さない） */
+/** 答え待ちだけに出す。押すと入力欄が開き、答えを Issue のコメントにする（「まだ続けない」を選ばなければ、needs:answer も外す） */
 function answerButton(input: DmInput): ActionButton | null {
   if (input.reason !== "answer" || input.entry === undefined) return null;
   return {

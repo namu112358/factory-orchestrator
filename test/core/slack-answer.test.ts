@@ -7,6 +7,7 @@ import {
   type ActionButton,
   ANSWER_ACTION_ID,
   type DmInput,
+  isSlackContinue,
   parseAnswerValue,
 } from "../../src/slack/core/slack-action.ts";
 import {
@@ -14,6 +15,7 @@ import {
   answerComment,
   answerPress,
   answerView,
+  continueOfAnswer,
   isSlackAnswer,
   readSubmission,
   slackAnswer,
@@ -64,6 +66,8 @@ const META: AnswerMeta = {
   entry: "e-12",
   comment: 99,
   responseUrl: "https://hooks.slack.com/actions/T0/1/test",
+  channel: "D0AAAAAAA",
+  ts: "1.000100",
 };
 
 type Block = Record<string, unknown> & { type: string; block_id?: string };
@@ -81,7 +85,7 @@ describe("answerView（入力欄の中身）", () => {
   it("選択肢のある問いはラジオボタンと自由記述の欄、無い問いは自由記述の欄だけ（どれも任意）", () => {
     const blocks = blocksOf(parseQuestions(MIXED));
     const ids = inputs(blocks).map((b) => b.block_id);
-    assert.deepEqual(ids, ["q1:choice", "q1:text", "q2:text"]);
+    assert.deepEqual(ids, ["q1:choice", "q1:text", "q2:text", "hold"]);
     assert.ok(inputs(blocks).every((b) => b["optional"] === true));
     assert.deepEqual(
       radioOptions(inputs(blocks)[0]).map((o) => [o.text.text, o.value]),
@@ -99,7 +103,7 @@ describe("answerView（入力欄の中身）", () => {
   it("形の合わないコメント・comment_id が無い（問いが null）ときは、自由記述の欄 1 つだけ", () => {
     assert.deepEqual(
       inputs(blocksOf(null)).map((b) => b.block_id),
-      ["free:text"],
+      ["free:text", "hold"],
     );
   });
 
@@ -108,7 +112,7 @@ describe("answerView（入力欄の中身）", () => {
     const blocks = blocksOf([{ number: 1, text: "どれにしますか", choices }]);
     assert.deepEqual(
       inputs(blocks).map((b) => b.block_id),
-      ["q1:text"],
+      ["q1:text", "hold"],
     );
     const section = JSON.stringify(blocks);
     assert.match(section, /案 11/u);
@@ -133,8 +137,26 @@ describe("answerView（入力欄の中身）", () => {
     assert.ok(blocks.length <= 100);
     assert.deepEqual(
       inputs(blocks).map((b) => b.block_id),
-      ["free:text"],
+      ["free:text", "hold"],
     );
+  });
+
+  it("どの形にも、既定で外れた「まだ続けない」のチェックを最後に置く", () => {
+    for (const blocks of [blocksOf(parseQuestions(MIXED)), blocksOf(null)]) {
+      const hold = inputs(blocks).at(-1);
+      const element = hold?.["element"] as {
+        type: string;
+        options: { value: string }[];
+        initial_options?: unknown;
+      };
+      assert.equal(hold?.block_id, "hold");
+      assert.equal(element.type, "checkboxes");
+      assert.deepEqual(
+        element.options.map((o) => o.value),
+        ["hold"],
+      );
+      assert.equal(element.initial_options, undefined);
+    }
   });
 
   it("問いの文の <・>・& は逃がす（メンションを効かせない）", () => {
@@ -185,6 +207,34 @@ describe("readSubmission（入力欄の送り）", () => {
     ]);
     assert.equal(read.viewId, "V0AAAAAAA");
     assert.deepEqual(read.meta, META);
+    assert.equal(read.hold, false);
+  });
+
+  it("「まだ続けない」を選んだ送りは hold。チェックの欄は答えに数えない", () => {
+    const checked = (selected: { value: string }[]) => ({
+      hold: { hold: { type: "checkboxes", selected_options: selected } },
+    });
+    const read = readSubmission(
+      submission({ "q1:text": text("書いた"), ...checked([{ value: "hold" }]) }),
+    ) as Submission;
+    assert.equal(read.hold, true);
+    assert.deepEqual(read.answers, [{ number: 1, choice: null, text: "書いた" }]);
+    const unchecked = readSubmission(
+      submission({ "q1:text": text("書いた"), ...checked([]) }),
+    ) as Submission;
+    assert.equal(unchecked.hold, false);
+    const only = readSubmission(
+      submission({ "q1:text": text(null), ...checked([{ value: "hold" }]) }),
+    );
+    assert.equal((only as { kind?: string }).kind, "invalid");
+  });
+
+  it("配る前に開いた入力欄（DM の channel・ts が無い）の送りも読み、DM は null", () => {
+    const { channel: _c, ts: _t, ...old } = META;
+    const read = readSubmission(
+      submission({ "q1:text": text("書いた") }, { private_metadata: JSON.stringify(old) }),
+    ) as Submission;
+    assert.deepEqual(read.meta, { ...old, channel: null, ts: null });
   });
 
   it("どの問いにも何も入れていない送りは、入力欄の誤り（閉じない）", () => {
@@ -209,7 +259,7 @@ describe("readSubmission（入力欄の送り）", () => {
   });
 });
 
-const item = (answers: SlackAnswer["answers"]): SlackAnswer =>
+const item = (answers: SlackAnswer["answers"], hold = false): SlackAnswer =>
   slackAnswer(
     {
       user: "U0AAAAAAA",
@@ -217,6 +267,7 @@ const item = (answers: SlackAnswer["answers"]): SlackAnswer =>
       meta: META,
       answers,
       firstBlock: "q1:text",
+      hold,
     },
     "alice",
   );
@@ -274,6 +325,26 @@ describe("キューの件と押し", () => {
     assert.equal(isSlackAnswer({ ...ok, answers: [] }), false);
     assert.equal(isSlackAnswer({ ...ok, answers: [{ number: 1, choice: 10, text: null }] }), false);
     assert.equal(isSlackAnswer({ ...ok, responseUrl: "https://example.com/" }), false);
+    const { release: _r, channel: _c, ts: _t, ...old } = ok;
+    assert.equal(isSlackAnswer(old), true);
+  });
+
+  it("「まだ続けない」でなければ release。外す件は、DM の「答えた・続ける」と同じ鍵と DM を持つ", () => {
+    const go = item([{ number: 1, choice: 0, text: null }]);
+    assert.equal(go.release, true);
+    assert.equal(item([{ number: 1, choice: 0, text: null }], true).release, false);
+    assert.deepEqual(continueOfAnswer(go), {
+      kind: "slack-continue",
+      issue: 12,
+      entry: "e-12",
+      wait: "answer",
+      key: "e-12:answer",
+      user: "U0AAAAAAA",
+      responseUrl: META.responseUrl,
+      channel: "D0AAAAAAA",
+      ts: "1.000100",
+    });
+    assert.equal(isSlackContinue(continueOfAnswer(go)), true);
   });
 
   it("「答える」の押しは、trigger_id と value が読めるときだけ受ける", () => {
@@ -284,6 +355,8 @@ describe("キューの件と押し", () => {
         user: { id: "U0AAAAAAA" },
         actions: [{ action_id: ANSWER_ACTION_ID, value }],
         trigger_id: "1.2.abc",
+        channel: { id: "D0AAAAAAA" },
+        container: { message_ts: "1.000100" },
         ...over,
       });
     assert.deepEqual(answerPress(payload()), {
@@ -291,6 +364,8 @@ describe("キューの件と押し", () => {
       value: { issue: 12, entry: "e-12", comment: null },
       triggerId: "1.2.abc",
       responseUrl: null,
+      channel: "D0AAAAAAA",
+      ts: "1.000100",
     });
     assert.equal(answerPress(payload({ trigger_id: undefined })), null);
     assert.equal(answerPress(payload({ actions: [{ action_id: "other", value }] })), null);
