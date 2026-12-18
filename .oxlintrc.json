@@ -495,11 +495,6 @@
     {
       "files": ["test/worker/plan-engine.test.ts"],
       "rules": {
-        "max-lines": ["error", { "max": 1450, "skipBlankLines": true, "skipComments": true }],
-        "max-lines-per-function": [
-          "error",
-          { "max": 340, "skipBlankLines": true, "skipComments": true }
-        ],
         "max-params": ["error", { "max": 5 }]
       }
     },
