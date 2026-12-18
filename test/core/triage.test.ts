@@ -12,10 +12,13 @@ describe("自動のリファインメントで拾うか（autoRefinable）", () 
     assert.equal(autoRefinable(["risk:minor", "difficulty:low"]), false);
   });
 
-  it("未決の点を AI が決めない危険度・人待ち・人が進める・もう流れに乗ったものは拾わない", () => {
+  it("未決の点を AI が決めない危険度・実装しない種類（type:epic・spike・kaizen）・人待ち・人が進める・もう流れに乗ったものは拾わない", () => {
     for (const label of [
       "risk:severe",
       "risk:critical",
+      "type:epic",
+      "type:spike",
+      "type:kaizen",
       LABELS.answer,
       LABELS.help,
       LABELS.interactive,
