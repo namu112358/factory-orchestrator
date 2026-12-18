@@ -32,6 +32,8 @@ jq -r --arg name "$JOB.md" '.guides[$name] // empty' /tmp/claim.json > /tmp/guid
 作業の終わりに、必ず `/done` を 1 回呼びます。`outcome` は、仕事の手順の「終わり方」のどれかです。
 
 ```bash
+ISSUE=$(jq -r .issue /tmp/claim.json)
+RUN=$(jq -r .run /tmp/claim.json)
 TOKEN=$(jq -r .token /tmp/claim.json)
 curl -sS -X POST "$FACTORY_WORKER_URL/done" \
   -H "X-Factory-Done-Token: $TOKEN" \
