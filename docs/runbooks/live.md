@@ -197,5 +197,5 @@ ORDER BY c.issue, c.run, e.name;
    | `status:in-progress`                                 | `state:working`                                                           |
    | `needs:answer`・`needs:help`                         | `state:needs-answer`・`state:needs-help`                                  |
 
-5. `GET /state` で、人待ちの Issue と待ちの Issue を確かめます。影の間に前の名前の人待ちは解けたと記録されるので、付け替えた `state:needs-*` は「人が止めた」人待ちとして読み直されます（理由は替わるが、起動はしない）。理由が要る Issue は、Slack の知らせと Issue のコメントで確かめます。
+5. `GET /state` で、人待ちの Issue と待ちの Issue を確かめます。影の間に前の名前の人待ちは解けたと記録されるので、付け替えた `state:needs-*` は「人が止めた」人待ちとして読み直されます（理由が替わることがあるが、起動はしない）。理由が要る Issue は、Slack の知らせと Issue のコメントで確かめます。
 6. 付け替えを終えたら、前の名前のラベルを消し、`WORKER_VAR_DIRECTOR_MODE` を `live` に戻して配り直します。
