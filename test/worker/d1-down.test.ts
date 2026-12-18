@@ -9,7 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { HOUR_MS, nextHourAt } from "../../src/d1/core/d1-pace.ts";
 import { D1_DEAD_AFTER } from "../../src/d1/core/retry.ts";
-import { DRAIN_MS, FLUSH_MAX_BATCHES, RETRY_MS } from "../../src/director/director.ts";
+import { DRAIN_MS, RETRY_MS } from "../../src/director/director.ts";
+import { FLUSH_MAX_BATCHES } from "../../src/director/outbox.ts";
 import { inboxStatement } from "../../src/ingest/forward.ts";
 import { handleOtlpLogs, type OtlpEnv } from "../../src/telemetry/otlp.ts";
 import {
