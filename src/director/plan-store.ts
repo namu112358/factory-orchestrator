@@ -1,5 +1,5 @@
 import type { Job, RunEnd, Turn, WaitReason } from "../flow/core/types.ts";
-import type { Ledger, Plan, RunRow, WaitRow } from "./core/plan.ts";
+import type { Ledger, RunRow, WaitRow } from "./core/plan.ts";
 import { encodeRequested, parseRequested } from "./core/requeue.ts";
 
 /** 台帳の表（src/director/plan.ts の PlanEngine が持つ）。指揮の数える包みを受ける */
@@ -157,47 +157,6 @@ function addPlanColumns(sql: PlanSql): void {
 export function issueRow(sql: PlanSql, issue: number): IssueRow | null {
   return (
     sql.exec<IssueRow>("SELECT * FROM plan_issues WHERE issue = ?", issue).toArray()[0] ?? null
-  );
-}
-
-/** 見直しの答えの控えと、関門で数える番（phase_since は、状態の名前が替わったときだけ今の時刻にする） */
-export function saveReview(
-  sql: PlanSql,
-  now: number,
-  p: Pick<Plan, "issue" | "phase" | "wait" | "job" | "nextAt" | "rank">,
-  r: {
-    turn: Turn;
-    waitingSince: number | null;
-    passed: boolean;
-    labelsKey: string | null;
-    labelsSeq: number | null;
-    statusKey: string | null;
-    readyKey: string | null;
-    modeAdd: string | null;
-  },
-): void {
-  sql.exec(
-    `UPDATE plan_issues SET phase = ?, wait = ?, job = ?, next_at = ?, reviewed_at = ?, turn = ?,
-       waiting_since = ?, passed = ?, phase_since = CASE WHEN phase = ? THEN phase_since ELSE ? END,
-       labels_key = ?, labels_seq = ?, status_key = ?, ready_key = ?, mode_add = ?, queue_rank = ?
-     WHERE issue = ?`,
-    p.phase,
-    p.wait,
-    p.job,
-    p.nextAt,
-    now,
-    r.turn,
-    r.waitingSince,
-    r.passed ? 1 : 0,
-    p.phase,
-    now,
-    r.labelsKey,
-    r.labelsSeq,
-    r.statusKey,
-    r.readyKey,
-    r.modeAdd,
-    p.rank,
-    p.issue,
   );
 }
 

@@ -13,7 +13,7 @@ import { gateRows, issueRow, type IssueRow, loadLedger } from "./plan-store.ts";
 /** 読むだけの口（src/director/plan.ts の PlanEngine が呼ぶ）。指揮の数える包みを受ける */
 type PlanSql = Pick<SqlStorage, "exec">;
 
-/** 関門の入力の持ち主と、起動を待たせるか（src/director/plan.ts の PlanHost の一部） */
+/** 関門の入力の持ち主と、起動を待たせるか（src/director/plan-host.ts の PlanHost の一部） */
 type GateHost = {
   fireHold(issue: number, job: Job, now: number): number | null;
   currentOwner(issue: number): string | null;
