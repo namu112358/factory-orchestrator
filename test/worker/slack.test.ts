@@ -136,9 +136,9 @@ class FakeSlack {
         ts: `${this.posts.length}.000100`,
       });
     }
-    if (/\/repos\/[^/]+\/[^/]+\/issues\/comments\/\d+$/.test(url))
+    if (/\/repos\/[^/]+\/[^/]+\/issues\/comments\/\d+$/u.test(url))
       return this.github.fetch(input, init);
-    const m = /\/repos\/test-owner\/test-repo\/issues\/(\d+)$/.exec(url);
+    const m = /\/repos\/test-owner\/test-repo\/issues\/(\d+)$/u.exec(url);
     if (m) {
       this.githubReads++;
       const issue = this.issues.get(Number(m[1]));
@@ -160,7 +160,7 @@ class FakeSlack {
 }
 
 /** chat.postMessage は、利用者の ID に送ると、DM の会話の ID（D で始まる）を答えに返す */
-const dmChannel = (id: string) => id.replace(/^U/, "D");
+const dmChannel = (id: string) => id.replace(/^U/u, "D");
 
 let messageSeq = 0;
 /** 知らせのキューの受け手に 1 つの batch を渡し、受け取り・受け直しの結果を返す */

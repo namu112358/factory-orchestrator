@@ -163,7 +163,7 @@ export class FakeGithub {
     }
     if (request.method === "GET") return this.read(pathname, url.searchParams, url);
     if (request.method === "POST" && pathname === "/graphql") return this.graphql(request);
-    const commented = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/comments$/.exec(pathname);
+    const commented = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/comments$/u.exec(pathname);
     if (request.method === "POST" && commented) {
       const issue = Number(commented[1]);
       const body = await request.json<{ body?: string }>();
@@ -172,7 +172,7 @@ export class FakeGithub {
       this.comments.set(issue, list);
       return Response.json({ id: list.length }, { status: 201 });
     }
-    const patched = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)$/.exec(pathname);
+    const patched = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)$/u.exec(pathname);
     if (request.method === "PATCH" && patched) {
       const issue = Number(patched[1]);
       if (!this.labels.has(issue)) return Response.json({ message: "Not Found" }, { status: 404 });
@@ -192,7 +192,7 @@ export class FakeGithub {
       }
       return Response.json(this.issueJson(issue));
     }
-    const match = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/labels(?:\/(.+))?$/.exec(pathname);
+    const match = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/labels(?:\/(.+))?$/u.exec(pathname);
     if (!match) return new Response(null, { status: 404 });
     const issue = Number(match[1]);
     const set = this.labels.get(issue) ?? new Set<string>();
@@ -267,7 +267,7 @@ export class FakeGithub {
   }
 
   private read(pathname: string, query: URLSearchParams, url?: URL): Response {
-    const path = pathname.replace(/^\/repos\/[^/]+\/[^/]+/, "");
+    const path = pathname.replace(/^\/repos\/[^/]+\/[^/]+/u, "");
     if (path === "/issues") {
       const perPage = Number(query.get("per_page") ?? 30);
       const page = Number(query.get("page") ?? 1);
@@ -281,7 +281,7 @@ export class FakeGithub {
         found.slice((page - 1) * perPage, page * perPage).map((n) => this.issueJson(n)),
       );
     }
-    const comment = /^\/issues\/comments\/(\d+)$/.exec(path);
+    const comment = /^\/issues\/comments\/(\d+)$/u.exec(path);
     if (comment) {
       const found = this.issueComments.get(Number(comment[1]));
       if (!found) return Response.json({ message: "Not Found" }, { status: 404 });
@@ -292,12 +292,12 @@ export class FakeGithub {
         issue_url: `https://api.github.com/repos/${repository}/issues/${found.issue}`,
       });
     }
-    const issueLabels = /^\/issues\/(\d+)\/labels$/.exec(path);
+    const issueLabels = /^\/issues\/(\d+)\/labels$/u.exec(path);
     if (issueLabels) {
       const issue = Number(issueLabels[1]);
       return Response.json(this.labelsOf(issue).map((name) => ({ name })));
     }
-    const one = /^\/issues\/(\d+)$/.exec(path);
+    const one = /^\/issues\/(\d+)$/u.exec(path);
     if (one) {
       const issue = Number(one[1]);
       if (!this.labels.has(issue)) return Response.json({ message: "Not Found" }, { status: 404 });
@@ -314,7 +314,7 @@ export class FakeGithub {
         })),
       );
     }
-    const events = /^\/issues\/(\d+)\/events$/.exec(path);
+    const events = /^\/issues\/(\d+)\/events$/u.exec(path);
     if (events) {
       const all = this.events.get(Number(events[1])) ?? [];
       const perPage = Number(query.get("per_page") ?? 30);
@@ -331,15 +331,15 @@ export class FakeGithub {
       }
       return Response.json(all.slice((page - 1) * perPage, page * perPage), { headers });
     }
-    const reviews = /^\/pulls\/(\d+)\/reviews$/.exec(path);
+    const reviews = /^\/pulls\/(\d+)\/reviews$/u.exec(path);
     if (reviews) return Response.json(this.reviews.get(Number(reviews[1])) ?? []);
-    const pull = /^\/pulls\/(\d+)$/.exec(path);
+    const pull = /^\/pulls\/(\d+)$/u.exec(path);
     if (pull) {
       const found = this.pulls.find((p) => p.number === Number(pull[1]));
       if (!found) return Response.json({ message: "Not Found" }, { status: 404 });
       return Response.json(this.pullJson(found));
     }
-    const permission = /^\/collaborators\/([^/]+)\/permission$/.exec(path);
+    const permission = /^\/collaborators\/([^/]+)\/permission$/u.exec(path);
     if (permission) {
       const login = decodeURIComponent(permission[1]).toLowerCase();
       const failure = this.permissionFailures.get(login);
@@ -353,7 +353,7 @@ export class FakeGithub {
         return Response.json({ message: "failed" }, { status: this.hooksStatus });
       return Response.json(this.hooks);
     }
-    const deliveries = /^\/hooks\/(\d+)\/deliveries$/.exec(path);
+    const deliveries = /^\/hooks\/(\d+)\/deliveries$/u.exec(path);
     if (deliveries) {
       if (this.deliveriesStatus !== null)
         return Response.json({ message: "failed" }, { status: this.deliveriesStatus });
@@ -368,7 +368,7 @@ export class FakeGithub {
       }
       return Response.json(all.slice(from, from + perPage), { headers });
     }
-    const checks = /^\/commits\/([^/]+)\/check-runs$/.exec(path);
+    const checks = /^\/commits\/([^/]+)\/check-runs$/u.exec(path);
     if (checks) return Response.json({ check_runs: this.checks.get(checks[1]) ?? [] });
     return Response.json({ message: "Not Found" }, { status: 404 });
   }

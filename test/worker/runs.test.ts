@@ -202,7 +202,7 @@ describe("runs（回の表）", () => {
     await f.settle();
     expect(await f.planOf(issue)).toMatchObject({ phase: "done", turn: "done" });
 
-    const session = expect.stringMatching(/./);
+    const session = expect.stringMatching(/./u);
     expect(await runsOf(issue)).toEqual([
       {
         issue,

@@ -37,8 +37,8 @@ describe("splitStatements", () => {
   it("注釈を除き、文字列・注釈の中の ; では区切らない", () => {
     const st = splitStatements(REBUILD);
     assert.equal(st.length, 8);
-    assert.match(st[1]!.text, /'a;b'/);
-    assert.doesNotMatch(st[1]!.masked, /a;b/);
+    assert.match(st[1]!.text, /'a;b'/u);
+    assert.doesNotMatch(st[1]!.masked, /a;b/u);
     assert.ok(st.every((s) => !s.text.includes("--") && !s.text.includes("/*")));
   });
 
@@ -47,7 +47,7 @@ describe("splitStatements", () => {
       "CREATE TRIGGER t AFTER INSERT ON a BEGIN UPDATE b SET x = 1; DELETE FROM c; END; SELECT 1;",
     );
     assert.equal(st.length, 2);
-    assert.match(st[0]!.text, /END$/);
+    assert.match(st[0]!.text, /END$/u);
   });
 });
 
@@ -196,7 +196,7 @@ describe("priorMigrations", () => {
       "0001_a.sql",
       "0002_b.sql",
     ]);
-    assert.throws(() => priorMigrations(files, "x.sql"), /マイグレーションの名前/);
+    assert.throws(() => priorMigrations(files, "x.sql"), /マイグレーションの名前/u);
   });
 });
 
@@ -212,15 +212,15 @@ describe("行数の入力", () => {
     );
     assert.throws(
       () => rowsOfWranglerCounts('[{"results":[{"name":"a","n":-1}]}]'),
-      /0 以上の整数/,
+      /0 以上の整数/u,
     );
-    assert.throws(() => rowsOfWranglerCounts('[{"results":[{"name":"a;b","n":1}]}]'), /表の名前/);
+    assert.throws(() => rowsOfWranglerCounts('[{"results":[{"name":"a;b","n":1}]}]'), /表の名前/u);
   });
 
   it("--rows の 表=行数 を読む", () => {
     assert.deepEqual(parseRowsArg("Runs=1234"), ["runs", 1234]);
-    assert.throws(() => parseRowsArg("runs"), /表=行数/);
-    assert.throws(() => parseRowsArg("runs=-1"), /表=行数/);
+    assert.throws(() => parseRowsArg("runs"), /表=行数/u);
+    assert.throws(() => parseRowsArg("runs=-1"), /表=行数/u);
   });
 
   it("引数を読む", () => {
@@ -244,9 +244,9 @@ describe("行数の入力", () => {
         remaining: 80000,
       },
     );
-    assert.throws(() => parseArgs([]), /使い方/);
-    assert.throws(() => parseArgs(["a.sql", "--remaining", "x"]), /--remaining/);
-    assert.throws(() => parseArgs(["a.sql", "--nope"]), /知らない引数/);
+    assert.throws(() => parseArgs([]), /使い方/u);
+    assert.throws(() => parseArgs(["a.sql", "--remaining", "x"]), /--remaining/u);
+    assert.throws(() => parseArgs(["a.sql", "--nope"]), /知らない引数/u);
   });
 });
 
@@ -256,17 +256,17 @@ describe("renderReport", () => {
   it("合計が残りを超えたら終わりの値を 0 以外にし、分けて当てる旨を出す", () => {
     const over = renderReport("x.sql", e, 400);
     assert.equal(over.exitCode, 2);
-    assert.match(over.text, /合計: 426 行/);
-    assert.match(over.text, /分けて/);
+    assert.match(over.text, /合計: 426 行/u);
+    assert.match(over.text, /分けて/u);
     const fits = renderReport("x.sql", e, 426);
     assert.equal(fits.exitCode, 0);
-    assert.match(fits.text, /収まる/);
+    assert.match(fits.text, /収まる/u);
   });
 
   it("行数が渡されていない表は誤り（終わりの値 1）", () => {
     const r = renderReport("x.sql", { ok: false, missing: ["runs"] }, undefined);
     assert.equal(r.exitCode, 1);
-    assert.match(r.text, /runs/);
+    assert.match(r.text, /runs/u);
   });
 });
 
@@ -274,7 +274,7 @@ describe("道具はつながない", () => {
   it("fetch・child_process を使わない", () => {
     for (const f of ["d1-writes.ts", "estimate-d1-writes.ts"]) {
       const src = read(new URL(`../../scripts/${f}`, import.meta.url));
-      assert.doesNotMatch(src, /\bfetch\s*\(|child_process/, f);
+      assert.doesNotMatch(src, /\bfetch\s*\(|child_process/u, f);
     }
   });
 });
@@ -285,10 +285,10 @@ describe("行数を取る手順", () => {
   it("文書のコマンドは --file ではなく --command で流す", () => {
     for (const f of ["README.md", "docs/runbooks/live.md", "queries/table-row-counts.sql"]) {
       const src = read(new URL(`../../${f}`, import.meta.url));
-      assert.match(src, /--json --command="\$\(cat queries\/table-row-counts\.sql\)"/, f);
-      assert.doesNotMatch(src, /--file[= ]queries\/table-row-counts\.sql/, f);
+      assert.match(src, /--json --command="\$\(cat queries\/table-row-counts\.sql\)"/u, f);
+      assert.doesNotMatch(src, /--file[= ]queries\/table-row-counts\.sql/u, f);
       // 中身が「--」で始まるので、`--command "..."` だと wrangler が引数と読み違える
-      assert.doesNotMatch(src, /--command "\$\(cat queries\/table-row-counts\.sql\)"/, f);
+      assert.doesNotMatch(src, /--command "\$\(cat queries\/table-row-counts\.sql\)"/u, f);
     }
   });
 
@@ -300,10 +300,10 @@ describe("行数を取る手順", () => {
       .split("\n")
       .filter((l) => !l.startsWith("--"))
       .join("\n");
-    assert.doesNotMatch(body, /\bUNION\b/i);
+    assert.doesNotMatch(body, /\bUNION\b/iu);
     const statements = body.split(";").filter((s) => s.trim() !== "");
     assert.ok(statements.length > 0);
     for (const s of statements)
-      assert.match(s, /^\s*SELECT '\w+' AS name, COUNT\(\*\) AS n FROM \w+\s*$/);
+      assert.match(s, /^\s*SELECT '\w+' AS name, COUNT\(\*\) AS n FROM \w+\s*$/u);
   });
 });

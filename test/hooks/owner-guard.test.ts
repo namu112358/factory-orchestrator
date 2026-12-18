@@ -237,8 +237,8 @@ describe("フックの判定（偽の係を関数で渡す）", () => {
       const r = await decide(bash("git push"), { env, send });
       assert.equal(r.decision, "pass");
       assert.equal(r.asked, true);
-      assert.match(r.note, /通します/);
-      assert.doesNotMatch(r.note, new RegExp(KEY));
+      assert.match(r.note, /通します/u);
+      assert.doesNotMatch(r.note, new RegExp(KEY, "u"));
     }
   });
 });
@@ -266,7 +266,7 @@ describe("フックをプロセスとして動かす（偽の係を HTTP で立�
         },
       });
       assert.equal(r.err.trim(), DENY_REASON);
-      assert.doesNotMatch(r.out + r.err, new RegExp(KEY));
+      assert.doesNotMatch(r.out + r.err, new RegExp(KEY, "u"));
     }
     const last = factory.seen.at(-1);
     assert.equal(last?.path, "/owner");
@@ -333,7 +333,7 @@ describe("フックをプロセスとして動かす（偽の係を HTTP で立�
     assert.equal(down.code, 0);
     assert.equal(down.out, "");
     assert.equal(down.err.trim().split("\n").length, 1);
-    assert.match(down.err, /owner-guard: .*通します/);
+    assert.match(down.err, /owner-guard: .*通します/u);
 
     const refusing = fakeFactory({ "old-session": "stale" }, { status: 401 });
     const refusingUrl = await refusing.start();
@@ -343,8 +343,8 @@ describe("フックをプロセスとして動かす（偽の係を HTTP で立�
         FACTORY_CLAIM_KEY: KEY,
       });
       assert.equal(r.code, 0);
-      assert.match(r.err, /401/);
-      assert.doesNotMatch(r.err, new RegExp(KEY));
+      assert.match(r.err, /401/u);
+      assert.doesNotMatch(r.err, new RegExp(KEY, "u"));
     } finally {
       await refusing.stop();
     }
@@ -360,7 +360,7 @@ describe("フックをプロセスとして動かす（偽の係を HTTP で立�
       });
       assert.equal(r.code, 0);
       assert.equal(r.out, "");
-      assert.match(r.err, /遅い/);
+      assert.match(r.err, /遅い/u);
       assert.ok(r.ms < 4_500, `${r.ms} ms`);
     } finally {
       await slow.stop();

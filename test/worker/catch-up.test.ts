@@ -34,7 +34,7 @@ const openListReads = (f: Factory) =>
     .length;
 
 const deliveryReads = (f: Factory) =>
-  f.github.calls.filter((c) => /\/hooks\/\d+\/deliveries$/.test(c.path)).length;
+  f.github.calls.filter((c) => /\/hooks\/\d+\/deliveries$/u.test(c.path)).length;
 
 /** アラームの書き込みで「書けない」にする。書けなくなった時刻を返す */
 async function d1GoesDown(f: Factory): Promise<number> {

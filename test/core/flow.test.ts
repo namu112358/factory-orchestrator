@@ -43,22 +43,22 @@ describe("flow.json", () => {
   });
 
   it("壊すと誤りになる（項目を消す・知らない項目・理由を足す・ID を重ねる）", () => {
-    assert.match(errorsOf((f) => delete f.waits[0].todo).join("\n"), /waits\[0\] に todo が無い/);
+    assert.match(errorsOf((f) => delete f.waits[0].todo).join("\n"), /waits\[0\] に todo が無い/u);
     assert.match(
       errorsOf((f) => (f.labels[0].extra = "x")).join("\n"),
-      /labels\[0\] に知らない項目 extra/,
+      /labels\[0\] に知らない項目 extra/u,
     );
     assert.match(
       errorsOf((f) => f.waits.push({ ...f.waits[0], id: "new-reason" })).join("\n"),
-      /waits の new-reason はコードに無い/,
+      /waits の new-reason はコードに無い/u,
     );
     assert.match(
       errorsOf((f) => f.slack.push({ ...f.slack[0] })).join("\n"),
-      /slack の approval が重なっている/,
+      /slack の approval が重なっている/u,
     );
     assert.match(
       errorsOf((f) => (f.jobs = f.jobs.filter((j) => j.id !== "fix"))).join("\n"),
-      /jobs に fix が無い/,
+      /jobs に fix が無い/u,
     );
   });
 
@@ -66,25 +66,25 @@ describe("flow.json", () => {
     const at = (section: string, id: string) => (f: Record<string, Record<string, unknown>[]>) =>
       f[section].find((r) => r.id === id || r.name === id)!;
     const cases: [(f: Record<string, Record<string, unknown>[]>) => void, RegExp][] = [
-      [(f) => (at("labels", "refine")(f).color = "red"), /refine の色/],
-      [(f) => (at("labels", "refine")(f).addedBy = ["human", "director"]), /refine の addedBy/],
-      [(f) => (at("labels", "needs:help")(f).addedBy = ["human"]), /needs:help の addedBy/],
-      [(f) => (at("jobs", "fix")(f).phase = "repairing"), /phase の repairing/],
-      [(f) => (at("ends", "fixed")(f).jobs = []), /fixed を受ける仕事が無い/],
-      [(f) => (at("ends", "stopped")(f).jobs = ["fix"]), /stopped は係の終わり方/],
-      [(f) => (at("ends", "blocked")(f).wait = "asking"), /blocked の wait の asking/],
-      [(f) => (at("ends", "refined")(f).adds = ["status:done"]), /refined の adds の status:done/],
-      [(f) => (at("ends", "expired")(f).by = "routine"), /ends（routine） の expired/],
-      [(f) => (at("waits", "answer")(f).unlock = "答えた"), /answer の unlock/],
-      [(f) => (at("waits", "expired")(f).unlock = null), /expired の unlock/],
-      [(f) => (at("waits", "missing")(f).slack = "lost"), /missing の slack の lost/],
-      [(f) => (at("waits", "human")(f).kind = "stop"), /human の kind の stop/],
-      [(f) => (at("waits", "human")(f).humanRelease = "yes"), /humanRelease が真偽でない/],
+      [(f) => (at("labels", "refine")(f).color = "red"), /refine の色/u],
+      [(f) => (at("labels", "refine")(f).addedBy = ["human", "director"]), /refine の addedBy/u],
+      [(f) => (at("labels", "needs:help")(f).addedBy = ["human"]), /needs:help の addedBy/u],
+      [(f) => (at("jobs", "fix")(f).phase = "repairing"), /phase の repairing/u],
+      [(f) => (at("ends", "fixed")(f).jobs = []), /fixed を受ける仕事が無い/u],
+      [(f) => (at("ends", "stopped")(f).jobs = ["fix"]), /stopped は係の終わり方/u],
+      [(f) => (at("ends", "blocked")(f).wait = "asking"), /blocked の wait の asking/u],
+      [(f) => (at("ends", "refined")(f).adds = ["status:done"]), /refined の adds の status:done/u],
+      [(f) => (at("ends", "expired")(f).by = "routine"), /ends（routine） の expired/u],
+      [(f) => (at("waits", "answer")(f).unlock = "答えた"), /answer の unlock/u],
+      [(f) => (at("waits", "expired")(f).unlock = null), /expired の unlock/u],
+      [(f) => (at("waits", "missing")(f).slack = "lost"), /missing の slack の lost/u],
+      [(f) => (at("waits", "human")(f).kind = "stop"), /human の kind の stop/u],
+      [(f) => (at("waits", "human")(f).humanRelease = "yes"), /humanRelease が真偽でない/u],
       [
         (f) => {
           at("waits", "answer")(f).humanRelease = false;
         },
-        /answer は人も係も解けない/,
+        /answer は人も係も解けない/u,
       ],
     ];
     for (const [change, want] of cases) assert.match(errorsOf(change).join("\n"), want);

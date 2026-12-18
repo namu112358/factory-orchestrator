@@ -57,26 +57,26 @@ const LOGIN = "[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?";
 /**
  * 形の地の部分に使える字。`.` は入れない（Routine に渡す名前は、docs/jobs/fix.md の確かめ（ROUTINE_BRANCH）に通るものだけにする）
  */
-const LITERAL = /^[A-Za-z0-9_/-]*$/;
+const LITERAL = /^[A-Za-z0-9_/-]*$/u;
 /** `[bot]` で終わる App のアカウントも読む */
-const LOGIN_VALUE = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\[bot\])?$/;
+const LOGIN_VALUE = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\[bot\])?$/u;
 /** git の決まりのうち、ここで使う素直なもの */
-const BRANCH_VALUE = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
+const BRANCH_VALUE = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/u;
 /**
  * Routine に渡すブランチの名前（`/claim` の答えの branch）に使える字。docs/jobs/fix.md の確かめ
  * （`^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$`）と同じ。手順書は、この名前を正規表現の頭に入れて PR を探すので、`.` を入れない
  */
-const ROUTINE_BRANCH = /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/;
+const ROUTINE_BRANCH = /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/u;
 const loginValue = v.pipe(v.string(), v.regex(LOGIN_VALUE));
 const branchValue = v.pipe(v.string(), v.regex(BRANCH_VALUE));
-const checkValue = v.pipe(v.string(), v.regex(/^[^,]+$/));
+const checkValue = v.pipe(v.string(), v.regex(/^[^,]+$/u));
 /** `{issue}`・`{login}` の穴の確かめは compile に残す（穴の数と並びは、正規表現の 1 つの形にならない） */
 const branchPattern = v.pipe(
   v.string(),
   v.check((p) => compile(p) !== null),
 );
 
-const escape = (s: string): string => s.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+const escape = (s: string): string => s.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
 
 /**
  * 合わない形なら null。`{issue}` の後は、終わりか `-` か `/`（Issue 1 の形が `…issue-12` に当たらない）。
@@ -84,7 +84,7 @@ const escape = (s: string): string => s.replaceAll(/[.*+?^${}()|[\]\\]/g, String
  */
 function compile(pattern: string): RegExp | null {
   if (!pattern.endsWith("{issue}")) return null;
-  const parts = pattern.split(/(\{[a-z]+\})/);
+  const parts = pattern.split(/(\{[a-z]+\})/u);
   const holes = parts.filter((p) => p.startsWith("{"));
   if (holes.filter((h) => h === "{issue}").length !== 1) return null;
   if (holes.filter((h) => h === "{login}").length > 1) return null;
@@ -97,7 +97,7 @@ function compile(pattern: string): RegExp | null {
     else if (LITERAL.test(part)) source += escape(part);
     else return null;
   }
-  return new RegExp(`${source}(?:-r(?<remake>[1-9][0-9]*)(?=[-/]|$))?(?:[-/]|$)`);
+  return new RegExp(`${source}(?:-r(?<remake>[1-9][0-9]*)(?=[-/]|$))?(?:[-/]|$)`, "u");
 }
 
 const hasLogin = (pattern: string): boolean => pattern.includes("{login}");
@@ -179,7 +179,7 @@ export function branchFor(
   naming: Naming = DEFAULT_NAMING,
   login?: string | null,
 ): string {
-  const who = typeof login === "string" && new RegExp(`^${LOGIN}$`).test(login) ? login : null;
+  const who = typeof login === "string" && new RegExp(`^${LOGIN}$`, "u").test(login) ? login : null;
   const pattern =
     who !== null
       ? (naming.branches[0] ?? DEFAULT_BRANCH)

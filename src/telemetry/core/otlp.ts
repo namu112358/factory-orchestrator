@@ -154,14 +154,14 @@ const RESOURCE_ATTRIBUTES: ReadonlySet<string> = new Set([
  * 接頭辞の無い名前（点を含まない小文字・数字・_）には claude_code. を付ける。
  * 試し（クラウドのセッション）では、event.name に接頭辞の無い名前（tool_result など）が届いた。文書の名前は接頭辞付き。
  */
-const SHORT_NAME = /^[a-z0-9_]{1,100}$/;
+const SHORT_NAME = /^[a-z0-9_]{1,100}$/u;
 /**
  * 人と組織を指す属性（user.id・user.email・user.account_uuid・user.account_id・organization.id など）。
  * 値を残さないだけでなく、属性の名前の一覧にも入れない
  */
-const PERSON_KEY = /^(?:user|organization)\./;
+const PERSON_KEY = /^(?:user|organization)\./u;
 /** 本文（body）を名前として使ってよい形。これ以外の本文は読まずに捨てる */
-const NAME_IN_BODY = /^claude_code\.[a-z0-9_.]{1,100}$/;
+const NAME_IN_BODY = /^claude_code\.[a-z0-9_.]{1,100}$/u;
 export const UNKNOWN_EVENT = "(unknown)";
 
 /**
@@ -194,7 +194,7 @@ function scalarOf(value: unknown): Scalar | undefined {
 /** 数か、数の文字列を数に直す（OTLP の JSON では 64 ビットの整数が文字列で来る） */
 function numberOf(v: unknown): number | null {
   if (typeof v === "number") return Number.isFinite(v) ? v : null;
-  if (typeof v === "string" && /^-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?$/.test(v)) {
+  if (typeof v === "string" && /^-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?$/u.test(v)) {
     const n = Number(v);
     return Number.isFinite(n) ? n : null;
   }
@@ -243,7 +243,7 @@ function boolOf(v: Scalar | undefined): boolean | null {
 /** UNIX 時刻のナノ秒（文字列か数）をミリ秒に直す。0・読めないものは null */
 export function nanosToMillis(v: unknown): number | null {
   let nanos: bigint;
-  if (typeof v === "string" && /^\d{1,20}$/.test(v)) nanos = BigInt(v);
+  if (typeof v === "string" && /^\d{1,20}$/u.test(v)) nanos = BigInt(v);
   else if (typeof v === "number" && Number.isSafeInteger(v) && v >= 0) nanos = BigInt(v);
   else return null;
   if (nanos === 0n) return null;
@@ -527,9 +527,9 @@ export const SPAN_ATTRIBUTES: ReadonlySet<string> = new Set([
 ]);
 
 /** トレースの ID（16 バイト）とスパンの ID（8 バイト）の形。OTLP の JSON では 16 進の文字列 */
-const TRACE_ID = /^[0-9a-f]{32}$/;
-const SPAN_ID = /^[0-9a-f]{16}$/;
-const ZERO = /^0+$/;
+const TRACE_ID = /^[0-9a-f]{32}$/u;
+const SPAN_ID = /^[0-9a-f]{16}$/u;
+const ZERO = /^0+$/u;
 
 function idOf(v: unknown, shape: RegExp): string | null {
   if (typeof v !== "string") return null;
@@ -548,7 +548,7 @@ function statusOf(status: unknown): SpanStatus {
 /** 始まりと終わり（ナノ秒）から、かかった時間（ミリ秒）。読めない・終わりが前なら null */
 function spanMillis(start: unknown, end: unknown): number | null {
   const nanos = (v: unknown) =>
-    typeof v === "string" && /^\d{1,20}$/.test(v)
+    typeof v === "string" && /^\d{1,20}$/u.test(v)
       ? BigInt(v)
       : typeof v === "number" && Number.isSafeInteger(v) && v > 0
         ? BigInt(v)

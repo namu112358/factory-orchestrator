@@ -59,7 +59,7 @@ class World {
       this.updates.push(JSON.parse(String(init?.body)));
       return Response.json({ ok: true });
     }
-    const m = /\/repos\/test-owner\/test-repo\/issues\/(\d+)$/.exec(url);
+    const m = /\/repos\/test-owner\/test-repo\/issues\/(\d+)$/u.exec(url);
     const people = m ? this.issues.get(Number(m[1])) : undefined;
     if (m && (init?.method ?? "GET") === "GET" && people) {
       return Response.json({

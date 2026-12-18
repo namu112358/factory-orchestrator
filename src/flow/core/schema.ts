@@ -21,7 +21,7 @@ export const nonEmptyText = (max = Infinity) =>
 export const decimalInt = (min: number, max: number) =>
   v.pipe(
     v.string(),
-    v.regex(/^(?:0|[1-9][0-9]*)$/),
+    v.regex(/^(?:0|[1-9][0-9]*)$/u),
     v.transform(Number),
     v.minValue(min),
     v.maxValue(max),

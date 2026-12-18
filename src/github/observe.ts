@@ -24,7 +24,7 @@ export type ReadEnv = {
 
 export const READ_TIMEOUT_MS = 10_000;
 
-const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 
 /**
  * 書き手の書き込みの権限を答える口。writer は、聞けなければ null。
@@ -47,7 +47,7 @@ export type ObservedRead = {
 function lastPage(link: string | null, base: string): string | null {
   if (link === null) return null;
   for (const part of link.split(",")) {
-    const m = /^\s*<([^>]+)>\s*;\s*rel="last"\s*$/.exec(part);
+    const m = /^\s*<([^>]+)>\s*;\s*rel="last"\s*$/u.exec(part);
     if (m && m[1].startsWith(`${base}/`)) return m[1];
   }
   return null;
