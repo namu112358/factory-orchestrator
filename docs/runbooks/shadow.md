@@ -30,11 +30,11 @@
 | ------------------------------------ | ------------------------------------------------------------------------------- |
 | `WORKER_NAME`                        | このリポジトリの Worker の名前                                                  |
 | `QUEUE_PREFIX`                       | このリポジトリのキューの頭（終わりは `-fire`・`-github-sync`・`-slack` のまま） |
-| `D1_DATABASE_NAME`・`D1_DATABASE_ID` | 共有の D1（同じアカウントの 1 つめの Worker と同じ）                            |
-| `WORKER_VAR_DIRECTOR_MODE`           | `shadow`（**影。ここを `live` にしない**）                                      |
+| `D1_DATABASE_NAME`・`D1_DATABASE_ID` | 共有の D1（1 つめの Worker と同じ。1 つめで置いていなければ置かない）           |
+| `WORKER_VAR_DIRECTOR_MODE`           | 置かない（無ければ影）。**ここを `live` にしない**                              |
 | `WORKER_VAR_GITHUB_REPOSITORY`       | 入れる先のリポジトリ（`owner/name`）。D1 の `repository` の列に入る             |
-| `WORKER_VAR_WORKER_PUBLIC_URL`       | この Worker の URL                                                              |
-| `WORKER_VAR_ROUTINE_FIRE_URL`        | 影の間は呼ばない。live に替えるときに、このリポジトリの Routine の URL にする   |
+| `WORKER_VAR_WORKER_PUBLIC_URL`       | この Worker の URL（workers.dev で受けるなら置かない）                          |
+| `WORKER_VAR_ROUTINE_FIRE_URL`        | 置かない（影の間は呼ばない）。既定の口を使うなら、live に替えるときに置く       |
 
 名前の設定（ブランチの形・PR を作るアカウント・元のブランチ・CI のチェックの名前。`ISSUE_BRANCH`・`ROUTINE_PR_AUTHOR`・`BASE_BRANCH`・`CI_CHECK_NAMES`・`MERGE_QUEUE_CHECK`・`MERGE_QUEUE_FAILED_TITLES`）は、入れる先のリポジトリに合わせて置きます（[naming.md](../design/naming.md)）。合わないと、影の決めたことが今の仕組みとずれて見えます。
 
@@ -49,8 +49,8 @@
 | `STATE_READ_KEY`                                      | 要る。`GET /state` を読む鍵                                                                                        |
 | `SIGNAL_KEY`                                          | `secrets.required` なので置く（影の間は Routine を起動しないので、知らせは来ない）                                 |
 | `ROUTINE_CLAIM_KEY`                                   | 同上                                                                                                               |
-| `ROUTINE_FIRE_TOKEN`                                  | 同上。影の間は `/fire` を呼ばないので、作り物の値でよい。live に替えるときに本物にする                             |
 | `GITHUB_WRITE_TOKEN`                                  | 同上。影の間は GitHub に書かないので、書き込みの権限の無いトークンでよい。live に替えるときに本物にする            |
+| `ROUTINE_FIRE_TOKEN`                                  | 置かない（`WORKER_VAR_ROUTINE_FIRE_URL` と 2 つで 1 組。片方だけ置くと配りが止まる）                               |
 | `OTLP_KEY`・`ROUTINE_FIRE_PORTS_*`・`SLACK_BOT_TOKEN` | 任意。影の間は使わない（Slack は送らず、`slack_notices` に `not-live` で残す）                                     |
 
 - Slack の `SLACK_USERS`・`SLACK_DIGEST_CHANNEL` は変数です（Secrets に `WORKER_VAR_<名前>` で置く。[slack.md](slack.md)）。影の間は使いません。
@@ -101,7 +101,7 @@ npx wrangler d1 execute routines-metrics --remote --file=queries/shadow-writes.s
 ## 7. 書き込みありに替える
 
 - **条件**: 人が、上の突き合わせの結果を見て決めます。日数や食い違いの件数の決まりは置いていません。
-- **手順**: [live.md](live.md) に従います（Routine・Routine の環境・本物の秘密の値（`ROUTINE_FIRE_TOKEN`・`GITHUB_WRITE_TOKEN`）・`vars.ROUTINE_FIRE_URL`・ラベルを作る・`DIRECTOR_MODE` を `live`）。今の仕組み（ラベルで起動する Routine など）は、替える前に止めます（同じ Issue に 2 つのセッションが着手しないため）。
+- **手順**: [live.md](live.md) に従います（Routine・Routine の環境・本物の秘密の値（`GITHUB_WRITE_TOKEN`）・起動の口・ラベルを作る・`DIRECTOR_MODE` を `live`）。今の仕組み（ラベルで起動する Routine など）は、替える前に止めます（同じ Issue に 2 つのセッションが着手しないため）。
 - **戻す**: `DIRECTOR_MODE` を `shadow` に戻して配ります（[live.md](live.md) の「止め方」）。
 
 ## 影で止まっていることの確かめ（テスト）

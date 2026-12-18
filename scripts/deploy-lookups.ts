@@ -137,11 +137,12 @@ const cloudflareGet =
  * `get` は試験で差し替える
  */
 export const derive = async (
-  wanted: Wanted,
+  wanted: Wanted | undefined,
   token: string | undefined,
   errors: string[],
   get: Get | undefined = undefined,
 ): Promise<Derived> => {
+  if (wanted === undefined) return {};
   if (get === undefined && (token === undefined || token.trim() === "")) {
     errors.push("CLOUDFLARE_API_TOKEN が無いので、置いていない値を Cloudflare から引けない");
     return {};

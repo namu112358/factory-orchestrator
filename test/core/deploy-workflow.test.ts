@@ -275,7 +275,6 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
           "GITHUB_WEBHOOK_SECRET",
           "SIGNAL_KEY",
           "STATE_READ_KEY",
-          "ROUTINE_FIRE_TOKEN",
           "ROUTINE_CLAIM_KEY",
           "GITHUB_WRITE_TOKEN",
         ],
