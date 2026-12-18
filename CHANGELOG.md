@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/namu112358/poc-routines-metrics-20261215/compare/v0.8.0...v0.9.0) (2026-12-18)
+
+
+### 足したこと
+
+* **director:** 流れのラベルを指示の next:* と表示の state:* の 2 つにまとめる ([#593](https://github.com/namu112358/poc-routines-metrics-20261215/issues/593)) ([9e8ffcf](https://github.com/namu112358/poc-routines-metrics-20261215/commit/9e8ffcfba348c808da1b4137daec8dc581f53289))
+
 ## [0.8.0](https://github.com/namu112358/poc-routines-metrics-20261215/compare/v0.7.0...v0.8.0) (2026-12-18)
 
 
