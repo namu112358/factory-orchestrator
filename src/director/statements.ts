@@ -286,6 +286,8 @@ function actionStatement(
  * （期限切れ・起動の失敗・止めた。見直しが決めた run-end）。
  */
 function runPatch(record: OutboxRecord): RunPatch | null {
+  // 前の決まりの記録（echo・stale）は、回の行にも書かない
+  if (!Object.hasOwn(RUN_PATCHES, record.kind)) return null;
   return (RUN_PATCHES[record.kind] as (record: OutboxRecord) => RunPatch | null)(record);
 }
 
