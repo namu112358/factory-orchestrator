@@ -45,7 +45,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `migrations/`                                                                         | D1 のマイグレーション（`docs/design/repositories.md`）                                                                              |
 | `.mergify.yml`                                                                        | Mergify のマージの条件（チェックの名前・PR を作るアカウントは `src/flow/core/rules.ts` に合わせる）                                 |
 | `.pullfrog/review.md`                                                                 | Pullfrog のレビューの基準                                                                                                           |
-| `.dependency-cruiser.cjs`                                                             | モジュールの向きの規則（読んでよい先の表・core の純粋さ・director は contract.ts だけ・循環・孤立）と、型だけの名指しの例外         |
+| `.dependency-cruiser.cjs`                                                             | モジュールの向きの規則（向きの表・外へ見せる殻・core の純粋さ・director は contract.ts だけ・循環・孤立）と、型だけの名指しの例外   |
 
 ## 決まり
 
