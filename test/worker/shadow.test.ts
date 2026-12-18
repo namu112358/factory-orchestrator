@@ -20,12 +20,9 @@ import type {
   ReadyRequest,
   StatusRequest,
 } from "../../src/dispatch/core/dispatch.ts";
-import {
-  FIRE_QUEUE_NAME,
-  GITHUB_SYNC_QUEUE_NAME,
-  handleFireBatch,
-  handleGithubSyncBatch,
-} from "../../src/dispatch/dispatch.ts";
+import { FIRE_QUEUE_NAME, GITHUB_SYNC_QUEUE_NAME } from "../../src/dispatch/dispatch.ts";
+import { handleFireBatch } from "../../src/dispatch/fire.ts";
+import { handleGithubSyncBatch } from "../../src/dispatch/github-sync.ts";
 import { promiseOf } from "../../src/flow/core/promise.ts";
 import type { DmNotice, SlackNotice } from "../../src/slack/core/slack.ts";
 import {
