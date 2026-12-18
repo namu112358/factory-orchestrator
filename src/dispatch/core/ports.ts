@@ -1,5 +1,8 @@
+import * as v from "valibot";
+
 import { login, loginKey } from "../../flow/core/person.ts";
 import { WIP_LIMIT } from "../../flow/core/rules.ts";
+import { decimalInt, envValue, record } from "../../flow/core/schema.ts";
 import type { Job } from "../../flow/core/types.ts";
 /**
  * 人ごとの起動の口と、人ごとの枠の設定（docs/design/routines.md）。
@@ -94,31 +97,31 @@ export function loginOfVarSuffix(suffix: string): string | null {
   return who === null ? null : loginKey(who);
 }
 
-function fireUrl(v: unknown): string | null {
-  if (typeof v !== "string") return null;
+/** core の型（web-globals.d.ts）は URL.canParse を持たないので、読めない値は例外で見分ける */
+function isHttpsUrl(s: string): boolean {
   try {
-    return new URL(v).protocol === "https:" ? v : null;
+    return new URL(s).protocol === "https:";
   } catch {
-    return null;
+    return false;
   }
 }
 
-const entryOf = (v: unknown): Record<string, unknown> | null =>
-  typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+const routinePortSchema = record({
+  url: v.pipe(v.string(), v.check(isHttpsUrl)),
+  token: v.pipe(v.string(), v.trim(), v.minLength(1)),
+});
 
-function routinePort(v: unknown): RoutinePort | null {
-  const entry = entryOf(v);
-  const url = fireUrl(entry?.["url"]);
-  const token = entry?.["token"];
-  if (url === null || typeof token !== "string" || token.trim() === "") return null;
-  return { url, token: token.trim() };
+const accountSchema = record({ account: v.optional(v.pipe(v.string(), v.regex(ACCOUNT_NAME))) });
+
+function routinePort(x: unknown): RoutinePort | null {
+  const result = v.safeParse(routinePortSchema, x);
+  return result.success ? result.output : null;
 }
 
 /** 形の合わない名前は null（「名前無し」として扱い、設定の誤りにする） */
-function accountOf(v: unknown): string | null | undefined {
-  const raw = entryOf(v)?.["account"];
-  if (raw === undefined) return undefined;
-  return typeof raw === "string" && ACCOUNT_NAME.test(raw) ? raw : null;
+function accountOf(x: unknown): string | null | undefined {
+  const result = v.safeParse(accountSchema, x);
+  return result.success ? result.output.account : null;
 }
 
 /**
@@ -156,11 +159,13 @@ function parseItems(
   return { slots, problems };
 }
 
-function isKindForm(v: unknown): v is Partial<Record<PortKind, unknown>> {
-  if (typeof v !== "object" || v === null || Array.isArray(v)) return false;
-  const keys = Object.keys(v);
-  return keys.length > 0 && keys.every((k) => (PORT_KINDS as readonly string[]).includes(k));
-}
+/** 種類の名前だけを鍵に持つ、空でない object（ほかの鍵があれば、種類を分けない 1 組として読む） */
+const kindFormSchema = v.pipe(
+  v.unknown(),
+  v.check((x) => !Array.isArray(x)),
+  v.strictObject({ refine: v.optional(v.unknown()), implement: v.optional(v.unknown()) }),
+  v.check((x) => Object.keys(x).length > 0),
+);
 
 /**
  * 口の値の形は 3 つ:
@@ -175,13 +180,13 @@ function parseValue(
   limit: number,
   sharedOffset: number,
 ): { set: PortSet; problems: string[] } {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
+  const json = v.safeParse(v.pipe(v.string(), v.parseJson()), raw);
+  if (!json.success) {
     return { set: { shared: [], kinds: {} }, problems: [`${what}が JSON として読めません`] };
   }
-  if (!isKindForm(parsed)) {
+  const parsed: unknown = json.output;
+  const form = v.safeParse(kindFormSchema, parsed);
+  if (!form.success) {
     const items = Array.isArray(parsed) ? parsed : [parsed];
     const read = parseItems(items, what, limit, sharedOffset);
     return { set: { shared: read.slots, kinds: {} }, problems: read.problems };
@@ -189,7 +194,7 @@ function parseValue(
   const kinds: Partial<Record<PortKind, readonly PortSlot[]>> = {};
   const problems: string[] = [];
   for (const kind of PORT_KINDS) {
-    const value = parsed[kind];
+    const value = form.output[kind];
     if (value === undefined) continue;
     const items = Array.isArray(value) ? value : [value];
     const read = parseItems(items, `${what}の ${kind} `, limit, 0);
@@ -235,15 +240,13 @@ export type PortVars = {
  */
 export function parsePortBook(vars: PortVars): { book: PortBook; problems: string[] } {
   const problems: string[] = [];
-  const perOwnerRaw = (vars.perOwner ?? "").trim();
-  let limit = DEFAULT_PORTS_PER_OWNER;
-  if (perOwnerRaw !== "") {
-    if (/^[1-9][0-9]?$/u.test(perOwnerRaw)) limit = Number(perOwnerRaw);
-    else
-      problems.push(
-        `FIRE_PORTS_PER_OWNER が合いません。既定（${DEFAULT_PORTS_PER_OWNER}）を使います`,
-      );
+  const perOwner = envValue(decimalInt(1, 99), vars.perOwner);
+  if (perOwner === null) {
+    problems.push(
+      `FIRE_PORTS_PER_OWNER が合いません。既定（${DEFAULT_PORTS_PER_OWNER}）を使います`,
+    );
   }
+  const limit = perOwner ?? DEFAULT_PORTS_PER_OWNER;
   if (vars.legacy) {
     problems.push(
       "ROUTINE_FIRE_PORTS は読みません（人ごとの ROUTINE_FIRE_PORTS_<ログイン名> に分けてください）",
@@ -478,11 +481,9 @@ export type LimitVars = {
   WIP_LIMIT_TOTAL?: string | undefined;
 };
 
-const count = (raw: string | undefined): number | null | undefined => {
-  const v = (raw ?? "").trim();
-  if (v === "") return undefined;
-  return /^[1-9][0-9]{0,3}$/u.test(v) ? Number(v) : null;
-};
+const countSchema = decimalInt(1, 9999);
+
+const count = (raw: string | undefined): number | null | undefined => envValue(countSchema, raw);
 
 /** 1 から 9999 の整数だけ。合わない値は使わず既定にする */
 export function parseLimits(vars: LimitVars): { limits: Limits; problems: string[] } {
@@ -501,10 +502,10 @@ export function parseLimits(vars: LimitVars): { limits: Limits; problems: string
 }
 
 export function parseRefineLimit(raw: string | undefined): { limit: number; problems: string[] } {
-  const v = count(raw);
-  if (v === null)
+  const n = count(raw);
+  if (n === null)
     return { limit: DEFAULT_REFINE_LIMIT, problems: ["WIP_LIMIT_REFINE_PER_OWNER が合いません"] };
-  return { limit: v ?? DEFAULT_REFINE_LIMIT, problems: [] };
+  return { limit: n ?? DEFAULT_REFINE_LIMIT, problems: [] };
 }
 
 /**
