@@ -128,7 +128,7 @@ function checkGates(c: MergifyConfig): void {
   for (const name of ["auto", "queue"] as const) assert.ok(sections[name].includes("-draft"), name);
   assert.ok(c.queue.queue.includes("#changes-requested-reviews-by=0"), "変更を求めるレビューが 0");
   // チェックは、付けた App まで縛る（列に入れる・マージする）
-  // 題の検査は列の試しの PR で流さないので、列の試しの PR で確かめるマージの条件には置かない
+  // 題の検査は列の試しの PR で流さないので、そこでも確かめるマージの条件と規則の成功の条件には置かない
   const checksOf = (names: readonly string[]) =>
     [
       ...names.map((name) => `check-success=@${CI_APP_SLUG}/${name}`),
@@ -139,7 +139,7 @@ function checkGates(c: MergifyConfig): void {
   const checked = {
     queue: [c.queue.queue, all],
     merge: [c.queue.merge, onTrial],
-    success: [c.protection.success, all],
+    success: [c.protection.success, onTrial],
   } as const;
   for (const [name, [conditions, checks]] of Object.entries(checked)) {
     const found = conditions.filter((x) => x.startsWith("check-")).toSorted();

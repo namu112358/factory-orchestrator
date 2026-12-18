@@ -77,7 +77,7 @@ export const MAX_FIRE_WAIT_MS = 60 * MINUTE_MS;
 
 /**
  * .github/workflows/pr-title.yml のジョブ（PR の題の形）。Mergify の列の試しの PR では流さない（skipped）ので、
- * `.mergify.yml` では列に入れる条件と規則の成功の条件にだけ置き、列の試しの PR で確かめるマージの条件には置かない
+ * `.mergify.yml` では元の PR で確かめる列に入れる条件にだけ置き、列の試しの PR でも確かめるマージの条件と規則の成功の条件には置かない
  */
 export const TITLE_CHECK_NAME = "pr-title";
 

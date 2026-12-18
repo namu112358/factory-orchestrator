@@ -286,18 +286,18 @@ describe(".mergify.yml の条件は、決まりの値に合う", () => {
   /** CI のチェックを付ける App（GitHub Actions）の slug */
   const CI_APP_SLUG = "github-actions";
 
-  it("CI のチェックと Pullfrog の合否の成功を、付けた App まで縛って、列に入れる条件とマージの条件にする（題の検査は元の PR の条件だけ）", () => {
+  it("CI のチェックと Pullfrog の合否の成功を、付けた App まで縛って、列に入れる条件とマージの条件にする（題の検査は列に入れる条件だけ）", () => {
     const requiredOf = (names: readonly string[]) => [
       ...names.map((name) => `check-success=@${CI_APP_SLUG}/${name}`),
       `check-success=@${PULLFROG_APP_SLUG}/${PULLFROG_CHECK_NAME}`,
     ];
-    // 列の試しの PR では題の検査を流さない（skipped）ので、そこで確かめるマージの条件には置かない
+    // 列の試しの PR では題の検査を流さない（skipped）ので、そこでも確かめるマージの条件と規則の成功の条件には置かない
     const onTrial = CI_CHECK_NAMES.filter((name) => name !== TITLE_CHECK_NAME);
     assert.ok(CI_CHECK_NAMES.includes(TITLE_CHECK_NAME));
     for (const [section, [conditions, required]] of Object.entries({
       queue: [mergify.queue.queue, requiredOf(CI_CHECK_NAMES)],
       merge: [mergify.queue.merge, requiredOf(onTrial)],
-      protection: [mergify.protection.success, requiredOf(CI_CHECK_NAMES)],
+      protection: [mergify.protection.success, requiredOf(onTrial)],
     })) {
       for (const condition of required)
         assert.ok(conditions.includes(condition), `${section}: ${condition}`);

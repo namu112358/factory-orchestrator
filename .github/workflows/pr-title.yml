@@ -16,7 +16,7 @@ jobs:
     name: pr-title
     # Mergify の列の試しの PR と release-please の版の PR は、題をそれぞれが付ける。見分けは題でなく頭のブランチでする。
     # 列の試しの PR では Mergify が本文を何度も書き換える（edited）。ここが飛ばす（skipped）だけで、check は流れ直さない。
-    # 列の試しの PR のマージの条件（merge_conditions）は pr-title を求めないので、skipped は列を止めない
+    # 列の試しの PR で確かめる条件（merge_conditions・merge_protections の成功の条件）は pr-title を求めないので、skipped は列を止めない
     if: ${{ !startsWith(github.head_ref, 'mergify/merge-queue/') && !startsWith(github.head_ref, 'release-please--') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
