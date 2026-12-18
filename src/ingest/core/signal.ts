@@ -17,7 +17,7 @@ const TOOL_HOOKS = new Set(["PostToolUse", "PermissionDenied"]);
 /** 送る側は 200 文字で切る */
 const MAX_FIELD = 200;
 /** ISO 8601 の UTC（送る側は `Date#toISOString()` で作る） */
-const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/u;
 
 const text = nonEmptyText(MAX_FIELD);
 

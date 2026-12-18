@@ -106,11 +106,11 @@ function checkGates(c: MergifyConfig): void {
   assert.equal(c.queue.mergeMethod, "squash");
   // 作った人と、このリポジトリのブランチ（fork を除く）は、どの区画にも 1 つずつ
   for (const [name, conditions] of Object.entries(sections)) {
-    const authors = conditions.filter((x) => /^-?author\b/.test(x));
+    const authors = conditions.filter((x) => /^-?author\b/u.test(x));
     assert.deepEqual(authors, [`author=${ROUTINE_PR_AUTHOR}`], `${name}: 作った人`);
     const repos = conditions.filter((x) => x.startsWith("head-repo-full-name"));
     assert.equal(repos.length, 1, `${name}: リポジトリ`);
-    assert.match(repos[0], /^head-repo-full-name=[\w.-]+\/[\w.-]+$/, name);
+    assert.match(repos[0], /^head-repo-full-name=[\w.-]+\/[\w.-]+$/u, name);
   }
   const repos = new Set(
     Object.values(sections)
@@ -146,12 +146,12 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
   });
 
   it("pull_request_rules の queue の動作は使わない（列に入らなかった形。Issue #76）", () => {
-    assert.doesNotMatch(source, /^pull_request_rules:/m);
+    assert.doesNotMatch(source, /^pull_request_rules:/mu);
   });
 
   it("どの条件の行を 1 つ消しても、確かめが落ちる", () => {
     const lines = source.split("\n");
-    const conditions = lines.flatMap((l, i) => (/^\s+- (?!name:)/.test(l) ? [i] : []));
+    const conditions = lines.flatMap((l, i) => (/^\s+- (?!name:)/u.test(l) ? [i] : []));
     assert.ok(conditions.length >= 23, "条件の行を数えている");
     for (const at of conditions) {
       const cut = lines.filter((_, i) => i !== at).join("\n");
@@ -282,12 +282,12 @@ describe("G. 直す仕事が PR を探す形（docs/jobs/fix.md）", () => {
   const fix = read("docs/jobs/fix.md");
 
   it("前の一致（startswith）で探さず、fork の PR を選ばない", () => {
-    assert.doesNotMatch(fix, /startswith/);
-    assert.match(fix, /select\(\.head\.repo\.full_name == \.base\.repo\.full_name\)/);
+    assert.doesNotMatch(fix, /startswith/u);
+    assert.match(fix, /select\(\.head\.repo\.full_name == \.base\.repo\.full_name\)/u);
   });
 
   it("手順の正規表現は、Worker（issueOfBranch）と同じ PR を選ぶ", () => {
-    const pattern = /test\("\^" \+ env\.BRANCH \+ "(\([^"]+\))"\)/.exec(fix);
+    const pattern = /test\("\^" \+ env\.BRANCH \+ "(\([^"]+\))"\)/u.exec(fix);
     assert.ok(pattern, "手順に正規表現がある");
     const refs = [
       "claude/issue-1",
@@ -300,7 +300,8 @@ describe("G. 直す仕事が PR を探す形（docs/jobs/fix.md）", () => {
       "claude/issue-12-r2",
       "feat/claude/issue-1",
     ];
-    const patternFor = (issue: number): RegExp => new RegExp(`^${branchFor(issue)}${pattern[1]}`);
+    const patternFor = (issue: number): RegExp =>
+      new RegExp(`^${branchFor(issue)}${pattern[1]}`, "u");
     for (const issue of [1, 12]) {
       // BRANCH は /claim の答えの branch（既定の設定では claude/issue-<番号>）
       const branchPattern = patternFor(issue);
@@ -311,10 +312,10 @@ describe("G. 直す仕事が PR を探す形（docs/jobs/fix.md）", () => {
   });
 
   it("$BRANCH・$ISSUE をどこで置くかを書いている（/claim の答え・指示文の手順 1）", () => {
-    assert.match(fix, /`\/claim` の答えの `branch`/);
-    assert.match(fix, /BRANCH=<branch の値>/);
-    assert.match(fix, /`\$ISSUE` は、指示文/);
-    assert.match(read("docs/routine/prompt.md"), /ISSUE=<issue の値>/);
+    assert.match(fix, /`\/claim` の答えの `branch`/u);
+    assert.match(fix, /BRANCH=<branch の値>/u);
+    assert.match(fix, /`\$ISSUE` は、指示文/u);
+    assert.match(read("docs/routine/prompt.md"), /ISSUE=<issue の値>/u);
   });
 });
 
@@ -323,20 +324,20 @@ describe("G. 実装の PR が Issue に結ぶ形（docs/jobs/implement.md・fix.
   const fix = read("docs/jobs/fix.md");
 
   it("終わりの条件をすべて満たしたら Closes、一部だけなら Refs と残りを本文に書く", () => {
-    assert.match(implement, /すべて\*{0,2}満たしたときは、`Closes #<issue>` と書きます/);
+    assert.match(implement, /すべて\*{0,2}満たしたときは、`Closes #<issue>` と書きます/u);
     assert.match(
       implement,
-      /一部だけ\*{0,2}のときは、`Refs #<issue>` と書き、残り（満たしていない条件）を本文に書きます/,
+      /一部だけ\*{0,2}のときは、`Refs #<issue>` と書き、残り（満たしていない条件）を本文に書きます/u,
     );
   });
 
   it("迷ったら Refs にする（閉じる側に倒さない）", () => {
-    assert.match(implement, /迷ったら `Refs` にします/);
+    assert.match(implement, /迷ったら `Refs` にします/u);
   });
 
   it("直しの回で本文を変えるときも、結び方を崩さず、範囲が変われば合わせる", () => {
-    assert.match(fix, /`Closes #<issue>`・`Refs #<issue>`/);
-    assert.match(fix, /本文の結び方も合わせます/);
+    assert.match(fix, /`Closes #<issue>`・`Refs #<issue>`/u);
+    assert.match(fix, /本文の結び方も合わせます/u);
   });
 });
 
@@ -369,7 +370,7 @@ describe("D. 書き込みの結果を残す（core）", () => {
 
   it("受け直しの上限は、wrangler.jsonc の写しのキューの max_retries と同じ", () => {
     const wrangler = read("wrangler.jsonc");
-    const match = /"queue": "routines-metrics-github-sync", "max_retries": (\d+)/.exec(wrangler);
+    const match = /"queue": "routines-metrics-github-sync", "max_retries": (\d+)/u.exec(wrangler);
     assert.ok(match);
     assert.equal(Number(match[1]), GITHUB_SYNC_MAX_ATTEMPTS);
   });

@@ -33,8 +33,8 @@ export const REASON_TEXT = fromFlow((r) => SLACK_DEF[r].text);
 
 export const ACTION_TEXT = fromFlow((r) => SLACK_DEF[r].action);
 
-const SLACK_USER = /^[UW][A-Z0-9]{2,}$/;
-const SLACK_CHANNEL = /^[CG][A-Z0-9]{2,}$/;
+const SLACK_USER = /^[UW][A-Z0-9]{2,}$/u;
+const SLACK_CHANNEL = /^[CG][A-Z0-9]{2,}$/u;
 
 /** 変数 SLACK_USERS（例: `{"octocat":"U0123ABCD"}`）。形の合わない組・読めない JSON は捨てる */
 export function parseSlackUsers(text: string | undefined): Map<string, string> {
@@ -114,7 +114,7 @@ export function escapeSlack(text: string): string {
 }
 
 const shortTitle = (title: string): string => {
-  const one = title.replaceAll(/\s+/g, " ").trim();
+  const one = title.replaceAll(/\s+/gu, " ").trim();
   return escapeSlack(one.length > MAX_TITLE ? `${one.slice(0, MAX_TITLE)}…` : one);
 };
 
@@ -404,7 +404,7 @@ export type Digest = v.InferOutput<typeof DigestSchema>;
 
 /** 85000 → `85,000` */
 const grouped = (n: number): string =>
-  String(Math.round(n)).replaceAll(/\B(?=(\d{3})+(?!\d))/g, ",");
+  String(Math.round(n)).replaceAll(/\B(?=(\d{3})+(?!\d))/gu, ",");
 
 /** 例 `指揮の SQLite: 今日の書きの行が上限の 85%（85,000 / 100,000）`。しきい値を超えていなければ null */
 export function sqlUsageLine(u: SqlUsage): string | null {
@@ -615,7 +615,7 @@ export function slackError(body: unknown): string | null {
   const r = obj(body);
   if (!r || r.ok === true) return null;
   const e = r.error;
-  return typeof e === "string" && /^[a-z0-9_]{1,64}$/.test(e) ? e : null;
+  return typeof e === "string" && /^[a-z0-9_]{1,64}$/u.test(e) ? e : null;
 }
 
 /** 送った DM を後から書き換えるための宛先と時刻の印。ok で、どちらも空でない文字列のときだけ返す */

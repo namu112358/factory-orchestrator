@@ -21,9 +21,9 @@ type Entry = { scope: string | undefined; text: string; links: string; closes: s
 
 // release-please は、commit の本文の `Closes #<番号>` を行の末尾に `, closes [#<番号>](<URL>) …` で足す
 const ENTRY =
-  /^\* (?:\*\*([^*]+?):\*\* )?(.+?)((?: \(\[[^\]]+\]\([^)\s]+\)\))*)(?:, closes ((?:\[[^\]]+\]\([^)\s]+\)[ ,]*)+))?$/;
-const LINK = /\(\[([^\]]+)\]\(([^)\s]+)\)\)/g;
-const REF = /\[([^\]]+)\]\(([^)\s]+)\)/g;
+  /^\* (?:\*\*([^*]+?):\*\* )?(.+?)((?: \(\[[^\]]+\]\([^)\s]+\)\))*)(?:, closes ((?:\[[^\]]+\]\([^)\s]+\)[ ,]*)+))?$/u;
+const LINK = /\(\[([^\]]+)\]\(([^)\s]+)\)\)/gu;
+const REF = /\[([^\]]+)\]\(([^)\s]+)\)/gu;
 
 /**
  * PR のリンク（`#<番号>`）を出す。無ければコミットのリンク。
@@ -34,7 +34,7 @@ const linkCell = (links: string): string => {
   const all = [...links.matchAll(LINK)].map(([, text, url]) => ({ text: text!, url: url! }));
   const prs = all
     .filter((l) => l.text.startsWith("#"))
-    .map((l) => ({ ...l, url: l.url.replace(/\/issues\/(\d+)$/, "/pull/$1") }));
+    .map((l) => ({ ...l, url: l.url.replace(/\/issues\/(\d+)$/u, "/pull/$1") }));
   return (prs.length > 0 ? prs : all).map((l) => `[${l.text}](${l.url})`).join(" ");
 };
 
@@ -95,7 +95,7 @@ export const rewriteNotes = (
     );
   // 互換を壊す変更の行は、scope を機能の絵文字と見出しにし、注意書きの枠の中の箇条にする
   const caution = (line: string): string => {
-    const m = /^\* (?:\*\*([^*]+?):\*\* )?(.*)$/.exec(line);
+    const m = /^\* (?:\*\*([^*]+?):\*\* )?(.*)$/u.exec(line);
     if (m === null) return `> ${line}`;
     const s = m[1] === undefined ? undefined : known.get(m[1]);
     const label = s !== undefined ? `${s.emoji} ${s.heading}` : m[1];

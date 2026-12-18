@@ -138,7 +138,7 @@ const removeTrailingCommas = (json: string): string => {
     }
     if (c === ",") {
       let j = i + 1;
-      while (j < json.length && /\s/.test(json[j] ?? "")) j++;
+      while (j < json.length && /\s/u.test(json[j] ?? "")) j++;
       if (json[j] === "}" || json[j] === "]") {
         i++;
         continue;
@@ -189,12 +189,12 @@ export type Rendered =
   /** 止まるときも、名前は返す（置き場の一覧を、値が足りない・置き場を間違えたときにこそ出すため） */
   | { ok: false; errors: string[]; names?: Names };
 
-const ACCOUNT_ID = /^[0-9a-f]{32}$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const ACCOUNT_ID = /^[0-9a-f]{32}$/u;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 /** Worker・D1・キューの名前（小文字・数字・`-`。キューは頭に使うので `-` で終わらない） */
-const RESOURCE_NAME = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
-const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const ZEROS = /^[0-]+$/;
+const RESOURCE_NAME = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u;
+const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
+const ZEROS = /^[0-]+$/u;
 
 /** 値の形の決まり。合わないときの誤りの文を返す（値そのものは文に入れない） */
 const VAR_RULES: Readonly<Record<string, (v: string) => string | undefined>> = {
@@ -491,7 +491,7 @@ export const parseArgs = (argv: readonly string[], cwd: string = process.cwd()):
     }
   }
   // 作るファイルは .gitignore の wrangler.*.local.jsonc に入る名前に限る（本物の値を commit しない）
-  if (!/^wrangler\.[^/\\]+\.local\.jsonc$/.test(opts.out.split(/[/\\]/).pop() ?? ""))
+  if (!/^wrangler\.[^/\\]+\.local\.jsonc$/u.test(opts.out.split(/[/\\]/u).pop() ?? ""))
     throw new Error(`--out は wrangler.<名前>.local.jsonc の形にする: ${opts.out}`);
   // 秘密の値のファイルは、リポジトリの外の絶対パスに限る（作業の木に残して commit しない）
   if (opts.secretsOut !== undefined) {

@@ -6,7 +6,7 @@ import { GITHUB_API_VERSION } from "./api.ts";
 import { writerFromPermission } from "./core/github.ts";
 import type { ReadEnv } from "./observe.ts";
 
-const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 const DEFAULT_GITHUB_API = "https://api.github.com";
 
 /**

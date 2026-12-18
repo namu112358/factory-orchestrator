@@ -32,7 +32,7 @@ const ReadyRequestSchema = record({
   kind: v.literal("ready"),
   issue: positiveInt,
   pr: positiveInt,
-  sha: v.pipe(v.string(), v.regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)),
+  sha: v.pipe(v.string(), v.regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u)),
 });
 
 /**
@@ -199,8 +199,8 @@ const clampDelay = (seconds: number): number =>
 /** Retry-After（秒数か HTTP の日付。英字を含むかで見分ける）を、待つ秒数（1 秒から 24 時間）に直す */
 export function retryAfterSeconds(header: string | null, now: number): number {
   const value = header?.trim() ?? "";
-  if (/^\d+(?:\.\d+)?$/.test(value)) return clampDelay(Number(value));
-  if (!/[A-Za-z]/.test(value)) return DEFAULT_RETRY_AFTER_SECONDS;
+  if (/^\d+(?:\.\d+)?$/u.test(value)) return clampDelay(Number(value));
+  if (!/[A-Za-z]/u.test(value)) return DEFAULT_RETRY_AFTER_SECONDS;
   const at = Date.parse(value);
   if (!Number.isFinite(at)) return DEFAULT_RETRY_AFTER_SECONDS;
   return clampDelay((at - now) / 1000);
@@ -301,14 +301,14 @@ const RESET_HEADERS = [
   "ratelimit-reset",
 ] as const;
 
-const RFC3339 = /^\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})$/;
+const RFC3339 = /^\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})$/u;
 
 const isRateLimitHeader = (name: string): boolean =>
   name === "retry-after" || RATE_LIMIT_PREFIXES.some((p) => name.startsWith(p));
 
 const nonNegativeInt = (value: string): number | null => {
   const trimmed = value.trim();
-  if (!/^\d+$/.test(trimmed)) return null;
+  if (!/^\d+$/u.test(trimmed)) return null;
   const n = Number(trimmed);
   return Number.isSafeInteger(n) ? n : null;
 };

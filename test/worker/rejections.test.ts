@@ -660,6 +660,6 @@ describe("migrations/0009_rejections_traces.sql（口に otlp-traces を足す�
 
     await insert(T, "otlp-traces", 1).run();
     expect((await rows()).map((r) => r.port)).toEqual(["claim", "otlp-traces", "otlp-logs"]);
-    await expect(insert(T, "otlp-unknown", 1).run()).rejects.toThrow(/CHECK/);
+    await expect(insert(T, "otlp-unknown", 1).run()).rejects.toThrow(/CHECK/u);
   });
 });

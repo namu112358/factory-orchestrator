@@ -27,7 +27,7 @@ export const changelogSections = (config: unknown): Section[] => {
     throw new Error("release-please-config.json に changelog-sections が無い");
   return sections.map((s: unknown) => {
     const { type, section, hidden } = (s ?? {}) as Record<string, unknown>;
-    if (typeof type !== "string" || !/^[a-z]+$/.test(type))
+    if (typeof type !== "string" || !/^[a-z]+$/u.test(type))
       throw new Error(`changelog-sections の種類の形が違う: ${JSON.stringify(s)}`);
     if (typeof section !== "string" || section.trim() === "")
       throw new Error(`changelog-sections の見出しが無い: ${JSON.stringify(s)}`);
@@ -41,7 +41,7 @@ export const releaseScopes = (json: unknown): Scope[] => {
     throw new Error("release-scopes.json に scopes が無い");
   const out = scopes.map((s: unknown): Scope => {
     const { scope, heading, emoji, description, paths } = (s ?? {}) as Record<string, unknown>;
-    if (typeof scope !== "string" || !/^[a-z][a-z0-9-]*$/.test(scope))
+    if (typeof scope !== "string" || !/^[a-z][a-z0-9-]*$/u.test(scope))
       throw new Error(`scope は ASCII の小文字の短い名前にする: ${JSON.stringify(s)}`);
     if (typeof heading !== "string" || heading.trim() === "" || heading === OTHER_HEADING)
       throw new Error(`見出しが無い、または「${OTHER_HEADING}」と重なる: ${JSON.stringify(s)}`);
@@ -54,7 +54,7 @@ export const releaseScopes = (json: unknown): Scope[] => {
     if (
       !Array.isArray(paths) ||
       paths.length === 0 ||
-      !paths.every((p) => typeof p === "string" && /^[^\s/][^\s]*$/.test(p))
+      !paths.every((p) => typeof p === "string" && /^[^\s/][^\s]*$/u.test(p))
     )
       throw new Error(`paths（空白の無い、根からの glob）が無い: ${JSON.stringify(s)}`);
     return { scope, heading, emoji, description, paths };
@@ -72,9 +72,9 @@ export const releaseScopes = (json: unknown): Scope[] => {
 export const matchesGlob = (glob: string, path: string): boolean => {
   const pattern = glob
     .split("**")
-    .map((part) => part.replaceAll(/[.+?^${}()|[\]\\]/g, String.raw`\$&`).replaceAll("*", "[^/]*"))
+    .map((part) => part.replaceAll(/[.+?^${}()|[\]\\]/gu, String.raw`\$&`).replaceAll("*", "[^/]*"))
     .join(".*");
-  return new RegExp(`^${pattern}$`).test(path);
+  return new RegExp(`^${pattern}$`, "u").test(path);
 };
 
 /** パスが paths で入る機能（scope）。どれにも入らなければ空 */

@@ -62,7 +62,7 @@ export function keepGithubEvent(r: {
 /** 空・無し・合わない値は既定 */
 export function parseD1WriteLimit(raw: string | undefined): number {
   const v = (raw ?? "").trim();
-  return /^[1-9][0-9]{0,9}$/.test(v) ? Number(v) : DEFAULT_D1_DAILY_WRITE_LIMIT;
+  return /^[1-9][0-9]{0,9}$/u.test(v) ? Number(v) : DEFAULT_D1_DAILY_WRITE_LIMIT;
 }
 
 const DAY_MS = 24 * 60 * 60_000;
@@ -184,5 +184,5 @@ export function parseRowids(text: string | null): RowidSnapshot | null {
  * そのときは、毎時の突き合わせの記録を、その列を除いて書く（src/reconcile/reconcile.ts の recordReconcile）
  */
 export function beforeD1RowidsMigration(message: string): boolean {
-  return /no column named d1_rowids\b|no such column: d1_rowids\b/.test(message);
+  return /no column named d1_rowids\b|no such column: d1_rowids\b/u.test(message);
 }

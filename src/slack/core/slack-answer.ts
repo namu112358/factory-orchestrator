@@ -160,7 +160,7 @@ const ViewSubmissionSchema = v.object({
   type: v.literal("view_submission"),
   user: v.object({ id: SLACK_ID }),
   view: v.object({
-    id: v.pipe(v.string(), v.regex(/^[A-Z0-9]{2,64}$/)),
+    id: v.pipe(v.string(), v.regex(/^[A-Z0-9]{2,64}$/u)),
     callback_id: v.literal(ANSWER_CALLBACK_ID),
     private_metadata: v.string(),
     state: v.object({
@@ -191,7 +191,7 @@ export type Submission = {
 /** 入力欄の誤りとして、閉じずに出す文（block_id → 文） */
 export type SubmissionError = { kind: "invalid"; errors: Record<string, string> };
 
-const BLOCK = /^(?:q(\d{1,4})|free):(choice|text)$/;
+const BLOCK = /^(?:q(\d{1,4})|free):(choice|text)$/u;
 
 type StateValue = v.InferOutput<typeof StateValueSchema>;
 
