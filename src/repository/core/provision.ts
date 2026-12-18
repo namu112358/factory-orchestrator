@@ -56,7 +56,7 @@ export type ProvisionDiff = {
 };
 
 /** Cloudflare のキューの名前の決まり（英小文字・数字・`-`。終わりを足して 63 字まで） */
-const QUEUE_PREFIX_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+const QUEUE_PREFIX_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u;
 const QUEUE_NAME_MAX = 63;
 
 export const inputErrors = (queuePrefix: string, workerUrl: string): string[] => {
@@ -77,7 +77,7 @@ export const inputErrors = (queuePrefix: string, workerUrl: string): string[] =>
   return errors;
 };
 
-const normalizeUrl = (url: string): string => url.trim().replace(/\/+$/, "");
+const normalizeUrl = (url: string): string => url.trim().replace(/\/+$/u, "");
 
 /** 入力は inputErrors で確かめた後に渡す */
 export const desiredSet = (queuePrefix: string, workerUrl: string): Desired => ({

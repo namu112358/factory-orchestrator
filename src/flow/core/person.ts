@@ -38,7 +38,7 @@ export const EMPTY_OWNER: OwnerRecord = {
 };
 
 /** bot（`[bot]` 付き）は当たらない */
-const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
+const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/u;
 
 export function login(v: unknown): string | null {
   return typeof v === "string" && LOGIN.test(v) ? v : null;

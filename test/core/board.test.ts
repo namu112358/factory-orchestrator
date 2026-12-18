@@ -93,9 +93,9 @@ describe("人ごとの作業中の本数", () => {
       snapshot(rows, { limits: { perOwner: 2, refinePerOwner: 1, total: 5 } }),
       NOW,
     );
-    assert.match(html, /<td>dev-a<\/td><td>1 \/ 2<\/td><td>0 \/ 1<\/td>/);
-    assert.match(html, /全体: 1 \/ 5/);
-    assert.doesNotMatch(renderBoard(snapshot(rows), NOW), /全体:/);
+    assert.match(html, /<td>dev-a<\/td><td>1 \/ 2<\/td><td>0 \/ 1<\/td>/u);
+    assert.match(html, /全体: 1 \/ 5/u);
+    assert.doesNotMatch(renderBoard(snapshot(rows), NOW), /全体:/u);
   });
 });
 
@@ -145,19 +145,19 @@ describe("HTML", () => {
     );
     assert.match(
       html,
-      /<tr class="ai"><td>172<\/td><td>実装中<\/td><td>implement<\/td><td>3<\/td><td>dev-a<\/td><td>2026-12-16T08:01:00.000Z<\/td><td>2026-12-16T08:00:00.000Z<\/td><\/tr>/,
+      /<tr class="ai"><td>172<\/td><td>実装中<\/td><td>implement<\/td><td>3<\/td><td>dev-a<\/td><td>2026-12-16T08:01:00.000Z<\/td><td>2026-12-16T08:00:00.000Z<\/td><\/tr>/u,
     );
-    assert.match(html, /<td>人待ち（question）<\/td>/);
-    assert.match(html, /この 1 時間: 42 \/ 1200/);
+    assert.match(html, /<td>人待ち（question）<\/td>/u);
+    assert.match(html, /この 1 時間: 42 \/ 1200/u);
   });
 
   it("外への読み込みが無く、30 秒ごとに読み直す", () => {
     for (const html of [
       renderBoard(snapshot([row(1, { owner: "dev-a", slot: "implement" })]), NOW),
     ]) {
-      assert.doesNotMatch(html, /<script|<link|<img|<iframe|<object|<embed/i);
-      assert.doesNotMatch(html, /@import|url\(/i);
-      assert.match(html, /<meta http-equiv="refresh" content="30">/);
+      assert.doesNotMatch(html, /<script|<link|<img|<iframe|<object|<embed/iu);
+      assert.doesNotMatch(html, /@import|url\(/iu);
+      assert.match(html, /<meta http-equiv="refresh" content="30">/u);
     }
   });
 });

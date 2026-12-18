@@ -97,9 +97,12 @@
     "complexity": ["error", { "max": 15 }],
     "max-depth": ["error", { "max": 3 }],
     "max-params": ["error", { "max": 4 }],
-    "max-nested-callbacks": ["error", { "max": 4 }]
+    "max-nested-callbacks": ["error", { "max": 4 }],
+    "require-unicode-regexp": "error"
   },
   "overrides": [
+    // .claude/ のフックは試しに使っている仕組みのファイルで、この直しでは変えない
+    { "files": [".claude/**"], "rules": { "require-unicode-regexp": "off" } },
     {
       "files": ["src/*/core/**/*.ts"],
       "rules": {

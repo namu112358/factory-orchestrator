@@ -21,7 +21,7 @@ export const D1_DEAD_AFTER = 5;
  * 記録を別の表へ移さない（知らない一時的な誤りで、記録を移してしまわないため）
  */
 export function isPermanentD1Error(message: string): boolean {
-  return /SQLITE_CONSTRAINT|constraint failed|no such (table|column)|has no column named|syntax error|SQLITE_MISMATCH|datatype mismatch|too many SQL variables|SQLITE_RANGE/i.test(
+  return /SQLITE_CONSTRAINT|constraint failed|no such (table|column)|has no column named|syntax error|SQLITE_MISMATCH|datatype mismatch|too many SQL variables|SQLITE_RANGE/iu.test(
     message,
   );
 }
@@ -31,7 +31,7 @@ export function isPermanentD1Error(message: string): boolean {
  * （「The RPC receiver does not implement the method」）
  */
 export function isMissingMethodError(message: string): boolean {
-  return /does not implement the method/i.test(message);
+  return /does not implement the method/iu.test(message);
 }
 
 /** 受け口が指揮へ渡すとき、「関数が無い」で落ちたらやり直す回数（最初の 1 回を除く） */

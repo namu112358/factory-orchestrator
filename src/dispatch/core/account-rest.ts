@@ -22,7 +22,7 @@ export function parseAccountRest(raw: string | undefined): {
   const v = (raw ?? "").trim();
   const fallback = DEFAULT_ACCOUNT_REST_MINUTES * 60_000;
   if (v === "") return { restMs: fallback, problems: [] };
-  if (/^[1-9][0-9]{0,3}$/.test(v) && Number(v) <= MAX_ACCOUNT_REST_MINUTES) {
+  if (/^[1-9][0-9]{0,3}$/u.test(v) && Number(v) <= MAX_ACCOUNT_REST_MINUTES) {
     return { restMs: Number(v) * 60_000, problems: [] };
   }
   return { restMs: fallback, problems: ["ACCOUNT_REST_MINUTES が合いません"] };

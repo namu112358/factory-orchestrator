@@ -24,8 +24,8 @@ export type DmInput = {
 /** Slack が勧める古さの上限（送り直しの使い回しを断る） */
 const SLACK_SIGNATURE_MAX_AGE_SECONDS = 5 * 60;
 
-const SIGNATURE = /^v0=[0-9a-f]{64}$/;
-const TIMESTAMP = /^\d{1,12}$/;
+const SIGNATURE = /^v0=[0-9a-f]{64}$/u;
+const TIMESTAMP = /^\d{1,12}$/u;
 
 /** 長さは公開の値（v0= と 64 桁）なので、長さが違えばすぐ断ってよい */
 function sameText(a: string, b: string): boolean {
@@ -139,7 +139,7 @@ export function loginOfSlackId(users: ReadonlyMap<string, string>, slackId: stri
 export const isIssuePerson = (people: readonly string[], login: string): boolean =>
   people.some((p) => p.toLowerCase() === login.toLowerCase());
 
-export const SLACK_ID = v.pipe(v.string(), v.regex(/^[A-Z0-9]{2,}$/));
+export const SLACK_ID = v.pipe(v.string(), v.regex(/^[A-Z0-9]{2,}$/u));
 /** 外の送り先へは書かない（Slack の答えの URL に限る） */
 export const RESPONSE_URL = v.pipe(v.string(), v.startsWith("https://hooks.slack.com/"));
 
