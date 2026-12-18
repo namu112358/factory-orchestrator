@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.7.0](https://github.com/namu112358/poc-routines-metrics-20261215/compare/v0.6.0...v0.7.0) (2026-12-18)
+
+
+### 足したこと
+
+* **director:** PR を作った実装の回が /done を送らないとき、5 分の猶予で係が引き取る ([#545](https://github.com/namu112358/poc-routines-metrics-20261215/issues/545)) ([e57103f](https://github.com/namu112358/poc-routines-metrics-20261215/commit/e57103f49d9a5400a0f143522e6760c5ee2b480d)), closes [#541](https://github.com/namu112358/poc-routines-metrics-20261215/issues/541)
+* **director:** 優先度のラベルがある Issue を自動でリファインメントの待ちに入れる ([#559](https://github.com/namu112358/poc-routines-metrics-20261215/issues/559)) ([4a7d448](https://github.com/namu112358/poc-routines-metrics-20261215/commit/4a7d4482274b326b99ce8d8ea70a346afe617c44))
+* **dispatch:** 仕事の手順の文を、係が /claim の答えと相談の文で渡す ([#586](https://github.com/namu112358/poc-routines-metrics-20261215/issues/586)) ([b82826e](https://github.com/namu112358/poc-routines-metrics-20261215/commit/b82826e831d6dd7acc2daacd4ba75d30dc9b9307))
+* **slack:** 「答える」「答えた・続ける」の古い押しを断り、受け口と受け手を消す ([#582](https://github.com/namu112358/poc-routines-metrics-20261215/issues/582)) ([58998c5](https://github.com/namu112358/poc-routines-metrics-20261215/commit/58998c59d57f31ec5bca7cf1415e430b0cf8db42))
+* **slack:** DM に「答える」「答えた・続ける」のボタンを出さない ([#578](https://github.com/namu112358/poc-routines-metrics-20261215/issues/578)) ([6026795](https://github.com/namu112358/poc-routines-metrics-20261215/commit/602679507a36a4d80475654088704f40e8aae35d))
+
+
+### 直したこと
+
+* **slack:** DM の問いの文を Slack の書き方に直し、並びを整える ([#561](https://github.com/namu112358/poc-routines-metrics-20261215/issues/561)) ([9678f93](https://github.com/namu112358/poc-routines-metrics-20261215/commit/9678f935f63f2ef02b116fafc5094733e24d508e)), closes [#553](https://github.com/namu112358/poc-routines-metrics-20261215/issues/553)
+
+
+### 速くしたこと
+
+* **director:** 指揮の書き込みを減らす（読まないチェックを通さない・送り待ちの印を積むときに付ける） ([#585](https://github.com/namu112358/poc-routines-metrics-20261215/issues/585)) ([77fdc36](https://github.com/namu112358/poc-routines-metrics-20261215/commit/77fdc366bd95cc905770d5b3ba03d3009c5ced3b)), closes [#584](https://github.com/namu112358/poc-routines-metrics-20261215/issues/584)
+
 ## [0.6.0](https://github.com/namu112358/poc-routines-metrics-20261215/compare/v0.5.0...v0.6.0) (2026-12-18)
 
 
