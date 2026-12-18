@@ -30,7 +30,7 @@
 | ------------------------------------ | ------------------------------------------------------------------------------- |
 | `WORKER_NAME`                        | このリポジトリの Worker の名前                                                  |
 | `QUEUE_PREFIX`                       | このリポジトリのキューの頭（終わりは `-fire`・`-github-sync`・`-slack` のまま） |
-| `D1_DATABASE_NAME`・`D1_DATABASE_ID` | 共有の D1（1 つめの Worker と同じ）                                             |
+| `D1_DATABASE_NAME`・`D1_DATABASE_ID` | 共有の D1（同じアカウントの 1 つめの Worker と同じ）                            |
 | `WORKER_VAR_DIRECTOR_MODE`           | `shadow`（**影。ここを `live` にしない**）                                      |
 | `WORKER_VAR_GITHUB_REPOSITORY`       | 入れる先のリポジトリ（`owner/name`）。D1 の `repository` の列に入る             |
 | `WORKER_VAR_WORKER_PUBLIC_URL`       | この Worker の URL                                                              |
