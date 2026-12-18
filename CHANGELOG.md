@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.10.0](https://github.com/namu112358/factory-orchestrator/compare/v0.9.0...v0.10.0) (2026-12-18)
+
+
+### 足したこと
+
+* **deploy:** Worker の URL と D1 の値を、無ければ配りが Cloudflare から引く ([#606](https://github.com/namu112358/factory-orchestrator/issues/606)) ([d0869a2](https://github.com/namu112358/factory-orchestrator/commit/d0869a2aaf89c1d2030ca18f6bc7ab62916e7f2f))
+* **deploy:** Worker の名前とキューの頭を、無ければ環境の名前にする ([#604](https://github.com/namu112358/factory-orchestrator/issues/604)) ([7d26041](https://github.com/namu112358/factory-orchestrator/commit/7d2604184fbf6cda8c304b70f2d7b611a794f28b))
+* **deploy:** 既定の口と DIRECTOR_MODE を、置かなくても配れるようにする ([#605](https://github.com/namu112358/factory-orchestrator/issues/605)) ([053ed93](https://github.com/namu112358/factory-orchestrator/commit/053ed93307400d24db206abcce73a772eb253674))
+* **deploy:** 空の D1 に配れるようにし、別の Cloudflare アカウントへ引っ越す手順を足す ([#598](https://github.com/namu112358/factory-orchestrator/issues/598)) ([c279ed4](https://github.com/namu112358/factory-orchestrator/commit/c279ed434ffb158aea7b7d26b94e503a08ffe6aa))
+* **telemetry:** Axiom へ流す記録にリポジトリの属性 factory.repository を足す ([#596](https://github.com/namu112358/factory-orchestrator/issues/596)) ([4d0ac03](https://github.com/namu112358/factory-orchestrator/commit/4d0ac035801bf2729f7d322edd74d08b18520450))
+
 ## [0.9.0](https://github.com/namu112358/poc-routines-metrics-20261215/compare/v0.8.0...v0.9.0) (2026-12-18)
 
 
