@@ -13,21 +13,27 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import shadowWrites from "../../queries/shadow-writes.sql?raw";
+import type { Director } from "../../src/director/director.ts";
 import type {
   FireRequest,
   LabelSync,
   ReadyRequest,
   StatusRequest,
-} from "../../src/core/dispatch.ts";
-import type { DmNotice, SlackNotice } from "../../src/core/slack.ts";
-import type { Director } from "../../src/director.ts";
+} from "../../src/dispatch/core/dispatch.ts";
 import {
   FIRE_QUEUE_NAME,
   GITHUB_SYNC_QUEUE_NAME,
   handleFireBatch,
   handleGithubSyncBatch,
-} from "../../src/dispatch.ts";
-import { handleSlackBatch, runDigest, SLACK_QUEUE_NAME, type SlackEnv } from "../../src/slack.ts";
+} from "../../src/dispatch/dispatch.ts";
+import { promiseOf } from "../../src/flow/core/promise.ts";
+import type { DmNotice, SlackNotice } from "../../src/slack/core/slack.ts";
+import {
+  handleSlackBatch,
+  runDigest,
+  SLACK_QUEUE_NAME,
+  type SlackEnv,
+} from "../../src/slack/slack.ts";
 import { clearRecords, Factory, HOUR, rows } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
 import { checks, implemented, poke, SHA, start } from "./support/plan-flow.ts";
@@ -46,10 +52,11 @@ type Patchable = { notify: (notices: DmNotice[]) => Promise<void> };
 /** 外へ出る呼び出しを数える fetch（どこへも出さない） */
 function counter() {
   const calls: string[] = [];
-  const fetch = async (input: RequestInfo | URL): Promise<Response> => {
-    calls.push(String(input instanceof Request ? input.url : input));
-    return Response.json({ ok: true });
-  };
+  const fetch = (input: RequestInfo | URL): Promise<Response> =>
+    promiseOf(() => {
+      calls.push(String(input instanceof Request ? input.url : input));
+      return Response.json({ ok: true });
+    });
   return { calls, fetch };
 }
 
@@ -87,9 +94,10 @@ async function shadowFactory() {
   f.extraVars = { PLAN_WRITE_STATUS: "true" };
   const box = { notified: 0 };
   await runInDurableObject(f.stub, (instance: Director) => {
-    (instance as unknown as Patchable).notify = async () => {
-      box.notified++;
-    };
+    (instance as unknown as Patchable).notify = () =>
+      promiseOf(() => {
+        box.notified++;
+      });
   });
   return { f, box };
 }
@@ -152,7 +160,12 @@ describe("影の経路（Issue #286）", () => {
     const digestQueue: unknown[] = [];
     const digestEnv = {
       ...f.workerEnv(),
-      SLACK_QUEUE: { send: async (body: unknown) => void digestQueue.push(body) },
+      SLACK_QUEUE: {
+        send: (body: unknown) => {
+          digestQueue.push(body);
+          return Promise.resolve();
+        },
+      },
     } as unknown as Env;
     expect(
       await runDigest(
@@ -170,7 +183,7 @@ describe("影の経路（Issue #286）", () => {
     const slack = await deliver(SLACK_QUEUE_NAME, notices, (b) =>
       handleSlackBatch(b, slackEnv(f), {
         fetch: slackOut.fetch,
-        director: { isHumanEntry: async () => true },
+        director: { isHumanEntry: () => Promise.resolve(true) },
       }),
     );
     expect(slack.explicitAcks).toHaveLength(notices.length);
@@ -230,7 +243,7 @@ describe("影の経路（Issue #286）", () => {
         job: "implement",
         run: 1,
         source: "director_actions",
-        reason: expect.stringMatching(/^plan:/),
+        reason: expect.stringMatching(/^plan:/u),
       }),
     ]);
     expect(of(3002, "fire")).toEqual([expect.objectContaining({ job: "implement", run: 1 })]);

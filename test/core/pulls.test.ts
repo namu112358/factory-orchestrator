@@ -1,5 +1,5 @@
 /**
- * PR・PR の版・チェック・レビューの事実（src/core/pulls.ts）。
+ * PR・PR の版・チェック・レビューの事実（src/github/core/pulls.ts）。
  * Pullfrog のレビューの本文は、本物の書式を元にした短い作り物（本物の本文は写さない）。
  */
 import assert from "node:assert/strict";
@@ -15,7 +15,7 @@ import {
   revisionRun,
   REVISION_GRACE_MS,
   type CurrentRun,
-} from "../../src/core/pulls.ts";
+} from "../../src/github/core/pulls.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 const iso = (t: number) => new Date(t).toISOString();
@@ -303,6 +303,22 @@ describe("prFact（出来事から事実を取り出す）", () => {
   });
 });
 
+describe("prFact の形の合わない欄", () => {
+  it("pull_request の state が無ければ出来事で開閉を決め、形が合わなければ閉じたと読む", () => {
+    const missing = prFact("pull_request", {
+      action: "opened",
+      pull_request: { ...pull(), state: undefined },
+    });
+    const malformed = prFact("pull_request", {
+      action: "opened",
+      pull_request: { ...pull(), state: 5 },
+    });
+    assert.equal(missing?.kind === "pull" && missing.open, true);
+    assert.equal(malformed?.kind === "pull" && malformed.open, false);
+    assert.equal(prFact("pull_request", { action: "opened", pull_request: [pull()] }), null);
+  });
+});
+
 describe("eventSha・eventDiffSize（github_events の列）", () => {
   it("出来事ごとの commit", () => {
     assert.equal(eventSha("pull_request", { pull_request: pull() }), A);
@@ -310,6 +326,20 @@ describe("eventSha・eventDiffSize（github_events の列）", () => {
     assert.equal(eventSha("check_suite", { check_suite: { head_sha: B } }), B);
     assert.equal(eventSha("pull_request_review", { review: { commit_id: A } }), A);
     assert.equal(eventSha("issues", { issue: { number: 1 } }), null);
+  });
+
+  it("差分の大きさは欄ごとに読む（0 は読み、負・小数・文字列は null）", () => {
+    assert.deepEqual(
+      eventDiffSize("pull_request", {
+        pull_request: { ...pull(), additions: 0, deletions: -1, changed_files: "3" },
+      }),
+      { additions: 0, deletions: null, changedFiles: null },
+    );
+    assert.deepEqual(eventDiffSize("pull_request", null), {
+      additions: null,
+      deletions: null,
+      changedFiles: null,
+    });
   });
 
   it("差分の大きさは pull_request だけ", () => {

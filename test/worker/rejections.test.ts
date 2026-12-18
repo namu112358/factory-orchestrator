@@ -4,10 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import rebuildForTraces from "../../migrations/0009_rejections_traces.sql?raw";
 import rejections from "../../queries/rejections.sql?raw";
-import { MAX_RECORDS } from "../../src/core/otlp.ts";
-import { REJECTION_BUCKET_MS } from "../../src/core/rejection.ts";
 import worker from "../../src/index.ts";
-import { MAX_OTLP_BODY, type OtlpEnv } from "../../src/otlp.ts";
+import { REJECTION_BUCKET_MS } from "../../src/ingest/core/rejection.ts";
+import { MAX_RECORDS } from "../../src/telemetry/core/otlp.ts";
+import { MAX_OTLP_BODY, type OtlpEnv } from "../../src/telemetry/otlp.ts";
 
 const URL_BASE = "https://worker.example";
 /** テストだけの鍵（本物ではない） */
@@ -660,6 +660,6 @@ describe("migrations/0009_rejections_traces.sql（口に otlp-traces を足す�
 
     await insert(T, "otlp-traces", 1).run();
     expect((await rows()).map((r) => r.port)).toEqual(["claim", "otlp-traces", "otlp-logs"]);
-    await expect(insert(T, "otlp-unknown", 1).run()).rejects.toThrow(/CHECK/);
+    await expect(insert(T, "otlp-unknown", 1).run()).rejects.toThrow(/CHECK/u);
   });
 });

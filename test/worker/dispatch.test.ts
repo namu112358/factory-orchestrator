@@ -11,10 +11,12 @@ import {
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { MAX_FIRE_FAILURES, type FireRequest, type LabelSync } from "../../src/core/dispatch.ts";
-import { START_DEADLINE_MS } from "../../src/core/rules.ts";
-import type { Action } from "../../src/core/types.ts";
-import { RETRY_MS, type Director } from "../../src/director.ts";
+import { RETRY_MS, type Director } from "../../src/director/director.ts";
+import {
+  MAX_FIRE_FAILURES,
+  type FireRequest,
+  type LabelSync,
+} from "../../src/dispatch/core/dispatch.ts";
 import {
   FIRE_QUEUE_NAME,
   GITHUB_SYNC_QUEUE_NAME,
@@ -22,7 +24,10 @@ import {
   handleGithubSyncBatch,
   sendActions,
   type LabelDirector,
-} from "../../src/dispatch.ts";
+} from "../../src/dispatch/dispatch.ts";
+import { promiseOf } from "../../src/flow/core/promise.ts";
+import { START_DEADLINE_MS } from "../../src/flow/core/rules.ts";
+import type { Action } from "../../src/flow/core/types.ts";
 import { clearRecords, Factory, MIN, PLAN_COALESCE_MS, rows } from "./support/factory.ts";
 import { FakeFire } from "./support/fake-fire.ts";
 import { FakeGithub } from "./support/fake-github.ts";
@@ -115,7 +120,7 @@ const fireBatch = (
   );
 /** GitHub への書き方だけを確かめるとき */
 const alwaysWrite: LabelDirector = {
-  beginLabel: async () => ({ go: true }),
+  beginLabel: () => Promise.resolve({ go: true }),
   endLabel: async () => {},
   readyFailed: async () => {},
 };
@@ -138,9 +143,10 @@ function capturingEnv() {
   const sent: { queue: string; body: unknown }[] = [];
   const queue = (name: string) =>
     ({
-      sendBatch: async (messages: Iterable<MessageSendRequest>) => {
-        for (const m of messages) sent.push({ queue: name, body: m.body });
-      },
+      sendBatch: (messages: Iterable<MessageSendRequest>) =>
+        promiseOf(() => {
+          for (const m of messages) sent.push({ queue: name, body: m.body });
+        }),
     }) as unknown as Queue;
   return { sent, env: { ...env, FIRE_QUEUE: queue("fire"), GITHUB_SYNC_QUEUE: queue("github") } };
 }

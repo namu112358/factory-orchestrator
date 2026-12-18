@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME } from "../../src/core/rules.ts";
+import { PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME } from "../../src/flow/core/rules.ts";
 import { clearRecords, count, Factory, MIN, pullRequest, rows } from "./support/factory.ts";
 import { FakeFire } from "./support/fake-fire.ts";
 import { checks } from "./support/plan-flow.ts";

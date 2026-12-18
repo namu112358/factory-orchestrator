@@ -6,15 +6,16 @@ import { createExecutionContext, createMessageBatch, getQueueResult } from "clou
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { handleAxiomBatch } from "../../src/axiom.ts";
-import { AXIOM_MAX_RETRIES, type AxiomMessage } from "../../src/core/axiom.ts";
+import { promiseOf } from "../../src/flow/core/promise.ts";
+import { handleAxiomBatch } from "../../src/telemetry/axiom.ts";
+import { AXIOM_MAX_RETRIES, type AxiomMessage } from "../../src/telemetry/core/axiom.ts";
 import {
   handleOtlpLogs,
   handleOtlpMetrics,
   handleOtlpTraces,
   type OtlpEnv,
-} from "../../src/otlp.ts";
-import { handleState } from "../../src/state.ts";
+} from "../../src/telemetry/otlp.ts";
+import { handleState } from "../../src/telemetry/state.ts";
 import { Factory } from "./support/factory.ts";
 import { start } from "./support/plan-flow.ts";
 
@@ -41,10 +42,11 @@ function fakeQueue() {
   const sent: { body: AxiomMessage; contentType?: string | undefined }[] = [];
   let down = false;
   const queue = {
-    send: async (body: AxiomMessage, options?: QueueSendOptions) => {
-      if (down) throw new Error("キューに入れられない（試験）");
-      sent.push({ body, contentType: options?.contentType });
-    },
+    send: (body: AxiomMessage, options?: QueueSendOptions) =>
+      promiseOf(() => {
+        if (down) throw new Error("キューに入れられない（試験）");
+        sent.push({ body, contentType: options?.contentType });
+      }),
   } as unknown as Env["AXIOM_QUEUE"];
   return {
     queue,
@@ -59,13 +61,14 @@ function fakeQueue() {
 function fakeAxiom() {
   const calls: { url: string; headers: Record<string, string>; body: unknown }[] = [];
   let status: number | null = 200;
-  const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (status === null) throw new Error("届かない（試験）");
-    const headers = Object.fromEntries(new Headers(init?.headers).entries());
-    const raw = init?.body as Uint8Array;
-    calls.push({ url: String(input), headers, body: JSON.parse(new TextDecoder().decode(raw)) });
-    return new Response(status >= 300 ? "error" : "{}", { status });
-  };
+  const fetch = (input: RequestInfo | URL, init?: RequestInit) =>
+    promiseOf(() => {
+      if (status === null) throw new Error("届かない（試験）");
+      const headers = Object.fromEntries(new Headers(init?.headers).entries());
+      const raw = init?.body as Uint8Array;
+      calls.push({ url: String(input), headers, body: JSON.parse(new TextDecoder().decode(raw)) });
+      return new Response(status >= 300 ? "error" : "{}", { status });
+    });
   return {
     fetch,
     calls,

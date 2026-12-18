@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { LABEL_SPECS } from "../../src/core/labels.ts";
+import { LABEL_SPECS } from "../../src/flow/core/labels.ts";
 import {
   type Current,
   type CurrentLabel,
@@ -15,8 +15,8 @@ import {
   pendingCount,
   renderPlan,
   WEBHOOK_EVENTS,
-} from "../../src/core/provision.ts";
-import { QUEUE_SUFFIXES, queueKind } from "../../src/core/queues.ts";
+} from "../../src/repository/core/provision.ts";
+import { QUEUE_SUFFIXES, queueKind } from "../../src/repository/core/queues.ts";
 
 const PREFIX = "example-worker";
 const WORKER_URL = "https://example-worker.example.test";
@@ -159,9 +159,9 @@ describe("diffProvision", () => {
     assert.equal(d.webhook.problems.length, 2);
     assert.match(
       d.webhook.problems[0]!,
-      /足りない出来事: pull_request_review・issue_comment・check_run・check_suite/,
+      /足りない出来事: pull_request_review・issue_comment・check_run・check_suite/u,
     );
-    assert.match(d.webhook.problems[1]!, /余分な出来事: push/);
+    assert.match(d.webhook.problems[1]!, /余分な出来事: push/u);
     assert.equal(pendingCount(d), 0);
   });
 
@@ -186,15 +186,15 @@ describe("diffProvision", () => {
 describe("renderPlan", () => {
   it("dry-run では作らないと書き、--apply を案内する", () => {
     const text = renderPlan("example-owner/example-repo", diffProvision(desired, EMPTY), false);
-    assert.match(text, /対象のリポジトリ: example-owner\/example-repo/);
-    assert.match(text, /作る（dry-run。作らない）: example-worker-fire/);
-    assert.match(text, /--apply/);
-    assert.match(text, /GITHUB_WEBHOOK_SECRET/);
+    assert.match(text, /対象のリポジトリ: example-owner\/example-repo/u);
+    assert.match(text, /作る（dry-run。作らない）: example-worker-fire/u);
+    assert.match(text, /--apply/u);
+    assert.match(text, /GITHUB_WEBHOOK_SECRET/u);
   });
 
   it("全部あるときは、作るものがないと書く", () => {
     const text = renderPlan("example-owner/example-repo", diffProvision(desired, FULL), true);
-    assert.match(text, /作る・直すものはない。/);
+    assert.match(text, /作る・直すものはない。/u);
   });
 
   it("Webhook のずれは、人が直すと書く", () => {
@@ -203,6 +203,6 @@ describe("renderPlan", () => {
       diffProvision(desired, { ...FULL, webhooks: [goodHook({ events: ["issues"] })] }),
       false,
     );
-    assert.match(text, /ずれている（直さない。人が GitHub の画面で直す）: id 11/);
+    assert.match(text, /ずれている（直さない。人が GitHub の画面で直す）: id 11/u);
   });
 });

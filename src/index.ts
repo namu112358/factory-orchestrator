@@ -1,20 +1,20 @@
-import { handleAxiomBatch } from "./axiom.ts";
-import { handleBoard } from "./board.ts";
-import { queueKind } from "./core/queues.ts";
-import { readRowids } from "./d1-usage.ts";
-import { handleFireBatch, handleGithubSyncBatch } from "./dispatch.ts";
-import { forwardPendingSafely } from "./forward.ts";
-import { handleHealth } from "./health.ts";
-import { handleGithub, handleSignal } from "./ingest.ts";
-import { handleOtlpLogs, handleOtlpMetrics, handleOtlpTraces } from "./otlp.ts";
-import { recordReconcile, runReconcile } from "./reconcile.ts";
-import { recordRejection, reject, rejectJson } from "./rejection.ts";
-import { handleClaim, handleDone, handleOwner } from "./routine.ts";
-import { handleSlackRequest } from "./slack-action.ts";
-import { handleSlackBatch, runDigest } from "./slack.ts";
-import { handleState } from "./state.ts";
+import { readRowids } from "./d1/d1-usage.ts";
+import { handleFireBatch, handleGithubSyncBatch } from "./dispatch/dispatch.ts";
+import { handleClaim, handleDone, handleOwner } from "./dispatch/routine.ts";
+import { forwardPendingSafely } from "./ingest/forward.ts";
+import { handleGithub, handleSignal } from "./ingest/ingest.ts";
+import { recordRejection, reject, rejectJson } from "./ingest/rejection.ts";
+import { recordReconcile, runReconcile } from "./reconcile/reconcile.ts";
+import { queueKind } from "./repository/core/queues.ts";
+import { handleSlackPress, handleSlackRequest } from "./slack/slack-action.ts";
+import { handleSlackBatch, runDigest } from "./slack/slack.ts";
+import { handleAxiomBatch } from "./telemetry/axiom.ts";
+import { handleBoard } from "./telemetry/board.ts";
+import { handleHealth } from "./telemetry/health.ts";
+import { handleOtlpLogs, handleOtlpMetrics, handleOtlpTraces } from "./telemetry/otlp.ts";
+import { handleState } from "./telemetry/state.ts";
 
-export { Director } from "./director.ts";
+export { Director } from "./director/director.ts";
 
 const ROUTES: Record<
   string,
@@ -35,7 +35,10 @@ const ROUTES: Record<
     method: "POST",
     // 入力欄を開いた後の中身の書き込み（GitHub を読む）は、答えを返した後に回す（Slack は 3 秒で待つのをやめる）
     handle: (request, env, ctx) =>
-      handleSlackRequest(request, env, { waitUntil: (p) => ctx.waitUntil(p) }),
+      handleSlackRequest(request, env, {
+        waitUntil: (p) => ctx.waitUntil(p),
+        reject: rejectJson,
+      }),
   },
   "/otlp/v1/logs": { method: "POST", handle: handleOtlpLogs },
   "/otlp/v1/metrics": { method: "POST", handle: handleOtlpMetrics },
@@ -55,12 +58,12 @@ async function respond(request: Request, env: Env, ctx: ExecutionContext): Promi
       "bad-method",
     );
   }
-  return route.handle(request, env, ctx);
+  return await route.handle(request, env, ctx);
 }
 
 export default {
   /**
-   * 断った応答（4xx）は、返した後で rejected_requests に数を残す（`src/rejection.ts`。書き込みの失敗は応答を変えない）。
+   * 断った応答（4xx）は、返した後で rejected_requests に数を残す（`src/ingest/rejection.ts`。書き込みの失敗は応答を変えない）。
    */
   async fetch(request, env, ctx): Promise<Response> {
     const response = await respond(request, env, ctx);
@@ -69,8 +72,8 @@ export default {
   },
 
   /**
-   * 毎時: 表ごとの rowid の最大を読み（1 日の書き込みの見積もりの目印。src/d1-usage.ts）、まだ指揮に渡せていない出来事を渡し直し、開いている Issue と台帳の Issue を見直しに積む（src/reconcile.ts）。
-   * 続けて、人待ちの Issue を人ごとにまとめて Slack に出す（src/slack.ts。失敗しても突き合わせの記録は残す）
+   * 毎時: 表ごとの rowid の最大を読み（1 日の書き込みの見積もりの目印。src/d1/d1-usage.ts）、まだ指揮に渡せていない出来事を渡し直し、開いている Issue と台帳の Issue を見直しに積む（src/reconcile/reconcile.ts）。
+   * 続けて、人待ちの Issue を人ごとにまとめて Slack に出す（src/slack/slack.ts。失敗しても突き合わせの記録は残す）
    */
   async scheduled(controller, env): Promise<void> {
     const startedAt = Date.now();
@@ -102,15 +105,19 @@ export default {
 
   /**
    * キューの受け手: 起動の依頼は `/fire` を呼び、GitHub への写しはラベルを付け外しし、人待ちの知らせは Slack に送る。
-   * OTel の細かい記録は Axiom へ送る（src/axiom.ts）。
-   * キューの名前はリポジトリごとに違うので、名前の終わりで見分ける（src/core/queues.ts）
+   * OTel の細かい記録は Axiom へ送る（src/telemetry/axiom.ts）。
+   * キューの名前はリポジトリごとに違うので、名前の終わりで見分ける（src/repository/core/queues.ts）
    */
   async queue(batch, env): Promise<void> {
     const kind = queueKind(batch.queue);
-    if (kind === "fire") return handleFireBatch(batch, env);
-    if (kind === "github-sync") return handleGithubSyncBatch(batch, env);
-    if (kind === "slack") return handleSlackBatch(batch, env);
-    if (kind === "axiom") return handleAxiomBatch(batch, env);
+    if (kind === "fire") return await handleFireBatch(batch, env);
+    if (kind === "github-sync") {
+      return await handleGithubSyncBatch(batch, env, {
+        slackPress: (message) => handleSlackPress(message, env),
+      });
+    }
+    if (kind === "slack") return await handleSlackBatch(batch, env);
+    if (kind === "axiom") return await handleAxiomBatch(batch, env);
     throw new Error(`知らないキューです: ${batch.queue}`);
   },
 } satisfies ExportedHandler<Env>;

@@ -59,7 +59,7 @@ jobs:
       - name: 配りの設定のファイルを作る
         id: render
         # 環境の Secrets・Variables をまるごと渡し、道具が名前で選ぶ（名前は scripts/render-wrangler-config.ts の頭）。
-        # 表（src/core/env-names.ts）に無い名前・欠けた値・形の違う値・Variables に置いてはいけない値があれば、ここで止まる。
+        # 表（src/repository/core/env-names.ts）に無い名前・欠けた値・形の違う値・Variables に置いてはいけない値があれば、ここで止まる。
         # 止まるときも、名前（--names-out）は書く（次の段が置き場の一覧を出す）
         env: &worker-values
           GH_SECRETS: ${{ toJSON(secrets) }}

@@ -10,7 +10,7 @@ import {
   portOf,
   REJECTION_BUCKET_MS,
   rejectionKey,
-} from "../../src/core/rejection.ts";
+} from "../../src/ingest/core/rejection.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 const hasOnly =

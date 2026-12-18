@@ -7,10 +7,10 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { MAX_FIRE_FAILURES } from "../../src/core/dispatch.ts";
-import { FIRE_LEASE_MS } from "../../src/director.ts";
-import { portBookOf, portVarsOf } from "../../src/ports.ts";
-import { handleState } from "../../src/state.ts";
+import { FIRE_LEASE_MS } from "../../src/director/director.ts";
+import { MAX_FIRE_FAILURES } from "../../src/dispatch/core/dispatch.ts";
+import { portBookOf, portVarsOf } from "../../src/dispatch/ports.ts";
+import { handleState } from "../../src/telemetry/state.ts";
 import { clearRecords, count, Factory, rows } from "./support/factory.ts";
 import { FakeFire } from "./support/fake-fire.ts";
 
@@ -264,9 +264,9 @@ describe("次の口に移る", () => {
       expect(await f.planOf(12861)).toMatchObject({ phase: "human-wait", wait: "fire-failed" });
       const lines = logged.mock.calls.map((c) => String(c[0]));
       expect(lines.filter((l) => l.startsWith("起動の口の設定"))).toContainEqual(
-        expect.stringMatching(/3 番めの口は、上限（2）を超えるので使いません$/),
+        expect.stringMatching(/3 番めの口は、上限（2）を超えるので使いません$/u),
       );
-      for (const l of lines) expect(l).not.toMatch(/dev-a|DEV_A|test-token|fire-3/);
+      for (const l of lines) expect(l).not.toMatch(/dev-a|DEV_A|test-token|fire-3/u);
     } finally {
       logged.mockRestore();
     }

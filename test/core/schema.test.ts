@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { isFireRequest } from "../../src/core/dispatch.ts";
-import { parsePreReview } from "../../src/core/prereview.ts";
-import { parseClaimInput, parseDoneInput } from "../../src/core/run.ts";
+import { isFireRequest } from "../../src/dispatch/core/dispatch.ts";
+import { parsePreReview } from "../../src/dispatch/core/prereview.ts";
+import { parseClaimInput, parseDoneInput } from "../../src/dispatch/core/run.ts";
 
 describe("Valibot のスキーマ（手書きの検査と同じ振る舞い）", () => {
   it("v.object は配列を受けるが、外から来る値の検査は配列を断る", () => {

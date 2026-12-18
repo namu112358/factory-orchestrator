@@ -13,7 +13,7 @@ import {
   pickBaseline,
   ROWID_UNCOUNTED_TABLES,
   utcDayStart,
-} from "../../src/core/d1-writes.ts";
+} from "../../src/d1/core/d1-writes.ts";
 
 describe("keepOtelEvent（Issue #271）", () => {
   it("断っていない許可の判定だけを書かない", () => {

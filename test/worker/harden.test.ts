@@ -14,8 +14,8 @@ import {
   PULLFROG_APP_SLUG,
   PULLFROG_CHECK_NAME,
   PULLFROG_REVIEWER,
-} from "../../src/core/rules.ts";
-import { handleState } from "../../src/state.ts";
+} from "../../src/flow/core/rules.ts";
+import { handleState } from "../../src/telemetry/state.ts";
 import {
   clearRecords,
   Factory,
@@ -211,9 +211,9 @@ describe("B. 他人が番を動かせない", () => {
     const f = await Factory.create("live");
     await opened(f, 6202);
     // 指揮に渡した、この Issue の出来事（受け口が渡したもの）
-    const inbox = async () =>
+    const inbox = () =>
       f.received.filter((d) => d.issue === 6202 && d.deliveryId.startsWith("delivery-")).length;
-    const before = await inbox();
+    const before = inbox();
 
     await f.advance(MIN);
     // fork の PR（同じ名前のブランチ）のチェックが落ち、fork の PR に変更を求めるレビューが付いた
@@ -243,7 +243,7 @@ describe("B. 他人が番を動かせない", () => {
     await f.settle();
     expect(await f.planOf(6202)).toMatchObject({ phase: "review-wait", run: null });
     expect(fires(f, 6202)).toHaveLength(1);
-    expect(await inbox(), "数えない出来事は、この Issue の出来事として渡さない").toBe(before);
+    expect(inbox(), "数えない出来事は、この Issue の出来事として渡さない").toBe(before);
 
     // 書き込みの権限のある人の SHA1 へのレビューの後で、頭が SHA2 に進んだ（古い commit へのレビュー）
     const old = changesRequested(f, 6202, f.now, { commit: SHA1, head: SHA2 });

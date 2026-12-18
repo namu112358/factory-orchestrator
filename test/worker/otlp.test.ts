@@ -2,10 +2,16 @@ import { runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { MAX_RECORDS } from "../../src/core/otlp.ts";
-import type { Delivery } from "../../src/director.ts";
-import { forwardPending } from "../../src/forward.ts";
-import { handleOtlpLogs, handleOtlpMetrics, MAX_OTLP_BODY, type OtlpEnv } from "../../src/otlp.ts";
+import type { Delivery } from "../../src/director/director.ts";
+import { promiseOf } from "../../src/flow/core/promise.ts";
+import { forwardPending } from "../../src/ingest/forward.ts";
+import { MAX_RECORDS } from "../../src/telemetry/core/otlp.ts";
+import {
+  handleOtlpLogs,
+  handleOtlpMetrics,
+  MAX_OTLP_BODY,
+  type OtlpEnv,
+} from "../../src/telemetry/otlp.ts";
 import { Factory } from "./support/factory.ts";
 import { start } from "./support/plan-flow.ts";
 
@@ -19,11 +25,12 @@ const capturingEnv: OtlpEnv = {
   ...otlpEnv,
   DIRECTOR: {
     getByName: () => ({
-      sessionRun: async () => null,
-      receive: async (d: Delivery) => {
-        handed.push(d);
-        return { duplicate: false, accepted: true };
-      },
+      sessionRun: () => Promise.resolve(null),
+      receive: (d: Delivery) =>
+        promiseOf(() => {
+          handed.push(d);
+          return { duplicate: false, accepted: true };
+        }),
     }),
   } as unknown as Env["DIRECTOR"],
 };

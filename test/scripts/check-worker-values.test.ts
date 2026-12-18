@@ -12,7 +12,7 @@ import {
   valuesOf,
   type WranglerConfig,
 } from "../../scripts/render-wrangler-config.ts";
-import { ENV_NAMES } from "../../src/core/env-names.ts";
+import { ENV_NAMES } from "../../src/repository/core/env-names.ts";
 
 const required = ENV_NAMES.filter((r) => r.kind === "secret" && r.need === "required").map(
   (r) => r.name,
@@ -26,8 +26,8 @@ describe("checkValues", () => {
   it("全部 GitHub から配るなら 0。置き場が GitHub だけと出す", () => {
     const r = checkValues(bindings([]), names(["DIRECTOR_MODE", "GIT_SHA"], required));
     assert.equal(r.code, 0);
-    assert.match(r.report, /変数 2 個・秘密の値 6 個/);
-    assert.match(r.report, /置き場: GitHub の環境だけ/);
+    assert.match(r.report, /変数 2 個・秘密の値 6 個/u);
+    assert.match(r.report, /置き場: GitHub の環境だけ/u);
   });
 
   it("Cloudflare にだけある変数があれば 2。移す先の名前を、表の種類で出す", () => {
@@ -41,16 +41,16 @@ describe("checkValues", () => {
       names([], required),
     );
     assert.equal(r.code, 2);
-    assert.match(r.report, /WIP_LIMIT_TOTAL → WORKER_VAR_WIP_LIMIT_TOTAL/);
-    assert.match(r.report, /SLACK_BOT_TOKEN → WORKER_SECRET_SLACK_BOT_TOKEN/);
-    assert.match(r.report, /SLACK_USERS → WORKER_VAR_SLACK_USERS/);
-    assert.match(r.report, /SLACK_DIGEST_CHANNEL → WORKER_VAR_SLACK_DIGEST_CHANNEL/);
+    assert.match(r.report, /WIP_LIMIT_TOTAL → WORKER_VAR_WIP_LIMIT_TOTAL/u);
+    assert.match(r.report, /SLACK_BOT_TOKEN → WORKER_SECRET_SLACK_BOT_TOKEN/u);
+    assert.match(r.report, /SLACK_USERS → WORKER_VAR_SLACK_USERS/u);
+    assert.match(r.report, /SLACK_DIGEST_CHANNEL → WORKER_VAR_SLACK_DIGEST_CHANNEL/u);
   });
 
   it("必ず要る秘密の値がどこにも無ければ 2", () => {
     const r = checkValues(bindings([]), names([], []));
     assert.equal(r.code, 2);
-    assert.match(r.report, /GitHub の環境にも Cloudflare にも無いもの（止める）: .*SIGNAL_KEY/);
+    assert.match(r.report, /GitHub の環境にも Cloudflare にも無いもの（止める）: .*SIGNAL_KEY/u);
   });
 
   it("Cloudflare にだけある秘密の値は止めずに出す。人ごとの名前は前置きだけ", () => {
@@ -62,9 +62,9 @@ describe("checkValues", () => {
       names([], []),
     );
     assert.equal(r.code, 0);
-    assert.match(r.report, /Cloudflare にだけある秘密の値（止めない）/);
-    assert.match(r.report, /ROUTINE_FIRE_PORTS_<…>/);
-    assert.match(r.report, /ROUTINE_FIRE_PORTS_<…> → ROUTINE_FIRE_PORTS_BY_LOGIN/);
+    assert.match(r.report, /Cloudflare にだけある秘密の値（止めない）/u);
+    assert.match(r.report, /ROUTINE_FIRE_PORTS_<…>/u);
+    assert.match(r.report, /ROUTINE_FIRE_PORTS_<…> → ROUTINE_FIRE_PORTS_BY_LOGIN/u);
     assert.ok(!r.report.includes("example-user"), "ログイン名を出さない");
     assert.ok(!r.report.includes("置き場: GitHub の環境だけ"));
   });
@@ -80,7 +80,7 @@ describe("checkValues", () => {
     assert.equal(r.code, 2);
     assert.match(
       r.report,
-      /Cloudflare に秘密の値として残っている.*: AXIOM_DOMAIN。.*secret delete/,
+      /Cloudflare に秘密の値として残っている.*: AXIOM_DOMAIN。.*secret delete/u,
     );
   });
 
@@ -96,7 +96,7 @@ describe("checkValues", () => {
     assert.equal(r.code, 0);
     assert.match(
       r.report,
-      /AXIOM_DOMAIN → WORKER_VAR_AXIOM_DOMAIN・AXIOM_TOKEN → WORKER_SECRET_AXIOM_TOKEN/,
+      /AXIOM_DOMAIN → WORKER_VAR_AXIOM_DOMAIN・AXIOM_TOKEN → WORKER_SECRET_AXIOM_TOKEN/u,
     );
   });
 
@@ -109,8 +109,8 @@ describe("checkValues", () => {
       names([], required),
     );
     assert.equal(r.code, 0);
-    assert.match(r.report, /表に無い変数（もう読まない。配ると消える）: OLD_SETTING/);
-    assert.match(r.report, /表に無い秘密の値.*: OLD_KEY/);
+    assert.match(r.report, /表に無い変数（もう読まない。配ると消える）: OLD_SETTING/u);
+    assert.match(r.report, /表に無い秘密の値.*: OLD_KEY/u);
   });
 
   it("読めない JSON は 1", () => {
@@ -128,7 +128,7 @@ describe("placeList（まとめに出す置き場の一覧）", () => {
     rows(text).find((l) => l.startsWith(`| \`${name}\` |`)) ?? "";
 
   it("表の行がすべて 1 度ずつ出る。人ごとの行は ROUTINE_FIRE_PORTS_BY_LOGIN の 1 行", () => {
-    const shown = rows(placeList([], none)).map((l) => /^\| `([^`]+)`/.exec(l)?.[1]);
+    const shown = rows(placeList([], none)).map((l) => /^\| `([^`]+)`/u.exec(l)?.[1]);
     const expected = ENV_NAMES.map((r) =>
       r.prefix
         ? "ROUTINE_FIRE_PORTS_BY_LOGIN"
@@ -146,9 +146,9 @@ describe("placeList（まとめに出す置き場の一覧）", () => {
       rowOf(open, "WORKER_VAR_DIRECTOR_MODE"),
       "| `WORKER_VAR_DIRECTOR_MODE` | Variables（Secrets でも通る） | 変数 | 必ず（配りが要る） | 無い |",
     );
-    assert.match(rowOf(open, "WORKER_VAR_GITHUB_REPOSITORY"), /\| 必ず（配りが要る） \| 無い \|$/);
+    assert.match(rowOf(open, "WORKER_VAR_GITHUB_REPOSITORY"), /\| 必ず（配りが要る） \| 無い \|$/u);
     assert.equal(rowOf(folded, "WORKER_VAR_DIRECTOR_MODE"), "");
-    assert.match(rowOf(folded, "WORKER_VAR_ROUTINE_FIRE_BETA"), /\| 任意 \| 無い \|$/);
+    assert.match(rowOf(folded, "WORKER_VAR_ROUTINE_FIRE_BETA"), /\| 任意 \| 無い \|$/u);
   });
 
   it("名前と置き場がひと目で分かる（hidden の WORKER_VAR_ は Secrets。ほかは Secrets でも通る）", () => {
@@ -184,11 +184,14 @@ describe("placeList（まとめに出す置き場の一覧）", () => {
       ],
       { ...none, fromSecrets: ["SLACK_USERS"], fromVariables: ["DIRECTOR_MODE"] },
     );
-    assert.match(rowOf(text, "WORKER_VAR_DIRECTOR_MODE"), /\| GitHub の Variables・Cloudflare \|$/);
-    assert.match(rowOf(text, "WORKER_VAR_SLACK_USERS"), /\| GitHub の Secrets \|$/);
-    assert.match(rowOf(text, "WORKER_VAR_FIRE_LIMIT"), /\| Cloudflare \|$/);
-    assert.match(rowOf(text, "ROUTINE_FIRE_PORTS_BY_LOGIN"), /\| Cloudflare \|$/);
-    assert.match(rowOf(text, "WORKER_SECRET_ROUTINE_FIRE_PORTS_DEFAULT"), /\| 無い \|$/);
+    assert.match(
+      rowOf(text, "WORKER_VAR_DIRECTOR_MODE"),
+      /\| GitHub の Variables・Cloudflare \|$/u,
+    );
+    assert.match(rowOf(text, "WORKER_VAR_SLACK_USERS"), /\| GitHub の Secrets \|$/u);
+    assert.match(rowOf(text, "WORKER_VAR_FIRE_LIMIT"), /\| Cloudflare \|$/u);
+    assert.match(rowOf(text, "ROUTINE_FIRE_PORTS_BY_LOGIN"), /\| Cloudflare \|$/u);
+    assert.match(rowOf(text, "WORKER_SECRET_ROUTINE_FIRE_PORTS_DEFAULT"), /\| 無い \|$/u);
     const [open = "", folded = ""] = text.split("<details>");
     for (const name of [
       "WORKER_SECRET_SIGNAL_KEY",
@@ -228,9 +231,9 @@ describe("placeList（まとめに出す置き場の一覧）", () => {
     const r = renderConfig(base, values, variables);
     assert.ok(r.ok);
     const text = placeList([], r.names);
-    assert.match(rowOf(text, "WORKER_SECRET_SIGNAL_KEY"), /\| GitHub の Secrets \|$/);
-    assert.match(rowOf(text, "WORKER_VAR_GITHUB_REPOSITORY"), /\| GitHub の Variables \|$/);
-    assert.match(rowOf(text, "ROUTINE_FIRE_PORTS_BY_LOGIN"), /\| GitHub の Secrets \|$/);
+    assert.match(rowOf(text, "WORKER_SECRET_SIGNAL_KEY"), /\| GitHub の Secrets \|$/u);
+    assert.match(rowOf(text, "WORKER_VAR_GITHUB_REPOSITORY"), /\| GitHub の Variables \|$/u);
+    assert.match(rowOf(text, "ROUTINE_FIRE_PORTS_BY_LOGIN"), /\| GitHub の Secrets \|$/u);
     for (const v of [
       "example.test",
       "octo",

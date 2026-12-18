@@ -5,11 +5,17 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { LABELS } from "../../src/core/labels.ts";
-import type { Observed, ObservedPull } from "../../src/core/observe.ts";
-import { emptyLedger } from "../../src/core/plan-ledger.ts";
-import { plan, type Ledger, type Plan, type PlanAction, type RunRow } from "../../src/core/plan.ts";
-import { MAX_EXPIRED } from "../../src/core/rules.ts";
+import { emptyLedger } from "../../src/director/core/plan-ledger.ts";
+import {
+  plan,
+  type Ledger,
+  type Plan,
+  type PlanAction,
+  type RunRow,
+} from "../../src/director/core/plan.ts";
+import { LABELS } from "../../src/flow/core/labels.ts";
+import { MAX_EXPIRED } from "../../src/flow/core/rules.ts";
+import type { Observed, ObservedPull } from "../../src/github/core/observe.ts";
 
 const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);
 const MIN = 60_000;
@@ -41,6 +47,8 @@ const pull = (state: ObservedPull["state"]): ObservedPull => ({
   conflict: false,
   conflictPending: false,
   queueFailed: false,
+  queueLeft: false,
+  behind: false,
   reopenedAt: null,
 });
 

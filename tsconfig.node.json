@@ -19,11 +19,11 @@
   },
   "include": [
     "vitest.config.ts",
-    "src/core/**/*.ts",
+    "src/*/core/**/*.ts",
     "test/core/**/*.ts",
     "test/hooks/**/*.ts",
     "scripts/**/*.ts",
     "test/scripts/**/*.ts"
   ],
-  "exclude": ["src/core/web-globals.d.ts"]
+  "exclude": ["src/flow/core/web-globals.d.ts"]
 }

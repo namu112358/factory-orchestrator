@@ -5,10 +5,11 @@ import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test"
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Delivery } from "../../src/director.ts";
+import type { Delivery } from "../../src/director/director.ts";
+import { handleClaim } from "../../src/dispatch/routine.ts";
+import { promiseOf } from "../../src/flow/core/promise.ts";
 import worker from "../../src/index.ts";
-import { handleGithub } from "../../src/ingest.ts";
-import { handleClaim } from "../../src/routine.ts";
+import { handleGithub } from "../../src/ingest/ingest.ts";
 import { clearRecords, Factory, issueLabel, pullRepos } from "./support/factory.ts";
 import { GO } from "./support/plan-flow.ts";
 
@@ -197,10 +198,11 @@ const capturing = (base: Env): Env => ({
   ...base,
   DIRECTOR: {
     getByName: () => ({
-      receive: async (d: Delivery) => {
-        handed.push(d);
-        return { duplicate: false, accepted: true };
-      },
+      receive: (d: Delivery) =>
+        promiseOf(() => {
+          handed.push(d);
+          return { duplicate: false, accepted: true };
+        }),
     }),
   } as unknown as Env["DIRECTOR"],
 });

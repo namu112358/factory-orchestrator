@@ -7,16 +7,17 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { Director } from "../../src/director/director.ts";
+import { READ_RETRY_MS } from "../../src/director/plan.ts";
+import { promiseOf } from "../../src/flow/core/promise.ts";
 import {
   AI_DEADLINE_MS,
   OUTSIDE_DEADLINE_MS,
   PULLFROG_APP_SLUG,
   PULLFROG_CHECK_NAME,
   START_DEADLINE_MS,
-} from "../../src/core/rules.ts";
-import type { DmNotice } from "../../src/core/slack.ts";
-import { READ_RETRY_MS } from "../../src/director-plan.ts";
-import type { Director } from "../../src/director.ts";
+} from "../../src/flow/core/rules.ts";
+import type { DmNotice } from "../../src/slack/core/slack.ts";
 import {
   clearRecords,
   count,
@@ -723,10 +724,11 @@ describe("壊す試験を plan で流す", () => {
     const f = await Factory.create("live");
     // 偽の GitHub を呼ぶたびに時計を 7 ミリ秒進める（Date は偽なので、進めないと時間は 0 になる）
     const fetchGithub = f.github.fetch;
-    f.github.fetch = async (input, init) => {
-      vi.setSystemTime(Date.now() + 7);
-      return fetchGithub(input, init);
-    };
+    f.github.fetch = (input, init) =>
+      promiseOf(() => {
+        vi.setSystemTime(Date.now() + 7);
+        return fetchGithub(input, init);
+      });
     await f.attach();
     f.github.labels.set(9205, new Set(GO));
     f.github.failNext = { count: 1, status: 502 };
@@ -1447,9 +1449,10 @@ describe("閉じて開き直した係の PR（Issue #225）を plan で流す", 
     const f = await Factory.create("live");
     const box = { notices: [] as DmNotice[] };
     await runInDurableObject(f.stub, (instance: Director) => {
-      (instance as unknown as { notify: (n: DmNotice[]) => Promise<void> }).notify = async (n) => {
-        box.notices.push(...n);
-      };
+      (instance as unknown as { notify: (n: DmNotice[]) => Promise<void> }).notify = (n) =>
+        promiseOf(() => {
+          box.notices.push(...n);
+        });
     });
     return { f, box };
   }

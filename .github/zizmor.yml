@@ -2,7 +2,7 @@
 # 場所は行の番号で指す。配りのワークフローの行がずれたら、ここの番号も合わせる（ずれると指摘がまた出て、check が落ちる）。
 rules:
   # 配りの値は GitHub の環境の Secrets・Variables を名前で選んで渡す（docs/runbooks/deploy.md）。
-  # 名前の表は src/core/env-names.ts で、表に無い名前は scripts/render-wrangler-config.ts が止める
+  # 名前の表は src/repository/core/env-names.ts で、表に無い名前は scripts/render-wrangler-config.ts が止める
   overprovisioned-secrets:
     ignore:
       - deploy-worker.yml:65

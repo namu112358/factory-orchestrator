@@ -13,7 +13,7 @@ import {
   parseAccountRest,
   restNoticeId,
   type AccountRun,
-} from "../../src/core/account-rest.ts";
+} from "../../src/dispatch/core/account-rest.ts";
 import {
   candidatePorts,
   ownerAccounts,
@@ -21,7 +21,7 @@ import {
   pickPort,
   portAccount,
   restingPorts,
-} from "../../src/core/ports.ts";
+} from "../../src/dispatch/core/ports.ts";
 
 const URL_1 = "https://fire-1.invalid/v1/claude_code/routines/trig_1/fire";
 const URL_2 = "https://fire-2.invalid/v1/claude_code/routines/trig_2/fire";
@@ -157,8 +157,8 @@ describe("口の account（Issue #306・#308）", () => {
     });
     assert.equal(problems.length, 2);
     for (const p of problems) {
-      assert.match(p, /アカウントの名前の形が合いません/);
-      assert.doesNotMatch(p, /名前"|invalid|t1|t2|dev-a/);
+      assert.match(p, /アカウントの名前の形が合いません/u);
+      assert.doesNotMatch(p, /名前"|invalid|t1|t2|dev-a/u);
     }
     assert.equal(portAccount("login:dev-a", book), null);
     assert.equal(portAccount("login:dev-a#2", book), null);

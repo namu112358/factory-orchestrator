@@ -4,7 +4,7 @@
 
 ## 仕事の一覧
 
-仕事・意味・受ける終わり方は `src/core/flow.json` の `jobs` と `ends`、手順はこのディレクトリの `<job>.md` です。
+仕事・意味・受ける終わり方は `src/flow/core/flow.json` の `jobs` と `ends`、手順はこのディレクトリの `<job>.md` です。
 
 仕事に合わない終わり方（例: `refine` の回の `pr-created`）は、Worker が 409 で受けません。そのときは、同じ合言葉で `failed` を送り直せます。
 
@@ -31,7 +31,7 @@
 | 着手の合図が崩れた                   | 何もしない                                                    | 何もしない                                       | 何もしない                                       |
 
 - やめた回の起動・`/claim`・`/done` は、回の番号が合わないので受け流します。
-- 着手の合図は、`status:ready` と `implement:auto` がそろい、`implement:interactive`・`needs:answer`・`needs:help` が無いことです（`src/core/labels.ts` の `startSignal`）。人が合図を直にそろえた Issue（`refine` が無い）は、実装へ進みます。合図と `refine` が両方あれば、合図が勝ちます（実装へ進む）。
+- 着手の合図は、`status:ready` と `implement:auto` がそろい、`implement:interactive`・`needs:answer`・`needs:help` が無いことです（`src/flow/core/labels.ts` の `startSignal`）。人が合図を直にそろえた Issue（`refine` が無い）は、実装へ進みます。合図と `refine` が両方あれば、合図が勝ちます（実装へ進む）。
 - 整えが `blocked` で止まった後（人の番）に、質問に答えて先へ進めるには、`needs:answer` を外す（もう一度整える）か、`needs:answer` を外して合図をそろえる（実装へ進む）。
 - 整えの AI の番の間に、PR やレビューの出来事が来ても、番を動かしません（整えは PR を作らない）。
 - 指揮が写した `status:ready`・`implement:auto` の Webhook が戻ってきても、実装の待ち・実装の AI の番は動きません。
@@ -44,13 +44,13 @@
 3. どちらかが失敗する（変更を求めるレビューが付いたときも。両方が通っていても、PR が土台と衝突したときも。Issue #237）と、指揮は AI の番にし、仕事を `fix` にして、回を 1 つ上げて Routine を起動する（関門は通さない。外の番も AI の番も同じ枠を使う）。
 4. Routine（[fix.md](fix.md)）は、PR のブランチを取り、土台と衝突していれば土台を merge で取り込んで解き、指摘と落ちた検査を直して（draft のまま）ブランチに送り、指摘のスレッドに返事を書いて、`/done` を `fixed` で呼ぶ。指揮は外の番に戻す（期限 4 時間。直す前に通った commit は忘れる）。
 5. 2〜4 をくり返す。直しが 3 回（`MAX_FIXES`）続いた後に、また失敗したら、指揮は人の番にし、`needs:help` を写す。
-6. PR の頭の commit で、`check` と `pullfrog-approval` がどちらも成功したら、指揮が PR を Ready for Review にする（Routine は起動しない）。GraphQL の `markPullRequestReadyForReview` を、GitHub への写しのキュー（github-sync）の受け手が呼ぶ。受け手は、呼ぶ前に PR を読み、まだ開いていて、頭がその commit で、draft のときだけ呼ぶ。影のときは呼ばない。指揮は外の番のまま、人の Approve を待つ（Approve 待ち。Issue #122。期限は持たず、`needs:help` にしない。Ready から 24 時間（`APPROVAL_REMIND_MS`）動かなければ、担当者に Slack の DM を 1 回送る。毎時のまとめにも「Approve を待っている PR」として出す。Approve 待ちは関門の枠を使わない）。
-7. Mergify（`.mergify.yml`）は draft を入れない（`-draft`）。Ready になった PR を、Mergify が自分で列に入れ（`merge_protections_settings` の `auto_merge_conditions`。Issue #76）、`queue_rules` の条件（`check` と `pullfrog-approval` の成功・変更を求めるレビューが 0）が通ったら squash でマージする。`auto_merge_conditions` は `merge_protections` の規則が無いと効かないので、係の PR に当たる規則を 1 つ置く（成功の条件は `check` と `pullfrog-approval`）。チェックは付けた App まで縛る（`@github-actions/check`・`@pullfrog/pullfrog-approval`）。列に入れるのは、このリポジトリの `claude/issue-` のブランチから、係の Routine のアカウントが出した PR だけ（名前の設定を替えたら、`.mergify.yml` も合わせる。[../naming.md](../design/naming.md)）。bot 向けのコマンドで列に入れることはしない。マージされると、指揮は「終わり」にする。
+6. PR の頭の commit で、`check`・`pr-title` と `pullfrog-approval` がどれも成功したら、指揮が PR を Ready for Review にする（Routine は起動しない）。GraphQL の `markPullRequestReadyForReview` を、GitHub への写しのキュー（github-sync）の受け手が呼ぶ。受け手は、呼ぶ前に PR を読み、まだ開いていて、頭がその commit で、draft のときだけ呼ぶ。影のときは呼ばない。指揮は外の番のまま、人の Approve を待つ（Approve 待ち。Issue #122。期限は持たず、`needs:help` にしない。Ready から 24 時間（`APPROVAL_REMIND_MS`）動かなければ、担当者に Slack の DM を 1 回送る。毎時のまとめにも「Approve を待っている PR」として出す。Approve 待ちは関門の枠を使わない）。
+7. Mergify（`.mergify.yml`）は draft を入れない（`-draft`）。Ready になった PR を、Mergify が自分で列に入れ（`merge_protections_settings` の `auto_merge_conditions`。Issue #76）、`queue_rules` の条件（`check`・`pr-title`（PR の題の形）・`pullfrog-approval` の成功・変更を求めるレビューが 0。列の試しの PR でも確かめるマージの条件と規則の成功の条件には `pr-title` を置かない）が通ったら squash でマージする。`auto_merge_conditions` は `merge_protections` の規則が無いと効かないので、係の PR に当たる規則を 1 つ置く（成功の条件は `check` と `pullfrog-approval`）。チェックは付けた App まで縛る（`@github-actions/check`・`@github-actions/pr-title`・`@pullfrog/pullfrog-approval`）。列に入れるのは、このリポジトリの `claude/issue-` のブランチから、係の Routine のアカウントが出した PR だけ（名前の設定を替えたら、`.mergify.yml` も合わせる。[../naming.md](../design/naming.md)）。bot 向けのコマンドで列に入れることはしない。マージされると、指揮は「終わり」にする。
 8. Ready の後に push があり、チェックが失敗に変わったら、直す仕事を起動する（draft には戻さない）。
 
 決めたこと:
 
-- 合否は `pullfrog-approval`（Pullfrog の App、slug `pullfrog` が付けたものだけ）で読む。名前と slug は `src/core/rules.ts` にある。`pullfrog`（実行そのもののチェック）は数えない。`pullfrog-approval` が無く `pullfrog` だけが成功したときは、通ったとしない（外の番の期限で起こし直し、2 回で人の番）。
+- 合否は `pullfrog-approval`（Pullfrog の App、slug `pullfrog` が付けたものだけ）で読む。名前と slug は `src/flow/core/rules.ts` にある。`pullfrog`（実行そのもののチェック）は数えない。`pullfrog-approval` が無く `pullfrog` だけが成功したときは、通ったとしない（外の番の期限で起こし直し、2 回で人の番）。
 - 「指摘あり」は、`pullfrog-approval` の失敗（`failure`・`timed_out`）と、変更を求めるレビュー（`changes_requested`）の両方で受ける。指摘が無いときのレビューの種類（`APPROVED`・`COMMENTED`）は、どちらも番を動かさない。
 - 直しの回数（台帳の `fixes`）は、関門を通って新しく着手するときに 0 に戻す。直した後に通っても戻さない（1 つの PR で 3 回まで）。
 - 古い回の `fixed`（期限切れで出し直した後に届いた）は、回の番号が合わないので受け流す。
@@ -84,6 +84,6 @@
 
 ## 仕事を足すとき
 
-1. `src/core/types.ts` の `JOBS` に足す。
-2. `src/core/flow.json` の `jobs` に行を足し、その仕事が受ける終わり方の `ends[].jobs` に足す（新しい終わり方なら `DoneOutcome` と `ends` に足し、`migrations/` で `routine_dones` の CHECK を作り直す）。
+1. `src/flow/core/types.ts` の `JOBS` に足す。
+2. `src/flow/core/flow.json` の `jobs` に行を足し、その仕事が受ける終わり方の `ends[].jobs` に足す（新しい終わり方なら `DoneOutcome` と `ends` に足し、`migrations/` で `routine_dones` の CHECK を作り直す）。
 3. このディレクトリに `<job>.md` を足す。指示文は貼り替えない。

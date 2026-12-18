@@ -1,0 +1,419 @@
+import { keepGithubEvent } from "../d1/core/d1-writes.ts";
+import { withRunColumn } from "../d1/run-column.ts";
+import { DIRECTOR_NAME, type RecordStatement } from "../director/contract.ts";
+import { peopleOf } from "../flow/core/person.ts";
+import {
+  baseAdvanced,
+  githubEventTime,
+  githubRecord,
+  ignoredReason,
+  type IssueTurnEvent,
+  type PermissionCheck,
+  reviewerToAsk,
+  taskLabels,
+  toTurnEvent,
+} from "../github/core/github.ts";
+import { eventDiffSize, eventSha, prFact } from "../github/core/pulls.ts";
+import { fetchWriter } from "../github/writer.ts";
+import { namingOf } from "../repository/naming.ts";
+import { repositoryOf } from "../repository/repository.ts";
+import { keyReason, type RejectReason } from "./core/rejection.ts";
+import { parseSignal, signalToTurnEvent, type Signal } from "./core/signal.ts";
+import { handOver, type InboxInput, prepareRecord } from "./forward.ts";
+import { rejectJson } from "./rejection.ts";
+
+/** フックの知らせの鍵を受けるヘッダ（無ければ `Authorization: Bearer` を見る） */
+const SIGNAL_KEY_HEADER = "x-factory-signal-key";
+
+const encoder = new TextEncoder();
+const SIGNATURE = /^sha256=([0-9a-f]{64})$/u;
+
+function hexToBytes(hex: string): Uint8Array {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++)
+    bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return bytes;
+}
+
+/** GitHub の署名（`sha256=` と HMAC-SHA256 の 16 進）を、時間の差が出ない比べ方で確かめる */
+async function verifyGithubSignature(
+  secret: string | undefined,
+  body: ArrayBuffer,
+  header: string | null,
+): Promise<boolean> {
+  const match = SIGNATURE.exec(header ?? "");
+  if (!secret || !match) return false;
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const expected = await crypto.subtle.sign("HMAC", key, body);
+  return crypto.subtle.timingSafeEqual(expected, hexToBytes(match[1]));
+}
+
+/** 鍵を比べる。長さで差が出ないよう、両方の SHA-256 を時間の差が出ない比べ方で比べる */
+async function sameKey(expected: string | undefined, given: string | null): Promise<boolean> {
+  if (!expected || given === null) return false;
+  const [a, b] = await Promise.all(
+    [expected, given].map((v) => crypto.subtle.digest("SHA-256", encoder.encode(v))),
+  );
+  return crypto.subtle.timingSafeEqual(a, b);
+}
+
+/**
+ * 断るなら理由を返す。合っていれば null。比べ方は sameKey と同じ（時間の差が出ない）。
+ */
+export async function checkKey(
+  expected: string | undefined,
+  given: string | null,
+): Promise<RejectReason | null> {
+  return keyReason(expected, given, await sameKey(expected, given));
+}
+
+/**
+ * 鍵・合言葉を読む。口ごとのヘッダ（name）があれば、それだけを見る。無いときだけ `Authorization: Bearer` を見る。
+ * クラウドの環境では、プロキシが同じホストへの `Authorization` に別の口の鍵（OTLP の鍵）を差し込むので、
+ * Routine のセッションは口ごとのヘッダで送る（`docs/routine/prompt.md`）。
+ */
+export function credential(request: Request, name: string): string | null {
+  const own = request.headers.get(name);
+  if (own !== null) return own;
+  const auth = request.headers.get("authorization");
+  return auth?.startsWith("Bearer ") ? auth.slice("Bearer ".length) : null;
+}
+
+const json = (body: unknown, status = 200) => Response.json(body, { status });
+const unauthorized = (reason: RejectReason) => rejectJson("認められません", 401, reason);
+const badRequest = (error: string, reason: RejectReason) => rejectJson(error, 400, reason);
+
+/** 本文を JSON として読む。GitHub の form 形式（payload=...）も受ける。読めなければ undefined */
+function parsePayload(raw: ArrayBuffer, contentType: string | null): unknown {
+  try {
+    const text = new TextDecoder().decode(raw);
+    if (contentType?.startsWith("application/x-www-form-urlencoded")) {
+      const payload = new URLSearchParams(text).get("payload");
+      return payload === null ? undefined : JSON.parse(payload);
+    }
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * POST /github: 署名が合えば、出来事の残す項目だけを D1 に入れる。
+ * 署名が合わなければ 401 で、何も入れない。同じ配送の ID は、2 回めは入れずに 200 を返す。
+ * 番の出来事に直せるもの・PR の事実は、指揮へ直に渡す（重複は指揮が配送の ID で捨てる）。
+ * 送り手（sender）では捨てない（人も係も同じアカウントで動く。出来事は指揮の見直しの合図にするだけ）。
+ * 受け口で決まる捨てる理由（src/github/core/github.ts の ignoredReason）は、
+ * `ignored` に残す（`own` は残さない。NULL）。
+ * author_association で数えなかった「変更を求める」レビューは、書き手の書き込みの権限を確かめる（askWriter）。
+ * 権限があれば番の出来事にし、無い・聞けなければ no-permission のまま残す（結果は `permission_check` に書く）。
+ * D1 に書けなければ、記録は指揮の送り待ちに積み（D1 が戻ったら書く）、出来事はそのまま指揮へ渡す（`deferred: true` を返す）。
+ * 指揮に届かなければ受け箱（`director_inbox`）に入れ、毎時の Cron が渡し直す。番の出来事を指揮へ渡せなければ 500。
+ * 事実だけの出来事（PR・チェック・レビューの事実。番は動かさない）は、受け箱に入れられれば 200 を返す。
+ * 記録を D1 にも指揮にも残せなければ 500。
+ * 番の出来事にも事実にもならず、Issue の出来事でもなく、捨てた理由も無い出来事（コメント・チェックの途中経過など）は、
+ * D1 に書かず `{ stored: false, skipped: true }` を返す（D1 の 1 日の書き込みの上限のため）。指揮へ渡す出来事
+ * （土台が進んだ合図）は、書かなくても渡す。
+ */
+export async function handleGithub(
+  request: Request,
+  env: Env,
+  fetcher: typeof fetch = fetch,
+  permissionTimeoutMs = PERMISSION_TIMEOUT_MS,
+): Promise<Response> {
+  const raw = await request.arrayBuffer();
+  const signature = request.headers.get("x-hub-signature-256");
+  if (!(await verifyGithubSignature(env.GITHUB_WEBHOOK_SECRET, raw, signature))) {
+    if (!env.GITHUB_WEBHOOK_SECRET) return unauthorized("not-configured");
+    return unauthorized(signature === null ? "no-signature" : "bad-signature");
+  }
+  const delivery = request.headers.get("x-github-delivery");
+  const event = request.headers.get("x-github-event");
+  if (!delivery || !event)
+    return badRequest("配送の ID か出来事の種類がありません", "missing-header");
+  const payload = parsePayload(raw, request.headers.get("content-type"));
+  if (payload === undefined) return badRequest("本文が JSON ではありません", "bad-body");
+
+  const receivedAt = Date.now();
+  const naming = namingOf(env);
+  const reviewer = reviewerToAsk(event, payload, naming);
+  const writer =
+    reviewer === null ? null : await askWriter(env, reviewer, fetcher, permissionTimeoutMs);
+  const check: PermissionCheck | null =
+    reviewer === null ? null : writer === null ? "unverified" : writer ? "write" : "denied";
+  const ignored = writer === true ? null : ignoredReason(event, payload, naming);
+  const r = githubRecord(event, payload);
+  const fact = prFact(event, payload, naming);
+  const diff = eventDiffSize(event, payload);
+  const records: RecordStatement[] = [
+    {
+      sql: `INSERT INTO github_events
+         (delivery_id, event, action, issue, pr, label, check_name, check_conclusion,
+          review_state, merged, sender, ignored, received_at,
+          sha, additions, deletions, changed_files, fact, repository)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (delivery_id) DO NOTHING`,
+      params: [
+        delivery,
+        r.event,
+        r.action,
+        r.issue,
+        r.pr,
+        r.label,
+        r.checkName,
+        r.checkConclusion,
+        r.reviewState,
+        r.merged === null ? null : Number(r.merged),
+        r.sender,
+        ignored,
+        receivedAt,
+        eventSha(event, payload),
+        diff.additions,
+        diff.deletions,
+        diff.changedFiles,
+        fact === null ? null : JSON.stringify(fact),
+        repositoryOf(env),
+      ],
+    },
+  ];
+  const task = taskLabels(event, payload);
+  if (task) {
+    records.push({
+      sql: `INSERT INTO tasks (delivery_id, issue, type, risk, difficulty, received_at, repository)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (delivery_id) DO NOTHING`,
+      params: [
+        delivery,
+        task.issue,
+        task.type,
+        task.risk,
+        task.difficulty,
+        receivedAt,
+        repositoryOf(env),
+      ],
+    });
+  }
+  // 番の出来事の時刻は GitHub で起きた時刻（読めなければ受けた時刻）。古い出来事で番が巻き戻らないため
+  const turn = toTurnEvent(
+    event,
+    payload,
+    githubEventTime(event, payload) ?? receivedAt,
+    { writer: writer === true },
+    naming,
+  );
+  // PR・チェック・レビューの事実は、番の出来事と同じ道（指揮 → 指揮の記録）で D1 の表に書く。
+  // 番の出来事にならない出来事（PR に commit を積んだ・数えないチェックなど）も、事実だけを渡す（Issue を引けなければ 0）
+  const pull = fact === null ? {} : { pull: fact };
+  // 指揮が回の持ち主を決める材料（送り手・担当者・作った人。src/flow/core/person.ts）
+  const people = turn ? peopleOf(event, payload) : null;
+  // 土台のブランチが進んだ（土台へ向けた PR のマージ・土台への送り）。指揮が、開いた PR のある Issue を見直す
+  const moved = baseAdvanced(event, payload, naming);
+  const base = moved ? { baseMoved: true as const } : {};
+  const input: InboxInput | null = turn
+    ? { ...turn, ...(people ? { people } : {}), ...pull, ...base }
+    : fact
+      ? { issue: fact.issue ?? 0, event: null, pull: fact, ...base }
+      : moved
+        ? { issue: 0, event: null, ...base }
+        : null;
+
+  // 読まれない出来事（番にも事実にもならず、捨てた理由も無い）は D1 に書かない（core/d1-writes.ts）
+  const keep = keepGithubEvent({
+    turn: turn !== null,
+    fact: fact !== null,
+    task: task !== null,
+    ignored: ignored !== null,
+  });
+
+  // 書けなければ指揮の送り待ちに積む。書かない出来事でも、指揮へ渡すもの（土台が進んだ合図）は渡す
+  let duplicate = false;
+  let deferred = false;
+  if (keep) {
+    try {
+      const [inserted] = await env.DB.batch(records.map((x) => prepareRecord(env.DB, x)));
+      duplicate = inserted.meta.changes === 0;
+      if (check !== null && !duplicate) await writePermissionCheck(env, delivery, check);
+    } catch (error) {
+      console.error("出来事の記録を D1 に書けないので、指揮の送り待ちに積みます", delivery, error);
+      deferred = true;
+      if (check !== null) records.push(permissionRecord(delivery, check));
+      try {
+        await env.DIRECTOR.getByName(DIRECTOR_NAME).defer(records);
+      } catch (deferError) {
+        console.error("出来事の記録を D1 にも指揮にも残せませんでした", delivery, deferError);
+        return json({ error: "記録を残せませんでした" }, 500);
+      }
+    }
+  }
+
+  if (input) {
+    const handed = await handOver(env, delivery, input, receivedAt);
+    if (handed === "duplicate") duplicate = true;
+    // 事実だけの出来事は、受け箱に入れられれば 200 を返す（番は動かさない。毎時の Cron が渡し直す）
+    if (handed === "failed" || (handed === "inbox" && turn)) {
+      return json({ error: "指揮へ渡せませんでした" }, 500);
+    }
+  }
+  if (duplicate) return json({ stored: false, duplicate: true });
+  if (!keep) return json({ stored: false, skipped: true });
+  return json(deferred ? { stored: true, deferred: true } : { stored: true });
+}
+
+/**
+ * 書き手の権限を GitHub に聞くのを待つ長さ（ミリ秒）。GitHub の Webhook は 10 秒で切れるので、返らない問い合わせで
+ * 出来事ごと落とさないよう、その前に諦めて「聞けなかった（unverified）」にする
+ */
+export const PERMISSION_TIMEOUT_MS = 5_000;
+
+/**
+ * レビューの書き手に、このリポジトリへの書き込みの権限があるか。true・false、聞けなければ null。
+ * まず指揮が覚えている答え（人ごとに PERMISSION_CACHE_MS の間）を使い、無ければ GitHub に聞いて、聞けた答えを指揮に覚えさせる。
+ * 指揮に届かなくても、GitHub には聞く（覚えられないだけ）。
+ */
+async function askWriter(
+  env: Env,
+  login: string,
+  fetcher: typeof fetch,
+  timeoutMs: number,
+): Promise<boolean | null> {
+  const director = env.DIRECTOR.getByName(DIRECTOR_NAME);
+  try {
+    const cached = await director.reviewerPermission(login);
+    if (cached !== null) return cached;
+  } catch (error) {
+    console.error("覚えている書き手の権限を指揮に聞けませんでした", error);
+  }
+  const writer = await fetchWriter(env, login, fetcher, timeoutMs);
+  if (writer === null) return null;
+  try {
+    await director.rememberPermission(login, writer);
+  } catch (error) {
+    console.error("書き手の権限を指揮に覚えさせられませんでした", error);
+  }
+  return writer;
+}
+
+/**
+ * 権限を聞いた結果を github_events.permission_check に書く（migrations/0020_reviewer_permission.sql）。
+ * 出来事の行とは別に書き、書けなくても（マイグレーションを当てる前の D1 など）受け口は落とさない
+ */
+async function writePermissionCheck(
+  env: Env,
+  delivery: string,
+  check: PermissionCheck,
+): Promise<void> {
+  const record = permissionRecord(delivery, check);
+  try {
+    await env.DB.prepare(record.sql)
+      .bind(...record.params)
+      .run();
+  } catch (error) {
+    console.warn("権限を聞いた結果を D1 に書けませんでした", delivery, check, error);
+  }
+}
+
+function permissionRecord(delivery: string, check: PermissionCheck): RecordStatement {
+  return {
+    sql: "UPDATE github_events SET permission_check = ? WHERE delivery_id = ?",
+    params: [check, delivery],
+  };
+}
+
+/**
+ * 生存の知らせに Issue と回が無いとき（Routine では起動ごとに付けられない）、セッションの ID から、指揮が知っている回の
+ * heartbeat にする（`/claim` で名乗ったセッションが、今その回を取っているときだけ）。指揮に聞けなければ heartbeat にしない。
+ */
+async function sessionTurn(
+  env: Env,
+  signal: Signal,
+  receivedAt: number,
+): Promise<IssueTurnEvent | null> {
+  if (signal.kind !== "alive" || (signal.issue !== null && signal.round !== null)) return null;
+  try {
+    const found = await env.DIRECTOR.getByName(DIRECTOR_NAME).sessionRun(signal.sessionId);
+    if (!found) return null;
+    return {
+      issue: found.issue,
+      event: { type: "heartbeat", run: found.run, at: receivedAt },
+    };
+  } catch (error) {
+    console.error("セッションの回を指揮に聞けませんでした", error);
+    return null;
+  }
+}
+
+/**
+ * POST /signal: 鍵（`X-Factory-Signal-Key`。無ければ `Authorization: Bearer <鍵>`）が合えば、知らせを D1 に入れる（本文の round は列 run へ）。合わなければ 401。
+ * Issue と回のある生存の知らせは、指揮へ直に渡す（AI の番の期限を延ばす。配送の ID は `signal:<乱数>`）。
+ * 指揮に届かなければ受け箱に入れ（毎時の Cron が渡し直す）、500 を返す。
+ * D1 に書けなければ、知らせの記録は指揮の送り待ちに積む。D1 にも指揮にも残せなければ 500。
+ */
+export async function handleSignal(request: Request, env: Env): Promise<Response> {
+  const keyFailure = await checkKey(env.SIGNAL_KEY, credential(request, SIGNAL_KEY_HEADER));
+  if (keyFailure) return unauthorized(keyFailure);
+
+  let input: unknown;
+  try {
+    input = await request.json();
+  } catch {
+    return badRequest("本文が JSON ではありません", "bad-body");
+  }
+  const signal = parseSignal(input);
+  if (!signal) return badRequest("知らせの形が合いません", "bad-shape");
+
+  const receivedAt = Date.now();
+  // 知らせの round（外から届く名前。指示文と環境変数を替えないため変えない）は、回の列 run に入れる。
+  // 指揮の送り待ちから 2 回書いても 1 行になるよう、同じセッション・時刻・受けた時刻・種類・フック・道具の行があれば入れない
+  // （索引 session_signals_session で引く）
+  const signalRecord = (column: "run" | "round"): RecordStatement => ({
+    sql: `INSERT INTO session_signals
+         (kind, session_id, hook, tool, issue, ${column}, at, received_at, repository)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
+       WHERE NOT EXISTS (
+         SELECT 1 FROM session_signals
+         WHERE session_id = ?2 AND at = ?7 AND received_at = ?8 AND kind = ?1 AND hook = ?3
+           AND tool IS ?4 AND repository = ?9
+       )`,
+    params: [
+      signal.kind,
+      signal.sessionId,
+      signal.hook,
+      signal.tool,
+      signal.issue,
+      signal.round,
+      signal.at,
+      receivedAt,
+      repositoryOf(env),
+    ],
+  });
+  try {
+    await withRunColumn((column) => {
+      const record = signalRecord(column);
+      return env.DB.prepare(record.sql)
+        .bind(...record.params)
+        .run();
+    });
+  } catch (error) {
+    console.error("知らせを D1 に書けないので、指揮の送り待ちに積みます", error);
+    try {
+      await env.DIRECTOR.getByName(DIRECTOR_NAME).defer([signalRecord("run")]);
+    } catch (deferError) {
+      console.error("知らせを D1 にも指揮にも残せませんでした", deferError);
+      return json({ error: "記録を残せませんでした" }, 500);
+    }
+  }
+  const turn =
+    signalToTurnEvent(signal, receivedAt) ?? (await sessionTurn(env, signal, receivedAt));
+  if (turn) {
+    const handed = await handOver(env, `signal:${crypto.randomUUID()}`, turn, receivedAt);
+    if (handed !== "delivered" && handed !== "duplicate") {
+      return json({ error: "指揮へ渡せませんでした" }, 500);
+    }
+  }
+  return json({ stored: true });
+}

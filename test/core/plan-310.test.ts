@@ -7,11 +7,17 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { LABELS } from "../../src/core/labels.ts";
-import type { Observed, ObservedPull } from "../../src/core/observe.ts";
-import { applyPlan, emptyLedger } from "../../src/core/plan-ledger.ts";
-import { plan, type Ledger, type Plan, type PlanAction, type RunRow } from "../../src/core/plan.ts";
-import { REASON_TEXT } from "../../src/core/slack.ts";
+import { applyPlan, emptyLedger } from "../../src/director/core/plan-ledger.ts";
+import {
+  plan,
+  type Ledger,
+  type Plan,
+  type PlanAction,
+  type RunRow,
+} from "../../src/director/core/plan.ts";
+import { LABELS } from "../../src/flow/core/labels.ts";
+import type { Observed, ObservedPull } from "../../src/github/core/observe.ts";
+import { REASON_TEXT } from "../../src/slack/core/slack.ts";
 
 const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);
 const MIN = 60_000;
@@ -44,6 +50,8 @@ const pullOf = (o: Partial<ObservedPull> = {}): ObservedPull => ({
   reopenedAt: null,
   conflictPending: false,
   queueFailed: false,
+  queueLeft: false,
+  behind: false,
   ...o,
 });
 

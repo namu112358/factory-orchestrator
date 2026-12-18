@@ -5,7 +5,7 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { handleClaim } from "../../src/routine.ts";
+import { handleClaim } from "../../src/dispatch/routine.ts";
 import { clearRecords, Factory, pullRequest, rows } from "./support/factory.ts";
 import { FakeFire } from "./support/fake-fire.ts";
 import { checks } from "./support/plan-flow.ts";
@@ -68,7 +68,7 @@ async function start(f: Factory, issue: number, sender: string, author = "dev-z"
   await f.webhook(labeled(issue, "status:ready", at + 1, sender, ["implement:auto"], author));
 }
 
-const turns = async (f: Factory, issues: number[]) =>
+const turns = (f: Factory, issues: number[]) =>
   Promise.all(issues.map(async (issue) => (await f.planOf(issue))?.turn));
 
 /** 頭の commit は `sha-<PR の番号>` */
@@ -319,7 +319,7 @@ describe("設定の誤りの記録", () => {
         "起動の口の設定: 人ごとの口の値の 1 人め（名前の順）が JSON として読めません",
         "起動の口の設定: 人ごとの口の値の 1 人め（名前の順）に使える口が無いので、その人の Issue は起動しません",
       ]);
-      for (const l of lines) expect(l).not.toMatch(/dev-a|DEV_A/);
+      for (const l of lines) expect(l).not.toMatch(/dev-a|DEV_A/u);
       expect(lines.filter((l) => l.startsWith("枠の設定"))).toEqual([
         "枠の設定: WIP_LIMIT_TOTAL が合いません。既定を使います",
       ]);

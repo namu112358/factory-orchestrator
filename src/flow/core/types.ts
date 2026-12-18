@@ -1,0 +1,180 @@
+/** Issue の番。ai: Routine が実装する・外: PR のレビューや CI を待つ・人: 人が決める・待ち: 関門の前で空きを待つ・終わり: マージされたか閉じた */
+export type Turn = "ai" | "outside" | "human" | "waiting" | "done";
+
+/** Routine に頼む仕事（意味と手順の置き場は flow.json と docs/jobs/<仕事>.md）。前からある台帳の行は、implement として読む */
+export const JOBS = ["refine", "implement", "fix", "rereview"] as const;
+export type Job = (typeof JOBS)[number];
+
+/** AI の番で台帳に持つ「次に起動する仕事」（レビューの起こし直しを除く） */
+export type Work = Exclude<Job, "rereview">;
+
+export type StatusLabel =
+  | "refine"
+  | "status:ready"
+  | "status:in-progress"
+  | "implement:auto"
+  | "implement:interactive"
+  | "needs:answer"
+  | "needs:help";
+
+/** 保存しない（台帳と今の姿から毎回導く）。human-driven は人が進めている（係は何もしない） */
+export type Phase =
+  | "refine-wait"
+  | "refining"
+  | "implement-wait"
+  | "implementing"
+  | "review-wait"
+  | "approve-wait"
+  | "fix-wait"
+  | "fixing"
+  | "human-wait"
+  | "human-driven"
+  | "done";
+
+export const PHASES: readonly Phase[] = [
+  "refine-wait",
+  "refining",
+  "implement-wait",
+  "implementing",
+  "review-wait",
+  "approve-wait",
+  "fix-wait",
+  "fixing",
+  "human-wait",
+  "human-driven",
+  "done",
+];
+
+export type WaitKind = "answer" | "help";
+
+/** flow.json の ends の、Routine の終わり方と同じ */
+export type DoneOutcome =
+  | "pr-created"
+  | "refined"
+  | "refined-interactive"
+  | "fixed"
+  | "blocked"
+  | "failed";
+
+export const DONE_OUTCOMES: readonly DoneOutcome[] = [
+  "pr-created",
+  "refined",
+  "refined-interactive",
+  "fixed",
+  "blocked",
+  "failed",
+];
+
+export const DIRECTOR_ENDS = ["expired", "fire-failed", "stopped"] as const;
+
+export type RunEnd = DoneOutcome | (typeof DIRECTOR_ENDS)[number];
+
+/** 台帳に持つ人待ちの理由（定義は flow.json の waits） */
+export const WAIT_REASONS = [
+  "answer",
+  "routine-failed",
+  "expired",
+  "fire-failed",
+  "check-halted",
+  "fix-limit",
+  "ready-failed",
+  "pr-closed",
+  "human",
+  "missing",
+  "pr-missing",
+  "reopened",
+  "pr-merged",
+] as const;
+
+export type WaitReason = (typeof WAIT_REASONS)[number];
+
+/** Slack で知らせる人の番の理由（定義は flow.json の slack）。approval は人の番の理由ではない（番は外の番のまま） */
+export const HUMAN_REASONS = [
+  "approval",
+  "answer",
+  "help",
+  "expired",
+  "fire",
+  "pr-closed",
+  "approve",
+  "interactive",
+  "missing",
+  "reopened",
+  "pr-merged",
+  "other",
+] as const;
+
+export type HumanReason = (typeof HUMAN_REASONS)[number];
+
+/**
+ * 関門で数える Issue の番（plan の見直しの答えから作る。core/plan.ts の gateState）。
+ * 関門が読むのは issue・turn・waitingSince・passed と work（枠の種類）だけ。ほかの欄は使わない埋め草（core/gate.ts の
+ * initialState の値）。時刻は UNIX 時刻のミリ秒。
+ * 待ちの順は、waitingSince の古い順（同じなら番号の小さい順）。
+ * passed: Approve 待ち（外の番で、PR の頭の commit で両方が通り、Ready にした後）か。Approve 待ちは枠を使わない。
+ */
+export type IssueState = {
+  issue: number;
+  turn: Turn;
+  deadline: number | null;
+  expired: number;
+  stalled: number;
+  run: number;
+  claimed: boolean;
+  waitingSince: number | null;
+  work: Work;
+  fixes: number;
+  ciSha: string | null;
+  reviewSha: string | null;
+  passed: boolean;
+  expiredHuman: boolean;
+};
+
+/** sha は、PR の頭と同じと確かめたチェックの commit */
+type PrHead = { pr: number; sha: string };
+
+/**
+ * 指揮が受ける出来事（受け口が GitHub の出来事・知らせから作る。core/github.ts の toTurnEvent）。指揮は、出来事を「この Issue を
+ * 見直せ」という合図としてだけ使い（type は見直しの記録の cause に残る）、中身で番を変えない。生存の知らせ（heartbeat）の run だけは
+ * 回の行に書く。at は出来事の時刻（UNIX 時刻のミリ秒）。
+ * ready-failed の sha は、Ready にするよう頼んだ PR の頭の commit。
+ * resume の auto・ready は、外した後のラベルで読む。
+ */
+export type TurnEvent =
+  | { type: "ready"; at: number }
+  | { type: "unready"; at: number }
+  | { type: "refine"; at: number }
+  | { type: "unrefine"; at: number }
+  | { type: "claim"; run: number; at: number }
+  | { type: "heartbeat"; run: number; at: number }
+  | { type: "pr-opened"; at: number }
+  | { type: "pr-ready"; at: number }
+  | { type: "ci-failed"; at: number }
+  | { type: "ci-passed"; head: PrHead; at: number }
+  | { type: "review-changes"; at: number }
+  | { type: "review-passed"; humanCheck: boolean; head?: PrHead; at: number }
+  | { type: "check-halted"; at: number }
+  | { type: "pr-closed"; at: number }
+  | { type: "ready-failed"; sha: string; at: number }
+  | { type: "blocked"; at: number }
+  | { type: "hold"; at: number }
+  | { type: "resume"; auto: boolean; ready: boolean; at: number }
+  | { type: "merged"; at: number }
+  | { type: "closed"; at: number }
+  | { type: "touch"; at: number };
+
+/**
+ * すること。fire: Routine の起動を頼む・label: GitHub のラベルを写す（付けるのが先、外すのが後）・
+ * ready: draft の PR を Ready for Review にする（PR の頭が sha のときだけ。受け手が確かめる）。
+ * label の seq は、指揮が Issue ごとに付ける写しの番号（判定の関数は付けない）。受け手は、いちばん新しい写しだけを書く。
+ */
+export type Action =
+  | { type: "fire"; issue: number; run: number; job: Job }
+  | { type: "label"; issue: number; add: StatusLabel[]; remove: StatusLabel[]; seq?: number }
+  | { type: "ready"; issue: number; pr: number; sha: string }
+  /** 列から外れた係の PR に土台を取り込む（PR の頭が sha のときだけ。受け手が確かめる。src/director/core/requeue.ts） */
+  | { type: "update-branch"; issue: number; pr: number; sha: string }
+  /** PLAN_WRITE_STATUS が "true" のときだけ */
+  | { type: "status"; issue: number; name: string }
+  /** 整えの回が refined-interactive で終えたとき、1 回だけ書く */
+  | { type: "comment"; issue: number; run: number; body: string };

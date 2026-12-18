@@ -7,10 +7,10 @@ import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { digestText, isSlackNotice, type DigestNotice } from "../../src/core/slack.ts";
-import type { Director } from "../../src/director.ts";
-import { runDigest } from "../../src/slack.ts";
-import { handleState } from "../../src/state.ts";
+import type { Director } from "../../src/director/director.ts";
+import { digestText, isSlackNotice, type DigestNotice } from "../../src/slack/core/slack.ts";
+import { runDigest } from "../../src/slack/slack.ts";
+import { handleState } from "../../src/telemetry/state.ts";
 import { clearRecords, Factory, HOUR, T0 } from "./support/factory.ts";
 
 beforeEach(async () => {
@@ -394,7 +394,12 @@ describe("動きごとの数え（Issue #309）", () => {
 describe("毎時のまとめ", () => {
   const capture = () => {
     const sent: unknown[] = [];
-    const queue = { send: async (body: unknown) => void sent.push(body) };
+    const queue = {
+      send: (body: unknown) => {
+        sent.push(body);
+        return Promise.resolve();
+      },
+    };
     return { sent, env: { ...env, SLACK_QUEUE: queue } as unknown as Env };
   };
   const waiting = {
@@ -411,9 +416,9 @@ describe("毎時のまとめ", () => {
     const lineOf = async () => {
       const { sent, env: cronEnv } = capture();
       const run = await runDigest(cronEnv, T0, [], {
-        humanEntries: async () => [],
-        approvalEntries: async () => [],
-        queueStats: async () => waiting,
+        humanEntries: () => Promise.resolve([]),
+        approvalEntries: () => Promise.resolve([]),
+        queueStats: () => Promise.resolve(waiting),
         sqlUsage: () => f.stub.sqlUsage(),
       });
       expect(run.status).toBe("queued");
@@ -441,9 +446,9 @@ describe("毎時のまとめ", () => {
     // 人の番も待ちの列も 0 件なら、超えていても出さない
     const { sent, env: cronEnv } = capture();
     const run = await runDigest(cronEnv, T0, [], {
-      humanEntries: async () => [],
-      approvalEntries: async () => [],
-      queueStats: async () => ({ ...waiting, waiting: 0, oldestWaitingSince: null }),
+      humanEntries: () => Promise.resolve([]),
+      approvalEntries: () => Promise.resolve([]),
+      queueStats: () => Promise.resolve({ ...waiting, waiting: 0, oldestWaitingSince: null }),
       sqlUsage: () => f.stub.sqlUsage(),
     });
     expect(run.status).toBe("empty");
@@ -453,12 +458,10 @@ describe("毎時のまとめ", () => {
   it("指揮の数えを読めなくても、まとめは出す（行を足さない）", async () => {
     const { sent, env: cronEnv } = capture();
     const run = await runDigest(cronEnv, T0, [], {
-      humanEntries: async () => [],
-      approvalEntries: async () => [],
-      queueStats: async () => waiting,
-      sqlUsage: async () => {
-        throw new Error("読めない（試験）");
-      },
+      humanEntries: () => Promise.resolve([]),
+      approvalEntries: () => Promise.resolve([]),
+      queueStats: () => Promise.resolve(waiting),
+      sqlUsage: () => Promise.reject(new Error("読めない（試験）")),
     });
     expect(run.status).toBe("queued");
     expect((sent[0] as DigestNotice).sqlUsage).toBeUndefined();

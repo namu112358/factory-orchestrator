@@ -4,8 +4,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { DigestNotice } from "../../src/core/slack.ts";
-import { runDigest } from "../../src/slack.ts";
+import type { DigestNotice } from "../../src/slack/core/slack.ts";
+import { runDigest } from "../../src/slack/slack.ts";
 import { clearRecords, Factory, issueLabel } from "./support/factory.ts";
 
 beforeEach(async () => {
@@ -21,7 +21,12 @@ const GO = ["status:ready", "implement:auto"];
 
 function capture(f: Factory) {
   const sent: unknown[] = [];
-  const queue = { send: async (body: unknown) => void sent.push(body) } as unknown as Queue;
+  const queue = {
+    send: (body: unknown) => {
+      sent.push(body);
+      return Promise.resolve();
+    },
+  } as unknown as Queue;
   return { sent, env: { ...f.workerEnv(), SLACK_QUEUE: queue } as Env };
 }
 

@@ -5,106 +5,42 @@
       "heading": "指揮",
       "emoji": "🧭",
       "description": "指揮の Durable Object と見直しの判定",
-      "paths": [
-        "src/director*.ts",
-        "src/core/flow.json",
-        "src/core/flow.ts",
-        "src/core/gate.ts",
-        "src/core/interactive-note.ts",
-        "src/core/label-of.ts",
-        "src/core/labels.ts",
-        "src/core/observe.ts",
-        "src/core/owner.ts",
-        "src/core/person.ts",
-        "src/core/plan-ledger.ts",
-        "src/core/plan.ts",
-        "src/core/prereview.ts",
-        "src/core/pulls.ts",
-        "src/core/rules.ts",
-        "src/core/run.ts",
-        "src/core/types.ts"
-      ]
+      "paths": ["src/director/**"]
     },
     {
       "scope": "ingest",
       "heading": "受け口",
       "emoji": "📥",
       "description": "Worker の入り口・POST /github・POST /signal・指揮へ渡す",
-      "paths": [
-        "src/index.ts",
-        "src/ingest.ts",
-        "src/forward.ts",
-        "src/writer.ts",
-        "src/github-api.ts",
-        "src/rejection.ts",
-        "src/core/github.ts",
-        "src/core/signal.ts",
-        "src/core/schema.ts",
-        "src/core/rejection.ts",
-        "src/core/retry.ts"
-      ]
+      "paths": ["src/index.ts", "src/ingest/**"]
     },
     {
       "scope": "reconcile",
       "heading": "突き合わせ",
       "emoji": "🔄",
       "description": "毎時の突き合わせ・追いつき",
-      "paths": [
-        "src/reconcile.ts",
-        "src/sweep.ts",
-        "src/deliveries.ts",
-        "src/core/reconcile.ts",
-        "src/core/catch-up.ts"
-      ]
+      "paths": ["src/reconcile/**"]
     },
     {
       "scope": "dispatch",
       "heading": "起動",
       "emoji": "🚀",
       "description": "キューの受け手・Routine の起動・POST /claim・POST /done",
-      "paths": [
-        "src/dispatch.ts",
-        "src/routine.ts",
-        "src/observe.ts",
-        "src/core/dispatch.ts",
-        "src/core/queues.ts",
-        "src/core/fire-budget.ts",
-        "src/core/account-rest.ts"
-      ]
+      "paths": ["src/dispatch/**"]
     },
     {
       "scope": "slack",
       "heading": "Slack",
       "emoji": "💬",
       "description": "Slack への知らせと、Slack のボタンの受け口",
-      "paths": [
-        "src/slack.ts",
-        "src/slack-action.ts",
-        "src/core/slack.ts",
-        "src/core/slack-action.ts",
-        "src/slack-answer.ts",
-        "src/slack-edge.ts",
-        "src/core/slack-answer.ts",
-        "src/core/questions.ts"
-      ]
+      "paths": ["src/slack/**"]
     },
     {
       "scope": "telemetry",
       "heading": "観測",
       "emoji": "📈",
       "description": "Axiom・/state・/health・盤面・ダッシュボード",
-      "paths": [
-        "src/axiom.ts",
-        "src/otlp.ts",
-        "src/state.ts",
-        "src/health.ts",
-        "src/board.ts",
-        "src/core/axiom.ts",
-        "src/core/otlp.ts",
-        "src/core/board.ts",
-        "scripts/dashboard.ts",
-        "scripts/collect-dashboard.ts"
-      ]
+      "paths": ["src/telemetry/**", "scripts/dashboard.ts", "scripts/collect-dashboard.ts"]
     },
     {
       "scope": "d1",
@@ -113,18 +49,24 @@
       "description": "マイグレーション・書き込みの量",
       "paths": [
         "migrations/**",
-        "src/d1-usage.ts",
-        "src/sql-meter.ts",
-        "src/run-column.ts",
-        "src/core/d1-pace.ts",
-        "src/core/d1-writes.ts",
-        "src/core/migrations.ts",
-        "src/core/runs.ts",
-        "src/core/sql-usage.ts",
-        "src/core/throttle.ts",
+        "src/d1/**",
         "scripts/d1-writes.ts",
         "scripts/estimate-d1-writes.ts"
       ]
+    },
+    {
+      "scope": "flow",
+      "heading": "流れの定義",
+      "emoji": "🌊",
+      "description": "ラベル・仕事・終わり方・人待ちの理由の定義と、その読み方",
+      "paths": ["src/flow/**"]
+    },
+    {
+      "scope": "github",
+      "heading": "GitHub の読み書き",
+      "emoji": "🐙",
+      "description": "GitHub の今の姿を読む・GitHub へ書く",
+      "paths": ["src/github/**"]
     },
     {
       "scope": "repository",
@@ -132,12 +74,10 @@
       "emoji": "📦",
       "description": "複数のリポジトリの設定と用意",
       "paths": [
-        "src/repository.ts",
-        "src/naming.ts",
-        "src/ports.ts",
-        "src/core/naming.ts",
-        "src/core/ports.ts",
-        "src/core/provision.ts",
+        "src/repository/*.ts",
+        "src/repository/core/naming.ts",
+        "src/repository/core/provision.ts",
+        "src/repository/core/queues.ts",
         "scripts/provision-repository.ts"
       ]
     },
@@ -150,7 +90,7 @@
         "wrangler.jsonc",
         ".github/workflows/deploy.yml",
         ".github/workflows/deploy-worker.yml",
-        "src/core/env-names.ts",
+        "src/repository/core/env-names.ts",
         "scripts/render-wrangler-config.ts",
         "scripts/check-worker-values.ts"
       ]
@@ -162,15 +102,16 @@
       "description": "CI・版・マージの条件・PR の題の検査",
       "paths": [
         ".github/workflows/ci.yml",
+        ".github/workflows/pr-title.yml",
         ".github/workflows/release.yml",
         ".github/workflows/pullfrog.yml",
         ".github/zizmor.yml",
         ".github/tools/**",
+        ".dependency-cruiser.cjs",
         "release-please-config.json",
         "release-scopes.json",
         ".mergify.yml",
         ".pullfrog/**",
-        "src/core/web-globals.d.ts",
         "scripts/check-pr-title.ts",
         "scripts/release-config.ts",
         "scripts/release-notes.ts"

@@ -5,11 +5,22 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { isFireRequest, isReadyRequest, markedReady, readyCheck } from "../../src/core/dispatch.ts";
-import { toTurnEvent } from "../../src/core/github.ts";
-import { LABELS } from "../../src/core/labels.ts";
-import { CI_CHECK_NAMES, PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME } from "../../src/core/rules.ts";
-import { outcomeFits, parseDoneInput, type DoneOutcome } from "../../src/core/run.ts";
+import {
+  isFireRequest,
+  isReadyRequest,
+  markedReady,
+  readyCheck,
+} from "../../src/dispatch/core/dispatch.ts";
+import { outcomeFits, parseDoneInput } from "../../src/dispatch/core/run.ts";
+import { LABELS } from "../../src/flow/core/labels.ts";
+import {
+  CI_CHECK_NAMES,
+  TITLE_CHECK_NAME,
+  PULLFROG_APP_SLUG,
+  PULLFROG_CHECK_NAME,
+} from "../../src/flow/core/rules.ts";
+import type { DoneOutcome } from "../../src/flow/core/types.ts";
+import { toTurnEvent } from "../../src/github/core/github.ts";
 import { mergifyConfig } from "./mergify.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
@@ -275,15 +286,18 @@ describe(".mergify.yml の条件は、決まりの値に合う", () => {
   /** CI のチェックを付ける App（GitHub Actions）の slug */
   const CI_APP_SLUG = "github-actions";
 
-  it("CI のチェックと Pullfrog の合否の成功を、付けた App まで縛って、列に入れる条件とマージの条件にする", () => {
-    const required = [
-      ...CI_CHECK_NAMES.map((name) => `check-success=@${CI_APP_SLUG}/${name}`),
+  it("CI のチェックと Pullfrog の合否の成功を、付けた App まで縛って、列に入れる条件とマージの条件にする（題の検査は列に入れる条件だけ）", () => {
+    const requiredOf = (names: readonly string[]) => [
+      ...names.map((name) => `check-success=@${CI_APP_SLUG}/${name}`),
       `check-success=@${PULLFROG_APP_SLUG}/${PULLFROG_CHECK_NAME}`,
     ];
-    for (const [section, conditions] of Object.entries({
-      queue: mergify.queue.queue,
-      merge: mergify.queue.merge,
-      protection: mergify.protection.success,
+    // 列の試しの PR では題の検査を流さない（skipped）ので、そこでも確かめるマージの条件と規則の成功の条件には置かない
+    const onTrial = CI_CHECK_NAMES.filter((name) => name !== TITLE_CHECK_NAME);
+    assert.ok(CI_CHECK_NAMES.includes(TITLE_CHECK_NAME));
+    for (const [section, [conditions, required]] of Object.entries({
+      queue: [mergify.queue.queue, requiredOf(CI_CHECK_NAMES)],
+      merge: [mergify.queue.merge, requiredOf(onTrial)],
+      protection: [mergify.protection.success, requiredOf(onTrial)],
     })) {
       for (const condition of required)
         assert.ok(conditions.includes(condition), `${section}: ${condition}`);

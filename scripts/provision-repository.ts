@@ -21,7 +21,7 @@
  *   引数・出力・ログには出さない。値が無ければ、Webhook だけ作らずに理由を出す。
  * - `gh` は流す人のログインを使う。新しいトークンは作らない。
  *
- * 差分の判定は src/core/provision.ts（純な関数）。ここは入出力だけ。
+ * 差分の判定は src/repository/core/provision.ts（純な関数）。ここは入出力だけ。
  *
  * 終わりの値: 0 はそろった（dry-run は差分を出せた）。1 は誤り（入力が欠けた・外の呼び出しが落ちた・Webhook の秘密の値が無い）。
  * 2 は Webhook がずれていて、人が直す必要がある（--apply のとき）。
@@ -29,7 +29,8 @@
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 
-import type { LabelSpec } from "../src/core/labels.ts";
+import type { LabelSpec } from "../src/flow/core/labels.ts";
+import { promiseOf } from "../src/flow/core/promise.ts";
 import {
   type Current,
   type CurrentLabel,
@@ -39,7 +40,7 @@ import {
   inputErrors,
   renderPlan,
   type WebhookSpec,
-} from "../src/core/provision.ts";
+} from "../src/repository/core/provision.ts";
 
 // ---- 引数 ----
 
@@ -51,8 +52,8 @@ export type Options = {
   apply: boolean;
 };
 
-const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const ACCOUNT_ID_RE = /^[0-9a-f]{32}$/;
+const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
+const ACCOUNT_ID_RE = /^[0-9a-f]{32}$/u;
 /** wrangler.jsonc にある作り物の account_id。これに向けて流さない */
 const PLACEHOLDER_ACCOUNT_ID = "0".repeat(32);
 
@@ -192,6 +193,14 @@ export const webhookRequest = (
 
 const PAGE_LIMIT = 50;
 
+const webhookOf = (h: Partial<CurrentWebhook>): CurrentWebhook => ({
+  id: h.id ?? 0,
+  url: h.url ?? "",
+  contentType: h.contentType ?? "",
+  events: h.events ?? [],
+  active: h.active ?? false,
+});
+
 /**
  * runner を差し替えると、流すコマンドを確かめられる。
  * wrangler には accountId を CLOUDFLARE_ACCOUNT_ID で渡す（wrangler.jsonc の account_id より先に読まれる）
@@ -214,76 +223,77 @@ export const commandOps = (accountId: string, run: Runner = spawnRunner): Ops =>
   const wrangler = (args: readonly string[]): string =>
     call("npx", ["wrangler", ...args], undefined, undefined, { CLOUDFLARE_ACCOUNT_ID: accountId });
   return {
-    async listQueues() {
-      const names: string[] = [];
-      for (let page = 1; page <= PAGE_LIMIT; page++) {
-        const got = parseQueueTable(wrangler(["queues", "list", "--page", String(page)]));
-        const fresh = got.filter((n) => !names.includes(n));
-        if (fresh.length === 0) break;
-        names.push(...fresh);
-      }
-      return names;
-    },
-    async createQueue(name) {
-      wrangler(["queues", "create", name]);
-    },
-    async listLabels(repo) {
-      const out = call("gh", [
-        "api",
-        `repos/${repo}/labels?per_page=100`,
-        "--paginate",
-        "--jq",
-        ".[] | {name, color, description}",
-      ]);
-      return jsonLines(out) as CurrentLabel[];
-    },
-    async createLabel(repo, spec) {
-      call("gh", [
-        "api",
-        "-X",
-        "POST",
-        `repos/${repo}/labels`,
-        "-f",
-        `name=${spec.name}`,
-        "-f",
-        `color=${spec.color}`,
-        "-f",
-        `description=${spec.description}`,
-      ]);
-    },
-    async updateLabel(repo, spec) {
-      call("gh", [
-        "api",
-        "-X",
-        "PATCH",
-        `repos/${repo}/labels/${encodeURIComponent(spec.name)}`,
-        "-f",
-        `color=${spec.color}`,
-        "-f",
-        `description=${spec.description}`,
-      ]);
-    },
-    async listWebhooks(repo) {
-      const out = call("gh", [
-        "api",
-        `repos/${repo}/hooks?per_page=100`,
-        "--paginate",
-        "--jq",
-        ".[] | {id, active, events, url: .config.url, contentType: .config.content_type}",
-      ]);
-      return (jsonLines(out) as Partial<CurrentWebhook>[]).map((h) => ({
-        id: h.id ?? 0,
-        url: h.url ?? "",
-        contentType: h.contentType ?? "",
-        events: h.events ?? [],
-        active: h.active ?? false,
-      }));
-    },
-    async createWebhook(repo, spec, secret) {
-      const req = webhookRequest(repo, spec, secret);
-      // 答え（config を含む）は出さない
-      call("gh", req.args, req.input, secret);
-    },
+    listQueues: () =>
+      promiseOf(() => {
+        const names: string[] = [];
+        for (let page = 1; page <= PAGE_LIMIT; page++) {
+          const got = parseQueueTable(wrangler(["queues", "list", "--page", String(page)]));
+          const fresh = got.filter((n) => !names.includes(n));
+          if (fresh.length === 0) break;
+          names.push(...fresh);
+        }
+        return names;
+      }),
+    createQueue: (name) =>
+      promiseOf(() => {
+        wrangler(["queues", "create", name]);
+      }),
+    listLabels: (repo) =>
+      promiseOf(() => {
+        const out = call("gh", [
+          "api",
+          `repos/${repo}/labels?per_page=100`,
+          "--paginate",
+          "--jq",
+          ".[] | {name, color, description}",
+        ]);
+        return jsonLines(out) as CurrentLabel[];
+      }),
+    createLabel: (repo, spec) =>
+      promiseOf(() => {
+        call("gh", [
+          "api",
+          "-X",
+          "POST",
+          `repos/${repo}/labels`,
+          "-f",
+          `name=${spec.name}`,
+          "-f",
+          `color=${spec.color}`,
+          "-f",
+          `description=${spec.description}`,
+        ]);
+      }),
+    updateLabel: (repo, spec) =>
+      promiseOf(() => {
+        call("gh", [
+          "api",
+          "-X",
+          "PATCH",
+          `repos/${repo}/labels/${encodeURIComponent(spec.name)}`,
+          "-f",
+          `color=${spec.color}`,
+          "-f",
+          `description=${spec.description}`,
+        ]);
+      }),
+    listWebhooks: (repo) =>
+      promiseOf(() => {
+        const out = call("gh", [
+          "api",
+          `repos/${repo}/hooks?per_page=100`,
+          "--paginate",
+          "--jq",
+          ".[] | {id, active, events, url: .config.url, contentType: .config.content_type}",
+        ]);
+        return (jsonLines(out) as Partial<CurrentWebhook>[]).map(webhookOf);
+      }),
+    createWebhook: (repo, spec, secret) =>
+      promiseOf(() => {
+        const req = webhookRequest(repo, spec, secret);
+        // 答え（config を含む）は出さない
+        call("gh", req.args, req.input, secret);
+      }),
   };
 };
 

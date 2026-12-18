@@ -1,15 +1,21 @@
 /**
- * plan を指揮で動かして見つかった場面。src/core/plan.ts の決まりを 1 つずつ足して通す
- * （場面ごとの枝は足さない）。台帳は applyPlan（src/core/plan-ledger.ts）で書き換え、plan を順に呼ぶ。
+ * plan を指揮で動かして見つかった場面。src/director/core/plan.ts の決まりを 1 つずつ足して通す
+ * （場面ごとの枝は足さない）。台帳は applyPlan（src/director/core/plan-ledger.ts）で書き換え、plan を順に呼ぶ。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { LABELS } from "../../src/core/labels.ts";
-import type { Observed, ObservedPull } from "../../src/core/observe.ts";
-import { applyPlan, emptyLedger, waiting } from "../../src/core/plan-ledger.ts";
-import { plan, type Ledger, type Plan, type RunRow, type WaitRow } from "../../src/core/plan.ts";
-import { AI_DEADLINE_MS } from "../../src/core/rules.ts";
+import { applyPlan, emptyLedger, waiting } from "../../src/director/core/plan-ledger.ts";
+import {
+  plan,
+  type Ledger,
+  type Plan,
+  type RunRow,
+  type WaitRow,
+} from "../../src/director/core/plan.ts";
+import { LABELS } from "../../src/flow/core/labels.ts";
+import { AI_DEADLINE_MS } from "../../src/flow/core/rules.ts";
+import type { Observed, ObservedPull } from "../../src/github/core/observe.ts";
 
 const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);
 const MIN = 60_000;
@@ -41,6 +47,8 @@ const pull = (o: Partial<ObservedPull> = {}): ObservedPull => ({
   reopenedAt: null,
   conflictPending: false,
   queueFailed: false,
+  queueLeft: false,
+  behind: false,
   ...o,
 });
 

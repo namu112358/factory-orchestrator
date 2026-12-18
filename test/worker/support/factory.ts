@@ -21,28 +21,34 @@ import {
 import { env } from "cloudflare:workers";
 import { vi } from "vitest";
 
+import type { FireOutcome, FireResult } from "../../../src/director/contract.ts";
+import type { Delivery, Director } from "../../../src/director/director.ts";
 import type {
   FireRequest,
   LabelSync,
   ReadyRequest,
   StatusRequest,
   CommentRequest,
-} from "../../../src/core/dispatch.ts";
-import { AI_DEADLINE_MS } from "../../../src/core/rules.ts";
-import type { Action } from "../../../src/core/types.ts";
-import type { FireOutcome, FireResult } from "../../../src/director-contract.ts";
-import type { Delivery, Director } from "../../../src/director.ts";
+} from "../../../src/dispatch/core/dispatch.ts";
+import type { UpdateBranchRequest } from "../../../src/dispatch/core/update-branch.ts";
 import {
   FIRE_QUEUE_NAME,
   GITHUB_SYNC_QUEUE_NAME,
   handleFireBatch,
   handleGithubSyncBatch,
-} from "../../../src/dispatch.ts";
-import { forwardPendingSafely } from "../../../src/forward.ts";
-import { handleGithub, handleSignal } from "../../../src/ingest.ts";
-import { handleOtlpLogs, type OtlpEnv } from "../../../src/otlp.ts";
-import { recordReconcile, runReconcile, type ReconcileResult } from "../../../src/reconcile.ts";
-import { handleClaim, handleDone } from "../../../src/routine.ts";
+} from "../../../src/dispatch/dispatch.ts";
+import { handleClaim, handleDone } from "../../../src/dispatch/routine.ts";
+import { promiseOf } from "../../../src/flow/core/promise.ts";
+import { AI_DEADLINE_MS } from "../../../src/flow/core/rules.ts";
+import type { Action } from "../../../src/flow/core/types.ts";
+import { forwardPendingSafely } from "../../../src/ingest/forward.ts";
+import { handleGithub, handleSignal } from "../../../src/ingest/ingest.ts";
+import {
+  recordReconcile,
+  runReconcile,
+  type ReconcileResult,
+} from "../../../src/reconcile/reconcile.ts";
+import { handleOtlpLogs, type OtlpEnv } from "../../../src/telemetry/otlp.ts";
 import { FakeFire } from "./fake-fire.ts";
 import { FAKE_REPOSITORY, FakeGithub } from "./fake-github.ts";
 
@@ -146,10 +152,8 @@ export const D1_WRITE_LIMIT_ERROR =
  * 上限に当たった本物と同じく、読むのは通る。SELECT・WITH で始まる文の読みは通し、ほかの文の実行と batch は誤りを投げる
  */
 export function writeFailingD1(db: D1Database, message = D1_WRITE_LIMIT_ERROR): D1Database {
-  const fail = async () => {
-    throw new Error(message);
-  };
-  const reads = (sql: string) => /^\s*(SELECT|WITH)\b/i.test(sql);
+  const fail = () => Promise.reject(new Error(message));
+  const reads = (sql: string) => /^\s*(SELECT|WITH)\b/iu.test(sql);
   const wrap = (sql: string, statement: D1PreparedStatement): D1PreparedStatement =>
     new Proxy(statement, {
       get: (target, key) => {
@@ -179,7 +183,7 @@ export class Factory {
   readonly fireQueue: Queued<FireRequest>[] = [];
   readonly syncQueue: Queued<LabelSync>[] = [];
   /** 本物では syncQueue と同じキュー */
-  readonly statusQueue: Queued<StatusRequest | CommentRequest>[] = [];
+  readonly statusQueue: Queued<StatusRequest | CommentRequest | UpdateBranchRequest>[] = [];
   /** 本物では syncQueue と同じキュー（受け手も同じ handleGithubSyncBatch） */
   readonly readyQueue: Queued<ReadyRequest>[] = [];
   /** 送れたものだけ */
@@ -231,35 +235,41 @@ export class Factory {
         get: () => this.directorEnv(),
       });
       target.githubFetch = this.github.fetch;
-      target.dispatch = async (actions) => {
-        if (this.queueDown) throw new Error("キューに送れない（試験）");
-        this.dispatchSizes.push(actions.length);
-        for (const a of actions) {
-          const common = { id: `msg-${++seq}`, notBefore: Date.now(), attempts: 1 };
-          if (a.type === "fire")
-            this.fireQueue.push({ ...common, body: { issue: a.issue, run: a.run, job: a.job } });
-          else if (a.type === "ready")
-            this.readyQueue.push({
-              ...common,
-              body: { kind: "ready", issue: a.issue, pr: a.pr, sha: a.sha },
-            });
-          else if (a.type === "status")
-            this.statusQueue.push({
-              ...common,
-              body: { kind: "status", issue: a.issue, name: a.name },
-            });
-          else if (a.type === "comment")
-            this.statusQueue.push({
-              ...common,
-              body: { kind: "comment", issue: a.issue, run: a.run, body: a.body },
-            });
-          else
-            this.syncQueue.push({
-              ...common,
-              body: { issue: a.issue, add: a.add, remove: a.remove, seq: a.seq ?? 0 },
-            });
-        }
-      };
+      target.dispatch = (actions) =>
+        promiseOf(() => {
+          if (this.queueDown) throw new Error("キューに送れない（試験）");
+          this.dispatchSizes.push(actions.length);
+          for (const a of actions) {
+            const common = { id: `msg-${++seq}`, notBefore: Date.now(), attempts: 1 };
+            if (a.type === "fire")
+              this.fireQueue.push({ ...common, body: { issue: a.issue, run: a.run, job: a.job } });
+            else if (a.type === "ready")
+              this.readyQueue.push({
+                ...common,
+                body: { kind: "ready", issue: a.issue, pr: a.pr, sha: a.sha },
+              });
+            else if (a.type === "status")
+              this.statusQueue.push({
+                ...common,
+                body: { kind: "status", issue: a.issue, name: a.name },
+              });
+            else if (a.type === "update-branch")
+              this.statusQueue.push({
+                ...common,
+                body: { kind: "update-branch", issue: a.issue, pr: a.pr, sha: a.sha },
+              });
+            else if (a.type === "comment")
+              this.statusQueue.push({
+                ...common,
+                body: { kind: "comment", issue: a.issue, run: a.run, body: a.body },
+              });
+            else
+              this.syncQueue.push({
+                ...common,
+                body: { issue: a.issue, add: a.add, remove: a.remove, seq: a.seq ?? 0 },
+              });
+          }
+        });
     });
   }
 
@@ -279,9 +289,7 @@ export class Factory {
     const down = new Proxy(
       {},
       {
-        get: () => async () => {
-          throw new Error("指揮に届かない（試験）");
-        },
+        get: () => () => Promise.reject(new Error("指揮に届かない（試験）")),
       },
     );
     // 渡せたものだけ控える
@@ -564,13 +572,14 @@ export class Factory {
     return {
       beginFire: (r: FireRequest) => this.stub.beginFire(r),
       dropFire: (r: FireRequest) => this.stub.dropFire(r),
-      fireResult: async (r: FireRequest, result: FireResult): Promise<FireOutcome> => {
-        if (this.crashAfterFire > 0) {
-          this.crashAfterFire--;
-          throw new Error("結果を渡す前に落ちた（試験）");
-        }
-        return this.stub.fireResult(r, result);
-      },
+      fireResult: (r: FireRequest, result: FireResult): Promise<FireOutcome> =>
+        promiseOf(() => {
+          if (this.crashAfterFire > 0) {
+            this.crashAfterFire--;
+            throw new Error("結果を渡す前に落ちた（試験）");
+          }
+          return this.stub.fireResult(r, result);
+        }),
     };
   }
 

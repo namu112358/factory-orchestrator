@@ -6,13 +6,12 @@ import {
   LABEL_SINK,
   labelDiff,
   labelOf,
-  PHASES,
   type Sink,
   statusOf,
   writesOf,
-} from "../../src/core/label-of.ts";
-import { LABELS } from "../../src/core/labels.ts";
-import { parseNaming } from "../../src/core/naming.ts";
+} from "../../src/director/core/label-of.ts";
+import { LABELS } from "../../src/flow/core/labels.ts";
+import { PHASES } from "../../src/flow/core/types.ts";
 import {
   observe,
   pickPull,
@@ -20,9 +19,11 @@ import {
   readChecks,
   readFields,
   readIssue,
+  readMergeable,
   readReopenedAt,
   reviewersToAsk,
-} from "../../src/core/observe.ts";
+} from "../../src/github/core/observe.ts";
+import { parseNaming } from "../../src/repository/core/naming.ts";
 
 const repo = { full_name: "owner/repo", id: 1 };
 const pr = (number: number, ref: string, o: Record<string, unknown> = {}) => ({
@@ -48,6 +49,43 @@ const checkRun = (
   completed_at: status === "completed" ? "2026-12-16T00:10:00Z" : null,
   app: { slug: name === "pullfrog-approval" ? "pullfrog" : "github-actions" },
   ...o,
+});
+
+describe("形の合わない答え（欄ごとに読む）", () => {
+  it("形の合わない欄だけを捨て、ほかの欄は読む（ラベルは名前の object でも文字列でも読む）", () => {
+    const issue = readIssue({
+      number: 7,
+      state: "open",
+      closed_at: 5,
+      labels: ["a", { name: "b" }, { name: 1 }, null, 2, "a"],
+      assignees: [{ login: "x" }, { login: 1 }, "y"],
+      status: { name: "Todo", category: "unknown" },
+      issue_field_values: [
+        { name: "n", value: true, text: "t" },
+        { field: { name: "m" }, text: "t" },
+      ],
+    });
+    assert.deepEqual(issue, {
+      issue: 7,
+      open: true,
+      closedAt: null,
+      labels: ["a", "b"],
+      assignees: ["x"],
+      status: null,
+      fields: { n: null, m: "t" },
+    });
+    assert.equal(readIssue({ number: 7, pull_request: null }), null, "PR の行は値を問わない");
+    assert.equal(readIssue([{ number: 7 }]), null);
+  });
+
+  it("mergeable: 無い・null は計算中、false は衝突、真偽でない値は clean", () => {
+    const answer = (o: Record<string, unknown>) => ({ head: { sha: "a" }, ...o });
+    assert.equal(readMergeable(answer({}), "a"), "unknown");
+    assert.equal(readMergeable(answer({ mergeable: null }), "a"), "unknown");
+    assert.equal(readMergeable(answer({ mergeable: false }), "a"), "conflict");
+    assert.equal(readMergeable(answer({ mergeable: "yes" }), "a"), "clean");
+    assert.equal(readMergeable(answer({ mergeable: true }), "b"), "clean");
+  });
 });
 
 describe("今の姿の読み（observe）", () => {

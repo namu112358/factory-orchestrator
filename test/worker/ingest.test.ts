@@ -2,9 +2,9 @@ import { runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AI_DEADLINE_MS } from "../../src/core/rules.ts";
-import { forwardPending } from "../../src/forward.ts";
-import { handleGithub, handleSignal } from "../../src/ingest.ts";
+import { AI_DEADLINE_MS } from "../../src/flow/core/rules.ts";
+import { forwardPending } from "../../src/ingest/forward.ts";
+import { handleGithub, handleSignal } from "../../src/ingest/ingest.ts";
 import { clearRecords, count as countRows, Factory, MIN } from "./support/factory.ts";
 import { GO, start } from "./support/plan-flow.ts";
 
@@ -439,9 +439,7 @@ describe("指揮へ渡す", () => {
     ...env,
     DIRECTOR: {
       getByName: () => ({
-        receive: async () => {
-          throw new Error("指揮に届かない（テストで起こす）");
-        },
+        receive: () => Promise.reject(new Error("指揮に届かない（テストで起こす）")),
       }),
     } as unknown as Env["DIRECTOR"],
   };

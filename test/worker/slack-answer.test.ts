@@ -6,13 +6,15 @@ import { createExecutionContext, createMessageBatch, getQueueResult } from "clou
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { questionMark } from "../../src/core/questions.ts";
-import { ANSWER_ACTION_ID } from "../../src/core/slack-action.ts";
-import { ANSWER_CALLBACK_ID, type SlackAnswer } from "../../src/core/slack-answer.ts";
-import { GITHUB_SYNC_QUEUE_NAME, handleGithubSyncBatch } from "../../src/dispatch.ts";
-import { handleSlackRequest } from "../../src/slack-action.ts";
-import { SLACK_VIEWS_OPEN_URL, SLACK_VIEWS_UPDATE_URL } from "../../src/slack-answer.ts";
-import type { SlackActionEnv } from "../../src/slack-edge.ts";
+import { GITHUB_SYNC_QUEUE_NAME, handleGithubSyncBatch } from "../../src/dispatch/dispatch.ts";
+import { promiseOf } from "../../src/flow/core/promise.ts";
+import { rejectJson } from "../../src/ingest/rejection.ts";
+import { questionMark } from "../../src/slack/core/questions.ts";
+import { ANSWER_ACTION_ID } from "../../src/slack/core/slack-action.ts";
+import { ANSWER_CALLBACK_ID, type SlackAnswer } from "../../src/slack/core/slack-answer.ts";
+import { handleSlackPress, handleSlackRequest } from "../../src/slack/slack-action.ts";
+import { SLACK_VIEWS_OPEN_URL, SLACK_VIEWS_UPDATE_URL } from "../../src/slack/slack-answer.ts";
+import type { SlackActionEnv } from "../../src/slack/slack-edge.ts";
 import { FakeGithub } from "./support/fake-github.ts";
 
 const SECRET = "test-slack-signing-secret";
@@ -48,32 +50,33 @@ class World {
     this.github.issueComments.set(99, { issue: 7, body: QUESTIONS });
   }
 
-  fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const url = String(input instanceof Request ? input.url : input);
-    const body = () => JSON.parse(String(init?.body));
-    if (url === RESPONSE_URL) {
-      this.replies.push(body());
-      return new Response("ok");
-    }
-    if (url === SLACK_VIEWS_OPEN_URL) {
-      this.opened.push(body());
-      return Response.json({ ok: true, view: { id: "V0AAAAAAA", hash: "h1" } });
-    }
-    if (url === SLACK_VIEWS_UPDATE_URL) {
-      this.updated.push(body());
-      return Response.json({ ok: true, view: { id: "V0AAAAAAA", hash: "h2" } });
-    }
-    if (url.endsWith("/repos/test-owner/test-repo/issues/7")) {
-      return Response.json({
-        number: 7,
-        title: "題",
-        state: "open",
-        user: { login: "dave" },
-        assignees: [{ login: "Alice" }],
-      });
-    }
-    return this.github.fetch(input, init);
-  };
+  fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
+    promiseOf(() => {
+      const url = String(input instanceof Request ? input.url : input);
+      const body = () => JSON.parse(String(init?.body));
+      if (url === RESPONSE_URL) {
+        this.replies.push(body());
+        return new Response("ok");
+      }
+      if (url === SLACK_VIEWS_OPEN_URL) {
+        this.opened.push(body());
+        return Response.json({ ok: true, view: { id: "V0AAAAAAA", hash: "h1" } });
+      }
+      if (url === SLACK_VIEWS_UPDATE_URL) {
+        this.updated.push(body());
+        return Response.json({ ok: true, view: { id: "V0AAAAAAA", hash: "h2" } });
+      }
+      if (url.endsWith("/repos/test-owner/test-repo/issues/7")) {
+        return Response.json({
+          number: 7,
+          title: "題",
+          state: "open",
+          user: { login: "dave" },
+          assignees: [{ login: "Alice" }],
+        });
+      }
+      return this.github.fetch(input, init);
+    });
 
   get posted(): string[] {
     return this.github.comments.get(7) ?? [];
@@ -88,7 +91,12 @@ const slackEnv = (sent: unknown[] = []): SlackActionEnv =>
     SLACK_BOT_TOKEN: "xoxb-test-not-a-real-token",
     SLACK_USERS: USERS,
     GITHUB_READ_TOKEN: "test-github-read-token",
-    GITHUB_SYNC_QUEUE: { send: async (body: unknown) => void sent.push(body) },
+    GITHUB_SYNC_QUEUE: {
+      send: (body: unknown) => {
+        sent.push(body);
+        return Promise.resolve();
+      },
+    },
   }) as unknown as SlackActionEnv;
 
 async function hmacHex(secret: string, message: string): Promise<string> {
@@ -120,6 +128,7 @@ async function post(world: World, payload: string) {
   const response = await handleSlackRequest(request, slackEnv(sent), {
     fetch: world.fetch,
     now: () => NOW,
+    reject: rejectJson,
   });
   return { response, sent: sent as SlackAnswer[] };
 }
@@ -239,7 +248,7 @@ describe("受け口: 入力欄の送り", () => {
 });
 
 type Director = { isHumanEntry(issue: number, id: string): Promise<boolean> };
-const current: Director = { isHumanEntry: async () => true };
+const current: Director = { isHumanEntry: () => Promise.resolve(true) };
 
 let seq = 0;
 async function deliver(world: World, bodies: SlackAnswer[], director: Director = current) {
@@ -248,10 +257,11 @@ async function deliver(world: World, bodies: SlackAnswer[], director: Director =
     bodies.map((body) => ({ id: `ans-${++seq}`, timestamp: new Date(), body, attempts: 1 })),
   );
   const ctx = createExecutionContext();
-  await handleGithubSyncBatch(batch, slackEnv() as unknown as Env, {
-    fetch: world.fetch,
-    now: () => NOW,
-    noticeDirector: director,
+  const workerEnv = slackEnv() as unknown as Env;
+  const deps = { fetch: world.fetch, now: () => NOW };
+  await handleGithubSyncBatch(batch, workerEnv, {
+    ...deps,
+    slackPress: (message) => handleSlackPress(message, workerEnv, { ...deps, director }),
   });
   return getQueueResult(batch, ctx);
 }
@@ -305,7 +315,7 @@ describe("受け手: 答えを Issue のコメントに書く", () => {
 
   it("人の番を出た後の古い DM からの送りでは、何も書かず、押した人にだけ知らせる", async () => {
     const world = new World();
-    const left: Director = { isHumanEntry: async () => false };
+    const left: Director = { isHumanEntry: () => Promise.resolve(false) };
     const result = await deliver(world, [item([{ number: 2, choice: null, text: "遅い" }])], left);
     expect(result.explicitAcks).toHaveLength(1);
     expect(world.github.writes).toEqual([]);

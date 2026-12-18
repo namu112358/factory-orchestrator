@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { describe, it } from "node:test";
 
+import { HUMAN_REASONS } from "../../src/flow/core/types.ts";
 import {
   actionKey,
   CONTINUE_ACTION_ID,
@@ -15,8 +16,9 @@ import {
   slackContinue,
   verifySlackSignature,
   type ActionButton,
-} from "../../src/core/slack-action.ts";
-import { dmBlocks, type DmInput, HUMAN_REASONS, parseSlackUsers } from "../../src/core/slack.ts";
+  type DmInput,
+} from "../../src/slack/core/slack-action.ts";
+import { dmBlocks, parseSlackUsers } from "../../src/slack/core/slack.ts";
 
 const SECRET = "test-slack-signing-secret";
 const NOW = 1_800_000_000_000;
@@ -26,8 +28,8 @@ const BODY = "payload=%7B%7D";
 const sign = (body: string, timestamp: string, secret = SECRET) =>
   `v0=${createHmac("sha256", secret).update(`v0:${timestamp}:${body}`).digest("hex")}`;
 
-const hmac = async (secret: string, message: string) =>
-  createHmac("sha256", secret).update(message).digest("hex");
+const hmac = (secret: string, message: string) =>
+  Promise.resolve(createHmac("sha256", secret).update(message).digest("hex"));
 
 const verify = (over: Partial<Parameters<typeof verifySlackSignature>[0]> = {}) =>
   verifySlackSignature({

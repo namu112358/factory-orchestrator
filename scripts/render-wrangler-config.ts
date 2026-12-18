@@ -19,7 +19,7 @@
  * - D1_DATABASE_NAME・D1_DATABASE_ID: d1_databases の DB
  * - QUEUE_PREFIX: キューの名前の頭（終わりの `-fire`・`-github-sync`・`-slack`・`-axiom` は wrangler.jsonc のまま）
  * - WORKER_VAR_<名前>: Worker の変数。WORKER_SECRET_<名前>: Worker の秘密の値（Secrets だけ）。
- *   どちらも src/core/env-names.ts の表にある名前だけ（GitHub の名前は GITHUB_ で始められないため、頭を付ける）。
+ *   どちらも src/repository/core/env-names.ts の表にある名前だけ（GitHub の名前は GITHUB_ で始められないため、頭を付ける）。
  *   表で hidden の変数も Secrets だけ（表の githubPlace）
  * - ROUTINE_FIRE_PORTS_BY_LOGIN: 人ごとの起動の口（Secrets だけ）。`{"<ログイン名>": [口の並び]}` を、
  *   人ごとの秘密の値 ROUTINE_FIRE_PORTS_<ログイン名> に分けて入れる
@@ -27,9 +27,14 @@
 import { writeFileSync, readFileSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 
-import { displayEnvName, envNameRow, FLAG_VALUES, githubPlace } from "../src/core/env-names.ts";
-import { login } from "../src/core/person.ts";
-import { portsVarName } from "../src/core/ports.ts";
+import { portsVarName } from "../src/dispatch/core/ports.ts";
+import { login } from "../src/flow/core/person.ts";
+import {
+  displayEnvName,
+  envNameRow,
+  FLAG_VALUES,
+  githubPlace,
+} from "../src/repository/core/env-names.ts";
 
 export const VAR_PREFIX = "WORKER_VAR_";
 export const SECRET_PREFIX = "WORKER_SECRET_";
@@ -89,7 +94,7 @@ export const DEPLOY_SET_VARS: ReadonlySet<string> = new Set(["GIT_SHA"]);
 /** 渡さなくてよい vars（wrangler.jsonc の値がそのまま使える。渡せばその値） */
 export const OPTIONAL_VARS: ReadonlySet<string> = new Set(["ROUTINE_FIRE_BETA", "GITHUB_API_URL"]);
 
-/** キューの名前の終わり。受け手は名前の終わりで見分ける（src/core/queues.ts）ので変えない */
+/** キューの名前の終わり。受け手は名前の終わりで見分ける（src/repository/core/queues.ts）ので変えない */
 export const QUEUE_SUFFIXES = ["-github-sync", "-fire", "-slack", "-axiom"] as const;
 
 const D1_BINDING = "DB";
@@ -133,7 +138,7 @@ const removeTrailingCommas = (json: string): string => {
     }
     if (c === ",") {
       let j = i + 1;
-      while (j < json.length && /\s/.test(json[j] ?? "")) j++;
+      while (j < json.length && /\s/u.test(json[j] ?? "")) j++;
       if (json[j] === "}" || json[j] === "]") {
         i++;
         continue;
@@ -184,12 +189,12 @@ export type Rendered =
   /** 止まるときも、名前は返す（置き場の一覧を、値が足りない・置き場を間違えたときにこそ出すため） */
   | { ok: false; errors: string[]; names?: Names };
 
-const ACCOUNT_ID = /^[0-9a-f]{32}$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const ACCOUNT_ID = /^[0-9a-f]{32}$/u;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 /** Worker・D1・キューの名前（小文字・数字・`-`。キューは頭に使うので `-` で終わらない） */
-const RESOURCE_NAME = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
-const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const ZEROS = /^[0-]+$/;
+const RESOURCE_NAME = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u;
+const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
+const ZEROS = /^[0-]+$/u;
 
 /** 値の形の決まり。合わないときの誤りの文を返す（値そのものは文に入れない） */
 const VAR_RULES: Readonly<Record<string, (v: string) => string | undefined>> = {
@@ -346,7 +351,7 @@ export const renderConfig = (
     from(name, key);
   }
 
-  // wrangler.jsonc の vars に無い変数と、秘密の値。表（src/core/env-names.ts）にある名前だけを受ける
+  // wrangler.jsonc の vars に無い変数と、秘密の値。表（src/repository/core/env-names.ts）にある名前だけを受ける
   const secrets: Record<string, string> = {};
   for (const name of Object.keys(env).sort()) {
     const isVar = name.startsWith(VAR_PREFIX);
@@ -357,7 +362,7 @@ export const renderConfig = (
     const shown = shownName(name);
     const row = envNameRow(key);
     if (row === undefined) {
-      errors.push(`${shown} は表（src/core/env-names.ts）に無い名前（書き間違い？）`);
+      errors.push(`${shown} は表（src/repository/core/env-names.ts）に無い名前（書き間違い？）`);
     } else if (row.prefix) {
       errors.push(
         `${shown} は名前にログイン名が入り、配りのログに出る。${PORTS_BY_LOGIN} に、ログイン名を鍵にした JSON でまとめて置く（docs/design/routines.md）`,
@@ -486,7 +491,7 @@ export const parseArgs = (argv: readonly string[], cwd: string = process.cwd()):
     }
   }
   // 作るファイルは .gitignore の wrangler.*.local.jsonc に入る名前に限る（本物の値を commit しない）
-  if (!/^wrangler\.[^/\\]+\.local\.jsonc$/.test(opts.out.split(/[/\\]/).pop() ?? ""))
+  if (!/^wrangler\.[^/\\]+\.local\.jsonc$/u.test(opts.out.split(/[/\\]/u).pop() ?? ""))
     throw new Error(`--out は wrangler.<名前>.local.jsonc の形にする: ${opts.out}`);
   // 秘密の値のファイルは、リポジトリの外の絶対パスに限る（作業の木に残して commit しない）
   if (opts.secretsOut !== undefined) {

@@ -6,8 +6,8 @@
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { RETRY_MS } from "../../src/director.ts";
-import { handleState } from "../../src/state.ts";
+import { RETRY_MS } from "../../src/director/director.ts";
+import { handleState } from "../../src/telemetry/state.ts";
 import { clearRecords, Factory, MIN } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
 import { GO } from "./support/plan-flow.ts";
@@ -34,7 +34,7 @@ const openListReads = (f: Factory) =>
     .length;
 
 const deliveryReads = (f: Factory) =>
-  f.github.calls.filter((c) => /\/hooks\/\d+\/deliveries$/.test(c.path)).length;
+  f.github.calls.filter((c) => /\/hooks\/\d+\/deliveries$/u.test(c.path)).length;
 
 /** アラームの書き込みで「書けない」にする。書けなくなった時刻を返す */
 async function d1GoesDown(f: Factory): Promise<number> {

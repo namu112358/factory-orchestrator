@@ -5,8 +5,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
-import { readyCheck } from "../../src/core/dispatch.ts";
-import { ignoredReason, issueOfBranch, toTurnEvent } from "../../src/core/github.ts";
+import { readyCheck } from "../../src/dispatch/core/dispatch.ts";
+import { CI_CHECK_NAMES, ROUTINE_PR_AUTHOR } from "../../src/flow/core/rules.ts";
+import { ignoredReason, issueOfBranch, toTurnEvent } from "../../src/github/core/github.ts";
+import { prFact } from "../../src/github/core/pulls.ts";
 import {
   branchFor,
   claimBranch,
@@ -14,9 +16,7 @@ import {
   matchBranch,
   parseNaming,
   type Naming,
-} from "../../src/core/naming.ts";
-import { prFact } from "../../src/core/pulls.ts";
-import { CI_CHECK_NAMES, ROUTINE_PR_AUTHOR } from "../../src/core/rules.ts";
+} from "../../src/repository/core/naming.ts";
 
 const T = Date.UTC(2026, 11, 16, 1, 0, 0);
 const SHA = "a".repeat(40);
@@ -210,10 +210,10 @@ describe("branchFor・claimBranch（Routine に渡すブランチの名前。Iss
         assert.equal(issueOfBranch(`${name}-r3`, naming), 12, label);
         assert.match(
           name,
-          /^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*$/,
+          /^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*$/u,
           `fix.md の確かめに通る: ${label}`,
         );
-        assert.doesNotMatch(name, /bot/, label);
+        assert.doesNotMatch(name, /bot/u, label);
       }
     }
   });
@@ -315,7 +315,7 @@ describe("既定の設定と .mergify.yml・ci.yml", () => {
 
   it("CI の push の対象が、既定の元のブランチ（.github/workflows/ci.yml。土台の commit にも CI を流す）", () => {
     const ci = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
-    const branches = ci.match(/^ {2}push:\n {4}branches: \[([^\]\n]*)\]$/m);
+    const branches = ci.match(/^ {2}push:\n {4}branches: \[([^\]\n]*)\]$/mu);
     assert.ok(branches, "on.push.branches が 1 行の配列で書かれている");
     assert.deepEqual(
       branches[1].split(",").map((x) => x.trim()),

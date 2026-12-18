@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.5.0](https://github.com/namu112358/poc-routines-metrics-20261215/compare/v0.4.0...v0.5.0) (2026-12-17)
+
+
+### 足したこと
+
+* **slack:** DM の「答える」で入力欄を開き、答えを Issue のコメントにする ([#444](https://github.com/namu112358/poc-routines-metrics-20261215/issues/444)) ([1eee374](https://github.com/namu112358/poc-routines-metrics-20261215/commit/1eee37429565db96e1fb4cb442c3bda2d0fc6260))
+* **slack:** Slack の受け口を足し、DM の「答えた・続ける」のボタンで needs:* を外す ([#440](https://github.com/namu112358/poc-routines-metrics-20261215/issues/440)) ([c836e2b](https://github.com/namu112358/poc-routines-metrics-20261215/commit/c836e2b7d8530f55b248131961d3cfc04d8379c3))
+* **slack:** 人の番の DM の channel と ts を残し、押しの鍵の表を作る ([#434](https://github.com/namu112358/poc-routines-metrics-20261215/issues/434)) ([b54a495](https://github.com/namu112358/poc-routines-metrics-20261215/commit/b54a49533e3bc6d2efcc236f8d308d3ac688f5a1))
+* **slack:** 答え待ちの人の番の DM に、問いのコメントの文を出す ([#418](https://github.com/namu112358/poc-routines-metrics-20261215/issues/418)) ([b6e33e7](https://github.com/namu112358/poc-routines-metrics-20261215/commit/b6e33e7ec7faed8289a02971521a4d827e35a345)), closes [#403](https://github.com/namu112358/poc-routines-metrics-20261215/issues/403)
+
 ## [0.4.0](https://github.com/namu112358/poc-routines-metrics-20261215/compare/v0.3.0...v0.4.0) (2026-12-17)
 
 

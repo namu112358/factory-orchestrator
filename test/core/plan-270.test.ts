@@ -10,9 +10,23 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { baseAdvanced } from "../../src/core/github.ts";
-import { LABELS } from "../../src/core/labels.ts";
-import { DEFAULT_NAMING, parseNaming } from "../../src/core/naming.ts";
+import {
+  conflictRecheck,
+  DEFAULT_CONFLICT_RECHECK_MS,
+  MAX_CONFLICT_RECHECKS,
+  planSettings,
+  emptyLedger,
+} from "../../src/director/core/plan-ledger.ts";
+import {
+  plan,
+  type Ledger,
+  type Plan,
+  type PlanAction,
+  type RunRow,
+} from "../../src/director/core/plan.ts";
+import { LABELS } from "../../src/flow/core/labels.ts";
+import { MAX_FIXES, MERGE_QUEUE_CHECK } from "../../src/flow/core/rules.ts";
+import { baseAdvanced } from "../../src/github/core/github.ts";
 import {
   carryConflict,
   needsConflictRead,
@@ -22,17 +36,9 @@ import {
   readsCheck,
   type Observed,
   type ObservedPull,
-} from "../../src/core/observe.ts";
-import {
-  conflictRecheck,
-  DEFAULT_CONFLICT_RECHECK_MS,
-  MAX_CONFLICT_RECHECKS,
-  planSettings,
-  emptyLedger,
-} from "../../src/core/plan-ledger.ts";
-import { plan, type Ledger, type Plan, type PlanAction, type RunRow } from "../../src/core/plan.ts";
-import { prFact } from "../../src/core/pulls.ts";
-import { MAX_FIXES, MERGE_QUEUE_CHECK } from "../../src/core/rules.ts";
+} from "../../src/github/core/observe.ts";
+import { prFact } from "../../src/github/core/pulls.ts";
+import { DEFAULT_NAMING, parseNaming } from "../../src/repository/core/naming.ts";
 
 const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);
 const MIN = 60_000;
@@ -55,6 +61,8 @@ const pull = (o: Partial<ObservedPull> = {}): ObservedPull => ({
   reopenedAt: null,
   conflictPending: false,
   queueFailed: false,
+  queueLeft: false,
+  behind: false,
   ...o,
 });
 
@@ -185,7 +193,7 @@ describe("列のチェックの読み（readChecks。今あるチェックの答
     assert.deepEqual(DEFAULT_NAMING.queueFailedTitles, [FAILED]);
   });
 
-  it("observe: チェックの答えを読んだときだけ入れる（読まなければ false）。落ちたと分かっていれば衝突は読まない", () => {
+  it("observe: チェックの答えを読んだときだけ入れる（読まなければ false）。列で落ちても、チェックが通っていれば衝突を読む（Issue #460）", () => {
     const issue = { number: ISSUE, state: "open", labels: [], assignees: [] };
     const pulls = [
       {
@@ -198,7 +206,8 @@ describe("列のチェックの読み（readChecks。今あるチェックの答
     ];
     const read = observe({ issue, pulls, checks: checkRuns(FAILED), reviews: [] });
     assert.equal(read?.pull?.queueFailed, true);
-    assert.equal(needsConflictRead(read?.pull ?? null), false);
+    assert.equal(read?.pull?.queueLeft, true);
+    assert.equal(needsConflictRead(read?.pull ?? null), true);
     assert.equal(observe({ issue, pulls })?.pull?.queueFailed, false);
   });
 });

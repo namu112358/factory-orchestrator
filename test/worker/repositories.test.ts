@@ -7,10 +7,10 @@ import { describe, expect, it } from "vitest";
 
 import backfill from "../../queries/backfill-repository.sql?raw";
 import rebuildRuns from "../../queries/rebuild-runs.sql?raw";
-import { pullStatement, runStatement } from "../../src/director.ts";
-import { forwardPending, inboxStatement } from "../../src/forward.ts";
-import { recordRejection, rejectJson } from "../../src/rejection.ts";
-import { handleSlackBatch, SLACK_QUEUE_NAME, type SlackEnv } from "../../src/slack.ts";
+import { pullStatement, runStatement } from "../../src/director/records.ts";
+import { forwardPending, inboxStatement } from "../../src/ingest/forward.ts";
+import { recordRejection, rejectJson } from "../../src/ingest/rejection.ts";
+import { handleSlackBatch, SLACK_QUEUE_NAME, type SlackEnv } from "../../src/slack/slack.ts";
 
 const A = "fake-owner-a/app";
 const B = "fake-owner-b/app";
@@ -416,7 +416,7 @@ describe("マイグレーション 0025 の前の行", () => {
     // 0031 の前は、移る間の一意の索引が、別のリポジトリの同じ番号を断る。0031 を当てた後は入る
     await expect(
       runStatement(db, B, { issue: 51, run: 1, job: "fix", requestedAt: T + 5 }).run(),
-    ).rejects.toThrow(/UNIQUE/);
+    ).rejects.toThrow(/UNIQUE/u);
     await applyD1Migrations(db, env.TEST_MIGRATIONS);
     expect(await singleIndexes(db)).toEqual([]);
     await runStatement(db, B, { issue: 51, run: 1, job: "fix", requestedAt: T + 5 }).run();

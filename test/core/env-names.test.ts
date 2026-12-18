@@ -1,5 +1,5 @@
 /**
- * Worker が読む秘密の値・変数の名前の表と、足りない名前の判定（src/core/env-names.ts）
+ * Worker が読む秘密の値・変数の名前の表と、足りない名前の判定（src/repository/core/env-names.ts）
  */
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -17,7 +17,7 @@ import {
   missingEnv,
   presentEnvNames,
   type WorkerBinding,
-} from "../../src/core/env-names.ts";
+} from "../../src/repository/core/env-names.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const requiredNames = ENV_NAMES.filter((r) => r.need === "required" && !r.prefix).map(
@@ -259,9 +259,9 @@ describe("表とほかの所の突き合わせ", () => {
 
   it("表の required の秘密の値の集合が、wrangler.jsonc の secrets.required と同じ", () => {
     const text = readFileSync(join(root, "wrangler.jsonc"), "utf8");
-    const block = /"secrets"\s*:\s*\{\s*"required"\s*:\s*\[([^\]]*)\]/.exec(text);
+    const block = /"secrets"\s*:\s*\{\s*"required"\s*:\s*\[([^\]]*)\]/u.exec(text);
     assert.ok(block, "wrangler.jsonc に secrets.required がある");
-    const wrangler = [...block[1].matchAll(/"([A-Z0-9_]+)"/g)].map((m) => m[1]).sort();
+    const wrangler = [...block[1].matchAll(/"([A-Z0-9_]+)"/gu)].map((m) => m[1]).sort();
     const table = ENV_NAMES.filter((r) => r.kind === "secret" && r.need === "required")
       .map((r) => r.name)
       .sort();
@@ -273,8 +273,8 @@ describe("表とほかの所の突き合わせ", () => {
     const text = readFileSync(join(root, "wrangler.jsonc"), "utf8");
     // バインディングの名前（"binding": "..."・"class_name" を持つ Durable Object の "name"）
     const bindings = new Set([
-      ...[...text.matchAll(/"binding"\s*:\s*"([A-Z0-9_]+)"/g)].map((m) => m[1]),
-      ...[...text.matchAll(/"name"\s*:\s*"([A-Z0-9_]+)"\s*,\s*"class_name"/g)].map((m) => m[1]),
+      ...[...text.matchAll(/"binding"\s*:\s*"([A-Z0-9_]+)"/gu)].map((m) => m[1]),
+      ...[...text.matchAll(/"name"\s*:\s*"([A-Z0-9_]+)"\s*,\s*"class_name"/gu)].map((m) => m[1]),
     ]);
     assert.ok(bindings.has("DB") && bindings.has("DIRECTOR"), "バインディングを読めている");
     const files = (readdirSync(join(root, "src"), { recursive: true }) as string[]).filter((f) =>
@@ -284,13 +284,13 @@ describe("表とほかの所の突き合わせ", () => {
     for (const file of files) {
       const source = readFileSync(join(root, "src", file), "utf8");
       // env.X だけでなく、vars.X・record?.X・vars["X"]・(env as Record<string, unknown>)["X"] の形も拾う
-      // （src/naming.ts・src/ports.ts・src/core/plan-ledger.ts はこの形で読む）
-      for (const m of source.matchAll(/\b[a-z][A-Za-z]*\??\.([A-Z][A-Z0-9_]{3,})\b/g))
+      // （src/repository/naming.ts・src/dispatch/ports.ts・src/director/core/plan-ledger.ts はこの形で読む）
+      for (const m of source.matchAll(/\b[a-z][A-Za-z]*\??\.([A-Z][A-Z0-9_]{3,})\b/gu))
         used.add(m[1]);
-      for (const m of source.matchAll(/\["([A-Z][A-Z0-9_]{3,})"\]/g)) used.add(m[1]);
+      for (const m of source.matchAll(/\["([A-Z][A-Z0-9_]{3,})"\]/gu)) used.add(m[1]);
     }
     assert.ok(used.has("PLAN_CONFLICT_RECHECK_MS"), "vars.<名前> の形も拾えている");
-    // 表に入れない名前: 古い設定の有無を見るだけの ROUTINE_FIRE_PORTS（src/ports.ts）
+    // 表に入れない名前: 古い設定の有無を見るだけの ROUTINE_FIRE_PORTS（src/dispatch/ports.ts）
     const ignored = new Set(["ROUTINE_FIRE_PORTS"]);
     const unknown = [...used]
       .filter((n) => !bindings.has(n) && !ignored.has(n) && !isKnownEnvName(n))

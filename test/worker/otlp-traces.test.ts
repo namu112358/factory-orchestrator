@@ -2,8 +2,8 @@ import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
 import spansByIssue from "../../queries/otel-spans-by-issue.sql?raw";
-import { MAX_RECORDS } from "../../src/core/otlp.ts";
-import { handleOtlpTraces, MAX_OTLP_BODY, type OtlpEnv } from "../../src/otlp.ts";
+import { MAX_RECORDS } from "../../src/telemetry/core/otlp.ts";
+import { handleOtlpTraces, MAX_OTLP_BODY, type OtlpEnv } from "../../src/telemetry/otlp.ts";
 
 const URL_BASE = "https://worker.example";
 /** テストだけの鍵（本物ではない） */
@@ -220,7 +220,7 @@ describe("POST /otlp/v1/traces の残し方", () => {
       .bind(session)
       .all<{ id: string }>();
     expect(hashed.results).toHaveLength(1);
-    expect(hashed.results[0].id).toMatch(/^h:[0-9a-f]{64}$/);
+    expect(hashed.results[0].id).toMatch(/^h:[0-9a-f]{64}$/u);
   });
 
   it("本文に当たる属性と、events の中の道具の出力は値を残さない（属性の名前と events の名前は残る）", async () => {

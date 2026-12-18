@@ -5,7 +5,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { TAKEN_LEASE_MS } from "../../src/director-plan.ts";
+import { TAKEN_LEASE_MS } from "../../src/director/plan.ts";
 import { clearRecords, count, Factory, PLAN_COALESCE_MS } from "./support/factory.ts";
 import { GO, poke } from "./support/plan-flow.ts";
 

@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { isCommentRequest } from "../../src/core/dispatch.ts";
-import { interactiveNote, MAX_NOTE_LENGTH } from "../../src/core/interactive-note.ts";
+import { isCommentRequest } from "../../src/dispatch/core/dispatch.ts";
+import { interactiveNote, MAX_NOTE_LENGTH } from "../../src/flow/core/interactive-note.ts";
 
 describe("interactiveNote（refined-interactive の決まった文。Issue #332）", () => {
   it("人が進める形になったこと・implement:interactive の意味・自動に回すラベルを書く", () => {
     const text = interactiveNote(3);
-    assert.match(text, /人と対話するセッション/);
-    assert.match(text, /implement:interactive/);
-    assert.match(text, /implement:auto/);
-    assert.match(text, /run=3/);
+    assert.match(text, /人と対話するセッション/u);
+    assert.match(text, /implement:interactive/u);
+    assert.match(text, /implement:auto/u);
+    assert.match(text, /run=3/u);
     assert.ok(text.length < MAX_NOTE_LENGTH);
   });
 

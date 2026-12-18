@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { backoffSeconds, MAX_FIRE_FAILURES } from "../../src/core/dispatch.ts";
+import { backoffSeconds, MAX_FIRE_FAILURES } from "../../src/dispatch/core/dispatch.ts";
 import {
   candidatePorts,
   DEFAULT_LIMITS,
@@ -26,7 +26,7 @@ import {
   portSpent,
   portsVarName,
   type PortVars,
-} from "../../src/core/ports.ts";
+} from "../../src/dispatch/core/ports.ts";
 
 const URL_A = "https://fire-a.invalid/v1/claude_code/routines/trig_a/fire";
 const URL_B = "https://fire-b.invalid/v1/claude_code/routines/trig_b/fire";
@@ -108,7 +108,7 @@ describe("parsePortBook（人ごとの口の並びと既定の口の並び）", 
       "人ごとの口の値の 4 人め（名前の順）に使える口が無いので、その人の Issue は起動しません",
       "人ごとの口の値の 5 人め（名前の順）の名前の形が合いません",
     ]);
-    for (const p of problems) assert.doesNotMatch(p, /dev|DEV|tok-|invalid/);
+    for (const p of problems) assert.doesNotMatch(p, /dev|DEV|tok-|invalid/u);
   });
 
   it("形の合わない口だけを飛ばし、合う口は使う。口の番号は値の中の位置から作る", () => {
@@ -152,7 +152,7 @@ describe("parsePortBook（人ごとの口の並びと既定の口の並び）", 
     );
     const bad = book({ people: [["DEV_A", four]], perOwner: "0" });
     assert.equal(bad.book.people.get("dev-a")?.shared?.length, 3);
-    assert.match(bad.problems[0] ?? "", /FIRE_PORTS_PER_OWNER が合いません/);
+    assert.match(bad.problems[0] ?? "", /FIRE_PORTS_PER_OWNER が合いません/u);
   });
 
   it("上限は値の中の位置で切る（形の合わない口も 1 つに数え、上限の後ろの口は使わない）", () => {
@@ -527,7 +527,7 @@ describe("口のアカウントの名前（account。Issue #306）", () => {
     assert.ok(b.people.get("dev-a")?.shared?.every((s) => !("account" in s)));
     assert.deepEqual(portAccounts(b), new Map());
     assert.equal(problems.length, bad.length);
-    assert.match(problems[0] ?? "", /1 番めの口のアカウントの名前の形が合いません/);
+    assert.match(problems[0] ?? "", /1 番めの口のアカウントの名前の形が合いません/u);
     for (const problem of problems) {
       for (const secret of ["dev-a", "fire-a", "token", "a b", "-a"]) {
         assert.ok(!problem.includes(secret), `${problem} に ${secret} が無い`);

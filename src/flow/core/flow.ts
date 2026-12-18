@@ -1,0 +1,247 @@
+/**
+ * 流れの定義（flow.json）を型つきで読む。コードは種類の一覧（WAIT_REASONS・DONE_OUTCOMES・JOBS・HUMAN_REASONS・PHASES・LABELS）
+ * だけを持ち、意味・文・つながりは flow.json から引く。両者が一致することは flowErrors で確かめる（test/core/flow.test.ts）
+ */
+import * as v from "valibot";
+
+import data from "./flow.json" with { type: "json" };
+import type {
+  HumanReason,
+  Job,
+  Phase,
+  RunEnd,
+  StatusLabel,
+  WaitKind,
+  WaitReason,
+} from "./types.ts";
+
+type Actor = "human" | "director";
+
+/** 前後の空白だけの文字列も空として断る */
+const text = (message: string) =>
+  v.pipe(
+    v.string(message),
+    v.check((s) => s.trim() !== "", message),
+  );
+const repeated = (ids: readonly string[]) => [
+  ...new Set(ids.filter((x, i) => ids.indexOf(x) !== i)),
+];
+
+/** ID（labels では name、ほかは id）が配列の中で重ならない */
+const uniqueRows = <R extends v.GenericSchema<unknown, Record<K, string>>, K extends string>(
+  schema: R,
+  key: K,
+) =>
+  v.pipe(
+    v.array(schema, "が配列でない"),
+    v.check(
+      (rs) => repeated(rs.map((r) => r[key])).length === 0,
+      (issue) =>
+        `の ${repeated((issue.input as Record<K, string>[]).map((r) => r[key])).join("・")} が重なっている`,
+    ),
+  );
+
+/**
+ * 束では flowErrors を使わないので、スキーマは呼ばれたときに作る（モジュールの頭で作ると、使わなくても束に残り、起動のたびに組み立てる）
+ */
+function flowSchema() {
+  const TEXT = text("が空でない文字列でない");
+  const TEXT_OR_NULL = v.nullable(text("が空でない文字列か null でない"));
+  const TEXTS = v.array(TEXT, "が文字列の配列でない");
+  const row = <const E extends v.ObjectEntries>(entries: E) =>
+    v.strictObject(entries, "がオブジェクトでない");
+
+  const LabelRow = row({
+    name: TEXT,
+    color: v.pipe(TEXT, v.regex(/^[0-9a-f]{6}$/u, "が色の形（16 進の 6 桁）でない")),
+    description: TEXT,
+    addedBy: TEXTS,
+  });
+  const JobRow = row({ id: TEXT, phase: TEXT, meaning: TEXT });
+  const EndRow = row({
+    id: TEXT,
+    by: v.picklist(["routine", "director"], "が routine・director のどれでもない"),
+    jobs: TEXTS,
+    wait: TEXT_OR_NULL,
+    adds: TEXTS,
+    meaning: TEXT,
+  });
+  const WaitRow = row({
+    id: TEXT,
+    kind: TEXT_OR_NULL,
+    slack: TEXT_OR_NULL,
+    humanRelease: v.boolean("が真偽でない"),
+    unlock: TEXT_OR_NULL,
+    cause: TEXT,
+    todo: TEXT,
+  });
+  const SlackRow = row({ id: TEXT, text: TEXT, action: TEXT });
+
+  const flow = v.strictObject(
+    {
+      labels: uniqueRows(LabelRow, "name"),
+      jobs: uniqueRows(JobRow, "id"),
+      ends: uniqueRows(EndRow, "id"),
+      waits: uniqueRows(WaitRow, "id"),
+      slack: uniqueRows(SlackRow, "id"),
+    },
+    "がオブジェクトでない",
+  );
+  return { flow, LabelRow, JobRow, EndRow, WaitRow, SlackRow };
+}
+
+type Schemas = ReturnType<typeof flowSchema>;
+type Row<K extends Exclude<keyof Schemas, "flow">> = v.InferOutput<Schemas[K]>;
+
+/** 種類の一覧（types.ts）に絞る項目は、スキーマでは文字列のまま受け、一覧との一致は flowErrors が確かめる */
+type Narrow<T, N> = Omit<T, keyof N> & N;
+
+type LabelDef = Narrow<Row<"LabelRow">, { name: StatusLabel; addedBy: readonly Actor[] }>;
+export type JobDef = Narrow<Row<"JobRow">, { id: Job; phase: Phase }>;
+export type EndDef = Narrow<
+  Row<"EndRow">,
+  { id: RunEnd; jobs: readonly Job[]; wait: WaitReason | null; adds: readonly StatusLabel[] }
+>;
+/** unlock: 係が自分で解く条件（null なら、人がラベルを外すまで待つ）・humanRelease: 人がラベルを外して解けるか */
+export type WaitDef = Narrow<
+  Row<"WaitRow">,
+  { id: WaitReason; kind: WaitKind | null; slack: HumanReason | null }
+>;
+export type SlackDef = Narrow<Row<"SlackRow">, { id: HumanReason }>;
+
+export type Flow = {
+  labels: readonly LabelDef[];
+  jobs: readonly JobDef[];
+  ends: readonly EndDef[];
+  waits: readonly WaitDef[];
+  slack: readonly SlackDef[];
+};
+
+export const FLOW = data as Flow;
+
+const byId = <K extends string, T extends { id: K }>(rows: readonly T[]): Readonly<Record<K, T>> =>
+  Object.fromEntries(rows.map((r) => [r.id, r])) as Record<K, T>;
+
+export const JOB_DEF = byId<Job, JobDef>(FLOW.jobs);
+export const END_DEF = byId<RunEnd, EndDef>(FLOW.ends);
+export const WAIT_DEF = byId<WaitReason, WaitDef>(FLOW.waits);
+export const SLACK_DEF = byId<HumanReason, SlackDef>(FLOW.slack);
+
+/** flowErrors が JSON と突き合わせる */
+export type CodeLists = {
+  labels: readonly string[];
+  /** 係が書き足すラベル（番のラベル。終わり方の adds は JSON から足す） */
+  ownLabels: readonly string[];
+  jobs: readonly string[];
+  phases: readonly string[];
+  doneOutcomes: readonly string[];
+  directorEnds: readonly string[];
+  waits: readonly string[];
+  waitKinds: readonly string[];
+  slack: readonly string[];
+  /** 係が自分で解く理由（UNLOCKS に述語があるもの） */
+  selfUnlocks: readonly string[];
+};
+
+const where = (path: readonly { key: unknown }[]): string =>
+  path.reduce<string>(
+    (at, { key }) =>
+      typeof key === "number" ? `${at}[${key}]` : at === "" ? String(key) : `${at}.${String(key)}`,
+    "",
+  ) || "flow.json";
+
+/** 知らない項目・無い項目は、strictObject の 1 つの種類の誤りなので、入力から見分ける */
+function shapeError(issue: v.InferIssue<Schemas["flow"]>): string {
+  const path = issue.path ?? [];
+  if (issue.type === "strict_object" && path.length > 0) {
+    const key = String(path.at(-1)!.key);
+    const parent = where(path.slice(0, -1));
+    if (issue.expected === "never") return `${parent} に知らない項目 ${key}`;
+    if (issue.input === undefined) return `${parent} に ${key} が無い`;
+  }
+  return `${where(path)} ${issue.message}`;
+}
+
+function sameSet(what: string, got: readonly string[], want: readonly string[]): string[] {
+  const g = new Set(got);
+  const w = new Set(want);
+  return [
+    ...[...w].filter((x) => !g.has(x)).map((x) => `${what} に ${x} が無い`),
+    ...[...g].filter((x) => !w.has(x)).map((x) => `${what} の ${x} はコードに無い`),
+  ];
+}
+
+function within(
+  what: string,
+  got: readonly (string | null)[],
+  allowed: readonly string[],
+): string[] {
+  return got
+    .filter((x): x is string => x !== null && !allowed.includes(x))
+    .map((x) => `${what} の ${x} は知らない値`);
+}
+
+export function flowErrors(raw: unknown, code: CodeLists): string[] {
+  const shape = v.safeParse(flowSchema().flow, raw);
+  if (!shape.success) return shape.issues.map(shapeError);
+  const f = raw as Flow;
+  const labelNames = f.labels.map((l) => l.name);
+  const adds = f.ends.flatMap((e) => e.adds);
+  const directorAdds = new Set([...code.ownLabels, ...adds]);
+  return [
+    ...sameSet("labels", labelNames, code.labels),
+    ...f.labels.flatMap((l) => [
+      ...within(`labels ${l.name} の addedBy`, l.addedBy, ["human", "director"]),
+      ...(l.addedBy.includes("director") === directorAdds.has(l.name)
+        ? []
+        : [`labels ${l.name} の addedBy の director が、係が書くかと合わない`]),
+    ]),
+    ...sameSet(
+      "jobs",
+      f.jobs.map((j) => j.id),
+      code.jobs,
+    ),
+    ...within(
+      "jobs の phase",
+      f.jobs.map((j) => j.phase),
+      code.phases,
+    ),
+    ...sameSet(
+      "ends（routine）",
+      f.ends.filter((e) => e.by === "routine").map((e) => e.id),
+      code.doneOutcomes,
+    ),
+    ...sameSet(
+      "ends（director）",
+      f.ends.filter((e) => e.by === "director").map((e) => e.id),
+      code.directorEnds,
+    ),
+    ...f.ends.flatMap((e) => [
+      ...within(`ends ${e.id} の jobs`, e.jobs, code.jobs),
+      ...within(`ends ${e.id} の wait`, [e.wait], code.waits),
+      ...within(`ends ${e.id} の adds`, e.adds, code.labels),
+      ...(e.by === "routine" && e.jobs.length === 0 ? [`ends ${e.id} を受ける仕事が無い`] : []),
+      ...(e.by === "director" && e.jobs.length > 0
+        ? [`ends ${e.id} は係の終わり方なので仕事を持たない`]
+        : []),
+    ]),
+    ...sameSet(
+      "waits",
+      f.waits.map((w) => w.id),
+      code.waits,
+    ),
+    ...f.waits.flatMap((w) => [
+      ...within(`waits ${w.id} の kind`, [w.kind], code.waitKinds),
+      ...within(`waits ${w.id} の slack`, [w.slack], code.slack),
+      ...((w.unlock !== null) === code.selfUnlocks.includes(w.id)
+        ? []
+        : [`waits ${w.id} の unlock が、係が自分で解くか（UNLOCKS）と合わない`]),
+      ...(w.humanRelease || w.unlock !== null ? [] : [`waits ${w.id} は人も係も解けない`]),
+    ]),
+    ...sameSet(
+      "slack",
+      f.slack.map((s) => s.id),
+      code.slack,
+    ),
+  ];
+}

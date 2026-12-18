@@ -1,7 +1,7 @@
 -- plan の状態ごとの時間（plan の見直しの記録から、Issue ごとの時間を出し、状態ごとに中央値・件数・いちばん長いものを出す）
 --
 -- 何が分かるか:
---   決め方を plan に替えた後（Issue #136。docs/design/director.md）、Issue が plan の各状態（src/core/label-of.ts の PHASES）に
+--   決め方を plan に替えた後（Issue #136。docs/design/director.md）、Issue が plan の各状態（src/director/core/label-of.ts の PHASES）に
 --   何ミリ秒居たか。人待ち（human-wait）は、理由（wait 列。answer・help など）ごとに分けた行も出す。
 --
 -- 読み方:

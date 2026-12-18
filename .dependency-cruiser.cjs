@@ -1,0 +1,105 @@
+// モジュールの向き（Epic #379 の構成 C）。npm run lint が depcruise src で流す。
+// dependency-cruiser は TypeScript 7.0 の API を使えないので、tsConfig・tsPreCompilationDeps（どちらも TypeScript で読む）は
+// 使わず swc で読む。swc は TypeScript のままの import を読み、`import type` と型だけの名前の import を type-only と見分ける。
+// import は拡張子まで書くので（allowImportingTsExtensions）、道は tsconfig.json の paths なしで解ける。
+
+/** 共有の部品。ほかのモジュールの director（contract.ts も）を読まない */
+const SHARED = ["flow", "repository", "github", "d1"];
+
+/** モジュールごとの読んでよい先（自分は除く）。機能から director は、規則 director-contract-only で contract.ts だけに絞る */
+const ALLOWED = {
+  flow: [],
+  repository: ["flow"],
+  github: ["flow", "repository"],
+  d1: ["flow", "repository"],
+  ingest: [...SHARED],
+  dispatch: [...SHARED, "ingest"],
+  slack: [...SHARED, "dispatch"],
+  reconcile: [...SHARED, "slack"],
+  telemetry: [...SHARED, "ingest", "dispatch"],
+};
+
+const others = (module, allowed) => {
+  const keep = [module, ...allowed, ...(SHARED.includes(module) ? [] : ["director"])];
+  return `^src/(?!(?:${keep.join("|")})/)[^/]+/`;
+};
+
+const direction = Object.entries(ALLOWED).map(([module, allowed]) => ({
+  name: "module-direction",
+  comment: `${module} が読んでよい先は ${allowed.join("・") || "なし"}（構成 C の向きの表）`,
+  severity: "error",
+  from: { path: `^src/${module}/` },
+  to: { path: others(module, allowed) },
+}));
+
+module.exports = {
+  forbidden: [
+    {
+      name: "no-circular",
+      comment: "循環を禁じる（型だけの import も含める）",
+      severity: "error",
+      from: {},
+      to: { circular: true },
+    },
+    {
+      name: "core-pure",
+      comment:
+        "src/<モジュール>/core/ は core/ の外の殻を読まない（ほかのモジュールの core/ は読んでよい）",
+      severity: "error",
+      from: { path: "^src/[^/]+/core/" },
+      to: { path: "^src/", pathNot: "^src/[^/]+/core/" },
+    },
+    {
+      name: "core-no-platform",
+      comment: "src/<モジュール>/core/ は Cloudflare と Node の組み込みを読まない",
+      severity: "error",
+      from: { path: "^src/[^/]+/core/" },
+      to: { path: "^cloudflare:" },
+    },
+    {
+      name: "core-no-platform",
+      comment: "src/<モジュール>/core/ は Cloudflare と Node の組み込みを読まない",
+      severity: "error",
+      from: { path: "^src/[^/]+/core/" },
+      to: { dependencyTypes: ["core"] },
+    },
+    {
+      name: "director-contract-only",
+      comment: "director の外（src/index.ts を除く）は、director を contract.ts からだけ読む",
+      severity: "error",
+      from: { path: "^src/", pathNot: ["^src/director/", String.raw`^src/index\.ts$`] },
+      to: { path: "^src/director/", pathNot: String.raw`^src/director/contract\.ts$` },
+    },
+    ...direction,
+    {
+      name: "no-index-import",
+      comment: "Worker の入り口（src/index.ts）を読まない",
+      severity: "error",
+      from: {},
+      to: { path: String.raw`^src/index\.ts$` },
+    },
+    {
+      name: "no-orphans",
+      comment: "どこからも読まれず、入り口でもないファイルを禁じる",
+      severity: "error",
+      // migrations.ts は test/core/migrations.test.ts だけが読む（migrations/ の実際の一覧を検査する。depcruise は src だけを見る）
+      from: {
+        orphan: true,
+        pathNot: [
+          String.raw`^src/index\.ts$`,
+          String.raw`\.d\.ts$`,
+          String.raw`^src/d1/core/migrations\.ts$`,
+        ],
+      },
+      to: {},
+    },
+  ],
+  options: {
+    doNotFollow: { path: "node_modules" },
+    parser: "swc",
+    enhancedResolveOptions: {
+      extensions: [".ts", ".js"],
+      conditionNames: ["import", "require", "node", "default", "types"],
+    },
+  },
+};

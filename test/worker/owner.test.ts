@@ -2,7 +2,7 @@ import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test"
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AI_DEADLINE_MS } from "../../src/core/rules.ts";
+import { AI_DEADLINE_MS } from "../../src/flow/core/rules.ts";
 import worker from "../../src/index.ts";
 import { clearRecords, Factory } from "./support/factory.ts";
 import { GO, label, openPull, poke, SHA } from "./support/plan-flow.ts";
