@@ -47,6 +47,8 @@ const pull = (state: ObservedPull["state"]): ObservedPull => ({
   conflict: false,
   conflictPending: false,
   queueFailed: false,
+  queueLeft: false,
+  behind: false,
   reopenedAt: null,
 });
 
