@@ -153,9 +153,18 @@ export const retiredView = () => ({
   },
 });
 
-/** 使わなくなった GITHUB_SYNC_QUEUE の伝言（「答えた・続ける」の押し・「答える」の送り）。出さなくなる前に積んだ分が届く */
-export const isRetiredMessage = (x: unknown): boolean =>
-  v.is(v.object({ kind: v.picklist(["slack-continue", "slack-answer"]) }), x);
+/**
+ * 使わなくなった GITHUB_SYNC_QUEUE の伝言（「答えた・続ける」の押し・「答える」の送り）なら、種類と Issue を返す。
+ * 出さなくなる前に積んだ分が届く。捨てた答えを人が追えるように Issue を記録に出すが、打った文は出さない
+ */
+export function retiredMessage(
+  x: unknown,
+): { kind: "slack-continue" | "slack-answer"; issue: number | null } | null {
+  const r = v.safeParse(v.object({ kind: v.picklist(["slack-continue", "slack-answer"]) }), x);
+  if (!r.success) return null;
+  const issue = v.safeParse(v.object({ issue: positiveInt }), x);
+  return { kind: r.output.kind, issue: issue.success ? issue.output.issue : null };
+}
 
 export type Refusal = "unknown-user" | "not-allowed" | "unverified" | "left";
 

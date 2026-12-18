@@ -8,7 +8,7 @@ import {
   retiredPress,
   RETIRED_TEXT,
   retiredView,
-  isRetiredMessage,
+  retiredMessage,
   verifySlackSignature,
 } from "./core/slack-action.ts";
 import { handleConsultPayload } from "./slack-consult.ts";
@@ -94,8 +94,9 @@ export async function handleSlackRequest(
  * ほかの知らない伝言は、写しの受け手が記録して ack する
  */
 export function handleSlackPress(message: Message<unknown>): boolean {
-  if (!isRetiredMessage(message.body)) return false;
-  console.warn("使わなくなった Slack の押しの伝言を、書かずに捨てます", message.id);
+  const retired = retiredMessage(message.body);
+  if (retired === null) return false;
+  console.warn("使わなくなった Slack の押しの伝言を、書かずに捨てます", message.id, retired);
   message.ack();
   return true;
 }

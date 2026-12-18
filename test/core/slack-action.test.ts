@@ -6,7 +6,7 @@ import { describe, it } from "node:test";
 import { HUMAN_REASONS } from "../../src/flow/core/types.ts";
 import {
   CONSULT_ACTION_ID,
-  isRetiredMessage,
+  retiredMessage,
   loginOfSlackId,
   parseConsultValue,
   RETIRED_TEXT,
@@ -187,12 +187,22 @@ describe("retiredPress（使わなくなったボタンと入力欄）", () => {
   });
 });
 
-describe("isRetiredMessage（キューに残った古い伝言）", () => {
-  it("「答えた・続ける」の押し・「答える」の送りだけを古い伝言とする", () => {
-    assert.ok(isRetiredMessage({ kind: "slack-continue", issue: 7 }));
-    assert.ok(isRetiredMessage({ kind: "slack-answer" }));
+describe("retiredMessage（キューに残った古い伝言）", () => {
+  it("「答えた・続ける」の押し・「答える」の送りだけを古い伝言とし、種類と Issue だけを返す（打った文は返さない）", () => {
+    assert.deepEqual(retiredMessage({ kind: "slack-continue", issue: 7 }), {
+      kind: "slack-continue",
+      issue: 7,
+    });
+    assert.deepEqual(
+      retiredMessage({ kind: "slack-answer", issue: 9, answers: [{ text: "答え" }] }),
+      { kind: "slack-answer", issue: 9 },
+    );
+    assert.deepEqual(retiredMessage({ kind: "slack-answer" }), {
+      kind: "slack-answer",
+      issue: null,
+    });
     for (const x of [{ kind: "other" }, { kind: 1 }, null, "slack-answer", {}]) {
-      assert.ok(!isRetiredMessage(x), JSON.stringify(x));
+      assert.equal(retiredMessage(x), null, JSON.stringify(x));
     }
   });
 });

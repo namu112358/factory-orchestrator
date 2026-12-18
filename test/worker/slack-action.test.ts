@@ -149,7 +149,10 @@ describe("受け口 POST /slack の署名", () => {
   it("SLACK_SIGNING_SECRET が無ければ、入り口（src/index.ts）で 401 になり、何も積まない", async () => {
     const ctx = createExecutionContext();
     const response = await worker.fetch(
-      (await slackRequest(form(continuePayload()))) as Request<unknown, IncomingRequestCfProperties>,
+      (await slackRequest(form(continuePayload()))) as Request<
+        unknown,
+        IncomingRequestCfProperties
+      >,
       env,
       ctx,
     );
@@ -163,7 +166,10 @@ describe("受け口 POST /slack の署名", () => {
       await slackRequest(form(continuePayload()), { secret: "other-secret" }),
       await slackRequest(form(continuePayload()), { timestamp: NOW / 1000 - 301 }),
       await slackRequest(form(continuePayload()), { timestamp: NOW / 1000 + 301 }),
-      new Request("https://worker.example/slack", { method: "POST", body: form(continuePayload()) }),
+      new Request("https://worker.example/slack", {
+        method: "POST",
+        body: form(continuePayload()),
+      }),
     ];
     for (const request of cases) {
       const sent: unknown[] = [];
