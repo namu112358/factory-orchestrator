@@ -17,15 +17,12 @@ import {
   addHumanEntryRemindColumns,
   initHumanEntriesTable,
 } from "../slack/human-entries.ts";
+import { addOutboxColumns, initOutboxSideTables, initOutboxTable } from "./outbox.ts";
 
 const FIRST_TABLES = `
       CREATE TABLE IF NOT EXISTS deliveries (
         delivery_id TEXT PRIMARY KEY,
         received_at INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS outbox (
-        seq INTEGER PRIMARY KEY AUTOINCREMENT,
-        record TEXT NOT NULL
       );
     `;
 
@@ -37,22 +34,6 @@ const PERMISSION_TABLES = `
         login TEXT PRIMARY KEY,
         writer INTEGER NOT NULL,
         asked_at INTEGER NOT NULL
-      );
-    `;
-
-const AFTER_CATCH_UP_TABLES = `
-      -- 溜め置きに積まずに捨てた細かい記録の数（Issue #321。UTC の日ごと）。over_limit: 上限に達していた・throttled: 絞っていた
-      CREATE TABLE IF NOT EXISTS outbox_drops (
-        day TEXT PRIMARY KEY,
-        over_limit INTEGER NOT NULL DEFAULT 0,
-        throttled INTEGER NOT NULL DEFAULT 0
-      ) WITHOUT ROWID;
-      -- 送り待ちの先頭で、一時的でない誤りで D1_DEAD_AFTER 回続けて落ちた記録（Issue #249。後ろを止めないよう、ここへ移す）
-      CREATE TABLE IF NOT EXISTS outbox_dead (
-        seq INTEGER PRIMARY KEY,
-        record TEXT NOT NULL,
-        error TEXT,
-        moved_at INTEGER NOT NULL
       );
     `;
 
@@ -74,6 +55,7 @@ export function initDirectorSchema(sql: SqlExec): void {
   // director_meta）は、作らず、読み書きもしない（今ある表は残る。落とすマイグレーションは別にする）
   sql.exec(SQL_USAGE_TABLE);
   sql.exec(FIRST_TABLES);
+  initOutboxTable(sql);
   initFiresTable(sql);
   initClaimsTable(sql);
   initLabelsTable(sql);
@@ -87,7 +69,7 @@ export function initDirectorSchema(sql: SqlExec): void {
   initD1StatusTable(sql);
   initThrottleTable(sql);
   initCatchUpTables(sql);
-  sql.exec(AFTER_CATCH_UP_TABLES);
+  initOutboxSideTables(sql);
   initD1WritesTable(sql);
   sql.exec(AXIOM_TABLES);
 }
@@ -101,13 +83,7 @@ function addColumns(sql: SqlExec): void {
   addClaimCommentColumn(add);
   addHumanEntryCommentColumn(add);
   addLabelColumns(add);
-  // outbox.dispatched: 「すること」を送ったか（1: 送った・0: 送らない記録・NULL: まだ決めていない。前からある行は NULL）。
-  // 送るのを D1 に書くのより先に、送り待ちの量に依らず済ませる（flush）
-  addColumn(sql, "outbox", "dispatched", "INTEGER");
-  // outbox.failures: 送り待ちの先頭で、一時的でない誤りで D1 に書けなかった回数
-  addColumn(sql, "outbox", "failures", "INTEGER");
-  // まだ決めていない記録を、送り待ちの量に依らず引く（D1 に書けない間は送り待ちが溜まる）
-  sql.exec("CREATE INDEX IF NOT EXISTS outbox_dispatched ON outbox (dispatched, seq)");
+  addOutboxColumns(sql, add);
   addPullColumns(add);
 }
 
