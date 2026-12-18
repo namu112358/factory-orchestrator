@@ -6,11 +6,13 @@ import { describe, it } from "node:test";
 import { HUMAN_REASONS } from "../../src/flow/core/types.ts";
 import {
   actionKey,
+  CONSULT_ACTION_ID,
   CONTINUE_ACTION_ID,
   continuePress,
   continueValue,
   isSlackContinue,
   loginOfSlackId,
+  parseConsultValue,
   parseContinueValue,
   releaseKindOf,
   slackContinue,
@@ -137,6 +139,41 @@ describe("dmBlocks の「答えた・続ける」のボタン", () => {
       }
     }
     assert.equal(parseContinueValue(continueValue({ ...value, entry: "x".repeat(201) })), null);
+  });
+});
+
+const consultButtons = (input: DmInput) =>
+  dmBlocks(input).flatMap((b) =>
+    b.type === "actions"
+      ? b.elements.filter(
+          (e): e is ActionButton => "action_id" in e && e.action_id === CONSULT_ACTION_ID,
+        )
+      : [],
+  );
+
+describe("dmBlocks の「相談の文を出す」のボタン", () => {
+  it("答え待ちの DM と再通知には、Issue と入りの id を value に入れたボタンがある", () => {
+    for (const remind of [false, true]) {
+      const [button, ...rest] = consultButtons({ ...base, reason: "answer", remind });
+      assert.equal(rest.length, 0);
+      assert.equal(button?.text.text, "相談の文を出す");
+      assert.deepEqual(parseConsultValue(button?.value ?? ""), { issue: 12, entry: "e-12" });
+    }
+  });
+
+  it("ほかの理由・Approve 待ち・入りの id が無い DM には無い", () => {
+    for (const reason of HUMAN_REASONS.filter((r) => r !== "answer")) {
+      assert.deepEqual(consultButtons({ ...base, reason }), []);
+    }
+    assert.deepEqual(consultButtons({ ...base, reason: "approval", pr: 34, remind: true }), []);
+    const { entry: _entry, ...noEntry } = base;
+    assert.deepEqual(consultButtons({ ...noEntry, reason: "answer" }), []);
+  });
+
+  it("value は Slack の上限（2000 字）に収まり、長すぎる入りの id は読まない", () => {
+    const [button] = consultButtons({ ...base, reason: "answer", entry: "x".repeat(200) });
+    assert.ok((button?.value.length ?? Infinity) <= 2000);
+    assert.equal(parseConsultValue(JSON.stringify({ issue: 12, entry: "x".repeat(201) })), null);
   });
 });
 
