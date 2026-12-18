@@ -380,16 +380,6 @@
       }
     },
     {
-      "files": ["test/core/plan.test.ts"],
-      "rules": {
-        "max-lines": ["error", { "max": 1150, "skipBlankLines": true, "skipComments": true }],
-        "max-lines-per-function": [
-          "error",
-          { "max": 295, "skipBlankLines": true, "skipComments": true }
-        ]
-      }
-    },
-    {
       "files": ["test/core/pulls.test.ts"],
       "rules": {
         "max-lines-per-function": [
