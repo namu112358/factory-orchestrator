@@ -15,9 +15,9 @@
  * 値は、ワークフローが環境の Secrets・Variables をまるごと JSON で渡す（GH_SECRETS・GH_VARS）。無ければ環境変数から読む（手元）。
  * 名前（docs/runbooks/deploy.md）:
  * - CLOUDFLARE_ACCOUNT_ID: account_id
- * - WORKER_NAME: name（Worker の名前）
+ * - WORKER_NAME: name（Worker の名前）。無ければ、GitHub の環境の名前（ワークフローが DEPLOY_ENVIRONMENT で渡す）
  * - D1_DATABASE_NAME・D1_DATABASE_ID: d1_databases の DB
- * - QUEUE_PREFIX: キューの名前の頭（終わりの `-fire`・`-github-sync`・`-slack` は wrangler.jsonc のまま）
+ * - QUEUE_PREFIX: キューの名前の頭。無ければ、Worker の名前（終わりの `-fire`・`-github-sync`・`-slack` は wrangler.jsonc のまま）
  * - WORKER_VAR_<名前>: Worker の変数。WORKER_SECRET_<名前>: Worker の秘密の値（Secrets だけ）。
  *   どちらも src/repository/core/env-names.ts の表にある名前だけ（GitHub の名前は GITHUB_ で始められないため、頭を付ける）。
  *   表で hidden の変数も Secrets だけ（表の githubPlace）
@@ -98,6 +98,9 @@ export const OPTIONAL_VARS: ReadonlySet<string> = new Set(["ROUTINE_FIRE_BETA", 
 export const QUEUE_SUFFIXES = ["-github-sync", "-fire", "-slack"] as const;
 
 const D1_BINDING = "DB";
+
+/** ワークフローが渡す、配る先の GitHub の環境の名前。WORKER_NAME が無いときの Worker の名前になる */
+const ENVIRONMENT_NAME = "DEPLOY_ENVIRONMENT";
 
 /** JSONC（コメント・終わりのコンマ）を読む。文字列の中の `//`・`/*` はそのまま */
 export const parseJsonc = (text: string): unknown => {
@@ -193,6 +196,10 @@ const ACCOUNT_ID = /^[0-9a-f]{32}$/u;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 /** Worker・D1・キューの名前（小文字・数字・`-`。キューは頭に使うので `-` で終わらない） */
 const RESOURCE_NAME = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u;
+const nameProblem = (v: string): string | undefined =>
+  RESOURCE_NAME.test(v) ? undefined : "小文字・数字・- にする";
+const usableName = (v: string): string | undefined =>
+  nameProblem(v) === undefined ? v : undefined;
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 const ZEROS = /^[0-]+$/u;
 
@@ -254,6 +261,42 @@ export const renameQueue = (queue: string, prefix: string): string | undefined =
   return suffix === undefined ? undefined : `${prefix}${suffix}`;
 };
 
+/** 環境の値を読む口。誤りは `errors` に、差し込んだ名前は `given` に足す */
+const readers = (env: Env, errors: string[], given: string[]) => {
+  const read = (name: string): string | undefined => {
+    const v = env[name]?.trim();
+    return v === undefined || v === "" ? undefined : v;
+  };
+  const required = (name: string, check: (v: string) => string | undefined): string => {
+    const v = read(name);
+    if (v === undefined) {
+      errors.push(`${name} が無い`);
+      return "";
+    }
+    const problem = check(v);
+    if (problem !== undefined) errors.push(`${name} の形が違う（${problem}）`);
+    else given.push(name);
+    return v;
+  };
+
+  /** 値が無ければ `fallback` を使う。`fallback` も無ければ、値が無い誤りにする */
+  const requiredOr = (
+    name: string,
+    fallback: { value: string | undefined; label: string },
+    check: (v: string) => string | undefined,
+  ): string => {
+    if (read(name) !== undefined || fallback.value === undefined) return required(name, check);
+    const problem = check(fallback.value);
+    if (problem !== undefined)
+      errors.push(
+        `${name} が無く、代わりの${fallback.label}は使えない（${problem}）。${name} を置く`,
+      );
+    else given.push(`${name}（${fallback.label}）`);
+    return fallback.value;
+  };
+  return { read, required, requiredOr };
+};
+
 /**
  * 元の設定（wrangler.jsonc を読んだもの）に、環境の値を差し込んだ設定を作る。元の設定は変えない。
  * 欠けた値・形の違う値・仮のままの値・表に無い名前・種類の違う頭（変数を WORKER_SECRET_ に置いたなど）があれば、
@@ -277,21 +320,7 @@ export const renderConfig = (
     (variables.has(name) ? fromVariables : fromSecrets).push(key);
   };
 
-  const read = (name: string): string | undefined => {
-    const v = env[name]?.trim();
-    return v === undefined || v === "" ? undefined : v;
-  };
-  const required = (name: string, check: (v: string) => string | undefined): string => {
-    const v = read(name);
-    if (v === undefined) {
-      errors.push(`${name} が無い`);
-      return "";
-    }
-    const problem = check(v);
-    if (problem !== undefined) errors.push(`${name} の形が違う（${problem}）`);
-    else given.push(name);
-    return v;
-  };
+  const { read, required, requiredOr } = readers(env, errors, given);
 
   config.account_id = required("CLOUDFLARE_ACCOUNT_ID", (v) =>
     !ACCOUNT_ID.test(v)
@@ -300,8 +329,10 @@ export const renderConfig = (
         ? "仮の値（0 だけ）のまま"
         : undefined,
   );
-  config.name = required("WORKER_NAME", (v) =>
-    RESOURCE_NAME.test(v) ? undefined : "小文字・数字・- にする",
+  config.name = requiredOr(
+    "WORKER_NAME",
+    { value: read(ENVIRONMENT_NAME), label: "環境の名前" },
+    nameProblem,
   );
 
   const dbName = required("D1_DATABASE_NAME", (v) =>
@@ -314,8 +345,11 @@ export const renderConfig = (
     d.binding === D1_BINDING ? { ...d, database_name: dbName, database_id: dbId } : d,
   );
 
-  const prefix = required("QUEUE_PREFIX", (v) =>
-    RESOURCE_NAME.test(v) ? undefined : "小文字・数字・- にする（- で終わらない）",
+  const prefix = requiredOr(
+    "QUEUE_PREFIX",
+    // Worker の名前が誤りのときは、その誤りだけを出す
+    { value: usableName(config.name), label: "Worker の名前" },
+    (v) => (RESOURCE_NAME.test(v) ? undefined : "小文字・数字・- にする（- で終わらない）"),
   );
   const rename = (q: Queue): Queue => {
     const queue = renameQueue(q.queue, prefix);

@@ -240,6 +240,21 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
       assert.equal(runCheck("success", names, { WORKER_NAME: "" }).code, 1);
     });
 
+    it("Worker の名前は、作る段と同じ順（Secrets・Variables・環境の名前）で決める", () => {
+      assert.ok(
+        check.includes(
+          "WORKER_NAME: ${{ secrets.WORKER_NAME || vars.WORKER_NAME || inputs.target }}",
+        ),
+      );
+    });
+
+    it("WORKER_NAME が無いときだけ、Worker の名前が環境の名前だとまとめに出す", () => {
+      for (const given of ["true", "false"]) {
+        const { summary } = runCheck("success", names, { WORKER_NAME_GIVEN: given });
+        assert.equal(/Worker の名前は、環境の名前/u.test(summary), given === "false");
+      }
+    });
+
     it("作る段が名前を書けずに止まったときも、止める", () => {
       const r = runCheck("failure", undefined);
       assert.equal(r.code, 1);
@@ -271,25 +286,25 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
     assert.ok(check !== -1);
     assert.ok(check < names.indexOf("当てていないマイグレーションを出す"));
   });
+});
 
-  describe("承認のジョブ", () => {
-    const approve = j.get("approve") ?? "";
-    const script = runOf(steps(approve)[0] ?? "");
+describe("deploy-worker.yml（承認のジョブ）", () => {
+  const approve = jobs(worker).get("approve") ?? "";
+  const script = runOf(steps(approve)[0] ?? "");
 
-    it("当てていないマイグレーションがあるときだけ、値を持たない承認の環境で待つ", () => {
-      const header = approve.slice(0, approve.indexOf("\n    steps:"));
-      assert.equal(ifOf(header), "needs.estimate.outputs.pending != ''");
-      assert.match(header, /\n {4}environment: deploy-approval$/u);
-      assert.ok(!approve.includes("secrets."));
-    });
+  it("当てていないマイグレーションがあるときだけ、値を持たない承認の環境で待つ", () => {
+    const header = approve.slice(0, approve.indexOf("\n    steps:"));
+    assert.equal(ifOf(header), "needs.estimate.outputs.pending != ''");
+    assert.match(header, /\n {4}environment: deploy-approval$/u);
+    assert.ok(!approve.includes("secrets."));
+  });
 
-    it("印の無い承認の環境（GitHub が保護なしで作ったものなど）では止まる", () => {
-      const r = runBash(script, { MARK: "", PENDING: "0026_x.sql" });
-      assert.equal(r.code, 1);
-      assert.match(r.summary, /印.*が無いので、当てずに止めた/u);
-      assert.equal(runBash(script, { MARK: "1", PENDING: "0026_x.sql" }).code, 1);
-      assert.equal(runBash(script, { MARK: "true", PENDING: "0026_x.sql" }).code, 0);
-    });
+  it("印の無い承認の環境（GitHub が保護なしで作ったものなど）では止まる", () => {
+    const r = runBash(script, { MARK: "", PENDING: "0026_x.sql" });
+    assert.equal(r.code, 1);
+    assert.match(r.summary, /印.*が無いので、当てずに止めた/u);
+    assert.equal(runBash(script, { MARK: "1", PENDING: "0026_x.sql" }).code, 1);
+    assert.equal(runBash(script, { MARK: "true", PENDING: "0026_x.sql" }).code, 0);
   });
 });
 
