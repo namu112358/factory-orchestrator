@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.6.0](https://github.com/namu112358/poc-routines-metrics-20261215/compare/v0.5.0...v0.6.0) (2026-12-18)
+
+
+### 足したこと
+
+* **director:** 列から外れたが頭の commit は合格の係の PR を、main の取り込みで列に戻す ([#471](https://github.com/namu112358/poc-routines-metrics-20261215/issues/471)) ([03daf9b](https://github.com/namu112358/poc-routines-metrics-20261215/commit/03daf9b6fa8b86c123f0834d27970aa89b2b5e1c)), closes [#460](https://github.com/namu112358/poc-routines-metrics-20261215/issues/460)
+* **slack:** 「答える」を送ったら、そのまま needs:answer を外して続けさせる ([#503](https://github.com/namu112358/poc-routines-metrics-20261215/issues/503)) ([abb2732](https://github.com/namu112358/poc-routines-metrics-20261215/commit/abb27322ce83936743fc8a605fcc11e1a9ff97e3)), closes [#501](https://github.com/namu112358/poc-routines-metrics-20261215/issues/501)
+* **slack:** DM の Issue の番号をリンクにする ([#531](https://github.com/namu112358/poc-routines-metrics-20261215/issues/531)) ([a04cc28](https://github.com/namu112358/poc-routines-metrics-20261215/commit/a04cc28a00d3ffe77e07ceb8bff05fefb3e37bc8)), closes [#525](https://github.com/namu112358/poc-routines-metrics-20261215/issues/525)
+* **slack:** 答え待ちの DM に「相談の文を出す」のボタンを足す ([#535](https://github.com/namu112358/poc-routines-metrics-20261215/issues/535)) ([b6f27fe](https://github.com/namu112358/poc-routines-metrics-20261215/commit/b6f27fe5ab4ca52813848454b2ebbdddb135be51)), closes [#527](https://github.com/namu112358/poc-routines-metrics-20261215/issues/527)
+* **telemetry:** Axiom へは、キューを通さず受け口から直に送る ([#511](https://github.com/namu112358/poc-routines-metrics-20261215/issues/511)) ([26a4b8e](https://github.com/namu112358/poc-routines-metrics-20261215/commit/26a4b8e9c80b34b6e771580525956d510c4b7516)), closes [#500](https://github.com/namu112358/poc-routines-metrics-20261215/issues/500)
+
 ## [0.5.0](https://github.com/namu112358/poc-routines-metrics-20261215/compare/v0.4.0...v0.5.0) (2026-12-17)
 
 
