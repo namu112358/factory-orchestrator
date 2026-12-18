@@ -16,8 +16,8 @@
 
 ## 手順
 
-1. **新しいアカウントに作る。** D1 を 1 つ作り、配りの API トークンを作ります（権限は [deploy.md](deploy.md) の「配りの値」）。キュー 3 つは、新しいアカウントに `wrangler login` してから、[add-repository.md](add-repository.md) のスクリプトに `--account-id <新しい ID>` と新しい Worker の URL を渡して作ります（Webhook は 4 で作る）。
-2. **Worker の環境を作る。** [deploy.md](deploy.md) の「初めて入れる」の 3 に従い、別の名前の環境（例: `worker-main-b`）を作ります。
+1. **新しいアカウントに作る。** D1 を 1 つ作り（名前は [deploy.md](deploy.md) の「名前の決め方」）、配りの API トークンを作ります（権限は [deploy.md](deploy.md) の「配りの値」）。キュー 3 つは、新しいアカウントに `wrangler login` してから、[add-repository.md](add-repository.md) のスクリプトに `--account-id <新しい ID>` と新しい Worker の URL を渡して作ります（Webhook は 4 で作る）。
+2. **Worker の環境を作る。** [deploy.md](deploy.md) の「初めて入れる」の 3 に従い、終わりに `-next` を付けた名前の環境（例: `factory-example-app-next`。[deploy.md](deploy.md) の「名前の決め方」）を作ります。
    - 配りの値のうち `CLOUDFLARE_API_TOKEN`・`CLOUDFLARE_ACCOUNT_ID`・`D1_DATABASE_NAME`・`D1_DATABASE_ID` は新しいアカウントのもの、`WORKER_VAR_WORKER_PUBLIC_URL` は新しい Worker の URL にします。
    - `WORKER_VAR_DIRECTOR_MODE` は `shadow` にします。
    - ほかの値は、前の環境と同じものを置きます。GitHub の Secrets は読み出せないので、控えが無い鍵は新しく作り、同じ値を置く所（[live.md](live.md) の「値の対応」）も 5 で替えます。
