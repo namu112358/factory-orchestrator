@@ -15,6 +15,7 @@ import {
   REVIEW_WRITERS,
   WRITE_ROLES,
 } from "../../flow/core/rules.ts";
+import { record } from "../../flow/core/schema.ts";
 import type { TurnEvent } from "../../flow/core/types.ts";
 import {
   DEFAULT_NAMING,
@@ -22,6 +23,18 @@ import {
   matchBranch,
   type Naming,
 } from "../../repository/core/naming.ts";
+import {
+  eventShape,
+  readEvent,
+  type CheckRun,
+  type GithubEvent,
+  type Pull,
+  pullShape,
+  read,
+  type Review,
+  text,
+  present,
+} from "./schema.ts";
 
 /** 本文・コメントの文・タイトルは持たない */
 export type GithubRecord = {
@@ -72,17 +85,6 @@ const FAILED_CONCLUSIONS = new Set(["failure", "timed_out"]);
  */
 const HALTED_CONCLUSIONS = new Set(["cancelled", "action_required"]);
 
-type Json = Record<string, unknown>;
-
-const obj = (v: unknown): Json | null =>
-  typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Json) : null;
-const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
-const num = (v: unknown): number | null =>
-  typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : null;
-const bool = (v: unknown): boolean | null => (typeof v === "boolean" ? v : null);
-const at = (v: unknown, ...keys: string[]): unknown =>
-  keys.reduce<unknown>((cur, key) => obj(cur)?.[key], v);
-
 /**
  * PR が、このリポジトリのブランチから出たものか（fork から出た PR でない）。PR の頭と元のリポジトリを比べる。
  * - Webhook の pull_request・REST の pulls: head.repo.full_name と base.repo.full_name（大文字と小文字は区別しない）
@@ -90,53 +92,46 @@ const at = (v: unknown, ...keys: string[]): unknown =>
  * どちらも読めない（head.repo が null の、消えた fork を含む）なら false（数えない側に倒す）。
  */
 export function isOwnPull(pull: unknown): boolean {
-  const head = at(pull, "head", "repo");
-  const base = at(pull, "base", "repo");
-  const headName = str(at(head, "full_name"));
-  const baseName = str(at(base, "full_name"));
-  if (headName !== null && baseName !== null) {
-    return headName.toLowerCase() === baseName.toLowerCase();
-  }
-  const headId = num(at(head, "id"));
-  return headId !== null && headId === num(at(base, "id"));
+  return ownPull(read(pullShape, pull));
 }
 
-function checkPr(check: Json | null): number | null {
-  const prs = check?.["pull_requests"];
-  return Array.isArray(prs) ? num(at(prs[0], "number")) : null;
+export function ownPull(pull: Pull | null): boolean {
+  if (pull === null) return false;
+  const head = pull.head.repo;
+  const base = pull.base.repo;
+  if (head.full_name !== null && base.full_name !== null) {
+    return head.full_name.toLowerCase() === base.full_name.toLowerCase();
+  }
+  return head.id !== null && head.id === base.id;
 }
 
 /** issue_comment は、PR へのコメントなら PR の番号にする */
-function numbers(event: string, payload: Json): { issue: number | null; pr: number | null } {
-  const pr = num(at(payload, "pull_request", "number"));
+function numbers(event: string, p: GithubEvent): { issue: number | null; pr: number | null } {
+  const pr = p.pull_request.number;
   if (pr !== null) return { issue: null, pr };
-  const issue = num(at(payload, "issue", "number"));
+  const issue = p.issue.number;
   if (issue !== null) {
-    const isPr = event === "issue_comment" && obj(at(payload, "issue", "pull_request")) !== null;
+    const isPr = event === "issue_comment" && p.issue.pull_request !== null;
     return isPr ? { issue: null, pr: issue } : { issue, pr: null };
   }
-  const check = obj(payload["check_run"]) ?? obj(payload["check_suite"]);
-  return { issue: null, pr: checkPr(check) };
+  const prs = (p.check_run ?? p.check_suite).pull_requests;
+  return { issue: null, pr: prs[0]?.number ?? null };
 }
 
 /** 本文・コメントの文・タイトルは読まない。形が合わない値は null にする */
 export function githubRecord(event: string, payload: unknown): GithubRecord {
-  const p = obj(payload) ?? {};
-  const checkRun = obj(p["check_run"]);
-  const checkSuite = obj(p["check_suite"]);
+  const p = readEvent(payload);
+  const checkRun = p.check_run;
   return {
     event,
-    action: str(p["action"]),
+    action: p.action,
     ...numbers(event, p),
-    label: str(at(p, "label", "name")),
-    checkName: str(checkRun?.["name"]) ?? str(at(checkSuite, "app", "slug")),
-    checkConclusion: str(checkRun?.["conclusion"]) ?? str(checkSuite?.["conclusion"]),
-    reviewState: str(at(p, "review", "state")),
-    merged:
-      event === "pull_request" && p["action"] === "closed"
-        ? bool(at(p, "pull_request", "merged"))
-        : null,
-    sender: str(at(p, "sender", "login")),
+    label: p.label.name,
+    checkName: checkRun?.name ?? p.check_suite.app.slug,
+    checkConclusion: checkRun?.conclusion ?? p.check_suite.conclusion,
+    reviewState: p.review.state,
+    merged: event === "pull_request" && p.action === "closed" ? p.pull_request.merged : null,
+    sender: p.sender.login,
   };
 }
 
@@ -151,13 +146,10 @@ function pick(names: string[], prefix: string): string | null {
 /** PR の出来事は、PR に付いたラベルなので写さない */
 export function taskLabels(event: string, payload: unknown): TaskLabels | null {
   if (event !== "issues") return null;
-  const issue = obj(at(payload, "issue"));
-  const number = num(issue?.["number"]);
+  const p = readEvent(payload);
+  const number = p.issue.number;
   if (number === null) return null;
-  const raw = issue?.["labels"];
-  const names = Array.isArray(raw)
-    ? raw.map((label) => str(at(label, "name"))).filter((n): n is string => n !== null)
-    : [];
+  const names = issueLabelNames(p);
   return {
     issue: number,
     type: pick(names, "type:"),
@@ -171,19 +163,16 @@ export function issueOfBranch(ref: unknown, naming: Naming = DEFAULT_NAMING): nu
   return matchBranch(ref, naming)?.issue ?? null;
 }
 
-function issueLabelNames(p: Json): string[] {
-  const raw = at(p, "issue", "labels");
-  return Array.isArray(raw)
-    ? raw.map((label) => str(at(label, "name"))).filter((n): n is string => n !== null)
-    : [];
+function issueLabelNames(p: GithubEvent): string[] {
+  return p.issue.labels.map((label) => label?.name ?? null).filter(present);
 }
 
 /** issue.labels は、ラベルを付けた・外した後のラベルの一覧 */
-function fromIssues(p: Json, time: number): IssueTurnEvent | null {
-  const issue = num(at(p, "issue", "number"));
+function fromIssues(p: GithubEvent, time: number): IssueTurnEvent | null {
+  const issue = p.issue.number;
   if (issue === null) return null;
-  const action = p["action"];
-  const raw = str(at(p, "label", "name"));
+  const action = p.action;
+  const raw = p.label.name;
   // 送り手（sender）では捨てない。人も係も同じアカウントで動く（出来事は見直しの合図にするだけで、中身で番を変えない）
   if (action === "closed") return { issue, event: { type: "closed", at: time } };
   const flags = labelFlags(issueLabelNames(p));
@@ -226,24 +215,24 @@ function fromIssues(p: Json, time: number): IssueTurnEvent | null {
 type Loosen = { fork?: boolean; anyReviewer?: boolean; anyApp?: boolean; naming?: Naming };
 
 /** このリポジトリのブランチから出た PR（isOwnPull）でなければ null */
-function pullIssue(pull: unknown, loose: Loosen): number | null {
-  return loose.fork || isOwnPull(pull)
-    ? issueOfBranch(at(pull, "head", "ref"), loose.naming ?? DEFAULT_NAMING)
+function pullIssue(pull: Pull | null, loose: Loosen): number | null {
+  return loose.fork || ownPull(pull)
+    ? issueOfBranch(pull?.head.ref, loose.naming ?? DEFAULT_NAMING)
     : null;
 }
 
-function ownPullIssue(p: Json, loose: Loosen = {}): number | null {
-  return pullIssue(at(p, "pull_request"), loose);
+function ownPullIssue(p: GithubEvent, loose: Loosen = {}): number | null {
+  return pullIssue(p.pull_request, loose);
 }
 
-function fromPullRequest(p: Json, time: number, loose: Loosen = {}): IssueTurnEvent | null {
+function fromPullRequest(p: GithubEvent, time: number, loose: Loosen = {}): IssueTurnEvent | null {
   const issue = ownPullIssue(p, loose);
   if (issue === null) return null;
-  const action = p["action"];
+  const action = p.action;
   if (action === "opened") return { issue, event: { type: "pr-opened", at: time } };
   if (action === "ready_for_review") return { issue, event: { type: "pr-ready", at: time } };
   if (action === "closed") {
-    const merged = at(p, "pull_request", "merged") === true;
+    const merged = p.pull_request.merged === true;
     return { issue, event: { type: merged ? "merged" : "pr-closed", at: time } };
   }
   return null;
@@ -251,25 +240,20 @@ function fromPullRequest(p: Json, time: number, loose: Loosen = {}): IssueTurnEv
 
 /** チェックが付いた PR のうち、このリポジトリのブランチから出て、ブランチの名前から Issue を引けた最初のもの */
 function checkPull(
-  run: Json | null,
+  run: CheckRun | null,
   loose: Loosen = {},
 ): { issue: number; pr: number | null; headSha: string | null } | null {
-  const prs = run?.["pull_requests"];
-  if (!Array.isArray(prs)) return null;
-  for (const pr of prs) {
+  for (const pr of run?.pull_requests ?? []) {
     const issue = pullIssue(pr, loose);
     if (issue !== null) {
-      return { issue, pr: num(at(pr, "number")), headSha: str(at(pr, "head", "sha")) };
+      return { issue, pr: pr?.number ?? null, headSha: pr?.head.sha ?? null };
     }
   }
   return null;
 }
 
-function isPullfrogApproval(run: unknown): boolean {
-  return (
-    str(at(run, "name")) === PULLFROG_CHECK_NAME &&
-    str(at(run, "app", "slug")) === PULLFROG_APP_SLUG
-  );
+function isPullfrogApproval(run: CheckRun | null): boolean {
+  return run?.name === PULLFROG_CHECK_NAME && run.app.slug === PULLFROG_APP_SLUG;
 }
 
 /**
@@ -277,21 +261,19 @@ function isPullfrogApproval(run: unknown): boolean {
  * 成功は、どの commit で通ったかが要るので、チェックの commit と PR の番号が無ければ null。
  */
 function checkEvent(
-  run: Json | null,
+  run: CheckRun | null,
   pull: { pr: number | null; headSha: string | null },
   time: number,
   loose: Loosen = {},
 ): TurnEvent | null {
-  const conclusion = str(run?.["conclusion"]) ?? "";
-  const sha = str(run?.["head_sha"]);
+  const conclusion = run?.conclusion ?? "";
+  const sha = run?.head_sha ?? null;
   if (sha !== null && pull.headSha !== null && sha !== pull.headSha) return null;
   const failed = FAILED_CONCLUSIONS.has(conclusion);
   const head = sha !== null && pull.pr !== null ? { pr: pull.pr, sha } : null;
   const passed = conclusion === "success" && head !== null;
-  const ci = isCiCheck(run?.["name"], loose.naming ?? DEFAULT_NAMING);
-  const approval = loose.anyApp
-    ? str(run?.["name"]) === PULLFROG_CHECK_NAME
-    : isPullfrogApproval(run);
+  const ci = isCiCheck(run?.name, loose.naming ?? DEFAULT_NAMING);
+  const approval = loose.anyApp ? run?.name === PULLFROG_CHECK_NAME : isPullfrogApproval(run);
   if (!ci && !approval) return null;
   if (HALTED_CONCLUSIONS.has(conclusion)) return { type: "check-halted", at: time };
   if (ci) {
@@ -302,19 +284,19 @@ function checkEvent(
   return passed ? { type: "review-passed", humanCheck: false, head, at: time } : null;
 }
 
-function fromCheckRun(p: Json, time: number, loose: Loosen = {}): IssueTurnEvent | null {
-  if (p["action"] !== "completed") return null;
-  const run = obj(p["check_run"]);
+function fromCheckRun(p: GithubEvent, time: number, loose: Loosen = {}): IssueTurnEvent | null {
+  if (p.action !== "completed") return null;
+  const run = p.check_run;
   const pull = checkPull(run, loose);
   const event = pull === null ? null : checkEvent(run, pull, time, loose);
   return pull === null || event === null ? null : { issue: pull.issue, event };
 }
 
 /** login は大文字と小文字を区別しないので、そろえて比べる */
-function countedReviewer(review: unknown): boolean {
-  const association = str(at(review, "author_association"));
+function countedReviewer(review: Review): boolean {
+  const association = review.author_association;
   if (association !== null && REVIEW_WRITERS.includes(association)) return true;
-  const login = str(at(review, "user", "login"));
+  const login = review.user.login;
   return login !== null && login.toLowerCase() === PULLFROG_REVIEWER;
 }
 
@@ -322,14 +304,14 @@ function countedReviewer(review: unknown): boolean {
  * レビューの対象の commit（review.commit_id）がその時の PR の頭（pull_request.head.sha）と同じものだけ数える（どちらかが無ければ
  * 数えない）
  */
-function fromReview(p: Json, time: number, loose: Loosen = {}): IssueTurnEvent | null {
+function fromReview(p: GithubEvent, time: number, loose: Loosen = {}): IssueTurnEvent | null {
   const issue = ownPullIssue(p, loose);
-  if (issue === null || p["action"] !== "submitted") return null;
-  const review = at(p, "review");
-  if (at(review, "state") !== "changes_requested") return null;
+  if (issue === null || p.action !== "submitted") return null;
+  const review = p.review;
+  if (review.state !== "changes_requested") return null;
   if (!loose.anyReviewer && !countedReviewer(review)) return null;
-  const commit = str(at(review, "commit_id"));
-  if (commit === null || commit !== str(at(p, "pull_request", "head", "sha"))) return null;
+  const commit = review.commit_id;
+  if (commit === null || commit !== p.pull_request.head.sha) return null;
   return { issue, event: { type: "review-changes", at: time } };
 }
 
@@ -360,7 +342,7 @@ function turnEventWith(
   time: number,
   loose: Loosen,
 ): IssueTurnEvent | null {
-  const p = obj(payload);
+  const p = read(eventShape, payload);
   if (p === null) return null;
   switch (event) {
     case "issues": {
@@ -407,7 +389,7 @@ export function reviewerToAsk(
   naming: Naming = DEFAULT_NAMING,
 ): string | null {
   if (ignoredReason(event, payload, naming) !== "no-permission") return null;
-  const login = str(at(payload, "review", "user", "login"));
+  const login = readEvent(payload).review.user.login;
   return login === null || login === "" ? null : login.toLowerCase();
 }
 
@@ -417,22 +399,19 @@ export function reviewerToAsk(
  * 独自の役割（WRITE_ROLES にない role_name）は、permission が write 以上なら数える（独自の役割は write を元に作れる）
  */
 export function writerFromPermission(json: unknown): boolean | null {
-  const role = str(at(json, "role_name"));
-  const permission = str(at(json, "permission"));
+  const answer = read(permissionShape, json);
+  const role = answer?.role_name ?? null;
+  const permission = answer?.permission ?? null;
   if (role === null && permission === null) return null;
   return [role, permission].some((v) => v !== null && WRITE_ROLES.includes(v));
 }
+
+const permissionShape = record({ role_name: text, permission: text });
 
 /** 時計が戻ったときは使わない */
 export function permissionFresh(askedAt: number, now: number): boolean {
   return askedAt <= now && now - askedAt < PERMISSION_CACHE_MS;
 }
-
-const isoTime = (v: unknown): number | null => {
-  if (typeof v !== "string") return null;
-  const t = Date.parse(v);
-  return Number.isFinite(t) ? t : null;
-};
 
 /**
  * UNIX 時刻のミリ秒（GitHub の本文の時刻なので秒の精度）。
@@ -440,32 +419,30 @@ const isoTime = (v: unknown): number | null => {
  * 出来事の前後が変わらないようにするため（src/core/order.ts の決まりで、古い出来事を捨てる）。
  */
 export function githubEventTime(event: string, payload: unknown): number | null {
-  const p = obj(payload);
+  const p = read(eventShape, payload);
   if (p === null) return null;
-  const action = p["action"];
+  const action = p.action;
   switch (event) {
     case "issues": {
-      return (
-        (action === "closed" ? isoTime(at(p, "issue", "closed_at")) : null) ??
-        isoTime(at(p, "issue", "updated_at"))
-      );
+      return (action === "closed" ? p.issue.closed_at : null) ?? p.issue.updated_at;
     }
     case "pull_request": {
+      const pull = p.pull_request;
       const key =
         action === "opened"
           ? "created_at"
           : action === "closed"
-            ? at(p, "pull_request", "merged") === true
+            ? pull.merged === true
               ? "merged_at"
               : "closed_at"
             : "updated_at";
-      return isoTime(at(p, "pull_request", key)) ?? isoTime(at(p, "pull_request", "updated_at"));
+      return pull[key] ?? pull.updated_at;
     }
     case "check_run": {
-      return isoTime(at(p, "check_run", "completed_at"));
+      return p.check_run?.completed_at ?? null;
     }
     case "pull_request_review": {
-      return isoTime(at(p, "review", "submitted_at"));
+      return p.review.submitted_at;
     }
     default: {
       return null;
@@ -482,18 +459,18 @@ export function baseAdvanced(
   payload: unknown,
   naming: Naming = DEFAULT_NAMING,
 ): boolean {
-  const p = obj(payload);
+  const p = read(eventShape, payload);
   if (p === null) return false;
   switch (event) {
     case "pull_request": {
       return (
-        p["action"] === "closed" &&
-        at(p, "pull_request", "merged") === true &&
-        at(p, "pull_request", "base", "ref") === naming.baseBranch
+        p.action === "closed" &&
+        p.pull_request.merged === true &&
+        p.pull_request.base.ref === naming.baseBranch
       );
     }
     case "push": {
-      return p["ref"] === `refs/heads/${naming.baseBranch}` && p["deleted"] !== true;
+      return p.ref === `refs/heads/${naming.baseBranch}` && p.deleted !== true;
     }
     default: {
       return false;
