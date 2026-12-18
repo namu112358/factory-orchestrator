@@ -1,0 +1,109 @@
+import type { RunEndKind } from "../d1/core/runs.ts";
+import type { Limits } from "../dispatch/core/ports.ts";
+import type { Action, HumanReason, Job, Turn, Work } from "../flow/core/types.ts";
+import type { ObservedRead, WriterAnswer } from "../github/observe.ts";
+import type { Naming } from "../repository/core/naming.ts";
+
+/**
+ * D1 の plan_shadow に engine = plan で残す。列 turn・work・passed・rule_phase・agree は使わない（NULL のまま。列は残す）
+ */
+export type PlanReviewRecord = {
+  kind: "plan-review";
+  id: string;
+  issue: number;
+  at: number;
+  cause: string;
+  outcome: ObservedRead["outcome"];
+  detail: string | null;
+  calls: number;
+  phase: string | null;
+  wait: string | null;
+  job: string | null;
+  actions: string | null;
+  nextAt: number | null;
+  run: number | null;
+  statusName: string | null;
+  statusCategory: string | null;
+  wantCategory: string | null;
+  statusDiffers: number | null;
+  /** GitHub を読み始めてから読み終えるまで（ミリ秒。読めなかったときも測る） */
+  readMs: number;
+  /** GitHub を読み始めてから、この記録を作るまで（ミリ秒。D1 への書き込みは入らない） */
+  totalMs: number;
+};
+
+/** D1 の runs の end_kind に書く */
+export type RunEndRecord = {
+  kind: "run-end";
+  issue: number;
+  run: number;
+  end: RunEndKind;
+  at: number;
+};
+
+/** 形は src/director/records.ts の OutboxRecord に合わせる */
+type PlanOutbox =
+  | PlanReviewRecord
+  | RunEndRecord
+  | {
+      kind: "approval-enter";
+      id: string;
+      issue: number;
+      pr: number | null;
+      sha: string | null;
+      from: Turn;
+      reason: string;
+      at: number;
+    }
+  | { kind: "approval-leave"; id: string; to: Turn; reason: string; at: number }
+  | {
+      kind: "action";
+      id: string;
+      action: Action;
+      reason: string;
+      deliveryId: string | null;
+      at: number;
+      processedAt?: number;
+      shadow?: boolean;
+      owner?: string | null;
+    }
+  | {
+      kind: "transition";
+      id: string;
+      issue: number;
+      from: Turn;
+      to: Turn;
+      reason: string;
+      run: number;
+      deliveryId: string | null;
+      at: number;
+      processedAt?: number;
+      work?: Work;
+    };
+
+export type PlanHost = {
+  /** 指揮の数える包み（読み書きの行を数える） */
+  sql: Pick<SqlStorage, "exec">;
+  env(): Env;
+  now(): number;
+  transaction<T>(fn: () => T): T;
+  enqueue(record: PlanOutbox): void;
+  shadow(): boolean;
+  limits(): Limits;
+  naming(): Naming;
+  nextLabelSeq(issue: number): number;
+  currentOwner(issue: number): string | null;
+  runOwner(issue: number): string | null;
+  fixRunOwner(issue: number): string | null;
+  /** 起動を待たせるなら、口が空くいちばん早い時刻（待たせないなら null） */
+  fireHold(issue: number, job: Job, now: number): number | null;
+  knownRefs(issue: number): string[];
+  /** その Issue で前に使った回の番号のいちばん大きいもの（台帳を作るとき、起動する回をこれより上にする） */
+  runFloor(issue: number): number;
+  enterHuman(issue: number, why: HumanReason | null, now: number): void;
+  /** 回が、取る知らせの来ないまま期限切れで終わった（起動した口のアカウントを休ませるかを決める） */
+  unclaimedExpired?(issue: number, run: number, now: number): void;
+  githubFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+  /** 覚え → 無ければ GitHub に聞く */
+  isWriter(login: string): Promise<WriterAnswer>;
+};

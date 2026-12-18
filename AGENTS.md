@@ -25,7 +25,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `scripts/render-wrangler-config.ts`                                                   | 配りの設定のファイル（commit しない）を、`wrangler.jsonc` と環境変数から作る                                                        |
 | `src/index.ts`                                                                        | Worker の入り口                                                                                                                     |
 | `src/director/director.ts`・`src/director/plan.ts`・`src/director/outbox.ts`          | 指揮の Durable Object と、その見直し（読む → 決める → 差分を書く。`docs/design/director.md`）                                       |
-| `src/director/plan-store.ts`・`src/director/plan-views.ts`                            | 見直しの台帳の表（作る・読む・書く）と、読むだけの口                                                                                |
+| `src/director/plan-store.ts`・`plan-views.ts`・`plan-decide.ts`・`plan-host.ts`       | 見直しの部品（台帳の表・読むだけの口・1 回の見直しで決めて書く・口の型）                                                            |
 | `src/ingest/ingest.ts`・`src/ingest/forward.ts`                                       | 受け口（`POST /github`・`POST /signal`）と、指揮へ渡す・受け箱から渡し直す                                                          |
 | `src/reconcile/reconcile.ts`・`src/reconcile/sweep.ts`・`src/reconcile/deliveries.ts` | 毎時の突き合わせと、書けない状態から戻ったときの追いつき                                                                            |
 | `src/dispatch/fire.ts`・`src/dispatch/github-sync.ts`・`src/slack/slack.ts`           | キューの受け手（起動・GitHub への書き込み・Slack。`docs/runbooks/slack.md`）                                                        |
