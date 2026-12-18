@@ -250,7 +250,7 @@ describe("POST /done", () => {
     expect(response.status).toBe(200);
     await f.settle();
     expect(await f.planOf(4104)).toMatchObject({ phase: "human-wait", wait: "answer" });
-    const commentIds = async () =>
+    const commentIds = () =>
       runInDurableObject(f.stub, (_: unknown, state: DurableObjectState) => ({
         claims: state.storage.sql
           .exec("SELECT comment_id FROM claims WHERE issue = 4104")

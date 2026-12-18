@@ -68,7 +68,7 @@ async function start(f: Factory, issue: number, sender: string, author = "dev-z"
   await f.webhook(labeled(issue, "status:ready", at + 1, sender, ["implement:auto"], author));
 }
 
-const turns = async (f: Factory, issues: number[]) =>
+const turns = (f: Factory, issues: number[]) =>
   Promise.all(issues.map(async (issue) => (await f.planOf(issue))?.turn));
 
 /** 頭の commit は `sha-<PR の番号>` */

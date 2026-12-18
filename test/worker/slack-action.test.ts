@@ -12,6 +12,7 @@ import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { GITHUB_SYNC_QUEUE_NAME, handleGithubSyncBatch } from "../../src/dispatch/dispatch.ts";
+import { promiseOf } from "../../src/flow/core/promise.ts";
 import worker from "../../src/index.ts";
 import { rejectJson } from "../../src/ingest/rejection.ts";
 import {
@@ -49,29 +50,30 @@ class World {
   replies: { text: string; response_type: string }[] = [];
   updates: { channel: string; ts: string; text: string; blocks: unknown[] }[] = [];
 
-  fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const url = String(input instanceof Request ? input.url : input);
-    if (url === RESPONSE_URL) {
-      this.replies.push(JSON.parse(String(init?.body)));
-      return new Response("ok");
-    }
-    if (url === SLACK_UPDATE_URL) {
-      this.updates.push(JSON.parse(String(init?.body)));
-      return Response.json({ ok: true });
-    }
-    const m = /\/repos\/test-owner\/test-repo\/issues\/(\d+)$/u.exec(url);
-    const people = m ? this.issues.get(Number(m[1])) : undefined;
-    if (m && (init?.method ?? "GET") === "GET" && people) {
-      return Response.json({
-        number: Number(m[1]),
-        title: "題",
-        state: "open",
-        user: { login: people.author },
-        assignees: people.assignees.map((login) => ({ login })),
-      });
-    }
-    return this.github.fetch(input, init);
-  };
+  fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
+    promiseOf(() => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url === RESPONSE_URL) {
+        this.replies.push(JSON.parse(String(init?.body)));
+        return new Response("ok");
+      }
+      if (url === SLACK_UPDATE_URL) {
+        this.updates.push(JSON.parse(String(init?.body)));
+        return Response.json({ ok: true });
+      }
+      const m = /\/repos\/test-owner\/test-repo\/issues\/(\d+)$/u.exec(url);
+      const people = m ? this.issues.get(Number(m[1])) : undefined;
+      if (m && (init?.method ?? "GET") === "GET" && people) {
+        return Response.json({
+          number: Number(m[1]),
+          title: "題",
+          state: "open",
+          user: { login: people.author },
+          assignees: people.assignees.map((login) => ({ login })),
+        });
+      }
+      return this.github.fetch(input, init);
+    });
 
   get deletes() {
     return this.github.writes.filter((w) => w.method === "DELETE");
@@ -86,7 +88,12 @@ const slackEnv = (extra: Partial<SlackActionEnv> = {}, sent: unknown[] = []): Sl
     SLACK_BOT_TOKEN: "xoxb-test-not-a-real-token",
     SLACK_USERS: USERS,
     GITHUB_READ_TOKEN: "test-github-read-token",
-    GITHUB_SYNC_QUEUE: { send: async (body: unknown) => void sent.push(body) },
+    GITHUB_SYNC_QUEUE: {
+      send: (body: unknown) => {
+        sent.push(body);
+        return Promise.resolve();
+      },
+    },
     ...extra,
   }) as unknown as SlackActionEnv;
 
@@ -244,7 +251,7 @@ describe("受け口 POST /slack の押した人の確かめ", () => {
 
 type Director = { isHumanEntry(issue: number, id: string): Promise<boolean> };
 
-const current: Director = { isHumanEntry: async () => true };
+const current: Director = { isHumanEntry: () => Promise.resolve(true) };
 
 let seq = 0;
 /** GitHub への写しのキューの受け手（src/dispatch/dispatch.ts）に、押しを 1 つの batch で渡す */
@@ -309,7 +316,7 @@ describe("受け手: 「答えた・続ける」でラベルを外す", () => {
 
   it("人の番を出た後の古い DM の押しでは、ラベルを書かず、押した人にだけ知らせる", async () => {
     const world = new World();
-    const left: Director = { isHumanEntry: async () => false };
+    const left: Director = { isHumanEntry: () => Promise.resolve(false) };
     const result = await deliver(world, [item()], left);
     expect(result.explicitAcks).toHaveLength(1);
     expect(world.github.writes).toEqual([]);
@@ -377,9 +384,9 @@ describe("受け手: 「答えた・続ける」でラベルを外す", () => {
     const world = new World();
     await sentDm("D0AAAAAAA", "1.000100");
     const fetch = world.fetch;
-    world.fetch = async (input, init) =>
+    world.fetch = (input, init) =>
       String(input) === SLACK_UPDATE_URL
-        ? Response.json({ ok: false, error: "message_not_found" })
+        ? Promise.resolve(Response.json({ ok: false, error: "message_not_found" }))
         : fetch(input, init);
     const result = await deliver(world, [item()]);
     expect(result.explicitAcks).toHaveLength(1);

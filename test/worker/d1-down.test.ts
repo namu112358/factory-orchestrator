@@ -40,7 +40,7 @@ function d1Down(f: Factory, down: boolean): void {
 }
 
 /** 合図のラベル（status:ready と implement:auto）の Webhook */
-async function go(f: Factory, issue: number, delivery?: string) {
+function go(f: Factory, issue: number, delivery?: string) {
   f.github.labels.set(issue, new Set(GO));
   return f.webhook(issueLabel(issue, "status:ready", f.now), delivery);
 }
