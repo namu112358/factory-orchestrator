@@ -6,6 +6,7 @@ import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { promiseOf } from "../../src/flow/core/promise.ts";
+import { CONSULT_GUIDE } from "../../src/flow/guides.ts";
 import { rejectJson } from "../../src/ingest/rejection.ts";
 import { CONSULT_ACTION_ID, REFUSAL_TEXT } from "../../src/slack/core/slack-action.ts";
 import { consultText } from "../../src/slack/core/slack-consult.ts";
@@ -143,7 +144,12 @@ describe("受け口: 「相談の文を出す」", () => {
     const { response, sent } = await press(world);
     expect(response.status).toBe(200);
     const answer = (await response.json()) as { response_type: string; text: string };
-    expect(answer).toMatchObject({ response_type: "ephemeral", text: consultText(REPO, 7) });
+    expect(answer).toMatchObject({
+      response_type: "ephemeral",
+      text: consultText(REPO, 7, CONSULT_GUIDE),
+    });
+    expect(answer.text).toContain("## Issue に書く");
+    expect(answer.text.split("```"), "手順の文が囲みを途中で閉じない").toHaveLength(3);
     expect(answer.text).toContain("```\nリポジトリ test-owner/test-repo の Issue #7 が");
     expect(world.replies).toEqual([{ ...answer, replace_original: false }]);
     for (const text of [answer.text, ...world.replies.map((r) => r.text)]) {

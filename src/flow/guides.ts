@@ -1,0 +1,22 @@
+import consult from "../../docs/jobs/consult.md";
+import fix from "../../docs/jobs/fix.md";
+import implement from "../../docs/jobs/implement.md";
+import prereview from "../../docs/jobs/prereview.md";
+import questions from "../../docs/jobs/questions.md";
+import refine from "../../docs/jobs/refine.md";
+import rereview from "../../docs/jobs/rereview.md";
+
+/**
+ * 手順の文を Worker に束ねる。仕事をするリポジトリに docs/jobs/ が無くても、係が `/claim` の答えと相談の文で渡せるようにするため
+ * （手順と、それを読む Worker のコードを同じ版で配る。対象のリポジトリに書ける人に、係の手順を変えさせない）
+ */
+export const JOB_GUIDES: Readonly<Record<string, string>> = {
+  "fix.md": fix,
+  "implement.md": implement,
+  "prereview.md": prereview,
+  "questions.md": questions,
+  "refine.md": refine,
+  "rereview.md": rereview,
+};
+
+export const CONSULT_GUIDE: string = consult;

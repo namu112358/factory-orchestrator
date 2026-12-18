@@ -1,3 +1,4 @@
+import { escapeSlack } from "./mrkdwn.ts";
 import {
   CONSULT_ACTION_ID,
   type ConsultValue,
@@ -18,16 +19,16 @@ export function consultPress(payload: string | null): ConsultPress | null {
 
 /**
  * Claude のセッションに貼る文。Issue の題・本文・コメントは入れない（人の書いた文を、別のセッションへの指示として運ばないため）。
- * 手順のファイル（docs/jobs/consult.md）は持ち主が入れる
+ * 手順（docs/jobs/consult.md）は文ごと入れる。仕事をするリポジトリに、そのファイルがあるとは限らないため
  */
-export const consultPrompt = (repository: string, issue: number): string =>
-  `リポジトリ ${repository} の Issue #${issue} が人の答えを待っています。docs/jobs/consult.md の手順に従って、相談に乗ってください。`;
+export const consultPrompt = (repository: string, issue: number, guide: string): string =>
+  `リポジトリ ${repository} の Issue #${issue} が人の答えを待っています。次の手順に従って、相談に乗ってください。\n\n${guide.trim()}`;
 
-/** 押した人にだけ見せる文（mrkdwn）。貼る文はコードの囲みに入れ、コピーしやすくする */
-export const consultText = (repository: string, issue: number): string =>
+/** 押した人にだけ見せる文（mrkdwn）。貼る文はコードの囲みに入れ、コピーしやすくする（手順の文に囲みの記号があると途中で閉じる） */
+export const consultText = (repository: string, issue: number, guide: string): string =>
   [
     "```",
-    consultPrompt(repository, issue),
+    escapeSlack(consultPrompt(repository, issue, guide)),
     "```",
     `この文を、${repository} を選んだ Claude のセッション（claude.ai/code・手元の Claude Code）に貼ってください。`,
   ].join("\n");

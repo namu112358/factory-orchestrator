@@ -24,7 +24,7 @@ const ALLOWED = {
  * 読まれる殻がこれ以上増えないようにするため、glob で広げない。director は規則 director-contract-only が受け持つ
  */
 const EXPOSED = {
-  flow: [],
+  flow: ["guides.ts"],
   repository: ["naming.ts", "repository.ts"],
   github: [
     "api.ts",

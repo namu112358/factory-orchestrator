@@ -284,6 +284,19 @@ Worker は `ROUTINE_FIRE_PORTS_` で始まる環境の値を、`Object.keys(env)
 
 PR を作るアカウント（`ROUTINE_PR_AUTHOR`。bot のことがある）の名前は、ブランチに使いません。先頭の形に `{login}` があるのに持ち主が分からないときは、`{login}` を含まない最初の形を使います。`ISSUE_BRANCH` が `{login}` を含む形だけのときは、既定の形（`claude/issue-{issue}`）を後ろに足して読むので（`docs/design/naming.md`）、渡す名前はいつも設定の形でその Issue に戻ります。
 
+## 手順の文は係が渡す
+
+仕事の手順（`docs/jobs/*.md`）は、Worker に束ねて、`/claim` の答えの `guides`（ファイル名 → 中身）で Routine に渡します。相談の手順（`consult.md`）は、Slack の「相談の文を出す」の貼る文に、文ごと入れます。Routine も相談のセッションも、仕事をするリポジトリの `docs/jobs/` を読みません。
+
+- 係は、手順のファイルを持たないリポジトリも受け持つ（`docs/design/repositories.md`）。各リポジトリに写すと、写しがずれる。
+- 手順と、それを読む Worker のコードは対になっている（例: 確認事項のコメントの印と `src/slack/core/questions.ts`）。同じ版で配る。
+- 仕事をするリポジトリのファイルを手順として読ませると、そのリポジトリに書ける人が係の手順を変えられる。
+- リポジトリごとの決まり（`AGENTS.md`・検査のコマンド）は、今までどおりリポジトリから読む。
+
+代わりに、手順を直しても、配るまで Routine には届きません。手順は互いを参照するので、仕事ごとに絞らず全部を返します（約 40 KB。Routine は答えをファイルに置き、要る手順だけを取り出す）。
+
+配る順: 先に Worker（`guides` を返す。前の指示文は `guides` を読まずに今までどおり動く）、後に Routine の指示文の貼り替え（`docs/routine/prompt.md`）。逆にすると、Routine は `guides` に手順を見つけられず、どの回も `failed` で終えます。
+
 ## 配る順
 
 1. D1 のマイグレーション `0022_owners.sql` を当てます（列を足すだけ。前の Worker はそのまま動く）。
