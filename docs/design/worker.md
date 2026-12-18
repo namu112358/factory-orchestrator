@@ -94,7 +94,7 @@ Worker が外に見せる口（道）と、指揮から外へ出る仕事（起�
 
 - 外すときの 404（もう付いていない）は成功に数え、付けるのは付いていても同じ結果なので、同じ写しを 2 回受けても結果は同じです。
 - 上限（429、または残りが 0 か `Retry-After` 付きの 403）は `Retry-After` か上限が戻る時刻まで、5xx は間を空けて受け直します。ほかの失敗は記録して受け取ります。`max_retries` は 10 です。
-- 受け取るたびに、結果を D1 の `github_writes` に残します（下の「GitHub への書き込みの結果」）。
+- 受け取るたびに、結果を D1 の `github_writes` に残します（[records.md](records.md) の「GitHub への書き込みの結果」）。
 - トークンは `GITHUB_WRITE_TOKEN`（書き込みの権限が要るのはここだけ）。リポジトリは `vars` の `GITHUB_REPOSITORY`（`owner/repo`）です。
 
 ## だれの操作か（Issue #70）
