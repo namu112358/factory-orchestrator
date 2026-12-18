@@ -20,22 +20,22 @@ const release = read(".github/workflows/release.yml");
 function jobs(yaml: string): Map<string, string> {
   const body = yaml.slice(yaml.indexOf("\njobs:\n") + "\njobs:\n".length);
   const out = new Map<string, string>();
-  for (const part of body.split(/\n(?= {2}[\w-]+:\n)/)) {
-    const name = /^ {2}([\w-]+):/.exec(part)?.[1];
+  for (const part of body.split(/\n(?= {2}[\w-]+:\n)/u)) {
+    const name = /^ {2}([\w-]+):/u.exec(part)?.[1];
     if (name !== undefined) out.set(name, part);
   }
   return out;
 }
 
 /** 段（`- name:`・`- uses:`・`- run:`）ごとの字 */
-const steps = (job: string): string[] => job.split(/\n(?= {6}- (?:name|uses|run): )/).slice(1);
+const steps = (job: string): string[] => job.split(/\n(?= {6}- (?:name|uses|run): )/u).slice(1);
 
-const ifOf = (text: string): string | undefined => /\n {4,8}if: (.*)/.exec(`\n${text}`)?.[1];
+const ifOf = (text: string): string | undefined => /\n {4,8}if: (.*)/u.exec(`\n${text}`)?.[1];
 
 /** 段の `run: |` の中身（字下げを外す） */
 function runOf(step: string): string {
   const lines = step.split("\n");
-  const at = lines.findIndex((l) => /^ {8}run: \|$/.test(l));
+  const at = lines.findIndex((l) => /^ {8}run: \|$/u.test(l));
   assert.ok(at !== -1, "run: | が無い");
   const body: string[] = [];
   for (const l of lines.slice(at + 1)) {
@@ -85,7 +85,7 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
   it("配るジョブは、承認が通ったか、当てるものが無くて承認を飛ばしたときだけ動く", () => {
     const deploy = j.get("deploy") ?? "";
     const header = deploy.slice(0, deploy.indexOf("\n    steps:"));
-    assert.match(header, /\n {4}needs: \[estimate, approve\]\n/);
+    assert.match(header, /\n {4}needs: \[estimate, approve\]\n/u);
     assert.equal(
       ifOf(header),
       "${{ !cancelled() && needs.estimate.result == 'success' && (needs.approve.result == 'success' || needs.approve.result == 'skipped') }}",
@@ -106,15 +106,15 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
   it("設定のファイルは、環境の Secrets・Variables をまるごと渡して作る（名前を並べない）", () => {
     const renders = all.filter((s) => s.includes("render-wrangler-config.ts"));
     assert.equal(renders.length, 2);
-    assert.match(worker, /\n {10}GH_SECRETS: \$\{\{ toJSON\(secrets\) \}\}\n/);
-    assert.match(worker, /\n {10}GH_VARS: \$\{\{ toJSON\(vars\) \}\}\n/);
+    assert.match(worker, /\n {10}GH_SECRETS: \$\{\{ toJSON\(secrets\) \}\}\n/u);
+    assert.match(worker, /\n {10}GH_VARS: \$\{\{ toJSON\(vars\) \}\}\n/u);
     assert.ok(
       renders.every((s) => s.includes("env: &worker-values") || s.includes("env: *worker-values")),
     );
   });
 
   it("Worker の URL は、Secrets と Variables のどちらに置いても読む", () => {
-    const reads = worker.match(/WORKER_PUBLIC_URL: \$\{\{.*\}\}/g) ?? [];
+    const reads = worker.match(/WORKER_PUBLIC_URL: \$\{\{.*\}\}/gu) ?? [];
     assert.equal(reads.length, 3);
     for (const r of reads)
       assert.equal(
@@ -125,7 +125,7 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
 
   it("配りの出力の束ねの表に、変数の値（長い値の頭も）を出さない", () => {
     const deploy = all.find((s) => s.includes("npx wrangler deploy")) ?? "";
-    const filter = /\| (sed -E .*)$/m.exec(runOf(deploy))?.[1];
+    const filter = /\| (sed -E .*)$/mu.exec(runOf(deploy))?.[1];
     assert.ok(filter !== undefined);
     // wrangler 4 の --dry-run の出力の形（値は作り物）
     const table = [
@@ -142,13 +142,13 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
     for (const value of ["octocat", "U0123ABCD", "C0123ABCD", "example.invalid", "a (b)"])
       assert.ok(!r.stdout.includes(value), value);
     for (const name of ["SLACK_USERS", "SLACK_DIGEST_CHANNEL", "ROUTINE_FIRE_URL", "NOTE"])
-      assert.match(r.stdout, new RegExp(`^env\\.${name} \\(<…>\\) +Environment Variable$`, "m"));
-    assert.match(r.stdout, /^env\.DB \(example-db\)/m);
+      assert.match(r.stdout, new RegExp(`^env\\.${name} \\(<…>\\) +Environment Variable$`, "mu"));
+    assert.match(r.stdout, /^env\.DB \(example-db\)/mu);
   });
 
   describe("置き場の一覧（Cloudflare にだけある値を確かめる段）", () => {
     const estimate = steps(j.get("estimate") ?? "");
-    const nameOf = (step: string) => /- name: (.*)/.exec(step)?.[1] ?? "";
+    const nameOf = (step: string) => /- name: (.*)/u.exec(step)?.[1] ?? "";
     const render = estimate.find((s) => nameOf(s) === "配りの設定のファイルを作る") ?? "";
     const check = estimate.find((s) => nameOf(s) === "Cloudflare にだけある値を確かめる") ?? "";
     const script = runOf(check);
@@ -193,13 +193,13 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
 
     it("設定のファイルを作る段の後に、作る段が値の誤りで止まっても動く", () => {
       assert.ok(estimate.indexOf(render) < estimate.indexOf(check));
-      assert.match(render, /\n {8}id: render\n/);
-      assert.match(render, /--names-out "\$RUNNER_TEMP\/worker-names\.json"/);
+      assert.match(render, /\n {8}id: render\n/u);
+      assert.match(render, /--names-out "\$RUNNER_TEMP\/worker-names\.json"/u);
       assert.equal(
         ifOf(check),
         "${{ !cancelled() && (steps.render.outcome == 'success' || steps.render.outcome == 'failure') }}",
       );
-      assert.match(check, /\n {10}RENDER: \$\{\{ steps\.render\.outcome \}\}\n/);
+      assert.match(check, /\n {10}RENDER: \$\{\{ steps\.render\.outcome \}\}\n/u);
       // この段より後の段は、ジョブが落ちていれば動かない（既定の success()）
       for (const later of estimate.slice(estimate.indexOf(check) + 1))
         assert.equal(ifOf(later), undefined, nameOf(later));
@@ -208,13 +208,13 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
     it("作る段が止まったときは、一覧をまとめに出して止める（突き合わせの報告は出さない）", () => {
       const r = runCheck("failure", names);
       assert.equal(r.code, 1);
-      assert.match(r.summary, /配りの設定を作れなかった。当てずに止めた。/);
-      assert.match(r.summary, /### 置き場の一覧/);
+      assert.match(r.summary, /配りの設定を作れなかった。当てずに止めた。/u);
+      assert.match(r.summary, /### 置き場の一覧/u);
       assert.match(
         r.summary,
-        /\| `WORKER_VAR_WORKER_PUBLIC_URL` \| Secrets \| 変数 \| 必ず（配りが要る） \| 無い \|/,
+        /\| `WORKER_VAR_WORKER_PUBLIC_URL` \| Secrets \| 変数 \| 必ず（配りが要る） \| 無い \|/u,
       );
-      assert.match(r.summary, /\| `WORKER_VAR_FIRE_LIMIT` \|.*\| Cloudflare \|/);
+      assert.match(r.summary, /\| `WORKER_VAR_FIRE_LIMIT` \|.*\| Cloudflare \|/u);
       assert.ok(!r.summary.includes("GitHub の環境から配る:"));
       assert.ok(!r.summary.includes("example-user"));
     });
@@ -223,11 +223,11 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
       for (const missing of ["CLOUDFLARE_ACCOUNT_ID", "WORKER_NAME"]) {
         const r = runCheck("failure", names, { [missing]: "" });
         assert.equal(r.code, 1, missing);
-        assert.match(r.summary, /Worker の今の設定は読んでいない/, missing);
+        assert.match(r.summary, /Worker の今の設定は読んでいない/u, missing);
         assert.ok(!r.summary.includes("Worker はまだ無い"), missing);
-        assert.match(r.summary, /### 置き場の一覧/, missing);
+        assert.match(r.summary, /### 置き場の一覧/u, missing);
         // 偽の curl が呼ばれていれば、Cloudflare にだけある名前が一覧に出る
-        assert.ok(!/\| `WORKER_VAR_FIRE_LIMIT` \|.*\| Cloudflare \|/.test(r.summary), missing);
+        assert.ok(!/\| `WORKER_VAR_FIRE_LIMIT` \|.*\| Cloudflare \|/u.test(r.summary), missing);
       }
       // 作る段が通ったと言っても、どちらかが無ければ止める
       assert.equal(runCheck("success", names, { WORKER_NAME: "" }).code, 1);
@@ -236,7 +236,7 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
     it("作る段が名前を書けずに止まったときも、止める", () => {
       const r = runCheck("failure", undefined);
       assert.equal(r.code, 1);
-      assert.match(r.summary, /配りの設定を作れなかった/);
+      assert.match(r.summary, /配りの設定を作れなかった/u);
     });
 
     it("作る段が通ったときは、突き合わせの報告の後に一覧を出す", () => {
@@ -259,7 +259,7 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
   });
 
   it("Cloudflare にだけある値の確かめは、マイグレーションの前に流れる", () => {
-    const names = steps(j.get("estimate") ?? "").map((s) => /- name: (.*)/.exec(s)?.[1] ?? "");
+    const names = steps(j.get("estimate") ?? "").map((s) => /- name: (.*)/u.exec(s)?.[1] ?? "");
     const check = names.indexOf("Cloudflare にだけある値を確かめる");
     assert.ok(check !== -1);
     assert.ok(check < names.indexOf("当てていないマイグレーションを出す"));
@@ -272,14 +272,14 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
     it("当てていないマイグレーションがあるときだけ、値を持たない承認の環境で待つ", () => {
       const header = approve.slice(0, approve.indexOf("\n    steps:"));
       assert.equal(ifOf(header), "needs.estimate.outputs.pending != ''");
-      assert.match(header, /\n {4}environment: deploy-approval$/);
+      assert.match(header, /\n {4}environment: deploy-approval$/u);
       assert.ok(!approve.includes("secrets."));
     });
 
     it("印の無い承認の環境（GitHub が保護なしで作ったものなど）では止まる", () => {
       const r = runBash(script, { MARK: "", PENDING: "0026_x.sql" });
       assert.equal(r.code, 1);
-      assert.match(r.summary, /印.*が無いので、当てずに止めた/);
+      assert.match(r.summary, /印.*が無いので、当てずに止めた/u);
       assert.equal(runBash(script, { MARK: "1", PENDING: "0026_x.sql" }).code, 1);
       assert.equal(runBash(script, { MARK: "true", PENDING: "0026_x.sql" }).code, 0);
     });
@@ -290,7 +290,7 @@ describe("deploy.yml（起動のしかた）", () => {
   const j = jobs(caller);
   const pick = runOf(steps(j.get("targets") ?? "")[0] ?? "");
   const run = (env: Record<string, string>) => runBash(pick, { ONLY: "", ...env });
-  const listOf = (output: string) => /^list=(.*)$/m.exec(output)?.[1];
+  const listOf = (output: string) => /^list=(.*)$/mu.exec(output)?.[1];
 
   it("並べた全 Worker に配る。手の起動では、並んだ名前の 1 つに絞れる", () => {
     const all = '["w-main", "w-second"]';
@@ -304,7 +304,7 @@ describe("deploy.yml（起動のしかた）", () => {
   it("並んでいない名前・形の違う変数では止まる", () => {
     const r = run({ ALL: '["w-main"]', EVENT: "workflow_dispatch", ONLY: "w-other" });
     assert.equal(r.code, 1);
-    assert.match(r.summary, /DEPLOY_ENVIRONMENTS に無い/);
+    assert.match(r.summary, /DEPLOY_ENVIRONMENTS に無い/u);
     for (const all of ["not json", '"w-main"', "[1]", '["a b"]'])
       assert.equal(run({ ALL: all, EVENT: "push" }).code, 1, all);
   });
@@ -322,15 +322,15 @@ describe("deploy.yml（起動のしかた）", () => {
   it("配るジョブは、選んだ環境を 1 つずつ順に、止まっても続けて配る", () => {
     const deploy = j.get("deploy") ?? "";
     // 渡さないと、Worker の環境の Secrets が呼ばれる側に届かない
-    assert.match(deploy, /\n {4}secrets: inherit\n/);
+    assert.match(deploy, /\n {4}secrets: inherit\n/u);
     assert.equal(ifOf(deploy), "needs.targets.outputs.list != '[]'");
-    assert.match(deploy, /\n {6}fail-fast: false\n/);
-    assert.match(deploy, /\n {6}max-parallel: 1\n/);
-    assert.match(deploy, /\n {8}target: \$\{\{ fromJSON\(needs\.targets\.outputs\.list\) \}\}\n/);
+    assert.match(deploy, /\n {6}fail-fast: false\n/u);
+    assert.match(deploy, /\n {6}max-parallel: 1\n/u);
+    assert.match(deploy, /\n {8}target: \$\{\{ fromJSON\(needs\.targets\.outputs\.list\) \}\}\n/u);
   });
 
   it("配りは 1 列に並ぶ（取り消さない）。何も配らない呼び出しは列に入れない", () => {
-    const group = /\nconcurrency:\n {2}group: (.*)\n {2}cancel-in-progress: false\n/.exec(
+    const group = /\nconcurrency:\n {2}group: (.*)\n {2}cancel-in-progress: false\n/u.exec(
       caller,
     )?.[1];
     assert.equal(
@@ -342,7 +342,7 @@ describe("deploy.yml（起動のしかた）", () => {
   it("push では動かない。版の実行からの呼び出しと手の起動で動く", () => {
     const on = caller.slice(caller.indexOf("\non:\n"), caller.indexOf("\npermissions:\n"));
     assert.deepEqual(
-      [...on.matchAll(/^ {2}([\w-]+):/gm)].map((m) => m[1]),
+      [...on.matchAll(/^ {2}([\w-]+):/gmu)].map((m) => m[1]),
       ["workflow_call", "workflow_dispatch"],
     );
   });
@@ -352,28 +352,28 @@ describe("release.yml（版を作ったときに配る）", () => {
   const j = jobs(release);
 
   it("main への push で release-please を、固定した版で動かす", () => {
-    assert.match(release, /\non:\n {2}push:\n {4}branches: \[main\]\n\n/);
+    assert.match(release, /\non:\n {2}push:\n {4}branches: \[main\]\n\n/u);
     const job = j.get("release-please") ?? "";
     assert.match(
       job,
-      /\n {6}- uses: googleapis\/release-please-action@[0-9a-f]{40} # v\d+\.\d+\.\d+\n/,
+      /\n {6}- uses: googleapis\/release-please-action@[0-9a-f]{40} # v\d+\.\d+\.\d+\n/u,
     );
-    assert.match(job, /\n {6}contents: write\n {6}issues: write\n {6}pull-requests: write\n/);
+    assert.match(job, /\n {6}contents: write\n {6}issues: write\n {6}pull-requests: write\n/u);
     assert.match(
       job,
-      /\n {6}release_created: \$\{\{ steps\.release\.outputs\.release_created \}\}\n/,
+      /\n {6}release_created: \$\{\{ steps\.release\.outputs\.release_created \}\}\n/u,
     );
   });
 
   it("Release ができたときだけ、deploy.yml を Secrets ごと呼ぶ", () => {
     const deploy = j.get("deploy") ?? "";
     assert.equal(ifOf(deploy), "needs.release-please.outputs.release_created == 'true'");
-    assert.match(deploy, /\n {4}uses: \.\/\.github\/workflows\/deploy\.yml\n/);
+    assert.match(deploy, /\n {4}uses: \.\/\.github\/workflows\/deploy\.yml\n/u);
     // 渡さないと、Worker の環境の Secrets が deploy-worker.yml に届かない
-    assert.match(deploy, /\n {4}secrets: inherit\n/);
-    assert.match(deploy, /\n {4}permissions:\n {6}contents: read\n/);
+    assert.match(deploy, /\n {4}secrets: inherit\n/u);
+    assert.match(deploy, /\n {4}permissions:\n {6}contents: read\n/u);
     // 呼ぶのはこのジョブだけ
-    assert.equal(release.match(/workflows\/deploy\.yml/g)?.length, 1);
+    assert.equal(release.match(/workflows\/deploy\.yml/gu)?.length, 1);
   });
 
   it("版を作ったときだけ、Release の本文を機能ごとに括り直す。失敗しても配りを止めない", () => {
@@ -382,24 +382,24 @@ describe("release.yml（版を作ったときに配る）", () => {
     assert.equal(added.length, 3);
     for (const step of added) {
       assert.equal(ifOf(step), "steps.release.outputs.release_created == 'true'");
-      assert.match(step, /\n {8}continue-on-error: true\n/);
+      assert.match(step, /\n {8}continue-on-error: true\n/u);
     }
-    assert.match(added[0]!, /\n {10}persist-credentials: false$/);
+    assert.match(added[0]!, /\n {10}persist-credentials: false$/u);
     const rewrite = added[2]!;
-    assert.match(rewrite, /\n {10}TAG_NAME: \$\{\{ steps\.release\.outputs\.tag_name \}\}\n/);
-    assert.match(rewrite, /\n {10}RELEASE_BODY: \$\{\{ steps\.release\.outputs\.body \}\}\n/);
+    assert.match(rewrite, /\n {10}TAG_NAME: \$\{\{ steps\.release\.outputs\.tag_name \}\}\n/u);
+    assert.match(rewrite, /\n {10}RELEASE_BODY: \$\{\{ steps\.release\.outputs\.body \}\}\n/u);
     const script = runOf(rewrite);
     // 式の値は env で渡し、run の字に埋め込まない
     assert.ok(!script.includes("${{"));
-    assert.match(script, /scripts\/release-notes\.ts > "\$RUNNER_TEMP\/release-notes\.md"\n/);
+    assert.match(script, /scripts\/release-notes\.ts > "\$RUNNER_TEMP\/release-notes\.md"\n/u);
     assert.match(
       script,
-      /gh release edit "\$TAG_NAME" .*--notes-file "\$RUNNER_TEMP\/release-notes\.md"/,
+      /gh release edit "\$TAG_NAME" .*--notes-file "\$RUNNER_TEMP\/release-notes\.md"/u,
     );
   });
 
   it("配りの列（deploy）は、呼ばれる deploy.yml の側だけに置く（同じ group を両方に置くと行き詰まる）", () => {
-    assert.ok(!/group: .*deploy/.test(release));
-    assert.ok(!/\nconcurrency:/.test(release));
+    assert.ok(!/group: .*deploy/u.test(release));
+    assert.ok(!/\nconcurrency:/u.test(release));
   });
 });

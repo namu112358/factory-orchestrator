@@ -24,7 +24,7 @@ export type AxiomVars = {
 };
 
 /** ホスト名（と任意のポート）だけを受ける。パス・スキーム・空白が混じる値は、設定の誤りとして流さない */
-const DOMAIN = /^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::\d{1,5})?$/;
+const DOMAIN = /^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::\d{1,5})?$/u;
 
 const text = (x: unknown): string | null =>
   typeof x === "string" && x.trim() !== "" ? x.trim() : null;

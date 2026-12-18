@@ -51,8 +51,8 @@ export type Options = {
   apply: boolean;
 };
 
-const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const ACCOUNT_ID_RE = /^[0-9a-f]{32}$/;
+const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
+const ACCOUNT_ID_RE = /^[0-9a-f]{32}$/u;
 /** wrangler.jsonc にある作り物の account_id。これに向けて流さない */
 const PLACEHOLDER_ACCOUNT_ID = "0".repeat(32);
 

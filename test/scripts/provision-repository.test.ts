@@ -89,11 +89,11 @@ describe("parseArgs", () => {
   it("入力が欠けたら止まる", () => {
     assert.throws(
       () => parseArgs([], {}),
-      /リポジトリが無い[\s\S]*頭が無い[\s\S]*URL が無い[\s\S]*アカウントが無い/,
+      /リポジトリが無い[\s\S]*頭が無い[\s\S]*URL が無い[\s\S]*アカウントが無い/u,
     );
     assert.throws(
       () => parseArgs(["--repo", REPO, "--queue-prefix", PREFIX], {}),
-      /Worker の URL が無い/,
+      /Worker の URL が無い/u,
     );
     assert.throws(() =>
       parseArgs(["--repo", REPO, "--queue-prefix", PREFIX, "--worker-url", " "], {}),
@@ -102,22 +102,22 @@ describe("parseArgs", () => {
 
   it("Cloudflare のアカウントが無い・形が違う・作り物の値なら止まる（wrangler.jsonc の値に向けない）", () => {
     const base = ["--repo", REPO, "--queue-prefix", PREFIX, "--worker-url", WORKER_URL];
-    assert.throws(() => parseArgs(base, {}), /アカウントが無い/);
-    assert.throws(() => parseArgs([...base, "--account-id", "abc"], {}), /16 進の 32 文字/);
+    assert.throws(() => parseArgs(base, {}), /アカウントが無い/u);
+    assert.throws(() => parseArgs([...base, "--account-id", "abc"], {}), /16 進の 32 文字/u);
     assert.throws(
       () => parseArgs([...base], { CLOUDFLARE_ACCOUNT_ID: "0".repeat(32) }),
-      /作り物の値/,
+      /作り物の値/u,
     );
   });
 
   it("形が違う・知らない引数なら止まる", () => {
     const base = ["--queue-prefix", PREFIX, "--worker-url", WORKER_URL];
-    assert.throws(() => parseArgs(["--repo", "no-slash", ...base], {}), /owner\/name/);
+    assert.throws(() => parseArgs(["--repo", "no-slash", ...base], {}), /owner\/name/u);
     assert.throws(() =>
       parseArgs(["--repo", REPO, "--queue-prefix", "Bad", "--worker-url", WORKER_URL], {}),
     );
-    assert.throws(() => parseArgs(["--repo", REPO, ...base, "--force"], {}), /知らない引数/);
-    assert.throws(() => parseArgs(["--repo"], {}), /知らない引数/);
+    assert.throws(() => parseArgs(["--repo", REPO, ...base, "--force"], {}), /知らない引数/u);
+    assert.throws(() => parseArgs(["--repo"], {}), /知らない引数/u);
   });
 });
 
@@ -133,7 +133,7 @@ describe("provision", () => {
       f.calls.map((x) => x.op),
       ["listQueues", "listLabels", "listWebhooks"],
     );
-    assert.match(c.text(), /dry-run/);
+    assert.match(c.text(), /dry-run/u);
   });
 
   it("--apply では、無いものだけを作り、あるものは作らない。ずれたラベルは直す", async () => {
@@ -203,7 +203,7 @@ describe("provision", () => {
     );
     assert.equal(code, 2);
     assert.deepEqual(f.writes(), []);
-    assert.match(c.text(), /人が直す/);
+    assert.match(c.text(), /人が直す/u);
   });
 
   it("--apply で Webhook を作るのに秘密の値が無ければ、Webhook だけ作らずに理由を出す", async () => {
@@ -214,7 +214,7 @@ describe("provision", () => {
     assert.equal(f.calls.filter((x) => x.op === "createWebhook").length, 0);
     assert.equal(f.calls.filter((x) => x.op === "createQueue").length, 4);
     assert.equal(f.calls.filter((x) => x.op === "createLabel").length, 7);
-    assert.match(c.text(), /Webhook は作らなかった: 環境変数 GITHUB_WEBHOOK_SECRET が無い/);
+    assert.match(c.text(), /Webhook は作らなかった: 環境変数 GITHUB_WEBHOOK_SECRET が無い/u);
   });
 
   it("作り物の秘密の値を渡しても、出力にその値が入らない", async () => {
@@ -265,7 +265,7 @@ describe("commandOps", () => {
       }
     }
     assert.equal(r.runs.length, 3);
-    assert.match(c.text(), new RegExp(`Cloudflare のアカウント: ${ACCOUNT}`));
+    assert.match(c.text(), new RegExp(`Cloudflare のアカウント: ${ACCOUNT}`, "u"));
   });
 
   it("キューを作る wrangler にも、アカウントを環境変数で渡す", async () => {
@@ -296,7 +296,7 @@ describe("commandOps", () => {
       commandOps(ACCOUNT, r.run).createWebhook(REPO, desired.webhook, SECRET),
       (e: Error) => {
         assert.ok(!e.message.includes(SECRET));
-        assert.match(e.message, /\*\*\*/);
+        assert.match(e.message, /\*\*\*/u);
         return true;
       },
     );
@@ -369,6 +369,6 @@ describe("parseQueueTable", () => {
     ].join("\n");
     assert.deepEqual(parseQueueTable(text), ["example-fire", "example-slack"]);
     assert.deepEqual(parseQueueTable(""), []);
-    assert.throws(() => parseQueueTable("│ id │ label │\n│ 1 │ x │"), /name の列が無い/);
+    assert.throws(() => parseQueueTable("│ id │ label │\n│ 1 │ x │"), /name の列が無い/u);
   });
 });

@@ -20,7 +20,7 @@ export type MigrationOverlap = {
   files: string[];
 };
 
-const NUMBERED = /^(\d{4})_.*\.sql$/;
+const NUMBERED = /^(\d{4})_.*\.sql$/u;
 
 export function migrationNumber(file: string): string | null {
   return NUMBERED.exec(file)?.[1] ?? null;

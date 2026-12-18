@@ -26,7 +26,7 @@ import { rejectJson } from "./rejection.ts";
 const SIGNAL_KEY_HEADER = "x-factory-signal-key";
 
 const encoder = new TextEncoder();
-const SIGNATURE = /^sha256=([0-9a-f]{64})$/;
+const SIGNATURE = /^sha256=([0-9a-f]{64})$/u;
 
 function hexToBytes(hex: string): Uint8Array {
   const bytes = new Uint8Array(hex.length / 2);

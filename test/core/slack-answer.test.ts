@@ -111,7 +111,7 @@ describe("answerView（入力欄の中身）", () => {
       ["q1:text"],
     );
     const section = JSON.stringify(blocks);
-    assert.match(section, /案 11/);
+    assert.match(section, /案 11/u);
   });
 
   it("75 字を超える選択肢は、ラジオボタンの文を 75 字に切る（値は順番のまま）", () => {
@@ -139,7 +139,7 @@ describe("answerView（入力欄の中身）", () => {
 
   it("問いの文の <・>・& は逃がす（メンションを効かせない）", () => {
     const text = JSON.stringify(blocksOf([{ number: 1, text: "<!channel> & co", choices: [] }]));
-    assert.match(text, /&lt;!channel&gt; &amp; co/);
+    assert.match(text, /&lt;!channel&gt; &amp; co/u);
   });
 });
 
@@ -261,8 +261,8 @@ describe("answerComment（答えのコメント）", () => {
       ]),
       null,
     );
-    assert.match(body, /### 答え\n> まとめて/);
-    assert.match(body, /### 1\.\n選んだもの: （1 番めの選択肢。/);
+    assert.match(body, /### 答え\n> まとめて/u);
+    assert.match(body, /### 1\.\n選んだもの: （1 番めの選択肢。/u);
   });
 });
 

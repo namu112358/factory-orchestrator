@@ -1,6 +1,6 @@
 import { isShadow } from "../director/contract.ts";
 
-const SHA = /^[0-9a-f]{4,40}$/;
+const SHA = /^[0-9a-f]{4,40}$/u;
 
 /** GIT_SHA は任意なので、生成した Env の型には無い */
 type HealthEnv = Pick<Env, "DIRECTOR_MODE"> & {
