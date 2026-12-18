@@ -7,12 +7,14 @@ import * as v from "valibot";
 import { intAtLeast, nonEmptyText, positiveInt, record } from "../../flow/core/schema.ts";
 import type { Question } from "./questions.ts";
 import {
+  actionKey,
   ANSWER_ACTION_ID,
   type AnswerValue,
   parseAnswerValue,
   readBlockActions,
   RESPONSE_URL,
   SLACK_ID,
+  type SlackContinue,
 } from "./slack-action.ts";
 import { escapeSlack, MAX_SECTION_TEXT } from "./slack.ts";
 
@@ -30,13 +32,16 @@ const MAX_COMMENT = 60_000;
 const CHOICE = "choice";
 const TEXT = "text";
 const FREE_BLOCK = "free:text";
+const HOLD = "hold";
 
-/** 押しを受けて入力欄を開くもの（trigger_id は 3 秒で切れる） */
+/** 押しを受けて入力欄を開くもの（trigger_id は 3 秒で切れる。`channel`・`ts` は押した DM） */
 export type AnswerPress = {
   user: string;
   value: AnswerValue;
   triggerId: string;
   responseUrl: string | null;
+  channel: string | null;
+  ts: string | null;
 };
 
 export function answerPress(payload: string | null): AnswerPress | null {
@@ -44,14 +49,27 @@ export function answerPress(payload: string | null): AnswerPress | null {
   const action = p?.actions.find((a) => a.action_id === ANSWER_ACTION_ID);
   const value = action?.value === undefined ? null : parseAnswerValue(action.value);
   if (p === null || value === null || p.trigger_id === undefined) return null;
-  return { user: p.user.id, value, triggerId: p.trigger_id, responseUrl: p.response_url ?? null };
+  return {
+    user: p.user.id,
+    value,
+    triggerId: p.trigger_id,
+    responseUrl: p.response_url ?? null,
+    channel: p.channel?.id ?? null,
+    ts: p.container?.message_ts ?? null,
+  };
 }
+
+const DM_CHANNEL = v.nullable(SLACK_ID);
+const DM_TS = v.nullable(nonEmptyText(64));
 
 const MetaSchema = record({
   issue: positiveInt,
   entry: nonEmptyText(200),
   comment: v.nullable(positiveInt),
   responseUrl: v.nullable(RESPONSE_URL),
+  // 配る前に開いた入力欄には無い
+  channel: v.optional(DM_CHANNEL, null),
+  ts: v.optional(DM_TS, null),
 });
 
 /** 入力欄の private_metadata（3,000 字まで。押した人には見えず、送りにそのまま返る） */
@@ -60,6 +78,8 @@ export type AnswerMeta = v.InferOutput<typeof MetaSchema>;
 export const answerMeta = (press: AnswerPress): AnswerMeta => ({
   ...press.value,
   responseUrl: press.responseUrl,
+  channel: press.channel,
+  ts: press.ts,
 });
 
 const plain = (text: string) => ({ type: "plain_text" as const, text });
@@ -128,13 +148,32 @@ function questionBlocks(q: Question): Block[] {
 }
 
 const NOTE =
-  "答えは Issue のコメントになります。needs:answer は外れません（続けさせるのは「答えた・続ける」のボタン）。";
+  "答えは Issue のコメントになり、needs:answer を外して続けさせます。答えを後で書き足すときは「まだ続けない」を選んでください。";
+
+const holdInput: Block = {
+  type: "input",
+  block_id: HOLD,
+  optional: true,
+  label: plain("続けるか"),
+  element: {
+    type: "checkboxes",
+    action_id: HOLD,
+    options: [
+      {
+        text: plain("まだ続けない"),
+        description: plain("コメントを書くだけにし、needs:answer を外さない"),
+        value: HOLD,
+      },
+    ],
+  },
+};
 
 function freeBlocks(): Block[] {
   return [
     { type: "context", elements: [mrkdwn(NOTE)] },
     { type: "section", text: plain("問いを読み取れなかったので、まとめて書いてください。") },
     textInput(FREE_BLOCK, "答え"),
+    holdInput,
   ];
 }
 
@@ -147,6 +186,7 @@ export function answerView(meta: AnswerMeta, questions: readonly Question[] | nu
   const blocks: Block[] = [
     { type: "context", elements: [mrkdwn(NOTE)] },
     ...questions.flatMap(questionBlocks),
+    holdInput,
   ];
   return modal(meta, blocks.length <= MAX_VIEW_BLOCKS ? blocks : freeBlocks(), true);
 }
@@ -154,6 +194,7 @@ export function answerView(meta: AnswerMeta, questions: readonly Question[] | nu
 const StateValueSchema = v.object({
   value: v.optional(v.nullable(v.string())),
   selected_option: v.optional(v.nullable(v.object({ value: v.string() }))),
+  selected_options: v.optional(v.nullable(v.array(v.object({ value: v.string() })))),
 });
 
 const ViewSubmissionSchema = v.object({
@@ -179,13 +220,14 @@ const AnswerSchema = record({
 
 type Answer = v.InferOutput<typeof AnswerSchema>;
 
-/** firstBlock: 入力欄の誤りを出す欄（送った後に断るとき） */
+/** firstBlock: 入力欄の誤りを出す欄（送った後に断るとき）。hold: 「まだ続けない」を選んだ */
 export type Submission = {
   user: string;
   viewId: string;
   meta: AnswerMeta;
   answers: Answer[];
   firstBlock: string;
+  hold: boolean;
 };
 
 /** 入力欄の誤りとして、閉じずに出す文（block_id → 文） */
@@ -260,7 +302,10 @@ export function readSubmission(payload: string | null): Submission | SubmissionE
       },
     };
   }
-  return { user: user.id, viewId: view.id, meta: meta.output, answers, firstBlock: first };
+  const hold = (view.state.values[HOLD]?.[HOLD]?.selected_options ?? []).some(
+    (o) => o.value === HOLD,
+  );
+  return { user: user.id, viewId: view.id, meta: meta.output, answers, firstBlock: first, hold };
 }
 
 const SlackAnswerSchema = record({
@@ -273,6 +318,10 @@ const SlackAnswerSchema = record({
   login: nonEmptyText(100),
   responseUrl: v.nullable(RESPONSE_URL),
   answers: v.pipe(v.array(AnswerSchema), v.minLength(1)),
+  // 配る前に積んだ件には無い（無ければ外さない。前と同じ）
+  release: v.optional(v.boolean()),
+  channel: v.optional(DM_CHANNEL),
+  ts: v.optional(DM_TS),
 });
 
 /** GITHUB_SYNC_QUEUE に積む「答える」の送り */
@@ -296,6 +345,26 @@ export function slackAnswer(s: Submission, login: string): SlackAnswer {
     login,
     responseUrl: s.meta.responseUrl,
     answers: s.answers,
+    release: !s.hold,
+    channel: s.meta.channel,
+    ts: s.meta.ts,
+  };
+}
+
+/**
+ * 答えを書けた後に、needs:answer を外す「答えた・続ける」の押しとして積むもの。鍵は DM の「答えた・続ける」と同じなので、
+ * 同じ送りが 2 回届いても・後で DM のボタンを押しても、外すのは 1 回
+ */
+export function continueOfAnswer(a: SlackAnswer): SlackContinue {
+  const value = { issue: a.issue, entry: a.entry, wait: "answer" as const };
+  return {
+    kind: "slack-continue",
+    ...value,
+    key: actionKey(value),
+    user: a.user,
+    responseUrl: a.responseUrl,
+    channel: a.channel ?? null,
+    ts: a.ts ?? null,
   };
 }
 
@@ -337,6 +406,9 @@ export function answerComment(a: SlackAnswer, questions: readonly Question[] | n
 export const ANSWER_TEXT = {
   written:
     "答えを Issue のコメントに書きました。続けさせるときは「答えた・続ける」を押してください。",
+  continued: "答えを Issue のコメントに書き、needs:answer を外すよう頼みました。",
+  "cannot-continue":
+    "答えを Issue のコメントに書きましたが、needs:answer を外すよう頼めませんでした。「答えた・続ける」を押してください。",
   "cannot-open": "入力欄を開けませんでした。少し待ってから押し直すか、GitHub で答えてください。",
   "unknown-user":
     "あなたの Slack のアカウントが、GitHub のログイン名に結ばれていません（SLACK_USERS）。",

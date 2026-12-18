@@ -6,13 +6,18 @@ import { createExecutionContext, createMessageBatch, getQueueResult } from "clou
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { GITHUB_SYNC_QUEUE_NAME, handleGithubSyncBatch } from "../../src/dispatch/dispatch.ts";
+import { GITHUB_SYNC_QUEUE_NAME } from "../../src/dispatch/dispatch.ts";
+import { handleGithubSyncBatch } from "../../src/dispatch/github-sync.ts";
 import { promiseOf } from "../../src/flow/core/promise.ts";
 import { rejectJson } from "../../src/ingest/rejection.ts";
 import { questionMark } from "../../src/slack/core/questions.ts";
 import { ANSWER_ACTION_ID } from "../../src/slack/core/slack-action.ts";
 import { ANSWER_CALLBACK_ID, type SlackAnswer } from "../../src/slack/core/slack-answer.ts";
-import { handleSlackPress, handleSlackRequest } from "../../src/slack/slack-action.ts";
+import {
+  handleSlackPress,
+  handleSlackRequest,
+  SLACK_UPDATE_URL,
+} from "../../src/slack/slack-action.ts";
 import { SLACK_VIEWS_OPEN_URL, SLACK_VIEWS_UPDATE_URL } from "../../src/slack/slack-answer.ts";
 import type { SlackActionEnv } from "../../src/slack/slack-edge.ts";
 import { FakeGithub } from "./support/fake-github.ts";
@@ -22,6 +27,8 @@ const NOW = 1_800_000_000_000;
 const USERS = JSON.stringify({ alice: "U0AAAAAAA", bob: "U0BBBBBBB" });
 const RESPONSE_URL = "https://hooks.slack.com/actions/T0/1/test";
 const LONG = "長".repeat(80);
+const REPO = "test-owner/test-repo";
+const DM = { channel: "D0AAAAAAA", ts: "1.000100" };
 
 const QUESTIONS = [
   questionMark(1),
@@ -34,7 +41,10 @@ const QUESTIONS = [
 ].join("\n");
 
 beforeEach(async () => {
-  await env.DB.prepare("DELETE FROM slack_actions").run();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM slack_actions"),
+    env.DB.prepare("DELETE FROM slack_notices"),
+  ]);
 });
 
 type View = { blocks: { type: string; block_id?: string }[]; private_metadata: string };
@@ -45,6 +55,7 @@ class World {
   replies: { text: string }[] = [];
   opened: { trigger_id: string; view: View }[] = [];
   updated: { view_id: string; view: View }[] = [];
+  dmUpdates: { channel: string; ts: string; text: string }[] = [];
 
   constructor() {
     this.github.issueComments.set(99, { issue: 7, body: QUESTIONS });
@@ -61,6 +72,10 @@ class World {
       if (url === SLACK_VIEWS_OPEN_URL) {
         this.opened.push(body());
         return Response.json({ ok: true, view: { id: "V0AAAAAAA", hash: "h1" } });
+      }
+      if (url === SLACK_UPDATE_URL) {
+        this.dmUpdates.push(body());
+        return Response.json({ ok: true });
       }
       if (url === SLACK_VIEWS_UPDATE_URL) {
         this.updated.push(body());
@@ -80,6 +95,10 @@ class World {
 
   get posted(): string[] {
     return this.github.comments.get(7) ?? [];
+  }
+
+  get deletes() {
+    return this.github.writes.filter((w) => w.method === "DELETE");
   }
 }
 
@@ -145,6 +164,8 @@ const pressPayload = (user = "U0AAAAAAA", comment: number | null = 99) =>
     ],
     trigger_id: "1.2.trigger",
     response_url: RESPONSE_URL,
+    channel: { id: DM.channel },
+    container: { message_ts: DM.ts },
   });
 
 const inputIds = (view: View | undefined) =>
@@ -159,6 +180,7 @@ describe("受け口: 「答える」で入力欄を開く", () => {
     expect(world.opened).toHaveLength(1);
     expect(world.opened[0]?.trigger_id).toBe("1.2.trigger");
     expect(inputIds(world.opened[0]?.view)).toEqual([]);
+    expect(JSON.parse(world.opened[0]?.view.private_metadata ?? "")).toMatchObject(DM);
     expect(world.updated).toHaveLength(1);
     expect(world.updated[0]?.view_id).toBe("V0AAAAAAA");
     expect(inputIds(world.updated[0]?.view)).toEqual([
@@ -166,6 +188,7 @@ describe("受け口: 「答える」で入力欄を開く", () => {
       "q1:text",
       "q2:text",
       "q3:text",
+      "hold",
     ]);
     expect(JSON.stringify(world.updated[0]?.view)).not.toContain(LONG);
     expect(world.github.writes).toEqual([]);
@@ -175,7 +198,7 @@ describe("受け口: 「答える」で入力欄を開く", () => {
     for (const comment of [null, 404]) {
       const world = new World();
       await post(world, pressPayload("U0AAAAAAA", comment));
-      expect(inputIds(world.updated[0]?.view)).toEqual(["free:text"]);
+      expect(inputIds(world.updated[0]?.view)).toEqual(["free:text", "hold"]);
     }
   });
 
@@ -199,6 +222,7 @@ const submitPayload = (values: Record<string, Record<string, unknown>>, user = "
         entry: "entry-7",
         comment: 99,
         responseUrl: RESPONSE_URL,
+        ...DM,
       }),
       state: { values },
     },
@@ -208,6 +232,7 @@ const radio = (value: string) => ({
   choice: { type: "radio_buttons", selected_option: { value } },
 });
 const text = (value: string | null) => ({ text: { type: "plain_text_input", value } });
+const hold = { hold: { hold: { type: "checkboxes", selected_options: [{ value: "hold" }] } } };
 
 describe("受け口: 入力欄の送り", () => {
   it("何も答えていない送りは、積まずに入力欄の誤りとして返す", async () => {
@@ -242,8 +267,16 @@ describe("受け口: 入力欄の送り", () => {
           { number: 1, choice: 1, text: null },
           { number: 2, choice: null, text: "書いた" },
         ],
+        release: true,
+        ...DM,
       },
     ]);
+  });
+
+  it("「まだ続けない」を選んだ送りは、外さない件として積む", async () => {
+    const world = new World();
+    const { sent } = await post(world, submitPayload({ "q2:text": text("途中"), ...hold }));
+    expect(sent).toEqual([expect.objectContaining({ release: false })]);
   });
 });
 
@@ -251,22 +284,42 @@ type Director = { isHumanEntry(issue: number, id: string): Promise<boolean> };
 const current: Director = { isHumanEntry: () => Promise.resolve(true) };
 
 let seq = 0;
-async function deliver(world: World, bodies: SlackAnswer[], director: Director = current) {
+/** sent: 受け手が同じキューに積んだ件（needs:answer を外す件） */
+async function deliver(world: World, bodies: unknown[], director: Director = current) {
   const batch = createMessageBatch(
     GITHUB_SYNC_QUEUE_NAME,
     bodies.map((body) => ({ id: `ans-${++seq}`, timestamp: new Date(), body, attempts: 1 })),
   );
   const ctx = createExecutionContext();
-  const workerEnv = slackEnv() as unknown as Env;
+  const sent: unknown[] = [];
+  const workerEnv = slackEnv(sent) as unknown as Env;
   const deps = { fetch: world.fetch, now: () => NOW };
   await handleGithubSyncBatch(batch, workerEnv, {
     ...deps,
     slackPress: (message) => handleSlackPress(message, workerEnv, { ...deps, director }),
   });
-  return getQueueResult(batch, ctx);
+  return Object.assign(await getQueueResult(batch, ctx), { sent });
 }
 
-const item = (answers: SlackAnswer["answers"]): SlackAnswer => ({
+/** 積まれた件も、キューが空になるまで受ける */
+async function deliverAll(world: World, bodies: unknown[], director: Director = current) {
+  let queue = bodies;
+  for (let round = 0; queue.length > 0 && round < 5; round++) {
+    queue = (await deliver(world, queue, director)).sent;
+  }
+  expect(queue).toEqual([]);
+}
+
+async function sentDm() {
+  await env.DB.prepare(
+    `INSERT INTO slack_notices (repository, id, kind, issue, result, attempts, at, channel, ts)
+     VALUES (?, 'entry-7:U0AAAAAAA', 'dm', 7, 'sent', 1, ?, ?, ?)`,
+  )
+    .bind(REPO, NOW, DM.channel, DM.ts)
+    .run();
+}
+
+const item = (answers: SlackAnswer["answers"], release?: boolean): SlackAnswer => ({
   kind: "slack-answer",
   issue: 7,
   entry: "entry-7",
@@ -276,10 +329,11 @@ const item = (answers: SlackAnswer["answers"]): SlackAnswer => ({
   login: "alice",
   responseUrl: RESPONSE_URL,
   answers,
+  ...(release === undefined ? {} : { release, ...DM }),
 });
 
 describe("受け手: 答えを Issue のコメントに書く", () => {
-  it("選択肢だけ・自由記述だけの答えが、問いの番号と切る前の選択肢の文と一緒に入り、needs:answer は外れない", async () => {
+  it("選択肢だけ・自由記述だけの答えが、問いの番号と切る前の選択肢の文と一緒に入る（release の無い件は外さない）", async () => {
     const world = new World();
     const result = await deliver(world, [
       item([
@@ -287,6 +341,7 @@ describe("受け手: 答えを Issue のコメントに書く", () => {
         { number: 2, choice: null, text: "書いただけ" },
       ]),
     ]);
+    expect(result.sent).toEqual([]);
     expect(result.explicitAcks).toHaveLength(1);
     expect(world.posted).toHaveLength(1);
     const [body] = world.posted;
@@ -320,6 +375,66 @@ describe("受け手: 答えを Issue のコメントに書く", () => {
     expect(result.explicitAcks).toHaveLength(1);
     expect(world.github.writes).toEqual([]);
     expect(world.replies).toEqual([expect.objectContaining({ response_type: "ephemeral" })]);
+  });
+
+  it("チェックなしの送りは、コメントの後に needs:answer を外し、元の DM のボタンを消す", async () => {
+    const world = new World();
+    await sentDm();
+    await deliverAll(world, [item([{ number: 2, choice: null, text: "続けて" }], true)]);
+    expect(world.posted).toHaveLength(1);
+    expect(world.github.labelsOf(7)).toEqual(["status:in-progress"]);
+    expect(world.deletes).toEqual([
+      { method: "DELETE", path: `/repos/${REPO}/issues/7/labels/needs:answer` },
+    ]);
+    expect(world.dmUpdates).toEqual([
+      expect.objectContaining({ ...DM, text: expect.stringContaining("needs:answer を外し") }),
+    ]);
+    expect(JSON.stringify(world.dmUpdates)).not.toContain("actions");
+  });
+
+  it("チェックを入れた送りは、コメントだけで、needs:answer も DM のボタンも残る", async () => {
+    const world = new World();
+    await sentDm();
+    await deliverAll(world, [item([{ number: 2, choice: null, text: "途中" }], false)]);
+    expect(world.posted).toHaveLength(1);
+    expect(world.github.labelsOf(7)).toContain("needs:answer");
+    expect(world.deletes).toEqual([]);
+    expect(world.dmUpdates).toEqual([]);
+  });
+
+  it("コメントを書けなかったとき（受け直し・あきらめ）は、ラベルを外さない", async () => {
+    for (const status of [502, 422]) {
+      await env.DB.prepare("DELETE FROM slack_actions").run();
+      const world = new World();
+      world.github.failNext = { count: 1, status };
+      const result = await deliver(world, [item([{ number: 2, choice: null, text: "x" }], true)]);
+      expect(result.sent).toEqual([]);
+      expect(world.posted).toEqual([]);
+      expect(world.deletes).toEqual([]);
+      expect(world.github.labelsOf(7)).toContain("needs:answer");
+    }
+  });
+
+  it("チェックなしの同じ送りが 2 回届いても、コメントは 1 つ、ラベルの外しも 1 回", async () => {
+    const world = new World();
+    const one = item([{ number: 2, choice: null, text: "一度だけ" }], true);
+    await deliverAll(world, [one, one]);
+    await deliverAll(world, [one]);
+    expect(world.posted).toHaveLength(1);
+    expect(world.deletes).toHaveLength(1);
+  });
+
+  it("外す段で受け直しても、コメントは 1 つのまま、受け直しで外れる", async () => {
+    const world = new World();
+    const first = await deliver(world, [item([{ number: 2, choice: null, text: "一度" }], true)]);
+    expect(world.posted).toHaveLength(1);
+    world.github.failNext = { count: 1, status: 502 };
+    const retried = await deliver(world, first.sent);
+    expect(retried.retryMessages).toHaveLength(1);
+    expect(world.github.labelsOf(7)).toContain("needs:answer");
+    await deliverAll(world, first.sent);
+    expect(world.github.labelsOf(7)).toEqual(["status:in-progress"]);
+    expect(world.posted).toHaveLength(1);
   });
 
   it("書けずに受け直すときは鍵を戻し、次の受けで書ける", async () => {

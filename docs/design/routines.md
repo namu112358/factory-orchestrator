@@ -4,7 +4,7 @@
 
 設定が何も無いとき（今の PoC）は、みな今の 1 つの口（`ROUTINE_FIRE_URL`・`ROUTINE_FIRE_TOKEN`）で起動し、枠は人ごとに作業中 3 件です。
 
-判定は `src/flow/core/person.ts`（持ち主）・`src/dispatch/core/ports.ts`（口と枠の設定）・`src/director/core/gate.ts`（関門）にあります。core は環境変数を読みません。Worker の `src/dispatch/ports.ts` が環境変数を読み、指揮（`src/director/director.ts`）と起動の受け手（`src/dispatch/dispatch.ts`）に渡します。
+判定は `src/flow/core/person.ts`（持ち主）・`src/dispatch/core/ports.ts`（口と枠の設定）・`src/director/core/gate.ts`（関門）にあります。core は環境変数を読みません。Worker の `src/dispatch/ports.ts` が環境変数を読み、指揮（`src/director/director.ts`）と起動の受け手（`src/dispatch/fire.ts`）に渡します。
 
 ## 回の持ち主の決め方
 

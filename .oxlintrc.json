@@ -298,18 +298,6 @@
       }
     },
     {
-      "files": ["src/dispatch/dispatch.ts"],
-      "rules": {
-        "max-lines": ["error", { "max": 700, "skipBlankLines": true, "skipComments": true }],
-        "max-lines-per-function": [
-          "error",
-          { "max": 85, "skipBlankLines": true, "skipComments": true }
-        ],
-        "complexity": ["error", { "max": 17 }],
-        "max-params": ["error", { "max": 5 }]
-      }
-    },
-    {
       "files": ["src/ingest/forward.ts"],
       "rules": {
         "complexity": ["error", { "max": 18 }],
@@ -376,16 +364,6 @@
         "max-lines-per-function": [
           "error",
           { "max": 200, "skipBlankLines": true, "skipComments": true }
-        ]
-      }
-    },
-    {
-      "files": ["test/core/plan.test.ts"],
-      "rules": {
-        "max-lines": ["error", { "max": 1150, "skipBlankLines": true, "skipComments": true }],
-        "max-lines-per-function": [
-          "error",
-          { "max": 295, "skipBlankLines": true, "skipComments": true }
         ]
       }
     },
@@ -494,11 +472,6 @@
     {
       "files": ["test/worker/plan-engine.test.ts"],
       "rules": {
-        "max-lines": ["error", { "max": 1450, "skipBlankLines": true, "skipComments": true }],
-        "max-lines-per-function": [
-          "error",
-          { "max": 340, "skipBlankLines": true, "skipComments": true }
-        ],
         "max-params": ["error", { "max": 5 }]
       }
     },
@@ -517,14 +490,20 @@
       }
     },
     {
-      "files": ["test/worker/queries.test.ts"],
+      "files": ["test/worker/support/queries.ts", "test/worker/launch-queries.test.ts"],
+      "rules": { "max-params": ["error", { "max": 5 }] }
+    },
+    {
+      "files": ["test/worker/plan-queries.test.ts"],
+      "rules": { "max-params": ["error", { "max": 7 }] }
+    },
+    {
+      "files": ["test/worker/shadow-writes-queries.test.ts"],
       "rules": {
-        "max-lines": ["error", { "max": 1200, "skipBlankLines": true, "skipComments": true }],
         "max-lines-per-function": [
           "error",
           { "max": 170, "skipBlankLines": true, "skipComments": true }
-        ],
-        "max-params": ["error", { "max": 7 }]
+        ]
       }
     },
     {

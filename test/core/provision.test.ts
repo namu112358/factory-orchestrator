@@ -43,8 +43,8 @@ const FULL: Current = {
 const EMPTY: Current = { queues: [], labels: [], webhooks: [] };
 
 describe("desiredSet", () => {
-  it("キュー 4 つ・ラベル 7 つ・Webhook 1 つ", () => {
-    assert.equal(desired.queues.length, 4);
+  it("キュー 3 つ・ラベル 7 つ・Webhook 1 つ", () => {
+    assert.equal(desired.queues.length, 3);
     assert.equal(desired.labels.length, 7);
     assert.deepEqual(
       desired.queues,
@@ -54,7 +54,7 @@ describe("desiredSet", () => {
     for (const q of desired.queues) assert.notEqual(queueKind(q), null, q);
     assert.deepEqual(
       new Set(desired.queues.map(queueKind)),
-      new Set(["fire", "github-sync", "slack", "axiom"]),
+      new Set(["fire", "github-sync", "slack"]),
     );
   });
 
@@ -100,7 +100,7 @@ describe("diffProvision", () => {
     );
     assert.deepEqual(d.labels.fix, []);
     assert.equal(d.webhook.state, "create");
-    assert.equal(pendingCount(d), 4 + 7 + 1);
+    assert.equal(pendingCount(d), 3 + 7 + 1);
   });
 
   it("全部ある: 作る・直すものはない", () => {
@@ -118,7 +118,7 @@ describe("diffProvision", () => {
       labels: [...allLabels().slice(0, 3), { name: "bug", color: "d73a4a", description: null }],
       webhooks: [goodHook({ id: 5, url: "https://other.example.test/github" })],
     });
-    assert.deepEqual(d.queues.create, [`${PREFIX}-github-sync`, `${PREFIX}-axiom`]);
+    assert.deepEqual(d.queues.create, [`${PREFIX}-github-sync`]);
     assert.deepEqual(d.queues.ok, [`${PREFIX}-fire`, `${PREFIX}-slack`]);
     assert.deepEqual(
       d.labels.create.map((l) => l.name),

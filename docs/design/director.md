@@ -117,7 +117,7 @@ Routine が動いている間に人が止めたら（`needs:*` を付けた・`i
 - 直しの回数・上限（`MAX_FIXES`。超えたら人待ち `fix-limit`）・同じ頭の commit に直しを 2 度頼まない・直しが失敗したときの人待ちは、チェックが落ちたときの直しと同じです（`plan.ts` の `failed` に衝突を足しただけ。場面ごとの枝は足していない）。直しが送らずに終え、同じ頭のまま衝突していれば、レビュー待ちのまま外の番の期限で人待ち（期限切れ）になります。
 - 人が進めている PR（係の回が無い・`implement:interactive`）では、今までどおり起動せず、人待ちにもしません。
 - 衝突した PR では、係は土台を取り込みません（直しの回が解く）。列から外れた PR の取り込みは、下の Issue #460 の節。
-- テストは `test/core/plan-237.test.ts` と `test/worker/plan-engine.test.ts`（「土台と衝突した係の PR」）にあります。
+- テストは `test/core/plan-237.test.ts` と `test/worker/plan-engine-pulls.test.ts`（「土台と衝突した係の PR」）にあります。
 
 ### 閉じて開き直した係の PR（Issue #225）
 
@@ -131,7 +131,7 @@ Routine が動いている間に人が止めたら（`needs:*` を付けた・`i
 - **人が列に戻す手順**: PR のブランチに土台の最新を取り込む（GitHub の「Update branch」など）か、空でない commit を積みます。頭が替わると係が人待ちを解き、新しい頭でチェックが通れば Approve 待ちに戻り、Mergify が列に入れ直します。人がすることは `src/flow/core/flow.json` の `waits` の `reopened` にあります。
 - **しないこと**: 開き直した PR では、係は土台を取り込まず・commit も積みません（人が閉じた意図を尊ぶ）。`pull_request` の `reopened` の Webhook は、見直しの合図にするだけで、番の出来事には直しません。
 - **枠（関門）**: レビュー待ち（枠を使う）の PR を閉じると人待ち `pr-closed` になり、枠が空いて待ちの Issue が始まることがあります。その後で PR を開き直すと、PR は関門を通らずにレビュー待ちに戻り、作業中が枠の数を 1 つ超えることがあります。**開き直した PR は関門に通さず、超えたままにします。** 関門は Routine を新しく起動するかを決めるもので、もう開いている PR を待たせても、人のレビューやチェックは止まらず、意味が薄いからです。超えている間は、枠が上限を下回るまで、待ちの Issue を新しく起動しません（直しの回も関門の候補なので、同じに待ちます）。
-- テストは `test/core/plan-225.test.ts`・`test/core/observe.test.ts`・`test/core/slack.test.ts` と `test/worker/plan-engine.test.ts`（「閉じて開き直した係の PR」）にあります。
+- テストは `test/core/plan-225.test.ts`・`test/core/observe.test.ts`・`test/core/slack.test.ts` と `test/worker/plan-engine-pulls.test.ts`（「閉じて開き直した係の PR」）にあります。
 
 ### Approve 待ちで止まった係の PR（Issue #270）
 
@@ -171,7 +171,7 @@ Routine が動いている間に人が止めたら（`needs:*` を付けた・`i
 - 理由のラベルを書かない人待ち（人が止めた・足りないもの）と人が進めているは、台帳にこの仕事のまとまりの回があれば、係が作業中に書いた `status:in-progress` を外す。台帳に回が無ければ、人が付けたものとして触らない。
 - 係の回が作った PR がマージされ、Issue が開いたままなら、まず人待ち `pr-merged`（`needs:help`）に入れて人に知らせる（Issue #310。起動しない・`status:ready` と `status:in-progress` を外す・Issue は閉じない・台帳のまとまりは閉じない。係は自分では解かない）。人が Issue を閉じたら終わり。人が `needs:help` を外したら解き、同じ回・頭の commit では出し直さず、仕事のまとまりを終える。人がすることは `src/flow/core/flow.json` の `waits` の `pr-merged`、テストは `test/core/plan-310.test.ts`。`status:ready` を外し終えたとき（ラベルの写しを書き終えたとき。`src/director/core/plan-ledger.ts` の `readyCleared`。Issue #155）か、外れたのを見た見直しで台帳のまとまりを閉じ、人が着手の合図を付け直したら新しいまとまりとして始める（外し終えた後に付け直した `status:ready` は、もう一度外さない）。
 - Issue が閉じたら（終わり）、`status:ready`・`refine` と一緒に `implement:auto`・`implement:interactive` も外す（閉じた Issue に進め方のラベルを残さない。開き直したら、人が合図を付け直す。Issue #155）。
-- 形と表は上の「状態の名前とラベル・ステータス」、テストは `test/core/plan-147.test.ts` と `test/worker/plan-engine.test.ts` にあります。
+- 形と表は上の「状態の名前とラベル・ステータス」、テストは `test/core/plan-147.test.ts` と `test/worker/plan-engine-pulls.test.ts` にあります。
 
 ### 毎時の突き合わせ
 
@@ -223,7 +223,7 @@ curl -H "Authorization: Bearer $STATE_READ_KEY" https://<worker>/board > board.h
 
 - **REST: 開いた PR が無ければ 2 回、あれば 4 回。開いた PR の頭の commit で CI のチェックが 1 つも無いとき（変更を求めるレビューが無い）は 5 回。CI と Pullfrog の合否が通ったときは、衝突を読む 1 回と、衝突していなければ PR の出来事を読む 1 回（Issue #225）を足して 6 回（出来事が 100 件を超えれば 7 回）。**
 - 書き手の権限は、レビューを読んだ後、頭の commit への「変更を求める」・Approve のうち、author_association が `REVIEW_WRITERS` でなく Pullfrog でもない人だけを聞きます（`src/github/core/observe.ts` の `reviewersToAsk`）。指揮の覚え（`reviewer_permissions`。受け口と共有）があれば聞かず、聞けた答えを覚えます。権限がある人のレビューは数え、無い・聞けない人は数えません。GitHub に聞いた回数だけ、見直しの読む回数に足します（Issue #216）。
-- 土台との衝突は、PR の一覧の答え（`pull-request-simple`）に入っていないので、一覧と同じ答えからは取れません（Issue #237 を書いたときの見込みと違う）。そのため、衝突が決め手になりうるときだけ、PR 1 つの答えを 1 回足して読みます（`src/github/core/observe.ts` の `needsConflictRead`）。読むのは、(1) CI と Pullfrog の合否が通ったとき（読まなければ Approve 待ち）と、(2) 頭の commit に CI のチェックが 1 つも無いとき（土台と衝突した PR では GitHub Actions が CI を起動しないので、読まなければレビュー待ちのまま止まり、実装の枠をふさぐ）です。CI が流れている途中・落ちた・取り消し・承認待ち・Pullfrog が落ちた・変更を求めるレビューがあるときは読みません（4 回のまま。`test/worker/plan-engine.test.ts` の「読む回数」）。Approve 待ちの Issue と CI の無いレビュー待ちの Issue は出来事が少なく、毎時の突き合わせで 1 時間に 1 回ほど見直すので、増えるのはその Issue 1 本につき 1 時間に 1 回ほど（と、PR を開いてから CI が始まるまでの見直し）です。
+- 土台との衝突は、PR の一覧の答え（`pull-request-simple`）に入っていないので、一覧と同じ答えからは取れません（Issue #237 を書いたときの見込みと違う）。そのため、衝突が決め手になりうるときだけ、PR 1 つの答えを 1 回足して読みます（`src/github/core/observe.ts` の `needsConflictRead`）。読むのは、(1) CI と Pullfrog の合否が通ったとき（読まなければ Approve 待ち）と、(2) 頭の commit に CI のチェックが 1 つも無いとき（土台と衝突した PR では GitHub Actions が CI を起動しないので、読まなければレビュー待ちのまま止まり、実装の枠をふさぐ）です。CI が流れている途中・落ちた・取り消し・承認待ち・Pullfrog が落ちた・変更を求めるレビューがあるときは読みません（4 回のまま。`test/worker/plan-engine-pulls.test.ts` の「読む回数」）。Approve 待ちの Issue と CI の無いレビュー待ちの Issue は出来事が少なく、毎時の突き合わせで 1 時間に 1 回ほど見直すので、増えるのはその Issue 1 本につき 1 時間に 1 回ほど（と、PR を開いてから CI が始まるまでの見直し）です。
 - ステータスとフィールドは、Issue を読む 1 回の答え（`status`・`issue_field_values`）に入っていて、回数は増えません。開いている Issue の一覧（`GET /issues?state=open`）の行にも `status` が入っていることを確かめました。
 - PR は `head={owner}:{branch}` で絞って読みます（更新の新しい順の一覧は、100 件の外に出た PR を「無い」と読むため）。ブランチの名前は、設定の形（`docs/design/naming.md`）に Issue の番号を入れたもの。`{login}` を含む形は、回の持ち主と担当者ごとに作ります。係が知っている作り直しのブランチ（`-r<n>`）も読むので、その分だけ増えます。
 - **GraphQL なら 1 回にできる見込み**: `repository { issue(number:) { state closedAt labels assignees } pullRequests(headRefName:, last:) { isDraft headRefOid mergedAt closedAt reviews { … } commits(last:1) { … checkSuites { … checkRuns { … } } } } }` を 1 つの問い合わせにまとめられます。ただし、Issue のステータスとフィールドを GraphQL で読めるかは確かめていません（この環境では GraphQL を呼べないため）。

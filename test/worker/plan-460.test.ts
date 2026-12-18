@@ -9,7 +9,8 @@ import { createExecutionContext, createMessageBatch, getQueueResult } from "clou
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { UpdateBranchRequest } from "../../src/dispatch/core/update-branch.ts";
-import { GITHUB_SYNC_QUEUE_NAME, handleGithubSyncBatch } from "../../src/dispatch/dispatch.ts";
+import { GITHUB_SYNC_QUEUE_NAME } from "../../src/dispatch/dispatch.ts";
+import { handleGithubSyncBatch } from "../../src/dispatch/github-sync.ts";
 import {
   MERGE_QUEUE_CHECK,
   PULLFROG_APP_SLUG,

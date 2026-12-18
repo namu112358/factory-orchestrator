@@ -259,7 +259,7 @@ async function handleSlackContinue(
 
 /**
  * GITHUB_SYNC_QUEUE に積まれた Slack の押し（「続ける」「答える」）を受けたら true。
- * src/index.ts が GitHub への写しの受け手（src/dispatch/dispatch.ts）に渡す（dispatch は slack を読めない）
+ * src/index.ts が GitHub への写しの受け手（src/dispatch/github-sync.ts）に渡す（dispatch は slack を読めない）
  */
 export async function handleSlackPress(
   message: Message<unknown>,

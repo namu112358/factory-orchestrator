@@ -1,0 +1,31 @@
+import type { BeginFire, BeginLabel, FireOutcome, FireResult } from "../director/contract.ts";
+import type { FireRequest, LabelSync, ReadyRequest } from "./core/dispatch.ts";
+
+/** 起動の受け手が指揮に聞く口（テストで、別の名前の指揮に差し替える） */
+export type FireDirector = {
+  beginFire(request: FireRequest): Promise<BeginFire>;
+  dropFire(request: FireRequest): Promise<void>;
+  fireResult(request: FireRequest, result: FireResult): Promise<FireOutcome>;
+};
+
+/**
+ * 写しの受け手が指揮に聞く口（テストで、別の名前の指揮に差し替える）。
+ * endLabel の gaveUp: 写しをあきらめた（`GET /state` に出す）。
+ * readyFailed: PR を Ready にするのをあきらめた（人待ちにする）
+ */
+export type LabelDirector = {
+  beginLabel(sync: LabelSync): Promise<BeginLabel>;
+  endLabel(sync: LabelSync, written: boolean, gaveUp?: boolean): Promise<void>;
+  readyFailed(request: ReadyRequest): Promise<void>;
+};
+
+/** 受け手が外に出るときに使うもの（テストで、偽の `/fire`・偽の GitHub に差し替える） */
+export type Deps = {
+  fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+  now: () => number;
+};
+
+export const defaultDeps = (): Deps => ({
+  fetch: (input, init) => fetch(input, init),
+  now: Date.now,
+});

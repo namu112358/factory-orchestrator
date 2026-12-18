@@ -6,7 +6,7 @@ import { handOver } from "../ingest/forward.ts";
 import { checkKey } from "../ingest/ingest.ts";
 import { rejectJson } from "../ingest/rejection.ts";
 import { repositoryOf } from "../repository/repository.ts";
-import { type AxiomEnv, enqueueAxiom, type SessionLookup } from "./axiom.ts";
+import { type AxiomEnv, type SessionLookup, sendAxiom } from "./axiom.ts";
 import type { SessionRun } from "./core/axiom.ts";
 import {
   fingerprint,
@@ -24,6 +24,14 @@ import {
 
 /** OTLP_KEY は任意の秘密の値なので、生成した Env の型には無い（無ければすべて断る） */
 export type OtlpEnv = AxiomEnv & { OTLP_KEY?: string };
+
+/** 答えを返した後に回す口（Worker の ctx）。無ければ（テスト）、待ってから答える */
+type Later = { waitUntil(promise: Promise<unknown>): void };
+
+async function afterAnswer(later: Later | undefined, work: Promise<void>): Promise<void> {
+  if (later) later.waitUntil(work);
+  else await work;
+}
 
 /** バイト */
 export const MAX_OTLP_BODY = 1024 * 1024;
@@ -224,7 +232,11 @@ async function metricStatement(
  * 受け箱に入れ（毎時の Cron が渡し直す）、503 を返す（OTLP の送り手が送り直す。記録は重複として捨てる）。
  * D1 に書けなければ記録を落とし、heartbeat だけを渡す。
  */
-export async function handleOtlpLogs(request: Request, env: OtlpEnv): Promise<Response> {
+export async function handleOtlpLogs(
+  request: Request,
+  env: OtlpEnv,
+  later?: Later,
+): Promise<Response> {
   const read = await readOtlp(request, env);
   if ("response" in read) return read.response;
   const receivedAt = Date.now();
@@ -247,8 +259,8 @@ export async function handleOtlpLogs(request: Request, env: OtlpEnv): Promise<Re
     if (column === "run") statements.push(...sessionIds.map((id) => sessionStatement(env, id)));
     await runInBatches(env, statements);
   });
-  // Axiom へ入れられなくても、答え・生存の印は変えない
-  await enqueueAxiom(env, "logs", read.input, lookup);
+  // Axiom へは答えを返した後に送る（送れなくても、答え・生存の印は変えない）
+  await afterAnswer(later, sendAxiom(env, "logs", read.input, { lookup }));
 
   let forwarded = true;
   for (const h of heartbeats) {
@@ -305,7 +317,11 @@ async function sessionHeartbeats(
   return out;
 }
 
-export async function handleOtlpMetrics(request: Request, env: OtlpEnv): Promise<Response> {
+export async function handleOtlpMetrics(
+  request: Request,
+  env: OtlpEnv,
+  later?: Later,
+): Promise<Response> {
   const read = await readOtlp(request, env);
   if ("response" in read) return read.response;
   const receivedAt = Date.now();
@@ -318,7 +334,7 @@ export async function handleOtlpMetrics(request: Request, env: OtlpEnv): Promise
       await Promise.all(points.map((p) => metricStatement(env, p, receivedAt, column))),
     ),
   );
-  await enqueueAxiom(env, "metrics", read.input, sessionLookup(env));
+  await afterAnswer(later, sendAxiom(env, "metrics", read.input, { lookup: sessionLookup(env) }));
   return json(partial("rejectedDataPoints", dropped));
 }
 
@@ -369,7 +385,11 @@ async function spanStatement(
 }
 
 /** スパンから指揮へは何も渡さない（生存は logs から渡す） */
-export async function handleOtlpTraces(request: Request, env: OtlpEnv): Promise<Response> {
+export async function handleOtlpTraces(
+  request: Request,
+  env: OtlpEnv,
+  later?: Later,
+): Promise<Response> {
   const read = await readOtlp(request, env);
   if ("response" in read) return read.response;
   const receivedAt = Date.now();
@@ -382,7 +402,7 @@ export async function handleOtlpTraces(request: Request, env: OtlpEnv): Promise<
       await Promise.all(spans.map((s) => spanStatement(env, s, receivedAt, column))),
     ),
   );
-  await enqueueAxiom(env, "traces", read.input, sessionLookup(env));
+  await afterAnswer(later, sendAxiom(env, "traces", read.input, { lookup: sessionLookup(env) }));
   // ExportTraceServiceResponse（全部受けたら partialSuccess は無し）
   return json(partial("rejectedSpans", dropped));
 }

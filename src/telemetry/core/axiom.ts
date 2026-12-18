@@ -1,12 +1,6 @@
-/** OTel の細かい記録を Axiom へ流すときの決め方（docs/runbooks/axiom.md）。受け口と受け手は src/telemetry/axiom.ts */
-
-import * as v from "valibot";
-
-import { record } from "../../flow/core/schema.ts";
+/** OTel の細かい記録を Axiom へ流すときの決め方（docs/runbooks/axiom.md）。送るのは src/telemetry/axiom.ts */
 
 export type AxiomKind = "logs" | "traces" | "metrics";
-
-const AXIOM_KINDS: readonly AxiomKind[] = ["logs", "traces", "metrics"];
 
 export type AxiomConfig = {
   /** `https://` は付けない（例: 地域の edge のホスト名） */
@@ -175,9 +169,10 @@ export function withFactory(
 }
 
 /**
- * キューの 1 件に入れる本文の上限（UTF-8 のバイト）。キューの 1 件の上限（128KB）から、種類の名前などの余白を引いた値
+ * 1 回の POST で送る本文の上限（UTF-8 のバイト）。キューを通していた頃の上限のまま（Axiom が受けるのを確かめた大きさ）。
+ * 受け口の本文の上限（1MB）を分けても 10 件ほどで、外への呼び出しの上限（Free では 1 回の受け取りで 50）に収まる
  */
-const AXIOM_CHUNK_BYTES = 120_000;
+export const AXIOM_CHUNK_BYTES = 120_000;
 
 const encoder = new TextEncoder();
 const bytesOf = (x: unknown): number => encoder.encode(JSON.stringify(x)).byteLength;
@@ -272,62 +267,59 @@ export function recordCount(kind: AxiomKind, input: unknown): number {
   return n;
 }
 
-/**
- * 受け手が試す回数の上限（キューの `max_retries` と合わせる。wrangler.jsonc の routines-metrics-axiom）。
- * 1 回めの配送の後、この回数まで受け直す
- */
-export const AXIOM_MAX_RETRIES = 5;
+/** 1 つの本文を送る回数の上限（1 回め＋試し直し） */
+export const AXIOM_ATTEMPTS = 3;
 
-/** 試し直しの間（秒） */
-export function axiomRetryDelay(attempts: number): number {
-  const n = Math.max(1, Math.floor(attempts));
-  return Math.min(30 * 2 ** (n - 1), 600);
+/** 1 回の POST を待つ上限（ミリ秒） */
+export const AXIOM_TIMEOUT_MS = 5_000;
+
+/**
+ * 送り始めてから送り終える期限（ミリ秒）。答えを返した後に waitUntil で続けられるのは 30 秒までなので、数を指揮に足す分を残す。
+ * 期限に間に合わない試し直しはしない（打ち切られると、送れた数も指揮に足せないため）
+ */
+export const AXIOM_DEADLINE_MS = 25_000;
+
+/** 試し直しの間（ミリ秒）。attempts は、済んだ回数（1 から） */
+export function axiomRetryDelayMs(attempts: number): number {
+  return 1_000 * Math.max(1, Math.floor(attempts));
 }
 
 export type AxiomVerdict =
   | { action: "sent" }
-  | { action: "retry"; delaySeconds: number }
-  | { action: "give-up"; reason: "rejected" | "retries" };
+  | { action: "retry"; delayMs: number }
+  | { action: "give-up"; reason: "rejected" | "attempts" | "deadline" };
 
 /**
- * status は、ネットワークの誤りで答えが無ければ null。attempts は、この件の配送の回数（1 から）。429・5xx 以外の 4xx（認証・
- * データセット・形式の誤り）は、試し直しても変わらないので諦める
+ * status は、ネットワークの誤り・待ちの上限で答えが無ければ null。attempts は、済んだ回数（1 から）。msLeft は、期限までの
+ * 残り。429・5xx 以外の 4xx（認証・データセット・形式の誤り）は、試し直しても変わらないので諦める
  */
 export function axiomVerdict(
   status: number | null,
   attempts: number,
-  maxRetries = AXIOM_MAX_RETRIES,
+  msLeft: number,
+  maxAttempts = AXIOM_ATTEMPTS,
 ): AxiomVerdict {
   if (status !== null && status >= 200 && status < 300) return { action: "sent" };
   const transient = status === null || status === 429 || status >= 500;
   if (!transient) return { action: "give-up", reason: "rejected" };
-  if (attempts > maxRetries) return { action: "give-up", reason: "retries" };
-  return { action: "retry", delaySeconds: axiomRetryDelay(attempts) };
+  if (attempts >= maxAttempts) return { action: "give-up", reason: "attempts" };
+  const delayMs = axiomRetryDelayMs(attempts);
+  if (msLeft < delayMs + AXIOM_TIMEOUT_MS) return { action: "give-up", reason: "deadline" };
+  return { action: "retry", delayMs };
 }
-
-const AxiomMessageSchema = record({
-  kind: v.picklist(AXIOM_KINDS),
-  body: v.instance(Uint8Array),
-});
 
 /**
- * body は OTLP の JSON を UTF-8 にしたバイト列。文字列で入れると、キューの大きさが文字の種類で変わる（日本語が 1 字でもあると
- * 1 字 2 バイトで数える）ので、バイト列で入れ、キューには `contentType: "v8"` で送る
+ * 指揮が持つ数（`GET /state` の axiom の元）。列の名前は、キューを通していた頃のまま（指揮の表 axiom_counts の列と合わせる）
  */
-export type AxiomMessage = v.InferOutput<typeof AxiomMessageSchema>;
-
-export function isAxiomMessage(x: unknown): x is AxiomMessage {
-  return v.is(AxiomMessageSchema, x);
-}
-
-/** 指揮が持つ数（`GET /state` の axiom の元） */
 export type AxiomCounts = {
+  /** 送ろうとした本文の数 */
   enqueued: number;
   sent: number;
-  /** 受け手が諦めた件（試し直しの上限・試し直さない 4xx・形の合わない件） */
+  /** Axiom の答え・届かないことで諦めた本文の数 */
   gaveUp: number;
-  /** 1 件の記録だけで上限を超え、入れずに諦めた記録（件でなく記録の数） */
+  /** 1 件の記録だけで上限を超え、送らずに諦めた記録（本文でなく記録の数） */
   tooLarge: number;
+  /** キューに入れられなかった本文の数（キューを通していた頃の数。もう増えない） */
   enqueueFailed: number;
 };
 
@@ -342,22 +334,20 @@ export const ZERO_AXIOM_COUNTS: AxiomCounts = {
 /** `GET /state` の axiom */
 export type AxiomView = {
   enabled: boolean;
-  enqueued: number;
+  attempted: number;
   sent: number;
-  /** 諦めた数の合計（受け手の諦め・大きすぎる記録・入れられなかった件） */
+  /** 諦めた数の合計（`gaveUpBy` を足したもの） */
   gaveUp: number;
-  pending: number;
-  gaveUpBy: { consumer: number; tooLarge: number; enqueueFailed: number };
+  gaveUpBy: { response: number; tooLarge: number };
 };
 
 export function axiomView(enabled: boolean, c: AxiomCounts): AxiomView {
   return {
     enabled,
-    enqueued: c.enqueued,
+    attempted: c.enqueued,
     sent: c.sent,
-    gaveUp: c.gaveUp + c.tooLarge + c.enqueueFailed,
-    pending: Math.max(0, c.enqueued - c.sent - c.gaveUp),
-    gaveUpBy: { consumer: c.gaveUp, tooLarge: c.tooLarge, enqueueFailed: c.enqueueFailed },
+    gaveUp: c.gaveUp + c.tooLarge,
+    gaveUpBy: { response: c.gaveUp, tooLarge: c.tooLarge },
   };
 }
 
