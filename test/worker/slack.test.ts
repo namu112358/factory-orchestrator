@@ -224,12 +224,12 @@ const refs = async (where: string, ...binds: unknown[]) =>
       .all()
   ).results;
 
-/** 通知の文の 1 行めの番号を、ブロックのリンクの形にしたもの */
-const linked = (text: string, issue: number): string =>
-  text.replace(
-    `#${issue} `,
-    `<https://github.com/test-owner/test-repo/issues/${issue}|#${issue}> `,
-  );
+const section = (text: string) => ({ type: "section", text: { type: "mrkdwn", text } });
+const issueButton = (issue: number) => ({
+  type: "button",
+  text: { type: "plain_text", text: "Issue を開く" },
+  url: `https://github.com/test-owner/test-repo/issues/${issue}`,
+});
 
 describe("人の番に入ったときの DM", () => {
   it("人待ちに入ると、DM の知らせが 1 つ送られ、宛先に 1 通届く（本文は入れない）", async () => {
@@ -252,20 +252,22 @@ describe("人の番に入ったときの DM", () => {
     expect(fake.posts[0].text).toContain("助けが要る");
     expect(fake.posts[0].text).not.toContain("https://");
     expect(fake.posts[0].text).not.toContain("本文");
-    expect(fake.posts[0].blocks).toEqual([
-      { type: "section", text: { type: "mrkdwn", text: linked(fake.posts[0].text, 101) } },
-      {
-        type: "actions",
-        elements: [
-          expect.objectContaining({ action_id: "factory-continue" }),
-          {
-            type: "button",
-            text: { type: "plain_text", text: "Issue を開く" },
-            url: "https://github.com/test-owner/test-repo/issues/101",
-          },
-        ],
-      },
+    const blocks = fake.posts[0].blocks as { type: string }[];
+    expect(blocks.map((b) => b.type)).toEqual([
+      "section",
+      "context",
+      "divider",
+      "context",
+      "actions",
     ]);
+    expect(blocks.slice(0, 2)).toEqual([
+      section("*<https://github.com/test-owner/test-repo/issues/101|#101> 題 101*"),
+      { type: "context", elements: [{ type: "mrkdwn", text: "🙋 人の番 ・ 助けが要る" }] },
+    ]);
+    expect(blocks[4]).toEqual({
+      type: "actions",
+      elements: [expect.objectContaining({ action_id: "factory-continue" }), issueButton(101)],
+    });
     const id = box.notices[0].id;
     expect(await rows("id = ?", `${id}:U0AAAAAAA`)).toEqual([
       expect.objectContaining({
@@ -777,9 +779,11 @@ describe("答え待ちの DM に問いの文を出す（Issue #403）", () => {
     expect(await f.planOf(issue)).toMatchObject({ phase: "human-wait", turn: "human" });
   }
 
+  /** 問いの section は、題の section の後の、最初の divider の次に並ぶ */
   const questionOf = (post: { blocks?: unknown }): string | null => {
     const blocks = post.blocks as { type: string; text?: { text: string } }[];
-    return blocks.length === 3 ? (blocks[1].text?.text ?? null) : null;
+    const question = blocks.filter((b) => b.type === "section").slice(1);
+    return question.length > 0 ? question.map((b) => b.text?.text ?? "").join("\n") : null;
   };
 
   /** 指揮の表のどこにも、文が入っていない */
@@ -822,7 +826,7 @@ describe("答え待ちの DM に問いの文を出す（Issue #403）", () => {
     expect(result.explicitAcks).toHaveLength(2);
     expect(fake.posts).toHaveLength(2);
     for (const post of fake.posts) {
-      expect(questionOf(post)).toBe(`*問い*（Issue のコメント）\n${SHOWN}`);
+      expect(questionOf(post)).toBe(SHOWN);
       expect(post.text).not.toContain("どちらの形");
     }
     expect(fake.github.calls.map((c) => c.path)).toEqual([

@@ -5,6 +5,7 @@
 import * as v from "valibot";
 
 import { intAtLeast, nonEmptyText, positiveInt, record } from "../../flow/core/schema.ts";
+import { escapeSlack } from "./mrkdwn.ts";
 import type { Question } from "./questions.ts";
 import {
   actionKey,
@@ -16,7 +17,7 @@ import {
   SLACK_ID,
   type SlackContinue,
 } from "./slack-action.ts";
-import { escapeSlack, MAX_SECTION_TEXT } from "./slack.ts";
+import { MAX_SECTION_TEXT } from "./slack.ts";
 
 export const ANSWER_CALLBACK_ID = "factory-answer";
 
