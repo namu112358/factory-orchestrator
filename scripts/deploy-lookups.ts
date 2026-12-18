@@ -86,7 +86,8 @@ export const lookup = async (wanted: Wanted, get: Get): Promise<Lookup> => {
     if (found.ok) {
       const url = workerUrl(wanted.workerName, found.value);
       out.derived.workerPublicUrl = url;
-      out.masks.push(new URL(url).host, found.value);
+      // サブドメインだけを伏せると、同じ字（持ち主の名前など）がログのほかの所でも伏せられるので、ドメインの形で伏せる
+      out.masks.push(new URL(url).host, `${found.value}.workers.dev`);
     } else
       out.errors.push(
         `Worker の URL を組み立てられない（${found.reason}）。独自ドメインなどで URL が決まっているなら WORKER_VAR_WORKER_PUBLIC_URL を置く`,

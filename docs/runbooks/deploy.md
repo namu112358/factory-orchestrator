@@ -71,7 +71,7 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 - `<先>` に `records`・`shared` は使いません（共有の物の名前と重なる）。
 - Worker の名前は URL（`https://factory-<先>.<サブドメイン>.workers.dev`）に入り、Webhook と Routine の向け先になります。配った後は替えません。
 - `WORKER_VAR_WORKER_PUBLIC_URL` が無ければ、配りがアカウントの workers.dev のサブドメインを Cloudflare の API から読み、上の形の URL を Worker に渡します（`/health` の確かめも同じ URL を読む）。独自ドメインで受けるときは、その URL を置きます。サブドメインは、Cloudflare の画面で Workers & Pages を初めて開いたときに決まります。まだ無いアカウントでは、当て推量で配らずに止まります。
-- 引いたサブドメイン・URL のホスト・D1 の ID は、置いた値と同じくログで伏せます。
+- 引いたサブドメイン（`<サブドメイン>.workers.dev` の形）・URL のホスト・D1 の ID は、置いた値と同じくログで伏せます。
 - 環境の名前と Secrets の名前は公開のログに出るので、`<先>` に人の情報を入れません。
 - 引っ越し（[move-account.md](move-account.md)）で同じ Worker の環境が 2 つ要る間は、新しい方の終わりに `-next` を付け、`WORKER_NAME` と `QUEUE_PREFIX` に `factory-<先>` を置きます。
 - タグは配りでは付きません。作った人が Cloudflare の画面か API で付けます（無くても動く）。

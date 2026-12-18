@@ -26,15 +26,15 @@
 
 [deploy.md](deploy.md) の「初めて入れる」の 2 に従い、このリポジトリの Worker の GitHub の環境を作り、キューを作ります（[repositories.md](../design/repositories.md) の「2 つめのリポジトリに配る手順」）。環境に、次の値を置きます。
 
-| 名前                                 | 値                                                                              |
-| ------------------------------------ | ------------------------------------------------------------------------------- |
-| `WORKER_NAME`                        | このリポジトリの Worker の名前                                                  |
-| `QUEUE_PREFIX`                       | このリポジトリのキューの頭（終わりは `-fire`・`-github-sync`・`-slack` のまま） |
-| `D1_DATABASE_NAME`・`D1_DATABASE_ID` | 共有の D1（1 つめの Worker と同じ。1 つめで置いていなければ置かない）           |
-| `WORKER_VAR_DIRECTOR_MODE`           | 置かない（無ければ影）。**ここを `live` にしない**                              |
-| `WORKER_VAR_GITHUB_REPOSITORY`       | 入れる先のリポジトリ（`owner/name`）。D1 の `repository` の列に入る             |
-| `WORKER_VAR_WORKER_PUBLIC_URL`       | この Worker の URL（workers.dev で受けるなら置かない）                          |
-| `WORKER_VAR_ROUTINE_FIRE_URL`        | 置かない（影の間は呼ばない）。既定の口を使うなら、live に替えるときに置く       |
+| 名前                                 | 値                                                                        |
+| ------------------------------------ | ------------------------------------------------------------------------- |
+| `WORKER_NAME`                        | このリポジトリの Worker の名前（環境の名前と同じなら置かない）            |
+| `QUEUE_PREFIX`                       | このリポジトリのキューの頭（Worker の名前と同じなら置かない）             |
+| `D1_DATABASE_NAME`・`D1_DATABASE_ID` | 共有の D1（1 つめの Worker と同じ。1 つめで置いていなければ置かない）     |
+| `WORKER_VAR_DIRECTOR_MODE`           | 置かない（無ければ影）。**ここを `live` にしない**                        |
+| `WORKER_VAR_GITHUB_REPOSITORY`       | 入れる先のリポジトリ（`owner/name`）。D1 の `repository` の列に入る       |
+| `WORKER_VAR_WORKER_PUBLIC_URL`       | この Worker の URL（workers.dev で受けるなら置かない）                    |
+| `WORKER_VAR_ROUTINE_FIRE_URL`        | 置かない（影の間は呼ばない）。既定の口を使うなら、live に替えるときに置く |
 
 名前の設定（ブランチの形・PR を作るアカウント・元のブランチ・CI のチェックの名前。`ISSUE_BRANCH`・`ROUTINE_PR_AUTHOR`・`BASE_BRANCH`・`CI_CHECK_NAMES`・`MERGE_QUEUE_CHECK`・`MERGE_QUEUE_FAILED_TITLES`）は、入れる先のリポジトリに合わせて置きます（[naming.md](../design/naming.md)）。合わないと、影の決めたことが今の仕組みとずれて見えます。
 

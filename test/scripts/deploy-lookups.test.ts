@@ -119,7 +119,11 @@ describe("lookup", () => {
       workerPublicUrl: "https://factory-example-app.example-sub.workers.dev",
       d1DatabaseId: ID,
     });
-    assert.deepEqual(r.masks, ["factory-example-app.example-sub.workers.dev", "example-sub", ID]);
+    assert.deepEqual(r.masks, [
+      "factory-example-app.example-sub.workers.dev",
+      "example-sub.workers.dev",
+      ID,
+    ]);
     assert.deepEqual(r.errors, []);
 
     const only = fake({ d1: ok([{ name: "d", uuid: ID }]) });
@@ -177,7 +181,7 @@ describe("derive", () => {
     });
     assert.deepEqual(r.lines, [
       "::add-mask::factory-example-app.example-sub.workers.dev",
-      "::add-mask::example-sub",
+      "::add-mask::example-sub.workers.dev",
       `::add-mask::${ID}`,
     ]);
     assert.equal(r.derived.workerPublicUrl, "https://factory-example-app.example-sub.workers.dev");
