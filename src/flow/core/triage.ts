@@ -40,11 +40,11 @@ export function autoRefinable(names: readonly string[]): boolean {
     rankOf("priority", names) !== null &&
     !excluded(names) &&
     !humanHeld(f) &&
-    !f.interactive &&
-    // refine・status:ready があれば、自動で拾う前から流れに乗っている
+    !f.human &&
+    // next:refine・next:implement があれば、自動で拾う前から流れに乗っている
     !f.refine &&
-    !f.ready &&
-    !names.includes(LABELS.inProgress)
+    !f.implement &&
+    !names.includes(LABELS.working)
   );
 }
 

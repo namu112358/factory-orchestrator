@@ -39,7 +39,7 @@ const named = { ...env, ...NAMED };
  */
 async function seed(f: Factory, issue: number, owner?: string) {
   f.github.labels.set(issue, new Set(GO));
-  const w = issueLabel(issue, "status:ready", f.now, "labeled", ["implement:auto"]);
+  const w = issueLabel(issue, "next:implement", f.now);
   const payload = w.payload as Record<string, unknown> & {
     issue: Record<string, unknown>;
   };

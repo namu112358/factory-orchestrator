@@ -251,30 +251,31 @@ describe("問い合わせ: 上限（429）で待った回数と長さ（日ご�
 });
 
 describe("問い合わせ: 合図から着手までの時間", () => {
-  it("status:ready の出来事から、その Issue の回を取るまでの時間の中央値を出す", async () => {
+  it("next:implement（前の名前の status:ready も）の出来事から、その Issue の回を取るまでの時間の中央値を出す", async () => {
     await env.DB.batch([
       // 着手まで 1 分・3 分・2 分・10 分
-      ...githubEvent({ issue: 30, receivedAt: 0, label: "status:ready" }),
+      ...githubEvent({ issue: 30, receivedAt: 0, label: "next:implement" }),
       claimRow(30, 1, 1 * MIN),
+      // 改名の前に残った行
       ...githubEvent({ issue: 31, receivedAt: 0, label: "status:ready" }),
       claimRow(31, 1, 3 * MIN),
-      ...githubEvent({ issue: 32, receivedAt: 0, label: "status:ready" }),
+      ...githubEvent({ issue: 32, receivedAt: 0, label: "next:implement" }),
       claimRow(32, 1, 2 * MIN),
       claimRow(32, 1, 2 * MIN + 1, false), // 取れなかった /claim は結ばない
-      ...githubEvent({ issue: 33, receivedAt: 0, label: "status:ready" }),
+      ...githubEvent({ issue: 33, receivedAt: 0, label: "next:implement" }),
       claimRow(33, 2, 10 * MIN), // 出し直しの回で取った
       // まだ着手の記録が無い（取れなかった /claim だけ）
-      ...githubEvent({ issue: 34, receivedAt: 0, label: "status:ready" }),
+      ...githubEvent({ issue: 34, receivedAt: 0, label: "next:implement" }),
       claimRow(34, 1, 5 * MIN, false),
       // 2 回付けた Issue: 1 回めは次の合図より前に着手が無い。2 回めは 1 分
-      ...githubEvent({ issue: 35, receivedAt: 0, label: "status:ready" }),
-      ...githubEvent({ issue: 35, receivedAt: 10 * MIN, label: "status:ready" }),
+      ...githubEvent({ issue: 35, receivedAt: 0, label: "next:implement" }),
+      ...githubEvent({ issue: 35, receivedAt: 10 * MIN, label: "next:implement" }),
       claimRow(35, 1, 11 * MIN),
-      // status:ready 以外のラベル・外した出来事は数えない
-      ...githubEvent({ issue: 36, receivedAt: 0, label: "status:in-progress" }),
-      ...githubEvent({ issue: 36, receivedAt: 0, action: "unlabeled", label: "status:ready" }),
+      // 合図のラベル以外・外した出来事は数えない
+      ...githubEvent({ issue: 36, receivedAt: 0, label: "state:working" }),
+      ...githubEvent({ issue: 36, receivedAt: 0, action: "unlabeled", label: "next:implement" }),
       // レビューの起こし直しの回を取ったのは、実装の着手ではない
-      ...githubEvent({ issue: 37, receivedAt: 0, label: "status:ready" }),
+      ...githubEvent({ issue: 37, receivedAt: 0, label: "next:implement" }),
       claimRow(37, 1, MIN, true, "rereview"),
     ]);
     // 合図は 8 つ・着手が出た 5 つ（1・3・2・10・1 分 → 中央値は 2 分）・まだ 3 つ（34 と 35 の 1 回めと 37）
@@ -293,9 +294,9 @@ describe("問い合わせ: 合図から着手までの時間", () => {
 
   it("関門で起動を頼むまでの時間も出す（処理した時刻で数え、期限切れの起動は結ばない）", async () => {
     await env.DB.batch([
-      ...githubEvent({ issue: 30, receivedAt: 0, label: "status:ready" }),
+      ...githubEvent({ issue: 30, receivedAt: 0, label: "next:implement" }),
       fire(30, 1, 1 * MIN),
-      ...githubEvent({ issue: 31, receivedAt: 0, label: "status:ready" }),
+      ...githubEvent({ issue: 31, receivedAt: 0, label: "next:implement" }),
       // 出来事の時刻（at）は合図より前でも、処理した時刻（processed_at）で数える
       action({
         type: "fire",
@@ -306,7 +307,7 @@ describe("問い合わせ: 合図から着手までの時間", () => {
         at: -MIN,
         processedAt: 4 * MIN,
       }),
-      ...githubEvent({ issue: 34, receivedAt: 0, label: "status:ready" }),
+      ...githubEvent({ issue: 34, receivedAt: 0, label: "next:implement" }),
       fire(34, 2, 5 * MIN, "expire"),
     ]);
     expect(await run(readyToLaunch)).toEqual([
@@ -324,9 +325,9 @@ describe("問い合わせ: 合図から着手までの時間", () => {
 
   it("件数が偶数のときは、真ん中の 2 つの平均を出す", async () => {
     await env.DB.batch([
-      ...githubEvent({ issue: 30, receivedAt: 0, label: "status:ready" }),
+      ...githubEvent({ issue: 30, receivedAt: 0, label: "next:implement" }),
       claimRow(30, 1, 1 * MIN),
-      ...githubEvent({ issue: 31, receivedAt: 0, label: "status:ready" }),
+      ...githubEvent({ issue: 31, receivedAt: 0, label: "next:implement" }),
       claimRow(31, 1, 4 * MIN),
     ]);
     expect(await run(readyToLaunch)).toMatchObject([

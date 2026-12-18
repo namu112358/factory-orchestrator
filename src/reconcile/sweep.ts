@@ -1,4 +1,4 @@
-import { labelFlags } from "../flow/core/labels.ts";
+import { LABELS, labelFlags } from "../flow/core/labels.ts";
 import { autoRefinable } from "../flow/core/triage.ts";
 import { GithubApiError, GithubReader, type RunStatus } from "../github/reader.ts";
 import { repositoryOf } from "../repository/repository.ts";
@@ -33,10 +33,10 @@ export function sweepIssues(issues: readonly IssueView[], autoRefine = false): n
       const f = labelFlags(v.labels);
       return (
         f.refine ||
-        (f.ready && f.auto) ||
+        f.implement ||
         f.answer ||
         f.help ||
-        v.labels.includes("status:in-progress") ||
+        v.labels.includes(LABELS.working) ||
         (autoRefine && autoRefinable(v.labels))
       );
     })

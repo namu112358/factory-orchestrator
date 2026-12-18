@@ -373,7 +373,7 @@ describe("起動の受け手（/fire）", () => {
     expect(last.explicitAcks, "あきらめて受け取る").toEqual(last.ids);
     await f.settle();
     expect(await f.planOf(2005)).toMatchObject({ wait: "fire-failed", run: null });
-    expect(f.github.labelsOf(2005), "needs:help を書いた").toContain("needs:help");
+    expect(f.github.labelsOf(2005), "state:needs-help を書いた").toContain("state:needs-help");
     expect(f.fireQueue, "出し直さない").toEqual([]);
     expect(
       await rows("SELECT end_kind, fire_failures FROM runs WHERE issue = ? AND run = ?", 2005, 1),
@@ -427,32 +427,32 @@ describe("影へ戻した後に届いた依頼", () => {
   });
 
   it("ラベルの写しは GitHub に書かずに受け取る", async () => {
-    const github = new FakeGithub({ 2202: ["status:ready"] });
+    const github = new FakeGithub({ 2202: ["next:implement"] });
     const r = await labelBatch(
       github,
-      [{ issue: 2202, add: ["status:in-progress"], remove: ["status:ready"], seq: 1 }],
+      [{ issue: 2202, add: ["state:working"], remove: ["next:implement"], seq: 1 }],
       1,
       env,
     );
     expect(r.explicitAcks).toEqual(r.ids);
     expect(github.calls, "影なので外へ出ない").toHaveLength(0);
-    expect(github.labelsOf(2202)).toEqual(["status:ready"]);
+    expect(github.labelsOf(2202)).toEqual(["next:implement"]);
   });
 });
 
 describe("GitHub への写し", () => {
   it("付けてから外す（#66）。同じ写しを 2 回受けても結果は同じ", async () => {
-    const github = new FakeGithub({ 3001: ["status:ready", "type:feature"] });
+    const github = new FakeGithub({ 3001: ["next:implement", "type:feature"] });
     const sync: LabelSync = {
       issue: 3001,
-      add: ["status:in-progress"],
-      remove: ["status:ready"],
+      add: ["state:working"],
+      remove: ["next:implement"],
       seq: 1,
     };
 
     const first = await labelBatch(github, [sync]);
     expect(first.explicitAcks).toEqual(first.ids);
-    expect(github.labelsOf(3001)).toEqual(["status:in-progress", "type:feature"]);
+    expect(github.labelsOf(3001)).toEqual(["state:working", "type:feature"]);
     expect(
       github.calls.map((c) => c.method),
       "付けるのが先",
@@ -460,7 +460,7 @@ describe("GitHub への写し", () => {
 
     // 付けた後にもう付いていないラベルは、外しに行かない（POST の答えで絞る）
     github.calls.length = 0;
-    const wide: LabelSync = { ...sync, remove: ["status:ready", "needs:help", "refine"], seq: 2 };
+    const wide: LabelSync = { ...sync, remove: ["state:needs-help", "next:refine"], seq: 2 };
     await labelBatch(github, [wide]);
     expect(
       github.calls.map((c) => c.method),
@@ -469,13 +469,13 @@ describe("GitHub への写し", () => {
 
     const second = await labelBatch(github, [sync, sync]);
     expect(second.explicitAcks, "外すラベルが無い 404 も成功").toEqual(second.ids);
-    expect(github.labelsOf(3001)).toEqual(["status:in-progress", "type:feature"]);
+    expect(github.labelsOf(3001)).toEqual(["state:working", "type:feature"]);
   });
 
   it("5xx は間を空けて受け直し、やり直しても無駄な失敗は受け取って終える", async () => {
     const github = new FakeGithub();
     github.failNext = { count: 1, status: 502 };
-    const sync: LabelSync = { issue: 3002, add: ["needs:help"], remove: [], seq: 1 };
+    const sync: LabelSync = { issue: 3002, add: ["state:needs-help"], remove: [], seq: 1 };
     const r = await labelBatch(github, [sync], 2);
     expect(r.retryMessages).toEqual([{ msgId: r.ids[0], delaySeconds: 60 }]);
 
@@ -491,14 +491,14 @@ describe("送る口と、影から切り替えるときの穴", () => {
     const { sent, env: fakeEnv } = capturingEnv();
     await sendActions(fakeEnv, [
       { type: "fire", issue: 7, run: 2, job: "implement" },
-      { type: "label", issue: 7, add: ["status:in-progress"], remove: ["status:ready"], seq: 3 },
-      { type: "label", issue: 7, add: ["needs:help"], remove: [] },
+      { type: "label", issue: 7, add: ["state:working"], remove: ["next:implement"], seq: 3 },
+      { type: "label", issue: 7, add: ["state:needs-help"], remove: [] },
     ]);
     expect(sent).toEqual([
       { queue: "fire", body: { issue: 7, run: 2, job: "implement" } },
       {
         queue: "github",
-        body: { issue: 7, add: ["status:in-progress"], remove: ["status:ready"], seq: 3 },
+        body: { issue: 7, add: ["state:working"], remove: ["next:implement"], seq: 3 },
       },
     ]);
   });
@@ -567,10 +567,9 @@ describe("送る口と、影から切り替えるときの穴", () => {
     expect(labels, "同じ写しが 2 回送られる").toHaveLength(2);
     expect(labels[1]).toEqual(labels[0]);
     await f.pump();
-    expect(f.github.labelsOf(2103), "status:in-progress を 1 つ足しただけ").toEqual([
-      "implement:auto",
-      "status:in-progress",
-      "status:ready",
+    expect(f.github.labelsOf(2103), "state:working を 1 つ足しただけ").toEqual([
+      "next:implement",
+      "state:working",
     ]);
     expect(
       labelWrites(f, 2103).filter((w) => w.method === "POST"),

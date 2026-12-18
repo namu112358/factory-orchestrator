@@ -20,7 +20,7 @@ import type { Observed, ObservedPull } from "../../src/github/core/observe.ts";
 const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);
 const MIN = 60_000;
 const ISSUE = 7;
-const GO = [LABELS.ready, LABELS.auto];
+const GO = [LABELS.implement];
 
 const observed = (o: Partial<Observed> = {}): Observed => ({
   issue: ISSUE,
@@ -71,7 +71,7 @@ const withRuns = (...runs: RunRow[]): Ledger => ({ ...emptyLedger(ISSUE), runs }
 const step = (l: Ledger, p: Plan, now: number) => applyPlan(l, p.actions, now);
 const types = (p: Plan) => p.actions.map((a) => a.type);
 
-describe("Routine が自分で needs:answer を付けて、/done blocked で止まった", () => {
+describe("Routine が自分で state:needs-answer を付けて、/done blocked で止まった", () => {
   it("ラベルが今の姿にある: 答え待ちの人待ち（書き終えたもの）。人が外したら解いて、付け直さない", () => {
     const l = withRuns(blockedRun);
     const o = observed({ labels: [...GO, LABELS.answer] });
@@ -114,7 +114,7 @@ describe("Routine が自分で needs:answer を付けて、/done blocked で止�
     assert.equal(answered.phase, "implement-wait");
   });
 
-  it("同じ回の答え待ちを人が解いた後に、人がもう一度 needs:answer を付けた: 人が止めた", () => {
+  it("同じ回の答え待ちを人が解いた後に、人がもう一度 state:needs-answer を付けた: 人が止めた", () => {
     const released: WaitRow = {
       reason: "answer",
       since: T0 + 11 * MIN,
@@ -132,7 +132,7 @@ describe("Routine が自分で needs:answer を付けて、/done blocked で止�
 });
 
 describe("解いた人待ちのラベルを、係が外し終える前に人が外した", () => {
-  it("今の姿に無ければ外し終えたとして記録し、後で人が付けた needs:help を人が止めたと読む", () => {
+  it("今の姿に無ければ外し終えたとして記録し、後で人が付けた state:needs-help を人が止めたと読む", () => {
     const released: WaitRow = {
       reason: "check-halted",
       since: T0,
@@ -154,7 +154,10 @@ describe("解いた人待ちのラベルを、係が外し終える前に人が�
     const held = plan(l2, observed({ labels: [LABELS.help] }), T0 + HOUR_LATER);
     assert.equal(held.phase, "human-wait");
     assert.equal(held.wait, "human");
-    assert.ok(!held.actions.some((a) => a.type === "labels"), "人が付けた needs:help を外さない");
+    assert.ok(
+      !held.actions.some((a) => a.type === "labels"),
+      "人が付けた state:needs-help を外さない",
+    );
     assert.equal(waiting(step(l2, held, T0 + HOUR_LATER)), true);
   });
 
@@ -241,7 +244,7 @@ describe("前の人待ちのラベルを外す途中に、同じ種類の人待�
       heads: [{ pr: 20, sha: "a3", firstSeenAt: T0 }],
     };
     const help = [...GO, LABELS.help];
-    // step1: 頭が b1 に替わる（CI はまだ）。needs:help はまだある → 解いて、外す写しを出す
+    // step1: 頭が b1 に替わる（CI はまだ）。state:needs-help はまだある → 解いて、外す写しを出す
     const p1 = plan(
       l,
       observed({
@@ -260,7 +263,7 @@ describe("前の人待ちのラベルを外す途中に、同じ種類の人待�
     const wait = p2.actions.find((a) => a.type === "wait");
     assert.equal(wait?.type === "wait" ? wait.labelWritten : null, false);
     l = step(l, p2, T0 + 21 * MIN);
-    // step3: 外す写しが流れて needs:help が無い → 人待ちのまま、needs:help を書き直す。直しを起動しない
+    // step3: 外す写しが流れて state:needs-help が無い → 人待ちのまま、state:needs-help を書き直す。直しを起動しない
     const p3 = plan(l, observed({ labels: GO, pull: pull({ headSha: "b1" }) }), T0 + 22 * MIN);
     assert.equal(p3.phase, "human-wait");
     assert.equal(p3.wait, "fix-limit");
@@ -271,7 +274,7 @@ describe("前の人待ちのラベルを外す途中に、同じ種類の人待�
 });
 
 describe("PR を開いて /done の前の実装の回を、人が止めた", () => {
-  it("needs:help を付けたら、その回も「止めた」で終えて降ろす", () => {
+  it("state:needs-help を付けたら、その回も「止めた」で終えて降ろす", () => {
     const working: RunRow = { ...blockedRun, end: null, endedAt: null, aliveAt: T0 + 5 * MIN };
     const p = plan(
       withRuns(working),

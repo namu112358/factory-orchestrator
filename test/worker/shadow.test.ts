@@ -136,7 +136,7 @@ describe("影の経路（Issue #286）", () => {
 
     // キューの受け手: live の間に積まれて遅れて届いた頼みでも、影なら外へ出さずに受け取る
     const fire: FireRequest = { issue: 3001, run: 2, job: "implement" };
-    const sync: LabelSync = { issue: 3001, add: ["needs:help"], remove: [], seq: 99 };
+    const sync: LabelSync = { issue: 3001, add: ["state:needs-help"], remove: [], seq: 99 };
     const ready: ReadyRequest = { kind: "ready", issue: 3002, pr: 102, sha: SHA(3002) };
     const status: StatusRequest = { kind: "status", issue: 3002, name: "In review" };
     const fireOut = counter();
@@ -250,8 +250,8 @@ describe("影の経路（Issue #286）", () => {
       add: JSON.parse(r.label_add ?? "[]") as string[],
       remove: JSON.parse(r.label_remove ?? "[]") as string[],
     }));
-    expect(labels3001).toContainEqual({ add: ["status:in-progress"], remove: [] });
-    expect(labels3001.some((l) => l.add.includes("needs:help"))).toBe(true);
+    expect(labels3001).toContainEqual({ add: ["state:working"], remove: [] });
+    expect(labels3001.some((l) => l.add.includes("state:needs-help"))).toBe(true);
 
     const statuses3001 = of(3001, "status");
     expect(statuses3001.length).toBeGreaterThan(0);

@@ -12,14 +12,14 @@ export type TriageKind = (typeof TRIAGE_KINDS)[number];
 /** AI の番で台帳に持つ「次に起動する仕事」（レビューの起こし直しを除く） */
 export type Work = Exclude<Job, "rereview">;
 
+/** next:* は人の指示（整えの回の終わりにだけ係が 1 度書く）、state:* は係の表示（人待ちは人も付け外しする） */
 export type StatusLabel =
-  | "refine"
-  | "status:ready"
-  | "status:in-progress"
-  | "implement:auto"
-  | "implement:interactive"
-  | "needs:answer"
-  | "needs:help";
+  | "next:refine"
+  | "next:implement"
+  | "next:human"
+  | "state:working"
+  | "state:needs-answer"
+  | "state:needs-help";
 
 /** 保存しない（台帳と今の姿から毎回導く）。human-driven は人が進めている（係は何もしない） */
 export type Phase =

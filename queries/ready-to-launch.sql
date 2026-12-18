@@ -1,13 +1,13 @@
--- 合図から着手までの時間（status:ready が付いた出来事から、Routine がその Issue の回を取るまで）の中央値
+-- 合図から着手までの時間（next:implement が付いた出来事から、Routine がその Issue の回を取るまで）の中央値
 --
 -- 何が分かるか:
---   status:ready が付いた出来事（github_events）の受けた時刻から、Routine がその Issue の実装の回を取った
+--   next:implement が付いた出来事（github_events）の受けた時刻から、Routine がその Issue の実装の回を取った
 --   （routine_claims の claimed = 1・job = 'implement'）時刻までの時間（レビューの起こし直しの回は結ばない）。合格の線は中央値で 2 分以内（120000 ミリ秒）。
 --   あわせて、関門を通って指揮が起動を頼んだ（director_actions の fire・reason = 'gate'）時刻までの時間も出す
 --   （影の間は着手が起きないので、こちらだけが数字になる）。
 --
 -- 読み方（1 行だけ返る。記録が 0 件でも 1 行）:
---   ready_events       status:ready が付いた出来事の数
+--   ready_events       next:implement が付いた出来事の数
 --   launched           その後に着手（回を取った記録）があり、時間が出せた数
 --   not_yet_launched   まだ着手の記録が無い数（関門の空き待ち・外された・影・まだ処理中のもの）。時間には数えない
 --   median_ms          着手までの時間の中央値（ミリ秒。偶数件のときは真ん中の 2 つの平均）。launched が 0 なら NULL
@@ -16,13 +16,13 @@
 --   request_median_ms  起動を頼むまでの時間の中央値（ミリ秒）。requested が 0 なら NULL
 --
 -- 前提:
---   1. 1 つの出来事には、その時刻以降で、同じ Issue の次の status:ready が付く出来事より前にある、いちばん早い着手・起動の依頼だけを結ぶ。
+--   1. 1 つの出来事には、その時刻以降で、同じ Issue の次の next:implement が付く出来事より前にある、いちばん早い着手・起動の依頼だけを結ぶ。
 --      期限切れの出し直しで取った回も、同じ合図の着手として数える（合図からの待ちに、空振りの分も入る）。
 --   2. 起動を頼んだ時刻は、指揮が処理した時刻（processed_at。古い記録で無ければ at）。
---   3. status:ready が付いても番が動かなかった場合（人が直し待ちの間など）は、後の着手に結ばれて長めに出ることがある。
+--   3. next:implement が付いても番が動かなかった場合（人が直し待ちの間など）は、後の着手に結ばれて長めに出ることがある。
 --   4. 始まりは受けた時刻（Worker が受けた時刻）で、GitHub 側でラベルを付けた時刻ではない。Webhook を取りこぼして
 --      毎時の突き合わせで直した合図は、github_events に無いので数えない。時刻は UNIX 時刻のミリ秒。
---   5. 指揮が写した status:ready のこだま（github_events.ignored = 'echo'。Issue #70・0015_actor.sql）は数えない。
+--   5. 指揮が写した next:implement のこだま（github_events.ignored = 'echo'。Issue #70・0015_actor.sql）は数えない。
 --      前の設定 GITHUB_WRITE_LOGIN で見分けた行（own = 1。0011_fix_job.sql）も数えない。どちらの列も無かった間の行は、見分けられないので数える。
 WITH
 -- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/design/repositories.md）
@@ -34,9 +34,9 @@ readies AS (
     received_at AS ready_at,
     LEAD(received_at) OVER (PARTITION BY repository, issue ORDER BY received_at, rowid) AS next_ready_at
   FROM github_events
-  WHERE event = 'issues' AND action = 'labeled' AND label = 'status:ready'
+  WHERE event = 'issues' AND action = 'labeled' AND label IN ('next:implement', 'status:ready')
     AND repository GLOB (SELECT pattern FROM scope)
-    -- 指揮が写した status:ready（リファインメントを終えたとき）は、人の合図ではないので数えない
+    -- 指揮が写した next:implement（リファインメントを終えたとき）は、人の合図ではないので数えない
     -- （ignored は 0015_actor.sql、own は 0011_fix_job.sql で足した列）
     AND COALESCE(ignored, '') <> 'echo'
     AND COALESCE(own, 0) = 0

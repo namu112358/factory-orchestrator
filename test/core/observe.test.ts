@@ -94,7 +94,7 @@ describe("今の姿の読み（observe）", () => {
       number: 7,
       state: "closed",
       closed_at: "2026-12-16T01:00:00Z",
-      labels: [{ name: "needs:help" }, { name: "implement:auto" }],
+      labels: [{ name: "state:needs-help" }, { name: "next:implement" }],
       assignees: [{ login: "someone" }],
       status: { id: 3, name: "Todo", category: "planned" },
       issue_field_values: [
@@ -106,7 +106,7 @@ describe("今の姿の読み（observe）", () => {
       issue: 7,
       open: false,
       closedAt: Date.parse("2026-12-16T01:00:00Z"),
-      labels: ["needs:help", "implement:auto"],
+      labels: ["state:needs-help", "next:implement"],
       assignees: ["someone"],
       status: { name: "Todo", category: "planned" },
       fields: { Priority: "High", Estimate: 3 },
@@ -298,30 +298,30 @@ describe("今の姿の読み（observe）", () => {
 });
 
 describe("状態の名前から書くもの（labelOf・statusOf）", () => {
-  it("係のラベル（status:in-progress・needs:*）は 1 つにする。人の入力には触らない（refine は受け取ったら、合図は閉じたら外す）", () => {
+  it("係のラベル（state:working・state:needs-*）は 1 つにする。人の入力には触らない（next:refine は受け取ったら、合図は閉じたら外す）", () => {
     const set = (label: string | null, also: string[] = []) => ({ kind: "set", label, also });
     assert.deepEqual(labelOf("implement-wait", null), set(null));
     assert.deepEqual(labelOf("refine-wait", null), set(null));
-    assert.deepEqual(labelOf("refining", null), set(LABELS.inProgress, [LABELS.refine]));
-    assert.deepEqual(labelOf("fixing", null), set(LABELS.inProgress));
+    assert.deepEqual(labelOf("refining", null), set(LABELS.working, [LABELS.refine]));
+    assert.deepEqual(labelOf("fixing", null), set(LABELS.working));
     assert.deepEqual(labelOf("human-wait", "answer"), set(LABELS.answer));
     assert.deepEqual(labelOf("human-wait", null), { kind: "keep" });
     assert.deepEqual(labelOf("human-driven", null), { kind: "keep" });
     assert.deepEqual(
       labelOf("done", null),
-      set(null, [LABELS.ready, LABELS.refine, LABELS.auto, LABELS.interactive]),
+      set(null, [LABELS.refine, LABELS.implement, LABELS.human]),
     );
     assert.deepEqual(
       labelDiff(set(LABELS.help) as never, [
-        "status:in-progress",
-        "needs:answer",
-        "status:ready",
-        "implement:auto",
+        "state:working",
+        "state:needs-answer",
+        "next:human",
+        "next:implement",
         "docs",
       ]),
       {
         add: [LABELS.help],
-        remove: ["status:in-progress", "needs:answer"],
+        remove: ["state:working", "state:needs-answer"],
       },
     );
   });
@@ -350,18 +350,18 @@ describe("状態の名前から書くもの（labelOf・statusOf）", () => {
       wait: { field: "Waiting", values: { answer: "Answer", help: "Help" } },
       mode: { field: "Mode", values: { auto: "Auto", human: "Human" } },
     };
-    const current = { issue: 7, labels: [LABELS.inProgress], status: null, fields: {} };
+    const current = { issue: 7, labels: [LABELS.working], status: null, fields: {} };
     assert.deepEqual(writesOf({ phase: "human-wait", wait: "help", mode: null }, current, field), [
       { type: "field", issue: 7, field: "Waiting", value: "Help" },
     ]);
     assert.deepEqual(
       writesOf({ phase: "human-wait", wait: "help", mode: null }, current, LABEL_SINK),
-      [{ type: "labels", issue: 7, add: [LABELS.help], remove: [LABELS.inProgress] }],
+      [{ type: "labels", issue: 7, add: [LABELS.help], remove: [LABELS.working] }],
     );
     // 人待ちを出たら、フィールドの理由を消す。進め方もフィールドに書く
     const out = writesOf(
       { phase: "implement-wait", wait: null, mode: "auto" },
-      { ...current, labels: [LABELS.ready], fields: { Waiting: "Help" } },
+      { ...current, labels: [LABELS.implement], fields: { Waiting: "Help" } },
       field,
     );
     assert.deepEqual(out, [

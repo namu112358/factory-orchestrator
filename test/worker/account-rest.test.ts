@@ -61,13 +61,11 @@ const labeled = (
   },
 });
 
-/** dev-a が implement:auto と status:ready を付ける（着手の合図がそろう） */
+/** dev-a が next:implement を付ける（着手の合図） */
 async function start(f: Factory, issue: number) {
   const at = f.now;
-  f.github.addLabel(issue, "implement:auto");
-  f.github.addLabel(issue, "status:ready");
-  await f.webhook(labeled(issue, "implement:auto", at, "dev-a"));
-  await f.webhook(labeled(issue, "status:ready", at + 1, "dev-a", ["implement:auto"]));
+  f.github.addLabel(issue, "next:implement");
+  await f.webhook(labeled(issue, "next:implement", at, "dev-a"));
   await f.settle();
 }
 
@@ -209,7 +207,7 @@ describe("使用量の上限で休んだアカウントの口を飛ばす", () =
       job: "implement",
       wait: null,
     });
-    expect(f.github.labelsOf(30833)).not.toContain("needs:help");
+    expect(f.github.labelsOf(30833)).not.toContain("state:needs-help");
 
     // いちばん早く解ける a1 の休みの終わりに、係が自分で 1 つめのアカウントの口で起動する
     await f.advanceTo(earliest);

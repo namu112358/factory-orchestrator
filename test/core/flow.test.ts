@@ -68,9 +68,15 @@ describe("flow.json", () => {
     const at = (section: string, id: string) => (f: Record<string, Record<string, unknown>[]>) =>
       f[section].find((r) => r.id === id || r.name === id)!;
     const cases: [(f: Record<string, Record<string, unknown>[]>) => void, RegExp][] = [
-      [(f) => (at("labels", "refine")(f).color = "red"), /labels\[\d+\]\.color が色の形/u],
-      [(f) => (at("labels", "refine")(f).addedBy = ["human", "director"]), /refine の addedBy/u],
-      [(f) => (at("labels", "needs:help")(f).addedBy = ["human"]), /needs:help の addedBy/u],
+      [(f) => (at("labels", "next:refine")(f).color = "red"), /labels\[\d+\]\.color が色の形/u],
+      [
+        (f) => (at("labels", "next:refine")(f).addedBy = ["human", "director"]),
+        /next:refine の addedBy/u,
+      ],
+      [
+        (f) => (at("labels", "state:needs-help")(f).addedBy = ["human"]),
+        /state:needs-help の addedBy/u,
+      ],
       [(f) => (at("jobs", "fix")(f).phase = "repairing"), /phase の repairing/u],
       [(f) => (at("ends", "fixed")(f).jobs = []), /fixed を受ける仕事が無い/u],
       [(f) => (at("ends", "stopped")(f).jobs = ["fix"]), /stopped は係の終わり方/u],
@@ -86,8 +92,8 @@ describe("flow.json", () => {
       [(f) => (at("triage", "risk:critical")(f).rank = 9), /risk:critical の rank は/u],
       [(f) => (at("triage", "priority:p3")(f).rank = null), /priority:p3 の rank は/u],
       [
-        (f) => (at("triage", "priority:p3")(f).name = "refine"),
-        /triage refine は labels と重なっ/u,
+        (f) => (at("triage", "priority:p3")(f).name = "next:refine"),
+        /triage next:refine は labels と重なっ/u,
       ],
       [
         (f) => {
@@ -144,8 +150,8 @@ describe("flow.json から作る値", () => {
   });
 
   it("整えの終わり方から書くラベル", () => {
-    assert.deepEqual(refinedLabels("refined"), [LABELS.ready, LABELS.auto]);
-    assert.deepEqual(refinedLabels("refined-interactive"), [LABELS.ready, LABELS.interactive]);
+    assert.deepEqual(refinedLabels("refined"), [LABELS.implement]);
+    assert.deepEqual(refinedLabels("refined-interactive"), [LABELS.human]);
     for (const outcome of DONE_OUTCOMES.filter((o) => !o.startsWith("refined"))) {
       assert.deepEqual(refinedLabels(outcome), [], outcome);
     }
@@ -157,11 +163,11 @@ describe("flow.json から作る値", () => {
       new Set([...Object.values(LABELS), ...FLOW.triage.map((t) => t.name)]),
     );
     assert.deepEqual(
-      LABEL_SPECS.find((l) => l.name === LABELS.ready),
+      LABEL_SPECS.find((l) => l.name === LABELS.implement),
       {
-        name: "status:ready",
+        name: "next:implement",
         color: "0e8a16",
-        description: "整った（着手してよい条件を満たした）",
+        description: "整っていて、AI に実装させてよい（閉じるまで残る）",
       },
     );
   });

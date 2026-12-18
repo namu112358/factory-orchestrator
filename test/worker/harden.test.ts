@@ -149,14 +149,14 @@ function openForkPull(f: Factory, issue: number, pr: number): void {
 /** 合図から実装の回 1 を取り、draft の PR を作ってレビュー待ちにする（ラベルの写しも書き終える） */
 const opened = (f: Factory, issue: number) => implemented(f, issue, SHA1);
 
-/** 合図から実装の回 1 を起動し、取る。取った後の見直し（status:in-progress の写し）を、キューに積むところまで流す */
+/** 合図から実装の回 1 を起動し、取る。取った後の見直し（state:working の写し）を、キューに積むところまで流す */
 async function claimed(f: Factory, issue: number): Promise<string> {
   await label(f, issue, GO);
   await f.settle();
   const claim = await f.claim(issue, 1);
   expect(claim).toMatchObject({ claimed: true });
   await f.advance(PLAN_COALESCE_MS);
-  expect(f.syncQueue.length, "status:in-progress の写し").toBeGreaterThan(0);
+  expect(f.syncQueue.length, "state:working の写し").toBeGreaterThan(0);
   return claim.token as string;
 }
 
@@ -276,7 +276,7 @@ describe("B. 他人が番を動かせない", () => {
 });
 
 describe("H. マージせずに閉じた PR・止まったチェック", () => {
-  it("レビュー待ちで PR が閉じたら人待ちにして needs:help を写し、期限が過ぎてもレビューの起こし直しを起動しない", async () => {
+  it("レビュー待ちで PR が閉じたら人待ちにして state:needs-help を写し、期限が過ぎてもレビューの起こし直しを起動しない", async () => {
     const f = await Factory.create("live");
     await opened(f, 6204);
     await f.advance(5 * MIN);
@@ -289,7 +289,7 @@ describe("H. マージせずに閉じた PR・止まったチェック", () => {
       wait: "pr-closed",
       turn: "human",
     });
-    expect(f.github.labelsOf(6204)).toEqual(["implement:auto", "needs:help", "status:ready"]);
+    expect(f.github.labelsOf(6204)).toEqual(["next:implement", "state:needs-help"]);
 
     const before = fires(f, 6204).length;
     await f.advance(OUTSIDE_DEADLINE_MS + MIN);
@@ -331,7 +331,7 @@ describe("H. マージせずに閉じた PR・止まったチェック", () => {
         wait: "check-halted",
       });
       expect(fires(f, issue)).toHaveLength(1);
-      expect(f.github.labelsOf(issue)).toEqual(["implement:auto", "needs:help", "status:ready"]);
+      expect(f.github.labelsOf(issue)).toEqual(["next:implement", "state:needs-help"]);
     }
   });
 
@@ -366,7 +366,7 @@ describe("D. 書き込みの結果を残す", () => {
   it("ラベルの写しをあきらめたら、gave-up を残し、GET /state に出す（後の写しを書けたら消える）", async () => {
     const f = await Factory.create("live");
     const token = await claimed(f, 6210);
-    // status:in-progress の写しを、やり直しても無駄な応答で断る
+    // state:working の写しを、やり直しても無駄な応答で断る
     f.github.failNext = { count: 1, status: 422 };
     await f.pump();
     const [gaveUp] = await writesOf(6210);
@@ -382,12 +382,12 @@ describe("D. 書き込みの結果を残す", () => {
       labelGaveUp: { seq: gaveUp.seq },
     });
 
-    // 次の写し（人待ちの needs:help）を書けたら、/state の印は消える
+    // 次の写し（人待ちの state:needs-help）を書けたら、/state の印は消える
     expect(await f.done(6210, 1, "failed", token)).toBe(200);
     await f.settle();
     expect(await f.planOf(6210)).toMatchObject({ phase: "human-wait", wait: "routine-failed" });
     expect((await writesOf(6210)).at(-1)).toMatchObject({ result: "written" });
-    expect(f.github.labelsOf(6210)).toContain("needs:help");
+    expect(f.github.labelsOf(6210)).toContain("state:needs-help");
     expect(await stateView(f, 6210)).toMatchObject({ turn: "human", labelGaveUp: null });
   });
 
@@ -433,7 +433,7 @@ describe("D. 書き込みの結果を残す", () => {
     ]);
   });
 
-  it("Ready を GraphQL の誤りであきらめたら、誤りの種類と文の先頭を残し、人待ちにして needs:help を写す", async () => {
+  it("Ready を GraphQL の誤りであきらめたら、誤りの種類と文の先頭を残し、人待ちにして state:needs-help を写す", async () => {
     const f = await Factory.create("live");
     await opened(f, 6213);
     f.github.graphqlErrors = [
@@ -459,7 +459,7 @@ describe("D. 書き込みの結果を残す", () => {
       turn: "human",
     });
     expect(pullOf(f, 6213)?.draft, "Ready にはなっていない").toBe(true);
-    expect(f.github.labelsOf(6213)).toContain("needs:help");
+    expect(f.github.labelsOf(6213)).toContain("state:needs-help");
     expect(
       (
         await rows<{ from_turn: string; to_turn: string }>(

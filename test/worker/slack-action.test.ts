@@ -32,7 +32,7 @@ beforeEach(async () => {
 
 /** 偽の GitHub と、偽の Slack（答えの URL）。ほかの送り先は呼ばれたら覚えて 404 */
 class World {
-  github = new FakeGithub({ 7: ["needs:help", "needs:answer", "status:in-progress"] });
+  github = new FakeGithub({ 7: ["state:needs-help", "state:needs-answer", "state:working"] });
   replies: { text: string; response_type: string }[] = [];
   others: string[] = [];
 
@@ -298,7 +298,7 @@ describe("受け手: キューに残った古い押しの伝言", () => {
     expect(result.retryMessages).toEqual([]);
     expect(world.github.calls).toEqual([]);
     expect(world.github.writes).toEqual([]);
-    expect(world.github.labelsOf(7)).toContain("needs:help");
+    expect(world.github.labelsOf(7)).toContain("state:needs-help");
     expect(world.replies).toEqual([]);
   });
 });

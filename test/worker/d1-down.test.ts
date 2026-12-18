@@ -40,10 +40,10 @@ function d1Down(f: Factory, down: boolean): void {
   f.directorDbDown = down;
 }
 
-/** 合図のラベル（status:ready と implement:auto）の Webhook */
+/** 合図のラベル（next:implement）の Webhook */
 function go(f: Factory, issue: number, delivery?: string) {
   f.github.labels.set(issue, new Set(GO));
-  return f.webhook(issueLabel(issue, "status:ready", f.now), delivery);
+  return f.webhook(issueLabel(issue, "next:implement", f.now), delivery);
 }
 
 const eventRows = (delivery: string) =>

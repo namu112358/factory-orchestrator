@@ -22,17 +22,13 @@ describe("自動のリファインメントで拾うか（autoRefinable）", () 
       "effort:huge",
       LABELS.answer,
       LABELS.help,
-      LABELS.interactive,
+      LABELS.human,
       LABELS.refine,
-      LABELS.ready,
-      LABELS.inProgress,
+      LABELS.implement,
+      LABELS.working,
     ]) {
       assert.equal(autoRefinable(["priority:p1", label]), false, label);
     }
-  });
-
-  it("implement:auto だけ（status:ready が無い）なら拾う", () => {
-    assert.equal(autoRefinable(["priority:p1", LABELS.auto]), true);
   });
 });
 

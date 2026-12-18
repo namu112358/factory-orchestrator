@@ -341,11 +341,11 @@ describe("流れ（台帳と今の姿を順に進める）", () => {
       "approve-wait",
       "done",
     ]);
-    // status:ready は Issue の状態（整った）なので、着手では外さない。閉じたときに、implement:auto と一緒に外す
+    // next:implement は着手では外さない。閉じたときに外す
     assert.deepEqual(o.labels, []);
   });
 
-  it("リファインメント: refine を受け取ったら外す。refined の後は、人が合図を付けるまで待つ（足りないものを知らせる）", () => {
+  it("リファインメント: next:refine を受け取ったら外す。refined の後は、人が合図を付けるまで待つ（足りないものを知らせる）", () => {
     const refining = plan(
       ledger([run({ run: 1, job: "refine" })]),
       observed({ labels: [LABELS.refine] }),
@@ -355,23 +355,19 @@ describe("流れ（台帳と今の姿を順に進める）", () => {
     assert.deepEqual(firstOf(refining, "labels"), {
       type: "labels",
       issue: ISSUE,
-      add: [LABELS.inProgress],
+      add: [LABELS.working],
       remove: [LABELS.refine],
     });
     const refined = run({ run: 1, job: "refine", end: "refined", endedAt: T0 + 10 * MIN });
-    const p = plan(
-      ledger([refined]),
-      observed({ labels: [LABELS.auto, LABELS.inProgress] }),
-      T0 + 11 * MIN,
-    );
+    const p = plan(ledger([refined]), observed({ labels: [LABELS.working] }), T0 + 11 * MIN);
     assert.equal(p.phase, "human-wait");
     assert.equal(p.wait, "missing");
-    assert.deepEqual(firstOf(p, "tell")?.missing, ["status:ready"]);
+    assert.deepEqual(firstOf(p, "tell")?.missing, ["next:implement"]);
     const go = plan(ledger([refined]), observed({ labels: GO }), T0 + 11 * MIN, { room: false });
     assert.equal(go.phase, "implement-wait");
     const interactive = plan(
       ledger([{ ...refined, end: "refined-interactive" }]),
-      observed({ labels: [LABELS.inProgress] }),
+      observed({ labels: [LABELS.working] }),
       T0 + 11 * MIN,
     );
     assert.equal(interactive.phase, "human-driven");

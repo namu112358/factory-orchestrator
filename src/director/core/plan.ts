@@ -7,9 +7,9 @@ import type { Owners } from "../../dispatch/core/slot.ts";
  * 決め方（上から順に、最初に当たったもの。場面ごとの枝は持たない）:
  * 1. Issue が閉じている → 終わり。台帳は、最後に閉じた後のものだけを読む。
  * 2. 進行中の回の期限が切れていれば、その回を終える。
- * 3. implement:interactive がある → 人が進めている（動いている回は、次の生存の知らせで降ろす）。
+ * 3. next:human がある → 人が進めている（動いている回は、次の生存の知らせで降ろす）。
  * 4. 人待ち: 原因が今の姿から消えたか（時刻は使わない）、人がラベルを外した（係が書き終えた後）なら解く。台帳が人待ちでないのに
- *    needs:* があれば、人が止めたとして人待ちにする。ただし、最後に終わった回の終わり方が求める人待ちのラベル（Routine が自分で
+ *    state:needs-* があれば、人が止めたとして人待ちにする。ただし、最後に終わった回の終わり方が求める人待ちのラベル（Routine が自分で
  *    付けて止まった）なら、その理由の人待ちにする。
  * 5. 進行中の回があれば、その仕事の「中」（実装の回は、PR が開いていれば PR の事実に任せる）。
  * 6. 最後に終わった回の終わり方から、係が出す人待ち。期限切れが 1 回目なら出し直す。
@@ -27,7 +27,7 @@ import type { Owners } from "../../dispatch/core/slot.ts";
  * 同じ頭の commit に、直しを 2 度頼まない。GitHub の時刻と係の時計は比べない（例外は、開き直した PR の見分け。pullPhase）。
  */
 import { END_DEF, JOB_DEF, WAIT_DEF } from "../../flow/core/flow.ts";
-import { type LabelFlags, labelFlags } from "../../flow/core/labels.ts";
+import { LABELS, type LabelFlags, labelFlags } from "../../flow/core/labels.ts";
 import {
   AI_DEADLINE_MS,
   MAX_EXPIRED,
@@ -130,7 +130,7 @@ const passed = (pull: ObservedPull | null): boolean =>
   !pull.queueFailed;
 const headChanged = (row: { sha: string | null }, pull: ObservedPull | null): boolean =>
   row.sha !== null && pull !== null && pull.headSha !== row.sha;
-const signalled = (f: LabelFlags): boolean => f.refine || (f.ready && f.auto);
+const signalled = (f: LabelFlags): boolean => f.refine || f.implement;
 const halted = (c: Check): boolean => c.state === "cancelled" || c.state === "action_required";
 /** 衝突は、チェックが通ったか CI のチェックが無いときだけ読む */
 const failed = (pull: ObservedPull): boolean =>
@@ -222,8 +222,8 @@ export type Plan = {
 };
 
 /**
- * room: 関門に空きがあるか（待ちなら起動する）。adding: 係がこの見直しで書き足すラベル（整えの回の終わりの status:ready と
- * 進め方）。付いたものとして決める
+ * room: 関門に空きがあるか（待ちなら起動する）。adding: 係がこの見直しで書き足すラベル（整えの回の終わりの進め方。
+ * next:implement か next:human）。付いたものとして決める
  */
 export type PlanOptions = {
   room?: boolean;
@@ -242,7 +242,7 @@ type Derived = {
   reissue: Job | null;
   ledger: PlanAction[];
   nextAt: number | null;
-  /** 係の回が作業中に書いた status:in-progress を外すか（labelOf） */
+  /** 係の回が作業中に書いた state:working を外すか（labelOf） */
   stake: Stake;
   /** 人の札なしに、優先度のラベルで拾ったリファインメント（flow/core/triage.ts） */
   auto?: boolean;
@@ -379,7 +379,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   const headSeenAt = seen?.firstSeenAt ?? now;
 
   // 3. 人が引き取った
-  if (f.interactive) return result({ phase: "human-driven", ledger: stop() });
+  if (f.human) return result({ phase: "human-driven", ledger: stop() });
 
   // 4. 人待ち。解いた後に係がまだ外し終えていない理由のラベルは、係のものとして読む（人が止めたと読まない）。
   // 今の姿にもう無ければ、外し終えたとして記録する（係の写しが捨てられても、後で人が付けたラベルを係のものと読まない）
@@ -539,7 +539,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   if (openPull !== null) return result(pullPhase(runs, waits, openPull, headSeenAt, now, raise));
   if (pull !== null) {
     // 係の回が作った PR がマージされ、Issue が開いたまま（PR の本文が Refs など）: 起動せず、仕事のまとまりを終える。
-    // status:ready が今の姿から外れたのを見てから台帳のまとまりを閉じる（外れる前に閉じると、残った合図を新しいまとまりの
+    // next:implement が今の姿から外れたのを見てから台帳のまとまりを閉じる（外れる前に閉じると、残った合図を新しいまとまりの
     // 着手の合図と読んでしまう）。係が外し終えたときは、写しを書き終えたところで閉じる（plan-ledger.ts の readyCleared）。
     // 先に人待ち pr-merged に入れて人に知らせる。人が解いた後は、同じ回・頭では出し直さず、下の終わり方へ進む
     if (pull.state === "merged") {
@@ -548,7 +548,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
       return result({
         phase: "human-driven",
         stake: "merged",
-        ledger: f.ready ? [] : [{ type: "close", issue }],
+        ledger: f.implement ? [] : [{ type: "close", issue }],
       });
     }
     const waited = closedPullWait();
@@ -628,7 +628,7 @@ function pullPhase(
 const nextRun = (ledger: Ledger): number => (max(...ledger.runs.map((r) => r.run)) ?? 0) + 1;
 
 function missingOf(f: LabelFlags): string[] {
-  return [...(f.ready ? [] : ["status:ready"]), ...(f.auto ? [] : ["implement:auto"])];
+  return f.implement ? [] : [LABELS.implement];
 }
 
 /** 列から外れた係の PR（requeue.ts）は、取り込みを頼む・頭が替わるのを待つ・人待ちにする。直しも起こし直しもしない */

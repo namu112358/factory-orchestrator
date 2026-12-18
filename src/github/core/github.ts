@@ -1,5 +1,6 @@
 import {
   autoImplement,
+  decided,
   humanHeld,
   isHumanLabel,
   isSignalLabel,
@@ -201,7 +202,7 @@ function fromIssues(p: GithubEvent, time: number): IssueTurnEvent | null {
     if (flags.refine) return { issue, event: { type: "refine", at: time } };
     return {
       issue,
-      event: { type: "resume", auto: autoImplement(flags), ready: flags.ready, at: time },
+      event: { type: "resume", auto: autoImplement(flags), ready: decided(flags), at: time },
     };
   }
   if ((action === "labeled" || action === "unlabeled") && raw !== null && isSignalLabel(raw)) {

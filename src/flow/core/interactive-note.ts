@@ -9,14 +9,14 @@ export function interactiveNote(run: number): string {
   return [
     `<!-- routines-metrics:interactive-note run=${run} -->`,
     "リファインメントを終え、**人と対話するセッションで進める**形にしました（`" +
-      LABELS.interactive +
+      LABELS.human +
       "`）。係は実装を起動しません。",
     "",
     "- 理由: 仕組みのファイルに触るなど、人が見ながら進める線に当たったためです。個別の理由は、リファインメントのコメントか本文の 1 行に書かれています。見当たらないときは、本文を読んで人が決めてください。",
     "- 人が次にすること: 対話するセッションで進めます。AI の実装に回すなら、`" +
-      LABELS.interactive +
+      LABELS.human +
       "` を外して `" +
-      LABELS.auto +
+      LABELS.implement +
       "` を付けてください。",
   ].join("\n");
 }

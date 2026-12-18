@@ -30,8 +30,8 @@ const PASS = (at: number) => check("success", at);
 const FAIL = (at: number) => check("failure", at);
 const PENDING = check("pending");
 
-const GO = [LABELS.ready, LABELS.auto];
-const WORKING = [...GO, LABELS.inProgress];
+const GO = [LABELS.implement];
+const WORKING = [...GO, LABELS.working];
 
 const pull = (o: Partial<ObservedPull> = {}): ObservedPull => ({
   number: 20,
@@ -184,7 +184,7 @@ describe("リファインメントの回（前の決まりの refine.test.ts か
     const refining = run({ run: 1, job: "refine", end: "failed", endedAt: T0 + 10 * MIN });
     const p = plan(
       { ...ledger([refining]), heads: [] },
-      observed({ labels: [LABELS.inProgress] }),
+      observed({ labels: [LABELS.working] }),
       T0 + 11 * MIN,
     );
     assert.equal(p.phase, "human-wait");
@@ -194,7 +194,7 @@ describe("リファインメントの回（前の決まりの refine.test.ts か
 });
 
 describe("待ち・起動を待つ回（前の決まりの turn.test.ts・run.test.ts から）", () => {
-  it("待ち（関門の前）に人が needs:help を付けた → 人待ち（人が止めた）。起動しない", () => {
+  it("待ち（関門の前）に人が state:needs-help を付けた → 人待ち（人が止めた）。起動しない", () => {
     const p = plan({ ...ledger(), heads: [] }, observed({ labels: [...GO, LABELS.help] }), T0, {
       room: true,
     });

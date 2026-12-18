@@ -118,7 +118,7 @@ describe("列から外れた係の PR に、土台を取り込む（Issue #460�
     await f.settle();
     expect(await f.planOf(9861)).toMatchObject({ phase: "human-wait", wait: "reopened" });
     expect(updateCalls(f, pull.number)).toHaveLength(1);
-    expect(f.github.labelsOf(9861)).toContain("needs:help");
+    expect(f.github.labelsOf(9861)).toContain("state:needs-help");
   });
 
   it("列のテストで落ちた（queueFailed）・遅れている → 直しの回より先に取り込む", async () => {

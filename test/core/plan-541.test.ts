@@ -26,7 +26,7 @@ import type { Observed, ObservedPull } from "../../src/github/core/observe.ts";
 const T0 = Date.UTC(2026, 11, 18, 0, 0, 0);
 const MIN = 60_000;
 const ISSUE = 7;
-const WORKING = [LABELS.ready, LABELS.auto, LABELS.inProgress];
+const WORKING = [LABELS.implement, LABELS.working];
 /** 回が PR を作って、係が初めてその PR を見た時刻 */
 const SEEN = T0 + 2 * MIN;
 const DUE = SEEN + HANDOVER_GRACE_MS;
@@ -108,10 +108,10 @@ describe("PR を開いた実装の回が /done を送らない: 猶予の中は�
     assert.equal(p.nextAt, now + HANDOVER_GRACE_MS);
   });
 
-  it("人が引き取ったら（implement:interactive）、今どおり回を「止めた」で終える", () => {
+  it("人が引き取ったら（next:human）、今どおり回を「止めた」で終える", () => {
     const p = plan(
       ledger(),
-      observed({ labels: [...WORKING, LABELS.interactive], pull: pull() }),
+      observed({ labels: [...WORKING, LABELS.human], pull: pull() }),
       DUE - 1,
     );
     assert.equal(p.phase, "human-driven");

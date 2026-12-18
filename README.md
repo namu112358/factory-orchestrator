@@ -77,7 +77,7 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 - 受けた出来事のうち番の出来事に直せるもの（`src/github/core/github.ts` の `toTurnEvent`・`src/ingest/core/signal.ts` の `signalToTurnEvent`）は、出来事・知らせを D1 に書いた後で、指揮へ直に渡します（Issue #249。D1 に書けなくても渡す。`docs/design/director.md` の「D1 に書けないとき」）。配送の ID は、GitHub は `X-GitHub-Delivery`、知らせは `signal:<乱数>` です。
 - 他人が番を動かせないよう、次のものは番の出来事にしません（#62）: fork から出た PR の出来事・チェック（PR の頭と元のリポジトリが違う）、書き込みの権限の無い人の「変更を求める」レビュー（Pullfrog の `pullfrog[bot]` は数える。`author_association` が `OWNER`・`MEMBER`・`COLLABORATOR` でない書き手は、受け口が GitHub に書き込みの権限を聞き（`GET /repos/{owner}/{repo}/collaborators/{username}/permission`。読み取りのトークン `GITHUB_READ_TOKEN` を使い、答えは指揮が人ごとに 1 時間覚える）、`write` 以上なら数える。聞けなかったときは数えず、`github_events.permission_check` を `unverified` にする。#118）、対象の commit が PR の頭でないレビュー。
 - `author_association` で数えず `unverified`（聞けなかった）になったレビューは、GitHub の画面から送り直しても数え直しません（同じ配送の ID は重複として捨てる）。新しいレビューで出し直してください（#118）。
-- マージせずに閉じた PR は `pr-closed`、CI か Pullfrog の合否が `cancelled`・`action_required` で終わったチェックは `check-halted` にし、見直しの合図にします。見直しは、PR が閉じた・チェックが止まったことを今の姿で読み、人待ちにして `needs:help` を書きます（レビューの起こし直しは起動しない）。`neutral`・`skipped` は直しません（失敗ではなく、通ってもいないので Mergify は入れない。レビュー待ちの期限で起こし直した後、人待ちになる）。
+- マージせずに閉じた PR は `pr-closed`、CI か Pullfrog の合否が `cancelled`・`action_required` で終わったチェックは `check-halted` にし、見直しの合図にします。見直しは、PR が閉じた・チェックが止まったことを今の姿で読み、人待ちにして `state:needs-help` を書きます（レビューの起こし直しは起動しない）。`neutral`・`skipped` は直しません（失敗ではなく、通ってもいないので Mergify は入れない。レビュー待ちの期限で起こし直した後、人待ちになる）。
 - 指揮へ渡せなかったら、受け箱（`director_inbox`）に「渡せていない」（`forwarded_at` が NULL）行を入れて 500 を返します。同じ配送の ID が送り直されたら、重複として 200 を返しつつ、指揮へ渡し直します。送り直しが来なくても、毎時の Cron（`scheduled`）が、受けた順に渡し直します。指揮は配送の ID で重複を捨てるので、渡し直しても状態は 2 回変わりません。
 - 毎時の渡し直しは、1 つ渡せなくても止めずに次へ進みます。失敗した行は失敗の回数（`attempts`）と理由（`last_error`）を数え、5 回（`src/d1/core/retry.ts`）続いたら飛ばして印（`skipped_at`）を付けます。100 行ずつ読み進め、1 回に試すのは 1000 行までです（残りは次の回）。
 - 受け口が断ったリクエスト（4xx）は、`rejected_requests`（`migrations/0007_rejections.sql`。口 `otlp-traces` は `0009_rejections_traces.sql`、口 `owner` は `0013_rejections_owner.sql` で足した）に、1 分ごと・口・メソッド・状態・理由（`no-key`・`bad-key`・`bad-signature`・`bad-body`・`bad-type`・`too-large` など。`src/ingest/core/rejection.ts`）・鍵の来方（専用のヘッダ・`Authorization: Bearer`・それ以外・無し）ごとの数として残します。ヘッダ・鍵・本文・クエリ・IP・User-Agent の値は残さず、書き込みに失敗しても応答は変えません。内訳は `queries/rejections.sql` で見ます（テストは `test/worker/rejections.test.ts`）。
@@ -86,7 +86,7 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 
 毎時の Cron は、渡し直しの後で、開いている Issue の一覧（100 件ずつ 5 ページまで）を読み、次の Issue を指揮の急がない見直しに積みます（`src/reconcile/reconcile.ts`。指揮の `planSweep`。[docs/design/director.md](docs/design/director.md) の「毎時の突き合わせ」）。落ちた Webhook は、ここで拾います。
 
-- 開いていて、合図のラベル（`refine`、または `status:ready` と `implement:auto`）か、係が書くラベル（`status:in-progress`・`needs:*`）がある Issue。
+- 開いていて、合図のラベル（`next:refine`、または `next:implement`）か、係が書くラベル（`state:working`・`state:needs-*`）がある Issue。
 - 指揮の台帳に、終わっていない回・解いていない人待ちがある Issue と、前の見直しで終わり・人が進めている以外だった Issue。
 - 一覧の答えが 200 でも配列でなければ、API の失敗としてその回を諦めます。GitHub の API が失敗した・上限に当たった（429、または 403 で `x-ratelimit-remaining` が `0`）ときも諦めますが、台帳の Issue は見直しに積みます（見直しが 1 本ずつ読む）。
 - `GITHUB_READ_TOKEN` か `GITHUB_REPOSITORY` が無いときは、GitHub を読まずに飛ばし、`status` を `skipped` にして記録します。
@@ -116,21 +116,21 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 - **依頼は Issue・回・仕事の 3 つで一意**です。指揮が依頼ごとに、起動したか・あきらめたか・セッションの ID を SQLite に持ち、終わりの形になったら D1 の回の行（`runs`）にも書きます（`routine_fires` には、0019 から書かない。表と前の行は残す）。もう起動した依頼・その回をもう待っていない依頼（回が進んだ・回が取られた）は、呼ばずに受け取ります。別の受け手が起動している間（2 分）と、429・失敗で遅らせて待っている間は、依頼に印を付けたままにし、同じ依頼が来たら印が切れる時刻まで後へ回します。だから、同じ依頼を 2 回受けても `/fire` は 1 回です（指揮が送る口に渡せず、同じ依頼をもう一度送ったときも同じ）。
 - `/fire` の本文の `text` は、`{"issue":7,"run":2,"claim_url":"https://<Worker の URL>/claim"}` だけです。指示の文は入れません（起動したセッションでは、信頼できないデータとして扱われる。何をするかは Routine の指示文に書く。案は `docs/routine/prompt.md`）。
 - ヘッダは `Authorization: Bearer <口のトークン>`・`anthropic-version: 2023-06-01`・`anthropic-beta: <ROUTINE_FIRE_BETA>`（空なら付けない）です。
-- 起動の口は、回の持ち主の口の並び（人ごとの秘密の値 `ROUTINE_FIRE_PORTS_<ログイン名>` に登録のある人。1 人 3 つまで）か、既定の口の並び（`ROUTINE_FIRE_URL`・`ROUTINE_FIRE_TOKEN` と `ROUTINE_FIRE_PORTS_DEFAULT`）です。指揮が始めてよいと答えるときに口の名前を決め、受け手がその口の URL とトークンを引きます。先頭の口が 429・やり直しても無駄な答え・続く 5xx を返したら、次の口で起動します。人の口がどれも使えなくても既定の口には移らず、どの口も使い切ったら人待ち（起動の失敗）にします。429 は口ごとに数え、その口の依頼だけを待たせます。口の並びは、リファインメント（`refine`）と実装（`implement`。直し・レビューの起こし直しも）の種類ごとにも書け、書いていない種類の仕事は起動せずに人待ち（起動の失敗）にします（Issue #125・#128・#129。`docs/design/routines.md`）。
+- 起動の口は、回の持ち主の口の並び（人ごとの秘密の値 `ROUTINE_FIRE_PORTS_<ログイン名>` に登録のある人。1 人 3 つまで）か、既定の口の並び（`ROUTINE_FIRE_URL`・`ROUTINE_FIRE_TOKEN` と `ROUTINE_FIRE_PORTS_DEFAULT`）です。指揮が始めてよいと答えるときに口の名前を決め、受け手がその口の URL とトークンを引きます。先頭の口が 429・やり直しても無駄な答え・続く 5xx を返したら、次の口で起動します。人の口がどれも使えなくても既定の口には移らず、どの口も使い切ったら人待ち（起動の失敗）にします。429 は口ごとに数え、その口の依頼だけを待たせます。口の並びは、リファインメント（`next:refine`）と実装（`implement`。直し・レビューの起こし直しも）の種類ごとにも書け、書いていない種類の仕事は起動せずに人待ち（起動の失敗）にします（Issue #125・#128・#129。`docs/design/routines.md`）。
 - 指揮は、始めてよいと答えるときに、その試みを D1 の `routine_fire_attempts` に結果の分からない行（`result` が NULL）として書いてから返し、結果を受けたら同じ行に結果を書きます。`/fire` の後、結果を渡す前に受け手が落ちた試みは、NULL のまま残ります（空振りの割合で、起動に数える）。
 - 以下の 429・5xx・4xx の扱いは、口ごとです。控えの口があれば、429・やり直しても無駄な答え・同じ口で 5 回続いた 5xx の後は、次の口に移ります（`docs/design/routines.md` の「次の口に移るとき」）。あきらめるのは、どの口も使い切ったときです。
 - **429** は、その口を `Retry-After`（秒数か日付。無ければ 60 秒。24 時間まで）の間待たせます。どの口も待っていれば、いちばん早く空く時刻まで遅らせて受け直します。依頼は消しません。429 は失敗に数えません。
   - 待つ間は、取るまでの期限で出し直しません（起動を待つ回は、起動を待つ上限で見直す）。
-  - 最初に起動を試みてから 1 時間（`MAX_FIRE_WAIT_MS`）を過ぎたら、起動をあきらめ、回を起動の失敗で終えて、見直しで人待ち（`needs:help`）にします。429 の結果を受けたとき・始めてよいかを聞かれたとき（`beginFire`）にも上限を見ます（Retry-After が長くても、上限の後には呼ばない）。
+  - 最初に起動を試みてから 1 時間（`MAX_FIRE_WAIT_MS`）を過ぎたら、起動をあきらめ、回を起動の失敗で終えて、見直しで人待ち（`state:needs-help`）にします。429 の結果を受けたとき・始めてよいかを聞かれたとき（`beginFire`）にも上限を見ます（Retry-After が長くても、上限の後には呼ばない）。
 - 起動できたら、取るまでの期限（15 分）を、起動できた時刻から数えます（起動が遅れた分だけ、セッションの持ち時間が減らないため）。
-- **5xx・408・通信の失敗**は、30 秒から倍に延ばして（15 分まで）同じ口で受け直します。同じ口で 5 回続いたら、その口を使い切って次の口に移ります。ほかの 4xx（401 など）は、やり直しても無駄なので、その口をすぐに使い切ります。送り先・トークン・`WORKER_PUBLIC_URL` が置かれていないときも同じです。どの口も使い切ったら起動をあきらめ、回を起動の失敗で終えて（`runs` の `end_kind` が `fire-failed`）、見直しで人待ちにして `needs:help` を書きます。
+- **5xx・408・通信の失敗**は、30 秒から倍に延ばして（15 分まで）同じ口で受け直します。同じ口で 5 回続いたら、その口を使い切って次の口に移ります。ほかの 4xx（401 など）は、やり直しても無駄なので、その口をすぐに使い切ります。送り先・トークン・`WORKER_PUBLIC_URL` が置かれていないときも同じです。どの口も使い切ったら起動をあきらめ、回を起動の失敗で終えて（`runs` の `end_kind` が `fire-failed`）、見直しで人待ちにして `state:needs-help` を書きます。
 - 受け直すたびに Queues のやり直しの回数が増えるので、起動のキューの `max_retries` は上限の 100 にしています。
 
 ### GitHub への写し（`GITHUB_SYNC_QUEUE`）
 
 `"live"` のときの「ラベルを写す」は、写しのキュー（`routines-metrics-github-sync`）に `{ "issue": 7, "add": [...], "remove": [...], "seq": 3 }` を入れます。受け手（`handleGithubSyncBatch`）は、GitHub の REST API で外してから付けます（`DELETE /repos/{owner}/{repo}/issues/{n}/labels/{name}` → `POST /repos/{owner}/{repo}/issues/{n}/labels`）。
 
-- 写しは、見直しで決めた今の姿との差分です（`src/director/core/label-of.ts` の `writesOf`）。係が書くのは `status:in-progress` と `needs:*` だけで、人の入力（`status:ready`・`refine`・`implement:*`）は、決まった場面のほかは書きません（[docs/design/director.md](docs/design/director.md) の「状態の名前とラベル・ステータス」）。付けるのが先、外すのが後です（Issue #66）。外すのは、付けた後の答え（POST が返すラベルの一覧）でまだ付いているものだけです。付けるものが無い写しは、先に `GET /repos/{owner}/{repo}/issues/{n}/labels` で付いているラベルを読み、まだ付いているものだけを外します。
+- 写しは、見直しで決めた今の姿との差分です（`src/director/core/label-of.ts` の `writesOf`）。係が書くのは `state:working` と `state:needs-*` だけで、人の入力（`next:*`）は、決まった場面のほかは書きません（[docs/design/director.md](docs/design/director.md) の「状態の名前とラベル・ステータス」）。付けるのが先、外すのが後です（Issue #66）。外すのは、付けた後の答え（POST が返すラベルの一覧）でまだ付いているものだけです。付けるものが無い写しは、先に `GET /repos/{owner}/{repo}/issues/{n}/labels` で付いているラベルを読み、まだ付いているものだけを外します。
 - `seq` は、指揮が Issue ごとに付ける写しの番号です。受け手は書く前に指揮に聞き（`beginLabel`）、もっと新しい写しがある・もう書いた写しは捨てます。同じ Issue の別の写しを書いている間（3 分）は、後で受け直します。書き終えたら（書けなくても）指揮に知らせます（`endLabel`）。5xx で遅れた古い写しが、新しい写しの後に GitHub を上書きすることはありません。書き終えないまま 10 分過ぎた写しは、次の見直しで送り直します。
 
 - 外すときの 404（もう付いていない）は成功に数え、付けるのは付いていても同じ結果なので、同じ写しを 2 回受けても結果は同じです。
@@ -227,7 +227,7 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 | `graphql_error_type`・`graphql_error_message` | Ready の GraphQL の答えの最初の誤りの `type` と、`message` の先頭 200 文字（200 でも誤りが返ることがある）                                 |
 | `attempts`                                    | キューから受け取った回数。10 回め（`wrangler.jsonc` の `max_retries` と同じ）でまだ受け直すなら、キューが黙って捨てる前に `gave-up` にする |
 
-- あきらめた Ready は、指揮に知らせ（`readyFailed`）、Ready の失敗の人待ちにして `needs:help` を書きます（Mergify は draft を入れないので、待ってもマージされない）。
+- あきらめた Ready は、指揮に知らせ（`readyFailed`）、Ready の失敗の人待ちにして `state:needs-help` を書きます（Mergify は draft を入れないので、待ってもマージされない）。
 - あきらめたラベルの写しは、`GET /state` の `labelGaveUp` に出します（人待ちにはしない。人待ちの写しも、同じ理由で書けないことが多いため）。
 
 ### コマンド

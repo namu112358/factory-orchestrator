@@ -248,9 +248,9 @@ export function finished(
 }
 
 /**
- * 係が status:ready を外し終えた（ラベルの写しを書き終えた）。前の見直し（phase）が「人が進めている」で、このまとまりに
- * 係の回があるなら、係の回の PR がマージされて Issue が開いたままの、仕事のまとまりの終わり（plan が status:ready を外すのは、
- * ほかに閉じたときだけ）なので、ここで台帳のまとまりを閉じる。外し終えた後に人が付け直した status:ready は、次の見直しで
+ * 係が next:implement を外し終えた（ラベルの写しを書き終えた）。前の見直し（phase）が「人が進めている」で、このまとまりに
+ * 係の回があるなら、係の回の PR がマージされて Issue が開いたままの、仕事のまとまりの終わり（plan が next:implement を外すのは、
+ * ほかに閉じたときだけ）なので、ここで台帳のまとまりを閉じる。外し終えた後に人が付け直した next:implement は、次の見直しで
  * 新しいまとまりの合図として読む（もう一度外さない）
  */
 export function readyCleared(
@@ -261,7 +261,7 @@ export function readyCleared(
 ): Ledger {
   const opened = ledger.closedAt ?? Number.NEGATIVE_INFINITY;
   const ran = ledger.runs.some((r) => r.requestedAt > opened);
-  if (phase !== "human-driven" || !ran || !removed.includes(LABELS.ready)) return ledger;
+  if (phase !== "human-driven" || !ran || !removed.includes(LABELS.implement)) return ledger;
   return { ...ledger, closedAt: at };
 }
 

@@ -59,11 +59,10 @@ export const MAX_EXPIRED = 2;
 
 /**
  * 指揮が付ける・外すことのある、状態と番を表すラベル。写しの受け手が受けてよいラベルの検査に使う。
- * implement:* は含まない（WRITTEN_LABELS で足す）。
+ * next:implement・next:human は含まない（WRITTEN_LABELS で足す）。
  */
 export const STATUS_LABELS: readonly StatusLabel[] = [
-  LABELS.ready,
-  LABELS.inProgress,
+  LABELS.working,
   LABELS.answer,
   LABELS.help,
   LABELS.refine,
@@ -72,13 +71,13 @@ export const STATUS_LABELS: readonly StatusLabel[] = [
 /** 送り手が指揮のこれらのラベルの出来事は、番の出来事にしない */
 export const WRITTEN_LABELS: readonly StatusLabel[] = [
   ...STATUS_LABELS,
-  LABELS.auto,
-  LABELS.interactive,
+  LABELS.implement,
+  LABELS.human,
 ];
 
 /**
  * 起動を待つ長さの上限。起動の上限（429）や 5xx で /fire を遅らせている回は、着手の期限で出し直さずに待つが、
- * 最初に起動を試みてからこの長さを過ぎたら、起動をあきらめて人の番にする（needs:help を写す）
+ * 最初に起動を試みてからこの長さを過ぎたら、起動をあきらめて人の番にする（state:needs-help を写す）
  */
 export const MAX_FIRE_WAIT_MS = 60 * MINUTE_MS;
 

@@ -160,7 +160,7 @@ describe("文面", () => {
       [
         "#12 直す",
         "人の番です（問いへの答え待ち）",
-        "すること: Issue のコメントの問いに答え、答え終えたら needs:answer を外す",
+        "すること: Issue のコメントの問いに答え、答え終えたら state:needs-answer を外す",
       ].join("\n"),
     );
     assert.ok(!text.includes("https://"));
@@ -180,7 +180,7 @@ describe("文面", () => {
         elements: [
           {
             type: "mrkdwn",
-            text: "すること: Issue のコメントの問いに答え、答え終えたら needs:answer を外す",
+            text: "すること: Issue のコメントの問いに答え、答え終えたら state:needs-answer を外す",
           },
         ],
       },
@@ -429,8 +429,8 @@ describe("DM の問いの文", () => {
   it("合図が足りない（missing）の DM は、足りない合図と付け方を書く（Issue #353）", () => {
     const dm = dmText({ repository: REPO, issue: 12, title: "直す", reason: "missing", pr: null });
     assert.deepEqual(dm.split("\n").slice(1, 3), [
-      "人の番です（続けるのに要る合図（status:ready と implement:auto）がそろっていない）",
-      "すること: AI に続けさせるなら status:ready と implement:auto を付ける（整え直すなら refine）。人が進めるなら何もしない",
+      "人の番です（続けるのに要る合図（next:implement）が無い）",
+      "すること: AI に続けさせるなら next:implement を付ける（整え直すなら next:refine）。人が進めるなら何もしない",
     ]);
   });
 

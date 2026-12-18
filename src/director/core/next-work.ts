@@ -16,7 +16,7 @@ export function nextWork(
   labels: readonly string[],
 ): NextWork | null {
   if (f.refine) return { phase: "refine-wait", job: "refine" };
-  if (f.ready && f.auto) return { phase: "implement-wait", job: "implement" };
+  if (f.implement) return { phase: "implement-wait", job: "implement" };
   if (last?.end === "refined-interactive") return { phase: "human-driven" };
   if (last?.job === "refine" && last.end !== "refined")
     return { phase: "refine-wait", job: "refine" };

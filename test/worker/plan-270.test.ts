@@ -134,7 +134,7 @@ describe("土台が進んだら、開いた PR のある Issue を見直す（Is
     await approvable(f, 9801);
     await implemented(f, 9802);
     // PR の無い Issue（人が進めている）
-    await label(f, 9803, ["status:ready"]);
+    await label(f, 9803, ["next:human"]);
     await f.settle();
     expect(await f.planOf(9803)).toMatchObject({ phase: "human-driven" });
 
@@ -225,7 +225,7 @@ describe("マージの列のテストで落ちて外れた PR を直す（Issue 
       undefined,
     ]) {
       queueChecks(f, sha, title);
-      await label(f, 9822, ["status:ready", "implement:auto", "status:in-progress"]);
+      await label(f, 9822, ["next:implement", "state:working"]);
       await f.settle();
       expect(await f.planOf(9822), String(title)).toMatchObject({ phase: "approve-wait" });
     }

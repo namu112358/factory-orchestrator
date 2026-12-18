@@ -16,7 +16,7 @@ export type OwnerStoreHost = {
 export function initOwnerTables(sql: SqlExec): void {
   sql.exec(`
       -- 回の持ち主の材料（Issue #125。core/person.ts）。Issue ごとに 1 行。
-      -- marked_by・marked_at: 着手の札（implement:auto・refine）を最後に付けた人と、その出来事が GitHub で起きた時刻・
+      -- marked_by・marked_at: 着手の札（next:implement・refine）を最後に付けた人と、その出来事が GitHub で起きた時刻・
       -- assignee: 担当者の 1 人め・author: Issue を作った人・seen_at: assignee・author を書いた出来事の時刻・
       -- run_owner: 今の回を起動したときの持ち主（作業中の数を、人ごとに数えるのに使う）
       CREATE TABLE IF NOT EXISTS issue_owners (

@@ -24,8 +24,8 @@ export const FAIL = (at: number) => check("failure", at);
 export const PENDING = check("pending");
 
 /** 人が付ける合図 */
-export const GO = [LABELS.ready, LABELS.auto];
-export const WORKING = [...GO, LABELS.inProgress];
+export const GO = [LABELS.implement];
+export const WORKING = [...GO, LABELS.working];
 
 export function pull(o: Partial<ObservedPull> = {}): ObservedPull {
   return {

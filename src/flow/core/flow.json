@@ -1,45 +1,39 @@
 {
   "labels": [
     {
-      "name": "refine",
+      "name": "next:refine",
       "color": "c5def5",
-      "description": "リファインメントの仕事を頼む札（回を取ったら係が外す）",
+      "description": "リファインメントを頼む（回を取ったら係が外す）",
       "addedBy": ["human"]
     },
     {
-      "name": "status:ready",
+      "name": "next:implement",
       "color": "0e8a16",
-      "description": "整った（着手してよい条件を満たした）",
+      "description": "整っていて、AI に実装させてよい（閉じるまで残る）",
       "addedBy": ["human", "director"]
     },
     {
-      "name": "implement:auto",
-      "color": "5319e7",
-      "description": "AI に実装させてよい",
-      "addedBy": ["human", "director"]
-    },
-    {
-      "name": "implement:interactive",
+      "name": "next:human",
       "color": "d4c5f9",
-      "description": "人と対話するセッションで進める（係は起動しない）",
+      "description": "人と対話するセッションで進める（係は起動しない。next:implement より勝つ）",
       "addedBy": ["human", "director"]
     },
     {
-      "name": "needs:answer",
+      "name": "state:needs-answer",
       "color": "d93f0b",
-      "description": "人が問いに答えるのを待つ",
+      "description": "人が問いに答えるのを待つ（外すと続く）",
       "addedBy": ["human", "director"]
     },
     {
-      "name": "needs:help",
+      "name": "state:needs-help",
       "color": "b60205",
-      "description": "人の助けが要る",
+      "description": "人の助けが要る（外すと続く）",
       "addedBy": ["human", "director"]
     },
     {
-      "name": "status:in-progress",
+      "name": "state:working",
       "color": "fbca04",
-      "description": "AI が回を取って作業中（PoC だけ）",
+      "description": "AI が回を取って作業中（係だけが付け外しする）",
       "addedBy": ["director"]
     }
   ],
@@ -67,7 +61,7 @@
       "by": "routine",
       "jobs": ["refine"],
       "wait": null,
-      "adds": ["status:ready", "implement:auto"],
+      "adds": ["next:implement"],
       "meaning": "整え終え、AI の実装を勧める"
     },
     {
@@ -75,7 +69,7 @@
       "by": "routine",
       "jobs": ["refine"],
       "wait": null,
-      "adds": ["status:ready", "implement:interactive"],
+      "adds": ["next:human"],
       "meaning": "整え終え、人と対話するセッションで進める（仕組みのファイルに触るときなど）"
     },
     {
@@ -124,7 +118,7 @@
       "jobs": [],
       "wait": null,
       "adds": [],
-      "meaning": "人が止めた（needs:*・implement:interactive を付けた・Issue を閉じた）"
+      "meaning": "人が止めた（state:needs-*・next:human を付けた・Issue を閉じた）"
     }
   ],
   "waits": [
@@ -135,7 +129,7 @@
       "humanRelease": true,
       "unlock": null,
       "cause": "Routine が人に確かめることがあって blocked で終えた。確認事項は Issue のコメントにある",
-      "todo": "コメントの問いに答え（コメントか本文の書き直し）、答え終えたら needs:answer を外す"
+      "todo": "コメントの問いに答え（コメントか本文の書き直し）、答え終えたら state:needs-answer を外す"
     },
     {
       "id": "routine-failed",
@@ -144,7 +138,7 @@
       "humanRelease": true,
       "unlock": "今の PR が通った",
       "cause": "Routine が続けられない失敗で failed で終えた",
-      "todo": "回の記録（Routine のセッション・Issue と PR のコメント）を読んで原因を直す。PR を自分で直して push してもよい。続けてよければ needs:help を外す"
+      "todo": "回の記録（Routine のセッション・Issue と PR のコメント）を読んで原因を直す。PR を自分で直して push してもよい。続けてよければ state:needs-help を外す"
     },
     {
       "id": "expired",
@@ -153,7 +147,7 @@
       "humanRelease": true,
       "unlock": "今の PR が通った",
       "cause": "回の期限切れが続いた（出し直しの上限）か、PR が外の番の期限を過ぎても動かず、レビューの起こし直しも効かなかった",
-      "todo": "Routine が起動できているか・PR のチェックが止まっていないかを確かめる。PR を自分で進めてもよい。続けてよければ needs:help を外す"
+      "todo": "Routine が起動できているか・PR のチェックが止まっていないかを確かめる。PR を自分で進めてもよい。続けてよければ state:needs-help を外す"
     },
     {
       "id": "fire-failed",
@@ -162,7 +156,7 @@
       "humanRelease": true,
       "unlock": "今の PR が通った",
       "cause": "Routine の起動（/fire）が受け付けられないまま、起動を待つ上限を過ぎた",
-      "todo": "起動の口の設定（docs/design/routines.md）と Routine の状態を確かめて直し、needs:help を外す"
+      "todo": "起動の口の設定（docs/design/routines.md）と Routine の状態を確かめて直し、state:needs-help を外す"
     },
     {
       "id": "check-halted",
@@ -171,7 +165,7 @@
       "humanRelease": true,
       "unlock": "今の PR が通った",
       "cause": "PR の CI かレビューのチェックが、取り消された（cancelled）か承認を待っている（action_required）",
-      "todo": "ワークフローの実行を承認するか、チェックを流し直す。続けてよければ needs:help を外す"
+      "todo": "ワークフローの実行を承認するか、チェックを流し直す。続けてよければ state:needs-help を外す"
     },
     {
       "id": "fix-limit",
@@ -180,7 +174,7 @@
       "humanRelease": true,
       "unlock": "今の PR が通った、または頭の commit が入ったときと違う",
       "cause": "PR のチェックが落ちた（変更の要求・土台との衝突を含む）まま、直しの回数が上限（MAX_FIXES）に達した",
-      "todo": "PR を自分で直して push する（衝突なら土台を merge で取り込む）か、方針を Issue に書き直す。係に続けさせるなら needs:help を外す"
+      "todo": "PR を自分で直して push する（衝突なら土台を merge で取り込む）か、方針を Issue に書き直す。係に続けさせるなら state:needs-help を外す"
     },
     {
       "id": "ready-failed",
@@ -189,7 +183,7 @@
       "humanRelease": true,
       "unlock": "PR が draft でない・今の PR が無い・頭の commit が入ったときと違う、のどれか",
       "cause": "チェックが通った PR を Ready にする書き込みを、受け手があきらめた",
-      "todo": "PR を手で Ready for review にするか、PR の状態（閉じた・権限）を確かめる。続けてよければ needs:help を外す"
+      "todo": "PR を手で Ready for review にするか、PR の状態（閉じた・権限）を確かめる。続けてよければ state:needs-help を外す"
     },
     {
       "id": "pr-closed",
@@ -198,7 +192,7 @@
       "humanRelease": true,
       "unlock": "今の PR が開いて見える",
       "cause": "係の回が作った PR が、マージされずに閉じた",
-      "todo": "PR を開き直すか、進め方を決めて Issue に書く。係に続けさせるなら needs:help を外す"
+      "todo": "PR を開き直すか、進め方を決めて Issue に書く。係に続けさせるなら state:needs-help を外す"
     },
     {
       "id": "human",
@@ -206,7 +200,7 @@
       "slack": null,
       "humanRelease": true,
       "unlock": null,
-      "cause": "人が needs:answer か needs:help を付けて止めた（動いている回は、次の生存の知らせで降ろす）",
+      "cause": "人が state:needs-answer か state:needs-help を付けて止めた（動いている回は、次の生存の知らせで降ろす）",
       "todo": "止めた理由が片付いたら、付けたラベルを外す"
     },
     {
@@ -214,9 +208,9 @@
       "kind": null,
       "slack": "missing",
       "humanRelease": false,
-      "unlock": "合図がそろった（refine、または status:ready と implement:auto）",
-      "cause": "係が着手した後で、続けるのに要る合図が足りなくなった（ふつうは人が status:ready か implement:auto を外したとき）",
-      "todo": "続けさせるなら refine か、status:ready と implement:auto を付ける。人が進めるなら何もしない"
+      "unlock": "合図がある（next:refine か next:implement）",
+      "cause": "係が着手した後で、続けるのに要る合図が足りなくなった（ふつうは人が next:implement を外したとき）",
+      "todo": "続けさせるなら next:refine か next:implement を付ける。人が進めるなら何もしない"
     },
     {
       "id": "pr-missing",
@@ -225,7 +219,7 @@
       "humanRelease": true,
       "unlock": "今の PR が見える",
       "cause": "実装の回が PR を作ったと終えたのに、外の番の期限（OUTSIDE_DEADLINE_MS）を過ぎても、その PR が見えない",
-      "todo": "ブランチの名前（docs/design/naming.md）と PR があるかを確かめ、無ければ PR を作る。続けてよければ needs:help を外す"
+      "todo": "ブランチの名前（docs/design/naming.md）と PR があるかを確かめ、無ければ PR を作る。続けてよければ state:needs-help を外す"
     },
     {
       "id": "reopened",
@@ -234,7 +228,7 @@
       "humanRelease": true,
       "unlock": "頭の commit が替わった・PR が開いていない・直しが要る・チェックが止まった、のどれか（開き直しで CI が走り直す pending では解かない）",
       "cause": "係の PR が、チェックは通っているのに Mergify の列に戻っていない。人が閉じて開き直した後に頭の commit が替わっていない（Mergify は新しい commit が積まれるまで列に入れ直さない）か、列から外れた後に、係の土台の取り込み（1 つの PR に 1 回）でも戻らない・取り込むものが無い",
-      "todo": "PR のブランチに土台の最新を取り込むか、空でない commit を積む。マージしないなら、PR を閉じるか進め方を Issue に書いて needs:help を外す"
+      "todo": "PR のブランチに土台の最新を取り込むか、空でない commit を積む。マージしないなら、PR を閉じるか進め方を Issue に書いて state:needs-help を外す"
     },
     {
       "id": "pr-merged",
@@ -243,7 +237,7 @@
       "humanRelease": true,
       "unlock": null,
       "cause": "係の回が作った PR が、Issue を閉じる結び方をせずにマージされ、Issue が開いたまま（受入条件を満たしたかは係には分からない）",
-      "todo": "PR の差分が受入条件を満たしていれば Issue を閉じる。残りがあれば Issue に書いて needs:help を外す（AI に続けさせるなら、その後に status:ready と implement:auto を付け直す）"
+      "todo": "PR の差分が受入条件を満たしていれば Issue を閉じる。残りがあれば Issue に書いて state:needs-help を外す（AI に続けさせるなら、その後に next:implement を付け直す）"
     }
   ],
   "slack": [
@@ -255,27 +249,27 @@
     {
       "id": "answer",
       "text": "問いへの答え待ち",
-      "action": "Issue のコメントの問いに答え、答え終えたら needs:answer を外す"
+      "action": "Issue のコメントの問いに答え、答え終えたら state:needs-answer を外す"
     },
     {
       "id": "help",
       "text": "助けが要る",
-      "action": "Issue と PR のコメント・チェックを見て原因を直し、続けてよければ needs:help を外す"
+      "action": "Issue と PR のコメント・チェックを見て原因を直し、続けてよければ state:needs-help を外す"
     },
     {
       "id": "expired",
       "text": "期限切れが続いた",
-      "action": "Routine が起動できているか・PR のチェックが止まっていないかを確かめ、続けてよければ needs:help を外す"
+      "action": "Routine が起動できているか・PR のチェックが止まっていないかを確かめ、続けてよければ state:needs-help を外す"
     },
     {
       "id": "fire",
       "text": "起動できなかった",
-      "action": "起動の口の設定と Routine の状態を確かめて直し、needs:help を外す"
+      "action": "起動の口の設定と Routine の状態を確かめて直し、state:needs-help を外す"
     },
     {
       "id": "pr-closed",
       "text": "PR が閉じた",
-      "action": "PR を開き直すか、進め方を Issue に書いて needs:help を外す"
+      "action": "PR を開き直すか、進め方を Issue に書いて state:needs-help を外す"
     },
     {
       "id": "approve",
@@ -285,12 +279,12 @@
     {
       "id": "interactive",
       "text": "対話のセッションで進める",
-      "action": "対話のセッションで進める。AI に回すなら implement:interactive を外して implement:auto を付ける"
+      "action": "対話のセッションで進める。AI に回すなら next:implement を付けてから next:human を外す"
     },
     {
       "id": "missing",
-      "text": "続けるのに要る合図（status:ready と implement:auto）がそろっていない",
-      "action": "AI に続けさせるなら status:ready と implement:auto を付ける（整え直すなら refine）。人が進めるなら何もしない"
+      "text": "続けるのに要る合図（next:implement）が無い",
+      "action": "AI に続けさせるなら next:implement を付ける（整え直すなら next:refine）。人が進めるなら何もしない"
     },
     {
       "id": "reopened",
@@ -300,7 +294,7 @@
     {
       "id": "pr-merged",
       "text": "PR はマージされたが Issue が開いたまま",
-      "action": "PR の差分が受入条件を満たしていれば Issue を閉じる。残りがあれば Issue に書いて needs:help を外す"
+      "action": "PR の差分が受入条件を満たしていれば Issue を閉じる。残りがあれば Issue に書いて state:needs-help を外す"
     },
     {
       "id": "other",

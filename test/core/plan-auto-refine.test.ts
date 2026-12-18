@@ -9,7 +9,7 @@ import { HOUR, ISSUE, T0, fires, ledger, observed, pull, run } from "./support/p
 
 const NOW = T0 + HOUR;
 
-describe("自動のリファインメント（refine の札なしに、優先度のラベルで拾う）", () => {
+describe("自動のリファインメント（next:refine の札なしに、優先度のラベルで拾う）", () => {
   it("優先度のラベルがあり、係がまだ回を起こしていなければ、リファインメントの待ちにして起動する", () => {
     const p = plan(ledger(), observed({ labels: ["priority:p1"] }), NOW, {
       room: true,
@@ -32,11 +32,7 @@ describe("自動のリファインメント（refine の札なしに、優先度
   });
 
   it("優先度のラベルが無い・拾わない危険度・人が進める Issue は拾わない", () => {
-    for (const labels of [
-      [],
-      ["priority:p1", "risk:critical"],
-      ["priority:p1", LABELS.interactive],
-    ]) {
+    for (const labels of [[], ["priority:p1", "risk:critical"], ["priority:p1", LABELS.human]]) {
       const p = plan(ledger(), observed({ labels }), NOW, { room: true, autoRefine: true });
       assert.equal(p.job, null, labels.join(","));
       assert.equal(fires(p).length, 0, labels.join(","));
@@ -56,7 +52,7 @@ describe("自動のリファインメント（refine の札なしに、優先度
     for (const state of ["merged", "open", "closed"] as const) {
       const p = plan(
         ledger([], [], { closedAt: T0 }),
-        observed({ labels: ["priority:p1", LABELS.auto], pull: pull({ state }) }),
+        observed({ labels: ["priority:p1"], pull: pull({ state }) }),
         NOW,
         { room: true, autoRefine: true },
       );

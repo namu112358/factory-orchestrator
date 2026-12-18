@@ -18,7 +18,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const GO = ["status:ready", "implement:auto"];
+const GO = ["next:implement"];
 
 const board = (f: Factory, headers: Record<string, string> = {}, query = "") =>
   handleBoard(new Request(`https://worker.example/board${query}`, { headers }), f.workerEnv());
@@ -28,7 +28,7 @@ const bearer = (key: string) => ({ authorization: `Bearer ${key}` });
 /** 着手の合図を付け、見直しを流す（起動まで） */
 async function start(f: Factory, issue: number): Promise<void> {
   f.github.labels.set(issue, new Set(GO));
-  await f.webhook(issueLabel(issue, "status:ready", f.now, "labeled", ["implement:auto"]));
+  await f.webhook(issueLabel(issue, "next:implement", f.now));
   await f.settle();
 }
 

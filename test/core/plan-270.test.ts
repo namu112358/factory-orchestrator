@@ -45,7 +45,7 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 const ISSUE = 7;
 const FAILED = "Dequeued — checks failed";
-const WORKING = [LABELS.ready, LABELS.auto, LABELS.inProgress];
+const WORKING = [LABELS.implement, LABELS.working];
 const PASS = { state: "success", completedAt: T0 + HOUR } as const;
 
 const pull = (o: Partial<ObservedPull> = {}): ObservedPull => ({
@@ -242,7 +242,7 @@ describe("Approve 待ちの PR が、マージの列のテストで落ちて外�
     assert.deepEqual(fires(passed), []);
   });
 
-  it("直しの上限（今の直しの決まりと同じ）を超えたら、人待ち（直しの上限・needs:help）", () => {
+  it("直しの上限（今の直しの決まりと同じ）を超えたら、人待ち（直しの上限・state:needs-help）", () => {
     const fixes = Array.from({ length: MAX_FIXES }, (_, k) =>
       run({
         run: k + 2,
@@ -266,7 +266,7 @@ describe("Approve 待ちの PR が、マージの列のテストで落ちて外�
   it("人が進めている PR（係の回が無い）では起動しない", () => {
     const p = plan(
       emptyLedger(ISSUE),
-      observed({ labels: [LABELS.ready], pull: pull({ queueFailed: true }) }),
+      observed({ labels: [LABELS.implement], pull: pull({ queueFailed: true }) }),
       NOW,
     );
     assert.equal(p.phase, "human-driven");

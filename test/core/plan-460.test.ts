@@ -45,7 +45,7 @@ const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);
 const FAILED = "Dequeued — checks failed";
 const TIMEOUT = "Dequeued — checks timeout";
-const WORKING = [LABELS.ready, LABELS.auto, LABELS.inProgress];
+const WORKING = [LABELS.implement, LABELS.working];
 const PASS = { state: "success", completedAt: T0 + HOUR } as const;
 
 /** 列から外れた（時間切れ）・頭は合格・土台より遅れている係の PR */
@@ -233,7 +233,7 @@ describe("取り込みを頼まないとき", () => {
   });
 
   it("係の PR でない（係の回が無い）→ 人が進めている。何もしない", () => {
-    const p = plan(emptyLedger(ISSUE), observed({}, [LABELS.ready]), NOW);
+    const p = plan(emptyLedger(ISSUE), observed({}, [LABELS.implement]), NOW);
     assert.equal(p.phase, "human-driven");
     assert.deepEqual(updates(p), []);
   });

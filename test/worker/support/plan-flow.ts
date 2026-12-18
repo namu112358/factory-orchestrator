@@ -8,7 +8,7 @@ import { type Factory, issueLabel } from "./factory.ts";
 
 export const SHA = (n: number) => n.toString(16).padStart(40, "0");
 export const PR = (issue: number) => 100 + (issue % 100);
-export const GO = ["status:ready", "implement:auto"];
+export const GO = ["next:implement"];
 
 export type CheckState = "success" | "failure" | "cancelled" | "pending";
 
@@ -25,7 +25,7 @@ export function checks(f: Factory, sha: string, ci: CheckState, review: CheckSta
 
 /** この Issue を見直せ（ラベルの Webhook を 1 つ。中身は使わない） */
 export async function poke(f: Factory, issue: number): Promise<void> {
-  await f.webhook(issueLabel(issue, "status:ready", f.now, "labeled", f.github.labelsOf(issue)));
+  await f.webhook(issueLabel(issue, "next:implement", f.now, "labeled", f.github.labelsOf(issue)));
 }
 
 /** Issue のラベルを変えた（人が画面で変えた）。偽の GitHub のラベルを変え、Webhook を 1 つ届ける */

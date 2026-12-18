@@ -81,12 +81,12 @@ const reviewPayload = (
 
 describe("githubRecord（残す項目だけを取り出す）", () => {
   it("Issue のラベルの出来事: 番号・action・ラベル・送った人", () => {
-    assert.deepEqual(githubRecord("issues", issuePayload("labeled", "status:ready")), {
+    assert.deepEqual(githubRecord("issues", issuePayload("labeled", "next:implement")), {
       event: "issues",
       action: "labeled",
       issue: 7,
       pr: null,
-      label: "status:ready",
+      label: "next:implement",
       checkName: null,
       checkConclusion: null,
       reviewState: null,
@@ -161,8 +161,8 @@ describe("githubRecord（残す項目だけを取り出す）", () => {
 
 describe("taskLabels（タスクのラベルを写す）", () => {
   it("Issue の出来事: 種類・リスク・難しさの値を、接頭辞を外して写す", () => {
-    const labels = ["type:feat", "risk:mid", "effort:high", "status:ready"];
-    assert.deepEqual(taskLabels("issues", issuePayload("labeled", "status:ready", labels)), {
+    const labels = ["type:feat", "risk:mid", "effort:high", "next:implement"];
+    assert.deepEqual(taskLabels("issues", issuePayload("labeled", "next:implement", labels)), {
       issue: 7,
       type: "feat",
       risk: "mid",
@@ -209,16 +209,15 @@ describe("issueOfBranch（PR のブランチから Issue を引く）", () => {
 });
 
 describe("toTurnEvent（GitHub の出来事 → 番の出来事）", () => {
-  it("status:ready を付けて implement:auto とそろった → ready、外した → unready", () => {
-    const both = ["status:ready", "implement:auto"];
-    assert.deepEqual(toTurnEvent("issues", issuePayload("labeled", "status:ready", both), T), {
-      issue: 7,
-      event: { type: "ready", at: T },
-    });
+  it("next:implement を付けた → ready、外した → unready", () => {
     assert.deepEqual(
-      toTurnEvent("issues", issuePayload("unlabeled", "status:ready", ["implement:auto"]), T),
-      { issue: 7, event: { type: "unready", at: T } },
+      toTurnEvent("issues", issuePayload("labeled", "next:implement", ["next:implement"]), T),
+      { issue: 7, event: { type: "ready", at: T } },
     );
+    assert.deepEqual(toTurnEvent("issues", issuePayload("unlabeled", "next:implement", []), T), {
+      issue: 7,
+      event: { type: "unready", at: T },
+    });
   });
 
   it("優先度のラベルを付けて開いた Issue は見直しの合図にする（自動のリファインメント）。優先度が無ければ合図にしない", () => {
@@ -233,8 +232,8 @@ describe("toTurnEvent（GitHub の出来事 → 番の出来事）", () => {
     );
   });
 
-  it("needs:answer を付けた → blocked、Issue を閉じた → closed", () => {
-    assert.deepEqual(toTurnEvent("issues", issuePayload("labeled", "needs:answer"), T), {
+  it("state:needs-answer を付けた → blocked、Issue を閉じた → closed", () => {
+    assert.deepEqual(toTurnEvent("issues", issuePayload("labeled", "state:needs-answer"), T), {
       issue: 7,
       event: { type: "blocked", at: T },
     });
@@ -297,7 +296,7 @@ describe("toTurnEvent（GitHub の出来事 → 番の出来事）", () => {
     for (const action of ["labeled", "unlabeled"]) {
       for (const label of ["bug", "type:feat"]) {
         assert.deepEqual(
-          toTurnEvent("issues", issuePayload(action, label, ["needs:help"]), T),
+          toTurnEvent("issues", issuePayload(action, label, ["state:needs-help"]), T),
           { issue: 7, event: { type: "touch", at: T } },
           `${action} ${label}`,
         );
@@ -305,24 +304,25 @@ describe("toTurnEvent（GitHub の出来事 → 番の出来事）", () => {
     }
   });
 
-  it("refine・人の番のラベル・着手の合図のラベルの結果は touch にならない（今までと同じ）", () => {
+  it("next:refine・人の番のラベル・着手の合図のラベルの結果は touch にならない（今までと同じ）", () => {
     const cases: [string, string, string[], unknown][] = [
-      ["labeled", "refine", ["refine"], { type: "refine", at: T }],
-      ["labeled", "refine", ["refine", "needs:help"], null],
-      ["unlabeled", "refine", [], { type: "unrefine", at: T }],
-      ["unlabeled", "refine", ["refine"], null],
-      ["labeled", "needs:answer", ["needs:answer"], { type: "blocked", at: T }],
-      ["labeled", "needs:help", ["needs:help"], { type: "hold", at: T }],
-      ["unlabeled", "needs:answer", ["needs:help"], null],
+      ["labeled", "next:refine", ["next:refine"], { type: "refine", at: T }],
+      ["labeled", "next:refine", ["next:refine", "state:needs-help"], null],
+      ["unlabeled", "next:refine", [], { type: "unrefine", at: T }],
+      ["unlabeled", "next:refine", ["next:refine"], null],
+      ["labeled", "state:needs-answer", ["state:needs-answer"], { type: "blocked", at: T }],
+      ["labeled", "state:needs-help", ["state:needs-help"], { type: "hold", at: T }],
+      ["unlabeled", "state:needs-answer", ["state:needs-help"], null],
       [
         "unlabeled",
-        "needs:help",
-        ["status:ready", "implement:auto"],
+        "state:needs-help",
+        ["next:implement"],
         { type: "resume", auto: true, ready: true, at: T },
       ],
-      ["labeled", "status:ready", ["status:ready", "implement:auto"], { type: "ready", at: T }],
-      ["labeled", "implement:interactive", ["implement:interactive"], { type: "unready", at: T }],
-      ["unlabeled", "implement:auto", ["status:ready"], { type: "unready", at: T }],
+      ["labeled", "next:implement", ["next:implement"], { type: "ready", at: T }],
+      ["labeled", "next:human", ["next:human"], { type: "unready", at: T }],
+      ["labeled", "next:human", ["next:implement", "next:human"], { type: "unready", at: T }],
+      ["unlabeled", "next:implement", [], { type: "unready", at: T }],
     ];
     for (const [action, label, labels, event] of cases) {
       assert.deepEqual(
@@ -335,9 +335,9 @@ describe("toTurnEvent（GitHub の出来事 → 番の出来事）", () => {
 
   it("直せない出来事は null", () => {
     const cases: [string, unknown][] = [
-      ["issues", issuePayload("unlabeled", "needs:answer", ["needs:help"])],
+      ["issues", issuePayload("unlabeled", "state:needs-answer", ["state:needs-help"])],
       ["issues", issuePayload("opened")],
-      ["issues", { action: "labeled", label: { name: "status:ready" } }],
+      ["issues", { action: "labeled", label: { name: "next:implement" } }],
       ["pull_request", prPayload("opened", "feat/ingest")],
       ["pull_request", prPayload("synchronize", "claude/issue-7-x")],
       ["check_run", checkPayload("success")],
@@ -387,7 +387,7 @@ describe("書き込みの権限を GitHub に聞く書き手（Issue #118）", (
       { id: 2, full_name: "stranger/repo" },
     );
     assert.equal(reviewerToAsk("pull_request_review", fork), null);
-    assert.equal(reviewerToAsk("issues", issuePayload("labeled", "refine")), null);
+    assert.equal(reviewerToAsk("issues", issuePayload("labeled", "next:refine")), null);
   });
 
   it("権限を確かめたと渡せば、author_association に依らず review-changes にする（渡さなければ今までどおり）", () => {

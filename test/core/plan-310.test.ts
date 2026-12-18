@@ -1,7 +1,7 @@
 /**
  * 係の PR がマージされたのに Issue が開いたまま。
- * - 係の回が作った PR がマージ済みで Issue が開いていれば、人待ち pr-merged（needs:help）にして知らせる。台帳のまとまりは閉じない
- * - 係は自分では解かない。人が needs:help を外すと解け、同じ回・頭では出し直さず、status:ready が外れたのを見てまとまりを閉じる
+ * - 係の回が作った PR がマージ済みで Issue が開いていれば、人待ち pr-merged（state:needs-help）にして知らせる。台帳のまとまりは閉じない
+ * - 係は自分では解かない。人が state:needs-help を外すと解け、同じ回・頭では出し直さず、next:implement が外れたのを見てまとまりを閉じる
  * - 人が Issue を閉じたら済み。人が作った PR（台帳に implement の回が無い）には当てない
  */
 import assert from "node:assert/strict";
@@ -23,7 +23,7 @@ const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const ISSUE = 7;
-const GO = [LABELS.ready, LABELS.auto];
+const GO = [LABELS.implement];
 
 const observed = (o: Partial<Observed> = {}): Observed => ({
   issue: ISSUE,
@@ -107,10 +107,10 @@ function step(l: Ledger, o: Observed, now: number) {
 }
 
 describe("係の PR がマージされ、Issue が開いたまま（Issue #310）", () => {
-  const o = observed({ labels: [...GO, LABELS.inProgress], pull: pullOf() });
+  const o = observed({ labels: [...GO, LABELS.working], pull: pullOf() });
   const now = T0 + 3 * HOUR;
 
-  it("人待ち pr-merged にし、needs:help を書き、status:ready・status:in-progress を外す。まとまりを閉じず、起動しない", () => {
+  it("人待ち pr-merged にし、state:needs-help を書き、next:implement・state:working を外す。まとまりを閉じず、起動しない", () => {
     const p = plan(implemented, o, now);
     assert.equal(p.phase, "human-wait");
     assert.equal(p.wait, "pr-merged");
@@ -129,7 +129,7 @@ describe("係の PR がマージされ、Issue が開いたまま（Issue #310�
     );
     const [w] = labelWrites(p);
     assert.deepEqual(w.add, [LABELS.help]);
-    assert.deepEqual(w.remove.toSorted(), [LABELS.inProgress, LABELS.ready].toSorted());
+    assert.deepEqual(w.remove.toSorted(), [LABELS.working, LABELS.implement].toSorted());
   });
 
   it("ほかの理由と区別できる: マージされずに閉じた係の PR は pr-closed、Slack の文も別", () => {
@@ -139,7 +139,7 @@ describe("係の PR がマージされ、Issue が開いたまま（Issue #310�
     assert.equal(REASON_TEXT["pr-merged"], "PR はマージされたが Issue が開いたまま");
   });
 
-  it("人待ちの間は、needs:help が付いたまま待つ（係は解かない・書かない・閉じない）", () => {
+  it("人待ちの間は、state:needs-help が付いたまま待つ（係は解かない・書かない・閉じない）", () => {
     const first = step(implemented, o, now);
     const held = plan(first.ledger, first.observed, now + HOUR);
     assert.equal(held.phase, "human-wait");
@@ -147,17 +147,17 @@ describe("係の PR がマージされ、Issue が開いたまま（Issue #310�
     assert.deepEqual(held.actions, []);
   });
 
-  it("人が status:ready を付け直しても、人待ちの間は外す", () => {
+  it("人が next:implement を付け直しても、人待ちの間は外す", () => {
     const first = step(implemented, o, now);
-    const readded = { ...first.observed, labels: [...first.observed.labels, LABELS.ready] };
+    const readded = { ...first.observed, labels: [...first.observed.labels, LABELS.implement] };
     const p = plan(first.ledger, readded, now + HOUR);
     assert.equal(p.wait, "pr-merged");
     assert.deepEqual(labelWrites(p), [
-      { type: "labels", issue: ISSUE, add: [], remove: [LABELS.ready] },
+      { type: "labels", issue: ISSUE, add: [], remove: [LABELS.implement] },
     ]);
   });
 
-  it("人が needs:help を外すと解け、同じ回・頭では出し直さず、status:ready が外れたのを見てまとまりを閉じる", () => {
+  it("人が state:needs-help を外すと解け、同じ回・頭では出し直さず、next:implement が外れたのを見てまとまりを閉じる", () => {
     const first = step(implemented, o, now);
     const released = {
       ...first.observed,

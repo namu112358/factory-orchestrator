@@ -110,9 +110,9 @@ describe("runs（回の表）", () => {
     const issue = 9601;
     const pr = 961;
 
-    // 起票（refine を付けて開いた）→ 見直し（合図をまとめる間の後）→ 整えの回 1
+    // 起票（next:refine を付けて開いた）→ 見直し（合図をまとめる間の後）→ 整えの回 1
     const t1 = f.now;
-    await label(f, issue, ["refine"]);
+    await label(f, issue, ["next:refine"]);
     await f.advance(PLAN_COALESCE_MS);
     const requested1 = t1 + PLAN_COALESCE_MS;
     expect(await f.planOf(issue)).toMatchObject({ turn: "ai", run: 1, job: "refine" });
@@ -128,16 +128,14 @@ describe("runs（回の表）", () => {
     const done1 = f.now;
     expect(await f.done(issue, 1, "refined", refine.token as string)).toBe(200);
 
-    // 係は status:ready と implement:auto を写し、同じ見直しで実装の回 2 を頼む（人の門は無い）
+    // 係は next:implement を写し、同じ見直しで実装の回 2 を頼む（人の門は無い）
     await f.advance(PLAN_COALESCE_MS);
     const requested2 = done1 + PLAN_COALESCE_MS;
     expect(await f.planOf(issue)).toMatchObject({ turn: "ai", run: 2, job: "implement" });
     await f.advance(MIN);
     const fired2 = f.now;
     await f.pump();
-    expect(f.github.labelsOf(issue)).toEqual(
-      expect.arrayContaining(["status:ready", "implement:auto"]),
-    );
+    expect(f.github.labelsOf(issue)).toEqual(expect.arrayContaining(["next:implement"]));
     await f.advance(MIN);
     const claimed2 = f.now;
     const implement = await f.claim(issue, 2, "session-implement");
@@ -326,13 +324,13 @@ describe("runs（回の表）", () => {
     await expectRebuildMatches();
   });
 
-  it("人が止めた回（取られる前に人が needs:help を付けた）は superseded", async () => {
+  it("人が止めた回（取られる前に人が state:needs-help を付けた）は superseded", async () => {
     const f = await Factory.create("live");
     await label(f, 9604, GO);
     await f.settle();
     await f.advance(MIN);
     const stopped = f.now;
-    f.github.addLabel(9604, "needs:help");
+    f.github.addLabel(9604, "state:needs-help");
     await poke(f, 9604);
     await f.settle();
     expect(await f.planOf(9604)).toMatchObject({ phase: "human-wait", wait: "human", run: null });

@@ -17,7 +17,7 @@ afterEach(() => {
 });
 
 const SHA = (n: number) => n.toString(16).padStart(40, "0");
-const GO = ["status:ready", "implement:auto"];
+const GO = ["next:implement"];
 
 /** 人がラベルを付けた・外した: 偽の GitHub を変えてから、変えた後のラベルの一覧を載せた Webhook を届ける */
 async function human(
@@ -67,7 +67,7 @@ describe("plan の指揮: 番に関係のないラベルで見直す（Issue #18
       mergedAt: null,
     });
     f.github.labels.set(issue, new Set(GO));
-    await f.webhook(issueLabel(issue, "status:ready", f.now, "labeled", GO));
+    await f.webhook(issueLabel(issue, "next:implement", f.now));
     await f.settle();
     expect(await f.planOf(issue)).toMatchObject({ phase: "human-driven" });
   }
@@ -107,13 +107,13 @@ describe("plan の指揮: 番に関係のないラベルで見直す（Issue #18
   it("係が書いたラベルのこだまと書き終えの知らせが届いても、見直しと書き込みが増え続けない", async () => {
     const f = await Factory.create("live");
     f.github.labels.set(9883, new Set(GO));
-    await f.webhook(issueLabel(9883, "status:ready", f.now, "labeled", GO));
+    await f.webhook(issueLabel(9883, "next:implement", f.now));
     await f.settle();
     const won = await f.claim(9883, 1, "session-9883-1");
     expect(won).toMatchObject({ claimed: true, job: "implement" });
     await f.settle();
 
-    // 係の書き込み（status:in-progress など）のこだまを届け、収まるまで流す
+    // 係の書き込み（state:working など）のこだまを届け、収まるまで流す
     const delivered: FakeLabelChange[] = [];
     for (let i = 0; i < 5; i++) {
       const echoes = takeEchoes(f, 9883);
@@ -124,8 +124,8 @@ describe("plan の指揮: 番に関係のないラベルで見直す（Issue #18
     }
     expect(
       delivered.map((e) => `${e.action}:${e.label}`),
-      "番に関係のないラベル（status:in-progress）のこだまを届けた",
-    ).toContain("labeled:status:in-progress");
+      "番に関係のないラベル（state:working）のこだまを届けた",
+    ).toContain("labeled:state:working");
     expect(takeEchoes(f, 9883), "こだまを届けても、係はもう書かない").toEqual([]);
 
     const settled = { reviews: await reviews(9883), writes: labelWrites(f, 9883) };

@@ -57,15 +57,13 @@ const labeled = (
 });
 
 /**
- * sender が implement:auto を付け、続けて status:ready を付ける（着手の合図がそろう）。偽の GitHub のラベルも変える
+ * sender が next:implement を付ける（着手の合図）。偽の GitHub のラベルも変える
  * （指揮は今の姿を読んで決める。Webhook は見直しの合図と、回の持ち主の材料）。見直しは f.settle() で流す
  */
 async function start(f: Factory, issue: number, sender: string, author = "dev-z") {
   const at = f.now;
-  f.github.addLabel(issue, "implement:auto");
-  f.github.addLabel(issue, "status:ready");
-  await f.webhook(labeled(issue, "implement:auto", at, sender, [], author));
-  await f.webhook(labeled(issue, "status:ready", at + 1, sender, ["implement:auto"], author));
+  f.github.addLabel(issue, "next:implement");
+  await f.webhook(labeled(issue, "next:implement", at, sender, [], author));
 }
 
 const turns = (f: Factory, issues: number[]) =>
@@ -210,11 +208,11 @@ describe("人ごとの枠", () => {
 });
 
 describe("整えの完了", () => {
-  it("係が status:ready と implement:auto を書き、同じ見直しで、整えを頼んだ人の Routine で実装を起動する（Issue #353）", async () => {
+  it("係が next:implement を書き、同じ見直しで、整えを頼んだ人の Routine で実装を起動する（Issue #353）", async () => {
     const f = await Factory.create("live");
     f.extraVars = { ...PORTS };
-    f.github.addLabel(12601, "refine");
-    await f.webhook(labeled(12601, "refine", f.now, "dev-b"));
+    f.github.addLabel(12601, "next:refine");
+    await f.webhook(labeled(12601, "next:refine", f.now, "dev-b"));
     await f.settle();
     const refining = await claim(f, 12601, 1);
     expect(refining).toMatchObject({ claimed: true, job: "refine" });
@@ -222,10 +220,8 @@ describe("整えの完了", () => {
     await f.advance(60_000);
     expect(await f.done(12601, 1, "refined", refining.token!)).toBe(200);
     await f.settle();
-    // 係が status:ready と implement:auto を書く（人の門は無い）。写したラベルは札ではないので、持ち主は整えを頼んだ人のまま
-    expect(f.github.labelsOf(12601)).toEqual(
-      expect.arrayContaining(["status:ready", "implement:auto"]),
-    );
+    // 係が next:implement を書く（人の門は無い）。持ち主は整えを頼んだ人のまま
+    expect(f.github.labelsOf(12601)).toEqual(expect.arrayContaining(["next:implement"]));
     expect(await f.planOf(12601)).toMatchObject({ turn: "ai", run: 2 });
     expect(fired(f.fire).map((c) => [c.issue, c.url])).toEqual([
       [12601, URL_B],
@@ -250,13 +246,13 @@ describe("人ごとの起動の口", () => {
       { url: URL_DEFAULT, authorization: `Bearer ${TOKEN_DEFAULT}`, issue: 12561 },
     ]);
 
-    // 既定の口を空にする: 登録の無い人の Issue は人待ち（needs:help）。登録のある人は、その人の口で起動する
+    // 既定の口を空にする: 登録の無い人の Issue は人待ち（state:needs-help）。登録のある人は、その人の口で起動する
     f.extraVars = { ...PORTS, ROUTINE_FIRE_URL: "" };
     await start(f, 12562, "dev-c");
     await start(f, 12563, "dev-a");
     await f.settle();
     expect(await f.planOf(12562)).toMatchObject({ phase: "human-wait", wait: "fire-failed" });
-    expect(f.github.labelsOf(12562)).toContain("needs:help");
+    expect(f.github.labelsOf(12562)).toContain("state:needs-help");
     expect(
       await rows(
         "SELECT result, http_status, port, detail FROM routine_fire_attempts WHERE issue = 12562",
