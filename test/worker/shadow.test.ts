@@ -26,6 +26,7 @@ import {
   handleFireBatch,
   handleGithubSyncBatch,
 } from "../../src/dispatch/dispatch.ts";
+import { promiseOf } from "../../src/flow/core/promise.ts";
 import type { DmNotice, SlackNotice } from "../../src/slack/core/slack.ts";
 import {
   handleSlackBatch,
@@ -51,10 +52,11 @@ type Patchable = { notify: (notices: DmNotice[]) => Promise<void> };
 /** 外へ出る呼び出しを数える fetch（どこへも出さない） */
 function counter() {
   const calls: string[] = [];
-  const fetch = async (input: RequestInfo | URL): Promise<Response> => {
-    calls.push(String(input instanceof Request ? input.url : input));
-    return Response.json({ ok: true });
-  };
+  const fetch = (input: RequestInfo | URL): Promise<Response> =>
+    promiseOf(() => {
+      calls.push(String(input instanceof Request ? input.url : input));
+      return Response.json({ ok: true });
+    });
   return { calls, fetch };
 }
 
@@ -92,9 +94,10 @@ async function shadowFactory() {
   f.extraVars = { PLAN_WRITE_STATUS: "true" };
   const box = { notified: 0 };
   await runInDurableObject(f.stub, (instance: Director) => {
-    (instance as unknown as Patchable).notify = async () => {
-      box.notified++;
-    };
+    (instance as unknown as Patchable).notify = () =>
+      promiseOf(() => {
+        box.notified++;
+      });
   });
   return { f, box };
 }
@@ -157,7 +160,12 @@ describe("影の経路（Issue #286）", () => {
     const digestQueue: unknown[] = [];
     const digestEnv = {
       ...f.workerEnv(),
-      SLACK_QUEUE: { send: async (body: unknown) => void digestQueue.push(body) },
+      SLACK_QUEUE: {
+        send: (body: unknown) => {
+          digestQueue.push(body);
+          return Promise.resolve();
+        },
+      },
     } as unknown as Env;
     expect(
       await runDigest(
@@ -175,7 +183,7 @@ describe("影の経路（Issue #286）", () => {
     const slack = await deliver(SLACK_QUEUE_NAME, notices, (b) =>
       handleSlackBatch(b, slackEnv(f), {
         fetch: slackOut.fetch,
-        director: { isHumanEntry: async () => true },
+        director: { isHumanEntry: () => Promise.resolve(true) },
       }),
     );
     expect(slack.explicitAcks).toHaveLength(notices.length);

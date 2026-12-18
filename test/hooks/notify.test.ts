@@ -8,6 +8,7 @@ import { describe, it } from "node:test";
 
 // @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
 import { buildSignal, run } from "../../.claude/hooks/notify.mjs";
+import { promiseOf } from "../../src/flow/core/promise.ts";
 
 const HOOK = join(import.meta.dirname, "..", "..", ".claude", "hooks", "notify.mjs");
 const KEY = "test-key-not-real";
@@ -17,10 +18,11 @@ const env = { FACTORY_SIGNAL_URL: "http://example.invalid", FACTORY_SIGNAL_KEY: 
 type Call = { url: string; init: { headers: Record<string, string>; body: string } };
 const recorder = () => {
   const calls: Call[] = [];
-  const send = async (url: string, init: Call["init"]) => {
-    calls.push({ url, init });
-    return { ok: true };
-  };
+  const send = (url: string, init: Call["init"]) =>
+    promiseOf(() => {
+      calls.push({ url, init });
+      return { ok: true };
+    });
   return { calls, send };
 };
 
@@ -137,9 +139,7 @@ describe("間引き", () => {
 
   it("送れなかった alive も、次の 60 秒は間引く（遅い受け口で道具のたびに待たないため）", async () => {
     const stateDir = newDir();
-    const send = async () => {
-      throw new Error("down");
-    };
+    const send = () => Promise.reject(new Error("down"));
     assert.equal(await run(post(), { env, send, stateDir, now: () => 0 }), "failed");
     assert.equal(await run(post(), { env, send, stateDir, now: () => 1_000 }), "throttled");
   });
@@ -147,11 +147,9 @@ describe("間引き", () => {
 
 describe("失敗してもセッションを止めない", () => {
   it("送る関数が投げても、受け口が誤りを返しても、throw しない", async () => {
-    const boom = async () => {
-      throw new Error("x");
-    };
+    const boom = () => Promise.reject(new Error("x"));
     assert.equal(await run(post(), { env, send: boom, stateDir: newDir() }), "failed");
-    const bad = async () => ({ ok: false, status: 500 });
+    const bad = () => Promise.resolve({ ok: false, status: 500 });
     assert.equal(await run(post(), { env, send: bad, stateDir: newDir() }), "failed");
   });
 

@@ -28,8 +28,8 @@ const BODY = "payload=%7B%7D";
 const sign = (body: string, timestamp: string, secret = SECRET) =>
   `v0=${createHmac("sha256", secret).update(`v0:${timestamp}:${body}`).digest("hex")}`;
 
-const hmac = async (secret: string, message: string) =>
-  createHmac("sha256", secret).update(message).digest("hex");
+const hmac = (secret: string, message: string) =>
+  Promise.resolve(createHmac("sha256", secret).update(message).digest("hex"));
 
 const verify = (over: Partial<Parameters<typeof verifySlackSignature>[0]> = {}) =>
   verifySlackSignature({
