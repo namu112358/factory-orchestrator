@@ -39,3 +39,7 @@ export const MISSING_METHOD_RETRIES = 3;
 
 /** 合わせて MISSING_METHOD_RETRIES 回で 10 秒を超えない */
 export const MISSING_METHOD_RETRY_WAIT_MS = 2_000;
+
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
