@@ -44,6 +44,7 @@ COMMENT_ID=$(gh api -X POST "repos/{owner}/{repo}/issues/$ISSUE/comments" -F "bo
 回の進め方（[start.md](start.md)）の「終わりを知らせる」で `/done` を `blocked` で呼ぶとき、本文に `comment_id`（上で控えた数）を足します。
 
 ```bash
+if [ -f /tmp/claim.json ]; then TOKEN=$(jq -r .token /tmp/claim.json); fi
 curl -sS -X POST "$FACTORY_WORKER_URL/done" \
   -H "X-Factory-Done-Token: $TOKEN" \
   -H "Content-Type: application/json" \

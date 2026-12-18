@@ -13,7 +13,7 @@ JOB=$(jq -r .job /tmp/claim.json)
 TOKEN=$(jq -r .token /tmp/claim.json)
 ```
 
-仕事の手順の `$ISSUE`・`$RUN`・`$TOKEN` は、この値です。シェルが変わったら置き直します。`jq` が無ければ、同じことを別の道具でします。答えの `branch`・`base` は、仕事の手順が使います。
+仕事の手順の `$ISSUE`・`$RUN`・`$TOKEN` は、この値です。シェルは呼び出しをまたいで変数を持ち越さないので、要るたびに `/tmp/claim.json` から置き直します。`/claim` は呼び直しません。`jq` が無ければ、同じことを別の道具でします。答えの `branch`・`base` は、仕事の手順が使います。
 
 ## 2. 仕事の手順を読んで従う
 
@@ -32,6 +32,7 @@ jq -r --arg name "$JOB.md" '.guides[$name] // empty' /tmp/claim.json > /tmp/guid
 作業の終わりに、必ず `/done` を 1 回呼びます。`outcome` は、仕事の手順の「終わり方」のどれかです。
 
 ```bash
+TOKEN=$(jq -r .token /tmp/claim.json)
 curl -sS -X POST "$FACTORY_WORKER_URL/done" \
   -H "X-Factory-Done-Token: $TOKEN" \
   -H "Content-Type: application/json" \

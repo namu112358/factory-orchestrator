@@ -99,11 +99,11 @@ export const claimRow = (
   runNo: number,
   at: number,
   claimed = true,
-  job = "implement",
+  { job = "implement", sessionId = null }: { job?: string; sessionId?: string | null } = {},
 ) =>
   env.DB.prepare(
-    `INSERT INTO routine_claims (id, issue, run, job, claimed, received_at) VALUES (?, ?, ?, ?, ?, ?)`,
-  ).bind(nextId(), issue, runNo, claimed ? job : null, claimed ? 1 : 0, at);
+    `INSERT INTO routine_claims (id, issue, run, job, claimed, session_id, received_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(nextId(), issue, runNo, claimed ? job : null, claimed ? 1 : 0, sessionId, at);
 
 export const attempt = (
   issue: number,

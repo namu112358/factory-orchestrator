@@ -58,6 +58,7 @@ PR 全体の差分を見て、`.pullfrog/review.md` の「止める指摘」に�
 回の進め方（[start.md](start.md)）の「終わりを知らせる」で `/done` を呼ぶとき、レビューの手順を 1 回でも始めた（commit まで進んだ）なら、本文に `prereview` を足します。指示文の例の代わりに、次の形で呼びます。
 
 ```bash
+if [ -f /tmp/claim.json ]; then TOKEN=$(jq -r .token /tmp/claim.json); fi
 curl -sS -X POST "$FACTORY_WORKER_URL/done" \
   -H "X-Factory-Done-Token: $TOKEN" \
   -H "Content-Type: application/json" \
