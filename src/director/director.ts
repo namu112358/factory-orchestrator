@@ -32,11 +32,11 @@ import {
 import type { People } from "../flow/core/person.ts";
 import { promiseOf } from "../flow/core/promise.ts";
 import type { Action, TurnEvent } from "../flow/core/types.ts";
-import { permissionFresh } from "../github/core/github.ts";
 import { readsCheck } from "../github/core/observe.ts";
 import type { PrFact } from "../github/core/pulls.ts";
 import { READ_TIMEOUT_MS, type ReadEnv, type WriterAnswer } from "../github/observe.ts";
 import { PullLedger } from "../github/pull-ledger.ts";
+import { ReviewerPermissions } from "../github/reviewer-permissions.ts";
 import { fetchWriter } from "../github/writer.ts";
 import { CatchUpStore, type CatchUpView } from "../reconcile/catch-up-store.ts";
 import { d1Recovery, throttleRecovery } from "../reconcile/core/catch-up.ts";
@@ -51,7 +51,8 @@ import {
 } from "../slack/core/slack.ts";
 import { HumanEntryStore } from "../slack/human-entries.ts";
 import { sendNotices } from "../slack/slack.ts";
-import { axiomDelta, type AxiomCounts, ZERO_AXIOM_COUNTS } from "../telemetry/core/axiom.ts";
+import { AxiomCountStore } from "../telemetry/axiom-counts.ts";
+import type { AxiomCounts } from "../telemetry/core/axiom.ts";
 import type { BoardSnapshot } from "../telemetry/core/board.ts";
 import {
   isShadow,
@@ -61,6 +62,7 @@ import {
   type FireResult,
   type RecordStatement,
 } from "./contract.ts";
+import { nextAlarmAt } from "./core/alarm.ts";
 import { D1WriteError, Outbox } from "./outbox.ts";
 import { PlanEngine, type PlanView } from "./plan.ts";
 import type { OutboxRecord } from "./records.ts";
@@ -136,6 +138,8 @@ export class Director extends DurableObject<Env> {
   private readonly throttle: ThrottleGate;
   private readonly d1Health: D1Health;
   private readonly outbox: Outbox;
+  private readonly axiom: AxiomCountStore;
+  private readonly permissions: ReviewerPermissions;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -190,6 +194,8 @@ export class Director extends DurableObject<Env> {
     this.throttle = Director.throttleOf(this);
     this.d1Health = Director.d1HealthOf(this);
     this.outbox = Director.outboxOf(this);
+    this.axiom = new AxiomCountStore(this.meter.sql);
+    this.permissions = new ReviewerPermissions(this.meter.sql);
     initDirectorSchema(this.sql);
     this.planner.init();
     // 作り直された後の最初の呼び出し（アラームを含む）の前に、見直しの待ちに合うアラームを掛け直す
@@ -320,37 +326,52 @@ export class Director extends DurableObject<Env> {
    */
   async receive(delivery: Delivery): Promise<ReceiveResult> {
     const now = this.now();
-    const result = this.ctx.storage.transactionSync((): ReceiveResult => {
-      const seen = this.sql.exec(
-        "SELECT 1 FROM deliveries WHERE delivery_id = ?",
-        delivery.deliveryId,
-      );
-      if (seen.toArray().length > 0) return { duplicate: true, accepted: false };
-      this.sql.exec(
-        "INSERT INTO deliveries (delivery_id, received_at) VALUES (?, ?)",
-        delivery.deliveryId,
-        now,
-      );
-      if (delivery.pull) this.pulls.note(delivery.pull, delivery.receivedAt ?? now);
-      const issue = delivery.issue > 0 ? delivery.issue : (delivery.pull?.issue ?? 0);
-      const event = delivery.event;
-      if (event !== null && delivery.people) {
-        this.owners.notePeople(delivery.issue, delivery.people, event.at);
-      }
-      const moved = delivery.baseMoved === true ? this.planner.baseMoved(now) : 0;
-      if (issue <= 0) return { duplicate: false, accepted: moved > 0 };
-      // 見直しが読まないチェック（Pullfrog の実行そのもの・ほかの App のチェック）の終わりでは、見直さない
-      const pull = delivery.pull;
-      if (pull?.kind === "check" && !readsCheck(pull, namingOf(this.env))) {
-        return { duplicate: false, accepted: false };
-      }
-      // 番に関係のないラベルの付け外し（touch）も、ほかの出来事と同じく見直しの合図にする（まとめで 1 回）
-      if (event?.type === "heartbeat") this.planner.alive(issue, event.run, now);
-      else this.planner.signal(issue, event?.type ?? delivery.pull?.kind ?? "fact", true, now);
-      return { duplicate: false, accepted: true };
-    });
+    const result = this.ctx.storage.transactionSync((): ReceiveResult =>
+      this.receiveSync(delivery, now),
+    );
     await this.afterWrite(now);
     return result;
+  }
+
+  /** receive のトランザクションの中身 */
+  private receiveSync(delivery: Delivery, now: number): ReceiveResult {
+    if (!this.noteDelivery(delivery, now)) return { duplicate: true, accepted: false };
+    const issue = delivery.issue > 0 ? delivery.issue : (delivery.pull?.issue ?? 0);
+    const moved = delivery.baseMoved === true ? this.planner.baseMoved(now) : 0;
+    if (issue <= 0) return { duplicate: false, accepted: moved > 0 };
+    return this.signalIssue(delivery, issue, now);
+  }
+
+  private signalIssue(delivery: Delivery, issue: number, now: number): ReceiveResult {
+    // 見直しが読まないチェック（Pullfrog の実行そのもの・ほかの App のチェック）の終わりでは、見直さない
+    const pull = delivery.pull;
+    if (pull?.kind === "check" && !readsCheck(pull, namingOf(this.env))) {
+      return { duplicate: false, accepted: false };
+    }
+    // 番に関係のないラベルの付け外し（touch）も、ほかの出来事と同じく見直しの合図にする（まとめで 1 回）
+    const event = delivery.event;
+    if (event?.type === "heartbeat") this.planner.alive(issue, event.run, now);
+    else this.planner.signal(issue, event?.type ?? delivery.pull?.kind ?? "fact", true, now);
+    return { duplicate: false, accepted: true };
+  }
+
+  /** 配送を覚え、事実（PR・人）を台帳に書く。前に受けた配送なら false */
+  private noteDelivery(delivery: Delivery, now: number): boolean {
+    const seen = this.sql.exec(
+      "SELECT 1 FROM deliveries WHERE delivery_id = ?",
+      delivery.deliveryId,
+    );
+    if (seen.toArray().length > 0) return false;
+    this.sql.exec(
+      "INSERT INTO deliveries (delivery_id, received_at) VALUES (?, ?)",
+      delivery.deliveryId,
+      now,
+    );
+    if (delivery.pull) this.pulls.note(delivery.pull, delivery.receivedAt ?? now);
+    if (delivery.event !== null && delivery.people) {
+      this.owners.notePeople(delivery.issue, delivery.people, delivery.event.at);
+    }
+    return true;
   }
 
   /**
@@ -577,48 +598,12 @@ export class Director extends DurableObject<Env> {
    * 足す分が全部 0 なら書かない。負・整数でない値は 0 として扱う（core の axiomDelta）
    */
   axiomCount(delta: Partial<AxiomCounts>): Promise<void> {
-    return promiseOf(() => {
-      const d = axiomDelta(delta);
-      if (Object.values(d).every((v) => v === 0)) return;
-      this.sql.exec(
-        `INSERT INTO axiom_counts (id, enqueued, sent, gave_up, too_large, enqueue_failed)
-         VALUES (1, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET
-           enqueued = enqueued + excluded.enqueued, sent = sent + excluded.sent,
-           gave_up = gave_up + excluded.gave_up, too_large = too_large + excluded.too_large,
-           enqueue_failed = enqueue_failed + excluded.enqueue_failed`,
-        d.enqueued,
-        d.sent,
-        d.gaveUp,
-        d.tooLarge,
-        d.enqueueFailed,
-      );
-    });
+    return promiseOf(() => this.axiom.add(delta));
   }
 
   /** Axiom へ流した数（`GET /state` の axiom の元）。まだ 1 度も足していなければ全部 0 */
   axiomCounts(): Promise<AxiomCounts> {
-    return promiseOf(() => {
-      const row = this.sql
-        .exec<{
-          enqueued: number;
-          sent: number;
-          gave_up: number;
-          too_large: number;
-          enqueue_failed: number;
-        }>(
-          "SELECT enqueued, sent, gave_up, too_large, enqueue_failed FROM axiom_counts WHERE id = 1",
-        )
-        .toArray()[0];
-      if (!row) return { ...ZERO_AXIOM_COUNTS };
-      return {
-        enqueued: row.enqueued,
-        sent: row.sent,
-        gaveUp: row.gave_up,
-        tooLarge: row.too_large,
-        enqueueFailed: row.enqueue_failed,
-      };
-    });
+    return promiseOf(() => this.axiom.counts());
   }
 
   /**
@@ -626,29 +611,12 @@ export class Director extends DurableObject<Env> {
    * 聞いてから PERMISSION_CACHE_MS の間（core の permissionFresh）なら true・false、覚えていない・古ければ null。
    */
   reviewerPermission(login: string): Promise<boolean | null> {
-    return promiseOf(() => {
-      const row = this.sql
-        .exec<{ writer: number; asked_at: number }>(
-          "SELECT writer, asked_at FROM reviewer_permissions WHERE login = ?",
-          login.toLowerCase(),
-        )
-        .toArray()[0];
-      if (!row || !permissionFresh(row.asked_at, this.now())) return null;
-      return row.writer === 1;
-    });
+    return promiseOf(() => this.permissions.get(login, this.now()));
   }
 
   /** GitHub に聞けた書き手の書き込みの権限を覚える（聞いた時刻は指揮の時計） */
   rememberPermission(login: string, writer: boolean): Promise<void> {
-    return promiseOf(() => {
-      this.sql.exec(
-        `INSERT INTO reviewer_permissions (login, writer, asked_at) VALUES (?, ?, ?)
-         ON CONFLICT (login) DO UPDATE SET writer = excluded.writer, asked_at = excluded.asked_at`,
-        login.toLowerCase(),
-        writer ? 1 : 0,
-        this.now(),
-      );
-    });
+    return promiseOf(() => this.permissions.remember(login, writer, this.now()));
   }
 
   /**
@@ -869,27 +837,19 @@ export class Director extends DurableObject<Env> {
    * 記録が残っているときは RETRY_MS 後より遅くしない。失敗の後は RETRY_MS 後に掛ける（期限が過ぎたままでも詰めて回さない）。
    */
   private async scheduleAlarm(now: number, failed: boolean): Promise<void> {
-    const retry = now + RETRY_MS;
-    // いちばん近い見直しの時刻（期限は plan の「次に見直す時刻」として見直しに積んである）
-    let next = failed ? retry : this.planner.nextDue();
-    // 人待ちの再通知の時刻（影のときも、送らないと決めた記録を残すために鳴らす）
-    const remind = this.humans.nextReminder(now);
-    if (!failed && remind !== null) next = next === null ? remind : Math.min(next, remind);
-    // 1 時間に書く行の上限で止めている間は、送り待ちの書き直しを、次に書ける時刻（次の時間帯の始まり）まで待つ
-    const pacedUntil = this.outbox.pacedUntil;
-    const paced = pacedUntil !== null && pacedUntil > now ? pacedUntil : null;
-    const pending = this.outbox.hasPending();
-    if (pending && paced !== null) next = next === null ? paced : Math.min(next, paced);
-    if (
-      (pending && paced === null) ||
-      (!isShadow(this.env.DIRECTOR_MODE) && this.humans.hasUnsent())
-    ) {
-      next = next === null ? retry : Math.min(next, retry);
-    }
-    // flush が上限で止めた（D1 が戻った後の溜まった記録）なら、続きをすぐ書く
-    if (this.outbox.draining) next = Math.min(next ?? now + DRAIN_MS, now + DRAIN_MS);
-    // 書けない状態から戻った印があれば、すぐのアラームで読み直す（読み直しが失敗した回は RETRY_MS 後）
-    if (!failed && this.catchUp.mark() !== null) next = now;
+    const next = nextAlarmAt({
+      now,
+      failed,
+      retryMs: RETRY_MS,
+      drainMs: DRAIN_MS,
+      nextDue: failed ? null : this.planner.nextDue(),
+      remind: this.humans.nextReminder(now),
+      pacedUntil: this.outbox.pacedUntil,
+      pending: this.outbox.hasPending(),
+      unsent: () => !isShadow(this.env.DIRECTOR_MODE) && this.humans.hasUnsent(),
+      draining: this.outbox.draining,
+      catchUp: !failed && this.catchUp.mark() !== null,
+    });
     await (next === null ? this.ctx.storage.deleteAlarm() : this.ctx.storage.setAlarm(next));
   }
 
