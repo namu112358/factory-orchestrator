@@ -13,7 +13,9 @@
 # Mergify の設定は変数を読めないので、アカウントは rules.ts と両方に書く（test/core/harden.test.ts が確かめる）。
 # チェックは、付けた App まで縛る（`@<App の slug>/<チェックの名前>`）。同じ名前のチェックを別の App が付けても数えない。
 # チェックの名前と Pullfrog の slug は src/flow/core/rules.ts の CI_CHECK_NAMES・PULLFROG_CHECK_NAME・PULLFROG_APP_SLUG に合わせる
-# （test/core/fix.test.ts が確かめる）。CI の check は GitHub Actions（slug は github-actions）が付ける。
+# （test/core/fix.test.ts が確かめる）。CI の check・pr-title は GitHub Actions（slug は github-actions）が付ける。
+# pr-title（PR の題の形）は、元の PR で確かめる条件（merge_protections・queue_conditions）にだけ置く。列の試しの PR は
+# 題を Mergify が付けるので pr-title を流さない（skipped）。merge_conditions は列の試しの PR で確かめるので置かない（Issue #467）。
 merge_protections:
   - name: 係の PR は CI と Pullfrog の合否を通す
     if:
@@ -23,6 +25,7 @@ merge_protections:
       - author=namu112358
     success_conditions:
       - check-success=@github-actions/check
+      - check-success=@github-actions/pr-title
       - check-success=@pullfrog/pullfrog-approval
 
 merge_protections_settings:
@@ -46,6 +49,7 @@ queue_rules:
       - head-repo-full-name=namu112358/poc-routines-metrics-20261215
       - author=namu112358
       - check-success=@github-actions/check
+      - check-success=@github-actions/pr-title
       - check-success=@pullfrog/pullfrog-approval
       # 人が変更を求めたレビューがあれば入れない
       - "#changes-requested-reviews-by=0"
