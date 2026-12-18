@@ -1,0 +1,362 @@
+/**
+ * 指揮の決め方の流れ（係の PR の状態と、本物で見つかった残り）。
+ */
+import { runInDurableObject } from "cloudflare:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { Director } from "../../src/director/director.ts";
+import { promiseOf } from "../../src/flow/core/promise.ts";
+import type { DmNotice } from "../../src/slack/core/slack.ts";
+import { clearRecords, count, Factory, HOUR, MIN, T0 } from "./support/factory.ts";
+import {
+  approvable,
+  checks,
+  fires,
+  GO,
+  implemented,
+  label,
+  labelWrites,
+  openPull,
+  poke,
+  PR,
+  pullOf,
+  SHA,
+} from "./support/plan-flow.ts";
+
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  await clearRecords();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("係の回の後の status:in-progress（Issue #147）を plan で流す", () => {
+  it("係の PR がマージされ、Issue が開いたまま → 人待ち pr-merged で status:ready と status:in-progress を 1 度だけ外し、起動しない。人が解いて合図を付け直したら新しいまとまり", async () => {
+    const f = await Factory.create("live");
+    await approvable(f, 9501);
+    expect(f.github.labelsOf(9501)).toContain("status:in-progress");
+    const labelActions = () =>
+      count("SELECT COUNT(*) AS n FROM director_actions WHERE issue = 9501 AND type = 'label'");
+    const before = await labelActions();
+    const pull = pullOf(f, 9501);
+    if (pull) {
+      pull.state = "closed";
+      pull.mergedAt = new Date().toISOString();
+    }
+    await poke(f, 9501);
+    await f.settle();
+    // まず人待ち pr-merged で知らせる
+    expect(await f.planOf(9501)).toMatchObject({ phase: "human-wait", wait: "pr-merged" });
+    expect(f.github.labelsOf(9501).toSorted(), "implement:auto は進め方の記録なので残す").toEqual([
+      "implement:auto",
+      "needs:help",
+    ]);
+    // ラベルの書き込みは 1 度（needs:help を付け、status:ready と status:in-progress を外す）
+    expect(await labelActions()).toBe(before + 1);
+    const written = labelWrites(f, 9501).length;
+    // その後の見直しでも、書かない・起動しない
+    await poke(f, 9501);
+    await f.cron();
+    await f.settle();
+    expect(await labelActions()).toBe(before + 1);
+    expect(labelWrites(f, 9501)).toHaveLength(written);
+    expect(f.fire.fired, "起動は最初の実装の 1 回だけ").toBe(1);
+    // 人が needs:help を外した → 解いて、仕事のまとまりを終える（出し直さない・起動しない）
+    await label(f, 9501, ["implement:auto"]);
+    await f.settle();
+    expect(await f.planOf(9501)).toMatchObject({ phase: "human-driven" });
+    expect(f.fire.fired).toBe(1);
+    // 人が着手の合図を付け直した → 新しいまとまりとして実装を起動する
+    await label(f, 9501, GO);
+    await f.settle();
+    expect(await f.planOf(9501)).toMatchObject({ turn: "ai", run: 2, job: "implement" });
+    expect(f.fire.fired).toBe(2);
+  });
+
+  it("台帳に回の無い Issue に、人が status:in-progress を付けた → 人が進めている。ラベルを書かない", async () => {
+    const f = await Factory.create("live");
+    await label(f, 9502, ["status:in-progress"]);
+    await f.settle();
+    expect(await f.planOf(9502)).toMatchObject({ phase: "human-driven" });
+    expect(labelWrites(f, 9502)).toHaveLength(0);
+    expect(f.github.labelsOf(9502)).toEqual(["status:in-progress"]);
+  });
+});
+
+describe("土台と衝突した係の PR（Issue #237）を plan で流す", () => {
+  /** 見直しで GitHub を読んだ回数（見直しの記録 plan_shadow の api_calls の和） */
+  const reads = (issue: number) =>
+    count(
+      "SELECT COALESCE(SUM(api_calls), 0) AS n FROM plan_shadow WHERE issue = ? AND engine = 'plan'",
+      issue,
+    );
+
+  it("Approve 待ちの PR が土台と衝突した → 直しの回を起動する。直しが土台を取り込んで送り、通ると Approve 待ちに戻る", async () => {
+    const f = await Factory.create("live");
+    await approvable(f, 9701);
+    // 土台が進んで衝突した（頭の commit も、チェックの合否も前のまま）
+    const pull = pullOf(f, 9701);
+    if (pull) {
+      pull.mergeable = false;
+      pull.mergeableState = "dirty";
+    }
+    await poke(f, 9701);
+    await f.settle();
+    expect(await f.planOf(9701)).toMatchObject({ turn: "ai", run: 2, job: "fix" });
+    expect(fires(f, 9701)).toHaveLength(2);
+    const fix = await f.claim(9701, 2, "session-9701-fix");
+    expect(fix).toMatchObject({ claimed: true, job: "fix" });
+    await f.settle();
+    // 直しが土台を取り込んで送った（新しい頭。衝突は解けた）→ チェックがまだ → レビュー待ち
+    const merged = SHA(97012);
+    if (pull) {
+      pull.sha = merged;
+      pull.mergeable = true;
+      pull.mergeableState = "clean";
+    }
+    checks(f, merged, "pending");
+    expect(await f.done(9701, 2, "fixed", fix.token as string)).toBe(200);
+    await f.settle();
+    expect(await f.planOf(9701)).toMatchObject({ phase: "review-wait" });
+    // 通った → Approve 待ちに戻る。起動は 2 回のまま
+    checks(f, merged, "success");
+    await poke(f, 9701);
+    await f.settle();
+    expect(await f.planOf(9701)).toMatchObject({ phase: "approve-wait" });
+    expect(fires(f, 9701)).toHaveLength(2);
+  });
+
+  it("衝突した PR で CI が起動されず check が無い（Pullfrog だけ通った）→ レビュー待ちで止めず、直しの回を起動する", async () => {
+    const f = await Factory.create("live");
+    await implemented(f, 9705);
+    // 本物の形: 頭の commit に pullfrog-approval だけが success で付き、check の check run が 1 つも無い
+    f.github.checks.set(SHA(9705), [
+      {
+        name: "pullfrog-approval",
+        status: "completed",
+        conclusion: "success",
+        app: { slug: "pullfrog" },
+      },
+    ]);
+    const pull = pullOf(f, 9705);
+    if (pull) {
+      pull.mergeable = false;
+      pull.mergeableState = "dirty";
+    }
+    const before = await reads(9705);
+    await poke(f, 9705);
+    await f.settle();
+    expect(await f.planOf(9705)).toMatchObject({ turn: "ai", run: 2, job: "fix" });
+    expect(fires(f, 9705)).toHaveLength(2);
+    expect((await reads(9705)) - before, "CI のチェックが無いので、衝突を 1 回足して読む").toBe(5);
+    const fix = await f.claim(9705, 2, "session-9705-fix");
+    expect(fix).toMatchObject({ claimed: true, job: "fix" });
+  });
+
+  it("GitHub が計算中（mergeable が null・unknown）の間は起動しない。次の見直しで衝突と読めたら起動する", async () => {
+    const f = await Factory.create("live");
+    await approvable(f, 9702);
+    const pull = pullOf(f, 9702);
+    if (pull) {
+      pull.mergeable = null;
+      pull.mergeableState = "unknown";
+    }
+    await poke(f, 9702);
+    await f.settle();
+    expect(await f.planOf(9702)).toMatchObject({ phase: "approve-wait" });
+    expect(fires(f, 9702)).toHaveLength(1);
+    if (pull) {
+      pull.mergeable = false;
+      pull.mergeableState = "dirty";
+    }
+    await poke(f, 9702);
+    await f.settle();
+    expect(await f.planOf(9702)).toMatchObject({ turn: "ai", job: "fix" });
+    expect(fires(f, 9702)).toHaveLength(2);
+  });
+
+  it("人が進めている PR（係の回が無い）が衝突しても、起動しない・人待ちにしない", async () => {
+    const f = await Factory.create("live");
+    f.github.labels.set(9703, new Set(["status:ready"]));
+    openPull(f, 9703, SHA(9703), false);
+    checks(f, SHA(9703), "success");
+    const pull = pullOf(f, 9703);
+    if (pull) {
+      pull.mergeable = false;
+      pull.mergeableState = "dirty";
+    }
+    await poke(f, 9703);
+    await f.settle();
+    expect(await f.planOf(9703)).toMatchObject({ phase: "human-driven", wait: null });
+    expect(fires(f, 9703)).toHaveLength(0);
+    expect(labelWrites(f, 9703)).toHaveLength(0);
+  });
+
+  it("読む回数: CI が流れている途中・落ちた PR では衝突を読まない（今までどおり 4 回）。通った PR と CI のチェックが無い PR でだけ、PR 1 つの答えを 1 回足して読む", async () => {
+    const f = await Factory.create("live");
+    await implemented(f, 9704);
+    const step = async (ci: "pending" | "failure" | "success", review = ci) => {
+      checks(f, SHA(9704), ci, review);
+      const before = await reads(9704);
+      await poke(f, 9704);
+      await f.settle();
+      return (await reads(9704)) - before;
+    };
+    f.github.checks.set(SHA(9704), []);
+    {
+      const before = await reads(9704);
+      await poke(f, 9704);
+      await f.settle();
+      expect((await reads(9704)) - before, "CI のチェックが無い（衝突なら CI は動かない）").toBe(5);
+      expect(await f.planOf(9704)).toMatchObject({ phase: "review-wait" });
+    }
+    expect(await step("pending"), "まだ").toBe(4);
+    expect(await step("success", "pending"), "片方だけ通った").toBe(4);
+    expect(
+      await step("success"),
+      "両方が通った（衝突と、開き直した時刻の出来事。Issue #225）",
+    ).toBe(6);
+    expect(await f.planOf(9704)).toMatchObject({ phase: "approve-wait" });
+    expect(await step("failure", "success"), "落ちた").toBe(4);
+    expect(await f.planOf(9704)).toMatchObject({ job: "fix" });
+  });
+});
+
+describe("閉じて開き直した係の PR（Issue #225）を plan で流す", () => {
+  /** 見直しで GitHub を読んだ回数（見直しの記録 plan_shadow の api_calls の和） */
+  const reads = (issue: number) =>
+    count(
+      "SELECT COALESCE(SUM(api_calls), 0) AS n FROM plan_shadow WHERE issue = ? AND engine = 'plan'",
+      issue,
+    );
+  const eventReads = (f: Factory, pr: number) =>
+    f.github.calls.filter((c) => c.method === "GET" && c.path.endsWith(`/issues/${pr}/events`));
+
+  /** 試験の指揮を作り、DM の知らせを箱に入れる */
+  async function director() {
+    const f = await Factory.create("live");
+    const box = { notices: [] as DmNotice[] };
+    await runInDurableObject(f.stub, (instance: Director) => {
+      (instance as unknown as { notify: (n: DmNotice[]) => Promise<void> }).notify = (n) =>
+        promiseOf(() => {
+          box.notices.push(...n);
+        });
+    });
+    return { f, box };
+  }
+
+  /** PR を閉じて（係は人待ち pr-closed）、開き直す（出来事に reopened を積む） */
+  async function closeAndReopen(f: Factory, issue: number): Promise<void> {
+    const pull = pullOf(f, issue);
+    if (pull) pull.state = "closed";
+    await poke(f, issue);
+    await f.settle();
+    expect(await f.planOf(issue)).toMatchObject({ phase: "human-wait", wait: "pr-closed" });
+    vi.setSystemTime(Date.now() + 10 * MIN);
+    if (pull) pull.state = "open";
+    const at = (ms: number) => new Date(ms).toISOString();
+    f.github.events.set(PR(issue), [
+      { event: "ready_for_review", created_at: at(Date.now() - 2 * HOUR) },
+      { event: "closed", created_at: at(Date.now() - 10 * MIN) },
+      { event: "reopened", created_at: at(Date.now()) },
+    ]);
+    vi.setSystemTime(Date.now() + MIN);
+  }
+
+  it("チェックが通った PR を開き直した → 人待ち reopened（needs:help）。Slack の DM は reason: reopened。頭が替わると Approve 待ちに戻る", async () => {
+    const { f, box } = await director();
+    await approvable(f, 9801);
+    await closeAndReopen(f, 9801);
+    await poke(f, 9801);
+    await f.settle();
+    expect(await f.planOf(9801)).toMatchObject({ phase: "human-wait", wait: "reopened" });
+    expect(f.github.labelsOf(9801)).toContain("needs:help");
+    expect(box.notices.map((n) => n.reason)).toEqual(["pr-closed", "reopened"]);
+    expect(box.notices[1]).toMatchObject({ kind: "dm", issue: 9801, reason: "reopened" });
+    expect(eventReads(f, PR(9801)).length).toBeGreaterThan(0);
+    // 同じ頭のまま見直しても、知らせは出し直さない
+    await poke(f, 9801);
+    await f.settle();
+    expect(box.notices).toHaveLength(2);
+    // 開き直しで同じ頭の CI が走り直しても（pending）解かず、通った後も人待ちのまま（知らせも出し直さない）
+    checks(f, SHA(9801), "pending");
+    await poke(f, 9801);
+    await f.settle();
+    expect(await f.planOf(9801)).toMatchObject({ phase: "human-wait", wait: "reopened" });
+    expect(f.github.labelsOf(9801)).toContain("needs:help");
+    checks(f, SHA(9801), "success");
+    await poke(f, 9801);
+    await f.settle();
+    expect(await f.planOf(9801)).toMatchObject({ phase: "human-wait", wait: "reopened" });
+    expect(f.github.labelsOf(9801)).toContain("needs:help");
+    expect(box.notices).toHaveLength(2);
+
+    // 人が土台を取り込んだ（新しい頭の commit）→ 係が解く。新しい頭で通れば Approve 待ち
+    const pull = pullOf(f, 9801);
+    if (pull) pull.sha = SHA(98012);
+    checks(f, SHA(98012), "success");
+    await poke(f, 9801);
+    await f.settle();
+    expect(await f.planOf(9801)).toMatchObject({ phase: "approve-wait" });
+    expect(f.github.labelsOf(9801)).not.toContain("needs:help");
+    expect(fires(f, 9801)).toHaveLength(1);
+  });
+
+  it("人が needs:help を外しても解け、同じ頭では出し直さない（Approve 待ち）", async () => {
+    const { f, box } = await director();
+    await approvable(f, 9802);
+    await closeAndReopen(f, 9802);
+    await poke(f, 9802);
+    await f.settle();
+    expect(await f.planOf(9802)).toMatchObject({ wait: "reopened" });
+    f.github.labels.get(9802)?.delete("needs:help");
+    await poke(f, 9802);
+    await f.settle();
+    expect(await f.planOf(9802)).toMatchObject({ phase: "approve-wait" });
+    expect(f.github.labelsOf(9802)).not.toContain("needs:help");
+    expect(box.notices.map((n) => n.reason)).toEqual(["pr-closed", "reopened"]);
+  });
+
+  it("チェックが通っていない PR では、出来事の API を読まない（開き直してもレビュー待ち）", async () => {
+    const f = await Factory.create("live");
+    await implemented(f, 9803);
+    checks(f, SHA(9803), "pending");
+    await closeAndReopen(f, 9803);
+    await poke(f, 9803);
+    await f.settle();
+    expect(await f.planOf(9803)).toMatchObject({ phase: "review-wait" });
+    expect(eventReads(f, PR(9803))).toHaveLength(0);
+    const before = await reads(9803);
+    await poke(f, 9803);
+    await f.settle();
+    expect((await reads(9803)) - before, "Issue・PR・チェック・レビューの 4 回").toBe(4);
+    // 落ちた PR でも読まない
+    checks(f, SHA(9803), "failure", "success");
+    await poke(f, 9803);
+    await f.settle();
+    expect(eventReads(f, PR(9803))).toHaveLength(0);
+  });
+
+  it("出来事が 100 件を超えたら、いちばん後ろのページも読み、新しいほうの reopened を使う", async () => {
+    const f = await Factory.create("live");
+    await approvable(f, 9804);
+    await closeAndReopen(f, 9804);
+    const recent = f.github.events.get(PR(9804)) ?? [];
+    const old = Array.from({ length: 120 }, () => ({
+      event: "labeled",
+      created_at: new Date(T0).toISOString(),
+    }));
+    f.github.events.set(PR(9804), [...old, ...recent]);
+    await poke(f, 9804);
+    await f.settle();
+    expect(await f.planOf(9804)).toMatchObject({ phase: "human-wait", wait: "reopened" });
+    const seen = eventReads(f, PR(9804)).length;
+    const before = await reads(9804);
+    await poke(f, 9804);
+    await f.settle();
+    expect(eventReads(f, PR(9804)).length - seen, "1 ページめと、いちばん後ろのページ").toBe(2);
+    expect((await reads(9804)) - before, "衝突の 1 回と出来事の 2 ページを足して 7 回").toBe(7);
+  });
+});
