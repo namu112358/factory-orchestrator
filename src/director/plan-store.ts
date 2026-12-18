@@ -29,6 +29,7 @@ export type IssueRow = {
   conflict_sha: string | null;
   conflict_rechecks: number;
   update_key: string | null;
+  queue_rank: number | null;
 };
 
 type RunTableRow = {
@@ -141,6 +142,10 @@ function addPlanColumns(sql: PlanSql): void {
   if (!columns.includes("note_run")) {
     sql.exec("ALTER TABLE plan_issues ADD COLUMN note_run INTEGER");
   }
+  // queue_rank: 関門の待ちの並びの順（core/plan.ts の Plan.rank）。前の版の行は NULL（core/gate.ts の UNRANKED として数える）
+  if (!columns.includes("queue_rank")) {
+    sql.exec("ALTER TABLE plan_issues ADD COLUMN queue_rank INTEGER");
+  }
   // taken: 見直しを始めた（読み終えて決めるまで行を残す。途中で落ちても、TAKEN_LEASE_MS 後にもう一度見直す）。
   // 見直しの間に届いた合図は 0 に戻し、見直しの後も行を残す（次の 1 回）
   const pending = sql.exec("SELECT * FROM plan_pending LIMIT 0").columnNames;
@@ -153,6 +158,21 @@ export function issueRow(sql: PlanSql, issue: number): IssueRow | null {
   return (
     sql.exec<IssueRow>("SELECT * FROM plan_issues WHERE issue = ?", issue).toArray()[0] ?? null
   );
+}
+
+/** 関門の入力に読む、済んでいない Issue の控え（除く Issue のほか） */
+export type GateRow = Pick<
+  IssueRow,
+  "issue" | "turn" | "waiting_since" | "passed" | "phase" | "job" | "queue_rank"
+>;
+
+export function gateRows(sql: PlanSql, except: number): GateRow[] {
+  return sql
+    .exec<GateRow>(
+      "SELECT issue, turn, waiting_since, passed, phase, job, queue_rank FROM plan_issues WHERE turn != 'done' AND issue != ?",
+      except,
+    )
+    .toArray();
 }
 
 export function loadLedger(sql: PlanSql, issue: number): Ledger {

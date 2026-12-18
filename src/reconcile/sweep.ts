@@ -1,4 +1,5 @@
 import { labelFlags } from "../flow/core/labels.ts";
+import { autoRefinable } from "../flow/core/triage.ts";
 import { GithubApiError, GithubReader, type RunStatus } from "../github/reader.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import { issueMetas, type IssueMeta } from "../slack/core/slack.ts";
@@ -25,7 +26,8 @@ export type ReconcileEnv = Omit<Env, "GITHUB_REPOSITORY"> & {
   GITHUB_READ_TOKEN?: string;
 };
 
-export function sweepIssues(issues: readonly IssueView[]): number[] {
+/** autoRefine: PLAN_AUTO_REFINE が "true"（自動のリファインメントで拾う Issue も積む） */
+export function sweepIssues(issues: readonly IssueView[], autoRefine = false): number[] {
   return issues
     .filter((v) => {
       const f = labelFlags(v.labels);
@@ -34,7 +36,8 @@ export function sweepIssues(issues: readonly IssueView[]): number[] {
         (f.ready && f.auto) ||
         f.answer ||
         f.help ||
-        v.labels.includes("status:in-progress")
+        v.labels.includes("status:in-progress") ||
+        (autoRefine && autoRefinable(v.labels))
       );
     })
     .map((v) => v.issue);
@@ -168,7 +171,8 @@ export async function readSweep(
       sweep: net.issues,
     };
   }
-  const net = await sweepWithNet(env, sweepIssues(issues), now);
+  const autoRefine = (env as Record<string, unknown>)["PLAN_AUTO_REFINE"] === "true";
+  const net = await sweepWithNet(env, sweepIssues(issues, autoRefine), now);
   return {
     status: "ok",
     detail: net.note,

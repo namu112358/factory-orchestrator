@@ -66,7 +66,7 @@ async function ledgerIssue(f: Factory, issue: number): Promise<void> {
 const planned = async (f: Factory) => (await f.stub.planSnapshot()).map((v) => v.issue);
 
 describe("見直しに積む Issue（sweepIssues）", () => {
-  it("合図のラベル（refine、status:ready と implement:auto）か係のラベル（status:in-progress・needs:*）がある Issue だけ", () => {
+  it("合図のラベル（refine、status:ready と implement:auto）か係のラベル（status:in-progress・needs:*）がある Issue と、PLAN_AUTO_REFINE が true なら自動のリファインメントで拾う Issue だけ", () => {
     expect(
       sweepIssues([
         { issue: 1, labels: ["refine"] },
@@ -78,8 +78,15 @@ describe("見直しに積む Issue（sweepIssues）", () => {
         { issue: 7, labels: ["status:in-progress"] },
         { issue: 8, labels: ["type:feat"] },
         { issue: 9, labels: [] },
+        { issue: 10, labels: ["priority:high"] },
+        { issue: 11, labels: ["priority:high", "risk:severe"] },
       ]),
     ).toEqual([1, 2, 5, 6, 7]);
+    const auto = [
+      { issue: 10, labels: ["priority:high"] },
+      { issue: 11, labels: ["priority:high", "risk:severe"] },
+    ];
+    expect(sweepIssues(auto, true)).toEqual([10]);
   });
 });
 

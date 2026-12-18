@@ -8,7 +8,7 @@ import { type QueueStats, queueStats } from "../slack/core/slack.ts";
 import { initialState } from "./core/gate.ts";
 import { awaitingFire, lastRun, ownerOfRun, waiting } from "./core/plan-ledger.ts";
 import { gateWork } from "./core/plan.ts";
-import { issueRow, type IssueRow, loadLedger } from "./plan-store.ts";
+import { gateRows, issueRow, type IssueRow, loadLedger } from "./plan-store.ts";
 
 /** 読むだけの口（src/director/plan.ts の PlanEngine が呼ぶ）。指揮の数える包みを受ける */
 type PlanSql = Pick<SqlStorage, "exec">;
@@ -71,32 +71,20 @@ export function gateInputs(
   others: IssueState[];
   owners: Map<number, string | null>;
 } {
-  const rows = sql
-    .exec<{
-      issue: number;
-      turn: Turn;
-      waiting_since: number | null;
-      passed: number;
-      phase: string | null;
-      job: Job | null;
-    }>(
-      "SELECT issue, turn, waiting_since, passed, phase, job FROM plan_issues WHERE turn != 'done' AND issue != ?",
-      issue,
-    )
-    .toArray()
-    .filter(
-      (r) =>
-        r.turn !== "waiting" ||
-        r.job === null ||
-        now === null ||
-        host.fireHold(r.issue, r.job, now) === null,
-    );
+  const rows = gateRows(sql, issue).filter(
+    (r) =>
+      r.turn !== "waiting" ||
+      r.job === null ||
+      now === null ||
+      host.fireHold(r.issue, r.job, now) === null,
+  );
   const others = rows.map((r): IssueState => ({
     ...initialState(r.issue),
     turn: r.turn,
     waitingSince: r.waiting_since,
     work: gateWork(r),
     passed: r.passed === 1,
+    ...(r.queue_rank === null ? {} : { rank: r.queue_rank }),
   }));
   const owners = new Map<number, string | null>([
     ...others.map((s): [number, string | null] => [

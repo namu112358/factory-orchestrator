@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import { initialState, selectToStart } from "../../src/director/core/gate.ts";
+import { planSettings } from "../../src/director/core/plan-ledger.ts";
+import { plan, planAll } from "../../src/director/core/plan.ts";
+import { LABELS } from "../../src/flow/core/labels.ts";
+import { HOUR, ISSUE, T0, fires, ledger, observed, pull, run } from "./support/plan-fixtures.ts";
+
+const NOW = T0 + HOUR;
+
+describe("自動のリファインメント（refine の札なしに、優先度のラベルで拾う）", () => {
+  it("優先度のラベルがあり、係がまだ回を起こしていなければ、リファインメントの待ちにして起動する", () => {
+    const p = plan(ledger(), observed({ labels: ["priority:high"] }), NOW, {
+      room: true,
+      autoRefine: true,
+    });
+    assert.equal(p.phase, "refine-wait");
+    assert.equal(p.job, "refine");
+    assert.deepEqual(
+      fires(p).map((a) => a.job),
+      ["refine"],
+    );
+  });
+
+  it("切り替え（PLAN_AUTO_REFINE）が切なら拾わない（既定は切）", () => {
+    const p = plan(ledger(), observed({ labels: ["priority:high"] }), NOW, { room: true });
+    assert.equal(p.job, null);
+    assert.equal(fires(p).length, 0);
+    assert.equal(planSettings({}).autoRefine, false);
+    assert.equal(planSettings({ PLAN_AUTO_REFINE: "true" }).autoRefine, true);
+  });
+
+  it("優先度のラベルが無い・拾わない危険度・人が進める Issue は拾わない", () => {
+    for (const labels of [
+      [],
+      ["priority:high", "risk:critical"],
+      ["priority:high", LABELS.interactive],
+    ]) {
+      const p = plan(ledger(), observed({ labels }), NOW, { room: true, autoRefine: true });
+      assert.equal(p.job, null, labels.join(","));
+      assert.equal(fires(p).length, 0, labels.join(","));
+    }
+  });
+
+  it("係のリファインメントの後で人が合図を外した Issue は、拾い直さない", () => {
+    const refined = run({ run: 1, job: "refine", end: "refined", endedAt: T0 + 20 * 60_000 });
+    const p = plan(ledger([refined]), observed({ labels: ["priority:urgent"] }), NOW, {
+      room: true,
+      autoRefine: true,
+    });
+    assert.equal(fires(p).length, 0);
+  });
+
+  it("PR がある Issue（マージされて開いたまま・人の PR）は拾わない", () => {
+    for (const state of ["merged", "open", "closed"] as const) {
+      const p = plan(
+        ledger([], [], { closedAt: T0 }),
+        observed({ labels: ["priority:high", LABELS.auto], pull: pull({ state }) }),
+        NOW,
+        { room: true, autoRefine: true },
+      );
+      assert.equal(fires(p).length, 0, state);
+    }
+  });
+
+  it("枠が 1 つなら、人が頼んだもの（優先度なし）を、自動で拾ったもの（緊急）より先に起動する", () => {
+    const asked = 8;
+    const plans = planAll(
+      [
+        { ledger: ledger(), observed: observed({ labels: ["priority:urgent", "risk:minor"] }) },
+        {
+          ledger: { ...ledger(), issue: asked },
+          observed: observed({ issue: asked, labels: [LABELS.refine] }),
+        },
+      ],
+      NOW,
+      undefined,
+      { perOwner: 1, total: null },
+      { autoRefine: true },
+    );
+    assert.deepEqual(
+      plans.filter((p) => fires(p).length > 0).map((p) => p.issue),
+      [asked],
+    );
+    assert.equal(plans.find((p) => p.issue === ISSUE)?.job, "refine");
+  });
+});
+
+describe("関門の並びの順（rank）", () => {
+  const waiting = (issue: number, since: number, rank?: number) => ({
+    ...initialState(issue),
+    turn: "waiting" as const,
+    waitingSince: since,
+    ...(rank === undefined ? {} : { rank }),
+  });
+
+  it("並びの順の小さいものを、待ち始めた順より先に選ぶ。直しの待ちはさらに先", () => {
+    const states = [
+      waiting(1, T0, 30),
+      waiting(2, T0 + HOUR, 5),
+      { ...waiting(3, T0 + 2 * HOUR, 40), work: "fix" as const },
+    ];
+    assert.deepEqual(selectToStart(states, undefined, { perOwner: 2, total: null }), [3, 2]);
+  });
+});

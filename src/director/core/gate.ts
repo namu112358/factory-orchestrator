@@ -1,6 +1,7 @@
 import { DEFAULT_LIMITS, type Limits } from "../../dispatch/core/ports.ts";
 import { occupiesSlot, type Owners, type SlotKind, slotKindOf } from "../../dispatch/core/slot.ts";
 import { loginKey } from "../../flow/core/person.ts";
+import { queueRank } from "../../flow/core/triage.ts";
 import type { IssueState } from "../../flow/core/types.ts";
 
 /**
@@ -39,11 +40,20 @@ function byWaitingOrder(a: IssueState, b: IssueState): number {
   return at === bt ? a.issue - b.issue : at - bt;
 }
 
-/** レビューの起こし直しも plan の gateWork が fix にするので、直しの待ちと一緒に先に見る */
+/** 並びの順を持たない番（前の版の控え）は、人が頼んだ・優先度の無いものとして数える */
+const UNRANKED = queueRank([], false);
+
+/**
+ * レビューの起こし直しも plan の gateWork が fix にするので、直しの待ちと一緒に先に見る。その後は並びの順（優先度と、自動の
+ * 実装に回りそうか。flow/core/triage.ts）、同じなら待ちに入った順
+ */
 function byStartOrder(a: IssueState, b: IssueState): number {
   const af = a.work === "fix" ? 0 : 1;
   const bf = b.work === "fix" ? 0 : 1;
-  return af === bf ? byWaitingOrder(a, b) : af - bf;
+  if (af !== bf) return af - bf;
+  const ar = a.rank ?? UNRANKED;
+  const br = b.rank ?? UNRANKED;
+  return ar === br ? byWaitingOrder(a, b) : ar - br;
 }
 
 const slotKey = (owner: string, kind: SlotKind, limits: Limits): string =>

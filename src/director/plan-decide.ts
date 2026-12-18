@@ -333,7 +333,7 @@ export class PlanDecide {
         waitingSince,
         owners,
         planLimits(this.host),
-        { adding: pending },
+        { adding: pending, autoRefine: this.engine.settings().autoRefine },
         held,
       ),
       Math.max(head.run_floor, 0),
@@ -412,7 +412,7 @@ export class PlanDecide {
     this.sql.exec(
       `UPDATE plan_issues SET phase = ?, wait = ?, job = ?, next_at = ?, reviewed_at = ?, turn = ?,
          waiting_since = ?, passed = ?, phase_since = CASE WHEN phase = ? THEN phase_since ELSE ? END,
-         labels_key = ?, labels_seq = ?, status_key = ?, ready_key = ?, mode_add = ?
+         labels_key = ?, labels_seq = ?, status_key = ?, ready_key = ?, mode_add = ?, queue_rank = ?
        WHERE issue = ?`,
       p.phase,
       p.wait,
@@ -429,6 +429,7 @@ export class PlanDecide {
       marks.statusKey,
       marks.readyKey,
       encodeAdding(marks.adding),
+      p.rank,
       issue,
     );
   }

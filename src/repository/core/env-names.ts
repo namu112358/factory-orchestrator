@@ -207,6 +207,13 @@ export const ENV_NAMES: readonly EnvName[] = [
     flag: true,
   },
   {
+    name: "PLAN_AUTO_REFINE",
+    kind: "var",
+    need: "optional",
+    use: "優先度のラベルで自動のリファインメントを拾うか",
+    flag: true,
+  },
+  {
     name: "PLAN_CONFLICT_RECHECK_MS",
     kind: "var",
     need: "optional",

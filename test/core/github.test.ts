@@ -221,6 +221,25 @@ describe("toTurnEvent（GitHub の出来事 → 番の出来事）", () => {
     );
   });
 
+  it("優先度のラベルを付けて開いた Issue は見直しの合図にする（自動のリファインメント）。優先度が無ければ合図にしない", () => {
+    assert.deepEqual(
+      toTurnEvent("issues", issuePayload("opened", undefined, ["priority:low"]), T),
+      {
+        issue: 7,
+        event: { type: "touch", at: T },
+      },
+    );
+    assert.equal(toTurnEvent("issues", issuePayload("opened", undefined, ["risk:minor"]), T), null);
+    assert.equal(
+      toTurnEvent(
+        "issues",
+        issuePayload("opened", undefined, ["priority:low", "risk:critical"]),
+        T,
+      ),
+      null,
+    );
+  });
+
   it("needs:answer を付けた → blocked、Issue を閉じた → closed", () => {
     assert.deepEqual(toTurnEvent("issues", issuePayload("labeled", "needs:answer"), T), {
       issue: 7,

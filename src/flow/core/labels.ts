@@ -13,10 +13,10 @@ export const LABELS = {
 } as const satisfies Record<string, StatusLabel>;
 
 /** color は 6 桁の 16 進（# なし） */
-export type LabelSpec = { name: StatusLabel; color: string; description: string };
+export type LabelSpec = { name: string; color: string; description: string };
 
-/** scripts/provision-repository.ts が読む */
-export const LABEL_SPECS: readonly LabelSpec[] = FLOW.labels.map(
+/** scripts/provision-repository.ts が読む。番のラベルと、自動のリファインメントの拾い方のラベル（flow.json の triage） */
+export const LABEL_SPECS: readonly LabelSpec[] = [...FLOW.labels, ...FLOW.triage].map(
   ({ name, color, description }) => ({
     name,
     color,

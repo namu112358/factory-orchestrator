@@ -16,7 +16,8 @@ import type { Owners } from "../../dispatch/core/slot.ts";
  * 7. PR の事実（PR を開いた実装の回が、まだ終わりを知らせず生きている間は、その回に任せてレビュー待ち）。マージされて Issue が
  *    開いたまま → 仕事のまとまりを終える（Issue は閉じない）。作ったと終えた PR がまだ見えない → 外の番の期限まで待ち、過ぎたら
  *    人待ち。係の回が無いのに開いた PR → 人が進めている。
- * 8. 次の仕事: 合図（今の姿のラベルだけ）と、最後に終わった回の仕事と終わり方。係が着手した後で合図が足りなければ人待ち
+ * 8. 次の仕事: 合図（今の姿のラベルだけ）と、最後に終わった回の仕事と終わり方。係がまだ回を起こしていず、優先度のラベルが
+ *    あって拾ってよい Issue（flow/core/triage.ts）は、リファインメントの待ちにする。係が着手した後で合図が足りなければ人待ち
  *    （足りないものを 1 回だけ知らせる）。どれも無ければ人が進めている。
  *
  * 整えの回が終わった直後は、係が 1 度だけ書くラベル（options.adding）を、今の姿に付いたものとして決める（書き終える前の見直しでも、
@@ -35,6 +36,7 @@ import {
   OUTSIDE_DEADLINE_MS,
   START_DEADLINE_MS,
 } from "../../flow/core/rules.ts";
+import { queueRank } from "../../flow/core/triage.ts";
 import {
   type IssueState,
   type Job,
@@ -58,6 +60,7 @@ import {
   type Write,
   writesOf,
 } from "./label-of.ts";
+import { nextWork } from "./next-work.ts";
 import { type Requested, requeueStep } from "./requeue.ts";
 
 /**
@@ -214,6 +217,8 @@ export type Plan = {
   job: Job | null;
   actions: PlanAction[];
   nextAt: number | null;
+  /** 関門の待ちの並びの順（flow/core/triage.ts の queueRank。小さいほど先） */
+  rank: number;
 };
 
 /**
@@ -225,6 +230,8 @@ export type PlanOptions = {
   sink?: Sink;
   statusNames?: StatusNames;
   adding?: readonly string[];
+  /** 優先度のラベルで自動のリファインメントを拾うか（PLAN_AUTO_REFINE）。切なら、拾った待ちも、起動する前なら外れる */
+  autoRefine?: boolean;
 };
 
 type Derived = {
@@ -237,6 +244,8 @@ type Derived = {
   nextAt: number | null;
   /** 係の回が作業中に書いた status:in-progress を外すか（labelOf） */
   stake: Stake;
+  /** 人の札なしに、優先度のラベルで拾ったリファインメント（flow/core/triage.ts） */
+  auto?: boolean;
 };
 type Partial_ = Partial<Derived> & { phase: Phase };
 
@@ -270,7 +279,7 @@ const WAIT_OF_END: Partial<Record<RunEnd, WaitReason>> = Object.fromEntries(
 
 const phaseOfJob = (job: Job): Phase => JOB_DEF[job].phase;
 
-function derive(ledger: Ledger, obs: Observed, now: number): Derived {
+function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean): Derived {
   const issue = obs.issue;
   const acts: PlanAction[] = [];
   const result = (d: Partial_): Derived => ({
@@ -555,13 +564,9 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
   }
 
   // 8. 次の仕事
-  if (f.refine) return result({ phase: "refine-wait", job: "refine" });
-  if (f.ready && f.auto) return result({ phase: "implement-wait", job: "implement" });
-  const refining = last?.job === "refine" && last.end !== "refined";
-  if (refining && last.end !== "refined-interactive") {
-    return result({ phase: "refine-wait", job: "refine" });
-  }
-  if (last?.end === "refined-interactive") return result({ phase: "human-driven" });
+  const fresh = autoRefine && runs.length === 0 && obs.pull === null;
+  const next = nextWork(f, last, fresh, obs.labels);
+  if (next) return result(next);
   if (work.length > 0) {
     const waited = raise("missing", last?.run ?? null, null);
     if (waited) return result(waited);
@@ -640,7 +645,7 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   // 係がこの見直しで書き足すラベルは、付いたものとして決める（書くことの差分は、本当の今の姿 obs と比べる）
   const adding = (options.adding ?? []).filter((l) => !obs.labels.includes(l));
   const seen: Observed = adding.length === 0 ? obs : { ...obs, labels: [...obs.labels, ...adding] };
-  const d = requeued(derive(ledger, seen, now), ledger, obs, now);
+  const d = requeued(derive(ledger, seen, now, options.autoRefine === true), ledger, obs, now);
   const actions: PlanAction[] = [...d.ledger];
   const fire = d.reissue ?? (options.room !== false ? d.job : null);
   if (fire !== null) {
@@ -672,7 +677,9 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
       options.statusNames ?? DEFAULT_STATUS_NAMES,
     ),
   );
-  return { issue: obs.issue, phase: d.phase, wait: d.wait, job: d.job, actions, nextAt: d.nextAt };
+  const { phase, job, nextAt } = d;
+  const rank = queueRank(seen.labels, d.auto === true);
+  return { issue: obs.issue, phase, wait: d.wait, job, actions, nextAt, rank };
 }
 
 /** 関門の枠の種類（直し・見直し・レビュー待ちは実装の枠） */
@@ -702,6 +709,7 @@ export function gateState(p: Plan, ledger: Ledger): IssueState {
     waitingSince: turn === "waiting" ? since : null,
     work: gateWork(p),
     passed: p.phase === "approve-wait",
+    rank: p.rank,
   };
 }
 

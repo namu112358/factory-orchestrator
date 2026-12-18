@@ -13,6 +13,7 @@ import {
   HUMAN_REASONS,
   JOBS,
   PHASES,
+  TRIAGE_KINDS,
   WAIT_REASONS,
 } from "../../src/flow/core/types.ts";
 import { ACTION_TEXT, REASON_TEXT } from "../../src/slack/core/slack.ts";
@@ -28,6 +29,7 @@ const CODE: CodeLists = {
   waitKinds: ["answer", "help"],
   slack: HUMAN_REASONS,
   selfUnlocks: WAIT_REASONS.filter(selfUnlocks),
+  triageKinds: TRIAGE_KINDS,
 };
 
 const copy = (): Record<string, Record<string, unknown>[]> => structuredClone(FLOW) as never;
@@ -80,6 +82,13 @@ describe("flow.json", () => {
       [(f) => (at("waits", "missing")(f).slack = "lost"), /missing の slack の lost/u],
       [(f) => (at("waits", "human")(f).kind = "stop"), /human の kind の stop/u],
       [(f) => (at("waits", "human")(f).humanRelease = "yes"), /humanRelease が真偽でない/u],
+      [(f) => (at("triage", "risk:minor")(f).kind = "size"), /risk:minor の kind の size/u],
+      [(f) => (at("triage", "risk:critical")(f).rank = 9), /risk:critical の rank は/u],
+      [(f) => (at("triage", "priority:low")(f).rank = null), /priority:low の rank は/u],
+      [
+        (f) => (at("triage", "priority:low")(f).name = "refine"),
+        /triage refine は labels と重なっ/u,
+      ],
       [
         (f) => {
           at("waits", "answer")(f).humanRelease = false;
@@ -143,7 +152,10 @@ describe("flow.json から作る値", () => {
   });
 
   it("作るラベルの組（名前・色・説明）", () => {
-    assert.deepEqual(new Set(LABEL_SPECS.map((l) => l.name)), new Set(Object.values(LABELS)));
+    assert.deepEqual(
+      new Set(LABEL_SPECS.map((l) => l.name)),
+      new Set([...Object.values(LABELS), ...FLOW.triage.map((t) => t.name)]),
+    );
     assert.deepEqual(
       LABEL_SPECS.find((l) => l.name === LABELS.ready),
       {
