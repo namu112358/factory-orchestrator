@@ -114,7 +114,7 @@ export function encodeRequested(r: Requested | null | undefined): string | null 
 }
 
 export function parseRequested(raw: string | null): Requested | null {
-  const m = /^(?<pr>\d+):(?<sha>[0-9a-f]+):(?<at>\d+)$/.exec(raw ?? "");
+  const m = /^(?<pr>\d+):(?<sha>[0-9a-f]+):(?<at>\d+)$/u.exec(raw ?? "");
   const g = m?.groups;
   return g?.["sha"] === undefined
     ? null

@@ -73,7 +73,7 @@ describe("GET /board", () => {
     expect(response.headers.get("referrer-policy")).toBe("no-referrer");
     const html = await response.text();
     expect(html).toMatch(
-      /<tr class="ai"><td>9721<\/td><td>実装の待ち<\/td><td>implement<\/td><td>1<\/td><td>someone<\/td>/,
+      /<tr class="ai"><td>9721<\/td><td>実装の待ち<\/td><td>implement<\/td><td>1<\/td><td>someone<\/td>/u,
     );
     expect(html).toContain("<td>someone</td><td>1 / 2</td>");
     expect(html).toContain("全体: 1 / 5");

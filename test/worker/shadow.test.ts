@@ -235,7 +235,7 @@ describe("影の経路（Issue #286）", () => {
         job: "implement",
         run: 1,
         source: "director_actions",
-        reason: expect.stringMatching(/^plan:/),
+        reason: expect.stringMatching(/^plan:/u),
       }),
     ]);
     expect(of(3002, "fire")).toEqual([expect.objectContaining({ job: "implement", run: 1 })]);

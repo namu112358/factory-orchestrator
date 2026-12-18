@@ -5,11 +5,11 @@
 
 export type Question = { number: number; text: string; choices: string[] };
 
-const MARK = /^<!--\s*routines-metrics:questions\s+run=\d+\s*-->/;
-const HEADING = /^###\s+(\d{1,4})\.\s+(\S.*?)\s*$/;
+const MARK = /^<!--\s*routines-metrics:questions\s+run=\d+\s*-->/u;
+const HEADING = /^###\s+(\d{1,4})\.\s+(\S.*?)\s*$/u;
 /** 字下げした箇条書きは、選択肢の補足として読み飛ばす */
-const CHOICE = /^[-*]\s+(\S.*?)\s*$/;
-const FENCE = /^\s*(```|~~~)/;
+const CHOICE = /^[-*]\s+(\S.*?)\s*$/u;
+const FENCE = /^\s*(```|~~~)/u;
 
 export function questionMark(run: number): string {
   return `<!-- routines-metrics:questions run=${run} -->`;

@@ -121,7 +121,7 @@ describe("1 日の書き込みの見積もり（d1Usage）", () => {
     // 列の定義に INTEGER PRIMARY KEY を持ち、AUTOINCREMENT の無い表（rowid がその列の値になる）
     const aliased = results
       .filter(
-        (t) => /\bINTEGER\s+PRIMARY\s+KEY\b/i.test(t.sql) && !/\bAUTOINCREMENT\b/i.test(t.sql),
+        (t) => /\bINTEGER\s+PRIMARY\s+KEY\b/iu.test(t.sql) && !/\bAUTOINCREMENT\b/iu.test(t.sql),
       )
       .map((t) => t.name)
       .sort();

@@ -330,7 +330,7 @@ export const DEFAULT_READS_PER_HOUR = 1_200;
 
 const nonNegative = (raw: string | undefined, fallback: number): number => {
   const v = (raw ?? "").trim();
-  if (!/^\d+$/.test(v)) return fallback;
+  if (!/^\d+$/u.test(v)) return fallback;
   const n = Number(v);
   return Number.isSafeInteger(n) ? n : fallback;
 };

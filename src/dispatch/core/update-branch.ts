@@ -8,7 +8,7 @@ const UpdateBranchRequestSchema = record({
   kind: v.literal("update-branch"),
   issue: positiveInt,
   pr: positiveInt,
-  sha: v.pipe(v.string(), v.regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)),
+  sha: v.pipe(v.string(), v.regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u)),
 });
 
 /**

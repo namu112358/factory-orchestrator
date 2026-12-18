@@ -391,7 +391,7 @@ export async function handleGithubSyncBatch(
   }
 }
 
-const REPOSITORY = /^[\w.-]+\/[\w.-]+$/;
+const REPOSITORY = /^[\w.-]+\/[\w.-]+$/u;
 
 /**
  * PR を Ready for Review にする頼みを受ける（GitHub への写しのキュー）。影のときは書かずに捨てる。

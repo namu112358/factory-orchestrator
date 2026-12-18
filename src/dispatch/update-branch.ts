@@ -11,7 +11,7 @@ import {
 } from "./core/update-branch.ts";
 import { githubCall, githubHeaders } from "./github-call.ts";
 
-const REPOSITORY = /^[\w.-]+\/[\w.-]+$/;
+const REPOSITORY = /^[\w.-]+\/[\w.-]+$/u;
 
 type Deps = {
   fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;

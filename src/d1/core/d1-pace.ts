@@ -14,7 +14,7 @@ export type D1PaceVars = { D1_WRITE_ROWS_PER_HOUR?: string };
 
 export function d1WriteRowsPerHour(vars: D1PaceVars): number {
   const v = (vars.D1_WRITE_ROWS_PER_HOUR ?? "").trim();
-  if (!/^\d+$/.test(v)) return DEFAULT_D1_WRITE_ROWS_PER_HOUR;
+  if (!/^\d+$/u.test(v)) return DEFAULT_D1_WRITE_ROWS_PER_HOUR;
   const n = Number(v);
   return Number.isSafeInteger(n) && n >= 1 ? n : DEFAULT_D1_WRITE_ROWS_PER_HOUR;
 }

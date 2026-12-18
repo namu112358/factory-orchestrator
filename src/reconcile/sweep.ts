@@ -17,7 +17,7 @@ import {
 /** 1 ページ 100 件 */
 export const MAX_ISSUE_PAGES = 5;
 
-const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 
 /** GITHUB_READ_TOKEN は任意の秘密の値なので、生成した Env の型には無い（GITHUB_REPOSITORY は仮の値の型になる） */
 export type ReconcileEnv = Omit<Env, "GITHUB_REPOSITORY"> & {

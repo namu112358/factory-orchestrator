@@ -12,7 +12,7 @@ import type { NoticeDirector, SlackEnv } from "./slack.ts";
 export const EDGE_TIMEOUT_MS = 800;
 export const CALL_TIMEOUT_MS = 30_000;
 
-export const REPOSITORY = /^[\w.-]+\/[\w.-]+$/;
+export const REPOSITORY = /^[\w.-]+\/[\w.-]+$/u;
 
 export type SlackActionEnv = SlackEnv & { SLACK_SIGNING_SECRET?: string };
 

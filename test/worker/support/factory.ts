@@ -154,7 +154,7 @@ export function writeFailingD1(db: D1Database, message = D1_WRITE_LIMIT_ERROR): 
   const fail = async () => {
     throw new Error(message);
   };
-  const reads = (sql: string) => /^\s*(SELECT|WITH)\b/i.test(sql);
+  const reads = (sql: string) => /^\s*(SELECT|WITH)\b/iu.test(sql);
   const wrap = (sql: string, statement: D1PreparedStatement): D1PreparedStatement =>
     new Proxy(statement, {
       get: (target, key) => {

@@ -289,7 +289,7 @@ describe("どのアカウントも休みになったら、持ち主に 1 回だ�
     expect(box.notices).toEqual([
       {
         kind: "rest",
-        id: expect.stringMatching(/^account-rest:dev-a:\d+$/),
+        id: expect.stringMatching(/^account-rest:dev-a:\d+$/u),
         owner: "dev-a",
         until: earliest,
       },
@@ -387,7 +387,7 @@ describe("どのアカウントも休みになったら、持ち主に 1 回だ�
     expect(box.notices).toEqual([]);
     const [spell] = await restSpells(f);
     expect(spell).toMatchObject({ owner: "dev-a", queued: 1 });
-    expect(spell?.id).toMatch(/^account-rest:dev-a:\d+$/);
+    expect(spell?.id).toMatch(/^account-rest:dev-a:\d+$/u);
     expect(await restRows()).toEqual([
       { id: spell?.id, kind: "rest", issue: null, result: "skipped", detail: "not-live" },
     ]);
