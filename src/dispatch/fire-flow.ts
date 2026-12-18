@@ -1,0 +1,234 @@
+import type { BeginFire, FireOutcome, FireResult } from "../director/contract.ts";
+import type { AccountRestStore } from "./account-rest-store.ts";
+import type { FireRequest } from "./core/dispatch.ts";
+import { candidatePorts, fireRetryDelay, fireWaitPort, pickPort } from "./core/ports.ts";
+import { fireWaitedTooLong } from "./core/run.ts";
+import {
+  FIRE_LEASE_MS,
+  type FireAttemptRecord,
+  type FireRow,
+  type FireStore,
+} from "./fire-store.ts";
+import { portBookOf } from "./ports.ts";
+
+/** 指揮が渡すもの。差し替えの口を引けるよう、env・enqueue などは呼ぶたびに指揮から引く */
+export type FireFlowHost = {
+  env(): Env;
+  enqueue(record: FireAttemptRecord): void;
+  fires(): FireStore;
+  accountRest(): AccountRestStore;
+  runOwner(issue: number): string | null;
+  /** 台帳でその回の起動をまだ待っているか */
+  awaitingFire(request: FireRequest): boolean;
+  /** 台帳の回に起動できた時刻を書く */
+  fired(request: FireRequest, now: number): void;
+};
+
+/**
+ * 起動を始めてよいかの決め方と、`/fire` を呼んだ結果の受け方（指揮の beginFire・fireResult のトランザクションの中身）。
+ * トランザクションは張らない（呼ぶ側の指揮の RPC の口が張る）
+ */
+export class FireFlow {
+  private readonly host: FireFlowHost;
+
+  constructor(host: FireFlowHost) {
+    this.host = host;
+  }
+
+  private get fires(): FireStore {
+    return this.host.fires();
+  }
+
+  begin(request: FireRequest, now: number): BeginFire {
+    const row = this.fires.loadFire(request);
+    if (row?.status === "fired" || row?.status === "failed")
+      return { go: false, reason: row.status };
+    if (!this.host.awaitingFire(request)) {
+      // その回をもう待っていない依頼は終わり。口ごとの失敗も、もう要らない
+      this.fires.clearPortTries(request);
+      return { go: false, reason: "stale" };
+    }
+    // 起動を待つ長さの上限を過ぎていれば、呼ばずにあきらめて人の番にする（アラームより先に依頼が届いたとき）
+    if (row && fireWaitedTooLong(row.started_at ?? row.updated_at, now)) {
+      this.fires.giveUpFire(request, row.failures, now);
+      return { go: false, reason: "failed" };
+    }
+    if (row && row.lease_until !== null && row.lease_until > now) {
+      const retryAfterSeconds = Math.max(1, Math.ceil((row.lease_until - now) / 1000));
+      return { go: false, reason: "busy", retryAfterSeconds };
+    }
+    return this.pickAndHold(request, row, now);
+  }
+
+  private pickAndHold(request: FireRequest, row: FireRow | null, now: number): BeginFire {
+    // 起動の口は、回の持ち主の口の並びか既定の口の並び。どちらも無ければ、呼ばずにあきらめて人の番にする
+    const candidates = candidatePorts(
+      this.host.runOwner(request.issue),
+      request.job,
+      portBookOf(this.host.env()),
+    );
+    if (candidates.length === 0) return this.noRoutine(request, row, now);
+    // 試す順に、使い切っていない・上限（429）で待っていない口を選ぶ。どれも待っていれば、いちばん早く空く時刻まで待たせる
+    // （ほかの人の口の起動は進む）。どれも使い切っていれば（設定が変わって口が減ったときなど）、呼ばずにあきらめて人の番にする
+    const spent = this.fires.spentPorts(request);
+    const pick = pickPort(
+      this.fires.byRoom(candidates, request.job, now),
+      spent,
+      this.fires.limitedPorts(now),
+      this.host.accountRest().restingPorts(candidates, now),
+    );
+    if (pick.kind === "none") {
+      this.fires.giveUpFire(request, row?.failures ?? 0, now);
+      return { go: false, reason: "failed" };
+    }
+    if (pick.kind === "wait") {
+      const limited = pick.until;
+      this.fires.holdFire(request, limited, now, { port: fireWaitPort(candidates, spent) });
+      const retryAfterSeconds = Math.max(1, Math.ceil((limited - now) / 1000));
+      return { go: false, reason: "busy", retryAfterSeconds };
+    }
+    const port = pick.port;
+    this.fires.holdFire(request, now + FIRE_LEASE_MS, now);
+    this.fires.countCall(port, now);
+    // /fire を呼ぶ前に、結果の分からない試みとして残す（結果を渡す前に受け手が落ちても、起動を数えられる）
+    const attemptId = crypto.randomUUID();
+    this.host.enqueue({
+      kind: "fire-attempt",
+      id: attemptId,
+      ...request,
+      result: null,
+      httpStatus: null,
+      retryAfterSeconds: null,
+      sessionId: null,
+      at: now,
+      port,
+    });
+    return { go: true, attemptId, port };
+  }
+
+  private noRoutine(request: FireRequest, row: FireRow | null, now: number): BeginFire {
+    this.fires.holdFire(request, now, now);
+    this.host.enqueue({
+      kind: "fire-attempt",
+      id: crypto.randomUUID(),
+      ...request,
+      result: "fatal",
+      httpStatus: null,
+      retryAfterSeconds: null,
+      sessionId: null,
+      at: now,
+      port: null,
+      detail: "no-routine",
+    });
+    this.fires.giveUpFire(request, row?.failures ?? 0, now);
+    return { go: false, reason: "failed" };
+  }
+
+  result(request: FireRequest, result: FireResult, now: number): FireOutcome {
+    this.recordAttempt(request, result);
+    this.notePort(request, result, now);
+    const row = this.fires.loadFire(request);
+    if (!row || row.status !== "pending") return { gaveUp: false, delaySeconds: null };
+    if (result.kind === "fired") {
+      this.fires.updateFire({
+        request,
+        status: "fired",
+        failures: row.failures,
+        now,
+        sessionId: result.sessionId,
+        sessionUrl: result.sessionUrl,
+        firedAt: result.calledAt,
+      });
+      // 取るまでの期限は、起動できた時刻から数える（回の行に起動した時刻を書く）
+      this.host.fired(request, now);
+      return { gaveUp: false, delaySeconds: null };
+    }
+    return this.retryOrGiveUp(request, result, row, now);
+  }
+
+  private recordAttempt(request: FireRequest, result: FireResult): void {
+    this.host.enqueue({
+      kind: "fire-attempt",
+      id: result.attemptId ?? crypto.randomUUID(),
+      ...request,
+      result: result.kind === "error" && !result.retryable ? "fatal" : result.kind,
+      httpStatus: result.httpStatus,
+      retryAfterSeconds: result.kind === "rate-limited" ? result.delaySeconds : null,
+      sessionId: result.kind === "fired" ? result.sessionId : null,
+      at: result.calledAt,
+      ...(result.port === undefined ? {} : { port: result.port }),
+      ...(result.rateLimit === undefined
+        ? {}
+        : {
+            rateLimitHeaders: result.rateLimit.headers,
+            rateLimitRemaining: result.rateLimit.remaining,
+            rateLimitResetAt: result.rateLimit.resetAt,
+          }),
+    });
+  }
+
+  private notePort(request: FireRequest, result: FireResult, now: number): void {
+    // 起動の上限（429）は、口ごとに覚える（同じ口のほかの依頼も、その間は呼ばずに待たせる）
+    if (result.port !== undefined) {
+      if (result.kind === "rate-limited") {
+        this.fires.limitPort(result.port, now + result.delaySeconds * 1000);
+      } else if (result.kind === "fired") {
+        // 回を起動した口を残す（取る知らせが来ない回が同じアカウントで続いたら、そのアカウントを休ませる）
+        this.host.accountRest().recordRunPort(request, result.port, now);
+        this.fires.firedOnPort(result.port, now);
+      }
+    }
+  }
+
+  private retryOrGiveUp(
+    request: FireRequest,
+    result: Exclude<FireResult, { kind: "fired" }>,
+    row: FireRow,
+    now: number,
+  ): FireOutcome {
+    const failures = result.kind === "error" ? row.failures + 1 : row.failures;
+    const since = row.started_at ?? row.updated_at;
+    // 口の名前を添えない古い受け手の結果は、依頼ごとに数える
+    const port = result.port ?? null;
+    const portFailures =
+      result.kind === "error" && port !== null
+        ? this.fires.failPort(request, port, result.retryable)
+        : failures;
+    // 結果を受けた後に次に試す口（その口を使い切った・待たせたことを書いた後に選ぶ）
+    const candidates =
+      port === null
+        ? []
+        : candidatePorts(
+            this.host.runOwner(request.issue),
+            request.job,
+            portBookOf(this.host.env()),
+          );
+    const spent = this.fires.spentPorts(request);
+    const pick =
+      port === null
+        ? null
+        : pickPort(
+            this.fires.byRoom(candidates, request.job, now),
+            spent,
+            this.fires.limitedPorts(now),
+            this.host.accountRest().restingPorts(candidates, now),
+          );
+    const delay = fireRetryDelay(result, pick, port, portFailures, now);
+    if (delay === null || fireWaitedTooLong(since, now)) {
+      this.fires.giveUpFire(request, failures, now);
+      return { gaveUp: true, delaySeconds: null };
+    }
+    const delaySeconds = delay;
+    // 上限で待たせるのは、どの口も上限で待っている（次の口が無い）か、口を知らない結果の 429 のとき。
+    // 同じ口でのやり直し（5xx の間を空ける）・すぐ次の口に移るときは、上限の待ちではない
+    const rateLimited = pick === null ? result.kind === "rate-limited" : pick.kind === "wait";
+    this.fires.delayFire(request, {
+      until: now + delaySeconds * 1000,
+      failures,
+      now,
+      rateLimited,
+      waitPort: rateLimited ? fireWaitPort(candidates, spent) : null,
+    });
+    return { gaveUp: false, delaySeconds };
+  }
+}
