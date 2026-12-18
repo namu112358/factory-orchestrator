@@ -454,4 +454,4 @@ Claude Code の OpenTelemetry（OTLP/HTTP の JSON）を受け、D1 に残しま
 | `OTEL_EXPORTER_OTLP_ENDPOINT`         | `https://<Worker の URL>/otlp`（送り手が `/v1/logs`・`/v1/metrics`・`/v1/traces` を足す） |
 | `OTEL_RESOURCE_ATTRIBUTES`            | 任意。`factory.issue=<Issue の番号>,factory.round=<回>`                                   |
 
-3. 鍵は環境変数（`OTEL_EXPORTER_OTLP_HEADERS` など）に書きません。環境のネットワークの秘密の値として、Worker の URL のホストに `Authorization: Bearer <OTLP_KEY>` を置きます（ネットワークの代理が送るときに付ける）。Worker のホストをネットワークの許可にも足します。
+3. 鍵は、環境変数 `OTEL_EXPORTER_OTLP_HEADERS` に `Authorization=Bearer <OTLP_KEY>` と置きます（`docs/runbooks/live.md` 2-2）。Worker のホストをネットワークの許可に足します。

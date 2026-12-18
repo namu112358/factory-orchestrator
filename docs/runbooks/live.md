@@ -36,8 +36,7 @@
 環境は持ち主だけが使う形（個人の環境）にします。環境変数は平文で保存されるためです。
 
 1. **ネットワーク**: Worker のホスト（`<Worker の URL>` のホスト名）を、許可するホストに足します。
-2. **ネットワークの秘密の値**: Worker のホストに、`Authorization: Bearer <OTLP の鍵>` を置きます。OpenTelemetry の送り手は、鍵を環境変数に持ちません（プロキシが送るときに付ける）。
-3. **環境変数**: 下の表の名前を置きます。
+2. **環境変数**: 下の表の名前を置きます。
 
 | 名前                                  | 値                                                       | 読むもの                                |
 | ------------------------------------- | -------------------------------------------------------- | --------------------------------------- |
@@ -52,7 +51,9 @@
 | `OTEL_TRACES_EXPORTER`                | `otlp`（トレースを `/v1/traces` へ送る）                 | 同上                                    |
 | `OTEL_EXPORTER_OTLP_PROTOCOL`         | `http/json`                                              | 同上                                    |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`         | `<Worker の URL>/otlp`（送り手が `/v1/logs` などを足す） | 同上                                    |
+| `OTEL_EXPORTER_OTLP_HEADERS`          | `Authorization=Bearer <OTLP の鍵>`                       | 同上                                    |
 
+- OpenTelemetry の鍵を、ネットワークの秘密の値ではなく環境変数に置くのは、各自が環境を作る手順を減らすためです。鍵は Routine の中から読めますが、`FACTORY_CLAIM_KEY` も同じ置き方で、漏れてできるのは偽の記録の書き込みだけです。ネットワークの秘密の値に置いた環境も、そのまま動きます（プロキシが同じ `Authorization` で上書きする）。
 - 指示文が読む送り先の名前は `FACTORY_WORKER_URL` です（`/claim` の URL は、指示文が `$FACTORY_WORKER_URL/claim` と組み立て、`/fire` の本文の `claim_url` と同じかを確かめる）。
 - フックの知らせは、`.claude/settings.json` に `notify.mjs` を足すまで送られません（足すのは、受け口をデプロイした後に持ち主が行う。`AGENTS.md`）。
 
@@ -62,7 +63,7 @@
 | -------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | `/claim` の鍵              | `WORKER_SECRET_ROUTINE_CLAIM_KEY`  | 環境変数 `FACTORY_CLAIM_KEY`                                                                           |
 | フックの知らせの鍵         | `WORKER_SECRET_SIGNAL_KEY`         | 環境変数 `FACTORY_SIGNAL_KEY`                                                                          |
-| OpenTelemetry の鍵         | `WORKER_SECRET_OTLP_KEY`           | ネットワークの秘密の値（Worker のホストの `Authorization`）                                            |
+| OpenTelemetry の鍵         | `WORKER_SECRET_OTLP_KEY`           | 環境変数 `OTEL_EXPORTER_OTLP_HEADERS`                                                                  |
 | Routine を起動するトークン | `WORKER_SECRET_ROUTINE_FIRE_TOKEN` | Routine の API のトリガー（2-1 で控えたもの）                                                          |
 | Routine のトリガーの URL   | `WORKER_VAR_ROUTINE_FIRE_URL`      | Routine の API のトリガー                                                                              |
 | Worker の URL              | `WORKER_VAR_WORKER_PUBLIC_URL`     | 環境変数 `FACTORY_WORKER_URL`・`FACTORY_SIGNAL_URL`・`OTEL_EXPORTER_OTLP_ENDPOINT`、ネットワークの許可 |
@@ -110,7 +111,7 @@ ORDER BY c.issue, c.run, e.name;
    | `ROUTINE_FIRE_TOKEN` | 2-1 で控えた Routine のトリガーのトークン                                                                                                                                                                                                                                         |
    | `GITHUB_WRITE_TOKEN` | Issue のラベルを書け、PR を Ready にし、PR のブランチに土台を取り込める（`update-branch`）トークン（対象のリポジトリだけ。Issues と Pull requests の書き込み。GitHub App のトークンなら Contents の書き込みも要る。実地で `update-branch` が 403 なら Contents の書き込みを足す） |
    | `ROUTINE_CLAIM_KEY`  | `/claim` の鍵（Routine の環境の `FACTORY_CLAIM_KEY` と同じ）                                                                                                                                                                                                                      |
-   | `OTLP_KEY`           | OpenTelemetry の鍵（ネットワークの秘密の値と同じ）                                                                                                                                                                                                                                |
+   | `OTLP_KEY`           | OpenTelemetry の鍵（Routine の環境変数 `OTEL_EXPORTER_OTLP_HEADERS` と同じ）                                                                                                                                                                                                      |
 
 3. live に替える前に、次を確かめます。
 
