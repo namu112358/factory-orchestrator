@@ -19,6 +19,8 @@ import {
   record,
 } from "../../flow/core/schema.ts";
 import { HUMAN_REASONS, type HumanReason, type IssueState } from "../../flow/core/types.ts";
+import { boldLine, cutMrkdwn, escapeSlack, inlineMrkdwn, toMrkdwn } from "./mrkdwn.ts";
+import { parseQuestionDoc } from "./questions.ts";
 import { type ActionButton, actionButtons, type DmInput } from "./slack-action.ts";
 
 /**
@@ -108,11 +110,6 @@ export function issueMetas(json: unknown): IssueMeta[] {
   return Array.isArray(json) ? json.flatMap((row) => issueMeta(row) ?? []) : [];
 }
 
-/** 題に書かれたメンションを効かせない */
-export function escapeSlack(text: string): string {
-  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-}
-
 const shortTitle = (title: string): string => {
   const one = title.replaceAll(/\s+/gu, " ").trim();
   return escapeSlack(one.length > MAX_TITLE ? `${one.slice(0, MAX_TITLE)}…` : one);
@@ -130,23 +127,20 @@ const humanRemindLine = (reason: HumanReason): string =>
 
 const actionLine = (reason: HumanReason): string => `すること: ${ACTION_TEXT[reason]}`;
 
-/** 通知の文ではリンクの記号がそのまま見えうるので、番号をリンクにするのはブロックだけ */
-const dmLines = (input: DmInput, link: boolean): string[] => {
-  const number = link
-    ? `<${issueUrl(input.repository, input.issue)}|#${input.issue}>`
-    : `#${input.issue}`;
-  const second =
-    input.reason === "approval"
-      ? APPROVAL_DM_LINE
-      : input.remind
-        ? humanRemindLine(input.reason)
-        : `人の番です（${REASON_TEXT[input.reason]}）`;
-  return [`${number} ${shortTitle(input.title)}`, second, actionLine(input.reason)];
-};
+const reasonLine = (input: DmInput): string =>
+  input.reason === "approval"
+    ? APPROVAL_DM_LINE
+    : input.remind
+      ? humanRemindLine(input.reason)
+      : `人の番です（${REASON_TEXT[input.reason]}）`;
 
 /** 通知と、ブロックを出せない所に出る文。URL はブロックのボタンに置く */
 export function dmText(input: DmInput): string {
-  return dmLines(input, false).join("\n");
+  return [
+    `#${input.issue} ${shortTitle(input.title)}`,
+    reasonLine(input),
+    actionLine(input.reason),
+  ].join("\n");
 }
 
 type LinkButton = {
@@ -155,8 +149,12 @@ type LinkButton = {
   url: string;
 };
 
+type Mrkdwn = { type: "mrkdwn"; text: string };
+
 export type DmBlock =
-  | { type: "section"; text: { type: "mrkdwn"; text: string } }
+  | { type: "section"; text: Mrkdwn }
+  | { type: "context"; elements: [Mrkdwn] }
+  | { type: "divider" }
   | { type: "actions"; elements: (LinkButton | ActionButton)[] };
 
 const linkButton = (text: string, url: string): LinkButton => ({
@@ -165,19 +163,42 @@ const linkButton = (text: string, url: string): LinkButton => ({
   url,
 });
 
-/** リンクのボタンは押しても Worker に届かない（URL を開くだけ） */
+const sectionBlock = (text: string): DmBlock => ({
+  type: "section",
+  text: { type: "mrkdwn", text },
+});
+const contextBlock = (text: string): DmBlock => ({
+  type: "context",
+  elements: [{ type: "mrkdwn", text }],
+});
+const DIVIDER: DmBlock = { type: "divider" };
+
+/** 人の番の初めの DM の理由（再通知・Approve 待ちは dmText の 2 行めと同じ文） */
+const contextLine = (input: DmInput): string =>
+  input.reason !== "approval" && !input.remind
+    ? `🙋 人の番 ・ ${REASON_TEXT[input.reason]}`
+    : reasonLine(input);
+
+/**
+ * 並びは 題・理由・divider・（問い・divider）・すること・ボタン。題の番号は Issue へのリンク（通知の文ではリンクの記号が
+ * そのまま見えうるので、ブロックだけ）。リンクのボタンは押しても Worker に届かない（URL を開くだけ）
+ */
 export function dmBlocks(input: DmInput): DmBlock[] {
   const buttons: (LinkButton | ActionButton)[] = [
     ...actionButtons(input),
     linkButton("Issue を開く", issueUrl(input.repository, input.issue)),
   ];
   if (input.pr !== null) buttons.push(linkButton("PR を開く", pullUrl(input.repository, input.pr)));
-  const question = input.question === undefined ? null : questionText(input.question);
+  const questions = input.question === undefined ? [] : questionSections(input.question);
   return [
-    { type: "section", text: { type: "mrkdwn", text: dmLines(input, true).join("\n") } },
-    ...(question === null
-      ? []
-      : [{ type: "section" as const, text: { type: "mrkdwn" as const, text: question } }]),
+    sectionBlock(
+      `*<${issueUrl(input.repository, input.issue)}|#${input.issue}> ${shortTitle(input.title)}*`,
+    ),
+    contextBlock(contextLine(input)),
+    DIVIDER,
+    ...questions.map(sectionBlock),
+    ...(questions.length > 0 ? [DIVIDER] : []),
+    contextBlock(actionLine(input.reason)),
     { type: "actions", elements: buttons },
   ];
 }
@@ -185,26 +206,38 @@ export function dmBlocks(input: DmInput): DmBlock[] {
 /** Slack の section の文の上限 */
 export const MAX_SECTION_TEXT = 3000;
 
-export const QUESTION_HEAD = "*問い*（Issue のコメント）\n";
+/** 1 つのメッセージのブロックの上限から、問いの外のブロック（題・理由・divider 2 つ・すること・ボタン）を引いた数 */
+export const MAX_QUESTION_SECTIONS = 50 - 6;
+
 export const QUESTION_MORE = "\n…（続きは Issue）";
 
+const questionSection = (q: { number: number; text: string; choices: string[]; notes: string }) =>
+  [
+    boldLine(`${q.number}. ${q.text}`),
+    ...q.choices.map((c) => `• ${inlineMrkdwn(c)}`),
+    ...(toMrkdwn(q.notes) === "" ? [] : ["", toMrkdwn(q.notes)]),
+  ].join("\n");
+
 /**
- * 問いの文を、逃がした後の長さで区画の上限（見出しと「続きは Issue」を含む）に収める。空なら null。
- * 切る位置は逃がす前の文の文字（サロゲートの組を割らない）で決めるので、`&amp;` やリンクの途中では切れない
+ * 問いのコメントを、DM の section の文の並びにする。決まった形なら前置きと問いごとに 1 つ、合わなければ全体で 1 つ。
+ * どの文も MAX_SECTION_TEXT 字、数は MAX_QUESTION_SECTIONS までで、入りきらなければ「続きは Issue」で終える。出す文が無ければ空
  */
-export function questionText(body: string): string | null {
-  const raw = body.trim();
-  if (raw.length === 0) return null;
-  const whole = escapeSlack(raw);
-  if (QUESTION_HEAD.length + whole.length <= MAX_SECTION_TEXT) return QUESTION_HEAD + whole;
-  const room = MAX_SECTION_TEXT - QUESTION_HEAD.length - QUESTION_MORE.length;
-  let kept = "";
-  for (const ch of raw) {
-    const next = escapeSlack(ch);
-    if (kept.length + next.length > room) break;
-    kept += next;
+export function questionSections(body: string): string[] {
+  const doc = parseQuestionDoc(body);
+  const texts = (
+    doc === null ? [toMrkdwn(body)] : [toMrkdwn(doc.preface), ...doc.questions.map(questionSection)]
+  ).filter((t) => t !== "");
+  const out: string[] = [];
+  for (const [index, text] of texts.entries()) {
+    const last = index === MAX_QUESTION_SECTIONS - 1 && texts.length > MAX_QUESTION_SECTIONS;
+    if (!last && text.length <= MAX_SECTION_TEXT) {
+      out.push(text);
+      continue;
+    }
+    out.push(cutMrkdwn(text, MAX_SECTION_TEXT, QUESTION_MORE));
+    break;
   }
-  return QUESTION_HEAD + kept.trimEnd() + QUESTION_MORE;
+  return out;
 }
 
 /**
