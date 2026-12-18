@@ -161,12 +161,12 @@ describe("githubRecord（残す項目だけを取り出す）", () => {
 
 describe("taskLabels（タスクのラベルを写す）", () => {
   it("Issue の出来事: 種類・リスク・難しさの値を、接頭辞を外して写す", () => {
-    const labels = ["type:feat", "risk:mid", "difficulty:high", "status:ready"];
+    const labels = ["type:feat", "risk:mid", "effort:high", "status:ready"];
     assert.deepEqual(taskLabels("issues", issuePayload("labeled", "status:ready", labels)), {
       issue: 7,
       type: "feat",
       risk: "mid",
-      difficulty: "high",
+      difficulty: "effort:high",
     });
   });
 
@@ -222,20 +222,13 @@ describe("toTurnEvent（GitHub の出来事 → 番の出来事）", () => {
   });
 
   it("優先度のラベルを付けて開いた Issue は見直しの合図にする（自動のリファインメント）。優先度が無ければ合図にしない", () => {
-    assert.deepEqual(
-      toTurnEvent("issues", issuePayload("opened", undefined, ["priority:low"]), T),
-      {
-        issue: 7,
-        event: { type: "touch", at: T },
-      },
-    );
+    assert.deepEqual(toTurnEvent("issues", issuePayload("opened", undefined, ["priority:p3"]), T), {
+      issue: 7,
+      event: { type: "touch", at: T },
+    });
     assert.equal(toTurnEvent("issues", issuePayload("opened", undefined, ["risk:minor"]), T), null);
     assert.equal(
-      toTurnEvent(
-        "issues",
-        issuePayload("opened", undefined, ["priority:low", "risk:critical"]),
-        T,
-      ),
+      toTurnEvent("issues", issuePayload("opened", undefined, ["priority:p3", "risk:critical"]), T),
       null,
     );
   });

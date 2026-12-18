@@ -9,15 +9,27 @@ import { FLOW } from "./flow.ts";
 import { humanHeld, LABELS, labelFlags } from "./labels.ts";
 import type { TriageKind } from "./types.ts";
 
+const maxRank = (kind: TriageKind): number =>
+  Math.max(0, ...FLOW.triage.filter((t) => t.kind === kind).map((t) => t.rank ?? 0));
+
+/** 拾わない札のうち、その種類の名前のもの（risk:severe・effort:huge など） */
+const excludedOf = (kind: TriageKind, names: readonly string[]): boolean =>
+  FLOW.triage.some(
+    (t) => t.kind === "exclude" && t.name.startsWith(`${kind}:`) && names.includes(t.name),
+  );
+
+/**
+ * 同じ種類が 2 つ付いたら、優先度は急ぐ側、危険度と手間は重い側を採る（自動に回す側へ甘く倒さない）。拾わない危険度・手間は、
+ * その種類で最も重い値より 1 つ重く数える（人が頼んだ待ちでも後ろに回す）
+ */
 const rankOf = (kind: TriageKind, names: readonly string[]): number | null => {
+  if (kind !== "priority" && excludedOf(kind, names)) return maxRank(kind) + 1;
   const ranks = FLOW.triage
     .filter((t) => t.kind === kind && t.rank !== null && names.includes(t.name))
     .map((t) => t.rank!);
-  return ranks.length === 0 ? null : Math.min(...ranks);
+  if (ranks.length === 0) return null;
+  return kind === "priority" ? Math.min(...ranks) : Math.max(...ranks);
 };
-
-const maxRank = (kind: TriageKind): number =>
-  Math.max(0, ...FLOW.triage.filter((t) => t.kind === kind).map((t) => t.rank ?? 0));
 
 const excluded = (names: readonly string[]): boolean =>
   FLOW.triage.some((t) => t.kind === "exclude" && names.includes(t.name));
@@ -38,15 +50,15 @@ export function autoRefinable(names: readonly string[]): boolean {
 
 /**
  * 待ちの並びの順（小さいほど先）。人が頼んだもの・合図のそろったもの（自動のリファインメントを終えて実装に回ったものも）を、
- * 自動で拾ったリファインメントより先にする。その中は、優先度 → 自動の実装に回りそうな順（危険度と難しさの見込みが低い順）。
+ * 自動で拾ったリファインメントより先にする。その中は、優先度 → 自動の実装に回りそうな順（危険度と手間の見込みが低い順）。
  * 見込みのラベルが無ければ、真ん中の値として数える。
  */
 export function queueRank(names: readonly string[], autoPicked: boolean): number {
   const priorities = maxRank("priority") + 1;
   const priority = rankOf("priority", names) ?? priorities;
   const risk = rankOf("risk", names) ?? Math.ceil(maxRank("risk") / 2);
-  const difficulty = rankOf("difficulty", names) ?? Math.ceil(maxRank("difficulty") / 2);
-  const likely = risk + difficulty;
-  const span = maxRank("risk") + maxRank("difficulty") + 1;
+  const effort = rankOf("effort", names) ?? Math.ceil(maxRank("effort") / 2);
+  const likely = risk + effort;
+  const span = maxRank("risk") + 1 + (maxRank("effort") + 1) + 1;
   return ((autoPicked ? 1 : 0) * (priorities + 1) + priority) * span + likely;
 }

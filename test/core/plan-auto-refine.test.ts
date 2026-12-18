@@ -11,7 +11,7 @@ const NOW = T0 + HOUR;
 
 describe("自動のリファインメント（refine の札なしに、優先度のラベルで拾う）", () => {
   it("優先度のラベルがあり、係がまだ回を起こしていなければ、リファインメントの待ちにして起動する", () => {
-    const p = plan(ledger(), observed({ labels: ["priority:high"] }), NOW, {
+    const p = plan(ledger(), observed({ labels: ["priority:p1"] }), NOW, {
       room: true,
       autoRefine: true,
     });
@@ -24,7 +24,7 @@ describe("自動のリファインメント（refine の札なしに、優先度
   });
 
   it("切り替え（PLAN_AUTO_REFINE）が切なら拾わない（既定は切）", () => {
-    const p = plan(ledger(), observed({ labels: ["priority:high"] }), NOW, { room: true });
+    const p = plan(ledger(), observed({ labels: ["priority:p1"] }), NOW, { room: true });
     assert.equal(p.job, null);
     assert.equal(fires(p).length, 0);
     assert.equal(planSettings({}).autoRefine, false);
@@ -34,8 +34,8 @@ describe("自動のリファインメント（refine の札なしに、優先度
   it("優先度のラベルが無い・拾わない危険度・人が進める Issue は拾わない", () => {
     for (const labels of [
       [],
-      ["priority:high", "risk:critical"],
-      ["priority:high", LABELS.interactive],
+      ["priority:p1", "risk:critical"],
+      ["priority:p1", LABELS.interactive],
     ]) {
       const p = plan(ledger(), observed({ labels }), NOW, { room: true, autoRefine: true });
       assert.equal(p.job, null, labels.join(","));
@@ -45,7 +45,7 @@ describe("自動のリファインメント（refine の札なしに、優先度
 
   it("係のリファインメントの後で人が合図を外した Issue は、拾い直さない", () => {
     const refined = run({ run: 1, job: "refine", end: "refined", endedAt: T0 + 20 * 60_000 });
-    const p = plan(ledger([refined]), observed({ labels: ["priority:urgent"] }), NOW, {
+    const p = plan(ledger([refined]), observed({ labels: ["priority:p0"] }), NOW, {
       room: true,
       autoRefine: true,
     });
@@ -56,7 +56,7 @@ describe("自動のリファインメント（refine の札なしに、優先度
     for (const state of ["merged", "open", "closed"] as const) {
       const p = plan(
         ledger([], [], { closedAt: T0 }),
-        observed({ labels: ["priority:high", LABELS.auto], pull: pull({ state }) }),
+        observed({ labels: ["priority:p1", LABELS.auto], pull: pull({ state }) }),
         NOW,
         { room: true, autoRefine: true },
       );
@@ -68,7 +68,7 @@ describe("自動のリファインメント（refine の札なしに、優先度
     const asked = 8;
     const plans = planAll(
       [
-        { ledger: ledger(), observed: observed({ labels: ["priority:urgent", "risk:minor"] }) },
+        { ledger: ledger(), observed: observed({ labels: ["priority:p0", "risk:minor"] }) },
         {
           ledger: { ...ledger(), issue: asked },
           observed: observed({ issue: asked, labels: [LABELS.refine] }),

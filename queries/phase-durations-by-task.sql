@@ -14,6 +14,8 @@
 --   2. 1 つの Issue には、tasks の中でいちばん新しい行（received_at が同じなら、後に入った行）の値を使う。
 --      Issue の途中でラベルを付け替えたときは、いちばん新しい値の組にまとめる（時点ごとには分けない）。
 --   3. tasks は、Issue の出来事（issues）を受けた行だけを写すので、Issue の出来事が 1 度も届いていなければ '(未設定)' になる。
+--   4. difficulty の列は、前は difficulty:* の値（low・mid・high。難しさ）、ラベルを effort:* に替えた後は
+--      接頭辞ごとの値（effort:low など。手間の見込み）が入る。語の同じ前と後は、別の組になる。
 WITH
 -- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/design/repositories.md）
 scope(pattern) AS (VALUES ('*')),

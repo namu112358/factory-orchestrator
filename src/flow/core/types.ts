@@ -6,7 +6,7 @@ export const JOBS = ["refine", "implement", "fix", "rereview"] as const;
 export type Job = (typeof JOBS)[number];
 
 /** flow.json の triage の kind。exclude が付いた Issue は、自動のリファインメントで拾わない */
-export const TRIAGE_KINDS = ["priority", "risk", "difficulty", "exclude"] as const;
+export const TRIAGE_KINDS = ["priority", "risk", "effort", "exclude"] as const;
 export type TriageKind = (typeof TRIAGE_KINDS)[number];
 
 /** AI の番で台帳に持つ「次に起動する仕事」（レビューの起こし直しを除く） */

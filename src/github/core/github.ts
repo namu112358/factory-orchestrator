@@ -136,10 +136,10 @@ export function githubRecord(event: string, payload: unknown): GithubRecord {
   };
 }
 
-function pick(names: string[], prefix: string): string | null {
+function pick(names: string[], prefix: string, keepPrefix = false): string | null {
   const values = names
     .filter((name) => name.startsWith(prefix))
-    .map((name) => name.slice(prefix.length))
+    .map((name) => (keepPrefix ? name : name.slice(prefix.length)))
     .sort();
   return values.length > 0 ? values.join(",") : null;
 }
@@ -155,7 +155,9 @@ export function taskLabels(event: string, payload: unknown): TaskLabels | null {
     issue: number,
     type: pick(names, "type:"),
     risk: pick(names, "risk:"),
-    difficulty: pick(names, "difficulty:"),
+    // 列の名前は旧い難しさ（difficulty:*）のまま。列の改名は配りとマイグレーションの順が絡むので避ける。
+    // 前からの行（low・mid・high）と語が重なるので、接頭辞ごと写して見分ける
+    difficulty: pick(names, "effort:", true),
   };
 }
 
