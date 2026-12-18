@@ -1,0 +1,71 @@
+import * as v from "valibot";
+
+import { nonEmptyText, positiveInt, record } from "../../flow/core/schema.ts";
+import { id, present, read, rows, text } from "./schema.ts";
+
+/**
+ * 土台のブランチの CI が落ちたときに係が作る Issue の印と、GitHub への写しのキューに積む頼み。突き合わせ（reconcile）が積み、
+ * 写しの受け手（dispatch）が書く。両方が読むので、共有の部品に置く
+ */
+
+/** 人だけが付ける priority:p0 は使わない */
+export const MAIN_CI_LABEL = "priority:p1";
+
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
+
+const MARKER = /^<!-- routines-metrics:main-ci sha=([0-9a-f]{40}|[0-9a-f]{64}) -->$/u;
+
+/** 本文の 1 行め */
+export const mainCiMarker = (sha: string): string => `<!-- routines-metrics:main-ci sha=${sha} -->`;
+
+/** 1 行めが印なら、その SHA */
+export function markedSha(body: string | null): string | null {
+  const first = body?.split("\n", 1)[0]?.trim() ?? "";
+  return MARKER.exec(first)?.[1] ?? null;
+}
+
+const issueRowShape = record({
+  number: id,
+  body: text,
+  labels: rows(record({ name: text })),
+  pull_request: v.optional(v.unknown()),
+});
+
+/**
+ * `GET /repos/{owner}/{repo}/issues` の答えのうち、係が作った Issue の番号。印だけでは数えない（誰でも本文に印を書いて係に
+ * 閉じさせられるため）。ラベルは書き込みの権限がある人と係しか付けられないので、ラベルも要る
+ */
+export function mainCiIssues(json: unknown): number[] {
+  const list = read(v.array(v.unknown()), json) ?? [];
+  return list.flatMap((row) => {
+    const r = read(issueRowShape, row);
+    const ours =
+      r !== null &&
+      r.pull_request === undefined &&
+      markedSha(r.body) !== null &&
+      r.labels.filter(present).some((l) => l.name === MAIN_CI_LABEL);
+    return ours && r.number !== null ? [r.number] : [];
+  });
+}
+
+const MainCiRequestSchema = v.union([
+  record({
+    kind: v.literal("main-ci-issue"),
+    action: v.literal("create"),
+    sha: v.pipe(v.string(), v.regex(SHA)),
+    title: nonEmptyText(256),
+    body: nonEmptyText(65_536),
+  }),
+  record({
+    kind: v.literal("main-ci-issue"),
+    action: v.literal("close"),
+    issue: positiveInt,
+  }),
+]);
+
+/** create の body の 1 行めは印。close は係が作った Issue（mainCiIssues で読んだもの）だけ */
+export type MainCiRequest = v.InferOutput<typeof MainCiRequestSchema>;
+
+export function isMainCiRequest(x: unknown): x is MainCiRequest {
+  return v.is(MainCiRequestSchema, x);
+}

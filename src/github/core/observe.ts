@@ -37,7 +37,13 @@ import {
 } from "./schema.ts";
 
 /** 頭の commit の、CI のまとめか Pullfrog の合否。failure は failure・timed_out。none はチェックが無い */
-type CheckState = "success" | "failure" | "pending" | "cancelled" | "action_required" | "none";
+export type CheckState =
+  | "success"
+  | "failure"
+  | "pending"
+  | "cancelled"
+  | "action_required"
+  | "none";
 
 /** completedAt は、いちばん新しく終わったチェックの時刻 */
 export type Check = { state: CheckState; completedAt: number | null };
@@ -280,17 +286,7 @@ export function readChecks(
   json: unknown,
   naming: Naming = DEFAULT_NAMING,
 ): { ci: Check; review: Check; queueFailed: boolean; queueLeft: boolean } {
-  const runs = (read(checkRunsShape, json)?.check_runs ?? []).filter(present);
-  const latest = (list: CheckRun[]): CheckRun[] => {
-    const byName = new Map<string, CheckRun>();
-    for (const r of list) {
-      const name = r.name ?? "";
-      const prev = byName.get(name);
-      const t = r.started_at ?? 0;
-      if (!prev || (prev.started_at ?? 0) <= t) byName.set(name, r);
-    }
-    return [...byName.values()];
-  };
+  const runs = checkRunsOf(json);
   const ci = latest(runs.filter((r) => isCiCheck(r.name, naming)));
   const review = latest(runs.filter((r) => isReviewCheck(r.name, r.app.slug)));
   const queue = latest(runs.filter((r) => isQueueCheck(r.name, naming)))[0];
@@ -298,6 +294,41 @@ export function readChecks(
   const queueFailed = isQueueFailedTitle(title, naming);
   const queueLeft = isQueueLeftTitle(title, naming);
   return { ci: combine(ci), review: combine(review), queueFailed, queueLeft };
+}
+
+const checkRunsOf = (json: unknown): CheckRun[] =>
+  (read(checkRunsShape, json)?.check_runs ?? []).filter(present);
+
+/** 同じ名前のチェックが何度も流れたら、いちばん新しく始まったものだけを残す */
+function latest(list: CheckRun[]): CheckRun[] {
+  const byName = new Map<string, CheckRun>();
+  for (const r of list) {
+    const name = r.name ?? "";
+    const prev = byName.get(name);
+    const t = r.started_at ?? 0;
+    if (!prev || (prev.started_at ?? 0) <= t) byName.set(name, r);
+  }
+  return [...byName.values()];
+}
+
+/** 落ちた CI のチェック。url は実行の画面（details_url。無ければ html_url） */
+export type FailedCheck = { name: string; url: string | null };
+
+/**
+ * 土台のブランチの頭の commit の CI（`GET /repos/{owner}/{repo}/commits/{branch}/check-runs` の答え）。読み方は readChecks と同じ。
+ * sha は CI のチェックの head_sha（ブランチの名前で読むので、答えから頭の commit を知る）
+ */
+export function readBranchCi(
+  json: unknown,
+  naming: Naming = DEFAULT_NAMING,
+): { sha: string | null; state: CheckState; failed: FailedCheck[] } {
+  const ci = latest(checkRunsOf(json).filter((r) => isCiCheck(r.name, naming)));
+  const failed = ci
+    .filter((r) => stateOf(r) === "failure")
+    .map((r) => ({ name: r.name ?? "", url: r.details_url ?? r.html_url }))
+    .toSorted((a, b) => a.name.localeCompare(b.name));
+  const sha = ci.map((r) => r.head_sha).find((s) => s !== null) ?? null;
+  return { sha, state: combine(ci).state, failed };
 }
 
 function isQueueLeftTitle(title: string | null, naming: Naming): boolean {
