@@ -14,7 +14,7 @@ import {
   type WaitRow,
 } from "../../src/director/core/plan.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
-import { AI_DEADLINE_MS } from "../../src/flow/core/rules.ts";
+import { HANDOVER_GRACE_MS } from "../../src/flow/core/rules.ts";
 import type { Observed, ObservedPull } from "../../src/github/core/observe.ts";
 
 const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);
@@ -185,25 +185,28 @@ describe("PR を開いた実装の回が、まだ /done を知らせていない
     endedAt: null,
     aliveAt: T0 + 5 * MIN,
   };
+  const seen: Ledger = {
+    ...withRuns(working),
+    heads: [{ pr: 20, sha: "a1", firstSeenAt: T0 + 5 * MIN }],
+  };
 
-  it("回が生きている間は、CI が落ちても直しを起動せず、通っても Ready にしない（回に任せる）", () => {
-    const l = withRuns(working);
-    const failing = plan(l, observed({ pull: pull() }), T0 + 10 * MIN);
+  it("PR を見てから HANDOVER_GRACE_MS は、CI が落ちても直しを起動せず、通っても Ready にしない（回に任せる）", () => {
+    const failing = plan(seen, observed({ pull: pull() }), T0 + 6 * MIN);
     assert.equal(failing.phase, "review-wait");
     assert.ok(!types(failing).includes("fire"));
-    assert.equal(failing.nextAt, T0 + 5 * MIN + AI_DEADLINE_MS);
+    assert.equal(failing.nextAt, T0 + 5 * MIN + HANDOVER_GRACE_MS);
     const passing = plan(
-      l,
+      seen,
       observed({ pull: pull({ ci: { state: "success", completedAt: T0 } }) }),
-      T0 + 10 * MIN,
+      T0 + 6 * MIN,
     );
     assert.ok(!types(passing).includes("ready"));
   });
 
-  it("回が黙ったら（最後の生存から AI_DEADLINE_MS）、PR の事実で決める（直しを起動する）", () => {
-    const l = withRuns(working);
-    const p = plan(l, observed({ pull: pull() }), T0 + 5 * MIN + AI_DEADLINE_MS);
+  it("猶予が過ぎたら、係が回を引き取り（pr-created で終える）、PR の事実で決める（直しを起動する）", () => {
+    const p = plan(seen, observed({ pull: pull() }), T0 + 5 * MIN + HANDOVER_GRACE_MS);
     assert.equal(p.phase, "fix-wait");
+    assert.ok(p.actions.some((a) => a.type === "end-run" && a.end === "pr-created"));
     assert.ok(p.actions.some((a) => a.type === "fire" && a.job === "fix"));
   });
 });

@@ -14,6 +14,13 @@ export const START_DEADLINE_MS = 15 * MINUTE_MS;
  */
 export const AI_DEADLINE_MS = 20 * MINUTE_MS;
 
+/**
+ * PR を開いた実装の回が /done を送るまで、PR をその回に任せる長さ。起点は、その PR を係が初めて見た時刻で、push や生存の
+ * 知らせでは延ばさない（任せている間は、衝突など回に届かない事実を読んでも動かない）。5 分にした根拠: 本物の記録で、PR が
+ * 開いてから /done が届くまでは 85 件で最長 10.8 秒だった。その約 30 倍
+ */
+export const HANDOVER_GRACE_MS = 5 * MINUTE_MS;
+
 const HOUR_MS = 60 * MINUTE_MS;
 
 /**
