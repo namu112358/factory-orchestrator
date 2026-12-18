@@ -15,9 +15,16 @@ const SESSION_ID = /^[A-Za-z0-9_.:-]{1,200}$/u;
 
 export const SessionIdSchema = v.pipe(v.string(), v.regex(SESSION_ID));
 
-/** sessionId は、OpenTelemetry の記録を回に結ぶのに使う */
+/**
+ * sessionId は、OpenTelemetry の記録を回に結ぶのに使う。形が合わなければ捨てて、回は取らせる
+ * （指示文は環境変数が無いとき空の文字を送る。記録のための値で回を落とさない）
+ */
 const ClaimInputSchema = v.pipe(
-  record({ issue: positiveInt, run: positiveInt, session_id: v.optional(SessionIdSchema) }),
+  record({
+    issue: positiveInt,
+    run: positiveInt,
+    session_id: v.fallback(v.optional(SessionIdSchema), undefined),
+  }),
   v.transform(({ issue, run, session_id: sessionId }) => ({
     issue,
     run,

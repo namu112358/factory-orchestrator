@@ -74,7 +74,7 @@ async function claimToken(f: Factory, issue: number, run: number): Promise<strin
 
 describe("手順の文（/claim の guides）", () => {
   it("どの仕事にも手順があり、手順が参照する同じディレクトリの手順も入っている", () => {
-    for (const job of JOBS) expect(JOB_GUIDES[`${job}.md`], job).toMatch(/^# /u);
+    for (const job of [...JOBS, "start"]) expect(JOB_GUIDES[`${job}.md`], job).toMatch(/^# /u);
     for (const [name, text] of Object.entries(JOB_GUIDES)) {
       for (const link of text.matchAll(/\]\(([a-z0-9-]+\.md)(?:#[^)]*)?\)/gu)) {
         expect(Object.keys(JOB_GUIDES), `${name} → ${link[1]}`).toContain(link[1]);
@@ -378,14 +378,18 @@ describe("口ごとの鍵のヘッダ（同じホストへの Authorization に�
     expect(await f.planOf(4202)).toMatchObject({ phase: "implement-wait", run: 1 });
   });
 
-  it("/claim の session_id は任意。形が合わなければ 400", async () => {
+  it("/claim の session_id は任意。形が合わなければ捨てて、回は取らせる", async () => {
     const f = await seed(4203);
     const headers = { "x-factory-claim-key": env.ROUTINE_CLAIM_KEY };
     for (const sessionId of ["", "a b", "x".repeat(201), 7]) {
       const r = await call(f, "/claim", { issue: 4203, run: 1, session_id: sessionId }, headers);
-      expect(r.status, `session_id ${JSON.stringify(sessionId)}`).toBe(400);
+      expect(r.status, `session_id ${JSON.stringify(sessionId)}`).toBe(200);
     }
-    expect((await call(f, "/claim", { issue: 4203, run: 1 }, headers)).status).toBe(200);
+    await f.settle();
+    const kept = await env.DB.prepare(
+      "SELECT session_id FROM routine_claims WHERE issue = 4203 AND session_id IS NOT NULL",
+    ).all();
+    expect(kept.results, "形の合わない値は残さない").toEqual([]);
   });
 
   it("/done は X-Factory-Done-Token だけで決まる", async () => {

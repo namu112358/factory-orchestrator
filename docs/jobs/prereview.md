@@ -55,7 +55,7 @@ PR 全体の差分を見て、`.pullfrog/review.md` の「止める指摘」に�
 
 ## 終わりの知らせ方（`/done` に項目を足す）
 
-指示文（`docs/routine/prompt.md`）の手順 4 で `/done` を呼ぶとき、レビューの手順を 1 回でも始めた（commit まで進んだ）なら、本文に `prereview` を足します。指示文の例の代わりに、次の形で呼びます。
+回の進め方（[start.md](start.md)）の「終わりを知らせる」で `/done` を呼ぶとき、レビューの手順を 1 回でも始めた（commit まで進んだ）なら、本文に `prereview` を足します。指示文の例の代わりに、次の形で呼びます。
 
 ```bash
 curl -sS -X POST "$FACTORY_WORKER_URL/done" \
@@ -66,5 +66,5 @@ curl -sS -X POST "$FACTORY_WORKER_URL/done" \
 
 - 例: 1 回めで 2 件の差し戻し、2 回めで合格 → `"prereview": {"rounds": 2, "rejections": 1, "result": "passed", "blocking": 2}`。
 - 例: 呼べずに飛ばした → `"prereview": {"rounds": 0, "rejections": 0, "result": "skipped", "blocking": 0}`。
-- commit の前に止まった（`failed`・確認事項の `blocked`）・直すところが無く commit しなかったときは、`prereview` を付けません（指示文の例のまま呼ぶ）。
-- 係は、形の合わない値を捨てて `/done` そのものは受けます。答えの扱い（200・409）は、指示文の手順 4 のとおりです。400 が返ったら（本文が JSON として読めない）、`prereview` を外して、指示文の例の形でもう一度だけ呼びます。
+- commit の前に止まった（`failed`・確認事項の `blocked`）・直すところが無く commit しなかったときは、`prereview` を付けません（[start.md](start.md) の例のまま呼ぶ）。
+- 係は、形の合わない値を捨てて `/done` そのものは受けます。答えの扱い（200・409）は、[start.md](start.md) の「終わりを知らせる」のとおりです。400 が返ったら（本文が JSON として読めない）、`prereview` を外して、指示文の例の形でもう一度だけ呼びます。

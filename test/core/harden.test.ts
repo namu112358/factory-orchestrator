@@ -320,11 +320,11 @@ describe("G. 直す仕事が PR を探す形（docs/jobs/fix.md）", () => {
     }
   });
 
-  it("$BRANCH・$ISSUE をどこで置くかを書いている（/claim の答え・指示文の手順 1）", () => {
+  it("$BRANCH・$ISSUE をどこで置くかを書いている（/claim の答え・回の進め方の「値を置く」）", () => {
     assert.match(fix, /`\/claim` の答えの `branch`/u);
     assert.match(fix, /BRANCH=<branch の値>/u);
-    assert.match(fix, /`\$ISSUE` は、指示文/u);
-    assert.match(read("docs/routine/prompt.md"), /ISSUE=<issue の値>/u);
+    assert.match(fix, /`\$ISSUE` は、回の進め方/u);
+    assert.match(read("docs/jobs/start.md"), /^ISSUE=\$\(jq -r \.issue/mu);
   });
 });
 
