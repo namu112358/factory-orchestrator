@@ -78,13 +78,13 @@ describe("見直しに積む Issue（sweepIssues）", () => {
         { issue: 7, labels: ["status:in-progress"] },
         { issue: 8, labels: ["type:feat"] },
         { issue: 9, labels: [] },
-        { issue: 10, labels: ["priority:high"] },
-        { issue: 11, labels: ["priority:high", "risk:severe"] },
+        { issue: 10, labels: ["priority:p1"] },
+        { issue: 11, labels: ["priority:p1", "risk:severe"] },
       ]),
     ).toEqual([1, 2, 5, 6, 7]);
     const auto = [
-      { issue: 10, labels: ["priority:high"] },
-      { issue: 11, labels: ["priority:high", "risk:severe"] },
+      { issue: 10, labels: ["priority:p1"] },
+      { issue: 11, labels: ["priority:p1", "risk:severe"] },
     ];
     expect(sweepIssues(auto, true)).toEqual([10]);
   });

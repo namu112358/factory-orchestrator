@@ -6,10 +6,10 @@ import { autoRefinable, queueRank } from "../../src/flow/core/triage.ts";
 
 describe("自動のリファインメントで拾うか（autoRefinable）", () => {
   it("優先度のラベルがあれば拾う。無ければ拾わない", () => {
-    assert.equal(autoRefinable(["priority:low"]), true);
-    assert.equal(autoRefinable(["priority:urgent", "risk:minor", "difficulty:high"]), true);
+    assert.equal(autoRefinable(["priority:p3"]), true);
+    assert.equal(autoRefinable(["priority:p0", "risk:minor", "effort:high"]), true);
     assert.equal(autoRefinable([]), false);
-    assert.equal(autoRefinable(["risk:minor", "difficulty:low"]), false);
+    assert.equal(autoRefinable(["risk:minor", "effort:low"]), false);
   });
 
   it("未決の点を AI が決めない危険度・実装しない種類（type:epic・spike・kaizen）・人待ち・人が進める・もう流れに乗ったものは拾わない", () => {
@@ -19,6 +19,7 @@ describe("自動のリファインメントで拾うか（autoRefinable）", () 
       "type:epic",
       "type:spike",
       "type:kaizen",
+      "effort:huge",
       LABELS.answer,
       LABELS.help,
       LABELS.interactive,
@@ -26,12 +27,12 @@ describe("自動のリファインメントで拾うか（autoRefinable）", () 
       LABELS.ready,
       LABELS.inProgress,
     ]) {
-      assert.equal(autoRefinable(["priority:high", label]), false, label);
+      assert.equal(autoRefinable(["priority:p1", label]), false, label);
     }
   });
 
   it("implement:auto だけ（status:ready が無い）なら拾う", () => {
-    assert.equal(autoRefinable(["priority:high", LABELS.auto]), true);
+    assert.equal(autoRefinable(["priority:p1", LABELS.auto]), true);
   });
 });
 
@@ -42,8 +43,8 @@ describe("待ちの並びの順（queueRank）", () => {
   it("人が頼んだもの・合図のそろったものは、自動で拾ったものより先", () => {
     assert.deepEqual(
       order([
-        ["auto-urgent", ["priority:urgent", "risk:minor", "difficulty:low"], true],
-        ["asked-none", [LABELS.refine, "risk:critical", "difficulty:high"], false],
+        ["auto-urgent", ["priority:p0", "risk:minor", "effort:low"], true],
+        ["asked-none", [LABELS.refine, "risk:critical", "effort:high"], false],
       ]),
       ["asked-none", "auto-urgent"],
     );
@@ -52,19 +53,28 @@ describe("待ちの並びの順（queueRank）", () => {
   it("優先度の高い順。同じ優先度なら、自動の実装に回りそうな順（危険度と難しさが低い順）", () => {
     assert.deepEqual(
       order([
-        ["low", ["priority:low", "risk:minor", "difficulty:low"], true],
-        ["high-hard", ["priority:high", "risk:moderate", "difficulty:high"], true],
-        ["high-plain", ["priority:high"], true],
-        ["high-easy", ["priority:high", "risk:minor", "difficulty:low"], true],
-        ["urgent", ["priority:urgent", "difficulty:high"], true],
+        ["low", ["priority:p3", "risk:minor", "effort:low"], true],
+        ["high-hard", ["priority:p1", "risk:moderate", "effort:high"], true],
+        ["high-plain", ["priority:p1"], true],
+        ["high-easy", ["priority:p1", "risk:minor", "effort:low"], true],
+        ["urgent", ["priority:p0", "effort:high"], true],
       ]),
       ["urgent", "high-easy", "high-plain", "high-hard", "low"],
     );
   });
 
-  it("優先度の無いものは、優先度のあるものの後", () => {
-    assert.ok(
-      queueRank([LABELS.refine], false) > queueRank([LABELS.refine, "priority:low"], false),
+  it("同じ種類が 2 つ付いたら、優先度は急ぐ側、危険度と手間は重い側で数える", () => {
+    assert.equal(
+      queueRank(["priority:p1", "priority:p3", "risk:minor", "risk:moderate"], false),
+      queueRank(["priority:p1", "risk:moderate"], false),
     );
+    assert.equal(
+      queueRank(["priority:p1", "effort:low", "effort:high"], false),
+      queueRank(["priority:p1", "effort:high"], false),
+    );
+  });
+
+  it("優先度の無いものは、優先度のあるものの後", () => {
+    assert.ok(queueRank([LABELS.refine], false) > queueRank([LABELS.refine, "priority:p3"], false));
   });
 });

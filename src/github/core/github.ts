@@ -155,7 +155,8 @@ export function taskLabels(event: string, payload: unknown): TaskLabels | null {
     issue: number,
     type: pick(names, "type:"),
     risk: pick(names, "risk:"),
-    difficulty: pick(names, "difficulty:"),
+    // 列の名前は旧い難しさ（difficulty:*）のまま。列の改名は配りとマイグレーションの順が絡むので避ける
+    difficulty: pick(names, "effort:"),
   };
 }
 

@@ -84,9 +84,9 @@ describe("flow.json", () => {
       [(f) => (at("waits", "human")(f).humanRelease = "yes"), /humanRelease が真偽でない/u],
       [(f) => (at("triage", "risk:minor")(f).kind = "size"), /risk:minor の kind の size/u],
       [(f) => (at("triage", "risk:critical")(f).rank = 9), /risk:critical の rank は/u],
-      [(f) => (at("triage", "priority:low")(f).rank = null), /priority:low の rank は/u],
+      [(f) => (at("triage", "priority:p3")(f).rank = null), /priority:p3 の rank は/u],
       [
-        (f) => (at("triage", "priority:low")(f).name = "refine"),
+        (f) => (at("triage", "priority:p3")(f).name = "refine"),
         /triage refine は labels と重なっ/u,
       ],
       [

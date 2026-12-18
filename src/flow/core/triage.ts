@@ -9,11 +9,13 @@ import { FLOW } from "./flow.ts";
 import { humanHeld, LABELS, labelFlags } from "./labels.ts";
 import type { TriageKind } from "./types.ts";
 
+/** 同じ種類が 2 つ付いたら、優先度は急ぐ側、危険度と手間は重い側を採る（自動に回す側へ甘く倒さない） */
 const rankOf = (kind: TriageKind, names: readonly string[]): number | null => {
   const ranks = FLOW.triage
     .filter((t) => t.kind === kind && t.rank !== null && names.includes(t.name))
     .map((t) => t.rank!);
-  return ranks.length === 0 ? null : Math.min(...ranks);
+  if (ranks.length === 0) return null;
+  return kind === "priority" ? Math.min(...ranks) : Math.max(...ranks);
 };
 
 const maxRank = (kind: TriageKind): number =>
@@ -38,15 +40,15 @@ export function autoRefinable(names: readonly string[]): boolean {
 
 /**
  * 待ちの並びの順（小さいほど先）。人が頼んだもの・合図のそろったもの（自動のリファインメントを終えて実装に回ったものも）を、
- * 自動で拾ったリファインメントより先にする。その中は、優先度 → 自動の実装に回りそうな順（危険度と難しさの見込みが低い順）。
+ * 自動で拾ったリファインメントより先にする。その中は、優先度 → 自動の実装に回りそうな順（危険度と手間の見込みが低い順）。
  * 見込みのラベルが無ければ、真ん中の値として数える。
  */
 export function queueRank(names: readonly string[], autoPicked: boolean): number {
   const priorities = maxRank("priority") + 1;
   const priority = rankOf("priority", names) ?? priorities;
   const risk = rankOf("risk", names) ?? Math.ceil(maxRank("risk") / 2);
-  const difficulty = rankOf("difficulty", names) ?? Math.ceil(maxRank("difficulty") / 2);
-  const likely = risk + difficulty;
-  const span = maxRank("risk") + maxRank("difficulty") + 1;
+  const effort = rankOf("effort", names) ?? Math.ceil(maxRank("effort") / 2);
+  const likely = risk + effort;
+  const span = maxRank("risk") + maxRank("effort") + 1;
   return ((autoPicked ? 1 : 0) * (priorities + 1) + priority) * span + likely;
 }
