@@ -1,5 +1,6 @@
 import { LABELS, labelFlags } from "../flow/core/labels.ts";
 import { autoRefinable } from "../flow/core/triage.ts";
+import { mainCiIssues } from "../github/core/main-ci-request.ts";
 import { GithubApiError, GithubReader, type RunStatus } from "../github/reader.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import { issueMetas, type IssueMeta } from "../slack/core/slack.ts";
@@ -99,15 +100,20 @@ async function getList(reader: GithubReader, path: string): Promise<unknown[]> {
 }
 
 /**
- * 読めない・上限に当たったら例外（読んだ分は使わない）。人待ちのまとめに使う題・担当者・作った人も、同じ一覧から読む
- * （API を余計に呼ばない。本文は読まない）
+ * 読めない・上限に当たったら例外（読んだ分は使わない）。人待ちのまとめに使う題・担当者・作った人と、土台の CI の落ちで係が
+ * 作った Issue（本文の 1 行めの印だけを読む）も、同じ一覧から読む（API を余計に呼ばない）
  */
-async function readOpenIssues(reader: GithubReader, metas: IssueMeta[]): Promise<IssueView[]> {
+async function readOpenIssues(
+  reader: GithubReader,
+  metas: IssueMeta[],
+  mainCi: number[],
+): Promise<IssueView[]> {
   const issues: IssueView[] = [];
   for (let page = 1; page <= MAX_ISSUE_PAGES; page++) {
     const json = await getList(reader, `/issues?state=open&per_page=100&page=${page}`);
     issues.push(...parseIssues(json));
     metas.push(...issueMetas(json));
+    mainCi.push(...mainCiIssues(json));
     if (json.length < 100) break;
   }
   return issues;
@@ -134,6 +140,8 @@ export type SweepRead = {
   sweep: number[];
   /** GitHub を読めた回だけ */
   issueMeta?: IssueMeta[];
+  /** GitHub を読めた回だけ。土台の CI の落ちで係が作った、開いている Issue */
+  mainCiIssues?: number[];
 };
 
 const joined = (a: string, b: string | null) => (b === null ? a : `${a}。${b}`);
@@ -157,9 +165,10 @@ export async function readSweep(
   }
   const reader = new GithubReader(config.token, config.repository, fetcher);
   const issueMeta: IssueMeta[] = [];
+  const mainCi: number[] = [];
   let issues: IssueView[];
   try {
-    issues = await readOpenIssues(reader, issueMeta);
+    issues = await readOpenIssues(reader, issueMeta, mainCi);
   } catch (error) {
     if (!(error instanceof GithubApiError)) throw error;
     const net = await sweepWithNet(env, [], now);
@@ -180,5 +189,6 @@ export async function readSweep(
     issues: issues.length,
     sweep: net.issues,
     issueMeta,
+    mainCiIssues: mainCi,
   };
 }

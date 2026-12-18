@@ -93,6 +93,8 @@ export const checkRunShape = record({
   app: nested({ slug: text }),
   output: nested({ title: text }),
   pull_requests: rows(pullShape),
+  details_url: text,
+  html_url: text,
 });
 
 export type CheckRun = v.InferOutput<typeof checkRunShape>;
