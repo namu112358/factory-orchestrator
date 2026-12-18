@@ -84,7 +84,7 @@ jobs:
     strategy:
       # 1 つの Worker で止まっても、ほかの Worker は配る
       fail-fast: false
-      # 1 つずつ順に配る。共有の D1 に当てるのは最初の Worker の回だけで、後の回は当てたものを見て当てずに配る
+      # 1 つずつ順に配る。D1 に当てるのは、その D1 を使う最初の Worker の回だけで、後の回は当てたものを見て当てずに配る
       max-parallel: 1
       matrix:
         target: ${{ fromJSON(needs.targets.outputs.list) }}

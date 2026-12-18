@@ -510,6 +510,20 @@ export const estimate = (sql: string, priorSql: readonly string[], given: RowCou
   };
 };
 
+/**
+ * 空の D1（まだ 1 つも当てていない）に当てるときの見積もり。行数が渡されていない表を 0 行として数える。
+ * 前のマイグレーションが INSERT で置いた行は数えない（初めの数行なので、上限との比べには効かない）
+ */
+export const estimateEmpty = (
+  sql: string,
+  priorSql: readonly string[],
+  given: RowCounts,
+): Estimate => {
+  const e = estimate(sql, priorSql, given);
+  if (e.ok) return e;
+  return estimate(sql, priorSql, new Map([...given, ...e.missing.map((t) => [t, 0] as const)]));
+};
+
 // ---- 前のマイグレーション ----
 
 const numberOf = (file: string): number | undefined => {
@@ -567,11 +581,13 @@ export type Options = {
   rows: [string, number][];
   rowsFiles: string[];
   remaining: number | undefined;
+  /** --empty（空の D1。行数が渡されていない表を 0 行にする） */
+  empty: boolean;
 };
 
 export const USAGE =
   "使い方: node --experimental-strip-types scripts/estimate-d1-writes.ts <マイグレーション.sql> " +
-  "[--rows 表=行数]... [--rows-file 行数.json] [--remaining 1 日の残り] [--schema-dir 前のマイグレーションの置き場]";
+  "[--rows 表=行数]... [--rows-file 行数.json] [--remaining 1 日の残り] [--schema-dir 前のマイグレーションの置き場] [--empty]";
 
 export const parseArgs = (argv: readonly string[]): Options => {
   const opts: Options = {
@@ -580,6 +596,7 @@ export const parseArgs = (argv: readonly string[]): Options => {
     rows: [],
     rowsFiles: [],
     remaining: undefined,
+    empty: false,
   };
   const value = (i: number, name: string): string => {
     const v = argv[i + 1];
@@ -605,6 +622,10 @@ export const parseArgs = (argv: readonly string[]): Options => {
       }
       case "--schema-dir": {
         opts.schemaDir = value(i++, arg);
+        break;
+      }
+      case "--empty": {
+        opts.empty = true;
         break;
       }
       default: {

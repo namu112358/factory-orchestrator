@@ -11,7 +11,7 @@
 | スクリプト（`scripts/provision-repository.ts`。人が手元で流す） | キュー 3 つ・見るリポジトリのラベル 7 つ・見るリポジトリの Webhook 1 つ |
 | 人の手                                                          | GitHub の環境と値・配る・Routine・クラウドの環境・Slack・Axiom          |
 
-D1 は作りません（共有の 1 つ。[repositories.md](../design/repositories.md)）。
+D1 は作りません（同じアカウントの Worker は 1 つを共有する。[repositories.md](../design/repositories.md)）。別の Cloudflare アカウントに置くときだけ、そのアカウントに D1 を作ります（[deploy.md](deploy.md) の「別の Cloudflare アカウントに配る」）。
 
 ## 流れ
 

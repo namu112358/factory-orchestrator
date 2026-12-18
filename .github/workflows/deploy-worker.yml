@@ -181,10 +181,18 @@ jobs:
           fi
           summary "当てていないマイグレーション: \`${PENDING// /\`・\`}\`（この順に当てる。残りから前のファイルの合計を引いて比べる）"
 
+          counts="$RUNNER_TEMP/table-row-counts.json"
+          empty=()
+          # 最初のマイグレーションが当たっていなければ、空の D1（新しいアカウント・新しい D1 への初めての配り）。
+          # 表がまだ無く、行数の問い合わせは落ちるので、流さずにどの表も 0 行と数える
+          first="$(find migrations -maxdepth 1 -name '[0-9]*.sql' -printf '%f\n' | sort | head -n 1)"
+          if [ "${PENDING%% *}" = "$first" ]; then
+            echo '[]' > "$counts"
+            empty=(--empty)
+            summary "最初のマイグレーションから当てる（空の D1）。表の行数は読まず、どの表も 0 行と数える。"
           # 表の行数を読む（SELECT だけ。--file は行を返さないので --command で渡す。
           # 中身が SQL のコメント「--」で始まるので、引数と読まれないよう --command=... の形で渡す）
-          counts="$RUNNER_TEMP/table-row-counts.json"
-          if ! npx wrangler d1 execute DB --remote --json -c "$CONFIG" \
+          elif ! npx wrangler d1 execute DB --remote --json -c "$CONFIG" \
             --command="$(cat queries/table-row-counts.sql)" > "$counts"; then
             summary "**表の行数を読めなかった（queries/table-row-counts.sql）。当てずに止めた。** ログを見る（docs/runbooks/deploy.md）。"
             exit 1
@@ -194,7 +202,7 @@ jobs:
           for f in $PENDING; do
             set +e
             report="$(node --experimental-strip-types --no-warnings scripts/estimate-d1-writes.ts \
-              "migrations/$f" --rows-file "$counts" --remaining "$left" 2>&1)"
+              "migrations/$f" --rows-file "$counts" --remaining "$left" "${empty[@]}" 2>&1)"
             code=$?
             set -e
             echo "$report"

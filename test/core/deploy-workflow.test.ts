@@ -6,7 +6,14 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -283,6 +290,43 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
       assert.equal(runBash(script, { MARK: "1", PENDING: "0026_x.sql" }).code, 1);
       assert.equal(runBash(script, { MARK: "true", PENDING: "0026_x.sql" }).code, 0);
     });
+  });
+});
+
+describe("deploy-worker.yml（書き込みの行数を見積もる段）", () => {
+  const script = runOf(
+    steps(jobs(worker).get("estimate") ?? "").find((s) => s.includes("書き込みの行数を見積もる")) ??
+      "",
+  );
+  /** wrangler の代わり。呼ばれた印を残し、行の無い答えを返す */
+  const run = (pending: string) => {
+    const dir = mkdtempSync(join(tmpdir(), "deploy-estimate-"));
+    const called = join(dir, "called");
+    writeFileSync(join(dir, "npx"), `#!/bin/sh\necho x >> "${called}"\necho '[]'\n`);
+    chmodSync(join(dir, "npx"), 0o755);
+    const r = runBash(script, {
+      PATH: `${dir}:${process.env.PATH ?? ""}`,
+      RUNNER_TEMP: dir,
+      CONFIG: "wrangler.deploy.local.jsonc",
+      PENDING: pending,
+      REMAINING: "",
+    });
+    return { ...r, asked: existsSync(called) };
+  };
+  const files = readdirSync(new URL("../../migrations/", import.meta.url)).sort();
+
+  it("空の D1（最初のマイグレーションから当てる）では、まだ無い表の行数を問い合わせずに見積もる", () => {
+    const r = run(files.join(" "));
+    assert.equal(r.code, 0, r.stdout);
+    assert.equal(r.asked, false);
+    assert.match(r.summary, /空の D1/u);
+    assert.match(r.summary, /見積もりは残りに収まる/u);
+  });
+
+  it("当てたものがある D1 では、表の行数を問い合わせる", () => {
+    const r = run(files.at(-1) ?? "");
+    assert.equal(r.asked, true);
+    assert.doesNotMatch(r.summary, /空の D1/u);
   });
 });
 

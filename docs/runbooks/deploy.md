@@ -39,7 +39,7 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 - Worker ごとに要るもの: 秘密の値は `wrangler.jsonc` の `secrets.required` の 6 つ、変数は `WORKER_VAR_DIRECTOR_MODE`（`live` か `shadow`）・`WORKER_VAR_ROUTINE_FIRE_URL`・`WORKER_VAR_WORKER_PUBLIC_URL`・`WORKER_VAR_GITHUB_REPOSITORY`。ほかは、使う機能のものだけ置きます。
 - 人ごとの起動の口（`ROUTINE_FIRE_PORTS_<ログイン名>`）だけは、名前にログイン名が入るので、Secrets の `ROUTINE_FIRE_PORTS_BY_LOGIN` に、ログイン名を鍵にした JSON でまとめて置きます（配りが人ごとに分けて入れる。[routines.md](../design/routines.md) の「口を登録する手順」）。
 - リポジトリ全体の Secrets には置きません。Routine が作るブランチのワークフローからも読めるためです。環境の Secrets は、環境の Deployment branches（main だけ）からしか読めません。
-- 全 Worker で同じ値（API トークン・アカウント・D1）も、環境ごとに置きます（環境は値を引き継がない）。手元の一時ファイルから `gh secret set -f <ファイル> --env <環境>` で一度に入れられます（入れた後はファイルを消す）。
+- 全 Worker で同じ値（API トークン・アカウント・D1）も、環境ごとに置きます（環境は値を引き継がない）。環境ごとに別の Cloudflare アカウントの値を置けば、アカウントを分けて配れます（下の「別の Cloudflare アカウントに配る」）。手元の一時ファイルから `gh secret set -f <ファイル> --env <環境>` で一度に入れられます（入れた後はファイルを消す）。
 
 ### 配りの値（Secrets）
 
@@ -48,8 +48,8 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 | `CLOUDFLARE_API_TOKEN`  | 配りに使う Cloudflare の API トークン。権限は Workers Scripts の編集・D1 の編集・Queues の編集（キューの受け手を付けるため）・Account Settings の読み |
 | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare のアカウントの ID（小文字の 16 進で 32 文字）                                                                                              |
 | `WORKER_NAME`           | Worker の名前                                                                                                                                         |
-| `D1_DATABASE_NAME`      | D1 の名前（共有の D1。どの環境も同じ値）                                                                                                              |
-| `D1_DATABASE_ID`        | D1 の ID（UUID。どの環境も同じ値）                                                                                                                    |
+| `D1_DATABASE_NAME`      | D1 の名前（同じアカウントの Worker は 1 つを共有するので、同じ値）                                                                                    |
+| `D1_DATABASE_ID`        | D1 の ID（UUID。同上）                                                                                                                                |
 | `QUEUE_PREFIX`          | キューの名前の頭。キューは `<頭>-fire`・`<頭>-github-sync`・`<頭>-slack`（終わりは変えない。受け手は終わりで見分ける）                                |
 
 ## 流れ
@@ -62,7 +62,7 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 | `approve`  | 当てていないマイグレーションがあるときだけ動く。承認の環境で、人の承認を待つ                                                                                                                                                                                                                                                                                                                                       |
 | `deploy`   | 当てていないマイグレーションがあれば当てる → 変数と秘密の値を一緒に配る（`wrangler deploy --secrets-file`。ダッシュボードで足した変数は消える）→ `GET /health` の `version` が配った commit と合うことを確かめる                                                                                                                                                                                                   |
 
-- Worker は 1 つずつ順に配ります。D1 は共有なので、マイグレーションを当てるのは最初の Worker の回だけで、承認も 1 度です。後の Worker は、当てたものを見て当てずに配ります。1 つの Worker で止まっても、ほかは配ります。
+- Worker は 1 つずつ順に配ります。マイグレーションを当てるのは、その D1 を使う最初の Worker の回だけで、承認も D1 ごとに 1 度です。同じ D1 の後の Worker は、当てたものを見て当てずに配ります。1 つの Worker で止まっても、ほかは配ります。
 - 配りは 1 列に並びます。承認を待っている間に次の版が来たら、それは待ち、さらに次が来たら、待っていたものと入れ替わります（新しい版だけを配る）。版の PR は、承認を待っている間も直されます。
 - ログには、本物の値を出しません（Secrets は GitHub が `***` に伏せる。wrangler の出す URL は `<URL>` に替える。人ごとの名前のログイン名は出さない）。ただし、Secrets の名前は、ステップの頭のログに出ます（環境の Secrets をまるごと渡すため）。名前に人の情報を入れません。
 
@@ -81,6 +81,14 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 5. **配る。** Actions → Deploy → Run workflow を押します（下の「起動する」）。まとめの「Worker の値の置き場」で、Cloudflare にだけある名前が無いことを確かめます。
 
 Worker を足すときは、3 と 4 だけを行います（[add-repository.md](add-repository.md)）。
+
+## 別の Cloudflare アカウントに配る
+
+アカウントと API トークンは Worker の環境ごとの値なので、環境を分ければ、アカウントの違う Worker を 1 回の Deploy で並べて配れます。今の Worker を別のアカウントへ引っ越す手順は [move-account.md](move-account.md) です。
+
+- D1 とキューは、アカウントをまたいで束ねられません。アカウントごとに D1 を 1 つとキュー 3 つを作り（キューは `scripts/provision-repository.ts` に `--account-id` を渡す）、API トークンもそのアカウントで作ります。
+- 記録は D1 ごとに分かれます。問い合わせ（`queries/`）とダッシュボードは 1 つの D1 しか読まないので、アカウントをまたいだ分析はできません。D1 の 1 日の書き込みの上限も、アカウントごとに効きます。
+- 空の D1 への初めての配りは、`estimate` が最初のマイグレーションから全部を出し、承認の後に当ててから Worker を配ります。表がまだ無いので、行数は読まず 0 行と数えます。下の「マイグレーションの順」の、人が当てるファイルの決まりは、動いている Worker と行のある D1 のためのもので、空の D1 では承認して構いません。
 
 ## Cloudflare に置いた値を移す
 

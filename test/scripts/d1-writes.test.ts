@@ -9,6 +9,7 @@ import {
   autoIndexCount,
   estimate,
   type Estimate,
+  estimateEmpty,
   parseArgs,
   parseRowsArg,
   priorMigrations,
@@ -166,6 +167,19 @@ describe("estimate", () => {
   });
 });
 
+describe("空の D1（--empty）", () => {
+  it("行数が渡されていない表を 0 行と数え、渡された行数はそのまま使う", () => {
+    const later = read(new URL("next/0004_later.sql", FIXTURES));
+    const prior = priorMigrations(readdirSync(SCHEMA), "next/0004_later.sql").map((f) =>
+      read(new URL(f, SCHEMA)),
+    );
+    assert.deepEqual(estimate(later, prior, rows({})), { ok: false, missing: ["logs", "tmp"] });
+    assert.equal(ok(estimateEmpty(later, prior, rows({}))).total, 0);
+    // UPDATE logs 100 行 × (1 + 2)
+    assert.equal(ok(estimateEmpty(later, prior, rows({ logs: 100 }))).total, 300);
+  });
+});
+
 describe("別の置き場のマイグレーション（--schema-dir）", () => {
   it("前のマイグレーションを別のディレクトリから読んで見積もる", () => {
     const prior = priorMigrations(readdirSync(SCHEMA), "next/0004_later.sql").map((f) =>
@@ -242,8 +256,10 @@ describe("行数の入力", () => {
         rows: [["runs", 1]],
         rowsFiles: ["c.json"],
         remaining: 80000,
+        empty: false,
       },
     );
+    assert.equal(parseArgs(["a.sql", "--empty"]).empty, true);
     assert.throws(() => parseArgs([]), /使い方/u);
     assert.throws(() => parseArgs(["a.sql", "--remaining", "x"]), /--remaining/u);
     assert.throws(() => parseArgs(["a.sql", "--nope"]), /知らない引数/u);
