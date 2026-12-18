@@ -96,6 +96,16 @@ describe("tagAll", () => {
     );
   });
 
+  it("見るリポジトリを空にしたら、前の target-repository を外す（ほかの鍵は残す）", async () => {
+    const targets = targetsOf({ ...config, vars: { GITHUB_REPOSITORY: "" } });
+    const api = fake({ current: { "factory-example-app": { team: "platform", ...OWN } } });
+    await tagAll(ACCOUNT, targets, api.call);
+    assert.deepEqual(api.puts.find((p) => p.resource_id === "factory-example-app")?.tags, {
+      team: "platform",
+      "managed-by": "factory-orchestrator",
+    });
+  });
+
   it("もう付いている物には書かない", async () => {
     const api = fake({
       current: {

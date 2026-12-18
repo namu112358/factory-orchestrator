@@ -9,12 +9,13 @@ import { resolve } from "node:path";
 import type { Answer } from "./deploy-lookups.ts";
 
 export const MANAGED_BY = "factory-orchestrator";
+const REPOSITORY_KEY = "target-repository";
 
 type Tags = Record<string, string>;
 type ResourceType = "worker" | "queue" | "d1_database";
 
-/** `id` が無いのはキュー（名前から ID を引く） */
-export type Target = { type: ResourceType; name: string; id?: string; tags: Tags };
+/** `id` が無いのはキュー（名前から ID を引く）。`drop` は、前の配りが付けていても外す鍵 */
+export type Target = { type: ResourceType; name: string; id?: string; tags: Tags; drop?: string[] };
 
 export type Call = (method: "GET" | "PUT", path: string, body?: unknown) => Promise<Answer>;
 
@@ -50,16 +51,19 @@ export const targetsOf = (config: unknown): Target[] => {
   const vars = config["vars"];
   const repository = isObject(vars) ? text(vars["GITHUB_REPOSITORY"]) : undefined;
   const shared: Tags = { "managed-by": MANAGED_BY };
-  const own: Tags =
-    repository === undefined ? shared : { ...shared, "target-repository": repository };
+  // 見るリポジトリを空にした Worker に、前のリポジトリのタグを残さない
+  const own: Pick<Target, "tags" | "drop"> =
+    repository === undefined
+      ? { tags: shared, drop: [REPOSITORY_KEY] }
+      : { tags: { ...shared, [REPOSITORY_KEY]: repository } };
   const out: Target[] = [];
   const worker = text(config["name"]);
-  if (worker !== undefined) out.push({ type: "worker", name: worker, id: worker, tags: own });
+  if (worker !== undefined) out.push({ type: "worker", name: worker, id: worker, ...own });
   const queues = config["queues"];
   const queueNames = isObject(queues)
     ? [...namesOf(queues["producers"], "queue"), ...namesOf(queues["consumers"], "queue")]
     : [];
-  for (const name of new Set(queueNames)) out.push({ type: "queue", name, tags: own });
+  for (const name of new Set(queueNames)) out.push({ type: "queue", name, ...own });
   const databases = config["d1_databases"];
   const d1 = Array.isArray(databases)
     ? databases.find((d) => isObject(d) && d["binding"] === D1_BINDING)
@@ -113,7 +117,7 @@ const stringTags = (v: unknown): Tags | undefined => {
 /** PUT はその物のタグを全部置き替えるので、今のタグを読んで、係の鍵だけを足して書き戻す。うまくいけば undefined */
 const tagOne = async (
   account: string,
-  target: { type: ResourceType; id: string; tags: Tags },
+  target: { type: ResourceType; id: string; tags: Tags; drop?: string[] },
   call: Call,
 ): Promise<string | undefined> => {
   const query = new URLSearchParams({ resource_type: target.type, resource_id: target.id });
@@ -122,11 +126,17 @@ const tagOne = async (
   const result = resultOf(now.body);
   const current = stringTags(isObject(result) ? result["tags"] : undefined);
   if (current === undefined) return "今のタグの答えを読めない";
-  if (Object.entries(target.tags).every(([k, v]) => current[k] === v)) return undefined;
+  const drop = target.drop ?? [];
+  const kept = Object.fromEntries(Object.entries(current).filter(([k]) => !drop.includes(k)));
+  const next: Tags = { ...kept, ...target.tags };
+  const same =
+    Object.keys(next).length === Object.keys(current).length &&
+    Object.entries(next).every(([k, v]) => current[k] === v);
+  if (same) return undefined;
   const put = await call("PUT", `${account}/tags`, {
     resource_type: target.type,
     resource_id: target.id,
-    tags: { ...current, ...target.tags },
+    tags: next,
   });
   return put.status === 200 ? undefined : refusal(put.status);
 };
@@ -146,7 +156,7 @@ export const tagAll = async (
     const reason =
       id === undefined
         ? (queues.reason ?? "その名前のキューがアカウントに無い")
-        : await tagOne(account, { type: target.type, id, tags: target.tags }, call);
+        : await tagOne(account, { ...target, id }, call);
     if (reason === undefined) out.tagged.push(target.name);
     else out.failed.push(`${target.name}: ${reason}`);
   }
