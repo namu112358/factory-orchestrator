@@ -147,7 +147,7 @@ export type RunEndRecord = {
   at: number;
 };
 
-/** 形は src/director/director.ts の OutboxRecord に合わせる */
+/** 形は src/director/records.ts の OutboxRecord に合わせる */
 type PlanOutbox =
   | PlanReviewRecord
   | RunEndRecord
