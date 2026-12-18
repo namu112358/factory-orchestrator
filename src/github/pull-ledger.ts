@@ -1,0 +1,238 @@
+import {
+  revisionOf,
+  revisionRun,
+  type CheckFact,
+  type CurrentRun,
+  type PrFact,
+  type PullFact,
+  type ReviewFact,
+  type RunDone,
+} from "./core/pulls.ts";
+
+/** PR の今の姿（D1 の pull_requests。updated_at が新しいときだけ書き直す） */
+export type PullRecord = { kind: "pull"; fact: PullFact };
+
+/** PR の版（D1 の pr_revisions。差分の大きさは、分かったときに埋める） */
+export type RevisionRecord = {
+  kind: "revision";
+  pr: number;
+  sha: string;
+  seq: number;
+  issue: number | null;
+  run: number | null;
+  additions: number | null;
+  deletions: number | null;
+  changedFiles: number | null;
+  firstSeenAt: number;
+};
+
+/** 終わったチェック（D1 の check_results。足すだけ） */
+export type CheckRecord = { kind: "check"; fact: CheckFact };
+
+/** 出したレビュー（D1 の reviews。足すだけ） */
+export type ReviewRecord = { kind: "review"; fact: ReviewFact };
+
+type RevisionRow = { seq: number; issue: number | null; run: number | null; first_seen_at: number };
+
+/**
+ * 指揮が渡すもの。差し替えの口を引けるよう、enqueue などは呼ぶたびに指揮から引く。
+ * github は d1 を読まない（向きの表）ので、sql の型（d1 の SqlExec と同じ形）はここに書く
+ */
+export type PullLedgerHost = {
+  /** 指揮の数える包み */
+  sql: Pick<SqlStorage, "exec">;
+  enqueue(record: PullRecord | RevisionRecord | CheckRecord | ReviewRecord): void;
+  /** 台帳のその Issue のいちばん新しい回（無ければ null） */
+  currentRun(issue: number): CurrentRun | null;
+  /** その Issue のいちばん新しい、終わりを受けた回 */
+  lastDone(issue: number): RunDone | null;
+};
+
+// PR ごとの台帳（Issue #79）。issue: ブランチから引いた Issue（引けなければ NULL）・head_sha: 頭の commit・
+// open: 開いているか（1・0）・at: 書き直しに使った出来事の updated_at（古い出来事では書き直さない）
+// pull_revisions: 指揮が見た PR の版（D1 の pr_revisions の seq・run・最初に見た時刻を、ここで 1 度だけ決める）
+export function initPullTables(sql: Pick<SqlStorage, "exec">): void {
+  sql.exec(`
+      CREATE TABLE IF NOT EXISTS pulls (
+        pr INTEGER PRIMARY KEY,
+        issue INTEGER,
+        head_sha TEXT,
+        open INTEGER NOT NULL,
+        at INTEGER
+      );
+      CREATE TABLE IF NOT EXISTS pull_revisions (
+        pr INTEGER NOT NULL,
+        sha TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        issue INTEGER,
+        run INTEGER,
+        first_seen_at INTEGER NOT NULL,
+        PRIMARY KEY (pr, sha)
+      );
+    `);
+}
+
+// pulls.head_ref: 直しの回の /claim に、今ある PR のブランチを返す（無い行は NULL）
+export function addPullColumns(
+  addColumn: (table: string, column: string, type: string) => void,
+): void {
+  addColumn("pulls", "head_ref", "TEXT");
+}
+
+/**
+ * PR の台帳（表 pulls・pull_revisions）。
+ * トランザクションは張らない（呼ぶ側の指揮の RPC の口が張る）
+ */
+export class PullLedger {
+  private readonly host: PullLedgerHost;
+
+  constructor(host: PullLedgerHost) {
+    this.host = host;
+  }
+
+  private get sql(): Pick<SqlStorage, "exec"> {
+    return this.host.sql;
+  }
+
+  /**
+   * PR・チェック・レビューの事実を、台帳の pulls・pull_revisions に書き、D1 に書く記録を積む。
+   * PR の今の姿は、覚えた出来事より古い（updated_at が前の）ものでは書き直さない（順が入れ替わって届いても、閉じた PR を開き直さない）。
+   * PR の版は、その commit を最初に見たときに、何番めの版か（seq）と、積んだ回（core の revisionRun）を決める。
+   * Issue を事実から引けなければ、台帳の PR の Issue を使う（チェックが付いた PR が fork でないかは、受け口が見た）
+   */
+  note(fact: PrFact, seenAt: number): void {
+    const known = fact.pr === null ? undefined : this.loadPull(fact.pr);
+    const issue = fact.issue ?? known?.issue ?? null;
+    if (fact.kind === "pull") {
+      this.writePull(fact, known, issue);
+      this.host.enqueue({ kind: "pull", fact });
+    } else {
+      this.host.enqueue(fact.kind === "check" ? { kind: "check", fact } : { kind: "review", fact });
+    }
+    this.noteRevision(fact, issue, seenAt);
+  }
+
+  private noteRevision(fact: PrFact, issue: number | null, seenAt: number): void {
+    const key = revisionOf(fact);
+    if (key === null) return;
+    const found = this.sql
+      .exec<RevisionRow>(
+        "SELECT seq, issue, run, first_seen_at FROM pull_revisions WHERE pr = ? AND sha = ?",
+        key.pr,
+        key.sha,
+      )
+      .toArray()[0];
+    const created = !found;
+    const revision = found ?? this.newRevision(key, issue, seenAt);
+    const sized = fact.kind === "pull" && fact.additions !== null ? fact : null;
+    // 前から知っている版で、足す中身（差分の大きさ）も無ければ、記録を積まない（送り待ちを、事実の記録で膨らませない）
+    if (!created && sized === null) return;
+    this.host.enqueue({
+      kind: "revision",
+      pr: key.pr,
+      sha: key.sha,
+      seq: revision.seq,
+      issue: revision.issue ?? issue,
+      run: revision.run,
+      additions: sized?.additions ?? null,
+      deletions: sized?.deletions ?? null,
+      changedFiles: sized?.changedFiles ?? null,
+      firstSeenAt: revision.first_seen_at,
+    });
+  }
+
+  private writePull(
+    fact: PullFact,
+    known: { at: number | null } | undefined,
+    issue: number | null,
+  ): void {
+    if (!known || known.at === null || fact.updatedAt === null || fact.updatedAt >= known.at) {
+      this.sql.exec(
+        `INSERT INTO pulls (pr, issue, head_sha, open, at, head_ref) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT (pr) DO UPDATE SET
+             issue = COALESCE(excluded.issue, pulls.issue), head_sha = excluded.head_sha,
+             open = excluded.open, at = COALESCE(excluded.at, pulls.at),
+             head_ref = COALESCE(excluded.head_ref, pulls.head_ref)`,
+        fact.pr,
+        issue,
+        fact.headSha,
+        fact.open ? 1 : 0,
+        fact.updatedAt,
+        fact.headRef,
+      );
+    }
+  }
+
+  private newRevision(
+    key: { pr: number; sha: string },
+    issue: number | null,
+    seenAt: number,
+  ): RevisionRow {
+    const seq =
+      this.sql
+        .exec<{ n: number | null }>("SELECT MAX(seq) AS n FROM pull_revisions WHERE pr = ?", key.pr)
+        .one().n ?? 0;
+    const revision = {
+      seq: seq + 1,
+      issue,
+      run:
+        issue === null
+          ? null
+          : revisionRun(this.host.currentRun(issue), this.host.lastDone(issue), seenAt),
+      first_seen_at: seenAt,
+    };
+    this.sql.exec(
+      `INSERT INTO pull_revisions (pr, sha, seq, issue, run, first_seen_at) VALUES (?, ?, ?, ?, ?, ?)`,
+      key.pr,
+      key.sha,
+      revision.seq,
+      revision.issue,
+      revision.run,
+      revision.first_seen_at,
+    );
+    return revision;
+  }
+
+  private loadPull(
+    pr: number,
+  ): { issue: number | null; open: number; at: number | null } | undefined {
+    return this.sql
+      .exec<{ issue: number | null; open: number; at: number | null }>(
+        "SELECT issue, open, at FROM pulls WHERE pr = ?",
+        pr,
+      )
+      .toArray()[0];
+  }
+
+  /** その Issue の、係が知っている PR のブランチ（作り直しの `-r<n>` など、形から作れないものを含む） */
+  knownRefs(issue: number): string[] {
+    return this.sql
+      .exec<{ head_ref: string | null }>("SELECT head_ref FROM pulls WHERE issue = ?", issue)
+      .toArray()
+      .flatMap((r) => (r.head_ref === null ? [] : [r.head_ref]));
+  }
+
+  /** その Issue の開いている PR のブランチ（いちばん新しい PR。無ければ null） */
+  openPullRef(issue: number): string | null {
+    return (
+      this.sql
+        .exec<{ head_ref: string | null }>(
+          "SELECT head_ref FROM pulls WHERE issue = ? AND open = 1 ORDER BY pr DESC LIMIT 1",
+          issue,
+        )
+        .toArray()[0]?.head_ref ?? null
+    );
+  }
+
+  /** その Issue の PR（いちばん新しいもの。閉じた PR も。無ければ null） */
+  latestPull(issue: number): number | null {
+    return (
+      this.sql
+        .exec<{ pr: number }>(
+          "SELECT pr FROM pulls WHERE issue = ? ORDER BY pr DESC LIMIT 1",
+          issue,
+        )
+        .toArray()[0]?.pr ?? null
+    );
+  }
+}

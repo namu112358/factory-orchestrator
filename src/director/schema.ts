@@ -1,7 +1,14 @@
 import { SQL_USAGE_TABLE, type SqlExec } from "../d1/sql-meter.ts";
 import { initAccountRestTables } from "../dispatch/account-rest-store.ts";
+import {
+  addClaimCommentColumn,
+  addClaimSessionColumn,
+  initClaimsTable,
+} from "../dispatch/claim-store.ts";
 import { addFireColumns, initFirePortTables, initFiresTable } from "../dispatch/fire-store.ts";
+import { addLabelColumns, initLabelsTable } from "../dispatch/label-store.ts";
 import { initOwnerTables } from "../dispatch/owner-store.ts";
+import { addPullColumns, initPullTables } from "../github/pull-ledger.ts";
 import {
   addHumanEntryCommentColumn,
   addHumanEntryRemindColumns,
@@ -16,46 +23,6 @@ const FIRST_TABLES = `
       CREATE TABLE IF NOT EXISTS outbox (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
         record TEXT NOT NULL
-      );
-    `;
-
-const SECOND_TABLES = `
-      CREATE TABLE IF NOT EXISTS claims (
-        issue INTEGER NOT NULL,
-        run INTEGER NOT NULL,
-        job TEXT NOT NULL,
-        token_hash TEXT NOT NULL,
-        claimed_at INTEGER NOT NULL,
-        outcome TEXT,
-        done_at INTEGER,
-        PRIMARY KEY (issue, run)
-      );
-      CREATE TABLE IF NOT EXISTS labels (
-        issue INTEGER PRIMARY KEY,
-        seq INTEGER NOT NULL,
-        written_seq INTEGER NOT NULL DEFAULT 0,
-        written_at INTEGER,
-        lease_seq INTEGER,
-        lease_until INTEGER
-      );
-      -- PR ごとの台帳（Issue #79）。issue: ブランチから引いた Issue（引けなければ NULL）・head_sha: 頭の commit・
-      -- open: 開いているか（1・0）・at: 書き直しに使った出来事の updated_at（古い出来事では書き直さない）
-      CREATE TABLE IF NOT EXISTS pulls (
-        pr INTEGER PRIMARY KEY,
-        issue INTEGER,
-        head_sha TEXT,
-        open INTEGER NOT NULL,
-        at INTEGER
-      );
-      -- 指揮が見た PR の版（D1 の pr_revisions の seq・run・最初に見た時刻を、ここで 1 度だけ決める）
-      CREATE TABLE IF NOT EXISTS pull_revisions (
-        pr INTEGER NOT NULL,
-        sha TEXT NOT NULL,
-        seq INTEGER NOT NULL,
-        issue INTEGER,
-        run INTEGER,
-        first_seen_at INTEGER NOT NULL,
-        PRIMARY KEY (pr, sha)
       );
     `;
 
@@ -145,7 +112,9 @@ export function initDirectorSchema(sql: SqlExec): void {
   sql.exec(SQL_USAGE_TABLE);
   sql.exec(FIRST_TABLES);
   initFiresTable(sql);
-  sql.exec(SECOND_TABLES);
+  initClaimsTable(sql);
+  initLabelsTable(sql);
+  initPullTables(sql);
   initHumanEntriesTable(sql);
   initAccountRestTables(sql);
   addColumns(sql);
@@ -155,18 +124,15 @@ export function initDirectorSchema(sql: SqlExec): void {
   sql.exec(LATE_TABLES);
 }
 
-// 前からある指揮の表に、列を足す（行は壊さない）。
-// claims.session_id: 回を取ったセッションが名乗った ID（生存の知らせを、Issue と回に結ぶ）
+// 前からある指揮の表に、列を足す（行は壊さない）
 function addColumns(sql: SqlExec): void {
-  addFireColumns((table, column, type) => addColumn(sql, table, column, type));
-  addColumn(sql, "claims", "session_id", "TEXT");
-  addHumanEntryRemindColumns((table, column, type) => addColumn(sql, table, column, type));
-  // claims.comment_id: `/done` が渡した、問いを書いたコメントの番号（文は持たない。無ければ NULL）
-  addColumn(sql, "claims", "comment_id", "INTEGER");
-  addHumanEntryCommentColumn((table, column, type) => addColumn(sql, table, column, type));
-  // labels.gave_up_seq・gave_up_at: 受け手が書くのをあきらめた、いちばん新しい写しの番号と時刻（無い行は NULL）
-  addColumn(sql, "labels", "gave_up_seq", "INTEGER");
-  addColumn(sql, "labels", "gave_up_at", "INTEGER");
+  const add = (table: string, column: string, type: string) => addColumn(sql, table, column, type);
+  addFireColumns(add);
+  addClaimSessionColumn(add);
+  addHumanEntryRemindColumns(add);
+  addClaimCommentColumn(add);
+  addHumanEntryCommentColumn(add);
+  addLabelColumns(add);
   // outbox.dispatched: 「すること」を送ったか（1: 送った・0: 送らない記録・NULL: まだ決めていない。前からある行は NULL）。
   // 送るのを D1 に書くのより先に、送り待ちの量に依らず済ませる（flush）
   addColumn(sql, "outbox", "dispatched", "INTEGER");
@@ -174,8 +140,7 @@ function addColumns(sql: SqlExec): void {
   addColumn(sql, "outbox", "failures", "INTEGER");
   // まだ決めていない記録を、送り待ちの量に依らず引く（D1 に書けない間は送り待ちが溜まる）
   sql.exec("CREATE INDEX IF NOT EXISTS outbox_dispatched ON outbox (dispatched, seq)");
-  // pulls.head_ref: 直しの回の /claim に、今ある PR のブランチを返す（無い行は NULL）
-  addColumn(sql, "pulls", "head_ref", "TEXT");
+  addPullColumns(add);
 }
 
 function addColumn(sql: SqlExec, table: string, column: string, type: string): void {
