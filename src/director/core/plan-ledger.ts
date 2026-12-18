@@ -52,6 +52,7 @@ export function applyPlan(
     waits: ledger.waits.map((w) => ({ ...w })),
     heads: ledger.heads.map((h) => ({ ...h })),
     closedAt: ledger.closedAt,
+    ...(ledger.updateRequested === undefined ? {} : { updateRequested: ledger.updateRequested }),
   };
   for (const a of actions) applyAction(next, a, now, owner);
   return next;
@@ -79,17 +80,9 @@ function applyAction(next: Draft, a: PlanAction, now: number, owner: string | nu
       });
       break;
     }
-    case "end-run": {
-      const r = next.runs.find((x) => x.run === a.run);
-      if (r && r.end === null) {
-        r.end = a.end;
-        r.endedAt = a.at;
-      }
-      break;
-    }
+    case "end-run":
     case "bind-pr": {
-      const r = next.runs.find((x) => x.run === a.run);
-      if (r) r.madePr = a.pr;
+      applyRunAction(next, a);
       break;
     }
     case "wait":
@@ -109,6 +102,10 @@ function applyAction(next: Draft, a: PlanAction, now: number, owner: string | nu
       next.closedAt = now;
       break;
     }
+    case "update-branch": {
+      next.updateRequested = { pr: a.pr, sha: a.sha, at: now };
+      break;
+    }
     case "field":
     case "labels":
     case "ready":
@@ -116,6 +113,19 @@ function applyAction(next: Draft, a: PlanAction, now: number, owner: string | nu
     case "stop-run": {
       break;
     }
+  }
+}
+
+function applyRunAction(
+  next: Draft,
+  a: Extract<PlanAction, { type: "end-run" | "bind-pr" }>,
+): void {
+  const r = next.runs.find((x) => x.run === a.run);
+  if (r === undefined) return;
+  if (a.type === "bind-pr") r.madePr = a.pr;
+  else if (r.end === null) {
+    r.end = a.end;
+    r.endedAt = a.at;
   }
 }
 
