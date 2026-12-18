@@ -10,7 +10,7 @@
  * 名前ごとの置き場を markdown の文書に写さず、人が GitHub の画面で値を置くときに Actions のまとめで確かめるため。
  *
  * 終わりの値: 0 は配ってよい。1 はファイルを読めない・引数が違う。
- * 2 は止める（必ず要る秘密の値がどこにも無い・Cloudflare にだけある変数があり、配ると消える）。
+ * 2 は止める（必ず要る秘密の値がどこにも無い・既定の口の URL だけがある・Cloudflare にだけある変数があり、配ると消える）。
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -27,6 +27,7 @@ import {
   type WorkerBinding,
 } from "../src/repository/core/env-names.ts";
 import {
+  DEFAULT_PORT_TOKEN,
   DEPLOY_SET_VARS,
   PORTS_BY_LOGIN,
   SECRET_PREFIX,
@@ -147,6 +148,19 @@ export function placeList(bindings: readonly WorkerBinding[], given: GivenNames)
   ].join("\n");
 }
 
+/**
+ * 既定の口の URL を GitHub の環境に置いたのに、トークンが GitHub の環境にも Cloudflare にも無いか。URL だけでは口にならず、
+ * 登録の無い人の Issue が黙って起動しなくなる。トークンだけのほうは、設定を作る段（render-wrangler-config.ts）が止める
+ */
+const defaultPortProblems = (bindings: readonly WorkerBinding[], given: GivenNames): string[] =>
+  [...given.fromSecrets, ...given.fromVariables].includes("ROUTINE_FIRE_URL") &&
+  !given.secrets.includes(DEFAULT_PORT_TOKEN) &&
+  !bindings.some((b) => b.name === DEFAULT_PORT_TOKEN && b.type === "secret_text")
+    ? [
+        `${VAR_PREFIX}ROUTINE_FIRE_URL を置いたが、${DEFAULT_PORT_TOKEN} が GitHub の環境にも Cloudflare にも無い（止める）。既定の口を使うなら ${SECRET_PREFIX}${DEFAULT_PORT_TOKEN} を環境の Secrets に置く。使わないなら ${VAR_PREFIX}ROUTINE_FIRE_URL を消す`,
+      ]
+    : [];
+
 const parse = (text: string): unknown => {
   try {
     return JSON.parse(text);
@@ -169,6 +183,8 @@ export function checkValues(bindingsText: string, namesText: string): CheckResul
     lines.push(
       `必ず要る秘密の値で、GitHub の環境にも Cloudflare にも無いもの（止める）: ${join(r.missingRequired)}。WORKER_SECRET_<名前> として環境の Secrets に置く`,
     );
+  const defaultPort = defaultPortProblems(bindings, provided);
+  lines.push(...defaultPort);
   if (r.secretsBlockingVars.length > 0)
     lines.push(
       `GitHub から変数として配る名前が、Cloudflare に秘密の値として残っている（同じ名前は配れないので止める）: ${join(r.secretsBlockingVars)}。Cloudflare の秘密の値を消してから配る（npx wrangler secret delete <名前>。ダッシュボードの Worker の Settings → Variables and Secrets でも消せる）`,
@@ -187,10 +203,9 @@ export function checkValues(bindingsText: string, namesText: string): CheckResul
     lines.push(
       `表に無い秘密の値（もう読まない。配りでは消えないので、要らなければ Cloudflare で消す）: ${join(r.unknownSecrets)}`,
     );
-  const stop =
-    r.missingRequired.length > 0 ||
-    r.cloudflareOnlyVars.length > 0 ||
-    r.secretsBlockingVars.length > 0;
+  const stop = [defaultPort, r.missingRequired, r.cloudflareOnlyVars, r.secretsBlockingVars].some(
+    (list) => list.length > 0,
+  );
   if (!stop && r.cloudflareOnlySecrets.length === 0)
     lines.push("置き場: GitHub の環境だけ（Cloudflare にだけある値は無い）");
   return { code: stop ? 2 : 0, report: lines.join("\n") };

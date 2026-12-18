@@ -187,8 +187,8 @@ describe("checkPlacement（Worker の今の名前と、GitHub の環境から配
     assert.deepEqual(r.unknownSecrets, []);
   });
 
-  it("必ず要る秘密の値は、wrangler.jsonc の secrets.required と同じ 6 つ", () => {
-    assert.equal(secretRequired.length, 6);
+  it("必ず要る秘密の値は、wrangler.jsonc の secrets.required と同じ 5 つ", () => {
+    assert.equal(secretRequired.length, 5);
     assert.deepEqual([...secretRequired].sort(), [...requiredNames].sort());
   });
 });
@@ -266,7 +266,7 @@ describe("表とほかの所の突き合わせ", () => {
       .map((r) => r.name)
       .sort();
     assert.deepEqual(table, wrangler);
-    assert.equal(wrangler.length, 6);
+    assert.equal(wrangler.length, 5);
   });
 
   it("src/ の .ts で読む名前（env.X・vars.X・[名前] の形。大文字と _）が、バインディングと古い名前を除いて、すべて表にある", () => {

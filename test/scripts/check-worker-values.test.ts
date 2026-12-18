@@ -26,7 +26,7 @@ describe("checkValues", () => {
   it("全部 GitHub から配るなら 0。置き場が GitHub だけと出す", () => {
     const r = checkValues(bindings([]), names(["DIRECTOR_MODE", "GIT_SHA"], required));
     assert.equal(r.code, 0);
-    assert.match(r.report, /変数 2 個・秘密の値 6 個/u);
+    assert.match(r.report, /変数 2 個・秘密の値 5 個/u);
     assert.match(r.report, /置き場: GitHub の環境だけ/u);
   });
 
@@ -51,6 +51,39 @@ describe("checkValues", () => {
     const r = checkValues(bindings([]), names([], []));
     assert.equal(r.code, 2);
     assert.match(r.report, /GitHub の環境にも Cloudflare にも無いもの（止める）: .*SIGNAL_KEY/u);
+  });
+
+  it("既定の口の URL を置いたのに、トークンが GitHub にも Cloudflare にも無ければ 2（URL が無ければ見ない）", () => {
+    const given = (secrets: readonly string[], fromSecrets: readonly string[]): string =>
+      JSON.stringify({
+        vars: ["ROUTINE_FIRE_URL"],
+        secrets,
+        fromSecrets,
+        fromVariables: [],
+        requiredVars: [],
+      });
+    const lacks = checkValues(bindings([]), given(required, ["ROUTINE_FIRE_URL"]));
+    assert.equal(lacks.code, 2);
+    assert.match(lacks.report, /WORKER_VAR_ROUTINE_FIRE_URL を置いたが、ROUTINE_FIRE_TOKEN が/u);
+
+    const withToken = [...required, "ROUTINE_FIRE_TOKEN"];
+    assert.equal(checkValues(bindings([]), given(withToken, ["ROUTINE_FIRE_URL"])).code, 0);
+    // 移す間は、Cloudflare に秘密の値で残っていれば足りる（変数で置いたものは数えない）
+    const onCloudflare = (type: string): string =>
+      bindings([
+        ["plain_text", "ROUTINE_FIRE_URL"],
+        [type, "ROUTINE_FIRE_TOKEN"],
+      ]);
+    assert.equal(
+      checkValues(onCloudflare("secret_text"), given(required, ["ROUTINE_FIRE_URL"])).code,
+      0,
+    );
+    assert.equal(
+      checkValues(onCloudflare("plain_text"), given(required, ["ROUTINE_FIRE_URL"])).code,
+      2,
+    );
+    // URL を置いていない（空で配る）なら、既定の口は無いだけで、止めない
+    assert.equal(checkValues(bindings([]), given(required, [])).code, 0);
   });
 
   it("Cloudflare にだけある秘密の値は止めずに出す。人ごとの名前は前置きだけ", () => {
@@ -217,7 +250,6 @@ describe("placeList（まとめに出す置き場の一覧）", () => {
         D1_DATABASE_NAME: "example-db",
         D1_DATABASE_ID: "12345678-90ab-cdef-1234-567890abcdef",
         QUEUE_PREFIX: "example-worker",
-        WORKER_VAR_ROUTINE_FIRE_URL: "https://routine.example.test/fire",
         WORKER_VAR_WORKER_PUBLIC_URL: "https://worker.example.test",
         WORKER_SECRET_SIGNAL_KEY: "signal-secret-value",
         ROUTINE_FIRE_PORTS_BY_LOGIN: JSON.stringify({ "octo-user": [] }),

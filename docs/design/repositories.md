@@ -103,7 +103,7 @@ Worker ごとに GitHub の環境（Environment）を 1 つ作り、そこに値
 | `D1_DATABASE_NAME`・`D1_DATABASE_ID` | 同じアカウントの 1 つめの Worker と同じ          | D1 は共有する（別のアカウントに置くときは、そのアカウントの D1）                                                                                                                                         |
 | `WORKER_VAR_GITHUB_REPOSITORY`       | `example-owner/second-repo`                      | このリポジトリ。D1 の `repository` の列に入る                                                                                                                                                            |
 | `WORKER_VAR_WORKER_PUBLIC_URL`       | `https://factory-second-app.example.workers.dev` | この Worker の URL                                                                                                                                                                                       |
-| `WORKER_VAR_ROUTINE_FIRE_URL`        | このリポジトリの Routine の起動の URL            | 起動する Routine                                                                                                                                                                                         |
+| `WORKER_VAR_ROUTINE_FIRE_URL`        | このリポジトリの Routine の起動の URL            | 既定の口の Routine（使うときだけ。`WORKER_SECRET_ROUTINE_FIRE_TOKEN` と 2 つで 1 組）                                                                                                                    |
 
 ほかの配りの値（API トークン・アカウント）と、置き場の規則は [deploy.md](../runbooks/deploy.md) の「置き場」にあります。
 
@@ -117,7 +117,7 @@ npx wrangler queues create factory-second-app-slack
 
 ### 秘密の値
 
-秘密の値は Worker ごとです。`secrets.required` の 6 つ（`GITHUB_WEBHOOK_SECRET`・`SIGNAL_KEY`・`STATE_READ_KEY`・`ROUTINE_FIRE_TOKEN`・`ROUTINE_CLAIM_KEY`・`GITHUB_WRITE_TOKEN`）と、使う任意の値（`GITHUB_READ_TOKEN`・`OTLP_KEY`・Slack の値など）を、その Worker の環境の Secrets に `WORKER_SECRET_<名前>` で置きます。人ごとの起動の口だけは、名前にログイン名が入るので、`ROUTINE_FIRE_PORTS_BY_LOGIN` にまとめて置きます（[routines.md](routines.md) の「口を登録する手順」）。配りが入れます。鍵は、1 つめのリポジトリと別の値にします（片方が漏れても、もう片方に届かない）。
+秘密の値は Worker ごとです。`secrets.required` の 5 つ（`GITHUB_WEBHOOK_SECRET`・`SIGNAL_KEY`・`STATE_READ_KEY`・`ROUTINE_CLAIM_KEY`・`GITHUB_WRITE_TOKEN`）と、使う任意の値（`GITHUB_READ_TOKEN`・`OTLP_KEY`・既定の口の `ROUTINE_FIRE_TOKEN`・Slack の値など）を、その Worker の環境の Secrets に `WORKER_SECRET_<名前>` で置きます。人ごとの起動の口だけは、名前にログイン名が入るので、`ROUTINE_FIRE_PORTS_BY_LOGIN` にまとめて置きます（[routines.md](routines.md) の「口を登録する手順」）。配りが入れます。鍵は、1 つめのリポジトリと別の値にします（片方が漏れても、もう片方に届かない）。
 
 GitHub のトークンは、そのリポジトリだけに権限のあるものにします。
 
