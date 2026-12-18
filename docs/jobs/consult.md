@@ -1,6 +1,6 @@
 # 人と相談する（人の番の Issue）
 
-係の回の仕事ではありません（`/claim`・`/done` を呼びません。`job` が `consult` になることはありません）。人が自分で開いたセッションに、Slack の DM の「相談の文を出す」で出た文を貼ったときの手順です。相手は、その Issue の答えを決める人です。
+係の回の仕事ではありません（`/claim`・`/done` を呼びません）。人が自分で開いたセッションに、Slack の DM の「相談の文を出す」で出た文を貼ったときの手順です。相手は、その Issue の答えを決める人です。
 
 ## 手順
 
@@ -16,10 +16,8 @@
 - 秘密の値は書かない。
 - コメントを書いた後に、`needs:answer` を外す（外すと、係が続きを起動します）。人が「まだ続けない」と言ったら、外さない。
 
-```bash
-gh api -X POST "repos/{owner}/{repo}/issues/$ISSUE/comments" -F "body=@/tmp/answer.md"
-gh api -X DELETE "repos/{owner}/{repo}/issues/$ISSUE/labels/needs:answer"
-```
+- コメントを書く: `gh api -X POST "repos/{owner}/{repo}/issues/$ISSUE/comments" -F "body=@/tmp/answer.md"`
+- ラベルを外す: `gh api -X DELETE "repos/{owner}/{repo}/issues/$ISSUE/labels/needs:answer"`
 
 ## しないこと
 
