@@ -80,9 +80,10 @@ describe("Approve 待ちの Slack の知らせ", () => {
     const input = { repository: REPO, issue: 2, title: "二", reason: "approval", pr: 40 } as const;
     assert.equal(dmText(input).split("\n")[1], APPROVAL_DM_LINE);
     assert.ok(JSON.stringify(dmBlocks(input)).includes(`https://github.com/${REPO}/pull/40`));
-    const [section] = dmBlocks(input);
-    assert.ok(section.type === "section");
-    assert.equal(section.text.text.split("\n")[0], `<https://github.com/${REPO}/issues/2|#2> 二`);
+    const [head, reason] = dmBlocks(input);
+    assert.ok(head.type === "section" && reason.type === "context");
+    assert.equal(head.text.text, `*<https://github.com/${REPO}/issues/2|#2> 二*`);
+    assert.equal(reason.elements[0].text, APPROVAL_DM_LINE);
     assert.equal(dmText(input).split("\n")[0], "#2 二");
     assert.ok(isSlackNotice({ kind: "dm", id: "x", issue: 2, reason: "approval", pr: 40 }));
   });
