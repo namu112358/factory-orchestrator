@@ -84,7 +84,6 @@ const continuePayload = () =>
   oldPress("factory-continue", { issue: 7, entry: "entry-7", wait: "help" });
 const answerPayload = () =>
   oldPress("factory-answer", { issue: 7, entry: "entry-7", comment: 9001 });
-const payload = continuePayload;
 
 /** 前に開いた「答える」の入力欄の送り */
 const oldSubmission = () =>
@@ -150,7 +149,7 @@ describe("受け口 POST /slack の署名", () => {
   it("SLACK_SIGNING_SECRET が無ければ、入り口（src/index.ts）で 401 になり、何も積まない", async () => {
     const ctx = createExecutionContext();
     const response = await worker.fetch(
-      (await slackRequest(form(payload()))) as Request<unknown, IncomingRequestCfProperties>,
+      (await slackRequest(form(continuePayload()))) as Request<unknown, IncomingRequestCfProperties>,
       env,
       ctx,
     );
@@ -161,10 +160,10 @@ describe("受け口 POST /slack の署名", () => {
   it("署名が合わない・時刻が 5 分より離れている・署名のヘッダが無い要求は 401。GitHub も Slack も呼ばない", async () => {
     const world = new World();
     const cases = [
-      await slackRequest(form(payload()), { secret: "other-secret" }),
-      await slackRequest(form(payload()), { timestamp: NOW / 1000 - 301 }),
-      await slackRequest(form(payload()), { timestamp: NOW / 1000 + 301 }),
-      new Request("https://worker.example/slack", { method: "POST", body: form(payload()) }),
+      await slackRequest(form(continuePayload()), { secret: "other-secret" }),
+      await slackRequest(form(continuePayload()), { timestamp: NOW / 1000 - 301 }),
+      await slackRequest(form(continuePayload()), { timestamp: NOW / 1000 + 301 }),
+      new Request("https://worker.example/slack", { method: "POST", body: form(continuePayload()) }),
     ];
     for (const request of cases) {
       const sent: unknown[] = [];
@@ -178,7 +177,7 @@ describe("受け口 POST /slack の署名", () => {
     }
     const sent: unknown[] = [];
     const none = await handleSlackRequest(
-      await slackRequest(form(payload())),
+      await slackRequest(form(continuePayload())),
       slackEnv({ SLACK_SIGNING_SECRET: "" }, sent),
       { fetch: world.fetch, now: () => NOW, reject: rejectJson },
     );
