@@ -8,6 +8,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MAX_FORWARD_ATTEMPTS } from "../../src/d1/core/retry.ts";
+import { promiseOf } from "../../src/flow/core/promise.ts";
 import worker from "../../src/index.ts";
 import { forwardPending } from "../../src/ingest/forward.ts";
 import { NET_LIMIT } from "../../src/reconcile/core/reconcile.ts";
@@ -45,11 +46,12 @@ const issueRow = (n: number, labels: string[] = []): Row => ({
 /** 一覧のページごとの答えを返す偽の GitHub。外へは出ない。呼ばれた URL（パスと問い）を残す */
 function pagedGithub(page: (n: number) => Response | Promise<Response>) {
   const calls: string[] = [];
-  const fetcher = (async (input: RequestInfo | URL) => {
-    const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
-    calls.push(`${url.pathname}${url.search}`);
-    return page(Number(url.searchParams.get("page") ?? 1));
-  }) as typeof fetch;
+  const fetcher = ((input: RequestInfo | URL) =>
+    promiseOf(() => {
+      const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
+      calls.push(`${url.pathname}${url.search}`);
+      return page(Number(url.searchParams.get("page") ?? 1));
+    })) as typeof fetch;
   return { fetcher, calls };
 }
 
@@ -294,10 +296,11 @@ async function reviewRow(
 function sweepSpy(f: Factory) {
   const swept: number[][] = [];
   const director = {
-    planSweep: async (issues: readonly number[]) => {
-      swept.push([...issues]);
-      return issues.length;
-    },
+    planSweep: (issues: readonly number[]) =>
+      promiseOf(() => {
+        swept.push([...issues]);
+        return issues.length;
+      }),
   };
   const workerEnv = {
     ...f.workerEnv(),

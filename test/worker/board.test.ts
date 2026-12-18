@@ -85,7 +85,7 @@ describe("GET /board", () => {
 });
 
 /** 指揮の台帳の、この時間帯の読みの回数 */
-async function planReads(f: Factory): Promise<number[]> {
+function planReads(f: Factory): Promise<number[]> {
   return runInDurableObject(f.stub, (_instance, state) =>
     state.storage.sql
       .exec<{ calls: number }>(

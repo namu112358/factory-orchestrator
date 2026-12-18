@@ -21,7 +21,12 @@ const GO = ["status:ready", "implement:auto"];
 
 function capture(f: Factory) {
   const sent: unknown[] = [];
-  const queue = { send: async (body: unknown) => void sent.push(body) } as unknown as Queue;
+  const queue = {
+    send: (body: unknown) => {
+      sent.push(body);
+      return Promise.resolve();
+    },
+  } as unknown as Queue;
   return { sent, env: { ...f.workerEnv(), SLACK_QUEUE: queue } as Env };
 }
 

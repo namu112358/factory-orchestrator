@@ -8,7 +8,6 @@ import {
   hourOf,
 } from "../d1/core/d1-pace.ts";
 import { D1_DEAD_AFTER, isPermanentD1Error } from "../d1/core/retry.ts";
-import type { RunEndKind } from "../d1/core/runs.ts";
 import { usageDay, usageView, type OpRows, type UsageView } from "../d1/core/sql-usage.ts";
 import {
   isFineRecord,
@@ -50,7 +49,6 @@ import {
   portSpent,
   restingPorts,
 } from "../dispatch/core/ports.ts";
-import type { PreReview } from "../dispatch/core/prereview.ts";
 import {
   fireWaitedTooLong,
   outcomeFits,
@@ -76,27 +74,12 @@ import {
   type OwnerRecord,
   type People,
 } from "../flow/core/person.ts";
+import { promiseOf } from "../flow/core/promise.ts";
 import { HUMAN_REMIND_MS } from "../flow/core/rules.ts";
-import type {
-  Action,
-  DoneOutcome,
-  HumanReason,
-  Job,
-  Turn,
-  TurnEvent,
-  Work,
-} from "../flow/core/types.ts";
+import type { Action, DoneOutcome, HumanReason, Job, TurnEvent } from "../flow/core/types.ts";
 import { permissionFresh } from "../github/core/github.ts";
 import { readsCheck } from "../github/core/observe.ts";
-import {
-  revisionOf,
-  revisionRun,
-  type CheckFact,
-  type PrFact,
-  type PullFact,
-  type ReviewFact,
-  type RunDone,
-} from "../github/core/pulls.ts";
+import { revisionOf, revisionRun, type PrFact, type RunDone } from "../github/core/pulls.ts";
 import { READ_TIMEOUT_MS, type ReadEnv, type WriterAnswer } from "../github/observe.ts";
 import type { RunStatus } from "../github/reader.ts";
 import { fetchWriter } from "../github/writer.ts";
@@ -132,7 +115,9 @@ import {
   type FireResult,
   type RecordStatement,
 } from "./contract.ts";
-import { PlanEngine, type PlanReviewRecord, type PlanView, type RunEndRecord } from "./plan.ts";
+import { PlanEngine, type PlanView } from "./plan.ts";
+import { errorMessage, type OutboxRecord } from "./records.ts";
+import { recordStatements } from "./statements.ts";
 
 /** 記録を D1 に書けなかったとき・アラームの処理が失敗したときに、次のアラームを掛ける間 */
 export const RETRY_MS = 60_000;
@@ -218,14 +203,6 @@ export type ReceiveResult = { duplicate: boolean; accepted: boolean };
 
 /** 送り待ちの「すること」を送る 1 区切りの行の数（キューの sendBatch は 1 回に 100 件まで） */
 const DISPATCH_CHUNK = 50;
-
-/** director_actions に入れない「すること」（type の CHECK に無い） */
-const UNRECORDED_ACTIONS: ReadonlySet<Action["type"]> = new Set([
-  "status",
-  "comment",
-  "update-branch",
-]);
-
 /** 起動の手が空いた時間。この間に同じ依頼が来たら、後で受け直す（同じ依頼で `/fire` を 2 回呼ばない） */
 export const FIRE_LEASE_MS = 2 * 60_000;
 
@@ -271,180 +248,6 @@ export type ClaimResult =
 export type FinishResult =
   | { ok: true; outcome: DoneOutcome }
   | { ok: false; reason: "unauthorized" | "stale" | "conflict" | "mismatch" };
-
-/** 番の移り・することを D1 に書くまで、指揮の中に溜めておく記録 */
-type OutboxRecord =
-  /** 受け口が D1 に書けなかった記録（文をそのまま後で書く） */
-  | { kind: "d1"; statements: RecordStatement[]; at: number }
-  /** D1 の plan_shadow に engine = plan で書く */
-  | PlanReviewRecord
-  /** plan の回の終わり（期限切れ・起動の失敗・止めた。D1 の runs だけに書く） */
-  | RunEndRecord
-  | {
-      kind: "transition";
-      id: string;
-      issue: number;
-      from: Turn;
-      to: Turn;
-      reason: string;
-      run: number;
-      deliveryId: string | null;
-      at: number;
-      /** 指揮が処理した時刻（指揮の時計）。at は出来事の時刻なので、処理した順と食い違うことがある */
-      processedAt?: number;
-      /** 移った後の次の仕事（無い古い記録は implement として扱う） */
-      work?: Work;
-    }
-  | {
-      kind: "action";
-      id: string;
-      action: Action;
-      reason: string;
-      deliveryId: string | null;
-      at: number;
-      processedAt?: number;
-      /** 判定した時に影だったか（無い古い記録は影として扱い、送らない） */
-      shadow?: boolean;
-      /** 起動の依頼の回の持ち主（分からない・起動でなければ無い） */
-      owner?: string | null;
-    }
-  | {
-      kind: "fire";
-      issue: number;
-      run: number;
-      job: Job;
-      status: "fired" | "failed";
-      sessionId: string | null;
-      failures: number;
-      at: number;
-      /** 起動したときの、/fire を呼んだ時刻（D1 の runs.fired_at。無い古い記録は at） */
-      firedAt?: number;
-      /** false: 起動の失敗の数を runs に書かない（あきらめたが、その回をもう待っていなかった。無ければ書く） */
-      countFailures?: boolean;
-    }
-  | {
-      /**
-       * `/fire` を 1 回呼んだ（やり直しも 1 回ずつ）。呼ぶ前に result を null で書き、結果を受けたら同じ id の行に書く。
-       * 結果が届かなかった（受け手が落ちた）試みは、null のまま残る。
-       * at は、呼ぶ前は始めてよいと決めた時刻、結果を受けたら受け手が /fire を呼んだ時刻（D1 の called_at を書き直す。
-       * runs.fired_at と queries/rebuild-runs.sql の fired_at が同じ値になるように）
-       */
-      kind: "fire-attempt";
-      id: string;
-      issue: number;
-      run: number;
-      job: Job;
-      result: "fired" | "rate-limited" | "error" | "fatal" | "dropped-shadow" | null;
-      httpStatus: number | null;
-      retryAfterSeconds: number | null;
-      sessionId: string | null;
-      at: number;
-      /** 呼んだ起動の口の名前（無い古い記録・口が決まらなかった試みは無い） */
-      port?: string | null;
-      /** 呼ばずに決めた結果の理由（no-routine: 回の持ち主の口も既定の口も無い） */
-      detail?: "no-routine";
-      /**
-       * 答えの上限に関わるヘッダー（許可リストに合ったものの JSON）・残りの回数・上限が戻る時刻（ミリ秒）。
-       * 応答を受けなかった試み・無い古い記録は無い（D1 は NULL）
-       */
-      rateLimitHeaders?: string | null;
-      rateLimitRemaining?: number | null;
-      rateLimitResetAt?: number | null;
-    }
-  | {
-      /** `/claim` を受けた（取れなかった呼び出しも残す） */
-      kind: "claim";
-      id: string;
-      issue: number;
-      run: number;
-      job: Job | null;
-      claimed: boolean;
-      /** 呼んだセッションが名乗った ID（無ければ null） */
-      sessionId?: string | null;
-      at: number;
-    }
-  | {
-      /** 合言葉が合った `/done` を受けた */
-      kind: "done";
-      id: string;
-      issue: number;
-      run: number;
-      outcome: DoneOutcome;
-      result: "accepted" | "duplicate" | "stale" | "conflict" | "mismatch";
-      /** push の前のレビューの結果（形の合う項目だけ。無ければ持たない） */
-      prereview?: PreReview;
-      at: number;
-    }
-  | {
-      /** PR の今の姿（D1 の pull_requests。updated_at が新しいときだけ書き直す） */
-      kind: "pull";
-      fact: PullFact;
-    }
-  | {
-      /** PR の版（D1 の pr_revisions。差分の大きさは、分かったときに埋める） */
-      kind: "revision";
-      pr: number;
-      sha: string;
-      seq: number;
-      issue: number | null;
-      run: number | null;
-      additions: number | null;
-      deletions: number | null;
-      changedFiles: number | null;
-      firstSeenAt: number;
-    }
-  | {
-      /** 終わったチェック（D1 の check_results。足すだけ） */
-      kind: "check";
-      fact: CheckFact;
-    }
-  | {
-      /** 出したレビュー（D1 の reviews。足すだけ） */
-      kind: "review";
-      fact: ReviewFact;
-    }
-  | {
-      /**
-       * 影の間に人の番に入った Issue の、送らなかった知らせ（D1 の slack_notices に skipped で残す）。
-       * live のときは積まない（知らせは human_entries から送り、結果はキューの受け手が残す）
-       */
-      kind: "notice";
-      id: string;
-      issue: number;
-      reason: HumanReason;
-      at: number;
-    }
-  | {
-      /**
-       * 影の間に、持ち主の口のアカウントがどれも休みになった、送らなかった知らせ（D1 の slack_notices に
-       * kind rest・issue NULL・skipped で残す）。live のときは積まない（知らせは rest_notices から送り、結果はキューの受け手が残す）
-       */
-      kind: "rest-notice";
-      id: string;
-      at: number;
-    }
-  | {
-      /**
-       * Approve 待ちに入った（D1 の approval_waits に 1 行を作る）。from: 入る前の番（outside か、期限切れの人の番から戻した human）。
-       * at は出来事の時刻（期限は持たないので、待ち時間は出来事の時刻どうしで数える）
-       */
-      kind: "approval-enter";
-      id: string;
-      issue: number;
-      pr: number | null;
-      sha: string | null;
-      from: Turn;
-      reason: string;
-      at: number;
-    }
-  | {
-      /** Approve 待ちを出た（D1 の approval_waits の同じ行に、出た時刻・理由・出た先の番を書く） */
-      kind: "approval-leave";
-      id: string;
-      to: Turn;
-      reason: string;
-      at: number;
-    };
 
 type FireRow = {
   status: "pending" | "fired" | "failed";
@@ -858,30 +661,32 @@ export class Director extends DurableObject<Env> {
   }
 
   /** `GET /state` の `d1`。数は、聞かれたときだけ数える */
-  async d1Status(): Promise<D1Status> {
-    const row = this.d1Row();
-    const now = this.now();
-    const counts = this.outboxCounts();
-    const written = this.d1Written(now);
-    const rowsPerHour = this.d1RowsPerHour();
-    return {
-      failing: row?.failing === 1,
-      since: row?.since ?? null,
-      error: row?.error ?? null,
-      ...counts,
-      dead: this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM outbox_dead").one().n,
-      writtenThisHour: written.rows,
-      rowsPerHour,
-      drainEndsAt: d1DrainEndsAt({
-        pending: counts.pending,
-        written: written.rows,
-        records: written.records,
-        limit: rowsPerHour,
-        now,
-      }),
-      outboxLimit: directorThrottleOf(this.env).outboxLimit,
-      dropped: this.dropsOf(usageDay(now)),
-    };
+  d1Status(): Promise<D1Status> {
+    return promiseOf(() => {
+      const row = this.d1Row();
+      const now = this.now();
+      const counts = this.outboxCounts();
+      const written = this.d1Written(now);
+      const rowsPerHour = this.d1RowsPerHour();
+      return {
+        failing: row?.failing === 1,
+        since: row?.since ?? null,
+        error: row?.error ?? null,
+        ...counts,
+        dead: this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM outbox_dead").one().n,
+        writtenThisHour: written.rows,
+        rowsPerHour,
+        drainEndsAt: d1DrainEndsAt({
+          pending: counts.pending,
+          written: written.rows,
+          records: written.records,
+          limit: rowsPerHour,
+          now,
+        }),
+        outboxLimit: directorThrottleOf(this.env).outboxLimit,
+        dropped: this.dropsOf(usageDay(now)),
+      };
+    });
   }
 
   /**
@@ -921,48 +726,50 @@ export class Director extends DurableObject<Env> {
    * Issue ごとの見直しの答えの控え（`GET /state` が返す）。番号の小さい順。
    * labelGaveUp: ラベルの写しの受け手が書くのをあきらめ、まだ後の写しで書き直していない写し（無ければ null）
    */
-  async planSnapshot(): Promise<
-    (PlanView & { labelGaveUp: { seq: number; at: number } | null })[]
-  > {
-    const gaveUp = new Map(
-      this.sql
-        .exec<{ issue: number; gave_up_seq: number; gave_up_at: number }>(
-          `SELECT issue, gave_up_seq, gave_up_at FROM labels
-           WHERE gave_up_seq IS NOT NULL AND gave_up_at IS NOT NULL AND gave_up_seq > written_seq`,
-        )
-        .toArray()
-        .map((r) => [r.issue, { seq: r.gave_up_seq, at: r.gave_up_at }] as const),
-    );
-    return this.planner.views().map((v) => ({ ...v, labelGaveUp: gaveUp.get(v.issue) ?? null }));
+  planSnapshot(): Promise<(PlanView & { labelGaveUp: { seq: number; at: number } | null })[]> {
+    return promiseOf(() => {
+      const gaveUp = new Map(
+        this.sql
+          .exec<{ issue: number; gave_up_seq: number; gave_up_at: number }>(
+            `SELECT issue, gave_up_seq, gave_up_at FROM labels
+             WHERE gave_up_seq IS NOT NULL AND gave_up_at IS NOT NULL AND gave_up_seq > written_seq`,
+          )
+          .toArray()
+          .map((r) => [r.issue, { seq: r.gave_up_seq, at: r.gave_up_at }] as const),
+      );
+      return this.planner.views().map((v) => ({ ...v, labelGaveUp: gaveUp.get(v.issue) ?? null }));
+    });
   }
 
   /**
    * `GET /board` に要る値。持ち主は、待ちは今の持ち主・ほかは回の持ち主（枠の数えと同じ選び方）
    */
-  async boardSnapshot(): Promise<BoardSnapshot> {
-    const now = this.now();
-    const limits = limitsOf(this.env);
-    const settings = {
-      perOwner: limits.perOwner,
-      refinePerOwner: refineLimitOf(this.env),
-      total: limits.total,
-    };
-    return this.ctx.storage.transactionSync(() => ({
-      rows: this.planner.views().map((v) => ({
-        issue: v.issue,
-        phase: v.phase,
-        wait: v.wait,
-        job: v.job,
-        run: v.run,
-        turn: v.turn,
-        slot: v.slot,
-        owner: v.turn === "waiting" ? this.currentOwner(v.issue) : this.runOwner(v.issue),
-        nextAt: v.nextAt,
-        reviewedAt: v.reviewedAt,
-      })),
-      reads: this.planner.readsInHour(now),
-      limits: settings,
-    }));
+  boardSnapshot(): Promise<BoardSnapshot> {
+    return promiseOf(() => {
+      const now = this.now();
+      const limits = limitsOf(this.env);
+      const settings = {
+        perOwner: limits.perOwner,
+        refinePerOwner: refineLimitOf(this.env),
+        total: limits.total,
+      };
+      return this.ctx.storage.transactionSync(() => ({
+        rows: this.planner.views().map((v) => ({
+          issue: v.issue,
+          phase: v.phase,
+          wait: v.wait,
+          job: v.job,
+          run: v.run,
+          turn: v.turn,
+          slot: v.slot,
+          owner: v.turn === "waiting" ? this.currentOwner(v.issue) : this.runOwner(v.issue),
+          nextAt: v.nextAt,
+          reviewedAt: v.reviewedAt,
+        })),
+        reads: this.planner.readsInHour(now),
+        limits: settings,
+      }));
+    });
   }
 
   /**
@@ -977,39 +784,41 @@ export class Director extends DurableObject<Env> {
   }
 
   /** 書けない状態から戻ったときの追いつき（`GET /state` の `catchUp`） */
-  async catchUpStatus(): Promise<CatchUpView> {
-    const row = this.sql
-      .exec<{
-        cause: CatchUpCause;
-        since: number;
-        recovered_at: number;
-        ran_at: number;
-        swept: number;
-        sweep_status: RunStatus;
-        sweep_detail: string | null;
-        dropped: number | null;
-        complete: number;
-        unreadable: DeliveryReadFailure | null;
-      }>("SELECT * FROM catch_up_last WHERE id = 1")
-      .toArray()[0];
-    return {
-      pending: this.catchUpMark(),
-      last:
-        row === undefined
-          ? null
-          : {
-              cause: row.cause,
-              since: row.since,
-              recoveredAt: row.recovered_at,
-              ranAt: row.ran_at,
-              swept: row.swept,
-              sweepStatus: row.sweep_status,
-              sweepDetail: row.sweep_detail,
-              dropped: row.dropped,
-              complete: row.complete === 1,
-              unreadable: row.unreadable,
-            },
-    };
+  catchUpStatus(): Promise<CatchUpView> {
+    return promiseOf(() => {
+      const row = this.sql
+        .exec<{
+          cause: CatchUpCause;
+          since: number;
+          recovered_at: number;
+          ran_at: number;
+          swept: number;
+          sweep_status: RunStatus;
+          sweep_detail: string | null;
+          dropped: number | null;
+          complete: number;
+          unreadable: DeliveryReadFailure | null;
+        }>("SELECT * FROM catch_up_last WHERE id = 1")
+        .toArray()[0];
+      return {
+        pending: this.catchUpMark(),
+        last:
+          row === undefined
+            ? null
+            : {
+                cause: row.cause,
+                since: row.since,
+                recoveredAt: row.recovered_at,
+                ranAt: row.ran_at,
+                swept: row.swept,
+                sweepStatus: row.sweep_status,
+                sweepDetail: row.sweep_detail,
+                dropped: row.dropped,
+                complete: row.complete === 1,
+                unreadable: row.unreadable,
+              },
+      };
+    });
   }
 
   /** 追いつき待ちの印（catch_up の表。最初の 1 回だけ読む。数えに入れない本物の SQLite で読み書きする） */
@@ -1323,25 +1132,27 @@ export class Director extends DurableObject<Env> {
    * 写しは見直しで決めた今の姿との差分なので、いちばん新しい写しだけを書けばよい。
    * もっと新しい写しがある・もう書いた写しは捨てさせる。同じ Issue の別の写しを書いている間（LABEL_LEASE_MS）は、後で受け直させる。
    */
-  async beginLabel(sync: LabelSync): Promise<BeginLabel> {
-    const now = this.now();
-    return this.ctx.storage.transactionSync((): BeginLabel => {
-      const row = this.loadLabel(sync.issue);
-      if (!row || sync.seq < row.seq || sync.seq <= row.written_seq) {
-        return { go: false, reason: "stale" };
-      }
-      // 写しは今の姿との差分で、書いてよいかは見直しで決めた
-      if (row.lease_until !== null && row.lease_until > now && row.lease_seq !== sync.seq) {
-        const retryAfterSeconds = Math.max(1, Math.ceil((row.lease_until - now) / 1000));
-        return { go: false, reason: "busy", retryAfterSeconds };
-      }
-      this.sql.exec(
-        "UPDATE labels SET lease_seq = ?, lease_until = ? WHERE issue = ?",
-        sync.seq,
-        now + LABEL_LEASE_MS,
-        sync.issue,
-      );
-      return { go: true };
+  beginLabel(sync: LabelSync): Promise<BeginLabel> {
+    return promiseOf(() => {
+      const now = this.now();
+      return this.ctx.storage.transactionSync((): BeginLabel => {
+        const row = this.loadLabel(sync.issue);
+        if (!row || sync.seq < row.seq || sync.seq <= row.written_seq) {
+          return { go: false, reason: "stale" };
+        }
+        // 写しは今の姿との差分で、書いてよいかは見直しで決めた
+        if (row.lease_until !== null && row.lease_until > now && row.lease_seq !== sync.seq) {
+          const retryAfterSeconds = Math.max(1, Math.ceil((row.lease_until - now) / 1000));
+          return { go: false, reason: "busy", retryAfterSeconds };
+        }
+        this.sql.exec(
+          "UPDATE labels SET lease_seq = ?, lease_until = ? WHERE issue = ?",
+          sync.seq,
+          now + LABEL_LEASE_MS,
+          sync.issue,
+        );
+        return { go: true };
+      });
     });
   }
 
@@ -1397,85 +1208,95 @@ export class Director extends DurableObject<Env> {
    * セッションの ID から、そのセッションが今取っている回を引く（生存の知らせに Issue と回が無いとき、受け口が聞く）。
    * `/claim` で名乗った ID で、まだ終わりを受けておらず、台帳でその回がまだ動いているときだけ返す。
    */
-  async sessionRun(sessionId: string): Promise<{ issue: number; run: number } | null> {
-    return this.planner.sessionRun(sessionId);
+  sessionRun(sessionId: string): Promise<{ issue: number; run: number } | null> {
+    return promiseOf(() => this.planner.sessionRun(sessionId));
   }
 
   /**
    * Axiom へ流した数に足す（受け口は 1 回の受け取りにつき 1 回、受け手は 1 つの batch につき 1 回呼ぶ）。
    * 足す分が全部 0 なら書かない。負・整数でない値は 0 として扱う（core の axiomDelta）
    */
-  async axiomCount(delta: Partial<AxiomCounts>): Promise<void> {
-    const d = axiomDelta(delta);
-    if (Object.values(d).every((v) => v === 0)) return;
-    this.sql.exec(
-      `INSERT INTO axiom_counts (id, enqueued, sent, gave_up, too_large, enqueue_failed)
-       VALUES (1, ?, ?, ?, ?, ?)
-       ON CONFLICT (id) DO UPDATE SET
-         enqueued = enqueued + excluded.enqueued, sent = sent + excluded.sent,
-         gave_up = gave_up + excluded.gave_up, too_large = too_large + excluded.too_large,
-         enqueue_failed = enqueue_failed + excluded.enqueue_failed`,
-      d.enqueued,
-      d.sent,
-      d.gaveUp,
-      d.tooLarge,
-      d.enqueueFailed,
-    );
+  axiomCount(delta: Partial<AxiomCounts>): Promise<void> {
+    return promiseOf(() => {
+      const d = axiomDelta(delta);
+      if (Object.values(d).every((v) => v === 0)) return;
+      this.sql.exec(
+        `INSERT INTO axiom_counts (id, enqueued, sent, gave_up, too_large, enqueue_failed)
+         VALUES (1, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET
+           enqueued = enqueued + excluded.enqueued, sent = sent + excluded.sent,
+           gave_up = gave_up + excluded.gave_up, too_large = too_large + excluded.too_large,
+           enqueue_failed = enqueue_failed + excluded.enqueue_failed`,
+        d.enqueued,
+        d.sent,
+        d.gaveUp,
+        d.tooLarge,
+        d.enqueueFailed,
+      );
+    });
   }
 
   /** Axiom へ流した数（`GET /state` の axiom の元）。まだ 1 度も足していなければ全部 0 */
-  async axiomCounts(): Promise<AxiomCounts> {
-    const row = this.sql
-      .exec<{
-        enqueued: number;
-        sent: number;
-        gave_up: number;
-        too_large: number;
-        enqueue_failed: number;
-      }>("SELECT enqueued, sent, gave_up, too_large, enqueue_failed FROM axiom_counts WHERE id = 1")
-      .toArray()[0];
-    if (!row) return { ...ZERO_AXIOM_COUNTS };
-    return {
-      enqueued: row.enqueued,
-      sent: row.sent,
-      gaveUp: row.gave_up,
-      tooLarge: row.too_large,
-      enqueueFailed: row.enqueue_failed,
-    };
+  axiomCounts(): Promise<AxiomCounts> {
+    return promiseOf(() => {
+      const row = this.sql
+        .exec<{
+          enqueued: number;
+          sent: number;
+          gave_up: number;
+          too_large: number;
+          enqueue_failed: number;
+        }>(
+          "SELECT enqueued, sent, gave_up, too_large, enqueue_failed FROM axiom_counts WHERE id = 1",
+        )
+        .toArray()[0];
+      if (!row) return { ...ZERO_AXIOM_COUNTS };
+      return {
+        enqueued: row.enqueued,
+        sent: row.sent,
+        gaveUp: row.gave_up,
+        tooLarge: row.too_large,
+        enqueueFailed: row.enqueue_failed,
+      };
+    });
   }
 
   /**
    * 覚えている書き手の書き込みの権限（受け口が、GitHub に聞く前に聞く）。
    * 聞いてから PERMISSION_CACHE_MS の間（core の permissionFresh）なら true・false、覚えていない・古ければ null。
    */
-  async reviewerPermission(login: string): Promise<boolean | null> {
-    const row = this.sql
-      .exec<{ writer: number; asked_at: number }>(
-        "SELECT writer, asked_at FROM reviewer_permissions WHERE login = ?",
-        login.toLowerCase(),
-      )
-      .toArray()[0];
-    if (!row || !permissionFresh(row.asked_at, this.now())) return null;
-    return row.writer === 1;
+  reviewerPermission(login: string): Promise<boolean | null> {
+    return promiseOf(() => {
+      const row = this.sql
+        .exec<{ writer: number; asked_at: number }>(
+          "SELECT writer, asked_at FROM reviewer_permissions WHERE login = ?",
+          login.toLowerCase(),
+        )
+        .toArray()[0];
+      if (!row || !permissionFresh(row.asked_at, this.now())) return null;
+      return row.writer === 1;
+    });
   }
 
   /** GitHub に聞けた書き手の書き込みの権限を覚える（聞いた時刻は指揮の時計） */
-  async rememberPermission(login: string, writer: boolean): Promise<void> {
-    this.sql.exec(
-      `INSERT INTO reviewer_permissions (login, writer, asked_at) VALUES (?, ?, ?)
-       ON CONFLICT (login) DO UPDATE SET writer = excluded.writer, asked_at = excluded.asked_at`,
-      login.toLowerCase(),
-      writer ? 1 : 0,
-      this.now(),
-    );
+  rememberPermission(login: string, writer: boolean): Promise<void> {
+    return promiseOf(() => {
+      this.sql.exec(
+        `INSERT INTO reviewer_permissions (login, writer, asked_at) VALUES (?, ?, ?)
+         ON CONFLICT (login) DO UPDATE SET writer = excluded.writer, asked_at = excluded.asked_at`,
+        login.toLowerCase(),
+        writer ? 1 : 0,
+        this.now(),
+      );
+    });
   }
 
   /**
    * セッションが、回の持ち主として、まだ外へ送ってよいかを答える（`POST /owner`。読むだけ）。
    * ID ごとに、`/claim` で名乗った回のうち、いちばん新しく取ったものと、台帳から決める（止めた回は stale）。
    */
-  async owner(sessionIds: readonly string[]): Promise<OwnerAnswer> {
-    return this.planner.owner(sessionIds);
+  owner(sessionIds: readonly string[]): Promise<OwnerAnswer> {
+    return promiseOf(() => this.planner.owner(sessionIds));
   }
 
   /**
@@ -2085,72 +1906,78 @@ export class Director extends DurableObject<Env> {
   }
 
   /** 口ごとの、この時間の幅に呼んだ回数と、待たせている仕事（`GET /state`。待たせる判断はアカウントの残りも含める） */
-  async firePorts(): Promise<FirePortView[]> {
-    const now = this.now();
-    return firePortViews(
-      this.fireCalls(now),
-      fireBudgetOf(this.env),
-      now,
-      portAccountsOf(this.env),
-    );
+  firePorts(): Promise<FirePortView[]> {
+    return promiseOf(() => {
+      const now = this.now();
+      return firePortViews(
+        this.fireCalls(now),
+        fireBudgetOf(this.env),
+        now,
+        portAccountsOf(this.env),
+      );
+    });
   }
 
   /** アカウントごとの、この時間の幅に呼んだ回数・残り・待たせている仕事（`GET /state` の fireAccounts） */
-  async fireAccounts(): Promise<FireAccountView[]> {
-    const now = this.now();
-    return fireAccountViews(
-      this.fireCalls(now),
-      fireBudgetOf(this.env),
-      now,
-      portAccountsOf(this.env),
-    );
+  fireAccounts(): Promise<FireAccountView[]> {
+    return promiseOf(() => {
+      const now = this.now();
+      return fireAccountViews(
+        this.fireCalls(now),
+        fireBudgetOf(this.env),
+        now,
+        portAccountsOf(this.env),
+      );
+    });
   }
 
   /**
    * 上限（429）の待ち（`GET /state`）。読むだけで書かない（過ぎた覚えを消す limitedPorts とは別）。
    * ports: 過ぎた口は出さない
    */
-  async fireLimits(): Promise<{
+  fireLimits(): Promise<{
     ports: LimitedPortView[];
     waits: { issue: number; run: number; wait: FireWait }[];
     accountRests: AccountRestView[];
   }> {
-    const now = this.now();
-    const ports = this.sql
-      .exec<{ port: string; limited_until: number }>(
-        "SELECT port, limited_until FROM fire_ports WHERE limited_until > ? ORDER BY port",
-        now,
-      )
-      .toArray()
-      .map((r) => ({ port: r.port, limitedUntil: r.limited_until }));
-    const waits = this.sql
-      .exec<{ issue: number; run: number; lease_until: number | null; wait_port: string | null }>(
-        `SELECT issue, run, lease_until, wait_port FROM fires
-         WHERE status = 'pending' AND rate_limited = 1 AND lease_until > ?
-         ORDER BY issue, run`,
-        now,
-      )
-      .toArray()
-      .flatMap((r) => {
-        const wait = fireWaitOf(
-          { rateLimited: true, leaseUntil: r.lease_until, port: r.wait_port },
+    return promiseOf(() => {
+      const now = this.now();
+      const ports = this.sql
+        .exec<{ port: string; limited_until: number }>(
+          "SELECT port, limited_until FROM fire_ports WHERE limited_until > ? ORDER BY port",
           now,
-        );
-        return wait === null ? [] : [{ issue: r.issue, run: r.run, wait }];
-      });
-    // resting: 休みの終わりの前（false は、終わりを過ぎて試しているところ）
-    const accountRests = this.sql
-      .exec<{ owner: string; account: string; until: number }>(
-        "SELECT owner, account, until FROM account_rests ORDER BY owner, account",
-      )
-      .toArray()
-      .map((r) => ({
-        owner: r.owner === "" ? null : r.owner,
-        account: r.account,
-        until: r.until,
-        resting: r.until > now,
-      }));
-    return { ports, waits, accountRests };
+        )
+        .toArray()
+        .map((r) => ({ port: r.port, limitedUntil: r.limited_until }));
+      const waits = this.sql
+        .exec<{ issue: number; run: number; lease_until: number | null; wait_port: string | null }>(
+          `SELECT issue, run, lease_until, wait_port FROM fires
+           WHERE status = 'pending' AND rate_limited = 1 AND lease_until > ?
+           ORDER BY issue, run`,
+          now,
+        )
+        .toArray()
+        .flatMap((r) => {
+          const wait = fireWaitOf(
+            { rateLimited: true, leaseUntil: r.lease_until, port: r.wait_port },
+            now,
+          );
+          return wait === null ? [] : [{ issue: r.issue, run: r.run, wait }];
+        });
+      // resting: 休みの終わりの前（false は、終わりを過ぎて試しているところ）
+      const accountRests = this.sql
+        .exec<{ owner: string; account: string; until: number }>(
+          "SELECT owner, account, until FROM account_rests ORDER BY owner, account",
+        )
+        .toArray()
+        .map((r) => ({
+          owner: r.owner === "" ? null : r.owner,
+          account: r.account,
+          until: r.until,
+          resting: r.until > now,
+        }));
+      return { ports, waits, accountRests };
+    });
   }
 
   /** 口が起動の上限（429）を返した。until まで、その口の起動を待たせる（前の覚えより短くしない） */
@@ -2467,64 +2294,70 @@ export class Director extends DurableObject<Env> {
   }
 
   /** Approve 待ちの Issue（毎時のまとめが読む）。入った古い順 */
-  async approvalEntries(): Promise<ApprovalEntry[]> {
-    return this.planner.approvals();
+  approvalEntries(): Promise<ApprovalEntry[]> {
+    return promiseOf(() => this.planner.approvals());
   }
 
   /**
    * 待ちの列と枠の数字（毎時のまとめが読む）。作業中・待ち・持ち主・上限は、着手の関門と同じ数え方
    * （plan_issues の番と枠の種類・作業中の Issue は回の持ち主・待ちの Issue は今の持ち主・リファインメントの枠を分ける）
    */
-  async queueStats(): Promise<QueueStats> {
-    return this.planner.queueStats();
+  queueStats(): Promise<QueueStats> {
+    return promiseOf(() => this.planner.queueStats());
   }
 
   /**
    * 今日（UTC）の SQLite の読み書きの行と、上限に対する割合・しきい値（`GET /state` の `sqlUsage` と毎時のまとめが読む）。
    * 読むこと自体も今日の数えに入る
    */
-  async sqlUsage(): Promise<
+  sqlUsage(): Promise<
     UsageView & { alertRatio: number; byOp: Record<string, OpRows>; throttle: ThrottleView }
   > {
-    const limits = directorUsageLimitsOf(this.env);
-    const today = this.meter.today();
-    const state = this.loadThrottle();
-    const active = isThrottled(state, this.now());
-    return {
-      ...usageView(today.day, today.rowsRead, today.rowsWritten, limits),
-      alertRatio: limits.alertRatio,
-      byOp: today.ops,
-      throttle: {
-        active,
-        since: active ? (state?.since ?? null) : null,
-        ratio: directorThrottleOf(this.env).throttleRatio,
-      },
-    };
+    return promiseOf(() => {
+      const limits = directorUsageLimitsOf(this.env);
+      const today = this.meter.today();
+      const state = this.loadThrottle();
+      const active = isThrottled(state, this.now());
+      return {
+        ...usageView(today.day, today.rowsRead, today.rowsWritten, limits),
+        alertRatio: limits.alertRatio,
+        byOp: today.ops,
+        throttle: {
+          active,
+          since: active ? (state?.since ?? null) : null,
+          ratio: directorThrottleOf(this.env).throttleRatio,
+        },
+      };
+    });
   }
 
   /**
    * 人待ちの Issue のうち、知らせる理由のもの（毎時のまとめが読む）。人待ちに入った古い順。
    * 影のときも返す（まとめの受け手が、影なら送らずに記録だけ残す）
    */
-  async humanEntries(): Promise<HumanEntry[]> {
-    return this.sql
-      .exec<{ issue: number; reason: HumanReason; since: number }>(
-        `SELECT h.issue, h.reason, h.since FROM human_entries h JOIN plan_issues i ON i.issue = h.issue
-         WHERE h.reason IS NOT NULL AND i.phase = 'human-wait' ORDER BY h.since, h.issue`,
-      )
-      .toArray()
-      .map((r) => ({ issue: r.issue, reason: r.reason, since: r.since }));
+  humanEntries(): Promise<HumanEntry[]> {
+    return promiseOf(() => {
+      return this.sql
+        .exec<{ issue: number; reason: HumanReason; since: number }>(
+          `SELECT h.issue, h.reason, h.since FROM human_entries h JOIN plan_issues i ON i.issue = h.issue
+           WHERE h.reason IS NOT NULL AND i.phase = 'human-wait' ORDER BY h.since, h.issue`,
+        )
+        .toArray()
+        .map((r) => ({ issue: r.issue, reason: r.reason, since: r.since }));
+    });
   }
 
   /**
    * その入り（id）が、まだ今の人待ちの入りか（DM の受け手が送る前に聞く）。人待ちから出た・入り直した後の古い知らせは
    * 送らない。再通知の ID（`:remind` 付き）は、印を外した入りの id で確かめる
    */
-  async isHumanEntry(issue: number, id: string): Promise<boolean> {
-    const found = this.sql
-      .exec("SELECT 1 FROM human_entries WHERE issue = ? AND id = ?", issue, entryIdOf(id))
-      .toArray();
-    return found.length > 0 && this.planner.waitingNow(issue);
+  isHumanEntry(issue: number, id: string): Promise<boolean> {
+    return promiseOf(() => {
+      const found = this.sql
+        .exec("SELECT 1 FROM human_entries WHERE issue = ? AND id = ?", issue, entryIdOf(id))
+        .toArray();
+      return found.length > 0 && this.planner.waitingNow(issue);
+    });
   }
 
   /** 影でないときに、DM の知らせを送る口（中身は slack.ts の sendNotices。テストで差し替える） */
@@ -2809,7 +2642,12 @@ export class Director extends DurableObject<Env> {
   }
 
   private rowStatements(row: { record: string; dispatched: number | null }): D1PreparedStatement[] {
-    return this.statements(JSON.parse(row.record) as OutboxRecord, row.dispatched !== 1);
+    return recordStatements(
+      this.env.DB,
+      this.repository,
+      JSON.parse(row.record) as OutboxRecord,
+      row.dispatched !== 1,
+    );
   }
 
   /** `D1_WRITE_ROWS_PER_HOUR` */
@@ -3007,192 +2845,6 @@ export class Director extends DurableObject<Env> {
     }
   }
 
-  /** 記録の表の文に、回の行（runs）を書き直す文を足す */
-  private statements(record: OutboxRecord, shadow: boolean): D1PreparedStatement[] {
-    if (record.kind === "d1") {
-      return record.statements.map((s) => this.env.DB.prepare(s.sql).bind(...s.params));
-    }
-    const patch = runPatch(record);
-    const own = this.statement(record, shadow);
-    if (!patch) return own === null ? [] : [own];
-    const run = runStatement(this.env.DB, this.repository, patch);
-    return own === null ? [run] : [own, run];
-  }
-
-  private statement(record: OutboxRecord, shadow: boolean): D1PreparedStatement | null {
-    // 回の終わり（期限切れ・起動の失敗・止めた）は、runs だけに書く（runPatch）
-    if (record.kind === "run-end") return null;
-    if (record.kind === "plan-review")
-      return planReviewStatement(this.env.DB, this.repository, record);
-    // ステータス・コメント・土台の取り込みの書き込みは director_actions に入れない（type の CHECK に無い。見直しの記録の
-    // actions に残る）
-    if (record.kind === "action" && UNRECORDED_ACTIONS.has(record.action.type)) return null;
-    if (
-      record.kind === "pull" ||
-      record.kind === "revision" ||
-      record.kind === "check" ||
-      record.kind === "review"
-    ) {
-      return pullStatement(this.env.DB, this.repository, record);
-    }
-    if (record.kind === "notice") {
-      return this.env.DB.prepare(
-        `INSERT INTO slack_notices (repository, id, kind, issue, reason, result, detail, at)
-         VALUES (?, ?, 'dm', ?, ?, 'skipped', 'not-live', ?)
-         ON CONFLICT (repository, id) DO NOTHING`,
-      ).bind(this.repository, record.id, record.issue, record.reason, record.at);
-    }
-    if (record.kind === "rest-notice") {
-      return this.env.DB.prepare(
-        `INSERT INTO slack_notices (repository, id, kind, issue, reason, result, detail, at)
-         VALUES (?, ?, 'rest', NULL, NULL, 'skipped', 'not-live', ?)
-         ON CONFLICT (repository, id) DO NOTHING`,
-      ).bind(this.repository, record.id, record.at);
-    }
-    if (record.kind === "approval-enter") {
-      return this.env.DB.prepare(
-        `INSERT INTO approval_waits
-           (repository, id, issue, pr, sha, from_turn, entered_reason, entered_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO NOTHING`,
-      ).bind(
-        this.repository,
-        record.id,
-        record.issue,
-        record.pr,
-        record.sha,
-        record.from,
-        record.reason,
-        record.at,
-      );
-    }
-    if (record.kind === "approval-leave") {
-      return this.env.DB.prepare(
-        `UPDATE approval_waits SET left_at = ?, left_reason = ?, left_turn = ?
-         WHERE id = ? AND left_at IS NULL`,
-      ).bind(record.at, record.reason, record.to, record.id);
-    }
-    if (record.kind === "fire-attempt") {
-      return this.env.DB.prepare(
-        `INSERT INTO routine_fire_attempts
-           (repository, id, issue, run, job, result, http_status, retry_after_seconds, session_id,
-            called_at, port, detail, rate_limit_headers, rate_limit_remaining, rate_limit_reset_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET
-           result = excluded.result, http_status = excluded.http_status,
-           retry_after_seconds = excluded.retry_after_seconds, session_id = excluded.session_id,
-           called_at = excluded.called_at, port = COALESCE(excluded.port, routine_fire_attempts.port),
-           detail = COALESCE(excluded.detail, routine_fire_attempts.detail),
-           rate_limit_headers = COALESCE(excluded.rate_limit_headers, routine_fire_attempts.rate_limit_headers),
-           rate_limit_remaining = COALESCE(excluded.rate_limit_remaining, routine_fire_attempts.rate_limit_remaining),
-           rate_limit_reset_at = COALESCE(excluded.rate_limit_reset_at, routine_fire_attempts.rate_limit_reset_at)
-         WHERE excluded.result IS NOT NULL`,
-      ).bind(
-        this.repository,
-        record.id,
-        record.issue,
-        record.run,
-        record.job,
-        record.result,
-        record.httpStatus,
-        record.retryAfterSeconds,
-        record.sessionId,
-        record.at,
-        record.port ?? null,
-        record.detail ?? null,
-        record.rateLimitHeaders ?? null,
-        record.rateLimitRemaining ?? null,
-        record.rateLimitResetAt ?? null,
-      );
-    }
-    if (record.kind === "claim") {
-      return this.env.DB.prepare(
-        `INSERT INTO routine_claims (repository, id, issue, run, job, claimed, session_id, received_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO NOTHING`,
-      ).bind(
-        this.repository,
-        record.id,
-        record.issue,
-        record.run,
-        record.job,
-        record.claimed ? 1 : 0,
-        record.sessionId ?? null,
-        record.at,
-      );
-    }
-    if (record.kind === "done") {
-      return this.env.DB.prepare(
-        `INSERT INTO routine_dones
-           (repository, id, issue, run, outcome, result, received_at,
-            prereview_rounds, prereview_rejections, prereview_result, prereview_blocking)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO NOTHING`,
-      ).bind(
-        this.repository,
-        record.id,
-        record.issue,
-        record.run,
-        record.outcome,
-        record.result,
-        record.at,
-        record.prereview?.rounds ?? null,
-        record.prereview?.rejections ?? null,
-        record.prereview?.result ?? null,
-        record.prereview?.blocking ?? null,
-      );
-    }
-    // 起動の依頼の終わりの形は、runs だけに書く（routine_fires には書かない）
-    if (record.kind === "fire") return null;
-    if (record.kind === "transition") {
-      return this.env.DB.prepare(
-        `INSERT INTO turn_transitions
-           (repository, id, issue, from_turn, to_turn, reason, run, delivery_id, at, processed_at, work)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO NOTHING`,
-      ).bind(
-        this.repository,
-        record.id,
-        record.issue,
-        record.from,
-        record.to,
-        record.reason,
-        record.run,
-        record.deliveryId,
-        record.at,
-        record.processedAt ?? null,
-        record.work ?? "implement",
-      );
-    }
-    // 前の決まりの記録（echo・stale）が送り待ちに残っていても、書かずに捨てる
-    if (record.kind !== "action") return null;
-    const a = record.action;
-    return this.env.DB.prepare(
-      `INSERT INTO director_actions
-         (repository, id, issue, type, run, job, label_add, label_remove, pr, sha, shadow, reason,
-          delivery_id, at, processed_at, owner)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (id) DO NOTHING`,
-    ).bind(
-      this.repository,
-      record.id,
-      a.issue,
-      a.type,
-      a.type === "fire" ? a.run : null,
-      a.type === "fire" ? a.job : null,
-      a.type === "label" ? JSON.stringify(a.add) : null,
-      a.type === "label" ? JSON.stringify(a.remove) : null,
-      a.type === "ready" ? a.pr : null,
-      a.type === "ready" ? a.sha : null,
-      shadow ? 1 : 0,
-      record.reason,
-      record.deliveryId,
-      record.at,
-      record.processedAt ?? null,
-      record.owner ?? null,
-    );
-  }
-
   /**
    * アラームを、いちばん近い期限に掛け直す。期限も残った記録も無ければ外す。
    * 記録が残っているときは RETRY_MS 後より遅くしない。失敗の後は RETRY_MS 後に掛ける（期限が過ぎたままでも詰めて回さない）。
@@ -3244,7 +2896,7 @@ function newToken(): string {
     .replace(/=+$/u, "");
 }
 
-async function sha256(text: string): Promise<ArrayBuffer> {
+function sha256(text: string): Promise<ArrayBuffer> {
   return crypto.subtle.digest("SHA-256", encoder.encode(text));
 }
 
@@ -3257,290 +2909,4 @@ function fromHex(hex: string): ArrayBuffer {
   for (let i = 0; i < bytes.length; i++)
     bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
   return bytes.buffer;
-}
-
-/**
- * PR・PR の版・チェック・レビューの記録を D1 に書く文。どれも、同じ記録を 2 回書いても行は 1 つ。
- * 行はリポジトリごと。テストが、2 つのリポジトリの同じ番号を書いて確かめる
- */
-export function pullStatement(
-  db: D1Database,
-  repository: string,
-  record: Extract<OutboxRecord, { kind: "pull" | "revision" | "check" | "review" }>,
-): D1PreparedStatement {
-  if (record.kind === "pull") {
-    const f = record.fact;
-    // 今の姿は、updated_at が前より新しい（か同じ）出来事だけで書き直す。作った時刻・最初に Ready になった時刻は、早いほうを残す
-    return db
-      .prepare(
-        `INSERT INTO pull_requests
-           (repository, pr, issue, head_ref, author, opened_at, ready_at, merged_at, closed_at, merge_sha,
-            updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (repository, pr) DO UPDATE SET
-           ready_at = CASE
-             WHEN pull_requests.ready_at IS NULL THEN excluded.ready_at
-             WHEN excluded.ready_at IS NULL THEN pull_requests.ready_at
-             ELSE MIN(pull_requests.ready_at, excluded.ready_at) END,
-           issue = CASE WHEN fresh THEN COALESCE(excluded.issue, pull_requests.issue) ELSE pull_requests.issue END,
-           head_ref = CASE WHEN fresh THEN excluded.head_ref ELSE pull_requests.head_ref END,
-           author = CASE WHEN fresh THEN COALESCE(excluded.author, pull_requests.author) ELSE pull_requests.author END,
-           opened_at = CASE
-             WHEN pull_requests.opened_at IS NULL THEN excluded.opened_at
-             WHEN excluded.opened_at IS NULL THEN pull_requests.opened_at
-             ELSE MIN(pull_requests.opened_at, excluded.opened_at) END,
-           merged_at = CASE WHEN fresh THEN excluded.merged_at ELSE pull_requests.merged_at END,
-           closed_at = CASE WHEN fresh THEN excluded.closed_at ELSE pull_requests.closed_at END,
-           merge_sha = CASE WHEN fresh THEN excluded.merge_sha ELSE pull_requests.merge_sha END,
-           updated_at = CASE WHEN fresh THEN excluded.updated_at ELSE pull_requests.updated_at END`.replaceAll(
-          "fresh",
-          "(pull_requests.updated_at IS NULL OR excluded.updated_at >= pull_requests.updated_at)",
-        ),
-      )
-      .bind(
-        repository,
-        f.pr,
-        f.issue,
-        f.headRef,
-        f.author,
-        f.openedAt,
-        f.readyAt,
-        f.mergedAt,
-        f.closedAt,
-        f.mergeSha,
-        f.updatedAt,
-      );
-  }
-  if (record.kind === "revision") {
-    // seq・run・最初に見た時刻は、指揮が 1 度だけ決めたもの。差分の大きさは、分かったときに埋める（後の出来事の値で書き直す）
-    return db
-      .prepare(
-        `INSERT INTO pr_revisions
-           (repository, pr, sha, seq, issue, run, additions, deletions, changed_files, first_seen_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (repository, pr, sha) DO UPDATE SET
-           issue = COALESCE(pr_revisions.issue, excluded.issue),
-           additions = COALESCE(excluded.additions, pr_revisions.additions),
-           deletions = COALESCE(excluded.deletions, pr_revisions.deletions),
-           changed_files = COALESCE(excluded.changed_files, pr_revisions.changed_files)`,
-      )
-      .bind(
-        repository,
-        record.pr,
-        record.sha,
-        record.seq,
-        record.issue,
-        record.run,
-        record.additions,
-        record.deletions,
-        record.changedFiles,
-        record.firstSeenAt,
-      );
-  }
-  if (record.kind === "check") {
-    const f = record.fact;
-    return db
-      .prepare(
-        `INSERT INTO check_results
-           (repository, id, pr, sha, name, app_slug, conclusion, started_at, completed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO NOTHING`,
-      )
-      .bind(
-        repository,
-        f.id,
-        f.pr,
-        f.sha,
-        f.name,
-        f.appSlug,
-        f.conclusion,
-        f.startedAt,
-        f.completedAt,
-      );
-  }
-  const f = record.fact;
-  return db
-    .prepare(
-      `INSERT INTO reviews
-         (repository, id, pr, sha, reviewer, reviewer_kind, state, blocking_count, nonblocking_count,
-          parsed, submitted_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (id) DO NOTHING`,
-    )
-    .bind(
-      repository,
-      f.id,
-      f.pr,
-      f.sha,
-      f.reviewer,
-      f.reviewerKind,
-      f.state,
-      f.blocking,
-      f.nonblocking,
-      f.parsed,
-      f.submittedAt,
-    );
-}
-
-/** 回の行（D1 の runs）に書く値。無い値は書き直さない（先に書いた値を残す。fire_failures だけは後の値で書き直す） */
-export type RunPatch = {
-  issue: number;
-  run: number;
-  job?: Job | null;
-  requestedAt?: number;
-  firedAt?: number;
-  claimedAt?: number;
-  endedAt?: number;
-  endKind?: RunEndKind;
-  outcome?: DoneOutcome;
-  fireFailures?: number;
-  sessionId?: string | null;
-  /** 回の持ち主（いちばん先の起動の依頼のもの） */
-  owner?: string;
-};
-
-/**
- * 記録から、回の行に書く値を決める。回に関わらない記録は null。
- * 起動の依頼（影の間のものも）・起動の依頼の終わりの形（起動した・あきらめた）・取れた /claim・受けた /done・回の終わり
- * （期限切れ・起動の失敗・止めた。見直しが決めた run-end）。
- */
-function runPatch(record: OutboxRecord): RunPatch | null {
-  switch (record.kind) {
-    case "action": {
-      const a = record.action;
-      if (a.type !== "fire") return null;
-      return {
-        issue: a.issue,
-        run: a.run,
-        job: a.job,
-        requestedAt: record.processedAt ?? record.at,
-        ...(record.owner ? { owner: record.owner } : {}),
-      };
-    }
-    case "fire": {
-      return {
-        issue: record.issue,
-        run: record.run,
-        job: record.job,
-        ...(record.status === "fired"
-          ? { firedAt: record.firedAt ?? record.at, sessionId: record.sessionId }
-          : {}),
-        ...(record.countFailures === false ? {} : { fireFailures: record.failures }),
-      };
-    }
-    case "run-end": {
-      return { issue: record.issue, run: record.run, endedAt: record.at, endKind: record.end };
-    }
-    case "claim": {
-      if (!record.claimed) return null;
-      return { issue: record.issue, run: record.run, job: record.job, claimedAt: record.at };
-    }
-    case "done": {
-      if (record.result !== "accepted") return null;
-      return {
-        issue: record.issue,
-        run: record.run,
-        endedAt: record.at,
-        endKind: "done",
-        outcome: record.outcome,
-      };
-    }
-    case "approval-enter":
-    case "approval-leave":
-    case "check":
-    case "d1":
-    case "fire-attempt":
-    case "notice":
-    case "plan-review":
-    case "pull":
-    case "rest-notice":
-    case "review":
-    case "revision":
-    case "transition": {
-      return null;
-    }
-  }
-}
-
-/** 終わりは、もう終わっていれば書き直さない（先の終わりを残す）。行はリポジトリごと */
-export function runStatement(db: D1Database, repository: string, p: RunPatch): D1PreparedStatement {
-  return db
-    .prepare(
-      `INSERT INTO runs
-         (repository, issue, run, job, requested_at, fired_at, claimed_at, ended_at, end_kind, outcome,
-          fire_failures, session_id, owner)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (repository, issue, run) DO UPDATE SET
-         job = COALESCE(runs.job, excluded.job),
-         requested_at = COALESCE(runs.requested_at, excluded.requested_at),
-         fired_at = COALESCE(runs.fired_at, excluded.fired_at),
-         claimed_at = COALESCE(runs.claimed_at, excluded.claimed_at),
-         ended_at = CASE WHEN runs.end_kind IS NULL THEN excluded.ended_at ELSE runs.ended_at END,
-         outcome = CASE WHEN runs.end_kind IS NULL THEN excluded.outcome ELSE runs.outcome END,
-         end_kind = COALESCE(runs.end_kind, excluded.end_kind),
-         fire_failures = COALESCE(excluded.fire_failures, runs.fire_failures),
-         session_id = COALESCE(runs.session_id, excluded.session_id),
-         owner = COALESCE(runs.owner, excluded.owner)`,
-    )
-    .bind(
-      repository,
-      p.issue,
-      p.run,
-      p.job ?? null,
-      p.requestedAt ?? null,
-      p.firedAt ?? null,
-      p.claimedAt ?? null,
-      p.endedAt ?? null,
-      p.endKind ?? null,
-      p.outcome ?? null,
-      p.fireFailures ?? null,
-      p.sessionId ?? null,
-      p.owner ?? null,
-    );
-}
-
-/**
- * 見直しの記録を D1 の plan_shadow に書く文（engine = plan。migrations/0024_plan_engine.sql）。前の影の決め方
- * だけが使っていた列（turn・work・passed・rule_phase・agree）は NULL
- */
-function planReviewStatement(
-  db: D1Database,
-  repository: string,
-  r: PlanReviewRecord,
-): D1PreparedStatement {
-  return db
-    .prepare(
-      `INSERT INTO plan_shadow
-         (repository, id, issue, at, cause, outcome, detail, api_calls, phase, wait, job, actions,
-          next_at, turn, work, run, passed, rule_phase, agree, status_name, status_category,
-          want_category, status_differs, engine, read_ms, total_ms)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, NULL, NULL, NULL, ?, ?, ?, ?, 'plan', ?, ?)
-       ON CONFLICT (id) DO NOTHING`,
-    )
-    .bind(
-      repository,
-      r.id,
-      r.issue,
-      r.at,
-      r.cause,
-      r.outcome,
-      r.detail,
-      r.calls,
-      r.phase,
-      r.wait,
-      r.job,
-      r.actions,
-      r.nextAt,
-      r.run,
-      r.statusName,
-      r.statusCategory,
-      r.wantCategory,
-      r.statusDiffers,
-      r.readMs,
-      r.totalMs,
-    );
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
