@@ -7,9 +7,8 @@ import type { RunEndKind } from "../d1/core/runs.ts";
  * 決めることと台帳の書き込みは、1 つのトランザクションの中で済ませる。
  */
 import type { FireRequest, LabelSync, ReadyRequest } from "../dispatch/core/dispatch.ts";
-import { combineOwner, type OwnerAnswer } from "../dispatch/core/owner.ts";
+import type { OwnerAnswer } from "../dispatch/core/owner.ts";
 import type { Limits } from "../dispatch/core/ports.ts";
-import type { SlotKind } from "../dispatch/core/slot.ts";
 import { refineLimitOf } from "../dispatch/ports.ts";
 import { WAIT_DEF } from "../flow/core/flow.ts";
 import { interactiveNote } from "../flow/core/interactive-note.ts";
@@ -24,7 +23,6 @@ import type {
   Action,
   DoneOutcome,
   HumanReason,
-  IssueState,
   Job,
   StatusLabel,
   Turn,
@@ -39,8 +37,7 @@ import {
   type WriterAnswer,
 } from "../github/observe.ts";
 import type { Naming } from "../repository/core/naming.ts";
-import { type QueueStats, queueStats } from "../slack/core/slack.ts";
-import { initialState } from "./core/gate.ts";
+import type { QueueStats } from "../slack/core/slack.ts";
 import {
   addingLeft,
   addingNow,
@@ -59,7 +56,6 @@ import {
   fired,
   lastRun,
   liftRuns,
-  ownerOfRun,
   planOne,
   planSettings,
   readyCleared,
@@ -69,6 +65,25 @@ import {
 } from "./core/plan-ledger.ts";
 import { gateState, gateWork, type Ledger, type Plan, type WaitRow } from "./core/plan.ts";
 import { initPlanTables, issueRow, type IssueRow, loadLedger, saveLedger } from "./plan-store.ts";
+import {
+  approvalsOf,
+  awaitingFireOf,
+  canFinishOf,
+  currentRunOf,
+  gateInputs,
+  HOUR_MS,
+  jobOfRun,
+  occupies,
+  ownerOf,
+  type PlanView,
+  queueStatsOf,
+  readsInHourOf,
+  sessionRunOf,
+  viewsOf,
+  waitingNowOf,
+} from "./plan-views.ts";
+
+export type { PlanView } from "./plan-views.ts";
 
 /** 超えたら記録して、毎時の突き合わせに任せる */
 const MAX_READ_ATTEMPTS = 3;
@@ -85,11 +100,6 @@ export const TAKEN_LEASE_MS = 5 * 60_000;
 export const BASE_MOVED_DELAY_MS = 60_000;
 /** 写しが失われたときに、ラベルの書き込みを送り直すまでの間 */
 const LABEL_RESEND_MS = 10 * 60_000;
-
-/** 控え（views）に出す済んだ Issue は、見直した新しい順にこの数まで */
-const VIEW_DONE_LIMIT = 20;
-
-const HOUR_MS = 3_600_000;
 
 /**
  * D1 の plan_shadow に engine = plan で残す。列 turn・work・passed・rule_phase・agree は使わない（NULL のまま。列は残す）
@@ -205,21 +215,6 @@ export type PlanHost = {
   isWriter(login: string): Promise<WriterAnswer>;
 };
 
-/** 決めるのには使わない（関門のほかの Issue の数え・GET /state・テストが読む） */
-export type PlanView = {
-  issue: number;
-  phase: string | null;
-  wait: string | null;
-  job: Job | null;
-  /** 終わっていない回 */
-  run: number | null;
-  turn: Turn;
-  /** 待ち・作業中（AI の番と、Approve 待ちでない外の番）の Issue だけ。ほかは null */
-  slot: SlotKind | null;
-  nextAt: number | null;
-  reviewedAt: number | null;
-};
-
 /** 止めた回は、人の操作で先へ進んだ回として superseded */
 /** 係が引き取った実装の回（pr-created）は、/done を受けていないので superseded として残す */
 const END_KIND: Readonly<Record<"expired" | "fire-failed" | "stopped" | "pr-created", RunEndKind>> =
@@ -235,8 +230,6 @@ const workOf = (p: Plan, ledger: Ledger): Work => {
   const j = p.job ?? ledger.runs.at(-1)?.job ?? "implement";
   return j === "rereview" ? "fix" : j;
 };
-
-const occupies = (turn: Turn, passed: boolean) => turn === "ai" || (turn === "outside" && !passed);
 
 export class PlanEngine {
   private readonly host: PlanHost;
@@ -359,15 +352,9 @@ export class PlanEngine {
     );
   }
 
-  /** 盤面が読む。読むだけで、古い時間帯の行は消さない */
+  /** 盤面が読む */
   readsInHour(now: number): { calls: number; limit: number } {
-    const calls =
-      this.sql
-        .exec<{
-          calls: number;
-        }>("SELECT calls FROM plan_reads WHERE hour = ?", Math.floor(now / HOUR_MS))
-        .toArray()[0]?.calls ?? 0;
-    return { calls, limit: this.settings().readsPerHour };
+    return readsInHourOf(this.sql, now, this.settings().readsPerHour);
   }
 
   private countReads(now: number, calls: number): void {
@@ -575,7 +562,7 @@ export class PlanEngine {
     );
     if (recheck.at !== null) this.signal(issue, "conflict-pending", true, now, recheck.at);
     const ledger = this.load(issue);
-    const { others, owners } = this.gateInputs(issue, now);
+    const { others, owners } = gateInputs(this.sql, this.host, issue, now);
     const waitingSince =
       head.turn === "waiting" && head.waiting_since !== null ? head.waiting_since : now;
     // 整えの回の終わりで書くラベル（1 度だけ。今の姿にあるものは書かない）。plan は、これを付いたものとして決める
@@ -772,61 +759,9 @@ export class PlanEngine {
     return { ...this.host.limits(), refinePerOwner: refineLimitOf(this.host.env()) };
   }
 
-  /**
-   * 毎時のまとめ。関門の入力と同じ行・持ち主・枠の設定で数える。Issue の番号は 1 からなので、0 を渡して、除く Issue を
-   * 無しにする。起動の口の残りが少なくて待たせている待ちの Issue も、待ちの列にいるので数える（時刻を渡さない）
-   */
+  /** 毎時のまとめ */
   queueStats(): QueueStats {
-    const { others, owners } = this.gateInputs(0, null);
-    return queueStats(others, owners, this.limits());
-  }
-
-  /**
-   * 関門の入力: ほかの Issue の番と枠の種類（前の見直しの控え）と、持ち主。起動の口の残りが少なくて待たせている待ちの Issue は、候補から外す（枠を取らせない。
-   * 直しや、口に空きのあるほかの人の Issue を先に通す）。時刻が null なら外さない（数えるだけのとき）
-   */
-  private gateInputs(
-    issue: number,
-    now: number | null,
-  ): {
-    others: IssueState[];
-    owners: Map<number, string | null>;
-  } {
-    const rows = this.sql
-      .exec<{
-        issue: number;
-        turn: Turn;
-        waiting_since: number | null;
-        passed: number;
-        phase: string | null;
-        job: Job | null;
-      }>(
-        "SELECT issue, turn, waiting_since, passed, phase, job FROM plan_issues WHERE turn != 'done' AND issue != ?",
-        issue,
-      )
-      .toArray()
-      .filter(
-        (r) =>
-          r.turn !== "waiting" ||
-          r.job === null ||
-          now === null ||
-          this.host.fireHold(r.issue, r.job, now) === null,
-      );
-    const others = rows.map((r): IssueState => ({
-      ...initialState(r.issue),
-      turn: r.turn,
-      waitingSince: r.waiting_since,
-      work: gateWork(r),
-      passed: r.passed === 1,
-    }));
-    const owners = new Map<number, string | null>([
-      ...others.map((s): [number, string | null] => [
-        s.issue,
-        s.turn === "waiting" ? this.host.currentOwner(s.issue) : this.host.runOwner(s.issue),
-      ]),
-      [issue, this.host.currentOwner(issue)],
-    ]);
-    return { others, owners };
+    return queueStatsOf(this.sql, this.host, this.limits());
   }
 
   private reviewRecord(
@@ -896,8 +831,7 @@ export class PlanEngine {
 
   /** 起動の受け手が /fire を呼ぶ前か */
   awaitingFire(r: FireRequest): boolean {
-    if (!this.issueRow(r.issue)) return false;
-    return awaitingFire(this.load(r.issue), r.run, r.job);
+    return awaitingFireOf(this.sql, r);
   }
 
   fired(r: FireRequest, at: number): void {
@@ -946,29 +880,18 @@ export class PlanEngine {
     return true;
   }
 
-  /** 回があり、まだ終わらず、いちばん新しい回 */
   canFinish(issue: number, run: number): boolean {
-    if (!this.issueRow(issue)) return false;
-    const ledger = this.load(issue);
-    const r = ledger.runs.find((x) => x.run === run);
-    return r !== undefined && r.end === null && run === lastRun(ledger);
+    return canFinishOf(this.sql, issue, run);
   }
 
   /** PR の版を積んだ回を決める（src/github/core/pulls.ts の revisionRun） */
   currentRun(issue: number): CurrentRun | null {
-    if (!this.issueRow(issue)) return null;
-    const ledger = this.load(issue);
-    const last = lastRun(ledger);
-    const r = ledger.runs.find((x) => x.run === last);
-    return r
-      ? { run: r.run, claimedAt: r.claimedAt, open: r.end === null, pushes: r.job !== "rereview" }
-      : null;
+    return currentRunOf(this.sql, issue);
   }
 
   /** `/done` が終わり方を確かめる */
   jobOf(issue: number, run: number): Job | null {
-    if (!this.issueRow(issue)) return null;
-    return this.load(issue).runs.find((r) => r.run === run)?.job ?? null;
+    return jobOfRun(this.sql, issue, run);
   }
 
   /**
@@ -1056,93 +979,24 @@ export class PlanEngine {
 
   /** 生存の知らせに Issue と回が無いとき */
   sessionRun(sessionId: string): { issue: number; run: number } | null {
-    const claim = this.sql
-      .exec<{ issue: number; run: number }>(
-        `SELECT issue, run FROM claims WHERE session_id = ? AND outcome IS NULL
-         ORDER BY claimed_at DESC LIMIT 1`,
-        sessionId,
-      )
-      .toArray()[0];
-    if (!claim || !this.issueRow(claim.issue)) return null;
-    return ownerOfRun({ run: claim.run, outcome: null }, this.load(claim.issue)) === "current"
-      ? claim
-      : null;
+    return sessionRunOf(this.sql, sessionId);
   }
 
-  /** `/owner`。止めた回は stale */
+  /** `/owner` */
   owner(sessionIds: readonly string[]): OwnerAnswer {
-    return combineOwner(
-      sessionIds.map((id) => {
-        const claim =
-          this.sql
-            .exec<{ issue: number; run: number; outcome: string | null }>(
-              `SELECT issue, run, outcome FROM claims WHERE session_id = ?
-               ORDER BY claimed_at DESC, run DESC LIMIT 1`,
-              id,
-            )
-            .toArray()[0] ?? null;
-        if (!claim) return "unknown";
-        return ownerOfRun(claim, this.issueRow(claim.issue) ? this.load(claim.issue) : null);
-      }),
-    );
+    return ownerOf(this.sql, sessionIds);
   }
 
   /** Slack の知らせの受け手が、送る前に聞く */
   waitingNow(issue: number): boolean {
-    return this.issueRow(issue) !== null && waiting(this.load(issue));
+    return waitingNowOf(this.sql, issue);
   }
 
-  /** 入った古い順 */
   approvals(): { issue: number; pr: number | null; since: number }[] {
-    return this.sql
-      .exec<{ issue: number; since: number; pr: number | null }>(
-        `SELECT i.issue, COALESCE(i.phase_since, i.reviewed_at, 0) AS since,
-           (SELECT MAX(pr) FROM plan_heads h WHERE h.issue = i.issue) AS pr
-         FROM plan_issues i WHERE i.phase = 'approve-wait' ORDER BY since, i.issue`,
-      )
-      .toArray();
+    return approvalsOf(this.sql);
   }
 
-  /**
-   * 番号の小さい順。済んでいない Issue は全部、済んだ Issue は見直した新しい順に VIEW_DONE_LIMIT 件まで（読みの行を、
-   * 済んだ Issue の数に比例させない）
-   */
   views(): PlanView[] {
-    const open = this.sql
-      .exec<IssueRow>("SELECT * FROM plan_issues WHERE turn != 'done' ORDER BY issue")
-      .toArray();
-    const done = this.sql
-      .exec<IssueRow>(
-        "SELECT * FROM plan_issues WHERE turn = 'done' ORDER BY reviewed_at DESC LIMIT ?",
-        VIEW_DONE_LIMIT,
-      )
-      .toArray();
-    const rows = [...open, ...done].sort((a, b) => a.issue - b.issue);
-    return rows.map((r) => {
-      const active =
-        this.sql
-          .exec<{ run: number }>(
-            "SELECT MAX(run) AS run FROM plan_runs WHERE issue = ? AND end IS NULL AND requested_at > ?",
-            r.issue,
-            r.closed_at ?? -1,
-          )
-          .one().run ?? null;
-      return {
-        issue: r.issue,
-        phase: r.phase,
-        wait: r.wait,
-        job: r.job,
-        run: active,
-        turn: r.turn,
-        slot:
-          r.turn === "waiting" || occupies(r.turn, r.passed === 1)
-            ? gateWork(r) === "refine"
-              ? "refine"
-              : "implement"
-            : null,
-        nextAt: r.next_at,
-        reviewedAt: r.reviewed_at,
-      };
-    });
+    return viewsOf(this.sql);
   }
 }
