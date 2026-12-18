@@ -12,7 +12,7 @@
    - commit の後、push の前に、差分をサブエージェントに見せます（[prereview.md](prereview.md)）。合格（または呼べずに飛ばした）なら push して PR を作ります。3 回続けて差し戻されたら、push も PR の作成もせずに、Issue にコメントしてから `blocked` で終えます。
    - draft のまま終えます。Ready for Review にしません（PR の頭の commit で CI と Pullfrog の合否が通ったら、指揮が Ready にします）。マージもしません（Ready になった PR を Mergify がマージします）。
    - 指摘や落ちた検査は、指揮が別の回（仕事 `fix`、[fix.md](fix.md)）として直させます。
-3. 人に確かめることがあって進めないときは、確認事項を Issue にコメントしてから止まります。
+3. 人に確かめることがあって進めないときは、確認事項を Issue にコメントしてから止まります。コメントの形と、`/done` での知らせ方は [questions.md](questions.md) にあります。
 
 ## 終わり方
 

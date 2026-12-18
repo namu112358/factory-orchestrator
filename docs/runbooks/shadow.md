@@ -107,4 +107,4 @@ npx wrangler d1 execute routines-metrics --remote --file=queries/shadow-writes.s
 ## 影で止まっていることの確かめ（テスト）
 
 - `test/worker/shadow.test.ts`: 影の設定で、出来事を受けてから見直し・送る口・キューの受け手・人待ちの知らせと再通知・毎時の突き合わせとまとめまで通し、偽の GitHub の書き込み・偽の `/fire`・Slack の呼び出しが 0 回であること。しようとした起動・ラベル・Ready・ステータスが `queries/shadow-writes.sql` で引けること。
-- `test/worker/queries.test.ts`: `queries/shadow-writes.sql` が、live の行・ステータスでない見直し・読めなかった見直し・plan でない記録を引かないこと、`scope`・`span` で絞れること。
+- `test/worker/shadow-writes-queries.test.ts`: `queries/shadow-writes.sql` が、live の行・ステータスでない見直し・読めなかった見直し・plan でない記録を引かないこと、`scope`・`span` で絞れること。
