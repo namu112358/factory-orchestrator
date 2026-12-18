@@ -76,6 +76,7 @@ import {
   type OwnerRecord,
   type People,
 } from "../flow/core/person.ts";
+import { promiseOf } from "../flow/core/promise.ts";
 import { HUMAN_REMIND_MS } from "../flow/core/rules.ts";
 import type {
   Action,
@@ -858,30 +859,32 @@ export class Director extends DurableObject<Env> {
   }
 
   /** `GET /state` の `d1`。数は、聞かれたときだけ数える */
-  async d1Status(): Promise<D1Status> {
-    const row = this.d1Row();
-    const now = this.now();
-    const counts = this.outboxCounts();
-    const written = this.d1Written(now);
-    const rowsPerHour = this.d1RowsPerHour();
-    return {
-      failing: row?.failing === 1,
-      since: row?.since ?? null,
-      error: row?.error ?? null,
-      ...counts,
-      dead: this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM outbox_dead").one().n,
-      writtenThisHour: written.rows,
-      rowsPerHour,
-      drainEndsAt: d1DrainEndsAt({
-        pending: counts.pending,
-        written: written.rows,
-        records: written.records,
-        limit: rowsPerHour,
-        now,
-      }),
-      outboxLimit: directorThrottleOf(this.env).outboxLimit,
-      dropped: this.dropsOf(usageDay(now)),
-    };
+  d1Status(): Promise<D1Status> {
+    return promiseOf(() => {
+      const row = this.d1Row();
+      const now = this.now();
+      const counts = this.outboxCounts();
+      const written = this.d1Written(now);
+      const rowsPerHour = this.d1RowsPerHour();
+      return {
+        failing: row?.failing === 1,
+        since: row?.since ?? null,
+        error: row?.error ?? null,
+        ...counts,
+        dead: this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM outbox_dead").one().n,
+        writtenThisHour: written.rows,
+        rowsPerHour,
+        drainEndsAt: d1DrainEndsAt({
+          pending: counts.pending,
+          written: written.rows,
+          records: written.records,
+          limit: rowsPerHour,
+          now,
+        }),
+        outboxLimit: directorThrottleOf(this.env).outboxLimit,
+        dropped: this.dropsOf(usageDay(now)),
+      };
+    });
   }
 
   /**
@@ -921,48 +924,50 @@ export class Director extends DurableObject<Env> {
    * Issue ごとの見直しの答えの控え（`GET /state` が返す）。番号の小さい順。
    * labelGaveUp: ラベルの写しの受け手が書くのをあきらめ、まだ後の写しで書き直していない写し（無ければ null）
    */
-  async planSnapshot(): Promise<
-    (PlanView & { labelGaveUp: { seq: number; at: number } | null })[]
-  > {
-    const gaveUp = new Map(
-      this.sql
-        .exec<{ issue: number; gave_up_seq: number; gave_up_at: number }>(
-          `SELECT issue, gave_up_seq, gave_up_at FROM labels
-           WHERE gave_up_seq IS NOT NULL AND gave_up_at IS NOT NULL AND gave_up_seq > written_seq`,
-        )
-        .toArray()
-        .map((r) => [r.issue, { seq: r.gave_up_seq, at: r.gave_up_at }] as const),
-    );
-    return this.planner.views().map((v) => ({ ...v, labelGaveUp: gaveUp.get(v.issue) ?? null }));
+  planSnapshot(): Promise<(PlanView & { labelGaveUp: { seq: number; at: number } | null })[]> {
+    return promiseOf(() => {
+      const gaveUp = new Map(
+        this.sql
+          .exec<{ issue: number; gave_up_seq: number; gave_up_at: number }>(
+            `SELECT issue, gave_up_seq, gave_up_at FROM labels
+             WHERE gave_up_seq IS NOT NULL AND gave_up_at IS NOT NULL AND gave_up_seq > written_seq`,
+          )
+          .toArray()
+          .map((r) => [r.issue, { seq: r.gave_up_seq, at: r.gave_up_at }] as const),
+      );
+      return this.planner.views().map((v) => ({ ...v, labelGaveUp: gaveUp.get(v.issue) ?? null }));
+    });
   }
 
   /**
    * `GET /board` に要る値。持ち主は、待ちは今の持ち主・ほかは回の持ち主（枠の数えと同じ選び方）
    */
-  async boardSnapshot(): Promise<BoardSnapshot> {
-    const now = this.now();
-    const limits = limitsOf(this.env);
-    const settings = {
-      perOwner: limits.perOwner,
-      refinePerOwner: refineLimitOf(this.env),
-      total: limits.total,
-    };
-    return this.ctx.storage.transactionSync(() => ({
-      rows: this.planner.views().map((v) => ({
-        issue: v.issue,
-        phase: v.phase,
-        wait: v.wait,
-        job: v.job,
-        run: v.run,
-        turn: v.turn,
-        slot: v.slot,
-        owner: v.turn === "waiting" ? this.currentOwner(v.issue) : this.runOwner(v.issue),
-        nextAt: v.nextAt,
-        reviewedAt: v.reviewedAt,
-      })),
-      reads: this.planner.readsInHour(now),
-      limits: settings,
-    }));
+  boardSnapshot(): Promise<BoardSnapshot> {
+    return promiseOf(() => {
+      const now = this.now();
+      const limits = limitsOf(this.env);
+      const settings = {
+        perOwner: limits.perOwner,
+        refinePerOwner: refineLimitOf(this.env),
+        total: limits.total,
+      };
+      return this.ctx.storage.transactionSync(() => ({
+        rows: this.planner.views().map((v) => ({
+          issue: v.issue,
+          phase: v.phase,
+          wait: v.wait,
+          job: v.job,
+          run: v.run,
+          turn: v.turn,
+          slot: v.slot,
+          owner: v.turn === "waiting" ? this.currentOwner(v.issue) : this.runOwner(v.issue),
+          nextAt: v.nextAt,
+          reviewedAt: v.reviewedAt,
+        })),
+        reads: this.planner.readsInHour(now),
+        limits: settings,
+      }));
+    });
   }
 
   /**
@@ -977,39 +982,41 @@ export class Director extends DurableObject<Env> {
   }
 
   /** 書けない状態から戻ったときの追いつき（`GET /state` の `catchUp`） */
-  async catchUpStatus(): Promise<CatchUpView> {
-    const row = this.sql
-      .exec<{
-        cause: CatchUpCause;
-        since: number;
-        recovered_at: number;
-        ran_at: number;
-        swept: number;
-        sweep_status: RunStatus;
-        sweep_detail: string | null;
-        dropped: number | null;
-        complete: number;
-        unreadable: DeliveryReadFailure | null;
-      }>("SELECT * FROM catch_up_last WHERE id = 1")
-      .toArray()[0];
-    return {
-      pending: this.catchUpMark(),
-      last:
-        row === undefined
-          ? null
-          : {
-              cause: row.cause,
-              since: row.since,
-              recoveredAt: row.recovered_at,
-              ranAt: row.ran_at,
-              swept: row.swept,
-              sweepStatus: row.sweep_status,
-              sweepDetail: row.sweep_detail,
-              dropped: row.dropped,
-              complete: row.complete === 1,
-              unreadable: row.unreadable,
-            },
-    };
+  catchUpStatus(): Promise<CatchUpView> {
+    return promiseOf(() => {
+      const row = this.sql
+        .exec<{
+          cause: CatchUpCause;
+          since: number;
+          recovered_at: number;
+          ran_at: number;
+          swept: number;
+          sweep_status: RunStatus;
+          sweep_detail: string | null;
+          dropped: number | null;
+          complete: number;
+          unreadable: DeliveryReadFailure | null;
+        }>("SELECT * FROM catch_up_last WHERE id = 1")
+        .toArray()[0];
+      return {
+        pending: this.catchUpMark(),
+        last:
+          row === undefined
+            ? null
+            : {
+                cause: row.cause,
+                since: row.since,
+                recoveredAt: row.recovered_at,
+                ranAt: row.ran_at,
+                swept: row.swept,
+                sweepStatus: row.sweep_status,
+                sweepDetail: row.sweep_detail,
+                dropped: row.dropped,
+                complete: row.complete === 1,
+                unreadable: row.unreadable,
+              },
+      };
+    });
   }
 
   /** 追いつき待ちの印（catch_up の表。最初の 1 回だけ読む。数えに入れない本物の SQLite で読み書きする） */
@@ -1323,25 +1330,27 @@ export class Director extends DurableObject<Env> {
    * 写しは見直しで決めた今の姿との差分なので、いちばん新しい写しだけを書けばよい。
    * もっと新しい写しがある・もう書いた写しは捨てさせる。同じ Issue の別の写しを書いている間（LABEL_LEASE_MS）は、後で受け直させる。
    */
-  async beginLabel(sync: LabelSync): Promise<BeginLabel> {
-    const now = this.now();
-    return this.ctx.storage.transactionSync((): BeginLabel => {
-      const row = this.loadLabel(sync.issue);
-      if (!row || sync.seq < row.seq || sync.seq <= row.written_seq) {
-        return { go: false, reason: "stale" };
-      }
-      // 写しは今の姿との差分で、書いてよいかは見直しで決めた
-      if (row.lease_until !== null && row.lease_until > now && row.lease_seq !== sync.seq) {
-        const retryAfterSeconds = Math.max(1, Math.ceil((row.lease_until - now) / 1000));
-        return { go: false, reason: "busy", retryAfterSeconds };
-      }
-      this.sql.exec(
-        "UPDATE labels SET lease_seq = ?, lease_until = ? WHERE issue = ?",
-        sync.seq,
-        now + LABEL_LEASE_MS,
-        sync.issue,
-      );
-      return { go: true };
+  beginLabel(sync: LabelSync): Promise<BeginLabel> {
+    return promiseOf(() => {
+      const now = this.now();
+      return this.ctx.storage.transactionSync((): BeginLabel => {
+        const row = this.loadLabel(sync.issue);
+        if (!row || sync.seq < row.seq || sync.seq <= row.written_seq) {
+          return { go: false, reason: "stale" };
+        }
+        // 写しは今の姿との差分で、書いてよいかは見直しで決めた
+        if (row.lease_until !== null && row.lease_until > now && row.lease_seq !== sync.seq) {
+          const retryAfterSeconds = Math.max(1, Math.ceil((row.lease_until - now) / 1000));
+          return { go: false, reason: "busy", retryAfterSeconds };
+        }
+        this.sql.exec(
+          "UPDATE labels SET lease_seq = ?, lease_until = ? WHERE issue = ?",
+          sync.seq,
+          now + LABEL_LEASE_MS,
+          sync.issue,
+        );
+        return { go: true };
+      });
     });
   }
 
@@ -1397,85 +1406,95 @@ export class Director extends DurableObject<Env> {
    * セッションの ID から、そのセッションが今取っている回を引く（生存の知らせに Issue と回が無いとき、受け口が聞く）。
    * `/claim` で名乗った ID で、まだ終わりを受けておらず、台帳でその回がまだ動いているときだけ返す。
    */
-  async sessionRun(sessionId: string): Promise<{ issue: number; run: number } | null> {
-    return this.planner.sessionRun(sessionId);
+  sessionRun(sessionId: string): Promise<{ issue: number; run: number } | null> {
+    return promiseOf(() => this.planner.sessionRun(sessionId));
   }
 
   /**
    * Axiom へ流した数に足す（受け口は 1 回の受け取りにつき 1 回、受け手は 1 つの batch につき 1 回呼ぶ）。
    * 足す分が全部 0 なら書かない。負・整数でない値は 0 として扱う（core の axiomDelta）
    */
-  async axiomCount(delta: Partial<AxiomCounts>): Promise<void> {
-    const d = axiomDelta(delta);
-    if (Object.values(d).every((v) => v === 0)) return;
-    this.sql.exec(
-      `INSERT INTO axiom_counts (id, enqueued, sent, gave_up, too_large, enqueue_failed)
-       VALUES (1, ?, ?, ?, ?, ?)
-       ON CONFLICT (id) DO UPDATE SET
-         enqueued = enqueued + excluded.enqueued, sent = sent + excluded.sent,
-         gave_up = gave_up + excluded.gave_up, too_large = too_large + excluded.too_large,
-         enqueue_failed = enqueue_failed + excluded.enqueue_failed`,
-      d.enqueued,
-      d.sent,
-      d.gaveUp,
-      d.tooLarge,
-      d.enqueueFailed,
-    );
+  axiomCount(delta: Partial<AxiomCounts>): Promise<void> {
+    return promiseOf(() => {
+      const d = axiomDelta(delta);
+      if (Object.values(d).every((v) => v === 0)) return;
+      this.sql.exec(
+        `INSERT INTO axiom_counts (id, enqueued, sent, gave_up, too_large, enqueue_failed)
+         VALUES (1, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET
+           enqueued = enqueued + excluded.enqueued, sent = sent + excluded.sent,
+           gave_up = gave_up + excluded.gave_up, too_large = too_large + excluded.too_large,
+           enqueue_failed = enqueue_failed + excluded.enqueue_failed`,
+        d.enqueued,
+        d.sent,
+        d.gaveUp,
+        d.tooLarge,
+        d.enqueueFailed,
+      );
+    });
   }
 
   /** Axiom へ流した数（`GET /state` の axiom の元）。まだ 1 度も足していなければ全部 0 */
-  async axiomCounts(): Promise<AxiomCounts> {
-    const row = this.sql
-      .exec<{
-        enqueued: number;
-        sent: number;
-        gave_up: number;
-        too_large: number;
-        enqueue_failed: number;
-      }>("SELECT enqueued, sent, gave_up, too_large, enqueue_failed FROM axiom_counts WHERE id = 1")
-      .toArray()[0];
-    if (!row) return { ...ZERO_AXIOM_COUNTS };
-    return {
-      enqueued: row.enqueued,
-      sent: row.sent,
-      gaveUp: row.gave_up,
-      tooLarge: row.too_large,
-      enqueueFailed: row.enqueue_failed,
-    };
+  axiomCounts(): Promise<AxiomCounts> {
+    return promiseOf(() => {
+      const row = this.sql
+        .exec<{
+          enqueued: number;
+          sent: number;
+          gave_up: number;
+          too_large: number;
+          enqueue_failed: number;
+        }>(
+          "SELECT enqueued, sent, gave_up, too_large, enqueue_failed FROM axiom_counts WHERE id = 1",
+        )
+        .toArray()[0];
+      if (!row) return { ...ZERO_AXIOM_COUNTS };
+      return {
+        enqueued: row.enqueued,
+        sent: row.sent,
+        gaveUp: row.gave_up,
+        tooLarge: row.too_large,
+        enqueueFailed: row.enqueue_failed,
+      };
+    });
   }
 
   /**
    * 覚えている書き手の書き込みの権限（受け口が、GitHub に聞く前に聞く）。
    * 聞いてから PERMISSION_CACHE_MS の間（core の permissionFresh）なら true・false、覚えていない・古ければ null。
    */
-  async reviewerPermission(login: string): Promise<boolean | null> {
-    const row = this.sql
-      .exec<{ writer: number; asked_at: number }>(
-        "SELECT writer, asked_at FROM reviewer_permissions WHERE login = ?",
-        login.toLowerCase(),
-      )
-      .toArray()[0];
-    if (!row || !permissionFresh(row.asked_at, this.now())) return null;
-    return row.writer === 1;
+  reviewerPermission(login: string): Promise<boolean | null> {
+    return promiseOf(() => {
+      const row = this.sql
+        .exec<{ writer: number; asked_at: number }>(
+          "SELECT writer, asked_at FROM reviewer_permissions WHERE login = ?",
+          login.toLowerCase(),
+        )
+        .toArray()[0];
+      if (!row || !permissionFresh(row.asked_at, this.now())) return null;
+      return row.writer === 1;
+    });
   }
 
   /** GitHub に聞けた書き手の書き込みの権限を覚える（聞いた時刻は指揮の時計） */
-  async rememberPermission(login: string, writer: boolean): Promise<void> {
-    this.sql.exec(
-      `INSERT INTO reviewer_permissions (login, writer, asked_at) VALUES (?, ?, ?)
-       ON CONFLICT (login) DO UPDATE SET writer = excluded.writer, asked_at = excluded.asked_at`,
-      login.toLowerCase(),
-      writer ? 1 : 0,
-      this.now(),
-    );
+  rememberPermission(login: string, writer: boolean): Promise<void> {
+    return promiseOf(() => {
+      this.sql.exec(
+        `INSERT INTO reviewer_permissions (login, writer, asked_at) VALUES (?, ?, ?)
+         ON CONFLICT (login) DO UPDATE SET writer = excluded.writer, asked_at = excluded.asked_at`,
+        login.toLowerCase(),
+        writer ? 1 : 0,
+        this.now(),
+      );
+    });
   }
 
   /**
    * セッションが、回の持ち主として、まだ外へ送ってよいかを答える（`POST /owner`。読むだけ）。
    * ID ごとに、`/claim` で名乗った回のうち、いちばん新しく取ったものと、台帳から決める（止めた回は stale）。
    */
-  async owner(sessionIds: readonly string[]): Promise<OwnerAnswer> {
-    return this.planner.owner(sessionIds);
+  owner(sessionIds: readonly string[]): Promise<OwnerAnswer> {
+    return promiseOf(() => this.planner.owner(sessionIds));
   }
 
   /**
@@ -2085,72 +2104,78 @@ export class Director extends DurableObject<Env> {
   }
 
   /** 口ごとの、この時間の幅に呼んだ回数と、待たせている仕事（`GET /state`。待たせる判断はアカウントの残りも含める） */
-  async firePorts(): Promise<FirePortView[]> {
-    const now = this.now();
-    return firePortViews(
-      this.fireCalls(now),
-      fireBudgetOf(this.env),
-      now,
-      portAccountsOf(this.env),
-    );
+  firePorts(): Promise<FirePortView[]> {
+    return promiseOf(() => {
+      const now = this.now();
+      return firePortViews(
+        this.fireCalls(now),
+        fireBudgetOf(this.env),
+        now,
+        portAccountsOf(this.env),
+      );
+    });
   }
 
   /** アカウントごとの、この時間の幅に呼んだ回数・残り・待たせている仕事（`GET /state` の fireAccounts） */
-  async fireAccounts(): Promise<FireAccountView[]> {
-    const now = this.now();
-    return fireAccountViews(
-      this.fireCalls(now),
-      fireBudgetOf(this.env),
-      now,
-      portAccountsOf(this.env),
-    );
+  fireAccounts(): Promise<FireAccountView[]> {
+    return promiseOf(() => {
+      const now = this.now();
+      return fireAccountViews(
+        this.fireCalls(now),
+        fireBudgetOf(this.env),
+        now,
+        portAccountsOf(this.env),
+      );
+    });
   }
 
   /**
    * 上限（429）の待ち（`GET /state`）。読むだけで書かない（過ぎた覚えを消す limitedPorts とは別）。
    * ports: 過ぎた口は出さない
    */
-  async fireLimits(): Promise<{
+  fireLimits(): Promise<{
     ports: LimitedPortView[];
     waits: { issue: number; run: number; wait: FireWait }[];
     accountRests: AccountRestView[];
   }> {
-    const now = this.now();
-    const ports = this.sql
-      .exec<{ port: string; limited_until: number }>(
-        "SELECT port, limited_until FROM fire_ports WHERE limited_until > ? ORDER BY port",
-        now,
-      )
-      .toArray()
-      .map((r) => ({ port: r.port, limitedUntil: r.limited_until }));
-    const waits = this.sql
-      .exec<{ issue: number; run: number; lease_until: number | null; wait_port: string | null }>(
-        `SELECT issue, run, lease_until, wait_port FROM fires
-         WHERE status = 'pending' AND rate_limited = 1 AND lease_until > ?
-         ORDER BY issue, run`,
-        now,
-      )
-      .toArray()
-      .flatMap((r) => {
-        const wait = fireWaitOf(
-          { rateLimited: true, leaseUntil: r.lease_until, port: r.wait_port },
+    return promiseOf(() => {
+      const now = this.now();
+      const ports = this.sql
+        .exec<{ port: string; limited_until: number }>(
+          "SELECT port, limited_until FROM fire_ports WHERE limited_until > ? ORDER BY port",
           now,
-        );
-        return wait === null ? [] : [{ issue: r.issue, run: r.run, wait }];
-      });
-    // resting: 休みの終わりの前（false は、終わりを過ぎて試しているところ）
-    const accountRests = this.sql
-      .exec<{ owner: string; account: string; until: number }>(
-        "SELECT owner, account, until FROM account_rests ORDER BY owner, account",
-      )
-      .toArray()
-      .map((r) => ({
-        owner: r.owner === "" ? null : r.owner,
-        account: r.account,
-        until: r.until,
-        resting: r.until > now,
-      }));
-    return { ports, waits, accountRests };
+        )
+        .toArray()
+        .map((r) => ({ port: r.port, limitedUntil: r.limited_until }));
+      const waits = this.sql
+        .exec<{ issue: number; run: number; lease_until: number | null; wait_port: string | null }>(
+          `SELECT issue, run, lease_until, wait_port FROM fires
+           WHERE status = 'pending' AND rate_limited = 1 AND lease_until > ?
+           ORDER BY issue, run`,
+          now,
+        )
+        .toArray()
+        .flatMap((r) => {
+          const wait = fireWaitOf(
+            { rateLimited: true, leaseUntil: r.lease_until, port: r.wait_port },
+            now,
+          );
+          return wait === null ? [] : [{ issue: r.issue, run: r.run, wait }];
+        });
+      // resting: 休みの終わりの前（false は、終わりを過ぎて試しているところ）
+      const accountRests = this.sql
+        .exec<{ owner: string; account: string; until: number }>(
+          "SELECT owner, account, until FROM account_rests ORDER BY owner, account",
+        )
+        .toArray()
+        .map((r) => ({
+          owner: r.owner === "" ? null : r.owner,
+          account: r.account,
+          until: r.until,
+          resting: r.until > now,
+        }));
+      return { ports, waits, accountRests };
+    });
   }
 
   /** 口が起動の上限（429）を返した。until まで、その口の起動を待たせる（前の覚えより短くしない） */
@@ -2467,64 +2492,70 @@ export class Director extends DurableObject<Env> {
   }
 
   /** Approve 待ちの Issue（毎時のまとめが読む）。入った古い順 */
-  async approvalEntries(): Promise<ApprovalEntry[]> {
-    return this.planner.approvals();
+  approvalEntries(): Promise<ApprovalEntry[]> {
+    return promiseOf(() => this.planner.approvals());
   }
 
   /**
    * 待ちの列と枠の数字（毎時のまとめが読む）。作業中・待ち・持ち主・上限は、着手の関門と同じ数え方
    * （plan_issues の番と枠の種類・作業中の Issue は回の持ち主・待ちの Issue は今の持ち主・リファインメントの枠を分ける）
    */
-  async queueStats(): Promise<QueueStats> {
-    return this.planner.queueStats();
+  queueStats(): Promise<QueueStats> {
+    return promiseOf(() => this.planner.queueStats());
   }
 
   /**
    * 今日（UTC）の SQLite の読み書きの行と、上限に対する割合・しきい値（`GET /state` の `sqlUsage` と毎時のまとめが読む）。
    * 読むこと自体も今日の数えに入る
    */
-  async sqlUsage(): Promise<
+  sqlUsage(): Promise<
     UsageView & { alertRatio: number; byOp: Record<string, OpRows>; throttle: ThrottleView }
   > {
-    const limits = directorUsageLimitsOf(this.env);
-    const today = this.meter.today();
-    const state = this.loadThrottle();
-    const active = isThrottled(state, this.now());
-    return {
-      ...usageView(today.day, today.rowsRead, today.rowsWritten, limits),
-      alertRatio: limits.alertRatio,
-      byOp: today.ops,
-      throttle: {
-        active,
-        since: active ? (state?.since ?? null) : null,
-        ratio: directorThrottleOf(this.env).throttleRatio,
-      },
-    };
+    return promiseOf(() => {
+      const limits = directorUsageLimitsOf(this.env);
+      const today = this.meter.today();
+      const state = this.loadThrottle();
+      const active = isThrottled(state, this.now());
+      return {
+        ...usageView(today.day, today.rowsRead, today.rowsWritten, limits),
+        alertRatio: limits.alertRatio,
+        byOp: today.ops,
+        throttle: {
+          active,
+          since: active ? (state?.since ?? null) : null,
+          ratio: directorThrottleOf(this.env).throttleRatio,
+        },
+      };
+    });
   }
 
   /**
    * 人待ちの Issue のうち、知らせる理由のもの（毎時のまとめが読む）。人待ちに入った古い順。
    * 影のときも返す（まとめの受け手が、影なら送らずに記録だけ残す）
    */
-  async humanEntries(): Promise<HumanEntry[]> {
-    return this.sql
-      .exec<{ issue: number; reason: HumanReason; since: number }>(
-        `SELECT h.issue, h.reason, h.since FROM human_entries h JOIN plan_issues i ON i.issue = h.issue
-         WHERE h.reason IS NOT NULL AND i.phase = 'human-wait' ORDER BY h.since, h.issue`,
-      )
-      .toArray()
-      .map((r) => ({ issue: r.issue, reason: r.reason, since: r.since }));
+  humanEntries(): Promise<HumanEntry[]> {
+    return promiseOf(() => {
+      return this.sql
+        .exec<{ issue: number; reason: HumanReason; since: number }>(
+          `SELECT h.issue, h.reason, h.since FROM human_entries h JOIN plan_issues i ON i.issue = h.issue
+           WHERE h.reason IS NOT NULL AND i.phase = 'human-wait' ORDER BY h.since, h.issue`,
+        )
+        .toArray()
+        .map((r) => ({ issue: r.issue, reason: r.reason, since: r.since }));
+    });
   }
 
   /**
    * その入り（id）が、まだ今の人待ちの入りか（DM の受け手が送る前に聞く）。人待ちから出た・入り直した後の古い知らせは
    * 送らない。再通知の ID（`:remind` 付き）は、印を外した入りの id で確かめる
    */
-  async isHumanEntry(issue: number, id: string): Promise<boolean> {
-    const found = this.sql
-      .exec("SELECT 1 FROM human_entries WHERE issue = ? AND id = ?", issue, entryIdOf(id))
-      .toArray();
-    return found.length > 0 && this.planner.waitingNow(issue);
+  isHumanEntry(issue: number, id: string): Promise<boolean> {
+    return promiseOf(() => {
+      const found = this.sql
+        .exec("SELECT 1 FROM human_entries WHERE issue = ? AND id = ?", issue, entryIdOf(id))
+        .toArray();
+      return found.length > 0 && this.planner.waitingNow(issue);
+    });
   }
 
   /** 影でないときに、DM の知らせを送る口（中身は slack.ts の sendNotices。テストで差し替える） */
@@ -3244,7 +3275,7 @@ function newToken(): string {
     .replace(/=+$/u, "");
 }
 
-async function sha256(text: string): Promise<ArrayBuffer> {
+function sha256(text: string): Promise<ArrayBuffer> {
   return crypto.subtle.digest("SHA-256", encoder.encode(text));
 }
 

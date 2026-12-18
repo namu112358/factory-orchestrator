@@ -58,7 +58,7 @@ async function respond(request: Request, env: Env, ctx: ExecutionContext): Promi
       "bad-method",
     );
   }
-  return route.handle(request, env, ctx);
+  return await route.handle(request, env, ctx);
 }
 
 export default {
@@ -110,14 +110,14 @@ export default {
    */
   async queue(batch, env): Promise<void> {
     const kind = queueKind(batch.queue);
-    if (kind === "fire") return handleFireBatch(batch, env);
+    if (kind === "fire") return await handleFireBatch(batch, env);
     if (kind === "github-sync") {
-      return handleGithubSyncBatch(batch, env, {
+      return await handleGithubSyncBatch(batch, env, {
         slackPress: (message) => handleSlackPress(message, env),
       });
     }
-    if (kind === "slack") return handleSlackBatch(batch, env);
-    if (kind === "axiom") return handleAxiomBatch(batch, env);
+    if (kind === "slack") return await handleSlackBatch(batch, env);
+    if (kind === "axiom") return await handleAxiomBatch(batch, env);
     throw new Error(`知らないキューです: ${batch.queue}`);
   },
 } satisfies ExportedHandler<Env>;

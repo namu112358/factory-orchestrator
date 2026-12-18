@@ -9,6 +9,7 @@ import { after, before, describe, it } from "node:test";
 
 // @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
 import { decide, DENY_REASON, isOutward, ownerBody } from "../../.claude/hooks/owner-guard.mjs";
+import { promiseOf } from "../../src/flow/core/promise.ts";
 
 const HOOK = join(import.meta.dirname, "..", "..", ".claude", "hooks", "owner-guard.mjs");
 const KEY = "test-claim-key-not-real";
@@ -177,10 +178,11 @@ describe("フックの判定（偽の係を関数で渡す）", () => {
   const env = { FACTORY_WORKER_URL: "http://factory.invalid/", FACTORY_CLAIM_KEY: KEY };
   const answering = (owner: string) => {
     const calls: { url: string; init: { headers: Record<string, string>; body: string } }[] = [];
-    const send = async (url: string, init: (typeof calls)[number]["init"]) => {
-      calls.push({ url, init });
-      return { ok: true, status: 200, json: async () => ({ owner }) };
-    };
+    const send = (url: string, init: (typeof calls)[number]["init"]) =>
+      promiseOf(() => {
+        calls.push({ url, init });
+        return { ok: true, status: 200, json: () => Promise.resolve({ owner }) };
+      });
     return { calls, send };
   };
 
@@ -227,11 +229,10 @@ describe("フックの判定（偽の係を関数で渡す）", () => {
 
   it("係が落ちている・4xx/5xx・答えの形が違うときは通し、その旨を note に残す（鍵は出さない）", async () => {
     const sends = [
-      async () => {
-        throw new TypeError("fetch failed");
-      },
-      async () => ({ ok: false, status: 503, json: async () => ({}) }),
-      async () => ({ ok: true, status: 200, json: async () => ({ owner: "maybe" }) }),
+      () => Promise.reject(new TypeError("fetch failed")),
+      () => Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve({}) }),
+      () =>
+        Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ owner: "maybe" }) }),
     ];
     for (const send of sends) {
       const r = await decide(bash("git push"), { env, send });
