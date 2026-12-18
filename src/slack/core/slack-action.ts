@@ -126,6 +126,27 @@ export function parseAnswerValue(text: string): AnswerValue | null {
   return parsed.success ? parsed.output : null;
 }
 
+/** 「相談の文を出す」のボタンの action_id（src/slack/core/slack-consult.ts） */
+export const CONSULT_ACTION_ID = "factory-consult";
+
+const ConsultValueSchema = record({ issue: positiveInt, entry: nonEmptyText(MAX_ENTRY) });
+
+/** entry: 押したときに、まだ同じ人の番かを確かめるのに使う */
+export type ConsultValue = v.InferOutput<typeof ConsultValueSchema>;
+
+export const consultValue = (value: ConsultValue): string => JSON.stringify(value);
+
+export function parseConsultValue(text: string): ConsultValue | null {
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const parsed = v.safeParse(ConsultValueSchema, json);
+  return parsed.success ? parsed.output : null;
+}
+
 /** 同じ DM の 2 回の押し・Slack の送り直し・1 通めと再通知の押しは、同じ鍵になる */
 export const actionKey = (value: ContinueValue): string => `${value.entry}:${value.wait}`;
 
@@ -292,6 +313,17 @@ function answerButton(input: DmInput): ActionButton | null {
   };
 }
 
-/** DM の「答える」「答えた・続ける」のボタン（出すものだけ） */
+/** 「答える」と同じ DM に出す。押すと、Claude のセッションに貼る文を押した人にだけ見せる（GitHub にも D1 にも書かない） */
+function consultButton(input: DmInput): ActionButton | null {
+  if (input.reason !== "answer" || input.entry === undefined) return null;
+  return {
+    type: "button",
+    text: { type: "plain_text", text: "相談の文を出す" },
+    action_id: CONSULT_ACTION_ID,
+    value: consultValue({ issue: input.issue, entry: input.entry }),
+  };
+}
+
+/** DM の「答える」「答えた・続ける」「相談の文を出す」のボタン（出すものだけ） */
 export const actionButtons = (input: DmInput): ActionButton[] =>
-  [answerButton(input), continueButton(input)].filter((b) => b !== null);
+  [answerButton(input), continueButton(input), consultButton(input)].filter((b) => b !== null);
