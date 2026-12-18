@@ -14,7 +14,7 @@
 2. **決める**（`src/director/core/plan.ts` の `plan`）: `plan(台帳, 今の姿, 今の時刻)` が、状態の名前・すること・次に見直す時刻を返す。環境変数も時計も読まない。
 3. **差分だけ書く**（`src/director/core/label-of.ts` の `writesOf`）: 今の姿と、あるべき姿の差分だけを「すること」にする。
 
-`plan` の決め方は、`src/director/core/plan.ts` の先頭に、上から順の 8 段で書いています。場面ごとの枝は持ちません。場面の表（R1〜R8・S1・S2・S5・P1〜P3・B3・E1・E2・T1・T2）は `test/core/plan.test.ts` にあります。
+`plan` の決め方は、`src/director/core/plan.ts` の先頭に、上から順の 8 段で書いています。場面ごとの枝は持ちません。場面の表は、R1〜R8 が `test/core/plan-table-r.test.ts`、S1・S2・S5・P1〜P3・B3・E1・E2・T1・T2 が `test/core/plan-table-spbet.test.ts` にあります。
 
 ### 台帳（GitHub が知らないことだけ。時刻はどれも係の時計）
 

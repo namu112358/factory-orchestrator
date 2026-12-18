@@ -50,6 +50,10 @@ const HOUR = 3_600_000;
 const T = Date.UTC(2031, 0, 6, 9, 0);
 const REPO = "test-owner/test-repo";
 
+/** 通知の文の 1 行めの番号を、ブロックのリンクの形にしたもの */
+const linked = (text: string, issue: number): string =>
+  text.replace(`#${issue} `, `<https://github.com/${REPO}/issues/${issue}|#${issue}> `);
+
 describe("設定の読み方", () => {
   it("SLACK_USERS は、ログイン名を小文字にそろえ、形の合う ID だけを残す", () => {
     const users = parseSlackUsers(
@@ -139,7 +143,7 @@ describe("文面", () => {
   it("DM のブロックは、文の区画と、Issue のリンクのボタン（PR があるときだけ PR のボタン）", () => {
     const input = { repository: REPO, issue: 12, title: "直す", reason: "answer", pr: 34 } as const;
     assert.deepEqual(dmBlocks(input), [
-      { type: "section", text: { type: "mrkdwn", text: dmText(input) } },
+      { type: "section", text: { type: "mrkdwn", text: linked(dmText(input), 12) } },
       {
         type: "actions",
         elements: [
@@ -165,20 +169,6 @@ describe("文面", () => {
     );
   });
 
-  it("DM のブロックの題は、記号を逃がしてメンションを効かせない", () => {
-    const [section] = dmBlocks({
-      repository: REPO,
-      issue: 12,
-      title: "<!channel> & <@U0AAAAAAA> <!here>",
-      reason: "help",
-      pr: null,
-    });
-    assert.ok(section.type === "section");
-    const first = section.text.text.split("\n")[0];
-    assert.equal(first, "#12 &lt;!channel&gt; &amp; &lt;@U0AAAAAAA&gt; &lt;!here&gt;");
-    assert.ok(!/<[!@]/u.test(section.text.text));
-  });
-
   it("問いの文があれば、文の区画の次に問いの区画を置く。通知の文（text）には入れない", () => {
     const input = {
       repository: REPO,
@@ -189,7 +179,7 @@ describe("文面", () => {
     } as const;
     const blocks = dmBlocks({ ...input, question: "どちらの形にしますか？" });
     assert.deepEqual(blocks.slice(0, 2), [
-      { type: "section", text: { type: "mrkdwn", text: dmText(input) } },
+      { type: "section", text: { type: "mrkdwn", text: linked(dmText(input), 12) } },
       { type: "section", text: { type: "mrkdwn", text: `${QUESTION_HEAD}どちらの形にしますか？` } },
     ]);
     assert.equal(blocks[2].type, "actions");
@@ -330,6 +320,69 @@ describe("文面", () => {
     assert.equal(formatAge(3 * HOUR), "3 時間");
     assert.equal(formatAge(72 * HOUR), "3 日");
     assert.equal(formatAge(-1), "0 分");
+  });
+});
+
+describe("DM のブロックの 1 行めのリンク", () => {
+  it("DM のブロックの題は、記号を逃がしてメンションを効かせない", () => {
+    const [section] = dmBlocks({
+      repository: REPO,
+      issue: 12,
+      title: "<!channel> & <@U0AAAAAAA> <!here>",
+      reason: "help",
+      pr: null,
+    });
+    assert.ok(section.type === "section");
+    const first = section.text.text.split("\n")[0];
+    assert.equal(
+      first,
+      `<https://github.com/${REPO}/issues/12|#12> &lt;!channel&gt; &amp; &lt;@U0AAAAAAA&gt; &lt;!here&gt;`,
+    );
+    assert.ok(!/<[!@]/u.test(section.text.text));
+  });
+
+  it("DM のブロックの 1 行めの番号は Issue へのリンク。初めての DM も再通知も", () => {
+    const input = { repository: REPO, issue: 12, title: "直す", reason: "help", pr: 34 } as const;
+    for (const remind of [false, true]) {
+      const [section] = dmBlocks({ ...input, remind });
+      assert.ok(section.type === "section");
+      assert.equal(
+        section.text.text.split("\n")[0],
+        `<https://github.com/${REPO}/issues/12|#12> 直す`,
+        `remind=${remind}`,
+      );
+      assert.equal(section.text.text, linked(dmText({ ...input, remind }), 12));
+    }
+  });
+
+  it("通知の文（dmText）の 1 行めは、リンクの記号を含まない", () => {
+    for (const remind of [false, true]) {
+      const first = dmText({
+        repository: REPO,
+        issue: 12,
+        title: "直す",
+        reason: "help",
+        pr: 34,
+        remind,
+      }).split("\n")[0];
+      assert.equal(first, "#12 直す");
+      assert.ok(!/[<|>]/u.test(first));
+    }
+  });
+
+  it("題に < > & | があっても、ブロックのリンクの部分は崩れない", () => {
+    const [section] = dmBlocks({
+      repository: REPO,
+      issue: 12,
+      title: "a|b <c> & d",
+      reason: "help",
+      pr: null,
+    });
+    assert.ok(section.type === "section");
+    const first = section.text.text.split("\n")[0];
+    assert.equal(first, `<https://github.com/${REPO}/issues/12|#12> a|b &lt;c&gt; &amp; d`);
+    // リンクは 1 つだけで、題はその外にある
+    assert.deepEqual(first.match(/<[^>]*>/gu), [`<https://github.com/${REPO}/issues/12|#12>`]);
   });
 });
 
