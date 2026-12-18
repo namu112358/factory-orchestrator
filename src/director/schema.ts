@@ -1,4 +1,6 @@
+import { initD1StatusTable, initD1WritesTable } from "../d1/d1-health.ts";
 import { SQL_USAGE_TABLE, type SqlExec } from "../d1/sql-meter.ts";
+import { initThrottleTable } from "../d1/throttle-gate.ts";
 import { initAccountRestTables } from "../dispatch/account-rest-store.ts";
 import {
   addClaimCommentColumn,
@@ -38,23 +40,6 @@ const PERMISSION_TABLES = `
       );
     `;
 
-const LATE_TABLES = `
-      -- 指揮が D1 に書けているか（Issue #249。1 行だけ）。状態（書ける ⇔ 書けない）が変わったときだけ書く。
-      -- failing: 1 なら書けない・since: その状態になった時刻・error: 書けなくなったときの誤り
-      CREATE TABLE IF NOT EXISTS d1_status (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        failing INTEGER NOT NULL,
-        since INTEGER NOT NULL,
-        error TEXT
-      );
-      -- 書く量を絞っている印（Issue #321。1 行だけ）。day: 絞りに入った UTC の日付・since: 入った時刻。日が替われば消す
-      CREATE TABLE IF NOT EXISTS throttle (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        day TEXT NOT NULL,
-        since INTEGER NOT NULL
-      );
-    `;
-
 const AFTER_CATCH_UP_TABLES = `
       -- 溜め置きに積まずに捨てた細かい記録の数（Issue #321。UTC の日ごと）。over_limit: 上限に達していた・throttled: 絞っていた
       CREATE TABLE IF NOT EXISTS outbox_drops (
@@ -69,12 +54,9 @@ const AFTER_CATCH_UP_TABLES = `
         error TEXT,
         moved_at INTEGER NOT NULL
       );
-      -- 時間帯（時刻の時間帯）ごとに D1 に書いた行（文）の数と記録の数（Issue #284。書き戻しのペース。今より前の時間帯は消す）
-      CREATE TABLE IF NOT EXISTS d1_writes (
-        hour INTEGER PRIMARY KEY,
-        rows INTEGER NOT NULL,
-        records INTEGER NOT NULL DEFAULT 0
-      );
+    `;
+
+const AXIOM_TABLES = `
       -- Axiom へ流した数（Issue #320。1 行だけ。docs/runbooks/axiom.md）。列の意味は src/telemetry/core/axiom.ts の AxiomCounts
       -- （列の名前はキューを通していた頃のまま）。D1 に書かず、ここに持つ（D1 の書き込みを増やさない）
       CREATE TABLE IF NOT EXISTS axiom_counts (
@@ -102,9 +84,12 @@ export function initDirectorSchema(sql: SqlExec): void {
   sql.exec(PERMISSION_TABLES);
   initOwnerTables(sql);
   initFirePortTables(sql);
-  sql.exec(LATE_TABLES);
+  initD1StatusTable(sql);
+  initThrottleTable(sql);
   initCatchUpTables(sql);
   sql.exec(AFTER_CATCH_UP_TABLES);
+  initD1WritesTable(sql);
+  sql.exec(AXIOM_TABLES);
 }
 
 // 前からある指揮の表に、列を足す（行は壊さない）
