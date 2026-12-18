@@ -41,12 +41,6 @@ export const ENV_NAMES: readonly EnvName[] = [
   { name: "SIGNAL_KEY", kind: "secret", need: "required", use: "POST /signal の鍵" },
   { name: "STATE_READ_KEY", kind: "secret", need: "required", use: "GET /state の読むだけの鍵" },
   {
-    name: "ROUTINE_FIRE_TOKEN",
-    kind: "secret",
-    need: "required",
-    use: "既定の口の Routine の起動のトークン",
-  },
-  {
     name: "ROUTINE_CLAIM_KEY",
     kind: "secret",
     need: "required",
@@ -108,6 +102,13 @@ export const ENV_NAMES: readonly EnvName[] = [
     need: "optional",
     use: "Slack の毎時のまとめのチャンネル",
     hidden: true,
+  },
+  // 既定の口は ROUTINE_FIRE_URL と 2 つで 1 組。無ければ、登録の無い人の Issue は起動しない（docs/design/routines.md）
+  {
+    name: "ROUTINE_FIRE_TOKEN",
+    kind: "secret",
+    need: "optional",
+    use: "既定の口の Routine の起動のトークン",
   },
   {
     name: "ROUTINE_FIRE_PORTS_DEFAULT",

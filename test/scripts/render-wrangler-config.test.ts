@@ -28,6 +28,7 @@ const FULL: Env = {
   QUEUE_PREFIX: "example-worker",
   WORKER_VAR_DIRECTOR_MODE: "live",
   WORKER_VAR_ROUTINE_FIRE_URL: "https://routine.example.test/fire",
+  WORKER_SECRET_ROUTINE_FIRE_TOKEN: "example-fire-token",
   WORKER_VAR_WORKER_PUBLIC_URL: "https://worker.example.test",
   WORKER_VAR_GITHUB_REPOSITORY: "example-owner/example-repo",
 };
@@ -147,8 +148,6 @@ describe("renderConfig", () => {
     "WORKER_NAME",
     "D1_DATABASE_NAME",
     "D1_DATABASE_ID",
-    "WORKER_VAR_DIRECTOR_MODE",
-    "WORKER_VAR_ROUTINE_FIRE_URL",
     "WORKER_VAR_WORKER_PUBLIC_URL",
     "WORKER_VAR_GITHUB_REPOSITORY",
   ]) {
@@ -163,7 +162,7 @@ describe("renderConfig", () => {
 
   it("値が何も無ければ、欠けたものをすべて並べる", () => {
     const errors = errorsOf({});
-    assert.equal(errors.length, 9);
+    assert.equal(errors.length, 7);
     assert.ok(errors.every((e) => e.endsWith("が無い")));
   });
 
@@ -173,13 +172,11 @@ describe("renderConfig", () => {
       ...FULL,
       CLOUDFLARE_ACCOUNT_ID: original.account_id,
       D1_DATABASE_ID: original.d1_databases[0]?.database_id,
-      WORKER_VAR_ROUTINE_FIRE_URL: original.vars["ROUTINE_FIRE_URL"],
       WORKER_VAR_WORKER_PUBLIC_URL: original.vars["WORKER_PUBLIC_URL"],
     });
     assert.deepEqual(errors, [
       "CLOUDFLARE_ACCOUNT_ID の形が違う（仮の値（0 だけ）のまま）",
       "D1_DATABASE_ID の形が違う（仮の値（0 だけ）のまま）",
-      "WORKER_VAR_ROUTINE_FIRE_URL の形が違う（wrangler.jsonc の仮の値のまま）",
       "WORKER_VAR_WORKER_PUBLIC_URL の形が違う（wrangler.jsonc の仮の値のまま）",
     ]);
   });
@@ -232,10 +229,14 @@ describe("renderConfig", () => {
       WORKER_SECRET_SLACK_BOT_TOKEN: "xoxb-example",
     });
     assert.ok(r.ok);
-    assert.deepEqual(r.secrets, { SIGNAL_KEY: "k1", SLACK_BOT_TOKEN: "xoxb-example" });
+    assert.deepEqual(r.secrets, {
+      ROUTINE_FIRE_TOKEN: "example-fire-token",
+      SIGNAL_KEY: "k1",
+      SLACK_BOT_TOKEN: "xoxb-example",
+    });
     assert.equal("SIGNAL_KEY" in r.config.vars, false);
     assert.equal(JSON.stringify(r.config).includes("k1"), false);
-    assert.deepEqual(r.names.secrets, ["SIGNAL_KEY", "SLACK_BOT_TOKEN"]);
+    assert.deepEqual(r.names.secrets, ["ROUTINE_FIRE_TOKEN", "SIGNAL_KEY", "SLACK_BOT_TOKEN"]);
     assert.ok(r.names.vars.includes("GIT_SHA"));
     assert.ok(r.names.vars.includes("DIRECTOR_MODE"));
   });
@@ -271,7 +272,7 @@ describe("renderConfig", () => {
     assert.equal(r.config.vars["SLACK_DIGEST_CHANNEL"], "C0123ABCD");
     assert.ok(r.names.vars.includes("SLACK_USERS"));
     assert.ok(r.names.vars.includes("SLACK_DIGEST_CHANNEL"));
-    assert.deepEqual(r.secrets, {});
+    assert.deepEqual(r.secrets, { ROUTINE_FIRE_TOKEN: "example-fire-token" });
   });
 
   it("GIT_SHA は環境に置けない（配りが入れる）", () => {
@@ -381,6 +382,41 @@ describe("renderConfig", () => {
     c.d1_databases = [];
     const r = renderConfig(c, FULL);
     assert.equal(r.ok, false);
+  });
+});
+
+describe("renderConfig（影と既定の口の既定）", () => {
+  it("WORKER_VAR_DIRECTOR_MODE が無ければ shadow（書き込まない側）で配る", () => {
+    assert.equal(base().vars["DIRECTOR_MODE"], "shadow", "wrangler.jsonc の値が既定になる");
+    for (const env of [
+      without(FULL, "WORKER_VAR_DIRECTOR_MODE"),
+      { ...FULL, WORKER_VAR_DIRECTOR_MODE: " " },
+    ]) {
+      const r = renderConfig(base(), env);
+      assert.ok(r.ok);
+      assert.equal(r.config.vars["DIRECTOR_MODE"], "shadow");
+    }
+  });
+
+  it("既定の口（URL とトークン）をどちらも置かなければ、URL を空で配る（仮の URL を配らない）", () => {
+    assert.equal(base().vars["ROUTINE_FIRE_URL"], "", "wrangler.jsonc に仮の URL を置かない");
+    const r = renderConfig(
+      base(),
+      without(without(FULL, "WORKER_VAR_ROUTINE_FIRE_URL"), "WORKER_SECRET_ROUTINE_FIRE_TOKEN"),
+    );
+    assert.ok(r.ok);
+    assert.equal(r.config.vars["ROUTINE_FIRE_URL"], "");
+    assert.equal("ROUTINE_FIRE_TOKEN" in r.secrets, false);
+    // 配る名前には残す（前の配りの値が Cloudflare にあっても、空で上書きする）
+    assert.ok(r.names.vars.includes("ROUTINE_FIRE_URL"));
+    assert.ok(!r.names.fromSecrets.includes("ROUTINE_FIRE_URL"));
+  });
+
+  it("既定の口のトークンだけを置いたら止まる（URL が空・空白だけでも）", () => {
+    const error =
+      "WORKER_SECRET_ROUTINE_FIRE_TOKEN はあるが WORKER_VAR_ROUTINE_FIRE_URL が無い（既定の口は 2 つで 1 組。使わないなら両方を消す）";
+    assert.deepEqual(errorsOf(without(FULL, "WORKER_VAR_ROUTINE_FIRE_URL")), [error]);
+    assert.deepEqual(errorsOf({ ...FULL, WORKER_VAR_ROUTINE_FIRE_URL: " " }), [error]);
   });
 });
 
@@ -516,6 +552,7 @@ describe("valuesOf（ワークフローが渡す環境の Secrets・Variables）
     assert.deepEqual(r.names.fromSecrets, [
       "DIRECTOR_MODE",
       "ROUTINE_FIRE_PORTS_BY_LOGIN",
+      "ROUTINE_FIRE_TOKEN",
       "ROUTINE_FIRE_URL",
       "SIGNAL_KEY",
       "WORKER_PUBLIC_URL",
@@ -527,26 +564,21 @@ describe("valuesOf（ワークフローが渡す環境の Secrets・Variables）
   it("配りが要る変数は、wrangler.jsonc の vars のうち渡さなくてよいもの以外", () => {
     const r = renderConfig(base(), FULL);
     assert.ok(r.ok);
-    assert.deepEqual(r.names.requiredVars, [
-      "DIRECTOR_MODE",
-      "GITHUB_REPOSITORY",
-      "ROUTINE_FIRE_URL",
-      "WORKER_PUBLIC_URL",
-    ]);
+    assert.deepEqual(r.names.requiredVars, ["GITHUB_REPOSITORY", "WORKER_PUBLIC_URL"]);
   });
 
   it("値の誤りで止まるときも、名前（置き場の一覧に使う）は返す", () => {
     const r = renderConfig(
       base(),
-      { ...without(FULL, "WORKER_VAR_DIRECTOR_MODE"), WORKER_VAR_GITHUB_REPOSITORY: "bad" },
+      { ...without(FULL, "WORKER_VAR_WORKER_PUBLIC_URL"), WORKER_VAR_GITHUB_REPOSITORY: "bad" },
       new Set(["WORKER_VAR_GITHUB_REPOSITORY"]),
     );
     assert.equal(r.ok, false);
     assert.ok(r.names);
     assert.deepEqual(r.names.fromVariables, ["GITHUB_REPOSITORY"]);
-    assert.ok(r.names.fromSecrets.includes("WORKER_PUBLIC_URL"));
-    assert.ok(!r.names.fromSecrets.includes("DIRECTOR_MODE"));
-    assert.ok(r.names.requiredVars.includes("DIRECTOR_MODE"));
+    assert.ok(r.names.fromSecrets.includes("DIRECTOR_MODE"));
+    assert.ok(!r.names.fromSecrets.includes("WORKER_PUBLIC_URL"));
+    assert.ok(r.names.requiredVars.includes("WORKER_PUBLIC_URL"));
     // 元の設定の形が違うときは、名前を作れない
     const broken = renderConfig({}, FULL);
     assert.equal(broken.ok, false);

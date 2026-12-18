@@ -18,6 +18,7 @@
  * - WORKER_NAME: name（Worker の名前）。無ければ、GitHub の環境の名前（ワークフローが DEPLOY_ENVIRONMENT で渡す）
  * - D1_DATABASE_NAME・D1_DATABASE_ID: d1_databases の DB
  * - QUEUE_PREFIX: キューの名前の頭。無ければ、Worker の名前（終わりの `-fire`・`-github-sync`・`-slack` は wrangler.jsonc のまま）
+ * - WORKER_VAR_ROUTINE_FIRE_URL・WORKER_SECRET_ROUTINE_FIRE_TOKEN: 既定の口。2 つで 1 組で、どちらも無ければ既定の口は無い
  * - WORKER_VAR_<名前>: Worker の変数。WORKER_SECRET_<名前>: Worker の秘密の値（Secrets だけ）。
  *   どちらも src/repository/core/env-names.ts の表にある名前だけ（GitHub の名前は GITHUB_ で始められないため、頭を付ける）。
  *   表で hidden の変数も Secrets だけ（表の githubPlace）
@@ -91,8 +92,19 @@ export const portsByLogin = (
 /** 配りが `--var` で入れる変数。環境には置かない */
 export const DEPLOY_SET_VARS: ReadonlySet<string> = new Set(["GIT_SHA"]);
 
-/** 渡さなくてよい vars（wrangler.jsonc の値がそのまま使える。渡せばその値） */
-export const OPTIONAL_VARS: ReadonlySet<string> = new Set(["ROUTINE_FIRE_BETA", "GITHUB_API_URL"]);
+/**
+ * 渡さなくてよい vars（wrangler.jsonc の値がそのまま使える。渡せばその値）。DIRECTOR_MODE は shadow（書き込まない側）、
+ * ROUTINE_FIRE_URL は空（既定の口が無い）になる。この 2 つの wrangler.jsonc の値は、テストで縛る
+ */
+export const OPTIONAL_VARS: ReadonlySet<string> = new Set([
+  "DIRECTOR_MODE",
+  "ROUTINE_FIRE_URL",
+  "ROUTINE_FIRE_BETA",
+  "GITHUB_API_URL",
+]);
+
+/** 既定の口のトークン。ROUTINE_FIRE_URL と 2 つで 1 組（src/dispatch/core/ports.ts） */
+export const DEFAULT_PORT_TOKEN = "ROUTINE_FIRE_TOKEN";
 
 /** キューの名前の終わり。受け手は名前の終わりで見分ける（src/repository/core/queues.ts）ので変えない */
 export const QUEUE_SUFFIXES = ["-github-sync", "-fire", "-slack"] as const;
@@ -214,7 +226,7 @@ const VAR_RULES: Readonly<Record<string, (v: string) => string | undefined>> = {
 };
 
 /** wrangler.jsonc で仮の値を置いている vars。仮の値と同じなら止める */
-const PLACEHOLDER_VARS: ReadonlySet<string> = new Set(["ROUTINE_FIRE_URL", "WORKER_PUBLIC_URL"]);
+const PLACEHOLDER_VARS: ReadonlySet<string> = new Set(["WORKER_PUBLIC_URL"]);
 
 /** 変数の値の決まり（入・切は true・false だけ） */
 const varProblem = (key: string, v: string): string | undefined =>
@@ -254,6 +266,20 @@ const checkBase = (base: unknown): string[] => {
     errors.push("元の設定の vars が、文字列の値だけのオブジェクトでない");
   return errors;
 };
+
+/**
+ * トークンだけでは口にならない。置いたつもりの既定の口が、黙って無いことになるのを止める。
+ * URL だけのほうは、Cloudflare に残るトークンも見て scripts/check-worker-values.ts が止める
+ */
+const tokenWithoutUrl = (
+  secrets: Readonly<Record<string, string>>,
+  url: string | undefined,
+): string[] =>
+  DEFAULT_PORT_TOKEN in secrets && url === undefined
+    ? [
+        `${SECRET_PREFIX}${DEFAULT_PORT_TOKEN} はあるが ${VAR_PREFIX}ROUTINE_FIRE_URL が無い（既定の口は 2 つで 1 組。使わないなら両方を消す）`,
+      ]
+    : [];
 
 /** キューの名前の終わりを、頭だけ替える。知らない終わりなら undefined */
 export const renameQueue = (queue: string, prefix: string): string | undefined => {
@@ -427,6 +453,7 @@ export const renderConfig = (
     given.push(`${PORTS_BY_LOGIN}（${Object.keys(ports.secrets).length} 人）`);
     from(PORTS_BY_LOGIN, PORTS_BY_LOGIN);
   }
+  errors.push(...tokenWithoutUrl(secrets, read(`${VAR_PREFIX}ROUTINE_FIRE_URL`)));
   config.vars = vars;
 
   const names: Names = {

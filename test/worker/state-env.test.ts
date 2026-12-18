@@ -51,6 +51,20 @@ describe("GET /state の missingEnv", () => {
     expect(body.missingEnv.required).toEqual(["GITHUB_WRITE_TOKEN", "ROUTINE_CLAIM_KEY"]);
   });
 
+  it("既定の口（URL とトークン）が無くても、required には出ない（optional に出る）", async () => {
+    const response = await handleState(
+      new Request("https://worker.example/state", {
+        headers: { authorization: `Bearer ${env.STATE_READ_KEY}` },
+      }),
+      { ...env, ROUTINE_FIRE_URL: "", ROUTINE_FIRE_TOKEN: undefined } as unknown as Env,
+    );
+    const body = await response.json<{ missingEnv: { required: string[]; optional: string[] } }>();
+    expect(body.missingEnv.required).toEqual([]);
+    expect(body.missingEnv.optional).toEqual(
+      expect.arrayContaining(["ROUTINE_FIRE_TOKEN", "ROUTINE_FIRE_URL"]),
+    );
+  });
+
   it("答えの本文に、秘密の値の値が入らない", async () => {
     const response = await getState(env.STATE_READ_KEY);
     expect(response.status).toBe(200);

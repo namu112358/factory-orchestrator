@@ -107,7 +107,7 @@ ORDER BY c.issue, c.run, e.name;
 
    | 名前                 | 中身                                                                                                                                                                                                                                                                              |
    | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | `ROUTINE_FIRE_TOKEN` | 2-1 で控えた Routine のトリガーのトークン                                                                                                                                                                                                                                         |
+   | `ROUTINE_FIRE_TOKEN` | 2-1 で控えた Routine のトリガーのトークン（既定の口を使うときだけ。下の 4 の `ROUTINE_FIRE_URL` と 2 つとも置く）                                                                                                                                                                 |
    | `GITHUB_WRITE_TOKEN` | Issue のラベルを書け、PR を Ready にし、PR のブランチに土台を取り込める（`update-branch`）トークン（対象のリポジトリだけ。Issues と Pull requests の書き込み。GitHub App のトークンなら Contents の書き込みも要る。実地で `update-branch` が 403 なら Contents の書き込みを足す） |
    | `ROUTINE_CLAIM_KEY`  | `/claim` の鍵（Routine の環境の `FACTORY_CLAIM_KEY` と同じ）                                                                                                                                                                                                                      |
    | `OTLP_KEY`           | OpenTelemetry の鍵（ネットワークの秘密の値と同じ）                                                                                                                                                                                                                                |
@@ -121,12 +121,14 @@ ORDER BY c.issue, c.run, e.name;
 
 4. 配る対象の GitHub の環境の Secrets・Variables を置き換えます（`wrangler.jsonc` には書かない。名前は `WORKER_VAR_<名前>`。どちらに置くかは [deploy.md](deploy.md) の「置き場」の規則）。
 
-   | 名前                | 置き換える値                     |
-   | ------------------- | -------------------------------- |
-   | `ROUTINE_FIRE_URL`  | Routine のトリガーの URL         |
-   | `WORKER_PUBLIC_URL` | この Worker の URL               |
-   | `GITHUB_REPOSITORY` | 対象のリポジトリ（`owner/name`） |
-   | `DIRECTOR_MODE`     | `live`                           |
+   | 名前                | 置き換える値                                       |
+   | ------------------- | -------------------------------------------------- |
+   | `ROUTINE_FIRE_URL`  | Routine のトリガーの URL（既定の口を使うときだけ） |
+   | `WORKER_PUBLIC_URL` | この Worker の URL                                 |
+   | `GITHUB_REPOSITORY` | 対象のリポジトリ（`owner/name`）                   |
+   | `DIRECTOR_MODE`     | `live`                                             |
+
+   既定の口（`ROUTINE_FIRE_URL`・`ROUTINE_FIRE_TOKEN`）を置かないときは、人ごとの口（[routines.md](../design/routines.md) の「口を登録する手順」）を置きます。どちらも無い人の Issue は、起動せずに人の番（`state:needs-help`）になります。
 
 5. デプロイします。GitHub Actions の Deploy を起動し、マイグレーションがあれば approve で承認します（[deploy.md](deploy.md)。`/health` の `mode` が `live` になったことを、`deploy` のまとめで確かめる）。
 

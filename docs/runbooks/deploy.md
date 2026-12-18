@@ -36,7 +36,9 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 
 - `<名前>` に使える名前と、秘密の値か変数か・`hidden` か・要るか・用途は、`src/repository/core/env-names.ts` の表 1 か所にあります。表に無い名前・頭の違う名前（秘密の値を `WORKER_VAR_` に置いたなど）は、配る前に止まります。GitHub の名前は `GITHUB_` で始められないので、頭を付けています。
 - 入・切の値は、どれも `true` か `false` で書きます。ほかの値（`1` など）は止まります。
-- Worker ごとに要るもの: 秘密の値は `wrangler.jsonc` の `secrets.required` の 6 つ、変数は `WORKER_VAR_DIRECTOR_MODE`（`live` か `shadow`）・`WORKER_VAR_ROUTINE_FIRE_URL`・`WORKER_VAR_WORKER_PUBLIC_URL`・`WORKER_VAR_GITHUB_REPOSITORY`。ほかは、使う機能のものだけ置きます。
+- Worker ごとに要るもの: 秘密の値は `wrangler.jsonc` の `secrets.required` の 5 つ、変数は `WORKER_VAR_WORKER_PUBLIC_URL`・`WORKER_VAR_GITHUB_REPOSITORY`。ほかは、使う機能のものだけ置きます。
+- `WORKER_VAR_DIRECTOR_MODE` は、無ければ `shadow`（書き込まない側）です。`live` にするときだけ置きます。
+- 既定の口（登録の無い人の Issue を起動する Routine）を使うときだけ、`WORKER_VAR_ROUTINE_FIRE_URL` と `WORKER_SECRET_ROUTINE_FIRE_TOKEN` を 2 つとも置きます。どちらも無ければ、登録の無い人の Issue は起動せずに人の番にします（[routines.md](../design/routines.md)）。片方だけなら、配る前に止まります。
 - 人ごとの起動の口（`ROUTINE_FIRE_PORTS_<ログイン名>`）だけは、名前にログイン名が入るので、Secrets の `ROUTINE_FIRE_PORTS_BY_LOGIN` に、ログイン名を鍵にした JSON でまとめて置きます（配りが人ごとに分けて入れる。[routines.md](../design/routines.md) の「口を登録する手順」）。
 - リポジトリ全体の Secrets には置きません。Routine が作るブランチのワークフローからも読めるためです。環境の Secrets は、環境の Deployment branches（main だけ）からしか読めません。
 - 全 Worker で同じ値（API トークン・アカウント・D1）も、環境ごとに置きます（環境は値を引き継がない）。環境ごとに別の Cloudflare アカウントの値を置けば、アカウントを分けて配れます（下の「別の Cloudflare アカウントに配る」）。手元の一時ファイルから `gh secret set -f <ファイル> --env <環境>` で一度に入れられます（入れた後はファイルを消す）。
@@ -95,7 +97,7 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 3. **Worker の環境を作る。** New environment で、上の「名前の決め方」の名前（例: `factory-example-app`）にします。
    - Required reviewers は置きません（マイグレーションの承認は 2 の環境で待ちます）。
    - Deployment branches and tags は「Selected branches and tags」にし、`main` だけを足します。
-   - Environment secrets に、上の「配りの値」と、`WORKER_SECRET_<名前>`（必ず要る 6 つと、使う機能のもの）と、`hidden` の `WORKER_VAR_<名前>` を置きます。
+   - Environment secrets に、上の「配りの値」と、`WORKER_SECRET_<名前>`（必ず要る 5 つと、使う機能のもの）と、`hidden` の `WORKER_VAR_<名前>` を置きます。
    - Environment variables に、ほかの `WORKER_VAR_<名前>` を置きます。どれをどちらに置くかは、配りのまとめの「置き場の一覧」でも見られます。
 4. **配る Worker を並べる。** Settings → Secrets and variables → Actions → Variables タブ → New repository variable で、`DEPLOY_ENVIRONMENTS` に、3 の名前を JSON の配列で置きます（例: `["factory-example-app"]`）。
 5. **配る。** Actions → Deploy → Run workflow を押します（下の「起動する」）。まとめの「Worker の値の置き場」で、Cloudflare にだけある名前が無いことを確かめます。
@@ -137,20 +139,20 @@ Worker を足すときは、3 と 4 だけを行います（[add-repository.md](
 
 ## 止まったとき
 
-| 止まった所                         | 見方                                                                                                                                                                                                                                                                                         |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 配る Worker の環境を選ぶ           | `DEPLOY_ENVIRONMENTS` が無い・形が違う・`only` の名前が並んでいない                                                                                                                                                                                                                          |
-| 配りの設定のファイルを作る         | ログに、欠けた・形が違う・表に無い値の **名前** が並ぶ（値は出さない）。環境の Secrets・Variables を直して、起動し直す                                                                                                                                                                       |
-| Cloudflare にだけある値を確かめる  | まとめに名前が出る。必ず要る秘密の値がどこにも無い・Cloudflare にだけある変数がある・GitHub から変数で配る名前が Cloudflare に秘密の値で残っているときに止まる（上の「Cloudflare に置いた値を移す」）。Worker の設定を読めなかったときは、API トークンの権限（Workers Scripts の読み）を見る |
-| 当てていないマイグレーションを出す | API トークンの権限・D1 の名前と ID を見る                                                                                                                                                                                                                                                    |
-| 見積もり（終わりの値 1）           | 「行数が渡されていない表がある」なら、`queries/table-row-counts.sql` に、見積もるファイルが作り直す・索引を作る・UPDATE・DELETE する表を足す PR を作る（`scripts/estimate-d1-writes.ts` の頭の説明）                                                                                         |
-| 見積もり（終わりの値 2）           | 1 日の残りを超える。ファイルを分ける PR を作り、日をまたいで（0 時 UTC の後に）配り直す                                                                                                                                                                                                      |
-| 版の PR ができない                 | Release の `release-please` のログを読む。PR を作れないと言われたら、上の「初めて入れる」の 1 を行う                                                                                                                                                                                         |
-| `approve` が承認を待ったまま       | 承認の環境の Required reviewers の人が、Actions の画面で承認する。承認されないまま 30 日たつと、ジョブは取り消される                                                                                                                                                                         |
-| `approve` が印で止まった           | 承認の環境 `deploy-approval` が無い（GitHub が保護なしで作った）か、印が無い。上の「初めて入れる」の 2 を行う                                                                                                                                                                                |
-| マイグレーションを当てる           | 途中で止まったときは、そのファイルの頭と [repositories.md](../design/repositories.md) の「0025 が途中で止まったとき」の考え方で、`d1_migrations` の表と表の形を見る。Worker はまだ配っていない                                                                                               |
-| 配る                               | wrangler の誤りを読む。キューが無い（`npx wrangler queues create <頭>-fire` などで先に作る）・トークンの権限が足りない                                                                                                                                                                       |
-| `/health` の `version` が合わない  | 6 回読んでも合わなかった。`WORKER_VAR_WORKER_PUBLIC_URL` がこの Worker の URL か・別の Worker に向いていないかを見る。手元で `curl <URL>/health` を読み、`version` が古いままなら、Cloudflare のダッシュボードで Worker の配りの履歴を見る。配りは済んでいるので、起動し直してよい           |
+| 止まった所                         | 見方                                                                                                                                                                                                                                                                                                                                            |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 配る Worker の環境を選ぶ           | `DEPLOY_ENVIRONMENTS` が無い・形が違う・`only` の名前が並んでいない                                                                                                                                                                                                                                                                             |
+| 配りの設定のファイルを作る         | ログに、欠けた・形が違う・表に無い値の **名前** が並ぶ（値は出さない）。環境の Secrets・Variables を直して、起動し直す                                                                                                                                                                                                                          |
+| Cloudflare にだけある値を確かめる  | まとめに名前が出る。必ず要る秘密の値がどこにも無い・既定の口の URL を置いたのにトークンがどこにも無い・Cloudflare にだけある変数がある・GitHub から変数で配る名前が Cloudflare に秘密の値で残っているときに止まる（上の「Cloudflare に置いた値を移す」）。Worker の設定を読めなかったときは、API トークンの権限（Workers Scripts の読み）を見る |
+| 当てていないマイグレーションを出す | API トークンの権限・D1 の名前と ID を見る                                                                                                                                                                                                                                                                                                       |
+| 見積もり（終わりの値 1）           | 「行数が渡されていない表がある」なら、`queries/table-row-counts.sql` に、見積もるファイルが作り直す・索引を作る・UPDATE・DELETE する表を足す PR を作る（`scripts/estimate-d1-writes.ts` の頭の説明）                                                                                                                                            |
+| 見積もり（終わりの値 2）           | 1 日の残りを超える。ファイルを分ける PR を作り、日をまたいで（0 時 UTC の後に）配り直す                                                                                                                                                                                                                                                         |
+| 版の PR ができない                 | Release の `release-please` のログを読む。PR を作れないと言われたら、上の「初めて入れる」の 1 を行う                                                                                                                                                                                                                                            |
+| `approve` が承認を待ったまま       | 承認の環境の Required reviewers の人が、Actions の画面で承認する。承認されないまま 30 日たつと、ジョブは取り消される                                                                                                                                                                                                                            |
+| `approve` が印で止まった           | 承認の環境 `deploy-approval` が無い（GitHub が保護なしで作った）か、印が無い。上の「初めて入れる」の 2 を行う                                                                                                                                                                                                                                   |
+| マイグレーションを当てる           | 途中で止まったときは、そのファイルの頭と [repositories.md](../design/repositories.md) の「0025 が途中で止まったとき」の考え方で、`d1_migrations` の表と表の形を見る。Worker はまだ配っていない                                                                                                                                                  |
+| 配る                               | wrangler の誤りを読む。キューが無い（`npx wrangler queues create <頭>-fire` などで先に作る）・トークンの権限が足りない                                                                                                                                                                                                                          |
+| `/health` の `version` が合わない  | 6 回読んでも合わなかった。`WORKER_VAR_WORKER_PUBLIC_URL` がこの Worker の URL か・別の Worker に向いていないかを見る。手元で `curl <URL>/health` を読み、`version` が古いままなら、Cloudflare のダッシュボードで Worker の配りの履歴を見る。配りは済んでいるので、起動し直してよい                                                              |
 
 ## 戻す
 

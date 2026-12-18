@@ -64,8 +64,9 @@
   // GITHUB_REPOSITORY は、毎時の突き合わせで読むリポジトリ（owner/name）。空のときは突き合わせを飛ばす
   "vars": {
     "DIRECTOR_MODE": "shadow",
-    // Routine の起動の送り先（壊す試験では偽の /fire に向ける）。仮: trig_ の後ろを、実装の Routine の ID に置き換える
-    "ROUTINE_FIRE_URL": "https://api.anthropic.com/v1/claude_code/routines/trig_00000000000000000000000000/fire",
+    // 既定の口（登録の無い人の Issue を起動する Routine）の起動の送り先。空なら既定の口は無く、登録の無い人の Issue は
+    // 起動せずに人の番にする。仮の URL を置かない（置かなかった環境に、そのまま配られて呼ばれるため）
+    "ROUTINE_FIRE_URL": "",
     // /fire に付ける beta のヘッダ。空にすると付けない
     "ROUTINE_FIRE_BETA": "experimental-cc-routine-2026-04-01",
     // 仮: この Worker の URL（/fire の本文に、/claim の送り先として入れる）
@@ -98,14 +99,14 @@
   // 人の番の Slack の知らせ（Issue #71。docs/runbooks/slack.md）の SLACK_BOT_TOKEN・SLACK_USERS（ログイン名 → 利用者の ID の JSON）・
   // SLACK_DIGEST_CHANNEL（まとめのチャンネルの ID）も任意なので、ここには書かない。人ごとの起動の口の ROUTINE_FIRE_PORTS_<ログイン名>
   // （その人の Routine の起動の URL とトークンの並びの JSON。人ごとに 1 つ）と ROUTINE_FIRE_PORTS_DEFAULT（Issue #125・#128。docs/design/routines.md）も
-  // 任意なので、ここには書かない（書くと、置いていない人の分でデプロイが止まる）。ID とログイン名は public のリポジトリに
+  // 任意なので、ここには書かない（書くと、置いていない人の分でデプロイが止まる）。既定の口のトークンの ROUTINE_FIRE_TOKEN も、
+  // 既定の口を使うときだけ要るので、ここには書かない（ROUTINE_FIRE_URL と 2 つで 1 組）。ID とログイン名は public のリポジトリに
   // 書かず、GitHub の環境の Secrets から入れる（トークンが無ければ Slack を呼ばず、送るはずだった中身を D1 に残す）
   "secrets": {
     "required": [
       "GITHUB_WEBHOOK_SECRET",
       "SIGNAL_KEY",
       "STATE_READ_KEY",
-      "ROUTINE_FIRE_TOKEN",
       "ROUTINE_CLAIM_KEY",
       "GITHUB_WRITE_TOKEN",
     ],
