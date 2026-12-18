@@ -10,6 +10,7 @@ import rebuildChecks from "../../queries/rebuild-check-results.sql?raw";
 import rebuildRevisions from "../../queries/rebuild-pr-revisions.sql?raw";
 import rebuildPulls from "../../queries/rebuild-pull-requests.sql?raw";
 import rebuildReviews from "../../queries/rebuild-reviews.sql?raw";
+import { RETRY_MS } from "../../src/director/director.ts";
 import { PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME } from "../../src/flow/core/rules.ts";
 import { clearRecords, Factory, MIN, pullRepos, rows } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
@@ -471,6 +472,76 @@ describe("閉じた PR の見分け", () => {
   });
 });
 
+describe("見直しが読まないチェック", () => {
+  const unread = (issue: number, pr: number, at: number, id?: number) =>
+    checkEvent(
+      issue,
+      pr,
+      "Socket Security: Project Report",
+      "socket-security",
+      "success",
+      at,
+      SHA1,
+      id,
+    );
+  const deliveries = (f: Factory) =>
+    runInDurableObject(
+      f.stub,
+      (_instance, state) =>
+        state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM deliveries").one().n,
+    );
+
+  it("受け口が check_results に書き、指揮へは渡さない（同じチェックの ID は 1 行）", async () => {
+    const f = await Factory.create("live");
+    const issue = 7960;
+    const pr = 7970;
+    const first = await f.webhook(unread(issue, pr, f.now, 30_001));
+    const again = await f.webhook(unread(issue, pr, f.now, 30_001));
+    await f.settle();
+
+    expect(first.body).toEqual({ stored: true });
+    expect(again.body).toEqual({ stored: true });
+    expect(f.received, "指揮へ渡さない").toEqual([]);
+    expect(await deliveries(f), "指揮の配送の表に書かない").toBe(0);
+    expect(await rows("SELECT pr, sha, name, app_slug, conclusion FROM check_results")).toEqual([
+      {
+        pr,
+        sha: SHA1,
+        name: "Socket Security: Project Report",
+        app_slug: "socket-security",
+        conclusion: "success",
+      },
+    ]);
+    expect(await rows("SELECT COUNT(*) AS n FROM github_events")).toEqual([{ n: 2 }]);
+  });
+
+  it("INGEST_FORWARD_ALL_CHECKS が true なら、前のとおり指揮へ渡し、指揮が記録を書く", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = { INGEST_FORWARD_ALL_CHECKS: "true" };
+    await f.webhook(unread(7961, 7971, f.now));
+    await f.settle();
+
+    expect(f.received.map((d) => d.pull?.kind)).toEqual(["check"]);
+    expect(await deliveries(f)).toBe(1);
+    expect(await rows("SELECT pr, conclusion FROM check_results")).toEqual([
+      { pr: 7971, conclusion: "success" },
+    ]);
+  });
+
+  it("受け口が D1 に書けなければ、記録を指揮の送り待ちに積み、指揮が書く", async () => {
+    const f = await Factory.create("live");
+    f.workerDbDown = true;
+    const response = await f.webhook(unread(7962, 7972, f.now));
+    await f.advance(RETRY_MS);
+
+    expect(response.body).toEqual({ stored: true, deferred: true });
+    expect(f.received, "出来事は指揮へ渡さない").toEqual([]);
+    expect(await rows("SELECT pr, conclusion FROM check_results")).toEqual([
+      { pr: 7972, conclusion: "success" },
+    ]);
+  });
+});
+
 describe("D1 への書き込みが失敗しても", () => {
   it("見直しと起動は進み、D1 に戻ると表に書き直す", async () => {
     const f = await Factory.create("live");
@@ -503,6 +574,8 @@ describe("D1 への書き込みが失敗しても", () => {
     const pr = 7917;
     await reviewWait(f, issue, pr);
 
+    // 読まないチェックも指揮へ渡す切り替え（既定は、受け口が D1 に直に書き、送り待ちに積まない）
+    f.extraVars = { INGEST_FORWARD_ALL_CHECKS: "true" };
     f.directorDbDown = true;
     // 数えないチェック（plan が読まない名前）の完了が 60 件届く。どれも事実の記録を送り待ちに積む
     for (let i = 0; i < 60; i++) {

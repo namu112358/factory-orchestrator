@@ -1,7 +1,7 @@
 import { keepGithubEvent } from "../d1/core/d1-writes.ts";
 import { withRunColumn } from "../d1/run-column.ts";
 import { DIRECTOR_NAME, type RecordStatement } from "../director/contract.ts";
-import { peopleOf } from "../flow/core/person.ts";
+import { type People, peopleOf } from "../flow/core/person.ts";
 import {
   baseAdvanced,
   githubEventTime,
@@ -13,10 +13,17 @@ import {
   taskLabels,
   toTurnEvent,
 } from "../github/core/github.ts";
-import { eventDiffSize, eventSha, prFact } from "../github/core/pulls.ts";
+import {
+  checkResultStatement,
+  eventDiffSize,
+  eventSha,
+  type PrFact,
+  prFact,
+} from "../github/core/pulls.ts";
 import { fetchWriter } from "../github/writer.ts";
 import { namingOf } from "../repository/naming.ts";
 import { repositoryOf } from "../repository/repository.ts";
+import { writesCheckDirectly } from "./core/checks.ts";
 import { keyReason, type RejectReason } from "./core/rejection.ts";
 import { parseSignal, signalToTurnEvent, type Signal } from "./core/signal.ts";
 import { handOver, type InboxInput, prepareRecord } from "./forward.ts";
@@ -106,7 +113,8 @@ function parsePayload(raw: ArrayBuffer, contentType: string | null): unknown {
 /**
  * POST /github: 署名が合えば、出来事の残す項目だけを D1 に入れる。
  * 署名が合わなければ 401 で、何も入れない。同じ配送の ID は、2 回めは入れずに 200 を返す。
- * 番の出来事に直せるもの・PR の事実は、指揮へ直に渡す（重複は指揮が配送の ID で捨てる）。
+ * 番の出来事に直せるもの・PR の事実は、指揮へ直に渡す（重複は指揮が配送の ID で捨てる）。見直しが読まないチェックは渡さず、
+ * その記録（check_results）も github_events と同じ batch で書く（core/checks.ts）。
  * 送り手（sender）では捨てない（人も係も同じアカウントで動く。出来事は指揮の見直しの合図にするだけ）。
  * 受け口で決まる捨てる理由（src/github/core/github.ts の ignoredReason）は、
  * `ignored` に残す（`own` は残さない。NULL）。
@@ -206,21 +214,17 @@ export async function handleGithub(
     { writer: writer === true },
     naming,
   );
-  // PR・チェック・レビューの事実は、番の出来事と同じ道（指揮 → 指揮の記録）で D1 の表に書く。
-  // 番の出来事にならない出来事（PR に commit を積んだ・数えないチェックなど）も、事実だけを渡す（Issue を引けなければ 0）
-  const pull = fact === null ? {} : { pull: fact };
-  // 指揮が回の持ち主を決める材料（送り手・担当者・作った人。src/flow/core/person.ts）
-  const people = turn ? peopleOf(event, payload) : null;
-  // 土台のブランチが進んだ（土台へ向けた PR のマージ・土台への送り）。指揮が、開いた PR のある Issue を見直す
-  const moved = baseAdvanced(event, payload, naming);
-  const base = moved ? { baseMoved: true as const } : {};
-  const input: InboxInput | null = turn
-    ? { ...turn, ...(people ? { people } : {}), ...pull, ...base }
-    : fact
-      ? { issue: fact.issue ?? 0, event: null, pull: fact, ...base }
-      : moved
-        ? { issue: 0, event: null, ...base }
-        : null;
+  // 見直しが読まないチェックは指揮へ渡さず、記録をここで書く（core/checks.ts）
+  const direct = turn === null && writesCheckDirectly(fact, naming, forwardsAllChecks(env));
+  if (direct) records.push(checkResultStatement(repositoryOf(env), fact));
+  const input = deliveryInput(
+    turn,
+    // 指揮が回の持ち主を決める材料（送り手・担当者・作った人。src/flow/core/person.ts）
+    turn ? peopleOf(event, payload) : null,
+    direct ? null : fact,
+    // 土台のブランチが進んだ（土台へ向けた PR のマージ・土台への送り）。指揮が、開いた PR のある Issue を見直す
+    baseAdvanced(event, payload, naming),
+  );
 
   // 読まれない出来事（番にも事実にもならず、捨てた理由も無い）は D1 に書かない（core/d1-writes.ts）
   const keep = keepGithubEvent({
@@ -262,6 +266,28 @@ export async function handleGithub(
   if (duplicate) return json({ stored: false, duplicate: true });
   if (!keep) return json({ stored: false, skipped: true });
   return json(deferred ? { stored: true, deferred: true } : { stored: true });
+}
+
+/**
+ * 指揮へ渡すもの。PR・チェック・レビューの事実は、番の出来事と同じ道（指揮 → 指揮の記録）で D1 の表に書く。
+ * 番の出来事にならない出来事（PR に commit を積んだなど）も、事実だけを渡す（Issue を引けなければ 0）
+ */
+function deliveryInput(
+  turn: IssueTurnEvent | null,
+  people: People | null,
+  fact: PrFact | null,
+  moved: boolean,
+): InboxInput | null {
+  const pull = fact === null ? {} : { pull: fact };
+  const base = moved ? { baseMoved: true as const } : {};
+  if (turn) return { ...turn, ...(people ? { people } : {}), ...pull, ...base };
+  if (fact) return { issue: fact.issue ?? 0, event: null, pull: fact, ...base };
+  return moved ? { issue: 0, event: null, ...base } : null;
+}
+
+/** 型の Env に無い（wrangler.jsonc に書かない任意の変数） */
+function forwardsAllChecks(env: Env): boolean {
+  return (env as unknown as Record<string, unknown>)["INGEST_FORWARD_ALL_CHECKS"] === "true";
 }
 
 /**
