@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.10.0](https://github.com/namu112358/poc-routines-metrics-20261215/compare/v0.9.0...v0.10.0) (2026-12-18)
+
+
+### 足したこと
+
+* **deploy:** 空の D1 に配れるようにし、別の Cloudflare アカウントへ引っ越す手順を足す ([#598](https://github.com/namu112358/poc-routines-metrics-20261215/issues/598)) ([c279ed4](https://github.com/namu112358/poc-routines-metrics-20261215/commit/c279ed434ffb158aea7b7d26b94e503a08ffe6aa))
+* **telemetry:** Axiom へ流す記録にリポジトリの属性 factory.repository を足す ([#596](https://github.com/namu112358/poc-routines-metrics-20261215/issues/596)) ([4d0ac03](https://github.com/namu112358/poc-routines-metrics-20261215/commit/4d0ac035801bf2729f7d322edd74d08b18520450))
+
 ## [0.9.0](https://github.com/namu112358/poc-routines-metrics-20261215/compare/v0.8.0...v0.9.0) (2026-12-18)
 
 
