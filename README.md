@@ -57,7 +57,7 @@ Issue の番（だれの番か）と期限を、Cloudflare（Worker・Durable Ob
 - `POST /github` は、`X-GitHub-Delivery`（配送の ID）と `X-GitHub-Event`（出来事の種類）を読みます。同じ配送の ID が 2 回届いたら、2 回めは入れずに 200（`{"stored":false,"duplicate":true}`）を返します。本文は JSON（`application/json`）と form（`payload=`）のどちらも受けます。
 - 番の出来事にも PR・チェック・レビューの事実にもならず、Issue の出来事でもなく、捨てた理由も無い出来事（コメント・チェックの `created`・`in_progress`・`check_suite` など）は、`github_events` に残さず `{ "stored": false, "skipped": true }` を返します（D1 の 1 日の書き込みの上限のため。Issue #271。[docs/design/d1-writes.md](docs/design/d1-writes.md)）。土台のブランチへの `push`（土台が進んだ合図。Issue #270）も残しませんが、指揮へは渡します。
 - `github_events` に残すのは、配送の ID・出来事の種類と action・Issue と PR の番号・ラベルの名前・チェックの名前と結論・レビューの種類・マージされたか・送った人のログイン名・受けた時刻です。
-- `tasks` は、Issue の出来事を受けるたびに、その時点の `type:*`・`risk:*`・`effort:*` のラベルの値を写します（`effort:*` は列 `difficulty` に入る）。
+- `tasks` は、Issue の出来事を受けるたびに、その時点の `type:*`・`risk:*`・`effort:*` のラベルの値を写します（`effort:*` は接頭辞ごと `effort:low` の形で列 `difficulty` に入り、前からの難しさの値と見分ける）。
 - `POST /signal` の本文は、`.claude/hooks/notify.mjs` が送る JSON です。
 
 ```json

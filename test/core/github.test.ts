@@ -166,7 +166,7 @@ describe("taskLabels（タスクのラベルを写す）", () => {
       issue: 7,
       type: "feat",
       risk: "mid",
-      difficulty: "high",
+      difficulty: "effort:high",
     });
   });
 

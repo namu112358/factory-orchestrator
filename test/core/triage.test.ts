@@ -74,6 +74,14 @@ describe("待ちの並びの順（queueRank）", () => {
     );
   });
 
+  it("拾わない危険度・手間は、その種類で最も重い値より後に並ぶ", () => {
+    const asked = (...names: string[]) =>
+      queueRank([LABELS.refine, "priority:p1", ...names], false);
+    assert.ok(asked("effort:huge") > asked("effort:high"));
+    assert.ok(asked("risk:severe") > asked("risk:moderate"));
+    assert.ok(asked("risk:critical", "effort:huge") > asked("risk:moderate", "effort:high"));
+  });
+
   it("優先度の無いものは、優先度のあるものの後", () => {
     assert.ok(queueRank([LABELS.refine], false) > queueRank([LABELS.refine, "priority:p3"], false));
   });

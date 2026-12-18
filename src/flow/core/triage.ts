@@ -9,17 +9,27 @@ import { FLOW } from "./flow.ts";
 import { humanHeld, LABELS, labelFlags } from "./labels.ts";
 import type { TriageKind } from "./types.ts";
 
-/** 同じ種類が 2 つ付いたら、優先度は急ぐ側、危険度と手間は重い側を採る（自動に回す側へ甘く倒さない） */
+const maxRank = (kind: TriageKind): number =>
+  Math.max(0, ...FLOW.triage.filter((t) => t.kind === kind).map((t) => t.rank ?? 0));
+
+/** 拾わない札のうち、その種類の名前のもの（risk:severe・effort:huge など） */
+const excludedOf = (kind: TriageKind, names: readonly string[]): boolean =>
+  FLOW.triage.some(
+    (t) => t.kind === "exclude" && t.name.startsWith(`${kind}:`) && names.includes(t.name),
+  );
+
+/**
+ * 同じ種類が 2 つ付いたら、優先度は急ぐ側、危険度と手間は重い側を採る（自動に回す側へ甘く倒さない）。拾わない危険度・手間は、
+ * その種類で最も重い値より 1 つ重く数える（人が頼んだ待ちでも後ろに回す）
+ */
 const rankOf = (kind: TriageKind, names: readonly string[]): number | null => {
+  if (kind !== "priority" && excludedOf(kind, names)) return maxRank(kind) + 1;
   const ranks = FLOW.triage
     .filter((t) => t.kind === kind && t.rank !== null && names.includes(t.name))
     .map((t) => t.rank!);
   if (ranks.length === 0) return null;
   return kind === "priority" ? Math.min(...ranks) : Math.max(...ranks);
 };
-
-const maxRank = (kind: TriageKind): number =>
-  Math.max(0, ...FLOW.triage.filter((t) => t.kind === kind).map((t) => t.rank ?? 0));
 
 const excluded = (names: readonly string[]): boolean =>
   FLOW.triage.some((t) => t.kind === "exclude" && names.includes(t.name));
@@ -49,6 +59,6 @@ export function queueRank(names: readonly string[], autoPicked: boolean): number
   const risk = rankOf("risk", names) ?? Math.ceil(maxRank("risk") / 2);
   const effort = rankOf("effort", names) ?? Math.ceil(maxRank("effort") / 2);
   const likely = risk + effort;
-  const span = maxRank("risk") + maxRank("effort") + 1;
+  const span = maxRank("risk") + 1 + (maxRank("effort") + 1) + 1;
   return ((autoPicked ? 1 : 0) * (priorities + 1) + priority) * span + likely;
 }
