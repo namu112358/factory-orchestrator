@@ -1,5 +1,7 @@
 import { SQL_USAGE_TABLE, type SqlExec } from "../d1/sql-meter.ts";
 import { initAccountRestTables } from "../dispatch/account-rest-store.ts";
+import { addFireColumns, initFirePortTables, initFiresTable } from "../dispatch/fire-store.ts";
+import { initOwnerTables } from "../dispatch/owner-store.ts";
 
 const FIRST_TABLES = `
       CREATE TABLE IF NOT EXISTS deliveries (
@@ -10,18 +12,9 @@ const FIRST_TABLES = `
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
         record TEXT NOT NULL
       );
-      CREATE TABLE IF NOT EXISTS fires (
-        issue INTEGER NOT NULL,
-        run INTEGER NOT NULL,
-        job TEXT NOT NULL,
-        status TEXT NOT NULL,
-        lease_until INTEGER,
-        failures INTEGER NOT NULL,
-        session_id TEXT,
-        session_url TEXT,
-        updated_at INTEGER NOT NULL,
-        PRIMARY KEY (issue, run, job)
-      );
+    `;
+
+const SECOND_TABLES = `
       CREATE TABLE IF NOT EXISTS claims (
         issue INTEGER NOT NULL,
         run INTEGER NOT NULL,
@@ -77,50 +70,15 @@ const FIRST_TABLES = `
 // 変更を求めるレビューの書き手について、GitHub に聞いた書き込みの権限。login は小文字。
 // writer: 書き込みの権限があるか（1・0）・asked_at: 聞いた時刻（指揮の時計）。PERMISSION_CACHE_MS の間は聞き直さない。
 // 聞けなかった（上限・誤り）ことは覚えない（次のレビューで聞き直す）
-const LATE_TABLES = `
+const PERMISSION_TABLES = `
       CREATE TABLE IF NOT EXISTS reviewer_permissions (
         login TEXT PRIMARY KEY,
         writer INTEGER NOT NULL,
         asked_at INTEGER NOT NULL
       );
-      -- 回の持ち主の材料（Issue #125。core/person.ts）。Issue ごとに 1 行。
-      -- marked_by・marked_at: 着手の札（implement:auto・refine）を最後に付けた人と、その出来事が GitHub で起きた時刻・
-      -- assignee: 担当者の 1 人め・author: Issue を作った人・seen_at: assignee・author を書いた出来事の時刻・
-      -- run_owner: 今の回を起動したときの持ち主（作業中の数を、人ごとに数えるのに使う）
-      CREATE TABLE IF NOT EXISTS issue_owners (
-        issue INTEGER PRIMARY KEY,
-        marked_by TEXT,
-        marked_at INTEGER,
-        assignee TEXT,
-        author TEXT,
-        seen_at INTEGER,
-        run_owner TEXT
-      );
-      -- 起動の口ごとの上限（Issue #125）。口（core/ports.ts の口の名前）が 429 を返したら、limited_until まで、その口の起動を
-      -- 待たせる（ほかの口の起動は止めない）
-      CREATE TABLE IF NOT EXISTS fire_ports (
-        port TEXT PRIMARY KEY,
-        limited_until INTEGER NOT NULL
-      );
-      -- 起動の依頼ごと・口ごとの失敗（Issue #128）。failures: その口で続いた 5xx・通信の失敗の数・spent: その口をこの依頼で
-      -- 使い切った（やり直しても無駄な答え・続く 5xx。1 なら次の口に移る）。依頼が終わったら（起動した・あきらめた・
-      -- その回をもう待っていない）消す
-      CREATE TABLE IF NOT EXISTS fire_port_tries (
-        issue INTEGER NOT NULL,
-        run INTEGER NOT NULL,
-        job TEXT NOT NULL,
-        port TEXT NOT NULL,
-        failures INTEGER NOT NULL,
-        spent INTEGER NOT NULL,
-        PRIMARY KEY (issue, run, job, port)
-      );
-      -- 起動の口を呼んだ時刻（Issue #238）。口ごとに、数える時間の幅（FIRE_LIMIT_WINDOW_MINUTES）の中で呼んだ回数を数え、
-      -- 残りが少なければリファインメントと実装を待たせる（core/fire-budget.ts）。幅の外へ出た行は、呼ぶたびに消す
-      CREATE TABLE IF NOT EXISTS fire_calls (
-        seq INTEGER PRIMARY KEY AUTOINCREMENT,
-        port TEXT NOT NULL,
-        at INTEGER NOT NULL
-      );
+    `;
+
+const LATE_TABLES = `
       -- 指揮が D1 に書けているか（Issue #249。1 行だけ）。状態（書ける ⇔ 書けない）が変わったときだけ書く。
       -- failing: 1 なら書けない・since: その状態になった時刻・error: 書けなくなったときの誤り
       CREATE TABLE IF NOT EXISTS d1_status (
@@ -194,20 +152,20 @@ export function initDirectorSchema(sql: SqlExec): void {
   // director_meta）は、作らず、読み書きもしない（今ある表は残る。落とすマイグレーションは別にする）
   sql.exec(SQL_USAGE_TABLE);
   sql.exec(FIRST_TABLES);
+  initFiresTable(sql);
+  sql.exec(SECOND_TABLES);
   initAccountRestTables(sql);
   addColumns(sql);
+  sql.exec(PERMISSION_TABLES);
+  initOwnerTables(sql);
+  initFirePortTables(sql);
   sql.exec(LATE_TABLES);
 }
 
 // 前からある指揮の表に、列を足す（行は壊さない）。
-// fires.started_at: 最初に起動を試みた時刻（無い行は、次に起動を始めるときに埋める。それまでは updated_at で数える）
 // claims.session_id: 回を取ったセッションが名乗った ID（生存の知らせを、Issue と回に結ぶ）
 function addColumns(sql: SqlExec): void {
-  addColumn(sql, "fires", "started_at", "INTEGER");
-  // fires.rate_limited: 上限（429）で起動を待たせている印（1: 待たせている。0・NULL: 起動中の借り・待っていない）。
-  // lease_until は起動中の借りにも使うので、この印で見分ける。wait_port: 待たせた口の名前（1 つに決まらなければ NULL）
-  addColumn(sql, "fires", "rate_limited", "INTEGER");
-  addColumn(sql, "fires", "wait_port", "TEXT");
+  addFireColumns((table, column, type) => addColumn(sql, table, column, type));
   addColumn(sql, "claims", "session_id", "TEXT");
   // human_entries.remind_at: 人待ちの再通知を送る時刻（入った時刻 + HUMAN_REMIND_MS。NULL は送らない。前からある行は NULL）
   // human_entries.reminded: 再通知をキューに渡したか（1: 渡した・送らないと決めた。0: まだ。前からある行は 0）

@@ -1,0 +1,137 @@
+import { DIRECTOR_NAME, isShadow, type BeginLabel } from "../director/contract.ts";
+import { handleComment } from "./comment.ts";
+import {
+  DEFAULT_RETRY_AFTER_SECONDS,
+  isCommentRequest,
+  isLabelSync,
+  isReadyRequest,
+  isStatusRequest,
+  type LabelSync,
+  type ReadyRequest,
+  writeResult,
+} from "./core/dispatch.ts";
+import { isUpdateBranchRequest } from "./core/update-branch.ts";
+import { defaultDeps, type Deps, type LabelDirector } from "./deps.ts";
+import { syncLabels } from "./labels.ts";
+import { handleReady } from "./ready.ts";
+import { handleStatus } from "./status.ts";
+import { handleUpdateBranch } from "./update-branch.ts";
+import { failedCall, recordWrite, type WriteOutcome } from "./write.ts";
+
+/** ラベルの写しでない件（Ready・状態・コメント・土台の取り込み）を受けたら true */
+async function handleOtherKind(
+  message: Message<unknown>,
+  env: Env,
+  director: LabelDirector,
+  d: Deps,
+): Promise<boolean> {
+  const body = message.body;
+  if (isReadyRequest(body)) await handleReady(message as Message<ReadyRequest>, env, director, d);
+  else if (isStatusRequest(body)) await handleStatus(message, body, env, d);
+  else if (isCommentRequest(body)) await handleComment(message, body, env, d);
+  else if (isUpdateBranchRequest(body)) await handleUpdateBranch(message, body, env, d);
+  else return false;
+  return true;
+}
+
+/**
+ * GitHub への写しの受け手（GitHub の REST API）。
+ * 書く前に指揮に聞き（beginLabel）、もっと新しい写しがある・もう書いた写しは捨てる。同じ Issue の別の写しを書いている間は後で受け直す。
+ * 書き終えたら（書けなくても）指揮に知らせる（endLabel）。いちばん新しい写しだけを書くので、
+ * 5xx で遅れた古い写しが、新しい写しの後に GitHub を上書きすることはない。
+ * 影のときは、live の間に積まれて遅れて届いた写しでも GitHub に書かず、捨てたことを記録（ログ）に残して受け取る。
+ * 外すときの 404（もう付いていない）は成功に数え、付けるのは付いていても同じ結果なので、同じ写しを 2 回受けても結果は同じ。
+ * 上限と 5xx は遅らせて受け直す。ほかの失敗はやり直しても無駄なので、記録して受け取る。
+ * あきらめた写しは、指揮に知らせて `GET /state` に出す（人待ちにはしない。人待ちの写しも、同じ理由で書けないことが多いため）。
+ * 書き終えないまま時間が過ぎた写しは、次の見直しで送り直す。
+ * 結果は、受け取るたびに D1 の github_writes に残す（後回しにした受け取りは残さない）。
+ * 同じキューに積まれる Slack の押しは、dispatch が slack を読めない（モジュールの向き）ので、呼ぶ側が `slackPress` で渡す
+ * （受けたら true）。ほかの種類より先に見る。
+ */
+export async function handleGithubSyncBatch(
+  batch: MessageBatch<unknown>,
+  env: Env,
+  deps: Partial<Deps> & {
+    director?: LabelDirector;
+    slackPress?: (message: Message<unknown>) => Promise<boolean>;
+  } = {},
+): Promise<void> {
+  const d = { ...defaultDeps(), ...deps };
+  const director = deps.director ?? env.DIRECTOR.getByName(DIRECTOR_NAME);
+  for (const message of batch.messages) {
+    if (deps.slackPress && (await deps.slackPress(message))) continue;
+    if (await handleOtherKind(message, env, director, d)) continue;
+    if (!isLabelSync(message.body)) {
+      console.error("ラベルの写しの形が合いません", message.id);
+      message.ack();
+      continue;
+    }
+    if (isShadow(env.DIRECTOR_MODE)) {
+      console.warn("影なので、ラベルの写しを GitHub に書かずに捨てます", message.body);
+      message.ack();
+      continue;
+    }
+    await syncOne(message as Message<LabelSync>, env, director, d);
+  }
+}
+
+async function syncOne(
+  message: Message<LabelSync>,
+  env: Env,
+  director: LabelDirector,
+  d: Deps,
+): Promise<void> {
+  const sync = message.body;
+  let begin: BeginLabel;
+  try {
+    begin = await director.beginLabel(sync);
+  } catch (error) {
+    console.error("指揮に写してよいかを聞けませんでした", message.id, error);
+    message.retry({ delaySeconds: DEFAULT_RETRY_AFTER_SECONDS });
+    return;
+  }
+  const record = { issue: sync.issue, kind: "label" as const, seq: sync.seq };
+  if (!begin.go) {
+    if (begin.reason === "busy") {
+      message.retry({ delaySeconds: begin.retryAfterSeconds });
+      return;
+    }
+    await recordWrite(env, {
+      ...record,
+      result: "stale",
+      httpStatus: null,
+      graphql: null,
+      attempts: message.attempts,
+      at: d.now(),
+    });
+    message.ack();
+    return;
+  }
+  let outcome: WriteOutcome;
+  try {
+    outcome = await syncLabels(env, sync, message.attempts, d);
+  } catch (error) {
+    outcome = failedCall(error, "GitHub に写せませんでした");
+  }
+  const result = writeResult(outcome.verdict, outcome.detail, message.attempts);
+  try {
+    await director.endLabel(sync, result === "written", result === "gave-up");
+  } catch (error) {
+    // 書く手の印は LABEL_LEASE_MS で切れる。書けた印が残らないだけなので、写しは受け取ってよい
+    console.error("書き終えたことを指揮に知らせられませんでした", message.id, error);
+  }
+  await recordWrite(env, {
+    ...record,
+    result,
+    httpStatus: outcome.httpStatus,
+    graphql: null,
+    attempts: message.attempts,
+    at: d.now(),
+  });
+  if (result === "retry" && outcome.verdict.kind === "retry") {
+    message.retry({ delaySeconds: outcome.verdict.delaySeconds });
+  } else {
+    if (result === "gave-up") console.error("GitHub への写しをあきらめました", message.id);
+    message.ack();
+  }
+}

@@ -17,14 +17,14 @@ import {
   type FireRequest,
   type LabelSync,
 } from "../../src/dispatch/core/dispatch.ts";
+import type { LabelDirector } from "../../src/dispatch/deps.ts";
 import {
   FIRE_QUEUE_NAME,
   GITHUB_SYNC_QUEUE_NAME,
-  handleFireBatch,
-  handleGithubSyncBatch,
   sendActions,
-  type LabelDirector,
 } from "../../src/dispatch/dispatch.ts";
+import { handleFireBatch } from "../../src/dispatch/fire.ts";
+import { handleGithubSyncBatch } from "../../src/dispatch/github-sync.ts";
 import { promiseOf } from "../../src/flow/core/promise.ts";
 import { START_DEADLINE_MS } from "../../src/flow/core/rules.ts";
 import type { Action } from "../../src/flow/core/types.ts";

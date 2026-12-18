@@ -11,7 +11,8 @@ import {
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { GITHUB_SYNC_QUEUE_NAME, handleGithubSyncBatch } from "../../src/dispatch/dispatch.ts";
+import { GITHUB_SYNC_QUEUE_NAME } from "../../src/dispatch/dispatch.ts";
+import { handleGithubSyncBatch } from "../../src/dispatch/github-sync.ts";
 import { promiseOf } from "../../src/flow/core/promise.ts";
 import worker from "../../src/index.ts";
 import { rejectJson } from "../../src/ingest/rejection.ts";
@@ -254,7 +255,7 @@ type Director = { isHumanEntry(issue: number, id: string): Promise<boolean> };
 const current: Director = { isHumanEntry: () => Promise.resolve(true) };
 
 let seq = 0;
-/** GitHub への写しのキューの受け手（src/dispatch/dispatch.ts）に、押しを 1 つの batch で渡す */
+/** GitHub への写しのキューの受け手（src/dispatch/github-sync.ts）に、押しを 1 つの batch で渡す */
 async function deliver(
   world: World,
   bodies: SlackContinue[],
