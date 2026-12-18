@@ -3,6 +3,7 @@ import type { RestNoticeRecord } from "../dispatch/account-rest-store.ts";
 import type { ClaimRecord, DoneRecord } from "../dispatch/claim-store.ts";
 import type { FireAttemptRecord, FireRecord } from "../dispatch/fire-store.ts";
 import type { Action, DoneOutcome, Job, Turn, Work } from "../flow/core/types.ts";
+import { checkResultStatement } from "../github/core/pulls.ts";
 import type {
   CheckRecord,
   PullRecord,
@@ -193,25 +194,8 @@ function checkStatement(
   repository: string,
   record: RecordOf<"check">,
 ): D1PreparedStatement {
-  const f = record.fact;
-  return db
-    .prepare(
-      `INSERT INTO check_results
-           (repository, id, pr, sha, name, app_slug, conclusion, started_at, completed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO NOTHING`,
-    )
-    .bind(
-      repository,
-      f.id,
-      f.pr,
-      f.sha,
-      f.name,
-      f.appSlug,
-      f.conclusion,
-      f.startedAt,
-      f.completedAt,
-    );
+  const s = checkResultStatement(repository, record.fact);
+  return db.prepare(s.sql).bind(...s.params);
 }
 
 function reviewStatement(
