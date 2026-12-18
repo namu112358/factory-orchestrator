@@ -23,6 +23,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `release-scopes.json`                                                                 | 機能（PR の題の scope）の一覧。題の検査と Release の本文の括り（`scripts/release-notes.ts`）が読む                                  |
 | `.github/workflows/deploy.yml`・`deploy-worker.yml`                                   | 配りのワークフロー（版を出したときと手の起動で全 Worker に配る。マイグレーションは人の承認の後に当てる。`docs/runbooks/deploy.md`） |
 | `scripts/render-wrangler-config.ts`・`scripts/deploy-lookups.ts`                      | 配りの設定のファイル（commit しない）を、`wrangler.jsonc` と環境変数から作る。置いていない値は Cloudflare から引く                  |
+| `scripts/tag-resources.ts`                                                            | 配った物（Worker・キュー・D1）に Cloudflare のタグを付ける（付けられなくても配りは止めない）                                        |
 | `src/index.ts`                                                                        | Worker の入り口                                                                                                                     |
 | `src/director/director.ts`・`src/director/plan.ts`・`src/director/outbox.ts`          | 指揮の Durable Object と、その見直し（読む → 決める → 差分を書く。`docs/design/director.md`）                                       |
 | `src/director/plan-store.ts`・`plan-views.ts`・`plan-decide.ts`・`plan-host.ts`       | 見直しの部品（台帳の表・読むだけの口・1 回の見直しで決めて書く・口の型）                                                            |

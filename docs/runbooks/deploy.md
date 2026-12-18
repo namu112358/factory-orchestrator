@@ -45,26 +45,26 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 
 ### 配りの値（Secrets）
 
-| 名前                    | 値                                                                                                                                                    |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `CLOUDFLARE_API_TOKEN`  | 配りに使う Cloudflare の API トークン。権限は Workers Scripts の編集・D1 の編集・Queues の編集（キューの受け手を付けるため）・Account Settings の読み |
-| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare のアカウントの ID（小文字の 16 進で 32 文字）                                                                                              |
-| `WORKER_NAME`           | Worker の名前。無ければ、環境の名前（下の「名前の決め方」）                                                                                           |
-| `D1_DATABASE_NAME`      | D1 の名前。無ければ、`factory-records`（下の「名前の決め方」）                                                                                        |
-| `D1_DATABASE_ID`        | D1 の ID（UUID）。無ければ、配りが Cloudflare の API から、上の名前と完全に同じ名前の D1 の ID を引く（無い・2 つ以上あるときは止まる）               |
-| `QUEUE_PREFIX`          | キューの名前の頭。無ければ、Worker の名前。キューは `<頭>-fire`・`<頭>-github-sync`・`<頭>-slack`（終わりは変えない。受け手は終わりで見分ける）       |
+| 名前                    | 値                                                                                                                                                                                                    |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CLOUDFLARE_API_TOKEN`  | 配りに使う Cloudflare の API トークン。権限は Workers Scripts の編集・D1 の編集・Queues の編集（キューの受け手を付けるため）・Account Settings の読み・Tag の編集（タグを付けるため。無くても配れる） |
+| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare のアカウントの ID（小文字の 16 進で 32 文字）                                                                                                                                              |
+| `WORKER_NAME`           | Worker の名前。無ければ、環境の名前（下の「名前の決め方」）                                                                                                                                           |
+| `D1_DATABASE_NAME`      | D1 の名前。無ければ、`factory-records`（下の「名前の決め方」）                                                                                                                                        |
+| `D1_DATABASE_ID`        | D1 の ID（UUID）。無ければ、配りが Cloudflare の API から、上の名前と完全に同じ名前の D1 の ID を引く（無い・2 つ以上あるときは止まる）                                                               |
+| `QUEUE_PREFIX`          | キューの名前の頭。無ければ、Worker の名前。キューは `<頭>-fire`・`<頭>-github-sync`・`<頭>-slack`（終わりは変えない。受け手は終わりで見分ける）                                                       |
 
 ### 名前の決め方
 
 係の物は `factory-` で始め、Cloudflare の画面と GitHub の環境の並びで、係の物と、どのリポジトリの物かを見分けられるようにします。`<先>` は、見るリポジトリを表す短い名前（小文字の英数字と `-`。例: リポジトリが `example-owner/example-app` なら `example-app`）です。
 
-| 物                             | 名前                                     | 範囲                                 |
-| ------------------------------ | ---------------------------------------- | ------------------------------------ |
-| Worker（`WORKER_NAME`）        | `factory-<先>`                           | 見るリポジトリごと                   |
-| キューの頭（`QUEUE_PREFIX`）   | `factory-<先>`（Worker の名前と同じ）    | 見るリポジトリごと                   |
-| Worker の GitHub の環境        | `factory-<先>`（Worker の名前と同じ）    | 見るリポジトリごと                   |
-| D1（`D1_DATABASE_NAME`）       | `factory-records`                        | Cloudflare のアカウントに 1 つ       |
-| Cloudflare のタグ（`factory`） | Worker とキューは `<先>`、D1 は `shared` | 鍵は `factory`、値で持ち主を見分ける |
+| 物                           | 名前                                                                                         | 範囲                                                                      |
+| ---------------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Worker（`WORKER_NAME`）      | `factory-<先>`                                                                               | 見るリポジトリごと                                                        |
+| キューの頭（`QUEUE_PREFIX`） | `factory-<先>`（Worker の名前と同じ）                                                        | 見るリポジトリごと                                                        |
+| Worker の GitHub の環境      | `factory-<先>`（Worker の名前と同じ）                                                        | 見るリポジトリごと                                                        |
+| D1（`D1_DATABASE_NAME`）     | `factory-records`                                                                            | Cloudflare のアカウントに 1 つ                                            |
+| Cloudflare のタグ            | `managed-by` は `factory-orchestrator`、`target-repository` は見るリポジトリ（`owner/repo`） | `managed-by` は Worker・キュー・D1、`target-repository` は Worker・キュー |
 
 - 環境の名前を `factory-<先>`、D1 の名前を `factory-records` にすれば、`WORKER_NAME`・`QUEUE_PREFIX`・`D1_DATABASE_NAME`・`D1_DATABASE_ID`・`WORKER_VAR_WORKER_PUBLIC_URL` は置かなくて済みます（置いた値が先）。Worker の名前に使えない環境の名前（大文字・空白など）は、直さずに配る前に止まります。
 - 環境の名前を替えると、別の Worker が新しくでき、前の Worker は残ります（指揮の台帳も別）。替えるときは `WORKER_NAME` と `QUEUE_PREFIX` に前の名前を置きます。配りのまとめは、Worker の名前が環境の名前のときにそう出します。
@@ -74,7 +74,7 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 - 引いたサブドメイン（`<サブドメイン>.workers.dev` の形）・URL のホスト・D1 の ID は、置いた値と同じくログで伏せます。
 - 環境の名前と Secrets の名前は公開のログに出るので、`<先>` に人の情報を入れません。
 - 引っ越し（[move-account.md](move-account.md)）で同じ Worker の環境が 2 つ要る間は、新しい方の終わりに `-next` を付け、`WORKER_NAME` と `QUEUE_PREFIX` に `factory-<先>` を置きます。
-- タグは配りでは付きません。作った人が Cloudflare の画面か API で付けます（無くても動く）。
+- タグは、配りの最後に付きます（`scripts/tag-resources.ts`。ほかの鍵のタグは残す）。D1 は同じアカウントの Worker が共有するので、`target-repository` を付けません。API トークンに Tag の編集の権限が無いなど、付けられないときも配りは止まらず、まとめに理由が出ます。
 
 ## 流れ
 

@@ -294,6 +294,16 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
   });
 });
 
+describe("deploy-worker.yml（タグを付ける段）", () => {
+  const j = jobs(worker);
+  const all = [...j.values()].flatMap(steps);
+  it("タグは、/health を確かめた後に付ける（配りの成否を変えない順）", () => {
+    const names = steps(j.get("deploy") ?? "").map((s) => /- name: (.*)/u.exec(s)?.[1] ?? "");
+    assert.equal(names.at(-1), "配った物にタグを付ける");
+    assert.equal(all.filter((s) => s.includes("tag-resources.ts")).length, 1);
+  });
+});
+
 describe("deploy-worker.yml（/health の version を確かめる段）", () => {
   const all = [...jobs(worker).values()].flatMap(steps);
   const step = all.find((s) => s.includes("- name: /health の version を確かめる")) ?? "";
