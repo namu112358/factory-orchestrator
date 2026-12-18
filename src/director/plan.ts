@@ -253,6 +253,7 @@ type IssueRow = {
   conflict_sha: string | null;
   conflict_rechecks: number;
   update_key: string | null;
+  queue_rank: number | null;
 };
 
 type RunTableRow = {
@@ -380,6 +381,10 @@ export class PlanEngine {
     // note_run: refined-interactive を受けた回（決まった文のコメントを 1 回書くまで残す）
     if (!columns.includes("note_run")) {
       this.sql.exec("ALTER TABLE plan_issues ADD COLUMN note_run INTEGER");
+    }
+    // queue_rank: 関門の待ちの並びの順（core/plan.ts の Plan.rank）。前の版の行は NULL（core/gate.ts の UNRANKED として数える）
+    if (!columns.includes("queue_rank")) {
+      this.sql.exec("ALTER TABLE plan_issues ADD COLUMN queue_rank INTEGER");
     }
     // taken: 見直しを始めた（読み終えて決めるまで行を残す。途中で落ちても、TAKEN_LEASE_MS 後にもう一度見直す）。
     // 見直しの間に届いた合図は 0 に戻し、見直しの後も行を残す（次の 1 回）
@@ -912,7 +917,7 @@ export class PlanEngine {
     this.sql.exec(
       `UPDATE plan_issues SET phase = ?, wait = ?, job = ?, next_at = ?, reviewed_at = ?, turn = ?,
          waiting_since = ?, passed = ?, phase_since = CASE WHEN phase = ? THEN phase_since ELSE ? END,
-         labels_key = ?, labels_seq = ?, status_key = ?, ready_key = ?, mode_add = ?
+         labels_key = ?, labels_seq = ?, status_key = ?, ready_key = ?, mode_add = ?, queue_rank = ?
        WHERE issue = ?`,
       p.phase,
       p.wait,
@@ -929,6 +934,7 @@ export class PlanEngine {
       statusKey,
       readyKey,
       encodeAdding(adding),
+      p.rank,
       issue,
     );
     // Approve 待ちの入りと出（D1 の approval_waits）
@@ -1036,8 +1042,9 @@ export class PlanEngine {
         passed: number;
         phase: string | null;
         job: Job | null;
+        queue_rank: number | null;
       }>(
-        "SELECT issue, turn, waiting_since, passed, phase, job FROM plan_issues WHERE turn != 'done' AND issue != ?",
+        "SELECT issue, turn, waiting_since, passed, phase, job, queue_rank FROM plan_issues WHERE turn != 'done' AND issue != ?",
         issue,
       )
       .toArray()
@@ -1054,6 +1061,7 @@ export class PlanEngine {
       waitingSince: r.waiting_since,
       work: gateWork(r),
       passed: r.passed === 1,
+      ...(r.queue_rank === null ? {} : { rank: r.queue_rank }),
     }));
     const owners = new Map<number, string | null>([
       ...others.map((s): [number, string | null] => [

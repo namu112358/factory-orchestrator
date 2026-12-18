@@ -5,6 +5,10 @@ export type Turn = "ai" | "outside" | "human" | "waiting" | "done";
 export const JOBS = ["refine", "implement", "fix", "rereview"] as const;
 export type Job = (typeof JOBS)[number];
 
+/** flow.json の triage の kind。exclude が付いた Issue は、自動のリファインメントで拾わない */
+export const TRIAGE_KINDS = ["priority", "risk", "difficulty", "exclude"] as const;
+export type TriageKind = (typeof TRIAGE_KINDS)[number];
+
 /** AI の番で台帳に持つ「次に起動する仕事」（レビューの起こし直しを除く） */
 export type Work = Exclude<Job, "rereview">;
 
@@ -128,6 +132,8 @@ export type IssueState = {
   reviewSha: string | null;
   passed: boolean;
   expiredHuman: boolean;
+  /** 関門の待ちの並びの順（小さいほど先。無ければ同じ順として数える） */
+  rank?: number;
 };
 
 /** sha は、PR の頭と同じと確かめたチェックの commit */

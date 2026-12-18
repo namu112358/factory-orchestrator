@@ -1,5 +1,5 @@
 /**
- * 流れの定義（flow.json）を型つきで読む。コードは種類の一覧（WAIT_REASONS・DONE_OUTCOMES・JOBS・HUMAN_REASONS・PHASES・LABELS）
+ * 流れの定義（flow.json）を型つきで読む。コードは種類の一覧（WAIT_REASONS・DONE_OUTCOMES・JOBS・HUMAN_REASONS・PHASES・LABELS・TRIAGE_KINDS）
  * だけを持ち、意味・文・つながりは flow.json から引く。両者が一致することは flowErrors で確かめる（test/core/flow.test.ts）
  */
 import * as v from "valibot";
@@ -11,6 +11,7 @@ import type {
   Phase,
   RunEnd,
   StatusLabel,
+  TriageKind,
   WaitKind,
   WaitReason,
 } from "./types.ts";
@@ -76,6 +77,15 @@ function flowSchema() {
     todo: TEXT,
   });
   const SlackRow = row({ id: TEXT, text: TEXT, action: TEXT });
+  const TriageRow = row({
+    name: TEXT,
+    kind: TEXT,
+    rank: v.nullable(
+      v.pipe(v.number("が数か null でない"), v.integer("が整数でない"), v.minValue(0, "が負")),
+    ),
+    color: LabelRow.entries.color,
+    description: TEXT,
+  });
 
   const flow = v.strictObject(
     {
@@ -84,10 +94,11 @@ function flowSchema() {
       ends: uniqueRows(EndRow, "id"),
       waits: uniqueRows(WaitRow, "id"),
       slack: uniqueRows(SlackRow, "id"),
+      triage: uniqueRows(TriageRow, "name"),
     },
     "がオブジェクトでない",
   );
-  return { flow, LabelRow, JobRow, EndRow, WaitRow, SlackRow };
+  return { flow, LabelRow, JobRow, EndRow, WaitRow, SlackRow, TriageRow };
 }
 
 type Schemas = ReturnType<typeof flowSchema>;
@@ -108,6 +119,8 @@ export type WaitDef = Narrow<
   { id: WaitReason; kind: WaitKind | null; slack: HumanReason | null }
 >;
 export type SlackDef = Narrow<Row<"SlackRow">, { id: HumanReason }>;
+/** 自動のリファインメントの拾い方を決めるラベル（人か見立てが付ける。係は書かない）。rank は小さいほど先（exclude は null） */
+type TriageDef = Narrow<Row<"TriageRow">, { kind: TriageKind }>;
 
 export type Flow = {
   labels: readonly LabelDef[];
@@ -115,6 +128,7 @@ export type Flow = {
   ends: readonly EndDef[];
   waits: readonly WaitDef[];
   slack: readonly SlackDef[];
+  triage: readonly TriageDef[];
 };
 
 export const FLOW = data as Flow;
@@ -141,6 +155,7 @@ export type CodeLists = {
   slack: readonly string[];
   /** 係が自分で解く理由（UNLOCKS に述語があるもの） */
   selfUnlocks: readonly string[];
+  triageKinds: readonly string[];
 };
 
 const where = (path: readonly { key: unknown }[]): string =>
@@ -243,5 +258,16 @@ export function flowErrors(raw: unknown, code: CodeLists): string[] {
       f.slack.map((s) => s.id),
       code.slack,
     ),
+    ...triageErrors(f, labelNames, code),
   ];
+}
+
+function triageErrors(f: Flow, labelNames: readonly string[], code: CodeLists): string[] {
+  return f.triage.flatMap((t) => [
+    ...within(`triage ${t.name} の kind`, [t.kind], code.triageKinds),
+    ...((t.rank === null) === (t.kind === "exclude")
+      ? []
+      : [`triage ${t.name} の rank は、exclude だけ null にする`]),
+    ...(labelNames.includes(t.name) ? [`triage ${t.name} は labels と重なっている`] : []),
+  ]);
 }
