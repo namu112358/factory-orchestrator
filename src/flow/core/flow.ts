@@ -119,7 +119,10 @@ export type WaitDef = Narrow<
   { id: WaitReason; kind: WaitKind | null; slack: HumanReason | null }
 >;
 export type SlackDef = Narrow<Row<"SlackRow">, { id: HumanReason }>;
-/** 自動のリファインメントの拾い方を決めるラベル（人か見立てが付ける。係は書かない）。rank は小さいほど先（exclude は null） */
+/**
+ * 自動のリファインメントの拾い方を決めるラベル（係は書かない）。優先度は人が付ける（拾ってよい印にするため）。危険度と難しさは、
+ * 人か見立てが付ける。rank は小さいほど先（exclude は null）
+ */
 type TriageDef = Narrow<Row<"TriageRow">, { kind: TriageKind }>;
 
 export type Flow = {

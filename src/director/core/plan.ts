@@ -229,6 +229,8 @@ export type PlanOptions = {
   sink?: Sink;
   statusNames?: StatusNames;
   adding?: readonly string[];
+  /** 優先度のラベルで自動のリファインメントを拾うか（PLAN_AUTO_REFINE）。切なら、拾った待ちも、起動する前なら外れる */
+  autoRefine?: boolean;
 };
 
 type Derived = {
@@ -276,7 +278,7 @@ const WAIT_OF_END: Partial<Record<RunEnd, WaitReason>> = Object.fromEntries(
 
 const phaseOfJob = (job: Job): Phase => JOB_DEF[job].phase;
 
-function derive(ledger: Ledger, obs: Observed, now: number): Derived {
+function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean): Derived {
   const issue = obs.issue;
   const acts: PlanAction[] = [];
   const result = (d: Partial_): Derived => ({
@@ -564,7 +566,8 @@ function derive(ledger: Ledger, obs: Observed, now: number): Derived {
   }
 
   // 8. 次の仕事
-  const next = nextWork(f, last, runs.length === 0 && obs.pull === null, obs.labels);
+  const fresh = autoRefine && runs.length === 0 && obs.pull === null;
+  const next = nextWork(f, last, fresh, obs.labels);
   if (next) return result(next);
   if (work.length > 0) {
     const waited = raise("missing", last?.run ?? null, null);
@@ -644,7 +647,7 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   // 係がこの見直しで書き足すラベルは、付いたものとして決める（書くことの差分は、本当の今の姿 obs と比べる）
   const adding = (options.adding ?? []).filter((l) => !obs.labels.includes(l));
   const seen: Observed = adding.length === 0 ? obs : { ...obs, labels: [...obs.labels, ...adding] };
-  const d = requeued(derive(ledger, seen, now), ledger, obs, now);
+  const d = requeued(derive(ledger, seen, now, options.autoRefine === true), ledger, obs, now);
   const actions: PlanAction[] = [...d.ledger];
   const fire = d.reissue ?? (options.room !== false ? d.job : null);
   if (fire !== null) {

@@ -65,6 +65,7 @@ describe("設定", () => {
       readsPerHour: DEFAULT_READS_PER_HOUR,
       writeStatus: false,
       conflictRecheckMs: DEFAULT_CONFLICT_RECHECK_MS,
+      autoRefine: false,
     });
     assert.deepEqual(
       planSettings({
@@ -77,6 +78,7 @@ describe("設定", () => {
         readsPerHour: 10,
         writeStatus: true,
         conflictRecheckMs: DEFAULT_CONFLICT_RECHECK_MS,
+        autoRefine: false,
       },
     );
     // 入・切は true だけが入（前の書き方の 1 は切。配りの段で止まる）

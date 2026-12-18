@@ -837,7 +837,7 @@ export class PlanEngine {
         waitingSince,
         owners,
         this.limits(),
-        { adding: pending },
+        { adding: pending, autoRefine: this.settings().autoRefine },
         held,
       ),
       Math.max(head.run_floor, 0),

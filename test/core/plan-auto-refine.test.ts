@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { initialState, selectToStart } from "../../src/director/core/gate.ts";
+import { planSettings } from "../../src/director/core/plan-ledger.ts";
 import { plan, planAll } from "../../src/director/core/plan.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
 import { HOUR, ISSUE, T0, fires, ledger, observed, pull, run } from "./support/plan-fixtures.ts";
@@ -10,7 +11,10 @@ const NOW = T0 + HOUR;
 
 describe("自動のリファインメント（refine の札なしに、優先度のラベルで拾う）", () => {
   it("優先度のラベルがあり、係がまだ回を起こしていなければ、リファインメントの待ちにして起動する", () => {
-    const p = plan(ledger(), observed({ labels: ["priority:high"] }), NOW, { room: true });
+    const p = plan(ledger(), observed({ labels: ["priority:high"] }), NOW, {
+      room: true,
+      autoRefine: true,
+    });
     assert.equal(p.phase, "refine-wait");
     assert.equal(p.job, "refine");
     assert.deepEqual(
@@ -19,13 +23,21 @@ describe("自動のリファインメント（refine の札なしに、優先度
     );
   });
 
+  it("切り替え（PLAN_AUTO_REFINE）が切なら拾わない（既定は切）", () => {
+    const p = plan(ledger(), observed({ labels: ["priority:high"] }), NOW, { room: true });
+    assert.equal(p.job, null);
+    assert.equal(fires(p).length, 0);
+    assert.equal(planSettings({}).autoRefine, false);
+    assert.equal(planSettings({ PLAN_AUTO_REFINE: "true" }).autoRefine, true);
+  });
+
   it("優先度のラベルが無い・拾わない危険度・人が進める Issue は拾わない", () => {
     for (const labels of [
       [],
       ["priority:high", "risk:critical"],
       ["priority:high", LABELS.interactive],
     ]) {
-      const p = plan(ledger(), observed({ labels }), NOW, { room: true });
+      const p = plan(ledger(), observed({ labels }), NOW, { room: true, autoRefine: true });
       assert.equal(p.job, null, labels.join(","));
       assert.equal(fires(p).length, 0, labels.join(","));
     }
@@ -35,6 +47,7 @@ describe("自動のリファインメント（refine の札なしに、優先度
     const refined = run({ run: 1, job: "refine", end: "refined", endedAt: T0 + 20 * 60_000 });
     const p = plan(ledger([refined]), observed({ labels: ["priority:urgent"] }), NOW, {
       room: true,
+      autoRefine: true,
     });
     assert.equal(fires(p).length, 0);
   });
@@ -45,7 +58,7 @@ describe("自動のリファインメント（refine の札なしに、優先度
         ledger([], [], { closedAt: T0 }),
         observed({ labels: ["priority:high", LABELS.auto], pull: pull({ state }) }),
         NOW,
-        { room: true },
+        { room: true, autoRefine: true },
       );
       assert.equal(fires(p).length, 0, state);
     }
@@ -64,6 +77,7 @@ describe("自動のリファインメント（refine の札なしに、優先度
       NOW,
       undefined,
       { perOwner: 1, total: null },
+      { autoRefine: true },
     );
     assert.deepEqual(
       plans.filter((p) => fires(p).length > 0).map((p) => p.issue),
