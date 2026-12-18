@@ -1,0 +1,82 @@
+# D1 の記録と問い合わせ
+
+集計のために D1 に残す表と、その作り直し方・問い合わせの流し方です。
+
+## 起動・着手・終わりの記録（D1）
+
+集計のために、指揮が次の表に書きます（`migrations/0004_dispatch.sql`。時刻は UNIX 時刻のミリ秒）。
+
+| 表                      | 1 行になるとき                                                                                                                                                                                    | 列                                                                                                                                                                                                                                                                                       |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `routine_fire_attempts` | `/fire` を 1 回呼ぶ前（429・失敗のやり直しも 1 回ずつ）。結果を受けたら同じ行に書く（`called_at` は、呼ぶ前は始めてよいと決めた時刻、結果を受けたら受け手が `/fire` を呼んだ時刻に書き直す。#96） | `issue`・`run`・`job`・`result`（`fired`・`rate-limited`・`error`・`fatal`・`dropped-shadow`。結果が分からなければ NULL。`migrations/0006_pre_live.sql`）・`http_status`・`retry_after_seconds`・`session_id`・`called_at`                                                               |
+| `routine_fires`         | 起動の依頼が終わりの形になった（起動した・あきらめた）。0019 から書かない（`runs` に移した。行は残す）                                                                                            | `id`（`<issue>:<run>:<job>`）・`issue`・`run`・`job`・`status`（`fired`・`failed`）・`session_id`・`failures`・`at`                                                                                                                                                                      |
+| `routine_claims`        | 鍵と本文の形が合った `/claim` を受けた（取れなかったものも）                                                                                                                                      | `issue`・`run`・`job`（取れなければ NULL）・`claimed`（1・0）・`session_id`（名乗ったセッションの ID。`0006_pre_live.sql`）・`received_at`                                                                                                                                               |
+| `routine_dones`         | 合言葉が合った `/done` を受けた                                                                                                                                                                   | `issue`・`run`・`outcome`・`result`（`accepted`・`duplicate`・`stale`・`conflict`）・`received_at`・push の前のレビュー（`prereview_rounds`・`prereview_rejections`・`prereview_result`・`prereview_blocking`。`/done` の任意の項目 `prereview` の形の合う値。無ければ NULL。Issue #68） |
+
+## GitHub への書き込みの結果（D1、#62）
+
+写しのキューの受け手（`src/dispatch/github-sync.ts`・`src/dispatch/ready.ts`）は、ラベルの写し・PR を Ready にする書き込みを 1 回受け取るたびに、D1 の `github_writes`（`migrations/0012_github_writes.sql`）に 1 行を書きます。本文・秘密の値は残しません。記録は要の道に入れないので、D1 に書けなくても受け手は止まりません（ログだけ）。
+
+| 列                                            | 中身                                                                                                                                       |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `kind`                                        | `label`（番のラベルの写し）・`ready`（PR を Ready for Review にする）                                                                      |
+| `seq`・`pr`・`sha`                            | 写しの番号（`label`）・PR の番号と頭の commit（`ready`）                                                                                   |
+| `result`                                      | `written`（書いた）・`unchanged`（もう Ready）・`stale`（古い頼み・古い写し）・`retry`（上限・5xx で受け直す）・`gave-up`（あきらめた）    |
+| `http_status`                                 | 最後に受けた GitHub の応答の状態（呼ぶ前に決まった・通信の失敗は NULL）                                                                    |
+| `graphql_error_type`・`graphql_error_message` | Ready の GraphQL の答えの最初の誤りの `type` と、`message` の先頭 200 文字（200 でも誤りが返ることがある）                                 |
+| `attempts`                                    | キューから受け取った回数。10 回め（`wrangler.jsonc` の `max_retries` と同じ）でまだ受け直すなら、キューが黙って捨てる前に `gave-up` にする |
+
+- あきらめた Ready は、指揮に知らせ（`readyFailed`）、Ready の失敗の人待ちにして `state:needs-help` を書きます（Mergify は draft を入れないので、待ってもマージされない）。
+- あきらめたラベルの写しは、`GET /state` の `labelGaveUp` に出します（人待ちにはしない。人待ちの写しも、同じ理由で書けないことが多いため）。
+
+## PR・PR の版・チェック・レビュー（D1、#79）
+
+PR とその版（頭の commit）を実体の表に、チェックとレビューを事実の表に持ちます（`migrations/0016_pr_entities.sql`。設計は Issue #67 のコメント）。取り出しは `src/github/core/pulls.ts`、書くのは指揮です。
+
+- 受け口は、`pull_request`（どの action も）・`check_run` の `completed`・`pull_request_review` の `submitted` から事実（`PrFact`。本文は入れない）を取り出し、`github_events` の `fact` の列と、受け箱（`director_inbox.pull`）に入れます。番の出来事にならない出来事（commit を積んだ `synchronize`・数えないチェックなど）も、事実だけを指揮へ渡します（`event` は `null`、Issue を引けなければ `issue` は 0。指揮に届かなければ受け箱に入れる）。
+- 指揮は、事実を台帳（`pulls`・`pull_revisions`）に書いてから番を決め、D1 に書く記録を送り待ち（outbox）に積みます。送り待ちは 2 段で流します。まず、まだ送っていない「すること」（起動・ラベルの写し・Ready）を送り待ちの量に依らず全部送り、その後で記録を 50 件ずつ D1 に書きます。D1 に書けない間に記録が溜まっても、番の移り・起動・ラベルの写しは進み、記録は次の出来事かアラームで書き直します（送った「すること」は送り直さない）。
+- 事実だけの出来事は、指揮へ渡せなくても受け箱に入れられれば、受け口は 200 を返します（番は動かさない。毎時の Cron が渡し直す）。番の出来事は、今までどおり 500 を返します。
+- `github_events` には、出来事の commit（`sha`）と、`pull_request` の差分の大きさ（`additions`・`deletions`・`changed_files`）も残します。今ある行は NULL のままです。
+
+| 表              | 1 行                        | 書き方                                                                                                                                                                                                                                                                                                                                                            |
+| --------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pull_requests` | PR                          | 書き直す。今の姿は `updated_at` の新しい出来事だけで直す（順が入れ替わっても、閉じた PR を開き直さない）。`ready_at` は最初に Ready になった時刻・`merge_sha` はマージしたときだけ                                                                                                                                                                                |
+| `pr_revisions`  | PR の版（PR と頭の commit） | 指揮が最初に見たときに `seq`（この PR の何番めか）と `run`（その時、Issue の今の回が AI の番で取られていれば、その回。その回が `pr-created`・`fixed` で終わった後 10 分の内も、その回。ほかは NULL）を決める。差分の大きさは分かったときに埋める。`seq` は指揮が見た順で、積んだ順とは限らない（後の commit のチェックが `synchronize` より先に届くと入れ替わる） |
+| `check_results` | 終わったチェック            | 足すだけ（主キーは GitHub のチェックの ID。同じ出来事が 2 回届いても 1 行）                                                                                                                                                                                                                                                                                       |
+| `reviews`       | 出したレビュー              | 足すだけ（主キーは GitHub のレビューの ID）。Pullfrog のものだけ、止める指摘・止めない指摘の件数を本文から数える（読めない書式は件数 NULL・`parsed` 0。本文の無い返事は数えず `parsed` NULL）。本文は残さない                                                                                                                                                     |
+
+- 外部キーの制約は付けません。チェックやレビューが PR の出来事より先に届くことがあり、制約があると書き込みが落ちる（D1 の batch が丸ごと止まる）ためです。表の間は `pr`・`(pr, sha)` で結びます。
+- Pullfrog の本文の数え方: 頭の引用（`> `）の 1 行めが `✅`・`ℹ️` なら止める指摘は 0、`[!IMPORTANT]` なら続く引用の行の数（`### Blocking` があればその項目の数）。止めない指摘は `### Non-blocking` の下の上の段の項目の数です。止める指摘の数は、要約の行の数で近く数えたもので、行の指摘（P1 など）そのものは数えません（要約 1 行に 2 つの指摘がまとまると、少なく出る）。
+- 台帳の `pulls` は、PR ごとに Issue・頭の commit・開いているかを持ちます。Issue の今の PR は、いちばん新しい（番号の大きい）開いた PR です。マージせずに閉じた PR（`pr-closed`）が今の PR でなければ、番は動かしません（前の PR を人が閉じても、今の PR の番は止めない）。直しの回数・合否の通った commit は、まだ Issue の行にあります（移すのは別の Issue）。
+- ビュー `review_rounds` は、1 行 = PR の版で、差分の大きさ・CI のチェック（`check`）の結論と時間（`check_ms`）・Pullfrog の合否と指摘の件数を出します（同じ版で何度か終わったものは、いちばん後のもの）。
+- 4 つの表は、`queries/rebuild-pull-requests.sql`・`rebuild-pr-revisions.sql`・`rebuild-check-results.sql`・`rebuild-reviews.sql` で `github_events` から作り直せます。読むのは `fact` の列なので、0016 を当てる前に受けた行からは作れません。`run` は台帳が無いので `routine_claims`・`turn_transitions` から近い値を出します（同じミリ秒の前後は見分けない）。
+
+## 回とセッション（`runs`・`sessions`。Issue #96）
+
+回（Issue の 1 回の仕事）とセッションを、実体の表に持ちます（`migrations/0019_runs.sql`。設計は Issue #67 のコメント。PR の表（#79）の次）。
+
+| 表         | 1 行                               | 書き方                                                                                                                                                                                                                                                                                                                                            |
+| ---------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `runs`     | 回（`issue`・`run`）               | 指揮が送り待ちを通して書き直す。`job`・`requested_at`（起動を決めた時刻）・`fired_at`（`/fire` が通った時刻）・`claimed_at`・`ended_at`・`end_kind`（`done`・`expired`・`fire-failed`・`superseded`）・`outcome`（`done` のときの `/done` の終わり方）・`fire_failures`・`session_id`（`/fire` が返したセッション）。終わりは先に書いたものを残す |
+| `sessions` | セッション（OTel の `session.id`） | `POST /otlp/v1/logs` が、記録を入れるたびに、そのセッションの `otel_events` から書き直す。`issue`・`run`（resource の `factory.issue`・`factory.round`。無ければ NULL）・`ccr_session_id`・`model`（いちばん多く API を呼んだモデル）・`first_at`・`last_at`                                                                                      |
+
+- 終わり方: `/done` を受けた回は `done`。見直しが回を終えたときは、期限切れなら `expired`、起動をあきらめたら `fire-failed`、人が止めたら `superseded`（台帳の `stopped`）です（`src/director/plan.ts` の `END_KIND`）。前の決まりの終わり方を `turn_transitions` から作り直す `queries/rebuild-runs.sql` は、見直しが決めた終わり（`expired`・`fire-failed`・`superseded`）を作り直せません（Issue #154 の PR に書いた残り）。
+- D1 に書けない間も、番の移り・起動・ラベルの写しは進みます（#79 の 2 段の送り待ち。回の行は記録と同じ batch で書く）。
+- 外部キーの制約は付けません（#79 と同じ。`/claim`・`/done`・OTel の記録は起動の依頼より先に届くことがある）。
+- `runs` は `queries/rebuild-runs.sql` で `director_actions`・`routine_fire_attempts`・`routine_claims`・`routine_dones`・`turn_transitions` から、`sessions` は `queries/rebuild-sessions.sql` で `otel_events` から作り直せます。0019 は、この 2 つと同じ文で今ある記録から埋め、`routine_fires` の行で足りない値を補います。
+- ビュー `run_costs` は、1 行 = 回で、その回のセッションの道具の呼び出しの数・その失敗の数・API の呼び出しの数・トークン・費用（米ドル。Claude Code の見積もり）・いちばん多く API を呼んだモデルを足します。その回のセッションは、`sessions` の `issue`・`run` がその回のものと、`issue`・`run` の無いセッションを `/claim` で名乗った ID（`routine_claims.session_id`）で結んだものです。
+- ビュー `turn_intervals` は、1 行 = 番の区間（同じ Issue の隣り合う 2 つの移り）で、`turn`・`run`・`from_at`・`to_at`・`ms`・入った理由（`enter_reason`）・出た理由（`exit_reason`）を出します。まだ出ていない区間は `to_at` が NULL です。
+- 回の列の名前は、`session_signals`・`otel_events`・`otel_metrics`・`otel_spans` でも `run` にそろえました（行は保つ）。外から届く名前（resource の `factory.round`・フックの知らせの `round`・`/claim` と `/done` の本文の `run`）は変えず、受け口が `run` の列に入れます。
+- 配る順: Worker を先に配り、その後で 0019 を当てます。新しい Worker は、当てる前の D1 では回の列を `round` として書き、`sessions` を書きません（`src/d1/run-column.ts`）。指揮の記録は当てるまで送り待ちに溜まり、当てた後に書きます。逆の順（先に当てる）だと、前の Worker の知らせと OTel の記録の書き込みが、配るまで落ちます。前の Worker の `/signal` と OTLP の logs は、記録と受け箱の INSERT を同じ batch で流すので batch ごと落ち、生存の知らせも指揮に届きません（AI の番の期限が延びず、作業中の回が期限切れで出し直されうる）。
+
+## 集計の問い合わせ（`queries/`）
+
+`queries/` に、D1 の記録から集計を出す SQL を 1 つの問いに 1 つずつ置いています（SQLite の方言。各ファイルの先頭に、分かること・読み方・前提を書いています）。`wrangler d1 execute` で、そのまま流せます。
+
+```bash
+npx wrangler d1 execute routines-metrics --remote --file=queries/phase-durations.sql
+```
+
+- 手元の D1 に流すときは、`--remote` を `--local` に替えます（既定は手元です）。
+- 記録はリポジトリ（`repository`）ごとです。リポジトリで絞る・分ける形は `docs/design/repositories.md` の「問い合わせで絞る・分ける」にあります（#135）。結果の使い方は `docs/results/cloudflare-factory-poc.md` にあります。
+- テストは `test/worker/*-queries.test.ts`（問いのまとまりごと。`launch`・`plan`・`phase-durations`・`shadow-writes`・`review-fix`・`human-waits`・`otel`）で、同じ SQL のファイルを読んで、見本の行に流します。

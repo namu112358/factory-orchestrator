@@ -60,12 +60,12 @@
 
 入れる先のリポジトリの Settings → Webhooks で、1 つ足します。今の仕組みの Webhook は消しません（並べて動かす）。
 
-| 項目         | 値                                                                                                                                   |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Payload URL  | `https://<この Worker の URL>/github`（受け口の `POST /github`）                                                                     |
-| Content type | `application/json`                                                                                                                   |
-| Secret       | この Worker の `GITHUB_WEBHOOK_SECRET` と同じ値                                                                                      |
-| 出来事       | Issues・Pull requests・Pull request reviews・Issue comments・Check runs・Check suites（README の「GitHub の Webhook を置く」と同じ） |
+| 項目         | 値                                                                                                                                                 |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Payload URL  | `https://<この Worker の URL>/github`（受け口の `POST /github`）                                                                                   |
+| Content type | `application/json`                                                                                                                                 |
+| Secret       | この Worker の `GITHUB_WEBHOOK_SECRET` と同じ値                                                                                                    |
+| 出来事       | Issues・Pull requests・Pull request reviews・Issue comments・Check runs・Check suites（[setup.md](setup.md) の「GitHub の Webhook を置く」と同じ） |
 
 Webhook を取りこぼしても、毎時の突き合わせ（Cron）が開いている Issue を読み、見直しに積みます。
 

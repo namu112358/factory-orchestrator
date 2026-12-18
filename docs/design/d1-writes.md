@@ -89,6 +89,6 @@ Issue #271 の数（表の行）: `otel_events` 約 1 万・`github_events` 約 
 
 ## マイグレーションの前に見積もる
 
-当てる前に書く行の見積もりは、`scripts/estimate-d1-writes.ts` と `queries/table-row-counts.sql` で出します（Issue #299。手順は README の「D1 の表を作る」と `docs/runbooks/live.md`）。今日の残りは、`GET /state` の `d1Writes`（`limit − writes`。書き換えの分は入っていないので余らせる）か、Cloudflare のダッシュボードの D1 の Metrics（Rows written）で見ます。
+当てる前に書く行の見積もりは、`scripts/estimate-d1-writes.ts` と `queries/table-row-counts.sql` で出します（Issue #299。手順は [setup.md](../runbooks/setup.md) の「D1 の表を作る」と `docs/runbooks/live.md`）。今日の残りは、`GET /state` の `d1Writes`（`limit − writes`。書き換えの分は入っていないので余らせる）か、Cloudflare のダッシュボードの D1 の Metrics（Rows written）で見ます。
 
 `migrations/0029_fewer_writes.sql` は、先に当ててから Worker を配ります（書く行は数十行まで）。逆の順でも、配った Worker は `reconcile_runs` に `d1_rowids` の列が無ければその列を除いて毎時の記録を書くので、記録は落ちません（目印が無く、`d1Writes` の `since`・`ratio` が `null` のまま）。
