@@ -1,0 +1,273 @@
+import type { SqlExec } from "../d1/sql-meter.ts";
+import type { DoneOutcome, Job } from "../flow/core/types.ts";
+import type { RunDone } from "../github/core/pulls.ts";
+import type { PullLedger } from "../github/pull-ledger.ts";
+import type { AccountRestStore } from "./account-rest-store.ts";
+import type { PreReview } from "./core/prereview.ts";
+import { outcomeFits, type ClaimInput, type DoneInput } from "./core/run.ts";
+
+/**
+ * 取れたときだけ、仕事の種類と、その回だけに効く合言葉と、ブランチの名前を決める材料（src/repository/core/naming.ts の claimBranch）を返す
+ */
+export type ClaimResult =
+  | { claimed: false }
+  | {
+      claimed: true;
+      job: Job;
+      token: string;
+      /** 回の持ち主のログイン名（分からなければ null） */
+      owner?: string | null;
+      /** その Issue の開いている PR のブランチ（いちばん新しい PR。無ければ null） */
+      pullRef?: string | null;
+    };
+
+/**
+ * conflict: 前に違う終わり方を受けた・
+ * mismatch: 終わり方が、回を取ったときの仕事に合わない（例: 整えの回の pr-created。受けないので、Routine は failed で呼び直せる）
+ */
+export type FinishResult =
+  | { ok: true; outcome: DoneOutcome }
+  | { ok: false; reason: "unauthorized" | "stale" | "conflict" | "mismatch" };
+
+/** `/claim` を受けた（取れなかった呼び出しも残す） */
+export type ClaimRecord = {
+  kind: "claim";
+  id: string;
+  issue: number;
+  run: number;
+  job: Job | null;
+  claimed: boolean;
+  /** 呼んだセッションが名乗った ID（無ければ null） */
+  sessionId?: string | null;
+  at: number;
+};
+
+/** 合言葉が合った `/done` を受けた */
+export type DoneRecord = {
+  kind: "done";
+  id: string;
+  issue: number;
+  run: number;
+  outcome: DoneOutcome;
+  result: "accepted" | "duplicate" | "stale" | "conflict" | "mismatch";
+  /** push の前のレビューの結果（形の合う項目だけ。無ければ持たない） */
+  prereview?: PreReview;
+  at: number;
+};
+
+type ClaimRow = { token_hash: string; job: Job; outcome: DoneOutcome | null };
+
+/** 指揮が渡すもの。差し替えの口を引けるよう、enqueue などは呼ぶたびに指揮から引く */
+export type ClaimStoreHost = {
+  /** 指揮の数える包み */
+  sql: SqlExec;
+  enqueue(record: ClaimRecord | DoneRecord): void;
+  /** 台帳でその回を取る。取れたら仕事の種類（取れなければ null） */
+  claim(issue: number, run: number, now: number): Job | null;
+  /** 台帳でその回の終わりを受けられるか */
+  canFinish(issue: number, run: number): boolean;
+  /** 台帳にその回の終わりを書く */
+  finish(issue: number, run: number, outcome: DoneOutcome, now: number): void;
+  runOwner(issue: number): string | null;
+  accountRest(): AccountRestStore;
+  pulls(): PullLedger;
+};
+
+export function initClaimsTable(sql: SqlExec): void {
+  sql.exec(`
+      CREATE TABLE IF NOT EXISTS claims (
+        issue INTEGER NOT NULL,
+        run INTEGER NOT NULL,
+        job TEXT NOT NULL,
+        token_hash TEXT NOT NULL,
+        claimed_at INTEGER NOT NULL,
+        outcome TEXT,
+        done_at INTEGER,
+        PRIMARY KEY (issue, run)
+      );
+    `);
+}
+
+// claims.session_id: 回を取ったセッションが名乗った ID（生存の知らせを、Issue と回に結ぶ）
+export function addClaimSessionColumn(
+  addColumn: (table: string, column: string, type: string) => void,
+): void {
+  addColumn("claims", "session_id", "TEXT");
+}
+
+// claims.comment_id: `/done` が渡した、問いを書いたコメントの番号（文は持たない。無ければ NULL）
+export function addClaimCommentColumn(
+  addColumn: (table: string, column: string, type: string) => void,
+): void {
+  addColumn("claims", "comment_id", "INTEGER");
+}
+
+const encoder = new TextEncoder();
+
+/** 推し量れない合言葉（32 バイトの乱数を base64url にしたもの） */
+export function newToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCodePoint(...bytes))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/u, "");
+}
+
+export function sha256(text: string): Promise<ArrayBuffer> {
+  return crypto.subtle.digest("SHA-256", encoder.encode(text));
+}
+
+export function toHex(buffer: ArrayBuffer): string {
+  return [...new Uint8Array(buffer)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function fromHex(hex: string): ArrayBuffer {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++)
+    bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return bytes.buffer;
+}
+
+/**
+ * 回を取る・終える（表 claims）。
+ * トランザクションは張らない（呼ぶ側の指揮の RPC の口が張る）
+ */
+export class ClaimStore {
+  private readonly host: ClaimStoreHost;
+
+  constructor(host: ClaimStoreHost) {
+    this.host = host;
+  }
+
+  private get sql(): SqlExec {
+    return this.host.sql;
+  }
+
+  /** 回を取れるかを決め、取れたら記録する。取れなかった呼び出しも記録を積む */
+  claim(input: ClaimInput, token: string, tokenHash: string, now: number): ClaimResult {
+    const r = this.claimSync(input, token, tokenHash, now);
+    this.host.enqueue({
+      kind: "claim",
+      id: crypto.randomUUID(),
+      issue: input.issue,
+      run: input.run,
+      job: r.claimed ? r.job : null,
+      claimed: r.claimed,
+      sessionId: input.sessionId ?? null,
+      at: now,
+    });
+    return r;
+  }
+
+  private claimSync(input: ClaimInput, token: string, tokenHash: string, now: number): ClaimResult {
+    if (this.loadClaim(input.issue, input.run)) return { claimed: false };
+    // いちばん新しい回で、まだ終わらず取られていなければ取れる
+    const job = this.host.claim(input.issue, input.run, now);
+    if (job === null) return { claimed: false };
+    this.sql.exec(
+      `INSERT INTO claims (issue, run, job, token_hash, claimed_at, session_id) VALUES (?, ?, ?, ?, ?, ?)`,
+      input.issue,
+      input.run,
+      job,
+      tokenHash,
+      now,
+      input.sessionId ?? null,
+    );
+    // 取る知らせが来た（そのアカウントの休みを解く・続いた期限切れを数え直す）
+    this.host.accountRest().runResolved(input.issue, input.run, "claimed", now);
+    const pullRef = this.host.pulls().openPullRef(input.issue);
+    return { claimed: true, job, token, owner: this.host.runOwner(input.issue), pullRef };
+  }
+
+  /** 終わりを受ける。given: 渡された合言葉の SHA-256 */
+  finish(input: DoneInput & { token: string }, given: ArrayBuffer, now: number): FinishResult {
+    const row = this.loadClaim(input.issue, input.run);
+    if (!row || !crypto.subtle.timingSafeEqual(fromHex(row.token_hash), given)) {
+      return { ok: false, reason: "unauthorized" };
+    }
+    const log = (r: "accepted" | "duplicate" | "stale" | "conflict" | "mismatch") =>
+      this.host.enqueue({
+        kind: "done",
+        id: crypto.randomUUID(),
+        issue: input.issue,
+        run: input.run,
+        outcome: input.outcome,
+        result: r,
+        ...(input.prereview ? { prereview: input.prereview } : {}),
+        at: now,
+      });
+    if (row.outcome !== null) {
+      const same = row.outcome === input.outcome;
+      log(same ? "duplicate" : "conflict");
+      return same ? { ok: true, outcome: row.outcome } : { ok: false, reason: "conflict" };
+    }
+    if (!this.host.canFinish(input.issue, input.run)) {
+      log("stale");
+      return { ok: false, reason: "stale" };
+    }
+    // 終わり方が、回を取ったときの仕事に合わなければ受けない（終わり方を残さないので、合う終わり方で呼び直せる）
+    if (!outcomeFits(row.job, input.outcome)) {
+      log("mismatch");
+      return { ok: false, reason: "mismatch" };
+    }
+    log("accepted");
+    this.accept(input, now);
+    return { ok: true, outcome: input.outcome };
+  }
+
+  private accept(input: DoneInput, now: number): void {
+    // 人待ちの入り（src/slack/human-entries.ts の enter）が読むので、見直しに渡す前に書く
+    if (input.commentId !== undefined) {
+      this.sql.exec(
+        "UPDATE claims SET comment_id = ? WHERE issue = ? AND run = ?",
+        input.commentId,
+        input.issue,
+        input.run,
+      );
+    }
+    this.host.finish(input.issue, input.run, input.outcome, now);
+    this.sql.exec(
+      "UPDATE claims SET outcome = ?, done_at = ? WHERE issue = ? AND run = ?",
+      input.outcome,
+      now,
+      input.issue,
+      input.run,
+    );
+  }
+
+  /** Issue のいちばん新しい、終わりを受けた回（版を積んだ回を決めるのに使う。core の revisionRun） */
+  lastDone(issue: number): RunDone | null {
+    const row = this.sql
+      .exec<{ run: number; outcome: string; done_at: number }>(
+        `SELECT run, outcome, done_at FROM claims
+         WHERE issue = ? AND outcome IS NOT NULL AND done_at IS NOT NULL
+         ORDER BY run DESC LIMIT 1`,
+        issue,
+      )
+      .toArray()[0];
+    return row ? { run: row.run, outcome: row.outcome, at: row.done_at } : null;
+  }
+
+  /** 答え待ちは、止めた回（いちばん新しい回）が `/done` で渡した問いのコメント */
+  lastCommentId(issue: number): number | null {
+    return (
+      this.sql
+        .exec<{ comment_id: number | null }>(
+          "SELECT comment_id FROM claims WHERE issue = ? ORDER BY run DESC LIMIT 1",
+          issue,
+        )
+        .toArray()[0]?.comment_id ?? null
+    );
+  }
+
+  private loadClaim(issue: number, run: number): ClaimRow | null {
+    const rows = this.sql
+      .exec<ClaimRow>(
+        "SELECT token_hash, job, outcome FROM claims WHERE issue = ? AND run = ?",
+        issue,
+        run,
+      )
+      .toArray();
+    return rows[0] ?? null;
+  }
+}
