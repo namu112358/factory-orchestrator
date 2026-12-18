@@ -77,7 +77,6 @@ describe("renameQueue", () => {
     assert.equal(renameQueue("routines-metrics-fire", "w2"), "w2-fire");
     assert.equal(renameQueue("routines-metrics-github-sync", "w2"), "w2-github-sync");
     assert.equal(renameQueue("routines-metrics-slack", "w2"), "w2-slack");
-    assert.equal(renameQueue("routines-metrics-axiom", "w2"), "w2-axiom");
   });
 
   it("知らない終わりは undefined", () => {
@@ -103,7 +102,6 @@ describe("renderConfig", () => {
         ["FIRE_QUEUE", "example-worker-fire"],
         ["GITHUB_SYNC_QUEUE", "example-worker-github-sync"],
         ["SLACK_QUEUE", "example-worker-slack"],
-        ["AXIOM_QUEUE", "example-worker-axiom"],
       ],
     );
     assert.deepEqual(
@@ -112,7 +110,6 @@ describe("renderConfig", () => {
         ["example-worker-fire", 100],
         ["example-worker-github-sync", 10],
         ["example-worker-slack", 20],
-        ["example-worker-axiom", 5],
       ],
     );
     assert.equal(c.vars["DIRECTOR_MODE"], "live");

@@ -11,7 +11,7 @@
   "account_id": "00000000000000000000000000000000",
   // wrangler の利用の記録を Cloudflare へ送らない
   "send_metrics": false,
-  // Worker のログ（console と呼び出しの記録）とトレースを Cloudflare に残す。キューの受け手が Axiom に送れたか諦めたかなど、
+  // Worker のログ（console と呼び出しの記録）とトレースを Cloudflare に残す。Axiom に送れたか諦めたかなど、
   // 数だけでは見分けられないことを後から引くため。指揮・キューの受け手・Cron もこの Worker の中で動くので、ここで全部に効く。
   // D1 とキューの数（分析）は設定なしで見られる。配りは設定のファイルで上書きするので、ダッシュボードで有効にしても消える
   "observability": {
@@ -35,8 +35,6 @@
       { "binding": "GITHUB_SYNC_QUEUE", "queue": "routines-metrics-github-sync" },
       // 人の番の Slack の知らせ（DM と毎時のまとめ。Issue #71）
       { "binding": "SLACK_QUEUE", "queue": "routines-metrics-slack" },
-      // OTel の細かい記録を Axiom へ流す（Issue #320。docs/runbooks/axiom.md）。設定が 1 つでも欠けると、何も入れない
-      { "binding": "AXIOM_QUEUE", "queue": "routines-metrics-axiom" },
     ],
     "consumers": [
       // 429 で遅らせて受け直すたびに数えるので、上限（100）まで上げる（依頼を消さない）
@@ -45,8 +43,6 @@
       { "queue": "routines-metrics-github-sync", "max_retries": 10 },
       // 429 は Retry-After を待って受け直す。上限で、あきらめたとして D1 に残す（番の移りには関わらない）
       { "queue": "routines-metrics-slack", "max_retries": 20 },
-      // 429・5xx・届かないときは間をおいて受け直す。上限で諦めて数える（src/telemetry/core/axiom.ts の AXIOM_MAX_RETRIES と合わせる）
-      { "queue": "routines-metrics-axiom", "max_retries": 5 },
     ],
   },
 
