@@ -21,21 +21,15 @@ import { AccountRestStore } from "../dispatch/account-rest-store.ts";
 import { type FireRequest, type LabelSync, type ReadyRequest } from "../dispatch/core/dispatch.ts";
 import type { FireAccountView, FirePortView } from "../dispatch/core/fire-budget.ts";
 import type { OwnerAnswer } from "../dispatch/core/owner.ts";
-import { candidatePorts, fireRetryDelay, fireWaitPort, pickPort } from "../dispatch/core/ports.ts";
-import {
-  fireWaitedTooLong,
-  outcomeFits,
-  type ClaimInput,
-  type DoneInput,
-} from "../dispatch/core/run.ts";
+import { outcomeFits, type ClaimInput, type DoneInput } from "../dispatch/core/run.ts";
 import { sendActions } from "../dispatch/dispatch.ts";
-import { FIRE_LEASE_MS, FireStore, type FireLimits } from "../dispatch/fire-store.ts";
+import { FireFlow } from "../dispatch/fire-flow.ts";
+import { FireStore, type FireLimits } from "../dispatch/fire-store.ts";
 import { OwnerStore } from "../dispatch/owner-store.ts";
 import {
   directorThrottleOf,
   directorUsageLimitsOf,
   limitsOf,
-  portBookOf,
   refineLimitOf,
 } from "../dispatch/ports.ts";
 import type { People } from "../flow/core/person.ts";
@@ -245,6 +239,7 @@ export class Director extends DurableObject<Env> {
   private readonly accountRest: AccountRestStore;
   private readonly fires: FireStore;
   private readonly owners: OwnerStore;
+  private readonly fireFlow: FireFlow;
   /** throttle の表の写し（undefined は、まだ読んでいない） */
   private throttle: ThrottleState | null | undefined = undefined;
   /** 溜めずに捨てたことを、最後にログに出した日と理由（1 日 1 回だけ出す） */
@@ -297,6 +292,15 @@ export class Director extends DurableObject<Env> {
       fireGaveUp: (request, now) => this.planner.fireGaveUp(request, now),
       currentOwner: (issue) => this.owners.currentOwner(issue),
       accountRest: () => this.accountRest,
+    });
+    this.fireFlow = new FireFlow({
+      env: () => this.env,
+      enqueue: (record) => this.enqueue(record),
+      fires: () => this.fires,
+      accountRest: () => this.accountRest,
+      runOwner: (issue) => this.owners.runOwner(issue),
+      awaitingFire: (request) => this.planner.awaitingFire(request),
+      fired: (request, now) => this.planner.fired(request, now),
     });
     initDirectorSchema(this.sql);
     this.planner.init();
@@ -614,84 +618,9 @@ export class Director extends DurableObject<Env> {
    */
   async beginFire(request: FireRequest): Promise<BeginFire> {
     const now = this.now();
-    const begin = this.ctx.storage.transactionSync((): BeginFire => {
-      const row = this.fires.loadFire(request);
-      if (row?.status === "fired" || row?.status === "failed")
-        return { go: false, reason: row.status };
-      if (!this.planner.awaitingFire(request)) {
-        // その回をもう待っていない依頼は終わり。口ごとの失敗も、もう要らない
-        this.fires.clearPortTries(request);
-        return { go: false, reason: "stale" };
-      }
-      // 起動を待つ長さの上限を過ぎていれば、呼ばずにあきらめて人の番にする（アラームより先に依頼が届いたとき）
-      if (row && fireWaitedTooLong(row.started_at ?? row.updated_at, now)) {
-        this.fires.giveUpFire(request, row.failures, now);
-        return { go: false, reason: "failed" };
-      }
-      if (row && row.lease_until !== null && row.lease_until > now) {
-        const retryAfterSeconds = Math.max(1, Math.ceil((row.lease_until - now) / 1000));
-        return { go: false, reason: "busy", retryAfterSeconds };
-      }
-      // 起動の口は、回の持ち主の口の並びか既定の口の並び。どちらも無ければ、呼ばずにあきらめて人の番にする
-      const candidates = candidatePorts(
-        this.owners.runOwner(request.issue),
-        request.job,
-        portBookOf(this.env),
-      );
-      if (candidates.length === 0) {
-        this.fires.holdFire(request, now, now);
-        this.enqueue({
-          kind: "fire-attempt",
-          id: crypto.randomUUID(),
-          ...request,
-          result: "fatal",
-          httpStatus: null,
-          retryAfterSeconds: null,
-          sessionId: null,
-          at: now,
-          port: null,
-          detail: "no-routine",
-        });
-        this.fires.giveUpFire(request, row?.failures ?? 0, now);
-        return { go: false, reason: "failed" };
-      }
-      // 試す順に、使い切っていない・上限（429）で待っていない口を選ぶ。どれも待っていれば、いちばん早く空く時刻まで待たせる
-      // （ほかの人の口の起動は進む）。どれも使い切っていれば（設定が変わって口が減ったときなど）、呼ばずにあきらめて人の番にする
-      const spent = this.fires.spentPorts(request);
-      const pick = pickPort(
-        this.fires.byRoom(candidates, request.job, now),
-        spent,
-        this.fires.limitedPorts(now),
-        this.accountRest.restingPorts(candidates, now),
-      );
-      if (pick.kind === "none") {
-        this.fires.giveUpFire(request, row?.failures ?? 0, now);
-        return { go: false, reason: "failed" };
-      }
-      if (pick.kind === "wait") {
-        const limited = pick.until;
-        this.fires.holdFire(request, limited, now, { port: fireWaitPort(candidates, spent) });
-        const retryAfterSeconds = Math.max(1, Math.ceil((limited - now) / 1000));
-        return { go: false, reason: "busy", retryAfterSeconds };
-      }
-      const port = pick.port;
-      this.fires.holdFire(request, now + FIRE_LEASE_MS, now);
-      this.fires.countCall(port, now);
-      // /fire を呼ぶ前に、結果の分からない試みとして残す（結果を渡す前に受け手が落ちても、起動を数えられる）
-      const attemptId = crypto.randomUUID();
-      this.enqueue({
-        kind: "fire-attempt",
-        id: attemptId,
-        ...request,
-        result: null,
-        httpStatus: null,
-        retryAfterSeconds: null,
-        sessionId: null,
-        at: now,
-        port,
-      });
-      return { go: true, attemptId, port };
-    });
+    const begin = this.ctx.storage.transactionSync((): BeginFire =>
+      this.fireFlow.begin(request, now),
+    );
     if (begin.go || begin.reason === "failed") {
       await this.afterWrite(now);
     }
@@ -708,92 +637,9 @@ export class Director extends DurableObject<Env> {
    */
   async fireResult(request: FireRequest, result: FireResult): Promise<FireOutcome> {
     const now = this.now();
-    const outcome = this.ctx.storage.transactionSync((): FireOutcome => {
-      this.enqueue({
-        kind: "fire-attempt",
-        id: result.attemptId ?? crypto.randomUUID(),
-        ...request,
-        result: result.kind === "error" && !result.retryable ? "fatal" : result.kind,
-        httpStatus: result.httpStatus,
-        retryAfterSeconds: result.kind === "rate-limited" ? result.delaySeconds : null,
-        sessionId: result.kind === "fired" ? result.sessionId : null,
-        at: result.calledAt,
-        ...(result.port === undefined ? {} : { port: result.port }),
-        ...(result.rateLimit === undefined
-          ? {}
-          : {
-              rateLimitHeaders: result.rateLimit.headers,
-              rateLimitRemaining: result.rateLimit.remaining,
-              rateLimitResetAt: result.rateLimit.resetAt,
-            }),
-      });
-      // 起動の上限（429）は、口ごとに覚える（同じ口のほかの依頼も、その間は呼ばずに待たせる）
-      if (result.port !== undefined) {
-        if (result.kind === "rate-limited") {
-          this.fires.limitPort(result.port, now + result.delaySeconds * 1000);
-        } else if (result.kind === "fired") {
-          // 回を起動した口を残す（取る知らせが来ない回が同じアカウントで続いたら、そのアカウントを休ませる）
-          this.accountRest.recordRunPort(request, result.port, now);
-          this.fires.firedOnPort(result.port, now);
-        }
-      }
-      const row = this.fires.loadFire(request);
-      if (!row || row.status !== "pending") return { gaveUp: false, delaySeconds: null };
-      if (result.kind === "fired") {
-        this.fires.updateFire({
-          request,
-          status: "fired",
-          failures: row.failures,
-          now,
-          sessionId: result.sessionId,
-          sessionUrl: result.sessionUrl,
-          firedAt: result.calledAt,
-        });
-        // 取るまでの期限は、起動できた時刻から数える（回の行に起動した時刻を書く）
-        this.planner.fired(request, now);
-        return { gaveUp: false, delaySeconds: null };
-      }
-      const failures = result.kind === "error" ? row.failures + 1 : row.failures;
-      const since = row.started_at ?? row.updated_at;
-      // 口の名前を添えない古い受け手の結果は、依頼ごとに数える
-      const port = result.port ?? null;
-      const portFailures =
-        result.kind === "error" && port !== null
-          ? this.fires.failPort(request, port, result.retryable)
-          : failures;
-      // 結果を受けた後に次に試す口（その口を使い切った・待たせたことを書いた後に選ぶ）
-      const candidates =
-        port === null
-          ? []
-          : candidatePorts(this.owners.runOwner(request.issue), request.job, portBookOf(this.env));
-      const spent = this.fires.spentPorts(request);
-      const pick =
-        port === null
-          ? null
-          : pickPort(
-              this.fires.byRoom(candidates, request.job, now),
-              spent,
-              this.fires.limitedPorts(now),
-              this.accountRest.restingPorts(candidates, now),
-            );
-      const delay = fireRetryDelay(result, pick, port, portFailures, now);
-      if (delay === null || fireWaitedTooLong(since, now)) {
-        this.fires.giveUpFire(request, failures, now);
-        return { gaveUp: true, delaySeconds: null };
-      }
-      const delaySeconds = delay;
-      // 上限で待たせるのは、どの口も上限で待っている（次の口が無い）か、口を知らない結果の 429 のとき。
-      // 同じ口でのやり直し（5xx の間を空ける）・すぐ次の口に移るときは、上限の待ちではない
-      const rateLimited = pick === null ? result.kind === "rate-limited" : pick.kind === "wait";
-      this.fires.delayFire(request, {
-        until: now + delaySeconds * 1000,
-        failures,
-        now,
-        rateLimited,
-        waitPort: rateLimited ? fireWaitPort(candidates, spent) : null,
-      });
-      return { gaveUp: false, delaySeconds };
-    });
+    const outcome = this.ctx.storage.transactionSync((): FireOutcome =>
+      this.fireFlow.result(request, result, now),
+    );
     await this.afterWrite(now);
     return outcome;
   }
