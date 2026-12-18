@@ -63,7 +63,17 @@ Routine が動いている間に人が止めたら（`needs:*` を付けた・`i
 
 人待ちを解いた後、係が理由のラベルを外し終えるまで（人待ちの行の「外し終えた時刻」）は、残ったラベルを係のものとして読みます（入るときの「書き終えた時刻」と対）。
 
-本番のラベルの組と違えたままにする所: 札 `claude:<ログイン名>` は使わない（係が API で起動する）。`status:in-progress` を残す（台帳に入った状態を GitHub の画面から見えるようにするため。#61）。`status:needs-replan`・`rung:`・`risk:`・`type:`・`priority:` は扱わない。前の名前のラベル（Issue #66 より前の組）は読み替えない（Issue #192）。
+本番のラベルの組と違えたままにする所: 札 `claude:<ログイン名>` は使わない（係が API で起動する）。`status:in-progress` を残す（台帳に入った状態を GitHub の画面から見えるようにするため。#61）。`status:needs-replan`・`rung:` は扱わない。`priority:`・`risk:`・`difficulty:` と、`type:` のうち実装しない種類（`type:epic`・`type:spike`・`type:kaizen`）は、自動のリファインメントの拾い方にだけ使う（次の節）。前の名前のラベル（Issue #66 より前の組）は読み替えない（Issue #192）。
+
+### 自動のリファインメント
+
+`PLAN_AUTO_REFINE` が `true` の Worker では、人が `refine` を付けなくても、優先度のラベル（`priority:*`）がある Issue を、係がリファインメントの待ちに入れます（`src/flow/core/triage.ts`。ラベルの名前と順は `flow.json` の `triage`）。理由と線は次のとおりです。
+
+- リポジトリ（Worker）ごとに明示して入れる（既定は切）。配りは全部の Worker に同じコードを入れるので、切り替えが無いと、もう `priority:*` を使っているリポジトリで、優先度の付いた Issue が一斉に流れ始めるため。入れると、入れた時点でたまっている優先度付きの Issue も拾う（優先度の順にたまったものを進めるのが目的なので）。一度に起こす数は、リファインメントの枠と起動の残りで抑える。切ると、まだ起動していない待ちは次の見直しで外れる（動いている回は止めない）。値は Worker の GitHub の環境に `WORKER_VAR_PLAN_AUTO_REFINE` で置き、配りで入れる。
+- 優先度を、拾ってよい印にする。優先度は人が付ける（係は付けた人を見分けないので、見立てなどの自動のトリアージに優先度を付けさせるリポジトリでは入れない）。優先度が付いていれば、人が一度は見て、進める気があると読めるため。優先度の無い Issue は今までどおり `refine` で頼む。名前は keishin-app の組（`priority:urgent`・`high`・`medium`・`low`）に合わせた。
+- 拾わない: 未決の点を AI が決めない危険度（`risk:severe`・`risk:critical`）・実装しない種類（`type:epic`・`type:spike`・`type:kaizen`。keishin-app の `kind:*` にあたるが、Issue の種類なので `type:` に置く）・人待ち（`needs:*`）・人が進める（`implement:interactive`）・このまとまりで係がもう回を起こした Issue（`blocked`・`refined-interactive` で終えた後や、係の後で人が合図を外したものを拾い直さない）・PR の見える Issue（マージの後も開いたままの Issue・人の PR）。中身の判定（未決の点・仕組みのファイル）は、リファインメントの手順（`docs/jobs/refine.md`）が質問か人の番に倒す。リファインメントは本文を書き換えるだけでコードを変えないので、ラベルで外しきれなかったものも、ここで止まる。
+- 並びの順（`PLAN_AUTO_REFINE` と関係なく効く。人が頼んだ待ちも、優先度の高いものから進めるため）: 直しの待ち → 人が頼んだもの・合図のそろったもの（自動のリファインメントを終えて実装に回ったものも）→ 自動で拾ったもの。同じ組の中は、優先度 → 自動の実装に回りそうな順（`risk:`・`difficulty:` の見込みが低い順。無ければ真ん中として数える）→ 待ちに入った順。実装に回ったものを先に通すのは、低いリスクの Issue をマージまで流しきるため。
+- 枠と起動の残りは、人が頼んだリファインメントと同じもの（`WIP_LIMIT_REFINE_PER_OWNER`・`FIRE_HOLD_REFINE_AT`）を使う。持ち主は札を付けた人がいないので、担当者か作った人になる。
 
 ## 指揮の中の動き
 
@@ -421,7 +431,7 @@ Queues でなく指揮に移した理由: 指揮は、配送の ID で重複を�
 - マイグレーション `migrations/0023_plan_shadow.sql`・`0024_plan_engine.sql` を当てます（見直しの記録 `plan_shadow` と `status_writes`）。
 - マイグレーション `migrations/0028_plan_review_durations.sql` を、Worker を配る前に当てます（見直しの時間の列 `read_ms`・`total_ms`。逆の順だと、見直しの記録の書き込みが無い列で落ちます）。
 - 任意: 指揮の読み書きの行の上限としきい値（`DIRECTOR_ROWS_READ_LIMIT`・`DIRECTOR_ROWS_WRITTEN_LIMIT`・`DIRECTOR_ROWS_ALERT_RATIO`。「指揮の読み書きの行の数え」）と、溜め置きの上限・絞りのしきい値（`DIRECTOR_OUTBOX_LIMIT`・`DIRECTOR_THROTTLE_RATIO`。「溜め置きの上限と書く量の絞り」）。
-- 任意: `PLAN_COALESCE_MS`（合図から見直すまで。既定 3 秒）・`PLAN_READS_PER_HOUR`（1 時間に読む回数の上限。既定 1,200）・`PLAN_WRITE_STATUS`（`true` のときだけステータスを書く）・`PLAN_CONFLICT_RECHECK_MS`（衝突が計算中だったとき、もう一度見直すまで。既定 45 秒。Issue #270）・`D1_WRITE_ROWS_PER_HOUR`（1 時間に指揮が D1 に書く行の上限。既定 5,000。数でない・1 未満の値は既定。Issue #284）。値は `wrangler.jsonc` に書かず、Worker の GitHub の環境に `WORKER_VAR_<名前>` で置きます（[deploy.md](../runbooks/deploy.md)）。
+- 任意: `PLAN_COALESCE_MS`（合図から見直すまで。既定 3 秒）・`PLAN_READS_PER_HOUR`（1 時間に読む回数の上限。既定 1,200）・`PLAN_WRITE_STATUS`（`true` のときだけステータスを書く）・`PLAN_AUTO_REFINE`（`true` のときだけ、優先度のラベルで自動のリファインメントを拾う。「自動のリファインメント」）・`PLAN_CONFLICT_RECHECK_MS`（衝突が計算中だったとき、もう一度見直すまで。既定 45 秒。Issue #270）・`D1_WRITE_ROWS_PER_HOUR`（1 時間に指揮が D1 に書く行の上限。既定 5,000。数でない・1 未満の値は既定。Issue #284）。値は `wrangler.jsonc` に書かず、Worker の GitHub の環境に `WORKER_VAR_<名前>` で置きます（[deploy.md](../runbooks/deploy.md)）。
 - 前の設定 `DIRECTOR_ENGINE`・`PLAN_SHADOW` は、もう読みません（置いたままでも効きません）。
 
 ## 配り直し（Issue #154）

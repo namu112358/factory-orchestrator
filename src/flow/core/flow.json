@@ -307,5 +307,105 @@
       "text": "人の番になった",
       "action": "Issue を開いて、今の状態を確かめる"
     }
+  ],
+  "triage": [
+    {
+      "name": "priority:urgent",
+      "kind": "priority",
+      "rank": 0,
+      "color": "bf3989",
+      "description": "優先度 緊急（自動のリファインメントで最初に拾う）"
+    },
+    {
+      "name": "priority:high",
+      "kind": "priority",
+      "rank": 1,
+      "color": "cf222e",
+      "description": "優先度 高"
+    },
+    {
+      "name": "priority:medium",
+      "kind": "priority",
+      "rank": 2,
+      "color": "9a6700",
+      "description": "優先度 中"
+    },
+    {
+      "name": "priority:low",
+      "kind": "priority",
+      "rank": 3,
+      "color": "1a7f37",
+      "description": "優先度 低"
+    },
+    {
+      "name": "risk:minor",
+      "kind": "risk",
+      "rank": 0,
+      "color": "f9d0c4",
+      "description": "危険度の見込み Minor（どれにも当たらない）。自動のリファインメントで先に拾う"
+    },
+    {
+      "name": "risk:moderate",
+      "kind": "risk",
+      "rank": 1,
+      "color": "e99695",
+      "description": "危険度の見込み Moderate（Code Owners のファイルを触る）"
+    },
+    {
+      "name": "risk:severe",
+      "kind": "exclude",
+      "rank": null,
+      "color": "d93f0b",
+      "description": "危険度の見込み Severe。自動のリファインメントで拾わない"
+    },
+    {
+      "name": "risk:critical",
+      "kind": "exclude",
+      "rank": null,
+      "color": "b60205",
+      "description": "危険度の見込み Critical（戻せない・漏れる・外へ出る）。自動のリファインメントで拾わない"
+    },
+    {
+      "name": "type:epic",
+      "kind": "exclude",
+      "rank": null,
+      "color": "d4c5f9",
+      "description": "複数の Issue をまとめる親。これ自体は実装しない。自動のリファインメントで拾わない"
+    },
+    {
+      "name": "type:spike",
+      "kind": "exclude",
+      "rank": null,
+      "color": "d4c5f9",
+      "description": "調べるだけで、マージしない。自動のリファインメントで拾わない"
+    },
+    {
+      "name": "type:kaizen",
+      "kind": "exclude",
+      "rank": null,
+      "color": "d4c5f9",
+      "description": "進め方の改善の記録。実装しない。自動のリファインメントで拾わない"
+    },
+    {
+      "name": "difficulty:low",
+      "kind": "difficulty",
+      "rank": 0,
+      "color": "c2e0c6",
+      "description": "難しさ 低（小さな修正）。自動のリファインメントで先に拾う"
+    },
+    {
+      "name": "difficulty:mid",
+      "kind": "difficulty",
+      "rank": 1,
+      "color": "1d76db",
+      "description": "難しさ 中（1 つの機能の中の実装）"
+    },
+    {
+      "name": "difficulty:high",
+      "kind": "difficulty",
+      "rank": 2,
+      "color": "5319e7",
+      "description": "難しさ 高（層をまたぐ・設計の判断が要る）"
+    }
   ]
 }

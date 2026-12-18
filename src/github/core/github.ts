@@ -16,6 +16,7 @@ import {
   WRITE_ROLES,
 } from "../../flow/core/rules.ts";
 import { record } from "../../flow/core/schema.ts";
+import { autoRefinable } from "../../flow/core/triage.ts";
 import type { TurnEvent } from "../../flow/core/types.ts";
 import {
   DEFAULT_NAMING,
@@ -167,6 +168,9 @@ function issueLabelNames(p: GithubEvent): string[] {
   return p.issue.labels.map((label) => label?.name ?? null).filter(present);
 }
 
+const touched = (action: string | null, labels: readonly string[]): boolean =>
+  action === "labeled" || action === "unlabeled" || (action === "opened" && autoRefinable(labels));
+
 /** issue.labels は、ラベルを付けた・外した後のラベルの一覧 */
 function fromIssues(p: GithubEvent, time: number): IssueTurnEvent | null {
   const issue = p.issue.number;
@@ -201,8 +205,9 @@ function fromIssues(p: GithubEvent, time: number): IssueTurnEvent | null {
   if ((action === "labeled" || action === "unlabeled") && raw !== null && isSignalLabel(raw)) {
     return { issue, event: { type: startSignal(flags) ? "ready" : "unready", at: time } };
   }
-  // ほかのラベルの付け外しは、番を動かさない見直しの合図にする
-  if (action === "labeled" || action === "unlabeled") {
+  // ほかのラベルの付け外しと、優先度のラベルを付けて開いたもの（自動のリファインメントで拾う。flow/core/triage.ts）は、
+  // 番を動かさない見直しの合図にする
+  if (touched(action, issueLabelNames(p))) {
     return { issue, event: { type: "touch", at: time } };
   }
   return null;

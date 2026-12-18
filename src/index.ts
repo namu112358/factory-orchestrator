@@ -33,12 +33,7 @@ const ROUTES: Record<
   "/owner": { method: "POST", handle: handleOwner },
   "/slack": {
     method: "POST",
-    // 入力欄を開いた後の中身の書き込み（GitHub を読む）は、答えを返した後に回す（Slack は 3 秒で待つのをやめる）
-    handle: (request, env, ctx) =>
-      handleSlackRequest(request, env, {
-        waitUntil: (p) => ctx.waitUntil(p),
-        reject: rejectJson,
-      }),
+    handle: (request, env) => handleSlackRequest(request, env, { reject: rejectJson }),
   },
   "/otlp/v1/logs": { method: "POST", handle: handleOtlpLogs },
   "/otlp/v1/metrics": { method: "POST", handle: handleOtlpMetrics },
@@ -112,7 +107,7 @@ export default {
     if (kind === "fire") return await handleFireBatch(batch, env);
     if (kind === "github-sync") {
       return await handleGithubSyncBatch(batch, env, {
-        slackPress: (message) => handleSlackPress(message, env),
+        slackPress: (message) => Promise.resolve(handleSlackPress(message)),
       });
     }
     if (kind === "slack") return await handleSlackBatch(batch, env);
