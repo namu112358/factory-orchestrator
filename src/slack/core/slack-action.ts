@@ -1,9 +1,7 @@
 import * as v from "valibot";
 
-import { FLOW } from "../../flow/core/flow.ts";
-import { LABELS } from "../../flow/core/labels.ts";
 import { nonEmptyText, positiveInt, record } from "../../flow/core/schema.ts";
-import type { HumanReason, WaitKind } from "../../flow/core/types.ts";
+import type { HumanReason } from "../../flow/core/types.ts";
 
 /** DM の中身。slack.ts が読む（slack.ts がこのファイルを読むので、循環しないようこちらに置く） */
 export type DmInput = {
@@ -15,10 +13,8 @@ export type DmInput = {
   remind?: boolean;
   /** 問いを書いたコメントの文（逃がす前）。読めなかったときは持たない */
   question?: string;
-  /** 人の番の入りの id（再通知の印は外したもの）。あれば「答えた・続ける」（答え待ちは「答える」も）のボタンを出す */
+  /** 人の番の入りの id（再通知の印は外したもの）。あれば答え待ちに「相談の文を出す」のボタンを出す */
   entry?: string;
-  /** 問いを書いたコメントの番号。「答える」の入力欄が、開くときに GitHub から読む */
-  commentId?: number | undefined;
 };
 
 /** Slack が勧める古さの上限（送り直しの使い回しを断る） */
@@ -58,70 +54,15 @@ export async function verifySlackSignature(input: {
   return sameText(`v0=${hex}`, signature);
 }
 
-/** 「答えた・続ける」のボタンの action_id */
-export const CONTINUE_ACTION_ID = "factory-continue";
-
-/**
- * 人の番の理由 → 人が外すと続く待ちの種類（flow.json の waits の slack と kind）。外して続かない理由（Approve 待ち・
- * 対話・人が止めた・見つからない）は null（ボタンを出さない）
- */
-export function releaseKindOf(reason: HumanReason): WaitKind | null {
-  const kinds = new Set(
-    FLOW.waits.flatMap((w) => (w.slack === reason && w.humanRelease && w.kind ? [w.kind] : [])),
-  );
-  const [kind] = kinds;
-  return kinds.size === 1 && kind !== undefined ? kind : null;
-}
-
-export const releaseLabel = (kind: WaitKind): string =>
-  kind === "answer" ? LABELS.answer : LABELS.help;
-
 /** Slack のボタンの value の上限（2000 字）に収めるため、入りの id を短く縛る */
 const MAX_ENTRY = 200;
 
-const ContinueValueSchema = record({
-  issue: positiveInt,
-  entry: nonEmptyText(MAX_ENTRY),
-  wait: v.picklist(["answer", "help"]),
-});
-
-/** entry: 人の番の入りの id（再通知の印は外したもの） */
-export type ContinueValue = v.InferOutput<typeof ContinueValueSchema>;
-
-export const continueValue = (value: ContinueValue): string => JSON.stringify(value);
-
-export function parseContinueValue(text: string): ContinueValue | null {
-  let json: unknown;
+function parseJson(text: string): unknown {
   try {
-    json = JSON.parse(text);
+    return JSON.parse(text);
   } catch {
-    return null;
+    return undefined;
   }
-  const parsed = v.safeParse(ContinueValueSchema, json);
-  return parsed.success ? parsed.output : null;
-}
-
-/** 「答える」のボタンの action_id（src/slack/core/slack-answer.ts） */
-export const ANSWER_ACTION_ID = "factory-answer";
-
-const AnswerValueSchema = record({
-  issue: positiveInt,
-  entry: nonEmptyText(MAX_ENTRY),
-  comment: v.nullable(positiveInt),
-});
-
-/** comment: 問いを書いたコメントの番号（human_entries.comment_id。文は持たない） */
-export type AnswerValue = v.InferOutput<typeof AnswerValueSchema>;
-
-export function parseAnswerValue(text: string): AnswerValue | null {
-  let json: unknown;
-  try {
-    json = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  const parsed = v.safeParse(AnswerValueSchema, json);
-  return parsed.success ? parsed.output : null;
 }
 
 /** 「相談の文を出す」のボタンの action_id（src/slack/core/slack-consult.ts） */
@@ -135,18 +76,9 @@ export type ConsultValue = v.InferOutput<typeof ConsultValueSchema>;
 export const consultValue = (value: ConsultValue): string => JSON.stringify(value);
 
 export function parseConsultValue(text: string): ConsultValue | null {
-  let json: unknown;
-  try {
-    json = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  const parsed = v.safeParse(ConsultValueSchema, json);
+  const parsed = v.safeParse(ConsultValueSchema, parseJson(text));
   return parsed.success ? parsed.output : null;
 }
-
-/** 同じ DM の 2 回の押し・Slack の送り直し・1 通めと再通知の押しは、同じ鍵になる */
-export const actionKey = (value: ContinueValue): string => `${value.entry}:${value.wait}`;
 
 /** users はログイン名（小文字）→ Slack の ID（core/slack.ts の parseSlackUsers）。同じ ID が何人にもあれば決めない */
 export function loginOfSlackId(users: ReadonlyMap<string, string>, slackId: string): string | null {
@@ -158,9 +90,9 @@ export function loginOfSlackId(users: ReadonlyMap<string, string>, slackId: stri
 export const isIssuePerson = (people: readonly string[], login: string): boolean =>
   people.some((p) => p.toLowerCase() === login.toLowerCase());
 
-export const SLACK_ID = v.pipe(v.string(), v.regex(/^[A-Z0-9]{2,}$/u));
+const SLACK_ID = v.pipe(v.string(), v.regex(/^[A-Z0-9]{2,}$/u));
 /** 外の送り先へは書かない（Slack の答えの URL に限る） */
-export const RESPONSE_URL = v.pipe(v.string(), v.startsWith("https://hooks.slack.com/"));
+const RESPONSE_URL = v.pipe(v.string(), v.startsWith("https://hooks.slack.com/"));
 
 const ActionSchema = v.object({ action_id: v.string(), value: v.optional(v.string()) });
 
@@ -170,85 +102,68 @@ const BlockActionsSchema = v.object({
   user: v.object({ id: SLACK_ID }),
   actions: v.array(ActionSchema),
   response_url: v.optional(RESPONSE_URL),
-  channel: v.optional(v.object({ id: SLACK_ID })),
-  container: v.optional(v.object({ message_ts: v.optional(nonEmptyText(64)) })),
-  trigger_id: v.optional(nonEmptyText(256)),
 });
 
-export type BlockActions = v.InferOutput<typeof BlockActionsSchema>;
-
 /** form の `payload` の JSON を、block_actions として読む。ほかの種類・形の合わない値は null */
-export function readBlockActions(payload: string | null): BlockActions | null {
+export function readBlockActions(
+  payload: string | null,
+): v.InferOutput<typeof BlockActionsSchema> | null {
   if (payload === null) return null;
-  let json: unknown;
-  try {
-    json = JSON.parse(payload);
-  } catch {
-    return null;
-  }
-  const parsed = v.safeParse(BlockActionsSchema, json);
+  const parsed = v.safeParse(BlockActionsSchema, parseJson(payload));
   return parsed.success ? parsed.output : null;
 }
 
-/** 押しを受けて積むもの（`ts`・`channel` は押した DM。無ければ書き換えない） */
-export type ContinuePress = {
-  user: string;
-  value: ContinueValue;
-  responseUrl: string | null;
-  channel: string | null;
-  ts: string | null;
-};
-
 /**
- * form の `payload` の JSON を読む。block_actions で、このボタンの押しで、value が読めるときだけ返す。
- * ほか（別のボタン・別の種類・形の合わない値）は null（受け口は 200 で何もしない）
+ * 使わなくなった「答えた・続ける」「答える」のボタンの action_id と、「答える」の入力欄の callback_id。
+ * 出さなくなる前に送った DM・開いた入力欄から、まだ届く
  */
-export function continuePress(payload: string | null): ContinuePress | null {
-  const p = readBlockActions(payload);
-  if (p === null) return null;
-  const action = p.actions.find((a) => a.action_id === CONTINUE_ACTION_ID);
-  const value = action?.value === undefined ? null : parseContinueValue(action.value);
-  if (value === null) return null;
-  return {
-    user: p.user.id,
-    value,
-    responseUrl: p.response_url ?? null,
-    channel: p.channel?.id ?? null,
-    ts: p.container?.message_ts ?? null,
-  };
-}
+const RETIRED_ACTION_IDS: ReadonlySet<string> = new Set(["factory-continue", "factory-answer"]);
+const RETIRED_CALLBACK_ID = "factory-answer";
 
-const SlackContinueSchema = record({
-  kind: v.literal("slack-continue"),
-  issue: positiveInt,
-  entry: nonEmptyText(MAX_ENTRY),
-  wait: v.picklist(["answer", "help"]),
-  key: nonEmptyText(),
-  user: SLACK_ID,
-  responseUrl: v.nullable(RESPONSE_URL),
-  channel: v.nullable(SLACK_ID),
-  ts: v.nullable(nonEmptyText(64)),
+export const RETIRED_TEXT =
+  "このボタンは使えなくなりました（相談の文を出すか、Issue で答えてください）。";
+
+const RetiredViewSchema = v.object({
+  type: v.literal("view_submission"),
+  view: v.object({ callback_id: v.literal(RETIRED_CALLBACK_ID) }),
 });
 
-/** GITHUB_SYNC_QUEUE に積む「答えた・続ける」の押し */
-export type SlackContinue = v.InferOutput<typeof SlackContinueSchema>;
+/** 古いボタンの押し（action）か、古い入力欄の送り（view）。どちらでもなければ null */
+export type RetiredPress = { kind: "action"; responseUrl: string | null } | { kind: "view" };
 
-export function isSlackContinue(x: unknown): x is SlackContinue {
-  return v.is(SlackContinueSchema, x);
+export function retiredPress(payload: string | null): RetiredPress | null {
+  const p = readBlockActions(payload);
+  if (p !== null) {
+    return p.actions.some((a) => RETIRED_ACTION_IDS.has(a.action_id))
+      ? { kind: "action", responseUrl: p.response_url ?? null }
+      : null;
+  }
+  if (payload === null) return null;
+  return v.is(RetiredViewSchema, parseJson(payload)) ? { kind: "view" } : null;
 }
 
-export function slackContinue(press: ContinuePress): SlackContinue {
-  return {
-    kind: "slack-continue",
-    issue: press.value.issue,
-    entry: press.value.entry,
-    wait: press.value.wait,
-    key: actionKey(press.value),
-    user: press.user,
-    responseUrl: press.responseUrl,
-    channel: press.channel,
-    ts: press.ts,
-  };
+/** 古い入力欄の送りへの答え。入力欄を、断りの文だけの中身に置き換える（押した人にだけ見える） */
+export const retiredView = () => ({
+  response_action: "update" as const,
+  view: {
+    type: "modal" as const,
+    title: { type: "plain_text" as const, text: "使えなくなりました" },
+    close: { type: "plain_text" as const, text: "閉じる" },
+    blocks: [{ type: "section", text: { type: "plain_text", text: RETIRED_TEXT } }],
+  },
+});
+
+/**
+ * 使わなくなった GITHUB_SYNC_QUEUE の伝言（「答えた・続ける」の押し・「答える」の送り）なら、種類と Issue を返す。
+ * 出さなくなる前に積んだ分が届く。捨てた答えを人が追えるように Issue を記録に出すが、打った文は出さない
+ */
+export function retiredMessage(
+  x: unknown,
+): { kind: "slack-continue" | "slack-answer"; issue: number | null } | null {
+  const r = v.safeParse(v.object({ kind: v.picklist(["slack-continue", "slack-answer"]) }), x);
+  if (!r.success) return null;
+  const issue = v.safeParse(v.object({ issue: positiveInt }), x);
+  return { kind: r.output.kind, issue: issue.success ? issue.output.issue : null };
 }
 
 export type Refusal = "unknown-user" | "not-allowed" | "unverified" | "left";
@@ -268,11 +183,6 @@ export const ephemeral = (text: string) => ({
   replace_original: false,
   text,
 });
-
-/** 書き終えた後に、元の DM を置き換える文（ボタンは消す） */
-export function continuedText(issue: number, wait: WaitKind, slackId: string): string {
-  return `#${issue} の ${releaseLabel(wait)} を外し、続けるよう頼みました（<@${slackId}>）`;
-}
 
 /** 押すと Worker の `POST /slack` に届く */
 export type ActionButton = {
@@ -294,9 +204,6 @@ function consultButton(input: DmInput): ActionButton | null {
   };
 }
 
-/**
- * DM の「相談の文を出す」のボタン（出すときだけ）。「答える」「答えた・続ける」は出さない
- * （受け口と受け手は、配る前に届いた古い DM の押しのために残す）
- */
+/** DM の「相談の文を出す」のボタン（出すときだけ） */
 export const actionButtons = (input: DmInput): ActionButton[] =>
   [consultButton(input)].filter((b) => b !== null);
