@@ -240,6 +240,14 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
       assert.equal(runCheck("success", names, { WORKER_NAME: "" }).code, 1);
     });
 
+    it("Worker の名前は、作る段と同じ順（Secrets・Variables・環境の名前）で決める", () => {
+      assert.ok(
+        check.includes(
+          "WORKER_NAME: ${{ secrets.WORKER_NAME || vars.WORKER_NAME || inputs.target }}",
+        ),
+      );
+    });
+
     it("WORKER_NAME が無いときだけ、Worker の名前が環境の名前だとまとめに出す", () => {
       for (const given of ["true", "false"]) {
         const { summary } = runCheck("success", names, { WORKER_NAME_GIVEN: given });

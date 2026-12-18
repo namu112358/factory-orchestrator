@@ -79,8 +79,9 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          WORKER_NAME: ${{ secrets.WORKER_NAME || inputs.target }}
-          WORKER_NAME_GIVEN: ${{ secrets.WORKER_NAME != '' }}
+          # 作る段（Secrets・Variables のどちらからも読む）と同じ名前にする
+          WORKER_NAME: ${{ secrets.WORKER_NAME || vars.WORKER_NAME || inputs.target }}
+          WORKER_NAME_GIVEN: ${{ secrets.WORKER_NAME != '' || vars.WORKER_NAME != '' }}
           RENDER: ${{ steps.render.outcome }}
         run: |
           summary() { echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
