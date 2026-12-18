@@ -41,10 +41,12 @@ COMMENT_ID=$(gh api -X POST "repos/{owner}/{repo}/issues/$ISSUE/comments" -F "bo
 
 ## 終わりの知らせ方（`/done` に項目を足す）
 
-指示文（`docs/routine/prompt.md`）の手順 4 で `/done` を `blocked` で呼ぶとき、本文に `comment_id`（上で控えた数）を足します。
+回の進め方（[start.md](start.md)）の「終わりを知らせる」で `/done` を `blocked` で呼ぶとき、本文に `comment_id`（上で控えた数）を足します。
 
 ```bash
-if [ -f /tmp/claim.json ]; then TOKEN=$(jq -r .token /tmp/claim.json); fi
+ISSUE=$(jq -r .issue /tmp/claim.json)
+RUN=$(jq -r .run /tmp/claim.json)
+TOKEN=$(jq -r .token /tmp/claim.json)
 curl -sS -X POST "$FACTORY_WORKER_URL/done" \
   -H "X-Factory-Done-Token: $TOKEN" \
   -H "Content-Type: application/json" \
@@ -54,4 +56,4 @@ curl -sS -X POST "$FACTORY_WORKER_URL/done" \
 - `prereview` も付けるとき（[prereview.md](prereview.md)）は、同じ本文に両方を並べます。
 - コメントを書けなかった・番号を取れなかったときは、`comment_id` を付けずに呼びます（DM は定型の文で届きます）。
 - `blocked` のほかの終わり方では付けません。
-- 係は、形の合わない値を捨てて `/done` そのものは受けます。400 が返ったら（本文が JSON として読めない）、`comment_id` を外して、指示文の例の形でもう一度だけ呼びます。
+- 係は、形の合わない値を捨てて `/done` そのものは受けます。400 が返ったら（本文が JSON として読めない）、`comment_id` を外して、[start.md](start.md) の例の形でもう一度だけ呼びます。

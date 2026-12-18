@@ -1,6 +1,6 @@
 # Routine の仕事ごとの手順
 
-指揮（Worker）は、Routine を起動すると、`/claim` の答えの `job` で「この回の仕事」を渡します。Routine に貼る指示文（`docs/routine/prompt.md` の「指示文」の節）は、仕事の中身を持ちません。`job` に合う手順（このディレクトリの `<job>.md`）を読んで、それに従います。手順の文は、Worker に束ねて `/claim` の答え（`guides`）で渡します（`src/flow/guides.ts`）。Routine は、仕事をするリポジトリの `docs/jobs/` を読みません。ここを直しても、配るまで Routine には届きません。仕事を足すときは、指示文を貼り替えずに、ここにファイルを足します。
+指揮（Worker）は、Routine を起動すると、`/claim` の答えの `job` で「この回の仕事」を渡します。Routine に貼る指示文（`docs/routine/prompt.md` の「指示文」の節）は、仕事の中身を持ちません。回の進め方（[start.md](start.md)）を読み、そこから `job` に合う手順（このディレクトリの `<job>.md`）を読んで、それに従います。手順の文は、Worker に束ねて `/claim` の答え（`guides`）で渡します（`src/flow/guides.ts`）。Routine は、仕事をするリポジトリの `docs/jobs/` を読みません。ここを直しても、配るまで Routine には届きません。仕事を足すときは、指示文を貼り替えずに、ここにファイルを足します。
 
 ## 仕事の一覧
 

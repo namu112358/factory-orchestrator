@@ -1,6 +1,6 @@
 # 仕事 `implement`（実装する）
 
-`/claim` の答えの `job` が `implement` のときの手順です。指示文（`docs/routine/prompt.md`）の「仕事の手順に従う」から読まれます。
+`/claim` の答えの `job` が `implement` のときの手順です。回の進め方（[start.md](start.md)）から読まれます。
 
 ## すること
 
