@@ -115,7 +115,7 @@ Routine が動いている間に人が止めたら（`needs:*` を付けた・`i
 
 - **Routine が自分で理由のラベルを付けて止まった**: 理由のラベル（`needs:answer`・`needs:help`）が付いていて、台帳に解いていない人待ちが無く、最後に終わった回の終わり方がその理由の人待ちを求めている（`blocked` → 答え待ちなど）なら、「人が止めた」でなく、その理由の人待ちとして記録する（ラベルは書き終えたもの）。人が 1 回外せば解ける。係が人待ちに入るときに理由のラベルがもう付いていれば、書き終えたものとする。
 - **解いた人待ちのラベルの外し終え**: 解いた人待ちの理由のラベルが今の姿に無ければ、外し終えたとして台帳に書く（`label-cleared`）。係の外す写しが捨てられても、後で人が付けたラベルを係の消し残しと読まない。
-- **PR を開いた実装の回が、まだ終わりを知らせていない**: その回が生きている間（取った・最後の生存から 20 分）は、PR をその回に任せてレビュー待ち（直しも Ready もしない）。黙ったら PR の事実で決める。人が止めたら、この回も「止めた」で終えて降ろす。
+- **PR を開いた実装の回が、まだ終わりを知らせていない**: 係がその PR を初めて見てから `HANDOVER_GRACE_MS`（5 分）は、PR をその回に任せてレビュー待ち（直しも Ready もしない）。過ぎたら係が引き取り、回を `pr-created` で終えて PR を結び、PR の事実で決める（Issue #541）。任せている間は、衝突のように回に届かない事実を読んでも動かないので、猶予は push や生存の知らせでは延ばさない。`expired` で終えないのは、終わり方の決まり（6.）が実装を出し直すため。引き取った回は `/owner` で `stale` になり、遅れて届いた `/done` も `stale` で受けない。着手の前からある PR（出し直した実装の回）は、取った・最後の生存から 20 分任せ、過ぎたら回を終えずに PR の事実で決める。人が止めたら、この回も「止めた」で終えて降ろす。
 - 係が人待ちに入るときに、理由のラベルが前の人待ちの消し残し（外す途中）なら、書き終えたものに数えない（書き直す）。
 - 理由のラベルを書く写しが、人待ちを解いた後に流れたら、付いたラベルは係の消し残しとして外す（`src/director/plan.ts` の `labelWritten`）。
 
@@ -356,7 +356,7 @@ D1 は分析のための記録です。係を動かす道（出来事 → 見直
 書けない間に落とした Webhook（受け口が指揮に渡せなかった出来事など）を、毎時の突き合わせを待たずに拾います。
 
 - **書けない状態（扱う範囲）**: D1 に書けない（`d1_status` の `failing`）と、書く量の絞り（下の「溜め置きの上限と書く量の絞り」）の 2 つです。指揮自身の SQLite の 1 日の書き込みの上限に当たった状態（指揮が何も書けない）は扱いません（絞りが手前で止めるため）。
-- **戻りの印**: D1 に書けない → 書ける、に変わったとき（`noteD1`）と、絞りが日替わりで解けたとき（`throttleGate`）に、指揮の表 `catch_up`（1 行。`cause`: `d1`・`throttle`・`since`: 書けなくなった時刻・`at`: 戻った時刻）に印を立てます。判定は `src/reconcile/core/catch-up.ts` の `d1Recovery`・`throttleRecovery`。使う前に別の戻りが来たら 1 つにまとめます（`mergeMark`。`since` は早い方）。印は永続するので、指揮が作り直されても残り、作り直した後のアラームで使います。
+- **戻りの印**: D1 に書けない → 書ける、に変わったとき（`src/d1/d1-health.ts` の `note`）と、絞りが日替わりで解けたとき（`src/d1/throttle-gate.ts` の `gate`）に、指揮の表 `catch_up`（1 行。`cause`: `d1`・`throttle`・`since`: 書けなくなった時刻・`at`: 戻った時刻）に印を立てます。判定は `src/reconcile/core/catch-up.ts` の `d1Recovery`・`throttleRecovery`。使う前に別の戻りが来たら 1 つにまとめます（`mergeMark`。`since` は早い方）。印は永続するので、指揮が作り直されても残り、作り直した後のアラームで使います。
 - **読み直し**: 印を立てたら、すぐのアラームを掛けます。印がある最初のアラームで、毎時の突き合わせと同じ読み方（`src/reconcile/sweep.ts` の `readSweep`。開いている Issue の一覧と網）と同じ積み方（`planSweep`。台帳の Issue も足す）で見直しに積み、同じトランザクションで印を下ろします。2 回め以降のアラーム・合図では積みません。一覧を読めない（`GITHUB_READ_TOKEN` が無い・API の失敗）ときも、台帳と網の Issue は積み、印は下ろします（何度も読み直さない）。
 - **落とした Webhook の数え**: 同じ回に、リポジトリの Webhook（README の「GitHub の Webhook を置く」で置くもの。GitHub App ではない）の配達の一覧を読みます（`src/reconcile/deliveries.ts`）。`GET /repos/{owner}/{repo}/hooks` から、`config.url` の道が `/github` で終わる Webhook を 1 つ選び（見つからない・2 つ以上なら読めない）、`GET .../hooks/{id}/deliveries` を新しい順に読み、`delivered_at` が `since` 以降で `status_code` が 2xx でない配達を数えます。`since` より前の配達に出たら止め、読むのは 5 ページ（`MAX_DELIVERY_PAGES`。500 件）までです（読み切れなければ `complete: false`）。数え方は `src/reconcile/core/catch-up.ts` の `findHookId`・`countFailedDeliveries`。配り直し（redeliver）はしません（読み直しで足りる）。
 - **読めないとき**: 例外にせず、理由を残します（`no-token`: 読みのトークンが無い・`forbidden`: 権限が無い（401・403・404。GitHub は権限の無い hooks を 404 で返す）・`not-found`: 受け口の Webhook が無い・`ambiguous`: 2 つ以上ある・`api-error`: そのほかの API の失敗）。読み直しは止めません。配達の一覧を読むには、`GITHUB_READ_TOKEN` にリポジトリの Webhooks の read の権限が要ります（任意。足すかは持ち主が決める）。
@@ -408,7 +408,7 @@ Queues でなく指揮に移した理由: 指揮は、配送の ID で重複を�
 
 本物で、配ってから 25 分で読み約 148,000 行・書き約 4,800 行（1 日に直すと上限を超えるペース）だったので、試験の台で動きごとに測り、多い所から直しました。数は `test/worker/sql-usage.test.ts` で測った値です（`GET /state` 1 回は、指揮への 5 つの呼び出し `planSnapshot`・`fireLimits`・`firePorts`・`d1Status`・`sqlUsage` の合計）。
 
-1. **送り待ちの数**（`d1Status` の `outboxCounts`）: `SELECT COUNT(*) FROM outbox` は送り待ちを全部読んでいました。今は `OUTBOX_COUNT_CAP`（50）行までだけを数え、それより多ければ番号の幅（最後の番号 − 最初の番号 + 1。主キーの両端だけを読む）を使います。送り待ちは古い順に消すので、幅は数と同じです（途中が抜けていれば、幅は数より大きい見積もり）。まだ決めていない数（`undispatched`）は、索引 `outbox_dispatched` でその行だけを読みます（変えていない）。
+1. **送り待ちの数**（`d1Status` が読む `src/director/outbox.ts` の `counts`）: `SELECT COUNT(*) FROM outbox` は送り待ちを全部読んでいました。今は `OUTBOX_COUNT_CAP`（50）行までだけを数え、それより多ければ番号の幅（最後の番号 − 最初の番号 + 1。主キーの両端だけを読む）を使います。送り待ちは古い順に消すので、幅は数と同じです（途中が抜けていれば、幅は数より大きい見積もり）。まだ決めていない数（`undispatched`）は、索引 `outbox_dispatched` でその行だけを読みます（変えていない）。
 2. **見直しの答えの控え**（`planSnapshot`・`boardSnapshot` の `views()`）: `plan_issues` を済んだ Issue も含めて全部読み、Issue ごとに `plan_runs` を引いていました。今は、済んでいない Issue（`turn != 'done'`）は全部、済んだ Issue は見直した新しい順に `VIEW_DONE_LIMIT`（20）件までを、部分索引（`plan_issues_open`・`plan_issues_done`）で読みます。`GET /state` の `plan` と `GET /board` に出る済んだ Issue は、この 20 件までです。
 3. **数えそのものの書き込み**: 数えの書き込み自体を別の行（動き `meter`）にすると 1 合図で 2 行を書くので、次の合図の動きの行の `meter_written` に足し、1 合図 1 行にしました（Issue #285 の形と同じ行数）。
 

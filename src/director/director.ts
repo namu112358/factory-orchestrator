@@ -1,22 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
 
-import {
-  d1DrainEndsAt,
-  d1Take,
-  type D1PaceVars,
-  d1WriteRowsPerHour,
-  hourOf,
-} from "../d1/core/d1-pace.ts";
-import { D1_DEAD_AFTER, isPermanentD1Error } from "../d1/core/retry.ts";
+import { d1DrainEndsAt } from "../d1/core/d1-pace.ts";
 import { usageDay, usageView, type OpRows, type UsageView } from "../d1/core/sql-usage.ts";
-import {
-  isFineRecord,
-  isThrottled,
-  nextThrottle,
-  outboxAdmit,
-  type ThrottleState,
-} from "../d1/core/throttle.ts";
+import { D1Health } from "../d1/d1-health.ts";
 import { meterMethods, SqlMeter, type SqlExec } from "../d1/sql-meter.ts";
+import { ThrottleGate, type ThrottleView } from "../d1/throttle-gate.ts";
 import { AccountRestStore } from "../dispatch/account-rest-store.ts";
 import {
   ClaimStore,
@@ -44,11 +32,11 @@ import {
 import type { People } from "../flow/core/person.ts";
 import { promiseOf } from "../flow/core/promise.ts";
 import type { Action, TurnEvent } from "../flow/core/types.ts";
-import { permissionFresh } from "../github/core/github.ts";
 import { readsCheck } from "../github/core/observe.ts";
 import type { PrFact } from "../github/core/pulls.ts";
 import { READ_TIMEOUT_MS, type ReadEnv, type WriterAnswer } from "../github/observe.ts";
 import { PullLedger } from "../github/pull-ledger.ts";
+import { ReviewerPermissions } from "../github/reviewer-permissions.ts";
 import { fetchWriter } from "../github/writer.ts";
 import { CatchUpStore, type CatchUpView } from "../reconcile/catch-up-store.ts";
 import { d1Recovery, throttleRecovery } from "../reconcile/core/catch-up.ts";
@@ -63,7 +51,8 @@ import {
 } from "../slack/core/slack.ts";
 import { HumanEntryStore } from "../slack/human-entries.ts";
 import { sendNotices } from "../slack/slack.ts";
-import { axiomDelta, type AxiomCounts, ZERO_AXIOM_COUNTS } from "../telemetry/core/axiom.ts";
+import { AxiomCountStore } from "../telemetry/axiom-counts.ts";
+import type { AxiomCounts } from "../telemetry/core/axiom.ts";
 import type { BoardSnapshot } from "../telemetry/core/board.ts";
 import {
   isShadow,
@@ -73,10 +62,11 @@ import {
   type FireResult,
   type RecordStatement,
 } from "./contract.ts";
+import { nextAlarmAt } from "./core/alarm.ts";
+import { D1WriteError, Outbox } from "./outbox.ts";
 import { PlanEngine, type PlanView } from "./plan.ts";
-import { errorMessage, type OutboxRecord } from "./records.ts";
+import type { OutboxRecord } from "./records.ts";
 import { initDirectorSchema } from "./schema.ts";
-import { recordStatements } from "./statements.ts";
 
 /** 記録を D1 に書けなかったとき・アラームの処理が失敗したときに、次のアラームを掛ける間 */
 export const RETRY_MS = 60_000;
@@ -119,29 +109,12 @@ export type D1Status = {
   dropped: { day: string; overLimit: number; throttled: number };
 };
 
-/** 指揮が書く量を絞っているか（`GET /state` の `sqlUsage.throttle`） */
-export type ThrottleView = { active: boolean; since: number | null; ratio: number };
-
-/** 送り待ちの数を、1 行ずつ数える上限（それより多ければ番号の幅で数える） */
-const OUTBOX_COUNT_CAP = 50;
-
-/** 1 回の flush で D1 に書く batch の数の上限（1 batch は 50 行。残りは次のアラームで続ける） */
-export const FLUSH_MAX_BATCHES = 20;
-
 /** flush が上限で止めたとき、続きを書くアラームまでの長さ */
 export const DRAIN_MS = 1_000;
-
-/** D1 に書けない間に、送り待ちの数をログに出す間隔（書けなくなったときは、すぐ出す） */
-const D1_LOG_INTERVAL_MS = 10 * 60_000;
-
-/** flush が D1 に書けなかった印（flushSafely は、ログを noteD1 に任せる） */
-class D1WriteError extends Error {}
 
 /** accepted: 見直しの合図にした */
 export type ReceiveResult = { duplicate: boolean; accepted: boolean };
 
-/** 送り待ちの「すること」を送る 1 区切りの行の数（キューの sendBatch は 1 回に 100 件まで） */
-const DISPATCH_CHUNK = 50;
 /**
  * 指揮。決め方は、今の姿を読んで決める形（src/director/plan.ts。判定は src/director/core/plan.ts・plan-ledger.ts。docs/design/director.md）。
  * 出来事・`/claim`・`/done`・起動の結果・ラベルを書き終えたことを、Issue ごとの見直しの合図にし、アラームで見直す。
@@ -150,14 +123,6 @@ const DISPATCH_CHUNK = 50;
  * D1 に書けなかった記録は SQLite に残り、次の出来事かアラームで書き直す（D1 の側は id で重複を捨てる）。
  */
 export class Director extends DurableObject<Env> {
-  private flushing = false;
-  /** 直前の flush が、1 回に書く batch の上限で止めた（残りを DRAIN_MS 後に書く） */
-  private draining = false;
-  /** 直前の flush が、1 時間に書く行の上限で止めた。次に書ける時刻（次の時間帯の始まり） */
-  private pacedUntil: number | null = null;
-  /** D1 に書けないか（d1_status の写し。null は、まだ読んでいない） */
-  private d1Failing: boolean | null = null;
-  private d1LoggedAt = 0;
   private readonly planner: PlanEngine;
   /** 合図の終わりに sql_usage へ 1 回書く */
   private readonly meter: SqlMeter;
@@ -170,10 +135,11 @@ export class Director extends DurableObject<Env> {
   private readonly claims: ClaimStore;
   private readonly labels: LabelStore;
   private readonly catchUp: CatchUpStore;
-  /** throttle の表の写し（undefined は、まだ読んでいない） */
-  private throttle: ThrottleState | null | undefined = undefined;
-  /** 溜めずに捨てたことを、最後にログに出した日と理由（1 日 1 回だけ出す） */
-  private dropLogged = new Set<string>();
+  private readonly throttle: ThrottleGate;
+  private readonly d1Health: D1Health;
+  private readonly outbox: Outbox;
+  private readonly axiom: AxiomCountStore;
+  private readonly permissions: ReviewerPermissions;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -181,7 +147,7 @@ export class Director extends DurableObject<Env> {
     // 作ったときのスキーマ作成の行は、次の合図の書き出しで `schema` として数える
     this.meter.label("schema");
     // 数えを書く前に、絞るかを決める（絞っている間は数えを書かない）
-    this.meter.setGate((written) => this.throttleGate(written));
+    this.meter.setGate((written) => this.throttle.gate(written));
     this.planner = new PlanEngine({
       sql: this.meter.sql,
       env: () => this.env,
@@ -225,6 +191,11 @@ export class Director extends DurableObject<Env> {
     this.labels = Director.labelsOf(this);
     this.humans = Director.humansOf(this);
     this.catchUp = Director.catchUpOf(this);
+    this.throttle = Director.throttleOf(this);
+    this.d1Health = Director.d1HealthOf(this);
+    this.outbox = Director.outboxOf(this);
+    this.axiom = new AxiomCountStore(this.meter.sql);
+    this.permissions = new ReviewerPermissions(this.meter.sql);
     initDirectorSchema(this.sql);
     this.planner.init();
     // 作り直された後の最初の呼び出し（アラームを含む）の前に、見直しの待ちに合うアラームを掛け直す
@@ -286,6 +257,50 @@ export class Director extends DurableObject<Env> {
     });
   }
 
+  // 数えの書き出しの関門の中から呼ぶので、口から指揮の prototype のメソッド（now のほか）を呼ばない
+  private static throttleOf(self: Director): ThrottleGate {
+    return new ThrottleGate({
+      real: self.ctx.storage.sql,
+      now: () => self.now(),
+      writtenLimit: () => directorUsageLimitsOf(self.env).writtenLimit,
+      throttleRatio: () => directorThrottleOf(self.env).throttleRatio,
+      released: (previous, now) => {
+        const mark = throttleRecovery(previous, null, now);
+        if (mark !== null) {
+          self.catchUp.raise(mark);
+          void self.ctx.storage.setAlarm(now);
+        }
+      },
+    });
+  }
+
+  private static d1HealthOf(self: Director): D1Health {
+    return new D1Health({
+      sql: self.meter.sql,
+      env: () => self.env,
+      now: () => self.now(),
+      outboxCounts: () => self.outbox.counts(),
+      recovered: (before, now) => {
+        const mark = d1Recovery(before, false, now);
+        if (mark !== null) self.catchUp.raise(mark);
+      },
+    });
+  }
+
+  private static outboxOf(self: Director): Outbox {
+    return new Outbox({
+      sql: self.meter.sql,
+      env: () => self.env,
+      now: () => self.now(),
+      transaction: (fn) => self.ctx.storage.transactionSync(fn),
+      repository: () => self.repository,
+      throttle: () => self.throttle,
+      d1Health: () => self.d1Health,
+      dispatch: (actions) => self.dispatch(actions),
+      sendPendingNotices: () => self.humans.sendPending(),
+    });
+  }
+
   private static humansOf(self: Director): HumanEntryStore {
     return new HumanEntryStore({
       sql: self.meter.sql,
@@ -311,37 +326,52 @@ export class Director extends DurableObject<Env> {
    */
   async receive(delivery: Delivery): Promise<ReceiveResult> {
     const now = this.now();
-    const result = this.ctx.storage.transactionSync((): ReceiveResult => {
-      const seen = this.sql.exec(
-        "SELECT 1 FROM deliveries WHERE delivery_id = ?",
-        delivery.deliveryId,
-      );
-      if (seen.toArray().length > 0) return { duplicate: true, accepted: false };
-      this.sql.exec(
-        "INSERT INTO deliveries (delivery_id, received_at) VALUES (?, ?)",
-        delivery.deliveryId,
-        now,
-      );
-      if (delivery.pull) this.pulls.note(delivery.pull, delivery.receivedAt ?? now);
-      const issue = delivery.issue > 0 ? delivery.issue : (delivery.pull?.issue ?? 0);
-      const event = delivery.event;
-      if (event !== null && delivery.people) {
-        this.owners.notePeople(delivery.issue, delivery.people, event.at);
-      }
-      const moved = delivery.baseMoved === true ? this.planner.baseMoved(now) : 0;
-      if (issue <= 0) return { duplicate: false, accepted: moved > 0 };
-      // 見直しが読まないチェック（Pullfrog の実行そのもの・ほかの App のチェック）の終わりでは、見直さない
-      const pull = delivery.pull;
-      if (pull?.kind === "check" && !readsCheck(pull, namingOf(this.env))) {
-        return { duplicate: false, accepted: false };
-      }
-      // 番に関係のないラベルの付け外し（touch）も、ほかの出来事と同じく見直しの合図にする（まとめで 1 回）
-      if (event?.type === "heartbeat") this.planner.alive(issue, event.run, now);
-      else this.planner.signal(issue, event?.type ?? delivery.pull?.kind ?? "fact", true, now);
-      return { duplicate: false, accepted: true };
-    });
+    const result = this.ctx.storage.transactionSync((): ReceiveResult =>
+      this.receiveSync(delivery, now),
+    );
     await this.afterWrite(now);
     return result;
+  }
+
+  /** receive のトランザクションの中身 */
+  private receiveSync(delivery: Delivery, now: number): ReceiveResult {
+    if (!this.noteDelivery(delivery, now)) return { duplicate: true, accepted: false };
+    const issue = delivery.issue > 0 ? delivery.issue : (delivery.pull?.issue ?? 0);
+    const moved = delivery.baseMoved === true ? this.planner.baseMoved(now) : 0;
+    if (issue <= 0) return { duplicate: false, accepted: moved > 0 };
+    return this.signalIssue(delivery, issue, now);
+  }
+
+  private signalIssue(delivery: Delivery, issue: number, now: number): ReceiveResult {
+    // 見直しが読まないチェック（Pullfrog の実行そのもの・ほかの App のチェック）の終わりでは、見直さない
+    const pull = delivery.pull;
+    if (pull?.kind === "check" && !readsCheck(pull, namingOf(this.env))) {
+      return { duplicate: false, accepted: false };
+    }
+    // 番に関係のないラベルの付け外し（touch）も、ほかの出来事と同じく見直しの合図にする（まとめで 1 回）
+    const event = delivery.event;
+    if (event?.type === "heartbeat") this.planner.alive(issue, event.run, now);
+    else this.planner.signal(issue, event?.type ?? delivery.pull?.kind ?? "fact", true, now);
+    return { duplicate: false, accepted: true };
+  }
+
+  /** 配送を覚え、事実（PR・人）を台帳に書く。前に受けた配送なら false */
+  private noteDelivery(delivery: Delivery, now: number): boolean {
+    const seen = this.sql.exec(
+      "SELECT 1 FROM deliveries WHERE delivery_id = ?",
+      delivery.deliveryId,
+    );
+    if (seen.toArray().length > 0) return false;
+    this.sql.exec(
+      "INSERT INTO deliveries (delivery_id, received_at) VALUES (?, ?)",
+      delivery.deliveryId,
+      now,
+    );
+    if (delivery.pull) this.pulls.note(delivery.pull, delivery.receivedAt ?? now);
+    if (delivery.event !== null && delivery.people) {
+      this.owners.notePeople(delivery.issue, delivery.people, delivery.event.at);
+    }
+    return true;
   }
 
   /**
@@ -358,17 +388,17 @@ export class Director extends DurableObject<Env> {
   /** `GET /state` の `d1`。数は、聞かれたときだけ数える */
   d1Status(): Promise<D1Status> {
     return promiseOf(() => {
-      const row = this.d1Row();
+      const row = this.d1Health.row();
       const now = this.now();
-      const counts = this.outboxCounts();
-      const written = this.d1Written(now);
-      const rowsPerHour = this.d1RowsPerHour();
+      const counts = this.outbox.counts();
+      const written = this.d1Health.written(now);
+      const rowsPerHour = this.d1Health.rowsPerHour();
       return {
         failing: row?.failing === 1,
         since: row?.since ?? null,
         error: row?.error ?? null,
         ...counts,
-        dead: this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM outbox_dead").one().n,
+        dead: this.outbox.deadCount(),
         writtenThisHour: written.rows,
         rowsPerHour,
         drainEndsAt: d1DrainEndsAt({
@@ -379,7 +409,7 @@ export class Director extends DurableObject<Env> {
           now,
         }),
         outboxLimit: directorThrottleOf(this.env).outboxLimit,
-        dropped: this.dropsOf(usageDay(now)),
+        dropped: this.outbox.dropsOf(usageDay(now)),
       };
     });
   }
@@ -568,48 +598,12 @@ export class Director extends DurableObject<Env> {
    * 足す分が全部 0 なら書かない。負・整数でない値は 0 として扱う（core の axiomDelta）
    */
   axiomCount(delta: Partial<AxiomCounts>): Promise<void> {
-    return promiseOf(() => {
-      const d = axiomDelta(delta);
-      if (Object.values(d).every((v) => v === 0)) return;
-      this.sql.exec(
-        `INSERT INTO axiom_counts (id, enqueued, sent, gave_up, too_large, enqueue_failed)
-         VALUES (1, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET
-           enqueued = enqueued + excluded.enqueued, sent = sent + excluded.sent,
-           gave_up = gave_up + excluded.gave_up, too_large = too_large + excluded.too_large,
-           enqueue_failed = enqueue_failed + excluded.enqueue_failed`,
-        d.enqueued,
-        d.sent,
-        d.gaveUp,
-        d.tooLarge,
-        d.enqueueFailed,
-      );
-    });
+    return promiseOf(() => this.axiom.add(delta));
   }
 
   /** Axiom へ流した数（`GET /state` の axiom の元）。まだ 1 度も足していなければ全部 0 */
   axiomCounts(): Promise<AxiomCounts> {
-    return promiseOf(() => {
-      const row = this.sql
-        .exec<{
-          enqueued: number;
-          sent: number;
-          gave_up: number;
-          too_large: number;
-          enqueue_failed: number;
-        }>(
-          "SELECT enqueued, sent, gave_up, too_large, enqueue_failed FROM axiom_counts WHERE id = 1",
-        )
-        .toArray()[0];
-      if (!row) return { ...ZERO_AXIOM_COUNTS };
-      return {
-        enqueued: row.enqueued,
-        sent: row.sent,
-        gaveUp: row.gave_up,
-        tooLarge: row.too_large,
-        enqueueFailed: row.enqueue_failed,
-      };
-    });
+    return promiseOf(() => this.axiom.counts());
   }
 
   /**
@@ -617,29 +611,12 @@ export class Director extends DurableObject<Env> {
    * 聞いてから PERMISSION_CACHE_MS の間（core の permissionFresh）なら true・false、覚えていない・古ければ null。
    */
   reviewerPermission(login: string): Promise<boolean | null> {
-    return promiseOf(() => {
-      const row = this.sql
-        .exec<{ writer: number; asked_at: number }>(
-          "SELECT writer, asked_at FROM reviewer_permissions WHERE login = ?",
-          login.toLowerCase(),
-        )
-        .toArray()[0];
-      if (!row || !permissionFresh(row.asked_at, this.now())) return null;
-      return row.writer === 1;
-    });
+    return promiseOf(() => this.permissions.get(login, this.now()));
   }
 
   /** GitHub に聞けた書き手の書き込みの権限を覚える（聞いた時刻は指揮の時計） */
   rememberPermission(login: string, writer: boolean): Promise<void> {
-    return promiseOf(() => {
-      this.sql.exec(
-        `INSERT INTO reviewer_permissions (login, writer, asked_at) VALUES (?, ?, ?)
-         ON CONFLICT (login) DO UPDATE SET writer = excluded.writer, asked_at = excluded.asked_at`,
-        login.toLowerCase(),
-        writer ? 1 : 0,
-        this.now(),
-      );
-    });
+    return promiseOf(() => this.permissions.remember(login, writer, this.now()));
   }
 
   /**
@@ -758,128 +735,9 @@ export class Director extends DurableObject<Env> {
     return promiseOf(() => this.fires.fireLimits(this.now()));
   }
 
-  /**
-   * 記録を送り待ちに積む。細かい記録（受け口が D1 に書けなかった記録）は、絞っている間と、送り待ちが上限
-   * （DIRECTOR_OUTBOX_LIMIT）に達しているときは積まずに捨て、日ごとの数を数える。番を変える記録はいつも積む
-   */
+  /** 記録を送り待ちに積む（中身は outbox.ts。テストで差し替える） */
   private enqueue(record: OutboxRecord): void {
-    if (isFineRecord(record.kind)) {
-      const now = this.now();
-      const throttled = isThrottled(this.loadThrottle(), now);
-      const verdict = outboxAdmit(
-        record.kind,
-        throttled ? 0 : this.outboxSpan(),
-        directorThrottleOf(this.env).outboxLimit,
-        throttled,
-      );
-      if (verdict !== "admit") {
-        this.noteDrop(verdict, now);
-        return;
-      }
-    }
-    this.sql.exec("INSERT INTO outbox (record) VALUES (?)", JSON.stringify(record));
-  }
-
-  /**
-   * 送り待ちの行の数の見積もり（番号の幅。主キーの両端の 2 行だけを読む。途中が抜けていれば数より大きい）。
-   * 空なら 0
-   */
-  private outboxSpan(): number {
-    return (
-      this.sql
-        .exec<{ n: number | null }>(
-          "SELECT (SELECT seq FROM outbox ORDER BY seq DESC LIMIT 1) - (SELECT seq FROM outbox ORDER BY seq LIMIT 1) + 1 AS n",
-        )
-        .one().n ?? 0
-    );
-  }
-
-  /** 積まずに捨てた細かい記録を、日ごとに数える（1 行の書き込み）。理由ごとに 1 日 1 回だけログに出す */
-  private noteDrop(reason: "throttled" | "over-limit", now: number): void {
-    const day = usageDay(now);
-    const throttled = reason === "throttled" ? 1 : 0;
-    this.sql.exec(
-      `INSERT INTO outbox_drops (day, over_limit, throttled) VALUES (?, ?, ?)
-       ON CONFLICT (day) DO UPDATE SET over_limit = over_limit + excluded.over_limit,
-         throttled = throttled + excluded.throttled`,
-      day,
-      1 - throttled,
-      throttled,
-    );
-    const key = `${day}:${reason}`;
-    if (this.dropLogged.has(key)) return;
-    this.dropLogged = new Set([key, ...[...this.dropLogged].filter((k) => k.startsWith(day))]);
-    console.warn(
-      reason === "throttled"
-        ? "書く量を絞っているので、D1 に書けなかった記録を溜めずに捨てます（今日の 1 件め）"
-        : "送り待ちが上限に達したので、D1 に書けなかった記録を溜めずに捨てます（今日の 1 件め）",
-      { day, outboxLimit: directorThrottleOf(this.env).outboxLimit },
-    );
-  }
-
-  private dropsOf(day: string): D1Status["dropped"] {
-    const row = this.sql
-      .exec<{ over_limit: number; throttled: number }>(
-        "SELECT over_limit, throttled FROM outbox_drops WHERE day = ?",
-        day,
-      )
-      .toArray()[0];
-    return { day, overLimit: row?.over_limit ?? 0, throttled: row?.throttled ?? 0 };
-  }
-
-  /** 絞りの状態（throttle の表。最初の 1 回だけ読む。数えに入れない本物の SQLite で読み書きする） */
-  private loadThrottle(): ThrottleState | null {
-    if (this.throttle === undefined) {
-      const row = this.ctx.storage.sql
-        .exec<{ day: string; since: number }>("SELECT day, since FROM throttle WHERE id = 1")
-        .toArray()[0];
-      this.throttle = row ? { day: row.day, since: row.since } : null;
-    }
-    return this.throttle;
-  }
-
-  /**
-   * 数えを書く前の関門（SqlMeter.flush から呼ぶ）。written: 今日の書き込みの行（この合図の分を含む）。
-   * 割合がしきい値を超えたら絞りに入り、UTC の日が替わるまで絞る。絞っている間は false（数えを書かない）
-   */
-  private throttleGate(written: number): boolean {
-    const now = this.now();
-    const current = this.loadThrottle();
-    const next = nextThrottle(current, {
-      now,
-      written,
-      writtenLimit: directorUsageLimitsOf(this.env).writtenLimit,
-      throttleRatio: directorThrottleOf(this.env).throttleRatio,
-    });
-    if (next !== current) {
-      try {
-        if (next === null) {
-          this.ctx.storage.sql.exec("DELETE FROM throttle WHERE id = 1");
-          console.log("日が替わったので、書く量の絞りを戻しました", { since: current?.since });
-          // 絞りから戻ったので、すぐのアラームで開いている Issue を読み直す
-          const mark = throttleRecovery(current, next, now);
-          if (mark !== null) {
-            this.catchUp.raise(mark);
-            void this.ctx.storage.setAlarm(now);
-          }
-        } else {
-          this.ctx.storage.sql.exec(
-            "INSERT OR REPLACE INTO throttle (id, day, since) VALUES (1, ?, ?)",
-            next.day,
-            next.since,
-          );
-          console.warn("今日の書き込みがしきい値を超えたので、日が替わるまで書く量を絞ります", {
-            written,
-            writtenLimit: directorUsageLimitsOf(this.env).writtenLimit,
-            throttleRatio: directorThrottleOf(this.env).throttleRatio,
-          });
-        }
-      } catch (error) {
-        console.error("書く量の絞りの印を書けませんでした", error);
-      }
-      this.throttle = next;
-    }
-    return !isThrottled(next, now);
+    this.outbox.enqueue(record);
   }
 
   /** Approve 待ちの Issue（毎時のまとめが読む）。入った古い順 */
@@ -905,17 +763,11 @@ export class Director extends DurableObject<Env> {
     return promiseOf(() => {
       const limits = directorUsageLimitsOf(this.env);
       const today = this.meter.today();
-      const state = this.loadThrottle();
-      const active = isThrottled(state, this.now());
       return {
         ...usageView(today.day, today.rowsRead, today.rowsWritten, limits),
         alertRatio: limits.alertRatio,
         byOp: today.ops,
-        throttle: {
-          active,
-          since: active ? (state?.since ?? null) : null,
-          ratio: directorThrottleOf(this.env).throttleRatio,
-        },
+        throttle: this.throttle.view(this.now()),
       };
     });
   }
@@ -941,268 +793,9 @@ export class Director extends DurableObject<Env> {
     await sendNotices(this.env, notices);
   }
 
-  /** 数えない（送り待ちの量に依らず 1 行だけ読む） */
-  private hasPending(): boolean {
-    return this.sql.exec("SELECT 1 FROM outbox LIMIT 1").toArray().length > 0;
-  }
-
-  /** まだ「すること」を送ったか決めていない記録があるか（索引 outbox_dispatched で 1 行だけ読む） */
-  private hasUndispatched(): boolean {
-    return (
-      this.sql.exec("SELECT 1 FROM outbox WHERE dispatched IS NULL LIMIT 1").toArray().length > 0
-    );
-  }
-
-  /**
-   * 送り待ちの数（`GET /state` と、間隔を置いたログだけで使う）。送り待ちを全部読まない:
-   * OUTBOX_COUNT_CAP 行までは数え、それより多ければ、番号の幅（最後の番号 − 最初の番号 + 1。主キーの両端だけを読む）を使う。
-   * 送り待ちは古い順に消すので、幅は数と同じ（途中が抜けていれば、幅は数より大きい見積もり）。
-   * まだ決めていない数は、索引 outbox_dispatched でその行だけを読む
-   */
-  private outboxCounts(): { pending: number; undispatched: number } {
-    const head = this.sql
-      .exec<{ n: number }>(
-        "SELECT COUNT(*) AS n FROM (SELECT 1 FROM outbox LIMIT ?)",
-        OUTBOX_COUNT_CAP + 1,
-      )
-      .one().n;
-    const pending =
-      head <= OUTBOX_COUNT_CAP
-        ? head
-        : Math.max(
-            head,
-            this.sql
-              .exec<{ n: number }>(
-                "SELECT (SELECT seq FROM outbox ORDER BY seq DESC LIMIT 1) - (SELECT seq FROM outbox ORDER BY seq LIMIT 1) + 1 AS n",
-              )
-              .one().n,
-          );
-    return {
-      pending,
-      undispatched: this.sql
-        .exec<{ n: number }>("SELECT COUNT(*) AS n FROM outbox WHERE dispatched IS NULL")
-        .one().n,
-    };
-  }
-
-  /**
-   * 積んだ記録を送り、D1 に書く。2 段に分ける。
-   * 1. まだ決めていない記録（dispatched が NULL）を 50 行ずつ全部読み、判定した時も今も影でない「すること」を送る口に渡し、
-   *    送ったものに dispatched = 1、ほかに 0 を付ける。D1 より先に、送り待ちの量に依らず送る
-   *    （D1 に書けない間に記録が溜まっても、起動・ラベルの写し・Ready が待たされない）。
-   * 2. 決めた記録を古い順に 50 件ずつ D1 に書き、書けた分だけ消す（影の印は dispatched が 1 でないもの）。
-   *    1 回に書く batch は FLUSH_MAX_BATCHES まで。残りは DRAIN_MS 後のアラームで続ける。
-   *    1 時間（時刻の時間帯）に書く行（文）の数は D1_WRITE_ROWS_PER_HOUR まで。超えるなら書かずに止め、次の時間帯の始まりに
-   *    続ける（D1 が戻った後に、溜めた記録で戻った日の上限を使い切らない）。1 段めは止めない。
-   * 送った「すること」は、D1 に書けなくても送り直さない（送る口に渡せたので）。送る口に渡せなければ例外を投げ、次に送り直す
-   * （受け手が Issue・回・仕事で重複を捨てる。ラベルの写しは何度しても同じ）。
-   * 読むのは、送り待ちの先頭の行と、まだ決めていない行だけ（索引 outbox_dispatched）。送り待ちが溜まっても、
-   * 1 回に読む行の数は増えない。
-   * countFailures: 何度書いても落ちる誤りのとき、先頭の記録の落ちた回数を数える（アラームのときだけ）。
-   */
+  /** 積んだ記録を送り、D1 に書く（中身は outbox.ts。テストで差し替える） */
   private async flush(o: { countFailures?: boolean } = {}): Promise<void> {
-    if (this.flushing) return;
-    this.flushing = true;
-    this.draining = false;
-    this.pacedUntil = null;
-    try {
-      await this.humans.sendPending();
-      for (let batches = 0; ;) {
-        await this.dispatchPending();
-        // dispatched は古い順に付くので、まだ決めていない行は送り待ちの後ろにだけある。先頭から、決めた行だけを取る
-        const head = this.sql
-          .exec<{
-            seq: number;
-            record: string;
-            dispatched: number | null;
-            failures: number | null;
-          }>("SELECT seq, record, dispatched, failures FROM outbox ORDER BY seq LIMIT 50")
-          .toArray();
-        const end = head.findIndex((r) => r.dispatched === null);
-        const decided = end === -1 ? head : head.slice(0, end);
-        if (decided.length === 0) {
-          // 送っている間に積まれた記録があれば、もう 1 周する
-          if (!this.hasUndispatched()) return;
-          continue;
-        }
-        if (batches >= FLUSH_MAX_BATCHES) {
-          this.draining = true;
-          return;
-        }
-        // 1 時間に書く行の上限。この時間帯の残りの枠に収まる分だけ書き、1 つも書けなければ止める
-        const now = this.now();
-        const statements = decided.map((row) => this.rowStatements(row));
-        const pace = d1Take(
-          this.d1Written(now, true).rows,
-          this.d1RowsPerHour(),
-          statements.map((s) => s.length),
-          now,
-        );
-        if (pace.nextAt !== null) {
-          this.pacedUntil = pace.nextAt;
-          return;
-        }
-        const rows = decided.slice(0, pace.take);
-        const batch = statements.slice(0, pace.take).flat();
-        batches++;
-        try {
-          await this.env.DB.batch(batch);
-        } catch (error) {
-          // 一時的でない誤りなら、先頭の記録だけを書いてみて、何度書いても落ちる記録なら別の表へ移す（後ろを止めない）
-          if (
-            o.countFailures === true &&
-            isPermanentD1Error(errorMessage(error)) &&
-            (await this.isolateHead(rows[0]))
-          ) {
-            continue;
-          }
-          this.noteD1(error);
-          throw new D1WriteError(errorMessage(error));
-        }
-        this.noteD1(null);
-        this.ctx.storage.transactionSync(() => {
-          this.noteD1Written(now, batch.length, rows.length);
-          this.sql.exec(
-            "DELETE FROM outbox WHERE seq <= ? AND dispatched IS NOT NULL",
-            rows.at(-1)!.seq,
-          );
-        });
-      }
-    } finally {
-      this.flushing = false;
-    }
-  }
-
-  private rowStatements(row: { record: string; dispatched: number | null }): D1PreparedStatement[] {
-    return recordStatements(
-      this.env.DB,
-      this.repository,
-      JSON.parse(row.record) as OutboxRecord,
-      row.dispatched !== 1,
-    );
-  }
-
-  /** `D1_WRITE_ROWS_PER_HOUR` */
-  private d1RowsPerHour(): number {
-    return d1WriteRowsPerHour(this.env as unknown as D1PaceVars);
-  }
-
-  /**
-   * この時間帯に D1 に書いた行（文）の数と記録の数。prune: 今より前の時間帯の行を消す（flush のときだけ。
-   * `/state` は読むだけ）
-   */
-  private d1Written(now: number, prune = false): { rows: number; records: number } {
-    const hour = hourOf(now);
-    if (prune) this.sql.exec("DELETE FROM d1_writes WHERE hour < ?", hour);
-    return (
-      this.sql
-        .exec<{
-          rows: number;
-          records: number;
-        }>("SELECT rows, records FROM d1_writes WHERE hour = ?", hour)
-        .toArray()[0] ?? { rows: 0, records: 0 }
-    );
-  }
-
-  private noteD1Written(now: number, rows: number, records: number): void {
-    this.sql.exec(
-      `INSERT INTO d1_writes (hour, rows, records) VALUES (?, ?, ?)
-       ON CONFLICT (hour) DO UPDATE SET rows = rows + excluded.rows, records = records + excluded.records`,
-      hourOf(now),
-      rows,
-      records,
-    );
-  }
-
-  /**
-   * 送り待ちの先頭の記録だけを D1 に書く（50 行の batch が、一時的でない誤りで落ちたとき）。
-   * 書けたら消して true（後ろへ進める）。一時的でない誤りで落ちたら回数を数え、D1_DEAD_AFTER 回に達したら outbox_dead へ
-   * 移して true。ほかは false（50 行の batch の誤りとして扱う）
-   */
-  private async isolateHead(row: {
-    seq: number;
-    record: string;
-    dispatched: number | null;
-    failures: number | null;
-  }): Promise<boolean> {
-    let statements: D1PreparedStatement[] = [];
-    try {
-      statements = this.rowStatements(row);
-      if (statements.length > 0) await this.env.DB.batch(statements);
-    } catch (error) {
-      const message = errorMessage(error);
-      if (!isPermanentD1Error(message)) return false;
-      const failures = (row.failures ?? 0) + 1;
-      if (failures < D1_DEAD_AFTER) {
-        this.sql.exec("UPDATE outbox SET failures = ? WHERE seq = ?", failures, row.seq);
-        return false;
-      }
-      this.ctx.storage.transactionSync(() => {
-        this.sql.exec(
-          `INSERT INTO outbox_dead (seq, record, error, moved_at) VALUES (?, ?, ?, ?)
-           ON CONFLICT (seq) DO NOTHING`,
-          row.seq,
-          row.record,
-          message.slice(0, 200),
-          this.now(),
-        );
-        this.sql.exec("DELETE FROM outbox WHERE seq = ?", row.seq);
-      });
-      console.error("何度書いても D1 に書けない記録を、送り待ちから outbox_dead へ移しました", {
-        seq: row.seq,
-        error: message.slice(0, 200),
-      });
-      return true;
-    }
-    this.ctx.storage.transactionSync(() => {
-      this.noteD1Written(this.now(), statements.length, 1);
-      this.sql.exec("DELETE FROM outbox WHERE seq = ?", row.seq);
-    });
-    return true;
-  }
-
-  /**
-   * flush の 1 段め。まだ決めていない記録を DISPATCH_CHUNK 行ずつ読み、その中の「すること」を送り、送ったかの印を付ける
-   * （区切りごとに印を付けるので、キューの sendBatch の上限（100 件）に当たらず、送れた区切りは送り直さない）
-   */
-  private async dispatchPending(): Promise<void> {
-    while (await this.dispatchChunk());
-  }
-
-  /** まだ決めていない記録の 1 区切りを送り、印を付ける。区切りがあれば true */
-  private async dispatchChunk(): Promise<boolean> {
-    const rows = this.sql
-      .exec<{ seq: number; record: string }>(
-        "SELECT seq, record FROM outbox WHERE dispatched IS NULL ORDER BY seq LIMIT ?",
-        DISPATCH_CHUNK,
-      )
-      .toArray();
-    if (rows.length === 0) return false;
-    const live = !isShadow(this.env.DIRECTOR_MODE);
-    const sent: number[] = [];
-    const actions: Action[] = [];
-    for (const row of rows) {
-      const r = JSON.parse(row.record) as OutboxRecord;
-      if (live && r.kind === "action" && r.shadow === false) {
-        actions.push(r.action);
-        sent.push(row.seq);
-      }
-    }
-    if (actions.length > 0) await this.dispatch(actions);
-    for (const seq of sent) this.sql.exec("UPDATE outbox SET dispatched = 1 WHERE seq = ?", seq);
-    this.sql.exec(
-      "UPDATE outbox SET dispatched = 0 WHERE dispatched IS NULL AND seq <= ?",
-      rows.at(-1)!.seq,
-    );
-    return true;
-  }
-
-  private d1Row(): { failing: number; since: number; error: string | null } | undefined {
-    return this.sql
-      .exec<{ failing: number; since: number; error: string | null }>(
-        "SELECT failing, since, error FROM d1_status WHERE id = 1",
-      )
-      .toArray()[0];
+    await this.outbox.flush(o);
   }
 
   /**
@@ -1228,46 +821,8 @@ export class Director extends DurableObject<Env> {
   }
 
   /**
-   * D1 に書けた（error が null）・書けなかったことを覚える（`d1Status`）。状態（書ける ⇔ 書けない）が変わったときだけ書く
-   * （D1 が元気な日に、出来事のたびに書かない）。
-   * 書けないときのログは、書けなくなったときと、D1_LOG_INTERVAL_MS ごとに出す（送り待ちの数を添える）
-   */
-  private noteD1(error: unknown): void {
-    const failing = error !== null;
-    if (this.d1Failing === null) this.d1Failing = this.d1Row()?.failing === 1;
-    const now = this.now();
-    const changed = this.d1Failing !== failing;
-    if (changed) {
-      // 書けない → 書ける、なら、書けなくなった時刻を読んでから書き換える（追いつきの印）
-      const before = failing ? undefined : this.d1Row();
-      this.sql.exec(
-        `INSERT INTO d1_status (id, failing, since, error) VALUES (1, ?, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET
-           failing = excluded.failing, since = excluded.since, error = excluded.error`,
-        failing ? 1 : 0,
-        now,
-        failing ? errorMessage(error).slice(0, 200) : null,
-      );
-      this.d1Failing = failing;
-      const mark =
-        before === undefined
-          ? null
-          : d1Recovery({ failing: before.failing === 1, since: before.since }, failing, now);
-      if (mark !== null) this.catchUp.raise(mark);
-    }
-    if (!failing) {
-      if (changed) console.log("指揮が D1 に書けるようになりました");
-      return;
-    }
-    if (changed || now - this.d1LoggedAt >= D1_LOG_INTERVAL_MS) {
-      this.d1LoggedAt = now;
-      console.error("指揮の記録を D1 に書けませんでした", this.outboxCounts(), error);
-    }
-  }
-
-  /**
    * 積んだ記録を送り、D1 に書く。書けなくても例外を投げない（出来事は受けたことにし、記録は残してアラームで書き直す）。
-   * D1 に書けないときのログは noteD1 が間隔を置いて出す。ほか（送る口に渡せないなど）は、ここで出す
+   * D1 に書けないときのログは d1Health.note が間隔を置いて出す。ほか（送る口に渡せないなど）は、ここで出す
    */
   private async flushSafely(o: { countFailures?: boolean } = {}): Promise<void> {
     try {
@@ -1282,31 +837,24 @@ export class Director extends DurableObject<Env> {
    * 記録が残っているときは RETRY_MS 後より遅くしない。失敗の後は RETRY_MS 後に掛ける（期限が過ぎたままでも詰めて回さない）。
    */
   private async scheduleAlarm(now: number, failed: boolean): Promise<void> {
-    const retry = now + RETRY_MS;
-    // いちばん近い見直しの時刻（期限は plan の「次に見直す時刻」として見直しに積んである）
-    let next = failed ? retry : this.planner.nextDue();
-    // 人待ちの再通知の時刻（影のときも、送らないと決めた記録を残すために鳴らす）
-    const remind = this.humans.nextReminder(now);
-    if (!failed && remind !== null) next = next === null ? remind : Math.min(next, remind);
-    // 1 時間に書く行の上限で止めている間は、送り待ちの書き直しを、次に書ける時刻（次の時間帯の始まり）まで待つ
-    const paced = this.pacedUntil !== null && this.pacedUntil > now ? this.pacedUntil : null;
-    const pending = this.hasPending();
-    if (pending && paced !== null) next = next === null ? paced : Math.min(next, paced);
-    if (
-      (pending && paced === null) ||
-      (!isShadow(this.env.DIRECTOR_MODE) && this.humans.hasUnsent())
-    ) {
-      next = next === null ? retry : Math.min(next, retry);
-    }
-    // flush が上限で止めた（D1 が戻った後の溜まった記録）なら、続きをすぐ書く
-    if (this.draining) next = Math.min(next ?? now + DRAIN_MS, now + DRAIN_MS);
-    // 書けない状態から戻った印があれば、すぐのアラームで読み直す（読み直しが失敗した回は RETRY_MS 後）
-    if (!failed && this.catchUp.mark() !== null) next = now;
+    const next = nextAlarmAt({
+      now,
+      failed,
+      retryMs: RETRY_MS,
+      drainMs: DRAIN_MS,
+      nextDue: failed ? null : this.planner.nextDue(),
+      remind: this.humans.nextReminder(now),
+      pacedUntil: this.outbox.pacedUntil,
+      pending: this.outbox.hasPending(),
+      unsent: () => !isShadow(this.env.DIRECTOR_MODE) && this.humans.hasUnsent(),
+      draining: this.outbox.draining,
+      catchUp: !failed && this.catchUp.mark() !== null,
+    });
     await (next === null ? this.ctx.storage.deleteAlarm() : this.ctx.storage.setAlarm(next));
   }
 
   static {
     // RPC の 1 回の呼び出し・alarm() の 1 回を合図として、終わりに読み書きの行を 1 回だけ書く
-    meterMethods(Director.prototype, (self) => self.meter, ["now", "throttleGate", "loadThrottle"]);
+    meterMethods(Director.prototype, (self) => self.meter, ["now"]);
   }
 }

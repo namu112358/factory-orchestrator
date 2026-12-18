@@ -1,4 +1,6 @@
+import { initD1StatusTable, initD1WritesTable } from "../d1/d1-health.ts";
 import { SQL_USAGE_TABLE, type SqlExec } from "../d1/sql-meter.ts";
+import { initThrottleTable } from "../d1/throttle-gate.ts";
 import { initAccountRestTables } from "../dispatch/account-rest-store.ts";
 import {
   addClaimCommentColumn,
@@ -9,81 +11,20 @@ import { addFireColumns, initFirePortTables, initFiresTable } from "../dispatch/
 import { addLabelColumns, initLabelsTable } from "../dispatch/label-store.ts";
 import { initOwnerTables } from "../dispatch/owner-store.ts";
 import { addPullColumns, initPullTables } from "../github/pull-ledger.ts";
+import { initReviewerPermissionsTable } from "../github/reviewer-permissions.ts";
 import { initCatchUpTables } from "../reconcile/catch-up-store.ts";
 import {
   addHumanEntryCommentColumn,
   addHumanEntryRemindColumns,
   initHumanEntriesTable,
 } from "../slack/human-entries.ts";
+import { initAxiomCountsTable } from "../telemetry/axiom-counts.ts";
+import { addOutboxColumns, initOutboxSideTables, initOutboxTable } from "./outbox.ts";
 
 const FIRST_TABLES = `
       CREATE TABLE IF NOT EXISTS deliveries (
         delivery_id TEXT PRIMARY KEY,
         received_at INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS outbox (
-        seq INTEGER PRIMARY KEY AUTOINCREMENT,
-        record TEXT NOT NULL
-      );
-    `;
-
-// 変更を求めるレビューの書き手について、GitHub に聞いた書き込みの権限。login は小文字。
-// writer: 書き込みの権限があるか（1・0）・asked_at: 聞いた時刻（指揮の時計）。PERMISSION_CACHE_MS の間は聞き直さない。
-// 聞けなかった（上限・誤り）ことは覚えない（次のレビューで聞き直す）
-const PERMISSION_TABLES = `
-      CREATE TABLE IF NOT EXISTS reviewer_permissions (
-        login TEXT PRIMARY KEY,
-        writer INTEGER NOT NULL,
-        asked_at INTEGER NOT NULL
-      );
-    `;
-
-const LATE_TABLES = `
-      -- 指揮が D1 に書けているか（Issue #249。1 行だけ）。状態（書ける ⇔ 書けない）が変わったときだけ書く。
-      -- failing: 1 なら書けない・since: その状態になった時刻・error: 書けなくなったときの誤り
-      CREATE TABLE IF NOT EXISTS d1_status (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        failing INTEGER NOT NULL,
-        since INTEGER NOT NULL,
-        error TEXT
-      );
-      -- 書く量を絞っている印（Issue #321。1 行だけ）。day: 絞りに入った UTC の日付・since: 入った時刻。日が替われば消す
-      CREATE TABLE IF NOT EXISTS throttle (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        day TEXT NOT NULL,
-        since INTEGER NOT NULL
-      );
-    `;
-
-const AFTER_CATCH_UP_TABLES = `
-      -- 溜め置きに積まずに捨てた細かい記録の数（Issue #321。UTC の日ごと）。over_limit: 上限に達していた・throttled: 絞っていた
-      CREATE TABLE IF NOT EXISTS outbox_drops (
-        day TEXT PRIMARY KEY,
-        over_limit INTEGER NOT NULL DEFAULT 0,
-        throttled INTEGER NOT NULL DEFAULT 0
-      ) WITHOUT ROWID;
-      -- 送り待ちの先頭で、一時的でない誤りで D1_DEAD_AFTER 回続けて落ちた記録（Issue #249。後ろを止めないよう、ここへ移す）
-      CREATE TABLE IF NOT EXISTS outbox_dead (
-        seq INTEGER PRIMARY KEY,
-        record TEXT NOT NULL,
-        error TEXT,
-        moved_at INTEGER NOT NULL
-      );
-      -- 時間帯（時刻の時間帯）ごとに D1 に書いた行（文）の数と記録の数（Issue #284。書き戻しのペース。今より前の時間帯は消す）
-      CREATE TABLE IF NOT EXISTS d1_writes (
-        hour INTEGER PRIMARY KEY,
-        rows INTEGER NOT NULL,
-        records INTEGER NOT NULL DEFAULT 0
-      );
-      -- Axiom へ流した数（Issue #320。1 行だけ。docs/runbooks/axiom.md）。列の意味は src/telemetry/core/axiom.ts の AxiomCounts
-      -- （列の名前はキューを通していた頃のまま）。D1 に書かず、ここに持つ（D1 の書き込みを増やさない）
-      CREATE TABLE IF NOT EXISTS axiom_counts (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        enqueued INTEGER NOT NULL DEFAULT 0,
-        sent INTEGER NOT NULL DEFAULT 0,
-        gave_up INTEGER NOT NULL DEFAULT 0,
-        too_large INTEGER NOT NULL DEFAULT 0,
-        enqueue_failed INTEGER NOT NULL DEFAULT 0
       );
     `;
 
@@ -92,6 +33,7 @@ export function initDirectorSchema(sql: SqlExec): void {
   // director_meta）は、作らず、読み書きもしない（今ある表は残る。落とすマイグレーションは別にする）
   sql.exec(SQL_USAGE_TABLE);
   sql.exec(FIRST_TABLES);
+  initOutboxTable(sql);
   initFiresTable(sql);
   initClaimsTable(sql);
   initLabelsTable(sql);
@@ -99,12 +41,15 @@ export function initDirectorSchema(sql: SqlExec): void {
   initHumanEntriesTable(sql);
   initAccountRestTables(sql);
   addColumns(sql);
-  sql.exec(PERMISSION_TABLES);
+  initReviewerPermissionsTable(sql);
   initOwnerTables(sql);
   initFirePortTables(sql);
-  sql.exec(LATE_TABLES);
+  initD1StatusTable(sql);
+  initThrottleTable(sql);
   initCatchUpTables(sql);
-  sql.exec(AFTER_CATCH_UP_TABLES);
+  initOutboxSideTables(sql);
+  initD1WritesTable(sql);
+  initAxiomCountsTable(sql);
 }
 
 // 前からある指揮の表に、列を足す（行は壊さない）
@@ -116,13 +61,7 @@ function addColumns(sql: SqlExec): void {
   addClaimCommentColumn(add);
   addHumanEntryCommentColumn(add);
   addLabelColumns(add);
-  // outbox.dispatched: 「すること」を送ったか（1: 送った・0: 送らない記録・NULL: まだ決めていない。前からある行は NULL）。
-  // 送るのを D1 に書くのより先に、送り待ちの量に依らず済ませる（flush）
-  addColumn(sql, "outbox", "dispatched", "INTEGER");
-  // outbox.failures: 送り待ちの先頭で、一時的でない誤りで D1 に書けなかった回数
-  addColumn(sql, "outbox", "failures", "INTEGER");
-  // まだ決めていない記録を、送り待ちの量に依らず引く（D1 に書けない間は送り待ちが溜まる）
-  sql.exec("CREATE INDEX IF NOT EXISTS outbox_dispatched ON outbox (dispatched, seq)");
+  addOutboxColumns(sql, add);
   addPullColumns(add);
 }
 
