@@ -32,7 +32,7 @@ const SMALL = {
  * refined で終えると、係が着手の合図を写して同じ見直しで実装を起動するので、起動の回数を数えるこの試験では使わない
  */
 async function refined(f: Factory, issue: number): Promise<void> {
-  await label(f, issue, ["refine"]);
+  await label(f, issue, ["next:refine"]);
   await f.settle();
   const claim = await f.claim(issue, 1, `session-${issue}`);
   expect(claim).toMatchObject({ claimed: true, job: "refine" });
@@ -53,7 +53,7 @@ describe("起動の回数を数えて絞る", () => {
     expect(f.fire.fired).toBe(3);
 
     // 残り 3: リファインメントは起動せず待つ（人待ちにしない）
-    await label(f, 23804, ["refine"]);
+    await label(f, 23804, ["next:refine"]);
     await f.settle();
     expect(await f.planOf(23804)).toMatchObject({ turn: "waiting", job: "refine", wait: null });
     expect(fires(f, 23804)).toHaveLength(0);
@@ -156,8 +156,8 @@ describe("起動の回数を数えて絞る", () => {
         );
       }
     });
-    f.github.labels.set(23821, new Set(["refine"]));
-    // dev-a が refine を付けた（回の持ち主は dev-a。その人の口の並びで起動する）
+    f.github.labels.set(23821, new Set(["next:refine"]));
+    // dev-a が next:refine を付けた（回の持ち主は dev-a。その人の口の並びで起動する）
     await f.webhook({
       event: "issues",
       payload: {
@@ -165,10 +165,10 @@ describe("起動の回数を数えて絞る", () => {
         issue: {
           number: 23821,
           updated_at: new Date(f.now).toISOString(),
-          labels: [{ name: "refine" }],
+          labels: [{ name: "next:refine" }],
           user: { login: "dev-a" },
         },
-        label: { name: "refine" },
+        label: { name: "next:refine" },
         sender: { login: "dev-a" },
       },
     });

@@ -450,15 +450,15 @@ describe("閉じた PR の見分け", () => {
     await f.webhook(pullEvent(issue, 7914, "closed", f.now, { state: "closed" }));
     await f.settle();
     expect(await f.planOf(issue)).toMatchObject({ phase: "review-wait" });
-    expect(f.github.labelsOf(issue)).not.toContain("needs:help");
+    expect(f.github.labelsOf(issue)).not.toContain("state:needs-help");
 
-    // 今の PR が閉じた → 人待ち（needs:help を書く）
+    // 今の PR が閉じた → 人待ち（state:needs-help を書く）
     await f.advance(MIN);
     closePr(f, 7915);
     await f.webhook(pullEvent(issue, 7915, "closed", f.now, { sha: SHA2, state: "closed" }));
     await f.settle();
     expect(await f.planOf(issue)).toMatchObject({ phase: "human-wait", wait: "pr-closed" });
-    expect(f.github.labelsOf(issue)).toContain("needs:help");
+    expect(f.github.labelsOf(issue)).toContain("state:needs-help");
     expect(
       await rows(
         "SELECT from_turn, to_turn, reason FROM turn_transitions WHERE issue = ? AND to_turn = 'human'",
@@ -608,7 +608,7 @@ describe("D1 への書き込みが失敗しても", () => {
         const action = {
           type: "label",
           issue: 7950 + n,
-          add: ["status:ready"],
+          add: ["next:implement"],
           remove: [],
           seq: 1,
         };

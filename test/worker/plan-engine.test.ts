@@ -68,7 +68,7 @@ describe("plan の流れ（端から端まで）", () => {
       claimed: false,
     });
     await f.settle();
-    expect(f.github.labelsOf(9001)).toContain("status:in-progress");
+    expect(f.github.labelsOf(9001)).toContain("state:working");
     expect(await f.planOf(9001)).toMatchObject({ phase: "implementing", run: 1 });
     expect(await owner(f, "session-9001")).toBe("current");
 
@@ -95,7 +95,7 @@ describe("plan の流れ（端から端まで）", () => {
     expect(await f.planOf(9001)).toMatchObject({ phase: "done" });
     expect(
       f.github.labelsOf(9001),
-      "係のラベルと人の入力（status:ready・implement:auto）を外した（Issue #155）",
+      "係のラベルと人の入力（next:implement）を外した（Issue #155）",
     ).toEqual([]);
     expect(f.fire.fired, "起動は 1 回だけ").toBe(1);
 
@@ -161,19 +161,19 @@ describe("PR #134 のレビューで足した場面を plan で流す", () => {
   it("動いている回を人が止めた → 止めたで終え、期限切れにしない。人が解いたら、関門を通る実装の待ち", async () => {
     const f = await Factory.create("live");
     await start(f, 9161);
-    f.github.addLabel(9161, "needs:help");
+    f.github.addLabel(9161, "state:needs-help");
     await poke(f, 9161);
     await f.settle();
     expect(await f.planOf(9161)).toMatchObject({ phase: "human-wait", wait: "human", run: null });
     await f.advance(40 * MIN);
     await f.settle();
     expect(await f.planOf(9161)).toMatchObject({ phase: "human-wait", wait: "human" });
-    f.github.removeLabel(9161, "needs:help");
+    f.github.removeLabel(9161, "state:needs-help");
     await poke(f, 9161);
     await f.settle();
     expect(await f.planOf(9161)).toMatchObject({ turn: "ai", run: 2 });
     expect(f.fire.fired).toBe(2);
-    expect(f.github.labelsOf(9161)).not.toContain("needs:help");
+    expect(f.github.labelsOf(9161)).not.toContain("state:needs-help");
   });
 
   it("PR を作ったと終えたのに見えない → 外の番の期限までレビュー待ち、過ぎたら人待ち（PR が見えない）", async () => {
@@ -185,23 +185,21 @@ describe("PR #134 のレビューで足した場面を plan で流す", () => {
     await f.advance(OUTSIDE_DEADLINE_MS);
     await f.settle();
     expect(await f.planOf(9162)).toMatchObject({ phase: "human-wait", wait: "pr-missing" });
-    expect(f.github.labelsOf(9162)).toContain("needs:help");
+    expect(f.github.labelsOf(9162)).toContain("state:needs-help");
   });
 
-  it("リファインメント: refine → 起動 → refined → status:ready と implement:auto を 1 度だけ書き、実装へ進む（人の番にしない。Issue #353）", async () => {
+  it("リファインメント: next:refine → 起動 → refined → next:implement を 1 度だけ書き、実装へ進む（人の番にしない。Issue #353）", async () => {
     const f = await Factory.create("live");
-    await label(f, 9163, ["refine"]);
+    await label(f, 9163, ["next:refine"]);
     await f.settle();
     const claim = await f.claim(9163, 1, "session-refine");
     expect(claim).toMatchObject({ claimed: true, job: "refine" });
     await f.settle();
-    expect(f.github.labelsOf(9163), "refine を外した").toEqual(["status:in-progress"]);
+    expect(f.github.labelsOf(9163), "next:refine を外した").toEqual(["state:working"]);
     expect(await f.done(9163, 1, "refined", claim.token as string)).toBe(200);
     await f.settle();
-    // 整った（status:ready）と、整えの回が決めた進め方（implement:auto）を書き、同じ見直しで実装を起動する
-    expect(f.github.labelsOf(9163)).toEqual(
-      expect.arrayContaining(["status:ready", "implement:auto"]),
-    );
+    // 整えの回が決めた進め方（next:implement）を書き、同じ見直しで実装を起動する
+    expect(f.github.labelsOf(9163)).toEqual(expect.arrayContaining(["next:implement"]));
     expect(await f.planOf(9163)).toMatchObject({ turn: "ai", run: 2 });
     expect(f.fire.fired).toBe(2);
     // 人待ちに入らず、足りないものも知らせない
@@ -215,16 +213,16 @@ describe("PR #134 のレビューで足した場面を plan で流す", () => {
       ),
     );
     expect(planned).toEqual([]);
-    // 書き終えた後に人が implement:auto を外しても、付け直さない（1 度だけ）
+    // 書き終えた後に人が next:implement を外しても、付け直さない（1 度だけ）
     const writes = labelWrites(f, 9163).length;
-    f.github.removeLabel(9163, "implement:auto");
+    f.github.removeLabel(9163, "next:implement");
     await poke(f, 9163);
     await f.settle();
-    expect(f.github.labelsOf(9163)).not.toContain("implement:auto");
+    expect(f.github.labelsOf(9163)).not.toContain("next:implement");
     expect(
       labelWrites(f, 9163)
         .slice(writes)
-        .some((w) => JSON.stringify(w).includes("implement:auto")),
+        .some((w) => JSON.stringify(w).includes("next:implement")),
     ).toBe(false);
   });
 
@@ -258,12 +256,12 @@ describe("PR #134 のレビューで足した場面を plan で流す", () => {
     expect(await f.planOf(9174)).toMatchObject({ turn: "waiting", slot: "implement" });
     expect(f.fire.fired).toBe(1);
     // 実装の枠が埋まっていても、リファインメントの待ちは起動する
-    await label(f, 9175, ["refine"]);
+    await label(f, 9175, ["next:refine"]);
     await f.settle();
     expect(await f.planOf(9175)).toMatchObject({ turn: "ai", slot: "refine" });
     expect(f.fire.fired).toBe(2);
     // リファインメントの枠も埋まったので、次のリファインメントは待つ
-    await label(f, 9176, ["refine"]);
+    await label(f, 9176, ["next:refine"]);
     await f.settle();
     expect(await f.planOf(9176)).toMatchObject({
       phase: "refine-wait",
@@ -288,9 +286,9 @@ describe("PR #134 のレビューで足した場面を plan で流す", () => {
   it("関門: リファインメントが refined で終わり、同じ見直しで実装に移ったら、リファインメントの待ちを見直して起動する（Issue #204）", async () => {
     const f = await Factory.create("live");
     f.extraVars = { WIP_LIMIT_REFINE_PER_OWNER: "1" };
-    await label(f, 9177, ["refine", ...GO]);
+    await label(f, 9177, ["next:refine", ...GO]);
     await f.settle();
-    await label(f, 9178, ["refine"]);
+    await label(f, 9178, ["next:refine"]);
     await f.settle();
     expect(await f.planOf(9178)).toMatchObject({ turn: "waiting", slot: "refine" });
     const claim = await f.claim(9177, 1, "session-9177");
@@ -309,7 +307,7 @@ describe("壊す試験を plan で流す", () => {
   it("同じ Webhook が 3 回届いても、起動は 1 回", async () => {
     const f = await Factory.create("live");
     f.github.labels.set(9201, new Set(GO));
-    const w = issueLabel(9201, "status:ready", f.now, "labeled", GO);
+    const w = issueLabel(9201, "next:implement", f.now);
     await Promise.all([1, 2, 3].map(() => f.webhook(w, "plan-same")));
     await f.settle();
     expect(f.fire.fired).toBe(1);
@@ -319,7 +317,7 @@ describe("壊す試験を plan で流す", () => {
     const f = await Factory.create("live");
     await start(f, 9202);
     const writes = f.github.writes.length;
-    await f.webhook(issueLabel(9202, "status:ready", f.now - HOUR, "labeled", GO));
+    await f.webhook(issueLabel(9202, "next:implement", f.now - HOUR));
     await f.settle();
     expect(f.github.writes.length).toBe(writes);
     expect(f.fire.fired).toBe(1);
@@ -416,8 +414,8 @@ describe("壊す試験を plan で流す", () => {
     await f.pump();
     await f.advance(MIN);
     await f.settle();
-    expect(f.github.labelsOf(9205)).toContain("needs:answer");
-    f.github.removeLabel(9205, "needs:answer");
+    expect(f.github.labelsOf(9205)).toContain("state:needs-answer");
+    f.github.removeLabel(9205, "state:needs-answer");
     await poke(f, 9205);
     await f.settle();
     expect(await f.planOf(9205)).toMatchObject({ turn: "ai", run: 2 });
@@ -439,13 +437,13 @@ describe("壊す試験を plan で流す", () => {
     expect(f.fire.fired).toBe(1);
   });
 
-  it("起動が失敗し続ける → 起動の失敗で人待ち（needs:help）", async () => {
+  it("起動が失敗し続ける → 起動の失敗で人待ち（state:needs-help）", async () => {
     const f = await Factory.create("live");
     f.fire.mode = "not-found";
     await label(f, 9207, GO);
     await f.settle();
     expect(await f.planOf(9207)).toMatchObject({ phase: "human-wait", wait: "fire-failed" });
-    expect(f.github.labelsOf(9207)).toContain("needs:help");
+    expect(f.github.labelsOf(9207)).toContain("state:needs-help");
     expect(await rows("SELECT end_kind FROM runs WHERE issue = 9207")).toEqual([
       { end_kind: "fire-failed" },
     ]);
@@ -601,7 +599,7 @@ describe("本物で見つかった小さな残り（Issue #155）を plan で流
       issue,
     );
 
-  it("1: マージの後に status:ready を外し終えた後で、人が付け直した status:ready は外さず、新しいまとまりとして起動する", async () => {
+  it("1: マージの後に next:implement を外し終えた後で、人が付け直した next:implement は外さず、新しいまとまりとして起動する", async () => {
     const f = await Factory.create("live");
     await approvable(f, 9601);
     const pull = pullOf(f, 9601);
@@ -610,19 +608,21 @@ describe("本物で見つかった小さな残り（Issue #155）を plan で流
       pull.mergedAt = new Date().toISOString();
     }
     await poke(f, 9601);
-    // 見直し（人待ち pr-merged。status:ready と status:in-progress を外す）→ ラベルの写しを書き終える、まで流す
+    // 見直し（人待ち pr-merged。next:implement と state:working を外す）→ ラベルの写しを書き終える、まで流す
     await f.settle();
     expect(await f.planOf(9601)).toMatchObject({ phase: "human-wait", wait: "pr-merged" });
-    // 人が needs:help を外した → 見直し（解いて、まとまりを閉じる）まで流す
-    await label(f, 9601, ["implement:auto"]);
+    // 人が state:needs-help を外した → 見直し（解いて、まとまりを閉じる）まで流す
+    await label(f, 9601, []);
     await f.advance(PLAN_COALESCE_MS);
     await f.pump();
-    expect(f.github.labelsOf(9601)).toEqual(["implement:auto"]);
+    expect(f.github.labelsOf(9601)).toEqual([]);
     expect(await f.planOf(9601)).toMatchObject({ phase: "human-driven" });
-    // 解いてまとまりを閉じた後に、人が status:ready を付け直した
+    // 解いてまとまりを閉じた後に、人が next:implement を付け直した
     await label(f, 9601, GO);
     await f.settle();
-    expect(f.github.labelsOf(9601), "付け直した status:ready を外さない").toContain("status:ready");
+    expect(f.github.labelsOf(9601), "付け直した next:implement を外さない").toContain(
+      "next:implement",
+    );
     expect(await f.planOf(9601)).toMatchObject({ turn: "ai", run: 2, job: "implement" });
     expect(f.fire.fired).toBe(2);
   });
@@ -658,7 +658,7 @@ describe("本物で見つかった小さな残り（Issue #155）を plan で流
     expect(await f.planOf(9602)).toMatchObject({ phase: "approve-wait" });
   });
 
-  it("3: 係の回の後に Issue を閉じた → implement:auto も外す。開き直しても、合図を付け直すまで起動しない", async () => {
+  it("3: 係の回の後に Issue を閉じた → next:implement も外す。開き直しても、合図を付け直すまで起動しない", async () => {
     const f = await Factory.create("live");
     await implemented(f, 9603);
     f.github.close(9603);

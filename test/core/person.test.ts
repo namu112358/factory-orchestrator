@@ -46,26 +46,26 @@ const people = (o: Partial<People> = {}): People => ({
 });
 
 describe("peopleOf（Issue の出来事の人）", () => {
-  it("implement:auto・refine を付けた出来事は、札を付けたもの", () => {
-    for (const label of ["implement:auto", "refine"]) {
+  it("next:implement・next:refine を付けた出来事は、札を付けたもの", () => {
+    for (const label of ["next:implement", "next:refine"]) {
       const p = peopleOf("issues", issuePayload("labeled", { label, author: "dev-c" }));
       assert.deepEqual(p, { sender: "dev-a", assignee: null, author: "dev-c", mark: true }, label);
     }
   });
 
-  it("ほかのラベル（status:ready など）を付けた・外した出来事は、札ではない", () => {
+  it("ほかのラベル（next:human など）を付けた出来事と、札を外した出来事は、札ではない", () => {
+    assert.equal(peopleOf("issues", issuePayload("labeled", { label: "next:human" }))?.mark, false);
     assert.equal(
-      peopleOf("issues", issuePayload("labeled", { label: "status:ready" }))?.mark,
-      false,
-    );
-    assert.equal(
-      peopleOf("issues", issuePayload("unlabeled", { label: "implement:auto" }))?.mark,
+      peopleOf("issues", issuePayload("unlabeled", { label: "next:implement" }))?.mark,
       false,
     );
   });
 
   it("札を付けて開いた出来事は、札を付けたもの", () => {
-    const p = peopleOf("issues", issuePayload("opened", { labels: ["refine"], sender: "dev-b" }));
+    const p = peopleOf(
+      "issues",
+      issuePayload("opened", { labels: ["next:refine"], sender: "dev-b" }),
+    );
     assert.equal(p?.mark, true);
     assert.equal(p?.sender, "dev-b");
   });
@@ -74,7 +74,7 @@ describe("peopleOf（Issue の出来事の人）", () => {
     const p = peopleOf(
       "issues",
       issuePayload("labeled", {
-        label: "implement:auto",
+        label: "next:implement",
         sender: "helper[bot]",
         assignees: ["dev-d", "dev-e"],
         author: "-bad-",

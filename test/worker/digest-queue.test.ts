@@ -17,7 +17,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const GO = ["status:ready", "implement:auto"];
+const GO = ["next:implement"];
 
 function capture(f: Factory) {
   const sent: unknown[] = [];
@@ -33,7 +33,7 @@ function capture(f: Factory) {
 /** 枠が空いていれば関門が AI の番にする */
 async function planReady(f: Factory, issue: number): Promise<void> {
   f.github.labels.set(issue, new Set(GO));
-  await f.webhook(issueLabel(issue, "status:ready", f.now, "labeled", f.github.labelsOf(issue)));
+  await f.webhook(issueLabel(issue, "next:implement", f.now, "labeled", f.github.labelsOf(issue)));
   await f.settle();
 }
 

@@ -89,8 +89,7 @@ export const issueLabel = (
   label: string,
   at: number,
   action: "labeled" | "unlabeled" = "labeled",
-  // 既定は、人が先に付けた implement:auto
-  others: string[] = ["implement:auto"],
+  others: string[] = [],
 ) => ({
   event: "issues",
   payload: {

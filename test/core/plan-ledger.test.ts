@@ -34,7 +34,7 @@ const observed = (o: Partial<Observed> = {}): Observed => ({
   issue: ISSUE,
   open: true,
   closedAt: null,
-  labels: [LABELS.ready, LABELS.auto],
+  labels: [LABELS.implement],
   assignees: [],
   status: null,
   fields: {},
@@ -104,7 +104,7 @@ describe("applyPlan（plan の台帳に書くことを、そのまま当てる�
       emptyLedger(ISSUE),
       [
         { type: "wait", issue: ISSUE, reason: "missing", labelWritten: true, run: 1, sha: null },
-        { type: "tell", issue: ISSUE, missing: ["status:ready"] },
+        { type: "tell", issue: ISSUE, missing: ["next:implement"] },
       ],
       T0,
     );
@@ -152,7 +152,7 @@ describe("applyPlan（plan の台帳に書くことを、そのまま当てる�
     const next = applyPlan(
       l,
       [
-        { type: "labels", issue: ISSUE, add: [LABELS.inProgress], remove: [] },
+        { type: "labels", issue: ISSUE, add: [LABELS.working], remove: [] },
         { type: "ready", issue: ISSUE, pr: 1, sha: "a" },
       ],
       T0,

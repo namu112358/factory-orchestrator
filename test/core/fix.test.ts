@@ -1,6 +1,6 @@
 /**
  * 直す仕事: 外の番で Pullfrog の合否か CI が失敗 → 直し（fix）の回 → fixed → 外の番 → 通ったらマージ待ち → merged で終わり。
- * あわせて、指揮が写した status:* の出来事・refine の付け直しを確かめる。
+ * あわせて、指揮が写したラベルの出来事・next:refine の付け直しを確かめる。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -247,20 +247,20 @@ describe("GitHub の出来事の読み方（Pullfrog の合否・CI）", () => {
 });
 
 describe("送り手（sender）では、出来事を捨てない（#70。#53 の宿題 1 の見分けを替えた）", () => {
-  // implement:auto は人が付けたもの（着手の合図は status:ready と implement:auto がそろうこと）
+  // next:implement は人が付けたもの（着手の合図）
   const labeled = (label: string, login: string, action = "labeled") => ({
     action,
     issue: {
       number: 7,
       updated_at: new Date(T).toISOString(),
-      labels: [{ name: label }, { name: "implement:auto" }],
+      labels: [...new Set([label, LABELS.implement])].map((name) => ({ name })),
     },
     label: { name: label },
     sender: { login },
   });
 
   it("同じラベルの出来事は、送り手がだれでも同じ番の出来事になる（人も係も同じアカウントで動く）", () => {
-    for (const label of ["status:ready", "needs:answer", LABELS.refine]) {
+    for (const label of ["state:needs-answer", LABELS.refine]) {
       for (const action of ["labeled", "unlabeled"]) {
         const byHuman = toTurnEvent("issues", labeled(label, "someone", action), T);
         for (const login of ["shared-account", "Shared-Account", "factory-writer"]) {
@@ -272,7 +272,7 @@ describe("送り手（sender）では、出来事を捨てない（#70。#53 の
         }
       }
     }
-    assert.deepEqual(toTurnEvent("issues", labeled("status:ready", "shared-account"), T), {
+    assert.deepEqual(toTurnEvent("issues", labeled(LABELS.implement, "shared-account"), T), {
       issue: 7,
       event: { type: "ready", at: T },
     });

@@ -31,16 +31,16 @@ import {
 } from "./support/plan-fixtures.ts";
 
 describe("止める指摘の場面（レビューで見つかったもの）", () => {
-  it("指摘 1: リファインメントが問いで止まった後に人が答えた → リファインメントの待ちに戻る（実装しない・status:ready を付けない）", () => {
+  it("指摘 1: リファインメントが問いで止まった後に人が答えた → リファインメントの待ちに戻る（実装しない・next:implement を付けない）", () => {
     const blocked = run({ run: 1, job: "refine", end: "blocked", endedAt: T0 + HOUR });
     const l = ledger([blocked], [waitRow({ reason: "answer", since: T0 + HOUR, run: 1 })]);
-    const p = plan(l, observed({ labels: [LABELS.auto] }), T0 + 2 * HOUR);
+    const p = plan(l, observed({ labels: [] }), T0 + 2 * HOUR);
     assert.equal(p.phase, "refine-wait");
     assert.deepEqual(
       fires(p).map((a) => a.job),
       ["refine"],
     );
-    assert.ok(!p.actions.some((a) => a.type === "labels" && a.add.includes(LABELS.ready)));
+    assert.ok(!p.actions.some((a) => a.type === "labels" && a.add.includes(LABELS.implement)));
   });
 
   it("指摘 2: マージしていない PR の Issue を閉じて開き直した → 合図が無いので起動しない", () => {
@@ -52,7 +52,7 @@ describe("止める指摘の場面（レビューで見つかったもの）", (
     );
     const reopened = plan(
       closing.ledger,
-      { ...closing.observed, open: true, labels: [LABELS.auto] },
+      { ...closing.observed, open: true, labels: [] },
       T0 + 4 * HOUR,
     );
     assert.equal(reopened.phase, "human-driven");
@@ -214,8 +214,8 @@ describe("止める指摘の場面（レビューで見つかったもの）", (
 
 describe("親のレビューの止める指摘・止めない指摘（cebd40f の後）", () => {
   for (const [name, stopLabels] of [
-    ["needs:help", [LABELS.help]],
-    ["implement:interactive", [LABELS.interactive]],
+    ["state:needs-help", [LABELS.help]],
+    ["next:human", [LABELS.human]],
   ] as const) {
     it(`止める 1: 動いている回を人が止めた（${name}）→ 「止めた」で終える。期限切れに数えず、人が解いたら合図と関門で決める`, () => {
       // 前に期限切れの回が 1 つある
@@ -240,7 +240,7 @@ describe("親のレビューの止める指摘・止めない指摘（cebd40f �
       assert.deepEqual(stopping.p.actions.slice(-3), [
         { type: "end-run", issue: ISSUE, run: 2, end: "stopped", at: T0 + 5 * MIN },
         { type: "stop-run", issue: ISSUE, run: 2 },
-        { type: "labels", issue: ISSUE, add: [], remove: [LABELS.inProgress] },
+        { type: "labels", issue: ISSUE, add: [], remove: [LABELS.working] },
       ]);
       // 40 分後: 期限切れで終えない
       const later = step(stopping.ledger, stopping.observed, T0 + 45 * MIN);
@@ -380,12 +380,12 @@ describe("親のレビューの止める指摘・止めない指摘（cebd40f �
     assert.ok(types(p).includes("stop-run"));
   });
 
-  it("人が needs:* を外したが status:ready が無い → 人待ちのまま、足りないもの（status:ready）を 1 回知らせる", () => {
+  it("人が state:needs-* を外したが next:implement が無い → 人待ちのまま、足りないもの（next:implement）を 1 回知らせる", () => {
     const blocked = run({ run: 1, job: "implement", end: "blocked", endedAt: T0 + HOUR });
     const l = ledger([blocked], [waitRow({ reason: "answer", since: T0 + HOUR, run: 1 })]);
-    const s = step(l, observed({ labels: [LABELS.auto] }), T0 + 2 * HOUR);
+    const s = step(l, observed({ labels: [] }), T0 + 2 * HOUR);
     assert.equal(s.p.phase, "human-wait");
-    assert.deepEqual(firstOf(s.p, "tell")?.missing, ["status:ready"]);
+    assert.deepEqual(firstOf(s.p, "tell")?.missing, ["next:implement"]);
     assert.deepEqual(plan(s.ledger, s.observed, T0 + 2 * HOUR + 3 * MIN).actions, []);
     const back = plan(s.ledger, { ...s.observed, labels: GO }, T0 + 2 * HOUR + 3 * MIN);
     assert.equal(back.phase, "implement-wait");

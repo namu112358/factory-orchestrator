@@ -30,7 +30,7 @@ const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const ISSUE = 7;
-const WORKING = [LABELS.ready, LABELS.auto, LABELS.inProgress];
+const WORKING = [LABELS.implement, LABELS.working];
 const PASS = { state: "success", completedAt: T0 + HOUR } as const;
 
 const pull = (o: Partial<ObservedPull> = {}): ObservedPull => ({
@@ -168,14 +168,14 @@ describe("係の PR が土台と衝突した", () => {
     const p = plan(ledger(fix), observed({ pull: pull({ conflict: true }) }), NOW + HOUR);
     assert.equal(p.phase, "review-wait");
     assert.deepEqual(fires(p), []);
-    // 動かないまま外の番の期限が過ぎたら、Pullfrog の合否はもう通っているので、起こし直さずに人待ち（期限切れ・needs:help）
+    // 動かないまま外の番の期限が過ぎたら、Pullfrog の合否はもう通っているので、起こし直さずに人待ち（期限切れ・state:needs-help）
     const later = plan(ledger(fix), observed({ pull: pull({ conflict: true }) }), NOW + 5 * HOUR);
     assert.equal(later.phase, "human-wait");
     assert.equal(later.wait, "expired");
     assert.deepEqual(fires(later), []);
   });
 
-  it("直しの上限（今の直しの決まりと同じ）を超えたら、人待ち（直しの上限・needs:help）", () => {
+  it("直しの上限（今の直しの決まりと同じ）を超えたら、人待ち（直しの上限・state:needs-help）", () => {
     const fixes = Array.from({ length: MAX_FIXES }, (_, k) =>
       run({
         run: k + 2,
@@ -195,7 +195,7 @@ describe("係の PR が土台と衝突した", () => {
     assert.deepEqual(fires(p), []);
     assert.ok(
       p.actions.some((a) => a.type === "labels" && a.add.includes(LABELS.help)),
-      "needs:help を写す",
+      "state:needs-help を写す",
     );
   });
 
@@ -222,7 +222,7 @@ describe("人が進めている PR では起動しない（今のまま）", () 
   it("係の回が無いのに開いた PR が衝突している → 人が進めている。起動しない・人待ちにしない", () => {
     const p = plan(
       emptyLedger(ISSUE),
-      observed({ labels: [LABELS.ready], pull: pull({ conflict: true }) }),
+      observed({ labels: [LABELS.implement], pull: pull({ conflict: true }) }),
       NOW,
     );
     assert.equal(p.phase, "human-driven");
@@ -230,10 +230,10 @@ describe("人が進めている PR では起動しない（今のまま）", () 
     assert.deepEqual(fires(p), []);
   });
 
-  it("implement:interactive の付いた Issue の PR が衝突している → 人が進めている。起動しない", () => {
+  it("next:human の付いた Issue の PR が衝突している → 人が進めている。起動しない", () => {
     const p = plan(
       ledger(),
-      observed({ labels: [...WORKING, LABELS.interactive], pull: pull({ conflict: true }) }),
+      observed({ labels: [...WORKING, LABELS.human], pull: pull({ conflict: true }) }),
       NOW,
     );
     assert.equal(p.phase, "human-driven");

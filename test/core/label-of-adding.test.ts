@@ -1,5 +1,5 @@
 /**
- * 整えの回の終わりに係が 1 度だけ書くラベル（status:ready と進め方）と、その控えの読み書き
+ * 整えの回の終わりに係が 1 度だけ書くラベル（進め方）と、その控えの読み書き
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -14,12 +14,12 @@ import {
 import { LABELS } from "../../src/flow/core/labels.ts";
 
 describe("refinedLabels: 整えの回の終わり方から、係が 1 度だけ書くラベル", () => {
-  it("refined: status:ready と implement:auto", () => {
-    assert.deepEqual(refinedLabels("refined"), [LABELS.ready, LABELS.auto]);
+  it("refined: next:implement", () => {
+    assert.deepEqual(refinedLabels("refined"), [LABELS.implement]);
   });
 
-  it("refined-interactive: status:ready と implement:interactive", () => {
-    assert.deepEqual(refinedLabels("refined-interactive"), [LABELS.ready, LABELS.interactive]);
+  it("refined-interactive: next:human", () => {
+    assert.deepEqual(refinedLabels("refined-interactive"), [LABELS.human]);
   });
 
   it("ほかの終わり方は書かない", () => {
@@ -31,12 +31,14 @@ describe("refinedLabels: 整えの回の終わり方から、係が 1 度だけ�
 
 describe("控え（plan_issues.mode_add）の読み書き", () => {
   it("書いた形をそのまま読める", () => {
-    const labels = [LABELS.ready, LABELS.auto];
+    const labels = [LABELS.implement];
     assert.deepEqual(parseAdding(encodeAdding(labels)), labels);
   });
 
-  it("前の版が書いた 1 つだけの値（implement:auto）も読める", () => {
-    assert.deepEqual(parseAdding(LABELS.auto), [LABELS.auto]);
+  it("前の名前の控え（implement:auto・implement:interactive）は新しい名前で読み、status:ready は捨てる", () => {
+    assert.deepEqual(parseAdding("status:ready,implement:auto"), [LABELS.implement]);
+    assert.deepEqual(parseAdding("status:ready,implement:interactive"), [LABELS.human]);
+    assert.deepEqual(parseAdding("status:ready"), []);
   });
 
   it("空・null は書くものなし。書くものが無ければ null で書く", () => {
@@ -47,18 +49,20 @@ describe("控え（plan_issues.mode_add）の読み書き", () => {
 
   it("書けるラベルでない名前と、重なりは捨てる", () => {
     assert.deepEqual(
-      parseAdding(`${LABELS.ready}, needs:help,${LABELS.ready},refine,${LABELS.interactive}`),
-      [LABELS.ready, LABELS.interactive],
+      parseAdding(
+        `${LABELS.help},${LABELS.human}, ${LABELS.human},${LABELS.refine},${LABELS.working}`,
+      ),
+      [LABELS.human],
     );
   });
 });
 
 describe("addingLeft・addingNow: まだ書くもの", () => {
-  const adding = [LABELS.ready, LABELS.auto];
+  const adding = [LABELS.implement];
 
   it("今の姿にあるもの・書き終えたものを除く", () => {
-    assert.deepEqual(addingLeft(adding, [LABELS.auto, "bug"]), [LABELS.ready]);
-    assert.deepEqual(addingLeft(adding, [LABELS.ready, LABELS.auto]), []);
+    assert.deepEqual(addingLeft(adding, ["bug"]), adding);
+    assert.deepEqual(addingLeft(adding, [LABELS.implement]), []);
   });
 
   it("Issue が閉じた（done）なら書かない", () => {
@@ -66,7 +70,7 @@ describe("addingLeft・addingNow: まだ書くもの", () => {
   });
 
   it("ほかの状態は、今の姿に無いものを書く", () => {
-    assert.deepEqual(addingNow("implement-wait", adding, [LABELS.auto]), [LABELS.ready]);
+    assert.deepEqual(addingNow("implement-wait", adding, [LABELS.implement]), []);
     assert.deepEqual(addingNow("human-driven", adding, []), adding);
   });
 });

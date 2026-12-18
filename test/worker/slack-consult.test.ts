@@ -35,7 +35,7 @@ beforeEach(async () => {
 
 /** 偽の GitHub に Issue の担当者を読む口を足し、Slack の答えの URL への知らせと、外へ出た要求の全部を残す */
 class World {
-  github = new FakeGithub({ 7: ["needs:answer", "status:in-progress"] });
+  github = new FakeGithub({ 7: ["state:needs-answer", "state:working"] });
   replies: { response_type?: string; text: string }[] = [];
   calls: { method: string; url: string }[] = [];
 

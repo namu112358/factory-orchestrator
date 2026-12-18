@@ -99,9 +99,9 @@ async function toHelpWait(f: Factory, issue: number) {
   });
 }
 
-/** 人が needs:help を外して、人待ちから出す（チェックは取り消されたままなので、レビュー待ちに戻る） */
+/** 人が state:needs-help を外して、人待ちから出す（チェックは取り消されたままなので、レビュー待ちに戻る） */
 async function leaveHelpWait(f: Factory, issue: number) {
-  f.github.removeLabel(issue, "needs:help");
+  f.github.removeLabel(issue, "state:needs-help");
   await poke(f, issue);
   await f.settle();
   expect(await f.planOf(issue)).toMatchObject({ phase: "review-wait", wait: null });
@@ -239,7 +239,7 @@ describe("人の番に入ったときの DM", () => {
       { kind: "dm", id: expect.any(String), issue: 101, reason: "help", pr: null },
     ]);
     // 人待ちとラベルの写しは、知らせと別に進む
-    expect(f.github.labelsOf(101)).toContain("needs:help");
+    expect(f.github.labelsOf(101)).toContain("state:needs-help");
 
     const fake = new FakeSlack();
     fake.issue(101, { assignees: ["Alice"] });
@@ -287,7 +287,7 @@ describe("人の番に入ったときの DM", () => {
     await implemented(f, 102);
     checks(f, SHA(102), "cancelled", "pending");
     // 合図の同じ配送が 2 回届く。続けて見直しをもう 1 回流しても、知らせは 1 つ
-    const signal = issueLabel(102, "status:ready", f.now, "labeled", f.github.labelsOf(102));
+    const signal = issueLabel(102, "next:implement", f.now, "labeled", f.github.labelsOf(102));
     expect((await f.webhook(signal, "same-102")).status).toBe(200);
     expect((await f.webhook(signal, "same-102")).status).toBe(200);
     await f.settle();
@@ -338,10 +338,10 @@ describe("人の番に入ったときの DM", () => {
     ]);
   });
 
-  it("人が needs:answer を付けて人待ちにしたときは知らせない", async () => {
+  it("人が state:needs-answer を付けて人待ちにしたときは知らせない", async () => {
     const { f, box } = await director();
     await start(f, 115);
-    f.github.addLabel(115, "needs:answer");
+    f.github.addLabel(115, "state:needs-answer");
     await poke(f, 115);
     await f.settle();
     expect(await f.planOf(115)).toMatchObject({ phase: "human-wait", wait: "human" });
@@ -373,10 +373,10 @@ describe("人の番に入ったときの DM", () => {
     expect(fake.posts).toEqual([]);
   });
 
-  it("人が自分で人待ちに移したとき（レビュー待ちに needs:help を付けた）は知らせない", async () => {
+  it("人が自分で人待ちに移したとき（レビュー待ちに state:needs-help を付けた）は知らせない", async () => {
     const { f, box } = await director();
     await implemented(f, 104);
-    f.github.addLabel(104, "needs:help");
+    f.github.addLabel(104, "state:needs-help");
     await poke(f, 104);
     await f.settle();
     expect(await f.planOf(104)).toMatchObject({ phase: "human-wait", wait: "human" });
@@ -479,7 +479,7 @@ describe("人の番に入ったときの DM", () => {
     box.failNotify = true;
     await toHelpWait(f, 111);
     expect(fires(f, 111)).toHaveLength(1);
-    expect(f.github.labelsOf(111)).toContain("needs:help");
+    expect(f.github.labelsOf(111)).toContain("state:needs-help");
     expect(box.notices).toEqual([]);
     // ほかの Issue は、知らせが渡せない間も起動する
     await label(f, 112, GO);
@@ -719,8 +719,8 @@ describe("人待ちの再通知（Issue #197）", () => {
     const { f, box } = await director();
     await toHelpWait(f, 156);
     await f.advance(HOUR);
-    // 人が needs:help を外し、チェックも通って、係が先へ進める
-    f.github.removeLabel(156, "needs:help");
+    // 人が state:needs-help を外し、チェックも通って、係が先へ進める
+    f.github.removeLabel(156, "state:needs-help");
     checks(f, SHA(156), "success", "success");
     await poke(f, 156);
     await f.settle();
@@ -729,10 +729,10 @@ describe("人待ちの再通知（Issue #197）", () => {
     expect(reminders(box.notices)).toEqual([]);
   });
 
-  it("理由の無い人待ち（人が needs:answer を付けた）は再通知しない", async () => {
+  it("理由の無い人待ち（人が state:needs-answer を付けた）は再通知しない", async () => {
     const { f, box } = await director();
     await start(f, 153);
-    f.github.addLabel(153, "needs:answer");
+    f.github.addLabel(153, "state:needs-answer");
     await poke(f, 153);
     await f.settle();
     expect(await f.planOf(153)).toMatchObject({ phase: "human-wait", wait: "human" });

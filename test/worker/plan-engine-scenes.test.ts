@@ -38,20 +38,20 @@ afterEach(() => {
 const owner = (f: Factory, sessionId: string) => f.stub.owner([sessionId]);
 
 describe("場面の表（Issue #133）を plan で流す", () => {
-  it("R1: チェックの取り消しで人待ち → 人が流し直して両方が通った → Approve 待ち。needs:help を外し、Ready を頼む", async () => {
+  it("R1: チェックの取り消しで人待ち → 人が流し直して両方が通った → Approve 待ち。state:needs-help を外し、Ready を頼む", async () => {
     const f = await Factory.create("live");
     await implemented(f, 9101);
     checks(f, SHA(9101), "cancelled", "pending");
     await poke(f, 9101);
     await f.settle();
     expect(await f.planOf(9101)).toMatchObject({ phase: "human-wait", wait: "check-halted" });
-    expect(f.github.labelsOf(9101)).toContain("needs:help");
+    expect(f.github.labelsOf(9101)).toContain("state:needs-help");
 
     checks(f, SHA(9101), "success");
     await poke(f, 9101);
     await f.settle();
     expect(await f.planOf(9101)).toMatchObject({ phase: "approve-wait", wait: null });
-    expect(f.github.labelsOf(9101)).not.toContain("needs:help");
+    expect(f.github.labelsOf(9101)).not.toContain("state:needs-help");
     expect(pullOf(f, 9101)?.draft).toBe(false);
     expect(f.fire.fired).toBe(1);
   });
@@ -62,29 +62,29 @@ describe("場面の表（Issue #133）を plan で流す", () => {
     expect(await f.done(9102, 1, "failed", token)).toBe(200);
     await f.settle();
     expect(await f.planOf(9102)).toMatchObject({ phase: "human-wait", wait: "routine-failed" });
-    expect(f.github.labelsOf(9102)).toContain("needs:help");
+    expect(f.github.labelsOf(9102)).toContain("state:needs-help");
 
     openPull(f, 9102, SHA(2), false);
     checks(f, SHA(2), "success");
     await poke(f, 9102);
     await f.settle();
     expect(await f.planOf(9102)).toMatchObject({ phase: "approve-wait" });
-    expect(f.github.labelsOf(9102)).not.toContain("needs:help");
+    expect(f.github.labelsOf(9102)).not.toContain("state:needs-help");
     expect(f.fire.fired).toBe(1);
   });
 
-  it("R3: PR が通っているのに、人が needs:help を付けて外した → Approve 待ち。起動しない", async () => {
+  it("R3: PR が通っているのに、人が state:needs-help を付けて外した → Approve 待ち。起動しない", async () => {
     const f = await Factory.create("live");
     await approvable(f, 9103);
-    f.github.addLabel(9103, "needs:help");
+    f.github.addLabel(9103, "state:needs-help");
     await poke(f, 9103);
     await f.settle();
     expect(await f.planOf(9103)).toMatchObject({ phase: "human-wait", wait: "human" });
-    f.github.removeLabel(9103, "needs:help");
+    f.github.removeLabel(9103, "state:needs-help");
     await poke(f, 9103);
     await f.settle();
     expect(await f.planOf(9103)).toMatchObject({ phase: "approve-wait" });
-    expect(f.github.labelsOf(9103)).not.toContain("needs:help");
+    expect(f.github.labelsOf(9103)).not.toContain("state:needs-help");
     expect(f.fire.fired).toBe(1);
   });
 
@@ -119,7 +119,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
     await poke(f, 9105);
     await f.settle();
     expect(await f.planOf(9105)).toMatchObject({ phase: "review-wait" });
-    expect(f.github.labelsOf(9105)).not.toContain("needs:help");
+    expect(f.github.labelsOf(9105)).not.toContain("state:needs-help");
     expect(f.fire.fired).toBe(1);
   });
 
@@ -135,7 +135,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
     await poke(f, 9106);
     await f.settle();
     expect(await f.planOf(9106)).toMatchObject({ phase: "done" });
-    expect(f.github.labelsOf(9106)).not.toContain("status:ready");
+    expect(f.github.labelsOf(9106)).not.toContain("next:implement");
 
     await f.advance(MIN);
     f.github.closed.delete(9106);
@@ -145,10 +145,9 @@ describe("場面の表（Issue #133）を plan で流す", () => {
       phase: "human-driven",
     });
     expect(f.fire.fired).toBe(1);
-    // 閉じたときに implement:auto も外したので、人は着手の合図を両方付け直す
+    // 閉じたときに next:implement も外したので、人は着手の合図を付け直す
     expect(f.github.labelsOf(9106)).toEqual([]);
-    f.github.addLabel(9106, "status:ready");
-    f.github.addLabel(9106, "implement:auto");
+    f.github.addLabel(9106, "next:implement");
     await poke(f, 9106);
     await f.settle();
     expect(await f.planOf(9106)).toMatchObject({ turn: "ai", run: 2 });
@@ -157,15 +156,15 @@ describe("場面の表（Issue #133）を plan で流す", () => {
 });
 
 describe("場面の表（Issue #133）を plan で流す", () => {
-  it("R7: needs:answer を外したが implement:auto が無い → 人待ち（足りないもの）。知らせは 1 回", async () => {
+  it("R7: state:needs-answer を外したが next:implement が無い → 人待ち（足りないもの）。知らせは 1 回", async () => {
     const f = await Factory.create("live");
     const token = await start(f, 9107);
     expect(await f.done(9107, 1, "blocked", token)).toBe(200);
     await f.settle();
     expect(await f.planOf(9107)).toMatchObject({ phase: "human-wait", wait: "answer" });
-    expect(f.github.labelsOf(9107)).toContain("needs:answer");
+    expect(f.github.labelsOf(9107)).toContain("state:needs-answer");
 
-    f.github.labels.set(9107, new Set(["status:ready"]));
+    f.github.labels.set(9107, new Set());
     await poke(f, 9107);
     await f.settle();
     expect(await f.planOf(9107)).toMatchObject({ phase: "human-wait", wait: "missing" });
@@ -179,11 +178,11 @@ describe("場面の表（Issue #133）を plan で流す", () => {
     expect(f.fire.fired).toBe(1);
   });
 
-  it("R8: 実装中に人が implement:interactive を付けた → 人が進めている。回を降ろし、失敗が来ても起動しない", async () => {
+  it("R8: 実装中に人が next:human を付けた → 人が進めている。回を降ろし、失敗が来ても起動しない", async () => {
     const f = await Factory.create("live");
     await start(f, 9108);
     expect(await owner(f, "session-9108-1")).toBe("current");
-    f.github.addLabel(9108, "implement:interactive");
+    f.github.addLabel(9108, "next:human");
     await poke(f, 9108);
     await f.settle();
     expect(await f.planOf(9108)).toMatchObject({ phase: "human-driven", run: null });
@@ -199,10 +198,10 @@ describe("場面の表（Issue #133）を plan で流す", () => {
     expect(f.fire.fired).toBe(1);
   });
 
-  it("R8: レビュー待ちに人が needs:help を付けた → 人待ち（人が止めた）。失敗が来ても起動しない", async () => {
+  it("R8: レビュー待ちに人が state:needs-help を付けた → 人待ち（人が止めた）。失敗が来ても起動しない", async () => {
     const f = await Factory.create("live");
     await implemented(f, 9118);
-    f.github.addLabel(9118, "needs:help");
+    f.github.addLabel(9118, "state:needs-help");
     checks(f, SHA(9118), "failure");
     await poke(f, 9118);
     await f.settle();
@@ -220,10 +219,10 @@ describe("場面の表（Issue #133）を plan で流す", () => {
     await poke(f, 9111);
     await f.settle();
     expect(await f.planOf(9111)).toMatchObject({ phase: "human-wait", wait: "ready-failed" });
-    expect(f.github.labelsOf(9111)).toContain("needs:help");
+    expect(f.github.labelsOf(9111)).toContain("state:needs-help");
 
     f.github.graphqlErrors = null;
-    f.github.removeLabel(9111, "needs:help");
+    f.github.removeLabel(9111, "state:needs-help");
     await poke(f, 9111);
     await f.settle();
     expect(await f.planOf(9111)).toMatchObject({ phase: "approve-wait" });
@@ -235,11 +234,11 @@ describe("場面の表（Issue #133）を plan で流す", () => {
     const f = await Factory.create("live");
     await start(f, 9112);
     openPull(f, 9112, SHA(12));
-    f.github.addLabel(9112, "needs:help");
+    f.github.addLabel(9112, "state:needs-help");
     await poke(f, 9112);
     await f.settle();
     expect(await f.planOf(9112)).toMatchObject({ phase: "human-wait", wait: "human" });
-    f.github.removeLabel(9112, "needs:help");
+    f.github.removeLabel(9112, "state:needs-help");
     await poke(f, 9112);
     await f.settle();
     expect(await f.planOf(9112)).toMatchObject({ phase: "review-wait" });
@@ -259,7 +258,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
     await poke(f, 9115);
     await f.settle();
     expect(await f.planOf(9115)).toMatchObject({ phase: "review-wait" });
-    expect(f.github.labelsOf(9115)).not.toContain("needs:help");
+    expect(f.github.labelsOf(9115)).not.toContain("state:needs-help");
   });
 
   it("P1・P2: 出来事の順・古い出来事に関わらず、今の姿で決める。差分が無ければ書かない", async () => {
@@ -344,7 +343,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
     await f.advance(START_DEADLINE_MS);
     await f.settle();
     expect(await f.planOf(9141)).toMatchObject({ phase: "human-wait", wait: "expired" });
-    expect(f.github.labelsOf(9141)).toContain("needs:help");
+    expect(f.github.labelsOf(9141)).toContain("state:needs-help");
     expect(f.fire.fired).toBe(2);
   });
 
@@ -415,71 +414,71 @@ describe("場面の表（Issue #133）を plan で流す", () => {
 });
 
 describe("親のレビュー（PR #137）で足した場面を plan で流す", () => {
-  it("Routine が needs:answer を付けてから /done blocked（同じ見直しにまとまる）: 答え待ち。人が 1 回外せば進む", async () => {
+  it("Routine が state:needs-answer を付けてから /done blocked（同じ見直しにまとまる）: 答え待ち。人が 1 回外せば進む", async () => {
     const f = await Factory.create("live");
     const token = await start(f, 9401);
-    f.github.addLabel(9401, "needs:answer");
+    f.github.addLabel(9401, "state:needs-answer");
     await poke(f, 9401);
     expect(await f.done(9401, 1, "blocked", token)).toBe(200);
     await f.settle();
     expect(await f.planOf(9401)).toMatchObject({ phase: "human-wait", wait: "answer" });
-    f.github.removeLabel(9401, "needs:answer");
+    f.github.removeLabel(9401, "state:needs-answer");
     await poke(f, 9401);
     await f.settle();
     expect(await f.planOf(9401)).toMatchObject({ turn: "ai", run: 2 });
-    expect(f.github.labelsOf(9401)).not.toContain("needs:answer");
+    expect(f.github.labelsOf(9401)).not.toContain("state:needs-answer");
   });
 
-  it("/done blocked が先（係が needs:answer を書いた後に Routine も付けた）: 人が 1 回外せば進む", async () => {
+  it("/done blocked が先（係が state:needs-answer を書いた後に Routine も付けた）: 人が 1 回外せば進む", async () => {
     const f = await Factory.create("live");
     const token = await start(f, 9402);
     expect(await f.done(9402, 1, "blocked", token)).toBe(200);
     await f.settle();
-    expect(f.github.labelsOf(9402)).toContain("needs:answer");
-    f.github.addLabel(9402, "needs:answer");
+    expect(f.github.labelsOf(9402)).toContain("state:needs-answer");
+    f.github.addLabel(9402, "state:needs-answer");
     await poke(f, 9402);
     await f.settle();
-    f.github.removeLabel(9402, "needs:answer");
+    f.github.removeLabel(9402, "state:needs-answer");
     await poke(f, 9402);
     await f.settle();
     expect(await f.planOf(9402)).toMatchObject({ turn: "ai", run: 2 });
   });
 
-  it("Routine が needs:answer を付け、/done の前に見直した: 人が止めたとして回を降ろす。人が 1 回外せば進む", async () => {
+  it("Routine が state:needs-answer を付け、/done の前に見直した: 人が止めたとして回を降ろす。人が 1 回外せば進む", async () => {
     const f = await Factory.create("live");
     const token = await start(f, 9403);
-    f.github.addLabel(9403, "needs:answer");
+    f.github.addLabel(9403, "state:needs-answer");
     await poke(f, 9403);
     await f.settle();
     expect(await f.planOf(9403)).toMatchObject({ phase: "human-wait", wait: "human" });
     expect(await f.done(9403, 1, "blocked", token), "止めた回の終わりは受けない").toBe(409);
-    f.github.removeLabel(9403, "needs:answer");
+    f.github.removeLabel(9403, "state:needs-answer");
     await poke(f, 9403);
     await f.settle();
     expect(await f.planOf(9403)).toMatchObject({ turn: "ai", run: 2 });
   });
 
-  it("係が人待ちを解いて needs:help を外す写しを出した後、流れる前に人も外した: 後で人が付けた needs:help を外さない", async () => {
+  it("係が人待ちを解いて state:needs-help を外す写しを出した後、流れる前に人も外した: 後で人が付けた state:needs-help を外さない", async () => {
     const f = await Factory.create("live");
     await implemented(f, 9404);
     checks(f, SHA(9404), "cancelled", "pending");
     await poke(f, 9404);
     await f.settle();
-    expect(f.github.labelsOf(9404)).toContain("needs:help");
-    // 原因が消えて解く（needs:help を外す写しを積む）。写しが流れる前に、人も外す
+    expect(f.github.labelsOf(9404)).toContain("state:needs-help");
+    // 原因が消えて解く（state:needs-help を外す写しを積む）。写しが流れる前に、人も外す
     checks(f, SHA(9404), "success");
     await poke(f, 9404);
     await f.advance(5_000);
-    f.github.removeLabel(9404, "needs:help");
+    f.github.removeLabel(9404, "state:needs-help");
     await poke(f, 9404);
     await f.settle();
     expect(await f.planOf(9404)).toMatchObject({ phase: "approve-wait" });
-    // 後で人が needs:help を付ける
-    f.github.addLabel(9404, "needs:help");
+    // 後で人が state:needs-help を付ける
+    f.github.addLabel(9404, "state:needs-help");
     await poke(f, 9404);
     await f.settle();
     expect(await f.planOf(9404)).toMatchObject({ phase: "human-wait", wait: "human" });
-    expect(f.github.labelsOf(9404)).toContain("needs:help");
+    expect(f.github.labelsOf(9404)).toContain("state:needs-help");
   });
 
   it("生存の知らせでは GitHub を読まない。読みの上限があっても、ほかの Issue の合図はすぐ見直す", async () => {
@@ -514,11 +513,11 @@ describe("親のレビュー（PR #137）で足した場面を plan で流す", 
     f.syncQueue.splice(0);
     await poke(f, 9407);
     await f.settle();
-    expect(f.github.labelsOf(9407), "まだ送り直さない").not.toContain("needs:answer");
+    expect(f.github.labelsOf(9407), "まだ送り直さない").not.toContain("state:needs-answer");
     await f.advance(10 * MIN);
     await poke(f, 9407);
     await f.settle();
-    expect(f.github.labelsOf(9407)).toContain("needs:answer");
+    expect(f.github.labelsOf(9407)).toContain("state:needs-answer");
   });
 
   it("実装の回が /done の前に PR を開いた: CI が落ちても直しを起動せず、回に任せる。/done の後は PR の事実で決める", async () => {
@@ -559,15 +558,15 @@ describe("親のレビュー（PR #137）で足した場面を plan で流す", 
     await poke(f, 9412);
     await f.advance(5_000);
     expect(await f.planOf(9412)).toMatchObject({ phase: "human-wait", wait: "check-halted" });
-    // needs:help を書く写しが流れる前に、チェックが通った
+    // state:needs-help を書く写しが流れる前に、チェックが通った
     checks(f, SHA(9412), "success");
     await poke(f, 9412);
     await f.advance(5_000);
     expect(await f.planOf(9412)).toMatchObject({ phase: "approve-wait" });
-    // 写しが流れて needs:help が付く → 係の消し残しとして外す
+    // 写しが流れて state:needs-help が付く → 係の消し残しとして外す
     await f.settle();
     expect(await f.planOf(9412)).toMatchObject({ phase: "approve-wait" });
-    expect(f.github.labelsOf(9412)).not.toContain("needs:help");
+    expect(f.github.labelsOf(9412)).not.toContain("state:needs-help");
   });
 
   it("PR を開いて /done の前の実装の回を人が止めた: その回も降ろす（/owner は stale・/done は受けない）", async () => {
@@ -577,7 +576,7 @@ describe("親のレビュー（PR #137）で足した場面を plan で流す", 
     await poke(f, 9413);
     await f.settle();
     expect(await f.planOf(9413)).toMatchObject({ phase: "review-wait" });
-    f.github.addLabel(9413, "needs:help");
+    f.github.addLabel(9413, "state:needs-help");
     await poke(f, 9413);
     await f.settle();
     expect(await f.planOf(9413)).toMatchObject({ phase: "human-wait", wait: "human" });

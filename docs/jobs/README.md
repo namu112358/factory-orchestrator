@@ -16,11 +16,11 @@
 
 ## 整える仕事の流れ（Issue #50）
 
-1. 人が、ラベル `refine` を付けて Issue を作る（後から付けてもよい）。
+1. 人が、ラベル `next:refine` を付けて Issue を作る（後から付けてもよい）。
 2. 指揮は、その Issue を待ちの番にし、次の仕事を `refine` にする。枠は、実装と同じ人ごとの 3 つを分け合う（待ち始めた順に通す。[../routines.md](../design/routines.md)）。
 3. 関門を通ると、指揮が Routine を起動する。`/claim` の答えの `job` は `refine`。
-4. Routine は Issue の本文を整える（[refine.md](refine.md)）。回を取ると、指揮は `refine` を外す（`status:in-progress` だけにする）。決められない点が残れば、質問をコメントして `blocked` で終える。指揮は人の番にし、`needs:answer` を写す。人が答えて `needs:answer` を外すと、整えの待ちに戻す（`refine` は付け直さない。台帳で、整えの回が整い終えていないと分かるため）。
-5. 整え終えたら、AI の実装を勧めるときは `refined` で終える。指揮は `status:ready` と `implement:auto` を写し、待ちの番・次の仕事を `implement` にする。後は今までの流れ（関門 → 実装 → `pr-created`）。仕組みのファイルに触るときなどは、理由と次の手を Issue にコメントで書いてから `refined-interactive` で終える（コメントの雛形は [refine.md](refine.md)。書き忘れに備え、係が決まった文を 1 回書く）。指揮は `status:ready` と `implement:interactive` を写し、人の番にする（起動しない）。線の引き方は [refine.md](refine.md) の「実装の進め方を決める」。
+4. Routine は Issue の本文を整える（[refine.md](refine.md)）。回を取ると、指揮は `next:refine` を外す（`state:working` だけにする）。決められない点が残れば、質問をコメントして `blocked` で終える。指揮は人の番にし、`state:needs-answer` を写す。人が答えて `state:needs-answer` を外すと、整えの待ちに戻す（`next:refine` は付け直さない。台帳で、整えの回が整い終えていないと分かるため）。
+5. 整え終えたら、AI の実装を勧めるときは `refined` で終える。指揮は `next:implement` を写し、待ちの番・次の仕事を `implement` にする。後は今までの流れ（関門 → 実装 → `pr-created`）。仕組みのファイルに触るときなどは、理由と次の手を Issue にコメントで書いてから `refined-interactive` で終える（コメントの雛形は [refine.md](refine.md)。書き忘れに備え、係が決まった文を 1 回書く）。指揮は `next:human` を写し、人の番にする（起動しない）。線の引き方は [refine.md](refine.md) の「実装の進め方を決める」。
 
 回の番号・着手の合言葉・期限・古い回を受け流す決まりは、実装と同じに働きます。整えの期限は、実装と同じ値（着手まで 15 分・取った後は 20 分で、生存の知らせで延びる。#48）です。整えは実装より短く終わる見込みですが、値を分ける根拠がまだ無いので、同じにしています（測ってから変えます）。
 
@@ -29,15 +29,15 @@
 | 場面                                 | 整えの待ち                                                    | 整えの回が起動を待っている（まだ取られていない） | 整えの回を取った後                               |
 | ------------------------------------ | ------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------ |
 | 着手の合図がそろった（整えを飛ばす） | 待ちのまま、次の仕事を `implement` に替える（並びの順は保つ） | その回をやめて、実装の待ちに戻す                 | 何もしない（整えを最後まで進め、終わり方に従う） |
-| `refine` が外れた                    | 人の番に戻す                                                  | 人の番に戻す                                     | 何もしない（同上）                               |
+| `next:refine` が外れた               | 人の番に戻す                                                  | 人の番に戻す                                     | 何もしない（同上）                               |
 | 着手の合図が崩れた                   | 何もしない                                                    | 何もしない                                       | 何もしない                                       |
 
 - やめた回の起動・`/claim`・`/done` は、回の番号が合わないので受け流します。
-- 着手の合図は、`status:ready` と `implement:auto` がそろい、`implement:interactive`・`needs:answer`・`needs:help` が無いことです（`src/flow/core/labels.ts` の `startSignal`）。人が合図を直にそろえた Issue（`refine` が無い）は、実装へ進みます。合図と `refine` が両方あれば、合図が勝ちます（実装へ進む）。
-- 整えが `blocked` で止まった後（人の番）に、質問に答えて先へ進めるには、`needs:answer` を外す（もう一度整える）か、`needs:answer` を外して合図をそろえる（実装へ進む）。
+- 着手の合図は、`next:implement` があり、`next:human`・`state:needs-answer`・`state:needs-help` が無いことです（`src/flow/core/labels.ts` の `startSignal`）。人が合図を直にそろえた Issue（`next:refine` が無い）は、実装へ進みます。合図と `next:refine` が両方あれば、合図が勝ちます（実装へ進む）。
+- 整えが `blocked` で止まった後（人の番）に、質問に答えて先へ進めるには、`state:needs-answer` を外す（もう一度整える）か、`state:needs-answer` を外して合図をそろえる（実装へ進む）。
 - 整えの AI の番の間に、PR やレビューの出来事が来ても、番を動かしません（整えは PR を作らない）。
-- 指揮が写した `status:ready`・`implement:auto` の Webhook が戻ってきても、実装の待ち・実装の AI の番は動きません。
-- 毎時の突き合わせは、Webhook を落としたときのために、`refine` を見ます。まだ着手していない人の番の Issue に `refine` があれば整えの待ちへ、整えの待ちで `refine` が無ければ人の番へ、合図がそろっていれば実装の待ちへ直します。指揮が写した `status:ready`・`refine` を GitHub にまだ書いていない間（影の間・キューの遅れ）は、無くても人の番に戻さず、記録（`ready-unwritten`・`refine-unwritten`）だけにします。
+- 指揮が写した `next:implement` の Webhook が戻ってきても、実装の待ち・実装の AI の番は動きません。
+- 毎時の突き合わせは、Webhook を落としたときのために、`next:refine` を見ます。まだ着手していない人の番の Issue に `next:refine` があれば整えの待ちへ、整えの待ちで `next:refine` が無ければ人の番へ、合図がそろっていれば実装の待ちへ直します。指揮が写した `next:implement`・`next:refine` を GitHub にまだ書いていない間（影の間・キューの遅れ）は、無くても人の番に戻さず、記録（`ready-unwritten`・`refine-unwritten`）だけにします。
 
 ## 直す仕事の流れ（Issue #51）
 
@@ -45,8 +45,8 @@
 2. draft のまま、Pullfrog がレビューしてチェック `pullfrog-approval` を付け、CI のチェック `check` も流れる。
 3. どちらかが失敗する（変更を求めるレビューが付いたときも。両方が通っていても、PR が土台と衝突したときも。Issue #237）と、指揮は AI の番にし、仕事を `fix` にして、回を 1 つ上げて Routine を起動する（関門は通さない。外の番も AI の番も同じ枠を使う）。
 4. Routine（[fix.md](fix.md)）は、PR のブランチを取り、土台と衝突していれば土台を merge で取り込んで解き、指摘と落ちた検査を直して（draft のまま）ブランチに送り、指摘のスレッドに返事を書いて、`/done` を `fixed` で呼ぶ。指揮は外の番に戻す（期限 4 時間。直す前に通った commit は忘れる）。
-5. 2〜4 をくり返す。直しが 3 回（`MAX_FIXES`）続いた後に、また失敗したら、指揮は人の番にし、`needs:help` を写す。
-6. PR の頭の commit で、`check`・`pr-title` と `pullfrog-approval` がどれも成功したら、指揮が PR を Ready for Review にする（Routine は起動しない）。GraphQL の `markPullRequestReadyForReview` を、GitHub への写しのキュー（github-sync）の受け手が呼ぶ。受け手は、呼ぶ前に PR を読み、まだ開いていて、頭がその commit で、draft のときだけ呼ぶ。影のときは呼ばない。指揮は外の番のまま、人の Approve を待つ（Approve 待ち。Issue #122。期限は持たず、`needs:help` にしない。Ready から 24 時間（`APPROVAL_REMIND_MS`）動かなければ、担当者に Slack の DM を 1 回送る。毎時のまとめにも「Approve を待っている PR」として出す。Approve 待ちは関門の枠を使わない）。
+5. 2〜4 をくり返す。直しが 3 回（`MAX_FIXES`）続いた後に、また失敗したら、指揮は人の番にし、`state:needs-help` を写す。
+6. PR の頭の commit で、`check`・`pr-title` と `pullfrog-approval` がどれも成功したら、指揮が PR を Ready for Review にする（Routine は起動しない）。GraphQL の `markPullRequestReadyForReview` を、GitHub への写しのキュー（github-sync）の受け手が呼ぶ。受け手は、呼ぶ前に PR を読み、まだ開いていて、頭がその commit で、draft のときだけ呼ぶ。影のときは呼ばない。指揮は外の番のまま、人の Approve を待つ（Approve 待ち。Issue #122。期限は持たず、`state:needs-help` にしない。Ready から 24 時間（`APPROVAL_REMIND_MS`）動かなければ、担当者に Slack の DM を 1 回送る。毎時のまとめにも「Approve を待っている PR」として出す。Approve 待ちは関門の枠を使わない）。
 7. Mergify（`.mergify.yml`）は draft を入れない（`-draft`）。Ready になった PR を、Mergify が自分で列に入れ（`merge_protections_settings` の `auto_merge_conditions`。Issue #76）、`queue_rules` の条件（`check`・`pr-title`（PR の題の形）・`pullfrog-approval` の成功・変更を求めるレビューが 0。列の試しの PR でも確かめるマージの条件と規則の成功の条件には `pr-title` を置かない）が通ったら squash でマージする。`auto_merge_conditions` は `merge_protections` の規則が無いと効かないので、係の PR に当たる規則を 1 つ置く（成功の条件は `check` と `pullfrog-approval`）。チェックは付けた App まで縛る（`@github-actions/check`・`@github-actions/pr-title`・`@pullfrog/pullfrog-approval`）。列に入れるのは、このリポジトリの `claude/issue-` のブランチから、係の Routine のアカウントが出した PR だけ（名前の設定を替えたら、`.mergify.yml` も合わせる。[../naming.md](../design/naming.md)）。bot 向けのコマンドで列に入れることはしない。マージされると、指揮は「終わり」にする。
 8. Ready の後に push があり、チェックが失敗に変わったら、直す仕事を起動する（draft には戻さない）。
 
@@ -62,9 +62,9 @@
 
 直しが止まった後（人の番。`blocked`・`failed`・上限・期限切れ）の続け方:
 
-- 係が期限切れで人の番にした（`needs:help` を写した）後に、PR の頭の commit で `check` と `pullfrog-approval` がどちらも通ったら、人がラベルを外さなくても、係が `needs:help` を外して（`status:in-progress` に戻す）、PR を Ready にし、Approve 待ちに進める（Issue #122）。人が自分で付けた `needs:*`・人が AI に任せないと決めた後（`implement:interactive` を付けた・`implement:auto` を外した）・Routine が `blocked` で止めた人の番・直しの上限などの人の番は戻さない（台帳の `expiredHuman` で見分ける。この印を足す前から人の番にいる行は戻さない）。
+- 係が期限切れで人の番にした（`state:needs-help` を写した）後に、PR の頭の commit で `check` と `pullfrog-approval` がどちらも通ったら、人がラベルを外さなくても、係が `state:needs-help` を外して（`state:working` に戻す）、PR を Ready にし、Approve 待ちに進める（Issue #122）。人が自分で付けた `state:needs-*`・人が AI に任せないと決めた後（`next:human` を付けた・`next:implement` を外した）・Routine が `blocked` で止めた人の番・直しの上限などの人の番は戻さない（台帳の `expiredHuman` で見分ける。この印を足す前から人の番にいる行は戻さない）。
 
-- AI に直しを続けさせるときは、`needs:answer`・`needs:help` を外す（Issue #66）。指揮は、新しい PR を作らず、今ある PR の直し（`fix`）として起動する（`implement:auto` が無い・`implement:interactive` があるときは起動しない）。PR が閉じて人の番になったときだけ、実装（`implement`）からやり直す。
+- AI に直しを続けさせるときは、`state:needs-answer`・`state:needs-help` を外す（Issue #66）。指揮は、新しい PR を作らず、今ある PR の直し（`fix`）として起動する（`next:implement` が無い・`next:human` があるときは起動しない）。PR が閉じて人の番になったときだけ、実装（`implement`）からやり直す。
 - 人が PR のブランチを直す。draft なら人が Ready にすると、Mergify が `check` と `pullfrog-approval` の成功でマージし、指揮は `merged` で終わりにする。
 
 分かっていないこと: Pullfrog が止める指摘を出したときに、`pullfrog-approval` が `failure` になるか、レビューの種類が `CHANGES_REQUESTED` になるか（両方を受ける形にしてある）。通しの試しで確かめてから絞る。

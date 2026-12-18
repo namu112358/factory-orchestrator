@@ -1,7 +1,7 @@
 /**
  * 整える仕事（refine）の決まり。
- * refine で整えの待ちに入る → 関門 → 整えの回 → refined で実装の待ちへ、と、その途中の場面を確かめる。
- * status:ready から始まる実装は、ほかのテストのファイルが確かめる。
+ * next:refine で整えの待ちに入る → 関門 → 整えの回 → refined で実装の待ちへ、と、その途中の場面を確かめる。
+ * next:implement から始まる実装は、ほかのテストのファイルが確かめる。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -58,13 +58,13 @@ describe("起動の遅れ（整えの回は実装と同じに扱う）", () => {
   });
 });
 
-describe("GitHub の出来事の読み方（refine）", () => {
+describe("GitHub の出来事の読み方（next:refine）", () => {
   const issues = (action: string, o: Record<string, unknown> = {}) => ({
     action,
     issue: { number: 7, labels: [] as { name: string }[], ...o },
   });
 
-  it("refine を付けた → refine、外した → unrefine", () => {
+  it("next:refine を付けた → refine、外した → unrefine", () => {
     const label = { name: LABELS.refine };
     assert.deepEqual(toTurnEvent("issues", { ...issues("labeled"), label }, T), {
       issue: 7,
@@ -76,7 +76,7 @@ describe("GitHub の出来事の読み方（refine）", () => {
     });
   });
 
-  it("refine を付けて Issue を開いた → refine。付けずに開いた → 無し", () => {
+  it("next:refine を付けて Issue を開いた → refine。付けずに開いた → 無し", () => {
     const opened = issues("opened", {
       labels: [{ name: "type:feature" }, { name: LABELS.refine }],
     });

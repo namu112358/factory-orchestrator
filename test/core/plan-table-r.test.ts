@@ -33,7 +33,7 @@ import {
 } from "./support/plan-fixtures.ts";
 
 describe("場面の表 R（今の決まりでは戻れない・戻り先を誤る）", () => {
-  it("R1: チェックの取り消しで人待ち → 人が流し直して両方が通った → Approve 待ち。needs:help を外し、Ready を頼む", () => {
+  it("R1: チェックの取り消しで人待ち → 人が流し直して両方が通った → Approve 待ち。state:needs-help を外し、Ready を頼む", () => {
     const l = ledger(
       [implemented()],
       [waitRow({ reason: "check-halted", since: T0 + HOUR, sha: "a1" })],
@@ -50,7 +50,7 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
     assert.deepEqual(firstOf(p, "labels"), {
       type: "labels",
       issue: ISSUE,
-      add: [LABELS.inProgress],
+      add: [LABELS.working],
       remove: [LABELS.help],
     });
   });
@@ -102,7 +102,7 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
       "routine-failed",
     ],
   ] as const) {
-    it(`R2: ${name}で人待ち → 人が手で直して両方が通った → Approve 待ち。needs:help を外す`, () => {
+    it(`R2: ${name}で人待ち → 人が手で直して両方が通った → Approve 待ち。state:needs-help を外す`, () => {
       const l = ledger([...runs], [waitRow({ reason, since: T0 + 5 * HOUR, run: 2, sha: "a1" })]);
       const o = observed({
         labels: [...GO, LABELS.help],
@@ -116,7 +116,7 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
       assert.deepEqual(firstOf(p, "labels"), {
         type: "labels",
         issue: ISSUE,
-        add: [LABELS.inProgress],
+        add: [LABELS.working],
         remove: [LABELS.help],
       });
     });
@@ -136,7 +136,7 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
     assert.ok(!types(p).includes("wait"));
   });
 
-  it("R3: PR が通っているのに、人が needs:help を外した → Approve 待ち。起動しない。needs:help は付け直さない", () => {
+  it("R3: PR が通っているのに、人が state:needs-help を外した → Approve 待ち。起動しない。state:needs-help は付け直さない", () => {
     for (const reason of ["human", "answer", "expired"] as const) {
       const l = ledger([implemented()], [waitRow({ reason, since: T0 + 3 * HOUR, sha: "a1" })]);
       const o = observed({
@@ -150,7 +150,7 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
       assert.deepEqual(firstOf(p, "labels"), {
         type: "labels",
         issue: ISSUE,
-        add: [LABELS.inProgress],
+        add: [LABELS.working],
         remove: [],
       });
     }
@@ -249,11 +249,10 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
       );
       assert.equal(closing.p.phase, "done");
       assert.ok(types(closing.p).includes("close"));
-      // 進め方のラベル implement:auto も外す
+      // 進め方のラベル next:implement も外す
       assert.deepEqual(firstOf(closing.p, "labels")?.remove.toSorted(), [
-        LABELS.auto,
-        LABELS.inProgress,
-        LABELS.ready,
+        LABELS.implement,
+        LABELS.working,
       ]);
       // 閉じたままの見直しでは、何もしない
       assert.deepEqual(plan(closing.ledger, closing.observed, T0 + 5 * HOUR).actions, []);
@@ -271,17 +270,17 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
     }
   });
 
-  it("R7: needs:* を外したが合図が足りない → 人待ちのまま。足りないものを 1 回だけ出す（ラベルは付け直さない）", () => {
+  it("R7: state:needs-* を外したが合図が足りない → 人待ちのまま。足りないものを 1 回だけ出す（ラベルは付け直さない）", () => {
     const blocked = run({ run: 1, job: "implement", end: "blocked", endedAt: T0 + HOUR });
     const l = ledger([blocked], [waitRow({ reason: "answer", since: T0 + HOUR, run: 1 })]);
-    const o = observed({ labels: [LABELS.ready] });
+    const o = observed({ labels: [] });
     const s = step(l, o, T0 + 2 * HOUR);
     assert.equal(s.p.phase, "human-wait");
     assert.equal(s.p.wait, "missing");
     assert.deepEqual(firstOf(s.p, "tell"), {
       type: "tell",
       issue: ISSUE,
-      missing: ["implement:auto"],
+      missing: [LABELS.implement],
     });
     assert.ok(!types(s.p).includes("labels"));
     assert.deepEqual(fires(s.p), []);
@@ -289,7 +288,7 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
     const again = step(s.ledger, s.observed, T0 + 3 * HOUR);
     assert.equal(again.p.phase, "human-wait");
     assert.deepEqual(again.p.actions, []);
-    // 人が implement:auto を付けた → 実装の待ち（問いの答えを持って、実装からやり直す）
+    // 人が next:implement を付けた → 実装の待ち（問いの答えを持って、実装からやり直す）
     const resumed = plan(again.ledger, { ...again.observed, labels: GO }, T0 + 4 * HOUR);
     assert.equal(resumed.phase, "implement-wait");
     assert.deepEqual(
@@ -298,19 +297,19 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
     );
   });
 
-  it("R8: 実装中・レビュー待ちに implement:interactive → 人が進めている。動いている回を降ろす。失敗が来ても起動しない", () => {
+  it("R8: 実装中・レビュー待ちに next:human → 人が進めている。動いている回を降ろす。失敗が来ても起動しない", () => {
     const working = ledger([run({ run: 1, job: "implement" })]);
-    const s = step(working, observed({ labels: [...WORKING, LABELS.interactive] }), T0 + 5 * MIN);
+    const s = step(working, observed({ labels: [...WORKING, LABELS.human] }), T0 + 5 * MIN);
     assert.equal(s.p.phase, "human-driven");
-    // 係の回が書いた status:in-progress を外す（人が付けた implement:interactive などには触らない）
+    // 係の回が書いた state:working を外す（人が付けた next:human などには触らない）
     assert.deepEqual(s.p.actions, [
       { type: "end-run", issue: ISSUE, run: 1, end: "stopped", at: T0 + 5 * MIN },
       { type: "stop-run", issue: ISSUE, run: 1 },
-      { type: "labels", issue: ISSUE, add: [], remove: [LABELS.inProgress] },
+      { type: "labels", issue: ISSUE, add: [], remove: [LABELS.working] },
     ]);
     assert.deepEqual(plan(s.ledger, s.observed, T0 + 6 * MIN).actions, []);
     const review = observed({
-      labels: [...WORKING, LABELS.interactive],
+      labels: [...WORKING, LABELS.human],
       pull: pull({ ci: FAIL(T0 + HOUR) }),
     });
     const p2 = plan(ledger([implemented()]), review, T0 + 2 * HOUR);
@@ -318,7 +317,7 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
     assert.deepEqual(fires(p2), []);
   });
 
-  it("R8: 実装中・レビュー待ちに needs:help → 人待ち（人が止めた）。動いている回を降ろす。失敗が来ても起動しない", () => {
+  it("R8: 実装中・レビュー待ちに state:needs-help → 人待ち（人が止めた）。動いている回を降ろす。失敗が来ても起動しない", () => {
     const s = step(
       ledger([implemented()]),
       observed({ labels: [...WORKING, LABELS.help], pull: pull() }),
@@ -326,10 +325,10 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
     );
     assert.equal(s.p.phase, "human-wait");
     assert.equal(s.p.wait, "human");
-    // 人が付けたもの（needs:help・status:ready・implement:auto）に触らない。係の回が書いた status:in-progress は外す
+    // 人が付けたもの（state:needs-help・next:implement）に触らない。係の回が書いた state:working は外す
     assert.deepEqual(s.p.actions, [
       { type: "wait", issue: ISSUE, reason: "human", labelWritten: true, run: null, sha: "a1" },
-      { type: "labels", issue: ISSUE, add: [], remove: [LABELS.inProgress] },
+      { type: "labels", issue: ISSUE, add: [], remove: [LABELS.working] },
     ]);
     const failed = plan(
       s.ledger,

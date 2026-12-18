@@ -114,10 +114,10 @@ ORDER BY c.issue, c.run, e.name;
 
 3. live に替える前に、次を確かめます。
 
-   - **待っている Issue に `implement:auto` を付ける（Issue #66）。** 着手の合図は `status:ready` と `implement:auto` がそろうことになったので、`status:ready` だけで待ち・AI の番に入っている Issue は、デプロイ後の毎時の突き合わせで人の番に戻ります（待ち・まだ取られていない回）。動かし続けたい Issue には、デプロイの前に `implement:auto` を付けておきます。AI の番・外の番にいる Issue も、後で人の番（`needs:*`）になったときに、人が `needs:*` を外して AI に続けさせるには `implement:auto` が要るので、同じく付けておきます。
-   - **ラベルを作る。** 係が付けるラベル（`refine`・`status:ready`・`implement:auto`・`implement:interactive`・`needs:answer`・`needs:help`・`status:in-progress`）を、新しいリポジトリの一式を作るスクリプト（[add-repository.md](add-repository.md)）で作っておきます（無いと、GitHub が既定の色で作ってしまう）。
+   - **待っている Issue に `next:implement` を付ける（Issue #66）。** 着手の合図は `next:implement` なので、それが無いまま待ち・AI の番に入っている Issue は、デプロイ後の毎時の突き合わせで人の番に戻ります（待ち・まだ取られていない回）。動かし続けたい Issue には、デプロイの前に `next:implement` を付けておきます。AI の番・外の番にいる Issue も、後で人の番（`state:needs-*`）になったときに、人が `state:needs-*` を外して AI に続けさせるには `next:implement` が要るので、同じく付けておきます。
+   - **ラベルを作る。** 係が付けるラベル（`next:refine`・`next:implement`・`next:human`・`state:needs-answer`・`state:needs-help`・`state:working`）を、新しいリポジトリの一式を作るスクリプト（[add-repository.md](add-repository.md)）で作っておきます（無いと、GitHub が既定の色で作ってしまう）。
    - **ラベルで起動する古い Routine を止める。** `status:ready` のラベルで起動する Routine（前の PoC の形）が残っていると、指揮の起動と重なって、同じ Issue に 2 つのセッションが着手します。トリガーを無効にします。
-   - **`GET /state` で、待ち・AI の番・外の番の Issue を確かめる。** 影の間に AI の番・外の番になっている Issue は、live に替えた後、次の期限切れ（着手までの 15 分・外の番の 30 分）で出し直すときに、本物の Routine を起動します。待ちの Issue は、枠が空いたときに起動します。動かしたくない Issue は、先に `status:ready` か `implement:auto` を外しておきます。
+   - **`GET /state` で、待ち・AI の番・外の番の Issue を確かめる。** 影の間に AI の番・外の番になっている Issue は、live に替えた後、次の期限切れ（着手までの 15 分・外の番の 30 分）で出し直すときに、本物の Routine を起動します。待ちの Issue は、枠が空いたときに起動します。動かしたくない Issue は、先に `next:implement` を外しておきます。
 
 4. 配る対象の GitHub の環境の Secrets・Variables を置き換えます（`wrangler.jsonc` には書かない。名前は `WORKER_VAR_<名前>`。どちらに置くかは [deploy.md](deploy.md) の「置き場」の規則）。
 
@@ -132,17 +132,17 @@ ORDER BY c.issue, c.run, e.name;
 
 ## 4. 確かめ方
 
-試しの Issue を 1 つ作り、`status:ready` と `implement:auto` を付けて（着手の合図は、両方がそろうこと）、次の順に見ます。
+試しの Issue を 1 つ作り、`next:implement` を付けて、次の順に見ます。
 
 | 順  | 起きること                 | 見るところ                                                                                                                                                                          |
 | --- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1   | 関門を通り、AI の番になる  | `GET /state`（`turn` が `ai`・`run` が 1）。D1 の `turn_transitions`（`ready`・`gate`）・`director_actions`（`fire` が `shadow = 0`）                                               |
 | 2   | Routine が起動する         | D1 の `routine_fire_attempts`（`result` が `fired`）・`runs`（`fired_at` が入る）                                                                                                   |
-| 3   | Routine が回を取る         | D1 の `routine_claims`（`claimed = 1`・`session_id` が入る）。GitHub の番のラベルが `status:in-progress` だけになる（`implement:auto` は残る）                                      |
+| 3   | Routine が回を取る         | D1 の `routine_claims`（`claimed = 1`・`session_id` が入る）。GitHub の番のラベルが `state:working` だけになる（`next:implement` は残る）                                           |
 | 4   | 作業中の記録が届く         | D1 の `otel_events`（上の問い合わせで Issue と回に結べる）・`otel_spans`（トレースを出す設定のとき。`queries/otel-spans-by-issue.sql`）。フックを有効にしていれば `session_signals` |
 | 5   | Routine が終わりを知らせる | D1 の `routine_dones`（`result` が `accepted`）。`GET /state` の `turn` が `outside`（PR を作った）か `human`                                                                       |
 
-- 起動から着手まで 15 分を過ぎても `routine_claims` に行が無ければ、指揮は回 2 で出し直します（`runs` の回 1 の `end_kind` が `expired`）。2 回続くと人待ち（期限切れ）になり、`needs:help` を書きます。
+- 起動から着手まで 15 分を過ぎても `routine_claims` に行が無ければ、指揮は回 2 で出し直します（`runs` の回 1 の `end_kind` が `expired`）。2 回続くと人待ち（期限切れ）になり、`state:needs-help` を書きます。
 - 集計は `queries/` の SQL で見ます（`README.md` の「集計の問い合わせ」）。
 
 ### 4-1. 古い回のセッションが降りるか（Issue #65）
@@ -171,7 +171,7 @@ ORDER BY c.issue, c.run, e.name;
 
 - **生存の知らせは、セッションの ID で回に結びます。** Routine では、起動ごとの Issue と回を、OpenTelemetry の属性（`factory.issue`・`factory.round`）にもフックの環境変数（`FACTORY_ISSUE`・`FACTORY_ROUND`）にも置けません。そこで受け口は、道具の結果と API の呼び出しの記録（`claude_code.tool_result`・`claude_code.api_request`。#48）とフックの `alive` について、セッションの ID から「今その回を取っているセッションか」を指揮に聞き、その回の生存にします（`/claim` で `session_id` を名乗ったセッションだけ）。
 - **`/claim` で `session_id` を名乗れないと、生存が届きません。** その場合、作業中でも、回を取ってから 20 分（`AI_DEADLINE_MS`）で期限切れになり、回を上げて出し直します（前の回のセッションは動き続けるので、2 つが並ぶことがある。前の回の `/done` は 409 で断る）。着手した後に黙った期限切れが 2 回続くと、人の番になります。試しの Issue で、`routine_claims.session_id` に値が入り、作業中に `GET /state` の期限が延びることを確かめます。
-- **起動を待つのは 1 時間までです。** `/fire` が 429・5xx を返し続けると、最初の試みから 1 時間で起動をあきらめ、人の番にします（`needs:help`）。
+- **起動を待つのは 1 時間までです。** `/fire` が 429・5xx を返し続けると、最初の試みから 1 時間で起動をあきらめ、人の番にします（`state:needs-help`）。
 
 ## 6. 止め方
 
@@ -181,3 +181,24 @@ ORDER BY c.issue, c.run, e.name;
    - キューに残っていた起動の依頼は、`/fire` を呼ばずに捨てます（`routine_fire_attempts` に `dropped-shadow` で残る）。ラベルの写しも、GitHub に書かずに捨てます。
    - もう起動したセッションは止まりません。そのセッションの `/claim`・`/done` は、今までどおり受けます。止めるときは、Routine の画面でセッションを止めます。
 3. 急ぐときは、Routine のトリガーを無効にします。人ごとの口に控えがあると（Issue #128）、1 つのトリガーが 4xx を返しても、指揮は次の口で起動します。止めるときは、その人の口のトリガーをすべて無効にし、登録の無い人の Issue も止めるなら既定の口のトリガー（`ROUTINE_FIRE_URL` と `ROUTINE_FIRE_PORTS_DEFAULT` の控え）もすべて無効にします。どの口も 4xx を返せば、指揮はすぐに起動をあきらめて人の番にします（5xx なら、口ごとに 5 回やり直した後か、起動を待つ上限の 1 時間の後）。秘密の値 `ROUTINE_FIRE_PORTS_<ログイン名>` を消しても止まりません（その人は登録の無い人になり、既定の口で起動する）。口の移り方は `docs/design/routines.md` の「次の口に移るとき」。
+
+## 7. 流れのラベルの名前を替える版を配る
+
+流れのラベルを `next:*`・`state:*` に替えた版は、前の名前のラベルを読みません。配った後に前の名前のまま残っていると、係が書き終えた `needs:*` が今の姿から消えたように見え、「人がラベルを外した」と読んで人待ちを解き、直しや実装を起動しえます。配る前に付け替えても、前の版の指揮が同じように解きます。そのため、影の間に配って付け替えます。
+
+1. [6. 止め方](#6-止め方) の 1 と同じに、`WORKER_VAR_DIRECTOR_MODE` を `shadow` にして配り直します。
+2. 新しい版を、影のまま配ります（版の PR をマージして Deploy が流れる）。
+3. 新しいラベルを作ります（[add-repository.md](add-repository.md) の一式を作るスクリプト。今あるラベルは消さない）。
+4. 開いている Issue のラベルを付け替えます。新しいラベルを付けてから、前のラベルを外します。
+
+   | 前のラベル                                           | 新しいラベル                                                              |
+   | ---------------------------------------------------- | ------------------------------------------------------------------------- |
+   | `refine`                                             | `next:refine`                                                             |
+   | `status:ready` と `implement:auto`                   | `next:implement`                                                          |
+   | `implement:interactive`（`status:ready` があっても） | `next:human`                                                              |
+   | `status:ready` だけ                                  | 付けない（進め方を人が決めて、`next:implement` か `next:human` を付ける） |
+   | `status:in-progress`                                 | `state:working`                                                           |
+   | `needs:answer`・`needs:help`                         | `state:needs-answer`・`state:needs-help`                                  |
+
+5. `GET /state` で、人待ちの Issue と待ちの Issue を確かめます。影の間に前の名前の人待ちは解けたと記録されるので、付け替えた `state:needs-*` は「人が止めた」人待ちとして読み直されます（理由が替わることがあるが、起動はしない）。理由が要る Issue は、Slack の知らせと Issue のコメントで確かめます。
+6. 付け替えを終えたら、前の名前のラベルを消し、`WORKER_VAR_DIRECTOR_MODE` を `live` に戻して配り直します。

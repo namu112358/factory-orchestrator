@@ -32,11 +32,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("係の回の後の status:in-progress（Issue #147）を plan で流す", () => {
-  it("係の PR がマージされ、Issue が開いたまま → 人待ち pr-merged で status:ready と status:in-progress を 1 度だけ外し、起動しない。人が解いて合図を付け直したら新しいまとまり", async () => {
+describe("係の回の後の state:working（Issue #147）を plan で流す", () => {
+  it("係の PR がマージされ、Issue が開いたまま → 人待ち pr-merged で next:implement と state:working を 1 度だけ外し、起動しない。人が解いて合図を付け直したら新しいまとまり", async () => {
     const f = await Factory.create("live");
     await approvable(f, 9501);
-    expect(f.github.labelsOf(9501)).toContain("status:in-progress");
+    expect(f.github.labelsOf(9501)).toContain("state:working");
     const labelActions = () =>
       count("SELECT COUNT(*) AS n FROM director_actions WHERE issue = 9501 AND type = 'label'");
     const before = await labelActions();
@@ -49,11 +49,8 @@ describe("係の回の後の status:in-progress（Issue #147）を plan で流�
     await f.settle();
     // まず人待ち pr-merged で知らせる
     expect(await f.planOf(9501)).toMatchObject({ phase: "human-wait", wait: "pr-merged" });
-    expect(f.github.labelsOf(9501).toSorted(), "implement:auto は進め方の記録なので残す").toEqual([
-      "implement:auto",
-      "needs:help",
-    ]);
-    // ラベルの書き込みは 1 度（needs:help を付け、status:ready と status:in-progress を外す）
+    expect(f.github.labelsOf(9501)).toEqual(["state:needs-help"]);
+    // ラベルの書き込みは 1 度（state:needs-help を付け、next:implement と state:working を外す）
     expect(await labelActions()).toBe(before + 1);
     const written = labelWrites(f, 9501).length;
     // その後の見直しでも、書かない・起動しない
@@ -63,8 +60,8 @@ describe("係の回の後の status:in-progress（Issue #147）を plan で流�
     expect(await labelActions()).toBe(before + 1);
     expect(labelWrites(f, 9501)).toHaveLength(written);
     expect(f.fire.fired, "起動は最初の実装の 1 回だけ").toBe(1);
-    // 人が needs:help を外した → 解いて、仕事のまとまりを終える（出し直さない・起動しない）
-    await label(f, 9501, ["implement:auto"]);
+    // 人が state:needs-help を外した → 解いて、仕事のまとまりを終える（出し直さない・起動しない）
+    await label(f, 9501, []);
     await f.settle();
     expect(await f.planOf(9501)).toMatchObject({ phase: "human-driven" });
     expect(f.fire.fired).toBe(1);
@@ -75,13 +72,13 @@ describe("係の回の後の status:in-progress（Issue #147）を plan で流�
     expect(f.fire.fired).toBe(2);
   });
 
-  it("台帳に回の無い Issue に、人が status:in-progress を付けた → 人が進めている。ラベルを書かない", async () => {
+  it("台帳に回の無い Issue に、人が state:working を付けた → 人が進めている。ラベルを書かない", async () => {
     const f = await Factory.create("live");
-    await label(f, 9502, ["status:in-progress"]);
+    await label(f, 9502, ["state:working"]);
     await f.settle();
     expect(await f.planOf(9502)).toMatchObject({ phase: "human-driven" });
     expect(labelWrites(f, 9502)).toHaveLength(0);
-    expect(f.github.labelsOf(9502)).toEqual(["status:in-progress"]);
+    expect(f.github.labelsOf(9502)).toEqual(["state:working"]);
   });
 });
 
@@ -179,7 +176,7 @@ describe("土台と衝突した係の PR（Issue #237）を plan で流す", () 
 
   it("人が進めている PR（係の回が無い）が衝突しても、起動しない・人待ちにしない", async () => {
     const f = await Factory.create("live");
-    f.github.labels.set(9703, new Set(["status:ready"]));
+    f.github.labels.set(9703, new Set(["next:human"]));
     openPull(f, 9703, SHA(9703), false);
     checks(f, SHA(9703), "success");
     const pull = pullOf(f, 9703);
@@ -265,14 +262,14 @@ describe("閉じて開き直した係の PR（Issue #225）を plan で流す", 
     vi.setSystemTime(Date.now() + MIN);
   }
 
-  it("チェックが通った PR を開き直した → 人待ち reopened（needs:help）。Slack の DM は reason: reopened。頭が替わると Approve 待ちに戻る", async () => {
+  it("チェックが通った PR を開き直した → 人待ち reopened（state:needs-help）。Slack の DM は reason: reopened。頭が替わると Approve 待ちに戻る", async () => {
     const { f, box } = await director();
     await approvable(f, 9801);
     await closeAndReopen(f, 9801);
     await poke(f, 9801);
     await f.settle();
     expect(await f.planOf(9801)).toMatchObject({ phase: "human-wait", wait: "reopened" });
-    expect(f.github.labelsOf(9801)).toContain("needs:help");
+    expect(f.github.labelsOf(9801)).toContain("state:needs-help");
     expect(box.notices.map((n) => n.reason)).toEqual(["pr-closed", "reopened"]);
     expect(box.notices[1]).toMatchObject({ kind: "dm", issue: 9801, reason: "reopened" });
     expect(eventReads(f, PR(9801)).length).toBeGreaterThan(0);
@@ -285,12 +282,12 @@ describe("閉じて開き直した係の PR（Issue #225）を plan で流す", 
     await poke(f, 9801);
     await f.settle();
     expect(await f.planOf(9801)).toMatchObject({ phase: "human-wait", wait: "reopened" });
-    expect(f.github.labelsOf(9801)).toContain("needs:help");
+    expect(f.github.labelsOf(9801)).toContain("state:needs-help");
     checks(f, SHA(9801), "success");
     await poke(f, 9801);
     await f.settle();
     expect(await f.planOf(9801)).toMatchObject({ phase: "human-wait", wait: "reopened" });
-    expect(f.github.labelsOf(9801)).toContain("needs:help");
+    expect(f.github.labelsOf(9801)).toContain("state:needs-help");
     expect(box.notices).toHaveLength(2);
 
     // 人が土台を取り込んだ（新しい頭の commit）→ 係が解く。新しい頭で通れば Approve 待ち
@@ -300,22 +297,22 @@ describe("閉じて開き直した係の PR（Issue #225）を plan で流す", 
     await poke(f, 9801);
     await f.settle();
     expect(await f.planOf(9801)).toMatchObject({ phase: "approve-wait" });
-    expect(f.github.labelsOf(9801)).not.toContain("needs:help");
+    expect(f.github.labelsOf(9801)).not.toContain("state:needs-help");
     expect(fires(f, 9801)).toHaveLength(1);
   });
 
-  it("人が needs:help を外しても解け、同じ頭では出し直さない（Approve 待ち）", async () => {
+  it("人が state:needs-help を外しても解け、同じ頭では出し直さない（Approve 待ち）", async () => {
     const { f, box } = await director();
     await approvable(f, 9802);
     await closeAndReopen(f, 9802);
     await poke(f, 9802);
     await f.settle();
     expect(await f.planOf(9802)).toMatchObject({ wait: "reopened" });
-    f.github.labels.get(9802)?.delete("needs:help");
+    f.github.labels.get(9802)?.delete("state:needs-help");
     await poke(f, 9802);
     await f.settle();
     expect(await f.planOf(9802)).toMatchObject({ phase: "approve-wait" });
-    expect(f.github.labelsOf(9802)).not.toContain("needs:help");
+    expect(f.github.labelsOf(9802)).not.toContain("state:needs-help");
     expect(box.notices.map((n) => n.reason)).toEqual(["pr-closed", "reopened"]);
   });
 

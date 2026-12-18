@@ -18,7 +18,7 @@ afterEach(() => {
 });
 
 async function refineUntilDone(f: Factory, issue: number, outcome: string): Promise<void> {
-  await label(f, issue, ["refine"]);
+  await label(f, issue, ["next:refine"]);
   await f.settle();
   const claim = await f.claim(issue, 1, `session-${issue}`);
   expect(claim).toMatchObject({ claimed: true, job: "refine" });
@@ -33,8 +33,8 @@ describe("refined-interactive の決まった文のコメント（Issue #332）"
     await refineUntilDone(f, 33201, "refined-interactive");
     expect(f.github.comments.get(33201)).toEqual([interactiveNote(1)]);
     const body = f.github.comments.get(33201)?.[0] ?? "";
-    expect(body).toContain("implement:interactive");
-    expect(body).toContain("implement:auto");
+    expect(body).toContain("next:human");
+    expect(body).toContain("next:implement");
     expect(await rows("SELECT issue, run, result FROM comment_writes WHERE issue = 33201")).toEqual(
       [{ issue: 33201, run: 1, result: "written" }],
     );
@@ -62,15 +62,15 @@ describe("refined-interactive の決まった文のコメント（Issue #332）"
     ).toEqual([{ result: "written" }, { result: "unchanged" }]);
   });
 
-  it("status:ready と implement:interactive を 1 度だけ書き、人が進めている（起動しない。Issue #353）", async () => {
+  it("next:human を 1 度だけ書き、人が進めている（起動しない。Issue #353）", async () => {
     const f = await Factory.create("live");
     await refineUntilDone(f, 33205, "refined-interactive");
-    expect(f.github.labelsOf(33205).toSorted()).toEqual(["implement:interactive", "status:ready"]);
+    expect(f.github.labelsOf(33205).toSorted()).toEqual(["next:human"]);
     expect(await f.planOf(33205)).toMatchObject({ phase: "human-driven" });
     expect(f.fire.fired).toBe(1);
-    // 人が implement:interactive を外して implement:auto を付けたら、実装へ進む（status:ready は付いたまま）
-    f.github.removeLabel(33205, "implement:interactive");
-    f.github.addLabel(33205, "implement:auto");
+    // 人が next:implement を付けてから next:human を外したら、実装へ進む
+    f.github.removeLabel(33205, "next:human");
+    f.github.addLabel(33205, "next:implement");
     await poke(f, 33205);
     await f.settle();
     expect(await f.planOf(33205)).toMatchObject({ turn: "ai", run: 2, job: "implement" });

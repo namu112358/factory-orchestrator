@@ -70,10 +70,10 @@ const pullfrogFailed = (issue: number, pr: number, at: number) => ({
   },
 });
 
-/** 整えの後に、係が status:ready と implement:auto を写し、同じ見直しで実装（run 2）へ進んだ（人の門は無い） */
+/** 整えの後に、係が next:implement を写し、同じ見直しで実装（run 2）へ進んだ（人の門は無い） */
 async function readied(f: Factory, issue: number): Promise<void> {
-  expect(f.github.labelsOf(issue), "係が status:ready と implement:auto を写した").toEqual(
-    expect.arrayContaining(["status:ready", "implement:auto"]),
+  expect(f.github.labelsOf(issue), "係が next:implement を写した").toEqual(
+    expect.arrayContaining(["next:implement"]),
   );
   expect(await f.planOf(issue)).toMatchObject({ turn: "ai", run: 2 });
 }
@@ -99,8 +99,8 @@ describe("種類ごとの口", () => {
     f.fireByUrl.set(URL_I, implementPort);
 
     // リファインメント（run 1）
-    f.github.addLabel(12901, "refine");
-    await f.webhook(labeled(12901, "refine", f.now, "dev-a"));
+    f.github.addLabel(12901, "next:refine");
+    await f.webhook(labeled(12901, "next:refine", f.now, "dev-a"));
     await f.settle();
     const refining = await f.claim(12901, 1);
     expect(refining).toMatchObject({ claimed: true, job: "refine" });
@@ -153,8 +153,8 @@ describe("種類ごとの口", () => {
     };
     const shared = new FakeFire();
     f.fireByUrl.set(URL_R, shared);
-    f.github.addLabel(12911, "refine");
-    await f.webhook(labeled(12911, "refine", f.now, "dev-a"));
+    f.github.addLabel(12911, "next:refine");
+    await f.webhook(labeled(12911, "next:refine", f.now, "dev-a"));
     await f.settle();
     const refining = await f.claim(12911, 1);
     await f.settle();
@@ -175,14 +175,12 @@ describe("種類ごとの口", () => {
       ROUTINE_FIRE_PORTS_DEV_A: JSON.stringify({ refine: { url: URL_R, token: "test-token-r" } }),
     };
     f.fireByUrl.set(URL_R, new FakeFire());
-    f.github.addLabel(12921, "implement:auto");
-    f.github.addLabel(12921, "status:ready");
-    await f.webhook(labeled(12921, "implement:auto", f.now, "dev-a"));
-    await f.webhook(labeled(12921, "status:ready", f.now + 1, "dev-a", ["implement:auto"]));
+    f.github.addLabel(12921, "next:implement");
+    await f.webhook(labeled(12921, "next:implement", f.now, "dev-a"));
     await f.settle();
     expect(f.fire.calls).toHaveLength(0);
     expect(await f.planOf(12921)).toMatchObject({ phase: "human-wait", wait: "fire-failed" });
-    expect(f.github.labelsOf(12921)).toContain("needs:help");
+    expect(f.github.labelsOf(12921)).toContain("state:needs-help");
     expect(
       await rows("SELECT job, result, port, detail FROM routine_fire_attempts WHERE issue = 12921"),
     ).toEqual([{ job: "implement", result: "fatal", port: null, detail: "no-routine" }]);

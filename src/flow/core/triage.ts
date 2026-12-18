@@ -1,5 +1,5 @@
 /**
- * 人が refine を付けなくても、リファインメントの待ちに入れてよい Issue と、待ちの並びの順。ラベルの名前と順は flow.json の triage。
+ * 人が `next:refine` を付けなくても、リファインメントの待ちに入れてよい Issue と、待ちの並びの順。ラベルの名前と順は flow.json の triage。
  *
  * 優先度のラベルがある Issue だけを拾う（人が一度見て優先度を付けたことを、拾ってよい印にする）。未決の点を AI が決めない
  * 危険度（exclude）・人待ち・人が進める Issue は拾わない。中身の判定は、リファインメントの手順（docs/jobs/refine.md）が
@@ -40,11 +40,11 @@ export function autoRefinable(names: readonly string[]): boolean {
     rankOf("priority", names) !== null &&
     !excluded(names) &&
     !humanHeld(f) &&
-    !f.interactive &&
-    // refine・status:ready があれば、自動で拾う前から流れに乗っている
+    !f.human &&
+    // next:refine・next:implement があれば、自動で拾う前から流れに乗っている
     !f.refine &&
-    !f.ready &&
-    !names.includes(LABELS.inProgress)
+    !f.implement &&
+    !names.includes(LABELS.working)
   );
 }
 

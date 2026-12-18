@@ -63,15 +63,13 @@ const labeled = (
 });
 
 /**
- * sender が implement:auto を付け、続けて status:ready を付ける（着手の合図がそろう）。偽の GitHub のラベルも変える
+ * sender が next:implement を付ける（着手の合図）。偽の GitHub のラベルも変える
  * （指揮は今の姿を読んで決める。Webhook は見直しの合図と、回の持ち主の材料）
  */
 async function start(f: Factory, issue: number, sender: string) {
   const at = f.now;
-  f.github.addLabel(issue, "implement:auto");
-  f.github.addLabel(issue, "status:ready");
-  await f.webhook(labeled(issue, "implement:auto", at, sender));
-  await f.webhook(labeled(issue, "status:ready", at + 1, sender, ["implement:auto"]));
+  f.github.addLabel(issue, "next:implement");
+  await f.webhook(labeled(issue, "next:implement", at, sender));
 }
 
 /** 口ごとの偽の /fire を置く */
@@ -229,7 +227,7 @@ describe("次の口に移る", () => {
     expect(await f.planOf(12841)).toMatchObject({ turn: "ai", run: 1 });
   });
 
-  it("人の口がどれも使えなければ、既定の口には移らずに人待ち（起動の失敗。needs:help）にする", async () => {
+  it("人の口がどれも使えなければ、既定の口には移らずに人待ち（起動の失敗。state:needs-help）にする", async () => {
     const f = await Factory.create("live");
     f.extraVars = { ...THREE };
     const [p1, p2, p3] = [
@@ -243,7 +241,7 @@ describe("次の口に移る", () => {
     expect([p1.calls.length, p2.calls.length, p3.calls.length]).toEqual([1, 1, 1]);
     expect(f.fire.calls).toHaveLength(0);
     expect(await f.planOf(12851)).toMatchObject({ phase: "human-wait", wait: "fire-failed" });
-    expect(f.github.labelsOf(12851)).toContain("needs:help");
+    expect(f.github.labelsOf(12851)).toContain("state:needs-help");
     expect(
       await count(
         "SELECT COUNT(*) AS n FROM runs WHERE issue = 12851 AND end_kind = 'fire-failed'",
@@ -335,7 +333,7 @@ describe("値はあるのに使える口が無い人", () => {
     expect(f.fire.calls).toHaveLength(0);
     expect(p1.calls).toHaveLength(1);
     expect(await f.planOf(12891)).toMatchObject({ phase: "human-wait", wait: "fire-failed" });
-    expect(f.github.labelsOf(12891)).toContain("needs:help");
+    expect(f.github.labelsOf(12891)).toContain("state:needs-help");
     expect(
       await rows("SELECT result, port, detail FROM routine_fire_attempts WHERE issue = 12891"),
     ).toEqual([{ result: "fatal", port: null, detail: "no-routine" }]);

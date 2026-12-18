@@ -29,7 +29,7 @@ export type Sink =
 export const LABEL_SINK: Sink = {
   kind: "labels",
   wait: { answer: LABELS.answer, help: LABELS.help },
-  mode: { auto: LABELS.auto, human: LABELS.interactive },
+  mode: { auto: LABELS.implement, human: LABELS.human },
 };
 
 /**
@@ -37,11 +37,10 @@ export const LABEL_SINK: Sink = {
  * 外す（開き直したら、人が合図を付け直すまで待つ）。整えの回の終わりに書くラベル（refinedLabels）は番のラベルではないので、
  * ここには入れない
  */
-export const OWN_LABELS: readonly string[] = [LABELS.inProgress, LABELS.answer, LABELS.help];
+export const OWN_LABELS: readonly string[] = [LABELS.working, LABELS.answer, LABELS.help];
 
 /**
- * 係が 1 度だけ書くラベル（flow.json の ends の adds）。status:ready は Issue の状態（整った）で、だれかの許可の印ではない。
- * 進め方は、整えの回がリスクと難易度で決める（docs/jobs/refine.md）
+ * 係が 1 度だけ書くラベル（flow.json の ends の adds）。進め方は、整えの回がリスクと難易度で決める（docs/jobs/refine.md）
  */
 export function refinedLabels(outcome: DoneOutcome): StatusLabel[] {
   return [...END_DEF[outcome].adds];
@@ -49,13 +48,20 @@ export function refinedLabels(outcome: DoneOutcome): StatusLabel[] {
 
 const ADDABLE: ReadonlySet<string> = new Set(FLOW.ends.flatMap((e) => e.adds));
 
+/** 前の名前の控え。配りの前に書かれ、まだ写していない控えを、新しい名前で書く（status:ready は next:* に含まれる） */
+const RENAMED: Readonly<Record<string, StatusLabel>> = {
+  "implement:auto": LABELS.implement,
+  "implement:interactive": LABELS.human,
+};
+
 /**
- * 控え（指揮の SQLite の plan_issues.mode_add。`,` でつなぐ）を読む。前の版が書いた 1 つだけの値（implement:auto）も読める
+ * 控え（指揮の SQLite の plan_issues.mode_add。`,` でつなぐ）を読む
  */
 export function parseAdding(text: string | null): StatusLabel[] {
   if (text === null) return [];
   const out: StatusLabel[] = [];
-  for (const name of text.split(",").map((s) => s.trim())) {
+  for (const raw of text.split(",").map((s) => s.trim())) {
+    const name = RENAMED[raw] ?? raw;
     if (ADDABLE.has(name) && !out.includes(name as StatusLabel)) out.push(name as StatusLabel);
   }
   return out;
@@ -87,7 +93,7 @@ export type LabelWant =
 
 /**
  * この仕事のまとまりと係の回のかかわり。none: このまとまりの回が台帳に無い（人が自分で進めている）・ran: 回がある（作業中に
- * 係が status:in-progress を書いた）・merged: 係の回が作った PR がマージされ、Issue が開いたまま
+ * 係が state:working を書いた）・merged: 係の回が作った PR がマージされ、Issue が開いたまま
  */
 export type Stake = "none" | "ran" | "merged";
 
@@ -98,8 +104,8 @@ const set = (label: StatusLabel | null, also: StatusLabel[] = []): LabelWant => 
 });
 
 /**
- * 理由のラベルを書かない人待ちと人が進めているは、係の回があれば、係が作業中に書いた status:in-progress だけを外す（係の回が
- * 無ければ、人が付けたものとして触らない）。merged なら着手の合図 status:ready も外す（仕事のまとまりを終える。Issue は閉じない）
+ * 理由のラベルを書かない人待ちと人が進めているは、係の回があれば、係が作業中に書いた state:working だけを外す（係の回が
+ * 無ければ、人が付けたものとして触らない）。merged なら着手の合図 next:implement も外す（仕事のまとまりを終える。Issue は閉じない）
  */
 export function labelOf(
   phase: Phase,
@@ -109,9 +115,9 @@ export function labelOf(
 ): LabelWant {
   const afterRuns = (): LabelWant =>
     stake === "merged"
-      ? { kind: "drop", labels: [LABELS.inProgress, LABELS.ready] }
+      ? { kind: "drop", labels: [LABELS.working, LABELS.implement] }
       : stake === "ran"
-        ? { kind: "drop", labels: [LABELS.inProgress] }
+        ? { kind: "drop", labels: [LABELS.working] }
         : { kind: "keep" };
   switch (phase) {
     case "refine-wait":
@@ -119,25 +125,25 @@ export function labelOf(
       return set(null);
     }
     case "refining": {
-      return set(LABELS.inProgress, [LABELS.refine]);
+      return set(LABELS.working, [LABELS.refine]);
     }
     case "implementing":
     case "review-wait":
     case "approve-wait":
     case "fix-wait":
     case "fixing": {
-      return set(LABELS.inProgress);
+      return set(LABELS.working);
     }
     case "human-wait": {
       return sink.kind === "labels" && wait !== null
-        ? set(sink.wait[wait], stake === "merged" ? [LABELS.ready] : [])
+        ? set(sink.wait[wait], stake === "merged" ? [LABELS.implement] : [])
         : afterRuns();
     }
     case "human-driven": {
       return afterRuns();
     }
     case "done": {
-      return set(null, [LABELS.ready, LABELS.refine, LABELS.auto, LABELS.interactive]);
+      return set(null, [LABELS.refine, LABELS.implement, LABELS.human]);
     }
   }
 }

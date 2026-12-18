@@ -104,7 +104,7 @@ describe("POST /owner（古い回のセッションに降りさせるフック�
   it("人が止めて人待ちになった後は stale（回が同じでも）", async () => {
     const f = await seed(6503);
     await claim(f, 6503, 1, "session-6503");
-    f.github.addLabel(6503, "needs:help");
+    f.github.addLabel(6503, "state:needs-help");
     await poke(f, 6503);
     await f.settle();
     expect(await f.planOf(6503)).toMatchObject({ phase: "human-wait", wait: "human", run: null });

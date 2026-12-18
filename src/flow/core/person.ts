@@ -1,7 +1,7 @@
 /**
  * 回の持ち主（人）を決める。だれの Routine に頼むかを、Issue ごとに決める。
  *
- * 係が自分で札を付けたとき（リファインメントの完了で implement:auto を写す）も、指揮は係の書き込みを見分けないので、
+ * 係が自分で札を付けたとき（リファインメントの完了で next:implement を写す）も、指揮は係の書き込みを見分けないので、
  * その出来事の送り手（書き込みのトークンのアカウント）を付けた人として覚える。bot（`[bot]` で終わるアカウント）は持ち主にしない。
  */
 import { LABELS, labelFlags } from "./labels.ts";
@@ -53,7 +53,7 @@ const obj = (v: unknown): Json | null =>
 const at = (v: unknown, ...keys: string[]): unknown =>
   keys.reduce<unknown>((cur, key) => obj(cur)?.[key], v);
 
-const isMark = (name: unknown): boolean => name === LABELS.auto || name === LABELS.refine;
+const isMark = (name: unknown): boolean => name === LABELS.implement || name === LABELS.refine;
 
 export function peopleOf(event: string, payload: unknown): People | null {
   if (event !== "issues") return null;
@@ -67,7 +67,7 @@ export function peopleOf(event: string, payload: unknown): People | null {
   const flags = labelFlags(names.filter((n): n is string => typeof n === "string"));
   const mark =
     (action === "labeled" && isMark(at(payload, "label", "name"))) ||
-    (action === "opened" && (flags.auto || flags.refine));
+    (action === "opened" && (flags.implement || flags.refine));
   return {
     sender: login(at(payload, "sender", "login")),
     assignee: login(at(first, "login")),

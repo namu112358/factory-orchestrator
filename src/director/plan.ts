@@ -458,7 +458,7 @@ export class PlanEngine {
       }
       return w;
     });
-    // マージの後に status:ready を外し終えたら、ここで仕事のまとまりを閉じる（後で人が付け直したものは、新しい合図）
+    // マージの後に next:implement を外し終えたら、ここで仕事のまとまりを閉じる（後で人が付け直したものは、新しい合図）
     const phase = this.issueRow(sync.issue)?.phase ?? null;
     this.save(readyCleared({ ...ledger, waits }, sync.remove, phase, now));
     // 整えの回の終わりで書くラベルを書き終えたら、控えから消す（後で人が外しても、付け直さない）

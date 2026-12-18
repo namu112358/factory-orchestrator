@@ -145,8 +145,8 @@ describe("9 件を同時に流した本物の流れ（Issue #194）", () => {
     for (const n of [4, 5, 6, 7, 8, 9]) await waiting(n, "implement-wait", "implement");
     expect(f.fire.fired).toBe(3);
 
-    // ---- 段 1: 動いている回を人が止める（作業中の I(1) に needs:help） ----
-    f.github.addLabel(I(1), "needs:help");
+    // ---- 段 1: 動いている回を人が止める（作業中の I(1) に state:needs-help） ----
+    f.github.addLabel(I(1), "state:needs-help");
     await poke(f, I(1));
     await step("段 1");
     expect(await plan(1)).toMatchObject({ phase: "human-wait", wait: "human", run: null });
@@ -155,17 +155,17 @@ describe("9 件を同時に流した本物の流れ（Issue #194）", () => {
     await startedRun(4, 1, "implement");
     expect(await busy()).toEqual([I(2), I(3), I(4)]);
 
-    // ---- 段 2: 外して出し直す（needs:help を外す）。同じ仕事（実装）の待ちに入る ----
+    // ---- 段 2: 外して出し直す（state:needs-help を外す）。同じ仕事（実装）の待ちに入る ----
     // 待ちに入った時刻の順なので、列の後ろに並ぶ（新しい回は、枠が空いて順が来たときに起動する。下の「順に流す」で確かめる）
-    f.github.removeLabel(I(1), "needs:help");
+    f.github.removeLabel(I(1), "state:needs-help");
     await poke(f, I(1));
     await step("段 2");
     await waiting(1, "implement-wait", "implement");
-    expect(f.github.labelsOf(I(1))).not.toContain("needs:help");
+    expect(f.github.labelsOf(I(1))).not.toContain("state:needs-help");
     expect(firesOf(1)).toEqual([`${I(1)}:1`]);
 
-    // ---- 段 3: 人が引き取る（作業中の I(2) に implement:interactive） ----
-    f.github.addLabel(I(2), "implement:interactive");
+    // ---- 段 3: 人が引き取る（作業中の I(2) に next:human） ----
+    f.github.addLabel(I(2), "next:human");
     await poke(f, I(2));
     await step("段 3");
     expect(await plan(2)).toMatchObject({ phase: "human-driven", turn: "human", run: null });
@@ -175,7 +175,7 @@ describe("9 件を同時に流した本物の流れ（Issue #194）", () => {
     await startedRun(5, 1, "implement");
     expect(await busy()).toEqual([I(3), I(4), I(5)]);
 
-    // ---- 段 4: 自動に戻す（implement:interactive を外し、implement:auto と status:ready がある形） ----
+    // ---- 段 4: 自動に戻す（next:human を外し、next:implement がある形） ----
     // 段 2 と同じく、実装の待ちとして列の後ろに並ぶ
     f.github.labels.set(I(2), new Set(GO));
     await poke(f, I(2));
@@ -196,22 +196,22 @@ describe("9 件を同時に流した本物の流れ（Issue #194）", () => {
     await poke(f, I(3));
     await step("段 5（閉じた）");
     expect(await plan(3)).toMatchObject({ phase: "human-wait", wait: "pr-closed" });
-    expect(f.github.labelsOf(I(3))).toContain("needs:help");
+    expect(f.github.labelsOf(I(3))).toContain("state:needs-help");
     pull3.state = "open";
     await poke(f, I(3));
     await step("段 5（開き直した）");
-    // 頭の commit は通ったままなので、Approve 待ちに戻る（枠は使わない）。人待ちを解いて needs:help を外す
+    // 頭の commit は通ったままなので、Approve 待ちに戻る（枠は使わない）。人待ちを解いて state:needs-help を外す
     expect(await plan(3)).toMatchObject({ phase: "approve-wait", wait: null });
-    expect(f.github.labelsOf(I(3))).not.toContain("needs:help");
+    expect(f.github.labelsOf(I(3))).not.toContain("state:needs-help");
     expect(firesOf(3)).toEqual([`${I(3)}:1`]);
     expect(await busy()).toEqual([I(4), I(5), I(6)]);
 
-    // ---- 段 6: 待ちの間に合図を外して付け直す（枠待ちの I(7) の status:ready） ----
-    f.github.removeLabel(I(7), "status:ready");
+    // ---- 段 6: 待ちの間に合図を外して付け直す（枠待ちの I(7) の next:implement） ----
+    f.github.removeLabel(I(7), "next:implement");
     await poke(f, I(7));
     await step("段 6（外した）");
     expect(await plan(7)).toMatchObject({ phase: "human-driven", turn: "human", run: null });
-    f.github.addLabel(I(7), "status:ready");
+    f.github.addLabel(I(7), "next:implement");
     await poke(f, I(7));
     await step("段 6（付け直した）");
     // 待ちに戻る。待ちに入った時刻の順なので、元の順（I(8) の前）ではなく、列の後ろ（I(2) の後ろ）に並ぶ
@@ -230,7 +230,7 @@ describe("9 件を同時に流した本物の流れ（Issue #194）", () => {
 
     // ---- 段 8: リファインメントに回す（枠待ちの I(9) を、人が refine だけにする）→ リファインメントの待ち ----
     // 待ちのまま仕事が替わったので、待ちに入った時刻（始まり）を保ち、列の先頭に残る
-    f.github.labels.set(I(9), new Set(["refine"]));
+    f.github.labels.set(I(9), new Set(["next:refine"]));
     await poke(f, I(9));
     await step("段 8（refine）");
     await waiting(9, "refine-wait", "refine");
@@ -244,15 +244,15 @@ describe("9 件を同時に流した本物の流れ（Issue #194）", () => {
     await startedRun(9, 1, "refine");
     await merged(6);
 
-    // 段 8 の続き: リファインメントの問い（blocked → needs:answer）。人待ちは枠を使わないので、段 2 の I(1) が新しい回で入る
+    // 段 8 の続き: リファインメントの問い（blocked → state:needs-answer）。人待ちは枠を使わないので、段 2 の I(1) が新しい回で入る
     await done(9, "blocked");
     await step("段 8（問い）");
     expect(await plan(9)).toMatchObject({ phase: "human-wait", wait: "answer" });
-    expect(f.github.labelsOf(I(9))).toContain("needs:answer");
+    expect(f.github.labelsOf(I(9))).toContain("state:needs-answer");
     await startedRun(1, 2, "implement");
     expect(firesOf(1)).toEqual([`${I(1)}:1`, `${I(1)}:2`]);
-    // 人が答えて needs:answer を外す → もう一度リファインメントの待ち（今度は列の後ろ）
-    f.github.removeLabel(I(9), "needs:answer");
+    // 人が答えて state:needs-answer を外す → もう一度リファインメントの待ち（今度は列の後ろ）
+    f.github.removeLabel(I(9), "state:needs-answer");
     await poke(f, I(9));
     await step("段 8（答えた）");
     await waiting(9, "refine-wait", "refine");
@@ -282,11 +282,9 @@ describe("9 件を同時に流した本物の流れ（Issue #194）", () => {
     await merged(1);
     await done(9, "refined");
     await step("段 8（refined）");
-    // 係が status:ready と implement:auto を写し、同じ見直しで実装を起動する（人の門は無い）。
+    // 係が next:implement を写し、同じ見直しで実装を起動する（人の門は無い）。
     // 作業中は I(2)・I(7) の 2 件なので、空いた 3 つめの枠に入る
-    expect(f.github.labelsOf(I(9))).toEqual(
-      expect.arrayContaining(["status:ready", "implement:auto"]),
-    );
+    expect(f.github.labelsOf(I(9))).toEqual(expect.arrayContaining(["next:implement"]));
     await startedRun(9, 3, "implement");
 
     await implemented(2);

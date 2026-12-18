@@ -309,20 +309,20 @@ describe("commandOps", () => {
       args.some((a) => a.includes("/labels?"))
         ? {
             stdout:
-              '{"name":"status:ready","color":"0e8a16","description":"x"}\n{"name":"bug","color":"d73a4a","description":null}\n',
+              '{"name":"next:implement","color":"0e8a16","description":"x"}\n{"name":"bug","color":"d73a4a","description":null}\n',
           }
         : {},
     );
     const ops = commandOps(ACCOUNT, r.run);
     assert.deepEqual(await ops.listLabels(REPO), [
-      { name: "status:ready", color: "0e8a16", description: "x" },
+      { name: "next:implement", color: "0e8a16", description: "x" },
       { name: "bug", color: "d73a4a", description: null },
     ]);
     await ops.updateLabel(
       REPO,
-      LABEL_SPECS.find((l) => l.name === "status:ready")!,
+      LABEL_SPECS.find((l) => l.name === "next:implement")!,
     );
-    assert.ok(r.runs[1]!.args.includes(`repos/${REPO}/labels/status%3Aready`));
+    assert.ok(r.runs[1]!.args.includes(`repos/${REPO}/labels/next%3Aimplement`));
     assert.ok(r.runs[1]!.args.includes("PATCH"));
   });
 

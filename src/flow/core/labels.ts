@@ -3,13 +3,12 @@ import type { StatusLabel } from "./types.ts";
 
 /** 色・説明・だれが付けるかは flow.json の labels */
 export const LABELS = {
-  refine: "refine",
-  ready: "status:ready",
-  inProgress: "status:in-progress",
-  auto: "implement:auto",
-  interactive: "implement:interactive",
-  answer: "needs:answer",
-  help: "needs:help",
+  refine: "next:refine",
+  implement: "next:implement",
+  human: "next:human",
+  working: "state:working",
+  answer: "state:needs-answer",
+  help: "state:needs-help",
 } as const satisfies Record<string, StatusLabel>;
 
 /** color は 6 桁の 16 進（# なし） */
@@ -26,9 +25,8 @@ export const LABEL_SPECS: readonly LabelSpec[] = [...FLOW.labels, ...FLOW.triage
 
 export type LabelFlags = {
   refine: boolean;
-  ready: boolean;
-  auto: boolean;
-  interactive: boolean;
+  implement: boolean;
+  human: boolean;
   answer: boolean;
   help: boolean;
 };
@@ -37,9 +35,8 @@ export function labelFlags(names: readonly string[]): LabelFlags {
   const set = new Set(names);
   return {
     refine: set.has(LABELS.refine),
-    ready: set.has(LABELS.ready),
-    auto: set.has(LABELS.auto),
-    interactive: set.has(LABELS.interactive),
+    implement: set.has(LABELS.implement),
+    human: set.has(LABELS.human),
     answer: set.has(LABELS.answer),
     help: set.has(LABELS.help),
   };
@@ -51,12 +48,17 @@ export function humanHeld(f: LabelFlags): boolean {
 }
 
 export function autoImplement(f: LabelFlags): boolean {
-  return f.auto && !f.interactive;
+  return f.implement && !f.human;
 }
 
-/** 着手の合図（実装の待ちに入れてよい） */
+/** 着手の合図（実装の待ちに入れてよい）。next:human と並んだら、人が進めるほうが勝つ */
 export function startSignal(f: LabelFlags): boolean {
-  return f.ready && autoImplement(f) && !humanHeld(f);
+  return autoImplement(f) && !humanHeld(f);
+}
+
+/** 整えを終えた（実装か人の進め方が決まった）。前の status:ready にあたる */
+export function decided(f: LabelFlags): boolean {
+  return f.implement || f.human;
 }
 
 export function isHumanLabel(name: string): boolean {
@@ -65,5 +67,5 @@ export function isHumanLabel(name: string): boolean {
 
 /** 付けた・外したときに、合図がそろったかを読み直すラベル */
 export function isSignalLabel(name: string): boolean {
-  return name === LABELS.ready || name === LABELS.auto || name === LABELS.interactive;
+  return name === LABELS.implement || name === LABELS.human;
 }

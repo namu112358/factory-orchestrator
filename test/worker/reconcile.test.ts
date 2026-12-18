@@ -66,16 +66,16 @@ async function ledgerIssue(f: Factory, issue: number): Promise<void> {
 const planned = async (f: Factory) => (await f.stub.planSnapshot()).map((v) => v.issue);
 
 describe("見直しに積む Issue（sweepIssues）", () => {
-  it("合図のラベル（refine、status:ready と implement:auto）か係のラベル（status:in-progress・needs:*）がある Issue と、PLAN_AUTO_REFINE が true なら自動のリファインメントで拾う Issue だけ", () => {
+  it("合図のラベル（next:refine・next:implement）か係のラベル（state:working・state:needs-*）がある Issue と、PLAN_AUTO_REFINE が true なら自動のリファインメントで拾う Issue だけ", () => {
     expect(
       sweepIssues([
-        { issue: 1, labels: ["refine"] },
-        { issue: 2, labels: ["status:ready", "implement:auto"] },
-        { issue: 3, labels: ["status:ready"] },
-        { issue: 4, labels: ["implement:auto"] },
-        { issue: 5, labels: ["needs:answer"] },
-        { issue: 6, labels: ["needs:help"] },
-        { issue: 7, labels: ["status:in-progress"] },
+        { issue: 1, labels: ["next:refine"] },
+        { issue: 2, labels: ["next:implement"] },
+        { issue: 3, labels: ["next:human"] },
+        { issue: 4, labels: ["status:ready", "implement:auto"] },
+        { issue: 5, labels: ["state:needs-answer"] },
+        { issue: 6, labels: ["state:needs-help"] },
+        { issue: 7, labels: ["state:working"] },
         { issue: 8, labels: ["type:feat"] },
         { issue: 9, labels: [] },
         { issue: 10, labels: ["priority:p1"] },
@@ -381,7 +381,7 @@ describe("毎時の突き合わせの網（Issue #202）", () => {
 
   it("受け口に届いたのに見直されなかった Issue を、毎時の突き合わせで見直す（端から端まで）", async () => {
     const f = await Factory.create("live");
-    // 人が自動に戻した（implement:auto を付けた）出来事は届いて D1 に残ったが、指揮に届かなかった
+    // 人が自動に戻した（next:implement を付けた）出来事は届いて D1 に残ったが、指揮に届かなかった
     f.directorDown = true;
     await label(f, 4201, GO);
     f.directorDown = false;
@@ -459,7 +459,7 @@ describe("突き合わせの記録（recordReconcile）", () => {
     f.github.labels.set(2071, new Set(GO));
     f.github.labels.set(2072, new Set());
     f.directorDown = true;
-    expect((await f.webhook(issueLabel(2071, "status:ready", f.now))).status).toBe(500);
+    expect((await f.webhook(issueLabel(2071, "next:implement", f.now))).status).toBe(500);
     f.directorDown = false;
 
     const result = await f.cron();
@@ -508,16 +508,16 @@ const inboxOf = (deliveryId: string) =>
     }>();
 
 describe("古い出来事と渡し直し", () => {
-  it("ready の合図を指揮へ渡せず、人が status:ready を外した後で渡し直しても、今の姿で決めるので起動しない", async () => {
+  it("ready の合図を指揮へ渡せず、人が next:implement を外した後で渡し直しても、今の姿で決めるので起動しない", async () => {
     const f = await Factory.create("live");
     f.github.labels.set(2101, new Set(GO));
     f.directorDown = true;
-    const ready = await f.webhook(issueLabel(2101, "status:ready", f.now));
+    const ready = await f.webhook(issueLabel(2101, "next:implement", f.now));
     expect(ready.status, "指揮へ渡せず 500").toBe(500);
     f.directorDown = false;
 
-    // 人が status:ready を外した（その Webhook は先に指揮へ届く）
-    await label(f, 2101, ["implement:auto"]);
+    // 人が next:implement を外した（その Webhook は先に指揮へ届く）
+    await label(f, 2101, []);
     await f.settle();
 
     expect(await forwardPending(f.workerEnv())).toEqual({ ...NO_FORWARD, forwarded: 1 });
@@ -535,7 +535,7 @@ describe("古い出来事と渡し直し", () => {
     f.github.labels.set(2401, new Set(GO));
     f.directorDown = true;
     const received = f.now;
-    expect((await f.webhook(issueLabel(2401, "status:ready", received))).status).toBe(500);
+    expect((await f.webhook(issueLabel(2401, "next:implement", received))).status).toBe(500);
     f.directorDown = false;
 
     await f.advance(HOUR);

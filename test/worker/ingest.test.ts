@@ -68,14 +68,9 @@ const labeledIssue = (issue: number) => ({
     number: issue,
     title: `題-${SECRET_TEXT}`,
     body: SECRET_TEXT,
-    labels: [
-      { name: "status:ready" },
-      { name: "implement:auto" },
-      { name: "type:feat" },
-      { name: "risk:low" },
-    ],
+    labels: [{ name: "next:implement" }, { name: "type:feat" }, { name: "risk:low" }],
   },
-  label: { name: "status:ready", description: SECRET_TEXT },
+  label: { name: "next:implement", description: SECRET_TEXT },
   sender: { login: "someone" },
 });
 
@@ -95,7 +90,7 @@ describe("POST /github", () => {
       action: "labeled",
       issue: 101,
       pr: null,
-      label: "status:ready",
+      label: "next:implement",
       sender: "someone",
     });
     expect(typeof row?.received_at, "受けた時刻がある").toBe("number");

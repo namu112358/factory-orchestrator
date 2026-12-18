@@ -300,7 +300,7 @@ describe("POST /done", () => {
     ]);
   });
 
-  it("確認事項で止まった: 答え待ちの人待ちにして needs:answer を写す（影なので記録だけ）", async () => {
+  it("確認事項で止まった: 答え待ちの人待ちにして state:needs-answer を写す（影なので記録だけ）", async () => {
     const f = await seed(4102, "shadow");
     const token = await claimToken(f, 4102, 1);
     expect((await done(f, 4102, 1, "blocked", token)).status).toBe(200);
@@ -315,7 +315,7 @@ describe("POST /done", () => {
       4102,
     );
     expect(actions.at(-1)).toEqual({
-      label_add: '["needs:answer"]',
+      label_add: '["state:needs-answer"]',
       shadow: 1,
       reason: "plan:human-wait",
     });
