@@ -181,7 +181,7 @@ Routine が動いている間に人が止めたら（`state:needs-*` を付け�
 ### 係の回の後のラベル（Issue #147）
 
 - 理由のラベルを書かない人待ち（人が止めた・足りないもの）と人が進めているは、台帳にこの仕事のまとまりの回があれば、係が作業中に書いた `state:working` を外す。台帳に回が無ければ、人が付けたものとして触らない。
-- 係の回が作った PR がマージされ、Issue が開いたままなら、まず人待ち `pr-merged`（`state:needs-help`）に入れて人に知らせる（Issue #310。起動しない・`next:implement` と `state:working` を外す・Issue は閉じない・台帳のまとまりは閉じない。係は自分では解かない）。人が Issue を閉じたら終わり。人が `state:needs-help` を外したら解き、同じ回・頭の commit では出し直さず、仕事のまとまりを終える。人がすることは `src/flow/core/flow.json` の `waits` の `pr-merged`、テストは `test/core/plan-310.test.ts`。`status:ready` を外し終えたとき（ラベルの写しを書き終えたとき。`src/director/core/plan-ledger.ts` の `readyCleared`。Issue #155）か、外れたのを見た見直しで台帳のまとまりを閉じ、人が着手の合図を付け直したら新しいまとまりとして始める（外し終えた後に付け直した `status:ready` は、もう一度外さない）。
+- 係の回が作った PR がマージされ、Issue が開いたままなら、まず人待ち `pr-merged`（`state:needs-help`）に入れて人に知らせる（Issue #310。起動しない・`next:implement` と `state:working` を外す・Issue は閉じない・台帳のまとまりは閉じない。係は自分では解かない）。人が Issue を閉じたら終わり。人が `state:needs-help` を外したら解き、同じ回・頭の commit では出し直さず、仕事のまとまりを終える。人がすることは `src/flow/core/flow.json` の `waits` の `pr-merged`、テストは `test/core/plan-310.test.ts`。`next:implement` を外し終えたとき（ラベルの写しを書き終えたとき。`src/director/core/plan-ledger.ts` の `readyCleared`。Issue #155）か、外れたのを見た見直しで台帳のまとまりを閉じ、人が着手の合図を付け直したら新しいまとまりとして始める（外し終えた後に付け直した `next:implement` は、もう一度外さない）。
 - Issue が閉じたら（終わり）、`next:refine`・`next:implement`・`next:human` を外す（閉じた Issue に進め方のラベルを残さない。開き直したら、人が合図を付け直す。Issue #155）。
 - 形と表は上の「状態の名前とラベル・ステータス」、テストは `test/core/plan-147.test.ts` と `test/worker/plan-engine-pulls.test.ts` にあります。
 

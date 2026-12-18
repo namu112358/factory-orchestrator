@@ -68,7 +68,7 @@ describe("refined-interactive の決まった文のコメント（Issue #332）"
     expect(f.github.labelsOf(33205).toSorted()).toEqual(["next:human"]);
     expect(await f.planOf(33205)).toMatchObject({ phase: "human-driven" });
     expect(f.fire.fired).toBe(1);
-    // 人が next:human を外して next:implement を付けたら、実装へ進む
+    // 人が next:implement を付けてから next:human を外したら、実装へ進む
     f.github.removeLabel(33205, "next:human");
     f.github.addLabel(33205, "next:implement");
     await poke(f, 33205);
