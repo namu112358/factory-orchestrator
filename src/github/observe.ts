@@ -17,6 +17,7 @@ import {
   readIssue,
   reviewersToAsk,
 } from "./core/observe.ts";
+import { pageRows } from "./core/schema.ts";
 
 /** 読むのに使う設定（どれも任意。生成した Env の型には無い） */
 export type ReadEnv = {
@@ -91,11 +92,10 @@ async function readMore(
   let events: unknown[] | undefined;
   if (needsReopenRead(observed?.pull ?? null)) {
     const first = await g.getPage(`${g.api}/issues/${row.number}/events?per_page=100`);
-    events = Array.isArray(first.json) ? [...first.json] : [];
+    events = pageRows(first.json);
     const last = lastPage(first.link, g.base);
     if (last !== null) {
-      const tail = (await g.getPage(last)).json;
-      if (Array.isArray(tail)) events.push(...tail);
+      events.push(...pageRows((await g.getPage(last)).json));
     }
     observed = observe({ ...reads, pull, events }, naming);
   }
@@ -177,7 +177,7 @@ export async function readObserved(
       const page = await get(
         `/pulls?state=all&head=${encodeURIComponent(`${owner}:${ref}`)}&per_page=100`,
       );
-      if (Array.isArray(page)) pulls.push(...page);
+      pulls.push(...pageRows(page));
     }
     const row = pickPull(pulls, issue, naming);
     const detail = needsPullDetail(row)
