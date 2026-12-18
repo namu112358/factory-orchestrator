@@ -25,6 +25,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `scripts/render-wrangler-config.ts`                                                   | 配りの設定のファイル（commit しない）を、`wrangler.jsonc` と環境変数から作る                                                        |
 | `src/index.ts`                                                                        | Worker の入り口                                                                                                                     |
 | `src/director/director.ts`・`src/director/plan.ts`・`src/director/outbox.ts`          | 指揮の Durable Object と、その見直し（読む → 決める → 差分を書く。`docs/design/director.md`）                                       |
+| `src/director/plan-store.ts`・`src/director/plan-views.ts`                            | 見直しの台帳の表（作る・読む・書く）と、読むだけの口                                                                                |
 | `src/ingest/ingest.ts`・`src/ingest/forward.ts`                                       | 受け口（`POST /github`・`POST /signal`）と、指揮へ渡す・受け箱から渡し直す                                                          |
 | `src/reconcile/reconcile.ts`・`src/reconcile/sweep.ts`・`src/reconcile/deliveries.ts` | 毎時の突き合わせと、書けない状態から戻ったときの追いつき                                                                            |
 | `src/dispatch/fire.ts`・`src/dispatch/github-sync.ts`・`src/slack/slack.ts`           | キューの受け手（起動・GitHub への書き込み・Slack。`docs/runbooks/slack.md`）                                                        |
@@ -44,7 +45,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `migrations/`                                                                         | D1 のマイグレーション（`docs/design/repositories.md`）                                                                              |
 | `.mergify.yml`                                                                        | Mergify のマージの条件（チェックの名前・PR を作るアカウントは `src/flow/core/rules.ts` に合わせる）                                 |
 | `.pullfrog/review.md`                                                                 | Pullfrog のレビューの基準                                                                                                           |
-| `.dependency-cruiser.cjs`                                                             | モジュールの向きの規則（読んでよい先の表・core の純粋さ・director は contract.ts だけ・循環・孤立）と、型だけの名指しの例外         |
+| `.dependency-cruiser.cjs`                                                             | モジュールの向きの規則（向きの表・外へ見せる殻・core の純粋さ・director は contract.ts だけ・循環・孤立）と、型だけの名指しの例外   |
 
 ## 決まり
 

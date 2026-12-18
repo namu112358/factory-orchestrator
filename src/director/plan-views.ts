@@ -1,0 +1,227 @@
+import type { FireRequest } from "../dispatch/core/dispatch.ts";
+import { combineOwner, type OwnerAnswer } from "../dispatch/core/owner.ts";
+import type { Limits } from "../dispatch/core/ports.ts";
+import type { SlotKind } from "../dispatch/core/slot.ts";
+import type { IssueState, Job, Turn } from "../flow/core/types.ts";
+import type { CurrentRun } from "../github/core/pulls.ts";
+import { type QueueStats, queueStats } from "../slack/core/slack.ts";
+import { initialState } from "./core/gate.ts";
+import { awaitingFire, lastRun, ownerOfRun, waiting } from "./core/plan-ledger.ts";
+import { gateWork } from "./core/plan.ts";
+import { gateRows, issueRow, type IssueRow, loadLedger } from "./plan-store.ts";
+
+/** 読むだけの口（src/director/plan.ts の PlanEngine が呼ぶ）。指揮の数える包みを受ける */
+type PlanSql = Pick<SqlStorage, "exec">;
+
+/** 関門の入力の持ち主と、起動を待たせるか（src/director/plan.ts の PlanHost の一部） */
+type GateHost = {
+  fireHold(issue: number, job: Job, now: number): number | null;
+  currentOwner(issue: number): string | null;
+  runOwner(issue: number): string | null;
+};
+
+/** 控え（views）に出す済んだ Issue は、見直した新しい順にこの数まで */
+const VIEW_DONE_LIMIT = 20;
+
+export const HOUR_MS = 3_600_000;
+
+/** 決めるのには使わない（関門のほかの Issue の数え・GET /state・テストが読む） */
+export type PlanView = {
+  issue: number;
+  phase: string | null;
+  wait: string | null;
+  job: Job | null;
+  /** 終わっていない回 */
+  run: number | null;
+  turn: Turn;
+  /** 待ち・作業中（AI の番と、Approve 待ちでない外の番）の Issue だけ。ほかは null */
+  slot: SlotKind | null;
+  nextAt: number | null;
+  reviewedAt: number | null;
+};
+
+export const occupies = (turn: Turn, passed: boolean) =>
+  turn === "ai" || (turn === "outside" && !passed);
+
+/** 古い時間帯の行は消さない */
+export function readsInHourOf(
+  sql: PlanSql,
+  now: number,
+  limit: number,
+): { calls: number; limit: number } {
+  const calls =
+    sql
+      .exec<{
+        calls: number;
+      }>("SELECT calls FROM plan_reads WHERE hour = ?", Math.floor(now / HOUR_MS))
+      .toArray()[0]?.calls ?? 0;
+  return { calls, limit };
+}
+
+/**
+ * 関門の入力: ほかの Issue の番と枠の種類（前の見直しの控え）と、持ち主。起動の口の残りが少なくて待たせている待ちの Issue は、候補から外す（枠を取らせない。
+ * 直しや、口に空きのあるほかの人の Issue を先に通す）。時刻が null なら外さない（数えるだけのとき）
+ */
+export function gateInputs(
+  sql: PlanSql,
+  host: GateHost,
+  issue: number,
+  now: number | null,
+): {
+  others: IssueState[];
+  owners: Map<number, string | null>;
+} {
+  const rows = gateRows(sql, issue).filter(
+    (r) =>
+      r.turn !== "waiting" ||
+      r.job === null ||
+      now === null ||
+      host.fireHold(r.issue, r.job, now) === null,
+  );
+  const others = rows.map((r): IssueState => ({
+    ...initialState(r.issue),
+    turn: r.turn,
+    waitingSince: r.waiting_since,
+    work: gateWork(r),
+    passed: r.passed === 1,
+    ...(r.queue_rank === null ? {} : { rank: r.queue_rank }),
+  }));
+  const owners = new Map<number, string | null>([
+    ...others.map((s): [number, string | null] => [
+      s.issue,
+      s.turn === "waiting" ? host.currentOwner(s.issue) : host.runOwner(s.issue),
+    ]),
+    [issue, host.currentOwner(issue)],
+  ]);
+  return { others, owners };
+}
+
+/**
+ * 毎時のまとめ。関門の入力と同じ行・持ち主・枠の設定で数える。Issue の番号は 1 からなので、0 を渡して、除く Issue を
+ * 無しにする。起動の口の残りが少なくて待たせている待ちの Issue も、待ちの列にいるので数える（時刻を渡さない）
+ */
+export function queueStatsOf(sql: PlanSql, host: GateHost, limits: Limits): QueueStats {
+  const { others, owners } = gateInputs(sql, host, 0, null);
+  return queueStats(others, owners, limits);
+}
+
+export function awaitingFireOf(sql: PlanSql, r: FireRequest): boolean {
+  if (!issueRow(sql, r.issue)) return false;
+  return awaitingFire(loadLedger(sql, r.issue), r.run, r.job);
+}
+
+/** 回があり、まだ終わらず、いちばん新しい回 */
+export function canFinishOf(sql: PlanSql, issue: number, run: number): boolean {
+  if (!issueRow(sql, issue)) return false;
+  const ledger = loadLedger(sql, issue);
+  const r = ledger.runs.find((x) => x.run === run);
+  return r !== undefined && r.end === null && run === lastRun(ledger);
+}
+
+export function currentRunOf(sql: PlanSql, issue: number): CurrentRun | null {
+  if (!issueRow(sql, issue)) return null;
+  const ledger = loadLedger(sql, issue);
+  const last = lastRun(ledger);
+  const r = ledger.runs.find((x) => x.run === last);
+  return r
+    ? { run: r.run, claimedAt: r.claimedAt, open: r.end === null, pushes: r.job !== "rereview" }
+    : null;
+}
+
+export function jobOfRun(sql: PlanSql, issue: number, run: number): Job | null {
+  if (!issueRow(sql, issue)) return null;
+  return loadLedger(sql, issue).runs.find((r) => r.run === run)?.job ?? null;
+}
+
+export function sessionRunOf(
+  sql: PlanSql,
+  sessionId: string,
+): { issue: number; run: number } | null {
+  const claim = sql
+    .exec<{ issue: number; run: number }>(
+      `SELECT issue, run FROM claims WHERE session_id = ? AND outcome IS NULL
+       ORDER BY claimed_at DESC LIMIT 1`,
+      sessionId,
+    )
+    .toArray()[0];
+  if (!claim || !issueRow(sql, claim.issue)) return null;
+  return ownerOfRun({ run: claim.run, outcome: null }, loadLedger(sql, claim.issue)) === "current"
+    ? claim
+    : null;
+}
+
+/** 止めた回は stale */
+export function ownerOf(sql: PlanSql, sessionIds: readonly string[]): OwnerAnswer {
+  return combineOwner(
+    sessionIds.map((id) => {
+      const claim =
+        sql
+          .exec<{ issue: number; run: number; outcome: string | null }>(
+            `SELECT issue, run, outcome FROM claims WHERE session_id = ?
+             ORDER BY claimed_at DESC, run DESC LIMIT 1`,
+            id,
+          )
+          .toArray()[0] ?? null;
+      if (!claim) return "unknown";
+      return ownerOfRun(claim, issueRow(sql, claim.issue) ? loadLedger(sql, claim.issue) : null);
+    }),
+  );
+}
+
+export function waitingNowOf(sql: PlanSql, issue: number): boolean {
+  return issueRow(sql, issue) !== null && waiting(loadLedger(sql, issue));
+}
+
+/** 入った古い順 */
+export function approvalsOf(sql: PlanSql): { issue: number; pr: number | null; since: number }[] {
+  return sql
+    .exec<{ issue: number; since: number; pr: number | null }>(
+      `SELECT i.issue, COALESCE(i.phase_since, i.reviewed_at, 0) AS since,
+         (SELECT MAX(pr) FROM plan_heads h WHERE h.issue = i.issue) AS pr
+       FROM plan_issues i WHERE i.phase = 'approve-wait' ORDER BY since, i.issue`,
+    )
+    .toArray();
+}
+
+/**
+ * 番号の小さい順。済んでいない Issue は全部、済んだ Issue は見直した新しい順に VIEW_DONE_LIMIT 件まで（読みの行を、
+ * 済んだ Issue の数に比例させない）
+ */
+export function viewsOf(sql: PlanSql): PlanView[] {
+  const open = sql
+    .exec<IssueRow>("SELECT * FROM plan_issues WHERE turn != 'done' ORDER BY issue")
+    .toArray();
+  const done = sql
+    .exec<IssueRow>(
+      "SELECT * FROM plan_issues WHERE turn = 'done' ORDER BY reviewed_at DESC LIMIT ?",
+      VIEW_DONE_LIMIT,
+    )
+    .toArray();
+  const rows = [...open, ...done].sort((a, b) => a.issue - b.issue);
+  return rows.map((r) => {
+    const active =
+      sql
+        .exec<{ run: number }>(
+          "SELECT MAX(run) AS run FROM plan_runs WHERE issue = ? AND end IS NULL AND requested_at > ?",
+          r.issue,
+          r.closed_at ?? -1,
+        )
+        .one().run ?? null;
+    return {
+      issue: r.issue,
+      phase: r.phase,
+      wait: r.wait,
+      job: r.job,
+      run: active,
+      turn: r.turn,
+      slot:
+        r.turn === "waiting" || occupies(r.turn, r.passed === 1)
+          ? gateWork(r) === "refine"
+            ? "refine"
+            : "implement"
+          : null,
+      nextAt: r.next_at,
+      reviewedAt: r.reviewed_at,
+    };
+  });
+}
