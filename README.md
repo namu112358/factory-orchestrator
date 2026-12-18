@@ -400,7 +400,7 @@ node --experimental-strip-types scripts/estimate-d1-writes.ts migrations/00NN_xx
 
 名前・要るか・使いみちは `src/repository/core/env-names.ts` の `ENV_NAMES` にあります（`GET /state` の `missingEnv` が、足りない名前を出します）。Routine の側にも同じ値を置くもの（`SIGNAL_KEY`・`ROUTINE_CLAIM_KEY` など）は [docs/runbooks/live.md](docs/runbooks/live.md) の「値の対応」にあります。
 
-- `GITHUB_WRITE_TOKEN` は、Issues と Pull requests の書き込みの権限が要ります。書き込みの権限が要るのはこれだけで、読むだけの `GITHUB_READ_TOKEN` とは分けます。
+- `GITHUB_WRITE_TOKEN` は、Issues と Pull requests の書き込みの権限が要ります。PR のブランチに土台を取り込む（`update-branch`）のも、GitHub の文書の上ではこの権限で足ります（GitHub App のトークンなら Contents の書き込みも要ります。実地では確かめていないので、`update-branch` が 403 になったら Contents の書き込みを足します）。書き込みの権限が要るのはこれだけで、読むだけの `GITHUB_READ_TOKEN` とは分けます。
 - `GITHUB_READ_TOKEN` は、Issues・Pull requests・Checks の read で足ります。リポジトリの Webhooks の read を足すと、指揮が書けない状態から戻ったときに、落とした Webhook の配達を数えます（無ければ `/state` の `catchUp.last.unreadable` が `forbidden`。`docs/design/director.md`）。
 - `ROUTINE_FIRE_PORTS_<ログイン名>` の形は `docs/design/routines.md` にあります。
 
