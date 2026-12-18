@@ -5,14 +5,16 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
-  AXIOM_MAX_RETRIES,
+  AXIOM_ATTEMPTS,
+  AXIOM_CHUNK_BYTES,
+  AXIOM_DEADLINE_MS,
+  AXIOM_TIMEOUT_MS,
   axiomConfigOf,
   axiomDelta,
-  axiomRetryDelay,
+  axiomRetryDelayMs,
   axiomTarget,
   axiomVerdict,
   axiomView,
-  isAxiomMessage,
   recordCount,
   sessionIdsByResource,
   splitOtlp,
@@ -276,56 +278,81 @@ describe("splitOtlp", () => {
 
 describe("試し直しの判定", () => {
   it("2xx は送れた", () => {
-    assert.deepEqual(axiomVerdict(200, 1), { action: "sent" });
-    assert.deepEqual(axiomVerdict(204, 3), { action: "sent" });
+    assert.deepEqual(axiomVerdict(200, 1, AXIOM_DEADLINE_MS), { action: "sent" });
+    assert.deepEqual(axiomVerdict(204, AXIOM_ATTEMPTS, 0), { action: "sent" });
   });
 
-  it("429・5xx・届かないときは、上限まで間をおいて試し直し、上限を超えたら諦める", () => {
+  it("429・5xx・届かないときは、回数の上限まで間をおいて試し直し、上限で諦める", () => {
     for (const status of [null, 429, 500, 503]) {
       assert.deepEqual(
-        axiomVerdict(status, 1),
-        { action: "retry", delaySeconds: 30 },
+        axiomVerdict(status, 1, AXIOM_DEADLINE_MS),
+        { action: "retry", delayMs: 1_000 },
         String(status),
       );
-      assert.equal(axiomVerdict(status, AXIOM_MAX_RETRIES).action, "retry");
-      assert.deepEqual(axiomVerdict(status, AXIOM_MAX_RETRIES + 1), {
+      assert.deepEqual(axiomVerdict(status, AXIOM_ATTEMPTS, AXIOM_DEADLINE_MS), {
         action: "give-up",
-        reason: "retries",
+        reason: "attempts",
       });
     }
   });
 
+  it("期限までに、間をおいてもう 1 回待てなければ諦める", () => {
+    const need = axiomRetryDelayMs(1) + AXIOM_TIMEOUT_MS;
+    assert.equal(axiomVerdict(503, 1, need).action, "retry");
+    assert.deepEqual(axiomVerdict(503, 1, need - 1), { action: "give-up", reason: "deadline" });
+  });
+
+  it("どの回も待ちの上限まで答えが無くても、上限の回数まで期限の中で試せる", () => {
+    let left = AXIOM_DEADLINE_MS - AXIOM_TIMEOUT_MS;
+    let attempts = 1;
+    for (;;) {
+      const verdict = axiomVerdict(null, attempts, left);
+      if (verdict.action !== "retry") {
+        assert.deepEqual(verdict, { action: "give-up", reason: "attempts" });
+        break;
+      }
+      left -= verdict.delayMs + AXIOM_TIMEOUT_MS;
+      attempts++;
+    }
+    assert.equal(attempts, AXIOM_ATTEMPTS);
+    assert.ok(left >= 0);
+  });
+
+  it("期限は、答えを返した後に続けられる 30 秒より前", () => {
+    assert.ok(AXIOM_DEADLINE_MS < 30_000);
+  });
+
+  it("受け口の本文の上限（1MB）を分けた数を上限の回数まで試しても、外への呼び出しの上限（50）に収まる", () => {
+    // 回を足した属性で少し大きくなる分を見込む
+    const chunks = Math.ceil((1024 * 1024 * 1.1) / AXIOM_CHUNK_BYTES);
+    assert.ok(chunks * AXIOM_ATTEMPTS <= 50, String(chunks));
+  });
+
   it("429 以外の 4xx は試し直さず諦める", () => {
     for (const status of [400, 401, 403, 404, 413, 415]) {
-      assert.deepEqual(axiomVerdict(status, 1), { action: "give-up", reason: "rejected" });
+      assert.deepEqual(axiomVerdict(status, 1, AXIOM_DEADLINE_MS), {
+        action: "give-up",
+        reason: "rejected",
+      });
     }
   });
 
-  it("間は倍にして 10 分で止める", () => {
-    assert.deepEqual(
-      [1, 2, 3, 4, 5, 6, 10].map(axiomRetryDelay),
-      [30, 60, 120, 240, 480, 600, 600],
-    );
-    assert.equal(axiomRetryDelay(0), 30);
+  it("間は 1 秒・2 秒と延ばす", () => {
+    assert.deepEqual([0, 1, 2].map(axiomRetryDelayMs), [1_000, 1_000, 2_000]);
   });
 });
 
-describe("数と件の形", () => {
-  it("待ちは、入れた件 − 送れた件 − 受け手が諦めた件。諦めた数は内訳を足す", () => {
+describe("数", () => {
+  it("諦めた数は内訳を足す（キューに入れられなかった数は、もう出さない）", () => {
     assert.deepEqual(
       axiomView(true, { enqueued: 10, sent: 6, gaveUp: 1, tooLarge: 2, enqueueFailed: 3 }),
       {
         enabled: true,
-        enqueued: 10,
+        attempted: 10,
         sent: 6,
-        gaveUp: 6,
-        pending: 3,
-        gaveUpBy: { consumer: 1, tooLarge: 2, enqueueFailed: 3 },
+        gaveUp: 3,
+        gaveUpBy: { response: 1, tooLarge: 2 },
       },
-    );
-    assert.equal(
-      axiomView(false, { enqueued: 1, sent: 2, gaveUp: 0, tooLarge: 0, enqueueFailed: 0 }).pending,
-      0,
     );
   });
 
@@ -337,12 +364,5 @@ describe("数と件の形", () => {
       tooLarge: 0,
       enqueueFailed: 0,
     });
-  });
-
-  it("キューの件は、種類とバイト列", () => {
-    assert.ok(isAxiomMessage({ kind: "logs", body: new Uint8Array([1]) }));
-    assert.ok(!isAxiomMessage({ kind: "logs", body: "{}" }));
-    assert.ok(!isAxiomMessage({ kind: "events", body: new Uint8Array() }));
-    assert.ok(!isAxiomMessage(null));
   });
 });
