@@ -30,6 +30,7 @@ import type {
   StatusRequest,
   CommentRequest,
 } from "../../../src/dispatch/core/dispatch.ts";
+import type { UpdateBranchRequest } from "../../../src/dispatch/core/update-branch.ts";
 import {
   FIRE_QUEUE_NAME,
   GITHUB_SYNC_QUEUE_NAME,
@@ -183,7 +184,7 @@ export class Factory {
   readonly fireQueue: Queued<FireRequest>[] = [];
   readonly syncQueue: Queued<LabelSync>[] = [];
   /** 本物では syncQueue と同じキュー */
-  readonly statusQueue: Queued<StatusRequest | CommentRequest>[] = [];
+  readonly statusQueue: Queued<StatusRequest | CommentRequest | UpdateBranchRequest>[] = [];
   /** 本物では syncQueue と同じキュー（受け手も同じ handleGithubSyncBatch） */
   readonly readyQueue: Queued<ReadyRequest>[] = [];
   /** 送れたものだけ */
@@ -251,6 +252,11 @@ export class Factory {
             this.statusQueue.push({
               ...common,
               body: { kind: "status", issue: a.issue, name: a.name },
+            });
+          else if (a.type === "update-branch")
+            this.statusQueue.push({
+              ...common,
+              body: { kind: "update-branch", issue: a.issue, pr: a.pr, sha: a.sha },
             });
           else if (a.type === "comment")
             this.statusQueue.push({

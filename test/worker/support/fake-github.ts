@@ -7,6 +7,8 @@
  * - `POST /graphql`（`markPullRequestReadyForReview`。変数 id は PR の node_id `PR_<番号>`）: その PR の draft を外す。
  * - `PATCH /repos/{owner}/{repo}/issues/{n}`（`{ status: 名前 }`）: Issue のステータスを、その名前にする（分類は既定の名前から。
  *   知らない番号は 404）。
+ * - `PUT /repos/{owner}/{repo}/pulls/{n}/update-branch`（`{ expected_head_sha }`）: 本物と同じに、頭が expected_head_sha と違う・
+ *   土台より遅れていない（`behindBy` が 0）なら 422。取り込めたら、頭の commit を `mergedSha` にし、遅れを 0 にして 202。
  *
  * 読む口（毎時の突き合わせが呼ぶ。ラベルは書く口と同じものを返す）:
  * - `GET /repos/{owner}/{repo}/issues?state=open&per_page=&page=`: 開いている Issue とラベル
@@ -19,6 +21,7 @@
  * - `GET /repos/{owner}/{repo}/pulls`: PR（`pulls` に置いたもの）
  * - `GET /repos/{owner}/{repo}/pulls/{n}`: 1 つの PR（知らない番号は 404。土台との衝突 `mergeable`・`mergeable_state` はここだけ）
  * - `GET /repos/{owner}/{repo}/commits/{sha}/check-runs`: チェック（`checks` に置いたもの。無ければ空）
+ * - `GET /repos/{owner}/{repo}/compare/{base}...{head}`: 頭が head の PR の `behindBy`（無ければ 0）を behind_by に返す
  * - `GET /repos/{owner}/{repo}/pulls/{n}/reviews`: レビュー（`reviews` に置いたもの。無ければ空）
  * - `GET /repos/{owner}/{repo}/issues/{n}/events?per_page=&page=`: 出来事（`events` に置いたもの。古い順。無ければ空。
  *   次のページがあれば、本物と同じに `Link` に `rel="next"`・`rel="last"` を返す）
@@ -51,6 +54,10 @@ export type FakePull = {
    */
   mergeable?: boolean | null;
   mergeableState?: string;
+  /** 土台より遅れている commit の数（compare の behind_by）。無ければ 0 */
+  behindBy?: number;
+  /** update-branch で取り込んだ後の頭の commit（無ければ取り込めない。422 を返す） */
+  mergedSha?: string;
 };
 
 export const FAKE_REPOSITORY = "owner/repo";
@@ -106,6 +113,8 @@ export class FakeGithub {
   readonly calls: { method: string; path: string }[] = [];
   failNext: { count: number; status: number } = { count: 0, status: 502 };
   hangNext = 0;
+  /** `PUT /pulls/{n}/update-branch` が受けた頼み（断ったものも） */
+  readonly branchUpdates: { pr: number; expectedHeadSha: string | undefined }[] = [];
   /** 置くと、markPullRequestReadyForReview に、200 でこの誤りを返す（draft は外さない） */
   graphqlErrors: { type?: string; message: string }[] | null = null;
 
@@ -163,6 +172,9 @@ export class FakeGithub {
     }
     if (request.method === "GET") return this.read(pathname, url.searchParams, url);
     if (request.method === "POST" && pathname === "/graphql") return this.graphql(request);
+    const updating = /^\/repos\/[^/]+\/[^/]+\/pulls\/(\d+)\/update-branch$/u.exec(pathname);
+    if (request.method === "PUT" && updating)
+      return this.updateBranch(Number(updating[1]), request);
     const commented = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/comments$/u.exec(pathname);
     if (request.method === "POST" && commented) {
       const issue = Number(commented[1]);
@@ -231,6 +243,19 @@ export class FakeGithub {
     return Response.json({
       data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } },
     });
+  }
+
+  private async updateBranch(number: number, request: Request): Promise<Response> {
+    const pull = this.pulls.find((p) => p.number === number);
+    if (!pull) return Response.json({ message: "Not Found" }, { status: 404 });
+    const body = await request.json<{ expected_head_sha?: string }>();
+    this.branchUpdates.push({ pr: number, expectedHeadSha: body.expected_head_sha });
+    if (body.expected_head_sha !== pull.sha || !pull.behindBy || pull.mergedSha === undefined) {
+      return Response.json({ message: "Validation Failed" }, { status: 422 });
+    }
+    pull.sha = pull.mergedSha;
+    pull.behindBy = 0;
+    return Response.json({ message: "Updating pull request branch." }, { status: 202 });
   }
 
   private pullJson(p: FakePull) {
@@ -368,8 +393,19 @@ export class FakeGithub {
       }
       return Response.json(all.slice(from, from + perPage), { headers });
     }
-    const checks = /^\/commits\/([^/]+)\/check-runs$/u.exec(path);
-    if (checks) return Response.json({ check_runs: this.checks.get(checks[1]) ?? [] });
+    const commit = this.commitRead(path);
+    if (commit) return commit;
     return Response.json({ message: "Not Found" }, { status: 404 });
+  }
+
+  /** 頭の commit のチェックと、土台と比べた答え */
+  private commitRead(path: string): Response | null {
+    const compare = /^\/compare\/[^/]+\.\.\.([0-9a-f]+)$/u.exec(path);
+    if (compare) {
+      const found = this.pulls.find((p) => p.sha === compare[1]);
+      return Response.json({ status: "diverged", behind_by: found?.behindBy ?? 0, ahead_by: 1 });
+    }
+    const checks = /^\/commits\/([^/]+)\/check-runs$/u.exec(path);
+    return checks ? Response.json({ check_runs: this.checks.get(checks[1]) ?? [] }) : null;
   }
 }

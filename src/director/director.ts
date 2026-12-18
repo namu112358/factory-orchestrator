@@ -219,6 +219,13 @@ export type ReceiveResult = { duplicate: boolean; accepted: boolean };
 /** 送り待ちの「すること」を送る 1 区切りの行の数（キューの sendBatch は 1 回に 100 件まで） */
 const DISPATCH_CHUNK = 50;
 
+/** director_actions に入れない「すること」（type の CHECK に無い） */
+const UNRECORDED_ACTIONS: ReadonlySet<Action["type"]> = new Set([
+  "status",
+  "comment",
+  "update-branch",
+]);
+
 /** 起動の手が空いた時間。この間に同じ依頼が来たら、後で受け直す（同じ依頼で `/fire` を 2 回呼ばない） */
 export const FIRE_LEASE_MS = 2 * 60_000;
 
@@ -3017,10 +3024,9 @@ export class Director extends DurableObject<Env> {
     if (record.kind === "run-end") return null;
     if (record.kind === "plan-review")
       return planReviewStatement(this.env.DB, this.repository, record);
-    // ステータスの書き込みは director_actions に入れない（type の CHECK に無い。見直しの記録の actions に残る）
-    if (record.kind === "action" && record.action.type === "status") return null;
-    // コメントの書き込みも director_actions に入れない（type の CHECK に無い）。見直しの記録の actions に残る
-    if (record.kind === "action" && record.action.type === "comment") return null;
+    // ステータス・コメント・土台の取り込みの書き込みは director_actions に入れない（type の CHECK に無い。見直しの記録の
+    // actions に残る）
+    if (record.kind === "action" && UNRECORDED_ACTIONS.has(record.action.type)) return null;
     if (
       record.kind === "pull" ||
       record.kind === "revision" ||
