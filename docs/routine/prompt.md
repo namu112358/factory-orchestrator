@@ -43,12 +43,17 @@ Issue #50 で、指示文は仕事の中身を持たない形にしました。�
    if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
      SESSION_FIELD=", \"session_id\": \"$CLAUDE_CODE_SESSION_ID\""
    fi
+   CLAIM_FILE="/tmp/factory-claim-$ISSUE-$RUN.json"
+   umask 077
    curl -sS -X POST "$FACTORY_WORKER_URL/claim" \
      -H "X-Factory-Claim-Key: $FACTORY_CLAIM_KEY" \
      -H "Content-Type: application/json" \
-     -d "{\"issue\": $ISSUE, \"run\": $RUN$SESSION_FIELD}"
+     -d "{\"issue\": $ISSUE, \"run\": $RUN$SESSION_FIELD}" \
+     -o "$CLAIM_FILE"
+   jq '{claimed, action, job, branch, base}' "$CLAIM_FILE"
    ```
 
+   - **`/claim` は 1 回だけ呼びます。** シェルは呼び出しをまたいで変数を持ち越さないので、答えは `$CLAIM_FILE`（リポジトリの外）に残してあります。後で `job`・`token`・`branch` が要るときは、`/claim` を呼び直さず、このファイルから読みます（例: `TOKEN=$(jq -r .token "/tmp/factory-claim-$ISSUE-$RUN.json")`）。合言葉が画面に出ないよう、ファイルをそのまま表示しません。
    - 答えが `{"claimed": false, "action": "exit"}` なら、別のセッションがこの回を取っています。**何もせずに終えます**（Issue にも PR にも触らない）。
    - 答えが `{"claimed": true, "action": "work", "job": "...", "token": "...", ...}` なら、この回はあなたのものです。`job` がこの回の仕事です。`token`（合言葉）は、終わりを知らせるときに使います。合言葉も、画面・コメント・コミットに書きません。
    - 401 なら鍵が合いません。何もせずに終えます。
@@ -60,6 +65,7 @@ Issue #50 で、指示文は仕事の中身を持たない形にしました。�
 4. **終わりを知らせる。** 作業の終わりに、必ず `/done` を 1 回呼びます。`outcome` は、手順のファイルの「終わり方」の表のどれかです（`pr-created`・`refined`・`blocked`・`failed` など）。
 
    ```bash
+   TOKEN=$(jq -r .token "/tmp/factory-claim-$ISSUE-$RUN.json")
    curl -sS -X POST "$FACTORY_WORKER_URL/done" \
      -H "X-Factory-Done-Token: $TOKEN" \
      -H "Content-Type: application/json" \

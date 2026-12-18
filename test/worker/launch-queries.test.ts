@@ -32,12 +32,14 @@ describe("問い合わせ: 二重の着手の数", () => {
       claimRow(20, 1, MIN),
       claimRow(20, 1, 2 * MIN),
       claimRow(20, 2, 3 * MIN), // 回 2 は 1 つだけ
-      claimRow(21, 1, 0, true, "rereview"), // Issue 21 の回 1 は 2 つ（仕事は分けない）
-      claimRow(21, 1, MIN, true, "rereview"),
+      claimRow(21, 1, 0, true, { job: "rereview" }), // Issue 21 の回 1 は 2 つ（仕事は分けない）
+      claimRow(21, 1, MIN, true, { job: "rereview" }),
       claimRow(22, 1, 0), // Issue 22 は 1 つが取り、後の 2 つは帰した
       claimRow(22, 1, MIN, false),
       claimRow(22, 1, MIN, false),
       claimRow(23, 1, 0, false), // 取れた呼び出しの無い回の「取れない」は、帰した数に入れない
+      claimRow(28, 1, 0, true, { job: "fix", sessionId: "session-a" }), // 同じセッションの呼び直しは、取れても 1 つ
+      claimRow(28, 1, 6000, true, { job: "fix", sessionId: "session-a" }),
       attempt(22, 1), // Issue 22 の回 1 は 2 回起動した
       attempt(22, 1),
       attempt(22, 2, "rate-limited"), // fired でない呼び出しは数えない
@@ -275,7 +277,7 @@ describe("問い合わせ: 合図から着手までの時間", () => {
       ...githubEvent({ issue: 36, receivedAt: 0, action: "unlabeled", label: "status:ready" }),
       // レビューの起こし直しの回を取ったのは、実装の着手ではない
       ...githubEvent({ issue: 37, receivedAt: 0, label: "status:ready" }),
-      claimRow(37, 1, MIN, true, "rereview"),
+      claimRow(37, 1, MIN, true, { job: "rereview" }),
     ]);
     // 合図は 8 つ・着手が出た 5 つ（1・3・2・10・1 分 → 中央値は 2 分）・まだ 3 つ（34 と 35 の 1 回めと 37）
     expect(await run(readyToLaunch)).toEqual([
