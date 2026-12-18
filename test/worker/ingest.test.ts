@@ -439,9 +439,7 @@ describe("指揮へ渡す", () => {
     ...env,
     DIRECTOR: {
       getByName: () => ({
-        receive: async () => {
-          throw new Error("指揮に届かない（テストで起こす）");
-        },
+        receive: () => Promise.reject(new Error("指揮に届かない（テストで起こす）")),
       }),
     } as unknown as Env["DIRECTOR"],
   };

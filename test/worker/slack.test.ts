@@ -12,6 +12,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Director } from "../../src/director/director.ts";
+import { promiseOf } from "../../src/flow/core/promise.ts";
 import {
   digestId,
   SLACK_MAX_ATTEMPTS,
@@ -75,11 +76,12 @@ async function director(mode: Mode = "live") {
   const f = await Factory.create(mode);
   const box = { notices: [] as DmNotice[], failNotify: false, notified: 0 };
   await runInDurableObject(f.stub, (instance: Director) => {
-    (instance as unknown as Patchable).notify = async (notices) => {
-      box.notified++;
-      if (box.failNotify) throw new Error("知らせのキューに渡せない（試験）");
-      box.notices.push(...notices);
-    };
+    (instance as unknown as Patchable).notify = (notices) =>
+      promiseOf(() => {
+        box.notified++;
+        if (box.failNotify) throw new Error("知らせのキューに渡せない（試験）");
+        box.notices.push(...notices);
+      });
   });
   return { f, box };
 }
@@ -106,7 +108,7 @@ async function leaveHelpWait(f: Factory, issue: number) {
 }
 
 /** 受け手が聞く指揮の代わり（その入りはいつも今の人の番。受け手だけを確かめるとき） */
-const alwaysCurrent = { isHumanEntry: async () => true };
+const alwaysCurrent = { isHumanEntry: () => Promise.resolve(true) };
 
 /** 偽の Slack と偽の GitHub。Slack への POST と GitHub の読みを数え、決めた答えを返す */
 class FakeSlack {
@@ -118,34 +120,35 @@ class FakeSlack {
   /** 問いのコメントを読む口（`issueComments`・`failNext`） */
   github = new FakeGithub();
 
-  fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const url = String(input instanceof Request ? input.url : input);
-    if (url === SLACK_POST_URL) {
-      const body = JSON.parse(String(init?.body)) as {
-        channel: string;
-        text: string;
-        blocks?: unknown;
-      };
-      const auth = new Headers(init?.headers).get("authorization");
-      const answer = this.answers.shift();
-      if (answer) return answer();
-      this.posts.push({ channel: body.channel, text: body.text, blocks: body.blocks, auth });
-      return Response.json({
-        ok: true,
-        channel: dmChannel(body.channel),
-        ts: `${this.posts.length}.000100`,
-      });
-    }
-    if (/\/repos\/[^/]+\/[^/]+\/issues\/comments\/\d+$/u.test(url))
-      return this.github.fetch(input, init);
-    const m = /\/repos\/test-owner\/test-repo\/issues\/(\d+)$/u.exec(url);
-    if (m) {
-      this.githubReads++;
-      const issue = this.issues.get(Number(m[1]));
-      return issue ? Response.json(issue) : new Response("{}", { status: 404 });
-    }
-    throw new Error(`外へ出ようとしました: ${url}`);
-  };
+  fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
+    promiseOf(() => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url === SLACK_POST_URL) {
+        const body = JSON.parse(String(init?.body)) as {
+          channel: string;
+          text: string;
+          blocks?: unknown;
+        };
+        const auth = new Headers(init?.headers).get("authorization");
+        const answer = this.answers.shift();
+        if (answer) return answer();
+        this.posts.push({ channel: body.channel, text: body.text, blocks: body.blocks, auth });
+        return Response.json({
+          ok: true,
+          channel: dmChannel(body.channel),
+          ts: `${this.posts.length}.000100`,
+        });
+      }
+      if (/\/repos\/[^/]+\/[^/]+\/issues\/comments\/\d+$/u.test(url))
+        return this.github.fetch(input, init);
+      const m = /\/repos\/test-owner\/test-repo\/issues\/(\d+)$/u.exec(url);
+      if (m) {
+        this.githubReads++;
+        const issue = this.issues.get(Number(m[1]));
+        return issue ? Response.json(issue) : new Response("{}", { status: 404 });
+      }
+      throw new Error(`外へ出ようとしました: ${url}`);
+    });
 
   issue(n: number, people: { assignees?: string[]; author?: string }, state = "open") {
     this.issues.set(n, {
@@ -352,9 +355,7 @@ describe("人の番に入ったときの DM", () => {
     const fake = new FakeSlack();
     const notice: DmNotice = { kind: "dm", id: "n-117", issue: 117, reason: "help", pr: null };
     const broken = {
-      isHumanEntry: async () => {
-        throw new Error("指揮に届かない（試験）");
-      },
+      isHumanEntry: () => Promise.reject(new Error("指揮に届かない（試験）")),
     };
     const early = await deliver(fake, [notice], slackEnv(), 1, broken);
     expect(early.retryMessages).toHaveLength(1);
@@ -901,9 +902,10 @@ describe("毎時のまとめ", () => {
   const capture = () => {
     const sent: unknown[] = [];
     const queue = {
-      send: async (body: unknown) => {
-        sent.push(body);
-      },
+      send: (body: unknown) =>
+        promiseOf(() => {
+          sent.push(body);
+        }),
     } as unknown as Queue;
     return { sent, env: { ...env, SLACK_QUEUE: queue } as Env };
   };
@@ -982,15 +984,16 @@ describe("毎時のまとめ", () => {
   it("Issue の姿を読めなかった回は出さない", async () => {
     const { sent, env: cronEnv } = capture();
     const run = await runDigest(cronEnv, T0, null, {
-      humanEntries: async () => [],
-      approvalEntries: async () => [],
-      queueStats: async () => ({
-        working: 0,
-        waiting: 1,
-        oldestWaitingSince: T0,
-        owners: [],
-        total: null,
-      }),
+      humanEntries: () => Promise.resolve([]),
+      approvalEntries: () => Promise.resolve([]),
+      queueStats: () =>
+        Promise.resolve({
+          working: 0,
+          waiting: 1,
+          oldestWaitingSince: T0,
+          owners: [],
+          total: null,
+        }),
     });
     expect(run.status).toBe("no-github");
     expect(sent).toEqual([]);

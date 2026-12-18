@@ -25,6 +25,7 @@ import {
   sendActions,
   type LabelDirector,
 } from "../../src/dispatch/dispatch.ts";
+import { promiseOf } from "../../src/flow/core/promise.ts";
 import { START_DEADLINE_MS } from "../../src/flow/core/rules.ts";
 import type { Action } from "../../src/flow/core/types.ts";
 import { clearRecords, Factory, MIN, PLAN_COALESCE_MS, rows } from "./support/factory.ts";
@@ -119,7 +120,7 @@ const fireBatch = (
   );
 /** GitHub への書き方だけを確かめるとき */
 const alwaysWrite: LabelDirector = {
-  beginLabel: async () => ({ go: true }),
+  beginLabel: () => Promise.resolve({ go: true }),
   endLabel: async () => {},
   readyFailed: async () => {},
 };
@@ -142,9 +143,10 @@ function capturingEnv() {
   const sent: { queue: string; body: unknown }[] = [];
   const queue = (name: string) =>
     ({
-      sendBatch: async (messages: Iterable<MessageSendRequest>) => {
-        for (const m of messages) sent.push({ queue: name, body: m.body });
-      },
+      sendBatch: (messages: Iterable<MessageSendRequest>) =>
+        promiseOf(() => {
+          for (const m of messages) sent.push({ queue: name, body: m.body });
+        }),
     }) as unknown as Queue;
   return { sent, env: { ...env, FIRE_QUEUE: queue("fire"), GITHUB_SYNC_QUEUE: queue("github") } };
 }

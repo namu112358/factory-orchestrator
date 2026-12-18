@@ -16,6 +16,7 @@ import {
   webhookRequest,
 } from "../../scripts/provision-repository.ts";
 import { LABEL_SPECS } from "../../src/flow/core/labels.ts";
+import { promiseOf } from "../../src/flow/core/promise.ts";
 import { type Current, desiredSet, WEBHOOK_EVENTS } from "../../src/repository/core/provision.ts";
 
 const REPO = "example-owner/example-repo";
@@ -49,10 +50,11 @@ const fakeOps = (current: Current) => {
   const calls: { op: string; args: unknown[] }[] = [];
   const rec =
     <T>(op: string, value: T) =>
-    async (...args: unknown[]): Promise<T> => {
-      calls.push({ op, args });
-      return value;
-    };
+    (...args: unknown[]): Promise<T> =>
+      promiseOf(() => {
+        calls.push({ op, args });
+        return value;
+      });
   const ops: Ops = {
     listQueues: rec("listQueues", [...current.queues]),
     createQueue: rec("createQueue", undefined),

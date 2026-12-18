@@ -101,9 +101,7 @@ describe("指揮: アラーム", () => {
 
     vi.setSystemTime(due as number);
     await patch(f, (instance) => {
-      instance.flush = async () => {
-        throw new Error("D1 に書けない（テストで起こす）");
-      };
+      instance.flush = () => Promise.reject(new Error("D1 に書けない（テストで起こす）"));
     });
     expect(await runDurableObjectAlarm(f.stub), "アラームが動いた").toBe(true);
     expect(await f.alarmAt(), "失敗しても次のアラームが掛かる").toBe((due as number) + RETRY_MS);
