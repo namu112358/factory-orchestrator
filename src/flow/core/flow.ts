@@ -5,15 +5,17 @@
 import * as v from "valibot";
 
 import data from "./flow.json" with { type: "json" };
-import type {
-  HumanReason,
-  Job,
-  Phase,
-  RunEnd,
-  StatusLabel,
-  TriageKind,
-  WaitKind,
-  WaitReason,
+import {
+  type HumanReason,
+  type Job,
+  type Phase,
+  type RunEnd,
+  type ScopedKind,
+  SCOPED_KINDS,
+  type StatusLabel,
+  type TriageKind,
+  type WaitKind,
+  type WaitReason,
 } from "./types.ts";
 
 type Actor = "human" | "director";
@@ -86,6 +88,7 @@ function flowSchema() {
     color: LabelRow.entries.color,
     description: TEXT,
   });
+  const Line = row({ risk: TEXT, effort: TEXT });
 
   const flow = v.strictObject(
     {
@@ -95,6 +98,7 @@ function flowSchema() {
       waits: uniqueRows(WaitRow, "id"),
       slack: uniqueRows(SlackRow, "id"),
       triage: uniqueRows(TriageRow, "name"),
+      scope: row({ auto: Line, refine: Line }),
     },
     "がオブジェクトでない",
   );
@@ -124,6 +128,12 @@ export type SlackDef = Narrow<Row<"SlackRow">, { id: HumanReason }>;
  * 人か見立てが付ける。rank は小さいほど先（exclude は null）
  */
 type TriageDef = Narrow<Row<"TriageRow">, { kind: TriageKind }>;
+/**
+ * 危険度と手間の線（triage のラベルの名前。その rank 以下が内）。auto: AI が実装からマージまで進めてよい範囲。
+ * refine: 自動のリファインメントで拾う上限。名前で持つのは、rank の並びを直しても線が静かにずれないため
+ */
+export type ScopeLine = "auto" | "refine";
+type ScopeDef = Readonly<Record<ScopeLine, Readonly<Record<ScopedKind, string>>>>;
 
 export type Flow = {
   labels: readonly LabelDef[];
@@ -132,6 +142,7 @@ export type Flow = {
   waits: readonly WaitDef[];
   slack: readonly SlackDef[];
   triage: readonly TriageDef[];
+  scope: ScopeDef;
 };
 
 export const FLOW = data as Flow;
@@ -266,11 +277,28 @@ export function flowErrors(raw: unknown, code: CodeLists): string[] {
 }
 
 function triageErrors(f: Flow, labelNames: readonly string[], code: CodeLists): string[] {
-  return f.triage.flatMap((t) => [
+  const rows = f.triage.flatMap((t) => [
     ...within(`triage ${t.name} の kind`, [t.kind], code.triageKinds),
     ...((t.rank === null) === (t.kind === "exclude")
       ? []
       : [`triage ${t.name} の rank は、exclude だけ null にする`]),
     ...(labelNames.includes(t.name) ? [`triage ${t.name} は labels と重なっている`] : []),
   ]);
+  return [...rows, ...scopeErrors(f)];
+}
+
+function scopeErrors(f: Flow): string[] {
+  const rankOf = (line: ScopeLine, kind: ScopedKind): number | null => {
+    const t = f.triage.find((r) => r.name === f.scope[line][kind]);
+    return t?.kind === kind ? t.rank : null;
+  };
+  return SCOPED_KINDS.flatMap((kind) => {
+    const missing = (["auto", "refine"] as const)
+      .filter((line) => rankOf(line, kind) === null)
+      .map((line) => `scope.${line}.${kind} の ${f.scope[line][kind]} は triage の ${kind} に無い`);
+    if (missing.length > 0) return missing;
+    return rankOf("auto", kind)! <= rankOf("refine", kind)!
+      ? []
+      : [`scope.auto.${kind} が scope.refine.${kind} より重い`];
+  });
 }
