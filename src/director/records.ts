@@ -2,8 +2,9 @@ import type { RunEndKind } from "../d1/core/runs.ts";
 import type { RestNoticeRecord } from "../dispatch/account-rest-store.ts";
 import type { PreReview } from "../dispatch/core/prereview.ts";
 import type { FireAttemptRecord, FireRecord } from "../dispatch/fire-store.ts";
-import type { Action, DoneOutcome, HumanReason, Job, Turn, Work } from "../flow/core/types.ts";
+import type { Action, DoneOutcome, Job, Turn, Work } from "../flow/core/types.ts";
 import type { CheckFact, PullFact, ReviewFact } from "../github/core/pulls.ts";
+import type { NoticeRecord } from "../slack/human-entries.ts";
 import type { RecordStatement } from "./contract.ts";
 import type { PlanReviewRecord, RunEndRecord } from "./plan.ts";
 
@@ -97,17 +98,7 @@ export type OutboxRecord =
       kind: "review";
       fact: ReviewFact;
     }
-  | {
-      /**
-       * 影の間に人の番に入った Issue の、送らなかった知らせ（D1 の slack_notices に skipped で残す）。
-       * live のときは積まない（知らせは human_entries から送り、結果はキューの受け手が残す）
-       */
-      kind: "notice";
-      id: string;
-      issue: number;
-      reason: HumanReason;
-      at: number;
-    }
+  | NoticeRecord
   | RestNoticeRecord
   | {
       /**

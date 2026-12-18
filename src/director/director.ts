@@ -34,8 +34,7 @@ import {
 } from "../dispatch/ports.ts";
 import type { People } from "../flow/core/person.ts";
 import { promiseOf } from "../flow/core/promise.ts";
-import { HUMAN_REMIND_MS } from "../flow/core/rules.ts";
-import type { Action, DoneOutcome, HumanReason, Job, TurnEvent } from "../flow/core/types.ts";
+import type { Action, DoneOutcome, Job, TurnEvent } from "../flow/core/types.ts";
 import { permissionFresh } from "../github/core/github.ts";
 import { readsCheck } from "../github/core/observe.ts";
 import { revisionOf, revisionRun, type PrFact, type RunDone } from "../github/core/pulls.ts";
@@ -55,14 +54,13 @@ import { readSweep, type ReconcileEnv } from "../reconcile/sweep.ts";
 import { namingOf } from "../repository/naming.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import {
-  entryIdOf,
-  remindId,
   type ApprovalEntry,
   type DmNotice,
   type HumanEntry,
   type QueueStats,
   type RestNotice,
 } from "../slack/core/slack.ts";
+import { HumanEntryStore } from "../slack/human-entries.ts";
 import { sendNotices } from "../slack/slack.ts";
 import { axiomDelta, type AxiomCounts, ZERO_AXIOM_COUNTS } from "../telemetry/core/axiom.ts";
 import type { BoardSnapshot } from "../telemetry/core/board.ts";
@@ -199,24 +197,6 @@ type LabelRow = {
 
 type ClaimRow = { token_hash: string; job: Job; outcome: DoneOutcome | null };
 
-type HumanEntryRow = {
-  issue: number;
-  id: string;
-  reason: HumanReason;
-  pr: number | null;
-  comment_id: number | null;
-};
-
-/** 問いのコメントの番号は、答え待ちの入りだけが持つ */
-const dmNotice = (r: HumanEntryRow, id: string): DmNotice => ({
-  kind: "dm",
-  id,
-  issue: r.issue,
-  reason: r.reason,
-  pr: r.pr,
-  ...(r.comment_id === null ? {} : { commentId: r.comment_id }),
-});
-
 /**
  * 指揮。決め方は、今の姿を読んで決める形（src/director/plan.ts。判定は src/director/core/plan.ts・plan-ledger.ts。docs/design/director.md）。
  * 出来事・`/claim`・`/done`・起動の結果・ラベルを書き終えたことを、Issue ごとの見直しの合図にし、アラームで見直す。
@@ -240,6 +220,7 @@ export class Director extends DurableObject<Env> {
   private readonly fires: FireStore;
   private readonly owners: OwnerStore;
   private readonly fireFlow: FireFlow;
+  private readonly humans: HumanEntryStore;
   /** throttle の表の写し（undefined は、まだ読んでいない） */
   private throttle: ThrottleState | null | undefined = undefined;
   /** 溜めずに捨てたことを、最後にログに出した日と理由（1 日 1 回だけ出す） */
@@ -272,7 +253,7 @@ export class Director extends DurableObject<Env> {
       fireHold: (issue, job, now) => this.fires.fireHold(issue, job, now),
       knownRefs: (issue) => this.knownRefs(issue),
       runFloor: (issue) => this.runFloor(issue),
-      enterHuman: (issue, why, now) => this.enterHuman(issue, why, now),
+      enterHuman: (issue, why, now) => this.humans.enter(issue, why, now),
       unclaimedExpired: (issue, run, now) =>
         this.accountRest.runResolved(issue, run, "unclaimed", now),
       githubFetch: (input, init) => this.githubFetch(input, init),
@@ -301,6 +282,15 @@ export class Director extends DurableObject<Env> {
       runOwner: (issue) => this.owners.runOwner(issue),
       awaitingFire: (request) => this.planner.awaitingFire(request),
       fired: (request, now) => this.planner.fired(request, now),
+    });
+    this.humans = new HumanEntryStore({
+      sql: this.meter.sql,
+      now: () => this.now(),
+      shadow: () => isShadow(this.env.DIRECTOR_MODE),
+      enqueue: (record) => this.enqueue(record),
+      notify: (notices) => this.notify(notices),
+      waitingNow: (issue) => this.planner.waitingNow(issue),
+      accountRest: () => this.accountRest,
     });
     initDirectorSchema(this.sql);
     this.planner.init();
@@ -1293,50 +1283,6 @@ export class Director extends DurableObject<Env> {
     return !isThrottled(next, now);
   }
 
-  /**
-   * 人待ちの入りを書き直す。why: 知らせる理由（null は知らせない）。
-   * 理由のある入りは、入ってから HUMAN_REMIND_MS 後に再通知を 1 回送る（入り直すたびに作り直す）
-   */
-  private enterHuman(issue: number, why: HumanReason | null, now: number): void {
-    const id = crypto.randomUUID();
-    const shadow = isShadow(this.env.DIRECTOR_MODE);
-    // その Issue の PR（いちばん新しいもの。閉じた PR も。PR が閉じて人待ちになったときに、その PR を示す）
-    const pr =
-      this.sql
-        .exec<{ pr: number }>(
-          "SELECT pr FROM pulls WHERE issue = ? ORDER BY pr DESC LIMIT 1",
-          issue,
-        )
-        .toArray()[0]?.pr ?? null;
-    // 答え待ちは、止めた回（いちばん新しい回）が `/done` で渡した問いのコメント
-    const commentId =
-      why === "answer"
-        ? (this.sql
-            .exec<{ comment_id: number | null }>(
-              "SELECT comment_id FROM claims WHERE issue = ? ORDER BY run DESC LIMIT 1",
-              issue,
-            )
-            .toArray()[0]?.comment_id ?? null)
-        : null;
-    this.sql.exec(
-      `INSERT INTO human_entries (issue, id, reason, since, pr, queued, remind_at, reminded, comment_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
-       ON CONFLICT (issue) DO UPDATE SET
-         id = excluded.id, reason = excluded.reason, since = excluded.since, pr = excluded.pr,
-         queued = excluded.queued, remind_at = excluded.remind_at, reminded = 0,
-         comment_id = excluded.comment_id`,
-      issue,
-      id,
-      why,
-      now,
-      pr,
-      why === null || shadow ? 1 : 0,
-      why === null ? null : now + HUMAN_REMIND_MS,
-      commentId,
-    );
-    if (why !== null && shadow) this.enqueue({ kind: "notice", id, issue, reason: why, at: now });
-  }
-
   /** Approve 待ちの Issue（毎時のまとめが読む）。入った古い順 */
   approvalEntries(): Promise<ApprovalEntry[]> {
     return promiseOf(() => this.planner.approvals());
@@ -1380,15 +1326,7 @@ export class Director extends DurableObject<Env> {
    * 影のときも返す（まとめの受け手が、影なら送らずに記録だけ残す）
    */
   humanEntries(): Promise<HumanEntry[]> {
-    return promiseOf(() => {
-      return this.sql
-        .exec<{ issue: number; reason: HumanReason; since: number }>(
-          `SELECT h.issue, h.reason, h.since FROM human_entries h JOIN plan_issues i ON i.issue = h.issue
-           WHERE h.reason IS NOT NULL AND i.phase = 'human-wait' ORDER BY h.since, h.issue`,
-        )
-        .toArray()
-        .map((r) => ({ issue: r.issue, reason: r.reason, since: r.since }));
-    });
+    return promiseOf(() => this.humans.entries());
   }
 
   /**
@@ -1396,161 +1334,12 @@ export class Director extends DurableObject<Env> {
    * 送らない。再通知の ID（`:remind` 付き）は、印を外した入りの id で確かめる
    */
   isHumanEntry(issue: number, id: string): Promise<boolean> {
-    return promiseOf(() => {
-      const found = this.sql
-        .exec("SELECT 1 FROM human_entries WHERE issue = ? AND id = ?", issue, entryIdOf(id))
-        .toArray();
-      return found.length > 0 && this.planner.waitingNow(issue);
-    });
+    return promiseOf(() => this.humans.isEntry(issue, id));
   }
 
   /** 影でないときに、DM の知らせを送る口（中身は slack.ts の sendNotices。テストで差し替える） */
   protected async notify(notices: (DmNotice | RestNotice)[]): Promise<void> {
     await sendNotices(this.env, notices);
-  }
-
-  /**
-   * まだキューに渡していない DM の知らせを渡す。渡せなくても例外を投げない（起動・ラベルの写しを止めない。
-   * 送り待ちのまま残り、次の書き込みかアラームで渡し直す。受け手が知らせの ID で重複を捨てる）
-   */
-  private async sendPendingNotices(): Promise<void> {
-    await this.sendDueReminders();
-    await this.sendRestNotices();
-    const rows = this.sql
-      .exec<HumanEntryRow>(
-        "SELECT issue, id, reason, pr, comment_id FROM human_entries WHERE queued = 0 ORDER BY since LIMIT ?",
-        DISPATCH_CHUNK,
-      )
-      .toArray();
-    if (rows.length === 0) return;
-    if (isShadow(this.env.DIRECTOR_MODE)) return;
-    try {
-      await this.notify(rows.map((r) => dmNotice(r, r.id)));
-    } catch (error) {
-      console.error("人待ちの知らせをキューに渡せませんでした", error);
-      return;
-    }
-    for (const r of rows) {
-      // 渡している間に入り直した（id が替わった）行は、新しい入りなので印を付けない
-      this.sql.exec(
-        "UPDATE human_entries SET queued = 1 WHERE issue = ? AND id = ?",
-        r.issue,
-        r.id,
-      );
-    }
-  }
-
-  /**
-   * まだキューに渡していない休みの知らせを渡す（持ち主ごと・全部休みのひと続きごとに 1 回）。影では行を作るときに
-   * 印を付けるので、ここには来ない。渡せなくても例外を投げない（残して、次の書き込みかアラームで渡し直す。受け手が ID で重複を捨てる）
-   */
-  private async sendRestNotices(): Promise<void> {
-    const rows = this.sql
-      .exec<{ owner: string; id: string; until: number }>(
-        "SELECT owner, id, until FROM rest_notices WHERE queued = 0 ORDER BY since",
-      )
-      .toArray();
-    if (rows.length === 0 || isShadow(this.env.DIRECTOR_MODE)) return;
-    try {
-      await this.notify(
-        rows.map((r) => ({
-          kind: "rest",
-          id: r.id,
-          owner: r.owner === "" ? null : r.owner,
-          until: r.until,
-        })),
-      );
-    } catch (error) {
-      console.error("休みの知らせをキューに渡せませんでした", error);
-      return;
-    }
-    // 渡している間に解けて入り直した（id が替わった）行は、新しいひと続きなので印を付けない
-    for (const r of rows) {
-      this.sql.exec("UPDATE rest_notices SET queued = 1 WHERE owner = ? AND id = ?", r.owner, r.id);
-    }
-  }
-
-  /**
-   * 時刻の来た人待ちの再通知を渡す（入りごとに 1 回。知らせの ID は入りの id に `:remind` を付けたもの）。
-   * もう人待ちでない Issue の行は、送らずに印だけ付ける。影のときは送らず、送らないと決めた記録を積む。
-   * 渡せなくても例外を投げない（送り待ちのまま残り、次の書き込みかアラームで渡し直す。受け手が知らせの ID で重複を捨てる）
-   */
-  private async sendDueReminders(): Promise<void> {
-    const now = this.now();
-    const rows = this.sql
-      .exec<HumanEntryRow>(
-        `SELECT issue, id, reason, pr, comment_id FROM human_entries
-         WHERE reminded = 0 AND remind_at IS NOT NULL AND remind_at <= ? AND reason IS NOT NULL
-         ORDER BY remind_at LIMIT ?`,
-        now,
-        DISPATCH_CHUNK,
-      )
-      .toArray();
-    if (rows.length === 0) return;
-    const mark = (r: { issue: number; id: string }) =>
-      this.sql.exec(
-        "UPDATE human_entries SET reminded = 1 WHERE issue = ? AND id = ?",
-        r.issue,
-        r.id,
-      );
-    const due = rows.filter((r) => {
-      if (this.planner.waitingNow(r.issue)) return true;
-      mark(r);
-      return false;
-    });
-    if (due.length === 0) return;
-    if (isShadow(this.env.DIRECTOR_MODE)) {
-      for (const r of due) {
-        this.enqueue({
-          kind: "notice",
-          id: remindId(r.id),
-          issue: r.issue,
-          reason: r.reason,
-          at: now,
-        });
-        mark(r);
-      }
-      return;
-    }
-    try {
-      await this.notify(due.map((r) => ({ ...dmNotice(r, remindId(r.id)), remind: true })));
-    } catch (error) {
-      console.error("人待ちの再通知をキューに渡せませんでした", error);
-      return;
-    }
-    // 渡している間に入り直した（id が替わった）行は、新しい入りなので印を付けない
-    for (const r of due) mark(r);
-  }
-
-  /**
-   * まだ来ていない人待ちの再通知の、いちばん近い時刻（無ければ null）。時刻の来た再通知は unsentNoticeCount が数え、
-   * 渡せなければ RETRY_MS 後に渡し直す（過ぎた時刻でアラームを詰めて回さない）
-   */
-  private nextHumanReminder(now: number): number | null {
-    return this.sql
-      .exec<{ at: number | null }>(
-        `SELECT MIN(remind_at) AS at FROM human_entries
-         WHERE reminded = 0 AND remind_at IS NOT NULL AND remind_at > ? AND reason IS NOT NULL`,
-        now,
-      )
-      .one().at;
-  }
-
-  /** 時刻の来た再通知・休みの知らせを含む */
-  private hasUnsentNotice(): boolean {
-    if (this.sql.exec("SELECT 1 FROM rest_notices WHERE queued = 0 LIMIT 1").toArray().length > 0)
-      return true;
-    return (
-      this.sql
-        .exec(
-          `SELECT 1 FROM human_entries
-           WHERE queued = 0
-              OR (reminded = 0 AND remind_at IS NOT NULL AND remind_at <= ? AND reason IS NOT NULL)
-           LIMIT 1`,
-          this.now(),
-        )
-        .toArray().length > 0
-    );
   }
 
   /** 数えない（送り待ちの量に依らず 1 行だけ読む） */
@@ -1618,7 +1407,7 @@ export class Director extends DurableObject<Env> {
     this.draining = false;
     this.pacedUntil = null;
     try {
-      await this.sendPendingNotices();
+      await this.humans.sendPending();
       for (let batches = 0; ;) {
         await this.dispatchPending();
         // dispatched は古い順に付くので、まだ決めていない行は送り待ちの後ろにだけある。先頭から、決めた行だけを取る
@@ -1898,7 +1687,7 @@ export class Director extends DurableObject<Env> {
     // いちばん近い見直しの時刻（期限は plan の「次に見直す時刻」として見直しに積んである）
     let next = failed ? retry : this.planner.nextDue();
     // 人待ちの再通知の時刻（影のときも、送らないと決めた記録を残すために鳴らす）
-    const remind = this.nextHumanReminder(now);
+    const remind = this.humans.nextReminder(now);
     if (!failed && remind !== null) next = next === null ? remind : Math.min(next, remind);
     // 1 時間に書く行の上限で止めている間は、送り待ちの書き直しを、次に書ける時刻（次の時間帯の始まり）まで待つ
     const paced = this.pacedUntil !== null && this.pacedUntil > now ? this.pacedUntil : null;
@@ -1906,7 +1695,7 @@ export class Director extends DurableObject<Env> {
     if (pending && paced !== null) next = next === null ? paced : Math.min(next, paced);
     if (
       (pending && paced === null) ||
-      (!isShadow(this.env.DIRECTOR_MODE) && this.hasUnsentNotice())
+      (!isShadow(this.env.DIRECTOR_MODE) && this.humans.hasUnsent())
     ) {
       next = next === null ? retry : Math.min(next, retry);
     }
