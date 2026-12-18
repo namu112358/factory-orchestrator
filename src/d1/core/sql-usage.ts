@@ -1,3 +1,5 @@
+import { envValue, positiveNumberText } from "../../flow/core/schema.ts";
+
 /**
  * 1 日の読み書きの行の数え。対象（指揮の SQLite か D1 か）に依らない形にして、D1 の見える化でも使い回す。
  */
@@ -98,12 +100,9 @@ export function parseUsageLimits(
 ): { limits: UsageLimits; problems: string[] } {
   const problems: string[] = [];
   const read = (key: keyof UsageLimitVars, fallback: number): number => {
-    const raw = vars[key];
-    if (raw === undefined || raw.trim() === "") return fallback;
-    const n = Number(raw.trim());
-    if (Number.isFinite(n) && n > 0) return n;
-    problems.push(`${names[key]} が正の数ではありません`);
-    return fallback;
+    const n = envValue(positiveNumberText, vars[key]);
+    if (n === null) problems.push(`${names[key]} が正の数ではありません`);
+    return n ?? fallback;
   };
   return {
     limits: {
