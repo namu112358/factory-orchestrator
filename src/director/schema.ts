@@ -2,6 +2,11 @@ import { SQL_USAGE_TABLE, type SqlExec } from "../d1/sql-meter.ts";
 import { initAccountRestTables } from "../dispatch/account-rest-store.ts";
 import { addFireColumns, initFirePortTables, initFiresTable } from "../dispatch/fire-store.ts";
 import { initOwnerTables } from "../dispatch/owner-store.ts";
+import {
+  addHumanEntryCommentColumn,
+  addHumanEntryRemindColumns,
+  initHumanEntriesTable,
+} from "../slack/human-entries.ts";
 
 const FIRST_TABLES = `
       CREATE TABLE IF NOT EXISTS deliveries (
@@ -51,19 +56,6 @@ const SECOND_TABLES = `
         run INTEGER,
         first_seen_at INTEGER NOT NULL,
         PRIMARY KEY (pr, sha)
-      );
-      -- 人待ちの入り（Issue #71）。人待ちにいる Issue ごとに 1 行。入るたびに作り直す。
-      -- id: 入りごとの ID（DM の知らせの ID。配り直しでも同じ）・reason: 知らせる理由（core/slack.ts。NULL は知らせない）・
-      -- since: 入った時刻（指揮の時計）・pr: 入った時の Issue の PR（無ければ NULL）・
-      -- queued: DM の知らせをキューに渡したか（1: 渡した・送らないと決めた。0: まだ。渡せなければ次の書き込みで渡し直す）
-      -- remind_at・reminded は後から足した列（下の addColumn。Issue #197）
-      CREATE TABLE IF NOT EXISTS human_entries (
-        issue INTEGER PRIMARY KEY,
-        id TEXT NOT NULL,
-        reason TEXT,
-        since INTEGER NOT NULL,
-        pr INTEGER,
-        queued INTEGER NOT NULL
       );
     `;
 
@@ -154,6 +146,7 @@ export function initDirectorSchema(sql: SqlExec): void {
   sql.exec(FIRST_TABLES);
   initFiresTable(sql);
   sql.exec(SECOND_TABLES);
+  initHumanEntriesTable(sql);
   initAccountRestTables(sql);
   addColumns(sql);
   sql.exec(PERMISSION_TABLES);
@@ -167,14 +160,10 @@ export function initDirectorSchema(sql: SqlExec): void {
 function addColumns(sql: SqlExec): void {
   addFireColumns((table, column, type) => addColumn(sql, table, column, type));
   addColumn(sql, "claims", "session_id", "TEXT");
-  // human_entries.remind_at: 人待ちの再通知を送る時刻（入った時刻 + HUMAN_REMIND_MS。NULL は送らない。前からある行は NULL）
-  // human_entries.reminded: 再通知をキューに渡したか（1: 渡した・送らないと決めた。0: まだ。前からある行は 0）
-  addColumn(sql, "human_entries", "remind_at", "INTEGER");
-  addColumn(sql, "human_entries", "reminded", "INTEGER NOT NULL DEFAULT 0");
-  // claims.comment_id: `/done` が渡した、問いを書いたコメントの番号（文は持たない。無ければ NULL）。
-  // human_entries.comment_id: 答え待ちの入りに、入ったときのいちばん新しい回の claims.comment_id を写したもの（DM に問いの文を出す）
+  addHumanEntryRemindColumns((table, column, type) => addColumn(sql, table, column, type));
+  // claims.comment_id: `/done` が渡した、問いを書いたコメントの番号（文は持たない。無ければ NULL）
   addColumn(sql, "claims", "comment_id", "INTEGER");
-  addColumn(sql, "human_entries", "comment_id", "INTEGER");
+  addHumanEntryCommentColumn((table, column, type) => addColumn(sql, table, column, type));
   // labels.gave_up_seq・gave_up_at: 受け手が書くのをあきらめた、いちばん新しい写しの番号と時刻（無い行は NULL）
   addColumn(sql, "labels", "gave_up_seq", "INTEGER");
   addColumn(sql, "labels", "gave_up_at", "INTEGER");

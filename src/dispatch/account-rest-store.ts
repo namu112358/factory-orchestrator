@@ -235,7 +235,7 @@ export class AccountRestStore {
 
   /**
    * 休ませた・休みを解いた後に、持ち主の「全部休み」のひと続きを書き直す。
-   * 全部休みに入ったばかりなら行を作り（知らせは sendPendingNotices が渡す。影なら送らない記録を積む）、
+   * 全部休みに入ったばかりなら行を作り（知らせは src/slack/human-entries.ts の sendPending が渡す。影なら送らない記録を積む）、
    * 全部休みでなくなった（どれかの休みが解けた）なら行を消す。休みが延びただけなら何もしない（2 回めを出さない）
    */
   private noteRestSpell(owner: string, now: number): void {
@@ -272,5 +272,25 @@ export class AccountRestStore {
       shadow ? 1 : 0,
     );
     if (shadow) this.host.enqueue({ kind: "rest-notice", id, at: now });
+  }
+
+  /** まだキューに渡していない休みの知らせ（送るのは src/slack/human-entries.ts） */
+  unsentRestNotices(): { owner: string; id: string; until: number }[] {
+    return this.sql
+      .exec<{ owner: string; id: string; until: number }>(
+        "SELECT owner, id, until FROM rest_notices WHERE queued = 0 ORDER BY since",
+      )
+      .toArray();
+  }
+
+  /** 渡している間に解けて入り直した（id が替わった）行には付かない */
+  markRestNoticeQueued(owner: string, id: string): void {
+    this.sql.exec("UPDATE rest_notices SET queued = 1 WHERE owner = ? AND id = ?", owner, id);
+  }
+
+  hasUnsentRestNotice(): boolean {
+    return (
+      this.sql.exec("SELECT 1 FROM rest_notices WHERE queued = 0 LIMIT 1").toArray().length > 0
+    );
   }
 }
