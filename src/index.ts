@@ -1,5 +1,6 @@
 import { readRowids } from "./d1/d1-usage.ts";
-import { handleFireBatch, handleGithubSyncBatch } from "./dispatch/dispatch.ts";
+import { handleFireBatch } from "./dispatch/fire.ts";
+import { handleGithubSyncBatch } from "./dispatch/github-sync.ts";
 import { handleClaim, handleDone, handleOwner } from "./dispatch/routine.ts";
 import { forwardPendingSafely } from "./ingest/forward.ts";
 import { handleGithub, handleSignal } from "./ingest/ingest.ts";

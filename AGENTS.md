@@ -27,7 +27,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `src/director/director.ts`・`src/director/plan.ts`                                    | 指揮の Durable Object と、その見直し（読む → 決める → 差分を書く。`docs/design/director.md`）                                       |
 | `src/ingest/ingest.ts`・`src/ingest/forward.ts`                                       | 受け口（`POST /github`・`POST /signal`）と、指揮へ渡す・受け箱から渡し直す                                                          |
 | `src/reconcile/reconcile.ts`・`src/reconcile/sweep.ts`・`src/reconcile/deliveries.ts` | 毎時の突き合わせと、書けない状態から戻ったときの追いつき                                                                            |
-| `src/dispatch/dispatch.ts`・`src/slack/slack.ts`                                      | キューの受け手（起動・GitHub への書き込み・Slack。`docs/runbooks/slack.md`）                                                        |
+| `src/dispatch/fire.ts`・`src/dispatch/github-sync.ts`・`src/slack/slack.ts`           | キューの受け手（起動・GitHub への書き込み・Slack。`docs/runbooks/slack.md`）                                                        |
 | `src/dispatch/routine.ts`                                                             | `POST /claim`・`POST /done`                                                                                                         |
 | `src/github/observe.ts`                                                               | 1 つの Issue の今の姿を GitHub から読む                                                                                             |
 | `src/repository/naming.ts`・`src/dispatch/ports.ts`・`src/repository/repository.ts`   | 環境変数の設定を読む（`docs/design/naming.md`・`docs/design/routines.md`・`docs/design/repositories.md`）                           |
