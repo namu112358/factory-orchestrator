@@ -258,6 +258,9 @@ describe("設定があるとき、受けた記録を Axiom へ流す", () => {
       const attrs = resourceAttrs(c.body);
       expect(attrs["factory.issue"]).toEqual({ intValue: String(issue) });
       expect(attrs["factory.round"]).toEqual({ intValue: "1" });
+      expect(attrs["factory.repository"], "この Worker のリポジトリ").toEqual({
+        stringValue: e.GITHUB_REPOSITORY,
+      });
     }
 
     const state = await stateOf(e);
@@ -294,6 +297,10 @@ describe("設定があるとき、受けた記録を Axiom へ流す", () => {
     );
     expect(axiom.calls).toHaveLength(1);
     expect(resourceAttrs(axiom.calls[0].body)["factory.issue"]).toBeUndefined();
+    expect(
+      resourceAttrs(axiom.calls[0].body)["factory.repository"],
+      "回が分からなくてもリポジトリは足す",
+    ).toEqual({ stringValue: e.GITHUB_REPOSITORY });
   });
 
   it("上限を超える本文は、記録の件数で分けて複数の POST で送られ、合わせると元の記録がすべて届く", async () => {

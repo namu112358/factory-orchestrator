@@ -19,6 +19,7 @@ import {
   sessionIdsByResource,
   splitOtlp,
   withFactory,
+  withRepository,
 } from "../../src/telemetry/core/axiom.ts";
 
 const VARS = {
@@ -157,6 +158,46 @@ describe("Issue と回の足し方", () => {
     const input = logs([{ attrs: [str("ccr.session.id", "c-1")], records: [rec("s-1")] }]);
     const { added } = withFactory("logs", input, () => ({ issue: 5, run: 2 }));
     assert.equal(added, 1);
+  });
+});
+
+describe("リポジトリの足し方", () => {
+  it("どの resource にも足す（セッションの分からない resource にも）。元は変えない", () => {
+    const input = logs([
+      { attrs: [str("service.name", "claude-code")], records: [rec("s-1")] },
+      { attrs: [], records: [rec(null)] },
+    ]);
+    const before = JSON.stringify(input);
+    const body = withRepository("logs", input, "test-owner/test-repo") as ReturnType<typeof logs>;
+    assert.equal(JSON.stringify(input), before);
+    assert.deepEqual(
+      body.resourceLogs.map((r) => r.resource.attributes),
+      [
+        [str("service.name", "claude-code"), str("factory.repository", "test-owner/test-repo")],
+        [str("factory.repository", "test-owner/test-repo")],
+      ],
+    );
+  });
+
+  it("resource の無い入れ物にも足す（メトリクス）", () => {
+    const input = { resourceMetrics: [{ scopeMetrics: [] }] };
+    assert.deepEqual(withRepository("metrics", input, "test-owner/test-repo"), {
+      resourceMetrics: [
+        {
+          scopeMetrics: [],
+          resource: { attributes: [str("factory.repository", "test-owner/test-repo")] },
+        },
+      ],
+    });
+  });
+
+  it("空の値と、既に付いている resource には足さない", () => {
+    const input = logs([
+      { attrs: [str("factory.repository", "other-owner/other-repo")], records: [rec("s-1")] },
+    ]);
+    assert.deepEqual(withRepository("logs", input, "test-owner/test-repo"), input);
+    const bare = logs([{ attrs: [], records: [rec("s-1")] }]);
+    assert.equal(withRepository("logs", bare, ""), bare);
   });
 });
 

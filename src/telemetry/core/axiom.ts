@@ -169,6 +169,33 @@ export function withFactory(
 }
 
 /**
+ * どの resource にも `factory.repository`（owner/name）を足す（元は変えない）。Axiom のデータセットはリポジトリをまたいで
+ * 共有でき、Issue の番号はリポジトリの間で重なるので、これが無いとリポジトリごとに分けられない。
+ * 空の値と、既に付いている resource には足さない
+ */
+export function withRepository(kind: AxiomKind, input: unknown, repository: string): unknown {
+  if (!isObject(input) || repository === "") return input;
+  const layout = LAYOUT[kind];
+  const resources = arrayOf(input, layout.resources).map((r) => {
+    if (!isObject(r)) return r;
+    const resource = isObject(r.resource) ? r.resource : {};
+    const attributes = Array.isArray(resource.attributes) ? resource.attributes : [];
+    if (attributeText(attributes, "factory.repository") !== null) return r;
+    return {
+      ...r,
+      resource: {
+        ...resource,
+        attributes: [
+          ...attributes,
+          { key: "factory.repository", value: { stringValue: repository } },
+        ],
+      },
+    };
+  });
+  return { ...input, [layout.resources]: resources };
+}
+
+/**
  * 1 回の POST で送る本文の上限（UTF-8 のバイト）。キューを通していた頃の上限のまま（Axiom が受けるのを確かめた大きさ）。
  * 受け口の本文の上限（1MB）を分けても 10 件ほどで、外への呼び出しの上限（Free では 1 回の受け取りで 50）に収まる
  */

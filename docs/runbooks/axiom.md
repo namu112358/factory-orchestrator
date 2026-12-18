@@ -20,6 +20,7 @@ Issue #320 の元の本文の表です。この段で作るのは「Axiom」の�
 1. 受け口は、今までどおり記録を D1 に書き、生存の印を指揮へ渡します。
 2. 設定があれば、答えを返した後に（`waitUntil`）、受けた OTLP の JSON を種類ごとに Axiom の受け口へ `POST` します（`src/telemetry/axiom.ts` の `sendAxiom`）。キューは通しません（Free の Queues の 1 日の操作の上限を、Axiom の量で使い切らないため。Issue #500）。
    - resource に `factory.issue`・`factory.round` が無ければ、resource と記録の `session.id`・`ccr.session.id` で指揮に回を聞き（`sessionRun`。生存の印と同じ）、分かった回がちょうど 1 つなら、resource の属性に `factory.issue`・`factory.round` を文字列で足します。聞けない・分からない・違う回が混じるときは足さずに送ります。どちらかが既にある resource は、そのままです。
+   - どの resource にも、この Worker のリポジトリ（`GITHUB_REPOSITORY`。`owner/name`）を `factory.repository` として足します。Issue の番号はリポジトリの間で重なるので、データセットを共有するときは、これで分けます。設定が空のとき・既にある resource には足しません。足す前に届いた記録には付いていません。
    - 本文が 120,000 バイトを超えたら、記録の件数で分けて複数の `POST` にします（resource・scope の形は保つ。メトリクスは 1 つのメトリクスを 1 件の記録として数える）。1 件の記録だけで上限を超えるものは送らず、数えます（`tooLarge`）。
    - 送れなくても、受け口の答え・生存の印・D1 への書き込みは変わりません。
 
@@ -84,13 +85,19 @@ OTLP の送り手の送り直しと、答えが遅れたときの試し直しで
 
 ## Axiom での引き方の例（APL）
 
-データセットの名前は、設定に入れた名前に置き換えます（下の `['<ログのデータセット>']` など）。Issue と回の属性は、resource の属性として届きます。列の名前は、Axiom の画面のスキーマで確かめてください（OTLP の resource の属性は `resource.` で始まる列になるのが普通です）。
+データセットの名前は、設定に入れた名前に置き換えます（下の `['<ログのデータセット>']` など）。リポジトリ・Issue・回の属性は、resource の属性として届きます。列の名前は、Axiom の画面のスキーマで確かめてください（OTLP の resource の属性は `resource.` で始まる列になるのが普通です）。
 
 ```kusto
 // Issue #320 の回 3 のイベントを、名前ごとに数える
 ['<ログのデータセット>']
 | where ['resource.factory.issue'] == "320" and ['resource.factory.round'] == "3"
 | summarize count() by ['attributes.event.name']
+```
+
+```kusto
+// リポジトリごとのセッションの数
+['<ログのデータセット>']
+| summarize sessions = dcount(['attributes.session.id']) by ['resource.factory.repository']
 ```
 
 ```kusto
