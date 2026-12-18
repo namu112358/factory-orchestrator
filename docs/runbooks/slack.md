@@ -5,7 +5,7 @@ Issue が人の番に入ったら、対応する人に DM を送ります。1 �
 ## 仕組み
 
 - 対応する人は、Issue の担当者（assignees）です。いなければ、Issue を作った人です。GitHub のログイン名と Slack の利用者の ID の対応は、Worker の変数 `SLACK_USERS` で持ちます。対応の無い人には DM を送らず、まとめの中ではログイン名のまま出します。
-- **DM**: 指揮（`src/director/director.ts`）が番を人の番に移すと、その「入り」を指揮の台帳（`human_entries`）に書き、知らせの依頼を知らせのキュー（`routines-metrics-slack`）に渡します（先に台帳、あとで外へ）。キューに渡せなくても、番の移り・起動・ラベルの写しは止めず、次の書き込みかアラームで渡し直します。受け手（`src/slack/slack.ts`）は、GitHub の Issue を 1 件読んで宛先を決め、`chat.postMessage` で送ります。
+- **DM**: 指揮（`src/director/director.ts`）が番を人の番に移すと、その「入り」を指揮の台帳（`human_entries`。`src/slack/human-entries.ts`）に書き、知らせの依頼を知らせのキュー（`routines-metrics-slack`）に渡します（先に台帳、あとで外へ）。キューに渡せなくても、番の移り・起動・ラベルの写しは止めず、次の書き込みかアラームで渡し直します。受け手（`src/slack/slack.ts`）は、GitHub の Issue を 1 件読んで宛先を決め、`chat.postMessage` で送ります。
   - 入りごとに ID を付け、宛先ごとに D1 の 1 行（`slack_notices`）で送ったかを持つので、配り直しでも 2 通になりません。人の番から出て、また入ると、新しい ID でもう 1 通送ります。
   - 知らせるのは、係が人の番に移したときです（理由は `src/flow/core/flow.json` の `waits` の `slack`。`null` のもの、つまり人が `needs:*` を付けて止めた `human` は知らせない）。係が着手する前に人が合図を外したとき（人が進めている）も知らせません。
   - 受け手は、送る前に指揮へ「その入りが、まだ今の人の番か」を聞きます。人の番から出た・入り直した後に届いた古い知らせは送らず、`left` として残します。

@@ -7,7 +7,7 @@
 --   migrations/0019_runs.sql は、リポジトリの列を足す前のこの問い合わせ（WITH から最後まで）で、今ある記録から runs を埋めた。
 --   1 つのリポジトリ分を見るときは、`SELECT * FROM (この問い合わせ) WHERE repository = 'owner/name'` で絞る。
 --
--- 前提（指揮の決め方は src/director/director.ts の runStatements と src/d1/core/runs.ts の runEnd）:
+-- 前提（指揮の決め方は src/director/statements.ts の recordStatements と src/d1/core/runs.ts の runEnd）:
 --   1. 回の行は、次のどれかがある回: 起動の依頼（director_actions の fire。影の間のものも）・起動した試み
 --      （routine_fire_attempts の fired）・取れた /claim（routine_claims の claimed = 1）・受けた /done（routine_dones の accepted）・
 --      回の終わりになる番の移り（下の 5）・plan の終わり（下の 8）。

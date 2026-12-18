@@ -11,42 +11,20 @@ import { addFireColumns, initFirePortTables, initFiresTable } from "../dispatch/
 import { addLabelColumns, initLabelsTable } from "../dispatch/label-store.ts";
 import { initOwnerTables } from "../dispatch/owner-store.ts";
 import { addPullColumns, initPullTables } from "../github/pull-ledger.ts";
+import { initReviewerPermissionsTable } from "../github/reviewer-permissions.ts";
 import { initCatchUpTables } from "../reconcile/catch-up-store.ts";
 import {
   addHumanEntryCommentColumn,
   addHumanEntryRemindColumns,
   initHumanEntriesTable,
 } from "../slack/human-entries.ts";
+import { initAxiomCountsTable } from "../telemetry/axiom-counts.ts";
 import { addOutboxColumns, initOutboxSideTables, initOutboxTable } from "./outbox.ts";
 
 const FIRST_TABLES = `
       CREATE TABLE IF NOT EXISTS deliveries (
         delivery_id TEXT PRIMARY KEY,
         received_at INTEGER NOT NULL
-      );
-    `;
-
-// 変更を求めるレビューの書き手について、GitHub に聞いた書き込みの権限。login は小文字。
-// writer: 書き込みの権限があるか（1・0）・asked_at: 聞いた時刻（指揮の時計）。PERMISSION_CACHE_MS の間は聞き直さない。
-// 聞けなかった（上限・誤り）ことは覚えない（次のレビューで聞き直す）
-const PERMISSION_TABLES = `
-      CREATE TABLE IF NOT EXISTS reviewer_permissions (
-        login TEXT PRIMARY KEY,
-        writer INTEGER NOT NULL,
-        asked_at INTEGER NOT NULL
-      );
-    `;
-
-const AXIOM_TABLES = `
-      -- Axiom へ流した数（Issue #320。1 行だけ。docs/runbooks/axiom.md）。列の意味は src/telemetry/core/axiom.ts の AxiomCounts
-      -- （列の名前はキューを通していた頃のまま）。D1 に書かず、ここに持つ（D1 の書き込みを増やさない）
-      CREATE TABLE IF NOT EXISTS axiom_counts (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        enqueued INTEGER NOT NULL DEFAULT 0,
-        sent INTEGER NOT NULL DEFAULT 0,
-        gave_up INTEGER NOT NULL DEFAULT 0,
-        too_large INTEGER NOT NULL DEFAULT 0,
-        enqueue_failed INTEGER NOT NULL DEFAULT 0
       );
     `;
 
@@ -63,7 +41,7 @@ export function initDirectorSchema(sql: SqlExec): void {
   initHumanEntriesTable(sql);
   initAccountRestTables(sql);
   addColumns(sql);
-  sql.exec(PERMISSION_TABLES);
+  initReviewerPermissionsTable(sql);
   initOwnerTables(sql);
   initFirePortTables(sql);
   initD1StatusTable(sql);
@@ -71,7 +49,7 @@ export function initDirectorSchema(sql: SqlExec): void {
   initCatchUpTables(sql);
   initOutboxSideTables(sql);
   initD1WritesTable(sql);
-  sql.exec(AXIOM_TABLES);
+  initAxiomCountsTable(sql);
 }
 
 // 前からある指揮の表に、列を足す（行は壊さない）
