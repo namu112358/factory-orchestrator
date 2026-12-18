@@ -17,13 +17,8 @@ import {
   type ThrottleState,
 } from "../d1/core/throttle.ts";
 import { meterMethods, SqlMeter, type SqlExec } from "../d1/sql-meter.ts";
-import {
-  allAccountsResting,
-  allRestingUntil,
-  judgeAccountRest,
-  restNoticeId,
-  type AccountRun,
-} from "../dispatch/core/account-rest.ts";
+import { AccountRestStore, type AccountRestView } from "../dispatch/account-rest-store.ts";
+import { allRestingUntil } from "../dispatch/core/account-rest.ts";
 import { type FireRequest, type LabelSync, type ReadyRequest } from "../dispatch/core/dispatch.ts";
 import {
   fireAccountViews,
@@ -36,18 +31,14 @@ import {
 } from "../dispatch/core/fire-budget.ts";
 import type { OwnerAnswer } from "../dispatch/core/owner.ts";
 import {
-  type AccountRest,
   candidatePorts,
   type FireWait,
   fireRetryDelay,
   fireWaitOf,
   fireWaitPort,
   type LimitedPortView,
-  ownerAccounts,
   pickPort,
-  portAccount,
   portSpent,
-  restingPorts,
 } from "../dispatch/core/ports.ts";
 import {
   fireWaitedTooLong,
@@ -57,7 +48,6 @@ import {
 } from "../dispatch/core/run.ts";
 import { sendActions } from "../dispatch/dispatch.ts";
 import {
-  accountRestMsOf,
   directorThrottleOf,
   directorUsageLimitsOf,
   fireBudgetOf,
@@ -207,23 +197,6 @@ const DISPATCH_CHUNK = 50;
 /** 起動の手が空いた時間。この間に同じ依頼が来たら、後で受け直す（同じ依頼で `/fire` を 2 回呼ばない） */
 export const FIRE_LEASE_MS = 2 * 60_000;
 
-/** 回を起動した口（run_ports）を残す長さ（休みの見分けは、同じアカウントの新しい回だけを見る） */
-const RUN_PORTS_KEEP_MS = 7 * 24 * 60 * 60_000;
-
-/** 休みを決めるときに読む、同じアカウントの新しい回の数 */
-const RUN_PORTS_JUDGE = 10;
-
-/**
- * `GET /state` の accountRests。owner: 既定の口は null・until: 休みが解ける見込みの時刻・
- * resting: false は、終わりを過ぎて試しているところ
- */
-export type AccountRestView = {
-  owner: string | null;
-  account: string;
-  until: number;
-  resting: boolean;
-};
-
 /** ラベルを写す手が空いた時間。この間に同じ Issue の別の写しが来たら、後で受け直す（写しを 1 つずつ書く） */
 const LABEL_LEASE_MS = 3 * 60_000;
 
@@ -305,6 +278,7 @@ export class Director extends DurableObject<Env> {
   private readonly planner: PlanEngine;
   /** 合図の終わりに sql_usage へ 1 回書く */
   private readonly meter: SqlMeter;
+  private readonly accountRest: AccountRestStore;
   /** throttle の表の写し（undefined は、まだ読んでいない） */
   private throttle: ThrottleState | null | undefined = undefined;
   /** 溜めずに捨てたことを、最後にログに出した日と理由（1 日 1 回だけ出す） */
@@ -338,9 +312,16 @@ export class Director extends DurableObject<Env> {
       knownRefs: (issue) => this.knownRefs(issue),
       runFloor: (issue) => this.runFloor(issue),
       enterHuman: (issue, why, now) => this.enterHuman(issue, why, now),
-      unclaimedExpired: (issue, run, now) => this.runResolved(issue, run, "unclaimed", now),
+      unclaimedExpired: (issue, run, now) =>
+        this.accountRest.runResolved(issue, run, "unclaimed", now),
       githubFetch: (input, init) => this.githubFetch(input, init),
       isWriter: (login) => this.isWriter(login),
+    });
+    this.accountRest = new AccountRestStore({
+      sql: this.meter.sql,
+      env: () => this.env,
+      enqueue: (record) => this.enqueue(record),
+      shadow: () => isShadow(this.env.DIRECTOR_MODE),
     });
     initDirectorSchema(this.sql);
     this.planner.init();
@@ -703,7 +684,7 @@ export class Director extends DurableObject<Env> {
         this.byRoom(candidates, request.job, now),
         spent,
         this.limitedPorts(now),
-        this.restingPorts(candidates, now),
+        this.accountRest.restingPorts(candidates, now),
       );
       if (pick.kind === "none") {
         this.giveUpFire(request, row?.failures ?? 0, now);
@@ -774,7 +755,7 @@ export class Director extends DurableObject<Env> {
           this.limitPort(result.port, now + result.delaySeconds * 1000);
         } else if (result.kind === "fired") {
           // 回を起動した口を残す（取る知らせが来ない回が同じアカウントで続いたら、そのアカウントを休ませる）
-          this.recordRunPort(request, result.port, now);
+          this.accountRest.recordRunPort(request, result.port, now);
           // 過ぎた覚えだけを消す（同じ口を同時に呼んだ別の依頼が、先に 429 で付けた覚えを消さない）
           this.sql.exec(
             "DELETE FROM fire_ports WHERE port = ? AND limited_until <= ?",
@@ -820,7 +801,7 @@ export class Director extends DurableObject<Env> {
               this.byRoom(candidates, request.job, now),
               spent,
               this.limitedPorts(now),
-              this.restingPorts(candidates, now),
+              this.accountRest.restingPorts(candidates, now),
             );
       const delay = fireRetryDelay(result, pick, port, portFailures, now);
       if (delay === null || fireWaitedTooLong(since, now)) {
@@ -1085,7 +1066,7 @@ export class Director extends DurableObject<Env> {
       input.sessionId ?? null,
     );
     // 取る知らせが来た（そのアカウントの休みを解く・続いた期限切れを数え直す）
-    this.runResolved(input.issue, input.run, "claimed", now);
+    this.accountRest.runResolved(input.issue, input.run, "claimed", now);
     const pullRef =
       this.sql
         .exec<{ head_ref: string | null }>(
@@ -1493,7 +1474,7 @@ export class Director extends DurableObject<Env> {
     const candidates = candidatePorts(this.currentOwner(issue), job, portBookOf(this.env));
     // どのアカウントも休みなら、いちばん早く休みが解ける時刻まで待たせる（人待ちにしない）。
     // 回数の絞りには、休みの口を待っている口として渡す
-    const resting = this.restingPorts(candidates, now);
+    const resting = this.accountRest.restingPorts(candidates, now);
     const blocked = new Map(this.limitedPorts(now));
     for (const [port, until] of resting) blocked.set(port, Math.max(blocked.get(port) ?? 0, until));
     return (
@@ -1507,146 +1488,6 @@ export class Director extends DurableObject<Env> {
         portAccountsOf(this.env),
       ) ?? allRestingUntil(candidates, resting)
     );
-  }
-
-  /** 休みの終わりを過ぎて、まだ解いていないものも含む */
-  private accountRests(): AccountRest[] {
-    return this.sql
-      .exec<{ owner: string; account: string; until: number }>(
-        "SELECT owner, account, until FROM account_rests",
-      )
-      .toArray()
-      .map((r) => ({ owner: r.owner === "" ? null : r.owner, account: r.account, until: r.until }));
-  }
-
-  /** 試す口のうち、休みのアカウントの口と休みの終わりの時刻 */
-  private restingPorts(candidates: readonly string[], now: number): Map<string, number> {
-    return restingPorts(candidates, portBookOf(this.env), this.accountRests(), now);
-  }
-
-  /** 回を起動した口を残す（古い行は消す） */
-  private recordRunPort(r: FireRequest, port: string, now: number): void {
-    const acc = portAccount(port, portBookOf(this.env));
-    this.sql.exec("DELETE FROM run_ports WHERE fired_at < ?", now - RUN_PORTS_KEEP_MS);
-    this.sql.exec(
-      `INSERT INTO run_ports (issue, run, port, owner, account, fired_at, result) VALUES (?, ?, ?, ?, ?, ?, NULL)
-       ON CONFLICT (issue, run) DO UPDATE SET port = excluded.port, owner = excluded.owner,
-         account = excluded.account, fired_at = excluded.fired_at, result = NULL`,
-      r.issue,
-      r.run,
-      port,
-      acc?.owner ?? "",
-      acc?.account ?? null,
-      now,
-    );
-  }
-
-  /**
-   * 回の結果が分かった（claimed: 取る知らせが来た・unclaimed: 取る知らせが来ないまま期限切れ）。
-   * その回を起動した口のアカウントについて、休ませるか・解くかを決めて書く（src/dispatch/core/account-rest.ts）。
-   * account を書いていない口で起動した回・起動した口を残していない回は、何もしない
-   */
-  private runResolved(
-    issue: number,
-    run: number,
-    result: "claimed" | "unclaimed",
-    now: number,
-  ): void {
-    const row = this.sql
-      .exec<{ owner: string; account: string | null }>(
-        "SELECT owner, account FROM run_ports WHERE issue = ? AND run = ?",
-        issue,
-        run,
-      )
-      .toArray()[0];
-    if (row === undefined) return;
-    this.sql.exec(
-      "UPDATE run_ports SET result = ? WHERE issue = ? AND run = ?",
-      result,
-      issue,
-      run,
-    );
-    if (row.account === null) return;
-    const runs: AccountRun[] = this.sql
-      .exec<{ fired_at: number; result: string | null }>(
-        `SELECT fired_at, result FROM run_ports WHERE owner = ? AND account = ?
-         ORDER BY fired_at DESC LIMIT ?`,
-        row.owner,
-        row.account,
-        RUN_PORTS_JUDGE,
-      )
-      .toArray()
-      .map((r) => ({
-        firedAt: r.fired_at,
-        result: r.result === "claimed" || r.result === "unclaimed" ? r.result : "pending",
-      }));
-    const rest =
-      this.sql
-        .exec<{ until: number }>(
-          "SELECT until FROM account_rests WHERE owner = ? AND account = ?",
-          row.owner,
-          row.account,
-        )
-        .toArray()[0] ?? null;
-    const verdict = judgeAccountRest({ runs, rest, restMs: accountRestMsOf(this.env), now });
-    if (verdict.kind === "lift") {
-      this.sql.exec(
-        "DELETE FROM account_rests WHERE owner = ? AND account = ?",
-        row.owner,
-        row.account,
-      );
-    } else if (verdict.kind === "rest") {
-      this.sql.exec(
-        `INSERT INTO account_rests (owner, account, until, since) VALUES (?, ?, ?, ?)
-         ON CONFLICT (owner, account) DO UPDATE SET until = excluded.until, since = excluded.since`,
-        row.owner,
-        row.account,
-        verdict.until,
-        now,
-      );
-    }
-    if (verdict.kind !== "keep") this.noteRestSpell(row.owner, now);
-  }
-
-  /**
-   * 休ませた・休みを解いた後に、持ち主の「全部休み」のひと続きを書き直す。
-   * 全部休みに入ったばかりなら行を作り（知らせは sendPendingNotices が渡す。影なら送らない記録を積む）、
-   * 全部休みでなくなった（どれかの休みが解けた）なら行を消す。休みが延びただけなら何もしない（2 回めを出さない）
-   */
-  private noteRestSpell(owner: string, now: number): void {
-    const resting = new Set(
-      this.sql
-        .exec<{ account: string }>("SELECT account FROM account_rests WHERE owner = ?", owner)
-        .toArray()
-        .map((r) => r.account),
-    );
-    const all = allAccountsResting(
-      ownerAccounts(owner === "" ? null : owner, portBookOf(this.env)),
-      resting,
-    );
-    if (!all) {
-      this.sql.exec("DELETE FROM rest_notices WHERE owner = ?", owner);
-      return;
-    }
-    if (this.sql.exec("SELECT 1 FROM rest_notices WHERE owner = ?", owner).toArray().length > 0)
-      return;
-    const until = this.sql
-      .exec<{ until: number }>(
-        "SELECT MIN(until) AS until FROM account_rests WHERE owner = ?",
-        owner,
-      )
-      .one().until;
-    const id = restNoticeId(owner === "" ? null : owner, now);
-    const shadow = isShadow(this.env.DIRECTOR_MODE);
-    this.sql.exec(
-      "INSERT INTO rest_notices (owner, since, id, until, queued) VALUES (?, ?, ?, ?, ?)",
-      owner,
-      now,
-      id,
-      until,
-      shadow ? 1 : 0,
-    );
-    if (shadow) this.enqueue({ kind: "rest-notice", id, at: now });
   }
 
   /** 口ごとの、この時間の幅に呼んだ回数と、待たせている仕事（`GET /state`。待たせる判断はアカウントの残りも含める） */
@@ -1708,18 +1549,7 @@ export class Director extends DurableObject<Env> {
           );
           return wait === null ? [] : [{ issue: r.issue, run: r.run, wait }];
         });
-      // resting: 休みの終わりの前（false は、終わりを過ぎて試しているところ）
-      const accountRests = this.sql
-        .exec<{ owner: string; account: string; until: number }>(
-          "SELECT owner, account, until FROM account_rests ORDER BY owner, account",
-        )
-        .toArray()
-        .map((r) => ({
-          owner: r.owner === "" ? null : r.owner,
-          account: r.account,
-          until: r.until,
-          resting: r.until > now,
-        }));
+      const accountRests = this.accountRest.accountRestViews(now);
       return { ports, waits, accountRests };
     });
   }
