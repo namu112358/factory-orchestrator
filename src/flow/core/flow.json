@@ -347,15 +347,15 @@
     },
     {
       "name": "risk:severe",
-      "kind": "exclude",
-      "rank": null,
+      "kind": "risk",
+      "rank": 2,
       "color": "d93f0b",
       "description": "危険度の見込み Severe。自動のリファインメントで拾わない"
     },
     {
       "name": "risk:critical",
-      "kind": "exclude",
-      "rank": null,
+      "kind": "risk",
+      "rank": 3,
       "color": "b60205",
       "description": "危険度の見込み Critical（戻せない・漏れる・外へ出る）。自動のリファインメントで拾わない"
     },
@@ -403,10 +403,14 @@
     },
     {
       "name": "effort:huge",
-      "kind": "exclude",
-      "rank": null,
+      "kind": "effort",
+      "rank": 3,
       "color": "3e1f8c",
       "description": "手間の見込み 4 時間超。分けてから進める。自動のリファインメントで拾わない"
     }
-  ]
+  ],
+  "scope": {
+    "auto": { "risk": "risk:moderate", "effort": "effort:medium" },
+    "refine": { "risk": "risk:moderate", "effort": "effort:high" }
+  }
 }
