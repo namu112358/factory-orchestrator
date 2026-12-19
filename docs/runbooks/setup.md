@@ -62,7 +62,7 @@ node --experimental-strip-types scripts/estimate-d1-writes.ts migrations/00NN_xx
 - `GITHUB_WRITE_TOKEN` は、Issues と Pull requests の書き込みの権限が要ります。PR のブランチに土台を取り込む（`update-branch`）のも、GitHub の文書の上ではこの権限で足ります（GitHub App のトークンなら Contents の書き込みも要ります。実地では確かめていないので、`update-branch` が 403 になったら Contents の書き込みを足します）。書き込みの権限が要るのはこれだけで、読むだけの `GITHUB_READ_TOKEN` とは分けます。
 - GitHub を読むのは、GitHub App（`GITHUB_APP_ID`・`GITHUB_APP_PRIVATE_KEY` の 2 つで 1 組）か `GITHUB_READ_TOKEN` です。App があれば App を先に使います。
   - **非公開のリポジトリは App にします。** PR のチェックの結果（check-runs）は、公開のリポジトリなら権限なしで読めますが、非公開では Checks の read が要り、fine-grained の個人のトークンにはその権限がありません（classic のトークンの `repo` なら読めるが、書き込みまで持つ）。読めないと、開いた PR のある Issue の見直しが 403 で失敗し続けます。
-  - App は、Repository permissions を Checks・Issues・Pull requests の Read-only にし、Webhook は Active を外して作り、見るリポジトリにだけ入れます。App ID を `GITHUB_APP_ID`（変数）、生成した秘密鍵（`.pem` の中身をそのまま）を `GITHUB_APP_PRIVATE_KEY`（秘密の値）に置きます。インストールの ID は置きません（係が見るリポジトリから引く）。
+  - App は、Repository permissions を Checks・Contents・Issues・Pull requests の Read-only にし（Contents は、土台とブランチを比べる読みに要る。Webhooks の Read-only も足すと、下の「落とした Webhook の配達を数える」が App でも働く）、Webhook は Active を外して作り、見るリポジトリにだけ入れます。App ID を `GITHUB_APP_ID`（変数）、生成した秘密鍵（`.pem` の中身をそのまま）を `GITHUB_APP_PRIVATE_KEY`（秘密の値）に置きます。インストールの ID は置きません（係が見るリポジトリから引く）。
   - App のトークンを作れないとき（鍵が読めない・App が入っていない）は、理由を Worker のログに出して `GITHUB_READ_TOKEN` に倒します。
 - `GITHUB_READ_TOKEN` は、公開のリポジトリなら Issues・Pull requests の read で足ります。リポジトリの Webhooks の read を足すと、指揮が書けない状態から戻ったときに、落とした Webhook の配達を数えます（無ければ `/state` の `catchUp.last.unreadable` が `forbidden`。`docs/design/director.md`）。
 - `ROUTINE_FIRE_PORTS_<ログイン名>` の形は `docs/design/routines.md` にあります。

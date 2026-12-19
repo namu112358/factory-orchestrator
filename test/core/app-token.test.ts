@@ -56,11 +56,11 @@ describe("pkcs8Of", () => {
   it("鍵でないものは null", () => {
     assert.equal(pkcs8Of(""), null);
     assert.equal(pkcs8Of("ghp_not_a_key"), null);
-    assert.equal(
-      pkcs8Of("-----BEGIN RSA PRIVATE KEY-----\n!!!\n-----END RSA PRIVATE KEY-----"),
-      null,
-    );
-    assert.equal(pkcs8Of("-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----"), null);
+    const [head = ""] = pkcs1.trim().split("\n");
+    const foot = pkcs1.trim().split("\n").at(-1) ?? "";
+    const otherFoot = pkcs8.trim().split("\n").at(-1) ?? "";
+    assert.equal(pkcs8Of(`${head}\n!!!\n${foot}`), null);
+    assert.equal(pkcs8Of(`${head}\nAAAA\n${otherFoot}`), null);
   });
 });
 
