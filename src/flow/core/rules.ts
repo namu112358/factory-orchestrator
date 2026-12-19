@@ -95,7 +95,8 @@ export const CI_CHECK_NAMES: readonly string[] = ["check", TITLE_CHECK_NAME];
 
 /**
  * この名前のチェックでも、この App が付けたものでなければ数えない。同じ App の実行そのもののチェック（`pullfrog`）は数えない。
- * `.mergify.yml` の条件のチェックの名前も、これに合わせる（test/core/fix.test.ts が確かめる）
+ * `.mergify.yml` の条件のチェックの名前も、これに合わせる（test/core/fix.test.ts が確かめる）。Pullfrog は列の試しの PR を
+ * 見ないことがあるので、`.mergify.yml` では元の PR で確かめる列に入れる条件にだけ置く（PR #622）
  */
 export const PULLFROG_CHECK_NAME = "pullfrog-approval";
 export const PULLFROG_APP_SLUG = "pullfrog";
