@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.11.0](https://github.com/namu112358/factory-orchestrator/compare/v0.10.0...v0.11.0) (2026-12-19)
+
+
+### 足したこと
+
+* **deploy:** 配った物に Cloudflare のタグ（managed-by・target-repository）を付ける ([#607](https://github.com/namu112358/factory-orchestrator/issues/607)) ([7439058](https://github.com/namu112358/factory-orchestrator/commit/74390583df69d245d9ccdab43c226b1292236bac))
+* **reconcile:** main の CI の失敗を priority:p1 の Issue にする ([#620](https://github.com/namu112358/factory-orchestrator/issues/620)) ([b5ee9fb](https://github.com/namu112358/factory-orchestrator/commit/b5ee9fb9c2431aacbc860ca872da589dc7bace36)), closes [#617](https://github.com/namu112358/factory-orchestrator/issues/617)
+* **release:** Pullfrog が Issue に見立てのラベル（priority・risk・effort）を付ける指示を足す ([#626](https://github.com/namu112358/factory-orchestrator/issues/626)) ([7ad5a3e](https://github.com/namu112358/factory-orchestrator/commit/7ad5a3e8dca2c72957a118ede8944338bfdbbe88)), closes [#612](https://github.com/namu112358/factory-orchestrator/issues/612)
+* **release:** risk の段を「戻せるか・気付けるか」で決め、CODEOWNERS を段から外す ([#630](https://github.com/namu112358/factory-orchestrator/issues/630)) ([d1b31a9](https://github.com/namu112358/factory-orchestrator/commit/d1b31a96b60148c5c2eac613c1334b2db8fb894b))
+
+
+### 直したこと
+
+* **director:** 1 回のアラームで GitHub を読む回数を、外への呼び出しの上限の手前で切り上げる ([#629](https://github.com/namu112358/factory-orchestrator/issues/629)) ([d0a121b](https://github.com/namu112358/factory-orchestrator/commit/d0a121ba84e162f9659655916dee68d023306843))
+
 ## [0.10.0](https://github.com/namu112358/factory-orchestrator/compare/v0.9.0...v0.10.0) (2026-12-18)
 
 
