@@ -21,7 +21,7 @@
     {
       "name": "state:needs-answer",
       "color": "d93f0b",
-      "description": "人が問いに答えるのを待つ（外すと続く）",
+      "description": "人が問いに答えるのを待つ（Issue にコメントで答えると続く。外しても続く）",
       "addedBy": ["human", "director"]
     },
     {
@@ -129,7 +129,16 @@
       "humanRelease": true,
       "unlock": null,
       "cause": "Routine が人に確かめることがあって blocked で終えた。確認事項は Issue のコメントにある",
-      "todo": "コメントの問いに答え（コメントか本文の書き直し）、答え終えたら state:needs-answer を外す"
+      "todo": "Issue のコメントで問いに答える（答えると係が同じ仕事を続ける）。本文を書き直したときは、その旨をコメントに書く。ラベルを外しても続く"
+    },
+    {
+      "id": "answer-loop",
+      "kind": "help",
+      "slack": "help",
+      "humanRelease": true,
+      "unlock": null,
+      "cause": "同じ仕事の回が、続けて blocked で終えた回数が上限（MAX_BLOCKED）に達した（答えても同じ所で止まり続けている）",
+      "todo": "Issue と問いのコメントを読み、本文を書き直すか進め方を決める（人が進めるなら next:human を付ける）。係に続けさせるなら state:needs-help を外す"
     },
     {
       "id": "routine-failed",
@@ -249,7 +258,7 @@
     {
       "id": "answer",
       "text": "問いへの答え待ち",
-      "action": "Issue のコメントの問いに答え、答え終えたら state:needs-answer を外す"
+      "action": "Issue のコメントで問いに答える（答えると係が続ける）"
     },
     {
       "id": "help",

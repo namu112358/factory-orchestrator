@@ -25,6 +25,7 @@ import {
   matchBranch,
   type Naming,
 } from "../../repository/core/naming.ts";
+import { isAnswer } from "./answer.ts";
 import {
   eventShape,
   readEvent,
@@ -365,10 +366,21 @@ function turnEventWith(
     case "pull_request_review": {
       return fromReview(p, time, loose);
     }
+    case "issue_comment": {
+      return fromComment(event, p, time);
+    }
     default: {
       return null;
     }
   }
+}
+
+/** 答えでないコメントは、見直しの合図にしない */
+function fromComment(event: string, p: GithubEvent, time: number): IssueTurnEvent | null {
+  const issue = p.issue.number;
+  const commentId = p.comment.id;
+  if (issue === null || commentId === null || !isAnswer(event, p)) return null;
+  return { issue, event: { type: "answered", commentId, at: time } };
 }
 
 /**
@@ -451,6 +463,9 @@ export function githubEventTime(event: string, payload: unknown): number | null 
     }
     case "pull_request_review": {
       return p.review.submitted_at;
+    }
+    case "issue_comment": {
+      return p.comment.created_at;
     }
     default: {
       return null;

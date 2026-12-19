@@ -9,13 +9,14 @@ import type { FireRequest, LabelSync, ReadyRequest } from "../dispatch/core/disp
 import type { OwnerAnswer } from "../dispatch/core/owner.ts";
 import { LABELS } from "../flow/core/labels.ts";
 import { AI_DEADLINE_MS, START_DEADLINE_MS } from "../flow/core/rules.ts";
-import type { DoneOutcome, Job } from "../flow/core/types.ts";
+import type { DoneOutcome, Job, TurnEvent } from "../flow/core/types.ts";
 import type { CurrentRun } from "../github/core/pulls.ts";
 import { readObserved, type ObservedRead, type ReadEnv } from "../github/observe.ts";
 import type { QueueStats } from "../slack/core/slack.ts";
 import { addingLeft, encodeAdding, parseAdding, refinedLabels } from "./core/label-of.ts";
 import {
   alive,
+  answered,
   applyPlan,
   awaitingFire,
   claimed,
@@ -326,6 +327,30 @@ export class PlanEngine {
       now + AI_DEADLINE_MS,
       issue,
     );
+  }
+
+  /**
+   * 出来事を見直しの合図にする（cause は出来事の種類。無ければ fallback）。生存の知らせは回の行に書くだけ。答えのコメントは
+   * answered。合図にしなければ false
+   */
+  event(issue: number, event: TurnEvent | null, fallback: string, now: number): boolean {
+    if (event?.type === "answered") return this.answered(issue, event, now);
+    if (event?.type === "heartbeat") this.alive(issue, event.run, now);
+    else this.signal(issue, event?.type ?? fallback, true, now);
+    return true;
+  }
+
+  /**
+   * 人の答えのコメント。今の答え待ちの問いより後なら台帳に書いて見直す（true）。ほかは捨てる（見直さない）
+   */
+  private answered(issue: number, answer: { commentId: number; at: number }, now: number): boolean {
+    if (!this.issueRow(issue)) return false;
+    const before = this.load(issue);
+    const after = answered(before, (run) => this.host.question(issue, run), answer, now);
+    if (after === before) return false;
+    this.save(after);
+    this.signal(issue, "answered", true, now);
+    return true;
   }
 
   /** 起動の受け手が /fire を呼ぶ前か */
