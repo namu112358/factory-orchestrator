@@ -336,28 +336,28 @@
       "kind": "risk",
       "rank": 0,
       "color": "f9d0c4",
-      "description": "危険度の見込み Minor（どれにも当たらない）。自動のリファインメントで先に拾う"
+      "description": "危険度の見込み Minor（振る舞いを変えない）。自動のリファインメントで先に拾う"
     },
     {
       "name": "risk:moderate",
       "kind": "risk",
       "rank": 1,
       "color": "e99695",
-      "description": "危険度の見込み Moderate（Code Owners のファイルを触る）"
+      "description": "危険度の見込み Moderate（製品を変える。気付けて、戻せる）"
     },
     {
       "name": "risk:severe",
-      "kind": "exclude",
-      "rank": null,
+      "kind": "risk",
+      "rank": 2,
       "color": "d93f0b",
-      "description": "危険度の見込み Severe。自動のリファインメントで拾わない"
+      "description": "危険度の見込み Severe（番人を変える。気付けなくなる）。自動のリファインメントで拾わない"
     },
     {
       "name": "risk:critical",
-      "kind": "exclude",
-      "rank": null,
+      "kind": "risk",
+      "rank": 3,
       "color": "b60205",
-      "description": "危険度の見込み Critical（戻せない・漏れる・外へ出る）。自動のリファインメントで拾わない"
+      "description": "危険度の見込み Critical（取り返しがつかない。戻せない・漏れる・外へ出る）。自動のリファインメントで拾わない"
     },
     {
       "name": "type:epic",
@@ -403,10 +403,14 @@
     },
     {
       "name": "effort:huge",
-      "kind": "exclude",
-      "rank": null,
+      "kind": "effort",
+      "rank": 3,
       "color": "3e1f8c",
       "description": "手間の見込み 4 時間超。分けてから進める。自動のリファインメントで拾わない"
     }
-  ]
+  ],
+  "scope": {
+    "auto": { "risk": "risk:moderate", "effort": "effort:medium" },
+    "refine": { "risk": "risk:moderate", "effort": "effort:high" }
+  }
 }

@@ -2,10 +2,10 @@
  * 指揮が作り直されても、受けた合図は 1 回見直す。合図を台帳（plan_pending）に書いた後、アラームを張る前に
  * 落ちた場面と、見直しの途中（taken = 1）で落ちた場面を、台帳を直に書いて作る。値はすべて作り物。
  */
-import { runInDurableObject } from "cloudflare:test";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { TAKEN_LEASE_MS } from "../../src/director/plan.ts";
+import { READS_PER_ALARM, TAKEN_LEASE_MS } from "../../src/director/plan.ts";
 import { clearRecords, count, Factory, PLAN_COALESCE_MS } from "./support/factory.ts";
 import { GO, poke } from "./support/plan-flow.ts";
 
@@ -111,5 +111,30 @@ describe("指揮の作り直しと見直しの待ち（Issue #202）", () => {
     await runInDurableObject(f.stub, (_i, state) => state.storage.setAlarm(early));
     await f.restart();
     expect(await f.alarmAt()).toBe(early);
+  });
+});
+
+describe("1 回のアラームで GitHub を読む回数", () => {
+  it("目安を超えたら切り上げ、残りは次のアラームで見直す（Workers の外への呼び出しの上限）", async () => {
+    const f = await Factory.create("shadow");
+    const issues = Array.from({ length: 20 }, (_, i) => 9401 + i);
+    const due = Date.now();
+    for (const issue of issues) {
+      f.github.labels.set(issue, new Set());
+      await pendingWithoutAlarm(f, issue, due, 0);
+    }
+    const before = f.github.calls.length;
+    await runInDurableObject(f.stub, (_instance, state) => state.storage.setAlarm(due));
+    await runDurableObjectAlarm(f.stub);
+    const spent = f.github.calls.length - before;
+    const done = await count("SELECT COUNT(*) AS n FROM plan_shadow WHERE engine = 'plan'");
+    expect(spent).toBeGreaterThanOrEqual(READS_PER_ALARM);
+    expect(spent, "無料の枠の上限（50）に届かない").toBeLessThan(50);
+    expect(done, "1 回では終わらない").toBeLessThan(issues.length);
+    expect(await f.alarmAt(), "残りのためのアラームがある").not.toBeNull();
+    await f.settle();
+    expect(await count("SELECT COUNT(*) AS n FROM plan_shadow WHERE engine = 'plan'")).toBe(
+      issues.length,
+    );
   });
 });

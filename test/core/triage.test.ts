@@ -2,7 +2,39 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { LABELS } from "../../src/flow/core/labels.ts";
-import { autoRefinable, queueRank } from "../../src/flow/core/triage.ts";
+import { autoRefinable, inAutoScope, queueRank } from "../../src/flow/core/triage.ts";
+
+describe("自動の範囲に入るか（inAutoScope）", () => {
+  it("危険度が minor・moderate かつ手間が low・medium なら内", () => {
+    for (const risk of ["risk:minor", "risk:moderate"]) {
+      for (const effort of ["effort:low", "effort:medium"]) {
+        assert.equal(inAutoScope([risk, effort]), true, `${risk} ${effort}`);
+      }
+    }
+  });
+
+  it("手間が high・huge、危険度が severe・critical なら外", () => {
+    for (const names of [
+      ["risk:minor", "effort:high"],
+      ["risk:minor", "effort:huge"],
+      ["risk:severe", "effort:low"],
+      ["risk:critical", "effort:low"],
+    ]) {
+      assert.equal(inAutoScope(names), false, names.join(" "));
+    }
+  });
+
+  it("危険度か手間の見立てが無ければ外", () => {
+    assert.equal(inAutoScope([]), false);
+    assert.equal(inAutoScope(["risk:minor"]), false);
+    assert.equal(inAutoScope(["effort:low"]), false);
+  });
+
+  it("同じ種類が 2 つ付いたら重い側で数える", () => {
+    assert.equal(inAutoScope(["risk:minor", "risk:severe", "effort:low"]), false);
+    assert.equal(inAutoScope(["risk:minor", "risk:moderate", "effort:low", "effort:medium"]), true);
+  });
+});
 
 describe("自動のリファインメントで拾うか（autoRefinable）", () => {
   it("優先度のラベルがあれば拾う。無ければ拾わない", () => {
@@ -76,6 +108,13 @@ describe("待ちの並びの順（queueRank）", () => {
     assert.ok(asked("effort:huge") > asked("effort:high"));
     assert.ok(asked("risk:severe") > asked("risk:moderate"));
     assert.ok(asked("risk:critical", "effort:huge") > asked("risk:moderate", "effort:high"));
+  });
+
+  it("拾う上限より重い危険度は、severe と critical で並びを分けない", () => {
+    assert.equal(
+      queueRank(["priority:p1", "risk:severe", "effort:low"], true),
+      queueRank(["priority:p1", "risk:critical", "effort:low"], true),
+    );
   });
 
   it("優先度の無いものは、優先度のあるものの後", () => {
