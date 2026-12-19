@@ -164,8 +164,15 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
     assert.ok(conditions.length >= 22, "条件の行を数えている");
     for (const at of conditions) {
       const cut = lines.filter((_, i) => i !== at).join("\n");
-      // 規則の成功の条件は 1 行だけなので、消すと区画が空になり、読み手が投げる
-      assert.throws(() => checkGates(readMergify(cut)), Error, lines[at]);
+      // 規則の成功の条件は 1 行だけなので、消すと区画が空になり、読み手が投げる。ほかの行は確かめが落ちる
+      const emptiesSection =
+        lines[at - 1]?.trim() === "success_conditions:" &&
+        lines[at + 1]?.trim().startsWith("- ") !== true;
+      assert.throws(
+        () => checkGates(readMergify(cut)),
+        emptiesSection ? Error : assert.AssertionError,
+        lines[at],
+      );
     }
   });
 
