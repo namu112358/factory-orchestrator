@@ -21,9 +21,12 @@ function blockedTail(runs: readonly Ended[]): number {
 
 /**
  * 最後の回の終わり方（end）が求める人待ち。runs は古い順の回で、最後が終えた回。同じ仕事の blocked が MAX_BLOCKED 回続いたら、
- * 答え待ちでなく answer-loop
+ * 答え待ちでなく answer-loop。answer-loop は人が解かないと次の回が起きないので、MAX_BLOCKED の倍数ごとに数えれば、
+ * 人が解いて続けさせた後の blocked は、また答え待ち（コメントで答えられる）から数え直す
  */
 export function waitOfEnd(runs: readonly Ended[], end: RunEnd): WaitReason | undefined {
   const reason = WAIT_OF_END[end];
-  return reason === "answer" && blockedTail(runs) >= MAX_BLOCKED ? "answer-loop" : reason;
+  if (reason !== "answer") return reason;
+  const n = blockedTail(runs);
+  return n > 0 && n % MAX_BLOCKED === 0 ? "answer-loop" : reason;
 }

@@ -147,13 +147,13 @@ function addPlanColumns(sql: PlanSql): void {
   if (!columns.includes("queue_rank")) {
     sql.exec("ALTER TABLE plan_issues ADD COLUMN queue_rank INTEGER");
   }
-  // taken: 見直しを始めた（読み終えて決めるまで行を残す。途中で落ちても、TAKEN_LEASE_MS 後にもう一度見直す）。
-  // 見直しの間に届いた合図は 0 に戻し、見直しの後も行を残す（次の 1 回）
   // answered_at: 答え待ちに、問いより後の人の答えのコメントが届いた時刻（core/plan.ts の WaitRow.answeredAt）
   const waits = sql.exec("SELECT * FROM plan_waits LIMIT 0").columnNames;
   if (!waits.includes("answered_at")) {
     sql.exec("ALTER TABLE plan_waits ADD COLUMN answered_at INTEGER");
   }
+  // taken: 見直しを始めた（読み終えて決めるまで行を残す。途中で落ちても、TAKEN_LEASE_MS 後にもう一度見直す）。
+  // 見直しの間に届いた合図は 0 に戻し、見直しの後も行を残す（次の 1 回）
   const pending = sql.exec("SELECT * FROM plan_pending LIMIT 0").columnNames;
   if (!pending.includes("taken")) {
     sql.exec("ALTER TABLE plan_pending ADD COLUMN taken INTEGER NOT NULL DEFAULT 0");

@@ -229,4 +229,15 @@ describe(`同じ仕事が ${MAX_BLOCKED} 回続けて blocked → answer-loop`, 
     );
     assert.equal(other.p.wait, "answer");
   });
+
+  it("人が answer-loop を解いて続けさせた後は、答え待ちから数え直す", () => {
+    const blocked = (count: number) =>
+      after(
+        Array.from({ length: count }, (_, i) => run(i + 1, "implement", "blocked")),
+        [LABELS.implement],
+      ).p.wait;
+    assert.equal(blocked(MAX_BLOCKED + 1), "answer");
+    assert.equal(blocked(MAX_BLOCKED * 2 - 1), "answer");
+    assert.equal(blocked(MAX_BLOCKED * 2), "answer-loop");
+  });
 });
