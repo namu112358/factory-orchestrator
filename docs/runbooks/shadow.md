@@ -42,16 +42,16 @@
 
 秘密の値は Worker ごとに、その Worker の環境の Secrets に `WORKER_SECRET_<名前>` で置きます（配りが入れる）。鍵は、ほかのリポジトリと別の値にします。
 
-| 名前                                                  | 影の間                                                                                                             |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `GITHUB_WEBHOOK_SECRET`                               | 要る。Webhook の署名を確かめる（4 の Secret と同じ値）                                                             |
-| `GITHUB_READ_TOKEN`                                   | 要る。見直しが Issue の今の姿を読み、毎時の突き合わせが開いている Issue を読む（入れる先のリポジトリの read だけ） |
-| `STATE_READ_KEY`                                      | 要る。`GET /state` を読む鍵                                                                                        |
-| `SIGNAL_KEY`                                          | `secrets.required` なので置く（影の間は Routine を起動しないので、知らせは来ない）                                 |
-| `ROUTINE_CLAIM_KEY`                                   | 同上                                                                                                               |
-| `GITHUB_WRITE_TOKEN`                                  | 同上。影の間は GitHub に書かないので、書き込みの権限の無いトークンでよい。live に替えるときに本物にする            |
-| `ROUTINE_FIRE_TOKEN`                                  | 置かない（`WORKER_VAR_ROUTINE_FIRE_URL` と 2 つで 1 組。片方だけ置くと配りが止まる）                               |
-| `OTLP_KEY`・`ROUTINE_FIRE_PORTS_*`・`SLACK_BOT_TOKEN` | 任意。影の間は使わない（Slack は送らず、`slack_notices` に `not-live` で残す）                                     |
+| 名前                                                  | 影の間                                                                                                                                                                                                                                     |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GITHUB_WEBHOOK_SECRET`                               | 要る。Webhook の署名を確かめる（4 の Secret と同じ値）                                                                                                                                                                                     |
+| `GITHUB_READ_TOKEN`                                   | 要る。見直しが Issue の今の姿を読み、毎時の突き合わせが開いている Issue を読む（入れる先のリポジトリの read だけ）。非公開のリポジトリでは、代わりに GitHub App（`GITHUB_APP_ID`・`GITHUB_APP_PRIVATE_KEY`）を置く（[setup.md](setup.md)） |
+| `STATE_READ_KEY`                                      | 要る。`GET /state` を読む鍵                                                                                                                                                                                                                |
+| `SIGNAL_KEY`                                          | `secrets.required` なので置く（影の間は Routine を起動しないので、知らせは来ない）                                                                                                                                                         |
+| `ROUTINE_CLAIM_KEY`                                   | 同上                                                                                                                                                                                                                                       |
+| `GITHUB_WRITE_TOKEN`                                  | 同上。影の間は GitHub に書かないので、書き込みの権限の無いトークンでよい。live に替えるときに本物にする                                                                                                                                    |
+| `ROUTINE_FIRE_TOKEN`                                  | 置かない（`WORKER_VAR_ROUTINE_FIRE_URL` と 2 つで 1 組。片方だけ置くと配りが止まる）                                                                                                                                                       |
+| `OTLP_KEY`・`ROUTINE_FIRE_PORTS_*`・`SLACK_BOT_TOKEN` | 任意。影の間は使わない（Slack は送らず、`slack_notices` に `not-live` で残す）                                                                                                                                                             |
 
 - Slack の `SLACK_USERS`・`SLACK_DIGEST_CHANNEL` は変数です（Secrets に `WORKER_VAR_<名前>` で置く。[slack.md](slack.md)）。影の間は使いません。
 - 影の間に書き込みのトークンを置かないのは、設定の取り違え（`DIRECTOR_MODE` を `live` にしてしまう）で書き込まないための二重の守りです。
