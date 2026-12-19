@@ -111,9 +111,10 @@ describe("flow.json", () => {
     }
   });
 
-  it("係が解かない理由は answer・human・pr-merged で、人がラベルを外して解けないのは missing だけ", () => {
+  it("係が解かない理由は answer・answer-loop・human・pr-merged で、人がラベルを外して解けないのは missing だけ", () => {
     assert.deepEqual(WAIT_REASONS.filter((r) => !selfUnlocks(r)).toSorted(), [
       "answer",
+      "answer-loop",
       "human",
       "pr-merged",
     ]);
@@ -128,6 +129,8 @@ describe("flow.json から作る値", () => {
   it("人待ちの書き先のラベルの種類", () => {
     for (const reason of WAIT_REASONS) assert.equal(waitKindOf(reason), WAIT_DEF[reason].kind);
     assert.equal(waitKindOf("answer"), "answer");
+    assert.equal(waitKindOf("answer-loop"), "help");
+    assert.equal(WAIT_DEF["answer-loop"].slack, "help");
     assert.equal(waitKindOf("pr-closed"), "help");
     assert.equal(waitKindOf("missing"), null);
   });

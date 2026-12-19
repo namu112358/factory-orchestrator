@@ -76,6 +76,7 @@ export type RunEnd = DoneOutcome | (typeof DIRECTOR_ENDS)[number];
 /** 台帳に持つ人待ちの理由（定義は flow.json の waits） */
 export const WAIT_REASONS = [
   "answer",
+  "answer-loop",
   "routine-failed",
   "expired",
   "fire-failed",
@@ -145,6 +146,7 @@ type PrHead = { pr: number; sha: string };
  * 回の行に書く。at は出来事の時刻（UNIX 時刻のミリ秒）。
  * ready-failed の sha は、Ready にするよう頼んだ PR の頭の commit。
  * resume の auto・ready は、外した後のラベルで読む。
+ * answered は、答え待ちを解く人のコメント（github/core/answer.ts。文は持たない）。指揮は、答え待ちで問いより後のものだけを使う。
  */
 export type TurnEvent =
   | { type: "ready"; at: number }
@@ -165,6 +167,7 @@ export type TurnEvent =
   | { type: "blocked"; at: number }
   | { type: "hold"; at: number }
   | { type: "resume"; auto: boolean; ready: boolean; at: number }
+  | { type: "answered"; commentId: number; at: number }
   | { type: "merged"; at: number }
   | { type: "closed"; at: number }
   | { type: "touch"; at: number };

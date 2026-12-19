@@ -165,6 +165,7 @@ export class Director extends DurableObject<Env> {
       knownRefs: (issue) => this.pulls.knownRefs(issue),
       runFloor: (issue) => this.runFloor(issue),
       enterHuman: (issue, why, now) => this.humans.enter(issue, why, now),
+      question: (issue, run) => this.claims.question(issue, run),
       unclaimedExpired: (issue, run, now) =>
         this.accountRest.runResolved(issue, run, "unclaimed", now),
       githubFetch: (input, init) => this.githubFetch(input, init),
@@ -350,9 +351,8 @@ export class Director extends DurableObject<Env> {
     }
     // 番に関係のないラベルの付け外し（touch）も、ほかの出来事と同じく見直しの合図にする（まとめで 1 回）
     const event = delivery.event;
-    if (event?.type === "heartbeat") this.planner.alive(issue, event.run, now);
-    else this.planner.signal(issue, event?.type ?? delivery.pull?.kind ?? "fact", true, now);
-    return { duplicate: false, accepted: true };
+    const accepted = this.planner.event(issue, event, delivery.pull?.kind ?? "fact", now);
+    return { duplicate: false, accepted };
   }
 
   /** 配送を覚え、事実（PR・人）を台帳に書く。前に受けた配送なら false */
