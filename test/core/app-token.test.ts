@@ -1,0 +1,93 @@
+/**
+ * GitHub App のトークンを作るための形の決め方。鍵はこの場で作る作り物。
+ */
+import assert from "node:assert/strict";
+import { createPublicKey, createVerify, generateKeyPairSync, webcrypto } from "node:crypto";
+import { describe, it } from "node:test";
+
+import {
+  accessTokenOf,
+  installationIdOf,
+  jwtOf,
+  jwtSigningInput,
+  pkcs8Of,
+} from "../../src/github/core/app-token.ts";
+
+const NOW = Date.UTC(2026, 0, 1);
+const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const pkcs1 = String(privateKey.export({ type: "pkcs1", format: "pem" }));
+const pkcs8 = String(privateKey.export({ type: "pkcs8", format: "pem" }));
+
+const sign = async (der: Uint8Array, input: string): Promise<Uint8Array> => {
+  const key = await webcrypto.subtle.importKey(
+    "pkcs8",
+    der,
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  return new Uint8Array(
+    await webcrypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(input)),
+  );
+};
+
+describe("pkcs8Of", () => {
+  it("GitHub が渡す形（PKCS#1）の鍵を包んで、WebCrypto で署名できる", async () => {
+    const der = pkcs8Of(pkcs1);
+    assert.ok(der !== null);
+    const input = jwtSigningInput("12345", NOW);
+    const jwt = jwtOf(input, await sign(der, input));
+    const [header, payload, signature] = jwt.split(".");
+    assert.ok(
+      createVerify("RSA-SHA256")
+        .update(`${header}.${payload}`)
+        .verify(createPublicKey(privateKey), Buffer.from(signature ?? "", "base64url")),
+    );
+  });
+
+  it("PKCS#8 の鍵はそのまま読み、包んだ PKCS#1 と同じ中身になる", () => {
+    assert.deepEqual(pkcs8Of(pkcs8), pkcs8Of(pkcs1));
+  });
+
+  it("改行がバックスラッシュと n の 2 字になった鍵も読む", () => {
+    assert.deepEqual(pkcs8Of(pkcs1.replaceAll("\n", String.raw`\n`)), pkcs8Of(pkcs1));
+  });
+
+  it("鍵でないものは null", () => {
+    assert.equal(pkcs8Of(""), null);
+    assert.equal(pkcs8Of("ghp_not_a_key"), null);
+    assert.equal(
+      pkcs8Of("-----BEGIN RSA PRIVATE KEY-----\n!!!\n-----END RSA PRIVATE KEY-----"),
+      null,
+    );
+    assert.equal(pkcs8Of("-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----"), null);
+  });
+});
+
+describe("jwtSigningInput", () => {
+  it("始まりを 1 分戻し、10 分より短い期限にする", () => {
+    const [header, payload] = jwtSigningInput("12345", NOW).split(".");
+    const decode = (part: string | undefined): unknown =>
+      JSON.parse(Buffer.from(part ?? "", "base64url").toString("utf8"));
+    assert.deepEqual(decode(header), { alg: "RS256", typ: "JWT" });
+    const now = NOW / 1000;
+    assert.deepEqual(decode(payload), { iat: now - 60, exp: now + 540, iss: "12345" });
+  });
+});
+
+describe("答えの読み方", () => {
+  it("インストールの ID", () => {
+    assert.equal(installationIdOf({ id: 987 }), 987);
+    assert.equal(installationIdOf({ id: "987" }), null);
+    assert.equal(installationIdOf(undefined), null);
+  });
+
+  it("トークンと期限", () => {
+    assert.deepEqual(accessTokenOf({ token: "t", expires_at: "2026-01-01T01:00:00Z" }), {
+      token: "t",
+      expiresAt: NOW + 3_600_000,
+    });
+    assert.equal(accessTokenOf({ token: "", expires_at: "2026-01-01T01:00:00Z" }), null);
+    assert.equal(accessTokenOf({ token: "t", expires_at: "いつか" }), null);
+  });
+});
