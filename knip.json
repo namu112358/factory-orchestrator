@@ -2,6 +2,7 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": ["scripts/*.ts", ".claude/hooks/*.mjs", "test/**/*.test.ts", "test/worker/support/**"],
   "project": ["src/**", "scripts/**", ".claude/hooks/*.mjs", "test/**"],
-  // dependency-cruiser が parser: "swc" で読み込む（.dependency-cruiser.cjs）。import されないので knip からは見えない
-  "ignoreDependencies": ["@swc/core"]
+  // @swc/core は dependency-cruiser が parser: "swc" で読み込む（.dependency-cruiser.cjs）。fallow は scripts/debt-gate.ts が
+  // node_modules/.bin から起こす。どちらも import されないので knip からは見えない
+  "ignoreDependencies": ["@swc/core", "fallow"]
 }

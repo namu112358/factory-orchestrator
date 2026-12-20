@@ -110,6 +110,7 @@
         ".github/zizmor.yml",
         ".github/tools/**",
         ".dependency-cruiser.cjs",
+        ".fallowrc.json",
         ".qlty/**",
         "release-please-config.json",
         "release-scopes.json",
