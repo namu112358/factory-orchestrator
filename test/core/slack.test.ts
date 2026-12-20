@@ -160,7 +160,7 @@ describe("文面", () => {
       [
         "#12 直す",
         "人の番です（問いへの答え待ち）",
-        "すること: Issue のコメントの問いに答え、答え終えたら state:needs-answer を外す",
+        "すること: Issue のコメントで問いに答える（答えると係が続ける）",
       ].join("\n"),
     );
     assert.ok(!text.includes("https://"));
@@ -180,7 +180,7 @@ describe("文面", () => {
         elements: [
           {
             type: "mrkdwn",
-            text: "すること: Issue のコメントの問いに答え、答え終えたら state:needs-answer を外す",
+            text: "すること: Issue のコメントで問いに答える（答えると係が続ける）",
           },
         ],
       },

@@ -8,7 +8,7 @@ import type { Owners } from "../../dispatch/core/slot.ts";
  * 1. Issue が閉じている → 終わり。台帳は、最後に閉じた後のものだけを読む。
  * 2. 進行中の回の期限が切れていれば、その回を終える。
  * 3. next:human がある → 人が進めている（動いている回は、次の生存の知らせで降ろす）。
- * 4. 人待ち: 原因が今の姿から消えたか（時刻は使わない）、人がラベルを外した（係が書き終えた後）なら解く。台帳が人待ちでないのに
+ * 4. 人待ち: 原因が今の姿から消えたか（時刻は使わない）、人がラベルを外した（係が書き終えた後）か、答え待ちに人が答えたなら解く。台帳が人待ちでないのに
  *    state:needs-* があれば、人が止めたとして人待ちにする。ただし、最後に終わった回の終わり方が求める人待ちのラベル（Routine が自分で
  *    付けて止まった）なら、その理由の人待ちにする。
  * 5. 進行中の回があれば、その仕事の「中」（実装の回は、PR が開いていれば PR の事実に任せる）。
@@ -26,7 +26,7 @@ import type { Owners } from "../../dispatch/core/slot.ts";
  * 係が出す人待ちは、同じ理由・回・頭の commit で人が解いたものを、出し直さない。原因がもう今の姿に無ければ出さない。
  * 同じ頭の commit に、直しを 2 度頼まない。GitHub の時刻と係の時計は比べない（例外は、開き直した PR の見分け。pullPhase）。
  */
-import { END_DEF, JOB_DEF, WAIT_DEF } from "../../flow/core/flow.ts";
+import { JOB_DEF, WAIT_DEF } from "../../flow/core/flow.ts";
 import { LABELS, type LabelFlags, labelFlags } from "../../flow/core/labels.ts";
 import {
   AI_DEADLINE_MS,
@@ -49,6 +49,7 @@ import {
   type Work,
 } from "../../flow/core/types.ts";
 import type { Check, Observed, ObservedPull } from "../../github/core/observe.ts";
+import { waitOfEnd } from "./end-wait.ts";
 import { initialState, selectToStart } from "./gate.ts";
 import { handover } from "./handover.ts";
 import {
@@ -86,7 +87,8 @@ export type RunRow = {
 /**
  * 台帳の人待ちの行（時刻はどれも係の時計）。labelWrittenAt: 人が止めた・足りないもののときは入った時刻。releasedAt: 解いた行も
  * 残す。labelClearedAt: 解いた後に係が理由のラベルを外し終えた時刻（外し終えるまでは、残ったラベルを係のものとして読む）。
- * run・sha: 入ったときの回と PR の頭の commit（同じ原因で出し直さない・頭が替わったら解くため）
+ * run・sha: 入ったときの回と PR の頭の commit（同じ原因で出し直さない・頭が替わったら解くため）。answeredAt: 答え待ちに、
+ * 問いより後の人の答えのコメントが届いた時刻（plan-ledger.ts の answered。届けば、ラベルを外したのと同じに解く）
  */
 export type WaitRow = {
   reason: WaitReason;
@@ -97,6 +99,7 @@ export type WaitRow = {
   run: number | null;
   sha: string | null;
   toldAt: number | null;
+  answeredAt?: number | null;
 };
 
 /** firstSeenAt は係の時計 */
@@ -166,6 +169,7 @@ const UNLOCKS: Readonly<Record<WaitReason, ((row: WaitRow, now: Now) => boolean)
   // 受入条件を満たしたかは係には分からないので、係は解かない
   "pr-merged": null,
   answer: null,
+  "answer-loop": null,
   human: null,
 };
 
@@ -273,11 +277,20 @@ function expiredTail(runs: readonly RunRow[]): number {
   return n;
 }
 
-const WAIT_OF_END: Partial<Record<RunEnd, WaitReason>> = Object.fromEntries(
-  Object.values(END_DEF).flatMap((e) => (e.wait === null ? [] : [[e.id, e.wait]])),
-);
-
 const phaseOfJob = (job: Job): Phase => JOB_DEF[job].phase;
+
+/** その種類の人待ちの理由のラベルが付いている */
+const labelled = (kind: WaitKind | null, f: LabelFlags): boolean =>
+  kind !== null && (kind === "answer" ? f.answer : f.help);
+/** 係が書き終えた理由のラベルを人が外した */
+const labelRemoved = (row: WaitRow, f: LabelFlags): boolean =>
+  !f.answer && !f.help && row.labelWrittenAt !== null;
+/** 人が解いた: 理由のラベルを外したか、答え待ちに答えた */
+const releasedByHuman = (row: WaitRow, f: LabelFlags): boolean =>
+  labelRemoved(row, f) || (row.answeredAt ?? null) !== null;
+/** 終わり方が求める人待ちを、記録してよい（理由のラベルが付いているか、答え待ちのラベルを助けに書き替える） */
+const recordable = (reason: WaitReason, looped: boolean, f: LabelFlags): boolean =>
+  looped || labelled(WAIT_KIND[reason], f);
 
 function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean): Derived {
   const issue = obs.issue;
@@ -383,8 +396,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
 
   // 4. 人待ち。解いた後に係がまだ外し終えていない理由のラベルは、係のものとして読む（人が止めたと読まない）。
   // 今の姿にもう無ければ、外し終えたとして記録する（係の写しが捨てられても、後で人が付けたラベルを係のものと読まない）
-  const present = (kind: WaitKind | null) =>
-    kind !== null && (kind === "answer" ? f.answer : f.help);
+  const present = (kind: WaitKind | null) => labelled(kind, f);
   const clearing = new Set<WaitKind | null>();
   for (const w of waits) {
     if (w.releasedAt === null || w.labelClearedAt !== null) continue;
@@ -396,8 +408,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   if (current !== null) {
     const unlock = UNLOCKS[current.reason];
     const causeGone = unlock !== null && unlock(current, view);
-    const humanReleased =
-      humanReleasable(current.reason) && !f.answer && !f.help && current.labelWrittenAt !== null;
+    const humanReleased = humanReleasable(current.reason) && releasedByHuman(current, f);
     if (!causeGone && !humanReleased) {
       const stopped = stop();
       return result({
@@ -415,13 +426,15 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
     releasedNow = true;
   } else if (held) {
     // 理由のラベルが、最後に終わった回の終わり方が求める人待ちのもの（Routine が自分で付けて止まった）なら、その理由の人待ち
-    // として記録する（ラベルは書き終えたもの。人が外したら答えたと読んで解く）。同じ理由・回・頭で解いたものは、人が止めたと読む
+    // として記録する（ラベルは書き終えたもの。人が外したら答えたと読んで解く）。同じ理由・回・頭で解いたものは、人が止めたと読む。
+    // answer-loop は、Routine が付けた答え待ちのラベルを係が助けのラベルに書き替える（書き終えていないものとする）
     const ended = runs.at(-1) ?? null;
-    const endReason = ended?.end ? WAIT_OF_END[ended.end] : undefined;
+    const endReason = ended?.end ? waitOfEnd(runs, ended.end) : undefined;
+    const looped = endReason === "answer-loop" && f.answer;
     if (
       ended !== null &&
       endReason !== undefined &&
-      present(WAIT_KIND[endReason]) &&
+      recordable(endReason, looped, f) &&
       !waits.some(
         (w) =>
           w.reason === endReason &&
@@ -438,7 +451,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
             type: "wait",
             issue,
             reason: endReason,
-            labelWritten: true,
+            labelWritten: present(WAIT_KIND[endReason]),
             run: ended.run,
             sha: ended.sha,
           },
@@ -503,7 +516,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   const lastAny = runs.at(-1) ?? null;
   // 起こし直しの回が問いで止まった・失敗したときも、ほかの仕事と同じに人待ちにする
   if (lastAny !== null && lastAny.job === "rereview" && lastAny.end !== null) {
-    const reason = WAIT_OF_END[lastAny.end];
+    const reason = waitOfEnd(runs, lastAny.end);
     const waited = reason === undefined ? null : raise(reason, lastAny.run, lastAny.sha);
     if (waited) return result(waited);
   }
@@ -526,7 +539,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
         if (waited) return result(waited);
       }
     }
-    const reason = WAIT_OF_END[last.end];
+    const reason = waitOfEnd(work, last.end);
     if (reason !== undefined) {
       const waited = raise(reason, last.run, last.sha);
       if (waited) return result(waited);
