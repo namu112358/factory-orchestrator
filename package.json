@@ -7,7 +7,7 @@
   "scripts": {
     "types": "wrangler types",
     "typecheck": "wrangler types && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.core.json",
-    "lint": "oxlint --type-aware --deny-warnings && knip && depcruise src && ast-grep scan --no-ignore hidden",
+    "lint": "oxlint --type-aware --deny-warnings && knip && depcruise src && ast-grep scan --no-ignore hidden && npm run debt",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "test": "npm run test:core && npm run test:hooks && npm run test:scripts && npm run test:rules && npm run test:worker",
@@ -15,7 +15,8 @@
     "test:hooks": "node --experimental-strip-types --no-warnings --test \"test/hooks/*.test.ts\"",
     "test:scripts": "node --experimental-strip-types --no-warnings --test \"test/scripts/*.test.ts\"",
     "test:rules": "ast-grep test --skip-snapshot-tests",
-    "test:worker": "vitest run"
+    "test:worker": "vitest run",
+    "debt": "node --experimental-strip-types --no-warnings scripts/debt-gate.ts"
   },
   "dependencies": {
     "valibot": "1.6.0"

@@ -1,0 +1,98 @@
+/**
+ * 変更が持ち込んだ負債だけで落とす（npm run lint の最後の段）。今ある負債は、土台との比べで数えない。
+ * 変えたファイルの Qlty の smells を、土台の同じファイル（名前を変えたら元の名前）と比べ、増えたものを出す
+ * （比べ方は scripts/qlty-smells.ts の addedSmells）。
+ *
+ * 土台は、環境変数 DEBT_BASE（CI は PR の merge commit の元の HEAD^1）、無ければ origin/main との merge-base。
+ * ブランチの upstream に比べると、push の後は自分の前の commit が土台になり、PR の差分の全部を見なくなるので使わない。
+ */
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+import { addedSmells, changesOf, measureSmells, type Change, type Smell } from "./qlty-smells.ts";
+
+const ROOT = resolve(import.meta.dirname, "..");
+
+const git = (args: readonly string[]): { ok: boolean; out: string } => {
+  const result = spawnSync("git", args, { cwd: ROOT, encoding: "utf8" });
+  return {
+    ok: result.status === 0,
+    out: result.status === 0 ? result.stdout.trim() : result.stderr,
+  };
+};
+
+const mustGit = (args: readonly string[]): string => {
+  const { ok, out } = git(args);
+  if (!ok) throw new Error(`git ${args.join(" ")} に失敗した\n${out}`);
+  return out;
+};
+
+const resolveBase = (): string => {
+  const named = process.env.DEBT_BASE?.trim() ?? "";
+  const candidates =
+    named === ""
+      ? [
+          ["merge-base", "HEAD", "origin/main"],
+          ["merge-base", "HEAD", "origin/HEAD"],
+        ]
+      : [["rev-parse", "--verify", `${named}^{commit}`]];
+  for (const args of candidates) {
+    const { ok, out } = git(args);
+    if (ok) return out;
+  }
+  throw new Error(
+    `土台の commit が見つからない（DEBT_BASE=${named}）。git fetch origin main をしてから流し直す`,
+  );
+};
+
+/** 土台を別の作業木に出して測る。設定は頭のものを使う（土台に設定が無い・違うときも同じ物差しで比べる） */
+const baseSmells = (base: string, changes: readonly Change[]): Smell[] => {
+  const paths = changes.flatMap((c) => (c.before === undefined ? [] : [c.before]));
+  if (paths.length === 0) return [];
+  const dir = mkdtempSync(join(tmpdir(), "debt-base-"));
+  try {
+    mustGit(["worktree", "add", "--detach", "--quiet", dir, base]);
+    mkdirSync(join(dir, ".qlty"), { recursive: true });
+    copyFileSync(join(ROOT, ".qlty", "qlty.toml"), join(dir, ".qlty", "qlty.toml"));
+    return measureSmells(dir, paths);
+  } finally {
+    git(["worktree", "remove", "--force", dir]);
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+const qltyGate = (base: string): boolean => {
+  const changes = changesOf(
+    mustGit(["diff", "--name-status", "-M", "--diff-filter=AMR", base]),
+    mustGit(["ls-files", "--others", "--exclude-standard"]),
+  );
+  const head = measureSmells(
+    ROOT,
+    changes.map((c) => c.path),
+  );
+  const added = addedSmells(head, head.length === 0 ? [] : baseSmells(base, changes));
+  if (added.length === 0) {
+    console.log(`Qlty: 変えた ${changes.length} ファイルで、増えた smell は無い`);
+    return true;
+  }
+  console.error("Qlty: 変更で増えた smell（同じ規則・関数の名前の組の、今ある smell も出る）");
+  for (const s of added) console.error(`  ${s.path}:${s.line}  ${s.message}`);
+  return false;
+};
+
+const main = (): number => {
+  const base = resolveBase();
+  console.log(`土台: ${base}`);
+  return qltyGate(base) ? 0 : 1;
+};
+
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
+  try {
+    process.exitCode = main();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  }
+}

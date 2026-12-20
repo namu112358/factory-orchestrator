@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # PR の差分の検査（gitleaks）が merge commit を読むのに足りる深さ
+          # PR の差分の検査（gitleaks）と負債の検査（npm run lint）が、merge commit とその元を読むのに足りる深さ
           fetch-depth: 2
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -34,7 +34,11 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run format:check
+      # 負債の検査（scripts/debt-gate.ts）の土台。PR では merge commit の元（base の頭）、main への push では 1 つ前の commit。
+      # どちらも fetch-depth: 2 で取れている
       - run: npm run lint
+        env:
+          DEBT_BASE: HEAD^1
       # 3 つの検査は、公開のリポジトリで配りのワークフローが秘密の値を扱うので、レビューの前に止める。
       # 道具は版（Go のモジュールは checksum DB が確かめる。zizmor は hash）で固定する。秘密の値は使わない
       - name: actionlint（ワークフローの構文と式）
