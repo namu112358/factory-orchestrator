@@ -8,5 +8,15 @@ files:
 rule:
   any:
     - pattern: Date.now()
+    - pattern: Date()
     - pattern: new Date()
+    - all:
+        - kind: new_expression
+        - has:
+            field: constructor
+            regex: ^Date$
+        - not:
+            has:
+              field: arguments
+              kind: arguments
     - pattern: performance.now()

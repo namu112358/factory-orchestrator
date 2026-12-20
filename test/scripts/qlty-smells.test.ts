@@ -9,7 +9,6 @@ import {
   changesOf,
   qltyTarget,
   smellsOf,
-  type Change,
   type Smell,
 } from "../../scripts/qlty-smells.ts";
 
@@ -46,22 +45,22 @@ describe("changesOf", () => {
 });
 
 describe("addedSmells", () => {
-  const changes: Change[] = [
-    { path: "src/a.ts", before: "src/a.ts" },
-    { path: "src/new.ts", before: "src/old.ts" },
-    { path: "src/b.ts", before: undefined },
-  ];
-
   it("土台にもある smell は、行がずれても数えない", () => {
     const base = [smell("src/a.ts", "function-complexity", "plan", 10)];
     const head = [smell("src/a.ts", "function-complexity", "plan", 42)];
-    assert.deepEqual(addedSmells(head, base, changes), []);
+    assert.deepEqual(addedSmells(head, base), []);
   });
 
-  it("名前を変えたファイルは、土台の元の名前と比べる", () => {
-    const base = [smell("src/old.ts", "file-complexity")];
-    const head = [smell("src/new.ts", "file-complexity")];
-    assert.deepEqual(addedSmells(head, base, changes), []);
+  it("関数を別のファイルへ移しても（名前を変えたファイルも）、新しい smell と見ない", () => {
+    const base = [
+      smell("src/plan.ts", "function-complexity", "sendActions"),
+      smell("src/old.ts", "return-statements", "decide"),
+    ];
+    const head = [
+      smell("src/plan-send.ts", "function-complexity", "sendActions"),
+      smell("src/new.ts", "return-statements", "decide"),
+    ];
+    assert.deepEqual(addedSmells(head, base), []);
   });
 
   it("新しい関数の smell と、足したファイルの smell を出す", () => {
@@ -69,17 +68,17 @@ describe("addedSmells", () => {
     const head = [
       smell("src/a.ts", "function-complexity", "plan"),
       smell("src/a.ts", "function-complexity", "decide"),
-      smell("src/b.ts", "file-complexity"),
+      smell("src/b.ts", "similar-code"),
     ];
-    assert.deepEqual(addedSmells(head, base, changes), head.slice(1));
+    assert.deepEqual(addedSmells(head, base), head.slice(1));
   });
 
-  it("名前の無い smell は、ファイルと規則ごとの数が増えたときだけ、その組をみな出す", () => {
+  it("名前の無い smell は、規則ごとの数が増えたときだけ、その組をみな出す", () => {
     const base = [smell("src/a.ts", "boolean-logic", "", 3)];
-    const same = [smell("src/a.ts", "boolean-logic", "", 5)];
-    assert.deepEqual(addedSmells(same, base, changes), []);
-    const more = [...same, smell("src/a.ts", "boolean-logic", "", 9)];
-    assert.deepEqual(addedSmells(more, base, changes), more);
+    const moved = [smell("src/b.ts", "boolean-logic", "", 5)];
+    assert.deepEqual(addedSmells(moved, base), []);
+    const more = [...moved, smell("src/a.ts", "boolean-logic", "", 9)];
+    assert.deepEqual(addedSmells(more, base), more);
   });
 });
 

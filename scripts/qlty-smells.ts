@@ -132,21 +132,17 @@ export const changesOf = (nameStatus: string, untracked: string): Change[] => {
   return changes.filter((c) => SOURCE.test(c.path));
 };
 
-const keyOf = (path: string, smell: Smell): string => `${path}\0${smell.rule}\0${smell.name}`;
+const keyOf = (smell: Smell): string => `${smell.rule}\0${smell.name}`;
 
 /**
- * 土台より増えた smell。行は前後の変更でずれ、重複・入れ子・式の smell は中を少し変えるだけで字も変わるので、
- * 「ファイル・規則・関数の名前」ごとの数で比べる。増えた組は、頭のその組の smell をみな出す（どれが新しいかは決められない）
+ * 土台より増えた smell。「規則・関数の名前」ごとに、変えたファイル全体での数で比べる。行は前後の変更でずれ、
+ * 重複・入れ子・式の smell は中を少し変えるだけで字も変わるので、場所や字では比べない。ファイルも鍵に入れないのは、
+ * 関数を別のファイルへ移す分割（負債を減らす直し）を、新しい smell と見ないため。関数の名前を変えると新しく見える。
+ * 増えた組は、頭のその組の smell をみな出す（どれが新しいかは決められない）
  */
-export const addedSmells = (
-  head: readonly Smell[],
-  base: readonly Smell[],
-  changes: readonly Change[],
-): Smell[] => {
-  const before = new Map(changes.map((c) => [c.path, c.before]));
-  const counts = Map.groupBy(base, (smell) => keyOf(smell.path, smell));
-  const grouped = Map.groupBy(head, (smell) => keyOf(before.get(smell.path) ?? smell.path, smell));
-  return [...grouped].flatMap(([key, smells]) =>
+export const addedSmells = (head: readonly Smell[], base: readonly Smell[]): Smell[] => {
+  const counts = Map.groupBy(base, keyOf);
+  return [...Map.groupBy(head, keyOf)].flatMap(([key, smells]) =>
     smells.length > (counts.get(key)?.length ?? 0) ? smells : [],
   );
 };

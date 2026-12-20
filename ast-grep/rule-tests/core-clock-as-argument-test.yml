@@ -6,3 +6,5 @@ invalid:
   - "const now = Date.now();"
   - "const today = new Date();"
   - "const t = performance.now();"
+  - "const today = new Date;"
+  - "const text = Date();"

@@ -3,6 +3,7 @@
  *
  *   - Fallow: `fallow audit --base <土台>`（使われないコード・循環・複雑さのうち、変更が足したもの）
  *   - Qlty: 変えたファイルの smells を、土台の同じファイル（名前を変えたら元の名前）と比べ、増えたものを出す
+ *     （比べ方は scripts/qlty-smells.ts の addedSmells）
  *
  * 土台は、環境変数 DEBT_BASE（CI は PR の merge commit の元の HEAD^1）、無ければ origin/main との merge-base。
  * ブランチの upstream に比べると、push の後は自分の前の commit が土台になり、PR の差分の全部を見なくなるので使わない。
@@ -73,12 +74,12 @@ const qltyGate = (base: string): boolean => {
     ROOT,
     changes.map((c) => c.path),
   );
-  const added = addedSmells(head, head.length === 0 ? [] : baseSmells(base, changes), changes);
+  const added = addedSmells(head, head.length === 0 ? [] : baseSmells(base, changes));
   if (added.length === 0) {
     console.log(`Qlty: 変えた ${changes.length} ファイルで、増えた smell は無い`);
     return true;
   }
-  console.error("Qlty: 変更で増えた smell（同じファイル・規則・関数の組の、今ある smell も出る）");
+  console.error("Qlty: 変更で増えた smell（同じ規則・関数の名前の組の、今ある smell も出る）");
   for (const s of added) console.error(`  ${s.path}:${s.line}  ${s.message}`);
   return false;
 };

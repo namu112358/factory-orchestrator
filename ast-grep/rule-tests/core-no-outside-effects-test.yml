@@ -10,3 +10,5 @@ invalid:
   - "setInterval(run, 1000);"
   - "const mode = process.env.MODE;"
   - "console.log(value);"
+  - "const r = await globalThis.fetch(url);"
+  - "const id = globalThis.crypto.randomUUID();"

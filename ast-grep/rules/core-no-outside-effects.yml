@@ -14,3 +14,4 @@ rule:
     - pattern: setInterval($$$)
     - pattern: process.$PROP
     - pattern: console.$METHOD($$$)
+    - pattern: globalThis.$PROP
