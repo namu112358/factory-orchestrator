@@ -110,6 +110,7 @@
         ".github/zizmor.yml",
         ".github/tools/**",
         ".dependency-cruiser.cjs",
+        ".sonarcloud.properties",
         "sgconfig.yml",
         "ast-grep/**",
         "release-please-config.json",
