@@ -40,12 +40,12 @@ merge_protections:
       - check-success=@github-actions/check
       - check-success=@sonarqubecloud/SonarCloud Code Analysis
       - "check-success=@socket-security/Socket Security: Pull Request Alerts"
-  - name: 版の PR は SonarQube Cloud と Socket を通す
+  # 版の PR は CI が動かないので、CI から解析を送る SonarQube Cloud も付かない（src/flow/core/rules.ts の GATE_CHECKS の release）
+  - name: 版の PR は Socket を通す
     if:
       - base=main
       - head~=^release-please--
     success_conditions:
-      - check-success=@sonarqubecloud/SonarCloud Code Analysis
       - "check-success=@socket-security/Socket Security: Pull Request Alerts"
 
 merge_protections_settings:

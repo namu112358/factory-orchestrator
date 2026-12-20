@@ -151,8 +151,11 @@ function checkGates(c: MergifyConfig): void {
     const found = conditions.filter((x) => x.startsWith("check-")).toSorted();
     assert.deepEqual(found, checks, `${name}: チェック`);
   }
-  // main の必須チェック（人が手で押すマージも止める）: 版の PR と列の試しの PR のほかは CI の check と App のチェック、版の PR は App のチェックだけ
-  const gates = GATE_CHECKS.map((g) => `check-success=@${g.appSlug}/${g.name}`);
+  // main の必須チェック（人が手で押すマージも止める）: 版の PR と列の試しの PR のほかは CI の check と App のチェック、
+  // 版の PR は CI の要らない App のチェックだけ
+  const gateOf = (g: (typeof GATE_CHECKS)[number]) => `check-success=@${g.appSlug}/${g.name}`;
+  const gates = GATE_CHECKS.map(gateOf);
+  const releaseGates = GATE_CHECKS.filter((g) => g.release).map(gateOf);
   assert.deepEqual(
     c.mainProtections.map((p) => ({ if: p.if.toSorted(), success: p.success.toSorted() })),
     [
@@ -160,7 +163,7 @@ function checkGates(c: MergifyConfig): void {
         if: ["-head~=^mergify/merge-queue/", "-head~=^release-please--", "base=main"],
         success: [`check-success=@${CI_APP_SLUG}/check`, ...gates].toSorted(),
       },
-      { if: ["base=main", "head~=^release-please--"], success: gates.toSorted() },
+      { if: ["base=main", "head~=^release-please--"], success: releaseGates.toSorted() },
     ],
     "main の必須チェック",
   );
