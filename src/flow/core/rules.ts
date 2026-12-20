@@ -102,6 +102,17 @@ export const PULLFROG_CHECK_NAME = "pullfrog-approval";
 export const PULLFROG_APP_SLUG = "pullfrog";
 
 /**
+ * CI のほかに、成功を求める App のチェック（`.mergify.yml` の main の必須チェックの規則と同じもの）。付けた App まで縛り、
+ * 失敗したら CI と同じく AI の番に戻す。列の試しの PR で流れるかを確かめていないので、列の試しでも確かめる条件には置かない
+ * （test/core/fix.test.ts が確かめる）。Socket の Project Report は知らせだけなので数えない。
+ * `release` は版の PR（release-please）にも求めるか。版の PR は CI が動かないので、CI から解析を送る SonarQube Cloud は付かない
+ */
+export const GATE_CHECKS: readonly { name: string; appSlug: string; release: boolean }[] = [
+  { name: "SonarCloud Code Analysis", appSlug: "sonarqubecloud", release: false },
+  { name: "Socket Security: Pull Request Alerts", appSlug: "socket-security", release: true },
+];
+
+/**
  * 今は持ち主のアカウント（本番では bot にする）。環境変数で替えられる既定（core/naming.ts）。
  * `.mergify.yml` の `author=` を、これに合わせる（test/core/harden.test.ts が確かめる）。Mergify の設定は変数を読めないので、両方に書く。
  */

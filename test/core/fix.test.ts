@@ -15,6 +15,7 @@ import { outcomeFits, parseDoneInput } from "../../src/dispatch/core/run.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
 import {
   CI_CHECK_NAMES,
+  GATE_CHECKS,
   TITLE_CHECK_NAME,
   PULLFROG_APP_SLUG,
   PULLFROG_CHECK_NAME,
@@ -161,6 +162,20 @@ describe("GitHub の出来事の読み方（Pullfrog の合否・CI）", () => {
     });
   });
 
+  it("CI のほかの App のチェック（GATE_CHECKS）も CI と同じに読む（付けた App のものだけ）", () => {
+    for (const g of GATE_CHECKS) {
+      assert.deepEqual(toTurnEvent("check_run", checkRun(g.name, "failure", g.appSlug), T), {
+        issue: 7,
+        event: { type: "ci-failed", at: T },
+      });
+      assert.deepEqual(toTurnEvent("check_run", checkRun(g.name, "success", g.appSlug), T), {
+        issue: 7,
+        event: { type: "ci-passed", head, at: T },
+      });
+      assert.equal(toTurnEvent("check_run", checkRun(g.name, "failure", "someone-else"), T), null);
+    }
+  });
+
   it("チェックの commit が、その時の PR の頭と違えば（古い commit の結果）、成功も失敗も直さない", () => {
     const old = { sha: "b".repeat(40), prHead: A };
     for (const conclusion of ["success", "failure"]) {
@@ -289,6 +304,8 @@ describe(".mergify.yml の条件は、決まりの値に合う", () => {
   it("CI のチェックと Pullfrog の合否の成功を、付けた App まで縛って、列に入れる条件にする（列の試しの PR でも確かめる条件は CI の check だけ）", () => {
     const ciOf = (names: readonly string[]) =>
       names.map((name) => `check-success=@${CI_APP_SLUG}/${name}`);
+    // App のチェック（GATE_CHECKS）は、列の試しの PR で流れるかを確かめていないので、列に入れる条件にだけ置く
+    const gates = GATE_CHECKS.map((g) => `check-success=@${g.appSlug}/${g.name}`);
     // 列の試しの PR では、題の検査を流さず（skipped）、Pullfrog も合否を付けないことがあるので、
     // そこでも確かめるマージの条件と規則の成功の条件には置かない
     const onTrial = ciOf(CI_CHECK_NAMES.filter((name) => name !== TITLE_CHECK_NAME));
@@ -296,7 +313,11 @@ describe(".mergify.yml の条件は、決まりの値に合う", () => {
     for (const [section, [conditions, required]] of Object.entries({
       queue: [
         mergify.queue.queue,
-        [...ciOf(CI_CHECK_NAMES), `check-success=@${PULLFROG_APP_SLUG}/${PULLFROG_CHECK_NAME}`],
+        [
+          ...ciOf(CI_CHECK_NAMES),
+          `check-success=@${PULLFROG_APP_SLUG}/${PULLFROG_CHECK_NAME}`,
+          ...gates,
+        ],
       ],
       merge: [mergify.queue.merge, onTrial],
       protection: [mergify.protection.success, onTrial],

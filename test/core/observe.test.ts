@@ -16,11 +16,13 @@ import {
   observe,
   pickPull,
   readChangesRequested,
+  readBranchCi,
   readChecks,
   readFields,
   readIssue,
   readMergeable,
   readReopenedAt,
+  readsCheck,
   reviewersToAsk,
 } from "../../src/github/core/observe.ts";
 import { parseNaming } from "../../src/repository/core/naming.ts";
@@ -294,6 +296,36 @@ describe("今の姿の読み（observe）", () => {
     // 閉じた PR では読まない
     const closed = { issue, pulls: [pr(11, "claude/issue-7", { state: "closed" })], events };
     assert.equal(observe(closed)?.pull?.reopenedAt, null);
+  });
+});
+
+describe("CI のほかの App のチェック（GATE_CHECKS）", () => {
+  it("CI のほかの App のチェック（SonarCloud・Socket）も CI のまとめに入れる（ほかの App が付けた同じ名前・土台のブランチでは数えない）", () => {
+    const app = (name: string, status: string, conclusion: string | null, slug: string) =>
+      checkRun(name, status, conclusion, { app: { slug } });
+    const sonar = "SonarCloud Code Analysis";
+    const socket = "Socket Security: Pull Request Alerts";
+    const passed = checkRun("check", "completed", "success");
+    const failedSonar = app(sonar, "completed", "failure", "sonarqubecloud");
+    assert.equal(readChecks({ check_runs: [passed, failedSonar] }).ci.state, "failure");
+    assert.equal(
+      readChecks({ check_runs: [passed, app(sonar, "completed", "failure", "someone-else")] }).ci
+        .state,
+      "success",
+    );
+    assert.equal(
+      readChecks({ check_runs: [passed, app(socket, "in_progress", null, "socket-security")] }).ci
+        .state,
+      "pending",
+    );
+    assert.equal(readsCheck({ name: sonar, appSlug: "sonarqubecloud" }), true);
+    assert.equal(readsCheck({ name: socket, appSlug: "socket-security" }), true);
+    assert.equal(readsCheck({ name: sonar, appSlug: "someone-else" }), false);
+    assert.equal(
+      readsCheck({ name: "Socket Security: Project Report", appSlug: "socket-security" }),
+      false,
+    );
+    assert.equal(readBranchCi({ check_runs: [passed, failedSonar] }).state, "success");
   });
 });
 

@@ -15,6 +15,7 @@ import {
 } from "../../src/dispatch/core/dispatch.ts";
 import {
   CI_CHECK_NAMES,
+  GATE_CHECKS,
   TITLE_CHECK_NAME,
   PULLFROG_APP_SLUG,
   PULLFROG_CHECK_NAME,
@@ -89,6 +90,13 @@ const review = (
 /** CI のチェック（check）を付ける App（GitHub Actions）の slug */
 const CI_APP_SLUG = "github-actions";
 
+/** 係の PR の規則にある、このリポジトリのブランチの条件（head-repo-full-name=…） */
+function repoCondition(c: MergifyConfig): string {
+  const found = c.protection.if.find((x) => x.startsWith("head-repo-full-name="));
+  assert.ok(found, "係の PR の規則に、このリポジトリのブランチの条件がある");
+  return found;
+}
+
 /** 1 つでも欠ければ投げる */
 function checkGates(c: MergifyConfig): void {
   const sections = {
@@ -102,7 +110,11 @@ function checkGates(c: MergifyConfig): void {
     ["merge_protections", "merge_protections_settings", "queue_rules"],
     "一番上の鍵",
   );
-  assert.equal(c.protectionCount, 1, "merge_protections の規則は 1 つ");
+  assert.equal(
+    c.protectionCount,
+    4,
+    "merge_protections の規則は、係の PR と main の必須チェック（版の PR・それ以外・fork の PR）",
+  );
   assert.equal(c.queueCount, 1, "列は 1 つ");
   assert.equal(c.queue.mergeMethod, "squash");
   // 作った人と、このリポジトリのブランチ（fork を除く）は、どの区画にも 1 つずつ
@@ -134,6 +146,7 @@ function checkGates(c: MergifyConfig): void {
   const all = [
     ...ciOf(CI_CHECK_NAMES),
     `check-success=@${PULLFROG_APP_SLUG}/${PULLFROG_CHECK_NAME}`,
+    ...GATE_CHECKS.map((g) => `check-success=@${g.appSlug}/${g.name}`),
   ].toSorted();
   const onTrial = ciOf(CI_CHECK_NAMES.filter((name) => name !== TITLE_CHECK_NAME)).toSorted();
   const checked = {
@@ -145,6 +158,27 @@ function checkGates(c: MergifyConfig): void {
     const found = conditions.filter((x) => x.startsWith("check-")).toSorted();
     assert.deepEqual(found, checks, `${name}: チェック`);
   }
+  // main の必須チェック（人が手で押すマージも止める）: 版の PR と列の試しの PR のほかは CI の check と App のチェック、
+  // 版の PR は CI の要らない App のチェックだけ
+  const gateOf = (g: (typeof GATE_CHECKS)[number]) => `check-success=@${g.appSlug}/${g.name}`;
+  const gates = GATE_CHECKS.map(gateOf);
+  const releaseGates = GATE_CHECKS.filter((g) => g.release).map(gateOf);
+  assert.deepEqual(
+    c.mainProtections.map((p) => ({ if: p.if.toSorted(), success: p.success.toSorted() })),
+    [
+      {
+        if: ["-head~=^mergify/merge-queue/", "-head~=^release-please--", "base=main"],
+        success: [`check-success=@${CI_APP_SLUG}/check`, ...gates].toSorted(),
+      },
+      { if: ["base=main", "head~=^release-please--"], success: releaseGates.toSorted() },
+      // fork から版の PR・列の試しの PR と同じ名前のブランチで出しても、門が外れない
+      {
+        if: [`-${repoCondition(c)}`, "base=main"],
+        success: [`check-success=@${CI_APP_SLUG}/check`, ...gates].toSorted(),
+      },
+    ],
+    "main の必須チェック",
+  );
 }
 
 describe("A. Mergify の門を縛る（.mergify.yml）", () => {

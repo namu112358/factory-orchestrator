@@ -11,6 +11,7 @@ import { record } from "../../flow/core/schema.ts";
 import {
   DEFAULT_NAMING,
   isCiCheck,
+  isGateCheck,
   isQueueCheck,
   isQueueFailedTitle,
   matchBranch,
@@ -275,7 +276,11 @@ export function readsCheck(
   if (isQueueCheck(check.name, naming)) {
     return check.title === undefined || isQueueLeftTitle(check.title, naming);
   }
-  return isCiCheck(check.name, naming) || isReviewCheck(check.name, check.appSlug);
+  return (
+    isCiCheck(check.name, naming) ||
+    isGateCheck(check.name, check.appSlug) ||
+    isReviewCheck(check.name, check.appSlug)
+  );
 }
 
 /**
@@ -287,7 +292,9 @@ export function readChecks(
   naming: Naming = DEFAULT_NAMING,
 ): { ci: Check; review: Check; queueFailed: boolean; queueLeft: boolean } {
   const runs = checkRunsOf(json);
-  const ci = latest(runs.filter((r) => isCiCheck(r.name, naming)));
+  const ci = latest(
+    runs.filter((r) => isCiCheck(r.name, naming) || isGateCheck(r.name, r.app.slug)),
+  );
   const review = latest(runs.filter((r) => isReviewCheck(r.name, r.app.slug)));
   const queue = latest(runs.filter((r) => isQueueCheck(r.name, naming)))[0];
   const title = queue?.output.title ?? null;
@@ -315,7 +322,8 @@ function latest(list: CheckRun[]): CheckRun[] {
 export type FailedCheck = { name: string; url: string | null };
 
 /**
- * 土台のブランチの頭の commit の CI（`GET /repos/{owner}/{repo}/commits/{branch}/check-runs` の答え）。読み方は readChecks と同じ。
+ * 土台のブランチの頭の commit の CI（`GET /repos/{owner}/{repo}/commits/{branch}/check-runs` の答え）。読み方は readChecks と同じ
+ * （CI のチェックだけ。GATE_CHECKS は PR にだけ求める）。
  * sha は CI のチェックの head_sha（ブランチの名前で読むので、答えから頭の commit を知る）
  */
 export function readBranchCi(
