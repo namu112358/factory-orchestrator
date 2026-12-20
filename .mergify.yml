@@ -1,15 +1,18 @@
-# Mergify の設定（Issue #51・#76）。係（指揮）が進める PR を、CI と Pullfrog の合否が通ったら squash でマージする。
-# 実装の Routine は draft の PR を作る。頭の commit で両方が通ったら、係が Ready for Review にする。Mergify は draft を入れない。
-# マージは Mergify だけが行う。指揮は、マージされた出来事（pull_request の closed・merged）を受けて Issue を終わりにする。
+# Mergify の設定（Issue #51・#76）。main に向けた PR を、門（CI・Pullfrog の合否・App のチェック）が通ったら squash でマージする。
+# 係（指揮）が進める PR も人の PR も同じで、ブランチの名前を問わない。Mergify は draft を入れないので、Ready for Review にすることが
+# 「門が通ったらマージしてよい」の合図になる。実装の Routine は draft の PR を作り、頭の commit で門が通ったら係が Ready にする。
+# 指揮は、マージされた出来事（pull_request の closed・merged）を受けて Issue を終わりにする。
+# 版の PR（release-please）は入れない。版の PR を人がマージすることが「この版を配る」判断（docs/runbooks/deploy.md）。
 #
 # 列に入れる形（Issue #76）。pull_request_rules の queue の動作では、Mergify は列に入れなかった（「列に入れられる」と出るだけ）。
 # merge_protections_settings の auto_merge_conditions に合う PR を、Mergify が自分で列に入れる。列に入るのは、
 # queue_rules の queue_conditions にも合うときだけで、マージの前に merge_conditions を確かめ直す。
 # auto_merge_conditions は、merge_protections の規則が 1 つも無いと効かない（PR #77 のレビュー）。
-# 係の PR に当たる規則を 1 つ置き、CI の check の成功を求める（if で係の PR に絞り、人の PR は止めない）。
+# 列に入れる PR に当たる規則を 1 つ置き、CI の check の成功を求める。
 #
 # 門を縛る（Issue #62 の A）。列に入れるのは、このリポジトリのブランチから出た PR（fork を除く）で、
 # 係の Routine が PR を作るアカウント（src/flow/core/rules.ts の ROUTINE_PR_AUTHOR。今は持ち主のアカウント、本番では bot）が作ったものだけ。
+# 持ち主が自分で出す PR も今はこのアカウントなので入る。Routine を bot に移すときは、持ち主の PR も入るように条件を足す。
 # Mergify の設定は変数を読めないので、アカウントは rules.ts と両方に書く（test/core/harden.test.ts が確かめる）。
 # チェックは、付けた App まで縛る（`@<App の slug>/<チェックの名前>`）。同じ名前のチェックを別の App が付けても数えない。
 # チェックの名前と Pullfrog の slug は src/flow/core/rules.ts の CI_CHECK_NAMES・PULLFROG_CHECK_NAME・PULLFROG_APP_SLUG に合わせる
@@ -20,10 +23,10 @@
 # 合否が付かずに列が時間切れで外れた（PR #622）。元の PR の頭の commit で queue_conditions が確かめ、列の試しは土台を足すだけなので、
 # 列の試しの PR では CI の check だけを求める。
 merge_protections:
-  - name: 係の PR は CI を通す
+  - name: 列に入れる PR は CI を通す
     if:
       - base=main
-      - head~=^claude/issue-
+      - -head~=^release-please--
       - head-repo-full-name=namu112358/factory-orchestrator
       - author=namu112358
     success_conditions:
@@ -65,8 +68,8 @@ merge_protections_settings:
   auto_merge_conditions:
     - base=main
     - -draft
-    # 係の Routine が作る PR だけ（ブランチの名前で Issue に結ぶ。人の PR は人がマージする）
-    - head~=^claude/issue-
+    # 版の PR は人がマージする（作るアカウントでも外れるが、配る判断なので名前でも外す）
+    - -head~=^release-please--
     # このリポジトリのブランチから出た PR だけ（fork から同じ名前のブランチで出した PR を入れない）
     - head-repo-full-name=namu112358/factory-orchestrator
     # 係の Routine が PR を作るアカウントが作った PR だけ
@@ -78,7 +81,7 @@ queue_rules:
     queue_conditions:
       - base=main
       - -draft
-      - head~=^claude/issue-
+      - -head~=^release-please--
       - head-repo-full-name=namu112358/factory-orchestrator
       - author=namu112358
       - check-success=@github-actions/check
