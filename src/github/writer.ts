@@ -5,6 +5,7 @@ import { GITHUB_API_VERSION } from "./api.ts";
  */
 import { writerFromPermission } from "./core/github.ts";
 import type { ReadEnv } from "./observe.ts";
+import { readToken } from "./read-token.ts";
 
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 const DEFAULT_GITHUB_API = "https://api.github.com";
@@ -19,7 +20,7 @@ export async function fetchWriter(
   fetcher: typeof fetch,
   timeoutMs: number,
 ): Promise<boolean | null> {
-  const token = env.GITHUB_READ_TOKEN;
+  const token = await readToken(env, fetcher);
   const repository = env.GITHUB_REPOSITORY ?? "";
   if (!token || !REPOSITORY.test(repository)) return null;
   const api = env.GITHUB_API_URL || DEFAULT_GITHUB_API;

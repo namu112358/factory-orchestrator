@@ -59,9 +59,10 @@ export const READ_RETRY_MS = 60_000;
 const REVIEWS_PER_ALARM = 20;
 /**
  * 1 回のアラームで GitHub を読む回数の目安。Workers の無料の枠は、1 回の呼び出しで外へ出せるのが 50 回までで、超えた見直しは
- * 読めずに落ちる。1 つの見直しが読むのは多くて 10 回ほどなので、その分を残して切り上げる（残りは次のアラーム）
+ * 読めずに落ちる。目安に届く前に始めた最後の見直しの分（ふつうは 7 回まで。ブランチの候補とレビューの書き手が多い Issue では
+ * それより増える）と、GitHub App のトークンを作る 2 回を残して切り上げる（残りは次のアラーム）
  */
-export const READS_PER_ALARM = 36;
+export const READS_PER_ALARM = 30;
 /** 見直しが終わらないまま（指揮が落ちた）、もう一度見直すまでの間 */
 export const TAKEN_LEASE_MS = 5 * 60_000;
 /**

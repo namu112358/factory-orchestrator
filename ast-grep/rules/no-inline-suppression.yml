@@ -1,0 +1,8 @@
+id: no-inline-suppression
+language: TypeScript
+severity: error
+message: 検査をその場で黙らせない（AGENTS.md の「ルールの無効化をしない」）
+note: 例外が要るときは、理由を書いて設定（.oxlintrc.json の overrides など）に置く。型の無いものを読む @ts-expect-error は、理由を添えてよい（理由の無いものは止める）
+rule:
+  kind: comment
+  regex: '(oxlint-disable|eslint-disable|biome-ignore|@ts-ignore|@ts-nocheck|fallow-ignore|qlty-ignore|NOSONAR|c8 ignore|istanbul ignore|@ts-expect-error[\s:-]*(\*/)?$)'
