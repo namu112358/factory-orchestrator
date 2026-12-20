@@ -7,7 +7,8 @@ files:
   - src/*/core/**/*.ts
 rule:
   any:
-    - pattern: Date.now()
+    # 呼ばずに名指しする形（clock = Date.now の既定値など）も、殻を通らずに時刻を読むので止める
+    - pattern: Date.now
     - pattern: Date()
     - pattern: new Date()
     - all:
@@ -19,4 +20,4 @@ rule:
             has:
               field: arguments
               kind: arguments
-    - pattern: performance.now()
+    - pattern: performance.now

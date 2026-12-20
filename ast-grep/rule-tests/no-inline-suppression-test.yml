@@ -11,3 +11,6 @@ invalid:
   - "// qlty-ignore\nconst a = 1;"
   - "const a = 1; // NOSONAR"
   - "/* c8 ignore next */\nconst a = 1;"
+  - "// @ts-expect-error\nimport x from './x.mjs';"
+  - "/* @ts-expect-error */\nimport x from './x.mjs';"
+  - "// @ts-expect-error: \nimport x from './x.mjs';"

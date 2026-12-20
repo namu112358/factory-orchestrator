@@ -5,3 +5,9 @@ ruleDirs:
   - ast-grep/rules
 testConfigs:
   - testDir: ast-grep/rule-tests
+# .mjs・.cjs・.js も TypeScript として読み、no-inline-suppression の 1 つの規則で見る（JavaScript 用に写すと片方だけ直し忘れる）
+languageGlobs:
+  typescript:
+    - "*.mjs"
+    - "*.cjs"
+    - "*.js"

@@ -8,3 +8,5 @@ invalid:
   - "const t = performance.now();"
   - "const today = new Date;"
   - "const text = Date();"
+  - "export const due = (clock: () => number = Date.now): number => clock() + 1000;"
+  - "const tick = performance.now;"
