@@ -1,0 +1,73 @@
+/**
+ * 係の PR を指揮の App が作るときの決め方（作るか・ブランチ・本文・答えの読み方）。
+ */
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import {
+  createdPullNumber,
+  headFitsIssue,
+  openPullBody,
+  openPullNumber,
+  prCreator,
+} from "../../src/dispatch/core/open-pull.ts";
+import { DEFAULT_NAMING, parseNaming } from "../../src/repository/core/naming.ts";
+
+describe("prCreator（/claim の答えの pr_creator）", () => {
+  const app = {
+    GITHUB_PR_APP_ID: "1",
+    GITHUB_PR_APP_PRIVATE_KEY: "pem",
+    GITHUB_REPOSITORY: "example-owner/example-app",
+  };
+
+  it("PR を作る App の値が 2 つそろい、リポジトリの名前が読めるときだけ app", () => {
+    assert.equal(prCreator(app), "app");
+    for (const env of [
+      {},
+      { ...app, GITHUB_PR_APP_ID: undefined },
+      { ...app, GITHUB_PR_APP_PRIVATE_KEY: undefined },
+      { ...app, GITHUB_PR_APP_ID: " " },
+      { ...app, GITHUB_REPOSITORY: undefined },
+      { ...app, GITHUB_REPOSITORY: "" },
+      { ...app, GITHUB_REPOSITORY: "example-app" },
+    ]) {
+      assert.equal(prCreator(env), "routine", JSON.stringify(env));
+    }
+  });
+});
+
+describe("headFitsIssue（ブランチがその Issue のものか）", () => {
+  it("設定の形でその Issue に戻るブランチだけ", () => {
+    assert.equal(headFitsIssue("claude/issue-7", 7, DEFAULT_NAMING), true);
+    assert.equal(headFitsIssue("claude/issue-7-fix-label", 7, DEFAULT_NAMING), true);
+    assert.equal(headFitsIssue("claude/issue-70", 7, DEFAULT_NAMING), false);
+    assert.equal(headFitsIssue("claude/issue-8", 7, DEFAULT_NAMING), false);
+    assert.equal(headFitsIssue("main", 7, DEFAULT_NAMING), false);
+  });
+
+  it("ブランチの形の設定（ISSUE_BRANCH）に従う", () => {
+    const { naming } = parseNaming({ ISSUE_BRANCH: "{login}/issue-{issue}" });
+    assert.equal(headFitsIssue("someone/issue-7", 7, naming), true);
+    assert.equal(headFitsIssue("claude/issue-7", 7, naming), true, "{login} の無い既定の形も読む");
+  });
+});
+
+describe("PR を作る本文と答え", () => {
+  it("draft で、渡された題・本文・ブランチと、設定の元のブランチに向ける", () => {
+    assert.deepEqual(
+      openPullBody({ head: "claude/issue-7", title: "fix: 直す", body: "Closes #7" }, "main"),
+      { title: "fix: 直す", head: "claude/issue-7", base: "main", body: "Closes #7", draft: true },
+    );
+  });
+
+  it("作った PR の番号と、同じブランチの開いた PR の番号を読む", () => {
+    assert.equal(createdPullNumber({ number: 12 }), 12);
+    assert.equal(openPullNumber([{ number: 12 }, { number: 9 }]), 12);
+    for (const bad of [undefined, null, {}, { number: "12" }, { number: 0 }, { number: 1.5 }]) {
+      assert.equal(createdPullNumber(bad), null, JSON.stringify(bad));
+    }
+    for (const bad of [undefined, [], {}, [{}]]) {
+      assert.equal(openPullNumber(bad), null, JSON.stringify(bad));
+    }
+  });
+});

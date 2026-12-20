@@ -100,6 +100,27 @@ export const installationIdOf = (json: unknown): number | null => {
   return typeof id === "number" && Number.isSafeInteger(id) && id > 0 ? id : null;
 };
 
+/** App のトークンを作る先のリポジトリの名前（owner/name）として読めるか */
+export const isRepositoryName = (value: string | undefined): value is string =>
+  /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(value ?? "");
+
+/**
+ * `POST /app/installations/{id}/access_tokens` の本文。App に入れた権限より狭く、1 つのリポジトリだけに効くトークンを頼む
+ * （App に無い権限を頼むと、GitHub は 422 で断る）
+ */
+export type AccessTokenRequest = {
+  repositories: string[];
+  permissions: Record<string, "read" | "write">;
+};
+
+export const accessTokenRequest = (
+  repository: string,
+  permissions: Readonly<Record<string, "read" | "write">>,
+): AccessTokenRequest => ({
+  repositories: [repository.slice(repository.indexOf("/") + 1)],
+  permissions: { ...permissions },
+});
+
 /** `POST /app/installations/{id}/access_tokens` の答え */
 export const accessTokenOf = (json: unknown): { token: string; expiresAt: number } | null => {
   if (!isObject(json)) return null;
