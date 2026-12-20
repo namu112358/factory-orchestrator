@@ -355,41 +355,34 @@ export function toTurnEvent(
   );
 }
 
+/** 番の出来事に読む Webhook の種類ごとの読み方。ほかの種類は読まない */
+const TURN_READERS: ReadonlyMap<
+  string,
+  (p: GithubEvent, time: number, loose: Loosen) => IssueTurnEvent | null
+> = new Map([
+  ["issues", (p, time) => fromIssues(p, time)],
+  ["pull_request", fromPullRequest],
+  ["check_run", fromCheckRun],
+  ["pull_request_review", fromReview],
+  ["issue_comment", (p, time) => fromComment(p, time)],
+]);
+
 function turnEventWith(
   event: string,
   payload: unknown,
   time: number,
   loose: Loosen,
 ): IssueTurnEvent | null {
-  const p = read(eventShape, payload);
-  if (p === null) return null;
-  switch (event) {
-    case "issues": {
-      return fromIssues(p, time);
-    }
-    case "pull_request": {
-      return fromPullRequest(p, time, loose);
-    }
-    case "check_run": {
-      return fromCheckRun(p, time, loose);
-    }
-    case "pull_request_review": {
-      return fromReview(p, time, loose);
-    }
-    case "issue_comment": {
-      return fromComment(event, p, time);
-    }
-    default: {
-      return null;
-    }
-  }
+  const reader = TURN_READERS.get(event);
+  const p = reader === undefined ? null : read(eventShape, payload);
+  return p === null || reader === undefined ? null : reader(p, time, loose);
 }
 
 /** 答えでないコメントは、見直しの合図にしない */
-function fromComment(event: string, p: GithubEvent, time: number): IssueTurnEvent | null {
+function fromComment(p: GithubEvent, time: number): IssueTurnEvent | null {
   const issue = p.issue.number;
   const commentId = p.comment.id;
-  if (issue === null || commentId === null || !isAnswer(event, p)) return null;
+  if (issue === null || commentId === null || !isAnswer("issue_comment", p)) return null;
   return { issue, event: { type: "answered", commentId, at: time } };
 }
 
@@ -443,44 +436,40 @@ export function permissionFresh(askedAt: number, now: number): boolean {
   return askedAt <= now && now - askedAt < PERMISSION_CACHE_MS;
 }
 
+/** opened は作った時刻、closed はマージかクローズの時刻、ほかは更新の時刻 */
+function pullEventTime(p: GithubEvent): number | null {
+  const pull = p.pull_request;
+  const key =
+    p.action === "opened"
+      ? "created_at"
+      : p.action === "closed"
+        ? pull.merged === true
+          ? "merged_at"
+          : "closed_at"
+        : "updated_at";
+  return pull[key] ?? pull.updated_at;
+}
+
+const EVENT_TIMES: ReadonlyMap<string, (p: GithubEvent) => number | null> = new Map([
+  [
+    "issues",
+    (p: GithubEvent) => (p.action === "closed" ? p.issue.closed_at : null) ?? p.issue.updated_at,
+  ],
+  ["pull_request", pullEventTime],
+  ["check_run", (p: GithubEvent) => p.check_run?.completed_at ?? null],
+  ["pull_request_review", (p: GithubEvent) => p.review.submitted_at],
+  ["issue_comment", (p: GithubEvent) => p.comment.created_at],
+]);
+
 /**
  * UNIX 時刻のミリ秒（GitHub の本文の時刻なので秒の精度）。
  * 受けた時刻ではなくこちらを番の出来事の時刻に使うのは、送り直し（GitHub の再配送を含む）・届く順の入れ替わりでも、
  * 出来事の前後が変わらないようにするため（src/core/order.ts の決まりで、古い出来事を捨てる）。
  */
 export function githubEventTime(event: string, payload: unknown): number | null {
-  const p = read(eventShape, payload);
-  if (p === null) return null;
-  const action = p.action;
-  switch (event) {
-    case "issues": {
-      return (action === "closed" ? p.issue.closed_at : null) ?? p.issue.updated_at;
-    }
-    case "pull_request": {
-      const pull = p.pull_request;
-      const key =
-        action === "opened"
-          ? "created_at"
-          : action === "closed"
-            ? pull.merged === true
-              ? "merged_at"
-              : "closed_at"
-            : "updated_at";
-      return pull[key] ?? pull.updated_at;
-    }
-    case "check_run": {
-      return p.check_run?.completed_at ?? null;
-    }
-    case "pull_request_review": {
-      return p.review.submitted_at;
-    }
-    case "issue_comment": {
-      return p.comment.created_at;
-    }
-    default: {
-      return null;
-    }
-  }
+  const timeOf = EVENT_TIMES.get(event);
+  const p = timeOf === undefined ? null : read(eventShape, payload);
+  return p === null || timeOf === undefined ? null : timeOf(p);
 }
 
 /**
