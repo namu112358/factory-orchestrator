@@ -48,6 +48,18 @@ merge_protections:
       - head~=^release-please--
     success_conditions:
       - "check-success=@socket-security/Socket Security: Pull Request Alerts"
+  # 上の 2 つのブランチの名前の除外は、このリポジトリのブランチのためのもの。fork から同じ名前のブランチで出した PR が
+  # どの規則にも当たらない（Mergify Merge Protections が neutral になり、必須チェックとしては通る）ことのないように、
+  # fork の PR には名前を問わず CI と App のチェックを求める
+  - name: fork の PR は CI・SonarQube Cloud・Socket・CodeQL を通す
+    if:
+      - base=main
+      - -head-repo-full-name=namu112358/factory-orchestrator
+    success_conditions:
+      - check-success=@github-actions/check
+      - check-success=@sonarqubecloud/SonarCloud Code Analysis
+      - "check-success=@socket-security/Socket Security: Pull Request Alerts"
+      - check-success=@github-advanced-security/CodeQL
 
 merge_protections_settings:
   auto_merge_conditions:

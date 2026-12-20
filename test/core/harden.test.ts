@@ -90,6 +90,13 @@ const review = (
 /** CI のチェック（check）を付ける App（GitHub Actions）の slug */
 const CI_APP_SLUG = "github-actions";
 
+/** 係の PR の規則にある、このリポジトリのブランチの条件（head-repo-full-name=…） */
+function repoCondition(c: MergifyConfig): string {
+  const found = c.protection.if.find((x) => x.startsWith("head-repo-full-name="));
+  assert.ok(found, "係の PR の規則に、このリポジトリのブランチの条件がある");
+  return found;
+}
+
 /** 1 つでも欠ければ投げる */
 function checkGates(c: MergifyConfig): void {
   const sections = {
@@ -105,8 +112,8 @@ function checkGates(c: MergifyConfig): void {
   );
   assert.equal(
     c.protectionCount,
-    3,
-    "merge_protections の規則は、係の PR と main の必須チェック（版の PR とそれ以外）",
+    4,
+    "merge_protections の規則は、係の PR と main の必須チェック（版の PR・それ以外・fork の PR）",
   );
   assert.equal(c.queueCount, 1, "列は 1 つ");
   assert.equal(c.queue.mergeMethod, "squash");
@@ -164,6 +171,11 @@ function checkGates(c: MergifyConfig): void {
         success: [`check-success=@${CI_APP_SLUG}/check`, ...gates].toSorted(),
       },
       { if: ["base=main", "head~=^release-please--"], success: releaseGates.toSorted() },
+      // fork から版の PR・列の試しの PR と同じ名前のブランチで出しても、門が外れない
+      {
+        if: [`-${repoCondition(c)}`, "base=main"],
+        success: [`check-success=@${CI_APP_SLUG}/check`, ...gates].toSorted(),
+      },
     ],
     "main の必須チェック",
   );
