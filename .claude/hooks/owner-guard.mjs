@@ -181,6 +181,17 @@ function isGhStackWrite(words, from) {
   return STACK_WRITES.has(words[j]);
 }
 
+/** @param {string[]} words */
+function isGhWrite(words) {
+  const i = firstArg(words, 1, GH_VALUE_OPTIONS);
+  if (i < 0) return false;
+  if (words[i] === "api") return isGhApiWrite(words.slice(i + 1));
+  if (words[i] === "stack") return isGhStackWrite(words, i + 1);
+  if (words[i] !== "pr") return false;
+  const j = firstArg(words, i + 1, GH_VALUE_OPTIONS);
+  return j >= 0 && PR_WRITES.has(words[j]);
+}
+
 /**
  * 1 つの単純なコマンドが、外へ送るものか。
  * git push・gh pr の create/edit/merge/ready/close/reopen/comment/review・書き込みの gh api（-X が GET 以外、
@@ -197,15 +208,7 @@ function isOutwardCommand(raw, depth) {
     const i = firstArg(words, 1, GIT_VALUE_OPTIONS);
     return i >= 0 && words[i] === "push";
   }
-  if (name === "gh") {
-    const i = firstArg(words, 1, GH_VALUE_OPTIONS);
-    if (i < 0) return false;
-    if (words[i] === "api") return isGhApiWrite(words.slice(i + 1));
-    if (words[i] === "stack") return isGhStackWrite(words, i + 1);
-    if (words[i] !== "pr") return false;
-    const j = firstArg(words, i + 1, GH_VALUE_OPTIONS);
-    return j >= 0 && PR_WRITES.has(words[j]);
-  }
+  if (name === "gh") return isGhWrite(words);
   // gh の拡張は、本体（gh-stack）を名指しでも動く
   if (name === "gh-stack") return isGhStackWrite(words, 1);
   if (depth >= MAX_DEPTH) return false;
