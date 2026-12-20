@@ -1,0 +1,12 @@
+id: core-clock-as-argument
+valid:
+  - "const at = new Date(now);"
+  - "export const due = (now: number): number => now + 1000;"
+invalid:
+  - "const now = Date.now();"
+  - "const today = new Date();"
+  - "const t = performance.now();"
+  - "const today = new Date;"
+  - "const text = Date();"
+  - "export const due = (clock: () => number = Date.now): number => clock() + 1000;"
+  - "const tick = performance.now;"

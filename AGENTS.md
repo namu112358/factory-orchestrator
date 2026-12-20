@@ -9,7 +9,7 @@ npm ci
 npm run typecheck     # wrangler types で Workers の型を作ってから tsc
 npm test              # test/core（node:test）→ test/worker（Vitest。Worker の実行環境）
 npm run format:check  # Oxfmt（直すときは npm run format）
-npm run lint          # Oxlint（警告も落とす）・knip・dependency-cruiser（モジュールの向き）
+npm run lint          # Oxlint（警告も落とす）・knip・dependency-cruiser（モジュールの向き）・ast-grep（決まり）
 ```
 
 CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを流します。
@@ -36,6 +36,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `src/<モジュール>/`                                                                   | モジュールの殻（`flow`・`repository`・`github`・`d1` は共有の部品、ほかは機能。向きは Epic #379 の構成 C）                          |
 | `src/<モジュール>/core/`                                                              | 判定の関数                                                                                                                          |
 | `src/flow/core/flow.json`                                                             | 流れの定義（ラベル・仕事・終わり方・人待ちの理由・Slack の理由）。コードとの一致は `test/core/flow.test.ts` が確かめる              |
+| `sgconfig.yml`・`ast-grep/`                                                           | AGENTS.md の決まりを構文木で確かめる規則（`rules/`）と、その見本（`rule-tests/`）                                                   |
 | `test/core/`・`test/hooks/`・`test/scripts/`                                          | `node:test` のテスト                                                                                                                |
 | `test/worker/`                                                                        | Worker のテスト（Vitest。`support/` は偽の `/fire`・偽の GitHub・壊す試験の台）                                                     |
 | `docs/design/`                                                                        | 決めた理由                                                                                                                          |
