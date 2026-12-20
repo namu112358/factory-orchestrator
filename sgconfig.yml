@@ -1,0 +1,6 @@
+# ast-grep の設定。AGENTS.md の決まりのうち、oxlint・dependency-cruiser が見ない書き方を構文木で確かめる。
+# npm run lint が ast-grep scan で、npm test が ast-grep test で規則の見本を流す
+ruleDirs:
+  - ast-grep/rules
+testConfigs:
+  - testDir: ast-grep/rule-tests

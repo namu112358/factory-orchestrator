@@ -1,0 +1,16 @@
+id: core-no-outside-effects
+language: TypeScript
+severity: error
+message: src/<モジュール>/core/ は外（通信・乱数・タイマー・環境変数・ログ）に触らない（AGENTS.md の決まり）
+note: import は oxlint の no-restricted-imports と dependency-cruiser が止める。ここは import の要らない大域の名前を止める。値は殻で作って引数で渡す
+files:
+  - src/*/core/**/*.ts
+rule:
+  any:
+    - pattern: fetch($$$)
+    - pattern: Math.random()
+    - pattern: crypto.$METHOD($$$)
+    - pattern: setTimeout($$$)
+    - pattern: setInterval($$$)
+    - pattern: process.$PROP
+    - pattern: console.$METHOD($$$)

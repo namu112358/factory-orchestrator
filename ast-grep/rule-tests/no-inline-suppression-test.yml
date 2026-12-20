@@ -1,0 +1,13 @@
+id: no-inline-suppression
+valid:
+  - "// 理由を書いたコメント\nconst a = 1;"
+  - "// @ts-expect-error: フックは型の宣言の無い .mjs\nimport x from './x.mjs';"
+invalid:
+  - "// oxlint-disable-next-line no-unused-vars\nconst a = 1;"
+  - "/* eslint-disable */\nconst a = 1;"
+  - "// @ts-ignore\nconst a: number = 'x';"
+  - "// @ts-nocheck\nconst a = 1;"
+  - "// fallow-ignore-next-line unused-export\nexport const a = 1;"
+  - "// qlty-ignore\nconst a = 1;"
+  - "const a = 1; // NOSONAR"
+  - "/* c8 ignore next */\nconst a = 1;"
