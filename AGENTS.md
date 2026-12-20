@@ -36,6 +36,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `src/<モジュール>/`                                                                   | モジュールの殻（`flow`・`repository`・`github`・`d1` は共有の部品、ほかは機能。向きは Epic #379 の構成 C）                          |
 | `src/<モジュール>/core/`                                                              | 判定の関数                                                                                                                          |
 | `src/flow/core/flow.json`                                                             | 流れの定義（ラベル・仕事・終わり方・人待ちの理由・Slack の理由）。コードとの一致は `test/core/flow.test.ts` が確かめる              |
+| `.sonarcloud.properties`                                                              | SonarQube Cloud の自動解析の範囲（本体とテストの分け方）                                                                            |
 | `test/core/`・`test/hooks/`・`test/scripts/`                                          | `node:test` のテスト                                                                                                                |
 | `test/worker/`                                                                        | Worker のテスト（Vitest。`support/` は偽の `/fire`・偽の GitHub・壊す試験の台）                                                     |
 | `docs/design/`                                                                        | 決めた理由                                                                                                                          |

@@ -110,6 +110,7 @@
         ".github/zizmor.yml",
         ".github/tools/**",
         ".dependency-cruiser.cjs",
+        ".sonarcloud.properties",
         "release-please-config.json",
         "release-scopes.json",
         ".mergify.yml",
