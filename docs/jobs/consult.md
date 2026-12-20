@@ -14,13 +14,12 @@
 
 - 答えは 1 つのコメントにまとめる。問いに番号があれば、同じ番号で答える。決めた理由も 1 行ずつ書く。
 - 秘密の値は書かない。
-- コメントを書いた後に、`state:needs-answer` を外す（外すと、係が続きを起動します）。人が「まだ続けない」と言ったら、外さない。
+- 答えのコメントを書くと、係が続きを起動します（`state:needs-answer` は外さなくてよい）。人が「まだ続けない」と言ったら、コメントを書かない。決めたことは、続けると決めたときに 1 つのコメントで書く。
 
 - コメントを書く: `gh api -X POST "repos/{owner}/{repo}/issues/$ISSUE/comments" -F "body=@/tmp/answer.md"`
-- ラベルを外す: `gh api -X DELETE "repos/{owner}/{repo}/issues/$ISSUE/labels/state:needs-answer"`
 
 ## しないこと
 
 - コードを変える・push する・PR を作る（相談で決まったことは、係の次の回が進めます）。
-- `state:needs-answer` のほかのラベルを変える（人が頼んだときを除く）。
+- ラベルを変える（人が頼んだときを除く）。
 - 人が決めていないことを、決まったこととして Issue に書く。
