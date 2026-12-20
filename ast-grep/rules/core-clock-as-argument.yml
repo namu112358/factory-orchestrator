@@ -1,0 +1,22 @@
+id: core-clock-as-argument
+language: TypeScript
+severity: error
+message: src/<モジュール>/core/ は今の時刻を読まず、引数で受ける（AGENTS.md の決まり）
+note: 呼び出し元（殻）が Date.now() を読んで渡す。new Date(at) のように値から作るのはよい
+files:
+  - src/*/core/**/*.ts
+rule:
+  any:
+    - pattern: Date.now()
+    - pattern: Date()
+    - pattern: new Date()
+    - all:
+        - kind: new_expression
+        - has:
+            field: constructor
+            regex: ^Date$
+        - not:
+            has:
+              field: arguments
+              kind: arguments
+    - pattern: performance.now()

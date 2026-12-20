@@ -1,0 +1,7 @@
+id: no-inline-suppression-js
+valid:
+  - "// 理由を書いたコメント\nconst a = 1;"
+invalid:
+  - "// oxlint-disable-next-line no-unused-vars\nconst a = 1;"
+  - "/* eslint-disable */\nconst a = 1;"
+  - "const a = 1; // NOSONAR"
