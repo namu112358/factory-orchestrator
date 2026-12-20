@@ -3,7 +3,7 @@
 // 入力（session_id・tool_name・tool_input.command）と、断り方（hookSpecificOutput.permissionDecision の "deny" と終了コード 2）は
 // https://code.claude.com/docs/en/hooks.md による。終了コード 2 なら、JSON が読めなくても標準エラーを理由にして断られる。
 //
-// 外へ送るコマンド（git push・PR を作る・変える gh・書き込みの gh api）のときだけ、係の `POST /owner` に聞く。
+// 外へ送るコマンド（git push・PR を作る・変える gh・書き込みの gh api・送りとマージの gh stack）のときだけ、係の `POST /owner` に聞く。
 // stale なら断る。current・unknown・環境変数が無い・係に届かない・答えが遅い（2 秒）なら通す（係の仕事ではないセッションを止めない）。
 
 import { realpathSync } from "node:fs";
@@ -206,6 +206,8 @@ function isOutwardCommand(raw, depth) {
     const j = firstArg(words, i + 1, GH_VALUE_OPTIONS);
     return j >= 0 && PR_WRITES.has(words[j]);
   }
+  // gh の拡張は、本体（gh-stack）を名指しでも動く
+  if (name === "gh-stack") return isGhStackWrite(words, 1);
   if (depth >= MAX_DEPTH) return false;
   if (["bash", "sh", "zsh", "dash"].includes(name)) {
     const c = words.indexOf("-c");

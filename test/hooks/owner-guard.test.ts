@@ -124,6 +124,8 @@ describe("外へ送るコマンドの見分け（isOutward）", () => {
       "gh stack merge 42 --yes",
       "gh stack unstack",
       "gh -R o/r stack unstack 7",
+      "gh-stack push",
+      "~/.local/share/gh/extensions/gh-stack/gh-stack submit --auto",
       // シェルの予約語の後ろ・値を取る包む語の選択肢の後ろ
       "if npm test; then git push origin HEAD; fi",
       "for id in 1 2; do gh api -X POST repos/o/r/pulls/3/comments/1/replies -f body=x; done",
@@ -163,6 +165,8 @@ describe("外へ送るコマンドの見分け（isOutward）", () => {
       "gh stack rebase --upstack",
       "gh stack init auth api",
       "gh stack checkout 7",
+      "gh-stack view",
+      "gh-stack unstack --local",
       "npm run push",
       "git-push",
       "gitpush",
