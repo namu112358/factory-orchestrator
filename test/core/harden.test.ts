@@ -131,11 +131,12 @@ function checkGates(c: MergifyConfig): void {
       .filter((x) => x.startsWith("head-repo-")),
   );
   assert.equal(repos.size, 1, "リポジトリの名前は 1 つ");
-  // 規則の対象・自分で列に入れる・列に入れる: 元のブランチ・係のブランチの名前（列に入れる 2 つは draft を除く）
+  // 規則の対象・自分で列に入れる・列に入れる: 元のブランチ。ブランチの名前では絞らず（人の PR も入る）、版の PR だけを外す
+  // （列に入れる 2 つは draft を除く）
   for (const name of ["protect", "auto", "queue"] as const) {
-    for (const gate of ["base=main", "head~=^claude/issue-"]) {
-      assert.ok(sections[name].includes(gate), `${name}: ${gate}`);
-    }
+    const heads = sections[name].filter((x) => /^-?head~=/u.test(x));
+    assert.deepEqual(heads, ["-head~=^release-please--"], `${name}: ブランチの名前`);
+    assert.ok(sections[name].includes("base=main"), `${name}: base=main`);
   }
   for (const name of ["auto", "queue"] as const) assert.ok(sections[name].includes("-draft"), name);
   assert.ok(c.queue.queue.includes("#changes-requested-reviews-by=0"), "変更を求めるレビューが 0");

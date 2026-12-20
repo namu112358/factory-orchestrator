@@ -305,11 +305,9 @@ describe("設定を替えたときの番の出来事", () => {
 });
 
 describe("既定の設定と .mergify.yml・ci.yml", () => {
-  it("元のブランチとブランチの形が、Mergify の条件と合う（Mergify の設定は変数を読めないので、両方に書く）", () => {
+  it("元のブランチと PR を作るアカウントが、Mergify の条件と合う（Mergify の設定は変数を読めないので、両方に書く）", () => {
     const mergify = readFileSync(new URL("../../.mergify.yml", import.meta.url), "utf8");
-    const prefix = DEFAULT_NAMING.branches[0].replace("{issue}", "");
     assert.ok(mergify.includes(`base=${DEFAULT_NAMING.baseBranch}`));
-    assert.ok(mergify.includes(`head~=^${prefix}`));
     assert.ok(mergify.includes(`author=${DEFAULT_NAMING.prAuthor}`));
   });
 
