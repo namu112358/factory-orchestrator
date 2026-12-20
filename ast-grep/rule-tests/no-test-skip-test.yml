@@ -1,0 +1,17 @@
+id: no-test-skip
+valid:
+  - 'it("通る", () => {});'
+  - 'test("通る", { timeout: 1000 }, () => {});'
+  - "const options = { skip: 1 };"
+  - 'export default defineConfig({ test: { include: ["test/worker/**/*.test.ts"] } });'
+invalid:
+  - 'it.skip("落ちる", () => {});'
+  - 'describe.only("これだけ", () => {});'
+  - 'test.todo("まだ");'
+  - 'it.skipIf(slow)("遅い", () => {});'
+  - 'it.runIf(fast)("速い", () => {});'
+  - 'test("落ちる", { skip: true }, () => {});'
+  - 'it("揺れる", { retry: 3 }, () => {});'
+  - 'describe("揺れる", { retry: 3 }, () => {});'
+  - "export default defineConfig({ test: { retry: 2 } });"
+  - "t.skip();"

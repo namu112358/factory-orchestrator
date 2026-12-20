@@ -1,0 +1,38 @@
+id: no-test-skip
+language: TypeScript
+severity: error
+message: テストを skip・only・todo・再試行で通さない（AGENTS.md の決まり）
+note: 落ちるテストは、直すか、要らなくなったら消す
+files:
+  - test/**/*.ts
+  - vitest.config.ts
+rule:
+  any:
+    - pattern: $TEST.skip($$$)
+    - pattern: $TEST.only($$$)
+    - pattern: $TEST.todo($$$)
+    - pattern: $TEST.skipIf($$$)
+    - pattern: $TEST.runIf($$$)
+    - kind: pair
+      has:
+        field: key
+        regex: ^(skip|only|todo|retry)$
+      inside:
+        kind: object
+        inside:
+          kind: arguments
+          inside:
+            kind: call_expression
+            has:
+              field: function
+              regex: ^(test|it|describe|suite)(\.|$)
+    - kind: pair
+      has:
+        field: key
+        regex: ^retry$
+      inside:
+        kind: call_expression
+        stopBy: end
+        has:
+          field: function
+          regex: ^defineConfig$
