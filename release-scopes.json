@@ -111,6 +111,7 @@
         ".github/tools/**",
         ".dependency-cruiser.cjs",
         "sonar-project.properties",
+        "socket.yml",
         "sgconfig.yml",
         "ast-grep/**",
         ".fallowrc.json",

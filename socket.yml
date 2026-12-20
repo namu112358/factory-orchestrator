@@ -1,0 +1,13 @@
+# Socket for GitHub の設定。ダッシュボードの設定より、このファイルが勝つ。
+# Socket Security: Pull Request Alerts は main の必須チェック（.mergify.yml の merge_protections・src/flow/core/rules.ts の GATE_CHECKS）で、
+# 付かないと PR が止まる。ダッシュボードの切り替え（組織の「コメントとチェックを止める」を含む）で消えないように、ここで有効に固定する。
+# どの警告で落とすか（Block・Warn）は、このファイルでは決められない（issueRules は廃止の予定）。ダッシュボードの Policies で決める
+version: 2
+
+githubApp:
+  enabled: true
+  pullRequestAlertsEnabled: true
+  # 足した依存の一覧のコメント。人が PR で依存の増えを読むのに使う
+  dependencyOverviewEnabled: true
+  projectReportsEnabled: true
+  disableCommentsAndCheckRuns: false
