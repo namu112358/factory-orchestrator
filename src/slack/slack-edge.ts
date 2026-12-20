@@ -1,4 +1,5 @@
 import { GITHUB_API_VERSION } from "../github/api.ts";
+import { readToken } from "../github/read-token.ts";
 import { fetchWriter } from "../github/writer.ts";
 /** Slack のボタンの受け口（src/slack/slack-action.ts・src/slack/slack-consult.ts）が共に使うもの */
 import { ephemeral, isIssuePerson, loginOfSlackId, type Refusal } from "./core/slack-action.ts";
@@ -60,7 +61,7 @@ async function issuePeople(
   issue: number,
   d: SlackActionDeps,
 ): Promise<string[] | null> {
-  const token = env.GITHUB_READ_TOKEN || env.GITHUB_WRITE_TOKEN;
+  const token = (await readToken(env, d.fetch)) || env.GITHUB_WRITE_TOKEN;
   const repository = env.GITHUB_REPOSITORY ?? "";
   if (!token || !REPOSITORY.test(repository)) return null;
   try {

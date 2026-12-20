@@ -39,7 +39,7 @@ export async function runReconcile(
   env: ReconcileEnv,
   fetcher: typeof fetch = (input, init) => fetch(input, init),
 ): Promise<ReconcileResult> {
-  const config = githubConfig(env);
+  const config = await githubConfig(env, fetcher);
   if ("skipped" in config) {
     return { apiCalls: 0, issues: null, status: "skipped", detail: config.skipped };
   }

@@ -33,7 +33,7 @@ export async function countDroppedDeliveries(
   fetcher: typeof fetch,
   since: number,
 ): Promise<DeliveryCount> {
-  const config = githubConfig(env);
+  const config = await githubConfig(env, fetcher);
   if ("skipped" in config) return { failed: null, complete: false, reason: "no-token" };
   const reader = new GithubReader(config.token, config.repository, fetcher);
   try {
