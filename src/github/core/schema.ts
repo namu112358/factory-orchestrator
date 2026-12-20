@@ -114,6 +114,33 @@ export const reviewShape = record({
 
 export type Review = v.InferOutput<typeof reviewShape>;
 
+/**
+ * 係が書くコメントの印（`docs/jobs/questions.md`・`src/flow/core/interactive-note.ts` が付ける隠しコメント）。
+ * PoC では持ち主と Routine が同じアカウントなので、書き手でなく印で係のコメントを見分ける
+ */
+const MARK = /<!--\s*routines-metrics:/u;
+
+/**
+ * issue_comment のコメント。本文は、係の印があるか（marked）の真偽にして読み、文そのものは持たない（本文が読めなければ null）
+ */
+const commentShape = orEmpty(
+  v.pipe(
+    record({
+      id,
+      created_at: isoTime,
+      user: userShape,
+      author_association: text,
+      body: orNull(
+        v.pipe(
+          v.string(),
+          v.transform((body) => MARK.test(body)),
+        ),
+      ),
+    }),
+    v.transform(({ body, ...comment }) => ({ ...comment, marked: body })),
+  ),
+);
+
 /** Webhook の本文のうち、コードが読む欄（出来事の種類ごとに、ある欄だけが埋まる） */
 export const eventShape = record({
   action: text,
@@ -126,7 +153,10 @@ export const eventShape = record({
     pull_request: orNull(record({})),
     closed_at: isoTime,
     updated_at: isoTime,
+    user: nested({ login: text }),
+    assignees: rows(nested({ login: text })),
   }),
+  comment: commentShape,
   pull_request: orEmpty(pullShape),
   label: named,
   /** check_run が無いときだけ check_suite を読む所があるので、無いことを null で分ける */

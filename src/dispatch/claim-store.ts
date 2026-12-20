@@ -304,6 +304,18 @@ export class ClaimStore {
     );
   }
 
+  /** 答え待ちの問いより後の答えかを決める材料（回の問いのコメントと、終わりを受けた時刻。取った記録が無ければ null） */
+  question(issue: number, run: number): { commentId: number | null; doneAt: number | null } | null {
+    const row = this.sql
+      .exec<{ comment_id: number | null; done_at: number | null }>(
+        "SELECT comment_id, done_at FROM claims WHERE issue = ? AND run = ?",
+        issue,
+        run,
+      )
+      .toArray()[0];
+    return row ? { commentId: row.comment_id, doneAt: row.done_at } : null;
+  }
+
   private tokenFits(row: ClaimRow, input: DoneInput, given: ArrayBuffer): boolean {
     const hashes = [row.token_hash, ...this.extraHashes(input.issue, input.run)];
     return hashes.some((h) => crypto.subtle.timingSafeEqual(fromHex(h), given));

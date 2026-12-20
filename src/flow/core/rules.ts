@@ -58,6 +58,12 @@ export const WIP_LIMIT = 3;
 export const MAX_EXPIRED = 2;
 
 /**
+ * 同じ仕事の回がこの回数だけ続けて blocked で終えたら、答え待ちでなく助けの人待ち（answer-loop）にする（答えても同じ所で
+ * 止まり続けるのは、問いと答えのやり取りでは片付かない）
+ */
+export const MAX_BLOCKED = 3;
+
+/**
  * 指揮が付ける・外すことのある、状態と番を表すラベル。写しの受け手が受けてよいラベルの検査に使う。
  * next:implement・next:human は含まない（WRITTEN_LABELS で足す）。
  */
