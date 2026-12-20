@@ -18,6 +18,8 @@ export const DENY_REASON =
 
 /** PR を作る・変える `gh pr` の動作 */
 const PR_WRITES = new Set(["create", "edit", "merge", "ready", "close", "reopen", "comment", "review"]);
+/** push・PR の作成・マージ・GitHub の Stack の変更をする `gh stack`（gh-stack）の動作。unstack は --local のときだけ手元で済む */
+const STACK_WRITES = new Set(["push", "submit", "sync", "link", "merge"]);
 /** 前に付いても、後ろのコマンドをそのまま動かす語（後ろを見る） */
 const WRAPPERS = new Set([
   "command",
@@ -169,9 +171,21 @@ function isGhApiWrite(args) {
 }
 
 /**
+ * @param {string[]} words
+ * @param {number} from
+ */
+function isGhStackWrite(words, from) {
+  const j = firstArg(words, from, GH_VALUE_OPTIONS);
+  if (j < 0) return false;
+  if (words[j] === "unstack") return !words.slice(j + 1).includes("--local");
+  return STACK_WRITES.has(words[j]);
+}
+
+/**
  * 1 つの単純なコマンドが、外へ送るものか。
  * git push・gh pr の create/edit/merge/ready/close/reopen/comment/review・書き込みの gh api（-X が GET 以外、
- * -X 無しで -f/-F/--field/--raw-field/--input がある、graphql）。bash -c・sh -c・eval の中も見る。
+ * -X 無しで -f/-F/--field/--raw-field/--input がある、graphql）・gh stack の push/submit/sync/link/merge/unstack。
+ * bash -c・sh -c・eval の中も見る。
  * @param {string[]} raw
  * @param {number} depth
  */
@@ -187,6 +201,7 @@ function isOutwardCommand(raw, depth) {
     const i = firstArg(words, 1, GH_VALUE_OPTIONS);
     if (i < 0) return false;
     if (words[i] === "api") return isGhApiWrite(words.slice(i + 1));
+    if (words[i] === "stack") return isGhStackWrite(words, i + 1);
     if (words[i] !== "pr") return false;
     const j = firstArg(words, i + 1, GH_VALUE_OPTIONS);
     return j >= 0 && PR_WRITES.has(words[j]);
