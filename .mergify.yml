@@ -31,7 +31,7 @@ merge_protections:
   # main の必須チェック（src/flow/core/rules.ts の GATE_CHECKS と CI の check）。人が手で押すマージも止めるため、GitHub の ruleset では
   # このチェック（Mergify Merge Protections）だけを必須にする。版の PR（release-please）は CI が動かないので check を求めない。
   # 列の試しの PR は外す（Pullfrog と同じく、App のチェックが付かずに列が時間切れで外れないように。PR #622）
-  - name: main に入れる PR は CI・SonarQube Cloud・Socket を通す
+  - name: main に入れる PR は CI・SonarQube Cloud・Socket・CodeQL を通す
     if:
       - base=main
       - -head~=^release-please--
@@ -40,7 +40,8 @@ merge_protections:
       - check-success=@github-actions/check
       - check-success=@sonarqubecloud/SonarCloud Code Analysis
       - "check-success=@socket-security/Socket Security: Pull Request Alerts"
-  # 版の PR は CI が動かないので、CI から解析を送る SonarQube Cloud も付かない（src/flow/core/rules.ts の GATE_CHECKS の release）
+      - check-success=@github-advanced-security/CodeQL
+  # 版の PR は Actions が動かないので、CI から解析を送る SonarQube Cloud と CodeQL も付かない（src/flow/core/rules.ts の GATE_CHECKS の release）
   - name: 版の PR は Socket を通す
     if:
       - base=main
@@ -74,6 +75,7 @@ queue_rules:
       # main の必須チェック（src/flow/core/rules.ts の GATE_CHECKS）。列の試しの PR で流れるかを確かめていないので、マージの条件には置かない
       - check-success=@sonarqubecloud/SonarCloud Code Analysis
       - "check-success=@socket-security/Socket Security: Pull Request Alerts"
+      - check-success=@github-advanced-security/CodeQL
       # 人が変更を求めたレビューがあれば入れない
       - "#changes-requested-reviews-by=0"
     merge_conditions:
