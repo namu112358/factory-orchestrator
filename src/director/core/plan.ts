@@ -279,6 +279,19 @@ function expiredTail(runs: readonly RunRow[]): number {
 
 const phaseOfJob = (job: Job): Phase => JOB_DEF[job].phase;
 
+/** その種類の人待ちの理由のラベルが付いている */
+const labelled = (kind: WaitKind | null, f: LabelFlags): boolean =>
+  kind !== null && (kind === "answer" ? f.answer : f.help);
+/** 係が書き終えた理由のラベルを人が外した */
+const labelRemoved = (row: WaitRow, f: LabelFlags): boolean =>
+  !f.answer && !f.help && row.labelWrittenAt !== null;
+/** 人が解いた: 理由のラベルを外したか、答え待ちに答えた */
+const releasedByHuman = (row: WaitRow, f: LabelFlags): boolean =>
+  labelRemoved(row, f) || (row.answeredAt ?? null) !== null;
+/** 終わり方が求める人待ちを、記録してよい（理由のラベルが付いているか、答え待ちのラベルを助けに書き替える） */
+const recordable = (reason: WaitReason, looped: boolean, f: LabelFlags): boolean =>
+  looped || labelled(WAIT_KIND[reason], f);
+
 function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean): Derived {
   const issue = obs.issue;
   const acts: PlanAction[] = [];
@@ -383,8 +396,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
 
   // 4. 人待ち。解いた後に係がまだ外し終えていない理由のラベルは、係のものとして読む（人が止めたと読まない）。
   // 今の姿にもう無ければ、外し終えたとして記録する（係の写しが捨てられても、後で人が付けたラベルを係のものと読まない）
-  const present = (kind: WaitKind | null) =>
-    kind !== null && (kind === "answer" ? f.answer : f.help);
+  const present = (kind: WaitKind | null) => labelled(kind, f);
   const clearing = new Set<WaitKind | null>();
   for (const w of waits) {
     if (w.releasedAt === null || w.labelClearedAt !== null) continue;
@@ -396,10 +408,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   if (current !== null) {
     const unlock = UNLOCKS[current.reason];
     const causeGone = unlock !== null && unlock(current, view);
-    const humanReleased =
-      humanReleasable(current.reason) &&
-      ((!f.answer && !f.help && current.labelWrittenAt !== null) ||
-        (current.answeredAt ?? null) !== null);
+    const humanReleased = humanReleasable(current.reason) && releasedByHuman(current, f);
     if (!causeGone && !humanReleased) {
       const stopped = stop();
       return result({
@@ -425,7 +434,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
     if (
       ended !== null &&
       endReason !== undefined &&
-      (present(WAIT_KIND[endReason]) || looped) &&
+      recordable(endReason, looped, f) &&
       !waits.some(
         (w) =>
           w.reason === endReason &&
