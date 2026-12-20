@@ -6,7 +6,7 @@
 # merge_protections_settings の auto_merge_conditions に合う PR を、Mergify が自分で列に入れる。列に入るのは、
 # queue_rules の queue_conditions にも合うときだけで、マージの前に merge_conditions を確かめ直す。
 # auto_merge_conditions は、merge_protections の規則が 1 つも無いと効かない（PR #77 のレビュー）。
-# 係の PR に当たる規則を 1 つ置き、CI と Pullfrog の合否の成功を求める（if で係の PR に絞り、人の PR は止めない）。
+# 係の PR に当たる規則を 1 つ置き、CI の check の成功を求める（if で係の PR に絞り、人の PR は止めない）。
 #
 # 門を縛る（Issue #62 の A）。列に入れるのは、このリポジトリのブランチから出た PR（fork を除く）で、
 # 係の Routine が PR を作るアカウント（src/flow/core/rules.ts の ROUTINE_PR_AUTHOR。今は持ち主のアカウント、本番では bot）が作ったものだけ。
@@ -16,8 +16,11 @@
 # （test/core/fix.test.ts が確かめる）。CI の check・pr-title は GitHub Actions（slug は github-actions）が付ける。
 # pr-title（PR の題の形）は、元の PR で確かめる queue_conditions にだけ置く。列の試しの PR は題を Mergify が付けるので
 # pr-title を流さない（skipped）。merge_conditions と merge_protections の成功の条件は列の試しの PR でも確かめるので置かない（Issue #467）。
+# Pullfrog の合否も同じ。Pullfrog は列の試しの PR（mergify/merge-queue/*）を「一時的な draft」として見ないことがあり、
+# 合否が付かずに列が時間切れで外れた（PR #622）。元の PR の頭の commit で queue_conditions が確かめ、列の試しは土台を足すだけなので、
+# 列の試しの PR では CI の check だけを求める。
 merge_protections:
-  - name: 係の PR は CI と Pullfrog の合否を通す
+  - name: 係の PR は CI を通す
     if:
       - base=main
       - head~=^claude/issue-
@@ -25,7 +28,38 @@ merge_protections:
       - author=namu112358
     success_conditions:
       - check-success=@github-actions/check
-      - check-success=@pullfrog/pullfrog-approval
+  # main の必須チェック（src/flow/core/rules.ts の GATE_CHECKS と CI の check）。人が手で押すマージも止めるため、GitHub の ruleset では
+  # このチェック（Mergify Merge Protections）だけを必須にする。版の PR（release-please）は CI が動かないので check を求めない。
+  # 列の試しの PR は外す（Pullfrog と同じく、App のチェックが付かずに列が時間切れで外れないように。PR #622）
+  - name: main に入れる PR は CI・SonarQube Cloud・Socket・CodeQL を通す
+    if:
+      - base=main
+      - -head~=^release-please--
+      - -head~=^mergify/merge-queue/
+    success_conditions:
+      - check-success=@github-actions/check
+      - check-success=@sonarqubecloud/SonarCloud Code Analysis
+      - "check-success=@socket-security/Socket Security: Pull Request Alerts"
+      - check-success=@github-advanced-security/CodeQL
+  # 版の PR は Actions が動かないので、CI から解析を送る SonarQube Cloud と、Actions で動く CodeQL も付かない（src/flow/core/rules.ts の GATE_CHECKS の release）
+  - name: 版の PR は Socket を通す
+    if:
+      - base=main
+      - head~=^release-please--
+    success_conditions:
+      - "check-success=@socket-security/Socket Security: Pull Request Alerts"
+  # 上の 2 つのブランチの名前の除外は、このリポジトリのブランチのためのもの。fork から同じ名前のブランチで出した PR が
+  # どの規則にも当たらない（Mergify Merge Protections が neutral になり、必須チェックとしては通る）ことのないように、
+  # fork の PR には名前を問わず CI と App のチェックを求める
+  - name: fork の PR は CI・SonarQube Cloud・Socket・CodeQL を通す
+    if:
+      - base=main
+      - -head-repo-full-name=namu112358/factory-orchestrator
+    success_conditions:
+      - check-success=@github-actions/check
+      - check-success=@sonarqubecloud/SonarCloud Code Analysis
+      - "check-success=@socket-security/Socket Security: Pull Request Alerts"
+      - check-success=@github-advanced-security/CodeQL
 
 merge_protections_settings:
   auto_merge_conditions:
@@ -50,10 +84,13 @@ queue_rules:
       - check-success=@github-actions/check
       - check-success=@github-actions/pr-title
       - check-success=@pullfrog/pullfrog-approval
+      # main の必須チェック（src/flow/core/rules.ts の GATE_CHECKS）。列の試しの PR で流れるかを確かめていないので、マージの条件には置かない
+      - check-success=@sonarqubecloud/SonarCloud Code Analysis
+      - "check-success=@socket-security/Socket Security: Pull Request Alerts"
+      - check-success=@github-advanced-security/CodeQL
       # 人が変更を求めたレビューがあれば入れない
       - "#changes-requested-reviews-by=0"
     merge_conditions:
       - head-repo-full-name=namu112358/factory-orchestrator
       - author=namu112358
       - check-success=@github-actions/check
-      - check-success=@pullfrog/pullfrog-approval

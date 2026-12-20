@@ -7,23 +7,29 @@
   "scripts": {
     "types": "wrangler types",
     "typecheck": "wrangler types && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.core.json",
-    "lint": "oxlint --type-aware --deny-warnings && knip && depcruise src",
+    "lint": "oxlint --type-aware --deny-warnings && knip && depcruise src && ast-grep scan --no-ignore hidden && npm run debt",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
-    "test": "npm run test:core && npm run test:hooks && npm run test:scripts && npm run test:worker",
+    "test": "npm run test:core && npm run test:hooks && npm run test:scripts && npm run test:rules && npm run test:worker",
     "test:core": "node --experimental-strip-types --no-warnings --test \"test/core/*.test.ts\"",
     "test:hooks": "node --experimental-strip-types --no-warnings --test \"test/hooks/*.test.ts\"",
     "test:scripts": "node --experimental-strip-types --no-warnings --test \"test/scripts/*.test.ts\"",
-    "test:worker": "vitest run"
+    "test:rules": "ast-grep test --skip-snapshot-tests",
+    "test:worker": "vitest run",
+    "test:coverage": "vitest run --coverage && node --experimental-strip-types --no-warnings --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-coverage-include=\"scripts/**\" --test-coverage-include=\".claude/hooks/**\" --test-reporter=dot --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/node.lcov \"test/core/*.test.ts\" \"test/hooks/*.test.ts\" \"test/scripts/*.test.ts\" && npm run test:rules",
+    "debt": "node --experimental-strip-types --no-warnings scripts/debt-gate.ts"
   },
   "dependencies": {
     "valibot": "1.6.0"
   },
   "devDependencies": {
+    "@ast-grep/cli": "0.51.4",
     "@cloudflare/vitest-plugin": "1.11.3",
     "@swc/core": "1.16.22",
     "@types/node": "22.20.8",
+    "@vitest/coverage-istanbul": "5.1.2",
     "dependency-cruiser": "18.9.1",
+    "fallow": "3.59.1",
     "knip": "6.55.0",
     "oxfmt": "0.83.0",
     "oxlint": "1.98.0",

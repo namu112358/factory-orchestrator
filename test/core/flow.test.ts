@@ -65,6 +65,7 @@ describe("flow.json", () => {
   });
 
   it("壊すと誤りになる（値とつながり）", () => {
+    const scope = (f: object) => (f as { scope: Record<string, Record<string, string>> }).scope;
     const at = (section: string, id: string) => (f: Record<string, Record<string, unknown>[]>) =>
       f[section].find((r) => r.id === id || r.name === id)!;
     const cases: [(f: Record<string, Record<string, unknown>[]>) => void, RegExp][] = [
@@ -89,7 +90,13 @@ describe("flow.json", () => {
       [(f) => (at("waits", "human")(f).kind = "stop"), /human の kind の stop/u],
       [(f) => (at("waits", "human")(f).humanRelease = "yes"), /humanRelease が真偽でない/u],
       [(f) => (at("triage", "risk:minor")(f).kind = "size"), /risk:minor の kind の size/u],
-      [(f) => (at("triage", "risk:critical")(f).rank = 9), /risk:critical の rank は/u],
+      [(f) => (at("triage", "risk:critical")(f).rank = null), /risk:critical の rank は/u],
+      [(f) => (scope(f).auto.risk = "risk:unknown"), /scope\.auto\.risk の risk:unknown は/u],
+      [(f) => (scope(f).auto.risk = "effort:low"), /scope\.auto\.risk の effort:low は/u],
+      [
+        (f) => (scope(f).auto.effort = "effort:huge"),
+        /scope\.auto\.effort が scope\.refine\.effort より重い/u,
+      ],
       [(f) => (at("triage", "priority:p3")(f).rank = null), /priority:p3 の rank は/u],
       [
         (f) => (at("triage", "priority:p3")(f).name = "next:refine"),
@@ -103,6 +110,17 @@ describe("flow.json", () => {
       ],
     ];
     for (const [change, want] of cases) assert.match(errorsOf(change).join("\n"), want);
+  });
+
+  it("自動の範囲と拾う上限の線、実装しない種類", () => {
+    assert.deepEqual(FLOW.scope, {
+      auto: { risk: "risk:moderate", effort: "effort:medium" },
+      refine: { risk: "risk:moderate", effort: "effort:high" },
+    });
+    assert.deepEqual(
+      FLOW.triage.filter((t) => t.kind === "exclude").map((t) => t.name),
+      ["type:epic", "type:spike", "type:kaizen"],
+    );
   });
 
   it("仕事ごとに手順のファイル（docs/jobs/<仕事>.md）がある", () => {

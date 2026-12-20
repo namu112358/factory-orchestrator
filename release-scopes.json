@@ -110,11 +110,18 @@
         ".github/zizmor.yml",
         ".github/tools/**",
         ".dependency-cruiser.cjs",
+        "sonar-project.properties",
+        "sgconfig.yml",
+        "ast-grep/**",
+        ".fallowrc.json",
+        ".qlty/**",
         "release-please-config.json",
         "release-scopes.json",
         ".mergify.yml",
         ".pullfrog/**",
         "scripts/check-pr-title.ts",
+        "scripts/debt-gate.ts",
+        "scripts/qlty-smells.ts",
         "scripts/release-config.ts",
         "scripts/release-notes.ts"
       ]

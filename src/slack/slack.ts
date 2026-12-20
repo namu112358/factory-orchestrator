@@ -1,5 +1,6 @@
 import { DIRECTOR_NAME, isShadow } from "../director/contract.ts";
 import { backoffSeconds, DEFAULT_RETRY_AFTER_SECONDS } from "../dispatch/core/dispatch.ts";
+import { readToken, type ReadTokenEnv } from "../github/read-token.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import { reconcileWindow } from "./core/reconcile-window.ts";
 import {
@@ -56,13 +57,8 @@ const REPOSITORY = /^[\w.-]+\/[\w.-]+$/u;
  * public のリポジトリに書かないため、wrangler.jsonc に置かない）と GITHUB_READ_TOKEN は任意なので、生成した Env の型には無い。
  * GITHUB_REPOSITORY は、仮の値（空）の型になるので、文字列として読み直す
  */
-export type SlackEnv = Omit<Env, "GITHUB_REPOSITORY"> & {
-  SLACK_USERS?: string;
-  SLACK_DIGEST_CHANNEL?: string;
-  GITHUB_REPOSITORY?: string;
-  SLACK_BOT_TOKEN?: string;
-  GITHUB_READ_TOKEN?: string;
-};
+export type SlackEnv = Omit<Env, "GITHUB_REPOSITORY"> &
+  ReadTokenEnv & { SLACK_USERS?: string; SLACK_DIGEST_CHANNEL?: string; SLACK_BOT_TOKEN?: string };
 
 /** 影のときは呼ばない */
 export async function sendNotices(
@@ -274,7 +270,7 @@ type IssueRead =
 
 /** DM の宛先を決めるために読む。本文は使わない */
 async function readIssue(env: SlackEnv, issue: number, attempts: number, d: SlackDeps) {
-  const token = env.GITHUB_READ_TOKEN || env.GITHUB_WRITE_TOKEN;
+  const token = (await readToken(env, d.fetch)) || env.GITHUB_WRITE_TOKEN;
   const repository = env.GITHUB_REPOSITORY ?? "";
   if (!token || !REPOSITORY.test(repository)) return { kind: "fatal" } as IssueRead;
   let response: Response;
@@ -322,7 +318,7 @@ async function readQuestion(
   commentId: number,
   d: SlackDeps,
 ): Promise<string | null> {
-  const token = env.GITHUB_READ_TOKEN || env.GITHUB_WRITE_TOKEN;
+  const token = (await readToken(env, d.fetch)) || env.GITHUB_WRITE_TOKEN;
   const repository = env.GITHUB_REPOSITORY ?? "";
   if (!token || !REPOSITORY.test(repository)) return null;
   try {

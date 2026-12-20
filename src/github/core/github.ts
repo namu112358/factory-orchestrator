@@ -22,6 +22,7 @@ import type { TurnEvent } from "../../flow/core/types.ts";
 import {
   DEFAULT_NAMING,
   isCiCheck,
+  isGateCheck,
   matchBranch,
   type Naming,
 } from "../../repository/core/naming.ts";
@@ -278,19 +279,28 @@ function checkEvent(
   const conclusion = run?.conclusion ?? "";
   const sha = run?.head_sha ?? null;
   if (sha !== null && pull.headSha !== null && sha !== pull.headSha) return null;
-  const failed = FAILED_CONCLUSIONS.has(conclusion);
-  const head = sha !== null && pull.pr !== null ? { pr: pull.pr, sha } : null;
-  const passed = conclusion === "success" && head !== null;
-  const ci = isCiCheck(run?.name, loose.naming ?? DEFAULT_NAMING);
+  const ci =
+    isCiCheck(run?.name, loose.naming ?? DEFAULT_NAMING) || isGateCheck(run?.name, run?.app.slug);
   const approval = loose.anyApp ? run?.name === PULLFROG_CHECK_NAME : isPullfrogApproval(run);
   if (!ci && !approval) return null;
   if (HALTED_CONCLUSIONS.has(conclusion)) return { type: "check-halted", at: time };
-  if (ci) {
-    if (failed) return { type: "ci-failed", at: time };
-    return passed ? { type: "ci-passed", head, at: time } : null;
-  }
-  if (failed) return { type: "review-changes", at: time };
-  return passed ? { type: "review-passed", humanCheck: false, head, at: time } : null;
+  const head = sha !== null && pull.pr !== null ? { pr: pull.pr, sha } : null;
+  return verdictEvent(ci, conclusion, head, time);
+}
+
+/** CI（App のチェックを含む）か Pullfrog の合否の結論。通ったことは、どの PR のどの commit かが分かるときだけ数える */
+function verdictEvent(
+  ci: boolean,
+  conclusion: string,
+  head: { pr: number; sha: string } | null,
+  time: number,
+): TurnEvent | null {
+  if (FAILED_CONCLUSIONS.has(conclusion))
+    return { type: ci ? "ci-failed" : "review-changes", at: time };
+  if (conclusion !== "success" || head === null) return null;
+  return ci
+    ? { type: "ci-passed", head, at: time }
+    : { type: "review-passed", humanCheck: false, head, at: time };
 }
 
 function fromCheckRun(p: GithubEvent, time: number, loose: Loosen = {}): IssueTurnEvent | null {

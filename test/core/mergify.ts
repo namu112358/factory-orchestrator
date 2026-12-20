@@ -109,6 +109,8 @@ export type MergifyConfig = {
   /** merge_protections の規則のうち、係の PR に当たるもの */
   protection: { if: string[]; success: string[] };
   protectionCount: number;
+  /** merge_protections の 2 つ目からの規則（main の必須チェック） */
+  mainProtections: { name: string; if: string[]; success: string[] }[];
   /** merge_protections_settings.auto_merge_conditions */
   autoMerge: string[];
   /** queue_rules の default */
@@ -138,6 +140,14 @@ export function readMergify(source: string): MergifyConfig {
       success: strings(protection.success_conditions, "merge_protections[0].success_conditions"),
     },
     protectionCount: protections.length,
+    mainProtections: protections.slice(1).map((p, i) => {
+      if (!isMap(p)) throw new Error(`merge_protections[${i + 1}] が対応でない`);
+      return {
+        name: String(p.name),
+        if: strings(p.if, `merge_protections[${i + 1}].if`),
+        success: strings(p.success_conditions, `merge_protections[${i + 1}].success_conditions`),
+      };
+    }),
     autoMerge: strings(settings.auto_merge_conditions, "auto_merge_conditions"),
     queue: {
       name: String(rule.name),

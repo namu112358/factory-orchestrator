@@ -5,9 +5,13 @@ export type Turn = "ai" | "outside" | "human" | "waiting" | "done";
 export const JOBS = ["refine", "implement", "fix", "rereview"] as const;
 export type Job = (typeof JOBS)[number];
 
-/** flow.json の triage の kind。exclude が付いた Issue は、自動のリファインメントで拾わない */
+/** flow.json の triage の kind。exclude は実装しない種類（type:*）で、付いた Issue は自動のリファインメントで拾わない */
 export const TRIAGE_KINDS = ["priority", "risk", "effort", "exclude"] as const;
 export type TriageKind = (typeof TRIAGE_KINDS)[number];
+
+/** flow.json の scope が線を引く種類 */
+export const SCOPED_KINDS = ["risk", "effort"] as const satisfies readonly TriageKind[];
+export type ScopedKind = (typeof SCOPED_KINDS)[number];
 
 /** AI の番で台帳に持つ「次に起動する仕事」（レビューの起こし直しを除く） */
 export type Work = Exclude<Job, "rereview">;

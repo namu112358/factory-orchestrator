@@ -18,13 +18,10 @@ import {
   reviewersToAsk,
 } from "./core/observe.ts";
 import { pageRows } from "./core/schema.ts";
+import { readToken, type ReadTokenEnv } from "./read-token.ts";
 
 /** 読むのに使う設定（どれも任意。生成した Env の型には無い） */
-export type ReadEnv = {
-  GITHUB_READ_TOKEN?: string;
-  GITHUB_REPOSITORY?: string;
-  GITHUB_API_URL?: string;
-};
+export type ReadEnv = ReadTokenEnv;
 
 export const READ_TIMEOUT_MS = 10_000;
 
@@ -56,6 +53,17 @@ function lastPage(link: string | null, base: string): string | null {
   }
   return null;
 }
+
+/** 読めなかった答えの種類（トークンに足りない権限を、記録から見分ける）。番号と commit は出さない */
+const readKind = (url: string): string => {
+  const path = new URL(url).pathname;
+  if (path.includes("/check-runs")) return "check-runs";
+  if (path.includes("/reviews")) return "reviews";
+  if (path.includes("/compare/")) return "compare";
+  if (path.includes("/events")) return "events";
+  if (path.includes("/pulls")) return "pulls";
+  return "issues";
+};
 
 class ReadError extends Error {
   readonly outcome: ObservedRead["outcome"];
@@ -126,7 +134,7 @@ export async function readObserved(
     isWriter?: (login: string) => Promise<WriterAnswer>;
   } = {},
 ): Promise<ObservedRead> {
-  const token = env.GITHUB_READ_TOKEN;
+  const token = await readToken(env, fetcher);
   const repository = env.GITHUB_REPOSITORY ?? "";
   if (!token || !REPOSITORY.test(repository)) {
     return {
@@ -161,7 +169,7 @@ export async function readObserved(
         (response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0");
       await response.body?.cancel();
       throw new ReadError(
-        `GitHub の API が ${response.status} を返しました`,
+        `GitHub の API が ${response.status} を返しました（${readKind(url)}）`,
         response.status === 404 ? "not-found" : limited ? "rate-limited" : "failed",
       );
     }

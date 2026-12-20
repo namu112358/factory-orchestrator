@@ -3,7 +3,7 @@
 // 入力（session_id・tool_name・tool_input.command）と、断り方（hookSpecificOutput.permissionDecision の "deny" と終了コード 2）は
 // https://code.claude.com/docs/en/hooks.md による。終了コード 2 なら、JSON が読めなくても標準エラーを理由にして断られる。
 //
-// 外へ送るコマンド（git push・PR を作る・変える gh・書き込みの gh api）のときだけ、係の `POST /owner` に聞く。
+// 外へ送るコマンド（git push・PR を作る・変える gh・書き込みの gh api・送りとマージの gh stack）のときだけ、係の `POST /owner` に聞く。
 // stale なら断る。current・unknown・環境変数が無い・係に届かない・答えが遅い（2 秒）なら通す（係の仕事ではないセッションを止めない）。
 
 import { realpathSync } from "node:fs";
@@ -18,6 +18,8 @@ export const DENY_REASON =
 
 /** PR を作る・変える `gh pr` の動作 */
 const PR_WRITES = new Set(["create", "edit", "merge", "ready", "close", "reopen", "comment", "review"]);
+/** push・PR の作成・マージ・GitHub の Stack の変更をする `gh stack`（gh-stack）の動作。unstack は --local のときだけ手元で済む */
+const STACK_WRITES = new Set(["push", "submit", "sync", "link", "merge"]);
 /** 前に付いても、後ろのコマンドをそのまま動かす語（後ろを見る） */
 const WRAPPERS = new Set([
   "command",
@@ -169,9 +171,32 @@ function isGhApiWrite(args) {
 }
 
 /**
+ * @param {string[]} words
+ * @param {number} from
+ */
+function isGhStackWrite(words, from) {
+  const j = firstArg(words, from, GH_VALUE_OPTIONS);
+  if (j < 0) return false;
+  if (words[j] === "unstack") return !words.slice(j + 1).includes("--local");
+  return STACK_WRITES.has(words[j]);
+}
+
+/** @param {string[]} words */
+function isGhWrite(words) {
+  const i = firstArg(words, 1, GH_VALUE_OPTIONS);
+  if (i < 0) return false;
+  if (words[i] === "api") return isGhApiWrite(words.slice(i + 1));
+  if (words[i] === "stack") return isGhStackWrite(words, i + 1);
+  if (words[i] !== "pr") return false;
+  const j = firstArg(words, i + 1, GH_VALUE_OPTIONS);
+  return j >= 0 && PR_WRITES.has(words[j]);
+}
+
+/**
  * 1 つの単純なコマンドが、外へ送るものか。
  * git push・gh pr の create/edit/merge/ready/close/reopen/comment/review・書き込みの gh api（-X が GET 以外、
- * -X 無しで -f/-F/--field/--raw-field/--input がある、graphql）。bash -c・sh -c・eval の中も見る。
+ * -X 無しで -f/-F/--field/--raw-field/--input がある、graphql）・gh stack の push/submit/sync/link/merge/unstack。
+ * bash -c・sh -c・eval の中も見る。
  * @param {string[]} raw
  * @param {number} depth
  */
@@ -179,25 +204,39 @@ function isOutwardCommand(raw, depth) {
   const words = unwrap(raw);
   if (words.length === 0) return false;
   const name = words[0].replace(/^.*\//, "");
-  if (name === "git") {
-    const i = firstArg(words, 1, GIT_VALUE_OPTIONS);
-    return i >= 0 && words[i] === "push";
-  }
-  if (name === "gh") {
-    const i = firstArg(words, 1, GH_VALUE_OPTIONS);
-    if (i < 0) return false;
-    if (words[i] === "api") return isGhApiWrite(words.slice(i + 1));
-    if (words[i] !== "pr") return false;
-    const j = firstArg(words, i + 1, GH_VALUE_OPTIONS);
-    return j >= 0 && PR_WRITES.has(words[j]);
-  }
+  const byName = OUTWARD_BY_NAME.get(name);
+  return byName ? byName(words) : isShellOutward(name, words, depth);
+}
+
+/** @type {Map<string, (words: string[]) => boolean>} */
+const OUTWARD_BY_NAME = new Map([
+  ["git", isGitPush],
+  ["gh", isGhWrite],
+  // gh の拡張は、本体（gh-stack）を名指しでも動く
+  ["gh-stack", (words) => isGhStackWrite(words, 1)],
+]);
+
+const SHELLS = new Set(["bash", "sh", "zsh", "dash"]);
+
+/** @param {string[]} words */
+function isGitPush(words) {
+  const i = firstArg(words, 1, GIT_VALUE_OPTIONS);
+  return i >= 0 && words[i] === "push";
+}
+
+/**
+ * bash -c・sh -c・eval の中で動くコマンド
+ * @param {string} name
+ * @param {string[]} words
+ * @param {number} depth
+ */
+function isShellOutward(name, words, depth) {
   if (depth >= MAX_DEPTH) return false;
-  if (["bash", "sh", "zsh", "dash"].includes(name)) {
+  if (SHELLS.has(name)) {
     const c = words.indexOf("-c");
     return c > 0 && c + 1 < words.length && isOutward(words[c + 1], depth + 1);
   }
-  if (name === "eval") return isOutward(words.slice(1).join(" "), depth + 1);
-  return false;
+  return name === "eval" && isOutward(words.slice(1).join(" "), depth + 1);
 }
 
 /**

@@ -58,6 +58,12 @@ const MAX_READ_ATTEMPTS = 3;
 export const READ_RETRY_MS = 60_000;
 /** 残りは次のアラーム */
 const REVIEWS_PER_ALARM = 20;
+/**
+ * 1 回のアラームで GitHub を読む回数の目安。Workers の無料の枠は、1 回の呼び出しで外へ出せるのが 50 回までで、超えた見直しは
+ * 読めずに落ちる。目安に届く前に始めた最後の見直しの分（ふつうは 7 回まで。ブランチの候補とレビューの書き手が多い Issue では
+ * それより増える）と、GitHub App のトークンを作る 2 回を残して切り上げる（残りは次のアラーム）
+ */
+export const READS_PER_ALARM = 30;
 /** 見直しが終わらないまま（指揮が落ちた）、もう一度見直すまでの間 */
 export const TAKEN_LEASE_MS = 5 * 60_000;
 /**
@@ -208,7 +214,8 @@ export class PlanEngine {
    */
   async runDue(): Promise<number> {
     let done = 0;
-    for (let i = 0; i < REVIEWS_PER_ALARM; i++) {
+    let reads = 0;
+    for (let i = 0; i < REVIEWS_PER_ALARM && reads < READS_PER_ALARM; i++) {
       const now = this.host.now();
       const row = this.host.transaction(() => {
         const due = this.sql
@@ -242,13 +249,14 @@ export class PlanEngine {
       });
       if (row === null) break;
       if (row.skip) continue;
-      await this.review(row.issue, row.cause, row.attempts, row.urgent === 1);
+      reads += await this.review(row.issue, row.cause, row.attempts, row.urgent === 1);
       done++;
     }
     return done;
   }
 
-  async review(issue: number, cause: string, attempts = 0, urgent = true): Promise<void> {
+  /** 答えは、GitHub を読んだ回数 */
+  async review(issue: number, cause: string, attempts = 0, urgent = true): Promise<number> {
     const env = this.host.env() as unknown as ReadEnv;
     const started = this.host.now();
     let read: ObservedRead;
@@ -295,6 +303,7 @@ export class PlanEngine {
       }
       this.decider.decide(read, read.observed, { issue, cause, now, timing });
     });
+    return read.calls;
   }
 
   /** 毎時のまとめ */
