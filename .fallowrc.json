@@ -1,0 +1,8 @@
+{
+  "$schema": "./node_modules/fallow/schema.json",
+  // 入り口は knip.json と同じ。npm run lint は fallow audit（scripts/debt-gate.ts）で、変更が持ち込んだものだけで落とす。
+  // 今ある指摘（使われない型・クラスの要素など）は、audit の土台との比べで数えない
+  "entry": ["scripts/*.ts", ".claude/hooks/*.mjs", "test/**/*.test.ts", "test/worker/support/**"],
+  // 隠しディレクトリは既定で読まない。.claude/hooks/ からだけ使うものを、使われないと言わせない
+  "ignorePatterns": ["!.claude/**"]
+}

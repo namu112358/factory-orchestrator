@@ -1,0 +1,14 @@
+# Qlty CLI の設定。npm run lint（scripts/debt-gate.ts）が、変えたファイルの smells（複雑さ・重複・引数の多さ・
+# 入れ子の深さ・return の多さ）を土台の同じファイルと比べ、増えたものだけで落とす。
+# plugin は置かない。lint・秘密の値・ワークフローは oxlint・gitleaks・actionlint・zizmor が見ており、
+# plugin は道具を外から取ってくるため、手元のセッションの通信の制限で動かないことがある
+config_version = "0"
+
+exclude_patterns = ["**/node_modules/**", "**/*.d.ts", "test/scripts/fixtures/**"]
+
+test_patterns = ["test/**"]
+
+# ファイルの複雑さ（関数の複雑さの合計）は測らない。大きいファイルを割ると、割った先の新しいファイルに同じ smell が出て、
+# 負債を減らす分割を止めるため。ファイルの大きさは oxlint の max-lines が止める
+[smells.file_complexity]
+enabled = false
