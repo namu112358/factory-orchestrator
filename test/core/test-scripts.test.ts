@@ -1,0 +1,39 @@
+// CI は npm test ではなく npm run test:coverage を流すので、テストの一覧が package.json の 2 か所にある。
+// 片方だけを直して、手元では流れるのに CI では流れないテストができないように、2 つを突き合わせる
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { describe, it } from "node:test";
+
+const { scripts } = JSON.parse(
+  readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
+) as { scripts: Record<string, string> };
+
+const NODE_TESTS = ["test:core", "test:hooks", "test:scripts"];
+
+/** node --test に渡すテストの場所（"…" で囲んだ glob） */
+const globsOf = (command: string): string[] =>
+  [...command.matchAll(/"(test\/[^"]+\.test\.ts)"/gu)].map((m) => m[1]);
+
+const runsOf = (command: string): string[] =>
+  [...command.matchAll(/npm run (\S+)/gu)].map((m) => m[1]);
+
+describe("CI のテスト（npm run test:coverage）は、npm test と同じテストを流す", () => {
+  it("npm test が流すのは、test:coverage が受け持つものだけ", () => {
+    assert.deepEqual(
+      runsOf(scripts.test).toSorted(),
+      [...NODE_TESTS, "test:rules", "test:worker"].toSorted(),
+    );
+  });
+
+  it("node:test の場所が同じ", () => {
+    const fromTest = NODE_TESTS.flatMap((name) => globsOf(scripts[name]));
+    assert.ok(fromTest.length >= NODE_TESTS.length);
+    assert.deepEqual(globsOf(scripts["test:coverage"]).toSorted(), fromTest.toSorted());
+  });
+
+  it("Vitest と ast-grep の規則のテストも流す", () => {
+    assert.equal(scripts["test:worker"], "vitest run");
+    assert.match(scripts["test:coverage"], /^vitest run --coverage && /u);
+    assert.deepEqual(runsOf(scripts["test:coverage"]), ["test:rules"]);
+  });
+});
