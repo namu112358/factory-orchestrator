@@ -60,7 +60,7 @@ npm ci
 npm run typecheck     # wrangler types で Workers の型を作ってから tsc
 npm test              # node:test（core・hooks・scripts）→ Vitest（Worker の実行環境）
 npm run format:check  # Oxfmt（直すときは npm run format）
-npm run lint          # Oxlint・knip・dependency-cruiser・ast-grep
+npm run lint          # Oxlint・knip・dependency-cruiser・ast-grep・負債の増え（Fallow・Qlty）
 ```
 
 CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを流します。Worker のテストは Cloudflare に接続しません。書き方は [docs/design/testing.md](docs/design/testing.md) にあります。

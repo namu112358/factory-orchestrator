@@ -128,14 +128,14 @@ function checkGates(c: MergifyConfig): void {
   for (const name of ["auto", "queue"] as const) assert.ok(sections[name].includes("-draft"), name);
   assert.ok(c.queue.queue.includes("#changes-requested-reviews-by=0"), "変更を求めるレビューが 0");
   // チェックは、付けた App まで縛る（列に入れる・マージする）
-  // 題の検査は列の試しの PR で流さないので、そこでも確かめるマージの条件と規則の成功の条件には置かない
-  const checksOf = (names: readonly string[]) =>
-    [
-      ...names.map((name) => `check-success=@${CI_APP_SLUG}/${name}`),
-      `check-success=@${PULLFROG_APP_SLUG}/${PULLFROG_CHECK_NAME}`,
-    ].toSorted();
-  const all = checksOf(CI_CHECK_NAMES);
-  const onTrial = checksOf(CI_CHECK_NAMES.filter((name) => name !== TITLE_CHECK_NAME));
+  // 題の検査と Pullfrog の合否は列の試しの PR で付かないことがあるので、そこでも確かめるマージの条件と規則の成功の条件には置かない
+  const ciOf = (names: readonly string[]) =>
+    names.map((name) => `check-success=@${CI_APP_SLUG}/${name}`);
+  const all = [
+    ...ciOf(CI_CHECK_NAMES),
+    `check-success=@${PULLFROG_APP_SLUG}/${PULLFROG_CHECK_NAME}`,
+  ].toSorted();
+  const onTrial = ciOf(CI_CHECK_NAMES.filter((name) => name !== TITLE_CHECK_NAME)).toSorted();
   const checked = {
     queue: [c.queue.queue, all],
     merge: [c.queue.merge, onTrial],
@@ -161,10 +161,18 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
   it("どの条件の行を 1 つ消しても、確かめが落ちる", () => {
     const lines = source.split("\n");
     const conditions = lines.flatMap((l, i) => (/^\s+- (?!name:)/u.test(l) ? [i] : []));
-    assert.ok(conditions.length >= 23, "条件の行を数えている");
+    assert.ok(conditions.length >= 22, "条件の行を数えている");
     for (const at of conditions) {
       const cut = lines.filter((_, i) => i !== at).join("\n");
-      assert.throws(() => checkGates(readMergify(cut)), assert.AssertionError, lines[at]);
+      // 規則の成功の条件は 1 行だけなので、消すと区画が空になり、読み手が投げる。ほかの行は確かめが落ちる
+      const emptiesSection =
+        lines[at - 1]?.trim() === "success_conditions:" &&
+        lines[at + 1]?.trim().startsWith("- ") !== true;
+      assert.throws(
+        () => checkGates(readMergify(cut)),
+        emptiesSection ? Error : assert.AssertionError,
+        lines[at],
+      );
     }
   });
 
