@@ -17,6 +17,10 @@ jobs:
     name: check
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # id-token は Qlty へ coverage を OIDC で送るため。zizmor がワークフロー全体の書き込みの権限を咎めないよう、ジョブに置く
+    permissions:
+      contents: read
+      id-token: write
     env:
       # wrangler の利用の記録を Cloudflare へ送らない
       WRANGLER_SEND_METRICS: "false"
@@ -32,7 +36,29 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test
+      # npm test と同じ並び。node の検査（core・hooks・scripts）は、Node の coverage を lcov で書いて Qlty へ送る
+      - name: test
+        run: |
+          node_test() {
+            node --experimental-strip-types --no-warnings --test \
+              --experimental-test-coverage --test-coverage-exclude="test/**" \
+              --test-reporter=spec --test-reporter-destination=stdout \
+              --test-reporter=lcov --test-reporter-destination="$RUNNER_TEMP/coverage-$1.lcov" \
+              "test/$1/*.test.ts"
+          }
+          node_test core
+          node_test hooks
+          node_test scripts
+          npm run test:rules
+          npm run test:worker
+      # OIDC で送る（秘密の値は使わない）。fork からの PR には OIDC の token が無いので送らない。
+      # lcov の道は絶対の道なので、checkout の場所を除く
+      - uses: qltysh/qlty-action/coverage@v2
+        if: ${{ !github.event.pull_request.head.repo.fork }}
+        with:
+          oidc: true
+          files: ${{ runner.temp }}/coverage-core.lcov,${{ runner.temp }}/coverage-hooks.lcov,${{ runner.temp }}/coverage-scripts.lcov
+          strip-prefix: ${{ github.workspace }}/
       - run: npm run format:check
       # 負債の検査（scripts/debt-gate.ts）の土台。PR では merge commit の元（base の頭）、main への push では 1 つ前の commit。
       # どちらも fetch-depth: 2 で取れている
