@@ -29,7 +29,7 @@ const ROUTES: Record<
   "/state": { method: "GET", handle: handleState },
   "/board": { method: "GET", handle: handleBoard },
   "/claim": { method: "POST", handle: handleClaim },
-  "/done": { method: "POST", handle: handleDone },
+  "/done": { method: "POST", handle: (request, env) => handleDone(request, env) },
   "/owner": { method: "POST", handle: handleOwner },
   "/slack": {
     method: "POST",

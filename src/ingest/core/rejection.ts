@@ -32,6 +32,7 @@ export type RejectReason =
   | "stale" //            回が古い
   | "conflict" //         前に違う終わり方を受けている
   | "mismatch" //         終わり方が、回を取ったときの仕事に合わない
+  | "bad-head" //         PR を作るブランチが、その Issue のものでない
   | "not-found" //        知らないパス
   | "bad-method" //       口に合わないメソッド
   | "unknown"; //         断ったが、理由の印が無い（受け口の書き漏れ）

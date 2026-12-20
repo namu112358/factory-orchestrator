@@ -67,6 +67,19 @@ export const ENV_NAMES: readonly EnvName[] = [
     need: "optional",
     use: "GitHub を読む GitHub App の秘密鍵（PEM）",
   },
+  // 2 つで 1 組。あれば係は PR を作らず、指揮がこの App で作る（作者が bot になる。src/dispatch/core/open-pull.ts）
+  {
+    name: "GITHUB_PR_APP_ID",
+    kind: "var",
+    need: "optional",
+    use: "係の PR を作る GitHub App の ID",
+  },
+  {
+    name: "GITHUB_PR_APP_PRIVATE_KEY",
+    kind: "secret",
+    need: "optional",
+    use: "係の PR を作る GitHub App の秘密鍵（PEM）",
+  },
   { name: "OTLP_KEY", kind: "secret", need: "optional", use: "OpenTelemetry の受け口の鍵" },
   // 5 つそろったときだけ Axiom へ流す（docs/runbooks/axiom.md）。秘密はトークンだけ
   { name: "AXIOM_DOMAIN", kind: "var", need: "optional", use: "Axiom の取り込み先のドメイン" },

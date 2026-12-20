@@ -159,6 +159,7 @@ const DIRECTOR_OP_OF: Readonly<Record<string, DirectorOp>> = {
   readyFailed: "label",
   claim: "routine",
   finish: "routine",
+  checkDone: "routine",
   owner: "routine",
   sessionRun: "routine",
   approvalEntries: "digest",
