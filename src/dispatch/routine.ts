@@ -74,14 +74,15 @@ function refused(reason: "unauthorized" | "stale" | "conflict" | "mismatch"): Re
 
 /**
  * pull_request の付いた `/done` で、指揮の App が係の PR を作る。合言葉と回を先に確かめ（受けられない `/done` で PR を作らない）、
- * ブランチがその Issue のものかを確かめる。作れなければ 502（Routine は呼び直すか、failed で終える）。作れたら PR の番号
+ * ブランチがその Issue のものかを確かめる。作れなければ 502（Routine は呼び直すか、failed で終える）。作れたら PR の番号。
+ * 前に受けた終わりの呼び直しなら作らずに null（その間に PR が閉じていても、finish の duplicate と同じに通す）
  */
 async function openPullForDone(
   input: DoneInput & { pullRequest: NonNullable<DoneInput["pullRequest"]> },
   token: string,
   env: Env,
   deps: Deps,
-): Promise<{ pull: number } | Response> {
+): Promise<{ pull: number } | Response | null> {
   const naming = namingOf(env);
   if (!headFitsIssue(input.pullRequest.head, input.issue, naming)) {
     return rejectJson("ブランチが、この Issue のものではありません", 400, "bad-head");
@@ -89,6 +90,7 @@ async function openPullForDone(
   const director = env.DIRECTOR.getByName(DIRECTOR_NAME);
   const checked = await director.checkDone({ ...input, token });
   if (!checked.ok) return refused(checked.reason);
+  if (checked.repeated) return null;
   const opened = await openPull(
     env as Env & OpenPullEnv,
     deps,

@@ -11,6 +11,7 @@ import {
   newToken,
   sha256,
   toHex,
+  type CheckResult,
   type ClaimResult,
   type FinishResult,
 } from "../dispatch/claim-store.ts";
@@ -642,7 +643,7 @@ export class Director extends DurableObject<Env> {
   }
 
   /** 終わりを受けられるかだけを答える（`POST /done` が係の PR を作る前。何も書かない） */
-  async checkDone(input: DoneInput & { token: string }): Promise<FinishResult> {
+  async checkDone(input: DoneInput & { token: string }): Promise<CheckResult> {
     return this.claims.check(input, await sha256(input.token));
   }
 

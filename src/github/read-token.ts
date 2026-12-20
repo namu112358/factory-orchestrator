@@ -9,6 +9,7 @@ import {
   accessTokenOf,
   type AccessTokenRequest,
   installationIdOf,
+  isRepositoryName,
   jwtOf,
   jwtSigningInput,
   pkcs8Of,
@@ -22,7 +23,6 @@ export type ReadTokenEnv = {
   GITHUB_API_URL?: string;
 };
 
-const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 const DEFAULT_GITHUB_API = "https://api.github.com";
 const TIMEOUT_MS = 10_000;
 /** 切れる少し前に作り直す（読んでいる途中で切れないように） */
@@ -110,8 +110,8 @@ export function appFrom(values: AppValues): App | null {
     console.error(`${values.idName} と ${values.keyName} は 2 つで 1 組です。片方しかありません`);
     return null;
   }
-  const repository = values.repository ?? "";
-  if (!REPOSITORY.test(repository)) return null;
+  const repository = values.repository;
+  if (!isRepositoryName(repository)) return null;
   return { appId, pem, repository, api: values.api || DEFAULT_GITHUB_API };
 }
 

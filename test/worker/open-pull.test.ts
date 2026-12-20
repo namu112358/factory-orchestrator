@@ -141,6 +141,7 @@ describe("checkDone（終わりを受けられるかだけを答える）", () =
     expect(await check({ ...base, outcome: "pr-created" })).toEqual({
       ok: true,
       outcome: "pr-created",
+      repeated: false,
     });
     expect(await check({ ...base, outcome: "refined" })).toEqual({
       ok: false,
@@ -187,20 +188,31 @@ describe("/done の pull_request", () => {
     expect(await f.planOf(4711)).toMatchObject({ phase: "review-wait", turn: "outside" });
   });
 
-  it("呼び直し: 同じブランチの PR がもう開いていれば（422）、その PR を作ったものとして同じ答えを返す", async () => {
+  it("同じブランチの PR がもう開いていれば（422。前の呼び出しで作った後に答えが届かなかった）、その PR を作ったものとする", async () => {
     const f = await Factory.create("live");
     const token = await claimed(f, 4712);
     const body = { issue: 4712, run: 1, outcome: "pr-created", pull_request: pull(4712) };
-    expect((await done(await appEnv(f), fakeGithub(), body, token)).status).toBe(200);
-    const again = fakeGithub({ pulls: 422, open: [77] });
-    const second = await done(await appEnv(f), again, body, token);
-    expect(second.status).toBe(200);
-    expect(await second.json()).toMatchObject({ outcome: "pr-created", pull_request: 77 });
-    expect(again.asked.at(-1)).toBe(
+    const found = fakeGithub({ pulls: 422, open: [66] });
+    const response = await done(await appEnv(f), found, body, token);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ outcome: "pr-created", pull_request: 66 });
+    expect(found.asked.at(-1)).toBe(
       `GET /repos/${REPO}/pulls?head=${REPO.split("/")[0]}%3Aclaude%2Fissue-4712-feature&base=main&state=open`,
     );
+  });
+
+  it("受けた後の呼び直しは PR を作らずに通す（その間に PR が閉じていても、duplicate と同じ 200）", async () => {
+    const f = await Factory.create("live");
+    const token = await claimed(f, 4716);
+    const body = { issue: 4716, run: 1, outcome: "pr-created", pull_request: pull(4716) };
+    expect((await done(await appEnv(f), fakeGithub(), body, token)).status).toBe(200);
+    const closed = fakeGithub({ pulls: 422, open: [] });
+    const again = await done(await appEnv(f), closed, body, token);
+    expect(again.status).toBe(200);
+    expect(await again.json()).toEqual({ done: true, issue: 4716, run: 1, outcome: "pr-created" });
+    expect(closed.asked).toEqual([]);
     await f.settle();
-    expect(await doneResults(4712)).toEqual([
+    expect(await doneResults(4716)).toEqual([
       { outcome: "pr-created", result: "accepted" },
       { outcome: "pr-created", result: "duplicate" },
     ]);

@@ -14,7 +14,7 @@ import {
 } from "./core/open-pull.ts";
 import type { Deps } from "./deps.ts";
 
-export type OpenPullEnv = PrAppEnv & { GITHUB_REPOSITORY?: string; GITHUB_API_URL?: string };
+export type OpenPullEnv = PrAppEnv & { GITHUB_API_URL?: string };
 
 type OpenPullResult = { ok: true; number: number } | { ok: false; reason: string };
 

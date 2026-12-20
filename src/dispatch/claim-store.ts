@@ -29,6 +29,11 @@ export type FinishResult =
   | { ok: true; outcome: DoneOutcome }
   | { ok: false; reason: "unauthorized" | "stale" | "conflict" | "mismatch" };
 
+/** repeated: 前に同じ終わり方を受けた（呼び直し） */
+export type CheckResult =
+  | { ok: true; outcome: DoneOutcome; repeated: boolean }
+  | { ok: false; reason: "unauthorized" | "stale" | "conflict" | "mismatch" };
+
 type Verdict = "unauthorized" | "fresh" | "duplicate" | "conflict" | "stale" | "mismatch";
 
 const resultOf = (verdict: Verdict, outcome: DoneOutcome): FinishResult =>
@@ -252,8 +257,10 @@ export class ClaimStore {
    * 終わりを受けられるかだけを答える（記録も番も書かない）。`/done` が係の PR を作る前に、合言葉と回を確かめる
    * （受けられない `/done` で PR を作らない）
    */
-  check(input: DoneInput & { token: string }, given: ArrayBuffer): FinishResult {
-    return resultOf(this.judge(input, given), input.outcome);
+  check(input: DoneInput & { token: string }, given: ArrayBuffer): CheckResult {
+    const verdict = this.judge(input, given);
+    const result = resultOf(verdict, input.outcome);
+    return result.ok ? { ...result, repeated: verdict === "duplicate" } : result;
   }
 
   /** fresh: まだ終わりを受けていない回に、仕事に合う終わり方が届いた */

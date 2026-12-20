@@ -14,13 +14,22 @@ import {
 import { DEFAULT_NAMING, parseNaming } from "../../src/repository/core/naming.ts";
 
 describe("prCreator（/claim の答えの pr_creator）", () => {
-  it("PR を作る App の値が 2 つそろったときだけ app", () => {
-    assert.equal(prCreator({ GITHUB_PR_APP_ID: "1", GITHUB_PR_APP_PRIVATE_KEY: "pem" }), "app");
+  const app = {
+    GITHUB_PR_APP_ID: "1",
+    GITHUB_PR_APP_PRIVATE_KEY: "pem",
+    GITHUB_REPOSITORY: "example-owner/example-app",
+  };
+
+  it("PR を作る App の値が 2 つそろい、リポジトリの名前が読めるときだけ app", () => {
+    assert.equal(prCreator(app), "app");
     for (const env of [
       {},
-      { GITHUB_PR_APP_ID: "1" },
-      { GITHUB_PR_APP_PRIVATE_KEY: "pem" },
-      { GITHUB_PR_APP_ID: " ", GITHUB_PR_APP_PRIVATE_KEY: "pem" },
+      { ...app, GITHUB_PR_APP_ID: undefined },
+      { ...app, GITHUB_PR_APP_PRIVATE_KEY: undefined },
+      { ...app, GITHUB_PR_APP_ID: " " },
+      { ...app, GITHUB_REPOSITORY: undefined },
+      { ...app, GITHUB_REPOSITORY: "" },
+      { ...app, GITHUB_REPOSITORY: "example-app" },
     ]) {
       assert.equal(prCreator(env), "routine", JSON.stringify(env));
     }

@@ -5,6 +5,7 @@
  */
 import * as v from "valibot";
 
+import { isRepositoryName } from "../../github/core/app-token.ts";
 import { matchBranch, type Naming } from "../../repository/core/naming.ts";
 
 /** PR を作るトークンに頼む権限。App にも Pull requests の Read and write を入れる（App に無い権限を頼むと作れない） */
@@ -24,14 +25,20 @@ export const PullRequestInputSchema = v.strictObject({
 
 export type PullRequestInput = v.InferOutput<typeof PullRequestInputSchema>;
 
-export type PrAppEnv = { GITHUB_PR_APP_ID?: string; GITHUB_PR_APP_PRIVATE_KEY?: string };
+export type PrAppEnv = {
+  GITHUB_PR_APP_ID?: string;
+  GITHUB_PR_APP_PRIVATE_KEY?: string;
+  GITHUB_REPOSITORY?: string;
+};
 
 /**
- * `/claim` の答えの pr_creator。PR を作る App の値が 2 つそろっていれば app（係は PR を作らず、`/done` の pull_request で渡す）、
- * ほかは routine（係が PR を作る）
+ * `/claim` の答えの pr_creator。PR を作る App の値が 2 つそろい、PR を作る先のリポジトリ（GITHUB_REPOSITORY）が読めれば app
+ * （係は PR を作らず、`/done` の pull_request で渡す）、ほかは routine（係が PR を作る）。`/done` で作れない設定で app と答えない
  */
 export const prCreator = (env: PrAppEnv): "app" | "routine" =>
-  (env.GITHUB_PR_APP_ID?.trim() ?? "") !== "" && (env.GITHUB_PR_APP_PRIVATE_KEY ?? "") !== ""
+  (env.GITHUB_PR_APP_ID?.trim() ?? "") !== "" &&
+  (env.GITHUB_PR_APP_PRIVATE_KEY ?? "") !== "" &&
+  isRepositoryName(env.GITHUB_REPOSITORY)
     ? "app"
     : "routine";
 
