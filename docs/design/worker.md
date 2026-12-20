@@ -127,7 +127,7 @@ Worker が外に見せる口（道）と、指揮から外へ出る仕事（起�
 
 ## `POST /owner`（古い回のセッションが降りる。Issue #65）
 
-`.claude/hooks/owner-guard.mjs`（PreToolUse の Bash）が、外へ送るコマンド（`git push`・PR を作る・変える `gh pr`・書き込みの `gh api`）の前に呼びます。鍵は `/claim` と同じ（`X-Factory-Claim-Key`）。本文は `{ "session_id": "...", "env_session_id": "<任意>" }`（形は `/claim` の `session_id` と同じ。合わなければ 400）。`/claim` で名乗った ID で引き、読むだけで番は動かしません。答えは 200 の `{ "owner": "current" | "stale" | "unknown" }` です（判定は `src/dispatch/core/owner.ts`）。
+`.claude/hooks/owner-guard.mjs`（PreToolUse の Bash）が、外へ送るコマンド（`git push`・PR を作る・変える `gh pr`・書き込みの `gh api`・送りとマージの `gh stack`）の前に呼びます。鍵は `/claim` と同じ（`X-Factory-Claim-Key`）。本文は `{ "session_id": "...", "env_session_id": "<任意>" }`（形は `/claim` の `session_id` と同じ。合わなければ 400）。`/claim` で名乗った ID で引き、読むだけで番は動かしません。答えは 200 の `{ "owner": "current" | "stale" | "unknown" }` です（判定は `src/dispatch/core/owner.ts`）。
 
 - `current`: その ID がいちばん新しく取った回が、まだ終わっておらず（PR を作った後の `/done` の前を含む）、台帳のいちばん新しい回。
 - `stale`: その ID は回を取ったが、その回が終わった（出し直した・終わりを受けた・人が止めた）。
