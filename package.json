@@ -16,6 +16,7 @@
     "test:scripts": "node --experimental-strip-types --no-warnings --test \"test/scripts/*.test.ts\"",
     "test:rules": "ast-grep test --skip-snapshot-tests",
     "test:worker": "vitest run",
+    "test:coverage": "vitest run --coverage && node --experimental-strip-types --no-warnings --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-coverage-include=\"scripts/**\" --test-coverage-include=\".claude/hooks/**\" --test-reporter=dot --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/node.lcov \"test/core/*.test.ts\" \"test/hooks/*.test.ts\" \"test/scripts/*.test.ts\" && npm run test:rules",
     "debt": "node --experimental-strip-types --no-warnings scripts/debt-gate.ts"
   },
   "dependencies": {
@@ -26,6 +27,7 @@
     "@cloudflare/vitest-plugin": "1.11.3",
     "@swc/core": "1.16.22",
     "@types/node": "22.20.8",
+    "@vitest/coverage-istanbul": "5.1.2",
     "dependency-cruiser": "18.9.1",
     "fallow": "3.59.1",
     "knip": "6.55.0",

@@ -39,5 +39,13 @@ export default defineConfig({
   test: {
     include: ["test/worker/**/*.test.ts"],
     setupFiles: ["./test/worker/setup.ts"],
+    // npm run test:coverage（CI）が SonarQube Cloud に送るカバレッジ。Workers の実行環境では v8 が使えないので istanbul。
+    // coverage/ を消してから書くので、node:test の分（coverage/node.lcov）は後で足す
+    coverage: {
+      provider: "istanbul",
+      include: ["src/**"],
+      reporter: ["lcovonly"],
+      reportsDirectory: "coverage",
+    },
   },
 });
