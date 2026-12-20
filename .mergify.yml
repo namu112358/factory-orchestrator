@@ -33,12 +33,17 @@ merge_protections:
       - check-success=@github-actions/check
   # main の必須チェック（src/flow/core/rules.ts の GATE_CHECKS と CI の check）。人が手で押すマージも止めるため、GitHub の ruleset では
   # このチェック（Mergify Merge Protections）だけを必須にする。版の PR（release-please）は CI が動かないので check を求めない。
-  # 列の試しの PR は外す（Pullfrog と同じく、App のチェックが付かずに列が時間切れで外れないように。PR #622）
+  # 列の試しでは App のチェックを求めない（Pullfrog と同じく、App のチェックが付かずに列が時間切れで外れないように。PR #622）。
+  # 列は、元の PR に当たる規則の成功の条件を、列の試しの PR のチェックで確かめる。CodeQL は列の試しの PR で、言語ごとの解析がそろうまで
+  # neutral を付けるので、列から外れた（PR #645）。元の PR が列にいる間（queue-position が 0 から）は、この規則を当てない。
+  # 元の PR は列に入る前に、この規則と queue_conditions で App のチェックを通している。
+  # 頭のブランチの除外は、列の試しの PR 自身の Mergify Merge Protections（ruleset の必須チェック）に、この規則を当てないため
   - name: main に入れる PR は CI・SonarQube Cloud・Socket・CodeQL・Aikido を通す
     if:
       - base=main
       - -head~=^release-please--
       - -head~=^mergify/merge-queue/
+      - queue-position=-1
     success_conditions:
       - check-success=@github-actions/check
       - check-success=@sonarqubecloud/SonarCloud Code Analysis
