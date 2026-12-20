@@ -168,7 +168,13 @@ function checkGates(c: MergifyConfig): void {
     c.mainProtections.map((p) => ({ if: p.if.toSorted(), success: p.success.toSorted() })),
     [
       {
-        if: ["-head~=^mergify/merge-queue/", "-head~=^release-please--", "base=main"],
+        // 元の PR が列にいる間は当てない（列の試しの PR で、言語ごとに付く CodeQL の neutral で外れないように）
+        if: [
+          "-head~=^mergify/merge-queue/",
+          "-head~=^release-please--",
+          "base=main",
+          "queue-position=-1",
+        ],
         success: [`check-success=@${CI_APP_SLUG}/check`, ...gates].toSorted(),
       },
       { if: ["base=main", "head~=^release-please--"], success: releaseGates.toSorted() },
