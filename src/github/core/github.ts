@@ -22,6 +22,7 @@ import type { TurnEvent } from "../../flow/core/types.ts";
 import {
   DEFAULT_NAMING,
   isCiCheck,
+  isGateCheck,
   matchBranch,
   type Naming,
 } from "../../repository/core/naming.ts";
@@ -280,7 +281,8 @@ function checkEvent(
   const failed = FAILED_CONCLUSIONS.has(conclusion);
   const head = sha !== null && pull.pr !== null ? { pr: pull.pr, sha } : null;
   const passed = conclusion === "success" && head !== null;
-  const ci = isCiCheck(run?.name, loose.naming ?? DEFAULT_NAMING);
+  const ci =
+    isCiCheck(run?.name, loose.naming ?? DEFAULT_NAMING) || isGateCheck(run?.name, run?.app.slug);
   const approval = loose.anyApp ? run?.name === PULLFROG_CHECK_NAME : isPullfrogApproval(run);
   if (!ci && !approval) return null;
   if (HALTED_CONCLUSIONS.has(conclusion)) return { type: "check-halted", at: time };

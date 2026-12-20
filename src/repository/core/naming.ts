@@ -7,6 +7,7 @@ import * as v from "valibot";
 
 import {
   CI_CHECK_NAMES,
+  GATE_CHECKS,
   MERGE_QUEUE_CHECK,
   MERGE_QUEUE_FAILED_TITLES,
   ROUTINE_PR_AUTHOR,
@@ -213,6 +214,11 @@ export function claimBranch(
 
 export function isCiCheck(name: unknown, naming: Naming = DEFAULT_NAMING): boolean {
   return typeof name === "string" && naming.ciChecks.includes(name);
+}
+
+/** CI のほかに成功を求める App のチェック（rules.ts の GATE_CHECKS）。同じ名前でも、ほかの App が付けたものは数えない */
+export function isGateCheck(name: unknown, appSlug: unknown): boolean {
+  return GATE_CHECKS.some((g) => g.name === name && g.appSlug === appSlug);
 }
 
 export function isQueueCheck(name: unknown, naming: Naming = DEFAULT_NAMING): boolean {

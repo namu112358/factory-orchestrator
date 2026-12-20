@@ -50,6 +50,9 @@ queue_rules:
       - check-success=@github-actions/check
       - check-success=@github-actions/pr-title
       - check-success=@pullfrog/pullfrog-approval
+      # main の ruleset の必須チェック（src/flow/core/rules.ts の GATE_CHECKS）。列の試しの PR で流れるかを確かめていないので、ここにだけ置く
+      - check-success=@sonarqubecloud/SonarCloud Code Analysis
+      - "check-success=@socket-security/Socket Security: Pull Request Alerts"
       # 人が変更を求めたレビューがあれば入れない
       - "#changes-requested-reviews-by=0"
     merge_conditions:

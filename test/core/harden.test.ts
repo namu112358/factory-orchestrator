@@ -15,6 +15,7 @@ import {
 } from "../../src/dispatch/core/dispatch.ts";
 import {
   CI_CHECK_NAMES,
+  GATE_CHECKS,
   TITLE_CHECK_NAME,
   PULLFROG_APP_SLUG,
   PULLFROG_CHECK_NAME,
@@ -134,7 +135,8 @@ function checkGates(c: MergifyConfig): void {
       ...names.map((name) => `check-success=@${CI_APP_SLUG}/${name}`),
       `check-success=@${PULLFROG_APP_SLUG}/${PULLFROG_CHECK_NAME}`,
     ].toSorted();
-  const all = checksOf(CI_CHECK_NAMES);
+  const gates = GATE_CHECKS.map((g) => `check-success=@${g.appSlug}/${g.name}`);
+  const all = [...checksOf(CI_CHECK_NAMES), ...gates].toSorted();
   const onTrial = checksOf(CI_CHECK_NAMES.filter((name) => name !== TITLE_CHECK_NAME));
   const checked = {
     queue: [c.queue.queue, all],
