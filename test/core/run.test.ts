@@ -44,4 +44,37 @@ describe("問いのコメントの番号（comment_id）", () => {
   });
 });
 
-describe("終わりを受ける（finishRun）", () => {});
+describe("指揮に作らせる PR（pull_request）", () => {
+  const done = { issue: 7, run: 2, outcome: "pr-created" } as const;
+  const pull = { head: "claude/issue-7", title: "fix(director): 直す", body: "Closes #7" };
+
+  it("pr-created に付いていれば持つ（題の前後の空白は落とす）", () => {
+    assert.deepEqual(parseDoneInput({ ...done, pull_request: pull }), {
+      ...done,
+      pullRequest: pull,
+    });
+    assert.deepEqual(
+      parseDoneInput({ ...done, pull_request: { ...pull, title: "  題  ", body: "" } }),
+      { ...done, pullRequest: { ...pull, title: "題", body: "" } },
+    );
+  });
+
+  it("形が合わない・pr-created でないときは /done ごと受けない（捨てると、指揮が来ない PR を待つ）", () => {
+    const bad = [
+      { ...pull, title: " " },
+      { ...pull, title: "x".repeat(257) },
+      { ...pull, body: "x".repeat(65_537) },
+      { ...pull, head: "claude/issue-7 x" },
+      { ...pull, head: "../main" },
+      { ...pull, head: "claude/issue-7..x" },
+      { ...pull, head: "claude/.issue-7" },
+      { ...pull, extra: 1 },
+      { head: pull.head, title: pull.title },
+      "claude/issue-7",
+    ];
+    for (const b of bad) {
+      assert.equal(parseDoneInput({ ...done, pull_request: b }), null, JSON.stringify(b));
+    }
+    assert.equal(parseDoneInput({ ...done, outcome: "failed", pull_request: pull }), null);
+  });
+});

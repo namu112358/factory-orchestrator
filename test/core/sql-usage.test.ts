@@ -186,6 +186,7 @@ describe("動きの分け方（Issue #309）", () => {
     assert.equal(directorOpOf("beginFire"), "fire");
     assert.equal(directorOpOf("endLabel"), "label");
     assert.equal(directorOpOf("claim"), "routine");
+    assert.equal(directorOpOf("checkDone"), "routine");
     assert.equal(directorOpOf("queueStats"), "digest");
     assert.equal(directorOpOf("axiomCount"), "axiom");
     assert.equal(directorOpOf("axiomCounts"), "axiom");

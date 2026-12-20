@@ -1,0 +1,256 @@
+/**
+ * 係の PR を、指揮の App が作る（`/claim` の pr_creator・`/done` の pull_request）。鍵と値はすべて作り物。
+ */
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { Director } from "../../src/director/director.ts";
+import { handleClaim, handleDone } from "../../src/dispatch/routine.ts";
+import { testAppPem } from "./support/app-key.ts";
+import { clearRecords, Factory, rows } from "./support/factory.ts";
+import { FAKE_REPOSITORY } from "./support/fake-github.ts";
+import { GO, label } from "./support/plan-flow.ts";
+
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  await clearRecords();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const REPO = FAKE_REPOSITORY;
+
+type Fake = {
+  asked: string[];
+  /** POST /pulls に送られた本文 */
+  sent: unknown[];
+  /** access_tokens に送られた本文 */
+  minted: unknown[];
+  fetcher: typeof fetch;
+};
+
+/** App のトークンを作る口（インストールを引く・トークンを作る）。ほかは null */
+function tokenAnswer(path: string, body: unknown, minted: unknown[]): Response | null {
+  if (path === `/repos/${REPO}/installation`) return Response.json({ id: 42 });
+  if (path !== "/app/installations/42/access_tokens") return null;
+  minted.push(body);
+  const expires = new Date(Date.now() + 3_600_000).toISOString();
+  return Response.json({ token: "pr-token", expires_at: expires }, { status: 201 });
+}
+
+/** 偽の GitHub。pulls: POST /pulls の status（201 なら number 77 の PR を作る）・open: 同じブランチの開いた PR の番号 */
+function fakeGithub(opts: { pulls?: number; open?: number[] } = {}): Fake {
+  const asked: string[] = [];
+  const sent: unknown[] = [];
+  const minted: unknown[] = [];
+  const answer = (url: URL, init: RequestInit = {}): Response => {
+    const method = init.method ?? "GET";
+    asked.push(`${method} ${url.pathname}${url.search}`);
+    const body: unknown = init.body ? JSON.parse(String(init.body)) : undefined;
+    const token = tokenAnswer(url.pathname, body, minted);
+    if (token !== null) return token;
+    const authorized = new Headers(init.headers).get("authorization") === "Bearer pr-token";
+    if (!authorized || url.pathname !== `/repos/${REPO}/pulls`)
+      return new Response("{}", { status: 401 });
+    if (method === "GET") return Response.json((opts.open ?? []).map((number) => ({ number })));
+    sent.push(body);
+    const status = opts.pulls ?? 201;
+    return Response.json(status === 201 ? { number: 77 } : {}, { status });
+  };
+  const fetcher = ((input: RequestInfo | URL, init?: RequestInit) =>
+    Promise.resolve(answer(new URL(String(input)), init))) as typeof fetch;
+  return { asked, sent, minted, fetcher };
+}
+
+async function appEnv(f: Factory): Promise<Env> {
+  return {
+    ...f.workerEnv(),
+    GITHUB_PR_APP_ID: "12345",
+    GITHUB_PR_APP_PRIVATE_KEY: await testAppPem(),
+  } as Env;
+}
+
+/** 実装の回 1 を取って、合言葉を返す */
+async function claimed(f: Factory, issue: number): Promise<string> {
+  await label(f, issue, GO);
+  await f.settle();
+  const answer = await f.claim(issue, 1);
+  expect(answer.claimed).toBe(true);
+  await f.settle();
+  return answer.token ?? "";
+}
+
+const pull = (issue: number, head = `claude/issue-${issue}-feature`) => ({
+  head,
+  title: "feat(director): 足す",
+  body: `Closes #${issue}`,
+});
+
+function done(
+  workerEnv: Env,
+  fake: Fake,
+  body: Record<string, unknown>,
+  token: string,
+): Promise<Response> {
+  const request = new Request("https://worker.example/done", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+    body: JSON.stringify(body),
+  });
+  return handleDone(request, workerEnv, { fetch: fake.fetcher, now: () => Date.now() });
+}
+
+const doneResults = (issue: number) =>
+  rows<{ outcome: string; result: string }>(
+    "SELECT outcome, result FROM routine_dones WHERE issue = ? ORDER BY received_at, rowid",
+    issue,
+  );
+
+describe("/claim の pr_creator", () => {
+  it("PR を作る App の値がそろっていれば app、無ければ routine", async () => {
+    const f = await Factory.create("live");
+    await label(f, 4701, GO);
+    await label(f, 4702, GO);
+    await f.settle();
+    const ask = async (issue: number, workerEnv: Env) => {
+      const request = new Request("https://worker.example/claim", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${env.ROUTINE_CLAIM_KEY}`,
+        },
+        body: JSON.stringify({ issue, run: 1 }),
+      });
+      return (await handleClaim(request, workerEnv)).json<{ pr_creator: string }>();
+    };
+    expect((await ask(4701, await appEnv(f))).pr_creator).toBe("app");
+    expect((await ask(4702, f.workerEnv())).pr_creator).toBe("routine");
+  });
+});
+
+describe("checkDone（終わりを受けられるかだけを答える）", () => {
+  it("合言葉と回と終わり方を確かめるが、終わりも記録も書かない", async () => {
+    const f = await Factory.create("live");
+    const token = await claimed(f, 4720);
+    const base = { issue: 4720, run: 1, token };
+    const check = (input: Parameters<Director["checkDone"]>[0]) =>
+      runInDurableObject(f.stub, (instance: Director) => instance.checkDone(input));
+    expect(await check({ ...base, outcome: "pr-created" })).toEqual({
+      ok: true,
+      outcome: "pr-created",
+    });
+    expect(await check({ ...base, outcome: "refined" })).toEqual({
+      ok: false,
+      reason: "mismatch",
+    });
+    expect(await check({ ...base, token: "wrong", outcome: "pr-created" })).toEqual({
+      ok: false,
+      reason: "unauthorized",
+    });
+    await f.settle();
+    expect(await doneResults(4720)).toEqual([]);
+    expect(await f.planOf(4720)).toMatchObject({ phase: "implementing", run: 1 });
+  });
+});
+
+describe("/done の pull_request", () => {
+  it("合言葉と回を確かめてから、Pull requests の書き込みだけのトークンで draft の PR を作り、終わりを受ける", async () => {
+    const f = await Factory.create("live");
+    const token = await claimed(f, 4711);
+    const fake = fakeGithub();
+    const body = { issue: 4711, run: 1, outcome: "pr-created", pull_request: pull(4711) };
+    const response = await done(await appEnv(f), fake, body, token);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      done: true,
+      issue: 4711,
+      run: 1,
+      outcome: "pr-created",
+      pull_request: 77,
+    });
+    expect(fake.minted).toEqual([
+      { repositories: [REPO.split("/")[1]], permissions: { pull_requests: "write" } },
+    ]);
+    expect(fake.sent).toEqual([
+      {
+        title: "feat(director): 足す",
+        head: "claude/issue-4711-feature",
+        base: "main",
+        body: "Closes #4711",
+        draft: true,
+      },
+    ]);
+    await f.settle();
+    expect(await f.planOf(4711)).toMatchObject({ phase: "review-wait", turn: "outside" });
+  });
+
+  it("呼び直し: 同じブランチの PR がもう開いていれば（422）、その PR を作ったものとして同じ答えを返す", async () => {
+    const f = await Factory.create("live");
+    const token = await claimed(f, 4712);
+    const body = { issue: 4712, run: 1, outcome: "pr-created", pull_request: pull(4712) };
+    expect((await done(await appEnv(f), fakeGithub(), body, token)).status).toBe(200);
+    const again = fakeGithub({ pulls: 422, open: [77] });
+    const second = await done(await appEnv(f), again, body, token);
+    expect(second.status).toBe(200);
+    expect(await second.json()).toMatchObject({ outcome: "pr-created", pull_request: 77 });
+    expect(again.asked.at(-1)).toBe(
+      `GET /repos/${REPO}/pulls?head=${REPO.split("/")[0]}%3Aclaude%2Fissue-4712-feature&base=main&state=open`,
+    );
+    await f.settle();
+    expect(await doneResults(4712)).toEqual([
+      { outcome: "pr-created", result: "accepted" },
+      { outcome: "pr-created", result: "duplicate" },
+    ]);
+  });
+
+  it("合言葉が違う・ほかの Issue のブランチなら、GitHub を呼ばずに断る（終わりも受けない）", async () => {
+    const f = await Factory.create("live");
+    const token = await claimed(f, 4713);
+    const fake = fakeGithub();
+    const workerEnv = await appEnv(f);
+    const wrong = await done(
+      workerEnv,
+      fake,
+      { issue: 4713, run: 1, outcome: "pr-created", pull_request: pull(4713) },
+      "wrong-token",
+    );
+    expect(wrong.status).toBe(401);
+    const other = await done(
+      workerEnv,
+      fake,
+      { issue: 4713, run: 1, outcome: "pr-created", pull_request: pull(4713, "claude/issue-4714") },
+      token,
+    );
+    expect(other.status).toBe(400);
+    expect(fake.asked).toEqual([]);
+    await f.settle();
+    expect(await f.planOf(4713)).toMatchObject({ phase: "implementing", run: 1 });
+  });
+
+  it("PR を作れなければ 502 で、終わりを受けない（Routine は呼び直すか failed で終える）", async () => {
+    const f = await Factory.create("live");
+    const token = await claimed(f, 4715);
+    const workerEnv = await appEnv(f);
+    const body = { issue: 4715, run: 1, outcome: "pr-created", pull_request: pull(4715) };
+    const failed = await done(workerEnv, fakeGithub({ pulls: 500 }), body, token);
+    expect(failed.status).toBe(502);
+    expect(await failed.json()).toMatchObject({ reason: "pr-create-failed" });
+    const none = await done(workerEnv, fakeGithub({ pulls: 422, open: [] }), body, token);
+    expect(none.status, "422 なのに開いた PR が無い").toBe(502);
+    const noApp = await done(f.workerEnv(), fakeGithub(), body, token);
+    expect(noApp.status, "PR を作る App が置かれていない").toBe(502);
+    await f.settle();
+    expect(await doneResults(4715)).toEqual([]);
+
+    const gaveUp = await done(
+      workerEnv,
+      fakeGithub(),
+      { issue: 4715, run: 1, outcome: "failed" },
+      token,
+    );
+    expect(gaveUp.status).toBe(200);
+  });
+});

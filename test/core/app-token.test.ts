@@ -7,6 +7,7 @@ import { describe, it } from "node:test";
 
 import {
   accessTokenOf,
+  accessTokenRequest,
   installationIdOf,
   jwtOf,
   jwtSigningInput,
@@ -89,5 +90,14 @@ describe("答えの読み方", () => {
     });
     assert.equal(accessTokenOf({ token: "", expires_at: "2026-01-01T01:00:00Z" }), null);
     assert.equal(accessTokenOf({ token: "t", expires_at: "いつか" }), null);
+  });
+});
+
+describe("絞ったトークンの頼み方", () => {
+  it("1 つのリポジトリ（owner を除いた名前）と、渡した権限だけを頼む", () => {
+    assert.deepEqual(accessTokenRequest("example-owner/example-app", { pull_requests: "write" }), {
+      repositories: ["example-app"],
+      permissions: { pull_requests: "write" },
+    });
   });
 });
