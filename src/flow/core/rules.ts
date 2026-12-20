@@ -102,8 +102,8 @@ export const PULLFROG_CHECK_NAME = "pullfrog-approval";
 export const PULLFROG_APP_SLUG = "pullfrog";
 
 /**
- * CI のほかに、成功を求める App のチェック（main の ruleset の必須チェックと同じもの）。付けた App まで縛り、失敗したら CI と同じく
- * AI の番に戻す。列の試しの PR で流れるかを確かめていないので、`.mergify.yml` では元の PR で確かめる列に入れる条件にだけ置く
+ * CI のほかに、成功を求める App のチェック（`.mergify.yml` の main の必須チェックの規則と同じもの）。付けた App まで縛り、
+ * 失敗したら CI と同じく AI の番に戻す。列の試しの PR で流れるかを確かめていないので、列の試しでも確かめる条件には置かない
  * （test/core/fix.test.ts が確かめる）。Socket の Project Report は知らせだけなので数えない
  */
 export const GATE_CHECKS: readonly { name: string; appSlug: string }[] = [

@@ -103,7 +103,11 @@ function checkGates(c: MergifyConfig): void {
     ["merge_protections", "merge_protections_settings", "queue_rules"],
     "一番上の鍵",
   );
-  assert.equal(c.protectionCount, 1, "merge_protections の規則は 1 つ");
+  assert.equal(
+    c.protectionCount,
+    3,
+    "merge_protections の規則は、係の PR と main の必須チェック（版の PR とそれ以外）",
+  );
   assert.equal(c.queueCount, 1, "列は 1 つ");
   assert.equal(c.queue.mergeMethod, "squash");
   // 作った人と、このリポジトリのブランチ（fork を除く）は、どの区画にも 1 つずつ
@@ -147,6 +151,19 @@ function checkGates(c: MergifyConfig): void {
     const found = conditions.filter((x) => x.startsWith("check-")).toSorted();
     assert.deepEqual(found, checks, `${name}: チェック`);
   }
+  // main の必須チェック（人が手で押すマージも止める）: 版の PR と列の試しの PR のほかは CI の check と App のチェック、版の PR は App のチェックだけ
+  const gates = GATE_CHECKS.map((g) => `check-success=@${g.appSlug}/${g.name}`);
+  assert.deepEqual(
+    c.mainProtections.map((p) => ({ if: p.if.toSorted(), success: p.success.toSorted() })),
+    [
+      {
+        if: ["-head~=^mergify/merge-queue/", "-head~=^release-please--", "base=main"],
+        success: [`check-success=@${CI_APP_SLUG}/check`, ...gates].toSorted(),
+      },
+      { if: ["base=main", "head~=^release-please--"], success: gates.toSorted() },
+    ],
+    "main の必須チェック",
+  );
 }
 
 describe("A. Mergify の門を縛る（.mergify.yml）", () => {
