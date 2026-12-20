@@ -5,3 +5,4 @@ worker-configuration.d.ts
 .env*
 .vitest/
 wrangler.*.local.jsonc
+coverage/
