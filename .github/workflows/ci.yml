@@ -84,5 +84,13 @@ jobs:
         with:
           name: coverage
           path: coverage
+      # main の新しいコードを「前の版から」数えるための版（SonarQube Cloud のプロジェクトの New Code が Previous version のときに効く）。
+      # 版を送らないと版が変わらず、最初の解析からの全部が新しいコードのまま増え続ける。版の PR が main に入った後の最初の解析で数え直す。
+      # PR の解析は版を使わず、PR の差を新しいコードにする
+      - if: env.SONAR_TOKEN != ''
+        id: version
+        run: echo "version=$(jq -r .version package.json)" >> "$GITHUB_OUTPUT"
       - if: env.SONAR_TOKEN != ''
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        with:
+          args: -Dsonar.projectVersion=${{ steps.version.outputs.version }}
