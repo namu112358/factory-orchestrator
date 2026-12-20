@@ -204,20 +204,39 @@ function isOutwardCommand(raw, depth) {
   const words = unwrap(raw);
   if (words.length === 0) return false;
   const name = words[0].replace(/^.*\//, "");
-  if (name === "git") {
-    const i = firstArg(words, 1, GIT_VALUE_OPTIONS);
-    return i >= 0 && words[i] === "push";
-  }
-  if (name === "gh") return isGhWrite(words);
+  const byName = OUTWARD_BY_NAME.get(name);
+  return byName ? byName(words) : isShellOutward(name, words, depth);
+}
+
+/** @type {Map<string, (words: string[]) => boolean>} */
+const OUTWARD_BY_NAME = new Map([
+  ["git", isGitPush],
+  ["gh", isGhWrite],
   // gh の拡張は、本体（gh-stack）を名指しでも動く
-  if (name === "gh-stack") return isGhStackWrite(words, 1);
+  ["gh-stack", (words) => isGhStackWrite(words, 1)],
+]);
+
+const SHELLS = new Set(["bash", "sh", "zsh", "dash"]);
+
+/** @param {string[]} words */
+function isGitPush(words) {
+  const i = firstArg(words, 1, GIT_VALUE_OPTIONS);
+  return i >= 0 && words[i] === "push";
+}
+
+/**
+ * bash -c・sh -c・eval の中で動くコマンド
+ * @param {string} name
+ * @param {string[]} words
+ * @param {number} depth
+ */
+function isShellOutward(name, words, depth) {
   if (depth >= MAX_DEPTH) return false;
-  if (["bash", "sh", "zsh", "dash"].includes(name)) {
+  if (SHELLS.has(name)) {
     const c = words.indexOf("-c");
     return c > 0 && c + 1 < words.length && isOutward(words[c + 1], depth + 1);
   }
-  if (name === "eval") return isOutward(words.slice(1).join(" "), depth + 1);
-  return false;
+  return name === "eval" && isOutward(words.slice(1).join(" "), depth + 1);
 }
 
 /**
