@@ -18,13 +18,10 @@ import {
   reviewersToAsk,
 } from "./core/observe.ts";
 import { pageRows } from "./core/schema.ts";
+import { readToken, type ReadTokenEnv } from "./read-token.ts";
 
 /** 読むのに使う設定（どれも任意。生成した Env の型には無い） */
-export type ReadEnv = {
-  GITHUB_READ_TOKEN?: string;
-  GITHUB_REPOSITORY?: string;
-  GITHUB_API_URL?: string;
-};
+export type ReadEnv = ReadTokenEnv;
 
 export const READ_TIMEOUT_MS = 10_000;
 
@@ -137,7 +134,7 @@ export async function readObserved(
     isWriter?: (login: string) => Promise<WriterAnswer>;
   } = {},
 ): Promise<ObservedRead> {
-  const token = env.GITHUB_READ_TOKEN;
+  const token = await readToken(env, fetcher);
   const repository = env.GITHUB_REPOSITORY ?? "";
   if (!token || !REPOSITORY.test(repository)) {
     return {

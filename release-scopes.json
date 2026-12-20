@@ -111,6 +111,8 @@
         ".github/tools/**",
         ".dependency-cruiser.cjs",
         ".sonarcloud.properties",
+        "sgconfig.yml",
+        "ast-grep/**",
         "release-please-config.json",
         "release-scopes.json",
         ".mergify.yml",

@@ -59,6 +59,14 @@ export const ENV_NAMES: readonly EnvName[] = [
     need: "optional",
     use: "指揮の見直し・毎時の突き合わせで GitHub を読むトークン",
   },
+  // 2 つで 1 組。あれば GITHUB_READ_TOKEN より先に使う（非公開のリポジトリのチェックの結果は、App でしか読めない）
+  { name: "GITHUB_APP_ID", kind: "var", need: "optional", use: "GitHub を読む GitHub App の ID" },
+  {
+    name: "GITHUB_APP_PRIVATE_KEY",
+    kind: "secret",
+    need: "optional",
+    use: "GitHub を読む GitHub App の秘密鍵（PEM）",
+  },
   { name: "OTLP_KEY", kind: "secret", need: "optional", use: "OpenTelemetry の受け口の鍵" },
   // 5 つそろったときだけ Axiom へ流す（docs/runbooks/axiom.md）。秘密はトークンだけ
   { name: "AXIOM_DOMAIN", kind: "var", need: "optional", use: "Axiom の取り込み先のドメイン" },

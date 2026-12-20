@@ -1,6 +1,7 @@
 import { LABELS, labelFlags } from "../flow/core/labels.ts";
 import { autoRefinable } from "../flow/core/triage.ts";
 import { mainCiIssues } from "../github/core/main-ci-request.ts";
+import { readToken } from "../github/read-token.ts";
 import { GithubApiError, GithubReader, type RunStatus } from "../github/reader.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import { issueMetas, type IssueMeta } from "../slack/core/slack.ts";
@@ -25,6 +26,8 @@ const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 export type ReconcileEnv = Omit<Env, "GITHUB_REPOSITORY"> & {
   GITHUB_REPOSITORY?: string;
   GITHUB_READ_TOKEN?: string;
+  GITHUB_APP_ID?: string;
+  GITHUB_APP_PRIVATE_KEY?: string;
 };
 
 /** autoRefine: PLAN_AUTO_REFINE が "true"（自動のリファインメントで拾う Issue も積む） */
@@ -119,10 +122,11 @@ async function readOpenIssues(
   return issues;
 }
 
-export function githubConfig(
+export async function githubConfig(
   env: ReconcileEnv,
-): { token: string; repository: string } | { skipped: string } {
-  const token = env.GITHUB_READ_TOKEN;
+  fetcher: typeof fetch,
+): Promise<{ token: string; repository: string } | { skipped: string }> {
+  const token = await readToken(env, fetcher);
   const repository = env.GITHUB_REPOSITORY;
   if (!token) return { skipped: "GITHUB_READ_TOKEN がありません" };
   if (!repository || !REPOSITORY.test(repository)) {
@@ -152,7 +156,7 @@ export async function readSweep(
   fetcher: typeof fetch,
   now: number,
 ): Promise<SweepRead> {
-  const config = githubConfig(env);
+  const config = await githubConfig(env, fetcher);
   if ("skipped" in config) {
     const net = await sweepWithNet(env, [], now);
     return {
