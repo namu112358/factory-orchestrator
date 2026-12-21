@@ -117,6 +117,8 @@ class FakeSlack {
   /** 次の Slack の答え（空になったら ok: true） */
   answers: (() => Response)[] = [];
   issues = new Map<number, unknown>();
+  /** あれば、Issue の読みにこの答えを返す（投げれば届かない） */
+  issueAnswer: (() => Response) | null = null;
   /** 問いのコメントを読む口（`issueComments`・`failNext`） */
   github = new FakeGithub();
 
@@ -144,6 +146,7 @@ class FakeSlack {
       const m = /\/repos\/test-owner\/test-repo\/issues\/(\d+)$/u.exec(url);
       if (m) {
         this.githubReads++;
+        if (this.issueAnswer) return this.issueAnswer();
         const issue = this.issues.get(Number(m[1]));
         return issue ? Response.json(issue) : new Response("{}", { status: 404 });
       }
@@ -501,6 +504,47 @@ describe("人の番に入ったときの DM", () => {
     expect(await rows("id = ?", "n-113:U0AAAAAAA")).toEqual([
       expect.objectContaining({ result: "retry", http_status: 503 }),
     ]);
+  });
+});
+
+describe("DM の宛先を読む GitHub の Issue", () => {
+  it("Issue を読めないとき、上限・5xx・届かないは受け直し、ほか（404 など）は送らずに github で残す", async () => {
+    const cases: [string, () => Response, boolean][] = [
+      [
+        "上限",
+        () => new Response("", { status: 403, headers: { "x-ratelimit-remaining": "0" } }),
+        true,
+      ],
+      ["5xx", () => new Response("", { status: 502 }), true],
+      [
+        "届かない",
+        () => {
+          throw new TypeError("fetch failed");
+        },
+        true,
+      ],
+      ["無い", () => new Response("{}", { status: 404 }), false],
+      ["権限が無い", () => new Response("{}", { status: 403 }), false],
+    ];
+    for (const [i, [name, answer, retry]] of cases.entries()) {
+      const fake = new FakeSlack();
+      fake.issueAnswer = answer;
+      const id = `n-14${i}`;
+      const notice: DmNotice = { kind: "dm", id, issue: 140 + i, reason: "help", pr: 9 };
+      const result = await deliver(fake, [notice], slackEnv());
+      expect(fake.posts, name).toEqual([]);
+      if (retry) {
+        expect(result.retryMessages, name).toEqual([
+          expect.objectContaining({ delaySeconds: expect.any(Number) }),
+        ]);
+        expect(await rows("id = ?", id), name).toEqual([]);
+      } else {
+        expect(result.explicitAcks, name).toHaveLength(1);
+        expect(await rows("id = ?", id), name).toEqual([
+          expect.objectContaining({ result: "skipped", detail: "github" }),
+        ]);
+      }
+    }
   });
 });
 
