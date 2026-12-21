@@ -8,7 +8,7 @@ import { type QueueStats, queueStats } from "../slack/core/slack.ts";
 import { initialState } from "./core/gate.ts";
 import { awaitingFire, lastRun, ownerOfRun, waiting } from "./core/plan-ledger.ts";
 import { gateWork } from "./core/plan.ts";
-import { gateRows, issueRow, type IssueRow, loadLedger } from "./plan-store.ts";
+import { gateRows, issueRow, type IssueRow, loadLedger, parseList } from "./plan-store.ts";
 
 /** 読むだけの口（src/director/plan.ts の PlanEngine が呼ぶ）。指揮の数える包みを受ける */
 type PlanSql = Pick<SqlStorage, "exec">;
@@ -38,6 +38,8 @@ export type PlanView = {
   slot: SlotKind | null;
   nextAt: number | null;
   reviewedAt: number | null;
+  /** 触るファイルが重なって、着手を止めている Issue（core/overlap.ts。止めていなければ null） */
+  overlapWith: number[] | null;
   /** 前提の Issue が開いていて着手を止めたときの、開いている前提の数（止めていなければ 0） */
   blockedBy: number;
 };
@@ -73,12 +75,13 @@ export function gateInputs(
   others: IssueState[];
   owners: Map<number, string | null>;
 } {
+  // 起動を待たせている・重なりで止めている待ちの Issue は、枠を取る候補に数えない（ほかの待ちをふさがない）
   const rows = gateRows(sql, issue).filter(
     (r) =>
       r.turn !== "waiting" ||
       r.job === null ||
       now === null ||
-      host.fireHold(r.issue, r.job, now) === null,
+      (r.overlap_with === null && host.fireHold(r.issue, r.job, now) === null),
   );
   const others = rows.map((r): IssueState => ({
     ...initialState(r.issue),
@@ -104,7 +107,12 @@ export function gateInputs(
  */
 export function queueStatsOf(sql: PlanSql, host: GateHost, limits: Limits): QueueStats {
   const { others, owners } = gateInputs(sql, host, 0, null);
-  return queueStats(others, owners, limits);
+  const stats = queueStats(others, owners, limits);
+  const overlapped = gateRows(sql, 0)
+    .filter((r) => r.turn === "waiting" && r.overlap_with !== null)
+    .map((r) => r.issue)
+    .toSorted((a, b) => a - b);
+  return overlapped.length > 0 ? { ...stats, overlapped } : stats;
 }
 
 export function awaitingFireOf(sql: PlanSql, r: FireRequest): boolean {
@@ -224,6 +232,7 @@ export function viewsOf(sql: PlanSql): PlanView[] {
           : null,
       nextAt: r.next_at,
       reviewedAt: r.reviewed_at,
+      overlapWith: r.turn === "waiting" ? parseList<number>(r.overlap_with) : null,
       blockedBy: r.blocked_by ?? 0,
     };
   });

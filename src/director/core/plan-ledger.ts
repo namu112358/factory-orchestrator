@@ -337,13 +337,15 @@ export type PlanVars = {
   PLAN_WRITE_STATUS?: string;
   PLAN_CONFLICT_RECHECK_MS?: string;
   PLAN_AUTO_REFINE?: string;
+  PLAN_OVERLAP_GATE?: string;
 };
 
 /**
  * coalesceMs: 合図から見直すまで待つ長さ（同じ Issue の合図を 1 回の見直しにまとめる）。readsPerHour: 1 時間に GitHub を読む
  * 回数の上限（超えたら、急がない見直しを次の時間帯に回す。急ぐ見直しは、この 2 倍で止める）。conflictRecheckMs: 衝突を
  * 読んだら GitHub が計算中だったとき、もう一度見直すまでの間。autoRefine: 優先度のラベルで自動のリファインメントを拾うか
- * （flow/core/triage.ts。リポジトリごとに明示して入れる。既定は切）
+ * （flow/core/triage.ts。リポジトリごとに明示して入れる。既定は切）。overlapGate: 触るファイルが重なる仕事が動いている間、
+ * 実装に着手しないか（core/overlap.ts。既定は入）
  */
 export type PlanSettings = {
   coalesceMs: number;
@@ -351,6 +353,7 @@ export type PlanSettings = {
   writeStatus: boolean;
   conflictRecheckMs: number;
   autoRefine: boolean;
+  overlapGate: boolean;
 };
 
 export const DEFAULT_COALESCE_MS = 3_000;
@@ -377,6 +380,7 @@ export function planSettings(vars: PlanVars): PlanSettings {
       nonNegative(vars.PLAN_CONFLICT_RECHECK_MS, DEFAULT_CONFLICT_RECHECK_MS),
     ),
     autoRefine: vars.PLAN_AUTO_REFINE === "true",
+    overlapGate: vars.PLAN_OVERLAP_GATE !== "false",
   };
 }
 
