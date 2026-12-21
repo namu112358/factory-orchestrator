@@ -1,8 +1,11 @@
 import type { SqlExec } from "../d1/sql-meter.ts";
+import { START_DEADLINE_MS } from "../flow/core/rules.ts";
 import type { DoneOutcome, Job } from "../flow/core/types.ts";
 import type { RunDone } from "../github/core/pulls.ts";
 import type { PullLedger } from "../github/pull-ledger.ts";
 import type { AccountRestStore } from "./account-rest-store.ts";
+import { launchVerdict, type ClaimAuth, type LaunchVerdict } from "./core/launch-token.ts";
+import type { OwnerAnswer } from "./core/owner.ts";
 import type { PreReview } from "./core/prereview.ts";
 import { outcomeFits, type ClaimInput, type DoneInput } from "./core/run.ts";
 
@@ -11,10 +14,14 @@ import { outcomeFits, type ClaimInput, type DoneInput } from "./core/run.ts";
  */
 export type ClaimResult =
   | { claimed: false }
+  /** 起動の札が通らなかった（記録も番も書かない） */
+  | { claimed: false; denied: Exclude<LaunchVerdict, "ok"> }
   | {
       claimed: true;
       job: Job;
       token: string;
+      /** どちらで通したか（起動の札で名乗ったのに無ければ、札を見ない前の版の指揮が答えた） */
+      auth?: ClaimAuth;
       /** 回の持ち主のログイン名（分からなければ null） */
       owner?: string | null;
       /** その Issue の開いている PR のブランチ（いちばん新しい PR。無ければ null） */
@@ -88,6 +95,8 @@ export type ClaimStoreHost = {
   runOwner(issue: number): string | null;
   accountRest(): AccountRestStore;
   pulls(): PullLedger;
+  /** 取った回が、まだ今の回か（`/owner`） */
+  claimOwner(claim: { issue: number; run: number; outcome: string | null }): OwnerAnswer;
 };
 
 export function initClaimsTable(sql: SqlExec): void {
@@ -108,8 +117,25 @@ export function initClaimsTable(sql: SqlExec): void {
         token_hash TEXT NOT NULL,
         PRIMARY KEY (issue, run, token_hash)
       );
+      -- 起動の札（回ごとに、最後に /fire を呼んだときの 1 つだけ）。used_by・used_at: 札で名乗ったセッションと時刻
+      CREATE TABLE IF NOT EXISTS launch_tokens (
+        issue INTEGER NOT NULL,
+        run INTEGER NOT NULL,
+        token_hash TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        used_by TEXT,
+        used_at INTEGER,
+        PRIMARY KEY (issue, run)
+      );
     `);
 }
+
+export type ClaimAuthSummary = Record<ClaimAuth, { count: number; lastAt: number | null }>;
+
+type Secret = { token: string; hash: string };
+
+/** given: 渡された札の SHA-256 */
+export type OwnerByToken = { issue: number; run: number; given: ArrayBuffer };
 
 /**
  * 同じセッションの呼び直しで足せる合言葉の数。呼び直し続けるセッションでも、合言葉の行が際限なく増えないように
@@ -130,21 +156,55 @@ export function addClaimCommentColumn(
   addColumn("claims", "comment_id", "INTEGER");
 }
 
+// claims.auth: 回を取った `/claim` を、共有の合言葉（key）と起動の札（token）のどちらで通したか（前からの行は NULL）
+export function addClaimAuthColumn(
+  addColumn: (table: string, column: string, type: string) => void,
+): void {
+  addColumn("claims", "auth", "TEXT");
+}
+
 const encoder = new TextEncoder();
 
 /** 推し量れない合言葉（32 バイトの乱数を base64url にしたもの） */
-export function newToken(): string {
+function newToken(): string {
   return crypto
     .getRandomValues(new Uint8Array(32))
     .toBase64({ alphabet: "base64url", omitPadding: true });
+}
+
+/** 合言葉・札と、指揮が持つ SHA-256（16 進） */
+export async function newSecret(): Promise<{ token: string; hash: string }> {
+  const token = newToken();
+  return { token, hash: toHex(await sha256(token)) };
 }
 
 export function sha256(text: string): Promise<ArrayBuffer> {
   return crypto.subtle.digest("SHA-256", encoder.encode(text));
 }
 
-export function toHex(buffer: ArrayBuffer): string {
+function toHex(buffer: ArrayBuffer): string {
   return new Uint8Array(buffer).toHex();
+}
+
+/**
+ * 起動の札を置く（`/fire` を呼ぶ直前）。同じ回の前の札は効かなくする（起動し直し）。前の回の札は要らないので消す
+ */
+export function issueLaunch(
+  sql: SqlExec,
+  { issue, run }: { issue: number; run: number },
+  tokenHash: string,
+  now: number,
+): void {
+  sql.exec("DELETE FROM launch_tokens WHERE issue = ? AND run < ?", issue, run);
+  sql.exec(
+    `INSERT INTO launch_tokens (issue, run, token_hash, expires_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT (issue, run) DO UPDATE SET
+       token_hash = excluded.token_hash, expires_at = excluded.expires_at, used_by = NULL, used_at = NULL`,
+    issue,
+    run,
+    tokenHash,
+    now + START_DEADLINE_MS,
+  );
 }
 
 /**
@@ -162,9 +222,51 @@ export class ClaimStore {
     return this.host.sql;
   }
 
-  /** 回を取れるかを決め、取れたら記録する。取れなかった呼び出しも記録を積む */
-  claim(input: ClaimInput, token: string, tokenHash: string, now: number): ClaimResult {
-    const r = this.claimSync(input, token, tokenHash, now);
+  /** 起動の札を確かめ、通ったら使った印を付ける（取り直しでは、最初に使ったセッションと時刻のまま） */
+  private useLaunch(input: ClaimInput, given: ArrayBuffer, now: number): LaunchVerdict {
+    const row = this.sql
+      .exec<{
+        token_hash: string;
+        expires_at: number;
+        used_by: string | null;
+        used_at: number | null;
+      }>(
+        "SELECT token_hash, expires_at, used_by, used_at FROM launch_tokens WHERE issue = ? AND run = ?",
+        input.issue,
+        input.run,
+      )
+      .toArray()[0];
+    const fits =
+      row !== undefined && crypto.subtle.timingSafeEqual(Uint8Array.fromHex(row.token_hash), given);
+    const verdict = launchVerdict(
+      row ? { expiresAt: row.expires_at, usedBy: row.used_by, usedAt: row.used_at } : null,
+      fits,
+      input.sessionId,
+      now,
+    );
+    if (verdict === "ok" && row?.used_at === null) {
+      this.sql.exec(
+        "UPDATE launch_tokens SET used_by = ?, used_at = ? WHERE issue = ? AND run = ?",
+        input.sessionId ?? null,
+        now,
+        input.issue,
+        input.run,
+      );
+    }
+    return verdict;
+  }
+
+  /**
+   * 回を取れるかを決め、取れたら記録する。取れなかった呼び出しも記録を積む。
+   * 起動の札が通らなければ、何も書かずに断る
+   */
+  claim(input: ClaimInput & { launch?: ArrayBuffer }, issued: Secret, now: number): ClaimResult {
+    if (input.launch !== undefined) {
+      const verdict = this.useLaunch(input, input.launch, now);
+      if (verdict !== "ok") return { claimed: false, denied: verdict };
+    }
+    const auth = input.launch === undefined ? "key" : "token";
+    const r = this.claimSync(input, issued, now, auth);
     this.host.enqueue({
       kind: "claim",
       id: crypto.randomUUID(),
@@ -175,23 +277,25 @@ export class ClaimStore {
       sessionId: input.sessionId ?? null,
       at: now,
     });
-    return r;
+    return r.claimed ? { ...r, auth } : r;
   }
 
-  private claimSync(input: ClaimInput, token: string, tokenHash: string, now: number): ClaimResult {
+  private claimSync(input: ClaimInput, issued: Secret, now: number, auth: ClaimAuth): ClaimResult {
+    const { token, hash: tokenHash } = issued;
     const held = this.loadClaim(input.issue, input.run);
     if (held) return this.reclaim(held, input, token, tokenHash);
     // いちばん新しい回で、まだ終わらず取られていなければ取れる
     const job = this.host.claim(input.issue, input.run, now);
     if (job === null) return { claimed: false };
     this.sql.exec(
-      `INSERT INTO claims (issue, run, job, token_hash, claimed_at, session_id) VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO claims (issue, run, job, token_hash, claimed_at, session_id, auth) VALUES (?, ?, ?, ?, ?, ?, ?)`,
       input.issue,
       input.run,
       job,
       tokenHash,
       now,
       input.sessionId ?? null,
+      auth,
     );
     // 取る知らせが来た（そのアカウントの休みを解く・続いた期限切れを数え直す）
     this.host.accountRest().runResolved(input.issue, input.run, "claimed", now);
@@ -284,6 +388,27 @@ export class ClaimStore {
     );
   }
 
+  /**
+   * 取った回を、どちらで通したか（`GET /state` の claimAuth）。共有の合言葉を受けなくする前に、もう使われていないことを確かめる
+   */
+  authSummary(): ClaimAuthSummary {
+    const summary: ClaimAuthSummary = {
+      key: { count: 0, lastAt: null },
+      token: { count: 0, lastAt: null },
+    };
+    const rows = this.sql
+      .exec<{ auth: string; n: number; last_at: number }>(
+        "SELECT auth, COUNT(*) AS n, MAX(claimed_at) AS last_at FROM claims WHERE auth IS NOT NULL GROUP BY auth",
+      )
+      .toArray();
+    for (const row of rows) {
+      if (row.auth === "key" || row.auth === "token") {
+        summary[row.auth] = { count: row.n, lastAt: row.last_at };
+      }
+    }
+    return summary;
+  }
+
   /** Issue のいちばん新しい、終わりを受けた回（版を積んだ回を決めるのに使う。core の revisionRun） */
   lastDone(issue: number): RunDone | null {
     const row = this.sql
@@ -321,7 +446,18 @@ export class ClaimStore {
     return row ? { commentId: row.comment_id, doneAt: row.done_at } : null;
   }
 
-  private tokenFits(row: ClaimRow, input: DoneInput, given: ArrayBuffer): boolean {
+  /** `/owner` を回ごとの札（`/claim` が返した token）で聞く。札がその回のものでなければ null */
+  ownerByToken({ issue, run, given }: OwnerByToken): OwnerAnswer | null {
+    const row = this.loadClaim(issue, run);
+    if (!row || !this.tokenFits(row, { issue, run }, given)) return null;
+    return this.host.claimOwner({ issue, run, outcome: row.outcome });
+  }
+
+  private tokenFits(
+    row: ClaimRow,
+    input: { issue: number; run: number },
+    given: ArrayBuffer,
+  ): boolean {
     const hashes = [row.token_hash, ...this.extraHashes(input.issue, input.run)];
     return hashes.some((h) => crypto.subtle.timingSafeEqual(Uint8Array.fromHex(h), given));
   }

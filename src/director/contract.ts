@@ -10,14 +10,14 @@ export const DIRECTOR_NAME = "main";
 export type RecordStatement = { sql: string; params: (string | number | null)[] };
 
 /**
- * go のときは、試みの ID（結果を渡すときに添える）と、次に試す起動の口の名前（src/dispatch/core/ports.ts）を返す。受け手は、口の名前から
- * URL とトークンを引く（指揮は値を持たない）。
+ * go のときは、試みの ID（結果を渡すときに添える）と、次に試す起動の口の名前（src/dispatch/core/ports.ts）と、起動の文に入れる
+ * 起動の札（claimToken）を返す。受け手は、口の名前から URL とトークンを引く（指揮は値を持たない）。
  * stale: その回はもう待っていない・busy: 別の受け手が起動している・待っている・どの口も起動の上限（429）で待っている
  * （retryAfterSeconds 秒後に受け直す）。回の持ち主の口も既定の口も無い・どの口も使い切ったなら、起動せずに人の番にして
  * failed を返す
  */
 export type BeginFire =
-  | { go: true; attemptId: string; port: string }
+  | { go: true; attemptId: string; port: string; claimToken: string }
   | { go: false; reason: "fired" | "failed" | "stale" }
   | { go: false; reason: "busy"; retryAfterSeconds: number };
 

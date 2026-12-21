@@ -228,6 +228,7 @@ describe("GET /state", () => {
       "sqlUsage",
       "catchUp",
       "axiom",
+      "claimAuth",
       "d1Writes",
       "repositories",
       "missingEnv",
