@@ -60,7 +60,7 @@ import {
   type Write,
   writesOf,
 } from "./label-of.ts";
-import { type AutoSkip, autoSkipOf, blockedStart, nextWork, noRunsYet } from "./next-work.ts";
+import { type AutoSkip, autoSkipOf, blockedStart, nextWork } from "./next-work.ts";
 import { fixNext, makesPull } from "./reassess.ts";
 import { type Requested, requeueStep } from "./requeue.ts";
 
@@ -254,7 +254,6 @@ type Derived = {
   stake: Stake;
   /** 人の札なしに、優先度のラベルで拾ったリファインメント（flow/core/triage.ts） */
   auto?: boolean;
-  autoSkip?: AutoSkip | null;
 };
 type Partial_ = Partial<Derived> & { phase: Phase };
 
@@ -582,15 +581,14 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   }
 
   // 8. 次の仕事
-  const fresh = autoRefine && noRunsYet(ledger) && obs.pull === null;
-  const trust = obs.authorTrust ?? "trusted";
-  const next = nextWork(f, last, fresh && trust === "trusted", obs.labels);
+  const fresh = autoRefine && runs.length === 0 && obs.pull === null;
+  const next = nextWork(f, last, fresh, obs.labels);
   if (next) return result(next);
   if (work.length > 0) {
     const waited = raise("missing", last?.run ?? null, null);
     if (waited) return result(waited);
   }
-  return result({ phase: "human-driven", autoSkip: autoSkipOf(fresh, obs.labels, trust) });
+  return result({ phase: "human-driven" });
 }
 
 function pullPhase(
@@ -661,7 +659,9 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   // 係がこの見直しで書き足すラベルは、付いたものとして決める（書くことの差分は、本当の今の姿 obs と比べる）
   const adding = (options.adding ?? []).filter((l) => !obs.labels.includes(l));
   const seen: Observed = adding.length === 0 ? obs : { ...obs, labels: [...obs.labels, ...adding] };
-  const all = requeued(derive(ledger, seen, now, options.autoRefine === true), ledger, obs, now);
+  // 書いた人を信頼できない Issue は、自動では拾わない（人が付けた next:refine などの札は、書いた人を問わず進める）
+  const autoPick = options.autoRefine === true && (obs.authorTrust ?? "trusted") === "trusted";
+  const all = requeued(derive(ledger, seen, now, autoPick), ledger, obs, now);
   // 止めた待ちは job を持たないので、起動せず、関門の枠も取らない。前提が閉じても、この Issue の出来事は届かないので、
   // 毎時の突き合わせが合図のラベルを見て見直しに積む
   const blockedBy = blockedStart(all.job, obs.blockedBy);
@@ -697,7 +697,8 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
       options.statusNames ?? DEFAULT_STATUS_NAMES,
     ),
   );
-  const { phase, job, nextAt, autoSkip = null } = d;
+  const { phase, job, nextAt } = d;
+  const autoSkip = autoSkipOf(all, seen, ledger, options.autoRefine === true);
   const rank = queueRank(seen.labels, d.auto === true);
   return { issue: obs.issue, phase, wait: d.wait, job, actions, nextAt, rank, blockedBy, autoSkip };
 }

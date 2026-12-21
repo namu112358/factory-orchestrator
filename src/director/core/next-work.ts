@@ -5,7 +5,7 @@ import type { AuthorTrust } from "../../github/core/observe.ts";
 
 export type NextWork = { phase: Phase; job?: Job; auto?: boolean };
 
-/** 最後に閉じた後（今の仕事のまとまり）に、係の回が無い。自動で拾えるのは、この Issue だけ（plan.ts の fresh と、指揮が書いた人を聞くかの両方が使う） */
+/** 最後に閉じた後（今の仕事のまとまり）に、係の回が無い。自動で拾えるのは、この Issue だけ（autoSkipOf と、指揮が書いた人を聞くかの両方が使う） */
 export function noRunsYet(ledger: {
   closedAt: number | null;
   runs: readonly { requestedAt: number }[];
@@ -18,15 +18,20 @@ export function noRunsYet(ledger: {
 export type AutoSkip = Exclude<AuthorTrust, "trusted">;
 
 /**
- * 自動で拾える新しい Issue（fresh で autoRefinable）を、書いた人を信頼できずに拾わなかった理由。拾うか・拾わない理由が無ければ
- * null。書いた人は、新しい Issue を自動で拾うかだけに使う（人が next:refine を付けたもの・動いている Issue には使わない）
+ * 自動で拾える新しい Issue（係の回も PR も無い、開いた autoRefinable の Issue）を、書いた人を信頼できずに拾わなかった理由。
+ * d は書いた人を信頼しないで決めた結果で、何もせず人の番にいるときだけ答える（人が next:refine を付けたものは仕事になる）。
+ * 拾った・拾わない理由が無ければ null
  */
 export function autoSkipOf(
-  fresh: boolean,
-  labels: readonly string[],
-  trust: AuthorTrust,
+  d: { phase: Phase; job: Job | null; wait: unknown },
+  issue: { open: boolean; pull: unknown; labels: readonly string[]; authorTrust?: AuthorTrust },
+  ledger: Parameters<typeof noRunsYet>[0],
+  autoRefine: boolean,
 ): AutoSkip | null {
-  return fresh && trust !== "trusted" && autoRefinable(labels) ? trust : null;
+  const trust = issue.authorTrust ?? "trusted";
+  if (!autoRefine || trust === "trusted" || !autoRefinable(issue.labels)) return null;
+  const idle = d.phase === "human-driven" && d.job === null && d.wait === null;
+  return idle && issue.open && issue.pull === null && noRunsYet(ledger) ? trust : null;
 }
 
 /**
