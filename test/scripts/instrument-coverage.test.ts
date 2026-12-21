@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import { instrumentTree } from "../../scripts/instrument-coverage.ts";
+import { byCodeUnit } from "../../src/flow/core/order.ts";
 
 const repository = new URL("../../", import.meta.url).pathname;
 
@@ -56,7 +57,7 @@ describe("instrumentTree", () => {
     const sources = readdirSync(join(root, "src"), { recursive: true, encoding: "utf8" })
       .filter((path) => path.endsWith(".ts") && !path.endsWith(".d.ts"))
       .map((path) => `src/${path}`)
-      .sort();
+      .sort(byCodeUnit);
     assert.deepEqual(await instrumentTree(root), sources);
   });
 });

@@ -13,6 +13,8 @@ import { basename, join, relative, resolve } from "node:path";
 
 import { fallowCoveragePlugin } from "@fallow-cli/beacon/coverage-plugin";
 
+import { byCodeUnit } from "../src/flow/core/order.ts";
+
 /**
  * 変換の source map はファイルの終わりに埋める。wrangler の source map が、計数を足す前の行を指すようにするため。
  * 埋めた map はファイルと同じ場所にあるので、元の道は名前だけにする（根からの道のままだと、esbuild が二重に重ねる）
@@ -32,7 +34,7 @@ export async function instrumentTree(root: string): Promise<string[]> {
   const paths = readdirSync(join(root, "src"), { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => join(entry.parentPath, entry.name))
-    .sort();
+    .sort(byCodeUnit);
   const done: string[] = [];
   for (const path of paths) {
     const source = readFileSync(path, "utf8");

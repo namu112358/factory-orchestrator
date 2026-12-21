@@ -33,6 +33,17 @@ describe("toMrkdwn", () => {
     );
   });
 
+  it("見出しの閉じの # と、記号の後ろの余分な空白を落とす。前に空白の無い # は文の一部", () => {
+    assert.equal(toMrkdwn("##   題  ##  "), "*題*");
+    assert.equal(toMrkdwn("## C#"), "*C#*");
+    assert.equal(toMrkdwn("## ##"), "*##*");
+    assert.equal(toMrkdwn("-    項目"), "• 項目");
+  });
+
+  it("リンクの文に [ を含めない（[ の後ろの [文](URL) だけをリンクにする）", () => {
+    assert.equal(toMrkdwn("[x [y](https://e.com)"), "[x <https://e.com|y>");
+  });
+
   it("太字の前後が空白・行末でなければ空白を足す（閉じの直後が全角の括弧でも太字になる）", () => {
     assert.equal(toMrkdwn("**問い**（Issue のコメント）"), "*問い* （Issue のコメント）");
     assert.equal(toMrkdwn("前**中**後"), "前 *中* 後");
@@ -86,7 +97,7 @@ describe("toMrkdwn", () => {
         "[a|b &lt;c&gt;](https://e.com/x|y&gt;z)",
     );
     assert.equal(toMrkdwn("[文](https://e.com/a|b)"), "<https://e.com/a%7Cb|文>");
-    assert.deepEqual(toMrkdwn("[文 &](https://e.com/?a=1&b=2)").match(/<[^>]*>/gu), [
+    assert.deepEqual(toMrkdwn("[文 &](https://e.com/?a=1&b=2)").match(/<[^<>]*>/gu), [
       "<https://e.com/?a=1&amp;b=2|文 &amp;>",
     ]);
   });

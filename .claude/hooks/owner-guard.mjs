@@ -317,7 +317,7 @@ export function ownerBody(input, env) {
 
 async function ask(send, url, key, body) {
   try {
-    const res = await send(`${url.replace(/\/+$/, "")}/owner`, {
+    const res = await send(`${url.replace(/(?<!\/)\/+$/, "")}/owner`, {
       method: "POST",
       // 鍵は口ごとのヘッダで送る（同じホストへの Authorization には、プロキシが別の鍵を差し込むことがある）
       headers: { "content-type": "application/json", "x-factory-claim-key": key },
