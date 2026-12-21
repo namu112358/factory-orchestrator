@@ -24,10 +24,11 @@ import {
 } from "../../src/flow/core/rules.ts";
 import {
   githubEventTime,
-  isOwnPull,
   issueOfBranch,
+  ownPull,
   toTurnEvent,
 } from "../../src/github/core/github.ts";
+import { pullShape, read as readShape } from "../../src/github/core/schema.ts";
 import { branchFor } from "../../src/repository/core/naming.ts";
 import { parseYaml, readMergify, type MergifyConfig } from "./mergify.ts";
 
@@ -37,6 +38,7 @@ const B = "b".repeat(40);
 const REPO = { id: 1, full_name: "owner/repo" };
 const FORK = { id: 2, full_name: "stranger/repo" };
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+const isOwnPull = (pull: unknown): boolean => ownPull(readShape(pullShape, pull));
 
 const pullRequest = (action: string, o: { merged?: boolean; headRepo?: unknown } = {}) => ({
   action,
@@ -117,10 +119,11 @@ function checkGates(c: MergifyConfig): void {
   );
   assert.equal(c.queueCount, 3, "列は係の PR・版の PR・持ち主の PR の 3 つ");
   assert.equal(c.queue.mergeMethod, "squash");
-  // 作った人と、このリポジトリのブランチ（fork を除く）は、どの区画にも 1 つずつ
+  // 作った人と、このリポジトリのブランチ（fork を除く）は、どの区画にも 1 つずつ（自分で列に入れる区画の作った人は or の中。checkOwnerQueue）
   for (const [name, conditions] of Object.entries(sections)) {
     const authors = conditions.filter((x) => /^-?author\b/u.test(x));
-    assert.deepEqual(authors, [`author=${ROUTINE_PR_AUTHOR}`], `${name}: 作った人`);
+    const expected = name === "auto" ? [] : [`author=${ROUTINE_PR_AUTHOR}`];
+    assert.deepEqual(authors, expected, `${name}: 作った人`);
     const repos = conditions.filter((x) => x.startsWith("head-repo-full-name"));
     assert.equal(repos.length, 1, `${name}: リポジトリ`);
     assert.match(repos[0], /^head-repo-full-name=[\w.-]+\/[\w.-]+$/u, name);
@@ -196,6 +199,10 @@ function checkGates(c: MergifyConfig): void {
 /** release-please が GITHUB_TOKEN で版の PR を作る */
 const RELEASE_PR_AUTHOR = "github-actions[bot]";
 
+/** リポジトリの持ち主（head-repo-full-name=<持ち主>/<名前> から読む） */
+const ownerOf = (c: MergifyConfig): string =>
+  repoCondition(c).slice("head-repo-full-name=".length).split("/")[0];
+
 /** 版の PR の列: 持ち主の `@mergifyio queue` でだけ入り、版の門（CI の要らない App のチェック）を求める */
 function checkReleaseQueue(c: MergifyConfig, releaseGates: readonly string[]): void {
   const repo = repoCondition(c);
@@ -223,18 +230,22 @@ function checkReleaseQueue(c: MergifyConfig, releaseGates: readonly string[]): v
   // 版の PR は自分では列に入らない（コメントでだけ入る）
   assert.ok(c.autoMerge.includes("-head~=^release-please--"), "auto_merge_conditions");
   // コメントできるのはリポジトリの持ち主だけ
-  const owner = repo.slice("head-repo-full-name=".length).split("/")[0];
-  assert.deepEqual(c.queueCommand, [`sender=${owner}`], "列に入れるコメントの送り手");
+  assert.deepEqual(c.queueCommand, [`sender=${ownerOf(c)}`], "列に入れるコメントの送り手");
 }
 
-/** 持ち主の PR の列: 持ち主の `@mergifyio queue` でだけ入り、係の PR と同じ門を求める */
+/** 持ち主の PR の列: 係の PR と同じく、Ready で門が通ったら Mergify が自分で入れ、係の PR と同じ門を求める */
 function checkOwnerQueue(
   c: MergifyConfig,
   all: readonly string[],
   onTrial: readonly string[],
 ): void {
   const repo = repoCondition(c);
-  const owner = repo.slice("head-repo-full-name=".length).split("/")[0];
+  const owner = ownerOf(c);
+  assert.deepEqual(
+    c.autoMergeAny.toSorted(),
+    [`author=${ROUTINE_PR_AUTHOR}`, `author=${owner}`].toSorted(),
+    "自分で列に入れる PR の作った人（係の bot と持ち主）",
+  );
   const ownerQueue = c.ownerQueue;
   assert.equal(ownerQueue.mergeMethod, "squash");
   assert.deepEqual(
@@ -275,9 +286,11 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
     for (const at of conditions) {
       const cut = lines.filter((_, i) => i !== at).join("\n");
       // 規則の成功の条件・コメントの送り手の条件は 1 行だけなので、消すと区画が空になり、読み手が投げる。ほかの行は確かめが落ちる
+      // auto_merge_conditions の「- or:」の行を消すと、中の条件の字下げがそろわず、読み手が投げる
       const emptiesSection =
-        ["success_conditions:", "conditions:"].includes(lines[at - 1]?.trim() ?? "") &&
-        lines[at + 1]?.trim().startsWith("- ") !== true;
+        (["success_conditions:", "conditions:"].includes(lines[at - 1]?.trim() ?? "") &&
+          lines[at + 1]?.trim().startsWith("- ") !== true) ||
+        lines[at].trim() === "- or:";
       assert.throws(
         () => checkGates(readMergify(cut)),
         emptiesSection ? Error : assert.AssertionError,
@@ -314,7 +327,7 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
 });
 
 describe("B. fork から出た PR は、番の出来事にしない", () => {
-  it("isOwnPull: 頭と元のリポジトリが同じときだけ true。読めない・消えた fork は false", () => {
+  it("ownPull: 頭と元のリポジトリが同じときだけ true。読めない・消えた fork は false", () => {
     assert.equal(isOwnPull({ head: { repo: REPO }, base: { repo: REPO } }), true);
     assert.equal(
       isOwnPull({ head: { repo: { full_name: "Owner/Repo" } }, base: { repo: REPO } }),
@@ -477,6 +490,12 @@ describe("D. 書き込みの結果を残す（core）", () => {
       graphqlError({ errors: [{ type: "FORBIDDEN", message: "no" }, { type: "OTHER" }] }),
       { type: "FORBIDDEN", message: "no" },
     );
+    assert.deepEqual(graphqlError({ errors: ["x"] }), { type: null, message: null });
+    assert.deepEqual(graphqlError({ errors: [{ type: "", message: 1 }] }), {
+      type: null,
+      message: null,
+    });
+    assert.equal(graphqlError({ errors: "x" }), null);
     const long = graphqlError({ errors: [{ message: "x".repeat(500) }] });
     assert.equal(long?.type, null);
     assert.equal(long?.message?.length, MAX_GRAPHQL_MESSAGE);
