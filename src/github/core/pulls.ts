@@ -333,7 +333,7 @@ export function revisionRun(
 }
 
 /** 見出し（`#` で始まる行） */
-const HEADING = /^#{1,6}\s+(.*)$/u;
+const HEADING = /^#{1,6}\s(.*)$/u;
 /** 上の段の項目（字下げの無い `- `・`* `・`1. `） */
 const ITEM = /^(?:[-*]|\d+\.)\s+\S/u;
 

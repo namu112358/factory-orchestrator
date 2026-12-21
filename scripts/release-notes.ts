@@ -23,7 +23,7 @@ type Entry = { scope: string | undefined; text: string; links: string; closes: s
 const ENTRY =
   /^\* (?:\*\*([^*]+?):\*\* )?(.+?)((?: \(\[[^\]]+\]\([^)\s]+\)\))*)(?:, closes ((?:\[[^\]]+\]\([^)\s]+\)[ ,]*)+))?$/u;
 const LINK = /\(\[([^\]]+)\]\(([^)\s]+)\)\)/gu;
-const REF = /\[([^\]]+)\]\(([^)\s]+)\)/gu;
+const REF = /\[([^[\]]+)\]\(([^)\s]+)\)/gu;
 
 /**
  * PR のリンク（`#<番号>`）を出す。無ければコミットのリンク。

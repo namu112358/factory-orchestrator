@@ -442,6 +442,20 @@ describe("DM の問いの文", () => {
   });
 });
 
+describe("問いのコメントの読み方", () => {
+  it("問いの文・選択肢の文の前後の空白は落とす。文の無い見出し・選択肢は、問い・選択肢として読まない", () => {
+    const body = [
+      "<!-- routines-metrics:questions run=1 -->",
+      "### 1.   どれ  ",
+      "-   案  ",
+      "-   ",
+      "### 2.   ",
+    ].join("\n");
+    // 読まなかった 2 行は、問い 1 の下の文（markdown）として出る
+    assert.deepEqual(questionSections(body), ["*1. どれ*\n• 案\n\n• \n*2.*"]);
+  });
+});
+
 describe("DM のブロックの題", () => {
   it("題は、記号を逃がしてメンションを効かせない", () => {
     const [head] = dmBlocks({
