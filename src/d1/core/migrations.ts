@@ -5,6 +5,8 @@
  * 欠番（番号の飛び）は落とさない。
  */
 
+import { byCodeUnit } from "../../flow/core/order.ts";
+
 /**
  * 本物の D1 に当て済みで、名前を変えられない重なり（ファイル名で持つ）。
  * 番号ではなく名前で挙げるので、同じ番号に 3 つめを足すと落ちる。
@@ -47,7 +49,7 @@ export function migrationOverlaps(
   for (const [number, list] of byNumber) {
     if (list.length < 2) continue;
     if (list.every((f) => allowed.has(f))) continue;
-    overlaps.push({ number, files: [...list].sort() });
+    overlaps.push({ number, files: [...list].sort(byCodeUnit) });
   }
   return overlaps.sort((a, b) => a.number.localeCompare(b.number));
 }
