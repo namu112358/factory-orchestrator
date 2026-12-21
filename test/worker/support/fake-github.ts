@@ -6,7 +6,7 @@
  * - `POST /repos/{owner}/{repo}/issues/{n}/labels`（`{ labels: [...] }`）: 足して 200。付いていても同じ。
  * - `POST /graphql`（`markPullRequestReadyForReview`。変数 id は PR の node_id `PR_<番号>`）: その PR の draft を外す。
  * - `PATCH /repos/{owner}/{repo}/issues/{n}`（`{ status: 名前 }`）: Issue のステータスを、その名前にする（分類は既定の名前から。
- *   知らない番号は 404）。`{ state: "closed" }` なら閉じる。
+ *   知らない番号は 404）。`{ state: "closed" }` なら閉じ（`state_reason` と閉じた時刻を残す）、`{ state: "open" }` なら開ける。
  * - `POST /repos/{owner}/{repo}/issues`（`{ title, body, labels }`）: 次の番号で Issue を作り、`created` に積んで 201。
  * - `PUT /repos/{owner}/{repo}/pulls/{n}/update-branch`（`{ expected_head_sha }`）: 本物と同じに、頭が expected_head_sha と違う・
  *   土台より遅れていない（`behindBy` が 0）なら 422。取り込めたら、頭の commit を `mergedSha` にし、遅れを 0 にして 202。
@@ -18,7 +18,9 @@
  * - `GET /repos/{owner}/{repo}/issues/{n}`: 1 つの Issue の開閉（知らない番号は 404）
  * - `GET /repos/{owner}/{repo}/issues/{n}/labels`: 1 つの Issue に付いているラベル（ラベルの写しの受け手も呼ぶ）
  * - `GET /repos/{owner}/{repo}/issues/{n}/parent`: 親の Issue（`parents` に置いたもの。無ければ 404）。`sub_issues_summary` は、
- *   `parents` で同じ親を持つ子の数と、そのうち閉じた数
+ *   `parents` で同じ親を持つ子の数と、そのうち閉じた数。Issue の答えには、閉じた Issue の `state_reason`・`closed_at`
+ *   （`closeInfo` に置いたもの）と、親を持つ Issue の `parent_issue_url` も入る
+ * - `GET /repos/{owner}/{repo}/issues/{n}/comments?since=`: コメント（`comments` と、その書いた時刻）。since より前は返さない
  * - `GET /repos/{owner}/{repo}/issues/comments/{id}`: 1 つのコメント（`issueComments` に置いたもの。知らない番号は 404。
  *   `issue_url` は、置いた `repository`（無ければ呼ばれたリポジトリ）のその Issue）
  * - `GET /repos/{owner}/{repo}/pulls`: PR（`pulls` に置いたもの）
@@ -144,6 +146,18 @@ export class FakeGithub {
   /** POST /issues/{n}/comments */
   readonly comments = new Map<number, string[]>();
 
+  /** comments と同じ並びの、書いた時刻（UNIX 時刻のミリ秒） */
+  readonly commentedAt = new Map<number, number[]>();
+
+  /** 閉じた Issue の閉じ方と時刻 */
+  readonly closeInfo = new Map<number, { reason: string; at: number }>();
+
+  /** at に書いたコメントを置く（Webhook は送らない） */
+  addComment(issue: number, body: string, at: number = Date.now()): void {
+    this.comments.set(issue, [...(this.comments.get(issue) ?? []), body]);
+    this.commentedAt.set(issue, [...(this.commentedAt.get(issue) ?? []), at]);
+  }
+
   /** コメントの番号 → `GET /issues/comments/{id}` の答えの元 */
   readonly issueComments = new Map<number, { issue: number; body: string; repository?: string }>();
 
@@ -197,10 +211,8 @@ export class FakeGithub {
     if (request.method === "POST" && commented) {
       const issue = Number(commented[1]);
       const body = await request.json<{ body?: string }>();
-      const list = this.comments.get(issue) ?? [];
-      list.push(String(body.body ?? ""));
-      this.comments.set(issue, list);
-      return Response.json({ id: list.length }, { status: 201 });
+      this.addComment(issue, String(body.body ?? ""));
+      return Response.json({ id: this.comments.get(issue)?.length }, { status: 201 });
     }
     if (request.method === "POST" && /^\/repos\/[^/]+\/[^/]+\/issues$/u.test(pathname)) {
       return this.createIssue(request);
@@ -209,8 +221,8 @@ export class FakeGithub {
     if (request.method === "PATCH" && patched) {
       const issue = Number(patched[1]);
       if (!this.labels.has(issue)) return Response.json({ message: "Not Found" }, { status: 404 });
-      const body = await request.json<{ status?: string; state?: string }>();
-      if (body.state === "closed") this.closed.add(issue);
+      const body = await request.json<{ status?: string; state?: string; state_reason?: string }>();
+      this.patchState(issue, body);
       const category: Record<string, string> = {
         Backlog: "backlog",
         Todo: "planned",
@@ -321,10 +333,46 @@ export class FakeGithub {
       labels: this.labelsOf(issue).map((name) => ({ name })),
       ...(this.bodies.has(issue) ? { body: this.bodies.get(issue) } : {}),
       ...(this.statuses.has(issue) ? { status: this.statuses.get(issue) } : {}),
+      ...this.closedJson(issue),
+      ...(this.parents.has(issue)
+        ? {
+            parent_issue_url: `https://api.github.com/repos/${FAKE_REPOSITORY}/issues/${this.parents.get(issue)}`,
+          }
+        : {}),
       ...(this.blockedBy.has(issue)
         ? { issue_dependencies_summary: { blocked_by: this.blockedBy.get(issue) } }
         : {}),
     };
+  }
+
+  private patchState(issue: number, body: { state?: string; state_reason?: string }): void {
+    if (body.state === "open") this.closed.delete(issue);
+    if (body.state !== "closed") return;
+    this.closed.add(issue);
+    this.closeInfo.set(issue, { reason: body.state_reason ?? "completed", at: Date.now() });
+  }
+
+  private closedJson(issue: number) {
+    const info = this.closeInfo.get(issue);
+    if (!this.closed.has(issue) || info === undefined) return {};
+    return { state_reason: info.reason, closed_at: new Date(info.at).toISOString() };
+  }
+
+  private belowIssue(issue: number, kind: string | undefined, query: URLSearchParams): Response {
+    if (kind === "parent") return this.parentJson(issue);
+    return this.commentsJson(issue, query.get("since"));
+  }
+
+  private commentsJson(issue: number, since: string | null): Response {
+    const from = since === null ? -Infinity : Date.parse(since);
+    const at = this.commentedAt.get(issue) ?? [];
+    return Response.json(
+      (this.comments.get(issue) ?? []).flatMap((body, i) =>
+        (at[i] ?? 0) < from
+          ? []
+          : [{ id: i + 1, body, created_at: new Date(at[i] ?? 0).toISOString() }],
+      ),
+    );
   }
 
   private parentJson(child: number): Response {
@@ -371,8 +419,8 @@ export class FakeGithub {
       const issue = Number(issueLabels[1]);
       return Response.json(this.labelsOf(issue).map((name) => ({ name })));
     }
-    const parent = /^\/issues\/(\d+)\/parent$/u.exec(path);
-    if (parent) return this.parentJson(Number(parent[1]));
+    const below = /^\/issues\/(\d+)\/(parent|comments)$/u.exec(path);
+    if (below) return this.belowIssue(Number(below[1]), below[2], query);
     const one = /^\/issues\/(\d+)$/u.exec(path);
     if (one) {
       const issue = Number(one[1]);
