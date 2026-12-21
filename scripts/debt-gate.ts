@@ -16,9 +16,15 @@ import { join, resolve } from "node:path";
 import { addedSmells, changesOf, measureSmells, type Change, type Smell } from "./qlty-smells.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
+/**
+ * git は PATH から探さない。npm run は node_modules/.bin を PATH の頭に足すので、依存が git という名前のコマンドを置くと、
+ * それが動いてしまう（SonarQube Cloud の S4036）
+ */
+const GIT = "/usr/bin/git";
 
 const git = (args: readonly string[]): { ok: boolean; out: string } => {
-  const result = spawnSync("git", args, { cwd: ROOT, encoding: "utf8" });
+  const result = spawnSync(GIT, args, { cwd: ROOT, encoding: "utf8" });
+  if (result.error !== undefined) throw result.error;
   return {
     ok: result.status === 0,
     out: result.status === 0 ? result.stdout.trim() : result.stderr,
