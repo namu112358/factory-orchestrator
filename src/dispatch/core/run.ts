@@ -4,6 +4,7 @@ import { END_DEF } from "../../flow/core/flow.ts";
 import { MAX_FIRE_WAIT_MS } from "../../flow/core/rules.ts";
 import { positiveInt, record } from "../../flow/core/schema.ts";
 import { DONE_OUTCOMES, type DoneOutcome, type Job } from "../../flow/core/types.ts";
+import { PullRequestInputSchema } from "./open-pull.ts";
 import { PreReviewSchema } from "./prereview.ts";
 
 /** 合わない `/done` は受けずに断る（Routine は failed で呼び直せる） */
@@ -36,7 +37,9 @@ export type ClaimInput = v.InferOutput<typeof ClaimInputSchema>;
 
 /**
  * 合言葉はヘッダで受ける。prereview は、合う項目が 1 つも無ければキーごと持たない。
- * commentId: 問いを書いた Issue のコメントの番号（人の番の DM に文を出すのに使う。文は持たない）
+ * commentId: 問いを書いた Issue のコメントの番号（人の番の DM に文を出すのに使う。文は持たない）。
+ * pullRequest: 指揮の App に作らせる PR（pr-created だけ。src/dispatch/core/open-pull.ts）。形が合わなければ `/done` ごと断る
+ * （捨てると、指揮が来ない PR を待つ）
  */
 const DoneInputSchema = v.pipe(
   record({
@@ -45,11 +48,17 @@ const DoneInputSchema = v.pipe(
     outcome: v.picklist(DONE_OUTCOMES),
     prereview: v.fallback(v.optional(PreReviewSchema), undefined),
     comment_id: v.fallback(v.optional(positiveInt), undefined),
+    pull_request: v.optional(PullRequestInputSchema),
   }),
-  v.transform(({ prereview, comment_id: commentId, ...done }) => ({
+  v.check(
+    ({ outcome, pull_request: pull }) => pull === undefined || outcome === "pr-created",
+    "pull_request は pr-created だけに付ける",
+  ),
+  v.transform(({ prereview, comment_id: commentId, pull_request: pullRequest, ...done }) => ({
     ...done,
     ...(prereview ? { prereview } : {}),
     ...(commentId === undefined ? {} : { commentId }),
+    ...(pullRequest === undefined ? {} : { pullRequest }),
   })),
 );
 

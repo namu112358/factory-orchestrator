@@ -3,6 +3,7 @@ import type { Limits } from "../dispatch/core/ports.ts";
 import type { Action, HumanReason, Job, Turn, Work } from "../flow/core/types.ts";
 import type { ObservedRead, WriterAnswer } from "../github/observe.ts";
 import type { Naming } from "../repository/core/naming.ts";
+import type { Question } from "./core/plan-ledger.ts";
 
 /**
  * D1 の plan_shadow に engine = plan で残す。列 turn・work・passed・rule_phase・agree は使わない（NULL のまま。列は残す）
@@ -101,6 +102,8 @@ export type PlanHost = {
   /** その Issue で前に使った回の番号のいちばん大きいもの（台帳を作るとき、起動する回をこれより上にする） */
   runFloor(issue: number): number;
   enterHuman(issue: number, why: HumanReason | null, now: number): void;
+  /** その回が `/done` で渡した問いのコメントと、終わりを受けた時刻（取った記録が無ければ null） */
+  question(issue: number, run: number): Question | null;
   /** 回が、取る知らせの来ないまま期限切れで終わった（起動した口のアカウントを休ませるかを決める） */
   unclaimedExpired?(issue: number, run: number, now: number): void;
   githubFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;

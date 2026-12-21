@@ -11,6 +11,7 @@ import {
   newToken,
   sha256,
   toHex,
+  type CheckResult,
   type ClaimResult,
   type FinishResult,
 } from "../dispatch/claim-store.ts";
@@ -165,6 +166,7 @@ export class Director extends DurableObject<Env> {
       knownRefs: (issue) => this.pulls.knownRefs(issue),
       runFloor: (issue) => this.runFloor(issue),
       enterHuman: (issue, why, now) => this.humans.enter(issue, why, now),
+      question: (issue, run) => this.claims.question(issue, run),
       unclaimedExpired: (issue, run, now) =>
         this.accountRest.runResolved(issue, run, "unclaimed", now),
       githubFetch: (input, init) => this.githubFetch(input, init),
@@ -350,9 +352,8 @@ export class Director extends DurableObject<Env> {
     }
     // 番に関係のないラベルの付け外し（touch）も、ほかの出来事と同じく見直しの合図にする（まとめで 1 回）
     const event = delivery.event;
-    if (event?.type === "heartbeat") this.planner.alive(issue, event.run, now);
-    else this.planner.signal(issue, event?.type ?? delivery.pull?.kind ?? "fact", true, now);
-    return { duplicate: false, accepted: true };
+    const accepted = this.planner.event(issue, event, delivery.pull?.kind ?? "fact", now);
+    return { duplicate: false, accepted };
   }
 
   /** 配送を覚え、事実（PR・人）を台帳に書く。前に受けた配送なら false */
@@ -531,13 +532,8 @@ export class Director extends DurableObject<Env> {
    * どの口も使い切ったら、起動をあきらめて人の番にする。
    * 429・5xx が続き、最初に試みてから待つ長さの上限（MAX_FIRE_WAIT_MS）に達したときも、起動をあきらめて人の番にする。
    */
-  async fireResult(request: FireRequest, result: FireResult): Promise<FireOutcome> {
-    const now = this.now();
-    const outcome = this.ctx.storage.transactionSync((): FireOutcome =>
-      this.fireFlow.result(request, result, now),
-    );
-    await this.afterWrite(now);
-    return outcome;
+  fireResult(request: FireRequest, result: FireResult): Promise<FireOutcome> {
+    return this.written((now) => this.fireFlow.result(request, result, now));
   }
 
   /**
@@ -634,12 +630,7 @@ export class Director extends DurableObject<Env> {
   async claim(input: ClaimInput): Promise<ClaimResult> {
     const token = newToken();
     const tokenHash = toHex(await sha256(token));
-    const now = this.now();
-    const result = this.ctx.storage.transactionSync((): ClaimResult =>
-      this.claims.claim(input, token, tokenHash, now),
-    );
-    await this.afterWrite(now);
-    return result;
+    return this.written((now) => this.claims.claim(input, token, tokenHash, now));
   }
 
   /**
@@ -648,12 +639,12 @@ export class Director extends DurableObject<Env> {
    */
   async finish(input: DoneInput & { token: string }): Promise<FinishResult> {
     const given = await sha256(input.token);
-    const now = this.now();
-    const result = this.ctx.storage.transactionSync((): FinishResult =>
-      this.claims.finish(input, given, now),
-    );
-    await this.afterWrite(now);
-    return result;
+    return this.written((now) => this.claims.finish(input, given, now));
+  }
+
+  /** 終わりを受けられるかだけを答える（`POST /done` が係の PR を作る前。何も書かない） */
+  async checkDone(input: DoneInput & { token: string }): Promise<CheckResult> {
+    return this.claims.check(input, await sha256(input.token));
   }
 
   /**
@@ -796,6 +787,14 @@ export class Director extends DurableObject<Env> {
   /** 積んだ記録を送り、D1 に書く（中身は outbox.ts。テストで差し替える） */
   private async flush(o: { countFailures?: boolean } = {}): Promise<void> {
     await this.outbox.flush(o);
+  }
+
+  /** 今の時刻で 1 つのトランザクションに書き、書いた後の始末（afterWrite）をする */
+  private async written<T>(write: (now: number) => T): Promise<T> {
+    const now = this.now();
+    const result = this.ctx.storage.transactionSync(() => write(now));
+    await this.afterWrite(now);
+    return result;
   }
 
   /**

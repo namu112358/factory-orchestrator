@@ -247,6 +247,34 @@ export function finished(
   };
 }
 
+/** 答え待ちに入った回の問い（claims の comment_id・done_at。どちらも無ければ null） */
+export type Question = { commentId: number | null; doneAt: number | null };
+
+/**
+ * 人の答えのコメント（github/core/answer.ts）を、今の答え待ちの行に書く。答え待ちでない・もう答えが届いている・問いより前の
+ * コメントなら、台帳を変えない（覚えておかない）。問いより後かは、問いのコメントの番号と比べ、番号が無ければ回の終わりを受けた
+ * 時刻（無ければ人待ちに入った時刻）とコメントの時刻を比べる
+ */
+export function answered(
+  ledger: Ledger,
+  questionOf: (run: number) => Question | null,
+  answer: { commentId: number; at: number },
+  now: number,
+): Ledger {
+  const i = currentWait(ledger);
+  const w = ledger.waits[i];
+  if (w === undefined || w.reason !== "answer" || (w.answeredAt ?? null) !== null) return ledger;
+  const question = w.run === null ? null : questionOf(w.run);
+  const asked = question?.commentId ?? null;
+  const after =
+    asked !== null ? answer.commentId > asked : answer.at > (question?.doneAt ?? w.since);
+  if (!after) return ledger;
+  return {
+    ...ledger,
+    waits: ledger.waits.map((x, k) => (k === i ? { ...x, answeredAt: now } : x)),
+  };
+}
+
 /**
  * 係が next:implement を外し終えた（ラベルの写しを書き終えた）。前の見直し（phase）が「人が進めている」で、このまとまりに
  * 係の回があるなら、係の回の PR がマージされて Issue が開いたままの、仕事のまとまりの終わり（plan が next:implement を外すのは、

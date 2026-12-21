@@ -29,6 +29,18 @@ export type FinishResult =
   | { ok: true; outcome: DoneOutcome }
   | { ok: false; reason: "unauthorized" | "stale" | "conflict" | "mismatch" };
 
+/** repeated: 前に同じ終わり方を受けた（呼び直し） */
+export type CheckResult =
+  | { ok: true; outcome: DoneOutcome; repeated: boolean }
+  | { ok: false; reason: "unauthorized" | "stale" | "conflict" | "mismatch" };
+
+type Verdict = "unauthorized" | "fresh" | "duplicate" | "conflict" | "stale" | "mismatch";
+
+const resultOf = (verdict: Verdict, outcome: DoneOutcome): FinishResult =>
+  verdict === "fresh" || verdict === "duplicate"
+    ? { ok: true, outcome }
+    : { ok: false, reason: verdict };
+
 /** `/claim` を受けた（取れなかった呼び出しも残す） */
 export type ClaimRecord = {
   kind: "claim";
@@ -225,38 +237,40 @@ export class ClaimStore {
 
   /** 終わりを受ける。given: 渡された合言葉の SHA-256 */
   finish(input: DoneInput & { token: string }, given: ArrayBuffer, now: number): FinishResult {
+    const verdict = this.judge(input, given);
+    if (verdict === "unauthorized") return { ok: false, reason: "unauthorized" };
+    this.host.enqueue({
+      kind: "done",
+      id: crypto.randomUUID(),
+      issue: input.issue,
+      run: input.run,
+      outcome: input.outcome,
+      result: verdict === "fresh" ? "accepted" : verdict,
+      ...(input.prereview ? { prereview: input.prereview } : {}),
+      at: now,
+    });
+    if (verdict === "fresh") this.accept(input, now);
+    return resultOf(verdict, input.outcome);
+  }
+
+  /**
+   * 終わりを受けられるかだけを答える（記録も番も書かない）。`/done` が係の PR を作る前に、合言葉と回を確かめる
+   * （受けられない `/done` で PR を作らない）
+   */
+  check(input: DoneInput & { token: string }, given: ArrayBuffer): CheckResult {
+    const verdict = this.judge(input, given);
+    const result = resultOf(verdict, input.outcome);
+    return result.ok ? { ...result, repeated: verdict === "duplicate" } : result;
+  }
+
+  /** fresh: まだ終わりを受けていない回に、仕事に合う終わり方が届いた */
+  private judge(input: DoneInput, given: ArrayBuffer): Verdict {
     const row = this.loadClaim(input.issue, input.run);
-    if (!row || !this.tokenFits(row, input, given)) {
-      return { ok: false, reason: "unauthorized" };
-    }
-    const log = (r: "accepted" | "duplicate" | "stale" | "conflict" | "mismatch") =>
-      this.host.enqueue({
-        kind: "done",
-        id: crypto.randomUUID(),
-        issue: input.issue,
-        run: input.run,
-        outcome: input.outcome,
-        result: r,
-        ...(input.prereview ? { prereview: input.prereview } : {}),
-        at: now,
-      });
-    if (row.outcome !== null) {
-      const same = row.outcome === input.outcome;
-      log(same ? "duplicate" : "conflict");
-      return same ? { ok: true, outcome: row.outcome } : { ok: false, reason: "conflict" };
-    }
-    if (!this.host.canFinish(input.issue, input.run)) {
-      log("stale");
-      return { ok: false, reason: "stale" };
-    }
+    if (!row || !this.tokenFits(row, input, given)) return "unauthorized";
+    if (row.outcome !== null) return row.outcome === input.outcome ? "duplicate" : "conflict";
+    if (!this.host.canFinish(input.issue, input.run)) return "stale";
     // 終わり方が、回を取ったときの仕事に合わなければ受けない（終わり方を残さないので、合う終わり方で呼び直せる）
-    if (!outcomeFits(row.job, input.outcome)) {
-      log("mismatch");
-      return { ok: false, reason: "mismatch" };
-    }
-    log("accepted");
-    this.accept(input, now);
-    return { ok: true, outcome: input.outcome };
+    return outcomeFits(row.job, input.outcome) ? "fresh" : "mismatch";
   }
 
   private accept(input: DoneInput, now: number): void {
@@ -302,6 +316,18 @@ export class ClaimStore {
         )
         .toArray()[0]?.comment_id ?? null
     );
+  }
+
+  /** 答え待ちの問いより後の答えかを決める材料（回の問いのコメントと、終わりを受けた時刻。取った記録が無ければ null） */
+  question(issue: number, run: number): { commentId: number | null; doneAt: number | null } | null {
+    const row = this.sql
+      .exec<{ comment_id: number | null; done_at: number | null }>(
+        "SELECT comment_id, done_at FROM claims WHERE issue = ? AND run = ?",
+        issue,
+        run,
+      )
+      .toArray()[0];
+    return row ? { commentId: row.comment_id, doneAt: row.done_at } : null;
   }
 
   private tokenFits(row: ClaimRow, input: DoneInput, given: ArrayBuffer): boolean {
