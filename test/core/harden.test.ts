@@ -107,7 +107,7 @@ function checkGates(c: MergifyConfig): void {
   };
   assert.deepEqual(
     c.top.toSorted(),
-    ["merge_protections", "merge_protections_settings", "queue_rules"],
+    ["commands_restrictions", "merge_protections", "merge_protections_settings", "queue_rules"],
     "一番上の鍵",
   );
   assert.equal(
@@ -115,7 +115,7 @@ function checkGates(c: MergifyConfig): void {
     4,
     "merge_protections の規則は、係の PR と main の必須チェック（版の PR・それ以外・fork の PR）",
   );
-  assert.equal(c.queueCount, 1, "列は 1 つ");
+  assert.equal(c.queueCount, 2, "列は係の PR と版の PR の 2 つ");
   assert.equal(c.queue.mergeMethod, "squash");
   // 作った人と、このリポジトリのブランチ（fork を除く）は、どの区画にも 1 つずつ
   for (const [name, conditions] of Object.entries(sections)) {
@@ -177,7 +177,10 @@ function checkGates(c: MergifyConfig): void {
         ],
         success: [`check-success=@${CI_APP_SLUG}/check`, ...gates].toSorted(),
       },
-      { if: ["base=main", "head~=^release-please--"], success: releaseGates.toSorted() },
+      {
+        if: ["base=main", "head~=^release-please--", "queue-position=-1"],
+        success: releaseGates.toSorted(),
+      },
       // fork から版の PR・列の試しの PR と同じ名前のブランチで出しても、門が外れない
       {
         if: [`-${repoCondition(c)}`, "base=main"],
@@ -186,6 +189,41 @@ function checkGates(c: MergifyConfig): void {
     ],
     "main の必須チェック",
   );
+  checkReleaseQueue(c, releaseGates);
+}
+
+/** release-please が GITHUB_TOKEN で版の PR を作る */
+const RELEASE_PR_AUTHOR = "github-actions[bot]";
+
+/** 版の PR の列: 持ち主の `@mergifyio queue` でだけ入り、版の門（CI の要らない App のチェック）を求める */
+function checkReleaseQueue(c: MergifyConfig, releaseGates: readonly string[]): void {
+  const repo = repoCondition(c);
+  const release = c.releaseQueue;
+  assert.equal(release.mergeMethod, "squash");
+  assert.deepEqual(
+    release.queue.toSorted(),
+    [
+      "#changes-requested-reviews-by=0",
+      "#commits-behind=0",
+      "-draft",
+      `author=${RELEASE_PR_AUTHOR}`,
+      "base=main",
+      "head~=^release-please--",
+      repo,
+      ...releaseGates,
+    ].toSorted(),
+    "版の PR の列に入れる条件",
+  );
+  assert.deepEqual(
+    release.merge.toSorted(),
+    [`author=${RELEASE_PR_AUTHOR}`, repo].toSorted(),
+    "版の PR をマージする条件",
+  );
+  // 版の PR は自分では列に入らない（コメントでだけ入る）
+  assert.ok(c.autoMerge.includes("-head~=^release-please--"), "auto_merge_conditions");
+  // コメントできるのはリポジトリの持ち主だけ
+  const owner = repo.slice("head-repo-full-name=".length).split("/")[0];
+  assert.deepEqual(c.queueCommand, [`sender=${owner}`], "列に入れるコメントの送り手");
 }
 
 describe("A. Mergify の門を縛る（.mergify.yml）", () => {
@@ -205,9 +243,9 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
     assert.ok(conditions.length >= 22, "条件の行を数えている");
     for (const at of conditions) {
       const cut = lines.filter((_, i) => i !== at).join("\n");
-      // 規則の成功の条件は 1 行だけなので、消すと区画が空になり、読み手が投げる。ほかの行は確かめが落ちる
+      // 規則の成功の条件・コメントの送り手の条件は 1 行だけなので、消すと区画が空になり、読み手が投げる。ほかの行は確かめが落ちる
       const emptiesSection =
-        lines[at - 1]?.trim() === "success_conditions:" &&
+        ["success_conditions:", "conditions:"].includes(lines[at - 1]?.trim() ?? "") &&
         lines[at + 1]?.trim().startsWith("- ") !== true;
       assert.throws(
         () => checkGates(readMergify(cut)),

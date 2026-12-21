@@ -2,7 +2,8 @@
 # 人が出す PR は自動でマージせず、人がマージする（門は下の main の必須チェックで縛る）。Mergify は draft を入れないので、
 # Ready for Review にすることが「門が通ったらマージしてよい」の合図になる。指揮が draft の PR を作り、頭の commit で門が通ったら係が Ready にする。
 # 指揮は、マージされた出来事（pull_request の closed・merged）を受けて Issue を終わりにする。
-# 版の PR（release-please）は入れない。版の PR を人がマージすることが「この版を配る」判断（docs/runbooks/deploy.md）。
+# 版の PR（release-please）は自分では入れない。持ち主が `@mergifyio queue` とコメントしたときだけ、release の列でマージする。
+# そのコメントが「この版を配る」判断（docs/runbooks/deploy.md）。ruleset の更新の制限を迂回せずに版を出すため、マージは Mergify がする。
 #
 # 列に入れる形（Issue #76）。pull_request_rules の queue の動作では、Mergify は列に入れなかった（「列に入れられる」と出るだけ）。
 # merge_protections_settings の auto_merge_conditions に合う PR を、Mergify が自分で列に入れる。列に入るのは、
@@ -50,11 +51,14 @@ merge_protections:
       - check-success=@github-advanced-security/CodeQL
       - "check-success=@aikido-pr-checks/Aikido Security: check code"
   # 版の PR は Actions が動かないので、CI から解析を送る SonarQube Cloud と、Actions で動く CodeQL も付かない。Aikido は版の PR に
-  # 付くかをまだ確かめていない（src/flow/core/rules.ts の GATE_CHECKS の release）
+  # 付くかをまだ確かめていない（src/flow/core/rules.ts の GATE_CHECKS の release）。
+  # 列にいる間は当てない（列の試しの PR に Socket が付かずに時間切れで外れないように。上の規則と同じ）。元の PR は列に入る前に、
+  # この規則と release の列の queue_conditions で Socket を通している
   - name: 版の PR は Socket を通す
     if:
       - base=main
       - head~=^release-please--
+      - queue-position=-1
     success_conditions:
       - "check-success=@socket-security/Socket Security: Pull Request Alerts"
   # 上の 2 つのブランチの名前の除外は、このリポジトリのブランチのためのもの。fork から同じ名前のブランチで出した PR が
@@ -105,3 +109,28 @@ queue_rules:
       - head-repo-full-name=namu112358/factory-orchestrator
       - author=factory-coding-agent-pr[bot]
       - check-success=@github-actions/check
+  # 版の PR は auto_merge_conditions に合わないので、自分では列に入らない。`@mergifyio queue` のコメントで、queue_conditions の
+  # 合う最初の列（default は版の PR を外すので、こちら）に入る。版の PR は release-please が GITHUB_TOKEN で作るので
+  # CI が動かず、求めるのは版の門（src/flow/core/rules.ts の GATE_CHECKS の release）だけ。人が手で押すマージと同じ
+  - name: release
+    merge_method: squash
+    queue_conditions:
+      - base=main
+      - -draft
+      - head~=^release-please--
+      - head-repo-full-name=namu112358/factory-orchestrator
+      - author=github-actions[bot]
+      - "check-success=@socket-security/Socket Security: Pull Request Alerts"
+      - "#changes-requested-reviews-by=0"
+      # コメントの後に main に入った変更を、変更履歴に無いまま版に入れない。遅れたら列から外れ、release-please が
+      # 版の PR を作り直してから、持ち主がコメントし直す
+      - "#commits-behind=0"
+    merge_conditions:
+      - head-repo-full-name=namu112358/factory-orchestrator
+      - author=github-actions[bot]
+
+# 列に入れるコメントは持ち主だけ（版を配る判断を、書き込みの権限を持つ App や bot にさせない）
+commands_restrictions:
+  queue:
+    conditions:
+      - sender=namu112358
