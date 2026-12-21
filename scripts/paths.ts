@@ -11,8 +11,9 @@ const outside = (path: string, dir: string): Error =>
 
 /**
  * dir の中なら実のパスを返し、外なら投げる。あるファイルはそれ自身を実のパスに直す（外を指すシンボリックリンクに書かない）。
- * まだ無いファイル（書くファイル）は、親のディレクトリを実のパスに直して確かめる。
- * 指す先の無いシンボリックリンクは existsSync が false を返すが、書くとリンクの指す先（外かもしれない）にできるので断る
+ * まだ無いファイル（書くファイル）は、親のディレクトリを実のパスに直したパスで確かめる。
+ * 指す先の無いシンボリックリンクは existsSync が false を返すが、書くとリンクの指す先（外かもしれない）にできるので断る。
+ * それを見る lstat も、確かめた後のパスに使う
  */
 export const fileInside = (path: string, dir: string): string => {
   const base = realpathSync(dir);
@@ -21,10 +22,10 @@ export const fileInside = (path: string, dir: string): string => {
     if (!resolved.startsWith(base + sep)) throw outside(path, dir);
     return resolved;
   }
-  if (lstatSync(path, { throwIfNoEntry: false })) throw outside(path, dir);
-  const parent = realpathSync(dirname(path));
-  if (parent !== base && !parent.startsWith(base + sep)) throw outside(path, dir);
-  return join(parent, basename(path));
+  const target = join(realpathSync(dirname(path)), basename(path));
+  if (!target.startsWith(base + sep)) throw outside(path, dir);
+  if (lstatSync(target, { throwIfNoEntry: false })) throw outside(path, dir);
+  return target;
 };
 
 /** dir の中のファイルだけを読む */

@@ -26,6 +26,9 @@ describe("fileInside", () => {
   mkdirSync(join(dir, "sub"));
   symlinkSync(join(outside, "b.json"), join(dir, "link.json"));
   symlinkSync(join(outside, "gone.json"), join(dir, "dangling.json"));
+  // 名前が dir で始まる隣のディレクトリ（区切りまで比べないと中と見誤る）
+  const sibling = `${dir}-x`;
+  mkdirSync(sibling);
 
   it("中のファイルは、あってもまだ無くても実のパスで通す", () => {
     assert.equal(fileInside(join(dir, "a.json"), dir), join(dir, "a.json"));
@@ -37,6 +40,7 @@ describe("fileInside", () => {
     for (const path of [
       join(outside, "b.json"),
       join(outside, "new.json"),
+      join(sibling, "new.json"),
       join(dir, "..", "new.json"),
       join(dir, "sub", "..", "..", "new.json"),
       join(dir, "link.json"),
