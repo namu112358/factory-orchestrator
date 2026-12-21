@@ -49,7 +49,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `test/core/`・`test/hooks/`・`test/scripts/`                                          | `node:test` のテスト                                                                                                                |
 | `test/worker/`                                                                        | Worker のテスト（Vitest。`support/` は偽の `/fire`・偽の GitHub・壊す試験の台）                                                     |
 | `docs/design/`                                                                        | 決めた理由                                                                                                                          |
-| `docs/runbooks/`                                                                      | 人の手順（配り・live と影・リポジトリを足す・アカウントを移す・Slack・Axiom・Fallow・ダッシュボード）                               |
+| `docs/runbooks/`                                                                      | 人の手順（配り・live と影・リポジトリを足す・Worker を寄せる・アカウントを移す・Slack・Axiom・Fallow・ダッシュボード）              |
 | `docs/results/`                                                                       | 試しの記録                                                                                                                          |
 | `docs/routine/prompt.md`                                                              | Routine に貼る指示文                                                                                                                |
 | `docs/jobs/`                                                                          | Routine の仕事ごとの手順（指示文がこのパスを読むので動かさない。仕事を足すときはここ）                                              |

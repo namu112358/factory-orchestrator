@@ -6,6 +6,9 @@
  *     --repo <owner/name> --queue-prefix <キューの名前の頭> --worker-url <https://Worker の URL> \
  *     --account-id <Cloudflare のアカウントの ID> [--apply]
  *
+ * もう配ってある Worker の台帳に足すリポジトリ（docs/runbooks/add-repository.md の「台帳に足す」）は、`--queue-prefix` と
+ * `--account-id` の代わりに `--registry` を付ける。キューは作らず（Worker のキューを共有する）、Cloudflare も呼ばない。
+ *
  * 値は引数か環境変数（PROVISION_REPOSITORY・QUEUE_PREFIX・WORKER_PUBLIC_URL・CLOUDFLARE_ACCOUNT_ID）で渡す。
  * リポジトリに書かない。欠けたら止まる。
  *
@@ -35,6 +38,7 @@ import {
   type Current,
   type CurrentLabel,
   type CurrentWebhook,
+  type ProvisionDiff,
   desiredSet,
   diffProvision,
   inputErrors,
@@ -47,8 +51,10 @@ import { readArgs } from "./args.ts";
 
 export type Options = {
   repo: string;
-  queuePrefix: string;
+  /** null: キューを作らない（--registry。もう配ってある Worker の台帳に足すリポジトリ） */
+  queuePrefix: string | null;
   workerUrl: string;
+  /** キューを作らないときは空 */
   accountId: string;
   apply: boolean;
 };
@@ -58,6 +64,30 @@ const QUEUE_NAME_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u;
 const ACCOUNT_ID_RE = /^[0-9a-f]{32}$/u;
 /** wrangler.jsonc にある作り物の account_id。これに向けて流さない */
 const PLACEHOLDER_ACCOUNT_ID = "0".repeat(32);
+
+const accountErrors = (accountId: string): string[] => {
+  if (accountId === "")
+    return ["Cloudflare のアカウントが無い（--account-id か CLOUDFLARE_ACCOUNT_ID）"];
+  if (!ACCOUNT_ID_RE.test(accountId))
+    return ["Cloudflare のアカウントの ID は 16 進の 32 文字（英小文字）にする"];
+  if (accountId === PLACEHOLDER_ACCOUNT_ID)
+    return [
+      "Cloudflare のアカウントが wrangler.jsonc の作り物の値になっている（本物の ID を渡す）",
+    ];
+  return [];
+};
+
+const problemsOf = (o: Omit<Options, "apply">): string[] => {
+  const errors: string[] = [];
+  if (o.repo === "") errors.push("リポジトリが無い（--repo か PROVISION_REPOSITORY）");
+  else if (!REPO_RE.test(o.repo)) errors.push("リポジトリは owner/name の形にする");
+  if (o.queuePrefix === "") errors.push("キューの名前の頭が無い（--queue-prefix か QUEUE_PREFIX）");
+  if (o.workerUrl === "") errors.push("Worker の URL が無い（--worker-url か WORKER_PUBLIC_URL）");
+  if (o.queuePrefix !== "" && o.workerUrl !== "")
+    errors.push(...inputErrors(o.queuePrefix, o.workerUrl));
+  if (o.queuePrefix !== null) errors.push(...accountErrors(o.accountId));
+  return errors;
+};
 
 /** 欠けた・形が違うときは投げる（何も呼ばずに止まる） */
 export const parseArgs = (
@@ -72,12 +102,13 @@ export const parseArgs = (
         "queue-prefix": { type: "string" },
         "worker-url": { type: "string" },
         "account-id": { type: "string" },
+        registry: { type: "boolean", default: false },
         apply: { type: "boolean", default: false },
       },
     },
-    "--repo <owner/name> --queue-prefix <頭> --worker-url <URL> --account-id <ID> [--apply]",
+    "--repo <owner/name> (--queue-prefix <頭> --account-id <ID> | --registry) --worker-url <URL> [--apply]",
   );
-  const { apply } = values;
+  const { apply, registry } = values;
   const given = {
     repo: values.repo,
     queuePrefix: values["queue-prefix"],
@@ -86,24 +117,11 @@ export const parseArgs = (
   };
   const pick = (v: string | undefined, name: string): string => (v ?? env[name] ?? "").trim();
   const repo = pick(given.repo, "PROVISION_REPOSITORY");
-  const queuePrefix = pick(given.queuePrefix, "QUEUE_PREFIX");
+  const queuePrefix = registry ? null : pick(given.queuePrefix, "QUEUE_PREFIX");
   const workerUrl = pick(given.workerUrl, "WORKER_PUBLIC_URL");
-  const accountId = pick(given.accountId, "CLOUDFLARE_ACCOUNT_ID");
+  const accountId = registry ? "" : pick(given.accountId, "CLOUDFLARE_ACCOUNT_ID");
 
-  const errors: string[] = [];
-  if (repo === "") errors.push("リポジトリが無い（--repo か PROVISION_REPOSITORY）");
-  else if (!REPO_RE.test(repo)) errors.push("リポジトリは owner/name の形にする");
-  if (queuePrefix === "") errors.push("キューの名前の頭が無い（--queue-prefix か QUEUE_PREFIX）");
-  if (workerUrl === "") errors.push("Worker の URL が無い（--worker-url か WORKER_PUBLIC_URL）");
-  if (queuePrefix !== "" && workerUrl !== "") errors.push(...inputErrors(queuePrefix, workerUrl));
-  if (accountId === "")
-    errors.push("Cloudflare のアカウントが無い（--account-id か CLOUDFLARE_ACCOUNT_ID）");
-  else if (!ACCOUNT_ID_RE.test(accountId))
-    errors.push("Cloudflare のアカウントの ID は 16 進の 32 文字（英小文字）にする");
-  else if (accountId === PLACEHOLDER_ACCOUNT_ID)
-    errors.push(
-      "Cloudflare のアカウントが wrangler.jsonc の作り物の値になっている（本物の ID を渡す）",
-    );
+  const errors = problemsOf({ repo, queuePrefix, workerUrl, accountId });
   if (errors.length > 0) throw new Error(`入力が足りない・形が違う:\n- ${errors.join("\n- ")}`);
   return { repo, queuePrefix, workerUrl, accountId, apply };
 };
@@ -316,6 +334,31 @@ export const commandOps = (accountId: string, run: Runner = spawnRunner): Ops =>
 /** テストで差し替えて、秘密の値が入らないことを確かめる */
 export type Output = { log(text: string): void; error(text: string): void };
 
+/** 0: そろった・1: 秘密の値が無くて作らなかった・2: ずれていて、人が直す */
+const applyWebhook = async (
+  repo: string,
+  w: ProvisionDiff["webhook"],
+  ops: Ops,
+  env: Readonly<Record<string, string | undefined>>,
+  out: Output,
+): Promise<number> => {
+  if (w.state === "drift") {
+    out.error(`Webhook がずれている（id ${w.id}）。GitHub の画面で人が直す（この道具は直さない）`);
+    return 2;
+  }
+  if (w.state !== "create") return 0;
+  const secret = env["GITHUB_WEBHOOK_SECRET"] ?? "";
+  if (secret === "") {
+    out.error(
+      "Webhook は作らなかった: 環境変数 GITHUB_WEBHOOK_SECRET が無い（Worker の GITHUB_WEBHOOK_SECRET と同じ値を入れて、もう一度流す）",
+    );
+    return 1;
+  }
+  await ops.createWebhook(repo, w.spec, secret);
+  out.log(`作った: Webhook ${w.spec.url}`);
+  return 0;
+};
+
 export const provision = async (
   opts: Options,
   ops: Ops,
@@ -323,17 +366,21 @@ export const provision = async (
   out: Output,
 ): Promise<number> => {
   const desired = desiredSet(opts.queuePrefix, opts.workerUrl);
+  const queues = opts.queuePrefix === null ? null : await ops.listQueues();
   const current: Current = {
-    queues: await ops.listQueues(),
+    queues: queues ?? [],
     labels: await ops.listLabels(opts.repo),
     webhooks: await ops.listWebhooks(opts.repo),
   };
   const diff = diffProvision(desired, current);
-  out.log(`Cloudflare のアカウント: ${opts.accountId}`);
+  out.log(
+    queues === null
+      ? "キューは作らない（--registry）"
+      : `Cloudflare のアカウント: ${opts.accountId}`,
+  );
   out.log(renderPlan(opts.repo, diff, opts.apply));
   if (!opts.apply) return 0;
 
-  let code = 0;
   for (const q of diff.queues.create) {
     await ops.createQueue(q);
     out.log(`作った: キュー ${q}`);
@@ -346,23 +393,7 @@ export const provision = async (
     await ops.updateLabel(opts.repo, spec);
     out.log(`直した: ラベル ${spec.name}`);
   }
-  const w = diff.webhook;
-  if (w.state === "create") {
-    const secret = env["GITHUB_WEBHOOK_SECRET"] ?? "";
-    if (secret === "") {
-      out.error(
-        "Webhook は作らなかった: 環境変数 GITHUB_WEBHOOK_SECRET が無い（Worker の GITHUB_WEBHOOK_SECRET と同じ値を入れて、もう一度流す）",
-      );
-      code = 1;
-    } else {
-      await ops.createWebhook(opts.repo, w.spec, secret);
-      out.log(`作った: Webhook ${w.spec.url}`);
-    }
-  } else if (w.state === "drift") {
-    out.error(`Webhook がずれている（id ${w.id}）。GitHub の画面で人が直す（この道具は直さない）`);
-    code = 2;
-  }
-  return code;
+  return await applyWebhook(opts.repo, diff.webhook, ops, env, out);
 };
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {

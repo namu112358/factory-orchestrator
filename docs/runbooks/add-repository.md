@@ -1,6 +1,6 @@
 # 新しいリポジトリを足す（Issue #349）
 
-係を新しいリポジトリに入れるときの流れを、順に 1 本で示します。中身は、それぞれの段の文書にあります。この文書は、どの段でどれを読むかと、何をスクリプトで作り何を人が手で行うかだけを書きます。
+係を新しいリポジトリに入れるときの流れを、順に 1 本で示します。そのリポジトリのアカウント（個人・組織）の Worker がもう動いていれば、下の「台帳に足す」だけで済みます。「流れ」は、そのアカウントの最初の Worker を配るときのものです。中身は、それぞれの段の文書にあります。この文書は、どの段でどれを読むかと、何をスクリプトで作り何を人が手で行うかだけを書きます。
 
 この文書の値（リポジトリの名前・キューの名前・URL）は、どれも作り物です。本物の値は、リポジトリに書きません。
 
@@ -27,32 +27,36 @@ D1 は作りません（同じアカウントの Worker は 1 つを共有する
 10. **Slack・Axiom（人。使うときだけ）**: [slack.md](slack.md)・[axiom.md](axiom.md) に従います。
 11. **確かめる**: App で書くときは、Issue を 1 つ流して、ラベルとコメントが `<App の slug>[bot]` の名前で書かれるのを見ます。影で入れたときは [shadow.md](shadow.md) の「配って確かめる」「突き合わせ方」、書き込みありに替えるときは「書き込みありに替える」に従います。
 
-## 台帳に足す（人。Issue #800）
+## 台帳に足す（同じアカウントの Worker が、もうあるとき）
 
-同じアカウントのリポジトリを 1 つの Worker で受ける形（Epic #746 の波 2）の準備です。行を足したリポジトリは、Webhook の出来事（そのリポジトリの Webhook を、この Worker の `/github` に同じ `GITHUB_WEBHOOK_SECRET` で向けたとき）と Routine の呼び出しを、この Worker が受けます。毎時の突き合わせと人待ちのまとめも、リポジトリごとに回します。起動の口は、まだリポジトリごとに分かれていません（Issue #817）。台帳のリポジトリは、それまで `shadow` で足すか、上の「流れ」でリポジトリごとに配ります。
+そのアカウントの Worker がもう動いていれば、Worker・キュー・GitHub の環境は作らず、Worker の台帳（D1 の `repositories`）にリポジトリを足します（Epic #746 の波 2）。行を足したリポジトリは、Webhook の出来事・Routine の呼び出し・毎時の突き合わせと人待ちのまとめを、その Worker が受けます。今ある Worker を寄せるときは [consolidate.md](consolidate.md) に従います。
+
+起動の口は、まだリポジトリごとに分かれていません（Issue #817）。それまで、台帳のリポジトリは `shadow` で足します。
+
+1. **GitHub App を入れる（人）**: その Worker の App（`GITHUB_APP_ID`）を、足すリポジトリに入れます。
+2. **台帳に足す（人）**: D1 に行を足します（値は作り物）。`mode` は `shadow`・`live`・`paused` のどれかで、書き損じは影として読みます。`settings` に置ける名前と読み方は [repositories.md](../design/repositories.md) の「リポジトリの台帳」です。
+
+   ```bash
+   npx wrangler d1 execute routines-metrics --remote --command \
+     "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES ('example-owner/example-repo', 'shadow', '{\"BASE_BRANCH\":\"develop\"}', unixepoch() * 1000) ON CONFLICT (repository) DO UPDATE SET mode = excluded.mode, settings = excluded.settings, updated_at = excluded.updated_at"
+   ```
+
+   足した後、`GET /state` の `repositories` で、その行の `mode` と、読まれた設定の名前（`settings`）・読まれなかった名前（`ignored`）・JSON の壊れ（`malformed`）を確かめます。書き換えた `mode` は、配り直さずに効きます。キューの受け手と受け口には次の依頼・呼び出しから、指揮には次の出来事かアラームで効きます（指揮は、前に読んでから 30 秒より近ければ読み直さない）。
+
+3. **ラベルと Webhook を作る（スクリプト）**: 下の「スクリプトで作る」を、`--queue-prefix`・`--account-id` の代わりに `--registry` を付けて流します（キューは作らない）。`--worker-url` は Worker の URL そのまま（頭を付けない）、Webhook の秘密の値は、その Worker の `GITHUB_WEBHOOK_SECRET` です。
+4. **Routine の環境を向ける（人）**: Routine の環境には、Worker の URL を、リポジトリの頭まで入れて置きます（環境変数のリポジトリは今までどおり、頭を付けない）。フックの知らせと OpenTelemetry の送り先も同じ頭にします。
+
+   | 名前                          | 値（作り物）                                                |
+   | ----------------------------- | ----------------------------------------------------------- |
+   | `FACTORY_WORKER_URL`          | `https://<Worker の URL>/r/example-owner/example-repo`      |
+   | `FACTORY_SIGNAL_URL`          | 同じ                                                        |
+   | `OTEL_EXPORTER_OTLP_ENDPOINT` | `https://<Worker の URL>/r/example-owner/example-repo/otlp` |
+
+   頭のリポジトリの名前は、台帳の行の `repository` と同じ綴り（大文字・小文字も）にします。起動の文の `claim_url` は行の綴りで作り、指示文はそれを `$FACTORY_WORKER_URL/claim` と文字のまま比べるので、綴りが違うと、Routine は毎回何もせずに終わります（Worker の側は大文字・小文字を区別せずに受けるので、気づきにくい）。
+
+5. **確かめる**: `GET /state`・`GET /board` に同じ頭を付けると、そのリポジトリの指揮を読みます。影の確かめ方は [shadow.md](shadow.md) の「配って確かめる」です。
 
 D1 の書き込みの上限（`D1_WRITE_ROWS_PER_HOUR`・`D1_DAILY_WRITE_LIMIT`）と見直しの読みの上限（`PLAN_READS_PER_HOUR`）は、指揮（リポジトリ）ごとに数えます。置いているなら、リポジトリを足すときに、数で割った値に置き直します。
-
-台帳のリポジトリの Routine の環境には、Worker の URL を、リポジトリの頭まで入れて置きます（環境変数のリポジトリは今までどおり）。フックの知らせと OpenTelemetry の送り先も同じ頭にします。
-
-| 名前                          | 値（作り物）                                                |
-| ----------------------------- | ----------------------------------------------------------- |
-| `FACTORY_WORKER_URL`          | `https://<Worker の URL>/r/example-owner/example-repo`      |
-| `FACTORY_SIGNAL_URL`          | 同じ                                                        |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | `https://<Worker の URL>/r/example-owner/example-repo/otlp` |
-
-頭のリポジトリの名前は、台帳の行の `repository` と同じ綴り（大文字・小文字も）にします。起動の文の `claim_url` は行の綴りで作り、指示文はそれを `$FACTORY_WORKER_URL/claim` と文字のまま比べるので、綴りが違うと、Routine は毎回何もせずに終わります（Worker の側は大文字・小文字を区別せずに受けるので、気づきにくい）。
-
-`GET /state`・`GET /board` も、同じ頭を付けると、そのリポジトリの指揮を読みます。
-
-行は、人が D1 に足します（値は作り物）。`mode` は `shadow`・`live`・`paused` のどれかで、書き損じは影として読みます。`settings` に置ける名前と読み方は [repositories.md](../design/repositories.md) の「リポジトリの台帳」です。
-
-```bash
-npx wrangler d1 execute routines-metrics --remote --command \
-  "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES ('example-owner/example-repo', 'shadow', '{\"BASE_BRANCH\":\"develop\"}', unixepoch() * 1000) ON CONFLICT (repository) DO UPDATE SET mode = excluded.mode, settings = excluded.settings, updated_at = excluded.updated_at"
-```
-
-足した後、`GET /state` の `repositories` で、その行の `mode` と、読まれた設定の名前（`settings`）・読まれなかった名前（`ignored`）・JSON の壊れ（`malformed`）を確かめます。
 
 ## スクリプトで作る（`scripts/provision-repository.ts`）
 
