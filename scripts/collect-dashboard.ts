@@ -17,6 +17,7 @@ import {
   assertSafe,
   buildDashboard,
   d1Names,
+  d1NamesOfList,
   databaseIn,
   issuesNeedingTitles,
   type Options,
@@ -43,12 +44,22 @@ const WRANGLER = fileURLToPath(
   new URL("../node_modules/wrangler/bin/wrangler.js", import.meta.url),
 );
 
-/** D1 の名前を選ぶ設定（リポジトリの wrangler.jsonc） */
+/** 手元の D1 の名前を選ぶ設定（リポジトリの wrangler.jsonc） */
 const CONFIG = new URL("../wrangler.jsonc", import.meta.url);
+
+/** 流す先にある D1 の名前。手元は wrangler.jsonc、本番は Cloudflare のアカウントの D1 の一覧（wrangler d1 list） */
+const knownDatabases = (mode: Options["mode"]): string[] => {
+  if (mode === "local") return d1Names(parseJsonc(readFileSync(CONFIG, "utf8")));
+  const stdout = execFileSync(process.execPath, [WRANGLER, "d1", "list", "--json"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  return d1NamesOfList(stdout);
+};
 
 /**
  * `node` に渡す引数（リポジトリに入れた wrangler で、SQL を 1 つ流す）。どの値も wrangler の引数と読まれない形にする。
- * D1 の名前は databaseIn が返す設定の側の文字を入れ、--remote・--local は決まった文字にする。SQL は `--command=` に続けて 1 つの引数で渡す
+ * D1 の名前は databaseIn が返す一覧の側の文字を入れ、--remote・--local は決まった文字にする。SQL は `--command=` に続けて 1 つの引数で渡す
  * （問い合わせは SQL のコメント `-- ` で始まるので、`--command` と分けると、wrangler が SQL を引数と読んで流せない）
  */
 export const wranglerArgs = (opts: Pick<Options, "database" | "mode">, sql: string): string[] => [
@@ -135,7 +146,7 @@ export const writeDashboard = (
 const main = async (): Promise<void> => {
   const now = Date.now();
   const opts = parseArgs(process.argv.slice(2), now);
-  const database = databaseIn(d1Names(parseJsonc(readFileSync(CONFIG, "utf8"))), opts.database);
+  const database = databaseIn(knownDatabases(opts.mode), opts.database);
   const rows: Rows = {
     reviews: queryRows(opts, database, QUERIES.reviews).map(toReviewRow),
     reads: queryRows(opts, database, QUERIES.reads).map(toReadRow),

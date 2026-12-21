@@ -14,6 +14,7 @@ import {
   buildSummary,
   buildWaits,
   d1Names,
+  d1NamesOfList,
   databaseIn,
   issuesNeedingTitles,
   parseArgs,
@@ -380,12 +381,24 @@ describe("D1 の名前", () => {
     for (const config of [null, {}, { d1_databases: "x" }]) assert.deepEqual(d1Names(config), []);
   });
 
-  it("--database は設定にある名前だけを受け、設定の側の文字を返す", () => {
-    const names = ["routines-metrics", "db_2"];
-    assert.equal(databaseIn(names, "db_2"), "db_2");
-    for (const wanted of ["--persist-to", "-x", "a b", "other", "DB_2"])
-      assert.throws(() => databaseIn(names, wanted), /--database は wrangler.jsonc/u, wanted);
-    assert.throws(() => databaseIn([], "routines-metrics"), /（無い）/u);
+  it("wrangler d1 list --json の出力からアカウントの D1 の名前を読み、形の合わない名前は除く", () => {
+    const stdout = `▲ [WARNING] 前置き\n${JSON.stringify([
+      { uuid: "u1", name: "factory-records" },
+      { uuid: "u2", name: "routines-metrics" },
+      { uuid: "u3", name: "-x" },
+      { uuid: "u4" },
+    ])}`;
+    assert.deepEqual(d1NamesOfList(stdout), ["factory-records", "routines-metrics"]);
+    assert.deepEqual(d1NamesOfList("[]"), []);
+    assert.throws(() => d1NamesOfList("ログイン"), /JSON が無い/u);
+  });
+
+  it("--database は流す先にある名前だけを受け、一覧の側の文字を返す", () => {
+    const names = ["factory-records", "routines-metrics"];
+    assert.equal(databaseIn(names, "factory-records"), "factory-records");
+    for (const wanted of ["--persist-to", "-x", "a b", "other", "Factory-records"])
+      assert.throws(() => databaseIn(names, wanted), /--database は、流す先にある D1/u, wanted);
+    assert.throws(() => databaseIn([], "routines-metrics"), /（ある D1: 無い）/u);
   });
 });
 

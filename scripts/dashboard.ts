@@ -125,26 +125,38 @@ export const repositoryName = (repository: string): string => {
 /** D1 の名前。頭が `-` だと wrangler が引数と読むので、頭は英数字か `_` に限る */
 const DATABASE_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_-]*$/u;
 
-/** wrangler の設定（wrangler.jsonc を読んだ値）の d1_databases にある D1 の名前。形の合わない名前は除く */
+const usableName = (name: unknown): name is string =>
+  typeof name === "string" && DATABASE_PATTERN.test(name);
+
+const fieldOf = (value: unknown, key: string): unknown =>
+  typeof value === "object" && value !== null ? Reflect.get(value, key) : null;
+
+/** 手元の D1: wrangler の設定（wrangler.jsonc を読んだ値）の d1_databases の名前。形の合わない名前は除く */
 export const d1Names = (config: unknown): string[] => {
-  const list =
-    typeof config === "object" && config !== null ? Reflect.get(config, "d1_databases") : null;
+  const list = fieldOf(config, "d1_databases");
   if (!Array.isArray(list)) return [];
-  return list.flatMap((d: unknown) => {
-    const name = typeof d === "object" && d !== null ? Reflect.get(d, "database_name") : null;
-    return typeof name === "string" && DATABASE_PATTERN.test(name) ? [name] : [];
-  });
+  return list.map((d: unknown) => fieldOf(d, "database_name")).filter(usableName);
+};
+
+/** 本番の D1: `wrangler d1 list --json` の出力（アカウントの D1 の一覧）の名前。形の合わない名前は除く */
+export const d1NamesOfList = (stdout: string): string[] => {
+  // JSON の前に行があっても読む（行の頭の `[` から）。`▲ [WARNING]` のような行の途中の `[` は読まない
+  const start = stdout.search(/^\[/mu);
+  if (start === -1) throw new Error("wrangler d1 list の出力に JSON が無い");
+  const parsed: unknown = JSON.parse(stdout.slice(start));
+  if (!Array.isArray(parsed)) throw new Error("wrangler d1 list の出力が配列でない");
+  return parsed.map((d: unknown) => fieldOf(d, "name")).filter(usableName);
 };
 
 /**
- * --database の値を、wrangler の設定にある D1 の名前のどれかに限り、設定の側の文字を返す。
+ * --database の値を、流す先にある D1 の名前のどれかに限り、一覧の側の文字を返す。
  * 引数の文字は、形を確かめても Sonar が wrangler の引数になりうる値と見る（S8705。正規表現・頭の `-` の確かめ・
- * `--` を前に置く形のどれでも消えなかった）ので、wrangler には設定の側の文字を渡す
+ * `--` を前に置く形のどれでも消えなかった）ので、wrangler には一覧の側の文字を渡す
  */
 export const databaseIn = (names: readonly string[], wanted: string): string => {
   for (const name of names) if (name === wanted) return name;
   const known = names.length > 0 ? names.join("・") : "無い";
-  throw new Error(`--database は wrangler.jsonc の D1 の名前にする（${known}）: ${wanted}`);
+  throw new Error(`--database は、流す先にある D1 の名前にする（ある D1: ${known}）: ${wanted}`);
 };
 
 /** 出さないキー（人やセッション・ホストに結びつく） */
