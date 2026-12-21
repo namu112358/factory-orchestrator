@@ -1,4 +1,4 @@
-import { DIRECTOR_NAME, isPaused, isShadow } from "../director/contract.ts";
+import { DIRECTOR_NAME, isPaused } from "../director/contract.ts";
 import { JOB_GUIDES } from "../flow/guides.ts";
 import { checkKey, credential } from "../ingest/ingest.ts";
 import { reject, rejectJson } from "../ingest/rejection.ts";
@@ -79,8 +79,8 @@ function pullUnfit(
   env: Env,
   naming: ReturnType<typeof namingOf>,
 ): Response | null {
-  if (isShadow(env.DIRECTOR_MODE)) {
-    return json({ error: "係が外へ書かないので、PR を作りません", reason: "not-live" }, 503);
+  if (isPaused(env.DIRECTOR_MODE)) {
+    return json({ error: "係を止めているので、PR を作りません", reason: "not-live" }, 503);
   }
   if (!headFitsIssue(input.pullRequest.head, input.issue, naming)) {
     return rejectJson("ブランチが、この Issue のものではありません", 400, "bad-head");
@@ -92,7 +92,8 @@ function pullUnfit(
  * pull_request の付いた `/done` で、指揮の App が係の PR を作る。合言葉と回を先に確かめ（受けられない `/done` で PR を作らない）、
  * ブランチがその Issue のものかを確かめる。作れなければ 502（Routine は呼び直すか、failed で終える）。作れたら PR の番号。
  * 前に受けた終わりの呼び直しなら作らずに null（その間に PR が閉じていても、finish の duplicate と同じに通す）。
- * 影（paused も）では作らずに 503（終わりも受けない。受けると、PR の無いまま pr-created に進むため）
+ * 止め札（paused）では作らずに 503（終わりも受けない。受けると、PR の無いまま pr-created に進むため）。shadow では作る
+ * （アカウントを移す・ラベルの名前を替える手順は、影の間も動いているセッションが最後まで PR を作れる前提）
  */
 async function openPullForDone(
   input: DoneInput & { pullRequest: NonNullable<DoneInput["pullRequest"]> },

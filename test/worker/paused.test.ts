@@ -1,7 +1,7 @@
 /**
  * 止め札（DIRECTOR_MODE が paused）。live で動いている途中に paused にしても、外へ何も書かず（影の止め方がそのまま効く）、
- * 動いているセッションを止める（`/owner` は stale・`/claim` は取らせない）ことを確かめる。shadow では後の 2 つをしない。
- * `/done` の pull_request で指揮の App が PR を作る道は、影でも paused でも止まる。値はすべて作り物。
+ * 動いているセッションを止める（`/owner` は stale・`/claim` は取らせない・`/done` の pull_request で PR を作らない）ことを
+ * 確かめる。shadow では、動いているセッションを止めない。値はすべて作り物。
  */
 import {
   createExecutionContext,
@@ -231,14 +231,17 @@ describe("止め札（DIRECTOR_MODE が paused）", () => {
 });
 
 describe("影（shadow）では、動いているセッションを止めない", () => {
-  it("/owner は回のとおりに答え、/claim は取らせ、/done の pull_request では PR を作らない", async () => {
+  it("/owner は回のとおりに答え、/claim は取らせ、/done の pull_request では App に PR を作りに行く", async () => {
     const { f } = await factory("shadow");
     const token = await start(f, 3401);
     expect(await ownerOf(f, "session-3401-1")).toBe("current");
     expect(await ownerOf(f, "never-claimed")).toBe("unknown");
 
     const done = await doneWithPull(f, 3401, token);
-    expect(done).toMatchObject({ status: 503, body: { reason: "not-live" } });
-    expect(done.calls).toEqual([]);
+    // 偽の GitHub は App のインストールを答えないので、作れずに 502 になる（止め札の 503 ではない）
+    expect(done).toMatchObject({ status: 502, body: { reason: "pr-create-failed" } });
+    expect(done.calls, "App のトークンを作りに行く").toContainEqual(
+      expect.stringMatching(/\/installation$/u),
+    );
   });
 });
