@@ -1,6 +1,7 @@
 name: CI
 
-# 型チェック・テスト・整形・lint を確かめる（check は秘密の値を使わない。sonar のジョブだけが SONAR_TOKEN を使う）。
+# 型チェック・テスト・整形・lint を確かめる（check は秘密の値を使わない。秘密の値は、sonar のジョブの SONAR_TOKEN と、
+# dynamic-ci のジョブの TRUNK_API_TOKEN だけ）。
 # PR の題の形は pr-title.yml が確かめる。edited で流すと、Mergify が列の試しの PR の本文を書き換えるたびに check が
 # 流れ直し、合格で落ち着かずに列の時間切れ（10 分）に掛かるため、ここでは edited で流さない（Issue #467）
 on:
@@ -13,8 +14,44 @@ permissions:
   contents: read
 
 jobs:
+  # Trunk Dynamic CI に、この変更で流すジョブを聞く。Trunk のリポジトリの設定が Learning のモードの間は、答えを記録するだけで
+  # 何も飛ばさない。鍵（TRUNK_API_TOKEN）が無い・Trunk に届かない・答えが無いときは、出力が空になり全部流れる（fork の PR も）。
+  # Enforced にする前に、check と sonar の skipped を門（main の必須チェック）と係が通ったと読むようにする。
+  # 今のままだと、check を飛ばした PR は門の check の success を待ち続ける。
+  # trunk-merge/ は Trunk Merge Queue の列の試し（Trunk は列の試しでは、そのジョブの設定を変えるまで飛ばさない）
+  dynamic-ci:
+    name: Dynamic CI
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: >-
+      github.event_name == 'pull_request' ||
+      startsWith(github.ref, 'refs/heads/trunk-merge/')
+    permissions:
+      contents: read
+      # 変更したファイルを、checkout に土台と頭の両方が無いときに API で読むため
+      pull-requests: read
+    outputs:
+      check: ${{ steps.dynamic-ci.outputs.check }}
+      sonar: ${{ steps.dynamic-ci.outputs.sonar }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          clean: false
+      - id: dynamic-ci
+        name: Trunk Dynamic CI
+        uses: trunk-io/dynamic-ci@eeb2b20e389285b0f4a8f6d456b2ab5152c054aa # v0.1.16
+        with:
+          token: ${{ secrets.TRUNK_API_TOKEN }}
+
+  # 飛ばすのは出力が 'false' のときだけ（空は答えが無いので流す）。!cancelled() が無いと、dynamic-ci が飛んだ（main への push）・
+  # 落ちたときに、GitHub がこのジョブも飛ばす
   check:
     name: check
+    needs: [dynamic-ci]
+    if: >-
+      !cancelled() &&
+      needs.dynamic-ci.outputs.check != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -69,10 +106,15 @@ jobs:
           retention-days: 1
 
   # SonarQube Cloud に解析とカバレッジを送る（Quality Gate の合否は、SonarQube Cloud の App がチェックに付ける）。
-  # check と分けるのは、SonarQube Cloud に届かないときに check を落とさないため。SONAR_TOKEN が無ければ送らない
+  # check と分けるのは、SonarQube Cloud に届かないときに check を落とさないため。SONAR_TOKEN が無ければ送らない。
+  # check のカバレッジを読むので、check が通ったときだけ流す（!cancelled() が needs の既定の「すべて success」を外すため）
   sonar:
     name: sonar
-    needs: check
+    needs: [check, dynamic-ci]
+    if: >-
+      !cancelled() &&
+      needs.dynamic-ci.outputs.sonar != 'false' &&
+      needs.check.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
