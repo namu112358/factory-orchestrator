@@ -66,7 +66,7 @@ node --experimental-strip-types scripts/estimate-d1-writes.ts migrations/00NN_xx
   - App のトークンを作れないとき（鍵が読めない・App が入っていない）は、理由を Worker のログに出して `GITHUB_READ_TOKEN` に倒します。
   - 読むトークンは、App に入っている権限のうち読むもの（Checks・Contents・Issues・Metadata・Pull requests・Webhooks）だけを、read で頼んで作ります。下の書き込みの権限を App に足しても、読むトークンは読むだけです。
 - GitHub に書くのも、同じ App でできます（任意）。App の Repository permissions の Issues と Pull requests を Read and write にすると、係は書くたびに、使い道の権限だけに絞ったインストールのトークンを作って書きます（`src/dispatch/core/write-permissions.ts`）。書き手は `<App の slug>[bot]` になります。
-  - PR のブランチに土台を取り込む（`update-branch`）トークンは、Contents の書き込みも頼みます。App の Contents を Read-only のままにすると、このトークンだけ作れず、`update-branch` は `GITHUB_WRITE_TOKEN` で書きます（Contents の書き込みを App に入れるかは、リポジトリごとに決めます。入れると、App のトークンでブランチに push できるようになります）。
+  - PR のブランチに土台を取り込む（`update-branch`）トークンは、Contents の書き込みも頼みます。App の Contents を Read-only のままにすると、このトークンだけ作れず、`update-branch` は `GITHUB_WRITE_TOKEN` で書きます（Contents の書き込みを App に入れるかは、リポジトリごとに決めます。入れると、App のトークンでブランチに push できるようになります。土台が `.github/workflows/` を変えた後の取り込みは、Workflows の権限が無い App のトークンでは断られる見込みで、実地では確かめていません。断られても `GITHUB_WRITE_TOKEN` には倒れないので、入れるなら Workflows の書き込みも足すかを確かめてからにします）。
   - App に権限が無い・トークンを作れないときは、理由を Worker のログに出して `GITHUB_WRITE_TOKEN` に倒します。`GITHUB_WRITE_TOKEN` は今も必ず要る値なので、移る間は置いたままにします。
   - 権限を足したら、App を入れたアカウントで、増えた権限を承認します（承認するまで、インストールの権限は前のまま）。
   - Issue のステータスとフィールドを App のトークンで書けるかは、実地では確かめていません。書けなければ（403・404）、D1 の `status_writes` に残ります。
