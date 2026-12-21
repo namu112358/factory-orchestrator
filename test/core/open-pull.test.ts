@@ -44,7 +44,13 @@ describe("prCreator（/claim の答えの pr_creator）", () => {
     };
     assert.equal(prCreator({ ...one, GITHUB_APP_ID: " 1 " }), "app");
     assert.equal(prAppKey({ ...one, GITHUB_APP_ID: "1" }), "shared");
-    assert.equal(prAppKey({ ...app, GITHUB_APP_ID: "1", GITHUB_APP_PRIVATE_KEY: "shared" }), "pem");
+    assert.equal(
+      prAppKey({ ...app, GITHUB_APP_ID: "1", GITHUB_APP_PRIVATE_KEY: "shared" }),
+      "shared",
+      "別の App だったころの鍵が Cloudflare に残っていても、ID が同じなら読み書きの App の鍵",
+    );
+    assert.equal(prAppKey({ ...app, GITHUB_APP_ID: "2", GITHUB_APP_PRIVATE_KEY: "other" }), "pem");
+    assert.equal(prAppKey({ ...app, GITHUB_APP_ID: "1" }), "pem");
     assert.equal(prCreator({ ...one, GITHUB_APP_ID: "2" }), "routine");
     assert.equal(prCreator(one), "routine");
     assert.equal(

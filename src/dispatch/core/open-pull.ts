@@ -36,16 +36,19 @@ export type PrAppEnv = {
 
 /**
  * PR を作る App の秘密鍵。App を 1 つにまとめたとき（GITHUB_PR_APP_ID が GITHUB_APP_ID と同じ）は、読み書きの App の鍵を
- * 使う（同じ鍵を 2 か所に置かせない）。GITHUB_PR_APP_ID を置かなければ、読み書きの App があっても PR は作らない
+ * 使う（同じ鍵を 2 か所に置かせない）。別の App だったころの GITHUB_PR_APP_PRIVATE_KEY は、GitHub の環境から消しても
+ * Cloudflare に残る（配りは秘密の値を消さない）ので、ID が同じなら読み書きの App の鍵を先にする。
+ * GITHUB_PR_APP_ID を置かなければ、読み書きの App があっても PR は作らない
  * （PR の作者が bot に替わると、ROUTINE_PR_AUTHOR と .mergify.yml の付け替えが要るので、黙って替えない）
  */
 export const prAppKey = (env: PrAppEnv): string => {
   const own = env.GITHUB_PR_APP_PRIVATE_KEY ?? "";
-  if (own !== "") return own;
   const appId = env.GITHUB_PR_APP_ID?.trim() ?? "";
-  return appId !== "" && appId === (env.GITHUB_APP_ID?.trim() ?? "")
-    ? (env.GITHUB_APP_PRIVATE_KEY ?? "")
-    : "";
+  const shared =
+    appId !== "" && appId === (env.GITHUB_APP_ID?.trim() ?? "")
+      ? (env.GITHUB_APP_PRIVATE_KEY ?? "")
+      : "";
+  return shared || own;
 };
 
 /**
