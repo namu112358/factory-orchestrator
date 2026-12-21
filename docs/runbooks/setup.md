@@ -76,6 +76,7 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 - 係の PR を bot に作らせるときは、`GITHUB_PR_APP_ID`（変数）に、PR を作る App の ID を置きます（任意）。
   - 読み書きの App と 1 つにまとめるなら、`GITHUB_PR_APP_ID` に `GITHUB_APP_ID` と同じ値を置きます。秘密鍵は `GITHUB_APP_PRIVATE_KEY` を使うので、`GITHUB_PR_APP_PRIVATE_KEY` は置きません。App には Pull requests の Read and write が要ります。`GITHUB_PR_APP_ID` を置かなければ、読み書きの App があっても、PR は係の Routine が作ります（作者が替わるので、黙って替えない）。
   - 別の App にするなら、`GITHUB_PR_APP_PRIVATE_KEY`（秘密の値）も置きます。
+  - 危険度の高い Issue の PR で、実装した人（回の持ち主）にレビューを頼むには、この設定が要ります。係の Routine が PR を作ると作者が持ち主になり、GitHub は作者その人にレビューを頼ませないので、頼まずに D1 の `pull_people_writes` に `skipped`（`author`）を残します。
   - 係の Routine は、GitHub への呼び出しの資格をクラウドの中継が持ち主のものに差し替えるので、自分で PR を作ると作者が持ち主になります。持ち主は自分の PR を Code Owner として Approve できません。置くと、係は push だけして、指揮がこの App で draft の PR を作ります（作者は `<App の slug>[bot]`）。
   - 別の App にするときは、Repository permissions は Pull requests の Read and write だけにし、Webhook は Active を外して作り、係が PR を作るリポジトリにだけ入れます。分けると、PR を作る鍵が漏れても PR を作れるだけで済みます（トークンは、どちらの形でも使うたびに使い道の権限に絞って作る）。
   - 置いたら、`ROUTINE_PR_AUTHOR` と `.mergify.yml` の `author=` を `<App の slug>[bot]` に合わせます。Mergify が自動でマージするのは bot の PR と持ち主の PR だけです（持ち主の PR は `.mergify.yml` の `owner` の列に入ります）。
