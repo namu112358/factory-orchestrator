@@ -110,7 +110,7 @@ describe("係が作った開いている Issue（mainCiIssues）", () => {
     ...extra,
   });
 
-  it("本文の 1 行めの印と priority:p1 の両方がある Issue だけ。印だけ・ラベルだけ・PR・2 行め以降の印は数えない", () => {
+  it("本文の印と priority:p1 の両方がある Issue だけ。印だけ・ラベルだけ・PR は数えない", () => {
     const marked = `${mainCiMarker(SHA)}\n\n本文`;
     const json = [
       row(1, marked, [MAIN_CI_LABEL]),
@@ -122,14 +122,42 @@ describe("係が作った開いている Issue（mainCiIssues）", () => {
       row(7, null, [MAIN_CI_LABEL]),
       "x",
     ];
-    assert.deepEqual(mainCiIssues(json), [1, 6]);
+    assert.deepEqual(mainCiIssues(json), [1, 5, 6]);
     assert.deepEqual(mainCiIssues({ message: "Not Found" }), []);
   });
 
-  it("印は 40 桁か 64 桁の SHA だけ", () => {
+  it("リファインメントが本文を書き直し、印が末尾の「元の本文」に移っても読む（2026-12-21 の #695〜#701 の重複）", () => {
+    const original = decideMainCi(input({}), NOW);
+    assert.equal(original.kind, "create");
+    if (original.kind !== "create") return;
+    const refined = [
+      "## 目的",
+      "",
+      "`main` の CI を通す。",
+      "",
+      "<details>",
+      "<summary>元の本文</summary>",
+      "",
+      original.body,
+      "",
+      "</details>",
+    ].join("\r\n");
+    assert.equal(markedSha(refined), SHA);
+    assert.deepEqual(mainCiIssues([row(9, refined, [MAIN_CI_LABEL])]), [9]);
+  });
+
+  it("印は 40 桁か 64 桁の SHA だけ。コードの囲みの中の印（人が写したもの）は読まない", () => {
     assert.equal(markedSha(mainCiMarker(SHA)), SHA);
     assert.equal(markedSha("<!-- routines-metrics:main-ci sha=abc -->"), null);
+    assert.equal(markedSha(`\`${mainCiMarker(SHA)}\``), null);
     assert.equal(markedSha(null), null);
+    assert.equal(markedSha(["```md", mainCiMarker(SHA), "```"].join("\n")), null);
+    assert.equal(markedSha(["~~~", mainCiMarker(SHA), "~~~"].join("\n")), null);
+    assert.equal(
+      markedSha(["```", mainCiMarker(OTHER), "```", "", mainCiMarker(SHA)].join("\n")),
+      SHA,
+      "囲みの後の印は読む",
+    );
   });
 
   it("印のラベルは flow.json の優先度の札にある（人だけが付ける priority:p0 ではない）", () => {
