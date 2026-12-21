@@ -24,7 +24,7 @@ const base64url = (bytes: Uint8Array): string => {
 
 /** base64（空白は先に除く）。使えない字があれば null */
 const fromBase64 = (text: string): Uint8Array<ArrayBuffer> | null => {
-  const body = text.replace(/=+$/u, "");
+  const body = text.replace(/(?<!=)=+$/u, "");
   const out: number[] = [];
   let bits = 0;
   let value = 0;

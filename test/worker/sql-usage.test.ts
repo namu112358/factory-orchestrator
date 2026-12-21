@@ -8,6 +8,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Director } from "../../src/director/director.ts";
+import { byCodeUnit } from "../../src/flow/core/order.ts";
 import { digestText, isSlackNotice, type DigestNotice } from "../../src/slack/core/slack.ts";
 import { runDigest } from "../../src/slack/slack.ts";
 import { handleState } from "../../src/telemetry/state.ts";
@@ -209,7 +210,7 @@ describe("指揮の読み書きの行の数え", () => {
     const { sqlUsage } = await response.json<{
       sqlUsage: Record<string, number | string | Record<string, unknown>>;
     }>();
-    expect(Object.keys(sqlUsage).sort()).toEqual(
+    expect(Object.keys(sqlUsage).sort(byCodeUnit)).toEqual(
       [
         "alertRatio",
         "byOp",
@@ -222,7 +223,7 @@ describe("指揮の読み書きの行の数え", () => {
         "writtenRatio",
         // 書く量を絞っているか
         "throttle",
-      ].sort(),
+      ].sort(byCodeUnit),
     );
     expect(sqlUsage).toMatchObject({
       day: "2031-01-06",

@@ -35,7 +35,10 @@ function lines(source: string): Line[] {
   return out;
 }
 
-const KEY = /^([A-Za-z_][\w-]*):(?:\s+(.*))?$/u;
+const KEY = /^([A-Za-z_][\w-]*):(?:\s(.*))?$/u;
+
+/** 「key: value」の value（無ければ空） */
+const inlineValue = (m: RegExpExecArray): string => (m[2] ?? "").trimStart();
 
 /** lines[at] から、字下げ indent の塊を読む。返すのは値と、次に読む位置 */
 function block(ls: Line[], at: number, indent: number): [Yaml, number] {
@@ -73,8 +76,9 @@ function block(ls: Line[], at: number, indent: number): [Yaml, number] {
     if (m === null) throw new Error(`${line.no} 行: 鍵の行でない ${line.text}`);
     const key = m[1];
     if (key in map) throw new Error(`${line.no} 行: 同じ鍵 ${key}`);
-    if (m[2] !== undefined && m[2] !== "") {
-      map[key] = scalar(m[2], line.no);
+    const inline = inlineValue(m);
+    if (inline !== "") {
+      map[key] = scalar(inline, line.no);
       i++;
       continue;
     }

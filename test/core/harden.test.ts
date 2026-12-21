@@ -13,6 +13,7 @@ import {
   readyCheck,
   writeResult,
 } from "../../src/dispatch/core/dispatch.ts";
+import { byCodeUnit } from "../../src/flow/core/order.ts";
 import {
   CI_CHECK_NAMES,
   GATE_CHECKS,
@@ -106,7 +107,7 @@ function checkGates(c: MergifyConfig): void {
     merge: c.queue.merge,
   };
   assert.deepEqual(
-    c.top.toSorted(),
+    c.top.toSorted(byCodeUnit),
     ["commands_restrictions", "merge_protections", "merge_protections_settings", "queue_rules"],
     "一番上の鍵",
   );
@@ -148,15 +149,17 @@ function checkGates(c: MergifyConfig): void {
     ...ciOf(CI_CHECK_NAMES),
     `check-success=@${PULLFROG_APP_SLUG}/${PULLFROG_CHECK_NAME}`,
     ...GATE_CHECKS.map((g) => `check-success=@${g.appSlug}/${g.name}`),
-  ].toSorted();
-  const onTrial = ciOf(CI_CHECK_NAMES.filter((name) => name !== TITLE_CHECK_NAME)).toSorted();
+  ].toSorted(byCodeUnit);
+  const onTrial = ciOf(CI_CHECK_NAMES.filter((name) => name !== TITLE_CHECK_NAME)).toSorted(
+    byCodeUnit,
+  );
   const checked = {
     queue: [c.queue.queue, all],
     merge: [c.queue.merge, onTrial],
     success: [c.protection.success, onTrial],
   } as const;
   for (const [name, [conditions, checks]] of Object.entries(checked)) {
-    const found = conditions.filter((x) => x.startsWith("check-")).toSorted();
+    const found = conditions.filter((x) => x.startsWith("check-")).toSorted(byCodeUnit);
     assert.deepEqual(found, checks, `${name}: チェック`);
   }
   // main の必須チェック（人が手で押すマージも止める）: 版の PR と列の試しの PR のほかは CI の check と App のチェック、
@@ -165,7 +168,10 @@ function checkGates(c: MergifyConfig): void {
   const gates = GATE_CHECKS.map(gateOf);
   const releaseGates = GATE_CHECKS.filter((g) => g.release).map(gateOf);
   assert.deepEqual(
-    c.mainProtections.map((p) => ({ if: p.if.toSorted(), success: p.success.toSorted() })),
+    c.mainProtections.map((p) => ({
+      if: p.if.toSorted(byCodeUnit),
+      success: p.success.toSorted(byCodeUnit),
+    })),
     [
       {
         // 元の PR が列にいる間は当てない（列の試しの PR で、言語ごとに付く CodeQL の neutral で外れないように）
@@ -175,16 +181,16 @@ function checkGates(c: MergifyConfig): void {
           "base=main",
           "queue-position=-1",
         ],
-        success: [`check-success=@${CI_APP_SLUG}/check`, ...gates].toSorted(),
+        success: [`check-success=@${CI_APP_SLUG}/check`, ...gates].toSorted(byCodeUnit),
       },
       {
         if: ["base=main", "head~=^release-please--", "queue-position=-1"],
-        success: releaseGates.toSorted(),
+        success: releaseGates.toSorted(byCodeUnit),
       },
       // fork から版の PR・列の試しの PR と同じ名前のブランチで出しても、門が外れない
       {
         if: [`-${repoCondition(c)}`, "base=main"],
-        success: [`check-success=@${CI_APP_SLUG}/check`, ...gates].toSorted(),
+        success: [`check-success=@${CI_APP_SLUG}/check`, ...gates].toSorted(byCodeUnit),
       },
     ],
     "main の必須チェック",
@@ -201,7 +207,7 @@ function checkReleaseQueue(c: MergifyConfig, releaseGates: readonly string[]): v
   const release = c.releaseQueue;
   assert.equal(release.mergeMethod, "squash");
   assert.deepEqual(
-    release.queue.toSorted(),
+    release.queue.toSorted(byCodeUnit),
     [
       "#changes-requested-reviews-by=0",
       "#commits-behind=0",
@@ -211,12 +217,12 @@ function checkReleaseQueue(c: MergifyConfig, releaseGates: readonly string[]): v
       "head~=^release-please--",
       repo,
       ...releaseGates,
-    ].toSorted(),
+    ].toSorted(byCodeUnit),
     "版の PR の列に入れる条件",
   );
   assert.deepEqual(
-    release.merge.toSorted(),
-    [`author=${RELEASE_PR_AUTHOR}`, repo].toSorted(),
+    release.merge.toSorted(byCodeUnit),
+    [`author=${RELEASE_PR_AUTHOR}`, repo].toSorted(byCodeUnit),
     "版の PR をマージする条件",
   );
   // 版の PR は自分では列に入らない（コメントでだけ入る）

@@ -29,6 +29,7 @@
     "@types/node": "26.6.12",
     "@vitest/coverage-istanbul": "5.1.2",
     "dependency-cruiser": "18.9.1",
+    "eslint-plugin-regexp": "3.3.3",
     "fallow": "3.59.1",
     "knip": "6.55.0",
     "oxfmt": "0.83.0",

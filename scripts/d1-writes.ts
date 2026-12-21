@@ -111,6 +111,13 @@ const unquote = (raw: string): string => {
   return raw.toLowerCase();
 };
 
+/** 列の定義の頭の名前と、その後ろ（頭の空白を除く） */
+const COLUMN_NAME = new RegExp(`^${NAME}`, "iu");
+const columnOf = (part: string): { name: string; rest: string } | null => {
+  const m = COLUMN_NAME.exec(part);
+  return m ? { name: unquote(m[1]!), rest: part.slice(m[0].length).trimStart() } : null;
+};
+
 const IF_EXISTS = String.raw`(?:IF\s+EXISTS\s+)?`;
 
 // ---- 表と索引の覚え ----
@@ -177,10 +184,10 @@ export const autoIndexCount = (body: string): number => {
   const constraintRe = /^(?:CONSTRAINT\s+\S+\s+)?(PRIMARY\s+KEY|UNIQUE|CHECK|FOREIGN\s+KEY)\b/iu;
   for (const part of parts) {
     if (constraintRe.test(part)) continue;
-    const m = new RegExp(`^${NAME}\\s*(.*)$`, "isu").exec(part);
-    if (!m) continue;
-    const type = /^([A-Za-z]+)/u.exec(m[2]!.trim())?.[1] ?? "";
-    types.set(unquote(m[1]!), type.toUpperCase());
+    const column = columnOf(part);
+    if (!column) continue;
+    const type = /^([A-Za-z]+)/u.exec(column.rest.trim())?.[1] ?? "";
+    types.set(column.name, type.toUpperCase());
   }
   let n = 0;
   for (const part of parts) {
@@ -197,11 +204,10 @@ export const autoIndexCount = (body: string): number => {
       }
       continue;
     }
-    const m = new RegExp(`^${NAME}\\s*(.*)$`, "isu").exec(part);
-    if (!m) continue;
-    const rest = m[2]!;
-    if (/\bPRIMARY\s+KEY\b/iu.test(rest) && types.get(unquote(m[1]!)) !== "INTEGER") n++;
-    n += (rest.match(/\bUNIQUE\b/giu) ?? []).length;
+    const column = columnOf(part);
+    if (!column) continue;
+    if (/\bPRIMARY\s+KEY\b/iu.test(column.rest) && types.get(column.name) !== "INTEGER") n++;
+    n += (column.rest.match(/\bUNIQUE\b/giu) ?? []).length;
   }
   return n;
 };
@@ -294,8 +300,9 @@ const addIndex = (ctx: Ctx, table: string, index: string): void => {
 const cteNames = (masked: string): Set<string> => {
   const names = new Set<string>();
   if (!/\bWITH\b/iu.test(masked)) return names;
+  // 名前の途中（名前に使う字・引用の記号の直後）からは読み始めない。続く字の数だけ試し直して遅くなるため
   const re = new RegExp(
-    `${NAME}\\s*(?:\\([^()]*\\)\\s*)?AS\\s*(?:(?:NOT\\s+)?MATERIALIZED\\s*)?\\(`,
+    `(?<![\\w$"\\x60[])${NAME}\\s*(?:\\([^()]*\\)\\s*)?AS\\s*(?:(?:NOT\\s+)?MATERIALIZED\\s*)?\\(`,
     "giu",
   );
   for (const m of masked.matchAll(re)) names.add(unquote(m[1]!));

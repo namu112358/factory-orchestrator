@@ -12,6 +12,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Director } from "../../src/director/director.ts";
+import { byCodeUnit } from "../../src/flow/core/order.ts";
 import { promiseOf } from "../../src/flow/core/promise.ts";
 import {
   digestId,
@@ -401,7 +402,7 @@ describe("人の番に入ったときの DM", () => {
     fake.issue(106, { assignees: ["alice", "bob", "stranger"] });
     const notice: DmNotice = { kind: "dm", id: "n-106", issue: 106, reason: "approve", pr: 12 };
     await deliver(fake, [notice], slackEnv());
-    expect(fake.posts.map((p) => p.channel).sort()).toEqual(["U0AAAAAAA", "U0BBBBBBB"]);
+    expect(fake.posts.map((p) => p.channel).sort(byCodeUnit)).toEqual(["U0AAAAAAA", "U0BBBBBBB"]);
     expect(JSON.stringify(fake.posts[0].blocks)).toContain(
       "https://github.com/test-owner/test-repo/pull/12",
     );

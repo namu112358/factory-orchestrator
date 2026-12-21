@@ -19,6 +19,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import { renderFile, type WranglerConfig } from "../../scripts/render-wrangler-config.ts";
+import { byCodeUnit } from "../../src/flow/core/order.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 const worker = read(".github/workflows/deploy-worker.yml");
@@ -359,7 +360,7 @@ describe("deploy-worker.yml（承認のジョブ）", () => {
   it("印の無い承認の環境（GitHub が保護なしで作ったものなど）では止まる", () => {
     const r = runBash(script, { MARK: "", PENDING: "0026_x.sql" });
     assert.equal(r.code, 1);
-    assert.match(r.summary, /印.*が無いので、当てずに止めた/u);
+    assert.match(r.summary, /印[^印]*が無いので、当てずに止めた/u);
     assert.equal(runBash(script, { MARK: "1", PENDING: "0026_x.sql" }).code, 1);
     assert.equal(runBash(script, { MARK: "true", PENDING: "0026_x.sql" }).code, 0);
   });
@@ -385,7 +386,7 @@ describe("deploy-worker.yml（書き込みの行数を見積もる段）", () =>
     });
     return { ...r, asked: existsSync(called) };
   };
-  const files = readdirSync(new URL("../../migrations/", import.meta.url)).sort();
+  const files = readdirSync(new URL("../../migrations/", import.meta.url)).sort(byCodeUnit);
 
   it("空の D1（最初のマイグレーションから当てる）では、まだ無い表の行数を問い合わせずに見積もる", () => {
     const r = run(files.join(" "));

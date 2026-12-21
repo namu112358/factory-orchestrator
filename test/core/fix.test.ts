@@ -13,6 +13,7 @@ import {
 } from "../../src/dispatch/core/dispatch.ts";
 import { outcomeFits, parseDoneInput } from "../../src/dispatch/core/run.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
+import { byCodeUnit } from "../../src/flow/core/order.ts";
 import {
   CI_CHECK_NAMES,
   GATE_CHECKS,
@@ -326,15 +327,15 @@ describe(".mergify.yml の条件は、決まりの値に合う", () => {
         assert.ok(conditions.includes(condition), `${section}: ${condition}`);
       const checks = conditions.filter((c) => c.startsWith("check-"));
       assert.deepEqual(
-        checks.toSorted(),
-        required.toSorted(),
+        checks.toSorted(byCodeUnit),
+        required.toSorted(byCodeUnit),
         `${section}: App で縛らないチェックの条件が無い`,
       );
     }
   });
 
   it("自分で列に入れる形（auto_merge_conditions と queue_rules）で、squash でマージし、draft を入れない", () => {
-    assert.deepEqual(mergify.top.toSorted(), [
+    assert.deepEqual(mergify.top.toSorted(byCodeUnit), [
       "commands_restrictions",
       "merge_protections",
       "merge_protections_settings",

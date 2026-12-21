@@ -50,7 +50,7 @@ describe("9 件を同時に流した本物の流れ（Issue #194）", () => {
       (await snapshot())
         .filter((s) => s.turn === "ai" || (s.turn === "outside" && s.phase !== "approve-wait"))
         .map((s) => s.issue)
-        .toSorted();
+        .toSorted((a, b) => a - b);
     const plan = (n: number) => f.planOf(I(n));
     const firesOf = (n: number) => firedRuns(f).filter((r) => r.startsWith(`${I(n)}:`));
 
