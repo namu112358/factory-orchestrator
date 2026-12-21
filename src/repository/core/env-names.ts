@@ -31,6 +31,11 @@ export type EnvName = {
    * `WORKER_VAR_<名前>` のまま Secrets に置かせる。Cloudflare では平文の変数のまま
    */
   hidden?: true;
+  /**
+   * リポジトリごとに変えられる設定。印の無い行は Worker で 1 つ。値は D1 の台帳に置く（core/registry.ts）ので、
+   * 秘密の値には付けない
+   */
+  perRepository?: true;
 };
 
 export const ENV_NAMES: readonly EnvName[] = [
@@ -140,6 +145,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     need: "optional",
     use: "Slack の毎時のまとめのチャンネル",
     hidden: true,
+    perRepository: true,
   },
   // 既定の口は ROUTINE_FIRE_URL と 2 つで 1 組。無ければ、登録の無い人の Issue は起動しない（docs/design/routines.md）
   {
@@ -167,6 +173,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     kind: "var",
     need: "optional",
     use: "live・影（shadow）・止め札（paused）のどれか",
+    perRepository: true,
   },
   {
     name: "ROUTINE_FIRE_URL",
@@ -193,16 +200,41 @@ export const ENV_NAMES: readonly EnvName[] = [
   { name: "GIT_SHA", kind: "var", need: "optional", use: "配った commit の SHA" },
   { name: "BUNDLED_PACKAGES", kind: "var", need: "optional", use: "束ねた npm パッケージ" },
   // 名前の設定（src/repository/naming.ts。docs/design/naming.md）
-  { name: "ISSUE_BRANCH", kind: "var", need: "optional", use: "Issue のブランチの形" },
-  { name: "ROUTINE_PR_AUTHOR", kind: "var", need: "optional", use: "PR を作るアカウント" },
-  { name: "BASE_BRANCH", kind: "var", need: "optional", use: "元のブランチ" },
-  { name: "CI_CHECK_NAMES", kind: "var", need: "optional", use: "CI のチェックの名前" },
-  { name: "MERGE_QUEUE_CHECK", kind: "var", need: "optional", use: "マージキューのチェックの名前" },
+  {
+    name: "ISSUE_BRANCH",
+    kind: "var",
+    need: "optional",
+    use: "Issue のブランチの形",
+    perRepository: true,
+  },
+  {
+    name: "ROUTINE_PR_AUTHOR",
+    kind: "var",
+    need: "optional",
+    use: "PR を作るアカウント",
+    perRepository: true,
+  },
+  { name: "BASE_BRANCH", kind: "var", need: "optional", use: "元のブランチ", perRepository: true },
+  {
+    name: "CI_CHECK_NAMES",
+    kind: "var",
+    need: "optional",
+    use: "CI のチェックの名前",
+    perRepository: true,
+  },
+  {
+    name: "MERGE_QUEUE_CHECK",
+    kind: "var",
+    need: "optional",
+    use: "マージキューのチェックの名前",
+    perRepository: true,
+  },
   {
     name: "MERGE_QUEUE_FAILED_TITLES",
     kind: "var",
     need: "optional",
     use: "マージキューの失敗の題",
+    perRepository: true,
   },
   // 起動の口・枠・起動の回数・休みの設定（src/dispatch/ports.ts。docs/design/routines.md）
   { name: "FIRE_PORTS_PER_OWNER", kind: "var", need: "optional", use: "人ごとの口の数" },
@@ -250,6 +282,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     need: "optional",
     use: "Issue のステータスを書くか",
     flag: true,
+    perRepository: true,
   },
   {
     name: "PLAN_AUTO_REFINE",
@@ -257,6 +290,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     need: "optional",
     use: "優先度のラベルで自動のリファインメントを拾うか",
     flag: true,
+    perRepository: true,
   },
   {
     name: "PLAN_OVERLAP_GATE",
@@ -264,6 +298,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     need: "optional",
     use: "触るファイルが重なる仕事が動いている間、実装に着手しないか（既定は入）",
     flag: true,
+    perRepository: true,
   },
   {
     name: "PLAN_CONFLICT_RECHECK_MS",
