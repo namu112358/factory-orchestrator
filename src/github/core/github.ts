@@ -8,6 +8,7 @@ import {
   labelFlags,
   startSignal,
 } from "../../flow/core/labels.ts";
+import { byCodeUnit } from "../../flow/core/order.ts";
 import {
   PULLFROG_APP_SLUG,
   PULLFROG_CHECK_NAME,
@@ -138,7 +139,7 @@ function pick(names: string[], prefix: string, keepPrefix = false): string | nul
   const values = names
     .filter((name) => name.startsWith(prefix))
     .map((name) => (keepPrefix ? name : name.slice(prefix.length)))
-    .sort();
+    .sort(byCodeUnit);
   return values.length > 0 ? values.join(",") : null;
 }
 

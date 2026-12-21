@@ -1,5 +1,6 @@
 import * as v from "valibot";
 
+import { byCodeUnit } from "../../flow/core/order.ts";
 import { decimalInt, envValue } from "../../flow/core/schema.ts";
 import type { Job } from "../../flow/core/types.ts";
 /**
@@ -293,7 +294,7 @@ export function firePortViews(
   accounts: PortAccounts = new Map(),
 ): FirePortView[] {
   return [...calls.keys()]
-    .toSorted()
+    .toSorted(byCodeUnit)
     .map((port) => {
       const count = countOf(port, calls, accounts, budget, now);
       const n = count.portTimes.length;
@@ -320,7 +321,7 @@ export function fireAccountViews(
 ): FireAccountView[] {
   const names = new Set([...calls.keys()].flatMap((port) => accounts.get(port) ?? []));
   return [...names]
-    .toSorted()
+    .toSorted(byCodeUnit)
     .map((account) => {
       const n = accountCallsOf(calls, accounts, account, budget, now).length;
       const left = budget.accountLimit - n;

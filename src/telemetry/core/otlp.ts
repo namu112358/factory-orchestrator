@@ -1,4 +1,5 @@
 import { API_REQUEST, TOOL_RESULT } from "../../d1/core/d1-writes.ts";
+import { byCodeUnit } from "../../flow/core/order.ts";
 import type { IssueTurnEvent } from "../../github/core/github.ts";
 
 /**
@@ -210,7 +211,7 @@ function attributesOf(list: unknown): { all: Map<string, Scalar | undefined>; ke
     }
   }
   const keys = [...all.keys()].filter((k) => !PERSON_KEY.test(k));
-  return { all, keys: keys.sort().slice(0, MAX_KEYS) };
+  return { all, keys: keys.sort(byCodeUnit).slice(0, MAX_KEYS) };
 }
 
 function pick(all: Map<string, Scalar | undefined>, allowed: ReadonlySet<string>): Attributes {
@@ -567,7 +568,7 @@ function eventNamesOf(events: unknown): string[] {
       names.add(e.name.slice(0, MAX_TEXT));
     }
   }
-  return [...names].sort().slice(0, MAX_KEYS);
+  return [...names].sort(byCodeUnit).slice(0, MAX_KEYS);
 }
 
 function toSpan(span: Json, res: ReturnType<typeof resourceOf>, receivedAt: number): OtelSpan {

@@ -3,6 +3,7 @@ import type { Limits } from "../dispatch/core/ports.ts";
 import { refineLimitOf } from "../dispatch/ports.ts";
 import { WAIT_DEF } from "../flow/core/flow.ts";
 import { interactiveNote } from "../flow/core/interactive-note.ts";
+import { byCodeUnit } from "../flow/core/order.ts";
 import { MAX_FIRE_WAIT_MS, WRITTEN_LABELS } from "../flow/core/rules.ts";
 import type { Action, Job, StatusLabel, Turn, Work } from "../flow/core/types.ts";
 import { carryConflict, type Observed } from "../github/core/observe.ts";
@@ -367,7 +368,10 @@ export class PlanDecide {
     let labelsKey: string | null = null;
     let labelsSeq = head.labels_seq;
     if (add.length > 0 || remove.length > 0) {
-      labelsKey = JSON.stringify({ add: add.toSorted(), remove: remove.toSorted() });
+      labelsKey = JSON.stringify({
+        add: add.toSorted(byCodeUnit),
+        remove: remove.toSorted(byCodeUnit),
+      });
       if (head.labels_key !== labelsKey || !this.labelPending(issue, head, now)) {
         labelsSeq = this.host.nextLabelSeq(issue);
         send({ type: "label", issue, add, remove, seq: labelsSeq });
