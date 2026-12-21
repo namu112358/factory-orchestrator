@@ -341,9 +341,11 @@ describe("引数", () => {
     "",
     "o'; DROP TABLE x;--/n",
     " owner/name",
+    "-x/name",
+    "--persist-to/name",
   ]) {
     it(`--repository の形が合わない値 ${JSON.stringify(bad)} を断る`, () => {
-      assert.throws(() => parseArgs(["--repository", bad, "--out", "o"], NOW), /--repository/u);
+      assert.throws(() => parseArgs([`--repository=${bad}`, "--out", "o"], NOW), /リポジトリ/u);
     });
   }
 
@@ -402,7 +404,8 @@ describe("問い合わせ", () => {
   }
 
   it("置き換えで形の合わないリポジトリと期間を断る", () => {
-    assert.throws(() => renderQuery("x", "a/b'", 0), /リポジトリ/u);
+    for (const repository of ["a/b'", "-a/b"])
+      assert.throws(() => renderQuery("x", repository, 0), /リポジトリ/u, repository);
     for (const since of [-1, 1.5, Number.MAX_SAFE_INTEGER + 2, Number.NaN])
       assert.throws(() => renderQuery("x", "a/b", since), /期間/u, String(since));
     assert.throws(() => renderQuery("__OTHER__", "a/b", 0), /仮の文字/u);
