@@ -2,7 +2,7 @@
  * 引数で受けたファイルのパスを、使う前に実のパスに直し、置いてよいディレクトリの中かを確かめる（Sonar S8707）。
  * 道具はエージェントからも流せるので、思わぬ場所を読み書きさせない。順は、実のパスに直す → 確かめる → 使う
  */
-import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 
@@ -11,7 +11,8 @@ const outside = (path: string, dir: string): Error =>
 
 /**
  * dir の中なら実のパスを返し、外なら投げる。あるファイルはそれ自身を実のパスに直す（外を指すシンボリックリンクに書かない）。
- * まだ無いファイル（書くファイル）は、親のディレクトリを実のパスに直して確かめる
+ * まだ無いファイル（書くファイル）は、親のディレクトリを実のパスに直して確かめる。
+ * 指す先の無いシンボリックリンクは existsSync が false を返すが、書くとリンクの指す先（外かもしれない）にできるので断る
  */
 export const fileInside = (path: string, dir: string): string => {
   const base = realpathSync(dir);
@@ -20,6 +21,7 @@ export const fileInside = (path: string, dir: string): string => {
     if (!resolved.startsWith(base + sep)) throw outside(path, dir);
     return resolved;
   }
+  if (lstatSync(path, { throwIfNoEntry: false })) throw outside(path, dir);
   const parent = realpathSync(dirname(path));
   if (parent !== base && !parent.startsWith(base + sep)) throw outside(path, dir);
   return join(parent, basename(path));

@@ -3,6 +3,7 @@
  */
 import assert from "node:assert/strict";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -24,6 +25,7 @@ describe("fileInside", () => {
   writeFileSync(join(outside, "b.json"), "{}");
   mkdirSync(join(dir, "sub"));
   symlinkSync(join(outside, "b.json"), join(dir, "link.json"));
+  symlinkSync(join(outside, "gone.json"), join(dir, "dangling.json"));
 
   it("中のファイルは、あってもまだ無くても実のパスで通す", () => {
     assert.equal(fileInside(join(dir, "a.json"), dir), join(dir, "a.json"));
@@ -31,13 +33,14 @@ describe("fileInside", () => {
     assert.equal(fileInside(join(dir, "sub", "new.json"), dir), join(dir, "sub", "new.json"));
   });
 
-  it("外のファイル・`..` で出るパス・外を指すシンボリックリンクは断る", () => {
+  it("外のファイル・`..` で出るパス・外を指すシンボリックリンク・指す先の無いシンボリックリンクは断る", () => {
     for (const path of [
       join(outside, "b.json"),
       join(outside, "new.json"),
       join(dir, "..", "new.json"),
       join(dir, "sub", "..", "..", "new.json"),
       join(dir, "link.json"),
+      join(dir, "dangling.json"),
       dir,
     ])
       assert.throws(() => fileInside(path, dir), /外/u, path);
@@ -52,6 +55,8 @@ describe("fileInside", () => {
     writeInside(join(dir, "plain.json"), dir, "y");
     assert.throws(() => writeInside(join(dir, "link.json"), dir, "z"), /外/u);
     assert.equal(readFileSync(join(outside, "b.json"), "utf8"), "{}");
+    assert.throws(() => writeInside(join(dir, "dangling.json"), dir, "z"), /外/u);
+    assert.equal(existsSync(join(outside, "gone.json")), false);
   });
 
   it("一時のディレクトリは、RUNNER_TEMP があればそれ、無ければ OS の一時のディレクトリ", () => {
