@@ -245,6 +245,13 @@ export const ENV_NAMES: readonly EnvName[] = [
     flag: true,
   },
   {
+    name: "PLAN_OVERLAP_GATE",
+    kind: "var",
+    need: "optional",
+    use: "触るファイルが重なる仕事が動いている間、実装に着手しないか（既定は入）",
+    flag: true,
+  },
+  {
     name: "PLAN_CONFLICT_RECHECK_MS",
     kind: "var",
     need: "optional",

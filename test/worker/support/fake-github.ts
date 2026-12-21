@@ -24,6 +24,7 @@
  * - `GET /repos/{owner}/{repo}/commits/{ref}/check-runs`: チェック（`checks` に ref（SHA かブランチの名前）で置いたもの。無ければ空）
  * - `GET /repos/{owner}/{repo}/compare/{base}...{head}`: 頭が head の PR の `behindBy`（無ければ 0）を behind_by に返す
  * - `GET /repos/{owner}/{repo}/pulls/{n}/reviews`: レビュー（`reviews` に置いたもの。無ければ空）
+ * - `GET /repos/{owner}/{repo}/pulls/{n}/files`: 変更ファイル（`files` に置いたもの。無ければ空）
  * - `GET /repos/{owner}/{repo}/issues/{n}/events?per_page=&page=`: 出来事（`events` に置いたもの。古い順。無ければ空。
  *   次のページがあれば、本物と同じに `Link` に `rel="next"`・`rel="last"` を返す）
  * - `GET /repos/{owner}/{repo}/collaborators/{username}/permission`: 書き手の権限（`permissions` に置いた role_name。
@@ -103,6 +104,8 @@ export class FakeGithub {
   readonly statuses = new Map<number, { id: number; name: string; category: string }>();
   /** PR の番号 → `GET /pulls/{n}/reviews` の答え */
   readonly reviews = new Map<number, unknown[]>();
+  /** PR の番号 → `GET /pulls/{n}/files` の答え */
+  readonly files = new Map<number, unknown[]>();
   /** 番号 → `GET /issues/{n}/events` の答え。古い順 */
   readonly events = new Map<number, unknown[]>();
   /** 書き手の login（小文字）→ role_name（admin・maintain・write・triage・read）。無い人は read */
@@ -380,8 +383,8 @@ export class FakeGithub {
       }
       return Response.json(all.slice((page - 1) * perPage, page * perPage), { headers });
     }
-    const reviews = /^\/pulls\/(\d+)\/reviews$/u.exec(path);
-    if (reviews) return Response.json(this.reviews.get(Number(reviews[1])) ?? []);
+    const part = this.pullPartRead(path);
+    if (part) return part;
     const pull = /^\/pulls\/(\d+)$/u.exec(path);
     if (pull) {
       const found = this.pulls.find((p) => p.number === Number(pull[1]));
@@ -420,6 +423,14 @@ export class FakeGithub {
     const commit = this.commitRead(path);
     if (commit) return commit;
     return Response.json({ message: "Not Found" }, { status: 404 });
+  }
+
+  /** PR のレビューと変更ファイル */
+  private pullPartRead(path: string): Response | null {
+    const reviews = /^\/pulls\/(\d+)\/reviews$/u.exec(path);
+    if (reviews) return Response.json(this.reviews.get(Number(reviews[1])) ?? []);
+    const files = /^\/pulls\/(\d+)\/files$/u.exec(path);
+    return files ? Response.json(this.files.get(Number(files[1])) ?? []) : null;
   }
 
   /** 頭の commit のチェックと、土台と比べた答え */
