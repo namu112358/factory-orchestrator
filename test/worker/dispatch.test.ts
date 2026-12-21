@@ -484,6 +484,19 @@ describe("GitHub への写し", () => {
     expect(fatal.explicitAcks).toEqual(fatal.ids);
     expect(github.labelsOf(3002)).toEqual([]);
   });
+
+  it("上限は Retry-After の分だけ遅らせ、届かないときは既定の間で受け直す", async () => {
+    const github = new FakeGithub();
+    const sync: LabelSync = { issue: 3003, add: ["state:needs-help"], remove: [], seq: 1 };
+    github.fetch = () =>
+      Promise.resolve(new Response("x", { status: 429, headers: { "retry-after": "120" } }));
+    const limited = await labelBatch(github, [sync]);
+    expect(limited.retryMessages).toEqual([{ msgId: limited.ids[0], delaySeconds: 120 }]);
+
+    github.fetch = () => Promise.reject(new TypeError("偽の通信の失敗"));
+    const unreachable = await labelBatch(github, [sync]);
+    expect(unreachable.retryMessages).toEqual([{ msgId: unreachable.ids[0], delaySeconds: 60 }]);
+  });
 });
 
 describe("送る口と、影から切り替えるときの穴", () => {
