@@ -565,6 +565,26 @@ describe("起動の札（起動の文の claim_token で /claim を名乗る）"
     expect((await done(f, 4105, 1, "failed", again.token)).status).toBe(200);
   });
 
+  it("期限は最初に使うときだけ。15 分より後でも、回が終わっていなければ同じセッションの取り直しは通す", async () => {
+    const f = await seed(4108);
+    const token = launches(f, 4108)[0]!.claim_token;
+    expect(await (await withToken(f, 4108, 1, token, "session-a")).json()).toMatchObject({
+      claimed: true,
+    });
+    await f.settle();
+    for (let i = 0; i < 2; i++) {
+      await f.advance(10 * MIN);
+      expect(await f.heartbeat(4108, 1, "session-a")).toBe(200);
+      await f.settle();
+    }
+    expect(await f.planOf(4108)).toMatchObject({ phase: "implementing", run: 1 });
+    expect(await (await withToken(f, 4108, 1, token, "session-a")).json()).toMatchObject({
+      claimed: true,
+      job: "implement",
+    });
+    expect((await withToken(f, 4108, 1, token, "session-b")).status).toBe(401);
+  });
+
   it("起動し直し（5xx の後に /fire を呼び直す）では札を作り直し、前の札は効かない", async () => {
     const f = await Factory.create("live");
     f.fire.mode = "server-error";
