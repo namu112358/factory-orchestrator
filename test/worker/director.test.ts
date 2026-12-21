@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { isShadow } from "../../src/director/contract.ts";
 import { RETRY_MS, type Director } from "../../src/director/director.ts";
+import { byCodeUnit } from "../../src/flow/core/order.ts";
 import type { TurnEvent } from "../../src/flow/core/types.ts";
 import { handleState } from "../../src/telemetry/state.ts";
 import { clearRecords, count, Factory, rows } from "./support/factory.ts";
@@ -231,8 +232,8 @@ describe("GET /state", () => {
       "missingEnv",
       "unavailable",
     ]);
-    expect(Object.keys(body.d1Writes as object).sort()).toEqual(
-      ["limit", "ratio", "rows", "since", "tables", "uncounted", "writes"].sort(),
+    expect(Object.keys(body.d1Writes as object).sort(byCodeUnit)).toEqual(
+      ["limit", "ratio", "rows", "since", "tables", "uncounted", "writes"].sort(byCodeUnit),
     );
     expect(body.unavailable, "指揮に関数が揃っていれば空（Issue #272）").toEqual([]);
     // Axiom の設定が無いテストの env では、流していない
@@ -240,7 +241,7 @@ describe("GET /state", () => {
     expect(Array.isArray(body.plan)).toBe(true);
     expect(Array.isArray(body.ports)).toBe(true);
     expect(Array.isArray(body.firePorts)).toBe(true);
-    expect(Object.keys(body.d1 as object).sort()).toEqual(
+    expect(Object.keys(body.d1 as object).sort(byCodeUnit)).toEqual(
       [
         "dead",
         "error",
@@ -255,7 +256,7 @@ describe("GET /state", () => {
         // 溜め置きの上限と、捨てた細かい記録の数
         "outboxLimit",
         "dropped",
-      ].sort(),
+      ].sort(byCodeUnit),
     );
   });
 
