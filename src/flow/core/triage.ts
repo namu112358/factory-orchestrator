@@ -26,7 +26,6 @@ const rankOf = (kind: TriageKind, names: readonly string[]): number | null => {
   return kind === "priority" ? Math.min(...ranks) : Math.max(...ranks);
 };
 
-/** 実装しない種類（exclude）のラベルが付いているか */
 export const excluded = (names: readonly string[]): boolean =>
   FLOW.triage.some((t) => t.kind === "exclude" && names.includes(t.name));
 
