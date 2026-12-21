@@ -2,7 +2,7 @@ import { isShadow } from "../director/contract.ts";
 import { MAIN_CI_LABEL, mainCiIssues, type MainCiRequest } from "../github/core/main-ci-request.ts";
 import { DEFAULT_RETRY_AFTER_SECONDS, type GithubVerdict, writeResult } from "./core/dispatch.ts";
 import type { Deps } from "./deps.ts";
-import { githubCall, writeClient } from "./github-call.ts";
+import { githubCall, writeClient, writeTokenFor } from "./github-call.ts";
 import { REPOSITORY } from "./write.ts";
 
 /**
@@ -53,7 +53,7 @@ async function write(
   attempts: number,
   d: Deps,
 ): Promise<{ verdict: GithubVerdict; detail: "written" | "unchanged" }> {
-  const token = env.GITHUB_WRITE_TOKEN;
+  const token = await writeTokenFor(env, d, "issue");
   if (!token || !REPOSITORY.test(env.GITHUB_REPOSITORY ?? "")) {
     console.error("GitHub の書き込みのトークンかリポジトリの名前が置かれていません");
     return { verdict: { kind: "fatal" }, detail: "written" };
