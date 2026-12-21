@@ -3,7 +3,7 @@
  * トークンは呼ぶたびに、Pull requests の書き込みだけに絞って作る（PR を作るのは 1 回の実装で 1 回なので、控えない）。
  */
 import { accessTokenRequest } from "../github/core/app-token.ts";
-import { appFrom, callGithub, mintAppToken } from "../github/read-token.ts";
+import { answerOf, appClient, appFrom, mintAppToken } from "../github/read-token.ts";
 import {
   createdPullNumber,
   OPEN_PULL_PERMISSIONS,
@@ -45,17 +45,27 @@ export async function openPull(
     accessTokenRequest(app.repository, OPEN_PULL_PERMISSIONS),
   );
   if (typeof minted === "string") return { ok: false, reason: minted };
-  const pulls = `${app.api}/repos/${app.repository}/pulls`;
-  const made = await callGithub(deps.fetch, pulls, minted.token, {
-    method: "POST",
-    body: openPullBody(input, base),
-  });
+  const client = appClient(app, deps.fetch, minted.token);
+  const [owner = "", repo = ""] = app.repository.split("/");
+  const made = await answerOf(() =>
+    client.request("POST /repos/{owner}/{repo}/pulls", {
+      owner,
+      repo,
+      ...openPullBody(input, base),
+    }),
+  );
   const created = createdPullNumber(made.json);
   if (created !== null) return { ok: true, number: created };
   if (made.status !== 422) return { ok: false, reason: `PR を作れません（HTTP ${made.status}）` };
-  const owner = app.repository.slice(0, app.repository.indexOf("/"));
-  const query = new URLSearchParams({ head: `${owner}:${input.head}`, base, state: "open" });
-  const listed = await callGithub(deps.fetch, `${pulls}?${query}`, minted.token, { method: "GET" });
+  const listed = await answerOf(() =>
+    client.request("GET /repos/{owner}/{repo}/pulls", {
+      owner,
+      repo,
+      head: `${owner}:${input.head}`,
+      base,
+      state: "open",
+    }),
+  );
   const found = openPullNumber(listed.json);
   return found === null
     ? { ok: false, reason: "PR を作れません（HTTP 422。同じブランチの開いた PR もありません）" }

@@ -52,7 +52,10 @@ function fakeGithub(opts: { pulls?: number; open?: number[] } = {}): Fake {
     const body: unknown = init.body ? JSON.parse(String(init.body)) : undefined;
     const token = tokenAnswer(url.pathname, body, minted);
     if (token !== null) return token;
-    const authorized = new Headers(init.headers).get("authorization") === "Bearer pr-token";
+    // Octokit は JWT でないトークンを token の形で送る（GitHub は Bearer と同じに受ける）
+    const authorized = /^(?:bearer|token) pr-token$/iu.test(
+      new Headers(init.headers).get("authorization") ?? "",
+    );
     if (!authorized || url.pathname !== `/repos/${REPO}/pulls`)
       return new Response("{}", { status: 401 });
     if (method === "GET") return Response.json((opts.open ?? []).map((number) => ({ number })));

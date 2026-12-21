@@ -4,7 +4,9 @@
  * トークンでは読めず、App の Checks の read が要る（docs/runbooks/setup.md）。
  * 係の PR を作る App のトークン（src/dispatch/open-pull.ts）も、同じ作り方（mintAppToken）で作る。
  */
-import { GITHUB_API_VERSION } from "./api.ts";
+import { RequestError } from "@octokit/request-error";
+
+import { type GithubClient, githubClient } from "./client.ts";
 import {
   accessTokenOf,
   type AccessTokenRequest,
@@ -61,32 +63,26 @@ async function signJwt(appId: string, pem: string, now: number): Promise<string 
   }
 }
 
-/** GitHub の REST を 1 回呼ぶ（token は App の JWT かインストールのトークン）。答えの本文は、読めた形のものだけを返す（ログに出さない） */
-export async function callGithub(
-  fetcher: typeof fetch,
-  url: string,
-  token: string,
-  init: { method: "GET" | "POST"; body?: unknown },
+/** App の JWT かインストールのトークンで GitHub を呼ぶ Octokit */
+export const appClient = (target: App, fetcher: typeof fetch, token: string): GithubClient =>
+  githubClient({
+    token,
+    fetcher,
+    userAgent: "routines-metrics",
+    baseUrl: target.api,
+    timeoutMs: TIMEOUT_MS,
+  });
+
+/** 1 回呼んだ答え。2xx でなければ json は undefined、届かなければ status は 0（答えの本文はログに出さない） */
+export async function answerOf(
+  call: () => Promise<{ status: number; data: unknown }>,
 ): Promise<{ status: number; json: unknown }> {
   try {
-    const response = await fetcher(url, {
-      method: init.method,
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-      headers: {
-        accept: "application/vnd.github+json",
-        authorization: `Bearer ${token}`,
-        "user-agent": "routines-metrics",
-        "x-github-api-version": GITHUB_API_VERSION,
-      },
-      ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
-    });
-    if (!response.ok) {
-      await response.body?.cancel();
-      return { status: response.status, json: undefined };
-    }
-    return { status: response.status, json: await response.json().catch(() => undefined) };
-  } catch {
-    return { status: 0, json: undefined };
+    const { status, data } = await call();
+    return { status, json: data };
+  } catch (error) {
+    const status = error instanceof RequestError ? (error.response?.status ?? 0) : 0;
+    return { status, json: undefined };
   }
 }
 
@@ -137,20 +133,19 @@ export async function mintAppToken(
 ): Promise<{ token: string; expiresAt: number } | string> {
   const jwt = await signJwt(target.appId, target.pem, now);
   if (jwt === null) return "GITHUB_APP_PRIVATE_KEY を秘密鍵として読めません";
-  const found = await callGithub(
-    fetcher,
-    `${target.api}/repos/${target.repository}/installation`,
-    jwt,
-    { method: "GET" },
+  const client = appClient(target, fetcher, jwt);
+  const [owner = "", repo = ""] = target.repository.split("/");
+  const found = await answerOf(() =>
+    client.request("GET /repos/{owner}/{repo}/installation", { owner, repo }),
   );
   const installation = installationIdOf(found.json);
   if (installation === null)
     return `見るリポジトリに App が入っているかを読めません（HTTP ${found.status}）`;
-  const made = await callGithub(
-    fetcher,
-    `${target.api}/app/installations/${installation}/access_tokens`,
-    jwt,
-    { method: "POST", ...(request === undefined ? {} : { body: request }) },
+  const made = await answerOf(() =>
+    client.request("POST /app/installations/{installation_id}/access_tokens", {
+      installation_id: installation,
+      ...request,
+    }),
   );
   return accessTokenOf(made.json) ?? `App のトークンを作れません（HTTP ${made.status}）`;
 }

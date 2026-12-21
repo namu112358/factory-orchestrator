@@ -16,7 +16,8 @@ const fake = (opts: { installation?: number; token?: number } = {}) => {
   const fetcher = ((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     asked.push(`${init?.method ?? "GET"} ${new URL(url).pathname}`);
-    if (!String(new Headers(init?.headers).get("authorization")).startsWith("Bearer ey"))
+    // Octokit は JWT（3 つに区切られたトークン）を bearer で送る
+    if (!/^bearer ey/iu.test(String(new Headers(init?.headers).get("authorization"))))
       return Promise.resolve(new Response("{}", { status: 401 }));
     if (url.endsWith("/installation"))
       return Promise.resolve(Response.json({ id: 42 }, { status: opts.installation ?? 200 }));
