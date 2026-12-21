@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.11.0](https://github.com/namu112358/factory-orchestrator/compare/v0.10.0...v0.11.0) (2026-12-21)
+
+
+### 足したこと
+
+* **deploy:** 配った物に Cloudflare のタグ（managed-by・target-repository）を付ける ([#607](https://github.com/namu112358/factory-orchestrator/issues/607)) ([7439058](https://github.com/namu112358/factory-orchestrator/commit/74390583df69d245d9ccdab43c226b1292236bac))
+* **director:** 人待ちを、人のコメントで再開する ([#627](https://github.com/namu112358/factory-orchestrator/issues/627)) ([d032b90](https://github.com/namu112358/factory-orchestrator/commit/d032b904ade13e96c0d20925835c6cb67eaeab77))
+* **dispatch:** 係の PR を指揮の GitHub App が作れるようにする ([#657](https://github.com/namu112358/factory-orchestrator/issues/657)) ([5f1f577](https://github.com/namu112358/factory-orchestrator/commit/5f1f577925d0ccc7d9cff49016d767b56ec49d5b))
+* **github:** GitHub を読むトークンに、GitHub App のインストールのトークンを使えるようにする ([#631](https://github.com/namu112358/factory-orchestrator/issues/631)) ([1d21f48](https://github.com/namu112358/factory-orchestrator/commit/1d21f48d71ac0d75936d644497a2b4b4baceccb6))
+* **hooks:** push の前に typecheck・format:check・lint をフックで流す ([#660](https://github.com/namu112358/factory-orchestrator/issues/660)) ([25c547b](https://github.com/namu112358/factory-orchestrator/commit/25c547bd240bfa28625e1e0c6fe05a36f73e02ff))
+* **reconcile:** main の CI の失敗を priority:p1 の Issue にする ([#620](https://github.com/namu112358/factory-orchestrator/issues/620)) ([b5ee9fb](https://github.com/namu112358/factory-orchestrator/commit/b5ee9fb9c2431aacbc860ca872da589dc7bace36)), closes [#617](https://github.com/namu112358/factory-orchestrator/issues/617)
+* **release:** Aikido の PR の検査を main の必須チェックに足す ([#649](https://github.com/namu112358/factory-orchestrator/issues/649)) ([64570e3](https://github.com/namu112358/factory-orchestrator/commit/64570e30f30a192cdca76db76acc110f2948a482))
+* **release:** CI・SonarQube Cloud・Socket を main の必須チェックにする（Mergify の merge_protections と係の判定） ([#639](https://github.com/namu112358/factory-orchestrator/issues/639)) ([edc4dc6](https://github.com/namu112358/factory-orchestrator/commit/edc4dc6b5b48b1832f98431b7719848245f26f73))
+* **release:** CodeQL を main の必須チェックに足す ([#642](https://github.com/namu112358/factory-orchestrator/issues/642)) ([53e29d4](https://github.com/namu112358/factory-orchestrator/commit/53e29d4e56f2ef08deedc26a14171db2f5979137))
+* **release:** Mergify が自動でマージする PR の作者を係の bot だけにする ([#665](https://github.com/namu112358/factory-orchestrator/issues/665)) ([13fa782](https://github.com/namu112358/factory-orchestrator/commit/13fa78253bb75f2be4705e51d0a2589e189c8538))
+* **release:** Pullfrog が Issue に見立てのラベル（priority・risk・effort）を付ける指示を足す ([#626](https://github.com/namu112358/factory-orchestrator/issues/626)) ([7ad5a3e](https://github.com/namu112358/factory-orchestrator/commit/7ad5a3e8dca2c72957a118ede8944338bfdbbe88)), closes [#612](https://github.com/namu112358/factory-orchestrator/issues/612)
+* **release:** risk の段を「戻せるか・気付けるか」で決め、CODEOWNERS を段から外す ([#630](https://github.com/namu112358/factory-orchestrator/issues/630)) ([d1b31a9](https://github.com/namu112358/factory-orchestrator/commit/d1b31a96b60148c5c2eac613c1334b2db8fb894b))
+* **release:** 版の PR を持ち主の [@mergifyio](https://github.com/mergifyio) queue のコメントで Mergify がマージする ([#667](https://github.com/namu112358/factory-orchestrator/issues/667)) ([23fd54c](https://github.com/namu112358/factory-orchestrator/commit/23fd54ced7b7bbe62a629835396fc0834bd91cee))
+* **release:** 門が通った PR は、ブランチを問わず Mergify が自動でマージする ([#644](https://github.com/namu112358/factory-orchestrator/issues/644)) ([17ae1a8](https://github.com/namu112358/factory-orchestrator/commit/17ae1a85d8dbebb1b999f7dcdb9ff103e9e1eefd))
+
+
+### 直したこと
+
+* **director:** 1 回のアラームで GitHub を読む回数を、外への呼び出しの上限の手前で切り上げる ([#629](https://github.com/namu112358/factory-orchestrator/issues/629)) ([d0a121b](https://github.com/namu112358/factory-orchestrator/commit/d0a121ba84e162f9659655916dee68d023306843))
+* **hooks:** owner-guard が gh stack の push・submit などの書き込みも外へ送るコマンドとして見る ([#638](https://github.com/namu112358/factory-orchestrator/issues/638)) ([898f3cd](https://github.com/namu112358/factory-orchestrator/commit/898f3cd9a0d7d2c6f1ff415e37a1dedbe9283e0d))
+* **jobs:** 相談で「まだ続けない」ときは、答えのコメントを書かない ([#655](https://github.com/namu112358/factory-orchestrator/issues/655)) ([aea27fe](https://github.com/namu112358/factory-orchestrator/commit/aea27fed1a6145ba5878209633c7e5da4e87d689))
+* **release:** Mergify の列の試しの PR では Pullfrog の合否を求めない ([#625](https://github.com/namu112358/factory-orchestrator/issues/625)) ([259458e](https://github.com/namu112358/factory-orchestrator/commit/259458e62618306f7cc922420428c1bd33e31027))
+* **release:** 列の試しの PR で CodeQL の途中の neutral に外されないよう、列にいる間は App のチェックの規則を当てない ([#650](https://github.com/namu112358/factory-orchestrator/issues/650)) ([e158355](https://github.com/namu112358/factory-orchestrator/commit/e1583551a4e2b1287e0539869fcaa41a93f10db8))
+
 ## [0.10.0](https://github.com/namu112358/factory-orchestrator/compare/v0.9.0...v0.10.0) (2026-12-18)
 
 
