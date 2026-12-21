@@ -1,9 +1,12 @@
 /**
- * 写しの受け手（ready.ts・status.ts・comment.ts・update-branch.ts）が GitHub の REST を 1 回呼ぶ口。答えの読み方は core/dispatch.ts の
- * classifyGithubResponse
+ * 写しの受け手（ready.ts・status.ts・comment.ts・update-branch.ts・labels.ts・main-ci-issue.ts）が GitHub の REST を 1 回呼ぶ口。
+ * 答えの読み方は core/dispatch.ts の classifyGithubResponse
  */
-import { GITHUB_API_VERSION } from "../github/api.ts";
+import { RequestError } from "@octokit/request-error";
+
+import { type GithubClient, githubClient } from "../github/client.ts";
 import { classifyGithubResponse, type GithubVerdict } from "./core/dispatch.ts";
+import type { WriteOutcome } from "./write.ts";
 
 export const CALL_TIMEOUT_MS = 30_000;
 
@@ -12,35 +15,76 @@ type CallDeps = {
   now: () => number;
 };
 
-export function githubHeaders(token: string): Record<string, string> {
+/** Octokit の答え（成功・失敗のどちらも） */
+type Answer = {
+  status: number;
+  headers: Record<string, string | number | undefined>;
+  data?: unknown;
+};
+
+/** 写しを書く Octokit。repository は REPOSITORY で確かめた owner/name */
+export function writeClient(
+  env: Env,
+  token: string,
+  d: CallDeps,
+): { client: GithubClient; repo: { owner: string; repo: string } } {
+  const [owner = "", repo = ""] = (env.GITHUB_REPOSITORY ?? "").split("/");
   return {
-    accept: "application/vnd.github+json",
-    authorization: `Bearer ${token}`,
-    "x-github-api-version": GITHUB_API_VERSION,
-    "user-agent": "routines-metrics",
+    client: githubClient({
+      token,
+      fetcher: d.fetch,
+      userAgent: "routines-metrics",
+      baseUrl: env.GITHUB_API_URL,
+      timeoutMs: CALL_TIMEOUT_MS,
+    }),
+    repo: { owner, repo },
   };
 }
 
+/** Octokit が 2xx でない答えを誤りにして投げても、答えとして読む。届かなかったときは、元の誤りを投げる */
+async function answerOf(call: () => Promise<Answer>): Promise<Answer> {
+  try {
+    return await call();
+  } catch (error) {
+    if (error instanceof RequestError && error.response !== undefined) return error.response;
+    // Octokit は、届かなかった誤りを status 500 の RequestError に包む
+    throw error instanceof RequestError && error.cause !== undefined ? error.cause : error;
+  }
+}
+
+/** removing: ラベルを外す呼び出し（付いていない 404 も成功に数える） */
 export async function githubCall(
   d: CallDeps,
-  url: string,
-  init: RequestInit,
+  call: () => Promise<Answer>,
   attempts: number,
+  removing = false,
 ): Promise<{ verdict: GithubVerdict; body: unknown; status: number }> {
-  const response = await d.fetch(url, { ...init, signal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
-  const body: unknown = response.ok ? await response.json().catch(() => null) : null;
-  if (!response.ok) await response.body?.cancel();
-  const h = response.headers;
+  const answer = await answerOf(call);
+  const header = (name: string): string | null => {
+    const value = answer.headers[name];
+    return value === undefined ? null : String(value);
+  };
+  const ok = answer.status >= 200 && answer.status < 300;
   const verdict = classifyGithubResponse(
     {
-      status: response.status,
-      retryAfter: h.get("retry-after"),
-      rateLimitRemaining: h.get("x-ratelimit-remaining"),
-      rateLimitReset: h.get("x-ratelimit-reset"),
+      status: answer.status,
+      retryAfter: header("retry-after"),
+      rateLimitRemaining: header("x-ratelimit-remaining"),
+      rateLimitReset: header("x-ratelimit-reset"),
     },
-    false,
+    removing,
     attempts,
     d.now(),
   );
-  return { verdict, body, status: response.status };
+  return { verdict, body: ok ? (answer.data ?? null) : null, status: answer.status };
+}
+
+/** 1 回書いて、その答えを書き込みの結果にする */
+export async function writeOnce(
+  { env, token, d, attempts }: { env: Env; token: string; d: CallDeps; attempts: number },
+  call: (client: GithubClient, repo: { owner: string; repo: string }) => Promise<Answer>,
+): Promise<WriteOutcome> {
+  const { client, repo } = writeClient(env, token, d);
+  const answer = await githubCall(d, () => call(client, repo), attempts);
+  return { verdict: answer.verdict, detail: "written", httpStatus: answer.status, graphql: null };
 }

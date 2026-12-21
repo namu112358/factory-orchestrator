@@ -9,7 +9,7 @@ import {
   updateBranchCheck,
   updateBranchStale,
 } from "./core/update-branch.ts";
-import { githubCall, githubHeaders } from "./github-call.ts";
+import { githubCall, writeClient } from "./github-call.ts";
 
 const REPOSITORY = /^[\w.-]+\/[\w.-]+$/u;
 
@@ -66,10 +66,13 @@ async function updateBranch(
     console.error("GitHub の書き込みのトークンかリポジトリの名前が置かれていません");
     return { verdict: { kind: "fatal" }, detail: "written" };
   }
-  const api = env.GITHUB_API_URL || "https://api.github.com";
-  const url = `${api}/repos/${env.GITHUB_REPOSITORY}/pulls/${request.pr}`;
-  const headers = githubHeaders(token);
-  const read = await githubCall(d, url, { method: "GET", headers }, attempts);
+  const { client, repo } = writeClient(env, token, d);
+  const pull = { ...repo, pull_number: request.pr };
+  const read = await githubCall(
+    d,
+    () => client.request("GET /repos/{owner}/{repo}/pulls/{pull_number}", pull),
+    attempts,
+  );
   if (read.verdict.kind !== "ok") return { verdict: read.verdict, detail: "written" };
   if (updateBranchCheck(request, read.body, namingOf(env)) === "stale") {
     console.warn("古い頼みなので、PR に土台を取り込みません", request);
@@ -77,12 +80,11 @@ async function updateBranch(
   }
   const write = await githubCall(
     d,
-    `${url}/update-branch`,
-    {
-      method: "PUT",
-      headers: { ...headers, "content-type": "application/json" },
-      body: JSON.stringify({ expected_head_sha: request.sha }),
-    },
+    () =>
+      client.request("PUT /repos/{owner}/{repo}/pulls/{pull_number}/update-branch", {
+        ...pull,
+        expected_head_sha: request.sha,
+      }),
     attempts,
   );
   if (updateBranchStale(write.status)) {
