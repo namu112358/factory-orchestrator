@@ -248,14 +248,14 @@ function checkOwnerQueue(
   const repo = repoCondition(c);
   const owner = ownerOf(c);
   assert.deepEqual(
-    c.autoMergeAny.toSorted(),
-    [`author=${ROUTINE_PR_AUTHOR}`, `author=${owner}`].toSorted(),
+    c.autoMergeAny.toSorted(byCodeUnit),
+    [`author=${ROUTINE_PR_AUTHOR}`, `author=${owner}`].toSorted(byCodeUnit),
     "自分で列に入れる PR の作った人（係の bot と持ち主）",
   );
   const ownerQueue = c.ownerQueue;
   assert.equal(ownerQueue.mergeMethod, "squash");
   assert.deepEqual(
-    ownerQueue.queue.toSorted(),
+    ownerQueue.queue.toSorted(byCodeUnit),
     [
       "#changes-requested-reviews-by=0",
       "-draft",
@@ -264,12 +264,12 @@ function checkOwnerQueue(
       "base=main",
       repo,
       ...all,
-    ].toSorted(),
+    ].toSorted(byCodeUnit),
     "持ち主の PR の列に入れる条件",
   );
   assert.deepEqual(
-    ownerQueue.merge.toSorted(),
-    [`author=${owner}`, repo, ...onTrial].toSorted(),
+    ownerQueue.merge.toSorted(byCodeUnit),
+    [`author=${owner}`, repo, ...onTrial].toSorted(byCodeUnit),
     "持ち主の PR をマージする条件",
   );
 }
