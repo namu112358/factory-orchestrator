@@ -55,7 +55,7 @@ import { sendNotices } from "../slack/slack.ts";
 import { AxiomCountStore } from "../telemetry/axiom-counts.ts";
 import type { AxiomCounts } from "../telemetry/core/axiom.ts";
 import type { BoardSnapshot } from "../telemetry/core/board.ts";
-import { recordCoverage } from "../telemetry/coverage.ts";
+import { recordCoverage, recordError } from "../telemetry/coverage.ts";
 import {
   isShadow,
   type BeginFire,
@@ -430,6 +430,7 @@ export class Director extends DurableObject<Env> {
     } catch (error) {
       failed = true;
       console.error("指揮のアラームの見直しが失敗しました", error);
+      recordError(this.env, error, "alarm");
     }
     this.meter.label("outbox");
     try {
@@ -442,6 +443,7 @@ export class Director extends DurableObject<Env> {
       } catch (error) {
         failed = true;
         console.error("書けない状態から戻った後の読み直しが失敗しました", error);
+        recordError(this.env, error, "alarm");
       }
     } finally {
       this.meter.label("alarm");

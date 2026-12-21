@@ -1,4 +1,4 @@
-/** Fallow Cloud の実行時カバレッジを送るかの決め方（docs/runbooks/fallow.md）。送るのは src/telemetry/coverage.ts */
+/** Fallow Cloud へ実行時のデータ（カバレッジ・誤り・ルート・関数ごとの時間）を送るかの決め方（docs/runbooks/fallow.md）。送るのは src/telemetry/coverage.ts */
 
 /** 配りのワークフローの FALLOW_PROJECT_ID と同じ（inventory・source map・配りの登録と揃える。test/core/deploy-workflow.test.ts） */
 export const COVERAGE_PROJECT_ID = "namu112358/factory-orchestrator";
@@ -36,4 +36,12 @@ export function coverageConfigOf(vars: CoverageVars, instrumented: boolean): Cov
     coverageOrigin: "production",
     runtimeSurface: "worker",
   };
+}
+
+/** beacon がカバレッジを送る間の既定（minFlushIntervalMs）と同じ。ルートの数も同じ間で送る */
+const ROUTE_FLUSH_GAP_MS = 15_000;
+
+/** isolate の最初（lastAt が null）はすぐ送る。短く終わる isolate の数を落とさないため */
+export function routeFlushDue(now: number, lastAt: number | null): boolean {
+  return lastAt === null || now - lastAt >= ROUTE_FLUSH_GAP_MS;
 }
