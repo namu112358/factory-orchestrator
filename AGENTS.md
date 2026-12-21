@@ -61,7 +61,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 - 応答と文書は日本語で書く。
 - PR の題は `<種類>(<scope>): <題>`（題は日本語）。種類は `release-please-config.json` の `changelog-sections` から、scope は `release-scopes.json` から選ぶ。変更履歴に出ない種類（`hidden`）は scope を省いてよい（CI の `check` が確かめる。版と変更履歴と Release の本文の括りは題から作る）。
 - 秘密の値はファイルに書かない（公開リポジトリ）。Worker の値（秘密の値・変数）は、Worker ごとの GitHub の環境に置き、配りが入れる（`docs/runbooks/deploy.md`）。
-- Cloudflare へ配るのは Deploy のワークフローだけ（持ち主が版の PR に `@mergifyio queue` とコメントし、マージされて版（Release）ができたときに、`release.yml` から呼ばれる。マイグレーションは人が承認して当てる）。エージェントは Deploy を起動せず、`wrangler deploy`・`wrangler d1 migrations apply` も流さない。
+- Cloudflare へ配るのは Deploy のワークフローだけ（持ち主が版の PR に `@mergifyio queue` とコメントし、マージされて版（Release）ができたときに、`release.yml` から呼ばれる。マイグレーションは人が承認して当てる）。エージェントは Deploy を起動せず、`wrangler deploy`・`wrangler d1 migrations apply` も流さない。止めるときに持ち主が Cloudflare の画面で `DIRECTOR_MODE` を `paused` にするのは例外（エージェントはしない。`docs/runbooks/live.md` の「止め方」）。
 - 判定は `src/<モジュール>/core/` の関数に置く。`core/` は GitHub も Cloudflare も `core/` の外の殻も読まず、時刻は引数で受ける（ほかのモジュールの `core/` は読んでよい）。
 - 定義（ラベル・仕事・終わり方・人待ちの理由など）は、markdown に写さず `src/flow/core/flow.json` に置く。コードは種類の一覧と振る舞いだけを持ち、JSON との一致をテストで確かめる。
 - コードから自明なことは、文書にもコメントにも書かない（名前と型から分かる説明・何をしているかの言い直し・Issue 番号だけの経緯）。コメントは、なぜそうしたかと、コードから分からない制約だけにする。

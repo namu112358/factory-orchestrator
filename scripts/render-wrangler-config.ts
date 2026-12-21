@@ -191,7 +191,7 @@ const ZEROS = /^[0-]+$/u;
 /** 値の形の決まり。合わないときの誤りの文を返す（値そのものは文に入れない） */
 const VAR_RULES: Readonly<Record<string, (v: string) => string | undefined>> = {
   DIRECTOR_MODE: (v) =>
-    v === "live" || v === "shadow" ? undefined : "live か shadow のどちらかにする",
+    ["live", "shadow", "paused"].includes(v) ? undefined : "live・shadow・paused のどれかにする",
   ROUTINE_FIRE_URL: (v) => (isHttps(v) ? undefined : "https:// の URL にする"),
   WORKER_PUBLIC_URL: (v) => (isHttps(v) ? undefined : "https:// の URL にする"),
   GITHUB_API_URL: (v) => (isHttps(v) ? undefined : "https:// の URL にする"),
