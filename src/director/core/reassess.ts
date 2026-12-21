@@ -12,21 +12,25 @@ const decided = (runs: readonly Run[]): number =>
   runs.filter((r) => r.job === "reassess" && (r.end === "fixed" || r.end === "pr-created")).length;
 
 /**
- * チェックが落ちた PR に、次に頼むこと。null: この頭にもう頼んだ。limit: 直しも見直しも上限（人待ち fix-limit）。
+ * チェックが落ちた（failing）PR に、次に頼む仕事。null: 落ちていない・この頭にもう頼んだ。limit: 直しも見直しも上限で、
+ * 人待ち fix-limit にする（人が同じ頭で解いた後は、job の直しを頼む）。
  * 人が止めた直しは、頼んだことにも直しの回数にも数えない（人が解いたら、同じ頭でも直しを頼み直す）。
  * 見直しが blocked で止まった頭は、頼んだことに数えない（人が答えたら、同じ頭で見直しを続ける）
  */
 export function fixNext(
   runs: readonly Run[],
+  failing: boolean,
   pr: number,
   head: string,
-): "fix" | "reassess" | "limit" | null {
+): { job: "fix" | "reassess"; limit: boolean } | null {
+  if (!failing) return null;
   const onPull = runs.filter((r) => r.pr === pr && r.end !== "stopped");
   const fixes = onPull.filter((r) => r.job === "fix");
   const asked = [...fixes, ...onPull.filter((r) => r.job === "reassess" && r.end !== "blocked")];
   if (asked.some((r) => r.sha === head)) return null;
   // 期限切れ・起動の失敗で出し直した直しは数えない（直しを終えた回だけを数える）
   const counted = fixes.filter((r) => r.end !== "expired" && r.end !== "fire-failed").length;
-  if (counted < MAX_FIXES) return "fix";
-  return decided(runs) < MAX_REASSESS ? "reassess" : "limit";
+  if (counted < MAX_FIXES) return { job: "fix", limit: false };
+  if (decided(runs) < MAX_REASSESS) return { job: "reassess", limit: false };
+  return { job: "fix", limit: true };
 }

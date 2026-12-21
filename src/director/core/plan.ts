@@ -600,12 +600,12 @@ function pullPhase(
     const waited = raise("check-halted", null, head);
     if (waited) return waited;
   }
-  const next = failed(pull) ? fixNext(runs, pull.number, head) : null;
-  if (next === "limit") {
+  const next = fixNext(runs, failed(pull), pull.number, head);
+  if (next?.limit) {
     const waited = raise("fix-limit", null, head);
     if (waited) return waited;
   }
-  if (next !== null) return { phase: "fix-wait", job: next === "reassess" ? "reassess" : "fix" };
+  if (next) return { phase: "fix-wait", job: next.job };
   if (passed(pull)) {
     // 人が閉じて開き直した PR は、新しい commit が積まれるまで Mergify の列に戻らない。開き直した後に頭の commit が替わって
     // いなければ、Approve 待ちにせず人待ちにする。headSeenAt は係の時計、reopenedAt は GitHub の時刻なので、
