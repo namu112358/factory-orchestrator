@@ -333,6 +333,18 @@ jobs:
         if: steps.coverage.outputs.on == 'true'
         run: node --experimental-strip-types --no-warnings scripts/instrument-coverage.ts
 
+      - name: 束ねに入る npm パッケージを拾う
+        # Fallow Cloud に送る依存（docs/runbooks/fallow.md）。配らない束ねを作り、その source map から名前を拾って、
+        # 配るときに Worker に渡す。拾えなくても配りは止めない（依存を送らないだけ）。wrangler の出力は変数の値を出すので捨てる
+        id: packages
+        if: steps.coverage.outputs.on == 'true'
+        continue-on-error: true
+        run: |
+          pnpm exec wrangler deploy --dry-run -c "$CONFIG" --outdir "$RUNNER_TEMP/bundle-probe" > /dev/null 2>&1
+          list="$(node --experimental-strip-types --no-warnings scripts/bundled-packages.ts < "$RUNNER_TEMP/bundle-probe/index.js.map")"
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+          echo "束ねに入る npm パッケージ: ${list:-（無い）}"
+
       - name: マイグレーションを当てる（estimate で見積もったものだけ）
         # estimate と同じ commit なので、当てるのは見積もったものと同じか、その間に人が当てた分だけ少ない
         if: ${{ needs.estimate.outputs.pending != '' }}
@@ -344,16 +356,22 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           SHA: ${{ steps.commit.outputs.sha }}
+          PACKAGES: ${{ steps.packages.outputs.list }}
         run: |
           # 変数は設定のファイルのものだけにする（--keep-vars を付けない）。秘密の値は足すだけで、ほかは消えない
           secrets=()
           if jq -e 'length > 0' "$RUNNER_TEMP/worker-secrets.json" > /dev/null; then
             secrets=(--secrets-file "$RUNNER_TEMP/worker-secrets.json")
           fi
+          # 拾えなかったときは渡さない（空の一覧を渡すと、Fallow Cloud が「どれも読まれていない」と読む）
+          packages=()
+          if [ -n "$PACKAGES" ]; then
+            packages=(--var "BUNDLED_PACKAGES:$PACKAGES")
+          fi
           # 出力の URL（Worker の URL）と、人ごとの名前のログイン名はログに残さない。変数の値も束ねの表に出さない
           # （wrangler は 40 字を超える値の頭を出し、GitHub の伏せ字は Secrets の値の全体と一致する字にしか当たらない）
           # 束ねた物と source map は dist に書く（Fallow Cloud に source map を送る。リポジトリの根の下に置くと、map の元の道が src/... になる）
-          pnpm exec wrangler deploy -c "$CONFIG" "${secrets[@]}" --var "GIT_SHA:$SHA" --outdir dist 2>&1 \
+          pnpm exec wrangler deploy -c "$CONFIG" "${secrets[@]}" --var "GIT_SHA:$SHA" "${packages[@]}" --outdir dist 2>&1 \
             | sed -E -e 's#^(env\.[A-Za-z0-9_]+) \(.*\)( +Environment Variable)#\1 (<…>)\2#' -e 's#https?://[^[:space:]]+#<URL>#g' -e 's#ROUTINE_FIRE_PORTS_[A-Za-z0-9_-]+#ROUTINE_FIRE_PORTS_<…>#g'
 
       - name: 秘密の値のファイルを消す
