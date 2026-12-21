@@ -58,7 +58,7 @@ describe("desiredSet", () => {
     );
   });
 
-  it("Webhook は <Worker の URL>/github・json・6 つの出来事（URL の終わりの / は 1 つにまとめる）", () => {
+  it("Webhook は <Worker の URL>/github・json・7 つの出来事（URL の終わりの / は 1 つにまとめる）", () => {
     assert.deepEqual(desiredSet(PREFIX, `${WORKER_URL}/`).webhook, {
       url: HOOK_URL,
       contentType: "json",
@@ -69,6 +69,7 @@ describe("desiredSet", () => {
         "issue_comment",
         "check_run",
         "check_suite",
+        "sub_issues",
       ],
     });
   });
@@ -159,10 +160,17 @@ describe("diffProvision", () => {
     assert.equal(d.webhook.problems.length, 2);
     assert.match(
       d.webhook.problems[0]!,
-      /足りない出来事: pull_request_review・issue_comment・check_run・check_suite/u,
+      /足りない出来事: pull_request_review・issue_comment・check_run・check_suite・sub_issues/u,
     );
     assert.match(d.webhook.problems[1]!, /余分な出来事: push/u);
     assert.equal(pendingCount(d), 0);
+  });
+
+  it("sub_issues を購読していない今の Webhook: 足りない出来事として出す", () => {
+    const old = WEBHOOK_EVENTS.filter((e) => e !== "sub_issues");
+    const d = diffProvision(desired, { ...FULL, webhooks: [goodHook({ events: old })] });
+    assert.ok(d.webhook.state === "drift");
+    assert.deepEqual(d.webhook.problems, ["足りない出来事: sub_issues"]);
   });
 
   it("Webhook の Content type・止まっている: ずれ。送り先の終わりの / は同じとみなす", () => {

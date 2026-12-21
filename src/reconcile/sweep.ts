@@ -1,6 +1,7 @@
 import { LABELS, labelFlags } from "../flow/core/labels.ts";
 import { autoRefinable } from "../flow/core/triage.ts";
 import { mainCiIssues } from "../github/core/main-ci-request.ts";
+import type { ParentReopenRequest } from "../github/core/parent-issue.ts";
 import { readToken } from "../github/read-token.ts";
 import { GithubApiError, GithubReader, type RunStatus } from "../github/reader.ts";
 import { repositoryOf } from "../repository/repository.ts";
@@ -9,6 +10,7 @@ import { issueMetas, type IssueMeta } from "../slack/core/slack.ts";
  * 見直しに積む Issue を読む（開いている Issue の一覧と網）。毎時の突き合わせ（src/reconcile/reconcile.ts）と、指揮が書けない状態から
  * 戻ったときの追いつき（src/reconcile/catch-up-store.ts）が使う。指揮は呼ばない（積むのは呼んだ側）。
  */
+import { parentReopenRequests } from "./core/parent-reopen.ts";
 import {
   NET_LIMIT,
   NET_WINDOW_MS,
@@ -105,21 +107,21 @@ async function openIssuesPage(reader: GithubReader, page: number): Promise<unkno
   return json;
 }
 
+/** 一覧から issues のほかに読むもの（読んだ回だけ埋める） */
+type Extras = { metas: IssueMeta[]; mainCi: number[]; rows: unknown[] };
+
 /**
  * 読めない・上限に当たったら例外（読んだ分は使わない）。人待ちのまとめに使う題・担当者・作った人と、土台の CI の落ちで係が
- * 作った Issue（本文の印とラベルだけを読む）も、同じ一覧から読む（API を余計に呼ばない）
+ * 作った Issue（本文の印とラベルだけを読む）と、親を持つ子も、同じ一覧から読む（API を余計に呼ばない）
  */
-async function readOpenIssues(
-  reader: GithubReader,
-  metas: IssueMeta[],
-  mainCi: number[],
-): Promise<IssueView[]> {
+async function readOpenIssues(reader: GithubReader, extras: Extras): Promise<IssueView[]> {
   const issues: IssueView[] = [];
   for (let page = 1; page <= MAX_ISSUE_PAGES; page++) {
     const json = await openIssuesPage(reader, page);
     issues.push(...parseIssues(json));
-    metas.push(...issueMetas(json));
-    mainCi.push(...mainCiIssues(json));
+    extras.metas.push(...issueMetas(json));
+    extras.mainCi.push(...mainCiIssues(json));
+    extras.rows.push(...json);
     if (json.length < 100) break;
   }
   return issues;
@@ -149,6 +151,8 @@ export type SweepRead = {
   issueMeta?: IssueMeta[];
   /** GitHub を読めた回だけ。土台の CI の落ちで係が作った、開いている Issue */
   mainCiIssues?: number[];
+  /** GitHub を読めた回だけ。親を持つ開いた子から作った、親を開け直してよいかの確かめ（親ごとに 1 つ） */
+  parentReopens?: ParentReopenRequest[];
 };
 
 const joined = (a: string, b: string | null) => (b === null ? a : `${a}。${b}`);
@@ -171,11 +175,10 @@ export async function readSweep(
     };
   }
   const reader = new GithubReader(config.token, config.repository, fetcher);
-  const issueMeta: IssueMeta[] = [];
-  const mainCi: number[] = [];
+  const extras: Extras = { metas: [], mainCi: [], rows: [] };
   let issues: IssueView[];
   try {
-    issues = await readOpenIssues(reader, issueMeta, mainCi);
+    issues = await readOpenIssues(reader, extras);
   } catch (error) {
     if (!(error instanceof GithubApiError)) throw error;
     const net = await sweepWithNet(env, [], now);
@@ -195,7 +198,8 @@ export async function readSweep(
     apiCalls: reader.calls,
     issues: issues.length,
     sweep: net.issues,
-    issueMeta,
-    mainCiIssues: mainCi,
+    issueMeta: extras.metas,
+    mainCiIssues: extras.mainCi,
+    parentReopens: parentReopenRequests(extras.rows),
   };
 }
