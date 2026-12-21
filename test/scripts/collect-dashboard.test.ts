@@ -37,9 +37,24 @@ describe("wranglerArgs", () => {
       "routines-metrics",
       "--remote",
       "--json",
-      "--command",
-      "SELECT 1",
+      "--command=SELECT 1",
     ]);
+  });
+
+  // 問い合わせは `-- ` のコメントで始まる。`--command` と分けて渡すと、wrangler が SQL を引数と読む
+  it("SQL は --command= に続けた 1 つの引数で渡す。--local は決まった文字で渡す", () => {
+    const sql = "-- 見本\nSELECT 1;";
+    const args = wranglerArgs({ database: "routines-metrics", mode: "local" }, sql);
+    assert.deepEqual(args.slice(4), ["--local", "--json", `--command=${sql}`]);
+  });
+
+  it("頭が - の D1 の名前（wrangler の引数になる）は渡さない", () => {
+    for (const database of ["--persist-to", "-x", "a b"])
+      assert.throws(
+        () => wranglerArgs({ database, mode: "remote" }, "SELECT 1"),
+        /--database/u,
+        database,
+      );
   });
 });
 

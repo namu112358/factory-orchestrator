@@ -358,10 +358,12 @@ describe("引数", () => {
       () => parseArgs(["--repository", "a/b", "--out", "o", "--since", "昨日"], NOW),
       /--since/u,
     );
-    assert.throws(
-      () => parseArgs(["--repository", "a/b", "--out", "o", "--database", "a b"], NOW),
-      /--database/u,
-    );
+    for (const database of ["a b", "-x", "--persist-to"])
+      assert.throws(
+        () => parseArgs(["--repository", "a/b", "--out", "o", `--database=${database}`], NOW),
+        /--database/u,
+        database,
+      );
   });
 });
 
