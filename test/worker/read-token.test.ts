@@ -205,6 +205,7 @@ describe("写しの受け手", () => {
     const workerEnv = { ...workerVars, GITHUB_REPOSITORY: "example-owner/example-app" };
     await syncLabels(workerEnv as unknown as Env, sync, 1, { fetch: api.fetcher, now: () => NOW });
     expect(api.asked).toEqual([]);
-    expect(api.wrote).toEqual([`token ${workerVars.GITHUB_WRITE_TOKEN}`]);
+    const { GITHUB_WRITE_TOKEN } = workerVars as Env & WriteTokenEnv;
+    expect(api.wrote).toEqual([`token ${GITHUB_WRITE_TOKEN}`]);
   });
 });
