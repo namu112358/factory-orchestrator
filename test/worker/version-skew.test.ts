@@ -125,6 +125,8 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
             tooLarge: 0,
             enqueueFailed: 0,
           }),
+        claimAuth: () =>
+          Promise.resolve({ key: { count: 0, lastAt: null }, token: { count: 0, lastAt: null } }),
         ...overrides,
       }),
     } as unknown as Env["DIRECTOR"],
@@ -145,6 +147,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
       "sqlUsage",
       "catchUp",
       "axiom",
+      "claimAuth",
       "d1Writes",
       "missingEnv",
       "unavailable",
@@ -171,6 +174,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
       "sqlUsage",
       "catchUp",
       "axiom",
+      "claimAuth",
       "d1Writes",
       "missingEnv",
       "unavailable",
@@ -193,6 +197,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
       "d1",
       "catchUp",
       "axiom",
+      "claimAuth",
       "d1Writes",
       "missingEnv",
       "unavailable",
@@ -214,6 +219,14 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
     expect("fireAccounts" in body).toBe(false);
     expect(body.unavailable).toEqual(["fireAccounts"]);
     expect(body.firePortOrder).toBe("first");
+  });
+
+  it("claimAuth（後から足した関数）が「関数が無い」で落ちたら、claimAuth を抜いて unavailable に入れる", async () => {
+    const response = await handleState(request(), directorWith({ claimAuth: missing }));
+    expect(response.status).toBe(200);
+    const body = await response.json<Record<string, unknown>>();
+    expect("claimAuth" in body).toBe(false);
+    expect(body.unavailable).toEqual(["claimAuth"]);
   });
 
   it("catchUpStatus（後から足した関数。Issue #327）が「関数が無い」で落ちたら、catchUp を抜いて unavailable に入れる", async () => {

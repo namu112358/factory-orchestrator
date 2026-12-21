@@ -65,7 +65,7 @@ async function fireOne(
     else message.ack();
     return;
   }
-  const result = await callFire(env, request, begin.port, d);
+  const result = await callFire(env, request, begin, d);
   const outcome = await director.fireResult(request, {
     ...result,
     attemptId: begin.attemptId,
@@ -82,7 +82,7 @@ async function fireOne(
 async function callFire(
   env: Env,
   request: FireRequest,
-  port: string,
+  { port, claimToken }: { port: string; claimToken: string },
   d: Deps,
 ): Promise<FireResult> {
   const target = portOf(port, portBookOf(env));
@@ -104,7 +104,7 @@ async function callFire(
     response = await d.fetch(url, {
       method: "POST",
       headers,
-      body: JSON.stringify({ text: fireText(request.issue, request.run, claimUrl) }),
+      body: JSON.stringify({ text: fireText(request.issue, request.run, claimUrl, claimToken) }),
       signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
     });
   } catch (error) {

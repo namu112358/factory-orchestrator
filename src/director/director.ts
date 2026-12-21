@@ -8,11 +8,12 @@ import { ThrottleGate, type ThrottleView } from "../d1/throttle-gate.ts";
 import { AccountRestStore } from "../dispatch/account-rest-store.ts";
 import {
   ClaimStore,
-  newToken,
+  newSecret,
   sha256,
-  toHex,
   type CheckResult,
+  type ClaimAuthSummary,
   type ClaimResult,
+  type OwnerByToken,
   type FinishResult,
 } from "../dispatch/claim-store.ts";
 import { type FireRequest, type LabelSync, type ReadyRequest } from "../dispatch/core/dispatch.ts";
@@ -66,6 +67,7 @@ import {
 } from "./contract.ts";
 import { nextAlarmAt } from "./core/alarm.ts";
 import { D1WriteError, Outbox } from "./outbox.ts";
+import { claimOwnerOf } from "./plan-views.ts";
 import { PlanEngine, type PlanView } from "./plan.ts";
 import type { OutboxRecord } from "./records.ts";
 import { initDirectorSchema } from "./schema.ts";
@@ -216,6 +218,7 @@ export class Director extends DurableObject<Env> {
       runOwner: (issue) => self.owners.runOwner(issue),
       awaitingFire: (request) => self.planner.awaitingFire(request),
       fired: (request, now) => self.planner.fired(request, now),
+      sql: self.meter.sql,
     });
   }
 
@@ -238,6 +241,7 @@ export class Director extends DurableObject<Env> {
       runOwner: (issue) => self.owners.runOwner(issue),
       accountRest: () => self.accountRest,
       pulls: () => self.pulls,
+      claimOwner: (claim) => claimOwnerOf(self.meter.sql, claim),
     });
   }
 
@@ -513,12 +517,12 @@ export class Director extends DurableObject<Env> {
    */
   async beginFire(request: FireRequest): Promise<BeginFire> {
     const now = this.now();
+    // 起動の札は、呼ぶたびに作り直す（起動し直しで、前の札を効かなくする）。指揮が持つのは SHA-256 だけ
+    const launch = await newSecret();
     const begin = this.ctx.storage.transactionSync((): BeginFire =>
-      this.fireFlow.begin(request, now),
+      this.fireFlow.begin(request, now, launch),
     );
-    if (begin.go || begin.reason === "failed") {
-      await this.afterWrite(now);
-    }
+    if (begin.go || begin.reason === "failed") await this.afterWrite(now);
     return begin;
   }
 
@@ -616,19 +620,27 @@ export class Director extends DurableObject<Env> {
   /**
    * セッションが、回の持ち主として、まだ外へ送ってよいかを答える（`POST /owner`。読むだけ）。
    * ID ごとに、`/claim` で名乗った回のうち、いちばん新しく取ったものと、台帳から決める（止めた回は stale）。
+   * `/claim` が返した回ごとの札で聞いたときは、その回で決める（札がその回のものでなければ null）。
    */
-  owner(sessionIds: readonly string[]): Promise<OwnerAnswer> {
-    return promiseOf(() => this.planner.owner(sessionIds));
+  owner(query: readonly string[] | OwnerByToken): Promise<OwnerAnswer | null> {
+    return promiseOf(() =>
+      "given" in query ? this.claims.ownerByToken(query) : this.planner.owner(query),
+    );
   }
 
   /**
    * 回を取る（`POST /claim`）。取れるのは、その回の先の 1 つだけ（台帳の回の行と、回ごとに 1 行の記録で決める）。
    * 取れたら、その回だけに効く合言葉を返す。指揮には、比べるための形（SHA-256）だけを持つ。
+   * launch: 起動の札で名乗ったときの、札の SHA-256（無ければ共有の合言葉で通した）
    */
-  async claim(input: ClaimInput): Promise<ClaimResult> {
-    const token = newToken();
-    const tokenHash = toHex(await sha256(token));
-    return this.written((now) => this.claims.claim(input, token, tokenHash, now));
+  async claim(input: ClaimInput & { launch?: ArrayBuffer }): Promise<ClaimResult> {
+    const issued = await newSecret();
+    return this.written((now) => this.claims.claim(input, issued, now));
+  }
+
+  /** `GET /state` の claimAuth */
+  claimAuth(): Promise<ClaimAuthSummary> {
+    return promiseOf(() => this.claims.authSummary());
   }
 
   /**

@@ -20,6 +20,8 @@ export type RejectReason =
   | "not-configured" //   受け口の側に鍵・秘密の値が置かれていない
   | "no-key" //           鍵・合言葉が無い
   | "bad-key" //          鍵・合言葉が合わない
+  | "expired" //          起動の札の期限が過ぎた
+  | "used" //             起動の札を、別のセッションがもう使った
   | "no-signature" //     GitHub の署名のヘッダが無い
   | "bad-signature" //    GitHub の署名が合わない（形が違うものも）
   | "missing-header" //   GitHub の配送の ID・出来事の種類のヘッダが無い

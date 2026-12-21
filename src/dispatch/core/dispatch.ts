@@ -202,8 +202,8 @@ export function isLabelSync(x: unknown): x is LabelSync {
 /**
  * 指示の文は入れない（起動したセッションでは、渡した中身は信頼できないデータとして扱われる。何をするかは Routine の指示文に書く）
  */
-export function fireText(issue: number, run: number, claimUrl: string): string {
-  return JSON.stringify({ issue, run, claim_url: claimUrl });
+export function fireText(issue: number, run: number, claimUrl: string, claimToken: string): string {
+  return JSON.stringify({ issue, run, claim_url: claimUrl, claim_token: claimToken });
 }
 
 const clampDelay = (seconds: number): number =>
