@@ -1,10 +1,11 @@
 import { DIRECTOR_NAME } from "../director/contract.ts";
 import { JOB_GUIDES } from "../flow/guides.ts";
+import type { RejectReason } from "../ingest/core/rejection.ts";
 import { checkKey, credential } from "../ingest/ingest.ts";
 import { reject, rejectJson } from "../ingest/rejection.ts";
 import { claimBranch } from "../repository/core/naming.ts";
 import { namingOf } from "../repository/naming.ts";
-import { sha256 } from "./claim-store.ts";
+import { sha256, type ClaimResult } from "./claim-store.ts";
 import { headFitsIssue, prCreator } from "./core/open-pull.ts";
 import { parseOwnerInput } from "./core/owner.ts";
 import { type DoneInput, parseClaimInput, parseDoneInput } from "./core/run.ts";
@@ -29,6 +30,13 @@ async function readJson(request: Request): Promise<unknown> {
 const badInput = (raw: unknown) =>
   rejectJson("本文の形が合いません", 400, raw === BAD_BODY ? "bad-body" : "bad-shape");
 
+/** 起動の札で名乗った /claim を断る理由（断らなければ null） */
+function claimRefusal(byToken: boolean, result: ClaimResult): RejectReason | null {
+  if ("denied" in result) return result.denied === "unauthorized" ? "bad-key" : result.denied;
+  // 札を見ない前の版の指揮（配った直後）が取らせた答えは受けない（札が確かめられていない）
+  return byToken && result.claimed && result.auth !== "token" ? "bad-key" : null;
+}
+
 /**
  * POST /claim: 起動の文の札（claim_token）を `X-Factory-Claim-Token` で受ける。札が無ければ、共有の合言葉（ROUTINE_CLAIM_KEY）を
  * `X-Factory-Claim-Key` で受ける（無ければ `Authorization: Bearer`。移す間だけ）。
@@ -51,13 +59,8 @@ export async function handleClaim(request: Request, env: Env): Promise<Response>
   const result = await env.DIRECTOR.getByName(DIRECTOR_NAME).claim(
     claimToken ? { ...input, launch: await sha256(claimToken) } : input,
   );
-  if ("denied" in result) {
-    return rejectJson(
-      "認められません",
-      401,
-      result.denied === "unauthorized" ? "bad-key" : result.denied,
-    );
-  }
+  const refusal = claimRefusal(Boolean(claimToken), result);
+  if (refusal) return rejectJson("認められません", 401, refusal);
   // 共有の合言葉を受けなくする前に、もう使われていないことを確かめる（取れた回は GET /state の claimAuth にもある）
   console.log("`/claim` を受けた鍵", {
     issue: input.issue,

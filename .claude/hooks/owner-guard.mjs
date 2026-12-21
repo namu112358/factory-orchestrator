@@ -343,10 +343,13 @@ function readClaim(env) {
 
 /**
  * 鍵は口ごとのヘッダで送る（同じホストへの Authorization には、プロキシが別の鍵を差し込むことがある）
- * @param {{ token: string } | { key: string }} auth
+ * 札と合言葉の両方があれば両方を送る（札を知らない前の版の Worker は、合言葉と session_id で答える。新しい版は札を先に見る）
+ * @param {{ token?: string, key?: string }} auth
  */
-const authHeader = (auth) =>
-  "token" in auth ? { "x-factory-done-token": auth.token } : { "x-factory-claim-key": auth.key };
+const authHeader = ({ token, key }) => ({
+  ...(token ? { "x-factory-done-token": token } : {}),
+  ...(key ? { "x-factory-claim-key": key } : {}),
+});
 
 async function ask(send, url, auth, body) {
   try {
@@ -386,7 +389,7 @@ export async function decide(input, deps = {}) {
   const body = ownerBody(input, env);
   if (!body) return { decision: "pass", asked: false, note: "セッションの ID が無いので、係に聞かずに通します" };
   const answer = run
-    ? await ask(send, url, { token: run.token }, { ...body, issue: run.issue, run: run.run })
+    ? await ask(send, url, { token: run.token, key }, { ...body, issue: run.issue, run: run.run })
     : await ask(send, url, { key }, body);
   if (answer.error) return { decision: "pass", asked: true, note: `${answer.error}。通します` };
   return { decision: answer.owner === "stale" ? "deny" : "pass", asked: true };

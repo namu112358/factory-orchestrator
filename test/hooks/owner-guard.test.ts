@@ -259,14 +259,17 @@ describe("フックの判定（偽の係を関数で渡す）", () => {
     }
   });
 
-  it("取れた /claim の答えがあれば、合言葉ではなく回ごとの札と Issue・回で聞く（合言葉が無くても聞く）", async () => {
+  it("取れた /claim の答えがあれば、回ごとの札と Issue・回で聞く（合言葉があれば、前の版の Worker のために一緒に送る）", async () => {
     const claimed = () => ({ claimed: true, issue: 7, run: 2, token: RUN_TOKEN });
-    for (const e of [env, { FACTORY_WORKER_URL: env.FACTORY_WORKER_URL }]) {
+    for (const [e, key] of [
+      [env, KEY],
+      [{ FACTORY_WORKER_URL: env.FACTORY_WORKER_URL }, undefined],
+    ] as const) {
       const { calls, send } = answering("stale");
       const r = await decide(bash("git push"), { env: e, send, claim: claimed });
       assert.deepEqual(r, { decision: "deny", asked: true });
       assert.equal(calls[0].init.headers["x-factory-done-token"], RUN_TOKEN);
-      assert.equal(calls[0].init.headers["x-factory-claim-key"], undefined);
+      assert.equal(calls[0].init.headers["x-factory-claim-key"], key);
       assert.deepEqual(JSON.parse(calls[0].init.body), {
         session_id: "hook-session-1",
         issue: 7,

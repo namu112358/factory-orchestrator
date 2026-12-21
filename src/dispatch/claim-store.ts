@@ -20,6 +20,8 @@ export type ClaimResult =
       claimed: true;
       job: Job;
       token: string;
+      /** どちらで通したか（起動の札で名乗ったのに無ければ、札を見ない前の版の指揮が答えた） */
+      auth?: ClaimAuth;
       /** 回の持ち主のログイン名（分からなければ null） */
       owner?: string | null;
       /** その Issue の開いている PR のブランチ（いちばん新しい PR。無ければ null） */
@@ -263,7 +265,8 @@ export class ClaimStore {
       const verdict = this.useLaunch(input, input.launch, now);
       if (verdict !== "ok") return { claimed: false, denied: verdict };
     }
-    const r = this.claimSync(input, issued, now, input.launch === undefined ? "key" : "token");
+    const auth = input.launch === undefined ? "key" : "token";
+    const r = this.claimSync(input, issued, now, auth);
     this.host.enqueue({
       kind: "claim",
       id: crypto.randomUUID(),
@@ -274,7 +277,7 @@ export class ClaimStore {
       sessionId: input.sessionId ?? null,
       at: now,
     });
-    return r;
+    return r.claimed ? { ...r, auth } : r;
   }
 
   private claimSync(input: ClaimInput, issued: Secret, now: number, auth: ClaimAuth): ClaimResult {

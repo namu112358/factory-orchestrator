@@ -605,6 +605,25 @@ describe("起動の札（起動の文の claim_token で /claim を名乗る）"
     });
   });
 
+  it("札を見ない前の版の指揮（配った直後）が取らせた答えは、札で名乗った /claim では受けない", async () => {
+    const oldDirector = {
+      ...env,
+      DIRECTOR: {
+        getByName: () => ({
+          claim: () => Promise.resolve({ claimed: true, job: "implement", token: "done-token" }),
+        }),
+      },
+    } as unknown as Env;
+    const request = new Request("https://worker.example/claim", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-factory-claim-token": "anything" },
+      body: JSON.stringify({ issue: 4109, run: 1 }),
+    });
+    const response = await handleClaim(request, oldDirector);
+    expect(response.status).toBe(401);
+    expect(await response.text()).not.toContain("done-token");
+  });
+
   it("札が無ければ、移す間は共有の合言葉でも取れる（どちらで通したかを残す）", async () => {
     const f = await seed(4107);
     const claimedAt = Date.now();
