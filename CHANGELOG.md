@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.12.0](https://github.com/namu112358/factory-orchestrator/compare/v0.11.0...v0.12.0) (2026-12-21)
+
+
+### 足したこと
+
+* **telemetry:** Fallow Cloud に実行時カバレッジを送る ([#709](https://github.com/namu112358/factory-orchestrator/issues/709)) ([39928a9](https://github.com/namu112358/factory-orchestrator/commit/39928a97d6039bb3d546b845c0ef98810b9e0957))
+
+
+### 直したこと
+
+* **deploy:** タグ付けの道具が今のディレクトリの外の設定を読まない（Sonar S8707） ([#676](https://github.com/namu112358/factory-orchestrator/issues/676)) ([3807197](https://github.com/namu112358/factory-orchestrator/commit/3807197ce09766fec8510c5016ca5caea08ab8d6))
+* **deploy:** 配りの道具が、引数のパスとコマンドに渡す名前を使う前に確かめる ([#683](https://github.com/namu112358/factory-orchestrator/issues/683)) ([73f08ac](https://github.com/namu112358/factory-orchestrator/commit/73f08ac6f6c50b6360ac98e42e273bd1ac7554ae))
+
 ## [0.11.0](https://github.com/namu112358/factory-orchestrator/compare/v0.10.0...v0.11.0) (2026-12-21)
 
 
