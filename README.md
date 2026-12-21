@@ -70,7 +70,3 @@ PR の題は `<種類>(<scope>): <題>` の形にします。版と変更履歴�
 ## 配り
 
 Cloudflare へ配るのは、GitHub Actions の Deploy だけです。版の PR を人がマージすると版（Release）ができ、並べた Worker すべてに配ります。当てていないマイグレーションがあるときだけ、人の承認を待ちます。Worker の値と秘密の値は、Worker ごとの GitHub の環境に置き、リポジトリには書きません。
-
-## フックの試し
-
-`.claude/settings.json` と `.claude/hooks/probe.mjs` は、Routine の中で Claude Code のフックが呼ばれるかを確かめる試しです。フックが呼ばれるたびに、時刻とフックの名前を Issue #1 のコメントに 1 行ずつ付けます（道具を使った後のフックだけは、コンテナの中の `/tmp/probe.log` に残します）。

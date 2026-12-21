@@ -97,6 +97,8 @@ describe("Ready にする頼み（受け手が確かめること）", () => {
       { kind: "stale" },
     );
     assert.deepEqual(readyCheck(request, null), { kind: "stale" });
+    assert.deepEqual(readyCheck(request, pull({ node_id: "" })), { kind: "stale" }, "node_id が空");
+    assert.deepEqual(readyCheck(request, pull({ node_id: 1 })), { kind: "stale" }, "node_id が数");
   });
 
   it("GraphQL の答え: errors があれば失敗、isDraft が false なら成功", () => {
@@ -104,6 +106,9 @@ describe("Ready にする頼み（受け手が確かめること）", () => {
     assert.equal(markedReady(ok), true);
     assert.equal(markedReady({ data: null, errors: [{ message: "x" }] }), false);
     assert.equal(markedReady({ data: { markPullRequestReadyForReview: null } }), false);
+    assert.equal(markedReady({ ...ok, errors: null }), true, "errors が配列でなければ誤りとしない");
+    assert.equal(markedReady({ ...ok, errors: [] }), true);
+    assert.equal(markedReady([ok]), false);
   });
 });
 
@@ -340,7 +345,7 @@ describe(".mergify.yml の条件は、決まりの値に合う", () => {
       "merge_protections_settings",
       "queue_rules",
     ]);
-    assert.equal(mergify.queueCount, 2);
+    assert.equal(mergify.queueCount, 3);
     assert.equal(mergify.queue.mergeMethod, "squash");
     assert.ok(mergify.autoMerge.includes("-draft"), "auto_merge_conditions");
     assert.ok(mergify.queue.queue.includes("-draft"), "queue_conditions");

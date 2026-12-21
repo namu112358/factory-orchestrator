@@ -1,5 +1,6 @@
 # Mergify の設定（Issue #51・#76）。main に向けた係の PR を、門（CI・Pullfrog の合否・App のチェック）が通ったら squash でマージする。
-# 人が出す PR は自動でマージせず、人がマージする（門は下の main の必須チェックで縛る）。Mergify は draft を入れないので、
+# 持ち主の PR も、門が通ったら owner の列でマージする（ruleset の更新の制限を bypass せずに入れるため）。ほかの人が出す PR は
+# 自動でマージしない（門は下の main の必須チェックで縛る）。Mergify は draft を入れないので、
 # Ready for Review にすることが「門が通ったらマージしてよい」の合図になる。指揮が draft の PR を作り、頭の commit で門が通ったら係が Ready にする。
 # 指揮は、マージされた出来事（pull_request の closed・merged）を受けて Issue を終わりにする。
 # 版の PR（release-please）は自分では入れない。持ち主が `@mergifyio queue` とコメントしたときだけ、release の列でマージする。
@@ -83,8 +84,10 @@ merge_protections_settings:
     - -head~=^release-please--
     # このリポジトリのブランチから出た PR だけ（fork から同じ名前のブランチで出した PR を入れない）
     - head-repo-full-name=namu112358/factory-orchestrator
-    # 係の bot が作った PR だけ
-    - author=factory-coding-agent-pr[bot]
+    # 係の bot が作った PR と、持ち主が出した PR だけ（持ち主の PR は owner の列に入る）
+    - or:
+        - author=factory-coding-agent-pr[bot]
+        - author=namu112358
 
 queue_rules:
   - name: default
@@ -128,6 +131,28 @@ queue_rules:
     merge_conditions:
       - head-repo-full-name=namu112358/factory-orchestrator
       - author=github-actions[bot]
+  # 持ち主が出す PR。Ready で門が通ったら、Mergify が自分で入れる（default は係の bot の PR だけなので、こちら）。
+  # 係の PR と同じ門を求める。持ち主は自分の PR を Approve できないので、人の Approve は求めない
+  - name: owner
+    merge_method: squash
+    queue_conditions:
+      - base=main
+      - -draft
+      - -head~=^release-please--
+      - head-repo-full-name=namu112358/factory-orchestrator
+      - author=namu112358
+      - check-success=@github-actions/check
+      - check-success=@github-actions/pr-title
+      - check-success=@pullfrog/pullfrog-approval
+      - check-success=@sonarqubecloud/SonarCloud Code Analysis
+      - "check-success=@socket-security/Socket Security: Pull Request Alerts"
+      - check-success=@github-advanced-security/CodeQL
+      - "check-success=@aikido-pr-checks/Aikido Security: check code"
+      - "#changes-requested-reviews-by=0"
+    merge_conditions:
+      - head-repo-full-name=namu112358/factory-orchestrator
+      - author=namu112358
+      - check-success=@github-actions/check
 
 # 列に入れるコメントは持ち主だけ（版を配る判断を、書き込みの権限を持つ App や bot にさせない）
 commands_restrictions:

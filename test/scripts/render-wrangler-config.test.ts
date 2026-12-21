@@ -63,6 +63,11 @@ describe("parseJsonc", () => {
     assert.deepEqual(parseJsonc(String.raw`{ "q": "a\"//b" }`), { q: 'a"//b' });
   });
 
+  it("JSONC として読めなければ、誤りの種類と位置を投げる（閉じていない文字列・コメント・括弧）", () => {
+    for (const text of ['{ "a": "x }', '{ "a": 1 /* x }', '{ "a": [1, 2 }', "", "{ a: 1 }"])
+      assert.throws(() => parseJsonc(text), /JSONC を読めない: [A-Za-z]+（\d+ 文字め）/u, text);
+  });
+
   it("リポジトリの wrangler.jsonc を読める", () => {
     const c = base();
     assert.equal(typeof c.name, "string");
@@ -70,7 +75,7 @@ describe("parseJsonc", () => {
   });
 
   it("閉じていないコメントは誤り", () => {
-    assert.throws(() => parseJsonc('{ "a": 1 /* '), /閉じていないコメント/u);
+    assert.throws(() => parseJsonc('{ "a": 1 /* '), /UnexpectedEndOfComment（9 文字め）/u);
   });
 });
 
