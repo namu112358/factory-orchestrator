@@ -1,5 +1,6 @@
 import { namesRepository, OWN_DIRECTOR } from "../repository/core/registry.ts";
 import { lookupScope } from "../repository/scope.ts";
+import { RunFloors } from "./run-floors.ts";
 
 const SCOPE_NAME_KEY = "scope.name";
 
@@ -14,6 +15,7 @@ const RESCOPE_MS = 30_000;
 export class DirectorScope {
   private scoped: Env | null = null;
   private scopedAt = 0;
+  readonly floors: RunFloors;
 
   private readonly ctx: DurableObjectState;
   /** テストの台が差し替えるので、控えずに毎回読む */
@@ -22,6 +24,7 @@ export class DirectorScope {
   constructor(ctx: DurableObjectState, base: () => Env) {
     this.ctx = ctx;
     this.base = base;
+    this.floors = new RunFloors(ctx);
     // 作り直された後の最初の呼び出しの前に読む。時刻 0 で読むので、次の合図・アラームでもう 1 回読み直す
     void ctx.blockConcurrencyWhile(() => this.refresh(0));
   }
@@ -55,6 +58,11 @@ export class DirectorScope {
     const name = this.name();
     const repository = this.repository(name);
     if (repository === undefined) return;
+    await this.rescope(name, repository, now);
+    await this.floors.load(this.base().DB, repository);
+  }
+
+  private async rescope(name: string, repository: string, now: number): Promise<void> {
     if (this.scopedAt !== 0 && now - this.scopedAt < RESCOPE_MS) return;
     const base = this.base();
     const found = await lookupScope(base, repository);
