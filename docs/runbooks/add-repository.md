@@ -41,7 +41,7 @@ D1 は作りません（同じアカウントの Worker は 1 つを共有する
      "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES ('example-owner/example-repo', 'shadow', '{\"BASE_BRANCH\":\"develop\"}', unixepoch() * 1000) ON CONFLICT (repository) DO UPDATE SET mode = excluded.mode, settings = excluded.settings, updated_at = excluded.updated_at"
    ```
 
-   足した後、`GET /state` の `repositories` で、その行の `mode` と、読まれた設定の名前（`settings`）・読まれなかった名前（`ignored`）・JSON の壊れ（`malformed`）を確かめます。書き換えた `mode` は、配り直さずに、30 秒ほどで指揮に効きます。
+   足した後、`GET /state` の `repositories` で、その行の `mode` と、読まれた設定の名前（`settings`）・読まれなかった名前（`ignored`）・JSON の壊れ（`malformed`）を確かめます。書き換えた `mode` は、配り直さずに効きます。キューの受け手と受け口には次の依頼・呼び出しから、指揮には次の出来事かアラームで効きます（指揮は、前に読んでから 30 秒より近ければ読み直さない）。
 
 3. **ラベルと Webhook を作る（スクリプト）**: 下の「スクリプトで作る」を、`--queue-prefix`・`--account-id` の代わりに `--registry` を付けて流します（キューは作らない）。`--worker-url` は Worker の URL そのまま（頭を付けない）、Webhook の秘密の値は、その Worker の `GITHUB_WEBHOOK_SECRET` です。
 4. **Routine の環境を向ける（人）**: Routine の環境には、Worker の URL を、リポジトリの頭まで入れて置きます（環境変数のリポジトリは今までどおり、頭を付けない）。フックの知らせと OpenTelemetry の送り先も同じ頭にします。

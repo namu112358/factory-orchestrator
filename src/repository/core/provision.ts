@@ -60,7 +60,6 @@ export type ProvisionDiff = {
 const QUEUE_PREFIX_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u;
 const QUEUE_NAME_MAX = 63;
 
-/** queuePrefix が null なら、キューは作らない（もう配ってある Worker の台帳に足すリポジトリ） */
 const prefixErrors = (queuePrefix: string): string[] => {
   const longest = Math.max(...QUEUE_SUFFIXES.map((s) => s.length));
   if (!QUEUE_PREFIX_RE.test(queuePrefix))
@@ -70,6 +69,7 @@ const prefixErrors = (queuePrefix: string): string[] => {
   return [];
 };
 
+/** queuePrefix が null なら、キューは作らない（もう配ってある Worker の台帳に足すリポジトリ） */
 export const inputErrors = (queuePrefix: string | null, workerUrl: string): string[] => {
   const errors = queuePrefix === null ? [] : prefixErrors(queuePrefix);
   let url: URL | null = null;

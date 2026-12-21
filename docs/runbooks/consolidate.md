@@ -38,7 +38,7 @@
    1. 前の環境の `WORKER_VAR_DIRECTOR_MODE` を `shadow` にして、`only` に前の環境を入れて配ります（新しい回を起動しなくなる）。
    2. 前の Worker の `GET /state` で、動いている回が無くなり、キューが流れ切るのを待ちます。
    3. Slack を使っていて、前の Worker が別の Slack App を使っていれば、寄せる先の App に寄せます（[slack.md](slack.md)）。
-   4. 台帳の行の `mode` を `live` に書き換えます（手順 1 の `INSERT ... ON CONFLICT DO UPDATE`）。指揮には 30 秒ほどで効きます。配り直しは要りません。
+   4. 台帳の行の `mode` を `live` に書き換えます（手順 1 の `INSERT ... ON CONFLICT DO UPDATE`）。配り直しは要りません。キューの受け手と受け口には次の依頼・呼び出しから、指揮には次の出来事かアラームで効きます（指揮は、前に読んでから 30 秒より近ければ読み直さない）。
 6. **片付ける。** 寄せる先の Worker で、寄せられる側の Issue が 1 つ終わりまで流れるのを確かめてから行います。
    1. 前の環境の名前を `DEPLOY_ENVIRONMENTS` から外し、前の Worker 宛ての Webhook を消します。
    2. Cloudflare で前の Worker を消します（並びから外すだけでは残り、毎時の Cron も動き続ける）。続けて前の Worker のキュー 3 つを消し、GitHub の前の環境も消します。D1 は共有なので消しません。
