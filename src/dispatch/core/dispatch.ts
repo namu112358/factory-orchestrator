@@ -4,7 +4,8 @@ import { MAX_NOTE_LENGTH } from "../../flow/core/interactive-note.ts";
 import { WRITTEN_LABELS } from "../../flow/core/rules.ts";
 import { nonEmptyText, positiveInt, record } from "../../flow/core/schema.ts";
 import { JOBS } from "../../flow/core/types.ts";
-import { isOwnPull, issueOfBranch } from "../../github/core/github.ts";
+import { issueOfBranch, ownPull } from "../../github/core/github.ts";
+import { nested, orNull, pullShape, read as readShape, rows } from "../../github/core/schema.ts";
 import { DEFAULT_NAMING, type Naming } from "../../repository/core/naming.ts";
 
 const FireRequestSchema = record({ issue: positiveInt, run: positiveInt, job: v.picklist(JOBS) });
@@ -83,8 +84,8 @@ export const MAX_FIRE_FAILURES = 5;
 
 export const MAX_BACKOFF_SECONDS = 15 * 60;
 
-const asRecord = (x: unknown): Record<string, unknown> | null =>
-  typeof x === "object" && x !== null && !Array.isArray(x) ? (x as Record<string, unknown>) : null;
+/** 空の文字列も null にする */
+const filled = orNull(nonEmptyText());
 
 /** 指揮と D1 で、同じ依頼を 1 行にまとめる鍵 */
 export function fireKey(r: FireRequest): string {
@@ -107,33 +108,41 @@ export function readyCheck(
   pull: unknown,
   naming: Naming = DEFAULT_NAMING,
 ): ReadyCheck {
-  const r = asRecord(pull);
-  const head = asRecord(r?.head);
+  const r = readShape(pullShape, pull);
   if (
-    !r ||
+    r === null ||
     r.state !== "open" ||
-    !isOwnPull(r) ||
-    issueOfBranch(head?.ref, naming) !== request.issue
+    !ownPull(r) ||
+    issueOfBranch(r.head.ref, naming) !== request.issue
   ) {
     return { kind: "stale" };
   }
-  if (head?.sha !== request.sha) return { kind: "stale" };
+  if (r.head.sha !== request.sha) return { kind: "stale" };
   if (r.draft !== true) return { kind: "done" };
-  return typeof r.node_id === "string" && r.node_id.length > 0
-    ? { kind: "go", nodeId: r.node_id }
-    : { kind: "stale" };
+  return r.node_id === null || r.node_id === ""
+    ? { kind: "stale" }
+    : { kind: "go", nodeId: r.node_id };
 }
 
 /** draft を外す GraphQL の mutation（REST には無い）。変数 id は PR の node_id */
 export const MARK_READY_MUTATION =
   "mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } } }";
 
+/** MARK_READY_MUTATION の答え */
+const markReadyAnswer = record({
+  errors: rows(nested({ type: filled, message: filled })),
+  data: nested({
+    markPullRequestReadyForReview: nested({
+      pullRequest: nested({ isDraft: orNull(v.boolean()) }),
+    }),
+  }),
+});
+
 /** GraphQL は 200 でも errors があれば失敗 */
 export function markedReady(body: unknown): boolean {
-  const r = asRecord(body);
-  if (!r || (Array.isArray(r.errors) && r.errors.length > 0)) return false;
-  const pr = asRecord(asRecord(asRecord(r.data)?.markPullRequestReadyForReview)?.pullRequest);
-  return pr?.isDraft === false;
+  const r = readShape(markReadyAnswer, body);
+  if (r === null || r.errors.length > 0) return false;
+  return r.data.markPullRequestReadyForReview.pullRequest.isDraft === false;
 }
 
 export type GraphqlError = { type: string | null; message: string | null };
@@ -142,13 +151,11 @@ export const MAX_GRAPHQL_MESSAGE = 200;
 
 /** 文は PR の node_id などを含みうるが、本文・秘密の値は含まない（GitHub が返す誤りの文）ので、長さだけ切って残す */
 export function graphqlError(body: unknown): GraphqlError | null {
-  const errors = asRecord(body)?.errors;
-  if (!Array.isArray(errors) || errors.length === 0) return null;
-  const first = asRecord(errors[0]);
-  const text = (x: unknown) => (typeof x === "string" && x.length > 0 ? x : null);
+  const [first] = readShape(markReadyAnswer, body)?.errors ?? [];
+  if (first === undefined) return null;
   return {
-    type: text(first?.type),
-    message: text(first?.message)?.slice(0, MAX_GRAPHQL_MESSAGE) ?? null,
+    type: first?.type ?? null,
+    message: first?.message?.slice(0, MAX_GRAPHQL_MESSAGE) ?? null,
   };
 }
 
@@ -172,14 +179,20 @@ export function writeResult(
   return detail;
 }
 
+/** 1 つでも名前の読めない行があれば、全体を読めないとする */
+const labelRows = v.array(
+  v.pipe(
+    record({ name: v.string() }),
+    v.transform((label) => label.name),
+  ),
+);
+
 /**
  * `POST`・`GET /repos/{owner}/{repo}/issues/{n}/labels` の答え（付いているラベルの配列）から名前を取り出す。読めなければ null
  * （外す一覧を絞らない）
  */
 export function labelNames(body: unknown): string[] | null {
-  if (!Array.isArray(body)) return null;
-  const names = body.map((row) => asRecord(row)?.name);
-  return names.every((n): n is string => typeof n === "string") ? names : null;
+  return readShape(labelRows, body);
 }
 
 export function isLabelSync(x: unknown): x is LabelSync {
@@ -220,16 +233,14 @@ export function classifyFireStatus(status: number): FireStatusKind {
   return "fatal";
 }
 
+const fireAnswer = nested({ claude_code_session_id: filled, claude_code_session_url: filled });
+
 export function parseFireResponse(body: unknown): {
   sessionId: string | null;
   sessionUrl: string | null;
 } {
-  const r = asRecord(body);
-  const text = (x: unknown) => (typeof x === "string" && x.length > 0 ? x : null);
-  return {
-    sessionId: text(r?.claude_code_session_id),
-    sessionUrl: text(r?.claude_code_session_url),
-  };
+  const r = v.parse(fireAnswer, body);
+  return { sessionId: r.claude_code_session_id, sessionUrl: r.claude_code_session_url };
 }
 
 export type GithubResponse = {

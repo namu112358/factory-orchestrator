@@ -62,6 +62,7 @@ const side = nested({
 /** PR（Webhook の pull_request・REST の pulls・check_run の pull_requests の行）のうち、コードが読む欄 */
 export const pullShape = record({
   number: id,
+  node_id: text,
   head: side,
   base: side,
   /** 欄が無い（undefined）ことと、形が合わない（null）ことを分けて読む所があるので、無いときは undefined のまま */
