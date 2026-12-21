@@ -4,6 +4,7 @@ import { isShadow } from "../director/contract.ts";
 import { backoffSeconds, DEFAULT_RETRY_AFTER_SECONDS } from "../dispatch/core/dispatch.ts";
 import { type GithubClient, githubClient, shownError } from "../github/client.ts";
 import { readToken, type WriteTokenEnv } from "../github/read-token.ts";
+import { routePrefix } from "../repository/core/registry.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import { directorOf } from "../repository/scope.ts";
 import { reconcileWindow } from "./core/reconcile-window.ts";
@@ -402,6 +403,7 @@ async function handleDm(
   const question = await readQuestion(target.github, notice);
   const input = {
     repository: env.GITHUB_REPOSITORY ?? "",
+    scoped: routePrefix(env) !== "",
     issue: notice.issue,
     title: target.meta.title,
     reason: notice.reason,

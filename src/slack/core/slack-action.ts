@@ -10,6 +10,8 @@ export type DmInput = {
   title: string;
   reason: HumanReason;
   pr: number | null;
+  /** 台帳のリポジトリ（環境変数のリポジトリでない）の知らせ。ボタンの値にリポジトリを載せる */
+  scoped?: boolean;
   remind?: boolean;
   /** 問いを書いたコメントの文（逃がす前）。読めなかったときは持たない */
   question?: string;
@@ -68,9 +70,20 @@ function parseJson(text: string): unknown {
 /** 「相談の文を出す」のボタンの action_id（src/slack/core/slack-consult.ts） */
 export const CONSULT_ACTION_ID = "factory-consult";
 
-const ConsultValueSchema = record({ issue: positiveInt, entry: nonEmptyText(MAX_ENTRY) });
+/** GitHub の owner（39 文字まで）と name（100 文字まで）を "/" でつないだ長さ */
+const MAX_REPOSITORY = 140;
 
-/** entry: 押したときに、まだ同じ人の番かを確かめるのに使う */
+const ConsultValueSchema = record({
+  issue: positiveInt,
+  entry: nonEmptyText(MAX_ENTRY),
+  repository: v.optional(nonEmptyText(MAX_REPOSITORY)),
+});
+
+/**
+ * entry: 押したときに、まだ同じ人の番かを確かめるのに使う。
+ * repository: 台帳のリポジトリの知らせだけに載せる（押しを、そのリポジトリの指揮と GitHub で確かめる）。
+ * 載っていない押し（環境変数のリポジトリ・載せる前に出した知らせ）は、環境変数のリポジトリのもの
+ */
 export type ConsultValue = v.InferOutput<typeof ConsultValueSchema>;
 
 export const consultValue = (value: ConsultValue): string => JSON.stringify(value);
@@ -200,7 +213,11 @@ function consultButton(input: DmInput): ActionButton | null {
     type: "button",
     text: { type: "plain_text", text: "相談の文を出す" },
     action_id: CONSULT_ACTION_ID,
-    value: consultValue({ issue: input.issue, entry: input.entry }),
+    value: consultValue({
+      issue: input.issue,
+      entry: input.entry,
+      ...(input.scoped === true ? { repository: input.repository } : {}),
+    }),
   };
 }
 
