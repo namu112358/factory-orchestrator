@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
-import { fileInside, readInside, tempDir, writeInside } from "../../scripts/paths.ts";
+import { dirInside, fileInside, readInside, tempDir, writeInside } from "../../scripts/paths.ts";
 
 describe("fileInside", () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "paths-in-")));
@@ -63,5 +63,24 @@ describe("fileInside", () => {
     assert.equal(tempDir({ RUNNER_TEMP: "/runner/temp" }), "/runner/temp");
     assert.equal(tempDir({}), tmpdir());
     assert.equal(tempDir({ RUNNER_TEMP: "" }), tmpdir());
+  });
+});
+
+describe("dirInside", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "dirs-in-")));
+  const outside = realpathSync(mkdtempSync(join(tmpdir(), "dirs-out-")));
+  mkdirSync(join(dir, "sub"));
+  symlinkSync(outside, join(dir, "link"));
+  mkdirSync(`${dir}-x`);
+
+  it("dir 自身と中のディレクトリは実のパスで通す", () => {
+    assert.equal(dirInside(dir, dir), dir);
+    assert.equal(dirInside(join(dir, "sub"), dir), join(dir, "sub"));
+    assert.equal(dirInside(join(dir, "sub", ".."), dir), dir);
+  });
+
+  it("外・`..` で出るパス・外を指すシンボリックリンクは断る", () => {
+    for (const path of [outside, join(dir, ".."), join(dir, "link"), `${dir}-x`])
+      assert.throws(() => dirInside(path, dir), /外/u, path);
   });
 });

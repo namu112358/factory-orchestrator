@@ -36,6 +36,14 @@ export const writeInside = (path: string, dir: string, data: string, mode?: numb
   writeFileSync(fileInside(path, dir), data, mode === undefined ? {} : { mode });
 };
 
+/** dir 自身かその中のディレクトリなら実のパスを返し、外なら投げる */
+export const dirInside = (path: string, dir: string): string => {
+  const base = realpathSync(dir);
+  const resolved = realpathSync(path);
+  if (resolved !== base && !resolved.startsWith(base + sep)) throw outside(path, dir);
+  return resolved;
+};
+
 /** 一時のファイルを置くディレクトリ。Actions では RUNNER_TEMP（作業の木の外） */
 export const tempDir = (env: Readonly<Record<string, string | undefined>>): string =>
   env["RUNNER_TEMP"] || tmpdir();
