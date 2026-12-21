@@ -24,10 +24,11 @@ import {
 } from "../../src/flow/core/rules.ts";
 import {
   githubEventTime,
-  isOwnPull,
   issueOfBranch,
+  ownPull,
   toTurnEvent,
 } from "../../src/github/core/github.ts";
+import { pullShape, read as readShape } from "../../src/github/core/schema.ts";
 import { branchFor } from "../../src/repository/core/naming.ts";
 import { parseYaml, readMergify, type MergifyConfig } from "./mergify.ts";
 
@@ -37,6 +38,7 @@ const B = "b".repeat(40);
 const REPO = { id: 1, full_name: "owner/repo" };
 const FORK = { id: 2, full_name: "stranger/repo" };
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+const isOwnPull = (pull: unknown): boolean => ownPull(readShape(pullShape, pull));
 
 const pullRequest = (action: string, o: { merged?: boolean; headRepo?: unknown } = {}) => ({
   action,
@@ -283,7 +285,7 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
 });
 
 describe("B. fork から出た PR は、番の出来事にしない", () => {
-  it("isOwnPull: 頭と元のリポジトリが同じときだけ true。読めない・消えた fork は false", () => {
+  it("ownPull: 頭と元のリポジトリが同じときだけ true。読めない・消えた fork は false", () => {
     assert.equal(isOwnPull({ head: { repo: REPO }, base: { repo: REPO } }), true);
     assert.equal(
       isOwnPull({ head: { repo: { full_name: "Owner/Repo" } }, base: { repo: REPO } }),
@@ -446,6 +448,12 @@ describe("D. 書き込みの結果を残す（core）", () => {
       graphqlError({ errors: [{ type: "FORBIDDEN", message: "no" }, { type: "OTHER" }] }),
       { type: "FORBIDDEN", message: "no" },
     );
+    assert.deepEqual(graphqlError({ errors: ["x"] }), { type: null, message: null });
+    assert.deepEqual(graphqlError({ errors: [{ type: "", message: 1 }] }), {
+      type: null,
+      message: null,
+    });
+    assert.equal(graphqlError({ errors: "x" }), null);
     const long = graphqlError({ errors: [{ message: "x".repeat(500) }] });
     assert.equal(long?.type, null);
     assert.equal(long?.message?.length, MAX_GRAPHQL_MESSAGE);
