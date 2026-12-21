@@ -138,7 +138,7 @@ export function newToken(): string {
   return btoa(String.fromCodePoint(...bytes))
     .replaceAll("+", "-")
     .replaceAll("/", "_")
-    .replace(/=+$/u, "");
+    .replace(/(?<!=)=+$/u, "");
 }
 
 export function sha256(text: string): Promise<ArrayBuffer> {
