@@ -1,7 +1,8 @@
 import * as v from "valibot";
 
 import { positiveInt, record } from "../../flow/core/schema.ts";
-import { isOwnPull, issueOfBranch } from "../../github/core/github.ts";
+import { issueOfBranch, ownPull } from "../../github/core/github.ts";
+import { pullShape, read } from "../../github/core/schema.ts";
 import { DEFAULT_NAMING, type Naming } from "../../repository/core/naming.ts";
 
 const UpdateBranchRequestSchema = record({
@@ -21,20 +22,16 @@ export function isUpdateBranchRequest(x: unknown): x is UpdateBranchRequest {
   return v.is(UpdateBranchRequestSchema, x);
 }
 
-const asRecord = (x: unknown): Record<string, unknown> | null =>
-  typeof x === "object" && x !== null && !Array.isArray(x) ? (x as Record<string, unknown>) : null;
-
 /** `GET /repos/{owner}/{repo}/pulls/{n}` の答えから、取り込んでよいかを決める。stale は古い頼み（取り込まずに捨てる） */
 export function updateBranchCheck(
   request: UpdateBranchRequest,
   pull: unknown,
   naming: Naming = DEFAULT_NAMING,
 ): "go" | "stale" {
-  const r = asRecord(pull);
-  const head = asRecord(r?.head);
-  if (!r || r.state !== "open" || r.draft === true || !isOwnPull(r)) return "stale";
-  if (issueOfBranch(head?.ref, naming) !== request.issue) return "stale";
-  return head?.sha === request.sha ? "go" : "stale";
+  const r = read(pullShape, pull);
+  if (r === null || r.state !== "open" || r.draft === true || !ownPull(r)) return "stale";
+  if (issueOfBranch(r.head.ref, naming) !== request.issue) return "stale";
+  return r.head.sha === request.sha ? "go" : "stale";
 }
 
 /**

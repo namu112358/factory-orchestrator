@@ -1,0 +1,93 @@
+/**
+ * ダッシュボードの材料を集める道具の、外を読む所（wrangler の引数・Issue の題）。値はすべて作り物。
+ */
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { isAbsolute } from "node:path";
+import { describe, it } from "node:test";
+
+import { readTitle, readTitles, wranglerArgs } from "../../scripts/collect-dashboard.ts";
+
+describe("wranglerArgs", () => {
+  it("リポジトリに入れた wrangler を、PATH から探さずに絶対パスで渡す", () => {
+    const [wrangler, ...rest] = wranglerArgs(
+      { database: "routines-metrics", mode: "remote" },
+      "SELECT 1",
+    );
+    assert.ok(wrangler !== undefined && isAbsolute(wrangler), wrangler);
+    assert.ok(wrangler.endsWith("node_modules/wrangler/bin/wrangler.js"), wrangler);
+    assert.ok(existsSync(wrangler));
+    assert.deepEqual(rest, [
+      "d1",
+      "execute",
+      "routines-metrics",
+      "--remote",
+      "--json",
+      "--command",
+      "SELECT 1",
+    ]);
+  });
+});
+
+describe("readTitle", () => {
+  type Seen = { url: string; headers: Record<string, string> };
+  const fake = (respond: () => Response | Promise<Response>) => {
+    const seen: Seen[] = [];
+    const fetcher = ((url: string | URL | Request, init?: RequestInit) => {
+      seen.push({ url: String(url), headers: { ...(init?.headers as Record<string, string>) } });
+      return Promise.resolve(respond());
+    }) as typeof fetch;
+    return { seen, fetcher };
+  };
+  const json = (body: unknown, status = 200) => Response.json(body, { status });
+
+  it("GitHub の API から題を読む。トークンがあれば Authorization に入れる", async () => {
+    const api = fake(() => json({ title: "題" }));
+    assert.equal(await readTitle("example-owner/example-app", 12, "tok", api.fetcher), "題");
+    assert.equal(
+      api.seen[0]?.url,
+      "https://api.github.com/repos/example-owner/example-app/issues/12",
+    );
+    assert.equal(api.seen[0]?.headers["authorization"], "Bearer tok");
+  });
+
+  it("トークンが無ければ Authorization を付けない", async () => {
+    const api = fake(() => json({ title: "題" }));
+    assert.equal(await readTitle("example-owner/example-app", 12, undefined, api.fetcher), "題");
+    assert.equal(api.seen[0]?.headers["authorization"], undefined);
+  });
+
+  it("読めない（404・制限・通信の失敗）・題が空や文字列でないときは null", async () => {
+    assert.equal(await readTitle("o/r", 1, undefined, fake(() => json({}, 404)).fetcher), null);
+    assert.equal(
+      await readTitle("o/r", 1, undefined, fake(() => json({ title: "" })).fetcher),
+      null,
+    );
+    assert.equal(
+      await readTitle("o/r", 1, undefined, fake(() => json({ title: 1 })).fetcher),
+      null,
+    );
+    assert.equal(await readTitle("o/r", 1, undefined, fake(() => json(null)).fetcher), null);
+    const broken = fake(() => Promise.reject(new Error("通信の失敗")));
+    assert.equal(await readTitle("o/r", 1, undefined, broken.fetcher), null);
+  });
+
+  it("題の要る Issue ごとに読む。GH_TOKEN は前後の空白を除き、空ならトークン無し", async () => {
+    const api = fake(() => json({ title: "題" }));
+    const titles = await readTitles("o/r", [3, 5], { GH_TOKEN: " tok " }, api.fetcher);
+    assert.deepEqual(
+      [...titles],
+      [
+        [3, "題"],
+        [5, "題"],
+      ],
+    );
+    assert.deepEqual(
+      api.seen.map((s) => s.headers["authorization"]),
+      ["Bearer tok", "Bearer tok"],
+    );
+    const none = fake(() => json({ title: "題" }));
+    await readTitles("o/r", [3], { GH_TOKEN: "  " }, none.fetcher);
+    assert.equal(none.seen[0]?.headers["authorization"], undefined);
+  });
+});

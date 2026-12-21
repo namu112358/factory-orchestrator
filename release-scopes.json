@@ -94,7 +94,8 @@
         "scripts/deploy-lookups.ts",
         "scripts/tag-resources.ts",
         "scripts/render-wrangler-config.ts",
-        "scripts/check-worker-values.ts"
+        "scripts/check-worker-values.ts",
+        "scripts/paths.ts"
       ]
     },
     {

@@ -2,10 +2,19 @@
  * 配った物に付けるタグの決め方。値はすべて作り物。
  */
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
 import { describe, it } from "node:test";
 
 import type { Answer } from "../../scripts/deploy-lookups.ts";
-import { type Call, tagAll, tagSummary, targetsOf } from "../../scripts/tag-resources.ts";
+import {
+  type Call,
+  readConfig,
+  tagAll,
+  tagSummary,
+  targetsOf,
+} from "../../scripts/tag-resources.ts";
 
 const ACCOUNT = "0123456789abcdef0123456789abcdef";
 const D1_ID = "abcdef01-2345-6789-abcd-ef0123456789";
@@ -150,5 +159,40 @@ describe("tagSummary", () => {
     const text = tagSummary({ tagged: ["a"], failed: ["b: HTTP 500"] });
     assert.match(text, /配りは済んでいる/u);
     assert.match(text, /- b: HTTP 500/u);
+  });
+});
+
+describe("readConfig", () => {
+  const file = `// 配りの設定\n${JSON.stringify({ account_id: ACCOUNT })}\n`;
+
+  it("今のディレクトリの中のファイルは、頭の 1 行を除いて読む", () => {
+    const dir = mkdtempSync(join(process.cwd(), ".tag-resources-"));
+    try {
+      writeFileSync(join(dir, "wrangler.deploy.local.jsonc"), file);
+      assert.deepEqual(
+        readConfig(relative(process.cwd(), join(dir, "wrangler.deploy.local.jsonc"))),
+        {
+          account_id: ACCOUNT,
+        },
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("今のディレクトリの外のファイルは読まない（../ で出るのも、絶対パスも）", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tag-resources-"));
+    try {
+      const outside = join(dir, "wrangler.deploy.local.jsonc");
+      writeFileSync(outside, file);
+      assert.equal(readConfig(outside), undefined);
+      assert.equal(readConfig(relative(process.cwd(), outside)), undefined);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("無いファイルは undefined", () => {
+    assert.equal(readConfig("wrangler.missing.local.jsonc"), undefined);
   });
 });

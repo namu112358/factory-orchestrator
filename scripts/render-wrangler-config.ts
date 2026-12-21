@@ -27,8 +27,9 @@
  * - ROUTINE_FIRE_PORTS_BY_LOGIN: 人ごとの起動の口（Secrets だけ）。`{"<ログイン名>": [口の並び]}` を、
  *   人ごとの秘密の値 ROUTINE_FIRE_PORTS_<ログイン名> に分けて入れる
  */
-import { writeFileSync, readFileSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
+
+import { type ParseError, parse as parseJsoncText, printParseErrorCode } from "jsonc-parser";
 
 import { portsVarName } from "../src/dispatch/core/ports.ts";
 import { byCodeUnit } from "../src/flow/core/order.ts";
@@ -40,6 +41,7 @@ import {
   githubPlace,
 } from "../src/repository/core/env-names.ts";
 import { DEFAULT_D1_NAME, type Derived, derive, type Wanted } from "./deploy-lookups.ts";
+import { readInside, tempDir, writeInside } from "./paths.ts";
 
 export const VAR_PREFIX = "WORKER_VAR_";
 export const SECRET_PREFIX = "WORKER_SECRET_";
@@ -123,55 +125,16 @@ const D1_BINDING = "DB";
 /** ワークフローが渡す、配る先の GitHub の環境の名前。WORKER_NAME が無いときの Worker の名前になる */
 const ENVIRONMENT_NAME = "DEPLOY_ENVIRONMENT";
 
-/** JSONC（コメント・終わりのコンマ）を読む。文字列の中の `//`・`/*` はそのまま */
+/** JSONC（コメント・終わりのコンマ）を読む。読めなければ、最初の誤りの種類と位置を投げる */
 export const parseJsonc = (text: string): unknown => {
-  let out = "";
-  let i = 0;
-  while (i < text.length) {
-    const c = text[i];
-    if (c === '"') {
-      const start = i++;
-      while (i < text.length && text[i] !== '"') i += text[i] === "\\" ? 2 : 1;
-      if (i >= text.length) throw new Error("JSONC: 閉じていない文字列がある");
-      out += text.slice(start, ++i);
-    } else if (c === "/" && text[i + 1] === "/") {
-      while (i < text.length && text[i] !== "\n") i++;
-    } else if (c === "/" && text[i + 1] === "*") {
-      const end = text.indexOf("*/", i + 2);
-      if (end === -1) throw new Error("JSONC: 閉じていないコメントがある");
-      i = end + 2;
-    } else {
-      out += c;
-      i++;
-    }
-  }
-  // 終わりのコンマ（`,` の後に空白だけを挟んで `}`・`]`）を外す。文字列は上で写したままなので、文字列の外だけを見る
-  return JSON.parse(removeTrailingCommas(out));
-};
-
-const removeTrailingCommas = (json: string): string => {
-  let out = "";
-  let i = 0;
-  while (i < json.length) {
-    const c = json[i];
-    if (c === '"') {
-      const start = i++;
-      while (i < json.length && json[i] !== '"') i += json[i] === "\\" ? 2 : 1;
-      out += json.slice(start, ++i);
-      continue;
-    }
-    if (c === ",") {
-      let j = i + 1;
-      while (j < json.length && /\s/u.test(json[j] ?? "")) j++;
-      if (json[j] === "}" || json[j] === "]") {
-        i++;
-        continue;
-      }
-    }
-    out += c;
-    i++;
-  }
-  return out;
+  const errors: ParseError[] = [];
+  const value: unknown = parseJsoncText(text, errors, { allowTrailingComma: true });
+  const first = errors[0];
+  if (first !== undefined)
+    throw new Error(
+      `JSONC を読めない: ${printParseErrorCode(first.error)}（${first.offset} 文字め）`,
+    );
+  return value;
 };
 
 type Queue = { queue: string; [k: string]: unknown };
@@ -604,14 +567,14 @@ const main = async (): Promise<number> => {
   const { values, variables, errors } = valuesOf(process.env);
   const derived = await derive(lookupsFor(values), values["CLOUDFLARE_API_TOKEN"], errors);
   const rendered = renderConfig(
-    parseJsonc(readFileSync(opts.base, "utf8")),
+    parseJsonc(readInside(opts.base, process.cwd())),
     values,
     variables,
     derived,
   );
   if (!rendered.ok) errors.push(...rendered.errors);
   if (opts.namesOut !== undefined && rendered.names !== undefined)
-    writeFileSync(opts.namesOut, JSON.stringify(rendered.names));
+    writeInside(opts.namesOut, tempDir(process.env), JSON.stringify(rendered.names));
   if (!rendered.ok || errors.length > 0) {
     console.error(
       "配りの設定を作れない（値は Worker の GitHub の環境に置く。docs/runbooks/deploy.md）:",
@@ -619,9 +582,9 @@ const main = async (): Promise<number> => {
     for (const e of errors) console.error(`- ${e}`);
     return 1;
   }
-  writeFileSync(opts.out, renderFile(rendered.config));
+  writeInside(opts.out, process.cwd(), renderFile(rendered.config));
   if (opts.secretsOut !== undefined)
-    writeFileSync(opts.secretsOut, JSON.stringify(rendered.secrets), { mode: 0o600 });
+    writeInside(opts.secretsOut, tempDir(process.env), JSON.stringify(rendered.secrets), 0o600);
   console.log(`配りの設定を書いた: ${opts.out}（差し込んだ値: ${rendered.given.join("・")}）`);
   return 0;
 };
