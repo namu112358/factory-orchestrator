@@ -66,6 +66,13 @@ export function parseSettings(text: string): ParsedSettings {
 }
 
 /**
+ * GitHub はリポジトリの名前の大文字と小文字を区別しない。手で足した行の綴りが環境変数と違っても、同じリポジトリとして扱う。
+ * そのときの綴りは環境変数のもの（D1 の記録の `repository` の列に、もう入っている綴り）にする
+ */
+const sameRepository = (a: string, b: string): boolean =>
+  a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
  * 係が見るリポジトリ（名前の順）。環境変数のリポジトリは、台帳に行が無ければ環境変数のまま足す
  * （台帳に 2 つめを足しても、もとのリポジトリの動きを変えない）。
  */
@@ -73,13 +80,13 @@ export function watchedRepositories(
   rows: readonly RegistryRow[],
   env: RegistryEnv,
 ): WatchedRepository[] {
+  const own = env.GITHUB_REPOSITORY?.trim() ?? "";
   const watched: WatchedRepository[] = rows.map((row) => ({
-    repository: row.repository,
+    repository: sameRepository(row.repository, own) ? own : row.repository.trim(),
     mode: repositoryMode(row.mode),
     source: "registry",
     ...parseSettings(row.settings),
   }));
-  const own = env.GITHUB_REPOSITORY?.trim() ?? "";
   if (own !== "" && !watched.some((w) => w.repository === own)) {
     watched.push({
       repository: own,

@@ -5,7 +5,7 @@
 --
 -- 配る順: どちらが先でもよい。表が無い間、Worker は台帳を空として読む（GET /state の repositories の unavailable に出る）。
 CREATE TABLE IF NOT EXISTS repositories (
-  repository TEXT PRIMARY KEY NOT NULL,
+  repository TEXT PRIMARY KEY NOT NULL CHECK (repository = trim(repository) AND repository LIKE '_%/_%'),
   mode TEXT NOT NULL DEFAULT 'shadow',
   settings TEXT NOT NULL DEFAULT '{}',
   updated_at INTEGER NOT NULL

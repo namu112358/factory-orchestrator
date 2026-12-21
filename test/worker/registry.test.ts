@@ -74,6 +74,14 @@ describe("GET /state の repositories", () => {
   });
 });
 
+describe("台帳の表の縛り", () => {
+  it("前後に空白のある名前・owner/name の形でない名前は、足せない", async () => {
+    for (const name of ["owner/two ", " owner/two", "owner", "/two", "owner/"]) {
+      await expect(insert(name, "shadow", "{}"), name).rejects.toThrow(/CHECK/u);
+    }
+  });
+});
+
 describe("watchedRepositoriesOf（台帳を読めないとき）", () => {
   it("D1 が落ちても投げず、環境変数のリポジトリだけを返して unavailable にする", async () => {
     const broken = {

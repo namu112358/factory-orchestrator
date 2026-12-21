@@ -122,6 +122,17 @@ describe("watchedRepositories（係が見るリポジトリ）", () => {
     assert.deepEqual(watched[0]?.settings, { BASE_BRANCH: "develop" });
   });
 
+  it("行の綴りが環境変数と大文字・小文字・前後の空白だけ違っても、同じリポジトリとして 1 つにし、綴りは環境変数のものにする", () => {
+    const watched = watchedRepositories([row(" Owner/One ", "paused")], {
+      GITHUB_REPOSITORY: "owner/one",
+      DIRECTOR_MODE: "live",
+    });
+    assert.deepEqual(
+      watched.map((w) => [w.repository, w.mode, w.source]),
+      [["owner/one", "paused", "registry"]],
+    );
+  });
+
   it("行の動かし方の書き損じは影にする", () => {
     assert.equal(watchedRepositories([row("owner/one", "LIVE")], {})[0]?.mode, "shadow");
   });
