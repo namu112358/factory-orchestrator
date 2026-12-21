@@ -129,18 +129,9 @@ export async function handleGithub(
   fetcher: typeof fetch = fetch,
   permissionTimeoutMs = PERMISSION_TIMEOUT_MS,
 ): Promise<Response> {
-  const raw = await request.arrayBuffer();
-  const signature = request.headers.get("x-hub-signature-256");
-  if (!(await verifyGithubSignature(env.GITHUB_WEBHOOK_SECRET, raw, signature))) {
-    if (!env.GITHUB_WEBHOOK_SECRET) return unauthorized("not-configured");
-    return unauthorized(signature === null ? "no-signature" : "bad-signature");
-  }
-  const delivery = request.headers.get("x-github-delivery");
-  const event = request.headers.get("x-github-event");
-  if (!delivery || !event)
-    return badRequest("配送の ID か出来事の種類がありません", "missing-header");
-  const payload = parsePayload(raw, request.headers.get("content-type"));
-  if (payload === undefined) return badRequest("本文が JSON ではありません", "bad-body");
+  const received = await readGithubRequest(request, env);
+  if (received instanceof Response) return received;
+  const { delivery, event, payload } = received;
 
   const receivedAt = Date.now();
   const naming = namingOf(env);
@@ -263,6 +254,26 @@ export async function handleGithub(
   if (duplicate) return json({ stored: false, duplicate: true });
   if (!keep) return json({ stored: false, skipped: true });
   return json(deferred ? { stored: true, deferred: true } : { stored: true });
+}
+
+/** 署名・配送の ID・出来事の種類・本文を確かめる。合わなければ、返す答え（401・400） */
+async function readGithubRequest(
+  request: Request,
+  env: Env,
+): Promise<Response | { delivery: string; event: string; payload: unknown }> {
+  const raw = await request.arrayBuffer();
+  const signature = request.headers.get("x-hub-signature-256");
+  if (!(await verifyGithubSignature(env.GITHUB_WEBHOOK_SECRET, raw, signature))) {
+    if (!env.GITHUB_WEBHOOK_SECRET) return unauthorized("not-configured");
+    return unauthorized(signature === null ? "no-signature" : "bad-signature");
+  }
+  const delivery = request.headers.get("x-github-delivery");
+  const event = request.headers.get("x-github-event");
+  if (!delivery || !event)
+    return badRequest("配送の ID か出来事の種類がありません", "missing-header");
+  const payload = parsePayload(raw, request.headers.get("content-type"));
+  if (payload === undefined) return badRequest("本文が JSON ではありません", "bad-body");
+  return { delivery, event, payload };
 }
 
 /**
