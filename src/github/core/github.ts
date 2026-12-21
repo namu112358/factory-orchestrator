@@ -219,7 +219,7 @@ function fromIssues(p: GithubEvent, time: number): IssueTurnEvent | null {
  */
 type Loosen = { fork?: boolean; anyReviewer?: boolean; anyApp?: boolean; naming?: Naming };
 
-/** このリポジトリのブランチから出た PR（isOwnPull）でなければ null */
+/** このリポジトリのブランチから出た PR（ownPull）でなければ null */
 function pullIssue(pull: Pull | null, loose: Loosen): number | null {
   return loose.fork || ownPull(pull)
     ? issueOfBranch(pull?.head.ref, loose.naming ?? DEFAULT_NAMING)
