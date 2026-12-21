@@ -251,9 +251,14 @@ export async function handleGithub(
       return json({ error: "指揮へ渡せませんでした" }, 500);
     }
   }
-  if (duplicate) return json({ stored: false, duplicate: true });
-  if (!keep) return json({ stored: false, skipped: true });
-  return json(deferred ? { stored: true, deferred: true } : { stored: true });
+  return json(storedAnswer(duplicate, keep, deferred));
+}
+
+/** POST /github の 200 の本文 */
+function storedAnswer(duplicate: boolean, keep: boolean, deferred: boolean) {
+  if (duplicate) return { stored: false, duplicate: true };
+  if (!keep) return { stored: false, skipped: true };
+  return deferred ? { stored: true, deferred: true } : { stored: true };
 }
 
 /** 署名・配送の ID・出来事の種類・本文を確かめる。合わなければ、返す答え（401・400） */
