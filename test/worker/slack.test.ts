@@ -508,33 +508,35 @@ describe("人の番に入ったときの DM", () => {
 });
 
 describe("DM の宛先を読む GitHub の Issue", () => {
-  it("Issue を読めないとき、上限・5xx・届かないは受け直し（受け直しの上限まで）、ほか（404 など）は送らずに github で残す", async () => {
-    const cases: [string, () => Response, boolean][] = [
+  it("Issue を読めないとき、上限・5xx・届かないは受け直し（受け直しの上限まで）、ほか（404 など）は github・閉じていれば closed で残す", async () => {
+    const cases: [string, () => Response, "retry" | "github" | "closed"][] = [
       [
         "上限",
         () => new Response("", { status: 403, headers: { "x-ratelimit-remaining": "0" } }),
-        true,
+        "retry",
       ],
-      ["5xx", () => new Response("", { status: 502 }), true],
+      ["5xx", () => new Response("", { status: 502 }), "retry"],
       [
         "届かない",
         () => {
           throw new TypeError("fetch failed");
         },
-        true,
+        "retry",
       ],
       [
         "時間切れ",
         () => {
           throw new DOMException("timed out", "AbortError");
         },
-        true,
+        "retry",
       ],
-      ["無い", () => new Response("{}", { status: 404 }), false],
-      ["権限が無い", () => new Response("{}", { status: 403 }), false],
-      ["PR の番号", () => Response.json({ number: 1, pull_request: {} }), false],
+      ["無い", () => new Response("{}", { status: 404 }), "github"],
+      ["権限が無い", () => new Response("{}", { status: 403 }), "github"],
+      ["PR の番号", () => Response.json({ number: 1, pull_request: {} }), "github"],
+      ["閉じている", () => Response.json({ number: 1, state: "closed" }), "closed"],
     ];
-    for (const [i, [name, answer, retry]] of cases.entries()) {
+    for (const [i, [name, answer, outcome]] of cases.entries()) {
+      const retry = outcome === "retry";
       const fake = new FakeSlack();
       fake.issueAnswer = answer;
       const id = `n-14${i}`;
@@ -552,7 +554,7 @@ describe("DM の宛先を読む GitHub の Issue", () => {
       expect(last.retryMessages, name).toEqual([]);
       expect(last.explicitAcks, name).toHaveLength(1);
       expect(await rows("id = ?", id), name).toEqual([
-        expect.objectContaining({ result: "skipped", detail: "github" }),
+        expect.objectContaining({ result: "skipped", detail: retry ? "github" : outcome }),
       ]);
     }
   });
