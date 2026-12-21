@@ -4,7 +4,7 @@
 
 - 判定: `src/director/core/plan.ts`（決める）・`src/director/core/plan-ledger.ts`（台帳を書き換える・関門を含めて 1 つの Issue を決める）・`src/director/core/label-of.ts`（ラベルとステータスの差分）・`src/github/core/observe.ts`（読んだ答えを今の姿に直す）。
 - 指揮の中の動き: `src/director/plan.ts`。GitHub を読む口: `src/github/observe.ts`。
-- `DIRECTOR_MODE`（`live`・影（`shadow`）・止め札（`paused`））: `live` 以外は影で、することを D1 の `director_actions` に残すだけで、起動・ラベル・Ready・ステータス・Slack・係の PR は送りません。`paused` は、配り直さずに画面で替えて急いで止めるための値で、動いているセッションも止めます（`/owner` は `stale`・`/claim` は取らせない）。`shadow` でそうしないのは、影で試している間に、前の仕組みのセッションを止めないためです。
+- `DIRECTOR_MODE`（`live`・影（`shadow`）・止め札（`paused`））: `live` 以外は影で、することを D1 の `director_actions` に残すだけで、起動・ラベル・Ready・ステータス・Slack・係の PR は送りません。`paused` は、配り直さずに画面で替えて急いで止めるための値で、動いているセッションも止めます（`/owner` は `stale`・`/claim` は取らせない）。`shadow` でそうしないのは、影で試している間に、前の仕組みのセッションを止めないためです（係の PR は影なので作らない）。
 
 ## 形
 
