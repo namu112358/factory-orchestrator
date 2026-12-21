@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MAX_FORWARD_ATTEMPTS } from "../../src/d1/core/retry.ts";
 import { promiseOf } from "../../src/flow/core/promise.ts";
+import { GITHUB_API_VERSION } from "../../src/github/api.ts";
 import { MAIN_CI_LABEL, mainCiMarker, markedSha } from "../../src/github/core/main-ci-request.ts";
 import worker from "../../src/index.ts";
 import { forwardPending } from "../../src/ingest/forward.ts";
@@ -571,13 +572,19 @@ describe("毎時の突き合わせの既定の fetch", () => {
     // workerd のグローバルの fetch は、別の this（オブジェクトのプロパティとして呼ぶなど）で呼ぶと、外へ出る前に
     // 「TypeError: Illegal invocation」を投げる。本物の GitHub に出ないよう、同じ確かめをする偽の fetch に置き換える
     const calls: string[] = [];
-    function strictFetch(this: unknown, input: RequestInfo | URL): Promise<Response> {
+    const versions: (string | null)[] = [];
+    function strictFetch(
+      this: unknown,
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ): Promise<Response> {
       if (this !== undefined && this !== globalThis) {
         return Promise.reject(
           new TypeError("Illegal invocation: function called with incorrect `this` reference."),
         );
       }
       calls.push(String(input));
+      versions.push(new Headers(init?.headers).get("x-github-api-version"));
       return Promise.resolve(Response.json([]));
     }
     vi.stubGlobal("fetch", strictFetch);
@@ -587,6 +594,10 @@ describe("毎時の突き合わせの既定の fetch", () => {
     expect(calls.map((c) => new URL(c).pathname)).toEqual([
       `/repos/${FAKE_REPOSITORY}/issues`,
       `/repos/${FAKE_REPOSITORY}/commits/main/check-runs`,
+    ]);
+    expect(versions, "API の版をどの呼び出しにも付ける").toEqual([
+      GITHUB_API_VERSION,
+      GITHUB_API_VERSION,
     ]);
   });
 });
