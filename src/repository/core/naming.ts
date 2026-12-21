@@ -1,7 +1,7 @@
 /**
  * 名前の設定（docs/design/naming.md）。
  * core は環境変数を読まない。Worker が環境変数の文字列を parseNaming に渡し、できた Naming を core の関数に引数で渡す。
- * 元のブランチの既定は、.mergify.yml の `base=` と合わせる。
+ * 元のブランチの既定は、.github/workflows/merge-queue.yml の `base.ref` と合わせる。
  */
 import * as v from "valibot";
 

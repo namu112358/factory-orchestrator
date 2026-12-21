@@ -26,7 +26,7 @@
 | `graphql_error_type`・`graphql_error_message` | Ready の GraphQL の答えの最初の誤りの `type` と、`message` の先頭 200 文字（200 でも誤りが返ることがある）                                 |
 | `attempts`                                    | キューから受け取った回数。10 回め（`wrangler.jsonc` の `max_retries` と同じ）でまだ受け直すなら、キューが黙って捨てる前に `gave-up` にする |
 
-- あきらめた Ready は、指揮に知らせ（`readyFailed`）、Ready の失敗の人待ちにして `state:needs-help` を書きます（Mergify は draft を入れないので、待ってもマージされない）。
+- あきらめた Ready は、指揮に知らせ（`readyFailed`）、Ready の失敗の人待ちにして `state:needs-help` を書きます（draft は Trunk の列に出さないので、待ってもマージされない）。
 - あきらめたラベルの写しは、`GET /state` の `labelGaveUp` に出します（人待ちにはしない。人待ちの写しも、同じ理由で書けないことが多いため）。
 
 ## PR・PR の版・チェック・レビュー（D1、#79）

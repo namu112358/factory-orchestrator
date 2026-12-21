@@ -304,11 +304,18 @@ describe("設定を替えたときの番の出来事", () => {
   });
 });
 
-describe("既定の設定と .mergify.yml・ci.yml", () => {
-  it("元のブランチと PR を作るアカウントが、Mergify の条件と合う（Mergify の設定は変数を読めないので、両方に書く）", () => {
-    const mergify = readFileSync(new URL("../../.mergify.yml", import.meta.url), "utf8");
-    assert.ok(mergify.includes(`base=${DEFAULT_NAMING.baseBranch}`));
-    assert.ok(mergify.includes(`author=${DEFAULT_NAMING.prAuthor}`));
+describe("既定の設定と merge-queue.yml・ci.yml", () => {
+  it("元のブランチと PR を作るアカウントが、列に出す条件と合う（ワークフローの if は Worker の変数を読めないので、両方に書く）", () => {
+    const queue = readFileSync(
+      new URL("../../.github/workflows/merge-queue.yml", import.meta.url),
+      "utf8",
+    );
+    assert.ok(
+      queue.includes(`github.event.pull_request.base.ref == '${DEFAULT_NAMING.baseBranch}'`),
+    );
+    assert.ok(
+      queue.includes(`github.event.pull_request.user.login == '${DEFAULT_NAMING.prAuthor}'`),
+    );
   });
 
   it("CI の push の対象が、既定の元のブランチ（.github/workflows/ci.yml。土台の commit にも CI を流す）", () => {

@@ -1,6 +1,6 @@
 # factory-orchestrator
 
-GitHub の Issue を、リファインメント・実装・直し・レビューの順に AI のエージェント（Claude Code の Routine）へ流す、進行役の係です。Issue ごとに「今だれの番か」と期限を Cloudflare（Worker・Durable Object・Queues・D1）に持ち、次の仕事を起こします。係はコードを書きません。書くのは Routine、検査するのは CI と Pullfrog、マージするのは Mergify です。
+GitHub の Issue を、リファインメント・実装・直し・レビューの順に AI のエージェント（Claude Code の Routine）へ流す、進行役の係です。Issue ごとに「今だれの番か」と期限を Cloudflare（Worker・Durable Object・Queues・D1）に持ち、次の仕事を起こします。係はコードを書きません。書くのは Routine、検査するのは CI と Pullfrog、マージするのは Trunk Merge Queue です。
 
 エージェント向けの決まりとファイルの置き場は [AGENTS.md](AGENTS.md) にあります。
 

@@ -133,7 +133,8 @@ describe("release-scopes.json の paths", () => {
     "wrangler.jsonc",
     "release-please-config.json",
     "release-scopes.json",
-    ".mergify.yml",
+    ".trunk/",
+    ".github/rulesets/",
     ".pullfrog/",
   ];
   const inAreas = tracked.filter((p) =>
@@ -248,7 +249,7 @@ describe("pr-title.yml と ci.yml", () => {
   const ci = read("ci.yml");
   const job = workflow.slice(workflow.indexOf("\n  pr-title:\n"));
 
-  it("ジョブの名前が、係と Mergify の読む題の検査のチェックの名前", () => {
+  it("ジョブの名前が、係と main の必須チェックの読む題の検査のチェックの名前", () => {
     assert.match(job, new RegExp(`\\n {4}name: ${TITLE_CHECK_NAME}\\n`, "u"));
   });
 
@@ -258,10 +259,10 @@ describe("pr-title.yml と ci.yml", () => {
     assert.equal(workflow.match(/pull_request\.title/gu)?.length, 1);
   });
 
-  it("Mergify の列の試しの PR（頭のブランチが mergify/merge-queue/）と release-please の版の PR（release-please--）では、題を確かめない", () => {
+  it("Trunk の列の試しの PR（頭のブランチが trunk-merge/）と release-please の版の PR（release-please--）では、題を確かめない", () => {
     assert.match(
       job,
-      /\n {4}if: \$\{\{ !startsWith\(github\.head_ref, 'mergify\/merge-queue\/'\) && !startsWith\(github\.head_ref, 'release-please--'\) \}\}\n/u,
+      /\n {4}if: \$\{\{ !startsWith\(github\.head_ref, 'trunk-merge\/'\) && !startsWith\(github\.head_ref, 'release-please--'\) \}\}\n/u,
     );
   });
 

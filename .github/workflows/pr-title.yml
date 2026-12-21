@@ -3,7 +3,7 @@ name: PR title
 # PR の題の形を確かめる。秘密の値は使わない。
 # release-please は、squash の commit の題（= PR の題）がこの形のものしか版と変更履歴に入れない。
 # 題を直したら確かめ直す（edited）ために、重い ci.yml の check と分けた（Issue #467）。
-# 頭の commit ごとに結果が要る（係と Mergify は頭の commit のチェックを読む）ので、synchronize でも流す。
+# 頭の commit ごとに結果が要る（係と main の必須チェックは頭の commit のチェックを読む）ので、synchronize でも流す。
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
@@ -14,10 +14,9 @@ permissions:
 jobs:
   pr-title:
     name: pr-title
-    # Mergify の列の試しの PR と release-please の版の PR は、題をそれぞれが付ける。見分けは題でなく頭のブランチでする。
-    # 列の試しの PR では Mergify が本文を何度も書き換える（edited）。ここが飛ばす（skipped）だけで、check は流れ直さない。
-    # 列の試しの PR で確かめる条件（merge_conditions・merge_protections の成功の条件）は pr-title を求めないので、skipped は列を止めない
-    if: ${{ !startsWith(github.head_ref, 'mergify/merge-queue/') && !startsWith(github.head_ref, 'release-please--') }}
+    # Trunk の列の試しの PR と release-please の版の PR は、題をそれぞれが付ける。見分けは題でなく頭のブランチでする。
+    # 列の試しで待つチェック（.trunk/trunk.yaml）は pr-title を求めないので、skipped は列を止めない
+    if: ${{ !startsWith(github.head_ref, 'trunk-merge/') && !startsWith(github.head_ref, 'release-please--') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

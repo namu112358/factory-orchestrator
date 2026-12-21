@@ -1,0 +1,66 @@
+name: Merge queue
+
+# Ready の PR を Trunk Merge Queue に出す。Trunk には「条件の合う PR を自分で列に入れる」形が無いので、ここで出す。
+# 出した PR は、GitHub がマージできると見るまで（main の ruleset の必須チェック。.github/rulesets/）Trunk の中で待ち、
+# 通ったら列で試してから squash でマージされる。列から外れた PR を Trunk は自分では戻さないので、頭の commit が替わるたびに
+# 出し直す（もう列にいれば 409 で、何も変わらない）。draft は出さない（Ready にすることが「門が通ったらマージしてよい」の合図）。
+# 出すのは、このリポジトリのブランチから、係の bot（src/flow/core/rules.ts の ROUTINE_PR_AUTHOR）か持ち主が出した PR だけ。
+# 版の PR は持ち主が `/trunk merge --direct` で出す（docs/runbooks/deploy.md）。fork の PR には鍵が渡らないので出さない。
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize]
+
+permissions: {}
+
+jobs:
+  submit:
+    name: merge-queue
+    if: >-
+      !github.event.pull_request.draft &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !startsWith(github.event.pull_request.head.ref, 'release-please--') &&
+      (github.event.pull_request.user.login == 'factory-coding-agent-pr[bot]' ||
+      github.event.pull_request.user.login == github.repository_owner)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # 同じ PR の出来事が続いたら、後のものだけで出す
+    concurrency:
+      group: merge-queue-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - name: Trunk の列に出す
+        env:
+          # Trunk の API の鍵（権限は Merge and cancel PRs だけ）
+          TRUNK_MERGE_TOKEN: ${{ secrets.TRUNK_MERGE_TOKEN }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if [ -z "$TRUNK_MERGE_TOKEN" ]; then
+            echo "::error::秘密の値 TRUNK_MERGE_TOKEN が無いので、Trunk の列に出せない"
+            exit 1
+          fi
+          api=https://api.trunk.io/v2
+          auth="Authorization: Bearer $TRUNK_MERGE_TOKEN"
+          repo_id=$(curl -fsS --retry 3 -H "$auth" --get --data-urlencode "providerUrl=$REPO_URL" "$api/repositories" |
+            jq -r '.data[0].id // empty')
+          queue_id=$(curl -fsS --retry 3 -H "$auth" --get --data-urlencode "repositoryId=$repo_id" \
+            --data-urlencode "targetBranch=$BASE_REF" "$api/merge-queues" | jq -r '.data[0].id // empty')
+          if [ -z "$queue_id" ]; then
+            echo "::error::$BASE_REF の Trunk の列が見つからない"
+            exit 1
+          fi
+          # 出すのは冪等でない（同じ出し直しで試しが 2 度始まりうる）ので、再試行しない。次の出来事で出し直す
+          status=$(curl -sS -o "$RUNNER_TEMP/submit.json" -w '%{http_code}' -X POST -H "$auth" \
+            -H 'Content-Type: application/json' -d "$(jq -n --argjson number "$PR_NUMBER" '{number: $number}')" \
+            "$api/merge-queues/$queue_id/pull-requests")
+          case "$status" in
+            201) echo "#$PR_NUMBER を Trunk の列に出した" ;;
+            409) echo "#$PR_NUMBER はもう Trunk の列にいる" ;;
+            *)
+              echo "::error::Trunk の列に出せなかった（HTTP $status）"
+              cat "$RUNNER_TEMP/submit.json"
+              exit 1
+              ;;
+          esac

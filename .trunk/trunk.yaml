@@ -1,0 +1,7 @@
+# Trunk Merge Queue の、列の試し（trunk-merge/ のブランチの draft の PR）で成功を待つチェック。列のほかの設定は Trunk の画面にある。
+# 列に入る前の門は、main の ruleset（.github/rulesets/main-checks.json）の必須チェック。列の試しでは CI の check だけを求める
+# （Mergify のころ、App のチェックと Pullfrog の合否が列の試しの PR に付かないことがあり、時間切れで外れた。PR #622・#645）
+version: 0.1
+merge:
+  required_statuses:
+    - check

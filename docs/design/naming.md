@@ -18,7 +18,7 @@ PR のブランチから Issue を引く形・係の Routine が PR を作るア
 - `{login}` を含む形だけを書いたときは、既定の形（`claude/issue-{issue}`）を後ろに足して読みます（回の持ち主が分からない Issue に渡すブランチを、設定の形でその Issue に戻せるように。Issue #125）。
 - 合わない値（`{issue}` で終わらない形・知らない `{…}`・ブランチの名前に使えない字（形には `.` も使えない。Issue #125）・`{login}{issue}` のように区切りの無い形など）は使わずに既定にし、Worker の記録（`console.error`）に出します。形を複数書いて一部だけ合わないときは、合う形だけを使います。
 - 値は `wrangler.jsonc` に書きません（このリポジトリは公開。本物のログイン名を書かない）。Worker の GitHub の環境に `WORKER_VAR_<名前>` で置きます（ログイン名を含む値は Secrets に置く。[deploy.md](../runbooks/deploy.md)）。
-- このリポジトリの元のブランチは `main` です（2026-12-17 に `probe/setup` から移し、既定の値も `main` にしました。Epic #52）。このリポジトリの Worker には `BASE_BRANCH` を置かず、既定で動かします。`.mergify.yml` の `base=` と `.github/workflows/ci.yml` の `push` の `branches` は、既定の値に合わせます（`.mergify.yml` は `test/core/naming.test.ts` と `test/core/harden.test.ts` が、`ci.yml` は `test/core/naming.test.ts` が確かめます）。ほかの元のブランチを使うリポジトリでは、`BASE_BRANCH` を置き、そのリポジトリの Mergify の条件も合わせます。
+- このリポジトリの元のブランチは `main` です（2026-12-17 に `probe/setup` から移し、既定の値も `main` にしました。Epic #52）。このリポジトリの Worker には `BASE_BRANCH` を置かず、既定で動かします。`.github/workflows/merge-queue.yml` の `base.ref` と `.github/workflows/ci.yml` の `push` の `branches` は、既定の値に合わせます（どちらも `test/core/naming.test.ts` が確かめます）。ほかの元のブランチを使うリポジトリでは、`BASE_BRANCH` を置き、そのリポジトリのマージの列の条件も合わせます。
 
 ## ブランチの形の読み方
 
@@ -51,6 +51,6 @@ PR の事実（`src/github/core/pulls.ts` の `PullFact`。D1 の `github_events
 
 先頭の形に `{login}` があるのに回の持ち主が分からないときは、`{login}` を含まない最初の形を使い、それも無ければ既定の形にします。できる名前は、どれも設定の形でその Issue に戻り、英数字と `_`・`-`・`/` だけです（`[bot]` を入れて名前を壊さない。`docs/jobs/fix.md` の確かめに通る）。開いている PR のブランチがこの字に収まらない（`.` を含むなど）ときは、PR のブランチの代わりに新しいブランチの名前を返します（手順書は、その名前の後が `-` か `/` の PR も探す）。
 
-## Mergify と合わせる
+## 列に出すワークフローと合わせる
 
-Mergify の設定（`.mergify.yml`）は変数を読めません。設定を替えたら、`.mergify.yml` の `base=`・`head~=`・`author=`・`check-success=` も手で合わせます。テスト（`test/core/harden.test.ts`・`test/core/fix.test.ts`・`test/core/naming.test.ts`）は、既定の設定と `.mergify.yml` が合っているかを確かめます。
+Ready の PR を Trunk の列に出すワークフロー（`.github/workflows/merge-queue.yml`）の条件は、Worker の変数を読めません。設定を替えたら、その `base.ref`・作者の条件と、main の ruleset の写し（`.github/rulesets/main-checks.json`）のチェックの名前も手で合わせます（GitHub の ruleset は写しから取り込み直す）。テスト（`test/core/merge-queue.test.ts`・`test/core/naming.test.ts`）は、既定の設定とこれらが合っているかを確かめます。

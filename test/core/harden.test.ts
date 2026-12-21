@@ -1,5 +1,5 @@
 /**
- * 試しの前の手当て。A: Mergify の門・B: 他人が番を動かせない・G: 直す仕事が PR を探す形と実装の PR が Issue に結ぶ形・
+ * 試しの前の手当て。B: 他人が番を動かせない・G: 直す仕事が PR を探す形と実装の PR が Issue に結ぶ形・
  * D: 書き込みの結果を残す・H: 番の出来事にしていなかったもの（閉じた PR・取り消しのチェック）。
  */
 import assert from "node:assert/strict";
@@ -14,13 +14,9 @@ import {
   writeResult,
 } from "../../src/dispatch/core/dispatch.ts";
 import {
-  CI_CHECK_NAMES,
-  GATE_CHECKS,
-  TITLE_CHECK_NAME,
   PULLFROG_APP_SLUG,
   PULLFROG_CHECK_NAME,
   PULLFROG_REVIEWER,
-  ROUTINE_PR_AUTHOR,
 } from "../../src/flow/core/rules.ts";
 import {
   githubEventTime,
@@ -30,7 +26,6 @@ import {
 } from "../../src/github/core/github.ts";
 import { pullShape, read as readShape } from "../../src/github/core/schema.ts";
 import { branchFor } from "../../src/repository/core/naming.ts";
-import { parseYaml, readMergify, type MergifyConfig } from "./mergify.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 const A = "a".repeat(40);
@@ -87,243 +82,6 @@ const review = (
     head: { ref: "claude/issue-7", sha: A, repo: o.headRepo === undefined ? REPO : o.headRepo },
     base: { ref: "probe/setup", repo: REPO },
   },
-});
-
-/** CI のチェック（check）を付ける App（GitHub Actions）の slug */
-const CI_APP_SLUG = "github-actions";
-
-/** 係の PR の規則にある、このリポジトリのブランチの条件（head-repo-full-name=…） */
-function repoCondition(c: MergifyConfig): string {
-  const found = c.protection.if.find((x) => x.startsWith("head-repo-full-name="));
-  assert.ok(found, "係の PR の規則に、このリポジトリのブランチの条件がある");
-  return found;
-}
-
-/** 1 つでも欠ければ投げる */
-function checkGates(c: MergifyConfig): void {
-  const sections = {
-    protect: c.protection.if,
-    auto: c.autoMerge,
-    queue: c.queue.queue,
-    merge: c.queue.merge,
-  };
-  assert.deepEqual(
-    c.top.toSorted(),
-    ["commands_restrictions", "merge_protections", "merge_protections_settings", "queue_rules"],
-    "一番上の鍵",
-  );
-  assert.equal(
-    c.protectionCount,
-    4,
-    "merge_protections の規則は、係の PR と main の必須チェック（版の PR・それ以外・fork の PR）",
-  );
-  assert.equal(c.queueCount, 3, "列は係の PR・版の PR・持ち主の PR の 3 つ");
-  assert.equal(c.queue.mergeMethod, "squash");
-  // 作った人と、このリポジトリのブランチ（fork を除く）は、どの区画にも 1 つずつ（自分で列に入れる区画の作った人は or の中。checkOwnerQueue）
-  for (const [name, conditions] of Object.entries(sections)) {
-    const authors = conditions.filter((x) => /^-?author\b/u.test(x));
-    const expected = name === "auto" ? [] : [`author=${ROUTINE_PR_AUTHOR}`];
-    assert.deepEqual(authors, expected, `${name}: 作った人`);
-    const repos = conditions.filter((x) => x.startsWith("head-repo-full-name"));
-    assert.equal(repos.length, 1, `${name}: リポジトリ`);
-    assert.match(repos[0], /^head-repo-full-name=[\w.-]+\/[\w.-]+$/u, name);
-  }
-  const repos = new Set(
-    Object.values(sections)
-      .flat()
-      .filter((x) => x.startsWith("head-repo-")),
-  );
-  assert.equal(repos.size, 1, "リポジトリの名前は 1 つ");
-  // 規則の対象・自分で列に入れる・列に入れる: 元のブランチ。ブランチの名前では絞らず（作者で絞る）、版の PR だけを外す
-  // （列に入れる 2 つは draft を除く）
-  for (const name of ["protect", "auto", "queue"] as const) {
-    const heads = sections[name].filter((x) => /^-?head~=/u.test(x));
-    assert.deepEqual(heads, ["-head~=^release-please--"], `${name}: ブランチの名前`);
-    assert.ok(sections[name].includes("base=main"), `${name}: base=main`);
-  }
-  for (const name of ["auto", "queue"] as const) assert.ok(sections[name].includes("-draft"), name);
-  assert.ok(c.queue.queue.includes("#changes-requested-reviews-by=0"), "変更を求めるレビューが 0");
-  // チェックは、付けた App まで縛る（列に入れる・マージする）
-  // 題の検査と Pullfrog の合否は列の試しの PR で付かないことがあるので、そこでも確かめるマージの条件と規則の成功の条件には置かない
-  const ciOf = (names: readonly string[]) =>
-    names.map((name) => `check-success=@${CI_APP_SLUG}/${name}`);
-  const all = [
-    ...ciOf(CI_CHECK_NAMES),
-    `check-success=@${PULLFROG_APP_SLUG}/${PULLFROG_CHECK_NAME}`,
-    ...GATE_CHECKS.map((g) => `check-success=@${g.appSlug}/${g.name}`),
-  ].toSorted();
-  const onTrial = ciOf(CI_CHECK_NAMES.filter((name) => name !== TITLE_CHECK_NAME)).toSorted();
-  const checked = {
-    queue: [c.queue.queue, all],
-    merge: [c.queue.merge, onTrial],
-    success: [c.protection.success, onTrial],
-  } as const;
-  for (const [name, [conditions, checks]] of Object.entries(checked)) {
-    const found = conditions.filter((x) => x.startsWith("check-")).toSorted();
-    assert.deepEqual(found, checks, `${name}: チェック`);
-  }
-  // main の必須チェック（人が手で押すマージも止める）: 版の PR と列の試しの PR のほかは CI の check と App のチェック、
-  // 版の PR は CI の要らない App のチェックだけ
-  const gateOf = (g: (typeof GATE_CHECKS)[number]) => `check-success=@${g.appSlug}/${g.name}`;
-  const gates = GATE_CHECKS.map(gateOf);
-  const releaseGates = GATE_CHECKS.filter((g) => g.release).map(gateOf);
-  assert.deepEqual(
-    c.mainProtections.map((p) => ({ if: p.if.toSorted(), success: p.success.toSorted() })),
-    [
-      {
-        // 元の PR が列にいる間は当てない（列の試しの PR で、言語ごとに付く CodeQL の neutral で外れないように）
-        if: [
-          "-head~=^mergify/merge-queue/",
-          "-head~=^release-please--",
-          "base=main",
-          "queue-position=-1",
-        ],
-        success: [`check-success=@${CI_APP_SLUG}/check`, ...gates].toSorted(),
-      },
-      {
-        if: ["base=main", "head~=^release-please--", "queue-position=-1"],
-        success: releaseGates.toSorted(),
-      },
-      // fork から版の PR・列の試しの PR と同じ名前のブランチで出しても、門が外れない
-      {
-        if: [`-${repoCondition(c)}`, "base=main"],
-        success: [`check-success=@${CI_APP_SLUG}/check`, ...gates].toSorted(),
-      },
-    ],
-    "main の必須チェック",
-  );
-  checkReleaseQueue(c, releaseGates);
-  checkOwnerQueue(c, all, onTrial);
-}
-
-/** release-please が GITHUB_TOKEN で版の PR を作る */
-const RELEASE_PR_AUTHOR = "github-actions[bot]";
-
-/** リポジトリの持ち主（head-repo-full-name=<持ち主>/<名前> から読む） */
-const ownerOf = (c: MergifyConfig): string =>
-  repoCondition(c).slice("head-repo-full-name=".length).split("/")[0];
-
-/** 版の PR の列: 持ち主の `@mergifyio queue` でだけ入り、版の門（CI の要らない App のチェック）を求める */
-function checkReleaseQueue(c: MergifyConfig, releaseGates: readonly string[]): void {
-  const repo = repoCondition(c);
-  const release = c.releaseQueue;
-  assert.equal(release.mergeMethod, "squash");
-  assert.deepEqual(
-    release.queue.toSorted(),
-    [
-      "#changes-requested-reviews-by=0",
-      "#commits-behind=0",
-      "-draft",
-      `author=${RELEASE_PR_AUTHOR}`,
-      "base=main",
-      "head~=^release-please--",
-      repo,
-      ...releaseGates,
-    ].toSorted(),
-    "版の PR の列に入れる条件",
-  );
-  assert.deepEqual(
-    release.merge.toSorted(),
-    [`author=${RELEASE_PR_AUTHOR}`, repo].toSorted(),
-    "版の PR をマージする条件",
-  );
-  // 版の PR は自分では列に入らない（コメントでだけ入る）
-  assert.ok(c.autoMerge.includes("-head~=^release-please--"), "auto_merge_conditions");
-  // コメントできるのはリポジトリの持ち主だけ
-  assert.deepEqual(c.queueCommand, [`sender=${ownerOf(c)}`], "列に入れるコメントの送り手");
-}
-
-/** 持ち主の PR の列: 係の PR と同じく、Ready で門が通ったら Mergify が自分で入れ、係の PR と同じ門を求める */
-function checkOwnerQueue(
-  c: MergifyConfig,
-  all: readonly string[],
-  onTrial: readonly string[],
-): void {
-  const repo = repoCondition(c);
-  const owner = ownerOf(c);
-  assert.deepEqual(
-    c.autoMergeAny.toSorted(),
-    [`author=${ROUTINE_PR_AUTHOR}`, `author=${owner}`].toSorted(),
-    "自分で列に入れる PR の作った人（係の bot と持ち主）",
-  );
-  const ownerQueue = c.ownerQueue;
-  assert.equal(ownerQueue.mergeMethod, "squash");
-  assert.deepEqual(
-    ownerQueue.queue.toSorted(),
-    [
-      "#changes-requested-reviews-by=0",
-      "-draft",
-      "-head~=^release-please--",
-      `author=${owner}`,
-      "base=main",
-      repo,
-      ...all,
-    ].toSorted(),
-    "持ち主の PR の列に入れる条件",
-  );
-  assert.deepEqual(
-    ownerQueue.merge.toSorted(),
-    [`author=${owner}`, repo, ...onTrial].toSorted(),
-    "持ち主の PR をマージする条件",
-  );
-}
-
-describe("A. Mergify の門を縛る（.mergify.yml）", () => {
-  const source = read(".mergify.yml");
-
-  it("規則（merge_protections）・自分で列に入れる（auto_merge_conditions）・列に入れる・マージする条件に、門がすべてそろう", () => {
-    checkGates(readMergify(source));
-  });
-
-  it("pull_request_rules の queue の動作は使わない（列に入らなかった形。Issue #76）", () => {
-    assert.doesNotMatch(source, /^pull_request_rules:/mu);
-  });
-
-  it("どの条件の行を 1 つ消しても、確かめが落ちる", () => {
-    const lines = source.split("\n");
-    const conditions = lines.flatMap((l, i) => (/^\s+- (?!name:)/u.test(l) ? [i] : []));
-    assert.ok(conditions.length >= 22, "条件の行を数えている");
-    for (const at of conditions) {
-      const cut = lines.filter((_, i) => i !== at).join("\n");
-      // 規則の成功の条件・コメントの送り手の条件は 1 行だけなので、消すと区画が空になり、読み手が投げる。ほかの行は確かめが落ちる
-      // auto_merge_conditions の「- or:」の行を消すと、中の条件の字下げがそろわず、読み手が投げる
-      const emptiesSection =
-        (["success_conditions:", "conditions:"].includes(lines[at - 1]?.trim() ?? "") &&
-          lines[at + 1]?.trim().startsWith("- ") !== true) ||
-        lines[at].trim() === "- or:";
-      assert.throws(
-        () => checkGates(readMergify(cut)),
-        emptiesSection ? Error : assert.AssertionError,
-        lines[at],
-      );
-    }
-  });
-
-  it("App で縛らないチェック・別のリポジトリ・別の作った人に書き換えると、確かめが落ちる", () => {
-    const swaps: [string, string][] = [
-      [`@${PULLFROG_APP_SLUG}/${PULLFROG_CHECK_NAME}`, PULLFROG_CHECK_NAME],
-      [`@${CI_APP_SLUG}/check`, "check"],
-      [`author=${ROUTINE_PR_AUTHOR}`, "author=someone-else"],
-      ["head-repo-full-name=", "head-repo-full-name=stranger/"],
-    ];
-    for (const [from, to] of swaps) {
-      const at = source.lastIndexOf(from);
-      const cut = source.slice(0, at) + to + source.slice(at + from.length);
-      assert.throws(() => checkGates(readMergify(cut)), assert.AssertionError, from);
-    }
-  });
-
-  it("読み手は、読めない形を投げる（流れの形・タブ・字下げの崩れ・同じ鍵・区画が無い）", () => {
-    assert.throws(() => parseYaml("a: [b, c]"));
-    assert.throws(() => parseYaml("a:\n\t- b"));
-    assert.throws(() => parseYaml("a:\n  - b\n - c"));
-    assert.throws(() => parseYaml("a: b\na: c"));
-    assert.throws(() => readMergify("queue_rules:\n  - name: default\n"));
-    assert.deepEqual(parseYaml('a:\n  - b\n  - "#c"\nd:\n  - e: f\n    g:\n      - h'), {
-      a: ["b", "#c"],
-      d: [{ e: "f", g: ["h"] }],
-    });
-  });
 });
 
 describe("B. fork から出た PR は、番の出来事にしない", () => {

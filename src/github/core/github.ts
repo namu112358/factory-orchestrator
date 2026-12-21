@@ -85,7 +85,7 @@ export type Verified = { writer?: boolean };
 const FAILED_CONCLUSIONS = new Set(["failure", "timed_out"]);
 /**
  * 人の番にする。どちらも、コードを直しても通らない（直す仕事を起動しても、同じ commit で流し直されない）ので、失敗とは分ける。
- * neutral・skipped は読まない（失敗ではない。通ってもいないので、Mergify は入れず、外の番の期限で起こし直してから人の番になる）
+ * neutral・skipped は読まない（失敗ではない。通ってもいないので、係は Ready にせず、外の番の期限で起こし直してから人の番になる）
  */
 const HALTED_CONCLUSIONS = new Set(["cancelled", "action_required"]);
 

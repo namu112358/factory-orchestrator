@@ -47,7 +47,7 @@
 4. Routine（[fix.md](fix.md)）は、PR のブランチを取り、土台と衝突していれば土台を merge で取り込んで解き、指摘と落ちた検査を直して（draft のまま）ブランチに送り、指摘のスレッドに返事を書いて、`/done` を `fixed` で呼ぶ。指揮は外の番に戻す（期限 4 時間。直す前に通った commit は忘れる）。
 5. 2〜4 をくり返す。直しが 3 回（`MAX_FIXES`）続いた後に、また失敗したら、指揮は人の番にし、`state:needs-help` を写す。
 6. PR の頭の commit で、`check`・`pr-title`・App のチェック（SonarQube Cloud・Socket・CodeQL・Aikido。`src/flow/core/rules.ts` の `GATE_CHECKS`）と `pullfrog-approval` がどれも成功したら、指揮が PR を Ready for Review にする（Routine は起動しない）。GraphQL の `markPullRequestReadyForReview` を、GitHub への写しのキュー（github-sync）の受け手が呼ぶ。受け手は、呼ぶ前に PR を読み、まだ開いていて、頭がその commit で、draft のときだけ呼ぶ。影のときは呼ばない。指揮は外の番のまま、人の Approve を待つ（Approve 待ち。Issue #122。期限は持たず、`state:needs-help` にしない。Ready から 24 時間（`APPROVAL_REMIND_MS`）動かなければ、担当者に Slack の DM を 1 回送る。毎時のまとめにも「Approve を待っている PR」として出す。Approve 待ちは関門の枠を使わない）。
-7. Mergify（`.mergify.yml`）は draft を入れない（`-draft`）。Ready になった PR を、Mergify が自分で列に入れ（`merge_protections_settings` の `auto_merge_conditions`。Issue #76）、`queue_rules` の条件（`check`・`pr-title`（PR の題の形）・App のチェック・`pullfrog-approval` の成功・変更を求めるレビューが 0。列の試しの PR でも確かめるマージの条件と規則の成功の条件には `pr-title`・`pullfrog-approval`・App のチェックを置かない。列の試しの PR では付かないことがある・流れるかを確かめていないため）が通ったら squash でマージする。`auto_merge_conditions` は `merge_protections` の規則が無いと効かないので、列に入れる PR に当たる規則を 1 つ置く（成功の条件は `check`）。チェックは付けた App まで縛る（`@github-actions/check`・`@github-actions/pr-title`・`@pullfrog/pullfrog-approval`）。列に入れるのは、このリポジトリのブランチから係の Routine のアカウントが出した PR で、ブランチの名前は問わない（人の PR も、Ready にすれば門が通ったところでマージされる。版の PR は外す。アカウントの設定を替えたら、`.mergify.yml` も合わせる。[../naming.md](../design/naming.md)）。bot 向けのコマンドで列に入れることはしない。マージされると、指揮は「終わり」にする。
+7. draft の PR は列に出さない。Ready になった PR を、ワークフロー（`.github/workflows/merge-queue.yml`）が Trunk Merge Queue に出す（Trunk には条件の合う PR を自分で列に入れる形が無い）。出した PR は、main の必須チェック（`.github/rulesets/main-checks.json`。`check`・`pr-title`（PR の題の形）・App のチェック・`pullfrog-approval` の成功。付けた App まで縛る）が通るまで Trunk の中で待ち、通ったら列の試し（`trunk-merge/` の draft の PR）で土台の最新に重ねて確かめ、squash でマージする。列の試しで待つのは CI の `check` だけ（`.trunk/trunk.yaml`。`pr-title`・`pullfrog-approval`・App のチェックは、列の試しの PR では付かないことがある・流れるかを確かめていないため）。出すのは、このリポジトリのブランチから係の bot か持ち主が出した PR で、ブランチの名前は問わない（版の PR は外す。アカウントの設定を替えたら、ワークフローも合わせる。[../naming.md](../design/naming.md)）。列から外れた PR を Trunk は自分では戻さないので、頭の commit が替わるたびに出し直す。Mergify と違い、変更を求めるレビューでは止まらない（止めるなら、人が PR を draft に戻すか `/trunk cancel` とコメントする）。マージされると、指揮は「終わり」にする。
 8. Ready の後に push があり、チェックが失敗に変わったら、直す仕事を起動する（draft には戻さない）。
 
 決めたこと:
@@ -65,7 +65,7 @@
 - 係が期限切れで人の番にした（`state:needs-help` を写した）後に、PR の頭の commit で `check` と `pullfrog-approval` がどちらも通ったら、人がラベルを外さなくても、係が `state:needs-help` を外して（`state:working` に戻す）、PR を Ready にし、Approve 待ちに進める（Issue #122）。人が自分で付けた `state:needs-*`・人が AI に任せないと決めた後（`next:human` を付けた・`next:implement` を外した）・Routine が `blocked` で止めた人の番・直しの上限などの人の番は戻さない（台帳の `expiredHuman` で見分ける。この印を足す前から人の番にいる行は戻さない）。
 
 - AI に直しを続けさせるときは、`state:needs-answer`・`state:needs-help` を外す（Issue #66）。指揮は、新しい PR を作らず、今ある PR の直し（`fix`）として起動する（`next:implement` が無い・`next:human` があるときは起動しない）。PR が閉じて人の番になったときだけ、実装（`implement`）からやり直す。
-- 人が PR のブランチを直す。draft なら人が Ready にすると、Mergify が `check` と `pullfrog-approval` の成功でマージし、指揮は `merged` で終わりにする。
+- 人が PR のブランチを直す。draft なら人が Ready にすると、Trunk の列に出て、必須チェックが通ったらマージされ、指揮は `merged` で終わりにする。
 
 分かっていないこと: Pullfrog が止める指摘を出したときに、`pullfrog-approval` が `failure` になるか、レビューの種類が `CHANGES_REQUESTED` になるか（両方を受ける形にしてある）。通しの試しで確かめてから絞る。
 

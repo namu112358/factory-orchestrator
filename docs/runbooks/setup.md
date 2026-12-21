@@ -67,7 +67,7 @@ node --experimental-strip-types scripts/estimate-d1-writes.ts migrations/00NN_xx
 - 係の PR を bot に作らせるときは、読む App とは別の GitHub App を作り、`GITHUB_PR_APP_ID`（変数）・`GITHUB_PR_APP_PRIVATE_KEY`（秘密の値）に置きます（任意）。
   - 係の Routine は、GitHub への呼び出しの資格をクラウドの中継が持ち主のものに差し替えるので、自分で PR を作ると作者が持ち主になります。持ち主は自分の PR を Code Owner として Approve できません。置くと、係は push だけして、指揮がこの App で draft の PR を作ります（作者は `<App の slug>[bot]`）。
   - Repository permissions は Pull requests の Read and write だけにし、Webhook は Active を外して作り、係が PR を作るリポジトリにだけ入れます。読む App と分けるのは、読むトークンに書き込みの権限を持たせないためです。
-  - 置いたら、`ROUTINE_PR_AUTHOR` と `.mergify.yml` の `author=` を `<App の slug>[bot]` に合わせます。Mergify が自動でマージするのは bot の PR と持ち主の PR だけです（持ち主の PR は `.mergify.yml` の `owner` の列に入ります）。
+  - 置いたら、`ROUTINE_PR_AUTHOR` と `.github/workflows/merge-queue.yml` の作者の条件を `<App の slug>[bot]` に合わせます。Ready の PR を Trunk の列に出すのは、bot の PR と持ち主の PR だけです。
 - `GITHUB_READ_TOKEN` は、公開のリポジトリなら Issues・Pull requests の read で足ります。リポジトリの Webhooks の read を足すと、指揮が書けない状態から戻ったときに、落とした Webhook の配達を数えます（無ければ `/state` の `catchUp.last.unreadable` が `forbidden`。`docs/design/director.md`）。
 - `ROUTINE_FIRE_PORTS_<ログイン名>` の形は `docs/design/routines.md` にあります。
 
@@ -99,3 +99,14 @@ node "$CLAUDE_PROJECT_DIR/.claude/hooks/notify.mjs"
 | `OTEL_RESOURCE_ATTRIBUTES`            | 任意。`factory.issue=<Issue の番号>,factory.round=<回>`                                   |
 
 3. 鍵は環境変数（`OTEL_EXPORTER_OTLP_HEADERS` など）に書きません。環境のネットワークの秘密の値として、Worker の URL のホストに `Authorization: Bearer <OTLP_KEY>` を置きます（ネットワークの代理が送るときに付ける）。Worker のホストをネットワークの許可にも足します。
+
+## マージの列（Trunk Merge Queue）を用意する（持ち主の作業）
+
+1. Trunk の GitHub App（`trunk-io`）と Trunk Sudo の App をリポジトリに入れ、Trunk の画面で main の列を作ります。列の設定は、Draft PR Creation を入れたまま（列の試しを draft の PR にして、PR の CI を流す）、Default merge method を Squash、GitHub Commands を入れたまま（版の PR の `/trunk merge --direct` に要る）にします。
+2. Trunk の API の鍵を、権限 **Merge and cancel PRs** だけで作り、Actions の秘密の値 `TRUNK_MERGE_TOKEN` に置きます（`.github/workflows/merge-queue.yml` が Ready の PR を列に出すのに使う）。
+3. Settings → General → Pull Requests の squash の commit の既定の題を「Pull request title」にします。Trunk の squash は GitHub の既定に従い、今の「commit が 1 つなら commit の題」では、題の検査を通っていない題が main に入ります（release-please は squash の commit の題で版と変更履歴を作る）。
+4. Settings → Rules → Rulesets → New ruleset → Import a ruleset で、`.github/rulesets/` の 2 つの JSON を取り込みます。取り込んだ後に、迂回の一覧へ次を足します（どちらも Exempt。App の id は入れる前に分からないので、JSON には無い）。
+   - `main-updates.json`（main の更新の制限）: Trunk と Trunk Sudo
+   - `main-checks.json`（main の必須チェック）: Trunk Sudo だけ（Trunk を足すと、必須チェックが通る前の PR も列に入る）
+5. ほかの ruleset が `trunk-temp/**/*`・`trunk-merge/**/*`・`trunk-conflict-investigation/**/*` に当たるなら、それぞれ除外に足します（当たると、Trunk が列の試しのブランチを作れない）。
+6. Trunk の列の Settings にある Trunk Sudo の確かめの一覧が、すべて緑になったのを見ます。

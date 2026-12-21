@@ -1,0 +1,28 @@
+{
+  "name": "main の必須チェック",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },
+  "bypass_actors": [
+    { "actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request" }
+  ],
+  "rules": [
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": false,
+        "do_not_enforce_on_create": false,
+        "required_status_checks": [
+          { "context": "check", "integration_id": 15368 },
+          { "context": "pr-title", "integration_id": 15368 },
+          { "context": "pullfrog-approval", "integration_id": 1768019 },
+          { "context": "SonarCloud Code Analysis", "integration_id": 12526 },
+          { "context": "Socket Security: Pull Request Alerts", "integration_id": 156372 },
+          { "context": "CodeQL", "integration_id": 57789 },
+          { "context": "Aikido Security: check code", "integration_id": 898896 }
+        ]
+      }
+    },
+    { "type": "required_linear_history" }
+  ]
+}

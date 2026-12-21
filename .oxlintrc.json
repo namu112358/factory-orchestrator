@@ -331,10 +331,6 @@
       }
     },
     {
-      "files": ["test/core/mergify.ts"],
-      "rules": { "complexity": ["error", { "max": 19 }], "max-depth": ["error", { "max": 4 }] }
-    },
-    {
       "files": ["test/core/observe.test.ts"],
       "rules": {
         "max-lines-per-function": [

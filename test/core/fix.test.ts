@@ -16,13 +16,11 @@ import { LABELS } from "../../src/flow/core/labels.ts";
 import {
   CI_CHECK_NAMES,
   GATE_CHECKS,
-  TITLE_CHECK_NAME,
   PULLFROG_APP_SLUG,
   PULLFROG_CHECK_NAME,
 } from "../../src/flow/core/rules.ts";
 import type { DoneOutcome } from "../../src/flow/core/types.ts";
 import { toTurnEvent } from "../../src/github/core/github.ts";
-import { mergifyConfig } from "./mergify.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 
@@ -300,54 +298,3 @@ describe("送り手（sender）では、出来事を捨てない（#70。#53 の
 });
 
 describe("毎時の突き合わせ: 整えが止まった後の refine の付け直し（#53 の宿題 2）", () => {});
-
-describe(".mergify.yml の条件は、決まりの値に合う", () => {
-  const mergify = mergifyConfig();
-  /** CI のチェックを付ける App（GitHub Actions）の slug */
-  const CI_APP_SLUG = "github-actions";
-
-  it("CI のチェックと Pullfrog の合否の成功を、付けた App まで縛って、列に入れる条件にする（列の試しの PR でも確かめる条件は CI の check だけ）", () => {
-    const ciOf = (names: readonly string[]) =>
-      names.map((name) => `check-success=@${CI_APP_SLUG}/${name}`);
-    // App のチェック（GATE_CHECKS）は、列の試しの PR で流れるかを確かめていないので、列に入れる条件にだけ置く
-    const gates = GATE_CHECKS.map((g) => `check-success=@${g.appSlug}/${g.name}`);
-    // 列の試しの PR では、題の検査を流さず（skipped）、Pullfrog も合否を付けないことがあるので、
-    // そこでも確かめるマージの条件と規則の成功の条件には置かない
-    const onTrial = ciOf(CI_CHECK_NAMES.filter((name) => name !== TITLE_CHECK_NAME));
-    assert.ok(CI_CHECK_NAMES.includes(TITLE_CHECK_NAME));
-    for (const [section, [conditions, required]] of Object.entries({
-      queue: [
-        mergify.queue.queue,
-        [
-          ...ciOf(CI_CHECK_NAMES),
-          `check-success=@${PULLFROG_APP_SLUG}/${PULLFROG_CHECK_NAME}`,
-          ...gates,
-        ],
-      ],
-      merge: [mergify.queue.merge, onTrial],
-      protection: [mergify.protection.success, onTrial],
-    })) {
-      for (const condition of required)
-        assert.ok(conditions.includes(condition), `${section}: ${condition}`);
-      const checks = conditions.filter((c) => c.startsWith("check-"));
-      assert.deepEqual(
-        checks.toSorted(),
-        required.toSorted(),
-        `${section}: App で縛らないチェックの条件が無い`,
-      );
-    }
-  });
-
-  it("自分で列に入れる形（auto_merge_conditions と queue_rules）で、squash でマージし、draft を入れない", () => {
-    assert.deepEqual(mergify.top.toSorted(), [
-      "commands_restrictions",
-      "merge_protections",
-      "merge_protections_settings",
-      "queue_rules",
-    ]);
-    assert.equal(mergify.queueCount, 3);
-    assert.equal(mergify.queue.mergeMethod, "squash");
-    assert.ok(mergify.autoMerge.includes("-draft"), "auto_merge_conditions");
-    assert.ok(mergify.queue.queue.includes("-draft"), "queue_conditions");
-  });
-});

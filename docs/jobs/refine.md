@@ -67,7 +67,7 @@
    - `.claude/` の下
    - `.github/workflows/` の下
    - `AGENTS.md`（と、それを読み込む `CLAUDE.md`）
-   - `.mergify.yml`
+   - `.trunk/` の下と `.github/rulesets/` の下
    - `docs/jobs/` の下
    - `docs/routine/prompt.md`
 2. それ以外で、**小さい変更**なら `refined` で終えます（`next:implement` を勧める）。小さい変更の目安は、1 つの PR で収まり、触るファイルの見積もりが 10 個くらいまでで、決めることが本文に書き切れていることです。

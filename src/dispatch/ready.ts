@@ -18,7 +18,7 @@ import { failedCall, notConfigured, recordWrite, REPOSITORY, type WriteOutcome }
  * PR を読み、まだ Issue のブランチ（このリポジトリのもの）で開いていて、頭の commit が頼みの sha で、draft のときだけ、GraphQL の
  * markPullRequestReadyForReview を呼ぶ（REST では draft を外せない）。もう Ready・古い頼みは、何もせずに受け取る。
  * 上限と 5xx は遅らせて受け直す。ほかの失敗はやり直しても無駄なので、あきらめる。あきらめたら指揮に知らせ、人待ちにする
- * （Mergify は draft を入れないので、待ってもマージされない）。結果は、受け取るたびに D1 の github_writes に残す
+ * （draft は Trunk の列に出さないので、待ってもマージされない）。結果は、受け取るたびに D1 の github_writes に残す
  * （GraphQL の誤りの種類と文の先頭も）。
  */
 export async function handleReady(
