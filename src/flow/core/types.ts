@@ -151,6 +151,8 @@ type PrHead = { pr: number; sha: string };
  * ready-failed の sha は、Ready にするよう頼んだ PR の頭の commit。
  * resume の auto・ready は、外した後のラベルで読む。
  * answered は、答え待ちを解く人のコメント（github/core/answer.ts。文は持たない）。指揮は、答え待ちで問いより後のものだけを使う。
+ * verify があれば、受け口が書き手（小文字のログイン名）の書き込みの権限を聞けなかった答えの候補。指揮が見直しで聞き直し、
+ * 権限があると分かってから答えとして数える。
  */
 export type TurnEvent =
   | { type: "ready"; at: number }
@@ -171,7 +173,7 @@ export type TurnEvent =
   | { type: "blocked"; at: number }
   | { type: "hold"; at: number }
   | { type: "resume"; auto: boolean; ready: boolean; at: number }
-  | { type: "answered"; commentId: number; at: number }
+  | { type: "answered"; commentId: number; at: number; verify?: string }
   | { type: "merged"; at: number }
   | { type: "closed"; at: number }
   | { type: "touch"; at: number };
