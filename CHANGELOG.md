@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.14.0](https://github.com/namu112358/factory-orchestrator/compare/v0.13.0...v0.14.0) (2026-12-21)
+
+
+### 足したこと
+
+* **dispatch:** 個人の書くトークン無しで配れるようにし、PR を作る App を 1 つにまとめられるようにする ([#774](https://github.com/namu112358/factory-orchestrator/issues/774)) ([8f739c4](https://github.com/namu112358/factory-orchestrator/commit/8f739c46ccea6602e0921cfefc127993a4309649))
+* **dispatch:** 子の Issue がすべて閉じたら親の Issue を閉じる ([#775](https://github.com/namu112358/factory-orchestrator/issues/775)) ([121f616](https://github.com/namu112358/factory-orchestrator/commit/121f616c076ff72759d77a84feba246c0884233e)), closes [#771](https://github.com/namu112358/factory-orchestrator/issues/771)
+
+
+### 直したこと
+
+* **telemetry:** ダッシュボードの道具が wrangler に渡す D1 の名前を、流す先にある D1 の一覧から選ぶ（Sonar S8705） ([#744](https://github.com/namu112358/factory-orchestrator/issues/744)) ([f4db335](https://github.com/namu112358/factory-orchestrator/commit/f4db33542a7f7e7fe69b4f07619282c2c6c67b1e))
+
 ## [0.13.0](https://github.com/namu112358/factory-orchestrator/compare/v0.12.0...v0.13.0) (2026-12-21)
 
 
