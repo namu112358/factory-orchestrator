@@ -3,7 +3,8 @@
  *
  *   node --experimental-strip-types scripts/collect-dashboard.ts --repository owner/name --out ./dashboard
  *
- * D1 は手元の wrangler の認証で、Issue の題は手元の gh の認証で読む。鍵・トークンは扱わない。
+ * D1 は手元の wrangler の認証で、Issue の題は GitHub の API で読む（非公開のリポジトリは環境変数 GH_TOKEN に
+ * `gh auth token` の値を渡す）。トークンはファイルにも出力にも書かない。
  * wrangler は PATH から探さず（PATH に置かれた別の物を動かさないため）、リポジトリに入れた版を今の node で動かす。
  * 判定と JSON の形は scripts/dashboard.ts（純な関数）。
  */
@@ -54,23 +55,31 @@ const queryRows = (opts: Options, file: string): Record<string, unknown>[] => {
   return rowsOfWranglerJson(stdout);
 };
 
-const readTitle = (repository: string, issue: number): string | null => {
+/** 読めなければ null にして続ける */
+const readTitle = async (
+  repository: string,
+  issue: number,
+  token: string | undefined,
+): Promise<string | null> => {
   try {
-    const out = execFileSync(
-      "gh",
-      ["api", `repos/${repository}/issues/${issue}`, "--jq", ".title"],
-      {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
+    const res = await fetch(`https://api.github.com/repos/${repository}/issues/${issue}`, {
+      headers: {
+        accept: "application/vnd.github+json",
+        "x-github-api-version": "2022-11-28",
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
       },
-    );
-    return out.replace(/\n$/u, "") || null;
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) return null;
+    const body: unknown = await res.json();
+    const title = typeof body === "object" && body !== null ? Reflect.get(body, "title") : null;
+    return typeof title === "string" && title !== "" ? title : null;
   } catch {
     return null;
   }
 };
 
-const main = (): void => {
+const main = async (): Promise<void> => {
   const now = Date.now();
   const opts = parseArgs(process.argv.slice(2), now);
   const rows: Rows = {
@@ -79,9 +88,10 @@ const main = (): void => {
     fires: queryRows(opts, QUERIES.fires).map(toFireRow),
     costs: queryRows(opts, QUERIES.costs).map(toCostRow),
   };
-  const titles = new Map(
-    issuesNeedingTitles(rows).map((n) => [n, readTitle(opts.repository, n)] as const),
-  );
+  const token = process.env["GH_TOKEN"]?.trim() || undefined;
+  const titles = new Map<number, string | null>();
+  for (const n of issuesNeedingTitles(rows))
+    titles.set(n, await readTitle(opts.repository, n, token));
   const dashboard = buildDashboard(rows, titles, {
     repository: opts.repository,
     since: opts.since,
@@ -98,7 +108,7 @@ const main = (): void => {
 };
 
 try {
-  main();
+  await main();
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);
   process.exitCode = 1;

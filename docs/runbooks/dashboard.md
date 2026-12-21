@@ -9,8 +9,8 @@
 ## 使い方
 
 ```bash
-# 直近 24 時間（既定）を、本番の D1 から
-node --experimental-strip-types scripts/collect-dashboard.ts --repository owner/name --out ./dashboard
+# 直近 24 時間（既定）を、本番の D1 から（非公開のリポジトリは、題を読むために GH_TOKEN を渡す）
+GH_TOKEN="$(gh auth token)" node --experimental-strip-types scripts/collect-dashboard.ts --repository owner/name --out ./dashboard
 
 # 期間の始まりを決める（ISO 8601 か UNIX 時刻のミリ秒）。ログイン名が出ていないかも確かめる
 node --experimental-strip-types scripts/collect-dashboard.ts --repository owner/name --out ./dashboard \
@@ -20,11 +20,11 @@ node --experimental-strip-types scripts/collect-dashboard.ts --repository owner/
 node --experimental-strip-types scripts/collect-dashboard.ts --repository owner/name --out ./dashboard --local
 ```
 
-Node 26 で動きます。依存は足していません（`wrangler` はリポジトリの `pnpm install` で入るもの）。D1 は手元の `wrangler` の認証で、Issue の題は手元の `gh` の認証で読みます。鍵・トークンは道具が扱いません（ファイルにも書かない）。
+Node 26 で動きます。依存は足していません（`wrangler` はリポジトリの `pnpm install` で入るもの）。D1 は手元の `wrangler` の認証で、Issue の題は GitHub の API で読みます。非公開のリポジトリは、環境変数 `GH_TOKEN` に `gh auth token` の値を渡します（公開のリポジトリは無くても読める）。道具はトークンをファイルにも出力にも書きません。
 
 道具は、問い合わせの仮の文字（`__REPOSITORY__`・`__SINCE__`）を置き換えた SQL を、`wrangler d1 execute <DB> --remote|--local --json --command <SQL>` で 1 つずつ流して行を読みます。`wrangler` は PATH から探さず、リポジトリに入れた版（`node_modules/wrangler/bin/wrangler.js`）を、道具を動かしている `node` で動かします。
 
-Issue #198 の本文は `--file` で流す形でしたが、`--command` に変えました。`wrangler` は `--remote` と `--file` を合わせると D1 の import の API を通り、`SELECT` の行を返さず（実行の要約の 1 行だけ）、その間は D1 が問い合わせに応えなくなるためです。`--command` なら、`--remote` でも `--local` でも行が返ります。SQL はシェルを通さずに渡し（`execFileSync`）、置き換える値は先に形を確かめている（リポジトリの形・整数の時刻）ので、`--command` に渡しても安全なままです。Issue の題は `gh api repos/<repository>/issues/<n> --jq .title` で読み、読めなければ `null` にして続けます。
+Issue #198 の本文は `--file` で流す形でしたが、`--command` に変えました。`wrangler` は `--remote` と `--file` を合わせると D1 の import の API を通り、`SELECT` の行を返さず（実行の要約の 1 行だけ）、その間は D1 が問い合わせに応えなくなるためです。`--command` なら、`--remote` でも `--local` でも行が返ります。SQL はシェルを通さずに渡し（`execFileSync`）、置き換える値は先に形を確かめている（リポジトリの形・整数の時刻）ので、`--command` に渡しても安全なままです。Issue の題は `GET https://api.github.com/repos/<repository>/issues/<n>` の `title` で読み、読めなければ `null` にして続けます。`gh` を道具から呼ばないのは、PATH から探した別の物を動かさないためです。
 
 ## 引数
 
