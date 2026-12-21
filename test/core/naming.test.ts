@@ -6,11 +6,7 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import { readyCheck } from "../../src/dispatch/core/dispatch.ts";
-import {
-  AUTO_MERGE_AUTHORS,
-  CI_CHECK_NAMES,
-  ROUTINE_PR_AUTHOR,
-} from "../../src/flow/core/rules.ts";
+import { CI_CHECK_NAMES, ROUTINE_PR_AUTHOR } from "../../src/flow/core/rules.ts";
 import { ignoredReason, issueOfBranch, toTurnEvent } from "../../src/github/core/github.ts";
 import { prFact } from "../../src/github/core/pulls.ts";
 import {
@@ -21,7 +17,6 @@ import {
   parseNaming,
   type Naming,
 } from "../../src/repository/core/naming.ts";
-import { authorCondition } from "./mergify.ts";
 
 const T = Date.UTC(2026, 11, 16, 1, 0, 0);
 const SHA = "a".repeat(40);
@@ -313,8 +308,7 @@ describe("既定の設定と .mergify.yml・ci.yml", () => {
   it("元のブランチと PR を作るアカウントが、Mergify の条件と合う（Mergify の設定は変数を読めないので、両方に書く）", () => {
     const mergify = readFileSync(new URL("../../.mergify.yml", import.meta.url), "utf8");
     assert.ok(mergify.includes(`base=${DEFAULT_NAMING.baseBranch}`));
-    assert.ok(mergify.includes(authorCondition(AUTO_MERGE_AUTHORS)));
-    assert.ok(AUTO_MERGE_AUTHORS.includes(DEFAULT_NAMING.prAuthor));
+    assert.ok(mergify.includes(`author=${DEFAULT_NAMING.prAuthor}`));
   });
 
   it("CI の push の対象が、既定の元のブランチ（.github/workflows/ci.yml。土台の commit にも CI を流す）", () => {

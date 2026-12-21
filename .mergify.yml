@@ -1,6 +1,6 @@
-# Mergify の設定（Issue #51・#76）。main に向けた PR を、門（CI・Pullfrog の合否・App のチェック）が通ったら squash でマージする。
-# 係（指揮）が進める PR も人の PR も同じで、ブランチの名前を問わない。Mergify は draft を入れないので、Ready for Review にすることが
-# 「門が通ったらマージしてよい」の合図になる。実装の Routine は draft の PR を作り、頭の commit で門が通ったら係が Ready にする。
+# Mergify の設定（Issue #51・#76）。main に向けた係の PR を、門（CI・Pullfrog の合否・App のチェック）が通ったら squash でマージする。
+# 人が出す PR は自動でマージせず、人がマージする（門は下の main の必須チェックで縛る）。Mergify は draft を入れないので、
+# Ready for Review にすることが「門が通ったらマージしてよい」の合図になる。指揮が draft の PR を作り、頭の commit で門が通ったら係が Ready にする。
 # 指揮は、マージされた出来事（pull_request の closed・merged）を受けて Issue を終わりにする。
 # 版の PR（release-please）は入れない。版の PR を人がマージすることが「この版を配る」判断（docs/runbooks/deploy.md）。
 #
@@ -11,8 +11,7 @@
 # 列に入れる PR に当たる規則を 1 つ置き、CI の check の成功を求める。
 #
 # 門を縛る（Issue #62 の A）。列に入れるのは、このリポジトリのブランチから出た PR（fork を除く）で、
-# 係の bot（指揮が PR を作る GitHub App。src/flow/core/rules.ts の ROUTINE_PR_AUTHOR）か持ち主（自分で出す PR と、
-# App の値を置く前に係が作る PR）が作ったものだけ（rules.ts の AUTO_MERGE_AUTHORS）。
+# 係の bot（指揮が PR を作る GitHub App。src/flow/core/rules.ts の ROUTINE_PR_AUTHOR）が作ったものだけ。
 # Mergify の設定は変数を読めないので、作者は rules.ts と両方に書く（test/core/harden.test.ts が確かめる）。
 # チェックは、付けた App まで縛る（`@<App の slug>/<チェックの名前>`）。同じ名前のチェックを別の App が付けても数えない。
 # チェックの名前と Pullfrog の slug は src/flow/core/rules.ts の CI_CHECK_NAMES・PULLFROG_CHECK_NAME・PULLFROG_APP_SLUG に合わせる
@@ -28,7 +27,7 @@ merge_protections:
       - base=main
       - -head~=^release-please--
       - head-repo-full-name=namu112358/factory-orchestrator
-      - author~=^(namu112358|factory-coding-agent-pr\[bot\])$
+      - author=factory-coding-agent-pr[bot]
     success_conditions:
       - check-success=@github-actions/check
   # main の必須チェック（src/flow/core/rules.ts の GATE_CHECKS と CI の check）。人が手で押すマージも止めるため、GitHub の ruleset では
@@ -80,8 +79,8 @@ merge_protections_settings:
     - -head~=^release-please--
     # このリポジトリのブランチから出た PR だけ（fork から同じ名前のブランチで出した PR を入れない）
     - head-repo-full-name=namu112358/factory-orchestrator
-    # 係の bot か持ち主が作った PR だけ
-    - author~=^(namu112358|factory-coding-agent-pr\[bot\])$
+    # 係の bot が作った PR だけ
+    - author=factory-coding-agent-pr[bot]
 
 queue_rules:
   - name: default
@@ -91,7 +90,7 @@ queue_rules:
       - -draft
       - -head~=^release-please--
       - head-repo-full-name=namu112358/factory-orchestrator
-      - author~=^(namu112358|factory-coding-agent-pr\[bot\])$
+      - author=factory-coding-agent-pr[bot]
       - check-success=@github-actions/check
       - check-success=@github-actions/pr-title
       - check-success=@pullfrog/pullfrog-approval
@@ -104,5 +103,5 @@ queue_rules:
       - "#changes-requested-reviews-by=0"
     merge_conditions:
       - head-repo-full-name=namu112358/factory-orchestrator
-      - author~=^(namu112358|factory-coding-agent-pr\[bot\])$
+      - author=factory-coding-agent-pr[bot]
       - check-success=@github-actions/check

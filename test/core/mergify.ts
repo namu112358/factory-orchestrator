@@ -160,12 +160,5 @@ export function readMergify(source: string): MergifyConfig {
   };
 }
 
-const escapeRegExp = (text: string): string =>
-  text.replaceAll(/[.*+?^$()|[\]\\{}]/gu, String.raw`\$&`);
-
-/** 作者のどれかに合う Mergify の条件（`author~=` の正規表現。`[bot]` の角かっこを逃がす） */
-export const authorCondition = (authors: readonly string[]): string =>
-  `author~=^(${authors.map(escapeRegExp).join("|")})$`;
-
 export const mergifyConfig = (): MergifyConfig =>
   readMergify(readFileSync(new URL("../../.mergify.yml", import.meta.url), "utf8"));

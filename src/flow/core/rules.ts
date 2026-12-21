@@ -127,15 +127,10 @@ export const GATE_CHECKS: readonly { name: string; appSlug: string; release: boo
 
 /**
  * 係の PR の作者。指揮が PR を作る GitHub App（`GITHUB_PR_APP_ID`）の bot。環境変数で替えられる既定（core/naming.ts）。
- * App の値を置く前は、係の PR も持ち主のアカウントで作られる（クラウドの中継が GitHub の資格を持ち主のものに差し替えるため）
+ * Mergify が自分でマージするのは、この作者の PR だけ（人が出す PR は人がマージする）。
+ * `.mergify.yml` の `author=` を、これに合わせる（test/core/harden.test.ts が確かめる）。Mergify の設定は変数を読めないので、両方に書く。
  */
 export const ROUTINE_PR_AUTHOR = "factory-coding-agent-pr[bot]";
-
-/**
- * Mergify が自分で列に入れる PR の作者。係の bot と、持ち主（自分で出す PR と、App の値を置く前に係が作る PR）。
- * Mergify の設定は変数を読めないので、`.mergify.yml` の `author~=` にも書く（test/core/harden.test.ts が確かめる）
- */
-export const AUTO_MERGE_AUTHORS: readonly string[] = ["namu112358", ROUTINE_PR_AUTHOR];
 
 /**
  * マージの列のチェックの名前（Mergify が PR の頭の commit に付ける）と、「列のテストで落ちて外れた」と読む題
