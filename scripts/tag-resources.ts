@@ -3,8 +3,8 @@
  * 配りの最後に流す。タグは無くても動くので、付けられなくても配りは止めず、理由をまとめに出す（いつも 0 で終わる）。
  * 答えの中身は、まとめにもログにも出さない（HTTP の番号だけ）。
  */
-import { appendFileSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { appendFileSync, readFileSync, realpathSync } from "node:fs";
+import { resolve, sep } from "node:path";
 
 import type { Answer } from "./deploy-lookups.ts";
 
@@ -191,10 +191,19 @@ const cloudflareCall =
     }
   };
 
-/** 配りの設定のファイルは、頭の 1 行がコメント */
-const readConfig = (path: string): unknown => {
+/** 引数で今のディレクトリの外のファイルを読ませない（配りの設定のファイルは作業の木の中に作る） */
+const insideCwd = (path: string): string => {
+  const resolved = realpathSync(path);
+  const base = realpathSync(process.cwd());
+  if (resolved !== base && !resolved.startsWith(base + sep))
+    throw new Error(`今のディレクトリの外: ${path}`);
+  return resolved;
+};
+
+/** 配りの設定のファイルは、頭の 1 行がコメント。読めない・今のディレクトリの外なら undefined */
+export const readConfig = (path: string): unknown => {
   try {
-    return JSON.parse(readFileSync(path, "utf8").split("\n").slice(1).join("\n"));
+    return JSON.parse(readFileSync(insideCwd(path), "utf8").split("\n").slice(1).join("\n"));
   } catch {
     return undefined;
   }
