@@ -23,6 +23,7 @@ import {
   prFact,
 } from "../github/core/pulls.ts";
 import { fetchWriter } from "../github/writer.ts";
+import { isInstallationEvent } from "../repository/core/installation.ts";
 import { namingOf } from "../repository/naming.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import { directorOf, lookupScope } from "../repository/scope.ts";
@@ -30,6 +31,7 @@ import { writesCheckDirectly } from "./core/checks.ts";
 import { keyReason, type RejectReason } from "./core/rejection.ts";
 import { parseSignal, signalToTurnEvent, type Signal } from "./core/signal.ts";
 import { handOver, type InboxInput, prepareRecord } from "./forward.ts";
+import { handleInstallation } from "./installation.ts";
 import { rejectJson } from "./rejection.ts";
 
 /** フックの知らせの鍵を受けるヘッダ（無ければ `Authorization: Bearer` を見る） */
@@ -143,7 +145,9 @@ async function openEvent(request: Request, env: Env): Promise<OpenedEvent | Resp
     return badRequest("配送の ID か出来事の種類がありません", "missing-header");
   const payload = parsePayload(raw, request.headers.get("content-type"));
   if (payload === undefined) return badRequest("本文が JSON ではありません", "bad-body");
-  const scoped = await scopeOfEvent(env, delivery, payload);
+  const scoped = isInstallationEvent(event)
+    ? await handleInstallation(env, delivery, event, payload)
+    : await scopeOfEvent(env, delivery, payload);
   return scoped instanceof Response ? scoped : { env: scoped, delivery, event, payload };
 }
 
