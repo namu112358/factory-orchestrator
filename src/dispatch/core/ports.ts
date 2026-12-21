@@ -10,6 +10,8 @@ import type { Job } from "../../flow/core/types.ts";
  * 口の並びの順が、試す順。人の口がどれも使えなくても、既定の口には移らない（ほかの人のアカウントで起動しない）。
  * どの口も無ければ、起動せずに人の番にする。
  * 口の 1 組ごとの任意の `account` は、使用量の上限で休んだアカウントの口を飛ばすのに使う（core/account-rest.ts）。
+ * 口の 1 組ごとの任意の `repository`（owner/name）は、その口を使うリポジトリ。Routine はリポジトリを付けた環境で動くので、
+ * 1 つの Worker が複数のリポジトリを受けるときは、リポジトリごとに口を分ける。書いていない口は、環境変数のリポジトリだけで使う。
  *
  * core は環境変数を読まない。Worker（src/dispatch/ports.ts）が文字列を渡し、できた値を指揮と起動の受け手に渡す。
  */
@@ -111,6 +113,37 @@ const routinePortSchema = record({
   token: v.pipe(v.string(), v.trim(), v.minLength(1)),
 });
 
+const REPOSITORY_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
+
+/** 形の合わない口（object でない値）は、書いていないものとして読む（口の形の誤りとして数える） */
+const repositorySchema = v.union([
+  v.looseObject({
+    repository: v.optional(v.pipe(v.string(), v.regex(REPOSITORY_NAME))),
+  }),
+  v.pipe(
+    v.unknown(),
+    v.check((x) => typeof x !== "object" || x === null),
+    v.transform(() => ({ repository: undefined })),
+  ),
+]);
+
+/**
+ * 帳面を作る相手のリポジトリ。registry: 台帳のリポジトリ（リポジトリの名前の指揮）か。
+ * 環境変数のリポジトリは、`repository` を書いていない口と、自分の名前を書いた口を使う
+ */
+type PortScope = { repository?: string | undefined; registry?: boolean | undefined };
+
+/** 形の合わない名前は null（どのリポジトリでも使わない） */
+function usedHere(x: unknown, scope: PortScope): boolean | null {
+  const result = v.safeParse(repositorySchema, x);
+  if (!result.success) return null;
+  const { repository } = result.output;
+  if (repository === undefined) return scope.registry !== true;
+  return repository.toLowerCase() === (scope.repository ?? "").trim().toLowerCase();
+}
+
+type Reading = { what: string; limit: number; scope: PortScope };
+
 const accountSchema = record({ account: v.optional(v.pipe(v.string(), v.regex(ACCOUNT_NAME))) });
 
 function routinePort(x: unknown): RoutinePort | null {
@@ -125,38 +158,54 @@ function accountOf(x: unknown): string | null | undefined {
 }
 
 /**
- * 上限（limit）は並びの中の位置で切る（形の合わない口も 1 つに数える）。
+ * 上限（limit）は、このリポジトリで使う口の中の順で切る（形の合わない口も 1 つに数える。ほかのリポジトリの口は数えない）。
  * offset: items の 1 番めの、並びの中の位置（既定の控えは ROUTINE_FIRE_URL の後なので 1）。
- * problems の理由は what（ログイン名を入れない）と何番めかだけ（URL・トークンは入れない）
+ * elsewhere: ほかのリポジトリの口があった（使える口が無くても、設定の誤りとは限らない）。
+ * problems の理由は what（ログイン名を入れない）と何番めかだけ（URL・トークン・リポジトリの名前は入れない）
  */
 function parseItems(
   items: readonly unknown[],
-  what: string,
-  limit: number,
   offset: number,
-): { slots: PortSlot[]; problems: string[] } {
-  if (items.length === 0) return { slots: [], problems: [`${what}に口がありません`] };
+  { what, limit, scope }: Reading,
+): { slots: PortSlot[]; problems: string[]; elsewhere: boolean } {
+  if (items.length === 0) {
+    return { slots: [], problems: [`${what}に口がありません`], elsewhere: false };
+  }
   const slots: PortSlot[] = [];
   const problems: string[] = [];
+  let rank = offset;
+  let elsewhere = false;
   items.forEach((item, i) => {
-    const index = offset + i;
-    if (index >= limit) {
-      problems.push(`${what}の ${i + 1} 番めの口は、上限（${limit}）を超えるので使いません`);
-      return;
-    }
-    const port = routinePort(item);
-    if (port === null) {
-      problems.push(`${what}の ${i + 1} 番めの口の形が合いません`);
-      return;
-    }
-    const account = accountOf(item);
-    if (account === null) {
-      // 名前そのものは記録に出さない。口は使い、アカウントの段では数えない
-      problems.push(`${what}の ${i + 1} 番めの口のアカウントの名前の形が合いません`);
-    }
-    slots.push(typeof account === "string" ? { index, port, account } : { index, port });
+    const label = `${what}の ${i + 1} 番めの口`;
+    const here = usedHere(item, scope);
+    if (here === null) problems.push(`${label}のリポジトリの名前の形が合いません`);
+    elsewhere ||= here === false;
+    if (here !== true) return;
+    rank += 1;
+    const read = slotAt(item, offset + i, label, rank > limit ? limit : null);
+    problems.push(...read.problems);
+    if (read.slot !== null) slots.push(read.slot);
   });
-  return { slots, problems };
+  return { slots, problems, elsewhere };
+}
+
+/** over: 上限を超えた口なら、その上限 */
+function slotAt(
+  item: unknown,
+  index: number,
+  label: string,
+  over: number | null,
+): { slot: PortSlot | null; problems: string[] } {
+  if (over !== null) {
+    return { slot: null, problems: [`${label}は、上限（${over}）を超えるので使いません`] };
+  }
+  const port = routinePort(item);
+  if (port === null) return { slot: null, problems: [`${label}の形が合いません`] };
+  const account = accountOf(item);
+  if (typeof account === "string") return { slot: { index, port, account }, problems: [] };
+  // 名前そのものは記録に出さない。口は使い、アカウントの段では数えない
+  const problems = account === null ? [`${label}のアカウントの名前の形が合いません`] : [];
+  return { slot: { index, port }, problems };
 }
 
 /** 種類の名前だけを鍵に持つ、空でない object（ほかの鍵があれば、種類を分けない 1 組として読む） */
@@ -176,32 +225,42 @@ const kindFormSchema = v.pipe(
  */
 function parseValue(
   raw: string,
-  what: string,
-  limit: number,
   sharedOffset: number,
-): { set: PortSet; problems: string[] } {
+  reading: Reading,
+): { set: PortSet; problems: string[]; elsewhere: boolean } {
+  const { what } = reading;
   const json = v.safeParse(v.pipe(v.string(), v.parseJson()), raw);
   if (!json.success) {
-    return { set: { shared: [], kinds: {} }, problems: [`${what}が JSON として読めません`] };
+    return {
+      set: { shared: [], kinds: {} },
+      problems: [`${what}が JSON として読めません`],
+      elsewhere: false,
+    };
   }
   const parsed: unknown = json.output;
   const form = v.safeParse(kindFormSchema, parsed);
   if (!form.success) {
     const items = Array.isArray(parsed) ? parsed : [parsed];
-    const read = parseItems(items, what, limit, sharedOffset);
-    return { set: { shared: read.slots, kinds: {} }, problems: read.problems };
+    const read = parseItems(items, sharedOffset, reading);
+    return {
+      set: { shared: read.slots, kinds: {} },
+      problems: read.problems,
+      elsewhere: read.elsewhere,
+    };
   }
   const kinds: Partial<Record<PortKind, readonly PortSlot[]>> = {};
   const problems: string[] = [];
+  let elsewhere = false;
   for (const kind of PORT_KINDS) {
     const value = form.output[kind];
     if (value === undefined) continue;
     const items = Array.isArray(value) ? value : [value];
-    const read = parseItems(items, `${what}の ${kind} `, limit, 0);
+    const read = parseItems(items, 0, { ...reading, what: `${what}の ${kind} ` });
     problems.push(...read.problems);
+    elsewhere ||= read.elsewhere;
     kinds[kind] = read.slots;
   }
-  return { set: { shared: null, kinds }, problems };
+  return { set: { shared: null, kinds }, problems, elsewhere };
 }
 
 /** kind: 口の名前に付ける種類（種類を分けない並びなら null） */
@@ -217,6 +276,13 @@ function listFor(
 const hasAny = (set: PortSet): boolean =>
   (set.shared?.length ?? 0) > 0 || PORT_KINDS.some((k) => (set.kinds[k]?.length ?? 0) > 0);
 
+function unusable(set: PortSet, what: string): string[] {
+  if (!hasAny(set)) return [`${what}に使える口が無いので、その人の Issue は起動しません`];
+  return PORT_KINDS.filter((kind) => set.kinds[kind]?.length === 0).map(
+    (kind) => `${what}の ${kind} に使える口が無いので、その人の ${kind} の仕事は起動しません`,
+  );
+}
+
 /**
  * 起動の口の設定（環境変数の文字列）。people: `ROUTINE_FIRE_PORTS_` で始まる値（DEFAULT を除く）の名前の後ろと中身・
  * defaultUrl・defaultToken: ROUTINE_FIRE_URL・ROUTINE_FIRE_TOKEN・defaultList: ROUTINE_FIRE_PORTS_DEFAULT・
@@ -229,6 +295,7 @@ export type PortVars = {
   defaultList?: string | undefined;
   perOwner?: string | undefined;
   legacy?: boolean;
+  scope?: PortScope;
 };
 
 /**
@@ -236,7 +303,9 @@ export type PortVars = {
  * 人の値が壊れていても、ほかの人には響かない。その人は空の並びにし、起動せずに人の番にする（既定の口はほかの人の
  * アカウントなので、本人が登録したつもりの Issue をそこで起動しない）。種類ごとに書いた人の、書いていない種類の仕事も同じ。
  * 既定の口: ROUTINE_FIRE_URL・ROUTINE_FIRE_TOKEN は種類を分けない並びの 1 つめ。ROUTINE_FIRE_PORTS_DEFAULT が並びなら、その後ろに足す。
- * 種類ごとの並びなら、書いた種類の仕事はその並びを使い、書いていない種類の仕事は ROUTINE_FIRE_URL を使う
+ * 種類ごとの並びなら、書いた種類の仕事はその並びを使い、書いていない種類の仕事は ROUTINE_FIRE_URL を使う。
+ * 台帳のリポジトリの帳面では、ROUTINE_FIRE_URL も使わない（`repository` を書いていない口と同じ）。そのリポジトリの口を
+ * 書いていない人は、空の並びになる（既定の口には移らない）
  */
 export function parsePortBook(vars: PortVars): { book: PortBook; problems: string[] } {
   const problems: string[] = [];
@@ -247,6 +316,7 @@ export function parsePortBook(vars: PortVars): { book: PortBook; problems: strin
     );
   }
   const limit = perOwner ?? DEFAULT_PORTS_PER_OWNER;
+  const scope = vars.scope ?? {};
   if (vars.legacy) {
     problems.push(
       "ROUTINE_FIRE_PORTS は読みません（人ごとの ROUTINE_FIRE_PORTS_<ログイン名> に分けてください）",
@@ -261,28 +331,19 @@ export function parsePortBook(vars: PortVars): { book: PortBook; problems: strin
       problems.push(`${what}の名前の形が合いません`);
       return;
     }
-    const read = parseValue(raw.trim(), what, limit, 0);
+    const read = parseValue(raw.trim(), 0, { what, limit, scope });
     problems.push(...read.problems);
-    if (!hasAny(read.set)) {
-      problems.push(`${what}に使える口が無いので、その人の Issue は起動しません`);
-    } else {
-      for (const kind of PORT_KINDS) {
-        if (read.set.kinds[kind]?.length === 0) {
-          problems.push(
-            `${what}の ${kind} に使える口が無いので、その人の ${kind} の仕事は起動しません`,
-          );
-        }
-      }
-    }
+    // ほかのリポジトリの口を書いた人: このリポジトリで口が無いのは、設定の誤りとは限らない
+    if (!read.elsewhere) problems.push(...unusable(read.set, what));
     people.set(key, read.set);
   });
   const shared: PortSlot[] = [];
   const first = routinePort({ url: vars.defaultUrl, token: vars.defaultToken });
-  if (first !== null) shared.push({ index: 0, port: first });
+  if (first !== null && scope.registry !== true) shared.push({ index: 0, port: first });
   let kinds: PortSet["kinds"] = {};
   const extra = (vars.defaultList ?? "").trim();
   if (extra !== "") {
-    const read = parseValue(extra, DEFAULT_PORTS_NAME, limit, 1);
+    const read = parseValue(extra, 1, { what: DEFAULT_PORTS_NAME, limit, scope });
     problems.push(...read.problems);
     shared.push(...(read.set.shared ?? []));
     kinds = read.set.kinds;

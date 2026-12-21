@@ -31,8 +31,6 @@ D1 は作りません（同じアカウントの Worker は 1 つを共有する
 
 そのアカウントの Worker がもう動いていれば、Worker・キュー・GitHub の環境は作らず、Worker の台帳（D1 の `repositories`）にリポジトリを足します（Epic #746 の波 2）。行を足したリポジトリは、Webhook の出来事・Routine の呼び出し・毎時の突き合わせと人待ちのまとめを、その Worker が受けます。今ある Worker を寄せるときは [consolidate.md](consolidate.md) に従います。
 
-起動の口は、まだリポジトリごとに分かれていません（Issue #817）。それまで、台帳のリポジトリは `shadow` で足します。
-
 1. **GitHub App を入れる（人）**: その Worker の App（`GITHUB_APP_ID`）を、足すリポジトリに入れます。
 2. **台帳に足す（人）**: D1 に行を足します（値は作り物）。`mode` は `shadow`・`live`・`paused` のどれかで、書き損じは影として読みます。`settings` に置ける名前と読み方は [repositories.md](../design/repositories.md) の「リポジトリの台帳」です。
 
