@@ -77,7 +77,7 @@ export const inputErrors = (queuePrefix: string, workerUrl: string): string[] =>
   return errors;
 };
 
-const normalizeUrl = (url: string): string => url.trim().replace(/\/+$/u, "");
+const normalizeUrl = (url: string): string => url.trim().replace(/(?<!\/)\/+$/u, "");
 
 /** 入力は inputErrors で確かめた後に渡す */
 export const desiredSet = (queuePrefix: string, workerUrl: string): Desired => ({

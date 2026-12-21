@@ -55,6 +55,7 @@ import { sendNotices } from "../slack/slack.ts";
 import { AxiomCountStore } from "../telemetry/axiom-counts.ts";
 import type { AxiomCounts } from "../telemetry/core/axiom.ts";
 import type { BoardSnapshot } from "../telemetry/core/board.ts";
+import { recordCoverage } from "../telemetry/coverage.ts";
 import {
   isShadow,
   type BeginFire,
@@ -445,6 +446,8 @@ export class Director extends DurableObject<Env> {
     } finally {
       this.meter.label("alarm");
       await this.scheduleAlarm(this.now(), failed);
+      // 出来事などの合図はアラームで見直すので、指揮の中で動いた分は、ここでまとめて数える
+      recordCoverage(this.env, this.ctx);
     }
   }
 
