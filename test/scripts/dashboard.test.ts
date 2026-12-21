@@ -403,7 +403,8 @@ describe("問い合わせ", () => {
 
   it("置き換えで形の合わないリポジトリと期間を断る", () => {
     assert.throws(() => renderQuery("x", "a/b'", 0), /リポジトリ/u);
-    assert.throws(() => renderQuery("x", "a/b", -1), /期間/u);
+    for (const since of [-1, 1.5, Number.MAX_SAFE_INTEGER + 2, Number.NaN])
+      assert.throws(() => renderQuery("x", "a/b", since), /期間/u, String(since));
     assert.throws(() => renderQuery("__OTHER__", "a/b", 0), /仮の文字/u);
   });
 });

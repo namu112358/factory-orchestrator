@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import {
   assertSafe,
   buildDashboard,
-  DATABASE_PATTERN,
+  databaseName,
   issuesNeedingTitles,
   type Options,
   parseArgs,
@@ -41,26 +41,20 @@ const WRANGLER = fileURLToPath(
   new URL("../node_modules/wrangler/bin/wrangler.js", import.meta.url),
 );
 
-const MODE_FLAGS = { remote: "--remote", local: "--local" } as const;
-
 /**
  * `node` に渡す引数（リポジトリに入れた wrangler で、SQL を 1 つ流す）。どの値も wrangler の引数と読まれない形にする。
- * D1 の名前はここでも形を確かめ、--remote・--local は決まった文字から選ぶ。SQL は `--command=` に続けて 1 つの引数で渡す
+ * D1 の名前は渡す直前に形を確かめた値を入れ、--remote・--local は決まった文字にする。SQL は `--command=` に続けて 1 つの引数で渡す
  * （問い合わせは SQL のコメント `-- ` で始まるので、`--command` と分けると、wrangler が SQL を引数と読んで流せない）
  */
-export const wranglerArgs = (opts: Pick<Options, "database" | "mode">, sql: string): string[] => {
-  if (!DATABASE_PATTERN.test(opts.database))
-    throw new Error(`--database の形が合わない: ${opts.database}`);
-  return [
-    WRANGLER,
-    "d1",
-    "execute",
-    opts.database,
-    MODE_FLAGS[opts.mode],
-    "--json",
-    `--command=${sql}`,
-  ];
-};
+export const wranglerArgs = (opts: Pick<Options, "database" | "mode">, sql: string): string[] => [
+  WRANGLER,
+  "d1",
+  "execute",
+  databaseName(opts.database),
+  opts.mode === "local" ? "--local" : "--remote",
+  "--json",
+  `--command=${sql}`,
+];
 
 /**
  * 置き換えた SQL を --command= で渡す。--remote と --file を合わせると、wrangler は D1 の import の API を通り、
@@ -69,8 +63,8 @@ export const wranglerArgs = (opts: Pick<Options, "database" | "mode">, sql: stri
  */
 const queryRows = (opts: Options, file: string): Record<string, unknown>[] => {
   const template = readFileSync(new URL(`../queries/${file}`, import.meta.url), "utf8");
-  const sql = renderQuery(template, opts.repository, opts.since);
-  const stdout = execFileSync(process.execPath, wranglerArgs(opts, sql), {
+  const args = wranglerArgs(opts, renderQuery(template, opts.repository, opts.since));
+  const stdout = execFileSync(process.execPath, args, {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "inherit"],
     maxBuffer: 256 * 1024 * 1024,
