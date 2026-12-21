@@ -61,6 +61,10 @@ describe("GET /health", () => {
     ).toEqual({ status: "ok", version: "abc1234", mode: "live", engine: "plan" });
   });
 
+  it("DIRECTOR_MODE が paused のとき mode が paused になる", async () => {
+    expect(await healthWith({ DIRECTOR_MODE: "paused" })).toMatchObject({ mode: "paused" });
+  });
+
   it("知らない DIRECTOR_MODE は生の値を返さず shadow になり、DIRECTOR_ENGINE は読まない", async () => {
     expect(
       await healthWith({ DIRECTOR_MODE: "LIVE", DIRECTOR_ENGINE: "other" }),

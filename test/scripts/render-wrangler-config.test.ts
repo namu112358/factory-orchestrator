@@ -368,11 +368,13 @@ describe("renderConfig", () => {
     assert.equal(r.secrets["ROUTINE_FIRE_PORTS_DEFAULT"], "[]");
   });
 
-  it("shadow も受ける", () => {
-    const r = renderConfig(base(), { ...FULL, WORKER_VAR_DIRECTOR_MODE: "shadow" });
-    assert.ok(r.ok);
-    assert.equal(r.config.vars["DIRECTOR_MODE"], "shadow");
-  });
+  for (const mode of ["shadow", "paused"]) {
+    it(`${mode} も受ける`, () => {
+      const r = renderConfig(base(), { ...FULL, WORKER_VAR_DIRECTOR_MODE: mode });
+      assert.ok(r.ok);
+      assert.equal(r.config.vars["DIRECTOR_MODE"], mode);
+    });
+  }
 
   it("元の設定のキューの終わりが知らない形なら止まる", () => {
     const c = base();

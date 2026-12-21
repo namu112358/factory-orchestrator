@@ -1,4 +1,4 @@
-import { isShadow } from "../director/contract.ts";
+import { isPaused, isShadow } from "../director/contract.ts";
 
 const SHA = /^[0-9a-f]{4,40}$/u;
 
@@ -12,7 +12,7 @@ type HealthEnv = Pick<Env, "DIRECTOR_MODE"> & {
 type Health = {
   status: "ok";
   version: string;
-  mode: "live" | "shadow";
+  mode: "live" | "shadow" | "paused";
   engine: "plan";
 };
 
@@ -21,12 +21,17 @@ function versionOf(value: string | undefined): string {
   return typeof value === "string" && SHA.test(value) ? value : "unknown";
 }
 
-/** mode は正規化した値だけを返す（生の値は返さない） */
+/** 生の値は返さない */
+function modeOf(value: string | undefined): Health["mode"] {
+  if (isPaused(value)) return "paused";
+  return isShadow(value) ? "shadow" : "live";
+}
+
 function healthOf(env: HealthEnv): Health {
   return {
     status: "ok",
     version: versionOf(env.GIT_SHA),
-    mode: isShadow(env.DIRECTOR_MODE) ? "shadow" : "live",
+    mode: modeOf(env.DIRECTOR_MODE),
     engine: "plan",
   };
 }
