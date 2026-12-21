@@ -281,7 +281,7 @@ export class PlanDecide {
       pull: observed.pull,
       touch: read.touch,
       decided: { phase: p.phase, job: p.job, fired: fire?.job, turn },
-      blockedBy: overlap.blockedBy(),
+      overlapWith: overlap.overlapWith(),
     });
     this.noteApproval(d, observed);
     this.scheduleNext(d);

@@ -39,7 +39,7 @@ export type PlanView = {
   nextAt: number | null;
   reviewedAt: number | null;
   /** 触るファイルが重なって、着手を止めている Issue（core/overlap.ts。止めていなければ null） */
-  blockedBy: number[] | null;
+  overlapWith: number[] | null;
 };
 
 export const occupies = (turn: Turn, passed: boolean) =>
@@ -79,7 +79,7 @@ export function gateInputs(
       r.turn !== "waiting" ||
       r.job === null ||
       now === null ||
-      (r.blocked_by === null && host.fireHold(r.issue, r.job, now) === null),
+      (r.overlap_with === null && host.fireHold(r.issue, r.job, now) === null),
   );
   const others = rows.map((r): IssueState => ({
     ...initialState(r.issue),
@@ -107,7 +107,7 @@ export function queueStatsOf(sql: PlanSql, host: GateHost, limits: Limits): Queu
   const { others, owners } = gateInputs(sql, host, 0, null);
   const stats = queueStats(others, owners, limits);
   const overlapped = gateRows(sql, 0)
-    .filter((r) => r.turn === "waiting" && r.blocked_by !== null)
+    .filter((r) => r.turn === "waiting" && r.overlap_with !== null)
     .map((r) => r.issue)
     .toSorted((a, b) => a - b);
   return overlapped.length > 0 ? { ...stats, overlapped } : stats;
@@ -230,7 +230,7 @@ export function viewsOf(sql: PlanSql): PlanView[] {
           : null,
       nextAt: r.next_at,
       reviewedAt: r.reviewed_at,
-      blockedBy: r.turn === "waiting" ? parseList<number>(r.blocked_by) : null,
+      overlapWith: r.turn === "waiting" ? parseList<number>(r.overlap_with) : null,
     };
   });
 }

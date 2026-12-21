@@ -35,18 +35,18 @@ async function scene(f: Factory, bEstimate = ["src/a.ts"]): Promise<void> {
 }
 
 describe("触るファイルの重なりで、実装の着手を待たせる", () => {
-  it("動いている Issue の見積もりと重なる待ちは起動しない。理由は /state の blockedBy。重ならない待ちは、止めた待ちに枠をふさがれずに起動する", async () => {
+  it("動いている Issue の見積もりと重なる待ちは起動しない。理由は /state の overlapWith。重ならない待ちは、止めた待ちに枠をふさがれずに起動する", async () => {
     const f = await Factory.create("live");
     await scene(f);
     expect(fires(f, 9702)).toHaveLength(0);
     expect(await f.planOf(9702)).toMatchObject({
       phase: "implement-wait",
       turn: "waiting",
-      blockedBy: [9701],
+      overlapWith: [9701],
     });
     // 枠は 2（A が 1 つ使う）。止めた B が先に待っていても、C が残りの 1 つを使う
     expect(fires(f, 9703)).toHaveLength(1);
-    expect(await f.planOf(9703)).toMatchObject({ turn: "ai", blockedBy: null });
+    expect(await f.planOf(9703)).toMatchObject({ turn: "ai", overlapWith: null });
   });
 
   it("重なっていた PR がマージされたら、止めていた待ちを見直して起動する", async () => {
@@ -61,7 +61,7 @@ describe("触るファイルの重なりで、実装の着手を待たせる", (
     await poke(f, 9701);
     await f.settle();
     expect(fires(f, 9702)).toHaveLength(1);
-    expect(await f.planOf(9702)).toMatchObject({ turn: "ai", blockedBy: null });
+    expect(await f.planOf(9702)).toMatchObject({ turn: "ai", overlapWith: null });
   });
 
   it("待ちが現れたら、開いた PR の変更ファイルを頭ごとに 1 回読み、見積もりより先に使う。重ならなければ起動する", async () => {
@@ -113,7 +113,7 @@ describe("触るファイルの重なりで、実装の着手を待たせる", (
     await poke(f, 9701);
     await f.settle();
     expect(fires(f, 9702)).toHaveLength(1);
-    expect(await f.planOf(9702)).toMatchObject({ turn: "ai", blockedBy: null });
+    expect(await f.planOf(9702)).toMatchObject({ turn: "ai", overlapWith: null });
   });
 
   it("実装の待ちが現れたら、変更ファイルをまだ読んでいない開いた PR の Issue に読ませ、次の見直しで重なりに数える", async () => {
@@ -131,6 +131,6 @@ describe("触るファイルの重なりで、実装の着手を待たせる", (
     await poke(f, 9722);
     await f.settle();
     expect(fires(f, 9722)).toHaveLength(0);
-    expect(await f.planOf(9722)).toMatchObject({ turn: "waiting", blockedBy: [9721] });
+    expect(await f.planOf(9722)).toMatchObject({ turn: "waiting", overlapWith: [9721] });
   });
 });
