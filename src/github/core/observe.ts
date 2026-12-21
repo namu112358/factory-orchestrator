@@ -97,7 +97,7 @@ export type AuthorTrust = "trusted" | "outside" | "unverified";
 /**
  * pull: Issue のブランチの PR のうち、いちばん新しい開いた PR。開いた PR が無ければ、いちばん新しい PR。
  * blockedBy: 開いている前提の Issue（GitHub の Issue の依存の blocked by）の数。無ければ 0 と読む
- * authorTrust: 書いた人の信頼（自動のリファインメントで拾うかだけに使う）。observe は必ず入れる。無ければ trusted として扱う
+ * authorTrust: 書いた人の信頼（自動のリファインメントで拾うかだけに使う）。observe は必ず入れる。無ければ unverified として扱う（拾わない）
  */
 export type Observed = {
   issue: number;

@@ -28,7 +28,7 @@ export function autoSkipOf(
   ledger: Parameters<typeof noRunsYet>[0],
   autoRefine: boolean,
 ): AutoSkip | null {
-  const trust = issue.authorTrust ?? "trusted";
+  const trust = issue.authorTrust ?? "unverified";
   if (!autoRefine || trust === "trusted" || !autoRefinable(issue.labels)) return null;
   const idle = d.phase === "human-driven" && d.job === null && d.wait === null;
   return idle && issue.open && issue.pull === null && noRunsYet(ledger) ? trust : null;

@@ -660,7 +660,7 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   const adding = (options.adding ?? []).filter((l) => !obs.labels.includes(l));
   const seen: Observed = adding.length === 0 ? obs : { ...obs, labels: [...obs.labels, ...adding] };
   // 書いた人を信頼できない Issue は、自動では拾わない（人が付けた next:refine などの札は、書いた人を問わず進める）
-  const autoPick = options.autoRefine === true && (obs.authorTrust ?? "trusted") === "trusted";
+  const autoPick = options.autoRefine === true && (obs.authorTrust ?? "unverified") === "trusted";
   const all = requeued(derive(ledger, seen, now, autoPick), ledger, obs, now);
   // 止めた待ちは job を持たないので、起動せず、関門の枠も取らない。前提が閉じても、この Issue の出来事は届かないので、
   // 毎時の突き合わせが合図のラベルを見て見直しに積む

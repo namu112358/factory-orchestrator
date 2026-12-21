@@ -131,6 +131,13 @@ describe("自動で拾う Issue を書いた人（Issue #783）", () => {
     assert.equal(trusted.autoSkip, null);
   });
 
+  it("書いた人の信頼が無い姿（observe を通らない）は、確かめられなかったとして拾わない", () => {
+    const { authorTrust: _, ...unknown } = observed({ labels: ["priority:p1"] });
+    const p = plan(ledger(), unknown, NOW, opts);
+    assert.equal(p.job, null);
+    assert.equal(p.autoSkip, "unverified");
+  });
+
   it("人の合図（next:refine）・拾う候補でない Issue・切り替えが切なら、書いた人を見ない（理由も出さない）", () => {
     const outside = (labels: string[], options = opts) =>
       plan(ledger(), observed({ labels, authorTrust: "outside" }), NOW, options);
