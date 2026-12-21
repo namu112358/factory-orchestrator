@@ -57,7 +57,7 @@ export const HOUR = 60 * MIN;
 /** workerd が本物の時計でアラームを鳴らさない、遠い先にする */
 export const T0 = Date.UTC(2031, 0, 6, 9, 5);
 
-export type Mode = "live" | "shadow";
+export type Mode = "live" | "shadow" | "paused";
 type Queued<T> = { id: string; body: T; notBefore: number; attempts: number };
 type Patchable = {
   env: Env;

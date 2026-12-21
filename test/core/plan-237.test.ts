@@ -175,7 +175,7 @@ describe("係の PR が土台と衝突した", () => {
     assert.deepEqual(fires(later), []);
   });
 
-  it("直しの上限（今の直しの決まりと同じ）を超えたら、人待ち（直しの上限・state:needs-help）", () => {
+  it("直しの上限（今の直しの決まりと同じ）を超え、見直しも済んでいたら、人待ち（直しの上限・state:needs-help）", () => {
     const fixes = Array.from({ length: MAX_FIXES }, (_, k) =>
       run({
         run: k + 2,
@@ -189,7 +189,18 @@ describe("係の PR が土台と衝突した", () => {
         endedAt: T0 + HOUR + k * MIN + 1,
       }),
     );
-    const p = plan(ledger(...fixes), observed({ pull: pull({ conflict: true }) }), NOW);
+    const reassessed = run({
+      run: MAX_FIXES + 2,
+      job: "reassess",
+      pr: 20,
+      sha: "f9",
+      requestedAt: T0 + 2 * HOUR,
+      firedAt: T0 + 2 * HOUR,
+      claimedAt: T0 + 2 * HOUR,
+      end: "fixed",
+      endedAt: T0 + 2 * HOUR + 1,
+    });
+    const p = plan(ledger(...fixes, reassessed), observed({ pull: pull({ conflict: true }) }), NOW);
     assert.equal(p.phase, "human-wait");
     assert.equal(p.wait, "fix-limit");
     assert.deepEqual(fires(p), []);

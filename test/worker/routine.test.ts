@@ -491,20 +491,21 @@ describe("口ごとの鍵のヘッダ（同じホストへの Authorization に�
   });
 });
 
+type Fired = { issue: number; run: number; claim_url: string; claim_token: string };
+/** 偽の /fire が受けた、その Issue の起動の文（新しい順） */
+const launches = (f: Factory, issue: number): Fired[] =>
+  fires(f, issue)
+    .map((c) => JSON.parse((c.body as { text: string }).text) as Fired)
+    .toReversed();
+const withToken = (f: Factory, issue: number, run: number, token: string, sessionId?: string) =>
+  call(
+    f,
+    "/claim",
+    { issue, run, ...(sessionId === undefined ? {} : { session_id: sessionId }) },
+    { "x-factory-claim-token": token },
+  );
+
 describe("起動の札（起動の文の claim_token で /claim を名乗る）", () => {
-  type Fired = { issue: number; run: number; claim_url: string; claim_token: string };
-  /** 偽の /fire が受けた、その Issue の起動の文（新しい順） */
-  const launches = (f: Factory, issue: number): Fired[] =>
-    fires(f, issue)
-      .map((c) => JSON.parse((c.body as { text: string }).text) as Fired)
-      .toReversed();
-  const withToken = (f: Factory, issue: number, run: number, token: string, sessionId?: string) =>
-    call(
-      f,
-      "/claim",
-      { issue, run, ...(sessionId === undefined ? {} : { session_id: sessionId }) },
-      { "x-factory-claim-token": token },
-    );
   const rejected = (port: string) =>
     rows(
       `SELECT reason, SUM(count) AS n FROM rejected_requests WHERE port = '${port}' GROUP BY reason ORDER BY reason`,
@@ -638,5 +639,41 @@ describe("起動の札（起動の文の claim_token で /claim を名乗る）"
       claimed: false,
       action: "exit",
     });
+  });
+});
+
+describe("起動の札と止め札", () => {
+  it("止め札（paused）の間は、札を使わせずに帰す。回ごとの札で聞く /owner は stale", async () => {
+    const f = await seed(4110);
+    const token = launches(f, 4110)[0]!.claim_token;
+    f.mode = "paused";
+    expect(await (await withToken(f, 4110, 1, token, "session-a")).json()).toEqual({
+      claimed: false,
+      action: "exit",
+    });
+    f.mode = "live";
+    const claimed = await (
+      await withToken(f, 4110, 1, token, "session-a")
+    ).json<{
+      token: string;
+    }>();
+    expect(claimed, "止めている間に札を使った印を付けない").toMatchObject({ claimed: true });
+    const ask = () =>
+      call(
+        f,
+        "/owner",
+        { session_id: "session-a", issue: 4110, run: 1 },
+        { "x-factory-done-token": claimed.token },
+      );
+    expect(await (await ask()).json()).toEqual({ owner: "current" });
+    f.mode = "paused";
+    expect(await (await ask()).json()).toEqual({ owner: "stale" });
+    const wrong = await call(
+      f,
+      "/owner",
+      { session_id: "session-a", issue: 4110, run: 1 },
+      { "x-factory-done-token": "not-a-run-token" },
+    );
+    expect(wrong.status, "止めていても、合わない札は 401").toBe(401);
   });
 });

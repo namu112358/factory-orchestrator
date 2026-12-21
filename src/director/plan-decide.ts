@@ -21,6 +21,7 @@ import {
 import { gateState, gateWork, type Ledger, type Plan, type PlanAction } from "./core/plan.ts";
 import type { PlanHost, PlanReviewRecord } from "./plan-host.ts";
 import type { IssueRow } from "./plan-store.ts";
+import { noteTouch, overlapHold, type OverlapHold } from "./plan-touch.ts";
 import { gateInputs, occupies } from "./plan-views.ts";
 
 /** 写しが失われたときに、ラベルの書き込みを送り直すまでの間 */
@@ -78,7 +79,7 @@ const END_KIND: Readonly<Record<"expired" | "fire-failed" | "stopped" | "pr-crea
 /** 関門と移りの記録のため */
 const workOf = (p: Plan, ledger: Ledger): Work => {
   const j = p.job ?? ledger.runs.at(-1)?.job ?? "implement";
-  return j === "rereview" ? "fix" : j;
+  return j === "rereview" || j === "reassess" ? "fix" : j;
 };
 
 /** 台帳にだけ書く動き（送り先が無い） */
@@ -247,7 +248,14 @@ export class PlanDecide {
     const { issue, now } = meta;
     const head = this.engine.ensure(issue);
     const observed = this.noteConflict(issue, seen, head, now);
-    const { ledger, p, waitingSince, pending } = this.planIssue(issue, observed, head, now);
+    // 触るファイルが重なる仕事が動いていれば、実装を起動せず待たせる（動いている側が動かなくなったら、合図で見直す）
+    const estimate = this.engine.settings().overlapGate ? (read.touch?.estimate ?? null) : null;
+    const overlap = overlapHold(this.sql, issue, estimate);
+    const { ledger, p, waitingSince, pending } = this.planIssue(
+      { issue, now, overlap },
+      observed,
+      head,
+    );
     const fire = p.actions.find((a) => a.type === "fire");
     const owner = fire ? this.host.fixRunOwner(issue) : null;
     const next = applyPlan(ledger, p.actions, now, owner);
@@ -267,6 +275,14 @@ export class PlanDecide {
     const passed = p.phase === "approve-wait";
     const d: Decided = { issue, head, now, reason, p, next, fire, turn, passed };
     this.recordTurn(d, { waitingSince, ...labels, statusKey, readyKey, adding: change.adding });
+    noteTouch(this.sql, (w) => this.engine.signal(w, "overlap", true, now), {
+      issue,
+      head,
+      pull: observed.pull,
+      touch: read.touch,
+      decided: { phase: p.phase, job: p.job, fired: fire?.job, turn },
+      overlapWith: overlap.overlapWith(),
+    });
     this.noteApproval(d, observed);
     this.scheduleNext(d);
     this.host.enqueue(
@@ -307,10 +323,9 @@ export class PlanDecide {
   }
 
   private planIssue(
-    issue: number,
+    { issue, now, overlap }: { issue: number; now: number; overlap: OverlapHold },
     observed: Observed,
     head: IssueRow,
-    now: number,
   ): { ledger: Ledger; p: Plan; waitingSince: number; pending: StatusLabel[] } {
     const ledger = this.engine.load(issue);
     const { others, owners } = gateInputs(this.sql, this.host, issue, now);
@@ -322,6 +337,7 @@ export class PlanDecide {
     // 起動の口の残りが少なければ、リファインメントと実装を待たせ、口が空く時刻に見直す
     const hold: { until: number | null } = { until: null };
     const held = (job: Job) => {
+      if (overlap.held(job)) return true;
       hold.until = this.host.fireHold(issue, job, now);
       return hold.until !== null;
     };

@@ -49,6 +49,13 @@ export const HUMAN_REMIND_MS = 24 * HOUR_MS;
 export const MAX_FIXES = 3;
 
 /**
+ * 直しが MAX_FIXES に達した後に挟む見直し（仕事 reassess）の、Issue ごとの回数の上限。数えるのは、決めて終えた回（続けて直した
+ * fixed・作り直した pr-created）だけ。上限の後は人の番（fix-limit）。続けると決めても直しの回数は数え直さないので、続けた後に
+ * また落ちたら人の番になる（何度でも見直して続ける、とならないよう、慎重な側にした）
+ */
+export const MAX_REASSESS = 1;
+
+/**
  * 人ごとの作業中の Issue の数の上限の既定（WIP_LIMIT_PER_OWNER。core/ports.ts）。Approve 待ちは数えない。
  * Approve 待ちから直しに戻ると、関門を通らずに枠を使うので、一時的に上限を超えることがある
  */
@@ -130,7 +137,7 @@ export const GATE_CHECKS: readonly { name: string; appSlug: string; release: boo
  * Mergify が自分で列に入れるのは、この作者の PR と持ち主の PR だけ（持ち主の PR は owner の列に入る）。
  * `.mergify.yml` の `author=` を、これに合わせる（test/core/harden.test.ts が確かめる）。Mergify の設定は変数を読めないので、両方に書く。
  */
-export const ROUTINE_PR_AUTHOR = "factory-coding-agent-pr[bot]";
+export const ROUTINE_PR_AUTHOR = "n-factory-orchestrator[bot]";
 
 /**
  * マージの列のチェックの名前（Mergify が PR の頭の commit に付ける）と、「列のテストで落ちて外れた」と読む題

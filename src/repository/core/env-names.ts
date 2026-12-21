@@ -162,7 +162,12 @@ export const ENV_NAMES: readonly EnvName[] = [
     prefix: true,
   },
   // 変数（wrangler.jsonc の vars。既定の値がある）
-  { name: "DIRECTOR_MODE", kind: "var", need: "optional", use: "live か影（shadow）か" },
+  {
+    name: "DIRECTOR_MODE",
+    kind: "var",
+    need: "optional",
+    use: "live・影（shadow）・止め札（paused）のどれか",
+  },
   {
     name: "ROUTINE_FIRE_URL",
     kind: "var",
@@ -251,6 +256,13 @@ export const ENV_NAMES: readonly EnvName[] = [
     kind: "var",
     need: "optional",
     use: "優先度のラベルで自動のリファインメントを拾うか",
+    flag: true,
+  },
+  {
+    name: "PLAN_OVERLAP_GATE",
+    kind: "var",
+    need: "optional",
+    use: "触るファイルが重なる仕事が動いている間、実装に着手しないか（既定は入）",
     flag: true,
   },
   {
