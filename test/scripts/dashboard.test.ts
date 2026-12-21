@@ -13,6 +13,8 @@ import {
   buildLead,
   buildSummary,
   buildWaits,
+  d1Names,
+  databaseIn,
   issuesNeedingTitles,
   parseArgs,
   parseSince,
@@ -360,12 +362,30 @@ describe("引数", () => {
       () => parseArgs(["--repository", "a/b", "--out", "o", "--since", "昨日"], NOW),
       /--since/u,
     );
-    for (const database of ["a b", "-x", "--persist-to"])
-      assert.throws(
-        () => parseArgs(["--repository", "a/b", "--out", "o", `--database=${database}`], NOW),
-        /--database/u,
-        database,
-      );
+  });
+});
+
+describe("D1 の名前", () => {
+  it("wrangler の設定の d1_databases から名前を読み、頭が - などの形の合わない名前は除く", () => {
+    const config = {
+      d1_databases: [
+        { binding: "DB", database_name: "routines-metrics" },
+        { binding: "B", database_name: "db_2" },
+        { binding: "C", database_name: "-x" },
+        { binding: "D", database_name: "a b" },
+        { binding: "E" },
+      ],
+    };
+    assert.deepEqual(d1Names(config), ["routines-metrics", "db_2"]);
+    for (const config of [null, {}, { d1_databases: "x" }]) assert.deepEqual(d1Names(config), []);
+  });
+
+  it("--database は設定にある名前だけを受け、設定の側の文字を返す", () => {
+    const names = ["routines-metrics", "db_2"];
+    assert.equal(databaseIn(names, "db_2"), "db_2");
+    for (const wanted of ["--persist-to", "-x", "a b", "other", "DB_2"])
+      assert.throws(() => databaseIn(names, wanted), /--database は wrangler.jsonc/u, wanted);
+    assert.throws(() => databaseIn([], "routines-metrics"), /（無い）/u);
   });
 });
 

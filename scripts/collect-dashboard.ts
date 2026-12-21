@@ -16,7 +16,8 @@ import { fileURLToPath } from "node:url";
 import {
   assertSafe,
   buildDashboard,
-  databaseName,
+  d1Names,
+  databaseIn,
   issuesNeedingTitles,
   type Options,
   parseArgs,
@@ -29,6 +30,7 @@ import {
   toReviewRow,
 } from "./dashboard.ts";
 import { fileInside, writeInside } from "./paths.ts";
+import { parseJsonc } from "./render-wrangler-config.ts";
 
 const QUERIES = {
   reviews: "dashboard-reviews.sql",
@@ -41,16 +43,19 @@ const WRANGLER = fileURLToPath(
   new URL("../node_modules/wrangler/bin/wrangler.js", import.meta.url),
 );
 
+/** D1 の名前を選ぶ設定（リポジトリの wrangler.jsonc） */
+const CONFIG = new URL("../wrangler.jsonc", import.meta.url);
+
 /**
  * `node` に渡す引数（リポジトリに入れた wrangler で、SQL を 1 つ流す）。どの値も wrangler の引数と読まれない形にする。
- * D1 の名前は渡す直前に形を確かめた値を入れ、--remote・--local は決まった文字にする。SQL は `--command=` に続けて 1 つの引数で渡す
+ * D1 の名前は databaseIn が返す設定の側の文字を入れ、--remote・--local は決まった文字にする。SQL は `--command=` に続けて 1 つの引数で渡す
  * （問い合わせは SQL のコメント `-- ` で始まるので、`--command` と分けると、wrangler が SQL を引数と読んで流せない）
  */
 export const wranglerArgs = (opts: Pick<Options, "database" | "mode">, sql: string): string[] => [
   WRANGLER,
   "d1",
   "execute",
-  databaseName(opts.database),
+  opts.database,
   opts.mode === "local" ? "--local" : "--remote",
   "--json",
   `--command=${sql}`,
@@ -61,9 +66,10 @@ export const wranglerArgs = (opts: Pick<Options, "database" | "mode">, sql: stri
  * SELECT の行を返さず（要約の 1 行だけ）、その間 D1 が使えなくなるため、--file は使わない。
  * execFileSync はシェルを通さず、renderQuery がリポジトリの形と時刻を確かめているので、--command に渡しても安全。
  */
-const queryRows = (opts: Options, file: string): Record<string, unknown>[] => {
+const queryRows = (opts: Options, database: string, file: string): Record<string, unknown>[] => {
   const template = readFileSync(new URL(`../queries/${file}`, import.meta.url), "utf8");
-  const args = wranglerArgs(opts, renderQuery(template, opts.repository, opts.since));
+  const sql = renderQuery(template, opts.repository, opts.since);
+  const args = wranglerArgs({ database, mode: opts.mode }, sql);
   const stdout = execFileSync(process.execPath, args, {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "inherit"],
@@ -129,11 +135,12 @@ export const writeDashboard = (
 const main = async (): Promise<void> => {
   const now = Date.now();
   const opts = parseArgs(process.argv.slice(2), now);
+  const database = databaseIn(d1Names(parseJsonc(readFileSync(CONFIG, "utf8"))), opts.database);
   const rows: Rows = {
-    reviews: queryRows(opts, QUERIES.reviews).map(toReviewRow),
-    reads: queryRows(opts, QUERIES.reads).map(toReadRow),
-    fires: queryRows(opts, QUERIES.fires).map(toFireRow),
-    costs: queryRows(opts, QUERIES.costs).map(toCostRow),
+    reviews: queryRows(opts, database, QUERIES.reviews).map(toReviewRow),
+    reads: queryRows(opts, database, QUERIES.reads).map(toReadRow),
+    fires: queryRows(opts, database, QUERIES.fires).map(toFireRow),
+    costs: queryRows(opts, database, QUERIES.costs).map(toCostRow),
   };
   const titles = await readTitles(opts.repository, issuesNeedingTitles(rows), process.env);
   const dashboard = buildDashboard(rows, titles, {

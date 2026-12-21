@@ -122,16 +122,29 @@ export const repositoryName = (repository: string): string => {
   return repository;
 };
 
-/**
- * D1 の名前。頭が `-` だと wrangler が引数と読むので、頭は英数字か `_` に限る。
- * `\w` で書いた形は、Sonar が確かめた値と見なかった（S8705）ので、字を並べて書く
- */
+/** D1 の名前。頭が `-` だと wrangler が引数と読むので、頭は英数字か `_` に限る */
 const DATABASE_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_-]*$/u;
 
-/** wrangler に渡す D1 の名前。渡す直前にも、形を確かめた値を返す（Sonar S8705） */
-export const databaseName = (name: string): string => {
-  if (!DATABASE_PATTERN.test(name)) throw new Error(`--database の形が合わない: ${name}`);
-  return name;
+/** wrangler の設定（wrangler.jsonc を読んだ値）の d1_databases にある D1 の名前。形の合わない名前は除く */
+export const d1Names = (config: unknown): string[] => {
+  const list =
+    typeof config === "object" && config !== null ? Reflect.get(config, "d1_databases") : null;
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((d: unknown) => {
+    const name = typeof d === "object" && d !== null ? Reflect.get(d, "database_name") : null;
+    return typeof name === "string" && DATABASE_PATTERN.test(name) ? [name] : [];
+  });
+};
+
+/**
+ * --database の値を、wrangler の設定にある D1 の名前のどれかに限り、設定の側の文字を返す。
+ * 引数の文字は、形を確かめても Sonar が wrangler の引数になりうる値と見る（S8705。正規表現・頭の `-` の確かめ・
+ * `--` を前に置く形のどれでも消えなかった）ので、wrangler には設定の側の文字を渡す
+ */
+export const databaseIn = (names: readonly string[], wanted: string): string => {
+  for (const name of names) if (name === wanted) return name;
+  const known = names.length > 0 ? names.join("・") : "無い";
+  throw new Error(`--database は wrangler.jsonc の D1 の名前にする（${known}）: ${wanted}`);
 };
 
 /** 出さないキー（人やセッション・ホストに結びつく） */
@@ -381,11 +394,10 @@ export const parseArgs = (argv: readonly string[], now: number): Options => {
     },
     USAGE,
   );
-  const { repository, out, database } = values;
+  const { repository, out } = values;
   if (repository === undefined) throw new Error("--repository が要る");
   const repo = repositoryName(repository);
   if (out === undefined) throw new Error("--out が要る");
-  const name = databaseName(database);
   // --remote と --local は、後に書いたほうを使う
   const last = order.findLast(
     (t) => t.kind === "option" && (t.name === "remote" || t.name === "local"),
@@ -395,7 +407,7 @@ export const parseArgs = (argv: readonly string[], now: number): Options => {
     out,
     since: values.since === undefined ? now - DAY_MS : parseSince(values.since),
     mode: last?.kind === "option" && last.name === "local" ? "local" : "remote",
-    database: name,
+    database: values.database,
     denyLogins: values["deny-logins"]
       .split(",")
       .map((s) => s.trim())
