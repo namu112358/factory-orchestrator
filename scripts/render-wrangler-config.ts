@@ -30,6 +30,8 @@
 import { writeFileSync, readFileSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 
+import { type ParseError, parse as parseJsoncText, printParseErrorCode } from "jsonc-parser";
+
 import { portsVarName } from "../src/dispatch/core/ports.ts";
 import { login } from "../src/flow/core/person.ts";
 import {
@@ -122,55 +124,16 @@ const D1_BINDING = "DB";
 /** ワークフローが渡す、配る先の GitHub の環境の名前。WORKER_NAME が無いときの Worker の名前になる */
 const ENVIRONMENT_NAME = "DEPLOY_ENVIRONMENT";
 
-/** JSONC（コメント・終わりのコンマ）を読む。文字列の中の `//`・`/*` はそのまま */
+/** JSONC（コメント・終わりのコンマ）を読む。読めなければ、最初の誤りの種類と位置を投げる */
 export const parseJsonc = (text: string): unknown => {
-  let out = "";
-  let i = 0;
-  while (i < text.length) {
-    const c = text[i];
-    if (c === '"') {
-      const start = i++;
-      while (i < text.length && text[i] !== '"') i += text[i] === "\\" ? 2 : 1;
-      if (i >= text.length) throw new Error("JSONC: 閉じていない文字列がある");
-      out += text.slice(start, ++i);
-    } else if (c === "/" && text[i + 1] === "/") {
-      while (i < text.length && text[i] !== "\n") i++;
-    } else if (c === "/" && text[i + 1] === "*") {
-      const end = text.indexOf("*/", i + 2);
-      if (end === -1) throw new Error("JSONC: 閉じていないコメントがある");
-      i = end + 2;
-    } else {
-      out += c;
-      i++;
-    }
-  }
-  // 終わりのコンマ（`,` の後に空白だけを挟んで `}`・`]`）を外す。文字列は上で写したままなので、文字列の外だけを見る
-  return JSON.parse(removeTrailingCommas(out));
-};
-
-const removeTrailingCommas = (json: string): string => {
-  let out = "";
-  let i = 0;
-  while (i < json.length) {
-    const c = json[i];
-    if (c === '"') {
-      const start = i++;
-      while (i < json.length && json[i] !== '"') i += json[i] === "\\" ? 2 : 1;
-      out += json.slice(start, ++i);
-      continue;
-    }
-    if (c === ",") {
-      let j = i + 1;
-      while (j < json.length && /\s/u.test(json[j] ?? "")) j++;
-      if (json[j] === "}" || json[j] === "]") {
-        i++;
-        continue;
-      }
-    }
-    out += c;
-    i++;
-  }
-  return out;
+  const errors: ParseError[] = [];
+  const value: unknown = parseJsoncText(text, errors, { allowTrailingComma: true });
+  const first = errors[0];
+  if (first !== undefined)
+    throw new Error(
+      `JSONC を読めない: ${printParseErrorCode(first.error)}（${first.offset} 文字め）`,
+    );
+  return value;
 };
 
 type Queue = { queue: string; [k: string]: unknown };
