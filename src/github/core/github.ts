@@ -495,3 +495,12 @@ export function baseAdvanced(
     }
   }
 }
+
+/** Webhook の本文のリポジトリ（repository.full_name）。リポジトリに付かない出来事は null */
+export function payloadRepository(payload: unknown): string | null {
+  if (typeof payload !== "object" || payload === null) return null;
+  const repository: unknown = (payload as { repository?: unknown }).repository;
+  if (typeof repository !== "object" || repository === null) return null;
+  const name: unknown = (repository as { full_name?: unknown }).full_name;
+  return typeof name === "string" && name.trim() !== "" ? name.trim() : null;
+}

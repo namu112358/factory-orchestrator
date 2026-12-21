@@ -135,3 +135,22 @@ export function repositoryEnv<E extends RegistryEnv>(
       : watched.repository,
   };
 }
+
+const SCOPED_ROUTE = /^\/r\/([^/]+\/[^/]+)(\/.*)$/u;
+
+/**
+ * 台帳のリポジトリの受け口は、パスの頭にリポジトリを持つ（`/r/<owner>/<name>/claim`）。Routine の環境の
+ * `FACTORY_WORKER_URL` をこの頭まで入れた URL にすれば、指示文・手順・フックを変えずに、どの呼び出しもリポジトリを名乗る。
+ * 頭の無いパスは、環境変数のリポジトリのもの（repository は null）
+ */
+export function scopedRoute(pathname: string): { repository: string | null; path: string } {
+  const [, repository, path] = SCOPED_ROUTE.exec(pathname) ?? [];
+  if (repository === undefined || path === undefined) return { repository: null, path: pathname };
+  return { repository, path };
+}
+
+/** 受け口のパスの頭。環境変数のリポジトリ（directorName が無い・OWN_DIRECTOR）は、今までどおり頭を付けない */
+export function routePrefix(env: { directorName?: string; GITHUB_REPOSITORY?: string }): string {
+  const scoped = env.directorName !== undefined && env.directorName !== OWN_DIRECTOR;
+  return scoped ? `/r/${env.GITHUB_REPOSITORY ?? ""}` : "";
+}

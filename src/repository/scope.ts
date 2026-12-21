@@ -1,4 +1,4 @@
-import { findWatched, namesRepository, OWN_DIRECTOR, repositoryEnv } from "./core/registry.ts";
+import { findWatched, OWN_DIRECTOR, repositoryEnv } from "./core/registry.ts";
 import { watchedRepositoriesOf } from "./registry.ts";
 
 type ScopeEnv = { DB: D1Database; GITHUB_REPOSITORY?: string; DIRECTOR_MODE?: string };
@@ -42,18 +42,21 @@ function withTaggedQueues<E extends Queues>(env: E, repository: string): E {
   return { ...env, ...queues };
 }
 
+/** env: 係が見ていないリポジトリは null・unavailable: 台帳を読めなかった（env は環境変数だけで決めたもの） */
+type ScopeLookup<E> = { env: Scoped<E> | null; unavailable: boolean };
+
 /**
- * 台帳にあるリポジトリの仕事で使う環境変数を引く。台帳に無ければ env は null（そのリポジトリの仕事はしない）。
- * unavailable: 台帳を読めなかった（行が無いのか、読めないだけかを、呼ぶ側が分ける）。
- * env には、重ねる前の Worker の環境変数を渡す
+ * そのリポジトリの仕事で使う環境変数を引く。台帳に行があれば、行を重ねたもの。行が無く、環境変数のリポジトリなら、
+ * 渡した env そのもの（重ねない）。env には、重ねる前の Worker の環境変数を渡す
  */
 export async function lookupScope<E extends ScopeEnv & Queues>(
   env: E,
   repository: string,
-): Promise<{ env: Scoped<E> | null; unavailable: boolean }> {
+): Promise<ScopeLookup<E>> {
   const { repositories, unavailable } = await watchedRepositoriesOf(env);
   const watched = findWatched(repositories, repository);
-  if (watched === undefined || watched.source !== "registry") return { env: null, unavailable };
+  if (watched === undefined) return { env: null, unavailable };
+  if (watched.source === "env") return { env, unavailable };
   return {
     env: withTaggedQueues(repositoryEnv(env, watched), watched.repository),
     unavailable,
@@ -65,17 +68,6 @@ export async function scopeFor<E extends ScopeEnv & Queues>(
   repository: string,
 ): Promise<Scoped<E> | null> {
   return (await lookupScope(env, repository)).env;
-}
-
-/**
- * 指揮（Durable Object）が、自分の名前から環境変数を作る。リポジトリの名前でない名前（OWN_DIRECTOR）は、Worker の
- * 環境変数のまま。リポジトリの名前で、台帳に無ければ null
- */
-export async function scopeOfDirector<E extends ScopeEnv & Queues>(
-  env: E,
-  name: string,
-): Promise<Scoped<E> | null> {
-  return namesRepository(name) ? await scopeFor(env, name) : env;
 }
 
 export function directorOf(env: DirectorEnv): ReturnType<Env["DIRECTOR"]["getByName"]> {

@@ -1,4 +1,5 @@
 import { isShadow, type FireResult } from "../director/contract.ts";
+import { routePrefix } from "../repository/core/registry.ts";
 import { directorOf } from "../repository/scope.ts";
 import {
   classifyFireStatus,
@@ -99,7 +100,7 @@ async function callFire(
     "content-type": "application/json",
   };
   if (env.ROUTINE_FIRE_BETA) headers["anthropic-beta"] = env.ROUTINE_FIRE_BETA;
-  const claimUrl = new URL("/claim", env.WORKER_PUBLIC_URL).href;
+  const claimUrl = new URL(`${routePrefix(env)}/claim`, env.WORKER_PUBLIC_URL).href;
   let response: Response;
   try {
     response = await d.fetch(url, {

@@ -47,9 +47,16 @@ describe("scopeFor（台帳のリポジトリの環境変数）", () => {
     expect(own.GITHUB_REPOSITORY, "もとの env は変えない").toBe("owner/one");
   });
 
-  it("行が無いリポジトリ（環境変数のリポジトリも）は null", async () => {
+  it("行が無ければ、環境変数のリポジトリは渡した env そのもの、ほかは null", async () => {
     expect(await scopeFor(own, "owner/two")).toBeNull();
-    expect(await scopeFor(own, "owner/one")).toBeNull();
+    expect(await scopeFor(own, "Owner/One")).toBe(own);
+  });
+
+  it("環境変数のリポジトリに行があれば、行を重ね、指揮の名前は main のまま", async () => {
+    await insert("owner/one", "paused");
+    const scoped = (await scopeFor(own, "owner/one")) as unknown as Record<string, unknown>;
+    expect(scoped.DIRECTOR_MODE).toBe("paused");
+    expect(scoped.directorName).toBe("main");
   });
 
   it("重ねた環境変数のキューは、送る依頼にリポジトリを載せる（もとの依頼は変えない）", async () => {
@@ -102,13 +109,13 @@ describe("directorOf（指揮を引く口）", () => {
 });
 
 type Scope = { GITHUB_REPOSITORY?: string; DIRECTOR_MODE?: string; BASE_BRANCH?: string };
-const scopeOf = (name: string): Promise<Scope> =>
+const scopeOf = (name: string, now = Date.now()): Promise<Scope> =>
   runInDurableObject(env.DIRECTOR.getByName(name), async (instance: Director) => {
     // 台帳を読み直させる（合図・アラームと同じ道）
     const { scope } = instance as unknown as {
       scope: { refresh: (now: number) => Promise<void>; env: Scope };
     };
-    await scope.refresh(Date.now());
+    await scope.refresh(now);
     return { ...scope.env };
   });
 
@@ -127,6 +134,16 @@ describe("リポジトリの名前の指揮", () => {
     const scope = await scopeOf(name);
     expect(scope.GITHUB_REPOSITORY).toBe(name);
     expect(scope.DIRECTOR_MODE).toBe("paused");
+  });
+
+  it("指揮 main は、環境変数のリポジトリの行があれば、その動かし方で動く（行を消すと環境変数に戻る）", async () => {
+    await insert(env.GITHUB_REPOSITORY.toUpperCase(), "paused");
+    const scope = await scopeOf("main");
+    expect(scope.GITHUB_REPOSITORY).toBe(env.GITHUB_REPOSITORY);
+    expect(scope.DIRECTOR_MODE).toBe("paused");
+    await env.DB.exec("DELETE FROM repositories");
+    const held = await scopeOf("main", Date.now() + 60_000);
+    expect(held.DIRECTOR_MODE).toBe(env.DIRECTOR_MODE);
   });
 
   it("リポジトリの名前の形でない名前の指揮は、Worker の環境変数のまま（台帳を読まない）", async () => {

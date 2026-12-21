@@ -12,6 +12,8 @@ import {
   parseSettings,
   repositoryEnv,
   repositoryMode,
+  routePrefix,
+  scopedRoute,
   watchedRepositories,
 } from "../../src/repository/core/registry.ts";
 
@@ -201,5 +203,40 @@ describe("指揮の名前（repositoryEnv の directorName・namesRepository・f
     const watched = watchedRepositories([row("owner/two")], {});
     assert.equal(findWatched(watched, " Owner/Two ")?.repository, "owner/two");
     assert.equal(findWatched(watched, "owner/three"), undefined);
+  });
+});
+
+describe("リポジトリの頭の付いた受け口のパス（scopedRoute・routePrefix）", () => {
+  it("頭（/r/<owner>/<name>）があれば、リポジトリと残りのパスに分ける", () => {
+    assert.deepEqual(scopedRoute("/r/owner/two/claim"), {
+      repository: "owner/two",
+      path: "/claim",
+    });
+    assert.deepEqual(scopedRoute("/r/owner/two/otlp/v1/logs"), {
+      repository: "owner/two",
+      path: "/otlp/v1/logs",
+    });
+  });
+
+  it("頭が無い・形が足りないパスは、そのまま", () => {
+    for (const path of ["/claim", "/r/owner/claim", "/r/owner/two", "/x/r/owner/two/claim"]) {
+      assert.deepEqual(scopedRoute(path), { repository: null, path });
+    }
+  });
+
+  it("頭を付けるのは、環境変数のリポジトリでない台帳のリポジトリだけ", () => {
+    assert.equal(routePrefix({ GITHUB_REPOSITORY: "owner/one" }), "");
+    assert.equal(routePrefix({ GITHUB_REPOSITORY: "owner/one", directorName: OWN_DIRECTOR }), "");
+    assert.equal(
+      routePrefix({ GITHUB_REPOSITORY: "owner/two", directorName: "owner/two" }),
+      "/r/owner/two",
+    );
+    assert.deepEqual(
+      scopedRoute(`${routePrefix({ GITHUB_REPOSITORY: "o/n", directorName: "o/n" })}/claim`),
+      {
+        repository: "o/n",
+        path: "/claim",
+      },
+    );
   });
 });

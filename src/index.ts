@@ -7,6 +7,7 @@ import { handleGithub, handleSignal } from "./ingest/ingest.ts";
 import { recordRejection, reject, rejectJson } from "./ingest/rejection.ts";
 import { recordReconcile, runReconcile } from "./reconcile/reconcile.ts";
 import { queueKind } from "./repository/core/queues.ts";
+import { scopedRoute } from "./repository/core/registry.ts";
 import { lookupScope, repositoryOfMessage } from "./repository/scope.ts";
 import { handleSlackPress, handleSlackRequest } from "./slack/slack-action.ts";
 import { handleSlackBatch, runDigest } from "./slack/slack.ts";
@@ -18,15 +19,20 @@ import { handleState } from "./telemetry/state.ts";
 
 export { Director } from "./director/director.ts";
 
-const ROUTES: Record<
-  string,
-  {
-    method: string;
-    handle: (request: Request, env: Env, ctx: ExecutionContext) => Promise<Response> | Response;
-  }
-> = {
-  "/health": { method: "GET", handle: handleHealth },
-  "/github": { method: "POST", handle: (request, env) => handleGithub(request, env) },
+type Route = {
+  method: string;
+  handle: (request: Request, env: Env, ctx: ExecutionContext) => Promise<Response> | Response;
+  /** リポジトリを決めない口（出来事の本文で決める・リポジトリに付かない） */
+  unscoped?: true;
+};
+
+const ROUTES: Record<string, Route> = {
+  "/health": { method: "GET", handle: handleHealth, unscoped: true },
+  "/github": {
+    method: "POST",
+    handle: (request, env) => handleGithub(request, env),
+    unscoped: true,
+  },
   "/signal": { method: "POST", handle: handleSignal },
   "/state": { method: "GET", handle: handleState },
   "/board": { method: "GET", handle: handleBoard },
@@ -36,33 +42,60 @@ const ROUTES: Record<
   "/slack": {
     method: "POST",
     handle: (request, env) => handleSlackRequest(request, env, { reject: rejectJson }),
+    unscoped: true,
   },
   "/otlp/v1/logs": { method: "POST", handle: handleOtlpLogs },
   "/otlp/v1/metrics": { method: "POST", handle: handleOtlpMetrics },
   "/otlp/v1/traces": { method: "POST", handle: handleOtlpTraces },
 };
 
-async function respond(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-  const { pathname } = new URL(request.url);
-  const route = Object.hasOwn(ROUTES, pathname) ? ROUTES[pathname] : undefined;
-  if (!route) return rejectJson("見つかりません", 404, "not-found");
+const notFound = () => rejectJson("見つかりません", 404, "not-found");
+
+/**
+ * その呼び出しのリポジトリの環境変数。パスの頭（`/r/<owner>/<name>`）のリポジトリが台帳に無ければ、知らないパスと同じに断る。
+ * 頭の無い呼び出しは環境変数のリポジトリのもので、台帳を読めなくても Worker の環境変数で受ける
+ */
+async function scopeOfRoute(env: Env, repository: string | null): Promise<Env | Response> {
+  const own = env.GITHUB_REPOSITORY.trim();
+  if (repository === null && own === "") return env;
+  const found = await lookupScope(env, repository ?? own);
+  if (found.env !== null) return found.env;
+  if (repository === null) return env;
+  if (!found.unavailable) return notFound();
+  return Response.json({ error: "リポジトリの台帳を読めませんでした" }, { status: 503 });
+}
+
+type Answer = { response: Response; env: Env; path: string };
+
+async function respond(request: Request, env: Env, ctx: ExecutionContext): Promise<Answer> {
+  const { repository, path } = scopedRoute(new URL(request.url).pathname);
+  const route = Object.hasOwn(ROUTES, path) ? ROUTES[path] : undefined;
+  if (!route || (repository !== null && route.unscoped)) {
+    return { response: notFound(), env, path };
+  }
   if (request.method !== route.method) {
-    return reject(
+    const response = reject(
       Response.json(
         { error: "その方法は受けません" },
         { status: 405, headers: { allow: route.method } },
       ),
       "bad-method",
     );
+    return { response, env, path };
   }
   // 受け手が投げたときは、Workers が返すのと同じ 500 として数える
   let status = 500;
   try {
-    const response = await route.handle(request, env, ctx);
+    const scoped = route.unscoped ? env : await scopeOfRoute(env, repository);
+    if (scoped instanceof Response) {
+      status = scoped.status;
+      return { response: scoped, env, path };
+    }
+    const response = await route.handle(request, scoped, ctx);
     status = response.status;
-    return response;
+    return { response, env: scoped, path };
   } finally {
-    trackRoute(pathname, route.method, status);
+    trackRoute(path, route.method, status);
   }
 }
 
@@ -96,9 +129,14 @@ export default withCoverage({
    * 断った応答（4xx）は、返した後で rejected_requests に数を残す（`src/ingest/rejection.ts`。書き込みの失敗は応答を変えない）。
    */
   async fetch(request, env, ctx): Promise<Response> {
-    const response = await respond(request, env, ctx);
-    ctx.waitUntil(recordRejection(env, request, response, Date.now()));
-    return response;
+    const answer = await respond(request, env, ctx);
+    // 断った記録の口の名前は、リポジトリの頭（`/r/<owner>/<name>`）を外したパスで決める
+    const bare = new Request(new URL(answer.path, request.url), {
+      method: request.method,
+      headers: request.headers,
+    });
+    ctx.waitUntil(recordRejection(answer.env, bare, answer.response, Date.now()));
+    return answer.response;
   },
 
   /**
