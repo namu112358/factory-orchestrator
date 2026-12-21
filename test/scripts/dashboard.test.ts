@@ -13,6 +13,9 @@ import {
   buildLead,
   buildSummary,
   buildWaits,
+  d1Names,
+  d1NamesOfList,
+  databaseIn,
   issuesNeedingTitles,
   parseArgs,
   parseSince,
@@ -341,9 +344,11 @@ describe("引数", () => {
     "",
     "o'; DROP TABLE x;--/n",
     " owner/name",
+    "-x/name",
+    "--persist-to/name",
   ]) {
     it(`--repository の形が合わない値 ${JSON.stringify(bad)} を断る`, () => {
-      assert.throws(() => parseArgs(["--repository", bad, "--out", "o"], NOW), /--repository/u);
+      assert.throws(() => parseArgs([`--repository=${bad}`, "--out", "o"], NOW), /リポジトリ/u);
     });
   }
 
@@ -358,12 +363,42 @@ describe("引数", () => {
       () => parseArgs(["--repository", "a/b", "--out", "o", "--since", "昨日"], NOW),
       /--since/u,
     );
-    for (const database of ["a b", "-x", "--persist-to"])
-      assert.throws(
-        () => parseArgs(["--repository", "a/b", "--out", "o", `--database=${database}`], NOW),
-        /--database/u,
-        database,
-      );
+  });
+});
+
+describe("D1 の名前", () => {
+  it("wrangler の設定の d1_databases から名前を読み、頭が - などの形の合わない名前は除く", () => {
+    const config = {
+      d1_databases: [
+        { binding: "DB", database_name: "routines-metrics" },
+        { binding: "B", database_name: "db_2" },
+        { binding: "C", database_name: "-x" },
+        { binding: "D", database_name: "a b" },
+        { binding: "E" },
+      ],
+    };
+    assert.deepEqual(d1Names(config), ["routines-metrics", "db_2"]);
+    for (const empty of [null, {}, { d1_databases: "x" }]) assert.deepEqual(d1Names(empty), []);
+  });
+
+  it("wrangler d1 list --json の出力からアカウントの D1 の名前を読み、形の合わない名前は除く", () => {
+    const stdout = `▲ [WARNING] 前置き\n${JSON.stringify([
+      { uuid: "u1", name: "factory-records" },
+      { uuid: "u2", name: "routines-metrics" },
+      { uuid: "u3", name: "-x" },
+      { uuid: "u4" },
+    ])}`;
+    assert.deepEqual(d1NamesOfList(stdout), ["factory-records", "routines-metrics"]);
+    assert.deepEqual(d1NamesOfList("[]"), []);
+    assert.throws(() => d1NamesOfList("ログイン"), /JSON が無い/u);
+  });
+
+  it("--database は流す先にある名前だけを受け、一覧の側の文字を返す", () => {
+    const names = ["factory-records", "routines-metrics"];
+    assert.equal(databaseIn(names, "factory-records"), "factory-records");
+    for (const wanted of ["--persist-to", "-x", "a b", "other", "Factory-records"])
+      assert.throws(() => databaseIn(names, wanted), /--database は、流す先にある D1/u, wanted);
+    assert.throws(() => databaseIn([], "routines-metrics"), /（ある D1: 無い）/u);
   });
 });
 
@@ -402,8 +437,10 @@ describe("問い合わせ", () => {
   }
 
   it("置き換えで形の合わないリポジトリと期間を断る", () => {
-    assert.throws(() => renderQuery("x", "a/b'", 0), /リポジトリ/u);
-    assert.throws(() => renderQuery("x", "a/b", -1), /期間/u);
+    for (const repository of ["a/b'", "-a/b"])
+      assert.throws(() => renderQuery("x", repository, 0), /リポジトリ/u, repository);
+    for (const since of [-1, 1.5, Number.MAX_SAFE_INTEGER + 2, Number.NaN])
+      assert.throws(() => renderQuery("x", "a/b", since), /期間/u, String(since));
     assert.throws(() => renderQuery("__OTHER__", "a/b", 0), /仮の文字/u);
   });
 });

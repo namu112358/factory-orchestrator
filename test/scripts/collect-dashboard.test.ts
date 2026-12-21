@@ -20,6 +20,8 @@ import {
   wranglerArgs,
   writeDashboard,
 } from "../../scripts/collect-dashboard.ts";
+import { d1Names, databaseIn } from "../../scripts/dashboard.ts";
+import { parseJsonc } from "../../scripts/render-wrangler-config.ts";
 import { byCodeUnit } from "../../src/flow/core/order.ts";
 
 describe("wranglerArgs", () => {
@@ -48,13 +50,11 @@ describe("wranglerArgs", () => {
     assert.deepEqual(args.slice(4), ["--local", "--json", `--command=${sql}`]);
   });
 
-  it("頭が - の D1 の名前（wrangler の引数になる）は渡さない", () => {
-    for (const database of ["--persist-to", "-x", "a b"])
-      assert.throws(
-        () => wranglerArgs({ database, mode: "remote" }, "SELECT 1"),
-        /--database/u,
-        database,
-      );
+  it("既定の D1 の名前は、リポジトリの wrangler.jsonc にある", () => {
+    const config = parseJsonc(
+      readFileSync(new URL("../../wrangler.jsonc", import.meta.url), "utf8"),
+    );
+    assert.equal(databaseIn(d1Names(config), "routines-metrics"), "routines-metrics");
   });
 });
 
