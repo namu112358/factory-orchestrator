@@ -601,11 +601,11 @@ function pullPhase(
     if (waited) return waited;
   }
   const next = fixNext(runs, failed(pull), pull.number, head);
-  if (next?.limit) {
-    const waited = raise("fix-limit", null, head);
-    if (waited) return waited;
+  // 上限の人待ちを人が同じ頭で解いた後は、直しを頼む
+  if (next) {
+    const waited = next.limit ? raise("fix-limit", null, head) : null;
+    return waited ?? { phase: "fix-wait", job: next.job };
   }
-  if (next) return { phase: "fix-wait", job: next.job };
   if (passed(pull)) {
     // 人が閉じて開き直した PR は、新しい commit が積まれるまで Mergify の列に戻らない。開き直した後に頭の commit が替わって
     // いなければ、Approve 待ちにせず人待ちにする。headSeenAt は係の時計、reopenedAt は GitHub の時刻なので、
