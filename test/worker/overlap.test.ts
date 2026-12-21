@@ -64,15 +64,10 @@ describe("触るファイルの重なりで、実装の着手を待たせる", (
     expect(await f.planOf(9702)).toMatchObject({ turn: "ai", blockedBy: null });
   });
 
-  it("待ちがあれば、開いた PR の変更ファイルを頭ごとに 1 回読み、見積もりより先に使う。変更ファイルが替わって重ならなくなれば起動する", async () => {
+  it("待ちが現れたら、開いた PR の変更ファイルを頭ごとに 1 回読み、見積もりより先に使う。重ならなければ起動する", async () => {
     const f = await Factory.create("live");
-    await scene(f, ["test/a.test.ts"]);
-    expect(fires(f, 9702)).toHaveLength(0);
-    // C が枠を使ったので、B の分の枠を足す
-    f.extraVars = { WIP_LIMIT_PER_OWNER: "3" };
     f.github.files.set(PR(9701), [{ filename: "src/a.ts", status: "modified" }]);
-    await poke(f, 9701);
-    await f.settle();
+    await scene(f, ["test/a.test.ts"]);
     expect(filesReads(f, PR(9701))).toBe(1);
     expect(fires(f, 9702), "PR は test/a.test.ts を触らないので起動する").toHaveLength(1);
     // 同じ頭では読み直さない
@@ -108,5 +103,34 @@ describe("触るファイルの重なりで、実装の着手を待たせる", (
     await label(f, 9708, GO);
     await f.settle();
     expect(fires(f, 9708)).toHaveLength(1);
+  });
+  it("動いている側の Issue が読めなくなった（not-found）ら、動いている側から外し、止めていた待ちを見直して起動する", async () => {
+    const f = await Factory.create("live");
+    await scene(f);
+    expect(fires(f, 9702)).toHaveLength(0);
+    f.extraVars = { WIP_LIMIT_PER_OWNER: "3" };
+    f.github.labels.delete(9701);
+    await poke(f, 9701);
+    await f.settle();
+    expect(fires(f, 9702)).toHaveLength(1);
+    expect(await f.planOf(9702)).toMatchObject({ turn: "ai", blockedBy: null });
+  });
+
+  it("実装の待ちが現れたら、変更ファイルをまだ読んでいない開いた PR の Issue に読ませ、次の見直しで重なりに数える", async () => {
+    const f = await Factory.create("live");
+    f.extraVars = { WIP_LIMIT_PER_OWNER: "1" };
+    // A は見積もりの無い PR（人の PR や、見積もりの前にリファインメントした Issue）
+    await implemented(f, 9721);
+    f.github.files.set(PR(9721), [{ filename: "src/a.ts", status: "modified" }]);
+    f.github.bodies.set(9722, estimate("src/a.ts"));
+    await label(f, 9722, GO);
+    await f.settle();
+    expect(filesReads(f, PR(9721)), "B が待ちに入った合図で A を見直して読む").toBe(1);
+    expect(fires(f, 9722), "枠が埋まっている").toHaveLength(0);
+    f.extraVars = { WIP_LIMIT_PER_OWNER: "2" };
+    await poke(f, 9722);
+    await f.settle();
+    expect(fires(f, 9722)).toHaveLength(0);
+    expect(await f.planOf(9722)).toMatchObject({ turn: "waiting", blockedBy: [9721] });
   });
 });

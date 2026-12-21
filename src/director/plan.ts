@@ -34,6 +34,7 @@ import type { Ledger, WaitRow } from "./core/plan.ts";
 import { PlanDecide, planLimits } from "./plan-decide.ts";
 import type { PlanHost } from "./plan-host.ts";
 import { initPlanTables, issueRow, type IssueRow, loadLedger, saveLedger } from "./plan-store.ts";
+import { dropTouch } from "./plan-touch.ts";
 import {
   approvalsOf,
   awaitingFireOf,
@@ -257,19 +258,23 @@ export class PlanEngine {
     return done;
   }
 
-  /** 答えは、GitHub を読んだ回数 */
-  async review(issue: number, cause: string, attempts = 0, urgent = true): Promise<number> {
-    const env = this.host.env() as unknown as ReadEnv;
-    const started = this.host.now();
-    // PR の変更ファイルは、重なりを確かめる待ちの Issue があるときだけ読む（頭ごとに 1 回。無ければ見積もりで数える）
-    const wantFiles =
-      this.settings().overlapGate &&
+  /** PR の変更ファイルは、重なりを確かめる実装の待ちがあるときだけ読む（頭ごとに 1 回。無ければ見積もりで数える） */
+  private wantFiles(issue: number): boolean {
+    if (!this.settings().overlapGate) return false;
+    return (
       this.sql
         .exec(
           "SELECT 1 FROM plan_issues WHERE turn = 'waiting' AND job = 'implement' AND issue != ? LIMIT 1",
           issue,
         )
-        .toArray().length > 0;
+        .toArray().length > 0
+    );
+  }
+
+  /** 答えは、GitHub を読んだ回数 */
+  async review(issue: number, cause: string, attempts = 0, urgent = true): Promise<number> {
+    const env = this.host.env() as unknown as ReadEnv;
+    const started = this.host.now();
     let read: ObservedRead;
     try {
       read = await readObserved(
@@ -281,7 +286,7 @@ export class PlanEngine {
           logins: [this.host.runOwner(issue)].flatMap((l) => (l === null ? [] : [l])),
           knownRefs: this.host.knownRefs(issue),
           isWriter: (login) => this.host.isWriter(login),
-          wantFiles,
+          wantFiles: this.wantFiles(issue),
           touchSha: this.issueRow(issue)?.touch_sha ?? null,
         },
       );
@@ -310,6 +315,9 @@ export class PlanEngine {
             attempts + 1,
             cause,
           );
+        }
+        if (read.outcome === "not-found") {
+          dropTouch(this.sql, issue, (w) => this.signal(w, "overlap", true, now));
         }
         this.host.enqueue(this.decider.reviewRecord(read, { issue, cause, now, timing }, null));
         return;

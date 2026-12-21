@@ -129,7 +129,17 @@ describe("見直した Issue の触るファイル", () => {
         estimate: null,
         implementing: false,
       }),
-      { files: null, sha: null, live: true },
+      { files: null, sha: "s2", live: true },
+    );
+    assert.deepEqual(
+      touchRecord({
+        pull,
+        read: { sha: "s2", files: null },
+        before,
+        estimate,
+        implementing: false,
+      }),
+      { files: ["est.ts"], sha: "s2", live: true },
     );
   });
 

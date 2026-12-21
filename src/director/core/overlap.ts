@@ -35,7 +35,7 @@ type TouchRecord = { files: readonly string[] | null; sha: string | null; live: 
 
 /**
  * 見直した Issue の触るファイルと、動いているか。開いた PR があれば、その頭の変更ファイル（今読んだもの。読んでいなければ、
- * 同じ頭で前に読んだもの）。無ければ見積もり。動いているのは、開いた PR があるか、実装の回が動いている（起動を含む）とき
+ * 同じ頭で前に読んだもの）。読めなかった・読んでいない頭なら見積もり。動いているのは、開いた PR があるか、実装の回が動いている（起動を含む）とき
  */
 export function touchRecord(input: {
   pull: { headSha: string } | null;
@@ -46,8 +46,9 @@ export function touchRecord(input: {
 }): TouchRecord {
   const { pull, read, before, estimate, implementing } = input;
   if (pull !== null) {
-    if (read !== null && read.sha === pull.headSha && read.files !== null) {
-      return { files: read.files, sha: pull.headSha, live: true };
+    // 読めなかった・空だったときも頭を覚える（同じ頭で読み直さない。見積もりで数える）
+    if (read !== null && read.sha === pull.headSha) {
+      return { files: read.files ?? estimate, sha: pull.headSha, live: true };
     }
     if (before.sha === pull.headSha && before.files !== null) {
       return { files: before.files, sha: before.sha, live: true };

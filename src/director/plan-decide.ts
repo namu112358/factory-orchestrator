@@ -278,10 +278,10 @@ export class PlanDecide {
     noteTouch(this.sql, (w) => this.engine.signal(w, "overlap", true, now), {
       issue,
       head,
-      pull: observed.pull?.state === "open" ? observed.pull : null,
-      touch: read.touch ?? null,
-      implementing: fire?.job === "implement" || p.phase === "implementing",
-      blockedBy: turn === "waiting" ? overlap.blockedBy() : [],
+      pull: observed.pull,
+      touch: read.touch,
+      decided: { phase: p.phase, job: p.job, fired: fire?.job, turn },
+      blockedBy: overlap.blockedBy(),
     });
     this.noteApproval(d, observed);
     this.scheduleNext(d);
