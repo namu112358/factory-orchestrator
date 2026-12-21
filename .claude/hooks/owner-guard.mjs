@@ -193,27 +193,57 @@ function isGhWrite(words) {
 }
 
 /**
- * 1 つの単純なコマンドが、外へ送るものか。
- * git push・gh pr の create/edit/merge/ready/close/reopen/comment/review・書き込みの gh api（-X が GET 以外、
- * -X 無しで -f/-F/--field/--raw-field/--input がある、graphql）・gh stack の push/submit/sync/link/merge/unstack。
- * bash -c・sh -c・eval の中も見る。
+ * 1 つの単純なコマンドが、コマンドの名前ごとの見分け（byName）に当たるか。bash -c・sh -c・eval の中も見る。
  * @param {string[]} raw
+ * @param {Map<string, (words: string[]) => boolean>} byName
  * @param {number} depth
  */
-function isOutwardCommand(raw, depth) {
+function matchesCommand(raw, byName, depth) {
   const words = unwrap(raw);
   if (words.length === 0) return false;
   const name = words[0].replace(/^.*\//, "");
-  const byName = OUTWARD_BY_NAME.get(name);
-  return byName ? byName(words) : isShellOutward(name, words, depth);
+  const match = byName.get(name);
+  return match ? match(words) : matchesInShell(name, words, byName, depth);
 }
 
-/** @type {Map<string, (words: string[]) => boolean>} */
+/**
+ * 外へ送るコマンド。git push・gh pr の create/edit/merge/ready/close/reopen/comment/review・書き込みの gh api
+ * （-X が GET 以外、-X 無しで -f/-F/--field/--raw-field/--input がある、graphql）・gh stack の push/submit/sync/link/merge/unstack。
+ * @type {Map<string, (words: string[]) => boolean>}
+ */
 const OUTWARD_BY_NAME = new Map([
   ["git", isGitPush],
   ["gh", isGhWrite],
   // gh の拡張は、本体（gh-stack）を名指しでも動く
   ["gh-stack", (words) => isGhStackWrite(words, 1)],
+]);
+
+/** commit を送る `gh stack` の動作 */
+const STACK_PUSHES = new Set(["push", "submit", "sync"]);
+
+/**
+ * @param {string[]} words
+ * @param {number} from
+ */
+function isGhStackPush(words, from) {
+  const j = firstArg(words, from, GH_VALUE_OPTIONS);
+  return j >= 0 && STACK_PUSHES.has(words[j]);
+}
+
+/**
+ * commit を送るコマンド。git push・gh stack の push/submit/sync。
+ * @type {Map<string, (words: string[]) => boolean>}
+ */
+const COMMITS_BY_NAME = new Map([
+  ["git", isGitPush],
+  [
+    "gh",
+    (words) => {
+      const i = firstArg(words, 1, GH_VALUE_OPTIONS);
+      return i >= 0 && words[i] === "stack" && isGhStackPush(words, i + 1);
+    },
+  ],
+  ["gh-stack", (words) => isGhStackPush(words, 1)],
 ]);
 
 const SHELLS = new Set(["bash", "sh", "zsh", "dash"]);
@@ -228,25 +258,44 @@ function isGitPush(words) {
  * bash -c・sh -c・eval の中で動くコマンド
  * @param {string} name
  * @param {string[]} words
+ * @param {Map<string, (words: string[]) => boolean>} byName
  * @param {number} depth
  */
-function isShellOutward(name, words, depth) {
+function matchesInShell(name, words, byName, depth) {
   if (depth >= MAX_DEPTH) return false;
   if (SHELLS.has(name)) {
     const c = words.indexOf("-c");
-    return c > 0 && c + 1 < words.length && isOutward(words[c + 1], depth + 1);
+    return c > 0 && c + 1 < words.length && runs(words[c + 1], byName, depth + 1);
   }
-  return name === "eval" && isOutward(words.slice(1).join(" "), depth + 1);
+  return name === "eval" && runs(words.slice(1).join(" "), byName, depth + 1);
 }
 
 /**
- * コマンドの文字列が、外へ送るコマンドを含むか。語が引数や文字列の中にあるだけ（echo "git push"、
+ * コマンドの文字列が、見分けに当たるコマンドを含むか。語が引数や文字列の中にあるだけ（echo "git push"、
  * git commit -m "git push する"、grep 'gh pr create'）は含まない。$(…)・`…`・bash -c "…" の中で動くものは含む。
+ * @param {string} command
+ * @param {Map<string, (words: string[]) => boolean>} byName
+ * @param {number} depth
+ */
+function runs(command, byName, depth) {
+  if (typeof command !== "string" || command.length === 0) return false;
+  return splitCommands(command).some((words) => matchesCommand(words, byName, depth));
+}
+
+/**
+ * コマンドの文字列が、外へ送るコマンドを含むか
  * @param {string} command
  */
 export function isOutward(command, depth = 0) {
-  if (typeof command !== "string" || command.length === 0) return false;
-  return splitCommands(command).some((words) => isOutwardCommand(words, depth));
+  return runs(command, OUTWARD_BY_NAME, depth);
+}
+
+/**
+ * コマンドの文字列が、commit を送るコマンドを含むか（push-check.mjs が、送る前の検査に使う）
+ * @param {string} command
+ */
+export function sendsCommits(command) {
+  return runs(command, COMMITS_BY_NAME, 0);
 }
 
 /**
@@ -319,7 +368,8 @@ export function denyOutput() {
   };
 }
 
-async function readInput() {
+/** フックの標準入力の JSON（読めなければ null） */
+export async function readInput() {
   let raw = "";
   for await (const chunk of process.stdin) raw += chunk;
   try {
@@ -338,16 +388,19 @@ async function main() {
   return 2;
 }
 
-/** node で直に動かされたか（シンボリックリンク・符号化の要る文字のあるパスでも合うよう、実体のパスの URL で比べる） */
-function isMain() {
+/**
+ * moduleUrl のモジュールが、node で直に動かされたか（シンボリックリンク・符号化の要る文字のあるパスでも合うよう、実体のパスの URL で比べる）
+ * @param {string} moduleUrl
+ */
+export function isMain(moduleUrl) {
   try {
-    return import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
+    return moduleUrl === pathToFileURL(realpathSync(process.argv[1])).href;
   } catch {
     return false;
   }
 }
 
-if (isMain()) {
+if (isMain(import.meta.url)) {
   const code = await main().catch(() => 0);
   process.exit(code);
 }
