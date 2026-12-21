@@ -3,7 +3,13 @@
  */
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { forgetReadTokens, readToken, type ReadTokenEnv } from "../../src/github/read-token.ts";
+import {
+  forgetReadTokens,
+  readToken,
+  type ReadTokenEnv,
+  appFrom,
+  mintAppToken,
+} from "../../src/github/read-token.ts";
 import { testAppPem as pem } from "./support/app-key.ts";
 
 const NOW = Date.UTC(2026, 0, 1);
@@ -82,5 +88,27 @@ describe("readToken", () => {
     const broken = await app({ GITHUB_APP_PRIVATE_KEY: "鍵ではない", GITHUB_READ_TOKEN: "pat" });
     expect(await readToken(broken, api.fetcher, NOW)).toBe("pat");
     expect(api.asked).toEqual([]);
+  });
+});
+
+describe("mintAppToken が GitHub に届かないとき", () => {
+  it.each([
+    ["届かない", new TypeError("network down")],
+    ["時間切れ", new DOMException("timed out", "AbortError")],
+  ])("%s ときは、インストールを HTTP 0 で読めなかったとする", async (_name, error) => {
+    const target = appFrom({
+      idName: "GITHUB_APP_ID",
+      keyName: "GITHUB_APP_PRIVATE_KEY",
+      appId: "12345",
+      pem: await pem(),
+      repository: "example-owner/example-app",
+      api: undefined,
+    });
+    expect(target).not.toBe(null);
+    if (target === null) return;
+    const fetcher = (() => Promise.reject(error)) as typeof fetch;
+    expect(await mintAppToken(target, fetcher, NOW)).toBe(
+      "見るリポジトリに App が入っているかを読めません（HTTP 0）",
+    );
   });
 });
