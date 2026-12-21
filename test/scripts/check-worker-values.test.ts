@@ -12,6 +12,7 @@ import {
   valuesOf,
   type WranglerConfig,
 } from "../../scripts/render-wrangler-config.ts";
+import { byCodeUnit } from "../../src/flow/core/order.ts";
 import { ENV_NAMES } from "../../src/repository/core/env-names.ts";
 
 const required = ENV_NAMES.filter((r) => r.kind === "secret" && r.need === "required").map(
@@ -161,7 +162,7 @@ describe("placeList（まとめに出す置き場の一覧）", () => {
     rows(text).find((l) => l.startsWith(`| \`${name}\` |`)) ?? "";
 
   it("表の行がすべて 1 度ずつ出る。人ごとの行は ROUTINE_FIRE_PORTS_BY_LOGIN の 1 行", () => {
-    const shown = rows(placeList([], none)).map((l) => /^\| `([^`]+)`/u.exec(l)?.[1]);
+    const shown = rows(placeList([], none)).map((l) => /^\| `([^`]+)`/u.exec(l)?.[1] ?? "");
     const expected = ENV_NAMES.map((r) =>
       r.prefix
         ? "ROUTINE_FIRE_PORTS_BY_LOGIN"
@@ -169,7 +170,7 @@ describe("placeList（まとめに出す置き場の一覧）", () => {
           ? "GIT_SHA"
           : `${r.kind === "secret" ? "WORKER_SECRET_" : "WORKER_VAR_"}${r.name}`,
     );
-    assert.deepEqual([...shown].sort(), [...expected].sort());
+    assert.deepEqual([...shown].sort(byCodeUnit), [...expected].sort(byCodeUnit));
   });
 
   it("表では任意でも配りが要る変数は「必ず（配りが要る）」と出し、どこにも無くてもたたまない", () => {

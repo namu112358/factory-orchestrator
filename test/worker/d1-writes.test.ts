@@ -8,6 +8,7 @@ import d1WritesByDay from "../../queries/d1-writes-by-day.sql?raw";
 import otelEventsByName from "../../queries/otel-events-by-name.sql?raw";
 import { ROWID_UNCOUNTED_TABLES, utcDayStart } from "../../src/d1/core/d1-writes.ts";
 import { d1Usage, readRowids } from "../../src/d1/d1-usage.ts";
+import { byCodeUnit } from "../../src/flow/core/order.ts";
 import { recordReconcile } from "../../src/reconcile/reconcile.ts";
 
 const indexesOf = async (table: string) =>
@@ -124,8 +125,8 @@ describe("1 日の書き込みの見積もり（d1Usage）", () => {
         (t) => /\bINTEGER\s+PRIMARY\s+KEY\b/iu.test(t.sql) && !/\bAUTOINCREMENT\b/iu.test(t.sql),
       )
       .map((t) => t.name)
-      .sort();
-    expect(aliased).toEqual([...ROWID_UNCOUNTED_TABLES].sort());
+      .sort(byCodeUnit);
+    expect(aliased).toEqual([...ROWID_UNCOUNTED_TABLES].sort(byCodeUnit));
   });
 
   it("上限の設定が無ければ 10 万行", async () => {

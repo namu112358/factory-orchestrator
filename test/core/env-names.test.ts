@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { byCodeUnit } from "../../src/flow/core/order.ts";
 import {
   bindingsOf,
   checkPlacement,
@@ -59,8 +60,8 @@ describe("missingEnv（足りない名前の判定）", () => {
 
   it("何も無ければ、表の名前が全部出る（名前の順）", () => {
     const missing = missingEnv(new Set());
-    assert.deepEqual(missing.required, [...requiredNames].sort());
-    assert.deepEqual(missing.optional, [...optionalNames].sort());
+    assert.deepEqual(missing.required, [...requiredNames].sort(byCodeUnit));
+    assert.deepEqual(missing.optional, [...optionalNames].sort(byCodeUnit));
   });
 
   it("空の文字列（空白だけも）は無いとみなす。文字列でない値も入れない", () => {
@@ -144,7 +145,10 @@ describe("checkPlacement（Worker の今の名前と、GitHub の環境から配
 
   it("Cloudflare にだけある表の秘密の値は、別に並べる。必ず要るものは Cloudflare にあれば足りる（移す間）", () => {
     const r = checkPlacement(secretsOf([...secretRequired, "SLACK_BOT_TOKEN"]), none);
-    assert.deepEqual(r.cloudflareOnlySecrets, [...secretRequired, "SLACK_BOT_TOKEN"].sort());
+    assert.deepEqual(
+      r.cloudflareOnlySecrets,
+      [...secretRequired, "SLACK_BOT_TOKEN"].sort(byCodeUnit),
+    );
     assert.deepEqual(r.missingRequired, []);
     assert.deepEqual(r.cloudflareOnlyVars, []);
   });
@@ -158,7 +162,10 @@ describe("checkPlacement（Worker の今の名前と、GitHub の環境から配
   });
 
   it("初めての配り（Worker が無い）は、GitHub の秘密の値だけで判定する", () => {
-    assert.deepEqual(checkPlacement([], none).missingRequired, [...secretRequired].sort());
+    assert.deepEqual(
+      checkPlacement([], none).missingRequired,
+      [...secretRequired].sort(byCodeUnit),
+    );
     assert.deepEqual(
       checkPlacement([], { vars: [], secrets: [...secretRequired] }).missingRequired,
       [],
@@ -189,7 +196,7 @@ describe("checkPlacement（Worker の今の名前と、GitHub の環境から配
 
   it("必ず要る秘密の値は、wrangler.jsonc の secrets.required と同じ 5 つ", () => {
     assert.equal(secretRequired.length, 5);
-    assert.deepEqual([...secretRequired].sort(), [...requiredNames].sort());
+    assert.deepEqual([...secretRequired].sort(byCodeUnit), [...requiredNames].sort(byCodeUnit));
   });
 });
 
@@ -228,7 +235,7 @@ describe("入・切の名前", () => {
 describe("GitHub の置き場（githubPlace）", () => {
   it("hidden の印は変数にだけ付く（秘密の値はもとから Secrets）", () => {
     const hidden = ENV_NAMES.filter((r) => r.hidden === true);
-    assert.deepEqual(hidden.map((r) => r.name).sort(), [
+    assert.deepEqual(hidden.map((r) => r.name).sort(byCodeUnit), [
       "ROUTINE_FIRE_URL",
       "SLACK_DIGEST_CHANNEL",
       "SLACK_USERS",
@@ -261,10 +268,10 @@ describe("表とほかの所の突き合わせ", () => {
     const text = readFileSync(join(root, "wrangler.jsonc"), "utf8");
     const block = /"secrets"\s*:\s*\{\s*"required"\s*:\s*\[([^\]]*)\]/u.exec(text);
     assert.ok(block, "wrangler.jsonc に secrets.required がある");
-    const wrangler = [...block[1].matchAll(/"([A-Z0-9_]+)"/gu)].map((m) => m[1]).sort();
+    const wrangler = [...block[1].matchAll(/"([A-Z0-9_]+)"/gu)].map((m) => m[1]).sort(byCodeUnit);
     const table = ENV_NAMES.filter((r) => r.kind === "secret" && r.need === "required")
       .map((r) => r.name)
-      .sort();
+      .sort(byCodeUnit);
     assert.deepEqual(table, wrangler);
     assert.equal(wrangler.length, 5);
   });
@@ -294,7 +301,7 @@ describe("表とほかの所の突き合わせ", () => {
     const ignored = new Set(["ROUTINE_FIRE_PORTS"]);
     const unknown = [...used]
       .filter((n) => !bindings.has(n) && !ignored.has(n) && !isKnownEnvName(n))
-      .sort();
+      .sort(byCodeUnit);
     assert.deepEqual(unknown, [], "表に無い名前");
   });
 });

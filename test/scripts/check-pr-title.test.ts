@@ -17,6 +17,7 @@ import {
   readReleaseConfig,
   releaseScopes,
 } from "../../scripts/release-config.ts";
+import { byCodeUnit } from "../../src/flow/core/order.ts";
 import { TITLE_CHECK_NAME } from "../../src/flow/core/rules.ts";
 
 const config: unknown = JSON.parse(
@@ -42,12 +43,20 @@ describe("changelogSections", () => {
 
   it("利用者に関わらない種類は、変更履歴に出さない", () => {
     const hidden = sections.filter((s) => s.hidden).map((s) => s.type);
-    assert.deepEqual(hidden.sort(), ["build", "chore", "ci", "docs", "refactor", "style", "test"]);
+    assert.deepEqual(hidden.sort(byCodeUnit), [
+      "build",
+      "chore",
+      "ci",
+      "docs",
+      "refactor",
+      "style",
+      "test",
+    ]);
     assert.deepEqual(
       sections
         .filter((s) => !s.hidden)
         .map((s) => s.type)
-        .sort(),
+        .sort(byCodeUnit),
       ["feat", "fix", "perf", "revert"],
     );
   });

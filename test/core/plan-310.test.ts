@@ -16,6 +16,7 @@ import {
   type RunRow,
 } from "../../src/director/core/plan.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
+import { byCodeUnit } from "../../src/flow/core/order.ts";
 import type { Observed, ObservedPull } from "../../src/github/core/observe.ts";
 import { REASON_TEXT } from "../../src/slack/core/slack.ts";
 
@@ -129,7 +130,10 @@ describe("係の PR がマージされ、Issue が開いたまま（Issue #310�
     );
     const [w] = labelWrites(p);
     assert.deepEqual(w.add, [LABELS.help]);
-    assert.deepEqual(w.remove.toSorted(), [LABELS.working, LABELS.implement].toSorted());
+    assert.deepEqual(
+      w.remove.toSorted(byCodeUnit),
+      [LABELS.working, LABELS.implement].toSorted(byCodeUnit),
+    );
   });
 
   it("ほかの理由と区別できる: マージされずに閉じた係の PR は pr-closed、Slack の文も別", () => {

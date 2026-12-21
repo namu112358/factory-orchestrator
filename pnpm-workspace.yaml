@@ -6,3 +6,14 @@ allowBuilds:
 permissions:
   fallow:
     skills: false
+# eslint-plugin-regexp は Oxlint の jsPlugins で動かす。プラグインとその依存の eslint-utils は eslint 本体を実行時に読まない
+# （型だけ）ので、peer を任意にして eslint を入れない
+packageExtensions:
+  eslint-plugin-regexp:
+    peerDependenciesMeta:
+      eslint:
+        optional: true
+  "@eslint-community/eslint-utils":
+    peerDependenciesMeta:
+      eslint:
+        optional: true

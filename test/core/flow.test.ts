@@ -7,6 +7,7 @@ import { selfUnlocks, waitKindOf } from "../../src/director/core/plan.ts";
 import { outcomeFits } from "../../src/dispatch/core/run.ts";
 import { type CodeLists, FLOW, flowErrors, WAIT_DEF } from "../../src/flow/core/flow.ts";
 import { LABEL_SPECS, LABELS } from "../../src/flow/core/labels.ts";
+import { byCodeUnit } from "../../src/flow/core/order.ts";
 import {
   DIRECTOR_ENDS,
   DONE_OUTCOMES,
@@ -130,7 +131,7 @@ describe("flow.json", () => {
   });
 
   it("係が解かない理由は answer・answer-loop・human・pr-merged で、人がラベルを外して解けないのは missing だけ", () => {
-    assert.deepEqual(WAIT_REASONS.filter((r) => !selfUnlocks(r)).toSorted(), [
+    assert.deepEqual(WAIT_REASONS.filter((r) => !selfUnlocks(r)).toSorted(byCodeUnit), [
       "answer",
       "answer-loop",
       "human",
@@ -154,7 +155,10 @@ describe("flow.json から作る値", () => {
   });
 
   it("Slack の理由の文と、すること", () => {
-    assert.deepEqual(Object.keys(REASON_TEXT).toSorted(), [...HUMAN_REASONS].toSorted());
+    assert.deepEqual(
+      Object.keys(REASON_TEXT).toSorted(byCodeUnit),
+      [...HUMAN_REASONS].toSorted(byCodeUnit),
+    );
     assert.equal(REASON_TEXT.answer, "問いへの答え待ち");
     assert.equal(
       ACTION_TEXT.reopened,

@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
+import { byCodeUnit } from "../../src/flow/core/order.ts";
+
 const { scripts } = JSON.parse(
   readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
 ) as { scripts: Record<string, string> };
@@ -20,15 +22,18 @@ const runsOf = (command: string): string[] =>
 describe("CI のテスト（pnpm run test:coverage）は、pnpm test と同じテストを流す", () => {
   it("pnpm test が流すのは、test:coverage が受け持つものだけ", () => {
     assert.deepEqual(
-      runsOf(scripts.test).toSorted(),
-      [...NODE_TESTS, "test:rules", "test:worker"].toSorted(),
+      runsOf(scripts.test).toSorted(byCodeUnit),
+      [...NODE_TESTS, "test:rules", "test:worker"].toSorted(byCodeUnit),
     );
   });
 
   it("node:test の場所が同じ", () => {
     const fromTest = NODE_TESTS.flatMap((name) => globsOf(scripts[name]));
     assert.ok(fromTest.length >= NODE_TESTS.length);
-    assert.deepEqual(globsOf(scripts["test:coverage"]).toSorted(), fromTest.toSorted());
+    assert.deepEqual(
+      globsOf(scripts["test:coverage"]).toSorted(byCodeUnit),
+      fromTest.toSorted(byCodeUnit),
+    );
   });
 
   it("Vitest と ast-grep の規則のテストも流す", () => {
