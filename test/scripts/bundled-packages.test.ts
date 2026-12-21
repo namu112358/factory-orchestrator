@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { packagesOfSources } from "../../scripts/bundled-packages.ts";
+import { packagesOfMap, packagesOfSources } from "../../scripts/bundled-packages.ts";
 
 describe("packagesOfSources", () => {
   it("node_modules の下の道からパッケージの名前を拾い、重ねずに並べる。src の道は数えない", () => {
@@ -27,5 +27,15 @@ describe("packagesOfSources", () => {
 
   it("npm パッケージが無ければ空", () => {
     assert.deepEqual(packagesOfSources(["../../src/index.ts"]), []);
+  });
+});
+
+describe("packagesOfMap", () => {
+  it("map の sources の字だけを読む。sources が無ければ空", () => {
+    assert.deepEqual(
+      packagesOfMap(JSON.stringify({ sources: ["../node_modules/valibot/dist/index.js", 1] })),
+      ["valibot"],
+    );
+    assert.deepEqual(packagesOfMap("{}"), []);
   });
 });

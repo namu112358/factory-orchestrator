@@ -341,7 +341,7 @@ jobs:
         continue-on-error: true
         run: |
           pnpm exec wrangler deploy --dry-run -c "$CONFIG" --outdir "$RUNNER_TEMP/bundle-probe" > /dev/null 2>&1
-          list="$(node --experimental-strip-types --no-warnings scripts/bundled-packages.ts "$RUNNER_TEMP/bundle-probe/index.js.map")"
+          list="$(node --experimental-strip-types --no-warnings scripts/bundled-packages.ts < "$RUNNER_TEMP/bundle-probe/index.js.map")"
           echo "list=$list" >> "$GITHUB_OUTPUT"
           echo "束ねに入る npm パッケージ: ${list:-（無い）}"
 
