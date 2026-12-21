@@ -55,7 +55,7 @@ node --experimental-strip-types scripts/provision-repository.ts \
 - 作るもの:
   - キュー: `<頭>-github-sync`・`<頭>-fire`・`<頭>-slack`（名前の終わりは `src/repository/core/queues.ts` から取る）。
   - ラベル: `src/flow/core/labels.ts` の `LABEL_SPECS`（色と説明は `src/flow/core/flow.json` の `labels`）。
-  - Webhook: 送り先 `<Worker の URL>/github`・Content type `json`・出来事は Issues・Pull requests・Pull request reviews・Issue comments・Check runs・Check suites（[setup.md](setup.md) の「GitHub の Webhook を置く」と同じ）。今ある Webhook は送り先の URL で見分けます。
+  - Webhook: 送り先 `<Worker の URL>/github`・Content type `json`・出来事は Issues・Pull requests・Pull request reviews・Issue comments・Check runs・Check suites・Sub issues（[setup.md](setup.md) の「GitHub の Webhook を置く」と同じ）。今ある Webhook は送り先の URL で見分けます。
 - 何度流しても同じ結果になります。あるものは作り直しません。ラベルの色・説明がずれていれば、dry-run で出し、`--apply` で直します（`PATCH`）。
 - Webhook がずれている（出来事・Content type・止まっている）ときは、出すだけで直しません。GitHub の画面で人が直します。今ある Webhook・ラベルは消しません。
 - `--apply` で Webhook を作る必要があるのに `GITHUB_WEBHOOK_SECRET` が無ければ、Webhook だけ作らずに理由を出します（キューとラベルは作ります）。

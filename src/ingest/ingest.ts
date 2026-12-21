@@ -13,7 +13,7 @@ import {
   taskLabels,
   toTurnEvent,
 } from "../github/core/github.ts";
-import { parentIssueRequestOf } from "../github/core/parent-issue.ts";
+import { parentIssueRequestOf, parentReopenRequestOf } from "../github/core/parent-issue.ts";
 import {
   checkResultStatement,
   eventDiffSize,
@@ -265,8 +265,9 @@ export async function handleGithub(
 }
 
 /**
- * 子の Issue が閉じたら、親を閉じてよいかの確かめを写しのキューに積む（受け手は src/dispatch/parent-issue.ts）。
- * 積めなくても受け口は落とさない（番の出来事の扱いを止めない。親は人が閉じられる）
+ * 子の Issue が閉じたら親を閉じてよいかの確かめを、閉じた親に開いた子ができたら親を開け直してよいかの確かめを、写しのキューに
+ * 積む（受け手は src/dispatch/parent-issue.ts）。積めなくても受け口は落とさない（番の出来事の扱いを止めない。親は人が閉じ・
+ * 開けられる。開け直しは毎時の突き合わせも拾う）
  */
 async function askParent(
   env: Env,
@@ -274,12 +275,12 @@ async function askParent(
   payload: unknown,
   delivery: string,
 ): Promise<void> {
-  const request = parentIssueRequestOf(event, payload);
+  const request = parentIssueRequestOf(event, payload) ?? parentReopenRequestOf(event, payload);
   if (request === null) return;
   try {
     await env.GITHUB_SYNC_QUEUE.sendBatch([{ body: request }]);
   } catch (error) {
-    console.error("親の Issue の確かめを積めませんでした", delivery, request.child, error);
+    console.error("親の Issue の確かめを積めませんでした", delivery, request, error);
   }
 }
 

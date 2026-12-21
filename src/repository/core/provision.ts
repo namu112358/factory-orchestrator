@@ -15,6 +15,7 @@ export const WEBHOOK_EVENTS: readonly string[] = [
   "issue_comment",
   "check_run",
   "check_suite",
+  "sub_issues",
 ];
 
 export type WebhookSpec = { url: string; contentType: "json"; events: readonly string[] };
