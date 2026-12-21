@@ -3,7 +3,7 @@
  *
  *   node --experimental-strip-types scripts/instrument-coverage.ts
  *
- * 配りのジョブ（.github/workflows/deploy-worker.yml）の作業の木でだけ流す。書き換えた src は commit せず、ジョブと一緒に捨てる。
+ * 配りのジョブ（.github/workflows/deploy-worker.yml）の作業の木でだけ流す。書き換えた src は commit せず、配った後に戻す。
  * GitHub Actions の外では、手元の src を書き換えないよう止まる。
  * wrangler の束ね（esbuild）は Vite・Rollup の plugin を取れないので、beacon の plugin の変換を束ねる前の src に当てる。
  * 計数に入る道はリポジトリの根からの道（src/...）で、`fallow coverage upload-inventory` の一覧の道と同じになる。

@@ -357,6 +357,7 @@ describe("deploy-worker.yml（実行時カバレッジ）", () => {
   };
   const INVENTORY = "関数の一覧を Fallow Cloud に送る";
   const INSTRUMENT = "src に実行時カバレッジの計数を付ける";
+  const RESTORE = "src の計数を外す";
   const SOURCE_MAPS = "source map を Fallow Cloud に送る";
   const REGISTER = "配りを Fallow Cloud に知らせる";
   const ACTIVATION = "実行時カバレッジが届いたかを確かめる";
@@ -367,7 +368,7 @@ describe("deploy-worker.yml（実行時カバレッジ）", () => {
   });
 
   it("Fallow Cloud の段は、2 つの鍵がそろったときだけ動く", () => {
-    for (const name of [INVENTORY, INSTRUMENT, SOURCE_MAPS, REGISTER, ACTIVATION])
+    for (const name of [INVENTORY, INSTRUMENT, RESTORE, SOURCE_MAPS, REGISTER, ACTIVATION])
       assert.equal(ifOf(named(name)), "steps.coverage.outputs.on == 'true'", name);
   });
 
@@ -386,16 +387,22 @@ describe("deploy-worker.yml（実行時カバレッジ）", () => {
     assert.ok(!worker.includes("--short"));
   });
 
-  it("一覧は計数を付ける前に送り、計数はマイグレーションと配りの前に付ける。登録と確かめは /health の後", () => {
-    assert.ok(at(DECIDE) < at(INVENTORY));
-    assert.ok(at(INVENTORY) < at(INSTRUMENT));
+  it("計数はマイグレーションと配りの前に付けて、配った後に外す。一覧（配りも登録される）・登録・確かめは /health の後", () => {
+    assert.ok(at(DECIDE) < at(INSTRUMENT));
     assert.ok(at(INSTRUMENT) < at("マイグレーションを当てる（estimate で見積もったものだけ）"));
-    assert.ok(at("配る") < at(SOURCE_MAPS));
+    assert.ok(at("配る") < at(RESTORE));
+    assert.match(named(RESTORE), /run: git checkout -- src\n/u);
+    assert.ok(at(RESTORE) < at(SOURCE_MAPS));
     assert.ok(at(SOURCE_MAPS) < at("/health の version を確かめる"));
-    assert.ok(at("/health の version を確かめる") < at(REGISTER));
+    assert.ok(at("/health の version を確かめる") < at(INVENTORY));
+    assert.ok(at(INVENTORY) < at(REGISTER));
     assert.ok(at(REGISTER) < at(ACTIVATION));
     assert.match(named("配る"), /--outdir dist/u);
     assert.match(named(SOURCE_MAPS), /--dir dist/u);
+  });
+
+  it("一覧は計数を付けた src だけ（スクリプト・テストの関数を「呼ばれない」に並べない）", () => {
+    assert.match(named(INVENTORY), /--include-paths 'src\/\*\*'\n/u);
   });
 
   it("Fallow Cloud が落ちていても配りは止めない。計数を付けられないときだけ止める", () => {
@@ -408,7 +415,7 @@ describe("deploy-worker.yml（実行時カバレッジ）", () => {
     const users = deploy.filter((s) => s.includes("secrets.FALLOW_API_KEY }}"));
     assert.deepEqual(
       users.map((s) => /- name: (.*)/u.exec(s)?.[1]),
-      [INVENTORY, SOURCE_MAPS, REGISTER, ACTIVATION],
+      [SOURCE_MAPS, INVENTORY, REGISTER, ACTIVATION],
     );
   });
 

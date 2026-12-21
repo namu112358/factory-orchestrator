@@ -328,17 +328,8 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: 関数の一覧を Fallow Cloud に送る
-        # 計数を付ける前の src から作る（作業の木が変わっていると止まるため）。Fallow Cloud が落ちていても配りは止めない
-        if: steps.coverage.outputs.on == 'true'
-        continue-on-error: true
-        env:
-          FALLOW_API_KEY: ${{ secrets.FALLOW_API_KEY }}
-          SHA: ${{ steps.commit.outputs.sha }}
-        run: pnpm exec fallow coverage upload-inventory --project-id "$FALLOW_PROJECT_ID" --git-sha "$SHA"
-
       - name: src に実行時カバレッジの計数を付ける
-        # 束ねる前の src を書き換える（commit しない）。計数を付けられないファイルがあれば、配らずに止まる
+        # 束ねる前の src を書き換える（commit せず、配った後に戻す）。計数を付けられないファイルがあれば、マイグレーションの前に止まる
         if: steps.coverage.outputs.on == 'true'
         run: node --experimental-strip-types --no-warnings scripts/instrument-coverage.ts
 
@@ -368,6 +359,11 @@ jobs:
       - name: 秘密の値のファイルを消す
         if: always()
         run: rm -f "$RUNNER_TEMP/worker-secrets.json"
+
+      - name: src の計数を外す
+        # 関数の一覧は、計数を付ける前の src から作る（作業の木が変わっていると、一覧を送る道具が止まる）
+        if: steps.coverage.outputs.on == 'true'
+        run: git checkout -- src
 
       - name: source map を Fallow Cloud に送る
         if: steps.coverage.outputs.on == 'true'
@@ -409,6 +405,16 @@ jobs:
             echo "**\`/health\` の version が、配った commit \`$SHA\` と合わない。** docs/runbooks/deploy.md の「止まったとき」を見る。"
           } >> "$GITHUB_STEP_SUMMARY"
           exit 1
+
+      - name: 関数の一覧を Fallow Cloud に送る
+        # 一覧を送ると配りも登録されるので、配って /health を確かめた後に送る。計数を付けた src は Worker に入らないので、src だけにする
+        # （ほかを入れると、動かないスクリプトやテストの関数が「呼ばれない」に並ぶ）。Fallow Cloud が落ちていても配りは止めない
+        if: steps.coverage.outputs.on == 'true'
+        continue-on-error: true
+        env:
+          FALLOW_API_KEY: ${{ secrets.FALLOW_API_KEY }}
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: pnpm exec fallow coverage upload-inventory --project-id "$FALLOW_PROJECT_ID" --git-sha "$SHA" --include-paths 'src/**'
 
       - name: 配りを Fallow Cloud に知らせる
         if: steps.coverage.outputs.on == 'true'

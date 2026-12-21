@@ -6,15 +6,15 @@
 
 配り（`.github/workflows/deploy-worker.yml` の `deploy`）が、1 つの commit の 40 桁の SHA で、次の 5 つを揃えます。
 
-| 段           | すること                                                                                                                                             |
-| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 関数の一覧   | 計数を付ける前の src から作り、`fallow coverage upload-inventory` で送る（呼ばれなかった関数を「未計測」と分けるため）                               |
-| 計数を付ける | `scripts/instrument-coverage.ts` が、束ねる前の src の `.ts` に Istanbul の計数を付ける（commit しない）                                             |
-| beacon       | 配った Worker の中で `src/telemetry/coverage.ts` が計数の差分を `POST /v1/ingest` に送る。commit は `GIT_SHA`（配りが `--var` で入れる 40 桁の SHA） |
-| source map   | `wrangler deploy --outdir dist` が書いた map を `fallow coverage upload-source-maps` で送る                                                          |
-| 配りの登録   | `/health` を確かめた後に `POST /v1/deployments` で知らせる                                                                                           |
+| 段           | すること                                                                                                                                                                                                |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 計数を付ける | `scripts/instrument-coverage.ts` が、束ねる前の src の `.ts` に Istanbul の計数を付ける（commit せず、配った後に戻す）                                                                                  |
+| beacon       | 配った Worker の中で `src/telemetry/coverage.ts` が計数の差分を `POST /v1/ingest` に送る。commit は `GIT_SHA`（配りが `--var` で入れる 40 桁の SHA）                                                    |
+| source map   | `wrangler deploy --outdir dist` が書いた map を `fallow coverage upload-source-maps` で送る                                                                                                             |
+| 関数の一覧   | `/health` を確かめた後に、計数を付ける前の src から作り、`fallow coverage upload-inventory --include-paths 'src/**'` で送る（呼ばれなかった関数を「未計測」と分けるため。一覧を送ると配りも登録される） |
+| 配りの登録   | 一覧の後に `POST /v1/deployments` でも知らせる                                                                                                                                                          |
 
-最後に、確かめの口（`GET /v1/repos/<プロジェクト>/activation?sha=<SHA>`）で `complete` を読み、まとめに出します。Fallow Cloud が落ちていても配りは止めません（一覧・source map・登録の段は失敗しても続ける）。計数を付けられないファイルがあるときだけ、マイグレーションを当てる前に止まります。
+最後に、確かめの口（`GET /v1/repos/<プロジェクト>/activation?sha=<SHA>`）で `complete` を読み、まとめに出します。Fallow Cloud が落ちていても配りは止めません（source map・一覧・登録の段は失敗しても続ける）。計数を付けられないファイルがあるときだけ、マイグレーションを当てる前に止まります。配りが途中で止まったときは、一覧も登録も送りません。
 
 ## 決めたこと
 
