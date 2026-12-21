@@ -53,6 +53,7 @@ export type Options = {
 };
 
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
+const QUEUE_NAME_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u;
 const ACCOUNT_ID_RE = /^[0-9a-f]{32}$/u;
 /** wrangler.jsonc にある作り物の account_id。これに向けて流さない */
 const PLACEHOLDER_ACCOUNT_ID = "0".repeat(32);
@@ -108,6 +109,19 @@ export const parseArgs = (
 };
 
 // ---- 外の呼び出し（差し替えられる） ----
+
+// コマンドの引数に入れる名前は、入れる直前に形を確かめる（`-` で始まる値などで、別の指定を紛れ込ませない。Sonar S8705）
+
+/** gh api の道の頭（`repos/<owner>/<name>`） */
+const repoPath = (repo: string): string => {
+  if (!REPO_RE.test(repo)) throw new Error(`リポジトリは owner/name の形にする: ${repo}`);
+  return `repos/${repo}`;
+};
+
+const queueName = (name: string): string => {
+  if (!QUEUE_NAME_RE.test(name)) throw new Error(`キューの名前の形が違う: ${name}`);
+  return name;
+};
 
 /** テストで差し替えて数える */
 export type Ops = {
@@ -182,7 +196,7 @@ export const webhookRequest = (
   spec: WebhookSpec,
   secret: string,
 ): { args: string[]; input: string } => ({
-  args: ["api", "-X", "POST", `repos/${repo}/hooks`, "--input", "-"],
+  args: ["api", "-X", "POST", `${repoPath(repo)}/hooks`, "--input", "-"],
   input: JSON.stringify({
     name: "web",
     active: true,
@@ -236,13 +250,13 @@ export const commandOps = (accountId: string, run: Runner = spawnRunner): Ops =>
       }),
     createQueue: (name) =>
       promiseOf(() => {
-        wrangler(["queues", "create", name]);
+        wrangler(["queues", "create", queueName(name)]);
       }),
     listLabels: (repo) =>
       promiseOf(() => {
         const out = call("gh", [
           "api",
-          `repos/${repo}/labels?per_page=100`,
+          `${repoPath(repo)}/labels?per_page=100`,
           "--paginate",
           "--jq",
           ".[] | {name, color, description}",
@@ -255,7 +269,7 @@ export const commandOps = (accountId: string, run: Runner = spawnRunner): Ops =>
           "api",
           "-X",
           "POST",
-          `repos/${repo}/labels`,
+          `${repoPath(repo)}/labels`,
           "-f",
           `name=${spec.name}`,
           "-f",
@@ -270,7 +284,7 @@ export const commandOps = (accountId: string, run: Runner = spawnRunner): Ops =>
           "api",
           "-X",
           "PATCH",
-          `repos/${repo}/labels/${encodeURIComponent(spec.name)}`,
+          `${repoPath(repo)}/labels/${encodeURIComponent(spec.name)}`,
           "-f",
           `color=${spec.color}`,
           "-f",
@@ -281,7 +295,7 @@ export const commandOps = (accountId: string, run: Runner = spawnRunner): Ops =>
       promiseOf(() => {
         const out = call("gh", [
           "api",
-          `repos/${repo}/hooks?per_page=100`,
+          `${repoPath(repo)}/hooks?per_page=100`,
           "--paginate",
           "--jq",
           ".[] | {id, active, events, url: .config.url, contentType: .config.content_type}",
