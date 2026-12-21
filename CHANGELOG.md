@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.13.0](https://github.com/namu112358/factory-orchestrator/compare/v0.12.0...v0.13.0) (2026-12-21)
+
+
+### 足したこと
+
+* **dispatch:** 係の書き込みを GitHub App のインストールのトークンにする ([#761](https://github.com/namu112358/factory-orchestrator/issues/761)) ([faf2a8e](https://github.com/namu112358/factory-orchestrator/commit/faf2a8e680f6488d16ba752b3473260c3a44e755))
+* **telemetry:** Fallow Cloud に、Worker の誤りとルートの数を送る ([#750](https://github.com/namu112358/factory-orchestrator/issues/750)) ([2ec093f](https://github.com/namu112358/factory-orchestrator/commit/2ec093f6ee377db70823f046f2272c2860728e33))
+* **telemetry:** Fallow Cloud に、束ねた Worker に入った npm パッケージを送る ([#757](https://github.com/namu112358/factory-orchestrator/issues/757)) ([83ee8c0](https://github.com/namu112358/factory-orchestrator/commit/83ee8c01af86acbea49f0aa9fb65b2d644bae926))
+* **telemetry:** Fallow Cloud に、関数ごとの時間を送る ([#759](https://github.com/namu112358/factory-orchestrator/issues/759)) ([1dc2599](https://github.com/namu112358/factory-orchestrator/commit/1dc259919a76452374e9413c003cdec7f4de36c8))
+
+
+### 直したこと
+
+* **d1:** 書く行数の見積もりの道具が、今のディレクトリの外を読まない（Sonar S8707） ([#732](https://github.com/namu112358/factory-orchestrator/issues/732)) ([8a097bf](https://github.com/namu112358/factory-orchestrator/commit/8a097bf9a8177ac000f3dca64d61689fc26a4af7))
+* **deploy:** 書く先のパスを、確かめてからシンボリックリンクかを見る（Sonar S8707） ([#731](https://github.com/namu112358/factory-orchestrator/issues/731)) ([a085c5f](https://github.com/namu112358/factory-orchestrator/commit/a085c5f47a03db0d6acb5a668bca3cc640295e45))
+* **github:** 書き直された main の CI の Issue を見つけ、重ねて作らない ([#730](https://github.com/namu112358/factory-orchestrator/issues/730)) ([facda62](https://github.com/namu112358/factory-orchestrator/commit/facda62ba042ee2149bd3db92378bc737061be24))
+* **telemetry:** ダッシュボードの道具が wrangler に渡す値を、引数と読まれない形にする（Sonar S8705） ([#736](https://github.com/namu112358/factory-orchestrator/issues/736)) ([7e087b1](https://github.com/namu112358/factory-orchestrator/commit/7e087b1918cd95f513c1c3dcd0adf5d2560c66ac))
+* **telemetry:** ダッシュボードの道具が、今のディレクトリの外に書かない（Sonar S8707） ([#735](https://github.com/namu112358/factory-orchestrator/issues/735)) ([9446307](https://github.com/namu112358/factory-orchestrator/commit/94463078eee96eb52f62015544b5115dd75bd6c9))
+
 ## [0.12.0](https://github.com/namu112358/factory-orchestrator/compare/v0.11.0...v0.12.0) (2026-12-21)
 
 
