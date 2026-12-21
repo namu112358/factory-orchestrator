@@ -146,6 +146,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
       "catchUp",
       "axiom",
       "d1Writes",
+      "repositories",
       "missingEnv",
       "unavailable",
     ]);
@@ -172,6 +173,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
       "catchUp",
       "axiom",
       "d1Writes",
+      "repositories",
       "missingEnv",
       "unavailable",
     ]);
@@ -194,6 +196,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
       "catchUp",
       "axiom",
       "d1Writes",
+      "repositories",
       "missingEnv",
       "unavailable",
     ]);

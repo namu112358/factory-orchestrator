@@ -229,6 +229,7 @@ describe("GET /state", () => {
       "catchUp",
       "axiom",
       "d1Writes",
+      "repositories",
       "missingEnv",
       "unavailable",
     ]);

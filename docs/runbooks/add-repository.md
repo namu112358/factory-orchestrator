@@ -27,6 +27,19 @@ D1 は作りません（同じアカウントの Worker は 1 つを共有する
 10. **Slack・Axiom（人。使うときだけ）**: [slack.md](slack.md)・[axiom.md](axiom.md) に従います。
 11. **確かめる**: App で書くときは、Issue を 1 つ流して、ラベルとコメントが `<App の slug>[bot]` の名前で書かれるのを見ます。影で入れたときは [shadow.md](shadow.md) の「配って確かめる」「突き合わせ方」、書き込みありに替えるときは「書き込みありに替える」に従います。
 
+## 台帳に足す（人。Issue #800）
+
+同じアカウントのリポジトリを 1 つの Worker で受ける形（Epic #746 の波 2）の準備です。受け口が台帳を読むようになるまでは、行を足しても `GET /state` の `repositories` に出るだけで、そのリポジトリの出来事は受けません。それまでは、上の「流れ」でリポジトリごとに配ります。
+
+行は、人が D1 に足します（値は作り物）。`mode` は `shadow`・`live`・`paused` のどれかで、書き損じは影として読みます。`settings` に置ける名前と読み方は [repositories.md](../design/repositories.md) の「リポジトリの台帳」です。
+
+```bash
+npx wrangler d1 execute routines-metrics --remote --command \
+  "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES ('example-owner/example-repo', 'shadow', '{\"BASE_BRANCH\":\"develop\"}', unixepoch() * 1000) ON CONFLICT (repository) DO UPDATE SET mode = excluded.mode, settings = excluded.settings, updated_at = excluded.updated_at"
+```
+
+足した後、`GET /state` の `repositories` で、その行の `mode` と、読まれた設定の名前（`settings`）・読まれなかった名前（`ignored`）・JSON の壊れ（`malformed`）を確かめます。
+
 ## スクリプトで作る（`scripts/provision-repository.ts`）
 
 流す人の `gh` のログインと、`npx wrangler` のログイン（キューを作れる Cloudflare のアカウント）を使います。新しいトークンは作りません。

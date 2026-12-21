@@ -37,6 +37,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `src/github/observe.ts`                                                               | 1 つの Issue の今の姿を GitHub から読む                                                                                             |
 | `src/telemetry/coverage.ts`・`scripts/instrument-coverage.ts`                         | 実行時カバレッジ（配る前に src に計数を付け、beacon が Fallow Cloud に送る。`docs/runbooks/fallow.md`）                             |
 | `src/repository/naming.ts`・`src/dispatch/ports.ts`・`src/repository/repository.ts`   | 環境変数の設定を読む（`docs/design/naming.md`・`docs/design/routines.md`・`docs/design/repositories.md`）                           |
+| `src/repository/registry.ts`・`migrations/0033_repositories.sql`                      | 係が見るリポジトリの台帳（D1。行の無いリポジトリは環境変数で動く。`docs/design/repositories.md`）                                   |
 | `src/<モジュール>/`                                                                   | モジュールの殻（`flow`・`repository`・`github`・`d1` は共有の部品、ほかは機能。向きは Epic #379 の構成 C）                          |
 | `src/<モジュール>/core/`                                                              | 判定の関数                                                                                                                          |
 | `src/flow/core/flow.json`                                                             | 流れの定義（ラベル・仕事・終わり方・人待ちの理由・Slack の理由）。コードとの一致は `test/core/flow.test.ts` が確かめる              |

@@ -1,0 +1,104 @@
+/**
+ * 係が見るリポジトリの台帳（D1 の `repositories`）の読み方。
+ * 台帳に行のあるリポジトリは、行の動かし方と設定で動く。行の無いリポジトリは、Worker の環境変数（`GITHUB_REPOSITORY`）の
+ * 1 つだけで、設定も環境変数のまま（台帳が空なら、リポジトリごとに配る今までの形と同じ）。
+ */
+
+import { byCodeUnit } from "../../flow/core/order.ts";
+import { ENV_NAMES } from "./env-names.ts";
+
+export type RegistryRow = { repository: string; mode: string; settings: string };
+
+type RepositoryMode = "live" | "shadow" | "paused";
+
+export type WatchedRepository = {
+  repository: string;
+  mode: RepositoryMode;
+  /** 台帳の行で決まったか、Worker の環境変数で決まったか */
+  source: "registry" | "env";
+  /** 環境変数に重ねる設定（名前 → 値）。source が env なら空 */
+  settings: Readonly<Record<string, string>>;
+  /** 行の設定のうち、読まなかった名前（リポジトリごとに変えられない名前・文字列でない値・入・切でない値） */
+  ignored: readonly string[];
+  /** 行の設定が JSON のオブジェクトでなかった */
+  malformed: boolean;
+};
+
+type RegistryEnv = { GITHUB_REPOSITORY?: string; DIRECTOR_MODE?: string };
+
+/** 動かし方は、行の `mode` の列だけで決める（設定の JSON に書いても読まない） */
+const SETTING_ROWS = ENV_NAMES.filter(
+  (row) => row.perRepository === true && row.name !== "DIRECTOR_MODE",
+);
+
+/** "live"・"paused" でない値は影（`DIRECTOR_MODE` の読み方と同じ。書き損じで書き込みを始めない） */
+export function repositoryMode(value: string | undefined): RepositoryMode {
+  if (value === "live" || value === "paused") return value;
+  return "shadow";
+}
+
+type ParsedSettings = Pick<WatchedRepository, "settings" | "ignored" | "malformed">;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const accepts = (name: string, value: unknown): value is string => {
+  const row = SETTING_ROWS.find((r) => r.name === name);
+  if (row === undefined || typeof value !== "string") return false;
+  return row.flag !== true || value === "true" || value === "false";
+};
+
+export function parseSettings(text: string): ParsedSettings {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { settings: {}, ignored: [], malformed: true };
+  }
+  if (!isRecord(parsed)) return { settings: {}, ignored: [], malformed: true };
+  const settings: Record<string, string> = {};
+  const ignored: string[] = [];
+  for (const [name, value] of Object.entries(parsed)) {
+    if (accepts(name, value)) settings[name] = value;
+    else ignored.push(name);
+  }
+  return { settings, ignored: ignored.sort(byCodeUnit), malformed: false };
+}
+
+/**
+ * 係が見るリポジトリ（名前の順）。環境変数のリポジトリは、台帳に行が無ければ環境変数のまま足す
+ * （台帳に 2 つめを足しても、もとのリポジトリの動きを変えない）。
+ */
+export function watchedRepositories(
+  rows: readonly RegistryRow[],
+  env: RegistryEnv,
+): WatchedRepository[] {
+  const watched: WatchedRepository[] = rows.map((row) => ({
+    repository: row.repository,
+    mode: repositoryMode(row.mode),
+    source: "registry",
+    ...parseSettings(row.settings),
+  }));
+  const own = env.GITHUB_REPOSITORY?.trim() ?? "";
+  if (own !== "" && !watched.some((w) => w.repository === own)) {
+    watched.push({
+      repository: own,
+      mode: repositoryMode(env.DIRECTOR_MODE),
+      source: "env",
+      settings: {},
+      ignored: [],
+      malformed: false,
+    });
+  }
+  return watched.sort((a, b) => byCodeUnit(a.repository, b.repository));
+}
+
+/** そのリポジトリの仕事で読む環境変数。台帳の設定と動かし方を、Worker の環境変数に重ねる */
+export function repositoryEnv<E extends RegistryEnv>(env: E, watched: WatchedRepository): E {
+  return {
+    ...env,
+    ...watched.settings,
+    GITHUB_REPOSITORY: watched.repository,
+    DIRECTOR_MODE: watched.mode,
+  };
+}

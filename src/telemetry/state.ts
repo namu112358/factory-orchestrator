@@ -2,11 +2,26 @@ import { isMissingMethodError } from "../d1/core/retry.ts";
 import { d1UsageSafely } from "../d1/d1-usage.ts";
 import { DIRECTOR_NAME } from "../director/contract.ts";
 import { firePortOrderOf } from "../dispatch/ports.ts";
+import { byCodeUnit } from "../flow/core/order.ts";
 import { checkKey } from "../ingest/ingest.ts";
 import { rejectJson } from "../ingest/rejection.ts";
 import { missingEnv, presentEnvNames } from "../repository/core/env-names.ts";
+import { watchedRepositoriesOf } from "../repository/registry.ts";
 import { axiomConfig, type AxiomEnv } from "./axiom.ts";
 import { axiomView } from "./core/axiom.ts";
+
+async function repositoriesView(env: AxiomEnv, unavailable: string[]) {
+  const watched = await watchedRepositoriesOf(env);
+  if (watched.unavailable) unavailable.push("repositories");
+  return watched.repositories.map((w) => ({
+    repository: w.repository,
+    mode: w.mode,
+    source: w.source,
+    settings: Object.keys(w.settings).sort(byCodeUnit),
+    ignored: w.ignored,
+    malformed: w.malformed,
+  }));
+}
 
 /**
  * GET /state: 読むだけの鍵（`Authorization: Bearer <鍵>`。`STATE_READ_KEY`）が合えば、指揮の今を JSON で返す。合わなければ 401。
@@ -21,6 +36,8 @@ import { axiomView } from "./core/axiom.ts";
  * 見積もり（行を入れた分だけで、書き換えた分は入らない。docs/design/d1-writes.md）。
  * missingEnv: 名前だけを返し、値・値の長さ・値の一部は返さない。人ごとの ROUTINE_FIRE_PORTS_<ログイン名> は判定に入れない。
  * 指揮には聞かない（Worker の env だけで決める）。
+ * repositories: 係が見るリポジトリ（D1 の台帳と環境変数から。docs/design/repositories.md）。設定は名前だけを返す。
+ * 台帳を読めなければ、環境変数のリポジトリだけを返し、unavailable に repositories を足す。
  * unavailable: 配り直しの直後で、指揮が前の版のまま動き、呼んだ関数が無かった項目の名前。その項目は答えから抜く
  * （fireLimits が無ければ ports を抜き、plan の各行の fireWait は null）。「関数が無い」以外の誤りは、そのまま落とす（500）。
  */
@@ -50,6 +67,7 @@ export async function handleState(request: Request, env: AxiomEnv): Promise<Resp
   const sqlUsage = await read("sqlUsage", () => director.sqlUsage());
   const catchUp = await read("catchUp", () => director.catchUpStatus());
   const axiom = await read("axiom", () => director.axiomCounts());
+  const repositories = await repositoriesView(env, unavailable);
   const waits = new Map((limits?.waits ?? []).map((w) => [`${w.issue}/${w.run}`, w.wait]));
   return Response.json({
     ...(plan === undefined
@@ -71,6 +89,7 @@ export async function handleState(request: Request, env: AxiomEnv): Promise<Resp
     ...(catchUp === undefined ? {} : { catchUp }),
     ...(axiom === undefined ? {} : { axiom: axiomView(axiomConfig(env) !== null, axiom) }),
     d1Writes: await d1UsageSafely(env, Date.now()),
+    repositories,
     missingEnv: missingEnv(presentEnvNames(env as unknown as Record<string, unknown>)),
     unavailable,
   });
