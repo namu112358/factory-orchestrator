@@ -38,6 +38,8 @@ export type PlanView = {
   slot: SlotKind | null;
   nextAt: number | null;
   reviewedAt: number | null;
+  /** 前提の Issue が開いていて着手を止めたときの、開いている前提の数（止めていなければ 0） */
+  blockedBy: number;
 };
 
 export const occupies = (turn: Turn, passed: boolean) =>
@@ -222,6 +224,7 @@ export function viewsOf(sql: PlanSql): PlanView[] {
           : null,
       nextAt: r.next_at,
       reviewedAt: r.reviewed_at,
+      blockedBy: r.blocked_by ?? 0,
     };
   });
 }
