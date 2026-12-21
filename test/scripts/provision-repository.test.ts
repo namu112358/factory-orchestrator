@@ -292,6 +292,21 @@ describe("commandOps", () => {
     assert.deepEqual(webhookRequest(REPO, desired.webhook, SECRET).args, x.args);
   });
 
+  it("形の違うリポジトリ・キューの名前は、コマンドを流す前に断る", async () => {
+    const r = fakeRunner(() => ({}));
+    const ops = commandOps(ACCOUNT, r.run);
+    for (const repo of ["no-slash", "a/b --paginate", "a/b/c"]) {
+      await assert.rejects(ops.listLabels(repo), /owner\/name/u, repo);
+      await assert.rejects(ops.createLabel(repo, LABEL_SPECS[0]!), /owner\/name/u, repo);
+      await assert.rejects(ops.updateLabel(repo, LABEL_SPECS[0]!), /owner\/name/u, repo);
+      await assert.rejects(ops.listWebhooks(repo), /owner\/name/u, repo);
+      await assert.rejects(ops.createWebhook(repo, desired.webhook, SECRET), /owner\/name/u, repo);
+    }
+    for (const name of ["--help", "Bad", "x-", ""])
+      await assert.rejects(ops.createQueue(name), /キューの名前の形/u, name);
+    assert.equal(r.runs.length, 0);
+  });
+
   it("Webhook の作成が落ちても、誤りの文に秘密の値を出さない", async () => {
     const r = fakeRunner(() => ({ status: 1, stderr: `bad request: ${SECRET}` }));
     await assert.rejects(
