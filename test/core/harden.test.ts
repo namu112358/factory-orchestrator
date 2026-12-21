@@ -115,7 +115,7 @@ function checkGates(c: MergifyConfig): void {
     4,
     "merge_protections の規則は、係の PR と main の必須チェック（版の PR・それ以外・fork の PR）",
   );
-  assert.equal(c.queueCount, 2, "列は係の PR と版の PR の 2 つ");
+  assert.equal(c.queueCount, 3, "列は係の PR・版の PR・持ち主の PR の 3 つ");
   assert.equal(c.queue.mergeMethod, "squash");
   // 作った人と、このリポジトリのブランチ（fork を除く）は、どの区画にも 1 つずつ
   for (const [name, conditions] of Object.entries(sections)) {
@@ -190,6 +190,7 @@ function checkGates(c: MergifyConfig): void {
     "main の必須チェック",
   );
   checkReleaseQueue(c, releaseGates);
+  checkOwnerQueue(c, all, onTrial);
 }
 
 /** release-please が GITHUB_TOKEN で版の PR を作る */
@@ -224,6 +225,36 @@ function checkReleaseQueue(c: MergifyConfig, releaseGates: readonly string[]): v
   // コメントできるのはリポジトリの持ち主だけ
   const owner = repo.slice("head-repo-full-name=".length).split("/")[0];
   assert.deepEqual(c.queueCommand, [`sender=${owner}`], "列に入れるコメントの送り手");
+}
+
+/** 持ち主の PR の列: 持ち主の `@mergifyio queue` でだけ入り、係の PR と同じ門を求める */
+function checkOwnerQueue(
+  c: MergifyConfig,
+  all: readonly string[],
+  onTrial: readonly string[],
+): void {
+  const repo = repoCondition(c);
+  const owner = repo.slice("head-repo-full-name=".length).split("/")[0];
+  const ownerQueue = c.ownerQueue;
+  assert.equal(ownerQueue.mergeMethod, "squash");
+  assert.deepEqual(
+    ownerQueue.queue.toSorted(),
+    [
+      "#changes-requested-reviews-by=0",
+      "-draft",
+      "-head~=^release-please--",
+      `author=${owner}`,
+      "base=main",
+      repo,
+      ...all,
+    ].toSorted(),
+    "持ち主の PR の列に入れる条件",
+  );
+  assert.deepEqual(
+    ownerQueue.merge.toSorted(),
+    [`author=${owner}`, repo, ...onTrial].toSorted(),
+    "持ち主の PR をマージする条件",
+  );
 }
 
 describe("A. Mergify の門を縛る（.mergify.yml）", () => {

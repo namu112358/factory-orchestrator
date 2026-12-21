@@ -117,6 +117,8 @@ export type MergifyConfig = {
   queue: QueueRule;
   /** queue_rules の release（版の PR。`@mergifyio queue` のコメントでだけ入る） */
   releaseQueue: QueueRule;
+  /** queue_rules の owner（持ち主の PR。`@mergifyio queue` のコメントでだけ入る） */
+  ownerQueue: QueueRule;
   queueCount: number;
   /** commands_restrictions.queue.conditions */
   queueCommand: string[];
@@ -176,6 +178,7 @@ export function readMergify(source: string): MergifyConfig {
     autoMerge: strings(settings.auto_merge_conditions, "auto_merge_conditions"),
     queue: queueRule(rules, "default"),
     releaseQueue: queueRule(rules, "release"),
+    ownerQueue: queueRule(rules, "owner"),
     queueCount: rules.length,
     queueCommand: strings(queueCommand.conditions, "commands_restrictions.queue.conditions"),
   };

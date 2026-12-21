@@ -1,5 +1,6 @@
 # Mergify の設定（Issue #51・#76）。main に向けた係の PR を、門（CI・Pullfrog の合否・App のチェック）が通ったら squash でマージする。
-# 人が出す PR は自動でマージせず、人がマージする（門は下の main の必須チェックで縛る）。Mergify は draft を入れないので、
+# 人が出す PR は自動でマージしない（門は下の main の必須チェックで縛る）。持ち主の PR は、持ち主が `@mergifyio queue` と
+# コメントしたときだけ、owner の列でマージする（ruleset の更新の制限を bypass せずに入れるため）。Mergify は draft を入れないので、
 # Ready for Review にすることが「門が通ったらマージしてよい」の合図になる。指揮が draft の PR を作り、頭の commit で門が通ったら係が Ready にする。
 # 指揮は、マージされた出来事（pull_request の closed・merged）を受けて Issue を終わりにする。
 # 版の PR（release-please）は自分では入れない。持ち主が `@mergifyio queue` とコメントしたときだけ、release の列でマージする。
@@ -128,8 +129,30 @@ queue_rules:
     merge_conditions:
       - head-repo-full-name=namu112358/factory-orchestrator
       - author=github-actions[bot]
+  # 持ち主が出す PR も auto_merge_conditions に合わないので、自分では列に入らない。持ち主の `@mergifyio queue` のコメントで入り、
+  # 係の PR と同じ門を求める。持ち主は自分の PR を Approve できないので、人の Approve は求めない
+  - name: owner
+    merge_method: squash
+    queue_conditions:
+      - base=main
+      - -draft
+      - -head~=^release-please--
+      - head-repo-full-name=namu112358/factory-orchestrator
+      - author=namu112358
+      - check-success=@github-actions/check
+      - check-success=@github-actions/pr-title
+      - check-success=@pullfrog/pullfrog-approval
+      - check-success=@sonarqubecloud/SonarCloud Code Analysis
+      - "check-success=@socket-security/Socket Security: Pull Request Alerts"
+      - check-success=@github-advanced-security/CodeQL
+      - "check-success=@aikido-pr-checks/Aikido Security: check code"
+      - "#changes-requested-reviews-by=0"
+    merge_conditions:
+      - head-repo-full-name=namu112358/factory-orchestrator
+      - author=namu112358
+      - check-success=@github-actions/check
 
-# 列に入れるコメントは持ち主だけ（版を配る判断を、書き込みの権限を持つ App や bot にさせない）
+# 列に入れるコメントは持ち主だけ（版を配る判断と、持ち主の PR を入れる判断を、書き込みの権限を持つ App や bot にさせない）
 commands_restrictions:
   queue:
     conditions:
