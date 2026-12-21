@@ -122,6 +122,9 @@ queue_rules:
       - author=github-actions[bot]
       - "check-success=@socket-security/Socket Security: Pull Request Alerts"
       - "#changes-requested-reviews-by=0"
+      # コメントの後に main に入った変更を、変更履歴に無いまま版に入れない。遅れたら列から外れ、release-please が
+      # 版の PR を作り直してから、持ち主がコメントし直す
+      - "#commits-behind=0"
     merge_conditions:
       - head-repo-full-name=namu112358/factory-orchestrator
       - author=github-actions[bot]

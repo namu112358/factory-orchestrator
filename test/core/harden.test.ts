@@ -204,6 +204,7 @@ function checkReleaseQueue(c: MergifyConfig, releaseGates: readonly string[]): v
     release.queue.toSorted(),
     [
       "#changes-requested-reviews-by=0",
+      "#commits-behind=0",
       "-draft",
       `author=${RELEASE_PR_AUTHOR}`,
       "base=main",
