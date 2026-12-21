@@ -374,12 +374,11 @@ async function handleDm(
   const github = await slackGithub(env, d.fetch, CALL_TIMEOUT_MS);
   if (github === null) return skip("github");
   const read = await readIssue(github, notice.issue, message.attempts);
-  if (read.kind === "retry") {
-    if (message.attempts >= SLACK_MAX_ATTEMPTS) return skip("github");
+  if (read.kind === "retry" && message.attempts < SLACK_MAX_ATTEMPTS) {
     message.retry({ delaySeconds: read.delaySeconds });
     return;
   }
-  if (read.kind === "fatal") return skip("github");
+  if (read.kind !== "ok") return skip("github");
   if (!read.meta.open) return skip("closed");
   const users = parseSlackUsers(env.SLACK_USERS);
   const ids = [
