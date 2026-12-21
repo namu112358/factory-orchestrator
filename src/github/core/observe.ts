@@ -7,7 +7,7 @@ import {
   PULLFROG_REVIEWER,
   REVIEW_WRITERS,
 } from "../../flow/core/rules.ts";
-import { record } from "../../flow/core/schema.ts";
+import { intAtLeast, record } from "../../flow/core/schema.ts";
 import {
   DEFAULT_NAMING,
   isCiCheck,
@@ -87,7 +87,10 @@ export type ObservedPull = {
   behind: boolean;
 };
 
-/** pull: Issue のブランチの PR のうち、いちばん新しい開いた PR。開いた PR が無ければ、いちばん新しい PR */
+/**
+ * pull: Issue のブランチの PR のうち、いちばん新しい開いた PR。開いた PR が無ければ、いちばん新しい PR。
+ * blockedBy: 開いている前提の Issue（GitHub の Issue の依存の blocked by）の数。無ければ 0 と読む
+ */
 export type Observed = {
   issue: number;
   open: boolean;
@@ -96,6 +99,7 @@ export type Observed = {
   assignees: readonly string[];
   status: IssueStatus | null;
   fields: FieldValues;
+  blockedBy?: number;
   pull: ObservedPull | null;
 };
 
@@ -141,7 +145,11 @@ const issueShape = record({
   assignees: rows(nested({ login: text })),
   status: v.optional(v.unknown()),
   issue_field_values: v.optional(v.unknown()),
+  issue_dependencies_summary: v.optional(v.unknown()),
 });
+
+// blocked_by は開いている前提だけを数える（閉じたものも含む数は total_blocked_by）。依存を変えた直後の数秒は、前の数を返す
+const dependenciesShape = record({ blocked_by: intAtLeast(0) });
 
 /** 形は組織ごとに確かめていない（このリポジトリには無い）ので、名前と値の置き場を広く読む */
 export function readFields(value: unknown): FieldValues {
@@ -169,6 +177,7 @@ export function readIssue(json: unknown): Omit<Observed, "pull"> | null {
     assignees: r.assignees.map((a) => a?.login ?? null).filter(present),
     status: read(statusShape, r.status),
     fields: readFields(r.issue_field_values),
+    blockedBy: read(dependenciesShape, r.issue_dependencies_summary)?.blocked_by ?? 0,
   };
 }
 

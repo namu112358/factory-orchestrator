@@ -30,6 +30,7 @@ export type IssueRow = {
   conflict_rechecks: number;
   update_key: string | null;
   queue_rank: number | null;
+  blocked_by: number | null;
 };
 
 type RunTableRow = {
@@ -146,6 +147,10 @@ function addPlanColumns(sql: PlanSql): void {
   // queue_rank: 関門の待ちの並びの順（core/plan.ts の Plan.rank）。前の版の行は NULL（core/gate.ts の UNRANKED として数える）
   if (!columns.includes("queue_rank")) {
     sql.exec("ALTER TABLE plan_issues ADD COLUMN queue_rank INTEGER");
+  }
+  // blocked_by: 前提の Issue が開いていて着手を止めたときの、開いている前提の数（core/plan.ts の Plan.blockedBy）
+  if (!columns.includes("blocked_by")) {
+    sql.exec("ALTER TABLE plan_issues ADD COLUMN blocked_by INTEGER");
   }
   // answered_at: 答え待ちに、問いより後の人の答えのコメントが届いた時刻（core/plan.ts の WaitRow.answeredAt）
   const waits = sql.exec("SELECT * FROM plan_waits LIMIT 0").columnNames;
