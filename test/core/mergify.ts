@@ -114,9 +114,33 @@ export type MergifyConfig = {
   /** merge_protections_settings.auto_merge_conditions */
   autoMerge: string[];
   /** queue_rules の default */
-  queue: { name: string; mergeMethod: string; keys: string[]; queue: string[]; merge: string[] };
+  queue: QueueRule;
+  /** queue_rules の release（版の PR。`@mergifyio queue` のコメントでだけ入る） */
+  releaseQueue: QueueRule;
   queueCount: number;
+  /** commands_restrictions.queue.conditions */
+  queueCommand: string[];
 };
+
+type QueueRule = {
+  name: string;
+  mergeMethod: string;
+  keys: string[];
+  queue: string[];
+  merge: string[];
+};
+
+function queueRule(rules: Yaml[], name: string): QueueRule {
+  const rule = rules.find((r) => isMap(r) && r.name === name);
+  if (!isMap(rule)) throw new Error(`queue_rules に ${name} が無い`);
+  return {
+    name: String(rule.name),
+    mergeMethod: String(rule.merge_method),
+    keys: Object.keys(rule),
+    queue: strings(rule.queue_conditions, `${name}.queue_conditions`),
+    merge: strings(rule.merge_conditions, `${name}.merge_conditions`),
+  };
+}
 
 /** 形が違えば投げる */
 export function readMergify(source: string): MergifyConfig {
@@ -131,8 +155,9 @@ export function readMergify(source: string): MergifyConfig {
   const protection = protections[0];
   const rules = root.queue_rules;
   if (!Array.isArray(rules)) throw new Error("queue_rules が並びでない");
-  const rule = rules.find((r) => isMap(r) && r.name === "default");
-  if (!isMap(rule)) throw new Error("queue_rules に default が無い");
+  const commands = root.commands_restrictions;
+  const queueCommand = isMap(commands) ? commands.queue : undefined;
+  if (!isMap(queueCommand)) throw new Error("commands_restrictions.queue が無い");
   return {
     top: Object.keys(root),
     protection: {
@@ -149,14 +174,10 @@ export function readMergify(source: string): MergifyConfig {
       };
     }),
     autoMerge: strings(settings.auto_merge_conditions, "auto_merge_conditions"),
-    queue: {
-      name: String(rule.name),
-      mergeMethod: String(rule.merge_method),
-      keys: Object.keys(rule),
-      queue: strings(rule.queue_conditions, "queue_conditions"),
-      merge: strings(rule.merge_conditions, "merge_conditions"),
-    },
+    queue: queueRule(rules, "default"),
+    releaseQueue: queueRule(rules, "release"),
     queueCount: rules.length,
+    queueCommand: strings(queueCommand.conditions, "commands_restrictions.queue.conditions"),
   };
 }
 

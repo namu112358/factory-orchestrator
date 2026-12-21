@@ -335,11 +335,12 @@ describe(".mergify.yml の条件は、決まりの値に合う", () => {
 
   it("自分で列に入れる形（auto_merge_conditions と queue_rules）で、squash でマージし、draft を入れない", () => {
     assert.deepEqual(mergify.top.toSorted(), [
+      "commands_restrictions",
       "merge_protections",
       "merge_protections_settings",
       "queue_rules",
     ]);
-    assert.equal(mergify.queueCount, 1);
+    assert.equal(mergify.queueCount, 2);
     assert.equal(mergify.queue.mergeMethod, "squash");
     assert.ok(mergify.autoMerge.includes("-draft"), "auto_merge_conditions");
     assert.ok(mergify.queue.queue.includes("-draft"), "queue_conditions");

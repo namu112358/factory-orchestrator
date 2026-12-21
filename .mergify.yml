@@ -1,8 +1,9 @@
-# Mergify の設定（Issue #51・#76）。main に向けた PR を、門（CI・Pullfrog の合否・App のチェック）が通ったら squash でマージする。
-# 係（指揮）が進める PR も人の PR も同じで、ブランチの名前を問わない。Mergify は draft を入れないので、Ready for Review にすることが
-# 「門が通ったらマージしてよい」の合図になる。実装の Routine は draft の PR を作り、頭の commit で門が通ったら係が Ready にする。
+# Mergify の設定（Issue #51・#76）。main に向けた係の PR を、門（CI・Pullfrog の合否・App のチェック）が通ったら squash でマージする。
+# 人が出す PR は自動でマージせず、人がマージする（門は下の main の必須チェックで縛る）。Mergify は draft を入れないので、
+# Ready for Review にすることが「門が通ったらマージしてよい」の合図になる。指揮が draft の PR を作り、頭の commit で門が通ったら係が Ready にする。
 # 指揮は、マージされた出来事（pull_request の closed・merged）を受けて Issue を終わりにする。
-# 版の PR（release-please）は入れない。版の PR を人がマージすることが「この版を配る」判断（docs/runbooks/deploy.md）。
+# 版の PR（release-please）は自分では入れない。持ち主が `@mergifyio queue` とコメントしたときだけ、release の列でマージする。
+# そのコメントが「この版を配る」判断（docs/runbooks/deploy.md）。ruleset の更新の制限を迂回せずに版を出すため、マージは Mergify がする。
 #
 # 列に入れる形（Issue #76）。pull_request_rules の queue の動作では、Mergify は列に入れなかった（「列に入れられる」と出るだけ）。
 # merge_protections_settings の auto_merge_conditions に合う PR を、Mergify が自分で列に入れる。列に入るのは、
@@ -11,9 +12,8 @@
 # 列に入れる PR に当たる規則を 1 つ置き、CI の check の成功を求める。
 #
 # 門を縛る（Issue #62 の A）。列に入れるのは、このリポジトリのブランチから出た PR（fork を除く）で、
-# 係の Routine が PR を作るアカウント（src/flow/core/rules.ts の ROUTINE_PR_AUTHOR。今は持ち主のアカウント、本番では bot）が作ったものだけ。
-# 持ち主が自分で出す PR も今はこのアカウントなので入る。Routine を bot に移すときは、持ち主の PR も入るように条件を足す。
-# Mergify の設定は変数を読めないので、アカウントは rules.ts と両方に書く（test/core/harden.test.ts が確かめる）。
+# 係の bot（指揮が PR を作る GitHub App。src/flow/core/rules.ts の ROUTINE_PR_AUTHOR）が作ったものだけ。
+# Mergify の設定は変数を読めないので、作者は rules.ts と両方に書く（test/core/harden.test.ts が確かめる）。
 # チェックは、付けた App まで縛る（`@<App の slug>/<チェックの名前>`）。同じ名前のチェックを別の App が付けても数えない。
 # チェックの名前と Pullfrog の slug は src/flow/core/rules.ts の CI_CHECK_NAMES・PULLFROG_CHECK_NAME・PULLFROG_APP_SLUG に合わせる
 # （test/core/fix.test.ts が確かめる）。CI の check・pr-title は GitHub Actions（slug は github-actions）が付ける。
@@ -28,7 +28,7 @@ merge_protections:
       - base=main
       - -head~=^release-please--
       - head-repo-full-name=namu112358/factory-orchestrator
-      - author=namu112358
+      - author=factory-coding-agent-pr[bot]
     success_conditions:
       - check-success=@github-actions/check
   # main の必須チェック（src/flow/core/rules.ts の GATE_CHECKS と CI の check）。人が手で押すマージも止めるため、GitHub の ruleset では
@@ -51,11 +51,14 @@ merge_protections:
       - check-success=@github-advanced-security/CodeQL
       - "check-success=@aikido-pr-checks/Aikido Security: check code"
   # 版の PR は Actions が動かないので、CI から解析を送る SonarQube Cloud と、Actions で動く CodeQL も付かない。Aikido は版の PR に
-  # 付くかをまだ確かめていない（src/flow/core/rules.ts の GATE_CHECKS の release）
+  # 付くかをまだ確かめていない（src/flow/core/rules.ts の GATE_CHECKS の release）。
+  # 列にいる間は当てない（列の試しの PR に Socket が付かずに時間切れで外れないように。上の規則と同じ）。元の PR は列に入る前に、
+  # この規則と release の列の queue_conditions で Socket を通している
   - name: 版の PR は Socket を通す
     if:
       - base=main
       - head~=^release-please--
+      - queue-position=-1
     success_conditions:
       - "check-success=@socket-security/Socket Security: Pull Request Alerts"
   # 上の 2 つのブランチの名前の除外は、このリポジトリのブランチのためのもの。fork から同じ名前のブランチで出した PR が
@@ -80,8 +83,8 @@ merge_protections_settings:
     - -head~=^release-please--
     # このリポジトリのブランチから出た PR だけ（fork から同じ名前のブランチで出した PR を入れない）
     - head-repo-full-name=namu112358/factory-orchestrator
-    # 係の Routine が PR を作るアカウントが作った PR だけ
-    - author=namu112358
+    # 係の bot が作った PR だけ
+    - author=factory-coding-agent-pr[bot]
 
 queue_rules:
   - name: default
@@ -91,7 +94,7 @@ queue_rules:
       - -draft
       - -head~=^release-please--
       - head-repo-full-name=namu112358/factory-orchestrator
-      - author=namu112358
+      - author=factory-coding-agent-pr[bot]
       - check-success=@github-actions/check
       - check-success=@github-actions/pr-title
       - check-success=@pullfrog/pullfrog-approval
@@ -104,5 +107,30 @@ queue_rules:
       - "#changes-requested-reviews-by=0"
     merge_conditions:
       - head-repo-full-name=namu112358/factory-orchestrator
-      - author=namu112358
+      - author=factory-coding-agent-pr[bot]
       - check-success=@github-actions/check
+  # 版の PR は auto_merge_conditions に合わないので、自分では列に入らない。`@mergifyio queue` のコメントで、queue_conditions の
+  # 合う最初の列（default は版の PR を外すので、こちら）に入る。版の PR は release-please が GITHUB_TOKEN で作るので
+  # CI が動かず、求めるのは版の門（src/flow/core/rules.ts の GATE_CHECKS の release）だけ。人が手で押すマージと同じ
+  - name: release
+    merge_method: squash
+    queue_conditions:
+      - base=main
+      - -draft
+      - head~=^release-please--
+      - head-repo-full-name=namu112358/factory-orchestrator
+      - author=github-actions[bot]
+      - "check-success=@socket-security/Socket Security: Pull Request Alerts"
+      - "#changes-requested-reviews-by=0"
+      # コメントの後に main に入った変更を、変更履歴に無いまま版に入れない。遅れたら列から外れ、release-please が
+      # 版の PR を作り直してから、持ち主がコメントし直す
+      - "#commits-behind=0"
+    merge_conditions:
+      - head-repo-full-name=namu112358/factory-orchestrator
+      - author=github-actions[bot]
+
+# 列に入れるコメントは持ち主だけ（版を配る判断を、書き込みの権限を持つ App や bot にさせない）
+commands_restrictions:
+  queue:
+    conditions:
+      - sender=namu112358
