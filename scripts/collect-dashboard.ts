@@ -3,12 +3,15 @@
  *
  *   node --experimental-strip-types scripts/collect-dashboard.ts --repository owner/name --out ./dashboard
  *
- * D1 は手元の wrangler の認証で、Issue の題は手元の gh の認証で読む。鍵・トークンは扱わない。
+ * D1 は手元の wrangler の認証で、Issue の題は GitHub の API で読む（非公開のリポジトリは環境変数 GH_TOKEN に
+ * `gh auth token` の値を渡す）。トークンはファイルにも出力にも書かない。
+ * wrangler は PATH から探さず（PATH に置かれた別の物を動かさないため）、リポジトリに入れた版を今の node で動かす。
  * 判定と JSON の形は scripts/dashboard.ts（純な関数）。
  */
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   assertSafe,
@@ -32,6 +35,22 @@ const QUERIES = {
   costs: "dashboard-costs.sql",
 } as const;
 
+const WRANGLER = fileURLToPath(
+  new URL("../node_modules/wrangler/bin/wrangler.js", import.meta.url),
+);
+
+/** `node` に渡す引数（リポジトリに入れた wrangler で、SQL を 1 つ流す） */
+export const wranglerArgs = (opts: Pick<Options, "database" | "mode">, sql: string): string[] => [
+  WRANGLER,
+  "d1",
+  "execute",
+  opts.database,
+  `--${opts.mode}`,
+  "--json",
+  "--command",
+  sql,
+];
+
 /**
  * 置き換えた SQL を --command で渡す。--remote と --file を合わせると、wrangler は D1 の import の API を通り、
  * SELECT の行を返さず（要約の 1 行だけ）、その間 D1 が使えなくなるため、--file は使わない。
@@ -40,31 +59,53 @@ const QUERIES = {
 const queryRows = (opts: Options, file: string): Record<string, unknown>[] => {
   const template = readFileSync(new URL(`../queries/${file}`, import.meta.url), "utf8");
   const sql = renderQuery(template, opts.repository, opts.since);
-  const stdout = execFileSync(
-    "npx",
-    ["wrangler", "d1", "execute", opts.database, `--${opts.mode}`, "--json", "--command", sql],
-    { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 256 * 1024 * 1024 },
-  );
+  const stdout = execFileSync(process.execPath, wranglerArgs(opts, sql), {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "inherit"],
+    maxBuffer: 256 * 1024 * 1024,
+  });
   return rowsOfWranglerJson(stdout);
 };
 
-const readTitle = (repository: string, issue: number): string | null => {
+/** 読めなければ null にして続ける */
+export const readTitle = async (
+  repository: string,
+  issue: number,
+  token: string | undefined,
+  fetcher: typeof fetch = fetch,
+): Promise<string | null> => {
   try {
-    const out = execFileSync(
-      "gh",
-      ["api", `repos/${repository}/issues/${issue}`, "--jq", ".title"],
-      {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
+    const res = await fetcher(`https://api.github.com/repos/${repository}/issues/${issue}`, {
+      headers: {
+        accept: "application/vnd.github+json",
+        "x-github-api-version": "2022-11-28",
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
       },
-    );
-    return out.replace(/\n$/u, "") || null;
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) return null;
+    const body: unknown = await res.json();
+    const title = typeof body === "object" && body !== null ? Reflect.get(body, "title") : null;
+    return typeof title === "string" && title !== "" ? title : null;
   } catch {
     return null;
   }
 };
 
-const main = (): void => {
+/** 題の要る Issue ごとに、1 つずつ題を読む。GH_TOKEN が空なら、トークン無しで読む */
+export const readTitles = async (
+  repository: string,
+  issues: readonly number[],
+  env: NodeJS.ProcessEnv,
+  fetcher: typeof fetch = fetch,
+): Promise<Map<number, string | null>> => {
+  const token = env["GH_TOKEN"]?.trim() || undefined;
+  const titles = new Map<number, string | null>();
+  for (const n of issues) titles.set(n, await readTitle(repository, n, token, fetcher));
+  return titles;
+};
+
+const main = async (): Promise<void> => {
   const now = Date.now();
   const opts = parseArgs(process.argv.slice(2), now);
   const rows: Rows = {
@@ -73,9 +114,7 @@ const main = (): void => {
     fires: queryRows(opts, QUERIES.fires).map(toFireRow),
     costs: queryRows(opts, QUERIES.costs).map(toCostRow),
   };
-  const titles = new Map(
-    issuesNeedingTitles(rows).map((n) => [n, readTitle(opts.repository, n)] as const),
-  );
+  const titles = await readTitles(opts.repository, issuesNeedingTitles(rows), process.env);
   const dashboard = buildDashboard(rows, titles, {
     repository: opts.repository,
     since: opts.since,
@@ -91,9 +130,8 @@ const main = (): void => {
   console.log(`${Object.keys(dashboard).length} つの JSON を ${opts.out} に書いた`);
 };
 
-try {
-  main();
-} catch (error) {
-  console.error(error instanceof Error ? error.message : error);
-  process.exitCode = 1;
-}
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename)
+  await main().catch((error: unknown) => {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  });

@@ -44,7 +44,7 @@ async function hmacHex(secret: string, message: string): Promise<string> {
     ["sign"],
   );
   const mac = await crypto.subtle.sign("HMAC", key, encoder.encode(message));
-  return [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return new Uint8Array(mac).toHex();
 }
 
 async function refuseRetired(press: RetiredPress, d: SlackActionDeps): Promise<Response> {

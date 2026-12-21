@@ -14,6 +14,7 @@
  *     CREATE TRIGGER: 0 行（表と索引の覚えは更新する）。
  *   - ほかの文: 数えられない文として出す（合計に入れない）。
  */
+import { byCodeUnit } from "../src/flow/core/order.ts";
 import { readArgs } from "./args.ts";
 import { rowsOfWranglerJson } from "./dashboard.ts";
 
@@ -501,7 +502,7 @@ export const estimate = (sql: string, priorSql: readonly string[], given: RowCou
       head: headOf(st.text),
     });
   });
-  if (ctx.missing.size > 0) return { ok: false, missing: [...ctx.missing].sort() };
+  if (ctx.missing.size > 0) return { ok: false, missing: [...ctx.missing].sort(byCodeUnit) };
   const counted = statements.filter((s) => s.kind !== "unknown");
   return {
     ok: true,

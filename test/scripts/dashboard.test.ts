@@ -261,7 +261,9 @@ describe("summary", () => {
 describe("出すものの守り", () => {
   it("作った JSON はそのまま通る（リポジトリの名前は許す）", () => {
     const d = buildDashboard(rows, titles, W);
-    for (const v of Object.values(d)) assertSafe(v, ["test-owner", "someone"], [REPO]);
+    for (const v of Object.values(d)) {
+      assert.doesNotThrow(() => assertSafe(v, ["test-owner", "someone"], [REPO]));
+    }
   });
 
   for (const key of ["session_id", "ccr_session_id", "owner", "login", "host", "Session_Id"]) {
