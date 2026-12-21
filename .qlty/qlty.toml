@@ -1,4 +1,4 @@
-# Qlty CLI の設定。npm run lint（scripts/debt-gate.ts）が、変えたファイルの smells（複雑さ・重複・引数の多さ・
+# Qlty CLI の設定。pnpm run lint（scripts/debt-gate.ts）が、変えたファイルの smells（複雑さ・重複・引数の多さ・
 # 入れ子の深さ・return の多さ）を土台の同じファイルと比べ、増えたものだけで落とす。
 # plugin は置かない。lint・秘密の値・ワークフローは oxlint・gitleaks・actionlint・zizmor が見ており、
 # plugin は道具を外から取ってくるため、手元のセッションの通信の制限で動かないことがある

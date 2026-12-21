@@ -5,16 +5,16 @@ Issue の番と期限を Cloudflare（Worker・Durable Object・Queues・D1）�
 ## コマンド
 
 ```bash
-npm ci
-npm run typecheck     # wrangler types で Workers の型を作ってから tsc
-npm test              # test/core（node:test）→ test/worker（Vitest。Worker の実行環境）
-npm run format:check  # Oxfmt（直すときは npm run format）
-npm run lint          # Oxlint（警告も落とす）・knip・dependency-cruiser（モジュールの向き）・ast-grep（決まり）・負債の増え（Fallow・Qlty）
+pnpm install
+pnpm run typecheck     # wrangler types で Workers の型を作ってから tsc
+pnpm test              # test/core（node:test）→ test/worker（Vitest。Worker の実行環境）
+pnpm run format:check  # Oxfmt（直すときは pnpm run format）
+pnpm run lint          # Oxlint（警告も落とす）・knip・dependency-cruiser（モジュールの向き）・ast-grep（決まり）・負債の増え（Fallow・Qlty）
 ```
 
-CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを流します（`npm test` の代わりに、同じテストにカバレッジを足した `npm run test:coverage`）。
+CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを流します（`pnpm test` の代わりに、同じテストにカバレッジを足した `pnpm run test:coverage`）。
 
-`npm run lint` の負債の検査（`scripts/debt-gate.ts`）は、`origin/main` との merge-base を土台にして、変更が足した負債（Fallow の audit・Qlty の smells）だけで落とします。`origin/main` が古いと関係ない差分まで見るので、先に `git fetch origin main` をします。Qlty CLI は初回に `qlty-releases.s3.amazonaws.com` から取ります（版と hash は `scripts/qlty-smells.ts`）。
+`pnpm run lint` の負債の検査（`scripts/debt-gate.ts`）は、`origin/main` との merge-base を土台にして、変更が足した負債（Fallow の audit・Qlty の smells）だけで落とします。`origin/main` が古いと関係ない差分まで見るので、先に `git fetch origin main` をします。Qlty CLI は初回に `qlty-releases.s3.amazonaws.com` から取ります（版と hash は `scripts/qlty-smells.ts`）。
 
 ## 置き場
 
@@ -71,5 +71,5 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 - フックの知らせ（`.claude/hooks/notify.mjs`）の送り先は、環境変数 `FACTORY_SIGNAL_URL`（受け口の URL）と `FACTORY_SIGNAL_KEY`（鍵）で渡す。どちらかが無ければ何もしない。任意で `FACTORY_ISSUE`（Issue の番号）と `FACTORY_ROUND`（回）も知らせに入る。値はファイルに書かない。
 - 知らせを有効にするには、`.claude/settings.json` の PostToolUse・Notification・Stop・SessionEnd のそれぞれに、`probe.mjs` と並べて `node "$CLAUDE_PROJECT_DIR/.claude/hooks/notify.mjs"` を足す（`type` は `command`）。足すのは、受け口をデプロイした後に持ち主が行う。
 - PreToolUse の `.claude/hooks/owner-guard.mjs` は、外へ送るコマンド（`git push`・PR を作る・変える `gh`）の前に係の `POST /owner` に聞き、古い回（`stale`）なら断る（Issue #65）。環境変数 `FACTORY_WORKER_URL`・`FACTORY_CLAIM_KEY` が無い・係に届かない・答えが遅いときは通す。このリポジトリを開発するセッションで断られたら、回り込まず、フックの誤りとして直す。
-- PreToolUse の `.claude/hooks/push-check.mjs` は、commit を送るコマンド（`git push`・`gh stack` の `push`・`submit`・`sync`）の前に、「コマンド」の `typecheck`・`format:check`・`lint` を流し、落ちたら断る（テストは CI に任せる）。断られたら、直して commit してから送り直す。回り込まない。`node_modules` が無いときも断るので、`npm ci` を流してから送り直す。
+- PreToolUse の `.claude/hooks/push-check.mjs` は、commit を送るコマンド（`git push`・`gh stack` の `push`・`submit`・`sync`）の前に、「コマンド」の `typecheck`・`format:check`・`lint` を流し、落ちたら断る（テストは CI に任せる）。断られたら、直して commit してから送り直す。回り込まない。`node_modules` が無いときも断るので、`pnpm install` を流してから送り直す。
 - `.claude/hooks/probe.mjs` と今の `.claude/settings.json` のフックは試しに使っているので、変えない・消さない。

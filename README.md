@@ -53,14 +53,14 @@ flowchart LR
 
 ## 開発
 
-Node.js 22.19 以上で動かします。
+Node.js 26 以上で動かします。依存は pnpm で入れます（版は `package.json` の `packageManager`）。
 
 ```bash
-npm ci
-npm run typecheck     # wrangler types で Workers の型を作ってから tsc
-npm test              # node:test（core・hooks・scripts）→ Vitest（Worker の実行環境）
-npm run format:check  # Oxfmt（直すときは npm run format）
-npm run lint          # Oxlint・knip・dependency-cruiser・ast-grep・負債の増え（Fallow・Qlty）
+pnpm install
+pnpm run typecheck     # wrangler types で Workers の型を作ってから tsc
+pnpm test              # node:test（core・hooks・scripts）→ Vitest（Worker の実行環境）
+pnpm run format:check  # Oxfmt（直すときは pnpm run format）
+pnpm run lint          # Oxlint・knip・dependency-cruiser・ast-grep・負債の増え（Fallow・Qlty）
 ```
 
 CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを流します。Worker のテストは Cloudflare に接続しません。書き方は [docs/design/testing.md](docs/design/testing.md) にあります。

@@ -2,7 +2,7 @@
 
 Worker のテスト（`test/worker/`。Vitest で、Worker の実行環境の中で動かす）の組み立て方です。
 
-- `worker-configuration.d.ts` は作られるファイルなので、commit しません。`wrangler.jsonc` を変えたら、`npm run types` で作り直します。
+- `worker-configuration.d.ts` は作られるファイルなので、commit しません。`wrangler.jsonc` を変えたら、`pnpm run types` で作り直します。
 - Worker のテストは、Cloudflare に接続しません（`remoteBindings: false`）。Durable Object・D1・Queues は手元で模したものを使います。
 - `.claude/` は、フックの試しに使っている設定なので、整形の対象から外しています（`.prettierignore`）。
 

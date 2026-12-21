@@ -138,7 +138,7 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
   });
 
   it("配りの出力の束ねの表に、変数の値（長い値の頭も）を出さない", () => {
-    const deploy = all.find((s) => s.includes("npx wrangler deploy")) ?? "";
+    const deploy = all.find((s) => s.includes("pnpm exec wrangler deploy")) ?? "";
     const filter = /\| (sed -E .*)$/mu.exec(runOf(deploy))?.[1];
     assert.ok(filter !== undefined);
     // wrangler 4 の --dry-run の出力の形（値は作り物）
@@ -374,8 +374,8 @@ describe("deploy-worker.yml（書き込みの行数を見積もる段）", () =>
   const run = (pending: string) => {
     const dir = mkdtempSync(join(tmpdir(), "deploy-estimate-"));
     const called = join(dir, "called");
-    writeFileSync(join(dir, "npx"), `#!/bin/sh\necho x >> "${called}"\necho '[]'\n`);
-    chmodSync(join(dir, "npx"), 0o755);
+    writeFileSync(join(dir, "pnpm"), `#!/bin/sh\necho x >> "${called}"\necho '[]'\n`);
+    chmodSync(join(dir, "pnpm"), 0o755);
     const r = runBash(script, {
       PATH: `${dir}:${process.env.PATH ?? ""}`,
       RUNNER_TEMP: dir,

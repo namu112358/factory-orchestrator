@@ -1,7 +1,7 @@
 /**
  * Qlty CLI で、変えたファイルの smells を測り、土台と比べる（scripts/debt-gate.ts から使う）。
  * Qlty CLI は npm に無いので、版と hash を固定して Qlty の配り場から取り、node_modules/.cache/qlty/ に置く
- * （npm ci で消えたら取り直す）。
+ * （pnpm install で消えたら取り直す）。
  */
 import { spawnSync, type SpawnSyncOptions } from "node:child_process";
 import { createHash } from "node:crypto";

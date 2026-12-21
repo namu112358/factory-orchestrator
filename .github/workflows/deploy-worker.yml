@@ -42,11 +42,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Node 26 は corepack を同梱しないので、pnpm は package.json の packageManager の版を pnpm/action-setup で入れる。
+      # setup-node の cache: pnpm が pnpm を使うので、setup-node より先に置く
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22"
-          cache: npm
-      - run: npm ci
+          node-version: "26"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
 
       - name: Worker の URL のホストをログで伏せる
         # 置いた値のホスト。置いていなければ、設定のファイルを作る段が、組み立てた URL のホストを出す前に伏せる
@@ -145,7 +148,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          if ! out="$(npx wrangler d1 migrations list DB --remote -c "$CONFIG" 2>&1)"; then
+          if ! out="$(pnpm exec wrangler d1 migrations list DB --remote -c "$CONFIG" 2>&1)"; then
             echo "$out"
             exit 1
           fi
@@ -202,7 +205,7 @@ jobs:
             summary "最初のマイグレーションから当てる（空の D1）。表の行数は読まず、どの表も 0 行と数える。"
           # 表の行数を読む（SELECT だけ。--file は行を返さないので --command で渡す。
           # 中身が SQL のコメント「--」で始まるので、引数と読まれないよう --command=... の形で渡す）
-          elif ! npx wrangler d1 execute DB --remote --json -c "$CONFIG" \
+          elif ! pnpm exec wrangler d1 execute DB --remote --json -c "$CONFIG" \
             --command="$(cat queries/table-row-counts.sql)" > "$counts"; then
             summary "**表の行数を読めなかった（queries/table-row-counts.sql）。当てずに止めた。** ログを見る（docs/runbooks/deploy.md）。"
             exit 1
@@ -267,11 +270,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Node 26 は corepack を同梱しないので、pnpm は package.json の packageManager の版を pnpm/action-setup で入れる。
+      # setup-node の cache: pnpm が pnpm を使うので、setup-node より先に置く
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22"
-          cache: npm
-      - run: npm ci
+          node-version: "26"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
 
       - name: Worker の URL のホストをログで伏せる
         # 置いた値のホスト。置いていなければ、設定のファイルを作る段が、組み立てた URL のホストを出す前に伏せる
@@ -294,7 +300,7 @@ jobs:
         if: ${{ needs.estimate.outputs.pending != '' }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: npx wrangler d1 migrations apply DB --remote -c "$CONFIG"
+        run: pnpm exec wrangler d1 migrations apply DB --remote -c "$CONFIG"
 
       - name: 配る
         id: deploy
@@ -310,7 +316,7 @@ jobs:
           fi
           # 出力の URL（Worker の URL）と、人ごとの名前のログイン名はログに残さない。変数の値も束ねの表に出さない
           # （wrangler は 40 字を超える値の頭を出し、GitHub の伏せ字は Secrets の値の全体と一致する字にしか当たらない）
-          npx wrangler deploy -c "$CONFIG" "${secrets[@]}" --var "GIT_SHA:$sha" 2>&1 \
+          pnpm exec wrangler deploy -c "$CONFIG" "${secrets[@]}" --var "GIT_SHA:$sha" 2>&1 \
             | sed -E -e 's#^(env\.[A-Za-z0-9_]+) \(.*\)( +Environment Variable)#\1 (<…>)\2#' -e 's#https?://[^[:space:]]+#<URL>#g' -e 's#ROUTINE_FIRE_PORTS_[A-Za-z0-9_-]+#ROUTINE_FIRE_PORTS_<…>#g'
 
       - name: 秘密の値のファイルを消す

@@ -1,4 +1,4 @@
-// CI は npm test ではなく npm run test:coverage を流すので、テストの一覧が package.json の 2 か所にある。
+// CI は pnpm test ではなく pnpm run test:coverage を流すので、テストの一覧が package.json の 2 か所にある。
 // 片方だけを直して、手元では流れるのに CI では流れないテストができないように、2 つを突き合わせる
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -15,10 +15,10 @@ const globsOf = (command: string): string[] =>
   [...command.matchAll(/"(test\/[^"]+\.test\.ts)"/gu)].map((m) => m[1]);
 
 const runsOf = (command: string): string[] =>
-  [...command.matchAll(/npm run (\S+)/gu)].map((m) => m[1]);
+  [...command.matchAll(/pnpm run (\S+)/gu)].map((m) => m[1]);
 
-describe("CI のテスト（npm run test:coverage）は、npm test と同じテストを流す", () => {
-  it("npm test が流すのは、test:coverage が受け持つものだけ", () => {
+describe("CI のテスト（pnpm run test:coverage）は、pnpm test と同じテストを流す", () => {
+  it("pnpm test が流すのは、test:coverage が受け持つものだけ", () => {
     assert.deepEqual(
       runsOf(scripts.test).toSorted(),
       [...NODE_TESTS, "test:rules", "test:worker"].toSorted(),

@@ -1,4 +1,4 @@
-// モジュールの向き（Epic #379 の構成 C）。npm run lint が depcruise src で流す。
+// モジュールの向き（Epic #379 の構成 C）。pnpm run lint が depcruise src で流す。
 // dependency-cruiser は TypeScript 7.0 の API を使えないので、tsConfig・tsPreCompilationDeps（どちらも TypeScript で読む）は
 // 使わず swc で読む。swc は TypeScript のままの import を読み、`import type` と型だけの名前の import を type-only と見分ける。
 // import は拡張子まで書くので（allowImportingTsExtensions）、道は tsconfig.json の paths なしで解ける。

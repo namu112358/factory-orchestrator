@@ -19,7 +19,7 @@ const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const pkcs1 = String(privateKey.export({ type: "pkcs1", format: "pem" }));
 const pkcs8 = String(privateKey.export({ type: "pkcs8", format: "pem" }));
 
-const sign = async (der: Uint8Array, input: string): Promise<Uint8Array> => {
+const sign = async (der: Uint8Array<ArrayBuffer>, input: string): Promise<Uint8Array> => {
   const key = await webcrypto.subtle.importKey(
     "pkcs8",
     der,
