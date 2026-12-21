@@ -67,7 +67,7 @@ node --experimental-strip-types scripts/estimate-d1-writes.ts migrations/00NN_xx
 - 係の PR を bot に作らせるときは、読む App とは別の GitHub App を作り、`GITHUB_PR_APP_ID`（変数）・`GITHUB_PR_APP_PRIVATE_KEY`（秘密の値）に置きます（任意）。
   - 係の Routine は、GitHub への呼び出しの資格をクラウドの中継が持ち主のものに差し替えるので、自分で PR を作ると作者が持ち主になります。持ち主は自分の PR を Code Owner として Approve できません。置くと、係は push だけして、指揮がこの App で draft の PR を作ります（作者は `<App の slug>[bot]`）。
   - Repository permissions は Pull requests の Read and write だけにし、Webhook は Active を外して作り、係が PR を作るリポジトリにだけ入れます。読む App と分けるのは、読むトークンに書き込みの権限を持たせないためです。
-  - 置いたら、`ROUTINE_PR_AUTHOR` と `.mergify.yml` の `author=` を `<App の slug>[bot]` に合わせます。Mergify が自動でマージするのは bot の PR だけになり、人が出す PR は人がマージします。
+  - 置いたら、`ROUTINE_PR_AUTHOR` と `.mergify.yml` の `author=` を `<App の slug>[bot]` に合わせます。Mergify が自動でマージするのは bot の PR だけになり、持ち主が出す PR は持ち主が `@mergifyio queue` とコメントしたときに入ります。
 - `GITHUB_READ_TOKEN` は、公開のリポジトリなら Issues・Pull requests の read で足ります。リポジトリの Webhooks の read を足すと、指揮が書けない状態から戻ったときに、落とした Webhook の配達を数えます（無ければ `/state` の `catchUp.last.unreadable` が `forbidden`。`docs/design/director.md`）。
 - `ROUTINE_FIRE_PORTS_<ログイン名>` の形は `docs/design/routines.md` にあります。
 
