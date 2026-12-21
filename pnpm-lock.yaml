@@ -185,6 +185,9 @@ importers:
 
   .:
     dependencies:
+      '@fallow-cli/beacon':
+        specifier: 0.15.0
+        version: 0.15.0(oxc-coverage-instrument@0.22.0)
       '@octokit/core':
         specifier: 7.0.8
         version: 7.0.8
@@ -225,6 +228,9 @@ importers:
       knip:
         specifier: 6.55.0
         version: 6.55.0
+      oxc-coverage-instrument:
+        specifier: 0.22.0
+        version: 0.22.0
       oxfmt:
         specifier: 0.83.0
         version: 0.83.0
@@ -558,6 +564,18 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@fallow-cli/beacon@0.15.0':
+    resolution: {integrity: sha512-7McFo43/As86QFpcUWC8P4ajAj3+ajybnNQh52gnhnvEHFhsKreqTjhIcvFEPzGS3Zp4OXPEckJjdwxxE/ng7A==}
+    hasBin: true
+    peerDependencies:
+      '@vercel/functions': ^3.10.4
+      oxc-coverage-instrument: 0.22.0
+    peerDependenciesMeta:
+      '@vercel/functions':
+        optional: true
+      oxc-coverage-instrument:
+        optional: true
+
   '@fallow-cli/darwin-arm64@3.59.1':
     resolution: {integrity: sha512-LZQbKcyifqFCsJQztkI4YVZ5ULl7d/UcuEpBIZTWMbrhimHiN0H0yrX+sKN6gdeD7yN6v+ZC/GKb4UjjiIV/PA==}
     cpu: [arm64]
@@ -829,6 +847,53 @@ packages:
 
   '@octokit/types@18.0.0':
     resolution: {integrity: sha512-l6bAF43PNxkJp6g+W4PjoUSSkxHomXw2nOum5CTftJz1NlV3vu93NImgOYtLf6CbBUb5j+fiuzW0PPQ5JTSvZA==}
+
+  '@oxc-coverage-instrument/binding-darwin-arm64@0.22.0':
+    resolution: {integrity: sha512-Ytc7jga3zBZBr6dJtOHCaYuQV9SBxQoAeJ+zVlqPNcFEIYpx5iESNm99u+qmc6c5j3fTNwz++IiY7rFwD+ci/w==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@oxc-coverage-instrument/binding-darwin-x64@0.22.0':
+    resolution: {integrity: sha512-NbkruXi2K133BXZVUDCsuxQEfiRqc6J30tsJZK6UWKFAJy0C+6flMdtAS/r9p/PC7GcHLb+qy422NJ3EHcV/FQ==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@oxc-coverage-instrument/binding-linux-arm64-gnu@0.22.0':
+    resolution: {integrity: sha512-+6Y3PL7/4KfZ3fXS49dJ7LT+Zn/CWdLsV8YqBBFNhLkP3gJER1xUFxKFKKWnCMnEDh449LImq1HGAbQK8vqXHw==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@oxc-coverage-instrument/binding-linux-x64-gnu@0.22.0':
+    resolution: {integrity: sha512-YtwbKSOVFK+Y+k6wCQAC5HUMZ05EDtNSWf7XSK7tuztbxefVKRZzzCtD25C8DHkHvzO0FoIjrCybt1m7j3tB6w==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@oxc-coverage-instrument/binding-linux-x64-musl@0.22.0':
+    resolution: {integrity: sha512-mAoHG4u6Zb3r759D/vglIR2Tv7DJ7mZzZbZ5BlZcl1X/2mFNnuUOM6R4I8TwxDz+O0cjIwGJSpmwUX7lQhoFUg==}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  '@oxc-coverage-instrument/binding-wasm32-wasi-singlethreaded@0.22.0':
+    resolution: {integrity: sha512-QyjPKV0Ai/wgL2LENPf7f//9hFGLxVXELNHWDpVoROe1XrEoma1CEQLcd0YxeagJOOdKdmLK7N66g96o5FkRZg==}
+    engines: {node: ^20.19.0 || ^22.13.0 || >=23.5.0}
+
+  '@oxc-coverage-instrument/binding-wasm32-wasi@0.22.0':
+    resolution: {integrity: sha512-qric58s/7vCJsZUZJaI5pi5TuGy3xDOrzDWuvqsG7qwYQsozcpTgvJJK9oszLmVLinP89RE54f6ijbrx6OQT9Q==}
+    engines: {node: ^20.19.0 || ^22.13.0 || >=23.5.0}
+    cpu: [wasm32]
+
+  '@oxc-coverage-instrument/binding-win32-arm64-msvc@0.22.0':
+    resolution: {integrity: sha512-DjJY8cI+SQ83WupdGpzR1oKzXMuRHwVNwL/jAJtNKszwI6R3fgLrAALDKgFasYyZqKR59AHLK1l/cXtmI1ppJQ==}
+    cpu: [arm64]
+    os: [win32]
+
+  '@oxc-coverage-instrument/binding-win32-x64-msvc@0.22.0':
+    resolution: {integrity: sha512-Bh77reeC0u9JErK5SCclBZMwhq7G8da6XGognMCQy6yNRvdEnc85haBwUkI3LjZ33JvuhHrC1Q0oPwuzUCDASA==}
+    cpu: [x64]
+    os: [win32]
 
   '@oxc-parser/binding-android-arm-eabi@0.161.0':
     resolution: {integrity: sha512-7rZxHs0ZndC5wp8OAooueAJp+qMjycAvhGerKMg8Kc3y2x7pdvqJ6m9YxIwZ/cao0/w9R5/HL63zRMWrL7+PYQ==}
@@ -2161,6 +2226,17 @@ packages:
     resolution: {integrity: sha512-5vvB5+W7ePv+p3uqxi+RcW1XAzLW0/hxt3/4X4Lc4qHudzOhmBiBwOY6DRob4WnanAEGvNcLjF+KNOufrUoEQw==}
     engines: {node: '>=12.20.0'}
 
+  oxc-coverage-instrument@0.22.0:
+    resolution: {integrity: sha512-1vpLSIvbNVNdq8l/699Bj40B3OflGg3AsZvuIx8UkQcnlfcnGA8xcfcMrNX3CJtWxaAZvPr1wDDbZ+Hwl9uDGw==}
+    peerDependencies:
+      '@babel/core': ^7.0.0 || ^8.0.0
+      test-exclude: ^6.0.0 || ^7.0.0 || ^8.0.0
+    peerDependenciesMeta:
+      '@babel/core':
+        optional: true
+      test-exclude:
+        optional: true
+
   oxc-parser@0.161.0:
     resolution: {integrity: sha512-l1gf4O5aRXIAcrxqknUJMWH+qVTG9v2AeBNrHz7EDxn8ncoZa/1qy/6Wy8M8EGngcZrxK4Jt00kIH3yebLWiGA==}
     engines: {node: ^20.19.0 || >=22.12.0}
@@ -2635,7 +2711,6 @@ snapshots:
     dependencies:
       '@emnapi/wasi-threads': 2.2.0
       tslib: 2.9.1
-    optional: true
 
   '@emnapi/runtime@1.11.3':
     dependencies:
@@ -2645,12 +2720,10 @@ snapshots:
   '@emnapi/runtime@2.0.0-beta.3':
     dependencies:
       tslib: 2.9.1
-    optional: true
 
   '@emnapi/wasi-threads@2.2.0':
     dependencies:
       tslib: 2.9.1
-    optional: true
 
   '@esbuild/aix-ppc64@0.28.2':
     optional: true
@@ -2729,6 +2802,10 @@ snapshots:
 
   '@esbuild/win32-x64@0.28.2':
     optional: true
+
+  '@fallow-cli/beacon@0.15.0(oxc-coverage-instrument@0.22.0)':
+    optionalDependencies:
+      oxc-coverage-instrument: 0.22.0
 
   '@fallow-cli/darwin-arm64@3.59.1':
     optional: true
@@ -2891,7 +2968,6 @@ snapshots:
       '@emnapi/core': 2.0.0-beta.3
       '@emnapi/runtime': 2.0.0-beta.3
       '@tybys/wasm-util': 0.10.5
-    optional: true
 
   '@octokit/auth-token@6.0.0': {}
 
@@ -2939,6 +3015,41 @@ snapshots:
   '@octokit/types@18.0.0':
     dependencies:
       '@octokit/openapi-types': 29.0.1
+
+  '@oxc-coverage-instrument/binding-darwin-arm64@0.22.0':
+    optional: true
+
+  '@oxc-coverage-instrument/binding-darwin-x64@0.22.0':
+    optional: true
+
+  '@oxc-coverage-instrument/binding-linux-arm64-gnu@0.22.0':
+    optional: true
+
+  '@oxc-coverage-instrument/binding-linux-x64-gnu@0.22.0':
+    optional: true
+
+  '@oxc-coverage-instrument/binding-linux-x64-musl@0.22.0':
+    optional: true
+
+  '@oxc-coverage-instrument/binding-wasm32-wasi-singlethreaded@0.22.0':
+    dependencies:
+      '@emnapi/core': 2.0.0-beta.3
+      '@emnapi/runtime': 2.0.0-beta.3
+      '@napi-rs/wasm-runtime': 1.2.7(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
+    optional: true
+
+  '@oxc-coverage-instrument/binding-wasm32-wasi@0.22.0':
+    dependencies:
+      '@emnapi/core': 2.0.0-beta.3
+      '@emnapi/runtime': 2.0.0-beta.3
+      '@napi-rs/wasm-runtime': 1.2.7(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
+    optional: true
+
+  '@oxc-coverage-instrument/binding-win32-arm64-msvc@0.22.0':
+    optional: true
+
+  '@oxc-coverage-instrument/binding-win32-x64-msvc@0.22.0':
+    optional: true
 
   '@oxc-parser/binding-android-arm-eabi@0.161.0':
     optional: true
@@ -3325,7 +3436,6 @@ snapshots:
   '@tybys/wasm-util@0.10.5':
     dependencies:
       tslib: 2.9.1
-    optional: true
 
   '@types/chai@5.2.3':
     dependencies:
@@ -3882,6 +3992,22 @@ snapshots:
 
   obug@3.0.0: {}
 
+  oxc-coverage-instrument@0.22.0:
+    dependencies:
+      '@emnapi/core': 2.0.0-beta.3
+      '@emnapi/runtime': 2.0.0-beta.3
+      '@napi-rs/wasm-runtime': 1.2.7(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
+    optionalDependencies:
+      '@oxc-coverage-instrument/binding-darwin-arm64': 0.22.0
+      '@oxc-coverage-instrument/binding-darwin-x64': 0.22.0
+      '@oxc-coverage-instrument/binding-linux-arm64-gnu': 0.22.0
+      '@oxc-coverage-instrument/binding-linux-x64-gnu': 0.22.0
+      '@oxc-coverage-instrument/binding-linux-x64-musl': 0.22.0
+      '@oxc-coverage-instrument/binding-wasm32-wasi': 0.22.0
+      '@oxc-coverage-instrument/binding-wasm32-wasi-singlethreaded': 0.22.0
+      '@oxc-coverage-instrument/binding-win32-arm64-msvc': 0.22.0
+      '@oxc-coverage-instrument/binding-win32-x64-msvc': 0.22.0
+
   oxc-parser@0.161.0:
     dependencies:
       '@oxc-project/types': 0.161.0
@@ -4137,8 +4263,7 @@ snapshots:
       minimist: 1.2.8
       strip-bom: 3.0.0
 
-  tslib@2.9.1:
-    optional: true
+  tslib@2.9.1: {}
 
   typescript@7.0.2:
     optionalDependencies:

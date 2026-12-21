@@ -4,7 +4,7 @@ const SHA = /^[0-9a-f]{4,40}$/u;
 
 /** GIT_SHA は任意なので、生成した Env の型には無い */
 type HealthEnv = Pick<Env, "DIRECTOR_MODE"> & {
-  /** 配った commit の短い SHA（`wrangler deploy --var GIT_SHA:...` で渡す。wrangler.jsonc には書かない） */
+  /** 配った commit の SHA（`wrangler deploy --var GIT_SHA:...` で渡す。wrangler.jsonc には書かない） */
   GIT_SHA?: string;
 };
 

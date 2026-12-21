@@ -266,10 +266,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: ${{ inputs.target }}
+    env:
+      # Fallow Cloud の実行時カバレッジのプロジェクト（docs/runbooks/fallow.md）。beacon の projectId
+      # （src/telemetry/core/coverage.ts の COVERAGE_PROJECT_ID）と同じ値にする（test/core/deploy-workflow.test.ts）
+      FALLOW_PROJECT_ID: namu112358/factory-orchestrator
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Fallow Cloud の関数の一覧（upload-inventory）は git の履歴を読み、浅い clone では落ちる
+          fetch-depth: 0
       # Node 26 は corepack を同梱しないので、pnpm は package.json の packageManager の版を pnpm/action-setup で入れる。
       # setup-node の cache: pnpm が pnpm を使うので、setup-node より先に置く
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -295,6 +301,38 @@ jobs:
           node --experimental-strip-types --no-warnings scripts/render-wrangler-config.ts
           --out "$CONFIG" --secrets-out "$RUNNER_TEMP/worker-secrets.json"
 
+      - name: 配る commit を決める
+        # /health の version・beacon の commitSha・Fallow Cloud に送る一覧・source map・配りの登録を、同じ 40 桁の SHA に揃える
+        id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: 実行時カバレッジを送るかを決める
+        # Worker の環境の beacon の鍵（WORKER_SECRET_BEACON_API_KEY）と Fallow Cloud の鍵（FALLOW_API_KEY）が揃ったときだけ送る
+        # （docs/runbooks/fallow.md）。片方だけなら、計数を付けずに配り、まとめに出す
+        id: coverage
+        env:
+          BEACON_KEY: ${{ secrets.WORKER_SECRET_BEACON_API_KEY != '' }}
+          FALLOW_KEY: ${{ secrets.FALLOW_API_KEY != '' }}
+        run: |
+          if [ "$BEACON_KEY" = "true" ] && [ "$FALLOW_KEY" = "true" ]; then
+            echo "on=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "on=false" >> "$GITHUB_OUTPUT"
+          if [ "$BEACON_KEY" = "true" ] || [ "$FALLOW_KEY" = "true" ]; then
+            msg="実行時カバレッジの鍵が片方しか無いので、計数を付けずに配る（WORKER_SECRET_BEACON_API_KEY と FALLOW_API_KEY の両方が要る）"
+            echo "::warning::$msg"
+            {
+              echo "## 実行時カバレッジ"
+              echo "$msg（docs/runbooks/fallow.md）。"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: src に実行時カバレッジの計数を付ける
+        # 束ねる前の src を書き換える（commit せず、配った後に戻す）。計数を付けられないファイルがあれば、マイグレーションの前に止まる
+        if: steps.coverage.outputs.on == 'true'
+        run: node --experimental-strip-types --no-warnings scripts/instrument-coverage.ts
+
       - name: マイグレーションを当てる（estimate で見積もったものだけ）
         # estimate と同じ commit なので、当てるのは見積もったものと同じか、その間に人が当てた分だけ少ない
         if: ${{ needs.estimate.outputs.pending != '' }}
@@ -303,12 +341,10 @@ jobs:
         run: pnpm exec wrangler d1 migrations apply DB --remote -c "$CONFIG"
 
       - name: 配る
-        id: deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          SHA: ${{ steps.commit.outputs.sha }}
         run: |
-          sha="$(git rev-parse --short HEAD)"
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
           # 変数は設定のファイルのものだけにする（--keep-vars を付けない）。秘密の値は足すだけで、ほかは消えない
           secrets=()
           if jq -e 'length > 0' "$RUNNER_TEMP/worker-secrets.json" > /dev/null; then
@@ -316,16 +352,30 @@ jobs:
           fi
           # 出力の URL（Worker の URL）と、人ごとの名前のログイン名はログに残さない。変数の値も束ねの表に出さない
           # （wrangler は 40 字を超える値の頭を出し、GitHub の伏せ字は Secrets の値の全体と一致する字にしか当たらない）
-          pnpm exec wrangler deploy -c "$CONFIG" "${secrets[@]}" --var "GIT_SHA:$sha" 2>&1 \
+          # 束ねた物と source map は dist に書く（Fallow Cloud に source map を送る。リポジトリの根の下に置くと、map の元の道が src/... になる）
+          pnpm exec wrangler deploy -c "$CONFIG" "${secrets[@]}" --var "GIT_SHA:$SHA" --outdir dist 2>&1 \
             | sed -E -e 's#^(env\.[A-Za-z0-9_]+) \(.*\)( +Environment Variable)#\1 (<…>)\2#' -e 's#https?://[^[:space:]]+#<URL>#g' -e 's#ROUTINE_FIRE_PORTS_[A-Za-z0-9_-]+#ROUTINE_FIRE_PORTS_<…>#g'
 
       - name: 秘密の値のファイルを消す
         if: always()
         run: rm -f "$RUNNER_TEMP/worker-secrets.json"
 
+      - name: src の計数を外す
+        # 関数の一覧は、計数を付ける前の src から作る（作業の木が変わっていると、一覧を送る道具が止まる）
+        if: steps.coverage.outputs.on == 'true'
+        run: git checkout -- src
+
+      - name: source map を Fallow Cloud に送る
+        if: steps.coverage.outputs.on == 'true'
+        continue-on-error: true
+        env:
+          FALLOW_API_KEY: ${{ secrets.FALLOW_API_KEY }}
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: pnpm exec fallow coverage upload-source-maps --dir dist --repo "$FALLOW_PROJECT_ID" --git-sha "$SHA"
+
       - name: /health の version を確かめる
         env:
-          SHA: ${{ steps.deploy.outputs.sha }}
+          SHA: ${{ steps.commit.outputs.sha }}
         run: |
           # 配った設定のファイルの URL を読む（置いた値でも、配りが組み立てた値でも同じ所にある）。頭の行はコメント
           base="$(tail -n +2 "$CONFIG" | jq -r '.vars.WORKER_PUBLIC_URL // empty')"
@@ -355,6 +405,62 @@ jobs:
             echo "**\`/health\` の version が、配った commit \`$SHA\` と合わない。** docs/runbooks/deploy.md の「止まったとき」を見る。"
           } >> "$GITHUB_STEP_SUMMARY"
           exit 1
+
+      - name: 関数の一覧を Fallow Cloud に送る
+        # 一覧を送ると配りも登録されるので、配って /health を確かめた後に送る。計数を付けた src は Worker に入らないので、src だけにする
+        # （ほかを入れると、動かないスクリプトやテストの関数が「呼ばれない」に並ぶ）。Fallow Cloud が落ちていても配りは止めない
+        if: steps.coverage.outputs.on == 'true'
+        continue-on-error: true
+        env:
+          FALLOW_API_KEY: ${{ secrets.FALLOW_API_KEY }}
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: pnpm exec fallow coverage upload-inventory --project-id "$FALLOW_PROJECT_ID" --git-sha "$SHA" --include-paths 'src/**'
+
+      - name: 配りを Fallow Cloud に知らせる
+        if: steps.coverage.outputs.on == 'true'
+        continue-on-error: true
+        env:
+          FALLOW_API_KEY: ${{ secrets.FALLOW_API_KEY }}
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          body="$(jq -cn --arg repo "$FALLOW_PROJECT_ID" --arg sha "$SHA" '{repo: $repo, gitSha: $sha}')"
+          curl -fsS -o /dev/null --max-time 30 -X POST https://api.fallow.cloud/v1/deployments \
+            -H "Authorization: Bearer $FALLOW_API_KEY" -H "Content-Type: application/json" -d "$body"
+          echo "Fallow Cloud に配り（$SHA）を知らせた"
+
+      - name: 実行時カバレッジが届いたかを確かめる
+        # /health を読んだ isolate の beacon が、最初の計数を送る（POST /v1/ingest）。Fallow Cloud の確かめの口で、
+        # 一覧・source map・配り・計数が揃ったか（complete）を見る。揃わなくても配りは止めず、答えをまとめに出す
+        if: steps.coverage.outputs.on == 'true'
+        env:
+          FALLOW_API_KEY: ${{ secrets.FALLOW_API_KEY }}
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          repo="$(jq -rn --arg r "$FALLOW_PROJECT_ID" '$r | @uri')"
+          url="https://api.fallow.cloud/v1/repos/$repo/activation?sha=$SHA"
+          # 計数が届いて数えられるのを待つため、10 秒おきに 6 回まで読む
+          for i in 1 2 3 4 5 6; do
+            body="$(curl -fsS --max-time 30 -H "Authorization: Bearer $FALLOW_API_KEY" "$url" || true)"
+            complete="$(jq -r '.complete // false' <<<"$body" 2>/dev/null || echo false)"
+            if [ "$complete" = "true" ]; then break; fi
+            if [ "$i" -lt 6 ]; then sleep 10; fi
+          done
+          {
+            echo "## 実行時カバレッジ"
+            if [ "$complete" = "true" ]; then
+              echo "Fallow Cloud で、commit \`$SHA\` の一覧・source map・配り・計数が揃った（complete）。"
+            else
+              echo "**Fallow Cloud で、commit \`$SHA\` の段がまだ揃っていない。** 下の答えで残りを見る（docs/runbooks/fallow.md）。"
+              if [ -n "$body" ] && jq . <<<"$body" > /dev/null 2>&1; then
+                echo '```json'
+                jq . <<<"$body"
+                echo '```'
+              else
+                echo "（確かめの口の答えを読めなかった）"
+              fi
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$complete" != "true" ]; then echo "::warning::実行時カバレッジの段がまだ揃っていない（まとめを見る）"; fi
 
       - name: 配った物にタグを付ける
         # タグは無くても動くので、付けられなくても配りは止めない（道具はいつも 0 で終わり、理由をまとめに出す）
