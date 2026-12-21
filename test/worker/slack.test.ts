@@ -523,8 +523,16 @@ describe("DM の宛先を読む GitHub の Issue", () => {
         },
         true,
       ],
+      [
+        "時間切れ",
+        () => {
+          throw new DOMException("timed out", "AbortError");
+        },
+        true,
+      ],
       ["無い", () => new Response("{}", { status: 404 }), false],
       ["権限が無い", () => new Response("{}", { status: 403 }), false],
+      ["PR の番号", () => Response.json({ number: 1, pull_request: {} }), false],
     ];
     for (const [i, [name, answer, retry]] of cases.entries()) {
       const fake = new FakeSlack();
@@ -545,6 +553,24 @@ describe("DM の宛先を読む GitHub の Issue", () => {
         ]);
       }
     }
+  });
+
+  it("GitHub のトークンが無ければ、GitHub を読まずに github で残す", async () => {
+    const fake = new FakeSlack();
+    fake.issue(150, { assignees: ["alice"] });
+    const notice: DmNotice = { kind: "dm", id: "n-150", issue: 150, reason: "help", pr: null };
+    const noGithub = slackEnv({
+      GITHUB_READ_TOKEN: undefined,
+      GITHUB_WRITE_TOKEN: undefined,
+      GITHUB_APP_ID: undefined,
+    });
+    const result = await deliver(fake, [notice], noGithub);
+    expect(result.explicitAcks).toHaveLength(1);
+    expect(fake.githubReads).toBe(0);
+    expect(fake.posts).toEqual([]);
+    expect(await rows("id = ?", "n-150")).toEqual([
+      expect.objectContaining({ result: "skipped", detail: "github" }),
+    ]);
   });
 });
 
