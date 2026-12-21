@@ -340,7 +340,7 @@ describe(".mergify.yml の条件は、決まりの値に合う", () => {
       "merge_protections_settings",
       "queue_rules",
     ]);
-    assert.equal(mergify.queueCount, 2);
+    assert.equal(mergify.queueCount, 3);
     assert.equal(mergify.queue.mergeMethod, "squash");
     assert.ok(mergify.autoMerge.includes("-draft"), "auto_merge_conditions");
     assert.ok(mergify.queue.queue.includes("-draft"), "queue_conditions");
