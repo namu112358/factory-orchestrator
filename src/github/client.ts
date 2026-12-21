@@ -1,5 +1,6 @@
 import { Octokit } from "@octokit/core";
 import { paginateRest } from "@octokit/plugin-paginate-rest";
+import { RequestError } from "@octokit/request-error";
 
 import { GITHUB_API_VERSION } from "./api.ts";
 
@@ -34,3 +35,7 @@ export function githubClient(options: {
   });
   return client;
 }
+
+/** 記録に出す誤り。答えがあれば status だけ、届かなければ元の誤り（Octokit は届かなかった誤りを status 500 の RequestError に包む） */
+export const shownError = (error: unknown): unknown =>
+  error instanceof RequestError ? (error.response?.status ?? error.cause ?? error) : error;
