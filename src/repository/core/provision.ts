@@ -23,7 +23,8 @@ export type WebhookSpec = { url: string; contentType: "json"; events: readonly s
 export type Desired = {
   queues: readonly string[];
   labels: readonly LabelSpec[];
-  webhook: WebhookSpec;
+  /** null: リポジトリの Webhook を作らない（GitHub App の Webhook で受ける Worker） */
+  webhook: WebhookSpec | null;
 };
 
 export type CurrentLabel = { name: string; color: string; description: string | null };
@@ -46,6 +47,7 @@ export type Current = {
 type LabelDrift = { spec: LabelSpec; current: CurrentLabel };
 
 type WebhookDiff =
+  | { state: "skip" }
   | { state: "create"; spec: WebhookSpec }
   | { state: "ok"; id: number }
   | { state: "drift"; id: number; problems: string[] };
@@ -86,14 +88,16 @@ export const inputErrors = (queuePrefix: string | null, workerUrl: string): stri
 const normalizeUrl = (url: string): string => url.trim().replace(/(?<!\/)\/+$/u, "");
 
 /** 入力は inputErrors で確かめた後に渡す */
-export const desiredSet = (queuePrefix: string | null, workerUrl: string): Desired => ({
+export const desiredSet = (
+  queuePrefix: string | null,
+  workerUrl: string,
+  webhook = true,
+): Desired => ({
   queues: queuePrefix === null ? [] : QUEUE_SUFFIXES.map((suffix) => `${queuePrefix}${suffix}`),
   labels: LABEL_SPECS,
-  webhook: {
-    url: `${normalizeUrl(workerUrl)}/github`,
-    contentType: "json",
-    events: WEBHOOK_EVENTS,
-  },
+  webhook: webhook
+    ? { url: `${normalizeUrl(workerUrl)}/github`, contentType: "json", events: WEBHOOK_EVENTS }
+    : null,
 });
 
 const webhookProblems = (spec: WebhookSpec, hook: CurrentWebhook): string[] => {
@@ -130,19 +134,18 @@ export const diffProvision = (desired: Desired, current: Current): ProvisionDiff
     else labels.ok.push(spec.name);
   }
 
-  const target = normalizeUrl(desired.webhook.url);
-  const same = current.webhooks.filter((h) => normalizeUrl(h.url) === target);
-  let webhook: WebhookDiff;
-  if (same.length === 0) webhook = { state: "create", spec: desired.webhook };
-  else {
-    const fit = same.find((h) => webhookProblems(desired.webhook, h).length === 0);
-    if (fit !== undefined) webhook = { state: "ok", id: fit.id };
-    else {
-      const first = same[0]!;
-      webhook = { state: "drift", id: first.id, problems: webhookProblems(desired.webhook, first) };
-    }
-  }
-  return { queues, labels, webhook };
+  return { queues, labels, webhook: webhookDiff(desired.webhook, current.webhooks) };
+};
+
+const webhookDiff = (spec: WebhookSpec | null, hooks: readonly CurrentWebhook[]): WebhookDiff => {
+  if (spec === null) return { state: "skip" };
+  const target = normalizeUrl(spec.url);
+  const same = hooks.filter((h) => normalizeUrl(h.url) === target);
+  const [first] = same;
+  if (first === undefined) return { state: "create", spec };
+  const fit = same.find((h) => webhookProblems(spec, h).length === 0);
+  if (fit !== undefined) return { state: "ok", id: fit.id };
+  return { state: "drift", id: first.id, problems: webhookProblems(spec, first) };
 };
 
 /** Webhook のずれは人が直すので数えない */
@@ -151,6 +154,19 @@ export const pendingCount = (diff: ProvisionDiff): number =>
   diff.labels.create.length +
   diff.labels.fix.length +
   (diff.webhook.state === "create" ? 1 : 0);
+
+const webhookLines = (w: WebhookDiff, verb: string): string[] => {
+  if (w.state === "skip") return ["  - 作らない（--no-webhook。GitHub App の Webhook で受ける）"];
+  if (w.state === "create")
+    return [
+      `  - ${verb}: ${w.spec.url}（Content type ${w.spec.contentType}・出来事 ${w.spec.events.join("・")}。秘密の値は環境変数 GITHUB_WEBHOOK_SECRET から渡す）`,
+    ];
+  if (w.state === "ok") return [`  - ある: id ${w.id}`];
+  return [
+    `  - ずれている（直さない。人が GitHub の画面で直す）: id ${w.id}`,
+    ...w.problems.map((p) => `    - ${p}`),
+  ];
+};
 
 /** 秘密の値は受け取らない（出力に入りようがない）。apply でも「作った」とは書かない（結果は道具が別に出す） */
 export const renderPlan = (repo: string, diff: ProvisionDiff, apply: boolean): string => {
@@ -170,17 +186,7 @@ export const renderPlan = (repo: string, diff: ProvisionDiff, apply: boolean): s
   }
   for (const name of diff.labels.ok) lines.push(`  - ある: ${name}`);
 
-  lines.push("Webhook:");
-  const w = diff.webhook;
-  if (w.state === "create")
-    lines.push(
-      `  - ${verb}: ${w.spec.url}（Content type ${w.spec.contentType}・出来事 ${w.spec.events.join("・")}。秘密の値は環境変数 GITHUB_WEBHOOK_SECRET から渡す）`,
-    );
-  else if (w.state === "ok") lines.push(`  - ある: id ${w.id}`);
-  else {
-    lines.push(`  - ずれている（直さない。人が GitHub の画面で直す）: id ${w.id}`);
-    for (const p of w.problems) lines.push(`    - ${p}`);
-  }
+  lines.push("Webhook:", ...webhookLines(diff.webhook, verb));
 
   lines.push("");
   const n = pendingCount(diff);

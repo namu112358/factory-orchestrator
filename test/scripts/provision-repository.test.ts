@@ -29,6 +29,7 @@ const OPTS: Options = {
   queuePrefix: PREFIX,
   workerUrl: WORKER_URL,
   accountId: ACCOUNT,
+  webhook: true,
   apply: false,
 };
 const ALL_ARGS = [
@@ -42,6 +43,7 @@ const ALL_ARGS = [
   ACCOUNT,
 ];
 const desired = desiredSet(PREFIX, WORKER_URL);
+const HOOK = desired.webhook ?? assert.fail("Webhook の一式がある");
 
 const EMPTY: Current = { queues: [], labels: [], webhooks: [] };
 
@@ -186,7 +188,7 @@ describe("provision", () => {
       webhooks: [
         {
           id: 3,
-          url: desired.webhook.url,
+          url: HOOK.url,
           contentType: "json",
           events: WEBHOOK_EVENTS,
           active: true,
@@ -202,9 +204,7 @@ describe("provision", () => {
     const f = fakeOps({
       queues: desired.queues,
       labels: LABEL_SPECS.map((l) => ({ ...l })),
-      webhooks: [
-        { id: 3, url: desired.webhook.url, contentType: "json", events: ["issues"], active: true },
-      ],
+      webhooks: [{ id: 3, url: HOOK.url, contentType: "json", events: ["issues"], active: true }],
     });
     const c = captured();
     const code = await provision(
@@ -289,17 +289,17 @@ describe("commandOps", () => {
 
   it("Webhook を作るとき、秘密の値は標準入力にだけ入り、引数に入らない", async () => {
     const r = fakeRunner(() => ({}));
-    await commandOps(ACCOUNT, r.run).createWebhook(REPO, desired.webhook, SECRET);
+    await commandOps(ACCOUNT, r.run).createWebhook(REPO, HOOK, SECRET);
     assert.equal(r.runs.length, 1);
     const x = r.runs[0]!;
     assert.deepEqual(x.args, ["api", "-X", "POST", `repos/${REPO}/hooks`, "--input", "-"]);
     assert.ok(!x.args.join(" ").includes(SECRET));
     const body = JSON.parse(x.input ?? "{}");
     assert.equal(body.config.secret, SECRET);
-    assert.equal(body.config.url, desired.webhook.url);
+    assert.equal(body.config.url, HOOK.url);
     assert.equal(body.config.content_type, "json");
     assert.deepEqual(body.events, WEBHOOK_EVENTS);
-    assert.deepEqual(webhookRequest(REPO, desired.webhook, SECRET).args, x.args);
+    assert.deepEqual(webhookRequest(REPO, HOOK, SECRET).args, x.args);
   });
 
   it("形の違うリポジトリ・キューの名前は、コマンドを流す前に断る", async () => {
@@ -310,7 +310,7 @@ describe("commandOps", () => {
       await assert.rejects(ops.createLabel(repo, LABEL_SPECS[0]!), /owner\/name/u, repo);
       await assert.rejects(ops.updateLabel(repo, LABEL_SPECS[0]!), /owner\/name/u, repo);
       await assert.rejects(ops.listWebhooks(repo), /owner\/name/u, repo);
-      await assert.rejects(ops.createWebhook(repo, desired.webhook, SECRET), /owner\/name/u, repo);
+      await assert.rejects(ops.createWebhook(repo, HOOK, SECRET), /owner\/name/u, repo);
     }
     for (const name of ["--help", "Bad", "x-", ""])
       await assert.rejects(ops.createQueue(name), /キューの名前の形/u, name);
@@ -320,7 +320,7 @@ describe("commandOps", () => {
   it("Webhook の作成が落ちても、誤りの文に秘密の値を出さない", async () => {
     const r = fakeRunner(() => ({ status: 1, stderr: `bad request: ${SECRET}` }));
     await assert.rejects(
-      commandOps(ACCOUNT, r.run).createWebhook(REPO, desired.webhook, SECRET),
+      commandOps(ACCOUNT, r.run).createWebhook(REPO, HOOK, SECRET),
       (e: Error) => {
         assert.ok(!e.message.includes(SECRET));
         assert.match(e.message, /\*\*\*/u);
@@ -353,10 +353,10 @@ describe("commandOps", () => {
 
   it("Webhook の一覧は送り先・Content type・出来事を読む", async () => {
     const r = fakeRunner(() => ({
-      stdout: `{"id":7,"active":true,"events":["issues"],"url":"${desired.webhook.url}","contentType":"json"}\n`,
+      stdout: `{"id":7,"active":true,"events":["issues"],"url":"${HOOK.url}","contentType":"json"}\n`,
     }));
     assert.deepEqual(await commandOps(ACCOUNT, r.run).listWebhooks(REPO), [
-      { id: 7, url: desired.webhook.url, contentType: "json", events: ["issues"], active: true },
+      { id: 7, url: HOOK.url, contentType: "json", events: ["issues"], active: true },
     ]);
   });
 
@@ -419,5 +419,24 @@ describe("provision（--registry。キューを作らない）", () => {
     assert.doesNotMatch(c.text(), /Cloudflare のアカウント/u);
     assert.match(c.text(), /キューは作らない/u);
     assert.doesNotMatch(c.text(), new RegExp(SECRET, "u"));
+  });
+});
+
+describe("provision（--no-webhook。GitHub App の Webhook で受ける）", () => {
+  it("引数で受ける", () => {
+    assert.equal(parseArgs([...ALL_ARGS, "--no-webhook"], {}).webhook, false);
+    assert.equal(parseArgs(ALL_ARGS, {}).webhook, true);
+  });
+
+  it("リポジトリの Webhook を読まず・作らず、秘密の値が無くても 0 で終える", async () => {
+    const f = fakeOps(EMPTY);
+    const c = captured();
+    const code = await provision({ ...OPTS, webhook: false, apply: true }, f.ops, {}, c.out);
+    assert.equal(code, 0);
+    const ops = new Set(f.calls.map((call) => call.op));
+    assert.equal(ops.has("listWebhooks"), false);
+    assert.equal(ops.has("createWebhook"), false);
+    assert.equal(ops.has("createLabel"), true);
+    assert.match(c.text(), /Webhook:\n {2}- 作らない/u);
   });
 });
