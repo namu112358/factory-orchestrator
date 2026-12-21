@@ -6,11 +6,11 @@ import { readToken } from "../github/read-token.ts";
 import { GithubApiError, GithubReader, type RunStatus } from "../github/reader.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import { issueMetas, type IssueMeta } from "../slack/core/slack.ts";
+import { parentReopenRequests } from "./core/parent-reopen.ts";
 /**
  * 見直しに積む Issue を読む（開いている Issue の一覧と網）。毎時の突き合わせ（src/reconcile/reconcile.ts）と、指揮が書けない状態から
  * 戻ったときの追いつき（src/reconcile/catch-up-store.ts）が使う。指揮は呼ばない（積むのは呼んだ側）。
  */
-import { parentReopenRequests } from "./core/parent-reopen.ts";
 import {
   NET_LIMIT,
   NET_WINDOW_MS,
