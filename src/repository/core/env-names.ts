@@ -6,6 +6,8 @@
  * `src/` の `env.<名前>` は、すべてこの表にある（同じテストで縛る）。
  */
 
+import { byCodeUnit } from "../../flow/core/order.ts";
+
 /** 値は Worker ごとの GitHub の環境に置く（secret は `WORKER_SECRET_<名前>`、var は `WORKER_VAR_<名前>`。docs/runbooks/deploy.md） */
 type EnvKind = "secret" | "var";
 
@@ -331,7 +333,7 @@ function missingOf(rows: readonly EnvName[], present: ReadonlySet<string>): Miss
     if (row.prefix || present.has(row.name)) continue;
     (row.need === "required" ? required : optional).push(row.name);
   }
-  return { required: required.sort(), optional: optional.sort() };
+  return { required: required.sort(byCodeUnit), optional: optional.sort(byCodeUnit) };
 }
 
 /** Cloudflare の Worker の設定の答え（`result.bindings`）から、名前と種類だけを写したもの */
@@ -393,7 +395,7 @@ export function checkPlacement(
     ENV_NAMES.filter((row) => row.kind === "secret" && row.need === "required"),
     secrets,
   ).required;
-  for (const list of Object.values(out)) list.sort();
+  for (const list of Object.values(out)) list.sort(byCodeUnit);
   return out;
 }
 

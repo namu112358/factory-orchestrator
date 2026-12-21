@@ -32,6 +32,7 @@ import { isAbsolute, relative, resolve } from "node:path";
 import { type ParseError, parse as parseJsoncText, printParseErrorCode } from "jsonc-parser";
 
 import { portsVarName } from "../src/dispatch/core/ports.ts";
+import { byCodeUnit } from "../src/flow/core/order.ts";
 import { login } from "../src/flow/core/person.ts";
 import {
   displayEnvName,
@@ -393,7 +394,7 @@ export const renderConfig = (
 
   // wrangler.jsonc の vars に無い変数と、秘密の値。表（src/repository/core/env-names.ts）にある名前だけを受ける
   const secrets: Record<string, string> = {};
-  for (const name of Object.keys(env).sort()) {
+  for (const name of Object.keys(env).sort(byCodeUnit)) {
     const isVar = name.startsWith(VAR_PREFIX);
     if (!isVar && !name.startsWith(SECRET_PREFIX)) continue;
     const key = name.slice((isVar ? VAR_PREFIX : SECRET_PREFIX).length);
@@ -437,13 +438,13 @@ export const renderConfig = (
   config.vars = vars;
 
   const names: Names = {
-    vars: [...Object.keys(vars), ...DEPLOY_SET_VARS].sort(),
-    secrets: Object.keys(secrets).sort(),
-    fromSecrets: fromSecrets.sort(),
-    fromVariables: fromVariables.sort(),
+    vars: [...Object.keys(vars), ...DEPLOY_SET_VARS].sort(byCodeUnit),
+    secrets: Object.keys(secrets).sort(byCodeUnit),
+    fromSecrets: fromSecrets.sort(byCodeUnit),
+    fromVariables: fromVariables.sort(byCodeUnit),
     requiredVars: Object.keys(original.vars)
       .filter((key) => !OPTIONAL_VARS.has(key) && !(key in DERIVED_VARS))
-      .sort(),
+      .sort(byCodeUnit),
   };
   if (errors.length > 0) return { ok: false, errors, names };
   return { ok: true, config, secrets, names, given };
@@ -492,7 +493,7 @@ export const valuesOf = (
   };
   const secrets = parse("GH_SECRETS");
   const vars = parse("GH_VARS");
-  for (const name of Object.keys(vars).sort()) {
+  for (const name of Object.keys(vars).sort(byCodeUnit)) {
     if (secretOnly(name))
       errors.push(
         `${shownName(name)} が Variables にある。値はもう公開のログに出ている。漏れたものとして扱う。Secrets に置き直す`,
