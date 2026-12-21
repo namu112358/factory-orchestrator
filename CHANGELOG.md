@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.15.0](https://github.com/namu112358/factory-orchestrator/compare/v0.14.0...v0.15.0) (2026-12-21)
+
+
+### 足したこと
+
+* **director:** 前提の Issue（Blocked by）が開いている間は着手しない ([#767](https://github.com/namu112358/factory-orchestrator/issues/767)) ([fb39979](https://github.com/namu112358/factory-orchestrator/commit/fb399799cac83c5baa233169ade029a5f0ed673c))
+* **director:** 直しが上限に達したら、人の番の前に AI の見直しを挟む ([#765](https://github.com/namu112358/factory-orchestrator/issues/765)) ([a46bcc4](https://github.com/namu112358/factory-orchestrator/commit/a46bcc48bbcd20140b63c87ad69a07df5eeb130f))
+* **director:** 触るファイルが重なる仕事が動いている間は、実装に着手しない ([#766](https://github.com/namu112358/factory-orchestrator/issues/766)) ([4f2f2dd](https://github.com/namu112358/factory-orchestrator/commit/4f2f2dd1ffc0a1f5e3ef7f48d48e25165960acd7))
+* **dispatch:** 配り直さずに係を止める止め札（DIRECTOR_MODE=paused）を足す ([#787](https://github.com/namu112358/factory-orchestrator/issues/787)) ([837a1d4](https://github.com/namu112358/factory-orchestrator/commit/837a1d4a2200a171af6e77d5cc977e142d014bd1))
+
+
+### 直したこと
+
+* **dispatch:** 係の PR の作者の名前を、実際の App の bot の名前に合わせる ([#796](https://github.com/namu112358/factory-orchestrator/issues/796)) ([dea1f3f](https://github.com/namu112358/factory-orchestrator/commit/dea1f3f8210124396a67590d6c58c3a9b25d7d06)), closes [#746](https://github.com/namu112358/factory-orchestrator/issues/746)
+
 ## [0.14.0](https://github.com/namu112358/factory-orchestrator/compare/v0.13.0...v0.14.0) (2026-12-21)
 
 
