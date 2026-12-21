@@ -50,7 +50,7 @@ const EXPOSED = {
   ],
   slack: ["human-entries.ts", "slack.ts"],
   reconcile: ["catch-up-store.ts"],
-  telemetry: ["axiom-counts.ts"],
+  telemetry: ["axiom-counts.ts", "coverage.ts"],
 };
 
 const escape = (text) => text.replaceAll(".", String.raw`\.`);
