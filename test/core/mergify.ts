@@ -111,13 +111,15 @@ export type MergifyConfig = {
   protectionCount: number;
   /** merge_protections の 2 つ目からの規則（main の必須チェック） */
   mainProtections: { name: string; if: string[]; success: string[] }[];
-  /** merge_protections_settings.auto_merge_conditions */
+  /** merge_protections_settings.auto_merge_conditions のうち、`or` の外の条件 */
   autoMerge: string[];
+  /** auto_merge_conditions の `or` の中の条件（`or` は 1 つまで） */
+  autoMergeAny: string[];
   /** queue_rules の default */
   queue: QueueRule;
   /** queue_rules の release（版の PR。`@mergifyio queue` のコメントでだけ入る） */
   releaseQueue: QueueRule;
-  /** queue_rules の owner（持ち主の PR。`@mergifyio queue` のコメントでだけ入る） */
+  /** queue_rules の owner（持ち主の PR） */
   ownerQueue: QueueRule;
   queueCount: number;
   /** commands_restrictions.queue.conditions */
@@ -144,6 +146,21 @@ function queueRule(rules: Yaml[], name: string): QueueRule {
   };
 }
 
+/** auto_merge_conditions を、`or` の外の条件と `or` の中の条件に分ける。`or` が 2 つ以上・ほかの入れ子があれば投げる */
+function autoMergeConditions(v: Yaml | undefined): { all: string[]; any: string[] } {
+  if (!Array.isArray(v)) throw new Error("auto_merge_conditions が並びでない");
+  const groups = v.filter((x) => typeof x !== "string");
+  if (groups.length > 1) throw new Error("auto_merge_conditions の入れ子が 2 つ以上");
+  const [group] = groups;
+  if (group !== undefined && (!isMap(group) || Object.keys(group).join(",") !== "or")) {
+    throw new Error("auto_merge_conditions の入れ子が or でない");
+  }
+  return {
+    all: v.filter((x) => typeof x === "string"),
+    any: group === undefined ? [] : strings(group.or, "auto_merge_conditions.or"),
+  };
+}
+
 /** 形が違えば投げる */
 export function readMergify(source: string): MergifyConfig {
   const root = parseYaml(source);
@@ -160,6 +177,7 @@ export function readMergify(source: string): MergifyConfig {
   const commands = root.commands_restrictions;
   const queueCommand = isMap(commands) ? commands.queue : undefined;
   if (!isMap(queueCommand)) throw new Error("commands_restrictions.queue が無い");
+  const autoMerge = autoMergeConditions(settings.auto_merge_conditions);
   return {
     top: Object.keys(root),
     protection: {
@@ -175,7 +193,8 @@ export function readMergify(source: string): MergifyConfig {
         success: strings(p.success_conditions, `merge_protections[${i + 1}].success_conditions`),
       };
     }),
-    autoMerge: strings(settings.auto_merge_conditions, "auto_merge_conditions"),
+    autoMerge: autoMerge.all,
+    autoMergeAny: autoMerge.any,
     queue: queueRule(rules, "default"),
     releaseQueue: queueRule(rules, "release"),
     ownerQueue: queueRule(rules, "owner"),
