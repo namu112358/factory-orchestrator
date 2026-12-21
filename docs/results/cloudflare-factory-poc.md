@@ -214,7 +214,7 @@ Issue の番（だれの番か）と期限を Cloudflare（Worker・Durable Obje
 | Notification（`permission_prompt`） | 79                                         |
 | SessionEnd                          | 0                                          |
 
-- Issue のコメントが 2,500 件になった 12-18 04:58 UTC の後は、記録が増えていません。
+- GitHub は 1 つの Issue に 2,500 件を超えるコメントを付けさせないので、2,500 件めの 12-18 04:58 UTC より後の記録は残っていません。
 - Stop は、セッションが止まったときだけでなく、ターンの終わりごとに出ます。PR を購読したセッションは、出来事で起きて次のターンを始めるので、Stop の後にまた動くことがあります。
 - SessionEnd は、Routine のセッションでも 1 件も出ませんでした。
 - Stop のフックの入力の `session_id` は、セッションの中の `CLAUDE_CODE_SESSION_ID`（`/claim` で名乗る ID）と同じ値でした（2026-12-18 に、クラウドのセッションで 1 回確かめた）。
