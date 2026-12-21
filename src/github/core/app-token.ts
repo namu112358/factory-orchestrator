@@ -97,6 +97,32 @@ export const accessTokenRequest = (
   permissions: { ...permissions },
 });
 
+/** 見直し・突き合わせ・書き手の権限の確かめ・Webhook の配達の数えが読むもの */
+const READ_PERMISSION_NAMES = [
+  "checks",
+  "contents",
+  "issues",
+  "metadata",
+  "pull_requests",
+  "repository_hooks",
+] as const;
+
+/**
+ * 読むトークンに頼む権限。App に書き込みの権限を入れても、読むトークンは読むだけにする。
+ * `GET /repos/{owner}/{repo}/installation` の答えの permissions にあるものだけを頼む（無い権限を頼むと 422 で断られる）。
+ * permissions を読めなければ undefined（絞らずに作る）
+ */
+export const readTokenRequest = (
+  repository: string,
+  installation: unknown,
+): AccessTokenRequest | undefined => {
+  const granted = isObject(installation) ? installation["permissions"] : undefined;
+  if (!isObject(granted)) return undefined;
+  const names = READ_PERMISSION_NAMES.filter((name) => typeof granted[name] === "string");
+  if (names.length === 0) return undefined;
+  return accessTokenRequest(repository, Object.fromEntries(names.map((name) => [name, "read"])));
+};
+
 /** `POST /app/installations/{id}/access_tokens` の答え */
 export const accessTokenOf = (json: unknown): { token: string; expiresAt: number } | null => {
   if (!isObject(json)) return null;
