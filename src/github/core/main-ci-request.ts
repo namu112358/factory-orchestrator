@@ -18,10 +18,21 @@ const MARKER = /^<!-- routines-metrics:main-ci sha=([0-9a-f]{40}|[0-9a-f]{64}) -
 /** 本文の 1 行め */
 export const mainCiMarker = (sha: string): string => `<!-- routines-metrics:main-ci sha=${sha} -->`;
 
-/** 1 行めが印なら、その SHA */
+const FENCE = /^(?:`{3}|~{3})/u;
+
+/**
+ * 印の行の SHA。係は 1 行めに書くが、リファインメントは元の本文を末尾の「元の本文」へ移す（docs/jobs/refine.md）ので、
+ * どの行でも読む。コードの囲みの中は、人が印を写しただけと見て読まない
+ */
 export function markedSha(body: string | null): string | null {
-  const first = body?.split("\n", 1)[0]?.trim() ?? "";
-  return MARKER.exec(first)?.[1] ?? null;
+  let fenced = false;
+  for (const line of body?.split("\n") ?? []) {
+    const trimmed = line.trim();
+    if (FENCE.test(trimmed)) fenced = !fenced;
+    const sha = fenced ? undefined : MARKER.exec(trimmed)?.[1];
+    if (sha !== undefined) return sha;
+  }
+  return null;
 }
 
 const issueRowShape = record({
