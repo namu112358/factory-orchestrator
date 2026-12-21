@@ -34,6 +34,7 @@ import type { Ledger, WaitRow } from "./core/plan.ts";
 import { PlanDecide, planLimits } from "./plan-decide.ts";
 import type { PlanHost } from "./plan-host.ts";
 import { initPlanTables, issueRow, type IssueRow, loadLedger, saveLedger } from "./plan-store.ts";
+import { dropTouch } from "./plan-touch.ts";
 import {
   approvalsOf,
   awaitingFireOf,
@@ -148,7 +149,8 @@ export class PlanEngine {
 
   /**
    * 毎時の突き合わせ: 台帳に終わっていない回・解いていない人待ちがある Issue、前の見直しで係が進めている状態（終わり・人が
-   * 進めている、のほか。マージ・閉じたの Webhook が落ちても拾う）だった Issue と、渡された Issue を、急がない見直しに積む
+   * 進めている、のほか。マージ・閉じたの Webhook が落ちても拾う）だった Issue、触るファイルの重なりで動いている側に数えている
+   * Issue（人が進めている PR も。落ちた合図で待ちを止めたままにしない）と、渡された Issue を、急がない見直しに積む
    */
   sweep(issues: readonly number[], now: number): number {
     const open = this.sql
@@ -157,7 +159,8 @@ export class PlanEngine {
          WHERE r.end IS NULL AND r.requested_at > COALESCE(i.closed_at, -1)
          UNION SELECT DISTINCT w.issue FROM plan_waits w JOIN plan_issues i ON i.issue = w.issue
          WHERE w.released_at IS NULL AND w.since > COALESCE(i.closed_at, -1)
-         UNION SELECT issue FROM plan_issues WHERE phase IS NULL OR phase NOT IN ('done', 'human-driven')`,
+         UNION SELECT issue FROM plan_issues WHERE phase IS NULL OR phase NOT IN ('done', 'human-driven')
+         UNION SELECT issue FROM plan_issues WHERE touch_live = 1`,
       )
       .toArray()
       .map((r) => r.issue);
@@ -255,6 +258,19 @@ export class PlanEngine {
     return done;
   }
 
+  /** PR の変更ファイルは、重なりを確かめる実装の待ちがあるときだけ読む（頭ごとに 1 回。無ければ見積もりで数える） */
+  private wantFiles(issue: number): boolean {
+    if (!this.settings().overlapGate) return false;
+    return (
+      this.sql
+        .exec(
+          "SELECT 1 FROM plan_issues WHERE turn = 'waiting' AND job = 'implement' AND issue != ? LIMIT 1",
+          issue,
+        )
+        .toArray().length > 0
+    );
+  }
+
   /** 答えは、GitHub を読んだ回数 */
   async review(issue: number, cause: string, attempts = 0, urgent = true): Promise<number> {
     const env = this.host.env() as unknown as ReadEnv;
@@ -270,6 +286,8 @@ export class PlanEngine {
           logins: [this.host.runOwner(issue)].flatMap((l) => (l === null ? [] : [l])),
           knownRefs: this.host.knownRefs(issue),
           isWriter: (login) => this.host.isWriter(login),
+          wantFiles: this.wantFiles(issue),
+          touchSha: this.issueRow(issue)?.touch_sha ?? null,
         },
       );
     } catch (error) {
@@ -297,6 +315,9 @@ export class PlanEngine {
             attempts + 1,
             cause,
           );
+        }
+        if (read.outcome === "not-found") {
+          dropTouch(this.sql, issue, (w) => this.signal(w, "overlap", true, now));
         }
         this.host.enqueue(this.decider.reviewRecord(read, { issue, cause, now, timing }, null));
         return;

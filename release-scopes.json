@@ -44,7 +44,8 @@
         "src/telemetry/**",
         "scripts/dashboard.ts",
         "scripts/collect-dashboard.ts",
-        "scripts/instrument-coverage.ts"
+        "scripts/instrument-coverage.ts",
+        "scripts/bundled-packages.ts"
       ]
     },
     {

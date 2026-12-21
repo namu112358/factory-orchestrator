@@ -65,6 +65,7 @@ describe("形の合わない答え（欄ごとに読む）", () => {
         { name: "n", value: true, text: "t" },
         { field: { name: "m" }, text: "t" },
       ],
+      issue_dependencies_summary: { blocked_by: "1" },
     });
     assert.deepEqual(issue, {
       issue: 7,
@@ -74,6 +75,7 @@ describe("形の合わない答え（欄ごとに読む）", () => {
       assignees: ["x"],
       status: null,
       fields: { n: null, m: "t" },
+      blockedBy: 0,
     });
     assert.equal(readIssue({ number: 7, pull_request: null }), null, "PR の行は値を問わない");
     assert.equal(readIssue([{ number: 7 }]), null);
@@ -102,6 +104,7 @@ describe("今の姿の読み（observe）", () => {
         { field: { name: "Priority" }, single_select_option: { name: "High" } },
         { name: "Estimate", value: 3 },
       ],
+      issue_dependencies_summary: { blocked_by: 2, blocking: 0, total_blocked_by: 3 },
     });
     assert.deepEqual(issue, {
       issue: 7,
@@ -111,6 +114,7 @@ describe("今の姿の読み（observe）", () => {
       assignees: ["someone"],
       status: { name: "Todo", category: "planned" },
       fields: { Priority: "High", Estimate: 3 },
+      blockedBy: 2,
     });
     assert.equal(readIssue({ number: 8, pull_request: {} }), null);
     assert.equal(

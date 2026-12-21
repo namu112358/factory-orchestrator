@@ -24,7 +24,7 @@ import type { Owners } from "../../dispatch/core/slot.ts";
  * 整えの後の待ちに進む）。
  *
  * 係が出す人待ちは、同じ理由・回・頭の commit で人が解いたものを、出し直さない。原因がもう今の姿に無ければ出さない。
- * 同じ頭の commit に、直しを 2 度頼まない。GitHub の時刻と係の時計は比べない（例外は、開き直した PR の見分け。pullPhase）。
+ * 同じ頭の commit に、直しを 2 度頼まない。GitHub の時刻と係の時計は比べない。
  */
 import { JOB_DEF, WAIT_DEF } from "../../flow/core/flow.ts";
 import { LABELS, type LabelFlags, labelFlags } from "../../flow/core/labels.ts";
@@ -32,7 +32,6 @@ import {
   AI_DEADLINE_MS,
   MAX_EXPIRED,
   MAX_FIRE_WAIT_MS,
-  MAX_FIXES,
   OUTSIDE_DEADLINE_MS,
   START_DEADLINE_MS,
 } from "../../flow/core/rules.ts";
@@ -61,7 +60,8 @@ import {
   type Write,
   writesOf,
 } from "./label-of.ts";
-import { nextWork } from "./next-work.ts";
+import { blockedStart, nextWork } from "./next-work.ts";
+import { fixNext, makesPull } from "./reassess.ts";
 import { type Requested, requeueStep } from "./requeue.ts";
 
 /**
@@ -222,6 +222,8 @@ export type Plan = {
   nextAt: number | null;
   /** 関門の待ちの並びの順（flow/core/triage.ts の queueRank。小さいほど先） */
   rank: number;
+  /** 前提の Issue が開いていて着手を止めたときの、開いている前提の数。止めていなければ 0 */
+  blockedBy: number;
 };
 
 /**
@@ -316,7 +318,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   const mine = runs.some((r) => r.job === "implement");
 
   // PR を作った回が無くても、係の実装の回があれば、開いた PR を今の PR とする（回が PR を作って、まだ終わりを知らせていない）
-  const made = runs.filter((r) => r.job === "implement" && r.end === "pr-created");
+  const made = runs.filter((r) => makesPull(r) && r.end === "pr-created");
   const lastMade = made.at(-1) ?? null;
   let pull: ObservedPull | null = null;
   if (obs.pull !== null) {
@@ -595,22 +597,19 @@ function pullPhase(
   raise: (reason: WaitReason, run: number | null, sha: string | null) => Partial_ | null,
 ): Partial_ {
   const head = pull.headSha;
-  if (halted(pull.ci) || halted(pull.review)) {
-    const waited = raise("check-halted", null, head);
-    if (waited) return waited;
-  }
-  // 人が止めた直しは、頼んだことにも直しの回数にも数えない（人が解いたら、同じ頭でも直しを頼み直す）
-  const fixes = runs.filter((r) => r.job === "fix" && r.pr === pull.number && r.end !== "stopped");
-  if (failed(pull) && !fixes.some((r) => r.sha === head)) {
-    // 期限切れ・起動の失敗で出し直した直しは数えない（直しを終えた回だけを数える）
-    const counted = fixes.filter((r) => r.end !== "expired" && r.end !== "fire-failed").length;
-    if (counted >= MAX_FIXES) {
-      const waited = raise("fix-limit", null, head);
-      if (waited) return waited;
-    }
-    return { phase: "fix-wait", job: "fix" };
-  }
-  if (passed(pull)) return { phase: "approve-wait" };
+  // raise は決めるだけ（書かない）なので、先に当たったものだけを使う
+  const halt = halted(pull.ci) || halted(pull.review) ? raise("check-halted", null, head) : null;
+  const next = fixNext(runs, failed(pull), pull.number, head);
+  // 上限の人待ちを人が同じ頭で解いた後は、直しを頼む
+  const fix = next
+    ? ((next.limit ? raise("fix-limit", null, head) : null) ?? {
+        phase: "fix-wait" as const,
+        job: next.job,
+      })
+    : null;
+  const settled = passed(pull) ? { phase: "approve-wait" as const } : null;
+  const decided = halt ?? fix ?? settled;
+  if (decided) return decided;
   // レビュー待ち: 今の頭の commit で、動かないまま OUTSIDE_DEADLINE_MS が過ぎたら、レビューを起こし直す（2 回めは人待ち）
   const onHead = runs.filter((r) => r.sha === head);
   const lastMove =
@@ -641,18 +640,25 @@ function requeued(d: Derived, ledger: Ledger, obs: Observed, now: number): Deriv
   return { ...d, ...step, job: null, reissue: null, ledger: [...d.ledger, ...step.ledger] };
 }
 
+/** 今の PR に向けて起動する仕事（PR と頭を渡す） */
+const PULL_JOBS: ReadonlySet<Job> = new Set<Job>(["fix", "rereview", "reassess"]);
+
 /** 1 つの Issue を決める。関門をまたいで数えるのは planAll。書くことは、今の姿との差分だけ（label-of.ts） */
 export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOptions = {}): Plan {
   const sink = options.sink ?? LABEL_SINK;
   // 係がこの見直しで書き足すラベルは、付いたものとして決める（書くことの差分は、本当の今の姿 obs と比べる）
   const adding = (options.adding ?? []).filter((l) => !obs.labels.includes(l));
   const seen: Observed = adding.length === 0 ? obs : { ...obs, labels: [...obs.labels, ...adding] };
-  const d = requeued(derive(ledger, seen, now, options.autoRefine === true), ledger, obs, now);
+  const all = requeued(derive(ledger, seen, now, options.autoRefine === true), ledger, obs, now);
+  // 止めた待ちは job を持たないので、起動せず、関門の枠も取らない。前提が閉じても、この Issue の出来事は届かないので、
+  // 毎時の突き合わせが合図のラベルを見て見直しに積む
+  const blockedBy = blockedStart(all.job, obs.blockedBy);
+  const d = blockedBy > 0 ? { ...all, job: null } : all;
   const actions: PlanAction[] = [...d.ledger];
   const fire = d.reissue ?? (options.room !== false ? d.job : null);
   if (fire !== null) {
     const pull = obs.pull?.state === "open" ? obs.pull : null;
-    const onPull = fire === "fix" || fire === "rereview";
+    const onPull = PULL_JOBS.has(fire);
     actions.push({
       type: "fire",
       issue: obs.issue,
@@ -681,13 +687,15 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   );
   const { phase, job, nextAt } = d;
   const rank = queueRank(seen.labels, d.auto === true);
-  return { issue: obs.issue, phase, wait: d.wait, job, actions, nextAt, rank };
+  return { issue: obs.issue, phase, wait: d.wait, job, actions, nextAt, rank, blockedBy };
 }
 
 /** 関門の枠の種類（直し・見直し・レビュー待ちは実装の枠） */
 export function gateWork(p: { phase: string | null; job: Job | null }): Work {
   if (p.job === "refine" || p.phase === "refining") return "refine";
-  return p.job === "fix" || p.job === "rereview" || p.phase === "fixing" ? "fix" : "implement";
+  return p.job === "fix" || p.job === "rereview" || p.job === "reassess" || p.phase === "fixing"
+    ? "fix"
+    : "implement";
 }
 
 /** gate.ts は今の決まりの IssueState で数えるので、導いた状態をその形にする */

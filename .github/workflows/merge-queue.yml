@@ -20,7 +20,7 @@ jobs:
       github.event.pull_request.base.ref == 'main' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       !startsWith(github.event.pull_request.head.ref, 'release-please--') &&
-      (github.event.pull_request.user.login == 'factory-coding-agent-pr[bot]' ||
+      (github.event.pull_request.user.login == 'n-factory-orchestrator[bot]' ||
       github.event.pull_request.user.login == github.repository_owner)
     runs-on: ubuntu-latest
     timeout-minutes: 5

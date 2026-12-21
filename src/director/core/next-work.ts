@@ -23,3 +23,10 @@ export function nextWork(
   if (fresh && autoRefinable(labels)) return { phase: "refine-wait", job: "refine", auto: true };
   return null;
 }
+
+/**
+ * 前提の Issue（GitHub の Issue の依存の blocked by）が開いている間は、新しく着手しない（リファインメント・実装）。直し・
+ * 起こし直し・期限切れの出し直しは止めない（着手した後で前提が足されても、途中で止めない）。答えは止めた前提の数（止めなければ 0）
+ */
+export const blockedStart = (job: Job | null, blockedBy = 0): number =>
+  job === "refine" || job === "implement" ? blockedBy : 0;

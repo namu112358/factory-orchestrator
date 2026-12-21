@@ -11,7 +11,7 @@ import {
   type ReadyRequest,
 } from "./core/dispatch.ts";
 import type { Deps, LabelDirector } from "./deps.ts";
-import { githubCall, writeClient } from "./github-call.ts";
+import { githubCall, writeClient, writeTokenFor } from "./github-call.ts";
 import { failedCall, notConfigured, recordWrite, REPOSITORY, type WriteOutcome } from "./write.ts";
 
 /**
@@ -74,7 +74,7 @@ async function markReady(
   attempts: number,
   d: Deps,
 ): Promise<WriteOutcome> {
-  const token = env.GITHUB_WRITE_TOKEN;
+  const token = await writeTokenFor(env, d, "pull");
   if (!token || !REPOSITORY.test(env.GITHUB_REPOSITORY ?? "")) return notConfigured();
   const { client, repo } = writeClient(env, token, d);
   const read = await githubCall(

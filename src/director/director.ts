@@ -479,19 +479,11 @@ export class Director extends DurableObject<Env> {
       };
       return this.ctx.storage.transactionSync(() => ({
         rows: this.planner.views().map((v) => ({
-          issue: v.issue,
-          phase: v.phase,
-          wait: v.wait,
-          job: v.job,
-          run: v.run,
-          turn: v.turn,
-          slot: v.slot,
+          ...v,
           owner:
             v.turn === "waiting"
               ? this.owners.currentOwner(v.issue)
               : this.owners.runOwner(v.issue),
-          nextAt: v.nextAt,
-          reviewedAt: v.reviewedAt,
         })),
         reads: this.planner.readsInHour(now),
         limits: settings,

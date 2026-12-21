@@ -94,6 +94,8 @@
   // 任意の秘密の値で、ここには書かない（1 つでも無ければ流さない。Issue #320。docs/runbooks/axiom.md）
 
   // 秘密の値の名前だけを書く（値は Worker の GitHub の環境に WORKER_SECRET_<名前> で置く。docs/runbooks/deploy.md）。
+  // 書き込みの GITHUB_WRITE_TOKEN も、ここには書かない（GitHub App の値とどちらかがあればよい。配りの前の検査
+  // scripts/check-worker-values.ts が、どちらも無ければ止める）。
   // 読み取りの GITHUB_READ_TOKEN は、ここには書かない（無ければ指揮が GitHub を読めず、何も決めない。毎時の突き合わせも飛ばして
   // 記録に残す。docs/design/director.md）。
   // 人の番の Slack の知らせ（Issue #71。docs/runbooks/slack.md）の SLACK_BOT_TOKEN・SLACK_USERS（ログイン名 → 利用者の ID の JSON）・
@@ -103,13 +105,7 @@
   // 既定の口を使うときだけ要るので、ここには書かない（ROUTINE_FIRE_URL と 2 つで 1 組）。ID とログイン名は public のリポジトリに
   // 書かず、GitHub の環境の Secrets から入れる（トークンが無ければ Slack を呼ばず、送るはずだった中身を D1 に残す）
   "secrets": {
-    "required": [
-      "GITHUB_WEBHOOK_SECRET",
-      "SIGNAL_KEY",
-      "STATE_READ_KEY",
-      "ROUTINE_CLAIM_KEY",
-      "GITHUB_WRITE_TOKEN",
-    ],
+    "required": ["GITHUB_WEBHOOK_SECRET", "SIGNAL_KEY", "STATE_READ_KEY", "ROUTINE_CLAIM_KEY"],
   },
 
   // 毎時、まだ指揮に渡せていない出来事を渡し直し、GitHub の今の姿と指揮の番を突き合わせる

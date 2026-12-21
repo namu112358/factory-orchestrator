@@ -95,7 +95,7 @@ Worker が外に見せる口（道）と、指揮から外へ出る仕事（起�
 - 外すときの 404（もう付いていない）は成功に数え、付けるのは付いていても同じ結果なので、同じ写しを 2 回受けても結果は同じです。
 - 上限（429、または残りが 0 か `Retry-After` 付きの 403）は `Retry-After` か上限が戻る時刻まで、5xx は間を空けて受け直します。ほかの失敗は記録して受け取ります。`max_retries` は 10 です。
 - 受け取るたびに、結果を D1 の `github_writes` に残します（[records.md](records.md) の「GitHub への書き込みの結果」）。
-- トークンは `GITHUB_WRITE_TOKEN`（書き込みの権限が要るのはここだけ）。リポジトリは `vars` の `GITHUB_REPOSITORY`（`owner/repo`）です。
+- トークンは、GitHub App（`GITHUB_APP_ID`・`GITHUB_APP_PRIVATE_KEY`）があれば、使い道の権限に絞ったインストールのトークン、無ければ `GITHUB_WRITE_TOKEN` です（[setup.md](../runbooks/setup.md) の「秘密の値を置く」）。リポジトリは `vars` の `GITHUB_REPOSITORY`（`owner/repo`）です。
 
 ## だれの操作か（Issue #70）
 
@@ -120,7 +120,7 @@ Worker が外に見せる口（道）と、指揮から外へ出る仕事（起�
 { "claimed": false, "action": "exit" }
 ```
 
-`pr_creator` は、PR を作る App（`GITHUB_PR_APP_ID`・`GITHUB_PR_APP_PRIVATE_KEY`）がそろい、`GITHUB_REPOSITORY` が読めれば `app`、ほかは `routine` です。`app` のとき、係は PR を作らず、`/done` の `pull_request` で渡します（下）。
+`pr_creator` は、PR を作る App（`GITHUB_PR_APP_ID` と秘密鍵。秘密鍵は `GITHUB_PR_APP_PRIVATE_KEY` で、ID が `GITHUB_APP_ID` と同じなら `GITHUB_APP_PRIVATE_KEY` でもよい）がそろい、`GITHUB_REPOSITORY` が読めれば `app`、ほかは `routine` です。`app` のとき、係は PR を作らず、`/done` の `pull_request` で渡します（下）。
 
 - 取れるのは、台帳のいちばん新しい回で、まだ終わらず取られていないときだけです。取った後は、生存の知らせで最後の生存の時刻を進めます（取ってから・最後の生存から 20 分で、見直しが期限切れとして出し直す）。
 - 合言葉は 32 バイトの乱数（base64url）です。指揮は SHA-256 だけを持ちます。

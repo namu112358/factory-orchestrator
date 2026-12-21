@@ -8,6 +8,7 @@ import { describe, it } from "node:test";
 import {
   accessTokenOf,
   accessTokenRequest,
+  readTokenRequest,
   installationIdOf,
   jwtOf,
   jwtSigningInput,
@@ -99,5 +100,48 @@ describe("絞ったトークンの頼み方", () => {
       repositories: ["example-app"],
       permissions: { pull_requests: "write" },
     });
+  });
+});
+
+describe("読むトークンの頼み方", () => {
+  it("App に入っている権限のうち読むものだけを、read で頼む（書き込みの権限を持ち込まない）", () => {
+    const installation = {
+      id: 42,
+      permissions: {
+        checks: "read",
+        contents: "write",
+        issues: "write",
+        metadata: "read",
+        pull_requests: "write",
+        workflows: "write",
+      },
+    };
+    assert.deepEqual(readTokenRequest("example-owner/example-app", installation), {
+      repositories: ["example-app"],
+      permissions: {
+        checks: "read",
+        contents: "read",
+        issues: "read",
+        metadata: "read",
+        pull_requests: "read",
+      },
+    });
+  });
+
+  it("Webhooks の read が入っていれば、それも頼む", () => {
+    assert.deepEqual(
+      readTokenRequest("example-owner/example-app", { permissions: { repository_hooks: "read" } })
+        ?.permissions,
+      { repository_hooks: "read" },
+    );
+  });
+
+  it("permissions を読めない・読むものが 1 つも無いときは、絞らない", () => {
+    assert.equal(readTokenRequest("example-owner/example-app", { id: 42 }), undefined);
+    assert.equal(readTokenRequest("example-owner/example-app", null), undefined);
+    assert.equal(
+      readTokenRequest("example-owner/example-app", { permissions: { workflows: "write" } }),
+      undefined,
+    );
   });
 });

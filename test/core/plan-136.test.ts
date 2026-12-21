@@ -237,7 +237,11 @@ describe("前の人待ちのラベルを外す途中に、同じ種類の人待�
       toldAt: null,
     };
     let l: Ledger = {
-      ...withRuns(implemented, fix(2, "a0"), fix(3, "a1"), fix(4, "a2")),
+      // 見直し（reassess）も済んでいる
+      ...withRuns(implemented, fix(2, "a0"), fix(3, "a1"), fix(4, "a2"), {
+        ...fix(5, "a3"),
+        job: "reassess",
+      }),
       waits: [limit],
       heads: [{ pr: 20, sha: "a3", firstSeenAt: T0 }],
     };

@@ -41,12 +41,15 @@ const passing = (pull: ObservedPull): boolean =>
   !pull.conflict &&
   !pull.conflictPending;
 
-/** 係の実装の回が作った PR か（最後に PR を作った回が、別の PR に結ばれていない） */
+/** 係の回が作った PR か（最後に PR を作った回が、別の PR に結ばれていない） */
 function ownPull(input: RequeueInput, pull: ObservedPull): boolean {
   const opened = input.closedAt ?? Number.NEGATIVE_INFINITY;
   const runs = input.runs.filter((r) => r.requestedAt > opened);
   if (!runs.some((r) => r.job === "implement") || runs.some((r) => r.end === null)) return false;
-  const made = runs.findLast((r) => r.job === "implement" && r.end === "pr-created");
+  // 作り直すと決めた見直しの回も、PR を作った回
+  const made = runs.findLast(
+    (r) => (r.job === "implement" || r.job === "reassess") && r.end === "pr-created",
+  );
   return made === undefined || made.madePr === null || made.madePr === pull.number;
 }
 
