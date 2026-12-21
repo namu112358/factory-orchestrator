@@ -15,6 +15,7 @@
  *   - ほかの文: 数えられない文として出す（合計に入れない）。
  */
 import { byCodeUnit } from "../src/flow/core/order.ts";
+import { readArgs } from "./args.ts";
 import { rowsOfWranglerJson } from "./dashboard.ts";
 
 /** D1 の無料枠の 1 日の書き込みの上限（行） */
@@ -598,53 +599,34 @@ export const USAGE =
   "[--rows 表=行数]... [--rows-file 行数.json] [--remaining 1 日の残り] [--schema-dir 前のマイグレーションの置き場] [--empty]";
 
 export const parseArgs = (argv: readonly string[]): Options => {
-  const opts: Options = {
-    file: "",
-    schemaDir: undefined,
-    rows: [],
-    rowsFiles: [],
-    remaining: undefined,
-    empty: false,
+  const { values, positionals } = readArgs(
+    {
+      args: [...argv],
+      allowPositionals: true,
+      options: {
+        rows: { type: "string", multiple: true, default: [] },
+        "rows-file": { type: "string", multiple: true, default: [] },
+        remaining: { type: "string" },
+        "schema-dir": { type: "string" },
+        empty: { type: "boolean", default: false },
+      },
+    },
+    USAGE,
+  );
+  if (positionals.length > 1) throw new Error(`マイグレーションは 1 つだけ: ${positionals[1]}`);
+  const [file] = positionals;
+  if (file === undefined) throw new Error(USAGE);
+  const { remaining } = values;
+  if (remaining !== undefined && !/^\d+$/u.test(remaining))
+    throw new Error(`--remaining は 0 以上の整数: ${remaining}`);
+  return {
+    file,
+    schemaDir: values["schema-dir"],
+    rows: values.rows.map(parseRowsArg),
+    rowsFiles: values["rows-file"],
+    remaining: remaining === undefined ? undefined : Number(remaining),
+    empty: values.empty,
   };
-  const value = (i: number, name: string): string => {
-    const v = argv[i + 1];
-    if (v === undefined || v.startsWith("--")) throw new Error(`${name} に値が無い`);
-    return v;
-  };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i]!;
-    switch (arg) {
-      case "--rows": {
-        opts.rows.push(parseRowsArg(value(i++, arg)));
-        break;
-      }
-      case "--rows-file": {
-        opts.rowsFiles.push(value(i++, arg));
-        break;
-      }
-      case "--remaining": {
-        const v = value(i++, arg);
-        if (!/^\d+$/u.test(v)) throw new Error(`--remaining は 0 以上の整数: ${v}`);
-        opts.remaining = Number(v);
-        break;
-      }
-      case "--schema-dir": {
-        opts.schemaDir = value(i++, arg);
-        break;
-      }
-      case "--empty": {
-        opts.empty = true;
-        break;
-      }
-      default: {
-        if (arg.startsWith("--")) throw new Error(`知らない引数: ${arg}`);
-        if (opts.file !== "") throw new Error(`マイグレーションは 1 つだけ: ${arg}`);
-        opts.file = arg;
-      }
-    }
-  }
-  if (opts.file === "") throw new Error(USAGE);
-  return opts;
 };
 
 // ---- 出力 ----

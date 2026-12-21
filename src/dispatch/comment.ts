@@ -2,7 +2,7 @@ import { isShadow } from "../director/contract.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import { writeResult, type CommentRequest, type WriteResult } from "./core/dispatch.ts";
 import type { Deps } from "./deps.ts";
-import { githubCall, githubHeaders } from "./github-call.ts";
+import { writeOnce } from "./github-call.ts";
 import { failedCall, notConfigured, REPOSITORY, type WriteOutcome } from "./write.ts";
 
 /**
@@ -34,23 +34,13 @@ export async function handleComment(
         graphql: null,
       };
     } else {
-      const api = env.GITHUB_API_URL || "https://api.github.com";
-      const call = await githubCall(
-        d,
-        `${api}/repos/${env.GITHUB_REPOSITORY}/issues/${request.issue}/comments`,
-        {
-          method: "POST",
-          headers: { ...githubHeaders(token), "content-type": "application/json" },
-          body: JSON.stringify({ body: request.body }),
-        },
-        message.attempts,
+      outcome = await writeOnce({ env, token, d, attempts: message.attempts }, (client, repo) =>
+        client.request("POST /repos/{owner}/{repo}/issues/{issue_number}/comments", {
+          ...repo,
+          issue_number: request.issue,
+          body: request.body,
+        }),
       );
-      outcome = {
-        verdict: call.verdict,
-        detail: "written",
-        httpStatus: call.status,
-        graphql: null,
-      };
     }
   } catch (error) {
     outcome = failedCall(error, "コメントを書けませんでした");
