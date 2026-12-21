@@ -1,11 +1,13 @@
 import { DIRECTOR_NAME, isPaused } from "../director/contract.ts";
 import { JOB_GUIDES } from "../flow/guides.ts";
+import type { RejectReason } from "../ingest/core/rejection.ts";
 import { checkKey, credential } from "../ingest/ingest.ts";
 import { reject, rejectJson } from "../ingest/rejection.ts";
 import { claimBranch } from "../repository/core/naming.ts";
 import { namingOf } from "../repository/naming.ts";
+import { sha256, type ClaimResult } from "./claim-store.ts";
 import { headFitsIssue, prCreator } from "./core/open-pull.ts";
-import { parseOwnerInput } from "./core/owner.ts";
+import { type OwnerAnswer, parseOwnerInput } from "./core/owner.ts";
 import { type DoneInput, parseClaimInput, parseDoneInput } from "./core/run.ts";
 import { defaultDeps, type Deps } from "./deps.ts";
 import { openPull, type OpenPullEnv } from "./open-pull.ts";
@@ -13,6 +15,7 @@ import { openPull, type OpenPullEnv } from "./open-pull.ts";
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 
 const CLAIM_KEY_HEADER = "x-factory-claim-key";
+const CLAIM_TOKEN_HEADER = "x-factory-claim-token";
 const DONE_TOKEN_HEADER = "x-factory-done-token";
 
 const BAD_BODY = Symbol("bad-body");
@@ -27,8 +30,28 @@ async function readJson(request: Request): Promise<unknown> {
 const badInput = (raw: unknown) =>
   rejectJson("本文の形が合いません", 400, raw === BAD_BODY ? "bad-body" : "bad-shape");
 
+/** 起動の札で名乗った /claim を断る理由（断らなければ null） */
+function claimRefusal(byToken: boolean, result: ClaimResult): RejectReason | null {
+  if ("denied" in result) return result.denied === "unauthorized" ? "bad-key" : result.denied;
+  // 札を見ない前の版の指揮（配った直後）が取らせた答えは受けない（札が確かめられていない）
+  return byToken && result.claimed && result.auth !== "token" ? "bad-key" : null;
+}
+
+/** 止めている間は札を使わせない（止め札を外した後に、同じ札で取り直せる） */
+async function claimUnlessPaused(
+  env: Env,
+  input: NonNullable<ReturnType<typeof parseClaimInput>>,
+  claimToken: string | null,
+): Promise<ClaimResult> {
+  if (isPaused(env.DIRECTOR_MODE)) return { claimed: false };
+  return env.DIRECTOR.getByName(DIRECTOR_NAME).claim(
+    claimToken ? { ...input, launch: await sha256(claimToken) } : input,
+  );
+}
+
 /**
- * POST /claim: 鍵（ROUTINE_CLAIM_KEY）は `X-Factory-Claim-Key` で受ける（無ければ `Authorization: Bearer`）。
+ * POST /claim: 起動の文の札（claim_token）を `X-Factory-Claim-Token` で受ける。札が無ければ、共有の合言葉（ROUTINE_CLAIM_KEY）を
+ * `X-Factory-Claim-Key` で受ける（無ければ `Authorization: Bearer`。移す間だけ）。
  * 本文は `{ "issue": 7, "run": 2, "session_id": "<任意>" }`。session_id は routine_claims に残し、
  * OpenTelemetry の記録（otel_events.session_id）を Issue と回に結ぶのに使う。
  * 取れなくても 200（「何もせずに終える」を返す）。
@@ -37,13 +60,23 @@ const badInput = (raw: unknown) =>
  * pr_creator: app なら、係は PR を作らず、`/done` の pull_request で渡す（指揮の App が作る。src/dispatch/core/open-pull.ts）。
  */
 export async function handleClaim(request: Request, env: Env): Promise<Response> {
-  const keyFailure = await checkKey(env.ROUTINE_CLAIM_KEY, credential(request, CLAIM_KEY_HEADER));
-  if (keyFailure) return rejectJson("認められません", 401, keyFailure);
+  const claimToken = request.headers.get(CLAIM_TOKEN_HEADER);
+  if (!claimToken) {
+    const keyFailure = await checkKey(env.ROUTINE_CLAIM_KEY, credential(request, CLAIM_KEY_HEADER));
+    if (keyFailure) return rejectJson("認められません", 401, keyFailure);
+  }
   const raw = await readJson(request);
   const input = parseClaimInput(raw);
   if (!input) return badInput(raw);
-  if (isPaused(env.DIRECTOR_MODE)) return json({ claimed: false, action: "exit" });
-  const result = await env.DIRECTOR.getByName(DIRECTOR_NAME).claim(input);
+  const result = await claimUnlessPaused(env, input, claimToken);
+  const refusal = claimRefusal(Boolean(claimToken), result);
+  if (refusal) return rejectJson("認められません", 401, refusal);
+  // 共有の合言葉を受けなくする前に、もう使われていないことを確かめる（取れた回は GET /state の claimAuth にもある）
+  console.log("`/claim` を受けた鍵", {
+    issue: input.issue,
+    run: input.run,
+    auth: claimToken ? "token" : "key",
+  });
   if (!result.claimed) return json({ claimed: false, action: "exit" });
   const naming = namingOf(env);
   return json({
@@ -153,18 +186,37 @@ export async function handleDone(
   });
 }
 
+/** 札が合わなければ null。止め札では、札を確かめてから stale と答える */
+async function ownerAnswer(
+  env: Env,
+  sessionIds: readonly string[],
+  run: { issue: number; run: number; token: string } | null,
+): Promise<OwnerAnswer | null> {
+  const paused = isPaused(env.DIRECTOR_MODE);
+  const director = env.DIRECTOR.getByName(DIRECTOR_NAME);
+  if (!run) return paused ? "stale" : director.owner(sessionIds);
+  const owner = await director.owner({ ...run, given: await sha256(run.token) });
+  return owner !== null && paused ? "stale" : owner;
+}
+
 /**
  * POST /owner: セッションが、回の持ち主として、まだ外へ送ってよいかを答える（`.claude/hooks/owner-guard.mjs` が聞く）。
- * 鍵は `/claim` と同じ。`/claim` で名乗った session_id で引く（読むだけ。番は動かさない）。答えはいずれも 200。
+ * `/claim` が返した回ごとの札（`X-Factory-Done-Token`）と本文の issue・run で聞けば、その回が今の回かを答える（札が合わなければ 401）。
+ * 札が無ければ、共有の合言葉（`/claim` と同じ）で、`/claim` で名乗った session_id で引く（移す間だけ）。
+ * 読むだけで、番は動かさない。答えはいずれも 200。
  * 止め札（paused）では、どのセッションにも stale と答え、フックに push と PR の操作を断らせる。
  */
 export async function handleOwner(request: Request, env: Env): Promise<Response> {
-  const keyFailure = await checkKey(env.ROUTINE_CLAIM_KEY, credential(request, CLAIM_KEY_HEADER));
-  if (keyFailure) return rejectJson("認められません", 401, keyFailure);
+  const runToken = request.headers.get(DONE_TOKEN_HEADER);
   const raw = await readJson(request);
   const input = parseOwnerInput(raw);
+  const run =
+    runToken && input?.run ? { issue: input.run.issue, run: input.run.run, token: runToken } : null;
+  if (!run) {
+    const keyFailure = await checkKey(env.ROUTINE_CLAIM_KEY, credential(request, CLAIM_KEY_HEADER));
+    if (keyFailure) return rejectJson("認められません", 401, keyFailure);
+  }
   if (!input) return badInput(raw);
-  if (isPaused(env.DIRECTOR_MODE)) return json({ owner: "stale" });
-  const owner = await env.DIRECTOR.getByName(DIRECTOR_NAME).owner(input.sessionIds);
-  return json({ owner });
+  const owner = await ownerAnswer(env, input.sessionIds, run);
+  return owner === null ? rejectJson("認められません", 401, "bad-key") : json({ owner });
 }
