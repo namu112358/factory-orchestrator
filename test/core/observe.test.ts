@@ -335,6 +335,18 @@ describe("CI のほかの App のチェック（GATE_CHECKS）", () => {
       assert.equal(readsCheck({ name, appSlug: "github-actions" }), false, name);
     }
   });
+
+  it("Aikido は PR の検査の App の合否を読み、draft で飛ばした（skipped）ものは通ったと読まない", () => {
+    const aikido = "Aikido Security: check code";
+    assert.equal(readsCheck({ name: aikido, appSlug: "aikido-pr-checks" }), true);
+    assert.equal(readsCheck({ name: aikido, appSlug: "someone-else" }), false);
+    const passed = checkRun("check", "completed", "success");
+    const of = (conclusion: string) =>
+      checkRun(aikido, "completed", conclusion, { app: { slug: "aikido-pr-checks" } });
+    assert.equal(readChecks({ check_runs: [passed, of("success")] }).ci.state, "success");
+    assert.equal(readChecks({ check_runs: [passed, of("skipped")] }).ci.state, "pending");
+    assert.equal(readChecks({ check_runs: [passed, of("failure")] }).ci.state, "failure");
+  });
 });
 
 describe("状態の名前から書くもの（labelOf・statusOf）", () => {

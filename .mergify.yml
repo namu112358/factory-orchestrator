@@ -38,7 +38,7 @@ merge_protections:
   # neutral を付けるので、列から外れた（PR #645）。元の PR が列にいる間（queue-position が 0 から）は、この規則を当てない。
   # 元の PR は列に入る前に、この規則と queue_conditions で App のチェックを通している。
   # 頭のブランチの除外は、列の試しの PR 自身の Mergify Merge Protections（ruleset の必須チェック）に、この規則を当てないため
-  - name: main に入れる PR は CI・SonarQube Cloud・Socket・CodeQL を通す
+  - name: main に入れる PR は CI・SonarQube Cloud・Socket・CodeQL・Aikido を通す
     if:
       - base=main
       - -head~=^release-please--
@@ -49,7 +49,9 @@ merge_protections:
       - check-success=@sonarqubecloud/SonarCloud Code Analysis
       - "check-success=@socket-security/Socket Security: Pull Request Alerts"
       - check-success=@github-advanced-security/CodeQL
-  # 版の PR は Actions が動かないので、CI から解析を送る SonarQube Cloud と、Actions で動く CodeQL も付かない（src/flow/core/rules.ts の GATE_CHECKS の release）
+      - "check-success=@aikido-pr-checks/Aikido Security: check code"
+  # 版の PR は Actions が動かないので、CI から解析を送る SonarQube Cloud と、Actions で動く CodeQL も付かない。Aikido は版の PR に
+  # 付くかをまだ確かめていない（src/flow/core/rules.ts の GATE_CHECKS の release）
   - name: 版の PR は Socket を通す
     if:
       - base=main
@@ -59,7 +61,7 @@ merge_protections:
   # 上の 2 つのブランチの名前の除外は、このリポジトリのブランチのためのもの。fork から同じ名前のブランチで出した PR が
   # どの規則にも当たらない（Mergify Merge Protections が neutral になり、必須チェックとしては通る）ことのないように、
   # fork の PR には名前を問わず CI と App のチェックを求める
-  - name: fork の PR は CI・SonarQube Cloud・Socket・CodeQL を通す
+  - name: fork の PR は CI・SonarQube Cloud・Socket・CodeQL・Aikido を通す
     if:
       - base=main
       - -head-repo-full-name=namu112358/factory-orchestrator
@@ -68,6 +70,7 @@ merge_protections:
       - check-success=@sonarqubecloud/SonarCloud Code Analysis
       - "check-success=@socket-security/Socket Security: Pull Request Alerts"
       - check-success=@github-advanced-security/CodeQL
+      - "check-success=@aikido-pr-checks/Aikido Security: check code"
 
 merge_protections_settings:
   auto_merge_conditions:
@@ -96,6 +99,7 @@ queue_rules:
       - check-success=@sonarqubecloud/SonarCloud Code Analysis
       - "check-success=@socket-security/Socket Security: Pull Request Alerts"
       - check-success=@github-advanced-security/CodeQL
+      - "check-success=@aikido-pr-checks/Aikido Security: check code"
       # 人が変更を求めたレビューがあれば入れない
       - "#changes-requested-reviews-by=0"
     merge_conditions:
