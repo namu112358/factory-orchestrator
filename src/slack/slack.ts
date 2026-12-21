@@ -1,5 +1,8 @@
+import { RequestError } from "@octokit/request-error";
+
 import { DIRECTOR_NAME, isShadow } from "../director/contract.ts";
 import { backoffSeconds, DEFAULT_RETRY_AFTER_SECONDS } from "../dispatch/core/dispatch.ts";
+import { type GithubClient, githubClient, shownError } from "../github/client.ts";
 import { readToken, type ReadTokenEnv } from "../github/read-token.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import { reconcileWindow } from "./core/reconcile-window.ts";
@@ -78,6 +81,30 @@ const defaultDeps = (): SlackDeps => ({
   fetch: (input, init) => fetch(input, init),
   now: Date.now,
 });
+
+type SlackGithub = { client: GithubClient; repo: { owner: string; repo: string } };
+
+/** Slack の側が GitHub を読む Octokit。トークン（読み取り、無ければ書き込み）かリポジトリの名前が無ければ null */
+export async function slackGithub(
+  env: SlackEnv,
+  fetcher: SlackDeps["fetch"],
+  timeoutMs: number,
+): Promise<SlackGithub | null> {
+  const token = (await readToken(env, fetcher)) || env.GITHUB_WRITE_TOKEN;
+  const repository = env.GITHUB_REPOSITORY ?? "";
+  if (!token || !REPOSITORY.test(repository)) return null;
+  const [owner = "", repo = ""] = repository.split("/");
+  return {
+    client: githubClient({
+      token,
+      fetcher,
+      userAgent: "routines-metrics-slack",
+      baseUrl: env.GITHUB_API_URL,
+      timeoutMs,
+    }),
+    repo: { owner, repo },
+  };
+}
 
 /** D1 の slack_notices の 1 行（文面は持たない） */
 type NoticeRow = {
@@ -263,91 +290,81 @@ async function sendOne(
     : { kind: "done" };
 }
 
-type IssueRead =
-  | { kind: "ok"; meta: IssueMeta }
+type DmTarget =
+  | { kind: "send"; meta: IssueMeta; github: SlackGithub }
   | { kind: "retry"; delaySeconds: number }
-  | { kind: "fatal" };
+  | { kind: "skip"; detail: string };
 
-/** DM の宛先を決めるために読む。本文は使わない */
-async function readIssue(env: SlackEnv, issue: number, attempts: number, d: SlackDeps) {
-  const token = (await readToken(env, d.fetch)) || env.GITHUB_WRITE_TOKEN;
-  const repository = env.GITHUB_REPOSITORY ?? "";
-  if (!token || !REPOSITORY.test(repository)) return { kind: "fatal" } as IssueRead;
-  let response: Response;
+/** DM の宛先を決めるために Issue を読む（本文は使わない）。受け直しの上限では、受け直さずに残す */
+async function dmTarget(
+  github: SlackGithub | null,
+  issue: number,
+  attempts: number,
+): Promise<DmTarget> {
+  const retry = (delaySeconds: number): DmTarget =>
+    attempts < SLACK_MAX_ATTEMPTS
+      ? { kind: "retry", delaySeconds }
+      : { kind: "skip", detail: "github" };
+  if (github === null) return { kind: "skip", detail: "github" };
   try {
-    response = await d.fetch(
-      `${env.GITHUB_API_URL || "https://api.github.com"}/repos/${repository}/issues/${issue}`,
+    const { data } = await github.client.request(
+      "GET /repos/{owner}/{repo}/issues/{issue_number}",
       {
-        headers: {
-          accept: "application/vnd.github+json",
-          authorization: `Bearer ${token}`,
-          "x-github-api-version": "2022-11-28",
-          "user-agent": "routines-metrics-slack",
-        },
-        signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+        ...github.repo,
+        issue_number: issue,
       },
     );
+    const meta = issueMeta(data);
+    return meta?.open
+      ? { kind: "send", meta, github }
+      : { kind: "skip", detail: meta ? "closed" : "github" };
   } catch (error) {
-    console.error("GitHub の Issue を読めませんでした", issue, error);
-    return { kind: "retry", delaySeconds: backoffSeconds(attempts) } as IssueRead;
-  }
-  if (!response.ok) {
-    await response.body?.cancel();
+    const response = error instanceof RequestError ? error.response : undefined;
+    if (response === undefined) {
+      console.error("GitHub の Issue を読めませんでした", issue, shownError(error));
+      return retry(backoffSeconds(attempts));
+    }
     const limited =
       response.status === 429 ||
-      (response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0");
-    if (limited || response.status >= 500) {
-      return {
-        kind: "retry",
-        delaySeconds: Math.max(DEFAULT_RETRY_AFTER_SECONDS, backoffSeconds(attempts)),
-      } as IssueRead;
-    }
-    return { kind: "fatal" } as IssueRead;
+      (response.status === 403 && response.headers["x-ratelimit-remaining"] === "0");
+    if (!limited && response.status < 500) return { kind: "skip", detail: "github" };
+    return retry(Math.max(DEFAULT_RETRY_AFTER_SECONDS, backoffSeconds(attempts)));
   }
-  const meta = issueMeta(await response.json().catch(() => null));
-  return (meta ? { kind: "ok", meta } : { kind: "fatal" }) as IssueRead;
 }
 
 /**
- * 答え待ちの DM に出す問いの文を読む。読めない（誤り・上限・通信）・別の Issue のコメントなら null を返し、受け直さない
- * （定型文のまま送る）。文はここで使うだけで、残さない
+ * 答え待ちの DM に出す問いの文を読む。答え待ちでない・問いのコメントが無い・読めない（誤り・上限・通信）・別の Issue の
+ * コメントなら null を返し、受け直さない（定型文のまま送る）。文はここで使うだけで、残さない
  */
-async function readQuestion(
-  env: SlackEnv,
-  issue: number,
-  commentId: number,
-  d: SlackDeps,
-): Promise<string | null> {
-  const token = (await readToken(env, d.fetch)) || env.GITHUB_WRITE_TOKEN;
-  const repository = env.GITHUB_REPOSITORY ?? "";
-  if (!token || !REPOSITORY.test(repository)) return null;
+async function readQuestion(github: SlackGithub, notice: DmNotice): Promise<string | null> {
+  const { issue, commentId } = notice;
+  if (notice.reason !== "answer" || commentId === undefined) return null;
   try {
-    const response = await d.fetch(
-      `${env.GITHUB_API_URL || "https://api.github.com"}/repos/${repository}/issues/comments/${commentId}`,
-      {
-        headers: {
-          accept: "application/vnd.github+json",
-          authorization: `Bearer ${token}`,
-          "x-github-api-version": "2022-11-28",
-          "user-agent": "routines-metrics-slack",
-        },
-        signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
-      },
+    const { data } = await github.client.request(
+      "GET /repos/{owner}/{repo}/issues/comments/{comment_id}",
+      { ...github.repo, comment_id: commentId },
     );
-    if (!response.ok) {
-      await response.body?.cancel();
-      console.warn("問いのコメントを読めませんでした", issue, commentId, response.status);
-      return null;
-    }
-    return commentBody(await response.json().catch(() => null), repository, issue);
+    return commentBody(data, `${github.repo.owner}/${github.repo.repo}`, issue);
   } catch (error) {
-    console.warn("問いのコメントを読めませんでした", issue, commentId, error);
+    console.warn("問いのコメントを読めませんでした", issue, commentId, shownError(error));
     return null;
   }
 }
 
 /** テストで、別の名前の指揮に差し替える */
 export type NoticeDirector = { isHumanEntry(issue: number, id: string): Promise<boolean> };
+
+/** DM を送れる設定か。送れなければ、送らずに残す理由 */
+function dmSetting(env: SlackEnv): { token: string } | { skip: string } {
+  const token = env.SLACK_BOT_TOKEN;
+  if (isShadow(env.DIRECTOR_MODE)) return { skip: "not-live" };
+  if (!token) return { skip: "no-token" };
+  if (slackUsersBroken(env.SLACK_USERS)) {
+    console.error("SLACK_USERS が読めません（設定の誤り）。DM を送りません");
+    return { skip: "bad-slack-users" };
+  }
+  return { token };
+}
 
 /**
  * 影・トークンが無いときは、Slack も GitHub も呼ばず、送るはずだった中身（宛先の種類・Issue・理由）だけを残す。
@@ -366,35 +383,26 @@ async function handleDm(
     await recordSkipped(env, base, detail, d.now());
     message.ack();
   };
-  if (isShadow(env.DIRECTOR_MODE)) return skip("not-live");
-  const token = env.SLACK_BOT_TOKEN;
-  if (!token) return skip("no-token");
-  if (slackUsersBroken(env.SLACK_USERS)) {
-    console.error("SLACK_USERS が読めません（設定の誤り）。DM を送りません");
-    return skip("bad-slack-users");
-  }
+  const setting = dmSetting(env);
+  if ("skip" in setting) return skip(setting.skip);
   if (!(await director.isHumanEntry(notice.issue, notice.id))) return skip("left");
-  const read = await readIssue(env, notice.issue, message.attempts, d);
-  if (read.kind === "retry") {
-    if (message.attempts >= SLACK_MAX_ATTEMPTS) return skip("github");
-    message.retry({ delaySeconds: read.delaySeconds });
+  const github = await slackGithub(env, d.fetch, CALL_TIMEOUT_MS);
+  const target = await dmTarget(github, notice.issue, message.attempts);
+  if (target.kind === "retry") {
+    message.retry({ delaySeconds: target.delaySeconds });
     return;
   }
-  if (read.kind === "fatal") return skip("github");
-  if (!read.meta.open) return skip("closed");
+  if (target.kind === "skip") return skip(target.detail);
   const users = parseSlackUsers(env.SLACK_USERS);
   const ids = [
-    ...new Set(read.meta.people.flatMap((login) => users.get(login.toLowerCase()) ?? [])),
+    ...new Set(target.meta.people.flatMap((login) => users.get(login.toLowerCase()) ?? [])),
   ];
   if (ids.length === 0) return skip("no-slack-user");
-  const question =
-    notice.reason === "answer" && notice.commentId !== undefined
-      ? await readQuestion(env, notice.issue, notice.commentId, d)
-      : null;
+  const question = await readQuestion(target.github, notice);
   const input = {
     repository: env.GITHUB_REPOSITORY ?? "",
     issue: notice.issue,
-    title: read.meta.title,
+    title: target.meta.title,
     reason: notice.reason,
     pr: notice.pr,
     remind: notice.remind === true,
@@ -405,7 +413,7 @@ async function handleDm(
   let delay: number | null = null;
   for (const slackId of ids) {
     const row = { ...base, id: `${notice.id}:${slackId}`, slackId };
-    const sent = await sendOne(env, token, row, dm, message.attempts, d);
+    const sent = await sendOne(env, setting.token, row, dm, message.attempts, d);
     if (sent.kind === "retry") delay = Math.max(delay ?? 0, sent.delaySeconds);
   }
   if (delay === null) message.ack();
