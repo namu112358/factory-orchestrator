@@ -19,9 +19,10 @@ export async function checkMainCi(
   const naming = namingOf(env);
   let json: unknown;
   try {
-    json = await reader.get(
-      `/commits/${encodeURIComponent(naming.baseBranch)}/check-runs?per_page=100`,
-    );
+    ({ data: json } = await reader.client.request(
+      "GET /repos/{owner}/{repo}/commits/{ref}/check-runs",
+      { ...reader.repository, ref: naming.baseBranch, per_page: 100 },
+    ));
   } catch (error) {
     if (!(error instanceof GithubApiError)) throw error;
     console.error("土台のブランチの CI を読めませんでした", error.message);

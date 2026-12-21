@@ -11,17 +11,43 @@ import {
   findHookId,
   MAX_DELIVERY_PAGES,
   type DeliveryCount,
+  type DeliveryReadFailure,
 } from "./core/catch-up.ts";
 import { githubConfig, type ReconcileEnv } from "./sweep.ts";
 
-/** 配達の一覧の次のページの位置（`Link` の rel="next" の URL の cursor） */
-function cursorOf(next: string | null): string | null {
-  if (next === null) return null;
-  try {
-    return new URL(next).searchParams.get("cursor");
-  } catch {
-    return null;
+/** Octokit の次のページの読み方と同じく、`Link` に rel="next" があれば続きがある */
+const hasNextPage = (link: string | undefined): boolean => (link ?? "").includes('rel="next"');
+
+/** 受け口の Webhook の配達を、新しい順に MAX_DELIVERY_PAGES ページまで読んで数える */
+async function countPages(
+  reader: GithubReader,
+  hookId: number,
+  since: number,
+): Promise<{ failed: number; complete: boolean }> {
+  let failed = 0;
+  let page = 0;
+  const pages = reader.client.paginate.iterator(
+    "GET /repos/{owner}/{repo}/hooks/{hook_id}/deliveries",
+    { ...reader.repository, hook_id: hookId, per_page: 100 },
+  );
+  for await (const { data, headers } of pages) {
+    const counted = countFailedDeliveries(data, since);
+    failed += counted.failed;
+    page++;
+    if (counted.reachedSince) break;
+    if (page === MAX_DELIVERY_PAGES) return { failed, complete: !hasNextPage(headers.link) };
   }
+  return { failed, complete: true };
+}
+
+/** 読めなかった理由。GitHub の答えでない誤りは api-error */
+function failureOf(error: unknown): DeliveryReadFailure {
+  if (!(error instanceof GithubApiError)) {
+    console.error("Webhook の配達の一覧を読めませんでした", error);
+    return "api-error";
+  }
+  console.warn("Webhook の配達の一覧を読めませんでした", error.message);
+  return error.status === null ? "api-error" : deliveryFailureOf(error.status);
 }
 
 /**
@@ -37,28 +63,14 @@ export async function countDroppedDeliveries(
   if ("skipped" in config) return { failed: null, complete: false, reason: "no-token" };
   const reader = new GithubReader(config.token, config.repository, fetcher);
   try {
-    const found = findHookId(await reader.get("/hooks?per_page=100"));
+    const hooks = await reader.client.request("GET /repos/{owner}/{repo}/hooks", {
+      ...reader.repository,
+      per_page: 100,
+    });
+    const found = findHookId(hooks.data);
     if ("failure" in found) return { failed: null, complete: false, reason: found.failure };
-    let failed = 0;
-    let cursor: string | null = null;
-    for (let page = 1; page <= MAX_DELIVERY_PAGES; page++) {
-      const query: string = cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`;
-      const { json, next } = await reader.getWithLink(
-        `/hooks/${found.id}/deliveries?per_page=100${query}`,
-      );
-      const counted = countFailedDeliveries(json, since);
-      failed += counted.failed;
-      cursor = cursorOf(next);
-      if (counted.reachedSince || cursor === null) return { failed, complete: true, reason: null };
-    }
-    return { failed, complete: false, reason: null };
+    return { ...(await countPages(reader, found.id, since)), reason: null };
   } catch (error) {
-    if (!(error instanceof GithubApiError)) {
-      console.error("Webhook の配達の一覧を読めませんでした", error);
-      return { failed: null, complete: false, reason: "api-error" };
-    }
-    console.warn("Webhook の配達の一覧を読めませんでした", error.message);
-    const reason = error.status === null ? "api-error" : deliveryFailureOf(error.status);
-    return { failed: null, complete: false, reason };
+    return { failed: null, complete: false, reason: failureOf(error) };
   }
 }
