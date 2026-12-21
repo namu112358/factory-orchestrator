@@ -112,10 +112,52 @@ export const UNKNOWN_PHASE = "(unknown)";
 
 const HOUR_MS = 60 * 60 * 1000;
 
-export const REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
+/** owner/name。GitHub の owner は英数字で始まる。頭が `-` の値を通さない */
+const REPOSITORY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9_.-]+$/u;
+
+/** 問い合わせに入れるリポジトリ。入れる直前にも、形を確かめた値を返す（Sonar S8705） */
+export const repositoryName = (repository: string): string => {
+  if (!REPOSITORY_PATTERN.test(repository))
+    throw new Error(`リポジトリの形が合わない: ${repository}`);
+  return repository;
+};
 
 /** D1 の名前。頭が `-` だと wrangler が引数と読むので、頭は英数字か `_` に限る */
-export const DATABASE_PATTERN = /^\w[\w-]*$/u;
+const DATABASE_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_-]*$/u;
+
+const usableName = (name: unknown): name is string =>
+  typeof name === "string" && DATABASE_PATTERN.test(name);
+
+const fieldOf = (value: unknown, key: string): unknown =>
+  typeof value === "object" && value !== null ? Reflect.get(value, key) : null;
+
+/** 手元の D1: wrangler の設定（wrangler.jsonc を読んだ値）の d1_databases の名前。形の合わない名前は除く */
+export const d1Names = (config: unknown): string[] => {
+  const list = fieldOf(config, "d1_databases");
+  if (!Array.isArray(list)) return [];
+  return list.map((d: unknown) => fieldOf(d, "database_name")).filter(usableName);
+};
+
+/** 本番の D1: `wrangler d1 list --json` の出力（アカウントの D1 の一覧）の名前。形の合わない名前は除く */
+export const d1NamesOfList = (stdout: string): string[] => {
+  // JSON の前に行があっても読む（行の頭の `[` から）。`▲ [WARNING]` のような行の途中の `[` は読まない
+  const start = stdout.search(/^\[/mu);
+  if (start === -1) throw new Error("wrangler d1 list の出力に JSON が無い");
+  const parsed: unknown = JSON.parse(stdout.slice(start));
+  if (!Array.isArray(parsed)) throw new Error("wrangler d1 list の出力が配列でない");
+  return parsed.map((d: unknown) => fieldOf(d, "name")).filter(usableName);
+};
+
+/**
+ * --database の値を、流す先にある D1 の名前のどれかに限り、一覧の側の文字を返す。
+ * 引数の文字は、形を確かめても Sonar が wrangler の引数になりうる値と見る（S8705。正規表現・頭の `-` の確かめ・
+ * `--` を前に置く形のどれでも消えなかった）ので、wrangler には一覧の側の文字を渡す
+ */
+export const databaseIn = (names: readonly string[], wanted: string): string => {
+  for (const name of names) if (name === wanted) return name;
+  const known = names.length > 0 ? names.join("・") : "無い";
+  throw new Error(`--database は、流す先にある D1 の名前にする（ある D1: ${known}）: ${wanted}`);
+};
 
 /** 出さないキー（人やセッション・ホストに結びつく） */
 export const FORBIDDEN_KEYS = [
@@ -364,22 +406,20 @@ export const parseArgs = (argv: readonly string[], now: number): Options => {
     },
     USAGE,
   );
-  const { repository, out, database } = values;
+  const { repository, out } = values;
   if (repository === undefined) throw new Error("--repository が要る");
-  if (!REPOSITORY_PATTERN.test(repository))
-    throw new Error(`--repository の形が合わない: ${repository}`);
+  const repo = repositoryName(repository);
   if (out === undefined) throw new Error("--out が要る");
-  if (!DATABASE_PATTERN.test(database)) throw new Error(`--database の形が合わない: ${database}`);
   // --remote と --local は、後に書いたほうを使う
   const last = order.findLast(
     (t) => t.kind === "option" && (t.name === "remote" || t.name === "local"),
   );
   return {
-    repository,
+    repository: repo,
     out,
     since: values.since === undefined ? now - DAY_MS : parseSince(values.since),
     mode: last?.kind === "option" && last.name === "local" ? "local" : "remote",
-    database,
+    database: values.database,
     denyLogins: values["deny-logins"]
       .split(",")
       .map((s) => s.trim())
@@ -388,11 +428,12 @@ export const parseArgs = (argv: readonly string[], now: number): Options => {
 };
 
 export const renderQuery = (sql: string, repository: string, since: number): string => {
-  if (!REPOSITORY_PATTERN.test(repository))
-    throw new Error(`リポジトリの形が合わない: ${repository}`);
-  if (!Number.isSafeInteger(since) || since < 0)
+  const sinceText = String(since);
+  if (!Number.isSafeInteger(since) || !/^\d+$/u.test(sinceText))
     throw new Error(`期間の始まりが合わない: ${since}`);
-  const out = sql.replaceAll("__REPOSITORY__", repository).replaceAll("__SINCE__", String(since));
+  const out = sql
+    .replaceAll("__REPOSITORY__", repositoryName(repository))
+    .replaceAll("__SINCE__", sinceText);
   if (/__[A-Z]+__/u.test(out)) throw new Error("置き換えていない仮の文字がある");
   return out;
 };

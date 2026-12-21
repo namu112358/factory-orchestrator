@@ -186,6 +186,12 @@ Routine が動いている間に人が止めたら（`state:needs-*` を付け�
 - Issue が閉じたら（終わり）、`next:refine`・`next:implement`・`next:human` を外す（閉じた Issue に進め方のラベルを残さない。開き直したら、人が合図を付け直す。Issue #155）。
 - 形と表は上の「状態の名前とラベル・ステータス」、テストは `test/core/plan-147.test.ts` と `test/worker/plan-engine-pulls.test.ts` にあります。
 
+### 前提の Issue（Issue #762）
+
+- 前提は GitHub の Issue の依存（blocked by）だけで読みます。Issue の答えの `issue_dependencies_summary.blocked_by` が開いている前提の数（閉じたものも含む数は `total_blocked_by`）で、今も読んでいる Issue の答えに載るので、読む回数は増えません。依存を変えた直後の数秒は前の数を返します（2026-12-21 に #762 で確かめた）。本文の「前提: #N」は書き方がそろっておらず（範囲・散文）、係は本文を読まないので使いません。サブ Issue は Epic の子を表すのに使っているので、前提に数えません。
+- 止めるのは新しい着手（リファインメント・実装）だけで、直し・起こし直し・期限切れの出し直しは止めません。止めた待ちは人待ちでないので、ラベルも Slack も足さず、`GET /state`・盤面に開いている前提の数（`blockedBy`）を出します。
+- 前提を閉じた出来事は前提の側の Issue に届き、待っている Issue には届きません。待っている Issue は合図のラベルか優先度のラベルがあるので、毎時の突き合わせが見直しに積みます（着手が最大 1 時間遅れる代わりに、読みを足さない）。
+
 ### 毎時の突き合わせ
 
 開いている Issue の一覧だけを読み、次の Issue を急がない見直しに積みます（`src/reconcile/sweep.ts` の `sweepIssues`・`readSweep` と、指揮の `planSweep`。読み方は、書けない状態から戻ったときの追いつき（下の「書けない状態から戻ったときの追いつき」）と同じ）。

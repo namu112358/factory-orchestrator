@@ -3,7 +3,7 @@ import { RequestError } from "@octokit/request-error";
 import { DIRECTOR_NAME, isShadow } from "../director/contract.ts";
 import { backoffSeconds, DEFAULT_RETRY_AFTER_SECONDS } from "../dispatch/core/dispatch.ts";
 import { type GithubClient, githubClient, shownError } from "../github/client.ts";
-import { readToken, type ReadTokenEnv } from "../github/read-token.ts";
+import { readToken, type WriteTokenEnv } from "../github/read-token.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import { reconcileWindow } from "./core/reconcile-window.ts";
 import {
@@ -61,7 +61,7 @@ const REPOSITORY = /^[\w.-]+\/[\w.-]+$/u;
  * GITHUB_REPOSITORY は、仮の値（空）の型になるので、文字列として読み直す
  */
 export type SlackEnv = Omit<Env, "GITHUB_REPOSITORY"> &
-  ReadTokenEnv & { SLACK_USERS?: string; SLACK_DIGEST_CHANNEL?: string; SLACK_BOT_TOKEN?: string };
+  WriteTokenEnv & { SLACK_USERS?: string; SLACK_DIGEST_CHANNEL?: string; SLACK_BOT_TOKEN?: string };
 
 /** 影のときは呼ばない */
 export async function sendNotices(

@@ -1,5 +1,5 @@
 /**
- * `/done` の pull_request から、PR を作る App（GITHUB_PR_APP_ID・GITHUB_PR_APP_PRIVATE_KEY）で係の draft の PR を作る。
+ * `/done` の pull_request から、PR を作る App（GITHUB_PR_APP_ID と、その秘密鍵。core/open-pull.ts の prAppKey）で係の draft の PR を作る。
  * トークンは呼ぶたびに、Pull requests の書き込みだけに絞って作る（PR を作るのは 1 回の実装で 1 回なので、控えない）。
  */
 import { accessTokenRequest } from "../github/core/app-token.ts";
@@ -9,6 +9,7 @@ import {
   OPEN_PULL_PERMISSIONS,
   openPullBody,
   openPullNumber,
+  prAppKey,
   type PrAppEnv,
   type PullRequestInput,
 } from "./core/open-pull.ts";
@@ -32,7 +33,7 @@ export async function openPull(
     idName: "GITHUB_PR_APP_ID",
     keyName: "GITHUB_PR_APP_PRIVATE_KEY",
     appId: env.GITHUB_PR_APP_ID,
-    pem: env.GITHUB_PR_APP_PRIVATE_KEY,
+    pem: prAppKey(env),
     repository: env.GITHUB_REPOSITORY,
     api: env.GITHUB_API_URL,
   });
