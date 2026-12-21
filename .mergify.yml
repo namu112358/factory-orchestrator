@@ -13,7 +13,7 @@
 # 列に入れる PR に当たる規則を 1 つ置き、CI の check の成功を求める。
 #
 # 門を縛る（Issue #62 の A）。列に入れるのは、このリポジトリのブランチから出た PR（fork を除く）で、
-# 係の bot（指揮が PR を作る GitHub App。src/flow/core/rules.ts の ROUTINE_PR_AUTHOR）が作ったものだけ。
+# 係の bot（指揮が PR を作る GitHub App。src/flow/core/rules.ts の ROUTINE_PR_AUTHOR）と持ち主が作ったものだけ。
 # Mergify の設定は変数を読めないので、作者は rules.ts と両方に書く（test/core/harden.test.ts が確かめる）。
 # チェックは、付けた App まで縛る（`@<App の slug>/<チェックの名前>`）。同じ名前のチェックを別の App が付けても数えない。
 # チェックの名前と Pullfrog の slug は src/flow/core/rules.ts の CI_CHECK_NAMES・PULLFROG_CHECK_NAME・PULLFROG_APP_SLUG に合わせる
