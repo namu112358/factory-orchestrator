@@ -128,6 +128,15 @@ const appOf = (env: ReadTokenEnv): App | null =>
     api: env.GITHUB_API_URL,
   });
 
+/**
+ * App として呼ぶ口（`GET /app/hook/*` など。インストールのトークンでは読めない）の JWT。App の値が無い・鍵を読めなければ null。
+ * JWT はログに出さない
+ */
+export async function appJwt(env: ReadTokenEnv, now: number = Date.now()): Promise<string | null> {
+  const app = appOf(env);
+  return app === null ? null : await signJwt(app.appId, app.pem, now);
+}
+
 /** トークンに頼む権限。関数なら、`GET /repos/{owner}/{repo}/installation` の答えから決める */
 type TokenScope = AccessTokenRequest | ((installation: unknown) => AccessTokenRequest | undefined);
 
