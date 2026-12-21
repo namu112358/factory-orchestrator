@@ -49,7 +49,7 @@
 | `STATE_READ_KEY`                                      | 要る。`GET /state` を読む鍵                                                                                                                                                                                                                |
 | `SIGNAL_KEY`                                          | `secrets.required` なので置く（影の間は Routine を起動しないので、知らせは来ない）                                                                                                                                                         |
 | `ROUTINE_CLAIM_KEY`                                   | 同上                                                                                                                                                                                                                                       |
-| `GITHUB_WRITE_TOKEN`                                  | 同上。影の間は GitHub に書かないので、書き込みの権限の無いトークンでよい。live に替えるときに本物にする                                                                                                                                    |
+| `GITHUB_WRITE_TOKEN`                                  | GitHub App の 2 つを置かないときだけ置く（どちらも無いと配りが止まる）。影の間は GitHub に書かないので、書き込みの権限の無いトークンでよい。live に替えるときに本物にする                                                                  |
 | `ROUTINE_FIRE_TOKEN`                                  | 置かない（`WORKER_VAR_ROUTINE_FIRE_URL` と 2 つで 1 組。片方だけ置くと配りが止まる）                                                                                                                                                       |
 | `OTLP_KEY`・`ROUTINE_FIRE_PORTS_*`・`SLACK_BOT_TOKEN` | 任意。影の間は使わない（Slack は送らず、`slack_notices` に `not-live` で残す）                                                                                                                                                             |
 
@@ -101,7 +101,7 @@ npx wrangler d1 execute routines-metrics --remote --file=queries/shadow-writes.s
 ## 7. 書き込みありに替える
 
 - **条件**: 人が、上の突き合わせの結果を見て決めます。日数や食い違いの件数の決まりは置いていません。
-- **手順**: [live.md](live.md) に従います（Routine・Routine の環境・本物の秘密の値（`GITHUB_WRITE_TOKEN`）・起動の口・ラベルを作る・`DIRECTOR_MODE` を `live`）。今の仕組み（ラベルで起動する Routine など）は、替える前に止めます（同じ Issue に 2 つのセッションが着手しないため）。
+- **手順**: [live.md](live.md) に従います（Routine・Routine の環境・本物の秘密の値（`GITHUB_WRITE_TOKEN`。GitHub App で書くなら、App の書き込みの権限）・起動の口・ラベルを作る・`DIRECTOR_MODE` を `live`）。今の仕組み（ラベルで起動する Routine など）は、替える前に止めます（同じ Issue に 2 つのセッションが着手しないため）。
 - **戻す**: `DIRECTOR_MODE` を `shadow` に戻して配ります（[live.md](live.md) の「止め方」）。
 
 ## 影で止まっていることの確かめ（テスト）

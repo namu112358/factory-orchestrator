@@ -42,7 +42,7 @@ describe("GET /state の missingEnv", () => {
     );
   });
 
-  it("required が足りない・空の文字列なら、その名前が required に出る", async () => {
+  it("required が足りない・空の文字列なら、その名前が required に出る（GitHub に書く資格は、App の名前で出る）", async () => {
     const response = await handleState(
       new Request("https://worker.example/state", {
         headers: { authorization: `Bearer ${env.STATE_READ_KEY}` },
@@ -51,7 +51,11 @@ describe("GET /state の missingEnv", () => {
     );
     expect(response.status).toBe(200);
     const body = await response.json<{ missingEnv: { required: string[] } }>();
-    expect(body.missingEnv.required).toEqual(["GITHUB_WRITE_TOKEN", "ROUTINE_CLAIM_KEY"]);
+    expect(body.missingEnv.required).toEqual([
+      "GITHUB_APP_ID",
+      "GITHUB_APP_PRIVATE_KEY",
+      "ROUTINE_CLAIM_KEY",
+    ]);
   });
 
   it("既定の口（URL とトークン）が無くても、required には出ない（optional に出る）", async () => {
@@ -73,8 +77,8 @@ describe("GET /state の missingEnv", () => {
     expect(response.status).toBe(200);
     const text = await response.text();
     for (const name of SECRET_NAMES) {
-      const value = env[name];
-      expect(typeof value === "string" && value !== "", `${name} が入っている`).toBe(true);
+      const value = (env as typeof env & { GITHUB_WRITE_TOKEN?: string })[name] ?? "";
+      expect(value !== "", `${name} が入っている`).toBe(true);
       expect(text.includes(value), `${name} の値が本文に無い`).toBe(false);
     }
     expect(text.includes("test-probe-token"), "人ごとの口のトークンが本文に無い").toBe(false);

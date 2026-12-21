@@ -1,5 +1,6 @@
 import { DIRECTOR_NAME, isShadow, type BeginLabel } from "../director/contract.ts";
 import { isMainCiRequest } from "../github/core/main-ci-request.ts";
+import { isParentIssueRequest } from "../github/core/parent-issue.ts";
 import { handleComment } from "./comment.ts";
 import {
   DEFAULT_RETRY_AFTER_SECONDS,
@@ -15,6 +16,7 @@ import { isUpdateBranchRequest } from "./core/update-branch.ts";
 import { defaultDeps, type Deps, type LabelDirector } from "./deps.ts";
 import { syncLabels } from "./labels.ts";
 import { handleMainCiIssue } from "./main-ci-issue.ts";
+import { handleParentIssue } from "./parent-issue.ts";
 import { handleReady } from "./ready.ts";
 import { handleStatus } from "./status.ts";
 import { handleUpdateBranch } from "./update-branch.ts";
@@ -33,6 +35,7 @@ async function handleOtherKind(
   else if (isCommentRequest(body)) await handleComment(message, body, env, d);
   else if (isUpdateBranchRequest(body)) await handleUpdateBranch(message, body, env, d);
   else if (isMainCiRequest(body)) await handleMainCiIssue(message, body, env, d);
+  else if (isParentIssueRequest(body)) await handleParentIssue(message, body, env, d);
   else return false;
   return true;
 }

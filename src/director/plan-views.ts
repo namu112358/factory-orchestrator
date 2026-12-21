@@ -40,6 +40,8 @@ export type PlanView = {
   reviewedAt: number | null;
   /** 触るファイルが重なって、着手を止めている Issue（core/overlap.ts。止めていなければ null） */
   overlapWith: number[] | null;
+  /** 前提の Issue が開いていて着手を止めたときの、開いている前提の数（止めていなければ 0） */
+  blockedBy: number;
 };
 
 export const occupies = (turn: Turn, passed: boolean) =>
@@ -231,6 +233,7 @@ export function viewsOf(sql: PlanSql): PlanView[] {
       nextAt: r.next_at,
       reviewedAt: r.reviewed_at,
       overlapWith: r.turn === "waiting" ? parseList<number>(r.overlap_with) : null,
+      blockedBy: r.blocked_by ?? 0,
     };
   });
 }

@@ -9,6 +9,7 @@ import {
   headFitsIssue,
   openPullBody,
   openPullNumber,
+  prAppKey,
   prCreator,
 } from "../../src/dispatch/core/open-pull.ts";
 import { DEFAULT_NAMING, parseNaming } from "../../src/repository/core/naming.ts";
@@ -33,6 +34,34 @@ describe("prCreator（/claim の答えの pr_creator）", () => {
     ]) {
       assert.equal(prCreator(env), "routine", JSON.stringify(env));
     }
+  });
+
+  it("秘密鍵は、ID が読み書きの App と同じときだけ、読み書きの App の鍵で足りる", () => {
+    const one = {
+      GITHUB_PR_APP_ID: "1",
+      GITHUB_APP_PRIVATE_KEY: "shared",
+      GITHUB_REPOSITORY: app.GITHUB_REPOSITORY,
+    };
+    assert.equal(prCreator({ ...one, GITHUB_APP_ID: " 1 " }), "app");
+    assert.equal(prAppKey({ ...one, GITHUB_APP_ID: "1" }), "shared");
+    assert.equal(
+      prAppKey({ ...app, GITHUB_APP_ID: "1", GITHUB_APP_PRIVATE_KEY: "shared" }),
+      "shared",
+      "別の App だったころの鍵が Cloudflare に残っていても、ID が同じなら読み書きの App の鍵",
+    );
+    assert.equal(prAppKey({ ...app, GITHUB_APP_ID: "2", GITHUB_APP_PRIVATE_KEY: "other" }), "pem");
+    assert.equal(prAppKey({ ...app, GITHUB_APP_ID: "1" }), "pem");
+    assert.equal(prCreator({ ...one, GITHUB_APP_ID: "2" }), "routine");
+    assert.equal(prCreator(one), "routine");
+    assert.equal(
+      prCreator({
+        GITHUB_APP_ID: "1",
+        GITHUB_APP_PRIVATE_KEY: "shared",
+        GITHUB_REPOSITORY: app.GITHUB_REPOSITORY,
+      }),
+      "routine",
+      "GITHUB_PR_APP_ID を置かなければ、読み書きの App があっても PR は作らない",
+    );
   });
 });
 

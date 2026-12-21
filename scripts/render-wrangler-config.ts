@@ -97,7 +97,7 @@ export const portsByLogin = (
 };
 
 /** 配りが `--var` で入れる変数。環境には置かない */
-export const DEPLOY_SET_VARS: ReadonlySet<string> = new Set(["GIT_SHA"]);
+export const DEPLOY_SET_VARS: ReadonlySet<string> = new Set(["GIT_SHA", "BUNDLED_PACKAGES"]);
 
 /**
  * 渡さなくてよい vars（wrangler.jsonc の値がそのまま使える。渡せばその値）。DIRECTOR_MODE は shadow（書き込まない側）、

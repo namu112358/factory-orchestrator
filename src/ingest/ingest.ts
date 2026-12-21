@@ -13,6 +13,7 @@ import {
   taskLabels,
   toTurnEvent,
 } from "../github/core/github.ts";
+import { parentIssueRequestOf } from "../github/core/parent-issue.ts";
 import {
   checkResultStatement,
   eventDiffSize,
@@ -248,6 +249,8 @@ export async function handleGithub(
     }
   }
 
+  await askParent(env, event, payload, delivery);
+
   if (input) {
     const handed = await handOver(env, delivery, input, receivedAt);
     if (handed === "duplicate") duplicate = true;
@@ -259,6 +262,25 @@ export async function handleGithub(
   if (duplicate) return json({ stored: false, duplicate: true });
   if (!keep) return json({ stored: false, skipped: true });
   return json(deferred ? { stored: true, deferred: true } : { stored: true });
+}
+
+/**
+ * 子の Issue が閉じたら、親を閉じてよいかの確かめを写しのキューに積む（受け手は src/dispatch/parent-issue.ts）。
+ * 積めなくても受け口は落とさない（番の出来事の扱いを止めない。親は人が閉じられる）
+ */
+async function askParent(
+  env: Env,
+  event: string,
+  payload: unknown,
+  delivery: string,
+): Promise<void> {
+  const request = parentIssueRequestOf(event, payload);
+  if (request === null) return;
+  try {
+    await env.GITHUB_SYNC_QUEUE.sendBatch([{ body: request }]);
+  } catch (error) {
+    console.error("親の Issue の確かめを積めませんでした", delivery, request.child, error);
+  }
 }
 
 /**
