@@ -23,3 +23,49 @@ export async function watchedRepositoriesOf(env: RegistryEnv): Promise<Watched> 
     return { repositories: watchedRepositories([], env), unavailable: true };
   }
 }
+
+/**
+ * App を入れたリポジトリを台帳に足す。もう行のあるリポジトリは変えない（人が決めた動かし方と設定を残す）。
+ * 答えは、足した名前
+ */
+export async function addRepositories(
+  db: D1Database,
+  repositories: readonly string[],
+  mode: "shadow" | "paused",
+  now: number,
+): Promise<string[]> {
+  if (repositories.length === 0) return [];
+  const results = await db.batch<{ repository: string }>(
+    repositories.map((repository) =>
+      db
+        .prepare(
+          `INSERT INTO repositories (repository, mode, settings, updated_at)
+           SELECT ?1, ?2, '{}', ?3
+           WHERE NOT EXISTS (SELECT 1 FROM repositories WHERE lower(repository) = lower(?1))
+           RETURNING repository`,
+        )
+        .bind(repository, mode, now),
+    ),
+  );
+  return results.flatMap((r) => r.results.map((row) => row.repository));
+}
+
+/** App を外したリポジトリを止める（行と設定は残す。入れ直しても、人が動かし方を戻すまで止まったまま）。答えは、止めた名前 */
+export async function pauseRepositories(
+  db: D1Database,
+  repositories: readonly string[],
+  now: number,
+): Promise<string[]> {
+  if (repositories.length === 0) return [];
+  const results = await db.batch<{ repository: string }>(
+    repositories.map((repository) =>
+      db
+        .prepare(
+          `UPDATE repositories SET mode = 'paused', updated_at = ?2
+           WHERE lower(repository) = lower(?1) AND mode != 'paused' RETURNING repository`,
+        )
+        .bind(repository, now),
+    ),
+  );
+  return results.flatMap((r) => r.results.map((row) => row.repository));
+}
