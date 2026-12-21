@@ -596,26 +596,25 @@ function pullPhase(
   raise: (reason: WaitReason, run: number | null, sha: string | null) => Partial_ | null,
 ): Partial_ {
   const head = pull.headSha;
-  if (halted(pull.ci) || halted(pull.review)) {
-    const waited = raise("check-halted", null, head);
-    if (waited) return waited;
-  }
+  // raise は決めるだけ（書かない）なので、先に当たったものだけを使う
+  const halt = halted(pull.ci) || halted(pull.review) ? raise("check-halted", null, head) : null;
   const next = fixNext(runs, failed(pull), pull.number, head);
   // 上限の人待ちを人が同じ頭で解いた後は、直しを頼む
-  if (next) {
-    const waited = next.limit ? raise("fix-limit", null, head) : null;
-    return waited ?? { phase: "fix-wait", job: next.job };
-  }
-  if (passed(pull)) {
-    // 人が閉じて開き直した PR は、新しい commit が積まれるまで Mergify の列に戻らない。開き直した後に頭の commit が替わって
-    // いなければ、Approve 待ちにせず人待ちにする。headSeenAt は係の時計、reopenedAt は GitHub の時刻なので、
-    // ここだけは 2 つの時計を比べる（ずれは秒の単位。開き直しの前後に頭を替えた直後だけ、見分けを誤りうる）
-    if (pull.reopenedAt !== null && headSeenAt <= pull.reopenedAt) {
-      const waited = raise("reopened", null, head);
-      if (waited) return waited;
-    }
-    return { phase: "approve-wait" };
-  }
+  const fix = next
+    ? ((next.limit ? raise("fix-limit", null, head) : null) ?? {
+        phase: "fix-wait" as const,
+        job: next.job,
+      })
+    : null;
+  // 人が閉じて開き直した PR は、新しい commit が積まれるまで Mergify の列に戻らない。開き直した後に頭の commit が替わって
+  // いなければ、Approve 待ちにせず人待ちにする。headSeenAt は係の時計、reopenedAt は GitHub の時刻なので、
+  // ここだけは 2 つの時計を比べる（ずれは秒の単位。開き直しの前後に頭を替えた直後だけ、見分けを誤りうる）
+  const reopened = pull.reopenedAt !== null && headSeenAt <= pull.reopenedAt;
+  const settled = passed(pull)
+    ? ((reopened ? raise("reopened", null, head) : null) ?? { phase: "approve-wait" as const })
+    : null;
+  const decided = halt ?? fix ?? settled;
+  if (decided) return decided;
   // レビュー待ち: 今の頭の commit で、動かないまま OUTSIDE_DEADLINE_MS が過ぎたら、レビューを起こし直す（2 回めは人待ち）
   const onHead = runs.filter((r) => r.sha === head);
   const lastMove =
