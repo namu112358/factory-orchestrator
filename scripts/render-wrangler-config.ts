@@ -40,6 +40,7 @@ import {
 } from "../src/repository/core/env-names.ts";
 import { readArgs } from "./args.ts";
 import { DEFAULT_D1_NAME, type Derived, derive, type Wanted } from "./deploy-lookups.ts";
+import { checkedPaths, type RenderPaths } from "./paths.ts";
 
 export const VAR_PREFIX = "WORKER_VAR_";
 export const SECRET_PREFIX = "WORKER_SECRET_";
@@ -564,7 +565,7 @@ export const renderFile = (config: WranglerConfig): string =>
     "",
   ].join("\n");
 
-type Options = { base: string; out: string; secretsOut?: string; namesOut?: string };
+type Options = RenderPaths;
 
 export const parseArgs = (argv: readonly string[], cwd: string = process.cwd()): Options => {
   const { values } = readArgs(
@@ -598,7 +599,7 @@ export const parseArgs = (argv: readonly string[], cwd: string = process.cwd()):
 };
 
 const main = async (): Promise<number> => {
-  const opts = parseArgs(process.argv.slice(2));
+  const opts = checkedPaths(parseArgs(process.argv.slice(2)), process.cwd(), process.env);
   const { values, variables, errors } = valuesOf(process.env);
   const derived = await derive(lookupsFor(values), values["CLOUDFLARE_API_TOKEN"], errors);
   const rendered = renderConfig(
