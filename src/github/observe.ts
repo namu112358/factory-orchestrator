@@ -2,7 +2,10 @@
  * 指揮の見直しが、1 つの Issue の今の姿を、読み取りのトークン（GITHUB_READ_TOKEN）で GitHub から読む（読むだけ。docs/design/director.md の
  * 「読む回数」）。判定は src/github/core/observe.ts（読んだ答えを今の姿に直す）と src/director/core/plan.ts（決める）。
  */
+import { RequestError } from "@octokit/request-error";
+
 import type { Naming } from "../repository/core/naming.ts";
+import { type GithubClient, githubClient } from "./client.ts";
 import {
   candidateRefs,
   needsBehindRead,
@@ -42,28 +45,25 @@ export type ObservedRead = {
 };
 
 /**
- * 答えの `Link` から、`rel="last"` のページの URL を取る（GitHub は `/repositories/{id}/…` の形で返すことがある）。
- * 同じ API（base）の URL でなければ null（知らない送り先にトークンを送らない）
+ * 答えの `Link` から、`rel="last"` のページの番号を取る。URL そのものは呼ばない（GitHub は `/repositories/{id}/…` の形で返すことがあり、
+ * 知らない送り先にトークンを送らないため、同じ道に番号だけ渡して読む）
  */
-function lastPage(link: string | null, base: string): string | null {
-  if (link === null) return null;
-  for (const part of link.split(",")) {
+function lastPage(link: string | undefined): number | null {
+  for (const part of link?.split(",") ?? []) {
     const m = /^\s*<([^>]+)>\s*;\s*rel="last"\s*$/u.exec(part);
-    if (m && m[1].startsWith(`${base}/`)) return m[1];
+    if (m === null) continue;
+    const page = Number(URL.parse(m[1])?.searchParams.get("page"));
+    return Number.isInteger(page) && page > 1 ? page : null;
   }
   return null;
 }
 
-/** 読めなかった答えの種類（トークンに足りない権限を、記録から見分ける）。番号と commit は出さない */
-const readKind = (url: string): string => {
-  const path = new URL(url).pathname;
-  if (path.includes("/check-runs")) return "check-runs";
-  if (path.includes("/reviews")) return "reviews";
-  if (path.includes("/compare/")) return "compare";
-  if (path.includes("/events")) return "events";
-  if (path.includes("/pulls")) return "pulls";
-  return "issues";
-};
+// 前から順に見る（PR のレビューの道は /pulls も含むので、/reviews を先に）
+const READ_KINDS = ["check-runs", "reviews", "compare", "events", "pulls"] as const;
+
+/** 読めなかった答えの種類（トークンに足りない権限を、記録から見分ける）。route は Octokit の道の形なので、番号と commit は入らない */
+const readKind = (path: string): string =>
+  READ_KINDS.find((kind) => path.includes(`/${kind}`)) ?? "issues";
 
 class ReadError extends Error {
   readonly outcome: ObservedRead["outcome"];
@@ -74,12 +74,24 @@ class ReadError extends Error {
   }
 }
 
-type Getters = {
-  get: (path: string) => Promise<unknown>;
-  getPage: (url: string) => Promise<{ json: unknown; link: string | null }>;
-  api: string;
-  base: string;
-};
+/** Octokit の誤りを ReadError に読み替える。GitHub の答えの本文は文に入れない */
+function readErrorOf(error: unknown, path: string): ReadError {
+  // Octokit は、届かなかったときも status 500 の RequestError にする。答えが無ければ届かなかったと見る
+  const response = error instanceof RequestError ? error.response : undefined;
+  if (response === undefined) {
+    const cause = error instanceof RequestError && error.cause !== undefined ? error.cause : error;
+    return new ReadError(`GitHub の API に届きません: ${String(cause)}`, "failed");
+  }
+  const limited =
+    response.status === 429 ||
+    (response.status === 403 && response.headers["x-ratelimit-remaining"] === "0");
+  return new ReadError(
+    `GitHub の API が ${response.status} を返しました（${readKind(path)}）`,
+    response.status === 404 ? "not-found" : limited ? "rate-limited" : "failed",
+  );
+}
+
+type Reader = { client: GithubClient; repo: { owner: string; repo: string } };
 
 /**
  * 決め手になりうるときだけ、もう少し読む。土台との衝突は、PR 1 つの答えにしか無い。衝突が決め手になりうるとき（チェックが通った・
@@ -91,25 +103,37 @@ async function readMore(
   reads: Reads,
   row: PullRow,
   naming: Naming,
-  g: Getters,
+  { client, repo }: Reader,
 ): Promise<Observed | null> {
   let observed = observe(reads, naming);
   if (!needsConflictRead(observed?.pull ?? null)) return observed;
-  const pull = await g.get(`/pulls/${row.number}`);
+  const pull = (
+    await client.request("GET /repos/{owner}/{repo}/pulls/{pull_number}", {
+      ...repo,
+      pull_number: row.number,
+    })
+  ).data;
   observed = observe({ ...reads, pull }, naming);
   let events: unknown[] | undefined;
   if (needsReopenRead(observed?.pull ?? null)) {
-    const first = await g.getPage(`${g.api}/issues/${row.number}/events?per_page=100`);
-    events = pageRows(first.json);
-    const last = lastPage(first.link, g.base);
+    const route = "GET /repos/{owner}/{repo}/issues/{issue_number}/events";
+    const params = { ...repo, issue_number: row.number, per_page: 100 };
+    const first = await client.request(route, params);
+    events = pageRows(first.data);
+    const last = lastPage(first.headers.link);
     if (last !== null) {
-      events.push(...pageRows((await g.getPage(last)).json));
+      events.push(...pageRows((await client.request(route, { ...params, page: last })).data));
     }
     observed = observe({ ...reads, pull, events }, naming);
   }
   if (!needsBehindRead(observed?.pull ?? null)) return observed;
-  const range = `${encodeURIComponent(naming.baseBranch)}...${row.headSha}`;
-  const compare = await g.get(`/compare/${range}?per_page=1`);
+  const compare = (
+    await client.request("GET /repos/{owner}/{repo}/compare/{basehead}", {
+      ...repo,
+      basehead: `${naming.baseBranch}...${row.headSha}`,
+      per_page: 1,
+    })
+  ).data;
   return observe({ ...reads, pull, events, compare }, naming);
 }
 
@@ -144,54 +168,59 @@ export async function readObserved(
       observed: null,
     };
   }
-  const base = env.GITHUB_API_URL || "https://api.github.com";
-  const api = `${base}/repos/${repository}`;
+  const [owner = "", name = ""] = repository.split("/");
+  const repo = { owner, repo: name };
+  const client = githubClient({
+    token,
+    fetcher,
+    userAgent: "routines-metrics-director",
+    baseUrl: env.GITHUB_API_URL,
+    timeoutMs: READ_TIMEOUT_MS,
+  });
   let calls = 0;
-  const getPage = async (url: string): Promise<{ json: unknown; link: string | null }> => {
+  client.hook.wrap("request", async (request, options) => {
     calls++;
-    let response: Response;
     try {
-      response = await fetcher(url, {
-        signal: AbortSignal.timeout(READ_TIMEOUT_MS),
-        headers: {
-          accept: "application/vnd.github+json",
-          authorization: `Bearer ${token}`,
-          "user-agent": "routines-metrics-director",
-          "x-github-api-version": "2022-11-28",
-        },
-      });
+      return await request(options);
     } catch (error) {
-      throw new ReadError(`GitHub の API に届きません: ${String(error)}`, "failed");
+      throw readErrorOf(error, options.url);
     }
-    if (!response.ok) {
-      const limited =
-        response.status === 429 ||
-        (response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0");
-      await response.body?.cancel();
-      throw new ReadError(
-        `GitHub の API が ${response.status} を返しました（${readKind(url)}）`,
-        response.status === 404 ? "not-found" : limited ? "rate-limited" : "failed",
-      );
-    }
-    return { json: await response.json(), link: response.headers.get("link") };
-  };
-  const get = async (path: string): Promise<unknown> => (await getPage(`${api}${path}`)).json;
+  });
   try {
-    const issueJson = await get(`/issues/${issue}`);
-    const owner = repository.split("/")[0];
+    const issueJson = (
+      await client.request("GET /repos/{owner}/{repo}/issues/{issue_number}", {
+        ...repo,
+        issue_number: issue,
+      })
+    ).data;
     const logins = [...(from.logins ?? []), ...(readIssue(issueJson)?.assignees ?? [])];
     const pulls: unknown[] = [];
     for (const ref of candidateRefs(issue, naming, logins, from.knownRefs)) {
-      const page = await get(
-        `/pulls?state=all&head=${encodeURIComponent(`${owner}:${ref}`)}&per_page=100`,
-      );
-      pulls.push(...pageRows(page));
+      const page = await client.request("GET /repos/{owner}/{repo}/pulls", {
+        ...repo,
+        state: "all",
+        head: `${owner}:${ref}`,
+        per_page: 100,
+      });
+      pulls.push(...pageRows(page.data));
     }
     const row = pickPull(pulls, issue, naming);
     const detail = needsPullDetail(row)
       ? {
-          checks: await get(`/commits/${row.headSha}/check-runs?per_page=100`),
-          reviews: await get(`/pulls/${row.number}/reviews?per_page=100`),
+          checks: (
+            await client.request("GET /repos/{owner}/{repo}/commits/{ref}/check-runs", {
+              ...repo,
+              ref: row.headSha,
+              per_page: 100,
+            })
+          ).data,
+          reviews: (
+            await client.request("GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews", {
+              ...repo,
+              pull_number: row.number,
+              per_page: 100,
+            })
+          ).data,
         }
       : {};
     const writers = new Set<string>();
@@ -204,9 +233,7 @@ export async function readObserved(
     }
     const reads = { issue: issueJson, pulls, ...detail, writers };
     const observed =
-      row === null
-        ? observe(reads, naming)
-        : await readMore(reads, row, naming, { get, getPage, api, base });
+      row === null ? observe(reads, naming) : await readMore(reads, row, naming, { client, repo });
     if (observed === null)
       return { outcome: "not-found", detail: "Issue ではありません", calls, observed: null };
     return { outcome: "ok", detail: null, calls, observed };
