@@ -84,6 +84,13 @@ export const ENV_NAMES: readonly EnvName[] = [
   // 5 つそろったときだけ Axiom へ流す（docs/runbooks/axiom.md）。秘密はトークンだけ
   { name: "AXIOM_DOMAIN", kind: "var", need: "optional", use: "Axiom の取り込み先のドメイン" },
   { name: "AXIOM_TOKEN", kind: "secret", need: "optional", use: "Axiom に書くトークン" },
+  // 実行時カバレッジ（src/telemetry/coverage.ts。docs/runbooks/fallow.md）
+  {
+    name: "BEACON_API_KEY",
+    kind: "secret",
+    need: "optional",
+    use: "Fallow Cloud に実行時カバレッジを送る鍵",
+  },
   {
     name: "AXIOM_DATASET_LOGS",
     kind: "var",
@@ -168,7 +175,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     use: "指揮が読むリポジトリ（owner/name）",
   },
   { name: "GITHUB_API_URL", kind: "var", need: "optional", use: "GitHub の API の URL" },
-  { name: "GIT_SHA", kind: "var", need: "optional", use: "配った commit の短い SHA" },
+  { name: "GIT_SHA", kind: "var", need: "optional", use: "配った commit の SHA" },
   // 名前の設定（src/repository/naming.ts。docs/design/naming.md）
   { name: "ISSUE_BRANCH", kind: "var", need: "optional", use: "Issue のブランチの形" },
   { name: "ROUTINE_PR_AUTHOR", kind: "var", need: "optional", use: "PR を作るアカウント" },

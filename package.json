@@ -20,6 +20,7 @@
     "debt": "node --experimental-strip-types --no-warnings scripts/debt-gate.ts"
   },
   "dependencies": {
+    "@fallow-cli/beacon": "0.15.0",
     "valibot": "1.6.0"
   },
   "devDependencies": {
@@ -31,6 +32,7 @@
     "dependency-cruiser": "18.9.1",
     "fallow": "3.59.1",
     "knip": "6.55.0",
+    "oxc-coverage-instrument": "0.22.0",
     "oxfmt": "0.83.0",
     "oxlint": "1.98.0",
     "oxlint-tsgolint": "7.0.2009",
