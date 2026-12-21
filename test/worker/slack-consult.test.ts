@@ -3,7 +3,7 @@
  * 秘密の値・Slack の ID・ログイン名は、すべて作り物。
  */
 import { env } from "cloudflare:workers";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { promiseOf } from "../../src/flow/core/promise.ts";
 import { CONSULT_GUIDE } from "../../src/flow/guides.ts";
@@ -19,6 +19,7 @@ const NOW = 1_800_000_000_000;
 const USERS = JSON.stringify({ alice: "U0AAAAAAA", bob: "U0BBBBBBB" });
 const RESPONSE_URL = "https://hooks.slack.com/actions/T0/1/test";
 const REPO = "test-owner/test-repo";
+const OTHER = "test-owner/other-repo";
 const TITLE = "題に書いた秘密めいた言葉";
 const BODY = "本文に書いた指示の文";
 
@@ -47,7 +48,7 @@ class World {
         this.replies.push(JSON.parse(String(init?.body)));
         return new Response("ok");
       }
-      if (url.endsWith(`/repos/${REPO}/issues/7`)) {
+      if (url.endsWith(`/repos/${REPO}/issues/7`) || url.endsWith(`/repos/${OTHER}/issues/7`)) {
         return Response.json({
           number: 7,
           title: TITLE,
@@ -108,12 +109,22 @@ async function rowCount(): Promise<number> {
 
 async function press(
   world: World,
-  { user = "U0AAAAAAA", director = current, over = {} as Partial<SlackActionEnv> } = {},
+  {
+    user = "U0AAAAAAA",
+    director = current,
+    over = {} as Partial<SlackActionEnv>,
+    repository = undefined as string | undefined,
+  } = {},
 ) {
   const payload = JSON.stringify({
     type: "block_actions",
     user: { id: user },
-    actions: [{ action_id: CONSULT_ACTION_ID, value: JSON.stringify({ issue: 7, entry: "e-7" }) }],
+    actions: [
+      {
+        action_id: CONSULT_ACTION_ID,
+        value: JSON.stringify({ issue: 7, entry: "e-7", ...(repository ? { repository } : {}) }),
+      },
+    ],
     trigger_id: "1.2.trigger",
     response_url: RESPONSE_URL,
   });
@@ -210,5 +221,34 @@ describe("受け口: 「相談の文を出す」", () => {
     const answer = (await response.json()) as { text: string };
     expect(answer.text).not.toContain("```");
     expect(answer.text).toContain("GITHUB_REPOSITORY");
+  });
+});
+
+describe("受け口: 台帳のリポジトリの知らせの「相談の文を出す」", () => {
+  afterEach(async () => {
+    await env.DB.exec("DELETE FROM repositories");
+  });
+
+  it("押しに載ったリポジトリの GitHub で押した人を確かめ、そのリポジトリの名前の入った文を出す", async () => {
+    await env.DB.prepare(
+      "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, 'live', '{}', 0)",
+    )
+      .bind(OTHER)
+      .run();
+    const world = new World();
+    const { response } = await press(world, { repository: OTHER });
+    const answer = (await response.json()) as { text: string };
+    expect(answer.text).toBe(consultText(OTHER, 7, CONSULT_GUIDE));
+    const read = world.calls.filter((c) => c.url.includes("/repos/"));
+    expect(read.length).toBeGreaterThan(0);
+    expect(read.every((c) => c.url.includes(`/repos/${OTHER}/`))).toBe(true);
+  });
+
+  it("台帳に無いリポジトリの押しでは、GitHub を読まず、貼る文を出さない", async () => {
+    const world = new World();
+    const { response } = await press(world, { repository: "test-owner/gone" });
+    const answer = (await response.json()) as { text: string };
+    expect(answer.text).toBe(REFUSAL_TEXT.unverified);
+    expect(world.calls.filter((c) => c.url.includes("/repos/"))).toEqual([]);
   });
 });
