@@ -236,7 +236,7 @@ Issue の番（だれの番か）と期限を Cloudflare（Worker・Durable Obje
 - どの記録にも `session.id`（`CLAUDE_CODE_SESSION_ID` と同じ）・`ccr.session.id`（`cse_…` の形）・`prompt.id`・`event.sequence` が付きます。
 - `OTEL_RESOURCE_ATTRIBUTES` に置いた `factory.issue`・`factory.round` は、resource と、各ログの属性の両方に文字列で付きます。
 - `tool_result` の `success`・`duration_ms` は文字列（`"true"`・`"49"`）、`api_request` の `duration_ms`・`cost_usd` は数で届きます。
-- `tool_decision` は、44 件すべて `decision=accept`・`source=config` でした。
+- `tool_decision` は、すべて `decision=accept`・`source=config` でした。
 
 | 操作                                                 | 届いた記録                                                                 |
 | ---------------------------------------------------- | -------------------------------------------------------------------------- |
