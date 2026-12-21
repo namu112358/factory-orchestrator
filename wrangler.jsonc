@@ -87,8 +87,8 @@
   // （無ければ 5,000。docs/design/director.md）
   // 指揮の溜め置きの行の上限（DIRECTOR_OUTBOX_LIMIT）と、書く量を絞るしきい値（DIRECTOR_THROTTLE_RATIO）も任意で、ここには書かない
   // （無ければ 1 日の書き込みの上限の 10% と 0.9。Issue #321。docs/design/director.md）
-  // 配った commit の短い SHA（GIT_SHA。GET /health の version に出る）も任意で、ここには書かない。配りのワークフローが
-  // `wrangler deploy --var GIT_SHA:<短い SHA>` で渡す（無ければ "unknown"。Issue #189。docs/runbooks/deploy.md）。
+  // 配った commit の 40 桁の SHA（GIT_SHA。GET /health の version と、実行時カバレッジの commit に出る）も任意で、ここには書かない。
+  // 配りのワークフローが `wrangler deploy --var GIT_SHA:<SHA>` で渡す（無ければ "unknown"。Issue #189。docs/runbooks/deploy.md）。
   // 配りは --keep-vars を付けないので、ダッシュボードで置いた変数は配ると消える（配りの前に止めて名前を出す）
   // Axiom へ流す設定（AXIOM_DOMAIN・AXIOM_DATASET_LOGS・AXIOM_DATASET_TRACES・AXIOM_DATASET_METRICS）と AXIOM_TOKEN も
   // 任意の秘密の値で、ここには書かない（1 つでも無ければ流さない。Issue #320。docs/runbooks/axiom.md）
