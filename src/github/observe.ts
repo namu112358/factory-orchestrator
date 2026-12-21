@@ -58,15 +58,12 @@ function lastPage(link: string | undefined): number | null {
   return null;
 }
 
+// 前から順に見る（PR のレビューの道は /pulls も含むので、/reviews を先に）
+const READ_KINDS = ["check-runs", "reviews", "compare", "events", "pulls"] as const;
+
 /** 読めなかった答えの種類（トークンに足りない権限を、記録から見分ける）。route は Octokit の道の形なので、番号と commit は入らない */
-const readKind = (path: string): string => {
-  if (path.includes("/check-runs")) return "check-runs";
-  if (path.includes("/reviews")) return "reviews";
-  if (path.includes("/compare/")) return "compare";
-  if (path.includes("/events")) return "events";
-  if (path.includes("/pulls")) return "pulls";
-  return "issues";
-};
+const readKind = (path: string): string =>
+  READ_KINDS.find((kind) => path.includes(`/${kind}`)) ?? "issues";
 
 class ReadError extends Error {
   readonly outcome: ObservedRead["outcome"];
