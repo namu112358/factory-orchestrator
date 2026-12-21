@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, symlinkSync } from "node:fs";
+import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -13,6 +13,10 @@ import { promiseOf } from "../../src/flow/core/promise.ts";
 
 const HOOK = join(import.meta.dirname, "..", "..", ".claude", "hooks", "owner-guard.mjs");
 const KEY = "test-claim-key-not-real";
+const RUN_TOKEN = "test-run-token-not-real";
+/** 試験は、手元の /tmp/claim.json を読まない */
+const NO_CLAIM_FILE = join(tmpdir(), "owner-guard-no-claim", "claim.json");
+const noClaim = () => null;
 
 const bash = (command: string, extra: Record<string, unknown> = {}) => ({
   hook_event_name: "PreToolUse",
@@ -24,7 +28,13 @@ const bash = (command: string, extra: Record<string, unknown> = {}) => ({
 });
 
 /** 偽の係。session_id ごとに答えを決める。slow: 答えるまで待つミリ秒 */
-type Seen = { path: string; key: string | undefined; auth: string | undefined; body: unknown };
+type Seen = {
+  path: string;
+  key: string | undefined;
+  token: string | undefined;
+  auth: string | undefined;
+  body: unknown;
+};
 function fakeFactory(
   answers: Record<string, string>,
   opts: { slow?: number; status?: number } = {},
@@ -38,6 +48,7 @@ function fakeFactory(
       seen.push({
         path: req.url ?? "",
         key: req.headers["x-factory-claim-key"] as string | undefined,
+        token: req.headers["x-factory-done-token"] as string | undefined,
         auth: req.headers.authorization,
         body,
       });
@@ -74,6 +85,7 @@ function runHook(input: unknown, hookEnv: Record<string, string>, script = HOOK)
         FACTORY_WORKER_URL: "",
         FACTORY_CLAIM_KEY: "",
         CLAUDE_CODE_SESSION_ID: "",
+        FACTORY_CLAIM_FILE: NO_CLAIM_FILE,
         ...hookEnv,
       },
       stdio: ["pipe", "pipe", "pipe"],
@@ -210,7 +222,7 @@ describe("フックの判定（偽の係を関数で渡す）", () => {
       ["unknown", "pass"],
     ]) {
       const { calls, send } = answering(owner);
-      const r = await decide(bash("git push"), { env, send });
+      const r = await decide(bash("git push"), { env, send, claim: noClaim });
       assert.deepEqual(r, { decision, asked: true }, owner);
       assert.equal(calls.length, 1);
       assert.equal(calls[0].url, "http://factory.invalid/owner");
@@ -228,7 +240,10 @@ describe("フックの判定（偽の係を関数で渡す）", () => {
       null,
     ]) {
       const { calls, send } = answering("stale");
-      assert.deepEqual(await decide(input, { env, send }), { decision: "pass", asked: false });
+      assert.deepEqual(await decide(input, { env, send, claim: noClaim }), {
+        decision: "pass",
+        asked: false,
+      });
       assert.equal(calls.length, 0);
     }
   });
@@ -236,11 +251,41 @@ describe("フックの判定（偽の係を関数で渡す）", () => {
   it("環境変数が片方でも無ければ、係に聞かずに通す", async () => {
     for (const e of [{}, { FACTORY_WORKER_URL: "http://x" }, { FACTORY_CLAIM_KEY: KEY }]) {
       const { calls, send } = answering("stale");
-      assert.deepEqual(await decide(bash("git push"), { env: e, send }), {
+      assert.deepEqual(await decide(bash("git push"), { env: e, send, claim: noClaim }), {
         decision: "pass",
         asked: false,
       });
       assert.equal(calls.length, 0);
+    }
+  });
+
+  it("取れた /claim の答えがあれば、合言葉ではなく回ごとの札と Issue・回で聞く（合言葉が無くても聞く）", async () => {
+    const claimed = () => ({ claimed: true, issue: 7, run: 2, token: RUN_TOKEN });
+    for (const e of [env, { FACTORY_WORKER_URL: env.FACTORY_WORKER_URL }]) {
+      const { calls, send } = answering("stale");
+      const r = await decide(bash("git push"), { env: e, send, claim: claimed });
+      assert.deepEqual(r, { decision: "deny", asked: true });
+      assert.equal(calls[0].init.headers["x-factory-done-token"], RUN_TOKEN);
+      assert.equal(calls[0].init.headers["x-factory-claim-key"], undefined);
+      assert.deepEqual(JSON.parse(calls[0].init.body), {
+        session_id: "hook-session-1",
+        issue: 7,
+        run: 2,
+      });
+    }
+  });
+
+  it("取れていない・形の合わない /claim の答えは使わず、合言葉で聞く", async () => {
+    for (const c of [
+      { claimed: false, action: "exit" },
+      { claimed: true, issue: 7, run: 2 },
+      { claimed: true, issue: 0, run: 2, token: RUN_TOKEN },
+      "x",
+    ]) {
+      const { calls, send } = answering("current");
+      await decide(bash("git push"), { env, send, claim: () => c });
+      assert.equal(calls[0].init.headers["x-factory-claim-key"], KEY);
+      assert.equal(calls[0].init.headers["x-factory-done-token"], undefined);
     }
   });
 
@@ -252,7 +297,7 @@ describe("フックの判定（偽の係を関数で渡す）", () => {
         Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ owner: "maybe" }) }),
     ];
     for (const send of sends) {
-      const r = await decide(bash("git push"), { env, send });
+      const r = await decide(bash("git push"), { env, send, claim: noClaim });
       assert.equal(r.decision, "pass");
       assert.equal(r.asked, true);
       assert.match(r.note, /通します/u);
@@ -312,6 +357,22 @@ describe("フックをプロセスとして動かす（偽の係を HTTP で立�
       });
       assert.deepEqual({ code: r.code, out: r.out, err: r.err }, { code: 0, out: "", err: "" });
     }
+  });
+
+  it("/claim の答えのファイルがあれば、回ごとの札で聞く（合言葉が無くても断れる）", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "owner-guard-claim-"));
+    const file = join(dir, "claim.json");
+    writeFileSync(file, JSON.stringify({ claimed: true, issue: 7, run: 2, token: RUN_TOKEN }));
+    const r = await runHook(bash("git push", { session_id: "old-session" }), {
+      FACTORY_WORKER_URL: url,
+      FACTORY_CLAIM_FILE: file,
+    });
+    assert.equal(r.code, 2);
+    assert.doesNotMatch(r.out + r.err, new RegExp(RUN_TOKEN, "u"));
+    const last = factory.seen.at(-1);
+    assert.equal(last?.token, RUN_TOKEN);
+    assert.equal(last?.key, undefined);
+    assert.deepEqual(last?.body, { session_id: "old-session", issue: 7, run: 2 });
   });
 
   it("シンボリックリンクを通して動かしても、判定が効く（stale を断る）", async () => {

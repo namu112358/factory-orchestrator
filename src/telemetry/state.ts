@@ -19,6 +19,7 @@ import { axiomView } from "./core/axiom.ts";
  * 文（statement）の数で、1 時間の上限（rowsPerHour）と比べるためのもの（索引の行は数えない。受け口・Cron の書き込みは入らない）。
  * d1Writes.writes は、1 日の上限と比べる、D1 全体（D1 を共有するほかのリポジトリの Worker の分も入る）の「表の行 + 索引の行」の
  * 見積もり（行を入れた分だけで、書き換えた分は入らない。docs/design/d1-writes.md）。
+ * claimAuth: 取った回を、共有の合言葉（key）と起動の札（token）のどちらで通したかの数と、いちばん新しい時刻（数え始める前の回は入らない）。
  * missingEnv: 名前だけを返し、値・値の長さ・値の一部は返さない。人ごとの ROUTINE_FIRE_PORTS_<ログイン名> は判定に入れない。
  * 指揮には聞かない（Worker の env だけで決める）。
  * unavailable: 配り直しの直後で、指揮が前の版のまま動き、呼んだ関数が無かった項目の名前。その項目は答えから抜く
@@ -47,9 +48,15 @@ export async function handleState(request: Request, env: AxiomEnv): Promise<Resp
   const firePorts = await read("firePorts", () => director.firePorts());
   const fireAccounts = await read("fireAccounts", () => director.fireAccounts());
   const d1 = await read("d1", () => director.d1Status());
-  const sqlUsage = await read("sqlUsage", () => director.sqlUsage());
-  const catchUp = await read("catchUp", () => director.catchUpStatus());
+  /** 読めた項目だけを、その名前で答えに入れる */
+  const field = async <T>(name: string, call: () => Promise<T>) => {
+    const value = await read(name, call);
+    return value === undefined ? {} : { [name]: value };
+  };
+  const sqlUsage = await field("sqlUsage", () => director.sqlUsage());
+  const catchUp = await field("catchUp", () => director.catchUpStatus());
   const axiom = await read("axiom", () => director.axiomCounts());
+  const claimAuth = await field("claimAuth", () => director.claimAuth());
   const waits = new Map((limits?.waits ?? []).map((w) => [`${w.issue}/${w.run}`, w.wait]));
   return Response.json({
     ...(plan === undefined
@@ -67,9 +74,10 @@ export async function handleState(request: Request, env: AxiomEnv): Promise<Resp
     ...(fireAccounts === undefined ? {} : { fireAccounts }),
     firePortOrder: firePortOrderOf(env),
     ...(d1 === undefined ? {} : { d1 }),
-    ...(sqlUsage === undefined ? {} : { sqlUsage }),
-    ...(catchUp === undefined ? {} : { catchUp }),
+    ...sqlUsage,
+    ...catchUp,
     ...(axiom === undefined ? {} : { axiom: axiomView(axiomConfig(env) !== null, axiom) }),
+    ...claimAuth,
     d1Writes: await d1UsageSafely(env, Date.now()),
     missingEnv: missingEnv(presentEnvNames(env as unknown as Record<string, unknown>)),
     unavailable,

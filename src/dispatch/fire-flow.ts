@@ -1,5 +1,7 @@
+import type { SqlExec } from "../d1/sql-meter.ts";
 import type { BeginFire, FireOutcome, FireResult } from "../director/contract.ts";
 import type { AccountRestStore } from "./account-rest-store.ts";
+import { issueLaunch } from "./claim-store.ts";
 import type { FireRequest } from "./core/dispatch.ts";
 import { candidatePorts, fireRetryDelay, fireWaitPort, pickPort } from "./core/ports.ts";
 import { fireWaitedTooLong } from "./core/run.ts";
@@ -22,6 +24,8 @@ export type FireFlowHost = {
   awaitingFire(request: FireRequest): boolean;
   /** 台帳の回に起動できた時刻を書く */
   fired(request: FireRequest, now: number): void;
+  /** 指揮の数える包み（起動の札を置く） */
+  sql: SqlExec;
 };
 
 /**
@@ -39,7 +43,8 @@ export class FireFlow {
     return this.host.fires();
   }
 
-  begin(request: FireRequest, now: number): BeginFire {
+  /** launch: 起動するなら、起動の文に入れる札（呼ぶたびに作り直す） */
+  begin(request: FireRequest, now: number, launch: { token: string; hash: string }): BeginFire {
     const row = this.fires.loadFire(request);
     if (row?.status === "fired" || row?.status === "failed")
       return { go: false, reason: row.status };
@@ -57,10 +62,15 @@ export class FireFlow {
       const retryAfterSeconds = Math.max(1, Math.ceil((row.lease_until - now) / 1000));
       return { go: false, reason: "busy", retryAfterSeconds };
     }
-    return this.pickAndHold(request, row, now);
+    return this.pickAndHold(request, row, now, launch);
   }
 
-  private pickAndHold(request: FireRequest, row: FireRow | null, now: number): BeginFire {
+  private pickAndHold(
+    request: FireRequest,
+    row: FireRow | null,
+    now: number,
+    launch: { token: string; hash: string },
+  ): BeginFire {
     // 起動の口は、回の持ち主の口の並びか既定の口の並び。どちらも無ければ、呼ばずにあきらめて人の番にする
     const candidates = candidatePorts(
       this.host.runOwner(request.issue),
@@ -103,7 +113,8 @@ export class FireFlow {
       at: now,
       port,
     });
-    return { go: true, attemptId, port };
+    issueLaunch(this.host.sql, request, launch.hash, now);
+    return { go: true, attemptId, port, claimToken: launch.token };
   }
 
   private noRoutine(request: FireRequest, row: FireRow | null, now: number): BeginFire {
