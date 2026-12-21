@@ -232,6 +232,31 @@ describe("落とした Webhook を数える（Issue #327）", () => {
   });
 
   it.each([
+    { count: 500, complete: true },
+    { count: 501, complete: false },
+  ])(
+    "読むのは 5 ページまで。$count 件なら読み切れたかは complete: $complete",
+    async ({ count, complete }) => {
+      const f = await Factory.create("live");
+      f.github.labels.set(3278, new Set(GO));
+      f.github.hooks.push(INGEST_HOOK);
+      const since = await d1GoesDown(f);
+      f.github.deliveries.set(
+        INGEST_HOOK.id,
+        Array.from({ length: count }, (_, i) => ({
+          id: 1000 + i,
+          delivered_at: new Date(since + (count - i) * 1000).toISOString(),
+          status_code: 502,
+        })),
+      );
+
+      await d1ComesBack(f);
+      expect(deliveryReads(f), "6 ページめは読まない").toBe(5);
+      expect((await stateOf(f)).catchUp.last).toMatchObject({ dropped: 500, complete });
+    },
+  );
+
+  it.each([
     {
       name: "権限が無い（403）",
       set: (f: Factory) => {
