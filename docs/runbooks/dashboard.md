@@ -20,7 +20,7 @@ node --experimental-strip-types scripts/collect-dashboard.ts --repository owner/
 node --experimental-strip-types scripts/collect-dashboard.ts --repository owner/name --out ./dashboard --local
 ```
 
-Node 22 で動きます。依存は足していません（`wrangler` はリポジトリの `npm ci` で入るもの）。D1 は手元の `wrangler` の認証で、Issue の題は手元の `gh` の認証で読みます。鍵・トークンは道具が扱いません（ファイルにも書かない）。
+Node 26 で動きます。依存は足していません（`wrangler` はリポジトリの `pnpm install` で入るもの）。D1 は手元の `wrangler` の認証で、Issue の題は手元の `gh` の認証で読みます。鍵・トークンは道具が扱いません（ファイルにも書かない）。
 
 道具は、問い合わせの仮の文字（`__REPOSITORY__`・`__SINCE__`）を置き換えた SQL を、`npx wrangler d1 execute <DB> --remote|--local --json --command <SQL>` で 1 つずつ流して行を読みます。
 

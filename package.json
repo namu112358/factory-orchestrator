@@ -7,16 +7,16 @@
   "scripts": {
     "types": "wrangler types",
     "typecheck": "wrangler types && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.core.json",
-    "lint": "oxlint --type-aware --deny-warnings && knip && depcruise src && ast-grep scan --no-ignore hidden && npm run debt",
+    "lint": "oxlint --type-aware --deny-warnings && knip && depcruise src && ast-grep scan --no-ignore hidden && node --run debt",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
-    "test": "npm run test:core && npm run test:hooks && npm run test:scripts && npm run test:rules && npm run test:worker",
+    "test": "node --run test:core && node --run test:hooks && node --run test:scripts && node --run test:rules && node --run test:worker",
     "test:core": "node --experimental-strip-types --no-warnings --test \"test/core/*.test.ts\"",
     "test:hooks": "node --experimental-strip-types --no-warnings --test \"test/hooks/*.test.ts\"",
     "test:scripts": "node --experimental-strip-types --no-warnings --test \"test/scripts/*.test.ts\"",
     "test:rules": "ast-grep test --skip-snapshot-tests",
     "test:worker": "vitest run",
-    "test:coverage": "vitest run --coverage && node --experimental-strip-types --no-warnings --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-coverage-include=\"scripts/**\" --test-coverage-include=\".claude/hooks/**\" --test-reporter=dot --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/node.lcov \"test/core/*.test.ts\" \"test/hooks/*.test.ts\" \"test/scripts/*.test.ts\" && npm run test:rules",
+    "test:coverage": "vitest run --coverage && node --experimental-strip-types --no-warnings --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-coverage-include=\"scripts/**\" --test-coverage-include=\".claude/hooks/**\" --test-reporter=dot --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/node.lcov \"test/core/*.test.ts\" \"test/hooks/*.test.ts\" \"test/scripts/*.test.ts\" && node --run test:rules",
     "debt": "node --experimental-strip-types --no-warnings scripts/debt-gate.ts"
   },
   "dependencies": {
@@ -26,7 +26,7 @@
     "@ast-grep/cli": "0.51.4",
     "@cloudflare/vitest-plugin": "1.11.3",
     "@swc/core": "1.16.22",
-    "@types/node": "22.20.8",
+    "@types/node": "26.6.12",
     "@vitest/coverage-istanbul": "5.1.2",
     "dependency-cruiser": "18.9.1",
     "fallow": "3.59.1",
@@ -39,6 +39,7 @@
     "wrangler": "4.173.1"
   },
   "engines": {
-    "node": ">=22.19"
-  }
+    "node": ">=26"
+  },
+  "packageManager": "pnpm@12.23.0"
 }

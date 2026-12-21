@@ -44,7 +44,7 @@ jobs:
         continue-on-error: true
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22"
+          node-version: "26"
           # 版の実行に、ほかの実行が書けるキャッシュを持ち込まない（依存も入れない）
           package-manager-cache: false
       - name: Release の本文を機能ごとに括る

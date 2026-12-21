@@ -23,7 +23,7 @@ const base64url = (bytes: Uint8Array): string => {
 };
 
 /** base64（空白は先に除く）。使えない字があれば null */
-const fromBase64 = (text: string): Uint8Array | null => {
+const fromBase64 = (text: string): Uint8Array<ArrayBuffer> | null => {
   const body = text.replace(/=+$/u, "");
   const out: number[] = [];
   let bits = 0;
@@ -80,7 +80,7 @@ const RSA_ALGORITHM = [
  * PEM の秘密鍵を、WebCrypto が読める PKCS#8 の DER にする。GitHub が渡す鍵は PKCS#1（`BEGIN RSA PRIVATE KEY`）で、
  * WebCrypto はそのままでは読めないので包む。環境変数で改行が `\n` の 2 字になった鍵も読む。読めなければ null
  */
-export const pkcs8Of = (pem: string): Uint8Array | null => {
+export const pkcs8Of = (pem: string): Uint8Array<ArrayBuffer> | null => {
   const text = pem.replaceAll(String.raw`\n`, "\n");
   const match =
     /-----BEGIN (RSA )?PRIVATE KEY-----([\s\S]+?)-----END (RSA )?PRIVATE KEY-----/u.exec(text);

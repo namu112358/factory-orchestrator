@@ -5,7 +5,7 @@ rules:
   # 名前の表は src/repository/core/env-names.ts で、表に無い名前は scripts/render-wrangler-config.ts が止める
   overprovisioned-secrets:
     ignore:
-      - deploy-worker.yml:67
+      - deploy-worker.yml:70
   # 呼ばれる側（deploy-worker.yml）が環境の Secrets を読むので、呼ぶ側が全部を渡す必要がある。
   # 呼ぶのは同じリポジトリの、人が承認した版の配りだけ
   secrets-inherit:

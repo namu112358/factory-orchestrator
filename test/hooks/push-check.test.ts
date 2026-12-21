@@ -123,7 +123,7 @@ describe("push の前の検査の判定（decide）", () => {
     const { calls, run } = fakeRun({ "format:check": { status: 1, output: "src/a.ts\n" } });
     const result = decide(bash("git push"), { root: "/repo", run, exists: () => true });
     assert.equal(result.decision, "deny");
-    assert.match(result.reason, /npm run format:check/u);
+    assert.match(result.reason, /pnpm run format:check/u);
     assert.match(result.reason, /src\/a\.ts/u);
     assert.deepEqual(
       calls.map((c) => c.script),
@@ -135,7 +135,7 @@ describe("push の前の検査の判定（decide）", () => {
     const { run } = fakeRun({ typecheck: { status: null, output: "spawn failed" } });
     const result = decide(bash("git push"), { root: "/repo", run, exists: () => true });
     assert.equal(result.decision, "deny");
-    assert.match(result.reason, /npm run typecheck/u);
+    assert.match(result.reason, /pnpm run typecheck/u);
   });
 
   it("長い出力は、末尾だけを理由に載せる", () => {
@@ -146,7 +146,7 @@ describe("push の前の検査の判定（decide）", () => {
     assert.ok(!result.reason.includes("a".repeat(TAIL_CHARS)));
   });
 
-  it("node_modules が無ければ、流さずに npm ci を求めて断る", () => {
+  it("node_modules が無ければ、流さずに pnpm install を求めて断る", () => {
     const { calls, run } = fakeRun();
     assert.deepEqual(decide(bash("git push"), { root: "/repo", run, exists: () => false }), {
       decision: "deny",
@@ -174,7 +174,7 @@ describe("フックとして動かす", () => {
     const dir = fakeProject({ ...scripts, lint: "echo lint broke >&2; exit 1" });
     const r = await runHook(bash("cd x && git push origin a"), dir);
     assert.equal(r.code, 2);
-    assert.match(r.err, /npm run lint/u);
+    assert.match(r.err, /pnpm run lint/u);
     assert.match(r.err, /lint broke/u);
   });
 

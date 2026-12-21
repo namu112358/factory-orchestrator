@@ -1,5 +1,5 @@
 /**
- * 変更が持ち込んだ負債だけで落とす（npm run lint の最後の段）。今ある負債は、土台との比べで数えない。
+ * 変更が持ち込んだ負債だけで落とす（pnpm run lint の最後の段）。今ある負債は、土台との比べで数えない。
  *
  *   - Fallow: `fallow audit --base <土台>`（使われないコード・循環・複雑さのうち、変更が足したもの）
  *   - Qlty: 変えたファイルの smells を、土台の同じファイル（名前を変えたら元の名前）と比べ、増えたものを出す
@@ -17,7 +17,7 @@ import { addedSmells, changesOf, measureSmells, type Change, type Smell } from "
 
 const ROOT = resolve(import.meta.dirname, "..");
 /**
- * git は PATH から探さない。npm run は node_modules/.bin を PATH の頭に足すので、依存が git という名前のコマンドを置くと、
+ * git は PATH から探さない。pnpm run は node_modules/.bin を PATH の頭に足すので、依存が git という名前のコマンドを置くと、
  * それが動いてしまう（SonarQube Cloud の S4036）
  */
 const GIT = "/usr/bin/git";

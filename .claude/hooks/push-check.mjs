@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // commit を送る前に、CI の check と同じ検査（typecheck・format:check・lint）を手元で流し、落ちたら送らせない。PreToolUse の Bash で動く。
 // 断り方（終了コード 2 と、理由の標準エラー）は https://code.claude.com/docs/en/hooks-reference による。
-// テスト（npm test）は時間がかかるので流さず、CI に任せる。
+// テスト（pnpm test）は時間がかかるので流さず、CI に任せる。
 
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -15,10 +15,10 @@ export const CHECKS = ["typecheck", "format:check", "lint"];
 export const TAIL_CHARS = 4_000;
 
 export const NO_DEPS =
-  "依存（node_modules）が無いので、push の前の検査を流せない。npm ci を流してから、もう一度送る。";
+  "依存（node_modules）が無いので、push の前の検査を流せない。pnpm install を流してから、もう一度送る。";
 
 /**
- * package.json のスクリプトを流す。npm を PATH から探さないよう、今の node の --run で流す
+ * package.json のスクリプトを流す。pnpm を PATH から探さないよう、今の node の --run で流す
  * @param {string} script
  * @param {string} root
  * @returns {{ status: number | null, output: string }}
@@ -41,7 +41,7 @@ export function runScript(script, root) {
  */
 export function failReason(script, output) {
   const tail = output.length > TAIL_CHARS ? `…${output.slice(-TAIL_CHARS)}` : output;
-  return `push の前の検査（npm run ${script}）が落ちた。直して commit してから、もう一度送る（フックを回り込まない）。\n${tail.trim()}`;
+  return `push の前の検査（pnpm run ${script}）が落ちた。直して commit してから、もう一度送る（フックを回り込まない）。\n${tail.trim()}`;
 }
 
 /**

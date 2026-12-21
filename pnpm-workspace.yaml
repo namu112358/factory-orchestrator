@@ -1,0 +1,8 @@
+allowBuilds:
+  "@ast-grep/cli": true
+  "@swc/core": true
+  esbuild: true
+  workerd: true
+permissions:
+  fallow:
+    skills: false
