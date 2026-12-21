@@ -4,11 +4,13 @@
  *   node --experimental-strip-types scripts/collect-dashboard.ts --repository owner/name --out ./dashboard
  *
  * D1 は手元の wrangler の認証で、Issue の題は手元の gh の認証で読む。鍵・トークンは扱わない。
+ * wrangler は PATH から探さず（PATH に置かれた別の物を動かさないため）、リポジトリに入れた版を今の node で動かす。
  * 判定と JSON の形は scripts/dashboard.ts（純な関数）。
  */
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   assertSafe,
@@ -32,6 +34,10 @@ const QUERIES = {
   costs: "dashboard-costs.sql",
 } as const;
 
+const WRANGLER = fileURLToPath(
+  new URL("../node_modules/wrangler/bin/wrangler.js", import.meta.url),
+);
+
 /**
  * 置き換えた SQL を --command で渡す。--remote と --file を合わせると、wrangler は D1 の import の API を通り、
  * SELECT の行を返さず（要約の 1 行だけ）、その間 D1 が使えなくなるため、--file は使わない。
@@ -41,8 +47,8 @@ const queryRows = (opts: Options, file: string): Record<string, unknown>[] => {
   const template = readFileSync(new URL(`../queries/${file}`, import.meta.url), "utf8");
   const sql = renderQuery(template, opts.repository, opts.since);
   const stdout = execFileSync(
-    "npx",
-    ["wrangler", "d1", "execute", opts.database, `--${opts.mode}`, "--json", "--command", sql],
+    process.execPath,
+    [WRANGLER, "d1", "execute", opts.database, `--${opts.mode}`, "--json", "--command", sql],
     { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 256 * 1024 * 1024 },
   );
   return rowsOfWranglerJson(stdout);
