@@ -122,8 +122,11 @@ export const repositoryName = (repository: string): string => {
   return repository;
 };
 
-/** D1 の名前。頭が `-` だと wrangler が引数と読むので、頭は英数字か `_` に限る */
-const DATABASE_PATTERN = /^\w[\w-]*$/u;
+/**
+ * D1 の名前。頭が `-` だと wrangler が引数と読むので、頭は英数字か `_` に限る。
+ * `\w` で書いた形は、Sonar が確かめた値と見なかった（S8705）ので、字を並べて書く
+ */
+const DATABASE_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_-]*$/u;
 
 /** wrangler に渡す D1 の名前。渡す直前にも、形を確かめた値を返す（Sonar S8705） */
 export const databaseName = (name: string): string => {
