@@ -92,7 +92,6 @@ export const checkRunShape = record({
   started_at: isoTime,
   completed_at: isoTime,
   app: nested({ slug: text }),
-  output: nested({ title: text }),
   pull_requests: rows(pullShape),
   details_url: text,
   html_url: text,

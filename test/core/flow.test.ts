@@ -162,7 +162,7 @@ describe("flow.json から作る値", () => {
     assert.equal(REASON_TEXT.answer, "問いへの答え待ち");
     assert.equal(
       ACTION_TEXT.reopened,
-      "PR のブランチに土台の最新を取り込むか、空でない commit を積む",
+      "PR に /trunk merge とコメントして列に出し、state:needs-help を外す",
     );
   });
 

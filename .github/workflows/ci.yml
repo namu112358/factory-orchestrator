@@ -2,8 +2,8 @@ name: CI
 
 # 型チェック・テスト・整形・lint を確かめる（check は秘密の値を使わない。秘密の値は、sonar のジョブの SONAR_TOKEN と、
 # dynamic-ci のジョブの TRUNK_API_TOKEN だけ）。
-# PR の題の形は pr-title.yml が確かめる。edited で流すと、Mergify が列の試しの PR の本文を書き換えるたびに check が
-# 流れ直し、合格で落ち着かずに列の時間切れ（10 分）に掛かるため、ここでは edited で流さない（Issue #467）
+# PR の題の形は pr-title.yml が確かめる。edited で流すと、列の試しの PR の本文が書き換わるたびに check が流れ直し、
+# 合格で落ち着かずに列の時間切れに掛かる（Mergify の列で起きた。Issue #467）ため、ここでは edited で流さない
 on:
   pull_request:
     types: [opened, synchronize, reopened]

@@ -12,7 +12,6 @@ export function namingOf(env: object): Naming {
     BASE_BRANCH: str(vars.BASE_BRANCH),
     CI_CHECK_NAMES: str(vars.CI_CHECK_NAMES),
     MERGE_QUEUE_CHECK: str(vars.MERGE_QUEUE_CHECK),
-    MERGE_QUEUE_FAILED_TITLES: str(vars.MERGE_QUEUE_FAILED_TITLES),
   });
   for (const problem of problems) console.error(`名前の設定: ${problem}。既定を使います`);
   return naming;

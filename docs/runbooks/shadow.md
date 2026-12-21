@@ -36,7 +36,7 @@
 | `WORKER_VAR_WORKER_PUBLIC_URL`       | この Worker の URL（workers.dev で受けるなら置かない）                    |
 | `WORKER_VAR_ROUTINE_FIRE_URL`        | 置かない（影の間は呼ばない）。既定の口を使うなら、live に替えるときに置く |
 
-名前の設定（ブランチの形・PR を作るアカウント・元のブランチ・CI のチェックの名前。`ISSUE_BRANCH`・`ROUTINE_PR_AUTHOR`・`BASE_BRANCH`・`CI_CHECK_NAMES`・`MERGE_QUEUE_CHECK`・`MERGE_QUEUE_FAILED_TITLES`）は、入れる先のリポジトリに合わせて置きます（[naming.md](../design/naming.md)）。合わないと、影の決めたことが今の仕組みとずれて見えます。
+名前の設定（ブランチの形・PR を作るアカウント・元のブランチ・CI のチェックの名前。`ISSUE_BRANCH`・`ROUTINE_PR_AUTHOR`・`BASE_BRANCH`・`CI_CHECK_NAMES`・`MERGE_QUEUE_CHECK`）は、入れる先のリポジトリに合わせて置きます（[naming.md](../design/naming.md)）。合わないと、影の決めたことが今の仕組みとずれて見えます。
 
 ## 3. 秘密の値（名前だけ）
 

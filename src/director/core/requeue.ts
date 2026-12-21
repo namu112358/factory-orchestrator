@@ -1,8 +1,8 @@
 /**
- * マージの列（Mergify）から外れたが、頭の commit は合格の係の PR を、土台の取り込み（update-branch）で列に戻すかを決める
- * （Issue #460）。外れた PR は、頭の commit が替わるまで Mergify が列に入れ直さない。直しの回は直すものが無いと push しない
- * ので、係が 1 つの PR に 1 回だけ取り込みを頼む。取り込めない・取り込んでも戻らないときは、人待ち（reopened）にする。
- * 列のテストで落ちた（queueFailed）ときは、取り込みの後は今の直しの流れ（直しの回・上限・人待ち）に任せる。
+ * マージの列（Trunk Merge Queue）で落ちて外れたが、頭の commit は合格の係の PR に、土台を取り込む（update-branch）かを決める
+ * （Issue #460）。外れた PR を Trunk は自分では列に戻さず、頭の commit が替わると .github/workflows/merge-queue.yml が出し直す。
+ * 直しの回は直すものが無いと push しないので、土台より遅れていれば、係が 1 つの PR に 1 回だけ取り込みを頼む。
+ * 遅れていない・取り込めない・取り込んだ後にまた落ちたときは、今の直しの流れ（直しの回・上限・人待ち）に任せる。
  */
 import { REQUEUE_HOLD_MS } from "../../flow/core/rules.ts";
 import type { Phase } from "../../flow/core/types.ts";
@@ -12,25 +12,13 @@ import type { ObservedPull } from "../../github/core/observe.ts";
 export type Requested = { pr: number; sha: string; at: number };
 
 /** 台帳に書くこと（plan.ts の PlanAction の一部と同じ形） */
-type RequeueAction =
-  | { type: "update-branch"; issue: number; pr: number; sha: string }
-  | {
-      type: "wait";
-      issue: number;
-      reason: "reopened";
-      labelWritten: false;
-      run: null;
-      sha: string;
-    };
+type RequeueAction = { type: "update-branch"; issue: number; pr: number; sha: string };
 
-/**
- * plan が導いた状態に替えるもの。取り込みを頼む・頼んだ取り込みで頭が替わるのを待つ（どちらもレビュー待ち。直しは起動しない）・
- * 戻す手が無いので人待ち
- */
+/** plan が導いた状態に替えるもの。取り込みを頼む・頼んだ取り込みで頭が替わるのを待つ（どちらもレビュー待ち。直しは起動しない） */
 export type RequeueStep = {
-  phase: "review-wait" | "human-wait";
-  wait: "reopened" | null;
-  nextAt: number | null;
+  phase: "review-wait";
+  wait: null;
+  nextAt: number;
   ledger: RequeueAction[];
 };
 
@@ -38,10 +26,7 @@ export type RequeueStep = {
 export type RequeueInput = {
   issue: number;
   phase: Phase;
-  /** plan がこの見直しで台帳に書くこと（人待ちを解いた見直しでは、同じ見直しで人待ちに戻さない） */
-  actions: readonly { type: string }[];
   runs: readonly { job: string; end: string | null; madePr: number | null; requestedAt: number }[];
-  waits: readonly { reason: string; run: number | null; sha: string | null; since: number }[];
   closedAt: number | null;
   updateRequested?: Requested | null;
 };
@@ -65,40 +50,21 @@ function ownPull(input: RequeueInput, pull: ObservedPull): boolean {
   return made === undefined || made.madePr === null || made.madePr === pull.number;
 }
 
-/** 戻す手が無い。落ちた題なら今の直しの流れに任せ、ほかは人待ち（同じ頭で人が解いたものは出し直さない） */
-function stuck(input: RequeueInput, pull: ObservedPull): RequeueStep | null {
-  if (pull.queueFailed || input.actions.some((a) => a.type === "unwait")) return null;
-  const opened = input.closedAt ?? Number.NEGATIVE_INFINITY;
-  const told = input.waits.some(
-    (w) => w.since > opened && w.reason === "reopened" && w.run === null && w.sha === pull.headSha,
-  );
-  if (told) return null;
-  const wait: RequeueAction = {
-    type: "wait",
-    issue: input.issue,
-    reason: "reopened",
-    labelWritten: false,
-    run: null,
-    sha: pull.headSha,
-  };
-  return { phase: "human-wait", wait: "reopened", nextAt: null, ledger: [wait] };
-}
-
 /** null は plan が導いたままにする。時刻は引数で受ける */
 export function requeueStep(
   input: RequeueInput,
   pull: ObservedPull | null,
   now: number,
 ): RequeueStep | null {
-  if (pull === null || pull.state !== "open" || pull.draft || !pull.queueLeft) return null;
+  if (pull === null || pull.state !== "open" || pull.draft || !pull.queueFailed) return null;
   if (!PULL_PHASES.has(input.phase) || !passing(pull) || !ownPull(input, pull)) return null;
   const requested = input.updateRequested ?? null;
   if (requested !== null && requested.pr === pull.number) {
     const until = requested.at + REQUEUE_HOLD_MS;
-    if (requested.sha !== pull.headSha || now >= until) return stuck(input, pull);
+    if (requested.sha !== pull.headSha || now >= until) return null;
     return { phase: "review-wait", wait: null, nextAt: until, ledger: [] };
   }
-  if (!pull.behind) return stuck(input, pull);
+  if (!pull.behind) return null;
   const update: RequeueAction = {
     type: "update-branch",
     issue: input.issue,

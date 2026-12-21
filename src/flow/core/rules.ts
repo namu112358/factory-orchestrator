@@ -132,19 +132,12 @@ export const GATE_CHECKS: readonly { name: string; appSlug: string }[] = [
 export const ROUTINE_PR_AUTHOR = "factory-coding-agent-pr[bot]";
 
 /**
- * マージの列のチェックの名前（Mergify が PR の頭の commit に付ける）と、「列のテストで落ちて外れた」と読む題
- * （チェックの `output.title` の頭）。どちらも環境変数で替えられる既定（core/naming.ts）。待っているだけ
- * （「Waiting for queue conditions to match」）・人が外した（「Dequeued — pull request dequeued」）・
- * 条件が外れた（「Dequeued — queue conditions no longer match」）は、落ちたと読まない
+ * マージの列のチェックの名前（Trunk Merge Queue が、列に入れた PR の頭の commit に `Trunk Merge Queue (<土台のブランチ>)` の名前で
+ * 付ける）。環境変数で替えられる既定（core/naming.ts）。PR が列で落ちて外れると、このチェックは失敗（MERGE_QUEUE_FAILED_CONCLUSION）
+ * で終わり、その commit に残る。人が外した（cancelled）・待っている・試している間は、落ちたと読まない
  */
-export const MERGE_QUEUE_CHECK = "Mergify Merge Queue";
-export const MERGE_QUEUE_FAILED_TITLES: readonly string[] = ["Dequeued — checks failed"];
-
-/**
- * 列から外れたと読む題のうち、落ちた題（MERGE_QUEUE_FAILED_TITLES）のほかのもの。本物で、列の試しの CI が Mergify の時間切れに
- * 掛かると、この題で外れ、頭の commit が合格のまま止まった（PR #464）。人が外した・条件が外れたは入れない（人の意図・直しの流れ）
- */
-export const MERGE_QUEUE_LEFT_TITLES: readonly string[] = ["Dequeued — checks timeout"];
+export const mergeQueueCheck = (baseBranch: string): string => `Trunk Merge Queue (${baseBranch})`;
+export const MERGE_QUEUE_FAILED_CONCLUSION = "failure";
 
 /**
  * 係が土台の取り込み（update-branch）を頼んでから、頭の commit が替わるのを待つ長さ。GitHub の取り込みは数秒で済むので、

@@ -47,7 +47,7 @@ describe("土台のブランチの CI を読む（readBranchCi）", () => {
       check_runs: [
         run("check", "success", "2026-12-18T10:00:00Z"),
         run("Pullfrog", "failure", "2026-12-18T10:00:00Z"),
-        run("Mergify Merge Queue", "failure", "2026-12-18T10:00:00Z"),
+        run("Trunk Merge Queue (main)", "failure", "2026-12-18T10:00:00Z"),
       ],
     };
     assert.deepEqual(readBranchCi(json), { sha: SHA, state: "success", failed: [] });

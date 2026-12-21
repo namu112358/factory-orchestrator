@@ -365,13 +365,13 @@ describe("DM の問いの文", () => {
   });
 
   it("列に戻っていない PR の理由（reopened）の文が、DM と毎時のまとめに出る。すること は DM に出る（Issue #225・#353・#460）", () => {
-    const line = "係の PR が Mergify の列に戻っていない（開き直した・列から外れた）";
+    const line = "係の PR がマージの列に戻っていない";
     assert.equal(REASON_TEXT.reopened, line);
     const dm = dmText({ repository: REPO, issue: 12, title: "直す", reason: "reopened", pr: 34 });
     assert.equal(dm.split("\n")[1], `人の番です（${line}）`);
     assert.equal(
       dm.split("\n")[2],
-      "すること: PR のブランチに土台の最新を取り込むか、空でない commit を積む",
+      "すること: PR に /trunk merge とコメントして列に出し、state:needs-help を外す",
     );
     const d = digest(
       [{ issue: 12, reason: "reopened", since: T - 2 * HOUR }],

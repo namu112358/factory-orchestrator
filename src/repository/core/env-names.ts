@@ -184,12 +184,6 @@ export const ENV_NAMES: readonly EnvName[] = [
   { name: "BASE_BRANCH", kind: "var", need: "optional", use: "元のブランチ" },
   { name: "CI_CHECK_NAMES", kind: "var", need: "optional", use: "CI のチェックの名前" },
   { name: "MERGE_QUEUE_CHECK", kind: "var", need: "optional", use: "マージキューのチェックの名前" },
-  {
-    name: "MERGE_QUEUE_FAILED_TITLES",
-    kind: "var",
-    need: "optional",
-    use: "マージキューの失敗の題",
-  },
   // 起動の口・枠・起動の回数・休みの設定（src/dispatch/ports.ts。docs/design/routines.md）
   { name: "FIRE_PORTS_PER_OWNER", kind: "var", need: "optional", use: "人ごとの口の数" },
   { name: "FIRE_PORT_ORDER", kind: "var", need: "optional", use: "口の選び方" },

@@ -1,6 +1,6 @@
 /**
- * Issue #460: マージの列（Mergify）から外れたが、頭の commit は合格の係の PR を、土台の取り込み（update-branch）で列に戻す。
- * 1 つの PR に 1 回まで。取り込めない・取り込んでも戻らないときは人待ち（reopened）、列のテストで落ちたら今の直しの流れ。
+ * Issue #460: マージの列（Trunk Merge Queue）で落ちて外れたが、頭の commit は合格の係の PR に、土台を取り込む（update-branch）。
+ * 1 つの PR に 1 回まで。遅れていない・取り込めない・取り込んだ後にまた落ちたときは、今の直しの流れ。
  * 値はすべて作り物。
  */
 import assert from "node:assert/strict";
@@ -25,7 +25,7 @@ import {
   updateBranchStale,
 } from "../../src/dispatch/core/update-branch.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
-import { MERGE_QUEUE_CHECK, REQUEUE_HOLD_MS } from "../../src/flow/core/rules.ts";
+import { REQUEUE_HOLD_MS } from "../../src/flow/core/rules.ts";
 import {
   needsBehindRead,
   needsConflictRead,
@@ -35,6 +35,7 @@ import {
   type Observed,
   type ObservedPull,
 } from "../../src/github/core/observe.ts";
+import { DEFAULT_NAMING } from "../../src/repository/core/naming.ts";
 
 const T0 = Date.UTC(2026, 11, 18, 0, 0, 0);
 const MIN = 60_000;
@@ -43,12 +44,10 @@ const ISSUE = 7;
 const NOW = T0 + 3 * HOUR;
 const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);
-const FAILED = "Dequeued — checks failed";
-const TIMEOUT = "Dequeued — checks timeout";
 const WORKING = [LABELS.implement, LABELS.working];
 const PASS = { state: "success", completedAt: T0 + HOUR } as const;
 
-/** 列から外れた（時間切れ）・頭は合格・土台より遅れている係の PR */
+/** 列で落ちて外れた・頭は合格・土台より遅れている係の PR */
 const pull = (o: Partial<ObservedPull> = {}): ObservedPull => ({
   number: 20,
   state: "open",
@@ -59,10 +58,8 @@ const pull = (o: Partial<ObservedPull> = {}): ObservedPull => ({
   review: PASS,
   changesRequestedAt: null,
   conflict: false,
-  reopenedAt: null,
   conflictPending: false,
-  queueFailed: false,
-  queueLeft: true,
+  queueFailed: true,
   behind: true,
   ...o,
 });
@@ -114,21 +111,15 @@ const requested = (o: Partial<Requested> = {}): Requested => ({
   ...o,
 });
 
-describe("列から外れた・頭は合格・土台より遅れている係の PR に、土台の取り込みを頼む", () => {
-  it("取り込みを 1 つ頼み、レビュー待ちで頭が替わるのを待つ（Approve 待ちにしない・Ready も頼まない）", () => {
+describe("列で落ちて外れた・頭は合格・土台より遅れている係の PR に、土台の取り込みを頼む", () => {
+  it("取り込みを 1 つ頼み、レビュー待ちで頭が替わるのを待つ（取り込む前は直しの回を起動しない・Ready も頼まない）", () => {
     const p = plan(ledger(), observed(), NOW);
     assert.deepEqual(updates(p), [{ type: "update-branch", issue: ISSUE, pr: 20, sha: SHA_A }]);
     assert.equal(p.phase, "review-wait");
+    assert.equal(p.job, null);
     assert.equal(p.nextAt, NOW + REQUEUE_HOLD_MS);
     assert.deepEqual(fires(p), []);
     assert.ok(!p.actions.some((a) => a.type === "ready"));
-  });
-
-  it("列のテストで落ちた（queueFailed）でも、取り込む前は直しの回を起動しない", () => {
-    const p = plan(ledger(), observed({ queueFailed: true }), NOW);
-    assert.equal(updates(p).length, 1);
-    assert.equal(p.job, null);
-    assert.deepEqual(fires(p), []);
   });
 
   it("頼んだことは台帳に残り（applyPlan）、表の形で読み直せる", () => {
@@ -142,7 +133,7 @@ describe("列から外れた・頭は合格・土台より遅れている係の 
 });
 
 describe("同じ PR に 2 度は頼まない（1 つの PR に 1 回まで）", () => {
-  it("同じ頭のまま: 待つ間はレビュー待ち。過ぎても替わらなければ人待ち（reopened）。2 度目は頼まない", () => {
+  it("同じ頭のまま: 待つ間はレビュー待ち。過ぎても替わらなければ、直しの回に任せる。2 度目は頼まない", () => {
     const done = ledger({ updateRequested: requested() });
     const holding = plan(done, observed(), NOW + MIN);
     assert.deepEqual(updates(holding), []);
@@ -150,35 +141,19 @@ describe("同じ PR に 2 度は頼まない（1 つの PR に 1 回まで）", 
     assert.equal(holding.nextAt, NOW + REQUEUE_HOLD_MS);
     const late = plan(done, observed(), NOW + REQUEUE_HOLD_MS);
     assert.deepEqual(updates(late), []);
-    assert.equal(late.phase, "human-wait");
-    assert.equal(late.wait, "reopened");
-    assert.ok(late.actions.some((a) => a.type === "labels" && a.add.includes(LABELS.help)));
+    assert.equal(late.job, "fix");
+    assert.equal(late.wait, null);
   });
 
-  it("頭が替わった後にまた時間切れで外れた → 2 度目は頼まず人待ち（reopened）", () => {
+  it("頭が替わった後にまた列で落ちた → 2 度目は頼まず、直しの回を起動する", () => {
     const done = ledger({ updateRequested: requested() });
     const p = plan(done, observed({ headSha: SHA_B }), NOW + HOUR);
-    assert.deepEqual(updates(p), []);
-    assert.equal(p.wait, "reopened");
-    assert.deepEqual(fires(p), []);
-  });
-
-  it("頭が替わった後に列のテストで落ちた（queueFailed）→ 今までどおり直しの回を起動する", () => {
-    const done = ledger({ updateRequested: requested() });
-    const p = plan(done, observed({ headSha: SHA_B, queueFailed: true }), NOW + HOUR);
     assert.deepEqual(updates(p), []);
     assert.equal(p.phase, "fix-wait");
     assert.deepEqual(
       fires(p).map((a) => a.type === "fire" && [a.job, a.pr, a.sha]),
       [["fix", 20, SHA_B]],
     );
-  });
-
-  it("同じ頭のまま待つ間を過ぎ、列のテストで落ちていれば、直しの回に任せる", () => {
-    const done = ledger({ updateRequested: requested() });
-    const p = plan(done, observed({ queueFailed: true }), NOW + REQUEUE_HOLD_MS);
-    assert.deepEqual(updates(p), []);
-    assert.equal(p.job, "fix");
   });
 
   it("ほかの PR に頼んだ印は数えない（新しい PR には 1 回頼む）", () => {
@@ -196,7 +171,7 @@ describe("取り込みを頼まないとき", () => {
     ["変更を求めるレビュー", { changesRequestedAt: T0 }],
     ["土台と衝突", { conflict: true }],
     ["衝突を計算中", { conflictPending: true }],
-    ["列で待っている・列のチェックが無い", { queueLeft: false }],
+    ["列で待っている・人が外した・列のチェックが無い", { queueFailed: false }],
     ["閉じた", { state: "closed", closedAt: T0 }],
   ];
   for (const [name, o] of cases) {
@@ -205,31 +180,11 @@ describe("取り込みを頼まないとき", () => {
     });
   }
 
-  it("遅れていない: 取り込むものが無いので人待ち（reopened）。人が解いたら同じ頭では出し直さない", () => {
+  it("遅れていない: 取り込むものが無いので、直しの回に任せる", () => {
     const p = plan(ledger(), observed({ behind: false }), NOW);
     assert.deepEqual(updates(p), []);
-    assert.equal(p.wait, "reopened");
-    const released = ledger({
-      waits: [
-        {
-          reason: "reopened",
-          since: NOW,
-          labelWrittenAt: NOW,
-          releasedAt: NOW + MIN,
-          labelClearedAt: NOW + MIN,
-          run: null,
-          sha: SHA_A,
-          toldAt: null,
-        },
-      ],
-    });
-    assert.equal(plan(released, observed({ behind: false }), NOW + HOUR).phase, "approve-wait");
-  });
-
-  it("遅れていない・列のテストで落ちた → 今までどおり直しの回", () => {
-    const p = plan(ledger(), observed({ behind: false, queueFailed: true }), NOW);
-    assert.deepEqual(updates(p), []);
     assert.equal(p.job, "fix");
+    assert.equal(p.wait, null);
   });
 
   it("係の PR でない（係の回が無い）→ 人が進めている。何もしない", () => {
@@ -246,8 +201,8 @@ describe("取り込みを頼まないとき", () => {
   });
 });
 
-/** CI と Pullfrog が通り、列のチェックが title の題 */
-const checkRuns = (title: string) => ({
+/** CI と Pullfrog が通り、列のチェックが conclusion で終わっている（null は試している途中） */
+const checkRuns = (conclusion: string | null) => ({
   check_runs: [
     { name: "check", status: "completed", conclusion: "success" },
     {
@@ -257,35 +212,23 @@ const checkRuns = (title: string) => ({
       app: { slug: "pullfrog" },
     },
     {
-      name: MERGE_QUEUE_CHECK,
-      status: "completed",
-      conclusion: "neutral",
-      app: { slug: "mergify" },
-      output: { title },
+      name: DEFAULT_NAMING.queueCheck,
+      status: conclusion === null ? "in_progress" : "completed",
+      conclusion,
+      app: { slug: "trunk-io" },
     },
   ],
 });
 
-describe("列から外れたこと・土台より遅れていることの読み", () => {
-  it("時間切れの題は、外れた（queueLeft）が落ちた（queueFailed）ではない。落ちた題はどちらも立つ。見直しの合図にする", () => {
-    assert.deepEqual(
-      [readChecks(checkRuns(TIMEOUT)).queueLeft, readChecks(checkRuns(TIMEOUT)).queueFailed],
-      [true, false],
-    );
-    assert.deepEqual(
-      [readChecks(checkRuns(FAILED)).queueLeft, readChecks(checkRuns(FAILED)).queueFailed],
-      [true, true],
-    );
-    for (const title of [
-      "Waiting for queue conditions to match",
-      "Dequeued — pull request dequeued",
-      "Dequeued — queue conditions no longer match",
-    ]) {
-      assert.equal(readChecks(checkRuns(title)).queueLeft, false, title);
+describe("列で落ちて外れたこと・土台より遅れていることの読み", () => {
+  it("列のチェックが失敗で終わっていれば、落ちた（queueFailed）。見直しの合図にする。ほかの終わり方・途中は読まない", () => {
+    assert.equal(readChecks(checkRuns("failure")).queueFailed, true);
+    const check = { name: DEFAULT_NAMING.queueCheck, appSlug: "trunk-io" };
+    assert.equal(readsCheck({ ...check, conclusion: "failure" }), true);
+    for (const conclusion of ["success", "cancelled", "neutral", "skipped", null]) {
+      assert.equal(readChecks(checkRuns(conclusion)).queueFailed, false, String(conclusion));
+      assert.equal(readsCheck({ ...check, conclusion }), false, String(conclusion));
     }
-    const check = { name: MERGE_QUEUE_CHECK, appSlug: "mergify" };
-    assert.equal(readsCheck({ ...check, title: TIMEOUT }), true);
-    assert.equal(readsCheck({ ...check, title: "Waiting for queue conditions to match" }), false);
   });
 
   const issue = { number: ISSUE, state: "open", labels: [], assignees: [] };
@@ -300,8 +243,8 @@ describe("列から外れたこと・土台より遅れていることの読み"
   ];
   const detail = { head: { sha: SHA_A }, mergeable: true, mergeable_state: "clean" };
 
-  it("外れて通った PR は、衝突と遅れを読む。遅れは compare の behind_by で読み、ほかの値・読まなければ false", () => {
-    const reads = { issue, pulls, checks: checkRuns(TIMEOUT), reviews: [] };
+  it("列で落ちて通った PR は、衝突と遅れを読む。遅れは compare の behind_by で読み、ほかの値・読まなければ false", () => {
+    const reads = { issue, pulls, checks: checkRuns("failure"), reviews: [] };
     const first = observe(reads)?.pull ?? null;
     assert.equal(needsConflictRead(first), true);
     const second = observe({ ...reads, pull: detail })?.pull ?? null;
@@ -314,10 +257,10 @@ describe("列から外れたこと・土台より遅れていることの読み"
     assert.equal(behind(null), false);
   });
 
-  it("遅れは、列から外れて通った・衝突していない（計算中でない）・draft でない PR のときだけ読む", () => {
+  it("遅れは、列で落ちて通った・衝突していない（計算中でない）・draft でない PR のときだけ読む", () => {
     assert.equal(needsBehindRead(pull()), true);
     for (const o of [
-      { queueLeft: false },
+      { queueFailed: false },
       { draft: true },
       { conflict: true },
       { conflictPending: true },

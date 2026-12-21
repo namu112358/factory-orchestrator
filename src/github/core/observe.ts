@@ -1,7 +1,7 @@
 import * as v from "valibot";
 
 import {
-  MERGE_QUEUE_LEFT_TITLES,
+  MERGE_QUEUE_FAILED_CONCLUSION,
   PULLFROG_CHECK_NAME,
   PULLFROG_APP_SLUG,
   PULLFROG_REVIEWER,
@@ -13,7 +13,6 @@ import {
   isCiCheck,
   isGateCheck,
   isQueueCheck,
-  isQueueFailedTitle,
   matchBranch,
   type Naming,
 } from "../../repository/core/naming.ts";
@@ -62,12 +61,10 @@ export type FieldValues = Readonly<Record<string, string | number | null>>;
  * changesRequestedAt: 頭の commit に対する、書き込みの権限のある人（と Pullfrog）の「変更を求める」レビューの、いちばん新しい
  * 時刻（後の Approve で消えたものは数えない）。
  * conflict: `mergeable` が false か `mergeable_state` が dirty。GitHub が計算中・読まなかったときは false（次の見直しで読み直す）。
- * reopenedAt: needsReopenRead のときだけ読む（読まなければ null）。
  * conflictPending: 衝突を読んだが、GitHub が計算中だった（土台が進んだ直後に多い）。指揮は少し後に読み直し（plan-ledger.ts の
  * conflictRecheck）、前の見直しで同じ頭に衝突を読んでいれば、衝突のままとする（carryConflict）。
- * queueFailed: マージの列のチェックの題が queueFailedTitles のどれかで始まる。列のチェックが無い・待っている・ほかの理由で
- * 外れたときは false。
- * queueLeft: 列から外れた（queueFailed か、題が MERGE_QUEUE_LEFT_TITLES のどれかで始まる）。
+ * queueFailed: 頭の commit のマージの列のチェックが、失敗で終わっている（列で落ちて外れた）。列のチェックが無い・待っている・
+ * 試している・人が外したときは false。
  * behind: 土台より遅れている（needsBehindRead のときだけ読む。読まなければ false）
  */
 export type ObservedPull = {
@@ -80,10 +77,8 @@ export type ObservedPull = {
   review: Check;
   changesRequestedAt: number | null;
   conflict: boolean;
-  reopenedAt: number | null;
   conflictPending: boolean;
   queueFailed: boolean;
-  queueLeft: boolean;
   behind: boolean;
 };
 
@@ -175,15 +170,7 @@ export function readIssue(json: unknown): Omit<Observed, "pull"> | null {
 /** PR の一覧の 1 行（チェックとレビューは別に読む） */
 export type PullRow = Omit<
   ObservedPull,
-  | "ci"
-  | "review"
-  | "changesRequestedAt"
-  | "conflict"
-  | "reopenedAt"
-  | "conflictPending"
-  | "queueFailed"
-  | "queueLeft"
-  | "behind"
+  "ci" | "review" | "changesRequestedAt" | "conflict" | "conflictPending" | "queueFailed" | "behind"
 >;
 
 /** `GET /repos/{owner}/{repo}/pulls?state=all` の答えから、Issue のブランチの PR を選ぶ。fork から出た PR は数えない */
@@ -226,8 +213,6 @@ const mergeableShape = record({
   mergeable: v.optional(v.fallback(v.nullable(v.boolean()), true)),
 });
 
-const issueEventShape = record({ event: text, created_at: isoTime });
-
 const compareShape = record({ behind_by: orNull(v.number()) });
 
 const countedAssociation = (association: string | null): boolean =>
@@ -266,16 +251,14 @@ const isReviewCheck = (name: unknown, appSlug: string | null): boolean =>
 
 /**
  * 終わったチェックの出来事が、見直しの答えを変えうるか。readChecks が読むチェックだけが変えうるので、ほかは届いても見直さない
- * （GitHub を読まない）。マージの列のチェックは、題が「列のテストで落ちて外れた」を示すときだけ見直す（列が動くたびに題が変わる
- * ので、待っている間の出来事では読まない）。題の無い事実（題を残す前の受け箱の行）は、見直す
+ * （GitHub を読まない）。マージの列のチェックは、列で落ちて外れた終わり方のときだけ見直す（マージされた・人が外した終わりでは
+ * 読まない）
  */
 export function readsCheck(
-  check: { name: string; appSlug: string | null; title?: string | null },
+  check: { name: string; appSlug: string | null; conclusion?: string | null },
   naming: Naming = DEFAULT_NAMING,
 ): boolean {
-  if (isQueueCheck(check.name, naming)) {
-    return check.title === undefined || isQueueLeftTitle(check.title, naming);
-  }
+  if (isQueueCheck(check.name, naming)) return check.conclusion === MERGE_QUEUE_FAILED_CONCLUSION;
   return (
     isCiCheck(check.name, naming) ||
     isGateCheck(check.name, check.appSlug) ||
@@ -285,22 +268,20 @@ export function readsCheck(
 
 /**
  * `GET /repos/{owner}/{repo}/commits/{sha}/check-runs` の答えから読む。同じ名前のチェックが何度も流れたら、いちばん新しく
- * 始まったものだけを読む（流し直しで前の結果を上書きする）。マージの列のチェックの題も同じ答えから読む（読む回数は増やさない）
+ * 始まったものだけを読む（流し直しで前の結果を上書きする）。マージの列のチェックも同じ答えから読む（読む回数は増やさない）
  */
 export function readChecks(
   json: unknown,
   naming: Naming = DEFAULT_NAMING,
-): { ci: Check; review: Check; queueFailed: boolean; queueLeft: boolean } {
+): { ci: Check; review: Check; queueFailed: boolean } {
   const runs = checkRunsOf(json);
   const ci = latest(
     runs.filter((r) => isCiCheck(r.name, naming) || isGateCheck(r.name, r.app.slug)),
   );
   const review = latest(runs.filter((r) => isReviewCheck(r.name, r.app.slug)));
   const queue = latest(runs.filter((r) => isQueueCheck(r.name, naming)))[0];
-  const title = queue?.output.title ?? null;
-  const queueFailed = isQueueFailedTitle(title, naming);
-  const queueLeft = isQueueLeftTitle(title, naming);
-  return { ci: combine(ci), review: combine(review), queueFailed, queueLeft };
+  const queueFailed = queue?.conclusion === MERGE_QUEUE_FAILED_CONCLUSION;
+  return { ci: combine(ci), review: combine(review), queueFailed };
 }
 
 const checkRunsOf = (json: unknown): CheckRun[] =>
@@ -337,13 +318,6 @@ export function readBranchCi(
     .toSorted((a, b) => a.name.localeCompare(b.name));
   const sha = ci.map((r) => r.head_sha).find((s) => s !== null) ?? null;
   return { sha, state: combine(ci).state, failed };
-}
-
-function isQueueLeftTitle(title: string | null, naming: Naming): boolean {
-  return (
-    isQueueFailedTitle(title, naming) ||
-    (title !== null && MERGE_QUEUE_LEFT_TITLES.some((t) => title.trim().startsWith(t)))
-  );
 }
 
 /**
@@ -433,33 +407,9 @@ export function needsConflictRead(pull: ObservedPull | null): pull is ObservedPu
   return pull.ci.state === "none" && ["none", "pending", "success"].includes(pull.review.state);
 }
 
-/** `GET /repos/{owner}/{repo}/issues/{PR の番号}/events` の答え（いくつかのページをつないだものでもよい）から読む */
-export function readReopenedAt(json: unknown): number | null {
-  const times = v
-    .parse(rows(issueEventShape), json)
-    .flatMap((r) => (r?.event === "reopened" && r.created_at !== null ? [r.created_at] : []));
-  return times.length === 0 ? null : Math.max(...times);
-}
-
 /**
- * 開き直した時刻は、Approve 待ちで止まっているか（Mergify の列に戻っていないか）を見分けるのにだけ使うので、開いた PR が通った
- * （plan.ts の passed と同じ条件）ときだけ読む
- */
-export function needsReopenRead(pull: ObservedPull | null): pull is ObservedPull {
-  return (
-    pull !== null &&
-    pull.state === "open" &&
-    pull.ci.state === "success" &&
-    pull.review.state === "success" &&
-    pull.changesRequestedAt === null &&
-    !pull.conflict &&
-    !pull.queueFailed
-  );
-}
-
-/**
- * 土台より遅れているかを読むか。列から外れた係の PR を、土台の取り込みで列に戻すか決めるのにだけ使う（director/core/requeue.ts）
- * ので、開いた draft でない PR が列から外れ、チェックが通り、衝突していない（計算中でもない）ときだけ読む。
+ * 土台より遅れているかを読むか。列で落ちて外れた係の PR に、土台を取り込むか決めるのにだけ使う（director/core/requeue.ts）
+ * ので、開いた draft でない PR が列で落ち、チェックが通り、衝突していない（計算中でもない）ときだけ読む。
  * `GET /pulls/{n}` の `mergeable_state` は、土台に追いつくことを求める保護の規則が無いリポジトリでは、遅れていても `clean` を
  * 返す（本物の PR #464 で確かめた）ので、比べる答え（`GET /compare/{土台}...{頭}`）の behind_by で読む
  */
@@ -468,7 +418,7 @@ export function needsBehindRead(pull: ObservedPull | null): pull is ObservedPull
     pull !== null &&
     pull.state === "open" &&
     !pull.draft &&
-    pull.queueLeft &&
+    pull.queueFailed &&
     pull.ci.state === "success" &&
     pull.review.state === "success" &&
     pull.changesRequestedAt === null &&
@@ -490,8 +440,6 @@ export type Reads = {
   reviews?: unknown;
   /** `GET /pulls/{n}` の答え（needsConflictRead のときだけ読む） */
   pull?: unknown;
-  /** `GET /issues/{PR の番号}/events` の答え（needsReopenRead のときだけ読む） */
-  events?: unknown;
   /** `GET /compare/{土台}...{頭}` の答え（needsBehindRead のときだけ読む） */
   compare?: unknown;
   /** author_association では数えなかった書き手のうち、書き込みの権限があると分かった人（小文字） */
@@ -509,7 +457,7 @@ export function observe(reads: Reads, naming: Naming = DEFAULT_NAMING): Observed
   const none: Check = { state: "none", completedAt: null };
   const checks =
     reads.checks === undefined
-      ? { ci: none, review: none, queueFailed: false, queueLeft: false }
+      ? { ci: none, review: none, queueFailed: false }
       : readChecks(reads.checks, naming);
   const changesRequestedAt =
     reads.reviews === undefined
@@ -521,12 +469,10 @@ export function observe(reads: Reads, naming: Naming = DEFAULT_NAMING): Observed
       : readMergeable(reads.pull, row.headSha);
   const conflict = mergeable === "conflict";
   const conflictPending = mergeable === "unknown";
-  const reopenedAt =
-    reads.events === undefined || row.state !== "open" ? null : readReopenedAt(reads.events);
   const behind = reads.compare !== undefined && row.state === "open" && readBehind(reads.compare);
   return {
     ...issue,
-    pull: { ...row, ...checks, changesRequestedAt, conflict, conflictPending, reopenedAt, behind },
+    pull: { ...row, ...checks, changesRequestedAt, conflict, conflictPending, behind },
   };
 }
 

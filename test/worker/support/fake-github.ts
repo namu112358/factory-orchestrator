@@ -24,8 +24,6 @@
  * - `GET /repos/{owner}/{repo}/commits/{ref}/check-runs`: チェック（`checks` に ref（SHA かブランチの名前）で置いたもの。無ければ空）
  * - `GET /repos/{owner}/{repo}/compare/{base}...{head}`: 頭が head の PR の `behindBy`（無ければ 0）を behind_by に返す
  * - `GET /repos/{owner}/{repo}/pulls/{n}/reviews`: レビュー（`reviews` に置いたもの。無ければ空）
- * - `GET /repos/{owner}/{repo}/issues/{n}/events?per_page=&page=`: 出来事（`events` に置いたもの。古い順。無ければ空。
- *   次のページがあれば、本物と同じに `Link` に `rel="next"`・`rel="last"` を返す）
  * - `GET /repos/{owner}/{repo}/collaborators/{username}/permission`: 書き手の権限（`permissions` に置いた role_name。
  *   無ければ read）。`permissionFailures` に置いた人は、置いた status で失敗する
  *
@@ -90,7 +88,6 @@ export class FakeGithub {
       app?: { slug: string };
       started_at?: string;
       completed_at?: string;
-      output?: { title: string | null };
       head_sha?: string;
       details_url?: string;
     }[]
@@ -103,8 +100,6 @@ export class FakeGithub {
   readonly statuses = new Map<number, { id: number; name: string; category: string }>();
   /** PR の番号 → `GET /pulls/{n}/reviews` の答え */
   readonly reviews = new Map<number, unknown[]>();
-  /** 番号 → `GET /issues/{n}/events` の答え。古い順 */
-  readonly events = new Map<number, unknown[]>();
   /** 書き手の login（小文字）→ role_name（admin・maintain・write・triage・read）。無い人は read */
   readonly permissions = new Map<string, string>();
   /** 小文字のログイン名 → 返す status */
@@ -362,23 +357,6 @@ export class FakeGithub {
           ...this.repos(p),
         })),
       );
-    }
-    const events = /^\/issues\/(\d+)\/events$/u.exec(path);
-    if (events) {
-      const all = this.events.get(Number(events[1])) ?? [];
-      const perPage = Number(query.get("per_page") ?? 30);
-      const page = Number(query.get("page") ?? 1);
-      const pages = Math.max(1, Math.ceil(all.length / perPage));
-      const headers = new Headers();
-      if (url && page < pages) {
-        const at = (n: number) => {
-          const next = new URL(url);
-          next.searchParams.set("page", String(n));
-          return next.toString();
-        };
-        headers.set("link", `<${at(page + 1)}>; rel="next", <${at(pages)}>; rel="last"`);
-      }
-      return Response.json(all.slice((page - 1) * perPage, page * perPage), { headers });
     }
     const reviews = /^\/pulls\/(\d+)\/reviews$/u.exec(path);
     if (reviews) return Response.json(this.reviews.get(Number(reviews[1])) ?? []);

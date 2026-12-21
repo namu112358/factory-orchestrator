@@ -236,8 +236,8 @@
       "slack": "reopened",
       "humanRelease": true,
       "unlock": "頭の commit が替わった・PR が開いていない・直しが要る・チェックが止まった、のどれか（開き直しで CI が走り直す pending では解かない）",
-      "cause": "係の PR が、チェックは通っているのに Mergify の列に戻っていない。人が閉じて開き直した後に頭の commit が替わっていない（Mergify は新しい commit が積まれるまで列に入れ直さない）か、列から外れた後に、係の土台の取り込み（1 つの PR に 1 回）でも戻らない・取り込むものが無い",
-      "todo": "PR のブランチに土台の最新を取り込むか、空でない commit を積む。マージしないなら、PR を閉じるか進め方を Issue に書いて state:needs-help を外す"
+      "cause": "係の PR が、チェックは通っているのにマージの列に戻っていなかった。Mergify の列のころに係が入れた人待ちで、今は出さない（開き直した PR は merge-queue.yml が Trunk の列に出し直し、列で落ちた PR は直しの流れに任せる）。台帳に残る行を解くために残す",
+      "todo": "PR に /trunk merge とコメントして列に出し、state:needs-help を外す。マージしないなら、PR を閉じるか進め方を Issue に書いて state:needs-help を外す"
     },
     {
       "id": "pr-merged",
@@ -253,7 +253,7 @@
     {
       "id": "approval",
       "text": "Approve を待っている",
-      "action": "PR のチェック（check・pullfrog-approval）と Mergify の状態を確かめる。止まっていれば流し直す"
+      "action": "PR のチェック（check・pullfrog-approval）と Trunk の列の状態を確かめる。止まっていれば流し直す"
     },
     {
       "id": "answer",
@@ -297,8 +297,8 @@
     },
     {
       "id": "reopened",
-      "text": "係の PR が Mergify の列に戻っていない（開き直した・列から外れた）",
-      "action": "PR のブランチに土台の最新を取り込むか、空でない commit を積む"
+      "text": "係の PR がマージの列に戻っていない",
+      "action": "PR に /trunk merge とコメントして列に出し、state:needs-help を外す"
     },
     {
       "id": "pr-merged",

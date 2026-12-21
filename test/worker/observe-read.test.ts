@@ -4,7 +4,6 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { MERGE_QUEUE_CHECK, MERGE_QUEUE_LEFT_TITLES } from "../../src/flow/core/rules.ts";
 import { readObserved } from "../../src/github/observe.ts";
 import { fetchWriter } from "../../src/github/writer.ts";
 import { DEFAULT_NAMING } from "../../src/repository/core/naming.ts";
@@ -47,11 +46,7 @@ function passedPull(): FakeGithub {
   g.checks.set(SHA, [
     done("check"),
     done("pullfrog-approval", "pullfrog"),
-    {
-      ...done(MERGE_QUEUE_CHECK, "mergify"),
-      conclusion: "neutral",
-      output: { title: MERGE_QUEUE_LEFT_TITLES[0] ?? null },
-    },
+    { ...done(DEFAULT_NAMING.queueCheck, "trunk-io"), conclusion: "failure" },
   ]);
   return g;
 }
@@ -65,11 +60,11 @@ const answering =
 const isIssue = (path: string) => path.endsWith(`/issues/${ISSUE}`);
 
 describe("指揮の見直しの読み（readObserved）", () => {
-  it("通った・列から外れた PR は、7 回読んで今の姿を返す", async () => {
+  it("通った・列で落ちて外れた PR は、6 回読んで今の姿を返す", async () => {
     const g = passedPull();
     const read = await readObserved(ENV, ISSUE, DEFAULT_NAMING, g.fetch);
-    expect(read).toMatchObject({ outcome: "ok", detail: null, calls: 7 });
-    expect(read.observed?.pull).toMatchObject({ number: PULL, queueLeft: true });
+    expect(read).toMatchObject({ outcome: "ok", detail: null, calls: 6 });
+    expect(read.observed?.pull).toMatchObject({ number: PULL, queueFailed: true });
   });
 
   it("読みのトークンかリポジトリの名前が無ければ、GitHub を呼ばずに skipped", async () => {
@@ -89,7 +84,6 @@ describe("指揮の見直しの読み（readObserved）", () => {
     ["check-runs", (p: string) => p.endsWith("/check-runs")],
     ["reviews", (p: string) => p.endsWith("/reviews")],
     ["pulls", (p: string) => p.endsWith(`/pulls/${PULL}`)],
-    ["events", (p: string) => p.endsWith("/events")],
     ["compare", (p: string) => p.includes("/compare/")],
   ])("%s を読めなければ failed で、文に読んだ答えの種類を入れる", async (kind, hit) => {
     const g = passedPull();

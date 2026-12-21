@@ -1,10 +1,10 @@
 /**
  * Approve 待ちで止まった係の PR。
- * - マージの列のチェック（既定は Mergify の `Mergify Merge Queue`）の題が「列のテストで落ちて外れた」を示していたら、直しの回を
+ * - マージの列のチェック（既定は Trunk Merge Queue の `Trunk Merge Queue (<土台のブランチ>)`）が失敗で終わっていたら、直しの回を
  *   起動する。列のチェックは、今あるチェックの答え（頭の commit の check-runs）から読む（読む回数を増やさない）
- * - 待っているだけ・人が外した・条件が外れた・列のチェックが無いときは起動しない
+ * - 待っている・試している・人が外した・列のチェックが無いときは起動しない
  * - 同じ頭に 2 度頼まない・直しの上限は、今の直しの決まりのまま
- * - 列のチェックの名前と題は設定で変えられる
+ * - 列のチェックの名前は設定で変えられる
  * - 土台が進んだ出来事（土台へ向けた PR のマージ・土台への送り）を見分ける
  */
 import assert from "node:assert/strict";
@@ -25,7 +25,7 @@ import {
   type RunRow,
 } from "../../src/director/core/plan.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
-import { MAX_FIXES, MERGE_QUEUE_CHECK } from "../../src/flow/core/rules.ts";
+import { MAX_FIXES } from "../../src/flow/core/rules.ts";
 import { baseAdvanced } from "../../src/github/core/github.ts";
 import {
   carryConflict,
@@ -37,14 +37,13 @@ import {
   type Observed,
   type ObservedPull,
 } from "../../src/github/core/observe.ts";
-import { prFact } from "../../src/github/core/pulls.ts";
 import { DEFAULT_NAMING, parseNaming } from "../../src/repository/core/naming.ts";
 
 const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const ISSUE = 7;
-const FAILED = "Dequeued — checks failed";
+const QUEUE = DEFAULT_NAMING.queueCheck;
 const WORKING = [LABELS.implement, LABELS.working];
 const PASS = { state: "success", completedAt: T0 + HOUR } as const;
 
@@ -58,10 +57,8 @@ const pull = (o: Partial<ObservedPull> = {}): ObservedPull => ({
   review: PASS,
   changesRequestedAt: null,
   conflict: false,
-  reopenedAt: null,
   conflictPending: false,
   queueFailed: false,
-  queueLeft: false,
   behind: false,
   ...o,
 });
@@ -107,8 +104,8 @@ const fires = (p: Plan) =>
 
 const NOW = T0 + 3 * HOUR;
 
-/** CI と Pullfrog が通り、列のチェックが title の題。title が無ければ列のチェックは無い */
-const checkRuns = (title?: string | null, name = MERGE_QUEUE_CHECK, startedAt = T0) => ({
+/** CI と Pullfrog が通り、列のチェックが conclusion で終わっている（null は途中。undefined なら列のチェックは無い） */
+const checkRuns = (conclusion?: string | null, name = QUEUE, startedAt = T0) => ({
   total_count: 3,
   check_runs: [
     {
@@ -124,73 +121,57 @@ const checkRuns = (title?: string | null, name = MERGE_QUEUE_CHECK, startedAt = 
       app: { slug: "pullfrog" },
       started_at: new Date(T0).toISOString(),
     },
-    ...(title === undefined
+    ...(conclusion === undefined
       ? []
       : [
           {
             name,
-            status: "completed",
-            conclusion: "neutral",
-            app: { slug: "mergify" },
+            status: conclusion === null ? "in_progress" : "completed",
+            conclusion,
+            app: { slug: "trunk-io" },
             started_at: new Date(startedAt).toISOString(),
-            output: { title, summary: "（本文は読まない）" },
           },
         ]),
   ],
 });
 
 describe("列のチェックの読み（readChecks。今あるチェックの答えから読む）", () => {
-  it("題が「Dequeued — checks failed」なら queueFailed。CI と Pullfrog の読みは変わらない", () => {
-    const r = readChecks(checkRuns(FAILED));
+  it("失敗で終わっていれば queueFailed。CI と Pullfrog の読みは変わらない", () => {
+    const r = readChecks(checkRuns("failure"));
     assert.equal(r.queueFailed, true);
     assert.equal(r.ci.state, "success");
     assert.equal(r.review.state, "success");
   });
 
-  it("待っているだけ・人が外した・条件が外れた・題が無い・列のチェックが無いときは、落ちたと読まない", () => {
-    for (const title of [
-      "Waiting for queue conditions to match",
-      "Dequeued — pull request dequeued",
-      "Dequeued — queue conditions no longer match",
-      null,
-      undefined,
-    ]) {
-      assert.equal(readChecks(checkRuns(title)).queueFailed, false, String(title));
+  it("マージされた・人が外した・待っている・試している・列のチェックが無いときは、落ちたと読まない", () => {
+    for (const conclusion of ["success", "cancelled", "neutral", null, undefined]) {
+      assert.equal(readChecks(checkRuns(conclusion)).queueFailed, false, String(conclusion));
     }
   });
 
   it("同じ名前の列のチェックが何度も付いたら、いちばん新しく始まったものだけを読む", () => {
-    const json = checkRuns(FAILED);
+    const json = checkRuns("failure");
     json.check_runs.push({
-      name: MERGE_QUEUE_CHECK,
-      status: "completed",
-      conclusion: "neutral",
-      app: { slug: "mergify" },
+      name: QUEUE,
+      status: "in_progress",
+      conclusion: null,
+      app: { slug: "trunk-io" },
       started_at: new Date(T0 + MIN).toISOString(),
-      output: { title: "Waiting for queue conditions to match", summary: "" },
     });
     assert.equal(readChecks(json).queueFailed, false);
   });
 
-  it("名前と題は設定で変えられる（MERGE_QUEUE_CHECK・MERGE_QUEUE_FAILED_TITLES）。既定の名前のチェックは、設定を替えると読まない", () => {
-    const { naming, problems } = parseNaming({
-      MERGE_QUEUE_CHECK: " Queue ",
-      MERGE_QUEUE_FAILED_TITLES: "Removed — tests failed, Dequeued — checks failed",
-    });
+  it("名前は設定で変えられる（MERGE_QUEUE_CHECK）。置かなければ、土台のブランチ（BASE_BRANCH）の Trunk の列の名前", () => {
+    const { naming, problems } = parseNaming({ MERGE_QUEUE_CHECK: " Queue " });
     assert.deepEqual(problems, []);
     assert.equal(naming.queueCheck, "Queue");
-    assert.deepEqual(naming.queueFailedTitles, [
-      "Removed — tests failed",
-      "Dequeued — checks failed",
-    ]);
+    assert.equal(readChecks(checkRuns("failure", "Queue"), naming).queueFailed, true);
+    assert.equal(readChecks(checkRuns("failure"), naming).queueFailed, false);
+    assert.equal(QUEUE, "Trunk Merge Queue (main)");
     assert.equal(
-      readChecks(checkRuns("Removed — tests failed", "Queue"), naming).queueFailed,
-      true,
+      parseNaming({ BASE_BRANCH: "probe/setup" }).naming.queueCheck,
+      "Trunk Merge Queue (probe/setup)",
     );
-    assert.equal(readChecks(checkRuns(FAILED), naming).queueFailed, false);
-    // 既定（空・無し）は Mergify の名前と題
-    assert.equal(DEFAULT_NAMING.queueCheck, "Mergify Merge Queue");
-    assert.deepEqual(DEFAULT_NAMING.queueFailedTitles, [FAILED]);
   });
 
   it("observe: チェックの答えを読んだときだけ入れる（読まなければ false）。列で落ちても、チェックが通っていれば衝突を読む（Issue #460）", () => {
@@ -204,9 +185,8 @@ describe("列のチェックの読み（readChecks。今あるチェックの答
         base: { repo: { full_name: "o/r" } },
       },
     ];
-    const read = observe({ issue, pulls, checks: checkRuns(FAILED), reviews: [] });
+    const read = observe({ issue, pulls, checks: checkRuns("failure"), reviews: [] });
     assert.equal(read?.pull?.queueFailed, true);
-    assert.equal(read?.pull?.queueLeft, true);
     assert.equal(needsConflictRead(read?.pull ?? null), true);
     assert.equal(observe({ issue, pulls })?.pull?.queueFailed, false);
   });
@@ -275,31 +255,12 @@ describe("Approve 待ちの PR が、マージの列のテストで落ちて外�
 });
 
 describe("列のチェックの出来事で見直すか（readsCheck）", () => {
-  it("落ちたと読む題のときだけ見直す（待っている間に題が変わるたびには読まない）。題の無い古い事実は見直す", () => {
-    const q = { name: MERGE_QUEUE_CHECK, appSlug: "mergify" };
-    assert.ok(readsCheck({ ...q, title: FAILED }));
-    assert.ok(!readsCheck({ ...q, title: "Waiting for queue conditions to match" }));
-    assert.ok(!readsCheck({ ...q, title: "Dequeued — pull request dequeued" }));
-    assert.ok(!readsCheck({ ...q, title: null }));
-    assert.ok(readsCheck(q));
-  });
-
-  it("チェックの事実は、列のチェックの題だけを残す（ほかのチェックの題は残さない）", () => {
-    const event = (name: string) => ({
-      action: "completed",
-      check_run: {
-        id: 1,
-        name,
-        head_sha: "a1",
-        conclusion: "neutral",
-        output: { title: FAILED },
-        pull_requests: [],
-      },
-    });
-    const queue = prFact("check_run", event(MERGE_QUEUE_CHECK));
-    assert.equal(queue?.kind === "check" ? queue.title : null, FAILED);
-    const other = prFact("check_run", event("Summary"));
-    assert.ok(other?.kind === "check" && !("title" in other));
+  it("失敗で終わったときだけ見直す（マージされた・人が外した終わりでは読まない）", () => {
+    const q = { name: QUEUE, appSlug: "trunk-io" };
+    assert.ok(readsCheck({ ...q, conclusion: "failure" }));
+    assert.ok(!readsCheck({ ...q, conclusion: "success" }));
+    assert.ok(!readsCheck({ ...q, conclusion: "cancelled" }));
+    assert.ok(!readsCheck({ ...q, conclusion: null }));
   });
 });
 

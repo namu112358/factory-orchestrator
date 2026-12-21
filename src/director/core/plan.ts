@@ -157,9 +157,8 @@ const UNLOCKS: Readonly<Record<WaitReason, ((row: WaitRow, now: Now) => boolean)
   "pr-closed": (_, n) => n.pull !== null,
   missing: (_, n) => signalled(n.flags),
   "pr-missing": (_, n) => n.pull !== null,
-  // 頭の commit が替わった（Mergify が列に入れ直す）・PR が開いていない・直しが要る（failed）・チェックが止まった（halted）。
-  // pending では解かない: 開き直すと CI が同じ頭で走り直すので、pending で解くと、通った後に同じ頭では出し直されず、
-  // 黙って Approve 待ちで止まる
+  // 係はもう出さない（flow.json の waits）。台帳に残る行は、頭の commit が替わった・PR が開いていない・直しが要る（failed）・
+  // チェックが止まった（halted）で解く
   reopened: (row, n) =>
     n.pull === null ||
     headChanged(row, n.pull) ||
@@ -611,16 +610,7 @@ function pullPhase(
     }
     return { phase: "fix-wait", job: "fix" };
   }
-  if (passed(pull)) {
-    // 人が閉じて開き直した PR は、新しい commit が積まれるまで Mergify の列に戻らない。開き直した後に頭の commit が替わって
-    // いなければ、Approve 待ちにせず人待ちにする。headSeenAt は係の時計、reopenedAt は GitHub の時刻なので、
-    // ここだけは 2 つの時計を比べる（ずれは秒の単位。開き直しの前後に頭を替えた直後だけ、見分けを誤りうる）
-    if (pull.reopenedAt !== null && headSeenAt <= pull.reopenedAt) {
-      const waited = raise("reopened", null, head);
-      if (waited) return waited;
-    }
-    return { phase: "approve-wait" };
-  }
+  if (passed(pull)) return { phase: "approve-wait" };
   // レビュー待ち: 今の頭の commit で、動かないまま OUTSIDE_DEADLINE_MS が過ぎたら、レビューを起こし直す（2 回めは人待ち）
   const onHead = runs.filter((r) => r.sha === head);
   const lastMove =
@@ -644,10 +634,9 @@ function missingOf(f: LabelFlags): string[] {
   return f.implement ? [] : [LABELS.implement];
 }
 
-/** 列から外れた係の PR（requeue.ts）は、取り込みを頼む・頭が替わるのを待つ・人待ちにする。直しも起こし直しもしない */
+/** 列で落ちて外れた係の PR（requeue.ts）は、土台より遅れていれば、直しを起動する前に取り込みを頼み、頭が替わるのを待つ */
 function requeued(d: Derived, ledger: Ledger, obs: Observed, now: number): Derived {
-  const input = { ...ledger, phase: d.phase, actions: d.ledger };
-  const step = requeueStep(input, obs.pull, now);
+  const step = requeueStep({ ...ledger, phase: d.phase }, obs.pull, now);
   if (step === null) return d;
   return { ...d, ...step, job: null, reissue: null, ledger: [...d.ledger, ...step.ledger] };
 }

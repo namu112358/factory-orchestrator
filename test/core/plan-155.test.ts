@@ -50,10 +50,8 @@ const merged = (): ObservedPull => ({
   review: { state: "success", completedAt: T0 + HOUR },
   changesRequestedAt: null,
   conflict: false,
-  reopenedAt: null,
   conflictPending: false,
   queueFailed: false,
-  queueLeft: false,
   behind: false,
 });
 

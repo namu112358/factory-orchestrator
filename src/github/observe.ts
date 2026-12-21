@@ -11,7 +11,6 @@ import {
   needsBehindRead,
   needsConflictRead,
   needsPullDetail,
-  needsReopenRead,
   observe,
   type Observed,
   pickPull,
@@ -44,22 +43,8 @@ export type ObservedRead = {
   observed: Observed | null;
 };
 
-/**
- * 答えの `Link` から、`rel="last"` のページの番号を取る。URL そのものは呼ばない（GitHub は `/repositories/{id}/…` の形で返すことがあり、
- * 知らない送り先にトークンを送らないため、同じ道に番号だけ渡して読む）
- */
-function lastPage(link: string | undefined): number | null {
-  for (const part of link?.split(",") ?? []) {
-    const m = /^\s*<([^>]+)>\s*;\s*rel="last"\s*$/u.exec(part);
-    if (m === null) continue;
-    const page = Number(URL.parse(m[1])?.searchParams.get("page"));
-    return Number.isInteger(page) && page > 1 ? page : null;
-  }
-  return null;
-}
-
 // 前から順に見る（PR のレビューの道は /pulls も含むので、/reviews を先に）
-const READ_KINDS = ["check-runs", "reviews", "compare", "events", "pulls"] as const;
+const READ_KINDS = ["check-runs", "reviews", "compare", "pulls"] as const;
 
 /** 読めなかった答えの種類（トークンに足りない権限を、記録から見分ける）。route は Octokit の道の形なので、番号と commit は入らない */
 const readKind = (path: string): string =>
@@ -95,9 +80,7 @@ type Reader = { client: GithubClient; repo: { owner: string; repo: string } };
 
 /**
  * 決め手になりうるときだけ、もう少し読む。土台との衝突は、PR 1 つの答えにしか無い。衝突が決め手になりうるとき（チェックが通った・
- * CI のチェックが無い）だけ読む。開き直した時刻は、PR が通った（Approve 待ちになりうる）ときだけ読む。出来事は古い順に並ぶので、
- * 2 ページ以上あれば、いちばん後ろのページも読み、新しいほうの reopened を使う。土台より遅れているかは、列から外れた PR が
- * 通っているときだけ読む（1 回）
+ * CI のチェックが無い）だけ読む。土台より遅れているかは、列で落ちて外れた PR が通っているときだけ読む（1 回）
  */
 async function readMore(
   reads: Reads,
@@ -114,18 +97,6 @@ async function readMore(
     })
   ).data;
   observed = observe({ ...reads, pull }, naming);
-  let events: unknown[] | undefined;
-  if (needsReopenRead(observed?.pull ?? null)) {
-    const route = "GET /repos/{owner}/{repo}/issues/{issue_number}/events";
-    const params = { ...repo, issue_number: row.number, per_page: 100 };
-    const first = await client.request(route, params);
-    events = pageRows(first.data);
-    const last = lastPage(first.headers.link);
-    if (last !== null) {
-      events.push(...pageRows((await client.request(route, { ...params, page: last })).data));
-    }
-    observed = observe({ ...reads, pull, events }, naming);
-  }
   if (!needsBehindRead(observed?.pull ?? null)) return observed;
   const compare = (
     await client.request("GET /repos/{owner}/{repo}/compare/{basehead}", {
@@ -134,7 +105,7 @@ async function readMore(
       per_page: 1,
     })
   ).data;
-  return observe({ ...reads, pull, events, compare }, naming);
+  return observe({ ...reads, pull, compare }, naming);
 }
 
 /**

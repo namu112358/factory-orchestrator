@@ -13,11 +13,8 @@ import {
   MAX_CONFLICT_RECHECKS,
 } from "../../src/director/core/plan-ledger.ts";
 import { BASE_MOVED_DELAY_MS } from "../../src/director/plan.ts";
-import {
-  MERGE_QUEUE_CHECK,
-  PULLFROG_APP_SLUG,
-  PULLFROG_CHECK_NAME,
-} from "../../src/flow/core/rules.ts";
+import { PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME } from "../../src/flow/core/rules.ts";
+import { DEFAULT_NAMING } from "../../src/repository/core/naming.ts";
 import { clearRecords, count, Factory, pullRequest } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
 import {
@@ -76,8 +73,8 @@ const pushTo = (ref: string, deleted = false) => ({
   },
 });
 
-/** 頭の commit のチェック: CI と Pullfrog が通り、マージの列のチェックが title の題で付いている（title が無ければ列のチェックは無い） */
-function queueChecks(f: Factory, sha: string, title?: string): void {
+/** 頭の commit のチェック: CI と Pullfrog が通り、マージの列のチェックが conclusion で終わっている（無ければ列のチェックは無い） */
+function queueChecks(f: Factory, sha: string, conclusion?: string): void {
   f.github.checks.set(sha, [
     { name: "check", status: "completed", conclusion: "success" },
     {
@@ -86,35 +83,33 @@ function queueChecks(f: Factory, sha: string, title?: string): void {
       conclusion: "success",
       app: { slug: PULLFROG_APP_SLUG },
     },
-    ...(title === undefined
+    ...(conclusion === undefined
       ? []
       : [
           {
-            name: MERGE_QUEUE_CHECK,
+            name: DEFAULT_NAMING.queueCheck,
             status: "completed",
-            conclusion: "neutral",
-            app: { slug: "mergify" },
-            output: { title },
+            conclusion,
+            app: { slug: "trunk-io" },
           },
         ]),
   ]);
 }
 
-/** マージの列のチェックが終わった出来事（Mergify が題を変えた） */
-const queueCheckRun = (issue: number, pr: number, sha: string, title: string) => ({
+/** マージの列のチェックが終わった出来事 */
+const queueCheckRun = (issue: number, pr: number, sha: string, conclusion: string) => ({
   event: "check_run",
   payload: {
     action: "completed",
     check_run: {
       id: 700_000 + pr,
-      name: MERGE_QUEUE_CHECK,
+      name: DEFAULT_NAMING.queueCheck,
       head_sha: sha,
       status: "completed",
-      conclusion: "neutral",
+      conclusion,
       started_at: new Date(Date.now()).toISOString(),
       completed_at: new Date(Date.now()).toISOString(),
-      app: { slug: "mergify" },
-      output: { title },
+      app: { slug: "trunk-io" },
       pull_requests: [
         {
           number: pr,
@@ -124,7 +119,7 @@ const queueCheckRun = (issue: number, pr: number, sha: string, title: string) =>
       ],
     },
     repository: { id: 1, full_name: FAKE_REPOSITORY },
-    sender: { login: "mergify[bot]" },
+    sender: { login: "trunk-io[bot]" },
   },
 });
 
@@ -186,15 +181,13 @@ describe("土台が進んだら、開いた PR のある Issue を見直す（Is
 });
 
 describe("マージの列のテストで落ちて外れた PR を直す（Issue #270）", () => {
-  it("列のチェックの題が「Dequeued — checks failed」→ 直しの回を起動する。同じ頭の commit では 2 回起動しない", async () => {
+  it("列のチェックが失敗で終わった → 直しの回を起動する。同じ頭の commit では 2 回起動しない", async () => {
     const f = await Factory.create("live");
     await approvable(f, 9821);
     const sha = SHA(9821);
     const pr = pullOf(f, 9821)?.number ?? 0;
-    queueChecks(f, sha, "Dequeued — checks failed");
-    expect((await f.webhook(queueCheckRun(9821, pr, sha, "Dequeued — checks failed"))).status).toBe(
-      200,
-    );
+    queueChecks(f, sha, "failure");
+    expect((await f.webhook(queueCheckRun(9821, pr, sha, "failure"))).status).toBe(200);
     await f.settle();
     expect(await f.planOf(9821)).toMatchObject({ turn: "ai", run: 2, job: "fix" });
     expect(fires(f, 9821)).toHaveLength(2);
@@ -204,30 +197,26 @@ describe("マージの列のテストで落ちて外れた PR を直す（Issue 
     // 直しが土台を取り込めずに終えた（頭は同じ）→ 同じ頭では起動し直さない
     expect(await f.done(9821, 2, "fixed", fix.token as string)).toBe(200);
     await f.settle();
-    await f.webhook(queueCheckRun(9821, pr, sha, "Dequeued — checks failed"));
+    await f.webhook(queueCheckRun(9821, pr, sha, "failure"));
     await f.settle();
     expect(fires(f, 9821)).toHaveLength(2);
   });
 
-  it("列で待っているだけ・人が外した・列のチェックが無い → 起動しない（Approve 待ちのまま）。待っている題の出来事では見直さない", async () => {
+  it("マージされた・人が外した・列のチェックが無い → 起動しない（Approve 待ちのまま）。失敗でない終わりの出来事では見直さない", async () => {
     const f = await Factory.create("live");
     await approvable(f, 9822);
     const sha = SHA(9822);
     const pr = pullOf(f, 9822)?.number ?? 0;
     const before = await reviews(9822);
-    queueChecks(f, sha, "Waiting for queue conditions to match");
-    await f.webhook(queueCheckRun(9822, pr, sha, "Waiting for queue conditions to match"));
+    queueChecks(f, sha, "cancelled");
+    await f.webhook(queueCheckRun(9822, pr, sha, "cancelled"));
     await f.settle();
-    expect(await reviews(9822), "待っている題の出来事では見直さない").toBe(before);
-    for (const title of [
-      "Waiting for queue conditions to match",
-      "Dequeued — pull request dequeued",
-      undefined,
-    ]) {
-      queueChecks(f, sha, title);
+    expect(await reviews(9822), "失敗でない終わりの出来事では見直さない").toBe(before);
+    for (const conclusion of ["cancelled", "success", undefined]) {
+      queueChecks(f, sha, conclusion);
       await label(f, 9822, ["next:implement", "state:working"]);
       await f.settle();
-      expect(await f.planOf(9822), String(title)).toMatchObject({ phase: "approve-wait" });
+      expect(await f.planOf(9822), String(conclusion)).toMatchObject({ phase: "approve-wait" });
     }
     expect(fires(f, 9822)).toHaveLength(1);
   });

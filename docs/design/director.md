@@ -134,17 +134,11 @@ Routine が動いている間に人が止めたら（`state:needs-*` を付け�
 
 ### 閉じて開き直した係の PR（Issue #225）
 
-人が係の PR を閉じて開き直すと、Mergify は「手で閉じた」として列から外し、新しい commit が積まれるまで列に入れ直しません。チェックが通っていても止まったまま、係は Approve 待ちと見て、だれも気づきません。そこで、次のように見分けて人待ちにします。
+人が係の PR を閉じて開き直しても、係は特別には扱いません。開き直した PR は、ワークフロー（`.github/workflows/merge-queue.yml` の `reopened`）が Trunk の列に出し直すので、チェックが通っていれば、頭の commit が替わっていなくても Approve 待ちに戻します。
 
-- **見分け方**: 今の姿の PR に、最後に開き直した時刻（`reopenedAt`）を持ちます。PR の出来事（`GET /issues/{PR の番号}/events`）のうち、`event` が `reopened` の行のいちばん新しい `created_at` です（`src/github/core/observe.ts` の `readReopenedAt`。形の合わない行は読み飛ばす）。チェックが通った（`plan.ts` の `passed`）PR で、`reopenedAt` があり、係がその頭の commit を最初に見た時刻（台帳の `plan_heads`）が `reopenedAt` 以前なら、「開き直した後に頭が替わっていない」として、Approve 待ちにせず人待ち `reopened`（`state:needs-help`）にします。開き直した後に頭が替わった・開き直していないなら、これまでどおり Approve 待ちです。
-- **時計**: 頭を見た時刻は係の時計、`reopenedAt` は GitHub の時刻なので、ここだけは 2 つの時計を比べます（ほかの決め方は比べません）。ずれは秒の単位で、開き直しの直前・直後に頭を替えたときだけ見分けを誤りえます。閉じている間は頭を見ないので、閉じる前に見た頭のまま開き直せば、必ず「開き直した時刻より前に見た」になります。
-- **読む回数**: 出来事は、開いた PR のチェックが通った（CI と Pullfrog の合否が success・変更を求めるレビューが無い・土台と衝突していない）ときだけ読みます（`needsReopenRead`）。ほかのときは読みません。100 件を超えて `Link` に `rel="last"` があれば、いちばん後ろのページも読み、新しいほうの `reopened` を使います（同じ API の URL のときだけ）。
-- **解け方**: 頭の commit が替わる・PR が開いていない・直しが要る（`failed`。チェックが落ちた・変更を求めるレビュー・土台との衝突）・チェックが止まった（`cancelled`・`action_required`）、のどれかで係が解きます（`UNLOCKS.reopened`）。チェックが `pending` に戻っただけでは解きません。開き直すと CI が同じ頭で走り直すので、`pending` で解くと、通った後に同じ頭では出し直されず、黙って Approve 待ちで止まるためです。人が `state:needs-help` を外しても解け、同じ頭の commit では出し直さず Approve 待ちに戻します。
-- **知らせ**: Slack の DM と毎時のまとめに、理由 `reopened`「開き直した PR が Mergify の列に戻っていない」を出します（DM には、すること「PR のブランチに土台の最新を取り込むか、空でない commit を積む」も入れる）（[slack.md](../runbooks/slack.md)）。
-- **人が列に戻す手順**: PR のブランチに土台の最新を取り込む（GitHub の「Update branch」など）か、空でない commit を積みます。頭が替わると係が人待ちを解き、新しい頭でチェックが通れば Approve 待ちに戻り、Mergify が列に入れ直します。人がすることは `src/flow/core/flow.json` の `waits` の `reopened` にあります。
-- **しないこと**: 開き直した PR では、係は土台を取り込まず・commit も積みません（人が閉じた意図を尊ぶ）。`pull_request` の `reopened` の Webhook は、見直しの合図にするだけで、番の出来事には直しません。
+- Mergify の列のころは、開き直した PR が新しい commit まで列に戻らなかったので、開き直した時刻を PR の出来事で読み、人待ち `reopened` にしていました。今は読まず、出しません。理由 `reopened` は、台帳に残る行を解くためにだけ残しています（`UNLOCKS.reopened`。頭の commit が替わる・PR が開いていない・直しが要る・チェックが止まった、のどれか。人が `state:needs-help` を外しても解ける）。
 - **枠（関門）**: レビュー待ち（枠を使う）の PR を閉じると人待ち `pr-closed` になり、枠が空いて待ちの Issue が始まることがあります。その後で PR を開き直すと、PR は関門を通らずにレビュー待ちに戻り、作業中が枠の数を 1 つ超えることがあります。**開き直した PR は関門に通さず、超えたままにします。** 関門は Routine を新しく起動するかを決めるもので、もう開いている PR を待たせても、人のレビューやチェックは止まらず、意味が薄いからです。超えている間は、枠が上限を下回るまで、待ちの Issue を新しく起動しません（直しの回も関門の候補なので、同じに待ちます）。
-- テストは `test/core/plan-225.test.ts`・`test/core/observe.test.ts`・`test/core/slack.test.ts` と `test/worker/plan-engine-pulls.test.ts`（「閉じて開き直した係の PR」）にあります。
+- テストは `test/core/plan-225.test.ts` と `test/worker/plan-engine-pulls.test.ts`（「閉じて開き直した係の PR」）にあります。
 
 ### Approve 待ちで止まった係の PR（Issue #270）
 
@@ -154,28 +148,27 @@ Routine が動いている間に人が止めたら（`state:needs-*` を付け�
 
 - 受け口は、土台が進んだ出来事を見分けます（`src/github/core/github.ts` の `baseAdvanced`）。土台（`BASE_BRANCH`）へ向けた PR のマージ（`pull_request` の `closed`・`merged`。人の PR・fork の PR でも）と、土台のブランチへの送り（`push`。ブランチを消した送りは数えない。Webhook で `push` を選んだときだけ届く）です。指揮へ渡す出来事に `baseMoved` を付けます。
 - 指揮は、前の見直しでレビュー待ち・Approve 待ちだった Issue（開いた PR のある Issue）だけを、急がない見直しに積みます（`src/director/plan.ts` の `baseMoved`）。PR の無い Issue・直しの待ち・人待ち・作業中の Issue は積みません。GitHub が衝突を計算し直すのを待つため、`BASE_MOVED_DELAY_MS`（60 秒）後に見直します。衝突していれば、#237 の決まりで直しの待ちになります。
-- 読む回数: 合図は Issue ごとに 1 行にまとまる（`plan_pending`）ので、同じマージの 2 つの出来事（PR のマージと土台への送り）や、待つ間に続いたマージは、Issue ごとに 1 回の見直しになります。1 回のマージで増える読みは、開いた PR のある Issue の数 × 1 回の見直し（4〜6 回。開き直した時刻を読むときは 6 回。Issue #225）です。開いた PR のある Issue は実装の枠（`WIP_LIMIT_*`）で抑えられ、急がない見直しなので読む回数の上限も守ります（`test/worker/plan-270.test.ts`）。
+- 読む回数: 合図は Issue ごとに 1 行にまとまる（`plan_pending`）ので、同じマージの 2 つの出来事（PR のマージと土台への送り）や、待つ間に続いたマージは、Issue ごとに 1 回の見直しになります。1 回のマージで増える読みは、開いた PR のある Issue の数 × 1 回の見直し（4〜5 回）です。開いた PR のある Issue は実装の枠（`WIP_LIMIT_*`）で抑えられ、急がない見直しなので読む回数の上限も守ります（`test/worker/plan-270.test.ts`）。
 - 土台が進んだ直後は、GitHub が衝突を計算し直している間、PR 1 つの答えが `mergeable` = `null`・`mergeable_state` = `unknown` を返します（本物で、衝突して直しの待ちにいた PR が、この間の見直しでレビュー待ちに戻って止まった）。今の姿の PR に、計算中だった（`conflictPending`。`src/github/core/observe.ts` の `readMergeable`）を持ち、指揮は次の 2 つを行います。
   - 計算中なら、`PLAN_CONFLICT_RECHECK_MS`（既定 45 秒）後にもう一度見直す合図を積みます。続けて計算中なら、`MAX_CONFLICT_RECHECKS`（5 回）でやめ、毎時の突き合わせに任せます（`src/director/core/plan-ledger.ts` の `conflictRecheck`。数えは指揮の表 `plan_issues` の `conflict_rechecks`。計算中でない答えを読んだら 0 に戻す）。
   - 計算中の間は、前の見直しで同じ頭の commit に読んだ衝突を捨てません（`carryConflict`。衝突を読んだ頭は `plan_issues` の `conflict_sha`）。直しの待ちにいた PR を、計算中だけを理由にレビュー待ち・Approve 待ちへ戻しません。
 - 受け箱（`director_inbox`）には `baseMoved` を残しません。指揮に届かず受け箱から渡し直すのは毎時の Cron で、同じ毎時の突き合わせが、レビュー待ち・Approve 待ちの Issue を見直すからです。
 
-**マージの列のテストで落ちた**: PR だけの CI は通るのに、土台の最新に重ねると CI が落ちます。Mergify は列から外し、列のチェック（`Mergify Merge Queue`。`conclusion` は `neutral`）の題（`output.title`）に「Dequeued — checks failed」と出します。
+**マージの列で落ちた**: PR だけの CI は通るのに、土台の最新に重ねると CI が落ちます。Trunk Merge Queue は PR を列から外し、列に入れたときに頭の commit に付けたチェック（`Trunk Merge Queue (<土台のブランチ>)`）を、失敗（Failed）で終えてその commit に残します。列の試しが時間切れになったとき・GitHub がマージを断ったときも、同じ Failed です（Trunk の理由の一覧。チェックからは見分けない）。
 
-- 今の姿の PR に、列のテストで落ちて外れたか（`queueFailed`）を持ちます。今あるチェックの答え（頭の commit の `check-runs`）から、列のチェックのうちいちばん新しく始まったものの題を読みます（`src/github/core/observe.ts` の `readChecks`。読む回数は増えない）。題が `MERGE_QUEUE_FAILED_TITLES` のどれかで始まれば落ちたと読みます。待っているだけ（「Waiting for queue conditions to match」）・人が外した（「Dequeued — pull request dequeued」）・条件が外れた（「Dequeued — queue conditions no longer match」）・列のチェックが無い（Mergify を使わないリポジトリ）ときは何もしません。名前と題は設定で変えられます（[naming.md](naming.md)）。
+- 今の姿の PR に、列で落ちて外れたか（`queueFailed`）を持ちます。今あるチェックの答え（頭の commit の `check-runs`）から、列のチェックのうちいちばん新しく始まったものの `conclusion` を読みます（`src/github/core/observe.ts` の `readChecks`。読む回数は増えない）。`failure`（`src/flow/core/rules.ts` の `MERGE_QUEUE_FAILED_CONCLUSION`）なら落ちたと読みます。待っている・試している・マージされた・人が外した（Cancelled）・列のチェックが無いときは何もしません。名前は設定で変えられます（[naming.md](naming.md)）。
+- **まだ本物で確かめていないこと**: Trunk の文書は、チェックの名前と状態（Queued・Testing・Merged・Cancelled・Failed）までしか書いていません。Failed の `conclusion` が `failure` であることは、最初に列で落ちた PR で確かめます。違っていたら、係は列で落ちたことに気づかず Approve 待ちのままになります（Trunk の PR のコメントには失敗が出る。頭の commit が替われば merge-queue.yml が出し直す）。
 - 係の PR が列で落ちていたら、Approve 待ちにせず直しの待ち（`fix-wait`）にして、直しの回を起動します。直しの指示（`docs/jobs/fix.md`）は、土台を merge で取り込み、重ねたときのテストを通して送ります（rebase と force はしない）。直しの回数・上限・同じ頭に 2 度頼まない・その後の人待ちは、チェックが落ちたときの直しと同じです（`plan.ts` の `failed` に足しただけ）。落ちたと分かっているときは、衝突は読みません（`needsConflictRead`）。
-- 列のチェックの出来事（`check_run` の `completed`）は、題が落ちたと読む題のときだけ見直しの合図にします（列が動くたびに題が変わるので。`readsCheck`）。チェックの事実（`CheckFact`）には、列のチェックの題だけを `title` として残します。
-- 閉じて開き直した PR が列に戻らない件は、上の「閉じて開き直した係の PR（Issue #225）」で扱います。
+- 列のチェックの出来事（`check_run` の `completed`）は、失敗で終わったときだけ見直しの合図にします（`readsCheck`）。
 - テストは `test/core/plan-270.test.ts` と `test/worker/plan-270.test.ts` にあります。
 
-### 列から外れたが頭は合格の係の PR（Issue #460）
+### 列で落ちたが頭は合格の係の PR（Issue #460）
 
-列の試し（先の PR と合わせた draft PR）が落ちるか時間切れになると、Mergify は PR を列から外し、頭の commit が替わるまで入れ直しません。頭の commit は `check`・`pullfrog-approval` とも合格のままなので、直しの回は直すものが無く push せず、だれかが手を出すまで止まります（PR #382 は 50 分、PR #464 は時間切れで外れて止まった）。
+列で落ちた PR を、Trunk は自分では列に戻しません。頭の commit が替わると、ワークフロー（merge-queue.yml の `synchronize`）が出し直します。頭の commit は `check`・`pullfrog-approval` とも合格のままなので、直しの回は直すものが無いと push せず、だれかが手を出すまで止まります（Mergify のころの PR #382・#464）。そこで、遅れている PR は、直しの回より先に係が土台を取り込みます。
 
-- **外れたことの見分け**: 頭の commit の列のチェック（`Mergify Merge Queue`）のうち、いちばん新しく始まったものの題で読みます（`queueLeft`。落ちた題 `queueFailed` に、時間切れの題 `MERGE_QUEUE_LEFT_TITLES` を足したもの）。本物の PR #382・#422（`Dequeued — checks failed`）と PR #464（`Dequeued — checks timeout`）で確かめました。ラベル `dequeued` とコメントの payload も同じことを示しますが、ラベルは頭の commit に結ばれず、人が外しても Mergify が付け直すだけで列に戻らず（PR #464 で 23:59 に外し、00:00 に付け直された）、コメントは読む回数が増えるので使いません。人が外した・条件が外れたは、人の意図か直しの流れなので含めません。
-- **遅れの見分け**: `GET /compare/{土台}...{頭}` の `behind_by` で読みます。このリポジトリには土台に追いつくことを求める保護の規則が無く、`GET /pulls/{n}` の `mergeable_state` は遅れていても `clean` を返すため（PR #464 は `clean` で `behind_by` 1）。読むのは、外れた・通った・衝突していない・draft でない PR のときだけ（1 回）です。
+- **遅れの見分け**: `GET /compare/{土台}...{頭}` の `behind_by` で読みます。`GET /pulls/{n}` の `mergeable_state` は、土台に追いつくことを求める保護の規則が無いと、遅れていても `clean` を返すため（PR #464 は `clean` で `behind_by` 1）。読むのは、列で落ちた・通った・衝突していない・draft でない PR のときだけ（1 回）です。
 - **すること**（`src/director/core/requeue.ts`。`plan` の導いた状態が Approve 待ち・直しの待ち・レビュー待ちで、係の回が動いていないときだけ）: 遅れていれば、係が `PUT /pulls/{n}/update-branch`（`expected_head_sha` 付き。merge commit）を頼み、直しの回は起動しません。1 つの PR に 1 回までです（印は指揮の表 `plan_issues.update_key`。消さない）。頼んだ後は、頭が替わるのを `REQUEUE_HOLD_MS`（10 分）までレビュー待ちで待ちます。
-- **戻せないとき**: 取り込んでも頭が替わらない・取り込んだ後にまた外れた・遅れていない（取り込むものが無い）ときは、人待ち `reopened`（列に戻っていない。人がすることは同じ）にします。列のテストで落ちた（`queueFailed`）ときは、新しい理由を足さず、今の直しの流れ（直しの回・上限・人待ち）に任せます。Mergify の Requeue は係から呼びません。
+- **取り込まないとき**: 遅れていない（取り込むものが無い）・取り込んでも頭が替わらない・取り込んだ後にまた落ちたときは、今の直しの流れ（直しの回・上限・人待ち）に任せます。Trunk の API での出し直しは係から呼びません。
 - 受け手（`src/dispatch/update-branch.ts`）は、PR がまだ Issue のブランチで開いていて、draft でなく、頭が頼みの sha のときだけ呼びます。422（頭が替わった・追いついている・衝突）は古い頼みとして捨て、5xx・上限は今の再試行に乗せます。影のときは呼びません。結果はログと見直しの記録の actions に残します（D1 の `github_writes`・`director_actions` は `type`・`kind` の CHECK に無いので入れない）。
 - テストは `test/core/plan-460.test.ts` と `test/worker/plan-460.test.ts` にあります。
 
@@ -228,13 +221,12 @@ curl -H "Authorization: Bearer $STATE_READ_KEY" https://<worker>/board > board.h
 | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | ----------------------------------------------- |
 | Issue（開閉・ラベル・担当者・閉じた時刻・ステータス・フィールド）                             | `GET /repos/{o}/{r}/issues/{n}`                                     | 1                                               |
 | Issue のブランチの PR（`head=` で絞る）                                                       | `GET /repos/{o}/{r}/pulls?state=all&head={o}:{branch}&per_page=100` | ブランチの名前ごとに 1（既定の形なら 1）        |
-| 頭の commit のチェック（CI と Pullfrog の合否・マージの列のチェックの題。Issue #270）         | `GET /repos/{o}/{r}/commits/{sha}/check-runs?per_page=100`          | 1（開いた PR があるとき）                       |
+| 頭の commit のチェック（CI と Pullfrog の合否・マージの列のチェック。Issue #270）             | `GET /repos/{o}/{r}/commits/{sha}/check-runs?per_page=100`          | 1（開いた PR があるとき）                       |
 | 頭の commit への変更を求めるレビュー                                                          | `GET /repos/{o}/{r}/pulls/{n}/reviews?per_page=100`                 | 1（開いた PR があるとき）                       |
 | 土台との衝突（`mergeable`・`mergeable_state`。Issue #237）                                    | `GET /repos/{o}/{r}/pulls/{n}`                                      | 1（下の注のとき）                               |
-| PR を開き直した時刻（PR の出来事の `reopened`。Issue #225）                                   | `GET /repos/{o}/{r}/issues/{PR の番号}/events?per_page=100`         | 1（チェックが通ったとき。2 ページ以上なら 2）   |
 | 書き手の権限（頭の commit にレビューした、author_association で分からない人だけ。Issue #216） | `GET /repos/{o}/{r}/collaborators/{login}/permission`               | 人ごとに 1（指揮が 1 時間覚えるので、ふつう 0） |
 
-- **REST: 開いた PR が無ければ 2 回、あれば 4 回。開いた PR の頭の commit で CI のチェックが 1 つも無いとき（変更を求めるレビューが無い）は 5 回。CI と Pullfrog の合否が通ったときは、衝突を読む 1 回と、衝突していなければ PR の出来事を読む 1 回（Issue #225）を足して 6 回（出来事が 100 件を超えれば 7 回）。**
+- **REST: 開いた PR が無ければ 2 回、あれば 4 回。開いた PR の頭の commit で CI のチェックが 1 つも無いとき（変更を求めるレビューが無い）は 5 回。CI と Pullfrog の合否が通ったときは、衝突を読む 1 回を足して 5 回。列で落ちた PR は、遅れを読む 1 回を足して 6 回。**
 - 書き手の権限は、レビューを読んだ後、頭の commit への「変更を求める」・Approve のうち、author_association が `REVIEW_WRITERS` でなく Pullfrog でもない人だけを聞きます（`src/github/core/observe.ts` の `reviewersToAsk`）。指揮の覚え（`reviewer_permissions`。受け口と共有）があれば聞かず、聞けた答えを覚えます。権限がある人のレビューは数え、無い・聞けない人は数えません。GitHub に聞いた回数だけ、見直しの読む回数に足します（Issue #216）。
 - 土台との衝突は、PR の一覧の答え（`pull-request-simple`）に入っていないので、一覧と同じ答えからは取れません（Issue #237 を書いたときの見込みと違う）。そのため、衝突が決め手になりうるときだけ、PR 1 つの答えを 1 回足して読みます（`src/github/core/observe.ts` の `needsConflictRead`）。読むのは、(1) CI と Pullfrog の合否が通ったとき（読まなければ Approve 待ち）と、(2) 頭の commit に CI のチェックが 1 つも無いとき（土台と衝突した PR では GitHub Actions が CI を起動しないので、読まなければレビュー待ちのまま止まり、実装の枠をふさぐ）です。CI が流れている途中・落ちた・取り消し・承認待ち・Pullfrog が落ちた・変更を求めるレビューがあるときは読みません（4 回のまま。`test/worker/plan-engine-pulls.test.ts` の「読む回数」）。Approve 待ちの Issue と CI の無いレビュー待ちの Issue は出来事が少なく、毎時の突き合わせで 1 時間に 1 回ほど見直すので、増えるのはその Issue 1 本につき 1 時間に 1 回ほど（と、PR を開いてから CI が始まるまでの見直し）です。
 - ステータスとフィールドは、Issue を読む 1 回の答え（`status`・`issue_field_values`）に入っていて、回数は増えません。開いている Issue の一覧（`GET /issues?state=open`）の行にも `status` が入っていることを確かめました。

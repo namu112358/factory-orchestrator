@@ -53,10 +53,8 @@ const pull = (o: Partial<ObservedPull> = {}): ObservedPull => ({
   review: { state: "success", completedAt: SEEN },
   changesRequestedAt: null,
   conflict: false,
-  reopenedAt: null,
   conflictPending: false,
   queueFailed: false,
-  queueLeft: false,
   behind: false,
   ...o,
 });

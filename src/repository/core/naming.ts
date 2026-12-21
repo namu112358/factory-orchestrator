@@ -8,8 +8,7 @@ import * as v from "valibot";
 import {
   CI_CHECK_NAMES,
   GATE_CHECKS,
-  MERGE_QUEUE_CHECK,
-  MERGE_QUEUE_FAILED_TITLES,
+  mergeQueueCheck,
   ROUTINE_PR_AUTHOR,
 } from "../../flow/core/rules.ts";
 import { envValue } from "../../flow/core/schema.ts";
@@ -25,8 +24,6 @@ export type Naming = {
   ciChecks: readonly string[];
   /** マージの列のチェックの名前。頭の commit にこのチェックが無ければ、列では何もしない */
   queueCheck: string;
-  /** 列のチェックの題（`output.title`）がこれらのどれかで始まれば、「列のテストで落ちて外れた」と読む */
-  queueFailedTitles: readonly string[];
 };
 
 /** どれも秘密でない。空・無しなら既定 */
@@ -36,7 +33,6 @@ export type NamingVars = {
   BASE_BRANCH?: string | undefined;
   CI_CHECK_NAMES?: string | undefined;
   MERGE_QUEUE_CHECK?: string | undefined;
-  MERGE_QUEUE_FAILED_TITLES?: string | undefined;
 };
 
 const DEFAULT_BRANCH = "claude/issue-{issue}";
@@ -47,8 +43,7 @@ export const DEFAULT_NAMING: Naming = {
   prAuthor: ROUTINE_PR_AUTHOR,
   baseBranch: DEFAULT_BASE_BRANCH,
   ciChecks: CI_CHECK_NAMES,
-  queueCheck: MERGE_QUEUE_CHECK,
-  queueFailedTitles: MERGE_QUEUE_FAILED_TITLES,
+  queueCheck: mergeQueueCheck(DEFAULT_BASE_BRANCH),
 };
 
 /** remake は作り直しの末尾 `-r<n>` の n */
@@ -128,7 +123,6 @@ export function parseNaming(vars: NamingVars): { naming: Naming; problems: strin
   if (base === null) problems.push("BASE_BRANCH が合いません");
   const checks = list(vars.CI_CHECK_NAMES).filter((c) => v.is(checkValue, c));
   const queue = envValue(v.string(), vars.MERGE_QUEUE_CHECK);
-  const titles = list(vars.MERGE_QUEUE_FAILED_TITLES);
   return {
     naming: {
       branches:
@@ -140,8 +134,7 @@ export function parseNaming(vars: NamingVars): { naming: Naming; problems: strin
       prAuthor: author ?? DEFAULT_NAMING.prAuthor,
       baseBranch: base ?? DEFAULT_NAMING.baseBranch,
       ciChecks: checks.length > 0 ? checks : DEFAULT_NAMING.ciChecks,
-      queueCheck: queue ?? DEFAULT_NAMING.queueCheck,
-      queueFailedTitles: titles.length > 0 ? titles : DEFAULT_NAMING.queueFailedTitles,
+      queueCheck: queue ?? mergeQueueCheck(base ?? DEFAULT_NAMING.baseBranch),
     },
     problems,
   };
@@ -223,10 +216,4 @@ export function isGateCheck(name: unknown, appSlug: unknown): boolean {
 
 export function isQueueCheck(name: unknown, naming: Naming = DEFAULT_NAMING): boolean {
   return typeof name === "string" && name === naming.queueCheck;
-}
-
-export function isQueueFailedTitle(title: unknown, naming: Naming = DEFAULT_NAMING): boolean {
-  return (
-    typeof title === "string" && naming.queueFailedTitles.some((t) => title.trim().startsWith(t))
-  );
 }
