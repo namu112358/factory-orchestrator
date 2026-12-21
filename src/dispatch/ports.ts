@@ -5,6 +5,7 @@ import {
   type UsageLimitVars,
 } from "../d1/core/sql-usage.ts";
 import { parseThrottle, type ThrottleLimits, type ThrottleVars } from "../d1/core/throttle.ts";
+import { routePrefix } from "../repository/core/registry.ts";
 import { parseAccountRest } from "./core/account-rest.ts";
 import {
   parseFireBudget,
@@ -34,7 +35,9 @@ import {
  * 合わない値は使わずに既定にし、記録に出す（ログイン名・URL・トークンは出さない）。
  * 関門と起動のたびに呼ばれるので、読んだ結果を値ごとに覚え、同じ値の誤りは 1 回だけ記録に出す（値が替わったら読み直して出す）
  */
-let bookMemo: { key: string; book: PortBook } | null = null;
+const bookMemo = new Map<string, PortBook>();
+/** 値を書き換えるたびに鍵が増えるので、溜めすぎない（リポジトリの数より十分に多い） */
+const BOOK_MEMO_MAX = 64;
 let limitsMemo: { key: string; limits: Limits } | null = null;
 let refineMemo: { key: string | undefined; limit: number } | null = null;
 let budgetMemo: { key: string; budget: FireBudget } | null = null;
@@ -52,6 +55,7 @@ export function portVarsOf(env: object): PortVars {
     const raw = str(record[name]);
     if (raw !== undefined) people.push([name.slice(PORTS_PREFIX.length), raw]);
   }
+  const director = str(record["directorName"]);
   return {
     people,
     defaultUrl: str(record["ROUTINE_FIRE_URL"]),
@@ -59,16 +63,22 @@ export function portVarsOf(env: object): PortVars {
     defaultList: str(record[DEFAULT_PORTS_NAME]),
     perOwner: str(record["FIRE_PORTS_PER_OWNER"]),
     legacy: (str(record["ROUTINE_FIRE_PORTS"]) ?? "").trim() !== "",
+    scope: {
+      repository: str(record["GITHUB_REPOSITORY"]),
+      registry: routePrefix(director === undefined ? {} : { directorName: director }) !== "",
+    },
   };
 }
 
 export function portBookOf(env: object): PortBook {
   const vars = portVarsOf(env);
   const key = JSON.stringify(vars);
-  if (bookMemo && bookMemo.key === key) return bookMemo.book;
+  const known = bookMemo.get(key);
+  if (known) return known;
   const { book, problems } = parsePortBook(vars);
   for (const problem of problems) console.error(`起動の口の設定: ${problem}`);
-  bookMemo = { key, book };
+  if (bookMemo.size >= BOOK_MEMO_MAX) bookMemo.clear();
+  bookMemo.set(key, book);
   return book;
 }
 

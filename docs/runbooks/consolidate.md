@@ -9,12 +9,11 @@
 
 ## 先に要るもの
 
-| 要るもの                                         | 理由                                                                                                                                 |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
-| 2 つの Worker が同じ Cloudflare アカウントにある | D1 を共有していること。別のアカウントの Worker は寄せられない（[move-account.md](move-account.md)）                                  |
-| 2 つのリポジトリが同じ GitHub App を使っている   | 寄せる先の Worker の App（`GITHUB_APP_ID`）が、寄せられる側のリポジトリにも入っていること                                            |
-| Issue #817（リポジトリごとの起動の口）           | 無いと、寄せられる側の Issue でも寄せる先の Routine が起動し、何もせずに終わる。影で確かめる所（手順の 4）までは、無くても進められる |
-| マイグレーション `0033_repositories.sql`         | 台帳の表                                                                                                                             |
+| 要るもの                                         | 理由                                                                                                |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| 2 つの Worker が同じ Cloudflare アカウントにある | D1 を共有していること。別のアカウントの Worker は寄せられない（[move-account.md](move-account.md)） |
+| 2 つのリポジトリが同じ GitHub App を使っている   | 寄せる先の Worker の App（`GITHUB_APP_ID`）が、寄せられる側のリポジトリにも入っていること           |
+| マイグレーション `0033_repositories.sql`         | 台帳の表                                                                                            |
 
 ## 移らないもの
 
@@ -32,7 +31,7 @@
 1. **台帳に影で足す。** 寄せる先の D1 に、寄せられる側のリポジトリを `shadow` で足します（[add-repository.md](add-repository.md) の「台帳に足す」）。前の Worker の環境にリポジトリごとの設定（`WORKER_VAR_BASE_BRANCH` など。[repositories.md](../design/repositories.md) の「リポジトリの台帳」の表にある名前）を置いていれば、同じ値を行の `settings` に書きます。`GET /state` の `repositories` で、読まれた設定・読まれなかった名前を確かめます。
 2. **Webhook を足す。** 寄せられる側のリポジトリに、寄せる先の Worker 宛ての Webhook を足します（[add-repository.md](add-repository.md) のスクリプトに `--registry` を付ける。前の Webhook は残す）。秘密の値は、寄せる先の Worker の `GITHUB_WEBHOOK_SECRET` です。
 3. **影で確かめる。** 寄せる先の Worker が出来事を受け、開いている Issue を決め直すのを見ます。頭を付けた `GET /r/example-owner/example-lib/state` が、寄せられる側の指揮の台帳を返します。前の Worker（書き込みあり）の記録と、決めたこと（起動・ラベル）が合うかは、[shadow.md](shadow.md) の「突き合わせ方」で比べます。
-4. **Routine の環境を作る。** 寄せられる側のリポジトリの Routine の環境の写しを作り、`FACTORY_WORKER_URL`・`FACTORY_SIGNAL_URL`・`OTEL_EXPORTER_OTLP_ENDPOINT` とネットワークの許可を、寄せる先の Worker の頭の付いた URL に向けます（[add-repository.md](add-repository.md) の「台帳に足す」の表）。鍵は、寄せる先の Worker のものに替えます。起動の口の置き方は Issue #817 で決めます。
+4. **Routine の環境を作る。** 寄せられる側のリポジトリの Routine の環境の写しを作り、`FACTORY_WORKER_URL`・`FACTORY_SIGNAL_URL`・`OTEL_EXPORTER_OTLP_ENDPOINT` とネットワークの許可を、寄せる先の Worker の頭の付いた URL に向けます（[add-repository.md](add-repository.md) の「台帳に足す」の表）。鍵は、寄せる先の Worker のものに替えます。その Routine のトリガーの口を、寄せる先の Worker の口の値に `repository` を付けて足し（[routines.md](../design/routines.md) の「リポジトリごとの口」）、配ります。前の Worker の口の値は、片付けまで残します。
 5. **入れ替える。**
    1. 前の環境の `WORKER_VAR_DIRECTOR_MODE` を `shadow` にして、`only` に前の環境を入れて配ります（新しい回を起動しなくなる）。
    2. 前の Worker の `GET /state` で、動いている回が無くなり、キューが流れ切るのを待ちます。
