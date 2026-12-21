@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MAX_RECLAIMS } from "../../src/dispatch/claim-store.ts";
 import { handleClaim } from "../../src/dispatch/routine.ts";
+import { byCodeUnit } from "../../src/flow/core/order.ts";
 import {
   AI_DEADLINE_MS,
   OUTSIDE_DEADLINE_MS,
@@ -319,7 +320,9 @@ describe("POST /done", () => {
       shadow: 1,
       reason: "plan:human-wait",
     });
-    expect(f.github.labelsOf(4102), "影なので GitHub には書かない").toEqual(GO.toSorted());
+    expect(f.github.labelsOf(4102), "影なので GitHub には書かない").toEqual(
+      GO.toSorted(byCodeUnit),
+    );
   });
 
   it("comment_id は、その回に番号だけを持つ。形が合わなければ捨てて /done は受ける", async () => {

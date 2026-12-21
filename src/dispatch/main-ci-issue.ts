@@ -2,7 +2,7 @@ import { isShadow } from "../director/contract.ts";
 import { MAIN_CI_LABEL, mainCiIssues, type MainCiRequest } from "../github/core/main-ci-request.ts";
 import { DEFAULT_RETRY_AFTER_SECONDS, type GithubVerdict, writeResult } from "./core/dispatch.ts";
 import type { Deps } from "./deps.ts";
-import { githubCall, githubHeaders } from "./github-call.ts";
+import { githubCall, writeClient } from "./github-call.ts";
 import { REPOSITORY } from "./write.ts";
 
 /**
@@ -58,38 +58,44 @@ async function write(
     console.error("GitHub の書き込みのトークンかリポジトリの名前が置かれていません");
     return { verdict: { kind: "fatal" }, detail: "written" };
   }
-  const issues = `${env.GITHUB_API_URL || "https://api.github.com"}/repos/${env.GITHUB_REPOSITORY}/issues`;
-  const headers = githubHeaders(token);
-  const json = { ...headers, "content-type": "application/json" };
+  const { client, repo } = writeClient(env, token, d);
   if (request.action === "close") {
+    const close = request.issue;
     const call = await githubCall(
       d,
-      `${issues}/${request.issue}`,
-      {
-        method: "PATCH",
-        headers: json,
-        body: JSON.stringify({ state: "closed", state_reason: "completed" }),
-      },
+      () =>
+        client.request("PATCH /repos/{owner}/{repo}/issues/{issue_number}", {
+          ...repo,
+          issue_number: close,
+          state: "closed",
+          state_reason: "completed",
+        }),
       attempts,
     );
     return { verdict: call.verdict, detail: "written" };
   }
   const open = await githubCall(
     d,
-    `${issues}?state=open&labels=${encodeURIComponent(MAIN_CI_LABEL)}&per_page=100`,
-    { method: "GET", headers },
+    () =>
+      client.request("GET /repos/{owner}/{repo}/issues", {
+        ...repo,
+        state: "open",
+        labels: MAIN_CI_LABEL,
+        per_page: 100,
+      }),
     attempts,
   );
   if (open.verdict.kind !== "ok") return { verdict: open.verdict, detail: "written" };
   if (mainCiIssues(open.body).length > 0) return { verdict: { kind: "ok" }, detail: "unchanged" };
   const call = await githubCall(
     d,
-    issues,
-    {
-      method: "POST",
-      headers: json,
-      body: JSON.stringify({ title: request.title, body: request.body, labels: [MAIN_CI_LABEL] }),
-    },
+    () =>
+      client.request("POST /repos/{owner}/{repo}/issues", {
+        ...repo,
+        title: request.title,
+        body: request.body,
+        labels: [MAIN_CI_LABEL],
+      }),
     attempts,
   );
   return { verdict: call.verdict, detail: "written" };

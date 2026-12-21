@@ -2,6 +2,7 @@
  * 監視のダッシュボードに載せる JSON を、D1 の行から作る純な関数。D1 を読み、ファイルに書くのは scripts/collect-dashboard.ts。
  * JSON の形は docs/runbooks/dashboard.md。
  */
+import { readArgs } from "./args.ts";
 
 /** 見直しの行（queries/dashboard-reviews.sql） */
 export type ReviewRow = {
@@ -340,64 +341,48 @@ export const parseSince = (value: string): number => {
   return ms;
 };
 
+const USAGE =
+  "--repository <owner/name> --out <出力先> [--since <時刻>] [--remote|--local] [--database <名前>] [--deny-logins <a,b>]";
+
 export const parseArgs = (argv: readonly string[], now: number): Options => {
-  const opts: Partial<Options> & { denyLogins: string[] } = {
-    since: now - DAY_MS,
-    mode: "remote",
-    database: "routines-metrics",
-    denyLogins: [],
+  const { values, tokens: order } = readArgs(
+    {
+      args: [...argv],
+      tokens: true,
+      options: {
+        repository: { type: "string" },
+        out: { type: "string" },
+        since: { type: "string" },
+        remote: { type: "boolean" },
+        local: { type: "boolean" },
+        database: { type: "string", default: "routines-metrics" },
+        "deny-logins": { type: "string", default: "" },
+      },
+    },
+    USAGE,
+  );
+  const { repository, out, database } = values;
+  if (repository === undefined) throw new Error("--repository が要る");
+  if (!REPOSITORY_PATTERN.test(repository))
+    throw new Error(`--repository の形が合わない: ${repository}`);
+  if (out === undefined) throw new Error("--out が要る");
+  if (!/^[A-Za-z0-9_-]+$/u.test(database))
+    throw new Error(`--database の形が合わない: ${database}`);
+  // --remote と --local は、後に書いたほうを使う
+  const last = order.findLast(
+    (t) => t.kind === "option" && (t.name === "remote" || t.name === "local"),
+  );
+  return {
+    repository,
+    out,
+    since: values.since === undefined ? now - DAY_MS : parseSince(values.since),
+    mode: last?.kind === "option" && last.name === "local" ? "local" : "remote",
+    database,
+    denyLogins: values["deny-logins"]
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
   };
-  const value = (i: number, name: string): string => {
-    const v = argv[i + 1];
-    if (v === undefined || v.startsWith("--")) throw new Error(`${name} に値が無い`);
-    return v;
-  };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i]!;
-    switch (arg) {
-      case "--repository": {
-        opts.repository = value(i++, arg);
-        break;
-      }
-      case "--out": {
-        opts.out = value(i++, arg);
-        break;
-      }
-      case "--since": {
-        opts.since = parseSince(value(i++, arg));
-        break;
-      }
-      case "--remote": {
-        opts.mode = "remote";
-        break;
-      }
-      case "--local": {
-        opts.mode = "local";
-        break;
-      }
-      case "--database": {
-        opts.database = value(i++, arg);
-        break;
-      }
-      case "--deny-logins": {
-        opts.denyLogins = value(i++, arg)
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean);
-        break;
-      }
-      default: {
-        throw new Error(`知らない引数: ${arg}`);
-      }
-    }
-  }
-  if (opts.repository === undefined) throw new Error("--repository が要る");
-  if (!REPOSITORY_PATTERN.test(opts.repository))
-    throw new Error(`--repository の形が合わない: ${opts.repository}`);
-  if (opts.out === undefined) throw new Error("--out が要る");
-  if (!/^[A-Za-z0-9_-]+$/u.test(opts.database!))
-    throw new Error(`--database の形が合わない: ${opts.database}`);
-  return opts as Options;
 };
 
 export const renderQuery = (sql: string, repository: string, since: number): string => {

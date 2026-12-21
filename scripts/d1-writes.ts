@@ -15,6 +15,7 @@
  *   - ほかの文: 数えられない文として出す（合計に入れない）。
  */
 import { byCodeUnit } from "../src/flow/core/order.ts";
+import { readArgs } from "./args.ts";
 import { rowsOfWranglerJson } from "./dashboard.ts";
 
 /** D1 の無料枠の 1 日の書き込みの上限（行） */
@@ -111,6 +112,13 @@ const unquote = (raw: string): string => {
   return raw.toLowerCase();
 };
 
+/** 列の定義の頭の名前と、その後ろ（頭の空白を除く） */
+const COLUMN_NAME = new RegExp(`^${NAME}`, "iu");
+const columnOf = (part: string): { name: string; rest: string } | null => {
+  const m = COLUMN_NAME.exec(part);
+  return m ? { name: unquote(m[1]!), rest: part.slice(m[0].length).trimStart() } : null;
+};
+
 const IF_EXISTS = String.raw`(?:IF\s+EXISTS\s+)?`;
 
 // ---- 表と索引の覚え ----
@@ -177,10 +185,10 @@ export const autoIndexCount = (body: string): number => {
   const constraintRe = /^(?:CONSTRAINT\s+\S+\s+)?(PRIMARY\s+KEY|UNIQUE|CHECK|FOREIGN\s+KEY)\b/iu;
   for (const part of parts) {
     if (constraintRe.test(part)) continue;
-    const m = new RegExp(`^${NAME}\\s*(.*)$`, "isu").exec(part);
-    if (!m) continue;
-    const type = /^([A-Za-z]+)/u.exec(m[2]!.trim())?.[1] ?? "";
-    types.set(unquote(m[1]!), type.toUpperCase());
+    const column = columnOf(part);
+    if (!column) continue;
+    const type = /^([A-Za-z]+)/u.exec(column.rest.trim())?.[1] ?? "";
+    types.set(column.name, type.toUpperCase());
   }
   let n = 0;
   for (const part of parts) {
@@ -197,11 +205,10 @@ export const autoIndexCount = (body: string): number => {
       }
       continue;
     }
-    const m = new RegExp(`^${NAME}\\s*(.*)$`, "isu").exec(part);
-    if (!m) continue;
-    const rest = m[2]!;
-    if (/\bPRIMARY\s+KEY\b/iu.test(rest) && types.get(unquote(m[1]!)) !== "INTEGER") n++;
-    n += (rest.match(/\bUNIQUE\b/giu) ?? []).length;
+    const column = columnOf(part);
+    if (!column) continue;
+    if (/\bPRIMARY\s+KEY\b/iu.test(column.rest) && types.get(column.name) !== "INTEGER") n++;
+    n += (column.rest.match(/\bUNIQUE\b/giu) ?? []).length;
   }
   return n;
 };
@@ -294,8 +301,9 @@ const addIndex = (ctx: Ctx, table: string, index: string): void => {
 const cteNames = (masked: string): Set<string> => {
   const names = new Set<string>();
   if (!/\bWITH\b/iu.test(masked)) return names;
+  // 名前の途中（名前に使う字・引用の記号の直後）からは読み始めない。続く字の数だけ試し直して遅くなるため
   const re = new RegExp(
-    `${NAME}\\s*(?:\\([^()]*\\)\\s*)?AS\\s*(?:(?:NOT\\s+)?MATERIALIZED\\s*)?\\(`,
+    `(?<![\\w$"\\x60[])${NAME}\\s*(?:\\([^()]*\\)\\s*)?AS\\s*(?:(?:NOT\\s+)?MATERIALIZED\\s*)?\\(`,
     "giu",
   );
   for (const m of masked.matchAll(re)) names.add(unquote(m[1]!));
@@ -591,53 +599,34 @@ export const USAGE =
   "[--rows 表=行数]... [--rows-file 行数.json] [--remaining 1 日の残り] [--schema-dir 前のマイグレーションの置き場] [--empty]";
 
 export const parseArgs = (argv: readonly string[]): Options => {
-  const opts: Options = {
-    file: "",
-    schemaDir: undefined,
-    rows: [],
-    rowsFiles: [],
-    remaining: undefined,
-    empty: false,
+  const { values, positionals } = readArgs(
+    {
+      args: [...argv],
+      allowPositionals: true,
+      options: {
+        rows: { type: "string", multiple: true, default: [] },
+        "rows-file": { type: "string", multiple: true, default: [] },
+        remaining: { type: "string" },
+        "schema-dir": { type: "string" },
+        empty: { type: "boolean", default: false },
+      },
+    },
+    USAGE,
+  );
+  if (positionals.length > 1) throw new Error(`マイグレーションは 1 つだけ: ${positionals[1]}`);
+  const [file] = positionals;
+  if (file === undefined) throw new Error(USAGE);
+  const { remaining } = values;
+  if (remaining !== undefined && !/^\d+$/u.test(remaining))
+    throw new Error(`--remaining は 0 以上の整数: ${remaining}`);
+  return {
+    file,
+    schemaDir: values["schema-dir"],
+    rows: values.rows.map(parseRowsArg),
+    rowsFiles: values["rows-file"],
+    remaining: remaining === undefined ? undefined : Number(remaining),
+    empty: values.empty,
   };
-  const value = (i: number, name: string): string => {
-    const v = argv[i + 1];
-    if (v === undefined || v.startsWith("--")) throw new Error(`${name} に値が無い`);
-    return v;
-  };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i]!;
-    switch (arg) {
-      case "--rows": {
-        opts.rows.push(parseRowsArg(value(i++, arg)));
-        break;
-      }
-      case "--rows-file": {
-        opts.rowsFiles.push(value(i++, arg));
-        break;
-      }
-      case "--remaining": {
-        const v = value(i++, arg);
-        if (!/^\d+$/u.test(v)) throw new Error(`--remaining は 0 以上の整数: ${v}`);
-        opts.remaining = Number(v);
-        break;
-      }
-      case "--schema-dir": {
-        opts.schemaDir = value(i++, arg);
-        break;
-      }
-      case "--empty": {
-        opts.empty = true;
-        break;
-      }
-      default: {
-        if (arg.startsWith("--")) throw new Error(`知らない引数: ${arg}`);
-        if (opts.file !== "") throw new Error(`マイグレーションは 1 つだけ: ${arg}`);
-        opts.file = arg;
-      }
-    }
-  }
-  if (opts.file === "") throw new Error(USAGE);
-  return opts;
 };
 
 // ---- 出力 ----

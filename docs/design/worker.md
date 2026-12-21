@@ -168,7 +168,7 @@ Worker が外に見せる口（道）と、指揮から外へ出る仕事（起�
 
 ## `GET /health`
 
-`GET /health`（鍵なし）は、`{ "status": "ok", "version": "<短い SHA>", "mode": "live" | "shadow", "engine": "plan" }` を返します（Issue #189）。
+`GET /health`（鍵なし）は、`{ "status": "ok", "version": "<配った commit の SHA>", "mode": "live" | "shadow", "engine": "plan" }` を返します（Issue #189）。
 
 - `version`: `GIT_SHA` の値。小文字の 16 進で 4〜40 文字のときだけ返し、無い・空・形に合わないときは `"unknown"` です。
 - `mode`: `DIRECTOR_MODE` が `live` のときだけ `"live"`、ほかは `"shadow"` です。

@@ -12,6 +12,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Director } from "../../src/director/director.ts";
+import { byCodeUnit } from "../../src/flow/core/order.ts";
 import { promiseOf } from "../../src/flow/core/promise.ts";
 import {
   digestId,
@@ -117,6 +118,8 @@ class FakeSlack {
   /** 次の Slack の答え（空になったら ok: true） */
   answers: (() => Response)[] = [];
   issues = new Map<number, unknown>();
+  /** あれば、Issue の読みにこの答えを返す（投げれば届かない） */
+  issueAnswer: (() => Response) | null = null;
   /** 問いのコメントを読む口（`issueComments`・`failNext`） */
   github = new FakeGithub();
 
@@ -144,6 +147,7 @@ class FakeSlack {
       const m = /\/repos\/test-owner\/test-repo\/issues\/(\d+)$/u.exec(url);
       if (m) {
         this.githubReads++;
+        if (this.issueAnswer) return this.issueAnswer();
         const issue = this.issues.get(Number(m[1]));
         return issue ? Response.json(issue) : new Response("{}", { status: 404 });
       }
@@ -401,7 +405,7 @@ describe("人の番に入ったときの DM", () => {
     fake.issue(106, { assignees: ["alice", "bob", "stranger"] });
     const notice: DmNotice = { kind: "dm", id: "n-106", issue: 106, reason: "approve", pr: 12 };
     await deliver(fake, [notice], slackEnv());
-    expect(fake.posts.map((p) => p.channel).sort()).toEqual(["U0AAAAAAA", "U0BBBBBBB"]);
+    expect(fake.posts.map((p) => p.channel).sort(byCodeUnit)).toEqual(["U0AAAAAAA", "U0BBBBBBB"]);
     expect(JSON.stringify(fake.posts[0].blocks)).toContain(
       "https://github.com/test-owner/test-repo/pull/12",
     );
@@ -500,6 +504,77 @@ describe("人の番に入ったときの DM", () => {
     expect(result.retryMessages).toHaveLength(1);
     expect(await rows("id = ?", "n-113:U0AAAAAAA")).toEqual([
       expect.objectContaining({ result: "retry", http_status: 503 }),
+    ]);
+  });
+});
+
+describe("DM の宛先を読む GitHub の Issue", () => {
+  it("Issue を読めないとき、上限・5xx・届かないは受け直し（受け直しの上限まで）、ほか（404 など）は github・閉じていれば closed で残す", async () => {
+    const cases: [string, () => Response, "retry" | "github" | "closed"][] = [
+      [
+        "上限",
+        () => new Response("", { status: 403, headers: { "x-ratelimit-remaining": "0" } }),
+        "retry",
+      ],
+      ["5xx", () => new Response("", { status: 502 }), "retry"],
+      [
+        "届かない",
+        () => {
+          throw new TypeError("fetch failed");
+        },
+        "retry",
+      ],
+      [
+        "時間切れ",
+        () => {
+          throw new DOMException("timed out", "AbortError");
+        },
+        "retry",
+      ],
+      ["無い", () => new Response("{}", { status: 404 }), "github"],
+      ["権限が無い", () => new Response("{}", { status: 403 }), "github"],
+      ["PR の番号", () => Response.json({ number: 1, pull_request: {} }), "github"],
+      ["閉じている", () => Response.json({ number: 1, state: "closed" }), "closed"],
+    ];
+    for (const [i, [name, answer, outcome]] of cases.entries()) {
+      const retry = outcome === "retry";
+      const fake = new FakeSlack();
+      fake.issueAnswer = answer;
+      const id = `n-14${i}`;
+      const notice: DmNotice = { kind: "dm", id, issue: 140 + i, reason: "help", pr: 9 };
+      const result = await deliver(fake, [notice], slackEnv());
+      expect(fake.posts, name).toEqual([]);
+      if (retry) {
+        expect(result.retryMessages, name).toEqual([
+          expect.objectContaining({ delaySeconds: expect.any(Number) }),
+        ]);
+        expect(await rows("id = ?", id), name).toEqual([]);
+      }
+      // 受け直す誤りも、受け直しの上限では受け直さずに github で残す
+      const last = retry ? await deliver(fake, [notice], slackEnv(), SLACK_MAX_ATTEMPTS) : result;
+      expect(last.retryMessages, name).toEqual([]);
+      expect(last.explicitAcks, name).toHaveLength(1);
+      expect(await rows("id = ?", id), name).toEqual([
+        expect.objectContaining({ result: "skipped", detail: retry ? "github" : outcome }),
+      ]);
+    }
+  });
+
+  it("GitHub のトークンが無ければ、GitHub を読まずに github で残す", async () => {
+    const fake = new FakeSlack();
+    fake.issue(150, { assignees: ["alice"] });
+    const notice: DmNotice = { kind: "dm", id: "n-150", issue: 150, reason: "help", pr: null };
+    const noGithub = slackEnv({
+      GITHUB_READ_TOKEN: undefined,
+      GITHUB_WRITE_TOKEN: undefined,
+      GITHUB_APP_ID: undefined,
+    });
+    const result = await deliver(fake, [notice], noGithub);
+    expect(result.explicitAcks).toHaveLength(1);
+    expect(fake.githubReads).toBe(0);
+    expect(fake.posts).toEqual([]);
+    expect(await rows("id = ?", "n-150")).toEqual([
+      expect.objectContaining({ result: "skipped", detail: "github" }),
     ]);
   });
 });

@@ -181,10 +181,15 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+packageExtensionsChecksum: sha256-PFA+nvusnm0yHYJ6ZHJEymLgrvD/R3a3lKKhqcog5BA=
+
 importers:
 
   .:
     dependencies:
+      '@fallow-cli/beacon':
+        specifier: 0.15.0
+        version: 0.15.0(oxc-coverage-instrument@0.22.0)
       '@octokit/core':
         specifier: 7.0.8
         version: 7.0.8
@@ -216,6 +221,9 @@ importers:
       dependency-cruiser:
         specifier: 18.9.1
         version: 18.9.1
+      eslint-plugin-regexp:
+        specifier: 3.3.3
+        version: 3.3.3
       fallow:
         specifier: 3.59.1
         version: 3.59.1
@@ -225,6 +233,9 @@ importers:
       knip:
         specifier: 6.55.0
         version: 6.55.0
+      oxc-coverage-instrument:
+        specifier: 0.22.0
+        version: 0.22.0
       oxfmt:
         specifier: 0.83.0
         version: 0.83.0
@@ -558,6 +569,31 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@eslint-community/eslint-utils@4.10.1':
+    resolution: {integrity: sha512-cuadcxVFE8sDK6iWJbs8Sn0av2Nrh2QSGQhVlBW9AaAHqHwjWsZHT8LJ4hFGPh7ASBV2deFdM7H/DPjulmh8rg==}
+    engines: {node: ^12.22.0 || ^14.17.0 || >=16.0.0}
+    peerDependencies:
+      eslint: ^6.0.0 || ^7.0.0 || >=8.0.0
+    peerDependenciesMeta:
+      eslint:
+        optional: true
+
+  '@eslint-community/regexpp@4.12.4':
+    resolution: {integrity: sha512-1qH3WeISXHFS8P3QI0lntHlMrlfTh1OarxlRbPNDEkSCqoyXC3apBE7MDyRKOL8HpuW48aQtff30wvEFww/4ww==}
+    engines: {node: ^12.0.0 || ^14.0.0 || >=16.0.0}
+
+  '@fallow-cli/beacon@0.15.0':
+    resolution: {integrity: sha512-7McFo43/As86QFpcUWC8P4ajAj3+ajybnNQh52gnhnvEHFhsKreqTjhIcvFEPzGS3Zp4OXPEckJjdwxxE/ng7A==}
+    hasBin: true
+    peerDependencies:
+      '@vercel/functions': ^3.10.4
+      oxc-coverage-instrument: 0.22.0
+    peerDependenciesMeta:
+      '@vercel/functions':
+        optional: true
+      oxc-coverage-instrument:
+        optional: true
+
   '@fallow-cli/darwin-arm64@3.59.1':
     resolution: {integrity: sha512-LZQbKcyifqFCsJQztkI4YVZ5ULl7d/UcuEpBIZTWMbrhimHiN0H0yrX+sKN6gdeD7yN6v+ZC/GKb4UjjiIV/PA==}
     cpu: [arm64]
@@ -829,6 +865,53 @@ packages:
 
   '@octokit/types@18.0.0':
     resolution: {integrity: sha512-l6bAF43PNxkJp6g+W4PjoUSSkxHomXw2nOum5CTftJz1NlV3vu93NImgOYtLf6CbBUb5j+fiuzW0PPQ5JTSvZA==}
+
+  '@oxc-coverage-instrument/binding-darwin-arm64@0.22.0':
+    resolution: {integrity: sha512-Ytc7jga3zBZBr6dJtOHCaYuQV9SBxQoAeJ+zVlqPNcFEIYpx5iESNm99u+qmc6c5j3fTNwz++IiY7rFwD+ci/w==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@oxc-coverage-instrument/binding-darwin-x64@0.22.0':
+    resolution: {integrity: sha512-NbkruXi2K133BXZVUDCsuxQEfiRqc6J30tsJZK6UWKFAJy0C+6flMdtAS/r9p/PC7GcHLb+qy422NJ3EHcV/FQ==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@oxc-coverage-instrument/binding-linux-arm64-gnu@0.22.0':
+    resolution: {integrity: sha512-+6Y3PL7/4KfZ3fXS49dJ7LT+Zn/CWdLsV8YqBBFNhLkP3gJER1xUFxKFKKWnCMnEDh449LImq1HGAbQK8vqXHw==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@oxc-coverage-instrument/binding-linux-x64-gnu@0.22.0':
+    resolution: {integrity: sha512-YtwbKSOVFK+Y+k6wCQAC5HUMZ05EDtNSWf7XSK7tuztbxefVKRZzzCtD25C8DHkHvzO0FoIjrCybt1m7j3tB6w==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@oxc-coverage-instrument/binding-linux-x64-musl@0.22.0':
+    resolution: {integrity: sha512-mAoHG4u6Zb3r759D/vglIR2Tv7DJ7mZzZbZ5BlZcl1X/2mFNnuUOM6R4I8TwxDz+O0cjIwGJSpmwUX7lQhoFUg==}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  '@oxc-coverage-instrument/binding-wasm32-wasi-singlethreaded@0.22.0':
+    resolution: {integrity: sha512-QyjPKV0Ai/wgL2LENPf7f//9hFGLxVXELNHWDpVoROe1XrEoma1CEQLcd0YxeagJOOdKdmLK7N66g96o5FkRZg==}
+    engines: {node: ^20.19.0 || ^22.13.0 || >=23.5.0}
+
+  '@oxc-coverage-instrument/binding-wasm32-wasi@0.22.0':
+    resolution: {integrity: sha512-qric58s/7vCJsZUZJaI5pi5TuGy3xDOrzDWuvqsG7qwYQsozcpTgvJJK9oszLmVLinP89RE54f6ijbrx6OQT9Q==}
+    engines: {node: ^20.19.0 || ^22.13.0 || >=23.5.0}
+    cpu: [wasm32]
+
+  '@oxc-coverage-instrument/binding-win32-arm64-msvc@0.22.0':
+    resolution: {integrity: sha512-DjJY8cI+SQ83WupdGpzR1oKzXMuRHwVNwL/jAJtNKszwI6R3fgLrAALDKgFasYyZqKR59AHLK1l/cXtmI1ppJQ==}
+    cpu: [arm64]
+    os: [win32]
+
+  '@oxc-coverage-instrument/binding-win32-x64-msvc@0.22.0':
+    resolution: {integrity: sha512-Bh77reeC0u9JErK5SCclBZMwhq7G8da6XGognMCQy6yNRvdEnc85haBwUkI3LjZ33JvuhHrC1Q0oPwuzUCDASA==}
+    cpu: [x64]
+    os: [win32]
 
   '@oxc-parser/binding-android-arm-eabi@0.161.0':
     resolution: {integrity: sha512-7rZxHs0ZndC5wp8OAooueAJp+qMjycAvhGerKMg8Kc3y2x7pdvqJ6m9YxIwZ/cao0/w9R5/HL63zRMWrL7+PYQ==}
@@ -1813,6 +1896,10 @@ packages:
     resolution: {integrity: sha512-cgnQ88TRrWcC7pVq46RzJVRMktu3W2RcbnoidnfBsl1bmDCBwJS/udcIZpKoCrbAYYaCqsz1yZCVIgbIaU3ddQ==}
     engines: {node: '>=22.12.0'}
 
+  comment-parser@1.4.11:
+    resolution: {integrity: sha512-bZMt5Mw4GgsMmnOZ5mHsHzyexC5JgzDbyMk5P0/RMqVPbK9sL+qOQyTGO95xCWQ8VhUzCbTdKkgcgGuofaVjuw==}
+    engines: {node: '>= 12.0.0'}
+
   content-type@3.1.1:
     resolution: {integrity: sha512-GW4qUsfFo59d0HbUibDlWv5wPz+vAAcaTWbKIuKCf0JkC7wWkSyf8f13IpXn5JkeMlB2P8iTSSIjwXljorg2vA==}
     engines: {node: '>=22'}
@@ -1875,6 +1962,19 @@ packages:
     resolution: {integrity: sha512-HKVLS8dvII+xoKW9kmqxbRKrnWEXfJJr/FZhhJmiqIB0e053QNYFqOBouTMO/k5sID4MvCiUCvv8b9M4h32wIA==}
     engines: {node: '>=18'}
     hasBin: true
+
+  eslint-plugin-regexp@3.3.3:
+    resolution: {integrity: sha512-bIpFf1uL9AB6MY5cDUXL2lrfuBA+/WLc1AwC+56OsHWo93zoKQ4EcAQ+wsOxq5ozLC9xfTYAb4Si+0w0Ll1hYA==}
+    engines: {node: ^20.19.0 || ^22.13.0 || >=24}
+    peerDependencies:
+      eslint: '>=9.38.0'
+    peerDependenciesMeta:
+      eslint:
+        optional: true
+
+  eslint-visitor-keys@3.4.3:
+    resolution: {integrity: sha512-wpc+LXeiyiisxPlEkUzU6svyS1frIO3Mgxj1fdy7Pm8Ygzguax2N3Fa/D/ag1WqbOprdI+uY6wMUl8/a2G+iag==}
+    engines: {node: ^12.22.0 || ^14.17.0 || >=16.0.0}
 
   estree-walker@3.0.3:
     resolution: {integrity: sha512-7RUKfXgSMMkzt6ZuXmqapOurLGPPfgj6l9uRZ7lRGolvk0y2yocc35LdcxKC5PQZdn2DMqioAQ2NoWcrTKmm6g==}
@@ -2000,6 +2100,10 @@ packages:
   jiti@2.7.0:
     resolution: {integrity: sha512-AC/7JofJvZGrrneWNaEnJeOLUx+JlGt7tNa0wZiRPT4MY1wmfKjt2+6O2p2uz2+skll8OZZmJMNqeke7kKbNgQ==}
     hasBin: true
+
+  jsdoc-type-pratt-parser@9.5.1:
+    resolution: {integrity: sha512-kdYJpnvQhLMYvnVVvRjn8SC/o/7bBF3sh6L+ByjLcmc+14XTAZSjJYrIUP8QFcbbhQmwPWzIWTOEHcUoXaiO3A==}
+    engines: {node: ^22.22.2 || >=24.15.0}
 
   json-with-bigint@3.5.14:
     resolution: {integrity: sha512-YHTBLquz1HDrXAtwArbu3f7WYHrjFfvOzGUppIyOEBIK1hwku+GrCIqHMY42KYZhaJefCPvmSSRLG13/544V/w==}
@@ -2161,6 +2265,17 @@ packages:
     resolution: {integrity: sha512-5vvB5+W7ePv+p3uqxi+RcW1XAzLW0/hxt3/4X4Lc4qHudzOhmBiBwOY6DRob4WnanAEGvNcLjF+KNOufrUoEQw==}
     engines: {node: '>=12.20.0'}
 
+  oxc-coverage-instrument@0.22.0:
+    resolution: {integrity: sha512-1vpLSIvbNVNdq8l/699Bj40B3OflGg3AsZvuIx8UkQcnlfcnGA8xcfcMrNX3CJtWxaAZvPr1wDDbZ+Hwl9uDGw==}
+    peerDependencies:
+      '@babel/core': ^7.0.0 || ^8.0.0
+      test-exclude: ^6.0.0 || ^7.0.0 || ^8.0.0
+    peerDependenciesMeta:
+      '@babel/core':
+        optional: true
+      test-exclude:
+        optional: true
+
   oxc-parser@0.161.0:
     resolution: {integrity: sha512-l1gf4O5aRXIAcrxqknUJMWH+qVTG9v2AeBNrHz7EDxn8ncoZa/1qy/6Wy8M8EGngcZrxK4Jt00kIH3yebLWiGA==}
     engines: {node: ^20.19.0 || >=22.12.0}
@@ -2241,6 +2356,14 @@ packages:
     resolution: {integrity: sha512-/vxpCXddiX8NGfGO/mTafwjq4aFa/71pvamip0++IQk3zG8cbCj0fifNPrjjF1XMXUne91jL9OoxmdykoEtifQ==}
     engines: {node: '>= 10.13.0'}
 
+  refa@0.12.1:
+    resolution: {integrity: sha512-J8rn6v4DBb2nnFqkqwy6/NnTYMcgLA+sLr0iIO41qpv0n+ngb7ksag2tMRl0inb1bbO/esUwzW1vbJi7K0sI0g==}
+    engines: {node: ^12.0.0 || ^14.0.0 || >=16.0.0}
+
+  regexp-ast-analysis@0.7.1:
+    resolution: {integrity: sha512-sZuz1dYW/ZsfG17WSAG7eS85r5a0dDsvg+7BiiYR5o6lKCAtUrEwdmRmaGF6rwVj3LcmAeYkOWKEPlbPzN3Y3A==}
+    engines: {node: ^12.0.0 || ^14.0.0 || >=16.0.0}
+
   regexp-tree@0.1.27:
     resolution: {integrity: sha512-iETxpjK6YoRWJG5o6hXLwvjYAoW+FEZn9os0PD/b6AP6xQwsa/Y7lCVgIixBbUPMfhu+i2LtdeAqVTgGlQarfA==}
     hasBin: true
@@ -2260,6 +2383,10 @@ packages:
 
   safe-regex@2.1.1:
     resolution: {integrity: sha512-rx+x8AMzKb5Q5lQ95Zoi6ZbJqwCLkqi3XuJXp5P3rT8OEc6sZCJG5AE5dU3lsgRr/F4Bs31jSlVN+j5KrsGu9A==}
+
+  scslre@0.3.0:
+    resolution: {integrity: sha512-3A6sD0WYP7+QrjbfNA2FN3FsOaGGFoekCVgTyypy53gPxhbkCIjtO6YWgdrfM+n/8sI8JeXZOIxsHjMTNxQ4nQ==}
+    engines: {node: ^14.0.0 || >=16.0.0}
 
   semver@7.8.6:
     resolution: {integrity: sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==}
@@ -2635,7 +2762,6 @@ snapshots:
     dependencies:
       '@emnapi/wasi-threads': 2.2.0
       tslib: 2.9.1
-    optional: true
 
   '@emnapi/runtime@1.11.3':
     dependencies:
@@ -2645,12 +2771,10 @@ snapshots:
   '@emnapi/runtime@2.0.0-beta.3':
     dependencies:
       tslib: 2.9.1
-    optional: true
 
   '@emnapi/wasi-threads@2.2.0':
     dependencies:
       tslib: 2.9.1
-    optional: true
 
   '@esbuild/aix-ppc64@0.28.2':
     optional: true
@@ -2729,6 +2853,16 @@ snapshots:
 
   '@esbuild/win32-x64@0.28.2':
     optional: true
+
+  '@eslint-community/eslint-utils@4.10.1':
+    dependencies:
+      eslint-visitor-keys: 3.4.3
+
+  '@eslint-community/regexpp@4.12.4': {}
+
+  '@fallow-cli/beacon@0.15.0(oxc-coverage-instrument@0.22.0)':
+    optionalDependencies:
+      oxc-coverage-instrument: 0.22.0
 
   '@fallow-cli/darwin-arm64@3.59.1':
     optional: true
@@ -2891,7 +3025,6 @@ snapshots:
       '@emnapi/core': 2.0.0-beta.3
       '@emnapi/runtime': 2.0.0-beta.3
       '@tybys/wasm-util': 0.10.5
-    optional: true
 
   '@octokit/auth-token@6.0.0': {}
 
@@ -2939,6 +3072,41 @@ snapshots:
   '@octokit/types@18.0.0':
     dependencies:
       '@octokit/openapi-types': 29.0.1
+
+  '@oxc-coverage-instrument/binding-darwin-arm64@0.22.0':
+    optional: true
+
+  '@oxc-coverage-instrument/binding-darwin-x64@0.22.0':
+    optional: true
+
+  '@oxc-coverage-instrument/binding-linux-arm64-gnu@0.22.0':
+    optional: true
+
+  '@oxc-coverage-instrument/binding-linux-x64-gnu@0.22.0':
+    optional: true
+
+  '@oxc-coverage-instrument/binding-linux-x64-musl@0.22.0':
+    optional: true
+
+  '@oxc-coverage-instrument/binding-wasm32-wasi-singlethreaded@0.22.0':
+    dependencies:
+      '@emnapi/core': 2.0.0-beta.3
+      '@emnapi/runtime': 2.0.0-beta.3
+      '@napi-rs/wasm-runtime': 1.2.7(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
+    optional: true
+
+  '@oxc-coverage-instrument/binding-wasm32-wasi@0.22.0':
+    dependencies:
+      '@emnapi/core': 2.0.0-beta.3
+      '@emnapi/runtime': 2.0.0-beta.3
+      '@napi-rs/wasm-runtime': 1.2.7(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
+    optional: true
+
+  '@oxc-coverage-instrument/binding-win32-arm64-msvc@0.22.0':
+    optional: true
+
+  '@oxc-coverage-instrument/binding-win32-x64-msvc@0.22.0':
+    optional: true
 
   '@oxc-parser/binding-android-arm-eabi@0.161.0':
     optional: true
@@ -3325,7 +3493,6 @@ snapshots:
   '@tybys/wasm-util@0.10.5':
     dependencies:
       tslib: 2.9.1
-    optional: true
 
   '@types/chai@5.2.3':
     dependencies:
@@ -3536,6 +3703,8 @@ snapshots:
 
   commander@15.1.0: {}
 
+  comment-parser@1.4.11: {}
+
   content-type@3.1.1: {}
 
   cookie@1.1.1: {}
@@ -3627,6 +3796,18 @@ snapshots:
       '@esbuild/win32-arm64': 0.28.2
       '@esbuild/win32-ia32': 0.28.2
       '@esbuild/win32-x64': 0.28.2
+
+  eslint-plugin-regexp@3.3.3:
+    dependencies:
+      '@eslint-community/eslint-utils': 4.10.1
+      '@eslint-community/regexpp': 4.12.4
+      comment-parser: 1.4.11
+      jsdoc-type-pratt-parser: 9.5.1
+      refa: 0.12.1
+      regexp-ast-analysis: 0.7.1
+      scslre: 0.3.0
+
+  eslint-visitor-keys@3.4.3: {}
 
   estree-walker@3.0.3:
     dependencies:
@@ -3756,6 +3937,10 @@ snapshots:
 
   jiti@2.7.0: {}
 
+  jsdoc-type-pratt-parser@9.5.1:
+    dependencies:
+      '@types/estree': 1.0.11
+
   json-with-bigint@3.5.14: {}
 
   json5@2.2.3: {}
@@ -3881,6 +4066,22 @@ snapshots:
       whatwg-url: 5.0.0
 
   obug@3.0.0: {}
+
+  oxc-coverage-instrument@0.22.0:
+    dependencies:
+      '@emnapi/core': 2.0.0-beta.3
+      '@emnapi/runtime': 2.0.0-beta.3
+      '@napi-rs/wasm-runtime': 1.2.7(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
+    optionalDependencies:
+      '@oxc-coverage-instrument/binding-darwin-arm64': 0.22.0
+      '@oxc-coverage-instrument/binding-darwin-x64': 0.22.0
+      '@oxc-coverage-instrument/binding-linux-arm64-gnu': 0.22.0
+      '@oxc-coverage-instrument/binding-linux-x64-gnu': 0.22.0
+      '@oxc-coverage-instrument/binding-linux-x64-musl': 0.22.0
+      '@oxc-coverage-instrument/binding-wasm32-wasi': 0.22.0
+      '@oxc-coverage-instrument/binding-wasm32-wasi-singlethreaded': 0.22.0
+      '@oxc-coverage-instrument/binding-win32-arm64-msvc': 0.22.0
+      '@oxc-coverage-instrument/binding-win32-x64-msvc': 0.22.0
 
   oxc-parser@0.161.0:
     dependencies:
@@ -4015,6 +4216,15 @@ snapshots:
     dependencies:
       resolve: 1.22.14
 
+  refa@0.12.1:
+    dependencies:
+      '@eslint-community/regexpp': 4.12.4
+
+  regexp-ast-analysis@0.7.1:
+    dependencies:
+      '@eslint-community/regexpp': 4.12.4
+      refa: 0.12.1
+
   regexp-tree@0.1.27: {}
 
   resolve-pkg-maps@1.0.0: {}
@@ -4051,6 +4261,12 @@ snapshots:
   safe-regex@2.1.1:
     dependencies:
       regexp-tree: 0.1.27
+
+  scslre@0.3.0:
+    dependencies:
+      '@eslint-community/regexpp': 4.12.4
+      refa: 0.12.1
+      regexp-ast-analysis: 0.7.1
 
   semver@7.8.6: {}
 
@@ -4137,8 +4353,7 @@ snapshots:
       minimist: 1.2.8
       strip-bom: 3.0.0
 
-  tslib@2.9.1:
-    optional: true
+  tslib@2.9.1: {}
 
   typescript@7.0.2:
     optionalDependencies:

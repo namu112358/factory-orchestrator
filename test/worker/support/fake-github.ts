@@ -40,6 +40,8 @@
  * failNext に数を置くと、その回数だけ status を返して失敗する（読む口も書く口も）。
  * hangNext に数を置くと、その回数だけ答えを返さない（呼んだ側が signal で取り消すまで待つ）。
  */
+import { byCodeUnit } from "../../../src/flow/core/order.ts";
+
 export type FakePull = {
   number: number;
   /** `claude/issue-<番号>` なら、その Issue の PR になる */
@@ -137,7 +139,7 @@ export class FakeGithub {
   readonly issueComments = new Map<number, { issue: number; body: string; repository?: string }>();
 
   labelsOf(issue: number): string[] {
-    return [...(this.labels.get(issue) ?? [])].sort();
+    return [...(this.labels.get(issue) ?? [])].sort(byCodeUnit);
   }
 
   /** GET でないもの */

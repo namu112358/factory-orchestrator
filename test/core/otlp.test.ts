@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { byCodeUnit } from "../../src/flow/core/order.ts";
 import {
   fingerprint,
   HEARTBEAT_EVENTS,
@@ -425,7 +426,7 @@ describe("heartbeatsFrom（tool_result・api_request を生存に直す）", () 
   const parse = (records: unknown[], resource?: unknown[]) => eventsOf(logs(records, resource), 0);
 
   it("生存にする記録は、道具の結果と API の呼び出しの 2 つ（#48）", () => {
-    assert.deepEqual([...HEARTBEAT_EVENTS].sort(), [
+    assert.deepEqual([...HEARTBEAT_EVENTS].sort(byCodeUnit), [
       "claude_code.api_request",
       "claude_code.tool_result",
     ]);

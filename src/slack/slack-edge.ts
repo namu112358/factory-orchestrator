@@ -1,10 +1,9 @@
-import { GITHUB_API_VERSION } from "../github/api.ts";
-import { readToken } from "../github/read-token.ts";
+import { shownError } from "../github/client.ts";
 import { fetchWriter } from "../github/writer.ts";
 /** Slack のボタンの受け口（src/slack/slack-action.ts・src/slack/slack-consult.ts）が共に使うもの */
 import { ephemeral, isIssuePerson, loginOfSlackId, type Refusal } from "./core/slack-action.ts";
 import { issueMeta, parseSlackUsers } from "./core/slack.ts";
-import type { NoticeDirector, SlackEnv } from "./slack.ts";
+import { type NoticeDirector, type SlackEnv, slackGithub } from "./slack.ts";
 
 /** Slack の答えの 3 秒に収めるため、受け口から外へ呼ぶ 1 回の上限は短くする */
 export const EDGE_TIMEOUT_MS = 800;
@@ -23,15 +22,6 @@ export type SlackActionDeps = {
 export const defaultDeps = (): SlackActionDeps => ({
   fetch: (input, init) => fetch(input, init),
   now: Date.now,
-});
-
-const githubApi = (env: SlackActionEnv): string => env.GITHUB_API_URL || "https://api.github.com";
-
-const githubHeaders = (token: string) => ({
-  accept: "application/vnd.github+json",
-  authorization: `Bearer ${token}`,
-  "x-github-api-version": GITHUB_API_VERSION,
-  "user-agent": "routines-metrics-slack",
 });
 
 /** 押した人にだけ見える文を送る。届かなくても押しの扱いは変えない */
@@ -61,21 +51,19 @@ async function issuePeople(
   issue: number,
   d: SlackActionDeps,
 ): Promise<string[] | null> {
-  const token = (await readToken(env, d.fetch)) || env.GITHUB_WRITE_TOKEN;
-  const repository = env.GITHUB_REPOSITORY ?? "";
-  if (!token || !REPOSITORY.test(repository)) return null;
+  const github = await slackGithub(env, d.fetch, EDGE_TIMEOUT_MS);
+  if (github === null) return null;
   try {
-    const response = await d.fetch(`${githubApi(env)}/repos/${repository}/issues/${issue}`, {
-      headers: githubHeaders(token),
-      signal: AbortSignal.timeout(EDGE_TIMEOUT_MS),
-    });
-    if (!response.ok) {
-      await response.body?.cancel();
-      return null;
-    }
-    return issueMeta(await response.json().catch(() => null))?.people ?? null;
+    const { data } = await github.client.request(
+      "GET /repos/{owner}/{repo}/issues/{issue_number}",
+      {
+        ...github.repo,
+        issue_number: issue,
+      },
+    );
+    return issueMeta(data)?.people ?? null;
   } catch (error) {
-    console.warn("押しの Issue を読めませんでした", issue, error);
+    console.warn("押しの Issue を読めませんでした", issue, shownError(error));
     return null;
   }
 }

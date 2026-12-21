@@ -19,6 +19,8 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import { renderFile, type WranglerConfig } from "../../scripts/render-wrangler-config.ts";
+import { byCodeUnit } from "../../src/flow/core/order.ts";
+import { COVERAGE_PROJECT_ID } from "../../src/telemetry/core/coverage.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 const worker = read(".github/workflows/deploy-worker.yml");
@@ -345,6 +347,158 @@ describe("deploy-worker.yml（/health の version を確かめる段）", () => 
   });
 });
 
+describe("deploy-worker.yml（実行時カバレッジ）", () => {
+  const deploy = steps(jobs(worker).get("deploy") ?? "");
+  const names = deploy.map((s) => /- name: (.*)/u.exec(s)?.[1] ?? "");
+  const named = (name: string): string => deploy[names.indexOf(name)] ?? "";
+  const at = (name: string): number => {
+    const i = names.indexOf(name);
+    assert.ok(i !== -1, `${name} の段が無い`);
+    return i;
+  };
+  const INVENTORY = "関数の一覧を Fallow Cloud に送る";
+  const INSTRUMENT = "src に実行時カバレッジの計数を付ける";
+  const RESTORE = "src の計数を外す";
+  const SOURCE_MAPS = "source map を Fallow Cloud に送る";
+  const REGISTER = "配りを Fallow Cloud に知らせる";
+  const ACTIVATION = "実行時カバレッジが届いたかを確かめる";
+  const DECIDE = "実行時カバレッジを送るかを決める";
+
+  it("Fallow Cloud のプロジェクトは、beacon の projectId と同じ", () => {
+    assert.match(worker, new RegExp(`\\n {6}FALLOW_PROJECT_ID: ${COVERAGE_PROJECT_ID}\\n`, "u"));
+  });
+
+  it("Fallow Cloud の段は、2 つの鍵がそろったときだけ動く", () => {
+    for (const name of [INVENTORY, INSTRUMENT, RESTORE, SOURCE_MAPS, REGISTER, ACTIVATION])
+      assert.equal(ifOf(named(name)), "steps.coverage.outputs.on == 'true'", name);
+  });
+
+  it("/health の version・beacon の commit・Fallow Cloud に送るものは、同じ 40 桁の SHA を使う", () => {
+    assert.match(named("配る commit を決める"), /echo "sha=\$\(git rev-parse HEAD\)"/u);
+    for (const name of [
+      "配る",
+      "/health の version を確かめる",
+      INVENTORY,
+      SOURCE_MAPS,
+      REGISTER,
+      ACTIVATION,
+    ])
+      assert.match(named(name), /\n {10}SHA: \$\{\{ steps\.commit\.outputs\.sha \}\}\n/u, name);
+    assert.match(named("配る"), /--var "GIT_SHA:\$SHA"/u);
+    assert.ok(!worker.includes("--short"));
+  });
+
+  it("計数はマイグレーションと配りの前に付けて、配った後に外す。一覧（配りも登録される）・登録・確かめは /health の後", () => {
+    assert.ok(at(DECIDE) < at(INSTRUMENT));
+    assert.ok(at(INSTRUMENT) < at("マイグレーションを当てる（estimate で見積もったものだけ）"));
+    assert.ok(at("配る") < at(RESTORE));
+    assert.match(named(RESTORE), /run: git checkout -- src\n/u);
+    assert.ok(at(RESTORE) < at(SOURCE_MAPS));
+    assert.ok(at(SOURCE_MAPS) < at("/health の version を確かめる"));
+    assert.ok(at("/health の version を確かめる") < at(INVENTORY));
+    assert.ok(at(INVENTORY) < at(REGISTER));
+    assert.ok(at(REGISTER) < at(ACTIVATION));
+    assert.match(named("配る"), /--outdir dist/u);
+    assert.match(named(SOURCE_MAPS), /--dir dist/u);
+  });
+
+  it("一覧は計数を付けた src だけ（スクリプト・テストの関数を「呼ばれない」に並べない）", () => {
+    assert.match(named(INVENTORY), /--include-paths 'src\/\*\*'\n/u);
+  });
+
+  it("Fallow Cloud が落ちていても配りは止めない。計数を付けられないときだけ止める", () => {
+    for (const name of [INVENTORY, SOURCE_MAPS, REGISTER])
+      assert.match(named(name), /\n {8}continue-on-error: true\n/u, name);
+    assert.doesNotMatch(named(INSTRUMENT), /continue-on-error/u);
+  });
+
+  it("全部の鍵は、使う段の環境変数にだけ渡す（Worker に配る値には入れない）", () => {
+    const users = deploy.filter((s) => s.includes("secrets.FALLOW_API_KEY }}"));
+    assert.deepEqual(
+      users.map((s) => /- name: (.*)/u.exec(s)?.[1]),
+      [SOURCE_MAPS, INVENTORY, REGISTER, ACTIVATION],
+    );
+  });
+
+  describe("送るかを決める段", () => {
+    const decide = (beacon: string, fallow: string) =>
+      runBash(runOf(named(DECIDE)), { BEACON_KEY: beacon, FALLOW_KEY: fallow });
+
+    it("2 つの鍵がそろえば送る", () => {
+      const r = decide("true", "true");
+      assert.equal(r.code, 0);
+      assert.equal(r.output, "on=true\n");
+      assert.equal(r.summary, "");
+    });
+
+    it("片方だけなら、計数を付けずに配り、まとめに出す", () => {
+      for (const [beacon, fallow] of [
+        ["true", "false"],
+        ["false", "true"],
+      ] as const) {
+        const r = decide(beacon, fallow);
+        assert.equal(r.code, 0);
+        assert.equal(r.output, "on=false\n");
+        assert.match(r.summary, /片方しか無い/u);
+      }
+    });
+
+    it("どちらも無ければ、何も出さずに送らない", () => {
+      const r = decide("false", "false");
+      assert.equal(r.code, 0);
+      assert.equal(r.output, "on=false\n");
+      assert.equal(r.summary, "");
+    });
+  });
+
+  describe("届いたかを確かめる段", () => {
+    /** 偽の curl（呼ばれた URL を残し、答えを返す）と、待たない sleep で段を流す */
+    const check = (answer: string | null) => {
+      const dir = mkdtempSync(join(tmpdir(), "deploy-activation-"));
+      const asked = join(dir, "asked");
+      const reply = answer === null ? "exit 22" : `cat <<'JSON'\n${answer}\nJSON`;
+      writeFileSync(
+        join(dir, "curl"),
+        `#!/bin/sh\nfor a in "$@"; do last="$a"; done\necho "$last" >> "${asked}"\n${reply}\n`,
+      );
+      writeFileSync(join(dir, "sleep"), "#!/bin/sh\nexit 0\n");
+      chmodSync(join(dir, "curl"), 0o755);
+      chmodSync(join(dir, "sleep"), 0o755);
+      const r = runBash(runOf(named(ACTIVATION)), {
+        PATH: `${dir}:${process.env.PATH ?? ""}`,
+        FALLOW_API_KEY: "test-fallow-key",
+        FALLOW_PROJECT_ID: "example-owner/example-app",
+        SHA: "0123456789abcdef0123456789abcdef01234567",
+      });
+      return { ...r, asked: readFileSync(asked, "utf8").trim().split("\n") };
+    };
+
+    it("complete なら 1 回で終わり、揃ったとまとめに出す。プロジェクトは URL の形に直して聞く", () => {
+      const r = check('{"complete":true}');
+      assert.equal(r.code, 0);
+      assert.deepEqual(r.asked, [
+        "https://api.fallow.cloud/v1/repos/example-owner%2Fexample-app/activation?sha=0123456789abcdef0123456789abcdef01234567",
+      ]);
+      assert.match(r.summary, /揃った（complete）/u);
+    });
+
+    it("揃わなければ 6 回まで読み、残りの答えをまとめに出して 0 で終わる", () => {
+      const r = check('{"complete":false,"steps":{"runtime":false}}');
+      assert.equal(r.code, 0);
+      assert.equal(r.asked.length, 6);
+      assert.match(r.summary, /まだ揃っていない/u);
+      assert.match(r.summary, /"runtime": false/u);
+      assert.match(r.stdout, /::warning::/u);
+    });
+
+    it("確かめの口に届かなくても、0 で終わる", () => {
+      const r = check(null);
+      assert.equal(r.code, 0);
+      assert.match(r.summary, /答えを読めなかった/u);
+    });
+  });
+});
+
 describe("deploy-worker.yml（承認のジョブ）", () => {
   const approve = jobs(worker).get("approve") ?? "";
   const script = runOf(steps(approve)[0] ?? "");
@@ -359,7 +513,7 @@ describe("deploy-worker.yml（承認のジョブ）", () => {
   it("印の無い承認の環境（GitHub が保護なしで作ったものなど）では止まる", () => {
     const r = runBash(script, { MARK: "", PENDING: "0026_x.sql" });
     assert.equal(r.code, 1);
-    assert.match(r.summary, /印.*が無いので、当てずに止めた/u);
+    assert.match(r.summary, /印[^印]*が無いので、当てずに止めた/u);
     assert.equal(runBash(script, { MARK: "1", PENDING: "0026_x.sql" }).code, 1);
     assert.equal(runBash(script, { MARK: "true", PENDING: "0026_x.sql" }).code, 0);
   });
@@ -385,7 +539,7 @@ describe("deploy-worker.yml（書き込みの行数を見積もる段）", () =>
     });
     return { ...r, asked: existsSync(called) };
   };
-  const files = readdirSync(new URL("../../migrations/", import.meta.url)).sort();
+  const files = readdirSync(new URL("../../migrations/", import.meta.url)).sort(byCodeUnit);
 
   it("空の D1（最初のマイグレーションから当てる）では、まだ無い表の行数を問い合わせずに見積もる", () => {
     const r = run(files.join(" "));

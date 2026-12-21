@@ -1,6 +1,7 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript", "unicorn", "oxc", "import"],
+  "jsPlugins": ["eslint-plugin-regexp"],
   "categories": { "correctness": "error", "suspicious": "error", "perf": "error" },
   "rules": {
     "prefer-string-replace-all": "error",
@@ -54,7 +55,14 @@
     "typescript/no-misused-promises": "error",
     "typescript/switch-exhaustiveness-check": "error",
     "typescript/await-thenable": "error",
-    // 型を使うルールは上の 4 つだけにする（ほかを入れるかは件数を見て別に決める）。categories で入るものを切る
+    // SonarQube Cloud の S2871 と同じ種類を push の前に止める。文字列の配列も比較関数を求める（既定の順は実行環境で
+    // 変わらないが、Sonar は文字列も拾うため。順を変えないときは src/flow/core/order.ts の byCodeUnit を渡す）
+    "typescript/require-array-sort-compare": ["error", { "ignoreStringArrays": false }],
+    // SonarQube Cloud の S8786（入力によって 2 乗の時間がかかる正規表現）と同じ種類を止める。eslint-plugin-regexp を
+    // jsPlugins で動かす（Oxlint に同じ規則が無いため）
+    "regexp/no-super-linear-backtracking": "error",
+    "regexp/no-super-linear-move": "error",
+    // 型を使うルールは上の 5 つだけにする（ほかを入れるかは件数を見て別に決める）。categories で入るものを切る
     "typescript/no-array-delete": "off",
     "typescript/no-base-to-string": "off",
     "typescript/no-duplicate-type-constituents": "off",
@@ -65,7 +73,6 @@
     "typescript/no-redundant-type-constituents": "off",
     "typescript/no-unsafe-unary-minus": "off",
     "typescript/no-useless-default-assignment": "off",
-    "typescript/require-array-sort-compare": "off",
     "typescript/restrict-template-expressions": "off",
     "typescript/unbound-method": "off",
     "typescript/consistent-return": "off",

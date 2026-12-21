@@ -98,7 +98,7 @@ function claimSlot(dir, sessionId, nowMs) {
 async function post(send, url, key, signal) {
   const timeout = signal.hook === "SessionEnd" ? SESSION_END_TIMEOUT_MS : TIMEOUT_MS;
   try {
-    const res = await send(`${url.replace(/\/+$/, "")}/signal`, {
+    const res = await send(`${url.replace(/(?<!\/)\/+$/, "")}/signal`, {
       method: "POST",
       // 鍵は口ごとのヘッダで送る（クラウドの環境では、プロキシが同じホストへの Authorization に OTLP の鍵を差し込むため）
       headers: { "content-type": "application/json", "x-factory-signal-key": key },

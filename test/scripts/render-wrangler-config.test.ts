@@ -711,8 +711,10 @@ describe("parseArgs", () => {
     );
   });
 
-  it("知らない引数は誤り", () => {
+  it("知らない引数・値の無い引数は誤り", () => {
     assert.throws(() => parseArgs(["--remote"]), /知らない引数/u);
+    assert.throws(() => parseArgs(["--out"]), /知らない引数/u);
+    assert.throws(() => parseArgs(["--out", "--base", "x"]), /知らない引数/u);
   });
 
   it("秘密の値のファイルは、今のディレクトリの外の絶対パスに限る", () => {

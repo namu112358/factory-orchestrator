@@ -72,7 +72,7 @@ export function findHookId(json: unknown): { id: number } | { failure: "not-foun
     } catch {
       return [];
     }
-    return path.replace(/\/+$/u, "").endsWith(INGEST_PATH) ? [id] : [];
+    return path.replace(/(?<!\/)\/+$/u, "").endsWith(INGEST_PATH) ? [id] : [];
   });
   if (ids.length > 1) return { failure: "ambiguous" };
   const [id] = ids;

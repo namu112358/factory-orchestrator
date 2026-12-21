@@ -9,10 +9,21 @@ type Question = { number: number; text: string; choices: string[] };
 export type QuestionDoc = { preface: string; questions: (Question & { notes: string })[] };
 
 const MARK = /^<!--\s*routines-metrics:questions\s+run=\d+\s*-->/u;
-const HEADING = /^###\s+(\d{1,4})\.\s+(\S.*?)\s*$/u;
+const HEADING = /^###\s+(\d{1,4})\.\s(.*)$/u;
 /** 字下げした箇条書きは、選択肢の補足として読み飛ばす */
-const CHOICE = /^[-*]\s+(\S.*?)\s*$/u;
+const CHOICE = /^[-*]\s(.*)$/u;
 const FENCE = /^\s*(```|~~~)/u;
+
+/** 問いの文・選択肢の文は、前後の空白を除いて空でないときだけ読む */
+function headingOf(line: string): { number: number; text: string } | null {
+  const m = HEADING.exec(line.trimEnd());
+  const text = m?.[2]?.trim();
+  return m && text ? { number: Number(m[1]), text } : null;
+}
+
+function choiceOf(line: string): string | null {
+  return CHOICE.exec(line.trimEnd())?.[1]?.trim() || null;
+}
 
 /** 同じ番号の見出しが 2 つあれば、どちらに答えたか決められないので読めないとする */
 export function parseQuestionDoc(body: string): QuestionDoc | null {
@@ -25,17 +36,12 @@ export function parseQuestionDoc(body: string): QuestionDoc | null {
     const current = questions.at(-1);
     const fence = FENCE.test(line);
     if (fence) fenced = !fenced;
-    const heading = fence || fenced ? null : HEADING.exec(line);
-    const choice = fence || fenced ? null : CHOICE.exec(line);
+    const heading = fence || fenced ? null : headingOf(line);
+    const choice = fence || fenced ? null : choiceOf(line);
     if (heading) {
-      questions.push({
-        number: Number(heading[1]),
-        text: heading[2] ?? "",
-        choices: [],
-        notes: [],
-      });
+      questions.push({ ...heading, choices: [], notes: [] });
     } else if (!current) preface.push(line);
-    else if (choice) current.choices.push(choice[1] ?? "");
+    else if (choice) current.choices.push(choice);
     else current.notes.push(line);
   }
   if (questions.length === 0) return null;

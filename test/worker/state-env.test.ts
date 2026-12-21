@@ -4,6 +4,7 @@
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
+import { byCodeUnit } from "../../src/flow/core/order.ts";
 import { handleState } from "../../src/telemetry/state.ts";
 
 const getState = (key: string | null) =>
@@ -36,7 +37,9 @@ describe("GET /state の missingEnv", () => {
     // 入れている名前は出ない
     expect(body.missingEnv.optional).not.toContain("GITHUB_REPOSITORY");
     expect(body.missingEnv.optional).not.toContain("ROUTINE_FIRE_URL");
-    expect(body.missingEnv.optional, "名前の順").toEqual([...body.missingEnv.optional].sort());
+    expect(body.missingEnv.optional, "名前の順").toEqual(
+      [...body.missingEnv.optional].sort(byCodeUnit),
+    );
   });
 
   it("required が足りない・空の文字列なら、その名前が required に出る", async () => {
