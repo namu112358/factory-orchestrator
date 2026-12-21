@@ -303,6 +303,29 @@ describe("PR #134 のレビューで足した場面を plan で流す", () => {
   });
 });
 
+describe("前提の Issue（Issue #762）", () => {
+  it("前提の Issue が開いている間は起動せず、/state に開いている前提の数が出る。閉じた後の見直しで起動する（Issue #762）", async () => {
+    const f = await Factory.create("live");
+    f.github.blockedBy.set(9173, 1);
+    await label(f, 9173, GO);
+    await f.settle();
+    expect(await f.planOf(9173)).toMatchObject({
+      phase: "implement-wait",
+      job: null,
+      run: null,
+      turn: "human",
+      slot: null,
+      blockedBy: 1,
+    });
+    expect(f.fire.fired).toBe(0);
+    f.github.blockedBy.set(9173, 0);
+    await poke(f, 9173);
+    await f.settle();
+    expect(await f.planOf(9173)).toMatchObject({ run: 1, turn: "ai", blockedBy: 0 });
+    expect(f.fire.fired).toBe(1);
+  });
+});
+
 describe("壊す試験を plan で流す", () => {
   it("同じ Webhook が 3 回届いても、起動は 1 回", async () => {
     const f = await Factory.create("live");

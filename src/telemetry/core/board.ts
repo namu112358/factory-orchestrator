@@ -19,6 +19,8 @@ export type BoardRow = {
   owner: string | null;
   nextAt: number | null;
   reviewedAt: number | null;
+  /** 着手を止めた、開いている前提の Issue の数 */
+  blockedBy?: number;
 };
 
 /** `Director.boardSnapshot` */
@@ -166,7 +168,9 @@ const cell = (value: string | number | null): string =>
 
 function stateText(r: BoardRow): string {
   const phase = r.phase === null ? TURN_NAME[r.turn] : (PHASE_NAME[r.phase] ?? r.phase);
-  return r.wait === null ? phase : `${phase}（${r.wait}）`;
+  if (r.wait !== null) return `${phase}（${r.wait}）`;
+  const blockedBy = r.blockedBy ?? 0;
+  return blockedBy > 0 ? `${phase}（前提の Issue が ${blockedBy} 本開いている）` : phase;
 }
 
 export function renderBoard(snapshot: BoardSnapshot, now: number): string {

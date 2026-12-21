@@ -30,6 +30,11 @@ export type IssueRow = {
   conflict_rechecks: number;
   update_key: string | null;
   queue_rank: number | null;
+  touch: string | null;
+  touch_sha: string | null;
+  touch_live: number;
+  overlap_with: string | null;
+  blocked_by: number | null;
 };
 
 type RunTableRow = {
@@ -147,6 +152,19 @@ function addPlanColumns(sql: PlanSql): void {
   if (!columns.includes("queue_rank")) {
     sql.exec("ALTER TABLE plan_issues ADD COLUMN queue_rank INTEGER");
   }
+  // touch: 触るファイル（JSON の配列。分からなければ NULL）・touch_sha: PR の変更ファイルを読んだ頭の commit（見積もりなら NULL）・
+  // touch_live: 動いている（開いた PR がある・実装の回が動いている）・overlap_with: 重なりで着手を止めている Issue（JSON の配列）。
+  // core/overlap.ts
+  if (!columns.includes("touch")) {
+    sql.exec(`ALTER TABLE plan_issues ADD COLUMN touch TEXT;
+      ALTER TABLE plan_issues ADD COLUMN touch_sha TEXT;
+      ALTER TABLE plan_issues ADD COLUMN touch_live INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE plan_issues ADD COLUMN overlap_with TEXT`);
+  }
+  // blocked_by: 前提の Issue が開いていて着手を止めたときの、開いている前提の数（core/plan.ts の Plan.blockedBy）
+  if (!columns.includes("blocked_by")) {
+    sql.exec("ALTER TABLE plan_issues ADD COLUMN blocked_by INTEGER");
+  }
   // answered_at: 答え待ちに、問いより後の人の答えのコメントが届いた時刻（core/plan.ts の WaitRow.answeredAt）
   const waits = sql.exec("SELECT * FROM plan_waits LIMIT 0").columnNames;
   if (!waits.includes("answered_at")) {
@@ -169,16 +187,41 @@ export function issueRow(sql: PlanSql, issue: number): IssueRow | null {
 /** 関門の入力に読む、済んでいない Issue の控え（除く Issue のほか） */
 export type GateRow = Pick<
   IssueRow,
-  "issue" | "turn" | "waiting_since" | "passed" | "phase" | "job" | "queue_rank"
+  "issue" | "turn" | "waiting_since" | "passed" | "phase" | "job" | "queue_rank" | "overlap_with"
 >;
 
 export function gateRows(sql: PlanSql, except: number): GateRow[] {
   return sql
     .exec<GateRow>(
-      "SELECT issue, turn, waiting_since, passed, phase, job, queue_rank FROM plan_issues WHERE turn != 'done' AND issue != ?",
+      "SELECT issue, turn, waiting_since, passed, phase, job, queue_rank, overlap_with FROM plan_issues WHERE turn != 'done' AND issue != ?",
       except,
     )
     .toArray();
+}
+
+/** JSON の配列の文字列（壊れていれば null） */
+export function parseList<T extends string | number>(raw: string | null): T[] | null {
+  if (raw === null) return null;
+  try {
+    const value: unknown = JSON.parse(raw);
+    return Array.isArray(value) ? (value as T[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 動いている Issue の触るファイル（除く Issue のほか。core/overlap.ts） */
+export function liveTouches(sql: PlanSql, except: number): { issue: number; files: string[] }[] {
+  return sql
+    .exec<{ issue: number; touch: string }>(
+      "SELECT issue, touch FROM plan_issues WHERE touch_live = 1 AND touch IS NOT NULL AND issue != ?",
+      except,
+    )
+    .toArray()
+    .flatMap((r) => {
+      const files = parseList<string>(r.touch);
+      return files === null ? [] : [{ issue: r.issue, files }];
+    });
 }
 
 export function loadLedger(sql: PlanSql, issue: number): Ledger {

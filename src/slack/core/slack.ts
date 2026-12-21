@@ -336,11 +336,13 @@ const QueueStatsSchema = record({
   oldestWaitingSince: v.nullable(finiteNumber),
   owners: v.array(OwnerSlotsSchema),
   total: v.nullable(positiveInt),
+  overlapped: v.optional(v.array(positiveInt)),
 });
 
 /**
  * working: 作業中の本数（AI の番と、Approve 待ちでない外の番。着手の関門の枠と同じ数え方）・
- * owners: ログイン名の順。持ち主の分からないものは最後・total: WIP_LIMIT_TOTAL（無ければ null）
+ * owners: ログイン名の順。持ち主の分からないものは最後・total: WIP_LIMIT_TOTAL（無ければ null）・
+ * overlapped: 触るファイルが重なって着手を止めている待ちの Issue（無ければ欄を持たない）
  */
 export type QueueStats = v.InferOutput<typeof QueueStatsSchema>;
 
@@ -390,7 +392,7 @@ export function longestWait(q: QueueStats, now: number): number | null {
     : null;
 }
 
-/** 例: `作業中 3 本（枠 alice 2/3・bob 1/3・全体 3/10）・待ち 2 本（最長 1 時間）` */
+/** 例: `作業中 3 本（枠 alice 2/3・bob 1/3・全体 3/10）・待ち 2 本（最長 1 時間・重なりで止めている #12）` */
 export function queueLine(q: QueueStats, now: number): string | null {
   if (q.working === 0 && q.waiting === 0) return null;
   const owner = (o: OwnerSlots) => {
@@ -404,9 +406,15 @@ export function queueLine(q: QueueStats, now: number): string | null {
     ...(q.total === null ? [] : [`全体 ${q.working}/${q.total}`]),
   ];
   const wait = longestWait(q, now);
+  const notes = [
+    ...(wait === null ? [] : [`最長 ${formatAge(wait)}`]),
+    ...(q.overlapped && q.overlapped.length > 0
+      ? [`重なりで止めている ${q.overlapped.map((n) => `#${n}`).join(" ")}`]
+      : []),
+  ];
   return (
     `作業中 ${q.working} 本${q.working > 0 && slots.length > 0 ? `（枠 ${slots.join("・")}）` : ""}` +
-    `・待ち ${q.waiting} 本${wait === null ? "" : `（最長 ${formatAge(wait)}）`}`
+    `・待ち ${q.waiting} 本${notes.length === 0 ? "" : `（${notes.join("・")}）`}`
   );
 }
 

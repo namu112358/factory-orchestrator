@@ -66,6 +66,7 @@ describe("設定", () => {
       writeStatus: false,
       conflictRecheckMs: DEFAULT_CONFLICT_RECHECK_MS,
       autoRefine: false,
+      overlapGate: true,
     });
     assert.deepEqual(
       planSettings({
@@ -79,12 +80,16 @@ describe("設定", () => {
         writeStatus: true,
         conflictRecheckMs: DEFAULT_CONFLICT_RECHECK_MS,
         autoRefine: false,
+        overlapGate: true,
       },
     );
     // 入・切は true だけが入（前の書き方の 1 は切。配りの段で止まる）
     assert.equal(planSettings({ PLAN_WRITE_STATUS: "1" }).writeStatus, false);
     assert.equal(planSettings({ PLAN_COALESCE_MS: "-1" }).coalesceMs, DEFAULT_COALESCE_MS);
     assert.equal(planSettings({ PLAN_READS_PER_HOUR: "0" }).readsPerHour, 1);
+    // 重なりの関門は既定で入。false だけが切
+    assert.equal(planSettings({ PLAN_OVERLAP_GATE: "false" }).overlapGate, false);
+    assert.equal(planSettings({ PLAN_OVERLAP_GATE: "0" }).overlapGate, true);
   });
 });
 

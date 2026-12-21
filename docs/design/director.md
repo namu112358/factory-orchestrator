@@ -4,7 +4,7 @@
 
 - 判定: `src/director/core/plan.ts`（決める）・`src/director/core/plan-ledger.ts`（台帳を書き換える・関門を含めて 1 つの Issue を決める）・`src/director/core/label-of.ts`（ラベルとステータスの差分）・`src/github/core/observe.ts`（読んだ答えを今の姿に直す）。
 - 指揮の中の動き: `src/director/plan.ts`。GitHub を読む口: `src/github/observe.ts`。
-- `DIRECTOR_MODE`（`live`・影）: 影なら、することを D1 の `director_actions` に残すだけで、起動・ラベル・Ready・ステータス・Slack は送りません。
+- `DIRECTOR_MODE`（`live`・影（`shadow`）・止め札（`paused`））: `live` 以外は影で、することを D1 の `director_actions` に残すだけで、起動・ラベル・Ready・ステータス・Slack は送りません。`paused` は、配り直さずに画面で替えて急いで止めるための値で、動いているセッションも止めます（`/owner` は `stale`・`/claim` は取らせない・`/done` の `pull_request` で係の PR を作らない）。`shadow` でそうしないのは、影で試している間や影に戻した後も、動いているセッションを最後まで終えさせるためです（アカウントを移す・ラベルの名前を替える手順が、これを前提にしている）。
 
 ## 形
 
@@ -179,12 +179,30 @@ Routine が動いている間に人が止めたら（`state:needs-*` を付け�
 - 受け手（`src/dispatch/update-branch.ts`）は、PR がまだ Issue のブランチで開いていて、draft でなく、頭が頼みの sha のときだけ呼びます。422（頭が替わった・追いついている・衝突）は古い頼みとして捨て、5xx・上限は今の再試行に乗せます。影のときは呼びません。結果はログと見直しの記録の actions に残します（D1 の `github_writes`・`director_actions` は `type`・`kind` の CHECK に無いので入れない）。
 - テストは `test/core/plan-460.test.ts` と `test/worker/plan-460.test.ts` にあります。
 
+### 触るファイルが重なる仕事（Issue #763）
+
+並んだ PR が同じファイルを触ると、後の PR が衝突して列から外れ、直しの回が要ります。そこで、触るファイルが重なる仕事が動いている間は、実装の起動だけを待たせます（リファインメント・直し・起こし直しは待たせない）。判定は `src/director/core/overlap.ts`、本文と PR の答えを読むのは `src/github/core/touches.ts` です。
+
+- **触るファイル**: 待ちの側は、本文の「触るファイルの見積もり」（`docs/jobs/refine.md`）。動いている側（開いた PR がある・実装の回が動いている）は、開いた PR の頭の変更ファイル、無ければ見積もり。人が進めている PR も、動いている側に数えます（係の PR とも衝突するため）。
+- **止めない方に倒す**: 見積もりの無い・読めない待ちは止めず、触るファイルの分からない相手は重なりに数えません。見積もりの無い Issue の触るファイルは推し量りません（外れたときに待ちが理由なく止まるより、衝突を直しの回で直すほうが軽い）。
+- **読む回数**: PR の変更ファイルは、重なりを確かめる実装の待ちがあるときだけ、その PR の Issue の見直しで、頭の commit が前に読んだもの（`plan_issues.touch_sha`）と違えば 1 回（100 件まで）読みます。待ちの見直しは読まず、台帳の覚えで数えます。待ちが無い間に頭が替わった PR は見積もりで数え、次の見直しで読みます。
+- **見直させる**: 動いている側が動かなくなったか、触るファイルが替わったら、重なりで止めている待ちに合図を送ります。動いている側の Issue は毎時の突き合わせでも見直すので、合図が落ちても止めたままにはなりません。
+- **枠**: 重なりで止めた待ちは、起動の口の残りで待たせた待ちと同じく、ほかの待ちの関門の数えから外します（止めた待ちが枠をふさいで、重ならない待ちまで止めない）。
+- **見える所**: `GET /state` の `overlapWith`（止めている Issue）と、Slack の毎時のまとめの待ちの行。重なりで人待ちにはせず、ラベルもコメントも書きません（重なりは待てば解けるため）。
+- `PLAN_OVERLAP_GATE` が `false` の Worker では、待たせません。
+
 ### 係の回の後のラベル（Issue #147）
 
 - 理由のラベルを書かない人待ち（人が止めた・足りないもの）と人が進めているは、台帳にこの仕事のまとまりの回があれば、係が作業中に書いた `state:working` を外す。台帳に回が無ければ、人が付けたものとして触らない。
 - 係の回が作った PR がマージされ、Issue が開いたままなら、まず人待ち `pr-merged`（`state:needs-help`）に入れて人に知らせる（Issue #310。起動しない・`next:implement` と `state:working` を外す・Issue は閉じない・台帳のまとまりは閉じない。係は自分では解かない）。人が Issue を閉じたら終わり。人が `state:needs-help` を外したら解き、同じ回・頭の commit では出し直さず、仕事のまとまりを終える。人がすることは `src/flow/core/flow.json` の `waits` の `pr-merged`、テストは `test/core/plan-310.test.ts`。`next:implement` を外し終えたとき（ラベルの写しを書き終えたとき。`src/director/core/plan-ledger.ts` の `readyCleared`。Issue #155）か、外れたのを見た見直しで台帳のまとまりを閉じ、人が着手の合図を付け直したら新しいまとまりとして始める（外し終えた後に付け直した `next:implement` は、もう一度外さない）。
 - Issue が閉じたら（終わり）、`next:refine`・`next:implement`・`next:human` を外す（閉じた Issue に進め方のラベルを残さない。開き直したら、人が合図を付け直す。Issue #155）。
 - 形と表は上の「状態の名前とラベル・ステータス」、テストは `test/core/plan-147.test.ts` と `test/worker/plan-engine-pulls.test.ts` にあります。
+
+### 前提の Issue（Issue #762）
+
+- 前提は GitHub の Issue の依存（blocked by）だけで読みます。Issue の答えの `issue_dependencies_summary.blocked_by` が開いている前提の数（閉じたものも含む数は `total_blocked_by`）で、今も読んでいる Issue の答えに載るので、読む回数は増えません。依存を変えた直後の数秒は前の数を返します（2026-12-21 に #762 で確かめた）。本文の「前提: #N」は書き方がそろっておらず（範囲・散文）、係は本文を読まないので使いません。サブ Issue は Epic の子を表すのに使っているので、前提に数えません。
+- 止めるのは新しい着手（リファインメント・実装）だけで、直し・起こし直し・期限切れの出し直しは止めません。止めた待ちは人待ちでないので、ラベルも Slack も足さず、`GET /state`・盤面に開いている前提の数（`blockedBy`）を出します。
+- 前提を閉じた出来事は前提の側の Issue に届き、待っている Issue には届きません。待っている Issue は合図のラベルか優先度のラベルがあるので、毎時の突き合わせが見直しに積みます（着手が最大 1 時間遅れる代わりに、読みを足さない）。
 
 ### 毎時の突き合わせ
 
@@ -434,7 +452,7 @@ Queues でなく指揮に移した理由: 指揮は、配送の ID で重複を�
 - マイグレーション `migrations/0023_plan_shadow.sql`・`0024_plan_engine.sql` を当てます（見直しの記録 `plan_shadow` と `status_writes`）。
 - マイグレーション `migrations/0028_plan_review_durations.sql` を、Worker を配る前に当てます（見直しの時間の列 `read_ms`・`total_ms`。逆の順だと、見直しの記録の書き込みが無い列で落ちます）。
 - 任意: 指揮の読み書きの行の上限としきい値（`DIRECTOR_ROWS_READ_LIMIT`・`DIRECTOR_ROWS_WRITTEN_LIMIT`・`DIRECTOR_ROWS_ALERT_RATIO`。「指揮の読み書きの行の数え」）と、溜め置きの上限・絞りのしきい値（`DIRECTOR_OUTBOX_LIMIT`・`DIRECTOR_THROTTLE_RATIO`。「溜め置きの上限と書く量の絞り」）。
-- 任意: `PLAN_COALESCE_MS`（合図から見直すまで。既定 3 秒）・`PLAN_READS_PER_HOUR`（1 時間に読む回数の上限。既定 1,200）・`PLAN_WRITE_STATUS`（`true` のときだけステータスを書く）・`PLAN_AUTO_REFINE`（`true` のときだけ、優先度のラベルで自動のリファインメントを拾う。「自動のリファインメント」）・`PLAN_CONFLICT_RECHECK_MS`（衝突が計算中だったとき、もう一度見直すまで。既定 45 秒。Issue #270）・`D1_WRITE_ROWS_PER_HOUR`（1 時間に指揮が D1 に書く行の上限。既定 5,000。数でない・1 未満の値は既定。Issue #284）・`INGEST_FORWARD_ALL_CHECKS`（`true` のときだけ、見直しが読まないチェックも指揮へ渡す。「見直さない出来事」）。値は `wrangler.jsonc` に書かず、Worker の GitHub の環境に `WORKER_VAR_<名前>` で置きます（[deploy.md](../runbooks/deploy.md)）。
+- 任意: `PLAN_COALESCE_MS`（合図から見直すまで。既定 3 秒）・`PLAN_READS_PER_HOUR`（1 時間に読む回数の上限。既定 1,200）・`PLAN_WRITE_STATUS`（`true` のときだけステータスを書く）・`PLAN_AUTO_REFINE`（`true` のときだけ、優先度のラベルで自動のリファインメントを拾う。「自動のリファインメント」）・`PLAN_OVERLAP_GATE`（`false` のときだけ、触るファイルが重なっても実装を待たせない。「触るファイルが重なる仕事」）・`PLAN_CONFLICT_RECHECK_MS`（衝突が計算中だったとき、もう一度見直すまで。既定 45 秒。Issue #270）・`D1_WRITE_ROWS_PER_HOUR`（1 時間に指揮が D1 に書く行の上限。既定 5,000。数でない・1 未満の値は既定。Issue #284）・`INGEST_FORWARD_ALL_CHECKS`（`true` のときだけ、見直しが読まないチェックも指揮へ渡す。「見直さない出来事」）。値は `wrangler.jsonc` に書かず、Worker の GitHub の環境に `WORKER_VAR_<名前>` で置きます（[deploy.md](../runbooks/deploy.md)）。
 - 前の設定 `DIRECTOR_ENGINE`・`PLAN_SHADOW` は、もう読みません（置いたままでも効きません）。
 
 ## 配り直し（Issue #154）
