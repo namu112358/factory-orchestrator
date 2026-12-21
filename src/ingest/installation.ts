@@ -1,3 +1,4 @@
+import { isPaused } from "../director/contract.ts";
 import {
   installationChange,
   labelSetupRequest,
@@ -11,6 +12,7 @@ type InstallationEnv = {
   GITHUB_SYNC_QUEUE: Pick<Queue, "send">;
   GITHUB_REPOSITORY?: string;
   GITHUB_APP_ID?: string;
+  DIRECTOR_MODE?: string;
 };
 
 const json = (body: unknown, status = 200): Response => Response.json(body, { status });
@@ -20,14 +22,15 @@ const ownerOf = (repository: string): string => repository.split("/")[0]?.toLowe
 /**
  * 環境変数のリポジトリは台帳に足さない（行を足すと行が勝ち、動いているリポジトリが影になる）。
  * 環境変数のリポジトリと違うアカウントのリポジトリも足さない（Worker はアカウントごとに 1 つ。App を誤って公開にしても、
- * よそのアカウントが入れたリポジトリを読みに行かない）
+ * よそのアカウントが入れたリポジトリを読みに行かない）。アカウントが分からない配りは、何も足さない
  */
 function toAdd(change: InstallationChange, env: InstallationEnv): string[] {
   const own = (env.GITHUB_REPOSITORY ?? "").trim().toLowerCase();
   const account = ownerOf(own);
+  if (account === "") return [];
   return change.add.filter((repository) => {
     const name = repository.toLowerCase();
-    return name !== own && (account === "" || ownerOf(name) === account);
+    return name !== own && ownerOf(name) === account;
   });
 }
 
@@ -63,7 +66,7 @@ export async function handleInstallation(
   const adding = toAdd(change, env);
   try {
     const now = Date.now();
-    const mode = modeOnInstall(adding.length);
+    const mode = modeOnInstall(adding.length, isPaused(env.DIRECTOR_MODE));
     const added = await addRepositories(env.DB, adding, mode, now);
     if (mode === "shadow") await requestLabels(env, added);
     const paused = await pauseRepositories(env.DB, change.remove, now);

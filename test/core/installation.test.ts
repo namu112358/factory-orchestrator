@@ -86,5 +86,6 @@ describe("isInstallationEvent・modeOnInstall", () => {
   it("一度に足す数が上限までなら影、超えたら止め札", () => {
     assert.equal(modeOnInstall(SHADOW_ADD_MAX), "shadow");
     assert.equal(modeOnInstall(SHADOW_ADD_MAX + 1), "paused");
+    assert.equal(modeOnInstall(1, true), "paused", "Worker の全体が止め札");
   });
 });

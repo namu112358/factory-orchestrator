@@ -161,7 +161,42 @@ describe("App のインストールの出来事", () => {
     expect(got.body["added"]).toEqual(["test-owner/two"]);
     expect((await rows()).map((row) => row.repository)).toEqual(["test-owner/two"]);
   });
+});
 
+describe("App のインストールの出来事（足さない・止めたまま足す守り）", () => {
+  it("アカウントが分からない配り（GITHUB_REPOSITORY が無い）は、何も足さない", async () => {
+    const got = await send(
+      "installation",
+      { action: "created", installation, repositories: repos("test-owner/two") },
+      { ...APP, GITHUB_REPOSITORY: "" },
+    );
+    expect(got.body["added"]).toEqual([]);
+    expect(await rows()).toEqual([]);
+  });
+
+  it("Worker の全体が止め札の間は、止め札で足し、ラベルを作る頼みを積まない", async () => {
+    const sent: unknown[] = [];
+    const got = await send(
+      "installation",
+      { action: "created", installation, repositories: repos("test-owner/two") },
+      {
+        ...APP,
+        DIRECTOR_MODE: "paused",
+        GITHUB_SYNC_QUEUE: {
+          send: (body: unknown) => {
+            sent.push(body);
+            return Promise.resolve();
+          },
+        },
+      } as unknown as Env,
+    );
+    expect(got.body["added"]).toEqual(["test-owner/two"]);
+    expect((await rows()).map((row) => row.mode)).toEqual(["paused"]);
+    expect(sent).toEqual([]);
+  });
+});
+
+describe("App のインストールの出来事（受けない出来事）", () => {
   it("ほかの App の出来事・App を使っていない配りでは、台帳を書かない", async () => {
     const payload = { action: "created", repositories: repos("test-owner/two") };
     const other = await send("installation", { ...payload, installation: { id: 1, app_id: 7 } });

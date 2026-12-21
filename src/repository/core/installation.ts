@@ -81,8 +81,9 @@ export function installationChange(event: string, payload: unknown): Installatio
  */
 export const SHADOW_ADD_MAX = 10;
 
-export const modeOnInstall = (count: number): "shadow" | "paused" =>
-  count <= SHADOW_ADD_MAX ? "shadow" : "paused";
+/** stopped: Worker の全体が止め札（止めている間に入れたリポジトリは、止めたまま足す。ラベルも作らない） */
+export const modeOnInstall = (count: number, stopped = false): "shadow" | "paused" =>
+  !stopped && count <= SHADOW_ADD_MAX ? "shadow" : "paused";
 
 /**
  * 足したリポジトリに流れのラベルを作る頼み（GitHub への写しのキューに積む。受け手は src/dispatch/label-setup.ts）。
