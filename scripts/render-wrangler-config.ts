@@ -27,7 +27,6 @@
  * - ROUTINE_FIRE_PORTS_BY_LOGIN: 人ごとの起動の口（Secrets だけ）。`{"<ログイン名>": [口の並び]}` を、
  *   人ごとの秘密の値 ROUTINE_FIRE_PORTS_<ログイン名> に分けて入れる
  */
-import { writeFileSync, readFileSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 
 import { type ParseError, parse as parseJsoncText, printParseErrorCode } from "jsonc-parser";
@@ -41,6 +40,7 @@ import {
   githubPlace,
 } from "../src/repository/core/env-names.ts";
 import { DEFAULT_D1_NAME, type Derived, derive, type Wanted } from "./deploy-lookups.ts";
+import { readInside, tempDir, writeInside } from "./paths.ts";
 
 export const VAR_PREFIX = "WORKER_VAR_";
 export const SECRET_PREFIX = "WORKER_SECRET_";
@@ -566,14 +566,14 @@ const main = async (): Promise<number> => {
   const { values, variables, errors } = valuesOf(process.env);
   const derived = await derive(lookupsFor(values), values["CLOUDFLARE_API_TOKEN"], errors);
   const rendered = renderConfig(
-    parseJsonc(readFileSync(opts.base, "utf8")),
+    parseJsonc(readInside(opts.base, process.cwd())),
     values,
     variables,
     derived,
   );
   if (!rendered.ok) errors.push(...rendered.errors);
   if (opts.namesOut !== undefined && rendered.names !== undefined)
-    writeFileSync(opts.namesOut, JSON.stringify(rendered.names));
+    writeInside(opts.namesOut, tempDir(process.env), JSON.stringify(rendered.names));
   if (!rendered.ok || errors.length > 0) {
     console.error(
       "配りの設定を作れない（値は Worker の GitHub の環境に置く。docs/runbooks/deploy.md）:",
@@ -581,9 +581,9 @@ const main = async (): Promise<number> => {
     for (const e of errors) console.error(`- ${e}`);
     return 1;
   }
-  writeFileSync(opts.out, renderFile(rendered.config));
+  writeInside(opts.out, process.cwd(), renderFile(rendered.config));
   if (opts.secretsOut !== undefined)
-    writeFileSync(opts.secretsOut, JSON.stringify(rendered.secrets), { mode: 0o600 });
+    writeInside(opts.secretsOut, tempDir(process.env), JSON.stringify(rendered.secrets), 0o600);
   console.log(`配りの設定を書いた: ${opts.out}（差し込んだ値: ${rendered.given.join("・")}）`);
   return 0;
 };
