@@ -263,6 +263,11 @@ describe("行数の入力", () => {
     assert.throws(() => parseArgs([]), /使い方/u);
     assert.throws(() => parseArgs(["a.sql", "--remaining", "x"]), /--remaining/u);
     assert.throws(() => parseArgs(["a.sql", "--nope"]), /知らない引数/u);
+    assert.throws(() => parseArgs(["a.sql", "b.sql"]), /1 つだけ/u);
+    assert.deepEqual(parseArgs(["a.sql", "--rows", "a=1", "--rows", "b=2"]).rows, [
+      ["a", 1],
+      ["b", 2],
+    ]);
   });
 });
 

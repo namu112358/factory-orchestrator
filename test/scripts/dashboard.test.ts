@@ -325,6 +325,12 @@ describe("引数", () => {
     assert.equal(parseSince("1700000000000"), 1700000000000);
   });
 
+  it("--remote と --local は後に書いたほうを使う", () => {
+    const base = ["--repository", "a/b", "--out", "o"];
+    assert.equal(parseArgs([...base, "--remote", "--local"], NOW).mode, "local");
+    assert.equal(parseArgs([...base, "--local", "--remote"], NOW).mode, "remote");
+  });
+
   for (const bad of [
     "owner/name'",
     "owner/na me",

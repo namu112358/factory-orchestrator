@@ -38,6 +38,7 @@ import {
   FLAG_VALUES,
   githubPlace,
 } from "../src/repository/core/env-names.ts";
+import { readArgs } from "./args.ts";
 import { DEFAULT_D1_NAME, type Derived, derive, type Wanted } from "./deploy-lookups.ts";
 
 export const VAR_PREFIX = "WORKER_VAR_";
@@ -565,27 +566,25 @@ export const renderFile = (config: WranglerConfig): string =>
 
 type Options = { base: string; out: string; secretsOut?: string; namesOut?: string };
 
-const FLAGS = {
-  "--base": "base",
-  "--out": "out",
-  "--secrets-out": "secretsOut",
-  "--names-out": "namesOut",
-} as const;
-
 export const parseArgs = (argv: readonly string[], cwd: string = process.cwd()): Options => {
-  const opts: Options = { base: "wrangler.jsonc", out: "wrangler.deploy.local.jsonc" };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    const v = argv[i + 1];
-    if (arg in FLAGS && v !== undefined && !v.startsWith("--")) {
-      opts[FLAGS[arg as keyof typeof FLAGS]] = v;
-      i++;
-    } else {
-      throw new Error(
-        `知らない引数: ${arg}（--base <元の設定> --out <作るファイル> --secrets-out <絶対パス> --names-out <パス>）`,
-      );
-    }
-  }
+  const { values } = readArgs(
+    {
+      args: [...argv],
+      options: {
+        base: { type: "string", default: "wrangler.jsonc" },
+        out: { type: "string", default: "wrangler.deploy.local.jsonc" },
+        "secrets-out": { type: "string" },
+        "names-out": { type: "string" },
+      },
+    },
+    "--base <元の設定> --out <作るファイル> --secrets-out <絶対パス> --names-out <パス>",
+  );
+  const opts: Options = {
+    base: values.base,
+    out: values.out,
+    ...(values["secrets-out"] === undefined ? {} : { secretsOut: values["secrets-out"] }),
+    ...(values["names-out"] === undefined ? {} : { namesOut: values["names-out"] }),
+  };
   // 作るファイルは .gitignore の wrangler.*.local.jsonc に入る名前に限る（本物の値を commit しない）
   if (!/^wrangler\.[^/\\]+\.local\.jsonc$/u.test(opts.out.split(/[/\\]/u).pop() ?? ""))
     throw new Error(`--out は wrangler.<名前>.local.jsonc の形にする: ${opts.out}`);

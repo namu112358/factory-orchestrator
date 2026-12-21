@@ -41,6 +41,7 @@ import {
   renderPlan,
   type WebhookSpec,
 } from "../src/repository/core/provision.ts";
+import { readArgs } from "./args.ts";
 
 // ---- 引数 ----
 
@@ -62,27 +63,26 @@ export const parseArgs = (
   argv: readonly string[],
   env: Readonly<Record<string, string | undefined>>,
 ): Options => {
-  const given: { repo?: string; queuePrefix?: string; workerUrl?: string; accountId?: string } = {};
-  let apply = false;
-  const keys: Record<string, keyof typeof given> = {
-    "--repo": "repo",
-    "--queue-prefix": "queuePrefix",
-    "--worker-url": "workerUrl",
-    "--account-id": "accountId",
+  const { values } = readArgs(
+    {
+      args: [...argv],
+      options: {
+        repo: { type: "string" },
+        "queue-prefix": { type: "string" },
+        "worker-url": { type: "string" },
+        "account-id": { type: "string" },
+        apply: { type: "boolean", default: false },
+      },
+    },
+    "--repo <owner/name> --queue-prefix <頭> --worker-url <URL> --account-id <ID> [--apply]",
+  );
+  const { apply } = values;
+  const given = {
+    repo: values.repo,
+    queuePrefix: values["queue-prefix"],
+    workerUrl: values["worker-url"],
+    accountId: values["account-id"],
   };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i]!;
-    const key = keys[arg];
-    const v = argv[i + 1];
-    if (arg === "--apply") apply = true;
-    else if (key !== undefined && v !== undefined && !v.startsWith("--")) {
-      given[key] = v;
-      i++;
-    } else
-      throw new Error(
-        `知らない引数: ${arg}（--repo <owner/name> --queue-prefix <頭> --worker-url <URL> --account-id <ID> [--apply]）`,
-      );
-  }
   const pick = (v: string | undefined, name: string): string => (v ?? env[name] ?? "").trim();
   const repo = pick(given.repo, "PROVISION_REPOSITORY");
   const queuePrefix = pick(given.queuePrefix, "QUEUE_PREFIX");
