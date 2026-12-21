@@ -6,11 +6,12 @@
 --
 -- 読み方（理由ごとに 1 行。捨てた出来事が無ければ 0 行）:
 --   reason    理由。echo: 係の書き込みのこだまとして受け流した（前の決まりの指揮が付けた。Issue #154 からは付かない）・
---             no-permission: 書き込みの権限の無い人の、変更を求めるレビュー・fork: fork から出た PR の出来事・
+--             no-permission: 書き込みの権限の無い人の、変更を求めるレビューか答えのコメント・fork: fork から出た PR の出来事・
 --             wrong-app: 合否のチェックの名前でも、決めた App が付けたものでない
 --   events    出来事の数
 --   unverified  そのうち、書き手の書き込みの権限を GitHub に聞けなかった（上限・誤り）ので数えなかった出来事の数
---               （no-permission だけ。github_events.permission_check。migrations/0020_reviewer_permission.sql。Issue #118）
+--               （no-permission だけ。github_events.permission_check。migrations/0020_reviewer_permission.sql。Issue #118）。
+--               答えのコメントは、指揮が見直しで聞き直し、権限があれば後で答えとして数える（この行は書き直さない。Issue #782）
 --   issues    出来事が指す Issue の数（Issue の出来事。番号の無い出来事は数えない）
 --   prs       出来事が指す PR の数（PR・チェック・レビューの出来事。Issue と PR の番号は混ぜない）
 --   first_at  最初に受けた時刻（UNIX 時刻のミリ秒）
