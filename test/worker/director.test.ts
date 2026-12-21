@@ -230,6 +230,7 @@ describe("GET /state", () => {
       "axiom",
       "claimAuth",
       "d1Writes",
+      "repositories",
       "missingEnv",
       "unavailable",
     ]);
