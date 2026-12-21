@@ -4,7 +4,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { COVERAGE_PROJECT_ID, coverageConfigOf } from "../../src/telemetry/core/coverage.ts";
+import {
+  COVERAGE_PROJECT_ID,
+  coverageConfigOf,
+  shouldFlushRoutes,
+} from "../../src/telemetry/core/coverage.ts";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 const KEY = "test-beacon-key";
@@ -41,5 +45,22 @@ describe("coverageConfigOf", () => {
         null,
         String(sha),
       );
+  });
+});
+
+describe("shouldFlushRoutes", () => {
+  const at = 1_000_000;
+
+  it("この isolate でまだ送っていなければ、すぐ送る", () => {
+    assert.equal(shouldFlushRoutes(null, at), true);
+  });
+
+  it("前に送ってから 15 秒以内は送らない", () => {
+    for (const elapsed of [0, 1, 14_999, 15_000])
+      assert.equal(shouldFlushRoutes(at, at + elapsed), false, String(elapsed));
+  });
+
+  it("前に送ってから 15 秒より後は送る", () => {
+    assert.equal(shouldFlushRoutes(at, at + 15_001), true);
   });
 });

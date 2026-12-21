@@ -37,3 +37,11 @@ export function coverageConfigOf(vars: CoverageVars, instrumented: boolean): Cov
     runtimeSurface: "worker",
   };
 }
+
+/** beacon のカバレッジの既定（isolate の最初はすぐ、後は前に送ってから 15 秒より空ける）に揃える */
+const ROUTE_FLUSH_INTERVAL_MS = 15_000;
+
+/** ルートの数を送るか。lastFlushedAt は前に送った時刻（この isolate でまだ送っていなければ null） */
+export function shouldFlushRoutes(lastFlushedAt: number | null, now: number): boolean {
+  return lastFlushedAt === null || now - lastFlushedAt > ROUTE_FLUSH_INTERVAL_MS;
+}
