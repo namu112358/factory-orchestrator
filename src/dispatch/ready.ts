@@ -1,4 +1,5 @@
 import { isShadow } from "../director/contract.ts";
+import type { GithubClient } from "../github/client.ts";
 import { namingOf } from "../repository/naming.ts";
 import {
   graphqlError,
@@ -10,7 +11,7 @@ import {
   type ReadyRequest,
 } from "./core/dispatch.ts";
 import type { Deps, LabelDirector } from "./deps.ts";
-import { githubCall, githubHeaders } from "./github-call.ts";
+import { githubCall, writeClient } from "./github-call.ts";
 import { failedCall, notConfigured, recordWrite, REPOSITORY, type WriteOutcome } from "./write.ts";
 
 /**
@@ -75,12 +76,14 @@ async function markReady(
 ): Promise<WriteOutcome> {
   const token = env.GITHUB_WRITE_TOKEN;
   if (!token || !REPOSITORY.test(env.GITHUB_REPOSITORY ?? "")) return notConfigured();
-  const api = env.GITHUB_API_URL || "https://api.github.com";
-  const headers = githubHeaders(token);
+  const { client, repo } = writeClient(env, token, d);
   const read = await githubCall(
     d,
-    `${api}/repos/${env.GITHUB_REPOSITORY}/pulls/${request.pr}`,
-    { method: "GET", headers },
+    () =>
+      client.request("GET /repos/{owner}/{repo}/pulls/{pull_number}", {
+        ...repo,
+        pull_number: request.pr,
+      }),
     attempts,
   );
   const answer = (detail: WriteOutcome["detail"], verdict: GithubVerdict, status: number) => ({
@@ -95,21 +98,25 @@ async function markReady(
     if (check.kind === "stale") console.warn("古い頼みなので、PR を Ready にしません", request);
     return answer(check.kind === "stale" ? "stale" : "unchanged", { kind: "ok" }, read.status);
   }
+  return await markReadyByGraphql(d, client, check.nodeId, { request, attempts });
+}
+
+/** GraphQL の誤りも 200 で返るので、Octokit の graphql（誤りを投げる）でなく、答えをそのまま読む */
+async function markReadyByGraphql(
+  d: Deps,
+  client: GithubClient,
+  nodeId: string,
+  { request, attempts }: { request: ReadyRequest; attempts: number },
+): Promise<WriteOutcome> {
   const write = await githubCall(
     d,
-    `${api}/graphql`,
-    {
-      method: "POST",
-      headers: { ...headers, "content-type": "application/json" },
-      body: JSON.stringify({ query: MARK_READY_MUTATION, variables: { id: check.nodeId } }),
-    },
+    () =>
+      client.request("POST /graphql", { query: MARK_READY_MUTATION, variables: { id: nodeId } }),
     attempts,
   );
-  if (write.verdict.kind !== "ok") return answer("written", write.verdict, write.status);
-  if (!markedReady(write.body)) {
-    const graphql = graphqlError(write.body);
-    console.error("GraphQL の答えが、Ready になったことを示しません", request, graphql?.type);
-    return { verdict: { kind: "fatal" }, detail: "written", httpStatus: write.status, graphql };
-  }
-  return answer("written", { kind: "ok" }, write.status);
+  if (write.verdict.kind !== "ok" || markedReady(write.body))
+    return { verdict: write.verdict, detail: "written", httpStatus: write.status, graphql: null };
+  const graphql = graphqlError(write.body);
+  console.error("GraphQL の答えが、Ready になったことを示しません", request, graphql?.type);
+  return { verdict: { kind: "fatal" }, detail: "written", httpStatus: write.status, graphql };
 }

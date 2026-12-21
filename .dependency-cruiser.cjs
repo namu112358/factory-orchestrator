@@ -28,6 +28,7 @@ const EXPOSED = {
   repository: ["naming.ts", "repository.ts"],
   github: [
     "api.ts",
+    "client.ts",
     "observe.ts",
     "pull-ledger.ts",
     "read-token.ts",
