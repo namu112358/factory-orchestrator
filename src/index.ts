@@ -132,9 +132,10 @@ async function handleBatch(batch: MessageBatch<unknown>, env: Env): Promise<void
 async function runHourly(
   env: Env,
   scheduledTime: number,
-  startedAt: number,
   rowids: Awaited<ReturnType<typeof readRowids>> | null,
 ): Promise<void> {
+  // リポジトリごとの長さを残す（前のリポジトリにかかった時間を数えない）
+  const startedAt = Date.now();
   // 渡し直しが落ちても（受け箱を読めないなど）、突き合わせは続ける
   const forward = await forwardPendingSafely(env);
   const result = await runReconcile(env);
@@ -178,7 +179,6 @@ export default withCoverage({
    * 渡し直し・突き合わせ・人待ちのまとめを回す（runHourly）。1 つのリポジトリで落ちても、ほかのリポジトリは続ける
    */
   async scheduled(controller, env): Promise<void> {
-    const startedAt = Date.now();
     // 1 日の書き込みの見積もりの目印は、書く前に読む（読めなければ残さない）
     const rowids = await readRowids(env.DB).catch((error: unknown) => {
       console.error("表ごとの rowid を読めませんでした", error);
@@ -187,7 +187,7 @@ export default withCoverage({
     });
     await eachWatched(
       env,
-      (scoped) => runHourly(scoped, controller.scheduledTime, startedAt, rowids),
+      (scoped) => runHourly(scoped, controller.scheduledTime, rowids),
       (repository, error) => {
         console.error("毎時の仕事が落ちました", repository, error);
         reportCaughtError(error, "scheduled");
