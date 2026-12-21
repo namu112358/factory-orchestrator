@@ -39,6 +39,7 @@ import { promiseOf } from "../../../src/flow/core/promise.ts";
 import { AI_DEADLINE_MS } from "../../../src/flow/core/rules.ts";
 import type { Action } from "../../../src/flow/core/types.ts";
 import type { MainCiRequest } from "../../../src/github/core/main-ci-request.ts";
+import type { ParentIssueRequest } from "../../../src/github/core/parent-issue.ts";
 import { forwardPendingSafely } from "../../../src/ingest/forward.ts";
 import { handleGithub, handleSignal } from "../../../src/ingest/ingest.ts";
 import {
@@ -179,9 +180,12 @@ export class Factory {
   readonly github = new FakeGithub();
   readonly fireQueue: Queued<FireRequest>[] = [];
   readonly syncQueue: Queued<LabelSync>[] = [];
-  /** 本物では syncQueue と同じキュー。突き合わせが積む土台の CI の Issue の頼みも、ここに入る */
+  /**
+   * 本物では syncQueue と同じキュー。突き合わせが積む土台の CI の Issue の頼みと、受け口が積む親の Issue の確かめも、
+   * ここに入る
+   */
   readonly statusQueue: Queued<
-    StatusRequest | CommentRequest | UpdateBranchRequest | MainCiRequest
+    StatusRequest | CommentRequest | UpdateBranchRequest | MainCiRequest | ParentIssueRequest
   >[] = [];
   /** 本物では syncQueue と同じキュー（受け手も同じ handleGithubSyncBatch） */
   readonly readyQueue: Queued<ReadyRequest>[] = [];
@@ -309,7 +313,7 @@ export class Factory {
       getByName: () => (this.directorDown ? down : watched),
     } as unknown as Env["DIRECTOR"];
     const syncQueue = {
-      sendBatch: (messages: Iterable<MessageSendRequest<MainCiRequest>>) =>
+      sendBatch: (messages: Iterable<MessageSendRequest<MainCiRequest | ParentIssueRequest>>) =>
         promiseOf(() => {
           if (this.queueDown) throw new Error("キューに送れない（試験）");
           for (const m of messages) {
