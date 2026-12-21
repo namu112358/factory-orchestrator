@@ -7,6 +7,7 @@ import { describe, it } from "node:test";
 
 import { checkValues, placeList } from "../../scripts/check-worker-values.ts";
 import {
+  DEPLOY_SET_VARS,
   parseJsonc,
   renderConfig,
   valuesOf,
@@ -166,8 +167,8 @@ describe("placeList（まとめに出す置き場の一覧）", () => {
     const expected = ENV_NAMES.map((r) =>
       r.prefix
         ? "ROUTINE_FIRE_PORTS_BY_LOGIN"
-        : r.name === "GIT_SHA"
-          ? "GIT_SHA"
+        : DEPLOY_SET_VARS.has(r.name)
+          ? r.name
           : `${r.kind === "secret" ? "WORKER_SECRET_" : "WORKER_VAR_"}${r.name}`,
     );
     assert.deepEqual([...shown].sort(byCodeUnit), [...expected].sort(byCodeUnit));

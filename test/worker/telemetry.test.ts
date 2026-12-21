@@ -116,6 +116,27 @@ describe("送る設定", () => {
     expect(fallow.routes.start, "ルートの数え手を始める").toHaveBeenCalledTimes(1);
   });
 
+  it("束ねに入ったパッケージの一覧があれば、送る前に依存として足す。無ければ送る物を変えない", async () => {
+    const withPackages = await freshTelemetry();
+    withPackages.prepareTelemetry({ ...SENDING, BUNDLED_PACKAGES: "valibot" } as unknown as Env);
+    const config = fallow.createCloudflareBeacon.mock.calls[0]?.[0] as {
+      beforeSend?: (payload: object) => object;
+    };
+    const beforeSend = config.beforeSend;
+
+    expect(beforeSend?.({ functions: [] }), "依存を足す").toEqual({
+      functions: [],
+      dependencies: [{ name: "valibot", calls: 0, functionsCalled: 0 }],
+    });
+
+    vi.clearAllMocks();
+    const without = await freshTelemetry();
+    without.prepareTelemetry(SENDING);
+    expect(fallow.createCloudflareBeacon.mock.calls[0]?.[0], "口を足さない").not.toHaveProperty(
+      "beforeSend",
+    );
+  });
+
   it("fetch の終わりに数え、ルートは最初と、前から 15 秒より後にだけ送る", async () => {
     const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
     const telemetry = await freshTelemetry();

@@ -2,12 +2,21 @@
  * Fallow Cloud へ実行時カバレッジ（配る前に付けた Istanbul の計数）・誤り・ルートの数を送る（docs/runbooks/fallow.md）。
  * 送るかは src/telemetry/core/coverage.ts が決める。送れなくても呼び出しの結果は変えない（beacon は投げない）。
  */
-import { type CloudflareBeacon, createCloudflareBeacon } from "@fallow-cli/beacon/cloudflare";
+import {
+  type CloudflareBeacon,
+  type CloudflareBeaconConfig,
+  createCloudflareBeacon,
+} from "@fallow-cli/beacon/cloudflare";
 import { captureError, captureRequestError, withErrorCapture } from "@fallow-cli/beacon/errors";
 import { withErrorBreakdown } from "@fallow-cli/beacon/errors-breakdown";
 import { createRouteUsage, type RouteUsage } from "@fallow-cli/beacon/routes";
 
-import { coverageConfigOf, type CoverageVars, shouldFlushRoutes } from "./core/coverage.ts";
+import {
+  coverageConfigOf,
+  type CoverageVars,
+  loadedPackagesOf,
+  shouldFlushRoutes,
+} from "./core/coverage.ts";
 
 type Waiter = { waitUntil(promise: Promise<unknown>): void };
 
@@ -38,9 +47,21 @@ export function prepareTelemetry(env: CoverageEnv): void {
   const routes = createRouteUsage({ ...config, flushIntervalMs: 0 });
   routes.start();
   telemetry = {
-    beacon: createCloudflareBeacon(withErrorCapture(withErrorBreakdown(config))),
+    beacon: createCloudflareBeacon(
+      withErrorCapture(withErrorBreakdown({ ...config, ...withLoadedPackages(env) })),
+    ),
     routes,
   };
+}
+
+/**
+ * Workers 向けの beacon は依存を送らないので、束ねに入った npm パッケージを、送る前に足す（Node の Istanbul の集め手が
+ * 読まれたモジュールから作るのと同じ形）。一覧が無ければ何も足さない
+ */
+function withLoadedPackages(env: CoverageEnv): Pick<CloudflareBeaconConfig, "beforeSend"> {
+  const dependencies = loadedPackagesOf(env.BUNDLED_PACKAGES);
+  if (dependencies === null) return {};
+  return { beforeSend: (payload) => ({ ...payload, dependencies }) };
 }
 
 /** 受け止めて続ける誤りを数える（Cron とアラームだけ。docs/runbooks/fallow.md） */
