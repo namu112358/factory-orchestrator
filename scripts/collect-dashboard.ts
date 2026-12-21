@@ -63,33 +63,6 @@ export const wranglerArgs = (opts: Pick<Options, "database" | "mode">, sql: stri
  */
 const queryRows = (opts: Options, file: string): Record<string, unknown>[] => {
   const template = readFileSync(new URL(`../queries/${file}`, import.meta.url), "utf8");
-  // 一時の試し（Sonar S8705 がどの値を追っているかを見る）。動かさない
-  if (process.env["SONAR_PROBE_A"] === "1")
-    execFileSync(process.execPath, [WRANGLER, "d1", databaseName(opts.database), "--command=x"]);
-  if (process.env["SONAR_PROBE_B"] === "1")
-    execFileSync(process.execPath, [
-      WRANGLER,
-      "d1",
-      `--command=${renderQuery(template, opts.repository, 0)}`,
-    ]);
-  if (process.env["SONAR_PROBE_C"] === "1")
-    execFileSync(process.execPath, [
-      WRANGLER,
-      "d1",
-      `--command=${renderQuery(template, "a/b", opts.since)}`,
-    ]);
-  if (process.env["SONAR_PROBE_D"] === "1")
-    execFileSync(process.execPath, [
-      WRANGLER,
-      "d1",
-      `--command=${renderQuery(template, "a/b", 0)}`,
-    ]);
-  if (process.env["SONAR_PROBE_E"] === "1")
-    execFileSync(process.execPath, [
-      WRANGLER,
-      "d1",
-      opts.mode === "local" ? "--local" : "--remote",
-    ]);
   const args = wranglerArgs(opts, renderQuery(template, opts.repository, opts.since));
   const stdout = execFileSync(process.execPath, args, {
     encoding: "utf8",
