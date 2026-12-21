@@ -7,16 +7,16 @@
   "scripts": {
     "types": "wrangler types",
     "typecheck": "wrangler types && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.core.json",
-    "lint": "oxlint --type-aware --deny-warnings && knip && depcruise src && ast-grep scan --no-ignore hidden && pnpm run debt",
+    "lint": "oxlint --type-aware --deny-warnings && knip && depcruise src && ast-grep scan --no-ignore hidden && node --run debt",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
-    "test": "pnpm run test:core && pnpm run test:hooks && pnpm run test:scripts && pnpm run test:rules && pnpm run test:worker",
+    "test": "node --run test:core && node --run test:hooks && node --run test:scripts && node --run test:rules && node --run test:worker",
     "test:core": "node --experimental-strip-types --no-warnings --test \"test/core/*.test.ts\"",
     "test:hooks": "node --experimental-strip-types --no-warnings --test \"test/hooks/*.test.ts\"",
     "test:scripts": "node --experimental-strip-types --no-warnings --test \"test/scripts/*.test.ts\"",
     "test:rules": "ast-grep test --skip-snapshot-tests",
     "test:worker": "vitest run",
-    "test:coverage": "vitest run --coverage && node --experimental-strip-types --no-warnings --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-coverage-include=\"scripts/**\" --test-coverage-include=\".claude/hooks/**\" --test-reporter=dot --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/node.lcov \"test/core/*.test.ts\" \"test/hooks/*.test.ts\" \"test/scripts/*.test.ts\" && pnpm run test:rules",
+    "test:coverage": "vitest run --coverage && node --experimental-strip-types --no-warnings --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-coverage-include=\"scripts/**\" --test-coverage-include=\".claude/hooks/**\" --test-reporter=dot --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/node.lcov \"test/core/*.test.ts\" \"test/hooks/*.test.ts\" \"test/scripts/*.test.ts\" && node --run test:rules",
     "debt": "node --experimental-strip-types --no-warnings scripts/debt-gate.ts"
   },
   "dependencies": {

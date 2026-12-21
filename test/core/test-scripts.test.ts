@@ -15,7 +15,7 @@ const globsOf = (command: string): string[] =>
   [...command.matchAll(/"(test\/[^"]+\.test\.ts)"/gu)].map((m) => m[1]);
 
 const runsOf = (command: string): string[] =>
-  [...command.matchAll(/pnpm run (\S+)/gu)].map((m) => m[1]);
+  [...command.matchAll(/node --run (\S+)/gu)].map((m) => m[1]);
 
 describe("CI のテスト（pnpm run test:coverage）は、pnpm test と同じテストを流す", () => {
   it("pnpm test が流すのは、test:coverage が受け持つものだけ", () => {
