@@ -1,8 +1,33 @@
 import type { LabelFlags } from "../../flow/core/labels.ts";
 import { autoRefinable } from "../../flow/core/triage.ts";
 import type { Job, Phase, RunEnd } from "../../flow/core/types.ts";
+import type { AuthorTrust } from "../../github/core/observe.ts";
 
 export type NextWork = { phase: Phase; job?: Job; auto?: boolean };
+
+/** 最後に閉じた後（今の仕事のまとまり）に、係の回が無い。自動で拾えるのは、この Issue だけ（plan.ts の fresh と同じ数え方） */
+export function noRunsYet(ledger: {
+  closedAt: number | null;
+  runs: readonly { requestedAt: number }[];
+}): boolean {
+  const opened = ledger.closedAt ?? Number.NEGATIVE_INFINITY;
+  return !ledger.runs.some((r) => r.requestedAt > opened);
+}
+
+/** 自動で拾える Issue を、書いた人で拾わなかった理由（outside: 外の人・unverified: 確かめられなかった） */
+export type AutoSkip = Exclude<AuthorTrust, "trusted">;
+
+/**
+ * 自動で拾える新しい Issue（fresh で autoRefinable）を、書いた人を信頼できずに拾わなかった理由。拾うか・拾わない理由が無ければ
+ * null。書いた人は、新しい Issue を自動で拾うかだけに使う（人が next:refine を付けたもの・動いている Issue には使わない）
+ */
+export function autoSkipOf(
+  fresh: boolean,
+  labels: readonly string[],
+  trust: AuthorTrust,
+): AutoSkip | null {
+  return fresh && trust !== "trusted" && autoRefinable(labels) ? trust : null;
+}
 
 /**
  * plan の 8 段め（次の仕事）のうち、合図と最後の回から決まるもの。自動で拾う（flow/core/triage.ts）のは、このまとまりで係が

@@ -8,6 +8,7 @@ import {
   REVIEW_WRITERS,
 } from "../../flow/core/rules.ts";
 import { intAtLeast, record } from "../../flow/core/schema.ts";
+import { autoRefinable } from "../../flow/core/triage.ts";
 import {
   DEFAULT_NAMING,
   isCiCheck,
@@ -88,8 +89,15 @@ export type ObservedPull = {
 };
 
 /**
+ * Issue を書いた人を、係が自動で拾ってよいか。trusted: 内の人（author_association が REVIEW_WRITERS）か GitHub App の bot に
+ * 見える・書き込みの権限があると GitHub に聞いた。outside: 権限が無いと聞いた。unverified: 聞けなかった・聞かなかった
+ */
+export type AuthorTrust = "trusted" | "outside" | "unverified";
+
+/**
  * pull: Issue のブランチの PR のうち、いちばん新しい開いた PR。開いた PR が無ければ、いちばん新しい PR。
  * blockedBy: 開いている前提の Issue（GitHub の Issue の依存の blocked by）の数。無ければ 0 と読む
+ * authorTrust: 書いた人の信頼（自動のリファインメントで拾うかだけに使う）。observe は必ず入れる。無ければ trusted として扱う
  */
 export type Observed = {
   issue: number;
@@ -101,6 +109,7 @@ export type Observed = {
   fields: FieldValues;
   blockedBy?: number;
   pull: ObservedPull | null;
+  authorTrust?: AuthorTrust;
 };
 
 const STATUS_CATEGORIES = [
@@ -146,10 +155,40 @@ const issueShape = record({
   status: v.optional(v.unknown()),
   issue_field_values: v.optional(v.unknown()),
   issue_dependencies_summary: v.optional(v.unknown()),
+  user: nested({ login: text, type: text }),
+  author_association: text,
 });
 
 // blocked_by は開いている前提だけを数える（閉じたものも含む数は total_blocked_by）。依存を変えた直後の数秒は、前の数を返す
 const dependenciesShape = record({ blocked_by: intAtLeast(0) });
+
+type IssueJson = v.InferOutput<typeof issueShape>;
+
+/**
+ * GitHub に聞かずに信頼する書いた人。bot の書いた Issue は、このリポジトリに入れた GitHub App のもの（入れるのは管理者。
+ * 係の Issue もこれ）。bot の権限は collaborators の道で聞けない
+ */
+const trustedByLook = (r: IssueJson): boolean =>
+  r.user.type === "Bot" ||
+  (r.author_association !== null && REVIEW_WRITERS.includes(r.author_association));
+
+/**
+ * 書き込みの権限を GitHub に聞く、Issue を書いた人（小文字）。自動のリファインメントで拾いうる（autoRefinable）Issue で、
+ * 内の人にも bot にも見えないときだけ。ほかは null（聞かない）
+ */
+export function authorToAsk(json: unknown): string | null {
+  const r = read(issueShape, json);
+  if (r === null || trustedByLook(r) || !autoRefinable(r.labels.filter(present))) return null;
+  const login = r.user.login;
+  return login === null || login === "" ? null : login.toLowerCase();
+}
+
+/** writer: authorToAsk の人の書き込みの権限（聞けない・聞かなければ null か undefined） */
+function authorTrustOf(json: unknown, writer: boolean | null | undefined): AuthorTrust {
+  const r = read(issueShape, json);
+  if (r !== null && trustedByLook(r)) return "trusted";
+  return writer === true ? "trusted" : writer === false ? "outside" : "unverified";
+}
 
 /** 形は組織ごとに確かめていない（このリポジトリには無い）ので、名前と値の置き場を広く読む */
 export function readFields(value: unknown): FieldValues {
@@ -505,14 +544,17 @@ export type Reads = {
   compare?: unknown;
   /** author_association では数えなかった書き手のうち、書き込みの権限があると分かった人（小文字） */
   writers?: ReadonlySet<string>;
+  /** Issue を書いた人（authorToAsk）の書き込みの権限。聞かなかった・聞けなければ無いか null */
+  authorWriter?: boolean | null;
 };
 
 /**
  * 読まなかった答えの値は none・null・false にする。閉じた・マージされた PR のチェックとレビューは読まない（決めるのに使わない）
  */
 export function observe(reads: Reads, naming: Naming = DEFAULT_NAMING): Observed | null {
-  const issue = readIssue(reads.issue);
-  if (issue === null) return null;
+  const base = readIssue(reads.issue);
+  if (base === null) return null;
+  const issue = { ...base, authorTrust: authorTrustOf(reads.issue, reads.authorWriter) };
   const row = pickPull(reads.pulls, issue.issue, naming);
   if (row === null) return { ...issue, pull: null };
   const none: Check = { state: "none", completedAt: null };

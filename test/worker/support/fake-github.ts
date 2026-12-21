@@ -114,10 +114,17 @@ export class FakeGithub {
   readonly files = new Map<number, unknown[]>();
   /** 番号 → `GET /issues/{n}/events` の答え。古い順 */
   readonly events = new Map<number, unknown[]>();
+  /** Issue を書いた人。置かない Issue は、持ち主（OWNER）が書いたものとして答える */
+  readonly authors = new Map<number, { login: string; association: string; type?: string }>();
   /** 書き手の login（小文字）→ role_name（admin・maintain・write・triage・read）。無い人は read */
   readonly permissions = new Map<string, string>();
   /** 小文字のログイン名 → 返す status */
   readonly permissionFailures = new Map<string, number>();
+  /**
+   * 小文字のログイン名。権限を聞くと、呼んだ側の時間切れ（AbortSignal.timeout が切れた）と同じ誤りで、待たずに落とす
+   * （指揮の読む時間切れは 10 秒で、hangNext では試験が長くなるため）
+   */
+  readonly permissionTimeouts = new Set<string>();
   readonly hooks: { id: number; config: { url: string } }[] = [];
   /** hook の ID → 新しい順の配達 */
   readonly deliveries = new Map<
@@ -131,6 +138,7 @@ export class FakeGithub {
   readonly calls: { method: string; path: string }[] = [];
   failNext: { count: number; status: number } = { count: 0, status: 502 };
   hangNext = 0;
+
   /** `PUT /pulls/{n}/update-branch` が受けた頼み（断ったものも） */
   readonly branchUpdates: { pr: number; expectedHeadSha: string | undefined }[] = [];
   /** 置くと、markPullRequestReadyForReview に、200 でこの誤りを返す（draft は外さない） */
@@ -319,6 +327,11 @@ export class FakeGithub {
       number: issue,
       state: this.closed.has(issue) ? "closed" : "open",
       labels: this.labelsOf(issue).map((name) => ({ name })),
+      user: {
+        login: this.authors.get(issue)?.login ?? "owner-person",
+        type: this.authors.get(issue)?.type ?? "User",
+      },
+      author_association: this.authors.get(issue)?.association ?? "OWNER",
       ...(this.bodies.has(issue) ? { body: this.bodies.get(issue) } : {}),
       ...(this.statuses.has(issue) ? { status: this.statuses.get(issue) } : {}),
       ...(this.blockedBy.has(issue)
@@ -338,6 +351,16 @@ export class FakeGithub {
         completed: children.filter((c) => this.closed.has(c)).length,
       },
     });
+  }
+
+  private permissionJson(login: string): Response {
+    if (this.permissionTimeouts.has(login))
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    const failure = this.permissionFailures.get(login);
+    if (failure !== undefined) return Response.json({ message: "failed" }, { status: failure });
+    const role = this.permissions.get(login) ?? "read";
+    const legacy = role === "maintain" ? "write" : role === "triage" ? "read" : role;
+    return Response.json({ permission: legacy, role_name: role, user: null });
   }
 
   private read(pathname: string, query: URLSearchParams, url?: URL): Response {
@@ -416,14 +439,7 @@ export class FakeGithub {
       return Response.json(this.pullJson(found));
     }
     const permission = /^\/collaborators\/([^/]+)\/permission$/u.exec(path);
-    if (permission) {
-      const login = decodeURIComponent(permission[1]).toLowerCase();
-      const failure = this.permissionFailures.get(login);
-      if (failure !== undefined) return Response.json({ message: "failed" }, { status: failure });
-      const role = this.permissions.get(login) ?? "read";
-      const legacy = role === "maintain" ? "write" : role === "triage" ? "read" : role;
-      return Response.json({ permission: legacy, role_name: role, user: null });
-    }
+    if (permission) return this.permissionJson(decodeURIComponent(permission[1]).toLowerCase());
     if (path === "/hooks") {
       if (this.hooksStatus !== null)
         return Response.json({ message: "failed" }, { status: this.hooksStatus });

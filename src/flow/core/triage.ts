@@ -5,6 +5,7 @@
  * 自動のリファインメントは、優先度のラベルがある Issue だけを拾う（人が一度見て優先度を付けたことを、拾ってよい印にする）。
  * 拾う上限より重い危険度・手間（未決の点を AI が決めない）・実装しない種類（exclude）・人待ち・人が進める Issue は拾わない。
  * 中身の判定は、リファインメントの手順（docs/jobs/refine.md）が質問（blocked）か人の番（refined-interactive）に倒す。
+ * 書いた人を信頼できない Issue も拾わない（ラベルでは分からないので、指揮が書いた人を確かめる。director/core/next-work.ts の autoSkipOf）。
  */
 import { FLOW, type ScopeLine } from "./flow.ts";
 import { humanHeld, LABELS, labelFlags } from "./labels.ts";

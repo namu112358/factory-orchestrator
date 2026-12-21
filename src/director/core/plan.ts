@@ -60,7 +60,7 @@ import {
   type Write,
   writesOf,
 } from "./label-of.ts";
-import { blockedStart, nextWork } from "./next-work.ts";
+import { type AutoSkip, autoSkipOf, blockedStart, nextWork } from "./next-work.ts";
 import { fixNext, makesPull } from "./reassess.ts";
 import { type Requested, requeueStep } from "./requeue.ts";
 
@@ -225,6 +225,8 @@ export type Plan = {
   rank: number;
   /** 前提の Issue が開いていて着手を止めたときの、開いている前提の数。止めていなければ 0 */
   blockedBy: number;
+  /** 自動で拾える新しい Issue を、書いた人で拾わなかった理由（next-work.ts の autoSkipOf） */
+  autoSkip?: AutoSkip | null;
 };
 
 /**
@@ -252,6 +254,7 @@ type Derived = {
   stake: Stake;
   /** 人の札なしに、優先度のラベルで拾ったリファインメント（flow/core/triage.ts） */
   auto?: boolean;
+  autoSkip?: AutoSkip | null;
 };
 type Partial_ = Partial<Derived> & { phase: Phase };
 
@@ -580,13 +583,14 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
 
   // 8. 次の仕事
   const fresh = autoRefine && runs.length === 0 && obs.pull === null;
-  const next = nextWork(f, last, fresh, obs.labels);
+  const trust = obs.authorTrust ?? "trusted";
+  const next = nextWork(f, last, fresh && trust === "trusted", obs.labels);
   if (next) return result(next);
   if (work.length > 0) {
     const waited = raise("missing", last?.run ?? null, null);
     if (waited) return result(waited);
   }
-  return result({ phase: "human-driven" });
+  return result({ phase: "human-driven", autoSkip: autoSkipOf(fresh, obs.labels, trust) });
 }
 
 function pullPhase(
@@ -693,9 +697,9 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
       options.statusNames ?? DEFAULT_STATUS_NAMES,
     ),
   );
-  const { phase, job, nextAt } = d;
+  const { phase, job, nextAt, autoSkip = null } = d;
   const rank = queueRank(seen.labels, d.auto === true);
-  return { issue: obs.issue, phase, wait: d.wait, job, actions, nextAt, rank, blockedBy };
+  return { issue: obs.issue, phase, wait: d.wait, job, actions, nextAt, rank, blockedBy, autoSkip };
 }
 
 /** 関門の枠の種類（直し・見直し・レビュー待ちは実装の枠） */

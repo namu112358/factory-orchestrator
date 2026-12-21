@@ -100,3 +100,43 @@ describe("関門の並びの順（rank）", () => {
     assert.deepEqual(selectToStart(states, undefined, { perOwner: 2, total: null }), [3, 2]);
   });
 });
+
+describe("自動で拾う Issue を書いた人（Issue #783）", () => {
+  const opts = { room: true, autoRefine: true };
+
+  it("書いた人を信頼できなければ拾わず、理由（外の人・確かめられなかった）を出す", () => {
+    for (const trust of ["outside", "unverified"] as const) {
+      const p = plan(
+        ledger(),
+        observed({ labels: ["priority:p1"], authorTrust: trust }),
+        NOW,
+        opts,
+      );
+      assert.equal(p.phase, "human-driven", trust);
+      assert.equal(fires(p).length, 0, trust);
+      assert.equal(p.autoSkip, trust);
+      assert.equal(
+        p.actions.some((a) => a.type === "labels"),
+        false,
+        "ラベルは書かない",
+      );
+    }
+    const trusted = plan(
+      ledger(),
+      observed({ labels: ["priority:p1"], authorTrust: "trusted" }),
+      NOW,
+      opts,
+    );
+    assert.equal(trusted.job, "refine");
+    assert.equal(trusted.autoSkip, null);
+  });
+
+  it("人の合図（next:refine）・拾う候補でない Issue・切り替えが切なら、書いた人を見ない（理由も出さない）", () => {
+    const outside = (labels: string[], options = opts) =>
+      plan(ledger(), observed({ labels, authorTrust: "outside" }), NOW, options);
+    assert.equal(outside(["priority:p1", LABELS.refine]).job, "refine");
+    assert.equal(outside(["priority:p1", LABELS.refine]).autoSkip, null);
+    assert.equal(outside(["type:feat"]).autoSkip, null);
+    assert.equal(outside(["priority:p1"], { room: true, autoRefine: false }).autoSkip, null);
+  });
+});
