@@ -60,6 +60,11 @@ describe("起動の依頼", () => {
       { sessionId: "s1", sessionUrl: "https://x/s1" },
     );
     assert.deepEqual(parseFireResponse(null), { sessionId: null, sessionUrl: null });
+    assert.deepEqual(parseFireResponse([]), { sessionId: null, sessionUrl: null });
+    assert.deepEqual(
+      parseFireResponse({ claude_code_session_id: "", claude_code_session_url: 1 }),
+      { sessionId: null, sessionUrl: null },
+    );
   });
 });
 
