@@ -38,6 +38,7 @@ const firedRuns = (f: Factory) =>
   });
 
 describe("9 件を同時に流した本物の流れ（Issue #194）", () => {
+  // 時間切れを既定（5 秒）より長くする: 受け口から偽の GitHub まで多くの段を 1 本で通すので、カバレッジ付きの CI が混むと 5 秒を超える
   it("枠 3 つの待ちの列に、人の止め・出し直し・引き取り・PR の閉じと開き直し・合図の付け直し・CI の失敗・リファインメントの問いが重なっても、作業中は 3 を超えず、同じ回を 2 度起動せず、最後は全部が終わる", async () => {
     const f = await Factory.create("live");
     f.extraVars = { WIP_LIMIT_TOTAL: String(LIMIT) };
@@ -308,5 +309,5 @@ describe("9 件を同時に流した本物の流れ（Issue #194）", () => {
     // 起動は、9 件の最初の回 + 出し直し（I(1)・I(2)）+ 直し（I(4)）+ リファインメントの 2 回めと実装（I(9)）
     expect(f.fire.fired).toBe(9 + 2 + 1 + 2);
     expect(f.fireQueue).toHaveLength(0);
-  });
+  }, 30_000);
 });
