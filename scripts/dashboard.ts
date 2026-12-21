@@ -114,6 +114,9 @@ const HOUR_MS = 60 * 60 * 1000;
 
 export const REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 
+/** D1 の名前。頭が `-` だと wrangler が引数と読むので、頭は英数字か `_` に限る */
+export const DATABASE_PATTERN = /^\w[\w-]*$/u;
+
 /** 出さないキー（人やセッション・ホストに結びつく） */
 export const FORBIDDEN_KEYS = [
   "session_id",
@@ -366,8 +369,7 @@ export const parseArgs = (argv: readonly string[], now: number): Options => {
   if (!REPOSITORY_PATTERN.test(repository))
     throw new Error(`--repository の形が合わない: ${repository}`);
   if (out === undefined) throw new Error("--out が要る");
-  if (!/^[A-Za-z0-9_-]+$/u.test(database))
-    throw new Error(`--database の形が合わない: ${database}`);
+  if (!DATABASE_PATTERN.test(database)) throw new Error(`--database の形が合わない: ${database}`);
   // --remote と --local は、後に書いたほうを使う
   const last = order.findLast(
     (t) => t.kind === "option" && (t.name === "remote" || t.name === "local"),

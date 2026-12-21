@@ -1,12 +1,26 @@
 /**
- * ダッシュボードの材料を集める道具の、外を読む所（wrangler の引数・Issue の題）。値はすべて作り物。
+ * ダッシュボードの材料を集める道具の、外を読み書きする所（wrangler の引数・Issue の題・書き出す先）。値はすべて作り物。
  */
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
 import { describe, it } from "node:test";
 
-import { readTitle, readTitles, wranglerArgs } from "../../scripts/collect-dashboard.ts";
+import {
+  readTitle,
+  readTitles,
+  wranglerArgs,
+  writeDashboard,
+} from "../../scripts/collect-dashboard.ts";
+import { byCodeUnit } from "../../src/flow/core/order.ts";
 
 describe("wranglerArgs", () => {
   it("リポジトリに入れた wrangler を、PATH から探さずに絶対パスで渡す", () => {
@@ -23,9 +37,24 @@ describe("wranglerArgs", () => {
       "routines-metrics",
       "--remote",
       "--json",
-      "--command",
-      "SELECT 1",
+      "--command=SELECT 1",
     ]);
+  });
+
+  // 問い合わせは `-- ` のコメントで始まる。`--command` と分けて渡すと、wrangler が SQL を引数と読む
+  it("SQL は --command= に続けた 1 つの引数で渡す。--local は決まった文字で渡す", () => {
+    const sql = "-- 見本\nSELECT 1;";
+    const args = wranglerArgs({ database: "routines-metrics", mode: "local" }, sql);
+    assert.deepEqual(args.slice(4), ["--local", "--json", `--command=${sql}`]);
+  });
+
+  it("頭が - の D1 の名前（wrangler の引数になる）は渡さない", () => {
+    for (const database of ["--persist-to", "-x", "a b"])
+      assert.throws(
+        () => wranglerArgs({ database, mode: "remote" }, "SELECT 1"),
+        /--database/u,
+        database,
+      );
   });
 });
 
@@ -89,5 +118,31 @@ describe("readTitle", () => {
     const none = fake(() => json({ title: "題" }));
     await readTitles("o/r", [3], { GH_TOKEN: "  " }, none.fetcher);
     assert.equal(none.seen[0]?.headers["authorization"], undefined);
+  });
+});
+
+describe("writeDashboard", () => {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "dashboard-cwd-")));
+  const outside = realpathSync(mkdtempSync(join(tmpdir(), "dashboard-outside-")));
+  symlinkSync(outside, join(cwd, "link"));
+
+  it("今のディレクトリの中に、書き出す先を作って JSON を書く。あれば上書きする", () => {
+    const out = join(cwd, "dashboard");
+    assert.equal(writeDashboard(out, { a: { x: 1 }, b: [] }, cwd), out);
+    assert.deepEqual(readdirSync(out).toSorted(byCodeUnit), ["a.json", "b.json"]);
+    writeDashboard(out, { a: { x: 2 } }, cwd);
+    assert.deepEqual(JSON.parse(readFileSync(join(out, "a.json"), "utf8")), { x: 2 });
+  });
+
+  it("外・`..` で出るパス・外を指すシンボリックリンク・今のディレクトリそのものには書かない", () => {
+    for (const out of [
+      outside,
+      join(outside, "new"),
+      join(cwd, "..", "new"),
+      join(cwd, "link"),
+      cwd,
+    ])
+      assert.throws(() => writeDashboard(out, { a: 1 }, cwd), /外/u, out);
+    assert.deepEqual(readdirSync(outside), []);
   });
 });

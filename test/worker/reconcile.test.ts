@@ -447,6 +447,39 @@ describe("土台のブランチの CI の落ちを Issue にする（Issue #617�
     expect(issueWrites(f), "閉じた後は、作りも閉じもしない").toHaveLength(2);
   });
 
+  it("リファインメントが本文を書き直して印が末尾に移っても、落ちている間は作り直さず、通ったら閉じる", async () => {
+    const f = await Factory.create("live");
+    f.github.checks.set("main", [ciRun("failure")]);
+    await f.cron();
+    await f.pump();
+    const [made] = f.github.created;
+    const number = made?.number ?? 0;
+    f.github.bodies.set(
+      number,
+      [
+        "## 目的",
+        "",
+        "CI を通す。",
+        "",
+        "<details>",
+        "<summary>元の本文</summary>",
+        "",
+        made?.body,
+        "",
+        "</details>",
+      ].join("\n"),
+    );
+
+    await f.cron();
+    await f.pump();
+    expect(f.github.created).toHaveLength(1);
+
+    f.github.checks.set("main", [ciRun("success")]);
+    await f.cron();
+    await f.pump();
+    expect(f.github.closed.has(number)).toBe(true);
+  });
+
   it("書く前に 2 回の突き合わせが作る頼みを積んでも、受け手が開いている Issue を読み直すので 1 つだけ作る", async () => {
     const f = await Factory.create("live");
     f.github.checks.set("main", [ciRun("failure")]);

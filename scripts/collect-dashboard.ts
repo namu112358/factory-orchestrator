@@ -9,13 +9,14 @@
  * 判定と JSON の形は scripts/dashboard.ts（純な関数）。
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
   assertSafe,
   buildDashboard,
+  DATABASE_PATTERN,
   issuesNeedingTitles,
   type Options,
   parseArgs,
@@ -27,6 +28,7 @@ import {
   toReadRow,
   toReviewRow,
 } from "./dashboard.ts";
+import { fileInside, writeInside } from "./paths.ts";
 
 const QUERIES = {
   reviews: "dashboard-reviews.sql",
@@ -39,20 +41,29 @@ const WRANGLER = fileURLToPath(
   new URL("../node_modules/wrangler/bin/wrangler.js", import.meta.url),
 );
 
-/** `node` に渡す引数（リポジトリに入れた wrangler で、SQL を 1 つ流す） */
-export const wranglerArgs = (opts: Pick<Options, "database" | "mode">, sql: string): string[] => [
-  WRANGLER,
-  "d1",
-  "execute",
-  opts.database,
-  `--${opts.mode}`,
-  "--json",
-  "--command",
-  sql,
-];
+const MODE_FLAGS = { remote: "--remote", local: "--local" } as const;
 
 /**
- * 置き換えた SQL を --command で渡す。--remote と --file を合わせると、wrangler は D1 の import の API を通り、
+ * `node` に渡す引数（リポジトリに入れた wrangler で、SQL を 1 つ流す）。どの値も wrangler の引数と読まれない形にする。
+ * D1 の名前はここでも形を確かめ、--remote・--local は決まった文字から選ぶ。SQL は `--command=` に続けて 1 つの引数で渡す
+ * （問い合わせは SQL のコメント `-- ` で始まるので、`--command` と分けると、wrangler が SQL を引数と読んで流せない）
+ */
+export const wranglerArgs = (opts: Pick<Options, "database" | "mode">, sql: string): string[] => {
+  if (!DATABASE_PATTERN.test(opts.database))
+    throw new Error(`--database の形が合わない: ${opts.database}`);
+  return [
+    WRANGLER,
+    "d1",
+    "execute",
+    opts.database,
+    MODE_FLAGS[opts.mode],
+    "--json",
+    `--command=${sql}`,
+  ];
+};
+
+/**
+ * 置き換えた SQL を --command= で渡す。--remote と --file を合わせると、wrangler は D1 の import の API を通り、
  * SELECT の行を返さず（要約の 1 行だけ）、その間 D1 が使えなくなるため、--file は使わない。
  * execFileSync はシェルを通さず、renderQuery がリポジトリの形と時刻を確かめているので、--command に渡しても安全。
  */
@@ -105,6 +116,22 @@ export const readTitles = async (
   return titles;
 };
 
+/**
+ * 書き出す先は今のディレクトリ（cwd）の中に限る。道具はエージェントからも流せるので、思わぬ場所に書かせない（Sonar S8707）。
+ * 書き出す先は実のパスに直して確かめてから作り、JSON も 1 つずつ確かめて書く
+ */
+export const writeDashboard = (
+  out: string,
+  files: Readonly<Record<string, unknown>>,
+  cwd: string,
+): string => {
+  const dir = fileInside(out, cwd);
+  mkdirSync(dir, { recursive: true });
+  for (const [name, value] of Object.entries(files))
+    writeInside(join(dir, `${name}.json`), cwd, `${JSON.stringify(value, null, 2)}\n`);
+  return dir;
+};
+
 const main = async (): Promise<void> => {
   const now = Date.now();
   const opts = parseArgs(process.argv.slice(2), now);
@@ -123,11 +150,8 @@ const main = async (): Promise<void> => {
   // 書く前に 5 つとも守りを通す（1 つでも断られたら、どれも書かない）
   for (const value of Object.values(dashboard))
     assertSafe(value, opts.denyLogins, [opts.repository]);
-  mkdirSync(opts.out, { recursive: true });
-  for (const [name, value] of Object.entries(dashboard)) {
-    writeFileSync(join(opts.out, `${name}.json`), `${JSON.stringify(value, null, 2)}\n`);
-  }
-  console.log(`${Object.keys(dashboard).length} つの JSON を ${opts.out} に書いた`);
+  const dir = writeDashboard(opts.out, dashboard, process.cwd());
+  console.log(`${Object.keys(dashboard).length} つの JSON を ${dir} に書いた`);
 };
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename)
