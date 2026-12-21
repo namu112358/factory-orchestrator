@@ -1,5 +1,5 @@
 /**
- * Fallow Cloud へ実行時カバレッジ（配る前に付けた Istanbul の計数）・誤り・ルートの数を送る（docs/runbooks/fallow.md）。
+ * Fallow Cloud へ実行時カバレッジ（配る前に付けた Istanbul の計数）・関数ごとの時間・誤り・ルートの数を送る（docs/runbooks/fallow.md）。
  * 送るかは src/telemetry/core/coverage.ts が決める。送れなくても呼び出しの結果は変えない（beacon は投げない）。
  */
 import {
@@ -10,6 +10,7 @@ import {
 import { captureError, captureRequestError, withErrorCapture } from "@fallow-cli/beacon/errors";
 import { withErrorBreakdown } from "@fallow-cli/beacon/errors-breakdown";
 import { createRouteUsage, type RouteUsage } from "@fallow-cli/beacon/routes";
+import { withWallTime } from "@fallow-cli/beacon/wall-time";
 
 import {
   coverageConfigOf,
@@ -48,7 +49,7 @@ export function prepareTelemetry(env: CoverageEnv): void {
   routes.start();
   telemetry = {
     beacon: createCloudflareBeacon(
-      withErrorCapture(withErrorBreakdown({ ...config, ...withLoadedPackages(env) })),
+      withWallTime(withErrorCapture(withErrorBreakdown({ ...config, ...withLoadedPackages(env) }))),
     ),
     routes,
   };

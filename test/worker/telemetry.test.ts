@@ -10,6 +10,7 @@ const fallow = vi.hoisted(() => {
     createRouteUsage: vi.fn((_config: unknown) => routes),
     withErrorCapture: vi.fn((config: object) => ({ ...config, capture: true })),
     withErrorBreakdown: vi.fn((config: object) => ({ ...config, breakdown: true })),
+    withWallTime: vi.fn((config: object) => ({ ...config, wallTime: true })),
     captureError: vi.fn(),
     captureRequestError: vi.fn(),
   };
@@ -27,6 +28,7 @@ vi.mock("@fallow-cli/beacon/errors", () => ({
 vi.mock("@fallow-cli/beacon/errors-breakdown", () => ({
   withErrorBreakdown: fallow.withErrorBreakdown,
 }));
+vi.mock("@fallow-cli/beacon/wall-time", () => ({ withWallTime: fallow.withWallTime }));
 
 type Telemetry = typeof import("../../src/telemetry/coverage.ts");
 
@@ -99,16 +101,20 @@ describe("送らない設定（鍵が無い）", () => {
 });
 
 describe("送る設定", () => {
-  it("beacon は isolate に 1 つだけ作り、誤りを集める口で包んだ設定を渡す", async () => {
+  it("beacon は isolate に 1 つだけ作り、誤りを集める口と関数ごとの時間の口で包んだ設定を渡す", async () => {
     const telemetry = await freshTelemetry();
     telemetry.prepareTelemetry(SENDING);
     telemetry.prepareTelemetry(SENDING);
 
     expect(fallow.createCloudflareBeacon, "beacon を 1 度だけ作る").toHaveBeenCalledTimes(1);
-    expect(fallow.createCloudflareBeacon.mock.calls[0]?.[0], "誤りの口で包んだ設定").toMatchObject({
+    expect(
+      fallow.createCloudflareBeacon.mock.calls[0]?.[0],
+      "誤りの口と時間の口で包んだ設定",
+    ).toMatchObject({
       apiKey: "test-beacon-key",
       capture: true,
       breakdown: true,
+      wallTime: true,
     });
     expect(fallow.createRouteUsage.mock.calls[0]?.[0], "タイマーで送らない").toMatchObject({
       flushIntervalMs: 0,
