@@ -10,8 +10,15 @@ describe("突き合わせ: GitHub の API の答えを読む", () => {
       { number: 2, labels: [], pull_request: { url: "u" } },
       { number: -1, labels: [] },
       "x",
+      [3],
+      { number: 4, labels: "next:implement" },
+      { number: 5, labels: ["next:implement", null, { name: 1 }, { name: "" }] },
     ];
-    assert.deepEqual(parseIssues(json), [{ issue: 1, labels: ["next:implement"] }]);
+    assert.deepEqual(parseIssues(json), [
+      { issue: 1, labels: ["next:implement"] },
+      { issue: 4, labels: [] },
+      { issue: 5, labels: [""] },
+    ]);
     assert.deepEqual(parseIssues({ message: "Not Found" }), []);
   });
 });
