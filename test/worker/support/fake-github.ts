@@ -103,6 +103,8 @@ export class FakeGithub {
   readonly bodies = new Map<number, string>();
   /** `POST /issues` で作った Issue */
   readonly created: { number: number; title: string; body: string; labels: string[] }[] = [];
+  /** 置いた Issue だけ、Issue の答えに issue_dependencies_summary が入る（値は開いている前提の数） */
+  readonly blockedBy = new Map<number, number>();
   /** 置いた Issue だけ、Issue の答えに status が入る */
   readonly statuses = new Map<number, { id: number; name: string; category: string }>();
   /** PR の番号 → `GET /pulls/{n}/reviews` の答え */
@@ -316,6 +318,9 @@ export class FakeGithub {
       labels: this.labelsOf(issue).map((name) => ({ name })),
       ...(this.bodies.has(issue) ? { body: this.bodies.get(issue) } : {}),
       ...(this.statuses.has(issue) ? { status: this.statuses.get(issue) } : {}),
+      ...(this.blockedBy.has(issue)
+        ? { issue_dependencies_summary: { blocked_by: this.blockedBy.get(issue) } }
+        : {}),
     };
   }
 
