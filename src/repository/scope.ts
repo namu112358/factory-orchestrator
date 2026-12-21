@@ -63,6 +63,38 @@ export async function lookupScope<E extends ScopeEnv & Queues>(
   };
 }
 
+/**
+ * 係が見るリポジトリごとの環境変数（毎時の仕事を、リポジトリごとに回すのに使う）。環境変数のリポジトリも台帳の行も無ければ、
+ * 渡した env だけ（リポジトリの名前を置いていない配りも、今までどおり 1 回は回す）。台帳を読めなければ、環境変数のリポジトリだけ。
+ * 台帳の行で止めたリポジトリ（paused）は入れない。行の無い環境変数のリポジトリは、止め札でも今までどおり入れる
+ */
+export async function watchedScopes<E extends ScopeEnv & Queues>(env: E): Promise<Scoped<E>[]> {
+  const { repositories } = await watchedRepositoriesOf(env);
+  if (repositories.length === 0) return [env];
+  return repositories
+    .filter((watched) => watched.source === "env" || watched.mode !== "paused")
+    .map((watched) =>
+      watched.source === "env"
+        ? env
+        : withTaggedQueues(repositoryEnv(env, watched), watched.repository),
+    );
+}
+
+/** リポジトリごとに順に回す。1 つのリポジトリで落ちても、ほかのリポジトリは続ける */
+export async function eachWatched<E extends ScopeEnv & Queues>(
+  env: E,
+  run: (scoped: Scoped<E>) => Promise<void>,
+  failed: (repository: string, error: unknown) => void,
+): Promise<void> {
+  for (const scoped of await watchedScopes(env)) {
+    try {
+      await run(scoped);
+    } catch (error) {
+      failed(scoped.GITHUB_REPOSITORY ?? "", error);
+    }
+  }
+}
+
 export async function scopeFor<E extends ScopeEnv & Queues>(
   env: E,
   repository: string,

@@ -8,7 +8,7 @@ import { recordRejection, reject, rejectJson } from "./ingest/rejection.ts";
 import { recordReconcile, runReconcile } from "./reconcile/reconcile.ts";
 import { queueKind } from "./repository/core/queues.ts";
 import { scopedRoute } from "./repository/core/registry.ts";
-import { lookupScope, repositoryOfMessage } from "./repository/scope.ts";
+import { eachWatched, lookupScope, repositoryOfMessage } from "./repository/scope.ts";
 import { handleSlackPress, handleSlackRequest } from "./slack/slack-action.ts";
 import { handleSlackBatch, runDigest } from "./slack/slack.ts";
 import { handleBoard } from "./telemetry/board.ts";
@@ -124,6 +124,40 @@ async function handleBatch(batch: MessageBatch<unknown>, env: Env): Promise<void
   throw new Error(`知らないキューです: ${batch.queue}`);
 }
 
+/**
+ * 1 つのリポジトリの毎時の仕事: まだ指揮に渡せていない出来事を渡し直し、開いている Issue と台帳の Issue を見直しに積む
+ * （src/reconcile/reconcile.ts）。続けて、人待ちの Issue を人ごとにまとめて Slack に出す（src/slack/slack.ts。失敗しても
+ * 突き合わせの記録は残す）
+ */
+async function runHourly(
+  env: Env,
+  scheduledTime: number,
+  startedAt: number,
+  rowids: Awaited<ReturnType<typeof readRowids>> | null,
+): Promise<void> {
+  // 渡し直しが落ちても（受け箱を読めないなど）、突き合わせは続ける
+  const forward = await forwardPendingSafely(env);
+  const result = await runReconcile(env);
+  if (result.status !== "ok")
+    console.error("突き合わせをしませんでした", result.status, result.detail);
+  try {
+    const metas = result.status === "ok" ? (result.issueMeta ?? []) : null;
+    const made = await runDigest(env, scheduledTime, metas);
+    if (made.status === "no-github")
+      console.warn("Issue の姿を読めなかったので、まとめを出しません");
+  } catch (error) {
+    console.error("人待ちのまとめを出せませんでした", error);
+    reportCaughtError(error, "scheduled");
+  }
+  try {
+    await recordReconcile(env, scheduledTime, startedAt, result, forward, rowids);
+  } catch (error) {
+    // D1 に書けなくても、突き合わせ（見直しに積む）は済んでいる。記録は落とす
+    console.error("突き合わせの記録を D1 に書けませんでした", error);
+    reportCaughtError(error, "scheduled");
+  }
+}
+
 export default withCoverage({
   /**
    * 断った応答（4xx）は、返した後で rejected_requests に数を残す（`src/ingest/rejection.ts`。書き込みの失敗は応答を変えない）。
@@ -140,8 +174,8 @@ export default withCoverage({
   },
 
   /**
-   * 毎時: 表ごとの rowid の最大を読み（1 日の書き込みの見積もりの目印。src/d1/d1-usage.ts）、まだ指揮に渡せていない出来事を渡し直し、開いている Issue と台帳の Issue を見直しに積む（src/reconcile/reconcile.ts）。
-   * 続けて、人待ちの Issue を人ごとにまとめて Slack に出す（src/slack/slack.ts。失敗しても突き合わせの記録は残す）
+   * 毎時: 表ごとの rowid の最大を読み（1 日の書き込みの見積もりの目印。src/d1/d1-usage.ts）、係が見るリポジトリごとに、
+   * 渡し直し・突き合わせ・人待ちのまとめを回す（runHourly）。1 つのリポジトリで落ちても、ほかのリポジトリは続ける
    */
   async scheduled(controller, env): Promise<void> {
     const startedAt = Date.now();
@@ -151,27 +185,14 @@ export default withCoverage({
       reportCaughtError(error, "scheduled");
       return null;
     });
-    // 渡し直しが落ちても（受け箱を読めないなど）、突き合わせは続ける
-    const forward = await forwardPendingSafely(env);
-    const result = await runReconcile(env);
-    if (result.status !== "ok")
-      console.error("突き合わせをしませんでした", result.status, result.detail);
-    try {
-      const metas = result.status === "ok" ? (result.issueMeta ?? []) : null;
-      const made = await runDigest(env, controller.scheduledTime, metas);
-      if (made.status === "no-github")
-        console.warn("Issue の姿を読めなかったので、まとめを出しません");
-    } catch (error) {
-      console.error("人待ちのまとめを出せませんでした", error);
-      reportCaughtError(error, "scheduled");
-    }
-    try {
-      await recordReconcile(env, controller.scheduledTime, startedAt, result, forward, rowids);
-    } catch (error) {
-      // D1 に書けなくても、突き合わせ（見直しに積む）は済んでいる。記録は落とす
-      console.error("突き合わせの記録を D1 に書けませんでした", error);
-      reportCaughtError(error, "scheduled");
-    }
+    await eachWatched(
+      env,
+      (scoped) => runHourly(scoped, controller.scheduledTime, startedAt, rowids),
+      (repository, error) => {
+        console.error("毎時の仕事が落ちました", repository, error);
+        reportCaughtError(error, "scheduled");
+      },
+    );
   },
 
   /**
