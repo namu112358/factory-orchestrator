@@ -111,7 +111,7 @@ async function press(
   world: World,
   {
     user = "U0AAAAAAA",
-    director = current,
+    director = current as Director | null,
     over = {} as Partial<SlackActionEnv>,
     repository = undefined as string | undefined,
   } = {},
@@ -143,7 +143,7 @@ async function press(
   const response = await handleSlackRequest(request, slackEnv(sent, over), {
     fetch: world.fetch,
     now: () => NOW,
-    director,
+    ...(director === null ? {} : { director }),
     reject: rejectJson,
   });
   return { response, sent };
@@ -242,6 +242,42 @@ describe("受け口: 台帳のリポジトリの知らせの「相談の文を�
     const read = world.calls.filter((c) => c.url.includes("/repos/"));
     expect(read.length).toBeGreaterThan(0);
     expect(read.every((c) => c.url.includes(`/repos/${OTHER}/`))).toBe(true);
+  });
+
+  it("人の番は、押しに載ったリポジトリの名前の指揮に聞く", async () => {
+    await env.DB.prepare(
+      "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, 'live', '{}', 0)",
+    )
+      .bind(OTHER)
+      .run();
+    const asked: string[] = [];
+    const DIRECTOR = {
+      getByName: (name: string) => {
+        asked.push(name);
+        return current;
+      },
+    } as unknown as SlackActionEnv["DIRECTOR"];
+    const { response } = await press(new World(), {
+      repository: OTHER,
+      director: null,
+      over: { DIRECTOR },
+    });
+    const answer = (await response.json()) as { text: string };
+    expect(answer.text).toBe(consultText(OTHER, 7, CONSULT_GUIDE));
+    expect(asked).toEqual([OTHER]);
+  });
+
+  it("台帳を読めないときは、GitHub を読まず、貼る文を出さない", async () => {
+    const DB = {
+      prepare: () => {
+        throw new Error("D1 に届かない");
+      },
+    } as unknown as SlackActionEnv["DB"];
+    const world = new World();
+    const { response } = await press(world, { repository: OTHER, over: { DB } });
+    const answer = (await response.json()) as { text: string };
+    expect(answer.text).toBe(REFUSAL_TEXT.unverified);
+    expect(world.calls.filter((c) => c.url.includes("/repos/"))).toEqual([]);
   });
 
   it("台帳に無いリポジトリの押しでは、GitHub を読まず、貼る文を出さない", async () => {
