@@ -1,8 +1,5 @@
 import type { FireRateLimit } from "../dispatch/core/dispatch.ts";
 
-/** 指揮は 1 つだけ。受け口も `/state` も、この名前の指揮を使う */
-export const DIRECTOR_NAME = "main";
-
 /**
  * 受け口が D1 に書けなかった記録を、指揮の送り待ちに積んで後で書く。
  * 文は、同じ記録を 2 回書いても 1 行になる形（`ON CONFLICT ... DO NOTHING` など）にする

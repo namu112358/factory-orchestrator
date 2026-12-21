@@ -1,4 +1,5 @@
-import { DIRECTOR_NAME, isShadow, type FireResult } from "../director/contract.ts";
+import { isShadow, type FireResult } from "../director/contract.ts";
+import { directorOf } from "../repository/scope.ts";
 import {
   classifyFireStatus,
   DEFAULT_RETRY_AFTER_SECONDS,
@@ -30,7 +31,7 @@ export async function handleFireBatch(
   deps: Partial<Deps> & { director?: FireDirector } = {},
 ): Promise<void> {
   const d = { ...defaultDeps(), ...deps };
-  const director = deps.director ?? env.DIRECTOR.getByName(DIRECTOR_NAME);
+  const director = deps.director ?? directorOf(env);
   for (const message of batch.messages) {
     if (!isFireRequest(message.body)) {
       console.error("起動の依頼の形が合いません", message.id);

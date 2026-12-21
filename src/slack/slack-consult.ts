@@ -1,5 +1,5 @@
-import { DIRECTOR_NAME } from "../director/contract.ts";
 import { CONSULT_GUIDE } from "../flow/guides.ts";
+import { directorOf } from "../repository/scope.ts";
 /**
  * Slack の「相談の文を出す」のボタン（docs/runbooks/slack.md）。受け口で押した人と古さを確かめ、貼る文を押した人にだけ見せる。
  * GitHub・D1 には書かず、キューにも積まない（何度押しても同じ文が出るだけ）
@@ -27,7 +27,7 @@ async function staleness(
   d: SlackActionDeps,
 ): Promise<Refusal | null> {
   try {
-    const director = d.director ?? env.DIRECTOR.getByName(DIRECTOR_NAME);
+    const director = d.director ?? directorOf(env);
     return (await director.isHumanEntry(press.value.issue, press.value.entry)) ? null : "left";
   } catch (error) {
     console.warn("相談の押しで、指揮に人の番を聞けませんでした", press.value.issue, error);

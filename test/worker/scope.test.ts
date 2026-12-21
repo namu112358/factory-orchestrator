@@ -1,0 +1,221 @@
+/**
+ * 台帳のリポジトリの仕事で使う環境変数（src/repository/scope.ts）と、リポジトリの名前の指揮・リポジトリを載せた依頼
+ */
+import { createMessageBatch, runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { Director } from "../../src/director/director.ts";
+import worker from "../../src/index.ts";
+import { directorOf, repositoryOfMessage, scopeFor } from "../../src/repository/scope.ts";
+
+type Sent = { body: unknown };
+
+const insert = (repository: string, mode: string, settings = "{}") =>
+  env.DB.prepare(
+    "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, ?, ?, 0)",
+  )
+    .bind(repository, mode, settings)
+    .run();
+
+const recordingQueue = (sent: Sent[]) =>
+  ({
+    send: (body: unknown) => {
+      sent.push({ body });
+      return Promise.resolve();
+    },
+    sendBatch: (messages: Iterable<{ body: unknown }>) => {
+      for (const message of messages) sent.push({ body: message.body });
+      return Promise.resolve();
+    },
+  }) as unknown as Queue;
+
+const own = { ...env, GITHUB_REPOSITORY: "owner/one", DIRECTOR_MODE: "live" } as unknown as Env;
+
+afterEach(async () => {
+  await env.DB.exec("DELETE FROM repositories");
+});
+
+describe("scopeFor（台帳のリポジトリの環境変数）", () => {
+  it("行があれば、動かし方・設定・リポジトリを重ね、指揮の名前をリポジトリの名前にする", async () => {
+    await insert("owner/two", "shadow", JSON.stringify({ BASE_BRANCH: "develop" }));
+    const scoped = (await scopeFor(own, "Owner/Two")) as unknown as Record<string, unknown>;
+    expect(scoped.GITHUB_REPOSITORY).toBe("owner/two");
+    expect(scoped.DIRECTOR_MODE).toBe("shadow");
+    expect(scoped.BASE_BRANCH).toBe("develop");
+    expect(scoped.directorName).toBe("owner/two");
+    expect(own.GITHUB_REPOSITORY, "もとの env は変えない").toBe("owner/one");
+  });
+
+  it("行が無いリポジトリ（環境変数のリポジトリも）は null", async () => {
+    expect(await scopeFor(own, "owner/two")).toBeNull();
+    expect(await scopeFor(own, "owner/one")).toBeNull();
+  });
+
+  it("重ねた環境変数のキューは、送る依頼にリポジトリを載せる（もとの依頼は変えない）", async () => {
+    await insert("owner/two", "live");
+    const sent: Sent[] = [];
+    const queue = recordingQueue(sent);
+    const scoped = await scopeFor(
+      { ...own, FIRE_QUEUE: queue, GITHUB_SYNC_QUEUE: queue, SLACK_QUEUE: queue },
+      "owner/two",
+    );
+    const body = { issue: 1, run: 1, job: "implement" };
+    await scoped?.FIRE_QUEUE.sendBatch([{ body }]);
+    await scoped?.GITHUB_SYNC_QUEUE.sendBatch([{ body: { kind: "status", issue: 2, name: "x" } }]);
+    await scoped?.SLACK_QUEUE.send({ kind: "digest", id: "d" });
+    expect(sent.map((s) => repositoryOfMessage(s.body))).toEqual([
+      "owner/two",
+      "owner/two",
+      "owner/two",
+    ]);
+    expect(sent[0]?.body).toEqual({ ...body, repository: "owner/two" });
+    expect(body, "もとの依頼").toEqual({ issue: 1, run: 1, job: "implement" });
+  });
+});
+
+describe("repositoryOfMessage（依頼に載ったリポジトリ）", () => {
+  it("文字列の repository だけを読む", () => {
+    expect(repositoryOfMessage({ issue: 1, repository: "owner/two" })).toBe("owner/two");
+    expect(repositoryOfMessage({ issue: 1 })).toBeUndefined();
+    expect(repositoryOfMessage({ repository: 1 })).toBeUndefined();
+    expect(repositoryOfMessage(null)).toBeUndefined();
+    expect(repositoryOfMessage(["owner/two"])).toBeUndefined();
+  });
+});
+
+describe("directorOf（指揮を引く口）", () => {
+  it("重ねていない環境変数は main、重ねた環境変数はリポジトリの名前の指揮を引く", async () => {
+    const names: string[] = [];
+    const DIRECTOR = {
+      getByName: (name: string) => {
+        names.push(name);
+        return {};
+      },
+    } as unknown as Env["DIRECTOR"];
+    await insert("owner/two", "live");
+    directorOf({ DIRECTOR });
+    const scoped = await scopeFor({ ...own, DIRECTOR }, "owner/two");
+    if (scoped) directorOf(scoped);
+    expect(names).toEqual(["main", "owner/two"]);
+  });
+});
+
+type Scope = { GITHUB_REPOSITORY?: string; DIRECTOR_MODE?: string; BASE_BRANCH?: string };
+const scopeOf = (name: string): Promise<Scope> =>
+  runInDurableObject(env.DIRECTOR.getByName(name), async (instance: Director) => {
+    // 台帳を読み直させる（合図・アラームと同じ道）
+    const { scope } = instance as unknown as {
+      scope: { refresh: (now: number) => Promise<void>; env: Scope };
+    };
+    await scope.refresh(Date.now());
+    return { ...scope.env };
+  });
+
+describe("リポジトリの名前の指揮", () => {
+  it("台帳の行の動かし方・設定で動く", async () => {
+    const name = `owner/scope-${crypto.randomUUID()}`;
+    await insert(name, "live", JSON.stringify({ BASE_BRANCH: "develop" }));
+    const scope = await scopeOf(name);
+    expect(scope.GITHUB_REPOSITORY).toBe(name);
+    expect(scope.DIRECTOR_MODE).toBe("live");
+    expect(scope.BASE_BRANCH).toBe("develop");
+  });
+
+  it("台帳に行が無ければ、止め札として動く（外へ出さない）", async () => {
+    const name = `owner/gone-${crypto.randomUUID()}`;
+    const scope = await scopeOf(name);
+    expect(scope.GITHUB_REPOSITORY).toBe(name);
+    expect(scope.DIRECTOR_MODE).toBe("paused");
+  });
+
+  it("リポジトリの名前の形でない名前の指揮は、Worker の環境変数のまま（台帳を読まない）", async () => {
+    await insert("owner/two", "paused");
+    const scope = await scopeOf(`plain-${crypto.randomUUID()}`);
+    expect(scope.GITHUB_REPOSITORY).toBe(env.GITHUB_REPOSITORY);
+    expect(scope.DIRECTOR_MODE).toBe(env.DIRECTOR_MODE);
+  });
+});
+
+describe("キューの受け手（依頼に載ったリポジトリで分ける）", () => {
+  const acked = async (bodies: unknown[], queueEnv: Env = env) => {
+    const batch = createMessageBatch(
+      "routines-metrics-fire",
+      bodies.map((body, i) => ({ id: `m${i}`, timestamp: new Date(), body, attempts: 1 })),
+    );
+    const done: string[] = [];
+    for (const message of batch.messages) {
+      const ack = message.ack.bind(message);
+      Object.defineProperty(message, "ack", {
+        value: () => {
+          done.push(message.id);
+          ack();
+        },
+      });
+    }
+    await worker.queue(batch, queueEnv);
+    return done;
+  };
+
+  it("台帳に無いリポジトリの依頼は、受け取って捨てる（ほかの依頼は今までどおり受ける）", async () => {
+    const done = await acked([
+      { issue: 1, run: 1, job: "implement", repository: "owner/gone" },
+      { not: "a fire request" },
+    ]);
+    expect(done.toSorted((a, b) => a.localeCompare(b))).toEqual(["m0", "m1"]);
+  });
+
+  it("台帳のリポジトリの依頼は、その行の動かし方で受ける（影なら、起動せずに受け取る）", async () => {
+    const name = `owner/queue-${crypto.randomUUID()}`;
+    await insert(name, "shadow");
+    const done = await acked([{ issue: 7, run: 1, job: "implement", repository: name }]);
+    expect(done).toEqual(["m0"]);
+  });
+
+  it("台帳を読めないときは、台帳のリポジトリの依頼を捨てずに受け直す", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const broken = {
+      ...env,
+      DB: {
+        prepare: () => {
+          throw new Error("D1 が落ちている");
+        },
+      },
+    } as unknown as Env;
+    const batch = createMessageBatch("routines-metrics-fire", [
+      {
+        id: "m0",
+        timestamp: new Date(),
+        body: { issue: 7, run: 1, job: "implement", repository: "owner/two" },
+        attempts: 1,
+      },
+    ]);
+    const [message] = batch.messages;
+    const retry = vi.spyOn(message, "retry");
+    const ack = vi.spyOn(message, "ack");
+    await worker.queue(batch, broken);
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(ack).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+
+  it("束の項目が列挙できなくても（本物の MessageBatch）、キューの名前を読める", async () => {
+    const real = createMessageBatch("routines-metrics-fire", [
+      { id: "m0", timestamp: new Date(), body: { not: "a fire request" }, attempts: 1 },
+    ]);
+    const [message] = real.messages;
+    const ack = vi.spyOn(message, "ack");
+    const hidden = Object.create(
+      {},
+      {
+        queue: { get: () => real.queue, enumerable: false },
+        messages: { get: () => real.messages, enumerable: false },
+        metadata: { get: () => real.metadata, enumerable: false },
+      },
+    ) as MessageBatch<unknown>;
+    await worker.queue(hidden, env);
+    expect(ack).toHaveBeenCalledTimes(1);
+    vi.restoreAllMocks();
+  });
+});

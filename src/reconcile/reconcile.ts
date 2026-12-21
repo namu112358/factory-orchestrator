@@ -1,7 +1,7 @@
 import { beforeD1RowidsMigration, type RowidSnapshot } from "../d1/core/d1-writes.ts";
-import { DIRECTOR_NAME } from "../director/contract.ts";
 import { GithubReader, type RunStatus } from "../github/reader.ts";
 import { repositoryOf } from "../repository/repository.ts";
+import { directorOf } from "../repository/scope.ts";
 import { reconcileWindow } from "../slack/core/reconcile-window.ts";
 import type { IssueMeta } from "../slack/core/slack.ts";
 import { checkMainCi } from "./main-ci.ts";
@@ -44,7 +44,7 @@ export async function runReconcile(
   if ("skipped" in config) {
     return { apiCalls: 0, issues: null, status: "skipped", detail: config.skipped };
   }
-  const director = env.DIRECTOR.getByName(DIRECTOR_NAME);
+  const director = directorOf(env);
   const { sweep, mainCiIssues, parentReopens, ...read } = await readSweep(env, fetcher, Date.now());
   const swept = await director.planSweep(sweep);
   if (mainCiIssues === undefined) return { ...read, swept };
