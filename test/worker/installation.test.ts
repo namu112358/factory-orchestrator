@@ -59,10 +59,15 @@ describe("App のインストールの出来事", () => {
     const got = await send("installation", {
       action: "created",
       installation,
-      repositories: repos("owner/two", env.GITHUB_REPOSITORY.toUpperCase()),
+      repositories: repos("test-owner/two", env.GITHUB_REPOSITORY.toUpperCase()),
     });
-    expect(got).toEqual({ status: 200, body: { stored: false, added: ["owner/two"], paused: [] } });
-    expect(await rows()).toEqual([{ repository: "owner/two", mode: "shadow", settings: "{}" }]);
+    expect(got).toEqual({
+      status: 200,
+      body: { stored: false, added: ["test-owner/two"], paused: [] },
+    });
+    expect(await rows()).toEqual([
+      { repository: "test-owner/two", mode: "shadow", settings: "{}" },
+    ]);
   });
 
   it("影で足したリポジトリに、流れのラベルを作る頼みを積む（止め札で足したときは積まない）", async () => {
@@ -78,14 +83,18 @@ describe("App のインストールの出来事", () => {
     } as unknown as Env;
     await send(
       "installation",
-      { action: "created", installation, repositories: repos("owner/two", "owner/three") },
+      {
+        action: "created",
+        installation,
+        repositories: repos("test-owner/two", "test-owner/three"),
+      },
       queued,
     );
     expect(sent).toEqual([
-      { kind: "label-setup", repository: "owner/two" },
-      { kind: "label-setup", repository: "owner/three" },
+      { kind: "label-setup", repository: "test-owner/two" },
+      { kind: "label-setup", repository: "test-owner/three" },
     ]);
-    const many = Array.from({ length: SHADOW_ADD_MAX + 1 }, (_, i) => `owner/many-${i}`);
+    const many = Array.from({ length: SHADOW_ADD_MAX + 1 }, (_, i) => `test-owner/many-${i}`);
     await send(
       "installation_repositories",
       {
@@ -102,49 +111,59 @@ describe("App のインストールの出来事", () => {
   it("もう行のあるリポジトリは変えない（綴りの大文字と小文字が違っても）", async () => {
     await env.DB.prepare(
       `INSERT INTO repositories (repository, mode, settings, updated_at)
-       VALUES ('owner/two', 'live', '{"BASE_BRANCH":"develop"}', 0)`,
+       VALUES ('test-owner/two', 'live', '{"BASE_BRANCH":"develop"}', 0)`,
     ).run();
     const got = await send("installation_repositories", {
       action: "added",
       installation,
-      repositories_added: repos("Owner/Two", "owner/three"),
+      repositories_added: repos("Test-Owner/Two", "test-owner/three"),
       repositories_removed: [],
     });
-    expect(got.body["added"]).toEqual(["owner/three"]);
+    expect(got.body["added"]).toEqual(["test-owner/three"]);
     expect(await rows()).toEqual([
-      { repository: "owner/three", mode: "shadow", settings: "{}" },
-      { repository: "owner/two", mode: "live", settings: '{"BASE_BRANCH":"develop"}' },
+      { repository: "test-owner/three", mode: "shadow", settings: "{}" },
+      { repository: "test-owner/two", mode: "live", settings: '{"BASE_BRANCH":"develop"}' },
     ]);
   });
 
   it("外したリポジトリは、行と設定を残して止める", async () => {
     await env.DB.prepare(
       `INSERT INTO repositories (repository, mode, settings, updated_at)
-       VALUES ('owner/two', 'live', '{"BASE_BRANCH":"develop"}', 0), ('owner/three', 'live', '{}', 0)`,
+       VALUES ('test-owner/two', 'live', '{"BASE_BRANCH":"develop"}', 0), ('test-owner/three', 'live', '{}', 0)`,
     ).run();
     const got = await send("installation_repositories", {
       action: "removed",
       installation,
       repositories_added: [],
-      repositories_removed: repos("OWNER/two", "owner/unknown"),
+      repositories_removed: repos("TEST-OWNER/two", "test-owner/unknown"),
     });
-    expect(got.body).toEqual({ stored: false, added: [], paused: ["owner/two"] });
+    expect(got.body).toEqual({ stored: false, added: [], paused: ["test-owner/two"] });
     expect(await rows()).toEqual([
-      { repository: "owner/three", mode: "live", settings: "{}" },
-      { repository: "owner/two", mode: "paused", settings: '{"BASE_BRANCH":"develop"}' },
+      { repository: "test-owner/three", mode: "live", settings: "{}" },
+      { repository: "test-owner/two", mode: "paused", settings: '{"BASE_BRANCH":"develop"}' },
     ]);
   });
 
   it("一度に足す数が上限を超えたら、止め札で足す", async () => {
-    const many = Array.from({ length: SHADOW_ADD_MAX + 1 }, (_, i) => `owner/many-${i}`);
+    const many = Array.from({ length: SHADOW_ADD_MAX + 1 }, (_, i) => `test-owner/many-${i}`);
     await send("installation", { action: "created", installation, repositories: repos(...many) });
     const got = await rows();
     expect(got).toHaveLength(SHADOW_ADD_MAX + 1);
     expect(got.every((row) => row.mode === "paused")).toBe(true);
   });
 
+  it("環境変数のリポジトリと違うアカウントのリポジトリは足さない", async () => {
+    const got = await send("installation", {
+      action: "created",
+      installation,
+      repositories: repos("stranger/repo", "test-owner/two"),
+    });
+    expect(got.body["added"]).toEqual(["test-owner/two"]);
+    expect((await rows()).map((row) => row.repository)).toEqual(["test-owner/two"]);
+  });
+
   it("ほかの App の出来事・App を使っていない配りでは、台帳を書かない", async () => {
-    const payload = { action: "created", repositories: repos("owner/two") };
+    const payload = { action: "created", repositories: repos("test-owner/two") };
     const other = await send("installation", { ...payload, installation: { id: 1, app_id: 7 } });
     expect(other.body).toEqual({ stored: false, ignored: "other-app" });
     const plain = await send("installation", { ...payload, installation }, env);
@@ -168,7 +187,7 @@ describe("App のインストールの出来事", () => {
     } as unknown as Env;
     const failed = await send(
       "installation",
-      { action: "created", installation, repositories: repos("owner/two") },
+      { action: "created", installation, repositories: repos("test-owner/two") },
       broken,
     );
     expect(failed.status).toBe(500);

@@ -15,10 +15,20 @@ type InstallationEnv = {
 
 const json = (body: unknown, status = 200): Response => Response.json(body, { status });
 
-/** 環境変数のリポジトリは台帳に足さない（行を足すと行が勝ち、動いているリポジトリが影になる） */
+const ownerOf = (repository: string): string => repository.split("/")[0]?.toLowerCase() ?? "";
+
+/**
+ * 環境変数のリポジトリは台帳に足さない（行を足すと行が勝ち、動いているリポジトリが影になる）。
+ * 環境変数のリポジトリと違うアカウントのリポジトリも足さない（Worker はアカウントごとに 1 つ。App を誤って公開にしても、
+ * よそのアカウントが入れたリポジトリを読みに行かない）
+ */
 function toAdd(change: InstallationChange, env: InstallationEnv): string[] {
   const own = (env.GITHUB_REPOSITORY ?? "").trim().toLowerCase();
-  return change.add.filter((repository) => repository.toLowerCase() !== own);
+  const account = ownerOf(own);
+  return change.add.filter((repository) => {
+    const name = repository.toLowerCase();
+    return name !== own && (account === "" || ownerOf(name) === account);
+  });
 }
 
 /** 積めなくても、足した行は残す（ラベルは、人がスクリプトでも作れる） */
