@@ -173,7 +173,8 @@ function parseItems(
   }
   const slots: PortSlot[] = [];
   const problems: string[] = [];
-  let rank = offset;
+  // 台帳のリポジトリは ROUTINE_FIRE_URL を使わないので、その分を上限に数えない
+  let rank = scope.registry === true ? 0 : offset;
   let elsewhere = false;
   items.forEach((item, i) => {
     const label = `${what}の ${i + 1} 番めの口`;

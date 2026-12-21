@@ -274,6 +274,18 @@ describe("口の値の repository（リポジトリごとの口）", () => {
     ]);
   });
 
+  it("台帳のリポジトリの既定の口は、使わない ROUTINE_FIRE_URL の分を上限に数えない", () => {
+    const defaultList = JSON.stringify([
+      { url: URL_A, token: "t1", repository: "owner/two" },
+      { url: URL_B, token: "t2", repository: "owner/two" },
+    ]);
+    const registry = book({ defaultList, perOwner: "2", scope: two });
+    assert.deepEqual(registry.problems, []);
+    assert.deepEqual(candidatePorts(null, "implement", registry.book), ["default#2", "default#3"]);
+    const own = book({ defaultList, perOwner: "2", scope: { repository: "owner/two" } });
+    assert.deepEqual(candidatePorts(null, "implement", own.book), ["default#2"]);
+  });
+
   it("形の合わない repository の口は、どのリポジトリでも使わず、名前を出さずに知らせる", () => {
     const raw = JSON.stringify([
       { url: URL_A, token: "t1", repository: "no-slash" },
