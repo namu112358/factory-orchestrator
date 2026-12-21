@@ -112,7 +112,7 @@ describe("Approve 待ち（前の決まりの approval.test.ts・fix.test.ts か
 });
 
 describe("直しの回（前の決まりの fix.test.ts・harden.test.ts から）", () => {
-  it(`今の PR で直しが ${MAX_FIXES} 回続いた後に、また落ちた → 直しを起動せず人待ち（直しの上限）`, () => {
+  it(`今の PR で直しが ${MAX_FIXES} 回続き、見直しも済んだ後に、また落ちた → 直しを起動せず人待ち（直しの上限）`, () => {
     const fixes = Array.from({ length: MAX_FIXES }, (_, i) =>
       run({
         run: i + 2,
@@ -126,8 +126,19 @@ describe("直しの回（前の決まりの fix.test.ts・harden.test.ts から�
         endedAt: T0 + (i + 1) * HOUR + 20 * MIN,
       }),
     );
+    const reassessed = run({
+      run: MAX_FIXES + 2,
+      job: "reassess",
+      pr: 20,
+      sha: "f8",
+      requestedAt: T0 + 8 * HOUR,
+      firedAt: T0 + 8 * HOUR,
+      claimedAt: T0 + 8 * HOUR + MIN,
+      end: "fixed",
+      endedAt: T0 + 8 * HOUR + 20 * MIN,
+    });
     const o = observed({ labels: WORKING, pull: pull({ headSha: "a9", ci: FAIL(T0 + 9 * HOUR) }) });
-    const p = plan(ledger([implemented, ...fixes]), o, T0 + 10 * HOUR);
+    const p = plan(ledger([implemented, ...fixes, reassessed]), o, T0 + 10 * HOUR);
     assert.equal(p.phase, "human-wait");
     assert.equal(p.wait, "fix-limit");
     assert.deepEqual(fires(p), []);
