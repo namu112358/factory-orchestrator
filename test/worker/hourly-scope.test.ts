@@ -3,7 +3,7 @@
  */
 import { createScheduledController } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import worker from "../../src/index.ts";
 import { eachWatched, watchedScopes } from "../../src/repository/scope.ts";
@@ -16,6 +16,8 @@ const insert = (repository: string, mode: string) =>
     .run();
 
 afterEach(async () => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   await env.DB.batch([
     env.DB.prepare("DELETE FROM repositories"),
     env.DB.prepare("DELETE FROM reconcile_runs"),
@@ -79,5 +81,87 @@ describe("毎時の仕事", () => {
       { repository: "another/repo", status: "skipped" },
       { repository: env.GITHUB_REPOSITORY, status: "skipped" },
     ]);
+  });
+
+  const controller = () =>
+    createScheduledController({ scheduledTime: new Date(), cron: "0 * * * *" });
+  const recorded = async () =>
+    (
+      await env.DB.prepare(
+        "SELECT repository, status FROM reconcile_runs ORDER BY repository",
+      ).all<{ repository: string; status: string }>()
+    ).results;
+  /** 何を聞かれても決まった答えを返す指揮。humanEntries だけは落ちる */
+  const director = (humanEntries: () => Promise<unknown>) =>
+    ({
+      getByName: () =>
+        new Proxy(
+          {},
+          { get: (_, key) => (key === "humanEntries" ? humanEntries : () => Promise.resolve(0)) },
+        ),
+    }) as unknown as Env["DIRECTOR"];
+
+  it("人待ちのまとめが落ちても、突き合わせの記録は残す", async () => {
+    vi.stubGlobal("fetch", () => Promise.resolve(Response.json([])));
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const failing = {
+      ...env,
+      GITHUB_READ_TOKEN: "test-github-read-token",
+      DIRECTOR: director(() => Promise.reject(new Error("指揮に届かない"))),
+    } as unknown as Env;
+    await worker.scheduled(controller(), failing);
+    expect(errors).toHaveBeenCalledWith("人待ちのまとめを出せませんでした", expect.any(Error));
+    expect(await recorded()).toEqual([{ repository: env.GITHUB_REPOSITORY, status: "ok" }]);
+  });
+
+  it("突き合わせの記録を書けなくても、ほかのリポジトリを続ける", async () => {
+    await insert("another/repo", "shadow");
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    /** another/repo の記録の書き込みだけを落とす */
+    const failingBind = (statement: D1PreparedStatement) =>
+      new Proxy(statement, {
+        get: (inner, name) =>
+          name === "bind"
+            ? (...values: unknown[]) => {
+                if (values.includes("another/repo")) throw new Error("D1 に書けない");
+                return inner.bind(...values);
+              }
+            : Reflect.get(inner, name).bind(inner),
+      });
+    const DB = new Proxy(env.DB, {
+      get: (target, key) =>
+        key === "prepare"
+          ? (query: string) =>
+              query.includes("INTO reconcile_runs")
+                ? failingBind(target.prepare(query))
+                : target.prepare(query)
+          : Reflect.get(target, key).bind(target),
+    });
+    await worker.scheduled(controller(), { ...env, DB } as unknown as Env);
+    expect(errors).toHaveBeenCalledWith(
+      "突き合わせの記録を D1 に書けませんでした",
+      expect.any(Error),
+    );
+    expect(await recorded()).toEqual([{ repository: env.GITHUB_REPOSITORY, status: "skipped" }]);
+  });
+
+  it("1 つのリポジトリの毎時の仕事が落ちても、記録に出して終える", async () => {
+    vi.stubGlobal("fetch", () => Promise.resolve(Response.json([])));
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const broken = {
+      ...env,
+      GITHUB_READ_TOKEN: "test-github-read-token",
+      DIRECTOR: {
+        getByName: () => {
+          throw new Error("指揮を引けない");
+        },
+      },
+    } as unknown as Env;
+    await worker.scheduled(controller(), broken);
+    expect(errors).toHaveBeenCalledWith(
+      "毎時の仕事が落ちました",
+      env.GITHUB_REPOSITORY,
+      expect.any(Error),
+    );
   });
 });
