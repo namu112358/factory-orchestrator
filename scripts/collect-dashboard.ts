@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import {
   assertSafe,
   buildDashboard,
+  DATABASE_PATTERN,
   databaseName,
   issuesNeedingTitles,
   type Options,
@@ -56,6 +57,33 @@ export const wranglerArgs = (opts: Pick<Options, "database" | "mode">, sql: stri
   `--command=${sql}`,
 ];
 
+// 一時の試し（Sonar S8705 が確かめた値と読む形を見る。次の commit で戻す）。動かさない
+const probeA = (opts: Options): void => {
+  const database = opts.database;
+  if (!DATABASE_PATTERN.test(database)) throw new Error("A");
+  execFileSync(process.execPath, [WRANGLER, database]);
+};
+const probeB = (opts: Options): void => {
+  const database = opts.database;
+  if (!/^[A-Za-z0-9_][A-Za-z0-9_-]*$/u.test(database)) throw new Error("B");
+  execFileSync(process.execPath, [WRANGLER, database]);
+};
+const probeC = (opts: Options): void => {
+  execFileSync(process.execPath, [WRANGLER, "--", opts.database]);
+};
+const localDatabase = (name: string): string => {
+  if (!/^[A-Za-z0-9_][A-Za-z0-9_-]*$/u.test(name)) throw new Error("D");
+  return name;
+};
+const probeD = (opts: Options): void => {
+  execFileSync(process.execPath, [WRANGLER, localDatabase(opts.database)]);
+};
+const probeE = (opts: Options): void => {
+  const database = opts.database;
+  if (database.startsWith("-")) throw new Error("E");
+  execFileSync(process.execPath, [WRANGLER, database]);
+};
+
 /**
  * 置き換えた SQL を --command= で渡す。--remote と --file を合わせると、wrangler は D1 の import の API を通り、
  * SELECT の行を返さず（要約の 1 行だけ）、その間 D1 が使えなくなるため、--file は使わない。
@@ -63,6 +91,12 @@ export const wranglerArgs = (opts: Pick<Options, "database" | "mode">, sql: stri
  */
 const queryRows = (opts: Options, file: string): Record<string, unknown>[] => {
   const template = readFileSync(new URL(`../queries/${file}`, import.meta.url), "utf8");
+  const probe = process.env["SONAR_PROBE"];
+  if (probe === "A") probeA(opts);
+  if (probe === "B") probeB(opts);
+  if (probe === "C") probeC(opts);
+  if (probe === "D") probeD(opts);
+  if (probe === "E") probeE(opts);
   const args = wranglerArgs(opts, renderQuery(template, opts.repository, opts.since));
   const stdout = execFileSync(process.execPath, args, {
     encoding: "utf8",
