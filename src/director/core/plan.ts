@@ -32,7 +32,6 @@ import {
   AI_DEADLINE_MS,
   MAX_EXPIRED,
   MAX_FIRE_WAIT_MS,
-  MAX_FIXES,
   OUTSIDE_DEADLINE_MS,
   START_DEADLINE_MS,
 } from "../../flow/core/rules.ts";
@@ -62,6 +61,7 @@ import {
   writesOf,
 } from "./label-of.ts";
 import { nextWork } from "./next-work.ts";
+import { fixNext, makesPull } from "./reassess.ts";
 import { type Requested, requeueStep } from "./requeue.ts";
 
 /**
@@ -317,7 +317,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   const mine = runs.some((r) => r.job === "implement");
 
   // PR を作った回が無くても、係の実装の回があれば、開いた PR を今の PR とする（回が PR を作って、まだ終わりを知らせていない）
-  const made = runs.filter((r) => r.job === "implement" && r.end === "pr-created");
+  const made = runs.filter((r) => makesPull(r) && r.end === "pr-created");
   const lastMade = made.at(-1) ?? null;
   let pull: ObservedPull | null = null;
   if (obs.pull !== null) {
@@ -600,17 +600,12 @@ function pullPhase(
     const waited = raise("check-halted", null, head);
     if (waited) return waited;
   }
-  // 人が止めた直しは、頼んだことにも直しの回数にも数えない（人が解いたら、同じ頭でも直しを頼み直す）
-  const fixes = runs.filter((r) => r.job === "fix" && r.pr === pull.number && r.end !== "stopped");
-  if (failed(pull) && !fixes.some((r) => r.sha === head)) {
-    // 期限切れ・起動の失敗で出し直した直しは数えない（直しを終えた回だけを数える）
-    const counted = fixes.filter((r) => r.end !== "expired" && r.end !== "fire-failed").length;
-    if (counted >= MAX_FIXES) {
-      const waited = raise("fix-limit", null, head);
-      if (waited) return waited;
-    }
-    return { phase: "fix-wait", job: "fix" };
+  const next = failed(pull) ? fixNext(runs, pull.number, head) : null;
+  if (next === "limit") {
+    const waited = raise("fix-limit", null, head);
+    if (waited) return waited;
   }
+  if (next !== null) return { phase: "fix-wait", job: next === "reassess" ? "reassess" : "fix" };
   if (passed(pull)) {
     // 人が閉じて開き直した PR は、新しい commit が積まれるまで Mergify の列に戻らない。開き直した後に頭の commit が替わって
     // いなければ、Approve 待ちにせず人待ちにする。headSeenAt は係の時計、reopenedAt は GitHub の時刻なので、
@@ -652,6 +647,9 @@ function requeued(d: Derived, ledger: Ledger, obs: Observed, now: number): Deriv
   return { ...d, ...step, job: null, reissue: null, ledger: [...d.ledger, ...step.ledger] };
 }
 
+/** 今の PR に向けて起動する仕事（PR と頭を渡す） */
+const PULL_JOBS: ReadonlySet<Job> = new Set<Job>(["fix", "rereview", "reassess"]);
+
 /** 1 つの Issue を決める。関門をまたいで数えるのは planAll。書くことは、今の姿との差分だけ（label-of.ts） */
 export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOptions = {}): Plan {
   const sink = options.sink ?? LABEL_SINK;
@@ -663,7 +661,7 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   const fire = d.reissue ?? (options.room !== false ? d.job : null);
   if (fire !== null) {
     const pull = obs.pull?.state === "open" ? obs.pull : null;
-    const onPull = fire === "fix" || fire === "rereview";
+    const onPull = PULL_JOBS.has(fire);
     actions.push({
       type: "fire",
       issue: obs.issue,
@@ -698,7 +696,9 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
 /** 関門の枠の種類（直し・見直し・レビュー待ちは実装の枠） */
 export function gateWork(p: { phase: string | null; job: Job | null }): Work {
   if (p.job === "refine" || p.phase === "refining") return "refine";
-  return p.job === "fix" || p.job === "rereview" || p.phase === "fixing" ? "fix" : "implement";
+  return p.job === "fix" || p.job === "rereview" || p.job === "reassess" || p.phase === "fixing"
+    ? "fix"
+    : "implement";
 }
 
 /** gate.ts は今の決まりの IssueState で数えるので、導いた状態をその形にする */
