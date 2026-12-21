@@ -1,30 +1,26 @@
+import * as v from "valibot";
+
+import { record } from "../../flow/core/schema.ts";
+import { id, nested, present, rows, text } from "../../github/core/schema.ts";
+
 /** GitHub の API から読んだ素の値 */
 export type IssueView = { issue: number; labels: string[] };
 
-type Json = Record<string, unknown>;
-const obj = (v: unknown): Json | null =>
-  typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Json) : null;
-const pos = (v: unknown): number | null =>
-  typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : null;
+const issueRow = record({
+  number: id,
+  /** PR の行は、この欄がある（値は問わない） */
+  pull_request: v.optional(v.unknown()),
+  labels: rows(nested({ name: text })),
+});
 
 /**
  * `GET /repos/{owner}/{repo}/issues?state=open` の答え。PR（`pull_request` を持つ行）と、形の合わない行は捨てる。
  * ラベルの名前だけを読む（本文・題は読まない）。
  */
 export function parseIssues(json: unknown): IssueView[] {
-  if (!Array.isArray(json)) return [];
-  return json.flatMap((row): IssueView[] => {
-    const r = obj(row);
-    const issue = pos(r?.["number"]);
-    if (r === null || issue === null || r["pull_request"] !== undefined) return [];
-    const raw = r["labels"];
-    const labels = Array.isArray(raw)
-      ? raw.flatMap((l) => {
-          const name = obj(l)?.["name"];
-          return typeof name === "string" ? [name] : [];
-        })
-      : [];
-    return [{ issue, labels }];
+  return v.parse(rows(issueRow), json).flatMap((r): IssueView[] => {
+    if (r === null || r.number === null || r.pull_request !== undefined) return [];
+    return [{ issue: r.number, labels: r.labels.map((l) => l?.name ?? null).filter(present) }];
   });
 }
 
