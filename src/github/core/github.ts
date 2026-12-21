@@ -34,7 +34,6 @@ import {
   type CheckRun,
   type GithubEvent,
   type Pull,
-  pullShape,
   read,
   type Review,
   text,
@@ -96,10 +95,6 @@ const HALTED_CONCLUSIONS = new Set(["cancelled", "action_required"]);
  * - check_run の pull_requests（full_name が無い）: head.repo.id と base.repo.id
  * どちらも読めない（head.repo が null の、消えた fork を含む）なら false（数えない側に倒す）。
  */
-export function isOwnPull(pull: unknown): boolean {
-  return ownPull(read(pullShape, pull));
-}
-
 export function ownPull(pull: Pull | null): boolean {
   if (pull === null) return false;
   const head = pull.head.repo;
@@ -225,7 +220,7 @@ function fromIssues(p: GithubEvent, time: number): IssueTurnEvent | null {
  */
 type Loosen = { fork?: boolean; anyReviewer?: boolean; anyApp?: boolean; naming?: Naming };
 
-/** このリポジトリのブランチから出た PR（isOwnPull）でなければ null */
+/** このリポジトリのブランチから出た PR（ownPull）でなければ null */
 function pullIssue(pull: Pull | null, loose: Loosen): number | null {
   return loose.fork || ownPull(pull)
     ? issueOfBranch(pull?.head.ref, loose.naming ?? DEFAULT_NAMING)

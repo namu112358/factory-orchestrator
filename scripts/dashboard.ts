@@ -195,13 +195,13 @@ export const buildHourly = (rows: Rows, w: Window): Hourly => {
   const first = hourOf(
     Math.max(
       w.since,
-      times.reduce((a, b) => Math.min(a, b)),
+      times.reduce((a, b) => Math.min(a, b), Infinity),
     ),
   );
   const last = hourOf(
     Math.max(
       w.now,
-      times.reduce((a, b) => Math.max(a, b)),
+      times.reduce((a, b) => Math.max(a, b), -Infinity),
     ),
   );
   const hours = new Map<number, Hourly["hours"][number]>();

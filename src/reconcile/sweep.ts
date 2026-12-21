@@ -92,13 +92,16 @@ async function sweepWithNet(
 }
 
 /** 200 でも配列でなければ、API の失敗としてその回を諦める */
-async function getList(reader: GithubReader, path: string): Promise<unknown[]> {
-  const json = await reader.get(path);
+async function openIssuesPage(reader: GithubReader, page: number): Promise<unknown[]> {
+  const { data } = await reader.client.request("GET /repos/{owner}/{repo}/issues", {
+    ...reader.repository,
+    state: "open",
+    per_page: 100,
+    page,
+  });
+  const json: unknown = data;
   if (!Array.isArray(json))
-    throw new GithubApiError(
-      `GitHub の API の答えが一覧ではありません: ${path.split("?")[0]}`,
-      false,
-    );
+    throw new GithubApiError("GitHub の API の答えが一覧ではありません: /issues", false);
   return json;
 }
 
@@ -113,7 +116,7 @@ async function readOpenIssues(
 ): Promise<IssueView[]> {
   const issues: IssueView[] = [];
   for (let page = 1; page <= MAX_ISSUE_PAGES; page++) {
-    const json = await getList(reader, `/issues?state=open&per_page=100&page=${page}`);
+    const json = await openIssuesPage(reader, page);
     issues.push(...parseIssues(json));
     metas.push(...issueMetas(json));
     mainCi.push(...mainCiIssues(json));

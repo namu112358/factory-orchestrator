@@ -4,7 +4,11 @@
  * - 追いつき待ちの印: 戻りを見つけたら 1 行で立て、印がある最初の回で開いている Issue を全部見直しに積み、印を下ろす。
  * - 落とした Webhook の数え方: リポジトリの Webhook の配達の一覧から、書けなくなった時刻以降の 2xx でない配達を数える。
  */
+import * as v from "valibot";
+
 import type { ThrottleState } from "../../d1/core/throttle.ts";
+import { record } from "../../flow/core/schema.ts";
+import { id as idField, isoTime, nested, orNull, rows, text } from "../../github/core/schema.ts";
 
 export type CatchUpCause = "d1" | "throttle";
 
@@ -49,21 +53,19 @@ export type DeliveryReadFailure =
   | "ambiguous"
   | "api-error";
 
-type Json = Record<string, unknown>;
-const obj = (v: unknown): Json | null =>
-  typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Json) : null;
+const hookRow = record({ id: idField, config: nested({ url: text }) });
+
+const deliveryRow = record({ delivered_at: isoTime, status_code: orNull(v.number()) });
 
 /** Webhook の config.url の道がこれで終わるものを探す */
 const INGEST_PATH = "/github";
 
 /** `GET /repos/{owner}/{repo}/hooks` の答えを読む */
 export function findHookId(json: unknown): { id: number } | { failure: "not-found" | "ambiguous" } {
-  if (!Array.isArray(json)) return { failure: "not-found" };
-  const ids = json.flatMap((row): number[] => {
-    const r = obj(row);
-    const id = r?.["id"];
-    const url = obj(r?.["config"])?.["url"];
-    if (typeof id !== "number" || !Number.isSafeInteger(id) || typeof url !== "string") return [];
+  const ids = v.parse(rows(hookRow), json).flatMap((r): number[] => {
+    const id = r?.id ?? null;
+    const url = r?.config.url ?? null;
+    if (id === null || url === null) return [];
     let path: string;
     try {
       path = new URL(url).pathname;
@@ -84,14 +86,12 @@ export type DeliveryPage = { failed: number; reachedSince: boolean };
 export function countFailedDeliveries(json: unknown, since: number): DeliveryPage {
   let failed = 0;
   if (!Array.isArray(json)) return { failed, reachedSince: true };
-  for (const row of json) {
-    const r = obj(row);
-    const raw = r?.["delivered_at"];
-    const at = typeof raw === "string" ? Date.parse(raw) : Number.NaN;
-    if (!Number.isFinite(at)) continue;
+  for (const r of v.parse(rows(deliveryRow), json)) {
+    const at = r?.delivered_at ?? null;
+    if (at === null) continue;
     if (at < since) return { failed, reachedSince: true };
-    const status = r?.["status_code"];
-    if (typeof status !== "number" || status < 200 || status >= 300) failed++;
+    const status = r?.status_code ?? null;
+    if (status === null || status < 200 || status >= 300) failed++;
   }
   return { failed, reachedSince: false };
 }
