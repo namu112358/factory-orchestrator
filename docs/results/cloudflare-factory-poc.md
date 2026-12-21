@@ -193,7 +193,7 @@ Issue の番（だれの番か）と期限を Cloudflare（Worker・Durable Obje
 
 ### まだのこと
 
-- Routine のセッションからの OpenTelemetry の記録は 0 件。鍵の不一致のためか、Routine では出ないのかは未確認。
+- Routine のセッションからの OpenTelemetry の記録は、この時点では 0 件だった。同じ日の夜の通しの試し（Issue #73）では、整えの回から 101 件・実装の回から 137 件が届いた（Routine でも出る）。
 - 合格の線（空振り・着手までの時間・止まった理由）は 1 件しか測っていない。割合や中央値としては読めない。二重の着手（本物の Routine を 2 つ同時に起動する試験）・取りこぼしから 1 時間以内に戻ること・費用は、この結果には無い。
 
 ## フックの試しの結果
@@ -204,9 +204,67 @@ Issue の番（だれの番か）と期限を Cloudflare（Worker・Durable Obje
 - SessionEnd は、セッションをアーカイブした後に出ませんでした（理由は分かっていません）。
 - ネットワークに断られたコマンドの後も、PostToolUse は呼ばれました。
 - フックの中から GitHub への書き込みは通りました。
-- 画面で作った Routine と、API（`/fire`）で起動したセッションでは、まだ確かめていません。
 
-この結果から、セッションの終わりの知らせ（`end`）に頼って、止まった回を数えるのは避けた方がよいと考えられます（SessionEnd が出ないことがあるため）。止まりは、番の移り（`turn_transitions`）と、Stop の知らせ（`stop`）で数える方が確かです。ただし、まだ 1 つのセッションの試しだけなので、本物の環境で確かめてから決めます。
+その後も、試しのフックをこのリポジトリに置いたまま、係が起動した Routine のセッションと、人が開いたクラウドのセッションの記録を Issue #1 に溜めました（PostToolUse は Issue に書かない作りでした）。
+
+| フック                              | 2026-12-15 06:37 〜 12-18 04:58 UTC の件数 |
+| ----------------------------------- | ------------------------------------------ |
+| SessionStart                        | 614                                        |
+| Stop                                | 1,807                                      |
+| Notification（`permission_prompt`） | 79                                         |
+| SessionEnd                          | 0                                          |
+
+- Issue のコメントが 2,500 件になった 12-18 04:58 UTC の後は、記録が増えていません。
+- Stop は、セッションが止まったときだけでなく、ターンの終わりごとに出ます。PR を購読したセッションは、出来事で起きて次のターンを始めるので、Stop の後にまた動くことがあります。
+- SessionEnd は、Routine のセッションでも 1 件も出ませんでした。
+- Stop のフックの入力の `session_id` は、セッションの中の `CLAUDE_CODE_SESSION_ID`（`/claim` で名乗る ID）と同じ値でした（2026-12-18 に、クラウドのセッションで 1 回確かめた）。
+
+この結果から、止まった回を SessionEnd（`end`）で数えるのは避けます。Stop（`stop`）も、それだけでは「止まった」と言えません。止まりは、番の移り（`turn_transitions`）と期限で数えます。
+
+## OpenTelemetry の試しの結果（Issue #10）
+
+2026-12-15 に、クラウドのセッションで、OTLP の送り先をセッションの中で動かした受け手（`127.0.0.1:4318`）に向けて、約 2 分の間に届いたものを記録しました。
+
+- logs（`/v1/logs`）と metrics（`/v1/metrics`）は届きました。traces（`/v1/traces`）は 0 件でした。
+- 届く間隔は、logs が 2 秒ごと、metrics が 10 秒ごとでした。受け手を立ててから 1 秒以内に最初の 1 通が届きました（立てる前の分を送り直すのではなく、次の周期の分）。
+- シェルに見える環境変数は `CLAUDE_CODE_ENABLE_TELEMETRY=1` だけで、`OTEL_*` は見えませんでした（Claude Code の本体にだけ渡っている）。`NO_PROXY` に `127.0.0.1` と `localhost` が入っていて、プロキシは邪魔しませんでした。
+
+### logs
+
+- イベントの名前は属性の `event.name` にあり、`claude_code.` の接頭辞が付きません（`tool_result` など）。受け口は接頭辞を足してそろえます（`src/telemetry/core/otlp.ts`）。
+- 届いたイベント: `tool_decision` 42・`tool_result` 41・`hook_execution_start` 40・`hook_execution_complete` 40・`api_request` 20・`mcp_server_connection` 7・`hook_registered` 6・`plugin_loaded` 6・`assistant_response` 3・`user_prompt` 1・`permission_mode_changed` 1・`managed_settings_resolved` 1・`retention_sweep` 1。
+- どの記録にも `session.id`（`CLAUDE_CODE_SESSION_ID` と同じ）・`ccr.session.id`（`cse_…` の形）・`prompt.id`・`event.sequence` が付きます。
+- `OTEL_RESOURCE_ATTRIBUTES` に置いた `factory.issue`・`factory.round` は、resource と、各ログの属性の両方に文字列で付きます。
+- `tool_result` の `success`・`duration_ms` は文字列（`"true"`・`"49"`）、`api_request` の `duration_ms`・`cost_usd` は数で届きます。
+- `tool_decision` は、44 件すべて `decision=accept`・`source=config` でした。
+
+| 操作                                                 | 届いた記録                                                                 |
+| ---------------------------------------------------- | -------------------------------------------------------------------------- |
+| 無いディレクトリを `ls`（Bash）                      | `tool_result` が `success="false"`・`error_type="ShellError"`              |
+| ディレクトリを Read                                  | `tool_result` が `success="false"`・`error_type="Error:EISDIR"`            |
+| プロキシに断られた `curl`（`\| head` で包んだ）      | `tool_result` が `success="true"`（パイプの終わりの終了コードが 0 のため） |
+| 権限で止められたコマンド（道具を呼ぶ手前で断られた） | `tool_decision`・`tool_result` のどちらにも出ない                          |
+
+### metrics
+
+`claude_code.session.count`・`claude_code.lines_of_code.count`・`claude_code.cost.usage`・`claude_code.token.usage`・`claude_code.code_edit_tool.decision` が届きました。
+
+### 残してはいけない値
+
+- 人と組織を指す属性（`user.id`・`user.email`・`user.account_uuid`・`user.account_id`・`organization.id`）が、resource ではなく各ログの属性に付きます。
+- `user_prompt` には、プロンプトの本文（`prompt`・`prompt_text`）が入ります。
+- 道具の入力とコマンドの文は届かず、大きさ（`tool_input_size_bytes`・`tool_result_size_bytes`）だけが届きます。
+
+受け口は、許した名前の属性だけを残し、`user.*`・`organization.*` は名前の一覧にも入れず、プロンプトの本文を捨てます（`src/telemetry/core/otlp.ts`）。
+
+### OpenTelemetry とフックの役割
+
+| 知りたいこと                                     | 取り方                                                                                        |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| 道具の成功・失敗・所要時間、API の呼び出しと費用 | OpenTelemetry（`otel_events`・`otel_metrics`）                                                |
+| 作業が進んでいること（AI の番の期限を延ばす）    | OpenTelemetry の `tool_result`・`api_request`（下の「期限を延ばす記録」）                     |
+| 回の終わり                                       | `/done`（OpenTelemetry に終わりの出来事は無く、SessionEnd も出ない）                          |
+| ターンの終わり・許可待ち                         | フックの Stop・Notification（OpenTelemetry には出ない。知らせのフックは持ち主が足すまで無効） |
 
 ## AI の番の期限と生存の知らせ（Issue #48）
 
