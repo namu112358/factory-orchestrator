@@ -8,6 +8,7 @@ import {
   githubRecord,
   ignoredReason,
   type IssueTurnEvent,
+  payloadRepository,
   type PermissionCheck,
   reviewerToAsk,
   taskLabels,
@@ -24,7 +25,7 @@ import {
 import { fetchWriter } from "../github/writer.ts";
 import { namingOf } from "../repository/naming.ts";
 import { repositoryOf } from "../repository/repository.ts";
-import { directorOf } from "../repository/scope.ts";
+import { directorOf, lookupScope } from "../repository/scope.ts";
 import { writesCheckDirectly } from "./core/checks.ts";
 import { keyReason, type RejectReason } from "./core/rejection.ts";
 import { parseSignal, signalToTurnEvent, type Signal } from "./core/signal.ts";
@@ -106,6 +107,47 @@ function parsePayload(raw: ArrayBuffer, contentType: string | null): unknown {
 }
 
 /**
+ * 出来事のリポジトリの環境変数（src/repository/scope.ts）。係が見ていないリポジトリの出来事は、受け取って何もしない
+ * （GitHub の側の配送を失敗にしない。App を入れただけで台帳に無いリポジトリからも届く）。
+ * 本文にリポジトリが無い出来事は、今までどおり環境変数のリポジトリのものとして受ける
+ */
+async function scopeOfEvent(env: Env, delivery: string, payload: unknown): Promise<Env | Response> {
+  const repository = payloadRepository(payload);
+  if (repository === null) return env;
+  const found = await lookupScope(env, repository);
+  if (found.env !== null) return found.env;
+  // リポジトリの名前を置いていない配りは、届いた出来事をどれも自分のものとして受けてきた
+  if (env.GITHUB_REPOSITORY.trim() === "") return env;
+  if (found.unavailable) {
+    // 台帳を読めないと、見ているリポジトリかを決められない。台帳のリポジトリの毎時の突き合わせ（Issue #803）が拾う
+    console.error("台帳を読めないので、出来事を受けられません", delivery, repository);
+    return json({ error: "リポジトリの台帳を読めませんでした" }, 503);
+  }
+  console.warn("係が見ていないリポジトリの出来事です", delivery, repository);
+  return json({ stored: false, unwatched: true });
+}
+
+type OpenedEvent = { env: Env; delivery: string; event: string; payload: unknown };
+
+/** 署名・ヘッダ・本文を確かめ、出来事のリポジトリの環境変数を決める。受けないときは、その答え */
+async function openEvent(request: Request, env: Env): Promise<OpenedEvent | Response> {
+  const raw = await request.arrayBuffer();
+  const signature = request.headers.get("x-hub-signature-256");
+  if (!(await verifyGithubSignature(env.GITHUB_WEBHOOK_SECRET, raw, signature))) {
+    if (!env.GITHUB_WEBHOOK_SECRET) return unauthorized("not-configured");
+    return unauthorized(signature === null ? "no-signature" : "bad-signature");
+  }
+  const delivery = request.headers.get("x-github-delivery");
+  const event = request.headers.get("x-github-event");
+  if (!delivery || !event)
+    return badRequest("配送の ID か出来事の種類がありません", "missing-header");
+  const payload = parsePayload(raw, request.headers.get("content-type"));
+  if (payload === undefined) return badRequest("本文が JSON ではありません", "bad-body");
+  const scoped = await scopeOfEvent(env, delivery, payload);
+  return scoped instanceof Response ? scoped : { env: scoped, delivery, event, payload };
+}
+
+/**
  * POST /github: 署名が合えば、出来事の残す項目だけを D1 に入れる。
  * 署名が合わなければ 401 で、何も入れない。同じ配送の ID は、2 回めは入れずに 200 を返す。
  * 番の出来事に直せるもの・PR の事実は、指揮へ直に渡す（重複は指揮が配送の ID で捨てる）。見直しが読まないチェックは渡さず、
@@ -125,23 +167,13 @@ function parsePayload(raw: ArrayBuffer, contentType: string | null): unknown {
  */
 export async function handleGithub(
   request: Request,
-  env: Env,
+  worker: Env,
   fetcher: typeof fetch = fetch,
   permissionTimeoutMs = PERMISSION_TIMEOUT_MS,
 ): Promise<Response> {
-  const raw = await request.arrayBuffer();
-  const signature = request.headers.get("x-hub-signature-256");
-  if (!(await verifyGithubSignature(env.GITHUB_WEBHOOK_SECRET, raw, signature))) {
-    if (!env.GITHUB_WEBHOOK_SECRET) return unauthorized("not-configured");
-    return unauthorized(signature === null ? "no-signature" : "bad-signature");
-  }
-  const delivery = request.headers.get("x-github-delivery");
-  const event = request.headers.get("x-github-event");
-  if (!delivery || !event)
-    return badRequest("配送の ID か出来事の種類がありません", "missing-header");
-  const payload = parsePayload(raw, request.headers.get("content-type"));
-  if (payload === undefined) return badRequest("本文が JSON ではありません", "bad-body");
-
+  const opened = await openEvent(request, worker);
+  if (opened instanceof Response) return opened;
+  const { env, delivery, event, payload } = opened;
   const receivedAt = Date.now();
   const naming = namingOf(env);
   const reviewer = reviewerToAsk(event, payload, naming);

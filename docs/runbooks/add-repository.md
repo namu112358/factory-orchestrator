@@ -29,7 +29,19 @@ D1 は作りません（同じアカウントの Worker は 1 つを共有する
 
 ## 台帳に足す（人。Issue #800）
 
-同じアカウントのリポジトリを 1 つの Worker で受ける形（Epic #746 の波 2）の準備です。受け口が台帳を読むようになるまでは、行を足しても `GET /state` の `repositories` に出るだけで、そのリポジトリの出来事は受けません。それまでは、上の「流れ」でリポジトリごとに配ります。
+同じアカウントのリポジトリを 1 つの Worker で受ける形（Epic #746 の波 2）の準備です。行を足したリポジトリは、Webhook の出来事（そのリポジトリの Webhook を、この Worker の `/github` に同じ `GITHUB_WEBHOOK_SECRET` で向けたとき）と Routine の呼び出しを、この Worker が受けます。毎時の突き合わせと人待ちのまとめは、まだ環境変数のリポジトリだけです（Issue #803）。それまでは `shadow` で足すか、上の「流れ」でリポジトリごとに配ります。
+
+台帳のリポジトリの Routine の環境には、Worker の URL を、リポジトリの頭まで入れて置きます（環境変数のリポジトリは今までどおり）。フックの知らせと OpenTelemetry の送り先も同じ頭にします。
+
+| 名前                          | 値（作り物）                                                |
+| ----------------------------- | ----------------------------------------------------------- |
+| `FACTORY_WORKER_URL`          | `https://<Worker の URL>/r/example-owner/example-repo`      |
+| `FACTORY_SIGNAL_URL`          | 同じ                                                        |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `https://<Worker の URL>/r/example-owner/example-repo/otlp` |
+
+頭のリポジトリの名前は、台帳の行の `repository` と同じ綴り（大文字・小文字も）にします。起動の文の `claim_url` は行の綴りで作り、指示文はそれを `$FACTORY_WORKER_URL/claim` と文字のまま比べるので、綴りが違うと、Routine は毎回何もせずに終わります（Worker の側は大文字・小文字を区別せずに受けるので、気づきにくい）。
+
+`GET /state`・`GET /board` も、同じ頭を付けると、そのリポジトリの指揮を読みます。
 
 行は、人が D1 に足します（値は作り物）。`mode` は `shadow`・`live`・`paused` のどれかで、書き損じは影として読みます。`settings` に置ける名前と読み方は [repositories.md](../design/repositories.md) の「リポジトリの台帳」です。
 

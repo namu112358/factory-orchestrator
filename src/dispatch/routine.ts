@@ -87,7 +87,8 @@ export async function handleClaim(request: Request, env: Env): Promise<Response>
     branch: claimBranch(input.issue, naming, { pullRef: result.pullRef, login: result.owner }),
     base: naming.baseBranch,
     token: result.token,
-    done_url: new URL("/done", request.url).href,
+    // 呼ばれた `/claim` の隣（リポジトリの頭 `/r/<owner>/<name>` を保つ）
+    done_url: new URL("done", request.url).href,
     pr_creator: prCreator(env as Env & OpenPullEnv),
     guides: JOB_GUIDES,
   });

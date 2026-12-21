@@ -1,5 +1,5 @@
 import { namesRepository, OWN_DIRECTOR } from "../repository/core/registry.ts";
-import { scopeOfDirector } from "../repository/scope.ts";
+import { lookupScope } from "../repository/scope.ts";
 
 const SCOPE_NAME_KEY = "scope.name";
 
@@ -7,8 +7,9 @@ const SCOPE_NAME_KEY = "scope.name";
 const RESCOPE_MS = 30_000;
 
 /**
- * 指揮のリポジトリ用の環境変数。台帳のリポジトリの指揮は、Worker の環境変数に台帳の行（動かし方・設定）を重ねたもので動く。
- * リポジトリの名前の形（owner/name）でない名前（OWN_DIRECTOR）は、Worker の環境変数のまま（D1 を読まない）
+ * 指揮のリポジトリ用の環境変数。Worker の環境変数に、台帳の行（動かし方・設定）を重ねたもので動く。
+ * OWN_DIRECTOR は環境変数のリポジトリの行を、リポジトリの名前（owner/name）の指揮はその名前の行を読む。
+ * ほかの名前の指揮（試験）は、Worker の環境変数のまま（D1 を読まない）
  */
 export class DirectorScope {
   private scoped: Env | null = null;
@@ -40,20 +41,29 @@ export class DirectorScope {
     return given;
   }
 
+  private repository(name: string): string | undefined {
+    if (name === OWN_DIRECTOR) return this.base().GITHUB_REPOSITORY?.trim() || undefined;
+    return namesRepository(name) ? name : undefined;
+  }
+
   /**
    * 台帳は人が書き換えるので、合図とアラームのたびに読み直す（RESCOPE_MS より近ければ読まない）。
-   * 行を読めない・行が無いときは、止め札として動く（外へ出さない）
+   * 台帳を読めない間は、前に読んだもののまま動く。リポジトリの名前の指揮は、行が無い・まだ 1 回も読めていないときは、
+   * 止め札として動く（外へ出さない）
    */
   async refresh(now: number): Promise<void> {
     const name = this.name();
-    if (!namesRepository(name)) return;
+    const repository = this.repository(name);
+    if (repository === undefined) return;
     if (this.scopedAt !== 0 && now - this.scopedAt < RESCOPE_MS) return;
     const base = this.base();
-    const scoped = await scopeOfDirector(base, name);
-    if (scoped === null)
-      console.error("台帳にリポジトリの行が無いので、止め札として動きます", name);
-    this.scoped =
-      scoped ?? ({ ...base, GITHUB_REPOSITORY: name, DIRECTOR_MODE: "paused" } as unknown as Env);
+    const found = await lookupScope(base, repository);
     this.scopedAt = now;
+    if (found.unavailable && (this.scoped !== null || name === OWN_DIRECTOR)) return;
+    if (found.env === null)
+      console.error("台帳にリポジトリの行が無いので、止め札として動きます", name);
+    const paused = { ...base, GITHUB_REPOSITORY: repository, DIRECTOR_MODE: "paused" };
+    // 行の無い環境変数のリポジトリは、控えずに Worker の環境変数を毎回読む
+    this.scoped = found.env === base ? null : (found.env ?? (paused as unknown as Env));
   }
 }
