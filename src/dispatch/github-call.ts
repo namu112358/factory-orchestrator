@@ -5,7 +5,9 @@
 import { RequestError } from "@octokit/request-error";
 
 import { type GithubClient, githubClient } from "../github/client.ts";
+import { writeToken, type WriteTokenEnv } from "../github/read-token.ts";
 import { classifyGithubResponse, type GithubVerdict } from "./core/dispatch.ts";
+import { WRITE_PERMISSIONS, type WriteUse } from "./core/write-permissions.ts";
 import type { WriteOutcome } from "./write.ts";
 
 export const CALL_TIMEOUT_MS = 30_000;
@@ -21,6 +23,13 @@ type Answer = {
   headers: Record<string, string | number | undefined>;
   data?: unknown;
 };
+
+/** 写しを書くトークン。App の値は任意なので、生成した Env の型には無い */
+export const writeTokenFor = (env: Env, d: CallDeps, use: WriteUse): Promise<string | undefined> =>
+  writeToken(env as Env & WriteTokenEnv, d.fetch, d.now(), {
+    use,
+    permissions: WRITE_PERMISSIONS[use],
+  });
 
 /** 写しを書く Octokit。repository は REPOSITORY で確かめた owner/name */
 export function writeClient(

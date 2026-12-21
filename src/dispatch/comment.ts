@@ -2,7 +2,7 @@ import { isShadow } from "../director/contract.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import { writeResult, type CommentRequest, type WriteResult } from "./core/dispatch.ts";
 import type { Deps } from "./deps.ts";
-import { writeOnce } from "./github-call.ts";
+import { writeOnce, writeTokenFor } from "./github-call.ts";
 import { failedCall, notConfigured, REPOSITORY, type WriteOutcome } from "./write.ts";
 
 /**
@@ -24,7 +24,7 @@ export async function handleComment(
   const repository = repositoryOf(env);
   let outcome: WriteOutcome;
   try {
-    const token = env.GITHUB_WRITE_TOKEN;
+    const token = await writeTokenFor(env, d, "issue");
     if (!token || !REPOSITORY.test(env.GITHUB_REPOSITORY ?? "")) outcome = notConfigured();
     else if (await commentWritten(env, repository, request)) {
       outcome = {

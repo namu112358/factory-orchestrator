@@ -52,7 +52,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     name: "GITHUB_WRITE_TOKEN",
     kind: "secret",
     need: "required",
-    use: "GitHub にラベル・コメントを書くトークン",
+    use: "GitHub にラベル・コメントを書くトークン（GitHub App で書けないときの倒し先）",
   },
   // 機能を使うときだけ要る秘密の値
   {
@@ -61,13 +61,18 @@ export const ENV_NAMES: readonly EnvName[] = [
     need: "optional",
     use: "指揮の見直し・毎時の突き合わせで GitHub を読むトークン",
   },
-  // 2 つで 1 組。あれば GITHUB_READ_TOKEN より先に使う（非公開のリポジトリのチェックの結果は、App でしか読めない）
-  { name: "GITHUB_APP_ID", kind: "var", need: "optional", use: "GitHub を読む GitHub App の ID" },
+  // 2 つで 1 組。あれば個人のトークンより先に使う（非公開のリポジトリのチェックの結果は、App でしか読めない）
+  {
+    name: "GITHUB_APP_ID",
+    kind: "var",
+    need: "optional",
+    use: "GitHub を読み書きする GitHub App の ID",
+  },
   {
     name: "GITHUB_APP_PRIVATE_KEY",
     kind: "secret",
     need: "optional",
-    use: "GitHub を読む GitHub App の秘密鍵（PEM）",
+    use: "GitHub を読み書きする GitHub App の秘密鍵（PEM）",
   },
   // 2 つで 1 組。あれば係は PR を作らず、指揮がこの App で作る（作者が bot になる。src/dispatch/core/open-pull.ts）
   {
