@@ -555,6 +555,18 @@ describe("DM の宛先を読む GitHub の Issue", () => {
     }
   });
 
+  it("GitHub が読めないまま受け直しの上限になったら、受け直さずに github で残す", async () => {
+    const fake = new FakeSlack();
+    fake.issueAnswer = () => new Response("{}", { status: 500 });
+    const notice: DmNotice = { kind: "dm", id: "n-151", issue: 151, reason: "help", pr: null };
+    const result = await deliver(fake, [notice], slackEnv(), SLACK_MAX_ATTEMPTS);
+    expect(result.retryMessages).toEqual([]);
+    expect(result.explicitAcks).toHaveLength(1);
+    expect(await rows("id = ?", "n-151")).toEqual([
+      expect.objectContaining({ result: "skipped", detail: "github" }),
+    ]);
+  });
+
   it("GitHub のトークンが無ければ、GitHub を読まずに github で残す", async () => {
     const fake = new FakeSlack();
     fake.issue(150, { assignees: ["alice"] });
