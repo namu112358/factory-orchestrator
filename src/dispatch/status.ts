@@ -2,7 +2,7 @@ import { isShadow } from "../director/contract.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import { writeResult, type StatusRequest, type WriteResult } from "./core/dispatch.ts";
 import type { Deps } from "./deps.ts";
-import { githubCall, githubHeaders } from "./github-call.ts";
+import { writeOnce } from "./github-call.ts";
 import { failedCall, notConfigured, REPOSITORY, type WriteOutcome } from "./write.ts";
 
 /**
@@ -24,26 +24,16 @@ export async function handleStatus(
   let outcome: WriteOutcome;
   try {
     const token = env.GITHUB_WRITE_TOKEN;
-    if (!token || !REPOSITORY.test(env.GITHUB_REPOSITORY ?? "")) outcome = notConfigured();
-    else {
-      const api = env.GITHUB_API_URL || "https://api.github.com";
-      const call = await githubCall(
-        d,
-        `${api}/repos/${env.GITHUB_REPOSITORY}/issues/${request.issue}`,
-        {
-          method: "PATCH",
-          headers: { ...githubHeaders(token), "content-type": "application/json" },
-          body: JSON.stringify({ status: request.name }),
-        },
-        message.attempts,
-      );
-      outcome = {
-        verdict: call.verdict,
-        detail: "written",
-        httpStatus: call.status,
-        graphql: null,
-      };
-    }
+    outcome =
+      !token || !REPOSITORY.test(env.GITHUB_REPOSITORY ?? "")
+        ? notConfigured()
+        : await writeOnce({ env, token, d, attempts: message.attempts }, (client, repo) =>
+            client.request("PATCH /repos/{owner}/{repo}/issues/{issue_number}", {
+              ...repo,
+              issue_number: request.issue,
+              status: request.name,
+            }),
+          );
   } catch (error) {
     outcome = failedCall(error, "ステータスを書けませんでした");
   }
