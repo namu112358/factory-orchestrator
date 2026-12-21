@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
-import { instrumentTree } from "../../scripts/instrument-coverage.ts";
+import { INSTRUMENT_OPTIONS, instrumentTree } from "../../scripts/instrument-coverage.ts";
 import { byCodeUnit } from "../../src/flow/core/order.ts";
 
 const repository = new URL("../../", import.meta.url).pathname;
@@ -22,7 +22,16 @@ const inlineMap = (code: string): { sources: string[]; sourcesContent: string[] 
 };
 
 describe("instrumentTree", () => {
-  it("src の .ts に、根からの道で計数を付け、元の文を指す map を埋める。型の宣言・JSON は変えない", async () => {
+  it("計数の道具の引数は、beacon の plugin と同じものに、100 回に 1 回の時間の計数を足したもの", () => {
+    assert.deepEqual(INSTRUMENT_OPTIONS, {
+      sourceMap: true,
+      nameCallbackArguments: true,
+      trackOptionalChainBranches: false,
+      wallTime: { sampleRate: 0.01 },
+    });
+  });
+
+  it("src の .ts に、根からの道で計数を付け、元の文を指す map を埋める。型の宣言・JSON は変えない", () => {
     const root = mkdtempSync(join(tmpdir(), "instrument-"));
     mkdirSync(join(root, "src", "sub"), { recursive: true });
     const source = "export function twice(n: number): number {\n  return n * 2;\n}\n";
@@ -31,10 +40,11 @@ describe("instrumentTree", () => {
     writeFileSync(join(root, "src", "globals.d.ts"), "declare const x: number;\n");
     writeFileSync(join(root, "src", "flow.json"), "{}\n");
 
-    assert.deepEqual(await instrumentTree(root), ["src/index.ts", "src/sub/twice.ts"]);
+    assert.deepEqual(instrumentTree(root), ["src/index.ts", "src/sub/twice.ts"]);
 
     const code = readFileSync(join(root, "src", "sub", "twice.ts"), "utf8");
     assert.match(code, /__coverage__/u);
+    assert.match(code, /__fallow_wall_time__/u, "関数ごとの時間の計数も付ける");
     assert.match(code, /var path = "src\/sub\/twice\.ts"/u);
     assert.match(
       code,
@@ -51,13 +61,13 @@ describe("instrumentTree", () => {
     assert.equal(readFileSync(join(root, "src", "flow.json"), "utf8"), "{}\n");
   });
 
-  it("今の src は、型の宣言を除く .ts がすべて計数を付けられる（付けられないファイルがあると配りが止まる）", async () => {
+  it("今の src は、型の宣言を除く .ts がすべて計数を付けられる（付けられないファイルがあると配りが止まる）", () => {
     const root = mkdtempSync(join(tmpdir(), "instrument-src-"));
     cpSync(join(repository, "src"), join(root, "src"), { recursive: true });
     const sources = readdirSync(join(root, "src"), { recursive: true, encoding: "utf8" })
       .filter((path) => path.endsWith(".ts") && !path.endsWith(".d.ts"))
       .map((path) => `src/${path}`)
       .sort(byCodeUnit);
-    assert.deepEqual(await instrumentTree(root), sources);
+    assert.deepEqual(instrumentTree(root), sources);
   });
 });

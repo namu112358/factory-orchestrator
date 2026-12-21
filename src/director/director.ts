@@ -55,7 +55,7 @@ import { sendNotices } from "../slack/slack.ts";
 import { AxiomCountStore } from "../telemetry/axiom-counts.ts";
 import type { AxiomCounts } from "../telemetry/core/axiom.ts";
 import type { BoardSnapshot } from "../telemetry/core/board.ts";
-import { recordCoverage } from "../telemetry/coverage.ts";
+import { prepareTelemetry, recordCoverage, reportCaughtError } from "../telemetry/coverage.ts";
 import {
   isShadow,
   type BeginFire,
@@ -422,6 +422,7 @@ export class Director extends DurableObject<Env> {
    * RETRY_MS 後の早い方に掛ける（送り待ちが残るので、RETRY_MS 後より遅くはならない）。
    */
   override async alarm(): Promise<void> {
+    prepareTelemetry(this.env);
     let failed = false;
     // 読み書きの行は、見直し・送り待ちの書き戻し・そのほか（次のアラーム）に分けて数える
     this.meter.label("review");
@@ -430,6 +431,7 @@ export class Director extends DurableObject<Env> {
     } catch (error) {
       failed = true;
       console.error("指揮のアラームの見直しが失敗しました", error);
+      reportCaughtError(error, "alarm");
     }
     this.meter.label("outbox");
     try {
@@ -442,6 +444,7 @@ export class Director extends DurableObject<Env> {
       } catch (error) {
         failed = true;
         console.error("書けない状態から戻った後の読み直しが失敗しました", error);
+        reportCaughtError(error, "alarm");
       }
     } finally {
       this.meter.label("alarm");

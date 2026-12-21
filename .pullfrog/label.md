@@ -1,10 +1,15 @@
 # Issue のラベル
 
-Pullfrog が Issue にラベルを付けるときの指示です。画面の「Label issues」のカスタム指示から読まれます。
+Pullfrog が Issue にラベルを付けるときの指示です。Pullfrog の画面の「Label issues」のカスタム指示には、この文書を読んで従うことだけを書きます。決まりを変えるときは、この文書だけを直します（画面は直さない）。
 
 付けるのは、見立ての 3 種類（`priority:`・`risk:`・`effort:`）だけです。係（Cloudflare の指揮）は、この見立てでリファインメントの列を分け、リファインメントの回が見直して確定します。確定した後は、係も Pullfrog も替えません。
 
 ラベルの名前と意味は `git show origin/main:src/flow/core/flow.json` の `triage` で読みます。ここに写しません（2 か所に書くと、片方を直したときに食い違うため）。付けてよいのは、`triage` にある `priority:`・`risk:`・`effort:` のラベルだけです。
+
+## 進め方
+
+1. Issue の本文を読む（題だけで決めない）。
+2. `priority:`・`risk:`・`effort:` を、種類ごとに 1 つずつ決めて付ける。3 種類ともそろうまで終わらない（もう付いている種類は除く）。
 
 ## 共通の決まり
 
