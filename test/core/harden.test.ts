@@ -20,6 +20,7 @@ import {
   PULLFROG_APP_SLUG,
   PULLFROG_CHECK_NAME,
   PULLFROG_REVIEWER,
+  AUTO_MERGE_AUTHORS,
   ROUTINE_PR_AUTHOR,
 } from "../../src/flow/core/rules.ts";
 import {
@@ -29,7 +30,7 @@ import {
   toTurnEvent,
 } from "../../src/github/core/github.ts";
 import { branchFor } from "../../src/repository/core/naming.ts";
-import { parseYaml, readMergify, type MergifyConfig } from "./mergify.ts";
+import { authorCondition, parseYaml, readMergify, type MergifyConfig } from "./mergify.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 const A = "a".repeat(40);
@@ -120,7 +121,7 @@ function checkGates(c: MergifyConfig): void {
   // 作った人と、このリポジトリのブランチ（fork を除く）は、どの区画にも 1 つずつ
   for (const [name, conditions] of Object.entries(sections)) {
     const authors = conditions.filter((x) => /^-?author\b/u.test(x));
-    assert.deepEqual(authors, [`author=${ROUTINE_PR_AUTHOR}`], `${name}: 作った人`);
+    assert.deepEqual(authors, [authorCondition(AUTO_MERGE_AUTHORS)], `${name}: 作った人`);
     const repos = conditions.filter((x) => x.startsWith("head-repo-full-name"));
     assert.equal(repos.length, 1, `${name}: リポジトリ`);
     assert.match(repos[0], /^head-repo-full-name=[\w.-]+\/[\w.-]+$/u, name);
@@ -221,13 +222,25 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
     const swaps: [string, string][] = [
       [`@${PULLFROG_APP_SLUG}/${PULLFROG_CHECK_NAME}`, PULLFROG_CHECK_NAME],
       [`@${CI_APP_SLUG}/check`, "check"],
-      [`author=${ROUTINE_PR_AUTHOR}`, "author=someone-else"],
+      [authorCondition(AUTO_MERGE_AUTHORS), "author=someone-else"],
       ["head-repo-full-name=", "head-repo-full-name=stranger/"],
     ];
     for (const [from, to] of swaps) {
       const at = source.lastIndexOf(from);
       const cut = source.slice(0, at) + to + source.slice(at + from.length);
       assert.throws(() => checkGates(readMergify(cut)), assert.AssertionError, from);
+    }
+  });
+
+  it("作った人の条件（正規表現）は、係の bot と持ち主にだけ合う", () => {
+    const condition = authorCondition(AUTO_MERGE_AUTHORS);
+    const pattern = new RegExp(condition.slice("author~=".length), "u");
+    assert.ok(AUTO_MERGE_AUTHORS.includes(ROUTINE_PR_AUTHOR), "係の bot が入る");
+    for (const login of AUTO_MERGE_AUTHORS) assert.match(login, pattern);
+    // 角かっこを逃がさないと「[bot]」が 1 文字の候補になり、別の名前に合う
+    const others = ["someone-else", `${ROUTINE_PR_AUTHOR}x`, `x${AUTO_MERGE_AUTHORS[0]}`];
+    for (const login of [...others, ROUTINE_PR_AUTHOR.replace("[bot]", "b")]) {
+      assert.doesNotMatch(login, pattern);
     }
   });
 

@@ -53,4 +53,4 @@ PR の事実（`src/github/core/pulls.ts` の `PullFact`。D1 の `github_events
 
 ## Mergify と合わせる
 
-Mergify の設定（`.mergify.yml`）は変数を読めません。設定を替えたら、`.mergify.yml` の `base=`・`head~=`・`author=`・`check-success=` も手で合わせます。テスト（`test/core/harden.test.ts`・`test/core/fix.test.ts`・`test/core/naming.test.ts`）は、既定の設定と `.mergify.yml` が合っているかを確かめます。
+Mergify の設定（`.mergify.yml`）は変数を読めません。設定を替えたら、`.mergify.yml` の `base=`・`head~=`・`author~=`・`check-success=` も手で合わせます。テスト（`test/core/harden.test.ts`・`test/core/fix.test.ts`・`test/core/naming.test.ts`）は、既定の設定と `.mergify.yml` が合っているかを確かめます。
