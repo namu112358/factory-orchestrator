@@ -1,5 +1,50 @@
 # Changelog
 
+## [0.14.0](https://github.com/namu112358/factory-orchestrator/compare/v0.13.0...v0.14.0) (2026-12-21)
+
+
+### 足したこと
+
+* **dispatch:** 個人の書くトークン無しで配れるようにし、PR を作る App を 1 つにまとめられるようにする ([#774](https://github.com/namu112358/factory-orchestrator/issues/774)) ([8f739c4](https://github.com/namu112358/factory-orchestrator/commit/8f739c46ccea6602e0921cfefc127993a4309649))
+* **dispatch:** 子の Issue がすべて閉じたら親の Issue を閉じる ([#775](https://github.com/namu112358/factory-orchestrator/issues/775)) ([121f616](https://github.com/namu112358/factory-orchestrator/commit/121f616c076ff72759d77a84feba246c0884233e)), closes [#771](https://github.com/namu112358/factory-orchestrator/issues/771)
+
+
+### 直したこと
+
+* **telemetry:** ダッシュボードの道具が wrangler に渡す D1 の名前を、流す先にある D1 の一覧から選ぶ（Sonar S8705） ([#744](https://github.com/namu112358/factory-orchestrator/issues/744)) ([f4db335](https://github.com/namu112358/factory-orchestrator/commit/f4db33542a7f7e7fe69b4f07619282c2c6c67b1e))
+
+## [0.13.0](https://github.com/namu112358/factory-orchestrator/compare/v0.12.0...v0.13.0) (2026-12-21)
+
+
+### 足したこと
+
+* **dispatch:** 係の書き込みを GitHub App のインストールのトークンにする ([#761](https://github.com/namu112358/factory-orchestrator/issues/761)) ([faf2a8e](https://github.com/namu112358/factory-orchestrator/commit/faf2a8e680f6488d16ba752b3473260c3a44e755))
+* **telemetry:** Fallow Cloud に、Worker の誤りとルートの数を送る ([#750](https://github.com/namu112358/factory-orchestrator/issues/750)) ([2ec093f](https://github.com/namu112358/factory-orchestrator/commit/2ec093f6ee377db70823f046f2272c2860728e33))
+* **telemetry:** Fallow Cloud に、束ねた Worker に入った npm パッケージを送る ([#757](https://github.com/namu112358/factory-orchestrator/issues/757)) ([83ee8c0](https://github.com/namu112358/factory-orchestrator/commit/83ee8c01af86acbea49f0aa9fb65b2d644bae926))
+* **telemetry:** Fallow Cloud に、関数ごとの時間を送る ([#759](https://github.com/namu112358/factory-orchestrator/issues/759)) ([1dc2599](https://github.com/namu112358/factory-orchestrator/commit/1dc259919a76452374e9413c003cdec7f4de36c8))
+
+
+### 直したこと
+
+* **d1:** 書く行数の見積もりの道具が、今のディレクトリの外を読まない（Sonar S8707） ([#732](https://github.com/namu112358/factory-orchestrator/issues/732)) ([8a097bf](https://github.com/namu112358/factory-orchestrator/commit/8a097bf9a8177ac000f3dca64d61689fc26a4af7))
+* **deploy:** 書く先のパスを、確かめてからシンボリックリンクかを見る（Sonar S8707） ([#731](https://github.com/namu112358/factory-orchestrator/issues/731)) ([a085c5f](https://github.com/namu112358/factory-orchestrator/commit/a085c5f47a03db0d6acb5a668bca3cc640295e45))
+* **github:** 書き直された main の CI の Issue を見つけ、重ねて作らない ([#730](https://github.com/namu112358/factory-orchestrator/issues/730)) ([facda62](https://github.com/namu112358/factory-orchestrator/commit/facda62ba042ee2149bd3db92378bc737061be24))
+* **telemetry:** ダッシュボードの道具が wrangler に渡す値を、引数と読まれない形にする（Sonar S8705） ([#736](https://github.com/namu112358/factory-orchestrator/issues/736)) ([7e087b1](https://github.com/namu112358/factory-orchestrator/commit/7e087b1918cd95f513c1c3dcd0adf5d2560c66ac))
+* **telemetry:** ダッシュボードの道具が、今のディレクトリの外に書かない（Sonar S8707） ([#735](https://github.com/namu112358/factory-orchestrator/issues/735)) ([9446307](https://github.com/namu112358/factory-orchestrator/commit/94463078eee96eb52f62015544b5115dd75bd6c9))
+
+## [0.12.0](https://github.com/namu112358/factory-orchestrator/compare/v0.11.0...v0.12.0) (2026-12-21)
+
+
+### 足したこと
+
+* **telemetry:** Fallow Cloud に実行時カバレッジを送る ([#709](https://github.com/namu112358/factory-orchestrator/issues/709)) ([39928a9](https://github.com/namu112358/factory-orchestrator/commit/39928a97d6039bb3d546b845c0ef98810b9e0957))
+
+
+### 直したこと
+
+* **deploy:** タグ付けの道具が今のディレクトリの外の設定を読まない（Sonar S8707） ([#676](https://github.com/namu112358/factory-orchestrator/issues/676)) ([3807197](https://github.com/namu112358/factory-orchestrator/commit/3807197ce09766fec8510c5016ca5caea08ab8d6))
+* **deploy:** 配りの道具が、引数のパスとコマンドに渡す名前を使う前に確かめる ([#683](https://github.com/namu112358/factory-orchestrator/issues/683)) ([73f08ac](https://github.com/namu112358/factory-orchestrator/commit/73f08ac6f6c50b6360ac98e42e273bd1ac7554ae))
+
 ## [0.11.0](https://github.com/namu112358/factory-orchestrator/compare/v0.10.0...v0.11.0) (2026-12-21)
 
 

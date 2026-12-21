@@ -1,7 +1,7 @@
 import type { GithubClient } from "../github/client.ts";
 import { labelNames, type GithubVerdict, type LabelSync } from "./core/dispatch.ts";
 import type { Deps } from "./deps.ts";
-import { githubCall, writeClient } from "./github-call.ts";
+import { githubCall, writeClient, writeTokenFor } from "./github-call.ts";
 import { notConfigured, REPOSITORY, type WriteOutcome } from "./write.ts";
 
 type Step = { request: () => ReturnType<GithubClient["request"]>; removing: boolean };
@@ -43,7 +43,7 @@ export async function syncLabels(
   attempts: number,
   d: Deps,
 ): Promise<WriteOutcome> {
-  const token = env.GITHUB_WRITE_TOKEN;
+  const token = await writeTokenFor(env, d, "issue");
   if (!token || !REPOSITORY.test(env.GITHUB_REPOSITORY ?? "")) return notConfigured();
   const { client, repo } = writeClient(env, token, d);
   const issue = { ...repo, issue_number: sync.issue };

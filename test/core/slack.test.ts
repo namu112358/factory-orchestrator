@@ -510,7 +510,7 @@ describe("DM のブロックの題", () => {
     const text = textOf(head) ?? "";
     assert.equal(text, `*<https://github.com/${REPO}/issues/12|#12> a|b &lt;c&gt; &amp; d*`);
     // リンクは 1 つだけで、題はその外にある
-    assert.deepEqual(text.match(/<[^>]*>/gu), [`<https://github.com/${REPO}/issues/12|#12>`]);
+    assert.deepEqual(text.match(/<[^<>]*>/gu), [`<https://github.com/${REPO}/issues/12|#12>`]);
   });
 });
 

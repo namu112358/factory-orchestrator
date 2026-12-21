@@ -21,6 +21,7 @@ import {
   reviewersToAsk,
 } from "./core/observe.ts";
 import { pageRows } from "./core/schema.ts";
+import { estimateOfIssue, pullFilesOf } from "./core/touches.ts";
 import { readToken, type ReadTokenEnv } from "./read-token.ts";
 
 /** 読むのに使う設定（どれも任意。生成した Env の型には無い） */
@@ -36,12 +37,22 @@ const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
  */
 export type WriterAnswer = { writer: boolean | null; asked: boolean };
 
+/**
+ * 触るファイル（src/director/core/overlap.ts）。estimate: 本文の見積もり。files: 開いた PR の頭の変更ファイル（読んだときだけ。
+ * 読めなかったら paths は null）
+ */
+export type ObservedTouch = {
+  estimate: string[] | null;
+  files: { sha: string; paths: string[] | null } | null;
+};
+
 /** 読んだ答え。outcome が ok でなければ observed は null */
 export type ObservedRead = {
   outcome: "ok" | "not-found" | "failed" | "rate-limited" | "skipped";
   detail: string | null;
   calls: number;
   observed: Observed | null;
+  touch?: ObservedTouch;
 };
 
 /**
@@ -59,7 +70,7 @@ function lastPage(link: string | undefined): number | null {
 }
 
 // 前から順に見る（PR のレビューの道は /pulls も含むので、/reviews を先に）
-const READ_KINDS = ["check-runs", "reviews", "compare", "events", "pulls"] as const;
+const READ_KINDS = ["check-runs", "reviews", "files", "compare", "events", "pulls"] as const;
 
 /** 読めなかった答えの種類（トークンに足りない権限を、記録から見分ける）。route は Octokit の道の形なので、番号と commit は入らない */
 const readKind = (path: string): string =>
@@ -138,6 +149,42 @@ async function readMore(
 }
 
 /**
+ * 本文の見積もりと、開いた PR の頭の変更ファイル（wantFiles のとき、頭が touchSha と違えば 1 回。100 件まで）。
+ * 変更ファイルを読めなくても見直しは止めない（重なりに数えないだけ）
+ */
+async function readTouch(
+  issueJson: unknown,
+  row: PullRow | null,
+  from: { wantFiles?: boolean; touchSha?: string | null },
+  reader: Reader,
+): Promise<ObservedTouch> {
+  const estimate = estimateOfIssue(issueJson);
+  if (from.wantFiles !== true || row?.state !== "open" || row.headSha === from.touchSha) {
+    return { estimate, files: null };
+  }
+  return { estimate, files: await readFiles(row, reader) };
+}
+
+async function readFiles(
+  row: PullRow,
+  { client, repo }: Reader,
+): Promise<{ sha: string; paths: string[] | null }> {
+  try {
+    const page = await client.request("GET /repos/{owner}/{repo}/pulls/{pull_number}/files", {
+      ...repo,
+      pull_number: row.number,
+      per_page: 100,
+    });
+    return { sha: row.headSha, paths: pullFilesOf(page.data) };
+  } catch (error) {
+    if (error instanceof ReadError && error.outcome !== "rate-limited") {
+      return { sha: row.headSha, paths: null };
+    }
+    throw error;
+  }
+}
+
+/**
  * 1 つの Issue の今の姿を読む。Issue（1 回）・その Issue のブランチの PR（`head=` で絞って、ブランチの名前ごとに 1 回。既定の形なら
  * 1 回）と、開いた PR があれば頭の commit のチェック（1 回）とレビュー（1 回）。チェックが通った・CI のチェックが無いときは、
  * 土台と衝突しているかを PR 1 つの答えで読む（1 回。一覧の答えには無い。needsConflictRead）。列から外れた PR が通っていれば、
@@ -145,7 +192,8 @@ async function readMore(
  * 担当者で作る。係が知っている PR のブランチ（from.knownRefs）も読む。
  * from.isWriter があれば、頭の commit にレビューした人のうち author_association で数えない人（Pullfrog を除く）の書き込みの権限を
  * 人ごとに聞き、権限がある人のレビューも数える（聞けない・権限が無い人は数えない）。GitHub に実際に聞いた回数は calls に足す。
- * isWriter が無ければ聞かない（author_association で数える人と Pullfrog だけ）
+ * isWriter が無ければ聞かない（author_association で数える人と Pullfrog だけ）。
+ * from.wantFiles が真で、開いた PR の頭が from.touchSha（前に変更ファイルを読んだ頭）と違えば、変更ファイルも読む（1 回）
  */
 export async function readObserved(
   env: ReadEnv,
@@ -156,6 +204,8 @@ export async function readObserved(
     logins?: readonly string[];
     knownRefs?: readonly string[];
     isWriter?: (login: string) => Promise<WriterAnswer>;
+    wantFiles?: boolean;
+    touchSha?: string | null;
   } = {},
 ): Promise<ObservedRead> {
   const token = await readToken(env, fetcher);
@@ -236,7 +286,8 @@ export async function readObserved(
       row === null ? observe(reads, naming) : await readMore(reads, row, naming, { client, repo });
     if (observed === null)
       return { outcome: "not-found", detail: "Issue ではありません", calls, observed: null };
-    return { outcome: "ok", detail: null, calls, observed };
+    const touch = await readTouch(issueJson, row, from, { client, repo });
+    return { outcome: "ok", detail: null, calls, observed, touch };
   } catch (error) {
     if (!(error instanceof ReadError)) throw error;
     return { outcome: error.outcome, detail: error.message, calls, observed: null };

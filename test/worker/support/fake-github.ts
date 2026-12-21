@@ -17,6 +17,8 @@
  *   すべて持つもの（本物と同じ。labels が無ければ閉じた Issue のすべて）
  * - `GET /repos/{owner}/{repo}/issues/{n}`: 1 つの Issue の開閉（知らない番号は 404）
  * - `GET /repos/{owner}/{repo}/issues/{n}/labels`: 1 つの Issue に付いているラベル（ラベルの写しの受け手も呼ぶ）
+ * - `GET /repos/{owner}/{repo}/issues/{n}/parent`: 親の Issue（`parents` に置いたもの。無ければ 404）。`sub_issues_summary` は、
+ *   `parents` で同じ親を持つ子の数と、そのうち閉じた数
  * - `GET /repos/{owner}/{repo}/issues/comments/{id}`: 1 つのコメント（`issueComments` に置いたもの。知らない番号は 404。
  *   `issue_url` は、置いた `repository`（無ければ呼ばれたリポジトリ）のその Issue）
  * - `GET /repos/{owner}/{repo}/pulls`: PR（`pulls` に置いたもの）
@@ -24,6 +26,7 @@
  * - `GET /repos/{owner}/{repo}/commits/{ref}/check-runs`: チェック（`checks` に ref（SHA かブランチの名前）で置いたもの。無ければ空）
  * - `GET /repos/{owner}/{repo}/compare/{base}...{head}`: 頭が head の PR の `behindBy`（無ければ 0）を behind_by に返す
  * - `GET /repos/{owner}/{repo}/pulls/{n}/reviews`: レビュー（`reviews` に置いたもの。無ければ空）
+ * - `GET /repos/{owner}/{repo}/pulls/{n}/files`: 変更ファイル（`files` に置いたもの。無ければ空）
  * - `GET /repos/{owner}/{repo}/issues/{n}/events?per_page=&page=`: 出来事（`events` に置いたもの。古い順。無ければ空。
  *   次のページがあれば、本物と同じに `Link` に `rel="next"`・`rel="last"` を返す）
  * - `GET /repos/{owner}/{repo}/collaborators/{username}/permission`: 書き手の権限（`permissions` に置いた role_name。
@@ -40,6 +43,8 @@
  * failNext に数を置くと、その回数だけ status を返して失敗する（読む口も書く口も）。
  * hangNext に数を置くと、その回数だけ答えを返さない（呼んだ側が signal で取り消すまで待つ）。
  */
+import { byCodeUnit } from "../../../src/flow/core/order.ts";
+
 export type FakePull = {
   number: number;
   /** `claude/issue-<番号>` なら、その Issue の PR になる */
@@ -93,14 +98,20 @@ export class FakeGithub {
       details_url?: string;
     }[]
   >();
+  /** 子 → 親 */
+  readonly parents = new Map<number, number>();
   /** 置いた Issue だけ、Issue の答えに body が入る */
   readonly bodies = new Map<number, string>();
   /** `POST /issues` で作った Issue */
   readonly created: { number: number; title: string; body: string; labels: string[] }[] = [];
+  /** 置いた Issue だけ、Issue の答えに issue_dependencies_summary が入る（値は開いている前提の数） */
+  readonly blockedBy = new Map<number, number>();
   /** 置いた Issue だけ、Issue の答えに status が入る */
   readonly statuses = new Map<number, { id: number; name: string; category: string }>();
   /** PR の番号 → `GET /pulls/{n}/reviews` の答え */
   readonly reviews = new Map<number, unknown[]>();
+  /** PR の番号 → `GET /pulls/{n}/files` の答え */
+  readonly files = new Map<number, unknown[]>();
   /** 番号 → `GET /issues/{n}/events` の答え。古い順 */
   readonly events = new Map<number, unknown[]>();
   /** 書き手の login（小文字）→ role_name（admin・maintain・write・triage・read）。無い人は read */
@@ -137,7 +148,7 @@ export class FakeGithub {
   readonly issueComments = new Map<number, { issue: number; body: string; repository?: string }>();
 
   labelsOf(issue: number): string[] {
-    return [...(this.labels.get(issue) ?? [])].sort();
+    return [...(this.labels.get(issue) ?? [])].sort(byCodeUnit);
   }
 
   /** GET でないもの */
@@ -310,7 +321,23 @@ export class FakeGithub {
       labels: this.labelsOf(issue).map((name) => ({ name })),
       ...(this.bodies.has(issue) ? { body: this.bodies.get(issue) } : {}),
       ...(this.statuses.has(issue) ? { status: this.statuses.get(issue) } : {}),
+      ...(this.blockedBy.has(issue)
+        ? { issue_dependencies_summary: { blocked_by: this.blockedBy.get(issue) } }
+        : {}),
     };
+  }
+
+  private parentJson(child: number): Response {
+    const parent = this.parents.get(child);
+    if (parent === undefined) return Response.json({ message: "Not Found" }, { status: 404 });
+    const children = [...this.parents].filter(([, p]) => p === parent).map(([c]) => c);
+    return Response.json({
+      ...this.issueJson(parent),
+      sub_issues_summary: {
+        total: children.length,
+        completed: children.filter((c) => this.closed.has(c)).length,
+      },
+    });
   }
 
   private read(pathname: string, query: URLSearchParams, url?: URL): Response {
@@ -344,6 +371,8 @@ export class FakeGithub {
       const issue = Number(issueLabels[1]);
       return Response.json(this.labelsOf(issue).map((name) => ({ name })));
     }
+    const parent = /^\/issues\/(\d+)\/parent$/u.exec(path);
+    if (parent) return this.parentJson(Number(parent[1]));
     const one = /^\/issues\/(\d+)$/u.exec(path);
     if (one) {
       const issue = Number(one[1]);
@@ -378,8 +407,8 @@ export class FakeGithub {
       }
       return Response.json(all.slice((page - 1) * perPage, page * perPage), { headers });
     }
-    const reviews = /^\/pulls\/(\d+)\/reviews$/u.exec(path);
-    if (reviews) return Response.json(this.reviews.get(Number(reviews[1])) ?? []);
+    const part = this.pullPartRead(path);
+    if (part) return part;
     const pull = /^\/pulls\/(\d+)$/u.exec(path);
     if (pull) {
       const found = this.pulls.find((p) => p.number === Number(pull[1]));
@@ -418,6 +447,14 @@ export class FakeGithub {
     const commit = this.commitRead(path);
     if (commit) return commit;
     return Response.json({ message: "Not Found" }, { status: 404 });
+  }
+
+  /** PR のレビューと変更ファイル */
+  private pullPartRead(path: string): Response | null {
+    const reviews = /^\/pulls\/(\d+)\/reviews$/u.exec(path);
+    if (reviews) return Response.json(this.reviews.get(Number(reviews[1])) ?? []);
+    const files = /^\/pulls\/(\d+)\/files$/u.exec(path);
+    return files ? Response.json(this.files.get(Number(files[1])) ?? []) : null;
   }
 
   /** 頭の commit のチェックと、土台と比べた答え */

@@ -6,10 +6,10 @@
 
 ## 分け方
 
-| だれが                                                          | 何を                                                                    |
-| --------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| スクリプト（`scripts/provision-repository.ts`。人が手元で流す） | キュー 3 つ・見るリポジトリのラベル 7 つ・見るリポジトリの Webhook 1 つ |
-| 人の手                                                          | GitHub の環境と値・配る・Routine・クラウドの環境・Slack・Axiom          |
+| だれが                                                          | 何を                                                                                |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| スクリプト（`scripts/provision-repository.ts`。人が手元で流す） | キュー 3 つ・見るリポジトリのラベル 7 つ・見るリポジトリの Webhook 1 つ             |
+| 人の手                                                          | GitHub App を入れる・GitHub の環境と値・配る・Routine・クラウドの環境・Slack・Axiom |
 
 D1 は作りません（同じアカウントの Worker は 1 つを共有する。[repositories.md](../design/repositories.md)）。別の Cloudflare アカウントに置くときだけ、そのアカウントに D1 を作ります（[deploy.md](deploy.md) の「別の Cloudflare アカウントに配る」）。
 
@@ -17,14 +17,15 @@ D1 は作りません（同じアカウントの Worker は 1 つを共有する
 
 1. **決める**: 見るリポジトリ（`owner/name`）・Worker の名前・キューの名前の頭（`QUEUE_PREFIX`）を決めます（付け方は [deploy.md](deploy.md) の「名前の決め方」）。分けて配る考え方とキューの名前の付け方は [repositories.md](../design/repositories.md) の「決めたこと」「2 つめのリポジトリに配る手順」にあります。今の仕組みが動いているリポジトリに影で並べるときは、先に [shadow.md](shadow.md) の「先に結論」「前提」を読みます。
 2. **D1 の形を確かめる**: 2 つめのリポジトリを配る前に済ませておくマイグレーション（`0025`・`0031`）は、[repositories.md](../design/repositories.md) の「当てる順」にあります。
-3. **GitHub の環境と値（人）**: [deploy.md](deploy.md) の「初めて入れる」の 2 に従い、Worker の GitHub の環境を作り、配りの値と Worker の値（`WORKER_SECRET_<名前>`・`WORKER_VAR_<名前>`）を置きます。どの値を置くかは [repositories.md](../design/repositories.md) の「環境に置く値」「秘密の値」です。
-4. **キューを作る（スクリプト）**: 下の「スクリプトで作る」を、まず dry-run で流し、`--apply` で作ります。この段で、ラベルと Webhook も一緒に作れます。Webhook の秘密の値がまだ無ければ、Webhook だけ後（6 で配った後）で、もう一度流して作ります。
-5. **配る Worker に並べる（人）**: 環境の名前を、リポジトリの変数 `DEPLOY_ENVIRONMENTS` に足します。配りは、必ず要る秘密の値が環境に無いと止まります（名前・要るかどうか・用途は `src/repository/core/env-names.ts` の表 1 か所）。
-6. **配る（人）**: [deploy.md](deploy.md) の「起動する」で、`only` にこの環境の名前を入れて Deploy を流します。エージェントは配りません。配った後、鍵のある `GET /state` の `missingEnv` で、足りない名前が無いことを確かめます（`required` が空なら、必ず要るものはそろっています）。その後は、版を出したときに、並べた Worker すべてに配ります。
-7. **Webhook を作る（スクリプト）**: 4 で作っていなければ、Worker の環境に置いたのと同じ `GITHUB_WEBHOOK_SECRET` を手元の環境変数に置いて、`--apply` でもう一度流します。
-8. **Routine とクラウドの環境（人）**: Routine の環境の `FACTORY_WORKER_URL`・`FACTORY_SIGNAL_URL`・鍵・OpenTelemetry の送り先を、この Worker に向けます（[repositories.md](../design/repositories.md) の「Webhook と Routine の環境」・[routines.md](../design/routines.md)）。
-9. **Slack・Axiom（人。使うときだけ）**: [slack.md](slack.md)・[axiom.md](axiom.md) に従います。
-10. **確かめる**: 影で入れたときは [shadow.md](shadow.md) の「配って確かめる」「突き合わせ方」、書き込みありに替えるときは「書き込みありに替える」に従います。
+3. **GitHub App を入れる（人）**: 見るリポジトリのアカウントの GitHub App（非公開。アカウントごとに 1 つ）を、見るリポジトリに入れます。そのアカウントにまだ App が無ければ、[setup.md](setup.md) の「秘密の値を置く」の権限で作ります。係は、この App のインストールのトークンで読み書きし（`GITHUB_APP_ID`・`GITHUB_APP_PRIVATE_KEY`）、`GITHUB_PR_APP_ID` に同じ ID を置けば PR も作ります。個人のトークン（`GITHUB_READ_TOKEN`・`GITHUB_WRITE_TOKEN`）は、App を使わないときだけ置きます。
+4. **GitHub の環境と値（人）**: [deploy.md](deploy.md) の「初めて入れる」の 2 に従い、Worker の GitHub の環境を作り、配りの値と Worker の値（`WORKER_SECRET_<名前>`・`WORKER_VAR_<名前>`）を置きます。どの値を置くかは [repositories.md](../design/repositories.md) の「環境に置く値」「秘密の値」です。
+5. **キューを作る（スクリプト）**: 下の「スクリプトで作る」を、まず dry-run で流し、`--apply` で作ります。この段で、ラベルと Webhook も一緒に作れます。Webhook の秘密の値がまだ無ければ、Webhook だけ後（7 で配った後）で、もう一度流して作ります。
+6. **配る Worker に並べる（人）**: 環境の名前を、リポジトリの変数 `DEPLOY_ENVIRONMENTS` に足します。配りは、必ず要る秘密の値か、GitHub に書く資格（App の 2 つか `GITHUB_WRITE_TOKEN`）が環境に無いと止まります（名前・要るかどうか・用途は `src/repository/core/env-names.ts` の表 1 か所）。
+7. **配る（人）**: [deploy.md](deploy.md) の「起動する」で、`only` にこの環境の名前を入れて Deploy を流します。エージェントは配りません。配った後、鍵のある `GET /state` の `missingEnv` で、足りない名前が無いことを確かめます（`required` が空なら、必ず要るものはそろっています）。その後は、版を出したときに、並べた Worker すべてに配ります。
+8. **Webhook を作る（スクリプト）**: 5 で作っていなければ、Worker の環境に置いたのと同じ `GITHUB_WEBHOOK_SECRET` を手元の環境変数に置いて、`--apply` でもう一度流します。
+9. **Routine とクラウドの環境（人）**: Routine の環境の `FACTORY_WORKER_URL`・`FACTORY_SIGNAL_URL`・鍵・OpenTelemetry の送り先を、この Worker に向けます（[repositories.md](../design/repositories.md) の「Webhook と Routine の環境」・[routines.md](../design/routines.md)）。
+10. **Slack・Axiom（人。使うときだけ）**: [slack.md](slack.md)・[axiom.md](axiom.md) に従います。
+11. **確かめる**: App で書くときは、Issue を 1 つ流して、ラベルとコメントが `<App の slug>[bot]` の名前で書かれるのを見ます。影で入れたときは [shadow.md](shadow.md) の「配って確かめる」「突き合わせ方」、書き込みありに替えるときは「書き込みありに替える」に従います。
 
 ## スクリプトで作る（`scripts/provision-repository.ts`）
 

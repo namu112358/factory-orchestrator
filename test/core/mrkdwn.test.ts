@@ -97,7 +97,7 @@ describe("toMrkdwn", () => {
         "[a|b &lt;c&gt;](https://e.com/x|y&gt;z)",
     );
     assert.equal(toMrkdwn("[文](https://e.com/a|b)"), "<https://e.com/a%7Cb|文>");
-    assert.deepEqual(toMrkdwn("[文 &](https://e.com/?a=1&b=2)").match(/<[^>]*>/gu), [
+    assert.deepEqual(toMrkdwn("[文 &](https://e.com/?a=1&b=2)").match(/<[^<>]*>/gu), [
       "<https://e.com/?a=1&amp;b=2|文 &amp;>",
     ]);
   });

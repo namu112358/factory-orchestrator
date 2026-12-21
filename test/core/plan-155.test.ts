@@ -17,6 +17,7 @@ import {
   type RunRow,
 } from "../../src/director/core/plan.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
+import { byCodeUnit } from "../../src/flow/core/order.ts";
 import { PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME } from "../../src/flow/core/rules.ts";
 import { readsCheck, type Observed, type ObservedPull } from "../../src/github/core/observe.ts";
 import { DEFAULT_NAMING } from "../../src/repository/core/naming.ts";
@@ -96,8 +97,8 @@ describe("1. マージの後の next:implement の付け直し", () => {
     assert.equal(p.wait, "pr-merged");
     assert.deepEqual(labelWrites(p)[0]?.add, [LABELS.help]);
     assert.deepEqual(
-      labelWrites(p)[0]?.remove.toSorted(),
-      [LABELS.working, LABELS.implement].toSorted(),
+      labelWrites(p)[0]?.remove.toSorted(byCodeUnit),
+      [LABELS.working, LABELS.implement].toSorted(byCodeUnit),
     );
     assert.ok(!p.actions.some((a) => a.type === "close"));
   });
@@ -140,7 +141,10 @@ describe("3. 閉じた Issue の進め方のラベル", () => {
   it("終わりでは、next:refine・next:implement・next:human と state:working を外す", () => {
     const want = labelOf("done", null);
     const labels = [LABELS.implement, LABELS.human, LABELS.refine, LABELS.working];
-    assert.deepEqual(labelDiff(want, labels).remove.toSorted(), labels.toSorted());
+    assert.deepEqual(
+      labelDiff(want, labels).remove.toSorted(byCodeUnit),
+      labels.toSorted(byCodeUnit),
+    );
   });
 
   it("係の回の後に閉じた Issue: plan が next:implement を外す。開き直しても、人が付け直すまで起動しない", () => {
@@ -151,7 +155,10 @@ describe("3. 閉じた Issue の進め方のラベル", () => {
     const now = T0 + 3 * HOUR;
     const p = plan(l, observed({ open: false, labels: [...GO, LABELS.working] }), now);
     assert.equal(p.phase, "done");
-    assert.deepEqual(labelWrites(p)[0]?.remove.toSorted(), [LABELS.implement, LABELS.working]);
+    assert.deepEqual(labelWrites(p)[0]?.remove.toSorted(byCodeUnit), [
+      LABELS.implement,
+      LABELS.working,
+    ]);
     const closed = applyPlan(l, p.actions, now);
     const reopened = plan(closed, observed({ labels: [] }), now + HOUR);
     assert.equal(reopened.phase, "human-driven");

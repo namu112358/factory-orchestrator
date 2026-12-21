@@ -1,32 +1,52 @@
 /**
- * GitHub を読むトークンの決め方（GitHub App があれば App、無ければ GITHUB_READ_TOKEN）。鍵と値はすべて作り物。
+ * GitHub を読む・書くトークンの決め方（GitHub App があれば App、無ければ個人のトークン）。鍵と値はすべて作り物。
  */
+import { env as workerVars } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 
+import { syncLabels } from "../../src/dispatch/labels.ts";
 import {
-  forgetReadTokens,
-  readToken,
-  type ReadTokenEnv,
   appFrom,
+  forgetReadTokens,
   mintAppToken,
+  readToken,
+  writeToken,
+  type WriteTokenEnv,
 } from "../../src/github/read-token.ts";
 import { testAppPem as pem } from "./support/app-key.ts";
 
 const NOW = Date.UTC(2026, 0, 1);
 const HOUR = 3_600_000;
 
-/** 偽の GitHub。呼ばれた URL を残す */
-const fake = (opts: { installation?: number; token?: number } = {}) => {
+/**
+ * 偽の GitHub。呼ばれた URL と、トークンを頼んだ本文を残す。App の JWT でない呼び出し（作ったトークンでの書き込み）は、
+ * 付いていた authorization を wrote に残して、空のラベルの一覧を返す
+ */
+const fake = (
+  opts: { installation?: number; token?: number; permissions?: Record<string, string> } = {},
+) => {
   const asked: string[] = [];
+  const requested: unknown[] = [];
+  const wrote: string[] = [];
   let made = 0;
   const fetcher = ((input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    asked.push(`${init?.method ?? "GET"} ${new URL(url).pathname}`);
+    const url = String(input instanceof Request ? input.url : input);
+    const headers = new Headers(input instanceof Request ? input.headers : init?.headers);
+    const authorization = String(headers.get("authorization"));
     // Octokit は JWT（3 つに区切られたトークン）を bearer で送る
-    if (!/^bearer ey/iu.test(String(new Headers(init?.headers).get("authorization"))))
-      return Promise.resolve(new Response("{}", { status: 401 }));
+    if (!/^bearer ey/iu.test(authorization)) {
+      wrote.push(authorization);
+      return Promise.resolve(Response.json([]));
+    }
+    asked.push(`${init?.method ?? "GET"} ${new URL(url).pathname}`);
     if (url.endsWith("/installation"))
-      return Promise.resolve(Response.json({ id: 42 }, { status: opts.installation ?? 200 }));
+      return Promise.resolve(
+        Response.json(
+          { id: 42, ...(opts.permissions ? { permissions: opts.permissions } : {}) },
+          { status: opts.installation ?? 200 },
+        ),
+      );
+    requested.push(typeof init?.body === "string" ? JSON.parse(init.body) : null);
     made++;
     return Promise.resolve(
       Response.json(
@@ -35,10 +55,10 @@ const fake = (opts: { installation?: number; token?: number } = {}) => {
       ),
     );
   }) as typeof fetch;
-  return { asked, fetcher };
+  return { asked, requested, wrote, fetcher };
 };
 
-const app = async (extra: Partial<ReadTokenEnv> = {}): Promise<ReadTokenEnv> => ({
+const app = async (extra: Partial<WriteTokenEnv> = {}): Promise<WriteTokenEnv> => ({
   GITHUB_APP_ID: "12345",
   GITHUB_APP_PRIVATE_KEY: await pem(),
   GITHUB_REPOSITORY: "example-owner/example-app",
@@ -88,6 +108,108 @@ describe("readToken", () => {
     const broken = await app({ GITHUB_APP_PRIVATE_KEY: "鍵ではない", GITHUB_READ_TOKEN: "pat" });
     expect(await readToken(broken, api.fetcher, NOW)).toBe("pat");
     expect(api.asked).toEqual([]);
+  });
+
+  it("App に書き込みの権限が入っていても、読むトークンは読むだけを頼む", async () => {
+    const api = fake({ permissions: { issues: "write", metadata: "read", checks: "read" } });
+    await readToken(await app(), api.fetcher, NOW);
+    expect(api.requested).toEqual([
+      {
+        repositories: ["example-app"],
+        permissions: { checks: "read", issues: "read", metadata: "read" },
+      },
+    ]);
+  });
+});
+
+describe("writeToken", () => {
+  const ISSUE = { issues: "write" } as const;
+
+  it("App の値が無ければ、GitHub を呼ばずに GITHUB_WRITE_TOKEN を返す", async () => {
+    const api = fake();
+    expect(
+      await writeToken({ GITHUB_WRITE_TOKEN: "pat" }, api.fetcher, NOW, {
+        use: "issue",
+        permissions: ISSUE,
+      }),
+    ).toBe("pat");
+    expect(
+      await writeToken({}, api.fetcher, NOW, { use: "issue", permissions: ISSUE }),
+    ).toBeUndefined();
+    expect(api.asked).toEqual([]);
+  });
+
+  it("App があれば、使い道の権限と見るリポジトリに絞ったトークンを作り、使い道ごとに控える", async () => {
+    const api = fake();
+    const env = await app({ GITHUB_WRITE_TOKEN: "pat", GITHUB_READ_TOKEN: "read-pat" });
+    expect(await writeToken(env, api.fetcher, NOW, { use: "issue", permissions: ISSUE })).toBe(
+      "app-token-1",
+    );
+    expect(await writeToken(env, api.fetcher, NOW, { use: "issue", permissions: ISSUE })).toBe(
+      "app-token-1",
+    );
+    expect(
+      await writeToken(env, api.fetcher, NOW, {
+        use: "pull",
+        permissions: { pull_requests: "write" },
+      }),
+      "使い道が違えば、別のトークン",
+    ).toBe("app-token-2");
+    expect(await readToken(env, api.fetcher, NOW), "読むトークンとも分ける").toBe("app-token-3");
+    expect(api.requested.slice(0, 2)).toEqual([
+      { repositories: ["example-app"], permissions: { issues: "write" } },
+      { repositories: ["example-app"], permissions: { pull_requests: "write" } },
+    ]);
+  });
+
+  it("トークンを作れなければ（App にその権限が無い 422 も）、GITHUB_WRITE_TOKEN に倒す", async () => {
+    const api = fake({ token: 422 });
+    const env = await app({ GITHUB_WRITE_TOKEN: "pat" });
+    expect(await writeToken(env, api.fetcher, NOW, { use: "issue", permissions: ISSUE })).toBe(
+      "pat",
+    );
+    expect(
+      await writeToken(env, api.fetcher, NOW + 30_000, { use: "issue", permissions: ISSUE }),
+    ).toBe("pat");
+    expect(api.asked, "1 分は GitHub を呼び直さない").toHaveLength(2);
+  });
+
+  it("App があるのに作れず、GITHUB_WRITE_TOKEN も無ければ投げる（設定の抜けとして捨てさせない）", async () => {
+    const api = fake({ token: 500 });
+    await expect(
+      writeToken(await app(), api.fetcher, NOW, { use: "issue", permissions: ISSUE }),
+    ).rejects.toThrow(/issue/u);
+  });
+});
+
+describe("写しの受け手", () => {
+  const sync = { issue: 7, seq: 1, add: ["state:working"], remove: [] } as never;
+
+  it("App があれば、ラベルを App のトークンで書く", async () => {
+    const api = fake();
+    const workerEnv = {
+      ...workerVars,
+      ...(await app()),
+      GITHUB_REPOSITORY: "example-owner/example-app",
+    };
+    const outcome = await syncLabels(workerEnv as unknown as Env, sync, 1, {
+      fetch: api.fetcher,
+      now: () => NOW,
+    });
+    expect(outcome.verdict.kind).toBe("ok");
+    expect(api.requested).toEqual([
+      { repositories: ["example-app"], permissions: { issues: "write" } },
+    ]);
+    expect(api.wrote).toEqual(["token app-token-1"]);
+  });
+
+  it("App が無ければ、GITHUB_WRITE_TOKEN で書く", async () => {
+    const api = fake();
+    const workerEnv = { ...workerVars, GITHUB_REPOSITORY: "example-owner/example-app" };
+    await syncLabels(workerEnv as unknown as Env, sync, 1, { fetch: api.fetcher, now: () => NOW });
+    expect(api.asked).toEqual([]);
+    const { GITHUB_WRITE_TOKEN } = workerVars as Env & WriteTokenEnv;
+    expect(api.wrote).toEqual([`token ${GITHUB_WRITE_TOKEN}`]);
   });
 });
 

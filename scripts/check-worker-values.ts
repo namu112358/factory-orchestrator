@@ -10,7 +10,7 @@
  * 名前ごとの置き場を markdown の文書に写さず、人が GitHub の画面で値を置くときに Actions のまとめで確かめるため。
  *
  * 終わりの値: 0 は配ってよい。1 はファイルを読めない・引数が違う。
- * 2 は止める（必ず要る秘密の値がどこにも無い・既定の口の URL だけがある・Cloudflare にだけある変数があり、配ると消える）。
+ * 2 は止める（必ず要る秘密の値がどこにも無い・どれか 1 組が要る値がどの組もそろわない・既定の口の URL だけがある・Cloudflare にだけある変数があり、配ると消える）。
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -183,6 +183,10 @@ export function checkValues(bindingsText: string, namesText: string): CheckResul
     lines.push(
       `必ず要る秘密の値で、GitHub の環境にも Cloudflare にも無いもの（止める）: ${join(r.missingRequired)}。WORKER_SECRET_<名前> として環境の Secrets に置く`,
     );
+  if (r.missingEither.length > 0)
+    lines.push(
+      `どれか 1 組が要る値で、どの組も GitHub の環境にも Cloudflare にもそろっていないもの（止める）: ${r.missingEither.join("。")}。変数は WORKER_VAR_<名前>、秘密の値は WORKER_SECRET_<名前> として環境に置く`,
+    );
   const defaultPort = defaultPortProblems(bindings, provided);
   lines.push(...defaultPort);
   if (r.secretsBlockingVars.length > 0)
@@ -203,9 +207,13 @@ export function checkValues(bindingsText: string, namesText: string): CheckResul
     lines.push(
       `表に無い秘密の値（もう読まない。配りでは消えないので、要らなければ Cloudflare で消す）: ${join(r.unknownSecrets)}`,
     );
-  const stop = [defaultPort, r.missingRequired, r.cloudflareOnlyVars, r.secretsBlockingVars].some(
-    (list) => list.length > 0,
-  );
+  const stop = [
+    defaultPort,
+    r.missingRequired,
+    r.missingEither,
+    r.cloudflareOnlyVars,
+    r.secretsBlockingVars,
+  ].some((list) => list.length > 0);
   if (!stop && r.cloudflareOnlySecrets.length === 0)
     lines.push("置き場: GitHub の環境だけ（Cloudflare にだけある値は無い）");
   return { code: stop ? 2 : 0, report: lines.join("\n") };

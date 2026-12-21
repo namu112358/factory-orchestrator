@@ -10,7 +10,7 @@ import { queueKind } from "./repository/core/queues.ts";
 import { handleSlackPress, handleSlackRequest } from "./slack/slack-action.ts";
 import { handleSlackBatch, runDigest } from "./slack/slack.ts";
 import { handleBoard } from "./telemetry/board.ts";
-import { withCoverage } from "./telemetry/coverage.ts";
+import { reportCaughtError, trackRoute, withCoverage } from "./telemetry/coverage.ts";
 import { handleHealth } from "./telemetry/health.ts";
 import { handleOtlpLogs, handleOtlpMetrics, handleOtlpTraces } from "./telemetry/otlp.ts";
 import { handleState } from "./telemetry/state.ts";
@@ -54,7 +54,15 @@ async function respond(request: Request, env: Env, ctx: ExecutionContext): Promi
       "bad-method",
     );
   }
-  return await route.handle(request, env, ctx);
+  // 受け手が投げたときは、Workers が返すのと同じ 500 として数える
+  let status = 500;
+  try {
+    const response = await route.handle(request, env, ctx);
+    status = response.status;
+    return response;
+  } finally {
+    trackRoute(pathname, route.method, status);
+  }
 }
 
 export default withCoverage({
@@ -76,6 +84,7 @@ export default withCoverage({
     // 1 日の書き込みの見積もりの目印は、書く前に読む（読めなければ残さない）
     const rowids = await readRowids(env.DB).catch((error: unknown) => {
       console.error("表ごとの rowid を読めませんでした", error);
+      reportCaughtError(error, "scheduled");
       return null;
     });
     // 渡し直しが落ちても（受け箱を読めないなど）、突き合わせは続ける
@@ -90,12 +99,14 @@ export default withCoverage({
         console.warn("Issue の姿を読めなかったので、まとめを出しません");
     } catch (error) {
       console.error("人待ちのまとめを出せませんでした", error);
+      reportCaughtError(error, "scheduled");
     }
     try {
       await recordReconcile(env, controller.scheduledTime, startedAt, result, forward, rowids);
     } catch (error) {
       // D1 に書けなくても、突き合わせ（見直しに積む）は済んでいる。記録は落とす
       console.error("突き合わせの記録を D1 に書けませんでした", error);
+      reportCaughtError(error, "scheduled");
     }
   },
 

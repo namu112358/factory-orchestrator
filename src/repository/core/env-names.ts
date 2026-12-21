@@ -3,6 +3,7 @@
  * するための 1 か所の表。判定は `GET /state` の `missingEnv` に出る（名前だけ。値は出さない）。
  * バインディング（DB・DIRECTOR・Queue）は表に入れない。
  * `required` の秘密の値は、wrangler.jsonc の `secrets.required` と同じ（test/core/env-names.test.ts で縛る）。
+ * どれか 1 組があれば足りる値（EITHER）は、表では optional にし、組がどれもそろわないときに足りないと数える。
  * `src/` の `env.<名前>` は、すべてこの表にある（同じテストで縛る）。
  */
 
@@ -48,11 +49,12 @@ export const ENV_NAMES: readonly EnvName[] = [
     need: "required",
     use: "POST /claim・POST /owner の鍵",
   },
+  // GitHub に書く資格。下の GitHub App の 2 つとどちらか（EITHER）
   {
     name: "GITHUB_WRITE_TOKEN",
     kind: "secret",
-    need: "required",
-    use: "GitHub にラベル・コメントを書くトークン",
+    need: "optional",
+    use: "GitHub にラベル・コメントを書くトークン（GitHub App で書けないときの倒し先）",
   },
   // 機能を使うときだけ要る秘密の値
   {
@@ -61,15 +63,21 @@ export const ENV_NAMES: readonly EnvName[] = [
     need: "optional",
     use: "指揮の見直し・毎時の突き合わせで GitHub を読むトークン",
   },
-  // 2 つで 1 組。あれば GITHUB_READ_TOKEN より先に使う（非公開のリポジトリのチェックの結果は、App でしか読めない）
-  { name: "GITHUB_APP_ID", kind: "var", need: "optional", use: "GitHub を読む GitHub App の ID" },
+  // 2 つで 1 組。あれば個人のトークンより先に使う（非公開のリポジトリのチェックの結果は、App でしか読めない）
+  {
+    name: "GITHUB_APP_ID",
+    kind: "var",
+    need: "optional",
+    use: "GitHub を読み書きする GitHub App の ID",
+  },
   {
     name: "GITHUB_APP_PRIVATE_KEY",
     kind: "secret",
     need: "optional",
-    use: "GitHub を読む GitHub App の秘密鍵（PEM）",
+    use: "GitHub を読み書きする GitHub App の秘密鍵（PEM）",
   },
-  // 2 つで 1 組。あれば係は PR を作らず、指揮がこの App で作る（作者が bot になる。src/dispatch/core/open-pull.ts）
+  // あれば係は PR を作らず、指揮がこの App で作る（作者が bot になる。src/dispatch/core/open-pull.ts）。
+  // ID が GITHUB_APP_ID と同じなら、秘密鍵は GITHUB_APP_PRIVATE_KEY を使うので置かなくてよい
   {
     name: "GITHUB_PR_APP_ID",
     kind: "var",
@@ -154,7 +162,12 @@ export const ENV_NAMES: readonly EnvName[] = [
     prefix: true,
   },
   // 変数（wrangler.jsonc の vars。既定の値がある）
-  { name: "DIRECTOR_MODE", kind: "var", need: "optional", use: "live か影（shadow）か" },
+  {
+    name: "DIRECTOR_MODE",
+    kind: "var",
+    need: "optional",
+    use: "live・影（shadow）・止め札（paused）のどれか",
+  },
   {
     name: "ROUTINE_FIRE_URL",
     kind: "var",
@@ -178,6 +191,7 @@ export const ENV_NAMES: readonly EnvName[] = [
   },
   { name: "GITHUB_API_URL", kind: "var", need: "optional", use: "GitHub の API の URL" },
   { name: "GIT_SHA", kind: "var", need: "optional", use: "配った commit の SHA" },
+  { name: "BUNDLED_PACKAGES", kind: "var", need: "optional", use: "束ねた npm パッケージ" },
   // 名前の設定（src/repository/naming.ts。docs/design/naming.md）
   { name: "ISSUE_BRANCH", kind: "var", need: "optional", use: "Issue のブランチの形" },
   { name: "ROUTINE_PR_AUTHOR", kind: "var", need: "optional", use: "PR を作るアカウント" },
@@ -242,6 +256,13 @@ export const ENV_NAMES: readonly EnvName[] = [
     kind: "var",
     need: "optional",
     use: "優先度のラベルで自動のリファインメントを拾うか",
+    flag: true,
+  },
+  {
+    name: "PLAN_OVERLAP_GATE",
+    kind: "var",
+    need: "optional",
+    use: "触るファイルが重なる仕事が動いている間、実装に着手しないか（既定は入）",
     flag: true,
   },
   {
@@ -316,6 +337,18 @@ export function isKnownEnvName(name: string): boolean {
   return envNameRow(name) !== undefined;
 }
 
+/**
+ * どれか 1 組がそろえば足りる値。先頭が勧める組で、どの組もそろわないときに、その組の足りない名前を required に出す。
+ * そろっていても書けるとは限らない（App に書き込みの権限が無ければ、動いてから作れずに落ちる。docs/runbooks/setup.md）
+ */
+const EITHER: readonly (readonly (readonly string[])[])[] = [
+  // GitHub に書く資格（src/github/read-token.ts の writeToken）
+  [["GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY"], ["GITHUB_WRITE_TOKEN"]],
+];
+
+const lackingEither = (present: ReadonlySet<string>): (readonly (readonly string[])[])[] =>
+  EITHER.filter((sets) => !sets.some((set) => set.every((name) => present.has(name))));
+
 export const FLAG_VALUES: ReadonlySet<string> = new Set(["true", "false"]);
 
 export type MissingEnv = { required: string[]; optional: string[] };
@@ -330,7 +363,14 @@ export function presentEnvNames(env: Readonly<Record<string, unknown>>): Set<str
 }
 
 export function missingEnv(present: ReadonlySet<string>): MissingEnv {
-  return missingOf(ENV_NAMES, present);
+  const missing = missingOf(ENV_NAMES, present);
+  const either = new Set(
+    lackingEither(present).flatMap((sets) => (sets[0] ?? []).filter((name) => !present.has(name))),
+  );
+  return {
+    required: [...missing.required, ...either].sort(byCodeUnit),
+    optional: missing.optional.filter((name) => !either.has(name)),
+  };
 }
 
 function missingOf(rows: readonly EnvName[], present: ReadonlySet<string>): MissingEnv {
@@ -359,6 +399,8 @@ export type PlacementCheck = {
   unknownSecrets: string[];
   /** 必ず要る秘密の値で、GitHub にも Cloudflare にも無いもの */
   missingRequired: string[];
+  /** どの組もそろわない EITHER。1 つが「組 か 組」の文（組の中は・でつなぐ） */
+  missingEither: string[];
   /**
    * GitHub から変数として配る名前で、Cloudflare に秘密の値として残っているもの。配りは秘密の値を残すので、
    * 同じ名前の変数を送ると Cloudflare に断られる。配る前に止める（Cloudflare の秘密の値を消してから配る）
@@ -382,6 +424,7 @@ export function checkPlacement(
     unknownVars: [],
     unknownSecrets: [],
     missingRequired: [],
+    missingEither: [],
     secretsBlockingVars: [],
   };
   const providedVars = new Set(provided.vars);
@@ -402,6 +445,10 @@ export function checkPlacement(
     ENV_NAMES.filter((row) => row.kind === "secret" && row.need === "required"),
     secrets,
   ).required;
+  // Cloudflare にだけある変数は配ると消えるので、数えない
+  out.missingEither = lackingEither(new Set([...provided.vars, ...secrets])).map((sets) =>
+    sets.map((set) => set.join("・")).join(" か "),
+  );
   for (const list of Object.values(out)) list.sort(byCodeUnit);
   return out;
 }

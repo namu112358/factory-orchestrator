@@ -1,4 +1,4 @@
-import { DIRECTOR_NAME } from "../director/contract.ts";
+import { DIRECTOR_NAME, isPaused } from "../director/contract.ts";
 import { JOB_GUIDES } from "../flow/guides.ts";
 import { checkKey, credential } from "../ingest/ingest.ts";
 import { reject, rejectJson } from "../ingest/rejection.ts";
@@ -42,6 +42,7 @@ export async function handleClaim(request: Request, env: Env): Promise<Response>
   const raw = await readJson(request);
   const input = parseClaimInput(raw);
   if (!input) return badInput(raw);
+  if (isPaused(env.DIRECTOR_MODE)) return json({ claimed: false, action: "exit" });
   const result = await env.DIRECTOR.getByName(DIRECTOR_NAME).claim(input);
   if (!result.claimed) return json({ claimed: false, action: "exit" });
   const naming = namingOf(env);
@@ -72,10 +73,27 @@ function refused(reason: "unauthorized" | "stale" | "conflict" | "mismatch"): Re
   return rejectJson("前に違う終わり方を受けています", 409, "conflict");
 }
 
+/** PR を作る前に断る答え。作ってよければ null */
+function pullUnfit(
+  input: DoneInput & { pullRequest: NonNullable<DoneInput["pullRequest"]> },
+  env: Env,
+  naming: ReturnType<typeof namingOf>,
+): Response | null {
+  if (isPaused(env.DIRECTOR_MODE)) {
+    return json({ error: "係を止めているので、PR を作りません", reason: "not-live" }, 503);
+  }
+  if (!headFitsIssue(input.pullRequest.head, input.issue, naming)) {
+    return rejectJson("ブランチが、この Issue のものではありません", 400, "bad-head");
+  }
+  return null;
+}
+
 /**
  * pull_request の付いた `/done` で、指揮の App が係の PR を作る。合言葉と回を先に確かめ（受けられない `/done` で PR を作らない）、
  * ブランチがその Issue のものかを確かめる。作れなければ 502（Routine は呼び直すか、failed で終える）。作れたら PR の番号。
- * 前に受けた終わりの呼び直しなら作らずに null（その間に PR が閉じていても、finish の duplicate と同じに通す）
+ * 前に受けた終わりの呼び直しなら作らずに null（その間に PR が閉じていても、finish の duplicate と同じに通す）。
+ * 止め札（paused）では作らずに 503（終わりも受けない。受けると、PR の無いまま pr-created に進むため）。shadow では作る
+ * （アカウントを移す・ラベルの名前を替える手順は、影の間も動いているセッションが最後まで PR を作れる前提）
  */
 async function openPullForDone(
   input: DoneInput & { pullRequest: NonNullable<DoneInput["pullRequest"]> },
@@ -84,9 +102,8 @@ async function openPullForDone(
   deps: Deps,
 ): Promise<{ pull: number } | Response | null> {
   const naming = namingOf(env);
-  if (!headFitsIssue(input.pullRequest.head, input.issue, naming)) {
-    return rejectJson("ブランチが、この Issue のものではありません", 400, "bad-head");
-  }
+  const unfit = pullUnfit(input, env, naming);
+  if (unfit) return unfit;
   const director = env.DIRECTOR.getByName(DIRECTOR_NAME);
   const checked = await director.checkDone({ ...input, token });
   if (!checked.ok) return refused(checked.reason);
@@ -139,6 +156,7 @@ export async function handleDone(
 /**
  * POST /owner: セッションが、回の持ち主として、まだ外へ送ってよいかを答える（`.claude/hooks/owner-guard.mjs` が聞く）。
  * 鍵は `/claim` と同じ。`/claim` で名乗った session_id で引く（読むだけ。番は動かさない）。答えはいずれも 200。
+ * 止め札（paused）では、どのセッションにも stale と答え、フックに push と PR の操作を断らせる。
  */
 export async function handleOwner(request: Request, env: Env): Promise<Response> {
   const keyFailure = await checkKey(env.ROUTINE_CLAIM_KEY, credential(request, CLAIM_KEY_HEADER));
@@ -146,6 +164,7 @@ export async function handleOwner(request: Request, env: Env): Promise<Response>
   const raw = await readJson(request);
   const input = parseOwnerInput(raw);
   if (!input) return badInput(raw);
+  if (isPaused(env.DIRECTOR_MODE)) return json({ owner: "stale" });
   const owner = await env.DIRECTOR.getByName(DIRECTOR_NAME).owner(input.sessionIds);
   return json({ owner });
 }

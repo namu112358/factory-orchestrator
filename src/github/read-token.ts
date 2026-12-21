@@ -1,7 +1,8 @@
 /**
- * GitHub を読むトークンを決める。GitHub App（GITHUB_APP_ID・GITHUB_APP_PRIVATE_KEY）があれば、見るリポジトリのインストールの
- * トークンを作って使い、無ければ GITHUB_READ_TOKEN を使う。非公開のリポジトリのチェックの結果は、fine-grained の個人の
- * トークンでは読めず、App の Checks の read が要る（docs/runbooks/setup.md）。
+ * GitHub を読む・書くトークンを決める。GitHub App（GITHUB_APP_ID・GITHUB_APP_PRIVATE_KEY）があれば、見るリポジトリの
+ * インストールのトークンを、使い道ごとの権限に絞って作る。無ければ個人のトークン（GITHUB_READ_TOKEN・GITHUB_WRITE_TOKEN）を使う。
+ * 非公開のリポジトリのチェックの結果は、fine-grained の個人のトークンでは読めず、App の Checks の read が要る
+ * （docs/runbooks/setup.md）。
  * 係の PR を作る App のトークン（src/dispatch/open-pull.ts）も、同じ作り方（mintAppToken）で作る。
  */
 import { RequestError } from "@octokit/request-error";
@@ -9,12 +10,14 @@ import { RequestError } from "@octokit/request-error";
 import { type GithubClient, githubClient } from "./client.ts";
 import {
   accessTokenOf,
+  accessTokenRequest,
   type AccessTokenRequest,
   installationIdOf,
   isRepositoryName,
   jwtOf,
   jwtSigningInput,
   pkcs8Of,
+  readTokenRequest,
 } from "./core/app-token.ts";
 
 export type ReadTokenEnv = {
@@ -34,7 +37,7 @@ const RETRY_AFTER_MS = 60_000;
 
 type Cached = { token: string | null; until: number };
 
-/** isolate ごとの控え。鍵は App・リポジトリ・API の URL（トークンは 1 時間で切れる） */
+/** isolate ごとの控え。鍵は App・リポジトリ・API の URL・使い道（トークンは 1 時間で切れる） */
 const cache = new Map<string, Cached>();
 
 /** 試験が控えを空にする */
@@ -121,15 +124,17 @@ const appOf = (env: ReadTokenEnv): App | null =>
     api: env.GITHUB_API_URL,
   });
 
+/** トークンに頼む権限。関数なら、`GET /repos/{owner}/{repo}/installation` の答えから決める */
+type TokenScope = AccessTokenRequest | ((installation: unknown) => AccessTokenRequest | undefined);
+
 /**
- * App のインストールのトークンを作る。request（core の accessTokenRequest で作る）を渡すと、その権限とリポジトリに絞る。
- * 作れなければ理由の文を返す
+ * App のインストールのトークンを作る。scope を渡すと、その権限とリポジトリに絞る。作れなければ理由の文を返す
  */
 export async function mintAppToken(
   target: App,
   fetcher: typeof fetch,
   now: number,
-  request?: AccessTokenRequest,
+  scope?: TokenScope,
 ): Promise<{ token: string; expiresAt: number } | string> {
   const jwt = await signJwt(target.appId, target.pem, now);
   if (jwt === null) return "GITHUB_APP_PRIVATE_KEY を秘密鍵として読めません";
@@ -141,6 +146,7 @@ export async function mintAppToken(
   const installation = installationIdOf(found.json);
   if (installation === null)
     return `見るリポジトリに App が入っているかを読めません（HTTP ${found.status}）`;
+  const request = typeof scope === "function" ? scope(found.json) : scope;
   const made = await answerOf(() =>
     client.request("POST /app/installations/{installation_id}/access_tokens", {
       installation_id: installation,
@@ -150,9 +156,27 @@ export async function mintAppToken(
   return accessTokenOf(made.json) ?? `App のトークンを作れません（HTTP ${made.status}）`;
 }
 
+/** 切れる前まで使い回す。作れなければ理由をログに出し、少しの間は作り直さずに null を返す */
+async function cachedToken(
+  { app, use, scope }: { app: App; use: string; scope: TokenScope },
+  fetcher: typeof fetch,
+  now: number,
+): Promise<string | null> {
+  const key = `${app.appId}\n${app.repository}\n${app.api}\n${use}`;
+  const cached = cache.get(key);
+  if (cached !== undefined && now < cached.until) return cached.token;
+  const made = await mintAppToken(app, fetcher, now, scope);
+  if (typeof made === "string") {
+    console.error("GitHub App のトークンを作れませんでした", use, made);
+    cache.set(key, { token: null, until: now + RETRY_AFTER_MS });
+    return null;
+  }
+  cache.set(key, { token: made.token, until: made.expiresAt - REFRESH_BEFORE_MS });
+  return made.token;
+}
+
 /**
- * GitHub を読むトークン。App のトークンは切れる前まで使い回す。App の値が片方だけ・トークンを作れないときは、理由をログに出して
- * GITHUB_READ_TOKEN に倒す（それも無ければ undefined）
+ * GitHub を読むトークン。App の値が片方だけ・トークンを作れないときは GITHUB_READ_TOKEN に倒す（それも無ければ undefined）
  */
 export async function readToken(
   env: ReadTokenEnv,
@@ -162,15 +186,28 @@ export async function readToken(
   const fallback = env.GITHUB_READ_TOKEN || undefined;
   const app = appOf(env);
   if (app === null) return fallback;
-  const key = `${app.appId}\n${app.repository}\n${app.api}`;
-  const cached = cache.get(key);
-  if (cached !== undefined && now < cached.until) return cached.token ?? fallback;
-  const made = await mintAppToken(app, fetcher, now);
-  if (typeof made === "string") {
-    console.error("GitHub App のトークンを作れませんでした", made);
-    cache.set(key, { token: null, until: now + RETRY_AFTER_MS });
-    return fallback;
-  }
-  cache.set(key, { token: made.token, until: made.expiresAt - REFRESH_BEFORE_MS });
-  return made.token;
+  const scope: TokenScope = (installation) => readTokenRequest(app.repository, installation);
+  return (await cachedToken({ app, use: "read", scope }, fetcher, now)) ?? fallback;
+}
+
+export type WriteTokenEnv = ReadTokenEnv & { GITHUB_WRITE_TOKEN?: string };
+
+/**
+ * GitHub に書くトークン。App があれば、permissions に絞ったインストールのトークン（書き手が bot になる）。App の値が無い・
+ * トークンを作れない（App にその権限が無いときも）なら GITHUB_WRITE_TOKEN に倒す。
+ * どちらも無ければ undefined。App があるのに作れず、倒す先も無いときは投げる（設定の抜けと区別して、呼ぶ側がやり直せるように）
+ */
+export async function writeToken(
+  env: WriteTokenEnv,
+  fetcher: typeof fetch,
+  now: number,
+  { use, permissions }: { use: string; permissions: Readonly<Record<string, "read" | "write">> },
+): Promise<string | undefined> {
+  const fallback = env.GITHUB_WRITE_TOKEN || undefined;
+  const app = appOf(env);
+  if (app === null) return fallback;
+  const scope = accessTokenRequest(app.repository, permissions);
+  const token = (await cachedToken({ app, use: `write:${use}`, scope }, fetcher, now)) ?? fallback;
+  if (token === undefined) throw new Error(`GitHub App の書くトークン（${use}）を作れません`);
+  return token;
 }

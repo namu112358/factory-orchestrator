@@ -50,7 +50,15 @@ export type BeginLabel =
 /** gaveUp: 起動をあきらめて人の番にした・delaySeconds: やり直さなければ null */
 export type FireOutcome = { gaveUp: boolean; delaySeconds: number | null };
 
-/** 影かどうか。設定の値（`DIRECTOR_MODE`）が "live" のときだけ影でない。ほかの値・値が無いときは影 */
+/** 影かどうか。設定の値（`DIRECTOR_MODE`）が "live" のときだけ影でない。ほかの値・値が無いときは影（"paused" も影） */
 export function isShadow(mode: string | undefined): boolean {
   return mode !== "live";
+}
+
+/**
+ * 止め札（`DIRECTOR_MODE` が "paused"）。影の止め方に足して、動いているセッションも止める（`/owner` は stale・`/claim` は取らせない）。
+ * "shadow" ではしない（影で試している間に、前の仕組みのセッションを止めないため）
+ */
+export function isPaused(mode: string | undefined): boolean {
+  return mode === "paused";
 }

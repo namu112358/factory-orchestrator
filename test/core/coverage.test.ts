@@ -4,7 +4,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { COVERAGE_PROJECT_ID, coverageConfigOf } from "../../src/telemetry/core/coverage.ts";
+import {
+  COVERAGE_PROJECT_ID,
+  coverageConfigOf,
+  loadedPackagesOf,
+  shouldFlushRoutes,
+} from "../../src/telemetry/core/coverage.ts";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 const KEY = "test-beacon-key";
@@ -41,5 +46,42 @@ describe("coverageConfigOf", () => {
         null,
         String(sha),
       );
+  });
+});
+
+describe("shouldFlushRoutes", () => {
+  const at = 1_000_000;
+
+  it("この isolate でまだ送っていなければ、すぐ送る", () => {
+    assert.equal(shouldFlushRoutes(null, at), true);
+  });
+
+  it("前に送ってから 15 秒以内は送らない", () => {
+    for (const elapsed of [0, 1, 14_999, 15_000])
+      assert.equal(shouldFlushRoutes(at, at + elapsed), false, String(elapsed));
+  });
+
+  it("前に送ってから 15 秒より後は送る", () => {
+    assert.equal(shouldFlushRoutes(at, at + 15_001), true);
+  });
+});
+
+describe("loadedPackagesOf", () => {
+  it("カンマで区切った名前を重ねずに、Fallow Cloud の依存の形（呼び出しの数は取れないので 0）にする", () => {
+    assert.deepEqual(loadedPackagesOf("valibot,@octokit/core,valibot,"), [
+      { name: "valibot", calls: 0, functionsCalled: 0 },
+      { name: "@octokit/core", calls: 0, functionsCalled: 0 },
+    ]);
+  });
+
+  it("パッケージの名前の形でないものは落とす", () => {
+    assert.deepEqual(loadedPackagesOf("valibot,../etc,Has Space,@scope/"), [
+      { name: "valibot", calls: 0, functionsCalled: 0 },
+    ]);
+  });
+
+  it("名前が 1 つも無ければ null（空の一覧を送らない）", () => {
+    for (const value of [undefined, "", " , ", "../x", 1, ["valibot"]])
+      assert.equal(loadedPackagesOf(value), null, JSON.stringify(value));
   });
 });

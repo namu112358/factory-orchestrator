@@ -191,6 +191,25 @@ describe("/done の pull_request", () => {
     expect(await f.planOf(4711)).toMatchObject({ phase: "review-wait", turn: "outside" });
   });
 
+  it("App を 1 つにまとめたとき（ID が読み書きの App と同じ）は、読み書きの App の秘密鍵で PR を作る", async () => {
+    const f = await Factory.create("live");
+    const token = await claimed(f, 4719);
+    const fake = fakeGithub();
+    const one = {
+      ...f.workerEnv(),
+      GITHUB_PR_APP_ID: "12345",
+      GITHUB_APP_ID: "12345",
+      GITHUB_APP_PRIVATE_KEY: await testAppPem(),
+    } as Env;
+    const body = { issue: 4719, run: 1, outcome: "pr-created", pull_request: pull(4719) };
+    const response = await done(one, fake, body, token);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ done: true, pull_request: 77 });
+    expect(fake.minted).toEqual([
+      { repositories: [REPO.split("/")[1]], permissions: { pull_requests: "write" } },
+    ]);
+  });
+
   it("同じブランチの PR がもう開いていれば（422。前の呼び出しで作った後に答えが届かなかった）、その PR を作ったものとする", async () => {
     const f = await Factory.create("live");
     const token = await claimed(f, 4712);

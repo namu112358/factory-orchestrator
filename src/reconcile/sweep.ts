@@ -107,7 +107,7 @@ async function openIssuesPage(reader: GithubReader, page: number): Promise<unkno
 
 /**
  * 読めない・上限に当たったら例外（読んだ分は使わない）。人待ちのまとめに使う題・担当者・作った人と、土台の CI の落ちで係が
- * 作った Issue（本文の 1 行めの印だけを読む）も、同じ一覧から読む（API を余計に呼ばない）
+ * 作った Issue（本文の印とラベルだけを読む）も、同じ一覧から読む（API を余計に呼ばない）
  */
 async function readOpenIssues(
   reader: GithubReader,

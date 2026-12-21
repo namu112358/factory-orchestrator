@@ -22,20 +22,20 @@ node --experimental-strip-types scripts/collect-dashboard.ts --repository owner/
 
 Node 26 で動きます。依存は足していません（`wrangler` はリポジトリの `pnpm install` で入るもの）。D1 は手元の `wrangler` の認証で、Issue の題は GitHub の API で読みます。非公開のリポジトリは、環境変数 `GH_TOKEN` に `gh auth token` の値を渡します（公開のリポジトリは無くても読める）。道具はトークンをファイルにも出力にも書きません。
 
-道具は、問い合わせの仮の文字（`__REPOSITORY__`・`__SINCE__`）を置き換えた SQL を、`wrangler d1 execute <DB> --remote|--local --json --command <SQL>` で 1 つずつ流して行を読みます。`wrangler` は PATH から探さず、リポジトリに入れた版（`node_modules/wrangler/bin/wrangler.js`）を、道具を動かしている `node` で動かします。
+道具は、問い合わせの仮の文字（`__REPOSITORY__`・`__SINCE__`）を置き換えた SQL を、`wrangler d1 execute <DB> --remote|--local --json --command=<SQL>` で 1 つずつ流して行を読みます。`wrangler` は PATH から探さず、リポジトリに入れた版（`node_modules/wrangler/bin/wrangler.js`）を、道具を動かしている `node` で動かします。
 
-Issue #198 の本文は `--file` で流す形でしたが、`--command` に変えました。`wrangler` は `--remote` と `--file` を合わせると D1 の import の API を通り、`SELECT` の行を返さず（実行の要約の 1 行だけ）、その間は D1 が問い合わせに応えなくなるためです。`--command` なら、`--remote` でも `--local` でも行が返ります。SQL はシェルを通さずに渡し（`execFileSync`）、置き換える値は先に形を確かめている（リポジトリの形・整数の時刻）ので、`--command` に渡しても安全なままです。Issue の題は `GET https://api.github.com/repos/<repository>/issues/<n>` の `title` で読み、読めなければ `null` にして続けます。`gh` を道具から呼ばないのは、PATH から探した別の物を動かさないためです。
+Issue #198 の本文は `--file` で流す形でしたが、`--command` に変えました。`wrangler` は `--remote` と `--file` を合わせると D1 の import の API を通り、`SELECT` の行を返さず（実行の要約の 1 行だけ）、その間は D1 が問い合わせに応えなくなるためです。`--command` なら、`--remote` でも `--local` でも行が返ります。SQL はシェルを通さずに渡し（`execFileSync`）、置き換える値は先に形を確かめている（リポジトリの形・整数の時刻）ので、`--command` に渡しても安全なままです。SQL は `--command=` に続けて 1 つの引数で渡します。問い合わせは SQL のコメント（`-- `）で始まるので、`--command` と分けて渡すと `wrangler` が SQL を引数と読み、流せません（`You must provide either --command or --file`）。D1 の名前は、流す先にある D1 の名前（`--local` はリポジトリの `wrangler.jsonc` の `d1_databases`、`--remote` は `wrangler d1 list --json` が返すアカウントの D1 の一覧）だけを受け、`wrangler` には一覧の側の文字を渡します（引数の文字は形を確かめても SonarQube Cloud が `wrangler` の引数になりうる値と見る。S8705）。Issue の題は `GET https://api.github.com/repos/<repository>/issues/<n>` の `title` で読み、読めなければ `null` にして続けます。`gh` を道具から呼ばないのは、PATH から探した別の物を動かさないためです。
 
 ## 引数
 
-| 引数                      | 要るか | 既定               | 意味                                                                                    |
-| ------------------------- | ------ | ------------------ | --------------------------------------------------------------------------------------- |
-| `--repository owner/name` | 必須   | —                  | 絞るリポジトリ。`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$` に合わなければ失敗（`'`・空白など） |
-| `--out <ディレクトリ>`    | 必須   | —                  | 書き出す先（無ければ作る）                                                              |
-| `--since <時刻>`          | 任意   | 今から 24 時間前   | 期間の始まり。ISO 8601 か UNIX 時刻のミリ秒                                             |
-| `--remote` / `--local`    | 任意   | `--remote`         | 本番の D1 か、手元の D1 か                                                              |
-| `--database <名前>`       | 任意   | `routines-metrics` | D1 の名前（`wrangler.jsonc` の `database_name`）                                        |
-| `--deny-logins <a,b>`     | 任意   | なし               | 出さないログイン名（カンマ区切り）。出す前の守りに渡す                                  |
+| 引数                      | 要るか | 既定               | 意味                                                                                                                    |
+| ------------------------- | ------ | ------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `--repository owner/name` | 必須   | —                  | 絞るリポジトリ。`^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+$` に合わなければ失敗（`'`・空白・頭の `-` など）           |
+| `--out <ディレクトリ>`    | 必須   | —                  | 書き出す先（今のディレクトリの中。無ければ作る。親のディレクトリは要る）                                                |
+| `--since <時刻>`          | 任意   | 今から 24 時間前   | 期間の始まり。ISO 8601 か UNIX 時刻のミリ秒                                                                             |
+| `--remote` / `--local`    | 任意   | `--remote`         | 本番の D1 か、手元の D1 か                                                                                              |
+| `--database <名前>`       | 任意   | `routines-metrics` | D1 の名前。流す先にある D1 のどれか（`--local` は `wrangler.jsonc`、`--remote` はアカウントの D1 の一覧。無ければ失敗） |
+| `--deny-logins <a,b>`     | 任意   | なし               | 出さないログイン名（カンマ区切り）。出す前の守りに渡す                                                                  |
 
 期間の終わりは、道具を動かした時刻（`until`）です。どの問い合わせも `repository` と期間の始まりで絞ります（D1 は複数のリポジトリで共有する。[repositories.md](../design/repositories.md)）。
 

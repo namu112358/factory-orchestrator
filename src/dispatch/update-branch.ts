@@ -9,7 +9,7 @@ import {
   updateBranchCheck,
   updateBranchStale,
 } from "./core/update-branch.ts";
-import { githubCall, writeClient } from "./github-call.ts";
+import { githubCall, writeClient, writeTokenFor } from "./github-call.ts";
 
 const REPOSITORY = /^[\w.-]+\/[\w.-]+$/u;
 
@@ -61,7 +61,7 @@ async function updateBranch(
   attempts: number,
   d: Deps,
 ): Promise<{ verdict: GithubVerdict; detail: "written" | "stale" }> {
-  const token = env.GITHUB_WRITE_TOKEN;
+  const token = await writeTokenFor(env, d, "branch");
   if (!token || !REPOSITORY.test(env.GITHUB_REPOSITORY ?? "")) {
     console.error("GitHub の書き込みのトークンかリポジトリの名前が置かれていません");
     return { verdict: { kind: "fatal" }, detail: "written" };
