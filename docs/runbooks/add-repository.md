@@ -39,6 +39,8 @@ D1 は作りません（同じアカウントの Worker は 1 つを共有する
 | `FACTORY_SIGNAL_URL`          | 同じ                                                        |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `https://<Worker の URL>/r/example-owner/example-repo/otlp` |
 
+頭のリポジトリの名前は、台帳の行の `repository` と同じ綴り（大文字・小文字も）にします。起動の文の `claim_url` は行の綴りで作り、指示文はそれを `$FACTORY_WORKER_URL/claim` と文字のまま比べるので、綴りが違うと、Routine は毎回何もせずに終わります（Worker の側は大文字・小文字を区別せずに受けるので、気づきにくい）。
+
 `GET /state`・`GET /board` も、同じ頭を付けると、そのリポジトリの指揮を読みます。
 
 行は、人が D1 に足します（値は作り物）。`mode` は `shadow`・`live`・`paused` のどれかで、書き損じは影として読みます。`settings` に置ける名前と読み方は [repositories.md](../design/repositories.md) の「リポジトリの台帳」です。

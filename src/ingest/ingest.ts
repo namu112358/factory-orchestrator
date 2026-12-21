@@ -119,7 +119,7 @@ async function scopeOfEvent(env: Env, delivery: string, payload: unknown): Promi
   // リポジトリの名前を置いていない配りは、届いた出来事をどれも自分のものとして受けてきた
   if (env.GITHUB_REPOSITORY.trim() === "") return env;
   if (found.unavailable) {
-    // 台帳を読めないと、見ているリポジトリかを決められない。毎時の突き合わせが拾う
+    // 台帳を読めないと、見ているリポジトリかを決められない。台帳のリポジトリの毎時の突き合わせ（Issue #803）が拾う
     console.error("台帳を読めないので、出来事を受けられません", delivery, repository);
     return json({ error: "リポジトリの台帳を読めませんでした" }, 503);
   }

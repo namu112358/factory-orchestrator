@@ -88,7 +88,7 @@ describe("リポジトリの頭の付いた受け口", () => {
     expect((await exports.default.fetch(`${BASE}/r/${repository}/health`)).status).toBe(404);
   });
 
-  it("止めたリポジトリの `/claim` は取らせず、ほかのリポジトリの `/claim` は止めない", async () => {
+  it("止めたリポジトリの `/claim` は取らせない", async () => {
     const repository = `owner/${fresh()}`;
     await insert(repository, "paused");
     const paused = await claim(`/r/${repository}`, { issue: 1, run: 1 });
