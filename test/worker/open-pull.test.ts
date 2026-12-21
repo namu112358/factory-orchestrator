@@ -29,6 +29,8 @@ type Fake = {
   sent: unknown[];
   /** access_tokens に送られた本文 */
   minted: unknown[];
+  /** POST /issues/{n}/assignees に送られた PR の番号と本文 */
+  assigned: { pr: number; body: unknown }[];
   fetcher: typeof fetch;
 };
 
@@ -41,11 +43,15 @@ function tokenAnswer(path: string, body: unknown, minted: unknown[]): Response |
   return Response.json({ token: "pr-token", expires_at: expires }, { status: 201 });
 }
 
-/** 偽の GitHub。pulls: POST /pulls の status（201 なら number 77 の PR を作る）・open: 同じブランチの開いた PR の番号 */
-function fakeGithub(opts: { pulls?: number; open?: number[] } = {}): Fake {
+/**
+ * 偽の GitHub。pulls: POST /pulls の status（201 なら number 77 の PR を作る）・open: 同じブランチの開いた PR の番号・
+ * unassignable: 担当者に足せない（本物と同じに、201 で、足せない人を外した担当者を返す）
+ */
+function fakeGithub(opts: { pulls?: number; open?: number[]; unassignable?: boolean } = {}): Fake {
   const asked: string[] = [];
   const sent: unknown[] = [];
   const minted: unknown[] = [];
+  const assigned: Fake["assigned"] = [];
   const answer = (url: URL, init: RequestInit = {}): Response => {
     const method = init.method ?? "GET";
     asked.push(`${method} ${url.pathname}${url.search}`);
@@ -53,6 +59,14 @@ function fakeGithub(opts: { pulls?: number; open?: number[] } = {}): Fake {
     const token = tokenAnswer(url.pathname, body, minted);
     if (token !== null) return token;
     const authorized = new Headers(init.headers).get("authorization") === "Bearer pr-token";
+    const assigning = new RegExp(`^/repos/${REPO}/issues/(\\d+)/assignees$`, "u").exec(
+      url.pathname,
+    );
+    if (authorized && method === "POST" && assigning) {
+      assigned.push({ pr: Number(assigning[1]), body });
+      const logins = opts.unassignable ? [] : (body as { assignees: string[] }).assignees;
+      return Response.json({ assignees: logins.map((login) => ({ login })) }, { status: 201 });
+    }
     if (!authorized || url.pathname !== `/repos/${REPO}/pulls`)
       return new Response("{}", { status: 401 });
     if (method === "GET") return Response.json((opts.open ?? []).map((number) => ({ number })));
@@ -62,7 +76,7 @@ function fakeGithub(opts: { pulls?: number; open?: number[] } = {}): Fake {
   };
   const fetcher = ((input: RequestInfo | URL, init?: RequestInit) =>
     Promise.resolve(answer(new URL(String(input)), init))) as typeof fetch;
-  return { asked, sent, minted, fetcher };
+  return { asked, sent, minted, assigned, fetcher };
 }
 
 async function appEnv(f: Factory): Promise<Env> {
@@ -103,6 +117,19 @@ function done(
   return handleDone(request, workerEnv, { fetch: fake.fetcher, now: () => Date.now() });
 }
 
+const peopleWrites = (issue: number) =>
+  rows<{
+    pr: number;
+    kind: string;
+    login: string | null;
+    result: string;
+    reason: string | null;
+    http_status: number | null;
+  }>(
+    "SELECT pr, kind, login, result, reason, http_status FROM pull_people_writes WHERE issue = ? ORDER BY at, rowid",
+    issue,
+  );
+
 const doneResults = (issue: number) =>
   rows<{ outcome: string; result: string }>(
     "SELECT outcome, result FROM routine_dones WHERE issue = ? ORDER BY received_at, rowid",
@@ -142,6 +169,7 @@ describe("checkDone（終わりを受けられるかだけを答える）", () =
       ok: true,
       outcome: "pr-created",
       repeated: false,
+      owner: "someone",
     });
     expect(await check({ ...base, outcome: "refined" })).toEqual({
       ok: false,
@@ -215,9 +243,11 @@ describe("/done の pull_request", () => {
     const response = await done(await appEnv(f), found, body, token);
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ outcome: "pr-created", pull_request: 66 });
-    expect(found.asked.at(-1)).toBe(
+    expect(found.asked.slice(-2)).toEqual([
       `GET /repos/${REPO}/pulls?head=${REPO.split("/")[0]}%3Aclaude%2Fissue-4712-feature&base=main&state=open`,
-    );
+      `POST /repos/${REPO}/issues/66/assignees`,
+    ]);
+    expect(found.assigned).toEqual([{ pr: 66, body: { assignees: ["someone"] } }]);
   });
 
   it("受けた後の呼び直しは PR を作らずに通す（その間に PR が閉じていても、duplicate と同じ 200）", async () => {
@@ -283,5 +313,57 @@ describe("/done の pull_request", () => {
       token,
     );
     expect(gaveUp.status).toBe(200);
+  });
+});
+
+describe("/done で作った PR の担当者", () => {
+  it("作った PR に、回の持ち主を担当者として足し、結果を残す", async () => {
+    const f = await Factory.create("live");
+    const token = await claimed(f, 4721);
+    const fake = fakeGithub();
+    const body = { issue: 4721, run: 1, outcome: "pr-created", pull_request: pull(4721) };
+    expect((await done(await appEnv(f), fake, body, token)).status).toBe(200);
+    expect(fake.assigned).toEqual([{ pr: 77, body: { assignees: ["someone"] } }]);
+    expect(await peopleWrites(4721)).toEqual([
+      {
+        pr: 77,
+        kind: "assignee",
+        login: "someone",
+        result: "written",
+        reason: null,
+        http_status: 201,
+      },
+    ]);
+  });
+
+  it("担当者に足せなかった（GitHub が黙って外した）ら gave-up を残すが、PR は作ったとして終わりを受ける", async () => {
+    const f = await Factory.create("live");
+    const token = await claimed(f, 4722);
+    const fake = fakeGithub({ unassignable: true });
+    const body = { issue: 4722, run: 1, outcome: "pr-created", pull_request: pull(4722) };
+    const response = await done(await appEnv(f), fake, body, token);
+    expect(await response.json()).toMatchObject({ done: true, pull_request: 77 });
+    expect(await peopleWrites(4722)).toEqual([
+      {
+        pr: 77,
+        kind: "assignee",
+        login: "someone",
+        result: "gave-up",
+        reason: "not-assignable",
+        http_status: 201,
+      },
+    ]);
+  });
+
+  it("影では PR を作るが、担当者は足さない", async () => {
+    const f = await Factory.create("live");
+    const token = await claimed(f, 4723);
+    const fake = fakeGithub();
+    const shadow = { ...(await appEnv(f)), DIRECTOR_MODE: "shadow" } as Env;
+    const body = { issue: 4723, run: 1, outcome: "pr-created", pull_request: pull(4723) };
+    expect((await done(shadow, fake, body, token)).status).toBe(200);
+    expect(fake.sent).toHaveLength(1);
+    expect(fake.assigned).toEqual([]);
+    expect(await peopleWrites(4723)).toEqual([]);
   });
 });

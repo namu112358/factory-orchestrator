@@ -1,4 +1,4 @@
-import { DIRECTOR_NAME, isPaused } from "../director/contract.ts";
+import { DIRECTOR_NAME, isPaused, isShadow } from "../director/contract.ts";
 import { JOB_GUIDES } from "../flow/guides.ts";
 import type { RejectReason } from "../ingest/core/rejection.ts";
 import { checkKey, credential } from "../ingest/ingest.ts";
@@ -11,6 +11,7 @@ import { type OwnerAnswer, parseOwnerInput } from "./core/owner.ts";
 import { type DoneInput, parseClaimInput, parseDoneInput } from "./core/run.ts";
 import { defaultDeps, type Deps } from "./deps.ts";
 import { openPull, type OpenPullEnv } from "./open-pull.ts";
+import { recordAssignment } from "./pull-people.ts";
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 
@@ -141,13 +142,23 @@ async function openPullForDone(
   const checked = await director.checkDone({ ...input, token });
   if (!checked.ok) return refused(checked.reason);
   if (checked.repeated) return null;
-  const opened = await openPull(
-    env as Env & OpenPullEnv,
-    deps,
-    input.pullRequest,
-    naming.baseBranch,
-  );
-  if (opened.ok) return { pull: opened.number };
+  // 影では PR は作るが（上の説明）、担当者は、ほかの書き込みと同じく足さない
+  const assignee = isShadow(env.DIRECTOR_MODE) ? null : checked.owner;
+  const opened = await openPull(env as Env & OpenPullEnv, deps, input.pullRequest, {
+    base: naming.baseBranch,
+    assignee,
+  });
+  if (opened.ok) {
+    if (assignee !== null && opened.assignment !== undefined) {
+      await recordAssignment(
+        env,
+        deps,
+        { issue: input.issue, pr: opened.number, assignee },
+        opened.assignment,
+      );
+    }
+    return { pull: opened.number };
+  }
   console.error("係の PR を作れませんでした", { issue: input.issue, reason: opened.reason });
   return json({ error: "PR を作れませんでした", reason: "pr-create-failed" }, 502);
 }

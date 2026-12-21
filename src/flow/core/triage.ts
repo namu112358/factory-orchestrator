@@ -29,6 +29,12 @@ const rankOf = (kind: TriageKind, names: readonly string[]): number | null => {
 const excluded = (names: readonly string[]): boolean =>
   FLOW.triage.some((t) => t.kind === "exclude" && names.includes(t.name));
 
+/** 係の PR に人のレビューを頼むか（危険度が flow.json の review の線以上）。危険度の見立てが無ければ頼まない */
+export function needsReview(names: readonly string[]): boolean {
+  const line = FLOW.triage.find((t) => t.name === FLOW.review.risk)!.rank!;
+  return (rankOf("risk", names) ?? -1) >= line;
+}
+
 /** AI が実装からマージまで進めてよいか。見立て（危険度・手間）のどちらかが無ければ外 */
 export function inAutoScope(names: readonly string[]): boolean {
   return SCOPED_KINDS.every((kind) => {

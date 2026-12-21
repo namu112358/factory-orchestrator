@@ -184,7 +184,17 @@ export type TurnEvent =
 export type Action =
   | { type: "fire"; issue: number; run: number; job: Job }
   | { type: "label"; issue: number; add: StatusLabel[]; remove: StatusLabel[]; seq?: number }
-  | { type: "ready"; issue: number; pr: number; sha: string }
+  /**
+   * owner: 担当者に付け、review が true ならレビューを頼む人（回の持ち主。分からなければ null）。前の版で積んだものには無い
+   */
+  | {
+      type: "ready";
+      issue: number;
+      pr: number;
+      sha: string;
+      owner?: string | null;
+      review?: boolean;
+    }
   /** 列から外れた係の PR に土台を取り込む（PR の頭が sha のときだけ。受け手が確かめる。src/director/core/requeue.ts） */
   | { type: "update-branch"; issue: number; pr: number; sha: string }
   /** PLAN_WRITE_STATUS が "true" のときだけ */
