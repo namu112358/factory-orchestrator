@@ -439,9 +439,10 @@ const DigestSchema = record(DIGEST_ENTRIES);
  */
 export type Digest = v.InferOutput<typeof DigestSchema>;
 
+const GROUPED = new Intl.NumberFormat("en-US");
+
 /** 85000 → `85,000` */
-const grouped = (n: number): string =>
-  String(Math.round(n)).replaceAll(/\B(?=(\d{3})+(?!\d))/gu, ",");
+const grouped = (n: number): string => GROUPED.format(Math.round(n));
 
 /** 例 `指揮の SQLite: 今日の書きの行が上限の 85%（85,000 / 100,000）`。しきい値を超えていなければ null */
 export function sqlUsageLine(u: SqlUsage): string | null {
