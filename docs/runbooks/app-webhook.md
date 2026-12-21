@@ -25,6 +25,7 @@
 4. 影の記録を確かめてから、行の `mode` を `live` に書き換えます。
 
 - 一度に 10 を超えるリポジトリに入れると、どれも `paused` で足され、ラベルも作りません。使うリポジトリの `mode` を `shadow` に書き換え、ラベルは [add-repository.md](add-repository.md) のスクリプトで作ります（`--registry --no-webhook`）。
+- Worker の `DIRECTOR_MODE` が `paused` の間に入れたリポジトリも、`paused` で足され、ラベルを作りません（戻し方は上と同じ）。
 - App を外したリポジトリは、行を残して `paused` になります。入れ直したときは、人が `mode` を戻します。
 - 環境変数のリポジトリ（`GITHUB_REPOSITORY`）は、台帳に足されません。今までどおり環境変数で動きます。
 - 台帳に書けなかった出来事（500）は、GitHub が送り直しません。App の設定の Advanced から Redeliver するか、人が行を足します。
