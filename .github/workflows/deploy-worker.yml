@@ -409,12 +409,13 @@ jobs:
       - name: 関数の一覧を Fallow Cloud に送る
         # 一覧を送ると配りも登録されるので、配って /health を確かめた後に送る。計数を付けた src は Worker に入らないので、src だけにする
         # （ほかを入れると、動かないスクリプトやテストの関数が「呼ばれない」に並ぶ）。Fallow Cloud が落ちていても配りは止めない
+        # 呼び出し元の辺も送る（--with-callers）。Fallow Cloud が、ルートの数と突き合わせて、どの受け口から関数に届くかを出す
         if: steps.coverage.outputs.on == 'true'
         continue-on-error: true
         env:
           FALLOW_API_KEY: ${{ secrets.FALLOW_API_KEY }}
           SHA: ${{ steps.commit.outputs.sha }}
-        run: pnpm exec fallow coverage upload-inventory --project-id "$FALLOW_PROJECT_ID" --git-sha "$SHA" --include-paths 'src/**'
+        run: pnpm exec fallow coverage upload-inventory --project-id "$FALLOW_PROJECT_ID" --git-sha "$SHA" --with-callers --include-paths 'src/**'
 
       - name: 配りを Fallow Cloud に知らせる
         if: steps.coverage.outputs.on == 'true'

@@ -406,6 +406,10 @@ describe("deploy-worker.yml（実行時カバレッジ）", () => {
     assert.match(named(INVENTORY), /--include-paths 'src\/\*\*'\n/u);
   });
 
+  it("一覧に、呼び出し元の辺を付ける（Fallow Cloud がルートの数と突き合わせる）", () => {
+    assert.match(named(INVENTORY), / upload-inventory .* --with-callers /u);
+  });
+
   it("Fallow Cloud が落ちていても配りは止めない。計数を付けられないときだけ止める", () => {
     for (const name of [INVENTORY, SOURCE_MAPS, REGISTER])
       assert.match(named(name), /\n {8}continue-on-error: true\n/u, name);
