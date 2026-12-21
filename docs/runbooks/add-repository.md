@@ -31,6 +31,8 @@ D1 は作りません（同じアカウントの Worker は 1 つを共有する
 
 そのアカウントの Worker がもう動いていれば、Worker・キュー・GitHub の環境は作らず、Worker の台帳（D1 の `repositories`）にリポジトリを足します（Epic #746 の波 2）。行を足したリポジトリは、Webhook の出来事・Routine の呼び出し・毎時の突き合わせと人待ちのまとめを、その Worker が受けます。今ある Worker を寄せるときは [consolidate.md](consolidate.md) に従います。
 
+Webhook を GitHub App で受けている Worker（[app-webhook.md](app-webhook.md)）では、1 で App を入れると、Worker が 2 の行を `shadow` で足し、3 のラベルを作ります。2 は設定を書くときだけ、3 は要りません。
+
 1. **GitHub App を入れる（人）**: その Worker の App（`GITHUB_APP_ID`）を、足すリポジトリに入れます。
 2. **台帳に足す（人）**: D1 に行を足します（値は作り物）。`mode` は `shadow`・`live`・`paused` のどれかで、書き損じは影として読みます。`settings` に置ける名前と読み方は [repositories.md](../design/repositories.md) の「リポジトリの台帳」です。
 
@@ -41,7 +43,7 @@ D1 は作りません（同じアカウントの Worker は 1 つを共有する
 
    足した後、`GET /state` の `repositories` で、その行の `mode` と、読まれた設定の名前（`settings`）・読まれなかった名前（`ignored`）・JSON の壊れ（`malformed`）を確かめます。書き換えた `mode` は、配り直さずに効きます。キューの受け手と受け口には次の依頼・呼び出しから、指揮には次の出来事かアラームで効きます（指揮は、前に読んでから 30 秒より近ければ読み直さない）。
 
-3. **ラベルと Webhook を作る（スクリプト）**: 下の「スクリプトで作る」を、`--queue-prefix`・`--account-id` の代わりに `--registry` を付けて流します（キューは作らない）。`--worker-url` は Worker の URL そのまま（頭を付けない）、Webhook の秘密の値は、その Worker の `GITHUB_WEBHOOK_SECRET` です。
+3. **ラベルと Webhook を作る（スクリプト）**: 下の「スクリプトで作る」を、`--queue-prefix`・`--account-id` の代わりに `--registry` を付けて流します（キューは作らない）。`--worker-url` は Worker の URL そのまま（頭を付けない）、Webhook の秘密の値は、その Worker の `GITHUB_WEBHOOK_SECRET` です。Webhook を GitHub App で受けている Worker では、`--no-webhook` も付けます（リポジトリの Webhook を作ると、同じ出来事が 2 回届く）。
 4. **Routine の環境を向ける（人）**: Routine の環境には、Worker の URL を、リポジトリの頭まで入れて置きます（環境変数のリポジトリは今までどおり、頭を付けない）。フックの知らせと OpenTelemetry の送り先も同じ頭にします。
 
    | 名前                          | 値（作り物）                                                |

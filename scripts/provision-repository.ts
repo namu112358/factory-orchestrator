@@ -8,6 +8,8 @@
  *
  * もう配ってある Worker の台帳に足すリポジトリ（docs/runbooks/add-repository.md の「台帳に足す」）は、`--queue-prefix` と
  * `--account-id` の代わりに `--registry` を付ける。キューは作らず（Worker のキューを共有する）、Cloudflare も呼ばない。
+ * GitHub App の Webhook で受ける Worker（docs/runbooks/app-webhook.md）は、`--no-webhook` を付ける（リポジトリの Webhook を
+ * 作ると、同じ出来事が 2 回届く）。
  *
  * 値は引数か環境変数（PROVISION_REPOSITORY・QUEUE_PREFIX・WORKER_PUBLIC_URL・CLOUDFLARE_ACCOUNT_ID）で渡す。
  * リポジトリに書かない。欠けたら止まる。
@@ -56,6 +58,8 @@ export type Options = {
   workerUrl: string;
   /** キューを作らないときは空 */
   accountId: string;
+  /** false: リポジトリの Webhook を読まない・作らない（--no-webhook。GitHub App の Webhook で受ける Worker） */
+  webhook: boolean;
   apply: boolean;
 };
 
@@ -77,7 +81,7 @@ const accountErrors = (accountId: string): string[] => {
   return [];
 };
 
-const problemsOf = (o: Omit<Options, "apply">): string[] => {
+const problemsOf = (o: Omit<Options, "apply" | "webhook">): string[] => {
   const errors: string[] = [];
   if (o.repo === "") errors.push("リポジトリが無い（--repo か PROVISION_REPOSITORY）");
   else if (!REPO_RE.test(o.repo)) errors.push("リポジトリは owner/name の形にする");
@@ -103,10 +107,11 @@ export const parseArgs = (
         "worker-url": { type: "string" },
         "account-id": { type: "string" },
         registry: { type: "boolean", default: false },
+        "no-webhook": { type: "boolean", default: false },
         apply: { type: "boolean", default: false },
       },
     },
-    "--repo <owner/name> (--queue-prefix <頭> --account-id <ID> | --registry) --worker-url <URL> [--apply]",
+    "--repo <owner/name> (--queue-prefix <頭> --account-id <ID> | --registry) --worker-url <URL> [--no-webhook] [--apply]",
   );
   const { apply, registry } = values;
   const given = {
@@ -123,7 +128,7 @@ export const parseArgs = (
 
   const errors = problemsOf({ repo, queuePrefix, workerUrl, accountId });
   if (errors.length > 0) throw new Error(`入力が足りない・形が違う:\n- ${errors.join("\n- ")}`);
-  return { repo, queuePrefix, workerUrl, accountId, apply };
+  return { repo, queuePrefix, workerUrl, accountId, webhook: !values["no-webhook"], apply };
 };
 
 // ---- 外の呼び出し（差し替えられる） ----
@@ -365,12 +370,12 @@ export const provision = async (
   env: Readonly<Record<string, string | undefined>>,
   out: Output,
 ): Promise<number> => {
-  const desired = desiredSet(opts.queuePrefix, opts.workerUrl);
+  const desired = desiredSet(opts.queuePrefix, opts.workerUrl, opts.webhook);
   const queues = opts.queuePrefix === null ? null : await ops.listQueues();
   const current: Current = {
     queues: queues ?? [],
     labels: await ops.listLabels(opts.repo),
-    webhooks: await ops.listWebhooks(opts.repo),
+    webhooks: opts.webhook ? await ops.listWebhooks(opts.repo) : [],
   };
   const diff = diffProvision(desired, current);
   out.log(
