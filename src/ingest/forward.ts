@@ -6,11 +6,12 @@ import {
   MISSING_METHOD_RETRIES,
   MISSING_METHOD_RETRY_WAIT_MS,
 } from "../d1/core/retry.ts";
-import { DIRECTOR_NAME, type RecordStatement } from "../director/contract.ts";
+import { type RecordStatement } from "../director/contract.ts";
 import type { People } from "../flow/core/person.ts";
 import type { TurnEvent } from "../flow/core/types.ts";
 import type { PrFact } from "../github/core/pulls.ts";
 import { repositoryOf } from "../repository/repository.ts";
+import { directorOf } from "../repository/scope.ts";
 
 type InboxRow = {
   delivery_id: string;
@@ -94,7 +95,7 @@ export async function handOver(
   const wait = o.sleep ?? sleep;
   for (let attempt = 0; ; attempt++) {
     try {
-      const result = await env.DIRECTOR.getByName(DIRECTOR_NAME).receive({
+      const result = await directorOf(env).receive({
         deliveryId,
         issue: input.issue,
         event: input.event,
@@ -138,7 +139,7 @@ async function markForwarded(env: Env, deliveryId: string): Promise<void> {
 }
 
 async function forwardRow(env: Env, row: InboxRow): Promise<void> {
-  await env.DIRECTOR.getByName(DIRECTOR_NAME).receive({
+  await directorOf(env).receive({
     deliveryId: row.delivery_id,
     issue: row.issue,
     event: JSON.parse(row.event) as TurnEvent | null,

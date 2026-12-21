@@ -1,6 +1,7 @@
-import { DIRECTOR_NAME, isShadow, type BeginLabel } from "../director/contract.ts";
+import { isShadow, type BeginLabel } from "../director/contract.ts";
 import { isMainCiRequest } from "../github/core/main-ci-request.ts";
 import { isParentIssueRequest, isParentReopenRequest } from "../github/core/parent-issue.ts";
+import { directorOf } from "../repository/scope.ts";
 import { handleComment } from "./comment.ts";
 import {
   DEFAULT_RETRY_AFTER_SECONDS,
@@ -64,7 +65,7 @@ export async function handleGithubSyncBatch(
   } = {},
 ): Promise<void> {
   const d = { ...defaultDeps(), ...deps };
-  const director = deps.director ?? env.DIRECTOR.getByName(DIRECTOR_NAME);
+  const director = deps.director ?? directorOf(env);
   for (const message of batch.messages) {
     if (deps.slackPress && (await deps.slackPress(message))) continue;
     if (await handleOtherKind(message, env, director, d)) continue;

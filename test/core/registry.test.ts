@@ -6,6 +6,9 @@ import { describe, it } from "node:test";
 
 import { ENV_NAMES } from "../../src/repository/core/env-names.ts";
 import {
+  findWatched,
+  namesRepository,
+  OWN_DIRECTOR,
   parseSettings,
   repositoryEnv,
   repositoryMode,
@@ -156,6 +159,7 @@ describe("repositoryEnv（そのリポジトリの仕事で読む環境変数）
       DIRECTOR_MODE: "shadow",
       BASE_BRANCH: "develop",
       WIP_LIMIT_TOTAL: "3",
+      directorName: "owner/two",
     });
     assert.equal(env.GITHUB_REPOSITORY, "owner/one", "もとの env は変えない");
   });
@@ -168,5 +172,34 @@ describe("リポジトリごとに変えられる名前（env-names の perRepos
       assert.equal(r.need, "optional", r.name);
       assert.equal(r.prefix, undefined, r.name);
     }
+  });
+});
+
+describe("指揮の名前（repositoryEnv の directorName・namesRepository・findWatched）", () => {
+  const watchedOf = (repository: string) => {
+    const watched = watchedRepositories([row(repository, "live")], {
+      GITHUB_REPOSITORY: "owner/one",
+    }).find((w) => w.source === "registry");
+    assert.ok(watched);
+    return watched;
+  };
+
+  it("環境変数のリポジトリの指揮は OWN_DIRECTOR のまま（綴りが違っても）、ほかはリポジトリの名前", () => {
+    const env = { GITHUB_REPOSITORY: "owner/one" };
+    assert.equal(repositoryEnv(env, watchedOf("Owner/One")).directorName, OWN_DIRECTOR);
+    assert.equal(repositoryEnv(env, watchedOf("owner/two")).directorName, "owner/two");
+    assert.equal(repositoryEnv({}, watchedOf("owner/two")).directorName, "owner/two");
+  });
+
+  it("リポジトリの名前の形（owner/name）の指揮だけが、台帳を読む", () => {
+    assert.equal(namesRepository("owner/two"), true);
+    assert.equal(namesRepository(OWN_DIRECTOR), false);
+    assert.equal(namesRepository("chaos-1"), false);
+  });
+
+  it("findWatched は、大文字・小文字と前後の空白を区別せずに探す", () => {
+    const watched = watchedRepositories([row("owner/two")], {});
+    assert.equal(findWatched(watched, " Owner/Two ")?.repository, "owner/two");
+    assert.equal(findWatched(watched, "owner/three"), undefined);
   });
 });

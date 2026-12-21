@@ -1,6 +1,6 @@
 import { keepGithubEvent } from "../d1/core/d1-writes.ts";
 import { withRunColumn } from "../d1/run-column.ts";
-import { DIRECTOR_NAME, type RecordStatement } from "../director/contract.ts";
+import { type RecordStatement } from "../director/contract.ts";
 import { type People, peopleOf } from "../flow/core/person.ts";
 import {
   baseAdvanced,
@@ -24,6 +24,7 @@ import {
 import { fetchWriter } from "../github/writer.ts";
 import { namingOf } from "../repository/naming.ts";
 import { repositoryOf } from "../repository/repository.ts";
+import { directorOf } from "../repository/scope.ts";
 import { writesCheckDirectly } from "./core/checks.ts";
 import { keyReason, type RejectReason } from "./core/rejection.ts";
 import { parseSignal, signalToTurnEvent, type Signal } from "./core/signal.ts";
@@ -241,7 +242,7 @@ export async function handleGithub(
       deferred = true;
       if (check !== null) records.push(permissionRecord(delivery, check));
       try {
-        await env.DIRECTOR.getByName(DIRECTOR_NAME).defer(records);
+        await directorOf(env).defer(records);
       } catch (deferError) {
         console.error("出来事の記録を D1 にも指揮にも残せませんでした", delivery, deferError);
         return json({ error: "記録を残せませんでした" }, 500);
@@ -323,7 +324,7 @@ async function askWriter(
   fetcher: typeof fetch,
   timeoutMs: number,
 ): Promise<boolean | null> {
-  const director = env.DIRECTOR.getByName(DIRECTOR_NAME);
+  const director = directorOf(env);
   try {
     const cached = await director.reviewerPermission(login);
     if (cached !== null) return cached;
@@ -377,7 +378,7 @@ async function sessionTurn(
 ): Promise<IssueTurnEvent | null> {
   if (signal.kind !== "alive" || (signal.issue !== null && signal.round !== null)) return null;
   try {
-    const found = await env.DIRECTOR.getByName(DIRECTOR_NAME).sessionRun(signal.sessionId);
+    const found = await directorOf(env).sessionRun(signal.sessionId);
     if (!found) return null;
     return {
       issue: found.issue,
@@ -443,7 +444,7 @@ export async function handleSignal(request: Request, env: Env): Promise<Response
   } catch (error) {
     console.error("知らせを D1 に書けないので、指揮の送り待ちに積みます", error);
     try {
-      await env.DIRECTOR.getByName(DIRECTOR_NAME).defer([signalRecord("run")]);
+      await directorOf(env).defer([signalRecord("run")]);
     } catch (deferError) {
       console.error("知らせを D1 にも指揮にも残せませんでした", deferError);
       return json({ error: "記録を残せませんでした" }, 500);

@@ -100,12 +100,38 @@ export function watchedRepositories(
   return watched.sort((a, b) => byCodeUnit(a.repository, b.repository));
 }
 
-/** そのリポジトリの仕事で読む環境変数。台帳の設定と動かし方を、Worker の環境変数に重ねる */
-export function repositoryEnv<E extends RegistryEnv>(env: E, watched: WatchedRepository): E {
+/** 環境変数のリポジトリの指揮（Durable Object）の名前。台帳を足す前からの中身が、この名前に付いている */
+export const OWN_DIRECTOR = "main";
+
+/**
+ * 指揮の名前が、台帳のリポジトリのものか。リポジトリの名前（owner/name）をそのまま指揮の名前にするので、"/" の有無で分かる。
+ * OWN_DIRECTOR と、"/" の無い名前の指揮は、Worker の環境変数のまま動く
+ */
+export const namesRepository = (director: string): boolean => director.includes("/");
+
+export function findWatched(
+  watched: readonly WatchedRepository[],
+  repository: string,
+): WatchedRepository | undefined {
+  return watched.find((w) => sameRepository(w.repository, repository));
+}
+
+/**
+ * そのリポジトリの仕事で読む環境変数。台帳の設定と動かし方を、Worker の環境変数に重ねる。
+ * directorName は指揮の名前。環境変数のリポジトリは OWN_DIRECTOR のまま（名前を変えると台帳が空になる）、
+ * ほかはリポジトリの名前。env には、重ねる前の Worker の環境変数を渡す
+ */
+export function repositoryEnv<E extends RegistryEnv>(
+  env: E,
+  watched: WatchedRepository,
+): E & { directorName: string } {
   return {
     ...env,
     ...watched.settings,
     GITHUB_REPOSITORY: watched.repository,
     DIRECTOR_MODE: watched.mode,
+    directorName: sameRepository(watched.repository, env.GITHUB_REPOSITORY ?? "")
+      ? OWN_DIRECTOR
+      : watched.repository,
   };
 }
