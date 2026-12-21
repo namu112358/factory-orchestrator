@@ -43,17 +43,28 @@ function withTaggedQueues<E extends Queues>(env: E, repository: string): E {
 }
 
 /**
- * 台帳にあるリポジトリの仕事で使う環境変数を作る。台帳に無ければ null（そのリポジトリの仕事はしない）。
+ * 台帳にあるリポジトリの仕事で使う環境変数を引く。台帳に無ければ env は null（そのリポジトリの仕事はしない）。
+ * unavailable: 台帳を読めなかった（行が無いのか、読めないだけかを、呼ぶ側が分ける）。
  * env には、重ねる前の Worker の環境変数を渡す
  */
+export async function lookupScope<E extends ScopeEnv & Queues>(
+  env: E,
+  repository: string,
+): Promise<{ env: Scoped<E> | null; unavailable: boolean }> {
+  const { repositories, unavailable } = await watchedRepositoriesOf(env);
+  const watched = findWatched(repositories, repository);
+  if (watched === undefined || watched.source !== "registry") return { env: null, unavailable };
+  return {
+    env: withTaggedQueues(repositoryEnv(env, watched), watched.repository),
+    unavailable,
+  };
+}
+
 export async function scopeFor<E extends ScopeEnv & Queues>(
   env: E,
   repository: string,
 ): Promise<Scoped<E> | null> {
-  const { repositories } = await watchedRepositoriesOf(env);
-  const watched = findWatched(repositories, repository);
-  if (watched === undefined || watched.source !== "registry") return null;
-  return withTaggedQueues(repositoryEnv(env, watched), watched.repository);
+  return (await lookupScope(env, repository)).env;
 }
 
 /**

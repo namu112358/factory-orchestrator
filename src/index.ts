@@ -7,7 +7,7 @@ import { handleGithub, handleSignal } from "./ingest/ingest.ts";
 import { recordRejection, reject, rejectJson } from "./ingest/rejection.ts";
 import { recordReconcile, runReconcile } from "./reconcile/reconcile.ts";
 import { queueKind } from "./repository/core/queues.ts";
-import { repositoryOfMessage, scopeFor } from "./repository/scope.ts";
+import { lookupScope, repositoryOfMessage } from "./repository/scope.ts";
 import { handleSlackPress, handleSlackRequest } from "./slack/slack-action.ts";
 import { handleSlackBatch, runDigest } from "./slack/slack.ts";
 import { handleBoard } from "./telemetry/board.ts";
@@ -142,8 +142,10 @@ export default withCoverage({
    */
   async queue(batch, env): Promise<void> {
     for (const [repository, messages] of byRepository(batch.messages)) {
+      // 本物の MessageBatch の項目は列挙できないことがあるので、広げずに 1 つずつ写す
       const part: MessageBatch<unknown> = {
-        ...batch,
+        queue: batch.queue,
+        metadata: batch.metadata,
         messages,
         ackAll: () => messages.forEach((message) => message.ack()),
         retryAll: (options) => messages.forEach((message) => message.retry(options)),
@@ -152,19 +154,25 @@ export default withCoverage({
         await handleBatch(part, env);
         continue;
       }
-      const scoped = await scopeFor(env, repository);
-      if (scoped === null) {
-        // 台帳から外したリポジトリの依頼。受け直しても行は戻らないので、受け取って捨てる
-        console.error(
-          "台帳に無いリポジトリの依頼を捨てます",
-          batch.queue,
-          repository,
-          messages.length,
-        );
-        part.ackAll();
+      const found = await lookupScope(env, repository);
+      if (found.env !== null) {
+        await handleBatch(part, found.env);
         continue;
       }
-      await handleBatch(part, scoped);
+      if (found.unavailable) {
+        // 台帳を読めないだけなら、行はまだあるかもしれない。捨てずに受け直す
+        console.error("台帳を読めないので、依頼を受け直します", batch.queue, repository);
+        part.retryAll();
+        continue;
+      }
+      // 台帳から外したリポジトリの依頼。受け直しても行は戻らないので、受け取って捨てる
+      console.error(
+        "台帳に無いリポジトリの依頼を捨てます",
+        batch.queue,
+        repository,
+        messages.length,
+      );
+      part.ackAll();
     }
   },
 } satisfies ExportedHandler<Env>);

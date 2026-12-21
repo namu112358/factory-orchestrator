@@ -3,7 +3,7 @@
  */
 import { createMessageBatch, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Director } from "../../src/director/director.ts";
 import worker from "../../src/index.ts";
@@ -138,7 +138,7 @@ describe("リポジトリの名前の指揮", () => {
 });
 
 describe("キューの受け手（依頼に載ったリポジトリで分ける）", () => {
-  const acked = async (bodies: unknown[]) => {
+  const acked = async (bodies: unknown[], queueEnv: Env = env) => {
     const batch = createMessageBatch(
       "routines-metrics-fire",
       bodies.map((body, i) => ({ id: `m${i}`, timestamp: new Date(), body, attempts: 1 })),
@@ -153,7 +153,7 @@ describe("キューの受け手（依頼に載ったリポジトリで分ける�
         },
       });
     }
-    await worker.queue(batch, env);
+    await worker.queue(batch, queueEnv);
     return done;
   };
 
@@ -170,5 +170,52 @@ describe("キューの受け手（依頼に載ったリポジトリで分ける�
     await insert(name, "shadow");
     const done = await acked([{ issue: 7, run: 1, job: "implement", repository: name }]);
     expect(done).toEqual(["m0"]);
+  });
+
+  it("台帳を読めないときは、台帳のリポジトリの依頼を捨てずに受け直す", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const broken = {
+      ...env,
+      DB: {
+        prepare: () => {
+          throw new Error("D1 が落ちている");
+        },
+      },
+    } as unknown as Env;
+    const batch = createMessageBatch("routines-metrics-fire", [
+      {
+        id: "m0",
+        timestamp: new Date(),
+        body: { issue: 7, run: 1, job: "implement", repository: "owner/two" },
+        attempts: 1,
+      },
+    ]);
+    const [message] = batch.messages;
+    const retry = vi.spyOn(message, "retry");
+    const ack = vi.spyOn(message, "ack");
+    await worker.queue(batch, broken);
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(ack).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+
+  it("束の項目が列挙できなくても（本物の MessageBatch）、キューの名前を読める", async () => {
+    const real = createMessageBatch("routines-metrics-fire", [
+      { id: "m0", timestamp: new Date(), body: { not: "a fire request" }, attempts: 1 },
+    ]);
+    const [message] = real.messages;
+    const ack = vi.spyOn(message, "ack");
+    const hidden = Object.create(
+      {},
+      {
+        queue: { get: () => real.queue, enumerable: false },
+        messages: { get: () => real.messages, enumerable: false },
+        metadata: { get: () => real.metadata, enumerable: false },
+      },
+    ) as MessageBatch<unknown>;
+    await worker.queue(hidden, env);
+    expect(ack).toHaveBeenCalledTimes(1);
+    vi.restoreAllMocks();
   });
 });
