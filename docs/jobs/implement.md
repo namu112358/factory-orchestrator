@@ -16,6 +16,7 @@
    - **`/claim` の答えの `pr_creator` が `app` のときは、PR を自分で作りません。** push した後、`/done`（`pr-created`）の本文に `pull_request` を足して呼ぶと、指揮が draft の PR を作ります（作者を bot にするため）。`pull_request` は `{ "head": "<push したブランチ>", "title": "<PR の題>", "body": "<PR の本文>" }` で、題と本文は上の決まりのとおりに書きます。答えの `pull_request` が作った PR の番号です。
      - 前に受けられた `/done` を呼び直したときは、PR を作らずに 200 を返し、答えに `pull_request` はありません（最初の答えの番号を使う）。
      - 答えが 502（`reason` が `pr-create-failed`）なら、PR はできていません。同じ本文で 2 回まで呼び直し、それでも 502 なら `failed` で終えます。自分で PR を作りません（作者が持ち主になり、Code Owner の Approve を待てない）。
+     - 答えが 503（`reason` が `not-live`）なら、係が止まっています。呼び直さずに終えます。
      - 答えが 400（ブランチが、この Issue のものでない）なら、ブランチの名前を `/claim` の答えの `branch` から始まる形に直して push し直し、呼び直します。
 3. 人に確かめることがあって進めないときは、確認事項を Issue にコメントしてから止まります。コメントの形と、`/done` での知らせ方は [questions.md](questions.md) にあります。
 

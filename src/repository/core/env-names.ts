@@ -162,7 +162,12 @@ export const ENV_NAMES: readonly EnvName[] = [
     prefix: true,
   },
   // 変数（wrangler.jsonc の vars。既定の値がある）
-  { name: "DIRECTOR_MODE", kind: "var", need: "optional", use: "live か影（shadow）か" },
+  {
+    name: "DIRECTOR_MODE",
+    kind: "var",
+    need: "optional",
+    use: "live・影（shadow）・止め札（paused）のどれか",
+  },
   {
     name: "ROUTINE_FIRE_URL",
     kind: "var",
