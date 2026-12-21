@@ -6,6 +6,7 @@
 import * as v from "valibot";
 
 import { isRepositoryName } from "../../github/core/app-token.ts";
+import { id, nested, rows } from "../../github/core/schema.ts";
 import { matchBranch, type Naming } from "../../repository/core/naming.ts";
 
 /** PR を作るトークンに頼む権限。App にも Pull requests の Read and write を入れる（App に無い権限を頼むと作れない） */
@@ -55,15 +56,11 @@ export const openPullBody = (input: PullRequestInput, base: string) => ({
   draft: true,
 });
 
-const numberOf = (json: unknown): number | null => {
-  const n =
-    typeof json === "object" && json !== null ? (json as { number?: unknown }).number : null;
-  return typeof n === "number" && Number.isSafeInteger(n) && n > 0 ? n : null;
-};
+const numbered = nested({ number: id });
 
 /** 作った PR の番号（答えが読めなければ null） */
-export const createdPullNumber = (json: unknown): number | null => numberOf(json);
+export const createdPullNumber = (json: unknown): number | null => v.parse(numbered, json).number;
 
 /** `GET /pulls?head=&state=open` の答えの PR の番号（同じブランチの PR がもう開いていたとき。無ければ null） */
 export const openPullNumber = (json: unknown): number | null =>
-  Array.isArray(json) ? numberOf(json[0]) : null;
+  v.parse(rows(numbered), json)[0]?.number ?? null;
