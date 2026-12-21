@@ -60,13 +60,18 @@ export type ProvisionDiff = {
 const QUEUE_PREFIX_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u;
 const QUEUE_NAME_MAX = 63;
 
-export const inputErrors = (queuePrefix: string, workerUrl: string): string[] => {
-  const errors: string[] = [];
+/** queuePrefix が null なら、キューは作らない（もう配ってある Worker の台帳に足すリポジトリ） */
+const prefixErrors = (queuePrefix: string): string[] => {
   const longest = Math.max(...QUEUE_SUFFIXES.map((s) => s.length));
   if (!QUEUE_PREFIX_RE.test(queuePrefix))
-    errors.push("キューの名前の頭は、英小文字・数字・`-` だけにする（頭と終わりは `-` にしない）");
-  else if (queuePrefix.length + longest > QUEUE_NAME_MAX)
-    errors.push(`キューの名前の頭が長すぎる（終わりを足して ${QUEUE_NAME_MAX} 字まで）`);
+    return ["キューの名前の頭は、英小文字・数字・`-` だけにする（頭と終わりは `-` にしない）"];
+  if (queuePrefix.length + longest > QUEUE_NAME_MAX)
+    return [`キューの名前の頭が長すぎる（終わりを足して ${QUEUE_NAME_MAX} 字まで）`];
+  return [];
+};
+
+export const inputErrors = (queuePrefix: string | null, workerUrl: string): string[] => {
+  const errors = queuePrefix === null ? [] : prefixErrors(queuePrefix);
   let url: URL | null = null;
   try {
     url = new URL(workerUrl);
@@ -81,8 +86,8 @@ export const inputErrors = (queuePrefix: string, workerUrl: string): string[] =>
 const normalizeUrl = (url: string): string => url.trim().replace(/(?<!\/)\/+$/u, "");
 
 /** 入力は inputErrors で確かめた後に渡す */
-export const desiredSet = (queuePrefix: string, workerUrl: string): Desired => ({
-  queues: QUEUE_SUFFIXES.map((suffix) => `${queuePrefix}${suffix}`),
+export const desiredSet = (queuePrefix: string | null, workerUrl: string): Desired => ({
+  queues: queuePrefix === null ? [] : QUEUE_SUFFIXES.map((suffix) => `${queuePrefix}${suffix}`),
   labels: LABEL_SPECS,
   webhook: {
     url: `${normalizeUrl(workerUrl)}/github`,
