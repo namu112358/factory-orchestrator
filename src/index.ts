@@ -7,6 +7,7 @@ import { handleGithub, handleSignal } from "./ingest/ingest.ts";
 import { recordRejection, reject, rejectJson } from "./ingest/rejection.ts";
 import { recordReconcile, runReconcile } from "./reconcile/reconcile.ts";
 import { queueKind } from "./repository/core/queues.ts";
+import { repositoryOfMessage, scopeFor } from "./repository/scope.ts";
 import { handleSlackPress, handleSlackRequest } from "./slack/slack-action.ts";
 import { handleSlackBatch, runDigest } from "./slack/slack.ts";
 import { handleBoard } from "./telemetry/board.ts";
@@ -65,6 +66,31 @@ async function respond(request: Request, env: Env, ctx: ExecutionContext): Promi
   }
 }
 
+/** 依頼に載ったリポジトリごとに分ける。載っていない依頼（環境変数のリポジトリのもの）は undefined にまとめる */
+function byRepository(
+  messages: readonly Message<unknown>[],
+): Map<string | undefined, Message<unknown>[]> {
+  const groups = new Map<string | undefined, Message<unknown>[]>();
+  for (const message of messages) {
+    const repository = repositoryOfMessage(message.body);
+    groups.set(repository, [...(groups.get(repository) ?? []), message]);
+  }
+  return groups;
+}
+
+/** キューの名前はリポジトリごとに違うので、名前の終わりで見分ける（src/repository/core/queues.ts） */
+async function handleBatch(batch: MessageBatch<unknown>, env: Env): Promise<void> {
+  const kind = queueKind(batch.queue);
+  if (kind === "fire") return await handleFireBatch(batch, env);
+  if (kind === "github-sync") {
+    return await handleGithubSyncBatch(batch, env, {
+      slackPress: (message) => Promise.resolve(handleSlackPress(message)),
+    });
+  }
+  if (kind === "slack") return await handleSlackBatch(batch, env);
+  throw new Error(`知らないキューです: ${batch.queue}`);
+}
+
 export default withCoverage({
   /**
    * 断った応答（4xx）は、返した後で rejected_requests に数を残す（`src/ingest/rejection.ts`。書き込みの失敗は応答を変えない）。
@@ -112,17 +138,33 @@ export default withCoverage({
 
   /**
    * キューの受け手: 起動の依頼は `/fire` を呼び、GitHub への写しはラベルを付け外しし、人待ちの知らせは Slack に送る。
-   * キューの名前はリポジトリごとに違うので、名前の終わりで見分ける（src/repository/core/queues.ts）
+   * 台帳のリポジトリの依頼は、依頼に載ったリポジトリの環境変数（動かし方・設定・指揮）で受ける（src/repository/scope.ts）
    */
   async queue(batch, env): Promise<void> {
-    const kind = queueKind(batch.queue);
-    if (kind === "fire") return await handleFireBatch(batch, env);
-    if (kind === "github-sync") {
-      return await handleGithubSyncBatch(batch, env, {
-        slackPress: (message) => Promise.resolve(handleSlackPress(message)),
-      });
+    for (const [repository, messages] of byRepository(batch.messages)) {
+      const part: MessageBatch<unknown> = {
+        ...batch,
+        messages,
+        ackAll: () => messages.forEach((message) => message.ack()),
+        retryAll: (options) => messages.forEach((message) => message.retry(options)),
+      };
+      if (repository === undefined) {
+        await handleBatch(part, env);
+        continue;
+      }
+      const scoped = await scopeFor(env, repository);
+      if (scoped === null) {
+        // 台帳から外したリポジトリの依頼。受け直しても行は戻らないので、受け取って捨てる
+        console.error(
+          "台帳に無いリポジトリの依頼を捨てます",
+          batch.queue,
+          repository,
+          messages.length,
+        );
+        part.ackAll();
+        continue;
+      }
+      await handleBatch(part, scoped);
     }
-    if (kind === "slack") return await handleSlackBatch(batch, env);
-    throw new Error(`知らないキューです: ${batch.queue}`);
   },
 } satisfies ExportedHandler<Env>);
