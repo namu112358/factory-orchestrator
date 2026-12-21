@@ -1,6 +1,7 @@
 import { isShadow, type BeginLabel } from "../director/contract.ts";
 import { isMainCiRequest } from "../github/core/main-ci-request.ts";
 import { isParentIssueRequest, isParentReopenRequest } from "../github/core/parent-issue.ts";
+import { isLabelSetupRequest } from "../repository/core/installation.ts";
 import { directorOf } from "../repository/scope.ts";
 import { handleComment } from "./comment.ts";
 import {
@@ -15,6 +16,7 @@ import {
 } from "./core/dispatch.ts";
 import { isUpdateBranchRequest } from "./core/update-branch.ts";
 import { defaultDeps, type Deps, type LabelDirector } from "./deps.ts";
+import { handleLabelSetup } from "./label-setup.ts";
 import { syncLabels } from "./labels.ts";
 import { handleMainCiIssue } from "./main-ci-issue.ts";
 import { handleParentIssue, handleParentReopen } from "./parent-issue.ts";
@@ -23,7 +25,7 @@ import { handleStatus } from "./status.ts";
 import { handleUpdateBranch } from "./update-branch.ts";
 import { failedCall, recordWrite, type WriteOutcome } from "./write.ts";
 
-/** ラベルの写しでない件（Ready・状態・コメント・土台の取り込み・土台の CI の Issue・親の Issue）を受けたら true */
+/** ラベルの写しでない件（Ready・状態・コメント・土台の取り込み・土台の CI の Issue・親の Issue・ラベルを作る頼み）を受けたら true */
 async function handleOtherKind(
   message: Message<unknown>,
   env: Env,
@@ -38,6 +40,7 @@ async function handleOtherKind(
   else if (isMainCiRequest(body)) await handleMainCiIssue(message, body, env, d);
   else if (isParentIssueRequest(body)) await handleParentIssue(message, body, env, d);
   else if (isParentReopenRequest(body)) await handleParentReopen(message, body, env, d);
+  else if (isLabelSetupRequest(body)) await handleLabelSetup(message, env, d);
   else return false;
   return true;
 }

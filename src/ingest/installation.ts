@@ -1,11 +1,17 @@
 import {
   installationChange,
+  labelSetupRequest,
   modeOnInstall,
   type InstallationChange,
 } from "../repository/core/installation.ts";
 import { addRepositories, pauseRepositories } from "../repository/registry.ts";
 
-type InstallationEnv = { DB: D1Database; GITHUB_REPOSITORY?: string; GITHUB_APP_ID?: string };
+type InstallationEnv = {
+  DB: D1Database;
+  GITHUB_SYNC_QUEUE: Pick<Queue, "send">;
+  GITHUB_REPOSITORY?: string;
+  GITHUB_APP_ID?: string;
+};
 
 const json = (body: unknown, status = 200): Response => Response.json(body, { status });
 
@@ -13,6 +19,17 @@ const json = (body: unknown, status = 200): Response => Response.json(body, { st
 function toAdd(change: InstallationChange, env: InstallationEnv): string[] {
   const own = (env.GITHUB_REPOSITORY ?? "").trim().toLowerCase();
   return change.add.filter((repository) => repository.toLowerCase() !== own);
+}
+
+/** 積めなくても、足した行は残す（ラベルは、人がスクリプトでも作れる） */
+async function requestLabels(env: InstallationEnv, added: readonly string[]): Promise<void> {
+  for (const repository of added) {
+    try {
+      await env.GITHUB_SYNC_QUEUE.send(labelSetupRequest(repository));
+    } catch (error) {
+      console.error("流れのラベルを作る頼みを積めませんでした", repository, error);
+    }
+  }
 }
 
 /**
@@ -36,7 +53,9 @@ export async function handleInstallation(
   const adding = toAdd(change, env);
   try {
     const now = Date.now();
-    const added = await addRepositories(env.DB, adding, modeOnInstall(adding.length), now);
+    const mode = modeOnInstall(adding.length);
+    const added = await addRepositories(env.DB, adding, mode, now);
+    if (mode === "shadow") await requestLabels(env, added);
     const paused = await pauseRepositories(env.DB, change.remove, now);
     console.log("App のインストールの出来事で、台帳を書き換えました", delivery, { added, paused });
     return json({ stored: false, added, paused });

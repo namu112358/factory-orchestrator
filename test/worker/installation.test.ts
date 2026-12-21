@@ -65,6 +65,40 @@ describe("App のインストールの出来事", () => {
     expect(await rows()).toEqual([{ repository: "owner/two", mode: "shadow", settings: "{}" }]);
   });
 
+  it("影で足したリポジトリに、流れのラベルを作る頼みを積む（止め札で足したときは積まない）", async () => {
+    const sent: unknown[] = [];
+    const queued = {
+      ...APP,
+      GITHUB_SYNC_QUEUE: {
+        send: (body: unknown) => {
+          sent.push(body);
+          return Promise.resolve();
+        },
+      },
+    } as unknown as Env;
+    await send(
+      "installation",
+      { action: "created", installation, repositories: repos("owner/two", "owner/three") },
+      queued,
+    );
+    expect(sent).toEqual([
+      { kind: "label-setup", repository: "owner/two" },
+      { kind: "label-setup", repository: "owner/three" },
+    ]);
+    const many = Array.from({ length: SHADOW_ADD_MAX + 1 }, (_, i) => `owner/many-${i}`);
+    await send(
+      "installation_repositories",
+      {
+        action: "added",
+        installation,
+        repositories_added: repos(...many),
+        repositories_removed: [],
+      },
+      queued,
+    );
+    expect(sent).toHaveLength(2);
+  });
+
   it("もう行のあるリポジトリは変えない（綴りの大文字と小文字が違っても）", async () => {
     await env.DB.prepare(
       `INSERT INTO repositories (repository, mode, settings, updated_at)

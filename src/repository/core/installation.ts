@@ -43,26 +43,33 @@ const PayloadSchema = v.looseObject({
 const ADDS = new Set(["created", "unsuspend"]);
 const REMOVES = new Set(["deleted", "suspend"]);
 
-export const isInstallationEvent = (event: string): boolean =>
-  event === "installation" || event === "installation_repositories";
-
 type Lists = Pick<InstallationChange, "add" | "remove">;
 
-function listsOf(event: string, p: v.InferOutput<typeof PayloadSchema>): Lists | null {
-  if (event === "installation_repositories") {
-    const moved = p.action === "added" || p.action === "removed";
-    return moved ? { add: p.repositories_added, remove: p.repositories_removed } : null;
-  }
-  const adds = event === "installation" && ADDS.has(p.action);
-  const removes = event === "installation" && REMOVES.has(p.action);
-  if (!adds && !removes) return null;
-  return { add: adds ? p.repositories : [], remove: removes ? p.repositories : [] };
+type Payload = v.InferOutput<typeof PayloadSchema>;
+
+/** `installation`: 入れた・外したときの、インストールの全部のリポジトリ */
+function wholeOf(p: Payload): Lists | null {
+  if (ADDS.has(p.action)) return { add: p.repositories, remove: [] };
+  return REMOVES.has(p.action) ? { add: [], remove: p.repositories } : null;
 }
+
+/** `installation_repositories`: 入れてある App の、選んだリポジトリの足し外し */
+function movedOf(p: Payload): Lists | null {
+  const moved = p.action === "added" || p.action === "removed";
+  return moved ? { add: p.repositories_added, remove: p.repositories_removed } : null;
+}
+
+const READERS: Record<string, (p: Payload) => Lists | null> = {
+  installation: wholeOf,
+  installation_repositories: movedOf,
+};
+
+export const isInstallationEvent = (event: string): boolean => Object.hasOwn(READERS, event);
 
 /** 足し外しの無い出来事（権限の承認など）・読めない本文は null */
 export function installationChange(event: string, payload: unknown): InstallationChange | null {
   const read = v.safeParse(PayloadSchema, payload);
-  const lists = read.success ? listsOf(event, read.output) : null;
+  const lists = read.success ? (READERS[event]?.(read.output) ?? null) : null;
   return read.success && lists !== null
     ? { appId: read.output.installation.app_id, ...lists }
     : null;
@@ -76,3 +83,17 @@ export const SHADOW_ADD_MAX = 10;
 
 export const modeOnInstall = (count: number): "shadow" | "paused" =>
   count <= SHADOW_ADD_MAX ? "shadow" : "paused";
+
+/**
+ * 足したリポジトリに流れのラベルを作る頼み（GitHub への写しのキューに積む。受け手は src/dispatch/label-setup.ts）。
+ * repository は、キューの受け手がリポジトリの環境変数を決めるのに読む（src/repository/scope.ts の repositoryOfMessage）
+ */
+type LabelSetupRequest = { kind: "label-setup"; repository: string };
+
+export const labelSetupRequest = (repository: string): LabelSetupRequest => ({
+  kind: "label-setup",
+  repository,
+});
+
+export const isLabelSetupRequest = (x: unknown): x is LabelSetupRequest =>
+  v.is(v.looseObject({ kind: v.literal("label-setup"), repository: v.string() }), x);
