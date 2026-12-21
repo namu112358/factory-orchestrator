@@ -35,13 +35,6 @@ const SIGNAL_KEY_HEADER = "x-factory-signal-key";
 const encoder = new TextEncoder();
 const SIGNATURE = /^sha256=([0-9a-f]{64})$/u;
 
-function hexToBytes(hex: string): Uint8Array {
-  const bytes = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < bytes.length; i++)
-    bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-  return bytes;
-}
-
 /** GitHub の署名（`sha256=` と HMAC-SHA256 の 16 進）を、時間の差が出ない比べ方で確かめる */
 async function verifyGithubSignature(
   secret: string | undefined,
@@ -58,7 +51,7 @@ async function verifyGithubSignature(
     ["sign"],
   );
   const expected = await crypto.subtle.sign("HMAC", key, body);
-  return crypto.subtle.timingSafeEqual(expected, hexToBytes(match[1]));
+  return crypto.subtle.timingSafeEqual(expected, Uint8Array.fromHex(match[1]));
 }
 
 /** 鍵を比べる。長さで差が出ないよう、両方の SHA-256 を時間の差が出ない比べ方で比べる */
