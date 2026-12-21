@@ -2,9 +2,7 @@
  * レビューの書き手に、このリポジトリへの書き込みの権限があるかを GitHub に聞く。
  * 受け口（src/ingest/ingest.ts の askWriter）と指揮の見直し（src/director/director.ts の isWriter）が使う。答えの読み方は core の writerFromPermission
  */
-import { RequestError } from "@octokit/request-error";
-
-import { githubClient } from "./client.ts";
+import { githubClient, shownError } from "./client.ts";
 import { writerFromPermission } from "./core/github.ts";
 import type { ReadEnv } from "./observe.ts";
 import { readToken } from "./read-token.ts";
@@ -39,10 +37,7 @@ export async function fetchWriter(
     );
     return writerFromPermission(data);
   } catch (error) {
-    // 答えがあれば status だけを、届かなければ元の誤りを出す（Octokit は届かなかった誤りを status 500 の RequestError に包む）
-    const shown =
-      error instanceof RequestError ? (error.response?.status ?? error.cause ?? error) : error;
-    console.warn("書き手の権限を GitHub に聞けませんでした", shown);
+    console.warn("書き手の権限を GitHub に聞けませんでした", shownError(error));
     return null;
   }
 }
