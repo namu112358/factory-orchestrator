@@ -38,6 +38,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `src/telemetry/coverage.ts`・`scripts/instrument-coverage.ts`                         | 実行時カバレッジ（配る前に src に計数を付け、beacon が Fallow Cloud に送る。`docs/runbooks/fallow.md`）                             |
 | `src/repository/naming.ts`・`src/dispatch/ports.ts`・`src/repository/repository.ts`   | 環境変数の設定を読む（`docs/design/naming.md`・`docs/design/routines.md`・`docs/design/repositories.md`）                           |
 | `src/repository/registry.ts`・`migrations/0033_repositories.sql`                      | 係が見るリポジトリの台帳（D1。行の無いリポジトリは環境変数で動く。`docs/design/repositories.md`）                                   |
+| `src/ingest/installation.ts`                                                          | GitHub App のインストールの出来事で、台帳にリポジトリを足す・止める（`docs/design/repositories.md`）                                |
 | `src/repository/scope.ts`・`src/director/scope.ts`                                    | 台帳の行を重ねた、リポジトリ用の環境変数（指揮の引き方・キューの依頼に載せるリポジトリ。`docs/design/repositories.md`）             |
 | `src/<モジュール>/`                                                                   | モジュールの殻（`flow`・`repository`・`github`・`d1` は共有の部品、ほかは機能。向きは Epic #379 の構成 C）                          |
 | `src/<モジュール>/core/`                                                              | 判定の関数                                                                                                                          |

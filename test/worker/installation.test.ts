@@ -1,0 +1,142 @@
+/**
+ * POST /github が、GitHub App のインストールの出来事で台帳を書き換える（src/ingest/installation.ts）
+ */
+import { env } from "cloudflare:workers";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { handleGithub } from "../../src/ingest/ingest.ts";
+import { SHADOW_ADD_MAX } from "../../src/repository/core/installation.ts";
+
+const encoder = new TextEncoder();
+const APP = { ...env, GITHUB_APP_ID: "42" } as unknown as Env;
+
+async function sign(body: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(env.GITHUB_WEBHOOK_SECRET),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(body)));
+  return `sha256=${mac.toHex()}`;
+}
+
+async function send(event: string, payload: object, worker: Env = APP) {
+  const body = JSON.stringify(payload);
+  const response = await handleGithub(
+    new Request("https://worker.example/github", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-github-event": event,
+        "x-github-delivery": `install-${crypto.randomUUID()}`,
+        "x-hub-signature-256": await sign(body),
+      },
+      body,
+    }),
+    worker,
+  );
+  return { status: response.status, body: await response.json<Record<string, unknown>>() };
+}
+
+const repos = (...names: string[]) => names.map((full_name) => ({ full_name }));
+const installation = { id: 1, app_id: 42 };
+
+const rows = async () =>
+  (
+    await env.DB.prepare(
+      "SELECT repository, mode, settings FROM repositories ORDER BY repository",
+    ).all<{ repository: string; mode: string; settings: string }>()
+  ).results;
+
+afterEach(async () => {
+  await env.DB.exec("DELETE FROM repositories");
+});
+
+describe("App のインストールの出来事", () => {
+  it("入れたリポジトリを影で台帳に足す（環境変数のリポジトリは足さない）", async () => {
+    const got = await send("installation", {
+      action: "created",
+      installation,
+      repositories: repos("owner/two", env.GITHUB_REPOSITORY.toUpperCase()),
+    });
+    expect(got).toEqual({ status: 200, body: { stored: false, added: ["owner/two"], paused: [] } });
+    expect(await rows()).toEqual([{ repository: "owner/two", mode: "shadow", settings: "{}" }]);
+  });
+
+  it("もう行のあるリポジトリは変えない（綴りの大文字と小文字が違っても）", async () => {
+    await env.DB.prepare(
+      `INSERT INTO repositories (repository, mode, settings, updated_at)
+       VALUES ('owner/two', 'live', '{"BASE_BRANCH":"develop"}', 0)`,
+    ).run();
+    const got = await send("installation_repositories", {
+      action: "added",
+      installation,
+      repositories_added: repos("Owner/Two", "owner/three"),
+      repositories_removed: [],
+    });
+    expect(got.body["added"]).toEqual(["owner/three"]);
+    expect(await rows()).toEqual([
+      { repository: "owner/three", mode: "shadow", settings: "{}" },
+      { repository: "owner/two", mode: "live", settings: '{"BASE_BRANCH":"develop"}' },
+    ]);
+  });
+
+  it("外したリポジトリは、行と設定を残して止める", async () => {
+    await env.DB.prepare(
+      `INSERT INTO repositories (repository, mode, settings, updated_at)
+       VALUES ('owner/two', 'live', '{"BASE_BRANCH":"develop"}', 0), ('owner/three', 'live', '{}', 0)`,
+    ).run();
+    const got = await send("installation_repositories", {
+      action: "removed",
+      installation,
+      repositories_added: [],
+      repositories_removed: repos("OWNER/two", "owner/unknown"),
+    });
+    expect(got.body).toEqual({ stored: false, added: [], paused: ["owner/two"] });
+    expect(await rows()).toEqual([
+      { repository: "owner/three", mode: "live", settings: "{}" },
+      { repository: "owner/two", mode: "paused", settings: '{"BASE_BRANCH":"develop"}' },
+    ]);
+  });
+
+  it("一度に足す数が上限を超えたら、止め札で足す", async () => {
+    const many = Array.from({ length: SHADOW_ADD_MAX + 1 }, (_, i) => `owner/many-${i}`);
+    await send("installation", { action: "created", installation, repositories: repos(...many) });
+    const got = await rows();
+    expect(got).toHaveLength(SHADOW_ADD_MAX + 1);
+    expect(got.every((row) => row.mode === "paused")).toBe(true);
+  });
+
+  it("ほかの App の出来事・App を使っていない配りでは、台帳を書かない", async () => {
+    const payload = { action: "created", repositories: repos("owner/two") };
+    const other = await send("installation", { ...payload, installation: { id: 1, app_id: 7 } });
+    expect(other.body).toEqual({ stored: false, ignored: "other-app" });
+    const plain = await send("installation", { ...payload, installation }, env);
+    expect(plain.body).toEqual({ stored: false, ignored: "other-app" });
+    expect(await rows()).toEqual([]);
+  });
+
+  it("足し外しの無い出来事は受け取って何もしない。台帳に書けなければ 500", async () => {
+    const skipped = await send("installation", {
+      action: "new_permissions_accepted",
+      installation,
+    });
+    expect(skipped).toEqual({ status: 200, body: { stored: false, skipped: true } });
+    const broken = {
+      ...APP,
+      DB: {
+        prepare: () => {
+          throw new Error("D1 に届かない");
+        },
+      },
+    } as unknown as Env;
+    const failed = await send(
+      "installation",
+      { action: "created", installation, repositories: repos("owner/two") },
+      broken,
+    );
+    expect(failed.status).toBe(500);
+  });
+});
