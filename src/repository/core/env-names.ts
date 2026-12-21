@@ -183,6 +183,7 @@ export const ENV_NAMES: readonly EnvName[] = [
   },
   { name: "GITHUB_API_URL", kind: "var", need: "optional", use: "GitHub の API の URL" },
   { name: "GIT_SHA", kind: "var", need: "optional", use: "配った commit の SHA" },
+  { name: "BUNDLED_PACKAGES", kind: "var", need: "optional", use: "束ねた npm パッケージ" },
   // 名前の設定（src/repository/naming.ts。docs/design/naming.md）
   { name: "ISSUE_BRANCH", kind: "var", need: "optional", use: "Issue のブランチの形" },
   { name: "ROUTINE_PR_AUTHOR", kind: "var", need: "optional", use: "PR を作るアカウント" },

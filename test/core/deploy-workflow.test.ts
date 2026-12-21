@@ -140,7 +140,7 @@ describe("deploy-worker.yml（1 つの Worker に配る）", () => {
   });
 
   it("配りの出力の束ねの表に、変数の値（長い値の頭も）を出さない", () => {
-    const deploy = all.find((s) => s.includes("pnpm exec wrangler deploy")) ?? "";
+    const deploy = all.find((s) => s.includes("- name: 配る\n")) ?? "";
     const filter = /\| (sed -E .*)$/mu.exec(runOf(deploy))?.[1];
     assert.ok(filter !== undefined);
     // wrangler 4 の --dry-run の出力の形（値は作り物）
@@ -400,6 +400,22 @@ describe("deploy-worker.yml（実行時カバレッジ）", () => {
     assert.ok(at(REGISTER) < at(ACTIVATION));
     assert.match(named("配る"), /--outdir dist/u);
     assert.match(named(SOURCE_MAPS), /--dir dist/u);
+  });
+
+  it("束ねに入る npm パッケージは、配る前に拾い、拾えたときだけ Worker に渡す。拾えなくても配りは止めない", () => {
+    const PACKAGES = "束ねに入る npm パッケージを拾う";
+    assert.ok(at(INSTRUMENT) < at(PACKAGES) && at(PACKAGES) < at("配る"));
+    assert.equal(ifOf(named(PACKAGES)), "steps.coverage.outputs.on == 'true'");
+    assert.match(named(PACKAGES), /\n {8}continue-on-error: true\n/u);
+    // wrangler は束ねの表に変数の値を出すので、配らない束ねの出力はログに残さない
+    assert.match(named(PACKAGES), /wrangler deploy --dry-run .* > \/dev\/null 2>&1\n/u);
+    assert.match(named("配る"), /\n {10}PACKAGES: \$\{\{ steps\.packages\.outputs\.list \}\}\n/u);
+
+    const pass = /\n(packages=\(\)\nif .*\n.*\nfi)\n/u.exec(runOf(named("配る")))?.[1] ?? "";
+    const shown = (list: string) =>
+      runBash(`${pass}\nprintf '%s\\n' "\${packages[@]}"`, { PACKAGES: list }).stdout.trim();
+    assert.equal(shown("a,@b/c"), "--var\nBUNDLED_PACKAGES:a,@b/c");
+    assert.equal(shown(""), "");
   });
 
   it("一覧は計数を付けた src だけ（スクリプト・テストの関数を「呼ばれない」に並べない）", () => {

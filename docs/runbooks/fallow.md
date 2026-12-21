@@ -38,6 +38,7 @@
 - ルートの数は、`createRouteUsage` の間（タイマー）を 0 にして、`flush()` を `ctx.waitUntil` に渡して自分で送ります。Workers には呼び出しの外でタイマーを動かし続ける場が無いためです。間はカバレッジと同じにします。
 - 受け止めて続ける誤りを数えるのは、Cron とアラームだけです。どちらも人が見ていない所で毎回動き、失敗が続いても応答に出ないためです。ほかの `console.error` の所は、足りなければ別に足します。
 - 手書きの `ROUTES` のルートは、Fallow の関数の一覧（入り口のルートを枠組みから見つける）には入らない見込みです。Fallow Cloud の側で `ROUTE_USAGE` のフラグも要るかもしれません。ルートがどう見えるかは、配った後に持ち主が確かめます。
+- 依存は、Workers 向けの beacon が送らないので、自分で足します。配りが、配らない束ね（`wrangler deploy --dry-run`）の source map から入った npm パッケージの名前を拾い（`scripts/bundled-packages.ts`）、Worker の変数 `BUNDLED_PACKAGES` に入れます。Worker は beacon の `beforeSend` で、送る物に `dependencies` を足します。形は Node 向けの beacon が読み込んだモジュールを送るときと同じ（呼び出しの数は 0）で、分かるのは「束ねに入った」ことだけです。呼ばれた数は取れません。Fallow Cloud がこの形を受けなければ外します。
 - 計数を付けると、束ねた Worker が大きくなります。2026-12-21 の手元の試し（esbuild で `src/index.ts` を束ね、`gzip -9` で測る）で、計数なしが 816 KiB・gzip 201 KiB、Istanbul の計数だけが 3,252 KiB・gzip 500 KiB、関数ごとの時間の計数も足すと 4,528 KiB・gzip 630 KiB です。Cloudflare の上限（無料 3 MB・有料 10 MB。gzip の後）には収まります。
 
 ## 鍵を置く（持ち主）
