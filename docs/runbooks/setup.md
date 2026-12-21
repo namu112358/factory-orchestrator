@@ -76,7 +76,7 @@ node --experimental-strip-types scripts/estimate-d1-writes.ts migrations/00NN_xx
 受け口をデプロイした後に、持ち主が行います。
 
 1. Routine の環境に、環境変数 `FACTORY_SIGNAL_URL`（受け口の URL）と `FACTORY_SIGNAL_KEY`（`SIGNAL_KEY` と同じ値）を置きます。任意で `FACTORY_ISSUE`・`FACTORY_ROUND` も置けます。
-2. `.claude/settings.json` の `PostToolUse`・`Notification`・`Stop`・`SessionEnd` のそれぞれに、今ある `probe.mjs` のフックと並べて、次のコマンドのフック（`type` は `command`）を足します。
+2. `.claude/settings.json` に `PostToolUse`・`Notification`・`Stop`・`SessionEnd` のフックを足し、それぞれで次のコマンド（`type` は `command`）を動かします。
 
 ```text
 node "$CLAUDE_PROJECT_DIR/.claude/hooks/notify.mjs"
