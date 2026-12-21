@@ -378,7 +378,7 @@ describe("D1 の名前", () => {
       ],
     };
     assert.deepEqual(d1Names(config), ["routines-metrics", "db_2"]);
-    for (const config of [null, {}, { d1_databases: "x" }]) assert.deepEqual(d1Names(config), []);
+    for (const empty of [null, {}, { d1_databases: "x" }]) assert.deepEqual(d1Names(empty), []);
   });
 
   it("wrangler d1 list --json の出力からアカウントの D1 の名前を読み、形の合わない名前は除く", () => {
