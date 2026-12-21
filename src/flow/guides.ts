@@ -3,6 +3,7 @@ import fix from "../../docs/jobs/fix.md";
 import implement from "../../docs/jobs/implement.md";
 import prereview from "../../docs/jobs/prereview.md";
 import questions from "../../docs/jobs/questions.md";
+import reassess from "../../docs/jobs/reassess.md";
 import refine from "../../docs/jobs/refine.md";
 import rereview from "../../docs/jobs/rereview.md";
 import start from "../../docs/jobs/start.md";
@@ -16,6 +17,7 @@ export const JOB_GUIDES: Readonly<Record<string, string>> = {
   "implement.md": implement,
   "prereview.md": prereview,
   "questions.md": questions,
+  "reassess.md": reassess,
   "refine.md": refine,
   "rereview.md": rereview,
   "start.md": start,

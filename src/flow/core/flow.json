@@ -45,16 +45,21 @@
       "id": "rereview",
       "phase": "review-wait",
       "meaning": "外の番の期限を過ぎた PR のレビューを起こし直す"
+    },
+    {
+      "id": "reassess",
+      "phase": "fixing",
+      "meaning": "直しが上限に達した PR を見直し、直しを続けるか・作り直すか・人に渡すかを決める"
     }
   ],
   "ends": [
     {
       "id": "pr-created",
       "by": "routine",
-      "jobs": ["implement", "rereview"],
+      "jobs": ["implement", "rereview", "reassess"],
       "wait": null,
       "adds": [],
-      "meaning": "PR を作った"
+      "meaning": "PR を作った（見直しでは、今の PR を閉じて作り直した）"
     },
     {
       "id": "refined",
@@ -75,15 +80,15 @@
     {
       "id": "fixed",
       "by": "routine",
-      "jobs": ["fix"],
+      "jobs": ["fix", "reassess"],
       "wait": null,
       "adds": [],
-      "meaning": "指摘と落ちた検査を直してブランチを更新した"
+      "meaning": "指摘と落ちた検査を直してブランチを更新した（見直しでは、続けると決めて直した）"
     },
     {
       "id": "blocked",
       "by": "routine",
-      "jobs": ["refine", "implement", "fix", "rereview"],
+      "jobs": ["refine", "implement", "fix", "rereview", "reassess"],
       "wait": "answer",
       "adds": [],
       "meaning": "人に確かめることがあって止まった"
@@ -91,7 +96,7 @@
     {
       "id": "failed",
       "by": "routine",
-      "jobs": ["refine", "implement", "fix", "rereview"],
+      "jobs": ["refine", "implement", "fix", "rereview", "reassess"],
       "wait": "routine-failed",
       "adds": [],
       "meaning": "続けられない失敗で止まった"
@@ -182,7 +187,7 @@
       "slack": "help",
       "humanRelease": true,
       "unlock": "今の PR が通った、または頭の commit が入ったときと違う",
-      "cause": "PR のチェックが落ちた（変更の要求・土台との衝突を含む）まま、直しの回数が上限（MAX_FIXES）に達した",
+      "cause": "PR のチェックが落ちた（変更の要求・土台との衝突を含む）まま、直しの回数が上限（MAX_FIXES）に達し、見直し（reassess）の回数も上限（MAX_REASSESS）に達した",
       "todo": "PR を自分で直して push する（衝突なら土台を merge で取り込む）か、方針を Issue に書き直す。係に続けさせるなら state:needs-help を外す"
     },
     {

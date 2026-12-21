@@ -78,7 +78,7 @@ const END_KIND: Readonly<Record<"expired" | "fire-failed" | "stopped" | "pr-crea
 /** 関門と移りの記録のため */
 const workOf = (p: Plan, ledger: Ledger): Work => {
   const j = p.job ?? ledger.runs.at(-1)?.job ?? "implement";
-  return j === "rereview" ? "fix" : j;
+  return j === "rereview" || j === "reassess" ? "fix" : j;
 };
 
 /** 台帳にだけ書く動き（送り先が無い） */

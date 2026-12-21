@@ -49,6 +49,13 @@ export const HUMAN_REMIND_MS = 24 * HOUR_MS;
 export const MAX_FIXES = 3;
 
 /**
+ * 直しが MAX_FIXES に達した後に挟む見直し（仕事 reassess）の、Issue ごとの回数の上限。数えるのは、決めて終えた回（続けて直した
+ * fixed・作り直した pr-created）だけ。上限の後は人の番（fix-limit）。続けると決めても直しの回数は数え直さないので、続けた後に
+ * また落ちたら人の番になる（何度でも見直して続ける、とならないよう、慎重な側にした）
+ */
+export const MAX_REASSESS = 1;
+
+/**
  * 人ごとの作業中の Issue の数の上限の既定（WIP_LIMIT_PER_OWNER。core/ports.ts）。Approve 待ちは数えない。
  * Approve 待ちから直しに戻ると、関門を通らずに枠を使うので、一時的に上限を超えることがある
  */
