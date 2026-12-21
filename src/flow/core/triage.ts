@@ -26,7 +26,8 @@ const rankOf = (kind: TriageKind, names: readonly string[]): number | null => {
   return kind === "priority" ? Math.min(...ranks) : Math.max(...ranks);
 };
 
-const excluded = (names: readonly string[]): boolean =>
+/** 実装しない種類（exclude）のラベルが付いているか */
+export const excluded = (names: readonly string[]): boolean =>
   FLOW.triage.some((t) => t.kind === "exclude" && names.includes(t.name));
 
 /** AI が実装からマージまで進めてよいか。見立て（危険度・手間）のどちらかが無ければ外 */

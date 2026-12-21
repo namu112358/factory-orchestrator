@@ -5,7 +5,7 @@ export type Turn = "ai" | "outside" | "human" | "waiting" | "done";
 export const JOBS = ["refine", "implement", "fix", "rereview", "reassess"] as const;
 export type Job = (typeof JOBS)[number];
 
-/** flow.json の triage の kind。exclude は実装しない種類（type:*）で、付いた Issue は自動のリファインメントで拾わない */
+/** flow.json の triage の kind。exclude は実装しない種類（type:*）で、付いた Issue には、合図があってもリファインメント・実装を起動しない */
 export const TRIAGE_KINDS = ["priority", "risk", "effort", "exclude"] as const;
 export type TriageKind = (typeof TRIAGE_KINDS)[number];
 
