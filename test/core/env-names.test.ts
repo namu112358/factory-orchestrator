@@ -60,12 +60,34 @@ describe("missingEnv（足りない名前の判定）", () => {
 
   it("何も無ければ、表の名前が全部出る（名前の順）", () => {
     const missing = missingEnv(new Set());
-    assert.deepEqual(missing.required, [...requiredNames].sort(byCodeUnit));
-    assert.deepEqual(missing.optional, [...optionalNames].sort(byCodeUnit));
+    const app = ["GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY"];
+    assert.deepEqual(missing.required, [...requiredNames, ...app].sort(byCodeUnit));
+    assert.deepEqual(
+      missing.optional,
+      optionalNames.filter((n) => !app.includes(n)).sort(byCodeUnit),
+    );
+  });
+
+  it("GitHub に書く資格は、どの組もそろわないときだけ、App の足りない名前を required に出す", () => {
+    const without = (...names: string[]) =>
+      missingEnv(new Set([...requiredNames, ...optionalNames].filter((n) => !names.includes(n))));
+    assert.deepEqual(without("GITHUB_WRITE_TOKEN"), {
+      required: [],
+      optional: ["GITHUB_WRITE_TOKEN"],
+    });
+    assert.deepEqual(without("GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY"), {
+      required: [],
+      optional: ["GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY"],
+    });
+    assert.deepEqual(without("GITHUB_WRITE_TOKEN", "GITHUB_APP_PRIVATE_KEY"), {
+      required: ["GITHUB_APP_PRIVATE_KEY"],
+      optional: ["GITHUB_WRITE_TOKEN"],
+    });
   });
 
   it("空の文字列（空白だけも）は無いとみなす。文字列でない値も入れない", () => {
     const env: Record<string, unknown> = Object.fromEntries(requiredNames.map((n) => [n, "x"]));
+    env.GITHUB_WRITE_TOKEN = "x";
     env.SIGNAL_KEY = "";
     env.ROUTINE_CLAIM_KEY = "  ";
     env.DB = {};
@@ -92,6 +114,8 @@ describe("missingEnv（足りない名前の判定）", () => {
 const secretRequired = ENV_NAMES.filter(
   (r) => r.kind === "secret" && r.need === "required" && !r.prefix,
 ).map((r) => r.name);
+/** 必ず要る秘密の値と、GitHub に書く資格（個人のトークンのほう） */
+const secretEnough = [...secretRequired, "GITHUB_WRITE_TOKEN"];
 
 const secretsOf = (names: readonly string[]): WorkerBinding[] =>
   names.map((name) => ({ name, type: "secret_text" }));
@@ -113,9 +137,9 @@ describe("checkPlacement（Worker の今の名前と、GitHub の環境から配
   });
 
   it("全部 GitHub から配れば、何も出ない（Cloudflare にある名前は上書きされる）", () => {
-    const r = checkPlacement([...secretsOf(secretRequired), ...varsOf(["DIRECTOR_MODE"])], {
+    const r = checkPlacement([...secretsOf(secretEnough), ...varsOf(["DIRECTOR_MODE"])], {
       vars: ["DIRECTOR_MODE", "GIT_SHA"],
-      secrets: [...secretRequired],
+      secrets: [...secretEnough],
     });
     assert.deepEqual(r, {
       cloudflareOnlyVars: [],
@@ -123,6 +147,7 @@ describe("checkPlacement（Worker の今の名前と、GitHub の環境から配
       unknownVars: [],
       unknownSecrets: [],
       missingRequired: [],
+      missingEither: [],
       secretsBlockingVars: [],
     });
   });
@@ -130,7 +155,7 @@ describe("checkPlacement（Worker の今の名前と、GitHub の環境から配
   it("Cloudflare にだけある表の変数は、配ると消えるので並べる（秘密の値の名前を変数に置いたものも）", () => {
     const r = checkPlacement(varsOf(["WIP_LIMIT_TOTAL", "SLACK_BOT_TOKEN", "DIRECTOR_MODE"]), {
       vars: ["DIRECTOR_MODE"],
-      secrets: [...secretRequired],
+      secrets: [...secretEnough],
     });
     assert.deepEqual(r.cloudflareOnlyVars, ["SLACK_BOT_TOKEN", "WIP_LIMIT_TOTAL"]);
   });
@@ -138,16 +163,16 @@ describe("checkPlacement（Worker の今の名前と、GitHub の環境から配
   it("Cloudflare の変数を、GitHub から秘密の値で配るなら、並べない（配りで置き換わる）", () => {
     const r = checkPlacement(varsOf(["SLACK_BOT_TOKEN"]), {
       vars: [],
-      secrets: [...secretRequired, "SLACK_BOT_TOKEN"],
+      secrets: [...secretEnough, "SLACK_BOT_TOKEN"],
     });
     assert.deepEqual(r.cloudflareOnlyVars, []);
   });
 
   it("Cloudflare にだけある表の秘密の値は、別に並べる。必ず要るものは Cloudflare にあれば足りる（移す間）", () => {
-    const r = checkPlacement(secretsOf([...secretRequired, "SLACK_BOT_TOKEN"]), none);
+    const r = checkPlacement(secretsOf([...secretEnough, "SLACK_BOT_TOKEN"]), none);
     assert.deepEqual(
       r.cloudflareOnlySecrets,
-      [...secretRequired, "SLACK_BOT_TOKEN"].sort(byCodeUnit),
+      [...secretEnough, "SLACK_BOT_TOKEN"].sort(byCodeUnit),
     );
     assert.deepEqual(r.missingRequired, []);
     assert.deepEqual(r.cloudflareOnlyVars, []);
@@ -156,9 +181,27 @@ describe("checkPlacement（Worker の今の名前と、GitHub の環境から配
   it("必ず要る秘密の値が、GitHub にも Cloudflare にも無ければ並べる（変数で置いても足りない）", () => {
     const r = checkPlacement(varsOf(["SIGNAL_KEY"]), {
       vars: [],
-      secrets: secretRequired.filter((n) => n !== "SIGNAL_KEY" && n !== "STATE_READ_KEY"),
+      secrets: secretEnough.filter((n) => n !== "SIGNAL_KEY" && n !== "STATE_READ_KEY"),
     });
     assert.deepEqual(r.missingRequired, ["SIGNAL_KEY", "STATE_READ_KEY"]);
+    assert.deepEqual(r.missingEither, []);
+  });
+
+  it("GitHub に書く資格は、App の 2 つか個人のトークンのどちらかがそろえば足りる", () => {
+    const either = ["GITHUB_APP_ID・GITHUB_APP_PRIVATE_KEY か GITHUB_WRITE_TOKEN"];
+    const lacks = (vars: string[], secrets: string[], cloudflare: WorkerBinding[] = []) =>
+      checkPlacement(cloudflare, { vars, secrets: [...secretRequired, ...secrets] }).missingEither;
+    assert.deepEqual(lacks([], []), either);
+    assert.deepEqual(lacks([], ["GITHUB_WRITE_TOKEN"]), []);
+    assert.deepEqual(lacks(["GITHUB_APP_ID"], ["GITHUB_APP_PRIVATE_KEY"]), []);
+    assert.deepEqual(lacks(["GITHUB_APP_ID"], []), either, "片方だけでは足りない");
+    assert.deepEqual(lacks([], ["GITHUB_APP_PRIVATE_KEY"]), either);
+    assert.deepEqual(lacks([], [], secretsOf(["GITHUB_WRITE_TOKEN"])), [], "Cloudflare の秘密の値");
+    assert.deepEqual(
+      lacks([], ["GITHUB_APP_PRIVATE_KEY"], varsOf(["GITHUB_APP_ID"])),
+      either,
+      "Cloudflare にだけある変数は、配ると消える",
+    );
   });
 
   it("初めての配り（Worker が無い）は、GitHub の秘密の値だけで判定する", () => {
@@ -167,7 +210,7 @@ describe("checkPlacement（Worker の今の名前と、GitHub の環境から配
       [...secretRequired].sort(byCodeUnit),
     );
     assert.deepEqual(
-      checkPlacement([], { vars: [], secrets: [...secretRequired] }).missingRequired,
+      checkPlacement([], { vars: [], secrets: [...secretEnough] }).missingRequired,
       [],
     );
   });
@@ -175,7 +218,7 @@ describe("checkPlacement（Worker の今の名前と、GitHub の環境から配
   it("表に無い名前は、変数と秘密の値に分けて並べる。人ごとの口は表の名前として扱う", () => {
     const r = checkPlacement(
       [...varsOf(["OLD_SETTING"]), ...secretsOf(["OLD_KEY", "ROUTINE_FIRE_PORTS_example-user"])],
-      { vars: [], secrets: [...secretRequired] },
+      { vars: [], secrets: [...secretEnough] },
     );
     assert.deepEqual(r.unknownVars, ["OLD_SETTING"]);
     assert.deepEqual(r.unknownSecrets, ["OLD_KEY"]);
@@ -188,14 +231,14 @@ describe("checkPlacement（Worker の今の名前と、GitHub の環境から配
         { name: "DB", type: "d1" },
         { name: "FIRE_QUEUE", type: "queue" },
       ],
-      { vars: [], secrets: [...secretRequired] },
+      { vars: [], secrets: [...secretEnough] },
     );
     assert.deepEqual(r.unknownVars, []);
     assert.deepEqual(r.unknownSecrets, []);
   });
 
-  it("必ず要る秘密の値は、wrangler.jsonc の secrets.required と同じ 5 つ", () => {
-    assert.equal(secretRequired.length, 5);
+  it("必ず要る秘密の値は、wrangler.jsonc の secrets.required と同じ 4 つ", () => {
+    assert.equal(secretRequired.length, 4);
     assert.deepEqual([...secretRequired].sort(byCodeUnit), [...requiredNames].sort(byCodeUnit));
   });
 });
@@ -273,7 +316,7 @@ describe("表とほかの所の突き合わせ", () => {
       .map((r) => r.name)
       .sort(byCodeUnit);
     assert.deepEqual(table, wrangler);
-    assert.equal(wrangler.length, 5);
+    assert.equal(wrangler.length, 4);
   });
 
   it("src/ の .ts で読む名前（env.X・vars.X・[名前] の形。大文字と _）が、バインディングと古い名前を除いて、すべて表にある", () => {

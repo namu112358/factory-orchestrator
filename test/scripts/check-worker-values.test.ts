@@ -16,9 +16,11 @@ import {
 import { byCodeUnit } from "../../src/flow/core/order.ts";
 import { ENV_NAMES } from "../../src/repository/core/env-names.ts";
 
-const required = ENV_NAMES.filter((r) => r.kind === "secret" && r.need === "required").map(
-  (r) => r.name,
-);
+/** 必ず要る秘密の値と、GitHub に書く資格（個人のトークンのほう） */
+const required = [
+  ...ENV_NAMES.filter((r) => r.kind === "secret" && r.need === "required").map((r) => r.name),
+  "GITHUB_WRITE_TOKEN",
+];
 const bindings = (rows: readonly [string, string][]): string =>
   JSON.stringify(rows.map(([type, name]) => ({ name, type })));
 const names = (vars: readonly string[], secrets: readonly string[]): string =>
@@ -146,6 +148,15 @@ describe("checkValues", () => {
     assert.equal(r.code, 0);
     assert.match(r.report, /表に無い変数（もう読まない。配ると消える）: OLD_SETTING/u);
     assert.match(r.report, /表に無い秘密の値.*: OLD_KEY/u);
+  });
+
+  it("GitHub に書く資格が、App の 2 つも個人のトークンも無ければ 2。App の 2 つで足りる", () => {
+    const base = required.filter((n) => n !== "GITHUB_WRITE_TOKEN");
+    const lacks = checkValues(bindings([]), names(["GITHUB_APP_ID"], base));
+    assert.equal(lacks.code, 2);
+    assert.match(lacks.report, /GITHUB_APP_ID・GITHUB_APP_PRIVATE_KEY か GITHUB_WRITE_TOKEN/u);
+    const app = names(["GITHUB_APP_ID"], [...base, "GITHUB_APP_PRIVATE_KEY"]);
+    assert.equal(checkValues(bindings([]), app).code, 0);
   });
 
   it("読めない JSON は 1", () => {
