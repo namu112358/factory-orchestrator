@@ -290,13 +290,22 @@ async function sendOne(
     : { kind: "done" };
 }
 
-type IssueRead =
-  | { kind: "ok"; meta: IssueMeta }
+type DmTarget =
+  | { kind: "send"; meta: IssueMeta; github: SlackGithub }
   | { kind: "retry"; delaySeconds: number }
-  | { kind: "fatal" };
+  | { kind: "skip"; detail: string };
 
-/** DM の宛先を決めるために読む。本文は使わない */
-async function readIssue(github: SlackGithub, issue: number, attempts: number): Promise<IssueRead> {
+/** DM の宛先を決めるために Issue を読む（本文は使わない）。受け直しの上限では、受け直さずに残す */
+async function dmTarget(
+  github: SlackGithub | null,
+  issue: number,
+  attempts: number,
+): Promise<DmTarget> {
+  const retry = (delaySeconds: number): DmTarget =>
+    attempts < SLACK_MAX_ATTEMPTS
+      ? { kind: "retry", delaySeconds }
+      : { kind: "skip", detail: "github" };
+  if (github === null) return { kind: "skip", detail: "github" };
   try {
     const { data } = await github.client.request(
       "GET /repos/{owner}/{repo}/issues/{issue_number}",
@@ -306,21 +315,20 @@ async function readIssue(github: SlackGithub, issue: number, attempts: number): 
       },
     );
     const meta = issueMeta(data);
-    return meta ? { kind: "ok", meta } : { kind: "fatal" };
+    return meta?.open
+      ? { kind: "send", meta, github }
+      : { kind: "skip", detail: meta ? "closed" : "github" };
   } catch (error) {
     const response = error instanceof RequestError ? error.response : undefined;
     if (response === undefined) {
       console.error("GitHub の Issue を読めませんでした", issue, shownError(error));
-      return { kind: "retry", delaySeconds: backoffSeconds(attempts) };
+      return retry(backoffSeconds(attempts));
     }
     const limited =
       response.status === 429 ||
       (response.status === 403 && response.headers["x-ratelimit-remaining"] === "0");
-    if (!limited && response.status < 500) return { kind: "fatal" };
-    return {
-      kind: "retry",
-      delaySeconds: Math.max(DEFAULT_RETRY_AFTER_SECONDS, backoffSeconds(attempts)),
-    };
+    if (!limited && response.status < 500) return { kind: "skip", detail: "github" };
+    return retry(Math.max(DEFAULT_RETRY_AFTER_SECONDS, backoffSeconds(attempts)));
   }
 }
 
@@ -346,6 +354,18 @@ async function readQuestion(github: SlackGithub, notice: DmNotice): Promise<stri
 /** テストで、別の名前の指揮に差し替える */
 export type NoticeDirector = { isHumanEntry(issue: number, id: string): Promise<boolean> };
 
+/** DM を送れる設定か。送れなければ、送らずに残す理由 */
+function dmSetting(env: SlackEnv): { token: string } | { skip: string } {
+  const token = env.SLACK_BOT_TOKEN;
+  if (isShadow(env.DIRECTOR_MODE)) return { skip: "not-live" };
+  if (!token) return { skip: "no-token" };
+  if (slackUsersBroken(env.SLACK_USERS)) {
+    console.error("SLACK_USERS が読めません（設定の誤り）。DM を送りません");
+    return { skip: "bad-slack-users" };
+  }
+  return { token };
+}
+
 /**
  * 影・トークンが無いときは、Slack も GitHub も呼ばず、送るはずだった中身（宛先の種類・Issue・理由）だけを残す。
  * 送る前に指揮に聞き、その入りがもう今の人の番でない（人の番から出た・入り直した）なら送らない。
@@ -363,33 +383,26 @@ async function handleDm(
     await recordSkipped(env, base, detail, d.now());
     message.ack();
   };
-  if (isShadow(env.DIRECTOR_MODE)) return skip("not-live");
-  const token = env.SLACK_BOT_TOKEN;
-  if (!token) return skip("no-token");
-  if (slackUsersBroken(env.SLACK_USERS)) {
-    console.error("SLACK_USERS が読めません（設定の誤り）。DM を送りません");
-    return skip("bad-slack-users");
-  }
+  const setting = dmSetting(env);
+  if ("skip" in setting) return skip(setting.skip);
   if (!(await director.isHumanEntry(notice.issue, notice.id))) return skip("left");
   const github = await slackGithub(env, d.fetch, CALL_TIMEOUT_MS);
-  if (github === null) return skip("github");
-  const read = await readIssue(github, notice.issue, message.attempts);
-  if (read.kind === "retry" && message.attempts < SLACK_MAX_ATTEMPTS) {
-    message.retry({ delaySeconds: read.delaySeconds });
+  const target = await dmTarget(github, notice.issue, message.attempts);
+  if (target.kind === "retry") {
+    message.retry({ delaySeconds: target.delaySeconds });
     return;
   }
-  if (read.kind !== "ok") return skip("github");
-  if (!read.meta.open) return skip("closed");
+  if (target.kind === "skip") return skip(target.detail);
   const users = parseSlackUsers(env.SLACK_USERS);
   const ids = [
-    ...new Set(read.meta.people.flatMap((login) => users.get(login.toLowerCase()) ?? [])),
+    ...new Set(target.meta.people.flatMap((login) => users.get(login.toLowerCase()) ?? [])),
   ];
   if (ids.length === 0) return skip("no-slack-user");
-  const question = await readQuestion(github, notice);
+  const question = await readQuestion(target.github, notice);
   const input = {
     repository: env.GITHUB_REPOSITORY ?? "",
     issue: notice.issue,
-    title: read.meta.title,
+    title: target.meta.title,
     reason: notice.reason,
     pr: notice.pr,
     remind: notice.remind === true,
@@ -400,7 +413,7 @@ async function handleDm(
   let delay: number | null = null;
   for (const slackId of ids) {
     const row = { ...base, id: `${notice.id}:${slackId}`, slackId };
-    const sent = await sendOne(env, token, row, dm, message.attempts, d);
+    const sent = await sendOne(env, setting.token, row, dm, message.attempts, d);
     if (sent.kind === "retry") delay = Math.max(delay ?? 0, sent.delaySeconds);
   }
   if (delay === null) message.ack();
