@@ -508,7 +508,7 @@ describe("人の番に入ったときの DM", () => {
 });
 
 describe("DM の宛先を読む GitHub の Issue", () => {
-  it("Issue を読めないとき、上限・5xx・届かないは受け直し、ほか（404 など）は送らずに github で残す", async () => {
+  it("Issue を読めないとき、上限・5xx・届かないは受け直し（受け直しの上限まで）、ほか（404 など）は送らずに github で残す", async () => {
     const cases: [string, () => Response, boolean][] = [
       [
         "上限",
@@ -546,25 +546,15 @@ describe("DM の宛先を読む GitHub の Issue", () => {
           expect.objectContaining({ delaySeconds: expect.any(Number) }),
         ]);
         expect(await rows("id = ?", id), name).toEqual([]);
-      } else {
-        expect(result.explicitAcks, name).toHaveLength(1);
-        expect(await rows("id = ?", id), name).toEqual([
-          expect.objectContaining({ result: "skipped", detail: "github" }),
-        ]);
       }
+      // 受け直す誤りも、受け直しの上限では受け直さずに github で残す
+      const last = retry ? await deliver(fake, [notice], slackEnv(), SLACK_MAX_ATTEMPTS) : result;
+      expect(last.retryMessages, name).toEqual([]);
+      expect(last.explicitAcks, name).toHaveLength(1);
+      expect(await rows("id = ?", id), name).toEqual([
+        expect.objectContaining({ result: "skipped", detail: "github" }),
+      ]);
     }
-  });
-
-  it("GitHub が読めないまま受け直しの上限になったら、受け直さずに github で残す", async () => {
-    const fake = new FakeSlack();
-    fake.issueAnswer = () => new Response("{}", { status: 500 });
-    const notice: DmNotice = { kind: "dm", id: "n-151", issue: 151, reason: "help", pr: null };
-    const result = await deliver(fake, [notice], slackEnv(), SLACK_MAX_ATTEMPTS);
-    expect(result.retryMessages).toEqual([]);
-    expect(result.explicitAcks).toHaveLength(1);
-    expect(await rows("id = ?", "n-151")).toEqual([
-      expect.objectContaining({ result: "skipped", detail: "github" }),
-    ]);
   });
 
   it("GitHub のトークンが無ければ、GitHub を読まずに github で残す", async () => {
