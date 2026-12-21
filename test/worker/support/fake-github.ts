@@ -17,6 +17,8 @@
  *   すべて持つもの（本物と同じ。labels が無ければ閉じた Issue のすべて）
  * - `GET /repos/{owner}/{repo}/issues/{n}`: 1 つの Issue の開閉（知らない番号は 404）
  * - `GET /repos/{owner}/{repo}/issues/{n}/labels`: 1 つの Issue に付いているラベル（ラベルの写しの受け手も呼ぶ）
+ * - `GET /repos/{owner}/{repo}/issues/{n}/parent`: 親の Issue（`parents` に置いたもの。無ければ 404）。`sub_issues_summary` は、
+ *   `parents` で同じ親を持つ子の数と、そのうち閉じた数
  * - `GET /repos/{owner}/{repo}/issues/comments/{id}`: 1 つのコメント（`issueComments` に置いたもの。知らない番号は 404。
  *   `issue_url` は、置いた `repository`（無ければ呼ばれたリポジトリ）のその Issue）
  * - `GET /repos/{owner}/{repo}/pulls`: PR（`pulls` に置いたもの）
@@ -95,6 +97,8 @@ export class FakeGithub {
       details_url?: string;
     }[]
   >();
+  /** 子 → 親 */
+  readonly parents = new Map<number, number>();
   /** 置いた Issue だけ、Issue の答えに body が入る */
   readonly bodies = new Map<number, string>();
   /** `POST /issues` で作った Issue */
@@ -315,6 +319,19 @@ export class FakeGithub {
     };
   }
 
+  private parentJson(child: number): Response {
+    const parent = this.parents.get(child);
+    if (parent === undefined) return Response.json({ message: "Not Found" }, { status: 404 });
+    const children = [...this.parents].filter(([, p]) => p === parent).map(([c]) => c);
+    return Response.json({
+      ...this.issueJson(parent),
+      sub_issues_summary: {
+        total: children.length,
+        completed: children.filter((c) => this.closed.has(c)).length,
+      },
+    });
+  }
+
   private read(pathname: string, query: URLSearchParams, url?: URL): Response {
     const path = pathname.replace(/^\/repos\/[^/]+\/[^/]+/u, "");
     if (path === "/issues") {
@@ -346,6 +363,8 @@ export class FakeGithub {
       const issue = Number(issueLabels[1]);
       return Response.json(this.labelsOf(issue).map((name) => ({ name })));
     }
+    const parent = /^\/issues\/(\d+)\/parent$/u.exec(path);
+    if (parent) return this.parentJson(Number(parent[1]));
     const one = /^\/issues\/(\d+)$/u.exec(path);
     if (one) {
       const issue = Number(one[1]);
