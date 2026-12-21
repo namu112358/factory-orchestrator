@@ -10,6 +10,7 @@ import { queueKind } from "./repository/core/queues.ts";
 import { handleSlackPress, handleSlackRequest } from "./slack/slack-action.ts";
 import { handleSlackBatch, runDigest } from "./slack/slack.ts";
 import { handleBoard } from "./telemetry/board.ts";
+import { withCoverage } from "./telemetry/coverage.ts";
 import { handleHealth } from "./telemetry/health.ts";
 import { handleOtlpLogs, handleOtlpMetrics, handleOtlpTraces } from "./telemetry/otlp.ts";
 import { handleState } from "./telemetry/state.ts";
@@ -56,7 +57,7 @@ async function respond(request: Request, env: Env, ctx: ExecutionContext): Promi
   return await route.handle(request, env, ctx);
 }
 
-export default {
+export default withCoverage({
   /**
    * 断った応答（4xx）は、返した後で rejected_requests に数を残す（`src/ingest/rejection.ts`。書き込みの失敗は応答を変えない）。
    */
@@ -113,4 +114,4 @@ export default {
     if (kind === "slack") return await handleSlackBatch(batch, env);
     throw new Error(`知らないキューです: ${batch.queue}`);
   },
-} satisfies ExportedHandler<Env>;
+} satisfies ExportedHandler<Env>);
