@@ -7,12 +7,14 @@
 // stale なら断る。current・unknown・環境変数が無い・係に届かない・答えが遅い（2 秒）なら通す（係の仕事ではないセッションを止めない）。
 // 聞くときは、`/claim` の答え（/tmp/claim.json）の回ごとの札と Issue・回を送る。無ければ、共有の合言葉（FACTORY_CLAIM_KEY。移す間だけ）。
 
-import { readFileSync, realpathSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const TIMEOUT_MS = 2_000;
-/** 指示文が `/claim` の答えを置く場所（試験は FACTORY_CLAIM_FILE で替える） */
-const CLAIM_FILE = "/tmp/claim.json";
+/** 指示文が `/claim` の答えを置く場所（クラウドの環境では /tmp/claim.json。試験は FACTORY_CLAIM_FILE で替える） */
+const CLAIM_FILE_NAME = "claim.json";
 const SESSION_ID = /^[A-Za-z0-9_.:-]{1,200}$/;
 const MAX_DEPTH = 3;
 
@@ -334,8 +336,12 @@ export function runCredential(claim) {
  * @param {Record<string, string | undefined>} env
  */
 function readClaim(env) {
+  const file = env.FACTORY_CLAIM_FILE || join(tmpdir(), CLAIM_FILE_NAME);
   try {
-    return JSON.parse(readFileSync(env.FACTORY_CLAIM_FILE || CLAIM_FILE, "utf8"));
+    // だれでも書ける場所なので、ほかの利用者が置いたファイル・シンボリックリンクは読まない
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.uid !== process.getuid?.()) return null;
+    return JSON.parse(readFileSync(file, "utf8"));
   } catch {
     return null;
   }

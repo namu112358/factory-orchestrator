@@ -378,6 +378,23 @@ describe("フックをプロセスとして動かす（偽の係を HTTP で立�
     assert.deepEqual(last?.body, { session_id: "old-session", issue: 7, run: 2 });
   });
 
+  it("/claim の答えのファイルがシンボリックリンクなら読まず、合言葉で聞く", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "owner-guard-claim-link-"));
+    const real = join(dir, "real.json");
+    writeFileSync(real, JSON.stringify({ claimed: true, issue: 7, run: 2, token: RUN_TOKEN }));
+    const link = join(dir, "claim.json");
+    symlinkSync(real, link);
+    const r = await runHook(bash("git push", { session_id: "old-session" }), {
+      FACTORY_WORKER_URL: url,
+      FACTORY_CLAIM_KEY: KEY,
+      FACTORY_CLAIM_FILE: link,
+    });
+    assert.equal(r.code, 2);
+    const last = factory.seen.at(-1);
+    assert.equal(last?.token, undefined);
+    assert.equal(last?.key, KEY);
+  });
+
   it("シンボリックリンクを通して動かしても、判定が効く（stale を断る）", async () => {
     const dir = mkdtempSync(join(tmpdir(), "owner-guard-link-"));
     const link = join(dir, "owner guard.mjs");
