@@ -88,6 +88,16 @@ describe("parseArgs", () => {
     );
   });
 
+  it("--registry は、キューの名前の頭と Cloudflare のアカウントを求めない（渡されても読まない）", () => {
+    const registry = { ...OPTS, queuePrefix: null, accountId: "" };
+    assert.deepEqual(
+      parseArgs(["--repo", REPO, "--worker-url", WORKER_URL, "--registry"], {}),
+      registry,
+    );
+    assert.deepEqual(parseArgs([...ALL_ARGS, "--registry"], {}), registry);
+    assert.throws(() => parseArgs(["--repo", REPO, "--registry"], {}), /URL が無い/u);
+  });
+
   it("入力が欠けたら止まる", () => {
     assert.throws(
       () => parseArgs([], {}),
@@ -387,5 +397,27 @@ describe("parseQueueTable", () => {
     assert.deepEqual(parseQueueTable(text), ["example-fire", "example-slack"]);
     assert.deepEqual(parseQueueTable(""), []);
     assert.throws(() => parseQueueTable("│ id │ label │\n│ 1 │ x │"), /name の列が無い/u);
+  });
+});
+
+describe("provision（--registry。キューを作らない）", () => {
+  it("キューを読まず・作らず、ラベルと Webhook だけを作る", async () => {
+    const f = fakeOps({ queues: [], labels: [], webhooks: [] });
+    const c = captured();
+    const code = await provision(
+      { ...OPTS, queuePrefix: null, accountId: "", apply: true },
+      f.ops,
+      { GITHUB_WEBHOOK_SECRET: SECRET },
+      c.out,
+    );
+    assert.equal(code, 0);
+    const ops = new Set(f.calls.map((call) => call.op));
+    assert.equal(ops.has("listQueues"), false);
+    assert.equal(ops.has("createQueue"), false);
+    assert.equal(ops.has("createLabel"), true);
+    assert.equal(ops.has("createWebhook"), true);
+    assert.doesNotMatch(c.text(), /Cloudflare のアカウント/u);
+    assert.match(c.text(), /キューは作らない/u);
+    assert.doesNotMatch(c.text(), new RegExp(SECRET, "u"));
   });
 });
