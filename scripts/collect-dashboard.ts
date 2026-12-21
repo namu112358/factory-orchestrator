@@ -9,7 +9,7 @@
  * 判定と JSON の形は scripts/dashboard.ts（純な関数）。
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -27,6 +27,7 @@ import {
   toReadRow,
   toReviewRow,
 } from "./dashboard.ts";
+import { fileInside, writeInside } from "./paths.ts";
 
 const QUERIES = {
   reviews: "dashboard-reviews.sql",
@@ -105,6 +106,22 @@ export const readTitles = async (
   return titles;
 };
 
+/**
+ * 書き出す先は今のディレクトリ（cwd）の中に限る。道具はエージェントからも流せるので、思わぬ場所に書かせない（Sonar S8707）。
+ * 書き出す先は実のパスに直して確かめてから作り、JSON も 1 つずつ確かめて書く
+ */
+export const writeDashboard = (
+  out: string,
+  files: Readonly<Record<string, unknown>>,
+  cwd: string,
+): string => {
+  const dir = fileInside(out, cwd);
+  mkdirSync(dir, { recursive: true });
+  for (const [name, value] of Object.entries(files))
+    writeInside(join(dir, `${name}.json`), cwd, `${JSON.stringify(value, null, 2)}\n`);
+  return dir;
+};
+
 const main = async (): Promise<void> => {
   const now = Date.now();
   const opts = parseArgs(process.argv.slice(2), now);
@@ -123,11 +140,8 @@ const main = async (): Promise<void> => {
   // 書く前に 5 つとも守りを通す（1 つでも断られたら、どれも書かない）
   for (const value of Object.values(dashboard))
     assertSafe(value, opts.denyLogins, [opts.repository]);
-  mkdirSync(opts.out, { recursive: true });
-  for (const [name, value] of Object.entries(dashboard)) {
-    writeFileSync(join(opts.out, `${name}.json`), `${JSON.stringify(value, null, 2)}\n`);
-  }
-  console.log(`${Object.keys(dashboard).length} つの JSON を ${opts.out} に書いた`);
+  const dir = writeDashboard(opts.out, dashboard, process.cwd());
+  console.log(`${Object.keys(dashboard).length} つの JSON を ${dir} に書いた`);
 };
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename)
