@@ -134,11 +134,9 @@ const encoder = new TextEncoder();
 
 /** 推し量れない合言葉（32 バイトの乱数を base64url にしたもの） */
 export function newToken(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  return btoa(String.fromCodePoint(...bytes))
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replace(/=+$/u, "");
+  return crypto
+    .getRandomValues(new Uint8Array(32))
+    .toBase64({ alphabet: "base64url", omitPadding: true });
 }
 
 export function sha256(text: string): Promise<ArrayBuffer> {
@@ -146,14 +144,7 @@ export function sha256(text: string): Promise<ArrayBuffer> {
 }
 
 export function toHex(buffer: ArrayBuffer): string {
-  return [...new Uint8Array(buffer)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-function fromHex(hex: string): ArrayBuffer {
-  const bytes = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < bytes.length; i++)
-    bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-  return bytes.buffer;
+  return new Uint8Array(buffer).toHex();
 }
 
 /**
@@ -332,7 +323,7 @@ export class ClaimStore {
 
   private tokenFits(row: ClaimRow, input: DoneInput, given: ArrayBuffer): boolean {
     const hashes = [row.token_hash, ...this.extraHashes(input.issue, input.run)];
-    return hashes.some((h) => crypto.subtle.timingSafeEqual(fromHex(h), given));
+    return hashes.some((h) => crypto.subtle.timingSafeEqual(Uint8Array.fromHex(h), given));
   }
 
   private extraHashes(issue: number, run: number): string[] {
