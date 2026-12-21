@@ -5,7 +5,7 @@ import type { AuthorTrust } from "../../github/core/observe.ts";
 
 export type NextWork = { phase: Phase; job?: Job; auto?: boolean };
 
-/** 最後に閉じた後（今の仕事のまとまり）に、係の回が無い。自動で拾えるのは、この Issue だけ（plan.ts の fresh と同じ数え方） */
+/** 最後に閉じた後（今の仕事のまとまり）に、係の回が無い。自動で拾えるのは、この Issue だけ（plan.ts の fresh と、指揮が書いた人を聞くかの両方が使う） */
 export function noRunsYet(ledger: {
   closedAt: number | null;
   runs: readonly { requestedAt: number }[];

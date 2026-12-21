@@ -60,7 +60,7 @@ import {
   type Write,
   writesOf,
 } from "./label-of.ts";
-import { type AutoSkip, autoSkipOf, blockedStart, nextWork } from "./next-work.ts";
+import { type AutoSkip, autoSkipOf, blockedStart, nextWork, noRunsYet } from "./next-work.ts";
 import { fixNext, makesPull } from "./reassess.ts";
 import { type Requested, requeueStep } from "./requeue.ts";
 
@@ -582,7 +582,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   }
 
   // 8. 次の仕事
-  const fresh = autoRefine && runs.length === 0 && obs.pull === null;
+  const fresh = autoRefine && noRunsYet(ledger) && obs.pull === null;
   const trust = obs.authorTrust ?? "trusted";
   const next = nextWork(f, last, fresh && trust === "trusted", obs.labels);
   if (next) return result(next);
