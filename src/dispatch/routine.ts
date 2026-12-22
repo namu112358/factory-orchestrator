@@ -1,10 +1,11 @@
-import { DIRECTOR_NAME, isPaused, isShadow } from "../director/contract.ts";
+import { isPaused, isShadow } from "../director/contract.ts";
 import { JOB_GUIDES } from "../flow/guides.ts";
 import type { RejectReason } from "../ingest/core/rejection.ts";
 import { checkKey, credential } from "../ingest/ingest.ts";
 import { reject, rejectJson } from "../ingest/rejection.ts";
 import { claimBranch } from "../repository/core/naming.ts";
 import { namingOf } from "../repository/naming.ts";
+import { directorOf } from "../repository/scope.ts";
 import { sha256, type ClaimResult } from "./claim-store.ts";
 import { headFitsIssue, prCreator } from "./core/open-pull.ts";
 import { type OwnerAnswer, parseOwnerInput } from "./core/owner.ts";
@@ -45,9 +46,7 @@ async function claimUnlessPaused(
   claimToken: string | null,
 ): Promise<ClaimResult> {
   if (isPaused(env.DIRECTOR_MODE)) return { claimed: false };
-  return env.DIRECTOR.getByName(DIRECTOR_NAME).claim(
-    claimToken ? { ...input, launch: await sha256(claimToken) } : input,
-  );
+  return directorOf(env).claim(claimToken ? { ...input, launch: await sha256(claimToken) } : input);
 }
 
 /**
@@ -89,7 +88,8 @@ export async function handleClaim(request: Request, env: Env): Promise<Response>
     branch: claimBranch(input.issue, naming, { pullRef: result.pullRef, login: result.owner }),
     base: naming.baseBranch,
     token: result.token,
-    done_url: new URL("/done", request.url).href,
+    // 呼ばれた `/claim` の隣（リポジトリの頭 `/r/<owner>/<name>` を保つ）
+    done_url: new URL("done", request.url).href,
     pr_creator: prCreator(env as Env & OpenPullEnv),
     guides: JOB_GUIDES,
   });
@@ -138,7 +138,7 @@ async function openPullForDone(
   const naming = namingOf(env);
   const unfit = pullUnfit(input, env, naming);
   if (unfit) return unfit;
-  const director = env.DIRECTOR.getByName(DIRECTOR_NAME);
+  const director = directorOf(env);
   const checked = await director.checkDone({ ...input, token });
   if (!checked.ok) return refused(checked.reason);
   if (checked.repeated) return null;
@@ -186,7 +186,7 @@ export async function handleDone(
       ? null
       : await openPullForDone({ ...input, pullRequest }, token, env, deps);
   if (opened instanceof Response) return opened;
-  const result = await env.DIRECTOR.getByName(DIRECTOR_NAME).finish({ ...input, token });
+  const result = await directorOf(env).finish({ ...input, token });
   if (!result.ok) return refused(result.reason);
   return json({
     done: true,
@@ -204,7 +204,7 @@ async function ownerAnswer(
   run: { issue: number; run: number; token: string } | null,
 ): Promise<OwnerAnswer | null> {
   const paused = isPaused(env.DIRECTOR_MODE);
-  const director = env.DIRECTOR.getByName(DIRECTOR_NAME);
+  const director = directorOf(env);
   if (!run) return paused ? "stale" : director.owner(sessionIds);
   const owner = await director.owner({ ...run, given: await sha256(run.token) });
   return owner !== null && paused ? "stale" : owner;

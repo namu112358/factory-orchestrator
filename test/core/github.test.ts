@@ -5,6 +5,7 @@ import { PERMISSION_CACHE_MS } from "../../src/flow/core/rules.ts";
 import {
   githubEventTime,
   githubRecord,
+  payloadRepository,
   ignoredReason,
   issueOfBranch,
   permissionFresh,
@@ -482,5 +483,19 @@ describe("githubEventTime（GitHub で出来事が起きた時刻）", () => {
     );
     assert.equal(githubEventTime("ping", { zen: "z" }), null);
     assert.equal(githubEventTime("issues", null), null);
+  });
+});
+
+describe("payloadRepository（Webhook の本文のリポジトリ）", () => {
+  it("repository.full_name を読む（前後の空白は落とす）", () => {
+    assert.equal(payloadRepository({ repository: { full_name: " owner/name " } }), "owner/name");
+  });
+
+  it("リポジトリの無い本文・形の違う本文は null", () => {
+    for (const payload of [null, "x", {}, { repository: null }, { repository: {} }]) {
+      assert.equal(payloadRepository(payload), null);
+    }
+    assert.equal(payloadRepository({ repository: { full_name: " " } }), null);
+    assert.equal(payloadRepository({ repository: { full_name: 1 } }), null);
   });
 });

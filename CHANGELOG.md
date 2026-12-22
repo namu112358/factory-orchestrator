@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.17.0](https://github.com/namu112358/factory-orchestrator/compare/v0.16.0...v0.17.0) (2026-12-22)
+
+
+### 足したこと
+
+* **dispatch:** GitHub App が 1 つあれば、係の PR もその App で作る ([#844](https://github.com/namu112358/factory-orchestrator/issues/844)) ([dfd2a95](https://github.com/namu112358/factory-orchestrator/commit/dfd2a9555355e7bb7ffb7832292fd2779a95f141))
+* **ingest:** 環境の値のリポジトリを置かなくても、GitHub App を入れたリポジトリで動く ([#840](https://github.com/namu112358/factory-orchestrator/issues/840)) ([0a65c75](https://github.com/namu112358/factory-orchestrator/commit/0a65c753ae3a6ecc824c1c2d4da9675a442cf987))
+
+## [0.16.0](https://github.com/namu112358/factory-orchestrator/compare/v0.15.0...v0.16.0) (2026-12-21)
+
+
+### 足したこと
+
+* **director:** 空から始まる指揮が、D1 にある回の番号の上から数える ([#826](https://github.com/namu112358/factory-orchestrator/issues/826)) ([49c625b](https://github.com/namu112358/factory-orchestrator/commit/49c625bf4b7162dc1a307b704e97da7d442d28be)), closes [#818](https://github.com/namu112358/factory-orchestrator/issues/818)
+* **dispatch:** /claim と /owner を、起動ごとの使い捨ての札で確かめる ([#793](https://github.com/namu112358/factory-orchestrator/issues/793)) ([49bf0b1](https://github.com/namu112358/factory-orchestrator/commit/49bf0b1eb9311b64a60af9ae45c10f4d232c54a8))
+* **dispatch:** 起動の口を、口の値の repository でリポジトリごとに分ける ([#828](https://github.com/namu112358/factory-orchestrator/issues/828)) ([8af4c1f](https://github.com/namu112358/factory-orchestrator/commit/8af4c1f64a7f71fffc10f36346d4b21479c48f5a))
+* **dispatch:** 閉じた親の Issue に開いた子ができたら、係が閉じた親を開け直す ([#789](https://github.com/namu112358/factory-orchestrator/issues/789)) ([75153e8](https://github.com/namu112358/factory-orchestrator/commit/75153e8c679d508e3ae1c48c76ffb8c52ab64a15))
+* **ingest:** GitHub App のインストールの出来事で、台帳にリポジトリを足し、ラベルを作る ([#831](https://github.com/namu112358/factory-orchestrator/issues/831)) ([b3a73bc](https://github.com/namu112358/factory-orchestrator/commit/b3a73bce3bdf08ec51a19591d205ea3be17fc155))
+* **ingest:** 受け口が出来事ごとにリポジトリを決める（Webhook の本文・パスの頭） ([#816](https://github.com/namu112358/factory-orchestrator/issues/816)) ([6516717](https://github.com/namu112358/factory-orchestrator/commit/6516717dc770718296d4809c5985859055369f7a))
+* **reconcile:** GitHub App で受ける Worker でも、落とした配達を数える ([#837](https://github.com/namu112358/factory-orchestrator/issues/837)) ([31cf6ca](https://github.com/namu112358/factory-orchestrator/commit/31cf6caafd16a744caea172ff83ff52c106c6800)), closes [#835](https://github.com/namu112358/factory-orchestrator/issues/835)
+* **reconcile:** 毎時の仕事を、係が見るリポジトリごとに回す ([#822](https://github.com/namu112358/factory-orchestrator/issues/822)) ([48e768b](https://github.com/namu112358/factory-orchestrator/commit/48e768bfc94407fa701d15adb1225f699dc79b8f))
+* **repository:** 係が見るリポジトリの台帳を D1 に持ち、リポジトリごとの設定を置く ([#807](https://github.com/namu112358/factory-orchestrator/issues/807)) ([2ea6f6d](https://github.com/namu112358/factory-orchestrator/commit/2ea6f6dff3751664b7c632930609ec6fd33b7fa0))
+* **slack:** 相談のボタンを、知らせに入れたリポジトリの指揮と GitHub で確かめる ([#820](https://github.com/namu112358/factory-orchestrator/issues/820)) ([d810d98](https://github.com/namu112358/factory-orchestrator/commit/d810d987b9ea5395d0e67bf02fc3f3c3455b96b1))
+
 ## [0.15.0](https://github.com/namu112358/factory-orchestrator/compare/v0.14.0...v0.15.0) (2026-12-21)
 
 

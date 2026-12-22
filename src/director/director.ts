@@ -71,6 +71,7 @@ import { claimOwnerOf } from "./plan-views.ts";
 import { PlanEngine, type PlanView } from "./plan.ts";
 import type { OutboxRecord } from "./records.ts";
 import { initDirectorSchema } from "./schema.ts";
+import { DirectorScope } from "./scope.ts";
 
 /** 記録を D1 に書けなかったとき・アラームの処理が失敗したときに、次のアラームを掛ける間 */
 export const RETRY_MS = 60_000;
@@ -144,6 +145,7 @@ export class Director extends DurableObject<Env> {
   private readonly outbox: Outbox;
   private readonly axiom: AxiomCountStore;
   private readonly permissions: ReviewerPermissions;
+  private readonly scope = new DirectorScope(this.ctx, () => this.env);
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -154,20 +156,20 @@ export class Director extends DurableObject<Env> {
     this.meter.setGate((written) => this.throttle.gate(written));
     this.planner = new PlanEngine({
       sql: this.meter.sql,
-      env: () => this.env,
+      env: () => this.scope.env,
       now: () => this.now(),
       transaction: (fn) => this.ctx.storage.transactionSync(fn),
       enqueue: (record) => this.enqueue(record),
-      shadow: () => isShadow(this.env.DIRECTOR_MODE),
-      limits: () => limitsOf(this.env),
-      naming: () => namingOf(this.env),
+      shadow: () => isShadow(this.scope.env.DIRECTOR_MODE),
+      limits: () => limitsOf(this.scope.env),
+      naming: () => namingOf(this.scope.env),
       nextLabelSeq: (issue) => this.labels.nextLabelSeq(issue),
       currentOwner: (issue) => this.owners.currentOwner(issue),
       runOwner: (issue) => this.owners.runOwner(issue),
       fixRunOwner: (issue) => this.owners.fixRunOwner(issue),
       fireHold: (issue, job, now) => this.fires.fireHold(issue, job, now),
       knownRefs: (issue) => this.pulls.knownRefs(issue),
-      runFloor: (issue) => this.runFloor(issue),
+      runFloor: (issue) => this.scope.floors.floor(this.sql, issue),
       enterHuman: (issue, why, now) => this.humans.enter(issue, why, now),
       question: (issue, run) => this.claims.question(issue, run),
       unclaimedExpired: (issue, run, now) =>
@@ -177,14 +179,14 @@ export class Director extends DurableObject<Env> {
     });
     this.accountRest = new AccountRestStore({
       sql: this.meter.sql,
-      env: () => this.env,
+      env: () => this.scope.env,
       enqueue: (record) => this.enqueue(record),
-      shadow: () => isShadow(this.env.DIRECTOR_MODE),
+      shadow: () => isShadow(this.scope.env.DIRECTOR_MODE),
     });
     this.owners = new OwnerStore({ sql: this.meter.sql });
     this.fires = new FireStore({
       sql: this.meter.sql,
-      env: () => this.env,
+      env: () => this.scope.env,
       enqueue: (record) => this.enqueue(record),
       fireGaveUp: (request, now) => this.planner.fireGaveUp(request, now),
       currentOwner: (issue) => this.owners.currentOwner(issue),
@@ -211,7 +213,7 @@ export class Director extends DurableObject<Env> {
   // 部品は static で作る（prototype のメソッドは meterMethods が包むので、作る途中で呼ぶと数えを書き出してしまう）
   private static fireFlowOf(self: Director): FireFlow {
     return new FireFlow({
-      env: () => self.env,
+      env: () => self.scope.env,
       enqueue: (record) => self.enqueue(record),
       fires: () => self.fires,
       accountRest: () => self.accountRest,
@@ -256,7 +258,7 @@ export class Director extends DurableObject<Env> {
     return new CatchUpStore({
       sql: self.meter.sql,
       real: self.ctx.storage.sql,
-      env: () => self.env,
+      env: () => self.scope.env,
       now: () => self.now(),
       githubFetch: (input, init) => self.githubFetch(input, init),
       transaction: (fn) => self.ctx.storage.transactionSync(fn),
@@ -269,8 +271,8 @@ export class Director extends DurableObject<Env> {
     return new ThrottleGate({
       real: self.ctx.storage.sql,
       now: () => self.now(),
-      writtenLimit: () => directorUsageLimitsOf(self.env).writtenLimit,
-      throttleRatio: () => directorThrottleOf(self.env).throttleRatio,
+      writtenLimit: () => directorUsageLimitsOf(self.scope.env).writtenLimit,
+      throttleRatio: () => directorThrottleOf(self.scope.env).throttleRatio,
       released: (previous, now) => {
         const mark = throttleRecovery(previous, null, now);
         if (mark !== null) {
@@ -284,7 +286,7 @@ export class Director extends DurableObject<Env> {
   private static d1HealthOf(self: Director): D1Health {
     return new D1Health({
       sql: self.meter.sql,
-      env: () => self.env,
+      env: () => self.scope.env,
       now: () => self.now(),
       outboxCounts: () => self.outbox.counts(),
       recovered: (before, now) => {
@@ -297,10 +299,10 @@ export class Director extends DurableObject<Env> {
   private static outboxOf(self: Director): Outbox {
     return new Outbox({
       sql: self.meter.sql,
-      env: () => self.env,
+      env: () => self.scope.env,
       now: () => self.now(),
       transaction: (fn) => self.ctx.storage.transactionSync(fn),
-      repository: () => self.repository,
+      repository: () => repositoryOf(self.scope.env),
       throttle: () => self.throttle,
       d1Health: () => self.d1Health,
       dispatch: (actions) => self.dispatch(actions),
@@ -312,7 +314,7 @@ export class Director extends DurableObject<Env> {
     return new HumanEntryStore({
       sql: self.meter.sql,
       now: () => self.now(),
-      shadow: () => isShadow(self.env.DIRECTOR_MODE),
+      shadow: () => isShadow(self.scope.env.DIRECTOR_MODE),
       enqueue: (record) => self.enqueue(record),
       notify: (notices) => self.notify(notices),
       waitingNow: (issue) => self.planner.waitingNow(issue),
@@ -332,6 +334,7 @@ export class Director extends DurableObject<Env> {
    * 事実（PR・チェック・レビュー・人）は台帳と D1 に書く。生存の知らせは、回の行に書くだけ（見直さない）
    */
   async receive(delivery: Delivery): Promise<ReceiveResult> {
+    await this.scope.refresh(this.now());
     const now = this.now();
     const result = this.ctx.storage.transactionSync((): ReceiveResult =>
       this.receiveSync(delivery, now),
@@ -352,7 +355,7 @@ export class Director extends DurableObject<Env> {
   private signalIssue(delivery: Delivery, issue: number, now: number): ReceiveResult {
     // 見直しが読まないチェック（Pullfrog の実行そのもの・ほかの App のチェック）の終わりでは、見直さない
     const pull = delivery.pull;
-    if (pull?.kind === "check" && !readsCheck(pull, namingOf(this.env))) {
+    if (pull?.kind === "check" && !readsCheck(pull, namingOf(this.scope.env))) {
       return { duplicate: false, accepted: false };
     }
     // 番に関係のないラベルの付け外し（touch）も、ほかの出来事と同じく見直しの合図にする（まとめで 1 回）
@@ -414,7 +417,7 @@ export class Director extends DurableObject<Env> {
           limit: rowsPerHour,
           now,
         }),
-        outboxLimit: directorThrottleOf(this.env).outboxLimit,
+        outboxLimit: directorThrottleOf(this.scope.env).outboxLimit,
         dropped: this.outbox.dropsOf(usageDay(now)),
       };
     });
@@ -426,12 +429,14 @@ export class Director extends DurableObject<Env> {
    * RETRY_MS 後の早い方に掛ける（送り待ちが残るので、RETRY_MS 後より遅くはならない）。
    */
   override async alarm(): Promise<void> {
-    prepareTelemetry(this.env);
+    await this.scope.refresh(this.now());
+    prepareTelemetry(this.scope.env);
     let failed = false;
     // 読み書きの行は、見直し・送り待ちの書き戻し・そのほか（次のアラーム）に分けて数える
     this.meter.label("review");
     try {
-      await this.planner.runDue();
+      if (this.scope.floors.blocked) failed = true;
+      else await this.planner.runDue();
     } catch (error) {
       failed = true;
       console.error("指揮のアラームの見直しが失敗しました", error);
@@ -454,7 +459,7 @@ export class Director extends DurableObject<Env> {
       this.meter.label("alarm");
       await this.scheduleAlarm(this.now(), failed);
       // 出来事などの合図はアラームで見直すので、指揮の中で動いた分は、ここでまとめて数える
-      recordCoverage(this.env, this.ctx);
+      recordCoverage(this.scope.env, this.ctx);
     }
   }
 
@@ -475,10 +480,10 @@ export class Director extends DurableObject<Env> {
   boardSnapshot(): Promise<BoardSnapshot> {
     return promiseOf(() => {
       const now = this.now();
-      const limits = limitsOf(this.env);
+      const limits = limitsOf(this.scope.env);
       const settings = {
         perOwner: limits.perOwner,
-        refinePerOwner: refineLimitOf(this.env),
+        refinePerOwner: refineLimitOf(this.scope.env),
         total: limits.total,
       };
       return this.ctx.storage.transactionSync(() => ({
@@ -665,7 +670,7 @@ export class Director extends DurableObject<Env> {
     const cached = await this.reviewerPermission(login);
     if (cached !== null) return { writer: cached, asked: false };
     const writer = await fetchWriter(
-      this.env as unknown as ReadEnv,
+      this.scope.env as unknown as ReadEnv,
       login,
       (input, init) => this.githubFetch(input, init),
       READ_TIMEOUT_MS,
@@ -681,44 +686,12 @@ export class Director extends DurableObject<Env> {
 
   /** 影でないときに、することを送る口（中身は dispatch.ts。テストで差し替える） */
   protected async dispatch(actions: Action[]): Promise<void> {
-    await sendActions(this.env, actions);
-  }
-
-  /** D1 の記録の表のリポジトリの列に入れる値（src/repository/repository.ts） */
-  private get repository(): string {
-    return repositoryOf(this.env);
+    await sendActions(this.scope.env, actions);
   }
 
   /** 数える包み */
   private get sql(): SqlExec {
     return this.meter.sql;
-  }
-
-  /**
-   * その Issue で、前に使った回の番号のいちばん大きいもの（無ければ 0）。台帳を作るとき、起動する回をこれより上にする
-   * （前の決まりの回や、捨てた台帳の回と、取った記録 claims の (issue, run) と D1 の runs の (repository, issue, run) で重ならない）。
-   * 数えるのは、起動の依頼（fires）・取った記録（claims）と、前の決まりの台帳の表 issues の回（影の間の起動の依頼や、キューで失われた
-   * 依頼の回は fires に無く、issues にだけある）。issues は前の決まりが作った表なので、無い指揮（新しく作った指揮）では数えない。
-   * D1 の runs は読まない（台帳を作るのは指揮のトランザクションの中で、D1 は待たないと読めない。D1 の runs の回は、前の決まりの
-   * issues の回か fires・claims の回を超えない）
-   */
-  private runFloor(issue: number): number {
-    const legacy =
-      this.sql
-        .exec<{ n: number }>(
-          "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'issues'",
-        )
-        .one().n > 0;
-    return (
-      this.sql
-        .exec<{ n: number | null }>(
-          `SELECT MAX(run) AS n FROM (SELECT run FROM fires WHERE issue = ?
-           UNION ALL SELECT run FROM claims WHERE issue = ?
-           ${legacy ? "UNION ALL SELECT run FROM issues WHERE issue = ?" : ""})`,
-          ...(legacy ? [issue, issue, issue] : [issue, issue]),
-        )
-        .one().n ?? 0
-    );
   }
 
   /** 口ごとの、この時間の幅に呼んだ回数と、待たせている仕事（`GET /state`。待たせる判断はアカウントの残りも含める） */
@@ -762,7 +735,7 @@ export class Director extends DurableObject<Env> {
     UsageView & { alertRatio: number; byOp: Record<string, OpRows>; throttle: ThrottleView }
   > {
     return promiseOf(() => {
-      const limits = directorUsageLimitsOf(this.env);
+      const limits = directorUsageLimitsOf(this.scope.env);
       const today = this.meter.today();
       return {
         ...usageView(today.day, today.rowsRead, today.rowsWritten, limits),
@@ -791,7 +764,7 @@ export class Director extends DurableObject<Env> {
 
   /** 影でないときに、DM の知らせを送る口（中身は slack.ts の sendNotices。テストで差し替える） */
   protected async notify(notices: (DmNotice | RestNotice)[]): Promise<void> {
-    await sendNotices(this.env, notices);
+    await sendNotices(this.scope.env, notices);
   }
 
   /** 積んだ記録を送り、D1 に書く（中身は outbox.ts。テストで差し替える） */
@@ -855,7 +828,7 @@ export class Director extends DurableObject<Env> {
       remind: this.humans.nextReminder(now),
       pacedUntil: this.outbox.pacedUntil,
       pending: this.outbox.hasPending(),
-      unsent: () => !isShadow(this.env.DIRECTOR_MODE) && this.humans.hasUnsent(),
+      unsent: () => !isShadow(this.scope.env.DIRECTOR_MODE) && this.humans.hasUnsent(),
       draining: this.outbox.draining,
       catchUp: !failed && this.catchUp.mark() !== null,
     });

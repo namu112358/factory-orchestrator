@@ -25,7 +25,7 @@ const ALLOWED = {
  */
 const EXPOSED = {
   flow: ["guides.ts"],
-  repository: ["naming.ts", "registry.ts", "repository.ts"],
+  repository: ["naming.ts", "registry.ts", "repository.ts", "scope.ts"],
   github: [
     "api.ts",
     "client.ts",

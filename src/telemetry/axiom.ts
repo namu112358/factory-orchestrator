@@ -1,5 +1,5 @@
-import { DIRECTOR_NAME } from "../director/contract.ts";
 import { repositoryOf } from "../repository/repository.ts";
+import { directorOf } from "../repository/scope.ts";
 import {
   type AxiomConfig,
   axiomConfigOf,
@@ -38,7 +38,7 @@ const MAX_LOOKUPS = 10;
 async function count(env: Env, delta: Partial<AxiomCounts>): Promise<void> {
   if (Object.values(delta).every((v) => !v)) return;
   try {
-    await env.DIRECTOR.getByName(DIRECTOR_NAME).axiomCount(delta);
+    await directorOf(env).axiomCount(delta);
   } catch (error) {
     console.error("Axiom へ流した数を指揮に足せませんでした", delta, error);
   }

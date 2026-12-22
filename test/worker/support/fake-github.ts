@@ -42,6 +42,13 @@
  * - `GET /repos/{owner}/{repo}/hooks/{id}/deliveries?per_page=&cursor=`: Webhook の配達（`deliveries` に置いたもの。新しい順に
  *   置く。次のページがあれば、本物と同じに `Link` の `rel="next"` に cursor を付けて返す。`deliveriesStatus` を置くと、その
  *   status で失敗する）
+ * - `GET /repos/{owner}/{repo}`: リポジトリの `id`（`repositoryId`）
+ * - `GET /app/hook/config`: App の Webhook の設定（`appHookUrl` を `url` に返す。置かなければ 404）
+ * - `GET /app/hook/deliveries?per_page=&cursor=`: App の Webhook の配達（`appDeliveries` に新しい順に置く。ページは
+ *   リポジトリの Webhook の配達と同じ。`appDeliveriesStatus` を置くと、その status で失敗する）
+ *
+ * App のトークン（`GET /repos/{owner}/{repo}/installation`・`POST /app/installations/{id}/access_tokens`）は、インストールの
+ * ID `FAKE_INSTALLATION_ID` で、トークン `FAKE_INSTALLATION_TOKEN` を作る。呼ばれた口と `authorization` は `authorizations` に積む。
  *
  * Issue の開閉・ラベル・PR は、テストが人の手の代わりに変える（`addLabel`・`close`・`pulls`）。
  * 書く口で本当に変わったラベル（付いていなかったものを付けた・付いていたものを外した）は、`echoes` に積む
@@ -79,6 +86,18 @@ export type FakePull = {
 };
 
 export const FAKE_REPOSITORY = "owner/repo";
+
+export const FAKE_INSTALLATION_ID = 77;
+
+/** 本物のトークンではない */
+export const FAKE_INSTALLATION_TOKEN = "fake-installation-token";
+
+type FakeDelivery = {
+  id: number;
+  delivered_at: string;
+  status_code: number;
+  repository_id?: number | null;
+};
 
 /** 本物なら Webhook が届く。labels は変えた後のラベルの一覧 */
 export type FakeLabelChange = {
@@ -132,10 +151,17 @@ export class FakeGithub {
   readonly permissionFailures = new Map<string, number>();
   readonly hooks: { id: number; config: { url: string } }[] = [];
   /** hook の ID → 新しい順の配達 */
-  readonly deliveries = new Map<
-    number,
-    { id: number; delivered_at: string; status_code: number }[]
-  >();
+  readonly deliveries = new Map<number, FakeDelivery[]>();
+  /** `GET /repos/{owner}/{repo}` の id */
+  repositoryId = 4242;
+  /** App の Webhook の config.url（null なら `GET /app/hook/config` は 404） */
+  appHookUrl: string | null = null;
+  /** 新しい順の、App の Webhook の配達 */
+  readonly appDeliveries: FakeDelivery[] = [];
+  /** 置くと、`GET /app/hook/deliveries` がこの status で失敗する */
+  appDeliveriesStatus: number | null = null;
+  /** 呼ばれた口と、その authorization の見出し */
+  readonly authorizations: { method: string; path: string; authorization: string | null }[] = [];
   /** 置くと、`GET /hooks` がこの status で失敗する */
   hooksStatus: number | null = null;
   /** 置くと、`GET /hooks/{id}/deliveries` がこの status で失敗する */
@@ -205,6 +231,11 @@ export class FakeGithub {
     const url = new URL(request.url);
     const { pathname } = url;
     this.calls.push({ method: request.method, path: decodeURIComponent(pathname) });
+    this.authorizations.push({
+      method: request.method,
+      path: decodeURIComponent(pathname),
+      authorization: request.headers.get("authorization"),
+    });
     if (this.hangNext > 0) {
       this.hangNext--;
       const { signal } = request;
@@ -218,6 +249,7 @@ export class FakeGithub {
     }
     if (request.method === "GET") return this.read(pathname, url.searchParams, url);
     if (request.method === "POST" && pathname === "/graphql") return this.graphql(request);
+    if (request.method === "POST" && pathname === ACCESS_TOKENS_PATH) return installationToken();
     const updating = /^\/repos\/[^/]+\/[^/]+\/pulls\/(\d+)\/update-branch$/u.exec(pathname);
     if (request.method === "PUT" && updating)
       return this.updateBranch(Number(updating[1]), request);
@@ -542,20 +574,33 @@ export class FakeGithub {
     if (deliveries) {
       if (this.deliveriesStatus !== null)
         return Response.json({ message: "failed" }, { status: this.deliveriesStatus });
-      const all = this.deliveries.get(Number(deliveries[1])) ?? [];
-      const perPage = Number(query.get("per_page") ?? 30);
-      const from = Number(query.get("cursor") ?? 0);
-      const headers = new Headers();
-      if (url && from + perPage < all.length) {
-        const next = new URL(url);
-        next.searchParams.set("cursor", String(from + perPage));
-        headers.set("link", `<${next.toString()}>; rel="next"`);
-      }
-      return Response.json(all.slice(from, from + perPage), { headers });
+      return deliveryPage(this.deliveries.get(Number(deliveries[1])) ?? [], query, url);
     }
+    const app = this.appRead(pathname, path, query, url);
+    if (app) return app;
     const commit = this.commitRead(path);
     if (commit) return commit;
     return Response.json({ message: "Not Found" }, { status: 404 });
+  }
+
+  /** App の Webhook と、App のトークンを作るための口・リポジトリそのもの */
+  private appRead(
+    pathname: string,
+    path: string,
+    query: URLSearchParams,
+    url?: URL,
+  ): Response | null {
+    if (path === "") return Response.json({ id: this.repositoryId, full_name: FAKE_REPOSITORY });
+    if (path === "/installation")
+      return Response.json({ id: FAKE_INSTALLATION_ID, permissions: { repository_hooks: "read" } });
+    if (pathname === "/app/hook/config") {
+      if (this.appHookUrl === null) return Response.json({ message: "Not Found" }, { status: 404 });
+      return Response.json({ content_type: "json", insecure_ssl: "0", url: this.appHookUrl });
+    }
+    if (pathname !== "/app/hook/deliveries") return null;
+    if (this.appDeliveriesStatus !== null)
+      return Response.json({ message: "failed" }, { status: this.appDeliveriesStatus });
+    return deliveryPage(this.appDeliveries, query, url);
   }
 
   /** PR のレビューと変更ファイル */
@@ -576,4 +621,24 @@ export class FakeGithub {
     const checks = /^\/commits\/([^/]+)\/check-runs$/u.exec(path);
     return checks ? Response.json({ check_runs: this.checks.get(checks[1]) ?? [] }) : null;
   }
+}
+
+const ACCESS_TOKENS_PATH = `/app/installations/${FAKE_INSTALLATION_ID}/access_tokens`;
+
+function installationToken(): Response {
+  const expires = new Date(Date.now() + 3_600_000).toISOString();
+  return Response.json({ token: FAKE_INSTALLATION_TOKEN, expires_at: expires }, { status: 201 });
+}
+
+/** 配達の一覧の 1 ページ。次のページがあれば、本物と同じに `Link` の `rel="next"` に cursor を付ける */
+function deliveryPage(all: FakeDelivery[], query: URLSearchParams, url?: URL): Response {
+  const perPage = Number(query.get("per_page") ?? 30);
+  const from = Number(query.get("cursor") ?? 0);
+  const headers = new Headers();
+  if (url && from + perPage < all.length) {
+    const next = new URL(url);
+    next.searchParams.set("cursor", String(from + perPage));
+    headers.set("link", `<${next.toString()}>; rel="next"`);
+  }
+  return Response.json(all.slice(from, from + perPage), { headers });
 }

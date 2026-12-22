@@ -1,12 +1,12 @@
 import { isMissingMethodError } from "../d1/core/retry.ts";
 import { d1UsageSafely } from "../d1/d1-usage.ts";
-import { DIRECTOR_NAME } from "../director/contract.ts";
 import { firePortOrderOf } from "../dispatch/ports.ts";
 import { byCodeUnit } from "../flow/core/order.ts";
 import { checkKey } from "../ingest/ingest.ts";
 import { rejectJson } from "../ingest/rejection.ts";
 import { missingEnv, presentEnvNames } from "../repository/core/env-names.ts";
 import { watchedRepositoriesOf } from "../repository/registry.ts";
+import { directorOf } from "../repository/scope.ts";
 import { axiomConfig, type AxiomEnv } from "./axiom.ts";
 import { axiomView } from "./core/axiom.ts";
 
@@ -47,7 +47,7 @@ export async function handleState(request: Request, env: AxiomEnv): Promise<Resp
   const given = auth?.startsWith("Bearer ") ? auth.slice("Bearer ".length) : null;
   const keyFailure = await checkKey(env.STATE_READ_KEY, given);
   if (keyFailure) return rejectJson("認められません", 401, keyFailure);
-  const director = env.DIRECTOR.getByName(DIRECTOR_NAME);
+  const director = directorOf(env);
   const unavailable: string[] = [];
   const read = async <T>(name: string, call: () => Promise<T>): Promise<T | undefined> => {
     try {
