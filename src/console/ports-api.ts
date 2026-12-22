@@ -1,3 +1,4 @@
+import { formatPort, type PortKind } from "../dispatch/core/ports.ts";
 import { publicPortKey, sealPort } from "../dispatch/port-crypto.ts";
 import {
   fireHosts,
@@ -26,7 +27,33 @@ type Listed = {
   updated_by: string;
   /** 係の今の鍵で開けるか（鍵を替えた後の、前の鍵の口は false。登録し直す） */
   current: boolean;
+  /** その口の最後の起動（この 30 日。無ければ null） */
+  last: LastFire | null;
 };
+
+type LastFire = { result: string; http_status: number | null; called_at: number };
+const LAST_FIRE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** 口の名前（リポジトリと `login:dev-a/refine#2` の形）ごとの、最後の起動。SQLite は、MAX と並べた列を、その行から取る */
+async function lastFires(env: PortsEnv, account: string, now: number) {
+  const found = await env.DB.prepare(
+    `SELECT lower(repository) AS repository, port, result, http_status, MAX(called_at) AS called_at
+     FROM routine_fire_attempts
+     WHERE called_at > ?1 AND lower(repository) LIKE ?2 AND port LIKE 'login:%'
+     GROUP BY lower(repository), port`,
+  )
+    .bind(now - LAST_FIRE_WINDOW_MS, `${account}/%`)
+    .all<LastFire & { repository: string; port: string }>();
+  return new Map(
+    found.results.map(({ repository, port, ...last }) => [`${repository} ${port}`, last]),
+  );
+}
+
+const kindOf = (kind: string): PortKind | null =>
+  kind === "refine" || kind === "implement" ? kind : null;
+
+const fireKey = (row: { login: string; repository: string; kind: string; slot: number }): string =>
+  `${row.repository.toLowerCase()} ${formatPort({ owner: row.login, kind: kindOf(row.kind), index: row.slot })}`;
 
 export type ApiAnswer = { status: number; body: Record<string, unknown> };
 const refuse = (status: number, error: string): ApiAnswer => ({ status, body: { error } });
@@ -40,7 +67,12 @@ async function keyOf(env: PortsEnv, account: string) {
   return row === null ? null : publicPortKey(row.public_jwk);
 }
 
-export async function listPorts(env: PortsEnv, who: Session, account: string): Promise<ApiAnswer> {
+export async function listPorts(
+  env: PortsEnv,
+  who: Session,
+  account: string,
+  now: number,
+): Promise<ApiAnswer> {
   const me = who.login.toLowerCase();
   const admin = isAdmin(env.CONSOLE_ADMINS, me);
   const key = await keyOf(env, account);
@@ -50,10 +82,12 @@ export async function listPorts(env: PortsEnv, who: Session, account: string): P
      ORDER BY login, repository, kind, slot`,
   )
     .bind(account, admin ? 1 : 0, me)
-    .all<Omit<Listed, "current"> & { key_id: string }>();
+    .all<Omit<Listed, "current" | "last"> & { key_id: string }>();
+  const fires = await lastFires(env, account, now);
   const ports: Listed[] = found.results.map(({ key_id: keyId, ...row }) => ({
     ...row,
     current: keyId === key?.keyId,
+    last: fires.get(fireKey(row)) ?? null,
   }));
   const watched = await env.DB.prepare(
     "SELECT repository FROM repositories WHERE lower(repository) LIKE ?1 ORDER BY repository",
