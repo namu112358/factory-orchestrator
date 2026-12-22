@@ -2,8 +2,9 @@
  * `/done` の pull_request から、PR を作る App（core/open-pull.ts の prAppId・prAppKey）で係の draft の PR を作る。
  * トークンは呼ぶたびに、Pull requests の書き込みだけに絞って作る（PR を作るのは 1 回の実装で 1 回なので、控えない）。
  */
+import type { GithubClient } from "../github/client.ts";
 import { accessTokenRequest } from "../github/core/app-token.ts";
-import { appFrom, callGithub, mintAppToken } from "../github/read-token.ts";
+import { answerOf, appClient, appFrom, mintAppToken } from "../github/read-token.ts";
 import {
   createdPullNumber,
   OPEN_PULL_PERMISSIONS,
@@ -51,20 +52,36 @@ export async function openPull(
     accessTokenRequest(app.repository, OPEN_PULL_PERMISSIONS),
   );
   if (typeof minted === "string") return { ok: false, reason: minted };
-  const pulls = `${app.api}/repos/${app.repository}/pulls`;
-  const made = await callGithub(deps.fetch, pulls, minted.token, {
-    method: "POST",
-    body: openPullBody(input, base),
-  });
-  const number = await madeOrOpen(made, { deps, pulls, token: minted.token, app, input, base });
+  const client = appClient(app, deps.fetch, minted.token);
+  const [owner = "", repo = ""] = app.repository.split("/");
+  const made = await answerOf(() =>
+    client.request("POST /repos/{owner}/{repo}/pulls", {
+      owner,
+      repo,
+      ...openPullBody(input, base),
+    }),
+  );
+  const number = await madeOrOpen(made, { client, owner, repo, input, base });
   if (typeof number === "string") return { ok: false, reason: number };
-  if (assignee === null) return { ok: true, number };
-  // 担当者を足す（足すだけなので、何度しても同じ。人が付けた担当者は外さない）。Pull requests の書き込みで、PR にも足せる
-  const url = `${app.api}/repos/${app.repository}/issues/${number}/assignees`;
-  const added = await callGithub(deps.fetch, url, minted.token, {
-    method: "POST",
-    body: { assignees: [assignee] },
-  });
+  return assignee === null
+    ? { ok: true, number }
+    : await withAssignee({ client, owner, repo }, number, assignee);
+}
+
+/** 担当者を足す（足すだけなので、何度しても同じ。人が付けた担当者は外さない）。Pull requests の書き込みで、PR にも足せる */
+async function withAssignee(
+  c: { client: GithubClient; owner: string; repo: string },
+  number: number,
+  assignee: string,
+): Promise<OpenPullResult> {
+  const added = await answerOf(() =>
+    c.client.request("POST /repos/{owner}/{repo}/issues/{issue_number}/assignees", {
+      owner: c.owner,
+      repo: c.repo,
+      issue_number: number,
+      assignees: [assignee],
+    }),
+  );
   return {
     ok: true,
     number,
@@ -75,25 +92,20 @@ export async function openPull(
 /** 作った PR の番号か、同じブランチの開いた PR の番号。どちらも無ければ理由の文 */
 async function madeOrOpen(
   made: { status: number; json: unknown },
-  c: {
-    deps: Deps;
-    pulls: string;
-    token: string;
-    app: { repository: string };
-    input: PullRequestInput;
-    base: string;
-  },
+  c: { client: GithubClient; owner: string; repo: string; input: PullRequestInput; base: string },
 ): Promise<number | string> {
   const created = createdPullNumber(made.json);
   if (created !== null) return created;
   if (made.status !== 422) return `PR を作れません（HTTP ${made.status}）`;
-  const owner = c.app.repository.slice(0, c.app.repository.indexOf("/"));
-  const query = new URLSearchParams({
-    head: `${owner}:${c.input.head}`,
-    base: c.base,
-    state: "open",
-  });
-  const listed = await callGithub(c.deps.fetch, `${c.pulls}?${query}`, c.token, { method: "GET" });
+  const listed = await answerOf(() =>
+    c.client.request("GET /repos/{owner}/{repo}/pulls", {
+      owner: c.owner,
+      repo: c.repo,
+      head: `${c.owner}:${c.input.head}`,
+      base: c.base,
+      state: "open",
+    }),
+  );
   return (
     openPullNumber(listed.json) ??
     "PR を作れません（HTTP 422。同じブランチの開いた PR もありません）"
