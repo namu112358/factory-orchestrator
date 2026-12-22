@@ -1,5 +1,6 @@
 import { isShadow, type FireResult } from "../director/contract.ts";
 import { routePrefix } from "../repository/core/registry.ts";
+import { repositoryOf } from "../repository/repository.ts";
 import { directorOf } from "../repository/scope.ts";
 import {
   classifyFireStatus,
@@ -106,7 +107,15 @@ async function callFire(
     response = await d.fetch(url, {
       method: "POST",
       headers,
-      body: JSON.stringify({ text: fireText(request.issue, request.run, claimUrl, claimToken) }),
+      body: JSON.stringify({
+        text: fireText({
+          issue: request.issue,
+          run: request.run,
+          repository: repositoryOf(env),
+          claimUrl,
+          claimToken,
+        }),
+      }),
       signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
     });
   } catch (error) {

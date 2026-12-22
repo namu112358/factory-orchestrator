@@ -219,10 +219,24 @@ export function isLabelSync(x: unknown): x is LabelSync {
 }
 
 /**
- * 指示の文は入れない（起動したセッションでは、渡した中身は信頼できないデータとして扱われる。何をするかは Routine の指示文に書く）
+ * 指示の文は入れない（起動したセッションでは、渡した中身は信頼できないデータとして扱われる。何をするかは Routine の指示文に書く）。
+ * repository は、Routine が自分の取り出したリポジトリと比べ、別のリポジトリの Routine に届いた起動で回を取らないためのもの
+ * （Routine の環境の URL にリポジトリの頭を入れずに済ませる）
  */
-export function fireText(issue: number, run: number, claimUrl: string, claimToken: string): string {
-  return JSON.stringify({ issue, run, claim_url: claimUrl, claim_token: claimToken });
+export function fireText(fire: {
+  issue: number;
+  run: number;
+  repository: string;
+  claimUrl: string;
+  claimToken: string;
+}): string {
+  return JSON.stringify({
+    issue: fire.issue,
+    run: fire.run,
+    repository: fire.repository,
+    claim_url: fire.claimUrl,
+    claim_token: fire.claimToken,
+  });
 }
 
 const clampDelay = (seconds: number): number =>

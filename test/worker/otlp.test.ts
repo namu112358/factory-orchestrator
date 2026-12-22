@@ -26,6 +26,7 @@ const capturingEnv: OtlpEnv = {
   DIRECTOR: {
     getByName: () => ({
       sessionRun: () => Promise.resolve(null),
+      owner: () => Promise.resolve("unknown"),
       receive: (d: Delivery) =>
         promiseOf(() => {
           handed.push(d);

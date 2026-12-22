@@ -139,9 +139,10 @@ export function repositoryEnv<E extends RegistryEnv>(
 const SCOPED_ROUTE = /^\/r\/([^/]+\/[^/]+)(\/.*)$/u;
 
 /**
- * 台帳のリポジトリの受け口は、パスの頭にリポジトリを持つ（`/r/<owner>/<name>/claim`）。Routine の環境の
- * `FACTORY_WORKER_URL` をこの頭まで入れた URL にすれば、指示文・手順・フックを変えずに、どの呼び出しもリポジトリを名乗る。
- * 頭の無いパスは、環境変数のリポジトリのもの（repository は null）
+ * 台帳のリポジトリの受け口は、パスの頭にリポジトリを持つ（`/r/<owner>/<name>/claim`）。Routine は、起動の文の `claim_url` と
+ * `/claim` の答えの `done_url` で頭を知るので、Routine の環境の URL には頭を入れなくてよい（頭まで入れた前の形の環境も動く）。
+ * 頭の無いパスは、環境変数のリポジトリのもの（repository は null）。頭の無い OTLP だけは、セッションが回を取ったリポジトリに結ぶ
+ * （src/repository/scope.ts の scopeOfSession）
  */
 export function scopedRoute(pathname: string): { repository: string | null; path: string } {
   const [, repository, path] = SCOPED_ROUTE.exec(pathname) ?? [];
