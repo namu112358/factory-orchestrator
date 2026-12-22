@@ -35,6 +35,7 @@ export type IssueRow = {
   touch_live: number;
   overlap_with: string | null;
   blocked_by: number | null;
+  auto_skip: string | null;
   excluded: number | null;
 };
 
@@ -171,6 +172,10 @@ function addPlanColumns(sql: PlanSql): void {
   // blocked_by: 前提の Issue が開いていて着手を止めたときの、開いている前提の数（core/plan.ts の Plan.blockedBy）
   if (!columns.includes("blocked_by")) {
     sql.exec("ALTER TABLE plan_issues ADD COLUMN blocked_by INTEGER");
+  }
+  // auto_skip: 自動で拾える新しい Issue を、書いた人で拾わなかった理由（core/plan-ledger.ts の Planned。GET /state に出す）
+  if (!columns.includes("auto_skip")) {
+    sql.exec("ALTER TABLE plan_issues ADD COLUMN auto_skip TEXT");
   }
   // excluded: 実装しない種類なので着手を止めた（core/plan.ts の Plan.excluded）
   if (!columns.includes("excluded")) {
