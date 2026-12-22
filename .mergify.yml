@@ -35,14 +35,13 @@ merge_protections:
   # main の必須チェック（src/flow/core/rules.ts の GATE_CHECKS と CI の check）。人が手で押すマージも止めるため、GitHub の ruleset では
   # このチェック（Mergify Merge Protections）だけを必須にする。版の PR（release-please）は CI が動かないので check を求めない。
   # 列の試しでは App のチェックを求めない（Pullfrog と同じく、App のチェックが付かずに列が時間切れで外れないように。PR #622）。
-  # 列は、元の PR に当たる規則の成功の条件を、列の試しの PR のチェックで確かめる。CodeQL は列の試しの PR で、言語ごとの解析がそろうまで
-  # neutral を付けるので、列から外れた（PR #645）。元の PR が列にいる間（queue-position が 0 から）は、この規則を当てない。
+  # 列は、元の PR に当たる規則の成功の条件を、列の試しの PR のチェックで確かめるので、元の PR が列にいる間（queue-position が 0 から）は、
+  # この規則を当てない。
+  # CodeQL（code scanning の既定の設定）は求めない。PR を開いた最初の push で走らないことがあり、チェックが付かないまま、次の push まで
+  # マージが止まった（PR #851・#871・#877）。解析は今までどおり走り、結果は code scanning の画面に出る。
   # 元の PR は列に入る前に、この規則と queue_conditions で App のチェックを通している。
   # 頭のブランチの除外は、列の試しの PR 自身の Mergify Merge Protections（ruleset の必須チェック）に、この規則を当てないため
-  # CodeQL（code scanning の既定の設定）は、.md だけを変えた PR では走らず、チェックも付かない（PR #851 で、付かないチェックを
-  # 待ち続けてマージできなかった）。解析する物が無いので、変えたファイルが全部 .md の PR には求めない（下の列の条件も同じ）。
-  # `-files~=` は「.md でないファイルが 1 つも無い」。.md のほかに走らない種類があるかは確かめていないので、広げない
-  - name: main に入れる PR は CI・SonarQube Cloud・Socket・CodeQL・Aikido を通す
+  - name: main に入れる PR は CI・SonarQube Cloud・Socket・Aikido を通す
     if:
       - base=main
       - -head~=^release-please--
@@ -52,11 +51,8 @@ merge_protections:
       - check-success=@github-actions/check
       - check-success=@sonarqubecloud/SonarCloud Code Analysis
       - "check-success=@socket-security/Socket Security: Pull Request Alerts"
-      - or:
-          - check-success=@github-advanced-security/CodeQL
-          - -files~=^(?!.*[.]md$).+$
       - "check-success=@aikido-pr-checks/Aikido Security: check code"
-  # 版の PR は Actions が動かないので、CI から解析を送る SonarQube Cloud と、Actions で動く CodeQL も付かない。Aikido は版の PR に
+  # 版の PR は Actions が動かないので、CI から解析を送る SonarQube Cloud も付かない。Aikido は版の PR に
   # 付くかをまだ確かめていない（src/flow/core/rules.ts の GATE_CHECKS の release）。
   # 列にいる間は当てない（列の試しの PR に Socket が付かずに時間切れで外れないように。上の規則と同じ）。元の PR は列に入る前に、
   # この規則と release の列の queue_conditions で Socket を通している
@@ -70,7 +66,7 @@ merge_protections:
   # 上の 2 つのブランチの名前の除外は、このリポジトリのブランチのためのもの。fork から同じ名前のブランチで出した PR が
   # どの規則にも当たらない（Mergify Merge Protections が neutral になり、必須チェックとしては通る）ことのないように、
   # fork の PR には名前を問わず CI と App のチェックを求める
-  - name: fork の PR は CI・SonarQube Cloud・Socket・CodeQL・Aikido を通す
+  - name: fork の PR は CI・SonarQube Cloud・Socket・Aikido を通す
     if:
       - base=main
       - -head-repo-full-name=namu112358/factory-orchestrator
@@ -78,9 +74,6 @@ merge_protections:
       - check-success=@github-actions/check
       - check-success=@sonarqubecloud/SonarCloud Code Analysis
       - "check-success=@socket-security/Socket Security: Pull Request Alerts"
-      - or:
-          - check-success=@github-advanced-security/CodeQL
-          - -files~=^(?!.*[.]md$).+$
       - "check-success=@aikido-pr-checks/Aikido Security: check code"
 
 merge_protections_settings:
@@ -111,9 +104,6 @@ queue_rules:
       # main の必須チェック（src/flow/core/rules.ts の GATE_CHECKS）。列の試しの PR で流れるかを確かめていないので、マージの条件には置かない
       - check-success=@sonarqubecloud/SonarCloud Code Analysis
       - "check-success=@socket-security/Socket Security: Pull Request Alerts"
-      - or:
-          - check-success=@github-advanced-security/CodeQL
-          - -files~=^(?!.*[.]md$).+$
       - "check-success=@aikido-pr-checks/Aikido Security: check code"
       # 人が変更を求めたレビューがあれば入れない
       - "#changes-requested-reviews-by=0"
@@ -155,9 +145,6 @@ queue_rules:
       - check-success=@pullfrog/pullfrog-approval
       - check-success=@sonarqubecloud/SonarCloud Code Analysis
       - "check-success=@socket-security/Socket Security: Pull Request Alerts"
-      - or:
-          - check-success=@github-advanced-security/CodeQL
-          - -files~=^(?!.*[.]md$).+$
       - "check-success=@aikido-pr-checks/Aikido Security: check code"
       - "#changes-requested-reviews-by=0"
     merge_conditions:

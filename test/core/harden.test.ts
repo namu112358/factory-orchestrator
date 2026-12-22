@@ -31,7 +31,7 @@ import {
 } from "../../src/github/core/github.ts";
 import { pullShape, read as readShape } from "../../src/github/core/schema.ts";
 import { branchFor } from "../../src/repository/core/naming.ts";
-import { gateCondition, parseYaml, readMergify, type MergifyConfig } from "./mergify.ts";
+import { parseYaml, readMergify, type MergifyConfig } from "./mergify.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 const A = "a".repeat(40);
@@ -151,7 +151,7 @@ function checkGates(c: MergifyConfig): void {
   const all = [
     ...ciOf(CI_CHECK_NAMES),
     `check-success=@${PULLFROG_APP_SLUG}/${PULLFROG_CHECK_NAME}`,
-    ...GATE_CHECKS.map(gateCondition),
+    ...GATE_CHECKS.map((g) => `check-success=@${g.appSlug}/${g.name}`),
   ].toSorted(byCodeUnit);
   const onTrial = ciOf(CI_CHECK_NAMES.filter((name) => name !== TITLE_CHECK_NAME)).toSorted(
     byCodeUnit,
@@ -162,13 +162,14 @@ function checkGates(c: MergifyConfig): void {
     success: [c.protection.success, onTrial],
   } as const;
   for (const [name, [conditions, checks]] of Object.entries(checked)) {
-    const found = conditions.filter((x) => /^(?:check-|or: )/u.test(x)).toSorted(byCodeUnit);
+    const found = conditions.filter((x) => x.startsWith("check-")).toSorted(byCodeUnit);
     assert.deepEqual(found, checks, `${name}: チェック`);
   }
   // main の必須チェック（人が手で押すマージも止める）: 版の PR と列の試しの PR のほかは CI の check と App のチェック、
   // 版の PR は CI の要らない App のチェックだけ
-  const gates = GATE_CHECKS.map(gateCondition);
-  const releaseGates = GATE_CHECKS.filter((g) => g.release).map(gateCondition);
+  const gateOf = (g: (typeof GATE_CHECKS)[number]) => `check-success=@${g.appSlug}/${g.name}`;
+  const gates = GATE_CHECKS.map(gateOf);
+  const releaseGates = GATE_CHECKS.filter((g) => g.release).map(gateOf);
   assert.deepEqual(
     c.mainProtections.map((p) => ({
       if: p.if.toSorted(byCodeUnit),
@@ -176,7 +177,7 @@ function checkGates(c: MergifyConfig): void {
     })),
     [
       {
-        // 元の PR が列にいる間は当てない（列の試しの PR で、言語ごとに付く CodeQL の neutral で外れないように）
+        // 元の PR が列にいる間は当てない（列の試しの PR に App のチェックが付かずに、時間切れで外れないように）
         if: [
           "-head~=^mergify/merge-queue/",
           "-head~=^release-please--",
