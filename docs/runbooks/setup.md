@@ -8,12 +8,12 @@ Worker を初めて配るまでに、人が用意するものです。配りそ�
 
 ## Worker の環境に置く値（`wrangler.jsonc` の仮の値）
 
-| 項目                          | 今の値                | 置き換える値                                                         |
-| ----------------------------- | --------------------- | -------------------------------------------------------------------- |
-| `account_id`                  | 0 が 32 個            | Cloudflare のアカウントの ID                                         |
-| `d1_databases[0].database_id` | 0 の UUID             | `npx wrangler d1 create routines-metrics` が返す ID                  |
-| `vars.WORKER_PUBLIC_URL`      | `example.workers.dev` | この Worker の URL（`/fire` の本文に `/claim` の送り先として入れる） |
-| `vars.GITHUB_REPOSITORY`      | 空                    | 突き合わせで読み、ラベルを写すリポジトリ（`owner/name`）             |
+| 項目                          | 今の値                | 置き換える値                                                                                                            |
+| ----------------------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `account_id`                  | 0 が 32 個            | Cloudflare のアカウントの ID                                                                                            |
+| `d1_databases[0].database_id` | 0 の UUID             | `npx wrangler d1 create routines-metrics` が返す ID                                                                     |
+| `vars.WORKER_PUBLIC_URL`      | `example.workers.dev` | この Worker の URL（`/fire` の本文に `/claim` の送り先として入れる）                                                    |
+| `vars.GITHUB_REPOSITORY`      | 空                    | 突き合わせで読み、ラベルを写すリポジトリ（`owner/name`）。GitHub App を入れたリポジトリだけを台帳で動かすなら、置かない |
 
 `vars.ROUTINE_FIRE_BETA`（`/fire` に付ける beta のヘッダ。空にすると付けない）と `vars.GITHUB_API_URL` は、そのままで使えます。`vars.DIRECTOR_MODE`（`shadow`）と `vars.ROUTINE_FIRE_URL`（空。既定の口は無い）も、置かなければそのまま配ります（[deploy.md](deploy.md) の「置き場」）。
 

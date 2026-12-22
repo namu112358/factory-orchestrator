@@ -2,10 +2,12 @@
  * POST /github が、GitHub App のインストールの出来事で台帳を書き換える（src/ingest/installation.ts）
  */
 import { env } from "cloudflare:workers";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { handleGithub } from "../../src/ingest/ingest.ts";
 import { SHADOW_ADD_MAX } from "../../src/repository/core/installation.ts";
+import { testAppPem } from "./support/app-key.ts";
 
 const encoder = new TextEncoder();
 const APP = { ...env, GITHUB_APP_ID: "42" } as unknown as Env;
@@ -22,7 +24,9 @@ async function sign(body: string): Promise<string> {
   return `sha256=${mac.toHex()}`;
 }
 
-async function send(event: string, payload: object, worker: Env = APP) {
+const never = (() => Promise.reject(new Error("GitHub を呼ばない"))) as typeof fetch;
+
+async function send(event: string, payload: object, worker: Env = APP, fetcher = never) {
   const body = JSON.stringify(payload);
   const response = await handleGithub(
     new Request("https://worker.example/github", {
@@ -36,6 +40,7 @@ async function send(event: string, payload: object, worker: Env = APP) {
       body,
     }),
     worker,
+    fetcher,
   );
   return { status: response.status, body: await response.json<Record<string, unknown>>() };
 }
@@ -51,6 +56,8 @@ const rows = async () =>
   ).results;
 
 afterEach(async () => {
+  vi.restoreAllMocks();
+  forgetReadTokens();
   await env.DB.exec("DELETE FROM repositories");
 });
 
@@ -164,14 +171,81 @@ describe("App のインストールの出来事", () => {
 });
 
 describe("App のインストールの出来事（足さない・止めたまま足す守り）", () => {
-  it("アカウントが分からない配り（GITHUB_REPOSITORY が無い）は、何も足さない", async () => {
+  it("GITHUB_REPOSITORY が無い配りは、App の持ち主のアカウントのリポジトリだけを足す", async () => {
+    const asked: string[] = [];
+    const github = ((input: RequestInfo | URL) => {
+      asked.push(String(input));
+      return Promise.resolve(Response.json({ owner: { login: "Test-Owner" } }));
+    }) as typeof fetch;
+    const worker = {
+      ...APP,
+      GITHUB_REPOSITORY: "",
+      GITHUB_APP_PRIVATE_KEY: await testAppPem(),
+    } as unknown as Env;
+    const payload = {
+      action: "created",
+      installation,
+      repositories: repos("stranger/repo", "test-owner/two"),
+    };
+    expect((await send("installation", payload, worker, github)).body["added"]).toEqual([
+      "test-owner/two",
+    ]);
+    await send(
+      "installation_repositories",
+      {
+        action: "added",
+        installation,
+        repositories_added: repos("test-owner/three"),
+        repositories_removed: [],
+      },
+      worker,
+      github,
+    );
+    expect((await rows()).map((row) => row.repository)).toEqual([
+      "test-owner/three",
+      "test-owner/two",
+    ]);
+    expect(asked, "持ち主は isolate で 1 回だけ読む").toEqual([`${env.GITHUB_API_URL}/app`]);
+  });
+
+  it("GITHUB_REPOSITORY が無く、App の持ち主を読めなければ、台帳を書かずに 503 を返す", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const worker = {
+      ...APP,
+      GITHUB_REPOSITORY: "",
+      GITHUB_APP_PRIVATE_KEY: await testAppPem(),
+    } as unknown as Env;
+    const down = (() => Promise.resolve(new Response(null, { status: 500 }))) as typeof fetch;
     const got = await send(
+      "installation",
+      { action: "created", installation, repositories: repos("test-owner/two") },
+      worker,
+      down,
+    );
+    expect(got.status).toBe(503);
+    expect(await rows()).toEqual([]);
+    expect(error).toHaveBeenCalled();
+    // 鍵の無い配りも同じ
+    const keyless = await send(
       "installation",
       { action: "created", installation, repositories: repos("test-owner/two") },
       { ...APP, GITHUB_REPOSITORY: "" },
     );
-    expect(got.body["added"]).toEqual([]);
+    expect(keyless.status).toBe(503);
     expect(await rows()).toEqual([]);
+  });
+
+  it("GITHUB_REPOSITORY が無くても、外すだけの出来事は GitHub を呼ばずに止める", async () => {
+    await env.DB.prepare(
+      `INSERT INTO repositories (repository, mode, settings, updated_at)
+       VALUES ('test-owner/two', 'live', '{}', 0)`,
+    ).run();
+    const got = await send(
+      "installation",
+      { action: "deleted", installation, repositories: repos("test-owner/two") },
+      { ...APP, GITHUB_REPOSITORY: "" },
+    );
+    expect(got.body).toEqual({ stored: false, added: [], paused: ["test-owner/two"] });
   });
 
   it("Worker の全体が止め札の間は、止め札で足し、ラベルを作る頼みを積まない", async () => {

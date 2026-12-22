@@ -136,7 +136,8 @@ GitHub App の Webhook を Worker の `POST /github` に向けると、インス
 - App を外した・一時停止したリポジトリは、行と設定を残して `paused` にします。入れ直しても、人が `mode` を戻すまで止まったままです（外す前の動かし方は覚えない）。
 - 影で足したリポジトリには、流れのラベル（`src/flow/core/flow.json`）のうち無いものを作ります（GitHub への写しのキューに頼みを積み、`src/dispatch/label-setup.ts` が作る）。影でも作るのは、App を入れたことがラベルを作る承諾で、ラベルが無いと人が合図を付けられないからです。今あるラベルの色と説明は変えません（そろえるのは [add-repository.md](../runbooks/add-repository.md) のスクリプト）。止め札で足したリポジトリには作りません。
 - Worker の `DIRECTOR_MODE` が `paused` の間（[live.md](../runbooks/live.md) の「止め方」）に入れたリポジトリは、数によらず `paused` で足し、ラベルも作りません。止めている間に、GitHub への書き込みを増やさないためです。
-- 受けるのは、Worker の App（`GITHUB_APP_ID`）の出来事だけです。足すのは、環境変数のリポジトリと同じアカウントのリポジトリだけです（Worker はアカウントごとに 1 つ。App を誤って公開にしても、よそのアカウントが入れたリポジトリを読みに行かない。`GITHUB_REPOSITORY` が無くてアカウントが分からない配りは、何も足さない）。App を使っていない配りは、今までどおり人が台帳を書きます。
+- 受けるのは、Worker の App（`GITHUB_APP_ID`）の出来事だけです。足すのは、Worker のアカウントのリポジトリだけです（Worker はアカウントごとに 1 つ。App を誤って公開にしても、よそのアカウントが入れたリポジトリを読みに行かない）。Worker のアカウントは、環境変数のリポジトリ（`GITHUB_REPOSITORY`）があればその持ち主、無ければ App の持ち主（`GET /app` の `owner.login`）です。非公開の App は持ち主のアカウントにしか入らないので、App の持ち主が Worker のアカウントになります。App の持ち主を読めないときは、台帳を書かずに 503 を返します（出来事のアカウントを信じて足すと、よそのアカウントの守りが無くなる）。
+- 環境変数のリポジトリは、置かなくても動きます（Issue #839）。置かない Worker は、台帳のリポジトリだけを見ます。台帳に無いリポジトリの出来事は、受け取って何もしません。頭（`/r/<owner>/<name>`）の無い受け口と、`repository` を書かない起動の口は、どのリポジトリにも使われません。配りは、`WORKER_VAR_GITHUB_REPOSITORY` も `WORKER_VAR_GITHUB_APP_ID` も無いときだけ止めます（何も見ない Worker を配らない）。App を使っていない配りは、今までどおり人が台帳を書きます。
 - 台帳に書けなければ 500 を返します。GitHub は送り直さないので、App の設定の Advanced（配送の一覧）から送り直すか、人が行を足します。
 
 ## Worker をもう 1 つ配る手順（別のアカウントのリポジトリ）
@@ -159,7 +160,7 @@ Worker ごとに GitHub の環境（Environment）を 1 つ作り、そこに値
 | `WORKER_NAME`                        | `factory-second-app`                             | Worker の名前。リポジトリごとに別にする（Durable Object の指揮も別になる）                                                                                                                               |
 | `QUEUE_PREFIX`                       | `factory-second-app`                             | キューの名前の頭。キューの名前はアカウントの中で 1 つなので、リポジトリごとに変える。終わり（`-fire` など）は `wrangler.jsonc` のまま（受け手は名前の終わりで見分ける。`src/repository/core/queues.ts`） |
 | `D1_DATABASE_NAME`・`D1_DATABASE_ID` | 同じアカウントの 1 つめの Worker と同じ          | D1 は共有する（別のアカウントに置くときは、そのアカウントの D1）。1 つめで置いていなければ、ここでも置かない（配りが名前から引く）                                                                       |
-| `WORKER_VAR_GITHUB_REPOSITORY`       | `example-owner/second-repo`                      | このリポジトリ。D1 の `repository` の列に入る                                                                                                                                                            |
+| `WORKER_VAR_GITHUB_REPOSITORY`       | `example-owner/second-repo`                      | このリポジトリ。D1 の `repository` の列に入る。App を入れたリポジトリだけを台帳で動かす Worker は置かない（上の「App のインストールで足す・止める」）                                                    |
 | `WORKER_VAR_WORKER_PUBLIC_URL`       | `https://factory-second-app.example.workers.dev` | この Worker の URL。workers.dev で受けるなら置かない（配りが組み立てる）                                                                                                                                 |
 | `WORKER_VAR_ROUTINE_FIRE_URL`        | このリポジトリの Routine の起動の URL            | 既定の口の Routine（使うときだけ。`WORKER_SECRET_ROUTINE_FIRE_TOKEN` と 2 つで 1 組）                                                                                                                    |
 

@@ -112,7 +112,7 @@ describe("POST /github のリポジトリの決め方", () => {
     expect(await received("main", delivery)).toBe(1);
   });
 
-  it("リポジトリの名前を置いていない配りは、今までどおり、どのリポジトリの出来事も自分のものとして受ける", async () => {
+  const nameless = async (): Promise<unknown> => {
     const { handleGithub } = await import("../../src/ingest/ingest.ts");
     const body = JSON.stringify({ action: "opened", repository: { full_name: "any/where" } });
     const response = await handleGithub(
@@ -128,7 +128,17 @@ describe("POST /github のリポジトリの決め方", () => {
       }),
       { ...env, GITHUB_REPOSITORY: "" } as unknown as Env,
     );
-    expect(await response.json()).toEqual({ stored: false, skipped: true });
+    return await response.json();
+  };
+
+  it("リポジトリの名前を置かず、台帳も空の配りは、今までどおり、どのリポジトリの出来事も自分のものとして受ける", async () => {
+    expect(await nameless()).toEqual({ stored: false, skipped: true });
+  });
+
+  it("リポジトリの名前を置かず、台帳に行のある配りは、台帳に無いリポジトリの出来事を受け取るだけにする", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await insert(`owner/${fresh()}`, "shadow");
+    expect(await nameless()).toEqual({ stored: false, unwatched: true });
   });
 
   it("台帳を読めないとき、環境変数のリポジトリの出来事は受け、ほかは 503 で断る", async () => {
@@ -158,6 +168,11 @@ describe("POST /github のリポジトリの決め方", () => {
     };
     const other = await handleGithub(await request(fresh(), "owner/two"), broken as unknown as Env);
     expect(other.status).toBe(503);
+    const unnamed = await handleGithub(await request(fresh(), "owner/two"), {
+      ...broken,
+      GITHUB_REPOSITORY: "",
+    } as unknown as Env);
+    expect(unnamed.status, "名前を置かない配りも、名前の無い指揮に入れない").toBe(503);
     const mine = await handleGithub(
       await request(fresh(), env.GITHUB_REPOSITORY),
       broken as unknown as Env,
