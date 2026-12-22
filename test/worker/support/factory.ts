@@ -720,6 +720,7 @@ export async function clearRecords(): Promise<void> {
       "plan_shadow",
       "comment_writes",
       "pull_people_writes",
+      "local_findings",
     ].map((table) => env.DB.prepare(`DELETE FROM ${table}`)),
   );
 }

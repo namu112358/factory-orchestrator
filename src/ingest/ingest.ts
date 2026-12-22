@@ -30,6 +30,7 @@ import { directorOf, lookupScope } from "../repository/scope.ts";
 import { writesCheckDirectly } from "./core/checks.ts";
 import { keyReason, type RejectReason } from "./core/rejection.ts";
 import { parseSignal, signalToTurnEvent, type Signal } from "./core/signal.ts";
+import { keepFindings } from "./findings.ts";
 import { handOver, type InboxInput, prepareRecord } from "./forward.ts";
 import { handleInstallation } from "./installation.ts";
 import { rejectJson } from "./rejection.ts";
@@ -299,6 +300,9 @@ export async function handleGithub(
   }
 
   await askParent(env, event, payload, delivery);
+  await keepFindings(env, { event, payload, delivery, receivedAt }, (login) =>
+    askWriter(env, login, fetcher, permissionTimeoutMs),
+  );
 
   if (input) {
     const handed = await handOver(env, delivery, input, receivedAt);
