@@ -129,7 +129,7 @@ describe("閉じる言葉で Issue を指す人の PR（Issue #868）", () => {
     expect((await view(f, ISSUE))?.linkedHold).toBe(900);
   });
 
-  it("答えのコメントで人待ちが解けた見直しでも止め、係の印を外し、人の PR が閉じたら毎時の突き合わせで起動する", async () => {
+  it("答えのコメントで人待ちが解けた見直しでも止め、止めている間はラベルを書かず、人の PR が閉じたら毎時の突き合わせで起動する", async () => {
     const f = await Factory.create("live");
     await label(f, ISSUE, ["next:refine"]);
     await f.settle();
@@ -146,7 +146,8 @@ describe("閉じる言葉で Issue を指す人の PR（Issue #868）", () => {
     expect(f.fire.fired, "整えを出し直さない").toBe(1);
     expect(await f.planOf(ISSUE)).toMatchObject({ phase: "refine-wait", job: null });
     expect((await view(f, ISSUE))?.linkedHold).toBe(900);
-    expect(f.github.labelsOf(ISSUE)).not.toContain("state:needs-answer");
+    // 止めている間は human-driven と同じくラベルを書かない（係の印は、起動し直すときに外す）
+    expect(f.github.labelsOf(ISSUE)).toContain("state:needs-answer");
     // 人の PR がマージされずに閉じた: 合図のラベルが無くても、毎時の突き合わせが見直して起動する
     pull.state = "closed";
     await f.advance(HOUR);
@@ -154,6 +155,7 @@ describe("閉じる言葉で Issue を指す人の PR（Issue #868）", () => {
     await f.settle();
     expect(f.fire.fired).toBe(2);
     expect((await view(f, ISSUE))?.linkedHold).toBeNull();
+    expect(f.github.labelsOf(ISSUE)).not.toContain("state:needs-answer");
   });
 });
 
