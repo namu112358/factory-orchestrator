@@ -105,14 +105,11 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 
 ## フックの知らせを有効にする（持ち主の作業）
 
-受け口をデプロイした後に、持ち主が行います。
+`.claude/settings.json` の `PostToolUse`・`Notification`・`Stop`・`SessionEnd` が `.claude/hooks/notify.mjs` を動かします。送り先と鍵の値が無い環境では何もしないので、値を置いた環境だけが知らせます。
 
-1. Routine の環境に、環境変数 `FACTORY_SIGNAL_URL`（受け口の URL）と `FACTORY_SIGNAL_KEY`（`SIGNAL_KEY` と同じ値）を置きます。任意で `FACTORY_ISSUE`・`FACTORY_ROUND` も置けます。
-2. `.claude/settings.json` に `PostToolUse`・`Notification`・`Stop`・`SessionEnd` のフックを足し、それぞれで次のコマンド（`type` は `command`）を動かします。
-
-```text
-node "$CLAUDE_PROJECT_DIR/.claude/hooks/notify.mjs"
-```
+1. クラウドの環境（Routine の環境と、このリポジトリを開発するセッションの環境）の環境変数に、`FACTORY_SIGNAL_URL`（受け口の URL）と `FACTORY_SIGNAL_KEY`（`SIGNAL_KEY` と同じ値）を置きます。任意で `FACTORY_ISSUE`・`FACTORY_ROUND` も置けます。値はファイルに書きません。
+2. 環境のネットワークを絞っているときは、受け口のホストを許可に足します。
+3. 次に始まったセッションから知らせが届きます。D1 の `session_signals` に、そのセッションの `alive`・`stop`・`end` の行が入るのを確かめます。
 
 ## OTLP の受け口を使う（持ち主の作業）
 

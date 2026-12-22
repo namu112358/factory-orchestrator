@@ -61,7 +61,7 @@
 | `OTEL_EXPORTER_OTLP_ENDPOINT`         | `<Worker の URL>/otlp`（送り手が `/v1/logs` などを足す） | 同上                                    |
 
 - 指示文が読む送り先の名前は `FACTORY_WORKER_URL` です（`/claim` の URL は、指示文が `$FACTORY_WORKER_URL/claim` と組み立て、`/fire` の本文の `claim_url` と同じかを確かめる）。
-- フックの知らせは、`.claude/settings.json` に `notify.mjs` を足すまで送られません（足すのは、受け口をデプロイした後に持ち主が行う。`AGENTS.md`）。
+- フックの知らせは、環境に `FACTORY_SIGNAL_URL`・`FACTORY_SIGNAL_KEY` を置くまで送られません（[setup.md](setup.md) の「フックの知らせを有効にする」）。
 
 ### 値の対応（同じ値を 2 か所に置くもの）
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -194,5 +194,23 @@ describe("失敗してもセッションを止めない", () => {
     assert.equal(got.auth, KEY);
     assert.equal(JSON.parse(got.body).kind, "stop");
     assert.ok(!got.body.includes(KEY));
+  });
+});
+
+describe("登録", () => {
+  it("settings.json の 4 つのフックが notify.mjs を動かし、待ちは送りの諦め（3 秒）より長く短い", () => {
+    const settings = JSON.parse(
+      readFileSync(join(import.meta.dirname, "..", "..", ".claude", "settings.json"), "utf8"),
+    );
+    for (const hook of ["PostToolUse", "Notification", "Stop", "SessionEnd"]) {
+      const entries = (settings.hooks[hook] ?? []).flatMap((g: { hooks: unknown[] }) => g.hooks);
+      const notify = entries.filter(
+        (h: { command: string }) =>
+          h.command === 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/notify.mjs"',
+      );
+      assert.equal(notify.length, 1, hook);
+      assert.equal(notify[0].type, "command", hook);
+      assert.ok(notify[0].timeout > 3 && notify[0].timeout <= 10, hook);
+    }
   });
 });
