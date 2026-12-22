@@ -68,6 +68,23 @@ describe("突き返しの記録（findings）", () => {
     assert.deepEqual(findings(dir, "other"), []);
   });
 
+  it("ポートと利用者名の付いた URL は、ホスト名・利用者名・パスワードだけの表記も伏せる", () => {
+    const env = { HTTPS_PROXY: "http://proxy-user:proxy-pass@proxy.example.dev:8443" };
+    const text = "proxy.example.dev:9 proxy-user proxy-pass";
+    assert.equal(redact(text, "/repo", env), "***:9 *** ***");
+  });
+
+  it("レビューの間に commit が足されても、そのブランチに残す", () => {
+    const { dir } = fakeRepo("main");
+    const tree = `${dir}-tree`;
+    git(dir, "worktree", "add", "-q", "-b", "side", tree);
+    const shown = commit(tree);
+    commit(tree);
+    prereview.handle(stopEvent(reply("stop", shown)), dir);
+    assert.equal(findings(dir, "side").length, 1);
+    assert.deepEqual(findings(dir, "main"), []);
+  });
+
   it("レビューで見せた worktree の道を残さない", () => {
     const { dir } = fakeRepo();
     git(dir, "worktree", "add", "-q", "-b", "side", `${dir}-tree`);

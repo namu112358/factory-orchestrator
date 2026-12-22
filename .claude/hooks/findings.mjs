@@ -14,7 +14,7 @@ import { readClaim } from "./owner-guard.mjs";
 /** 1 件に残す長さ。検査は落ちた理由が末尾に、レビューは指摘が頭に出る */
 const KEEP_CHARS = { check: 2_000, review: 8_000 };
 /** ID は秘密ではないが、セッションやアカウントを公開の PR に出さない。URL は、Worker のホスト名や、合言葉を含む送り先のことがあるので、ホスト名だけの表記も伏せる */
-const SECRET_NAME = /TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|PROXY|_URL$|_ID$/iu;
+const SECRET_NAME = /TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|PROXY|_(?:URL|ID)$/iu;
 /** これより短い値を伏せると、ふつうの語まで消える */
 const MIN_SECRET_CHARS = 8;
 const SHA = /^[0-9a-f]{40}$/u;
@@ -61,14 +61,18 @@ export function storeId(dir) {
 }
 
 /** @param {string} value */
-const withHost = (value) => (URL.canParse(value) ? [value, new URL(value).host] : [value]);
+const withParts = (value) => {
+  if (!URL.canParse(value)) return [value];
+  const { hostname, username, password } = new URL(value);
+  return [value, hostname, username, password];
+};
 
 /** @param {Record<string, string | undefined>} env */
 function secretsOf(env) {
   const named = Object.entries(env).filter(([name]) => SECRET_NAME.test(name));
   // 係の回の合言葉は、環境変数でなくファイルにある
   const values = [...named.map(([, value]) => value ?? ""), String(readClaim(env)?.token ?? "")];
-  return values.flatMap(withHost).filter((value) => value.length >= MIN_SECRET_CHARS);
+  return values.flatMap(withParts).filter((value) => value.length >= MIN_SECRET_CHARS);
 }
 
 /**

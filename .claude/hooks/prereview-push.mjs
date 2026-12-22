@@ -65,7 +65,7 @@ export function refusal(dir, lines, inRun) {
     // 手元の ref は `HEAD@{1 day ago}` のように空白を含むことがあるので、後ろから読む
     const [local, ...ref] = line.trim().split(" ").slice(0, -2).toReversed();
     const name = ref.toReversed().join(" ");
-    if (local === undefined || local === "" || NO_COMMIT.test(local)) continue;
+    if (!local || NO_COMMIT.test(local)) continue;
     // 注釈付きのタグは、指す commit で見る
     const sha = git(dir, ["rev-parse", "--verify", "-q", `${local}^{commit}`]);
     const state = sha === null ? "none" : reviewState(dir, sha);

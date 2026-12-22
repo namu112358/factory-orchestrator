@@ -79,13 +79,18 @@ export function commentBody(all, marker) {
   ].join("\n\n");
 }
 
+/** PATH から探さない（依存が置いた同じ名前のコマンドを動かさない）。順は、クラウドと Intel の Mac・Linux・Apple の Mac */
+const GH_PLACES = ["/usr/local/bin/gh", "/usr/bin/gh", "/opt/homebrew/bin/gh"];
+
 /**
  * gh api を呼ぶ。失敗したら null
  * @param {string[]} args
  * @param {unknown} [body]
  */
 function ghApi(args, body) {
-  const result = spawnSync("gh", ["api", ...args, ...(body ? ["--input", "-"] : [])], {
+  const gh = GH_PLACES.find((place) => existsSync(place));
+  if (gh === undefined) return null;
+  const result = spawnSync(gh, ["api", ...args, ...(body ? ["--input", "-"] : [])], {
     encoding: "utf8",
     input: body ? JSON.stringify(body) : undefined,
     timeout: 15_000,
@@ -164,7 +169,8 @@ export function report(root, api = ghApi) {
     const sent = readSent(file);
     // 記録が増えていないブランチの PR を、外へ送るたびに読まない
     if (sent.to === all.length) return false;
-    const pulls = api([`${path}/pulls?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}`]);
+    const head = encodeURIComponent(`${owner}:${branch}`);
+    const pulls = api([`${path}/pulls?state=open&head=${head}`]);
     if (pulls === null) return true;
     if (pulls.length === 0) return false;
     const { number } = pulls[0];

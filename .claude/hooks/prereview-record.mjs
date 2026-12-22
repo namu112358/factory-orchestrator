@@ -34,8 +34,11 @@ export function replyOf(input) {
 export function branchAt(dir, sha) {
   const current = currentBranch(dir);
   const format = "--format=%(refname:lstrip=2)";
-  const heads = git(dir, ["for-each-ref", "--points-at", sha, format, "refs/heads/"]) ?? "";
-  const names = heads.split("\n").filter((name) => name !== "");
+  const heads = (/** @type {string} */ relation) =>
+    (git(dir, ["for-each-ref", relation, sha, format, "refs/heads/"]) ?? "").split("\n").filter(Boolean);
+  const tips = heads("--points-at");
+  // レビューの間に commit が足されると、見せた commit を指すブランチは無くなる
+  const names = tips.length > 0 ? tips : heads("--contains");
   if (current !== null && names.includes(current)) return current;
   return names[0] ?? current;
 }
