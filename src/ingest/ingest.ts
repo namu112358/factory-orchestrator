@@ -118,8 +118,9 @@ async function scopeOfEvent(env: Env, delivery: string, payload: unknown): Promi
   if (repository === null) return env;
   const found = await lookupScope(env, repository);
   if (found.env !== null) return found.env;
-  // リポジトリの名前を置いていない配りは、届いた出来事をどれも自分のものとして受けてきた
-  if (env.GITHUB_REPOSITORY.trim() === "") return env;
+  // リポジトリの名前を置かず、台帳も空の配り（手元の試し）は、届いた出来事をどれも自分のものとして受けてきた。
+  // 台帳に行があれば、行の無いリポジトリの出来事を、名前の無い指揮に入れない
+  if (env.GITHUB_REPOSITORY.trim() === "" && found.empty) return env;
   if (found.unavailable) {
     // 台帳を読めないと、見ているリポジトリかを決められない。毎時の突き合わせが拾う
     console.error("台帳を読めないので、出来事を受けられません", delivery, repository);
@@ -132,7 +133,11 @@ async function scopeOfEvent(env: Env, delivery: string, payload: unknown): Promi
 type OpenedEvent = { env: Env; delivery: string; event: string; payload: unknown };
 
 /** 署名・ヘッダ・本文を確かめ、出来事のリポジトリの環境変数を決める。受けないときは、その答え */
-async function openEvent(request: Request, env: Env): Promise<OpenedEvent | Response> {
+async function openEvent(
+  request: Request,
+  env: Env,
+  fetcher: typeof fetch,
+): Promise<OpenedEvent | Response> {
   const raw = await request.arrayBuffer();
   const signature = request.headers.get("x-hub-signature-256");
   if (!(await verifyGithubSignature(env.GITHUB_WEBHOOK_SECRET, raw, signature))) {
@@ -146,7 +151,7 @@ async function openEvent(request: Request, env: Env): Promise<OpenedEvent | Resp
   const payload = parsePayload(raw, request.headers.get("content-type"));
   if (payload === undefined) return badRequest("本文が JSON ではありません", "bad-body");
   const scoped = isInstallationEvent(event)
-    ? await handleInstallation(env, delivery, event, payload)
+    ? await handleInstallation(env, { delivery, event, payload }, fetcher)
     : await scopeOfEvent(env, delivery, payload);
   return scoped instanceof Response ? scoped : { env: scoped, delivery, event, payload };
 }
@@ -175,7 +180,7 @@ export async function handleGithub(
   fetcher: typeof fetch = fetch,
   permissionTimeoutMs = PERMISSION_TIMEOUT_MS,
 ): Promise<Response> {
-  const opened = await openEvent(request, worker);
+  const opened = await openEvent(request, worker, fetcher);
   if (opened instanceof Response) return opened;
   const { env, delivery, event, payload } = opened;
   const receivedAt = Date.now();

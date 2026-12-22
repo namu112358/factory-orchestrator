@@ -110,6 +110,26 @@ export const OPTIONAL_VARS: ReadonlySet<string> = new Set([
   "GITHUB_API_URL",
 ]);
 
+/**
+ * 別の変数を置けば渡さなくてよい vars（鍵 → その変数）。GitHub App を入れたリポジトリだけを台帳で動かす Worker は、
+ * 環境変数のリポジトリを持たない。App も無ければ、何も見ない Worker を配ることになるので止める
+ */
+const OPTIONAL_WITH: Readonly<Record<string, string>> = { GITHUB_REPOSITORY: "GITHUB_APP_ID" };
+
+const isNeeded = (key: string, read: (name: string) => string | undefined): boolean => {
+  const instead = OPTIONAL_WITH[key];
+  return (
+    !OPTIONAL_VARS.has(key) &&
+    (instead === undefined || read(`${VAR_PREFIX}${instead}`) === undefined)
+  );
+};
+
+const missingVar = (key: string): string => {
+  const instead = OPTIONAL_WITH[key];
+  const hint = instead === undefined ? "" : `（${VAR_PREFIX}${instead} を置けば、無くてよい）`;
+  return `${VAR_PREFIX}${key} が無い${hint}`;
+};
+
 /** 既定の口のトークン。ROUTINE_FIRE_URL と 2 つで 1 組（src/dispatch/core/ports.ts） */
 export const DEFAULT_PORT_TOKEN = "ROUTINE_FIRE_TOKEN";
 
@@ -162,7 +182,7 @@ export type Names = {
   secrets: string[];
   fromSecrets: string[];
   fromVariables: string[];
-  /** 表では任意でも、配りが要る変数（wrangler.jsonc の vars のうち OPTIONAL_VARS に無いもの） */
+  /** 表では任意でも、配りが要る変数（wrangler.jsonc の vars のうち、渡さなくてよいもの以外） */
   requiredVars: string[];
 };
 
@@ -373,6 +393,7 @@ export const renderConfig = (
     consumers: config.queues.consumers.map(rename),
   };
 
+  const needed = (key: string): boolean => isNeeded(key, read);
   const vars: Record<string, string> = {};
   Object.entries(original.vars).forEach(([key, baseValue]) => {
     const name = `${VAR_PREFIX}${key}`;
@@ -380,8 +401,8 @@ export const renderConfig = (
     const derivedKey = DERIVED_VARS[key];
     const v = placed ?? (derivedKey === undefined ? undefined : derived[derivedKey]);
     if (v === undefined) {
-      if (OPTIONAL_VARS.has(key)) vars[key] = baseValue;
-      else errors.push(`${name} が無い`);
+      if (!needed(key)) vars[key] = baseValue;
+      else errors.push(missingVar(key));
       return;
     }
     const problem =
@@ -444,7 +465,7 @@ export const renderConfig = (
     fromSecrets: fromSecrets.sort(byCodeUnit),
     fromVariables: fromVariables.sort(byCodeUnit),
     requiredVars: Object.keys(original.vars)
-      .filter((key) => !OPTIONAL_VARS.has(key) && !(key in DERIVED_VARS))
+      .filter((key) => needed(key) && !(key in DERIVED_VARS))
       .sort(byCodeUnit),
   };
   if (errors.length > 0) return { ok: false, errors, names };

@@ -42,8 +42,11 @@ function withTaggedQueues<E extends Queues>(env: E, repository: string): E {
   return { ...env, ...queues };
 }
 
-/** env: 係が見ていないリポジトリは null・unavailable: 台帳を読めなかった（env は環境変数だけで決めたもの） */
-type ScopeLookup<E> = { env: Scoped<E> | null; unavailable: boolean };
+/**
+ * env: 係が見ていないリポジトリは null・unavailable: 台帳を読めなかった（env は環境変数だけで決めたもの）・
+ * empty: 係が見るリポジトリが 1 つも無い
+ */
+type ScopeLookup<E> = { env: Scoped<E> | null; unavailable: boolean; empty: boolean };
 
 /**
  * そのリポジトリの仕事で使う環境変数を引く。台帳に行があれば、行を重ねたもの。行が無く、環境変数のリポジトリなら、
@@ -55,11 +58,12 @@ export async function lookupScope<E extends ScopeEnv & Queues>(
 ): Promise<ScopeLookup<E>> {
   const { repositories, unavailable } = await watchedRepositoriesOf(env);
   const watched = findWatched(repositories, repository);
-  if (watched === undefined) return { env: null, unavailable };
-  if (watched.source === "env") return { env, unavailable };
+  if (watched === undefined) return { env: null, unavailable, empty: repositories.length === 0 };
+  if (watched.source === "env") return { env, unavailable, empty: false };
   return {
     env: withTaggedQueues(repositoryEnv(env, watched), watched.repository),
     unavailable,
+    empty: false,
   };
 }
 

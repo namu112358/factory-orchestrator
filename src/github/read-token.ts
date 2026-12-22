@@ -9,6 +9,7 @@ import { GITHUB_API_VERSION } from "./api.ts";
 import {
   accessTokenOf,
   accessTokenRequest,
+  appOwnerOf,
   type AccessTokenRequest,
   installationIdOf,
   isRepositoryName,
@@ -38,8 +39,14 @@ type Cached = { token: string | null; until: number };
 /** isolate ごとの控え。鍵は App・リポジトリ・API の URL・使い道（トークンは 1 時間で切れる） */
 const cache = new Map<string, Cached>();
 
+/** isolate ごとの控え。鍵は App・API の URL */
+const owners = new Map<string, string>();
+
 /** 試験が控えを空にする */
-export const forgetReadTokens = (): void => cache.clear();
+export const forgetReadTokens = (): void => {
+  cache.clear();
+  owners.clear();
+};
 
 async function signJwt(appId: string, pem: string, now: number): Promise<string | null> {
   const der = pkcs8Of(pem);
@@ -93,7 +100,9 @@ export async function callGithub(
   }
 }
 
-type App = { appId: string; pem: string; api: string; repository: string };
+type AppKey = { appId: string; pem: string; api: string };
+
+type App = AppKey & { repository: string };
 
 type AppValues = {
   idName: string;
@@ -104,8 +113,8 @@ type AppValues = {
   api: string | undefined;
 };
 
-/** App の値が無い・片方だけ・リポジトリの名前が読めないときは null（片方だけなら、名前を出してログに残す） */
-export function appFrom(values: AppValues): App | null {
+/** App の値が無い・片方だけのときは null（片方だけなら、名前を出してログに残す） */
+function appKeyFrom(values: Omit<AppValues, "repository">): AppKey | null {
   const appId = values.appId?.trim() ?? "";
   const pem = values.pem ?? "";
   if (appId === "" && pem === "") return null;
@@ -113,28 +122,61 @@ export function appFrom(values: AppValues): App | null {
     console.error(`${values.idName} と ${values.keyName} は 2 つで 1 組です。片方しかありません`);
     return null;
   }
-  const repository = values.repository;
-  if (!isRepositoryName(repository)) return null;
-  return { appId, pem, repository, api: values.api || DEFAULT_GITHUB_API };
+  return { appId, pem, api: values.api || DEFAULT_GITHUB_API };
 }
 
-const appOf = (env: ReadTokenEnv): App | null =>
-  appFrom({
-    idName: "GITHUB_APP_ID",
-    keyName: "GITHUB_APP_PRIVATE_KEY",
-    appId: env.GITHUB_APP_ID,
-    pem: env.GITHUB_APP_PRIVATE_KEY,
-    repository: env.GITHUB_REPOSITORY,
-    api: env.GITHUB_API_URL,
-  });
+/** App の値が無い・片方だけ・リポジトリの名前が読めないときは null */
+export function appFrom(values: AppValues): App | null {
+  const repository = values.repository;
+  if (!isRepositoryName(repository)) return null;
+  const key = appKeyFrom(values);
+  return key === null ? null : { ...key, repository };
+}
+
+const appValuesOf = (env: ReadTokenEnv): AppValues => ({
+  idName: "GITHUB_APP_ID",
+  keyName: "GITHUB_APP_PRIVATE_KEY",
+  appId: env.GITHUB_APP_ID,
+  pem: env.GITHUB_APP_PRIVATE_KEY,
+  repository: env.GITHUB_REPOSITORY,
+  api: env.GITHUB_API_URL,
+});
+
+const appOf = (env: ReadTokenEnv): App | null => appFrom(appValuesOf(env));
 
 /**
  * App として呼ぶ口（`GET /app/hook/*` など。インストールのトークンでは読めない）の JWT。App の値が無い・鍵を読めなければ null。
  * JWT はログに出さない
  */
 export async function appJwt(env: ReadTokenEnv, now: number = Date.now()): Promise<string | null> {
-  const app = appOf(env);
+  const app = appKeyFrom(appValuesOf(env));
   return app === null ? null : await signJwt(app.appId, app.pem, now);
+}
+
+/**
+ * App の持ち主（個人・組織）のログイン名。非公開の App は持ち主のアカウントにしか入らないので、Worker のアカウントはこれで分かる
+ * （リポジトリの名前を置かない配りが、よそのアカウントのリポジトリを見分けるのに使う）。読めなければ null
+ */
+export async function appOwner(
+  env: ReadTokenEnv,
+  fetcher: typeof fetch,
+  now: number = Date.now(),
+): Promise<string | null> {
+  const app = appKeyFrom(appValuesOf(env));
+  if (app === null) return null;
+  const key = `${app.appId}\n${app.api}`;
+  const known = owners.get(key);
+  if (known !== undefined) return known;
+  const jwt = await signJwt(app.appId, app.pem, now);
+  if (jwt === null) return null;
+  const found = await callGithub(fetcher, `${app.api}/app`, jwt, { method: "GET" });
+  const owner = appOwnerOf(found.json);
+  if (owner === null) {
+    console.error(`App の持ち主を読めませんでした（HTTP ${found.status}）`);
+    return null;
+  }
+  owners.set(key, owner);
+  return owner;
 }
 
 /** トークンに頼む権限。関数なら、`GET /repos/{owner}/{repo}/installation` の答えから決める */
