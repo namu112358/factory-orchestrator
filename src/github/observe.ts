@@ -7,6 +7,7 @@ import { RequestError } from "@octokit/request-error";
 import type { Naming } from "../repository/core/naming.ts";
 import { type GithubClient, githubClient } from "./client.ts";
 import {
+  authorToAsk,
   candidateRefs,
   needsBehindRead,
   needsConflictRead,
@@ -185,6 +186,21 @@ async function readFiles(
 }
 
 /**
+ * 自動で拾いうる Issue（PR が無い）を書いた人（core の authorToAsk）の書き込みの権限。聞かなければ writer は null。
+ * 拾うかだけに使う
+ */
+function authorWriter(
+  issueJson: unknown,
+  row: PullRow | null,
+  from: { askAuthor?: boolean; isWriter?: (login: string) => Promise<WriterAnswer> },
+): Promise<WriterAnswer> {
+  const login = from.askAuthor && row === null ? authorToAsk(issueJson) : null;
+  if (login === null || from.isWriter === undefined)
+    return Promise.resolve({ writer: null, asked: false });
+  return from.isWriter(login);
+}
+
+/**
  * 1 つの Issue の今の姿を読む。Issue（1 回）・その Issue のブランチの PR（`head=` で絞って、ブランチの名前ごとに 1 回。既定の形なら
  * 1 回）と、開いた PR があれば頭の commit のチェック（1 回）とレビュー（1 回）。チェックが通った・CI のチェックが無いときは、
  * 土台と衝突しているかを PR 1 つの答えで読む（1 回。一覧の答えには無い。needsConflictRead）。列から外れた PR が通っていれば、
@@ -194,6 +210,8 @@ async function readFiles(
  * 人ごとに聞き、権限がある人のレビューも数える（聞けない・権限が無い人は数えない）。GitHub に実際に聞いた回数は calls に足す。
  * isWriter が無ければ聞かない（author_association で数える人と Pullfrog だけ）。
  * from.wantFiles が真で、開いた PR の頭が from.touchSha（前に変更ファイルを読んだ頭）と違えば、変更ファイルも読む（1 回）
+ * askAuthor（自動のリファインメントで拾う設定）なら、PR の無い、自動で拾いうる Issue を書いた人のうち、内の人にも bot にも
+ * 見えない人の権限も isWriter で聞く（core の authorToAsk。答えは Observed.authorTrust）
  */
 export async function readObserved(
   env: ReadEnv,
@@ -206,6 +224,7 @@ export async function readObserved(
     isWriter?: (login: string) => Promise<WriterAnswer>;
     wantFiles?: boolean;
     touchSha?: string | null;
+    askAuthor?: boolean;
   } = {},
 ): Promise<ObservedRead> {
   const token = await readToken(env, fetcher);
@@ -281,7 +300,9 @@ export async function readObserved(
         if (answer.writer === true) writers.add(login);
       }
     }
-    const reads = { issue: issueJson, pulls, ...detail, writers };
+    const author = await authorWriter(issueJson, row, from);
+    if (author.asked) calls++;
+    const reads = { issue: issueJson, pulls, ...detail, writers, authorWriter: author.writer };
     const observed =
       row === null ? observe(reads, naming) : await readMore(reads, row, naming, { client, repo });
     if (observed === null)

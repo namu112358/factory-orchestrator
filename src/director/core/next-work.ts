@@ -1,8 +1,45 @@
 import type { LabelFlags } from "../../flow/core/labels.ts";
 import { autoRefinable, excluded } from "../../flow/core/triage.ts";
 import type { Job, Phase, RunEnd } from "../../flow/core/types.ts";
+import type { AuthorTrust } from "../../github/core/observe.ts";
 
 export type NextWork = { phase: Phase; job?: Job; auto?: boolean };
+
+/** 最後に閉じた後（今の仕事のまとまり）に、係の回が無い。自動で拾えるのは、この Issue だけ（autoSkipOf と、指揮が書いた人を聞くかの両方が使う） */
+export function noRunsYet(ledger: {
+  closedAt: number | null;
+  runs: readonly { requestedAt: number }[];
+}): boolean {
+  const opened = ledger.closedAt ?? Number.NEGATIVE_INFINITY;
+  return !ledger.runs.some((r) => r.requestedAt > opened);
+}
+
+/** 自動で拾える Issue を、書いた人で拾わなかった理由（outside: 外の人・unverified: 確かめられなかった） */
+export type AutoSkip = Exclude<AuthorTrust, "trusted">;
+
+/**
+ * 優先度のラベルで自動で拾ってよいか。書いた人を信頼できない Issue は、自動では拾わない（人が付けた next:refine などの札は、
+ * 書いた人を問わず進める）。信頼が無い姿は確かめられなかったとして拾わない
+ */
+export const autoPick = (options: { autoRefine?: boolean }, issue: { authorTrust?: AuthorTrust }) =>
+  options.autoRefine === true && (issue.authorTrust ?? "unverified") === "trusted";
+
+/**
+ * 自動で拾える新しい Issue（係の回も PR も無い、開いた autoRefinable の Issue）を、書いた人を信頼できずに拾わなかった理由。
+ * d は書いた人を信頼しないで決めた結果で、何もせず人の番にいるときだけ答える（人が next:refine を付けたものは仕事になる）。
+ * 拾った・拾わない理由が無ければ null
+ */
+export function autoSkipOf(
+  d: { phase: Phase; job: Job | null; wait: unknown },
+  issue: { open: boolean; pull: unknown; labels: readonly string[]; authorTrust?: AuthorTrust },
+  ledger: Parameters<typeof noRunsYet>[0],
+  { autoRefine }: { autoRefine?: boolean },
+): AutoSkip | null {
+  const trust = issue.authorTrust ?? "unverified";
+  if (!autoRefine || trust === "trusted" || !autoRefinable(issue.labels)) return null;
+  const idle = d.phase === "human-driven" && d.job === null && d.wait === null;
+  return idle && issue.open && issue.pull === null && noRunsYet(ledger) ? trust : null;
+}
 
 /**
  * plan の 8 段め（次の仕事）のうち、合図と最後の回から決まるもの。自動で拾う（flow/core/triage.ts）のは、このまとまりで係が
