@@ -1,5 +1,5 @@
 import type { LabelFlags } from "../../flow/core/labels.ts";
-import { autoRefinable } from "../../flow/core/triage.ts";
+import { autoRefinable, excluded } from "../../flow/core/triage.ts";
 import type { Job, Phase, RunEnd } from "../../flow/core/types.ts";
 
 export type NextWork = { phase: Phase; job?: Job; auto?: boolean };
@@ -30,3 +30,10 @@ export function nextWork(
  */
 export const blockedStart = (job: Job | null, blockedBy = 0): number =>
   job === "refine" || job === "implement" ? blockedBy : 0;
+
+/**
+ * 実装しない種類（flow.json の triage の exclude）は、人や回が合図を付けても新しく着手しない（Epic まるごとを 1 本の PR に
+ * しない）。直し・起こし直しは止めない（blockedStart と同じ）
+ */
+export const excludedStart = (job: Job | null, labels: readonly string[]): boolean =>
+  (job === "refine" || job === "implement") && excluded(labels);
