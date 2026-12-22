@@ -5,7 +5,7 @@ import { findingsComment, type FindingsComment } from "./core/findings.ts";
 import { prepareRecord } from "./forward.ts";
 
 /**
- * コメントは全部の記録で書き直されるので、もうある行は入れない。1 文にまとめるのは、指摘の数だけ文を流さないため
+ * コメントは前の記録も載せて書き直されるので、もうある行は入れない。1 文にまとめるのは、指摘の数だけ文を流さないため
  */
 function findingsRecord(env: Env, comment: FindingsComment, receivedAt: number): RecordStatement {
   return {
@@ -29,7 +29,7 @@ function findingsRecord(env: Env, comment: FindingsComment, receivedAt: number):
 /**
  * push の前に手元で突き返された記録（PR のコメント）を、D1 の local_findings に写す。
  * isWriter: 書き手に書き込みの権限があるか（聞けなければ null）。author_association で分からない人だけ聞く。
- * 写せなくても受け口は落とさない（コメントには残っていて、次に書き直されたときに全部を送り直す）
+ * 写せなくても受け口は落とさない（コメントには残っていて、次に書き直されたときに、長くて省かれた古い分のほかは送り直す）
  */
 export async function keepFindings(
   env: Env,

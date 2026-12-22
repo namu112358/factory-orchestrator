@@ -1,6 +1,7 @@
 -- push の前に手元で突き返された記録（検査とレビュー役。.claude/hooks/push-report.mjs が PR のコメントに書く）を写す表。
 -- 手元で直した指摘は CI に出ないので、どの段が何回・何を止めたかを PR をまたいで数えるために残す（queries/local-findings.sql）。
 -- ほかの表と違って中身（output）も残す。書く側が秘密の値と手元のパスを伏せ、PR のコメントに載せた文と同じもの。
+-- コメントを後から直しても・消しても、ここの行は変わらない（伏せ漏れを消すときは、この表の行も人が消す）。
 -- 配る順: 先にこのマイグレーションを当て、その後で Worker を配る。
 CREATE TABLE local_findings (
   repository TEXT NOT NULL,

@@ -75,7 +75,9 @@ describe("手元の指摘を D1 に写す", () => {
     const f = await Factory.create("live");
     f.github.permissions.set("hidden-member", "write");
     f.github.permissions.set("stranger", "read");
+    f.github.permissionFailures.set("unasked", 403);
     await f.webhook(comment([LINT], { association: "NONE", login: "stranger" }));
+    await f.webhook(comment([LINT], { association: "NONE", login: "unasked" }));
     expect(await stored()).toEqual([]);
     await f.webhook(comment([LINT], { association: "NONE", login: "hidden-member" }));
     expect(await stored()).toEqual([lintRow]);
