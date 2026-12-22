@@ -1,5 +1,6 @@
 import * as v from "valibot";
 
+import { byCodeUnit } from "../../flow/core/order.ts";
 import { login, loginKey } from "../../flow/core/person.ts";
 import { WIP_LIMIT } from "../../flow/core/rules.ts";
 import { decimalInt, envValue } from "../../flow/core/schema.ts";
@@ -264,7 +265,7 @@ function envPeople(
   people: Map<string, PortSet>,
   problems: string[],
 ): void {
-  const sorted = [...raws].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const sorted = raws.toSorted(([a], [b]) => byCodeUnit(a, b));
   sorted.forEach(([suffix, raw], i) => {
     const what = `人ごとの口の値の ${i + 1} 人め（名前の順）`;
     const key = loginOfVarSuffix(suffix);
