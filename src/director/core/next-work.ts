@@ -1,4 +1,4 @@
-import type { LabelFlags } from "../../flow/core/labels.ts";
+import { type LabelFlags, labelFlags } from "../../flow/core/labels.ts";
 import { autoRefinable, excluded } from "../../flow/core/triage.ts";
 import type { Job, Phase, RunEnd } from "../../flow/core/types.ts";
 import type { AuthorTrust } from "../../github/core/observe.ts";
@@ -12,6 +12,88 @@ export function noRunsYet(ledger: {
 }): boolean {
   const opened = ledger.closedAt ?? Number.NEGATIVE_INFINITY;
   return !ledger.runs.some((r) => r.requestedAt > opened);
+}
+
+/** 最後に閉じた後（今の仕事のまとまり）に、係の実装の回がある（plan.ts の derive の mine と同じ数え方） */
+function implementedYet(ledger: {
+  closedAt: number | null;
+  runs: readonly { requestedAt: number; job: Job }[];
+}): boolean {
+  const opened = ledger.closedAt ?? Number.NEGATIVE_INFINITY;
+  return ledger.runs.some((r) => r.requestedAt > opened && r.job === "implement");
+}
+
+/**
+ * 閉じる言葉でこの Issue を指す人の PR を読むか（github/core/linked.ts の needsLinkedRead の want）。係の実装の回があれば、人の
+ * PR があっても止めないので読まない（null）。このまとまりに係の回があれば、合図のラベルを問わず読む（any）
+ */
+export function linkedWant(ledger: Parameters<typeof implementedYet>[0]): "signal" | "any" | null {
+  if (implementedYet(ledger)) return null;
+  return noRunsYet(ledger) ? "signal" : "any";
+}
+
+/** 人の PR が閉じる言葉で指していれば、止める新しい着手（出し直し・直しは止めない） */
+const startJobs: ReadonlySet<Job | null> = new Set<Job | null>(["refine", "implement"]);
+
+/** 起動を止める人の PR（閉じる言葉でこの Issue を指す。github/core/linked.ts）の番号。止めなければ null */
+function linkedHolding(
+  issue: { pull: { state: string } | null; linkedPull?: number | null; labels: readonly string[] },
+  ledger: Parameters<typeof implementedYet>[0],
+): number | null {
+  const linked = issue.linkedPull ?? null;
+  if (linked === null || issue.pull?.state === "open" || labelFlags(issue.labels).human) {
+    return null;
+  }
+  return implementedYet(ledger) ? null : linked;
+}
+
+/**
+ * 枝の形に合わない人の PR が閉じる言葉でこの Issue を指すなら、新しい着手（整え・実装）の job を持たせない（blockedStart・
+ * excludedStart と同じく、待ちの状態のままにする。毎時の突き合わせが見直すので、PR が閉じれば起動する。書き込みは linkedPlan が human-driven と同じにする）。
+ * 係の実装の回があるまとまり・枝の形の開いた PR があるとき・出し直し（reissue）は変えない
+ */
+export function linkedStart<D extends { job: Job | null; reissue: Job | null }>(
+  d: D,
+  issue: Parameters<typeof linkedHolding>[0],
+  ledger: Parameters<typeof implementedYet>[0],
+): D {
+  if (d.reissue !== null || !startJobs.has(d.job)) return d;
+  return linkedHolding(issue, ledger) === null ? d : { ...d, job: null };
+}
+
+/**
+ * 人の PR があるので新しい着手を止めたときの、その PR の番号（GET /state に出す）。p は関門の前の plan の結果で、前提・
+ * 実装しない種類で止めたときは、そちらを理由にする。ほかは null
+ */
+export function linkedHoldOf(
+  p: { phase: Phase; job: Job | null; wait: unknown; blockedBy: number; excluded: boolean },
+  issue: Parameters<typeof linkedHolding>[0],
+  ledger: Parameters<typeof implementedYet>[0],
+): number | null {
+  if (p.phase !== "refine-wait" && p.phase !== "implement-wait") return null;
+  if (p.job !== null || p.wait !== null) return null;
+  return p.blockedBy > 0 || p.excluded ? null : linkedHolding(issue, ledger);
+}
+
+/**
+ * 前提・実装しない種類で止めた後に、人の PR で新しい着手を止める。人の PR で止めた Issue は、待ちの状態に残しても、
+ * ステータスもラベルも人の進めに任せる（writePhase を human-driven と同じ書き込みにする）
+ */
+export function linkedPlan<
+  D extends { job: Job | null; reissue: Job | null; phase: Phase; wait: unknown },
+>(
+  d: D,
+  stop: { blockedBy: number; excluded: boolean },
+  issue: Parameters<typeof linkedHolding>[0],
+  ledger: Parameters<typeof implementedYet>[0],
+): D & { writePhase: Phase } {
+  const held = linkedStart(
+    stop.blockedBy > 0 || stop.excluded ? { ...d, job: null } : d,
+    issue,
+    ledger,
+  );
+  const linked = linkedHoldOf({ ...held, ...stop }, issue, ledger) !== null;
+  return { ...held, writePhase: linked ? "human-driven" : held.phase };
 }
 
 /** 自動で拾える Issue を、書いた人で拾わなかった理由（outside: 外の人・unverified: 確かめられなかった） */
