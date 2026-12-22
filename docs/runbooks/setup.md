@@ -112,8 +112,10 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 
 ## CodeQL を高度な設定にする（持ち主の作業）
 
-CodeQL は `.github/workflows/codeql.yml`（高度な設定）で流します。既定の設定が入っている間は、このワークフローの結果は受け付けられず、`Analyze (<言語>)` の実行が落ちます（門のチェック `CodeQL` は既定の設定が付けるので、PR は止まらない）。
+CodeQL は `.github/workflows/codeql.yml`（高度な設定）で流します。既定の設定が入っている間は、このワークフローの結果は受け付けられず、`Analyze (<言語>)` が落ち、門のチェック `CodeQL` は `neutral`（Error when processing the SARIF file）で付きます（PR #884 で確かめた）。そのため、既定の設定を先に切ります。
 
-1. `codeql.yml` を入れる PR を、既定の設定が入ったまま main に入れます。先に切ると、PR の merge の commit に `codeql.yml` が無い間、どの PR にも `CodeQL` が付かず、門で止まります。
-2. 入ったらすぐ、Settings → Code security → Code scanning の「CodeQL analysis」の `…` から、既定の設定を切ります（Disable CodeQL）。
-3. 開いている PR のうち、`CodeQL` が付いていない・`Analyze` が落ちているものは、Actions の CodeQL の実行を流し直す（Re-run failed jobs）か、土台を取り込みます（update-branch）。
+1. Settings → Code security → Code scanning の「CodeQL analysis」の `…` から、既定の設定を切ります（Disable CodeQL）。ここから 3 までの間に開いた・push した PR には、`CodeQL` が付きません。
+2. `codeql.yml` を入れる PR の CodeQL の実行を、Actions で流し直し（Re-run failed jobs）、`CodeQL` が success になったら、すぐ main に入れます。
+3. main への push の CodeQL の実行が通ったことを確かめます（落ちていれば流し直す）。
+4. 1 から 3 の間に開いた・push した PR は、土台を取り込みます（update-branch）。すでに `CodeQL` が success の PR は、そのままでよい見込みです。
+5. PR の `CodeQL` が `1 configuration not found`（`Default setup`）の `neutral` になるときは、Security → Code scanning の Tool status で、`Default setup` の構成を削除します。
