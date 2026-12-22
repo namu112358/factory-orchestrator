@@ -203,7 +203,7 @@ function checkGates(c: MergifyConfig): void {
     })),
     [
       {
-        // 元の PR が列にいる間は当てない（列の試しの PR で、言語ごとに付く CodeQL の neutral で外れないように）
+        // 元の PR が列にいる間は当てない（列の試しの PR に App のチェックが付かずに、時間切れで外れないように）
         if: [
           "-head~=^mergify/merge-queue/",
           "-head~=^release-please--",
