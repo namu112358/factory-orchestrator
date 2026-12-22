@@ -61,9 +61,13 @@ export function needsLinkedRead(
   autoPick: boolean,
 ): boolean {
   if (issue === null || !issue.open || pull?.state === "open") return false;
-  const f = labelFlags(issue.labels);
-  if (f.human) return false;
+  if (labelFlags(issue.labels).human) return false;
   // 答えのコメントで人待ちが解ける見直しは、state:needs-* が付いたまま起動するので、係の回があれば人待ちのラベルでも読む
-  if (want === "any") return true;
-  return !humanHeld(f) && (f.implement || f.refine || (autoPick && autoRefinable(issue.labels)));
+  return want === "any" || signalled(issue.labels, autoPick);
+}
+
+function signalled(labels: readonly string[], autoPick: boolean): boolean {
+  const f = labelFlags(labels);
+  if (humanHeld(f)) return false;
+  return f.implement || f.refine || (autoPick && autoRefinable(labels));
 }

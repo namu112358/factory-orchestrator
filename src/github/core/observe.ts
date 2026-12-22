@@ -554,6 +554,11 @@ export type Reads = {
   linked?: unknown;
 };
 
+/** 開いた PR の一覧を読まなかった見直しでは、人の PR は無いとする */
+function linkedOf(linked: unknown, issue: number): number | null {
+  return linked === undefined ? null : pickLinkedPull(linked, issue);
+}
+
 /**
  * 読まなかった答えの値は none・null・false にする。閉じた・マージされた PR のチェックとレビューは読まない（決めるのに使わない）
  */
@@ -563,7 +568,7 @@ export function observe(reads: Reads, naming: Naming = DEFAULT_NAMING): Observed
   const issue = {
     ...base,
     authorTrust: authorTrustOf(reads.issue, reads.authorWriter),
-    linkedPull: reads.linked === undefined ? null : pickLinkedPull(reads.linked, base.issue),
+    linkedPull: linkedOf(reads.linked, base.issue),
   };
   const row = pickPull(reads.pulls, issue.issue, naming);
   if (row === null) return { ...issue, pull: null };
