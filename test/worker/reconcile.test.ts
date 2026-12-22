@@ -11,6 +11,7 @@ import { MAX_FORWARD_ATTEMPTS } from "../../src/d1/core/retry.ts";
 import { promiseOf } from "../../src/flow/core/promise.ts";
 import { GITHUB_API_VERSION } from "../../src/github/api.ts";
 import { MAIN_CI_LABEL, mainCiMarker, markedSha } from "../../src/github/core/main-ci-request.ts";
+import { parentCloseComment } from "../../src/github/core/parent-issue.ts";
 import worker from "../../src/index.ts";
 import { forwardPending } from "../../src/ingest/forward.ts";
 import { NET_LIMIT } from "../../src/reconcile/core/reconcile.ts";
@@ -519,6 +520,48 @@ describe("土台のブランチの CI の落ちを Issue にする（Issue #617�
     }) as typeof fetch;
     const result = await runReconcile(f.workerEnv(), fetcher);
     expect(result).toMatchObject({ status: "ok", apiCalls: 2, issues: 1, swept: 1 });
+    expect(f.statusQueue).toEqual([]);
+  });
+});
+
+describe("閉じた親に開いた子があれば、親を開け直す確かめを積む（Issue #778）", () => {
+  it("親を持つ開いた子から親ごとに 1 つ積み、係が閉じた親を開け直す", async () => {
+    const f = await Factory.create("live");
+    const parent = 8100;
+    f.github.labels.set(parent, new Set());
+    f.github.close(parent);
+    f.github.closeInfo.set(parent, { reason: "completed", at: Date.now() });
+    f.github.addComment(parent, parentCloseComment(8101), Date.now() - 1000);
+    f.github.parents.set(8101, parent);
+    f.github.close(8101);
+    for (const child of [8102, 8103]) {
+      f.github.parents.set(child, parent);
+      f.github.labels.set(child, new Set());
+    }
+    // 開いている親の子も積む（受け手が親を引いて、開いていれば書かない）
+    f.github.labels.set(8110, new Set());
+    f.github.parents.set(8111, 8110);
+    f.github.labels.set(8111, new Set());
+
+    await f.cron();
+    expect(f.statusQueue.map((m) => m.body)).toEqual([
+      { kind: "parent-issue-reopen", child: 8111 },
+      { kind: "parent-issue-reopen", child: 8103 },
+    ]);
+    await f.pump();
+    expect(f.github.closed.has(parent)).toBe(false);
+    expect(f.github.comments.get(parent)).toHaveLength(2);
+    expect(f.github.writes.filter((w) => w.path.includes("/issues/8110"))).toEqual([]);
+  });
+
+  it("積めなくても、突き合わせは落とさない", async () => {
+    const f = await Factory.create("live");
+    f.github.labels.set(8120, new Set());
+    f.github.parents.set(8121, 8120);
+    f.github.labels.set(8121, new Set());
+    f.queueDown = true;
+    const result = await f.cron();
+    expect(result.status).toBe("ok");
     expect(f.statusQueue).toEqual([]);
   });
 });

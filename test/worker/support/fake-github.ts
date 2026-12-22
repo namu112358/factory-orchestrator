@@ -6,10 +6,14 @@
  * - `POST /repos/{owner}/{repo}/issues/{n}/labels`（`{ labels: [...] }`）: 足して 200。付いていても同じ。
  * - `POST /graphql`（`markPullRequestReadyForReview`。変数 id は PR の node_id `PR_<番号>`）: その PR の draft を外す。
  * - `PATCH /repos/{owner}/{repo}/issues/{n}`（`{ status: 名前 }`）: Issue のステータスを、その名前にする（分類は既定の名前から。
- *   知らない番号は 404）。`{ state: "closed" }` なら閉じる。
+ *   知らない番号は 404）。`{ state: "closed" }` なら閉じ（`state_reason` と閉じた時刻を残す）、`{ state: "open" }` なら開ける。
  * - `POST /repos/{owner}/{repo}/issues`（`{ title, body, labels }`）: 次の番号で Issue を作り、`created` に積んで 201。
  * - `PUT /repos/{owner}/{repo}/pulls/{n}/update-branch`（`{ expected_head_sha }`）: 本物と同じに、頭が expected_head_sha と違う・
  *   土台より遅れていない（`behindBy` が 0）なら 422。取り込めたら、頭の commit を `mergedSha` にし、遅れを 0 にして 202。
+ * - `POST /repos/{owner}/{repo}/issues/{n}/assignees`（`{ assignees }`）: PR の担当者に足して 201（本物と同じに、`unassignable` の人は
+ *   黙って外す）。
+ * - `POST /repos/{owner}/{repo}/pulls/{n}/requested_reviewers`（`{ reviewers }`）: レビューを頼んで 201。PR の作者（`author`。
+ *   無ければ係の bot）その人なら、本物と同じに 422。
  *
  * 読む口（毎時の突き合わせが呼ぶ。ラベルは書く口と同じものを返す）:
  * - `GET /repos/{owner}/{repo}/issues?state=open&per_page=&page=`: 開いている Issue とラベル（`bodies` に置いた Issue は本文も）
@@ -18,7 +22,9 @@
  * - `GET /repos/{owner}/{repo}/issues/{n}`: 1 つの Issue の開閉（知らない番号は 404）
  * - `GET /repos/{owner}/{repo}/issues/{n}/labels`: 1 つの Issue に付いているラベル（ラベルの写しの受け手も呼ぶ）
  * - `GET /repos/{owner}/{repo}/issues/{n}/parent`: 親の Issue（`parents` に置いたもの。無ければ 404）。`sub_issues_summary` は、
- *   `parents` で同じ親を持つ子の数と、そのうち閉じた数
+ *   `parents` で同じ親を持つ子の数と、そのうち閉じた数。Issue の答えには、閉じた Issue の `state_reason`・`closed_at`
+ *   （`closeInfo` に置いたもの）と、親を持つ Issue の `parent_issue_url` も入る
+ * - `GET /repos/{owner}/{repo}/issues/{n}/comments?since=`: コメント（`comments` と、その書いた時刻）。since より前は返さない
  * - `GET /repos/{owner}/{repo}/issues/comments/{id}`: 1 つのコメント（`issueComments` に置いたもの。知らない番号は 404。
  *   `issue_url` は、置いた `repository`（無ければ呼ばれたリポジトリ）のその Issue）
  * - `GET /repos/{owner}/{repo}/pulls`: PR（`pulls` に置いたもの）
@@ -36,6 +42,13 @@
  * - `GET /repos/{owner}/{repo}/hooks/{id}/deliveries?per_page=&cursor=`: Webhook の配達（`deliveries` に置いたもの。新しい順に
  *   置く。次のページがあれば、本物と同じに `Link` の `rel="next"` に cursor を付けて返す。`deliveriesStatus` を置くと、その
  *   status で失敗する）
+ * - `GET /repos/{owner}/{repo}`: リポジトリの `id`（`repositoryId`）
+ * - `GET /app/hook/config`: App の Webhook の設定（`appHookUrl` を `url` に返す。置かなければ 404）
+ * - `GET /app/hook/deliveries?per_page=&cursor=`: App の Webhook の配達（`appDeliveries` に新しい順に置く。ページは
+ *   リポジトリの Webhook の配達と同じ。`appDeliveriesStatus` を置くと、その status で失敗する）
+ *
+ * App のトークン（`GET /repos/{owner}/{repo}/installation`・`POST /app/installations/{id}/access_tokens`）は、インストールの
+ * ID `FAKE_INSTALLATION_ID` で、トークン `FAKE_INSTALLATION_TOKEN` を作る。呼ばれた口と `authorization` は `authorizations` に積む。
  *
  * Issue の開閉・ラベル・PR は、テストが人の手の代わりに変える（`addLabel`・`close`・`pulls`）。
  * 書く口で本当に変わったラベル（付いていなかったものを付けた・付いていたものを外した）は、`echoes` に積む
@@ -60,6 +73,12 @@ export type FakePull = {
    */
   mergeable?: boolean | null;
   mergeableState?: string;
+  /** PR の作者（無ければ係の bot） */
+  author?: string;
+  /** 担当者（POST /issues/{n}/assignees で足す） */
+  assignees?: string[];
+  /** レビューを頼んだ人（POST /pulls/{n}/requested_reviewers で足す） */
+  requested?: string[];
   /** 土台より遅れている commit の数（compare の behind_by）。無ければ 0 */
   behindBy?: number;
   /** update-branch で取り込んだ後の頭の commit（無ければ取り込めない。422 を返す） */
@@ -67,6 +86,18 @@ export type FakePull = {
 };
 
 export const FAKE_REPOSITORY = "owner/repo";
+
+export const FAKE_INSTALLATION_ID = 77;
+
+/** 本物のトークンではない */
+export const FAKE_INSTALLATION_TOKEN = "fake-installation-token";
+
+type FakeDelivery = {
+  id: number;
+  delivered_at: string;
+  status_code: number;
+  repository_id?: number | null;
+};
 
 /** 本物なら Webhook が届く。labels は変えた後のラベルの一覧 */
 export type FakeLabelChange = {
@@ -120,10 +151,17 @@ export class FakeGithub {
   readonly permissionFailures = new Map<string, number>();
   readonly hooks: { id: number; config: { url: string } }[] = [];
   /** hook の ID → 新しい順の配達 */
-  readonly deliveries = new Map<
-    number,
-    { id: number; delivered_at: string; status_code: number }[]
-  >();
+  readonly deliveries = new Map<number, FakeDelivery[]>();
+  /** `GET /repos/{owner}/{repo}` の id */
+  repositoryId = 4242;
+  /** App の Webhook の config.url（null なら `GET /app/hook/config` は 404） */
+  appHookUrl: string | null = null;
+  /** 新しい順の、App の Webhook の配達 */
+  readonly appDeliveries: FakeDelivery[] = [];
+  /** 置くと、`GET /app/hook/deliveries` がこの status で失敗する */
+  appDeliveriesStatus: number | null = null;
+  /** 呼ばれた口と、その authorization の見出し */
+  readonly authorizations: { method: string; path: string; authorization: string | null }[] = [];
   /** 置くと、`GET /hooks` がこの status で失敗する */
   hooksStatus: number | null = null;
   /** 置くと、`GET /hooks/{id}/deliveries` がこの status で失敗する */
@@ -133,6 +171,10 @@ export class FakeGithub {
   hangNext = 0;
   /** `PUT /pulls/{n}/update-branch` が受けた頼み（断ったものも） */
   readonly branchUpdates: { pr: number; expectedHeadSha: string | undefined }[] = [];
+  /** 担当者に足せない人（小文字のログイン名） */
+  readonly unassignable = new Set<string>();
+  /** 置いた回数だけ、`POST /issues/{n}/assignees` が 503 で失敗する */
+  failAssignees = 0;
   /** 置くと、markPullRequestReadyForReview に、200 でこの誤りを返す（draft は外さない） */
   graphqlErrors: { type?: string; message: string }[] | null = null;
 
@@ -143,6 +185,18 @@ export class FakeGithub {
 
   /** POST /issues/{n}/comments */
   readonly comments = new Map<number, string[]>();
+
+  /** comments と同じ並びの、書いた時刻（UNIX 時刻のミリ秒） */
+  readonly commentedAt = new Map<number, number[]>();
+
+  /** 閉じた Issue の閉じ方と時刻 */
+  readonly closeInfo = new Map<number, { reason: string; at: number }>();
+
+  /** at に書いたコメントを置く（Webhook は送らない） */
+  addComment(issue: number, body: string, at: number = Date.now()): void {
+    this.comments.set(issue, [...(this.comments.get(issue) ?? []), body]);
+    this.commentedAt.set(issue, [...(this.commentedAt.get(issue) ?? []), at]);
+  }
 
   /** コメントの番号 → `GET /issues/comments/{id}` の答えの元 */
   readonly issueComments = new Map<number, { issue: number; body: string; repository?: string }>();
@@ -177,6 +231,11 @@ export class FakeGithub {
     const url = new URL(request.url);
     const { pathname } = url;
     this.calls.push({ method: request.method, path: decodeURIComponent(pathname) });
+    this.authorizations.push({
+      method: request.method,
+      path: decodeURIComponent(pathname),
+      authorization: request.headers.get("authorization"),
+    });
     if (this.hangNext > 0) {
       this.hangNext--;
       const { signal } = request;
@@ -190,17 +249,21 @@ export class FakeGithub {
     }
     if (request.method === "GET") return this.read(pathname, url.searchParams, url);
     if (request.method === "POST" && pathname === "/graphql") return this.graphql(request);
+    if (request.method === "POST" && pathname === ACCESS_TOKENS_PATH) return installationToken();
     const updating = /^\/repos\/[^/]+\/[^/]+\/pulls\/(\d+)\/update-branch$/u.exec(pathname);
     if (request.method === "PUT" && updating)
       return this.updateBranch(Number(updating[1]), request);
+    const assigning = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/assignees$/u.exec(pathname);
+    if (request.method === "POST" && assigning) return this.assign(Number(assigning[1]), request);
+    const reviewing = /^\/repos\/[^/]+\/[^/]+\/pulls\/(\d+)\/requested_reviewers$/u.exec(pathname);
+    if (request.method === "POST" && reviewing)
+      return this.requestReviewers(Number(reviewing[1]), request);
     const commented = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/comments$/u.exec(pathname);
     if (request.method === "POST" && commented) {
       const issue = Number(commented[1]);
       const body = await request.json<{ body?: string }>();
-      const list = this.comments.get(issue) ?? [];
-      list.push(String(body.body ?? ""));
-      this.comments.set(issue, list);
-      return Response.json({ id: list.length }, { status: 201 });
+      this.addComment(issue, String(body.body ?? ""));
+      return Response.json({ id: this.comments.get(issue)?.length }, { status: 201 });
     }
     if (request.method === "POST" && /^\/repos\/[^/]+\/[^/]+\/issues$/u.test(pathname)) {
       return this.createIssue(request);
@@ -209,8 +272,8 @@ export class FakeGithub {
     if (request.method === "PATCH" && patched) {
       const issue = Number(patched[1]);
       if (!this.labels.has(issue)) return Response.json({ message: "Not Found" }, { status: 404 });
-      const body = await request.json<{ status?: string; state?: string }>();
-      if (body.state === "closed") this.closed.add(issue);
+      const body = await request.json<{ status?: string; state?: string; state_reason?: string }>();
+      this.patchState(issue, body);
       const category: Record<string, string> = {
         Backlog: "backlog",
         Todo: "planned",
@@ -299,8 +362,50 @@ export class FakeGithub {
       merged_at: p.mergedAt,
       mergeable: p.mergeable === undefined ? true : p.mergeable,
       mergeable_state: p.mergeableState ?? "clean",
+      user: { login: p.author ?? "n-factory-orchestrator[bot]" },
+      assignees: (p.assignees ?? []).map((login) => ({ login })),
+      requested_reviewers: (p.requested ?? []).map((login) => ({ login })),
       ...this.repos(p),
     };
+  }
+
+  /** 本物と同じに、足せない人（unassignable）は黙って外して 201 を返す */
+  private async assign(number: number, request: Request): Promise<Response> {
+    if (this.failAssignees > 0) {
+      this.failAssignees--;
+      return new Response(null, { status: 503 });
+    }
+    const pull = this.pulls.find((p) => p.number === number);
+    if (!pull) return Response.json({ message: "Not Found" }, { status: 404 });
+    const body = await request.json<{ assignees: string[] }>();
+    const now = pull.assignees ?? [];
+    const adding = body.assignees.filter(
+      (l) => !this.unassignable.has(l.toLowerCase()) && !now.includes(l),
+    );
+    pull.assignees = [...now, ...adding];
+    return Response.json(
+      { assignees: pull.assignees.map((login) => ({ login })) },
+      { status: 201 },
+    );
+  }
+
+  /** 本物と同じに、PR の作者その人には頼ませない（422） */
+  private async requestReviewers(number: number, request: Request): Promise<Response> {
+    const pull = this.pulls.find((p) => p.number === number);
+    if (!pull) return Response.json({ message: "Not Found" }, { status: 404 });
+    const body = await request.json<{ reviewers: string[] }>();
+    const author = (pull.author ?? "n-factory-orchestrator[bot]").toLowerCase();
+    if (body.reviewers.some((l) => l.toLowerCase() === author)) {
+      return Response.json(
+        { message: "Review cannot be requested from pull request author." },
+        {
+          status: 422,
+        },
+      );
+    }
+    const now = pull.requested ?? [];
+    pull.requested = [...now, ...body.reviewers.filter((l) => !now.includes(l))];
+    return Response.json(this.pullJson(pull), { status: 201 });
   }
 
   private repos(p: FakePull) {
@@ -321,10 +426,46 @@ export class FakeGithub {
       labels: this.labelsOf(issue).map((name) => ({ name })),
       ...(this.bodies.has(issue) ? { body: this.bodies.get(issue) } : {}),
       ...(this.statuses.has(issue) ? { status: this.statuses.get(issue) } : {}),
+      ...this.closedJson(issue),
+      ...(this.parents.has(issue)
+        ? {
+            parent_issue_url: `https://api.github.com/repos/${FAKE_REPOSITORY}/issues/${this.parents.get(issue)}`,
+          }
+        : {}),
       ...(this.blockedBy.has(issue)
         ? { issue_dependencies_summary: { blocked_by: this.blockedBy.get(issue) } }
         : {}),
     };
+  }
+
+  private patchState(issue: number, body: { state?: string; state_reason?: string }): void {
+    if (body.state === "open") this.closed.delete(issue);
+    if (body.state !== "closed") return;
+    this.closed.add(issue);
+    this.closeInfo.set(issue, { reason: body.state_reason ?? "completed", at: Date.now() });
+  }
+
+  private closedJson(issue: number) {
+    const info = this.closeInfo.get(issue);
+    if (!this.closed.has(issue) || info === undefined) return {};
+    return { state_reason: info.reason, closed_at: new Date(info.at).toISOString() };
+  }
+
+  private belowIssue(issue: number, kind: string | undefined, query: URLSearchParams): Response {
+    if (kind === "parent") return this.parentJson(issue);
+    return this.commentsJson(issue, query.get("since"));
+  }
+
+  private commentsJson(issue: number, since: string | null): Response {
+    const from = since === null ? -Infinity : Date.parse(since);
+    const at = this.commentedAt.get(issue) ?? [];
+    return Response.json(
+      (this.comments.get(issue) ?? []).flatMap((body, i) =>
+        (at[i] ?? 0) < from
+          ? []
+          : [{ id: i + 1, body, created_at: new Date(at[i] ?? 0).toISOString() }],
+      ),
+    );
   }
 
   private parentJson(child: number): Response {
@@ -371,8 +512,8 @@ export class FakeGithub {
       const issue = Number(issueLabels[1]);
       return Response.json(this.labelsOf(issue).map((name) => ({ name })));
     }
-    const parent = /^\/issues\/(\d+)\/parent$/u.exec(path);
-    if (parent) return this.parentJson(Number(parent[1]));
+    const below = /^\/issues\/(\d+)\/(parent|comments)$/u.exec(path);
+    if (below) return this.belowIssue(Number(below[1]), below[2], query);
     const one = /^\/issues\/(\d+)$/u.exec(path);
     if (one) {
       const issue = Number(one[1]);
@@ -433,20 +574,33 @@ export class FakeGithub {
     if (deliveries) {
       if (this.deliveriesStatus !== null)
         return Response.json({ message: "failed" }, { status: this.deliveriesStatus });
-      const all = this.deliveries.get(Number(deliveries[1])) ?? [];
-      const perPage = Number(query.get("per_page") ?? 30);
-      const from = Number(query.get("cursor") ?? 0);
-      const headers = new Headers();
-      if (url && from + perPage < all.length) {
-        const next = new URL(url);
-        next.searchParams.set("cursor", String(from + perPage));
-        headers.set("link", `<${next.toString()}>; rel="next"`);
-      }
-      return Response.json(all.slice(from, from + perPage), { headers });
+      return deliveryPage(this.deliveries.get(Number(deliveries[1])) ?? [], query, url);
     }
+    const app = this.appRead(pathname, path, query, url);
+    if (app) return app;
     const commit = this.commitRead(path);
     if (commit) return commit;
     return Response.json({ message: "Not Found" }, { status: 404 });
+  }
+
+  /** App の Webhook と、App のトークンを作るための口・リポジトリそのもの */
+  private appRead(
+    pathname: string,
+    path: string,
+    query: URLSearchParams,
+    url?: URL,
+  ): Response | null {
+    if (path === "") return Response.json({ id: this.repositoryId, full_name: FAKE_REPOSITORY });
+    if (path === "/installation")
+      return Response.json({ id: FAKE_INSTALLATION_ID, permissions: { repository_hooks: "read" } });
+    if (pathname === "/app/hook/config") {
+      if (this.appHookUrl === null) return Response.json({ message: "Not Found" }, { status: 404 });
+      return Response.json({ content_type: "json", insecure_ssl: "0", url: this.appHookUrl });
+    }
+    if (pathname !== "/app/hook/deliveries") return null;
+    if (this.appDeliveriesStatus !== null)
+      return Response.json({ message: "failed" }, { status: this.appDeliveriesStatus });
+    return deliveryPage(this.appDeliveries, query, url);
   }
 
   /** PR のレビューと変更ファイル */
@@ -467,4 +621,24 @@ export class FakeGithub {
     const checks = /^\/commits\/([^/]+)\/check-runs$/u.exec(path);
     return checks ? Response.json({ check_runs: this.checks.get(checks[1]) ?? [] }) : null;
   }
+}
+
+const ACCESS_TOKENS_PATH = `/app/installations/${FAKE_INSTALLATION_ID}/access_tokens`;
+
+function installationToken(): Response {
+  const expires = new Date(Date.now() + 3_600_000).toISOString();
+  return Response.json({ token: FAKE_INSTALLATION_TOKEN, expires_at: expires }, { status: 201 });
+}
+
+/** 配達の一覧の 1 ページ。次のページがあれば、本物と同じに `Link` の `rel="next"` に cursor を付ける */
+function deliveryPage(all: FakeDelivery[], query: URLSearchParams, url?: URL): Response {
+  const perPage = Number(query.get("per_page") ?? 30);
+  const from = Number(query.get("cursor") ?? 0);
+  const headers = new Headers();
+  if (url && from + perPage < all.length) {
+    const next = new URL(url);
+    next.searchParams.set("cursor", String(from + perPage));
+    headers.set("link", `<${next.toString()}>; rel="next"`);
+  }
+  return Response.json(all.slice(from, from + perPage), { headers });
 }

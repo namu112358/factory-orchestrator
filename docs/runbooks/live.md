@@ -42,7 +42,7 @@
 | 名前                                  | 値                                                       | 読むもの                                |
 | ------------------------------------- | -------------------------------------------------------- | --------------------------------------- |
 | `FACTORY_WORKER_URL`                  | Worker の URL（`https://` から、末尾の `/` なし）        | 指示文（`/claim`・`/done` の送り先）    |
-| `FACTORY_CLAIM_KEY`                   | `/claim` の鍵（下の「値の対応」）                        | 指示文（`X-Factory-Claim-Key` で送る）  |
+| `FACTORY_CLAIM_KEY`                   | `/claim` の鍵（下の「値の対応」。札に移す間だけ）        | 前の指示文と、札の無いときのフック      |
 | `FACTORY_SIGNAL_URL`                  | Worker の URL（フックを有効にするときだけ）              | フック（`.claude/hooks/notify.mjs`）    |
 | `FACTORY_SIGNAL_KEY`                  | フックの知らせの鍵（フックを有効にするときだけ）         | フック（`X-Factory-Signal-Key` で送る） |
 | `CLAUDE_CODE_ENABLE_TELEMETRY`        | `1`                                                      | Claude Code（OpenTelemetry）            |
@@ -149,7 +149,7 @@ ORDER BY c.issue, c.run, e.name;
 
 ### 4-1. 古い回のセッションが降りるか（Issue #65）
 
-`.claude/settings.json` の PreToolUse に、`owner-guard.mjs` が登録されています。環境変数は、指示文と同じ `FACTORY_WORKER_URL`・`FACTORY_CLAIM_KEY` を読みます（足す値は無い）。`/owner` の入った版の Worker をデプロイする前は、`/owner` が 404 を返し、フックは通します。マイグレーション `0013_rejections_owner.sql` は、その版のデプロイの前に当てます（後だと、`/owner` で断った記録が書けない。応答は変わらない）。
+`.claude/settings.json` の PreToolUse に、`owner-guard.mjs` が登録されています。`/claim` の答え（`/tmp/claim.json`）の合言葉で聞きます。無ければ、移す間は `FACTORY_CLAIM_KEY` で聞きます（足す値は無い）。`/owner` の入った版の Worker をデプロイする前は、`/owner` が 404 を返し、フックは通します。マイグレーション `0013_rejections_owner.sql` は、その版のデプロイの前に当てます（後だと、`/owner` で断った記録が書けない。応答は変わらない）。
 
 1. 鍵で `/owner` を呼び、答えの形を見ます（鍵は対話で入れ、コマンドの履歴に残さない）。
 

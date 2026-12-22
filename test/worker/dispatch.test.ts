@@ -151,6 +151,14 @@ function capturingEnv() {
   return { sent, env: { ...env, FIRE_QUEUE: queue("fire"), GITHUB_SYNC_QUEUE: queue("github") } };
 }
 
+/** /fire の本文の文（起動の札は、起動ごとに作る 43 文字） */
+const fireBody = (issue: number, run: number) => ({
+  issue,
+  run,
+  claim_url: "https://worker.example/claim",
+  claim_token: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/u),
+});
+
 describe("起動の受け手（/fire）", () => {
   it("429 の後は Retry-After だけ遅らせて受け直し、待つ間に期限切れにせず、遅れて 1 回起動する", async () => {
     const f = await Factory.create("live");
@@ -207,7 +215,7 @@ describe("起動の受け手（/fire）", () => {
     ]);
   });
 
-  it("/fire には、トークン・版・beta のヘッダと、Issue の番号・回・/claim の送り先だけの本文を渡す", async () => {
+  it("/fire には、トークン・版・beta のヘッダと、Issue の番号・回・/claim の送り先・起動の札だけの本文を渡す", async () => {
     const f = await Factory.create("live");
     const request = await started(f, 2002);
     const fake = new FakeFire("ok", { expectedToken: env.ROUTINE_FIRE_TOKEN });
@@ -221,11 +229,7 @@ describe("起動の受け手（/fire）", () => {
     expect(call.beta).toBe("experimental-cc-routine-2026-04-01");
     const { text } = call.body as { text: string };
     expect(Object.keys(call.body as object)).toEqual(["text"]);
-    expect(JSON.parse(text)).toEqual({
-      issue: 2002,
-      run: 1,
-      claim_url: "https://worker.example/claim",
-    });
+    expect(JSON.parse(text)).toEqual(fireBody(2002, 1));
   });
 
   it("答えの上限のヘッダーを、起動でも 429 でも D1 に残し、返らなければ NULL にする（口の URL・トークンは残さない。#186）", async () => {

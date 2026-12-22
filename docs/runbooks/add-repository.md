@@ -1,6 +1,6 @@
 # 新しいリポジトリを足す（Issue #349）
 
-係を新しいリポジトリに入れるときの流れを、順に 1 本で示します。中身は、それぞれの段の文書にあります。この文書は、どの段でどれを読むかと、何をスクリプトで作り何を人が手で行うかだけを書きます。
+係を新しいリポジトリに入れるときの流れを、順に 1 本で示します。そのリポジトリのアカウント（個人・組織）の Worker がもう動いていれば、下の「台帳に足す」だけで済みます。「流れ」は、そのアカウントの最初の Worker を配るときのものです。中身は、それぞれの段の文書にあります。この文書は、どの段でどれを読むかと、何をスクリプトで作り何を人が手で行うかだけを書きます。
 
 この文書の値（リポジトリの名前・キューの名前・URL）は、どれも作り物です。本物の値は、リポジトリに書きません。
 
@@ -17,7 +17,7 @@ D1 は作りません（同じアカウントの Worker は 1 つを共有する
 
 1. **決める**: 見るリポジトリ（`owner/name`）・Worker の名前・キューの名前の頭（`QUEUE_PREFIX`）を決めます（付け方は [deploy.md](deploy.md) の「名前の決め方」）。分けて配る考え方とキューの名前の付け方は [repositories.md](../design/repositories.md) の「決めたこと」「2 つめのリポジトリに配る手順」にあります。今の仕組みが動いているリポジトリに影で並べるときは、先に [shadow.md](shadow.md) の「先に結論」「前提」を読みます。
 2. **D1 の形を確かめる**: 2 つめのリポジトリを配る前に済ませておくマイグレーション（`0025`・`0031`）は、[repositories.md](../design/repositories.md) の「当てる順」にあります。
-3. **GitHub App を入れる（人）**: 見るリポジトリのアカウントの GitHub App（非公開。アカウントごとに 1 つ）を、見るリポジトリに入れます。そのアカウントにまだ App が無ければ、[setup.md](setup.md) の「秘密の値を置く」の権限で作ります。係は、この App のインストールのトークンで読み書きし（`GITHUB_APP_ID`・`GITHUB_APP_PRIVATE_KEY`）、`GITHUB_PR_APP_ID` に同じ ID を置けば PR も作ります。個人のトークン（`GITHUB_READ_TOKEN`・`GITHUB_WRITE_TOKEN`）は、App を使わないときだけ置きます。
+3. **GitHub App を入れる（人）**: 見るリポジトリのアカウントの GitHub App（非公開。アカウントごとに 1 つ）を、見るリポジトリに入れます。そのアカウントにまだ App が無ければ、[setup.md](setup.md) の「秘密の値を置く」の権限で作ります。係は、この App のインストールのトークンで読み書きし（`GITHUB_APP_ID`・`GITHUB_APP_PRIVATE_KEY`）、係の PR も作ります（App の Pull requests は Read and write。`GITHUB_PR_APP_ID` は、PR を別の App に作らせるときだけ置きます）。個人のトークン（`GITHUB_READ_TOKEN`・`GITHUB_WRITE_TOKEN`）は、App を使わないときだけ置きます。
 4. **GitHub の環境と値（人）**: [deploy.md](deploy.md) の「初めて入れる」の 2 に従い、Worker の GitHub の環境を作り、配りの値と Worker の値（`WORKER_SECRET_<名前>`・`WORKER_VAR_<名前>`）を置きます。どの値を置くかは [repositories.md](../design/repositories.md) の「環境に置く値」「秘密の値」です。
 5. **キューを作る（スクリプト）**: 下の「スクリプトで作る」を、まず dry-run で流し、`--apply` で作ります。この段で、ラベルと Webhook も一緒に作れます。Webhook の秘密の値がまだ無ければ、Webhook だけ後（7 で配った後）で、もう一度流して作ります。
 6. **配る Worker に並べる（人）**: 環境の名前を、リポジトリの変数 `DEPLOY_ENVIRONMENTS` に足します。配りは、必ず要る秘密の値か、GitHub に書く資格（App の 2 つか `GITHUB_WRITE_TOKEN`）が環境に無いと止まります（名前・要るかどうか・用途は `src/repository/core/env-names.ts` の表 1 か所）。
@@ -26,6 +26,37 @@ D1 は作りません（同じアカウントの Worker は 1 つを共有する
 9. **Routine とクラウドの環境（人）**: Routine の環境の `FACTORY_WORKER_URL`・`FACTORY_SIGNAL_URL`・鍵・OpenTelemetry の送り先を、この Worker に向けます（[repositories.md](../design/repositories.md) の「Webhook と Routine の環境」・[routines.md](../design/routines.md)）。
 10. **Slack・Axiom（人。使うときだけ）**: [slack.md](slack.md)・[axiom.md](axiom.md) に従います。
 11. **確かめる**: App で書くときは、Issue を 1 つ流して、ラベルとコメントが `<App の slug>[bot]` の名前で書かれるのを見ます。影で入れたときは [shadow.md](shadow.md) の「配って確かめる」「突き合わせ方」、書き込みありに替えるときは「書き込みありに替える」に従います。
+
+## 台帳に足す（同じアカウントの Worker が、もうあるとき）
+
+そのアカウントの Worker がもう動いていれば、Worker・キュー・GitHub の環境は作らず、Worker の台帳（D1 の `repositories`）にリポジトリを足します（Epic #746 の波 2）。行を足したリポジトリは、Webhook の出来事・Routine の呼び出し・毎時の突き合わせと人待ちのまとめを、その Worker が受けます。今ある Worker を寄せるときは [consolidate.md](consolidate.md) に従います。
+
+Webhook を GitHub App で受けている Worker（[app-webhook.md](app-webhook.md)）では、1 で App を入れると、Worker が 2 の行を `shadow` で足し、3 のラベルを作ります。2 は設定を書くときだけ、3 は要りません。
+
+1. **GitHub App を入れる（人）**: その Worker の App（`GITHUB_APP_ID`）を、足すリポジトリに入れます。
+2. **台帳に足す（人）**: D1 に行を足します（値は作り物）。`mode` は `shadow`・`live`・`paused` のどれかで、書き損じは影として読みます。`settings` に置ける名前と読み方は [repositories.md](../design/repositories.md) の「リポジトリの台帳」です。
+
+   ```bash
+   npx wrangler d1 execute routines-metrics --remote --command \
+     "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES ('example-owner/example-repo', 'shadow', '{\"BASE_BRANCH\":\"develop\"}', unixepoch() * 1000) ON CONFLICT (repository) DO UPDATE SET mode = excluded.mode, settings = excluded.settings, updated_at = excluded.updated_at"
+   ```
+
+   足した後、`GET /state` の `repositories` で、その行の `mode` と、読まれた設定の名前（`settings`）・読まれなかった名前（`ignored`）・JSON の壊れ（`malformed`）を確かめます。書き換えた `mode` は、配り直さずに効きます。キューの受け手と受け口には次の依頼・呼び出しから、指揮には次の出来事かアラームで効きます（指揮は、前に読んでから 30 秒より近ければ読み直さない）。
+
+3. **ラベルと Webhook を作る（スクリプト）**: 下の「スクリプトで作る」を、`--queue-prefix`・`--account-id` の代わりに `--registry` を付けて流します（キューは作らない）。`--worker-url` は Worker の URL そのまま（頭を付けない）、Webhook の秘密の値は、その Worker の `GITHUB_WEBHOOK_SECRET` です。Webhook を GitHub App で受けている Worker では、`--no-webhook` も付けます（リポジトリの Webhook を作ると、同じ出来事が 2 回届く）。
+4. **Routine の環境を向ける（人）**: Routine の環境には、Worker の URL を、リポジトリの頭まで入れて置きます（環境変数のリポジトリは今までどおり、頭を付けない）。フックの知らせと OpenTelemetry の送り先も同じ頭にします。
+
+   | 名前                          | 値（作り物）                                                |
+   | ----------------------------- | ----------------------------------------------------------- |
+   | `FACTORY_WORKER_URL`          | `https://<Worker の URL>/r/example-owner/example-repo`      |
+   | `FACTORY_SIGNAL_URL`          | 同じ                                                        |
+   | `OTEL_EXPORTER_OTLP_ENDPOINT` | `https://<Worker の URL>/r/example-owner/example-repo/otlp` |
+
+   頭のリポジトリの名前は、台帳の行の `repository` と同じ綴り（大文字・小文字も）にします。起動の文の `claim_url` は行の綴りで作り、指示文はそれを `$FACTORY_WORKER_URL/claim` と文字のまま比べるので、綴りが違うと、Routine は毎回何もせずに終わります（Worker の側は大文字・小文字を区別せずに受けるので、気づきにくい）。
+
+5. **確かめる**: `GET /state`・`GET /board` に同じ頭を付けると、そのリポジトリの指揮を読みます。影の確かめ方は [shadow.md](shadow.md) の「配って確かめる」です。
+
+D1 の書き込みの上限（`D1_WRITE_ROWS_PER_HOUR`・`D1_DAILY_WRITE_LIMIT`）と見直しの読みの上限（`PLAN_READS_PER_HOUR`）は、指揮（リポジトリ）ごとに数えます。置いているなら、リポジトリを足すときに、数で割った値に置き直します。
 
 ## スクリプトで作る（`scripts/provision-repository.ts`）
 
@@ -55,7 +86,7 @@ node --experimental-strip-types scripts/provision-repository.ts \
 - 作るもの:
   - キュー: `<頭>-github-sync`・`<頭>-fire`・`<頭>-slack`（名前の終わりは `src/repository/core/queues.ts` から取る）。
   - ラベル: `src/flow/core/labels.ts` の `LABEL_SPECS`（色と説明は `src/flow/core/flow.json` の `labels`）。
-  - Webhook: 送り先 `<Worker の URL>/github`・Content type `json`・出来事は Issues・Pull requests・Pull request reviews・Issue comments・Check runs・Check suites（[setup.md](setup.md) の「GitHub の Webhook を置く」と同じ）。今ある Webhook は送り先の URL で見分けます。
+  - Webhook: 送り先 `<Worker の URL>/github`・Content type `json`・出来事は Issues・Pull requests・Pull request reviews・Issue comments・Check runs・Check suites・Sub issues（[setup.md](setup.md) の「GitHub の Webhook を置く」と同じ）。今ある Webhook は送り先の URL で見分けます。
 - 何度流しても同じ結果になります。あるものは作り直しません。ラベルの色・説明がずれていれば、dry-run で出し、`--apply` で直します（`PATCH`）。
 - Webhook がずれている（出来事・Content type・止まっている）ときは、出すだけで直しません。GitHub の画面で人が直します。今ある Webhook・ラベルは消しません。
 - `--apply` で Webhook を作る必要があるのに `GITHUB_WEBHOOK_SECRET` が無ければ、Webhook だけ作らずに理由を出します（キューとラベルは作ります）。

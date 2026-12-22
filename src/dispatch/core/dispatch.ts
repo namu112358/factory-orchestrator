@@ -3,10 +3,13 @@ import * as v from "valibot";
 import { MAX_NOTE_LENGTH } from "../../flow/core/interactive-note.ts";
 import { WRITTEN_LABELS } from "../../flow/core/rules.ts";
 import { nonEmptyText, positiveInt, record } from "../../flow/core/schema.ts";
-import { JOBS } from "../../flow/core/types.ts";
+import { type Action, JOBS } from "../../flow/core/types.ts";
 import { issueOfBranch, ownPull } from "../../github/core/github.ts";
 import { nested, orNull, pullShape, read as readShape, rows } from "../../github/core/schema.ts";
 import { DEFAULT_NAMING, type Naming } from "../../repository/core/naming.ts";
+
+/** GitHub の login の上限は 39 字 */
+const MAX_LOGIN = 39;
 
 const FireRequestSchema = record({ issue: positiveInt, run: positiveInt, job: v.picklist(JOBS) });
 
@@ -34,13 +37,29 @@ const ReadyRequestSchema = record({
   issue: positiveInt,
   pr: positiveInt,
   sha: v.pipe(v.string(), v.regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u)),
+  // 前の版で積んだ頼みには無い（担当者もレビューも頼まない）
+  owner: v.optional(v.nullable(nonEmptyText(MAX_LOGIN))),
+  review: v.optional(v.boolean()),
 });
 
 /**
  * GitHub への写しのキューの中身（kind で、ラベルの写しと分ける）。受け手は、PR がまだ Issue のブランチで開いていて、頭の commit
- * が sha のときだけ Ready にする（古い commit の成功では Ready にしない）。
+ * が sha のときだけ Ready にする（古い commit の成功では Ready にしない）。owner を担当者に付け、review なら owner にレビューを頼む
+ * （src/dispatch/core/pull-people.ts）。
  */
 export type ReadyRequest = v.InferOutput<typeof ReadyRequestSchema>;
+
+/** 指揮の「すること」から、キューに積む頼みを作る */
+export function readyRequestOf(a: Extract<Action, { type: "ready" }>): ReadyRequest {
+  return {
+    kind: "ready",
+    issue: a.issue,
+    pr: a.pr,
+    sha: a.sha,
+    owner: a.owner ?? null,
+    review: a.review === true,
+  };
+}
 
 const MAX_STATUS_NAME = 100;
 
@@ -202,8 +221,8 @@ export function isLabelSync(x: unknown): x is LabelSync {
 /**
  * 指示の文は入れない（起動したセッションでは、渡した中身は信頼できないデータとして扱われる。何をするかは Routine の指示文に書く）
  */
-export function fireText(issue: number, run: number, claimUrl: string): string {
-  return JSON.stringify({ issue, run, claim_url: claimUrl });
+export function fireText(issue: number, run: number, claimUrl: string, claimToken: string): string {
+  return JSON.stringify({ issue, run, claim_url: claimUrl, claim_token: claimToken });
 }
 
 const clampDelay = (seconds: number): number =>

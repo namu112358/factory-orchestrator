@@ -1,6 +1,6 @@
 import * as v from "valibot";
 
-import { record } from "../../flow/core/schema.ts";
+import { positiveInt, record } from "../../flow/core/schema.ts";
 import { SessionIdSchema } from "./run.ts";
 
 /**
@@ -11,11 +11,20 @@ import { SessionIdSchema } from "./run.ts";
  */
 export type OwnerAnswer = "current" | "stale" | "unknown";
 
-/** sessionIds は、フックの入力の session_id と、あれば環境変数のもの（重なりは除く） */
+/**
+ * sessionIds は、フックの入力の session_id と、あれば環境変数のもの（重なりは除く）。
+ * run: 回ごとの札で聞くときの Issue と回（両方そろったときだけ）
+ */
 const OwnerInputSchema = v.pipe(
-  record({ session_id: SessionIdSchema, env_session_id: v.optional(SessionIdSchema) }),
-  v.transform(({ session_id: id, env_session_id: envId }) => ({
+  record({
+    session_id: SessionIdSchema,
+    env_session_id: v.optional(SessionIdSchema),
+    issue: v.optional(positiveInt),
+    run: v.optional(positiveInt),
+  }),
+  v.transform(({ session_id: id, env_session_id: envId, issue, run }) => ({
     sessionIds: envId === undefined || envId === id ? [id] : [id, envId],
+    ...(issue === undefined || run === undefined ? {} : { run: { issue, run } }),
   })),
 );
 

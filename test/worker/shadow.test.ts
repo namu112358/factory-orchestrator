@@ -137,7 +137,14 @@ describe("影の経路（Issue #286）", () => {
     // キューの受け手: live の間に積まれて遅れて届いた頼みでも、影なら外へ出さずに受け取る
     const fire: FireRequest = { issue: 3001, run: 2, job: "implement" };
     const sync: LabelSync = { issue: 3001, add: ["state:needs-help"], remove: [], seq: 99 };
-    const ready: ReadyRequest = { kind: "ready", issue: 3002, pr: 102, sha: SHA(3002) };
+    const ready: ReadyRequest = {
+      kind: "ready",
+      issue: 3002,
+      pr: 102,
+      sha: SHA(3002),
+      owner: "someone",
+      review: true,
+    };
     const status: StatusRequest = { kind: "status", issue: 3002, name: "In review" };
     const fireOut = counter();
     const fired = await deliver(FIRE_QUEUE_NAME, [fire], (b) =>

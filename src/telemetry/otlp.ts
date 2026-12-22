@@ -1,11 +1,11 @@
 import { keepOtelEvent } from "../d1/core/d1-writes.ts";
 import { type RunColumn, withRunColumn } from "../d1/run-column.ts";
-import { DIRECTOR_NAME } from "../director/contract.ts";
 import type { IssueTurnEvent } from "../github/core/github.ts";
 import { handOver } from "../ingest/forward.ts";
 import { checkKey } from "../ingest/ingest.ts";
 import { rejectJson } from "../ingest/rejection.ts";
 import { repositoryOf } from "../repository/repository.ts";
+import { directorOf } from "../repository/scope.ts";
 import { type AxiomEnv, type SessionLookup, sendAxiom } from "./axiom.ts";
 import type { SessionRun } from "./core/axiom.ts";
 import {
@@ -278,7 +278,7 @@ export async function handleOtlpLogs(
  */
 function sessionLookup(env: Env): SessionLookup {
   const known = new Map<string, SessionRun | null>();
-  const director = env.DIRECTOR.getByName(DIRECTOR_NAME);
+  const director = directorOf(env);
   return async (id) => {
     if (known.has(id)) return known.get(id);
     try {

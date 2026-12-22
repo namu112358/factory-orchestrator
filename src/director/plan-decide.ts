@@ -198,7 +198,11 @@ export class PlanDecide {
         }
         case "ready": {
           readyKey = `${a.pr}:${a.sha}`;
-          if (head.ready_key !== readyKey) send({ type: "ready", issue, pr: a.pr, sha: a.sha });
+          if (head.ready_key !== readyKey) {
+            const runOwner = this.host.runOwner(issue);
+            const ready = { issue, pr: a.pr, sha: a.sha, owner: runOwner, review: a.review };
+            send({ type: "ready", ...ready });
+          }
           break;
         }
         // 台帳（update_key）に書いたので、plan は同じ PR に 2 度出さない
@@ -433,7 +437,7 @@ export class PlanDecide {
       `UPDATE plan_issues SET phase = ?, wait = ?, job = ?, next_at = ?, reviewed_at = ?, turn = ?,
          waiting_since = ?, passed = ?, phase_since = CASE WHEN phase = ? THEN phase_since ELSE ? END,
          labels_key = ?, labels_seq = ?, status_key = ?, ready_key = ?, mode_add = ?, queue_rank = ?,
-         blocked_by = ?
+         blocked_by = ?, excluded = ?
        WHERE issue = ?`,
       p.phase,
       p.wait,
@@ -452,6 +456,7 @@ export class PlanDecide {
       encodeAdding(marks.adding),
       p.rank,
       p.blockedBy,
+      p.excluded ? 1 : 0,
       issue,
     );
   }

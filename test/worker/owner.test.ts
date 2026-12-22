@@ -176,3 +176,31 @@ describe("POST /owner（古い回のセッションに降りさせるフック�
     expect(get.status).toBe(405);
   });
 });
+
+describe("POST /owner を、/claim が返した回ごとの札で聞く", () => {
+  const byToken = (f: Factory, issue: number, run: number, token: string) =>
+    call(
+      "/owner",
+      { session_id: "hook-session", issue, run },
+      { "x-factory-done-token": token },
+      f,
+    );
+
+  it("札が合えば、その回が今の回かを答える（出し直した後は stale）。合言葉は要らない", async () => {
+    const f = await seed(6511);
+    const token = await claim(f, 6511, 1, "session-6511");
+    const current = await byToken(f, 6511, 1, token);
+    expect(current.status).toBe(200);
+    expect(await current.json()).toEqual({ owner: "current" });
+    await reissue(f, 6511);
+    expect(await (await byToken(f, 6511, 1, token)).json()).toEqual({ owner: "stale" });
+  });
+
+  it("札が別の回・別の Issue のもの・知らない札なら 401", async () => {
+    const f = await seed(6512);
+    const token = await claim(f, 6512, 1, "session-6512");
+    expect((await byToken(f, 6512, 2, token)).status).toBe(401);
+    expect((await byToken(f, 6513, 1, token)).status).toBe(401);
+    expect((await byToken(f, 6512, 1, "not-a-run-token")).status).toBe(401);
+  });
+});

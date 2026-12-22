@@ -490,3 +490,190 @@ describe("口ごとの鍵のヘッダ（同じホストへの Authorization に�
     expect(await f.planOf(4204)).toMatchObject({ phase: "review-wait", run: null });
   });
 });
+
+type Fired = { issue: number; run: number; claim_url: string; claim_token: string };
+/** 偽の /fire が受けた、その Issue の起動の文（新しい順） */
+const launches = (f: Factory, issue: number): Fired[] =>
+  fires(f, issue)
+    .map((c) => JSON.parse((c.body as { text: string }).text) as Fired)
+    .toReversed();
+const withToken = (f: Factory, issue: number, run: number, token: string, sessionId?: string) =>
+  call(
+    f,
+    "/claim",
+    { issue, run, ...(sessionId === undefined ? {} : { session_id: sessionId }) },
+    { "x-factory-claim-token": token },
+  );
+
+describe("起動の札（起動の文の claim_token で /claim を名乗る）", () => {
+  const rejected = (port: string) =>
+    rows(
+      `SELECT reason, SUM(count) AS n FROM rejected_requests WHERE port = '${port}' GROUP BY reason ORDER BY reason`,
+    );
+
+  it("起動の文に、その回だけの札が入る。札で名乗れば、合言葉なしで取れる", async () => {
+    const f = await seed(4101);
+    const [fired] = launches(f, 4101);
+    expect(fired).toMatchObject({ issue: 4101, run: 1, claim_url: "https://worker.example/claim" });
+    expect(fired?.claim_token).toMatch(/^[A-Za-z0-9_-]{43}$/u);
+    const response = await withToken(f, 4101, 1, fired!.claim_token, "session-a");
+    expect(await response.json()).toMatchObject({ claimed: true, job: "implement" });
+    await f.settle();
+    expect(await f.planOf(4101)).toMatchObject({ phase: "implementing", run: 1 });
+    expect(await f.stub.claimAuth()).toMatchObject({ token: { count: 1 }, key: { count: 0 } });
+  });
+
+  it("別の Issue・別の回の札・知らない札は 401 で、回を取らない", async () => {
+    await env.DB.prepare("DELETE FROM rejected_requests WHERE port = 'claim'").run();
+    const f = await seed(4102);
+    await seed(4103, "live", f);
+    const token = launches(f, 4103)[0]!.claim_token;
+    expect((await withToken(f, 4102, 1, token)).status, "別の Issue").toBe(401);
+    expect((await withToken(f, 4103, 2, token)).status, "別の回").toBe(401);
+    expect((await withToken(f, 4102, 1, "not-a-launch-token")).status, "知らない札").toBe(401);
+    expect(
+      await withToken(f, 4102, 1, env.ROUTINE_CLAIM_KEY).then((r) => r.status),
+      "合言葉を札として",
+    ).toBe(401);
+    await f.settle();
+    expect(await f.planOf(4102)).toMatchObject({ phase: "implement-wait", run: 1 });
+    expect(await rejected("claim")).toEqual([{ reason: "bad-key", n: 4 }]);
+    // 断った札は使った印を付けないので、本物はまだ名乗れる
+    expect(await (await withToken(f, 4103, 1, token)).json()).toMatchObject({ claimed: true });
+  });
+
+  it("期限（起動から START_DEADLINE_MS）を過ぎた札は 401", async () => {
+    await env.DB.prepare("DELETE FROM rejected_requests WHERE port = 'claim'").run();
+    const f = await seed(4104);
+    const token = launches(f, 4104)[0]!.claim_token;
+    await f.advance(START_DEADLINE_MS);
+    expect((await withToken(f, 4104, 1, token, "session-a")).status).toBe(401);
+    expect(await rejected("claim")).toEqual([{ reason: "expired", n: 1 }]);
+  });
+
+  it("使った札は、別のセッション・名乗らないセッションには 401。同じセッションの取り直しは通す", async () => {
+    await env.DB.prepare("DELETE FROM rejected_requests WHERE port = 'claim'").run();
+    const f = await seed(4105);
+    const token = launches(f, 4105)[0]!.claim_token;
+    const first = await (await withToken(f, 4105, 1, token, "session-a")).json<Claimed>();
+    expect(first).toMatchObject({ claimed: true });
+    await f.settle();
+    expect((await withToken(f, 4105, 1, token, "session-b")).status).toBe(401);
+    expect((await withToken(f, 4105, 1, token)).status).toBe(401);
+    const again = await (await withToken(f, 4105, 1, token, "session-a")).json<Claimed>();
+    expect(again).toMatchObject({ claimed: true, job: "implement" });
+    expect(await rejected("claim")).toEqual([{ reason: "used", n: 2 }]);
+    expect((await done(f, 4105, 1, "failed", again.token)).status).toBe(200);
+  });
+
+  it("期限は最初に使うときだけ。15 分より後でも、回が終わっていなければ同じセッションの取り直しは通す", async () => {
+    const f = await seed(4108);
+    const token = launches(f, 4108)[0]!.claim_token;
+    expect(await (await withToken(f, 4108, 1, token, "session-a")).json()).toMatchObject({
+      claimed: true,
+    });
+    await f.settle();
+    for (let i = 0; i < 2; i++) {
+      await f.advance(10 * MIN);
+      expect(await f.heartbeat(4108, 1, "session-a")).toBe(200);
+      await f.settle();
+    }
+    expect(await f.planOf(4108)).toMatchObject({ phase: "implementing", run: 1 });
+    expect(await (await withToken(f, 4108, 1, token, "session-a")).json()).toMatchObject({
+      claimed: true,
+      job: "implement",
+    });
+    expect((await withToken(f, 4108, 1, token, "session-b")).status).toBe(401);
+  });
+
+  it("起動し直し（5xx の後に /fire を呼び直す）では札を作り直し、前の札は効かない", async () => {
+    const f = await Factory.create("live");
+    f.fire.mode = "server-error";
+    await label(f, 4106, GO);
+    await f.settle();
+    f.fire.mode = "ok";
+    for (let i = 0; i < 20 && launches(f, 4106).length < 2; i++) {
+      await f.advance(5 * MIN);
+      await f.settle();
+    }
+    const [latest, earlier] = launches(f, 4106);
+    expect(latest?.claim_token).not.toBe(earlier?.claim_token);
+    expect((await withToken(f, 4106, 1, earlier!.claim_token, "session-a")).status).toBe(401);
+    expect(
+      await (await withToken(f, 4106, 1, latest!.claim_token, "session-b")).json(),
+    ).toMatchObject({
+      claimed: true,
+    });
+  });
+
+  it("札を見ない前の版の指揮（配った直後）が取らせた答えは、札で名乗った /claim では受けない", async () => {
+    const oldDirector = {
+      ...env,
+      DIRECTOR: {
+        getByName: () => ({
+          claim: () => Promise.resolve({ claimed: true, job: "implement", token: "done-token" }),
+        }),
+      },
+    } as unknown as Env;
+    const request = new Request("https://worker.example/claim", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-factory-claim-token": "anything" },
+      body: JSON.stringify({ issue: 4109, run: 1 }),
+    });
+    const response = await handleClaim(request, oldDirector);
+    expect(response.status).toBe(401);
+    expect(await response.text()).not.toContain("done-token");
+  });
+
+  it("札が無ければ、移す間は共有の合言葉でも取れる（どちらで通したかを残す）", async () => {
+    const f = await seed(4107);
+    const claimedAt = Date.now();
+    expect(await (await claim(f, 4107, 1)).json()).toMatchObject({ claimed: true });
+    await f.settle();
+    const auth = await f.stub.claimAuth();
+    expect(auth.key).toEqual({ count: 1, lastAt: claimedAt });
+    expect(auth.token).toEqual({ count: 0, lastAt: null });
+    // 合言葉で取った回に、起動の札で名乗っても、取ったのは前のセッション
+    const token = launches(f, 4107)[0]!.claim_token;
+    expect(await (await withToken(f, 4107, 1, token, "session-x")).json()).toEqual({
+      claimed: false,
+      action: "exit",
+    });
+  });
+});
+
+describe("起動の札と止め札", () => {
+  it("止め札（paused）の間は、札を使わせずに帰す。回ごとの札で聞く /owner は stale", async () => {
+    const f = await seed(4110);
+    const token = launches(f, 4110)[0]!.claim_token;
+    f.mode = "paused";
+    expect(await (await withToken(f, 4110, 1, token, "session-a")).json()).toEqual({
+      claimed: false,
+      action: "exit",
+    });
+    f.mode = "live";
+    const claimed = await (
+      await withToken(f, 4110, 1, token, "session-a")
+    ).json<{
+      token: string;
+    }>();
+    expect(claimed, "止めている間に札を使った印を付けない").toMatchObject({ claimed: true });
+    const ask = () =>
+      call(
+        f,
+        "/owner",
+        { session_id: "session-a", issue: 4110, run: 1 },
+        { "x-factory-done-token": claimed.token },
+      );
+    expect(await (await ask()).json()).toEqual({ owner: "current" });
+    f.mode = "paused";
+    expect(await (await ask()).json()).toEqual({ owner: "stale" });
+    const wrong = await call(
+      f,
+      "/owner",
+      { session_id: "session-a", issue: 4110, run: 1 },
+      { "x-factory-done-token": "not-a-run-token" },
+    );
+    expect(wrong.status, "止めていても、合わない札は 401").toBe(401);
+  });
+});

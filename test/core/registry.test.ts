@@ -1,0 +1,242 @@
+/**
+ * 係が見るリポジトリの台帳の読み方（src/repository/core/registry.ts）
+ */
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import { ENV_NAMES } from "../../src/repository/core/env-names.ts";
+import {
+  findWatched,
+  namesRepository,
+  OWN_DIRECTOR,
+  parseSettings,
+  repositoryEnv,
+  repositoryMode,
+  routePrefix,
+  scopedRoute,
+  watchedRepositories,
+} from "../../src/repository/core/registry.ts";
+
+const row = (repository: string, mode = "live", settings = "{}") => ({
+  repository,
+  mode,
+  settings,
+});
+
+describe("repositoryMode（動かし方）", () => {
+  it("live と paused だけをそのまま読み、ほかの値・無い値は影にする", () => {
+    assert.equal(repositoryMode("live"), "live");
+    assert.equal(repositoryMode("paused"), "paused");
+    assert.equal(repositoryMode("shadow"), "shadow");
+    assert.equal(repositoryMode("Live"), "shadow");
+    assert.equal(repositoryMode(""), "shadow");
+    assert.equal(repositoryMode(undefined), "shadow");
+  });
+});
+
+describe("parseSettings（行の設定の JSON）", () => {
+  it("リポジトリごとに変えられる名前の文字列だけを読む", () => {
+    assert.deepEqual(
+      parseSettings(JSON.stringify({ BASE_BRANCH: "develop", CI_CHECK_NAMES: "build,test" })),
+      {
+        settings: { BASE_BRANCH: "develop", CI_CHECK_NAMES: "build,test" },
+        ignored: [],
+        malformed: false,
+      },
+    );
+  });
+
+  it("Worker で 1 つの名前・秘密の値の名前・表に無い名前は読まず、名前の順で並べる", () => {
+    const parsed = parseSettings(
+      JSON.stringify({
+        WIP_LIMIT_TOTAL: "9",
+        GITHUB_WRITE_TOKEN: "x",
+        NOT_A_NAME: "x",
+        BASE_BRANCH: "develop",
+      }),
+    );
+    assert.deepEqual(parsed.settings, { BASE_BRANCH: "develop" });
+    assert.deepEqual(parsed.ignored, ["GITHUB_WRITE_TOKEN", "NOT_A_NAME", "WIP_LIMIT_TOTAL"]);
+  });
+
+  it("動かし方は列で決めるので、設定に書いても読まない", () => {
+    const parsed = parseSettings(JSON.stringify({ DIRECTOR_MODE: "live" }));
+    assert.deepEqual(parsed.settings, {});
+    assert.deepEqual(parsed.ignored, ["DIRECTOR_MODE"]);
+  });
+
+  it("文字列でない値と、入・切の名前の true・false でない値は読まない", () => {
+    const parsed = parseSettings(
+      JSON.stringify({ BASE_BRANCH: 1, PLAN_AUTO_REFINE: "yes", PLAN_WRITE_STATUS: "false" }),
+    );
+    assert.deepEqual(parsed.settings, { PLAN_WRITE_STATUS: "false" });
+    assert.deepEqual(parsed.ignored, ["BASE_BRANCH", "PLAN_AUTO_REFINE"]);
+  });
+
+  it("JSON でない・オブジェクトでないなら、設定は空で malformed", () => {
+    for (const text of ["", "{", "[]", "null", '"x"']) {
+      assert.deepEqual(parseSettings(text), { settings: {}, ignored: [], malformed: true }, text);
+    }
+  });
+});
+
+describe("watchedRepositories（係が見るリポジトリ）", () => {
+  it("台帳が空なら、環境変数のリポジトリ 1 つを環境変数の動かし方で返す", () => {
+    assert.deepEqual(
+      watchedRepositories([], { GITHUB_REPOSITORY: "owner/one", DIRECTOR_MODE: "live" }),
+      [
+        {
+          repository: "owner/one",
+          mode: "live",
+          source: "env",
+          settings: {},
+          ignored: [],
+          malformed: false,
+        },
+      ],
+    );
+  });
+
+  it("台帳も環境変数も空なら、何も無い", () => {
+    assert.deepEqual(watchedRepositories([], {}), []);
+    assert.deepEqual(watchedRepositories([], { GITHUB_REPOSITORY: " " }), []);
+  });
+
+  it("台帳に別のリポジトリを足しても、環境変数のリポジトリは環境変数のまま残る（名前の順）", () => {
+    const watched = watchedRepositories([row("owner/two", "shadow")], {
+      GITHUB_REPOSITORY: "owner/one",
+      DIRECTOR_MODE: "live",
+    });
+    assert.deepEqual(
+      watched.map((w) => [w.repository, w.mode, w.source]),
+      [
+        ["owner/one", "live", "env"],
+        ["owner/two", "shadow", "registry"],
+      ],
+    );
+  });
+
+  it("環境変数のリポジトリに行があれば、行が勝つ（環境変数の動かし方は読まない）", () => {
+    const watched = watchedRepositories(
+      [row("owner/one", "paused", JSON.stringify({ BASE_BRANCH: "develop" }))],
+      { GITHUB_REPOSITORY: "owner/one", DIRECTOR_MODE: "live" },
+    );
+    assert.equal(watched.length, 1);
+    assert.equal(watched[0]?.mode, "paused");
+    assert.equal(watched[0]?.source, "registry");
+    assert.deepEqual(watched[0]?.settings, { BASE_BRANCH: "develop" });
+  });
+
+  it("行の綴りが環境変数と大文字・小文字・前後の空白だけ違っても、同じリポジトリとして 1 つにし、綴りは環境変数のものにする", () => {
+    const watched = watchedRepositories([row(" Owner/One ", "paused")], {
+      GITHUB_REPOSITORY: "owner/one",
+      DIRECTOR_MODE: "live",
+    });
+    assert.deepEqual(
+      watched.map((w) => [w.repository, w.mode, w.source]),
+      [["owner/one", "paused", "registry"]],
+    );
+  });
+
+  it("行の動かし方の書き損じは影にする", () => {
+    assert.equal(watchedRepositories([row("owner/one", "LIVE")], {})[0]?.mode, "shadow");
+  });
+});
+
+describe("repositoryEnv（そのリポジトリの仕事で読む環境変数）", () => {
+  it("台帳の設定・リポジトリ・動かし方を重ね、ほかの値は Worker のまま", () => {
+    const env = {
+      GITHUB_REPOSITORY: "owner/one",
+      DIRECTOR_MODE: "live",
+      BASE_BRANCH: "main",
+      WIP_LIMIT_TOTAL: "3",
+    };
+    const [two] = watchedRepositories(
+      [row("owner/two", "shadow", JSON.stringify({ BASE_BRANCH: "develop" }))],
+      {},
+    );
+    assert.ok(two);
+    assert.deepEqual(repositoryEnv(env, two), {
+      GITHUB_REPOSITORY: "owner/two",
+      DIRECTOR_MODE: "shadow",
+      BASE_BRANCH: "develop",
+      WIP_LIMIT_TOTAL: "3",
+      directorName: "owner/two",
+    });
+    assert.equal(env.GITHUB_REPOSITORY, "owner/one", "もとの env は変えない");
+  });
+});
+
+describe("リポジトリごとに変えられる名前（env-names の perRepository）", () => {
+  it("秘密の値・前置きの規則・必ず要る名前には付けない（D1 に秘密の値を置かない）", () => {
+    for (const r of ENV_NAMES.filter((e) => e.perRepository === true)) {
+      assert.equal(r.kind, "var", r.name);
+      assert.equal(r.need, "optional", r.name);
+      assert.equal(r.prefix, undefined, r.name);
+    }
+  });
+});
+
+describe("指揮の名前（repositoryEnv の directorName・namesRepository・findWatched）", () => {
+  const watchedOf = (repository: string) => {
+    const watched = watchedRepositories([row(repository, "live")], {
+      GITHUB_REPOSITORY: "owner/one",
+    }).find((w) => w.source === "registry");
+    assert.ok(watched);
+    return watched;
+  };
+
+  it("環境変数のリポジトリの指揮は OWN_DIRECTOR のまま（綴りが違っても）、ほかはリポジトリの名前", () => {
+    const env = { GITHUB_REPOSITORY: "owner/one" };
+    assert.equal(repositoryEnv(env, watchedOf("Owner/One")).directorName, OWN_DIRECTOR);
+    assert.equal(repositoryEnv(env, watchedOf("owner/two")).directorName, "owner/two");
+    assert.equal(repositoryEnv({}, watchedOf("owner/two")).directorName, "owner/two");
+  });
+
+  it("リポジトリの名前の形（owner/name）の指揮だけが、台帳を読む", () => {
+    assert.equal(namesRepository("owner/two"), true);
+    assert.equal(namesRepository(OWN_DIRECTOR), false);
+    assert.equal(namesRepository("chaos-1"), false);
+  });
+
+  it("findWatched は、大文字・小文字と前後の空白を区別せずに探す", () => {
+    const watched = watchedRepositories([row("owner/two")], {});
+    assert.equal(findWatched(watched, " Owner/Two ")?.repository, "owner/two");
+    assert.equal(findWatched(watched, "owner/three"), undefined);
+  });
+});
+
+describe("リポジトリの頭の付いた受け口のパス（scopedRoute・routePrefix）", () => {
+  it("頭（/r/<owner>/<name>）があれば、リポジトリと残りのパスに分ける", () => {
+    assert.deepEqual(scopedRoute("/r/owner/two/claim"), {
+      repository: "owner/two",
+      path: "/claim",
+    });
+    assert.deepEqual(scopedRoute("/r/owner/two/otlp/v1/logs"), {
+      repository: "owner/two",
+      path: "/otlp/v1/logs",
+    });
+  });
+
+  it("頭が無い・形が足りないパスは、そのまま", () => {
+    for (const path of ["/claim", "/r/owner/claim", "/r/owner/two", "/x/r/owner/two/claim"]) {
+      assert.deepEqual(scopedRoute(path), { repository: null, path });
+    }
+  });
+
+  it("頭を付けるのは、環境変数のリポジトリでない台帳のリポジトリだけ", () => {
+    assert.equal(routePrefix({ GITHUB_REPOSITORY: "owner/one" }), "");
+    assert.equal(routePrefix({ GITHUB_REPOSITORY: "owner/one", directorName: OWN_DIRECTOR }), "");
+    assert.equal(
+      routePrefix({ GITHUB_REPOSITORY: "owner/two", directorName: "owner/two" }),
+      "/r/owner/two",
+    );
+    assert.deepEqual(
+      scopedRoute(`${routePrefix({ GITHUB_REPOSITORY: "o/n", directorName: "o/n" })}/claim`),
+      {
+        repository: "o/n",
+        path: "/claim",
+      },
+    );
+  });
+});

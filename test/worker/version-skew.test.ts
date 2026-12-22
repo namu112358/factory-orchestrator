@@ -94,6 +94,25 @@ describe("受け口の渡しが「関数が無い」に耐える（Issue #272）
   });
 });
 
+/** 全部の項目が読めたときの、GET /state の答えの項目の並び */
+const STATE_KEYS = [
+  "plan",
+  "ports",
+  "accountRests",
+  "firePorts",
+  "fireAccounts",
+  "firePortOrder",
+  "d1",
+  "sqlUsage",
+  "catchUp",
+  "axiom",
+  "claimAuth",
+  "d1Writes",
+  "repositories",
+  "missingEnv",
+  "unavailable",
+];
+
 describe("GET /state が「関数が無い」に耐える（Issue #272）", () => {
   const request = () =>
     new Request("https://worker.example/state", {
@@ -125,6 +144,8 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
             tooLarge: 0,
             enqueueFailed: 0,
           }),
+        claimAuth: () =>
+          Promise.resolve({ key: { count: 0, lastAt: null }, token: { count: 0, lastAt: null } }),
         ...overrides,
       }),
     } as unknown as Env["DIRECTOR"],
@@ -134,21 +155,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
     const response = await handleState(request(), directorWith({}));
     expect(response.status).toBe(200);
     const body = await response.json<Record<string, unknown>>();
-    expect(Object.keys(body)).toEqual([
-      "plan",
-      "ports",
-      "accountRests",
-      "firePorts",
-      "fireAccounts",
-      "firePortOrder",
-      "d1",
-      "sqlUsage",
-      "catchUp",
-      "axiom",
-      "d1Writes",
-      "missingEnv",
-      "unavailable",
-    ]);
+    expect(Object.keys(body)).toEqual(STATE_KEYS);
     expect(body.unavailable).toEqual([]);
     expect(body.plan).toEqual([{ issue: 2722, run: 1, fireWait: { until: 5, port: "default" } }]);
     // 前の版の指揮の fireLimits は accountRests を返さない。そのときは空の配列
@@ -161,20 +168,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
     const body = await response.json<Record<string, unknown>>();
     expect("firePorts" in body).toBe(false);
     expect(body.unavailable).toEqual(["firePorts"]);
-    expect(Object.keys(body)).toEqual([
-      "plan",
-      "ports",
-      "accountRests",
-      "fireAccounts",
-      "firePortOrder",
-      "d1",
-      "sqlUsage",
-      "catchUp",
-      "axiom",
-      "d1Writes",
-      "missingEnv",
-      "unavailable",
-    ]);
+    expect(Object.keys(body)).toEqual(STATE_KEYS.filter((key) => key !== "firePorts"));
   });
 
   it("sqlUsage（後から足した関数。Issue #285）が「関数が無い」で落ちたら、sqlUsage を抜いて unavailable に入れる", async () => {
@@ -183,20 +177,7 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
     const body = await response.json<Record<string, unknown>>();
     expect("sqlUsage" in body).toBe(false);
     expect(body.unavailable).toEqual(["sqlUsage"]);
-    expect(Object.keys(body)).toEqual([
-      "plan",
-      "ports",
-      "accountRests",
-      "firePorts",
-      "fireAccounts",
-      "firePortOrder",
-      "d1",
-      "catchUp",
-      "axiom",
-      "d1Writes",
-      "missingEnv",
-      "unavailable",
-    ]);
+    expect(Object.keys(body)).toEqual(STATE_KEYS.filter((key) => key !== "sqlUsage"));
   });
 
   it("axiomCounts（後から足した関数。Issue #320）が「関数が無い」で落ちたら、axiom を抜いて unavailable に入れる", async () => {
@@ -214,6 +195,14 @@ describe("GET /state が「関数が無い」に耐える（Issue #272）", () =
     expect("fireAccounts" in body).toBe(false);
     expect(body.unavailable).toEqual(["fireAccounts"]);
     expect(body.firePortOrder).toBe("first");
+  });
+
+  it("claimAuth（後から足した関数）が「関数が無い」で落ちたら、claimAuth を抜いて unavailable に入れる", async () => {
+    const response = await handleState(request(), directorWith({ claimAuth: missing }));
+    expect(response.status).toBe(200);
+    const body = await response.json<Record<string, unknown>>();
+    expect("claimAuth" in body).toBe(false);
+    expect(body.unavailable).toEqual(["claimAuth"]);
   });
 
   it("catchUpStatus（後から足した関数。Issue #327）が「関数が無い」で落ちたら、catchUp を抜いて unavailable に入れる", async () => {

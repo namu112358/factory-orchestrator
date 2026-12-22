@@ -42,6 +42,8 @@ export type PlanView = {
   overlapWith: number[] | null;
   /** 前提の Issue が開いていて着手を止めたときの、開いている前提の数（止めていなければ 0） */
   blockedBy: number;
+  /** 実装しない種類（flow.json の triage の exclude）なので着手を止めた */
+  excluded: boolean;
 };
 
 export const occupies = (turn: Turn, passed: boolean) =>
@@ -172,10 +174,18 @@ export function ownerOf(sql: PlanSql, sessionIds: readonly string[]): OwnerAnswe
             id,
           )
           .toArray()[0] ?? null;
-      if (!claim) return "unknown";
-      return ownerOfRun(claim, issueRow(sql, claim.issue) ? loadLedger(sql, claim.issue) : null);
+      return claimOwnerOf(sql, claim);
     }),
   );
+}
+
+/** `/claim` で取った回（無ければ unknown）が、まだ今の回か */
+export function claimOwnerOf(
+  sql: PlanSql,
+  claim: { issue: number; run: number; outcome: string | null } | null,
+): OwnerAnswer {
+  if (!claim) return "unknown";
+  return ownerOfRun(claim, issueRow(sql, claim.issue) ? loadLedger(sql, claim.issue) : null);
 }
 
 export function waitingNowOf(sql: PlanSql, issue: number): boolean {
@@ -234,6 +244,7 @@ export function viewsOf(sql: PlanSql): PlanView[] {
       reviewedAt: r.reviewed_at,
       overlapWith: r.turn === "waiting" ? parseList<number>(r.overlap_with) : null,
       blockedBy: r.blocked_by ?? 0,
+      excluded: r.excluded === 1,
     };
   });
 }

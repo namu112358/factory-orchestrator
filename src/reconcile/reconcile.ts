@@ -1,10 +1,11 @@
 import { beforeD1RowidsMigration, type RowidSnapshot } from "../d1/core/d1-writes.ts";
-import { DIRECTOR_NAME } from "../director/contract.ts";
 import { GithubReader, type RunStatus } from "../github/reader.ts";
 import { repositoryOf } from "../repository/repository.ts";
+import { directorOf } from "../repository/scope.ts";
 import { reconcileWindow } from "../slack/core/reconcile-window.ts";
 import type { IssueMeta } from "../slack/core/slack.ts";
 import { checkMainCi } from "./main-ci.ts";
+import { askParentReopen } from "./parent-reopen.ts";
 import { githubConfig, readSweep, type ReconcileEnv } from "./sweep.ts";
 
 export { MAX_ISSUE_PAGES, sweepIssues, type ReconcileEnv } from "./sweep.ts";
@@ -33,7 +34,7 @@ export type ReconcileResult = {
  * - 秘密の値（GITHUB_READ_TOKEN）かリポジトリの名前（GITHUB_REPOSITORY）が無ければ、GitHub を読まずに飛ばす。
  * - 一覧を読めなかった・上限に当たったときも、台帳の Issue と網の Issue は見直しに積む（見直しは 1 本ずつ読む）。
  * - 一覧を読めた回だけ、土台のブランチの CI の落ちを Issue にする・通ったら閉じる（checkMainCi。係が作った Issue が分からない
- *   回に作ると、重ねて作るため）。
+ *   回に作ると、重ねて作るため）。親を持つ開いた子から、閉じた親を開け直してよいかの確かめも積む（askParentReopen）。
  */
 export async function runReconcile(
   env: ReconcileEnv,
@@ -43,10 +44,11 @@ export async function runReconcile(
   if ("skipped" in config) {
     return { apiCalls: 0, issues: null, status: "skipped", detail: config.skipped };
   }
-  const director = env.DIRECTOR.getByName(DIRECTOR_NAME);
-  const { sweep, mainCiIssues, ...read } = await readSweep(env, fetcher, Date.now());
+  const director = directorOf(env);
+  const { sweep, mainCiIssues, parentReopens, ...read } = await readSweep(env, fetcher, Date.now());
   const swept = await director.planSweep(sweep);
   if (mainCiIssues === undefined) return { ...read, swept };
+  await askParentReopen(env, parentReopens ?? []);
   const reader = new GithubReader(config.token, config.repository, fetcher);
   await checkMainCi(env, reader, mainCiIssues, Date.now());
   return { ...read, apiCalls: read.apiCalls + reader.calls, swept };

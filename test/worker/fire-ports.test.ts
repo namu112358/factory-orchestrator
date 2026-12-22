@@ -8,8 +8,10 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MAX_FIRE_FAILURES } from "../../src/dispatch/core/dispatch.ts";
+import { candidatePorts, portOf } from "../../src/dispatch/core/ports.ts";
 import { FIRE_LEASE_MS } from "../../src/dispatch/fire-store.ts";
 import { portBookOf, portVarsOf } from "../../src/dispatch/ports.ts";
+import { scopeFor } from "../../src/repository/scope.ts";
 import { handleState } from "../../src/telemetry/state.ts";
 import { clearRecords, count, Factory, rows } from "./support/factory.ts";
 import { FakeFire } from "./support/fake-fire.ts";
@@ -96,6 +98,34 @@ describe("env から人ごとの口の値を読む", () => {
     expect(portBookOf(env).people.get("env-probe")?.shared).toEqual([
       { index: 0, port: { url: "https://probe.invalid/fire", token: "test-probe-token" } },
     ]);
+  });
+});
+
+describe("台帳のリポジトリの口", () => {
+  afterEach(async () => {
+    await env.DB.exec("DELETE FROM repositories");
+  });
+
+  it("台帳のリポジトリの環境変数では、そのリポジトリを書いた口だけを読む（環境変数のリポジトリは今までどおり）", async () => {
+    await env.DB.prepare(
+      "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES ('owner/two', 'live', '{}', 0)",
+    ).run();
+    const worker = {
+      ...env,
+      ROUTINE_FIRE_PORTS_DEV_A: JSON.stringify([
+        { url: URL_1, token: "test-token-1" },
+        { url: URL_2, token: "test-token-2", repository: "owner/two" },
+      ]),
+    };
+    const scoped = await scopeFor(worker, "owner/two");
+    expect(scoped).not.toBeNull();
+    const there = portBookOf(scoped ?? {});
+    expect(candidatePorts("dev-a", "implement", there)).toEqual(["login:dev-a#2"]);
+    expect(portOf("login:dev-a#2", there)?.url).toBe(URL_2);
+    expect(candidatePorts(null, "implement", there), "ROUTINE_FIRE_URL は使わない").toEqual([]);
+    const here = portBookOf(worker);
+    expect(candidatePorts("dev-a", "implement", here)).toEqual(["login:dev-a"]);
+    expect(candidatePorts(null, "implement", here)).toEqual(["default"]);
   });
 });
 
