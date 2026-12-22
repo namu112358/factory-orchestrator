@@ -123,6 +123,31 @@ describe("知らせの中身", () => {
   });
 });
 
+describe("送り先", () => {
+  const claimed = (done: string) => () => ({
+    claimed: true,
+    issue: 7,
+    run: 2,
+    token: "test-run-token-not-real",
+    done_url: done,
+  });
+
+  it("環境の URL に頭が無く、取れた /claim の答えの done_url が頭付きなら、頭付きの /signal に送る", async () => {
+    const { calls, send } = recorder();
+    const claim = claimed("http://example.invalid/r/acme/app/done");
+    assert.equal(await run(post(), { env, send, stateDir: newDir(), claim }), "sent");
+    assert.equal(calls[0].url, "http://example.invalid/r/acme/app/signal");
+  });
+
+  it("/claim の答えが無い・done_url がよその送り先なら、環境の URL に送る", async () => {
+    for (const claim of [() => null, claimed("http://evil.invalid/r/acme/app/done")]) {
+      const { calls, send } = recorder();
+      assert.equal(await run(post(), { env, send, stateDir: newDir(), claim }), "sent");
+      assert.equal(calls[0].url, "http://example.invalid/signal");
+    }
+  });
+});
+
 describe("間引き", () => {
   it("alive は前に送ってから 60 秒たつまで送らない。ほかの種類は間引かない", async () => {
     const { calls, send } = recorder();

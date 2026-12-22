@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { isMain } from "./owner-guard.mjs";
+import { isMain, readClaim, runCredential, scopedBase } from "./owner-guard.mjs";
 
 const KIND_BY_HOOK = {
   PostToolUse: "alive",
@@ -100,7 +100,7 @@ function claimSlot(dir, sessionId, nowMs) {
 async function post(send, url, key, signal) {
   const timeout = signal.hook === "SessionEnd" ? SESSION_END_TIMEOUT_MS : TIMEOUT_MS;
   try {
-    const res = await send(`${url.replace(/(?<!\/)\/+$/, "")}/signal`, {
+    const res = await send(`${url}/signal`, {
       method: "POST",
       // 鍵は口ごとのヘッダで送る（クラウドの環境では、プロキシが同じホストへの Authorization に OTLP の鍵を差し込むため）
       headers: { "content-type": "application/json", "x-factory-signal-key": key },
@@ -120,23 +120,26 @@ function withDefaults(deps) {
     now: deps.now ?? Date.now,
     stateDir: deps.stateDir ?? tmpdir(),
     send: deps.send ?? fetch,
+    claim: deps.claim ?? readClaim,
   };
 }
 
 /**
  * 送り先と鍵が無ければ通信しない。失敗しても投げない
  * @param {unknown} input
- * @param {{ env?: Record<string, string | undefined>, now?: () => number, stateDir?: string, send?: (url: string, init: any) => Promise<any> }} deps
+ * @param {{ env?: Record<string, string | undefined>, now?: () => number, stateDir?: string, send?: (url: string, init: any) => Promise<any>, claim?: (env: Record<string, string | undefined>) => any }} deps
  * @returns {Promise<"skipped" | "throttled" | "sent" | "failed">}
  */
 export async function run(input, deps = {}) {
-  const { env, now, stateDir, send } = withDefaults(deps);
+  const { env, now, stateDir, send, claim } = withDefaults(deps);
   const { FACTORY_SIGNAL_URL: url, FACTORY_SIGNAL_KEY: key } = env;
   const nowMs = now();
   const signal = url && key ? buildSignal(input, env, new Date(nowMs)) : null;
   if (!signal) return "skipped";
   if (signal.kind === "alive" && !claimSlot(stateDir, signal.session_id, nowMs)) return "throttled";
-  return post(send, url, key, signal);
+  // 回を取ったセッションは、回を取ったリポジトリの受け口に送る（owner-guard.mjs の scopedBase）
+  const answer = claim(env);
+  return post(send, scopedBase(url, runCredential(answer) ? answer : null), key, signal);
 }
 
 async function readInput() {

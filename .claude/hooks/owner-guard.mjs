@@ -335,7 +335,7 @@ export function runCredential(claim) {
  * `/claim` の答え（読めなければ null）
  * @param {Record<string, string | undefined>} env
  */
-function readClaim(env) {
+export function readClaim(env) {
   const file = env.FACTORY_CLAIM_FILE || join(tmpdir(), CLAIM_FILE_NAME);
   try {
     // だれでも書ける場所なので、ほかの利用者が置いたファイル・シンボリックリンクは読まない
@@ -345,6 +345,23 @@ function readClaim(env) {
   } catch {
     return null;
   }
+}
+
+const trimSlashes = (url) => url.replace(/(?<!\/)\/+$/, "");
+
+/**
+ * 係の受け口の土台の URL。環境変数の URL（base）がリポジトリの頭（`/r/<owner>/<repo>`）を持たない環境では、`/claim` の答えの
+ * `done_url` の隣を使う（環境を Worker ごとに 1 つにしても、回を取ったリポジトリの受け口に聞く）。
+ * 使うのは、`done_url` が base の直下か、その下の `/r/<owner>/<repo>/` のときだけ（札と合言葉を、知らない送り先に送らない）
+ * @param {string} base
+ * @param {any} claim `/claim` の答え
+ */
+export function scopedBase(base, claim) {
+  const own = trimSlashes(base);
+  const done = typeof claim?.done_url === "string" ? claim.done_url : "";
+  if (!done.endsWith("/done") || !done.startsWith(`${own}/r/`)) return own;
+  const dir = done.slice(0, -"/done".length);
+  return /^\/r\/[\w.-]+\/[\w.-]+$/.test(dir.slice(own.length)) ? dir : own;
 }
 
 /**
@@ -359,7 +376,7 @@ const authHeader = ({ token, key }) => ({
 
 async function ask(send, url, auth, body) {
   try {
-    const res = await send(`${url.replace(/(?<!\/)\/+$/, "")}/owner`, {
+    const res = await send(`${url}/owner`, {
       method: "POST",
       headers: { "content-type": "application/json", ...authHeader(auth) },
       body: JSON.stringify(body),
@@ -377,6 +394,12 @@ async function ask(send, url, auth, body) {
   }
 }
 
+/** 取れた回の `/claim` の答え（取れていない・読めないなら null） */
+function claimedAnswer(env, deps) {
+  const claim = deps.claim ? deps.claim() : readClaim(env);
+  return runCredential(claim) ? claim : null;
+}
+
 /**
  * フックの判定。外へ送らないコマンド・送り先が無い・札も合言葉も無いときは、係に聞かない。
  * @param {any} input フックの標準入力の JSON
@@ -389,9 +412,11 @@ export async function decide(input, deps = {}) {
   if (input?.tool_name !== "Bash" || !isOutward(input?.tool_input?.command)) {
     return { decision: "pass", asked: false };
   }
-  const { FACTORY_WORKER_URL: url, FACTORY_CLAIM_KEY: key } = env;
-  const run = url ? runCredential(deps.claim ? deps.claim() : readClaim(env)) : null;
-  if (!url || (!run && !key)) return { decision: "pass", asked: false };
+  const { FACTORY_WORKER_URL: base, FACTORY_CLAIM_KEY: key } = env;
+  const claim = base ? claimedAnswer(env, deps) : null;
+  const run = runCredential(claim);
+  if (!base || (!run && !key)) return { decision: "pass", asked: false };
+  const url = scopedBase(base, claim);
   const body = ownerBody(input, env);
   if (!body) return { decision: "pass", asked: false, note: "セッションの ID が無いので、係に聞かずに通します" };
   const answer = run

@@ -203,18 +203,79 @@ describe("係に聞く ID（ownerBody）", () => {
   });
 });
 
+const answering = (owner: string) => {
+  const calls: { url: string; init: { headers: Record<string, string>; body: string } }[] = [];
+  const send = (url: string, init: (typeof calls)[number]["init"]) =>
+    promiseOf(() => {
+      calls.push({ url, init });
+      return { ok: true, status: 200, json: () => Promise.resolve({ owner }) };
+    });
+  return { calls, send };
+};
+
+describe("係に聞く先（/claim の答えの done_url の隣）", () => {
+  const env = { FACTORY_WORKER_URL: "http://factory.invalid/", FACTORY_CLAIM_KEY: KEY };
+
+  it("環境の URL に頭が無く、done_url が頭付きなら、頭付きの /owner に聞く（stale なら断る）", async () => {
+    const claimed = () => ({
+      claimed: true,
+      issue: 7,
+      run: 2,
+      token: RUN_TOKEN,
+      done_url: "http://factory.invalid/r/acme/app.js/done",
+    });
+    const { calls, send } = answering("stale");
+    const r = await decide(bash("git push"), { env, send, claim: claimed });
+    assert.deepEqual(r, { decision: "deny", asked: true });
+    assert.equal(calls[0].url, "http://factory.invalid/r/acme/app.js/owner");
+  });
+
+  it("done_url が環境の URL の下の受け口でなければ、そこへ何も送らず、環境の URL に聞く", async () => {
+    for (const done of [
+      "http://evil.invalid/r/acme/app/done",
+      "http://factory.invalid.evil.example/r/acme/app/done",
+      "http://factory.invalid/r/acme/app/x/done",
+      "http://factory.invalid/r/acme/done",
+      "http://factory.invalid/other/acme/app/done",
+      "http://factory.invalid/r/acme/app/done?x=1",
+      "http://factory.invalid/r/acme/..%2Fapp/done",
+      42,
+    ]) {
+      const { calls, send } = answering("current");
+      const claim = () => ({ claimed: true, issue: 7, run: 2, token: RUN_TOKEN, done_url: done });
+      await decide(bash("git push"), { env, send, claim });
+      assert.deepEqual(
+        calls.map((c) => c.url),
+        ["http://factory.invalid/owner"],
+        String(done),
+      );
+    }
+  });
+
+  it("取れていない /claim の答えの done_url は使わない", async () => {
+    const { calls, send } = answering("current");
+    const claim = () => ({ claimed: false, done_url: "http://factory.invalid/r/acme/app/done" });
+    await decide(bash("git push"), { env, send, claim });
+    assert.equal(calls[0].url, "http://factory.invalid/owner");
+  });
+
+  it("環境の URL が頭付きの今の形なら、done_url があっても同じ受け口に聞く", async () => {
+    const scoped = { ...env, FACTORY_WORKER_URL: "http://factory.invalid/r/acme/app" };
+    const { calls, send } = answering("current");
+    const claim = () => ({
+      claimed: true,
+      issue: 7,
+      run: 2,
+      token: RUN_TOKEN,
+      done_url: "http://factory.invalid/r/acme/app/done",
+    });
+    await decide(bash("git push"), { env: scoped, send, claim });
+    assert.equal(calls[0].url, "http://factory.invalid/r/acme/app/owner");
+  });
+});
+
 describe("フックの判定（偽の係を関数で渡す）", () => {
   const env = { FACTORY_WORKER_URL: "http://factory.invalid/", FACTORY_CLAIM_KEY: KEY };
-  const answering = (owner: string) => {
-    const calls: { url: string; init: { headers: Record<string, string>; body: string } }[] = [];
-    const send = (url: string, init: (typeof calls)[number]["init"]) =>
-      promiseOf(() => {
-        calls.push({ url, init });
-        return { ok: true, status: 200, json: () => Promise.resolve({ owner }) };
-      });
-    return { calls, send };
-  };
-
   it("stale なら断る。current・unknown なら通す。鍵は口のヘッダで送る", async () => {
     for (const [owner, decision] of [
       ["stale", "deny"],

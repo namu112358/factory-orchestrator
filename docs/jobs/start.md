@@ -35,7 +35,8 @@ jq -r --arg name "$JOB.md" '.guides[$name] // empty' /tmp/claim.json > /tmp/guid
 ISSUE=$(jq -r .issue /tmp/claim.json)
 RUN=$(jq -r .run /tmp/claim.json)
 TOKEN=$(jq -r .token /tmp/claim.json)
-curl -sS -X POST "$FACTORY_WORKER_URL/done" \
+DONE_URL=$(jq -r .done_url /tmp/claim.json)
+curl -sS -X POST "$DONE_URL" \
   -H "X-Factory-Done-Token: $TOKEN" \
   -H "Content-Type: application/json" \
   -d "{\"issue\": $ISSUE, \"run\": $RUN, \"outcome\": \"$OUTCOME\"}"

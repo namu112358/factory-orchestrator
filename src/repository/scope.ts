@@ -1,4 +1,9 @@
-import { findWatched, OWN_DIRECTOR, repositoryEnv } from "./core/registry.ts";
+import {
+  findWatched,
+  OWN_DIRECTOR,
+  repositoryEnv,
+  type WatchedRepository,
+} from "./core/registry.ts";
 import { watchedRepositoriesOf } from "./registry.ts";
 
 type ScopeEnv = { DB: D1Database; GITHUB_REPOSITORY?: string; DIRECTOR_MODE?: string };
@@ -104,6 +109,57 @@ export async function scopeFor<E extends ScopeEnv & Queues>(
   repository: string,
 ): Promise<Scoped<E> | null> {
   return (await lookupScope(env, repository)).env;
+}
+
+/** セッションの ID → 回を取ったリポジトリ。同じセッションの記録は続けて届くので、引けた答えを覚える（引けなかった答えは覚えない） */
+const claimedRepositories = new Map<string, string>();
+const MAX_REMEMBERED = 1000;
+
+function remember(sessionIds: readonly string[], repository: string): void {
+  if (claimedRepositories.size + sessionIds.length > MAX_REMEMBERED) claimedRepositories.clear();
+  for (const id of sessionIds) claimedRepositories.set(id, repository);
+}
+
+/**
+ * セッションが `/claim` で回を取ったリポジトリの環境変数。パスの頭でリポジトリを名乗れない呼び出し（Routine の環境に 1 つだけ置く
+ * OTLP の送り先）を、リポジトリに結ぶ。係が見るリポジトリの指揮に順に聞く（止めたリポジトリも。終わり際の記録が届く）。
+ * 指揮の `sessionRun` は `/done` の後に null になるので、取ったことがあるかを答える `owner` で引く。
+ * どのリポジトリでも回を取っていない・指揮に聞けない・台帳を読めないなら null
+ */
+export async function scopeOfSession<E extends ScopeEnv & Queues & DirectorEnv>(
+  env: E,
+  sessionIds: readonly string[],
+): Promise<Scoped<E> | null> {
+  if (sessionIds.length === 0) return null;
+  const { repositories } = await watchedRepositoriesOf(env);
+  const scopeOf = (watched: WatchedRepository): Scoped<E> =>
+    watched.source === "env"
+      ? env
+      : withTaggedQueues(repositoryEnv(env, watched), watched.repository);
+  const known = sessionIds.map((id) => claimedRepositories.get(id)).find((r) => r !== undefined);
+  const remembered = repositories.find((watched) => watched.repository === known);
+  if (remembered !== undefined) return scopeOf(remembered);
+  for (const watched of repositories) {
+    const scoped = scopeOf(watched);
+    if (!(await hasClaimed(scoped, watched.repository, sessionIds))) continue;
+    remember(sessionIds, watched.repository);
+    return scoped;
+  }
+  return null;
+}
+
+async function hasClaimed(
+  env: DirectorEnv,
+  repository: string,
+  sessionIds: readonly string[],
+): Promise<boolean> {
+  try {
+    const answer = await directorOf(env).owner(sessionIds);
+    return answer === "current" || answer === "stale";
+  } catch (error) {
+    console.error("セッションの持ち主を指揮に聞けませんでした", repository, error);
+    return false;
+  }
 }
 
 export function directorOf(env: DirectorEnv): ReturnType<Env["DIRECTOR"]["getByName"]> {
