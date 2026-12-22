@@ -11,12 +11,14 @@ import {
   fireText,
   isFireRequest,
   isLabelSync,
+  isReadyRequest,
   MAX_BACKOFF_SECONDS,
   MAX_DELAY_SECONDS,
   MAX_RATE_LIMIT_HEADERS,
   MAX_RATE_LIMIT_VALUE,
   parseFireResponse,
   rateLimitResetAt,
+  readyRequestOf,
   retryAfterSeconds,
 } from "../../src/dispatch/core/dispatch.ts";
 
@@ -107,6 +109,32 @@ describe("GitHub への写し", () => {
     assert.equal(isLabelSync({ issue: 7, add: ["state:needs-help"], remove, seq: 0 }), false);
     assert.equal(isLabelSync({ issue: 7, add: ["bug"], remove: [], seq: 1 }), false);
     assert.equal(isLabelSync({ issue: 7, add: [] }), false);
+  });
+
+  it("Ready の頼みは、担当者とレビューの欄を持つ（前の版で積んだ、欄の無い頼みも受ける）", () => {
+    const sha = "a".repeat(40);
+    const action = { type: "ready", issue: 7, pr: 30, sha } as const;
+    assert.deepEqual(readyRequestOf(action), {
+      kind: "ready",
+      issue: 7,
+      pr: 30,
+      sha,
+      owner: null,
+      review: false,
+    });
+    const request = readyRequestOf({ ...action, owner: "someone", review: true });
+    assert.deepEqual(request, {
+      kind: "ready",
+      issue: 7,
+      pr: 30,
+      sha,
+      owner: "someone",
+      review: true,
+    });
+    assert.equal(isReadyRequest(request), true);
+    assert.equal(isReadyRequest({ kind: "ready", issue: 7, pr: 30, sha }), true, "前の版の頼み");
+    assert.equal(isReadyRequest({ ...request, owner: "" }), false);
+    assert.equal(isReadyRequest({ ...request, owner: "x".repeat(40) }), false);
   });
 
   it("外すときの 404 は成功に数える。付けるときの 404 は無駄", () => {

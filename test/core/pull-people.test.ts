@@ -1,0 +1,89 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import {
+  assigned,
+  peopleStep,
+  pullPeople,
+  type PullPeople,
+} from "../../src/dispatch/core/pull-people.ts";
+
+const BOT = "n-factory-orchestrator[bot]";
+const people = (o: Partial<PullPeople> = {}): PullPeople => ({
+  author: BOT,
+  assignees: [],
+  requested: [],
+  ...o,
+});
+
+describe("PR の答えの人の欄（pullPeople）", () => {
+  it("作者・担当者・頼んだレビュアーを読み、形の合わない行は捨てる", () => {
+    const body = {
+      user: { login: BOT },
+      assignees: [{ login: "maintainer" }, null, { id: 1 }],
+      requested_reviewers: [{ login: "someone" }],
+    };
+    assert.deepEqual(pullPeople(body), {
+      author: BOT,
+      assignees: ["maintainer"],
+      requested: ["someone"],
+    });
+    assert.deepEqual(pullPeople({}), { author: null, assignees: [], requested: [] });
+    assert.equal(pullPeople(null), null);
+  });
+});
+
+describe("担当者とレビューの頼み方（peopleStep）", () => {
+  it("危険度が高ければ、持ち主を担当者に足し、レビューを頼む", () => {
+    assert.deepEqual(peopleStep({ owner: "someone", review: true }, people()), {
+      assign: "someone",
+      review: { kind: "request", login: "someone" },
+    });
+  });
+
+  it("危険度が低ければ（前の版の頼みも）、担当者だけ足す", () => {
+    assert.deepEqual(peopleStep({ owner: "someone", review: false }, people()), {
+      assign: "someone",
+      review: null,
+    });
+    assert.deepEqual(peopleStep({}, people()), { assign: null, review: null });
+  });
+
+  it("PR の作者が持ち主なら、レビューは頼めない（大文字と小文字は区別しない）", () => {
+    assert.deepEqual(
+      peopleStep({ owner: "Someone", review: true }, people({ author: "someone" })),
+      {
+        assign: "Someone",
+        review: { kind: "skip", reason: "author" },
+      },
+    );
+  });
+
+  it("持ち主が分からなければ、担当者も足さず、レビューは頼めない", () => {
+    assert.deepEqual(peopleStep({ owner: null, review: true }, people()), {
+      assign: null,
+      review: { kind: "skip", reason: "no-owner" },
+    });
+  });
+
+  it("もう担当者に付いている・もうレビューを頼んである（Code Owners など）なら、頼み直さない", () => {
+    const now = people({ assignees: ["maintainer", "SOMEONE"], requested: ["someone"] });
+    assert.deepEqual(peopleStep({ owner: "someone", review: true }, now), {
+      assign: null,
+      review: { kind: "requested", login: "someone" },
+    });
+    assert.deepEqual(
+      peopleStep({ owner: "someone", review: false }, people({ assignees: ["maintainer"] })),
+      { assign: "someone", review: null },
+      "人が付けた担当者がいても、持ち主を足す",
+    );
+  });
+});
+
+describe("担当者に入ったか（assigned）", () => {
+  it("GitHub は付けられない人を黙って外して 201 を返すので、答えの担当者で確かめる", () => {
+    assert.equal(assigned({ assignees: [{ login: "Someone" }] }, "someone"), true);
+    assert.equal(assigned({ assignees: [{ login: "maintainer" }] }, "someone"), false);
+    assert.equal(assigned(undefined, "someone"), false);
+  });
+});

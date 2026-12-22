@@ -23,12 +23,13 @@ import { vi } from "vitest";
 
 import type { FireOutcome, FireResult } from "../../../src/director/contract.ts";
 import type { Delivery, Director } from "../../../src/director/director.ts";
-import type {
-  FireRequest,
-  LabelSync,
-  ReadyRequest,
-  StatusRequest,
-  CommentRequest,
+import {
+  type FireRequest,
+  type LabelSync,
+  type ReadyRequest,
+  readyRequestOf,
+  type StatusRequest,
+  type CommentRequest,
 } from "../../../src/dispatch/core/dispatch.ts";
 import type { UpdateBranchRequest } from "../../../src/dispatch/core/update-branch.ts";
 import { FIRE_QUEUE_NAME, GITHUB_SYNC_QUEUE_NAME } from "../../../src/dispatch/dispatch.ts";
@@ -257,7 +258,7 @@ export class Factory {
             else if (a.type === "ready")
               this.readyQueue.push({
                 ...common,
-                body: { kind: "ready", issue: a.issue, pr: a.pr, sha: a.sha },
+                body: readyRequestOf(a),
               });
             else if (a.type === "status")
               this.statusQueue.push({
@@ -718,6 +719,7 @@ export async function clearRecords(): Promise<void> {
       "otel_events",
       "plan_shadow",
       "comment_writes",
+      "pull_people_writes",
     ].map((table) => env.DB.prepare(`DELETE FROM ${table}`)),
   );
 }

@@ -12,12 +12,14 @@ import {
 } from "./core/dispatch.ts";
 import type { Deps, LabelDirector } from "./deps.ts";
 import { githubCall, writeClient, writeTokenFor } from "./github-call.ts";
+import { settlePeople } from "./pull-people.ts";
 import { failedCall, notConfigured, recordWrite, REPOSITORY, type WriteOutcome } from "./write.ts";
 
 /**
  * PR を Ready for Review にする頼みを受ける（GitHub への写しのキュー）。影のときは書かずに捨てる。
  * PR を読み、まだ Issue のブランチ（このリポジトリのもの）で開いていて、頭の commit が頼みの sha で、draft のときだけ、GraphQL の
  * markPullRequestReadyForReview を呼ぶ（REST では draft を外せない）。もう Ready・古い頼みは、何もせずに受け取る。
+ * Ready にできた（もう Ready も）ら、回の持ち主を担当者に足し、危険度の高い Issue なら持ち主にレビューを頼む（pull-people.ts）。
  * 上限と 5xx は遅らせて受け直す。ほかの失敗はやり直しても無駄なので、あきらめる。あきらめたら指揮に知らせ、人待ちにする
  * （Mergify は draft を入れないので、待ってもマージされない）。結果は、受け取るたびに D1 の github_writes に残す
  * （GraphQL の誤りの種類と文の先頭も）。
@@ -34,7 +36,7 @@ export async function handleReady(
     message.ack();
     return;
   }
-  let outcome: WriteOutcome;
+  let outcome: ReadyOutcome;
   try {
     outcome = await markReady(env, request, message.attempts, d);
   } catch (error) {
@@ -56,6 +58,11 @@ export async function handleReady(
     message.retry({ delaySeconds: outcome.verdict.delaySeconds });
     return;
   }
+  // Ready にはできた。担当者・レビューだけを受け直す（次は Ready 済みとして読み、足りない分だけ頼む）
+  if (outcome.peopleRetry !== undefined && outcome.peopleRetry !== null) {
+    message.retry({ delaySeconds: outcome.peopleRetry });
+    return;
+  }
   if (result === "gave-up") {
     console.error("PR を Ready にするのをあきらめました", request);
     try {
@@ -68,12 +75,15 @@ export async function handleReady(
   message.ack();
 }
 
+/** peopleRetry: 担当者・レビューを頼むのを受け直す遅れ（秒。受け直さなければ null） */
+type ReadyOutcome = WriteOutcome & { peopleRetry?: number | null };
+
 async function markReady(
   env: Env,
   request: ReadyRequest,
   attempts: number,
   d: Deps,
-): Promise<WriteOutcome> {
+): Promise<ReadyOutcome> {
   const token = await writeTokenFor(env, d, "pull");
   if (!token || !REPOSITORY.test(env.GITHUB_REPOSITORY ?? "")) return notConfigured();
   const { client, repo } = writeClient(env, token, d);
@@ -94,11 +104,20 @@ async function markReady(
   });
   if (read.verdict.kind !== "ok") return answer("written", read.verdict, read.status);
   const check = readyCheck(request, read.body, namingOf(env));
-  if (check.kind !== "go") {
-    if (check.kind === "stale") console.warn("古い頼みなので、PR を Ready にしません", request);
-    return answer(check.kind === "stale" ? "stale" : "unchanged", { kind: "ok" }, read.status);
+  if (check.kind === "stale") {
+    console.warn("古い頼みなので、PR を Ready にしません", request);
+    return answer("stale", { kind: "ok" }, read.status);
   }
-  return await markReadyByGraphql(d, client, check.nodeId, { request, attempts });
+  const ready =
+    check.kind === "go"
+      ? await markReadyByGraphql(d, client, check.nodeId, { request, attempts })
+      : answer("unchanged", { kind: "ok" }, read.status);
+  if (ready.verdict.kind !== "ok") return ready;
+  const target = { client, repo, issue: request.issue, pr: request.pr, attempts };
+  return {
+    ...ready,
+    peopleRetry: await settlePeople(env, d, target, { request, pull: read.body }),
+  };
 }
 
 /** GraphQL の誤りも 200 で返るので、Octokit の graphql（誤りを投げる）でなく、答えをそのまま読む */

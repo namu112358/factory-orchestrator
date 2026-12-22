@@ -35,7 +35,7 @@ import {
   OUTSIDE_DEADLINE_MS,
   START_DEADLINE_MS,
 } from "../../flow/core/rules.ts";
-import { queueRank } from "../../flow/core/triage.ts";
+import { needsReview, queueRank } from "../../flow/core/triage.ts";
 import {
   type IssueState,
   type Job,
@@ -208,7 +208,7 @@ export type PlanAction =
   | { type: "label-cleared"; issue: number; since: number }
   | { type: "see-head"; issue: number; pr: number; sha: string }
   | { type: "close"; issue: number }
-  | { type: "ready"; issue: number; pr: number; sha: string }
+  | { type: "ready"; issue: number; pr: number; sha: string; review: boolean }
   | { type: "update-branch"; issue: number; pr: number; sha: string }
   | { type: "tell"; issue: number; missing: string[] }
   | Write;
@@ -681,7 +681,8 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
     });
   }
   if (d.phase === "approve-wait" && obs.pull?.draft) {
-    actions.push({ type: "ready", issue: obs.issue, pr: obs.pull.number, sha: obs.pull.headSha });
+    const { number: pr, headSha: sha } = obs.pull;
+    actions.push({ type: "ready", issue: obs.issue, pr, sha, review: needsReview(seen.labels) });
   }
   // 足りないものは、人待ちに入るときに 1 回だけ知らせる
   if (actions.some((a) => a.type === "wait" && a.reason === "missing")) {

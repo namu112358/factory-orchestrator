@@ -158,7 +158,7 @@ describe("applyPlan（plan の台帳に書くことを、そのまま当てる�
       l,
       [
         { type: "labels", issue: ISSUE, add: [LABELS.working], remove: [] },
-        { type: "ready", issue: ISSUE, pr: 1, sha: "a" },
+        { type: "ready", issue: ISSUE, pr: 1, sha: "a", review: false },
       ],
       T0,
     );

@@ -307,6 +307,7 @@ curl -H "Authorization: Bearer $STATE_READ_KEY" https://<worker>/board > board.h
 | `approval_waits`                                           | Approve 待ちに入った・出た                                                                                                                                     |
 | `github_writes`                                            | ラベル・Ready の書き込み（受け手が書く）                                                                                                                       |
 | `status_writes`                                            | ステータスの書き込み（新しい表。`github_writes` の `kind` は CHECK で増やせないため）                                                                          |
+| `pull_people_writes`                                       | 係の PR の担当者・レビューの頼み（`/done` で PR を作ったときと Ready の受け手が書く。頼めなかった理由も。`src/dispatch/core/pull-people.ts`）                  |
 | `plan_shadow`                                              | 見直しごとに 1 行（`engine` = `plan`。合図・読んだ回数・状態の名前・待ちの仕事・すること・回の番号。`turn`・`work`・`passed`・`rule_phase`・`agree` は NULL）  |
 
 工程の時間を、この記録から出す問い合わせは `queries/plan-durations-by-issue.sql`・`queries/plan-durations-by-phase.sql` です。
