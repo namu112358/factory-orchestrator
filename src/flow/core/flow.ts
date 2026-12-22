@@ -99,6 +99,7 @@ function flowSchema() {
       slack: uniqueRows(SlackRow, "id"),
       triage: uniqueRows(TriageRow, "name"),
       scope: row({ auto: Line, refine: Line }),
+      review: row({ risk: TEXT }),
     },
     "がオブジェクトでない",
   );
@@ -134,6 +135,8 @@ type TriageDef = Narrow<Row<"TriageRow">, { kind: TriageKind }>;
  */
 export type ScopeLine = "auto" | "refine";
 type ScopeDef = Readonly<Record<ScopeLine, Readonly<Record<ScopedKind, string>>>>;
+/** 係の PR に人のレビューを頼む危険度の線（triage のラベルの名前。その rank 以上が要る） */
+type ReviewDef = Readonly<{ risk: string }>;
 
 export type Flow = {
   labels: readonly LabelDef[];
@@ -143,6 +146,7 @@ export type Flow = {
   slack: readonly SlackDef[];
   triage: readonly TriageDef[];
   scope: ScopeDef;
+  review: ReviewDef;
 };
 
 export const FLOW = data as Flow;
@@ -284,7 +288,12 @@ function triageErrors(f: Flow, labelNames: readonly string[], code: CodeLists): 
       : [`triage ${t.name} の rank は、exclude だけ null にする`]),
     ...(labelNames.includes(t.name) ? [`triage ${t.name} は labels と重なっている`] : []),
   ]);
-  return [...rows, ...scopeErrors(f)];
+  return [...rows, ...scopeErrors(f), ...reviewErrors(f)];
+}
+
+function reviewErrors(f: Flow): string[] {
+  const t = f.triage.find((r) => r.name === f.review.risk);
+  return t?.kind === "risk" ? [] : [`review.risk の ${f.review.risk} は triage の risk に無い`];
 }
 
 function scopeErrors(f: Flow): string[] {

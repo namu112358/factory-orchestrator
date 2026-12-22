@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { LABELS } from "../../src/flow/core/labels.ts";
-import { autoRefinable, inAutoScope, queueRank } from "../../src/flow/core/triage.ts";
+import { autoRefinable, inAutoScope, needsReview, queueRank } from "../../src/flow/core/triage.ts";
 
 describe("自動の範囲に入るか（inAutoScope）", () => {
   it("危険度が minor・moderate かつ手間が low・medium なら内", () => {
@@ -119,5 +119,20 @@ describe("待ちの並びの順（queueRank）", () => {
 
   it("優先度の無いものは、優先度のあるものの後", () => {
     assert.ok(queueRank([LABELS.refine], false) > queueRank([LABELS.refine, "priority:p3"], false));
+  });
+});
+
+describe("係の PR に人のレビューを頼むか（needsReview）", () => {
+  it("危険度が flow.json の review の線（risk:severe）以上なら頼む", () => {
+    assert.equal(needsReview(["risk:severe"]), true);
+    assert.equal(needsReview(["risk:critical", "priority:p2"]), true);
+    assert.equal(needsReview(["risk:moderate"]), false);
+    assert.equal(needsReview(["risk:minor", "effort:huge"]), false);
+  });
+
+  it("危険度の見立てが無ければ頼まない。2 つ付いたら重い側で数える", () => {
+    assert.equal(needsReview([]), false);
+    assert.equal(needsReview(["priority:p0"]), false);
+    assert.equal(needsReview(["risk:minor", "risk:severe"]), true);
   });
 });

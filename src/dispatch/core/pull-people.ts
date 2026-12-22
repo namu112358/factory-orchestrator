@@ -1,0 +1,82 @@
+/**
+ * 係の PR の担当者とレビュアー。担当者は回の持ち主（runOwner）を足すだけで、人が付けた担当者は外さない。
+ * レビューは、危険度の高い Issue の PR だけ、回の持ち主に頼む（CODEOWNERS に当たる PR は、Ready のときに GitHub が Code Owners に頼む）。
+ * GitHub は PR の作者その人にはレビューを頼ませない（422）ので、作者と同じなら頼まない。
+ */
+import { record } from "../../flow/core/schema.ts";
+import { nested, read as readShape, rows, text } from "../../github/core/schema.ts";
+
+/** PR の答え（`GET /repos/{owner}/{repo}/pulls/{n}`）のうち、人の欄 */
+export type PullPeople = {
+  author: string | null;
+  assignees: readonly string[];
+  requested: readonly string[];
+};
+
+const person = nested({ login: text });
+
+const peopleShape = record({
+  user: person,
+  assignees: rows(person),
+  requested_reviewers: rows(person),
+});
+
+const logins = (list: readonly ({ login: string | null } | null)[]): string[] =>
+  list.flatMap((p) => (p?.login ? [p.login] : []));
+
+/** 読めなければ null（担当者もレビューも頼まない） */
+export function pullPeople(body: unknown): PullPeople | null {
+  const r = readShape(peopleShape, body);
+  if (r === null) return null;
+  return {
+    author: r.user.login,
+    assignees: logins(r.assignees),
+    requested: logins(r.requested_reviewers),
+  };
+}
+
+/** login は大文字と小文字を区別しない */
+const same = (a: string | null, b: string | null): boolean =>
+  a !== null && b !== null && a.toLowerCase() === b.toLowerCase();
+
+const listed = (list: readonly string[], login: string): boolean =>
+  list.some((l) => same(l, login));
+
+/**
+ * レビューの頼み方。request: 頼む・requested: もう頼んである（Code Owners として頼まれたときも）・
+ * skip: 頼めない（author: 持ち主が PR の作者・no-owner: 持ち主が分からない）
+ */
+export type ReviewStep =
+  | { kind: "request"; login: string }
+  | { kind: "requested"; login: string }
+  | { kind: "skip"; reason: "author" | "no-owner" };
+
+/** assign: 担当者に足す人（もう付いている・持ち主が分からなければ null）・review: レビューが要らなければ null */
+type PeopleStep = { assign: string | null; review: ReviewStep | null };
+
+/** 前の版で積んだ Ready の頼みには、どちらも無い */
+export type PeopleRequest = { owner?: string | null | undefined; review?: boolean | undefined };
+
+export function peopleStep(request: PeopleRequest, people: PullPeople): PeopleStep {
+  const owner = request.owner ?? null;
+  const assign = owner === null || listed(people.assignees, owner) ? null : owner;
+  return { assign, review: request.review === true ? reviewStep(owner, people) : null };
+}
+
+function reviewStep(owner: string | null, people: PullPeople): ReviewStep {
+  if (owner === null) return { kind: "skip", reason: "no-owner" };
+  if (same(owner, people.author)) return { kind: "skip", reason: "author" };
+  if (listed(people.requested, owner)) return { kind: "requested", login: owner };
+  return { kind: "request", login: owner };
+}
+
+const assigneesAnswer = record({ assignees: rows(person) });
+
+/**
+ * `POST /repos/{owner}/{repo}/issues/{n}/assignees` の答えに、足した人が入ったか。GitHub は、付けられない人（書き込みの権限が
+ * 無いなど）を黙って外して 201 を返すので、答えで確かめる
+ */
+export function assigned(body: unknown, login: string): boolean {
+  const r = readShape(assigneesAnswer, body);
+  return r !== null && listed(logins(r.assignees), login);
+}

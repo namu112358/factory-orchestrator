@@ -426,5 +426,6 @@
   "scope": {
     "auto": { "risk": "risk:moderate", "effort": "effort:medium" },
     "refine": { "risk": "risk:moderate", "effort": "effort:high" }
-  }
+  },
+  "review": { "risk": "risk:severe" }
 }

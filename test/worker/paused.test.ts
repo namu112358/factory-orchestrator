@@ -172,7 +172,14 @@ describe("止め札（DIRECTOR_MODE が paused）", () => {
 
     const requests = [
       { issue: 3201, add: ["state:needs-help"], remove: [], seq: 9 } satisfies LabelSync,
-      { kind: "ready", issue: 3202, pr: 102, sha: SHA(3202) } satisfies ReadyRequest,
+      {
+        kind: "ready",
+        issue: 3202,
+        pr: 102,
+        sha: SHA(3202),
+        owner: "someone",
+        review: true,
+      } satisfies ReadyRequest,
       { kind: "status", issue: 3202, name: "In review" } satisfies StatusRequest,
       { kind: "comment", issue: 3201, run: 1, body: "決まった文" } satisfies CommentRequest,
       { kind: "update-branch", issue: 3202, pr: 102, sha: SHA(3202) } satisfies UpdateBranchRequest,
