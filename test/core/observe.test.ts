@@ -333,12 +333,8 @@ describe("CI のほかの App のチェック（GATE_CHECKS）", () => {
     assert.equal(readBranchCi({ check_runs: [passed, failedSonar] }).state, "success");
   });
 
-  it("CodeQL は code scanning の App の合否だけを読み、Actions の解析の実行（Analyze）は数えない", () => {
-    assert.equal(readsCheck({ name: "CodeQL", appSlug: "github-advanced-security" }), true);
-    assert.equal(readsCheck({ name: "CodeQL", appSlug: "github-actions" }), false);
-    for (const name of ["Analyze (javascript-typescript)", "Analyze (actions)"]) {
-      assert.equal(readsCheck({ name, appSlug: "github-actions" }), false, name);
-    }
+  it("CodeQL は、最初の push で付かないことがあるので、合否に数えない", () => {
+    assert.equal(readsCheck({ name: "CodeQL", appSlug: "github-advanced-security" }), false);
   });
 
   it("Aikido は PR の検査の App の合否を読み、draft で飛ばした（skipped）ものは通ったと読まない", () => {

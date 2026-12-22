@@ -56,6 +56,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `docs/jobs/`                                                                          | Routine の仕事ごとの手順（指示文がこのパスを読むので動かさない。仕事を足すときはここ）                                                          |
 | `migrations/`                                                                         | D1 のマイグレーション（`docs/design/repositories.md`）                                                                                          |
 | `.mergify.yml`                                                                        | Mergify のマージの条件（チェックの名前・PR を作るアカウントは `src/flow/core/rules.ts` に合わせる）                                             |
+| `.github/CODEOWNERS`                                                                  | 係の bot の PR で持ち主の Approve を待つパス（番人。`.mergify.yml` の正規表現との一致は `test/core/harden.test.ts`）                            |
 | `.pullfrog/review.md`                                                                 | Pullfrog のレビューの基準                                                                                                                       |
 | `.claude/skills/`                                                                     | エージェントの skill（`gh skill install` で入れたもの。手で直さず、`gh skill update` で上げる）                                                 |
 | `.dependency-cruiser.cjs`                                                             | モジュールの向きの規則（向きの表・外へ見せる殻・core の純粋さ・director は contract.ts だけ・循環・孤立）と、型だけの名指しの例外               |
