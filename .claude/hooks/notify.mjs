@@ -6,6 +6,8 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { isMain } from "./owner-guard.mjs";
+
 const KIND_BY_HOOK = {
   PostToolUse: "alive",
   Notification: "waiting",
@@ -152,7 +154,7 @@ async function main() {
   await run(await readInput());
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
   await main().catch(() => undefined);
   process.exit(0);
 }
