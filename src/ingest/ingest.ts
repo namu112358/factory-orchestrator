@@ -156,6 +156,12 @@ async function openEvent(
   return scoped instanceof Response ? scoped : { env: scoped, delivery, event, payload };
 }
 
+function storedAnswer(done: { duplicate: boolean; keep: boolean; deferred: boolean }): object {
+  if (done.duplicate) return { stored: false, duplicate: true };
+  if (!done.keep) return { stored: false, skipped: true };
+  return done.deferred ? { stored: true, deferred: true } : { stored: true };
+}
+
 /**
  * POST /github: 署名が合えば、出来事の残す項目だけを D1 に入れる。
  * 署名が合わなければ 401 で、何も入れない。同じ配送の ID は、2 回めは入れずに 200 を返す。
@@ -301,9 +307,7 @@ export async function handleGithub(
       return json({ error: "指揮へ渡せませんでした" }, 500);
     }
   }
-  if (duplicate) return json({ stored: false, duplicate: true });
-  if (!keep) return json({ stored: false, skipped: true });
-  return json(deferred ? { stored: true, deferred: true } : { stored: true });
+  return json(storedAnswer({ duplicate, keep, deferred }));
 }
 
 /**
