@@ -359,9 +359,10 @@ const trimSlashes = (url) => url.replace(/(?<!\/)\/+$/, "");
 export function scopedBase(base, claim) {
   const own = trimSlashes(base);
   const done = typeof claim?.done_url === "string" ? claim.done_url : "";
-  if (!done.endsWith("/done") || !done.startsWith(`${own}/r/`)) return own;
-  const dir = done.slice(0, -"/done".length);
-  return /^\/r\/[\w.-]+\/[\w.-]+$/.test(dir.slice(own.length)) ? dir : own;
+  if (!done.startsWith(`${own}/r/`)) return own;
+  const names = /^\/r\/([\w.-]+)\/([\w.-]+)\/done$/.exec(done.slice(own.length));
+  // 送り先は base から組み立て、ファイルから来るのはリポジトリの名前の 2 つだけにする
+  return names ? `${own}/r/${encodeURIComponent(names[1])}/${encodeURIComponent(names[2])}` : own;
 }
 
 /**
