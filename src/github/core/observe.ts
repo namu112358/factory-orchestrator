@@ -530,21 +530,22 @@ export function needsReopenRead(pull: ObservedPull | null): pull is ObservedPull
  * 返す（本物の PR #464 で確かめた）ので、比べる答え（`GET /compare/{土台}...{頭}`）の behind_by で読む
  */
 export function needsBehindRead(pull: ObservedPull | null): pull is ObservedPull {
-  return (
-    pull !== null &&
-    pull.state === "open" &&
-    !pull.draft &&
-    stalled(pull) &&
-    pull.ci.state === "success" &&
-    pull.review.state === "success" &&
-    pull.changesRequestedAt === null &&
-    !pull.conflict &&
-    !pull.conflictPending
-  );
+  return pull !== null && stuckOpen(pull) && movable(pull);
 }
 
-const stalled = (pull: ObservedPull): boolean =>
-  pull.queueLeft || (pull.gateMissing?.length ?? 0) > 0;
+/** 開いた draft でない PR が、列から外れた・門のチェックが欠けた */
+const stuckOpen = (pull: ObservedPull): boolean =>
+  pull.state === "open" && !pull.draft && (pull.queueLeft || (pull.gateMissing?.length ?? 0) > 0);
+
+/** チェックが通り、変更を求めるレビューが無く、衝突していない（計算中でもない） */
+const movable = (pull: ObservedPull): boolean => checksPassed(pull) && unconflicted(pull);
+
+const checksPassed = (pull: ObservedPull): boolean =>
+  pull.ci.state === "success" &&
+  pull.review.state === "success" &&
+  pull.changesRequestedAt === null;
+
+const unconflicted = (pull: ObservedPull): boolean => !pull.conflict && !pull.conflictPending;
 
 /** `GET /repos/{owner}/{repo}/compare/{base}...{head}` の答えから読む。形が合わなければ遅れていないものとする */
 function readBehind(json: unknown): boolean {
