@@ -81,8 +81,6 @@ export const ENV_NAMES: readonly EnvName[] = [
     need: "optional",
     use: "GitHub を読み書きする GitHub App の秘密鍵（PEM）",
   },
-  // 係の PR を、読み書きの App と別の App に作らせるときだけ置く。無ければ、読み書きの App が作る
-  // （係は PR を作らず、指揮が作る。作者が bot になる。src/dispatch/core/open-pull.ts）
   {
     name: "GITHUB_PR_APP_ID",
     kind: "var",
