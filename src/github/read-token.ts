@@ -162,18 +162,23 @@ export async function appOwner(
   const app = appKeyFrom(appValuesOf(env));
   if (app === null) return null;
   const key = `${app.appId}\n${app.api}`;
-  const known = owners.get(key);
-  if (known !== undefined) return known;
+  const owner = owners.get(key) ?? (await readAppOwner(app, fetcher, { now, timeoutMs }));
+  if (owner !== null) owners.set(key, owner);
+  return owner;
+}
+
+/** `GET /app` の持ち主。鍵を読めない・答えから読めなければ null（答えから読めなければログに残す） */
+async function readAppOwner(
+  app: AppKey,
+  fetcher: typeof fetch,
+  { now, timeoutMs }: { now: number; timeoutMs: number },
+): Promise<string | null> {
   const jwt = await signJwt(app.appId, app.pem, now);
   if (jwt === null) return null;
   const client = appClient(app, fetcher, jwt, timeoutMs);
   const found = await answerOf(() => client.request("GET /app"));
   const owner = appOwnerOf(found.json);
-  if (owner === null) {
-    console.error(`App の持ち主を読めませんでした（HTTP ${found.status}）`);
-    return null;
-  }
-  owners.set(key, owner);
+  if (owner === null) console.error(`App の持ち主を読めませんでした（HTTP ${found.status}）`);
   return owner;
 }
 

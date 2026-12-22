@@ -63,12 +63,21 @@ export async function openPull(
   );
   const number = await madeOrOpen(made, { client, owner, repo, input, base });
   if (typeof number === "string") return { ok: false, reason: number };
-  if (assignee === null) return { ok: true, number };
-  // 担当者を足す（足すだけなので、何度しても同じ。人が付けた担当者は外さない）。Pull requests の書き込みで、PR にも足せる
+  return assignee === null
+    ? { ok: true, number }
+    : await withAssignee({ client, owner, repo }, number, assignee);
+}
+
+/** 担当者を足す（足すだけなので、何度しても同じ。人が付けた担当者は外さない）。Pull requests の書き込みで、PR にも足せる */
+async function withAssignee(
+  c: { client: GithubClient; owner: string; repo: string },
+  number: number,
+  assignee: string,
+): Promise<OpenPullResult> {
   const added = await answerOf(() =>
-    client.request("POST /repos/{owner}/{repo}/issues/{issue_number}/assignees", {
-      owner,
-      repo,
+    c.client.request("POST /repos/{owner}/{repo}/issues/{issue_number}/assignees", {
+      owner: c.owner,
+      repo: c.repo,
       issue_number: number,
       assignees: [assignee],
     }),
