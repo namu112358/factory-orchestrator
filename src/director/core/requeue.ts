@@ -59,7 +59,7 @@ export function requeueStep(
   pull: ObservedPull | null,
   now: number,
 ): RequeueStep | null {
-  if (pull === null || pull.state !== "open" || pull.draft || !pull.queueFailed) return null;
+  if (pull?.state !== "open" || pull.draft || !pull.queueFailed) return null;
   if (!PULL_PHASES.has(input.phase) || !passing(pull) || !ownPull(input, pull)) return null;
   const requested = input.updateRequested ?? null;
   if (requested !== null && requested.pr === pull.number) {
