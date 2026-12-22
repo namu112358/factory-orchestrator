@@ -1,18 +1,23 @@
 #!/usr/bin/env node
-// 手元で突き返されたもの（検査とレビュー）を、PR の 1 つのコメントに残す。PostToolUse の Bash で、push か PR の作成の後に動く。
+// 手元で突き返されたもの（検査とレビュー）を、PR のコメントに残す。記録の置き場（clone）ごとに 1 つ。PostToolUse の Bash で、push か PR の作成の後に動く。
 // 手元で直した指摘は CI に出ないので、どの段が何回・何を止めたかを、後から数えられるようにする。
 // 送れなくても作業は止めない。記録は手元に残るので、次に外へ送ったときに送り直す。
 // 書くのは PR だけ。Issue に書くと、係が人の答えと数えて仕事を再開する（src/github/core/answer.ts）。
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
-import { findings, git, loggedBranches, storeDir } from "./findings.mjs";
+import { findings, git, loggedBranches, storeDir, storeId } from "./findings.mjs";
 import { isMain, isOutward, readInput } from "./owner-guard.mjs";
 
-/** 前に書いたコメントを見つける目印 */
-export const MARKER = "<!-- push-check-findings -->";
+const COMMENTS_PER_PAGE = 100;
+/**
+ * 前に書いたコメントを見つける目印。置き場の名前を入れるのは、手元の記録で書き直すため。1 つの PR を別のコンテナの
+ * セッションが続けたとき、前のセッションのコメントを書き直すと、もう無い記録が消える
+ * @param {string | null} id
+ */
+export const markerOf = (id) => `<!-- push-check-findings clone=${id} -->`;
 /** GitHub の上限（65,536 字）に、見出しと表の分の余りを残した長さ */
 export const MAX_DETAILS = 60_000;
 /** 直の URL と、プロキシ越しの URL（…/git/<owner>/<repo>） */
@@ -51,8 +56,11 @@ function fitting(details) {
   return details.slice(from + 1);
 }
 
-/** @param {readonly Finding[]} all */
-export function commentBody(all) {
+/**
+ * @param {readonly Finding[]} all
+ * @param {string} marker
+ */
+export function commentBody(all, marker) {
   const groups = [...Map.groupBy(all, labelOf)];
   const rows = groups.map(([label, group]) => {
     const stops = group.filter((f) => f.verdict === "stop").length;
@@ -62,7 +70,7 @@ export function commentBody(all) {
   const shown = fitting(details);
   const omitted = details.length - shown.length;
   return [
-    `${MARKER}\n### push の前に手元で突き返された記録`,
+    `${marker}\n### push の前に手元で突き返された記録`,
     ["| 段 | 突き返された回数 |", "| --- | ---: |", ...rows].join("\n"),
     ...(omitted > 0 ? [`長いので、古い ${omitted} 件の中身は省いた。`] : []),
     ...shown,
@@ -93,16 +101,30 @@ export function repositoryAt(root) {
 
 /**
  * @param {typeof ghApi} api
+ * @param {string} url
+ * @param {string} marker
+ * @returns {{ id: number, body: string } | undefined | null} 無ければ undefined、読めなければ null
+ */
+function findComment(api, url, marker) {
+  for (let page = 1; ; page++) {
+    const comments = api([`${url}?per_page=${COMMENTS_PER_PAGE}&page=${page}`]);
+    if (comments === null) return null;
+    const mine = comments.find((/** @type {any} */ c) => c.body?.startsWith(marker));
+    if (mine !== undefined || comments.length < COMMENTS_PER_PAGE) return mine;
+  }
+}
+
+/**
+ * @param {typeof ghApi} api
  * @param {string} path
  * @param {number} number
- * @param {string} body
+ * @param {{ marker: string, body: string }} comment
  * @returns {boolean} コメントが body になったか
  */
-function upsert(api, path, number, body) {
-  const comments = api([`${path}/issues/${number}/comments?per_page=100`]);
+function upsert(api, path, number, { marker, body }) {
+  const mine = findComment(api, `${path}/issues/${number}/comments`, marker);
   // 読めないまま書くと、同じコメントが重なる
-  if (comments === null) return false;
-  const mine = comments.find((c) => c.body?.startsWith(MARKER));
+  if (mine === null) return false;
   if (mine?.body === body) return true;
   const to = mine
     ? ["-X", "PATCH", `${path}/issues/comments/${mine.id}`]
@@ -111,12 +133,19 @@ function upsert(api, path, number, body) {
 }
 
 /**
- * 送った件数。記録が増えていないブランチの PR を、外へ送るたびに読まない
  * @param {string} root
  * @param {string} branch
  */
 const sentFile = (root, branch) =>
   join(storeDir(root) ?? root, "sent", encodeURIComponent(branch));
+
+/**
+ * 送った先の PR と、その PR の記録の始まり・終わり。同じ名前のブランチで次の PR を作ったとき、前の PR の分を載せない
+ * @param {string} file
+ * @returns {{ number: number, from: number, to: number }}
+ */
+const readSent = (file) =>
+  existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : { number: 0, from: 0, to: 0 };
 
 /**
  * @param {string} root
@@ -127,16 +156,22 @@ export function report(root, api = ghApi) {
   const repository = repositoryAt(root);
   if (repository === null) return [];
   const { owner, path } = repository;
+  const marker = markerOf(storeId(root));
   return loggedBranches(root).filter((branch) => {
     const all = findings(root, branch);
-    const sent = sentFile(root, branch);
-    if (existsSync(sent) && readFileSync(sent, "utf8") === String(all.length)) return false;
+    const file = sentFile(root, branch);
+    const sent = readSent(file);
+    // 記録が増えていないブランチの PR を、外へ送るたびに読まない
+    if (sent.to === all.length) return false;
     const pulls = api([`${path}/pulls?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}`]);
     if (pulls === null) return true;
     if (pulls.length === 0) return false;
-    if (!upsert(api, path, pulls[0].number, commentBody(all))) return true;
-    mkdirSync(join(sent, ".."), { recursive: true });
-    writeFileSync(sent, String(all.length));
+    const { number } = pulls[0];
+    const from = sent.number === number ? sent.from : sent.to;
+    const body = commentBody(all.slice(from), marker);
+    if (!upsert(api, path, number, { marker, body })) return true;
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify({ number, from, to: all.length }));
     return false;
   });
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, realpathSync } from "node:fs";
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -18,7 +18,7 @@ import * as pushCheck from "../../.claude/hooks/push-check.mjs";
 import * as pushReport from "../../.claude/hooks/push-report.mjs";
 
 const { findings, record, redact, saveVerdict, verdictOf } = store;
-const { commentBody, MARKER, MAX_DETAILS, report } = pushReport;
+const { commentBody, markerOf, MAX_DETAILS, report } = pushReport;
 
 const git = (dir: string, ...args: string[]) =>
   execFileSync("/usr/bin/git", args, { cwd: dir, encoding: "utf8" }).trim();
@@ -71,6 +71,13 @@ describe("突き返しの記録（findings）", () => {
   it("ほかの秘密の値の頭と同じ値があっても、残りを見せない", () => {
     const env = { A_TOKEN: "tokenabcdefgh", B_TOKEN: "tokenabcdefgh1234" };
     assert.equal(redact("x tokenabcdefgh1234", "/repo", env), "x ***");
+  });
+
+  it("URL のホスト名だけの表記と、係の回の合言葉も伏せる", () => {
+    const claim = join(mkdtempSync(join(tmpdir(), "findings-claim-")), "claim.json");
+    writeFileSync(claim, JSON.stringify({ token: "claim-token-value" }));
+    const env = { FACTORY_WORKER_URL: "https://worker.example.dev/x", FACTORY_CLAIM_FILE: claim };
+    assert.equal(redact("worker.example.dev claim-token-value", "/repo", env), "*** ***");
   });
 
   it("秘密の値と手元のパスを伏せる", () => {
@@ -187,7 +194,25 @@ describe("push-check が見る場所", () => {
     assert.match(decide(dir, "git push").reason, /core\.hooksPath/u);
     git(dir, "config", "core.hooksPath", pushCheck.HOOKS_PATH);
     assert.equal(decide(dir, "git push").decision, "pass");
-    assert.match(decide(dir, "git push --no-verify").reason, /--no-verify/u);
+    for (const skip of ["git push --no-verify", "git -c core.hooksPath=/x push"])
+      assert.match(decide(dir, skip).reason, /--no-verify/u);
+    const mention = 'git commit -m "docs: --no-verify を禁止" && git push';
+    assert.equal(decide(dir, mention).decision, "pass");
+  });
+
+  it("pre-push の無い worktree からは送らせない（git は黙って飛ばす）", () => {
+    const { dir } = fakeRepo();
+    git(dir, "config", "core.hooksPath", pushCheck.HOOKS_PATH);
+    const exists = (path: string) => !path.endsWith("/pre-push");
+    const run = () => ({ status: 0, output: "" });
+    const { reason } = pushCheck.decide(push("git push", dir), { root: dir, exists, run });
+    assert.match(reason, /origin\/main を取り込んで/u);
+  });
+
+  it("記録できなくても、落ちた検査の断りは返す", () => {
+    const { dir } = fakeRepo("あ".repeat(60));
+    git(dir, "config", "core.hooksPath", pushCheck.HOOKS_PATH);
+    assert.equal(decide(dir, "git push", 1).decision, "deny");
   });
 
   it("worktree から送るときは、その worktree で検査を流し、そのブランチに記録する", () => {
@@ -219,9 +244,13 @@ describe("PR のコメント（push-report）", () => {
     const comments: { id: number; body: string }[] = [{ id: 1, body: "人のコメント" }];
     const api = (args: string[], body?: { body: string }) => {
       calls.push({ args, body });
-      if (body === undefined) return args[0].includes("/pulls?") ? pulls : comments;
-      if (args[1] === "POST") comments.push({ id: 2, body: body.body });
-      else comments[1].body = body.body;
+      if (body === undefined) {
+        const page = Number(/&page=(\d+)/u.exec(args[0])?.[1] ?? 1);
+        return args[0].includes("/pulls?") ? pulls : comments.slice((page - 1) * 100, page * 100);
+      }
+      if (args[1] === "POST") comments.push({ id: comments.length + 1, body: body.body });
+      const patched = comments.find((c) => args[2].endsWith(`/comments/${c.id}`));
+      if (args[1] === "PATCH" && patched) patched.body = body.body;
       return {};
     };
     const writes = () => calls.filter((c) => c.body !== undefined).map((c) => c.args);
@@ -245,6 +274,40 @@ describe("PR のコメント（push-report）", () => {
     assert.equal(github.calls.length, before);
   });
 
+  it("別の clone が書いたコメントを書き直さない", () => {
+    const github = fakeGithub();
+    const [first, second] = [fakeRepo(), fakeRepo()];
+    record(first.dir, "work", check("前のセッション"));
+    report(first.dir, github.api);
+    record(second.dir, "work", check("次のセッション"));
+    report(second.dir, github.api);
+    assert.equal(github.comments.length, 3);
+    assert.match(github.comments[1].body, /前のセッション/u);
+    assert.match(github.comments[2].body, /次のセッション/u);
+  });
+
+  it("コメントが 100 件を超えていても、前に書いたものを見つける", () => {
+    const github = fakeGithub();
+    for (let id = 2; id <= 120; id++) github.comments.push({ id, body: "x" });
+    const { dir } = fakeRepo();
+    for (const output of ["1 回め", "2 回め"]) {
+      record(dir, "work", check(output));
+      report(dir, github.api);
+    }
+    assert.equal(github.comments.length, 121);
+  });
+
+  it("同じブランチで次の PR を作ったら、前の PR の記録を載せない", () => {
+    const { dir } = fakeRepo();
+    record(dir, "work", check("前の PR"));
+    report(dir, fakeGithub().api);
+    record(dir, "work", check("次の PR"));
+    const next = fakeGithub([{ number: 8 }]);
+    report(dir, next.api);
+    assert.match(next.comments[1].body, /次の PR/u);
+    assert.doesNotMatch(next.comments[1].body, /前の PR/u);
+  });
+
   it("PR が無ければ残しておき、PR ができたら書く。読めなければ書かない", () => {
     const { dir } = fakeRepo();
     record(dir, "work", check("x"));
@@ -260,25 +323,26 @@ describe("PR のコメント（push-report）", () => {
 
   it("段ごとの突き返しの回数を数える（合格は数えない）", () => {
     const review = { ...check("x"), kind: "review", name: "prereview", at: "t" };
-    const body = commentBody([
-      { ...check("x"), at: "t" },
-      review,
-      review,
-      { ...review, verdict: "pass" },
-    ]);
-    assert.ok(body.startsWith(MARKER));
+    const body = commentBody(
+      [{ ...check("x"), at: "t" }, review, review, { ...review, verdict: "pass" }],
+      markerOf("c"),
+    );
+    assert.ok(body.startsWith(markerOf("c")));
     assert.match(body, /\| 検査（lint） \| 1 \|/u);
     assert.match(body, /\| レビュー（prereview） \| 2 \|/u);
   });
 
   it("囲みの外に出る文・bot 向けの @ を崩し、長ければ古いものから中身を省く", () => {
-    const body = commentBody([{ ...check("```\n@mergifyio queue <!-- x"), at: "t" }]);
+    const body = commentBody(
+      [{ ...check("```\n@mergifyio queue <!-- x"), at: "t" }],
+      markerOf("c"),
+    );
     assert.match(body, /````text\n```\n＠mergifyio queue <!- - x\n````/u);
     const many = Array.from({ length: 50 }, (_, i) => ({
       ...check(`${i}番${"x".repeat(MAX_DETAILS / 20)}`),
       at: "t",
     }));
-    const long = commentBody(many);
+    const long = commentBody(many, markerOf("c"));
     assert.ok(long.length < 65_536);
     assert.match(long, /検査（lint） \| 50 \|/u);
     assert.ok(long.includes("49番") && !long.includes("\n0番"));

@@ -73,15 +73,31 @@ const SET_UP = `レビュー役の合格を確かめる git の pre-push フッ�
 const NO_VERIFY =
   "--no-verify は、レビュー役の合格の確かめを飛ばすので付けない。外してから送り直す（フックを回り込まない）。";
 
+const OLD_TREE = `この worktree に ${HOOKS_PATH}/pre-push が無いので、レビュー役の合格を確かめられない。origin/main を取り込んでから送り直す。`;
+
+/**
+ * @param {string} command
+ * @returns {boolean} git push の語に、フックを飛ばすものがあるか（commit の文に出てくるだけのものは見ない）
+ */
+const skipsHook = (command) =>
+  splitCommands(command).some(
+    (words) =>
+      words.includes("push") &&
+      words.some((/** @type {string} */ w) => w === "--no-verify" || /^core\.hooksPath=/iu.test(w)),
+  );
+
 /**
  * git の pre-push フックが動くか。設定を自動で書かないのは、人が手元に入れたフックを黙って止めないため
- * @param {string} dir
+ * @param {string} root 送る worktree の一番上
  * @param {string} command
+ * @param {(path: string) => boolean} exists
  * @returns {string | null} 断る理由
  */
-function gitHookRefusal(dir, command) {
-  if (/--no-verify\b/u.test(command)) return NO_VERIFY;
-  return git(dir, ["config", "--get", "core.hooksPath"]) === HOOKS_PATH ? null : SET_UP;
+function gitHookRefusal(root, command, exists) {
+  if (skipsHook(command)) return NO_VERIFY;
+  // ファイルが無いと、git は何も言わずに飛ばす
+  if (!exists(join(root, HOOKS_PATH, "pre-push"))) return OLD_TREE;
+  return git(root, ["config", "--get", "core.hooksPath"]) === HOOKS_PATH ? null : SET_UP;
 }
 
 /**
@@ -98,14 +114,15 @@ const sameRepository = (dir, root) => {
  * @param {string} dir
  * @param {{ script: string, output: string }} failed
  */
-const saveFailure = (dir, { script, output }) =>
-  record(dir, currentBranch(dir), {
-    kind: "check",
-    name: script,
-    verdict: "stop",
-    head: git(dir, ["rev-parse", "HEAD"]) ?? "",
-    output,
-  });
+function saveFailure(dir, { script, output }) {
+  const head = git(dir, ["rev-parse", "HEAD"]) ?? "";
+  try {
+    record(dir, currentBranch(dir), { kind: "check", name: script, verdict: "stop", head, output });
+  } catch (error) {
+    // 記録できなくても、断りは返す（ここで投げると、main が検査を流せなかったと見て通す）
+    process.stderr.write(`push-check: 記録できなかった（${error}）\n`);
+  }
+}
 
 /**
  * @param {string} root
@@ -141,7 +158,7 @@ export function decide(input, deps = {}) {
   // worktree から送るなら、送る差分のある worktree で検査を流す
   const root = (ours ? git(dir, ["rev-parse", "--show-toplevel"]) : null) ?? project;
   const exists = deps.exists ?? existsSync;
-  const refused = exists(join(root, "node_modules")) ? ours && gitHookRefusal(dir, command) : NO_DEPS;
+  const refused = exists(join(root, "node_modules")) ? ours && gitHookRefusal(root, command, exists) : NO_DEPS;
   if (refused) return { decision: "deny", reason: refused };
   const failed = firstFailure(root, deps.run ?? runScript);
   if (failed === null) return { decision: "pass" };
