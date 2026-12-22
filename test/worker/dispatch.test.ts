@@ -32,6 +32,7 @@ import { clearRecords, Factory, MIN, PLAN_COALESCE_MS, rows } from "./support/fa
 import { FakeFire } from "./support/fake-fire.ts";
 import { FakeGithub } from "./support/fake-github.ts";
 import { GO, label, labelWrites, start } from "./support/plan-flow.ts";
+import { newKey, register, STORED_TOKEN, STORED_URL } from "./support/stored-port.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -194,6 +195,73 @@ describe("台帳のリポジトリの起動", () => {
       claim_url: `https://worker.example/r/${repository}/claim`,
       claim_token: "t".repeat(43),
     });
+  });
+});
+
+describe("D1 に登録した口の起動", () => {
+  afterEach(async () => {
+    await env.DB.exec("DELETE FROM fire_ports");
+  });
+
+  const director = (calls: unknown[]) =>
+    ({
+      beginFire: () =>
+        Promise.resolve({
+          go: true as const,
+          attemptId: "a-1",
+          port: "login:dev-a",
+          claimToken: "t".repeat(43),
+        }),
+      fireResult: (...result: unknown[]) => {
+        calls.push(result);
+        return Promise.resolve({ delaySeconds: null });
+      },
+      dropFire: () => Promise.resolve(),
+    }) as unknown as Stub;
+
+  const worker = (privateJwk: string) =>
+    ({ ...liveEnv, FIRE_PORTS_PRIVATE_KEY: privateJwk }) as unknown as Env;
+
+  const place = {
+    account: "test-owner",
+    login: "dev-a",
+    repository: "test-owner/test-repo",
+    kind: "",
+    slot: 0,
+  } as const;
+
+  it("受け手は、指揮が決めた口の URL とトークンを D1 から引いて /fire を呼ぶ", async () => {
+    const key = await newKey();
+    await register(key.publicJwk, place);
+    const fake = new FakeFire("ok", { expectedToken: STORED_TOKEN });
+    await fireBatch(
+      director([]),
+      fake,
+      [{ issue: 7, run: 2, job: "implement" }],
+      1,
+      worker(key.privateJwk),
+    );
+    expect(fake.calls.map((c) => c.url)).toEqual([STORED_URL]);
+    expect(fake.calls[0]?.authorization).toBe(`Bearer ${STORED_TOKEN}`);
+  });
+
+  it("D1 が答えないときは、口を使い切らずに受け直す（やり直せる失敗）", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const key = await newKey();
+    await register(key.publicJwk, place);
+    const down = {
+      ...worker(key.privateJwk),
+      DB: {
+        prepare: () => {
+          throw new Error("D1_ERROR: Network connection lost.");
+        },
+      },
+    } as unknown as Env;
+    const fake = new FakeFire();
+    const results: unknown[] = [];
+    await fireBatch(director(results), fake, [{ issue: 7, run: 2, job: "implement" }], 1, down);
+    expect(fake.calls).toHaveLength(0);
+    expect(JSON.stringify(results)).toContain('"retryable":true');
   });
 });
 

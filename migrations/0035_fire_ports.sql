@@ -12,7 +12,8 @@ CREATE TABLE IF NOT EXISTS fire_port_keys (
   updated_at INTEGER NOT NULL
 );
 
--- 1 行が 1 つの口。login は回の持ち主（小文字）、repository はその口の Routine が付いているリポジトリ（owner/name）。
+-- 1 行が 1 つの口。login は回の持ち主（小文字）、repository はその口の Routine が付いているリポジトリ（owner/name。小文字。
+-- GitHub は大文字と小文字を区別しないので、書き方の違う同じリポジトリの行を並ばせない）。
 -- kind は仕事の種類（''＝分けない・refine・implement）、slot は試す順（0 から。口の名前の番号になる）。
 -- label は、使用量の上限で休むアカウントをまとめる短い名前（口の値の account と同じ。無ければ ''）。
 -- key_id は暗号にした公開鍵の ID。鍵を替えると前の行は読めなくなるので、登録し直す。
@@ -20,7 +21,7 @@ CREATE TABLE IF NOT EXISTS fire_port_keys (
 CREATE TABLE IF NOT EXISTS fire_ports (
   account TEXT NOT NULL CHECK (account = lower(trim(account)) AND account <> ''),
   login TEXT NOT NULL CHECK (login = lower(trim(login)) AND login <> ''),
-  repository TEXT NOT NULL CHECK (repository = trim(repository) AND repository LIKE '_%/_%'),
+  repository TEXT NOT NULL CHECK (repository = lower(trim(repository)) AND repository LIKE '_%/_%'),
   kind TEXT NOT NULL DEFAULT '' CHECK (kind IN ('', 'refine', 'implement')),
   slot INTEGER NOT NULL CHECK (slot >= 0),
   label TEXT NOT NULL DEFAULT '',

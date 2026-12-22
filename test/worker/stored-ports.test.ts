@@ -5,35 +5,23 @@ import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { candidatePorts, portOf } from "../../src/dispatch/core/ports.ts";
-import {
-  type PortPlace,
-  privatePortKey,
-  publicPortKey,
-  sealPort,
-} from "../../src/dispatch/port-crypto.ts";
+import type { PortPlace } from "../../src/dispatch/port-crypto.ts";
 import { portBookOf } from "../../src/dispatch/ports.ts";
-import { publishPortKey, withStoredPorts } from "../../src/dispatch/stored-ports.ts";
+import {
+  carryStoredPorts,
+  publishPortKey,
+  StoredPortsUnavailable,
+  withStoredPorts,
+} from "../../src/dispatch/stored-ports.ts";
 import { testAppPem } from "./support/app-key.ts";
+import {
+  newKey,
+  register,
+  STORED_TOKEN as TOKEN,
+  STORED_URL as URL_A,
+} from "./support/stored-port.ts";
 
 const REPOSITORY = "Acme/app";
-const TOKEN = "test-stored-token-not-real-ZQ71";
-const URL_A = "https://fire.invalid/stored-a";
-
-async function newKey(): Promise<{ privateJwk: string; publicJwk: string; keyId: string }> {
-  const pair = (await crypto.subtle.generateKey(
-    {
-      name: "RSA-OAEP",
-      modulusLength: 2048,
-      publicExponent: new Uint8Array([1, 0, 1]),
-      hash: "SHA-256",
-    },
-    true,
-    ["encrypt", "decrypt"],
-  )) as CryptoKeyPair;
-  const privateJwk = JSON.stringify(await crypto.subtle.exportKey("jwk", pair.privateKey));
-  const own = await privatePortKey(privateJwk);
-  return { privateJwk, publicJwk: own!.publicJwk, keyId: own!.keyId };
-}
 
 const place = (over: Partial<PortPlace> = {}): PortPlace => ({
   account: "acme",
@@ -43,36 +31,6 @@ const place = (over: Partial<PortPlace> = {}): PortPlace => ({
   slot: 0,
   ...over,
 });
-
-/** 管理画面の Worker がするのと同じに、公開鍵で暗号にして行を足す */
-async function register(
-  publicJwk: string,
-  at: PortPlace,
-  given?: { url: string; token: string },
-  stored: Partial<PortPlace> = {},
-): Promise<void> {
-  const secret = given ?? { url: URL_A, token: TOKEN };
-  const sealed = await sealPort((await publicPortKey(publicJwk))!, at, secret);
-  const row = { ...at, ...stored };
-  await env.DB.prepare(
-    `INSERT INTO fire_ports (account, login, repository, kind, slot, label, key_id, wrapped_key,
-       iv, ciphertext, token_tail, updated_at, updated_by)
-     VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, 0, 'dev-a')`,
-  )
-    .bind(
-      row.account,
-      row.login,
-      row.repository,
-      row.kind,
-      row.slot,
-      sealed.keyId,
-      sealed.wrappedKey,
-      sealed.iv,
-      sealed.ciphertext,
-      secret.token.slice(-4),
-    )
-    .run();
-}
 
 const scoped = (privateJwk: string | undefined, extra: Record<string, string> = {}) =>
   ({
@@ -122,19 +80,30 @@ describe("D1 に登録した起動の口", () => {
     expect(row?.["token_tail"]).toBe(TOKEN.slice(-4));
   });
 
-  it("鍵を置いていない Worker・登録の無い Worker は、今までどおり環境の値の口で動く（env をそのまま返す）", async () => {
+  it("登録の無いアカウントの Worker は、鍵があっても無くても、今までどおり環境の値の口で動く（env をそのまま返す）", async () => {
     const key = await newKey();
-    const withKey = scoped(key.privateJwk, envPorts("https://fire.invalid/env"));
-    expect(await withStoredPorts(withKey), "登録が無い").toBe(withKey);
-    await register(key.publicJwk, place());
-    const noKey = scoped(undefined, envPorts("https://fire.invalid/env"));
-    expect(await withStoredPorts(noKey), "鍵が無い").toBe(noKey);
-    expect(portOf("login:dev-a", portBookOf(noKey))?.url).toBe("https://fire.invalid/env");
+    await register(key.publicJwk, place({ account: "other", repository: "other/app" }));
+    for (const privateJwk of [key.privateJwk, undefined]) {
+      const e = scoped(privateJwk, envPorts("https://fire.invalid/env"));
+      expect(await withStoredPorts(e)).toBe(e);
+      expect(portOf("login:dev-a", portBookOf(e))?.url).toBe("https://fire.invalid/env");
+    }
   });
 
-  it("ほかのアカウントの鍵で暗号にした行は読まない（同じ D1 を使う、よその Worker の口）", async () => {
+  it("登録があるのに開けない（鍵を置いていない・鍵を替えた）人は、既定の口にも環境の値の口にも移さず、起動しない", async () => {
+    const [before, after] = [await newKey(), await newKey()];
+    await register(before.publicJwk, place());
+    for (const privateJwk of [undefined, after.privateJwk]) {
+      const e = scoped(privateJwk, envPorts("https://fire.invalid/env"));
+      const book = portBookOf(await withStoredPorts(e));
+      expect(candidatePorts("dev-a", "implement", book)).toEqual([]);
+    }
+  });
+
+  it("ほかのアカウントの行は読まない（同じ D1 を使う、よその Worker の口）", async () => {
     const [mine, theirs] = [await newKey(), await newKey()];
-    await register(theirs.publicJwk, place({ account: "other" }));
+    await register(theirs.publicJwk, place({ account: "other", repository: "other/app" }));
+    await register(mine.publicJwk, place({ account: "other", repository: "other/app", slot: 1 }));
     const e = scoped(mine.privateJwk, envPorts("https://fire.invalid/env"));
     expect(await withStoredPorts(e)).toBe(e);
   });
@@ -144,6 +113,11 @@ describe("D1 に登録した起動の口", () => {
     const key = await newKey();
     // dev-b の口として暗号にした行を、dev-a の行として置く
     await register(key.publicJwk, place({ login: "dev-b" }), undefined, { login: "dev-a" });
+    // 帳面の気がかりは、同じ文なら 1 回しか記録に出さない。ほかのテストと違う数にする
+    await register(key.publicJwk, place({ login: "dev-b", slot: 1 }), undefined, {
+      login: "dev-a",
+      slot: 1,
+    });
     const book = portBookOf(
       await withStoredPorts(scoped(key.privateJwk, envPorts("https://fire.invalid/env"))),
     );
@@ -152,6 +126,43 @@ describe("D1 に登録した起動の口", () => {
     expect(logged).toContain("開けない");
     expect(logged).not.toContain(TOKEN);
     expect(logged).not.toContain("dev-a");
+  });
+
+  it("元の行を開けた後でも、別の人の行に写した同じ暗号文は開かない", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const key = await newKey();
+    await register(key.publicJwk, place({ login: "dev-b" }));
+    const e = scoped(key.privateJwk);
+    expect(portOf("login:dev-b", portBookOf(await withStoredPorts(e)))?.url, "元の行を開ける").toBe(
+      URL_A,
+    );
+    await env.DB.prepare(
+      `INSERT INTO fire_ports (account, login, repository, kind, slot, label, key_id, wrapped_key, iv, ciphertext, token_tail, updated_at, updated_by)
+       SELECT account, 'dev-a', repository, kind, slot, label, key_id, wrapped_key, iv, ciphertext, token_tail, updated_at, updated_by FROM fire_ports`,
+    ).run();
+    const book = portBookOf(await withStoredPorts(e));
+    expect(candidatePorts("dev-a", "implement", book), "写した行は使わない").toEqual([]);
+    expect(portOf("login:dev-b", book)?.url).toBe(URL_A);
+  });
+
+  it("D1 が答えないときは、登録が無いのとは分ける（指揮は、前に読めた口のまま動く）", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const key = await newKey();
+    await register(key.publicJwk, place());
+    const e = scoped(key.privateJwk);
+    const before = await withStoredPorts(e);
+    const down = {
+      ...e,
+      DB: {
+        prepare: () => {
+          throw new Error("D1_ERROR: Network connection lost.");
+        },
+      },
+    } as unknown as Env;
+    await expect(withStoredPorts(down)).rejects.toBeInstanceOf(StoredPortsUnavailable);
+    const kept = portBookOf(await carryStoredPorts(down, before));
+    expect(portOf("login:dev-a", kept)?.url).toBe(URL_A);
+    expect(await carryStoredPorts(down, null), "前に読めた口が無ければ、env のまま").toBe(down);
   });
 
   it("そのリポジトリの口を登録していない人は、空の並び（ほかのリポジトリの口・環境の値の口を使わない）", async () => {
@@ -208,7 +219,8 @@ describe("公開鍵を D1 に置く", () => {
     const rotated = { ...worker, FIRE_PORTS_PRIVATE_KEY: after.privateJwk } as unknown as Env;
     expect(await publishPortKey(rotated, owner("acme"), 200)).toBe("published");
     expect((await keyRow("acme"))?.key_id).toBe(after.keyId);
-    expect(await withStoredPorts(rotated), "前の鍵の行は読まない").toBe(rotated);
+    const book = portBookOf(await withStoredPorts(rotated));
+    expect(candidatePorts("dev-a", "implement", book), "前の鍵の口は使えない").toEqual([]);
   });
 
   it("鍵が無い・鍵として読めない・App の持ち主が分からないなら、置かない", async () => {

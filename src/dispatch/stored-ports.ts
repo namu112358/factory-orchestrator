@@ -5,8 +5,10 @@ import { openPort, type PortKey, privatePortKey } from "./port-crypto.ts";
 
 /**
  * D1 に登録した起動の口（fire_ports）を読んで開ける（docs/design/routines.md の「登録した口」）。
- * 読むのは、自分の公開鍵で暗号にした行だけ（同じ D1 を使う、ほかのアカウントの Worker の行は読まない）。
- * 鍵（FIRE_PORTS_PRIVATE_KEY）を置いていない・表がまだ無い・D1 を読めないなら、登録した口は無いものとして、環境の値の口で動く
+ * 読むのは、自分のアカウントの行だけ（同じ D1 を使う、ほかのアカウントの Worker の行は読まない）。
+ * 登録の無いアカウント・表がまだ無い D1 では、登録した口は無いものとして、環境の値の口で動く。
+ * 登録があるのに開けない行（鍵を置いていない・鍵を替えた・行が壊れた）は、使わずに数える（その人を、
+ * ほかの人のアカウントの既定の口で起動しない）
  */
 type StoredEnv = { DB: D1Database; FIRE_PORTS_PRIVATE_KEY?: string; GITHUB_REPOSITORY?: string };
 
@@ -17,6 +19,7 @@ type Row = {
   kind: string;
   slot: number;
   label: string;
+  key_id: string;
   wrapped_key: string;
   iv: string;
   ciphertext: string;
@@ -40,12 +43,16 @@ function ownKey(env: StoredEnv): Promise<PortKey | null> {
   return read;
 }
 
-/** 開けた口を、行の暗号文ごとに覚える（指揮は 30 秒ごとに読み直すので、毎回 RSA で開けない）。開けなかった行は覚えない */
+/**
+ * 開けた口を、行ごとに覚える（指揮は 30 秒ごとに読み直すので、毎回 RSA で開けない）。開けなかった行は覚えない。
+ * 覚えの鍵には、行の置き場も入れる（暗号文を別の人の行に写したものを、置き場の確かめを通さずに返さない）
+ */
 const opened = new Map<string, { url: string; token: string }>();
 const MAX_OPENED = 500;
 
 async function open(key: PortKey, row: Row): Promise<{ url: string; token: string } | null> {
-  const memo = `${key.keyId}\n${row.wrapped_key}\n${row.ciphertext}`;
+  const place = [row.account, row.login, row.repository.toLowerCase(), row.kind, row.slot];
+  const memo = [key.keyId, ...place, row.iv, row.wrapped_key, row.ciphertext].join("\n");
   const known = opened.get(memo);
   if (known !== undefined) return known;
   const secret = await openPort(key, row, {
@@ -62,52 +69,95 @@ async function open(key: PortKey, row: Row): Promise<{ url: string; token: strin
 const kindOf = (kind: string): PortKind | null =>
   kind === "refine" || kind === "implement" ? kind : null;
 
-async function rowsOf(env: StoredEnv, key: PortKey): Promise<Row[]> {
-  try {
-    const found = await env.DB.prepare(
-      `SELECT account, login, repository, kind, slot, label, wrapped_key, iv, ciphertext
-       FROM fire_ports WHERE key_id = ? ORDER BY login, kind, slot`,
-    )
-      .bind(key.keyId)
-      .all<Row>();
-    return found.results;
-  } catch (error) {
-    console.error("登録した起動の口を読めませんでした（環境の値の口で動きます）", error);
-    return [];
+/** 登録した口を読めなかった（表はあるのに、D1 が答えない）。登録が無いのとは分ける（既定の口に移さない） */
+export class StoredPortsUnavailable extends Error {
+  constructor(cause: unknown) {
+    super("登録した起動の口を読めませんでした", { cause });
+    this.name = "StoredPortsUnavailable";
   }
 }
 
-async function storedPortOf(key: PortKey, row: Row): Promise<StoredPort | null> {
+/** 表がまだ無い D1（マイグレーションの前）は、登録が無いのと同じ */
+const isMissingTable = (error: unknown): boolean =>
+  error instanceof Error && error.message.includes("no such table");
+
+/**
+ * 自分のアカウントの行。アカウントは、リポジトリの持ち主（係の Worker は GitHub のアカウントごとに 1 つで、
+ * 口を書く側も、リポジトリの持ち主とアカウントが同じ行だけを書く）
+ */
+async function rowsOf(env: StoredEnv, account: string): Promise<Row[]> {
+  try {
+    const found = await env.DB.prepare(
+      `SELECT account, login, repository, kind, slot, label, key_id, wrapped_key, iv, ciphertext
+       FROM fire_ports WHERE account = ? ORDER BY login, kind, slot`,
+    )
+      .bind(account)
+      .all<Row>();
+    return found.results;
+  } catch (error) {
+    if (isMissingTable(error)) return [];
+    throw new StoredPortsUnavailable(error);
+  }
+}
+
+/** 鍵が無い・鍵を替えた後の前の鍵の行・壊れた行は null（その口を使わない） */
+async function storedPortOf(key: PortKey | null, row: Row): Promise<StoredPort | null> {
+  if (key === null || row.key_id !== key.keyId) return null;
   const secret = await open(key, row);
   if (secret === null) return null;
   const label = row.label === "" ? {} : { label: row.label };
   return { kind: kindOf(row.kind), slot: row.slot, ...secret, ...label };
 }
 
-async function storedPortsOf(env: StoredEnv): Promise<StoredPorts[]> {
-  const key = await ownKey(env);
-  if (key === null) return [];
-  const here = (env.GITHUB_REPOSITORY ?? "").trim().toLowerCase();
-  const people = new Map<string, { ports: StoredPort[]; broken: number }>();
-  for (const row of await rowsOf(env, key)) {
+type Person = { ports: StoredPort[]; broken: number };
+
+/** ほかのリポジトリの口しか無い人も、登録のある人として並べる（環境の値の口に移さない） */
+async function peopleOf(rows: readonly Row[], here: string, key: PortKey | null) {
+  const people = new Map<string, Person>();
+  for (const row of rows) {
     const person = people.get(row.login) ?? { ports: [], broken: 0 };
     people.set(row.login, person);
-    // ほかのリポジトリの口しか無い人も、登録のある人として並べる（環境の値の口に移さない）
     if (row.repository.toLowerCase() !== here) continue;
     const port = await storedPortOf(key, row);
     if (port === null) person.broken += 1;
     else person.ports.push(port);
   }
+  return people;
+}
+
+async function storedPortsOf(env: StoredEnv): Promise<StoredPorts[]> {
+  const here = (env.GITHUB_REPOSITORY ?? "").trim().toLowerCase();
+  const account = here.split("/")[0] ?? "";
+  const rows = account === "" ? [] : await rowsOf(env, account);
+  if (rows.length === 0) return [];
+  const people = await peopleOf(rows, here, await ownKey(env));
   return [...people].map(([who, person]) => ({ login: who, ...person }));
 }
 
 /**
  * そのリポジトリの環境変数に、登録した口を重ねる。登録が 1 つも無ければ、渡した env そのもの
- * （登録を使わない配りの動きを変えない）
+ * （登録を使わない配りの動きを変えない）。D1 が答えないときは StoredPortsUnavailable を投げる
  */
 export async function withStoredPorts<E extends StoredEnv>(env: E): Promise<E> {
   const stored = await storedPortsOf(env);
   return stored.length === 0 ? env : { ...env, [STORED_PORTS]: stored };
+}
+
+/**
+ * 指揮が、リポジトリ用の環境変数を作り直すときに使う。D1 が答えないときは、前に読めた口のまま動く
+ * （一時の失敗で、登録のある人を既定の口に移さない）
+ */
+export async function carryStoredPorts<E extends StoredEnv>(
+  env: E,
+  previous: object | null,
+): Promise<E> {
+  try {
+    return await withStoredPorts(env);
+  } catch (error) {
+    console.error("登録した起動の口を読めないので、前に読めた口のまま動きます", error);
+    const kept = (previous as Record<string, unknown> | null)?.[STORED_PORTS];
+    return kept === undefined ? env : { ...env, [STORED_PORTS]: kept };
+  }
 }
 
 type KeyEnv = StoredEnv & Parameters<typeof appOwner>[0];

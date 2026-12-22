@@ -79,6 +79,19 @@ async function fireOne(
   else message.retry({ delaySeconds: outcome.delaySeconds });
 }
 
+/** 登録した口を読めないのは一時のこと。口を使い切らずに、受け直させる */
+async function targetOf(
+  env: Env,
+  port: string,
+): Promise<ReturnType<typeof portOf> | "unavailable"> {
+  try {
+    return portOf(port, portBookOf(await withStoredPorts(env)));
+  } catch (error) {
+    console.error("起動の口を読めませんでした", error);
+    return "unavailable";
+  }
+}
+
 /**
  * `/fire` を 1 回呼ぶ。送り先とトークンは、指揮が決めた起動の口（port）から引く。口・`/claim` の送り先が置かれていなければ
  * （指揮が決めた後に設定が変わったなど）、やり直しても無駄な失敗にする（指揮は、その口を使い切って次の口に移る）
@@ -89,11 +102,14 @@ async function callFire(
   { port, claimToken }: { port: string; claimToken: string },
   d: Deps,
 ): Promise<FireResult> {
-  const target = portOf(port, portBookOf(await withStoredPorts(env)));
   const calledAt = d.now();
-  if (!target || !env.WORKER_PUBLIC_URL) {
-    console.error("`/fire` の送り先・トークン・Worker の URL のどれかが置かれていません");
-    return { kind: "error", retryable: false, calledAt, httpStatus: null };
+  const target = await targetOf(env, port);
+  if (target === "unavailable" || !target || !env.WORKER_PUBLIC_URL) {
+    const retryable = target === "unavailable";
+    if (!retryable) {
+      console.error("`/fire` の送り先・トークン・Worker の URL のどれかが置かれていません");
+    }
+    return { kind: "error", retryable, calledAt, httpStatus: null };
   }
   const { url, token } = target;
   const headers: Record<string, string> = {

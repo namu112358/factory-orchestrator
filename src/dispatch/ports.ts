@@ -50,7 +50,7 @@ let orderMemo: { key: string | undefined; order: FirePortOrder } | null = null;
 const accountsMemo = new WeakMap<PortBook, PortAccounts>();
 
 /** 指揮が、リポジトリ用の環境変数を作るときに重ねる（src/director/scope.ts） */
-export { withStoredPorts } from "./stored-ports.ts";
+export { carryStoredPorts } from "./stored-ports.ts";
 
 export function portVarsOf(env: object): PortVars {
   const record = env as Record<string, unknown>;
