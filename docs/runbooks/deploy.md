@@ -20,12 +20,12 @@ Release の本文は、Release を作った後に、scope の機能ごと（`rel
 
 Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**に置きます。Cloudflare には手で置きません（配りが入れます）。
 
-| 置き場                                          | 置くもの                                                                                                             |
-| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| Worker の環境の **Secrets**                     | 下の「配りの値」と、Worker の秘密の値 `WORKER_SECRET_<名前>`・ID や URL の入る変数 `WORKER_VAR_<名前>`（下の規則）   |
-| Worker の環境の **Variables**（または Secrets） | ほかの Worker の変数 `WORKER_VAR_<名前>`                                                                             |
-| 承認の環境 `deploy-approval`                    | 必須のレビュアーと、Variables の印 `DEPLOY_APPROVAL` = `true` だけ。値は置きません                                   |
-| リポジトリの Variables                          | `DEPLOY_ENVIRONMENTS`: 配る Worker の環境の名前の JSON の配列（例: `["factory-example-app", "factory-second-app"]`） |
+| 置き場                                          | 置くもの                                                                                                                 |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Worker の環境の **Secrets**                     | 下の「配りの値」と、Worker の秘密の値 `WORKER_SECRET_<名前>`・ID や URL の入る変数 `WORKER_VAR_<名前>`（下の規則）       |
+| Worker の環境の **Variables**（または Secrets） | ほかの Worker の変数 `WORKER_VAR_<名前>`                                                                                 |
+| 承認の環境 `deploy-approval`                    | 必須のレビュアーと、Variables の印 `DEPLOY_APPROVAL` = `true` だけ。値は置きません                                       |
+| リポジトリの Variables                          | `DEPLOY_ENVIRONMENTS`: 配る Worker の環境の名前の JSON の配列（例: `["factory-example-owner", "factory-second-owner"]`） |
 
 置き場の規則は 2 つです。Variables の値は、ステップの頭の公開のログにそのまま出て、伏せられないためです。
 
@@ -36,10 +36,10 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 
 - `<名前>` に使える名前と、秘密の値か変数か・`hidden` か・要るか・用途は、`src/repository/core/env-names.ts` の表 1 か所にあります。表に無い名前・頭の違う名前（秘密の値を `WORKER_VAR_` に置いたなど）は、配る前に止まります。GitHub の名前は `GITHUB_` で始められないので、頭を付けています。
 - 入・切の値は、どれも `true` か `false` で書きます。ほかの値（`1` など）は止まります。
-- Worker ごとに要るもの: 秘密の値は `wrangler.jsonc` の `secrets.required` の 5 つ、変数は `WORKER_VAR_GITHUB_REPOSITORY`（GitHub App を入れたリポジトリだけを台帳で動かす Worker は、代わりに `WORKER_VAR_GITHUB_APP_ID` があれば、無くてよい。[repositories.md](../design/repositories.md) の「App のインストール」）。ほかは、使う機能のものだけ置きます。
+- Worker ごとに要るもの: 秘密の値は `wrangler.jsonc` の `secrets.required` の 4 つ、変数は、GitHub App を入れたリポジトリを台帳で指すなら `WORKER_VAR_GITHUB_APP_ID`、環境の値で指すなら `WORKER_VAR_GITHUB_REPOSITORY` です。どちらの形にするかと、台帳の形で置かない値は [setup.md](setup.md) の「見るリポジトリの指し方」にあります。ほかは、使う機能のものだけ置きます。
 - `WORKER_VAR_DIRECTOR_MODE` は、無ければ `shadow`（書き込まない側）です。`live` にするときだけ置きます。
-- 既定の口（登録の無い人の Issue を起動する Routine）を使うときだけ、`WORKER_VAR_ROUTINE_FIRE_URL` と `WORKER_SECRET_ROUTINE_FIRE_TOKEN` を 2 つとも置きます。どちらも無ければ、登録の無い人の Issue は起動せずに人の番にします（[routines.md](../design/routines.md)）。片方だけなら、配る前に止まります。
-- 人ごとの起動の口（`ROUTINE_FIRE_PORTS_<ログイン名>`）だけは、名前にログイン名が入るので、Secrets の `ROUTINE_FIRE_PORTS_BY_LOGIN` に、ログイン名を鍵にした JSON でまとめて置きます（配りが人ごとに分けて入れる。[routines.md](../design/routines.md) の「口を登録する手順」）。
+- 環境の値で指すリポジトリで、既定の口（登録の無い人の Issue を起動する Routine）を使うときだけ、`WORKER_VAR_ROUTINE_FIRE_URL` と `WORKER_SECRET_ROUTINE_FIRE_TOKEN` を 2 つとも置きます。どちらも無ければ、登録の無い人の Issue は起動せずに人の番にします（[routines.md](../design/routines.md)）。片方だけなら、配る前に止まります。
+- 人ごとの起動の口（`ROUTINE_FIRE_PORTS_<ログイン名>`）だけは、名前にログイン名が入るので、Secrets の `ROUTINE_FIRE_PORTS_BY_LOGIN` に、ログイン名を鍵にした JSON でまとめて置きます（配りが人ごとに分けて入れる。[routines.md](../design/routines.md) の「口を登録する手順」）。台帳のリポジトリの口には `repository` が要ります（[setup.md](setup.md) の「見るリポジトリの指し方」）。
 - リポジトリ全体の Secrets には置きません。Routine が作るブランチのワークフローからも読めるためです。環境の Secrets は、環境の Deployment branches（main だけ）からしか読めません。
 - 全 Worker で同じ値（API トークン・アカウント・D1）も、環境ごとに置きます（環境は値を引き継がない）。環境ごとに別の Cloudflare アカウントの値を置けば、アカウントを分けて配れます（下の「別の Cloudflare アカウントに配る」）。手元の一時ファイルから `gh secret set -f <ファイル> --env <環境>` で一度に入れられます（入れた後はファイルを消す）。
 
@@ -56,24 +56,24 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 
 ### 名前の決め方
 
-係の物は `factory-` で始め、Cloudflare の画面と GitHub の環境の並びで、係の物と、どのリポジトリの物かを見分けられるようにします。`<先>` は、見るリポジトリを表す短い名前（小文字の英数字と `-`。例: リポジトリが `example-owner/example-app` なら `example-app`）です。
+係の物は `factory-` で始め、Cloudflare の画面と GitHub の環境の並びで、係の物と、どのアカウントの物かを見分けられるようにします。Worker は GitHub のアカウント（個人・組織）ごとに 1 つです（[repositories.md](../design/repositories.md) の「決めたこと」）。`<アカウント>` は、そのアカウントの名前を小文字にしたもの（例: `Example-Owner` なら `example-owner`）です。
 
-| 物                           | 名前                                                                                         | 範囲                                                                      |
-| ---------------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| Worker（`WORKER_NAME`）      | `factory-<先>`                                                                               | 見るリポジトリごと                                                        |
-| キューの頭（`QUEUE_PREFIX`） | `factory-<先>`（Worker の名前と同じ）                                                        | 見るリポジトリごと                                                        |
-| Worker の GitHub の環境      | `factory-<先>`（Worker の名前と同じ）                                                        | 見るリポジトリごと                                                        |
-| D1（`D1_DATABASE_NAME`）     | `factory-records`                                                                            | Cloudflare のアカウントに 1 つ                                            |
-| Cloudflare のタグ            | `managed-by` は `factory-orchestrator`、`target-repository` は見るリポジトリ（`owner/repo`） | `managed-by` は Worker・キュー・D1、`target-repository` は Worker・キュー |
+| 物                           | 名前                                                                                                                                   | 範囲                                                                      |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Worker（`WORKER_NAME`）      | `factory-<アカウント>`                                                                                                                 | GitHub のアカウントごと                                                   |
+| キューの頭（`QUEUE_PREFIX`） | `factory-<アカウント>`（Worker の名前と同じ）                                                                                          | GitHub のアカウントごと                                                   |
+| Worker の GitHub の環境      | `factory-<アカウント>`（Worker の名前と同じ）                                                                                          | GitHub のアカウントごと                                                   |
+| D1（`D1_DATABASE_NAME`）     | `factory-records`                                                                                                                      | Cloudflare のアカウントに 1 つ                                            |
+| Cloudflare のタグ            | `managed-by` は `factory-orchestrator`、`target-repository` は環境の値で指すリポジトリ（`owner/repo`。台帳で指す Worker には付かない） | `managed-by` は Worker・キュー・D1、`target-repository` は Worker・キュー |
 
-- 環境の名前を `factory-<先>`、D1 の名前を `factory-records` にすれば、`WORKER_NAME`・`QUEUE_PREFIX`・`D1_DATABASE_NAME`・`D1_DATABASE_ID`・`WORKER_VAR_WORKER_PUBLIC_URL` は置かなくて済みます（置いた値が先）。Worker の名前に使えない環境の名前（大文字・空白など）は、直さずに配る前に止まります。
-- 環境の名前を替えると、別の Worker が新しくでき、前の Worker は残ります（指揮の台帳も別）。替えるときは `WORKER_NAME` と `QUEUE_PREFIX` に前の名前を置きます。配りのまとめは、Worker の名前が環境の名前のときにそう出します。
-- `<先>` に `records`・`shared` は使いません（共有の物の名前と重なる）。
-- Worker の名前は URL（`https://factory-<先>.<サブドメイン>.workers.dev`）に入り、Webhook と Routine の向け先になります。配った後は替えません。
+- 環境の名前を `factory-<アカウント>`、D1 の名前を `factory-records` にすれば、`WORKER_NAME`・`QUEUE_PREFIX`・`D1_DATABASE_NAME`・`D1_DATABASE_ID`・`WORKER_VAR_WORKER_PUBLIC_URL` は置かなくて済みます（置いた値が先）。Worker の名前に使えない環境の名前（大文字・空白など）は、直さずに配る前に止まります。
+- 前の決め方（見るリポジトリごとの名前）で配った Worker は、名前を替えずに使います。環境の名前を替えると、別の Worker が新しくでき、前の Worker は残ります（指揮の台帳も別）。環境の名前だけを替えるときは `WORKER_NAME` と `QUEUE_PREFIX` に前の名前を置きます。配りのまとめは、Worker の名前が環境の名前のときにそう出します。
+- `factory-records`・`factory-shared` は、Worker の名前に使いません（共有の物の名前と重なる）。アカウントの名前がこれに当たるときは、別の短い名前にします。
+- Worker の名前は URL（`https://factory-<アカウント>.<サブドメイン>.workers.dev`）に入り、Webhook と Routine の向け先になります。配った後は替えません。
 - `WORKER_VAR_WORKER_PUBLIC_URL` が無ければ、配りがアカウントの workers.dev のサブドメインを Cloudflare の API から読み、上の形の URL を Worker に渡します（`/health` の確かめも同じ URL を読む）。独自ドメインで受けるときは、その URL を置きます。サブドメインは、Cloudflare の画面で Workers & Pages を初めて開いたときに決まります。まだ無いアカウントでは、当て推量で配らずに止まります。
 - 引いたサブドメイン（`<サブドメイン>.workers.dev` の形）・URL のホスト・D1 の ID は、置いた値と同じくログで伏せます。
-- 環境の名前と Secrets の名前は公開のログに出るので、`<先>` に人の情報を入れません。
-- 引っ越し（[move-account.md](move-account.md)）で同じ Worker の環境が 2 つ要る間は、新しい方の終わりに `-next` を付け、`WORKER_NAME` と `QUEUE_PREFIX` に `factory-<先>` を置きます。
+- 環境の名前と Secrets の名前は公開のログに出ます。Worker の GitHub のアカウントの名前は公開なので入れてかまいませんが、ほかの人の情報（ログイン名など）は入れません。
+- 引っ越し（[move-account.md](move-account.md)）で同じ Worker の環境が 2 つ要る間は、新しい方の終わりに `-next` を付け、`WORKER_NAME` と `QUEUE_PREFIX` に、付ける前の名前（`factory-<アカウント>`）を置きます。
 - タグは、配りの最後に付きます（`scripts/tag-resources.ts`。ほかの鍵のタグは残す）。D1 は同じアカウントの Worker が共有するので、`target-repository` を付けません。API トークンに Tag の編集の権限が無いなど、付けられないときも配りは止まらず、まとめに理由が出ます。
 
 ## 流れ
@@ -88,7 +88,7 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 
 - Worker は 1 つずつ順に配ります。マイグレーションを当てるのは、その D1 を使う最初の Worker の回だけで、承認も D1 ごとに 1 度です。同じ D1 の後の Worker は、当てたものを見て当てずに配ります。1 つの Worker で止まっても、ほかは配ります。
 - 配りは 1 列に並びます。承認を待っている間に次の版が来たら、それは待ち、さらに次が来たら、待っていたものと入れ替わります（新しい版だけを配る）。版の PR は、承認を待っている間も直されます。
-- ログには、本物の値を出しません（Secrets は GitHub が `***` に伏せる。wrangler の出す URL は `<URL>` に替える。人ごとの名前のログイン名は出さない）。ただし、Secrets の名前は、ステップの頭のログに出ます（環境の Secrets をまるごと渡すため）。名前に人の情報を入れません。
+- ログには、本物の値を出しません（Secrets は GitHub が `***` に伏せる。wrangler の出す URL は `<URL>` に替える。人ごとの名前のログイン名は出さない）。ただし、Secrets の名前は、ステップの頭のログに出ます（環境の Secrets をまるごと渡すため）。名前に入れてよいものは、上の「名前の決め方」にあります。
 
 ## 初めて入れる（持ち主。1 度）
 
@@ -96,12 +96,12 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 2. **承認の環境を作る。** リポジトリの Settings → Environments → New environment で、名前を `deploy-approval` にします。
    - Required reviewers に、マイグレーションを当ててよい人を置きます。
    - Environment variables に、`DEPLOY_APPROVAL` = `true` を置きます（無いと、当てずに止まります）。
-3. **Worker の環境を作る。** New environment で、上の「名前の決め方」の名前（例: `factory-example-app`）にします。
+3. **Worker の環境を作る。** New environment で、上の「名前の決め方」の名前（例: `factory-example-owner`）にします。
    - Required reviewers は置きません（マイグレーションの承認は 2 の環境で待ちます）。
    - Deployment branches and tags は「Selected branches and tags」にし、`main` だけを足します。
-   - Environment secrets に、上の「配りの値」と、`WORKER_SECRET_<名前>`（必ず要る 5 つと、使う機能のもの）と、`hidden` の `WORKER_VAR_<名前>` を置きます。
+   - Environment secrets に、上の「配りの値」と、`WORKER_SECRET_<名前>`（必ず要る 4 つと、使う機能のもの）と、`hidden` の `WORKER_VAR_<名前>` を置きます。
    - Environment variables に、ほかの `WORKER_VAR_<名前>` を置きます。どれをどちらに置くかは、配りのまとめの「置き場の一覧」でも見られます。
-4. **配る Worker を並べる。** Settings → Secrets and variables → Actions → Variables タブ → New repository variable で、`DEPLOY_ENVIRONMENTS` に、3 の名前を JSON の配列で置きます（例: `["factory-example-app"]`）。
+4. **配る Worker を並べる。** Settings → Secrets and variables → Actions → Variables タブ → New repository variable で、`DEPLOY_ENVIRONMENTS` に、3 の名前を JSON の配列で置きます（例: `["factory-example-owner"]`）。
 5. **配る。** Actions → Deploy → Run workflow を押します（下の「起動する」）。まとめの「Worker の値の置き場」で、Cloudflare にだけある名前が無いことを確かめます。
 
 Worker を足すときは、3 と 4 だけを行います（[add-repository.md](add-repository.md)）。

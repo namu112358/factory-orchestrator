@@ -12,10 +12,10 @@
 
 ## 手順
 
-1. **App の Webhook を向ける。** App の設定（Settings → Developer settings → GitHub Apps → その App）の Webhook で、Active を入れ、Webhook URL を `https://<Worker の URL>/github`（頭を付けない）、Secret を Worker の `GITHUB_WEBHOOK_SECRET` と同じ値にします。
+1. **App の Webhook を向ける。** App の設定（Settings → Developer settings → GitHub Apps → その App）の Webhook で、Active を入れ、Webhook URL を `https://<Worker の URL>/github`（`/r/<owner>/<repo>` の頭は付けない）、Secret を Worker の `GITHUB_WEBHOOK_SECRET` と同じ値にします。終わりの `/github` が抜けると、Worker は 404 で断り、App を入れた出来事も届かないので、リポジトリが台帳に入りません。
 2. **出来事を選ぶ。** Permissions & events の Subscribe to events で、Issues・Pull request・Pull request review・Issue comment・Check run・Check suite・Sub issues を選びます（リポジトリの Webhook と同じ。`src/repository/core/provision.ts` の `WEBHOOK_EVENTS`）。インストールの出来事（`installation`・`installation_repositories`）は、選ばなくても届きます。権限を足したときは、App を入れたアカウントで承認します。
 3. **リポジトリの Webhook を消す。** App を入れてある各リポジトリの Settings → Webhooks から、Worker 宛ての Webhook を消します。1 と 3 の間は、同じ出来事が 2 回届きます（配送の ID が違うので、どちらも受ける）。出来事は見直しの合図にするだけなので番は狂いませんが、D1 の `github_events` に 2 行ずつ残るので、間を空けずに消します。
-4. **確かめる。** App の設定の Advanced（Recent Deliveries）で、出来事が 200 で届いているのを見ます。Issue にラベルを付け、D1 の `github_events` に 1 行だけ増えるのを確かめます。
+4. **確かめる。** App の設定の Advanced（Recent Deliveries）で、出来事が 200 で届いているのを見ます。Issue にラベルを付け、D1 の `github_events` に 1 行だけ増えるのを確かめます。404 なら、Webhook URL の誤りです（D1 の `rejected_requests` にも、`port` が `other`・`status` が 404 の行が残る）。直した後、取りこぼしたインストールの出来事を送り直します（下の「寄せた後のリポジトリの足し方」の終わり）。
 
 ## 寄せた後のリポジトリの足し方
 
@@ -28,7 +28,7 @@
 - Worker の `DIRECTOR_MODE` が `paused` の間に入れたリポジトリも、`paused` で足され、ラベルを作りません（戻し方は上と同じ）。
 - App を外したリポジトリは、行を残して `paused` になります。入れ直したときは、人が `mode` を戻します。
 - 環境変数のリポジトリ（`GITHUB_REPOSITORY`）は、台帳に足されません。今までどおり環境変数で動きます。
-- 台帳に書けなかった出来事（500）・App の持ち主を読めなかった出来事（503）は、GitHub が送り直しません。App の設定の Advanced から Redeliver するか、人が行を足します。
+- 届かなかったインストールの出来事（URL の誤りの 404・台帳に書けなかった 500・App の持ち主を読めなかった 503）は、GitHub が送り直しません。原因を直した後、App の設定の Advanced → Recent Deliveries で `installation_repositories`（App を初めて入れたときは `installation`）を Redeliver すると、台帳に入ります。一覧に無ければ、人が行を足します。
 
 ## 寄せると変わること
 
