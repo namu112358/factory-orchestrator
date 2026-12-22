@@ -1,0 +1,40 @@
+name: CodeQL
+
+# code scanning の高度な設定（Issue #878）。既定の設定（ワークフローを置かない）は、PR を開いた push で解析が始まらないことがあり、
+# 門のチェック `CodeQL`（github-advanced-security の App が付ける。src/flow/core/rules.ts の GATE_CHECKS）が付かずに止まった。
+# 自分のワークフローにして、CI と同じ出来事で必ず流す。言語と問い合わせの組（default）は、既定の設定と同じ。
+# 既定の設定が入っている間は、ここからの結果は受け付けられない（切る手順は docs/runbooks/setup.md の「CodeQL」）。
+# ジョブの名前は既定の設定と同じ `Analyze (<言語>)` にする（指揮は数えないが、画面で見比べられるように）
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # 解析の結果（SARIF）を code scanning に送るため
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, javascript-typescript]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}

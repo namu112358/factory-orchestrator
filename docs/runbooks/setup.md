@@ -109,3 +109,11 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 | `OTEL_RESOURCE_ATTRIBUTES`            | 任意。`factory.issue=<Issue の番号>,factory.round=<回>`                                   |
 
 3. 鍵は環境変数（`OTEL_EXPORTER_OTLP_HEADERS` など）に書きません。環境のネットワークの秘密の値として、Worker の URL のホストに `Authorization: Bearer <OTLP_KEY>` を置きます（ネットワークの代理が送るときに付ける）。Worker のホストをネットワークの許可にも足します。
+
+## CodeQL を高度な設定にする（持ち主の作業）
+
+CodeQL は `.github/workflows/codeql.yml`（高度な設定）で流します。既定の設定が入っている間は、このワークフローの結果は受け付けられず、`Analyze (<言語>)` の実行が落ちます（門のチェック `CodeQL` は既定の設定が付けるので、PR は止まらない）。
+
+1. `codeql.yml` を入れる PR を、既定の設定が入ったまま main に入れます。先に切ると、PR の merge の commit に `codeql.yml` が無い間、どの PR にも `CodeQL` が付かず、門で止まります。
+2. 入ったらすぐ、Settings → Code security → Code scanning の「CodeQL analysis」の `…` から、既定の設定を切ります（Disable CodeQL）。
+3. 開いている PR のうち、`CodeQL` が付いていない・`Analyze` が落ちているものは、Actions の CodeQL の実行を流し直す（Re-run failed jobs）か、土台を取り込みます（update-branch）。

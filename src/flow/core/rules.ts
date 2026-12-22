@@ -118,7 +118,7 @@ export const PULLFROG_APP_SLUG = "pullfrog";
  * CI のほかに、成功を求める App のチェック（`.mergify.yml` の main の必須チェックの規則と同じもの）。付けた App まで縛り、
  * 失敗したら CI と同じく AI の番に戻す。列の試しの PR で流れるかを確かめていないので、列の試しでも確かめる条件には置かない
  * （test/core/fix.test.ts が確かめる）。Socket の Project Report は知らせだけなので数えない。CodeQL は GitHub の code scanning の
- * 既定の設定（ワークフローを置かない）で、合否のチェックは github-advanced-security の App が付ける（解析の Analyze の実行は数えない）。
+ * 高度な設定（.github/workflows/codeql.yml）で、合否のチェックは github-advanced-security の App が付ける（解析の Analyze の実行は数えない）。
  * `release` は版の PR（release-please）にも求めるか。版の PR は CI が動かないので、CI から解析を送る SonarQube Cloud は付かない。
  * CodeQL も Actions で動くので、GITHUB_TOKEN で作る版の PR には付かない。
  * Aikido は PR の検査の App（aikido-pr-checks）が付け、設定は Aikido の画面にしか無い。その「Disable checks on draft Pull Requests」を
