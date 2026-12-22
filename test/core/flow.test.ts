@@ -95,6 +95,10 @@ describe("flow.json", () => {
       [(f) => (scope(f).auto.risk = "risk:unknown"), /scope\.auto\.risk の risk:unknown は/u],
       [(f) => (scope(f).auto.risk = "effort:low"), /scope\.auto\.risk の effort:low は/u],
       [
+        (f) => ((f as unknown as { review: { risk: string } }).review.risk = "effort:high"),
+        /review\.risk の effort:high は triage の risk に無い/u,
+      ],
+      [
         (f) => (scope(f).auto.effort = "effort:huge"),
         /scope\.auto\.effort が scope\.refine\.effort より重い/u,
       ],
@@ -118,6 +122,7 @@ describe("flow.json", () => {
       auto: { risk: "risk:moderate", effort: "effort:medium" },
       refine: { risk: "risk:moderate", effort: "effort:high" },
     });
+    assert.deepEqual(FLOW.review, { risk: "risk:severe" });
     assert.deepEqual(
       FLOW.triage.filter((t) => t.kind === "exclude").map((t) => t.name),
       ["type:epic", "type:spike", "type:kaizen"],

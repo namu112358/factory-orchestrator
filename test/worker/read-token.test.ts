@@ -2,11 +2,13 @@
  * GitHub を読む・書くトークンの決め方（GitHub App があれば App、無ければ個人のトークン）。鍵と値はすべて作り物。
  */
 import { env as workerVars } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { syncLabels } from "../../src/dispatch/labels.ts";
 import {
   appFrom,
+  appJwt,
+  appOwner,
   forgetReadTokens,
   mintAppToken,
   readToken,
@@ -179,6 +181,30 @@ describe("writeToken", () => {
     await expect(
       writeToken(await app(), api.fetcher, NOW, { use: "issue", permissions: ISSUE }),
     ).rejects.toThrow(/issue/u);
+  });
+});
+
+describe("App として呼ぶ口", () => {
+  it("リポジトリの名前が無くても、App の JWT を作る", async () => {
+    const jwt = await appJwt({ GITHUB_APP_ID: "7", GITHUB_APP_PRIVATE_KEY: await pem() }, NOW);
+    expect(jwt?.split(".")).toHaveLength(3);
+    expect(await appJwt({ GITHUB_APP_ID: "7" }, NOW)).toBeNull();
+  });
+
+  it("App の持ち主の答えが待ちの間に返らなければ、諦めて null を返す", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const hangs = ((_: RequestInfo | URL, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("切れた")));
+      })) as typeof fetch;
+    const owner = await appOwner(
+      { GITHUB_APP_ID: "7", GITHUB_APP_PRIVATE_KEY: await pem() },
+      hangs,
+      { now: NOW, timeoutMs: 20 },
+    );
+    expect(owner).toBeNull();
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
   });
 });
 

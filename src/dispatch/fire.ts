@@ -1,4 +1,6 @@
-import { DIRECTOR_NAME, isShadow, type FireResult } from "../director/contract.ts";
+import { isShadow, type FireResult } from "../director/contract.ts";
+import { routePrefix } from "../repository/core/registry.ts";
+import { directorOf } from "../repository/scope.ts";
 import {
   classifyFireStatus,
   DEFAULT_RETRY_AFTER_SECONDS,
@@ -30,7 +32,7 @@ export async function handleFireBatch(
   deps: Partial<Deps> & { director?: FireDirector } = {},
 ): Promise<void> {
   const d = { ...defaultDeps(), ...deps };
-  const director = deps.director ?? env.DIRECTOR.getByName(DIRECTOR_NAME);
+  const director = deps.director ?? directorOf(env);
   for (const message of batch.messages) {
     if (!isFireRequest(message.body)) {
       console.error("起動の依頼の形が合いません", message.id);
@@ -65,7 +67,7 @@ async function fireOne(
     else message.ack();
     return;
   }
-  const result = await callFire(env, request, begin.port, d);
+  const result = await callFire(env, request, begin, d);
   const outcome = await director.fireResult(request, {
     ...result,
     attemptId: begin.attemptId,
@@ -82,7 +84,7 @@ async function fireOne(
 async function callFire(
   env: Env,
   request: FireRequest,
-  port: string,
+  { port, claimToken }: { port: string; claimToken: string },
   d: Deps,
 ): Promise<FireResult> {
   const target = portOf(port, portBookOf(env));
@@ -98,13 +100,13 @@ async function callFire(
     "content-type": "application/json",
   };
   if (env.ROUTINE_FIRE_BETA) headers["anthropic-beta"] = env.ROUTINE_FIRE_BETA;
-  const claimUrl = new URL("/claim", env.WORKER_PUBLIC_URL).href;
+  const claimUrl = new URL(`${routePrefix(env)}/claim`, env.WORKER_PUBLIC_URL).href;
   let response: Response;
   try {
     response = await d.fetch(url, {
       method: "POST",
       headers,
-      body: JSON.stringify({ text: fireText(request.issue, request.run, claimUrl) }),
+      body: JSON.stringify({ text: fireText(request.issue, request.run, claimUrl, claimToken) }),
       signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
     });
   } catch (error) {

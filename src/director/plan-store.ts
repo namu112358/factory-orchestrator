@@ -35,6 +35,8 @@ export type IssueRow = {
   touch_live: number;
   overlap_with: string | null;
   blocked_by: number | null;
+  auto_skip: string | null;
+  excluded: number | null;
 };
 
 type RunTableRow = {
@@ -119,6 +121,12 @@ function createPlanTables(sql: PlanSql): void {
     );
     -- 時間帯ごとに GitHub を読んだ回数
     CREATE TABLE IF NOT EXISTS plan_reads (hour INTEGER PRIMARY KEY, calls INTEGER NOT NULL);
+    -- 書き手の書き込みの権限を受け口が聞けなかった答えのコメント（login は小文字。at はコメントの時刻）。
+    -- 見直しのたびに聞き直し、聞けたら消す（権限があれば答えとして台帳に書く）
+    CREATE TABLE IF NOT EXISTS plan_answer_checks (
+      issue INTEGER NOT NULL, comment_id INTEGER NOT NULL, login TEXT NOT NULL, at INTEGER NOT NULL,
+      PRIMARY KEY (issue, comment_id)
+    );
   `);
 }
 
@@ -164,6 +172,14 @@ function addPlanColumns(sql: PlanSql): void {
   // blocked_by: 前提の Issue が開いていて着手を止めたときの、開いている前提の数（core/plan.ts の Plan.blockedBy）
   if (!columns.includes("blocked_by")) {
     sql.exec("ALTER TABLE plan_issues ADD COLUMN blocked_by INTEGER");
+  }
+  // auto_skip: 自動で拾える新しい Issue を、書いた人で拾わなかった理由（core/plan-ledger.ts の Planned。GET /state に出す）
+  if (!columns.includes("auto_skip")) {
+    sql.exec("ALTER TABLE plan_issues ADD COLUMN auto_skip TEXT");
+  }
+  // excluded: 実装しない種類なので着手を止めた（core/plan.ts の Plan.excluded）
+  if (!columns.includes("excluded")) {
+    sql.exec("ALTER TABLE plan_issues ADD COLUMN excluded INTEGER");
   }
   // answered_at: 答え待ちに、問いより後の人の答えのコメントが届いた時刻（core/plan.ts の WaitRow.answeredAt）
   const waits = sql.exec("SELECT * FROM plan_waits LIMIT 0").columnNames;

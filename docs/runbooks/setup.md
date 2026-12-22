@@ -8,12 +8,12 @@ Worker を初めて配るまでに、人が用意するものです。配りそ�
 
 ## Worker の環境に置く値（`wrangler.jsonc` の仮の値）
 
-| 項目                          | 今の値                | 置き換える値                                                         |
-| ----------------------------- | --------------------- | -------------------------------------------------------------------- |
-| `account_id`                  | 0 が 32 個            | Cloudflare のアカウントの ID                                         |
-| `d1_databases[0].database_id` | 0 の UUID             | `npx wrangler d1 create routines-metrics` が返す ID                  |
-| `vars.WORKER_PUBLIC_URL`      | `example.workers.dev` | この Worker の URL（`/fire` の本文に `/claim` の送り先として入れる） |
-| `vars.GITHUB_REPOSITORY`      | 空                    | 突き合わせで読み、ラベルを写すリポジトリ（`owner/name`）             |
+| 項目                          | 今の値                | 置き換える値                                                                                                                         |
+| ----------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `account_id`                  | 0 が 32 個            | Cloudflare のアカウントの ID                                                                                                         |
+| `d1_databases[0].database_id` | 0 の UUID             | `npx wrangler d1 create routines-metrics` が返す ID                                                                                  |
+| `vars.WORKER_PUBLIC_URL`      | `example.workers.dev` | この Worker の URL（`/fire` の本文に `/claim` の送り先として入れる）                                                                 |
+| `vars.GITHUB_REPOSITORY`      | 空                    | 台帳で指すなら置かない。環境の値で指すなら、突き合わせで読み、ラベルを写すリポジトリ（`owner/name`）。下の「見るリポジトリの指し方」 |
 
 `vars.ROUTINE_FIRE_BETA`（`/fire` に付ける beta のヘッダ。空にすると付けない）と `vars.GITHUB_API_URL` は、そのままで使えます。`vars.DIRECTOR_MODE`（`shadow`）と `vars.ROUTINE_FIRE_URL`（空。既定の口は無い）も、置かなければそのまま配ります（[deploy.md](deploy.md) の「置き場」）。
 
@@ -24,6 +24,25 @@ PR のブランチの形・PR を作るアカウント・元のブランチ・CI
 Queues は、`npx wrangler queues create <名前>` で先に作ります。名前は `routines-metrics-fire`（起動の依頼）と `routines-metrics-github-sync`（GitHub への写し）と `routines-metrics-slack`（人待ちの Slack の知らせ）です。
 
 人待ちの Slack の知らせ（DM と毎時のまとめ。Issue #71）の App の作り方・`SLACK_BOT_TOKEN`（秘密の値）・`SLACK_USERS`・`SLACK_DIGEST_CHANNEL`（変数）の入れ方は、`docs/runbooks/slack.md` にあります。トークンが無い間は Slack を呼ばず、送るはずだった中身を D1 の `slack_notices` に残します。
+
+### 見るリポジトリの指し方
+
+新しく入れるときは、GitHub App を入れて台帳（D1 の `repositories`）で指します。App を使わない・前から環境の値で動かしている Worker だけ、環境の値で指します。
+
+**GitHub App と台帳で指す。** `WORKER_VAR_GITHUB_APP_ID` と `WORKER_SECRET_GITHUB_APP_PRIVATE_KEY` を置き、App の Webhook をこの Worker に向けます（[app-webhook.md](app-webhook.md)）。リポジトリは、App を入れると台帳に入ります。
+
+- 次の値は**置きません**。
+
+  | 置かない値                                                            | 置かない理由                                              |
+  | --------------------------------------------------------------------- | --------------------------------------------------------- |
+  | `WORKER_VAR_GITHUB_REPOSITORY`                                        | 置くと、そのリポジトリは台帳に足されず、環境の値で動く    |
+  | `WORKER_VAR_GITHUB_PR_APP_ID`                                         | 係の PR も同じ App が作る（下の「秘密の値を置く」）       |
+  | `WORKER_VAR_ROUTINE_PR_AUTHOR`                                        | PR の作者は上の App の bot に決まり、この値では変わらない |
+  | `WORKER_SECRET_GITHUB_READ_TOKEN`・`WORKER_SECRET_GITHUB_WRITE_TOKEN` | 個人のトークン。App で読み書きする                        |
+
+- 起動の口は、口の 1 組ごとに `repository` を書きます。書いていない口と `WORKER_VAR_ROUTINE_FIRE_URL` は台帳のリポジトリには使われず、Issue は起動されずに人の番になります。形は [routines.md](../design/routines.md) の「リポジトリごとの口」にあります。
+
+**環境の値で指す。** `WORKER_VAR_GITHUB_REPOSITORY` に、リポジトリを 1 つ置きます。
 
 ## D1 の表を作る
 
@@ -51,7 +70,9 @@ node --experimental-strip-types scripts/estimate-d1-writes.ts migrations/00NN_xx
 
 ## GitHub の Webhook を置く
 
-リポジトリの Webhook の送り先を `https://<Worker の URL>/github`、Content type を `application/json`、Secret を `GITHUB_WEBHOOK_SECRET` と同じ値にします。出来事は、Issues・Pull requests・Pull request reviews・Issue comments・Check runs・Check suites を選びます。
+リポジトリの Webhook の送り先を `https://<Worker の URL>/github`、Content type を `application/json`、Secret を `GITHUB_WEBHOOK_SECRET` と同じ値にします。出来事は、Issues・Pull requests・Pull request reviews・Issue comments・Check runs・Check suites・Sub issues を選びます。
+
+Sub issues は、閉じた親の Issue に開いた子が足されたときに、係が閉じた親を開け直すのに使います（届かなくても、毎時の突き合わせが拾います）。前から動いている Webhook には、持ち主が Sub issues を足します（`scripts/provision-repository.ts` は「足りない出来事」と出すだけで直しません）。Webhook を GitHub App で受けているなら、App の Subscribe to events にも Sub issues を足し、Repository permissions の Issues が足りているかを確かめます。足した後、Webhook の Recent Deliveries で `sub_issues` の `sub_issue_added` の実物の本文を開き、`sub_issue`（`number`・`state`）と `parent_issue`（`state`）の欄があることを確かめます（係は GitHub の文書の形で読む）。
 
 ## 秘密の値を置く
 
@@ -62,38 +83,38 @@ node --experimental-strip-types scripts/estimate-d1-writes.ts migrations/00NN_xx
 - `GITHUB_WRITE_TOKEN` は、Issues と Pull requests の書き込みの権限が要ります。PR のブランチに土台を取り込む（`update-branch`）のも、GitHub の文書の上ではこの権限で足ります（GitHub App のトークンなら Contents の書き込みも要ります。実地では確かめていないので、`update-branch` が 403 になったら Contents の書き込みを足します）。書き込みの権限が要るのはこれだけで、読むだけの `GITHUB_READ_TOKEN` とは分けます。
 - GitHub を読むのは、GitHub App（`GITHUB_APP_ID`・`GITHUB_APP_PRIVATE_KEY` の 2 つで 1 組）か `GITHUB_READ_TOKEN` です。App があれば App を先に使います。
   - **非公開のリポジトリは App にします。** PR のチェックの結果（check-runs）は、公開のリポジトリなら権限なしで読めますが、非公開では Checks の read が要り、fine-grained の個人のトークンにはその権限がありません（classic のトークンの `repo` なら読めるが、書き込みまで持つ）。読めないと、開いた PR のある Issue の見直しが 403 で失敗し続けます。
-  - App は、Repository permissions を Checks・Contents・Issues・Pull requests の Read-only にし（Contents は、土台とブランチを比べる読みに要る。Webhooks の Read-only も足すと、下の「落とした Webhook の配達を数える」が App でも働く）、Webhook は Active を外して作り、見るリポジトリにだけ入れます。App ID を `GITHUB_APP_ID`（変数）、生成した秘密鍵（`.pem` の中身をそのまま）を `GITHUB_APP_PRIVATE_KEY`（秘密の値）に置きます。インストールの ID は置きません（係が見るリポジトリから引く）。
+  - App は、Repository permissions を Checks・Contents の Read-only、Issues・Pull requests の Read and write にし（App があれば、係は GitHub への書き込みと係の PR を作るのも App でします。下の 2 つ。Contents は、土台とブランチを比べる読みに要る。Webhooks の Read-only も足すと、下の「落とした Webhook の配達を数える」が App のトークンでも働く）、Webhook は Active を外して作り（台帳で指すなら、[app-webhook.md](app-webhook.md) の手順で向けてから Active を入れる）、見るリポジトリにだけ入れます。App ID を `GITHUB_APP_ID`（変数）、生成した秘密鍵（`.pem` の中身をそのまま）を `GITHUB_APP_PRIVATE_KEY`（秘密の値）に置きます。インストールの ID は置きません（係が見るリポジトリから引く）。
   - App のトークンを作れないとき（鍵が読めない・App が入っていない）は、理由を Worker のログに出して `GITHUB_READ_TOKEN` に倒します。
   - 読むトークンは、App に入っている権限のうち読むもの（Checks・Contents・Issues・Metadata・Pull requests・Webhooks）だけを、read で頼んで作ります。下の書き込みの権限を App に足しても、読むトークンは読むだけです。
-- GitHub に書くのも、同じ App でできます（任意）。App の Repository permissions の Issues と Pull requests を Read and write にすると、係は書くたびに、使い道の権限だけに絞ったインストールのトークンを作って書きます（`src/dispatch/core/write-permissions.ts`）。書き手は `<App の slug>[bot]` になります。
+- GitHub に書くのも、同じ App です。App の Repository permissions の Issues と Pull requests が Read and write なら、係は書くたびに、使い道の権限だけに絞ったインストールのトークンを作って書きます（`src/dispatch/core/write-permissions.ts`）。書き手は `<App の slug>[bot]` になります。
   - PR のブランチに土台を取り込む（`update-branch`）トークンは、Contents の書き込みも頼みます。App の Contents を Read-only のままにすると、このトークンだけ作れず、`update-branch` は `GITHUB_WRITE_TOKEN` で書きます（Contents の書き込みを App に入れるかは、リポジトリごとに決めます。入れると、App のトークンでブランチに push できるようになります。土台が `.github/workflows/` を変えた後の取り込みは、Workflows の権限が無い App のトークンでは断られる見込みで、実地では確かめていません。断られても `GITHUB_WRITE_TOKEN` には倒れないので、入れるなら Workflows の書き込みも足すかを確かめてからにします）。
   - App に権限が無い・トークンを作れないときは、理由を Worker のログに出して `GITHUB_WRITE_TOKEN` に倒します。
   - GitHub に書く資格は、App の 2 つか `GITHUB_WRITE_TOKEN` のどちらかがあれば配れます（どちらも無ければ、配りが止まり、`GET /state` の `missingEnv` の `required` に App の名前が出ます）。配りが見るのは値があるかだけで、App に書き込みの権限があるかは見ません。`GITHUB_WRITE_TOKEN` を外すのは、App の名前で書かれたのを Issue で確かめてからにします（外した後に App で書けないと、書き込みは再試行の末に捨てられます）。外すと、`update-branch` も App で書くので、Contents の書き込みが要ります。
   - 権限を足したら、App を入れたアカウントで、増えた権限を承認します（承認するまで、インストールの権限は前のまま）。
   - Issue のステータスとフィールドを App のトークンで書けるかは、実地では確かめていません。書けなければ（403・404）、D1 の `status_writes` に残ります。
-- 係の PR を bot に作らせるときは、`GITHUB_PR_APP_ID`（変数）に、PR を作る App の ID を置きます（任意）。
-  - 読み書きの App と 1 つにまとめるなら、`GITHUB_PR_APP_ID` に `GITHUB_APP_ID` と同じ値を置きます。秘密鍵は `GITHUB_APP_PRIVATE_KEY` を使うので、`GITHUB_PR_APP_PRIVATE_KEY` は置きません。App には Pull requests の Read and write が要ります。`GITHUB_PR_APP_ID` を置かなければ、読み書きの App があっても、PR は係の Routine が作ります（作者が替わるので、黙って替えない）。
+- 読み書きの App があれば、係の PR もその App が作ります（App には Pull requests の Read and write が要ります）。`GITHUB_PR_APP_ID` は置きません。秘密鍵は `GITHUB_APP_PRIVATE_KEY` を使います。
+  - **Pull requests を Read-only にした App を置いている Worker は、配る前に Read and write に上げ、増えた権限を承認します。** `GITHUB_APP_ID` と秘密鍵があれば、係は `/claim` で PR を App に任せると答えます。権限が無いと `/done` が 502 になり、Routine は自分で PR を作らないので、実装の回が失敗で終わります（`GITHUB_WRITE_TOKEN` には倒れません）。
+  - PR の作者は `<App の slug>[bot]` になります。見るリポジトリの `.mergify.yml` の `author=` は、この名前に合わせます。Mergify が自動でマージするのは bot の PR と持ち主の PR だけです（持ち主の PR は `.mergify.yml` の `owner` の列に入ります）。
+  - bot の PR が `.github/CODEOWNERS` のパスに当たると、Mergify は持ち主の Approve の後にだけ列に入れます（`.mergify.yml` の `default`）。Approve の後に積んだ commit で Approve を消すのは GitHub の側なので、持ち主が main の ruleset（Settings → Rules → Rulesets）に「Require a pull request before merging」を足し、必要な Approve を 0 にして「Dismiss stale pull request approvals when new commits are pushed」だけを有効にします（0 にするのは、持ち主の PR を止めないため。Mergify は bypass の exempt なので、どちらにしてもこの規則でマージを止められません）。
+  - 危険度の高い Issue の PR で、実装した人（回の持ち主）にレビューを頼むには、App が PR を作る必要があります。係の Routine が PR を作ると作者が持ち主になり、GitHub は作者その人にレビューを頼ませないので、頼まずに D1 の `pull_people_writes` に `skipped`（`author`）を残します。
+  - PR を別の App に作らせるときだけ、`GITHUB_PR_APP_ID`（変数）に、その App の ID を置きます。
   - 別の App にするなら、`GITHUB_PR_APP_PRIVATE_KEY`（秘密の値）も置きます。
   - 係の Routine は、GitHub への呼び出しの資格をクラウドの中継が持ち主のものに差し替えるので、自分で PR を作ると作者が持ち主になります。持ち主は自分の PR を Code Owner として Approve できません。置くと、係は push だけして、指揮がこの App で draft の PR を作ります（作者は `<App の slug>[bot]`）。
   - 別の App にするときは、Repository permissions は Pull requests の Read and write だけにし、Webhook は Active を外して作り、係が PR を作るリポジトリにだけ入れます。分けると、PR を作る鍵が漏れても PR を作れるだけで済みます（トークンは、どちらの形でも使うたびに使い道の権限に絞って作る）。
-  - 置いたら、`ROUTINE_PR_AUTHOR` と `.mergify.yml` の `author=` を `<App の slug>[bot]` に合わせます。Mergify が自動でマージするのは bot の PR と持ち主の PR だけです（持ち主の PR は `.mergify.yml` の `owner` の列に入ります）。
-- `GITHUB_READ_TOKEN` は、公開のリポジトリなら Issues・Pull requests の read で足ります。リポジトリの Webhooks の read を足すと、指揮が書けない状態から戻ったときに、落とした Webhook の配達を数えます（無ければ `/state` の `catchUp.last.unreadable` が `forbidden`。`docs/design/director.md`）。
+- `GITHUB_READ_TOKEN` は、公開のリポジトリなら Issues・Pull requests の read で足ります。リポジトリの Webhooks の read を足すと、指揮が書けない状態から戻ったときに、落とした Webhook の配達を数えます（無ければ `/state` の `catchUp.last.unreadable` が `forbidden`。`docs/design/director.md`）。Webhook を GitHub App で受けているときは、App の Webhook の配達を App の JWT で読むので、この権限が無くても数えます（App の Webhook の URL が受け口の `/github` を指していること）。
 - `ROUTINE_FIRE_PORTS_<ログイン名>` の形は `docs/design/routines.md` にあります。
 
 ## フックの知らせを有効にする（持ち主の作業）
 
-受け口をデプロイした後に、持ち主が行います。
+`.claude/settings.json` の `PostToolUse`・`Notification`・`Stop`・`SessionEnd` が `.claude/hooks/notify.mjs` を動かします。送り先と鍵の値が無い環境では何もしないので、値を置いた環境だけが知らせます。
 
-1. Routine の環境に、環境変数 `FACTORY_SIGNAL_URL`（受け口の URL）と `FACTORY_SIGNAL_KEY`（`SIGNAL_KEY` と同じ値）を置きます。任意で `FACTORY_ISSUE`・`FACTORY_ROUND` も置けます。
-2. `.claude/settings.json` に `PostToolUse`・`Notification`・`Stop`・`SessionEnd` のフックを足し、それぞれで次のコマンド（`type` は `command`）を動かします。
-
-```text
-node "$CLAUDE_PROJECT_DIR/.claude/hooks/notify.mjs"
-```
+1. クラウドの環境（Routine の環境と、このリポジトリを開発するセッションの環境）の環境変数に、`FACTORY_SIGNAL_URL`（受け口の URL）と `FACTORY_SIGNAL_KEY`（`SIGNAL_KEY` と同じ値）を置きます。任意で `FACTORY_ISSUE`・`FACTORY_ROUND` も置けます。値はファイルに書きません。
+2. 環境のネットワークを絞っているときは、受け口のホストを許可に足します。
+3. 次に始まったセッションから知らせが届きます。D1 の `session_signals` に、そのセッションの `alive`・`stop`・`end` の行が入るのを確かめます。
 
 ## OTLP の受け口を使う（持ち主の作業）
 
-1. Worker の GitHub の環境の Secrets に `WORKER_SECRET_OTLP_KEY` で鍵を置き、配ります（任意の秘密の値なので `secrets.required` には書かない。置かなければ受け口はすべて断る）。
+1. Worker の GitHub の環境の Secrets に `WORKER_SECRET_OTLP_KEY` で鍵を置き、配ります（影なら無くても配れるので `secrets.required` には書かない。置かなければ受け口はすべて断る）。**`live` にするなら要ります。** 動いている回の生存の知らせは、OTLP の記録か上のフックの知らせから取ります。フックの知らせを足していなければ、ほかに取る所が無く、動いている回が期限切れになって出し直されます。
 2. Routine の環境に、次の環境変数を置きます。
 
 | 環境変数                              | 値                                                                                        |
@@ -108,3 +129,5 @@ node "$CLAUDE_PROJECT_DIR/.claude/hooks/notify.mjs"
 | `OTEL_RESOURCE_ATTRIBUTES`            | 任意。`factory.issue=<Issue の番号>,factory.round=<回>`                                   |
 
 3. 鍵は環境変数（`OTEL_EXPORTER_OTLP_HEADERS` など）に書きません。環境のネットワークの秘密の値として、Worker の URL のホストに `Authorization: Bearer <OTLP_KEY>` を置きます（ネットワークの代理が送るときに付ける）。Worker のホストをネットワークの許可にも足します。
+
+台帳のリポジトリの Routine では、`OTEL_EXPORTER_OTLP_ENDPOINT` にリポジトリの頭を入れます（[add-repository.md](add-repository.md) の「台帳に足す」の 4）。

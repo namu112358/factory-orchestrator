@@ -378,21 +378,21 @@
       "kind": "exclude",
       "rank": null,
       "color": "d4c5f9",
-      "description": "複数の Issue をまとめる親。これ自体は実装しない。自動のリファインメントで拾わない"
+      "description": "複数の Issue をまとめる親。これ自体は実装しない。合図があってもリファインメント・実装を起動しない"
     },
     {
       "name": "type:spike",
       "kind": "exclude",
       "rank": null,
       "color": "d4c5f9",
-      "description": "調べるだけで、マージしない。自動のリファインメントで拾わない"
+      "description": "調べるだけで、マージしない。合図があってもリファインメント・実装を起動しない"
     },
     {
       "name": "type:kaizen",
       "kind": "exclude",
       "rank": null,
       "color": "d4c5f9",
-      "description": "進め方の改善の記録。実装しない。自動のリファインメントで拾わない"
+      "description": "進め方の改善の記録。実装しない。合図があってもリファインメント・実装を起動しない"
     },
     {
       "name": "effort:low",
@@ -426,5 +426,6 @@
   "scope": {
     "auto": { "risk": "risk:moderate", "effort": "effort:medium" },
     "refine": { "risk": "risk:moderate", "effort": "effort:high" }
-  }
+  },
+  "review": { "risk": "risk:severe" }
 }

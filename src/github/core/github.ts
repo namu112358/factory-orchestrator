@@ -27,7 +27,7 @@ import {
   matchBranch,
   type Naming,
 } from "../../repository/core/naming.ts";
-import { isAnswer } from "./answer.ts";
+import { answererToAsk, isAnswer } from "./answer.ts";
 import {
   eventShape,
   readEvent,
@@ -77,9 +77,12 @@ export type IgnoredReason = "echo" | "no-permission" | "fork" | "wrong-app";
 export type PermissionCheck = "write" | "denied" | "unverified";
 
 /**
- * writer: 変更を求めるレビューの書き手に、書き込みの権限があると GitHub に聞いて確かめた（author_association に依らず数える）
+ * writer: 変更を求めるレビューか答えのコメントの書き手に、書き込みの権限があると GitHub に聞いて確かめた
+ * （author_association に依らず数える）。
+ * unverified: 答えのコメントの書き手の権限を聞けなかった。答えとは数えず、聞き直す人（verify）を付けた answered を指揮へ渡す
+ * （指揮が見直しで聞き直す。レビューは見直しが毎回読み直すので付けない）
  */
-export type Verified = { writer?: boolean };
+export type Verified = { writer?: boolean; unverified?: boolean };
 
 /** 直す仕事を起動する */
 const FAILED_CONCLUSIONS = new Set(["failure", "timed_out"]);
@@ -218,7 +221,14 @@ function fromIssues(p: GithubEvent, time: number): IssueTurnEvent | null {
  * だれの操作か・どこから来たかの見分けのうち、外して読むもの（ignoredReason が「見分けが無ければ番の出来事になったか」を
  * 同じ判定で確かめるため。toTurnEvent は、どれも外さない）
  */
-type Loosen = { fork?: boolean; anyReviewer?: boolean; anyApp?: boolean; naming?: Naming };
+type Loosen = {
+  fork?: boolean;
+  anyReviewer?: boolean;
+  anyAnswerer?: boolean;
+  unverified?: boolean;
+  anyApp?: boolean;
+  naming?: Naming;
+};
 
 /** このリポジトリのブランチから出た PR（ownPull）でなければ null */
 function pullIssue(pull: Pull | null, loose: Loosen): number | null {
@@ -347,7 +357,9 @@ export function toTurnEvent(
     event,
     payload,
     time,
-    verified.writer ? { anyReviewer: true, naming } : { naming },
+    verified.writer
+      ? { anyReviewer: true, anyAnswerer: true, naming }
+      : { unverified: verified.unverified === true, naming },
   );
 }
 
@@ -360,7 +372,7 @@ const TURN_READERS: ReadonlyMap<
   ["pull_request", fromPullRequest],
   ["check_run", fromCheckRun],
   ["pull_request_review", fromReview],
-  ["issue_comment", (p, time) => fromComment(p, time)],
+  ["issue_comment", fromComment],
 ]);
 
 function turnEventWith(
@@ -374,12 +386,19 @@ function turnEventWith(
   return p === null || reader === undefined ? null : reader(p, time, loose);
 }
 
-/** 答えでないコメントは、見直しの合図にしない */
-function fromComment(p: GithubEvent, time: number): IssueTurnEvent | null {
+/**
+ * 答えでないコメントは、見直しの合図にしない。書き手の権限を聞けなかった答えの候補は、聞き直す人（verify）を付けて渡す
+ */
+function fromComment(p: GithubEvent, time: number, loose: Loosen = {}): IssueTurnEvent | null {
   const issue = p.issue.number;
   const commentId = p.comment.id;
-  if (issue === null || commentId === null || !isAnswer("issue_comment", p)) return null;
-  return { issue, event: { type: "answered", commentId, at: time } };
+  if (issue === null || commentId === null) return null;
+  if (isAnswer("issue_comment", p, loose.anyAnswerer === true)) {
+    return { issue, event: { type: "answered", commentId, at: time } };
+  }
+  const verify = loose.unverified ? answererToAsk("issue_comment", p) : null;
+  if (verify === null) return null;
+  return { issue, event: { type: "answered", commentId, at: time, verify } };
 }
 
 /**
@@ -394,21 +413,24 @@ export function ignoredReason(
   const would = (loose: Loosen) => turnEventWith(event, payload, 0, { ...loose, naming }) !== null;
   if (would({})) return null;
   if (would({ fork: true })) return "fork";
-  if (would({ anyReviewer: true })) return "no-permission";
+  if (would({ anyReviewer: true, anyAnswerer: true })) return "no-permission";
   if (would({ anyApp: true })) return "wrong-app";
   return null;
 }
 
 /**
- * 小文字にそろえる。ignoredReason が no-permission になる出来事だけ。ほかは null（聞かない）。
+ * 書き込みの権限を GitHub に聞く書き手（変更を求めるレビューか、答えのコメント）。小文字にそろえる。
+ * ignoredReason が no-permission になる出来事だけ。ほかは null（聞かない）。
  */
-export function reviewerToAsk(
+export function writerToAsk(
   event: string,
   payload: unknown,
   naming: Naming = DEFAULT_NAMING,
 ): string | null {
   if (ignoredReason(event, payload, naming) !== "no-permission") return null;
-  const login = readEvent(payload).review.user.login;
+  const p = readEvent(payload);
+  if (event === "issue_comment") return answererToAsk(event, p);
+  const login = p.review.user.login;
   return login === null || login === "" ? null : login.toLowerCase();
 }
 
@@ -494,4 +516,13 @@ export function baseAdvanced(
       return false;
     }
   }
+}
+
+/** Webhook の本文のリポジトリ（repository.full_name）。リポジトリに付かない出来事は null */
+export function payloadRepository(payload: unknown): string | null {
+  if (typeof payload !== "object" || payload === null) return null;
+  const repository: unknown = (payload as { repository?: unknown }).repository;
+  if (typeof repository !== "object" || repository === null) return null;
+  const name: unknown = (repository as { full_name?: unknown }).full_name;
+  return typeof name === "string" && name.trim() !== "" ? name.trim() : null;
 }

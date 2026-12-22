@@ -1,6 +1,6 @@
-# 複数のリポジトリに分けて配る（Issue #135）
+# 複数のリポジトリを受ける（Issue #135・Epic #746）
 
-同じコードを、リポジトリごとに分けて配ります。D1 は 1 つを共有し、記録の表にリポジトリの列（`repository`。`owner/name`）を足して、リポジトリをまたいで分析できるようにします。
+同じコードを、GitHub のアカウントごとに配り、1 つの Worker で同じアカウントのリポジトリを受けます。D1 は 1 つを共有し、記録の表にリポジトリの列（`repository`。`owner/name`）を足して、リポジトリをまたいで分析できるようにします。
 
 この文書の値（リポジトリの名前・キューの名前・URL）は、どれも作り物です。本物の値は、リポジトリに書きません。
 
@@ -10,10 +10,13 @@
 
 ## 決めたこと
 
-- コードは 1 つです。配るのはリポジトリごとで、Worker・Durable Object（指揮）・Queues を分けます。障害と秘密の値が、リポジトリの中に閉じます。台帳・枠・起動の口の決まりに、リポジトリの軸を足さずに済みます。
-- D1 は 1 つを共有します。記録の表に `repository` の列を足し、書く所は、Worker の設定 `GITHUB_REPOSITORY` の値を入れます（`src/repository/repository.ts`）。
+- コードは 1 つです。Worker・Durable Object（指揮）・Queues は、**GitHub のアカウント（個人・組織）ごとに 1 組**です（Epic #746 の波 2。2026-12-21 に決めた）。1 つの Worker が、同じアカウントのリポジトリをいくつも受けます。指揮は、リポジトリごとに 1 つずつです（Durable Object の名前で分ける）。
+- 前は、Worker もリポジトリごとに分けていました（Issue #135）。変えたのは、GitHub App の Webhook の送り先が App ごとに 1 つだけだからです。App を入れるだけでリポジトリを足せる形（波 3）にするには、App と Worker を 1 対 1 にするほかありません。リポジトリを足すたびに Worker・キュー・環境の値を作る手間も無くなります。
+- 代わりに、秘密の値と障害の閉じる範囲が、リポジトリからアカウントに広がります。同じ Worker のリポジトリは、GitHub App の鍵・Webhook の秘密の値・Routine の受け口の鍵・Slack の値を共有し、Worker の障害も一緒に受けます。アカウントをまたいでは共有しません（全部のアカウントを 1 つの Worker にまとめることはしない）。リポジトリごとに止めるのは、台帳の行の `mode` でできます。
+- リポジトリごとに違ってよい設定（動かし方・ブランチの名前・チェックの名前など）は、D1 の台帳（`repositories`）に置きます（下の「リポジトリの台帳」）。
+- D1 は 1 つを共有します。記録の表に `repository` の列を持ち、書く所は、そのリポジトリの名前を入れます（`src/repository/repository.ts`）。
 - 共有できるのは、同じ Cloudflare アカウントの Worker の間だけです（D1 はアカウントをまたいで束ねられない）。別のアカウントに置く Worker は、そのアカウントの D1 を使い、記録も分析もアカウントごとに分かれます（[deploy.md](../runbooks/deploy.md) の「別の Cloudflare アカウントに配る」）。
-- 1 つのリポジトリで動く今の配り方は、そのまま動きます（列が増えるだけ）。
+- リポジトリごとに配った今までの Worker は、そのまま動きます（台帳が空なら、今までの形と同じ）。1 つに寄せる手順は [consolidate.md](../runbooks/consolidate.md) です。
 
 ## D1 のリポジトリの列（`migrations/0025_repository.sql`）
 
@@ -83,7 +86,63 @@ D1 の `d1_migrations` の表に `0025_repository.sql` が無いのに、表の�
 
 D1 は 1 つなので、マイグレーションも 1 度だけ流します（どの設定ファイルから流しても、D1 の中の `d1_migrations` の表で、当てたものは飛ばされます）。流すのは、1 つめのリポジトリの持ち主とします。マイグレーションの頭に書いた配る順は、D1 を使うすべてのリポジトリの Worker に当てはまります（「先に当て、その後で Worker を配る」なら、すべての Worker を続けて配る）。
 
-## 2 つめのリポジトリに配る手順
+## リポジトリの台帳（`migrations/0033_repositories.sql`。Issue #800）
+
+同じアカウントのリポジトリを 1 つの Worker で受ける（Epic #746 の波 2）ために、Worker が見るリポジトリを D1 の表 `repositories` に持ちます。行のあるリポジトリは、受け口・指揮・キューの受け手・毎時の仕事が、行の動かし方と設定で受けます（下の 3 つの段）。
+
+- 行の無いリポジトリは、今までどおり環境変数で動きます。台帳が空なら、リポジトリごとに配る形のままです。環境変数のリポジトリに行を足すと、行が勝ちます。
+- 動かし方（`mode`）だけを列にし、ほかの設定は JSON の 1 列（`settings`）にしました。設定の名前が増えるたびにマイグレーションを足さずに済み、どの名前をリポジトリごとに変えられるかは `src/repository/core/env-names.ts` の `perRepository` の 1 か所で決まります。表に無い名前・Worker で 1 つの名前は読まず、`GET /state` の `ignored` に名前を出します。
+- 秘密の値は台帳に置きません（D1 は平文で、問い合わせの結果に出る）。起動の口のトークン・Slack の値は Worker の秘密の値のままです。起動の口は、値の 1 組ごとに書く `repository` でリポジトリに分けます（[routines.md](routines.md) の「リポジトリごとの口」）。
+- 枠（`WIP_LIMIT_*`・`FIRE_LIMIT*`）は Worker で 1 つの設定にし、数えるのは指揮ごと（リポジトリごと）のままにします。今も Worker ごとに別々に数えているので、寄せても数え方は変わりません。人の Routine の枠をリポジトリをまたいで数える仕組みは、足りなくなってから足します。
+
+### リポジトリの受け渡し（`src/repository/scope.ts`。Issue #801）
+
+台帳のリポジトリの仕事は、Worker の環境変数に台帳の行（動かし方・設定）を重ねた「そのリポジトリ用の環境変数」で動かします。リポジトリを引数で配り直すと、`GITHUB_REPOSITORY`・`DIRECTOR_MODE` などを読む 30 余りの所を全部書き換えることになるので、入り口で 1 回重ねて下へ渡す形にしました。
+
+- 指揮の名前は、環境変数のリポジトリが `main`、台帳のリポジトリがリポジトリの名前（`owner/name`）です。`main` は中身（Durable Object の台帳）が名前に付いているので変えません。
+- 台帳を読むのは、名前に `/` がある指揮だけです。`main` と試験の指揮は、Worker の環境変数のまま動きます（D1 を読みません）。
+- 台帳のリポジトリの指揮は、合図とアラームのたびに行を読み直します（30 秒より近ければ読みません）。行が無い・読めないときは、`paused` として動きます（外へ出しません）。
+- 台帳のリポジトリの指揮が送るキューの依頼には `repository` を載せ、受け手はその行の環境変数で受けます。載っていない依頼は、今までどおり Worker の環境変数で受けます（前の版が積んだ依頼を落とさない。前の版の受け手は、知らない項目を読み飛ばす）。台帳に無いリポジトリの依頼は、記録して捨てます。台帳を読めないだけのときは、捨てずに受け直します。
+- 指揮 `main` も、環境変数のリポジトリの行があれば、行の動かし方と設定で動きます（行が勝つ）。台帳を読めない間は、前に読んだもののまま動きます。
+
+### 受け口のリポジトリの決め方（Issue #802）
+
+- `POST /github` は、本文の `repository.full_name` で決めます。係が見ていないリポジトリの出来事は、200 で受け取って何もしません（記録は Worker のログだけ。`github_events.ignored` は取りうる値を表の CHECK で縛っていて、足すには表の作り直しが要るので、書きません）。本文にリポジトリの無い出来事は、今までどおり環境変数のリポジトリのものとして受けます。台帳を読めないときは、環境変数のリポジトリの出来事だけを受け、ほかは 503 で断ります。断った出来事は、毎時の突き合わせが拾います（GitHub は失敗した配送を自分では送り直さない）。
+- Routine が呼ぶ受け口（`/claim`・`/done`・`/owner`・`/signal`・OTLP）と `GET /state`・`GET /board` は、パスの頭（`/r/<owner>/<name>`）で決めます。頭の無い呼び出しは、環境変数のリポジトリのものです。Issue の番号だけでは、別のリポジトリの同じ番号と見分けられません。
+- 頭を URL に入れたのは、Routine の環境の `FACTORY_WORKER_URL` を頭まで入れた URL にするだけで、指示文・手順（`docs/jobs/`）・フックを変えずに、どの呼び出しもリポジトリを名乗るからです。起動の文の `claim_url` も頭の付いた URL にするので、指示文の「`claim_url` が `$FACTORY_WORKER_URL/claim` と同じ」の確かめが、ほかのリポジトリの Routine に札を使わせない確かめを兼ねます。本文やヘッダで名乗る案（指示文・手順・フックの 3 か所を直し、古い指示文のセッションが環境変数のリポジトリに倒れる）と、セッションの ID から D1 で引く案（起動の直後は記録が無い）は採りませんでした。
+- 環境変数のリポジトリには、行があっても頭を付けません（今ある Routine の環境の URL を変えずに済ませる）。
+- 台帳に無いリポジトリの頭は、知らないパスと同じ 404 で断ります。
+- Slack の「相談の文を出す」のボタンは、台帳のリポジトリ（環境変数のリポジトリでない）の知らせだけ、値にリポジトリを載せます。押しは、そのリポジトリの指揮と GitHub で確かめます。載っていない押し（環境変数のリポジトリ・載せる前に出した知らせ）は、今までどおり環境変数のリポジトリのものです。台帳から外れた・台帳を読めないときは、確かめられなかったと答え、貼る文を出しません。
+- `ROUTINE_CLAIM_KEY`・`SIGNAL_KEY`・`OTLP_KEY`・`STATE_READ_KEY` は Worker で 1 つのままです。あるリポジトリの Routine の鍵で、同じ Worker のほかのリポジトリの受け口を呼べます（鍵の閉じる範囲が、リポジトリごとからアカウントごとに広がる）。回を取るのは起動ごとの札（その回の指揮だけが知っている）なので、ほかのリポジトリの回は取れません。
+
+### 毎時の仕事（Issue #803）
+
+毎時の Cron は、係が見るリポジトリ（環境変数のリポジトリと台帳の行）ごとに、受け箱の渡し直し・突き合わせ・人待ちのまとめを順に回し、記録（`reconcile_runs`）をリポジトリごとに残します。
+
+- 1 つのリポジトリで落ちても、ほかのリポジトリは続けます。
+- 台帳の行で止めたリポジトリ（`paused`）は回しません。行の無い環境変数のリポジトリは、止め札でも今までどおり回します（リポジトリが 1 つの配りの動きを変えない）。
+- 1 回の Cron の中で順に回すので、GitHub の読みの数と時間は、リポジトリの数だけ足し算になります。Worker の 1 回の呼び出しで使える量（subrequest の数・時間）に収まらない数になったら、リポジトリごとにキューへ流す形に変えます（今は決めていません。アカウントごとの数個を見込んでいます）。
+- 共有の上限は、まだ指揮（リポジトリ）ごとに数えます。D1 の書き込みの量（`D1_WRITE_ROWS_PER_HOUR`・`D1_DAILY_WRITE_LIMIT`）と見直しの読みの数（`PLAN_READS_PER_HOUR`）は、リポジトリの数だけ使える量が増えます。D1 は Worker で 1 つなので、リポジトリを足すときは、この値を数で割って置きます（[add-repository.md](../runbooks/add-repository.md)）。全体で数える形にはしていません。
+
+行を足す・直す手順は [add-repository.md](../runbooks/add-repository.md) の「台帳に足す」にあります。
+
+### App のインストールで足す・止める（`src/ingest/installation.ts`）
+
+GitHub App の Webhook を Worker の `POST /github` に向けると、インストールの出来事（`installation`・`installation_repositories`）で、台帳を Worker が書きます（Epic #746 の波 3）。
+
+- App を入れたリポジトリは、`shadow` で足します。Routine の環境と起動の口は人が作るので、`live` にはしません（人が確かめてから書き換える）。
+- もう行のあるリポジトリは変えません（人が決めた動かし方と設定を残す）。環境変数のリポジトリも足しません（行を足すと行が勝ち、動いているリポジトリが影になる）。
+- 1 回の出来事で足すリポジトリが 10 を超えたら、`paused` で足します。アカウントの全部のリポジトリに入れたときに、毎時の突き合わせと D1 の書き込みを一度に増やさないためです。
+- App を外した・一時停止したリポジトリは、行と設定を残して `paused` にします。入れ直しても、人が `mode` を戻すまで止まったままです（外す前の動かし方は覚えない）。
+- 影で足したリポジトリには、流れのラベル（`src/flow/core/flow.json`）のうち無いものを作ります（GitHub への写しのキューに頼みを積み、`src/dispatch/label-setup.ts` が作る）。影でも作るのは、App を入れたことがラベルを作る承諾で、ラベルが無いと人が合図を付けられないからです。今あるラベルの色と説明は変えません（そろえるのは [add-repository.md](../runbooks/add-repository.md) のスクリプト）。止め札で足したリポジトリには作りません。
+- Worker の `DIRECTOR_MODE` が `paused` の間（[live.md](../runbooks/live.md) の「止め方」）に入れたリポジトリは、数によらず `paused` で足し、ラベルも作りません。止めている間に、GitHub への書き込みを増やさないためです。
+- 受けるのは、Worker の App（`GITHUB_APP_ID`）の出来事だけです。足すのは、Worker のアカウントのリポジトリだけです（Worker はアカウントごとに 1 つ。App を誤って公開にしても、よそのアカウントが入れたリポジトリを読みに行かない）。Worker のアカウントは、環境変数のリポジトリ（`GITHUB_REPOSITORY`）があればその持ち主、無ければ App の持ち主（`GET /app` の `owner.login`）です。非公開の App は持ち主のアカウントにしか入らないので、App の持ち主が Worker のアカウントになります。App の持ち主を読めないときは、台帳を書かずに 503 を返します（出来事のアカウントを信じて足すと、よそのアカウントの守りが無くなる）。
+- 環境変数のリポジトリは、置かなくても動きます（Issue #839）。置かない Worker は、台帳のリポジトリだけを見ます。台帳に無いリポジトリの出来事は、受け取って何もしません。頭（`/r/<owner>/<name>`）の無い受け口と、`repository` を書かない起動の口は、どのリポジトリにも使われません。配りは、`WORKER_VAR_GITHUB_REPOSITORY` も `WORKER_VAR_GITHUB_APP_ID` も無いときだけ止めます（何も見ない Worker を配らない）。App を使っていない配りは、今までどおり人が台帳を書きます。
+- 台帳に書けなければ 500 を返します。GitHub は送り直さないので、App の設定の Advanced（配送の一覧）から送り直すか、人が行を足します。
+
+## Worker をもう 1 つ配る手順（別のアカウントのリポジトリ）
+
+同じアカウントのリポジトリは、配らずに台帳に足します（[add-repository.md](../runbooks/add-repository.md) の「台帳に足す」）。
 
 ### 値を分ける（Worker ごとの GitHub の環境。`env` は使わない）
 
@@ -96,23 +155,23 @@ Worker ごとに GitHub の環境（Environment）を 1 つ作り、そこに値
 
 ### 環境に置く値
 
-| 名前                                 | 値の例（作り物）                                 | 説明                                                                                                                                                                                                     |
-| ------------------------------------ | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `WORKER_NAME`                        | `factory-second-app`                             | Worker の名前。リポジトリごとに別にする（Durable Object の指揮も別になる）                                                                                                                               |
-| `QUEUE_PREFIX`                       | `factory-second-app`                             | キューの名前の頭。キューの名前はアカウントの中で 1 つなので、リポジトリごとに変える。終わり（`-fire` など）は `wrangler.jsonc` のまま（受け手は名前の終わりで見分ける。`src/repository/core/queues.ts`） |
-| `D1_DATABASE_NAME`・`D1_DATABASE_ID` | 同じアカウントの 1 つめの Worker と同じ          | D1 は共有する（別のアカウントに置くときは、そのアカウントの D1）。1 つめで置いていなければ、ここでも置かない（配りが名前から引く）                                                                       |
-| `WORKER_VAR_GITHUB_REPOSITORY`       | `example-owner/second-repo`                      | このリポジトリ。D1 の `repository` の列に入る                                                                                                                                                            |
-| `WORKER_VAR_WORKER_PUBLIC_URL`       | `https://factory-second-app.example.workers.dev` | この Worker の URL。workers.dev で受けるなら置かない（配りが組み立てる）                                                                                                                                 |
-| `WORKER_VAR_ROUTINE_FIRE_URL`        | このリポジトリの Routine の起動の URL            | 既定の口の Routine（使うときだけ。`WORKER_SECRET_ROUTINE_FIRE_TOKEN` と 2 つで 1 組）                                                                                                                    |
+| 名前                                 | 値の例（作り物）                                   | 説明                                                                                                                                                                                                                |
+| ------------------------------------ | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `WORKER_NAME`                        | `factory-second-owner`                             | Worker の名前。GitHub のアカウントごとに別にする（付け方は [deploy.md](../runbooks/deploy.md) の「名前の決め方」）                                                                                                  |
+| `QUEUE_PREFIX`                       | `factory-second-owner`                             | キューの名前の頭。キューの名前は Cloudflare のアカウントの中で 1 つなので、Worker ごとに変える。終わり（`-fire` など）は `wrangler.jsonc` のまま（受け手は名前の終わりで見分ける。`src/repository/core/queues.ts`） |
+| `D1_DATABASE_NAME`・`D1_DATABASE_ID` | 同じアカウントの 1 つめの Worker と同じ            | D1 は共有する（別のアカウントに置くときは、そのアカウントの D1）。1 つめで置いていなければ、ここでも置かない（配りが名前から引く）                                                                                  |
+| `WORKER_VAR_GITHUB_REPOSITORY`       | `second-owner/second-repo`                         | 環境の値で指すときだけ置く。D1 の `repository` の列に入る。App を入れたリポジトリを台帳で動かす Worker は置かない（[setup.md](../runbooks/setup.md) の「見るリポジトリの指し方」）                                  |
+| `WORKER_VAR_WORKER_PUBLIC_URL`       | `https://factory-second-owner.example.workers.dev` | この Worker の URL。workers.dev で受けるなら置かない（配りが組み立てる）                                                                                                                                            |
+| `WORKER_VAR_ROUTINE_FIRE_URL`        | このリポジトリの Routine の起動の URL              | 既定の口の Routine（環境の値で指すリポジトリで、使うときだけ。`WORKER_SECRET_ROUTINE_FIRE_TOKEN` と 2 つで 1 組）                                                                                                   |
 
 ほかの配りの値（API トークン・アカウント）と、置き場の規則は [deploy.md](../runbooks/deploy.md) の「置き場」にあります。
 
 キューを作ります（名前は作り物。`scripts/provision-repository.ts` でも作れる。[add-repository.md](../runbooks/add-repository.md)）。
 
 ```bash
-npx wrangler queues create factory-second-app-fire
-npx wrangler queues create factory-second-app-github-sync
-npx wrangler queues create factory-second-app-slack
+npx wrangler queues create factory-second-owner-fire
+npx wrangler queues create factory-second-owner-github-sync
+npx wrangler queues create factory-second-owner-slack
 ```
 
 ### 秘密の値

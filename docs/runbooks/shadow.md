@@ -7,7 +7,7 @@
 ## 先に結論
 
 - 影の設定は `DIRECTOR_MODE` の 1 つだけです。`live` 以外の値・値が無いときは影です（`src/director/contract.ts` の `isShadow`。`wrangler.jsonc` の既定は `shadow`）。新しい設定はありません。
-- 配り方は [repositories.md](../design/repositories.md) のとおりです。Worker・指揮（Durable Object）・Queues はリポジトリごと、D1 は共有します。
+- 配り方は [repositories.md](../design/repositories.md) のとおりです。Worker・Queues は GitHub のアカウントごと、指揮（Durable Object）はリポジトリごと、D1 は共有します。
 - 影の間にしようとした書き込みは、`queries/shadow-writes.sql` で Issue・時刻・種類・中身として引けます。影の記録のために表・列は足していません（D1 の書き込みは、見直し 1 回あたり今と同じ）。
 - 書き込みありに替える条件は数で決めていません。人が突き合わせて決め、替える手順は [live.md](live.md) に従います。
 
@@ -24,19 +24,19 @@
 
 ## 2. Worker を分けて作る
 
-[deploy.md](deploy.md) の「初めて入れる」の 2 に従い、このリポジトリの Worker の GitHub の環境を作り、キューを作ります（[repositories.md](../design/repositories.md) の「2 つめのリポジトリに配る手順」）。環境に、次の値を置きます。
+[deploy.md](deploy.md) の「初めて入れる」の 3 に従い、このリポジトリの Worker の GitHub の環境を作り、キューを作ります（[repositories.md](../design/repositories.md) の「Worker をもう 1 つ配る手順」）。環境に、次の値を置きます。
 
-| 名前                                 | 値                                                                        |
-| ------------------------------------ | ------------------------------------------------------------------------- |
-| `WORKER_NAME`                        | このリポジトリの Worker の名前（環境の名前と同じなら置かない）            |
-| `QUEUE_PREFIX`                       | このリポジトリのキューの頭（Worker の名前と同じなら置かない）             |
-| `D1_DATABASE_NAME`・`D1_DATABASE_ID` | 共有の D1（1 つめの Worker と同じ。1 つめで置いていなければ置かない）     |
-| `WORKER_VAR_DIRECTOR_MODE`           | 置かない（無ければ影）。**ここを `live` にしない**                        |
-| `WORKER_VAR_GITHUB_REPOSITORY`       | 入れる先のリポジトリ（`owner/name`）。D1 の `repository` の列に入る       |
-| `WORKER_VAR_WORKER_PUBLIC_URL`       | この Worker の URL（workers.dev で受けるなら置かない）                    |
-| `WORKER_VAR_ROUTINE_FIRE_URL`        | 置かない（影の間は呼ばない）。既定の口を使うなら、live に替えるときに置く |
+| 名前                                 | 値                                                                                                                                               |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `WORKER_NAME`                        | このリポジトリの Worker の名前（環境の名前と同じなら置かない）                                                                                   |
+| `QUEUE_PREFIX`                       | このリポジトリのキューの頭（Worker の名前と同じなら置かない）                                                                                    |
+| `D1_DATABASE_NAME`・`D1_DATABASE_ID` | 共有の D1（1 つめの Worker と同じ。1 つめで置いていなければ置かない）                                                                            |
+| `WORKER_VAR_DIRECTOR_MODE`           | 置かない（無ければ影）。**ここを `live` にしない**                                                                                               |
+| `WORKER_VAR_GITHUB_REPOSITORY`       | 入れる先のリポジトリ（`owner/name`）。D1 の `repository` の列に入る。台帳で指すなら置かない（[setup.md](setup.md) の「見るリポジトリの指し方」） |
+| `WORKER_VAR_WORKER_PUBLIC_URL`       | この Worker の URL（workers.dev で受けるなら置かない）                                                                                           |
+| `WORKER_VAR_ROUTINE_FIRE_URL`        | 置かない（影の間は呼ばない）。既定の口を使うなら、live に替えるときに置く                                                                        |
 
-名前の設定（ブランチの形・PR を作るアカウント・元のブランチ・CI のチェックの名前。`ISSUE_BRANCH`・`ROUTINE_PR_AUTHOR`・`BASE_BRANCH`・`CI_CHECK_NAMES`・`MERGE_QUEUE_CHECK`・`MERGE_QUEUE_FAILED_TITLES`）は、入れる先のリポジトリに合わせて置きます（[naming.md](../design/naming.md)）。合わないと、影の決めたことが今の仕組みとずれて見えます。
+名前の設定（ブランチの形・PR を作るアカウント・元のブランチ・CI のチェックの名前。`ISSUE_BRANCH`・`ROUTINE_PR_AUTHOR`・`BASE_BRANCH`・`CI_CHECK_NAMES`・`MERGE_QUEUE_CHECK`・`MERGE_QUEUE_FAILED_TITLES`）は、入れる先のリポジトリに合わせて置きます（[naming.md](../design/naming.md)）。合わないと、影の決めたことが今の仕組みとずれて見えます。台帳で指すなら、環境ではなく台帳の行の `settings` に書き、`ROUTINE_PR_AUTHOR` は置きません。
 
 ## 3. 秘密の値（名前だけ）
 
@@ -60,12 +60,12 @@
 
 入れる先のリポジトリの Settings → Webhooks で、1 つ足します。今の仕組みの Webhook は消しません（並べて動かす）。
 
-| 項目         | 値                                                                                                                                                 |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Payload URL  | `https://<この Worker の URL>/github`（受け口の `POST /github`）                                                                                   |
-| Content type | `application/json`                                                                                                                                 |
-| Secret       | この Worker の `GITHUB_WEBHOOK_SECRET` と同じ値                                                                                                    |
-| 出来事       | Issues・Pull requests・Pull request reviews・Issue comments・Check runs・Check suites（[setup.md](setup.md) の「GitHub の Webhook を置く」と同じ） |
+| 項目         | 値                                                                                                                                                             |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Payload URL  | `https://<この Worker の URL>/github`（受け口の `POST /github`）                                                                                               |
+| Content type | `application/json`                                                                                                                                             |
+| Secret       | この Worker の `GITHUB_WEBHOOK_SECRET` と同じ値                                                                                                                |
+| 出来事       | Issues・Pull requests・Pull request reviews・Issue comments・Check runs・Check suites・Sub issues（[setup.md](setup.md) の「GitHub の Webhook を置く」と同じ） |
 
 Webhook を取りこぼしても、毎時の突き合わせ（Cron）が開いている Issue を読み、見直しに積みます。
 

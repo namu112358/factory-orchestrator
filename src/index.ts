@@ -7,6 +7,8 @@ import { handleGithub, handleSignal } from "./ingest/ingest.ts";
 import { recordRejection, reject, rejectJson } from "./ingest/rejection.ts";
 import { recordReconcile, runReconcile } from "./reconcile/reconcile.ts";
 import { queueKind } from "./repository/core/queues.ts";
+import { scopedRoute } from "./repository/core/registry.ts";
+import { eachWatched, lookupScope, repositoryOfMessage } from "./repository/scope.ts";
 import { handleSlackPress, handleSlackRequest } from "./slack/slack-action.ts";
 import { handleSlackBatch, runDigest } from "./slack/slack.ts";
 import { handleBoard } from "./telemetry/board.ts";
@@ -17,15 +19,20 @@ import { handleState } from "./telemetry/state.ts";
 
 export { Director } from "./director/director.ts";
 
-const ROUTES: Record<
-  string,
-  {
-    method: string;
-    handle: (request: Request, env: Env, ctx: ExecutionContext) => Promise<Response> | Response;
-  }
-> = {
-  "/health": { method: "GET", handle: handleHealth },
-  "/github": { method: "POST", handle: (request, env) => handleGithub(request, env) },
+type Route = {
+  method: string;
+  handle: (request: Request, env: Env, ctx: ExecutionContext) => Promise<Response> | Response;
+  /** リポジトリを決めない口（出来事の本文で決める・リポジトリに付かない） */
+  unscoped?: true;
+};
+
+const ROUTES: Record<string, Route> = {
+  "/health": { method: "GET", handle: handleHealth, unscoped: true },
+  "/github": {
+    method: "POST",
+    handle: (request, env) => handleGithub(request, env),
+    unscoped: true,
+  },
   "/signal": { method: "POST", handle: handleSignal },
   "/state": { method: "GET", handle: handleState },
   "/board": { method: "GET", handle: handleBoard },
@@ -35,33 +42,120 @@ const ROUTES: Record<
   "/slack": {
     method: "POST",
     handle: (request, env) => handleSlackRequest(request, env, { reject: rejectJson }),
+    unscoped: true,
   },
   "/otlp/v1/logs": { method: "POST", handle: handleOtlpLogs },
   "/otlp/v1/metrics": { method: "POST", handle: handleOtlpMetrics },
   "/otlp/v1/traces": { method: "POST", handle: handleOtlpTraces },
 };
 
-async function respond(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-  const { pathname } = new URL(request.url);
-  const route = Object.hasOwn(ROUTES, pathname) ? ROUTES[pathname] : undefined;
-  if (!route) return rejectJson("見つかりません", 404, "not-found");
+const notFound = () => rejectJson("見つかりません", 404, "not-found");
+
+/**
+ * その呼び出しのリポジトリの環境変数。パスの頭（`/r/<owner>/<name>`）のリポジトリが台帳に無ければ、知らないパスと同じに断る。
+ * 頭の無い呼び出しは環境変数のリポジトリのもので、台帳を読めなくても Worker の環境変数で受ける
+ */
+async function scopeOfRoute(env: Env, repository: string | null): Promise<Env | Response> {
+  const own = env.GITHUB_REPOSITORY.trim();
+  if (repository === null && own === "") return env;
+  const found = await lookupScope(env, repository ?? own);
+  if (found.env !== null) return found.env;
+  if (repository === null) return env;
+  if (!found.unavailable) return notFound();
+  return Response.json({ error: "リポジトリの台帳を読めませんでした" }, { status: 503 });
+}
+
+type Answer = { response: Response; env: Env; path: string };
+
+async function respond(request: Request, env: Env, ctx: ExecutionContext): Promise<Answer> {
+  const { repository, path } = scopedRoute(new URL(request.url).pathname);
+  const route = Object.hasOwn(ROUTES, path) ? ROUTES[path] : undefined;
+  if (!route || (repository !== null && route.unscoped)) {
+    return { response: notFound(), env, path };
+  }
   if (request.method !== route.method) {
-    return reject(
+    const response = reject(
       Response.json(
         { error: "その方法は受けません" },
         { status: 405, headers: { allow: route.method } },
       ),
       "bad-method",
     );
+    return { response, env, path };
   }
   // 受け手が投げたときは、Workers が返すのと同じ 500 として数える
   let status = 500;
   try {
-    const response = await route.handle(request, env, ctx);
+    const scoped = route.unscoped ? env : await scopeOfRoute(env, repository);
+    if (scoped instanceof Response) {
+      status = scoped.status;
+      return { response: scoped, env, path };
+    }
+    const response = await route.handle(request, scoped, ctx);
     status = response.status;
-    return response;
+    return { response, env: scoped, path };
   } finally {
-    trackRoute(pathname, route.method, status);
+    trackRoute(path, route.method, status);
+  }
+}
+
+/** 依頼に載ったリポジトリごとに分ける。載っていない依頼（環境変数のリポジトリのもの）は undefined にまとめる */
+function byRepository(
+  messages: readonly Message<unknown>[],
+): Map<string | undefined, Message<unknown>[]> {
+  const groups = new Map<string | undefined, Message<unknown>[]>();
+  for (const message of messages) {
+    const repository = repositoryOfMessage(message.body);
+    groups.set(repository, [...(groups.get(repository) ?? []), message]);
+  }
+  return groups;
+}
+
+/** キューの名前はリポジトリごとに違うので、名前の終わりで見分ける（src/repository/core/queues.ts） */
+async function handleBatch(batch: MessageBatch<unknown>, env: Env): Promise<void> {
+  const kind = queueKind(batch.queue);
+  if (kind === "fire") return await handleFireBatch(batch, env);
+  if (kind === "github-sync") {
+    return await handleGithubSyncBatch(batch, env, {
+      slackPress: (message) => Promise.resolve(handleSlackPress(message)),
+    });
+  }
+  if (kind === "slack") return await handleSlackBatch(batch, env);
+  throw new Error(`知らないキューです: ${batch.queue}`);
+}
+
+/**
+ * 1 つのリポジトリの毎時の仕事: まだ指揮に渡せていない出来事を渡し直し、開いている Issue と台帳の Issue を見直しに積む
+ * （src/reconcile/reconcile.ts）。続けて、人待ちの Issue を人ごとにまとめて Slack に出す（src/slack/slack.ts。失敗しても
+ * 突き合わせの記録は残す）
+ */
+async function runHourly(
+  env: Env,
+  scheduledTime: number,
+  rowids: Awaited<ReturnType<typeof readRowids>> | null,
+): Promise<void> {
+  // リポジトリごとの長さを残す（前のリポジトリにかかった時間を数えない）
+  const startedAt = Date.now();
+  // 渡し直しが落ちても（受け箱を読めないなど）、突き合わせは続ける
+  const forward = await forwardPendingSafely(env);
+  const result = await runReconcile(env);
+  if (result.status !== "ok")
+    console.error("突き合わせをしませんでした", result.status, result.detail);
+  try {
+    const metas = result.status === "ok" ? (result.issueMeta ?? []) : null;
+    const made = await runDigest(env, scheduledTime, metas);
+    if (made.status === "no-github")
+      console.warn("Issue の姿を読めなかったので、まとめを出しません");
+  } catch (error) {
+    console.error("人待ちのまとめを出せませんでした", error);
+    reportCaughtError(error, "scheduled");
+  }
+  try {
+    await recordReconcile(env, scheduledTime, startedAt, result, forward, rowids);
+  } catch (error) {
+    // D1 に書けなくても、突き合わせ（見直しに積む）は済んでいる。記録は落とす
+    console.error("突き合わせの記録を D1 に書けませんでした", error);
+    reportCaughtError(error, "scheduled");
   }
 }
 
@@ -70,59 +164,74 @@ export default withCoverage({
    * 断った応答（4xx）は、返した後で rejected_requests に数を残す（`src/ingest/rejection.ts`。書き込みの失敗は応答を変えない）。
    */
   async fetch(request, env, ctx): Promise<Response> {
-    const response = await respond(request, env, ctx);
-    ctx.waitUntil(recordRejection(env, request, response, Date.now()));
-    return response;
+    const answer = await respond(request, env, ctx);
+    // 断った記録の口の名前は、リポジトリの頭（`/r/<owner>/<name>`）を外したパスで決める
+    const bare = new Request(new URL(answer.path, request.url), {
+      method: request.method,
+      headers: request.headers,
+    });
+    ctx.waitUntil(recordRejection(answer.env, bare, answer.response, Date.now()));
+    return answer.response;
   },
 
   /**
-   * 毎時: 表ごとの rowid の最大を読み（1 日の書き込みの見積もりの目印。src/d1/d1-usage.ts）、まだ指揮に渡せていない出来事を渡し直し、開いている Issue と台帳の Issue を見直しに積む（src/reconcile/reconcile.ts）。
-   * 続けて、人待ちの Issue を人ごとにまとめて Slack に出す（src/slack/slack.ts。失敗しても突き合わせの記録は残す）
+   * 毎時: 表ごとの rowid の最大を読み（1 日の書き込みの見積もりの目印。src/d1/d1-usage.ts）、係が見るリポジトリごとに、
+   * 渡し直し・突き合わせ・人待ちのまとめを回す（runHourly）。1 つのリポジトリで落ちても、ほかのリポジトリは続ける
    */
   async scheduled(controller, env): Promise<void> {
-    const startedAt = Date.now();
     // 1 日の書き込みの見積もりの目印は、書く前に読む（読めなければ残さない）
     const rowids = await readRowids(env.DB).catch((error: unknown) => {
       console.error("表ごとの rowid を読めませんでした", error);
       reportCaughtError(error, "scheduled");
       return null;
     });
-    // 渡し直しが落ちても（受け箱を読めないなど）、突き合わせは続ける
-    const forward = await forwardPendingSafely(env);
-    const result = await runReconcile(env);
-    if (result.status !== "ok")
-      console.error("突き合わせをしませんでした", result.status, result.detail);
-    try {
-      const metas = result.status === "ok" ? (result.issueMeta ?? []) : null;
-      const made = await runDigest(env, controller.scheduledTime, metas);
-      if (made.status === "no-github")
-        console.warn("Issue の姿を読めなかったので、まとめを出しません");
-    } catch (error) {
-      console.error("人待ちのまとめを出せませんでした", error);
-      reportCaughtError(error, "scheduled");
-    }
-    try {
-      await recordReconcile(env, controller.scheduledTime, startedAt, result, forward, rowids);
-    } catch (error) {
-      // D1 に書けなくても、突き合わせ（見直しに積む）は済んでいる。記録は落とす
-      console.error("突き合わせの記録を D1 に書けませんでした", error);
-      reportCaughtError(error, "scheduled");
-    }
+    await eachWatched(
+      env,
+      (scoped) => runHourly(scoped, controller.scheduledTime, rowids),
+      (repository, error) => {
+        console.error("毎時の仕事が落ちました", repository, error);
+        reportCaughtError(error, "scheduled");
+      },
+    );
   },
 
   /**
    * キューの受け手: 起動の依頼は `/fire` を呼び、GitHub への写しはラベルを付け外しし、人待ちの知らせは Slack に送る。
-   * キューの名前はリポジトリごとに違うので、名前の終わりで見分ける（src/repository/core/queues.ts）
+   * 台帳のリポジトリの依頼は、依頼に載ったリポジトリの環境変数（動かし方・設定・指揮）で受ける（src/repository/scope.ts）
    */
   async queue(batch, env): Promise<void> {
-    const kind = queueKind(batch.queue);
-    if (kind === "fire") return await handleFireBatch(batch, env);
-    if (kind === "github-sync") {
-      return await handleGithubSyncBatch(batch, env, {
-        slackPress: (message) => Promise.resolve(handleSlackPress(message)),
-      });
+    for (const [repository, messages] of byRepository(batch.messages)) {
+      // 本物の MessageBatch の項目は列挙できないことがあるので、広げずに 1 つずつ写す
+      const part: MessageBatch<unknown> = {
+        queue: batch.queue,
+        metadata: batch.metadata,
+        messages,
+        ackAll: () => messages.forEach((message) => message.ack()),
+        retryAll: (options) => messages.forEach((message) => message.retry(options)),
+      };
+      if (repository === undefined) {
+        await handleBatch(part, env);
+        continue;
+      }
+      const found = await lookupScope(env, repository);
+      if (found.env !== null) {
+        await handleBatch(part, found.env);
+        continue;
+      }
+      if (found.unavailable) {
+        // 台帳を読めないだけなら、行はまだあるかもしれない。捨てずに受け直す
+        console.error("台帳を読めないので、依頼を受け直します", batch.queue, repository);
+        part.retryAll();
+        continue;
+      }
+      // 台帳から外したリポジトリの依頼。受け直しても行は戻らないので、受け取って捨てる
+      console.error(
+        "台帳に無いリポジトリの依頼を捨てます",
+        batch.queue,
+        repository,
+        messages.length,
+      );
+      part.ackAll();
     }
-    if (kind === "slack") return await handleSlackBatch(batch, env);
-    throw new Error(`知らないキューです: ${batch.queue}`);
   },
 } satisfies ExportedHandler<Env>);

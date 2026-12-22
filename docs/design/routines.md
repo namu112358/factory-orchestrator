@@ -57,6 +57,28 @@ Issue ごとに、だれの Routine に頼むかを決めます。上から順�
 - 既定の口も無ければ（`ROUTINE_FIRE_URL`・`ROUTINE_FIRE_TOKEN` を置かず、`ROUTINE_FIRE_PORTS_DEFAULT` も無いとき。配りは `ROUTINE_FIRE_URL` を空で入れる）、起動せずに回を起動の失敗で終え、`state:needs-help` を書きます。D1 の `routine_fire_attempts` に `result` が `fatal`・`detail` が `no-routine`（この人の Routine が登録されていない）の行を、回の行（`runs`）に終わり方 `fire-failed` を残し、見直しで人待ち（起動の失敗）にします。Slack の知らせの理由は「起動できなかった」です。
 - #125 の `ROUTINE_FIRE_PORTS`（全員を 1 つに入れる形）は読みません。置かれていれば、Worker の記録に 1 回だけそう出します。
 
+### リポジトリごとの口（Issue #817）
+
+Routine は、リポジトリを付けた環境で動きます。1 つの Worker が複数のリポジトリを受ける（[repositories.md](repositories.md) の「リポジトリの台帳」）ときは、口の値の 1 組ごとに、その口を使うリポジトリを任意の `repository`（`owner/name`）で書きます。
+
+```json
+[
+  { "url": "https://<1 つめのリポジトリの Routine の口>", "token": "<トークン>" },
+  {
+    "url": "https://<2 つめのリポジトリの Routine の口>",
+    "token": "<トークン>",
+    "repository": "example-owner/example-lib"
+  }
+]
+```
+
+- `repository` を書いた口は、そのリポジトリだけで使います（大文字と小文字は分けない）。書いていない口と `ROUTINE_FIRE_URL` は、環境変数のリポジトリだけで使います。今ある値は、そのまま動きます。
+- 変数の名前をリポジトリごとに分ける形にしなかったのは、名前に `/` を入れられず、ログイン名の綴り（`-` と `_`）の上に綴りの決まりがもう 1 つ要るからです。トークンは秘密の値なので、D1 の台帳には置きません。
+- 登録のある人に、そのリポジトリの口が無ければ、既定の口には移らず、口の無い人と同じに人の番にします。
+- 上限（`FIRE_PORTS_PER_OWNER`）は、リポジトリごとに数えます。口の名前の番号は、値の中の位置のままです（リポジトリで絞っても、D1 の番号と値の中の位置がずれない）。
+- 形の合わない `repository` の口は、どのリポジトリでも使わず、Worker の記録に出します。
+- 起動の回数（`FIRE_LIMIT`・`FIRE_LIMIT_PER_ACCOUNT`）と人ごとの枠（`WIP_LIMIT_*`）を数えるのは、指揮ごと（リポジトリごと）のままです。同じアカウントの口を複数のリポジトリで使うと、アカウントの上限を合わせては数えません。超えたときは 429 を受け、その口を待たせて受け直します。先に抑えたいときは、`FIRE_LIMIT_PER_ACCOUNT` をリポジトリの数で割った値にします。
+
 ### 次の口に移るとき
 
 | その口の答え                                                     | すること                                                                                                         |

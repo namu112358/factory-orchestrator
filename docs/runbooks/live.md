@@ -28,7 +28,7 @@
 
 1. Routine を新しく作ります。開くリポジトリは、Issue を実装するリポジトリです。
 2. 指示文には、`docs/routine/prompt.md` の「指示文」の節を貼ります（貼る前に読み、直すところを直す）。
-3. API のトリガーを足し、トリガーの URL とトークンを控えます。トークンは、この後すぐに Worker の GitHub の環境の Secrets（`WORKER_SECRET_ROUTINE_FIRE_TOKEN`）に置き、ほかには残しません。
+3. API のトリガーを足し、トリガーの URL とトークンを控えます。トークンは、この後すぐに Worker の GitHub の環境の Secrets に置き、ほかには残しません（人ごとの口・台帳のリポジトリの口は `ROUTINE_FIRE_PORTS_BY_LOGIN`、環境の値で指すリポジトリの既定の口は `WORKER_SECRET_ROUTINE_FIRE_TOKEN`）。
 4. Routine を動かす環境に、次の 2-2 で作る環境を選びます。
 
 ### 2-2. Routine 用の環境を作る
@@ -39,10 +39,17 @@
 2. **ネットワークの秘密の値**: Worker のホストに、`Authorization: Bearer <OTLP の鍵>` を置きます。OpenTelemetry の送り手は、鍵を環境変数に持ちません（プロキシが送るときに付ける）。
 3. **環境変数**: 下の表の名前を置きます。
 
+誤りやすい所:
+
+- URL は、どれも `https://` から書きます。
+- 台帳のリポジトリでは、URL に `/r/<owner>/<repo>` の頭まで入れます。値の表と綴りの決まりは [add-repository.md](add-repository.md) の「台帳に足す」の 4 にあります。
+- Worker を替えたら、環境変数だけでなく、1 の許可するホストと 2 の秘密の値のホストも、新しい Worker のものに替えます。
+- `FACTORY_SIGNAL_URL`・`FACTORY_SIGNAL_KEY` は、フックの知らせを足すまで要りません。
+
 | 名前                                  | 値                                                       | 読むもの                                |
 | ------------------------------------- | -------------------------------------------------------- | --------------------------------------- |
 | `FACTORY_WORKER_URL`                  | Worker の URL（`https://` から、末尾の `/` なし）        | 指示文（`/claim`・`/done` の送り先）    |
-| `FACTORY_CLAIM_KEY`                   | `/claim` の鍵（下の「値の対応」）                        | 指示文（`X-Factory-Claim-Key` で送る）  |
+| `FACTORY_CLAIM_KEY`                   | `/claim` の鍵（下の「値の対応」。札に移す間だけ）        | 前の指示文と、札の無いときのフック      |
 | `FACTORY_SIGNAL_URL`                  | Worker の URL（フックを有効にするときだけ）              | フック（`.claude/hooks/notify.mjs`）    |
 | `FACTORY_SIGNAL_KEY`                  | フックの知らせの鍵（フックを有効にするときだけ）         | フック（`X-Factory-Signal-Key` で送る） |
 | `CLAUDE_CODE_ENABLE_TELEMETRY`        | `1`                                                      | Claude Code（OpenTelemetry）            |
@@ -54,7 +61,7 @@
 | `OTEL_EXPORTER_OTLP_ENDPOINT`         | `<Worker の URL>/otlp`（送り手が `/v1/logs` などを足す） | 同上                                    |
 
 - 指示文が読む送り先の名前は `FACTORY_WORKER_URL` です（`/claim` の URL は、指示文が `$FACTORY_WORKER_URL/claim` と組み立て、`/fire` の本文の `claim_url` と同じかを確かめる）。
-- フックの知らせは、`.claude/settings.json` に `notify.mjs` を足すまで送られません（足すのは、受け口をデプロイした後に持ち主が行う。`AGENTS.md`）。
+- フックの知らせは、環境に `FACTORY_SIGNAL_URL`・`FACTORY_SIGNAL_KEY` を置くまで送られません（[setup.md](setup.md) の「フックの知らせを有効にする」）。
 
 ### 値の対応（同じ値を 2 か所に置くもの）
 
@@ -107,10 +114,10 @@ ORDER BY c.issue, c.run, e.name;
 
    | 名前                 | 中身                                                                                                                                                                                                                                                                                                                                         |
    | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | `ROUTINE_FIRE_TOKEN` | 2-1 で控えた Routine のトリガーのトークン（既定の口を使うときだけ。下の 4 の `ROUTINE_FIRE_URL` と 2 つとも置く）                                                                                                                                                                                                                            |
+   | `ROUTINE_FIRE_TOKEN` | 2-1 で控えた Routine のトリガーのトークン（環境の値で指すリポジトリで、既定の口を使うときだけ。下の 4 の `ROUTINE_FIRE_URL` と 2 つとも置く）                                                                                                                                                                                                |
    | `GITHUB_WRITE_TOKEN` | GitHub App で書かないときだけ置く（[setup.md](setup.md)）。Issue のラベルを書け、PR を Ready にし、PR のブランチに土台を取り込める（`update-branch`）トークン（対象のリポジトリだけ。Issues と Pull requests の書き込み。GitHub App のトークンなら Contents の書き込みも要る。実地で `update-branch` が 403 なら Contents の書き込みを足す） |
    | `ROUTINE_CLAIM_KEY`  | `/claim` の鍵（Routine の環境の `FACTORY_CLAIM_KEY` と同じ）                                                                                                                                                                                                                                                                                 |
-   | `OTLP_KEY`           | OpenTelemetry の鍵（ネットワークの秘密の値と同じ）                                                                                                                                                                                                                                                                                           |
+   | `OTLP_KEY`           | OpenTelemetry の鍵（ネットワークの秘密の値と同じ）。フックの知らせを足していなければ、`live` にするのに要る（理由は [setup.md](setup.md) の「OTLP の受け口を使う」）                                                                                                                                                                         |
 
 3. live に替える前に、次を確かめます。
 
@@ -121,12 +128,14 @@ ORDER BY c.issue, c.run, e.name;
 
 4. 配る対象の GitHub の環境の Secrets・Variables を置き換えます（`wrangler.jsonc` には書かない。名前は `WORKER_VAR_<名前>`。どちらに置くかは [deploy.md](deploy.md) の「置き場」の規則）。
 
-   | 名前                | 置き換える値                                       |
-   | ------------------- | -------------------------------------------------- |
-   | `ROUTINE_FIRE_URL`  | Routine のトリガーの URL（既定の口を使うときだけ） |
-   | `WORKER_PUBLIC_URL` | この Worker の URL                                 |
-   | `GITHUB_REPOSITORY` | 対象のリポジトリ（`owner/name`）                   |
-   | `DIRECTOR_MODE`     | `live`                                             |
+   | 名前                | 置き換える値                                                                                                                                         |
+   | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | `ROUTINE_FIRE_URL`  | Routine のトリガーの URL（環境の値で指すリポジトリで、既定の口を使うときだけ）                                                                       |
+   | `WORKER_PUBLIC_URL` | この Worker の URL                                                                                                                                   |
+   | `GITHUB_REPOSITORY` | 台帳で指すなら置かない（ほかに置かない値も [setup.md](setup.md) の「見るリポジトリの指し方」）。環境の値で指すなら、対象のリポジトリ（`owner/name`） |
+   | `DIRECTOR_MODE`     | `live`                                                                                                                                               |
+
+   台帳のリポジトリは、行の `mode` で動きます。`DIRECTOR_MODE` に加えて、行の `mode` も `live` に書き換えます（[app-webhook.md](app-webhook.md) の「寄せた後のリポジトリの足し方」の 4）。
 
    既定の口（`ROUTINE_FIRE_URL`・`ROUTINE_FIRE_TOKEN`）を置かないときは、人ごとの口（[routines.md](../design/routines.md) の「口を登録する手順」）を置きます。どちらも無い人の Issue は、起動せずに人の番（`state:needs-help`）になります。
 
@@ -145,11 +154,13 @@ ORDER BY c.issue, c.run, e.name;
 | 5   | Routine が終わりを知らせる | D1 の `routine_dones`（`result` が `accepted`）。`GET /state` の `turn` が `outside`（PR を作った）か `human`                                                                       |
 
 - 起動から着手まで 15 分を過ぎても `routine_claims` に行が無ければ、指揮は回 2 で出し直します（`runs` の回 1 の `end_kind` が `expired`）。2 回続くと人待ち（期限切れ）になり、`state:needs-help` を書きます。
+- `routine_fire_attempts` の `http_status` が 401 なら、口のトークンの誤りです。
+- `result` が `fired` なのに `routine_claims` に行が無ければ、口の URL が別の Routine を指しているか、Routine の環境の `FACTORY_WORKER_URL` が起動の文の `claim_url` と合っていません（合わないと、Routine は `/claim` を呼ばずに終わる）。どちらも合っていれば、D1 の `rejected_requests` に `port` が `claim` の行が無いか（鍵の誤り）と、ネットワークの許可を見ます。
 - 集計は `queries/` の SQL で見ます（[records.md](../design/records.md) の「集計の問い合わせ」）。
 
 ### 4-1. 古い回のセッションが降りるか（Issue #65）
 
-`.claude/settings.json` の PreToolUse に、`owner-guard.mjs` が登録されています。環境変数は、指示文と同じ `FACTORY_WORKER_URL`・`FACTORY_CLAIM_KEY` を読みます（足す値は無い）。`/owner` の入った版の Worker をデプロイする前は、`/owner` が 404 を返し、フックは通します。マイグレーション `0013_rejections_owner.sql` は、その版のデプロイの前に当てます（後だと、`/owner` で断った記録が書けない。応答は変わらない）。
+`.claude/settings.json` の PreToolUse に、`owner-guard.mjs` が登録されています。`/claim` の答え（`/tmp/claim.json`）の合言葉で聞きます。無ければ、移す間は `FACTORY_CLAIM_KEY` で聞きます（足す値は無い）。`/owner` の入った版の Worker をデプロイする前は、`/owner` が 404 を返し、フックは通します。マイグレーション `0013_rejections_owner.sql` は、その版のデプロイの前に当てます（後だと、`/owner` で断った記録が書けない。応答は変わらない）。
 
 1. 鍵で `/owner` を呼び、答えの形を見ます（鍵は対話で入れ、コマンドの履歴に残さない）。
 

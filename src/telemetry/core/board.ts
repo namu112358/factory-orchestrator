@@ -21,6 +21,8 @@ export type BoardRow = {
   reviewedAt: number | null;
   /** 着手を止めた、開いている前提の Issue の数 */
   blockedBy?: number;
+  /** 実装しない種類なので着手を止めた */
+  excluded?: boolean;
 };
 
 /** `Director.boardSnapshot` */
@@ -170,7 +172,8 @@ function stateText(r: BoardRow): string {
   const phase = r.phase === null ? TURN_NAME[r.turn] : (PHASE_NAME[r.phase] ?? r.phase);
   if (r.wait !== null) return `${phase}（${r.wait}）`;
   const blockedBy = r.blockedBy ?? 0;
-  return blockedBy > 0 ? `${phase}（前提の Issue が ${blockedBy} 本開いている）` : phase;
+  if (blockedBy > 0) return `${phase}（前提の Issue が ${blockedBy} 本開いている）`;
+  return r.excluded === true ? `${phase}（実装しない種類）` : phase;
 }
 
 export function renderBoard(snapshot: BoardSnapshot, now: number): string {

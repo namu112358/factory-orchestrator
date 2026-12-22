@@ -6,11 +6,14 @@ import { describe, it } from "node:test";
 
 import { nextThrottle } from "../../src/d1/core/throttle.ts";
 import {
+  appHookIsIngest,
   countFailedDeliveries,
   d1Recovery,
   deliveryFailureOf,
   findHookId,
+  isIngestUrl,
   mergeMark,
+  repositoryIdOf,
   throttleRecovery,
 } from "../../src/reconcile/core/catch-up.ts";
 
@@ -145,6 +148,60 @@ describe("落とした配達を数える", () => {
   it("status_code が数でない配達は、失敗として数える", () => {
     const page = [{ id: 1, delivered_at: iso(T + 1), status_code: null }];
     assert.deepEqual(countFailedDeliveries(page, T), { failed: 1, reachedSince: false });
+  });
+});
+
+describe("App の配達を、このリポジトリの分だけ数える", () => {
+  const OWN = 4242;
+  const delivery = (at: number, status: number, repositoryId?: number | null) => ({
+    id: at,
+    delivered_at: iso(at),
+    status_code: status,
+    ...(repositoryId === undefined ? {} : { repository_id: repositoryId }),
+  });
+
+  it("repository_id が同じ失敗だけを数える（ほかのリポジトリ・repository_id の無い行は数えない）", () => {
+    const page = [
+      delivery(T + 5000, 502, OWN),
+      delivery(T + 4000, 502, 1),
+      delivery(T + 3000, 502, null),
+      delivery(T + 2000, 502),
+      delivery(T + 1000, 200, OWN),
+      delivery(T - 1, 500, OWN),
+    ];
+    assert.deepEqual(countFailedDeliveries(page, T, OWN), { failed: 1, reachedSince: true });
+  });
+
+  it("since に届いたかは、ほかのリポジトリの行でも見る", () => {
+    const page = [delivery(T + 1000, 502, 1), delivery(T - 1, 502, 1)];
+    assert.deepEqual(countFailedDeliveries(page, T, OWN), { failed: 0, reachedSince: true });
+    assert.deepEqual(countFailedDeliveries([delivery(T + 1, 502, 1)], T, OWN), {
+      failed: 0,
+      reachedSince: false,
+    });
+  });
+});
+
+describe("受け口を指す URL", () => {
+  it("道が /github で終わる URL だけを受け口と見る", () => {
+    assert.equal(isIngestUrl("https://worker.example/github"), true);
+    assert.equal(isIngestUrl("https://worker.example/github/"), true);
+    assert.equal(isIngestUrl("https://worker.example/github/x"), false);
+    assert.equal(isIngestUrl("/github"), false);
+    assert.equal(isIngestUrl(null), false);
+  });
+
+  it("App の Webhook の設定（`GET /app/hook/config`）の url で決める", () => {
+    assert.equal(appHookIsIngest({ url: "https://worker.example/github" }), true);
+    assert.equal(appHookIsIngest({ url: "https://ci.example/hook" }), false);
+    assert.equal(appHookIsIngest({ url: "" }), false);
+    assert.equal(appHookIsIngest(null), false);
+  });
+
+  it("リポジトリの id を読む（形が合わなければ null）", () => {
+    assert.equal(repositoryIdOf({ id: 4242, full_name: "owner/repo" }), 4242);
+    assert.equal(repositoryIdOf({ id: "4242" }), null);
+    assert.equal(repositoryIdOf(undefined), null);
   });
 });
 

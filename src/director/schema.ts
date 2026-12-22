@@ -3,6 +3,7 @@ import { SQL_USAGE_TABLE, type SqlExec } from "../d1/sql-meter.ts";
 import { initThrottleTable } from "../d1/throttle-gate.ts";
 import { initAccountRestTables } from "../dispatch/account-rest-store.ts";
 import {
+  addClaimAuthColumn,
   addClaimCommentColumn,
   addClaimSessionColumn,
   initClaimsTable,
@@ -63,6 +64,7 @@ function addColumns(sql: SqlExec): void {
   addLabelColumns(add);
   addOutboxColumns(sql, add);
   addPullColumns(add);
+  addClaimAuthColumn(add);
 }
 
 function addColumn(sql: SqlExec, table: string, column: string, type: string): void {

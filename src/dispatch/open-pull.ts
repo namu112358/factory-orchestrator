@@ -1,7 +1,8 @@
 /**
- * `/done` の pull_request から、PR を作る App（GITHUB_PR_APP_ID と、その秘密鍵。core/open-pull.ts の prAppKey）で係の draft の PR を作る。
+ * `/done` の pull_request から、PR を作る App（core/open-pull.ts の prAppId・prAppKey）で係の draft の PR を作る。
  * トークンは呼ぶたびに、Pull requests の書き込みだけに絞って作る（PR を作るのは 1 回の実装で 1 回なので、控えない）。
  */
+import type { GithubClient } from "../github/client.ts";
 import { accessTokenRequest } from "../github/core/app-token.ts";
 import { answerOf, appClient, appFrom, mintAppToken } from "../github/read-token.ts";
 import {
@@ -9,30 +10,35 @@ import {
   OPEN_PULL_PERMISSIONS,
   openPullBody,
   openPullNumber,
+  prAppId,
   prAppKey,
   type PrAppEnv,
   type PullRequestInput,
 } from "./core/open-pull.ts";
+import { assigned } from "./core/pull-people.ts";
 import type { Deps } from "./deps.ts";
 
 export type OpenPullEnv = PrAppEnv & { GITHUB_API_URL?: string };
 
-type OpenPullResult = { ok: true; number: number } | { ok: false; reason: string };
+/** assignment: 担当者を足した結果（足す人を渡したときだけ）。status は GitHub の答え（届かなければ 0） */
+type OpenPullResult =
+  | { ok: true; number: number; assignment?: { status: number; assigned: boolean } }
+  | { ok: false; reason: string };
 
 /**
  * PR を作る。同じブランチの PR がもう開いていれば（GitHub は 422 で断る。`/done` の呼び直しなど）、その PR を作ったものとする。
- * 作れなければ理由の文を返す（App の値・トークン・GitHub の答え）
+ * 作れなければ理由の文を返す（App の値・トークン・GitHub の答え）。assignee を渡せば、作った（開いていた）PR の担当者に足す
  */
 export async function openPull(
   env: OpenPullEnv,
   deps: Deps,
   input: PullRequestInput,
-  base: string,
+  { base, assignee = null }: { base: string; assignee?: string | null },
 ): Promise<OpenPullResult> {
   const app = appFrom({
     idName: "GITHUB_PR_APP_ID",
     keyName: "GITHUB_PR_APP_PRIVATE_KEY",
-    appId: env.GITHUB_PR_APP_ID,
+    appId: prAppId(env),
     pem: prAppKey(env),
     repository: env.GITHUB_REPOSITORY,
     api: env.GITHUB_API_URL,
@@ -55,20 +61,44 @@ export async function openPull(
       ...openPullBody(input, base),
     }),
   );
-  const created = createdPullNumber(made.json);
-  if (created !== null) return { ok: true, number: created };
-  if (made.status !== 422) return { ok: false, reason: `PR を作れません（HTTP ${made.status}）` };
-  const listed = await answerOf(() =>
-    client.request("GET /repos/{owner}/{repo}/pulls", {
+  const number = await madeOrOpen(made, { client, owner, repo, input, base });
+  if (typeof number === "string") return { ok: false, reason: number };
+  if (assignee === null) return { ok: true, number };
+  // 担当者を足す（足すだけなので、何度しても同じ。人が付けた担当者は外さない）。Pull requests の書き込みで、PR にも足せる
+  const added = await answerOf(() =>
+    client.request("POST /repos/{owner}/{repo}/issues/{issue_number}/assignees", {
       owner,
       repo,
-      head: `${owner}:${input.head}`,
-      base,
+      issue_number: number,
+      assignees: [assignee],
+    }),
+  );
+  return {
+    ok: true,
+    number,
+    assignment: { status: added.status, assigned: assigned(added.json, assignee) },
+  };
+}
+
+/** 作った PR の番号か、同じブランチの開いた PR の番号。どちらも無ければ理由の文 */
+async function madeOrOpen(
+  made: { status: number; json: unknown },
+  c: { client: GithubClient; owner: string; repo: string; input: PullRequestInput; base: string },
+): Promise<number | string> {
+  const created = createdPullNumber(made.json);
+  if (created !== null) return created;
+  if (made.status !== 422) return `PR を作れません（HTTP ${made.status}）`;
+  const listed = await answerOf(() =>
+    c.client.request("GET /repos/{owner}/{repo}/pulls", {
+      owner: c.owner,
+      repo: c.repo,
+      head: `${c.owner}:${c.input.head}`,
+      base: c.base,
       state: "open",
     }),
   );
-  const found = openPullNumber(listed.json);
-  return found === null
-    ? { ok: false, reason: "PR を作れません（HTTP 422。同じブランチの開いた PR もありません）" }
-    : { ok: true, number: found };
+  return (
+    openPullNumber(listed.json) ??
+    "PR を作れません（HTTP 422。同じブランチの開いた PR もありません）"
+  );
 }
