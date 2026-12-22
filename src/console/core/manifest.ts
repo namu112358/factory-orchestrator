@@ -1,0 +1,48 @@
+import { WEBHOOK_EVENTS } from "../../repository/core/provision.ts";
+
+/**
+ * GitHub App を App Manifest で作るときの中身（docs/design/console.md の「GitHub App を作る」）。
+ * 権限は、係が頼むもの（docs/runbooks/setup.md の「GitHub App」。読む: Checks・Metadata、書く: Contents・Issues・
+ * Pull requests）。出来事は、係が Webhook で受けるもの
+ */
+export const MANIFEST_PERMISSIONS: Readonly<Record<string, "read" | "write">> = {
+  checks: "read",
+  contents: "write",
+  issues: "write",
+  metadata: "read",
+  pull_requests: "write",
+};
+
+const ACCOUNT = /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/u;
+
+/** GitHub のアカウントの名前（小文字）。形が合わなければ null */
+export function accountName(raw: unknown): string | null {
+  const name = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  return ACCOUNT.test(name) ? name : null;
+}
+
+export function appManifest(given: { account: string; workerUrl: string; consoleUrl: string }) {
+  return {
+    // App の名前は GitHub 全体で 1 つ。アカウントの名前を入れて、ぶつかりにくくする
+    name: `factory-${given.account}`,
+    url: given.consoleUrl,
+    hook_attributes: { url: `${given.workerUrl}/github`, active: true },
+    redirect_url: `${given.consoleUrl}/app/created`,
+    callback_urls: [`${given.consoleUrl}/auth/callback`],
+    public: false,
+    default_permissions: MANIFEST_PERMISSIONS,
+    default_events: WEBHOOK_EVENTS,
+    request_oauth_on_install: false,
+  };
+}
+
+/** 作成の画面。組織と個人のアカウントで、URL が違う */
+export function createUrl(
+  web: string,
+  at: { account: string; personal: boolean; state: string },
+): string {
+  const path = at.personal
+    ? "/settings/apps/new"
+    : `/organizations/${at.account}/settings/apps/new`;
+  return `${web}${path}?state=${encodeURIComponent(at.state)}`;
+}

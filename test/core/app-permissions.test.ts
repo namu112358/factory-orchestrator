@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { APP_PERMISSIONS as MANIFEST_PERMISSIONS } from "../../src/console/core/manifest.ts";
+import { MANIFEST_PERMISSIONS } from "../../src/console/core/manifest.ts";
 import { APP_PERMISSIONS, missingAppPermissions } from "../../src/dispatch/core/app-permissions.ts";
 import { WRITE_PERMISSIONS } from "../../src/dispatch/core/write-permissions.ts";
 

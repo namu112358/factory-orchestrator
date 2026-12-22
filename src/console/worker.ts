@@ -1,5 +1,9 @@
+import { byCodeUnit } from "../flow/core/order.ts";
 import { verifyAccess } from "./access.ts";
+import { APP_STATE_COOKIE, finishApp, listCreated, startApp } from "./app-api.ts";
+import { clientOf } from "./app-store.ts";
 import { accessConfig } from "./core/access.ts";
+import { accountName } from "./core/manifest.ts";
 import { authorizeUrl, type LoginEnv, whoIs } from "./github-login.ts";
 import { changeMode, listModes } from "./modes-api.ts";
 import { consolePage } from "./page.ts";
@@ -43,20 +47,46 @@ const redirect = (location: string, cookies: string[]): Response => {
 
 const callbackUrl = (request: Request): string => new URL("/auth/callback", request.url).href;
 
-function startLogin(request: Request, env: ConsoleEnv): Response {
-  const state = crypto.getRandomValues(new Uint8Array(24)).toBase64({
+type Checked = { key: string; sub: string };
+
+/**
+ * ログインに使う App。アカウントを名指ししたら、そのアカウントの App（管理画面から作ったもの）で確かめる。
+ * 非公開の App は持ち主のアカウントにしか入らないので、アカウントごとに、その App でログインする
+ */
+async function loginEnv(env: ConsoleEnv, key: string, account: string | null): Promise<ConsoleEnv> {
+  const client = account === null ? null : await clientOf(env, account, key);
+  return client === null ? env : { ...env, ...client };
+}
+
+async function startLogin(request: Request, env: ConsoleEnv, signed: Checked): Promise<Response> {
+  const account = accountName(new URL(request.url).searchParams.get("account"));
+  const nonce = crypto.getRandomValues(new Uint8Array(24)).toBase64({
     alphabet: "base64url",
     omitPadding: true,
   });
-  const to = authorizeUrl(env, state, callbackUrl(request));
+  // 戻ったときに、どのアカウントの App で確かめるかを、始めたブラウザの控えから読む
+  const state = account === null ? nonce : `${nonce}.${account}`;
+  const to = authorizeUrl(await loginEnv(env, signed.key, account), state, callbackUrl(request));
   if (to === null) return json(503, { error: "GitHub App のクライアント ID を置いていません" });
   return redirect(to, [setCookie(STATE_COOKIE, state, STATE_MAX_AGE_SECONDS)]);
+}
+
+/** 同じ人が、別のアカウントの App でログインし直したら、入れるアカウントを足す */
+async function accountsWith(
+  request: Request,
+  signed: Checked,
+  who: { login: string; accounts: string[] },
+  now: number,
+): Promise<string[]> {
+  const before = await openSession(signed.key, cookieOf(request, SESSION_COOKIE), signed.sub, now);
+  const kept = before?.login.toLowerCase() === who.login.toLowerCase() ? before.accounts : [];
+  return [...new Set([...kept, ...who.accounts])].toSorted(byCodeUnit);
 }
 
 async function finishLogin(
   request: Request,
   env: ConsoleEnv,
-  signed: { key: string; sub: string },
+  signed: Checked,
   d: Deps,
 ): Promise<Response> {
   const url = new URL(request.url);
@@ -66,13 +96,36 @@ async function finishLogin(
   if (state === "" || code === "" || state !== cookieOf(request, STATE_COOKIE)) {
     return json(400, { error: "ログインをやり直してください" });
   }
-  const who = await whoIs(env, code, callbackUrl(request), d.fetch);
+  const using = await loginEnv(env, signed.key, accountName(state.split(".")[1]));
+  const who = await whoIs(using, code, callbackUrl(request), d.fetch);
   if (who === null) return json(502, { error: "GitHub でのログインを確かめられませんでした" });
-  const session = await sealSession(signed.key, { ...who, sub: signed.sub }, d.now());
+  const accounts = await accountsWith(request, signed, who, d.now());
+  const session = await sealSession(signed.key, { ...who, accounts, sub: signed.sub }, d.now());
   return redirect("/", [
     setCookie(SESSION_COOKIE, session, SESSION_MAX_AGE_SECONDS),
     setCookie(STATE_COOKIE, "", 0),
   ]);
+}
+
+/** GitHub の作成の画面から戻る道。App の値を置いたら、入れる画面へ送る */
+async function appCreated(
+  request: Request,
+  env: ConsoleEnv,
+  signed: Checked,
+  d: Deps,
+): Promise<Response> {
+  const who = await openSession(signed.key, cookieOf(request, SESSION_COOKIE), signed.sub, d.now());
+  if (who === null)
+    return json(401, { error: "GitHub でログインしてください", login: "/auth/login" });
+  const done = await finishApp(request, env, {
+    who,
+    sessionKey: signed.key,
+    fetch: d.fetch,
+    now: d.now(),
+  });
+  const clear = setCookie(APP_STATE_COOKIE, "", 0);
+  if ("install" in done) return redirect(done.install, [clear]);
+  return json(done.status, { error: done.error }, { "set-cookie": clear });
 }
 
 /**
@@ -142,11 +195,26 @@ async function resource(
   return handlers.write(request, env, at, { body: await readBody(request), now: d.now() });
 }
 
+/** 作った App の一覧と、作成の画面へ送る中身（アカウントは、まだ入れないので、道に入れずに中身で受ける） */
+async function apps(request: Request, env: ConsoleEnv, who: Session): Promise<Response> {
+  if (request.method === "GET") {
+    const listed = await listCreated(env, who);
+    return json(listed.status, listed.body);
+  }
+  if (request.method !== "PUT") return json(405, { error: "使えないメソッドです" });
+  if (!sameSite(request)) return json(403, { error: "画面から呼んでください" });
+  const consoleUrl = new URL(request.url).origin;
+  const started = await startApp(env, who, { body: await readBody(request), consoleUrl });
+  const headers = started.cookie === undefined ? undefined : { "set-cookie": started.cookie };
+  return json(started.status, started.body, headers);
+}
+
 async function api(request: Request, env: ConsoleEnv, who: Session, d: Deps): Promise<Response> {
   const { pathname } = new URL(request.url);
   if (pathname === "/api/me" && request.method === "GET") {
     return json(200, { login: who.login, accounts: who.accounts });
   }
+  if (pathname === "/api/apps") return apps(request, env, who);
   const m = /^\/api\/accounts\/([a-z0-9-]+)\/([a-z]+)$/u.exec(pathname);
   const name = m?.[2] ?? "";
   // constructor など、Object.prototype の名前を受け手として引かない
@@ -156,16 +224,22 @@ async function api(request: Request, env: ConsoleEnv, who: Session, d: Deps): Pr
   return json(answer.status, answer.body);
 }
 
-type Checked = { key: string; sub: string };
+type Page = (request: Request, env: ConsoleEnv, signed: Checked, d: Deps) => Promise<Response>;
 
-/** API の外の道（画面と、ログインの行きと帰り） */
+/** API の外の道（画面と、ログイン・App の作成の行きと帰り） */
+const PAGES: Record<string, Page> = {
+  "/": () => Promise.resolve(consolePage()),
+  "/auth/login": startLogin,
+  "/auth/callback": finishLogin,
+  "/app/created": appCreated,
+};
+
 function page(request: Request, env: ConsoleEnv, signed: Checked, d: Deps): Promise<Response> {
   const { pathname } = new URL(request.url);
-  const to = request.method === "GET" ? pathname : "";
-  if (to === "/") return Promise.resolve(consolePage());
-  if (to === "/auth/login") return Promise.resolve(startLogin(request, env));
-  if (to === "/auth/callback") return finishLogin(request, env, signed, d);
-  return Promise.resolve(json(404, { error: "道がありません" }));
+  const found = request.method === "GET" && Object.hasOwn(PAGES, pathname) ? PAGES[pathname] : null;
+  return (
+    found?.(request, env, signed, d) ?? Promise.resolve(json(404, { error: "道がありません" }))
+  );
 }
 
 async function route(

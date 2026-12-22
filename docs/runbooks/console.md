@@ -57,4 +57,12 @@ D1 に登録のある人は、環境の値の口（`ROUTINE_FIRE_PORTS_BY_LOGIN`
 
 ## 7. リポジトリを動かす・止める
 
-`CONSOLE_SECRET_CONSOLE_ADMINS` に入れた人は、画面の「リポジトリの動かし方」で、見るリポジトリを `shadow`・`live`・`paused` に切り替えられます。`live` にする前の気がかりは、係の Worker が毎時置く様子から出ます（係の Worker を配ってから 1 時間以内に出る。App の権限を足して承認した後も、次の毎時の仕事まで前のまま）。係の Worker に GitHub App を置いていないアカウントは、様子が置かれません。
+`CONSOLE_SECRET_CONSOLE_ADMINS` に入れた人は、画面の「リポジトリの動かし方」で、見るリポジトリを `shadow`・`live`・`paused` に切り替えられます。`live` にする前の気がかりは、係の Worker が毎時置く様子から出ます（係の Worker を配ってから 1 時間以内に出る。App の権限を足して承認した後も、次の毎時の仕事まで前のまま）。係の Worker に GitHub App も `GITHUB_ACCOUNT` も置いていないアカウントは、様子が置かれません。
+
+## 8. 新しいアカウントの GitHub App を作る
+
+1. そのアカウントの係の Worker を、App を置かずに配ります。変数 `GITHUB_ACCOUNT`（アカウントの名前）と、秘密の値 `FIRE_PORTS_PRIVATE_KEY` を置きます。`GITHUB_WEBHOOK_SECRET` は配りが必ず求めるので、でたらめな長い値を置きます（App を作った後は使いません）。
+2. 配ってから 1 時間以内に、係の Worker が公開鍵と自分の URL を D1 に置きます。
+3. 管理する人が、画面の「GitHub App」にアカウントの名前を入れて「GitHub App を作る」を押し、GitHub の画面で「作成」を押します（個人のアカウントに作るときは、チェックを入れる）。
+4. 続けて出る画面で、App を入れるリポジトリを選びます。入れたリポジトリは、台帳に `shadow`（影）で足されます。
+5. 画面の「このアカウントでログイン」から入り直すと、そのアカウントの口と動かし方を扱えます。

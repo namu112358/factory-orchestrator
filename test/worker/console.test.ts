@@ -5,11 +5,14 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { forgetAccessKeys } from "../../src/console/access.ts";
+import { MANIFEST_PERMISSIONS } from "../../src/console/core/manifest.ts";
 import consoleWorker, { type ConsoleEnv, handleConsole } from "../../src/console/worker.ts";
 import { candidatePorts, portOf } from "../../src/dispatch/core/ports.ts";
 import { privatePortKey } from "../../src/dispatch/port-crypto.ts";
 import { portBookOf } from "../../src/dispatch/ports.ts";
+import { forgetStoredApps, withStoredApp } from "../../src/dispatch/stored-app.ts";
 import { withStoredPorts } from "../../src/dispatch/stored-ports.ts";
+import { WEBHOOK_EVENTS } from "../../src/repository/core/provision.ts";
 
 const TEAM = "https://example-team.cloudflareaccess.com";
 const AUD = "aud-of-console";
@@ -86,36 +89,77 @@ const PEOPLE: Record<string, { login: string; accounts: string[]; users?: string
   "code-outsider": { login: "outsider", accounts: ["elsewhere"] },
 };
 
+/** App Manifest の code と、GitHub が返す App の値（作り物） */
+const APP_PEM =
+  "-----BEGIN RSA PRIVATE KEY-----\ntest-not-a-real-key\n-----END RSA PRIVATE KEY-----";
+const created = (owner: string) => ({
+  id: 777,
+  slug: "factory-acme",
+  owner: { login: owner },
+  pem: APP_PEM,
+  webhook_secret: "test-hook-secret-M9",
+  client_id: "Iv1.acme",
+  client_secret: "test-acme-client-secret",
+});
+const MANIFEST_CODES: Record<string, unknown> = {
+  "mcode-acme": created("Acme"),
+  "mcode-wrong": created("someone-else"),
+  "mcode-partial": { ...created("Acme"), pem: "" },
+};
+/** code をトークンに換える要求が持っていた、App のクライアントの値 */
+const exchanges: { client_id: string; client_secret: string }[] = [];
+
 const asked: string[] = [];
+
+function tokenFor(init: RequestInit | undefined): Response {
+  const { code, ...client } = JSON.parse(String(init?.body)) as {
+    code: string;
+    client_id: string;
+    client_secret: string;
+  };
+  exchanges.push({ client_id: client.client_id, client_secret: client.client_secret });
+  return Response.json(code in PEOPLE ? { access_token: `gh-${code}` } : {});
+}
+
+function converted(code: string): Response {
+  const body = MANIFEST_CODES[code];
+  return body === undefined
+    ? Response.json({}, { status: 404 })
+    : Response.json(body, { status: 201 });
+}
+
+/** トークンの持ち主として読む GitHub の API */
+function asPerson(url: string, init: RequestInit | undefined): Response {
+  const auth = new Headers(init?.headers).get("authorization") ?? "";
+  const person = PEOPLE[auth.replace("Bearer gh-", "")];
+  if (person === undefined) return Response.json({}, { status: 401 });
+  if (url === "https://api.github.com/user") return Response.json({ login: person.login });
+  if (!url.startsWith("https://api.github.com/user/installations?")) {
+    return Response.json({}, { status: 404 });
+  }
+  if (person.login === "broken") return Response.json({}, { status: 503 });
+  const users = person.users ?? [];
+  return Response.json({
+    installations: person.accounts.map((a) => ({
+      account: { login: a, type: users.includes(a) ? "User" : "Organization" },
+    })),
+  });
+}
+
+function answer(url: string, init: RequestInit | undefined): Response {
+  if (url === `${TEAM}/cdn-cgi/access/certs`) return Response.json({ keys: [team.jwk] });
+  if (url === "https://github.com/login/oauth/access_token") return tokenFor(init);
+  const manifest = /^https:\/\/api\.github\.com\/app-manifests\/([^/]+)\/conversions$/u.exec(url);
+  if (manifest !== null && init?.method === "POST") return converted(manifest[1] ?? "");
+  return asPerson(url, init);
+}
+
 const outside = ((input: RequestInfo | URL, init?: RequestInit) => {
   // 実行環境が受けない init（redirect: "error" など）は、偽の fetch でも落とす
   void new Request(input, init);
   const url = String(input);
   asked.push(url);
-  if (url === `${TEAM}/cdn-cgi/access/certs`) {
-    return Promise.resolve(Response.json({ keys: [team.jwk] }));
-  }
-  if (url === "https://github.com/login/oauth/access_token") {
-    const { code } = JSON.parse(String(init?.body)) as { code: string };
-    return Promise.resolve(Response.json(code in PEOPLE ? { access_token: `gh-${code}` } : {}));
-  }
-  const auth = new Headers(init?.headers).get("authorization") ?? "";
-  const person = PEOPLE[auth.replace("Bearer gh-", "")];
-  if (person === undefined) return Promise.resolve(Response.json({}, { status: 401 }));
-  if (url === "https://api.github.com/user") {
-    return Promise.resolve(Response.json({ login: person.login }));
-  }
-  if (url.startsWith("https://api.github.com/user/installations?")) {
-    if (person.login === "broken") return Promise.resolve(Response.json({}, { status: 503 }));
-    return Promise.resolve(
-      Response.json({
-        installations: person.accounts.map((a) => ({
-          account: { login: a, type: (person.users ?? []).includes(a) ? "User" : "Organization" },
-        })),
-      }),
-    );
-  }
-  return Promise.resolve(Response.json({}, { status: 404 }));
+  return Promise.resolve(answer(url, init));
 }) as typeof fetch;
 
 const consoleEnv = (over: Partial<ConsoleEnv> = {}): ConsoleEnv => ({
@@ -162,13 +206,19 @@ const cookiePair = (response: Response, name: string): string => {
 };
 
 /** Access を通り、GitHub でログインした人の Cookie と Access の印 */
-async function signIn(code: string, sub = `access-${code}`) {
+async function signIn(
+  code: string,
+  sub = `access-${code}`,
+  again: { account?: string; cookie?: string } = {},
+) {
   const token = await accessToken(team, { sub });
-  const start = await call("/auth/login", { token });
+  const query = again.account === undefined ? "" : `?account=${again.account}`;
+  const start = await call(`/auth/login${query}`, { token });
   const state = new URL(start.headers.get("location") ?? "").searchParams.get("state") ?? "";
+  const cookies = [cookiePair(start, "__Host-factory-console-state"), again.cookie ?? ""];
   const done = await call(`/auth/callback?code=${code}&state=${state}`, {
     token,
-    cookie: cookiePair(start, "__Host-factory-console-state"),
+    cookie: cookies.filter(Boolean).join("; "),
   });
   return { token, cookie: cookiePair(done, "__Host-factory-console"), status: done.status };
 }
@@ -201,6 +251,8 @@ afterEach(async () => {
   vi.restoreAllMocks();
   forgetAccessKeys();
   asked.length = 0;
+  exchanges.length = 0;
+  await env.DB.exec("DELETE FROM github_apps");
   await env.DB.exec("DELETE FROM fire_ports");
   await env.DB.exec("DELETE FROM fire_port_keys");
   await env.DB.exec("DELETE FROM worker_status");
@@ -777,5 +829,162 @@ describe("live にする前の気がかりと、切り替えの行き違い", ()
       expect((await call(`/api/accounts/acme/${name}`, boss)).status, name).toBe(404);
     }
     expect(await modeOf()).toBe("shadow");
+  });
+});
+
+describe("GitHub App を作る（App Manifest）", () => {
+  const WORKER = "https://factory-acme.example.workers.dev";
+  const ready = async (url = WORKER) => {
+    await seed();
+    await env.DB.prepare(
+      "INSERT OR REPLACE INTO worker_status (account, facts, checked_at) VALUES ('acme', ?, ?)",
+    )
+      .bind(JSON.stringify({ url }), NOW)
+      .run();
+  };
+  const ACME: unknown = { account: "Acme" };
+  const begin = (who: Call, body = ACME) => call("/api/apps", { ...who, method: "PUT", body });
+  /** GitHub の作成の画面から戻る */
+  const back = async (who: Call, started: Response, code: string) => {
+    const { action } = (await started.clone().json()) as { action: string };
+    const state = new URL(action).searchParams.get("state") ?? "";
+    const cookie = [who.cookie, cookiePair(started, "__Host-factory-console-app")].join("; ");
+    return call(`/app/created?code=${code}&state=${encodeURIComponent(state)}`, { ...who, cookie });
+  };
+  const row = () => env.DB.prepare("SELECT * FROM github_apps WHERE account = 'acme'").first();
+
+  it("管理する人でなければ、作れない（作成の画面へ送る中身も、戻りの道も）", async () => {
+    await ready();
+    const a = await signIn("code-a");
+    expect((await begin(a)).status).toBe(403);
+    const boss = await signIn("code-admin");
+    const started = await begin(boss);
+    expect((await back(a, started, "mcode-acme")).status).toBe(403);
+    expect(await row()).toBeNull();
+    expect(await (await call("/api/apps", a)).json()).toEqual({ admin: false, apps: [] });
+  });
+
+  it("作成の画面へ送る中身は、係の Worker の URL・権限・出来事を持つ、非公開の App の manifest", async () => {
+    await ready();
+    const boss = await signIn("code-admin");
+    const started = await begin(boss);
+    expect(started.status).toBe(200);
+    const { action, manifest } = (await started.json()) as { action: string; manifest: string };
+    expect(action).toMatch(
+      /^https:\/\/github\.com\/organizations\/acme\/settings\/apps\/new\?state=/u,
+    );
+    expect(JSON.parse(manifest)).toEqual({
+      name: "factory-acme",
+      url: HOST,
+      hook_attributes: { url: `${WORKER}/github`, active: true },
+      redirect_url: `${HOST}/app/created`,
+      callback_urls: [`${HOST}/auth/callback`],
+      public: false,
+      default_permissions: MANIFEST_PERMISSIONS,
+      default_events: WEBHOOK_EVENTS,
+      request_oauth_on_install: false,
+    });
+    const personal = await begin(boss, { account: "acme", personal: true });
+    expect(((await personal.json()) as { action: string }).action).toMatch(
+      /^https:\/\/github\.com\/settings\/apps\/new\?state=/u,
+    );
+  });
+
+  it("係の Worker が公開鍵と URL を置いていないアカウント・形の合わない名前・https でない URL は断る", async () => {
+    const boss = await signIn("code-admin");
+    expect((await begin(boss)).status, "様子も公開鍵も無い").toBe(409);
+    await ready("http://factory-acme.example.workers.dev");
+    expect((await begin(boss)).status, "https でない").toBe(409);
+    await ready();
+    expect((await begin(boss, { account: "acme/../x" })).status).toBe(400);
+    expect((await begin(boss, { account: "other" })).status, "ほかのアカウント").toBe(409);
+    expect(
+      (await call("/api/apps", { ...boss, method: "PUT", body: {}, headers: {} })).status,
+    ).toBe(403);
+  });
+
+  it("戻った code を App の値に換え、暗号にして D1 に置く。秘密鍵・Webhook の秘密の値・Client secret は、応答・D1・記録に生で出ない", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await ready();
+    const boss = await signIn("code-admin");
+    const done = await back(boss, await begin(boss), "mcode-acme");
+    expect(done.status).toBe(302);
+    expect(done.headers.get("location")).toBe(
+      "https://github.com/apps/factory-acme/installations/new",
+    );
+    const stored = await row();
+    expect(stored).toMatchObject({
+      app_id: 777,
+      slug: "factory-acme",
+      client_id: "Iv1.acme",
+      updated_by: "boss",
+    });
+    const seen = [
+      JSON.stringify(stored),
+      await done.text(),
+      logged.mock.calls.flat().join("\n"),
+    ].join("\n");
+    for (const secret of [
+      "test-not-a-real-key",
+      "test-hook-secret-M9",
+      "test-acme-client-secret",
+    ]) {
+      expect(seen).not.toContain(secret);
+    }
+
+    // 係の Worker（秘密鍵を持つ）は、開けて使える
+    const worker = {
+      ...env,
+      GITHUB_ACCOUNT: "acme",
+      FIRE_PORTS_PRIVATE_KEY: portKey.privateJwk,
+    } as unknown as Env;
+    forgetStoredApps();
+    expect(await withStoredApp(worker)).toMatchObject({
+      GITHUB_APP_ID: "777",
+      GITHUB_APP_PRIVATE_KEY: APP_PEM,
+      GITHUB_WEBHOOK_SECRET: "test-hook-secret-M9",
+    });
+    const listed = (await (await call("/api/apps", boss)).json()) as { apps: unknown[] };
+    expect(listed.apps).toEqual([
+      { account: "acme", app_id: 777, slug: "factory-acme", updated_at: NOW, updated_by: "boss" },
+    ]);
+  });
+
+  it("始めたブラウザでない戻り・別のアカウントにできた App・値の欠けた答え・知らない code は、置かない", async () => {
+    await ready();
+    const boss = await signIn("code-admin");
+    const started = await begin(boss);
+    const { action } = (await started.clone().json()) as { action: string };
+    const state = new URL(action).searchParams.get("state") ?? "";
+    const noCookie = await call(`/app/created?code=mcode-acme&state=${state}`, boss);
+    expect(noCookie.status).toBe(400);
+    expect((await back(boss, started, "mcode-wrong")).status).toBe(409);
+    expect((await back(boss, started, "mcode-partial")).status).toBe(502);
+    expect((await back(boss, started, "mcode-unknown")).status).toBe(502);
+    expect(await row()).toBeNull();
+  });
+
+  it("アカウントを名指ししたログインは、そのアカウントの App で確かめ、入れるアカウントを足す", async () => {
+    await ready();
+    const boss = await signIn("code-admin");
+    await back(boss, await begin(boss), "mcode-acme");
+    exchanges.length = 0;
+
+    const first = await signIn("code-outsider", "access-x");
+    const second = await signIn("code-a", "access-x", { account: "acme", cookie: first.cookie });
+    expect(exchanges).toEqual([
+      { client_id: "Iv1.test", client_secret: "test-client-secret" },
+      { client_id: "Iv1.acme", client_secret: "test-acme-client-secret" },
+    ]);
+    // 別の人としてログインし直したら、前の人のアカウントは持ち越さない
+    expect(await (await call("/api/me", { ...second })).json()).toEqual({
+      login: "Dev-A",
+      accounts: ["acme"],
+    });
+    const third = await signIn("code-admin", "access-y", { account: "acme" });
+    const again = await signIn("code-admin", "access-y", { cookie: third.cookie });
+    expect(
+      ((await (await call("/api/me", again)).json()) as { accounts: string[] }).accounts,
+    ).toEqual(["acme", "other"]);
   });
 });
