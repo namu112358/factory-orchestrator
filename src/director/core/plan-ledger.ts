@@ -9,7 +9,7 @@ import type { Observed } from "../../github/core/observe.ts";
  * （起動した・取った・生存・終わり）を回の行に書く関数。
  */
 import { selectToStart } from "./gate.ts";
-import { type AutoSkip, autoSkipOf } from "./next-work.ts";
+import { type AutoSkip, autoSkipOf, linkedHoldOf } from "./next-work.ts";
 import {
   gateState,
   plan,
@@ -324,18 +324,22 @@ export function planOne(
   const first = plan(ledger, observed, now, { ...options, room: false });
   // 書いた人で拾わない Issue は仕事にならないので、枠の有無で変わらない
   const autoSkip = autoSkipOf(first, observed, ledger, options);
-  if (first.job === null || held(first.job)) return { ...first, autoSkip };
+  const linkedHold = linkedHoldOf(first, observed, ledger);
+  if (first.job === null || held(first.job)) return { ...first, autoSkip, linkedHold };
   const mine: IssueState = { ...gateState(first, ledger), waitingSince };
   const states = [...others.filter((s) => s.issue !== observed.issue), mine];
   const chosen = selectToStart(states, owners, limits);
   const p = chosen.includes(observed.issue)
     ? plan(ledger, observed, now, { ...options, room: true })
     : first;
-  return { ...p, autoSkip };
+  return { ...p, autoSkip, linkedHold };
 }
 
-/** autoSkip: 自動で拾える新しい Issue を、書いた人で拾わなかった理由（next-work.ts の autoSkipOf。GET /state に出す） */
-export type Planned = Plan & { autoSkip: AutoSkip | null };
+/**
+ * autoSkip: 自動で拾える新しい Issue を、書いた人で拾わなかった理由（next-work.ts の autoSkipOf。GET /state に出す）。
+ * linkedHold: 閉じる言葉でこの Issue を指す人の PR があるので起動しなかったときの、その PR の番号（next-work.ts の linkedHoldOf）
+ */
+export type Planned = Plan & { autoSkip: AutoSkip | null; linkedHold: number | null };
 
 /** どれも任意。秘密でない */
 export type PlanVars = {

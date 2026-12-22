@@ -6,6 +6,7 @@ import { RequestError } from "@octokit/request-error";
 
 import type { Naming } from "../repository/core/naming.ts";
 import { type GithubClient, githubClient } from "./client.ts";
+import { needsLinkedRead } from "./core/linked.ts";
 import {
   authorToAsk,
   candidateRefs,
@@ -201,6 +202,30 @@ function authorWriter(
 }
 
 /**
+ * 枝の形に合わない人の PR が、閉じる言葉でこの Issue を指しているかを読むための、開いた PR の一覧（1 回。100 件まで。
+ * 新しい順なので、溢れるのは古い PR）。wantLinked（指揮の linkedWant。係の実装の回があれば無い）があり、core の needsLinkedRead
+ * のときだけ
+ */
+async function readLinked(
+  issueJson: unknown,
+  row: PullRow | null,
+  from: { wantLinked?: "signal" | "any" | null; askAuthor?: boolean },
+  { client, repo }: Reader,
+): Promise<unknown> {
+  const want = from.wantLinked ?? null;
+  const issue = readIssue(issueJson);
+  if (want === null || !needsLinkedRead(issue, row, want, from.askAuthor === true)) {
+    return undefined;
+  }
+  const page = await client.request("GET /repos/{owner}/{repo}/pulls", {
+    ...repo,
+    state: "open",
+    per_page: 100,
+  });
+  return page.data;
+}
+
+/**
  * 1 つの Issue の今の姿を読む。Issue（1 回）・その Issue のブランチの PR（`head=` で絞って、ブランチの名前ごとに 1 回。既定の形なら
  * 1 回）と、開いた PR があれば頭の commit のチェック（1 回）とレビュー（1 回）。チェックが通った・CI のチェックが無いときは、
  * 土台と衝突しているかを PR 1 つの答えで読む（1 回。一覧の答えには無い。needsConflictRead）。列から外れた PR が通っていれば、
@@ -212,6 +237,8 @@ function authorWriter(
  * from.wantFiles が真で、開いた PR の頭が from.touchSha（前に変更ファイルを読んだ頭）と違えば、変更ファイルも読む（1 回）
  * askAuthor（自動のリファインメントで拾う設定）なら、PR の無い、自動で拾いうる Issue を書いた人のうち、内の人にも bot にも
  * 見えない人の権限も isWriter で聞く（core の authorToAsk。答えは Observed.authorTrust）
+ * wantLinked（係の実装の回がまだ無い）なら、閉じる言葉でこの Issue を指す人の PR を、開いた PR の一覧で読む（readLinked。
+ * 答えは Observed.linkedPull）
  */
 export async function readObserved(
   env: ReadEnv,
@@ -225,6 +252,7 @@ export async function readObserved(
     wantFiles?: boolean;
     touchSha?: string | null;
     askAuthor?: boolean;
+    wantLinked?: "signal" | "any" | null;
   } = {},
 ): Promise<ObservedRead> {
   const token = await readToken(env, fetcher);
@@ -302,7 +330,8 @@ export async function readObserved(
     }
     const author = await authorWriter(issueJson, row, from);
     if (author.asked) calls++;
-    const reads = { issue: issueJson, pulls, ...detail, writers, authorWriter: author.writer };
+    const base = { issue: issueJson, pulls, ...detail, writers, authorWriter: author.writer };
+    const reads = { ...base, linked: await readLinked(issueJson, row, from, { client, repo }) };
     const observed =
       row === null ? observe(reads, naming) : await readMore(reads, row, naming, { client, repo });
     if (observed === null)
