@@ -49,28 +49,33 @@ export function failReason(script, output) {
 }
 
 /**
+ * @param {string} from
+ * @param {string | undefined} to
+ */
+function move(from, to) {
+  if (to === undefined) return from;
+  const next = resolve(from, to.replace(/^~(?=\/|$)/u, homedir()));
+  return existsSync(next) ? next : from;
+}
+
+/** @param {string[]} words */
+const gitDirOf = (words) => (words.includes("-C") ? words[words.indexOf("-C") + 1] : undefined);
+
+/**
  * commit を送る場所。前に付いた cd と git -C をたどる（worktree から送ると、フックの今の場所とずれる）。
  * シェルの完全な読み手ではないので、変数などで書いた場所は今の場所のままにする
  * @param {string} command
  * @param {string} cwd
  */
 export function pushDir(command, cwd) {
-  const move = (/** @type {string} */ from, /** @type {string} */ to) => {
-    const next = resolve(from, to.replace(/^~(?=\/|$)/u, homedir()));
-    return existsSync(next) ? next : from;
-  };
   let dir = cwd;
   let previous = cwd;
   for (const words of splitCommands(command)) {
-    if (isCommitPush(words)) {
-      const to = words[words.indexOf("-C") + 1];
-      return words.includes("-C") && to !== undefined ? move(dir, to) : dir;
-    }
-    if (words[0] === "cd" && words[1] !== undefined) {
-      const next = words[1] === "-" ? previous : move(dir, words[1]);
-      previous = dir;
-      dir = next;
-    }
+    if (isCommitPush(words)) return move(dir, gitDirOf(words));
+    if (words[0] !== "cd") continue;
+    const next = words[1] === "-" ? previous : move(dir, words[1]);
+    previous = dir;
+    dir = next;
   }
   return dir;
 }
@@ -120,6 +125,17 @@ const sameRepository = (dir, root) => {
 };
 
 /**
+ * @param {{ ours: boolean, root: string }} place
+ * @param {string} command
+ * @param {(path: string) => boolean} exists
+ * @returns {string | null} 検査を流す前に断る理由
+ */
+function setupRefusal({ ours, root }, command, exists) {
+  if (!exists(join(root, "node_modules"))) return NO_DEPS;
+  return ours ? gitHookRefusal(root, command, exists) : null;
+}
+
+/**
  * @param {string} dir
  * @param {{ script: string, output: string }} failed
  */
@@ -153,26 +169,44 @@ const pushCommand = (input) => {
 };
 
 /**
+ * 検査を流す場所。worktree から送るなら、送る差分のある worktree
+ * @param {string} command
+ * @param {string} cwd
+ * @param {string} project
+ */
+function placeOf(command, cwd, project) {
+  const dir = pushDir(command, cwd);
+  const ours = sameRepository(dir, project);
+  const top = ours ? git(dir, ["rev-parse", "--show-toplevel"]) : null;
+  return { dir, ours, root: top ?? project };
+}
+
+/**
+ * @param {{ dir: string, ours: boolean, root: string }} place
+ * @param {typeof runScript} run
+ * @returns {string | null} 断る理由
+ */
+function checkRefusal({ dir, ours, root }, run) {
+  const failed = firstFailure(root, run);
+  if (failed === null) return null;
+  if (ours) saveFailure(dir, failed);
+  return failReason(failed.script, failed.output);
+}
+
+/**
  * フックの判定。commit を送らないコマンドでは、何も流さない。
  * @param {any} input フックの標準入力の JSON
  * @param {{ root?: string, run?: typeof runScript, exists?: (path: string) => boolean }} deps
  * @returns {{ decision: "pass" | "deny", reason?: string }}
  */
-export function decide(input, deps = {}) {
+export function decide(input, { root, run = runScript, exists = existsSync } = {}) {
   const command = pushCommand(input);
   if (command === null) return { decision: "pass" };
-  const project = deps.root || process.env.CLAUDE_PROJECT_DIR || process.cwd();
-  const dir = pushDir(command, input.cwd ?? project);
-  const ours = sameRepository(dir, project);
-  // worktree から送るなら、送る差分のある worktree で検査を流す
-  const root = (ours ? git(dir, ["rev-parse", "--show-toplevel"]) : null) ?? project;
-  const exists = deps.exists ?? existsSync;
-  const refused = exists(join(root, "node_modules")) ? ours && gitHookRefusal(root, command, exists) : NO_DEPS;
-  if (refused) return { decision: "deny", reason: refused };
-  const failed = firstFailure(root, deps.run ?? runScript);
-  if (failed === null) return { decision: "pass" };
-  if (ours) saveFailure(dir, failed);
-  return { decision: "deny", reason: failReason(failed.script, failed.output) };
+  const project = root || process.env.CLAUDE_PROJECT_DIR || process.cwd();
+  const place = placeOf(command, input.cwd ?? project, project);
+  const reason =
+    setupRefusal(place, command, exists) ?? checkRefusal(place, run);
+  return reason === null ? { decision: "pass" } : { decision: "deny", reason };
 }
 
 async function main() {

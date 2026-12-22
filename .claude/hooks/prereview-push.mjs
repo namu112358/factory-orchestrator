@@ -54,23 +54,38 @@ const FIX = "レビュー役が差し戻した。止める指摘を直して com
 const NO_DETOUR = "合格の記録を自分で書く・--no-verify を付ける、で回り込まない。";
 
 /**
+ * git が渡す `<手元の ref> <手元の SHA> <送り先の ref> <送り先の SHA>` の行。
+ * 手元の ref は `HEAD@{1 day ago}` のように空白を含むことがあるので、後ろから読む
+ * @param {string} line
+ */
+function pushed(line) {
+  const [local = "", ...ref] = line.trim().split(" ").slice(0, -2).toReversed();
+  return { local, name: ref.toReversed().join(" ") };
+}
+
+/**
+ * @param {string} dir
+ * @param {string} local
+ */
+function stateOf(dir, local) {
+  // 注釈付きのタグは、指す commit で見る
+  const sha = git(dir, ["rev-parse", "--verify", "-q", `${local}^{commit}`]);
+  return sha === null ? "none" : reviewState(dir, sha);
+}
+
+/**
  * 係の回は、レビュー役を呼べなければ飛ばして進む決まり（docs/jobs/prereview.md）なので、記録が無いだけでは止めない
  * @param {string} dir
- * @param {string} lines git が渡す `<手元の ref> <手元の SHA> <送り先の ref> <送り先の SHA>` の行
+ * @param {string} lines
  * @param {boolean} inRun 係の回か
  * @returns {string | null} 断る理由
  */
 export function refusal(dir, lines, inRun) {
-  for (const line of lines.split("\n")) {
-    // 手元の ref は `HEAD@{1 day ago}` のように空白を含むことがあるので、後ろから読む
-    const [local, ...ref] = line.trim().split(" ").slice(0, -2).toReversed();
-    const name = ref.toReversed().join(" ");
-    if (!local || NO_COMMIT.test(local)) continue;
-    // 注釈付きのタグは、指す commit で見る
-    const sha = git(dir, ["rev-parse", "--verify", "-q", `${local}^{commit}`]);
-    const state = sha === null ? "none" : reviewState(dir, sha);
-    if (state === "stop") return `${name} の commit ${local.slice(0, 7)}: ${FIX}${NO_DETOUR}`;
-    if (state === "none" && !inRun) return `${name} の commit ${local.slice(0, 7)}: ${ASK}${NO_DETOUR}`;
+  const why = { pass: null, stop: FIX, none: inRun ? null : ASK };
+  for (const { local, name } of lines.split("\n").map(pushed)) {
+    if (local === "" || NO_COMMIT.test(local)) continue;
+    const reason = why[stateOf(dir, local)];
+    if (reason !== null) return `${name} の commit ${local.slice(0, 7)}: ${reason}${NO_DETOUR}`;
   }
   return null;
 }
