@@ -40,12 +40,11 @@ export default defineConfig({
     include: ["test/worker/**/*.test.ts"],
     setupFiles: ["./test/worker/setup.ts"],
     // pnpm run test:coverage（CI）が SonarQube Cloud に送るカバレッジ。Workers の実行環境では v8 が使えないので istanbul。
-    // coverage/ を消してから書くので、node:test の分（coverage/node.lcov）は後で足す。
-    // json（coverage-final.json）は、CI の Fallow が CRAP（複雑さとテストの薄さ）を実測で出すのに読む
+    // coverage/ を消してから書くので、node:test の分（coverage/node.lcov）は後で足す
     coverage: {
       provider: "istanbul",
       include: ["src/**"],
-      reporter: ["lcovonly", "json"],
+      reporter: ["lcovonly"],
       reportsDirectory: "coverage",
     },
   },

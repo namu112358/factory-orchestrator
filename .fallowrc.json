@@ -7,7 +7,12 @@
   "ignorePatterns": ["!.claude/**"],
   // 既定（20・15）より厳しくする。コードはエージェントが書き、直す手間もエージェントが負う。小さい関数のほうが、
   // エージェントもレビューも読みやすい
-  "health": { "maxCyclomatic": 10, "maxCognitive": 10 },
+  "health": {
+    "maxCyclomatic": 10,
+    "maxCognitive": 10,
+    // fallow-ignore は ast-grep が止めるが、関数ごとに上限を上げる注釈は止めないので、ここで効かなくする
+    "inlineThresholdOverrides": false
+  },
   "audit": {
     // 今ある大きな関数を、少しずつ大きくさせない。既定（warn）は、段が上がらない悪化を通す
     "worsened": "error",

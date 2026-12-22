@@ -80,8 +80,6 @@ jobs:
       - run: pnpm run lint
         env:
           DEBT_BASE: HEAD^1
-          # src/ の CRAP を、見積もりでなく上の test:coverage の実測で出す（手元の lint はテストを流さないので見積もり）
-          FALLOW_COVERAGE: coverage/coverage-final.json
       # 3 つの検査は、公開のリポジトリで配りのワークフローが秘密の値を扱うので、レビューの前に止める。
       # 道具は版（Go のモジュールは checksum DB が確かめる。zizmor は hash）で固定する。秘密の値は使わない
       - name: actionlint（ワークフローの構文と式）
