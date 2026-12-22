@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { APP_PERMISSIONS as MANIFEST_PERMISSIONS } from "../../src/console/core/manifest.ts";
 import { APP_PERMISSIONS, missingAppPermissions } from "../../src/dispatch/core/app-permissions.ts";
 import { WRITE_PERMISSIONS } from "../../src/dispatch/core/write-permissions.ts";
 
@@ -26,5 +27,9 @@ describe("係の App に要る権限", () => {
         assert.equal(APP_PERMISSIONS[name], level);
       }
     }
+  });
+
+  it("管理画面から作る App（App Manifest）の権限は、要る権限を満たす", () => {
+    assert.deepEqual(missingAppPermissions(MANIFEST_PERMISSIONS), []);
   });
 });

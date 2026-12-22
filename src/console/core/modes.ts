@@ -33,6 +33,7 @@ const factsSchema = v.object({
   default_port: v.optional(v.boolean(), false),
   default_ports: v.optional(v.boolean(), false),
   env_ports: v.optional(v.boolean(), false),
+  url: v.optional(v.string(), ""),
 });
 
 type WorkerFacts = v.InferOutput<typeof factsSchema>;

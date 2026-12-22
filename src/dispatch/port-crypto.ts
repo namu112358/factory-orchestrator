@@ -16,8 +16,6 @@ export type PortPlace = {
   slot: number;
 };
 
-type SealedPort = { keyId: string; wrappedKey: string; iv: string; ciphertext: string };
-
 type PortSecret = { url: string; token: string };
 
 const utf8 = (text: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode(text);
@@ -87,18 +85,20 @@ export async function publicPortKey(text: string): Promise<Omit<PortKey, "public
   }
 }
 
-export async function sealPort(
-  to: Omit<PortKey, "publicJwk">,
-  place: PortPlace,
-  secret: PortSecret,
-): Promise<SealedPort> {
+type Sealed = { keyId: string; wrappedKey: string; iv: string; ciphertext: string };
+
+/**
+ * 文を、その場かぎりの AES-GCM の鍵で暗号にし、鍵を公開鍵で包む。bound は、追加の認証データ
+ * （暗号文を別の置き場に写したら、開かない）
+ */
+async function seal(to: Omit<PortKey, "publicJwk">, bound: Uint8Array<ArrayBuffer>, text: string) {
   const raw = crypto.getRandomValues(new Uint8Array(32));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const aes = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt"]);
   const ciphertext = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv, additionalData: placeBytes(place) },
+    { name: "AES-GCM", iv, additionalData: bound },
     aes,
-    utf8(JSON.stringify({ url: secret.url, token: secret.token })),
+    utf8(text),
   );
   const wrapped = await crypto.subtle.encrypt(RSA, to.key, raw);
   return {
@@ -109,29 +109,72 @@ export async function sealPort(
   };
 }
 
-/** 開けなければ null（鍵が違う・行が書き換えられた・置き場が違う） */
-export async function openPort(
+/** 開けなければ null（鍵が違う・行が書き換えられた・置き場が違う・JSON のオブジェクトでない） */
+async function open(
   own: PortKey,
-  place: PortPlace,
-  sealed: Omit<SealedPort, "keyId">,
-): Promise<PortSecret | null> {
+  bound: Uint8Array<ArrayBuffer>,
+  sealed: Omit<Sealed, "keyId">,
+): Promise<Record<string, unknown> | null> {
   try {
     const raw = await crypto.subtle.decrypt(RSA, own.key, Uint8Array.fromBase64(sealed.wrappedKey));
     const aes = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
     const plain = await crypto.subtle.decrypt(
-      {
-        name: "AES-GCM",
-        iv: Uint8Array.fromBase64(sealed.iv),
-        additionalData: placeBytes(place),
-      },
+      { name: "AES-GCM", iv: Uint8Array.fromBase64(sealed.iv), additionalData: bound },
       aes,
       Uint8Array.fromBase64(sealed.ciphertext),
     );
     const secret: unknown = JSON.parse(new TextDecoder().decode(plain));
-    if (!isRecord(secret)) return null;
-    const { url, token } = secret;
-    return typeof url === "string" && typeof token === "string" ? { url, token } : null;
+    return isRecord(secret) ? secret : null;
   } catch {
     return null;
   }
+}
+
+export function sealPort(
+  to: Omit<PortKey, "publicJwk">,
+  place: PortPlace,
+  secret: PortSecret,
+): Promise<Sealed> {
+  return seal(to, placeBytes(place), JSON.stringify({ url: secret.url, token: secret.token }));
+}
+
+/** 開けなければ null（鍵が違う・行が書き換えられた・置き場が違う） */
+export async function openPort(
+  own: PortKey,
+  place: PortPlace,
+  sealed: Omit<Sealed, "keyId">,
+): Promise<PortSecret | null> {
+  const secret = await open(own, placeBytes(place), sealed);
+  if (secret === null) return null;
+  const { url, token } = secret;
+  return typeof url === "string" && typeof token === "string" ? { url, token } : null;
+}
+
+/** 管理画面から作った GitHub App の、係の Worker だけが読む値（docs/design/console.md の「GitHub App を作る」） */
+type AppSecret = { pem: string; webhookSecret: string };
+
+/** 口の暗号文と取り違えないよう、置き場の頭に種類を入れる */
+const appBytes = (account: string, appId: number): Uint8Array<ArrayBuffer> =>
+  utf8(JSON.stringify(["github-app", account, appId]));
+
+export function sealApp(
+  to: Omit<PortKey, "publicJwk">,
+  at: { account: string; appId: number },
+  secret: AppSecret,
+): Promise<Sealed> {
+  const text = JSON.stringify({ pem: secret.pem, webhookSecret: secret.webhookSecret });
+  return seal(to, appBytes(at.account, at.appId), text);
+}
+
+export async function openApp(
+  own: PortKey,
+  at: { account: string; appId: number },
+  sealed: Omit<Sealed, "keyId">,
+): Promise<AppSecret | null> {
+  const secret = await open(own, appBytes(at.account, at.appId), sealed);
+  if (secret === null) return null;
+  const { pem, webhookSecret } = secret;
+  return typeof pem === "string" && typeof webhookSecret === "string"
+    ? { pem, webhookSecret }
+    : null;
 }

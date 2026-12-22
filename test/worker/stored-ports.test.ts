@@ -278,6 +278,7 @@ describe("管理画面に渡す公開鍵と様子を D1 に置く", () => {
       default_port: false,
       default_ports: false,
       env_ports: true,
+      url: env.WORKER_PUBLIC_URL,
     });
     expect(row!.facts).not.toContain("test-otlp-key-not-real");
   });
