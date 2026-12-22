@@ -60,7 +60,7 @@ import {
   type Write,
   writesOf,
 } from "./label-of.ts";
-import { autoPick, blockedStart, excludedStart, humanPullOf, nextWork } from "./next-work.ts";
+import { autoPick, blockedStart, excludedStart, linkedStart, nextWork } from "./next-work.ts";
 import { fixNext, makesPull } from "./reassess.ts";
 import { type Requested, requeueStep } from "./requeue.ts";
 
@@ -551,7 +551,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   }
 
   // 7. PR の事実
-  if (humanPullOf(obs) && !mine) return result({ phase: "human-driven" });
+  if (obs.pull?.state === "open" && !mine) return result({ phase: "human-driven" });
   if (openPull !== null && holding) return result({ phase: "review-wait", nextAt: holdingDue });
   if (openPull !== null) return result(pullPhase(runs, waits, openPull, headSeenAt, now, raise));
   if (pull !== null) {
@@ -665,7 +665,8 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   const blockedBy = blockedStart(all.job, obs.blockedBy);
   // 実装しない種類も同じく job を持たせない。ラベルは書き換えず、人が種類か合図を外すまで止めておく
   const excluded = excludedStart(all.job, seen.labels);
-  const d = blockedBy > 0 || excluded ? { ...all, job: null } : all;
+  // 閉じる言葉でこの Issue を指す人の PR があれば、新しい着手をせず人が進めているとする（derive は Qlty の smell を持つので外で）
+  const d = linkedStart(blockedBy > 0 || excluded ? { ...all, job: null } : all, obs, ledger);
   const actions: PlanAction[] = [...d.ledger];
   const fire = d.reissue ?? (options.room !== false ? d.job : null);
   if (fire !== null) {

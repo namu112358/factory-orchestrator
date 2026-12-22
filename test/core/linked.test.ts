@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { linkedHoldOf } from "../../src/director/core/next-work.ts";
+import { linkedHoldOf, linkedStart } from "../../src/director/core/next-work.ts";
 import { planOne } from "../../src/director/core/plan-ledger.ts";
 import { gateState } from "../../src/director/core/plan.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
@@ -183,5 +183,37 @@ describe("止めた理由（linkedHoldOf）", () => {
   it("閉じた後の係の回は数えない（開き直した Issue は、新しいまとまり）", () => {
     const l = ledger([implemented(T0 - 2 * HOUR)], [], { closedAt: T0 - HOUR });
     assert.equal(linkedHoldOf(idle, { pull: null, linkedPull: 50 }, l), 50);
+  });
+});
+
+describe("新しい着手だけを止める（linkedStart）", () => {
+  const d = (
+    o: { job?: "refine" | "implement" | "fix" | null; reissue?: "refine" | null } = {},
+  ) => ({
+    phase: "implement-wait" as const,
+    job: o.job === undefined ? ("implement" as const) : o.job,
+    reissue: o.reissue ?? null,
+    nextAt: null,
+  });
+  const linked = { pull: null, linkedPull: 50 };
+
+  it("整え・実装の着手は人が進めているにする", () => {
+    assert.deepEqual(linkedStart(d(), linked, ledger()), {
+      ...d(),
+      phase: "human-driven",
+      job: null,
+    });
+    assert.equal(linkedStart(d({ job: "refine" }), linked, ledger()).job, null);
+  });
+
+  it("出し直し・直し・人の PR が無いとき・枝の形の開いた PR があるとき・係の実装の回があるときは変えない", () => {
+    const again = d({ job: null, reissue: "refine" });
+    assert.equal(linkedStart(again, linked, ledger()), again);
+    const fix = d({ job: "fix" });
+    assert.equal(linkedStart(fix, linked, ledger()), fix);
+    const start = d();
+    assert.equal(linkedStart(start, { pull: null, linkedPull: null }, ledger()), start);
+    assert.equal(linkedStart(start, { pull: { state: "open" }, linkedPull: 50 }, ledger()), start);
+    assert.equal(linkedStart(start, linked, ledger([implemented()])), start);
   });
 });

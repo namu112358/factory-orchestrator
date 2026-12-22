@@ -24,13 +24,21 @@ export function implementedYet(ledger: {
 }
 
 /**
- * 係の回が無ければ、人が進めているとみなす開いた PR がある。枝の形の開いた PR か、枝の形に合わない人の PR が閉じる言葉で
- * この Issue を指す（github/core/linked.ts）
+ * 枝の形に合わない人の PR が閉じる言葉でこの Issue を指す（github/core/linked.ts）なら、新しい着手（整え・実装）をせず、
+ * 枝の形の人の PR と同じく人が進めている（human-driven）とする。係の実装の回があるまとまり・枝の形の開いた PR があるとき・
+ * 出し直し（reissue）は変えない
  */
-export const humanPullOf = (obs: {
-  pull: { state: string } | null;
-  linkedPull?: number | null;
-}): boolean => obs.pull?.state === "open" || (obs.linkedPull ?? null) !== null;
+export function linkedStart<
+  D extends { phase: Phase; job: Job | null; reissue: Job | null; nextAt: number | null },
+>(
+  d: D,
+  issue: { pull: { state: string } | null; linkedPull?: number | null },
+  ledger: Parameters<typeof implementedYet>[0],
+): D {
+  const starting = d.reissue === null && (d.job === "refine" || d.job === "implement");
+  if (!starting || (issue.linkedPull ?? null) === null || issue.pull?.state === "open") return d;
+  return implementedYet(ledger) ? d : { ...d, phase: "human-driven", job: null, nextAt: null };
+}
 
 /**
  * 枝の形に合わない人の PR（閉じる言葉でこの Issue を指す。github/core/linked.ts）があるので、係が起動しなかったときの、その
