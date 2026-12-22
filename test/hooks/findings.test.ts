@@ -75,6 +75,10 @@ describe("突き返しの記録（findings）", () => {
       DB_DSN: "dsn-value",
     };
     assert.equal(redact("someone@example.com hook-value dsn-value", "/repo", env), "*** *** ***");
+    for (const name of ["AUTHORIZATION", "ACCOUNT_UUID", "SESSION_OWNER", "GITHUB_PAT", "DB_PASS"])
+      assert.equal(redact("hidden-value", "/repo", { [name]: "hidden-value" }), "***", name);
+    for (const name of ["GIT_AUTHOR_NAME", "NODE_VERSION"])
+      assert.equal(redact("shown-value", "/repo", { [name]: "shown-value" }), "shown-value", name);
   });
 
   it("ポートと利用者名の付いた URL は、ホスト名・利用者名・パスワードだけの表記も伏せる", () => {
