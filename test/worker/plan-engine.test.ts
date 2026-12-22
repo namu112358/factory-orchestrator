@@ -8,6 +8,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { READ_RETRY_MS } from "../../src/director/plan.ts";
+import { FLOW } from "../../src/flow/core/flow.ts";
 import { promiseOf } from "../../src/flow/core/promise.ts";
 import {
   AI_DEADLINE_MS,
@@ -323,6 +324,43 @@ describe("前提の Issue（Issue #762）", () => {
     await f.settle();
     expect(await f.planOf(9173)).toMatchObject({ run: 1, turn: "ai", blockedBy: 0 });
     expect(f.fire.fired).toBe(1);
+  });
+});
+
+describe("実装しない種類", () => {
+  const excluded = FLOW.triage.filter((t) => t.kind === "exclude").map((t) => t.name);
+
+  it("next:refine・next:implement が付いても、実装しない種類には起動せず、/state に止めた理由が出る", async () => {
+    const f = await Factory.create("live");
+    let issue = 9180;
+    for (const name of excluded) {
+      for (const signal of [["next:refine"], GO]) {
+        issue += 1;
+        await label(f, issue, [...signal, name]);
+        await f.settle();
+        expect(await f.planOf(issue), `${name} ${signal.join(",")}`).toMatchObject({
+          job: null,
+          run: null,
+          turn: "human",
+          slot: null,
+          excluded: true,
+        });
+      }
+    }
+    expect(f.fire.fired).toBe(0);
+  });
+
+  it("ほかの種類は今までどおり起動する。種類のラベルを外せば起動する", async () => {
+    const f = await Factory.create("live");
+    await label(f, 9190, ["next:refine", "priority:p1"]);
+    await label(f, 9191, [...GO, excluded[0]!]);
+    await f.settle();
+    expect(await f.planOf(9190)).toMatchObject({ run: 1, turn: "ai", excluded: false });
+    expect(await f.planOf(9191)).toMatchObject({ run: null, excluded: true });
+    await label(f, 9191, GO);
+    await f.settle();
+    expect(await f.planOf(9191)).toMatchObject({ run: 1, turn: "ai", excluded: false });
+    expect(f.fire.fired).toBe(2);
   });
 });
 

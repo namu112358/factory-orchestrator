@@ -35,7 +35,7 @@ import {
   OUTSIDE_DEADLINE_MS,
   START_DEADLINE_MS,
 } from "../../flow/core/rules.ts";
-import { queueRank } from "../../flow/core/triage.ts";
+import { needsReview, queueRank } from "../../flow/core/triage.ts";
 import {
   type IssueState,
   type Job,
@@ -60,7 +60,7 @@ import {
   type Write,
   writesOf,
 } from "./label-of.ts";
-import { blockedStart, nextWork } from "./next-work.ts";
+import { autoPick, blockedStart, excludedStart, nextWork } from "./next-work.ts";
 import { fixNext, makesPull } from "./reassess.ts";
 import { type Requested, requeueStep } from "./requeue.ts";
 
@@ -207,7 +207,7 @@ export type PlanAction =
   | { type: "label-cleared"; issue: number; since: number }
   | { type: "see-head"; issue: number; pr: number; sha: string }
   | { type: "close"; issue: number }
-  | { type: "ready"; issue: number; pr: number; sha: string }
+  | { type: "ready"; issue: number; pr: number; sha: string; review: boolean }
   | { type: "update-branch"; issue: number; pr: number; sha: string }
   | { type: "tell"; issue: number; missing: string[] }
   | Write;
@@ -224,6 +224,8 @@ export type Plan = {
   rank: number;
   /** 前提の Issue が開いていて着手を止めたときの、開いている前提の数。止めていなければ 0 */
   blockedBy: number;
+  /** 実装しない種類（flow.json の triage の exclude）なので着手を止めた */
+  excluded: boolean;
 };
 
 /**
@@ -649,11 +651,13 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   // 係がこの見直しで書き足すラベルは、付いたものとして決める（書くことの差分は、本当の今の姿 obs と比べる）
   const adding = (options.adding ?? []).filter((l) => !obs.labels.includes(l));
   const seen: Observed = adding.length === 0 ? obs : { ...obs, labels: [...obs.labels, ...adding] };
-  const all = requeued(derive(ledger, seen, now, options.autoRefine === true), ledger, obs, now);
+  const all = requeued(derive(ledger, seen, now, autoPick(options, obs)), ledger, obs, now);
   // 止めた待ちは job を持たないので、起動せず、関門の枠も取らない。前提が閉じても、この Issue の出来事は届かないので、
   // 毎時の突き合わせが合図のラベルを見て見直しに積む
   const blockedBy = blockedStart(all.job, obs.blockedBy);
-  const d = blockedBy > 0 ? { ...all, job: null } : all;
+  // 実装しない種類も同じく job を持たせない。ラベルは書き換えず、人が種類か合図を外すまで止めておく
+  const excluded = excludedStart(all.job, seen.labels);
+  const d = blockedBy > 0 || excluded ? { ...all, job: null } : all;
   const actions: PlanAction[] = [...d.ledger];
   const fire = d.reissue ?? (options.room !== false ? d.job : null);
   if (fire !== null) {
@@ -669,7 +673,8 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
     });
   }
   if (d.phase === "approve-wait" && obs.pull?.draft) {
-    actions.push({ type: "ready", issue: obs.issue, pr: obs.pull.number, sha: obs.pull.headSha });
+    const { number: pr, headSha: sha } = obs.pull;
+    actions.push({ type: "ready", issue: obs.issue, pr, sha, review: needsReview(seen.labels) });
   }
   // 足りないものは、人待ちに入るときに 1 回だけ知らせる
   if (actions.some((a) => a.type === "wait" && a.reason === "missing")) {
@@ -687,7 +692,7 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   );
   const { phase, job, nextAt } = d;
   const rank = queueRank(seen.labels, d.auto === true);
-  return { issue: obs.issue, phase, wait: d.wait, job, actions, nextAt, rank, blockedBy };
+  return { issue: obs.issue, phase, wait: d.wait, job, actions, nextAt, rank, blockedBy, excluded };
 }
 
 /** 関門の枠の種類（直し・見直し・レビュー待ちは実装の枠） */

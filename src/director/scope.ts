@@ -1,0 +1,77 @@
+import { namesRepository, OWN_DIRECTOR } from "../repository/core/registry.ts";
+import { lookupScope } from "../repository/scope.ts";
+import { RunFloors } from "./run-floors.ts";
+
+const SCOPE_NAME_KEY = "scope.name";
+
+/** 台帳の行を読み直す間（動かし方を書き換えてから、指揮に効くまでの長さ） */
+const RESCOPE_MS = 30_000;
+
+/**
+ * 指揮のリポジトリ用の環境変数。Worker の環境変数に、台帳の行（動かし方・設定）を重ねたもので動く。
+ * OWN_DIRECTOR は環境変数のリポジトリの行を、リポジトリの名前（owner/name）の指揮はその名前の行を読む。
+ * ほかの名前の指揮（試験）は、Worker の環境変数のまま（D1 を読まない）
+ */
+export class DirectorScope {
+  private scoped: Env | null = null;
+  private scopedAt = 0;
+  readonly floors: RunFloors;
+
+  private readonly ctx: DurableObjectState;
+  /** テストの台が差し替えるので、控えずに毎回読む */
+  private readonly base: () => Env;
+
+  constructor(ctx: DurableObjectState, base: () => Env) {
+    this.ctx = ctx;
+    this.base = base;
+    this.floors = new RunFloors(ctx);
+    // 作り直された後の最初の呼び出しの前に読む。時刻 0 で読むので、次の合図・アラームでもう 1 回読み直す
+    void ctx.blockConcurrencyWhile(() => this.refresh(0));
+  }
+
+  get env(): Env {
+    return this.scoped ?? this.base();
+  }
+
+  /** アラームで起きたときなど、ID に名前が付いていない呼び出しに備えて、分かったときに残す */
+  private name(): string {
+    const { id, storage } = this.ctx;
+    const given = id.name;
+    if (given === undefined) return storage.kv.get<string>(SCOPE_NAME_KEY) ?? OWN_DIRECTOR;
+    if (namesRepository(given) && storage.kv.get<string>(SCOPE_NAME_KEY) !== given) {
+      storage.kv.put(SCOPE_NAME_KEY, given);
+    }
+    return given;
+  }
+
+  private repository(name: string): string | undefined {
+    if (name === OWN_DIRECTOR) return this.base().GITHUB_REPOSITORY?.trim() || undefined;
+    return namesRepository(name) ? name : undefined;
+  }
+
+  /**
+   * 台帳は人が書き換えるので、合図とアラームのたびに読み直す（RESCOPE_MS より近ければ読まない）。
+   * 台帳を読めない間は、前に読んだもののまま動く。リポジトリの名前の指揮は、行が無い・まだ 1 回も読めていないときは、
+   * 止め札として動く（外へ出さない）
+   */
+  async refresh(now: number): Promise<void> {
+    const name = this.name();
+    const repository = this.repository(name);
+    if (repository === undefined) return;
+    await this.rescope(name, repository, now);
+    await this.floors.load(this.base().DB, repository);
+  }
+
+  private async rescope(name: string, repository: string, now: number): Promise<void> {
+    if (this.scopedAt !== 0 && now - this.scopedAt < RESCOPE_MS) return;
+    const base = this.base();
+    const found = await lookupScope(base, repository);
+    this.scopedAt = now;
+    if (found.unavailable && (this.scoped !== null || name === OWN_DIRECTOR)) return;
+    if (found.env === null)
+      console.error("台帳にリポジトリの行が無いので、止め札として動きます", name);
+    const paused = { ...base, GITHUB_REPOSITORY: repository, DIRECTOR_MODE: "paused" };
+    // 行の無い環境変数のリポジトリは、控えずに Worker の環境変数を毎回読む
+    this.scoped = found.env === base ? null : (found.env ?? (paused as unknown as Env));
+  }
+}

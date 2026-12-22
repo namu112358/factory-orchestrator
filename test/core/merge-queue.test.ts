@@ -23,7 +23,6 @@ const APP_IDS: Readonly<Record<string, number>> = {
   [PULLFROG_APP_SLUG]: 1768019,
   sonarqubecloud: 12526,
   "socket-security": 156372,
-  "github-advanced-security": 57789,
   "aikido-pr-checks": 898896,
 };
 
@@ -40,6 +39,12 @@ type Ruleset = {
     };
   }[];
 };
+
+/**
+ * 係の bot の PR が番人のパスに当たれば、持ち主の Approve を待つチェック（.github/workflows/owner-approval.yml）。係は読まない
+ * （落ちても直しの回を起こさず、Approve 待ちのまま人を待つ）ので、src/flow/core/rules.ts には置かない
+ */
+const OWNER_APPROVAL_CHECK_NAME = "owner-approval";
 
 const ruleset = (name: string) => JSON.parse(read(`.github/rulesets/${name}`)) as Ruleset;
 
@@ -63,7 +68,7 @@ describe("main の ruleset（.github/rulesets/）", () => {
     );
   });
 
-  it("必須チェックは、係が読む CI・題の検査・Pullfrog の合否・App のチェックを、付けた App まで縛って求める", () => {
+  it("必須チェックは、係が読む CI・題の検査・持ち主の Approve・Pullfrog の合否・App のチェックを、付けた App まで縛って求める", () => {
     const checks = ruleset("main-checks.json");
     checkCommon(checks);
     assert.deepEqual(
@@ -75,6 +80,7 @@ describe("main の ruleset（.github/rulesets/）", () => {
     assert.equal(required?.strict_required_status_checks_policy, false);
     const expected = [
       ...CI_CHECK_NAMES.map((name) => ({ name, appSlug: "github-actions" })),
+      { name: OWNER_APPROVAL_CHECK_NAME, appSlug: "github-actions" },
       { name: PULLFROG_CHECK_NAME, appSlug: PULLFROG_APP_SLUG },
       ...GATE_CHECKS,
     ].map((c) => ({ context: c.name, integration_id: APP_IDS[c.appSlug] }));

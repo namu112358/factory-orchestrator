@@ -117,9 +117,9 @@ export const PULLFROG_APP_SLUG = "pullfrog";
 /**
  * CI のほかに、成功を求める App のチェック（main の必須チェック .github/rulesets/main-checks.json にもある）。付けた App まで縛り、
  * 失敗したら CI と同じく AI の番に戻す。列の試しの PR で流れるかを確かめていないので、列の試しで待つチェックには置かない
- * （test/core/merge-queue.test.ts が確かめる）。Socket の Project Report は知らせだけなので数えない。CodeQL は GitHub の code scanning の
- * 既定の設定（ワークフローを置かない）で、合否のチェックは github-advanced-security の App が付ける（解析の Analyze の実行は数えない）。
- * 版の PR（release-please）は GITHUB_TOKEN で作るので Actions が動かず、CI・SonarQube Cloud・CodeQL が付かない。版の PR は持ち主が
+ * （test/core/merge-queue.test.ts が確かめる）。Socket の Project Report は知らせだけなので数えない。CodeQL（code scanning の既定の設定）は
+ * 求めない。PR を開いた最初の push で走らないことがあり、チェックが付かないまま、次の push までマージが止まった（PR #851・#871・#877）。
+ * 版の PR（release-please）は GITHUB_TOKEN で作るので Actions が動かず、CI・SonarQube Cloud が付かない。版の PR は持ち主が
  * Trunk の `/trunk merge --direct` で出し、列で CI を通してから、必須チェックを迂回してマージする（docs/runbooks/deploy.md）。
  * Aikido は PR の検査の App（aikido-pr-checks）が付け、設定は Aikido の画面にしか無い。その「Disable checks on draft Pull Requests」を
  * 入れると draft では skipped になり、まだと読むので、係は Routine の draft の PR を Ready にできない（切っておく）
@@ -127,7 +127,6 @@ export const PULLFROG_APP_SLUG = "pullfrog";
 export const GATE_CHECKS: readonly { name: string; appSlug: string }[] = [
   { name: "SonarCloud Code Analysis", appSlug: "sonarqubecloud" },
   { name: "Socket Security: Pull Request Alerts", appSlug: "socket-security" },
-  { name: "CodeQL", appSlug: "github-advanced-security" },
   { name: "Aikido Security: check code", appSlug: "aikido-pr-checks" },
 ];
 

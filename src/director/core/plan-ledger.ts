@@ -9,6 +9,7 @@ import type { Observed } from "../../github/core/observe.ts";
  * （起動した・取った・生存・終わり）を回の行に書く関数。
  */
 import { selectToStart } from "./gate.ts";
+import { type AutoSkip, autoSkipOf } from "./next-work.ts";
 import {
   gateState,
   plan,
@@ -176,7 +177,7 @@ function applyWaitAction(
  * 起動する回の番号を、床（台帳を作った時に、その Issue で前に使っていた回の番号）より上にする。D1 の回の行（runs）と、
  * 指揮の取った記録（claims）で、前の回と重ならないため
  */
-export function liftRuns(p: Plan, floor: number): Plan {
+export function liftRuns<P extends Plan>(p: P, floor: number): P {
   if (floor <= 0) return p;
   return {
     ...p,
@@ -319,16 +320,22 @@ export function planOne(
   limits?: Limits,
   options: Omit<PlanOptions, "room"> = {},
   held: (job: Job) => boolean = () => false,
-): Plan {
+): Planned {
   const first = plan(ledger, observed, now, { ...options, room: false });
-  if (first.job === null || held(first.job)) return first;
+  // 書いた人で拾わない Issue は仕事にならないので、枠の有無で変わらない
+  const autoSkip = autoSkipOf(first, observed, ledger, options);
+  if (first.job === null || held(first.job)) return { ...first, autoSkip };
   const mine: IssueState = { ...gateState(first, ledger), waitingSince };
   const states = [...others.filter((s) => s.issue !== observed.issue), mine];
   const chosen = selectToStart(states, owners, limits);
-  return chosen.includes(observed.issue)
+  const p = chosen.includes(observed.issue)
     ? plan(ledger, observed, now, { ...options, room: true })
     : first;
+  return { ...p, autoSkip };
 }
+
+/** autoSkip: 自動で拾える新しい Issue を、書いた人で拾わなかった理由（next-work.ts の autoSkipOf。GET /state に出す） */
+export type Planned = Plan & { autoSkip: AutoSkip | null };
 
 /** どれも任意。秘密でない */
 export type PlanVars = {

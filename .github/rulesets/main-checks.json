@@ -15,10 +15,10 @@
         "required_status_checks": [
           { "context": "check", "integration_id": 15368 },
           { "context": "pr-title", "integration_id": 15368 },
+          { "context": "owner-approval", "integration_id": 15368 },
           { "context": "pullfrog-approval", "integration_id": 1768019 },
           { "context": "SonarCloud Code Analysis", "integration_id": 12526 },
           { "context": "Socket Security: Pull Request Alerts", "integration_id": 156372 },
-          { "context": "CodeQL", "integration_id": 57789 },
           { "context": "Aikido Security: check code", "integration_id": 898896 }
         ]
       }

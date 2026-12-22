@@ -1,9 +1,10 @@
 /**
  * 試しの前の手当て。B: 他人が番を動かせない・G: 直す仕事が PR を探す形と実装の PR が Issue に結ぶ形・
- * D: 書き込みの結果を残す・H: 番の出来事にしていなかったもの（閉じた PR・取り消しのチェック）。
+ * D: 書き込みの結果を残す・H: 番の出来事にしていなかったもの（閉じた PR・取り消しのチェック）・
+ * I: 番人のパスに当たる係の PR は持ち主の Approve を待つ。
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import {
@@ -17,6 +18,7 @@ import {
   PULLFROG_APP_SLUG,
   PULLFROG_CHECK_NAME,
   PULLFROG_REVIEWER,
+  ROUTINE_PR_AUTHOR,
 } from "../../src/flow/core/rules.ts";
 import {
   githubEventTime,
@@ -316,5 +318,91 @@ describe("H. マージせずに閉じた PR・取り消しや承認待ちのチ�
     for (const conclusion of ["neutral", "skipped", "stale"]) {
       assert.equal(toTurnEvent("check_run", checkRun(conclusion), T), null, conclusion);
     }
+  });
+});
+
+/**
+ * `.github/CODEOWNERS` のパスを、grep -E の正規表現にする（ディレクトリは前方一致・ファイルは全体の一致）。
+ * パスはリポジトリの根から書き（先頭の `/`）、持ち主だけを Code Owner にする形だけを読む
+ */
+function codeOwnersPattern(source: string, owner: string): string {
+  const paths = source
+    .split("\n")
+    .filter((l) => l.trim() !== "" && !l.startsWith("#"))
+    .map((l) => {
+      const [path, ...owners] = l.trim().split(/\s+/u);
+      assert.ok(path.startsWith("/"), `根から書く: ${l}`);
+      assert.deepEqual(owners, [`@${owner}`], `Code Owner は持ち主だけ: ${l}`);
+      return path.slice(1);
+    });
+  assert.ok(paths.length > 0, "CODEOWNERS にパスがある");
+  const alternatives = paths.map(
+    (p) => p.replaceAll(".", String.raw`\.`) + (p.endsWith("/") ? "" : "$"),
+  );
+  return `^(${alternatives.join("|")})`;
+}
+
+describe("I. 番人のパスに当たる係の PR は、持ち主の Approve を待つ（.github/CODEOWNERS・owner-approval.yml）", () => {
+  const owners = read(".github/CODEOWNERS");
+  const workflow = read(".github/workflows/owner-approval.yml");
+
+  it("CODEOWNERS の正規表現は、番人のパスに当たり、ほかのパスに当たらない", () => {
+    const pattern = new RegExp(codeOwnersPattern(owners, "namu112358"), "u");
+    const guarded = [
+      ".trunk/trunk.yaml",
+      ".github/CODEOWNERS",
+      ".github/rulesets/main-checks.json",
+      ".github/workflows/ci.yml",
+      ".claude/hooks/owner-guard.mjs",
+      "docs/jobs/implement.md",
+      "src/flow/core/rules.ts",
+      "wrangler.jsonc",
+      "package.json",
+      "scripts/check-pr-title.ts",
+    ];
+    const free = [
+      "migrations/0033_repositories.sql",
+      "pnpm-lock.yaml",
+      "src/flow/core/rules.test.ts",
+      "src/director/plan.ts",
+      "docs/design/routines.md",
+      "x.trunk/trunk.yaml",
+      "wrangler.jsonc.bak",
+    ];
+    for (const path of guarded) assert.match(path, pattern, path);
+    for (const path of free) assert.doesNotMatch(path, pattern, path);
+  });
+
+  it("CODEOWNERS のパスは、どれもリポジトリにある", () => {
+    const paths = owners
+      .split("\n")
+      .filter((l) => l.startsWith("/"))
+      .map((l) => l.split(" ")[0].slice(1));
+    for (const path of paths) {
+      assert.ok(existsSync(new URL(`../../${path}`, import.meta.url)), path);
+    }
+  });
+
+  it("ワークフローは、係の bot の PR だけを、CODEOWNERS と同じ正規表現で確かめる", () => {
+    const guarded = /\n {10}GUARDED: '(.+)'\n/u.exec(workflow);
+    assert.ok(guarded, "GUARDED がある");
+    assert.equal(guarded[1], codeOwnersPattern(owners, "namu112358"));
+    assert.ok(
+      workflow.includes(
+        `\n        if: github.event.pull_request.user.login == '${ROUTINE_PR_AUTHOR}'\n`,
+      ),
+      "作者の条件",
+    );
+  });
+
+  it("PR の頭が替わったときと、レビューが付いた・消えたときに確かめ直す（読むだけの権限で、秘密の値は使わない）", () => {
+    assert.match(
+      workflow,
+      /\n {2}pull_request:\n {4}types: \[opened, synchronize, reopened, ready_for_review\]\n {2}pull_request_review:\n {4}types: \[submitted, dismissed\]\n/u,
+    );
+    assert.match(workflow, /\npermissions: \{\}\n/u);
+    assert.match(workflow, /\n {4}permissions:\n {6}pull-requests: read\n/u);
+    assert.doesNotMatch(workflow, /secrets\./u);
+    assert.doesNotMatch(workflow, /actions\/checkout/u);
   });
 });

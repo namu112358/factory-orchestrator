@@ -127,6 +127,21 @@ describe("dmBlocks の「相談の文を出す」のボタン", () => {
     assert.deepEqual(consultButtons({ ...noEntry, reason: "answer" }), []);
   });
 
+  it("台帳のリポジトリの知らせは、ボタンの値にリポジトリを載せる（環境変数のリポジトリは載せない）", () => {
+    const [scoped] = consultButtons({ ...base, reason: "answer", scoped: true });
+    assert.deepEqual(parseConsultValue(scoped?.value ?? ""), {
+      issue: base.issue,
+      entry: base.entry,
+      repository: base.repository,
+    });
+    const [own] = consultButtons({ ...base, reason: "answer" });
+    assert.equal(parseConsultValue(own?.value ?? "")?.repository, undefined);
+    assert.equal(
+      parseConsultValue(JSON.stringify({ issue: 1, entry: "e", repository: "x".repeat(141) })),
+      null,
+    );
+  });
+
   it("value は Slack の上限（2000 字）に収まり、長すぎる入りの id は読まない", () => {
     const [button] = consultButtons({ ...base, reason: "answer", entry: "x".repeat(200) });
     assert.ok((button?.value.length ?? Infinity) <= 2000);

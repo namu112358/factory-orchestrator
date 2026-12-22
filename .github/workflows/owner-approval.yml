@@ -1,0 +1,57 @@
+name: Owner approval
+
+# 係の bot の PR が .github/CODEOWNERS のパス（番人）に当たれば、頭の commit に持ち主の Approve が付くまで落とす（Issue #618）。
+# main の必須チェック（.github/rulesets/main-checks.json）に置き、Trunk の列に入る前と、人が手で押すマージを止める。
+# GitHub の ruleset の「Require review from Code Owners」にしないのは、作者で分けられず、持ち主の PR（持ち主は自分の PR を
+# Approve できない）まで止めるため。Approve の後に積んだ commit では、また待つ（頭の commit に付いた Approve だけを数える）。
+# 持ち主の PR・fork の PR・Trunk の列の試しの PR は作者が係の bot でないので、確かめずに通す。
+# 作者は src/flow/core/rules.ts の ROUTINE_PR_AUTHOR、パスの正規表現は CODEOWNERS と一致させる（test/core/harden.test.ts）
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions: {}
+
+jobs:
+  owner-approval:
+    name: owner-approval
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    # 同じ PR の出来事が続いたら、後のものだけで確かめる
+    concurrency:
+      group: owner-approval-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - name: 番人のパスに当たる係の PR は、頭の commit への持ち主の Approve を確かめる
+        if: github.event.pull_request.user.login == 'n-factory-orchestrator[bot]'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          OWNER: ${{ github.repository_owner }}
+          GUARDED: '^(\.github/|\.trunk/|wrangler\.jsonc$|release-please-config\.json$|release-scopes\.json$|scripts/check-pr-title\.ts$|scripts/release-config\.ts$|scripts/release-notes\.ts$|scripts/render-wrangler-config\.ts$|scripts/deploy-lookups\.ts$|scripts/tag-resources\.ts$|scripts/instrument-coverage\.ts$|scripts/check-worker-values\.ts$|scripts/estimate-d1-writes\.ts$|scripts/bundled-packages\.ts$|\.claude/|AGENTS\.md$|CLAUDE\.md$|docs/jobs/|src/flow/core/rules\.ts$|src/flow/core/flow\.json$|package\.json$|\.pullfrog/|socket\.yml$|sonar-project\.properties$|\.oxlintrc\.json$|knip\.json$|\.dependency-cruiser\.cjs$|sgconfig\.yml$|ast-grep/|\.qlty/|\.fallowrc\.json$|scripts/debt-gate\.ts$|scripts/qlty-smells\.ts$)'
+        run: |
+          # 名前を替えたファイルは、元の名前でも当てる（番人のパスから外へ動かす変更も止める）
+          files=$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files?per_page=100" \
+            --jq '.[] | .filename, (.previous_filename // empty)')
+          guarded=$(grep -E "$GUARDED" <<<"$files" || true)
+          if [ -z "$guarded" ]; then
+            echo "番人のパスに当たらない"
+            exit 0
+          fi
+          printf '番人のパスに当たる:\n%s\n' "$guarded"
+          # 持ち主の、頭の commit への最後のレビュー（コメントだけのレビューは数えない）
+          state=$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/reviews?per_page=100" \
+            --jq '.[] | select(.user.login == env.OWNER and .commit_id == env.HEAD_SHA and .state != "COMMENTED") | .state' |
+            tail -n 1)
+          if [ "$state" = "APPROVED" ]; then
+            echo "頭の commit に持ち主の Approve がある"
+            exit 0
+          fi
+          echo "::error::番人のパスに当たる係の PR は、頭の commit への持ち主（$OWNER）の Approve を待つ"
+          exit 1

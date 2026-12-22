@@ -14,6 +14,7 @@ import type { CurrentRun } from "../github/core/pulls.ts";
 import { readObserved, type ObservedRead, type ReadEnv } from "../github/observe.ts";
 import type { QueueStats } from "../slack/core/slack.ts";
 import { addingLeft, encodeAdding, parseAdding, refinedLabels } from "./core/label-of.ts";
+import { noRunsYet } from "./core/next-work.ts";
 import {
   alive,
   answered,
@@ -271,10 +272,16 @@ export class PlanEngine {
     );
   }
 
+  /** 書いた人は、新しい Issue を自動で拾うかだけに使う（動いている Issue では聞かない） */
+  private askAuthor(issue: number): boolean {
+    return this.settings().autoRefine && noRunsYet(this.load(issue));
+  }
+
   /** 答えは、GitHub を読んだ回数 */
   async review(issue: number, cause: string, attempts = 0, urgent = true): Promise<number> {
     const env = this.host.env() as unknown as ReadEnv;
     const started = this.host.now();
+    const verifyCalls = await this.verifyAnswers(issue);
     let read: ObservedRead;
     try {
       read = await readObserved(
@@ -288,11 +295,13 @@ export class PlanEngine {
           isWriter: (login) => this.host.isWriter(login),
           wantFiles: this.wantFiles(issue),
           touchSha: this.issueRow(issue)?.touch_sha ?? null,
+          askAuthor: this.askAuthor(issue),
         },
       );
     } catch (error) {
       read = { outcome: "failed", detail: String(error), calls: 0, observed: null };
     }
+    read = { ...read, calls: read.calls + verifyCalls };
     const now = this.host.now();
     const timing = { started, readMs: now - started };
     this.host.transaction(() => {
@@ -371,16 +380,73 @@ export class PlanEngine {
   }
 
   /**
-   * 人の答えのコメント。今の答え待ちの問いより後なら台帳に書いて見直す（true）。ほかは捨てる（見直さない）
+   * 人の答えのコメント。今の答え待ちの問いより後なら台帳に書いて見直す（true）。ほかは捨てる（見直さない）。
+   * 書き手の権限を受け口が聞けなかった答え（verify）は、台帳に書かずに覚え、見直しで聞き直す（verifyAnswers）
    */
-  private answered(issue: number, answer: { commentId: number; at: number }, now: number): boolean {
+  private answered(
+    issue: number,
+    answer: { commentId: number; at: number; verify?: string },
+    now: number,
+  ): boolean {
     if (!this.issueRow(issue)) return false;
     const before = this.load(issue);
     const after = answered(before, (run) => this.host.question(issue, run), answer, now);
     if (after === before) return false;
-    this.save(after);
-    this.signal(issue, "answered", true, now);
+    if (answer.verify === undefined) this.save(after);
+    else {
+      this.sql.exec(
+        `INSERT INTO plan_answer_checks (issue, comment_id, login, at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (issue, comment_id) DO NOTHING`,
+        issue,
+        answer.commentId,
+        answer.verify,
+        answer.at,
+      );
+    }
+    this.signal(issue, answer.verify === undefined ? "answered" : "answer-unverified", true, now);
     return true;
+  }
+
+  /**
+   * 書き手の権限を受け口が聞けなかった答え（plan_answer_checks）を聞き直す。権限があれば答えとして台帳に書き、権限が無ければ
+   * 捨てる。聞けなければ残す（次の見直し。毎時の突き合わせも、解いていない人待ちの Issue を見直す）。今の答え待ちに効かなく
+   * なった答えは、聞かずに捨てる。答えは、GitHub に聞いた回数
+   */
+  private async verifyAnswers(issue: number): Promise<number> {
+    const checks = this.sql
+      .exec<{ comment_id: number; login: string; at: number }>(
+        "SELECT comment_id, login, at FROM plan_answer_checks WHERE issue = ? ORDER BY comment_id",
+        issue,
+      )
+      .toArray();
+    let calls = 0;
+    for (const c of checks) {
+      const answer = { commentId: c.comment_id, at: c.at };
+      const question = (run: number) => this.host.question(issue, run);
+      const now = this.host.now();
+      const counts = (l: Ledger) => answered(l, question, answer, now);
+      const ledger = this.load(issue);
+      if (counts(ledger) === ledger) {
+        this.forgetAnswerCheck(issue, c.comment_id);
+        continue;
+      }
+      const { writer, asked } = await this.host.isWriter(c.login);
+      if (asked) calls++;
+      if (writer === null) continue;
+      this.host.transaction(() => {
+        this.forgetAnswerCheck(issue, c.comment_id);
+        if (writer) this.update(issue, counts);
+      });
+    }
+    return calls;
+  }
+
+  private forgetAnswerCheck(issue: number, commentId: number): void {
+    this.sql.exec(
+      "DELETE FROM plan_answer_checks WHERE issue = ? AND comment_id = ?",
+      issue,
+      commentId,
+    );
   }
 
   /** 起動の受け手が /fire を呼ぶ前か */

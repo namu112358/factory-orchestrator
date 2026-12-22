@@ -82,8 +82,10 @@
       "paths": [
         "src/repository/*.ts",
         "src/repository/core/naming.ts",
+        "src/repository/core/installation.ts",
         "src/repository/core/provision.ts",
         "src/repository/core/queues.ts",
+        "src/repository/core/registry.ts",
         "scripts/provision-repository.ts"
       ]
     },
@@ -116,6 +118,7 @@
         ".github/workflows/release.yml",
         ".github/workflows/pullfrog.yml",
         ".github/workflows/merge-queue.yml",
+        ".github/workflows/owner-approval.yml",
         ".github/rulesets/**",
         ".github/zizmor.yml",
         ".github/tools/**",

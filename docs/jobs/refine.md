@@ -63,15 +63,16 @@
 
 リファインメントを終えたら、実装を AI に任せる（`next:implement`）か、人と対話するセッションで進める（`next:human`）かを決めます。線は次のとおりです。
 
-1. **仕組みのファイル**が、触るファイルの見積もりに 1 つでもあれば、`refined-interactive` で終えます。仕組みのファイルは次のものです（係の動き・権限・マージの条件・仕事の手順を変えるため、人が見ながら進めます）。
+1. Issue に**実装しない種類**のラベル（`src/flow/core/flow.json` の `triage` で `kind` が `exclude` のもの）が付いていれば、`refined` にせず（`next:implement` を付けさせない）、`refined-interactive` で終えます。指揮は、実装しない種類には合図があっても回を起動しません。実装するなら、人が子の Issue に分けます。
+2. **仕組みのファイル**が、触るファイルの見積もりに 1 つでもあれば、`refined-interactive` で終えます。仕組みのファイルは次のものです（係の動き・権限・マージの条件・仕事の手順を変えるため、人が見ながら進めます）。
    - `.claude/` の下
    - `.github/workflows/` の下
    - `AGENTS.md`（と、それを読み込む `CLAUDE.md`）
    - `.trunk/` の下と `.github/rulesets/` の下
    - `docs/jobs/` の下
    - `docs/routine/prompt.md`
-2. それ以外で、**小さい変更**なら `refined` で終えます（`next:implement` を勧める）。小さい変更の目安は、1 つの PR で収まり、触るファイルの見積もりが 10 個くらいまでで、決めることが本文に書き切れていることです。
-3. それ以外（大きい・分けるべきか決められない・人の判断が残る）は、`blocked` で質問を残すか、`refined-interactive` で終えます。迷ったら `refined-interactive` にします（AI に任せる側に倒さない）。
+3. それ以外で、**小さい変更**なら `refined` で終えます（`next:implement` を勧める）。小さい変更の目安は、1 つの PR で収まり、触るファイルの見積もりが 10 個くらいまでで、決めることが本文に書き切れていることです。
+4. それ以外（大きい・分けるべきか決められない・人の判断が残る）は、`blocked` で質問を残すか、`refined-interactive` で終えます。迷ったら `refined-interactive` にします（AI に任せる側に倒さない）。
 
 決めた理由は、リファインメントの後の本文の「触るファイルの見積もり」の後に、1 行で書きます（例: 「`.github/workflows/` に触るので、対話するセッションで進める」）。`refined-interactive` のときは、同じ理由を Issue のコメントにも書きます（次の節）。
 

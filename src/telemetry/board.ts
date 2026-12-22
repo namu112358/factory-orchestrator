@@ -1,6 +1,6 @@
-import { DIRECTOR_NAME } from "../director/contract.ts";
 import { checkKey } from "../ingest/ingest.ts";
 import { rejectJson } from "../ingest/rejection.ts";
+import { directorOf } from "../repository/scope.ts";
 import { renderBoard } from "./core/board.ts";
 
 /** 盤面の答えのヘッダー（外の読み込みを許さない・残さない・送り元を渡さない） */
@@ -22,7 +22,7 @@ export async function handleBoard(request: Request, env: Env): Promise<Response>
   const given = auth?.startsWith("Bearer ") ? auth.slice("Bearer ".length) : null;
   const keyFailure = await checkKey(env.STATE_READ_KEY, given);
   if (keyFailure) return rejectJson("認められません", 401, keyFailure);
-  const snapshot = await env.DIRECTOR.getByName(DIRECTOR_NAME).boardSnapshot();
+  const snapshot = await directorOf(env).boardSnapshot();
   const now = Date.now();
   const html = renderBoard(snapshot, now);
   return new Response(html, { status: 200, headers: HEADERS });

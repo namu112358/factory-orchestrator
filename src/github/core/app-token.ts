@@ -76,6 +76,13 @@ export const installationIdOf = (json: unknown): number | null => {
   return typeof id === "number" && Number.isSafeInteger(id) && id > 0 ? id : null;
 };
 
+/** `GET /app` の答えから、App の持ち主（個人・組織）のログイン名を読む */
+export const appOwnerOf = (json: unknown): string | null => {
+  const owner = isObject(json) ? json["owner"] : undefined;
+  const login = isObject(owner) ? owner["login"] : undefined;
+  return typeof login === "string" && login !== "" ? login : null;
+};
+
 /** App のトークンを作る先のリポジトリの名前（owner/name）として読めるか */
 export const isRepositoryName = (value: string | undefined): value is string =>
   /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(value ?? "");

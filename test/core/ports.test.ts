@@ -212,6 +212,96 @@ describe("parsePortBook（人ごとの口の並びと既定の口の並び）", 
   });
 });
 
+describe("口の値の repository（リポジトリごとの口）", () => {
+  const MIXED = JSON.stringify([
+    { url: URL_A, token: "t1" },
+    { url: URL_B, token: "t2", repository: "Owner/Two" },
+    { url: URL_C, token: "t3", repository: "owner/one" },
+  ]);
+  const one = { repository: "owner/one" };
+  const two = { repository: "owner/two", registry: true };
+
+  it("環境変数のリポジトリは、書いていない口と自分の名前の口を使う（今ある値はそのまま動く）", () => {
+    const { book: b, problems } = book({ people: [["DEV_A", MIXED]], scope: one });
+    assert.deepEqual(problems, []);
+    assert.deepEqual(candidatePorts("dev-a", "implement", b), ["login:dev-a", "login:dev-a#3"]);
+    assert.deepEqual(
+      book({ people: [["DEV_A", MIXED]] }).book.people.get("dev-a")?.shared,
+      [slot(0, URL_A, "t1")],
+      "scope を渡さない呼び手",
+    );
+  });
+
+  it("台帳のリポジトリは、その名前を書いた口だけを使う（大文字と小文字は分けない。口の番号は値の中の位置）", () => {
+    const { book: b, problems } = book({
+      people: [["DEV_A", MIXED]],
+      defaultUrl: URL_D,
+      defaultToken: "t0",
+      defaultList: JSON.stringify([{ url: URL_A, token: "t5", repository: "owner/two" }]),
+      scope: two,
+    });
+    assert.deepEqual(problems, []);
+    assert.deepEqual(candidatePorts("dev-a", "implement", b), ["login:dev-a#2"]);
+    assert.deepEqual(portOf("login:dev-a#2", b), port(URL_B, "t2"));
+    assert.deepEqual(
+      candidatePorts(null, "implement", b),
+      ["default#2"],
+      "ROUTINE_FIRE_URL は使わない",
+    );
+  });
+
+  it("そのリポジトリの口を書いていない人は、既定の口に移らず、口が無い（設定の誤りとしては出さない）", () => {
+    const { book: b, problems } = book({
+      people: [["DEV_A", MIXED]],
+      defaultList: JSON.stringify([{ url: URL_D, token: "t0", repository: "owner/three" }]),
+      scope: { repository: "owner/three", registry: true },
+    });
+    assert.deepEqual(problems, []);
+    assert.deepEqual(candidatePorts("dev-a", "implement", b), []);
+    assert.deepEqual(candidatePorts("dev-z", "implement", b), ["default#2"]);
+  });
+
+  it("上限は、そのリポジトリで使う口の数で切る", () => {
+    const raw = JSON.stringify([
+      { url: URL_A, token: "t1" },
+      { url: URL_B, token: "t2", repository: "owner/two" },
+      { url: URL_C, token: "t3", repository: "owner/two" },
+    ]);
+    const read = book({ people: [["DEV_A", raw]], perOwner: "1", scope: two });
+    assert.deepEqual(candidatePorts("dev-a", "implement", read.book), ["login:dev-a#2"]);
+    assert.deepEqual(read.problems, [
+      "人ごとの口の値の 1 人め（名前の順）の 3 番めの口は、上限（1）を超えるので使いません",
+    ]);
+  });
+
+  it("台帳のリポジトリの既定の口は、使わない ROUTINE_FIRE_URL の分を上限に数えない", () => {
+    const defaultList = JSON.stringify([
+      { url: URL_A, token: "t1", repository: "owner/two" },
+      { url: URL_B, token: "t2", repository: "owner/two" },
+    ]);
+    const registry = book({ defaultList, perOwner: "2", scope: two });
+    assert.deepEqual(registry.problems, []);
+    assert.deepEqual(candidatePorts(null, "implement", registry.book), ["default#2", "default#3"]);
+    const own = book({ defaultList, perOwner: "2", scope: { repository: "owner/two" } });
+    assert.deepEqual(candidatePorts(null, "implement", own.book), ["default#2"]);
+  });
+
+  it("形の合わない repository の口は、どのリポジトリでも使わず、名前を出さずに知らせる", () => {
+    const raw = JSON.stringify([
+      { url: URL_A, token: "t1", repository: "no-slash" },
+      { url: URL_B, token: "t2", repository: 7 },
+    ]);
+    for (const scope of [one, two]) {
+      const read = book({ people: [["DEV_A", raw]], scope });
+      assert.deepEqual(candidatePorts("dev-a", "implement", read.book), []);
+      assert.deepEqual(read.problems.slice(0, 2), [
+        "人ごとの口の値の 1 人め（名前の順）の 1 番めの口のリポジトリの名前の形が合いません",
+        "人ごとの口の値の 1 人め（名前の順）の 2 番めの口のリポジトリの名前の形が合いません",
+      ]);
+    }
+  });
+});
+
 describe("candidatePorts・portOf（試す口の並びと、口の名前から URL とトークンを引く）", () => {
   const { book: b } = book({
     people: [
