@@ -1,0 +1,54 @@
+name: Owner approval rerun
+
+# 持ち主が係の bot の PR にレビューを付けた・消したとき、頭の commit の owner-approval（owner-approval.yml）を流し直す。
+# 合否はここで付けない。流し直しは元の実行（main の定義）で動き、レビューを API で読み直すので、合否が替わる。
+# このファイルは PR の側の定義で流れるが、書き換えても流し直しが起きないだけで、合否は main の定義が決める。
+on:
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions: {}
+
+jobs:
+  rerun:
+    name: owner-approval-rerun
+    if: >-
+      github.event.pull_request.user.login == 'n-factory-orchestrator[bot]' &&
+      github.event.review.user.login == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      checks: read
+    steps:
+      - name: 頭の commit の owner-approval を流し直す
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Actions のジョブのチェック（github-actions の App。チェックの id はジョブの id と同じ）
+          list() {
+            gh api "repos/$REPO/commits/$HEAD_SHA/check-runs?check_name=owner-approval&app_id=15368&per_page=100" \
+              --jq '.check_runs[] | "\(.id) \(.status)"'
+          }
+          # 終わっていない実行は流し直せない。レビューの前に始まった実行が終わるのを待つ
+          for _ in $(seq 1 30); do
+            runs=$(list)
+            if [ -n "$runs" ] && ! grep -qv ' completed$' <<<"$runs"; then
+              break
+            fi
+            sleep 10
+          done
+          if [ -z "$runs" ]; then
+            echo "頭の commit に owner-approval が無い（PR の出来事の実行が、まだ始まっていない）"
+            exit 0
+          fi
+          while read -r id status; do
+            if [ "$status" != completed ]; then
+              echo "::error::owner-approval（$id）が終わらないので、流し直せない"
+              exit 1
+            fi
+            gh api -X POST "repos/$REPO/actions/jobs/$id/rerun" --silent
+            echo "owner-approval（$id）を流し直した"
+          done <<<"$runs"

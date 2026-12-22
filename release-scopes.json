@@ -119,6 +119,7 @@
         ".github/workflows/pullfrog.yml",
         ".github/workflows/merge-queue.yml",
         ".github/workflows/owner-approval.yml",
+        ".github/workflows/owner-approval-rerun.yml",
         ".github/rulesets/**",
         ".github/zizmor.yml",
         ".github/tools/**",

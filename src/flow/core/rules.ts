@@ -131,7 +131,7 @@ export const GATE_CHECKS: readonly { name: string; appSlug: string }[] = [
 ];
 
 /**
- * 係の PR の作者。指揮が PR を作る GitHub App（`GITHUB_PR_APP_ID`）の bot。環境変数で替えられる既定（core/naming.ts）。
+ * 係の PR の作者。指揮が PR を作る GitHub App の bot。環境変数で替えられる既定（core/naming.ts）。
  * Ready になったら Trunk の列に出すのは、この作者の PR と持ち主の PR だけ（.github/workflows/merge-queue.yml）。
  * ワークフローの条件は Worker の変数を読めないので、両方に書く（test/core/merge-queue.test.ts・naming.test.ts が確かめる）。
  */

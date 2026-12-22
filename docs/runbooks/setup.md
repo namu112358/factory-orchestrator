@@ -95,7 +95,7 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 - 読み書きの App があれば、係の PR もその App が作ります（App には Pull requests の Read and write が要ります）。`GITHUB_PR_APP_ID` は置きません。秘密鍵は `GITHUB_APP_PRIVATE_KEY` を使います。
   - **Pull requests を Read-only にした App を置いている Worker は、配る前に Read and write に上げ、増えた権限を承認します。** `GITHUB_APP_ID` と秘密鍵があれば、係は `/claim` で PR を App に任せると答えます。権限が無いと `/done` が 502 になり、Routine は自分で PR を作らないので、実装の回が失敗で終わります（`GITHUB_WRITE_TOKEN` には倒れません）。
   - PR の作者は `<App の slug>[bot]` になります。見るリポジトリの `.github/workflows/merge-queue.yml` と `.github/workflows/owner-approval.yml` の作者の条件は、この名前に合わせます。Ready の PR を Trunk の列に出すのは、bot の PR と持ち主の PR だけです。
-  - bot の PR が `.github/CODEOWNERS` のパスに当たると、頭の commit に持ち主の Approve が付くまで、main の必須チェック `owner-approval`（`.github/workflows/owner-approval.yml`）が落ちて、Trunk の列に入りません。Approve の後に積んだ commit では、また Approve を待ちます（頭の commit に付いた Approve だけを数えるので、ruleset で古い Approve を消す設定は要りません）。持ち主の PR は止めません（持ち主は自分の PR を Approve できない）。
+  - bot の PR が `.github/CODEOWNERS` のパスに当たると、頭の commit に持ち主の Approve が付くまで、main の必須チェック `owner-approval`（`.github/workflows/owner-approval.yml`）が落ちて、Trunk の列に入りません。Approve の後に積んだ commit では、また Approve を待ちます（頭の commit に付いた Approve だけを数えるので、ruleset で古い Approve を消す設定は要りません）。持ち主がレビューを付ける・消すと、`.github/workflows/owner-approval-rerun.yml` が `owner-approval` を流し直します。持ち主の PR は止めません（持ち主は自分の PR を Approve できない）。
   - 危険度の高い Issue の PR で、実装した人（回の持ち主）にレビューを頼むには、App が PR を作る必要があります。係の Routine が PR を作ると作者が持ち主になり、GitHub は作者その人にレビューを頼ませないので、頼まずに D1 の `pull_people_writes` に `skipped`（`author`）を残します。
   - PR を別の App に作らせるときだけ、`GITHUB_PR_APP_ID`（変数）に、その App の ID を置きます。
   - 別の App にするなら、`GITHUB_PR_APP_PRIVATE_KEY`（秘密の値）も置きます。
@@ -137,8 +137,9 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 1. Trunk の GitHub App（`trunk-io`）と Trunk Sudo の App をリポジトリに入れ、Trunk の画面で main の列を作ります。列の設定は、Draft PR Creation を入れたまま（列の試しを draft の PR にして、PR の CI を流す）、Default merge method を Squash、GitHub Commands を入れたまま（版の PR の `/trunk merge --direct` に要る）にします。
 2. Trunk の API の鍵を、権限 **Merge and cancel PRs** だけで作り、Actions の秘密の値 `TRUNK_MERGE_TOKEN` に置きます（`.github/workflows/merge-queue.yml` が Ready の PR を列に出すのに使う）。
 3. Settings → General → Pull Requests の squash の commit の既定の題を「Pull request title」にします。Trunk の squash は GitHub の既定に従い、今の「commit が 1 つなら commit の題」では、題の検査を通っていない題が main に入ります（release-please は squash の commit の題で版と変更履歴を作る）。
-4. Settings → Rules → Rulesets → New ruleset → Import a ruleset で、`.github/rulesets/` の 2 つの JSON を取り込みます。取り込んだ後に、迂回の一覧へ次を足します（どちらも Exempt。App の id は入れる前に分からないので、JSON には無い）。
+4. Settings → Actions → Policies で、出来事 `pull_request_target` を許します。`.github/workflows/owner-approval.yml` が、確かめられる PR に書き換えられないように main の定義で流すのに使います（PR のコードは読まず、秘密の値も使わない）。公開リポジトリでは GitHub が既定で止めていて、許さないまま次の ruleset を取り込むと、必須チェック `owner-approval` が付かず、どの PR もマージできません。
+5. Settings → Rules → Rulesets → New ruleset → Import a ruleset で、`.github/rulesets/` の 2 つの JSON を取り込みます。取り込んだ後に、迂回の一覧へ次を足します（どちらも Exempt。App の id は入れる前に分からないので、JSON には無い）。
    - `main-updates.json`（main の更新の制限）: Trunk と Trunk Sudo
    - `main-checks.json`（main の必須チェック）: Trunk Sudo だけ（Trunk を足すと、必須チェックが通る前の PR も列に入る）
-5. ほかの ruleset が `trunk-temp/**/*`・`trunk-merge/**/*`・`trunk-conflict-investigation/**/*` に当たるなら、それぞれ除外に足します（当たると、Trunk が列の試しのブランチを作れない）。
-6. Trunk の列の Settings にある Trunk Sudo の確かめの一覧が、すべて緑になったのを見ます。
+6. ほかの ruleset が `trunk-temp/**/*`・`trunk-merge/**/*`・`trunk-conflict-investigation/**/*` に当たるなら、それぞれ除外に足します（当たると、Trunk が列の試しのブランチを作れない）。
+7. Trunk の列の Settings にある Trunk Sudo の確かめの一覧が、すべて緑になったのを見ます。

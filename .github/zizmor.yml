@@ -22,3 +22,8 @@ rules:
   unpinned-uses:
     ignore:
       - pullfrog.yml
+  # owner-approval.yml は、確かめられる側の PR に書き換えられないように、main の定義で流す（ファイルの頭の説明）。
+  # PR のコードは checkout も実行もせず、秘密の値も使わず、読むだけの権限で API を読む
+  dangerous-triggers:
+    ignore:
+      - owner-approval.yml

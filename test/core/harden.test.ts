@@ -4,7 +4,7 @@
  * I: 番人のパスに当たる係の PR は持ち主の Approve を待つ。
  */
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import {
@@ -395,14 +395,50 @@ describe("I. 番人のパスに当たる係の PR は、持ち主の Approve を
     );
   });
 
-  it("PR の頭が替わったときと、レビューが付いた・消えたときに確かめ直す（読むだけの権限で、秘密の値は使わない）", () => {
+  it("main の定義で、PR の頭が替わったときに確かめる（PR のコードを読まず、読むだけの権限で、秘密の値は使わない）", () => {
     assert.match(
       workflow,
-      /\n {2}pull_request:\n {4}types: \[opened, synchronize, reopened, ready_for_review\]\n {2}pull_request_review:\n {4}types: \[submitted, dismissed\]\n/u,
+      /\non:\n {2}pull_request_target:\n {4}types: \[opened, synchronize, reopened, ready_for_review\]\n\n/u,
     );
+    assert.doesNotMatch(workflow, /\n {2}pull_request(_review)?:/u);
     assert.match(workflow, /\npermissions: \{\}\n/u);
-    assert.match(workflow, /\n {4}permissions:\n {6}pull-requests: read\n/u);
+    assert.match(workflow, /\n {4}permissions:\n {6}pull-requests: read\n {4}steps:/u);
     assert.doesNotMatch(workflow, /secrets\./u);
     assert.doesNotMatch(workflow, /actions\/checkout/u);
+    assert.doesNotMatch(workflow, /head\.ref|head\.repo/u);
+    assert.doesNotMatch(workflow, /cancel-in-progress/u);
+  });
+
+  it("持ち主のレビューでは、合否を付けずに owner-approval を流し直すだけ", () => {
+    const rerun = read(".github/workflows/owner-approval-rerun.yml");
+    assert.match(
+      rerun,
+      /\non:\n {2}pull_request_review:\n {4}types: \[submitted, dismissed\]\n\n/u,
+    );
+    assert.match(rerun, /\n {4}name: owner-approval-rerun\n/u);
+    assert.ok(
+      rerun.includes(
+        `\n      github.event.pull_request.user.login == '${ROUTINE_PR_AUTHOR}' &&\n      github.event.review.user.login == github.repository_owner\n`,
+      ),
+      "作者とレビューの書き手の条件",
+    );
+    assert.match(rerun, /\npermissions: \{\}\n/u);
+    assert.match(rerun, /\n {4}permissions:\n {6}actions: write\n {6}checks: read\n {4}steps:/u);
+    assert.match(rerun, /check_name=owner-approval&app_id=15368&/u);
+    assert.match(rerun, /-X POST "repos\/\$REPO\/actions\/jobs\/\$id\/rerun"/u);
+    assert.doesNotMatch(rerun, /secrets\./u);
+    assert.doesNotMatch(rerun, /actions\/checkout/u);
+  });
+
+  it("pull_request_target で流すのは owner-approval.yml だけ（zizmor の除外もこのファイルだけ）", () => {
+    const dir = new URL("../../.github/workflows/", import.meta.url);
+    const targets = readdirSync(dir).filter((f) =>
+      readFileSync(new URL(f, dir), "utf8").includes("pull_request_target"),
+    );
+    assert.deepEqual(targets, ["owner-approval.yml"]);
+    assert.match(
+      read(".github/zizmor.yml"),
+      /\n {2}dangerous-triggers:\n {4}ignore:\n {6}- owner-approval\.yml\n/u,
+    );
   });
 });

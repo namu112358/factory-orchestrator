@@ -6,11 +6,15 @@ name: Owner approval
 # Approve できない）まで止めるため。Approve の後に積んだ commit では、また待つ（頭の commit に付いた Approve だけを数える）。
 # 持ち主の PR・fork の PR・Trunk の列の試しの PR は作者が係の bot でないので、確かめずに通す。
 # 作者は src/flow/core/rules.ts の ROUTINE_PR_AUTHOR、パスの正規表現は CODEOWNERS と一致させる（test/core/harden.test.ts）
+#
+# pull_request_target で、main にあるこのファイルの定義で流す。pull_request だと PR の側の定義で流れ、このファイルを書き換えた
+# 係の PR が自分を通せてしまう（このファイルも番人のパス）。PR のコードは checkout も実行もせず、API で PR を読むだけにする。
+# 持ち主のレビューでは、owner-approval-rerun.yml がこの実行を流し直す（同じ名前のチェックをレビューの出来事で付けると、
+# PR の出来事で落ちたものが頭の commit に残りうる）。公開リポジトリでは GitHub が pull_request_target を既定で止めるので、
+# リポジトリの Actions の Policies で許す（docs/runbooks/setup.md）。
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, synchronize, reopened, ready_for_review]
-  pull_request_review:
-    types: [submitted, dismissed]
 
 permissions: {}
 
@@ -18,13 +22,10 @@ jobs:
   owner-approval:
     name: owner-approval
     runs-on: ubuntu-latest
+    # 取り消した実行のチェックが頭の commit に残らないように、同じ PR の実行を取り消し合わない（読むだけで、すぐ終わる）
     timeout-minutes: 5
     permissions:
       pull-requests: read
-    # 同じ PR の出来事が続いたら、後のものだけで確かめる
-    concurrency:
-      group: owner-approval-${{ github.event.pull_request.number }}
-      cancel-in-progress: true
     steps:
       - name: 番人のパスに当たる係の PR は、頭の commit への持ち主の Approve を確かめる
         if: github.event.pull_request.user.login == 'n-factory-orchestrator[bot]'
