@@ -177,6 +177,18 @@ describe("頭の無い OTLP の受け口", () => {
     expect(await repositoryOf("otel_events", session)).toBe(env.GITHUB_REPOSITORY);
   });
 
+  it("環境変数のリポジトリを置かない Worker でも、回を取ったリポジトリの行になる（引けなければ、リポジトリの無い行）", async () => {
+    const bare: OtlpEnv = { ...otlpEnv, GITHUB_REPOSITORY: "" };
+    const repository = `owner/${fresh()}`;
+    await insert(repository, "live");
+    const [claimedSession, stranger] = [fresh(), fresh()];
+    await claimed(repository, claimedSession, 14);
+    expect((await post("/otlp/v1/logs", logs(claimedSession), bare)).status).toBe(200);
+    expect((await post("/otlp/v1/logs", logs(stranger), bare)).status).toBe(200);
+    expect(await repositoryOf("otel_events", claimedSession)).toBe(repository);
+    expect(await repositoryOf("otel_events", stranger)).toBe("");
+  });
+
   it("頭の付いた受け口は、ほかのリポジトリで回を取ったセッションの記録でも、頭のリポジトリの行にする", async () => {
     const [a, b] = [`owner/${fresh()}`, `owner/${fresh()}`];
     await insert(a, "shadow");
