@@ -1,0 +1,45 @@
+# 番人（変えると気付けなくなる・マージの後すぐ効く）のパス。係の bot の PR がここに当たると、Mergify は持ち主の Approve を待つ
+# （.mergify.yml。パスの正規表現との一致は test/core/harden.test.ts が確かめる）。持ち主の PR は止めない（作者は自分の PR を
+# Approve できない）。migrations/ は配りで人が承認するので、pnpm-lock.yaml は Socket が見るので入れない
+
+# マージの門・CI・版・配り
+/.mergify.yml @namu112358
+/.github/ @namu112358
+/wrangler.jsonc @namu112358
+/release-please-config.json @namu112358
+/release-scopes.json @namu112358
+/scripts/check-pr-title.ts @namu112358
+/scripts/release-config.ts @namu112358
+/scripts/release-notes.ts @namu112358
+/scripts/render-wrangler-config.ts @namu112358
+/scripts/deploy-lookups.ts @namu112358
+/scripts/tag-resources.ts @namu112358
+/scripts/instrument-coverage.ts @namu112358
+/scripts/check-worker-values.ts @namu112358
+/scripts/estimate-d1-writes.ts @namu112358
+/scripts/bundled-packages.ts @namu112358
+
+# エージェントの柵（フック・指示。docs/jobs/ は Routine がマージの後すぐ読む）
+/.claude/ @namu112358
+/AGENTS.md @namu112358
+/CLAUDE.md @namu112358
+/docs/jobs/ @namu112358
+
+# 係の決まり（作者・チェックの名前・期限・自動の範囲）
+/src/flow/core/rules.ts @namu112358
+/src/flow/core/flow.json @namu112358
+
+# 検査の番人（package.json の scripts は CI の check が流す検査の呼び出し）
+/package.json @namu112358
+/.pullfrog/ @namu112358
+/socket.yml @namu112358
+/sonar-project.properties @namu112358
+/.oxlintrc.json @namu112358
+/knip.json @namu112358
+/.dependency-cruiser.cjs @namu112358
+/sgconfig.yml @namu112358
+/ast-grep/ @namu112358
+/.qlty/ @namu112358
+/.fallowrc.json @namu112358
+/scripts/debt-gate.ts @namu112358
+/scripts/qlty-smells.ts @namu112358
