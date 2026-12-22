@@ -10,6 +10,10 @@
  * - `POST /repos/{owner}/{repo}/issues`（`{ title, body, labels }`）: 次の番号で Issue を作り、`created` に積んで 201。
  * - `PUT /repos/{owner}/{repo}/pulls/{n}/update-branch`（`{ expected_head_sha }`）: 本物と同じに、頭が expected_head_sha と違う・
  *   土台より遅れていない（`behindBy` が 0）なら 422。取り込めたら、頭の commit を `mergedSha` にし、遅れを 0 にして 202。
+ * - `POST /repos/{owner}/{repo}/issues/{n}/assignees`（`{ assignees }`）: PR の担当者に足して 201（本物と同じに、`unassignable` の人は
+ *   黙って外す）。
+ * - `POST /repos/{owner}/{repo}/pulls/{n}/requested_reviewers`（`{ reviewers }`）: レビューを頼んで 201。PR の作者（`author`。
+ *   無ければ係の bot）その人なら、本物と同じに 422。
  *
  * 読む口（毎時の突き合わせが呼ぶ。ラベルは書く口と同じものを返す）:
  * - `GET /repos/{owner}/{repo}/issues?state=open&per_page=&page=`: 開いている Issue とラベル（`bodies` に置いた Issue は本文も）
@@ -69,6 +73,12 @@ export type FakePull = {
    */
   mergeable?: boolean | null;
   mergeableState?: string;
+  /** PR の作者（無ければ係の bot） */
+  author?: string;
+  /** 担当者（POST /issues/{n}/assignees で足す） */
+  assignees?: string[];
+  /** レビューを頼んだ人（POST /pulls/{n}/requested_reviewers で足す） */
+  requested?: string[];
   /** 土台より遅れている commit の数（compare の behind_by）。無ければ 0 */
   behindBy?: number;
   /** update-branch で取り込んだ後の頭の commit（無ければ取り込めない。422 を返す） */
@@ -135,10 +145,17 @@ export class FakeGithub {
   readonly files = new Map<number, unknown[]>();
   /** 番号 → `GET /issues/{n}/events` の答え。古い順 */
   readonly events = new Map<number, unknown[]>();
+  /** Issue を書いた人。置かない Issue は、持ち主（OWNER）が書いたものとして答える */
+  readonly authors = new Map<number, { login: string; association: string; type?: string }>();
   /** 書き手の login（小文字）→ role_name（admin・maintain・write・triage・read）。無い人は read */
   readonly permissions = new Map<string, string>();
   /** 小文字のログイン名 → 返す status */
   readonly permissionFailures = new Map<string, number>();
+  /**
+   * 小文字のログイン名。権限を聞くと、呼んだ側の時間切れ（AbortSignal.timeout が切れた）と同じ誤りで、待たずに落とす
+   * （指揮の読む時間切れは 10 秒で、hangNext では試験が長くなるため）
+   */
+  readonly permissionTimeouts = new Set<string>();
   readonly hooks: { id: number; config: { url: string } }[] = [];
   /** hook の ID → 新しい順の配達 */
   readonly deliveries = new Map<number, FakeDelivery[]>();
@@ -159,8 +176,13 @@ export class FakeGithub {
   readonly calls: { method: string; path: string }[] = [];
   failNext: { count: number; status: number } = { count: 0, status: 502 };
   hangNext = 0;
+
   /** `PUT /pulls/{n}/update-branch` が受けた頼み（断ったものも） */
   readonly branchUpdates: { pr: number; expectedHeadSha: string | undefined }[] = [];
+  /** 担当者に足せない人（小文字のログイン名） */
+  readonly unassignable = new Set<string>();
+  /** 置いた回数だけ、`POST /issues/{n}/assignees` が 503 で失敗する */
+  failAssignees = 0;
   /** 置くと、markPullRequestReadyForReview に、200 でこの誤りを返す（draft は外さない） */
   graphqlErrors: { type?: string; message: string }[] | null = null;
 
@@ -239,6 +261,11 @@ export class FakeGithub {
     const updating = /^\/repos\/[^/]+\/[^/]+\/pulls\/(\d+)\/update-branch$/u.exec(pathname);
     if (request.method === "PUT" && updating)
       return this.updateBranch(Number(updating[1]), request);
+    const assigning = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/assignees$/u.exec(pathname);
+    if (request.method === "POST" && assigning) return this.assign(Number(assigning[1]), request);
+    const reviewing = /^\/repos\/[^/]+\/[^/]+\/pulls\/(\d+)\/requested_reviewers$/u.exec(pathname);
+    if (request.method === "POST" && reviewing)
+      return this.requestReviewers(Number(reviewing[1]), request);
     const commented = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/comments$/u.exec(pathname);
     if (request.method === "POST" && commented) {
       const issue = Number(commented[1]);
@@ -343,8 +370,50 @@ export class FakeGithub {
       merged_at: p.mergedAt,
       mergeable: p.mergeable === undefined ? true : p.mergeable,
       mergeable_state: p.mergeableState ?? "clean",
+      user: { login: p.author ?? "n-factory-orchestrator[bot]" },
+      assignees: (p.assignees ?? []).map((login) => ({ login })),
+      requested_reviewers: (p.requested ?? []).map((login) => ({ login })),
       ...this.repos(p),
     };
+  }
+
+  /** 本物と同じに、足せない人（unassignable）は黙って外して 201 を返す */
+  private async assign(number: number, request: Request): Promise<Response> {
+    if (this.failAssignees > 0) {
+      this.failAssignees--;
+      return new Response(null, { status: 503 });
+    }
+    const pull = this.pulls.find((p) => p.number === number);
+    if (!pull) return Response.json({ message: "Not Found" }, { status: 404 });
+    const body = await request.json<{ assignees: string[] }>();
+    const now = pull.assignees ?? [];
+    const adding = body.assignees.filter(
+      (l) => !this.unassignable.has(l.toLowerCase()) && !now.includes(l),
+    );
+    pull.assignees = [...now, ...adding];
+    return Response.json(
+      { assignees: pull.assignees.map((login) => ({ login })) },
+      { status: 201 },
+    );
+  }
+
+  /** 本物と同じに、PR の作者その人には頼ませない（422） */
+  private async requestReviewers(number: number, request: Request): Promise<Response> {
+    const pull = this.pulls.find((p) => p.number === number);
+    if (!pull) return Response.json({ message: "Not Found" }, { status: 404 });
+    const body = await request.json<{ reviewers: string[] }>();
+    const author = (pull.author ?? "n-factory-orchestrator[bot]").toLowerCase();
+    if (body.reviewers.some((l) => l.toLowerCase() === author)) {
+      return Response.json(
+        { message: "Review cannot be requested from pull request author." },
+        {
+          status: 422,
+        },
+      );
+    }
+    const now = pull.requested ?? [];
+    pull.requested = [...now, ...body.reviewers.filter((l) => !now.includes(l))];
+    return Response.json(this.pullJson(pull), { status: 201 });
   }
 
   private repos(p: FakePull) {
@@ -363,6 +432,11 @@ export class FakeGithub {
       number: issue,
       state: this.closed.has(issue) ? "closed" : "open",
       labels: this.labelsOf(issue).map((name) => ({ name })),
+      user: {
+        login: this.authors.get(issue)?.login ?? "owner-person",
+        type: this.authors.get(issue)?.type ?? "User",
+      },
+      author_association: this.authors.get(issue)?.association ?? "OWNER",
       ...(this.bodies.has(issue) ? { body: this.bodies.get(issue) } : {}),
       ...(this.statuses.has(issue) ? { status: this.statuses.get(issue) } : {}),
       ...this.closedJson(issue),
@@ -418,6 +492,16 @@ export class FakeGithub {
         completed: children.filter((c) => this.closed.has(c)).length,
       },
     });
+  }
+
+  private permissionJson(login: string): Response {
+    if (this.permissionTimeouts.has(login))
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    const failure = this.permissionFailures.get(login);
+    if (failure !== undefined) return Response.json({ message: "failed" }, { status: failure });
+    const role = this.permissions.get(login) ?? "read";
+    const legacy = role === "maintain" ? "write" : role === "triage" ? "read" : role;
+    return Response.json({ permission: legacy, role_name: role, user: null });
   }
 
   private read(pathname: string, query: URLSearchParams, url?: URL): Response {
@@ -496,14 +580,7 @@ export class FakeGithub {
       return Response.json(this.pullJson(found));
     }
     const permission = /^\/collaborators\/([^/]+)\/permission$/u.exec(path);
-    if (permission) {
-      const login = decodeURIComponent(permission[1]).toLowerCase();
-      const failure = this.permissionFailures.get(login);
-      if (failure !== undefined) return Response.json({ message: "failed" }, { status: failure });
-      const role = this.permissions.get(login) ?? "read";
-      const legacy = role === "maintain" ? "write" : role === "triage" ? "read" : role;
-      return Response.json({ permission: legacy, role_name: role, user: null });
-    }
+    if (permission) return this.permissionJson(decodeURIComponent(permission[1]).toLowerCase());
     if (path === "/hooks") {
       if (this.hooksStatus !== null)
         return Response.json({ message: "failed" }, { status: this.hooksStatus });

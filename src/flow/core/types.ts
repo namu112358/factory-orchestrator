@@ -5,7 +5,7 @@ export type Turn = "ai" | "outside" | "human" | "waiting" | "done";
 export const JOBS = ["refine", "implement", "fix", "rereview", "reassess"] as const;
 export type Job = (typeof JOBS)[number];
 
-/** flow.json の triage の kind。exclude は実装しない種類（type:*）で、付いた Issue は自動のリファインメントで拾わない */
+/** flow.json の triage の kind。exclude は実装しない種類（type:*）で、付いた Issue には、合図があってもリファインメント・実装を起動しない */
 export const TRIAGE_KINDS = ["priority", "risk", "effort", "exclude"] as const;
 export type TriageKind = (typeof TRIAGE_KINDS)[number];
 
@@ -151,6 +151,8 @@ type PrHead = { pr: number; sha: string };
  * ready-failed の sha は、Ready にするよう頼んだ PR の頭の commit。
  * resume の auto・ready は、外した後のラベルで読む。
  * answered は、答え待ちを解く人のコメント（github/core/answer.ts。文は持たない）。指揮は、答え待ちで問いより後のものだけを使う。
+ * verify があれば、受け口が書き手（小文字のログイン名）の書き込みの権限を聞けなかった答えの候補。指揮が見直しで聞き直し、
+ * 権限があると分かってから答えとして数える。
  */
 export type TurnEvent =
   | { type: "ready"; at: number }
@@ -171,7 +173,7 @@ export type TurnEvent =
   | { type: "blocked"; at: number }
   | { type: "hold"; at: number }
   | { type: "resume"; auto: boolean; ready: boolean; at: number }
-  | { type: "answered"; commentId: number; at: number }
+  | { type: "answered"; commentId: number; at: number; verify?: string }
   | { type: "merged"; at: number }
   | { type: "closed"; at: number }
   | { type: "touch"; at: number };
@@ -184,7 +186,17 @@ export type TurnEvent =
 export type Action =
   | { type: "fire"; issue: number; run: number; job: Job }
   | { type: "label"; issue: number; add: StatusLabel[]; remove: StatusLabel[]; seq?: number }
-  | { type: "ready"; issue: number; pr: number; sha: string }
+  /**
+   * owner: 担当者に付け、review が true ならレビューを頼む人（回の持ち主。分からなければ null）。前の版で積んだものには無い
+   */
+  | {
+      type: "ready";
+      issue: number;
+      pr: number;
+      sha: string;
+      owner?: string | null;
+      review?: boolean;
+    }
   /** 列から外れた係の PR に土台を取り込む（PR の頭が sha のときだけ。受け手が確かめる。src/director/core/requeue.ts） */
   | { type: "update-branch"; issue: number; pr: number; sha: string }
   /** PLAN_WRITE_STATUS が "true" のときだけ */

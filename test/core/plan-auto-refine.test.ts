@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { initialState, selectToStart } from "../../src/director/core/gate.ts";
+import { autoSkipOf } from "../../src/director/core/next-work.ts";
 import { planSettings } from "../../src/director/core/plan-ledger.ts";
-import { plan, planAll } from "../../src/director/core/plan.ts";
+import { type Ledger, plan, planAll, type PlanOptions } from "../../src/director/core/plan.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
+import type { Observed } from "../../src/github/core/observe.ts";
 import { HOUR, ISSUE, T0, fires, ledger, observed, pull, run } from "./support/plan-fixtures.ts";
 
 const NOW = T0 + HOUR;
@@ -98,5 +100,57 @@ describe("関門の並びの順（rank）", () => {
       { ...waiting(3, T0 + 2 * HOUR, 40), work: "fix" as const },
     ];
     assert.deepEqual(selectToStart(states, undefined, { perOwner: 2, total: null }), [3, 2]);
+  });
+});
+
+describe("自動で拾う Issue を書いた人（Issue #783）", () => {
+  const opts = { room: true, autoRefine: true };
+  // 指揮は planOne で、plan の結果に拾わなかった理由（autoSkipOf）を足して書く
+  const decide = (l: Ledger, o: Observed, now: number, options: PlanOptions = opts) => {
+    const p = plan(l, o, now, options);
+    return { ...p, autoSkip: autoSkipOf(p, o, l, options) };
+  };
+
+  it("書いた人を信頼できなければ拾わず、理由（外の人・確かめられなかった）を出す", () => {
+    for (const trust of ["outside", "unverified"] as const) {
+      const p = decide(
+        ledger(),
+        observed({ labels: ["priority:p1"], authorTrust: trust }),
+        NOW,
+        opts,
+      );
+      assert.equal(p.phase, "human-driven", trust);
+      assert.equal(fires(p).length, 0, trust);
+      assert.equal(p.autoSkip, trust);
+      assert.equal(
+        p.actions.some((a) => a.type === "labels"),
+        false,
+        "ラベルは書かない",
+      );
+    }
+    const trusted = decide(
+      ledger(),
+      observed({ labels: ["priority:p1"], authorTrust: "trusted" }),
+      NOW,
+      opts,
+    );
+    assert.equal(trusted.job, "refine");
+    assert.equal(trusted.autoSkip, null);
+  });
+
+  it("書いた人の信頼が無い姿（observe を通らない）は、確かめられなかったとして拾わない", () => {
+    const { authorTrust: _, ...unknown } = observed({ labels: ["priority:p1"] });
+    const p = decide(ledger(), unknown, NOW, opts);
+    assert.equal(p.job, null);
+    assert.equal(p.autoSkip, "unverified");
+  });
+
+  it("人の合図（next:refine）・拾う候補でない Issue・切り替えが切なら、書いた人を見ない（理由も出さない）", () => {
+    const outside = (labels: string[], options = opts) =>
+      decide(ledger(), observed({ labels, authorTrust: "outside" }), NOW, options);
+    assert.equal(outside(["priority:p1", LABELS.refine]).job, "refine");
+    assert.equal(outside(["priority:p1", LABELS.refine]).autoSkip, null);
+    assert.equal(outside(["type:feat"]).autoSkip, null);
+    assert.equal(outside(["priority:p1"], { room: true, autoRefine: false }).autoSkip, null);
   });
 });

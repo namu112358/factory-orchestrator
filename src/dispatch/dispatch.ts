@@ -1,10 +1,11 @@
 import type { Action } from "../flow/core/types.ts";
-import type {
-  CommentRequest,
-  FireRequest,
-  LabelSync,
-  ReadyRequest,
-  StatusRequest,
+import {
+  type CommentRequest,
+  type FireRequest,
+  type LabelSync,
+  type ReadyRequest,
+  readyRequestOf,
+  type StatusRequest,
 } from "./core/dispatch.ts";
 import type { UpdateBranchRequest } from "./core/update-branch.ts";
 
@@ -28,7 +29,7 @@ export async function sendActions(env: Env, actions: readonly Action[]): Promise
   for (const a of actions) {
     if (a.type === "fire") fires.push({ body: { issue: a.issue, run: a.run, job: a.job } });
     else if (a.type === "ready") {
-      labels.push({ body: { kind: "ready", issue: a.issue, pr: a.pr, sha: a.sha } });
+      labels.push({ body: readyRequestOf(a) });
     } else if (a.type === "status") {
       labels.push({ body: { kind: "status", issue: a.issue, name: a.name } });
     } else if (a.type === "comment") {

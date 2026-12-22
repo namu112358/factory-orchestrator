@@ -32,6 +32,32 @@ import {
   step,
 } from "./support/plan-fixtures.ts";
 
+describe("Ready の頼みのレビューの印", () => {
+  it("Issue の危険度が review の線（risk:severe）以上なら、Ready の頼みにレビューの印を付ける", () => {
+    const l = ledger([implemented()]);
+    const passed = pull({ ci: PASS(T0 + HOUR), review: PASS(T0 + HOUR + MIN) });
+    const severe = plan(
+      l,
+      observed({ labels: [...GO, "risk:severe"], pull: passed }),
+      T0 + 2 * HOUR,
+    );
+    assert.equal(severe.phase, "approve-wait");
+    assert.deepEqual(firstOf(severe, "ready"), {
+      type: "ready",
+      issue: ISSUE,
+      pr: 20,
+      sha: "a1",
+      review: true,
+    });
+    const moderate = plan(
+      l,
+      observed({ labels: [...GO, "risk:moderate"], pull: passed }),
+      T0 + 2 * HOUR,
+    );
+    assert.equal(firstOf(moderate, "ready")?.review, false);
+  });
+});
+
 describe("場面の表 R（今の決まりでは戻れない・戻り先を誤る）", () => {
   it("R1: チェックの取り消しで人待ち → 人が流し直して両方が通った → Approve 待ち。state:needs-help を外し、Ready を頼む", () => {
     const l = ledger(
@@ -46,7 +72,13 @@ describe("場面の表 R（今の決まりでは戻れない・戻り先を誤�
     assert.equal(p.phase, "approve-wait");
     assert.deepEqual(fires(p), []);
     assert.ok(types(p).includes("unwait"));
-    assert.deepEqual(firstOf(p, "ready"), { type: "ready", issue: ISSUE, pr: 20, sha: "a1" });
+    assert.deepEqual(firstOf(p, "ready"), {
+      type: "ready",
+      issue: ISSUE,
+      pr: 20,
+      sha: "a1",
+      review: false,
+    });
     assert.deepEqual(firstOf(p, "labels"), {
       type: "labels",
       issue: ISSUE,

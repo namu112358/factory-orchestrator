@@ -13,6 +13,7 @@ import {
 import { LABELS } from "../../src/flow/core/labels.ts";
 import { PHASES } from "../../src/flow/core/types.ts";
 import {
+  authorToAsk,
   observe,
   pickPull,
   readChangesRequested,
@@ -425,5 +426,51 @@ describe("状態の名前から書くもの（labelOf・statusOf）", () => {
       { type: "field", issue: 7, field: "Waiting", value: null },
       { type: "field", issue: 7, field: "Mode", value: "Auto" },
     ]);
+  });
+});
+
+describe("Issue を書いた人の信頼（Issue #783）", () => {
+  const issue = (user: Record<string, unknown>, association: string, labels = ["priority:p1"]) => ({
+    number: 7,
+    state: "open",
+    labels: labels.map((name) => ({ name })),
+    user,
+    author_association: association,
+  });
+
+  it("自動で拾いうる Issue で、内の人にも bot にも見えない人だけを小文字で聞く", () => {
+    for (const association of ["CONTRIBUTOR", "NONE", "FIRST_TIME_CONTRIBUTOR"]) {
+      assert.equal(
+        authorToAsk(issue({ login: "Hidden-Member", type: "User" }, association)),
+        "hidden-member",
+      );
+    }
+    for (const association of ["OWNER", "MEMBER", "COLLABORATOR"]) {
+      assert.equal(
+        authorToAsk(issue({ login: "x", type: "User" }, association)),
+        null,
+        association,
+      );
+    }
+    assert.equal(authorToAsk(issue({ login: "app[bot]", type: "Bot" }, "NONE")), null, "bot");
+    assert.equal(
+      authorToAsk(issue({ login: "x", type: "User" }, "NONE", ["type:feat"])),
+      null,
+      "拾わない Issue",
+    );
+    assert.equal(authorToAsk(issue({ login: "", type: "User" }, "NONE")), null, "login が無い");
+  });
+
+  it("聞いた答えを authorTrust にする（聞けない・聞かなければ unverified。内の人と bot は trusted）", () => {
+    const read = (json: unknown, authorWriter?: boolean | null) =>
+      observe({ issue: json, pulls: [], ...(authorWriter === undefined ? {} : { authorWriter }) })
+        ?.authorTrust;
+    const outsider = issue({ login: "x", type: "User" }, "NONE");
+    assert.equal(read(outsider, true), "trusted");
+    assert.equal(read(outsider, false), "outside");
+    assert.equal(read(outsider, null), "unverified");
+    assert.equal(read(outsider), "unverified");
+    assert.equal(read(issue({ login: "x", type: "User" }, "MEMBER")), "trusted");
+    assert.equal(read(issue({ login: "x[bot]", type: "Bot" }, "NONE")), "trusted");
   });
 });
