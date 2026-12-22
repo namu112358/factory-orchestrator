@@ -14,6 +14,39 @@ export function noRunsYet(ledger: {
   return !ledger.runs.some((r) => r.requestedAt > opened);
 }
 
+/** 最後に閉じた後（今の仕事のまとまり）に、係の実装の回がある（plan.ts の derive の mine と同じ数え方） */
+export function implementedYet(ledger: {
+  closedAt: number | null;
+  runs: readonly { requestedAt: number; job: Job }[];
+}): boolean {
+  const opened = ledger.closedAt ?? Number.NEGATIVE_INFINITY;
+  return ledger.runs.some((r) => r.requestedAt > opened && r.job === "implement");
+}
+
+/**
+ * 係の回が無ければ、人が進めているとみなす開いた PR がある。枝の形の開いた PR か、枝の形に合わない人の PR が閉じる言葉で
+ * この Issue を指す（github/core/linked.ts）
+ */
+export const humanPullOf = (obs: {
+  pull: { state: string } | null;
+  linkedPull?: number | null;
+}): boolean => obs.pull?.state === "open" || (obs.linkedPull ?? null) !== null;
+
+/**
+ * 枝の形に合わない人の PR（閉じる言葉でこの Issue を指す。github/core/linked.ts）があるので、係が起動しなかったときの、その
+ * PR の番号（GET /state に出す）。係の実装の回が無く、何もせず人の番にいるときだけ答える。ほかは null
+ */
+export function linkedHoldOf(
+  d: { phase: Phase; job: Job | null; wait: unknown },
+  issue: { pull: { state: string } | null; linkedPull?: number | null },
+  ledger: Parameters<typeof implementedYet>[0],
+): number | null {
+  const linked = issue.linkedPull ?? null;
+  if (linked === null || issue.pull?.state === "open") return null;
+  const idle = d.phase === "human-driven" && d.job === null && d.wait === null;
+  return idle && !implementedYet(ledger) ? linked : null;
+}
+
 /** 自動で拾える Issue を、書いた人で拾わなかった理由（outside: 外の人・unverified: 確かめられなかった） */
 export type AutoSkip = Exclude<AuthorTrust, "trusted">;
 

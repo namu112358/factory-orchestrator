@@ -36,6 +36,7 @@ export type IssueRow = {
   overlap_with: string | null;
   blocked_by: number | null;
   auto_skip: string | null;
+  linked_hold: number | null;
   excluded: number | null;
 };
 
@@ -176,6 +177,10 @@ function addPlanColumns(sql: PlanSql): void {
   // auto_skip: 自動で拾える新しい Issue を、書いた人で拾わなかった理由（core/plan-ledger.ts の Planned。GET /state に出す）
   if (!columns.includes("auto_skip")) {
     sql.exec("ALTER TABLE plan_issues ADD COLUMN auto_skip TEXT");
+  }
+  // linked_hold: 閉じる言葉でこの Issue を指す人の PR があるので起動しなかったときの、その PR の番号（core/plan-ledger.ts の Planned）
+  if (!columns.includes("linked_hold")) {
+    sql.exec("ALTER TABLE plan_issues ADD COLUMN linked_hold INTEGER");
   }
   // excluded: 実装しない種類なので着手を止めた（core/plan.ts の Plan.excluded）
   if (!columns.includes("excluded")) {

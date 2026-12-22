@@ -14,7 +14,7 @@ import type { CurrentRun } from "../github/core/pulls.ts";
 import { readObserved, type ObservedRead, type ReadEnv } from "../github/observe.ts";
 import type { QueueStats } from "../slack/core/slack.ts";
 import { addingLeft, encodeAdding, parseAdding, refinedLabels } from "./core/label-of.ts";
-import { noRunsYet } from "./core/next-work.ts";
+import { implementedYet, noRunsYet } from "./core/next-work.ts";
 import {
   alive,
   answered,
@@ -296,6 +296,8 @@ export class PlanEngine {
           wantFiles: this.wantFiles(issue),
           touchSha: this.issueRow(issue)?.touch_sha ?? null,
           askAuthor: this.askAuthor(issue),
+          // 係の実装の回があれば、人の PR が指していても止めないので読まない
+          wantLinked: !implementedYet(this.load(issue)),
         },
       );
     } catch (error) {

@@ -60,7 +60,7 @@ import {
   type Write,
   writesOf,
 } from "./label-of.ts";
-import { autoPick, blockedStart, excludedStart, nextWork } from "./next-work.ts";
+import { autoPick, blockedStart, excludedStart, humanPullOf, nextWork } from "./next-work.ts";
 import { fixNext, makesPull } from "./reassess.ts";
 import { type Requested, requeueStep } from "./requeue.ts";
 
@@ -551,7 +551,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   }
 
   // 7. PR の事実
-  if (obs.pull?.state === "open" && !mine) return result({ phase: "human-driven" });
+  if (humanPullOf(obs) && !mine) return result({ phase: "human-driven" });
   if (openPull !== null && holding) return result({ phase: "review-wait", nextAt: holdingDue });
   if (openPull !== null) return result(pullPhase(runs, waits, openPull, headSeenAt, now, raise));
   if (pull !== null) {
