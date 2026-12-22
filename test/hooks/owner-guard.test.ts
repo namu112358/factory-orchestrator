@@ -1,14 +1,20 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
-// @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
-import { decide, DENY_REASON, isOutward, ownerBody } from "../../.claude/hooks/owner-guard.mjs";
+import {
+  decide,
+  DENY_REASON,
+  isOutward,
+  originRepository,
+  ownerBody,
+  // @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
+} from "../../.claude/hooks/owner-guard.mjs";
 import { promiseOf } from "../../src/flow/core/promise.ts";
 
 const HOOK = join(import.meta.dirname, "..", "..", ".claude", "hooks", "owner-guard.mjs");
@@ -203,18 +209,96 @@ describe("係に聞く ID（ownerBody）", () => {
   });
 });
 
+const answering = (owner: string) => {
+  const calls: { url: string; init: { headers: Record<string, string>; body: string } }[] = [];
+  const send = (url: string, init: (typeof calls)[number]["init"]) =>
+    promiseOf(() => {
+      calls.push({ url, init });
+      return { ok: true, status: 200, json: () => Promise.resolve({ owner }) };
+    });
+  return { calls, send };
+};
+
+describe("係に聞く先（/claim の答えの done_url の隣）", () => {
+  const env = { FACTORY_WORKER_URL: "http://factory.invalid/", FACTORY_CLAIM_KEY: KEY };
+
+  it("環境の URL に頭が無く、done_url が頭付きなら、頭付きの /owner に聞く（stale なら断る）", async () => {
+    const claimed = () => ({
+      claimed: true,
+      issue: 7,
+      run: 2,
+      token: RUN_TOKEN,
+      done_url: "http://factory.invalid/r/Acme/app.js/done",
+    });
+    const { calls, send } = answering("stale");
+    const origin = () => "acme/app.js";
+    const r = await decide(bash("git push"), { env, send, claim: claimed, origin });
+    assert.deepEqual(r, { decision: "deny", asked: true });
+    assert.equal(calls[0].url, "http://factory.invalid/r/acme/app.js/owner");
+  });
+
+  it("done_url が環境の URL の下の受け口でなければ、そこへ何も送らず、環境の URL に聞く", async () => {
+    for (const done of [
+      "http://evil.invalid/r/acme/app/done",
+      "http://factory.invalid.evil.example/r/acme/app/done",
+      "http://factory.invalid/r/acme/app/x/done",
+      "http://factory.invalid/r/acme/done",
+      "http://factory.invalid/other/acme/app/done",
+      "http://factory.invalid/r/acme/app/done?x=1",
+      "http://factory.invalid/r/acme/..%2Fapp/done",
+      "http://factory.invalid/r/acme/other/done",
+      42,
+    ]) {
+      const { calls, send } = answering("current");
+      const claim = () => ({ claimed: true, issue: 7, run: 2, token: RUN_TOKEN, done_url: done });
+      await decide(bash("git push"), { env, send, claim, origin: () => "acme/app" });
+      assert.deepEqual(
+        calls.map((c) => c.url),
+        ["http://factory.invalid/owner"],
+        String(done),
+      );
+    }
+  });
+
+  it("origin を読めない・形が合わないなら、環境の URL に聞く", async () => {
+    for (const origin of [() => null, () => "acme/app/../x", () => "acme"]) {
+      const { calls, send } = answering("current");
+      const claim = () => ({
+        claimed: true,
+        issue: 7,
+        run: 2,
+        token: RUN_TOKEN,
+        done_url: "http://factory.invalid/r/acme/app/done",
+      });
+      await decide(bash("git push"), { env, send, claim, origin });
+      assert.equal(calls[0].url, "http://factory.invalid/owner");
+    }
+  });
+
+  it("取れていない /claim の答えの done_url は使わない", async () => {
+    const { calls, send } = answering("current");
+    const claim = () => ({ claimed: false, done_url: "http://factory.invalid/r/acme/app/done" });
+    await decide(bash("git push"), { env, send, claim, origin: () => "acme/app" });
+    assert.equal(calls[0].url, "http://factory.invalid/owner");
+  });
+
+  it("環境の URL が頭付きの今の形なら、done_url があっても同じ受け口に聞く", async () => {
+    const scoped = { ...env, FACTORY_WORKER_URL: "http://factory.invalid/r/acme/app" };
+    const { calls, send } = answering("current");
+    const claim = () => ({
+      claimed: true,
+      issue: 7,
+      run: 2,
+      token: RUN_TOKEN,
+      done_url: "http://factory.invalid/r/acme/app/done",
+    });
+    await decide(bash("git push"), { env: scoped, send, claim, origin: () => "acme/app" });
+    assert.equal(calls[0].url, "http://factory.invalid/r/acme/app/owner");
+  });
+});
+
 describe("フックの判定（偽の係を関数で渡す）", () => {
   const env = { FACTORY_WORKER_URL: "http://factory.invalid/", FACTORY_CLAIM_KEY: KEY };
-  const answering = (owner: string) => {
-    const calls: { url: string; init: { headers: Record<string, string>; body: string } }[] = [];
-    const send = (url: string, init: (typeof calls)[number]["init"]) =>
-      promiseOf(() => {
-        calls.push({ url, init });
-        return { ok: true, status: 200, json: () => Promise.resolve({ owner }) };
-      });
-    return { calls, send };
-  };
-
   it("stale なら断る。current・unknown なら通す。鍵は口のヘッダで送る", async () => {
     for (const [owner, decision] of [
       ["stale", "deny"],
@@ -464,5 +548,46 @@ describe("フックをプロセスとして動かす（偽の係を HTTP で立�
     } finally {
       await slow.stop();
     }
+  });
+});
+
+describe("作業中のリポジトリ（origin）", () => {
+  const repo = (url: string) => {
+    const dir = mkdtempSync(join(tmpdir(), "owner-guard-origin-"));
+    mkdirSync(join(dir, ".git"));
+    writeFileSync(
+      join(dir, ".git", "config"),
+      `[core]\n\tbare = false\n[remote "upstream"]\n\turl = https://github.com/other/fork.git\n[remote "origin"]\n\turl = ${url}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch "main"]\n\tremote = origin\n`,
+    );
+    return dir;
+  };
+
+  it("設定のファイルの origin の URL から、owner/name を読む（https・ssh・.git の有無・中継の URL）", () => {
+    for (const url of [
+      "https://github.com/acme/app.js.git",
+      "https://github.com/acme/app.js",
+      "git@github.com:acme/app.js.git",
+      "http://local_proxy@127.0.0.1:8080/git/acme/app.js",
+    ]) {
+      assert.equal(originRepository(repo(url)), "acme/app.js", url);
+    }
+  });
+
+  it("作業ツリー（.git がファイル）でも、元のリポジトリの設定を読む", () => {
+    const main = repo("https://github.com/acme/app.git");
+    const gitDir = join(main, ".git", "worktrees", "wt");
+    mkdirSync(gitDir, { recursive: true });
+    writeFileSync(join(gitDir, "commondir"), "../..\n");
+    const tree = mkdtempSync(join(tmpdir(), "owner-guard-worktree-"));
+    writeFileSync(join(tree, ".git"), `gitdir: ${gitDir}\n`);
+    assert.equal(originRepository(tree), "acme/app");
+  });
+
+  it("リポジトリでない・origin が無いなら null", () => {
+    assert.equal(originRepository(mkdtempSync(join(tmpdir(), "owner-guard-none-"))), null);
+    const dir = mkdtempSync(join(tmpdir(), "owner-guard-no-origin-"));
+    mkdirSync(join(dir, ".git"));
+    writeFileSync(join(dir, ".git", "config"), "[core]\n\tbare = false\n");
+    assert.equal(originRepository(dir), null);
   });
 });

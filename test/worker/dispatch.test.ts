@@ -155,6 +155,7 @@ function capturingEnv() {
 const fireBody = (issue: number, run: number) => ({
   issue,
   run,
+  repository: env.GITHUB_REPOSITORY,
   claim_url: "https://worker.example/claim",
   claim_token: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/u),
 });
@@ -215,7 +216,7 @@ describe("起動の受け手（/fire）", () => {
     ]);
   });
 
-  it("/fire には、トークン・版・beta のヘッダと、Issue の番号・回・/claim の送り先・起動の札だけの本文を渡す", async () => {
+  it("/fire には、トークン・版・beta のヘッダと、Issue の番号・回・リポジトリ・/claim の送り先・起動の札だけの本文を渡す", async () => {
     const f = await Factory.create("live");
     const request = await started(f, 2002);
     const fake = new FakeFire("ok", { expectedToken: env.ROUTINE_FIRE_TOKEN });
