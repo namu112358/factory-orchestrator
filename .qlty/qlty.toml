@@ -1,5 +1,5 @@
 # Qlty CLI の設定。pnpm run lint（scripts/debt-gate.ts）が、変えたファイルの smells（複雑さ・重複・引数の多さ・
-# 入れ子の深さ・return の多さ）を土台の同じファイルと比べ、増えたものだけで落とす。
+# 入れ子の深さ・return の多さ）を土台の同じファイルと比べ、増えた・悪化したものだけで落とす。
 # plugin は置かない。lint・秘密の値・ワークフローは oxlint・gitleaks・actionlint・zizmor が見ており、
 # plugin は道具を外から取ってくるため、手元のセッションの通信の制限で動かないことがある
 config_version = "0"
@@ -12,3 +12,23 @@ test_patterns = ["test/**"]
 # 負債を減らす分割を止めるため。ファイルの大きさは oxlint の max-lines が止める
 [smells.file_complexity]
 enabled = false
+
+# しきい値（この値から smell になる）は、Qlty の既定より厳しくする。コードはエージェントが書き、直す手間もエージェントが負う。
+# 小さい関数のほうが、エージェントもレビューも読みやすい。今ある smell では落とさない（土台との比べ）ので、厳しくしても
+# 止まるのは、新しい関数と悪化した関数だけ。
+# 引数と入れ子は、oxlint の max-params（4）・max-depth（3）と同じ境にする。oxlint はそこを越えたら今あるコードでも落とし、
+# Qlty は oxlint がファイルごとの例外で上限を上げたところの悪化を止める
+[smells.function_complexity]
+threshold = 10
+
+[smells.return_statements]
+threshold = 4
+
+[smells.boolean_logic]
+threshold = 3
+
+[smells.nested_control_flow]
+threshold = 4
+
+[smells.function_parameters]
+threshold = 5

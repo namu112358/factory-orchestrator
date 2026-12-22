@@ -2,7 +2,7 @@
  * 変更が持ち込んだ負債だけで落とす（pnpm run lint の最後の段）。今ある負債は、土台との比べで数えない。
  *
  *   - Fallow: `fallow audit --base <土台>`（使われないコード・循環・複雑さのうち、変更が足したもの）
- *   - Qlty: 変えたファイルの smells を、土台の同じファイル（名前を変えたら元の名前）と比べ、増えたものを出す
+ *   - Qlty: 変えたファイルの smells を、土台の同じファイル（名前を変えたら元の名前）と比べ、増えた・悪化したものを出す
  *     （比べ方は scripts/qlty-smells.ts の addedSmells）
  *
  * 土台は、環境変数 DEBT_BASE（CI は PR の merge commit の元の HEAD^1）、無ければ origin/main との merge-base。
@@ -55,16 +55,22 @@ const resolveBase = (): string => {
   );
 };
 
-/** 土台を別の作業木に出して測る。設定は頭のものを使う（土台に設定が無い・違うときも同じ物差しで比べる） */
+/**
+ * 土台を別の作業木に出して測る。設定は頭のものを使う（土台に設定が無い・違うときも同じ物差しで比べる）。
+ * 道は頭の名前に直して返す
+ */
 const baseSmells = (base: string, changes: readonly Change[]): Smell[] => {
-  const paths = changes.flatMap((c) => (c.before === undefined ? [] : [c.before]));
+  const renamed = new Map(
+    changes.flatMap((c) => (c.before === undefined ? [] : [[c.before, c.path] as const])),
+  );
+  const paths = [...renamed.keys()];
   if (paths.length === 0) return [];
   const dir = mkdtempSync(join(tmpdir(), "debt-base-"));
   try {
     mustGit(["worktree", "add", "--detach", "--quiet", dir, base]);
     mkdirSync(join(dir, ".qlty"), { recursive: true });
     copyFileSync(join(ROOT, ".qlty", "qlty.toml"), join(dir, ".qlty", "qlty.toml"));
-    return measureSmells(dir, paths);
+    return measureSmells(dir, paths).map((s) => ({ ...s, path: renamed.get(s.path) ?? s.path }));
   } finally {
     git(["worktree", "remove", "--force", dir]);
     rmSync(dir, { recursive: true, force: true });
@@ -82,10 +88,12 @@ const qltyGate = (base: string): boolean => {
   );
   const added = addedSmells(head, head.length === 0 ? [] : baseSmells(base, changes));
   if (added.length === 0) {
-    console.log(`Qlty: 変えた ${changes.length} ファイルで、増えた smell は無い`);
+    console.log(`Qlty: 変えた ${changes.length} ファイルで、増えた・悪化した smell は無い`);
     return true;
   }
-  console.error("Qlty: 変更で増えた smell（同じ規則・関数の名前の組の、今ある smell も出る）");
+  console.error(
+    "Qlty: 変更で増えた・悪化した smell（同じ組の土台より値が大きいもの。前からある smell の悪化も出る）",
+  );
   for (const s of added) console.error(`  ${s.path}:${s.line}  ${s.message}`);
   return false;
 };

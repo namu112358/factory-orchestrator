@@ -39,6 +39,10 @@ export interface Smell {
   message: string;
   /** 関数の smell は関数の名前、ほか（ファイル・重複・式・入れ子）は空 */
   name: string;
+  /** 測った値（複雑さ・return の数・式の項の数・入れ子の深さ・重複の行数） */
+  value: number;
+  /** smell の場所のコード。名前の無い smell を、別のファイルへ移したものと見分ける */
+  code: string;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -55,6 +59,8 @@ const toSmell = (issue: Record<string, unknown>): Smell => {
     rule: String(issue.ruleKey ?? ""),
     message,
     name: /\): (\S+)$/u.exec(message)?.[1] ?? "",
+    value: Number(issue.value ?? 0),
+    code: String(issue.snippet ?? ""),
   };
 };
 
@@ -132,17 +138,42 @@ export const changesOf = (nameStatus: string, untracked: string): Change[] => {
   return changes.filter((c) => SOURCE.test(c.path));
 };
 
-const keyOf = (smell: Smell): string => `${smell.rule}\0${smell.name}`;
+/**
+ * 関数の smell は「規則・関数の名前」で組にし、ファイルを鍵に入れない。関数を別のファイルへ移す分割（負債を減らす直し）を、
+ * 新しい smell と見ないため。名前の無い smell は「規則・ファイル」で組にする。規則だけで組にすると、あるファイルで 1 つ消して
+ * 別のファイルに 1 つ足したときに差が消える
+ */
+const keyOf = (smell: Smell): string =>
+  smell.name === "" ? `${smell.rule}\0${smell.path}\0` : `${smell.rule}\0\0${smell.name}`;
+
+const byValue = (a: Smell, b: Smell): number => b.value - a.value;
+
+/** 組の中を値の大きい順に土台と並べ、土台より多い分と、同じ順の土台より値が大きいものを出す */
+const worse = (head: readonly Smell[], base: readonly Smell[]): Smell[] => {
+  const before = base.toSorted(byValue);
+  return head.toSorted(byValue).filter((smell, i) => smell.value > (before[i]?.value ?? 0));
+};
+
+const inOtherFile =
+  (smell: Smell) =>
+  (b: Smell): boolean =>
+    b.path !== smell.path && b.rule === smell.rule;
+
+/** 名前の無い smell を、コードを変えずに別のファイルへ移しただけか */
+const movedFrom =
+  (base: readonly Smell[]) =>
+  (smell: Smell): boolean =>
+    smell.name === "" &&
+    base.filter(inOtherFile(smell)).some((b) => b.code === smell.code && b.value >= smell.value);
 
 /**
- * 土台より増えた smell。「規則・関数の名前」ごとに、変えたファイル全体での数で比べる。行は前後の変更でずれ、
- * 重複・入れ子・式の smell は中を少し変えるだけで字も変わるので、場所や字では比べない。ファイルも鍵に入れないのは、
- * 関数を別のファイルへ移す分割（負債を減らす直し）を、新しい smell と見ないため。関数の名前を変えると新しく見える。
- * 増えた組は、頭のその組の smell をみな出す（どれが新しいかは決められない）
+ * 土台より増えた・悪化した smell。base の道は、頭の名前に直しておく（名前を変えたファイルを同じファイルと見るため）。
+ * 行は前後の変更でずれるので、場所では比べない。前からある smell も、値（複雑さ・return の数など）が増えたら出す
  */
 export const addedSmells = (head: readonly Smell[], base: readonly Smell[]): Smell[] => {
-  const counts = Map.groupBy(base, keyOf);
-  return [...Map.groupBy(head, keyOf)].flatMap(([key, smells]) =>
-    smells.length > (counts.get(key)?.length ?? 0) ? smells : [],
-  );
+  const before = Map.groupBy(base, keyOf);
+  const moved = movedFrom(base);
+  return [...Map.groupBy(head, keyOf)]
+    .flatMap(([key, smells]) => worse(smells, before.get(key) ?? []))
+    .filter((smell) => !moved(smell));
 };
