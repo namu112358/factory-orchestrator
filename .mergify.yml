@@ -39,6 +39,9 @@ merge_protections:
   # neutral を付けるので、列から外れた（PR #645）。元の PR が列にいる間（queue-position が 0 から）は、この規則を当てない。
   # 元の PR は列に入る前に、この規則と queue_conditions で App のチェックを通している。
   # 頭のブランチの除外は、列の試しの PR 自身の Mergify Merge Protections（ruleset の必須チェック）に、この規則を当てないため
+  # CodeQL（code scanning の既定の設定）は、.md だけを変えた PR では走らず、チェックも付かない（PR #851 で、付かないチェックを
+  # 待ち続けてマージできなかった）。解析する物が無いので、変えたファイルが全部 .md の PR には求めない（下の列の条件も同じ）。
+  # `-files~=` は「.md でないファイルが 1 つも無い」。.md のほかに走らない種類があるかは確かめていないので、広げない
   - name: main に入れる PR は CI・SonarQube Cloud・Socket・CodeQL・Aikido を通す
     if:
       - base=main
@@ -49,7 +52,9 @@ merge_protections:
       - check-success=@github-actions/check
       - check-success=@sonarqubecloud/SonarCloud Code Analysis
       - "check-success=@socket-security/Socket Security: Pull Request Alerts"
-      - check-success=@github-advanced-security/CodeQL
+      - or:
+          - check-success=@github-advanced-security/CodeQL
+          - -files~=^(?!.*[.]md$).+$
       - "check-success=@aikido-pr-checks/Aikido Security: check code"
   # 版の PR は Actions が動かないので、CI から解析を送る SonarQube Cloud と、Actions で動く CodeQL も付かない。Aikido は版の PR に
   # 付くかをまだ確かめていない（src/flow/core/rules.ts の GATE_CHECKS の release）。
@@ -73,7 +78,9 @@ merge_protections:
       - check-success=@github-actions/check
       - check-success=@sonarqubecloud/SonarCloud Code Analysis
       - "check-success=@socket-security/Socket Security: Pull Request Alerts"
-      - check-success=@github-advanced-security/CodeQL
+      - or:
+          - check-success=@github-advanced-security/CodeQL
+          - -files~=^(?!.*[.]md$).+$
       - "check-success=@aikido-pr-checks/Aikido Security: check code"
 
 merge_protections_settings:
@@ -104,7 +111,9 @@ queue_rules:
       # main の必須チェック（src/flow/core/rules.ts の GATE_CHECKS）。列の試しの PR で流れるかを確かめていないので、マージの条件には置かない
       - check-success=@sonarqubecloud/SonarCloud Code Analysis
       - "check-success=@socket-security/Socket Security: Pull Request Alerts"
-      - check-success=@github-advanced-security/CodeQL
+      - or:
+          - check-success=@github-advanced-security/CodeQL
+          - -files~=^(?!.*[.]md$).+$
       - "check-success=@aikido-pr-checks/Aikido Security: check code"
       # 人が変更を求めたレビューがあれば入れない
       - "#changes-requested-reviews-by=0"
@@ -146,7 +155,9 @@ queue_rules:
       - check-success=@pullfrog/pullfrog-approval
       - check-success=@sonarqubecloud/SonarCloud Code Analysis
       - "check-success=@socket-security/Socket Security: Pull Request Alerts"
-      - check-success=@github-advanced-security/CodeQL
+      - or:
+          - check-success=@github-advanced-security/CodeQL
+          - -files~=^(?!.*[.]md$).+$
       - "check-success=@aikido-pr-checks/Aikido Security: check code"
       - "#changes-requested-reviews-by=0"
     merge_conditions:

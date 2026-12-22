@@ -23,7 +23,7 @@ import {
 } from "../../src/flow/core/rules.ts";
 import type { DoneOutcome } from "../../src/flow/core/types.ts";
 import { toTurnEvent } from "../../src/github/core/github.ts";
-import { mergifyConfig } from "./mergify.ts";
+import { DOCS_ONLY, gateCondition, mergifyConfig } from "./mergify.ts";
 
 const T = Date.UTC(2026, 11, 15, 1, 0, 0);
 
@@ -311,7 +311,7 @@ describe(".mergify.yml の条件は、決まりの値に合う", () => {
     const ciOf = (names: readonly string[]) =>
       names.map((name) => `check-success=@${CI_APP_SLUG}/${name}`);
     // App のチェック（GATE_CHECKS）は、列の試しの PR で流れるかを確かめていないので、列に入れる条件にだけ置く
-    const gates = GATE_CHECKS.map((g) => `check-success=@${g.appSlug}/${g.name}`);
+    const gates = GATE_CHECKS.map(gateCondition);
     // 列の試しの PR では、題の検査を流さず（skipped）、Pullfrog も合否を付けないことがあるので、
     // そこでも確かめるマージの条件と規則の成功の条件には置かない
     const onTrial = ciOf(CI_CHECK_NAMES.filter((name) => name !== TITLE_CHECK_NAME));
@@ -330,13 +330,28 @@ describe(".mergify.yml の条件は、決まりの値に合う", () => {
     })) {
       for (const condition of required)
         assert.ok(conditions.includes(condition), `${section}: ${condition}`);
-      const checks = conditions.filter((c) => c.startsWith("check-"));
+      const checks = conditions.filter((c) => /^(?:check-|or: )/u.test(c));
       assert.deepEqual(
         checks.toSorted(byCodeUnit),
         required.toSorted(byCodeUnit),
         `${section}: App で縛らないチェックの条件が無い`,
       );
     }
+  });
+
+  it("文書だけの PR に付かないチェックは、変えたファイルが全部 .md のときだけ求めない", () => {
+    // Mergify は Python の正規表現で、ファイルのどれか 1 つに当たれば真。頭の `-` で「当たるファイルが無い」にする
+    const notDocs = new RegExp(DOCS_ONLY.slice("-files~=".length), "u");
+    const docsOnly = (files: string[]) => !files.some((f) => notDocs.test(f));
+    assert.equal(docsOnly(["docs/results/a.md", "AGENTS.md"]), true);
+    assert.equal(docsOnly(["docs/results/a.md", "src/index.ts"]), false);
+    for (const file of ["a.mdx", "a.md.ts", "md", ".github/workflows/ci.yml", "x.json"]) {
+      assert.equal(docsOnly([file]), false, file);
+    }
+    assert.deepEqual(
+      GATE_CHECKS.filter((g) => g.absentOnDocsOnly === true).map((g) => g.name),
+      ["CodeQL"],
+    );
   });
 
   it("自分で列に入れる形（auto_merge_conditions と queue_rules）で、squash でマージし、draft を入れない", () => {

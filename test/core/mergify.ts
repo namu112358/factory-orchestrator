@@ -101,6 +101,32 @@ export function parseYaml(source: string): Yaml {
 const isMap = (v: Yaml | undefined): v is Record<string, Yaml> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
+/** `.mergify.yml` の「変えたファイルが全部 .md」（.md でないファイルが 1 つも無い） */
+export const DOCS_ONLY = "-files~=^(?!.*[.]md$).+$";
+
+/** 文書だけの PR に付かないチェックは、「成功、または文書だけ」の `or` で求める */
+export const gateCondition = (g: {
+  name: string;
+  appSlug: string;
+  absentOnDocsOnly?: true;
+}): string => {
+  const check = `check-success=@${g.appSlug}/${g.name}`;
+  return g.absentOnDocsOnly === true ? orCondition([check, DOCS_ONLY]) : check;
+};
+
+const orCondition = (any: readonly string[]): string => `or: ${any.join(" | ")}`;
+
+/** 条件の並び。`or` の入れ子（中は文字列だけ）は、1 つの文字列（`or: a | b`）に直す。ほかの入れ子は投げる */
+function conditions(v: Yaml | undefined, what: string): string[] {
+  if (!Array.isArray(v)) throw new Error(`${what} が並びでない`);
+  return v.map((x) => {
+    if (typeof x === "string") return x;
+    if (!isMap(x) || Object.keys(x).join(",") !== "or")
+      throw new Error(`${what} の入れ子が or でない`);
+    return orCondition(strings(x.or, `${what}.or`));
+  });
+}
+
 function strings(v: Yaml | undefined, what: string): string[] {
   if (!Array.isArray(v) || !v.every((x) => typeof x === "string")) {
     throw new Error(`${what} が文字列の並びでない`);
@@ -145,7 +171,7 @@ function queueRule(rules: Yaml[], name: string): QueueRule {
     name: String(rule.name),
     mergeMethod: String(rule.merge_method),
     keys: Object.keys(rule),
-    queue: strings(rule.queue_conditions, `${name}.queue_conditions`),
+    queue: conditions(rule.queue_conditions, `${name}.queue_conditions`),
     merge: strings(rule.merge_conditions, `${name}.merge_conditions`),
   };
 }
@@ -194,7 +220,7 @@ export function readMergify(source: string): MergifyConfig {
       return {
         name: String(p.name),
         if: strings(p.if, `merge_protections[${i + 1}].if`),
-        success: strings(p.success_conditions, `merge_protections[${i + 1}].success_conditions`),
+        success: conditions(p.success_conditions, `merge_protections[${i + 1}].success_conditions`),
       };
     }),
     autoMerge: autoMerge.all,
