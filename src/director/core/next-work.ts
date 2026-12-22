@@ -49,7 +49,7 @@ function linkedHolding(
 
 /**
  * 枝の形に合わない人の PR が閉じる言葉でこの Issue を指すなら、新しい着手（整え・実装）の job を持たせない（blockedStart・
- * excludedStart と同じく、待ちの状態のままにする。係のラベルは外れ、毎時の突き合わせが見直すので、PR が閉じれば起動する）。
+ * excludedStart と同じく、待ちの状態のままにする。毎時の突き合わせが見直すので、PR が閉じれば起動する。書き込みは linkedPlan が human-driven と同じにする）。
  * 係の実装の回があるまとまり・枝の形の開いた PR があるとき・出し直し（reissue）は変えない
  */
 export function linkedStart<D extends { job: Job | null; reissue: Job | null }>(
