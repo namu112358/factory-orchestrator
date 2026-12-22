@@ -37,8 +37,8 @@ merge_protections:
   # 列の試しでは App のチェックを求めない（Pullfrog と同じく、App のチェックが付かずに列が時間切れで外れないように。PR #622）。
   # 列は、元の PR に当たる規則の成功の条件を、列の試しの PR のチェックで確かめるので、元の PR が列にいる間（queue-position が 0 から）は、
   # この規則を当てない。
-  # CodeQL（code scanning の既定の設定）は求めない。PR を開いた最初の push で走らないことがあり、チェックが付かないまま、次の push まで
-  # マージが止まった（PR #851・#871・#877）。解析は今までどおり走り、結果は code scanning の画面に出る。
+  # CodeQL は求めない。既定の設定だったときに、PR を開いた最初の push で走らないことがあり、チェックが付かないまま、次の push まで
+  # マージが止まったので外した（PR #851・#871・#877）。今は高度な設定（.github/workflows/codeql.yml）で、門に戻すかは持ち主の判断。
   # 元の PR は列に入る前に、この規則と queue_conditions で App のチェックを通している。
   # 頭のブランチの除外は、列の試しの PR 自身の Mergify Merge Protections（ruleset の必須チェック）に、この規則を当てないため
   - name: main に入れる PR は CI・SonarQube Cloud・Socket・Aikido を通す
