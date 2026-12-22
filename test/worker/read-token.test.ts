@@ -252,7 +252,7 @@ describe("mintAppToken が GitHub に届かないとき", () => {
       repository: "example-owner/example-app",
       api: undefined,
     });
-    expect(target).not.toBe(null);
+    expect(target).not.toBeNull();
     if (target === null) return;
     const fetcher = (() => Promise.reject(error)) as typeof fetch;
     expect(await mintAppToken(target, fetcher, NOW)).toBe(
