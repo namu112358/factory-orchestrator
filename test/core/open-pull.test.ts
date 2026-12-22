@@ -67,6 +67,16 @@ describe("prCreator（/claim の答えの pr_creator）", () => {
     assert.equal(prAppKey(only), "shared");
     assert.equal(prCreator(only), "app");
     assert.equal(prCreator({ ...only, GITHUB_APP_PRIVATE_KEY: "" }), "routine");
+    for (const id of ["", " "]) {
+      const stale = {
+        GITHUB_APP_ID: "1",
+        GITHUB_PR_APP_ID: id,
+        GITHUB_PR_APP_PRIVATE_KEY: "old",
+        GITHUB_REPOSITORY: app.GITHUB_REPOSITORY,
+      };
+      assert.equal(prCreator(stale), "routine", "残った別の App の鍵には倒さない");
+      assert.equal(prAppKey({ ...stale, GITHUB_APP_PRIVATE_KEY: "shared" }), "shared");
+    }
     assert.equal(
       prCreator({ ...only, GITHUB_PR_APP_ID: "2" }),
       "routine",

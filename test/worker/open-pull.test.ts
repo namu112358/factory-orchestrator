@@ -6,6 +6,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Director } from "../../src/director/director.ts";
+import { prCreator } from "../../src/dispatch/core/open-pull.ts";
 import { handleClaim, handleDone } from "../../src/dispatch/routine.ts";
 import { testAppPem } from "./support/app-key.ts";
 import { clearRecords, Factory, rows } from "./support/factory.ts";
@@ -205,6 +206,23 @@ describe("/done の pull_request", () => {
     expect(fake.minted).toEqual([
       { repositories: [REPO.split("/")[1]], permissions: { pull_requests: "write" } },
     ]);
+  });
+
+  it("GITHUB_PR_APP_ID を置かなくても、読み書きの App があれば /claim は app と答え、/done がその App で PR を作る", async () => {
+    const f = await Factory.create("live");
+    const only = {
+      ...f.workerEnv(),
+      GITHUB_APP_ID: "12345",
+      GITHUB_APP_PRIVATE_KEY: await testAppPem(),
+    } as Env;
+    expect(prCreator(only)).toBe("app");
+    const token = await claimed(f, 4720);
+    const fake = fakeGithub();
+    const body = { issue: 4720, run: 1, outcome: "pr-created", pull_request: pull(4720) };
+    const response = await done(only, fake, body, token);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ done: true, pull_request: 77 });
+    expect(fake.sent).toMatchObject([{ draft: true }]);
   });
 
   it("同じブランチの PR がもう開いていれば（422。前の呼び出しで作った後に答えが届かなかった）、その PR を作ったものとする", async () => {

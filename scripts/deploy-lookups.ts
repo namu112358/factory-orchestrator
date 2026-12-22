@@ -1,9 +1,7 @@
 /**
- * 配りの値のうち、置かなくても外から引けるものの決め方。Cloudflare の API から Worker の URL・D1 の ID を、
- * GitHub の API から係の PR の作者の名前（PR を作る App の slug）を引く。
+ * 配りの値のうち、置かなくても Cloudflare の API から引けるもの（Worker の URL・D1 の ID）の決め方。
  * 呼ぶのは scripts/render-wrangler-config.ts だけ。答えの中身は、誤りの文にもログにも出さない（HTTP の番号だけ）。
  */
-import { createSign } from "node:crypto";
 import { appendFileSync } from "node:fs";
 
 /** `D1_DATABASE_NAME` が無いときの D1 の名前（docs/runbooks/deploy.md の「名前の決め方」） */
@@ -12,10 +10,7 @@ export const DEFAULT_D1_NAME = "factory-records";
 /** 引くもの。名前が無い方は引かない（置いた値がある） */
 export type Wanted = { accountId: string; workerName?: string; databaseName?: string };
 
-export type Derived = { workerPublicUrl?: string; d1DatabaseId?: string; prAuthor?: string };
-
-/** 係の PR を作る App。`api` は GitHub の API の URL */
-export type AppWanted = { appId: string; pem: string; api: string };
+export type Derived = { workerPublicUrl?: string; d1DatabaseId?: string };
 
 /** `status` が 0 のときは、API に届かなかった */
 export type Answer = { status: number; body: unknown };
@@ -112,113 +107,6 @@ export const lookup = async (wanted: Wanted, get: Get): Promise<Lookup> => {
   return out;
 };
 
-/** GitHub の login に使える字だけを受ける（配る変数にそのまま入る） */
-const SLUG = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/u;
-
-/** `GET /app` の答えから、App が作る PR の作者の名前（`<slug>[bot]`）を読む */
-export const prAuthorOf = (answer: Answer): Found => {
-  if (answer.status === 0) return { ok: false, reason: "GitHub の API に届かない" };
-  if (answer.status === 401)
-    return { ok: false, reason: "App の ID と秘密鍵が合わない（HTTP 401）" };
-  if (answer.status !== 200)
-    return { ok: false, reason: `GitHub の API が HTTP ${answer.status} を返した` };
-  const slug = isObject(answer.body) ? answer.body["slug"] : undefined;
-  if (typeof slug !== "string" || !SLUG.test(slug))
-    return { ok: false, reason: "App の答えを読めない" };
-  return { ok: true, value: `${slug}[bot]` };
-};
-
-const base64url = (value: string | Buffer): string => Buffer.from(value).toString("base64url");
-
-/** App として呼ぶ JWT（RS256）。鍵を読めなければ undefined。期限は src/github/core/app-token.ts と同じ考え */
-export const appJwt = (appId: string, pem: string, nowMs: number): string | undefined => {
-  const now = Math.floor(nowMs / 1000);
-  const input = `${base64url(JSON.stringify({ alg: "RS256", typ: "JWT" }))}.${base64url(
-    JSON.stringify({ iat: now - 60, exp: now + 540, iss: appId }),
-  )}`;
-  try {
-    const signature = createSign("RSA-SHA256")
-      .update(input)
-      .sign(pem.replaceAll(String.raw`\n`, "\n"));
-    return `${input}.${base64url(signature)}`;
-  } catch {
-    return undefined;
-  }
-};
-
-/** JSON を返す API を 1 回読む。答えの本文は返すだけで、どこにも出さない */
-const getJson = async (url: string, headers: Record<string, string>): Promise<Answer> => {
-  try {
-    const res = await fetch(url, { headers, signal: AbortSignal.timeout(30_000) });
-    const body: unknown = await res.json().catch(() => undefined);
-    return { status: res.status, body };
-  } catch {
-    return { status: 0, body: undefined };
-  }
-};
-
-const githubGet =
-  (api: string, jwt: string): Get =>
-  (path) =>
-    getJson(`${api}${path}`, {
-      accept: "application/vnd.github+json",
-      authorization: `Bearer ${jwt}`,
-      "user-agent": "factory-deploy",
-    });
-
-const PR_AUTHOR = "ROUTINE_PR_AUTHOR";
-
-/**
- * 係の PR の作者の名前を引く App（置いた名前が先）。PR を作る App は、`GITHUB_PR_APP_ID` が無ければ読み書きの App
- * （src/dispatch/core/open-pull.ts の prAppId・prAppKey と同じ選び方）。App の値がそろわなければ引かない（PR は係が作る）。
- * `read` は、環境の値を名前で読む（空は undefined）
- */
-export const authorLookupFor = (
-  read: (name: string) => string | undefined,
-): AppWanted | undefined => {
-  if (read(`WORKER_VAR_${PR_AUTHOR}`) !== undefined) return undefined;
-  const own = read("WORKER_VAR_GITHUB_APP_ID");
-  const appId = read("WORKER_VAR_GITHUB_PR_APP_ID") ?? own;
-  const pem =
-    (appId === own ? read("WORKER_SECRET_GITHUB_APP_PRIVATE_KEY") : undefined) ??
-    read("WORKER_SECRET_GITHUB_PR_APP_PRIVATE_KEY");
-  if (appId === undefined || pem === undefined) return undefined;
-  return { appId, pem, api: read("WORKER_VAR_GITHUB_API_URL") ?? "https://api.github.com" };
-};
-
-/** 引いた作者の名前を、置いていないときだけ変数に入れる。答えは、差し込んだ値の名前 */
-export const placePrAuthor = (
-  vars: Record<string, string>,
-  author: string | undefined,
-): string[] => {
-  if (vars[PR_AUTHOR] !== undefined || author === undefined) return [];
-  vars[PR_AUTHOR] = author;
-  return [`WORKER_VAR_${PR_AUTHOR}（GitHub App から引いた）`];
-};
-
-const AUTHOR_HINT = "作者の名前を WORKER_VAR_ROUTINE_PR_AUTHOR に置けば、引かない";
-
-/**
- * 係の PR の作者の名前を、PR を作る App から引く。引けなければ、当てずに理由を `errors` に足す
- * （作者の名前が違うと、係は自分の PR を係の PR と見なさない）。`get` は試験で差し替える
- */
-export const derivePrAuthor = async (
-  wanted: AppWanted | undefined,
-  errors: string[],
-  get: Get | undefined = undefined,
-): Promise<string | undefined> => {
-  if (wanted === undefined) return undefined;
-  const jwt = get === undefined ? appJwt(wanted.appId, wanted.pem, Date.now()) : "";
-  if (jwt === undefined) {
-    errors.push(`係の PR の作者の名前を引けない（App の秘密鍵を読めない）。${AUTHOR_HINT}`);
-    return undefined;
-  }
-  const found = prAuthorOf(await (get ?? githubGet(wanted.api, jwt))("/app"));
-  if (found.ok) return found.value;
-  errors.push(`係の PR の作者の名前を引けない（${found.reason}）。${AUTHOR_HINT}`);
-  return undefined;
-};
-
 /** 止めた理由のまとめ（`GITHUB_STEP_SUMMARY` に足す） */
 const lookupSummary = (errors: readonly string[]): string =>
   [
@@ -229,11 +117,21 @@ const lookupSummary = (errors: readonly string[]): string =>
     "",
   ].join("\n");
 
-/** Cloudflare の API を読む口（GET だけ） */
+/** Cloudflare の API を読む口（GET だけ）。答えの本文は返すだけで、どこにも出さない */
 const cloudflareGet =
   (token: string): Get =>
-  (path) =>
-    getJson(`https://api.cloudflare.com/client/v4${path}`, { Authorization: `Bearer ${token}` });
+  async (path) => {
+    try {
+      const res = await fetch(`https://api.cloudflare.com/client/v4${path}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(30_000),
+      });
+      const body: unknown = await res.json().catch(() => undefined);
+      return { status: res.status, body };
+    } catch {
+      return { status: 0, body: undefined };
+    }
+  };
 
 /**
  * 置いていない値を Cloudflare から引く。引いた値は、ほかの出力より先に伏せ、引けなかった理由は `errors` とまとめに足す。

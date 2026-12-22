@@ -41,15 +41,7 @@ import {
   githubPlace,
 } from "../src/repository/core/env-names.ts";
 import { readArgs } from "./args.ts";
-import {
-  authorLookupFor,
-  DEFAULT_D1_NAME,
-  type Derived,
-  derive,
-  derivePrAuthor,
-  placePrAuthor,
-  type Wanted,
-} from "./deploy-lookups.ts";
+import { DEFAULT_D1_NAME, type Derived, derive, type Wanted } from "./deploy-lookups.ts";
 import { readInside, tempDir, writeInside } from "./paths.ts";
 
 export const VAR_PREFIX = "WORKER_VAR_";
@@ -465,7 +457,6 @@ export const renderConfig = (
     from(PORTS_BY_LOGIN, PORTS_BY_LOGIN);
   }
   errors.push(...tokenWithoutUrl(secrets, read(`${VAR_PREFIX}ROUTINE_FIRE_URL`)));
-  given.push(...placePrAuthor(vars, derived.prAuthor));
   config.vars = vars;
 
   const names: Names = {
@@ -595,8 +586,6 @@ const main = async (): Promise<number> => {
   const opts = parseArgs(process.argv.slice(2));
   const { values, variables, errors } = valuesOf(process.env);
   const derived = await derive(lookupsFor(values), values["CLOUDFLARE_API_TOKEN"], errors);
-  const prAuthor = await derivePrAuthor(authorLookupFor(readers(values, [], []).read), errors);
-  if (prAuthor !== undefined) derived.prAuthor = prAuthor;
   const rendered = renderConfig(
     parseJsonc(readInside(opts.base, process.cwd())),
     values,

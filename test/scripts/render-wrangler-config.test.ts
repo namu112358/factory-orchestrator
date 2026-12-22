@@ -5,7 +5,6 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
-import { authorLookupFor as lookupOf } from "../../scripts/deploy-lookups.ts";
 import {
   type Env,
   lookupsFor,
@@ -700,62 +699,6 @@ describe("lookupsFor（Cloudflare から引くもの）", () => {
       lookupsFor({ ...without(bare, "WORKER_NAME"), D1_DATABASE_NAME: "x_" }),
       undefined,
     );
-  });
-});
-
-describe("authorLookupFor（係の PR の作者の名前を引く App）", () => {
-  const authorLookupFor = (env: Env) => lookupOf((name) => env[name]);
-  const app = {
-    WORKER_VAR_GITHUB_APP_ID: "1",
-    WORKER_SECRET_GITHUB_APP_PRIVATE_KEY: "shared",
-  };
-  const api = "https://api.github.com";
-
-  it("App が無ければ引かない（PR は係が作る）", () => {
-    assert.equal(authorLookupFor(FULL), undefined);
-    assert.equal(authorLookupFor({ ...FULL, WORKER_VAR_GITHUB_APP_ID: "1" }), undefined);
-  });
-
-  it("GITHUB_PR_APP_ID が無ければ、読み書きの App から引く", () => {
-    assert.deepEqual(authorLookupFor({ ...FULL, ...app }), { appId: "1", pem: "shared", api });
-    assert.deepEqual(authorLookupFor({ ...FULL, ...app, WORKER_VAR_GITHUB_PR_APP_ID: "1" }), {
-      appId: "1",
-      pem: "shared",
-      api,
-    });
-  });
-
-  it("別の App を名指ししたら、その App の鍵で引く（鍵が無ければ引かない）", () => {
-    const other = { ...FULL, ...app, WORKER_VAR_GITHUB_PR_APP_ID: "2" };
-    assert.equal(authorLookupFor(other), undefined);
-    assert.deepEqual(
-      authorLookupFor({ ...other, WORKER_SECRET_GITHUB_PR_APP_PRIVATE_KEY: "own" }),
-      { appId: "2", pem: "own", api },
-    );
-  });
-
-  it("作者の名前を置いていれば、引かない", () => {
-    assert.equal(
-      authorLookupFor({ ...FULL, ...app, WORKER_VAR_ROUTINE_PR_AUTHOR: "example[bot]" }),
-      undefined,
-    );
-  });
-
-  it("引いた名前を変数に入れる（置いた名前が先）", () => {
-    const derived = { prAuthor: "example-app[bot]" };
-    const r = renderConfig(base(), FULL, new Set(), derived);
-    assert.ok(r.ok);
-    assert.equal(r.config.vars["ROUTINE_PR_AUTHOR"], "example-app[bot]");
-    assert.ok(r.names.vars.includes("ROUTINE_PR_AUTHOR"));
-    assert.ok(r.given.includes("WORKER_VAR_ROUTINE_PR_AUTHOR（GitHub App から引いた）"));
-    const placed = renderConfig(
-      base(),
-      { ...FULL, WORKER_VAR_ROUTINE_PR_AUTHOR: "placed[bot]" },
-      new Set(),
-      derived,
-    );
-    assert.ok(placed.ok);
-    assert.equal(placed.config.vars["ROUTINE_PR_AUTHOR"], "placed[bot]");
   });
 });
 

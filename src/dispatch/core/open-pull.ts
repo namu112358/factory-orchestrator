@@ -36,7 +36,7 @@ export type PrAppEnv = {
 
 /**
  * PR を作る App の ID。GITHUB_PR_APP_ID は、PR を別の App に作らせるときだけ置く。無ければ読み書きの App
- * （App を 1 つ入れれば、PR までその App で作る。作者の名前 ROUTINE_PR_AUTHOR は、配りが App の slug から入れる）
+ * （App を 1 つ入れれば、PR までその App で作る）
  */
 export const prAppId = (env: PrAppEnv): string =>
   (env.GITHUB_PR_APP_ID?.trim() ?? "") || (env.GITHUB_APP_ID?.trim() ?? "");
@@ -44,16 +44,14 @@ export const prAppId = (env: PrAppEnv): string =>
 /**
  * PR を作る App の秘密鍵。PR を作る App が読み書きの App と同じなら、読み書きの App の鍵を使う（同じ鍵を 2 か所に置かせない）。
  * 別の App だったころの GITHUB_PR_APP_PRIVATE_KEY は、GitHub の環境から消しても Cloudflare に残る（配りは秘密の値を消さない）
- * ので、ID が同じなら読み書きの App の鍵を先にする
+ * ので、ID が同じなら読み書きの App の鍵を先にし、GITHUB_PR_APP_ID が無ければ残った鍵には倒さない（ID と合わない鍵で app と答えない）
  */
 export const prAppKey = (env: PrAppEnv): string => {
+  const shared = env.GITHUB_APP_PRIVATE_KEY ?? "";
+  const separate = (env.GITHUB_PR_APP_ID?.trim() ?? "") !== "";
+  if (!separate) return shared;
   const own = env.GITHUB_PR_APP_PRIVATE_KEY ?? "";
-  const appId = prAppId(env);
-  const shared =
-    appId !== "" && appId === (env.GITHUB_APP_ID?.trim() ?? "")
-      ? (env.GITHUB_APP_PRIVATE_KEY ?? "")
-      : "";
-  return shared || own;
+  return prAppId(env) === (env.GITHUB_APP_ID?.trim() ?? "") ? shared || own : own;
 };
 
 /**

@@ -133,7 +133,7 @@ export const GATE_CHECKS: readonly { name: string; appSlug: string; release: boo
 ];
 
 /**
- * 係の PR の作者。指揮が PR を作る GitHub App の bot（配りが、App の slug から入れる）。環境変数で替えられる既定（core/naming.ts）。
+ * 係の PR の作者。指揮が PR を作る GitHub App の bot。環境変数で替えられる既定（core/naming.ts）。
  * Mergify が自分で列に入れるのは、この作者の PR と持ち主の PR だけ（持ち主の PR は owner の列に入る）。
  * `.mergify.yml` の `author=` を、これに合わせる（test/core/harden.test.ts が確かめる）。Mergify の設定は変数を読めないので、両方に書く。
  */

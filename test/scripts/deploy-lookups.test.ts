@@ -2,7 +2,6 @@
  * 置いていない配りの値を Cloudflare から引く決め方。値はすべて作り物。
  */
 import assert from "node:assert/strict";
-import { createVerify, generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,11 +9,8 @@ import { describe, it, type TestContext } from "node:test";
 
 import {
   type Answer,
-  appJwt,
   databaseIdOf,
   derive,
-  derivePrAuthor,
-  prAuthorOf,
   lookup,
   subdomainOf,
   workerUrl,
@@ -212,73 +208,5 @@ describe("derive", () => {
     assert.deepEqual(errors, [
       "CLOUDFLARE_API_TOKEN が無いので、置いていない値を Cloudflare から引けない",
     ]);
-  });
-});
-
-describe("係の PR の作者の名前（PR を作る App から引く）", () => {
-  const app = { appId: "12345", pem: "unused", api: "https://github.invalid" };
-  const answering = (answer: Answer) => {
-    const asked: string[] = [];
-    const get = (path: string): Promise<Answer> => {
-      asked.push(path);
-      return Promise.resolve(answer);
-    };
-    return { asked, get };
-  };
-
-  it("App の slug に [bot] を付ける", () => {
-    assert.deepEqual(prAuthorOf({ status: 200, body: { slug: "example-app" } }), {
-      ok: true,
-      value: "example-app[bot]",
-    });
-  });
-
-  it("読めない答えは、理由を返す（値を当てない）", () => {
-    assert.match(reasonOf(prAuthorOf({ status: 0, body: undefined })), /届かない/u);
-    assert.match(reasonOf(prAuthorOf({ status: 401, body: undefined })), /合わない/u);
-    assert.match(reasonOf(prAuthorOf({ status: 500, body: undefined })), /HTTP 500/u);
-    assert.match(reasonOf(prAuthorOf({ status: 200, body: { slug: "a b" } })), /読めない/u);
-    assert.match(reasonOf(prAuthorOf({ status: 200, body: {} })), /読めない/u);
-  });
-
-  it("App が無ければ引かない。あれば GET /app を 1 回読む", async () => {
-    const errors: string[] = [];
-    assert.equal(await derivePrAuthor(undefined, errors), undefined);
-    const { asked, get } = answering({ status: 200, body: { slug: "example-app" } });
-    assert.equal(await derivePrAuthor(app, errors, get), "example-app[bot]");
-    assert.deepEqual(asked, ["/app"]);
-    assert.deepEqual(errors, []);
-  });
-
-  it("引けなければ、置く名前を添えて誤りにする", async () => {
-    const errors: string[] = [];
-    const { get } = answering({ status: 401, body: undefined });
-    assert.equal(await derivePrAuthor(app, errors, get), undefined);
-    assert.equal(errors.length, 1);
-    assert.match(errors[0] ?? "", /WORKER_VAR_ROUTINE_PR_AUTHOR/u);
-    const unreadable: string[] = [];
-    assert.equal(await derivePrAuthor(app, unreadable), undefined);
-    assert.match(unreadable[0] ?? "", /秘密鍵を読めない/u);
-  });
-
-  it("JWT は、GitHub が渡す形（PKCS#1）の鍵でも署名でき、改行が 2 字の形でも読む", () => {
-    const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-    const pem = privateKey.export({ type: "pkcs1", format: "pem" });
-    const now = Date.UTC(2026, 0, 1);
-    for (const key of [pem, pem.replaceAll("\n", String.raw`\n`)]) {
-      const jwt = appJwt("12345", key, now) ?? "";
-      const [header = "", payload = "", signature = ""] = jwt.split(".");
-      assert.deepEqual(JSON.parse(Buffer.from(payload, "base64url").toString()), {
-        iat: now / 1000 - 60,
-        exp: now / 1000 + 540,
-        iss: "12345",
-      });
-      assert.ok(
-        createVerify("RSA-SHA256")
-          .update(`${header}.${payload}`)
-          .verify(publicKey, Buffer.from(signature, "base64url")),
-      );
-    }
-    assert.equal(appJwt("12345", "not a key", now), undefined);
   });
 });
