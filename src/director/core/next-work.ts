@@ -1,5 +1,5 @@
 import type { LabelFlags } from "../../flow/core/labels.ts";
-import { autoRefinable } from "../../flow/core/triage.ts";
+import { autoRefinable, excluded } from "../../flow/core/triage.ts";
 import type { Job, Phase, RunEnd } from "../../flow/core/types.ts";
 import type { AuthorTrust } from "../../github/core/observe.ts";
 
@@ -18,6 +18,13 @@ export function noRunsYet(ledger: {
 export type AutoSkip = Exclude<AuthorTrust, "trusted">;
 
 /**
+ * 優先度のラベルで自動で拾ってよいか。書いた人を信頼できない Issue は、自動では拾わない（人が付けた next:refine などの札は、
+ * 書いた人を問わず進める）。信頼が無い姿は確かめられなかったとして拾わない
+ */
+export const autoPick = (options: { autoRefine?: boolean }, issue: { authorTrust?: AuthorTrust }) =>
+  options.autoRefine === true && (issue.authorTrust ?? "unverified") === "trusted";
+
+/**
  * 自動で拾える新しい Issue（係の回も PR も無い、開いた autoRefinable の Issue）を、書いた人を信頼できずに拾わなかった理由。
  * d は書いた人を信頼しないで決めた結果で、何もせず人の番にいるときだけ答える（人が next:refine を付けたものは仕事になる）。
  * 拾った・拾わない理由が無ければ null
@@ -26,7 +33,7 @@ export function autoSkipOf(
   d: { phase: Phase; job: Job | null; wait: unknown },
   issue: { open: boolean; pull: unknown; labels: readonly string[]; authorTrust?: AuthorTrust },
   ledger: Parameters<typeof noRunsYet>[0],
-  autoRefine: boolean,
+  { autoRefine }: { autoRefine?: boolean },
 ): AutoSkip | null {
   const trust = issue.authorTrust ?? "unverified";
   if (!autoRefine || trust === "trusted" || !autoRefinable(issue.labels)) return null;
@@ -60,3 +67,10 @@ export function nextWork(
  */
 export const blockedStart = (job: Job | null, blockedBy = 0): number =>
   job === "refine" || job === "implement" ? blockedBy : 0;
+
+/**
+ * 実装しない種類（flow.json の triage の exclude）は、人や回が合図を付けても新しく着手しない（Epic まるごとを 1 本の PR に
+ * しない）。直し・起こし直しは止めない（blockedStart と同じ）
+ */
+export const excludedStart = (job: Job | null, labels: readonly string[]): boolean =>
+  (job === "refine" || job === "implement") && excluded(labels);

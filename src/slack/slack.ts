@@ -1,10 +1,12 @@
 import { RequestError } from "@octokit/request-error";
 
-import { DIRECTOR_NAME, isShadow } from "../director/contract.ts";
+import { isShadow } from "../director/contract.ts";
 import { backoffSeconds, DEFAULT_RETRY_AFTER_SECONDS } from "../dispatch/core/dispatch.ts";
 import { type GithubClient, githubClient, shownError } from "../github/client.ts";
 import { readToken, type WriteTokenEnv } from "../github/read-token.ts";
+import { routePrefix } from "../repository/core/registry.ts";
 import { repositoryOf } from "../repository/repository.ts";
+import { directorOf } from "../repository/scope.ts";
 import { reconcileWindow } from "./core/reconcile-window.ts";
 import {
   classifySlack,
@@ -401,6 +403,7 @@ async function handleDm(
   const question = await readQuestion(target.github, notice);
   const input = {
     repository: env.GITHUB_REPOSITORY ?? "",
+    scoped: routePrefix(env) !== "",
     issue: notice.issue,
     title: target.meta.title,
     reason: notice.reason,
@@ -495,7 +498,7 @@ export async function handleSlackBatch(
   deps: Partial<SlackDeps> & { director?: NoticeDirector } = {},
 ): Promise<void> {
   const d = { ...defaultDeps(), ...deps };
-  const director = deps.director ?? env.DIRECTOR.getByName(DIRECTOR_NAME);
+  const director = deps.director ?? directorOf(env);
   for (const message of batch.messages) {
     const notice = message.body;
     if (!isSlackNotice(notice)) {
@@ -560,7 +563,7 @@ export async function runDigest(
   env: Env,
   scheduledTime: number,
   metas: readonly IssueMeta[] | null,
-  director: DigestDirector = env.DIRECTOR.getByName(DIRECTOR_NAME),
+  director: DigestDirector = directorOf(env),
 ): Promise<DigestRun> {
   if (metas === null) return { status: "no-github", count: 0 };
   const made = digest(

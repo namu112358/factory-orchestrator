@@ -29,7 +29,7 @@ merge_protections:
       - base=main
       - -head~=^release-please--
       - head-repo-full-name=namu112358/factory-orchestrator
-      - author=factory-coding-agent-pr[bot]
+      - author=n-factory-orchestrator[bot]
     success_conditions:
       - check-success=@github-actions/check
   # main の必須チェック（src/flow/core/rules.ts の GATE_CHECKS と CI の check）。人が手で押すマージも止めるため、GitHub の ruleset では
@@ -86,7 +86,7 @@ merge_protections_settings:
     - head-repo-full-name=namu112358/factory-orchestrator
     # 係の bot が作った PR と、持ち主が出した PR だけ（持ち主の PR は owner の列に入る）
     - or:
-        - author=factory-coding-agent-pr[bot]
+        - author=n-factory-orchestrator[bot]
         - author=namu112358
 
 queue_rules:
@@ -97,7 +97,7 @@ queue_rules:
       - -draft
       - -head~=^release-please--
       - head-repo-full-name=namu112358/factory-orchestrator
-      - author=factory-coding-agent-pr[bot]
+      - author=n-factory-orchestrator[bot]
       - check-success=@github-actions/check
       - check-success=@github-actions/pr-title
       - check-success=@pullfrog/pullfrog-approval
@@ -110,7 +110,7 @@ queue_rules:
       - "#changes-requested-reviews-by=0"
     merge_conditions:
       - head-repo-full-name=namu112358/factory-orchestrator
-      - author=factory-coding-agent-pr[bot]
+      - author=n-factory-orchestrator[bot]
       - check-success=@github-actions/check
   # 版の PR は auto_merge_conditions に合わないので、自分では列に入らない。`@mergifyio queue` のコメントで、queue_conditions の
   # 合う最初の列（default は版の PR を外すので、こちら）に入る。版の PR は release-please が GITHUB_TOKEN で作るので

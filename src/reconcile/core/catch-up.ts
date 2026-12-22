@@ -2,7 +2,8 @@
  * 指揮が書けない状態から戻ったときの追いつき。
  * - 戻りの判定: D1 に書けない（d1_status の failing）→ 書ける、と、書く量の絞り（core/throttle.ts）が日替わりで解けたとき。
  * - 追いつき待ちの印: 戻りを見つけたら 1 行で立て、印がある最初の回で開いている Issue を全部見直しに積み、印を下ろす。
- * - 落とした Webhook の数え方: リポジトリの Webhook の配達の一覧から、書けなくなった時刻以降の 2xx でない配達を数える。
+ * - 落とした Webhook の数え方: リポジトリの Webhook（無ければ GitHub App の Webhook）の配達の一覧から、書けなくなった時刻以降の
+ *   2xx でない配達を数える。App の配達はアカウントの全部のリポジトリの分が混ざるので、このリポジトリの分だけを数える。
  */
 import * as v from "valibot";
 
@@ -55,41 +56,66 @@ export type DeliveryReadFailure =
 
 const hookRow = record({ id: idField, config: nested({ url: text }) });
 
-const deliveryRow = record({ delivered_at: isoTime, status_code: orNull(v.number()) });
+const deliveryRow = record({
+  delivered_at: isoTime,
+  status_code: orNull(v.number()),
+  repository_id: idField,
+});
 
-/** Webhook の config.url の道がこれで終わるものを探す */
+/** Webhook の config.url の道がこれで終わるものを受け口と見る */
 const INGEST_PATH = "/github";
+
+/** Webhook の config.url が受け口を指すか */
+export function isIngestUrl(url: string | null): boolean {
+  if (url === null) return false;
+  let path: string;
+  try {
+    path = new URL(url).pathname;
+  } catch {
+    return false;
+  }
+  return path.replace(/(?<!\/)\/+$/u, "").endsWith(INGEST_PATH);
+}
 
 /** `GET /repos/{owner}/{repo}/hooks` の答えを読む */
 export function findHookId(json: unknown): { id: number } | { failure: "not-found" | "ambiguous" } {
   const ids = v.parse(rows(hookRow), json).flatMap((r): number[] => {
     const id = r?.id ?? null;
-    const url = r?.config.url ?? null;
-    if (id === null || url === null) return [];
-    let path: string;
-    try {
-      path = new URL(url).pathname;
-    } catch {
-      return [];
-    }
-    return path.replace(/(?<!\/)\/+$/u, "").endsWith(INGEST_PATH) ? [id] : [];
+    return id !== null && isIngestUrl(r?.config.url ?? null) ? [id] : [];
   });
   if (ids.length > 1) return { failure: "ambiguous" };
   const [id] = ids;
   return id === undefined ? { failure: "not-found" } : { id };
 }
 
+/** `GET /app/hook/config` の答えが受け口を指すか */
+export const appHookIsIngest = (json: unknown): boolean =>
+  isIngestUrl(v.parse(nested({ url: text }), json).url);
+
+/** `GET /repos/{owner}/{repo}` の答えの id（読めなければ null） */
+export const repositoryIdOf = (json: unknown): number | null =>
+  v.parse(nested({ id: idField }), json).id;
+
 /** reachedSince: since より前の配達に出会った（次のページは読まない） */
 export type DeliveryPage = { failed: number; reachedSince: boolean };
 
-/** `GET /repos/{owner}/{repo}/hooks/{id}/deliveries` の 1 ページは新しい順なので、since より前の配達に出たら止める */
-export function countFailedDeliveries(json: unknown, since: number): DeliveryPage {
+/**
+ * 配達の一覧（`GET /repos/{owner}/{repo}/hooks/{id}/deliveries`・`GET /app/hook/deliveries`）の 1 ページは新しい順なので、
+ * since より前の配達に出たら止める。repositoryId を渡すと、repository_id がそれと同じ行だけを数える
+ * （since に届いたかは、ほかのリポジトリの行も含めて見る）
+ */
+export function countFailedDeliveries(
+  json: unknown,
+  since: number,
+  repositoryId?: number,
+): DeliveryPage {
   let failed = 0;
   if (!Array.isArray(json)) return { failed, reachedSince: true };
   for (const r of v.parse(rows(deliveryRow), json)) {
     const at = r?.delivered_at ?? null;
     if (at === null) continue;
     if (at < since) return { failed, reachedSince: true };
+    if (repositoryId !== undefined && r?.repository_id !== repositoryId) continue;
     const status = r?.status_code ?? null;
     if (status === null || status < 200 || status >= 300) failed++;
   }

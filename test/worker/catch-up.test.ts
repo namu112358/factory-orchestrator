@@ -2,14 +2,17 @@
  * 書けない状態から戻ったときの追いつき。D1 に書けない状態・書く量の絞りから戻った最初の回で、
  * 開いている Issue を全部見直しに積み（2 回め以降は積まない）、書けなくなった時刻以降に失敗した Webhook の配達を数えて
  * `GET /state` の `catchUp` に出す。印は指揮の作り直しをまたいで残り、1 回だけ使われる。配達の一覧を読めなくても見直しは進む。
+ * リポジトリの受け口の Webhook が無ければ、受け口を指す GitHub App の Webhook の配達を、このリポジトリの分だけ数える。
  */
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RETRY_MS } from "../../src/director/director.ts";
+import { forgetReadTokens } from "../../src/github/read-token.ts";
 import { handleState } from "../../src/telemetry/state.ts";
+import { testAppPem } from "./support/app-key.ts";
 import { clearRecords, Factory, MIN } from "./support/factory.ts";
-import { FAKE_REPOSITORY } from "./support/fake-github.ts";
+import { FAKE_INSTALLATION_TOKEN, FAKE_REPOSITORY } from "./support/fake-github.ts";
 import { GO } from "./support/plan-flow.ts";
 
 beforeEach(async () => {
@@ -322,5 +325,154 @@ describe("落とした Webhook を数える（Issue #327）", () => {
       unreadable: "no-token",
     });
     expect(openListReads(f) + deliveryReads(f)).toBe(0);
+  });
+});
+
+describe("GitHub App の Webhook の配達を数える（Issue #835）", () => {
+  beforeEach(() => {
+    forgetReadTokens();
+  });
+
+  const OTHER_REPOSITORY_ID = 9999;
+
+  /** App の値を置き、App の Webhook を受け口に向ける */
+  async function appFactory(): Promise<Factory> {
+    const f = await Factory.create("live");
+    f.extraVars = { GITHUB_APP_ID: "12345", GITHUB_APP_PRIVATE_KEY: await testAppPem() };
+    f.github.labels.set(3278, new Set(GO));
+    f.github.appHookUrl = "https://worker.example/github";
+    return f;
+  }
+
+  const appCalls = (f: Factory) =>
+    f.github.authorizations.filter((c) => c.path.startsWith("/app/hook/"));
+
+  const appDeliveryReads = (f: Factory) =>
+    appCalls(f).filter((c) => c.path === "/app/hook/deliveries").length;
+
+  const delivery = (id: number, at: number, status: number, repositoryId: number | null) => ({
+    id,
+    delivered_at: new Date(at).toISOString(),
+    status_code: status,
+    repository_id: repositoryId,
+  });
+
+  it("このリポジトリの、書けなくなった時刻以降の 2xx でない配達だけを数え、1 ページめがほかのリポジトリだけでも次のページを読む", async () => {
+    const f = await appFactory();
+    const own = f.github.repositoryId;
+    const since = await d1GoesDown(f);
+    f.github.appDeliveries.push(
+      // 1 ページめ（100 件）は、ほかのリポジトリの失敗だけ
+      ...Array.from({ length: 100 }, (_, i) =>
+        delivery(5000 + i, since + (300 - i) * 1000, 502, OTHER_REPOSITORY_ID),
+      ),
+      delivery(1, since + 90_000, 500, own),
+      delivery(2, since + 80_000, 200, own),
+      delivery(3, since + 70_000, 0, own),
+      delivery(4, since + 60_000, 500, null),
+      delivery(5, since - 1000, 500, own),
+      delivery(6, since - 2000, 500, own),
+    );
+
+    await d1ComesBack(f);
+    expect(appDeliveryReads(f), "since に届くまで 2 ページ読む").toBe(2);
+    expect(deliveryReads(f), "リポジトリの Webhook の配達は読まない").toBe(0);
+    for (const call of appCalls(f)) {
+      expect(call.authorization, call.path).toMatch(/^bearer [\w-]+\.[\w-]+\.[\w-]+$/iu);
+      expect(call.authorization, "インストールのトークンでない").not.toContain(
+        FAKE_INSTALLATION_TOKEN,
+      );
+    }
+    expect((await stateOf(f)).catchUp.last).toMatchObject({
+      since,
+      dropped: 2,
+      complete: true,
+      unreadable: null,
+      sweepStatus: "ok",
+      swept: 1,
+    });
+  });
+
+  it("5 ページで since に届かなければ complete: false", async () => {
+    const f = await appFactory();
+    const since = await d1GoesDown(f);
+    f.github.appDeliveries.push(
+      ...Array.from({ length: 501 }, (_, i) =>
+        delivery(5000 + i, since + (600 - i) * 1000, 502, OTHER_REPOSITORY_ID),
+      ),
+    );
+
+    await d1ComesBack(f);
+    expect(appDeliveryReads(f), "6 ページめは読まない").toBe(5);
+    expect((await stateOf(f)).catchUp.last).toMatchObject({
+      dropped: 0,
+      complete: false,
+      unreadable: null,
+    });
+  });
+
+  it("リポジトリの受け口の Webhook が 1 つあれば、App の口を呼ばずに、その配達を数える", async () => {
+    const f = await appFactory();
+    f.github.hooks.push(INGEST_HOOK);
+    const since = await d1GoesDown(f);
+    f.github.deliveries.set(INGEST_HOOK.id, [
+      { id: 1, delivered_at: new Date(since + 1000).toISOString(), status_code: 502 },
+    ]);
+    f.github.appDeliveries.push(delivery(2, since + 1000, 502, f.github.repositoryId));
+
+    await d1ComesBack(f);
+    expect(appCalls(f)).toEqual([]);
+    expect((await stateOf(f)).catchUp.last).toMatchObject({ dropped: 1, unreadable: null });
+  });
+
+  it("リポジトリの Webhook の一覧が 403 でも、App が受け口を指していれば数える", async () => {
+    const f = await appFactory();
+    f.github.hooksStatus = 403;
+    const since = await d1GoesDown(f);
+    f.github.appDeliveries.push(delivery(1, since + 1000, 502, f.github.repositoryId));
+
+    await d1ComesBack(f);
+    expect((await stateOf(f)).catchUp.last).toMatchObject({
+      dropped: 1,
+      complete: true,
+      unreadable: null,
+    });
+  });
+
+  it.each([
+    { name: "一覧が 403", hooksStatus: 403, reason: "forbidden" },
+    { name: "受け口の Webhook が無い", hooksStatus: null, reason: "not-found" },
+  ])(
+    "App の Webhook が受け口を指さない（$name）なら、配達を読まずに今までの理由を出す",
+    async (c) => {
+      const f = await appFactory();
+      f.github.appHookUrl = "https://ci.example/hook";
+      f.github.hooksStatus = c.hooksStatus;
+      await d1GoesDown(f);
+      await d1ComesBack(f);
+      expect(appDeliveryReads(f)).toBe(0);
+      expect((await stateOf(f)).catchUp.last).toMatchObject({
+        dropped: null,
+        unreadable: c.reason,
+      });
+    },
+  );
+
+  it("App の配達の一覧が 500 なら api-error を出し、見直しは進み、印は下りる", async () => {
+    const f = await appFactory();
+    f.github.appDeliveriesStatus = 500;
+    await d1GoesDown(f);
+    await d1ComesBack(f);
+
+    const body = await stateOf(f);
+    expect(body.catchUp.pending, "印は下ろす").toBeNull();
+    expect(body.catchUp.last).toMatchObject({
+      dropped: null,
+      complete: false,
+      unreadable: "api-error",
+      sweepStatus: "ok",
+      swept: 1,
+    });
+    expect(await f.planOf(3278), "見直しは進む").toMatchObject({ phase: "implement-wait" });
   });
 });

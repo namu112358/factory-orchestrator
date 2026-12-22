@@ -61,7 +61,6 @@
 
   // 設定の値。DIRECTOR_MODE が "live" のときだけ、指揮が決めた「すること」を送る口（src/dispatch/dispatch.ts）に渡す。
   // ほかの値（既定の "shadow"）のときは影で、するはずだったことを D1 の director_actions に残すだけ
-  // GITHUB_REPOSITORY は、毎時の突き合わせで読むリポジトリ（owner/name）。空のときは突き合わせを飛ばす
   "vars": {
     "DIRECTOR_MODE": "shadow",
     // 既定の口（登録の無い人の Issue を起動する Routine）の起動の送り先。空なら既定の口は無く、登録の無い人の Issue は
@@ -71,7 +70,7 @@
     "ROUTINE_FIRE_BETA": "experimental-cc-routine-2026-04-01",
     // 仮: この Worker の URL（/fire の本文に、/claim の送り先として入れる）
     "WORKER_PUBLIC_URL": "https://routines-metrics.example.workers.dev",
-    // 仮: 指揮が読み、ラベルを写すリポジトリ（owner/name）
+    // 台帳に行を持たずに動かすリポジトリ（owner/name）。空なら、台帳のリポジトリ（GitHub App を入れたもの）だけを見る
     "GITHUB_REPOSITORY": "",
     "GITHUB_API_URL": "https://api.github.com",
   },

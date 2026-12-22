@@ -5,11 +5,16 @@
 //
 // 外へ送るコマンド（git push・PR を作る・変える gh・書き込みの gh api・送りとマージの gh stack）のときだけ、係の `POST /owner` に聞く。
 // stale なら断る。current・unknown・環境変数が無い・係に届かない・答えが遅い（2 秒）なら通す（係の仕事ではないセッションを止めない）。
+// 聞くときは、`/claim` の答え（/tmp/claim.json）の回ごとの札と Issue・回を送る。無ければ、共有の合言葉（FACTORY_CLAIM_KEY。移す間だけ）。
 
-import { realpathSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const TIMEOUT_MS = 2_000;
+/** 指示文が `/claim` の答えを置く場所（クラウドの環境では /tmp/claim.json。試験は FACTORY_CLAIM_FILE で替える） */
+const CLAIM_FILE_NAME = "claim.json";
 const SESSION_ID = /^[A-Za-z0-9_.:-]{1,200}$/;
 const MAX_DEPTH = 3;
 
@@ -315,12 +320,48 @@ export function ownerBody(input, env) {
     : { session_id: first };
 }
 
-async function ask(send, url, key, body) {
+/**
+ * `/claim` の答えから、回ごとの札と Issue・回を取る（取れた回でなければ null）
+ * @param {any} claim
+ */
+export function runCredential(claim) {
+  const { token, issue, run, claimed } = claim ?? {};
+  if (claimed !== true || typeof token !== "string" || token.length === 0) return null;
+  if (!Number.isInteger(issue) || !Number.isInteger(run) || issue < 1 || run < 1) return null;
+  return { token, issue, run };
+}
+
+/**
+ * `/claim` の答え（読めなければ null）
+ * @param {Record<string, string | undefined>} env
+ */
+function readClaim(env) {
+  const file = env.FACTORY_CLAIM_FILE || join(tmpdir(), CLAIM_FILE_NAME);
+  try {
+    // だれでも書ける場所なので、ほかの利用者が置いたファイル・シンボリックリンクは読まない
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.uid !== process.getuid?.()) return null;
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 鍵は口ごとのヘッダで送る（同じホストへの Authorization には、プロキシが別の鍵を差し込むことがある）
+ * 札と合言葉の両方があれば両方を送る（札を知らない前の版の Worker は、合言葉と session_id で答える。新しい版は札を先に見る）
+ * @param {{ token?: string, key?: string }} auth
+ */
+const authHeader = ({ token, key }) => ({
+  ...(token ? { "x-factory-done-token": token } : {}),
+  ...(key ? { "x-factory-claim-key": key } : {}),
+});
+
+async function ask(send, url, auth, body) {
   try {
     const res = await send(`${url.replace(/(?<!\/)\/+$/, "")}/owner`, {
       method: "POST",
-      // 鍵は口ごとのヘッダで送る（同じホストへの Authorization には、プロキシが別の鍵を差し込むことがある）
-      headers: { "content-type": "application/json", "x-factory-claim-key": key },
+      headers: { "content-type": "application/json", ...authHeader(auth) },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(TIMEOUT_MS),
       redirect: "error",
@@ -337,9 +378,9 @@ async function ask(send, url, key, body) {
 }
 
 /**
- * フックの判定。外へ送らないコマンド・環境変数が無いときは、係に聞かない。
+ * フックの判定。外へ送らないコマンド・送り先が無い・札も合言葉も無いときは、係に聞かない。
  * @param {any} input フックの標準入力の JSON
- * @param {{ env?: Record<string, string | undefined>, send?: (url: string, init: any) => Promise<any> }} deps
+ * @param {{ env?: Record<string, string | undefined>, send?: (url: string, init: any) => Promise<any>, claim?: () => any }} deps
  * @returns {Promise<{ decision: "pass" | "deny", asked: boolean, note?: string }>}
  */
 export async function decide(input, deps = {}) {
@@ -349,10 +390,13 @@ export async function decide(input, deps = {}) {
     return { decision: "pass", asked: false };
   }
   const { FACTORY_WORKER_URL: url, FACTORY_CLAIM_KEY: key } = env;
-  if (!url || !key) return { decision: "pass", asked: false };
+  const run = url ? runCredential(deps.claim ? deps.claim() : readClaim(env)) : null;
+  if (!url || (!run && !key)) return { decision: "pass", asked: false };
   const body = ownerBody(input, env);
   if (!body) return { decision: "pass", asked: false, note: "セッションの ID が無いので、係に聞かずに通します" };
-  const answer = await ask(send, url, key, body);
+  const answer = run
+    ? await ask(send, url, { token: run.token, key }, { ...body, issue: run.issue, run: run.run })
+    : await ask(send, url, { key }, body);
   if (answer.error) return { decision: "pass", asked: true, note: `${answer.error}。通します` };
   return { decision: answer.owner === "stale" ? "deny" : "pass", asked: true };
 }

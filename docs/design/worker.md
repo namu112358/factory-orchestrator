@@ -105,10 +105,10 @@ Worker が外に見せる口（道）と、指揮から外へ出る仕事（起�
 
 起動した Routine のセッションが呼びます。手順の案は `docs/routine/prompt.md` にあります。
 
-| 道            | 確かめること                                                               | 本文                                               |
-| ------------- | -------------------------------------------------------------------------- | -------------------------------------------------- |
-| `POST /claim` | `X-Factory-Claim-Key: <鍵>`（`ROUTINE_CLAIM_KEY`。時間の差が出ない比べ方） | `{ "issue": 7, "run": 2, "session_id": "<任意>" }` |
-| `POST /done`  | `X-Factory-Done-Token: <合言葉>`（`/claim` が返した `token`）              | `{ "issue": 7, "run": 2, "outcome": "..." }`       |
+| 道            | 確かめること                                                                                                                         | 本文                                               |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------- |
+| `POST /claim` | `X-Factory-Claim-Token: <札>`（起動の文の `claim_token`）。移す間は、札が無ければ `X-Factory-Claim-Key: <鍵>`（`ROUTINE_CLAIM_KEY`） | `{ "issue": 7, "run": 2, "session_id": "<任意>" }` |
+| `POST /done`  | `X-Factory-Done-Token: <合言葉>`（`/claim` が返した `token`）                                                                        | `{ "issue": 7, "run": 2, "outcome": "..." }`       |
 
 - 3 つの口（`/claim`・`/done`・`/signal`）は、口ごとのヘッダがあれば、それだけで通す・断るを決めます。無いときだけ `Authorization: Bearer` を見ます。クラウドの環境では、ネットワークの秘密の値を置いたホストへの `Authorization` を、プロキシが OTLP の鍵で上書きするので、Routine のセッションとフックは口ごとのヘッダで送ります（`Authorization` に別の口の鍵が入っていても、口のヘッダだけで決まる）。
 - `/claim` の `session_id` は任意です（Routine のセッションの ID。英数字と `_`・`-`・`.`・`:` の 200 文字まで。形が合わなければ 400）。`routine_claims.session_id` に残し、OpenTelemetry の記録（`otel_events.session_id`）を Issue と回に結ぶのに使います。
@@ -120,10 +120,19 @@ Worker が外に見せる口（道）と、指揮から外へ出る仕事（起�
 { "claimed": false, "action": "exit" }
 ```
 
-`pr_creator` は、PR を作る App（`GITHUB_PR_APP_ID` と秘密鍵。秘密鍵は `GITHUB_PR_APP_PRIVATE_KEY` で、ID が `GITHUB_APP_ID` と同じなら `GITHUB_APP_PRIVATE_KEY` でもよい）がそろい、`GITHUB_REPOSITORY` が読めれば `app`、ほかは `routine` です。`app` のとき、係は PR を作らず、`/done` の `pull_request` で渡します（下）。
+`pr_creator` は、PR を作る App（`GITHUB_PR_APP_ID`。無ければ読み書きの App の `GITHUB_APP_ID`）と秘密鍵（読み書きの App と同じ App なら `GITHUB_APP_PRIVATE_KEY`、別の App なら `GITHUB_PR_APP_PRIVATE_KEY`）がそろい、`GITHUB_REPOSITORY` が読めれば `app`、ほかは `routine` です。`app` のとき、係は PR を作らず、`/done` の `pull_request` で渡します（下）。
 
 - 取れるのは、台帳のいちばん新しい回で、まだ終わらず取られていないときだけです。取った後は、生存の知らせで最後の生存の時刻を進めます（取ってから・最後の生存から 20 分で、見直しが期限切れとして出し直す）。
 - 合言葉は 32 バイトの乱数（base64url）です。指揮は SHA-256 だけを持ちます。
+
+### 起動の札
+
+共有の合言葉は、どの Issue・どの回でも名乗れて、変わりません。漏れると、起動の直後に本物より先に名乗って回を横取りし（回は先に取ったほうが勝つ）、返る合言葉で好きな終わり方を送れます。そこで `/fire` を呼ぶたびに、指揮がその回だけの札（合言葉と同じ作り）を作り、起動の文に入れます。指揮は SHA-256 と期限（起動から `START_DEADLINE_MS`）だけを Durable Object に持ちます。
+
+- 札は、その Issue と回に合い、期限内で、まだ使われていないときだけ通し、使った印を付けます。使った札は、使ったのと同じ `session_id` の取り直しだけを、期限を見ずに通します（取り直しは作業の途中にも起きる。回が終わっていれば、取り直しそのものが断る）。合わない・期限切れ・使われた札は 401（理由は `bad-key`・`expired`・`used`）です。
+- 起動し直し（429・5xx）では札を作り直し、前の札は効かなくなります（前の起動で実はできていたセッションは、名乗れずに降りる）。
+- 残る弱さ: 札は起動の文に入るので、そのセッションの会話には見えます。漏れても使えるのは、その回の期限の中で、本物より先に 1 度だけです。
+- 移す間は、札の無い `/claim` を共有の合言葉で通します。どちらで通したかは、取った回ごとに残し（`GET /state` の `claimAuth`）、`/claim` のたびにログにも出します。
 
 `/done` の `outcome` は、`src/flow/core/flow.json` の `ends` のうち `by` が `routine` のもので、回を取ったときの仕事が受けるもの（`jobs`）です。答えは 200 の `{ "done": true, "issue": 7, "run": 2, "outcome": "..." }` で、同じ `/done` を 2 回受けても答えも台帳も同じです。合言葉が合わなければ 401、回が古い（期限切れで出し直した後など）か前に違う終わり方を受けていれば 409、本文の形が合わなければ 400 です。
 
@@ -131,13 +140,13 @@ Worker が外に見せる口（道）と、指揮から外へ出る仕事（起�
 
 ## `POST /owner`（古い回のセッションが降りる。Issue #65）
 
-`.claude/hooks/owner-guard.mjs`（PreToolUse の Bash）が、外へ送るコマンド（`git push`・PR を作る・変える `gh pr`・書き込みの `gh api`・送りとマージの `gh stack`）の前に呼びます。鍵は `/claim` と同じ（`X-Factory-Claim-Key`）。本文は `{ "session_id": "...", "env_session_id": "<任意>" }`（形は `/claim` の `session_id` と同じ。合わなければ 400）。`/claim` で名乗った ID で引き、読むだけで番は動かしません。答えは 200 の `{ "owner": "current" | "stale" | "unknown" }` です（判定は `src/dispatch/core/owner.ts`）。
+`.claude/hooks/owner-guard.mjs`（PreToolUse の Bash）が、外へ送るコマンド（`git push`・PR を作る・変える `gh pr`・書き込みの `gh api`・送りとマージの `gh stack`）の前に呼びます。`/claim` が返した合言葉（`X-Factory-Done-Token`）と本文の `issue`・`run` で聞けば、その回が今の回かを答えます（合言葉がその回のものでなければ 401）。フックは `/tmp/claim.json` から取ります。それが無ければ、移す間は鍵を `/claim` と同じ（`X-Factory-Claim-Key`）で受け、本文 `{ "session_id": "...", "env_session_id": "<任意>" }`（形は `/claim` の `session_id` と同じ。合わなければ 400）の、`/claim` で名乗った ID で引きます。どちらも読むだけで番は動かしません。答えは 200 の `{ "owner": "current" | "stale" | "unknown" }` です（判定は `src/dispatch/core/owner.ts`）。
 
 - `current`: その ID がいちばん新しく取った回が、まだ終わっておらず（PR を作った後の `/done` の前を含む）、台帳のいちばん新しい回。
 - `stale`: その ID は回を取ったが、その回が終わった（出し直した・終わりを受けた・人が止めた）。
 - `unknown`: その ID は回を取ったことが無い。ID が 2 つ来たら、どちらかが `current` なら `current`、次に `stale`。
 
-フックは `stale` のときだけ、そのコマンドを断ります（標準出力に PreToolUse の `permissionDecision: "deny"` の JSON、終了コード 2）。環境変数（`FACTORY_WORKER_URL`・`FACTORY_CLAIM_KEY`）が無い・係に届かない・答えが遅い（2 秒）ときは通し、届かなかったことを標準エラーに 1 行出します。断られたセッションの終わり方は `docs/jobs/README.md` にあります。断った要求（401・400）は、口 `owner` として `rejected_requests` に残します（`migrations/0013_rejections_owner.sql`）。
+フックは `stale` のときだけ、そのコマンドを断ります（標準出力に PreToolUse の `permissionDecision: "deny"` の JSON、終了コード 2）。`FACTORY_WORKER_URL` が無い・合言葉も鍵（`FACTORY_CLAIM_KEY`）も無い・係に届かない・答えが遅い（2 秒）ときは通し、届かなかったことを標準エラーに 1 行出します。断られたセッションの終わり方は `docs/jobs/README.md` にあります。断った要求（401・400）は、口 `owner` として `rejected_requests` に残します（`migrations/0013_rejections_owner.sql`）。
 
 ## `GET /state`
 

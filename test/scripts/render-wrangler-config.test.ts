@@ -43,6 +43,11 @@ const errorsOf = (env: Env): string[] => {
   return r.ok ? [] : r.errors;
 };
 
+const missing = (name: string): string =>
+  name === "WORKER_VAR_GITHUB_REPOSITORY"
+    ? `${name} が無い（WORKER_VAR_GITHUB_APP_ID を置けば、無くてよい）`
+    : `${name} が無い`;
+
 describe("parseJsonc", () => {
   it("コメントと終わりのコンマを外して読む", () => {
     assert.deepEqual(parseJsonc('// 頭\n{ "a": 1, /* 間 */ "b": [1, 2,], }\n'), {
@@ -157,18 +162,18 @@ describe("renderConfig", () => {
     "WORKER_VAR_GITHUB_REPOSITORY",
   ]) {
     it(`${name} が欠けたら止まる`, () => {
-      assert.deepEqual(errorsOf(without(FULL, name)), [`${name} が無い`]);
+      assert.deepEqual(errorsOf(without(FULL, name)), [missing(name)]);
     });
 
     it(`${name} が空・空白だけなら欠けたのと同じ`, () => {
-      assert.deepEqual(errorsOf({ ...FULL, [name]: "  " }), [`${name} が無い`]);
+      assert.deepEqual(errorsOf({ ...FULL, [name]: "  " }), [missing(name)]);
     });
   }
 
   it("値が何も無ければ、欠けたものをすべて並べる", () => {
     const errors = errorsOf({});
     assert.equal(errors.length, 6);
-    assert.ok(errors.every((e) => e.endsWith("が無い")));
+    assert.ok(errors.every((e) => e.includes("が無い")));
   });
 
   it("wrangler.jsonc の仮の値のままなら止まる", () => {
@@ -573,6 +578,17 @@ describe("valuesOf（ワークフローが渡す環境の Secrets・Variables）
     assert.ok(r.ok);
     // WORKER_PUBLIC_URL は、置かなければ配りが組み立てる
     assert.deepEqual(r.names.requiredVars, ["GITHUB_REPOSITORY"]);
+  });
+
+  it("GitHub App の ID があれば、リポジトリの名前は無くてよい（どちらも無ければ止める）", () => {
+    const bare = without(FULL, "WORKER_VAR_GITHUB_REPOSITORY");
+    const stopped = renderConfig(base(), bare);
+    assert.equal(stopped.ok, false);
+    assert.deepEqual(stopped.ok ? [] : stopped.errors, [missing("WORKER_VAR_GITHUB_REPOSITORY")]);
+    const r = renderConfig(base(), { ...bare, WORKER_VAR_GITHUB_APP_ID: "12345" });
+    assert.ok(r.ok);
+    assert.equal(r.config.vars["GITHUB_REPOSITORY"], "");
+    assert.deepEqual(r.names.requiredVars, []);
   });
 
   it("値の誤りで止まるときも、名前（置き場の一覧に使う）は返す", () => {

@@ -11,12 +11,14 @@ import {
   fireText,
   isFireRequest,
   isLabelSync,
+  isReadyRequest,
   MAX_BACKOFF_SECONDS,
   MAX_DELAY_SECONDS,
   MAX_RATE_LIMIT_HEADERS,
   MAX_RATE_LIMIT_VALUE,
   parseFireResponse,
   rateLimitResetAt,
+  readyRequestOf,
   retryAfterSeconds,
 } from "../../src/dispatch/core/dispatch.ts";
 
@@ -37,12 +39,13 @@ describe("起動の依頼", () => {
     assert.equal(fireKey({ issue: 7, run: 2, job: "rereview" }), "7:2:rereview");
   });
 
-  it("/fire の本文には Issue の番号・回・/claim の送り先だけを入れる", () => {
-    const text = fireText(7, 2, "https://worker.example/claim");
+  it("/fire の本文には Issue の番号・回・/claim の送り先・起動の札だけを入れる", () => {
+    const text = fireText(7, 2, "https://worker.example/claim", "launch-token");
     assert.deepEqual(JSON.parse(text), {
       issue: 7,
       run: 2,
       claim_url: "https://worker.example/claim",
+      claim_token: "launch-token",
     });
   });
 
@@ -106,6 +109,32 @@ describe("GitHub への写し", () => {
     assert.equal(isLabelSync({ issue: 7, add: ["state:needs-help"], remove, seq: 0 }), false);
     assert.equal(isLabelSync({ issue: 7, add: ["bug"], remove: [], seq: 1 }), false);
     assert.equal(isLabelSync({ issue: 7, add: [] }), false);
+  });
+
+  it("Ready の頼みは、担当者とレビューの欄を持つ（前の版で積んだ、欄の無い頼みも受ける）", () => {
+    const sha = "a".repeat(40);
+    const action = { type: "ready", issue: 7, pr: 30, sha } as const;
+    assert.deepEqual(readyRequestOf(action), {
+      kind: "ready",
+      issue: 7,
+      pr: 30,
+      sha,
+      owner: null,
+      review: false,
+    });
+    const request = readyRequestOf({ ...action, owner: "someone", review: true });
+    assert.deepEqual(request, {
+      kind: "ready",
+      issue: 7,
+      pr: 30,
+      sha,
+      owner: "someone",
+      review: true,
+    });
+    assert.equal(isReadyRequest(request), true);
+    assert.equal(isReadyRequest({ kind: "ready", issue: 7, pr: 30, sha }), true, "前の版の頼み");
+    assert.equal(isReadyRequest({ ...request, owner: "" }), false);
+    assert.equal(isReadyRequest({ ...request, owner: "x".repeat(40) }), false);
   });
 
   it("外すときの 404 は成功に数える。付けるときの 404 は無駄", () => {

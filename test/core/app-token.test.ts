@@ -9,6 +9,7 @@ import {
   accessTokenOf,
   accessTokenRequest,
   readTokenRequest,
+  appOwnerOf,
   installationIdOf,
   jwtOf,
   jwtSigningInput,
@@ -82,6 +83,13 @@ describe("答えの読み方", () => {
     assert.equal(installationIdOf({ id: 987 }), 987);
     assert.equal(installationIdOf({ id: "987" }), null);
     assert.equal(installationIdOf(undefined), null);
+  });
+
+  it("App の持ち主", () => {
+    assert.equal(appOwnerOf({ owner: { login: "example-org" } }), "example-org");
+    assert.equal(appOwnerOf({ owner: { login: "" } }), null);
+    assert.equal(appOwnerOf({ owner: null }), null);
+    assert.equal(appOwnerOf(undefined), null);
   });
 
   it("トークンと期限", () => {
