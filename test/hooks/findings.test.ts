@@ -68,6 +68,15 @@ describe("突き返しの記録（findings）", () => {
     assert.deepEqual(findings(dir, "other"), []);
   });
 
+  it("メールアドレスと、TOKEN などの付かない名前の秘密の値も伏せる", () => {
+    const env = {
+      USER_EMAIL: "someone@example.com",
+      SLACK_WEBHOOK: "hook-value",
+      DB_DSN: "dsn-value",
+    };
+    assert.equal(redact("someone@example.com hook-value dsn-value", "/repo", env), "*** *** ***");
+  });
+
   it("ポートと利用者名の付いた URL は、ホスト名・利用者名・パスワードだけの表記も伏せる", () => {
     const env = { HTTPS_PROXY: "http://proxy-user:proxy-pass@proxy.example.dev:8443" };
     const text = "proxy.example.dev:9 proxy-user proxy-pass";

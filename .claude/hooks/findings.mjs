@@ -14,7 +14,7 @@ import { readClaim } from "./owner-guard.mjs";
 /** 1 件に残す長さ。検査は落ちた理由が末尾に、レビューは指摘が頭に出る */
 const KEEP_CHARS = { check: 2_000, review: 8_000 };
 /** ID は秘密ではないが、セッションやアカウントを公開の PR に出さない。URL は、Worker のホスト名や、合言葉を含む送り先のことがあるので、ホスト名だけの表記も伏せる */
-const SECRET_NAME = /TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|PROXY|_(?:URL|ID)$/iu;
+const SECRET_NAME = /TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|AUTH(?!OR)|WEBHOOK|DSN|PROXY|EMAIL|_(?:URL|ID)$/iu;
 /** これより短い値を伏せると、ふつうの語まで消える */
 const MIN_SECRET_CHARS = 8;
 const SHA = /^[0-9a-f]{40}$/u;

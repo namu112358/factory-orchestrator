@@ -143,7 +143,7 @@ function upsert(api, path, number, { marker, body }) {
  * @param {string} branch
  */
 const sentFile = (root, branch) =>
-  join(storeDir(root) ?? root, "sent", encodeURIComponent(branch));
+  join(storeDir(root) ?? root, "sent", `${encodeURIComponent(branch)}.json`);
 
 /**
  * 送った先の PR と、その PR の記録の始まり・終わり。同じ名前のブランチで次の PR を作ったとき、前の PR の分を載せない
