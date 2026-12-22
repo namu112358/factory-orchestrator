@@ -328,10 +328,11 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
       "docs/jobs/implement.md",
       "src/flow/core/rules.ts",
       "wrangler.jsonc",
+      "package.json",
+      "scripts/check-pr-title.ts",
     ];
     const free = [
       "migrations/0033_repositories.sql",
-      "package.json",
       "pnpm-lock.yaml",
       "src/flow/core/rules.test.ts",
       "src/director/plan.ts",

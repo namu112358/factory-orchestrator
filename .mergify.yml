@@ -86,7 +86,7 @@ merge_protections:
       - head-repo-full-name=namu112358/factory-orchestrator
       - author=n-factory-orchestrator[bot]
       - queue-position=-1
-      - files~=^(\.mergify\.yml$|\.github/|wrangler\.jsonc$|release-please-config\.json$|release-scopes\.json$|scripts/render-wrangler-config\.ts$|scripts/deploy-lookups\.ts$|scripts/tag-resources\.ts$|scripts/instrument-coverage\.ts$|\.claude/|AGENTS\.md$|CLAUDE\.md$|docs/jobs/|src/flow/core/rules\.ts$|src/flow/core/flow\.json$|\.pullfrog/|socket\.yml$|sonar-project\.properties$|\.oxlintrc\.json$|knip\.json$|\.dependency-cruiser\.cjs$|sgconfig\.yml$|ast-grep/|\.qlty/|\.fallowrc\.json$|scripts/debt-gate\.ts$|scripts/qlty-smells\.ts$)
+      - files~=^(\.mergify\.yml$|\.github/|wrangler\.jsonc$|release-please-config\.json$|release-scopes\.json$|scripts/check-pr-title\.ts$|scripts/release-config\.ts$|scripts/release-notes\.ts$|scripts/render-wrangler-config\.ts$|scripts/deploy-lookups\.ts$|scripts/tag-resources\.ts$|scripts/instrument-coverage\.ts$|scripts/check-worker-values\.ts$|scripts/estimate-d1-writes\.ts$|scripts/bundled-packages\.ts$|\.claude/|AGENTS\.md$|CLAUDE\.md$|docs/jobs/|src/flow/core/rules\.ts$|src/flow/core/flow\.json$|package\.json$|\.pullfrog/|socket\.yml$|sonar-project\.properties$|\.oxlintrc\.json$|knip\.json$|\.dependency-cruiser\.cjs$|sgconfig\.yml$|ast-grep/|\.qlty/|\.fallowrc\.json$|scripts/debt-gate\.ts$|scripts/qlty-smells\.ts$)
     success_conditions:
       - approved-reviews-by=namu112358
 
@@ -126,7 +126,7 @@ queue_rules:
       # 積んだ commit で Approve を消すのは ruleset（docs/runbooks/setup.md）。merge_conditions には置かない（列の試しの PR に
       # Approve は引き継がれない。Issue #467 の pr-title と同じ）
       - or:
-          - -files~=^(\.mergify\.yml$|\.github/|wrangler\.jsonc$|release-please-config\.json$|release-scopes\.json$|scripts/render-wrangler-config\.ts$|scripts/deploy-lookups\.ts$|scripts/tag-resources\.ts$|scripts/instrument-coverage\.ts$|\.claude/|AGENTS\.md$|CLAUDE\.md$|docs/jobs/|src/flow/core/rules\.ts$|src/flow/core/flow\.json$|\.pullfrog/|socket\.yml$|sonar-project\.properties$|\.oxlintrc\.json$|knip\.json$|\.dependency-cruiser\.cjs$|sgconfig\.yml$|ast-grep/|\.qlty/|\.fallowrc\.json$|scripts/debt-gate\.ts$|scripts/qlty-smells\.ts$)
+          - -files~=^(\.mergify\.yml$|\.github/|wrangler\.jsonc$|release-please-config\.json$|release-scopes\.json$|scripts/check-pr-title\.ts$|scripts/release-config\.ts$|scripts/release-notes\.ts$|scripts/render-wrangler-config\.ts$|scripts/deploy-lookups\.ts$|scripts/tag-resources\.ts$|scripts/instrument-coverage\.ts$|scripts/check-worker-values\.ts$|scripts/estimate-d1-writes\.ts$|scripts/bundled-packages\.ts$|\.claude/|AGENTS\.md$|CLAUDE\.md$|docs/jobs/|src/flow/core/rules\.ts$|src/flow/core/flow\.json$|package\.json$|\.pullfrog/|socket\.yml$|sonar-project\.properties$|\.oxlintrc\.json$|knip\.json$|\.dependency-cruiser\.cjs$|sgconfig\.yml$|ast-grep/|\.qlty/|\.fallowrc\.json$|scripts/debt-gate\.ts$|scripts/qlty-smells\.ts$)
           - approved-reviews-by=namu112358
     merge_conditions:
       - head-repo-full-name=namu112358/factory-orchestrator
