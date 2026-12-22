@@ -35,15 +35,20 @@ export type PrAppEnv = {
 };
 
 /**
- * PR を作る App の秘密鍵。App を 1 つにまとめたとき（GITHUB_PR_APP_ID が GITHUB_APP_ID と同じ）は、読み書きの App の鍵を
- * 使う（同じ鍵を 2 か所に置かせない）。別の App だったころの GITHUB_PR_APP_PRIVATE_KEY は、GitHub の環境から消しても
- * Cloudflare に残る（配りは秘密の値を消さない）ので、ID が同じなら読み書きの App の鍵を先にする。
- * GITHUB_PR_APP_ID を置かなければ、読み書きの App があっても PR は作らない
- * （PR の作者が bot に替わると、ROUTINE_PR_AUTHOR と .mergify.yml の付け替えが要るので、黙って替えない）
+ * PR を作る App の ID。GITHUB_PR_APP_ID は、PR を別の App に作らせるときだけ置く。無ければ読み書きの App
+ * （App を 1 つ入れれば、PR までその App で作る。作者の名前 ROUTINE_PR_AUTHOR は、配りが App の slug から入れる）
+ */
+export const prAppId = (env: PrAppEnv): string =>
+  (env.GITHUB_PR_APP_ID?.trim() ?? "") || (env.GITHUB_APP_ID?.trim() ?? "");
+
+/**
+ * PR を作る App の秘密鍵。PR を作る App が読み書きの App と同じなら、読み書きの App の鍵を使う（同じ鍵を 2 か所に置かせない）。
+ * 別の App だったころの GITHUB_PR_APP_PRIVATE_KEY は、GitHub の環境から消しても Cloudflare に残る（配りは秘密の値を消さない）
+ * ので、ID が同じなら読み書きの App の鍵を先にする
  */
 export const prAppKey = (env: PrAppEnv): string => {
   const own = env.GITHUB_PR_APP_PRIVATE_KEY ?? "";
-  const appId = env.GITHUB_PR_APP_ID?.trim() ?? "";
+  const appId = prAppId(env);
   const shared =
     appId !== "" && appId === (env.GITHUB_APP_ID?.trim() ?? "")
       ? (env.GITHUB_APP_PRIVATE_KEY ?? "")
@@ -56,9 +61,7 @@ export const prAppKey = (env: PrAppEnv): string => {
  * （係は PR を作らず、`/done` の pull_request で渡す）、ほかは routine（係が PR を作る）。`/done` で作れない設定で app と答えない
  */
 export const prCreator = (env: PrAppEnv): "app" | "routine" =>
-  (env.GITHUB_PR_APP_ID?.trim() ?? "") !== "" &&
-  prAppKey(env) !== "" &&
-  isRepositoryName(env.GITHUB_REPOSITORY)
+  prAppId(env) !== "" && prAppKey(env) !== "" && isRepositoryName(env.GITHUB_REPOSITORY)
     ? "app"
     : "routine";
 

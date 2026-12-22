@@ -9,6 +9,7 @@ import {
   headFitsIssue,
   openPullBody,
   openPullNumber,
+  prAppId,
   prAppKey,
   prCreator,
 } from "../../src/dispatch/core/open-pull.ts";
@@ -53,14 +54,23 @@ describe("prCreator（/claim の答えの pr_creator）", () => {
     assert.equal(prAppKey({ ...app, GITHUB_APP_ID: "1" }), "pem");
     assert.equal(prCreator({ ...one, GITHUB_APP_ID: "2" }), "routine");
     assert.equal(prCreator(one), "routine");
+  });
+
+  it("GITHUB_PR_APP_ID を置かなければ、読み書きの App で PR を作る", () => {
+    const only = {
+      GITHUB_APP_ID: "1",
+      GITHUB_APP_PRIVATE_KEY: "shared",
+      GITHUB_REPOSITORY: app.GITHUB_REPOSITORY,
+    };
+    assert.equal(prAppId(only), "1");
+    assert.equal(prAppId({ ...only, GITHUB_PR_APP_ID: " 2 " }), "2");
+    assert.equal(prAppKey(only), "shared");
+    assert.equal(prCreator(only), "app");
+    assert.equal(prCreator({ ...only, GITHUB_APP_PRIVATE_KEY: "" }), "routine");
     assert.equal(
-      prCreator({
-        GITHUB_APP_ID: "1",
-        GITHUB_APP_PRIVATE_KEY: "shared",
-        GITHUB_REPOSITORY: app.GITHUB_REPOSITORY,
-      }),
+      prCreator({ ...only, GITHUB_PR_APP_ID: "2" }),
       "routine",
-      "GITHUB_PR_APP_ID を置かなければ、読み書きの App があっても PR は作らない",
+      "別の App を名指ししたら、その App の鍵が要る",
     );
   });
 });

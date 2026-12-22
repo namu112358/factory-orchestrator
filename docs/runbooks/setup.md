@@ -73,12 +73,12 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
   - GitHub に書く資格は、App の 2 つか `GITHUB_WRITE_TOKEN` のどちらかがあれば配れます（どちらも無ければ、配りが止まり、`GET /state` の `missingEnv` の `required` に App の名前が出ます）。配りが見るのは値があるかだけで、App に書き込みの権限があるかは見ません。`GITHUB_WRITE_TOKEN` を外すのは、App の名前で書かれたのを Issue で確かめてからにします（外した後に App で書けないと、書き込みは再試行の末に捨てられます）。外すと、`update-branch` も App で書くので、Contents の書き込みが要ります。
   - 権限を足したら、App を入れたアカウントで、増えた権限を承認します（承認するまで、インストールの権限は前のまま）。
   - Issue のステータスとフィールドを App のトークンで書けるかは、実地では確かめていません。書けなければ（403・404）、D1 の `status_writes` に残ります。
-- 係の PR を bot に作らせるときは、`GITHUB_PR_APP_ID`（変数）に、PR を作る App の ID を置きます（任意）。
-  - 読み書きの App と 1 つにまとめるなら、`GITHUB_PR_APP_ID` に `GITHUB_APP_ID` と同じ値を置きます。秘密鍵は `GITHUB_APP_PRIVATE_KEY` を使うので、`GITHUB_PR_APP_PRIVATE_KEY` は置きません。App には Pull requests の Read and write が要ります。`GITHUB_PR_APP_ID` を置かなければ、読み書きの App があっても、PR は係の Routine が作ります（作者が替わるので、黙って替えない）。
+- 読み書きの App があれば、係の PR もその App が作ります（App には Pull requests の Read and write が要ります）。`GITHUB_PR_APP_ID` は置きません。秘密鍵は `GITHUB_APP_PRIVATE_KEY` を使います。
+  - PR を別の App に作らせるときだけ、`GITHUB_PR_APP_ID`（変数）に、その App の ID を置きます。
   - 別の App にするなら、`GITHUB_PR_APP_PRIVATE_KEY`（秘密の値）も置きます。
   - 係の Routine は、GitHub への呼び出しの資格をクラウドの中継が持ち主のものに差し替えるので、自分で PR を作ると作者が持ち主になります。持ち主は自分の PR を Code Owner として Approve できません。置くと、係は push だけして、指揮がこの App で draft の PR を作ります（作者は `<App の slug>[bot]`）。
   - 別の App にするときは、Repository permissions は Pull requests の Read and write だけにし、Webhook は Active を外して作り、係が PR を作るリポジトリにだけ入れます。分けると、PR を作る鍵が漏れても PR を作れるだけで済みます（トークンは、どちらの形でも使うたびに使い道の権限に絞って作る）。
-  - 置いたら、`ROUTINE_PR_AUTHOR` と `.mergify.yml` の `author=` を `<App の slug>[bot]` に合わせます。Mergify が自動でマージするのは bot の PR と持ち主の PR だけです（持ち主の PR は `.mergify.yml` の `owner` の列に入ります）。
+  - 係の PR の作者の名前（`ROUTINE_PR_AUTHOR`）は、置かなければ、配りが PR を作る App の slug を GitHub から引いて `<App の slug>[bot]` を入れます（引けなければ、配りが止まる）。見るリポジトリの `.mergify.yml` の `author=` は、人が合わせます。Mergify が自動でマージするのは bot の PR と持ち主の PR だけです（持ち主の PR は `.mergify.yml` の `owner` の列に入ります）。
 - `GITHUB_READ_TOKEN` は、公開のリポジトリなら Issues・Pull requests の read で足ります。リポジトリの Webhooks の read を足すと、指揮が書けない状態から戻ったときに、落とした Webhook の配達を数えます（無ければ `/state` の `catchUp.last.unreadable` が `forbidden`。`docs/design/director.md`）。Webhook を GitHub App で受けているときは、App の Webhook の配達を App の JWT で読むので、この権限が無くても数えます（App の Webhook の URL が受け口の `/github` を指していること）。
 - `ROUTINE_FIRE_PORTS_<ログイン名>` の形は `docs/design/routines.md` にあります。
 
