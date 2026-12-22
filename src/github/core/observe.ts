@@ -533,11 +533,9 @@ export function needsBehindRead(pull: ObservedPull | null): pull is ObservedPull
   return pull !== null && stuckOpen(pull) && movable(pull);
 }
 
-/** 開いた draft でない PR が、列から外れた・門のチェックが欠けた */
 const stuckOpen = (pull: ObservedPull): boolean =>
   pull.state === "open" && !pull.draft && (pull.queueLeft || (pull.gateMissing?.length ?? 0) > 0);
 
-/** チェックが通り、変更を求めるレビューが無く、衝突していない（計算中でもない） */
 const movable = (pull: ObservedPull): boolean => checksPassed(pull) && unconflicted(pull);
 
 const checksPassed = (pull: ObservedPull): boolean =>
