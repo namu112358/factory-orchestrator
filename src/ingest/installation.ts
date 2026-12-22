@@ -1,4 +1,5 @@
 import { isPaused } from "../director/contract.ts";
+import { appOwner } from "../github/read-token.ts";
 import {
   installationChange,
   labelSetupRequest,
@@ -12,6 +13,8 @@ type InstallationEnv = {
   GITHUB_SYNC_QUEUE: Pick<Queue, "send">;
   GITHUB_REPOSITORY?: string;
   GITHUB_APP_ID?: string;
+  GITHUB_APP_PRIVATE_KEY?: string;
+  GITHUB_API_URL?: string;
   DIRECTOR_MODE?: string;
 };
 
@@ -19,15 +22,25 @@ const json = (body: unknown, status = 200): Response => Response.json(body, { st
 
 const ownerOf = (repository: string): string => repository.split("/")[0]?.toLowerCase() ?? "";
 
+const ownOf = (env: InstallationEnv): string => (env.GITHUB_REPOSITORY ?? "").trim().toLowerCase();
+
+/**
+ * Worker のアカウント。環境変数のリポジトリがあればその持ち主（GitHub を呼ばない）、無ければ App の持ち主。
+ * 読めなければ null
+ */
+async function accountOf(env: InstallationEnv, fetcher: typeof fetch): Promise<string | null> {
+  const account = ownerOf(ownOf(env));
+  if (account !== "") return account;
+  return (await appOwner(env, fetcher))?.toLowerCase() ?? null;
+}
+
 /**
  * 環境変数のリポジトリは台帳に足さない（行を足すと行が勝ち、動いているリポジトリが影になる）。
- * 環境変数のリポジトリと違うアカウントのリポジトリも足さない（Worker はアカウントごとに 1 つ。App を誤って公開にしても、
- * よそのアカウントが入れたリポジトリを読みに行かない）。アカウントが分からない配りは、何も足さない
+ * Worker のアカウントと違うアカウントのリポジトリも足さない（Worker はアカウントごとに 1 つ。App を誤って公開にしても、
+ * よそのアカウントが入れたリポジトリを読みに行かない）
  */
-function toAdd(change: InstallationChange, env: InstallationEnv): string[] {
-  const own = (env.GITHUB_REPOSITORY ?? "").trim().toLowerCase();
-  const account = ownerOf(own);
-  if (account === "") return [];
+function toAdd(change: InstallationChange, env: InstallationEnv, account: string): string[] {
+  const own = ownOf(env);
   return change.add.filter((repository) => {
     const name = repository.toLowerCase();
     return name !== own && ownerOf(name) === account;
@@ -47,14 +60,13 @@ async function requestLabels(env: InstallationEnv, added: readonly string[]): Pr
 
 /**
  * App のインストールの出来事で、台帳にリポジトリを足す・止める。Worker の App（GITHUB_APP_ID）の出来事だけを受ける
- * （App を使っていない配りは、台帳を人が書く）。台帳に書けなければ 500（GitHub は送り直さないので、App の画面の
- * 配送の一覧から送り直すか、人が行を足す）
+ * （App を使っていない配りは、台帳を人が書く）。Worker のアカウントを読めない・台帳に書けなければ、何も書かずに失敗を返す
+ * （GitHub は送り直さないので、App の画面の配送の一覧から送り直すか、人が行を足す）
  */
 export async function handleInstallation(
   env: InstallationEnv,
-  delivery: string,
-  event: string,
-  payload: unknown,
+  { delivery, event, payload }: { delivery: string; event: string; payload: unknown },
+  fetcher: typeof fetch,
 ): Promise<Response> {
   const change = installationChange(event, payload);
   if (change === null) return json({ stored: false, skipped: true });
@@ -63,7 +75,13 @@ export async function handleInstallation(
     console.warn("この Worker の App でないインストールの出来事です", delivery);
     return json({ stored: false, ignored: "other-app" });
   }
-  const adding = toAdd(change, env);
+  // 外すだけの出来事では、アカウントを読まない
+  const account = change.add.length === 0 ? "" : await accountOf(env, fetcher);
+  if (account === null) {
+    console.error("Worker のアカウントを読めないので、台帳を書けません", delivery);
+    return json({ error: "App の持ち主を読めませんでした" }, 503);
+  }
+  const adding = toAdd(change, env, account);
   try {
     const now = Date.now();
     const mode = modeOnInstall(adding.length, isPaused(env.DIRECTOR_MODE));
