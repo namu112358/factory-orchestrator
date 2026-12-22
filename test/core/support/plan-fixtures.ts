@@ -57,6 +57,7 @@ export function observed(o: Partial<Observed> = {}): Observed {
     status: null,
     fields: {},
     pull: null,
+    authorTrust: "trusted",
     ...o,
   };
 }

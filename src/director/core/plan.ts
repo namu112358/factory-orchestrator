@@ -60,7 +60,7 @@ import {
   type Write,
   writesOf,
 } from "./label-of.ts";
-import { blockedStart, excludedStart, nextWork } from "./next-work.ts";
+import { autoPick, blockedStart, excludedStart, nextWork } from "./next-work.ts";
 import { fixNext, makesPull } from "./reassess.ts";
 import { type Requested, requeueStep } from "./requeue.ts";
 
@@ -659,7 +659,7 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   // 係がこの見直しで書き足すラベルは、付いたものとして決める（書くことの差分は、本当の今の姿 obs と比べる）
   const adding = (options.adding ?? []).filter((l) => !obs.labels.includes(l));
   const seen: Observed = adding.length === 0 ? obs : { ...obs, labels: [...obs.labels, ...adding] };
-  const all = requeued(derive(ledger, seen, now, options.autoRefine === true), ledger, obs, now);
+  const all = requeued(derive(ledger, seen, now, autoPick(options, obs)), ledger, obs, now);
   // 止めた待ちは job を持たないので、起動せず、関門の枠も取らない。前提が閉じても、この Issue の出来事は届かないので、
   // 毎時の突き合わせが合図のラベルを見て見直しに積む
   const blockedBy = blockedStart(all.job, obs.blockedBy);

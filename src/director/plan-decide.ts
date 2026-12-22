@@ -15,6 +15,7 @@ import {
   lastRun,
   liftRuns,
   planOne,
+  type Planned,
   type PlanSettings,
   waiting,
 } from "./core/plan-ledger.ts";
@@ -50,7 +51,7 @@ type Decided = {
   head: IssueRow;
   now: number;
   reason: string;
-  p: Plan;
+  p: Planned;
   next: Ledger;
   fire: Extract<PlanAction, { type: "fire" }> | undefined;
   turn: Turn;
@@ -330,7 +331,7 @@ export class PlanDecide {
     { issue, now, overlap }: { issue: number; now: number; overlap: OverlapHold },
     observed: Observed,
     head: IssueRow,
-  ): { ledger: Ledger; p: Plan; waitingSince: number; pending: StatusLabel[] } {
+  ): { ledger: Ledger; p: Planned; waitingSince: number; pending: StatusLabel[] } {
     const ledger = this.engine.load(issue);
     const { others, owners } = gateInputs(this.sql, this.host, issue, now);
     const waitingSince =
@@ -437,7 +438,7 @@ export class PlanDecide {
       `UPDATE plan_issues SET phase = ?, wait = ?, job = ?, next_at = ?, reviewed_at = ?, turn = ?,
          waiting_since = ?, passed = ?, phase_since = CASE WHEN phase = ? THEN phase_since ELSE ? END,
          labels_key = ?, labels_seq = ?, status_key = ?, ready_key = ?, mode_add = ?, queue_rank = ?,
-         blocked_by = ?, excluded = ?
+         blocked_by = ?, excluded = ?, auto_skip = ?
        WHERE issue = ?`,
       p.phase,
       p.wait,
@@ -457,6 +458,7 @@ export class PlanDecide {
       p.rank,
       p.blockedBy,
       p.excluded ? 1 : 0,
+      p.autoSkip,
       issue,
     );
   }

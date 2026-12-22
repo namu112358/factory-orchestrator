@@ -14,6 +14,7 @@ import type { CurrentRun } from "../github/core/pulls.ts";
 import { readObserved, type ObservedRead, type ReadEnv } from "../github/observe.ts";
 import type { QueueStats } from "../slack/core/slack.ts";
 import { addingLeft, encodeAdding, parseAdding, refinedLabels } from "./core/label-of.ts";
+import { noRunsYet } from "./core/next-work.ts";
 import {
   alive,
   answered,
@@ -271,6 +272,11 @@ export class PlanEngine {
     );
   }
 
+  /** 書いた人は、新しい Issue を自動で拾うかだけに使う（動いている Issue では聞かない） */
+  private askAuthor(issue: number): boolean {
+    return this.settings().autoRefine && noRunsYet(this.load(issue));
+  }
+
   /** 答えは、GitHub を読んだ回数 */
   async review(issue: number, cause: string, attempts = 0, urgent = true): Promise<number> {
     const env = this.host.env() as unknown as ReadEnv;
@@ -289,6 +295,7 @@ export class PlanEngine {
           isWriter: (login) => this.host.isWriter(login),
           wantFiles: this.wantFiles(issue),
           touchSha: this.issueRow(issue)?.touch_sha ?? null,
+          askAuthor: this.askAuthor(issue),
         },
       );
     } catch (error) {
