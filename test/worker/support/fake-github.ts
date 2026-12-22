@@ -79,6 +79,8 @@ export type FakePull = {
   requested?: string[];
   /** 土台より遅れている commit の数（compare の behind_by）。無ければ 0 */
   behindBy?: number;
+  /** PR の本文（一覧の答えの body。無ければ null） */
+  body?: string;
   /** update-branch で取り込んだ後の頭の commit（無ければ取り込めない。422 を返す） */
   mergedSha?: string;
 };
@@ -169,6 +171,8 @@ export class FakeGithub {
   /** 置くと、`GET /hooks/{id}/deliveries` がこの status で失敗する */
   deliveriesStatus: number | null = null;
   readonly calls: { method: string; path: string }[] = [];
+  /** 呼ばれた道と問いの文字列（`?` から。無ければ空）。calls と同じ並び */
+  readonly queries: { path: string; query: string }[] = [];
   failNext: { count: number; status: number } = { count: 0, status: 502 };
   hangNext = 0;
 
@@ -234,6 +238,7 @@ export class FakeGithub {
     const url = new URL(request.url);
     const { pathname } = url;
     this.calls.push({ method: request.method, path: decodeURIComponent(pathname) });
+    this.queries.push({ path: decodeURIComponent(pathname), query: url.search });
     this.authorizations.push({
       method: request.method,
       path: decodeURIComponent(pathname),
@@ -545,6 +550,7 @@ export class FakeGithub {
           state: p.state,
           draft: p.draft,
           merged_at: p.mergedAt,
+          body: p.body ?? null,
           ...this.repos(p),
         })),
       );
