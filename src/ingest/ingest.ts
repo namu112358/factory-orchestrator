@@ -10,7 +10,7 @@ import {
   type IssueTurnEvent,
   payloadRepository,
   type PermissionCheck,
-  reviewerToAsk,
+  writerToAsk,
   taskLabels,
   toTurnEvent,
 } from "../github/core/github.ts";
@@ -170,8 +170,9 @@ function storedAnswer(done: { duplicate: boolean; keep: boolean; deferred: boole
  * 送り手（sender）では捨てない（人も係も同じアカウントで動く。出来事は指揮の見直しの合図にするだけ）。
  * 受け口で決まる捨てる理由（src/github/core/github.ts の ignoredReason）は、
  * `ignored` に残す（`own` は残さない。NULL）。
- * author_association で数えなかった「変更を求める」レビューは、書き手の書き込みの権限を確かめる（askWriter）。
- * 権限があれば番の出来事にし、無い・聞けなければ no-permission のまま残す（結果は `permission_check` に書く）。
+ * author_association で数えなかった「変更を求める」レビューと、答え待ちの Issue への答えのコメントは、書き手の書き込みの権限を
+ * 確かめる（askWriter）。権限があれば番の出来事にし、無い・聞けなければ no-permission のまま残す（結果は `permission_check` に
+ * 書く）。答えのコメントの書き手を聞けなければ、聞き直す人を付けた answered を指揮へ渡す（指揮が見直しで聞き直す）。
  * D1 に書けなければ、記録は指揮の送り待ちに積み（D1 が戻ったら書く）、出来事はそのまま指揮へ渡す（`deferred: true` を返す）。
  * 指揮に届かなければ受け箱（`director_inbox`）に入れ、毎時の Cron が渡し直す。番の出来事を指揮へ渡せなければ 500。
  * 事実だけの出来事（PR・チェック・レビューの事実。番は動かさない）は、受け箱に入れられれば 200 を返す。
@@ -191,11 +192,11 @@ export async function handleGithub(
   const { env, delivery, event, payload } = opened;
   const receivedAt = Date.now();
   const naming = namingOf(env);
-  const reviewer = reviewerToAsk(event, payload, naming);
+  const author = writerToAsk(event, payload, naming);
   const writer =
-    reviewer === null ? null : await askWriter(env, reviewer, fetcher, permissionTimeoutMs);
+    author === null ? null : await askWriter(env, author, fetcher, permissionTimeoutMs);
   const check: PermissionCheck | null =
-    reviewer === null ? null : writer === null ? "unverified" : writer ? "write" : "denied";
+    author === null ? null : writer === null ? "unverified" : writer ? "write" : "denied";
   const ignored = writer === true ? null : ignoredReason(event, payload, naming);
   const r = githubRecord(event, payload);
   const fact = prFact(event, payload, naming);
@@ -253,7 +254,7 @@ export async function handleGithub(
     event,
     payload,
     githubEventTime(event, payload) ?? receivedAt,
-    { writer: writer === true },
+    { writer: writer === true, unverified: check === "unverified" },
     naming,
   );
   // 見直しが読まないチェックは指揮へ渡さず、記録をここで書く（core/checks.ts）
@@ -359,7 +360,7 @@ function forwardsAllChecks(env: Env): boolean {
 export const PERMISSION_TIMEOUT_MS = 5_000;
 
 /**
- * レビューの書き手に、このリポジトリへの書き込みの権限があるか。true・false、聞けなければ null。
+ * レビュー・答えのコメントの書き手に、このリポジトリへの書き込みの権限があるか。true・false、聞けなければ null。
  * まず指揮が覚えている答え（人ごとに PERMISSION_CACHE_MS の間）を使い、無ければ GitHub に聞いて、聞けた答えを指揮に覚えさせる。
  * 指揮に届かなくても、GitHub には聞く（覚えられないだけ）。
  */

@@ -10,8 +10,14 @@ import { plan, type Ledger, type RunRow } from "../../src/director/core/plan.ts"
 import { LABELS } from "../../src/flow/core/labels.ts";
 import { MAX_BLOCKED } from "../../src/flow/core/rules.ts";
 import type { RunEnd } from "../../src/flow/core/types.ts";
-import { isAnswer } from "../../src/github/core/answer.ts";
-import { githubEventTime, githubRecord, toTurnEvent } from "../../src/github/core/github.ts";
+import { answererToAsk, isAnswer } from "../../src/github/core/answer.ts";
+import {
+  githubEventTime,
+  githubRecord,
+  ignoredReason,
+  toTurnEvent,
+  writerToAsk,
+} from "../../src/github/core/github.ts";
 import type { Observed } from "../../src/github/core/observe.ts";
 import { readEvent } from "../../src/github/core/schema.ts";
 
@@ -100,6 +106,67 @@ describe("答えのコメントの出来事", () => {
   it("答えでないコメントは、今までどおり見直しの合図にしない", () => {
     assert.equal(toTurnEvent("issue_comment", comment({ type: "Bot" }), T), null);
     assert.equal(toTurnEvent("issue_comment", comment({ login: "stranger" }), T), null);
+  });
+});
+
+describe("書き込みの権限で確かめる答えの書き手（Issue #782）", () => {
+  const unlabeled = (o: CommentOptions) => ({
+    ...comment(o),
+    issue: { ...comment(o).issue, labels: [] },
+  });
+
+  it("作成者・担当者・内の人に見えない人だけを、答え待ちの Issue へのコメントのときに小文字で返す", () => {
+    for (const association of ["CONTRIBUTOR", "NONE"]) {
+      const p = comment({ login: "Hidden-Member", association });
+      assert.equal(answererToAsk("issue_comment", readEvent(p)), "hidden-member", association);
+      assert.equal(writerToAsk("issue_comment", p), "hidden-member", association);
+      assert.equal(ignoredReason("issue_comment", p), "no-permission", association);
+    }
+  });
+
+  it("作成者・内の人・Bot・係の印・答え待ちでない Issue・login の無い書き手には聞かない", () => {
+    const cases: [string, unknown][] = [
+      ["作成者", comment({ login: "author" })],
+      ["MEMBER", comment({ login: "other", association: "MEMBER" })],
+      ["Bot", comment({ login: "x[bot]", type: "Bot" })],
+      ["印", comment({ login: "x", body: "<!-- routines-metrics:questions run=2 -->" })],
+      ["答え待ちでない", unlabeled({ login: "stranger" })],
+      ["login が空", comment({ login: "" })],
+    ];
+    for (const [name, p] of cases) {
+      assert.equal(writerToAsk("issue_comment", p), null, name);
+    }
+    assert.equal(ignoredReason("issue_comment", unlabeled({ login: "stranger" })), null);
+  });
+
+  it("権限を確かめた書き手の答えは、答え待ちの Issue へのコメントのときだけ数える", () => {
+    const p = readEvent(comment({ login: "stranger" }));
+    assert.equal(isAnswer("issue_comment", p), false);
+    assert.equal(isAnswer("issue_comment", p, true), true);
+    assert.equal(
+      isAnswer("issue_comment", readEvent(unlabeled({ login: "stranger" })), true),
+      false,
+    );
+    assert.equal(isAnswer("issue_comment", readEvent(comment({ type: "Bot" })), true), false);
+  });
+
+  it("権限があれば answered、聞けなければ聞き直す人を付けた answered、権限が無ければ出来事にしない", () => {
+    const p = comment({ login: "Hidden-Member" });
+    const answer = { type: "answered", commentId: 900, at: T };
+    assert.deepEqual(toTurnEvent("issue_comment", p, T, { writer: true }), {
+      issue: 7,
+      event: answer,
+    });
+    assert.deepEqual(toTurnEvent("issue_comment", p, T, { unverified: true }), {
+      issue: 7,
+      event: { ...answer, verify: "hidden-member" },
+    });
+    assert.equal(toTurnEvent("issue_comment", p, T, {}), null);
+    assert.deepEqual(
+      toTurnEvent("issue_comment", comment({ login: "author" }), T, { unverified: true }),
+      { issue: 7, event: answer },
+      "聞くまでもない答えには付けない",
+    );
   });
 });
 
