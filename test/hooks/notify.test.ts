@@ -135,14 +135,16 @@ describe("送り先", () => {
   it("環境の URL に頭が無く、取れた /claim の答えの done_url が頭付きなら、頭付きの /signal に送る", async () => {
     const { calls, send } = recorder();
     const claim = claimed("http://example.invalid/r/acme/app/done");
-    assert.equal(await run(post(), { env, send, stateDir: newDir(), claim }), "sent");
+    const origin = () => "acme/app";
+    assert.equal(await run(post(), { env, send, stateDir: newDir(), claim, origin }), "sent");
     assert.equal(calls[0].url, "http://example.invalid/r/acme/app/signal");
   });
 
   it("/claim の答えが無い・done_url がよその送り先なら、環境の URL に送る", async () => {
     for (const claim of [() => null, claimed("http://evil.invalid/r/acme/app/done")]) {
       const { calls, send } = recorder();
-      assert.equal(await run(post(), { env, send, stateDir: newDir(), claim }), "sent");
+      const origin = () => "acme/app";
+      assert.equal(await run(post(), { env, send, stateDir: newDir(), claim, origin }), "sent");
       assert.equal(calls[0].url, "http://example.invalid/signal");
     }
   });

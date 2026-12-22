@@ -7,6 +7,7 @@
 // stale なら断る。current・unknown・環境変数が無い・係に届かない・答えが遅い（2 秒）なら通す（係の仕事ではないセッションを止めない）。
 // 聞くときは、`/claim` の答え（/tmp/claim.json）の回ごとの札と Issue・回を送る。無ければ、共有の合言葉（FACTORY_CLAIM_KEY。移す間だけ）。
 
+import { execFileSync } from "node:child_process";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -350,19 +351,41 @@ export function readClaim(env) {
 const trimSlashes = (url) => url.replace(/(?<!\/)\/+$/, "");
 
 /**
- * 係の受け口の土台の URL。環境変数の URL（base）がリポジトリの頭（`/r/<owner>/<repo>`）を持たない環境では、`/claim` の答えの
- * `done_url` の隣を使う（環境を Worker ごとに 1 つにしても、回を取ったリポジトリの受け口に聞く）。
- * 使うのは、`done_url` が base の直下か、その下の `/r/<owner>/<repo>/` のときだけ（札と合言葉を、知らない送り先に送らない）
+ * 作業中のリポジトリ（`origin` の `owner/name`。読めなければ null）
+ * @returns {string | null}
+ */
+export function originRepository() {
+  try {
+    const url = execFileSync("git", ["remote", "get-url", "origin"], {
+      encoding: "utf8",
+      timeout: 2000,
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    const m = /[/:]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(url);
+    return m ? `${m[1]}/${m[2]}` : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 係の受け口の土台の URL。環境変数の URL（base）がリポジトリの頭（`/r/<owner>/<repo>`）を持たない環境では、作業中の
+ * リポジトリの頭を足す（環境を Worker ごとに 1 つにしても、回を取ったリポジトリの受け口に聞く）。
+ * 頭を足すのは、`/claim` の答えの `done_url` が、その頭の `/done` と一致するときだけ（環境変数のリポジトリの回は、
+ * 頭の無い受け口のまま）。送り先は base と `origin` から組み立て、`/claim` の答えのファイル（札が入っている）の中身を
+ * URL に入れない
  * @param {string} base
  * @param {any} claim `/claim` の答え
+ * @param {() => string | null} origin
  */
-export function scopedBase(base, claim) {
+export function scopedBase(base, claim, origin = originRepository) {
   const own = trimSlashes(base);
   const done = typeof claim?.done_url === "string" ? claim.done_url : "";
   if (!done.startsWith(`${own}/r/`)) return own;
-  const names = /^\/r\/([\w.-]+)\/([\w.-]+)\/done$/.exec(done.slice(own.length));
-  // 送り先は base から組み立て、ファイルから来るのはリポジトリの名前の 2 つだけにする
-  return names ? `${own}/r/${encodeURIComponent(names[1])}/${encodeURIComponent(names[2])}` : own;
+  const repository = origin();
+  if (!repository || !/^[\w.-]+\/[\w.-]+$/.test(repository)) return own;
+  const scoped = `${own}/r/${repository}`;
+  return done.toLowerCase() === `${scoped}/done`.toLowerCase() ? scoped : own;
 }
 
 /**
@@ -404,7 +427,7 @@ function claimedAnswer(env, deps) {
 /**
  * フックの判定。外へ送らないコマンド・送り先が無い・札も合言葉も無いときは、係に聞かない。
  * @param {any} input フックの標準入力の JSON
- * @param {{ env?: Record<string, string | undefined>, send?: (url: string, init: any) => Promise<any>, claim?: () => any }} deps
+ * @param {{ env?: Record<string, string | undefined>, send?: (url: string, init: any) => Promise<any>, claim?: () => any, origin?: () => string | null }} deps
  * @returns {Promise<{ decision: "pass" | "deny", asked: boolean, note?: string }>}
  */
 export async function decide(input, deps = {}) {
@@ -417,7 +440,7 @@ export async function decide(input, deps = {}) {
   const claim = base ? claimedAnswer(env, deps) : null;
   const run = runCredential(claim);
   if (!base || (!run && !key)) return { decision: "pass", asked: false };
-  const url = scopedBase(base, claim);
+  const url = scopedBase(base, claim, deps.origin);
   const body = ownerBody(input, env);
   if (!body) return { decision: "pass", asked: false, note: "セッションの ID が無いので、係に聞かずに通します" };
   const answer = run

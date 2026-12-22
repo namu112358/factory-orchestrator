@@ -121,17 +121,18 @@ function withDefaults(deps) {
     stateDir: deps.stateDir ?? tmpdir(),
     send: deps.send ?? fetch,
     claim: deps.claim ?? readClaim,
+    origin: deps.origin,
   };
 }
 
 /**
  * 送り先と鍵が無ければ通信しない。失敗しても投げない
  * @param {unknown} input
- * @param {{ env?: Record<string, string | undefined>, now?: () => number, stateDir?: string, send?: (url: string, init: any) => Promise<any>, claim?: (env: Record<string, string | undefined>) => any }} deps
+ * @param {{ env?: Record<string, string | undefined>, now?: () => number, stateDir?: string, send?: (url: string, init: any) => Promise<any>, claim?: (env: Record<string, string | undefined>) => any, origin?: () => string | null }} deps
  * @returns {Promise<"skipped" | "throttled" | "sent" | "failed">}
  */
 export async function run(input, deps = {}) {
-  const { env, now, stateDir, send, claim } = withDefaults(deps);
+  const { env, now, stateDir, send, claim, origin } = withDefaults(deps);
   const { FACTORY_SIGNAL_URL: url, FACTORY_SIGNAL_KEY: key } = env;
   const nowMs = now();
   const signal = url && key ? buildSignal(input, env, new Date(nowMs)) : null;
@@ -139,7 +140,7 @@ export async function run(input, deps = {}) {
   if (signal.kind === "alive" && !claimSlot(stateDir, signal.session_id, nowMs)) return "throttled";
   // 回を取ったセッションは、回を取ったリポジトリの受け口に送る（owner-guard.mjs の scopedBase）
   const answer = claim(env);
-  return post(send, scopedBase(url, runCredential(answer) ? answer : null), key, signal);
+  return post(send, scopedBase(url, runCredential(answer) ? answer : null, origin), key, signal);
 }
 
 async function readInput() {

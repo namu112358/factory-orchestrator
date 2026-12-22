@@ -222,10 +222,11 @@ describe("係に聞く先（/claim の答えの done_url の隣）", () => {
       issue: 7,
       run: 2,
       token: RUN_TOKEN,
-      done_url: "http://factory.invalid/r/acme/app.js/done",
+      done_url: "http://factory.invalid/r/Acme/app.js/done",
     });
     const { calls, send } = answering("stale");
-    const r = await decide(bash("git push"), { env, send, claim: claimed });
+    const origin = () => "acme/app.js";
+    const r = await decide(bash("git push"), { env, send, claim: claimed, origin });
     assert.deepEqual(r, { decision: "deny", asked: true });
     assert.equal(calls[0].url, "http://factory.invalid/r/acme/app.js/owner");
   });
@@ -239,11 +240,12 @@ describe("係に聞く先（/claim の答えの done_url の隣）", () => {
       "http://factory.invalid/other/acme/app/done",
       "http://factory.invalid/r/acme/app/done?x=1",
       "http://factory.invalid/r/acme/..%2Fapp/done",
+      "http://factory.invalid/r/acme/other/done",
       42,
     ]) {
       const { calls, send } = answering("current");
       const claim = () => ({ claimed: true, issue: 7, run: 2, token: RUN_TOKEN, done_url: done });
-      await decide(bash("git push"), { env, send, claim });
+      await decide(bash("git push"), { env, send, claim, origin: () => "acme/app" });
       assert.deepEqual(
         calls.map((c) => c.url),
         ["http://factory.invalid/owner"],
@@ -252,10 +254,25 @@ describe("係に聞く先（/claim の答えの done_url の隣）", () => {
     }
   });
 
+  it("origin を読めない・形が合わないなら、環境の URL に聞く", async () => {
+    for (const origin of [() => null, () => "acme/app/../x", () => "acme"]) {
+      const { calls, send } = answering("current");
+      const claim = () => ({
+        claimed: true,
+        issue: 7,
+        run: 2,
+        token: RUN_TOKEN,
+        done_url: "http://factory.invalid/r/acme/app/done",
+      });
+      await decide(bash("git push"), { env, send, claim, origin });
+      assert.equal(calls[0].url, "http://factory.invalid/owner");
+    }
+  });
+
   it("取れていない /claim の答えの done_url は使わない", async () => {
     const { calls, send } = answering("current");
     const claim = () => ({ claimed: false, done_url: "http://factory.invalid/r/acme/app/done" });
-    await decide(bash("git push"), { env, send, claim });
+    await decide(bash("git push"), { env, send, claim, origin: () => "acme/app" });
     assert.equal(calls[0].url, "http://factory.invalid/owner");
   });
 
@@ -269,7 +286,7 @@ describe("係に聞く先（/claim の答えの done_url の隣）", () => {
       token: RUN_TOKEN,
       done_url: "http://factory.invalid/r/acme/app/done",
     });
-    await decide(bash("git push"), { env: scoped, send, claim });
+    await decide(bash("git push"), { env: scoped, send, claim, origin: () => "acme/app" });
     assert.equal(calls[0].url, "http://factory.invalid/r/acme/app/owner");
   });
 });
