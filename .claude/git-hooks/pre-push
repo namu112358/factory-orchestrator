@@ -1,0 +1,4 @@
+#!/bin/sh
+# 見るのは Claude Code のセッションの push だけ。人が端末から送るときは何もしない
+[ "$CLAUDECODE" = "1" ] || exit 0
+exec node "$(dirname "$0")/../hooks/prereview-push.mjs"

@@ -304,6 +304,12 @@ export function sendsCommits(command) {
 }
 
 /**
+ * splitCommands で分けた 1 つのコマンドが、commit を送るか
+ * @param {string[]} words
+ */
+export const isCommitPush = (words) => matchesCommand(words, COMMITS_BY_NAME, 0);
+
+/**
  * 係に聞くセッションの ID（フックの入力の session_id と、環境変数 CLAUDE_CODE_SESSION_ID）。形が合わないものは使わない
  * @param {any} input
  * @param {Record<string, string | undefined>} env
@@ -335,7 +341,7 @@ export function runCredential(claim) {
  * `/claim` の答え（読めなければ null）
  * @param {Record<string, string | undefined>} env
  */
-function readClaim(env) {
+export function readClaim(env) {
   const file = env.FACTORY_CLAIM_FILE || join(tmpdir(), CLAIM_FILE_NAME);
   try {
     // だれでも書ける場所なので、ほかの利用者が置いたファイル・シンボリックリンクは読まない
