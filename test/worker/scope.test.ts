@@ -6,8 +6,11 @@ import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Director } from "../../src/director/director.ts";
+import { candidatePorts, portOf } from "../../src/dispatch/core/ports.ts";
+import { portBookOf } from "../../src/dispatch/ports.ts";
 import worker from "../../src/index.ts";
 import { directorOf, repositoryOfMessage, scopeFor } from "../../src/repository/scope.ts";
+import { newKey, register, STORED_URL } from "./support/stored-port.ts";
 
 type Sent = { body: unknown };
 
@@ -127,6 +130,43 @@ describe("リポジトリの名前の指揮", () => {
     expect(scope.GITHUB_REPOSITORY).toBe(name);
     expect(scope.DIRECTOR_MODE).toBe("live");
     expect(scope.BASE_BRANCH).toBe("develop");
+  });
+
+  it("D1 に登録した口を重ねる。D1 の口を読めない間は、前に読めた口のまま動く", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const name = `owner/ports-${crypto.randomUUID()}`;
+    await insert(name, "live");
+    const key = await newKey();
+    await register(key.publicJwk, {
+      account: "owner",
+      login: "dev-a",
+      repository: name,
+      kind: "",
+      slot: 0,
+    });
+    const candidates = (base: () => object, now: number) =>
+      runInDurableObject(env.DIRECTOR.getByName(name), async (instance: Director) => {
+        const { scope } = instance as unknown as {
+          scope: { base: () => object; refresh: (now: number) => Promise<void>; env: object };
+        };
+        scope.base = base;
+        await scope.refresh(now);
+        const book = portBookOf(scope.env);
+        return [candidatePorts("dev-a", "implement", book), portOf("login:dev-a", book)?.url];
+      });
+    const up = { ...env, FIRE_PORTS_PRIVATE_KEY: key.privateJwk };
+    const t = Date.now();
+    expect(await candidates(() => up, t)).toEqual([["login:dev-a"], STORED_URL]);
+
+    const failing = {
+      prepare: (sql: string) => {
+        if (sql.includes("fire_ports")) throw new Error("D1_ERROR: Network connection lost.");
+        return env.DB.prepare(sql);
+      },
+    };
+    const down = { ...up, DB: failing };
+    expect(await candidates(() => down, t + 60_000)).toEqual([["login:dev-a"], STORED_URL]);
+    await env.DB.exec("DELETE FROM fire_ports");
   });
 
   it("台帳に行が無ければ、止め札として動く（外へ出さない）", async () => {
