@@ -76,6 +76,7 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 - 読み書きの App があれば、係の PR もその App が作ります（App には Pull requests の Read and write が要ります）。`GITHUB_PR_APP_ID` は置きません。秘密鍵は `GITHUB_APP_PRIVATE_KEY` を使います。
   - **Pull requests を Read-only にした App を置いている Worker は、配る前に Read and write に上げ、増えた権限を承認します。** `GITHUB_APP_ID` と秘密鍵があれば、係は `/claim` で PR を App に任せると答えます。権限が無いと `/done` が 502 になり、Routine は自分で PR を作らないので、実装の回が失敗で終わります（`GITHUB_WRITE_TOKEN` には倒れません）。
   - PR の作者は `<App の slug>[bot]` になります。見るリポジトリの `.mergify.yml` の `author=` は、この名前に合わせます。Mergify が自動でマージするのは bot の PR と持ち主の PR だけです（持ち主の PR は `.mergify.yml` の `owner` の列に入ります）。
+  - bot の PR が `.github/CODEOWNERS` のパスに当たると、Mergify は持ち主の Approve の後にだけ列に入れます（`.mergify.yml` の `default`）。Approve の後に積んだ commit で Approve を消すのは GitHub の側なので、持ち主が main の ruleset（Settings → Rules → Rulesets）に「Require a pull request before merging」を足し、必要な Approve を 0 にして「Dismiss stale pull request approvals when new commits are pushed」だけを有効にします（0 にするのは、持ち主の PR を止めないため。Mergify は bypass の exempt なので、どちらにしてもこの規則でマージを止められません）。
   - 危険度の高い Issue の PR で、実装した人（回の持ち主）にレビューを頼むには、App が PR を作る必要があります。係の Routine が PR を作ると作者が持ち主になり、GitHub は作者その人にレビューを頼ませないので、頼まずに D1 の `pull_people_writes` に `skipped`（`author`）を残します。
   - PR を別の App に作らせるときだけ、`GITHUB_PR_APP_ID`（変数）に、その App の ID を置きます。
   - 別の App にするなら、`GITHUB_PR_APP_PRIVATE_KEY`（秘密の値）も置きます。
