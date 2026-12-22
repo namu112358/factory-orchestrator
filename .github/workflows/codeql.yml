@@ -1,7 +1,7 @@
 name: CodeQL
 
 # code scanning の高度な設定（Issue #878）。既定の設定（ワークフローを置かない）は、PR を開いた push で解析が始まらないことがあり、
-# 門のチェック `CodeQL`（github-advanced-security の App が付ける。src/flow/core/rules.ts の GATE_CHECKS）が付かずに止まった。
+# チェック `CodeQL`（github-advanced-security の App が付ける）が付かなかった（そのため門からは外した。#877）。
 # 自分のワークフローにして、CI と同じ出来事で必ず流す。言語と問い合わせの組（default）は、既定の設定と同じ。
 # 既定の設定が入っている間は、ここからの結果は受け付けられない（切る手順は docs/runbooks/setup.md の「CodeQL」）。
 # ジョブの名前は既定の設定と同じ `Analyze (<言語>)` にする（指揮は数えないが、画面で見比べられるように）
