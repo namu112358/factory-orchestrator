@@ -1,6 +1,6 @@
 import * as v from "valibot";
 
-import { labelFlags, startSignal } from "../../flow/core/labels.ts";
+import { humanHeld, labelFlags } from "../../flow/core/labels.ts";
 import { record } from "../../flow/core/schema.ts";
 import { autoRefinable } from "../../flow/core/triage.ts";
 import { ownPull } from "./github.ts";
@@ -48,16 +48,22 @@ export function pickLinkedPull(json: unknown, issue: number): number | null {
 }
 
 /**
- * 開いた PR の一覧を読むか。読んだ答えで変わるのは「係がまだ実装していない Issue を起動するか」だけなので、開いた Issue に
- * 着手の合図か next:refine があるか、自動で拾いうる（autoPick: 自動で拾う設定で、まだ係の回が無い）ときで、枝の形の開いた
- * PR が無いときだけ読む（枝の形の開いた PR があれば、もう起動しない）
+ * 開いた PR の一覧を読むか。読んだ答えで変わるのは「係がまだ実装していない Issue に、新しく整え・実装を起動するか」だけなので、
+ * 開いた Issue に枝の形の開いた PR が無く（あれば、もう起動しない）、人が進める・人待ちのラベルが無いときで、次のどれかのとき
+ * だけ読む。
+ * - want が any: このまとまりに係の回がもうある（整えの後の実装・答えの後の整えの出し直しは、合図のラベルが GitHub に無くても
+ *   起動するため）
+ * - 着手の合図か next:refine がある
+ * - 自動で拾いうる（autoPick: 自動で拾う設定で、まだ係の回が無い）
  */
 export function needsLinkedRead(
   issue: { open: boolean; labels: readonly string[] } | null,
   pull: { state: string } | null,
+  want: "signal" | "any",
   autoPick: boolean,
 ): boolean {
   if (issue === null || !issue.open || pull?.state === "open") return false;
   const f = labelFlags(issue.labels);
-  return startSignal(f) || f.refine || (autoPick && autoRefinable(issue.labels));
+  if (f.human || humanHeld(f)) return false;
+  return want === "any" || f.implement || f.refine || (autoPick && autoRefinable(issue.labels));
 }

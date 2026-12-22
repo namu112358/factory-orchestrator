@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { clearRecords, Factory } from "./support/factory.ts";
-import { GO, label } from "./support/plan-flow.ts";
+import { GO, label, poke } from "./support/plan-flow.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -92,5 +92,38 @@ describe("閉じる言葉で Issue を指す人の PR（Issue #868）", () => {
     await label(f, ISSUE, GO);
     await f.settle();
     expect(listed(f)).toBeGreaterThan(0);
+  });
+
+  it("整えの回が refined で終わった直後の実装も、合図のラベルが GitHub に無いまま止める", async () => {
+    const f = await Factory.create("live");
+    await label(f, ISSUE, ["next:refine"]);
+    await f.settle();
+    const claim = await f.claim(ISSUE, 1, "session-refine");
+    expect(claim).toMatchObject({ claimed: true, job: "refine" });
+    await f.settle();
+    f.github.pulls.push(humanPull());
+    expect(await f.done(ISSUE, 1, "refined", claim.token as string)).toBe(200);
+    await f.settle();
+    expect(f.fire.fired, "実装の回を起動しない").toBe(1);
+    expect(await f.planOf(ISSUE)).toMatchObject({ phase: "human-driven", job: null });
+    expect((await view(f, ISSUE))?.linkedHold).toBe(900);
+    expect(f.github.labelsOf(ISSUE), "整えが決めた進め方は書く").toContain("next:implement");
+  });
+
+  it("答えの後の整えの出し直しも止める", async () => {
+    const f = await Factory.create("live");
+    await label(f, ISSUE, ["next:refine"]);
+    await f.settle();
+    const claim = await f.claim(ISSUE, 1, "session-refine");
+    await f.settle();
+    expect(await f.done(ISSUE, 1, "blocked", claim.token as string)).toBe(200);
+    await f.settle();
+    expect(f.github.labelsOf(ISSUE)).toContain("state:needs-answer");
+    f.github.pulls.push(humanPull());
+    f.github.removeLabel(ISSUE, "state:needs-answer");
+    await poke(f, ISSUE);
+    await f.settle();
+    expect(f.fire.fired, "整えを出し直さない").toBe(1);
+    expect((await view(f, ISSUE))?.linkedHold).toBe(900);
   });
 });

@@ -1,4 +1,4 @@
-import type { LabelFlags } from "../../flow/core/labels.ts";
+import { type LabelFlags, labelFlags } from "../../flow/core/labels.ts";
 import { autoRefinable, excluded } from "../../flow/core/triage.ts";
 import type { Job, Phase, RunEnd } from "../../flow/core/types.ts";
 import type { AuthorTrust } from "../../github/core/observe.ts";
@@ -15,12 +15,21 @@ export function noRunsYet(ledger: {
 }
 
 /** 最後に閉じた後（今の仕事のまとまり）に、係の実装の回がある（plan.ts の derive の mine と同じ数え方） */
-export function implementedYet(ledger: {
+function implementedYet(ledger: {
   closedAt: number | null;
   runs: readonly { requestedAt: number; job: Job }[];
 }): boolean {
   const opened = ledger.closedAt ?? Number.NEGATIVE_INFINITY;
   return ledger.runs.some((r) => r.requestedAt > opened && r.job === "implement");
+}
+
+/**
+ * 閉じる言葉でこの Issue を指す人の PR を読むか（github/core/linked.ts の needsLinkedRead の want）。係の実装の回があれば、人の
+ * PR があっても止めないので読まない（null）。このまとまりに係の回があれば、合図のラベルを問わず読む（any）
+ */
+export function linkedWant(ledger: Parameters<typeof implementedYet>[0]): "signal" | "any" | null {
+  if (implementedYet(ledger)) return null;
+  return noRunsYet(ledger) ? "signal" : "any";
 }
 
 /**
@@ -46,11 +55,12 @@ export function linkedStart<
  */
 export function linkedHoldOf(
   d: { phase: Phase; job: Job | null; wait: unknown },
-  issue: { pull: { state: string } | null; linkedPull?: number | null },
+  issue: { pull: { state: string } | null; linkedPull?: number | null; labels: readonly string[] },
   ledger: Parameters<typeof implementedYet>[0],
 ): number | null {
   const linked = issue.linkedPull ?? null;
-  if (linked === null || issue.pull?.state === "open") return null;
+  if (linked === null || issue.pull?.state === "open" || labelFlags(issue.labels).human)
+    return null;
   const idle = d.phase === "human-driven" && d.job === null && d.wait === null;
   return idle && !implementedYet(ledger) ? linked : null;
 }

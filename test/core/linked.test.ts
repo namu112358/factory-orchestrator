@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { linkedHoldOf, linkedStart } from "../../src/director/core/next-work.ts";
+import { linkedHoldOf, linkedStart, linkedWant } from "../../src/director/core/next-work.ts";
 import { planOne } from "../../src/director/core/plan-ledger.ts";
 import { gateState } from "../../src/director/core/plan.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
@@ -20,6 +20,7 @@ import {
   ledger,
   observed,
   pull,
+  run,
 } from "./support/plan-fixtures.ts";
 
 const REPO = "acme/app";
@@ -97,23 +98,41 @@ describe("開いた PR の一覧を読むか（needsLinkedRead）", () => {
   const issue = (labels: string[], open = true) => ({ open, labels });
 
   it("着手の合図か next:refine があり、枝の形の開いた PR が無いときだけ読む", () => {
-    assert.equal(needsLinkedRead(issue(GO), null, false), true);
-    assert.equal(needsLinkedRead(issue([LABELS.refine]), null, false), true);
-    assert.equal(needsLinkedRead(issue(GO), { state: "closed" }, false), true);
-    assert.equal(needsLinkedRead(issue(GO), { state: "open" }, false), false);
-    assert.equal(needsLinkedRead(issue(GO, false), null, false), false);
-    assert.equal(needsLinkedRead(null, null, false), false);
+    assert.equal(needsLinkedRead(issue(GO), null, "signal", false), true);
+    assert.equal(needsLinkedRead(issue([LABELS.refine]), null, "signal", false), true);
+    assert.equal(needsLinkedRead(issue(GO), { state: "closed" }, "signal", false), true);
+    assert.equal(needsLinkedRead(issue(GO), { state: "open" }, "signal", false), false);
+    assert.equal(needsLinkedRead(issue(GO, false), null, "signal", false), false);
+    assert.equal(needsLinkedRead(null, null, "signal", false), false);
+    assert.equal(needsLinkedRead(issue([]), null, "signal", false), false);
   });
 
-  it("人が進める・止めた合図だけでは読まない", () => {
-    assert.equal(needsLinkedRead(issue([LABELS.human]), null, false), false);
-    assert.equal(needsLinkedRead(issue([...GO, LABELS.human]), null, false), false);
-    assert.equal(needsLinkedRead(issue([]), null, false), false);
+  it("このまとまりに係の回があれば、合図のラベルが無くても読む（整えの後の実装・答えの後の整えの出し直し）", () => {
+    assert.equal(needsLinkedRead(issue([]), null, "any", false), true);
+    assert.equal(needsLinkedRead(issue([LABELS.working]), null, "any", false), true);
+    assert.equal(needsLinkedRead(issue([]), { state: "open" }, "any", false), false);
+  });
+
+  it("人が進める・人待ちのラベルがあれば読まない", () => {
+    for (const want of ["signal", "any"] as const) {
+      assert.equal(needsLinkedRead(issue([LABELS.human]), null, want, false), false);
+      assert.equal(needsLinkedRead(issue([...GO, LABELS.human]), null, want, false), false);
+      assert.equal(needsLinkedRead(issue([LABELS.refine, LABELS.human]), null, want, false), false);
+      assert.equal(needsLinkedRead(issue([LABELS.answer]), null, want, false), false);
+    }
   });
 
   it("自動で拾いうる Issue は、自動で拾うときだけ読む", () => {
-    assert.equal(needsLinkedRead(issue(["priority:p1"]), null, true), true);
-    assert.equal(needsLinkedRead(issue(["priority:p1"]), null, false), false);
+    assert.equal(needsLinkedRead(issue(["priority:p1"]), null, "signal", true), true);
+    assert.equal(needsLinkedRead(issue(["priority:p1"]), null, "signal", false), false);
+  });
+});
+
+describe("読むかの指揮の側（linkedWant）", () => {
+  it("係の回が無ければ signal・整えの回だけなら any・実装の回があれば読まない", () => {
+    assert.equal(linkedWant(ledger()), "signal");
+    assert.equal(linkedWant(ledger([run({ run: 1, job: "refine", requestedAt: T0 })])), "any");
+    assert.equal(linkedWant(ledger([implemented()])), null);
   });
 });
 
@@ -171,18 +190,29 @@ describe("止めた理由（linkedHoldOf）", () => {
   const idle = { phase: "human-driven" as const, job: null, wait: null };
 
   it("人の PR があり、何もせず人の番にいて、係の実装の回が無いときだけ答える", () => {
-    assert.equal(linkedHoldOf(idle, { pull: null, linkedPull: 50 }, ledger()), 50);
-    assert.equal(linkedHoldOf(idle, { pull: null, linkedPull: null }, ledger()), null);
-    assert.equal(linkedHoldOf(idle, { pull: null }, ledger()), null);
-    assert.equal(linkedHoldOf(idle, { pull: { state: "open" }, linkedPull: 50 }, ledger()), null);
-    assert.equal(linkedHoldOf(idle, { pull: null, linkedPull: 50 }, ledger([implemented()])), null);
+    assert.equal(linkedHoldOf(idle, { pull: null, linkedPull: 50, labels: GO }, ledger()), 50);
+    assert.equal(linkedHoldOf(idle, { pull: null, linkedPull: null, labels: GO }, ledger()), null);
+    assert.equal(linkedHoldOf(idle, { pull: null, labels: GO }, ledger()), null);
+    assert.equal(
+      linkedHoldOf(idle, { pull: { state: "open" }, linkedPull: 50, labels: GO }, ledger()),
+      null,
+    );
+    assert.equal(
+      linkedHoldOf(idle, { pull: null, linkedPull: 50, labels: GO }, ledger([implemented()])),
+      null,
+    );
     const busy = { ...idle, job: "implement" as const };
-    assert.equal(linkedHoldOf(busy, { pull: null, linkedPull: 50 }, ledger()), null);
+    assert.equal(linkedHoldOf(busy, { pull: null, linkedPull: 50, labels: GO }, ledger()), null);
+  });
+
+  it("next:human で止まっている Issue には出さない", () => {
+    const labels = [LABELS.refine, LABELS.human];
+    assert.equal(linkedHoldOf(idle, { pull: null, linkedPull: 50, labels }, ledger()), null);
   });
 
   it("閉じた後の係の回は数えない（開き直した Issue は、新しいまとまり）", () => {
     const l = ledger([implemented(T0 - 2 * HOUR)], [], { closedAt: T0 - HOUR });
-    assert.equal(linkedHoldOf(idle, { pull: null, linkedPull: 50 }, l), 50);
+    assert.equal(linkedHoldOf(idle, { pull: null, linkedPull: 50, labels: GO }, l), 50);
   });
 });
 

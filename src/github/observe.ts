@@ -203,18 +203,18 @@ function authorWriter(
 
 /**
  * 枝の形に合わない人の PR が、閉じる言葉でこの Issue を指しているかを読むための、開いた PR の一覧（1 回。100 件まで。
- * 新しい順なので、溢れるのは古い PR）。wantLinked（係の実装の回がまだ無い）で、core の needsLinkedRead のときだけ
+ * 新しい順なので、溢れるのは古い PR）。wantLinked（指揮の linkedWant。係の実装の回があれば無い）があり、core の needsLinkedRead
+ * のときだけ
  */
 async function readLinked(
   issueJson: unknown,
   row: PullRow | null,
-  from: { wantLinked?: boolean; askAuthor?: boolean },
+  from: { wantLinked?: "signal" | "any" | null; askAuthor?: boolean },
   { client, repo }: Reader,
 ): Promise<unknown> {
-  if (
-    from.wantLinked !== true ||
-    !needsLinkedRead(readIssue(issueJson), row, from.askAuthor === true)
-  ) {
+  const want = from.wantLinked ?? null;
+  const issue = readIssue(issueJson);
+  if (want === null || !needsLinkedRead(issue, row, want, from.askAuthor === true)) {
     return undefined;
   }
   const page = await client.request("GET /repos/{owner}/{repo}/pulls", {
@@ -252,7 +252,7 @@ export async function readObserved(
     wantFiles?: boolean;
     touchSha?: string | null;
     askAuthor?: boolean;
-    wantLinked?: boolean;
+    wantLinked?: "signal" | "any" | null;
   } = {},
 ): Promise<ObservedRead> {
   const token = await readToken(env, fetcher);
