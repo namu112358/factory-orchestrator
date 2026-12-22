@@ -120,7 +120,7 @@ Worker が外に見せる口（道）と、指揮から外へ出る仕事（起�
 { "claimed": false, "action": "exit" }
 ```
 
-`pr_creator` は、PR を作る App（`GITHUB_PR_APP_ID` と秘密鍵。秘密鍵は `GITHUB_PR_APP_PRIVATE_KEY` で、ID が `GITHUB_APP_ID` と同じなら `GITHUB_APP_PRIVATE_KEY` でもよい）がそろい、`GITHUB_REPOSITORY` が読めれば `app`、ほかは `routine` です。`app` のとき、係は PR を作らず、`/done` の `pull_request` で渡します（下）。
+`pr_creator` は、PR を作る App（`GITHUB_PR_APP_ID`。無ければ読み書きの App の `GITHUB_APP_ID`）と秘密鍵（読み書きの App と同じ App なら `GITHUB_APP_PRIVATE_KEY`、別の App なら `GITHUB_PR_APP_PRIVATE_KEY`）がそろい、`GITHUB_REPOSITORY` が読めれば `app`、ほかは `routine` です。`app` のとき、係は PR を作らず、`/done` の `pull_request` で渡します（下）。
 
 - 取れるのは、台帳のいちばん新しい回で、まだ終わらず取られていないときだけです。取った後は、生存の知らせで最後の生存の時刻を進めます（取ってから・最後の生存から 20 分で、見直しが期限切れとして出し直す）。
 - 合言葉は 32 バイトの乱数（base64url）です。指揮は SHA-256 だけを持ちます。
