@@ -100,17 +100,18 @@ export function gateMissingDue(pull: ObservedPull): number | null {
   return done.length === 0 ? null : Math.max(...done) + GATE_MISSING_MS;
 }
 
+const openReady = (pull: ObservedPull | null): pull is ObservedPull =>
+  pull !== null && pull.state === "open" && !pull.draft;
+
 /** null は plan が導いたままにする。時刻は引数で受ける */
 export function requeueStep(
   input: RequeueInput,
   pull: ObservedPull | null,
   now: number,
 ): RequeueStep | null {
-  if (pull === null || pull.state !== "open" || pull.draft) return null;
-  if (!PULL_PHASES.has(input.phase) || !passing(pull) || !ownPull(input, pull)) return null;
-  if (pull.queueLeft) return requeue(input, pull, now);
-  const due = gateMissingDue(pull);
-  if (due === null) return null;
+  if (!openReady(pull) || !PULL_PHASES.has(input.phase) || !passing(pull)) return null;
+  const due = pull.queueLeft ? now : gateMissingDue(pull);
+  if (due === null || !ownPull(input, pull)) return null;
   return now < due ? { wakeAt: due } : requeue(input, pull, now);
 }
 

@@ -34,8 +34,9 @@ const DUE = PASSED_AT + GATE_MISSING_MS;
 const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);
 const WORKING = [LABELS.implement, LABELS.working];
+const MISSING = GATE_CHECKS[0]!;
 
-/** Ready・CI とレビューは合格・CodeQL が付いていない・土台より遅れている係の PR */
+/** Ready・CI とレビューは合格・門のチェックが 1 つ付いていない・土台より遅れている係の PR */
 const pull = (o: Partial<ObservedPull> = {}): ObservedPull => ({
   number: 20,
   state: "open",
@@ -51,7 +52,7 @@ const pull = (o: Partial<ObservedPull> = {}): ObservedPull => ({
   queueFailed: false,
   queueLeft: false,
   behind: true,
-  gateMissing: ["CodeQL"],
+  gateMissing: [MISSING.name],
   ...o,
 });
 
@@ -212,19 +213,21 @@ describe("付いていない門のチェックの読み", () => {
 
   it("GATE_CHECKS のうち、決めた App が付けたものが無い名前を返す（ci のまとめは付いたものだけ）。1 つも無ければ門の無いリポジトリとして空", () => {
     assert.deepEqual(readChecks({ check_runs: [...passed, ...all] }).gateMissing, []);
-    const noCodeql = all.filter((r) => r.name !== "CodeQL");
-    const read = readChecks({ check_runs: [...passed, ...noCodeql] });
-    assert.deepEqual(read.gateMissing, ["CodeQL"]);
+    const withoutOne = all.filter((r) => r.name !== MISSING.name);
+    const read = readChecks({ check_runs: [...passed, ...withoutOne] });
+    assert.deepEqual(read.gateMissing, [MISSING.name]);
     assert.equal(read.ci.state, "success");
-    const wrongApp = [...noCodeql, gate("CodeQL", "someone-else")];
-    assert.deepEqual(readChecks({ check_runs: [...passed, ...wrongApp] }).gateMissing, ["CodeQL"]);
+    const wrongApp = [...withoutOne, gate(MISSING.name, "someone-else")];
+    assert.deepEqual(readChecks({ check_runs: [...passed, ...wrongApp] }).gateMissing, [
+      MISSING.name,
+    ]);
     assert.deepEqual(readChecks({ check_runs: [] }).gateMissing, []);
     assert.deepEqual(readChecks({ check_runs: passed }).gateMissing, []);
   });
 
   it("付いているが流れている途中・neutral は、欠けたとは読まない（ci のまとめで pending）", () => {
-    const running = { ...gate("CodeQL", "github-advanced-security"), status: "in_progress" };
-    const rest = all.filter((r) => r.name !== "CodeQL");
+    const running = { ...gate(MISSING.name, MISSING.appSlug), status: "in_progress" };
+    const rest = all.filter((r) => r.name !== MISSING.name);
     const read = readChecks({ check_runs: [...passed, ...rest, running] });
     assert.deepEqual(read.gateMissing, []);
     assert.equal(read.ci.state, "pending");
@@ -242,10 +245,10 @@ describe("付いていない門のチェックの読み", () => {
       },
     ];
     assert.deepEqual(observe({ issue, pulls })?.pull?.gateMissing, []);
-    const checks = { check_runs: [...passed, ...all.filter((r) => r.name !== "CodeQL")] };
+    const checks = { check_runs: [...passed, ...all.filter((r) => r.name !== MISSING.name)] };
     const detail = { head: { sha: SHA_A }, mergeable: true, mergeable_state: "clean" };
     const o = observe({ issue, pulls, checks, reviews: [], pull: detail })?.pull ?? null;
-    assert.deepEqual(o?.gateMissing, ["CodeQL"]);
+    assert.deepEqual(o?.gateMissing, [MISSING.name]);
     assert.equal(needsBehindRead(o), true);
     assert.equal(needsBehindRead(pull({ gateMissing: [] })), false);
     assert.equal(needsBehindRead(pull({ draft: true })), false);
