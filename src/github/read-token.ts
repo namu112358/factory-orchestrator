@@ -31,6 +31,8 @@ const DEFAULT_GITHUB_API = "https://api.github.com";
 const TIMEOUT_MS = 10_000;
 /** 切れる少し前に作り直す（読んでいる途中で切れないように） */
 const REFRESH_BEFORE_MS = 5 * 60_000;
+/** 受け口が Webhook の答えの前に呼ぶ（GitHub は 10 秒で切る）ので、それより前に諦める */
+const OWNER_TIMEOUT_MS = 5000;
 /** 作れなかった後、もう一度試すまでの間（見直しのたびに GitHub を呼ばない。外への呼び出しの上限のため） */
 const RETRY_AFTER_MS = 60_000;
 
@@ -76,12 +78,12 @@ export async function callGithub(
   fetcher: typeof fetch,
   url: string,
   token: string,
-  init: { method: "GET" | "POST"; body?: unknown },
+  init: { method: "GET" | "POST"; body?: unknown; timeoutMs?: number },
 ): Promise<{ status: number; json: unknown }> {
   try {
     const response = await fetcher(url, {
       method: init.method,
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(init.timeoutMs ?? TIMEOUT_MS),
       headers: {
         accept: "application/vnd.github+json",
         authorization: `Bearer ${token}`,
@@ -160,7 +162,7 @@ export async function appJwt(env: ReadTokenEnv, now: number = Date.now()): Promi
 export async function appOwner(
   env: ReadTokenEnv,
   fetcher: typeof fetch,
-  now: number = Date.now(),
+  { now = Date.now(), timeoutMs = OWNER_TIMEOUT_MS }: { now?: number; timeoutMs?: number } = {},
 ): Promise<string | null> {
   const app = appKeyFrom(appValuesOf(env));
   if (app === null) return null;
@@ -169,7 +171,7 @@ export async function appOwner(
   if (known !== undefined) return known;
   const jwt = await signJwt(app.appId, app.pem, now);
   if (jwt === null) return null;
-  const found = await callGithub(fetcher, `${app.api}/app`, jwt, { method: "GET" });
+  const found = await callGithub(fetcher, `${app.api}/app`, jwt, { method: "GET", timeoutMs });
   const owner = appOwnerOf(found.json);
   if (owner === null) {
     console.error(`App の持ち主を読めませんでした（HTTP ${found.status}）`);

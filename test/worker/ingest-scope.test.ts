@@ -168,6 +168,11 @@ describe("POST /github のリポジトリの決め方", () => {
     };
     const other = await handleGithub(await request(fresh(), "owner/two"), broken as unknown as Env);
     expect(other.status).toBe(503);
+    const unnamed = await handleGithub(await request(fresh(), "owner/two"), {
+      ...broken,
+      GITHUB_REPOSITORY: "",
+    } as unknown as Env);
+    expect(unnamed.status, "名前を置かない配りも、名前の無い指揮に入れない").toBe(503);
     const mine = await handleGithub(
       await request(fresh(), env.GITHUB_REPOSITORY),
       broken as unknown as Env,

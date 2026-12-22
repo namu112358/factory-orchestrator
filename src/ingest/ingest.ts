@@ -119,8 +119,8 @@ async function scopeOfEvent(env: Env, delivery: string, payload: unknown): Promi
   const found = await lookupScope(env, repository);
   if (found.env !== null) return found.env;
   // リポジトリの名前を置かず、台帳も空の配り（手元の試し）は、届いた出来事をどれも自分のものとして受けてきた。
-  // 台帳に行があれば、行の無いリポジトリの出来事を、名前の無い指揮に入れない
-  if (env.GITHUB_REPOSITORY.trim() === "" && found.empty) return env;
+  // 台帳に行がある・台帳を読めないときは、行の無いリポジトリの出来事を、名前の無い指揮に入れない
+  if (env.GITHUB_REPOSITORY.trim() === "" && found.empty && !found.unavailable) return env;
   if (found.unavailable) {
     // 台帳を読めないと、見ているリポジトリかを決められない。毎時の突き合わせが拾う
     console.error("台帳を読めないので、出来事を受けられません", delivery, repository);
