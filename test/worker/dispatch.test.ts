@@ -160,6 +160,43 @@ const fireBody = (issue: number, run: number) => ({
   claim_token: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/u),
 });
 
+describe("台帳のリポジトリの起動", () => {
+  it("台帳のリポジトリの起動の文には、その行のリポジトリと、頭の付いた /claim の送り先が入る", async () => {
+    const repository = "Acme/app";
+    const scoped = {
+      ...liveEnv,
+      GITHUB_REPOSITORY: repository,
+      directorName: repository,
+      ROUTINE_FIRE_PORTS_DEV_A: JSON.stringify([
+        { url: "https://fire.invalid/acme", token: "test-acme-token", repository },
+      ]),
+    } as unknown as Env;
+    const director = {
+      beginFire: () =>
+        Promise.resolve({
+          go: true as const,
+          attemptId: "a-1",
+          port: "login:dev-a",
+          claimToken: "t".repeat(43),
+        }),
+      fireResult: () => Promise.resolve({ delaySeconds: null }),
+      dropFire: () => Promise.resolve(),
+    } as unknown as Stub;
+    const fake = new FakeFire("ok", { expectedToken: "test-acme-token" });
+    await fireBatch(director, fake, [{ issue: 7, run: 2, job: "implement" }], 1, scoped);
+
+    expect(fake.calls.map((c) => c.url)).toEqual(["https://fire.invalid/acme"]);
+    const { text } = fake.calls[0].body as { text: string };
+    expect(JSON.parse(text)).toEqual({
+      issue: 7,
+      run: 2,
+      repository,
+      claim_url: `https://worker.example/r/${repository}/claim`,
+      claim_token: "t".repeat(43),
+    });
+  });
+});
+
 describe("起動の受け手（/fire）", () => {
   it("429 の後は Retry-After だけ遅らせて受け直し、待つ間に期限切れにせず、遅れて 1 回起動する", async () => {
     const f = await Factory.create("live");

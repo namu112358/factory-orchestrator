@@ -16,6 +16,7 @@ import { portOf } from "./core/ports.ts";
 import { defaultDeps, type Deps, type FireDirector } from "./deps.ts";
 import { CALL_TIMEOUT_MS } from "./github-call.ts";
 import { portBookOf } from "./ports.ts";
+import { withStoredPorts } from "./stored-ports.ts";
 
 /** `/fire` に付ける API の版 */
 const ANTHROPIC_VERSION = "2023-06-01";
@@ -88,7 +89,7 @@ async function callFire(
   { port, claimToken }: { port: string; claimToken: string },
   d: Deps,
 ): Promise<FireResult> {
-  const target = portOf(port, portBookOf(env));
+  const target = portOf(port, portBookOf(await withStoredPorts(env)));
   const calledAt = d.now();
   if (!target || !env.WORKER_PUBLIC_URL) {
     console.error("`/fire` の送り先・トークン・Worker の URL のどれかが置かれていません");

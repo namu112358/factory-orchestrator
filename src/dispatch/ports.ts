@@ -21,11 +21,13 @@ import {
   parseRefineLimit,
   portAccounts,
   PORTS_PREFIX,
+  STORED_PORTS,
   type LimitVars,
   type Limits,
   type PortAccounts,
   type PortBook,
   type PortVars,
+  type StoredPorts,
 } from "./core/ports.ts";
 
 /**
@@ -47,6 +49,9 @@ let restMemo: { key: string | undefined; restMs: number } | null = null;
 let orderMemo: { key: string | undefined; order: FirePortOrder } | null = null;
 const accountsMemo = new WeakMap<PortBook, PortAccounts>();
 
+/** 指揮が、リポジトリ用の環境変数を作るときに重ねる（src/director/scope.ts） */
+export { withStoredPorts } from "./stored-ports.ts";
+
 export function portVarsOf(env: object): PortVars {
   const record = env as Record<string, unknown>;
   const people: [string, string][] = [];
@@ -56,6 +61,7 @@ export function portVarsOf(env: object): PortVars {
     if (raw !== undefined) people.push([name.slice(PORTS_PREFIX.length), raw]);
   }
   const director = str(record["directorName"]);
+  const stored = record[STORED_PORTS];
   return {
     people,
     defaultUrl: str(record["ROUTINE_FIRE_URL"]),
@@ -67,6 +73,7 @@ export function portVarsOf(env: object): PortVars {
       repository: str(record["GITHUB_REPOSITORY"]),
       registry: routePrefix(director === undefined ? {} : { directorName: director }) !== "",
     },
+    ...(Array.isArray(stored) ? { stored: stored as StoredPorts[] } : {}),
   };
 }
 
