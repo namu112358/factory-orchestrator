@@ -3,7 +3,7 @@
  * D: 書き込みの結果を残す・H: 番の出来事にしていなかったもの（閉じた PR・取り消しのチェック）。
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import {
@@ -100,6 +100,27 @@ function repoCondition(c: MergifyConfig): string {
   return found;
 }
 
+/**
+ * `.github/CODEOWNERS` のパスを、Mergify の `files~=` の正規表現にする（ディレクトリは前方一致・ファイルは全体の一致）。
+ * パスはリポジトリの根から書き（先頭の `/`）、持ち主だけを Code Owner にする形だけを読む
+ */
+function codeOwnersPattern(source: string, owner: string): string {
+  const paths = source
+    .split("\n")
+    .filter((l) => l.trim() !== "" && !l.startsWith("#"))
+    .map((l) => {
+      const [path, ...owners] = l.trim().split(/\s+/u);
+      assert.ok(path.startsWith("/"), `根から書く: ${l}`);
+      assert.deepEqual(owners, [`@${owner}`], `Code Owner は持ち主だけ: ${l}`);
+      return path.slice(1);
+    });
+  assert.ok(paths.length > 0, "CODEOWNERS にパスがある");
+  const alternatives = paths.map(
+    (p) => p.replaceAll(".", String.raw`\.`) + (p.endsWith("/") ? "" : "$"),
+  );
+  return `^(${alternatives.join("|")})`;
+}
+
 /** 1 つでも欠ければ投げる */
 function checkGates(c: MergifyConfig): void {
   const sections = {
@@ -115,8 +136,8 @@ function checkGates(c: MergifyConfig): void {
   );
   assert.equal(
     c.protectionCount,
-    4,
-    "merge_protections の規則は、係の PR と main の必須チェック（版の PR・それ以外・fork の PR）",
+    5,
+    "merge_protections の規則は、係の PR と main の必須チェック（版の PR・それ以外・fork の PR）と、CODEOWNERS の Approve",
   );
   assert.equal(c.queueCount, 3, "列は係の PR・版の PR・持ち主の PR の 3 つ");
   assert.equal(c.queue.mergeMethod, "squash");
@@ -144,6 +165,11 @@ function checkGates(c: MergifyConfig): void {
   }
   for (const name of ["auto", "queue"] as const) assert.ok(sections[name].includes("-draft"), name);
   assert.ok(c.queue.queue.includes("#changes-requested-reviews-by=0"), "変更を求めるレビューが 0");
+  // CODEOWNERS のパスに当たる係の PR は、持ち主の Approve の後にだけ列に入る（持ち主の列・版の列には置かない）
+  const guarded = `files~=${codeOwnersPattern(read(".github/CODEOWNERS"), ownerOf(c))}`;
+  const approved = `approved-reviews-by=${ownerOf(c)}`;
+  assert.deepEqual(c.queue.queueAny, [`-${guarded}`, approved], "CODEOWNERS の Approve");
+  assert.deepEqual([c.ownerQueue.queueAny, c.releaseQueue.queueAny], [[], []], "ほかの列の or");
   // チェックは、付けた App まで縛る（列に入れる・マージする）
   // 題の検査と Pullfrog の合否は列の試しの PR で付かないことがあるので、そこでも確かめるマージの条件と規則の成功の条件には置かない
   const ciOf = (names: readonly string[]) =>
@@ -194,6 +220,17 @@ function checkGates(c: MergifyConfig): void {
       {
         if: [`-${repoCondition(c)}`, "base=main"],
         success: [`check-success=@${CI_APP_SLUG}/check`, ...gates].toSorted(byCodeUnit),
+      },
+      // CODEOWNERS の Approve の待ちを、列に入る前の係の PR のチェックに見せる
+      {
+        if: [
+          `author=${ROUTINE_PR_AUTHOR}`,
+          "base=main",
+          guarded,
+          repoCondition(c),
+          "queue-position=-1",
+        ].toSorted(byCodeUnit),
+        success: [approved],
       },
     ],
     "main の必須チェック",
@@ -279,6 +316,42 @@ describe("A. Mergify の門を縛る（.mergify.yml）", () => {
 
   it("規則（merge_protections）・自分で列に入れる（auto_merge_conditions）・列に入れる・マージする条件に、門がすべてそろう", () => {
     checkGates(readMergify(source));
+  });
+
+  it("CODEOWNERS の正規表現は、番人のパスに当たり、ほかのパスに当たらない", () => {
+    const pattern = new RegExp(codeOwnersPattern(read(".github/CODEOWNERS"), "namu112358"), "u");
+    const guarded = [
+      ".mergify.yml",
+      ".github/CODEOWNERS",
+      ".github/workflows/ci.yml",
+      ".claude/hooks/owner-guard.mjs",
+      "docs/jobs/implement.md",
+      "src/flow/core/rules.ts",
+      "wrangler.jsonc",
+      "package.json",
+      "scripts/check-pr-title.ts",
+    ];
+    const free = [
+      "migrations/0033_repositories.sql",
+      "pnpm-lock.yaml",
+      "src/flow/core/rules.test.ts",
+      "src/director/plan.ts",
+      "docs/design/routines.md",
+      "x.mergify.yml",
+      "wrangler.jsonc.bak",
+    ];
+    for (const path of guarded) assert.match(path, pattern, path);
+    for (const path of free) assert.doesNotMatch(path, pattern, path);
+  });
+
+  it("CODEOWNERS のパスは、どれもリポジトリにある", () => {
+    const paths = read(".github/CODEOWNERS")
+      .split("\n")
+      .filter((l) => l.startsWith("/"))
+      .map((l) => l.split(" ")[0].slice(1));
+    for (const path of paths) {
+      assert.ok(existsSync(new URL(`../../${path}`, import.meta.url)), path);
+    }
   });
 
   it("pull_request_rules の queue の動作は使わない（列に入らなかった形。Issue #76）", () => {

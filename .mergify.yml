@@ -75,6 +75,20 @@ merge_protections:
       - "check-success=@socket-security/Socket Security: Pull Request Alerts"
       - check-success=@github-advanced-security/CodeQL
       - "check-success=@aikido-pr-checks/Aikido Security: check code"
+  # 係の PR が .github/CODEOWNERS のパス（番人）に当たれば、持ち主の Approve を待つ（Issue #618）。門の本体は default の列の
+  # queue_conditions で、この規則は待ちを PR のチェックに見せ、人が手で押すマージも止める。GitHub の ruleset の
+  # 「Require review from Code Owners」にしないのは、ruleset で Mergify を exempt にしているので Mergify のマージに当たらず、
+  # 作者で分けられないので持ち主の PR（持ち主は自分の PR を Approve できない）を止めるため。列にいる間は当てない（Approve は
+  # 列の試しの PR に引き継がれない。上の規則と同じ）。パスの正規表現は CODEOWNERS と一致させる（test/core/harden.test.ts）
+  - name: CODEOWNERS に当たる係の PR は持ち主の Approve を待つ
+    if:
+      - base=main
+      - head-repo-full-name=namu112358/factory-orchestrator
+      - author=n-factory-orchestrator[bot]
+      - queue-position=-1
+      - files~=^(\.mergify\.yml$|\.github/|wrangler\.jsonc$|release-please-config\.json$|release-scopes\.json$|scripts/check-pr-title\.ts$|scripts/release-config\.ts$|scripts/release-notes\.ts$|scripts/render-wrangler-config\.ts$|scripts/deploy-lookups\.ts$|scripts/tag-resources\.ts$|scripts/instrument-coverage\.ts$|scripts/check-worker-values\.ts$|scripts/estimate-d1-writes\.ts$|scripts/bundled-packages\.ts$|\.claude/|AGENTS\.md$|CLAUDE\.md$|docs/jobs/|src/flow/core/rules\.ts$|src/flow/core/flow\.json$|package\.json$|\.pullfrog/|socket\.yml$|sonar-project\.properties$|\.oxlintrc\.json$|knip\.json$|\.dependency-cruiser\.cjs$|sgconfig\.yml$|ast-grep/|\.qlty/|\.fallowrc\.json$|scripts/debt-gate\.ts$|scripts/qlty-smells\.ts$)
+    success_conditions:
+      - approved-reviews-by=namu112358
 
 merge_protections_settings:
   auto_merge_conditions:
@@ -108,6 +122,12 @@ queue_rules:
       - "check-success=@aikido-pr-checks/Aikido Security: check code"
       # 人が変更を求めたレビューがあれば入れない
       - "#changes-requested-reviews-by=0"
+      # CODEOWNERS のパスに当たれば、持ち主の Approve が要る（上の merge_protections の最後の規則と同じ正規表現）。Approve の後に
+      # 積んだ commit で Approve を消すのは ruleset（docs/runbooks/setup.md）。merge_conditions には置かない（列の試しの PR に
+      # Approve は引き継がれない。Issue #467 の pr-title と同じ）
+      - or:
+          - -files~=^(\.mergify\.yml$|\.github/|wrangler\.jsonc$|release-please-config\.json$|release-scopes\.json$|scripts/check-pr-title\.ts$|scripts/release-config\.ts$|scripts/release-notes\.ts$|scripts/render-wrangler-config\.ts$|scripts/deploy-lookups\.ts$|scripts/tag-resources\.ts$|scripts/instrument-coverage\.ts$|scripts/check-worker-values\.ts$|scripts/estimate-d1-writes\.ts$|scripts/bundled-packages\.ts$|\.claude/|AGENTS\.md$|CLAUDE\.md$|docs/jobs/|src/flow/core/rules\.ts$|src/flow/core/flow\.json$|package\.json$|\.pullfrog/|socket\.yml$|sonar-project\.properties$|\.oxlintrc\.json$|knip\.json$|\.dependency-cruiser\.cjs$|sgconfig\.yml$|ast-grep/|\.qlty/|\.fallowrc\.json$|scripts/debt-gate\.ts$|scripts/qlty-smells\.ts$)
+          - approved-reviews-by=namu112358
     merge_conditions:
       - head-repo-full-name=namu112358/factory-orchestrator
       - author=n-factory-orchestrator[bot]
