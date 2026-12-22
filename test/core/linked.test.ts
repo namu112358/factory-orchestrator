@@ -113,13 +113,17 @@ describe("開いた PR の一覧を読むか（needsLinkedRead）", () => {
     assert.equal(needsLinkedRead(issue([]), { state: "open" }, "any", false), false);
   });
 
-  it("人が進める・人待ちのラベルがあれば読まない", () => {
+  it("next:human があれば読まない", () => {
     for (const want of ["signal", "any"] as const) {
       assert.equal(needsLinkedRead(issue([LABELS.human]), null, want, false), false);
       assert.equal(needsLinkedRead(issue([...GO, LABELS.human]), null, want, false), false);
       assert.equal(needsLinkedRead(issue([LABELS.refine, LABELS.human]), null, want, false), false);
-      assert.equal(needsLinkedRead(issue([LABELS.answer]), null, want, false), false);
     }
+  });
+
+  it("人待ちのラベルは、係の回が無いまとまりでだけ読まない（答えのコメントで解ける見直しは、ラベルが付いたまま起動する）", () => {
+    assert.equal(needsLinkedRead(issue([...GO, LABELS.answer]), null, "signal", false), false);
+    assert.equal(needsLinkedRead(issue([LABELS.answer]), null, "any", false), true);
   });
 
   it("自動で拾いうる Issue は、自動で拾うときだけ読む", () => {
@@ -149,18 +153,20 @@ describe("人の PR が閉じる言葉で指す Issue は起動しない", () =>
   const plan1 = (l = ledger(), o = observed({ labels: GO, linkedPull: 50 })) =>
     planOne(l, o, NOW, [], NOW, undefined, undefined, {});
 
-  it("next:implement があっても起動せず、人の番にいて、止めた PR が linkedHold に出る", () => {
+  it("next:implement があっても起動せず、実装の待ちのまま job を持たず、止めた PR が linkedHold に出る", () => {
     const p = plan1();
-    assert.equal(p.phase, "human-driven");
+    assert.equal(p.phase, "implement-wait");
     assert.equal(p.job, null);
     assert.equal(fires(p).length, 0);
     assert.equal(p.linkedHold, 50);
     assert.equal(gateState(p, ledger()).turn, "human", "関門の待ちに入れない");
     assert.ok(!p.actions.some((a) => a.type === "ready"), "人の PR を Ready にしない");
+    assert.ok(!p.actions.some((a) => a.type === "wait"), "人待ちにしない");
   });
 
   it("next:refine も起動しない", () => {
     const p = plan1(ledger(), observed({ labels: [LABELS.refine], linkedPull: 50 }));
+    assert.equal(p.phase, "refine-wait");
     assert.equal(p.job, null);
     assert.equal(p.linkedHold, 50);
   });
@@ -178,6 +184,13 @@ describe("人の PR が閉じる言葉で指す Issue は起動しない", () =>
     assert.equal(p.linkedHold, null);
   });
 
+  it("前提の Issue で止めたときは、そちらを理由にする", () => {
+    const p = plan1(ledger(), observed({ labels: GO, linkedPull: 50, blockedBy: 1 }));
+    assert.equal(p.job, null);
+    assert.equal(p.blockedBy, 1);
+    assert.equal(p.linkedHold, null);
+  });
+
   it("係の実装の回があれば、人の PR が指していても今までどおり係の PR を進める", () => {
     const o = observed({ labels: GO, pull: pull(), linkedPull: 50 });
     const p = plan1(ledger([implemented()]), o);
@@ -187,32 +200,37 @@ describe("人の PR が閉じる言葉で指す Issue は起動しない", () =>
 });
 
 describe("止めた理由（linkedHoldOf）", () => {
-  const idle = { phase: "human-driven" as const, job: null, wait: null };
+  const held = {
+    phase: "implement-wait" as const,
+    job: null,
+    wait: null,
+    blockedBy: 0,
+    excluded: false,
+  };
+  const linked = { pull: null, linkedPull: 50, labels: GO };
 
-  it("人の PR があり、何もせず人の番にいて、係の実装の回が無いときだけ答える", () => {
-    assert.equal(linkedHoldOf(idle, { pull: null, linkedPull: 50, labels: GO }, ledger()), 50);
-    assert.equal(linkedHoldOf(idle, { pull: null, linkedPull: null, labels: GO }, ledger()), null);
-    assert.equal(linkedHoldOf(idle, { pull: null, labels: GO }, ledger()), null);
-    assert.equal(
-      linkedHoldOf(idle, { pull: { state: "open" }, linkedPull: 50, labels: GO }, ledger()),
-      null,
-    );
-    assert.equal(
-      linkedHoldOf(idle, { pull: null, linkedPull: 50, labels: GO }, ledger([implemented()])),
-      null,
-    );
-    const busy = { ...idle, job: "implement" as const };
-    assert.equal(linkedHoldOf(busy, { pull: null, linkedPull: 50, labels: GO }, ledger()), null);
+  it("待ちのまま job を持たず、人の PR があり、係の実装の回が無いときだけ答える", () => {
+    assert.equal(linkedHoldOf(held, linked, ledger()), 50);
+    assert.equal(linkedHoldOf({ ...held, phase: "refine-wait" }, linked, ledger()), 50);
+    assert.equal(linkedHoldOf(held, { ...linked, linkedPull: null }, ledger()), null);
+    assert.equal(linkedHoldOf(held, { pull: null, labels: GO }, ledger()), null);
+    assert.equal(linkedHoldOf(held, { ...linked, pull: { state: "open" } }, ledger()), null);
+    assert.equal(linkedHoldOf(held, linked, ledger([implemented()])), null);
+    assert.equal(linkedHoldOf({ ...held, job: "implement" }, linked, ledger()), null);
+    assert.equal(linkedHoldOf({ ...held, phase: "human-driven" }, linked, ledger()), null);
+    assert.equal(linkedHoldOf({ ...held, wait: "answer" }, linked, ledger()), null);
+    assert.equal(linkedHoldOf({ ...held, blockedBy: 1 }, linked, ledger()), null);
+    assert.equal(linkedHoldOf({ ...held, excluded: true }, linked, ledger()), null);
   });
 
   it("next:human で止まっている Issue には出さない", () => {
     const labels = [LABELS.refine, LABELS.human];
-    assert.equal(linkedHoldOf(idle, { pull: null, linkedPull: 50, labels }, ledger()), null);
+    assert.equal(linkedHoldOf(held, { ...linked, labels }, ledger()), null);
   });
 
   it("閉じた後の係の回は数えない（開き直した Issue は、新しいまとまり）", () => {
     const l = ledger([implemented(T0 - 2 * HOUR)], [], { closedAt: T0 - HOUR });
-    assert.equal(linkedHoldOf(idle, { pull: null, linkedPull: 50, labels: GO }, l), 50);
+    assert.equal(linkedHoldOf(held, linked, l), 50);
   });
 });
 
@@ -223,27 +241,23 @@ describe("新しい着手だけを止める（linkedStart）", () => {
     phase: "implement-wait" as const,
     job: o.job === undefined ? ("implement" as const) : o.job,
     reissue: o.reissue ?? null,
-    nextAt: null,
   });
-  const linked = { pull: null, linkedPull: 50 };
+  const linked = { pull: null, linkedPull: 50, labels: GO };
 
-  it("整え・実装の着手は人が進めているにする", () => {
-    assert.deepEqual(linkedStart(d(), linked, ledger()), {
-      ...d(),
-      phase: "human-driven",
-      job: null,
-    });
+  it("整え・実装の着手は、状態を変えずに job を持たせない", () => {
+    assert.deepEqual(linkedStart(d(), linked, ledger()), { ...d(), job: null });
     assert.equal(linkedStart(d({ job: "refine" }), linked, ledger()).job, null);
   });
 
-  it("出し直し・直し・人の PR が無いとき・枝の形の開いた PR があるとき・係の実装の回があるときは変えない", () => {
+  it("出し直し・直し・人の PR が無いとき・枝の形の開いた PR があるとき・next:human・係の実装の回があるときは変えない", () => {
     const again = d({ job: null, reissue: "refine" });
     assert.equal(linkedStart(again, linked, ledger()), again);
     const fix = d({ job: "fix" });
     assert.equal(linkedStart(fix, linked, ledger()), fix);
     const start = d();
-    assert.equal(linkedStart(start, { pull: null, linkedPull: null }, ledger()), start);
-    assert.equal(linkedStart(start, { pull: { state: "open" }, linkedPull: 50 }, ledger()), start);
+    assert.equal(linkedStart(start, { ...linked, linkedPull: null }, ledger()), start);
+    assert.equal(linkedStart(start, { ...linked, pull: { state: "open" } }, ledger()), start);
+    assert.equal(linkedStart(start, { ...linked, labels: [LABELS.human] }, ledger()), start);
     assert.equal(linkedStart(start, linked, ledger([implemented()])), start);
   });
 });

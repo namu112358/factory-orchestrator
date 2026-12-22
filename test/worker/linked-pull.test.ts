@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { clearRecords, Factory } from "./support/factory.ts";
+import { clearRecords, Factory, HOUR } from "./support/factory.ts";
 import { GO, label, poke } from "./support/plan-flow.ts";
 
 beforeEach(async () => {
@@ -46,7 +46,7 @@ describe("閉じる言葉で Issue を指す人の PR（Issue #868）", () => {
     f.github.pulls.push(humanPull());
     await label(f, ISSUE, GO);
     await f.settle();
-    expect(await f.planOf(ISSUE)).toMatchObject({ phase: "human-driven", job: null });
+    expect(await f.planOf(ISSUE)).toMatchObject({ phase: "implement-wait", job: null });
     expect(f.fire.fired).toBe(0);
     expect((await view(f, ISSUE))?.linkedHold).toBe(900);
   });
@@ -105,9 +105,11 @@ describe("閉じる言葉で Issue を指す人の PR（Issue #868）", () => {
     expect(await f.done(ISSUE, 1, "refined", claim.token as string)).toBe(200);
     await f.settle();
     expect(f.fire.fired, "実装の回を起動しない").toBe(1);
-    expect(await f.planOf(ISSUE)).toMatchObject({ phase: "human-driven", job: null });
+    expect(await f.planOf(ISSUE)).toMatchObject({ phase: "implement-wait", job: null });
     expect((await view(f, ISSUE))?.linkedHold).toBe(900);
-    expect(f.github.labelsOf(ISSUE), "整えが決めた進め方は書く").toContain("next:implement");
+    expect(f.github.labelsOf(ISSUE), "整えが決めた進め方は書き、係の印は外す").toEqual([
+      "next:implement",
+    ]);
   });
 
   it("答えの後の整えの出し直しも止める", async () => {
@@ -126,4 +128,58 @@ describe("閉じる言葉で Issue を指す人の PR（Issue #868）", () => {
     expect(f.fire.fired, "整えを出し直さない").toBe(1);
     expect((await view(f, ISSUE))?.linkedHold).toBe(900);
   });
+
+  it("答えのコメントで人待ちが解けた見直しでも止め、係の印を外し、人の PR が閉じたら毎時の突き合わせで起動する", async () => {
+    const f = await Factory.create("live");
+    await label(f, ISSUE, ["next:refine"]);
+    await f.settle();
+    const claim = await f.claim(ISSUE, 1, "session-refine");
+    await f.settle();
+    const done = { comment_id: 500 };
+    expect(await f.done(ISSUE, 1, "blocked", claim.token as string, done)).toBe(200);
+    await f.settle();
+    expect(f.github.labelsOf(ISSUE)).toContain("state:needs-answer");
+    const pull = humanPull();
+    f.github.pulls.push(pull);
+    await answer(f, ISSUE, 510);
+    await f.settle();
+    expect(f.fire.fired, "整えを出し直さない").toBe(1);
+    expect(await f.planOf(ISSUE)).toMatchObject({ phase: "refine-wait", job: null });
+    expect((await view(f, ISSUE))?.linkedHold).toBe(900);
+    expect(f.github.labelsOf(ISSUE)).not.toContain("state:needs-answer");
+    // 人の PR がマージされずに閉じた: 合図のラベルが無くても、毎時の突き合わせが見直して起動する
+    pull.state = "closed";
+    await f.advance(HOUR);
+    await f.cron();
+    await f.settle();
+    expect(f.fire.fired).toBe(2);
+    expect((await view(f, ISSUE))?.linkedHold).toBeNull();
+  });
 });
+
+/** Issue への人の答えのコメント（test/worker/answer.test.ts の comment と同じ形。作成者 someone の答え） */
+async function answer(f: Factory, issue: number, id: number): Promise<void> {
+  const at = new Date(f.now).toISOString();
+  const r = await f.webhook({
+    event: "issue_comment",
+    payload: {
+      action: "created",
+      issue: {
+        number: issue,
+        updated_at: at,
+        user: { login: "someone" },
+        assignees: [],
+        labels: f.github.labelsOf(issue).map((name) => ({ name })),
+      },
+      comment: {
+        id,
+        created_at: at,
+        user: { login: "someone", type: "User" },
+        author_association: "NONE",
+        body: "答えです",
+      },
+      sender: { login: "someone" },
+    },
+  });
+  expect(r.status).toBe(200);
+}

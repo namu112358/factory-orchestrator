@@ -49,12 +49,10 @@ export function pickLinkedPull(json: unknown, issue: number): number | null {
 
 /**
  * 開いた PR の一覧を読むか。読んだ答えで変わるのは「係がまだ実装していない Issue に、新しく整え・実装を起動するか」だけなので、
- * 開いた Issue に枝の形の開いた PR が無く（あれば、もう起動しない）、人が進める・人待ちのラベルが無いときで、次のどれかのとき
- * だけ読む。
+ * 開いた Issue に枝の形の開いた PR が無く（あれば、もう起動しない）、next:human が無いときで、次のどれかのときだけ読む。
  * - want が any: このまとまりに係の回がもうある（整えの後の実装・答えの後の整えの出し直しは、合図のラベルが GitHub に無くても
  *   起動するため）
- * - 着手の合図か next:refine がある
- * - 自動で拾いうる（autoPick: 自動で拾う設定で、まだ係の回が無い）
+ * - 人待ちのラベルが無く、着手の合図か next:refine があるか、自動で拾いうる（autoPick: 自動で拾う設定で、まだ係の回が無い）
  */
 export function needsLinkedRead(
   issue: { open: boolean; labels: readonly string[] } | null,
@@ -64,6 +62,8 @@ export function needsLinkedRead(
 ): boolean {
   if (issue === null || !issue.open || pull?.state === "open") return false;
   const f = labelFlags(issue.labels);
-  if (f.human || humanHeld(f)) return false;
-  return want === "any" || f.implement || f.refine || (autoPick && autoRefinable(issue.labels));
+  if (f.human) return false;
+  // 答えのコメントで人待ちが解ける見直しは、state:needs-* が付いたまま起動するので、係の回があれば人待ちのラベルでも読む
+  if (want === "any") return true;
+  return !humanHeld(f) && (f.implement || f.refine || (autoPick && autoRefinable(issue.labels)));
 }

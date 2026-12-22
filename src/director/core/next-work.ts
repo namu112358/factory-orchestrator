@@ -32,37 +32,47 @@ export function linkedWant(ledger: Parameters<typeof implementedYet>[0]): "signa
   return noRunsYet(ledger) ? "signal" : "any";
 }
 
-/**
- * 枝の形に合わない人の PR が閉じる言葉でこの Issue を指す（github/core/linked.ts）なら、新しい着手（整え・実装）をせず、
- * 枝の形の人の PR と同じく人が進めている（human-driven）とする。係の実装の回があるまとまり・枝の形の開いた PR があるとき・
- * 出し直し（reissue）は変えない
- */
-export function linkedStart<
-  D extends { phase: Phase; job: Job | null; reissue: Job | null; nextAt: number | null },
->(
-  d: D,
-  issue: { pull: { state: string } | null; linkedPull?: number | null },
-  ledger: Parameters<typeof implementedYet>[0],
-): D {
-  const starting = d.reissue === null && (d.job === "refine" || d.job === "implement");
-  if (!starting || (issue.linkedPull ?? null) === null || issue.pull?.state === "open") return d;
-  return implementedYet(ledger) ? d : { ...d, phase: "human-driven", job: null, nextAt: null };
-}
+/** 人の PR が閉じる言葉で指していれば、止める新しい着手（出し直し・直しは止めない） */
+const startJobs: ReadonlySet<Job | null> = new Set<Job | null>(["refine", "implement"]);
 
-/**
- * 枝の形に合わない人の PR（閉じる言葉でこの Issue を指す。github/core/linked.ts）があるので、係が起動しなかったときの、その
- * PR の番号（GET /state に出す）。係の実装の回が無く、何もせず人の番にいるときだけ答える。ほかは null
- */
-export function linkedHoldOf(
-  d: { phase: Phase; job: Job | null; wait: unknown },
+/** 起動を止める人の PR（閉じる言葉でこの Issue を指す。github/core/linked.ts）の番号。止めなければ null */
+function linkedHolding(
   issue: { pull: { state: string } | null; linkedPull?: number | null; labels: readonly string[] },
   ledger: Parameters<typeof implementedYet>[0],
 ): number | null {
   const linked = issue.linkedPull ?? null;
-  if (linked === null || issue.pull?.state === "open" || labelFlags(issue.labels).human)
+  if (linked === null || issue.pull?.state === "open" || labelFlags(issue.labels).human) {
     return null;
-  const idle = d.phase === "human-driven" && d.job === null && d.wait === null;
-  return idle && !implementedYet(ledger) ? linked : null;
+  }
+  return implementedYet(ledger) ? null : linked;
+}
+
+/**
+ * 枝の形に合わない人の PR が閉じる言葉でこの Issue を指すなら、新しい着手（整え・実装）の job を持たせない（blockedStart・
+ * excludedStart と同じく、待ちの状態のままにする。係のラベルは外れ、毎時の突き合わせが見直すので、PR が閉じれば起動する）。
+ * 係の実装の回があるまとまり・枝の形の開いた PR があるとき・出し直し（reissue）は変えない
+ */
+export function linkedStart<D extends { job: Job | null; reissue: Job | null }>(
+  d: D,
+  issue: Parameters<typeof linkedHolding>[0],
+  ledger: Parameters<typeof implementedYet>[0],
+): D {
+  if (d.reissue !== null || !startJobs.has(d.job)) return d;
+  return linkedHolding(issue, ledger) === null ? d : { ...d, job: null };
+}
+
+/**
+ * 人の PR があるので新しい着手を止めたときの、その PR の番号（GET /state に出す）。p は関門の前の plan の結果で、前提・
+ * 実装しない種類で止めたときは、そちらを理由にする。ほかは null
+ */
+export function linkedHoldOf(
+  p: { phase: Phase; job: Job | null; wait: unknown; blockedBy: number; excluded: boolean },
+  issue: Parameters<typeof linkedHolding>[0],
+  ledger: Parameters<typeof implementedYet>[0],
+): number | null {
+  if (p.phase !== "refine-wait" && p.phase !== "implement-wait") return null;
+  if (p.job !== null || p.wait !== null) return null;
+  return p.blockedBy > 0 || p.excluded ? null : linkedHolding(issue, ledger);
 }
 
 /** 自動で拾える Issue を、書いた人で拾わなかった理由（outside: 外の人・unverified: 確かめられなかった） */

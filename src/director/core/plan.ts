@@ -665,7 +665,7 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   const blockedBy = blockedStart(all.job, obs.blockedBy);
   // 実装しない種類も同じく job を持たせない。ラベルは書き換えず、人が種類か合図を外すまで止めておく
   const excluded = excludedStart(all.job, seen.labels);
-  // 閉じる言葉でこの Issue を指す人の PR があれば、新しい着手をせず人が進めているとする（derive は Qlty の smell を持つので外で）
+  // 閉じる言葉でこの Issue を指す人の PR があれば、新しい着手の job を持たせない（derive は Qlty の smell を持つので外で）
   const d = linkedStart(blockedBy > 0 || excluded ? { ...all, job: null } : all, obs, ledger);
   const actions: PlanAction[] = [...d.ledger];
   const fire = d.reissue ?? (options.room !== false ? d.job : null);
