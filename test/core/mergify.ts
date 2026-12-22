@@ -134,34 +134,39 @@ type QueueRule = {
   name: string;
   mergeMethod: string;
   keys: string[];
+  /** queue_conditions のうち、`or` の外の条件 */
   queue: string[];
+  /** queue_conditions の `or` の中の条件（`or` は 1 つまで） */
+  queueAny: string[];
   merge: string[];
 };
 
 function queueRule(rules: Yaml[], name: string): QueueRule {
   const rule = rules.find((r) => isMap(r) && r.name === name);
   if (!isMap(rule)) throw new Error(`queue_rules に ${name} が無い`);
+  const queue = splitOr(rule.queue_conditions, `${name}.queue_conditions`);
   return {
     name: String(rule.name),
     mergeMethod: String(rule.merge_method),
     keys: Object.keys(rule),
-    queue: strings(rule.queue_conditions, `${name}.queue_conditions`),
+    queue: queue.all,
+    queueAny: queue.any,
     merge: strings(rule.merge_conditions, `${name}.merge_conditions`),
   };
 }
 
-/** auto_merge_conditions を、`or` の外の条件と `or` の中の条件に分ける。`or` が 2 つ以上・ほかの入れ子があれば投げる */
-function autoMergeConditions(v: Yaml | undefined): { all: string[]; any: string[] } {
-  if (!Array.isArray(v)) throw new Error("auto_merge_conditions が並びでない");
+/** 条件の並びを、`or` の外の条件と `or` の中の条件に分ける。`or` が 2 つ以上・ほかの入れ子があれば投げる */
+function splitOr(v: Yaml | undefined, what: string): { all: string[]; any: string[] } {
+  if (!Array.isArray(v)) throw new Error(`${what} が並びでない`);
   const groups = v.filter((x) => typeof x !== "string");
-  if (groups.length > 1) throw new Error("auto_merge_conditions の入れ子が 2 つ以上");
+  if (groups.length > 1) throw new Error(`${what} の入れ子が 2 つ以上`);
   const [group] = groups;
   if (group !== undefined && (!isMap(group) || Object.keys(group).join(",") !== "or")) {
-    throw new Error("auto_merge_conditions の入れ子が or でない");
+    throw new Error(`${what} の入れ子が or でない`);
   }
   return {
     all: v.filter((x) => typeof x === "string"),
-    any: group === undefined ? [] : strings(group.or, "auto_merge_conditions.or"),
+    any: group === undefined ? [] : strings(group.or, `${what}.or`),
   };
 }
 
@@ -181,7 +186,7 @@ export function readMergify(source: string): MergifyConfig {
   const commands = root.commands_restrictions;
   const queueCommand = isMap(commands) ? commands.queue : undefined;
   if (!isMap(queueCommand)) throw new Error("commands_restrictions.queue が無い");
-  const autoMerge = autoMergeConditions(settings.auto_merge_conditions);
+  const autoMerge = splitOr(settings.auto_merge_conditions, "auto_merge_conditions");
   return {
     top: Object.keys(root),
     protection: {
