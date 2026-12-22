@@ -42,13 +42,13 @@
 誤りやすい所:
 
 - URL は、どれも `https://` から書きます。
-- 台帳のリポジトリでは、URL に `/r/<owner>/<repo>` の頭まで入れます。値の表と綴りの決まりは [add-repository.md](add-repository.md) の「台帳に足す」の 4 にあります。
+- URL にリポジトリの頭（`/r/<owner>/<repo>`）は入れません。環境は Worker ごとに 1 つで、同じ Worker が見るリポジトリの Routine で使い回します（[add-repository.md](add-repository.md) の「台帳に足す」の 4）。
 - Worker を替えたら、環境変数だけでなく、1 の許可するホストと 2 の秘密の値のホストも、新しい Worker のものに替えます。
 - `FACTORY_SIGNAL_URL`・`FACTORY_SIGNAL_KEY` は、フックの知らせを足すまで要りません。
 
 | 名前                                  | 値                                                       | 読むもの                                |
 | ------------------------------------- | -------------------------------------------------------- | --------------------------------------- |
-| `FACTORY_WORKER_URL`                  | Worker の URL（`https://` から、末尾の `/` なし）        | 指示文（`/claim`・`/done` の送り先）    |
+| `FACTORY_WORKER_URL`                  | Worker の URL（`https://` から、末尾の `/` なし）        | 指示文（`claim_url` の確かめ）・フック  |
 | `FACTORY_CLAIM_KEY`                   | `/claim` の鍵（下の「値の対応」。札に移す間だけ）        | 前の指示文と、札の無いときのフック      |
 | `FACTORY_SIGNAL_URL`                  | Worker の URL（フックを有効にするときだけ）              | フック（`.claude/hooks/notify.mjs`）    |
 | `FACTORY_SIGNAL_KEY`                  | フックの知らせの鍵（フックを有効にするときだけ）         | フック（`X-Factory-Signal-Key` で送る） |
@@ -60,7 +60,7 @@
 | `OTEL_EXPORTER_OTLP_PROTOCOL`         | `http/json`                                              | 同上                                    |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`         | `<Worker の URL>/otlp`（送り手が `/v1/logs` などを足す） | 同上                                    |
 
-- 指示文が読む送り先の名前は `FACTORY_WORKER_URL` です（`/claim` の URL は、指示文が `$FACTORY_WORKER_URL/claim` と組み立て、`/fire` の本文の `claim_url` と同じかを確かめる）。
+- 指示文が読む送り先の名前は `FACTORY_WORKER_URL` です（`/fire` の本文の `claim_url` が、この URL の直下か、その下の `/r/<repository>/` にあるかを確かめる）。
 - フックの知らせは、環境に `FACTORY_SIGNAL_URL`・`FACTORY_SIGNAL_KEY` を置くまで送られません（[setup.md](setup.md) の「フックの知らせを有効にする」）。
 
 ### 値の対応（同じ値を 2 か所に置くもの）

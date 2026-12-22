@@ -13,6 +13,8 @@
 
 ## 頼み方（サブエージェントに渡すもの）
 
+`prereview` という種類のサブエージェントを選べるなら、それを呼び、作業ディレクトリ・目的・向き先のブランチだけを渡します（頼みの文は定義 `.claude/agents/prereview.md` にあり、返事はフックが記録して PR に残します）。選べないときは、次のとおりにします。
+
 サブエージェント（Agent・Task などの道具。モデルは環境で選べるものをそのまま使い、決め打ちにしない）に、次の文を渡します。`<...>` は埋めます。
 
 ```text
@@ -61,7 +63,8 @@ PR 全体の差分を見て、`.pullfrog/review.md` の「止める指摘」に�
 ISSUE=$(jq -r .issue /tmp/claim.json)
 RUN=$(jq -r .run /tmp/claim.json)
 TOKEN=$(jq -r .token /tmp/claim.json)
-curl -sS -X POST "$FACTORY_WORKER_URL/done" \
+DONE_URL=$(jq -r .done_url /tmp/claim.json)
+curl -sS -X POST "$DONE_URL" \
   -H "X-Factory-Done-Token: $TOKEN" \
   -H "Content-Type: application/json" \
   -d "{\"issue\": $ISSUE, \"run\": $RUN, \"outcome\": \"$OUTCOME\", \"prereview\": {\"rounds\": $ROUNDS, \"rejections\": $REJECTIONS, \"result\": \"$RESULT\", \"blocking\": $BLOCKING}}"

@@ -165,6 +165,12 @@ export const ENV_NAMES: readonly EnvName[] = [
     use: "人ごとの起動の口の並び（ROUTINE_FIRE_PORTS_<ログイン名>）",
     prefix: true,
   },
+  {
+    name: "FIRE_PORTS_PRIVATE_KEY",
+    kind: "secret",
+    need: "optional",
+    use: "D1 に登録した起動の口を開ける秘密鍵（RSA の JWK）",
+  },
   // 変数（wrangler.jsonc の vars。既定の値がある）
   {
     name: "DIRECTOR_MODE",

@@ -39,11 +39,18 @@ describe("起動の依頼", () => {
     assert.equal(fireKey({ issue: 7, run: 2, job: "rereview" }), "7:2:rereview");
   });
 
-  it("/fire の本文には Issue の番号・回・/claim の送り先・起動の札だけを入れる", () => {
-    const text = fireText(7, 2, "https://worker.example/claim", "launch-token");
+  it("/fire の本文には Issue の番号・回・リポジトリ・/claim の送り先・起動の札だけを入れる", () => {
+    const text = fireText({
+      issue: 7,
+      run: 2,
+      repository: "acme/app",
+      claimUrl: "https://worker.example/claim",
+      claimToken: "launch-token",
+    });
     assert.deepEqual(JSON.parse(text), {
       issue: 7,
       run: 2,
+      repository: "acme/app",
       claim_url: "https://worker.example/claim",
       claim_token: "launch-token",
     });

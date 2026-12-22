@@ -434,11 +434,13 @@ export class PlanDecide {
         work: workOf(p, next),
       });
     }
+    // 着手を止めた理由（GET /state に出す）
+    const held = [p.blockedBy, p.excluded ? 1 : 0, p.autoSkip, p.linkedHold];
     this.sql.exec(
       `UPDATE plan_issues SET phase = ?, wait = ?, job = ?, next_at = ?, reviewed_at = ?, turn = ?,
          waiting_since = ?, passed = ?, phase_since = CASE WHEN phase = ? THEN phase_since ELSE ? END,
          labels_key = ?, labels_seq = ?, status_key = ?, ready_key = ?, mode_add = ?, queue_rank = ?,
-         blocked_by = ?, excluded = ?, auto_skip = ?
+         blocked_by = ?, excluded = ?, auto_skip = ?, linked_hold = ?
        WHERE issue = ?`,
       p.phase,
       p.wait,
@@ -456,9 +458,7 @@ export class PlanDecide {
       marks.readyKey,
       encodeAdding(marks.adding),
       p.rank,
-      p.blockedBy,
-      p.excluded ? 1 : 0,
-      p.autoSkip,
+      ...held,
       issue,
     );
   }

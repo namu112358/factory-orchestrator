@@ -47,7 +47,8 @@ COMMENT_ID=$(gh api -X POST "repos/{owner}/{repo}/issues/$ISSUE/comments" -F "bo
 ISSUE=$(jq -r .issue /tmp/claim.json)
 RUN=$(jq -r .run /tmp/claim.json)
 TOKEN=$(jq -r .token /tmp/claim.json)
-curl -sS -X POST "$FACTORY_WORKER_URL/done" \
+DONE_URL=$(jq -r .done_url /tmp/claim.json)
+curl -sS -X POST "$DONE_URL" \
   -H "X-Factory-Done-Token: $TOKEN" \
   -H "Content-Type: application/json" \
   -d "{\"issue\": $ISSUE, \"run\": $RUN, \"outcome\": \"blocked\", \"comment_id\": $COMMENT_ID}"
