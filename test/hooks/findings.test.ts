@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -18,7 +18,7 @@ import * as pushCheck from "../../.claude/hooks/push-check.mjs";
 import * as pushReport from "../../.claude/hooks/push-report.mjs";
 
 const { findings, record, redact, saveVerdict, verdictOf } = store;
-const { commentBody, markerOf, MAX_DETAILS, report } = pushReport;
+const { commentBody, isDue, markerOf, MAX_DETAILS, report } = pushReport;
 
 const git = (dir: string, ...args: string[]) =>
   execFileSync("/usr/bin/git", args, { cwd: dir, encoding: "utf8" }).trim();
@@ -66,6 +66,13 @@ describe("突き返しの記録（findings）", () => {
     const outputs = findings(dir, "a/b").map((f: { output: string }) => f.output);
     assert.deepEqual(outputs, ["1 回め", "2 回め"]);
     assert.deepEqual(findings(dir, "other"), []);
+  });
+
+  it("レビューで見せた worktree の道を残さない", () => {
+    const { dir } = fakeRepo();
+    git(dir, "worktree", "add", "-q", "-b", "side", `${dir}-tree`);
+    record(dir, "work", check(`${dir}-tree/src/a.ts と ${dir}/src/b.ts`));
+    assert.equal(findings(dir, "work")[0].output, "./src/a.ts と ./src/b.ts");
   });
 
   it("ほかの秘密の値の頭と同じ値があっても、残りを見せない", () => {
@@ -122,6 +129,12 @@ describe("レビュー役の合否での断り（git の pre-push）", () => {
     saveVerdict(dir, head, "pass");
     assert.equal(refusal(dir, head), null);
     assert.match(refusal(dir, commit(dir)) ?? "", /合格が無い/u);
+  });
+
+  it("手元の ref に空白があっても、送る commit を見る", () => {
+    const { dir, head } = fakeRepo();
+    const line = `HEAD@{0 days ago} ${head} refs/heads/z ${ZERO}\n`;
+    assert.match(prereviewPush.refusal(dir, line, false) ?? "", /合格が無い/u);
   });
 
   it("係の回は、記録が無くても通すが、差し戻された commit は断る", () => {
@@ -194,7 +207,13 @@ describe("push-check が見る場所", () => {
     assert.match(decide(dir, "git push").reason, /core\.hooksPath/u);
     git(dir, "config", "core.hooksPath", pushCheck.HOOKS_PATH);
     assert.equal(decide(dir, "git push").decision, "pass");
-    for (const skip of ["git push --no-verify", "git -c core.hooksPath=/x push"])
+    for (const skip of [
+      "git push --no-verify",
+      "git push --no-verif",
+      "bash -c 'git push --no-verify'",
+      "git push --no-verify; cd /tmp",
+      "git -c core.hooksPath=/x push",
+    ])
       assert.match(decide(dir, skip).reason, /--no-verify/u);
     const mention = 'git commit -m "docs: --no-verify を禁止" && git push';
     assert.equal(decide(dir, mention).decision, "pass");
@@ -225,9 +244,24 @@ describe("push-check が見る場所", () => {
       assert.equal(decide(dir, command, 1).decision, "deny");
       assert.deepEqual(roots, [tree]);
     }
+    roots.length = 0;
+    decide(dir, `cd ${tree} && git push && cd ${dir}`);
+    decide(dir, `cd ${tree} && git pull && cd - && git push`);
+    assert.deepEqual([roots[0], roots.at(-1)], [tree, dir]);
     const [found] = findings(dir, "side");
     assert.deepEqual([found.kind, found.name, found.output], ["check", "typecheck", "壊れた"]);
     assert.deepEqual(findings(dir, "work"), []);
+  });
+
+  it("プロジェクトをシンボリックリンク越しに開いても、worktree を同じリポジトリと見る", () => {
+    const { dir } = fakeRepo();
+    const link = `${dir}-link`;
+    symlinkSync(dir, link);
+    git(dir, "worktree", "add", "-q", "-b", "side", `${dir}-tree`);
+    const input = push(`cd ${dir}-tree && git push`, link);
+    const run = () => ({ status: 0, output: "" });
+    const { reason } = pushCheck.decide(input, { root: link, exists: () => true, run });
+    assert.match(reason, /core\.hooksPath/u);
   });
 
   it("ほかのリポジトリの push には、このプロジェクトのフックを求めない", () => {
@@ -272,6 +306,21 @@ describe("PR のコメント（push-report）", () => {
     const before = github.calls.length;
     report(dir, github.api);
     assert.equal(github.calls.length, before);
+  });
+
+  it("App が PR を作る係の回は、push のときに PR が無くても、ターンの終わりに残す", () => {
+    const { dir } = fakeRepo();
+    const pulls: { number: number }[] = [];
+    const github = fakeGithub(pulls);
+    const hook = (input: object) => (isDue(input) ? report(dir, github.api) : undefined);
+    const bash = (command: string) => ({ hook_event_name: "PostToolUse", ...push(command, dir) });
+    record(dir, "work", check("x"));
+    hook(bash("git push -u origin work"));
+    pulls.push({ number: 7 });
+    hook(bash("curl -X POST https://worker.example/done -d @body.json"));
+    assert.equal(github.writes().length, 0);
+    hook({ hook_event_name: "Stop" });
+    assert.equal(github.writes().length, 1);
   });
 
   it("別の clone が書いたコメントを書き直さない", () => {

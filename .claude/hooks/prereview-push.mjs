@@ -62,13 +62,15 @@ const NO_DETOUR = "合格の記録を自分で書く・--no-verify を付ける�
  */
 export function refusal(dir, lines, inRun) {
   for (const line of lines.split("\n")) {
-    const [ref, local] = line.trim().split(" ");
-    if (local === undefined || NO_COMMIT.test(local)) continue;
+    // 手元の ref は `HEAD@{1 day ago}` のように空白を含むことがあるので、後ろから読む
+    const [local, ...ref] = line.trim().split(" ").slice(0, -2).toReversed();
+    const name = ref.toReversed().join(" ");
+    if (local === undefined || local === "" || NO_COMMIT.test(local)) continue;
     // 注釈付きのタグは、指す commit で見る
     const sha = git(dir, ["rev-parse", "--verify", "-q", `${local}^{commit}`]);
-    const state = sha === null ? "pass" : reviewState(dir, sha);
-    if (state === "stop") return `${ref} の commit ${local.slice(0, 7)}: ${FIX}${NO_DETOUR}`;
-    if (state === "none" && !inRun) return `${ref} の commit ${local.slice(0, 7)}: ${ASK}${NO_DETOUR}`;
+    const state = sha === null ? "none" : reviewState(dir, sha);
+    if (state === "stop") return `${name} の commit ${local.slice(0, 7)}: ${FIX}${NO_DETOUR}`;
+    if (state === "none" && !inRun) return `${name} の commit ${local.slice(0, 7)}: ${ASK}${NO_DETOUR}`;
   }
   return null;
 }

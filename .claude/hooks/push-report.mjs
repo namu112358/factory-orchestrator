@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// 手元で突き返されたもの（検査とレビュー）を、PR のコメントに残す。記録の置き場（clone）ごとに 1 つ。PostToolUse の Bash で、push か PR の作成の後に動く。
+// 手元で突き返されたもの（検査とレビュー）を、PR のコメントに残す。記録の置き場（clone）ごとに 1 つ。PostToolUse の Bash で push か PR の作成の後に、
+// Stop でターンの終わりに動く。Stop でも送るのは、係の回では、PR が push の後に `/done` の中でできるため（docs/jobs/implement.md）。
 // 手元で直した指摘は CI に出ないので、どの段が何回・何を止めたかを、後から数えられるようにする。
 // 送れなくても作業は止めない。記録は手元に残るので、次に外へ送ったときに送り直す。
 // 書くのは PR だけ。Issue に書くと、係が人の答えと数えて仕事を再開する（src/github/core/answer.ts）。
@@ -176,9 +177,13 @@ export function report(root, api = ghApi) {
   });
 }
 
+/** @param {any} input */
+export const isDue = (input) =>
+  input?.hook_event_name === "Stop" ||
+  (input?.tool_name === "Bash" && isOutward(input?.tool_input?.command));
+
 async function main() {
-  const input = await readInput();
-  if (input?.tool_name !== "Bash" || !isOutward(input?.tool_input?.command)) return;
+  if (!isDue(await readInput())) return;
   const failed = report(process.env.CLAUDE_PROJECT_DIR || process.cwd());
   if (failed.length > 0) {
     process.stderr.write(`push-report: PR に残せなかった（次に送り直す）: ${failed.join(", ")}\n`);

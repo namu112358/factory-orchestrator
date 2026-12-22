@@ -44,6 +44,17 @@
         ]
       }
     ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/push-report.mjs\"",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
     "SubagentStop": [
       {
         "matcher": "prereview",

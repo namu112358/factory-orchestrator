@@ -4,7 +4,7 @@
 
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
@@ -13,8 +13,8 @@ import { readClaim } from "./owner-guard.mjs";
 
 /** 1 件に残す長さ。検査は落ちた理由が末尾に、レビューは指摘が頭に出る */
 const KEEP_CHARS = { check: 2_000, review: 8_000 };
-/** URL は、Worker のホスト名や、合言葉を含む送り先のことがあるので、ホスト名だけの表記も伏せる */
-const SECRET_NAME = /TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|_URL$/iu;
+/** ID は秘密ではないが、セッションやアカウントを公開の PR に出さない。URL は、Worker のホスト名や、合言葉を含む送り先のことがあるので、ホスト名だけの表記も伏せる */
+const SECRET_NAME = /TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|PROXY|_URL$|_ID$/iu;
 /** これより短い値を伏せると、ふつうの語まで消える */
 const MIN_SECRET_CHARS = 8;
 const SHA = /^[0-9a-f]{40}$/u;
@@ -36,7 +36,8 @@ export function git(dir, args) {
 /** @param {string} dir */
 export function storeDir(dir) {
   const common = git(dir, ["rev-parse", "--git-common-dir"]);
-  return common === null ? null : join(resolve(dir, common), "push-check");
+  // 主の checkout をシンボリックリンク越しに開いても、worktree と同じ場所になるようにする
+  return common === null ? null : join(realpathSync(resolve(dir, common)), "push-check");
 }
 
 /** @param {string} dir */
@@ -82,6 +83,19 @@ export function redact(text, root, env = process.env) {
     .toSorted((a, b) => b.length - a.length)
     .reduce((t, value) => t.replaceAll(value, "***"), stripVTControlCharacters(text));
   return hidden.replaceAll(root, ".").replaceAll(homedir(), "~");
+}
+
+/**
+ * worktree の道を消す。レビュー役の返事には、見せた worktree の道が入ることがある
+ * @param {string} dir
+ * @param {string} text
+ */
+function withoutTrees(dir, text) {
+  const list = git(dir, ["worktree", "list", "--porcelain"]) ?? "";
+  const trees = [...list.matchAll(/^worktree (.+)$/gmu)].map((m) => m[1]);
+  return trees
+    .toSorted((a, b) => b.length - a.length)
+    .reduce((t, tree) => t.replaceAll(tree, "."), text);
 }
 
 /**
@@ -131,7 +145,7 @@ export function record(dir, branch, finding) {
   const file = branch === null ? null : logFile(dir, branch);
   if (branch === null || file === null) return;
   // 伏せてから切る。先に切ると、途中で切れた秘密の値を見つけられない
-  const text = redact(finding.output, git(dir, ["rev-parse", "--show-toplevel"]) ?? dir).trim();
+  const text = redact(withoutTrees(dir, finding.output), git(dir, ["rev-parse", "--show-toplevel"]) ?? dir).trim();
   const keep = KEEP_CHARS[finding.kind];
   const output = finding.kind === "check" ? text.slice(-keep) : text.slice(0, keep);
   // 同じレビューの返事が 2 つのフック（SubagentStop と SubagentHandback）から届く

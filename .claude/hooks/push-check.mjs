@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { currentBranch, git, record, storeDir } from "./findings.mjs";
-import { isMain, readInput, sendsCommits, splitCommands } from "./owner-guard.mjs";
+import { isCommitPush, isMain, readInput, sendsCommits, splitCommands } from "./owner-guard.mjs";
 
 /** 流す順。lint は typecheck が書く型のファイル（wrangler types の worker-configuration.d.ts）が無いと落ちる */
 export const CHECKS = ["typecheck", "format:check", "lint"];
@@ -60,10 +60,17 @@ export function pushDir(command, cwd) {
     return existsSync(next) ? next : from;
   };
   let dir = cwd;
+  let previous = cwd;
   for (const words of splitCommands(command)) {
-    if (words[0] === "cd" && words[1] !== undefined) dir = move(dir, words[1]);
-    const at = words.indexOf("-C");
-    if (words.includes("push") && at > 0 && words[at + 1] !== undefined) return move(dir, words[at + 1]);
+    if (isCommitPush(words)) {
+      const to = words[words.indexOf("-C") + 1];
+      return words.includes("-C") && to !== undefined ? move(dir, to) : dir;
+    }
+    if (words[0] === "cd" && words[1] !== undefined) {
+      const next = words[1] === "-" ? previous : move(dir, words[1]);
+      previous = dir;
+      dir = next;
+    }
   }
   return dir;
 }
@@ -75,6 +82,9 @@ const NO_VERIFY =
 
 const OLD_TREE = `この worktree に ${HOOKS_PATH}/pre-push が無いので、レビュー役の合格を確かめられない。origin/main を取り込んでから送り直す。`;
 
+/** git は、紛れない長さまで縮めた選択肢も受ける */
+const SKIPS_HOOK = /(?:^|\s)--no-veri|core\.hooksPath=/iu;
+
 /**
  * @param {string} command
  * @returns {boolean} git push の語に、フックを飛ばすものがあるか（commit の文に出てくるだけのものは見ない）
@@ -82,8 +92,7 @@ const OLD_TREE = `この worktree に ${HOOKS_PATH}/pre-push が無いので、�
 const skipsHook = (command) =>
   splitCommands(command).some(
     (words) =>
-      words.includes("push") &&
-      words.some((/** @type {string} */ w) => w === "--no-verify" || /^core\.hooksPath=/iu.test(w)),
+      isCommitPush(words) && words.some((/** @type {string} */ word) => SKIPS_HOOK.test(word)),
   );
 
 /**
