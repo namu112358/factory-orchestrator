@@ -44,6 +44,10 @@ function tokenAnswer(path: string, body: unknown, minted: unknown[]): Response |
   return Response.json({ token: "pr-token", expires_at: expires }, { status: 201 });
 }
 
+/** Octokit は JWT でないトークンを token の形で送る（GitHub は Bearer と同じに受ける） */
+const isPrToken = (init: RequestInit): boolean =>
+  /^(?:bearer|token) pr-token$/iu.test(new Headers(init.headers).get("authorization") ?? "");
+
 /**
  * 偽の GitHub。pulls: POST /pulls の status（201 なら number 77 の PR を作る）・open: 同じブランチの開いた PR の番号・
  * unassignable: 担当者に足せない（本物と同じに、201 で、足せない人を外した担当者を返す）
@@ -53,24 +57,23 @@ function fakeGithub(opts: { pulls?: number; open?: number[]; unassignable?: bool
   const sent: unknown[] = [];
   const minted: unknown[] = [];
   const assigned: Fake["assigned"] = [];
+  /** POST /issues/{n}/assignees。ほかは null */
+  const assignAnswer = (path: string, body: unknown): Response | null => {
+    const assigning = new RegExp(`^/repos/${REPO}/issues/(\\d+)/assignees$`, "u").exec(path);
+    if (!assigning) return null;
+    assigned.push({ pr: Number(assigning[1]), body });
+    const logins = opts.unassignable ? [] : (body as { assignees: string[] }).assignees;
+    return Response.json({ assignees: logins.map((login) => ({ login })) }, { status: 201 });
+  };
   const answer = (url: URL, init: RequestInit = {}): Response => {
     const method = init.method ?? "GET";
     asked.push(`${method} ${url.pathname}${url.search}`);
     const body: unknown = init.body ? JSON.parse(String(init.body)) : undefined;
     const token = tokenAnswer(url.pathname, body, minted);
     if (token !== null) return token;
-    // Octokit は JWT でないトークンを token の形で送る（GitHub は Bearer と同じに受ける）
-    const authorized = /^(?:bearer|token) pr-token$/iu.test(
-      new Headers(init.headers).get("authorization") ?? "",
-    );
-    const assigning = new RegExp(`^/repos/${REPO}/issues/(\\d+)/assignees$`, "u").exec(
-      url.pathname,
-    );
-    if (authorized && method === "POST" && assigning) {
-      assigned.push({ pr: Number(assigning[1]), body });
-      const logins = opts.unassignable ? [] : (body as { assignees: string[] }).assignees;
-      return Response.json({ assignees: logins.map((login) => ({ login })) }, { status: 201 });
-    }
+    const authorized = isPrToken(init);
+    const assignment = authorized && method === "POST" ? assignAnswer(url.pathname, body) : null;
+    if (assignment !== null) return assignment;
     if (!authorized || url.pathname !== `/repos/${REPO}/pulls`)
       return new Response("{}", { status: 401 });
     if (method === "GET") return Response.json((opts.open ?? []).map((number) => ({ number })));
