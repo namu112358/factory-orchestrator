@@ -120,6 +120,12 @@ function createPlanTables(sql: PlanSql): void {
     );
     -- 時間帯ごとに GitHub を読んだ回数
     CREATE TABLE IF NOT EXISTS plan_reads (hour INTEGER PRIMARY KEY, calls INTEGER NOT NULL);
+    -- 書き手の書き込みの権限を受け口が聞けなかった答えのコメント（login は小文字。at はコメントの時刻）。
+    -- 見直しのたびに聞き直し、聞けたら消す（権限があれば答えとして台帳に書く）
+    CREATE TABLE IF NOT EXISTS plan_answer_checks (
+      issue INTEGER NOT NULL, comment_id INTEGER NOT NULL, login TEXT NOT NULL, at INTEGER NOT NULL,
+      PRIMARY KEY (issue, comment_id)
+    );
   `);
 }
 

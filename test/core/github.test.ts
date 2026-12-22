@@ -9,7 +9,7 @@ import {
   ignoredReason,
   issueOfBranch,
   permissionFresh,
-  reviewerToAsk,
+  writerToAsk,
   taskLabels,
   toTurnEvent,
   writerFromPermission,
@@ -367,28 +367,28 @@ describe("書き込みの権限を GitHub に聞く書き手（Issue #118）", (
     });
 
   it("author_association で数えなかった、変更を求めるレビューの書き手だけを、小文字にして返す", () => {
-    assert.equal(reviewerToAsk("pull_request_review", outsider("CONTRIBUTOR")), "hidden-member");
-    assert.equal(reviewerToAsk("pull_request_review", outsider("NONE")), "hidden-member");
+    assert.equal(writerToAsk("pull_request_review", outsider("CONTRIBUTOR")), "hidden-member");
+    assert.equal(writerToAsk("pull_request_review", outsider("NONE")), "hidden-member");
   });
 
   it("内の人・Pullfrog・ほかの出来事・数えないレビュー・login の無い書き手には聞かない", () => {
-    assert.equal(reviewerToAsk("pull_request_review", outsider("MEMBER")), null);
-    assert.equal(reviewerToAsk("pull_request_review", outsider("NONE", "pullfrog[bot]")), null);
-    assert.equal(reviewerToAsk("pull_request_review", outsider("NONE", null)), null);
-    assert.equal(reviewerToAsk("pull_request_review", outsider("NONE", "")), null);
+    assert.equal(writerToAsk("pull_request_review", outsider("MEMBER")), null);
+    assert.equal(writerToAsk("pull_request_review", outsider("NONE", "pullfrog[bot]")), null);
+    assert.equal(writerToAsk("pull_request_review", outsider("NONE", null)), null);
+    assert.equal(writerToAsk("pull_request_review", outsider("NONE", "")), null);
     const approved = reviewPayload("approved", "claude/issue-7-x", {
       author_association: "NONE",
       user: { login: "x" },
     });
-    assert.equal(reviewerToAsk("pull_request_review", approved), null);
+    assert.equal(writerToAsk("pull_request_review", approved), null);
     const fork = reviewPayload(
       "changes_requested",
       "claude/issue-7-x",
       { author_association: "NONE", user: { login: "x" } },
       { id: 2, full_name: "stranger/repo" },
     );
-    assert.equal(reviewerToAsk("pull_request_review", fork), null);
-    assert.equal(reviewerToAsk("issues", issuePayload("labeled", "next:refine")), null);
+    assert.equal(writerToAsk("pull_request_review", fork), null);
+    assert.equal(writerToAsk("issues", issuePayload("labeled", "next:refine")), null);
   });
 
   it("権限を確かめたと渡せば、author_association に依らず review-changes にする（渡さなければ今までどおり）", () => {
