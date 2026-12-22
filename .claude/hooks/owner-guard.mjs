@@ -7,10 +7,9 @@
 // stale なら断る。current・unknown・環境変数が無い・係に届かない・答えが遅い（2 秒）なら通す（係の仕事ではないセッションを止めない）。
 // 聞くときは、`/claim` の答え（/tmp/claim.json）の回ごとの札と Issue・回を送る。無ければ、共有の合言葉（FACTORY_CLAIM_KEY。移す間だけ）。
 
-import { execFileSync } from "node:child_process";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const TIMEOUT_MS = 2_000;
@@ -350,17 +349,34 @@ export function readClaim(env) {
 
 const trimSlashes = (url) => url.replace(/(?<!\/)\/+$/, "");
 
+/** 作業ツリー（worktree）の `.git` はファイルで、設定は元のリポジトリの `.git` にある */
+function gitConfigFile(dir) {
+  const dotGit = join(dir, ".git");
+  if (lstatSync(dotGit).isDirectory()) return join(dotGit, "config");
+  const gitDir = resolve(dir, readFileSync(dotGit, "utf8").replace(/^gitdir:\s*/, "").trim());
+  const common = readFileSync(join(gitDir, "commondir"), "utf8").trim();
+  return join(resolve(gitDir, common), "config");
+}
+
+/** git の設定の、`[remote "origin"]` の節の `url` */
+function originUrl(config) {
+  let inOrigin = false;
+  for (const line of config.split("\n").map((l) => l.trim())) {
+    if (line.startsWith("[")) inOrigin = line === '[remote "origin"]';
+    else if (inOrigin && /^url\s*=/.test(line)) return line.slice(line.indexOf("=") + 1).trim();
+  }
+  return "";
+}
+
 /**
- * 作業中のリポジトリ（`origin` の `owner/name`。読めなければ null）
+ * 作業中のリポジトリ（`origin` の `owner/name`。読めなければ null）。`git` を起こさずに、設定のファイルを読む
+ * （フックは道具を使うたびに動く。PATH の上の `git` を起こさない）
+ * @param {string} [dir]
  * @returns {string | null}
  */
-export function originRepository() {
+export function originRepository(dir = process.cwd()) {
   try {
-    const url = execFileSync("git", ["remote", "get-url", "origin"], {
-      encoding: "utf8",
-      timeout: 2000,
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
+    const url = originUrl(readFileSync(gitConfigFile(dir), "utf8"));
     const m = /[/:]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(url);
     return m ? `${m[1]}/${m[2]}` : null;
   } catch {
@@ -378,7 +394,7 @@ export function originRepository() {
  * @param {any} claim `/claim` の答え
  * @param {() => string | null} origin
  */
-export function scopedBase(base, claim, origin = originRepository) {
+export function scopedBase(base, claim, origin = () => originRepository()) {
   const own = trimSlashes(base);
   const done = typeof claim?.done_url === "string" ? claim.done_url : "";
   if (!done.startsWith(`${own}/r/`)) return own;
