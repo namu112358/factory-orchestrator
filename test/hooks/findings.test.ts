@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +8,8 @@ import { describe, it } from "node:test";
 
 // @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
 import * as store from "../../.claude/hooks/findings.mjs";
+// @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
+import * as prereviewPush from "../../.claude/hooks/prereview-push.mjs";
 // @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
 import * as prereview from "../../.claude/hooks/prereview-record.mjs";
 // @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
@@ -20,6 +23,8 @@ const { commentBody, MARKER, MAX_DETAILS, report } = pushReport;
 const git = (dir: string, ...args: string[]) =>
   execFileSync("/usr/bin/git", args, { cwd: dir, encoding: "utf8" }).trim();
 
+const WHO = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+
 /** origin が GitHub を指す、commit が 1 つの仮のリポジトリ */
 function fakeRepo(branch = "work") {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "findings-test-")));
@@ -29,8 +34,7 @@ function fakeRepo(branch = "work") {
 }
 
 function commit(dir: string) {
-  const who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
-  git(dir, ...who, "commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "x");
+  git(dir, ...WHO, "commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", randomUUID());
   return git(dir, "rev-parse", "HEAD");
 }
 
@@ -64,6 +68,11 @@ describe("突き返しの記録（findings）", () => {
     assert.deepEqual(findings(dir, "other"), []);
   });
 
+  it("ほかの秘密の値の頭と同じ値があっても、残りを見せない", () => {
+    const env = { A_TOKEN: "tokenabcdefgh", B_TOKEN: "tokenabcdefgh1234" };
+    assert.equal(redact("x tokenabcdefgh1234", "/repo", env), "x ***");
+  });
+
   it("秘密の値と手元のパスを伏せる", () => {
     const env = { API_TOKEN: "s3cret-value", SHORT_KEY: "abc", PLAIN: "visible-value" };
     const text = "/repo/src/a.ts s3cret-value abc visible-value \u001B[31mred\u001B[0m";
@@ -95,55 +104,110 @@ describe("レビュー役の返事の記録（prereview-record）", () => {
   });
 });
 
-describe("レビュー役の合否での断り（push-check）", () => {
-  const passing = { run: () => ({ status: 0, output: "" }), exists: () => true };
-  const decide = (dir: string, command = "git push", inRun = false) =>
-    pushCheck.decide(push(command, dir), { ...passing, root: dir, inRun });
+describe("レビュー役の合否での断り（git の pre-push）", () => {
+  const ZERO = "0".repeat(40);
+  const refusal = (dir: string, sha: string, inRun = false): string | null =>
+    prereviewPush.refusal(dir, `refs/heads/x ${sha} refs/heads/x ${ZERO}\n`, inRun);
 
   it("合格の無い commit は断り、合格した commit は通す。足した commit には効かない", () => {
     const { dir, head } = fakeRepo();
-    assert.match(decide(dir).reason, /合格が無い/u);
+    assert.match(refusal(dir, head) ?? "", /合格が無い/u);
     saveVerdict(dir, head, "pass");
-    assert.equal(decide(dir).decision, "pass");
-    commit(dir);
-    assert.equal(decide(dir).decision, "deny");
+    assert.equal(refusal(dir, head), null);
+    assert.match(refusal(dir, commit(dir)) ?? "", /合格が無い/u);
   });
 
   it("係の回は、記録が無くても通すが、差し戻された commit は断る", () => {
     const { dir, head } = fakeRepo();
-    assert.equal(decide(dir, "git push", true).decision, "pass");
+    assert.equal(refusal(dir, head, true), null);
     saveVerdict(dir, head, "stop");
-    assert.match(decide(dir, "git push", true).reason, /差し戻した/u);
+    assert.match(refusal(dir, head, true) ?? "", /差し戻した/u);
   });
 
-  it("もう origin にある commit は通す", () => {
+  it("もう origin にある commit・ブランチを消すだけの push は通す", () => {
     const { dir, head } = fakeRepo();
+    assert.equal(refusal(dir, ZERO), null);
     git(dir, "update-ref", "refs/remotes/origin/work", head);
-    assert.equal(decide(dir).decision, "pass");
+    assert.equal(refusal(dir, head), null);
   });
 
-  it("worktree から送るときは、その worktree の commit を見る", () => {
+  it("origin/main を取り込んだだけのマージは、取り込む前の合否で見る", () => {
     const { dir, head } = fakeRepo();
+    git(dir, "checkout", "-q", "-b", "main2");
+    git(dir, "update-ref", "refs/remotes/origin/main", commit(dir));
+    git(dir, "checkout", "-q", "work");
+    const own = commit(dir);
+    git(dir, ...WHO, "merge", "-q", "--no-ff", "--no-gpg-sign", "-m", "m", "main2");
+    const merged = git(dir, "rev-parse", "HEAD");
+    assert.match(refusal(dir, merged) ?? "", /合格が無い/u);
+    saveVerdict(dir, own, "pass");
+    assert.equal(refusal(dir, merged), null);
+    assert.notEqual(own, head);
+  });
+
+  it("commit と push を 1 つのコマンドで流しても、実際に送る commit を見て断る", () => {
+    const { dir, head } = fakeRepo();
+    const remote = mkdtempSync(join(tmpdir(), "findings-remote-"));
+    git(remote, "init", "-q", "--bare");
+    git(dir, "remote", "set-url", "origin", remote);
+    git(dir, "config", "core.hooksPath", join(import.meta.dirname, "../../.claude/git-hooks"));
     saveVerdict(dir, head, "pass");
+    const run = (command: string, env: Record<string, string>) =>
+      spawnSync("/bin/sh", ["-c", command], {
+        cwd: dir,
+        encoding: "utf8",
+        env: { ...process.env, FACTORY_CLAIM_FILE: "/nonexistent", ...env },
+      });
+    const both = `git ${WHO.join(" ")} commit -q --allow-empty --no-gpg-sign -m y && git push -q origin work`;
+    const refused = run(both, { CLAUDECODE: "1" });
+    assert.notEqual(refused.status, 0);
+    assert.match(refused.stderr, /合格が無い/u);
+    assert.equal(
+      run("git push -q origin work", { CLAUDECODE: "" }).status,
+      0,
+      "人の push は見ない",
+    );
+  });
+});
+
+describe("push-check が見る場所", () => {
+  const roots: string[] = [];
+  const decide = (dir: string, command: string, status = 0) =>
+    pushCheck.decide(push(command, dir), {
+      root: dir,
+      exists: () => true,
+      run: (_: string, root: string) => {
+        roots.push(root);
+        return { status, output: "壊れた" };
+      },
+    });
+
+  it("git の pre-push フックが入っていない・--no-verify なら断る", () => {
+    const { dir } = fakeRepo();
+    assert.match(decide(dir, "git push").reason, /core\.hooksPath/u);
+    git(dir, "config", "core.hooksPath", pushCheck.HOOKS_PATH);
+    assert.equal(decide(dir, "git push").decision, "pass");
+    assert.match(decide(dir, "git push --no-verify").reason, /--no-verify/u);
+  });
+
+  it("worktree から送るときは、その worktree で検査を流し、そのブランチに記録する", () => {
+    const { dir } = fakeRepo();
+    git(dir, "config", "core.hooksPath", pushCheck.HOOKS_PATH);
     const tree = `${dir}-tree`;
     git(dir, "worktree", "add", "-q", "-b", "side", tree);
-    commit(tree);
-    assert.equal(decide(dir, `cd ${tree} && git push`).decision, "deny");
-    assert.equal(decide(dir, `git -C ${tree} push`).decision, "deny");
-    assert.equal(decide(dir).decision, "pass");
+    for (const command of [`cd ${tree} && git push`, `git -C ${tree} push`]) {
+      roots.length = 0;
+      assert.equal(decide(dir, command, 1).decision, "deny");
+      assert.deepEqual(roots, [tree]);
+    }
+    const [found] = findings(dir, "side");
+    assert.deepEqual([found.kind, found.name, found.output], ["check", "typecheck", "壊れた"]);
+    assert.deepEqual(findings(dir, "work"), []);
   });
 
-  it("ほかのリポジトリの push には、レビューを求めない", () => {
+  it("ほかのリポジトリの push には、このプロジェクトのフックを求めない", () => {
     const { dir } = fakeRepo();
     assert.equal(decide(dir, `cd ${fakeRepo().dir} && git push`).decision, "pass");
-  });
-
-  it("落ちた検査を、送るブランチの記録に残す", () => {
-    const { dir } = fakeRepo();
-    const run = () => ({ status: 1, output: "壊れた" });
-    pushCheck.decide(push("git push", dir), { root: dir, run, exists: () => true });
-    const [found] = findings(dir, "work");
-    assert.deepEqual([found.kind, found.name, found.output], ["check", "typecheck", "壊れた"]);
   });
 });
 

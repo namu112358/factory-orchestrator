@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// commit を送る前に、CI の check と同じ検査（typecheck・format:check・lint）を手元で流し、落ちたら送らせない。通ったら、
-// レビュー役（.claude/agents/prereview.md）の合格がある commit かを見る。PreToolUse の Bash で動く。
+// commit を送る前に、CI の check と同じ検査（typecheck・format:check・lint）を手元で流し、落ちたら送らせない。PreToolUse の Bash で動く。
+// レビュー役の合格は、git の pre-push フック（prereview-push.mjs）が見る。ここでは、それが入っていることだけを確かめる。
 // 突き返したものは記録し、push-report.mjs が PR に残す。
 // 断り方（終了コード 2 と、理由の標準エラー）は https://code.claude.com/docs/en/hooks-reference による。
 // テスト（pnpm test）は時間がかかるので流さず、CI に任せる。
@@ -10,8 +10,8 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { currentBranch, git, record, storeDir, verdictOf } from "./findings.mjs";
-import { isMain, readClaim, readInput, runCredential, sendsCommits, splitCommands } from "./owner-guard.mjs";
+import { currentBranch, git, record, storeDir } from "./findings.mjs";
+import { isMain, readInput, sendsCommits, splitCommands } from "./owner-guard.mjs";
 
 /** 流す順。lint は typecheck が書く型のファイル（wrangler types の worker-configuration.d.ts）が無いと落ちる */
 export const CHECKS = ["typecheck", "format:check", "lint"];
@@ -68,29 +68,20 @@ export function pushDir(command, cwd) {
   return dir;
 }
 
-/** @param {string} sha */
-const askReview = (sha) =>
-  `commit ${sha.slice(0, 7)} に、レビュー役の合格が無い。Agent ツールで subagent_type が prereview のサブエージェントを呼び、作業ディレクトリ・目的（Issue の番号か、変更の目的）・向き先のブランチを渡す。差し戻されたら、直して commit し、もう一度見せる。合格の記録を自分で書かない（フックを回り込まない）。`;
-
-/** @param {string} sha */
-const fixReview = (sha) =>
-  `commit ${sha.slice(0, 7)} は、レビュー役が差し戻した。止める指摘を直して commit し、もう一度レビュー役に見せてから送る（フックを回り込まない）。`;
+export const HOOKS_PATH = ".claude/git-hooks";
+const SET_UP = `レビュー役の合格を確かめる git の pre-push フックが入っていない。\`git config core.hooksPath ${HOOKS_PATH}\` を流してから送り直す（clone ごとに 1 回）。`;
+const NO_VERIFY =
+  "--no-verify は、レビュー役の合格の確かめを飛ばすので付けない。外してから送り直す（フックを回り込まない）。";
 
 /**
- * レビュー役の合否で、送ってよいか。もう origin にある commit は見ない（合格の記録は手元にしか無い）。
- * 係の回は、レビュー役を呼べなければ飛ばして進む決まり（docs/jobs/prereview.md）なので、記録が無いだけでは止めない
+ * git の pre-push フックが動くか。設定を自動で書かないのは、人が手元に入れたフックを黙って止めないため
  * @param {string} dir
- * @param {boolean} inRun 係の回か
+ * @param {string} command
  * @returns {string | null} 断る理由
  */
-export function reviewRefusal(dir, inRun) {
-  const sha = git(dir, ["rev-parse", "HEAD"]);
-  if (sha === null) return null;
-  const verdict = verdictOf(dir, sha);
-  if (verdict === "stop") return fixReview(sha);
-  if (verdict === "pass" || inRun) return null;
-  const pushed = git(dir, ["for-each-ref", "--count=1", "--contains", sha, "refs/remotes/origin/"]);
-  return pushed === "" ? askReview(sha) : null;
+function gitHookRefusal(dir, command) {
+  if (/--no-verify\b/u.test(command)) return NO_VERIFY;
+  return git(dir, ["config", "--get", "core.hooksPath"]) === HOOKS_PATH ? null : SET_UP;
 }
 
 /**
@@ -129,9 +120,6 @@ function firstFailure(root, run) {
   return null;
 }
 
-/** 係の回か（`/claim` の答えがあるか） */
-const isRun = () => runCredential(readClaim(process.env)) !== null;
-
 /** @param {any} input */
 const pushCommand = (input) => {
   const command = input?.tool_name === "Bash" ? input.tool_input?.command : undefined;
@@ -141,22 +129,24 @@ const pushCommand = (input) => {
 /**
  * フックの判定。commit を送らないコマンドでは、何も流さない。
  * @param {any} input フックの標準入力の JSON
- * @param {{ root?: string, run?: typeof runScript, exists?: (path: string) => boolean, inRun?: boolean }} deps
+ * @param {{ root?: string, run?: typeof runScript, exists?: (path: string) => boolean }} deps
  * @returns {{ decision: "pass" | "deny", reason?: string }}
  */
 export function decide(input, deps = {}) {
   const command = pushCommand(input);
   if (command === null) return { decision: "pass" };
-  const root = deps.root || process.env.CLAUDE_PROJECT_DIR || process.cwd();
+  const project = deps.root || process.env.CLAUDE_PROJECT_DIR || process.cwd();
+  const dir = pushDir(command, input.cwd ?? project);
+  const ours = sameRepository(dir, project);
+  // worktree から送るなら、送る差分のある worktree で検査を流す
+  const root = (ours ? git(dir, ["rev-parse", "--show-toplevel"]) : null) ?? project;
   const exists = deps.exists ?? existsSync;
-  if (!exists(join(root, "node_modules"))) return { decision: "deny", reason: NO_DEPS };
-  const dir = pushDir(command, input.cwd ?? root);
-  const ours = sameRepository(dir, root);
+  const refused = exists(join(root, "node_modules")) ? ours && gitHookRefusal(dir, command) : NO_DEPS;
+  if (refused) return { decision: "deny", reason: refused };
   const failed = firstFailure(root, deps.run ?? runScript);
-  if (failed !== null && ours) saveFailure(dir, failed);
-  if (failed !== null) return { decision: "deny", reason: failReason(failed.script, failed.output) };
-  const reason = ours ? reviewRefusal(dir, deps.inRun ?? isRun()) : null;
-  return reason === null ? { decision: "pass" } : { decision: "deny", reason };
+  if (failed === null) return { decision: "pass" };
+  if (ours) saveFailure(dir, failed);
+  return { decision: "deny", reason: failReason(failed.script, failed.output) };
 }
 
 async function main() {

@@ -10,7 +10,8 @@ import { stripVTControlCharacters } from "node:util";
 
 /** 1 件に残す長さ。検査は落ちた理由が末尾に、レビューは指摘が頭に出る */
 const KEEP_CHARS = { check: 2_000, review: 8_000 };
-const SECRET_NAME = /TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL/iu;
+/** URL は、Worker のホスト名や、合言葉を含む送り先のことがある */
+const SECRET_NAME = /TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|_URL$/iu;
 /** これより短い値を伏せると、ふつうの語まで消える */
 const MIN_SECRET_CHARS = 8;
 const SHA = /^[0-9a-f]{40}$/u;
@@ -47,7 +48,10 @@ export const currentBranch = (dir) => git(dir, ["symbolic-ref", "--short", "-q",
 export function redact(text, root, env = process.env) {
   const hidden = Object.entries(env)
     .filter(([name, value]) => SECRET_NAME.test(name) && (value ?? "").length >= MIN_SECRET_CHARS)
-    .reduce((t, [, value]) => t.replaceAll(value ?? "", "***"), stripVTControlCharacters(text));
+    .map(([, value]) => value ?? "")
+    // 長いものから伏せる。ほかの値の頭と同じ値を先に伏せると、残りが見える
+    .toSorted((a, b) => b.length - a.length)
+    .reduce((t, value) => t.replaceAll(value, "***"), stripVTControlCharacters(text));
   return hidden.replaceAll(root, ".").replaceAll(homedir(), "~");
 }
 

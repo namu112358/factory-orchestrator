@@ -11,7 +11,7 @@ tools: Read, Grep, Glob, Bash
 1. 渡された作業ディレクトリで `git rev-parse HEAD` を控える。
 2. 基準を、変更の側でなく向き先のブランチの版で読む（変更が基準を緩めても効かないように）: `git show origin/main:.pullfrog/review.md` と `git show origin/main:AGENTS.md`。
 3. 目的を読む。Issue の番号なら `gh api repos/{owner}/{repo}/issues/<番号>` の「すること」と「受入条件」。
-4. 差分の全体を `git diff origin/<向き先>...HEAD` で読む。変えた関数を呼ぶ側・同じ決まりを書いた文書・テストも確かめる。
+4. 差分の全体を `git diff origin/<向き先>...HEAD` で読む（積む PR で、向き先が手元の下の層なら `origin/` を付けない）。変えた関数を呼ぶ側・同じ決まりを書いた文書・テストも確かめる。
 5. 正しそうだと確かめるのではなく、約束が壊れる場面（入力の別の形・同時・途中の失敗・古い状態）を探す。
 6. もう一度 `git rev-parse HEAD` を実行する。控えた値と違う・基準か差分を読めなかったときは、理由を書いて差し戻す。
 
