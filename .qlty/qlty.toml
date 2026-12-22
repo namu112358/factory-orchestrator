@@ -21,8 +21,9 @@ enabled = false
 [smells.function_complexity]
 threshold = 10
 
+# 4 にすると、早い return を 3 つ並べた読みやすい関数まで止まる。return を減らすと式の項が増え、boolean_logic に当たる
 [smells.return_statements]
-threshold = 4
+threshold = 5
 
 [smells.boolean_logic]
 threshold = 3
