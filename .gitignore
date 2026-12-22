@@ -8,3 +8,7 @@ wrangler.*.local.jsonc
 coverage/
 # 配りが束ねた Worker と source map（deploy-worker.yml の wrangler deploy --outdir）
 dist/
+
+# Qlty CLI が手元で作るキャッシュ（設定の qlty.toml のほかは commit しない）
+.qlty/*
+!.qlty/qlty.toml
