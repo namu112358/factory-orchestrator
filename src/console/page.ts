@@ -65,9 +65,57 @@ function show(list) {
   $("without-names").textContent = list.without.join("、");
 }
 
+const MODES = { shadow: "shadow（見るだけ）", live: "live（動かす）", paused: "paused（止める）" };
+
+async function setMode(repository, mode, confirmed) {
+  const { ok, status, answer } = await call("/api/accounts/" + account + "/repositories", "PUT", { repository, mode, confirmed });
+  if (status === 409 && answer.warnings) {
+    const text = repository + " を live にする前に:\n\n・" + answer.warnings.join("\n・") + "\n\nこのまま live にしますか？";
+    if (confirm(text)) return setMode(repository, mode, true);
+    say("切り替えませんでした");
+  } else {
+    say(ok ? repository + " を " + mode + " にしました" : answer.error || "切り替えられませんでした");
+  }
+  await loadModes();
+}
+
+function showModes(list) {
+  const body = $("modes");
+  body.replaceChildren();
+  for (const r of list.repositories) {
+    const row = body.insertRow();
+    cell(row, r.repository);
+    cell(row, MODES[r.mode] || r.mode);
+    cell(row, String(r.ports));
+    cell(row, r.mode === "live" ? "" : r.warnings.join(" ／ "));
+    const actions = cell(row, "");
+    if (!list.admin) continue;
+    for (const mode of Object.keys(MODES)) {
+      if (mode === r.mode) continue;
+      const button = document.createElement("button");
+      button.textContent = mode + " にする";
+      button.addEventListener("click", () => setMode(r.repository, mode, false));
+      actions.append(button, " ");
+    }
+  }
+  const history = $("changes");
+  history.replaceChildren();
+  for (const c of list.changes) {
+    const item = document.createElement("li");
+    item.textContent = when(c.changed_at) + "　" + c.repository + "　" + c.from_mode + " → " + c.to_mode + "　" + c.changed_by;
+    history.append(item);
+  }
+}
+
+async function loadModes() {
+  const { ok, answer } = await call("/api/accounts/" + account + "/repositories");
+  if (ok) showModes(answer);
+}
+
 async function load() {
   const { ok, answer } = await call("/api/accounts/" + account + "/ports");
   if (ok) show(answer); else say(answer.error || "読めませんでした");
+  await loadModes();
 }
 
 async function remove(p) {
@@ -111,7 +159,7 @@ guard(start)();
 `;
 
 const BODY = `
-<h1>起動の口</h1>
+<h1>係の管理</h1>
 <p id="signin" hidden><a href="/auth/login">GitHub でログイン</a></p>
 <p id="message" role="status"></p>
 <main id="app" hidden>
@@ -137,12 +185,19 @@ const BODY = `
     <span></span><button type="submit">登録する</button>
   </form>
   <p class="note">同じリポジトリ・仕事・順に登録すると、上書きします。登録したトークンは、画面には末尾 4 文字しか出ません。</p>
+  <h2>リポジトリの動かし方</h2>
+  <table>
+    <thead><tr><th>リポジトリ</th><th>今</th><th>登録した口</th><th>live にする前の気がかり</th><th></th></tr></thead>
+    <tbody id="modes"></tbody>
+  </table>
+  <p class="note">切り替えられるのは、管理する人だけです。係に効くまで、30 秒ほどかかります。</p>
+  <ul id="changes" class="note"></ul>
 </main>
 `;
 
 export function consolePage(): Response {
   const nonce = crypto.getRandomValues(new Uint8Array(16)).toBase64();
-  const html = `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>起動の口</title><style nonce="${nonce}">${STYLE}</style></head><body>${BODY}<script nonce="${nonce}">${SCRIPT}</script></body></html>`;
+  const html = `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>係の管理</title><style nonce="${nonce}">${STYLE}</style></head><body>${BODY}<script nonce="${nonce}">${SCRIPT}</script></body></html>`;
   return new Response(html, {
     headers: {
       "content-type": "text/html; charset=utf-8",
