@@ -155,23 +155,23 @@ Worker ごとに GitHub の環境（Environment）を 1 つ作り、そこに値
 
 ### 環境に置く値
 
-| 名前                                 | 値の例（作り物）                                 | 説明                                                                                                                                                                                                     |
-| ------------------------------------ | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `WORKER_NAME`                        | `factory-second-app`                             | Worker の名前。リポジトリごとに別にする（Durable Object の指揮も別になる）                                                                                                                               |
-| `QUEUE_PREFIX`                       | `factory-second-app`                             | キューの名前の頭。キューの名前はアカウントの中で 1 つなので、リポジトリごとに変える。終わり（`-fire` など）は `wrangler.jsonc` のまま（受け手は名前の終わりで見分ける。`src/repository/core/queues.ts`） |
-| `D1_DATABASE_NAME`・`D1_DATABASE_ID` | 同じアカウントの 1 つめの Worker と同じ          | D1 は共有する（別のアカウントに置くときは、そのアカウントの D1）。1 つめで置いていなければ、ここでも置かない（配りが名前から引く）                                                                       |
-| `WORKER_VAR_GITHUB_REPOSITORY`       | `example-owner/second-repo`                      | このリポジトリ。D1 の `repository` の列に入る。App を入れたリポジトリだけを台帳で動かす Worker は置かない（上の「App のインストールで足す・止める」）                                                    |
-| `WORKER_VAR_WORKER_PUBLIC_URL`       | `https://factory-second-app.example.workers.dev` | この Worker の URL。workers.dev で受けるなら置かない（配りが組み立てる）                                                                                                                                 |
-| `WORKER_VAR_ROUTINE_FIRE_URL`        | このリポジトリの Routine の起動の URL            | 既定の口の Routine（使うときだけ。`WORKER_SECRET_ROUTINE_FIRE_TOKEN` と 2 つで 1 組）                                                                                                                    |
+| 名前                                 | 値の例（作り物）                                   | 説明                                                                                                                                                                                                                |
+| ------------------------------------ | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `WORKER_NAME`                        | `factory-second-owner`                             | Worker の名前。GitHub のアカウントごとに別にする（付け方は [deploy.md](../runbooks/deploy.md) の「名前の決め方」）                                                                                                  |
+| `QUEUE_PREFIX`                       | `factory-second-owner`                             | キューの名前の頭。キューの名前は Cloudflare のアカウントの中で 1 つなので、Worker ごとに変える。終わり（`-fire` など）は `wrangler.jsonc` のまま（受け手は名前の終わりで見分ける。`src/repository/core/queues.ts`） |
+| `D1_DATABASE_NAME`・`D1_DATABASE_ID` | 同じアカウントの 1 つめの Worker と同じ            | D1 は共有する（別のアカウントに置くときは、そのアカウントの D1）。1 つめで置いていなければ、ここでも置かない（配りが名前から引く）                                                                                  |
+| `WORKER_VAR_GITHUB_REPOSITORY`       | `second-owner/second-repo`                         | 環境の値で指すときだけ置く。D1 の `repository` の列に入る。App を入れたリポジトリを台帳で動かす Worker は置かない（[setup.md](../runbooks/setup.md) の「見るリポジトリの指し方」）                                  |
+| `WORKER_VAR_WORKER_PUBLIC_URL`       | `https://factory-second-owner.example.workers.dev` | この Worker の URL。workers.dev で受けるなら置かない（配りが組み立てる）                                                                                                                                            |
+| `WORKER_VAR_ROUTINE_FIRE_URL`        | このリポジトリの Routine の起動の URL              | 既定の口の Routine（環境の値で指すリポジトリで、使うときだけ。`WORKER_SECRET_ROUTINE_FIRE_TOKEN` と 2 つで 1 組）                                                                                                   |
 
 ほかの配りの値（API トークン・アカウント）と、置き場の規則は [deploy.md](../runbooks/deploy.md) の「置き場」にあります。
 
 キューを作ります（名前は作り物。`scripts/provision-repository.ts` でも作れる。[add-repository.md](../runbooks/add-repository.md)）。
 
 ```bash
-npx wrangler queues create factory-second-app-fire
-npx wrangler queues create factory-second-app-github-sync
-npx wrangler queues create factory-second-app-slack
+npx wrangler queues create factory-second-owner-fire
+npx wrangler queues create factory-second-owner-github-sync
+npx wrangler queues create factory-second-owner-slack
 ```
 
 ### 秘密の値
