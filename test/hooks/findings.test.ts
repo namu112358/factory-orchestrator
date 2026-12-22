@@ -1,0 +1,222 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+
+// @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
+import * as store from "../../.claude/hooks/findings.mjs";
+// @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
+import * as prereview from "../../.claude/hooks/prereview-record.mjs";
+// @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
+import * as pushCheck from "../../.claude/hooks/push-check.mjs";
+// @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
+import * as pushReport from "../../.claude/hooks/push-report.mjs";
+
+const { findings, record, redact, saveVerdict, verdictOf } = store;
+const { commentBody, MARKER, MAX_DETAILS, report } = pushReport;
+
+const git = (dir: string, ...args: string[]) =>
+  execFileSync("/usr/bin/git", args, { cwd: dir, encoding: "utf8" }).trim();
+
+/** origin が GitHub を指す、commit が 1 つの仮のリポジトリ */
+function fakeRepo(branch = "work") {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "findings-test-")));
+  git(dir, "init", "-q", "-b", branch);
+  git(dir, "remote", "add", "origin", "https://github.com/o/r.git");
+  return { dir, head: commit(dir) };
+}
+
+function commit(dir: string) {
+  const who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+  git(dir, ...who, "commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "x");
+  return git(dir, "rev-parse", "HEAD");
+}
+
+const check = (output: string) => ({
+  kind: "check",
+  name: "lint",
+  verdict: "stop",
+  head: "a".repeat(40),
+  output,
+});
+const reply = (verdict: string, head: string) =>
+  `差し戻し\n- src/a.ts:1 — テストが無い — 壊れる\nprereview: verdict=${verdict} head=${head}`;
+const stopEvent = (text: string) => ({
+  hook_event_name: "SubagentStop",
+  agent_type: "prereview",
+  last_assistant_message: text,
+});
+const push = (command: string, cwd: string) => ({
+  tool_name: "Bash",
+  tool_input: { command },
+  cwd,
+});
+
+describe("突き返しの記録（findings）", () => {
+  it("ブランチごとに、古い順に残す", () => {
+    const { dir } = fakeRepo();
+    record(dir, "a/b", check("1 回め"));
+    record(dir, "a/b", check("2 回め"));
+    const outputs = findings(dir, "a/b").map((f: { output: string }) => f.output);
+    assert.deepEqual(outputs, ["1 回め", "2 回め"]);
+    assert.deepEqual(findings(dir, "other"), []);
+  });
+
+  it("秘密の値と手元のパスを伏せる", () => {
+    const env = { API_TOKEN: "s3cret-value", SHORT_KEY: "abc", PLAIN: "visible-value" };
+    const text = "/repo/src/a.ts s3cret-value abc visible-value \u001B[31mred\u001B[0m";
+    assert.equal(redact(text, "/repo", env), "./src/a.ts *** abc visible-value red");
+  });
+});
+
+describe("レビュー役の返事の記録（prereview-record）", () => {
+  it("合否を commit に、指摘をブランチに残す。同じ返事が 2 回届いても 1 件", () => {
+    const { dir, head } = fakeRepo();
+    const text = reply("stop", head);
+    prereview.handle(stopEvent(text), dir);
+    prereview.handle(
+      { agent_type: "prereview", tool_name: "SubagentHandback", tool_input: { message: text } },
+      dir,
+    );
+    assert.equal(verdictOf(dir, head), "stop");
+    assert.equal(findings(dir, "work").length, 1);
+  });
+
+  it("ほかの役の返事・決まった行の無い返事・知らない commit は残さない", () => {
+    const { dir, head } = fakeRepo();
+    prereview.handle({ ...stopEvent(reply("pass", head)), agent_type: "claude" }, dir);
+    prereview.handle(stopEvent("合格"), dir);
+    prereview.handle(stopEvent(`${reply("pass", head)}\n以上です`), dir);
+    prereview.handle(stopEvent(reply("pass", "b".repeat(40))), dir);
+    assert.equal(verdictOf(dir, head), null);
+    assert.deepEqual(findings(dir, "work"), []);
+  });
+});
+
+describe("レビュー役の合否での断り（push-check）", () => {
+  const passing = { run: () => ({ status: 0, output: "" }), exists: () => true };
+  const decide = (dir: string, command = "git push", inRun = false) =>
+    pushCheck.decide(push(command, dir), { ...passing, root: dir, inRun });
+
+  it("合格の無い commit は断り、合格した commit は通す。足した commit には効かない", () => {
+    const { dir, head } = fakeRepo();
+    assert.match(decide(dir).reason, /合格が無い/u);
+    saveVerdict(dir, head, "pass");
+    assert.equal(decide(dir).decision, "pass");
+    commit(dir);
+    assert.equal(decide(dir).decision, "deny");
+  });
+
+  it("係の回は、記録が無くても通すが、差し戻された commit は断る", () => {
+    const { dir, head } = fakeRepo();
+    assert.equal(decide(dir, "git push", true).decision, "pass");
+    saveVerdict(dir, head, "stop");
+    assert.match(decide(dir, "git push", true).reason, /差し戻した/u);
+  });
+
+  it("もう origin にある commit は通す", () => {
+    const { dir, head } = fakeRepo();
+    git(dir, "update-ref", "refs/remotes/origin/work", head);
+    assert.equal(decide(dir).decision, "pass");
+  });
+
+  it("worktree から送るときは、その worktree の commit を見る", () => {
+    const { dir, head } = fakeRepo();
+    saveVerdict(dir, head, "pass");
+    const tree = `${dir}-tree`;
+    git(dir, "worktree", "add", "-q", "-b", "side", tree);
+    commit(tree);
+    assert.equal(decide(dir, `cd ${tree} && git push`).decision, "deny");
+    assert.equal(decide(dir, `git -C ${tree} push`).decision, "deny");
+    assert.equal(decide(dir).decision, "pass");
+  });
+
+  it("ほかのリポジトリの push には、レビューを求めない", () => {
+    const { dir } = fakeRepo();
+    assert.equal(decide(dir, `cd ${fakeRepo().dir} && git push`).decision, "pass");
+  });
+
+  it("落ちた検査を、送るブランチの記録に残す", () => {
+    const { dir } = fakeRepo();
+    const run = () => ({ status: 1, output: "壊れた" });
+    pushCheck.decide(push("git push", dir), { root: dir, run, exists: () => true });
+    const [found] = findings(dir, "work");
+    assert.deepEqual([found.kind, found.name, found.output], ["check", "typecheck", "壊れた"]);
+  });
+});
+
+describe("PR のコメント（push-report）", () => {
+  type Call = { args: string[]; body: { body: string } | undefined };
+  /** 偽の GitHub。PR が 1 つと、そのコメント */
+  function fakeGithub(pulls: unknown = [{ number: 7 }]) {
+    const calls: Call[] = [];
+    const comments: { id: number; body: string }[] = [{ id: 1, body: "人のコメント" }];
+    const api = (args: string[], body?: { body: string }) => {
+      calls.push({ args, body });
+      if (body === undefined) return args[0].includes("/pulls?") ? pulls : comments;
+      if (args[1] === "POST") comments.push({ id: 2, body: body.body });
+      else comments[1].body = body.body;
+      return {};
+    };
+    const writes = () => calls.filter((c) => c.body !== undefined).map((c) => c.args);
+    return { api, calls, comments, writes };
+  }
+
+  it("初めは書き、増えたら同じコメントを書き直し、増えなければ GitHub を読まない", () => {
+    const { dir } = fakeRepo();
+    const github = fakeGithub();
+    record(dir, "work", check("1 回め"));
+    assert.deepEqual(report(dir, github.api), []);
+    record(dir, "work", check("2 回め"));
+    assert.deepEqual(report(dir, github.api), []);
+    assert.deepEqual(github.writes(), [
+      ["-X", "POST", "repos/o/r/issues/7/comments"],
+      ["-X", "PATCH", "repos/o/r/issues/comments/2"],
+    ]);
+    assert.match(github.comments[1].body, /1 回め[^]*2 回め/u);
+    const before = github.calls.length;
+    report(dir, github.api);
+    assert.equal(github.calls.length, before);
+  });
+
+  it("PR が無ければ残しておき、PR ができたら書く。読めなければ書かない", () => {
+    const { dir } = fakeRepo();
+    record(dir, "work", check("x"));
+    assert.deepEqual(report(dir, fakeGithub([]).api), []);
+    assert.deepEqual(
+      report(dir, () => null),
+      ["work"],
+    );
+    const github = fakeGithub();
+    report(dir, github.api);
+    assert.equal(github.writes().length, 1);
+  });
+
+  it("段ごとの突き返しの回数を数える（合格は数えない）", () => {
+    const review = { ...check("x"), kind: "review", name: "prereview", at: "t" };
+    const body = commentBody([
+      { ...check("x"), at: "t" },
+      review,
+      review,
+      { ...review, verdict: "pass" },
+    ]);
+    assert.ok(body.startsWith(MARKER));
+    assert.match(body, /\| 検査（lint） \| 1 \|/u);
+    assert.match(body, /\| レビュー（prereview） \| 2 \|/u);
+  });
+
+  it("囲みの外に出る文・bot 向けの @ を崩し、長ければ古いものから中身を省く", () => {
+    const body = commentBody([{ ...check("```\n@mergifyio queue <!-- x"), at: "t" }]);
+    assert.match(body, /````text\n```\n＠mergifyio queue <!- - x\n````/u);
+    const many = Array.from({ length: 50 }, (_, i) => ({
+      ...check(`${i}番${"x".repeat(MAX_DETAILS / 20)}`),
+      at: "t",
+    }));
+    const long = commentBody(many);
+    assert.ok(long.length < 65_536);
+    assert.match(long, /検査（lint） \| 50 \|/u);
+    assert.ok(long.includes("49番") && !long.includes("\n0番"));
+  });
+});

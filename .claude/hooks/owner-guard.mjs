@@ -335,7 +335,7 @@ export function runCredential(claim) {
  * `/claim` の答え（読めなければ null）
  * @param {Record<string, string | undefined>} env
  */
-function readClaim(env) {
+export function readClaim(env) {
   const file = env.FACTORY_CLAIM_FILE || join(tmpdir(), CLAIM_FILE_NAME);
   try {
     // だれでも書ける場所なので、ほかの利用者が置いたファイル・シンボリックリンクは読まない

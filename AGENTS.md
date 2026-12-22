@@ -57,6 +57,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `migrations/`                                                                         | D1 のマイグレーション（`docs/design/repositories.md`）                                                                                          |
 | `.mergify.yml`                                                                        | Mergify のマージの条件（チェックの名前・PR を作るアカウントは `src/flow/core/rules.ts` に合わせる）                                             |
 | `.pullfrog/review.md`                                                                 | Pullfrog のレビューの基準                                                                                                                       |
+| `.claude/agents/`                                                                     | push の前のレビュー役の定義（基準は `.pullfrog/review.md`）                                                                                     |
 | `.claude/skills/`                                                                     | エージェントの skill（`gh skill install` で入れたもの。手で直さず、`gh skill update` で上げる）                                                 |
 | `.dependency-cruiser.cjs`                                                             | モジュールの向きの規則（向きの表・外へ見せる殻・core の純粋さ・director は contract.ts だけ・循環・孤立）と、型だけの名指しの例外               |
 
@@ -76,4 +77,5 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 - フックの知らせ（`.claude/hooks/notify.mjs`）の送り先は、環境変数 `FACTORY_SIGNAL_URL`（受け口の URL）と `FACTORY_SIGNAL_KEY`（鍵）で渡す。どちらかが無ければ何もしない。任意で `FACTORY_ISSUE`（Issue の番号）と `FACTORY_ROUND`（回）も知らせに入る。値はファイルに書かない。
 - 知らせを有効にするには、`.claude/settings.json` に PostToolUse・Notification・Stop・SessionEnd のフックを足し、それぞれで `node "$CLAUDE_PROJECT_DIR/.claude/hooks/notify.mjs"` を動かす（`type` は `command`）。足すのは、受け口をデプロイした後に持ち主が行う。
 - PreToolUse の `.claude/hooks/owner-guard.mjs` は、外へ送るコマンド（`git push`・PR を作る・変える `gh`）の前に係の `POST /owner` に聞き、古い回（`stale`）なら断る（Issue #65）。`FACTORY_WORKER_URL` が無い・`/tmp/claim.json` の回ごとの札も `FACTORY_CLAIM_KEY` も無い・係に届かない・答えが遅いときは通す。このリポジトリを開発するセッションで断られたら、回り込まず、フックの誤りとして直す。
-- PreToolUse の `.claude/hooks/push-check.mjs` は、commit を送るコマンド（`git push`・`gh stack` の `push`・`submit`・`sync`）の前に、「コマンド」の `typecheck`・`format:check`・`lint` を流し、落ちたら断る（テストは CI に任せる）。断られたら、直して commit してから送り直す。回り込まない。`node_modules` が無いときも断るので、`pnpm install` を流してから送り直す。
+- PreToolUse の `.claude/hooks/push-check.mjs` は、commit を送るコマンド（`git push`・`gh stack` の `push`・`submit`・`sync`）の前に、「コマンド」の `typecheck`・`format:check`・`lint` を流し、落ちたら断る（テストは CI に任せる）。断られたら、直して commit してから送り直す。検査が通っても、レビュー役（`.claude/agents/prereview.md`）の合格が無い commit なら断るので、サブエージェントに見せてから送り直す（係の回は、差し戻された commit だけを断る）。回り込まない。`node_modules` が無いときも断るので、`pnpm install` を流してから送り直す。
+- 手元で突き返されたもの（検査とレビュー）は、`.git/push-check/` に貯まり、PostToolUse の `.claude/hooks/push-report.mjs` が、PR の 1 つのコメントに回数と中身を残す。公開されるので、環境変数の秘密の値とホームのパスは伏せる。
