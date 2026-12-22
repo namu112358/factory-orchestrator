@@ -1,0 +1,253 @@
+/**
+ * Issue #878: CI とレビューが通った係の PR に、門のチェック（GATE_CHECKS）のどれかが付かないまま GATE_MISSING_MS が過ぎたら、
+ * 土台の取り込み（update-branch）を 1 回だけ頼む。遅れていない・取り込んでも付かないときは人待ち（reopened）。
+ * 値はすべて作り物。
+ */
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import { emptyLedger } from "../../src/director/core/plan-ledger.ts";
+import {
+  plan,
+  type Ledger,
+  type Plan,
+  type PlanAction,
+  type RunRow,
+} from "../../src/director/core/plan.ts";
+import { gateMissingDue, type Requested } from "../../src/director/core/requeue.ts";
+import { LABELS } from "../../src/flow/core/labels.ts";
+import { GATE_CHECKS, GATE_MISSING_MS, REQUEUE_HOLD_MS } from "../../src/flow/core/rules.ts";
+import {
+  needsBehindRead,
+  observe,
+  readChecks,
+  type Observed,
+  type ObservedPull,
+} from "../../src/github/core/observe.ts";
+
+const T0 = Date.UTC(2026, 11, 22, 0, 0, 0);
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const ISSUE = 7;
+const PASSED_AT = T0 + HOUR;
+const DUE = PASSED_AT + GATE_MISSING_MS;
+const SHA_A = "a".repeat(40);
+const SHA_B = "b".repeat(40);
+const WORKING = [LABELS.implement, LABELS.working];
+
+/** Ready・CI とレビューは合格・CodeQL が付いていない・土台より遅れている係の PR */
+const pull = (o: Partial<ObservedPull> = {}): ObservedPull => ({
+  number: 20,
+  state: "open",
+  draft: false,
+  headSha: SHA_A,
+  closedAt: null,
+  ci: { state: "success", completedAt: PASSED_AT - 5 * MIN },
+  review: { state: "success", completedAt: PASSED_AT },
+  changesRequestedAt: null,
+  conflict: false,
+  reopenedAt: null,
+  conflictPending: false,
+  queueFailed: false,
+  queueLeft: false,
+  behind: true,
+  gateMissing: ["CodeQL"],
+  ...o,
+});
+
+const observed = (o: Partial<ObservedPull> = {}, labels = WORKING): Observed => ({
+  issue: ISSUE,
+  open: true,
+  closedAt: null,
+  labels,
+  assignees: [],
+  status: null,
+  fields: {},
+  pull: pull(o),
+});
+
+const run = (o: Partial<RunRow> & Pick<RunRow, "run" | "job">): RunRow => ({
+  owner: null,
+  pr: null,
+  sha: null,
+  requestedAt: T0,
+  firedAt: T0,
+  claimedAt: T0 + MIN,
+  aliveAt: null,
+  end: null,
+  endedAt: null,
+  madePr: null,
+  ...o,
+});
+
+const ledger = (o: Partial<Ledger> = {}): Ledger => ({
+  ...emptyLedger(ISSUE),
+  runs: [run({ run: 1, job: "implement", end: "pr-created", endedAt: T0 + 30 * MIN, madePr: 20 })],
+  heads: [{ pr: 20, sha: SHA_A, firstSeenAt: T0 + 30 * MIN }],
+  ...o,
+});
+
+const updates = (p: Plan) =>
+  p.actions.filter(
+    (a): a is Extract<PlanAction, { type: "update-branch" }> => a.type === "update-branch",
+  );
+const requested = (o: Partial<Requested> = {}): Requested => ({
+  pr: 20,
+  sha: SHA_A,
+  at: DUE,
+  ...o,
+});
+
+describe("門のチェックが付かないまま待つ間", () => {
+  it("過ぎるまでは Approve 待ちのまま、過ぎる時刻に見直す（取り込みは頼まない）", () => {
+    const p = plan(ledger(), observed(), DUE - MIN);
+    assert.equal(p.phase, "approve-wait");
+    assert.equal(p.wait, null);
+    assert.ok(p.nextAt !== null && p.nextAt <= DUE);
+    assert.deepEqual(updates(p), []);
+  });
+
+  it("待つ時刻は、CI とレビューの最後に終わった時刻から数える。欠けていなければ数えない", () => {
+    assert.equal(gateMissingDue(pull()), DUE);
+    assert.equal(
+      gateMissingDue(pull({ ci: { state: "success", completedAt: PASSED_AT + MIN } })),
+      DUE + MIN,
+    );
+    assert.equal(gateMissingDue(pull({ gateMissing: [] })), null);
+    const { gateMissing: _, ...unread } = pull();
+    assert.equal(gateMissingDue(unread), null);
+  });
+
+  it("門のチェックがそろっていれば、今までどおり Approve 待ちで、見直しの時刻も足さない", () => {
+    const p = plan(ledger(), observed({ gateMissing: [] }), DUE + HOUR);
+    assert.equal(p.phase, "approve-wait");
+    assert.deepEqual(updates(p), []);
+    assert.equal(plan(ledger(), observed({ gateMissing: [] }), DUE - MIN).nextAt, p.nextAt);
+  });
+});
+
+describe("過ぎても付かない", () => {
+  it("遅れていれば、取り込みを 1 つ頼み、レビュー待ちで頭が替わるのを待つ", () => {
+    const p = plan(ledger(), observed(), DUE);
+    assert.deepEqual(updates(p), [{ type: "update-branch", issue: ISSUE, pr: 20, sha: SHA_A }]);
+    assert.equal(p.phase, "review-wait");
+    assert.equal(p.nextAt, DUE + REQUEUE_HOLD_MS);
+    assert.ok(!p.actions.some((a) => a.type === "fire"));
+  });
+
+  it("遅れていなければ、取り込んでも頭が替わらないので人待ち（reopened）", () => {
+    const p = plan(ledger(), observed({ behind: false }), DUE);
+    assert.deepEqual(updates(p), []);
+    assert.equal(p.phase, "human-wait");
+    assert.equal(p.wait, "reopened");
+    assert.ok(p.actions.some((a) => a.type === "labels" && a.add.includes(LABELS.help)));
+  });
+
+  it("頼んだ後、同じ頭のまま: 待つ間はレビュー待ち、過ぎたら人待ち", () => {
+    const done = ledger({ updateRequested: requested() });
+    const holding = plan(done, observed(), DUE + MIN);
+    assert.deepEqual(updates(holding), []);
+    assert.equal(holding.phase, "review-wait");
+    const late = plan(done, observed(), DUE + REQUEUE_HOLD_MS);
+    assert.equal(late.wait, "reopened");
+  });
+
+  it("取り込んで頭が替わった後も、新しい頭で付かないまま過ぎたら、2 度目は頼まず人待ち", () => {
+    const done = ledger({ updateRequested: requested() });
+    const later = PASSED_AT + 2 * HOUR;
+    const fresh = {
+      headSha: SHA_B,
+      ci: { state: "success", completedAt: later },
+      review: { state: "success", completedAt: later },
+    } as const;
+    const waiting = plan(done, observed(fresh), later + MIN);
+    assert.equal(waiting.phase, "approve-wait");
+    const p = plan(done, observed(fresh), later + GATE_MISSING_MS);
+    assert.deepEqual(updates(p), []);
+    assert.equal(p.wait, "reopened");
+  });
+});
+
+describe("頼まないとき", () => {
+  const cases: [string, Partial<ObservedPull>][] = [
+    ["draft（Ready の前）", { draft: true }],
+    ["CI が流れている", { ci: { state: "pending", completedAt: null } }],
+    ["Pullfrog の合否が通っていない", { review: { state: "pending", completedAt: null } }],
+    ["変更を求めるレビュー", { changesRequestedAt: T0 }],
+    ["土台と衝突", { conflict: true }],
+    ["閉じた", { state: "closed", closedAt: T0 }],
+  ];
+  for (const [name, o] of cases) {
+    it(name, () => {
+      const p = plan(ledger(), observed(o), DUE + HOUR);
+      assert.deepEqual(updates(p), [], name);
+      assert.notEqual(p.wait, "reopened", name);
+    });
+  }
+
+  it("係の PR でない（係の回が無い）→ 何もしない", () => {
+    const p = plan(emptyLedger(ISSUE), observed({}, [LABELS.implement]), DUE + HOUR);
+    assert.equal(p.phase, "human-driven");
+    assert.deepEqual(updates(p), []);
+  });
+});
+
+describe("付いていない門のチェックの読み", () => {
+  const passed = [
+    { name: "check", status: "completed", conclusion: "success", app: { slug: "github-actions" } },
+    {
+      name: "pullfrog-approval",
+      status: "completed",
+      conclusion: "success",
+      app: { slug: "pullfrog" },
+    },
+  ];
+  const gate = (name: string, slug: string) => ({
+    name,
+    status: "completed",
+    conclusion: "success",
+    app: { slug },
+  });
+  const all = GATE_CHECKS.map((g) => gate(g.name, g.appSlug));
+
+  it("GATE_CHECKS のうち、決めた App が付けたものが無い名前を返す（ci のまとめは付いたものだけ）。1 つも無ければ門の無いリポジトリとして空", () => {
+    assert.deepEqual(readChecks({ check_runs: [...passed, ...all] }).gateMissing, []);
+    const noCodeql = all.filter((r) => r.name !== "CodeQL");
+    const read = readChecks({ check_runs: [...passed, ...noCodeql] });
+    assert.deepEqual(read.gateMissing, ["CodeQL"]);
+    assert.equal(read.ci.state, "success");
+    const wrongApp = [...noCodeql, gate("CodeQL", "someone-else")];
+    assert.deepEqual(readChecks({ check_runs: [...passed, ...wrongApp] }).gateMissing, ["CodeQL"]);
+    assert.deepEqual(readChecks({ check_runs: [] }).gateMissing, []);
+    assert.deepEqual(readChecks({ check_runs: passed }).gateMissing, []);
+  });
+
+  it("付いているが流れている途中・neutral は、欠けたとは読まない（ci のまとめで pending）", () => {
+    const running = { ...gate("CodeQL", "github-advanced-security"), status: "in_progress" };
+    const rest = all.filter((r) => r.name !== "CodeQL");
+    const read = readChecks({ check_runs: [...passed, ...rest, running] });
+    assert.deepEqual(read.gateMissing, []);
+    assert.equal(read.ci.state, "pending");
+  });
+
+  it("observe は gateMissing を持ち、チェックを読まなければ空。欠けて通った PR は遅れを読む", () => {
+    const issue = { number: ISSUE, state: "open", labels: [], assignees: [] };
+    const pulls = [
+      {
+        number: 20,
+        state: "open",
+        draft: false,
+        head: { ref: `claude/issue-${ISSUE}`, sha: SHA_A, repo: { full_name: "o/r" } },
+        base: { repo: { full_name: "o/r" } },
+      },
+    ];
+    assert.deepEqual(observe({ issue, pulls })?.pull?.gateMissing, []);
+    const checks = { check_runs: [...passed, ...all.filter((r) => r.name !== "CodeQL")] };
+    const detail = { head: { sha: SHA_A }, mergeable: true, mergeable_state: "clean" };
+    const o = observe({ issue, pulls, checks, reviews: [], pull: detail })?.pull ?? null;
+    assert.deepEqual(o?.gateMissing, ["CodeQL"]);
+    assert.equal(needsBehindRead(o), true);
+    assert.equal(needsBehindRead(pull({ gateMissing: [] })), false);
+    assert.equal(needsBehindRead(pull({ draft: true })), false);
+  });
+});

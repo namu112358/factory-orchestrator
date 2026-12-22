@@ -1,6 +1,7 @@
 import * as v from "valibot";
 
 import {
+  GATE_CHECKS,
   MERGE_QUEUE_LEFT_TITLES,
   PULLFROG_CHECK_NAME,
   PULLFROG_APP_SLUG,
@@ -69,7 +70,9 @@ export type FieldValues = Readonly<Record<string, string | number | null>>;
  * queueFailed: マージの列のチェックの題が queueFailedTitles のどれかで始まる。列のチェックが無い・待っている・ほかの理由で
  * 外れたときは false。
  * queueLeft: 列から外れた（queueFailed か、題が MERGE_QUEUE_LEFT_TITLES のどれかで始まる）。
- * behind: 土台より遅れている（needsBehindRead のときだけ読む。読まなければ false）
+ * behind: 土台より遅れている（needsBehindRead のときだけ読む。読まなければ false）。
+ * gateMissing: 頭の commit に付いていない門のチェック（GATE_CHECKS の名前）。付いていないものは ci のまとめに入らない
+ * （まだと読まない）ので、別に持つ。門のチェックが 1 つも付いていなければ空（門の App を入れていないリポジトリ）。無ければ空と読む
  */
 export type ObservedPull = {
   number: number;
@@ -86,6 +89,7 @@ export type ObservedPull = {
   queueFailed: boolean;
   queueLeft: boolean;
   behind: boolean;
+  gateMissing?: readonly string[];
 };
 
 /**
@@ -232,6 +236,7 @@ export type PullRow = Omit<
   | "queueFailed"
   | "queueLeft"
   | "behind"
+  | "gateMissing"
 >;
 
 /** `GET /repos/{owner}/{repo}/pulls?state=all` の答えから、Issue のブランチの PR を選ぶ。fork から出た PR は数えない */
@@ -338,17 +343,29 @@ export function readsCheck(
 export function readChecks(
   json: unknown,
   naming: Naming = DEFAULT_NAMING,
-): { ci: Check; review: Check; queueFailed: boolean; queueLeft: boolean } {
+): {
+  ci: Check;
+  review: Check;
+  queueFailed: boolean;
+  queueLeft: boolean;
+  gateMissing: string[];
+} {
   const runs = checkRunsOf(json);
   const ci = latest(
     runs.filter((r) => isCiCheck(r.name, naming) || isGateCheck(r.name, r.app.slug)),
   );
+  const attached = (g: (typeof GATE_CHECKS)[number]) =>
+    runs.some((r) => r.name === g.name && r.app.slug === g.appSlug);
+  // 門のチェックが 1 つも無い頭は、門の App を入れていないリポジトリと読む（欠けたとして取り込みを頼まない）
+  const gateMissing = GATE_CHECKS.some(attached)
+    ? GATE_CHECKS.filter((g) => !attached(g)).map((g) => g.name)
+    : [];
   const review = latest(runs.filter((r) => isReviewCheck(r.name, r.app.slug)));
   const queue = latest(runs.filter((r) => isQueueCheck(r.name, naming)))[0];
   const title = queue?.output.title ?? null;
   const queueFailed = isQueueFailedTitle(title, naming);
   const queueLeft = isQueueLeftTitle(title, naming);
-  return { ci: combine(ci), review: combine(review), queueFailed, queueLeft };
+  return { ci: combine(ci), review: combine(review), queueFailed, queueLeft, gateMissing };
 }
 
 const checkRunsOf = (json: unknown): CheckRun[] =>
@@ -506,8 +523,9 @@ export function needsReopenRead(pull: ObservedPull | null): pull is ObservedPull
 }
 
 /**
- * 土台より遅れているかを読むか。列から外れた係の PR を、土台の取り込みで列に戻すか決めるのにだけ使う（director/core/requeue.ts）
- * ので、開いた draft でない PR が列から外れ、チェックが通り、衝突していない（計算中でもない）ときだけ読む。
+ * 土台より遅れているかを読むか。列から外れた・門のチェックが付かない係の PR を、土台の取り込みで動かすか決めるのにだけ使う
+ * （director/core/requeue.ts）ので、開いた draft でない PR が列から外れた・門のチェックが欠け、チェックが通り、衝突していない
+ * （計算中でもない）ときだけ読む。
  * `GET /pulls/{n}` の `mergeable_state` は、土台に追いつくことを求める保護の規則が無いリポジトリでは、遅れていても `clean` を
  * 返す（本物の PR #464 で確かめた）ので、比べる答え（`GET /compare/{土台}...{頭}`）の behind_by で読む
  */
@@ -516,7 +534,7 @@ export function needsBehindRead(pull: ObservedPull | null): pull is ObservedPull
     pull !== null &&
     pull.state === "open" &&
     !pull.draft &&
-    pull.queueLeft &&
+    stalled(pull) &&
     pull.ci.state === "success" &&
     pull.review.state === "success" &&
     pull.changesRequestedAt === null &&
@@ -524,6 +542,9 @@ export function needsBehindRead(pull: ObservedPull | null): pull is ObservedPull
     !pull.conflictPending
   );
 }
+
+const stalled = (pull: ObservedPull): boolean =>
+  pull.queueLeft || (pull.gateMissing?.length ?? 0) > 0;
 
 /** `GET /repos/{owner}/{repo}/compare/{base}...{head}` の答えから読む。形が合わなければ遅れていないものとする */
 function readBehind(json: unknown): boolean {
@@ -560,7 +581,7 @@ export function observe(reads: Reads, naming: Naming = DEFAULT_NAMING): Observed
   const none: Check = { state: "none", completedAt: null };
   const checks =
     reads.checks === undefined
-      ? { ci: none, review: none, queueFailed: false, queueLeft: false }
+      ? { ci: none, review: none, queueFailed: false, queueLeft: false, gateMissing: [] }
       : readChecks(reads.checks, naming);
   const changesRequestedAt =
     reads.reviews === undefined

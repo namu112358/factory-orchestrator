@@ -642,11 +642,11 @@ function missingOf(f: LabelFlags): string[] {
   return f.implement ? [] : [LABELS.implement];
 }
 
-/** 列から外れた係の PR（requeue.ts）は、取り込みを頼む・頭が替わるのを待つ・人待ちにする。直しも起こし直しもしない */
+/** 列から外れた・門のチェックが欠けた係の PR（requeue.ts）は、取り込みを頼む・頭が替わるのを待つ・人待ちにする */
 function requeued(d: Derived, ledger: Ledger, obs: Observed, now: number): Derived {
-  const input = { ...ledger, phase: d.phase, actions: d.ledger };
-  const step = requeueStep(input, obs.pull, now);
+  const step = requeueStep({ ...ledger, phase: d.phase, actions: d.ledger }, obs.pull, now);
   if (step === null) return d;
+  if ("wakeAt" in step) return { ...d, nextAt: Math.min(d.nextAt ?? step.wakeAt, step.wakeAt) };
   return { ...d, ...step, job: null, reissue: null, ledger: [...d.ledger, ...step.ledger] };
 }
 

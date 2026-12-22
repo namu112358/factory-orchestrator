@@ -3,8 +3,9 @@
  * （Issue #460）。外れた PR は、頭の commit が替わるまで Mergify が列に入れ直さない。直しの回は直すものが無いと push しない
  * ので、係が 1 つの PR に 1 回だけ取り込みを頼む。取り込めない・取り込んでも戻らないときは、人待ち（reopened）にする。
  * 列のテストで落ちた（queueFailed）ときは、取り込みの後は今の直しの流れ（直しの回・上限・人待ち）に任せる。
+ * 門のチェックが付かないまま GATE_MISSING_MS が過ぎた PR（列に入る前に止まる）も、同じ 1 回の取り込みで頭を替える（Issue #878）。
  */
-import { REQUEUE_HOLD_MS } from "../../flow/core/rules.ts";
+import { GATE_MISSING_MS, REQUEUE_HOLD_MS } from "../../flow/core/rules.ts";
 import type { Phase } from "../../flow/core/types.ts";
 import type { ObservedPull } from "../../github/core/observe.ts";
 
@@ -27,12 +28,15 @@ type RequeueAction =
  * plan が導いた状態に替えるもの。取り込みを頼む・頼んだ取り込みで頭が替わるのを待つ（どちらもレビュー待ち。直しは起動しない）・
  * 戻す手が無いので人待ち
  */
-export type RequeueStep = {
-  phase: "review-wait" | "human-wait";
-  wait: "reopened" | null;
-  nextAt: number | null;
-  ledger: RequeueAction[];
-};
+export type RequeueStep =
+  | {
+      phase: "review-wait" | "human-wait";
+      wait: "reopened" | null;
+      nextAt: number | null;
+      ledger: RequeueAction[];
+    }
+  /** plan が導いたままにし、この時刻に見直す（門のチェックを待つ間） */
+  | { wakeAt: number };
 
 /** 決めるのに使う台帳と、plan が導いた状態（plan.ts の型を読まない。循環させない） */
 export type RequeueInput = {
@@ -87,14 +91,31 @@ function stuck(input: RequeueInput, pull: ObservedPull): RequeueStep | null {
   return { phase: "human-wait", wait: "reopened", nextAt: null, ledger: [wait] };
 }
 
+/**
+ * 門のチェックが欠けたままになる時刻。CI とレビューの最後に終わった時刻（GitHub の時計）から数える。欠けていなければ null
+ */
+export function gateMissingDue(pull: ObservedPull): number | null {
+  if ((pull.gateMissing?.length ?? 0) === 0) return null;
+  const done = [pull.ci.completedAt, pull.review.completedAt].filter((t) => t !== null);
+  return done.length === 0 ? null : Math.max(...done) + GATE_MISSING_MS;
+}
+
 /** null は plan が導いたままにする。時刻は引数で受ける */
 export function requeueStep(
   input: RequeueInput,
   pull: ObservedPull | null,
   now: number,
 ): RequeueStep | null {
-  if (pull === null || pull.state !== "open" || pull.draft || !pull.queueLeft) return null;
+  if (pull === null || pull.state !== "open" || pull.draft) return null;
   if (!PULL_PHASES.has(input.phase) || !passing(pull) || !ownPull(input, pull)) return null;
+  if (pull.queueLeft) return requeue(input, pull, now);
+  const due = gateMissingDue(pull);
+  if (due === null) return null;
+  return now < due ? { wakeAt: due } : requeue(input, pull, now);
+}
+
+/** 取り込みを 1 回だけ頼み、頭が替わるのを待つ。頼んだ後も動かない・取り込むものが無いときは人待ち */
+function requeue(input: RequeueInput, pull: ObservedPull, now: number): RequeueStep | null {
   const requested = input.updateRequested ?? null;
   if (requested !== null && requested.pr === pull.number) {
     const until = requested.at + REQUEUE_HOLD_MS;

@@ -160,6 +160,13 @@ export const MERGE_QUEUE_LEFT_TITLES: readonly string[] = ["Dequeued — checks 
  */
 export const REQUEUE_HOLD_MS = 10 * MINUTE_MS;
 
+/**
+ * 係の PR の CI とレビューが通ってから、門のチェック（GATE_CHECKS）のどれかが付かないまま、この長さが過ぎたら、係が土台の
+ * 取り込みを頼む（1 つの PR に 1 回）。App のチェックは CI と同じ頃に付くので、過ぎても付かなければ、解析が始まっていないと読む
+ * （CodeQL の既定の設定で、PR を開いた push で解析が始まらなかった。Issue #878）。頭が替わるまで、App は解析し直さない
+ */
+export const GATE_MISSING_MS = 15 * MINUTE_MS;
+
 /** この書き手の「変更を求める」レビューは、書き込みの権限の有無にかかわらず数える */
 export const PULLFROG_REVIEWER = "pullfrog[bot]";
 

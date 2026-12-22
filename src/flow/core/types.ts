@@ -197,7 +197,7 @@ export type Action =
       owner?: string | null;
       review?: boolean;
     }
-  /** 列から外れた係の PR に土台を取り込む（PR の頭が sha のときだけ。受け手が確かめる。src/director/core/requeue.ts） */
+  /** 列から外れた・門のチェックが欠けた係の PR に土台を取り込む（PR の頭が sha のときだけ。受け手が確かめる。src/director/core/requeue.ts） */
   | { type: "update-branch"; issue: number; pr: number; sha: string }
   /** PLAN_WRITE_STATUS が "true" のときだけ */
   | { type: "status"; issue: number; name: string }
