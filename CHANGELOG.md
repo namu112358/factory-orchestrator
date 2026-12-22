@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.17.0](https://github.com/namu112358/factory-orchestrator/compare/v0.16.0...v0.17.0) (2026-12-22)
+
+
+### 足したこと
+
+* **dispatch:** GitHub App が 1 つあれば、係の PR もその App で作る ([#844](https://github.com/namu112358/factory-orchestrator/issues/844)) ([dfd2a95](https://github.com/namu112358/factory-orchestrator/commit/dfd2a9555355e7bb7ffb7832292fd2779a95f141))
+* **ingest:** 環境の値のリポジトリを置かなくても、GitHub App を入れたリポジトリで動く ([#840](https://github.com/namu112358/factory-orchestrator/issues/840)) ([0a65c75](https://github.com/namu112358/factory-orchestrator/commit/0a65c753ae3a6ecc824c1c2d4da9675a442cf987))
+
 ## [0.16.0](https://github.com/namu112358/factory-orchestrator/compare/v0.15.0...v0.16.0) (2026-12-21)
 
 
