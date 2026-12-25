@@ -345,6 +345,7 @@ describe("口の API", () => {
       admin: false,
       ready: true,
       repositories: [REPOSITORY],
+      without: [],
       ports: [
         {
           login: "dev-a",
@@ -392,8 +393,15 @@ describe("口の API", () => {
     expect(await own.json()).toEqual({ removed: 0 });
 
     const boss = await signIn("code-admin");
-    const seen = (await (await call(PORTS, boss)).json()) as { admin: boolean; ports: unknown[] };
+    const seen = (await (await call(PORTS, boss)).json()) as {
+      admin: boolean;
+      ports: unknown[];
+      without: string[];
+    };
     expect(seen.admin).toBe(true);
+    expect(seen.without, "ほかの人の口があっても、自分の口が無いリポジトリに数える").toEqual([
+      REPOSITORY,
+    ]);
     expect(seen.ports).toHaveLength(1);
     const removed = await call(PORTS, {
       ...boss,

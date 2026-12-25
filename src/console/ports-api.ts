@@ -31,7 +31,8 @@ type Listed = {
   last: LastFire | null;
 };
 
-type LastFire = { result: string; http_status: number | null; called_at: number };
+/** result が null なのは、起動の途中か、結果が届かなかった起動（係は呼ぶ前に行を書く） */
+type LastFire = { result: string | null; http_status: number | null; called_at: number };
 const LAST_FIRE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** 口の名前（リポジトリと `login:dev-a/refine#2` の形）ごとの、最後の起動。SQLite は、MAX と並べた列を、その行から取る */
@@ -52,6 +53,10 @@ async function lastFires(env: PortsEnv, account: string, now: number) {
 /** 登録（上書き）より前の起動は出さない。環境の値の口も同じ名前で記録されるので、前の口の結果が、登録した口のものに見える */
 const sinceRegistered = (last: LastFire | undefined, registeredAt: number): LastFire | null =>
   last !== undefined && last.called_at >= registeredAt ? last : null;
+
+/** 自分の口が無いリポジトリ。そこでは、その人の Issue は起動されず、人の番になる。口は小文字で、台帳は書いたままの名前で持つ */
+const withoutPort = (watched: readonly string[], mine: readonly string[]): string[] =>
+  watched.filter((name) => !mine.includes(name.toLowerCase()));
 
 const kindOf = (kind: string): PortKind | null =>
   kind === "refine" || kind === "implement" ? kind : null;
@@ -106,6 +111,10 @@ export async function listPorts(
       admin,
       ready: key !== null,
       repositories: watched.results.map((r) => r.repository),
+      without: withoutPort(
+        watched.results.map((r) => r.repository),
+        ports.filter((p) => p.login === me).map((p) => p.repository),
+      ),
       ports,
     },
   };

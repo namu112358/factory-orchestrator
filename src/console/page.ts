@@ -32,9 +32,12 @@ async function call(path, method, body) {
   return { ok: response.ok, status: response.status, answer };
 }
 
+// 通信そのものの失敗（Access の期限切れで別のドメインへ飛ばされた、など）は、読み込み直せば Access が通し直す
+const guard = (run) => (...args) => run(...args).catch(() => say("通信できませんでした。読み込み直してください"));
+
 const cell = (row, text) => { const td = row.insertCell(); td.textContent = text; return td; };
 const when = (ms) => (ms ? new Date(ms).toLocaleString() : "");
-const lastOf = (p) => (p.last ? p.last.result + (p.last.http_status ? "（" + p.last.http_status + "）" : "") + " " + when(p.last.called_at) : "まだ無い");
+const lastOf = (p) => (p.last ? (p.last.result || "結果待ち") + (p.last.http_status ? "（" + p.last.http_status + "）" : "") + " " + when(p.last.called_at) : "まだ無い");
 
 function show(list) {
   $("ready").hidden = list.ready;
@@ -53,10 +56,12 @@ function show(list) {
     cell(row, p.current ? lastOf(p) : "鍵が替わったので、登録し直してください");
     const button = document.createElement("button");
     button.textContent = "消す";
-    button.addEventListener("click", () => remove(p));
+    button.addEventListener("click", () => guard(remove)(p));
     cell(row, "").append(button);
   }
   $("empty").hidden = list.ports.length > 0;
+  $("without").hidden = list.without.length === 0;
+  $("without-names").textContent = list.without.join("、");
 }
 
 async function load() {
@@ -97,26 +102,27 @@ async function start() {
   $("account").replaceChildren(...answer.accounts.map((name) => new Option(name, name)));
   $("none").hidden = answer.accounts.length > 0;
   account = answer.accounts[0] || "";
-  $("account").addEventListener("change", () => { account = $("account").value; load(); });
-  $("form").addEventListener("submit", register);
+  $("account").addEventListener("change", () => { account = $("account").value; guard(load)(); });
+  $("form").addEventListener("submit", guard(register));
   if (account) await load();
 }
-start().catch(() => say("読めませんでした"));
+guard(start)();
 `;
 
 const BODY = `
 <h1>起動の口</h1>
 <p id="signin" hidden><a href="/auth/login">GitHub でログイン</a></p>
+<p id="message" role="status"></p>
 <main id="app" hidden>
   <p><span id="who"></span> さん　アカウント: <select id="account"></select></p>
   <p id="none" class="note" hidden>入れるアカウントがありません（GitHub App を入れたアカウントの、リポジトリに入れる人だけが使えます）。</p>
   <p id="ready" class="note" hidden>このアカウントの係が、まだ鍵を置いていません。登録はできません。</p>
-  <p id="message" role="status"></p>
   <table>
     <thead><tr><th>人</th><th>リポジトリ</th><th>仕事</th><th>順</th><th>名前</th><th>トークン</th><th>更新</th><th>最後の起動</th><th></th></tr></thead>
     <tbody id="ports"></tbody>
   </table>
   <p id="empty" class="note" hidden>登録した口はありません。</p>
+  <p id="without" hidden>あなたの口が無いリポジトリ: <strong id="without-names"></strong>（ここでは、あなたの Issue は起動されず、人の番になります）</p>
   <h2>登録する</h2>
   <form id="form" autocomplete="off">
     <label for="repository">リポジトリ</label><select id="repository" required></select>
