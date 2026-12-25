@@ -10,6 +10,7 @@ import {
   type StoredPorts,
 } from "./core/ports.ts";
 import { openPort, type PortKey, privatePortKey } from "./port-crypto.ts";
+import { accountOf } from "./stored-app.ts";
 
 /**
  * D1 に登録した起動の口（fire_ports）を読んで開ける（docs/design/routines.md の「登録した口」）。
@@ -168,7 +169,7 @@ export async function carryStoredPorts<E extends StoredEnv>(
   }
 }
 
-type KeyEnv = StoredEnv & Parameters<typeof appOwner>[0];
+type KeyEnv = StoredEnv & Parameters<typeof appOwner>[0] & { GITHUB_ACCOUNT?: string };
 
 /** 自分の公開鍵を D1 に置く。同じ鍵がもう置いてあれば書かない */
 async function publishKey(env: KeyEnv, account: string, now: number): Promise<void> {
@@ -187,7 +188,7 @@ async function publishKey(env: KeyEnv, account: string, now: number): Promise<vo
     .run();
 }
 
-type Facts = Record<string, boolean | string[] | null>;
+type Facts = Record<string, boolean | string | string[] | null>;
 
 /**
  * 係の Worker の様子（管理画面が、リポジトリを live にする前の確かめに出す。src/console/core/modes.ts が読む）。
@@ -203,12 +204,18 @@ function workerFacts(env: object, read: { portKey: boolean; appMissing: string[]
   );
   return {
     app_missing: read.appMissing,
+    // 管理画面が、もう App のあるアカウントに App を作る前の確かめに読む
+    app: has("GITHUB_APP_ID"),
     claim_key: has("ROUTINE_CLAIM_KEY"),
     otlp_key: has("OTLP_KEY"),
     port_key: read.portKey,
     default_port: has("ROUTINE_FIRE_URL") && has("ROUTINE_FIRE_TOKEN"),
     default_ports: has(DEFAULT_PORTS_NAME),
     env_ports: people,
+    // 管理画面が、GitHub App の Webhook の送り先を作るのに読む（秘密の値ではない）
+    url: has("WORKER_PUBLIC_URL")
+      ? String((env as Record<string, unknown>)["WORKER_PUBLIC_URL"]).trim()
+      : "",
   };
 }
 
@@ -221,9 +228,9 @@ export async function publishToConsole(
   fetcher: typeof fetch,
   now: number,
 ): Promise<"published" | "no-account"> {
-  const owner = login(await appOwner(env, fetcher));
-  if (owner === null) return "no-account";
-  const account = owner.toLowerCase();
+  // App をまだ持たない Worker（管理画面から App を作る前）は、置いてあるアカウントの名前で置く
+  const account = login(await appOwner(env, fetcher))?.toLowerCase() ?? accountOf(env);
+  if (account === "") return "no-account";
   await publishKey(env, account, now);
   const granted = await appInstallationPermissions(env, fetcher, account, { now });
   const facts = workerFacts(env, {

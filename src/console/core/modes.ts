@@ -27,12 +27,15 @@ export function parseModeChange(body: unknown): ModeChange | null {
  */
 const factsSchema = v.object({
   app_missing: v.optional(v.nullable(v.array(v.string())), null),
+  /** App（環境の値か、画面から作ったもの）を持って動いているか */
+  app: v.optional(v.boolean(), false),
   claim_key: v.optional(v.boolean(), false),
   otlp_key: v.optional(v.boolean(), false),
   port_key: v.optional(v.boolean(), false),
   default_port: v.optional(v.boolean(), false),
   default_ports: v.optional(v.boolean(), false),
   env_ports: v.optional(v.boolean(), false),
+  url: v.optional(v.string(), ""),
 });
 
 type WorkerFacts = v.InferOutput<typeof factsSchema>;
@@ -101,7 +104,7 @@ export function liveWarnings(ready: Readiness, now: number): string[] {
   const { facts, checkedAt, ports } = ready;
   if (facts === null || checkedAt === null) {
     return [
-      "係の Worker の様子がありません。係は、GitHub App の持ち主を読めたときだけ、毎時、様子を置きます（App の ID と鍵を置いていない・鍵が違う・配ってから 1 時間たっていない・マイグレーションを当てていない、のどれかです）",
+      "係の Worker の様子がありません。係は、自分のアカウント（GitHub App の持ち主。App を置いていなければ GITHUB_ACCOUNT）が分かるときだけ、毎時、様子を置きます（App の鍵が違う・App も GITHUB_ACCOUNT も置いていない・配ってから 1 時間たっていない・マイグレーションを当てていない、のどれかです）",
     ];
   }
   const warnings: Warning[] = [

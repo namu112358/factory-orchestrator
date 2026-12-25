@@ -17,12 +17,15 @@ const utf8 = (text: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode
 const hmacKey = (secret: string, usage: "sign" | "verify"): Promise<CryptoKey> =>
   crypto.subtle.importKey("raw", utf8(secret), HMAC, false, [usage]);
 
+/** `until` を渡すと、期限をそこまでに縮める（前の控えから持ち越したアカウントを、確かめた時から 8 時間より長く生かさない） */
 export async function sealSession(
   secret: string,
   who: Omit<Session, "exp">,
   now: number,
+  until = Infinity,
 ): Promise<string> {
-  const body = utf8(JSON.stringify({ ...who, exp: now + SESSION_TTL_MS })).toBase64(B64);
+  const exp = Math.min(now + SESSION_TTL_MS, until);
+  const body = utf8(JSON.stringify({ ...who, exp })).toBase64(B64);
   const mac = await crypto.subtle.sign(HMAC, await hmacKey(secret, "sign"), utf8(body));
   return `${body}.${new Uint8Array(mac).toBase64(B64)}`;
 }

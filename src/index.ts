@@ -2,6 +2,7 @@ import { readRowids } from "./d1/d1-usage.ts";
 import { handleFireBatch } from "./dispatch/fire.ts";
 import { handleGithubSyncBatch } from "./dispatch/github-sync.ts";
 import { handleClaim, handleDone, handleOwner } from "./dispatch/routine.ts";
+import { recheckStoredApp, withStoredApp } from "./dispatch/stored-app.ts";
 import { publishToConsole } from "./dispatch/stored-ports.ts";
 import { forwardPendingSafely } from "./ingest/forward.ts";
 import { handleGithub, handleSignal } from "./ingest/ingest.ts";
@@ -27,13 +28,26 @@ type Route = {
   unscoped?: true;
 };
 
+/**
+ * 署名が合わなかったら、管理画面から作った App の行を読み直して、もう 1 回だけ確かめる。App を作った直後の出来事
+ * （GitHub は送り直さない）を、前に覚えた姿（行が無い・前の App）の秘密の値で断らないため
+ */
+async function receiveGithub(request: Request, env: Env): Promise<Response> {
+  const raw = await request.arrayBuffer();
+  const receive = (as: Env): Promise<Response> =>
+    handleGithub(
+      new Request(request.url, { method: "POST", headers: request.headers, body: raw }),
+      as,
+    );
+  const first = await receive(env);
+  if (first.status !== 401 || !request.headers.has("x-hub-signature-256")) return first;
+  const fresh = await recheckStoredApp(env);
+  return fresh === null ? first : receive(fresh);
+}
+
 const ROUTES: Record<string, Route> = {
   "/health": { method: "GET", handle: handleHealth, unscoped: true },
-  "/github": {
-    method: "POST",
-    handle: (request, env) => handleGithub(request, env),
-    unscoped: true,
-  },
+  "/github": { method: "POST", handle: receiveGithub, unscoped: true },
   "/signal": { method: "POST", handle: handleSignal },
   "/state": { method: "GET", handle: handleState },
   "/board": { method: "GET", handle: handleBoard },
@@ -68,7 +82,9 @@ async function scopeOfRoute(env: Env, repository: string | null): Promise<Env | 
 
 type Answer = { response: Response; env: Env; path: string };
 
-async function respond(request: Request, env: Env, ctx: ExecutionContext): Promise<Answer> {
+async function respond(request: Request, given: Env, ctx: ExecutionContext): Promise<Answer> {
+  // 管理画面から作った App で動く Worker は、App の鍵と Webhook の秘密の値を D1 から重ねる
+  const env = await withStoredApp(given);
   const { repository, path } = scopedRoute(new URL(request.url).pathname);
   const route = Object.hasOwn(ROUTES, path) ? ROUTES[path] : undefined;
   if (!route || (repository !== null && route.unscoped)) {
@@ -179,7 +195,8 @@ export default withCoverage({
    * 毎時: 表ごとの rowid の最大を読み（1 日の書き込みの見積もりの目印。src/d1/d1-usage.ts）、係が見るリポジトリごとに、
    * 渡し直し・突き合わせ・人待ちのまとめを回す（runHourly）。1 つのリポジトリで落ちても、ほかのリポジトリは続ける
    */
-  async scheduled(controller, env): Promise<void> {
+  async scheduled(controller, given): Promise<void> {
+    const env = await withStoredApp(given, controller.scheduledTime);
     // 1 日の書き込みの見積もりの目印は、書く前に読む（読めなければ残さない）
     const rowids = await readRowids(env.DB).catch((error: unknown) => {
       console.error("表ごとの rowid を読めませんでした", error);
@@ -205,7 +222,8 @@ export default withCoverage({
    * キューの受け手: 起動の依頼は `/fire` を呼び、GitHub への写しはラベルを付け外しし、人待ちの知らせは Slack に送る。
    * 台帳のリポジトリの依頼は、依頼に載ったリポジトリの環境変数（動かし方・設定・指揮）で受ける（src/repository/scope.ts）
    */
-  async queue(batch, env): Promise<void> {
+  async queue(batch, given): Promise<void> {
+    const env = await withStoredApp(given);
     for (const [repository, messages] of byRepository(batch.messages)) {
       // 本物の MessageBatch の項目は列挙できないことがあるので、広げずに 1 つずつ写す
       const part: MessageBatch<unknown> = {
