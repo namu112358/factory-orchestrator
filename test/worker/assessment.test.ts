@@ -5,7 +5,8 @@ import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { byCodeUnit } from "../../src/flow/core/order.ts";
-import { clearRecords, Factory } from "./support/factory.ts";
+import { queueRank } from "../../src/flow/core/triage.ts";
+import { clearRecords, Factory, PLAN_COALESCE_MS } from "./support/factory.ts";
 import { label, poke } from "./support/plan-flow.ts";
 
 beforeEach(async () => {
@@ -122,6 +123,24 @@ describe("リファインメントの見立ての確定（Issue #611）", () => 
     expect(await f.done(61106, 2, "refined-interactive", again, SEEN)).toBe(200);
     await f.settle();
     expect(labelsOf(f, 61106)).toEqual(["next:human", ...Object.values(SEEN)].toSorted(byCodeUnit));
+  });
+
+  it("ラベルを書き終える前の見直しも、確定した見立てで待ちの並びを決める", async () => {
+    const f = await Factory.create("live");
+    const guess = ["risk:minor", "effort:high", "priority:p3"];
+    const token = await claimRefine(f, 61107, 1, guess);
+    expect(await f.done(61107, 1, "refined", token, SEEN)).toBe(200);
+    // 見直しだけを動かし、キューの写しは流さない
+    await f.advance(PLAN_COALESCE_MS);
+    expect(f.github.labelsOf(61107)).toEqual(expect.arrayContaining(guess));
+    const rank = await runInDurableObject(
+      f.stub,
+      (_instance, state) =>
+        state.storage.sql.exec("SELECT queue_rank FROM plan_issues WHERE issue = 61107").one()
+          .queue_rank,
+    );
+    expect(rank).toBe(queueRank(Object.values(SEEN), false));
+    expect(rank).not.toBe(queueRank(guess, false));
   });
 
   it("blocked は見立てが無くても受け、確定しない", async () => {

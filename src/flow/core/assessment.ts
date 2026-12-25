@@ -43,10 +43,10 @@ export type AssessDiff = { add: AssessLabel[]; remove: AssessLabel[] };
 
 /** 控えの見立てに、種類ごとに 1 つにそろえる差分。`priority:p0` が付いていれば、優先度には触らない */
 export function assessDiff(pending: string | null, labels: readonly string[]): AssessDiff {
-  const wanted = (pending ?? "").split(",");
+  const wanted = new Set<string>((pending ?? "").split(","));
   const diff: AssessDiff = { add: [], remove: [] };
   for (const kind of ASSESSED_KINDS) {
-    const want = ASSESSABLE[kind].find((name) => wanted.includes(name));
+    const want = ASSESSABLE[kind].find((name) => wanted.has(name));
     if (want === undefined || (kind === "priority" && labels.includes(HUMAN_PRIORITY))) continue;
     if (!labels.includes(want)) diff.add.push(want);
     diff.remove.push(...ASSESSABLE[kind].filter((name) => name !== want && labels.includes(name)));
