@@ -25,6 +25,12 @@ export type StatusLabel =
   | "state:needs-answer"
   | "state:needs-help";
 
+/** リファインメントの見立てのラベル（一覧は flow.json の triage。係が書くのは確定のときの 1 度だけ） */
+export type AssessLabel = `${"risk" | "effort" | "priority"}:${string}`;
+
+/** 係が GitHub に書くラベル */
+export type WrittenLabel = StatusLabel | AssessLabel;
+
 /** 保存しない（台帳と今の姿から毎回導く）。human-driven は人が進めている（係は何もしない） */
 export type Phase =
   | "refine-wait"
@@ -185,7 +191,7 @@ export type TurnEvent =
  */
 export type Action =
   | { type: "fire"; issue: number; run: number; job: Job }
-  | { type: "label"; issue: number; add: StatusLabel[]; remove: StatusLabel[]; seq?: number }
+  | { type: "label"; issue: number; add: WrittenLabel[]; remove: WrittenLabel[]; seq?: number }
   /**
    * owner: 担当者に付け、review が true ならレビューを頼む人（回の持ち主。分からなければ null）。前の版で積んだものには無い
    */

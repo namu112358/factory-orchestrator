@@ -239,7 +239,7 @@ export class Director extends DurableObject<Env> {
       enqueue: (record) => self.enqueue(record),
       claim: (issue, run, now) => self.planner.claim(issue, run, now),
       canFinish: (issue, run) => self.planner.canFinish(issue, run),
-      finish: (issue, run, outcome, now) => self.planner.finish(issue, run, outcome, now),
+      finish: (done, now) => self.planner.finish(done, now),
       runOwner: (issue) => self.owners.runOwner(issue),
       accountRest: () => self.accountRest,
       pulls: () => self.pulls,

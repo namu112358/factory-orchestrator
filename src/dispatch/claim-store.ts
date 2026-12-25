@@ -92,7 +92,7 @@ export type ClaimStoreHost = {
   /** 台帳でその回の終わりを受けられるか */
   canFinish(issue: number, run: number): boolean;
   /** 台帳にその回の終わりを書く */
-  finish(issue: number, run: number, outcome: DoneOutcome, now: number): void;
+  finish(done: Pick<DoneInput, "issue" | "run" | "outcome" | "assessment">, now: number): void;
   runOwner(issue: number): string | null;
   accountRest(): AccountRestStore;
   pulls(): PullLedger;
@@ -380,7 +380,7 @@ export class ClaimStore {
         input.run,
       );
     }
-    this.host.finish(input.issue, input.run, input.outcome, now);
+    this.host.finish(input, now);
     this.sql.exec(
       "UPDATE claims SET outcome = ?, done_at = ? WHERE issue = ? AND run = ?",
       input.outcome,
