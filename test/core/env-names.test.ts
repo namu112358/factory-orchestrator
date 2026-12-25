@@ -327,8 +327,9 @@ describe("表とほかの所の突き合わせ", () => {
       ...[...text.matchAll(/"name"\s*:\s*"([A-Z0-9_]+)"\s*,\s*"class_name"/gu)].map((m) => m[1]),
     ]);
     assert.ok(bindings.has("DB") && bindings.has("DIRECTOR"), "バインディングを読めている");
-    const files = (readdirSync(join(root, "src"), { recursive: true }) as string[]).filter((f) =>
-      f.endsWith(".ts"),
+    // 管理画面の Worker（src/console/）は別に配り、値の一覧も別に持つ（scripts/render-console-config.ts）
+    const files = (readdirSync(join(root, "src"), { recursive: true }) as string[]).filter(
+      (f) => f.endsWith(".ts") && !f.startsWith("console/"),
     );
     const used = new Set<string>();
     for (const file of files) {
