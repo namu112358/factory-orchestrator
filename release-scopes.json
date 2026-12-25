@@ -156,7 +156,12 @@
       "heading": "管理画面",
       "emoji": "🖥️",
       "description": "起動の口を人が登録する画面の Worker",
-      "paths": ["src/console/**"]
+      "paths": [
+        "src/console/**",
+        "wrangler.console.jsonc",
+        ".github/workflows/deploy-console.yml",
+        "scripts/render-console-config.ts"
+      ]
     }
   ]
 }

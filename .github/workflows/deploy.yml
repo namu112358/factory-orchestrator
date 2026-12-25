@@ -95,3 +95,12 @@ jobs:
     with:
       target: ${{ matrix.target }}
       d1_writes_remaining: ${{ inputs.d1_writes_remaining }}
+
+  console:
+    # 管理画面の Worker。係の Worker の配り（D1 のマイグレーションを当てる）が止まったときは配らない。1 つに絞った手の起動でも配らない
+    needs: deploy
+    if: ${{ !cancelled() && needs.deploy.result == 'success' && vars.CONSOLE_ENVIRONMENT != '' && inputs.only == '' }}
+    uses: ./.github/workflows/deploy-console.yml
+    secrets: inherit
+    with:
+      target: ${{ vars.CONSOLE_ENVIRONMENT }}
