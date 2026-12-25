@@ -15,7 +15,8 @@ button { cursor: pointer; }
 [hidden] { display: none !important; }
 `;
 
-const SCRIPT = `
+/** テンプレートリテラルなので、中の文字列の改行は、バックスラッシュを 2 つ重ねて書く（1 つだと本物の改行になり、スクリプト全体が構文の誤りで動かない。test/core/console-page.test.ts） */
+export const SCRIPT = `
 const $ = (id) => document.getElementById(id);
 const say = (text) => { $("message").textContent = text; };
 const KINDS = { "": "分けない", refine: "refine（設計）", implement: "implement（実装）" };
@@ -70,7 +71,7 @@ const MODES = { shadow: "shadow（見るだけ）", live: "live（動かす）",
 async function setMode(repository, mode, confirmed) {
   const { ok, status, answer } = await call("/api/accounts/" + account + "/repositories", "PUT", { repository, mode, confirmed });
   if (status === 409 && answer.warnings) {
-    const text = repository + " を live にする前に:\n\n・" + answer.warnings.join("\n・") + "\n\nこのまま live にしますか？";
+    const text = repository + " を live にする前に:\\n\\n・" + answer.warnings.join("\\n・") + "\\n\\nこのまま live にしますか？";
     if (confirm(text)) return setMode(repository, mode, true);
     say("切り替えませんでした");
   } else {
