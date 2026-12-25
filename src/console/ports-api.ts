@@ -49,6 +49,10 @@ async function lastFires(env: PortsEnv, account: string, now: number) {
   );
 }
 
+/** 登録（上書き）より前の起動は出さない。環境の値の口も同じ名前で記録されるので、前の口の結果が、登録した口のものに見える */
+const sinceRegistered = (last: LastFire | undefined, registeredAt: number): LastFire | null =>
+  last !== undefined && last.called_at >= registeredAt ? last : null;
+
 const kindOf = (kind: string): PortKind | null =>
   kind === "refine" || kind === "implement" ? kind : null;
 
@@ -87,7 +91,7 @@ export async function listPorts(
   const ports: Listed[] = found.results.map(({ key_id: keyId, ...row }) => ({
     ...row,
     current: keyId === key?.keyId,
-    last: fires.get(fireKey(row)) ?? null,
+    last: sinceRegistered(fires.get(fireKey(row)), row.updated_at),
   }));
   const watched = await env.DB.prepare(
     "SELECT repository FROM repositories WHERE lower(repository) LIKE ?1 ORDER BY repository",

@@ -3,11 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
-import {
-  CONSOLE_VALUES,
-  consoleValues,
-  renderConsoleConfig,
-} from "../../scripts/render-console-config.ts";
+import { CONSOLE_VALUES, renderConsoleConfig } from "../../scripts/render-console-config.ts";
 import { parseJsonc } from "../../scripts/render-wrangler-config.ts";
 
 const root = join(import.meta.dirname, "..", "..");
@@ -66,15 +62,5 @@ describe("管理画面の配りの設定", () => {
       [...used].filter((name) => !known.has(name)),
       [],
     );
-  });
-
-  it("ワークフローが渡す GH_SECRETS があれば、そこから読む", () => {
-    const values = consoleValues({
-      GH_SECRETS: JSON.stringify({ CLOUDFLARE_ACCOUNT_ID: "b".repeat(32) }),
-      DEPLOY_ENVIRONMENT: "factory-console",
-      CLOUDFLARE_ACCOUNT_ID: "ignored",
-    });
-    assert.equal(values["CLOUDFLARE_ACCOUNT_ID"], "b".repeat(32));
-    assert.equal(values["DEPLOY_ENVIRONMENT"], "factory-console");
   });
 });

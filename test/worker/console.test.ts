@@ -493,7 +493,7 @@ describe("画面", () => {
     expect((await call("/", { token: null })).status, "Access の印が無い").toBe(401);
   });
 
-  it("口ごとに、最後の起動の結果を出す（ほかの人の口・ほかのリポジトリの起動は混ぜない）", async () => {
+  it("口ごとに、最後の起動の結果を出す（ほかの人の口・ほかのリポジトリ・登録より前の起動は混ぜない）", async () => {
     await seed();
     const a = await signIn("code-a");
     await call("/api/accounts/acme/ports", { ...a, method: "PUT", body: port() });
@@ -515,20 +515,21 @@ describe("画面", () => {
         .bind(id, result, result === "fired" ? 200 : 401, ms, at.name, at.repository)
         .run();
     const mine = { repository: REPOSITORY, name: "login:dev-a" };
-    await attempt("c-1", mine, "fired", NOW - 2000);
-    await attempt("c-2", mine, "fatal", NOW - 1000);
-    await attempt("c-3", { ...mine, name: "login:dev-b" }, "fired", NOW - 500);
+    await attempt("c-1", mine, "fired", NOW + 1000);
+    await attempt("c-2", mine, "fatal", NOW + 2000);
+    await attempt("c-3", { ...mine, name: "login:dev-b" }, "fired", NOW + 2500);
+    await attempt("c-5", { ...mine, name: "login:dev-a/refine#2" }, "fired", NOW - 1000);
     await attempt(
       "c-4",
       { repository: "acme/other", name: "login:dev-a/refine#2" },
       "fired",
-      NOW - 500,
+      NOW + 2500,
     );
     const listed = (await (await call("/api/accounts/acme/ports", a)).json()) as {
       ports: { kind: string; last: unknown }[];
     };
     expect(listed.ports.map((p) => [p.kind, p.last])).toEqual([
-      ["", { result: "fatal", http_status: 401, called_at: NOW - 1000 }],
+      ["", { result: "fatal", http_status: 401, called_at: NOW + 2000 }],
       ["refine", null],
     ]);
     await env.DB.exec("DELETE FROM routine_fire_attempts WHERE id LIKE 'c-%'");

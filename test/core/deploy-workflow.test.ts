@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
+import { CONSOLE_VALUES } from "../../scripts/render-console-config.ts";
 import { renderFile, type WranglerConfig } from "../../scripts/render-wrangler-config.ts";
 import { byCodeUnit } from "../../src/flow/core/order.ts";
 import { COVERAGE_PROJECT_ID } from "../../src/telemetry/core/coverage.ts";
@@ -646,7 +647,7 @@ describe("deploy.yml（管理画面の Worker）", () => {
     assert.match(consoleJob, /\n {4}needs: deploy\n/u);
     assert.equal(
       ifOf(consoleJob),
-      "${{ !cancelled() && needs.deploy.result != 'failure' && vars.CONSOLE_ENVIRONMENT != '' && inputs.only == '' }}",
+      "${{ !cancelled() && needs.deploy.result == 'success' && vars.CONSOLE_ENVIRONMENT != '' && inputs.only == '' }}",
     );
     assert.match(consoleJob, /\n {4}secrets: inherit\n/u);
     assert.match(consoleJob, /\n {4}uses: \.\/\.github\/workflows\/deploy-console\.yml\n/u);
@@ -662,6 +663,16 @@ describe("deploy.yml（管理画面の Worker）", () => {
     assert.deepEqual(
       [...called.matchAll(/^ {2}([\w-]+):$/gmu)].map((m) => m[1]).filter((n) => n !== "run"),
       ["workflow_call", "console"],
+    );
+  });
+
+  it("管理画面の配りは、Secrets をまるごと渡さず、管理画面の値の名前だけを、同じ名前の Secret から渡す", () => {
+    assert.ok(!called.includes("toJSON(secrets)"));
+    const passed = [...called.matchAll(/^ {10}(\w+): \$\{\{ secrets\.(\w+) \}\}$/gmu)];
+    assert.ok(passed.every((m) => m[1] === m[2]));
+    assert.deepEqual(
+      passed.map((m) => m[1] ?? "").filter((n) => n.startsWith("CONSOLE_SECRET_")),
+      [...CONSOLE_VALUES.required, ...CONSOLE_VALUES.optional].map((n) => `CONSOLE_SECRET_${n}`),
     );
   });
 });

@@ -4,7 +4,7 @@
  *   node --experimental-strip-types scripts/render-console-config.ts [--out wrangler.console.local.jsonc] [--secrets-out <絶対パス>]
  *
  * wrangler.console.jsonc に、管理画面の GitHub の環境の値を差し込む。値は出力しない（名前だけ）。
- * 値は、ワークフローが環境の Secrets をまるごと JSON で渡す（GH_SECRETS）。無ければ環境変数から読む（手元）。
+ * 値は環境変数から読む。ワークフローは、環境の Secrets のうち、下の名前だけを渡す（.github/workflows/deploy-console.yml）。
  * - CLOUDFLARE_ACCOUNT_ID: account_id
  * - CONSOLE_NAME: Worker の名前。無ければ、GitHub の環境の名前（DEPLOY_ENVIRONMENT）
  * - D1_DATABASE_NAME・D1_DATABASE_ID: 係の Worker と同じ D1。名前が無ければ factory-records。ID が無ければ Cloudflare から引く
@@ -43,15 +43,6 @@ type Rendered =
   | { ok: false; errors: string[] };
 
 const text = (env: Env, name: string): string => (env[name] ?? "").trim();
-
-/** GH_SECRETS（JSON）があれば、その値。無ければ環境変数 */
-export function consoleValues(env: Env): Env {
-  const raw = text(env, "GH_SECRETS");
-  if (raw === "") return env;
-  const given: unknown = JSON.parse(raw);
-  const secrets = typeof given === "object" && given !== null ? (given as Env) : {};
-  return { ...secrets, DEPLOY_ENVIRONMENT: env["DEPLOY_ENVIRONMENT"] };
-}
 
 function secretsOf(env: Env, errors: string[]): Record<string, string> {
   const secrets: Record<string, string> = {};
@@ -105,7 +96,7 @@ async function databaseId(env: Env, errors: string[]): Promise<string> {
 
 const main = async (): Promise<number> => {
   const opts = parseArgs(["--base", "wrangler.console.jsonc", ...process.argv.slice(2)]);
-  const env = consoleValues(process.env);
+  const env: Env = process.env;
   const errors: string[] = [];
   const d1 = await databaseId(env, errors);
   const rendered = renderConsoleConfig(parseJsonc(readInside(opts.base, process.cwd())), env, d1);
