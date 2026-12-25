@@ -95,7 +95,7 @@ function showModes(list) {
       if (mode === r.mode) continue;
       const button = document.createElement("button");
       button.textContent = mode + " にする";
-      button.addEventListener("click", () => setMode(r.repository, mode, false));
+      button.addEventListener("click", () => guard(setMode)(r.repository, mode, false));
       actions.append(button, " ");
     }
   }
