@@ -79,9 +79,14 @@ describe("missingEnv（足りない名前の判定）", () => {
       required: [],
       optional: ["GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY"],
     });
-    assert.deepEqual(without("GITHUB_WRITE_TOKEN", "GITHUB_APP_PRIVATE_KEY"), {
+    assert.deepEqual(
+      without("GITHUB_WRITE_TOKEN", "GITHUB_APP_PRIVATE_KEY"),
+      { required: [], optional: ["GITHUB_APP_PRIVATE_KEY", "GITHUB_WRITE_TOKEN"] },
+      "管理画面から作った App で動く組（アカウントの名前と、口の秘密鍵）がそろっている",
+    );
+    assert.deepEqual(without("GITHUB_WRITE_TOKEN", "GITHUB_APP_PRIVATE_KEY", "GITHUB_ACCOUNT"), {
       required: ["GITHUB_APP_PRIVATE_KEY"],
-      optional: ["GITHUB_WRITE_TOKEN"],
+      optional: ["GITHUB_ACCOUNT", "GITHUB_WRITE_TOKEN"],
     });
   });
 
@@ -188,7 +193,9 @@ describe("checkPlacement（Worker の今の名前と、GitHub の環境から配
   });
 
   it("GitHub に書く資格は、App の 2 つか個人のトークンのどちらかがそろえば足りる", () => {
-    const either = ["GITHUB_APP_ID・GITHUB_APP_PRIVATE_KEY か GITHUB_WRITE_TOKEN"];
+    const either = [
+      "GITHUB_APP_ID・GITHUB_APP_PRIVATE_KEY か GITHUB_WRITE_TOKEN か GITHUB_ACCOUNT・FIRE_PORTS_PRIVATE_KEY",
+    ];
     const lacks = (vars: string[], secrets: string[], cloudflare: WorkerBinding[] = []) =>
       checkPlacement(cloudflare, { vars, secrets: [...secretRequired, ...secrets] }).missingEither;
     assert.deepEqual(lacks([], []), either);
