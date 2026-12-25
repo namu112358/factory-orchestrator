@@ -21,8 +21,15 @@ type Overlay = {
 
 type Row = { app_id: number; key_id: string; wrapped_key: string; iv: string; ciphertext: string };
 
-/** 行を読み直す間。Webhook のたびに D1 と RSA を使わない。App を作った直後は、この間だけ前の姿で動く */
+/** 行を読み直す間。Webhook のたびに D1 と RSA を使わない */
 const FRESH_MS = 60_000;
+
+/**
+ * Webhook の署名が合わなかったときに、覚えを待たずに読み直す間。App を作った直後（作り直した直後）は、覚えが前の姿
+ * （行が無い・前の App）のままで、新しい App の出来事を断ってしまう。合わない署名を送り続けられても、D1 を読むのは
+ * この間に 1 回まで
+ */
+const RECHECK_MS = 5000;
 
 const known = new Map<string, { at: number; overlay: Overlay | null }>();
 
@@ -59,27 +66,57 @@ async function read(env: AppEnv, account: string): Promise<Overlay | null> {
 }
 
 /** D1 を読めない間は、前に読めた App のまま動く（表がまだ無い D1 も、ここを通る） */
-async function overlayOf(env: AppEnv, account: string, now: number): Promise<Overlay | null> {
+async function overlayOf(
+  env: AppEnv,
+  account: string,
+  at: { now: number; freshMs: number },
+): Promise<Overlay | null> {
   const memo = known.get(account);
-  if (memo !== undefined && now - memo.at < FRESH_MS) return memo.overlay;
+  if (memo !== undefined && at.now - memo.at < at.freshMs) return memo.overlay;
   try {
     const overlay = await read(env, account);
-    known.set(account, { at: now, overlay });
+    known.set(account, { at: at.now, overlay });
     return overlay;
   } catch (error) {
     if (!(error instanceof Error && error.message.includes("no such table"))) {
       console.error("登録した GitHub App を読めませんでした", error);
     }
-    return memo?.overlay ?? null;
+    const overlay = memo?.overlay ?? null;
+    // 読めなかったことも覚える（読めない間に、要求のたびに D1 を読みに行かない）
+    known.set(account, { at: at.now, overlay });
+    return overlay;
   }
 }
+
+/** 行を重ねて作った env。環境の値に App を持つ Worker の env と見分ける */
+const overlaid = new WeakSet<object>();
 
 /** 登録した App が無ければ、渡した env そのもの */
 export async function withStoredApp<E extends AppEnv>(env: E, now = Date.now()): Promise<E> {
   const account = accountOf(env);
   if ((env.GITHUB_APP_ID ?? "").trim() !== "" || account === "") return env;
-  const overlay = await overlayOf(env, account, now);
-  return overlay === null ? env : { ...env, ...overlay };
+  const overlay = await overlayOf(env, account, { now, freshMs: FRESH_MS });
+  if (overlay === null) return env;
+  const merged = { ...env, ...overlay };
+  overlaid.add(merged);
+  return merged;
+}
+
+/**
+ * Webhook の署名が合わなかったときに呼ぶ。行を読み直して、Webhook の秘密の値が `env`（`withStoredApp` の答え）と
+ * 違っていれば、新しい値を重ねた env を返す（確かめ直す）。同じ・読み直さない・環境の値の App で動く Worker は null
+ */
+export async function recheckStoredApp<E extends AppEnv & { GITHUB_WEBHOOK_SECRET?: string }>(
+  env: E,
+  now = Date.now(),
+): Promise<E | null> {
+  const account = accountOf(env);
+  const ownApp = (env.GITHUB_APP_ID ?? "").trim() !== "" && !overlaid.has(env);
+  if (ownApp || account === "") return null;
+  const overlay = await overlayOf(env, account, { now, freshMs: RECHECK_MS });
+  return overlay === null || overlay.GITHUB_WEBHOOK_SECRET === env.GITHUB_WEBHOOK_SECRET
+    ? null
+    : { ...env, ...overlay };
 }
 
 /** テストのあいだで、覚えを持ち越さない */

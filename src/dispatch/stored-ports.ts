@@ -204,6 +204,8 @@ function workerFacts(env: object, read: { portKey: boolean; appMissing: string[]
   );
   return {
     app_missing: read.appMissing,
+    // 管理画面が、もう App のあるアカウントに App を作る前の確かめに読む
+    app: has("GITHUB_APP_ID"),
     claim_key: has("ROUTINE_CLAIM_KEY"),
     otlp_key: has("OTLP_KEY"),
     port_key: read.portKey,

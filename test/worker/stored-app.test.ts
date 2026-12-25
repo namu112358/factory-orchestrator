@@ -23,6 +23,7 @@ afterEach(async () => {
   await env.DB.exec("DELETE FROM github_apps");
   await env.DB.exec("DELETE FROM fire_port_keys");
   await env.DB.exec("DELETE FROM worker_status");
+  await env.DB.exec("DELETE FROM repositories");
 });
 
 /** 管理画面の Worker がするのと同じに、公開鍵で暗号にして行を足す */
@@ -155,6 +156,7 @@ describe("D1 に登録した GitHub App", () => {
       "SELECT facts FROM worker_status WHERE account = 'acme'",
     ).first<{ facts: string }>();
     expect(JSON.parse(status!.facts)).toMatchObject({
+      app: false,
       app_missing: null,
       url: env.WORKER_PUBLIC_URL,
     });
@@ -179,5 +181,91 @@ describe("D1 に登録した GitHub App", () => {
     const facts = JSON.parse(status!.facts) as { app_missing: string[] | null };
     expect(facts.app_missing).toContain("issues:write");
     expect(facts.app_missing).not.toContain("contents:read");
+  });
+});
+
+describe("App を作った・作り直した直後の Webhook", () => {
+  /** 係の Worker の受け口へ、その秘密の値で署名して送る */
+  const deliver = async (to: Env, secret: string, event = "ping", payload: object = {}) => {
+    const body = JSON.stringify(payload);
+    const request = new Request("https://worker.example/github", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-github-event": event,
+        "x-github-delivery": crypto.randomUUID(),
+        "x-hub-signature-256": await sign(secret, body),
+      },
+      body,
+    });
+    return worker.fetch(request as never, to, createExecutionContext());
+  };
+  const appReads = (prepare: { mock: { calls: unknown[][] } }): number =>
+    prepare.mock.calls.filter(([sql]) => String(sql).includes("FROM github_apps")).length;
+
+  it("App を作った直後のインストールの出来事は、行を読み直して、新しい秘密の値で確かめる（ping → 保存 → installation）", async () => {
+    const key = await newKey();
+    const at = { account: "acme", appId: APP_ID + 2 };
+    const e = bare(key.privateJwk, { GITHUB_REPOSITORY: "" });
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    vi.spyOn(globalThis, "fetch").mockImplementation(() =>
+      Promise.resolve(Response.json({ owner: { login: "Acme" } })),
+    );
+    // GitHub は App の登録のときに ping を送る。行を置く前に届くと、「行が無い」を覚える
+    expect((await deliver(e, HOOK_SECRET)).status).toBe(401);
+    await store(key.publicJwk, at, at, await testAppPem());
+    now.mockReturnValue(1_006_000);
+    const installed = await deliver(e, HOOK_SECRET, "installation", {
+      action: "created",
+      installation: { id: 1, app_id: at.appId },
+      repositories: [{ full_name: "acme/one" }],
+    });
+    expect(installed.status).toBe(200);
+    expect(await installed.json()).toMatchObject({ added: ["acme/one"] });
+    expect((await deliver(e, env.GITHUB_WEBHOOK_SECRET)).status, "環境の値では通さない").toBe(401);
+  });
+
+  it("署名の合わない要求が続いても、行を読み直すのは 5 秒に 1 回まで", async () => {
+    const key = await newKey();
+    const e = bare(key.privateJwk);
+    const now = vi.spyOn(Date, "now").mockReturnValue(2_000_000);
+    const prepare = vi.spyOn(env.DB, "prepare");
+    for (let i = 0; i < 5; i++) expect((await deliver(e, "wrong")).status).toBe(401);
+    expect(appReads(prepare)).toBe(1);
+    now.mockReturnValue(2_004_999);
+    await deliver(e, "wrong");
+    expect(appReads(prepare)).toBe(1);
+    now.mockReturnValue(2_005_000);
+    for (let i = 0; i < 5; i++) await deliver(e, "wrong");
+    expect(appReads(prepare)).toBe(2);
+    // 署名の無い要求と、環境の値の App で動く Worker は、読み直さない
+    const unsigned = new Request("https://worker.example/github", { method: "POST", body: "{}" });
+    now.mockReturnValue(2_020_000);
+    await worker.fetch(unsigned as never, e, createExecutionContext());
+    await deliver(bare(key.privateJwk, { GITHUB_APP_ID: "1" }), "wrong");
+    expect(appReads(prepare)).toBe(2);
+  });
+
+  it("App を作り直したら、前の App を覚えていても、新しい秘密の値で確かめる", async () => {
+    const key = await newKey();
+    const e = bare(key.privateJwk);
+    const now = vi.spyOn(Date, "now").mockReturnValue(3_000_000);
+    await store(key.publicJwk);
+    expect((await deliver(e, HOOK_SECRET)).status).not.toBe(401);
+    await env.DB.exec("DELETE FROM github_apps");
+    const next = { account: "acme", appId: APP_ID + 3 };
+    const sealed = await sealApp((await publicPortKey(key.publicJwk))!, next, {
+      pem: PEM,
+      webhookSecret: "test-next-webhook-secret-Q7",
+    });
+    await env.DB.prepare(
+      `INSERT INTO github_apps (account, app_id, slug, key_id, wrapped_key, iv, ciphertext,
+         client_id, client_secret_iv, client_secret_ciphertext, updated_at, updated_by)
+       VALUES ('acme', ?, 'factory-acme', ?, ?, ?, ?, 'Iv1.test', '', '', 0, 'boss')`,
+    )
+      .bind(next.appId, sealed.keyId, sealed.wrappedKey, sealed.iv, sealed.ciphertext)
+      .run();
+    now.mockReturnValue(3_010_000);
+    expect((await deliver(e, "test-next-webhook-secret-Q7")).status).not.toBe(401);
   });
 });

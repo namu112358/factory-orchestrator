@@ -40,6 +40,14 @@ export async function workerKeyOf(env: AppStoreEnv, account: string) {
   return row === null ? null : publicPortKey(row.public_jwk);
 }
 
+/** もう置いてある App の名前（無ければ null）。表がまだ無い D1 では投げる */
+export async function storedSlug(env: AppStoreEnv, account: string): Promise<string | null> {
+  const row = await env.DB.prepare("SELECT slug FROM github_apps WHERE account = ?")
+    .bind(account)
+    .first<{ slug: string }>();
+  return row?.slug ?? null;
+}
+
 type Place = { account: string; by: string; now: number; sessionKey: string };
 
 /** 係の Worker の公開鍵が無ければ false（置かない） */

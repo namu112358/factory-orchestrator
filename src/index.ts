@@ -2,7 +2,7 @@ import { readRowids } from "./d1/d1-usage.ts";
 import { handleFireBatch } from "./dispatch/fire.ts";
 import { handleGithubSyncBatch } from "./dispatch/github-sync.ts";
 import { handleClaim, handleDone, handleOwner } from "./dispatch/routine.ts";
-import { withStoredApp } from "./dispatch/stored-app.ts";
+import { recheckStoredApp, withStoredApp } from "./dispatch/stored-app.ts";
 import { publishToConsole } from "./dispatch/stored-ports.ts";
 import { forwardPendingSafely } from "./ingest/forward.ts";
 import { handleGithub, handleSignal } from "./ingest/ingest.ts";
@@ -28,13 +28,26 @@ type Route = {
   unscoped?: true;
 };
 
+/**
+ * 署名が合わなかったら、管理画面から作った App の行を読み直して、もう 1 回だけ確かめる。App を作った直後の出来事
+ * （GitHub は送り直さない）を、前に覚えた姿（行が無い・前の App）の秘密の値で断らないため
+ */
+async function receiveGithub(request: Request, env: Env): Promise<Response> {
+  const raw = await request.arrayBuffer();
+  const receive = (as: Env): Promise<Response> =>
+    handleGithub(
+      new Request(request.url, { method: "POST", headers: request.headers, body: raw }),
+      as,
+    );
+  const first = await receive(env);
+  if (first.status !== 401 || !request.headers.has("x-hub-signature-256")) return first;
+  const fresh = await recheckStoredApp(env);
+  return fresh === null ? first : receive(fresh);
+}
+
 const ROUTES: Record<string, Route> = {
   "/health": { method: "GET", handle: handleHealth, unscoped: true },
-  "/github": {
-    method: "POST",
-    handle: (request, env) => handleGithub(request, env),
-    unscoped: true,
-  },
+  "/github": { method: "POST", handle: receiveGithub, unscoped: true },
   "/signal": { method: "POST", handle: handleSignal },
   "/state": { method: "GET", handle: handleState },
   "/board": { method: "GET", handle: handleBoard },

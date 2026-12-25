@@ -716,8 +716,8 @@ describe("リポジトリの動かし方（mode）", () => {
     const boss = await signIn("code-admin");
     const none = await warningsOf(await put(boss, { repository: "acme/app", mode: "live" }));
     expect(none).toHaveLength(1);
-    expect(none[0], "様子を置かない訳（App の持ち主を読めない）が分かる").toMatch(
-      /様子がありません.*App の ID と鍵を置いていない/u,
+    expect(none[0], "様子を置かない訳（アカウントが分からない）が分かる").toMatch(
+      /様子がありません.*App も GITHUB_ACCOUNT も置いていない/u,
     );
     const a = await signIn("code-a");
     await call(PORTS, { ...a, method: "PUT", body: port() });
@@ -835,25 +835,68 @@ describe("live にする前の気がかりと、切り替えの行き違い", ()
   });
 });
 
-describe("GitHub App を作る（App Manifest）", () => {
-  const WORKER = "https://factory-acme.example.workers.dev";
-  const ready = async (url = WORKER) => {
-    await seed();
-    await env.DB.prepare(
-      "INSERT OR REPLACE INTO worker_status (account, facts, checked_at) VALUES ('acme', ?, ?)",
-    )
-      .bind(JSON.stringify({ url }), NOW)
+const WORKER = "https://factory-acme.example.workers.dev";
+const ready = async (url = WORKER) => {
+  await seed();
+  await env.DB.prepare(
+    "INSERT OR REPLACE INTO worker_status (account, facts, checked_at) VALUES ('acme', ?, ?)",
+  )
+    .bind(JSON.stringify({ url }), NOW)
+    .run();
+};
+const ACME: unknown = { account: "Acme" };
+const begin = (who: Call, body = ACME) => call("/api/apps", { ...who, method: "PUT", body });
+/** GitHub の作成の画面から戻る */
+const back = async (who: Call, started: Response, code: string) => {
+  const { action } = (await started.clone().json()) as { action: string };
+  const state = new URL(action).searchParams.get("state") ?? "";
+  const cookie = [who.cookie, cookiePair(started, "__Host-factory-console-app")].join("; ");
+  return call(`/app/created?code=${code}&state=${encodeURIComponent(state)}`, { ...who, cookie });
+};
+
+describe("GitHub App を作る前の確かめ", () => {
+  it("App を置く表がまだ無い D1 では、作成の画面へ送らない（code を使った後で置けないと、秘密鍵を失う）", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await ready();
+    const boss = await signIn("code-admin");
+    await env.DB.exec("ALTER TABLE github_apps RENAME TO github_apps_later");
+    try {
+      const started = await begin(boss);
+      expect(started.status).toBe(503);
+      expect(started.headers.get("set-cookie")).toBeNull();
+      expect(await started.json()).not.toHaveProperty("manifest");
+    } finally {
+      await env.DB.exec("ALTER TABLE github_apps_later RENAME TO github_apps");
+    }
+    expect((await begin(boss)).status).toBe(200);
+  });
+
+  it("もう App があるアカウント（画面から作った・係が環境の値の App で動いている）は、確かめてから作る", async () => {
+    await ready();
+    const boss = await signIn("code-admin");
+    const again = { account: "acme", confirmed: true };
+    await env.DB.prepare("UPDATE worker_status SET facts = ? WHERE account = 'acme'")
+      .bind(JSON.stringify({ url: WORKER, app: true }))
       .run();
-  };
-  const ACME: unknown = { account: "Acme" };
-  const begin = (who: Call, body = ACME) => call("/api/apps", { ...who, method: "PUT", body });
-  /** GitHub の作成の画面から戻る */
-  const back = async (who: Call, started: Response, code: string) => {
-    const { action } = (await started.clone().json()) as { action: string };
-    const state = new URL(action).searchParams.get("state") ?? "";
-    const cookie = [who.cookie, cookiePair(started, "__Host-factory-console-app")].join("; ");
-    return call(`/app/created?code=${code}&state=${encodeURIComponent(state)}`, { ...who, cookie });
-  };
+    const inEnv = await begin(boss);
+    expect(inEnv.status).toBe(409);
+    expect(((await inEnv.json()) as { warnings: string[] }).warnings).toEqual([
+      expect.stringContaining("環境の値の GitHub App"),
+    ]);
+    expect((await begin(boss, again)).status).toBe(200);
+
+    expect((await back(boss, await begin(boss, again), "mcode-acme")).status).toBe(302);
+    const stored = await begin(boss);
+    expect(stored.status).toBe(409);
+    expect(stored.headers.get("set-cookie")).toBeNull();
+    expect(((await stored.json()) as { warnings: string[] }).warnings).toEqual([
+      expect.stringContaining("factory-acme"),
+    ]);
+    expect((await begin(boss, again)).status).toBe(200);
+  });
+});
+
+describe("GitHub App を作る（App Manifest）", () => {
   const row = () => env.DB.prepare("SELECT * FROM github_apps WHERE account = 'acme'").first();
 
   it("管理する人でなければ、作れない（作成の画面へ送る中身も、戻りの道も）", async () => {

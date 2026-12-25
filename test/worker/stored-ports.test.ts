@@ -271,6 +271,7 @@ describe("管理画面に渡す公開鍵と様子を D1 に置く", () => {
     }>();
     expect(row?.checked_at).toBe(200);
     expect(JSON.parse(row!.facts)).toEqual({
+      app: true,
       app_missing: ["issues:write", "pull_requests:write"],
       claim_key: true,
       otlp_key: true,

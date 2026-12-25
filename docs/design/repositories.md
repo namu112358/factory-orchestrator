@@ -141,7 +141,7 @@ GitHub App の Webhook を Worker の `POST /github` に向けると、インス
 - 影で足したリポジトリには、流れのラベル（`src/flow/core/flow.json`）のうち無いものを作ります（GitHub への写しのキューに頼みを積み、`src/dispatch/label-setup.ts` が作る）。影でも作るのは、App を入れたことがラベルを作る承諾で、ラベルが無いと人が合図を付けられないからです。今あるラベルの色と説明は変えません（そろえるのは [add-repository.md](../runbooks/add-repository.md) のスクリプト）。止め札で足したリポジトリには作りません。
 - Worker の `DIRECTOR_MODE` が `paused` の間（[live.md](../runbooks/live.md) の「止め方」）に入れたリポジトリは、数によらず `paused` で足し、ラベルも作りません。止めている間に、GitHub への書き込みを増やさないためです。
 - 受けるのは、Worker の App（`GITHUB_APP_ID`）の出来事だけです。足すのは、Worker のアカウントのリポジトリだけです（Worker はアカウントごとに 1 つ。App を誤って公開にしても、よそのアカウントが入れたリポジトリを読みに行かない）。Worker のアカウントは、環境変数のリポジトリ（`GITHUB_REPOSITORY`）があればその持ち主、無ければ App の持ち主（`GET /app` の `owner.login`）です。非公開の App は持ち主のアカウントにしか入らないので、App の持ち主が Worker のアカウントになります。App の持ち主を読めないときは、台帳を書かずに 503 を返します（出来事のアカウントを信じて足すと、よそのアカウントの守りが無くなる）。
-- 環境変数のリポジトリは、置かなくても動きます（Issue #839）。置かない Worker は、台帳のリポジトリだけを見ます。台帳に無いリポジトリの出来事は、受け取って何もしません。頭（`/r/<owner>/<name>`）の無い受け口と、`repository` を書かない起動の口は、どのリポジトリにも使われません。配りは、`WORKER_VAR_GITHUB_REPOSITORY` も `WORKER_VAR_GITHUB_APP_ID` も無いときだけ止めます（何も見ない Worker を配らない）。App を使っていない配りは、今までどおり人が台帳を書きます。
+- 環境変数のリポジトリは、置かなくても動きます（Issue #839）。置かない Worker は、台帳のリポジトリだけを見ます。台帳に無いリポジトリの出来事は、受け取って何もしません。頭（`/r/<owner>/<name>`）の無い受け口と、`repository` を書かない起動の口は、どのリポジトリにも使われません。配りは、`WORKER_VAR_GITHUB_REPOSITORY` も `WORKER_VAR_GITHUB_APP_ID` も `WORKER_VAR_GITHUB_ACCOUNT`（App を管理画面から作る Worker が置く。[console.md](console.md) の「GitHub App を作る」）も無いときだけ止めます（何も見ない Worker を配らない）。App を使っていない配りは、今までどおり人が台帳を書きます。
 - 台帳に書けなければ 500 を返します。GitHub は送り直さないので、App の設定の Advanced（配送の一覧）から送り直すか、人が行を足します。
 
 ## Worker をもう 1 つ配る手順（別のアカウントのリポジトリ）

@@ -1,6 +1,6 @@
 import { GITHUB_API_VERSION } from "../github/api.ts";
-import { type CreatedApp, listApps, storeApp, workerKeyOf } from "./app-store.ts";
-import { accountName, appManifest, createUrl } from "./core/manifest.ts";
+import { type CreatedApp, listApps, storeApp, storedSlug, workerKeyOf } from "./app-store.ts";
+import { accountName, appManifest, createUrl, createWarnings } from "./core/manifest.ts";
 import { parseFacts } from "./core/modes.ts";
 import { isAdmin } from "./core/ports-input.ts";
 import type { ApiAnswer, PortsEnv } from "./ports-api.ts";
@@ -35,12 +35,52 @@ function originOf(raw: string): string | null {
 
 const refuse = (status: number, error: string): ApiAnswer => ({ status, body: { error } });
 
-/** 係の Worker が置いた様子から、Webhook の送り先（係の Worker の URL）を読む */
-async function workerUrlOf(env: AppEnv, account: string): Promise<string | null> {
+/** 係の Worker が置いた様子から、Webhook の送り先（係の Worker の URL）と、App を持って動いているかを読む */
+async function workerOf(
+  env: AppEnv,
+  account: string,
+): Promise<{ url: string | null; app: boolean }> {
   const row = await env.DB.prepare("SELECT facts FROM worker_status WHERE account = ?")
     .bind(account)
     .first<{ facts: string }>();
-  return originOf(parseFacts(row?.facts)?.url ?? "");
+  const facts = parseFacts(row?.facts);
+  return { url: originOf(facts?.url ?? ""), app: facts?.app ?? false };
+}
+
+/** もう App があるアカウントに、確かめなしに作らせない。表がまだ無い D1 では投げる */
+async function unconfirmed(
+  env: AppEnv,
+  at: { account: string; workerApp: boolean; confirmed: boolean },
+): Promise<ApiAnswer | null> {
+  const stored = await storedSlug(env, at.account);
+  const warnings = at.confirmed ? [] : createWarnings({ stored, workerApp: at.workerApp });
+  return warnings.length === 0
+    ? null
+    : { status: 409, body: { error: "GitHub App を作る前に確かめてください", warnings } };
+}
+
+/**
+ * 作れるなら Webhook の送り先、作れなければその答え。GitHub に App ができて一度きりの code を使った後で置けないと、
+ * 秘密鍵を二度と受け取れないので、置き場（表）を読めることも、送る前に確かめる
+ */
+async function placeOf(
+  env: AppEnv,
+  account: string,
+  confirmed: boolean,
+): Promise<ApiAnswer | { workerUrl: string }> {
+  const { url: workerUrl, app: workerApp } = await workerOf(env, account);
+  if (workerUrl === null || (await workerKeyOf(env, account)) === null) {
+    return refuse(409, "そのアカウントの係の Worker が、まだ公開鍵と URL を置いていません");
+  }
+  try {
+    return (await unconfirmed(env, { account, workerApp, confirmed })) ?? { workerUrl };
+  } catch (error) {
+    console.error("GitHub App を置く表を読めませんでした", error);
+    return refuse(
+      503,
+      "GitHub App を置く表を読めませんでした。マイグレーションを当ててから、やり直してください",
+    );
+  }
 }
 
 export async function listCreated(env: AppEnv, who: Session): Promise<ApiAnswer> {
@@ -60,15 +100,13 @@ export async function startApp(
   if (!isAdmin(env.CONSOLE_ADMINS, who.login)) {
     return refuse(403, "GitHub App を作れるのは、管理する人だけです");
   }
-  const body = (given.body ?? {}) as { account?: unknown; personal?: unknown };
+  const body = (given.body ?? {}) as { account?: unknown; personal?: unknown; confirmed?: unknown };
   const account = accountName(body.account);
   const consoleUrl = originOf(given.consoleUrl);
   if (account === null || consoleUrl === null)
     return refuse(400, "アカウントの名前の形が合いません");
-  const workerUrl = await workerUrlOf(env, account);
-  if (workerUrl === null || (await workerKeyOf(env, account)) === null) {
-    return refuse(409, "そのアカウントの係の Worker が、まだ公開鍵と URL を置いていません");
-  }
+  const place = await placeOf(env, account, body.confirmed === true);
+  if ("status" in place) return place;
   const nonce = crypto.getRandomValues(new Uint8Array(24)).toBase64({
     alphabet: "base64url",
     omitPadding: true,
@@ -78,7 +116,7 @@ export async function startApp(
     status: 200,
     body: {
       action: createUrl(webUrl(env), { account, personal: body.personal === true, state }),
-      manifest: JSON.stringify(appManifest({ account, workerUrl, consoleUrl })),
+      manifest: JSON.stringify(appManifest({ account, workerUrl: place.workerUrl, consoleUrl })),
     },
     cookie: setCookie(APP_STATE_COOKIE, state, STATE_MAX_AGE_SECONDS),
   };

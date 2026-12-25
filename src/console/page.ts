@@ -162,10 +162,15 @@ async function loadApps() {
 }
 
 // App Manifest は、ブラウザが GitHub へフォームで送る（管理画面の Worker からは送れない）
-async function createApp(event) {
-  event.preventDefault();
-  const body = { account: $("app-account").value, personal: $("app-personal").checked };
-  const { ok, answer } = await call("/api/apps", "PUT", body);
+async function createApp(event, confirmed) {
+  if (event) event.preventDefault();
+  const body = { account: $("app-account").value, personal: $("app-personal").checked, confirmed: confirmed === true };
+  const { ok, status, answer } = await call("/api/apps", "PUT", body);
+  if (status === 409 && answer.warnings) {
+    const text = body.account + " の GitHub App を作る前に:\\n\\n・" + answer.warnings.join("\\n・") + "\\n\\nこのまま作りますか？";
+    if (confirm(text)) return createApp(null, true);
+    return say("作りませんでした");
+  }
   if (!ok) return say(answer.error || "作れませんでした");
   const form = document.createElement("form");
   form.method = "post";
