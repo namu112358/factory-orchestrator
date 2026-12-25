@@ -143,6 +143,47 @@ async function register(event) {
   await load();
 }
 
+async function loadApps() {
+  const { ok, answer } = await call("/api/apps");
+  $("apps-section").hidden = !(ok && answer.admin);
+  if (!ok) return;
+  const body = $("apps");
+  body.replaceChildren();
+  for (const a of answer.apps) {
+    const row = body.insertRow();
+    cell(row, a.account);
+    cell(row, a.slug);
+    cell(row, when(a.updated_at) + "　" + a.updated_by);
+    const link = document.createElement("a");
+    link.href = "/auth/login?account=" + encodeURIComponent(a.account);
+    link.textContent = "このアカウントでログイン";
+    cell(row, "").append(link);
+  }
+}
+
+// App Manifest は、ブラウザが GitHub へフォームで送る（管理画面の Worker からは送れない）
+async function createApp(event, confirmed) {
+  if (event) event.preventDefault();
+  const body = { account: $("app-account").value, personal: $("app-personal").checked, confirmed: confirmed === true };
+  const { ok, status, answer } = await call("/api/apps", "PUT", body);
+  if (status === 409 && answer.warnings) {
+    const text = body.account + " の GitHub App を作る前に:\\n\\n・" + answer.warnings.join("\\n・") + "\\n\\nこのまま作りますか？";
+    if (confirm(text)) return createApp(null, true);
+    return say("作りませんでした");
+  }
+  if (!ok) return say(answer.error || "作れませんでした");
+  const form = document.createElement("form");
+  form.method = "post";
+  form.action = answer.action;
+  const field = document.createElement("input");
+  field.type = "hidden";
+  field.name = "manifest";
+  field.value = answer.manifest;
+  form.append(field);
+  document.body.append(form);
+  form.submit();
+}
+
 async function start() {
   const { ok, answer } = await call("/api/me");
   $("signin").hidden = ok;
@@ -154,6 +195,8 @@ async function start() {
   account = answer.accounts[0] || "";
   $("account").addEventListener("change", () => { account = $("account").value; guard(load)(); });
   $("form").addEventListener("submit", guard(register));
+  $("app-form").addEventListener("submit", guard(createApp));
+  await loadApps();
   if (account) await load();
 }
 guard(start)();
@@ -186,6 +229,19 @@ const BODY = `
     <span></span><button type="submit">登録する</button>
   </form>
   <p class="note">同じリポジトリ・仕事・順に登録すると、上書きします。登録したトークンは、画面には末尾 4 文字しか出ません。</p>
+  <section id="apps-section" hidden>
+  <h2>GitHub App</h2>
+  <table>
+    <thead><tr><th>アカウント</th><th>App</th><th>作った時</th><th></th></tr></thead>
+    <tbody id="apps"></tbody>
+  </table>
+  <form id="app-form">
+    <label>アカウントの名前 <input id="app-account" required></label>
+    <label><input id="app-personal" type="checkbox"> 個人のアカウント</label>
+    <button>GitHub App を作る</button>
+  </form>
+  <p class="note">係の Worker を配ってから 1 時間以内に、作れるようになります。GitHub の画面で「作成」を押すと、ここに戻り、続けて App を入れる画面に進みます。</p>
+  </section>
   <h2>リポジトリの動かし方</h2>
   <table>
     <thead><tr><th>リポジトリ</th><th>今</th><th>登録した口</th><th>live にする前の気がかり</th><th></th></tr></thead>
@@ -203,7 +259,7 @@ export function consolePage(): Response {
     headers: {
       "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",
-      "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+      "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; form-action https://github.com; frame-ancestors 'none'`,
       "x-content-type-options": "nosniff",
       "referrer-policy": "no-referrer",
     },

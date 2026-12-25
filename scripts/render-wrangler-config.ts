@@ -111,22 +111,21 @@ export const OPTIONAL_VARS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * 別の変数を置けば渡さなくてよい vars（鍵 → その変数）。GitHub App を入れたリポジトリだけを台帳で動かす Worker は、
- * 環境変数のリポジトリを持たない。App も無ければ、何も見ない Worker を配ることになるので止める
+ * 別の変数のどれかを置けば渡さなくてよい vars（鍵 → その変数の並び）。GitHub App を入れたリポジトリだけを台帳で動かす
+ * Worker は、環境変数のリポジトリを持たない。App を管理画面から作る Worker は、App の ID の代わりにアカウントの名前を置く
+ * （docs/runbooks/console.md の 8）。どれも無ければ、何も見ない Worker を配ることになるので止める
  */
-const OPTIONAL_WITH: Readonly<Record<string, string>> = { GITHUB_REPOSITORY: "GITHUB_APP_ID" };
-
-const isNeeded = (key: string, read: (name: string) => string | undefined): boolean => {
-  const instead = OPTIONAL_WITH[key];
-  return (
-    !OPTIONAL_VARS.has(key) &&
-    (instead === undefined || read(`${VAR_PREFIX}${instead}`) === undefined)
-  );
+const OPTIONAL_WITH: Readonly<Record<string, readonly string[]>> = {
+  GITHUB_REPOSITORY: ["GITHUB_APP_ID", "GITHUB_ACCOUNT"],
 };
 
+const isNeeded = (key: string, read: (name: string) => string | undefined): boolean =>
+  !OPTIONAL_VARS.has(key) &&
+  !(OPTIONAL_WITH[key] ?? []).some((instead) => read(`${VAR_PREFIX}${instead}`) !== undefined);
+
 const missingVar = (key: string): string => {
-  const instead = OPTIONAL_WITH[key];
-  const hint = instead === undefined ? "" : `（${VAR_PREFIX}${instead} を置けば、無くてよい）`;
+  const instead = (OPTIONAL_WITH[key] ?? []).map((name) => `${VAR_PREFIX}${name}`);
+  const hint = instead.length === 0 ? "" : `（${instead.join(" か ")} を置けば、無くてよい）`;
   return `${VAR_PREFIX}${key} が無い${hint}`;
 };
 
