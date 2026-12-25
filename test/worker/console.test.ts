@@ -86,6 +86,7 @@ const PEOPLE: Record<string, { login: string; accounts: string[]; users?: string
   "code-a": { login: "Dev-A", accounts: ["Acme"] },
   "code-b": { login: "dev-b", accounts: ["Acme"] },
   "code-admin": { login: "boss", accounts: ["Acme", "other"] },
+  "code-admin-narrow": { login: "boss", accounts: ["Acme"] },
   "code-outsider": { login: "outsider", accounts: ["elsewhere"] },
 };
 
@@ -209,15 +210,17 @@ const cookiePair = (response: Response, name: string): string => {
 async function signIn(
   code: string,
   sub = `access-${code}`,
-  again: { account?: string; cookie?: string } = {},
+  again: { account?: string; cookie?: string; now?: number } = {},
 ) {
-  const token = await accessToken(team, { sub });
+  const now = again.now ?? NOW;
+  const token = await accessToken(team, { sub, exp: now / 1000 + 600 });
   const query = again.account === undefined ? "" : `?account=${again.account}`;
-  const start = await call(`/auth/login${query}`, { token });
+  const start = await call(`/auth/login${query}`, { token, now });
   const state = new URL(start.headers.get("location") ?? "").searchParams.get("state") ?? "";
   const cookies = [cookiePair(start, "__Host-factory-console-state"), again.cookie ?? ""];
   const done = await call(`/auth/callback?code=${code}&state=${state}`, {
     token,
+    now,
     cookie: cookies.filter(Boolean).join("; "),
   });
   return { token, cookie: cookiePair(done, "__Host-factory-console"), status: done.status };
@@ -986,5 +989,29 @@ describe("GitHub App を作る（App Manifest）", () => {
     expect(
       ((await (await call("/api/me", again)).json()) as { accounts: string[] }).accounts,
     ).toEqual(["acme", "other"]);
+  });
+});
+
+describe("ログインし直したときの控え", () => {
+  it("持ち越したアカウントは、確かめた時から 8 時間を越えて生きない（ログインし直しても延びない）", async () => {
+    await seed();
+    const hour = 60 * 60 * 1000;
+    const first = await signIn("code-admin", "access-y");
+    const later = NOW + 7 * hour;
+    // 今の GitHub の答えには other が無い（外された）
+    const again = await signIn("code-admin-narrow", "access-y", {
+      cookie: first.cookie,
+      now: later,
+    });
+    expect(
+      ((await (await call("/api/me", { ...again, now: later })).json()) as { accounts: string[] })
+        .accounts,
+    ).toEqual(["acme", "other"]);
+    const past = NOW + 8 * hour + 1;
+    const token = await accessToken(team, { sub: "access-y", exp: past / 1000 + 600 });
+    expect((await call("/api/me", { ...again, token, now: past })).status).toBe(401);
+    // 持ち越しの無いログインは、今から 8 時間
+    const alone = await signIn("code-admin-narrow", "access-y", { now: later });
+    expect((await call("/api/me", { ...alone, token, now: past })).status).toBe(200);
   });
 });

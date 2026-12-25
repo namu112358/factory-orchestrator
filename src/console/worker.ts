@@ -71,16 +71,24 @@ async function startLogin(request: Request, env: ConsoleEnv, signed: Checked): P
   return redirect(to, [setCookie(STATE_COOKIE, state, STATE_MAX_AGE_SECONDS)]);
 }
 
-/** 同じ人が、別のアカウントの App でログインし直したら、入れるアカウントを足す */
+/**
+ * 同じ人が、別のアカウントの App でログインし直したら、入れるアカウントを足す。
+ * 持ち越したアカウントは GitHub に確かめ直していないので、控えの期限は前の控えのままにする
+ * （ログインし直し続けて、外されたアカウントに入り続けられないようにする）
+ */
 async function accountsWith(
   request: Request,
   signed: Checked,
   who: { login: string; accounts: string[] },
   now: number,
-): Promise<string[]> {
+): Promise<{ accounts: string[]; until: number | undefined }> {
   const before = await openSession(signed.key, cookieOf(request, SESSION_COOKIE), signed.sub, now);
-  const kept = before?.login.toLowerCase() === who.login.toLowerCase() ? before.accounts : [];
-  return [...new Set([...kept, ...who.accounts])].toSorted(byCodeUnit);
+  const same = before?.login.toLowerCase() === who.login.toLowerCase();
+  const carried = same ? before.accounts.filter((name) => !who.accounts.includes(name)) : [];
+  return {
+    accounts: [...new Set([...carried, ...who.accounts])].toSorted(byCodeUnit),
+    until: carried.length > 0 ? before?.exp : undefined,
+  };
 }
 
 async function finishLogin(
@@ -99,8 +107,13 @@ async function finishLogin(
   const using = await loginEnv(env, signed.key, accountName(state.split(".")[1]));
   const who = await whoIs(using, code, callbackUrl(request), d.fetch);
   if (who === null) return json(502, { error: "GitHub でのログインを確かめられませんでした" });
-  const accounts = await accountsWith(request, signed, who, d.now());
-  const session = await sealSession(signed.key, { ...who, accounts, sub: signed.sub }, d.now());
+  const { accounts, until } = await accountsWith(request, signed, who, d.now());
+  const session = await sealSession(
+    signed.key,
+    { ...who, accounts, sub: signed.sub },
+    d.now(),
+    until,
+  );
   return redirect("/", [
     setCookie(SESSION_COOKIE, session, SESSION_MAX_AGE_SECONDS),
     setCookie(STATE_COOKIE, "", 0),
