@@ -39,9 +39,11 @@ merge_protections:
   # この規則を当てない。
   # CodeQL（code scanning の既定の設定）は求めない。PR を開いた最初の push で走らないことがあり、チェックが付かないまま、次の push まで
   # マージが止まった（PR #851・#871・#877）。解析は今までどおり走り、結果は code scanning の画面に出る。
+  # Aikido（PR の検査の App）も求めない。Aikido の側でスキャンが始まらず、チェックが付かないままマージが止まった（PR #895）。
+  # 設定は Aikido の画面にしか無く、ここからは直せない。
   # 元の PR は列に入る前に、この規則と queue_conditions で App のチェックを通している。
   # 頭のブランチの除外は、列の試しの PR 自身の Mergify Merge Protections（ruleset の必須チェック）に、この規則を当てないため
-  - name: main に入れる PR は CI・SonarQube Cloud・Socket・Aikido を通す
+  - name: main に入れる PR は CI・SonarQube Cloud・Socket を通す
     if:
       - base=main
       - -head~=^release-please--
@@ -51,9 +53,8 @@ merge_protections:
       - check-success=@github-actions/check
       - check-success=@sonarqubecloud/SonarCloud Code Analysis
       - "check-success=@socket-security/Socket Security: Pull Request Alerts"
-      - "check-success=@aikido-pr-checks/Aikido Security: check code"
-  # 版の PR は Actions が動かないので、CI から解析を送る SonarQube Cloud も付かない。Aikido は版の PR に
-  # 付くかをまだ確かめていない（src/flow/core/rules.ts の GATE_CHECKS の release）。
+  # 版の PR は Actions が動かないので、CI から解析を送る SonarQube Cloud も付かない
+  # （src/flow/core/rules.ts の GATE_CHECKS の release）。
   # 列にいる間は当てない（列の試しの PR に Socket が付かずに時間切れで外れないように。上の規則と同じ）。元の PR は列に入る前に、
   # この規則と release の列の queue_conditions で Socket を通している
   - name: 版の PR は Socket を通す
@@ -66,7 +67,7 @@ merge_protections:
   # 上の 2 つのブランチの名前の除外は、このリポジトリのブランチのためのもの。fork から同じ名前のブランチで出した PR が
   # どの規則にも当たらない（Mergify Merge Protections が neutral になり、必須チェックとしては通る）ことのないように、
   # fork の PR には名前を問わず CI と App のチェックを求める
-  - name: fork の PR は CI・SonarQube Cloud・Socket・Aikido を通す
+  - name: fork の PR は CI・SonarQube Cloud・Socket を通す
     if:
       - base=main
       - -head-repo-full-name=namu112358/factory-orchestrator
@@ -74,7 +75,6 @@ merge_protections:
       - check-success=@github-actions/check
       - check-success=@sonarqubecloud/SonarCloud Code Analysis
       - "check-success=@socket-security/Socket Security: Pull Request Alerts"
-      - "check-success=@aikido-pr-checks/Aikido Security: check code"
   # 係の PR が .github/CODEOWNERS のパス（番人）に当たれば、持ち主の Approve を待つ（Issue #618）。門の本体は default の列の
   # queue_conditions で、この規則は待ちを PR のチェックに見せ、人が手で押すマージも止める。GitHub の ruleset の
   # 「Require review from Code Owners」にしないのは、ruleset で Mergify を exempt にしているので Mergify のマージに当たらず、
@@ -118,7 +118,6 @@ queue_rules:
       # main の必須チェック（src/flow/core/rules.ts の GATE_CHECKS）。列の試しの PR で流れるかを確かめていないので、マージの条件には置かない
       - check-success=@sonarqubecloud/SonarCloud Code Analysis
       - "check-success=@socket-security/Socket Security: Pull Request Alerts"
-      - "check-success=@aikido-pr-checks/Aikido Security: check code"
       # 人が変更を求めたレビューがあれば入れない
       - "#changes-requested-reviews-by=0"
       # CODEOWNERS のパスに当たれば、持ち主の Approve が要る（上の merge_protections の最後の規則と同じ正規表現）。Approve の後に
@@ -165,7 +164,6 @@ queue_rules:
       - check-success=@pullfrog/pullfrog-approval
       - check-success=@sonarqubecloud/SonarCloud Code Analysis
       - "check-success=@socket-security/Socket Security: Pull Request Alerts"
-      - "check-success=@aikido-pr-checks/Aikido Security: check code"
       - "#changes-requested-reviews-by=0"
     merge_conditions:
       - head-repo-full-name=namu112358/factory-orchestrator
