@@ -1,6 +1,7 @@
 import { verifyAccess } from "./access.ts";
 import { accessConfig } from "./core/access.ts";
 import { authorizeUrl, type LoginEnv, whoIs } from "./github-login.ts";
+import { changeMode, listModes } from "./modes-api.ts";
 import { consolePage } from "./page.ts";
 import { type ApiAnswer, listPorts, type PortsEnv, registerPort, removePort } from "./ports-api.ts";
 import {
@@ -92,32 +93,53 @@ async function readBody(request: Request): Promise<unknown> {
   }
 }
 
-async function write(
-  request: Request,
-  env: ConsoleEnv,
-  at: { who: Session; account: string },
-  d: Deps,
-): Promise<ApiAnswer> {
-  if (!sameSite(request)) return { status: 403, body: { error: "画面から呼んでください" } };
-  const body = await readBody(request);
-  if (request.method === "PUT") {
-    return registerPort(env, at.who, at.account, { body, now: d.now() });
-  }
-  return removePort(env, at.who, at.account, body);
-}
+type At = { who: Session; account: string };
+type Handlers = {
+  list: (env: ConsoleEnv, at: At, now: number) => Promise<ApiAnswer>;
+  write: (
+    request: Request,
+    env: ConsoleEnv,
+    at: At,
+    given: { body: unknown; now: number },
+  ) => Promise<ApiAnswer>;
+  methods: readonly string[];
+};
 
-function ports(
+/** `/api/accounts/<アカウント>/<名前>` の名前ごとの受け手 */
+const RESOURCES: Record<string, Handlers> = {
+  ports: {
+    list: (env, at, now) => listPorts(env, at.who, at.account, now),
+    write: (request, env, at, given) =>
+      request.method === "PUT"
+        ? registerPort(env, at.who, at.account, given)
+        : removePort(env, at.who, at.account, given.body),
+    methods: ["PUT", "DELETE"],
+  },
+  repositories: {
+    list: (env, at, now) => listModes(env, at.who, at.account, now),
+    write: (_request, env, at, given) => changeMode(env, at.who, at.account, given),
+    methods: ["PUT"],
+  },
+};
+
+async function resource(
   request: Request,
   env: ConsoleEnv,
-  at: { who: Session; account: string },
+  to: { at: At; handlers: Handlers },
   d: Deps,
 ): Promise<ApiAnswer> {
+  const { at, handlers } = to;
   if (!at.who.accounts.includes(at.account)) {
-    return Promise.resolve({ status: 403, body: { error: "入れないアカウントです" } });
+    return { status: 403, body: { error: "入れないアカウントです" } };
   }
-  if (request.method === "GET") return listPorts(env, at.who, at.account, d.now());
-  if (request.method === "PUT" || request.method === "DELETE") return write(request, env, at, d);
-  return Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } });
+  if (request.method === "GET") return handlers.list(env, at, d.now());
+  const refused = handlers.methods.includes(request.method)
+    ? sameSite(request)
+      ? null
+      : { status: 403, body: { error: "画面から呼んでください" } }
+    : { status: 405, body: { error: "使えないメソッドです" } };
+  if (refused !== null) return refused;
+  return handlers.write(request, env, at, { body: await readBody(request), now: d.now() });
 }
 
 async function api(request: Request, env: ConsoleEnv, who: Session, d: Deps): Promise<Response> {
@@ -125,9 +147,12 @@ async function api(request: Request, env: ConsoleEnv, who: Session, d: Deps): Pr
   if (pathname === "/api/me" && request.method === "GET") {
     return json(200, { login: who.login, accounts: who.accounts });
   }
-  const m = /^\/api\/accounts\/([a-z0-9-]+)\/ports$/u.exec(pathname);
-  if (m === null) return json(404, { error: "道がありません" });
-  const answer = await ports(request, env, { who, account: m[1] ?? "" }, d);
+  const m = /^\/api\/accounts\/([a-z0-9-]+)\/([a-z]+)$/u.exec(pathname);
+  const name = m?.[2] ?? "";
+  // constructor など、Object.prototype の名前を受け手として引かない
+  const handlers = Object.hasOwn(RESOURCES, name) ? RESOURCES[name] : undefined;
+  if (m === null || handlers === undefined) return json(404, { error: "道がありません" });
+  const answer = await resource(request, env, { at: { who, account: m[1] ?? "" }, handlers }, d);
   return json(answer.status, answer.body);
 }
 

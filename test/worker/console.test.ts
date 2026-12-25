@@ -203,6 +203,8 @@ afterEach(async () => {
   asked.length = 0;
   await env.DB.exec("DELETE FROM fire_ports");
   await env.DB.exec("DELETE FROM fire_port_keys");
+  await env.DB.exec("DELETE FROM worker_status");
+  await env.DB.exec("DELETE FROM repository_mode_changes");
   await env.DB.prepare("DELETE FROM repositories WHERE repository = ?").bind(REPOSITORY).run();
 });
 
@@ -570,5 +572,210 @@ describe("画面", () => {
       ["refine", null],
     ]);
     await env.DB.exec("DELETE FROM routine_fire_attempts WHERE id LIKE 'c-%'");
+  });
+});
+
+const MODES = "/api/accounts/acme/repositories";
+const READY = { app_missing: [], claim_key: true, otlp_key: true, port_key: true };
+const status = (facts: Record<string, unknown>, at = NOW) =>
+  env.DB.prepare(
+    "INSERT OR REPLACE INTO worker_status (account, facts, checked_at) VALUES ('acme', ?, ?)",
+  )
+    .bind(JSON.stringify(facts), at)
+    .run();
+const modeOf = async () =>
+  (
+    await env.DB.prepare("SELECT mode FROM repositories WHERE repository = ?")
+      .bind(REPOSITORY)
+      .first<{ mode: string }>()
+  )?.mode;
+const put = (who: Call, body: unknown) => call(MODES, { ...who, method: "PUT", body });
+const warningsOf = async (response: Response) =>
+  ((await response.json()) as { warnings: string[] }).warnings;
+
+describe("リポジトリの動かし方（mode）", () => {
+  it("管理する人でなければ、切り替えられない（見ることはできる）", async () => {
+    await seed();
+    const a = await signIn("code-a");
+    const denied = await put(a, { repository: "acme/app", mode: "paused" });
+    expect(denied.status).toBe(403);
+    expect(await modeOf()).toBe("shadow");
+    const seen = (await (await call(MODES, a)).json()) as {
+      admin: boolean;
+      repositories: unknown[];
+    };
+    expect(seen.admin).toBe(false);
+    expect(seen.repositories).toHaveLength(1);
+    const outsider = await signIn("code-outsider");
+    expect((await call(MODES, outsider)).status, "入れないアカウント").toBe(403);
+  });
+
+  it("live にする前に、気がかり（鍵・口の抜け）を返す。読んだうえでの要求だけを通し、だれがいつ切り替えたかを残す", async () => {
+    await seed();
+    await status({ ...READY, otlp_key: false });
+    const boss = await signIn("code-admin");
+    const listed = (await (await call(MODES, boss)).json()) as {
+      repositories: { repository: string; mode: string; ports: number; warnings: string[] }[];
+    };
+    expect(listed.repositories).toMatchObject([
+      { repository: REPOSITORY, mode: "shadow", ports: 0 },
+    ]);
+    expect(listed.repositories[0]?.warnings).toHaveLength(2);
+
+    const first = await put(boss, { repository: "acme/app", mode: "live" });
+    expect(first.status).toBe(409);
+    const { warnings } = (await first.json()) as { warnings: string[] };
+    expect(warnings.join("\n")).toMatch(/OTLP/u);
+    expect(warnings.join("\n")).toMatch(/口がありません/u);
+    expect(await modeOf(), "まだ切り替えない").toBe("shadow");
+
+    const second = await put(boss, { repository: "acme/app", mode: "live", confirmed: true });
+    expect(await second.json()).toEqual({ changed: true, mode: "live" });
+    expect(await modeOf()).toBe("live");
+    const changes = await env.DB.prepare(
+      "SELECT repository, from_mode, to_mode, changed_by, changed_at FROM repository_mode_changes",
+    ).all();
+    expect(changes.results).toEqual([
+      {
+        repository: REPOSITORY,
+        from_mode: "shadow",
+        to_mode: "live",
+        changed_by: "boss",
+        changed_at: NOW,
+      },
+    ]);
+  });
+
+  it("気がかりが無ければ、そのまま live にする（口を登録してあり、係の様子が新しい）", async () => {
+    await seed();
+    await status(READY);
+    const a = await signIn("code-a");
+    await call("/api/accounts/acme/ports", { ...a, method: "PUT", body: port() });
+    const boss = await signIn("code-admin");
+    expect((await put(boss, { repository: "acme/app", mode: "live" })).status).toBe(200);
+    expect(await modeOf()).toBe("live");
+  });
+
+  it("係の様子が古い・まだ無いことも、気がかりに出す", async () => {
+    await seed();
+    const boss = await signIn("code-admin");
+    const none = await warningsOf(await put(boss, { repository: "acme/app", mode: "live" }));
+    expect(none).toHaveLength(1);
+    expect(none[0], "様子を置かない訳（App の持ち主を読めない）が分かる").toMatch(
+      /様子がありません.*App の ID と鍵を置いていない/u,
+    );
+    const a = await signIn("code-a");
+    await call(PORTS, { ...a, method: "PUT", body: port() });
+    await status(READY, NOW - 3 * 60 * 60 * 1000);
+    const stale = await warningsOf(await put(boss, { repository: "acme/app", mode: "live" }));
+    expect(stale).toHaveLength(1);
+    expect(stale[0]).toMatch(/古い/u);
+  });
+});
+
+describe("live にする前の気がかりと、切り替えの行き違い", () => {
+  it("App の権限が足りない・読めなかったことを、気がかりに出す（鍵があるだけでは通さない）", async () => {
+    await seed();
+    const a = await signIn("code-a");
+    await call(PORTS, { ...a, method: "PUT", body: port() });
+    const boss = await signIn("code-admin");
+    const live = () => put(boss, { repository: "acme/app", mode: "live" });
+
+    await status({ ...READY, app_missing: ["issues:write", "checks:read"] });
+    const short = await warningsOf(await live());
+    expect(short).toHaveLength(1);
+    expect(short[0]).toMatch(/権限が足りません: issues:write、checks:read/u);
+
+    await status({ ...READY, app_missing: null });
+    const unread = await warningsOf(await live());
+    expect(unread).toHaveLength(1);
+    expect(unread[0]).toMatch(/権限を読めませんでした/u);
+    expect(await modeOf()).toBe("shadow");
+  });
+
+  it("口の気がかり: 係が口を開ける鍵を持たない・登録が無く環境の値にも無い・環境の値にはある", async () => {
+    await seed();
+    const boss = await signIn("code-admin");
+    const live = () => put(boss, { repository: "acme/app", mode: "live" });
+
+    await status(READY);
+    expect((await warningsOf(await live()))[0]).toMatch(
+      /環境の値にも口が無いので、起動できません/u,
+    );
+    for (const name of ["env_ports", "default_ports", "default_port"]) {
+      await status({ ...READY, [name]: true });
+      const inEnv = await warningsOf(await live());
+      expect(inEnv, name).toHaveLength(1);
+      expect(inEnv[0], name).toMatch(/環境の値に口はありますが.*画面からは分かりません/u);
+    }
+
+    const a = await signIn("code-a");
+    await call(PORTS, { ...a, method: "PUT", body: port() });
+    await status({ ...READY, port_key: false, env_ports: true });
+    const locked = await warningsOf(await live());
+    expect(locked).toHaveLength(1);
+    expect(locked[0]).toMatch(/FIRE_PORTS_PRIVATE_KEY/u);
+  });
+
+  it("読んでから書くまでの間に、ほかの人が切り替えたら、書かずに 409 を返す（記録も残さない）", async () => {
+    await seed();
+    const boss = await signIn("code-admin");
+    // 書く直前（batch の前）に、ほかの人の切り替えを挟む
+    const raced = {
+      prepare: (query: string) => env.DB.prepare(query),
+      batch: async (statements: D1PreparedStatement[]) => {
+        await env.DB.prepare("UPDATE repositories SET mode = 'live' WHERE repository = ?")
+          .bind(REPOSITORY)
+          .run();
+        return env.DB.batch(statements);
+      },
+    } as unknown as D1Database;
+    const late = await call(MODES, {
+      ...boss,
+      method: "PUT",
+      body: { repository: "acme/app", mode: "paused" },
+      env: consoleEnv({ DB: raced }),
+    });
+    expect(late.status).toBe(409);
+    expect(((await late.json()) as { error: string }).error).toMatch(/ほかの人が切り替えました/u);
+    expect(await modeOf(), "先の人の切り替えのまま").toBe("live");
+    expect(
+      (await env.DB.prepare("SELECT COUNT(*) AS n FROM repository_mode_changes").first())?.["n"],
+    ).toBe(0);
+  });
+
+  it("paused・shadow へは、確かめなしですぐ切り替える。同じ mode なら何も残さない", async () => {
+    await seed();
+    const boss = await signIn("code-admin");
+    expect(await (await put(boss, { repository: "Acme/App", mode: "paused" })).json()).toEqual({
+      changed: true,
+      mode: "paused",
+    });
+    expect(await modeOf()).toBe("paused");
+    expect(await (await put(boss, { repository: "acme/app", mode: "paused" })).json()).toEqual({
+      changed: false,
+      mode: "paused",
+    });
+    expect(
+      (await env.DB.prepare("SELECT COUNT(*) AS n FROM repository_mode_changes").first())?.["n"],
+    ).toBe(1);
+  });
+
+  it("見ていないリポジトリ・ほかのアカウントのリポジトリ・知らない mode は断る", async () => {
+    await seed();
+    const boss = await signIn("code-admin");
+    expect((await put(boss, { repository: "acme/unknown", mode: "paused" })).status).toBe(400);
+    expect((await put(boss, { repository: "acme/app", mode: "running" })).status).toBe(400);
+    const elsewhere = await call("/api/accounts/other/repositories", {
+      ...boss,
+      method: "PUT",
+      body: { repository: "acme/app", mode: "paused" },
+    });
+    expect(elsewhere.status).toBe(400);
+    expect((await call(MODES, { ...boss, method: "DELETE", body: {} })).status).toBe(405);
+    for (const name of ["constructor", "toString", "unknown"]) {
+      expect((await call(`/api/accounts/acme/${name}`, boss)).status, name).toBe(404);
+    }
+    expect(await modeOf()).toBe("shadow");
   });
 });

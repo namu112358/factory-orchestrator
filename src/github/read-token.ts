@@ -14,6 +14,7 @@ import {
   appOwnerOf,
   type AccessTokenRequest,
   installationIdOf,
+  installationPermissionsOf,
   isRepositoryName,
   jwtOf,
   jwtSigningInput,
@@ -180,6 +181,30 @@ async function readAppOwner(
   const owner = appOwnerOf(found.json);
   if (owner === null) console.error(`App の持ち主を読めませんでした（HTTP ${found.status}）`);
   return owner;
+}
+
+/**
+ * App が、そのアカウントのインストールで持っている権限。App の設定（`GET /app` の permissions）でなくインストールを読むのは、
+ * 権限を足しても、入れたアカウントが承認するまで、インストールの権限は前のままだから。
+ * App の値が無い・鍵が違う・入っていない・GitHub が答えなければ null
+ */
+export async function appInstallationPermissions(
+  env: ReadTokenEnv,
+  fetcher: typeof fetch,
+  account: string,
+  { now = Date.now(), timeoutMs = OWNER_TIMEOUT_MS }: { now?: number; timeoutMs?: number } = {},
+): Promise<Record<string, unknown> | null> {
+  const app = appKeyFrom(appValuesOf(env));
+  const jwt = app === null ? null : await signJwt(app.appId, app.pem, now);
+  if (app === null || jwt === null) return null;
+  // 行き先を変える答えに、JWT を付けたまま付いていかない
+  const direct: typeof fetch = (input, init) => fetcher(input, { ...init, redirect: "manual" });
+  const client = appClient(app, direct, jwt, timeoutMs);
+  const found = await answerOf(() => client.request("GET /app/installations", { per_page: 100 }));
+  const permissions = installationPermissionsOf(found.json, account);
+  if (permissions === null)
+    console.error(`App のインストールの権限を読めませんでした（HTTP ${found.status}）`);
+  return permissions;
 }
 
 /** トークンに頼む権限。関数なら、`GET /repos/{owner}/{repo}/installation` の答えから決める */
