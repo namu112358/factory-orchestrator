@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.18.0](https://github.com/namu112358/factory-orchestrator/compare/v0.17.0...v0.18.0) (2026-12-25)
+
+
+### 足したこと
+
+* **console:** リポジトリの動かし方を、管理画面から切り替える ([#905](https://github.com/namu112358/factory-orchestrator/issues/905)) ([84e2b6e](https://github.com/namu112358/factory-orchestrator/commit/84e2b6e205bcfb9f0d15d628bc8903bbcf38f69b))
+* **console:** 口を登録する API を、管理画面の Worker に作る ([#895](https://github.com/namu112358/factory-orchestrator/issues/895)) ([b7bf4cd](https://github.com/namu112358/factory-orchestrator/commit/b7bf4cdec320b166d856bf1f9087d62a9b639388))
+* **console:** 口を登録する画面と、管理画面の Worker の配りを作る ([#904](https://github.com/namu112358/factory-orchestrator/issues/904)) ([994f196](https://github.com/namu112358/factory-orchestrator/commit/994f1965012e53d603f23bb669b0bdb3bd616c8d))
+* **console:** 管理画面から、GitHub App を App Manifest で作れるようにする ([#909](https://github.com/namu112358/factory-orchestrator/issues/909)) ([edde9a9](https://github.com/namu112358/factory-orchestrator/commit/edde9a9c696dda573206b8f1d7f630ba4334afe9))
+* **director:** 外の人が書いた Issue を、自動のリファインメントで拾わない ([#794](https://github.com/namu112358/factory-orchestrator/issues/794)) ([1b48cb1](https://github.com/namu112358/factory-orchestrator/commit/1b48cb13958fb663062ded7aeb4ed45bdcf5443a))
+* **director:** 実装しない種類（Epic・Spike・Kaizen）に、合図があってもリファインメントと実装を起動しない ([#812](https://github.com/namu112358/factory-orchestrator/issues/812)) ([981cdb3](https://github.com/namu112358/factory-orchestrator/commit/981cdb37dfba8b3aaa579ec3d6894e6cd537a8b3))
+* **director:** 枝の形に合わない人の PR が閉じる言葉で指す Issue の実装を起動しない ([#872](https://github.com/namu112358/factory-orchestrator/issues/872)) ([3289b55](https://github.com/namu112358/factory-orchestrator/commit/3289b55d1e3b88217b91c7e43331c18bab5e9838))
+* **dispatch:** 係の PR に担当者を付け、危険度の高い PR は実装した人にレビューを頼む ([#813](https://github.com/namu112358/factory-orchestrator/issues/813)) ([ca5c5d1](https://github.com/namu112358/factory-orchestrator/commit/ca5c5d15325c9df75e22dcdfca459ecc1fa84404))
+* **dispatch:** 起動の口を、D1 に暗号で登録できるようにする ([#892](https://github.com/namu112358/factory-orchestrator/issues/892)) ([c46a70c](https://github.com/namu112358/factory-orchestrator/commit/c46a70c02016e05e8898c2d7b37eac67c6b8f052))
+* **dispatch:** 起動の文にリポジトリを入れ、Routine の環境を Worker ごとに 1 つで済ませる ([#887](https://github.com/namu112358/factory-orchestrator/issues/887)) ([a1f66ce](https://github.com/namu112358/factory-orchestrator/commit/a1f66cea01daef0025ab17ed341df6cb25f6cee0))
+* **hooks:** 知らせのフック（notify.mjs）を settings.json に足す ([#869](https://github.com/namu112358/factory-orchestrator/issues/869)) ([f1393c0](https://github.com/namu112358/factory-orchestrator/commit/f1393c0e2bb2876ead524844d57182f73b4a52e3))
+* **release:** CODEOWNERS に当たる係の PR は持ち主の Approve を待つ ([#873](https://github.com/namu112358/factory-orchestrator/issues/873)) ([1883abe](https://github.com/namu112358/factory-orchestrator/commit/1883abe450654e1733da0ce14c5cfaa4b3b30e3a))
+* **release:** push の前にレビュー役の合格を求め、手元で突き返された記録を PR に残す ([#874](https://github.com/namu112358/factory-orchestrator/issues/874)) ([9f7a550](https://github.com/namu112358/factory-orchestrator/commit/9f7a550b455e0d4603f19f61440ca1d413277f3e))
+
+
+### 直したこと
+
+* **github:** 籍を非公開にした内の人の答えのコメントを、書き込みの権限で確かめて数える ([#788](https://github.com/namu112358/factory-orchestrator/issues/788)) ([e5df71f](https://github.com/namu112358/factory-orchestrator/commit/e5df71f3563edb9514e32403af3c1f791228bd1f))
+* **release:** Aikido を、マージの必須のチェックから外す ([#897](https://github.com/namu112358/factory-orchestrator/issues/897)) ([b61e4b8](https://github.com/namu112358/factory-orchestrator/commit/b61e4b85c5d61e48ac1018b3189389595a530610))
+* **release:** CodeQL を、マージの必須のチェックから外す ([#877](https://github.com/namu112358/factory-orchestrator/issues/877)) ([e87f2b5](https://github.com/namu112358/factory-orchestrator/commit/e87f2b537c626ab80ecd2d77ef9bb2931805dc65))
+
 ## [0.17.0](https://github.com/namu112358/factory-orchestrator/compare/v0.16.0...v0.17.0) (2026-12-22)
 
 
