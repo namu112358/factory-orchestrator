@@ -1,4 +1,4 @@
--- push の前に手元で突き返された回数（週と段ごと。local_findings。migrations/0036_local_findings.sql）
+-- push の前に手元で突き返された回数（週と段ごと。local_findings。migrations/0037_local_findings.sql）
 --
 -- 何が分かるか:
 --   どの検査・レビュー役が、週に何回 push を止めたか。CI に出る前に手元で直した分なので、CI の失敗（check_results）には出ない。

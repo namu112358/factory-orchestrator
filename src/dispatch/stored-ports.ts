@@ -1,6 +1,14 @@
 import { login } from "../flow/core/person.ts";
-import { appOwner } from "../github/read-token.ts";
-import { type PortKind, STORED_PORTS, type StoredPort, type StoredPorts } from "./core/ports.ts";
+import { appInstallationPermissions, appOwner } from "../github/read-token.ts";
+import { missingAppPermissions } from "./core/app-permissions.ts";
+import {
+  DEFAULT_PORTS_NAME,
+  type PortKind,
+  PORTS_PREFIX,
+  STORED_PORTS,
+  type StoredPort,
+  type StoredPorts,
+} from "./core/ports.ts";
 import { openPort, type PortKey, privatePortKey } from "./port-crypto.ts";
 
 /**
@@ -162,30 +170,71 @@ export async function carryStoredPorts<E extends StoredEnv>(
 
 type KeyEnv = StoredEnv & Parameters<typeof appOwner>[0];
 
-/**
- * 自分の公開鍵を D1 に置く（管理画面の Worker が、口を暗号にするのに読む）。同じ鍵がもう置いてあれば書かない。
- * アカウントは App の持ち主（非公開の App は、持ち主のアカウントにしか入らない）。答えは、置いた・もう有った・置けない理由
- */
-export async function publishPortKey(
-  env: KeyEnv,
-  fetcher: typeof fetch,
-  now: number,
-): Promise<"published" | "current" | "no-key" | "no-account"> {
+/** 自分の公開鍵を D1 に置く。同じ鍵がもう置いてあれば書かない */
+async function publishKey(env: KeyEnv, account: string, now: number): Promise<void> {
   const key = await ownKey(env);
-  if (key === null) return "no-key";
-  const owner = login(await appOwner(env, fetcher));
-  if (owner === null) return "no-account";
-  const account = owner.toLowerCase();
+  if (key === null) return;
   const current = await env.DB.prepare("SELECT key_id FROM fire_port_keys WHERE account = ?")
     .bind(account)
     .first<{ key_id: string }>();
-  if (current?.key_id === key.keyId) return "current";
+  if (current?.key_id === key.keyId) return;
   await env.DB.prepare(
     `INSERT INTO fire_port_keys (account, key_id, public_jwk, updated_at) VALUES (?, ?, ?, ?)
      ON CONFLICT (account) DO UPDATE SET key_id = excluded.key_id,
        public_jwk = excluded.public_jwk, updated_at = excluded.updated_at`,
   )
     .bind(account, key.keyId, key.publicJwk, now)
+    .run();
+}
+
+type Facts = Record<string, boolean | string[] | null>;
+
+/**
+ * 係の Worker の様子（管理画面が、リポジトリを live にする前の確かめに出す。src/console/core/modes.ts が読む）。
+ * 秘密の値は入れず、置いてあるかどうかと、App に足りない権限の名前だけ（口の中身のリポジトリの名前も入れない）
+ */
+function workerFacts(env: object, read: { portKey: boolean; appMissing: string[] | null }): Facts {
+  const has = (name: string): boolean => {
+    const value = (env as Record<string, unknown>)[name];
+    return typeof value === "string" && value.trim() !== "";
+  };
+  const people = Object.keys(env).some(
+    (name) => name.startsWith(PORTS_PREFIX) && name !== DEFAULT_PORTS_NAME && has(name),
+  );
+  return {
+    app_missing: read.appMissing,
+    claim_key: has("ROUTINE_CLAIM_KEY"),
+    otlp_key: has("OTLP_KEY"),
+    port_key: read.portKey,
+    default_port: has("ROUTINE_FIRE_URL") && has("ROUTINE_FIRE_TOKEN"),
+    default_ports: has(DEFAULT_PORTS_NAME),
+    env_ports: people,
+  };
+}
+
+/**
+ * 管理画面の Worker のために、公開鍵（口を暗号にする）と自分の様子を D1 に置く。アカウントは App の持ち主
+ * （非公開の App は、持ち主のアカウントにしか入らない）。App の持ち主が分からなければ、何も置かない
+ */
+export async function publishToConsole(
+  env: KeyEnv,
+  fetcher: typeof fetch,
+  now: number,
+): Promise<"published" | "no-account"> {
+  const owner = login(await appOwner(env, fetcher));
+  if (owner === null) return "no-account";
+  const account = owner.toLowerCase();
+  await publishKey(env, account, now);
+  const granted = await appInstallationPermissions(env, fetcher, account, { now });
+  const facts = workerFacts(env, {
+    portKey: (await ownKey(env)) !== null,
+    appMissing: granted === null ? null : missingAppPermissions(granted),
+  });
+  await env.DB.prepare(
+    `INSERT INTO worker_status (account, facts, checked_at) VALUES (?, ?, ?)
+     ON CONFLICT (account) DO UPDATE SET facts = excluded.facts, checked_at = excluded.checked_at`,
+  )
+    .bind(account, JSON.stringify(facts), now)
     .run();
   return "published";
 }

@@ -83,6 +83,30 @@ export const appOwnerOf = (json: unknown): string | null => {
   return typeof login === "string" && login !== "" ? login : null;
 };
 
+const field = (value: unknown, name: string): unknown =>
+  isObject(value) ? value[name] : undefined;
+
+const installedOn = (item: unknown, account: string): boolean => {
+  const login = field(field(item, "account"), "login");
+  return typeof login === "string" && login.toLowerCase() === account.toLowerCase();
+};
+
+/**
+ * `GET /app/installations` の答えから、そのアカウントのインストールの permissions を読む。
+ * 入っていない・読めなければ null
+ */
+export const installationPermissionsOf = (
+  json: unknown,
+  account: string,
+): Record<string, unknown> | null => {
+  const list: unknown[] = Array.isArray(json) ? json : [];
+  const permissions = field(
+    list.find((item) => installedOn(item, account)),
+    "permissions",
+  );
+  return isObject(permissions) ? permissions : null;
+};
+
 /** App のトークンを作る先のリポジトリの名前（owner/name）として読めるか */
 export const isRepositoryName = (value: string | undefined): value is string =>
   /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(value ?? "");

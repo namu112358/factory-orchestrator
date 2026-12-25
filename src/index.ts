@@ -2,7 +2,7 @@ import { readRowids } from "./d1/d1-usage.ts";
 import { handleFireBatch } from "./dispatch/fire.ts";
 import { handleGithubSyncBatch } from "./dispatch/github-sync.ts";
 import { handleClaim, handleDone, handleOwner } from "./dispatch/routine.ts";
-import { publishPortKey } from "./dispatch/stored-ports.ts";
+import { publishToConsole } from "./dispatch/stored-ports.ts";
 import { forwardPendingSafely } from "./ingest/forward.ts";
 import { handleGithub, handleSignal } from "./ingest/ingest.ts";
 import { recordRejection, reject, rejectJson } from "./ingest/rejection.ts";
@@ -186,9 +186,9 @@ export default withCoverage({
       reportCaughtError(error, "scheduled");
       return null;
     });
-    // 管理画面の Worker が口を暗号にする公開鍵。置けなくても、毎時の仕事は続ける
-    await publishPortKey(env, fetch, controller.scheduledTime).catch((error: unknown) => {
-      console.error("起動の口の公開鍵を置けませんでした", error);
+    // 管理画面の Worker が読む、口を暗号にする公開鍵と、この Worker の様子。置けなくても、毎時の仕事は続ける
+    await publishToConsole(env, fetch, controller.scheduledTime).catch((error: unknown) => {
+      console.error("管理画面に渡す公開鍵と様子を置けませんでした", error);
       reportCaughtError(error, "scheduled");
     });
     await eachWatched(

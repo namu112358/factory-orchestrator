@@ -17,6 +17,8 @@ const ALLOWED = {
   slack: [...SHARED, "dispatch"],
   reconcile: [...SHARED, "slack"],
   telemetry: [...SHARED, "ingest", "dispatch"],
+  // 管理画面の Worker（係の Worker とは別に配る）。係と同じ暗号で口を書くので、dispatch の暗号だけを読む
+  console: [...SHARED, "dispatch"],
 };
 
 /**
@@ -46,11 +48,13 @@ const EXPOSED = {
     "fire-store.ts",
     "label-store.ts",
     "owner-store.ts",
+    "port-crypto.ts",
     "ports.ts",
   ],
   slack: ["human-entries.ts", "slack.ts"],
   reconcile: ["catch-up-store.ts"],
   telemetry: ["axiom-counts.ts", "coverage.ts"],
+  console: [],
 };
 
 const escape = (text) => text.replaceAll(".", String.raw`\.`);
@@ -135,6 +139,7 @@ module.exports = {
         orphan: true,
         pathNot: [
           String.raw`^src/index\.ts$`,
+          String.raw`^src/console/worker\.ts$`,
           String.raw`\.d\.ts$`,
           String.raw`^src/d1/core/migrations\.ts$`,
         ],
