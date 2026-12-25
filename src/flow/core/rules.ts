@@ -121,14 +121,12 @@ export const PULLFROG_APP_SLUG = "pullfrog";
  * PR を開いた最初の push で走らず、次の push までマージが止まったので外した（PR #851・#871・#877）。今は高度な設定
  * （.github/workflows/codeql.yml）で、門に戻すかは持ち主の判断。
  * `release` は版の PR（release-please）にも求めるか。版の PR は CI が動かないので、CI から解析を送る SonarQube Cloud は付かない。
- * Aikido は PR の検査の App（aikido-pr-checks）が付け、設定は Aikido の画面にしか無い。その「Disable checks on draft Pull Requests」を
- * 入れると draft では skipped になり、まだと読むので、係は Routine の draft の PR を Ready にできない（切っておく）。
- * 版の PR に付くかはまだ確かめていない
+ * Aikido（PR の検査の App。aikido-pr-checks）も求めない。Aikido の側でスキャンが始まらず、チェックが付かないままマージが止まった
+ * （PR #895）。設定は Aikido の画面にしか無く、ここからは直せない
  */
 export const GATE_CHECKS: readonly { name: string; appSlug: string; release: boolean }[] = [
   { name: "SonarCloud Code Analysis", appSlug: "sonarqubecloud", release: false },
   { name: "Socket Security: Pull Request Alerts", appSlug: "socket-security", release: true },
-  { name: "Aikido Security: check code", appSlug: "aikido-pr-checks", release: false },
 ];
 
 /**
