@@ -1,6 +1,7 @@
 import { verifyAccess } from "./access.ts";
 import { accessConfig } from "./core/access.ts";
 import { authorizeUrl, type LoginEnv, whoIs } from "./github-login.ts";
+import { consolePage } from "./page.ts";
 import { type ApiAnswer, listPorts, type PortsEnv, registerPort, removePort } from "./ports-api.ts";
 import {
   cookieOf,
@@ -114,7 +115,7 @@ function ports(
   if (!at.who.accounts.includes(at.account)) {
     return Promise.resolve({ status: 403, body: { error: "入れないアカウントです" } });
   }
-  if (request.method === "GET") return listPorts(env, at.who, at.account);
+  if (request.method === "GET") return listPorts(env, at.who, at.account, d.now());
   if (request.method === "PUT" || request.method === "DELETE") return write(request, env, at, d);
   return Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } });
 }
@@ -132,10 +133,11 @@ async function api(request: Request, env: ConsoleEnv, who: Session, d: Deps): Pr
 
 type Checked = { key: string; sub: string };
 
-/** API の外の道（ログインの行きと帰り） */
+/** API の外の道（画面と、ログインの行きと帰り） */
 function page(request: Request, env: ConsoleEnv, signed: Checked, d: Deps): Promise<Response> {
   const { pathname } = new URL(request.url);
   const to = request.method === "GET" ? pathname : "";
+  if (to === "/") return Promise.resolve(consolePage());
   if (to === "/auth/login") return Promise.resolve(startLogin(request, env));
   if (to === "/auth/callback") return finishLogin(request, env, signed, d);
   return Promise.resolve(json(404, { error: "道がありません" }));

@@ -345,6 +345,8 @@ describe("口の API", () => {
       admin: false,
       ready: true,
       repositories: [REPOSITORY],
+      registered: true,
+      without: [],
       ports: [
         {
           login: "dev-a",
@@ -392,8 +394,17 @@ describe("口の API", () => {
     expect(await own.json()).toEqual({ removed: 0 });
 
     const boss = await signIn("code-admin");
-    const seen = (await (await call(PORTS, boss)).json()) as { admin: boolean; ports: unknown[] };
+    const seen = (await (await call(PORTS, boss)).json()) as {
+      admin: boolean;
+      ports: unknown[];
+      registered: boolean;
+      without: string[];
+    };
     expect(seen.admin).toBe(true);
+    expect(
+      [seen.registered, seen.without],
+      "ほかの人の口は自分の口に数えない。登録の無い人は環境の値の口で動くので、口の無いリポジトリを出さない",
+    ).toEqual([false, []]);
     expect(seen.ports).toHaveLength(1);
     const removed = await call(PORTS, {
       ...boss,
@@ -471,5 +482,93 @@ describe("口の API", () => {
     await env.DB.exec("UPDATE fire_ports SET key_id = 'before-rotation'");
     const listed = (await (await call(PORTS, a)).json()) as { ports: { current: boolean }[] };
     expect(listed.ports.map((p) => p.current)).toEqual([false]);
+  });
+});
+
+describe("画面", () => {
+  it("Access を通った人に、1 枚の画面を返す（外のスクリプトを動かさない。登録済みのトークンは入らない）", async () => {
+    await seed();
+    const a = await signIn("code-a");
+    await call("/api/accounts/acme/ports", { ...a, method: "PUT", body: port() });
+    const page = await call("/", a);
+    expect(page.status).toBe(200);
+    expect(page.headers.get("content-type")).toContain("text/html");
+    const csp = page.headers.get("content-security-policy") ?? "";
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(csp).not.toContain("unsafe-inline");
+    const nonce = /script-src 'nonce-([^']+)'/u.exec(csp)?.[1];
+    const html = await page.text();
+    expect(html).toContain(`<script nonce="${nonce}">`);
+    expect(html).not.toContain(TOKEN);
+    expect((await call("/", { token: null })).status, "Access の印が無い").toBe(401);
+  });
+
+  it("口を登録した人には、自分の口が無いリポジトリを出す。結果の無い起動は、無いまま返す", async () => {
+    await seed();
+    await env.DB.prepare(
+      "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES ('Acme/Second', 'shadow', '{}', 0)",
+    ).run();
+    const a = await signIn("code-a");
+    await call(PORTS, { ...a, method: "PUT", body: port() });
+    await env.DB.prepare(
+      `INSERT INTO routine_fire_attempts (id, issue, run, job, result, http_status, called_at, port, repository)
+       VALUES ('c-9', 1, 1, 'implement', NULL, NULL, ?, 'login:dev-a', ?)`,
+    )
+      .bind(NOW + 1000, REPOSITORY)
+      .run();
+    const listed = (await (await call(PORTS, a)).json()) as {
+      registered: boolean;
+      without: string[];
+      ports: { last: unknown }[];
+    };
+    expect([listed.registered, listed.without]).toEqual([true, ["Acme/Second"]]);
+    expect(listed.ports.map((p) => p.last)).toEqual([
+      { result: null, http_status: null, called_at: NOW + 1000 },
+    ]);
+    await env.DB.exec("DELETE FROM routine_fire_attempts WHERE id = 'c-9'");
+    await env.DB.exec("DELETE FROM repositories WHERE repository = 'Acme/Second'");
+  });
+
+  it("口ごとに、最後の起動の結果を出す（ほかの人の口・ほかのリポジトリ・登録より前の起動は混ぜない）", async () => {
+    await seed();
+    const a = await signIn("code-a");
+    await call("/api/accounts/acme/ports", { ...a, method: "PUT", body: port() });
+    await call("/api/accounts/acme/ports", {
+      ...a,
+      method: "PUT",
+      body: port({ kind: "refine", slot: 1 }),
+    });
+    const attempt = (
+      id: string,
+      at: { repository: string; name: string },
+      result: string,
+      ms: number,
+    ) =>
+      env.DB.prepare(
+        `INSERT INTO routine_fire_attempts (id, issue, run, job, result, http_status, called_at, port, repository)
+         VALUES (?, 1, 1, 'implement', ?, ?, ?, ?, ?)`,
+      )
+        .bind(id, result, result === "fired" ? 200 : 401, ms, at.name, at.repository)
+        .run();
+    const mine = { repository: REPOSITORY, name: "login:dev-a" };
+    await attempt("c-1", mine, "fired", NOW + 1000);
+    await attempt("c-2", mine, "fatal", NOW + 2000);
+    await attempt("c-3", { ...mine, name: "login:dev-b" }, "fired", NOW + 2500);
+    await attempt("c-5", { ...mine, name: "login:dev-a/refine#2" }, "fired", NOW - 1000);
+    await attempt(
+      "c-4",
+      { repository: "acme/other", name: "login:dev-a/refine#2" },
+      "fired",
+      NOW + 2500,
+    );
+    const listed = (await (await call("/api/accounts/acme/ports", a)).json()) as {
+      ports: { kind: string; last: unknown }[];
+    };
+    expect(listed.ports.map((p) => [p.kind, p.last])).toEqual([
+      ["", { result: "fatal", http_status: 401, called_at: NOW + 2000 }],
+      ["refine", null],
+    ]);
+    await env.DB.exec("DELETE FROM routine_fire_attempts WHERE id LIKE 'c-%'");
   });
 });

@@ -1,0 +1,155 @@
+/**
+ * 管理画面の 1 枚の画面。判定は持たず、API（src/console/ports-api.ts）を呼んで出すだけ。
+ * 値は textContent で出す（HTML として組み立てない）。スクリプトとスタイルは、応答ごとの nonce のものだけを動かす
+ */
+const STYLE = `
+:root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+body { max-width: 60rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.6; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent); padding: .4rem .6rem; text-align: left; }
+form { display: grid; grid-template-columns: 10rem 1fr; gap: .5rem .8rem; max-width: 40rem; }
+input, select, button { font: inherit; padding: .3rem .5rem; }
+button { cursor: pointer; }
+.note { opacity: .75; font-size: .9rem; }
+#message { min-height: 1.6rem; font-weight: 600; }
+[hidden] { display: none !important; }
+`;
+
+const SCRIPT = `
+const $ = (id) => document.getElementById(id);
+const say = (text) => { $("message").textContent = text; };
+const KINDS = { "": "分けない", refine: "refine（設計）", implement: "implement（実装）" };
+let account = "";
+
+async function call(path, method, body) {
+  const response = await fetch(path, {
+    method: method || "GET",
+    headers: body ? { "content-type": "application/json", "x-factory-console": "1" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+    credentials: "same-origin",
+  });
+  const answer = await response.json().catch(() => ({}));
+  return { ok: response.ok, status: response.status, answer };
+}
+
+// 通信そのものの失敗（Access の期限切れで別のドメインへ飛ばされた、など）は、読み込み直せば Access が通し直す
+const guard = (run) => (...args) => run(...args).catch(() => say("通信できませんでした。読み込み直してください"));
+
+const cell = (row, text) => { const td = row.insertCell(); td.textContent = text; return td; };
+const when = (ms) => (ms ? new Date(ms).toLocaleString() : "");
+const lastOf = (p) => (p.last ? (p.last.result || "結果なし") + (p.last.http_status ? "（" + p.last.http_status + "）" : "") + " " + when(p.last.called_at) : "まだ無い");
+
+function show(list) {
+  $("ready").hidden = list.ready;
+  $("repository").replaceChildren(...list.repositories.map((name) => new Option(name, name)));
+  const body = $("ports");
+  body.replaceChildren();
+  for (const p of list.ports) {
+    const row = body.insertRow();
+    cell(row, p.login);
+    cell(row, p.repository);
+    cell(row, KINDS[p.kind] || p.kind);
+    cell(row, String(p.slot + 1));
+    cell(row, p.label);
+    cell(row, "…" + p.token_tail);
+    cell(row, when(p.updated_at));
+    cell(row, p.current ? lastOf(p) : "鍵が替わったので、登録し直してください");
+    const button = document.createElement("button");
+    button.textContent = "消す";
+    button.addEventListener("click", () => guard(remove)(p));
+    cell(row, "").append(button);
+  }
+  $("empty").hidden = list.ports.length > 0;
+  $("unregistered").hidden = list.registered;
+  $("without").hidden = list.without.length === 0;
+  $("without-names").textContent = list.without.join("、");
+}
+
+async function load() {
+  const { ok, answer } = await call("/api/accounts/" + account + "/ports");
+  if (ok) show(answer); else say(answer.error || "読めませんでした");
+}
+
+async function remove(p) {
+  if (!confirm(p.login + " の口（" + p.repository + "・" + (p.slot + 1) + " 番め）を消しますか？")) return;
+  const { ok, answer } = await call("/api/accounts/" + account + "/ports", "DELETE", {
+    login: p.login, repository: p.repository, kind: p.kind, slot: p.slot,
+  });
+  say(ok ? "消しました" : answer.error || "消せませんでした");
+  await load();
+}
+
+async function register(event) {
+  event.preventDefault();
+  const { ok, answer } = await call("/api/accounts/" + account + "/ports", "PUT", {
+    repository: $("repository").value,
+    kind: $("kind").value,
+    slot: Number($("slot").value) - 1,
+    label: $("label").value.trim(),
+    url: $("url").value.trim(),
+    token: $("token").value.trim(),
+  });
+  if (ok) { $("url").value = ""; $("token").value = ""; }
+  say(ok ? "登録しました" : answer.error || "登録できませんでした");
+  await load();
+}
+
+async function start() {
+  const { ok, answer } = await call("/api/me");
+  $("signin").hidden = ok;
+  $("app").hidden = !ok;
+  if (!ok) return;
+  $("who").textContent = answer.login;
+  $("account").replaceChildren(...answer.accounts.map((name) => new Option(name, name)));
+  $("none").hidden = answer.accounts.length > 0;
+  account = answer.accounts[0] || "";
+  $("account").addEventListener("change", () => { account = $("account").value; guard(load)(); });
+  $("form").addEventListener("submit", guard(register));
+  if (account) await load();
+}
+guard(start)();
+`;
+
+const BODY = `
+<h1>起動の口</h1>
+<p id="signin" hidden><a href="/auth/login">GitHub でログイン</a></p>
+<p id="message" role="status"></p>
+<main id="app" hidden>
+  <p><span id="who"></span> さん　アカウント: <select id="account"></select></p>
+  <p id="none" class="note" hidden>入れるアカウントがありません（GitHub App を入れたアカウントの、リポジトリに入れる人だけが使えます）。</p>
+  <p id="ready" class="note" hidden>このアカウントの係が、まだ鍵を置いていません。登録はできません。</p>
+  <table>
+    <thead><tr><th>人</th><th>リポジトリ</th><th>仕事</th><th>順</th><th>名前</th><th>トークン</th><th>更新</th><th>最後の起動</th><th></th></tr></thead>
+    <tbody id="ports"></tbody>
+  </table>
+  <p id="empty" class="note" hidden>登録した口はありません。</p>
+  <p id="unregistered" class="note" hidden>あなたは、このアカウントに口を登録していません。係の環境の値に口があれば、それで起動されます。</p>
+  <p id="without" hidden>あなたの口が無いリポジトリ: <strong id="without-names"></strong>（1 つでも登録した人は、環境の値の口を使いません。ここでは、あなたの Issue は起動されず、人の番になります）</p>
+  <h2>登録する</h2>
+  <form id="form" autocomplete="off">
+    <label for="repository">リポジトリ</label><select id="repository" required></select>
+    <label for="kind">仕事</label>
+    <select id="kind"><option value="">分けない</option><option value="refine">refine（設計）</option><option value="implement">implement（実装）</option></select>
+    <label for="slot">順（1 が先）</label><input id="slot" type="number" min="1" max="10" value="1" required>
+    <label for="label">アカウントの名前</label><input id="label" maxlength="32" placeholder="任意。同じ Claude のアカウントの口に同じ名前">
+    <label for="url">起動の URL</label><input id="url" type="url" required>
+    <label for="token">トークン</label><input id="token" type="password" required autocomplete="off">
+    <span></span><button type="submit">登録する</button>
+  </form>
+  <p class="note">同じリポジトリ・仕事・順に登録すると、上書きします。登録したトークンは、画面には末尾 4 文字しか出ません。</p>
+</main>
+`;
+
+export function consolePage(): Response {
+  const nonce = crypto.getRandomValues(new Uint8Array(16)).toBase64();
+  const html = `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>起動の口</title><style nonce="${nonce}">${STYLE}</style></head><body>${BODY}<script nonce="${nonce}">${SCRIPT}</script></body></html>`;
+  return new Response(html, {
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+    },
+  });
+}
