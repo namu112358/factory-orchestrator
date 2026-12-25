@@ -75,8 +75,11 @@ beforeAll(async () => {
   portKey = { privateJwk, publicJwk: own!.publicJwk, keyId: own!.keyId };
 });
 
-/** GitHub の人（code ごと）: ログイン名と、入れるインストール先 */
-const PEOPLE: Record<string, { login: string; accounts: string[] }> = {
+/** GitHub の人（code ごと）: ログイン名と、入れるインストール先（users は、そのうち個人のアカウント） */
+const PEOPLE: Record<string, { login: string; accounts: string[]; users?: string[] }> = {
+  // 個人のアカウント acme のリポジトリの共同作業者。GitHub は、この人にも acme のインストール先を返す
+  "code-helper": { login: "helper", accounts: ["Acme", "Helper"], users: ["Acme", "Helper"] },
+  "code-broken": { login: "broken", accounts: [] },
   "code-a": { login: "Dev-A", accounts: ["Acme"] },
   "code-b": { login: "dev-b", accounts: ["Acme"] },
   "code-admin": { login: "boss", accounts: ["Acme", "other"] },
@@ -85,6 +88,8 @@ const PEOPLE: Record<string, { login: string; accounts: string[] }> = {
 
 const asked: string[] = [];
 const outside = ((input: RequestInfo | URL, init?: RequestInit) => {
+  // 実行環境が受けない init（redirect: "error" など）は、偽の fetch でも落とす
+  void new Request(input, init);
   const url = String(input);
   asked.push(url);
   if (url === `${TEAM}/cdn-cgi/access/certs`) {
@@ -101,8 +106,13 @@ const outside = ((input: RequestInfo | URL, init?: RequestInit) => {
     return Promise.resolve(Response.json({ login: person.login }));
   }
   if (url.startsWith("https://api.github.com/user/installations?")) {
+    if (person.login === "broken") return Promise.resolve(Response.json({}, { status: 503 }));
     return Promise.resolve(
-      Response.json({ installations: person.accounts.map((a) => ({ account: { login: a } })) }),
+      Response.json({
+        installations: person.accounts.map((a) => ({
+          account: { login: a, type: (person.users ?? []).includes(a) ? "User" : "Organization" },
+        })),
+      }),
     );
   }
   return Promise.resolve(Response.json({}, { status: 404 }));
@@ -162,6 +172,8 @@ async function signIn(code: string, sub = `access-${code}`) {
   });
   return { token, cookie: cookiePair(done, "__Host-factory-console"), status: done.status };
 }
+
+const PORTS = "/api/accounts/acme/ports";
 
 const port = (over: Record<string, unknown> = {}) => ({
   repository: "acme/app",
@@ -250,6 +262,36 @@ describe("GitHub でのログイン", () => {
     expect(a.cookie, "控えに GitHub のトークンを入れない").not.toContain("gh-code-a");
   });
 
+  it("個人のアカウントは本人だけ（共同作業者は、インストール先に載っていても入れない）", async () => {
+    await seed();
+    const helper = await signIn("code-helper");
+    expect(await (await call("/api/me", helper)).json()).toEqual({
+      login: "helper",
+      accounts: ["helper"],
+    });
+    expect((await call(PORTS, helper)).status, "一覧").toBe(403);
+    expect((await call(PORTS, { ...helper, method: "PUT", body: port() })).status, "登録").toBe(
+      403,
+    );
+    expect(
+      (
+        await call(PORTS, {
+          ...helper,
+          method: "DELETE",
+          body: { repository: "acme/app", kind: "", slot: 0 },
+        })
+      ).status,
+      "削除",
+    ).toBe(403);
+  });
+
+  it("インストール先を読めなければ、ログインは成り立たない（空の控えを残さない）", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const broken = await signIn("code-broken");
+    expect(broken.status).toBe(502);
+    expect(broken.cookie).toBe("");
+  });
+
   it("始めたブラウザと違う state・知らない code は断る", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const token = await accessToken(team);
@@ -286,8 +328,6 @@ describe("GitHub でのログイン", () => {
 });
 
 describe("口の API", () => {
-  const PORTS = "/api/accounts/acme/ports";
-
   it("登録した口は、D1 に暗号で入り、秘密鍵を持つ係の Worker が開けて使う。応答・D1・記録にトークンが出ない", async () => {
     const logs = ["log", "warn", "error", "info"].map((level) =>
       vi.spyOn(console, level as "log").mockImplementation(() => undefined),

@@ -57,7 +57,7 @@ async function exchange(
       redirect_uri: redirectUri,
     }),
     signal: AbortSignal.timeout(TIMEOUT_MS),
-    redirect: "error",
+    redirect: "manual",
   });
   const token = (await json(response))?.["access_token"];
   return typeof token === "string" && token !== "" ? token : null;
@@ -71,15 +71,22 @@ const asUser = (token: string) => ({
     "user-agent": "factory-console",
   },
   signal: AbortSignal.timeout(TIMEOUT_MS),
-  redirect: "error" as const,
+  redirect: "manual" as const,
 });
 
-const accountOf = (installation: unknown): string | null => {
+/**
+ * 個人のアカウントは本人だけ。GET /user/installations は、リポジトリの共同作業者にもそのインストール先を返すので、
+ * 名前が同じときだけ入れる（組織は、答えに載っていれば入れる）
+ */
+const accountOf = (installation: unknown, self: string): string | null => {
   const account = isRecord(installation) ? installation["account"] : null;
-  const name = isRecord(account) ? login(account["login"]) : null;
-  return name === null ? null : name.toLowerCase();
+  if (!isRecord(account)) return null;
+  const name = login(account["login"])?.toLowerCase() ?? null;
+  if (account["type"] === "Organization") return name;
+  return name === self.toLowerCase() ? name : null;
 };
 
+/** 読めなかったときは投げる。空の並びで返すと、入れるアカウントの無い控えが期限まで残る */
 async function installationsOn(
   env: LoginEnv,
   token: string,
@@ -89,14 +96,20 @@ async function installationsOn(
   const url = `${apiUrl(env)}/user/installations?per_page=100&page=${page}`;
   const body = await json(await fetcher(url, asUser(token)));
   const list: unknown = body?.["installations"];
-  return Array.isArray(list) ? list : [];
+  if (!Array.isArray(list)) throw new Error("インストール先を読めませんでした");
+  return list;
 }
 
-async function accountsOf(env: LoginEnv, token: string, fetcher: typeof fetch): Promise<string[]> {
+async function accountsOf(
+  env: LoginEnv,
+  token: string,
+  self: string,
+  fetcher: typeof fetch,
+): Promise<string[]> {
   const found: (string | null)[] = [];
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     const list = await installationsOn(env, token, page, fetcher);
-    found.push(...list.map(accountOf));
+    found.push(...list.map((installation) => accountOf(installation, self)));
     if (list.length < 100) break;
   }
   const names = found.filter((account) => account !== null);
@@ -116,7 +129,7 @@ export async function whoIs(
     const user = await json(await fetcher(`${apiUrl(env)}/user`, asUser(token)));
     const name = login(user?.["login"]);
     if (name === null) return null;
-    return { login: name, accounts: await accountsOf(env, token, fetcher) };
+    return { login: name, accounts: await accountsOf(env, token, name, fetcher) };
   } catch (error) {
     console.error("GitHub でのログインを確かめられませんでした", error);
     return null;

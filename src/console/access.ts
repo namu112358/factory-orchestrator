@@ -61,7 +61,7 @@ async function fetchKeys(issuer: string, fetcher: typeof fetch, now: number): Pr
   try {
     const response = await fetcher(`${issuer}/cdn-cgi/access/certs`, {
       signal: AbortSignal.timeout(5000),
-      redirect: "error",
+      redirect: "manual",
     });
     const body: unknown = response.ok ? await response.json() : null;
     const keys = isRecord(body) && Array.isArray(body["keys"]) ? body["keys"] : [];
