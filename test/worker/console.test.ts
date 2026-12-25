@@ -345,6 +345,7 @@ describe("口の API", () => {
       admin: false,
       ready: true,
       repositories: [REPOSITORY],
+      registered: true,
       without: [],
       ports: [
         {
@@ -396,12 +397,14 @@ describe("口の API", () => {
     const seen = (await (await call(PORTS, boss)).json()) as {
       admin: boolean;
       ports: unknown[];
+      registered: boolean;
       without: string[];
     };
     expect(seen.admin).toBe(true);
-    expect(seen.without, "ほかの人の口があっても、自分の口が無いリポジトリに数える").toEqual([
-      REPOSITORY,
-    ]);
+    expect(
+      [seen.registered, seen.without],
+      "ほかの人の口は自分の口に数えない。登録の無い人は環境の値の口で動くので、口の無いリポジトリを出さない",
+    ).toEqual([false, []]);
     expect(seen.ports).toHaveLength(1);
     const removed = await call(PORTS, {
       ...boss,
@@ -499,6 +502,32 @@ describe("画面", () => {
     expect(html).toContain(`<script nonce="${nonce}">`);
     expect(html).not.toContain(TOKEN);
     expect((await call("/", { token: null })).status, "Access の印が無い").toBe(401);
+  });
+
+  it("口を登録した人には、自分の口が無いリポジトリを出す。結果の無い起動は、無いまま返す", async () => {
+    await seed();
+    await env.DB.prepare(
+      "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES ('Acme/Second', 'shadow', '{}', 0)",
+    ).run();
+    const a = await signIn("code-a");
+    await call(PORTS, { ...a, method: "PUT", body: port() });
+    await env.DB.prepare(
+      `INSERT INTO routine_fire_attempts (id, issue, run, job, result, http_status, called_at, port, repository)
+       VALUES ('c-9', 1, 1, 'implement', NULL, NULL, ?, 'login:dev-a', ?)`,
+    )
+      .bind(NOW + 1000, REPOSITORY)
+      .run();
+    const listed = (await (await call(PORTS, a)).json()) as {
+      registered: boolean;
+      without: string[];
+      ports: { last: unknown }[];
+    };
+    expect([listed.registered, listed.without]).toEqual([true, ["Acme/Second"]]);
+    expect(listed.ports.map((p) => p.last)).toEqual([
+      { result: null, http_status: null, called_at: NOW + 1000 },
+    ]);
+    await env.DB.exec("DELETE FROM routine_fire_attempts WHERE id = 'c-9'");
+    await env.DB.exec("DELETE FROM repositories WHERE repository = 'Acme/Second'");
   });
 
   it("口ごとに、最後の起動の結果を出す（ほかの人の口・ほかのリポジトリ・登録より前の起動は混ぜない）", async () => {

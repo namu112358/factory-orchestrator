@@ -54,9 +54,18 @@ async function lastFires(env: PortsEnv, account: string, now: number) {
 const sinceRegistered = (last: LastFire | undefined, registeredAt: number): LastFire | null =>
   last !== undefined && last.called_at >= registeredAt ? last : null;
 
-/** 自分の口が無いリポジトリ。そこでは、その人の Issue は起動されず、人の番になる。口は小文字で、台帳は書いたままの名前で持つ */
-const withoutPort = (watched: readonly string[], mine: readonly string[]): string[] =>
-  watched.filter((name) => !mine.includes(name.toLowerCase()));
+/**
+ * registered は、このアカウントに自分の口が 1 つでもあるか。登録のある人は、環境の値の口・既定の口を使わない
+ * （docs/design/routines.md の「登録した口」）ので、口の無いリポジトリ（without）では起動されず、人の番になる。
+ * 登録の無い人は今までどおり環境の値の口で動くので、without は出さない。口は小文字で、台帳は書いたままの名前で持つ
+ */
+const ownPorts = (
+  watched: readonly string[],
+  mine: readonly string[],
+): { registered: boolean; without: string[] } => ({
+  registered: mine.length > 0,
+  without: mine.length > 0 ? watched.filter((name) => !mine.includes(name.toLowerCase())) : [],
+});
 
 const kindOf = (kind: string): PortKind | null =>
   kind === "refine" || kind === "implement" ? kind : null;
@@ -111,7 +120,7 @@ export async function listPorts(
       admin,
       ready: key !== null,
       repositories: watched.results.map((r) => r.repository),
-      without: withoutPort(
+      ...ownPorts(
         watched.results.map((r) => r.repository),
         ports.filter((p) => p.login === me).map((p) => p.repository),
       ),

@@ -37,7 +37,7 @@ const guard = (run) => (...args) => run(...args).catch(() => say("通信でき�
 
 const cell = (row, text) => { const td = row.insertCell(); td.textContent = text; return td; };
 const when = (ms) => (ms ? new Date(ms).toLocaleString() : "");
-const lastOf = (p) => (p.last ? (p.last.result || "結果待ち") + (p.last.http_status ? "（" + p.last.http_status + "）" : "") + " " + when(p.last.called_at) : "まだ無い");
+const lastOf = (p) => (p.last ? (p.last.result || "結果なし") + (p.last.http_status ? "（" + p.last.http_status + "）" : "") + " " + when(p.last.called_at) : "まだ無い");
 
 function show(list) {
   $("ready").hidden = list.ready;
@@ -60,6 +60,7 @@ function show(list) {
     cell(row, "").append(button);
   }
   $("empty").hidden = list.ports.length > 0;
+  $("unregistered").hidden = list.registered;
   $("without").hidden = list.without.length === 0;
   $("without-names").textContent = list.without.join("、");
 }
@@ -122,7 +123,8 @@ const BODY = `
     <tbody id="ports"></tbody>
   </table>
   <p id="empty" class="note" hidden>登録した口はありません。</p>
-  <p id="without" hidden>あなたの口が無いリポジトリ: <strong id="without-names"></strong>（ここでは、あなたの Issue は起動されず、人の番になります）</p>
+  <p id="unregistered" class="note" hidden>あなたは、このアカウントに口を登録していません。係の環境の値に口があれば、それで起動されます。</p>
+  <p id="without" hidden>あなたの口が無いリポジトリ: <strong id="without-names"></strong>（1 つでも登録した人は、環境の値の口を使いません。ここでは、あなたの Issue は起動されず、人の番になります）</p>
   <h2>登録する</h2>
   <form id="form" autocomplete="off">
     <label for="repository">リポジトリ</label><select id="repository" required></select>
