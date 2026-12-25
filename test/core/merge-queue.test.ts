@@ -23,7 +23,6 @@ const APP_IDS: Readonly<Record<string, number>> = {
   [PULLFROG_APP_SLUG]: 1768019,
   sonarqubecloud: 12526,
   "socket-security": 156372,
-  "aikido-pr-checks": 898896,
 };
 
 type Ruleset = {

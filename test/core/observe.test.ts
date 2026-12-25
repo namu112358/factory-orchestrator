@@ -296,16 +296,25 @@ describe("CI のほかの App のチェック（GATE_CHECKS）", () => {
     assert.equal(readsCheck({ name: "CodeQL", appSlug: "github-advanced-security" }), false);
   });
 
-  it("Aikido は PR の検査の App の合否を読み、draft で飛ばした（skipped）ものは通ったと読まない", () => {
+  it("Aikido は、チェックが付かないことがあるので、合否に数えない", () => {
     const aikido = "Aikido Security: check code";
-    assert.equal(readsCheck({ name: aikido, appSlug: "aikido-pr-checks" }), true);
-    assert.equal(readsCheck({ name: aikido, appSlug: "someone-else" }), false);
+    assert.equal(readsCheck({ name: aikido, appSlug: "aikido-pr-checks" }), false);
     const passed = checkRun("check", "completed", "success");
+    const failed = checkRun(aikido, "completed", "failure", { app: { slug: "aikido-pr-checks" } });
+    assert.equal(readBranchCi({ check_runs: [passed, failed] }).state, "success");
+  });
+
+  it("App のチェックは、飛ばした（skipped）ものを通ったと読まない", () => {
+    const socket = "Socket Security: Pull Request Alerts";
+    const passed = checkRun("check", "completed", "success");
+    const sonar = checkRun("SonarCloud Code Analysis", "completed", "success", {
+      app: { slug: "sonarqubecloud" },
+    });
     const of = (conclusion: string) =>
-      checkRun(aikido, "completed", conclusion, { app: { slug: "aikido-pr-checks" } });
-    assert.equal(readChecks({ check_runs: [passed, of("success")] }).ci.state, "success");
-    assert.equal(readChecks({ check_runs: [passed, of("skipped")] }).ci.state, "pending");
-    assert.equal(readChecks({ check_runs: [passed, of("failure")] }).ci.state, "failure");
+      checkRun(socket, "completed", conclusion, { app: { slug: "socket-security" } });
+    assert.equal(readChecks({ check_runs: [passed, sonar, of("success")] }).ci.state, "success");
+    assert.equal(readChecks({ check_runs: [passed, sonar, of("skipped")] }).ci.state, "pending");
+    assert.equal(readChecks({ check_runs: [passed, sonar, of("failure")] }).ci.state, "failure");
   });
 });
 

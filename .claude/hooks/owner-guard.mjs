@@ -9,7 +9,7 @@
 
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const TIMEOUT_MS = 2_000;
@@ -304,6 +304,12 @@ export function sendsCommits(command) {
 }
 
 /**
+ * splitCommands で分けた 1 つのコマンドが、commit を送るか
+ * @param {string[]} words
+ */
+export const isCommitPush = (words) => matchesCommand(words, COMMITS_BY_NAME, 0);
+
+/**
  * 係に聞くセッションの ID（フックの入力の session_id と、環境変数 CLAUDE_CODE_SESSION_ID）。形が合わないものは使わない
  * @param {any} input
  * @param {Record<string, string | undefined>} env
@@ -335,7 +341,7 @@ export function runCredential(claim) {
  * `/claim` の答え（読めなければ null）
  * @param {Record<string, string | undefined>} env
  */
-function readClaim(env) {
+export function readClaim(env) {
   const file = env.FACTORY_CLAIM_FILE || join(tmpdir(), CLAIM_FILE_NAME);
   try {
     // だれでも書ける場所なので、ほかの利用者が置いたファイル・シンボリックリンクは読まない
@@ -345,6 +351,63 @@ function readClaim(env) {
   } catch {
     return null;
   }
+}
+
+const trimSlashes = (url) => url.replace(/(?<!\/)\/+$/, "");
+
+/** 作業ツリー（worktree）の `.git` はファイルで、設定は元のリポジトリの `.git` にある */
+function gitConfigFile(dir) {
+  const dotGit = join(dir, ".git");
+  if (lstatSync(dotGit).isDirectory()) return join(dotGit, "config");
+  const gitDir = resolve(dir, readFileSync(dotGit, "utf8").replace(/^gitdir:\s*/, "").trim());
+  const common = readFileSync(join(gitDir, "commondir"), "utf8").trim();
+  return join(resolve(gitDir, common), "config");
+}
+
+/** git の設定の、`[remote "origin"]` の節の `url` */
+function originUrl(config) {
+  let inOrigin = false;
+  for (const line of config.split("\n").map((l) => l.trim())) {
+    if (line.startsWith("[")) inOrigin = line === '[remote "origin"]';
+    else if (inOrigin && /^url\s*=/.test(line)) return line.slice(line.indexOf("=") + 1).trim();
+  }
+  return "";
+}
+
+/**
+ * 作業中のリポジトリ（`origin` の `owner/name`。読めなければ null）。`git` を起こさずに、設定のファイルを読む
+ * （フックは道具を使うたびに動く。PATH の上の `git` を起こさない）
+ * @param {string} [dir]
+ * @returns {string | null}
+ */
+export function originRepository(dir = process.cwd()) {
+  try {
+    const url = originUrl(readFileSync(gitConfigFile(dir), "utf8"));
+    const m = /[/:]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(url);
+    return m ? `${m[1]}/${m[2]}` : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 係の受け口の土台の URL。環境変数の URL（base）がリポジトリの頭（`/r/<owner>/<repo>`）を持たない環境では、作業中の
+ * リポジトリの頭を足す（環境を Worker ごとに 1 つにしても、回を取ったリポジトリの受け口に聞く）。
+ * 頭を足すのは、`/claim` の答えの `done_url` が、その頭の `/done` と一致するときだけ（環境変数のリポジトリの回は、
+ * 頭の無い受け口のまま）。送り先は base と `origin` から組み立て、`/claim` の答えのファイル（札が入っている）の中身を
+ * URL に入れない
+ * @param {string} base
+ * @param {any} claim `/claim` の答え
+ * @param {() => string | null} origin
+ */
+export function scopedBase(base, claim, origin = () => originRepository()) {
+  const own = trimSlashes(base);
+  const done = typeof claim?.done_url === "string" ? claim.done_url : "";
+  if (!done.startsWith(`${own}/r/`)) return own;
+  const repository = origin();
+  if (!repository || !/^[\w.-]+\/[\w.-]+$/.test(repository)) return own;
+  const scoped = `${own}/r/${repository}`;
+  return done.toLowerCase() === `${scoped}/done`.toLowerCase() ? scoped : own;
 }
 
 /**
@@ -359,7 +422,7 @@ const authHeader = ({ token, key }) => ({
 
 async function ask(send, url, auth, body) {
   try {
-    const res = await send(`${url.replace(/(?<!\/)\/+$/, "")}/owner`, {
+    const res = await send(`${url}/owner`, {
       method: "POST",
       headers: { "content-type": "application/json", ...authHeader(auth) },
       body: JSON.stringify(body),
@@ -377,10 +440,16 @@ async function ask(send, url, auth, body) {
   }
 }
 
+/** 取れた回の `/claim` の答え（取れていない・読めないなら null） */
+function claimedAnswer(env, deps) {
+  const claim = deps.claim ? deps.claim() : readClaim(env);
+  return runCredential(claim) ? claim : null;
+}
+
 /**
  * フックの判定。外へ送らないコマンド・送り先が無い・札も合言葉も無いときは、係に聞かない。
  * @param {any} input フックの標準入力の JSON
- * @param {{ env?: Record<string, string | undefined>, send?: (url: string, init: any) => Promise<any>, claim?: () => any }} deps
+ * @param {{ env?: Record<string, string | undefined>, send?: (url: string, init: any) => Promise<any>, claim?: () => any, origin?: () => string | null }} deps
  * @returns {Promise<{ decision: "pass" | "deny", asked: boolean, note?: string }>}
  */
 export async function decide(input, deps = {}) {
@@ -389,9 +458,11 @@ export async function decide(input, deps = {}) {
   if (input?.tool_name !== "Bash" || !isOutward(input?.tool_input?.command)) {
     return { decision: "pass", asked: false };
   }
-  const { FACTORY_WORKER_URL: url, FACTORY_CLAIM_KEY: key } = env;
-  const run = url ? runCredential(deps.claim ? deps.claim() : readClaim(env)) : null;
-  if (!url || (!run && !key)) return { decision: "pass", asked: false };
+  const { FACTORY_WORKER_URL: base, FACTORY_CLAIM_KEY: key } = env;
+  const claim = base ? claimedAnswer(env, deps) : null;
+  const run = runCredential(claim);
+  if (!base || (!run && !key)) return { decision: "pass", asked: false };
+  const url = scopedBase(base, claim, deps.origin);
   const body = ownerBody(input, env);
   if (!body) return { decision: "pass", asked: false, note: "セッションの ID が無いので、係に聞かずに通します" };
   const answer = run

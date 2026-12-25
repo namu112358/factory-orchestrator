@@ -44,17 +44,23 @@ Webhook を GitHub App で受けている Worker（[app-webhook.md](app-webhook.
    足した後、`GET /state` の `repositories` で、その行の `mode` と、読まれた設定の名前（`settings`）・読まれなかった名前（`ignored`）・JSON の壊れ（`malformed`）を確かめます。書き換えた `mode` は、配り直さずに効きます。キューの受け手と受け口には次の依頼・呼び出しから、指揮には次の出来事かアラームで効きます（指揮は、前に読んでから 30 秒より近ければ読み直さない）。
 
 3. **ラベルと Webhook を作る（スクリプト）**: 下の「スクリプトで作る」を、`--queue-prefix`・`--account-id` の代わりに `--registry` を付けて流します（キューは作らない）。`--worker-url` は Worker の URL そのまま（頭を付けない）、Webhook の秘密の値は、その Worker の `GITHUB_WEBHOOK_SECRET` です。Webhook を GitHub App で受けている Worker では、`--no-webhook` も付けます（リポジトリの Webhook を作ると、同じ出来事が 2 回届く）。
-4. **Routine の環境を向ける（人）**: Routine の環境には、Worker の URL を、リポジトリの頭まで入れて置きます（環境変数のリポジトリは今までどおり、頭を付けない）。フックの知らせと OpenTelemetry の送り先も同じ頭にします。
+4. **Routine を向ける（人）**: Routine と起動の口は、リポジトリごとに 1 つ作ります（1 つの Routine に複数のリポジトリを付けると、リポジトリのフックが効かない。Issue #846）。環境は、その Worker の Routine の環境を、そのまま使います（URL に頭を入れない）。
 
-   | 名前                          | 値（作り物）                                                |
-   | ----------------------------- | ----------------------------------------------------------- |
-   | `FACTORY_WORKER_URL`          | `https://<Worker の URL>/r/example-owner/example-repo`      |
-   | `FACTORY_SIGNAL_URL`          | 同じ（フックの知らせを使うときだけ）                        |
-   | `OTEL_EXPORTER_OTLP_ENDPOINT` | `https://<Worker の URL>/r/example-owner/example-repo/otlp` |
+   | 名前                          | 値                                   |
+   | ----------------------------- | ------------------------------------ |
+   | `FACTORY_WORKER_URL`          | `https://<Worker の URL>`            |
+   | `FACTORY_SIGNAL_URL`          | 同じ（フックの知らせを使うときだけ） |
+   | `OTEL_EXPORTER_OTLP_ENDPOINT` | `https://<Worker の URL>/otlp`       |
 
-   頭のリポジトリの名前は、台帳の行の `repository` と同じ綴り（大文字・小文字も）にします。起動の文の `claim_url` は行の綴りで作り、指示文はそれを `$FACTORY_WORKER_URL/claim` と文字のまま比べるので、綴りが違うと、Routine は毎回何もせずに終わります（Worker の側は大文字・小文字を区別せずに受けるので、気づきにくい）。ほかの誤りやすい所は [live.md](live.md) の 2-2、起動の口に要る `repository` は [setup.md](setup.md) の「見るリポジトリの指し方」にあります。
+   起動の口には、`repository` に台帳の行と同じ綴りで書きます（[routines.md](../design/routines.md)）。ほかの誤りやすい所は [live.md](live.md) の 2-2 です。
 
-5. **確かめる**: `GET /state`・`GET /board` に同じ頭を付けると、そのリポジトリの指揮を読みます。影の確かめ方は [shadow.md](shadow.md) の「配って確かめる」です。
+   頭まで入れた URL の環境（前の形）から移すときは、次の順にします。逆にすると、Routine が毎回何もせずに終わるか、生存の印が届かずに期限切れになります。
+   1. 起動の文に `repository` を入れる版の Worker を配る。
+   2. 係が見る各リポジトリの既定のブランチのフック（`.claude/hooks/owner-guard.mjs`）が、`done_url` を読む版であることを確かめる（写しを置いているリポジトリは、写しも替える）。古いままだと、頭の無い `/owner` に聞いて断られ、フックは通すので、古い回の push を止められません。
+   3. 各 Routine の指示文を、[prompt.md](../routine/prompt.md) の今の版に貼り替える。
+   4. Routine の環境を、頭の無い 1 つにまとめる。
+
+5. **確かめる**: `GET /state`・`GET /board` に頭（`/r/example-owner/example-repo`）を付けると、そのリポジトリの指揮を読みます。影の確かめ方は [shadow.md](shadow.md) の「配って確かめる」です。
 
 D1 の書き込みの上限（`D1_WRITE_ROWS_PER_HOUR`・`D1_DAILY_WRITE_LIMIT`）と見直しの読みの上限（`PLAN_READS_PER_HOUR`）は、指揮（リポジトリ）ごとに数えます。置いているなら、リポジトリを足すときに、数で割った値に置き直します。
 

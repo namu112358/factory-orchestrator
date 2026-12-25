@@ -18,8 +18,7 @@
           { "context": "owner-approval", "integration_id": 15368 },
           { "context": "pullfrog-approval", "integration_id": 1768019 },
           { "context": "SonarCloud Code Analysis", "integration_id": 12526 },
-          { "context": "Socket Security: Pull Request Alerts", "integration_id": 156372 },
-          { "context": "Aikido Security: check code", "integration_id": 898896 }
+          { "context": "Socket Security: Pull Request Alerts", "integration_id": 156372 }
         ]
       }
     },

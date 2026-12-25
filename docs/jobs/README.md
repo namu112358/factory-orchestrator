@@ -46,7 +46,7 @@
 3. どちらかが失敗する（変更を求めるレビューが付いたときも。両方が通っていても、PR が土台と衝突したときも。Issue #237）と、指揮は AI の番にし、仕事を `fix` にして、回を 1 つ上げて Routine を起動する（関門は通さない。外の番も AI の番も同じ枠を使う）。
 4. Routine（[fix.md](fix.md)）は、PR のブランチを取り、土台と衝突していれば土台を merge で取り込んで解き、指摘と落ちた検査を直して（draft のまま）ブランチに送り、指摘のスレッドに返事を書いて、`/done` を `fixed` で呼ぶ。指揮は外の番に戻す（期限 4 時間。直す前に通った commit は忘れる）。
 5. 2〜4 をくり返す。直しが 3 回（`MAX_FIXES`）続いた後に、また失敗したら、指揮は人の番の前に見直し（`reassess`。[reassess.md](reassess.md)）を起動する。見直しの回は、直しを続ける（`fixed`）・PR を閉じて作り直す（`pr-created`。ブランチの末尾 `-r<n>`）・人に渡す（`blocked`）のどれかを決め、理由を Issue に残す。見直しは Issue ごとに 1 回（`MAX_REASSESS`。決めて終えた回だけを数える）で、続けても作り直しても、その後にまた上限で失敗したら、指揮は人の番にし、`state:needs-help` を写す。
-6. PR の頭の commit で、`check`・`pr-title`・App のチェック（SonarQube Cloud・Socket・Aikido。`src/flow/core/rules.ts` の `GATE_CHECKS`）と `pullfrog-approval` がどれも成功したら、指揮が PR を Ready for Review にする（Routine は起動しない）。GraphQL の `markPullRequestReadyForReview` を、GitHub への写しのキュー（github-sync）の受け手が呼ぶ。受け手は、呼ぶ前に PR を読み、まだ開いていて、頭がその commit で、draft のときだけ呼ぶ。影のときは呼ばない。指揮は外の番のまま、人の Approve を待つ（Approve 待ち。Issue #122。期限は持たず、`state:needs-help` にしない。Ready から 24 時間（`APPROVAL_REMIND_MS`）動かなければ、担当者に Slack の DM を 1 回送る。毎時のまとめにも「Approve を待っている PR」として出す。Approve 待ちは関門の枠を使わない）。
+6. PR の頭の commit で、`check`・`pr-title`・App のチェック（SonarQube Cloud・Socket。`src/flow/core/rules.ts` の `GATE_CHECKS`）と `pullfrog-approval` がどれも成功したら、指揮が PR を Ready for Review にする（Routine は起動しない）。GraphQL の `markPullRequestReadyForReview` を、GitHub への写しのキュー（github-sync）の受け手が呼ぶ。受け手は、呼ぶ前に PR を読み、まだ開いていて、頭がその commit で、draft のときだけ呼ぶ。影のときは呼ばない。指揮は外の番のまま、人の Approve を待つ（Approve 待ち。Issue #122。期限は持たず、`state:needs-help` にしない。Ready から 24 時間（`APPROVAL_REMIND_MS`）動かなければ、担当者に Slack の DM を 1 回送る。毎時のまとめにも「Approve を待っている PR」として出す。Approve 待ちは関門の枠を使わない）。
 7. draft の PR は列に出さない。Ready になった PR を、ワークフロー（`.github/workflows/merge-queue.yml`）が Trunk Merge Queue に出す（Trunk には条件の合う PR を自分で列に入れる形が無い）。出した PR は、main の必須チェック（`.github/rulesets/main-checks.json`。`check`・`pr-title`（PR の題の形）・App のチェック・`pullfrog-approval` の成功。付けた App まで縛る。係の bot の PR が `.github/CODEOWNERS` のパスに当たれば、頭の commit への持ち主の Approve（`owner-approval`。`.github/workflows/owner-approval.yml`）も）が通るまで Trunk の中で待ち、通ったら列の試し（`trunk-merge/` の draft の PR）で土台の最新に重ねて確かめ、squash でマージする。列の試しで待つのは CI の `check` だけ（`.trunk/trunk.yaml`。`pr-title`・`pullfrog-approval`・App のチェックは、列の試しの PR では付かないことがある・流れるかを確かめていないため）。出すのは、このリポジトリのブランチから係の bot か持ち主が出した PR で、ブランチの名前は問わない（版の PR は外す。アカウントの設定を替えたら、ワークフローも合わせる。[../naming.md](../design/naming.md)）。列から外れた PR を Trunk は自分では戻さないので、頭の commit が替わるたびに出し直す。Mergify と違い、変更を求めるレビューでは止まらない（止めるなら、人が PR を draft に戻すか `/trunk cancel` とコメントする）。マージされると、指揮は「終わり」にする。
 8. Ready の後に push があり、チェックが失敗に変わったら、直す仕事を起動する（draft には戻さない）。
 
@@ -81,6 +81,8 @@
 1. それ以上、何も送らない（push・PR の作成と変更・コメントをしない。言い換えたコマンドで回り込まない）。
 2. `/done` も呼ばない。古い回の `/done` は、どのみち 409（`stale`）で受けられません。
 3. 作業を短くまとめて、セッションを終える（今の回は、別のセッションが進めている）。
+
+フックが聞く先は、`/tmp/claim.json` の `done_url` の隣の `/owner` です（回を取ったリポジトリの受け口）。使うのは、`done_url` が `$FACTORY_WORKER_URL` の直下か、その下の `/r/<owner>/<repo>/` のときだけで、ほかは `$FACTORY_WORKER_URL/owner` に聞きます（札と合言葉を、知らない送り先に送らない）。
 
 フックが通すとき: 答えが `current`（今の回を取っている）・`unknown`（回を取ったことが無い）のとき、`FACTORY_WORKER_URL` が無い・`/tmp/claim.json` の回ごとの札も `FACTORY_CLAIM_KEY` も無いとき、係に届かない・答えが遅い（2 秒）とき。係の仕事ではないセッション（このリポジトリを開発するセッション）を止めないためです。
 

@@ -121,13 +121,12 @@ export const PULLFROG_APP_SLUG = "pullfrog";
  * 求めない。PR を開いた最初の push で走らないことがあり、チェックが付かないまま、次の push までマージが止まった（PR #851・#871・#877）。
  * 版の PR（release-please）は GITHUB_TOKEN で作るので Actions が動かず、CI・SonarQube Cloud が付かない。版の PR は持ち主が
  * Trunk の `/trunk merge --direct` で出し、列で CI を通してから、必須チェックを迂回してマージする（docs/runbooks/deploy.md）。
- * Aikido は PR の検査の App（aikido-pr-checks）が付け、設定は Aikido の画面にしか無い。その「Disable checks on draft Pull Requests」を
- * 入れると draft では skipped になり、まだと読むので、係は Routine の draft の PR を Ready にできない（切っておく）
+ * Aikido（PR の検査の App。aikido-pr-checks）も求めない。Aikido の側でスキャンが始まらず、チェックが付かないままマージが止まった
+ * （PR #895）。設定は Aikido の画面にしか無く、ここからは直せない
  */
 export const GATE_CHECKS: readonly { name: string; appSlug: string }[] = [
   { name: "SonarCloud Code Analysis", appSlug: "sonarqubecloud" },
   { name: "Socket Security: Pull Request Alerts", appSlug: "socket-security" },
-  { name: "Aikido Security: check code", appSlug: "aikido-pr-checks" },
 ];
 
 /**

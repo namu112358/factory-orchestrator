@@ -8,13 +8,15 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MAX_FIRE_FAILURES } from "../../src/dispatch/core/dispatch.ts";
-import { candidatePorts, portOf } from "../../src/dispatch/core/ports.ts";
+import { candidatePorts, portOf, STORED_PORTS } from "../../src/dispatch/core/ports.ts";
 import { FIRE_LEASE_MS } from "../../src/dispatch/fire-store.ts";
 import { portBookOf, portVarsOf } from "../../src/dispatch/ports.ts";
+import { withStoredPorts } from "../../src/dispatch/stored-ports.ts";
 import { scopeFor } from "../../src/repository/scope.ts";
 import { handleState } from "../../src/telemetry/state.ts";
 import { clearRecords, count, Factory, rows } from "./support/factory.ts";
 import { FakeFire } from "./support/fake-fire.ts";
+import { newKey, register, STORED_TOKEN, STORED_URL } from "./support/stored-port.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -126,6 +128,73 @@ describe("台帳のリポジトリの口", () => {
     const here = portBookOf(worker);
     expect(candidatePorts("dev-a", "implement", here)).toEqual(["login:dev-a"]);
     expect(candidatePorts(null, "implement", here)).toEqual(["default"]);
+  });
+});
+
+describe("D1 に登録した口で起動する", () => {
+  afterEach(async () => {
+    await env.DB.exec("DELETE FROM fire_ports");
+  });
+
+  const place = {
+    account: "test-owner",
+    login: "dev-a",
+    repository: "test-owner/test-repo",
+    kind: "",
+    slot: 0,
+  } as const;
+
+  /**
+   * 試験の台の指揮は、台帳を読まずに渡した値で動くので、指揮が重ねるのと同じ形（src/director/scope.ts）を渡す。
+   * 指揮が重ねることは scope.test.ts、受け手が重ねることは dispatch.test.ts が確かめる
+   */
+  const overlaid = async (vars: Record<string, string>) => {
+    const read = (await withStoredPorts({ ...env, ...vars })) as unknown as Record<string, string>;
+    return { ...vars, [STORED_PORTS]: read[STORED_PORTS] ?? "" };
+  };
+
+  it("指揮は登録した口を選び、受け手はその URL とトークンで /fire を呼ぶ。/state にトークンは出ない", async () => {
+    const key = await newKey();
+    await register(key.publicJwk, place);
+    const f = await Factory.create("live");
+    // 環境の値の口もある人。登録した口が勝つ
+    f.extraVars = await overlaid({ ...THREE, FIRE_PORTS_PRIVATE_KEY: key.privateJwk });
+    const [stored, fromEnv, fallback] = [
+      new FakeFire("ok", { expectedToken: STORED_TOKEN }),
+      new FakeFire(),
+      new FakeFire(),
+    ];
+    ports(f, [STORED_URL, stored], [URL_1, fromEnv], [URL_DEFAULT, fallback]);
+    await start(f, 85501, "dev-a");
+    await f.settle();
+    expect([stored.calls.length, fromEnv.calls.length, fallback.calls.length]).toEqual([1, 0, 0]);
+    expect(await attempts(85501)).toEqual([
+      { port: "login:dev-a", result: "fired", http_status: 200 },
+    ]);
+    const state = await handleState(
+      new Request("https://worker.example/state", {
+        headers: { authorization: `Bearer ${env.STATE_READ_KEY}` },
+      }),
+      f.workerEnv(),
+    );
+    const text = await state.text();
+    expect(text).toContain("login:dev-a");
+    expect(text).not.toContain(STORED_TOKEN);
+    expect(text).not.toContain(STORED_URL);
+  });
+
+  it("登録した口を開けない人（鍵を替えた）は、既定の口で起動せず、人の番にする", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const [before, after] = [await newKey(), await newKey()];
+    await register(before.publicJwk, place);
+    const f = await Factory.create("live");
+    f.extraVars = await overlaid({ FIRE_PORTS_PRIVATE_KEY: after.privateJwk });
+    const [stored, fallback] = [new FakeFire(), new FakeFire()];
+    ports(f, [STORED_URL, stored], [URL_DEFAULT, fallback]);
+    await start(f, 85502, "dev-a");
+    await f.settle();
+    expect([stored.calls.length, fallback.calls.length]).toEqual([0, 0]);
+    expect(await f.planOf(85502)).toMatchObject({ turn: "human" });
   });
 });
 

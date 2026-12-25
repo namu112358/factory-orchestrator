@@ -130,7 +130,7 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 
 3. 鍵は環境変数（`OTEL_EXPORTER_OTLP_HEADERS` など）に書きません。環境のネットワークの秘密の値として、Worker の URL のホストに `Authorization: Bearer <OTLP_KEY>` を置きます（ネットワークの代理が送るときに付ける）。Worker のホストをネットワークの許可にも足します。
 
-台帳のリポジトリの Routine では、`OTEL_EXPORTER_OTLP_ENDPOINT` にリポジトリの頭を入れます（[add-repository.md](add-repository.md) の「台帳に足す」の 4）。
+`OTEL_EXPORTER_OTLP_ENDPOINT` にリポジトリの頭（`/r/<owner>/<repo>`）は入れません。頭の無い受け口は、記録を、セッションが回を取ったリポジトリに結びます。頭を入れると、同じ環境を使うほかのリポジトリの記録と生存の印まで、頭のリポジトリに届きます（[add-repository.md](add-repository.md) の「台帳に足す」の 4）。
 
 ## マージの列（Trunk Merge Queue）を用意する（持ち主の作業）
 
