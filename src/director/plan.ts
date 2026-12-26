@@ -34,6 +34,7 @@ import {
 } from "./core/plan-ledger.ts";
 import type { Ledger, WaitRow } from "./core/plan.ts";
 import { PlanDecide, planLimits } from "./plan-decide.ts";
+import { knownGates } from "./plan-gates.ts";
 import type { PlanHost } from "./plan-host.ts";
 import { assessmentWritten, settleAssessment } from "./plan-labels.ts";
 import { initPlanTables, issueRow, type IssueRow, loadLedger, saveLedger } from "./plan-store.ts";
@@ -294,6 +295,7 @@ export class PlanEngine {
         {
           logins: [this.host.runOwner(issue)].flatMap((l) => (l === null ? [] : [l])),
           knownRefs: this.host.knownRefs(issue),
+          knownGates: knownGates(this.sql, started),
           isWriter: (login) => this.host.isWriter(login),
           wantFiles: this.wantFiles(issue),
           touchSha: this.issueRow(issue)?.touch_sha ?? null,
