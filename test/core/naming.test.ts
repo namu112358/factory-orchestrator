@@ -90,6 +90,7 @@ describe("parseNaming（設定の環境変数を読む）", () => {
       prAuthor: "factory-bot[bot]",
       baseBranch: "probe/setup",
       ciChecks: ["ci-summary", "lint"],
+      reviewCheck: DEFAULT_NAMING.reviewCheck,
       queueCheck: DEFAULT_NAMING.queueCheck,
       queueFailedTitles: DEFAULT_NAMING.queueFailedTitles,
     });

@@ -10,9 +10,14 @@ import {
   GATE_CHECKS,
   MERGE_QUEUE_CHECK,
   MERGE_QUEUE_FAILED_TITLES,
+  PULLFROG_APP_SLUG,
+  PULLFROG_CHECK_NAME,
   ROUTINE_PR_AUTHOR,
 } from "../../flow/core/rules.ts";
 import { envValue } from "../../flow/core/schema.ts";
+
+/** レビューの合否のチェックの名前と、それを付ける App。レビューを書くのは、その App の bot（`<slug>[bot]`）とみなす */
+type ReviewCheck = { name: string; appSlug: string };
 
 export type Naming = {
   /** ブランチの形（`{issue}` で終わり、任意で `{login}` を 1 つ含む）。先に書いたものから当てる。先頭が Routine に渡す形 */
@@ -23,6 +28,8 @@ export type Naming = {
   baseBranch: string;
   /** これらが失敗したときだけ、外の番から AI の番に戻す */
   ciChecks: readonly string[];
+  /** レビューの合否のチェック。null はレビュー役を使わない（CI だけで合格とし、合否を待たない） */
+  reviewCheck: ReviewCheck | null;
   /** マージの列のチェックの名前。頭の commit にこのチェックが無ければ、列では何もしない */
   queueCheck: string;
   /** 列のチェックの題（`output.title`）がこれらのどれかで始まれば、「列のテストで落ちて外れた」と読む */
@@ -35,6 +42,7 @@ export type NamingVars = {
   ROUTINE_PR_AUTHOR?: string | undefined;
   BASE_BRANCH?: string | undefined;
   CI_CHECK_NAMES?: string | undefined;
+  REVIEW_CHECK?: string | undefined;
   MERGE_QUEUE_CHECK?: string | undefined;
   MERGE_QUEUE_FAILED_TITLES?: string | undefined;
 };
@@ -47,6 +55,7 @@ export const DEFAULT_NAMING: Naming = {
   prAuthor: ROUTINE_PR_AUTHOR,
   baseBranch: DEFAULT_BASE_BRANCH,
   ciChecks: CI_CHECK_NAMES,
+  reviewCheck: { name: PULLFROG_CHECK_NAME, appSlug: PULLFROG_APP_SLUG },
   queueCheck: MERGE_QUEUE_CHECK,
   queueFailedTitles: MERGE_QUEUE_FAILED_TITLES,
 };
@@ -71,6 +80,10 @@ const ROUTINE_BRANCH = /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/u;
 const loginValue = v.pipe(v.string(), v.regex(LOGIN_VALUE));
 const branchValue = v.pipe(v.string(), v.regex(BRANCH_VALUE));
 const checkValue = v.pipe(v.string(), v.regex(/^[^,]+$/u));
+/** `<App の slug>/<チェックの名前>` か `none`。チェックの名前は `/` を含んでよい */
+const NO_REVIEW = "none";
+const REVIEW_VALUE = /^(?:none|[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\/\S(?:.*\S)?)$/u;
+const reviewValue = v.pipe(v.string(), v.regex(REVIEW_VALUE));
 /** `{issue}`・`{login}` の穴の確かめは compile に残す（穴の数と並びは、正規表現の 1 つの形にならない） */
 const branchPattern = v.pipe(
   v.string(),
@@ -109,6 +122,16 @@ const list = (raw: string | undefined): string[] =>
     .map((s) => s.trim())
     .filter((s) => s !== "");
 
+/** 書き損じでレビューを飛ばさないよう、合わない値は「使わない」でなく既定にする */
+function reviewCheckOf(raw: string | undefined, problems: string[]): ReviewCheck | null {
+  const value = envValue(reviewValue, raw);
+  if (value === null) problems.push("REVIEW_CHECK が合いません");
+  if (typeof value !== "string") return DEFAULT_NAMING.reviewCheck;
+  if (value === NO_REVIEW) return null;
+  const slash = value.indexOf("/");
+  return { appSlug: value.slice(0, slash), name: value.slice(slash + 1) };
+}
+
 /**
  * 合わない値は使わず既定にし、problems に理由を残す（Worker が記録に出す）。
  * ISSUE_BRANCH に `{login}` を含まない形が 1 つも無ければ、既定の形（DEFAULT_BRANCH）を後ろに足す（回の持ち主が分からない
@@ -127,6 +150,7 @@ export function parseNaming(vars: NamingVars): { naming: Naming; problems: strin
   const base = envValue(branchValue, vars.BASE_BRANCH);
   if (base === null) problems.push("BASE_BRANCH が合いません");
   const checks = list(vars.CI_CHECK_NAMES).filter((c) => v.is(checkValue, c));
+  const reviewCheck = reviewCheckOf(vars.REVIEW_CHECK, problems);
   const queue = envValue(v.string(), vars.MERGE_QUEUE_CHECK);
   const titles = list(vars.MERGE_QUEUE_FAILED_TITLES);
   return {
@@ -140,6 +164,7 @@ export function parseNaming(vars: NamingVars): { naming: Naming; problems: strin
       prAuthor: author ?? DEFAULT_NAMING.prAuthor,
       baseBranch: base ?? DEFAULT_NAMING.baseBranch,
       ciChecks: checks.length > 0 ? checks : DEFAULT_NAMING.ciChecks,
+      reviewCheck,
       queueCheck: queue ?? DEFAULT_NAMING.queueCheck,
       queueFailedTitles: titles.length > 0 ? titles : DEFAULT_NAMING.queueFailedTitles,
     },
@@ -219,6 +244,22 @@ export function isCiCheck(name: unknown, naming: Naming = DEFAULT_NAMING): boole
 /** CI のほかに成功を求める App のチェック（rules.ts の GATE_CHECKS）。同じ名前でも、ほかの App が付けたものは数えない */
 export function isGateCheck(name: unknown, appSlug: unknown): boolean {
   return GATE_CHECKS.some((g) => g.name === name && g.appSlug === appSlug);
+}
+
+/** 同じ名前でも、設定の App が付けたものでなければ数えない */
+export function isReviewCheck(
+  name: unknown,
+  appSlug: unknown,
+  naming: Naming = DEFAULT_NAMING,
+): boolean {
+  const review = naming.reviewCheck;
+  return review !== null && name === review.name && appSlug === review.appSlug;
+}
+
+/** レビュー役の bot か。login は大文字と小文字を区別しない */
+export function isReviewBot(login: string | null, naming: Naming = DEFAULT_NAMING): boolean {
+  const review = naming.reviewCheck;
+  return review !== null && login?.toLowerCase() === `${review.appSlug}[bot]`;
 }
 
 export function isQueueCheck(name: unknown, naming: Naming = DEFAULT_NAMING): boolean {
