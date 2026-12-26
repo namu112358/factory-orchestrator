@@ -1,0 +1,110 @@
+-- マージした PR の台帳（1 行 = PR。いくらかかり、何回直し、マージの後どうなったか）
+--
+-- 何が分かるか:
+--   自動の回の PR（費用は run_costs）と、人と進めた PR（費用は session_pull_costs）を、同じ列で並べる。
+--   割合は queries/pull-outcomes.sql、PR に結べなかった費用は queries/session-costs.sql・cost-by-job.sql で出す。
+--
+-- 読み方（マージの新しい順）:
+--   driver       auto: 自動の回が commit を積んだ PR・other: ほか（人と進めたセッションなど）
+--   job          その PR を最初に積んだ回の仕事（other は NULL）
+--   risk・effort マージの時点の Issue のラベル（Issue をブランチの名前から引けない PR・ラベルの無い Issue は NULL）
+--   cost_usd     Claude Code が見積もった費用（米ドル）。請求の額とは限らない。記録が無ければ 0 でなく NULL
+--   cost_from    費用の出どころ。runs: 自動の回・sessions: 人と進めたセッション・both: 両方・
+--                no-otel: 自動の回が積んだ PR だが、OTel の記録が無い・unlinked: 回にもセッションにも結べない（OTel の値を置いていない環境、
+--                POST /pull を通さずに作った PR、記録を始める前の PR）
+--   fix_runs     その PR に commit を積んだ、直しの回（fix）の数
+--   reverted・caused_fix
+--                マージから 14 日の内に、戻された・直しの原因と指された（1）。書き漏れは入らない（docs/design/records.md）
+--   settled      マージから 14 日たった（1）。0 の行の reverted・caused_fix は、まだ増えうる
+--
+-- 前提:
+--   1. 自動の回の費用は、その Issue のすべての回（見立て・見直し・PR にならなかった回も）を足し、同じ Issue からマージした PR が n 個なら
+--      n 等分する。まだどの PR もマージしていない Issue の費用は、どの行にも出ない。
+--   2. 人と進めたセッションの費用も、作った PR の数で等分してある（queries/session-costs.sql）。
+--   3. 版の PR（release-please）は除く。
+WITH
+span(ms) AS (VALUES (14 * 86400000)),
+merged AS (
+  SELECT repository, pr, issue, merged_at
+  FROM pull_requests
+  WHERE merged_at IS NOT NULL AND COALESCE(head_ref, '') NOT LIKE 'release-please--%'
+),
+pushed AS (
+  SELECT v.repository, v.pr, v.run, r.job, MIN(v.seq) AS seq
+  FROM pr_revisions AS v
+  LEFT JOIN runs AS r ON r.repository = v.repository AND r.issue = v.issue AND r.run = v.run
+  WHERE v.run IS NOT NULL
+  GROUP BY v.repository, v.pr, v.run, r.job
+),
+drivers AS (
+  SELECT
+    repository,
+    pr,
+    job,
+    SUM(COALESCE(job = 'fix', 0)) OVER (PARTITION BY repository, pr) AS fix_runs,
+    ROW_NUMBER() OVER (PARTITION BY repository, pr ORDER BY seq) AS n
+  FROM pushed
+),
+labels AS (
+  SELECT m.repository, m.pr, t.risk, t.difficulty,
+    ROW_NUMBER() OVER (
+      PARTITION BY m.repository, m.pr ORDER BY t.received_at DESC, t.rowid DESC
+    ) AS n
+  FROM merged AS m
+  JOIN tasks AS t
+    ON t.repository = m.repository AND t.issue = m.issue AND t.received_at <= m.merged_at
+),
+issue_costs AS (
+  SELECT repository, issue, SUM(cost_usd) AS cost_usd
+  FROM run_costs
+  WHERE api_requests > 0
+  GROUP BY repository, issue
+),
+auto_costs AS (
+  SELECT m.repository, m.pr,
+    c.cost_usd / COUNT(*) OVER (PARTITION BY m.repository, m.issue) AS cost_usd
+  FROM merged AS m
+  JOIN issue_costs AS c ON c.repository = m.repository AND c.issue = m.issue
+),
+after_merge AS (
+  SELECT m.repository, m.pr,
+    MAX(o.kind = 'reverted') AS reverted,
+    MAX(o.kind = 'caused-fix') AS caused_fix
+  FROM merged AS m
+  JOIN span
+  JOIN pull_outcomes AS o
+    ON o.repository = m.repository AND o.pr = m.pr AND o.at <= m.merged_at + span.ms
+  GROUP BY m.repository, m.pr
+)
+SELECT
+  m.repository AS repository,
+  m.pr AS pr,
+  m.issue AS issue,
+  datetime(m.merged_at / 1000, 'unixepoch') AS merged_at_utc,
+  CASE WHEN d.pr IS NULL THEN 'other' ELSE 'auto' END AS driver,
+  d.job AS job,
+  l.risk AS risk,
+  REPLACE(l.difficulty, 'effort:', '') AS effort,
+  CASE
+    WHEN a.pr IS NULL AND s.pr IS NULL THEN NULL
+    ELSE ROUND(COALESCE(a.cost_usd, 0) + COALESCE(s.cost_usd, 0), 6)
+  END AS cost_usd,
+  CASE
+    WHEN a.pr IS NOT NULL AND s.pr IS NOT NULL THEN 'both'
+    WHEN a.pr IS NOT NULL THEN 'runs'
+    WHEN s.pr IS NOT NULL THEN 'sessions'
+    WHEN d.pr IS NOT NULL THEN 'no-otel'
+    ELSE 'unlinked'
+  END AS cost_from,
+  COALESCE(d.fix_runs, 0) AS fix_runs,
+  COALESCE(o.reverted, 0) AS reverted,
+  COALESCE(o.caused_fix, 0) AS caused_fix,
+  m.merged_at + span.ms <= CAST(strftime('%s', 'now') AS INTEGER) * 1000 AS settled
+FROM merged AS m
+JOIN span
+LEFT JOIN drivers AS d ON d.repository = m.repository AND d.pr = m.pr AND d.n = 1
+LEFT JOIN labels AS l ON l.repository = m.repository AND l.pr = m.pr AND l.n = 1
+LEFT JOIN auto_costs AS a ON a.repository = m.repository AND a.pr = m.pr
+LEFT JOIN session_pull_costs AS s ON s.repository = m.repository AND s.pr = m.pr
+LEFT JOIN after_merge AS o ON o.repository = m.repository AND o.pr = m.pr
+ORDER BY m.merged_at DESC, m.repository, m.pr

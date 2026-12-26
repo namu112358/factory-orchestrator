@@ -69,6 +69,9 @@ describe("マージした PR のその後を、本文の参照から読む", () 
       "原因: #10 かもしれない",
       "> 原因: #10",
       "`原因: #10`",
+      "原因: `x`#10",
+      "1. ```\n   原因: #10\n   ```",
+      "```\n    ```\n原因: #10\n```",
       "```text\n原因: #10\n```",
       "````\n```\n原因: #10\n```\n````",
       "~~~\n原因: #10",
@@ -80,8 +83,13 @@ describe("マージした PR のその後を、本文の参照から読む", () 
     for (const body of bodies) assert.equal(ofPull(body), null, String(body));
   });
 
-  it("コードの囲みの後の行は読む", () => {
-    for (const code of ["```\nx\n```", "```x```"]) {
+  it("コードの囲み・文中のコードの後の行は読む", () => {
+    for (const code of [
+      "```\nx\n```",
+      "```x```",
+      "- ```sh\n  x\n  ```",
+      "印は `<!-- 例:` で始める",
+    ]) {
       assert.deepEqual(ofPull(`${code}\n原因: #10`)?.targets, [{ kind: "caused-fix", pr: 10 }]);
     }
   });
