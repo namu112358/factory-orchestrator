@@ -100,6 +100,12 @@ export const ENV_NAMES: readonly EnvName[] = [
     use: "AI の PR を作る GitHub App の秘密鍵（PEM）",
   },
   { name: "OTLP_KEY", kind: "secret", need: "optional", use: "OpenTelemetry の受け口の鍵" },
+  {
+    name: "SESSION_PULL_KEY",
+    kind: "secret",
+    need: "optional",
+    use: "POST /pull の鍵（人と進めるセッションの PR を App が作る）",
+  },
   // 5 つそろったときだけ Axiom へ流す（docs/runbooks/axiom.md）。秘密はトークンだけ
   { name: "AXIOM_DOMAIN", kind: "var", need: "optional", use: "Axiom の取り込み先のドメイン" },
   { name: "AXIOM_TOKEN", kind: "secret", need: "optional", use: "Axiom に書くトークン" },

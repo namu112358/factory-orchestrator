@@ -141,3 +141,16 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 3. 鍵は環境変数（`OTEL_EXPORTER_OTLP_HEADERS` など）に書きません。環境のネットワークの秘密の値として、Worker の URL のホストに `Authorization: Bearer <OTLP_KEY>` を置きます（ネットワークの代理が送るときに付ける）。Worker のホストをネットワークの許可にも足します。
 
 `OTEL_EXPORTER_OTLP_ENDPOINT` にリポジトリの頭（`/r/<owner>/<repo>`）は入れません。頭の無い受け口は、記録を、セッションが回を取ったリポジトリに結びます。頭を入れると、同じ環境を使うほかのリポジトリの記録と生存の印まで、頭のリポジトリに届きます（[add-repository.md](add-repository.md) の「台帳に足す」の 4）。
+
+## 人と進めるセッションを、自動の回とそろえる（持ち主の作業）
+
+PR の作者を bot にし、費用を PR ごとに見られるようにします（理由は [worker.md](../design/worker.md) の「`POST /pull`」）。上の「OTLP の受け口を使う」が済んでいることが前提です。
+
+1. 鍵を作り（`openssl rand -base64 32`）、Worker の GitHub の環境の Secrets に `WORKER_SECRET_SESSION_PULL_KEY` で置いて、配ります。
+2. このリポジトリのプロジェクトだけが使うクラウドの環境を作ります。既定の環境に置くと、ほかの仕事のセッションの記録まで届きます。
+   - 環境変数: `FACTORY_WORKER_URL` と、「OTLP の受け口を使う」の表の値（`OTEL_RESOURCE_ATTRIBUTES` は置かない）。
+   - ネットワークの許可: Worker のホスト。
+   - ネットワークの秘密の値（Worker のホスト）: `Authorization` に `Bearer <OTLP_KEY>`、`X-Factory-Pull-Key` に 1 の鍵。
+3. プロジェクトの設定の Environment で、その環境を選びます。新しいスレッドから効きます。
+4. 手元の Claude Code には、同じ環境変数と `FACTORY_PULL_KEY`・`OTEL_EXPORTER_OTLP_HEADERS`（`Authorization=Bearer <OTLP_KEY>`）を、リポジトリの外（シェルの設定など）に置きます。
+5. 新しいスレッドで小さな PR を作り、作者が bot になることと、`queries/session-costs.sql` に PR の行が出ることを確かめます。
