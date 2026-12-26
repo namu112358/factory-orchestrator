@@ -1,0 +1,194 @@
+/**
+ * 管理画面の「今の状況」の判定（src/console/core/standing.ts）
+ */
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import { standingOf, withReviews } from "../../src/console/core/standing.ts";
+import { WAIT_DEF } from "../../src/flow/core/flow.ts";
+import { parseSnapshot, type SnapshotIssue } from "../../src/flow/core/issue-snapshot.ts";
+import { PHASES, WAIT_REASONS } from "../../src/flow/core/types.ts";
+
+const LIVE = { mode: "live", autoRefine: true };
+const READY = ["priority:p2", "risk:minor", "effort:low"];
+const issueOf = (over: Partial<SnapshotIssue> = {}): SnapshotIssue => ({
+  issue: 1,
+  title: "題",
+  people: ["dev-a"],
+  labels: [],
+  phase: null,
+  wait: null,
+  since: 10,
+  blockedBy: 0,
+  overlapWith: [],
+  linkedHold: null,
+  autoSkip: null,
+  ...over,
+});
+
+describe("自動に回らない理由", () => {
+  const whys = (over: Partial<SnapshotIssue>, setting = LIVE) => standingOf(issueOf(over), setting);
+
+  it("人が進める印だけなら、外し方を案内する", () => {
+    const s = whys({ labels: ["next:human", ...READY] });
+    assert.equal(s.place, "manual");
+    assert.equal(s.reasons.length, 1);
+    assert.match(s.reasons[0]!, /next:human/u);
+    assert.match(s.todo!, /next:human を外す/u);
+  });
+
+  it("印を外しても残る理由（危険度・手間・優先度）も並べる", () => {
+    const { reasons } = whys({ labels: ["next:human", "risk:severe", "effort:huge"] });
+    assert.equal(reasons.length, 4);
+    assert.match(reasons[1]!, /risk:severe/u);
+    assert.match(reasons[2]!, /effort:huge/u);
+    assert.match(reasons[3]!, /優先度/u);
+  });
+
+  it("拾う上限の中の手間（high）は、理由にしない", () => {
+    const { reasons } = whys({ labels: ["next:human", "priority:p2", "effort:high"] });
+    assert.equal(reasons.length, 1);
+  });
+
+  it("実装しない種類は、合図が付いていても始まらない", () => {
+    const s = whys({ phase: "implement-wait", labels: ["type:epic", "next:implement"] });
+    assert.equal(s.place, "manual");
+    assert.match(s.reasons[0]!, /実装しない種類/u);
+  });
+
+  it("自動で拾わない設定なら、見立てによらず、頼み方を案内する", () => {
+    const s = whys({ labels: ["risk:severe"] }, { mode: "live", autoRefine: false });
+    assert.equal(s.reasons.length, 1);
+    assert.match(s.todo!, /next:refine/u);
+  });
+
+  it("書いた人で拾わなかった理由を出す", () => {
+    const outside = whys({ phase: "human-driven", labels: READY, autoSkip: "outside" });
+    assert.match(outside.reasons[0]!, /書き込みの権限が無い/u);
+    const unverified = whys({ phase: "human-driven", labels: READY, autoSkip: "unverified" });
+    assert.match(unverified.reasons[0]!, /確かめられず/u);
+  });
+
+  it("拾えるのに見直していなければ待ち、見直した後も人の側なら、合図が無いと出す", () => {
+    assert.equal(whys({ labels: READY }).place, "waiting");
+    const after = whys({ phase: "human-driven", labels: READY });
+    assert.equal(after.place, "manual");
+    assert.match(after.reasons[0]!, /着手の合図が無い/u);
+  });
+});
+
+describe("台帳に載った Issue", () => {
+  it("どの人待ちの理由でも、原因とすることを flow.json の文で出す", () => {
+    for (const wait of WAIT_REASONS) {
+      const s = standingOf(issueOf({ phase: "human-wait", wait }), LIVE);
+      assert.equal(s.place, "person", wait);
+      assert.deepEqual(s.reasons, [WAIT_DEF[wait].cause]);
+      assert.equal(s.todo, WAIT_DEF[wait].todo);
+      assert.deepEqual(s.people, ["dev-a"]);
+    }
+  });
+
+  it("着手を止めているものを出す。何も無ければ順番待ち", () => {
+    const wait = (over: Partial<SnapshotIssue>) =>
+      standingOf(issueOf({ phase: "implement-wait", ...over }), LIVE);
+    assert.match(wait({ blockedBy: 2 }).reasons[0]!, /前提の Issue が 2 件/u);
+    assert.match(wait({ linkedHold: 7 }).todo!, /#7/u);
+    assert.match(wait({ overlapWith: [3, 4] }).reasons[0]!, /#3・#4/u);
+    assert.match(wait({}).reasons[0]!, /順番/u);
+  });
+
+  it("Approve 待ちは人の番。レビューが要る危険度でなければ、Mergify が進めることもあると出す", () => {
+    const approve = (labels: string[]) =>
+      standingOf(issueOf({ phase: "approve-wait", labels }), LIVE);
+    assert.equal(approve(["risk:severe"]).place, "person");
+    assert.match(approve(["risk:severe"]).reasons[0]!, /人のレビューが要る/u);
+    assert.equal(approve(["risk:minor"]).place, "person");
+    assert.match(approve(["risk:minor"]).reasons[0]!, /Mergify がマージするか/u);
+    assert.match(approve(["risk:minor"]).todo!, /PR を開いて/u);
+  });
+
+  it("動かしていないリポジトリでは、進行中と起動の失敗を、動かし方のせいと出す。答え待ちは人の番のまま", () => {
+    for (const mode of ["shadow", "paused"]) {
+      const setting = { mode, autoRefine: true };
+      for (const over of [
+        { phase: "implementing" },
+        { phase: "human-wait", wait: "fire-failed" },
+      ] as const) {
+        const s = standingOf(issueOf(over), setting);
+        assert.equal(s.place, "waiting");
+        assert.match(s.todo!, /「動かす」/u);
+      }
+      const answer = standingOf(issueOf({ phase: "human-wait", wait: "answer" }), setting);
+      assert.equal(answer.place, "person");
+    }
+  });
+
+  it("止めたリポジトリの、まだ見直していない Issue は、進むと言わない", () => {
+    const s = standingOf(issueOf({ labels: READY }), { mode: "paused", autoRefine: true });
+    assert.match(s.todo!, /「動かす」/u);
+  });
+
+  it("動かしても始まらない Issue には、動かすよう案内しない", () => {
+    const epic = issueOf({ phase: "implement-wait", labels: ["type:epic", "next:implement"] });
+    assert.equal(standingOf(epic, { mode: "shadow", autoRefine: true }).place, "manual");
+  });
+
+  it("Approve 待ちの PR は、動かしていないリポジトリでも人の番", () => {
+    const waiting = issueOf({ phase: "approve-wait" });
+    assert.equal(standingOf(waiting, { mode: "shadow", autoRefine: true }).place, "person");
+  });
+
+  it("合図が付いているのに人が進めている Issue には、合図が無いと言わない", () => {
+    const s = standingOf(issueOf({ phase: "human-driven", labels: ["next:implement"] }), LIVE);
+    assert.match(s.reasons[0]!, /合図は付いている/u);
+  });
+
+  it("どの状態でも、理由が 1 つ以上ある", () => {
+    for (const phase of PHASES) {
+      assert.ok(standingOf(issueOf({ phase }), LIVE).reasons.length > 0, phase);
+    }
+  });
+});
+
+describe("控えの後の見直し", () => {
+  const listed = issueOf({ phase: "implement-wait", blockedBy: 1 });
+
+  it("同じ状態なら、止めた理由と入った時刻を残す", () => {
+    const same = [{ phase: "implement-wait", wait: null, at: 20 }] as const;
+    assert.deepEqual(withReviews(listed, same), listed);
+  });
+
+  it("状態が変わったら、その時刻からにし、前の理由を捨てる。閉じたら除く", () => {
+    const moved = [
+      { phase: "implementing", wait: null, at: 20 },
+      { phase: "implementing", wait: null, at: 30 },
+    ] as const;
+    assert.deepEqual(withReviews(listed, moved), {
+      ...listed,
+      phase: "implementing",
+      since: 20,
+      blockedBy: 0,
+      changed: true,
+    });
+    const again = withReviews(issueOf(), [{ phase: "implement-wait", wait: null, at: 20 }]);
+    assert.match(standingOf(again!, LIVE).reasons[0]!, /次の毎時の一覧で分かる/u);
+    const human = withReviews(issueOf({ phase: "implementing", labels: ["next:implement"] }), [
+      { phase: "human-driven", wait: null, at: 20 },
+    ]);
+    assert.equal(standingOf(human!, LIVE).place, "manual");
+    assert.deepEqual(standingOf(human!, LIVE).reasons, [
+      "一覧の後に、人が進める側へ変わった（理由は、次の毎時の一覧で分かる）",
+    ]);
+    assert.equal(withReviews(listed, [{ phase: "done", wait: null, at: 20 }]), null);
+  });
+});
+
+describe("控えの読み取り", () => {
+  it("壊れた控えは無いものとし、知らない状態の名前だけなら、ほかを残す", () => {
+    assert.equal(parseSnapshot("{"), null);
+    assert.equal(parseSnapshot('{"issues":1}'), null);
+    const text = JSON.stringify({ autoRefine: true, issues: [{ ...listedJson(), phase: "new" }] });
+    assert.equal(parseSnapshot(text)?.issues[0]?.phase, null);
+  });
+  const listedJson = () => issueOf({ phase: "implementing" });
+});

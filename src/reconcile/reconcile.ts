@@ -4,6 +4,7 @@ import { repositoryOf } from "../repository/repository.ts";
 import { directorOf } from "../repository/scope.ts";
 import { reconcileWindow } from "../slack/core/reconcile-window.ts";
 import type { IssueMeta } from "../slack/core/slack.ts";
+import type { IssueView } from "./core/reconcile.ts";
 import { checkMainCi } from "./main-ci.ts";
 import { askParentReopen } from "./parent-reopen.ts";
 import { githubConfig, readSweep, type ReconcileEnv } from "./sweep.ts";
@@ -24,6 +25,8 @@ export type ReconcileResult = {
   swept?: number;
   /** 毎時の人待ちのまとめが使う（GitHub を読めた回だけ） */
   issueMeta?: IssueMeta[];
+  /** 管理画面の控えが使う（GitHub を読めた回だけ） */
+  issueLabels?: IssueView[];
 };
 
 /**

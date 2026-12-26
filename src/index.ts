@@ -17,6 +17,7 @@ import { handleSlackBatch, runDigest } from "./slack/slack.ts";
 import { handleBoard } from "./telemetry/board.ts";
 import { reportCaughtError, trackRoute, withCoverage } from "./telemetry/coverage.ts";
 import { handleHealth } from "./telemetry/health.ts";
+import { publishIssues } from "./telemetry/issue-snapshot.ts";
 import { handleOtlpLogs, handleOtlpMetrics, handleOtlpTraces } from "./telemetry/otlp.ts";
 import { handleState } from "./telemetry/state.ts";
 
@@ -160,6 +161,13 @@ async function runHourly(
   const result = await runReconcile(env);
   if (result.status !== "ok")
     console.error("突き合わせをしませんでした", result.status, result.detail);
+  try {
+    await publishIssues(env, result);
+  } catch (error) {
+    // 前の控えが残り、画面には読んだ時刻が出る
+    console.error("管理画面に渡す Issue の控えを置けませんでした", error);
+    reportCaughtError(error, "scheduled");
+  }
   try {
     const metas = result.status === "ok" ? (result.issueMeta ?? []) : null;
     const made = await runDigest(env, scheduledTime, metas);

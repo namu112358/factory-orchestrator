@@ -149,6 +149,8 @@ export type SweepRead = {
   sweep: number[];
   /** GitHub を読めた回だけ */
   issueMeta?: IssueMeta[];
+  /** GitHub を読めた回だけ */
+  issueLabels?: IssueView[];
   /** GitHub を読めた回だけ。土台の CI の落ちで自動で作った、開いている Issue */
   mainCiIssues?: number[];
   /** GitHub を読めた回だけ。親を持つ開いた子から作った、親を開け直してよいかの確かめ（親ごとに 1 つ） */
@@ -199,6 +201,7 @@ export async function readSweep(
     issues: issues.length,
     sweep: net.issues,
     issueMeta: extras.metas,
+    issueLabels: issues,
     mainCiIssues: extras.mainCi,
     parentReopens: parentReopenRequests(extras.rows),
   };

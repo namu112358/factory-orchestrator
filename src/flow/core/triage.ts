@@ -44,20 +44,28 @@ export function inAutoScope(names: readonly string[]): boolean {
   });
 }
 
-export function autoRefinable(names: readonly string[]): boolean {
+export const prioritized = (names: readonly string[]): boolean =>
+  rankOf("priority", names) !== null;
+
+/** 自動のリファインメントで拾う上限より重い、危険度・手間のラベル */
+export const overRefineLine = (names: readonly string[]): string[] =>
+  FLOW.triage
+    .filter((t) => names.includes(t.name))
+    .filter((t) => SCOPED_KINDS.some((k) => k === t.kind && t.rank! > lineRank("refine", k)))
+    .map((t) => t.name);
+
+/** 人が持っているか、もう流れに乗っている（next:refine・next:implement は、自動で拾う前に付いた合図） */
+function taken(names: readonly string[]): boolean {
   const f = labelFlags(names);
-  return (
-    rankOf("priority", names) !== null &&
-    !excluded(names) &&
-    // 見立ての無い種類は上限の判定を通す（見立ては拾った後でもよい）
-    SCOPED_KINDS.every((kind) => (rankOf(kind, names) ?? 0) <= lineRank("refine", kind)) &&
-    !humanHeld(f) &&
-    !f.human &&
-    // next:refine・next:implement があれば、自動で拾う前から流れに乗っている
-    !f.refine &&
-    !f.implement &&
-    !names.includes(LABELS.working)
+  return [humanHeld(f), f.human, f.refine, f.implement, names.includes(LABELS.working)].some(
+    Boolean,
   );
+}
+
+export function autoRefinable(names: readonly string[]): boolean {
+  if (!prioritized(names) || excluded(names)) return false;
+  // 見立ての無い種類は上限の判定を通す（見立ては拾った後でもよい）
+  return overRefineLine(names).length === 0 && !taken(names);
 }
 
 /**

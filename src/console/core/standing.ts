@@ -1,0 +1,286 @@
+/**
+ * 管理画面の「今の状況」: 1 つの Issue が、どこで止まり（か進み）、なぜで、次にだれが何をするか（docs/design/console.md）。
+ * 人待ちの理由と、することの文は flow.json から引く
+ */
+import { FLOW, SLACK_DEF, WAIT_DEF } from "../../flow/core/flow.ts";
+import type { Reviewed, SnapshotIssue } from "../../flow/core/issue-snapshot.ts";
+import { LABELS, labelFlags } from "../../flow/core/labels.ts";
+import { PHASE_NAME } from "../../flow/core/phase-words.ts";
+import {
+  autoRefinable,
+  excluded,
+  needsReview,
+  overRefineLine,
+  prioritized,
+} from "../../flow/core/triage.ts";
+import type { Phase } from "../../flow/core/types.ts";
+
+/**
+ * person: 人が何かするまで進まない・waiting: 着手の前で待っている・running: 自動で進んでいる・
+ * manual: 自動に回っていない（人が進めるか、合図を付けるまで何も起きない）
+ */
+type Place = "person" | "waiting" | "running" | "manual";
+
+type Standing = {
+  place: Place;
+  state: string;
+  /** 先頭が、いちばん先に片付けるもの */
+  reasons: string[];
+  /** 次にすること（自動で進むなら null） */
+  todo: string | null;
+  /** 次に動く人のログイン名。自動か、だれでもよければ空 */
+  people: string[];
+};
+
+/** changed: 控えの後に状態が変わった（着手を止めた理由は、次の控えまで分からない） */
+type Listed = SnapshotIssue & { changed?: boolean };
+type Setting = { mode: string; autoRefine: boolean };
+type Why = { reason: string; todo: string };
+
+/** 起動しないリポジトリでは、起動できなかった・期限が切れたという人待ちも、起動していないだけのもの */
+const NOT_STARTED: ReadonlySet<string | null> = new Set(["fire-failed", "expired"]);
+
+const PAUSED_WHY: Why = {
+  reason: "リポジトリを止めている",
+  todo: "続けるなら「リポジトリ」の画面で「動かす」にする",
+};
+const SHADOW_WHY: Why = {
+  reason: "リポジトリが「見るだけ」なので、起動も GitHub への書き込みもしない",
+  todo: "自動で進めるなら「リポジトリ」の画面で「動かす」にする",
+};
+
+const numbers = (issues: readonly number[]): string => issues.map((n) => `#${n}`).join("・");
+
+/** 着手の前で止めているもの（director/core/next-work.ts が決めた答えを読む） */
+function holdOf(issue: SnapshotIssue): Why | null {
+  if (issue.blockedBy > 0) {
+    return {
+      reason: `前提の Issue が ${issue.blockedBy} 件開いている`,
+      todo: "前提の Issue を先に閉じる（閉じると自動で始まる）",
+    };
+  }
+  if (issue.linkedHold !== null) {
+    return {
+      reason: `人の PR #${issue.linkedHold} が、この Issue を進めている`,
+      todo: `PR #${issue.linkedHold} をマージするか閉じる`,
+    };
+  }
+  return null;
+}
+
+/** 上限より重いラベル（overRefineLine）は、危険度か手間のどちらか */
+const tooHeavy = (label: string): string =>
+  FLOW.triage.find((t) => t.name === label)?.kind === "effort" ? "手間が大きい" : "危険度が高い";
+
+const ASK = `${LABELS.refine} を付けて頼むか、人と対話するセッションで進める`;
+const AUTO_OFF: Why = {
+  reason: "このリポジトリでは、合図の無い Issue を自動で拾わない",
+  todo: ASK,
+};
+const EXCLUDED: Why = {
+  reason: "実装しない種類の Issue（Epic・調べもの・改善の記録）",
+  todo: "中の作業を別の Issue にして進める",
+};
+const HUMAN: Why = {
+  reason: `人が進める印（${LABELS.human}）が付いている`,
+  todo: SLACK_DEF.interactive.action,
+};
+const NO_PRIORITY: Why = {
+  reason: "優先度のラベルが無いので、自動で拾わない",
+  todo: `priority:* を付けるか、${LABELS.refine} を付ける`,
+};
+
+const skipped = (why: string): Why => ({
+  reason:
+    why === "outside"
+      ? "書き込みの権限が無い人が書いた Issue なので、自動で拾わない"
+      : "書いた人の権限を確かめられず、自動で拾っていない",
+  todo: `中身を読み、よければ ${LABELS.refine} を付ける`,
+});
+
+/** 合図の無い Issue を、自動で拾わない理由 */
+function unpickedWhys({ labels, autoSkip }: SnapshotIssue, autoRefine: boolean): Why[] {
+  if (!autoRefine) return [AUTO_OFF];
+  const over = overRefineLine(labels).map((label) => ({
+    reason: `${tooHeavy(label)}（${label}）ので、自動で拾わない`,
+    todo: ASK,
+  }));
+  return [
+    ...over,
+    ...(prioritized(labels) ? [] : [NO_PRIORITY]),
+    ...(autoSkip === null ? [] : [skipped(autoSkip)]),
+  ];
+}
+
+/** 自動に回らない理由の全部（片付ける順） */
+function manualWhys(issue: SnapshotIssue, { autoRefine }: Setting): Why[] {
+  return [
+    ...(excluded(issue.labels) ? [EXCLUDED] : []),
+    ...(labelFlags(issue.labels).human ? [HUMAN] : []),
+    ...(signalled(issue.labels) ? [] : unpickedWhys(issue, autoRefine)),
+  ];
+}
+
+const NO_SIGNAL: Why = {
+  reason: "着手の合図が無い（前の作業が終わった後か、人の PR が開いている）",
+  todo: `AI に続けさせるなら ${LABELS.refine} か ${LABELS.implement} を付け直す`,
+};
+
+const SIGNALLED: Why = {
+  reason: "合図は付いているが、人の PR が開いているか、AI の PR がマージされた後なので、始まらない",
+  todo: "PR をマージするか閉じる。Issue に残りがあれば、書いてから合図を付け直す",
+};
+
+/** ラベルも、拾わなかった理由も、状態が変わる前のもの */
+const CHANGED: Why = {
+  reason: "一覧の後に、人が進める側へ変わった（理由は、次の毎時の一覧で分かる）",
+  todo: "急ぐなら、Issue のラベルとコメントを見る",
+};
+
+const signalled = (labels: readonly string[]): boolean => {
+  const flags = labelFlags(labels);
+  return flags.refine || flags.implement;
+};
+
+const manual = (issue: SnapshotIssue, whys: readonly Why[]): Standing => {
+  const [first = signalled(issue.labels) ? SIGNALLED : NO_SIGNAL, ...rest] = whys;
+  return {
+    place: "manual",
+    state: PHASE_NAME["human-driven"],
+    reasons: [first.reason, ...rest.map((w) => w.reason)],
+    todo: first.todo,
+    people: issue.people,
+  };
+};
+
+const held = (state: string, why: Why, people: string[] = []): Standing => ({
+  place: "waiting",
+  state,
+  reasons: [why.reason],
+  todo: why.todo,
+  people,
+});
+
+function humanWait(issue: SnapshotIssue): Standing {
+  const def = WAIT_DEF[issue.wait ?? "human"];
+  return {
+    place: "person",
+    state: def.slack === null ? PHASE_NAME["human-wait"] : SLACK_DEF[def.slack].text,
+    reasons: [def.cause],
+    todo: def.todo,
+    people: issue.people,
+  };
+}
+
+/**
+ * 控えには PR の中身が無いので、Mergify が進めるか、人の Approve（CODEOWNERS のパス）かマージ（Mergify を使わない
+ * リポジトリ）が要るかを見分けられない。見落とすと止まったままなので、人の番に寄せる
+ */
+function approveWait(issue: SnapshotIssue): Standing {
+  const severe = needsReview(issue.labels);
+  return {
+    place: "person",
+    state: PHASE_NAME["approve-wait"],
+    reasons: [
+      severe
+        ? "危険度が高いので、AI の PR に人のレビューが要る"
+        : "PR のチェックは通った。Mergify がマージするか、人の Approve かマージを待っている",
+    ],
+    todo: severe
+      ? SLACK_DEF.approve.action
+      : "すぐにマージされなければ、PR を開いて、Approve かマージが要るか確かめる",
+    people: issue.people,
+  };
+}
+
+const RUNNING_REASON: Readonly<Partial<Record<Phase, string>>> = {
+  "review-wait": "PR の CI とレビューの結果を待っている",
+  "fix-wait": "PR の直しを起動するのを待っている",
+};
+
+const running: Read = (_issue, _setting, phase) => ({
+  place: "running",
+  state: PHASE_NAME[phase],
+  reasons: [RUNNING_REASON[phase] ?? "AI のセッションが作業している"],
+  todo: null,
+  people: [],
+});
+
+function startWait(issue: Listed, setting: Setting, phase: Phase): Standing {
+  // 実装しない種類は、合図があっても始まらない
+  if (excluded(issue.labels)) return manual(issue, manualWhys(issue, setting));
+  const state = PHASE_NAME[phase];
+  const hold = holdOf(issue);
+  if (hold !== null) return held(state, hold, issue.people);
+  const reason =
+    issue.overlapWith.length > 0
+      ? `同じファイルに触る ${numbers(issue.overlapWith)} が終わるのを待っている`
+      : issue.changed === true
+        ? "着手を待っている（順番か、前提か、触るファイルの重なり。次の毎時の一覧で分かる）"
+        : "起動の順番を待っている（同時に動かす数か、起動の回数の上限）";
+  return { place: "waiting", state, reasons: [reason], todo: null, people: [] };
+}
+
+function undriven(issue: Listed, setting: Setting): Standing {
+  if (issue.changed === true) return manual(issue, [CHANGED]);
+  // 台帳に載る前（次の見直しで状態が決まる）
+  const startable = signalled(issue.labels) || autoRefinable(issue.labels);
+  const whys = manualWhys(issue, setting);
+  if (issue.phase === null && whys.length === 0 && startable) {
+    if (setting.mode === "paused") return held("見直しの待ち", PAUSED_WHY);
+    return {
+      place: "waiting",
+      state: "見直しの待ち",
+      reasons: ["まだ見直していない（毎時の見直しで拾う）"],
+      todo: null,
+      people: [],
+    };
+  }
+  return manual(issue, whys);
+}
+
+type Read = (issue: Listed, setting: Setting, phase: Phase) => Standing;
+
+/** 状態ごとの読み方。無い状態は、AI のセッションか PR のチェックが進めている */
+const READ: Readonly<Partial<Record<Phase, Read>>> = {
+  "human-driven": undriven,
+  done: undriven,
+  "human-wait": humanWait,
+  "approve-wait": approveWait,
+  "refine-wait": startWait,
+  "implement-wait": startWait,
+};
+
+/** 自動の側が動かすはずのもの（動かしていないリポジトリでは進まない）。実装しない種類は、動かしても始まらない */
+function automatic(phase: Phase, issue: SnapshotIssue): boolean {
+  if (phase === "human-wait") return NOT_STARTED.has(issue.wait);
+  if (READ[phase] === startWait) return !excluded(issue.labels);
+  // PR の Approve とマージは、動かしていなくても人の番
+  return phase !== "approve-wait" && READ[phase] !== undriven;
+}
+
+export function standingOf(issue: Listed, setting: Setting): Standing {
+  const phase = issue.phase ?? "human-driven";
+  if (setting.mode !== "live" && automatic(phase, issue)) {
+    return held(PHASE_NAME[phase], setting.mode === "paused" ? PAUSED_WHY : SHADOW_WHY);
+  }
+  return (READ[phase] ?? running)(issue, setting, phase);
+}
+
+/**
+ * 控えの後の見直しの答えを重ねる（閉じた Issue は null）。見直しの記録は、着手を止めた理由を持たないので、
+ * 状態が変わったら、控えにある理由は捨てる
+ */
+export function withReviews(
+  issue: SnapshotIssue,
+  reviews: readonly (Reviewed & { at: number })[],
+): Listed | null {
+  let last: Reviewed & { since: number | null } = issue;
+  for (const { phase, wait, at } of reviews) {
+    if (phase !== last.phase || wait !== last.wait) last = { phase, wait, since: at };
+  }
+  if (last === issue) return issue;
+  if (last.phase === "done") return null;
+  const unknown = { blockedBy: 0, overlapWith: [], linkedHold: null, autoSkip: null };
+  return { ...issue, ...last, ...unknown, changed: true };
+}
