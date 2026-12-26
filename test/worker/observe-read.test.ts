@@ -4,9 +4,9 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { MERGE_QUEUE_CHECK, MERGE_QUEUE_LEFT_TITLES } from "../../src/flow/core/rules.ts";
 import { readObserved } from "../../src/github/observe.ts";
 import { fetchWriter } from "../../src/github/writer.ts";
+import { MERGIFY } from "../../src/repository/core/merge-queue.ts";
 import { DEFAULT_NAMING } from "../../src/repository/core/naming.ts";
 import { FAKE_REPOSITORY, FakeGithub } from "./support/fake-github.ts";
 
@@ -48,9 +48,9 @@ function passedPull(): FakeGithub {
     done("check"),
     done("pullfrog-approval", "pullfrog"),
     {
-      ...done(MERGE_QUEUE_CHECK, "mergify"),
+      ...done(MERGIFY.check, "mergify"),
       conclusion: "neutral",
-      output: { title: MERGE_QUEUE_LEFT_TITLES[0] ?? null },
+      output: { title: MERGIFY.leftTitles[0] ?? null },
     },
   ]);
   return g;

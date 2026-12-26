@@ -91,8 +91,7 @@ describe("parseNaming（設定の環境変数を読む）", () => {
       baseBranch: "probe/setup",
       ciChecks: ["ci-summary", "lint"],
       reviewCheck: DEFAULT_NAMING.reviewCheck,
-      queueCheck: DEFAULT_NAMING.queueCheck,
-      queueFailedTitles: DEFAULT_NAMING.queueFailedTitles,
+      mergeQueue: DEFAULT_NAMING.mergeQueue,
     });
   });
 
