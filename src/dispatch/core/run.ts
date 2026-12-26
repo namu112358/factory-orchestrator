@@ -7,15 +7,12 @@ import { positiveInt, record } from "../../flow/core/schema.ts";
 import { DONE_OUTCOMES, type DoneOutcome, type Job } from "../../flow/core/types.ts";
 import { type PullRequestInput, PullRequestInputSchema } from "./open-pull.ts";
 import { type PreReview, PreReviewSchema } from "./prereview.ts";
+import { SessionIdSchema } from "./session-id.ts";
 
 /** 合わない `/done` は受けずに断る（Routine は failed で呼び直せる） */
 export function outcomeFits(job: Job, outcome: DoneOutcome): boolean {
   return END_DEF[outcome].jobs.includes(job);
 }
-
-const SESSION_ID = /^[A-Za-z0-9_.:-]{1,200}$/u;
-
-export const SessionIdSchema = v.pipe(v.string(), v.regex(SESSION_ID));
 
 /**
  * sessionId は、OpenTelemetry の記録を回に結ぶのに使う。形が合わなければ捨てて、回は取らせる
