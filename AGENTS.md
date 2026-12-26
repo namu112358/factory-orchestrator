@@ -41,6 +41,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `src/flow/core/split.ts`・`src/dispatch/split-propose.ts`・`split-issue.ts`           | 大きい Issue を分ける案と、認めた後に子の Issue を作るところ（`docs/design/director.md` の「大きい Issue の分割」）                                       |
 | `console/src/`・`console/vite.config.ts`                                              | 管理画面の画面（TanStack Start と shadcn/ui。`docs/design/console.md`）と、Worker の入り口（`server.ts`）                                                 |
 | `src/console/worker.ts`・`wrangler.console.jsonc`・`scripts/render-console-config.ts` | 管理画面の Worker の門と API（起動の口を人が登録する。本体の Worker とは別に配る。`docs/design/console.md`・`docs/runbooks/console.md`）                  |
+| `src/telemetry/issue-snapshot.ts`・`src/console/core/standing.ts`                     | 管理画面の「今の状況」（本体の Worker が毎時置く Issue の控えと、止まった理由の判定。`docs/design/console.md`）                                           |
 | `src/telemetry/coverage.ts`・`scripts/instrument-coverage.ts`                         | 実行時カバレッジ（配る前に src に計数を付け、beacon が Fallow Cloud に送る。`docs/runbooks/fallow.md`）                                                   |
 | `src/repository/naming.ts`・`src/dispatch/ports.ts`・`src/repository/repository.ts`   | 環境変数の設定を読む（`docs/design/naming.md`・`docs/design/routines.md`・`docs/design/repositories.md`）                                                 |
 | `src/repository/registry.ts`・`migrations/0033_repositories.sql`                      | 対象のリポジトリの台帳（D1。行の無いリポジトリは環境変数で動く。`docs/design/repositories.md`）                                                           |

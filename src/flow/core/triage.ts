@@ -44,13 +44,23 @@ export function inAutoScope(names: readonly string[]): boolean {
   });
 }
 
+export const prioritized = (names: readonly string[]): boolean =>
+  rankOf("priority", names) !== null;
+
+/** 自動のリファインメントで拾う上限より重い、危険度・手間のラベル */
+export const overRefineLine = (names: readonly string[]): string[] =>
+  FLOW.triage
+    .filter((t) => names.includes(t.name))
+    .filter((t) => SCOPED_KINDS.some((k) => k === t.kind && t.rank! > lineRank("refine", k)))
+    .map((t) => t.name);
+
 export function autoRefinable(names: readonly string[]): boolean {
   const f = labelFlags(names);
   return (
-    rankOf("priority", names) !== null &&
+    prioritized(names) &&
     !excluded(names) &&
     // 見立ての無い種類は上限の判定を通す（見立ては拾った後でもよい）
-    SCOPED_KINDS.every((kind) => (rankOf(kind, names) ?? 0) <= lineRank("refine", kind)) &&
+    overRefineLine(names).length === 0 &&
     !humanHeld(f) &&
     !f.human &&
     // next:refine・next:implement があれば、自動で拾う前から流れに乗っている

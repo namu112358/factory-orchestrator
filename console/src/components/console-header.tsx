@@ -44,6 +44,9 @@ export function ConsoleHeader({
         <Link to="/" search={true} className={tab}>
           リポジトリ
         </Link>
+        <Link to="/status" search={true} className={tab}>
+          今の状況
+        </Link>
         <Link to="/history" search={true} className={tab}>
           切り替えの記録
         </Link>
