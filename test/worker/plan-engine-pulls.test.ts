@@ -262,6 +262,25 @@ describe("閉じて開き直した AI が作った PR（Issue #225）を plan �
     vi.setSystemTime(Date.now() + MIN);
   }
 
+  it("レビュー役もマージの列も使わないリポジトリでは、CI だけで Ready になり、開き直しても人待ちにしない", async () => {
+    const { f, box } = await director();
+    f.extraVars = { REVIEW_CHECK: "none", MERGE_QUEUE_CHECK: "none" };
+    await implemented(f, 9804);
+    f.github.checks.set(
+      SHA(9804),
+      ["check", "pr-title"].map((name) => ({ name, status: "completed", conclusion: "success" })),
+    );
+    await poke(f, 9804);
+    await f.settle();
+    expect(pullOf(f, 9804)?.draft).toBe(false);
+    await closeAndReopen(f, 9804);
+    await poke(f, 9804);
+    await f.settle();
+    expect(await f.planOf(9804)).toMatchObject({ phase: "approve-wait", wait: null });
+    expect(box.notices.filter((n) => n.reason === "reopened")).toEqual([]);
+    expect(eventReads(f, PR(9804))).toEqual([]);
+  });
+
   it("チェックが通った PR を開き直した → 人待ち reopened（state:needs-help）。Slack の DM は reason: reopened。頭が替わると Approve 待ちに戻る", async () => {
     const { f, box } = await director();
     await approvable(f, 9801);

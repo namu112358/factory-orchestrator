@@ -24,6 +24,7 @@ import {
   type Observed,
   type ObservedPull,
 } from "../../src/github/core/observe.ts";
+import { parseNaming } from "../../src/repository/core/naming.ts";
 
 const T0 = Date.UTC(2026, 11, 16, 0, 0, 0);
 const MIN = 60_000;
@@ -292,6 +293,11 @@ describe("出来事を読むか（needsReopenRead）", () => {
     assert.equal(needsReopenRead(pull({ review: PENDING })), false);
     assert.equal(needsReopenRead(pull({ changesRequestedAt: T0 })), false);
     assert.equal(needsReopenRead(pull({ conflict: true })), false);
+  });
+
+  it("マージの列を使わないリポジトリでは読まない（戻る列が無いので、開き直しても止まらない）", () => {
+    const { naming } = parseNaming({ MERGE_QUEUE_CHECK: "none" });
+    assert.equal(needsReopenRead(pull(), naming), false);
   });
 });
 

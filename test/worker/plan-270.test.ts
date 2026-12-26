@@ -13,11 +13,8 @@ import {
   MAX_CONFLICT_RECHECKS,
 } from "../../src/director/core/plan-ledger.ts";
 import { BASE_MOVED_DELAY_MS } from "../../src/director/plan.ts";
-import {
-  MERGE_QUEUE_CHECK,
-  PULLFROG_APP_SLUG,
-  PULLFROG_CHECK_NAME,
-} from "../../src/flow/core/rules.ts";
+import { PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME } from "../../src/flow/core/rules.ts";
+import { MERGIFY } from "../../src/repository/core/merge-queue.ts";
 import { clearRecords, count, Factory, pullRequest } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
 import {
@@ -90,7 +87,7 @@ function queueChecks(f: Factory, sha: string, title?: string): void {
       ? []
       : [
           {
-            name: MERGE_QUEUE_CHECK,
+            name: MERGIFY.check,
             status: "completed",
             conclusion: "neutral",
             app: { slug: "mergify" },
@@ -107,7 +104,7 @@ const queueCheckRun = (issue: number, pr: number, sha: string, title: string) =>
     action: "completed",
     check_run: {
       id: 700_000 + pr,
-      name: MERGE_QUEUE_CHECK,
+      name: MERGIFY.check,
       head_sha: sha,
       status: "completed",
       conclusion: "neutral",

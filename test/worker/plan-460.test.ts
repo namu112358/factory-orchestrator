@@ -11,11 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UpdateBranchRequest } from "../../src/dispatch/core/update-branch.ts";
 import { GITHUB_SYNC_QUEUE_NAME } from "../../src/dispatch/dispatch.ts";
 import { handleGithubSyncBatch } from "../../src/dispatch/github-sync.ts";
-import {
-  MERGE_QUEUE_CHECK,
-  PULLFROG_APP_SLUG,
-  PULLFROG_CHECK_NAME,
-} from "../../src/flow/core/rules.ts";
+import { PULLFROG_APP_SLUG, PULLFROG_CHECK_NAME } from "../../src/flow/core/rules.ts";
+import { MERGIFY } from "../../src/repository/core/merge-queue.ts";
 import { clearRecords, Factory } from "./support/factory.ts";
 import { FAKE_REPOSITORY, FakeGithub } from "./support/fake-github.ts";
 import { approvable, fires, implemented, poke, pullOf, SHA } from "./support/plan-flow.ts";
@@ -45,7 +42,7 @@ function queueChecks(f: Factory, sha: string, title?: string): void {
       ? []
       : [
           {
-            name: MERGE_QUEUE_CHECK,
+            name: MERGIFY.check,
             status: "completed",
             conclusion: "neutral",
             app: { slug: "mergify" },
@@ -62,7 +59,7 @@ const queueCheckRun = (issue: number, pr: number, sha: string, title: string) =>
     action: "completed",
     check_run: {
       id: 760_000 + pr,
-      name: MERGE_QUEUE_CHECK,
+      name: MERGIFY.check,
       head_sha: sha,
       status: "completed",
       conclusion: "neutral",
