@@ -44,7 +44,7 @@
     --data-binary @/tmp/done-evidence.json
   ```
 
-  答えの `evidence` が `placed` なら置けています。`failed`・`too-long` でも PR はできていて、終わりも受けられています。やり直さずに終えます。
+  答えの `evidence` が `placed` なら置けています。`failed` でも PR はできていて、終わりも受けられています。やり直さずに終えます。400 で `reason` が `evidence-too-long` なら、PR はまだできていません。画像を縮めて呼び直し、それでも断られたら `evidence` を外して、本文の案内も直して呼びます。
 
 - PR がもうある回（`fix`、`reassess` で直しを続ける回、自分で PR を作った回）は、`/done` の前に自分で置きます（`/done` の後の書き込みは、フックに断られる）。前の `evidence` があれば、その番号の中身を替えます。置けなくても、やり直さずに `/done` へ進みます。
 

@@ -450,9 +450,28 @@ describe("/done の pull_request の evidence", () => {
     expect(answer).toMatchObject({ done: true, pull_request: 77, evidence: "failed" });
   });
 
-  it("長すぎる証拠は送らず、too-long と答える", async () => {
-    const { fake, answer } = await doneWith(4734, "x".repeat(900_001), {});
-    expect(answer).toMatchObject({ done: true, pull_request: 77, evidence: "too-long" });
-    expect(fake.placed).toEqual([]);
+  it("長すぎる証拠は、PR を作る前に断り、縮めて呼び直せる", async () => {
+    const f = await Factory.create("live");
+    const token = await claimed(f, 4734);
+    const fake = fakeGithub();
+    const workerEnv = await appEnv(f);
+    const send = (html: string) =>
+      done(
+        workerEnv,
+        fake,
+        {
+          issue: 4734,
+          run: 1,
+          outcome: "pr-created",
+          pull_request: { ...pull(4734), evidence: html },
+        },
+        token,
+      );
+    const refused = await send("x".repeat(900_001));
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({ reason: "evidence-too-long" });
+    expect(fake.asked).toEqual([]);
+    const again = await send(evidence);
+    expect(await again.json()).toMatchObject({ pull_request: 77, evidence: "placed" });
   });
 });

@@ -8,7 +8,7 @@ import { claimBranch } from "../repository/core/naming.ts";
 import { namingOf } from "../repository/naming.ts";
 import { directorOf } from "../repository/scope.ts";
 import { sha256, type ClaimResult } from "./claim-store.ts";
-import { type EvidenceResult, headFitsIssue, prCreator } from "./core/open-pull.ts";
+import { evidenceFits, type EvidenceResult, headFitsIssue, prCreator } from "./core/open-pull.ts";
 import { type OwnerAnswer, parseOwnerInput } from "./core/owner.ts";
 import { type DoneInput, parseClaimInput, parseDoneInput } from "./core/run.ts";
 import { defaultDeps, type Deps } from "./deps.ts";
@@ -127,6 +127,13 @@ function pullUnfit(
   }
   if (!headFitsIssue(input.pullRequest.head, input.issue, naming)) {
     return rejectJson("ブランチが、この Issue のものではありません", 400, "bad-head");
+  }
+  // 受けてからでは縮めて送り直せないので、PR を作る前に断る
+  if (!evidenceFits(input.pullRequest.evidence)) {
+    return json(
+      { error: "証拠が長すぎます。縮めて呼び直してください", reason: "evidence-too-long" },
+      400,
+    );
   }
   return null;
 }

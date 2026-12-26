@@ -81,12 +81,12 @@ export const openPullBody = (input: PullRequestInput, base: string) => ({
 
 /** `PUT /repos/{owner}/{repo}/pulls/{pull_number}/artifacts/{identifier}` の値 */
 export const EVIDENCE_NAME = "evidence";
-/** commit_oid は付けない（付けると、次の push の後に既定の一覧から外れる）。長すぎれば null */
-export const evidenceBody = (html: string) =>
-  html.length > MAX_EVIDENCE ? null : ({ type: "embedded_html", body: html } as const);
+/** commit_oid は付けない（付けると、次の push の後に既定の一覧から外れる） */
+export const evidenceBody = (html: string) => ({ type: "embedded_html", body: html }) as const;
+export const evidenceFits = (html = ""): boolean => html.length <= MAX_EVIDENCE;
 
 /** 証拠を置いた結果。`/done` の答えの evidence */
-export type EvidenceResult = "placed" | "failed" | "too-long";
+export type EvidenceResult = "placed" | "failed";
 
 const numbered = nested({ number: id });
 

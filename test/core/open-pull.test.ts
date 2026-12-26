@@ -7,6 +7,7 @@ import { describe, it } from "node:test";
 import {
   createdPullNumber,
   evidenceBody,
+  evidenceFits,
   headFitsIssue,
   openPullBody,
   openPullNumber,
@@ -130,8 +131,9 @@ describe("evidenceBody（PR の Artifacts に置く証拠）", () => {
     });
   });
 
-  it("長すぎれば null（送らない）", () => {
-    assert.notEqual(evidenceBody("x".repeat(900_000)), null);
-    assert.equal(evidenceBody("x".repeat(900_001)), null);
+  it("長さの上限までは受け、超えたら断る。無ければ受ける", () => {
+    assert.equal(evidenceFits("x".repeat(900_000)), true);
+    assert.equal(evidenceFits("x".repeat(900_001)), false);
+    assert.equal(evidenceFits(undefined), true);
   });
 });

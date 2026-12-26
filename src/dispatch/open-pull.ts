@@ -87,15 +87,13 @@ async function placeEvidence(
   number: number,
   html: string,
 ): Promise<EvidenceResult> {
-  const body = evidenceBody(html);
-  if (body === null) return "too-long";
   const put = await answerOf(() =>
     c.client.request("PUT /repos/{owner}/{repo}/pulls/{pull_number}/artifacts/{identifier}", {
       owner: c.owner,
       repo: c.repo,
       pull_number: number,
       identifier: EVIDENCE_NAME,
-      ...body,
+      ...evidenceBody(html),
     }),
   );
   if (put.status === 200 || put.status === 201) return "placed";
