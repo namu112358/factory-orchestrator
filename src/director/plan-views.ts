@@ -6,7 +6,7 @@ import type { IssueState, Job, Turn } from "../flow/core/types.ts";
 import type { CurrentRun } from "../github/core/pulls.ts";
 import { type QueueStats, queueStats } from "../slack/core/slack.ts";
 import { initialState } from "./core/gate.ts";
-import { awaitingFire, lastRun, ownerOfRun, waiting } from "./core/plan-ledger.ts";
+import { awaitingFire, heldByAi, lastRun, ownerOfRun, waiting } from "./core/plan-ledger.ts";
 import { gateWork } from "./core/plan.ts";
 import { gateRows, issueRow, type IssueRow, loadLedger, parseList } from "./plan-store.ts";
 
@@ -196,6 +196,11 @@ export function claimOwnerOf(
 
 export function waitingNowOf(sql: PlanSql, issue: number): boolean {
   return issueRow(sql, issue) !== null && waiting(loadLedger(sql, issue));
+}
+
+export function heldByAiOf(sql: PlanSql, issue: number): boolean {
+  const row = issueRow(sql, issue);
+  return row !== null && heldByAi(loadLedger(sql, issue), row.phase);
 }
 
 /** 入った古い順 */

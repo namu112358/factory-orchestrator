@@ -294,6 +294,17 @@ export function readyCleared(
   return { ...ledger, closedAt: at };
 }
 
+/**
+ * AI がこの Issue を進めているか（人の PR を同じブランチから作らせない）。回が終わった後も、実装の回のあるまとまりは、
+ * 人が引き取る（human-driven）まで、AI が PR の直しと人待ちの続きを受け持つ
+ */
+export function heldByAi(ledger: Ledger, phase: string | null): boolean {
+  const opened = ledger.closedAt ?? Number.NEGATIVE_INFINITY;
+  const runs = ledger.runs.filter((r) => r.requestedAt > opened);
+  if (runs.some((r) => r.end === null)) return true;
+  return phase !== "human-driven" && runs.some((r) => r.job === "implement");
+}
+
 /** `/owner` の答え。人が止めた回は stale になり、セッションは外へ送る前に降りる */
 export function ownerOfRun(
   claim: { run: number; outcome: string | null } | null,

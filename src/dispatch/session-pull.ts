@@ -3,11 +3,13 @@
  * （.github/CODEOWNERS）に触る PR が、どちらでも持ち主の Approve を待つようにするため（持ち主の名前の PR は、本人が Approve できない）。
  */
 import { isPaused } from "../director/contract.ts";
+import { LABELS } from "../flow/core/labels.ts";
 import { checkKey } from "../ingest/ingest.ts";
-import { rejectJson } from "../ingest/rejection.ts";
+import { reject, rejectJson } from "../ingest/rejection.ts";
 import { namingOf } from "../repository/naming.ts";
 import { repositoryOf } from "../repository/repository.ts";
-import { isIssueBranch, parseSessionPull, prCreator, type SessionPull } from "./core/open-pull.ts";
+import { directorOf } from "../repository/scope.ts";
+import { issueOfBranch, parseSessionPull, prCreator, type SessionPull } from "./core/open-pull.ts";
 import { defaultDeps, type Deps } from "./deps.ts";
 import { openPull, type OpenPullEnv } from "./open-pull.ts";
 
@@ -20,15 +22,18 @@ const PULL_KEY_HEADER = "x-factory-pull-key";
 const unavailable = (error: string, reason: string) =>
   Response.json({ error, reason }, { status: 503 });
 
-/** 作れない設定・渡せないブランチの答え。作ってよければ null */
-function unfit(env: SessionPullEnv, input: SessionPull): Response | null {
+/**
+ * 作れない設定・AI が進めている Issue のブランチの答え。作ってよければ null。
+ * AI が進めている間は、`/done` の回の確かめを回り込ませず、同じ Issue に 2 つめの PR も作らない
+ */
+async function unfit(env: SessionPullEnv, input: SessionPull): Promise<Response | null> {
   if (isPaused(env.DIRECTOR_MODE))
     return unavailable("止めている間なので、PR を作りません", "not-live");
   if (prCreator(env) !== "app") return unavailable("PR を作る App がありません", "no-app");
-  if (isIssueBranch(input.pull.head, namingOf(env))) {
-    return rejectJson("Issue のブランチの PR は、AI の回の /done で作ります", 400, "bad-head");
-  }
-  return null;
+  const issue = issueOfBranch(input.pull.head, namingOf(env));
+  if (issue === null || !(await directorOf(env).heldByAi(issue))) return null;
+  const error = `Issue #${issue} は AI が進めているので、PR を作りません。人が引き取るなら、Issue に ${LABELS.human} を付けてから流し直します`;
+  return reject(Response.json({ error, reason: "held-by-ai" }, { status: 409 }), "held-by-ai");
 }
 
 /** 費用を PR に結ぶ記録。書けなくても、作った PR は返す（同じブランチで呼び直せば書ける） */
@@ -76,5 +81,5 @@ export async function handleSessionPull(
   if (keyFailure) return rejectJson("認められません", 401, keyFailure);
   const input = parseSessionPull(await request.json().catch(() => null));
   if (input === null) return rejectJson("本文の形が合いません", 400, "bad-shape");
-  return unfit(env, input) ?? (await create(env, input, deps));
+  return (await unfit(env, input)) ?? (await create(env, input, deps));
 }
