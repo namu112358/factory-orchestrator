@@ -51,6 +51,16 @@ PR とその版（頭の commit）を実体の表に、チェックとレビュ�
 - ビュー `review_rounds` は、1 行 = PR の版で、差分の大きさ・CI のチェック（`check`）の結論と時間（`check_ms`）・Pullfrog の合否と指摘の件数を出します（同じ版で何度か終わったものは、いちばん後のもの）。
 - 4 つの表は、`queries/rebuild-pull-requests.sql`・`rebuild-pr-revisions.sql`・`rebuild-check-results.sql`・`rebuild-reviews.sql` で `github_events` から作り直せます。読むのは `fact` の列なので、0016 を当てる前に受けた行からは作れません。`run` は台帳が無いので `routine_claims`・`turn_transitions` から近い値を出します（同じミリ秒の前後は見分けない）。
 
+## マージした PR のその後（`pull_outcomes`。Issue #901）
+
+自動の範囲（`flow.json` の `scope`）を広げてよいかを数字で決めるために、マージした PR が「戻された」か「直しを生んだ」かを残します。割合は `queries/pull-outcomes.sql` で出します。まず測るだけで、この数字で起動や範囲を自動で変えることはしません。
+
+- **本文が名指ししたものだけを結びます。** 触った行から推すと、機能の追加や書き直しも「直し」に数えうるためです。書き漏れがあるので、割合は下限として読みます。
+- 戻された: 戻す PR の本文の `Reverts #<PR>`（GitHub の Revert のボタン）か `This reverts commit <sha>`（`git revert`）。直しを生んだ: 本文の `原因: #<PR>` の行。どちらも行の全体がこの形のときだけ読み、コードの囲みと隠しコメントの中は読みません。
+- 読むのは、PR が土台にマージされたときと、Issue が済んで（completed）閉じたときの本文だけです。途中の見立てを残さないためです。fork の PR と、書き込みの権限があると分からない人の Issue は読みません（公開のリポジトリでは、誰でも書けるため）。
+- **人と進めた PR も残します。** 自動の PR と比べるためです。人ごとの成績は出しません。
+- 戻した PR をさらに戻しても、最初の PR は「戻された」のままです。
+
 ## 回とセッション（`runs`・`sessions`。Issue #96）
 
 回（Issue の 1 回の仕事）とセッションを、実体の表に持ちます（`migrations/0019_runs.sql`。設計は Issue #67 のコメント。PR の表（#79）の次）。
