@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 
 import {
   createdPullNumber,
+  evidenceBody,
   headFitsIssue,
   openPullBody,
   openPullNumber,
@@ -118,5 +119,19 @@ describe("PR を作る本文と答え", () => {
     for (const bad of [undefined, [], {}, [{}]]) {
       assert.equal(openPullNumber(bad), null, JSON.stringify(bad));
     }
+  });
+});
+
+describe("evidenceBody（PR の Artifacts に置く証拠）", () => {
+  it("HTML として置き、commit に結ばない（次の push の後も既定の一覧に残す）", () => {
+    assert.deepEqual(evidenceBody("<p>前と後</p>"), {
+      type: "embedded_html",
+      body: "<p>前と後</p>",
+    });
+  });
+
+  it("長すぎれば null（送らない）", () => {
+    assert.notEqual(evidenceBody("x".repeat(900_000)), null);
+    assert.equal(evidenceBody("x".repeat(900_001)), null);
   });
 });

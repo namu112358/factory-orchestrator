@@ -15,6 +15,8 @@ export const OPEN_PULL_PERMISSIONS = { pull_requests: "write" } as const;
 /** GitHub の題の上限 256 字・本文の上限 65,536 字 */
 const MAX_TITLE = 256;
 const MAX_BODY = 65_536;
+/** 証拠の長さの上限。GitHub の文書に上限の記載が無いので、PR の Artifacts に置けると試した長さにする */
+const MAX_EVIDENCE = 900_000;
 /** git の決まりのうち素直なもの（区切りの頭に `.` を置かない・`..` を含まない） */
 const HEAD = /^(?!.*\.\.)[A-Za-z0-9_-][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$/u;
 
@@ -22,6 +24,7 @@ export const PullRequestInputSchema = v.strictObject({
   head: v.pipe(v.string(), v.maxLength(255), v.regex(HEAD)),
   title: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(MAX_TITLE)),
   body: v.pipe(v.string(), v.maxLength(MAX_BODY)),
+  evidence: v.optional(v.string()),
 });
 
 export type PullRequestInput = v.InferOutput<typeof PullRequestInputSchema>;
@@ -75,6 +78,15 @@ export const openPullBody = (input: PullRequestInput, base: string) => ({
   body: input.body,
   draft: true,
 });
+
+/** `PUT /repos/{owner}/{repo}/pulls/{pull_number}/artifacts/{identifier}` の値 */
+export const EVIDENCE_NAME = "evidence";
+/** commit_oid は付けない（付けると、次の push の後に既定の一覧から外れる）。長すぎれば null */
+export const evidenceBody = (html: string) =>
+  html.length > MAX_EVIDENCE ? null : ({ type: "embedded_html", body: html } as const);
+
+/** 証拠を置いた結果。`/done` の答えの evidence */
+export type EvidenceResult = "placed" | "failed" | "too-long";
 
 const numbered = nested({ number: id });
 
