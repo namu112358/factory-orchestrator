@@ -112,6 +112,7 @@ const requested = (o: Partial<Requested> = {}): Requested => ({
   pr: 20,
   sha: SHA_A,
   at: NOW,
+  tries: 0,
   ...o,
 });
 
@@ -137,6 +138,9 @@ describe("列から外れた・頭は合格・土台より遅れている AI が
     const next = applyPlan(ledger(), p.actions, NOW);
     assert.deepEqual(next.updateRequested, requested());
     assert.deepEqual(parseRequested(encodeRequested(next.updateRequested)), requested());
+    assert.deepEqual(parseRequested(`20:${SHA_A}:${NOW}`), requested(), "前の版の形");
+    const tried = requested({ tries: 3 });
+    assert.deepEqual(parseRequested(encodeRequested(tried)), tried);
     assert.equal(parseRequested(null), null);
     assert.equal(parseRequested("x:y:z"), null);
   });

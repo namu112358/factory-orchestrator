@@ -50,6 +50,40 @@ const facts = (now: number): Row => [
   now,
 ];
 
+const snapshotIssue = (issue: number, over: object) => ({
+  issue,
+  title: `見本の Issue ${issue}`,
+  people: ["demo-user"],
+  labels: ["next:implement", "priority:p2"],
+  phase: "approve-wait",
+  wait: null,
+  since: AT,
+  blockedBy: 0,
+  overlapWith: [],
+  linkedHold: null,
+  autoSkip: null,
+  retry: null,
+  ...over,
+});
+
+const snapshot = (now: number): Row => [
+  "INSERT INTO issue_snapshots (repository, snapshot, read_at) VALUES ('acme/app', ?, ?)",
+  JSON.stringify({
+    autoRefine: true,
+    issues: [
+      snapshotIssue(21, {}),
+      snapshotIssue(22, { retry: { tries: 2, nextAt: AT + 60 * 60_000 } }),
+      snapshotIssue(23, {
+        phase: "human-wait",
+        wait: "gate-missing",
+        retry: { tries: 5, nextAt: AT + 8 * 60 * 60_000 },
+      }),
+      snapshotIssue(24, { phase: "implementing" }),
+    ],
+  }),
+  now,
+];
+
 export const demoRows = (key: { keyId: string; publicJwk: string }, now: number): Row[] => [
   ...REPOSITORIES.map((repository, i): Row => [
     "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, ?, '{}', ?)",
@@ -69,6 +103,7 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
   modeChange("shadow", "live", 0),
   modeChange("live", "paused", 1),
   modeChange("paused", "live", 2),
+  snapshot(now),
   labelRun(12, "written", "risk:low,effort:s"),
   labelRun(13, "recorded", "risk:high,effort:l"),
 ];

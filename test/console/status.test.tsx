@@ -17,6 +17,7 @@ const issue = (over: Record<string, unknown> = {}) => ({
   reasons: ["確かめることがあって止まった"],
   todo: "コメントで答える",
   people: ["dev-a"],
+  retry_at: null,
   ...over,
 });
 const answer = (over: Record<string, unknown> = {}) => ({
@@ -48,6 +49,17 @@ describe("今の状況", () => {
     expect(mine.getByText("次（dev-a）: コメントで答える")).toBeTruthy();
     expect(screen.queryByRole("region", { name: "自動で進行中" })).toBeNull();
     expect(screen.queryByText(/古い可能性/u)).toBeNull();
+  });
+
+  it("必須の検査を動かし直している Issue に、次の時刻を出す", async () => {
+    const at = Date.UTC(2026, 11, 27, 1, 0);
+    adminApi().on(
+      STATUS,
+      answer({ issues: [issue({ place: "running", todo: null, retry_at: at })] }),
+    );
+    await openAt("/status");
+    const running = within(await screen.findByRole("region", { name: "自動で進行中" }));
+    expect(running.getByText(/次の動かし直し: .*ごろ/u)).toBeTruthy();
   });
 
   it("自動に回っていない Issue は、先に片付ける理由ごとに、多い順でまとめる", async () => {

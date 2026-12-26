@@ -3,7 +3,7 @@
  * 人待ちの理由と、することの文は flow.json から引く
  */
 import { FLOW, SLACK_DEF, WAIT_DEF } from "../../flow/core/flow.ts";
-import type { Reviewed, SnapshotIssue } from "../../flow/core/issue-snapshot.ts";
+import type { GateRetry, Reviewed, SnapshotIssue } from "../../flow/core/issue-snapshot.ts";
 import { LABELS, labelFlags } from "../../flow/core/labels.ts";
 import { PHASE_NAME } from "../../flow/core/phase-words.ts";
 import {
@@ -264,23 +264,58 @@ export function standingOf(issue: Listed, setting: Setting): Standing {
   if (setting.mode !== "live" && automatic(phase, issue)) {
     return held(PHASE_NAME[phase], setting.mode === "paused" ? PAUSED_WHY : SHADOW_WHY);
   }
-  return (READ[phase] ?? running)(issue, setting, phase);
+  const standing = (READ[phase] ?? running)(issue, setting, phase);
+  const retry = gateRetryOf(issue, setting);
+  return retry === null ? standing : retrying(issue, standing, retry);
+}
+
+const RETRY_PHASES: ReadonlySet<Phase | null> = new Set(["approve-wait", "review-wait"]);
+const retriable = (x: Reviewed): boolean => RETRY_PHASES.has(x.phase) || x.wait === "gate-missing";
+
+/** 動かしていないリポジトリでは、動かし直しも止まる */
+export const gateRetryOf = (issue: Listed, setting: Setting): GateRetry | null =>
+  setting.mode === "live" && retriable(issue) ? issue.retry : null;
+
+/** 知らせた後と、人のレビューが要る PR は、動かし直しの間も人の番のまま */
+function retrying(issue: Listed, standing: Standing, { tries }: GateRetry): Standing {
+  const reason = `PR に必須の検査が付かないので、自動で ${tries} 回動かし直した（付くまで、間隔を延ばしながら続ける）`;
+  if (issue.phase === "human-wait" || needsReview(issue.labels)) {
+    return { ...standing, reasons: [...standing.reasons, reason] };
+  }
+  return {
+    place: "running",
+    state: "必須の検査を動かし直している",
+    reasons: [reason],
+    todo: null,
+    people: [],
+  };
+}
+
+/** retry: この見直しで変わった動かし直し（変わらなければ undefined） */
+export type Review = Reviewed & { at: number; retry?: GateRetry | null | undefined };
+
+/** 直しや実装のやり直しに移ったら、動かし直しは終わり */
+function retryAfter(before: GateRetry | null, reviews: readonly Review[]): GateRetry | null {
+  let retry = before;
+  for (const review of reviews) {
+    if (!retriable(review)) retry = null;
+    else if (review.retry !== undefined) ({ retry } = review);
+  }
+  return retry;
 }
 
 /**
  * 控えの後の見直しの答えを重ねる（閉じた Issue は null）。見直しの記録は、着手を止めた理由を持たないので、
  * 状態が変わったら、控えにある理由は捨てる
  */
-export function withReviews(
-  issue: SnapshotIssue,
-  reviews: readonly (Reviewed & { at: number })[],
-): Listed | null {
+export function withReviews(issue: SnapshotIssue, reviews: readonly Review[]): Listed | null {
   let last: Reviewed & { since: number | null } = issue;
+  const retry = retryAfter(issue.retry, reviews);
   for (const { phase, wait, at } of reviews) {
     if (phase !== last.phase || wait !== last.wait) last = { phase, wait, since: at };
   }
-  if (last === issue) return issue;
+  if (last === issue) return retry === issue.retry ? issue : { ...issue, retry };
   if (last.phase === "done") return null;
   const unknown = { blockedBy: 0, overlapWith: [], linkedHold: null, autoSkip: null };
-  return { ...issue, ...last, ...unknown, changed: true };
+  return { ...issue, ...last, ...unknown, retry, changed: true };
 }

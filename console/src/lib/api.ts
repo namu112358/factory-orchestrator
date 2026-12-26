@@ -118,6 +118,8 @@ const standingSchema = v.object({
   /** 自動で進むなら null */
   todo: v.nullable(v.string()),
   people: v.array(v.string()),
+  /** 必須の検査を、次に自動で動かし直す時刻（動かし直していなければ null） */
+  retry_at: v.nullable(v.number()),
 });
 export type Standing = v.InferOutput<typeof standingSchema>;
 

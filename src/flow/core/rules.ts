@@ -143,11 +143,17 @@ export const ROUTINE_PR_AUTHOR = "n-factory-orchestrator[bot]";
 export const REQUEUE_HOLD_MS = 10 * MINUTE_MS;
 
 /**
- * AI が作った PR の CI とレビューが通ってから、門のチェック（GATE_CHECKS）のどれかが付かないまま、この長さが過ぎたら、オーケストレーターが土台の
- * 取り込みを頼む（1 つの PR に 1 回）。App のチェックは CI と同じ頃に付くので、過ぎても付かなければ、解析が始まっていないと読む
+ * AI が作った PR の CI とレビューが通ってから、門のチェック（GATE_CHECKS）のどれかが付かないまま、この長さが過ぎたら、オーケストレーターが頭の
+ * commit を替えて、チェックを始めさせ直す。App のチェックは CI と同じ頃に付くので、過ぎても付かなければ、解析が始まっていないと読む
  * （CodeQL の既定の設定で、PR を開いた push で解析が始まらなかった。Issue #878）。頭が替わるまで、App は解析し直さない
  */
 export const GATE_MISSING_MS = 15 * MINUTE_MS;
+
+/** 動かし直しても門のチェックが付かないときの、次の動かし直しまでの間隔（GATE_MISSING_MS から倍に延ばす）の上限 */
+export const GATE_RETRY_MAX_MS = 24 * 60 * MINUTE_MS;
+
+/** この回数だけ動かし直しても門のチェックが付かなければ、次の動かし直しと一緒に、人にも 1 回知らせる */
+export const GATE_RETRY_TELL = 3;
 
 /**
  * 門のチェック（GATE_CHECKS）を、そのリポジトリの PR に最後に付いてからこの長さの間だけ、付くはずのものと数える。GATE_CHECKS は

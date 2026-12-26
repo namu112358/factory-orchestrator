@@ -1,5 +1,5 @@
-import { parseReviewed, parseSnapshot, type Reviewed } from "../flow/core/issue-snapshot.ts";
-import { standingOf, withReviews } from "./core/standing.ts";
+import { parseRetry, parseReviewed, parseSnapshot } from "../flow/core/issue-snapshot.ts";
+import { gateRetryOf, type Review, standingOf, withReviews } from "./core/standing.ts";
 import type { ApiAnswer, PortsEnv } from "./ports-api.ts";
 import type { Session } from "./session.ts";
 import { visible } from "./view.ts";
@@ -17,8 +17,6 @@ type Row = {
   last_fired_at: number | null;
 };
 
-type Review = Reviewed & { at: number };
-
 /** Issue ごとに索引（plan_shadow_issue_at）で引く。リポジトリだけで引くと、過ぎた見直しを全部読む */
 async function reviewsSince(
   env: PortsEnv,
@@ -27,16 +25,25 @@ async function reviewsSince(
   readAt: number,
 ): Promise<Map<number, Review[]>> {
   const found = await env.DB.prepare(
-    `SELECT s.issue, s.phase, s.wait, s.at FROM json_each(?1) asked
+    `SELECT s.issue, s.phase, s.wait, s.at,
+       (SELECT a.value FROM json_each(s.actions) a
+        WHERE json_extract(a.value, '$.type') IN ('update-branch', 'gates-settled') LIMIT 1) AS moved
+     FROM json_each(?1) asked
        CROSS JOIN plan_shadow s ON s.repository = ?2 AND s.issue = asked.value AND s.at > ?3
      WHERE s.engine = 'plan' AND s.outcome = 'ok' ORDER BY s.at`,
   )
     .bind(JSON.stringify(issues), repository, readAt)
-    .all<{ issue: number; phase: string | null; wait: string | null; at: number }>();
+    .all<{
+      issue: number;
+      phase: string | null;
+      wait: string | null;
+      at: number;
+      moved: string | null;
+    }>();
   const reviews = new Map<number, Review[]>();
   for (const row of found.results) {
     const list = reviews.get(row.issue) ?? [];
-    list.push({ ...parseReviewed(row), at: row.at });
+    list.push({ ...parseReviewed(row), at: row.at, retry: parseRetry(row.moved) });
     reviews.set(row.issue, list);
   }
   return reviews;
@@ -54,7 +61,8 @@ async function statusOf(env: PortsEnv, { snapshot: text, recorded, ...row }: Row
     const issue = withReviews(listed, reviews.get(listed.issue) ?? []);
     if (issue === null) return [];
     const { title, since } = issue;
-    return [{ issue: issue.issue, title, since, ...standingOf(issue, setting) }];
+    const retry_at = gateRetryOf(issue, setting)?.nextAt ?? null;
+    return [{ issue: issue.issue, title, since, retry_at, ...standingOf(issue, setting) }];
   });
   return { ...row, issues };
 }
