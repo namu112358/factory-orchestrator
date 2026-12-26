@@ -46,6 +46,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `src/repository/registry.ts`・`migrations/0033_repositories.sql`                      | 対象のリポジトリの台帳（D1。行の無いリポジトリは環境変数で動く。`docs/design/repositories.md`）                                                           |
 | `src/ingest/installation.ts`                                                          | GitHub App のインストールの出来事で、台帳にリポジトリを足す・止める（`docs/design/repositories.md`）                                                      |
 | `src/ingest/findings.ts`・`migrations/0038_local_findings.sql`                        | push の前に手元で突き返された記録（PR のコメント）を D1 に写す（数え方は `queries/local-findings.sql`）                                                   |
+| `src/ingest/outcomes.ts`・`migrations/0043_pull_outcomes.sql`                         | マージした PR が、後で戻された・直しを生んだことを、本文の参照から D1 に残す（割合は `queries/pull-outcomes.sql`）                                        |
 | `src/repository/scope.ts`・`src/director/scope.ts`                                    | 台帳の行を重ねた、リポジトリ用の環境変数（オーケストレーターの引き方・キューの依頼に載せるリポジトリ。`docs/design/repositories.md`）                     |
 | `src/<モジュール>/`                                                                   | モジュールの殻（`flow`・`repository`・`github`・`d1` は共有の部品、ほかは機能。向きは Epic #379 の構成 C）                                                |
 | `src/<モジュール>/core/`                                                              | 判定の関数                                                                                                                                                |
