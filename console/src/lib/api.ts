@@ -283,6 +283,8 @@ export const resultsQuery = (account: string) =>
   queryOptions({
     queryKey: ["account", account, "results"],
     queryFn: async () => v.parse(resultsSchema, await request(accountPath(account, "results"))),
+    // 数え直しは、たまった費用の記録を全部読む。画面に戻るたびには流さない（D1 の読み取りの上限）
+    staleTime: 5 * 60_000,
   });
 
 export const claudeQuery = (account: string) =>
