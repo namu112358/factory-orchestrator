@@ -154,6 +154,19 @@ describe("ラベルを付けるかの切り替え", () => {
     );
   });
 
+  it.each(["遅い", "失敗した"])("切り替えの後の読み直しが%sときも、すぐ戻せる", async (how) => {
+    const api = labelsApi().on(`GET ${CLAUDE}`, claude()).on(`PUT ${LABELS}`, { changed: true });
+    await openAt("/labels");
+    await userEvent.click(await button("GitHub に付ける"));
+    if (how === "遅い") api.hang(`GET ${LABELS}`);
+    else api.on(`GET ${LABELS}`, { error: "読めません" }, 400);
+    await userEvent.click(await button("付ける"));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect((await button("GitHub に付ける")).getAttribute("aria-pressed")).toBe("true");
+    await userEvent.click(await button("記録だけ"));
+    await waitFor(() => expect(api.sent.at(-1)?.body).toMatchObject({ write: false }));
+  });
+
   it("動かしていないリポジトリでは、今は付かないことを出す。断られたら理由を出す", async () => {
     labelsApi()
       .on(`GET ${CLAUDE}`, claude())

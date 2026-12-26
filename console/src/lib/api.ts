@@ -121,6 +121,7 @@ const labelWritesSchema = v.object({
   admin: v.boolean(),
   repositories: v.array(labelWriteSchema),
 });
+export type LabelWrites = v.InferOutput<typeof labelWritesSchema>;
 
 const standingSchema = v.object({
   issue: v.number(),

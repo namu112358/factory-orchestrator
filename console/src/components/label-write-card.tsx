@@ -7,8 +7,13 @@ import { RepositoryHeading } from "@/components/repository-heading";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
-import { type LabelWrite, labelWritesQuery, saveLabelWrite } from "../lib/api.ts";
+import { type LabelWrite, type LabelWrites, labelWritesQuery, saveLabelWrite } from "../lib/api.ts";
 import { formatTime, LABEL_WRITE_WORDS } from "../lib/words.ts";
+
+const withWrite = (all: LabelWrites, repository: string, write: boolean): LabelWrites => ({
+  ...all,
+  repositories: all.repositories.map((r) => (r.repository === repository ? { ...r, write } : r)),
+});
 
 type RowProps = Readonly<{ account: string; repository: LabelWrite; canSwitch: boolean }>;
 
@@ -74,9 +79,14 @@ function Switch({ account, repository }: Omit<RowProps, "canSwitch">) {
   const save = useMutation({
     mutationFn: (write: boolean) =>
       saveLabelWrite(account, { repository: repository.repository, write }),
+    onSuccess: (_, write) =>
+      queryClient.setQueryData(labelWritesQuery(account).queryKey, (before) =>
+        before === undefined ? before : withWrite(before, repository.repository, write),
+      ),
+    // 待たない。読み直しが遅い・失敗したときも、「記録だけ」に戻せるようにする
     onSettled: () => {
       setAsking(false);
-      return queryClient.invalidateQueries({ queryKey: labelWritesQuery(account).queryKey });
+      void queryClient.invalidateQueries({ queryKey: labelWritesQuery(account).queryKey });
     },
   });
   return (
