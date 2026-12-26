@@ -21,6 +21,7 @@ import {
   waiting,
 } from "./core/plan-ledger.ts";
 import { gateState, gateWork, type Ledger, type Plan, type PlanAction } from "./core/plan.ts";
+import { noteGates } from "./plan-gates.ts";
 import type { PlanHost, PlanReviewRecord } from "./plan-host.ts";
 import { dropSettled, labelChange, reopenAssessment } from "./plan-labels.ts";
 import type { IssueRow } from "./plan-store.ts";
@@ -234,6 +235,7 @@ export class PlanDecide {
   decide(read: ObservedRead, seen: Observed, meta: ReviewMeta): void {
     const { issue, now } = meta;
     const head = this.engine.ensure(issue);
+    noteGates(this.sql, seen.pull, now);
     const observed = this.noteConflict(issue, seen, head, now);
     // 触るファイルが重なる仕事が動いていれば、実装を起動せず待たせる（動いている側が動かなくなったら、合図で見直す）
     const estimate = this.engine.settings().overlapGate ? (read.touch?.estimate ?? null) : null;
