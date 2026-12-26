@@ -39,6 +39,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `src/director/plan-labels.ts`                                                         | 見直しのラベルの書き込みに足すもの（進め方・見立ての確定）と、その控え（判定は `src/flow/core/assessment.ts`）                                            |
 | `src/ingest/ingest.ts`・`src/ingest/forward.ts`                                       | 受け口（`POST /github`・`POST /signal`）と、オーケストレーターへ渡す・受け箱から渡し直す                                                                  |
 | `src/reconcile/reconcile.ts`・`src/reconcile/sweep.ts`・`src/reconcile/deliveries.ts` | 毎時の突き合わせと、書けない状態から戻ったときの追いつき                                                                                                  |
+| `src/reconcile/deploy-watch.ts`・`migrations/0046_deploy_watches.sql`                 | 配った後の見張り（版が変わったら、失敗が増えていないかを配る前と比べて Slack に出す。`docs/design/worker.md`）                                            |
 | `src/dispatch/fire.ts`・`src/dispatch/github-sync.ts`・`src/slack/slack.ts`           | キューの受け手（起動・GitHub への書き込み・Slack。`docs/runbooks/slack.md`）                                                                              |
 | `src/dispatch/routine.ts`                                                             | `POST /claim`・`POST /done`                                                                                                                               |
 | `src/dispatch/issue-label.ts`・`src/dispatch/claude.ts`                               | 作られた Issue の見立てのラベルを Claude API で選んで付ける（キーは管理画面で登録。`docs/design/worker.md` の「Issue のラベル付け」）                     |

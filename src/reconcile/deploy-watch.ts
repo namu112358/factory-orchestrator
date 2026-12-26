@@ -1,0 +1,162 @@
+import { isShadow } from "../director/contract.ts";
+import { repositoryOf } from "../repository/repository.ts";
+import { watchedScopes } from "../repository/scope.ts";
+import { type DeployNotice, deployNoticeId } from "../slack/core/deploy-notice.ts";
+import { digestChannel } from "../slack/core/slack.ts";
+import {
+  BASELINE_DAYS,
+  BASELINE_MS,
+  type DeployWatch,
+  isWatching,
+  nextWatch,
+  type Tally,
+  worsenedChecks,
+} from "./core/deploy-watch.ts";
+
+/** 任意の設定なので、生成した Env の型には無い */
+type WatchEnv = Env & { GIT_SHA?: string; SLACK_DIGEST_CHANNEL?: string };
+
+/**
+ * 表ごとに、記録を check・repository・subject・at・ok の形で読む（D1 は UNION の項の数を絞るので、表ごとの文にする）。
+ * 起動の 429（使用量の上限）・結果の分からない起動・古い頼み（stale）・頼む相手のいない依頼（skipped）は、成功とも失敗とも数えない。
+ * 突き合わせの skipped は、秘密の値が抜けた配布で増えるので失敗に数える
+ */
+const SOURCES = [
+  `SELECT 'fire' AS name, repository, issue AS subject, called_at AS at, result = 'fired' AS ok
+     FROM routine_fire_attempts WHERE result IN ('fired', 'error', 'fatal')`,
+  `SELECT 'reconcile' AS name, repository, window_at AS subject, window_at AS at, status = 'ok' AS ok
+     FROM reconcile_runs`,
+  `SELECT 'inbox' AS name, repository, delivery_id AS subject, received_at AS at, 0 AS ok
+     FROM director_inbox`,
+  `SELECT kind AS name, repository, issue AS subject, at, result IN ('written', 'unchanged') AS ok
+     FROM github_writes WHERE result <> 'stale'`,
+  ...(
+    [
+      ["status", "status_writes"],
+      ["comment", "comment_writes"],
+      ["people", "pull_people_writes"],
+    ] as const
+  ).map(
+    ([name, table]) =>
+      `SELECT '${name}' AS name, repository, issue AS subject, at,
+         result IN ('written', 'unchanged') AS ok
+       FROM ${table} WHERE result NOT IN ('stale', 'skipped')`,
+  ),
+];
+
+/** 同じ相手への 1 時間の中のやり直しは 1 件にまとめ、1 度でも通れば成功と数える */
+const tallySql = (source: string): string =>
+  `SELECT name, late, COUNT(*) AS total, SUM(1 - ok) AS bad,
+     COUNT(DISTINCT CASE WHEN ok = 0 THEN hour END) AS bad_hours,
+     COUNT(DISTINCT CASE WHEN ok = 0 THEN repository || '#' || subject END) AS bad_subjects
+   FROM (
+     SELECT name, repository, subject, at / 3600000 AS hour, at >= ?2 AS late, MAX(ok) AS ok
+     FROM (${source})
+     WHERE at >= ?1 AND at <= ?3 AND repository IN (SELECT value FROM json_each(?4))
+     GROUP BY name, repository, subject, hour, late
+   )
+   GROUP BY name, late`;
+
+type TallyRow = {
+  name: Tally["check"];
+  late: number;
+  total: number;
+  bad: number;
+  bad_hours: number;
+  bad_subjects: number;
+};
+
+async function readTallies(
+  db: D1Database,
+  repositories: readonly string[],
+  deployedAt: number,
+  now: number,
+): Promise<Tally[]> {
+  const from = deployedAt - BASELINE_MS;
+  const results = await db.batch<TallyRow>(
+    SOURCES.map((source) =>
+      db.prepare(tallySql(source)).bind(from, deployedAt, now, JSON.stringify(repositories)),
+    ),
+  );
+  return results.flatMap(({ results: rows }) =>
+    rows.map((row) => ({
+      check: row.name,
+      after: row.late === 1,
+      total: row.total,
+      bad: row.bad,
+      badHours: row.bad_hours,
+      badSubjects: row.bad_subjects,
+    })),
+  );
+}
+
+type WatchRow = {
+  version: string;
+  deployed_at: number;
+  checked_at: number;
+  notified_at: number | null;
+};
+
+async function readWatch(db: D1Database, worker: string): Promise<DeployWatch | null> {
+  const row = await db
+    .prepare(
+      "SELECT version, deployed_at, checked_at, notified_at FROM deploy_watches WHERE worker = ?",
+    )
+    .bind(worker)
+    .first<WatchRow>();
+  return row === null
+    ? null
+    : {
+        version: row.version,
+        deployedAt: row.deployed_at,
+        checkedAt: row.checked_at,
+        notifiedAt: row.notified_at,
+      };
+}
+
+async function saveWatch(db: D1Database, worker: string, watch: DeployWatch): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO deploy_watches (worker, version, deployed_at, checked_at, notified_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (worker) DO UPDATE SET version = excluded.version,
+         deployed_at = excluded.deployed_at, checked_at = excluded.checked_at,
+         notified_at = excluded.notified_at`,
+    )
+    .bind(worker, watch.version, watch.deployedAt, watch.checkedAt, watch.notifiedAt)
+    .run();
+}
+
+/**
+ * 配った後の見張り（docs/design/worker.md）。毎時の仕事の終わりに 1 回呼ぶ。配布はどのリポジトリにも効くので、
+ * リポジトリごとではなく、見ている全部をまとめて比べ、知らせも 1 通にする
+ */
+export async function watchDeploy(env: WatchEnv, now: number): Promise<void> {
+  const worker = env.WORKER_PUBLIC_URL;
+  const { id, timestamp } = env.CF_VERSION_METADATA;
+  const current = { version: id, createdAt: Date.parse(timestamp) };
+  const watch = nextWatch(await readWatch(env.DB, worker), current, now);
+  await saveWatch(env.DB, worker, watch);
+  if (!isWatching(watch, now)) return;
+
+  const scopes = await watchedScopes(env);
+  const tallies = await readTallies(env.DB, scopes.map(repositoryOf), watch.deployedAt, now);
+  const worsened = worsenedChecks(tallies, watch, now);
+  // 送れる設定のリポジトリが無ければ、どれか 1 つに渡す（受け手が、送らなかった理由を slack_notices に残す）
+  const target =
+    scopes.find((s) => !isShadow(s.DIRECTOR_MODE) && digestChannel(s.SLACK_DIGEST_CHANNEL)) ??
+    scopes[0];
+  if (worsened.length === 0 || target === undefined) return;
+
+  const notice: DeployNotice = {
+    kind: "deploy",
+    id: deployNoticeId(watch.version, watch.deployedAt),
+    sha: env.GIT_SHA || null,
+    deployedAt: watch.deployedAt,
+    baselineDays: BASELINE_DAYS,
+    worsened,
+  };
+  // 印を書けずに次の回でもう 1 度渡しても、受け手が同じ ID の 2 通めを捨てる
+  await target.SLACK_QUEUE.send(notice);
+  await saveWatch(env.DB, worker, { ...watch, notifiedAt: now });
+}
