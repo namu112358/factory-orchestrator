@@ -7,6 +7,9 @@ import { accessTokenRequest } from "../github/core/app-token.ts";
 import { answerOf, appClient, appFrom, mintAppToken } from "../github/read-token.ts";
 import {
   createdPullNumber,
+  EVIDENCE_NAME,
+  evidenceBody,
+  type EvidenceResult,
   OPEN_PULL_PERMISSIONS,
   openPullBody,
   openPullNumber,
@@ -20,10 +23,17 @@ import type { Deps } from "./deps.ts";
 
 export type OpenPullEnv = PrAppEnv & { GITHUB_API_URL?: string };
 
-/** assignment: 担当者を足した結果（足す人を渡したときだけ）。status は GitHub の答え（届かなければ 0） */
-type OpenPullResult =
-  | { ok: true; number: number; assignment?: { status: number; assigned: boolean } }
-  | { ok: false; reason: string };
+/**
+ * assignment: 担当者を足した結果（足す人を渡したときだけ）。status は GitHub の答え（届かなければ 0）
+ * evidence: 証拠を PR の Artifacts に置いた結果（渡されたときだけ）
+ */
+export type OpenedPull = {
+  ok: true;
+  number: number;
+  assignment?: { status: number; assigned: boolean };
+  evidence?: EvidenceResult;
+};
+type OpenPullResult = OpenedPull | { ok: false; reason: string };
 
 /**
  * PR を作る。同じブランチの PR がもう開いていれば（GitHub は 422 で断る。`/done` の呼び直しなど）、その PR を作ったものとする。
@@ -63,9 +73,32 @@ export async function openPull(
   );
   const number = await madeOrOpen(made, { client, owner, repo, input, base });
   if (typeof number === "string") return { ok: false, reason: number };
-  return assignee === null
-    ? { ok: true, number }
-    : await withAssignee({ client, owner, repo }, number, assignee);
+  const target = { client, owner, repo };
+  const opened: OpenedPull =
+    assignee === null ? { ok: true, number } : await withAssignee(target, number, assignee);
+  return input.evidence === undefined
+    ? opened
+    : { ...opened, evidence: await placeEvidence(target, number, input.evidence) };
+}
+
+/** 証拠を置く（同じ名前なら新しい版になる）。置けなくても PR はできているので、`/done` は断らず、結果だけを答える */
+async function placeEvidence(
+  c: { client: GithubClient; owner: string; repo: string },
+  number: number,
+  html: string,
+): Promise<EvidenceResult> {
+  const put = await answerOf(() =>
+    c.client.request("PUT /repos/{owner}/{repo}/pulls/{pull_number}/artifacts/{identifier}", {
+      owner: c.owner,
+      repo: c.repo,
+      pull_number: number,
+      identifier: EVIDENCE_NAME,
+      ...evidenceBody(html),
+    }),
+  );
+  if (put.status === 200 || put.status === 201) return "placed";
+  console.error("PR に証拠を置けませんでした", { pr: number, status: put.status });
+  return "failed";
 }
 
 /** 担当者を足す（足すだけなので、何度しても同じ。人が付けた担当者は外さない）。Pull requests の書き込みで、PR にも足せる */
@@ -73,7 +106,7 @@ async function withAssignee(
   c: { client: GithubClient; owner: string; repo: string },
   number: number,
   assignee: string,
-): Promise<OpenPullResult> {
+): Promise<OpenedPull> {
   const added = await answerOf(() =>
     c.client.request("POST /repos/{owner}/{repo}/issues/{issue_number}/assignees", {
       owner: c.owner,
