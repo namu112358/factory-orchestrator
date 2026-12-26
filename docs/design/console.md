@@ -54,6 +54,13 @@
 - **ログインの処理は、まだ手書き**です（`src/console/`）。Access の署名の確かめを定番のライブラリ（jose など）に、控えの Cookie の読み書きを TanStack Start の部品に寄せる案がありますが、着手は決めていません。控えの中身と期限の決まりは、どちらでも自分で持ちます。
 - 画面では、口を「起動先」、`shadow`・`live`・`paused` を「見るだけ」「動かす」「止める」と書きます。
 
+## 見本の管理画面
+
+画面の変更は、見て確かめるのがいちばん早いので、本番の値を使わずに動く管理画面を手元に出せるようにします。
+
+- `pnpm run build:console && pnpm run console:demo` で、組み立てた Worker を、手元の D1（マイグレーションは同じもの）と作り物のデータで動かします。門（Access の印）もログインも同じコードを通し、GitHub・Access・Claude API の答えだけを偽にします。知らない相手への要求は断るので、本番の D1・キュー・App には届きません。
+- 画面を足す PR は、要れば見本のデータ（`scripts/console-demo-data.ts`）も足します。
+
 ## 登録できる口
 
 - 起動の URL は、https で、許したホスト（`FIRE_URL_HOSTS`。既定は `api.anthropic.com`）だけです。本体の Worker は、この URL に回の札（`claim_token`）を送るので、人が好きな送り先を登録できると、札を外へ持ち出せます。
