@@ -100,8 +100,11 @@ export const adminApi = (): FakeApi =>
     .install();
 
 /** 画面の全体を、document に描く（外枠が html から描くため） */
-export async function openAt(path: string) {
+export async function openAt(path: string, { narrow = false } = {}) {
   vi.stubGlobal("scrollTo", () => {});
+  // jsdom は画面の幅を測らない。広い画面として描く
+  const media = { matches: narrow, addEventListener: () => {}, removeEventListener: () => {} };
+  vi.stubGlobal("matchMedia", () => media);
   const router = getRouter();
   router.update({ history: createMemoryHistory({ initialEntries: [path] }) });
   await router.load();

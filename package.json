@@ -43,6 +43,7 @@
     "@ast-grep/cli": "0.51.4",
     "@cloudflare/vite-plugin": "1.72.2",
     "@cloudflare/vitest-plugin": "1.11.3",
+    "@fontsource-variable/geist": "5.3.1",
     "@swc/core": "1.16.22",
     "@tailwindcss/vite": "4.3.5",
     "@testing-library/dom": "10.4.2",

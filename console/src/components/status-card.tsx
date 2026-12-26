@@ -1,13 +1,23 @@
+import {
+  CircleAlertIcon,
+  CirclePauseIcon,
+  ClockIcon,
+  type LucideIcon,
+  RefreshCwIcon,
+  UserIcon,
+} from "lucide-react";
+
+import { RepositoryHeading } from "@/components/repository-heading";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 
 import type { RepositoryStatus, Standing } from "../lib/api.ts";
-import { formatTime, MODE_NOW } from "../lib/words.ts";
+import { formatTime } from "../lib/words.ts";
 
 const PLACES = [
-  { place: "person", title: "人の番" },
-  { place: "waiting", title: "着手の待ち" },
-  { place: "running", title: "自動で進行中" },
+  { place: "person", title: "人の番", Icon: UserIcon, tone: "destructive" },
+  { place: "waiting", title: "着手の待ち", Icon: ClockIcon, tone: "warning" },
+  { place: "running", title: "自動で進行中", Icon: RefreshCwIcon, tone: "success" },
 ] as const;
 
 /** 毎時の読み取りが 1 回抜けても出さない */
@@ -22,18 +32,11 @@ export function StatusCard({ status }: Readonly<{ status: RepositoryStatus }>) {
   return (
     <Card className="gap-0 pb-0">
       <CardContent className="grid gap-2 pb-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle className="wrap-anywhere">
-            <h2>{repository}</h2>
-          </CardTitle>
-          <Badge variant={status.mode === "live" ? "secondary" : "outline"}>
-            {MODE_NOW[status.mode]}
-          </Badge>
-        </div>
+        <RepositoryHeading name={repository} mode={status.mode} />
         <Freshness status={status} />
       </CardContent>
-      {PLACES.map(({ place, title }) => (
-        <Section key={place} title={title} repository={repository} issues={on(place)} />
+      {PLACES.map(({ place, ...look }) => (
+        <Section key={place} {...look} repository={repository} issues={on(place)} />
       ))}
       <Manual repository={repository} issues={on("manual")} />
     </Card>
@@ -60,7 +63,8 @@ function Freshness({ status }: Readonly<{ status: RepositoryStatus }>) {
         </p>
       )}
       {stale && !paused && (
-        <p className="text-destructive">
+        <p className="flex gap-1.5 font-medium text-destructive">
+          <CircleAlertIcon className="mt-0.5 size-4 shrink-0" />
           毎時の読み取りが止まっています。下の一覧は古い可能性があります。
         </p>
       )}
@@ -73,23 +77,35 @@ function Freshness({ status }: Readonly<{ status: RepositoryStatus }>) {
   );
 }
 
-type SectionProps = { title: string; repository: string; issues: readonly Standing[] };
+type Tone = "destructive" | "warning" | "success" | "secondary";
+type HeadingProps = { title: string; Icon: LucideIcon; tone: Tone; count: number };
 
-function Section({ title, repository, issues }: Readonly<SectionProps>) {
+function SectionHeading({ title, Icon, tone, count }: Readonly<HeadingProps>) {
+  return (
+    <h3 className="flex items-center gap-2 font-medium">
+      <Badge variant={tone} className="size-6 rounded-md p-0 [&>svg]:size-3.5!">
+        <Icon />
+      </Badge>
+      {title}
+      <span className="font-normal text-muted-foreground tabular-nums">{count} 件</span>
+    </h3>
+  );
+}
+
+type IssuesProps = { repository: string; issues: readonly Standing[] };
+type SectionProps = IssuesProps & Omit<HeadingProps, "count">;
+
+function Section({ title, Icon, tone, repository, issues }: Readonly<SectionProps>) {
   if (issues.length === 0) return null;
   return (
-    <section className="border-t py-3" aria-label={title}>
-      <h3 className="px-4 font-medium">
-        {title} {issues.length} 件
-      </h3>
-      <ul>
+    <section className="grid gap-3 border-t px-(--card-spacing) py-4" aria-label={title}>
+      <SectionHeading title={title} Icon={Icon} tone={tone} count={issues.length} />
+      <ul className="grid gap-4">
         {issues.map((issue) => (
-          <li key={issue.issue} className="grid gap-1 px-4 pt-3">
+          <li key={issue.issue} className="grid gap-1">
             <div className="flex flex-wrap items-center gap-2">
               <IssueLink repository={repository} issue={issue} />
-              <Badge variant={issue.place === "person" ? "destructive" : "outline"}>
-                {issue.state}
-              </Badge>
+              <Badge variant={tone}>{issue.state}</Badge>
             </div>
             <p className="text-muted-foreground wrap-anywhere">{issue.reasons.join("。")}</p>
             <Next issue={issue} />
@@ -128,20 +144,28 @@ function IssueLink({ repository, issue }: Readonly<{ repository: string; issue: 
 }
 
 /** 件数が多く、理由は数種類なので、いちばん先に片付ける理由ごとにまとめる */
-function Manual({ repository, issues }: Readonly<Omit<SectionProps, "title">>) {
+function Manual({ repository, issues }: Readonly<IssuesProps>) {
   if (issues.length === 0) return null;
   const groups = Map.groupBy(issues, (issue) => issue.reasons[0] ?? "");
   const sorted = [...groups].toSorted(([, a], [, b]) => b.length - a.length);
   return (
-    <section className="border-t py-3" aria-label="自動に回っていない">
-      <h3 className="px-4 font-medium">自動に回っていない {issues.length} 件</h3>
+    <section
+      className="grid gap-3 border-t px-(--card-spacing) py-4"
+      aria-label="自動に回っていない"
+    >
+      <SectionHeading
+        title="自動に回っていない"
+        Icon={CirclePauseIcon}
+        tone="secondary"
+        count={issues.length}
+      />
       {sorted.map(([reason, group]) => (
-        <details key={reason} className="px-4 pt-3">
+        <details key={reason} className="rounded-lg border px-3 py-2.5">
           <summary className="cursor-pointer wrap-anywhere">
             {group.length} 件　{reason}
-            <span className="block pl-4">次: {group[0]?.todo}</span>
+            <span className="block pl-4 text-muted-foreground">次: {group[0]?.todo}</span>
           </summary>
-          <ul className="grid gap-2 pt-2 pl-4">
+          <ul className="grid gap-2 pt-3 pl-4">
             {group.map((issue) => (
               <li key={issue.issue}>
                 <IssueLink repository={repository} issue={issue} />
