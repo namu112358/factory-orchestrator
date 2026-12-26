@@ -1,0 +1,325 @@
+/**
+ * 大きい Issue を分ける案（`/done` の split）と、認めた後に子の Issue を作るところ。受け口からキュー・受け手・偽の GitHub まで通す。
+ * 値はすべて作り物
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { GITHUB_SYNC_MAX_ATTEMPTS } from "../../src/dispatch/core/dispatch.ts";
+import { clearRecords, Factory, HOUR, rows } from "./support/factory.ts";
+import { FAKE_ID_BASE } from "./support/fake-github.ts";
+import { GO, label } from "./support/plan-flow.ts";
+
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  await clearRecords();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const work = { goal: "使えるようにする", tasks: ["足す"], acceptance: ["テストが通る"] };
+const child = (key: string, after: string[] = []) => ({
+  key,
+  title: `${key} を足す`,
+  ...work,
+  after,
+  risk: "risk:moderate",
+  effort: "effort:medium",
+});
+const PLAN = {
+  children: [child("api", ["store"]), child("store")],
+  covers: [{ criterion: "登録できる", by: ["store", "api"] }],
+};
+const REST_PLAN = {
+  children: [child("store")],
+  rest: work,
+  covers: [{ criterion: "登録できる", by: ["store", "rest"] }],
+};
+
+/** 整えの回を取って、合言葉を返す */
+async function refining(f: Factory, issue: number, labels = ["priority:p2"]): Promise<string> {
+  await label(f, issue, [...labels, "next:refine"]);
+  f.github.bodies.set(issue, "元の本文");
+  await f.settle();
+  const claim = await f.claim(issue, 1);
+  expect(claim).toMatchObject({ claimed: true, job: "refine" });
+  await f.settle();
+  return claim.token ?? "";
+}
+
+/** 案を出して答え待ちにし、案の番号を返す */
+async function propose(f: Factory, issue: number, plan: object = PLAN): Promise<string> {
+  const token = await refining(f, issue);
+  expect(await f.done(issue, 1, "blocked", token, { split: plan })).toBe(200);
+  await f.settle();
+  return planIdOf(f, issue);
+}
+
+const planIdOf = (f: Factory, issue: number): string =>
+  /^ {2}\/split ([0-9a-f]{12})$/mu.exec(f.github.comments.get(issue)?.at(-1) ?? "")?.[1] ?? "";
+
+async function comment(f: Factory, issue: number, body: string, login = "boss"): Promise<void> {
+  const at = new Date(f.now).toISOString();
+  const r = await f.webhook({
+    event: "issue_comment",
+    payload: {
+      action: "created",
+      issue: {
+        number: issue,
+        updated_at: at,
+        user: { login: "someone" },
+        assignees: [],
+        labels: f.github.labelsOf(issue).map((name) => ({ name })),
+      },
+      comment: {
+        id: 900_000,
+        created_at: at,
+        user: { login, type: "User" },
+        author_association: "OWNER",
+        body,
+      },
+      sender: { login },
+    },
+  });
+  expect(r.status).toBe(200);
+}
+
+async function live(): Promise<Factory> {
+  const f = await Factory.create("live");
+  f.github.permissions.set("boss", "admin");
+  return f;
+}
+
+const numbers = (f: Factory) =>
+  new Map(f.github.created.map((c) => [c.title.split(" ")[0], c.number]));
+
+describe("/done の split", () => {
+  it("案をコメントして答え待ちにし、認めるまで Issue を 1 つも作らない", async () => {
+    const f = await live();
+    const id = await propose(f, 9801);
+    expect(id).not.toBe("");
+    expect(f.github.labelsOf(9801)).toContain("state:needs-answer");
+    expect(await f.planOf(9801)).toMatchObject({ phase: "human-wait", wait: "answer" });
+    await f.advance(2 * HOUR);
+    await f.settle();
+    expect(f.github.created).toEqual([]);
+  });
+
+  it("形の合わない案・blocked でない終わり方・親の有無と rest の食い違いは 400 で、回は終わらない", async () => {
+    const f = await live();
+    const token = await refining(f, 9802);
+    const send = (split: unknown, outcome = "blocked") =>
+      f.done(9802, 1, outcome, token, { split });
+    expect(await send({ children: [] })).toBe(400);
+    expect(await send(PLAN, "refined")).toBe(400);
+    expect(await send(REST_PLAN)).toBe(400);
+    f.github.parents.set(9802, 9800);
+    f.github.labels.set(9800, new Set(["type:epic"]));
+    expect(await send(PLAN)).toBe(400);
+    expect(f.github.comments.get(9802)).toBeUndefined();
+    expect(await send(REST_PLAN)).toBe(200);
+  });
+
+  it("整えの回でなければ 409", async () => {
+    const f = await live();
+    await label(f, 9803, GO);
+    await f.settle();
+    const { token = "" } = await f.claim(9803, 1);
+    expect(await f.done(9803, 1, "blocked", token, { split: PLAN })).toBe(409);
+  });
+
+  it("コメントを書けなければ 502 で、呼び直すと 1 つだけ書く。受けた後の呼び直しでは書かない", async () => {
+    const f = await live();
+    const token = await refining(f, 9804);
+    f.github.failNext = { count: 1, status: 502 };
+    const send = () => f.done(9804, 1, "blocked", token, { split: PLAN });
+    expect(await send()).toBe(502);
+    expect(await send()).toBe(200);
+    expect(await send()).toBe(200);
+    expect(f.github.comments.get(9804)).toHaveLength(1);
+  });
+});
+
+describe("認めるコメント", () => {
+  it("案のとおりの子・親・前提を作り、元の Issue を Epic にして、回を起こさない", async () => {
+    const f = await live();
+    const id = await propose(f, 9811);
+    const fired = f.fire.fired;
+    await comment(f, 9811, `/split ${id}`);
+    await f.settle();
+    const made = numbers(f);
+    const api = made.get("api") ?? 0;
+    const store = made.get("store") ?? 0;
+    expect(f.github.created).toHaveLength(2);
+    expect(f.github.dependencies.get(api)).toEqual([store]);
+    expect(f.github.dependencies.get(store)).toBeUndefined();
+    expect([f.github.parents.get(api), f.github.parents.get(store)]).toEqual([9811, 9811]);
+    expect(f.github.labelsOf(api)).toEqual(["effort:medium", "priority:p2", "risk:moderate"]);
+    expect(f.github.labelsOf(9811)).toEqual(["priority:p2", "type:epic"]);
+    await f.advance(2 * HOUR);
+    await f.settle();
+    expect(f.fire.fired).toBe(fired);
+    expect(f.github.labelsOf(9811)).toEqual(["priority:p2", "type:epic"]);
+  });
+
+  it("同じコメントを何度書いても、子は増えない", async () => {
+    const f = await live();
+    const id = await propose(f, 9812);
+    for (let i = 0; i < 2; i++) await comment(f, 9812, `/split ${id}`);
+    await f.settle();
+    await comment(f, 9812, `/split ${id}`);
+    await f.settle();
+    expect(f.github.created).toHaveLength(2);
+  });
+
+  it("Epic の子なら、孫でなく兄弟を足し、元の Issue を狭めて兄弟の後にする", async () => {
+    const f = await live();
+    f.github.labels.set(9800, new Set(["type:epic"]));
+    f.github.parents.set(9813, 9800);
+    const id = await propose(f, 9813, REST_PLAN);
+    await comment(f, 9813, `/split ${id}`);
+    await f.settle();
+    const store = numbers(f).get("store") ?? 0;
+    expect(f.github.parents.get(store)).toBe(9800);
+    expect(f.github.dependencies.get(9813)).toEqual([store]);
+    expect(f.github.bodies.get(9813)).toContain("元の本文");
+    expect(f.github.bodies.get(9813)).toContain("## 受入条件");
+    expect(f.github.labelsOf(9813)).not.toContain("type:epic");
+    expect(f.github.labelsOf(9813)).not.toContain("state:needs-answer");
+  });
+
+  it("書き込みの権限が無い人のコメントでは作らず、整えもやり直さない", async () => {
+    const f = await live();
+    const id = await propose(f, 9814);
+    await comment(f, 9814, `/split ${id}`, "someone");
+    await f.settle();
+    expect(f.github.created).toEqual([]);
+    expect(f.github.labelsOf(9814)).toContain("state:needs-answer");
+  });
+
+  it("ふつうの文のコメントなら案を作り直し、前の案では作らない", async () => {
+    const f = await live();
+    const old = await propose(f, 9815);
+    await comment(f, 9815, "api をもっと小さく");
+    await f.settle();
+    const claim = await f.claim(9815, 2);
+    expect(claim).toMatchObject({ claimed: true, job: "refine" });
+    expect(await f.done(9815, 2, "blocked", claim.token ?? "", { split: PLAN })).toBe(200);
+    await f.settle();
+    const next = planIdOf(f, 9815);
+    expect(next).not.toBe(old);
+    await comment(f, 9815, `/split ${old}`);
+    await f.settle();
+    expect(f.github.created).toEqual([]);
+    expect(f.github.comments.get(9815)?.at(-1)).toContain("新しい案");
+    await comment(f, 9815, `/split ${next}`);
+    await f.settle();
+    expect(f.github.created).toHaveLength(2);
+  });
+
+  it("分けてできた子は、もう分けられない", async () => {
+    const f = await live();
+    const id = await propose(f, 9816);
+    await comment(f, 9816, `/split ${id}`);
+    await f.settle();
+    const store = numbers(f).get("store") ?? 0;
+    const token = await refining(f, store);
+    expect(await f.done(store, 1, "blocked", token, { split: REST_PLAN })).toBe(409);
+  });
+
+  it("影では、認めても作らない", async () => {
+    const f = await live();
+    const id = await propose(f, 9817);
+    f.mode = "shadow";
+    await comment(f, 9817, `/split ${id}`);
+    await f.settle();
+    expect(f.github.created).toEqual([]);
+  });
+});
+
+describe("途中の失敗", () => {
+  /** 認めた後の書き込みのうち、n 番めを、GitHub が行った後に答えを失わせる */
+  function loseAnswer(f: Factory, n: number): void {
+    const real = f.github.fetch;
+    let writes = 0;
+    f.github.fetch = async (input, init) => {
+      const answer = await real(input, init);
+      const { method, url } = new Request(input, init);
+      if (method === "GET" || url.includes("graphql")) return answer;
+      writes++;
+      return writes === n ? new Response(null, { status: 502 }) : answer;
+    };
+  }
+
+  it("どの書き込みの答えを失っても、受け直しで続きから作り、子も結びも重ならない", async () => {
+    for (let n = 1; n <= 10; n++) {
+      await clearRecords();
+      const f = await live();
+      const id = await propose(f, 9820);
+      loseAnswer(f, n);
+      await comment(f, 9820, `/split ${id}`);
+      await f.settle();
+      await f.advance(HOUR);
+      await f.settle();
+      const made = numbers(f);
+      const store = made.get("store") ?? 0;
+      expect(f.github.created, `${n} 番め`).toHaveLength(2);
+      expect(f.github.dependencies.get(made.get("api") ?? 0), `${n} 番め`).toEqual([store]);
+      expect(f.github.parents.get(store), `${n} 番め`).toBe(9820);
+      expect(f.github.labelsOf(9820), `${n} 番め`).toEqual(["priority:p2", "type:epic"]);
+    }
+  });
+
+  it("印を写した他人の Issue は、子と取り違えない", async () => {
+    const f = await live();
+    const id = await propose(f, 9821);
+    f.github.labels.set(9899, new Set());
+    f.github.bodies.set(
+      9899,
+      `<!-- routines-metrics:split-child issue=9821 plan=${id} key=store -->`,
+    );
+    f.github.authors.set(9899, { login: "stranger", association: "NONE" });
+    loseAnswer(f, 1);
+    await comment(f, 9821, `/split ${id}`);
+    await f.settle();
+    await f.advance(HOUR);
+    await f.settle();
+    expect(f.github.parents.has(9899)).toBe(false);
+    expect(f.github.created).toHaveLength(2);
+  });
+
+  it("あきらめたら知らせ、同じコメントで続きから作る", async () => {
+    const f = await live();
+    const id = await propose(f, 9822);
+    const real = f.github.fetch;
+    let down = true;
+    f.github.fetch = (input, init) => {
+      const { method, url } = new Request(input, init);
+      return down && method === "POST" && url.endsWith("/sub_issues")
+        ? Promise.resolve(new Response(null, { status: 502 }))
+        : real(input, init);
+    };
+    await comment(f, 9822, `/split ${id}`);
+    for (let i = 0; i < GITHUB_SYNC_MAX_ATTEMPTS; i++) {
+      await f.advance(HOUR);
+      await f.settle();
+    }
+    expect(f.github.comments.get(9822)?.at(-1)).toContain("続きから");
+    expect(f.github.created).toHaveLength(1);
+    expect(f.github.labelsOf(9822)).toContain("state:needs-answer");
+    down = false;
+    await comment(f, 9822, `/split ${id}`);
+    await f.settle();
+    expect(f.github.created).toHaveLength(2);
+    expect(f.github.labelsOf(9822)).toContain("type:epic");
+    expect(
+      await rows<{ child_id: number; child: number }>(
+        "SELECT child, child_id FROM issue_split_children WHERE issue = ?",
+        9822,
+      ),
+    ).toEqual(
+      f.github.created.map((c) => ({ child: c.number, child_id: FAKE_ID_BASE + c.number })),
+    );
+  });
+});

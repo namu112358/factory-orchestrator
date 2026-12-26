@@ -1,0 +1,203 @@
+import { isShadow } from "../director/contract.ts";
+import { humanHeld, labelFlags, LABELS } from "../flow/core/labels.ts";
+import {
+  childBody,
+  childMarker,
+  childPriority,
+  parseSplitPlan,
+  restBody,
+  type SplitChild,
+  splitOrder,
+  type SplitPlan,
+  type SplitRequest,
+} from "../flow/core/split.ts";
+import { fetchWriter } from "../github/writer.ts";
+import { DEFAULT_RETRY_AFTER_SECONDS, writeResult } from "./core/dispatch.ts";
+import type { Deps } from "./deps.ts";
+import { CALL_TIMEOUT_MS } from "./github-call.ts";
+import { SplitClient, SplitStopped } from "./split-client.ts";
+import { type SplitChildRow, type SplitRow, SplitStore } from "./split-store.ts";
+
+const retry = { kind: "retry", delaySeconds: DEFAULT_RETRY_AFTER_SECONDS } as const;
+
+type Work = {
+  issue: number;
+  row: SplitRow;
+  plan: SplitPlan;
+  labels: string[];
+  github: SplitClient;
+  store: SplitStore;
+  d: Deps;
+};
+
+/**
+ * 分割の案を認めるコメント（`/split <案の番号>`）の受け手（積むのは受け口）。書き込みの権限を確かめ、いちばん新しい案のとおりに
+ * 子の Issue・sub-issue・依存を作る。進みを D1 に書くので、途中で失敗しても、受け直しか同じコメントの書き直しで続きから進む
+ */
+export async function handleSplit(
+  message: Message<unknown>,
+  request: SplitRequest,
+  env: Env,
+  d: Deps,
+): Promise<void> {
+  let reason: string;
+  let verdict: SplitStopped["verdict"] = { kind: "ok" };
+  try {
+    reason = await approve(request, env, d, message.attempts);
+  } catch (error) {
+    console.error("分割の案から子の Issue を作れませんでした", request.issue, error);
+    verdict = error instanceof SplitStopped ? error.verdict : retry;
+    reason = "failed";
+  }
+  const result = writeResult(verdict, "written", message.attempts);
+  console.log("分割の頼み", { ...request, reason, result, attempts: message.attempts });
+  if (result === "retry" && verdict.kind === "retry") {
+    message.retry({ delaySeconds: verdict.delaySeconds });
+    return;
+  }
+  if (result === "gave-up") await tellGaveUp(request, env, d);
+  message.ack();
+}
+
+async function tellGaveUp(request: SplitRequest, env: Env, d: Deps): Promise<void> {
+  try {
+    const github = await SplitClient.open(env, d, 1);
+    await github.comment(request.issue, notice(GAVE_UP(request.plan)));
+  } catch (error) {
+    console.error("分割をあきらめたことを Issue に書けませんでした", request.issue, error);
+  }
+}
+
+/** 係の印を付け、人の答えと数えないようにする */
+const notice = (text: string): string => `<!-- routines-metrics:split-notice -->\n${text}`;
+
+const GAVE_UP = (id: string): string =>
+  `分割の途中で失敗しました。できた分は残っています。もう一度 \`/split ${id}\` とコメントすると、続きから作ります。`;
+
+const STALE =
+  "その案では分けられません（新しい案があるか、この Issue がもう答え待ちではありません）。何も作っていません。";
+
+async function approve(
+  request: SplitRequest,
+  env: Env,
+  d: Deps,
+  attempts: number,
+): Promise<string> {
+  if (isShadow(env.DIRECTOR_MODE)) return "shadow";
+  const store = new SplitStore(env, request.issue);
+  const row = await store.latest();
+  if (row === null) return "no-plan";
+  const refused = await refusal(request, row, env, d);
+  if (refused !== null) return refused;
+  const github = await SplitClient.open(env, d, attempts);
+  const issue = await github.issue(request.issue);
+  if (!approvable(request, row, issue)) {
+    await github.comment(request.issue, notice(STALE));
+    return "stale";
+  }
+  const parsed = parseSplitPlan(JSON.parse(row.plan));
+  if (!parsed.ok) throw new SplitStopped("残した案を読めません", { kind: "fatal" });
+  const work = { issue: request.issue, row, plan: parsed.plan, labels: issue.labels };
+  await buildAlone({ ...work, github, store, d }, issue.body ?? "", request.login);
+  return "split";
+}
+
+/** Issue を読まずに分かる、作らない理由。無ければ null */
+async function refusal(
+  request: SplitRequest,
+  row: SplitRow,
+  env: Env,
+  d: Deps,
+): Promise<string | null> {
+  if (row.plan_id === request.plan && row.finished_at !== null) return "finished";
+  const writer = await fetchWriter(env, request.login, d.fetch as typeof fetch, CALL_TIMEOUT_MS);
+  if (writer === null) throw new SplitStopped("書き手の権限を聞けませんでした", retry);
+  return writer ? null : "no-permission";
+}
+
+/** いちばん新しい案で、開いた Issue がまだ答えを待っているか（作り始めた後の続きなら、ラベルは問わない） */
+function approvable(
+  request: SplitRequest,
+  row: SplitRow,
+  issue: { state: string | null; labels: string[] },
+): boolean {
+  if (row.plan_id !== request.plan || issue.state !== "open") return false;
+  return row.approved_at !== null || humanHeld(labelFlags(issue.labels));
+}
+
+/** 同じ頼みが並んで届いても、1 つの受け手だけが作る */
+async function buildAlone(w: Work, body: string, login: string): Promise<void> {
+  const id = w.row.plan_id;
+  if (!(await w.store.lease(id, w.d.now())))
+    throw new SplitStopped("ほかの受け手が作っています", retry);
+  try {
+    await w.store.approve(id, login, w.d.now());
+    await build(w, body);
+  } finally {
+    await w.store.release(id);
+  }
+}
+
+async function build(w: Work, body: string): Promise<void> {
+  const made = await w.store.children(w.row.plan_id);
+  for (const child of splitOrder(w.plan.children) ?? []) {
+    const row = made.get(child.key) ?? (await create(w, child));
+    made.set(child.key, row);
+    if (row.linked_at === null) await link(w, child, row, made);
+  }
+  await (w.plan.rest === undefined
+    ? w.github.addLabels(w.issue, ["type:epic"])
+    : narrow(w, w.plan.rest, made, body));
+  // 止めていたラベルは最後に外す。先に外すと、Epic の印・前提が付く前に、係が次の回を起こす
+  const held = [LABELS.refine, LABELS.implement, LABELS.human, LABELS.answer, LABELS.help];
+  for (const name of held.filter((l) => w.labels.includes(l)))
+    await w.github.removeLabel(w.issue, name);
+  await w.store.finish(w.row.plan_id, w.d.now());
+}
+
+async function create(w: Work, child: SplitChild): Promise<SplitChildRow> {
+  const id = w.row.plan_id;
+  // 前にも認めて作り始めていれば、作れたのに答えを失った子があるかもしれない
+  const lost =
+    w.row.approved_at === null || w.row.author === null
+      ? null
+      : await w.github.lost(childMarker(w.issue, id, child.key), w.row.author);
+  const made =
+    lost ??
+    (await w.github.create({
+      title: child.title,
+      body: childBody(w.issue, id, child),
+      labels: [child.risk, child.effort],
+    }));
+  await w.store.addChild(id, child.key, made);
+  return { key: child.key, child: made.number, child_id: made.id, linked_at: null };
+}
+
+/** 優先度は最後に付ける（付くと係が拾えるので、前提を結ぶ前に着手させない） */
+async function link(
+  w: Work,
+  child: SplitChild,
+  row: SplitChildRow,
+  made: ReadonlyMap<string, SplitChildRow>,
+): Promise<void> {
+  for (const key of child.after) {
+    const before = made.get(key);
+    if (before !== undefined) await w.github.blockedBy(row.child, before.child_id);
+  }
+  await w.github.addSubIssue(w.row.parent ?? w.issue, row.child_id);
+  const priority = childPriority(w.labels);
+  if (priority !== null) await w.github.addLabels(row.child, [priority]);
+  await w.store.linked(w.row.plan_id, child.key, w.d.now());
+}
+
+/** 元の Issue を残りの仕事に狭め、足した兄弟のすべてを前提にする */
+async function narrow(
+  w: Work,
+  rest: NonNullable<SplitPlan["rest"]>,
+  made: ReadonlyMap<string, SplitChildRow>,
+  body: string,
+): Promise<void> {
+  for (const row of made.values()) await w.github.blockedBy(w.issue, row.child_id);
+  const next = restBody(w.row.plan_id, rest, body);
+  if (next !== null) await w.github.rewrite(w.issue, next);
+}

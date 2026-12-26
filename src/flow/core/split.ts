@@ -1,0 +1,234 @@
+/**
+ * 大きい Issue を子の Issue に分ける案。リファインメントの回が `/done`（blocked）の split で渡し、人が Issue のコメントで認めたら、
+ * 係が子の Issue を作る。案は係が D1 に持ち、GitHub の本文からは読まない（起票者が直せる本文を、認めた案として読まないため）。
+ */
+import * as v from "valibot";
+
+import { ASSESSABLE } from "./assessment.ts";
+import { positiveInt, record } from "./schema.ts";
+
+/** 1 回の分割で作る Issue の数の上限 */
+const MAX_CHILDREN = 8;
+
+/** GitHub のコメントの上限（65,536 字）より小さくする */
+const MAX_COMMENT = 60_000;
+
+/** 係の印（隠しコメント）を本文に紛れ込ませない */
+const safe = v.check((text: string) => !text.includes("<!--"), "隠しコメント（<!--）は書けない");
+const line = (max: number) =>
+  v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(max), v.regex(/^[^\r\n]*$/u), safe);
+const lines = v.pipe(v.array(line(300)), v.minLength(1), v.maxLength(12));
+const key = v.pipe(v.string(), v.regex(/^[a-z0-9][a-z0-9-]{0,29}$/u));
+
+const work = {
+  goal: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(1_000), safe),
+  tasks: lines,
+  acceptance: lines,
+};
+
+const ChildSchema = v.strictObject({
+  key,
+  title: line(200),
+  ...work,
+  after: v.optional(v.pipe(v.array(key), v.maxLength(MAX_CHILDREN)), []),
+  risk: v.picklist(ASSESSABLE.risk),
+  // これより大きい子は、分けたことにならない
+  effort: v.picklist(ASSESSABLE.effort.filter((name) => name !== "effort:huge")),
+});
+
+const CoverSchema = v.strictObject({
+  criterion: line(300),
+  by: v.pipe(v.array(key), v.minLength(1), v.maxLength(MAX_CHILDREN + 1)),
+});
+
+/** rest を covers の by で指す名前 */
+const REST = "rest";
+
+/**
+ * rest: もう Epic の子である Issue を分けるとき、元の Issue に残す仕事（孫を作らず、同じ Epic に兄弟を足す）。元の Issue は
+ * 足した兄弟がすべて終わってから進める。covers: 元の受入条件を、どの子が満たすか
+ */
+const PlanSchema = v.strictObject({
+  children: v.pipe(v.array(ChildSchema), v.minLength(1), v.maxLength(MAX_CHILDREN)),
+  rest: v.optional(v.strictObject(work)),
+  covers: v.pipe(v.array(CoverSchema), v.minLength(1), v.maxLength(30)),
+});
+
+export type SplitPlan = v.InferOutput<typeof PlanSchema>;
+export type SplitChild = SplitPlan["children"][number];
+
+/** 前の子が先に来る順。循環していれば null */
+export function splitOrder(children: readonly SplitChild[]): SplitChild[] | null {
+  const ordered: SplitChild[] = [];
+  const done = new Set<string>();
+  while (ordered.length < children.length) {
+    const next = children.find((c) => !done.has(c.key) && c.after.every((k) => done.has(k)));
+    if (next === undefined) return null;
+    done.add(next.key);
+    ordered.push(next);
+  }
+  return ordered;
+}
+
+function planErrors(plan: SplitPlan): string[] {
+  const keys = new Set(plan.children.map((c) => c.key));
+  const targets = new Set([...keys, ...(plan.rest === undefined ? [] : [REST])]);
+  const errors: [boolean, string][] = [
+    [keys.size !== plan.children.length, "children の key が重なっている"],
+    [keys.has(REST), `children の key に ${REST} は使えない`],
+    [
+      plan.children.some((c) => c.after.some((k) => !keys.has(k))),
+      "after が、children に無い key を指している",
+    ],
+    [
+      plan.covers.some((c) => c.by.some((k) => !targets.has(k))),
+      "covers の by が、無い key を指している",
+    ],
+    [
+      plan.rest === undefined && plan.children.length < 2,
+      "rest が無いときは children が 2 つ以上要る",
+    ],
+  ];
+  const found = errors.filter(([hit]) => hit).map(([, text]) => text);
+  if (found.length === 0 && splitOrder(plan.children) === null) return ["after が循環している"];
+  return found;
+}
+
+/** 合わないところは、回が直して呼び直せるように文で返す */
+export function parseSplitPlan(
+  input: unknown,
+): { ok: true; plan: SplitPlan } | { ok: false; errors: string[] } {
+  const parsed = v.safeParse(PlanSchema, input);
+  if (!parsed.success) {
+    const errors = parsed.issues.map((i) => `${v.getDotPath(i) ?? "split"}: ${i.message}`);
+    return { ok: false, errors: errors.slice(0, 10) };
+  }
+  const errors = planErrors(parsed.output);
+  if (errors.length > 0) return { ok: false, errors };
+  return splitComment({ issue: 1, id: "0".repeat(12), plan: parsed.output }).length > MAX_COMMENT
+    ? { ok: false, errors: ["案が長すぎる（コメントに収まらない）"] }
+    : { ok: true, plan: parsed.output };
+}
+
+/** 案の番号の元。回を入れるので、直した案は中身が同じでも別の番号になる */
+export const splitSeed = (issue: number, run: number, plan: SplitPlan): string =>
+  JSON.stringify([issue, run, plan]);
+
+const PLAN_ID = /^[0-9a-f]{12}$/u;
+const APPROVAL = /^\/split ([0-9a-f]{12})$/u;
+
+const PlanIdSchema = v.pipe(v.string(), v.regex(PLAN_ID));
+
+/** 認めるコメントなら、認めた案の番号。ほかの文があるコメントは、直してほしい点を書いた答えとして扱う */
+export const approvedPlan = (body: string): string | null =>
+  APPROVAL.exec(body.trim())?.[1] ?? null;
+
+const bullets = (items: readonly string[]): string[] => items.map((item) => `- ${item}`);
+
+const workLines = (w: { goal: string; tasks: string[]; acceptance: string[] }): string[] => [
+  "## 目的",
+  "",
+  w.goal,
+  "",
+  "## すること",
+  "",
+  ...bullets(w.tasks),
+  "",
+  "## 受入条件",
+  "",
+  ...bullets(w.acceptance),
+];
+
+const details = (summary: string, body: readonly string[]): string[] => [
+  "<details>",
+  `<summary>${summary}</summary>`,
+  "",
+  ...body,
+  "",
+  "</details>",
+  "",
+];
+
+/** 認めてもらうための案のコメント */
+export function splitComment(o: { issue: number; id: string; plan: SplitPlan }): string {
+  const { children, rest, covers } = o.plan;
+  const at = new Map([
+    ...children.map((c, i): [string, string] => [c.key, String(i + 1)]),
+    [REST, "この Issue"],
+  ]);
+  const names = (keys: readonly string[]) => keys.map((k) => at.get(k) ?? k).join("・");
+  return [
+    `<!-- routines-metrics:split issue=${o.issue} plan=${o.id} -->`,
+    `この Issue は 1 回の実装には大きいので、次の ${children.length} 個の Issue に分ける案を作りました。まだ何も作っていません。`,
+    "",
+    ...children.map((c, i) => {
+      const after = c.after.length === 0 ? "" : `・${names(c.after)} の後`;
+      return `${i + 1}. **${c.title}**（\`${c.effort}\`・\`${c.risk}\`${after}）`;
+    }),
+    "",
+    rest === undefined
+      ? "認めると、この Issue は Epic（`type:epic`）になり、上の Issue がその子になります。"
+      : "認めると、上の Issue を同じ Epic に足します。この Issue は残りの仕事に狭め、上がすべて終わってから進めます。",
+    "",
+    "### 決めてください",
+    "",
+    "- 認めるなら、次の 1 行だけをコメントします（書き込みの権限がある人だけ）。",
+    "",
+    "  ```",
+    `  /split ${o.id}`,
+    "  ```",
+    "",
+    "- 直してほしいなら、直す点をふつうの文でコメントします。案を作り直します。",
+    "",
+    ...details(
+      "元の受入条件の割り当て",
+      bullets(covers.map((c) => `${c.criterion} → ${names(c.by)}`)),
+    ),
+    ...children.flatMap((c, i) => details(`${i + 1} の中身`, workLines(c))),
+    ...(rest === undefined ? [] : details("この Issue に残す仕事", workLines(rest))),
+  ].join("\n");
+}
+
+/** 子の本文の 1 行め。作った後に答えを失ったとき、同じ子を 2 つ作らないために照らす */
+export const childMarker = (issue: number, id: string, childKey: string): string =>
+  `<!-- routines-metrics:split-child issue=${issue} plan=${id} key=${childKey} -->`;
+
+export const childBody = (issue: number, id: string, child: SplitChild): string =>
+  [
+    childMarker(issue, id, child.key),
+    `#${issue} を分けた Issue です。`,
+    "",
+    ...workLines(child),
+  ].join("\n");
+
+const restMarker = (id: string): string => `<!-- routines-metrics:split-rest plan=${id} -->`;
+
+/** 残りの仕事に狭めた元の Issue の本文。書いた後の呼び直しでは、元の本文を重ねて包まない */
+export function restBody(
+  id: string,
+  rest: NonNullable<SplitPlan["rest"]>,
+  before: string,
+): string | null {
+  if (before.startsWith(restMarker(id))) return null;
+  return [restMarker(id), ...workLines(rest), "", ...details("分ける前の本文", [before])].join(
+    "\n",
+  );
+}
+
+const SplitRequestSchema = record({
+  kind: v.literal("split-issue"),
+  issue: positiveInt,
+  plan: PlanIdSchema,
+  login: v.pipe(v.string(), v.minLength(1), v.maxLength(39)),
+});
+
+/** 認めるコメントから、写しのキューに積む頼み。書き手の権限は受け手が確かめる */
+export type SplitRequest = v.InferOutput<typeof SplitRequestSchema>;
+
+export const isSplitRequest = (x: unknown): x is SplitRequest => v.is(SplitRequestSchema, x);
+
+/** 子に付ける優先度。`priority:p0` は人だけの印なので、いちばん近い p1 にする */
+export function childPriority(labels: readonly string[]): string | null {
+  if (labels.includes("priority:p0")) return "priority:p1";
+  return ASSESSABLE.priority.find((name) => labels.includes(name)) ?? null;
+}

@@ -1,0 +1,157 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import {
+  approvedPlan,
+  childBody,
+  childPriority,
+  parseSplitPlan,
+  restBody,
+  splitComment,
+  splitOrder,
+} from "../../src/flow/core/split.ts";
+import { splitRequestOf } from "../../src/github/core/split-approval.ts";
+
+const child = (key: string, over: Record<string, unknown> = {}) => ({
+  key,
+  title: `${key} を足す`,
+  goal: "使えるようにする",
+  tasks: ["足す"],
+  acceptance: ["テストが通る"],
+  risk: "risk:moderate",
+  effort: "effort:medium",
+  ...over,
+});
+
+const plan = (over: Record<string, unknown> = {}) => ({
+  children: [child("api", { after: ["store"] }), child("store")],
+  covers: [{ criterion: "登録できる", by: ["store", "api"] }],
+  ...over,
+});
+
+const errorsOf = (input: unknown): string => {
+  const parsed = parseSplitPlan(input);
+  return parsed.ok ? "" : parsed.errors.join("\n");
+};
+
+const parsedPlan = (input: unknown) => {
+  const parsed = parseSplitPlan(input);
+  assert.ok(parsed.ok);
+  return parsed.plan;
+};
+
+describe("parseSplitPlan", () => {
+  it("形の合う案を受け、前の子が先に来る順に並べる", () => {
+    const order = splitOrder(parsedPlan(plan()).children);
+    assert.deepEqual(
+      order?.map((c) => c.key),
+      ["store", "api"],
+    );
+  });
+
+  it("9 個以上・1 個だけ・大きすぎる子は受けない", () => {
+    const many = Array.from({ length: 9 }, (_, i) => child(`c${i}`));
+    const covers = [{ criterion: "登録できる", by: ["c0"] }];
+    assert.notEqual(errorsOf(plan({ children: many, covers })), "");
+    assert.equal(errorsOf(plan({ children: many.slice(0, 8), covers })), "");
+    assert.match(errorsOf(plan({ children: many.slice(0, 1), covers })), /2 つ以上/u);
+    const huge = [child("c0", { effort: "effort:huge" }), child("c1")];
+    assert.match(errorsOf(plan({ children: huge, covers })), /effort/u);
+  });
+
+  it("残す仕事があれば、子は 1 個でもよい", () => {
+    const { goal, tasks, acceptance } = child("x");
+    const rest = { goal, tasks, acceptance };
+    const covers = [{ criterion: "登録できる", by: ["store", "rest"] }];
+    assert.equal(errorsOf({ children: [child("store")], rest, covers }), "");
+  });
+
+  it("循環・無い key・重なった key・割り当ての無い受入条件を断る", () => {
+    const looped = [child("api", { after: ["store"] }), child("store", { after: ["api"] })];
+    assert.match(errorsOf(plan({ children: looped })), /循環/u);
+    const unknown = [child("api", { after: ["none"] }), child("store")];
+    assert.match(errorsOf(plan({ children: unknown })), /無い key/u);
+    assert.match(errorsOf(plan({ children: [child("api"), child("api")] })), /重なって/u);
+    assert.match(errorsOf(plan({ covers: [{ criterion: "x", by: ["rest"] }] })), /covers/u);
+    assert.notEqual(errorsOf(plan({ covers: [{ criterion: "x", by: [] }] })), "");
+    assert.notEqual(errorsOf(plan({ covers: [] })), "");
+  });
+
+  it("係の印になる隠しコメントを、どの文にも書かせない", () => {
+    const forged = "<!-- routines-metrics:main-ci sha=0 -->";
+    assert.notEqual(errorsOf(plan({ children: [child("a", { goal: forged }), child("b")] })), "");
+    assert.notEqual(errorsOf(plan({ covers: [{ criterion: forged, by: ["api"] }] })), "");
+  });
+
+  it("コメントに収まらない案を断る", () => {
+    const long = Array.from({ length: 12 }, () => "あ".repeat(300));
+    const children = Array.from({ length: 8 }, (_, i) =>
+      child(`c${i}`, { tasks: long, acceptance: long, goal: "あ".repeat(1_000) }),
+    );
+    const covers = [{ criterion: "登録できる", by: ["c0"] }];
+    assert.match(errorsOf(plan({ children, covers })), /長すぎる/u);
+  });
+});
+
+describe("案のコメントと本文", () => {
+  const id = "0123456789ab";
+
+  it("認める 1 行と順番を書き、その 1 行を認めるコメントとして読む", () => {
+    const comment = splitComment({ issue: 7, id, plan: parsedPlan(plan()) });
+    assert.match(comment, /^<!-- routines-metrics:split /u);
+    assert.match(comment, /1\. \*\*api を足す\*\*.*2 の後/u);
+    assert.ok(comment.includes(`/split ${id}`));
+    assert.equal(approvedPlan(` /split ${id}\n`), id);
+  });
+
+  it("引用や、ほかの文のあるコメントは、認めたと読まない", () => {
+    for (const body of [`/split ${id} でよい`, `> /split ${id}`, "/split", "/split XYZ", "はい"])
+      assert.equal(approvedPlan(body), null, body);
+  });
+
+  it("狭めた本文は、2 回めに包み直さない", () => {
+    const { goal, tasks, acceptance } = child("x");
+    const next = restBody(id, { goal, tasks, acceptance }, "元の文");
+    assert.ok(next?.includes("元の文"));
+    assert.equal(restBody(id, { goal, tasks, acceptance }, next ?? ""), null);
+  });
+
+  it("子の本文に、照らすための印と元の Issue を書く", () => {
+    const [first] = parsedPlan(plan()).children;
+    assert.match(childBody(7, id, first!), /^<!-- routines-metrics:split-child issue=7 .*key=api/u);
+  });
+});
+
+describe("childPriority", () => {
+  it("元の優先度を写し、p0 は p1 にする", () => {
+    assert.equal(childPriority(["type:feat", "priority:p3"]), "priority:p3");
+    assert.equal(childPriority(["priority:p0", "priority:p2"]), "priority:p1");
+    assert.equal(childPriority([]), null);
+  });
+});
+
+describe("splitRequestOf", () => {
+  const event = (over: Record<string, unknown> = {}, action = "created") => ({
+    action,
+    issue: { number: 7 },
+    comment: { body: "/split 0123456789ab", user: { login: "Someone", type: "User" } },
+    ...over,
+  });
+
+  it("人が新しく書いた認めるコメントだけを頼みにする", () => {
+    assert.deepEqual(splitRequestOf("issue_comment", event()), {
+      kind: "split-issue",
+      issue: 7,
+      plan: "0123456789ab",
+      login: "someone",
+    });
+    assert.equal(splitRequestOf("issues", event()), null);
+    assert.equal(splitRequestOf("issue_comment", event({}, "edited")), null);
+    const pull = event({ issue: { number: 7, pull_request: {} } });
+    assert.equal(splitRequestOf("issue_comment", pull), null);
+    const bot = event({
+      comment: { body: "/split 0123456789ab", user: { login: "x", type: "Bot" } },
+    });
+    assert.equal(splitRequestOf("issue_comment", bot), null);
+  });
+});

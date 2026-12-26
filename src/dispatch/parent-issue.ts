@@ -1,5 +1,7 @@
 import { isShadow } from "../director/contract.ts";
 import {
+  droppedChildren,
+  parentAskComment,
   parentCloseComment,
   type ParentIssueRequest,
   parentReopenComment,
@@ -20,8 +22,8 @@ type Call = { github: ReturnType<typeof writeClient>; attempts: number; d: Deps 
 
 type Context = { env: Env; d: Deps };
 
-/** 書く親と、書く中身。書かないなら、そのときの結果 */
-type Plan = { parent: number; body: string; state: "open" | "closed" } | Outcome;
+/** 書く親と、書く中身（state が null なら、コメントだけ）。書かないなら、そのときの結果 */
+type Plan = { parent: number; body: string; state: "open" | "closed" | null } | Outcome;
 
 type Step<R> = {
   /** ログの見出し */
@@ -35,7 +37,8 @@ const REOPEN: Step<ParentReopenRequest> = { name: "親の Issue を開け直す"
 
 /**
  * 子の Issue が閉じたときに、子がすべて閉じた親を閉じる頼みの受け手（積むのは受け口。src/ingest/ingest.ts）。
- * 親は `GET /issues/{子}/parent` の 1 回で読む（子の数・本文・ラベル・状態がすべて入る）。影のときは書かずに、
+ * 親は `GET /issues/{子}/parent` で読み（子の数・本文・ラベル・状態が入る）、閉じてよければ、見送りで閉じた子が無いかを子の一覧で
+ * 確かめる（あれば閉じずにコメントで聞く）。影のときは書かずに、
  * 書くはずだった中身をログに残して捨てる。親が閉じていれば書かないので、同じ頼みを 2 回受けても結果は同じ。
  * 上限と 5xx は遅らせて受け直し、ほかの失敗はあきらめる。結果はログに残す
  * （D1 の github_writes の kind は CHECK で label・ready に限られる）
@@ -147,7 +150,32 @@ async function planClose(call: Call, request: ParentIssueRequest): Promise<Plan>
   if (!("body" in found)) return found;
   const verdict = parentVerdict(found.body);
   if (!verdict.close) return unchanged(verdict.reason);
-  return { parent: verdict.parent, body: parentCloseComment(request.child), state: "closed" };
+  return (
+    (await planAsk(call, verdict.parent)) ?? {
+      parent: verdict.parent,
+      body: parentCloseComment(request.child),
+      state: "closed",
+    }
+  );
+}
+
+/** 見送りで閉じた子があれば、閉じずに聞く。無ければ null（閉じてよい） */
+async function planAsk(call: Call, parent: number): Promise<Plan | null> {
+  const { client, repo } = call.github;
+  const children = await githubCall(
+    call.d,
+    () =>
+      client.request("GET /repos/{owner}/{repo}/issues/{issue_number}/sub_issues", {
+        ...repo,
+        issue_number: parent,
+        per_page: 100,
+      }),
+    call.attempts,
+  );
+  if (children.verdict.kind !== "ok")
+    return { verdict: children.verdict, detail: "written", reason: "read-failed" };
+  const dropped = droppedChildren(children.body);
+  return dropped.length === 0 ? null : { parent, body: parentAskComment(dropped), state: null };
 }
 
 async function planReopen(call: Call, request: ParentReopenRequest): Promise<Plan> {
@@ -190,7 +218,7 @@ async function readComments(
 /** コメント → 状態の順に書く（理由を残してから閉じ・開ける） */
 async function writeParent(
   { github: { client, repo }, attempts, d }: Call,
-  { parent, body, state }: { parent: number; body: string; state: "open" | "closed" },
+  { parent, body, state }: { parent: number; body: string; state: "open" | "closed" | null },
 ): Promise<Outcome> {
   const comment = await githubCall(
     d,
@@ -204,6 +232,7 @@ async function writeParent(
   );
   if (comment.verdict.kind !== "ok")
     return { verdict: comment.verdict, detail: "written", reason: "comment-failed" };
+  if (state === null) return { verdict: comment.verdict, detail: "written", reason: "asked" };
   const patch = await githubCall(
     d,
     () =>

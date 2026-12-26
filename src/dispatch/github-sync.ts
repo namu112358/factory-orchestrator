@@ -1,4 +1,5 @@
 import { isShadow, type BeginLabel } from "../director/contract.ts";
+import { isSplitRequest } from "../flow/core/split.ts";
 import { isMainCiRequest } from "../github/core/main-ci-request.ts";
 import { isParentIssueRequest, isParentReopenRequest } from "../github/core/parent-issue.ts";
 import { isLabelSetupRequest } from "../repository/core/installation.ts";
@@ -21,11 +22,12 @@ import { syncLabels } from "./labels.ts";
 import { handleMainCiIssue } from "./main-ci-issue.ts";
 import { handleParentIssue, handleParentReopen } from "./parent-issue.ts";
 import { handleReady } from "./ready.ts";
+import { handleSplit } from "./split-issue.ts";
 import { handleStatus } from "./status.ts";
 import { handleUpdateBranch } from "./update-branch.ts";
 import { failedCall, recordWrite, type WriteOutcome } from "./write.ts";
 
-/** ラベルの写しでない件（Ready・状態・コメント・土台の取り込み・土台の CI の Issue・親の Issue・ラベルを作る頼み）を受けたら true */
+/** ラベルの写しでない件（Ready・状態・コメント・土台の取り込み・土台の CI の Issue・親の Issue・分割・ラベルを作る頼み）を受けたら true */
 async function handleOtherKind(
   message: Message<unknown>,
   env: Env,
@@ -37,10 +39,18 @@ async function handleOtherKind(
   else if (isStatusRequest(body)) await handleStatus(message, body, env, d);
   else if (isCommentRequest(body)) await handleComment(message, body, env, d);
   else if (isUpdateBranchRequest(body)) await handleUpdateBranch(message, body, env, d);
-  else if (isMainCiRequest(body)) await handleMainCiIssue(message, body, env, d);
+  else if (isLabelSetupRequest(body)) await handleLabelSetup(message, env, d);
+  else return handleIssueKind(message, env, d);
+  return true;
+}
+
+/** Issue そのものを作る・閉じる・開ける件を受けたら true */
+async function handleIssueKind(message: Message<unknown>, env: Env, d: Deps): Promise<boolean> {
+  const body = message.body;
+  if (isMainCiRequest(body)) await handleMainCiIssue(message, body, env, d);
   else if (isParentIssueRequest(body)) await handleParentIssue(message, body, env, d);
   else if (isParentReopenRequest(body)) await handleParentReopen(message, body, env, d);
-  else if (isLabelSetupRequest(body)) await handleLabelSetup(message, env, d);
+  else if (isSplitRequest(body)) await handleSplit(message, body, env, d);
   else return false;
   return true;
 }

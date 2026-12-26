@@ -95,6 +95,19 @@ export function parentVerdict(json: unknown): ParentVerdict {
   return reason === null ? { close: true, parent: p.number } : { close: false, reason };
 }
 
+const childRows = rows(nested({ number: id, state_reason: text }));
+
+/** `GET /repos/{owner}/{repo}/issues/{親}/sub_issues` の答えから、見送り（not planned）で閉じた子の番号 */
+export const droppedChildren = (json: unknown): number[] =>
+  v
+    .parse(childRows, json)
+    .filter(present)
+    .flatMap((c) => (c.state_reason === "not_planned" && c.number !== null ? [c.number] : []));
+
+/** 見送った子がある親は、目的を満たしたかが係に分からないので、閉じずに人に聞く */
+export const parentAskComment = (dropped: readonly number[]): string =>
+  `子の Issue がすべて閉じましたが、${dropped.map((n) => `#${n}`).join("・")} は見送りで閉じています。残りの仕事が無ければ、この Issue を閉じてください。あれば、子の Issue を足してください。`;
+
 /** 親に残す理由 */
 export const parentCloseComment = (child: number): string =>
   `子の Issue #${child} が閉じ、子の Issue がすべて閉じたので、この Issue を閉じます。`;

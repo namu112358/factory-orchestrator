@@ -177,6 +177,7 @@ describe("checkDone（終わりを受けられるかだけを答える）", () =
       outcome: "pr-created",
       repeated: false,
       owner: "someone",
+      job: "implement",
     });
     expect(await check({ ...base, outcome: "refined" })).toEqual({
       ok: false,

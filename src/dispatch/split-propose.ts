@@ -1,0 +1,77 @@
+import { isShadow } from "../director/contract.ts";
+import { splitComment, type SplitPlan, splitSeed } from "../flow/core/split.ts";
+import { rejectJson } from "../ingest/rejection.ts";
+import type { Deps } from "./deps.ts";
+import { SplitClient } from "./split-client.ts";
+import { SplitStore } from "./split-store.ts";
+
+type Proposal = { issue: number; run: number; plan: SplitPlan };
+
+async function planId(issue: number, run: number, plan: SplitPlan): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(splitSeed(issue, run, plan)),
+  );
+  return new Uint8Array(digest).toHex().slice(0, 12);
+}
+
+const unavailable = () =>
+  Response.json({ error: "分割の案を残せませんでした", reason: "split-failed" }, { status: 502 });
+
+/** 孫を作らないよう、Epic の子なら rest を求め、そうでなければ断る */
+function misfit(plan: SplitPlan, parent: number | null): Response | null {
+  if ((plan.rest !== undefined) === (parent !== null)) return null;
+  return rejectJson(
+    parent === null
+      ? "親の無い Issue なので、split に rest は付けません"
+      : "もう Epic の子なので、split に rest（この Issue に残す仕事）が要ります",
+    400,
+    "bad-shape",
+  );
+}
+
+async function record(o: Proposal, env: Env, deps: Deps): Promise<number | Response> {
+  const store = new SplitStore(env, o.issue);
+  if (await store.alreadySplit())
+    return rejectJson("もう 1 度分けた Issue なので、これ以上は分けません", 409, "already-split");
+  const github = await SplitClient.open(env, deps, 1);
+  const parent = await github.parent(o.issue);
+  return misfit(o.plan, parent) ?? (await write(o, parent, { store, github, now: deps.now() }));
+}
+
+async function write(
+  o: Proposal,
+  parent: number | null,
+  { store, github, now }: { store: SplitStore; github: SplitClient; now: number },
+): Promise<number | Response> {
+  const id = await planId(o.issue, o.run, o.plan);
+  await store.propose({ id, run: o.run, plan: o.plan, parent }, now);
+  // コメントを書いた後に答えを失った呼び直し
+  const before = await store.latest();
+  if (before?.plan_id === id && before.comment_id !== null) return before.comment_id;
+  const comment = await github.comment(o.issue, splitComment({ issue: o.issue, id, plan: o.plan }));
+  if (comment === null) return unavailable();
+  await store.commented(id, comment.id, comment.author);
+  return comment.id;
+}
+
+/**
+ * `/done` の split を D1 に残し、認めてもらうコメントを書いて、その番号を返す（人の番の DM が、問いのコメントと同じに文を出す）。
+ * 残せなければ 502 で、回は終わらない。影では書かずに null
+ */
+export async function proposeSplit(
+  o: Proposal,
+  env: Env,
+  deps: Deps,
+): Promise<number | Response | null> {
+  if (isShadow(env.DIRECTOR_MODE)) {
+    console.warn("影なので、分割の案を書かずに捨てます", o.issue);
+    return null;
+  }
+  try {
+    return await record(o, env, deps);
+  } catch (error) {
+    console.error("分割の案を残せませんでした", o.issue, error);
+    return unavailable();
+  }
+}

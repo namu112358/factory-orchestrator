@@ -14,6 +14,8 @@
  *   黙って外す）。
  * - `POST /repos/{owner}/{repo}/pulls/{n}/requested_reviewers`（`{ reviewers }`）: レビューを頼んで 201。PR の作者（`author`。
  *   無ければ係の bot）その人なら、本物と同じに 422。
+ * - `POST /repos/{owner}/{repo}/issues/{n}/sub_issues`・`.../dependencies/blocked_by`（番号でなく Issue の id を渡す）: 親（`parents`）・
+ *   前提（`dependencies`）を結んで 201。もう結んであれば 422。GET で一覧
  *
  * 読む口（毎時の突き合わせが呼ぶ。ラベルは書く口と同じものを返す）:
  * - `GET /repos/{owner}/{repo}/issues?state=open&per_page=&page=`: 開いている Issue とラベル（`bodies` に置いた Issue は本文も）
@@ -91,6 +93,14 @@ export const FAKE_REPOSITORY = "owner/repo";
 
 export const FAKE_INSTALLATION_ID = 77;
 
+/** 係の App のアカウント（コメントと Issue を書く） */
+const FAKE_BOT = "n-factory-orchestrator[bot]";
+
+/** Issue の id は、番号と取り違えたら分かるようにずらす */
+export const FAKE_ID_BASE = 1_000_000;
+
+const JOIN_PATH = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/(sub_issues|dependencies\/blocked_by)$/u;
+
 /** 本物のトークンではない */
 export const FAKE_INSTALLATION_TOKEN = "fake-installation-token";
 
@@ -131,6 +141,8 @@ export class FakeGithub {
       details_url?: string;
     }[]
   >();
+  /** Issue → 前提（POST /issues/{n}/dependencies/blocked_by で結んだもの） */
+  readonly dependencies = new Map<number, number[]>();
   /** 子 → 親 */
   readonly parents = new Map<number, number>();
   /** 置いた Issue だけ、Issue の答えに body が入る */
@@ -276,17 +288,29 @@ export class FakeGithub {
       const issue = Number(commented[1]);
       const body = await request.json<{ body?: string }>();
       this.addComment(issue, String(body.body ?? ""));
-      return Response.json({ id: this.comments.get(issue)?.length }, { status: 201 });
+      return Response.json(
+        { id: this.comments.get(issue)?.length, user: { login: FAKE_BOT } },
+        { status: 201 },
+      );
     }
     if (request.method === "POST" && /^\/repos\/[^/]+\/[^/]+\/issues$/u.test(pathname)) {
       return this.createIssue(request);
     }
+    const joined = JOIN_PATH.exec(pathname);
+    if (request.method === "POST" && joined)
+      return this.join(Number(joined[1]), joined[2] === "sub_issues", request);
     const patched = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)$/u.exec(pathname);
     if (request.method === "PATCH" && patched) {
       const issue = Number(patched[1]);
       if (!this.labels.has(issue)) return Response.json({ message: "Not Found" }, { status: 404 });
-      const body = await request.json<{ status?: string; state?: string; state_reason?: string }>();
+      const body = await request.json<{
+        status?: string;
+        state?: string;
+        state_reason?: string;
+        body?: string;
+      }>();
       this.patchState(issue, body);
+      if (body.body !== undefined) this.bodies.set(issue, body.body);
       const category: Record<string, string> = {
         Backlog: "backlog",
         Todo: "planned",
@@ -332,8 +356,22 @@ export class FakeGithub {
     const labels = body.labels ?? [];
     this.labels.set(number, new Set(labels));
     this.bodies.set(number, body.body);
+    this.authors.set(number, { login: FAKE_BOT, association: "NONE", type: "Bot" });
     this.created.push({ number, title: body.title, body: body.body, labels });
     return Response.json(this.issueJson(number), { status: 201 });
+  }
+
+  /** 親（sub_issues）・前提（blocked_by）を結ぶ。本物と同じに、もう結んであれば 422 */
+  private async join(issue: number, sub: boolean, request: Request): Promise<Response> {
+    const body = await request.json<{ sub_issue_id?: number; issue_id?: number }>();
+    const other = ((sub ? body.sub_issue_id : body.issue_id) ?? 0) - FAKE_ID_BASE;
+    if (!this.labels.has(other)) return Response.json({ message: "Not Found" }, { status: 404 });
+    const before = this.dependencies.get(issue) ?? [];
+    if (sub ? this.parents.has(other) : before.includes(other))
+      return Response.json({ message: "Validation Failed" }, { status: 422 });
+    if (sub) this.parents.set(other, issue);
+    else this.dependencies.set(issue, [...before, other]);
+    return Response.json(this.issueJson(issue), { status: 201 });
   }
 
   private echo(issue: number, label: string, action: "labeled" | "unlabeled"): void {
@@ -434,6 +472,7 @@ export class FakeGithub {
 
   private issueJson(issue: number) {
     return {
+      id: FAKE_ID_BASE + issue,
       number: issue,
       state: this.closed.has(issue) ? "closed" : "open",
       labels: this.labelsOf(issue).map((name) => ({ name })),
@@ -471,6 +510,13 @@ export class FakeGithub {
 
   private belowIssue(issue: number, kind: string | undefined, query: URLSearchParams): Response {
     if (kind === "parent") return this.parentJson(issue);
+    if (kind === "sub_issues" || kind === "dependencies/blocked_by") {
+      const found =
+        kind === "sub_issues"
+          ? [...this.parents].filter(([, p]) => p === issue).map(([c]) => c)
+          : (this.dependencies.get(issue) ?? []);
+      return Response.json(found.map((n) => this.issueJson(n)));
+    }
     return this.commentsJson(issue, query.get("since"));
   }
 
@@ -514,10 +560,11 @@ export class FakeGithub {
     if (path === "/issues") {
       const perPage = Number(query.get("per_page") ?? 30);
       const page = Number(query.get("page") ?? 1);
+      const all = query.get("state") === "all";
       const closed = query.get("state") === "closed";
       const wanted = (query.get("labels") ?? "").split(",").filter((l) => l !== "");
       const found = [...this.labels.keys()]
-        .filter((issue) => this.closed.has(issue) === closed)
+        .filter((issue) => all || this.closed.has(issue) === closed)
         .filter((issue) => wanted.every((l) => this.labels.get(issue)?.has(l)))
         .toSorted((a, b) => b - a);
       return Response.json(
@@ -540,7 +587,9 @@ export class FakeGithub {
       const issue = Number(issueLabels[1]);
       return Response.json(this.labelsOf(issue).map((name) => ({ name })));
     }
-    const below = /^\/issues\/(\d+)\/(parent|comments)$/u.exec(path);
+    const below = /^\/issues\/(\d+)\/(parent|comments|sub_issues|dependencies\/blocked_by)$/u.exec(
+      path,
+    );
     if (below) return this.belowIssue(Number(below[1]), below[2], query);
     const one = /^\/issues\/(\d+)$/u.exec(path);
     if (one) {
