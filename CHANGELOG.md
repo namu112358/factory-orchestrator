@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.20.0](https://github.com/namu112358/factory-orchestrator/compare/v0.19.0...v0.20.0) (2026-12-26)
+
+
+### 足したこと
+
+* **console:** アカウントの切り替えを、メニューの一番上に移す ([#975](https://github.com/namu112358/factory-orchestrator/issues/975)) ([b8c1956](https://github.com/namu112358/factory-orchestrator/commit/b8c195680176a9488bc63b1eac2bb4b166daaf5c))
+* **console:** 見立てのラベルを GitHub に付けるかを、管理画面から切り替えられるようにする ([#976](https://github.com/namu112358/factory-orchestrator/issues/976)) ([6168563](https://github.com/namu112358/factory-orchestrator/commit/616856313c6552497892c87b70a727257b476762))
+* **director:** 必須のチェックが付かない PR を、間隔を延ばしながら動かし直し続ける ([#980](https://github.com/namu112358/factory-orchestrator/issues/980)) ([5ae8dc0](https://github.com/namu112358/factory-orchestrator/commit/5ae8dc0f0119616117e2b14216d0692ee39a9827))
+
+
+### 直したこと
+
+* **ingest:** 台帳に、費用の記録が無い回の数を出す ([#979](https://github.com/namu112358/factory-orchestrator/issues/979)) ([6614b73](https://github.com/namu112358/factory-orchestrator/commit/6614b73156b585e733a41533736287250ee9ec7e))
+
 ## [0.19.0](https://github.com/namu112358/factory-orchestrator/compare/v0.18.0...v0.19.0) (2026-12-26)
 
 
