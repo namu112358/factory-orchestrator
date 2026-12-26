@@ -43,5 +43,8 @@ export const LABEL_RESULT_WORDS: Record<string, string> = {
   "gave-up": "あきらめた",
 };
 
+/** 見立てのラベルを GitHub に付けるか */
+export const LABEL_WRITE_WORDS = { false: "記録だけ", true: "GitHub に付ける" } as const;
+
 export const formatTime = (ms: number): string =>
   new Date(ms).toLocaleString("ja-JP", { dateStyle: "medium", timeStyle: "short" });

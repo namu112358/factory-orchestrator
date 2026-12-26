@@ -10,6 +10,21 @@ import { adminApi, openAt } from "./support.tsx";
 const CLAUDE = "/api/accounts/acme/claude";
 const API_KEY = "sk-ant-test-not-a-real-key-QX77";
 const KEY = { key_tail: "QX77", updated_at: 1_800_000_000_000, updated_by: "boss", current: true };
+const LABELS = "/api/accounts/acme/labels";
+const writes = (over: Record<string, unknown> = {}, admin = true) => ({
+  admin,
+  repositories: [
+    {
+      repository: "Acme/app",
+      mode: "live",
+      write: null,
+      changed_by: null,
+      changed_at: null,
+      ...over,
+    },
+  ],
+});
+const labelsApi = () => adminApi().on(`GET ${LABELS}`, writes());
 const claude = (over: Record<string, unknown> = {}) => ({
   admin: true,
   ready: true,
@@ -25,7 +40,7 @@ afterEach(() => {
 
 describe("ラベル付け", () => {
   it("キーを登録すると、入力欄を空にし、末尾だけを出す", async () => {
-    const api = adminApi().on(`GET ${CLAUDE}`, claude());
+    const api = labelsApi().on(`GET ${CLAUDE}`, claude());
     await openAt("/labels");
     const field = await screen.findByLabelText<HTMLInputElement>("新しいキー");
     expect(field.type).toBe("password");
@@ -39,7 +54,7 @@ describe("ラベル付け", () => {
   });
 
   it("断られたら理由を出し、キーは残さない", async () => {
-    adminApi()
+    labelsApi()
       .on(`GET ${CLAUDE}`, claude())
       .on(`PUT ${CLAUDE}`, { error: "Claude API に断られました" }, 400);
     await openAt("/labels");
@@ -51,7 +66,7 @@ describe("ラベル付け", () => {
   });
 
   it("消す前に確かめる", async () => {
-    const api = adminApi()
+    const api = labelsApi()
       .on(`GET ${CLAUDE}`, claude({ key: KEY }))
       .on(`DELETE ${CLAUDE}`, { removed: 1 });
     await openAt("/labels");
@@ -92,18 +107,77 @@ describe("ラベル付け", () => {
       labels: "effort:m,priority:p2",
       added: "effort:m",
     };
-    adminApi().on(
-      `GET ${CLAUDE}`,
-      claude({ admin: false, key: KEY, runs: [run, failed, written] }),
-    );
+    labelsApi()
+      .on(`GET ${LABELS}`, writes({}, false))
+      .on(`GET ${CLAUDE}`, claude({ admin: false, key: KEY, runs: [run, failed, written] }));
     await openAt("/labels");
     expect(await screen.findByText("Acme/app#7")).toBeTruthy();
-    expect(screen.getByText("記録だけ")).toBeTruthy();
+    expect(
+      screen.getByText("記録だけ"),
+      "管理しない人には切り替えを出さないので、記録の 1 つだけ",
+    ).toBeTruthy();
     expect(screen.getByText("risk:low")).toBeTruthy();
     expect(screen.getByText("キーを断られた（401）")).toBeTruthy();
     expect(screen.getByText("effort:m"), "付けたもの").toBeTruthy();
     expect(screen.queryByText("priority:p2"), "選んだが、付けなかったもの").toBeNull();
     expect(screen.queryByLabelText("新しいキー")).toBeNull();
     expect(screen.queryByRole("button", { name: "消す" })).toBeNull();
+  });
+});
+
+describe("ラベルを付けるかの切り替え", () => {
+  const button = (name: string) => screen.findByRole("button", { name });
+
+  it("付けるほうは確かめてから、記録だけに戻すのはすぐ切り替える", async () => {
+    const api = labelsApi().on(`GET ${CLAUDE}`, claude()).on(`PUT ${LABELS}`, { changed: true });
+    await openAt("/labels");
+    expect(await screen.findByText(/まだ選んでいません。本体の Worker/u)).toBeTruthy();
+    await userEvent.click(await button("GitHub に付ける"));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain("Pullfrog");
+    expect(api.sent).toEqual([]);
+
+    const at = { changed_by: "boss", changed_at: 1_800_000_000_000 };
+    api.on(`GET ${LABELS}`, writes({ write: true, ...at }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "付ける" }));
+    await waitFor(async () =>
+      expect((await button("GitHub に付ける")).getAttribute("aria-pressed")).toBe("true"),
+    );
+    expect(screen.getByText(/boss/u)).toBeTruthy();
+
+    await userEvent.click(await button("記録だけ"));
+    await waitFor(() =>
+      expect(api.sent.map(({ path, body }) => [path, body])).toEqual([
+        [LABELS, { repository: "Acme/app", write: true }],
+        [LABELS, { repository: "Acme/app", write: false }],
+      ]),
+    );
+  });
+
+  it("動かしていないリポジトリでは、今は付かないことを出す。断られたら理由を出す", async () => {
+    labelsApi()
+      .on(`GET ${CLAUDE}`, claude())
+      .on(`GET ${LABELS}`, writes({ mode: "shadow", write: true }))
+      .on(`PUT ${LABELS}`, { error: "ほかの人が設定を変えました" }, 409);
+    await openAt("/labels");
+    expect(await screen.findByText(/今は GitHub に付きません/u)).toBeTruthy();
+    await userEvent.click(await button("記録だけ"));
+    expect(await screen.findByText("ほかの人が設定を変えました")).toBeTruthy();
+  });
+
+  it("キーを読めないときも、切り替えられる", async () => {
+    labelsApi().on(`GET ${CLAUDE}`, { error: "キーを読めません" }, 400);
+    await openAt("/labels");
+    expect(await screen.findByText("キーを読めません")).toBeTruthy();
+    expect(await button("記録だけ")).toBeTruthy();
+  });
+
+  it("管理しない人には、今の付け方だけを出す", async () => {
+    labelsApi()
+      .on(`GET ${CLAUDE}`, claude({ admin: false }))
+      .on(`GET ${LABELS}`, writes({ write: true }, false));
+    await openAt("/labels");
+    expect(await screen.findByText("GitHub に付ける")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "GitHub に付ける" })).toBeNull();
   });
 });

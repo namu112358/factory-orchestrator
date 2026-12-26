@@ -6,6 +6,7 @@ import { registerClaudeKey, removeClaudeKey, showClaudeKey } from "./claude-key-
 import { accessConfig } from "./core/access.ts";
 import { accountName } from "./core/manifest.ts";
 import { authorizeUrl, type LoginEnv, type Person, whoIs } from "./github-login.ts";
+import { changeLabelWrite, listLabelWrites } from "./label-write-api.ts";
 import { changeMode, listModes } from "./modes-api.ts";
 import { type ApiAnswer, listPorts, type PortsEnv, registerPort, removePort } from "./ports-api.ts";
 import {
@@ -218,6 +219,11 @@ const RESOURCES: Record<string, Handlers> = {
         ? registerClaudeKey(env, at.who, at.account, given)
         : removeClaudeKey(env, at.who, at.account),
     methods: ["PUT", "DELETE"],
+  },
+  labels: {
+    list: (env, at) => listLabelWrites(env, at.who, at.account),
+    write: (_request, env, at, given) => changeLabelWrite(env, at.who, at.account, given),
+    methods: ["PUT"],
   },
 };
 
