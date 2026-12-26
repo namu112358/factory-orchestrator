@@ -11,6 +11,7 @@ export type SplitRow = {
   parent: number | null;
   comment_id: number | null;
   author: string | null;
+  proposed_at: number;
   approved_at: number | null;
   finished_at: number | null;
 };
@@ -84,8 +85,8 @@ export class SplitStore {
   latest(): Promise<SplitRow | null> {
     return this.db
       .prepare(
-        `SELECT plan_id, run, plan, parent, comment_id, author, approved_at, finished_at
-         FROM issue_splits WHERE repository = ? AND issue = ? ORDER BY run DESC LIMIT 1`,
+        `SELECT plan_id, run, plan, parent, comment_id, author, proposed_at, approved_at, finished_at
+         FROM issue_splits WHERE repository = ? AND issue = ? ORDER BY run DESC, proposed_at DESC, rowid DESC LIMIT 1`,
       )
       .bind(this.repository, this.issue)
       .first<SplitRow>();

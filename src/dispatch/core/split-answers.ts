@@ -1,13 +1,24 @@
 import * as v from "valibot";
 
 import { positiveInt, record } from "../../flow/core/schema.ts";
-import { id, nested, pageRows, present, read, rows, text } from "../../github/core/schema.ts";
+import {
+  id,
+  isoTime,
+  nested,
+  pageRows,
+  present,
+  read,
+  rows,
+  text,
+} from "../../github/core/schema.ts";
 
 const issueShape = record({
   number: positiveInt,
   id: positiveInt,
   state: text,
   body: text,
+  created_at: isoTime,
+  repository_url: text,
   user: nested({ login: text }),
   labels: rows(nested({ name: text })),
 });
@@ -34,6 +45,18 @@ export function lostChild(
     .find((issue) => issue?.author === author && issue.body?.startsWith(marker));
   return found ? { number: found.number, id: found.id } : null;
 }
+
+/** 新しい順の一覧の次のページにも、since より後に作った Issue がありうるか */
+export function mayHaveNewer(json: unknown, since: number, perPage: number): boolean {
+  const page = pageRows(json);
+  const oldest = splitIssueOf(page.at(-1))?.created_at ?? null;
+  return page.length >= perPage && oldest !== null && oldest >= since;
+}
+
+/** 親が別のリポジトリの Issue か（読めなければ、同じリポジトリと見る） */
+export const isElsewhere = (repositoryUrl: string | null, repository: string): boolean =>
+  repositoryUrl !== null &&
+  !repositoryUrl.toLowerCase().endsWith(`/repos/${repository.toLowerCase()}`);
 
 /** 一覧の答え（sub-issue・前提）に、その id の Issue があるか */
 export const listsIssue = (json: unknown, issueId: number): boolean =>

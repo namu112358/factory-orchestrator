@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { isElsewhere, mayHaveNewer } from "../../src/dispatch/core/split-answers.ts";
 import {
   approvedPlan,
   childBody,
@@ -153,5 +154,22 @@ describe("splitRequestOf", () => {
       comment: { body: "/split 0123456789ab", user: { login: "x", type: "Bot" } },
     });
     assert.equal(splitRequestOf("issue_comment", bot), null);
+  });
+});
+
+describe("GitHub の答えの読み方", () => {
+  const row = (number: number, at: string) => ({ number, id: number, created_at: at });
+
+  it("いちばん古い行が案より新しく、ページが埋まっているときだけ、次のページを読む", () => {
+    const list = [row(3, "2031-01-03T00:00:00Z"), row(2, "2031-01-02T00:00:00Z")];
+    assert.equal(mayHaveNewer(list, Date.parse("2031-01-01T00:00:00Z"), 2), true);
+    assert.equal(mayHaveNewer(list, Date.parse("2031-01-03T00:00:00Z"), 2), false);
+    assert.equal(mayHaveNewer(list, 0, 3), false);
+  });
+
+  it("別のリポジトリの親を見分ける", () => {
+    assert.equal(isElsewhere("https://api.github.com/repos/Owner/Repo", "owner/repo"), false);
+    assert.equal(isElsewhere("https://api.github.com/repos/other/repo", "owner/repo"), true);
+    assert.equal(isElsewhere(null, "owner/repo"), false);
   });
 });

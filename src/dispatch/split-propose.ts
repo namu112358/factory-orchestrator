@@ -36,6 +36,8 @@ async function record(o: Proposal, env: Env, deps: Deps): Promise<number | Respo
     return rejectJson("もう 1 度分けた Issue なので、これ以上は分けません", 409, "already-split");
   const github = await SplitClient.open(env, deps, 1);
   const parent = await github.parent(o.issue);
+  if (parent === "elsewhere")
+    return rejectJson("親が別のリポジトリにあるので、分けられません", 400, "bad-shape");
   return misfit(o.plan, parent) ?? (await write(o, parent, { store, github, now: deps.now() }));
 }
 

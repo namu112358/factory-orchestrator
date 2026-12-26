@@ -75,7 +75,7 @@ const GAVE_UP = (id: string): string =>
   `分割の途中で失敗しました。できた分は残っています。もう一度 \`/split ${id}\` とコメントすると、続きから作ります。`;
 
 const STALE =
-  "その案では分けられません（新しい案があるか、この Issue がもう答え待ちではありません）。何も作っていません。";
+  "その案では分けられません（新しい案があるか、この Issue がもう答え待ちでないか、親の Issue が変わりました）。何も作っていません。";
 
 async function approve(
   request: SplitRequest,
@@ -91,7 +91,7 @@ async function approve(
   if (refused !== null) return refused;
   const github = await SplitClient.open(env, d, attempts);
   const issue = await github.issue(request.issue);
-  if (!approvable(request, row, issue)) {
+  if (!approvable(request, row, issue) || (await moved(github, request.issue, row))) {
     await github.comment(request.issue, notice(STALE));
     return "stale";
   }
@@ -115,13 +115,18 @@ async function refusal(
   return writer ? null : "no-permission";
 }
 
-/** いちばん新しい案で、開いた Issue がまだ答えを待っているか（作り始めた後の続きなら、ラベルは問わない） */
+/** 案を出した後に親が変わったか（案のまま作ると、孫ができるか、別の Epic に子が付く）。作り始めた後は見ない */
+const moved = async (github: SplitClient, issue: number, row: SplitRow): Promise<boolean> =>
+  row.approved_at === null && (await github.parent(issue)) !== row.parent;
+
+/** コメントを書き終えたいちばん新しい案で、開いた Issue がまだ答えを待っているか（作り始めた後の続きなら、ラベルは問わない） */
 function approvable(
   request: SplitRequest,
   row: SplitRow,
   issue: { state: string | null; labels: string[] },
 ): boolean {
-  if (row.plan_id !== request.plan || issue.state !== "open") return false;
+  if (row.plan_id !== request.plan || row.comment_id === null || issue.state !== "open")
+    return false;
   return row.approved_at !== null || humanHeld(labelFlags(issue.labels));
 }
 
@@ -131,8 +136,10 @@ async function buildAlone(w: Work, body: string, login: string): Promise<void> {
   if (!(await w.store.lease(id, w.d.now())))
     throw new SplitStopped("ほかの受け手が作っています", retry);
   try {
+    // 手を取る前に読んだ行では、先の受け手が作り始めていたかが分からない
+    const row = (await w.store.latest()) ?? w.row;
     await w.store.approve(id, login, w.d.now());
-    await build(w, body);
+    await build({ ...w, row }, body);
   } finally {
     await w.store.release(id);
   }
@@ -161,7 +168,10 @@ async function create(w: Work, child: SplitChild): Promise<SplitChildRow> {
   const lost =
     w.row.approved_at === null || w.row.author === null
       ? null
-      : await w.github.lost(childMarker(w.issue, id, child.key), w.row.author);
+      : await w.github.lost(childMarker(w.issue, id, child.key), {
+          author: w.row.author,
+          since: w.row.proposed_at,
+        });
   const made =
     lost ??
     (await w.github.create({

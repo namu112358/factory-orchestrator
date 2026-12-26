@@ -1,5 +1,12 @@
 import type { GithubVerdict } from "./core/dispatch.ts";
-import { listsIssue, lostChild, splitIssueOf, writtenComment } from "./core/split-answers.ts";
+import {
+  isElsewhere,
+  listsIssue,
+  lostChild,
+  mayHaveNewer,
+  splitIssueOf,
+  writtenComment,
+} from "./core/split-answers.ts";
 import type { Deps } from "./deps.ts";
 import { githubCall, writeClient, writeTokenFor } from "./github-call.ts";
 import { REPOSITORY } from "./write.ts";
@@ -75,15 +82,16 @@ export class SplitClient {
     return found;
   }
 
-  /** 親の Issue の番号。無ければ null */
-  async parent(issue: number): Promise<number | null> {
+  /** 親の Issue の番号。無ければ null、別のリポジトリの Issue なら elsewhere */
+  async parent(issue: number): Promise<number | "elsewhere" | null> {
     const answer = await this.ask("GET /{issue}/parent", { issue });
     if (answer.status === 404) return null;
     const parent = splitIssueOf(answer.body);
     if (parent === null) {
       throw new SplitStopped(`親の Issue を読めません（HTTP ${answer.status}）`, answer.verdict);
     }
-    return parent.number;
+    const { owner, repo } = this.github.repo;
+    return isElsewhere(parent.repository_url, `${owner}/${repo}`) ? "elsewhere" : parent.number;
   }
 
   async comment(
@@ -105,15 +113,17 @@ export class SplitClient {
     return { number: made.number, id: made.id };
   }
 
-  /** 前の受け取りで作り、答えを失った子（作ってすぐの受け直しなので、新しい 100 件で足りる） */
-  async lost(marker: string, author: string): Promise<Made | null> {
-    const list = await this.must("GET ", {
-      state: "all",
-      sort: "created",
-      direction: "desc",
-      per_page: 100,
-    });
-    return lostChild(list, marker, author);
+  /** 前の受け取りで作り、答えを失った子。案を出した時刻（since）より後に作った Issue から探す */
+  async lost(
+    marker: string,
+    { author, since }: { author: string; since: number },
+  ): Promise<Made | null> {
+    for (let page = 1; ; page++) {
+      const query = { state: "all", sort: "created", direction: "desc", per_page: 100, page };
+      const list = await this.must("GET ", query);
+      const found = lostChild(list, marker, author);
+      if (found !== null || !mayHaveNewer(list, since, 100)) return found;
+    }
   }
 
   /** 結ぶ。前の受け取りで結び終えていれば 422 になるので、一覧で確かめて済んだことにする */

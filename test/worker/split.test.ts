@@ -218,6 +218,17 @@ describe("認めるコメント", () => {
     expect(f.github.created).toHaveLength(2);
   });
 
+  it("案を出した後に親が変わったら、作らずに知らせる", async () => {
+    const f = await live();
+    const id = await propose(f, 9818);
+    f.github.labels.set(9800, new Set(["type:epic"]));
+    f.github.parents.set(9818, 9800);
+    await comment(f, 9818, `/split ${id}`);
+    await f.settle();
+    expect(f.github.created).toEqual([]);
+    expect(f.github.comments.get(9818)?.at(-1)).toContain("親の Issue が変わりました");
+  });
+
   it("分けてできた子は、もう分けられない", async () => {
     const f = await live();
     const id = await propose(f, 9816);
