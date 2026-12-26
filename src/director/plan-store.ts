@@ -1,4 +1,5 @@
 import type { Job, RunEnd, Turn, WaitReason } from "../flow/core/types.ts";
+import type { HandedBack } from "./core/label-of.ts";
 import type { Ledger, RunRow, WaitRow } from "./core/plan.ts";
 import { encodeRequested, parseRequested } from "./core/requeue.ts";
 
@@ -25,6 +26,7 @@ export type IssueRow = {
   mode_add: string | null;
   assessed_at: number | null;
   assess_labels: string | null;
+  handed_back: HandedBack;
   note_run: number | null;
   approval_id: string | null;
   labels_at: number | null;
@@ -167,6 +169,8 @@ const HOLD_COLUMNS: readonly (readonly [name: string, type: string])[] = [
   ["assessed_at", "INTEGER"],
   // assess_labels: 確定した見立てのうち、まだ書き終えていないもの（カンマでつなぐ。書き終えるか、今の姿がそろえば消す）
   ["assess_labels", "TEXT"],
+  // handed_back: 整えの回が付けた next:human が、付いたままか（core/label-of.ts の HandedBack）
+  ["handed_back", "TEXT"],
 ];
 
 function addColumns(
