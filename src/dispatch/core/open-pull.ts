@@ -8,6 +8,7 @@ import * as v from "valibot";
 import { isRepositoryName } from "../../github/core/app-token.ts";
 import { id, nested, rows } from "../../github/core/schema.ts";
 import { matchBranch, type Naming } from "../../repository/core/naming.ts";
+import { SessionIdSchema } from "./session-id.ts";
 
 /** PR を作るトークンに頼む権限。App にも Pull requests の Read and write を入れる（App に無い権限を頼むと作れない） */
 export const OPEN_PULL_PERMISSIONS = { pull_requests: "write" } as const;
@@ -28,6 +29,22 @@ export const PullRequestInputSchema = v.strictObject({
 });
 
 export type PullRequestInput = v.InferOutput<typeof PullRequestInputSchema>;
+
+/** `POST /pull` の本文。base は、積む PR で下の層のブランチを指すときだけ。証拠はセッションが自分で置くので受けない */
+const SessionPullSchema = v.strictObject({
+  ...v.omit(PullRequestInputSchema, ["evidence"]).entries,
+  base: v.optional(PullRequestInputSchema.entries.head),
+  session_id: SessionIdSchema,
+});
+
+export type SessionPull = { pull: PullRequestInput; base?: string; sessionId: string };
+
+export function parseSessionPull(input: unknown): SessionPull | null {
+  const parsed = v.safeParse(SessionPullSchema, input);
+  if (!parsed.success) return null;
+  const { session_id: sessionId, base, ...pull } = parsed.output;
+  return { pull, sessionId, ...(base === undefined ? {} : { base }) };
+}
 
 export type PrAppEnv = {
   GITHUB_PR_APP_ID?: string;
@@ -69,6 +86,13 @@ export const prCreator = (env: PrAppEnv): "app" | "routine" =>
 /** 渡されたブランチが、設定の形でその Issue に戻るか（ほかの Issue のブランチから PR を作らない） */
 export const headFitsIssue = (head: string, issue: number, naming: Naming): boolean =>
   matchBranch(head, naming)?.issue === issue;
+
+/**
+ * Issue のブランチか。AI の回の PR は、回を確かめる `/done` だけが作る。
+ * `refs/heads/` を付けた名前も GitHub が同じブランチと読むかもしれないので、外して見る
+ */
+export const isIssueBranch = (head: string, naming: Naming): boolean =>
+  matchBranch(head.replace(/^refs\/heads\//u, ""), naming) !== null;
 
 /** `POST /repos/{owner}/{repo}/pulls` の本文。AI の PR は draft で作る（Ready にするのはオーケストレーター） */
 export const openPullBody = (input: PullRequestInput, base: string) => ({

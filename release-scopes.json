@@ -26,7 +26,7 @@
       "heading": "起動",
       "emoji": "🚀",
       "description": "キューの受け手・Routine の起動・POST /claim・POST /done",
-      "paths": ["src/dispatch/**", "scripts/generate-fire-ports-key.ts"]
+      "paths": ["src/dispatch/**", "scripts/generate-fire-ports-key.ts", "scripts/open-pull.ts"]
     },
     {
       "scope": "slack",
