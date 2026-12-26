@@ -250,14 +250,16 @@ describe("branchFor・claimBranch（Routine に渡すブランチの名前。Iss
 describe("claimTools（手順書に渡すツールの名前）", () => {
   const toolsOf = (vars: Parameters<typeof parseNaming>[0]) => claimTools(parseNaming(vars).naming);
 
-  it("レビュー役と列を替えると、手順書に渡る名前も替わる", () => {
+  it("CI・レビュー役・列を替えると、手順書に渡る名前も替わる", () => {
     assert.deepEqual(
       toolsOf({
+        CI_CHECK_NAMES: "build,test",
         REVIEW_CHECK: "other-review/verdict",
         MERGE_QUEUE_CHECK: "Other Queue",
         MERGE_QUEUE_FAILED_TITLES: "Failed,Removed",
       }),
       {
+        ci: ["build", "test"],
         review: { check: "verdict", bot: "other-review[bot]" },
         queue: { check: "Other Queue", failed_titles: ["Failed", "Removed"] },
       },
@@ -266,6 +268,7 @@ describe("claimTools（手順書に渡すツールの名前）", () => {
 
   it("使わない役は null", () => {
     assert.deepEqual(toolsOf({ REVIEW_CHECK: "none", MERGE_QUEUE_CHECK: "none" }), {
+      ci: ["check"],
       review: null,
       queue: null,
     });

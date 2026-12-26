@@ -259,12 +259,14 @@ const botOf = (review: ReviewCheck): string => `${review.appSlug}[bot]`;
 
 /** 手順書（docs/jobs/）が `/claim` の答えの `tools` で読む、ツールの名前。null はその役を使わない */
 type ClaimTools = {
+  ci: readonly string[];
   review: { check: string; bot: string } | null;
   queue: { check: string; failed_titles: readonly string[] } | null;
 };
 
-export function claimTools({ reviewCheck, mergeQueue }: Naming): ClaimTools {
+export function claimTools({ ciChecks, reviewCheck, mergeQueue }: Naming): ClaimTools {
   return {
+    ci: ciChecks,
     review: reviewCheck && { check: reviewCheck.name, bot: botOf(reviewCheck) },
     queue: mergeQueue && { check: mergeQueue.check, failed_titles: mergeQueue.failedTitles },
   };

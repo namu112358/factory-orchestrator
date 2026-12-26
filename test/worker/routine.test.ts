@@ -115,6 +115,7 @@ describe("POST /claim", () => {
     expect(won[0].token).toMatch(/^[A-Za-z0-9_-]{43}$/u);
     expect(won[0].guides).toEqual(JOB_GUIDES);
     expect(won[0].tools).toEqual({
+      ci: ["check"],
       review: { check: "pullfrog-approval", bot: "pullfrog[bot]" },
       queue: { check: "Mergify Merge Queue", failed_titles: ["Dequeued — checks failed"] },
     });
