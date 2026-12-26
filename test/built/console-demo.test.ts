@@ -1,0 +1,94 @@
+/**
+ * 見本の管理画面（scripts/console-demo.ts）。組み立てた Worker を、手元の D1 と作り物のデータで動かす
+ */
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
+
+import { demoOutside } from "../../scripts/console-demo-data.ts";
+import { type Demo, startDemo } from "../../scripts/console-demo.ts";
+
+const realFetch = globalThis.fetch;
+let demo: Demo;
+let cookie = "";
+
+before(async () => {
+  demo = await startDemo();
+});
+after(() => demo.close());
+
+/** startDemo は、このプロセスの fetch を Worker の相手に差し替えるので、人の側の要求には元の fetch を使う */
+const ask = (path: string, init: RequestInit = {}): Promise<Response> =>
+  realFetch(new URL(path, demo.url), {
+    ...init,
+    redirect: "manual",
+    headers: { cookie, ...(init.headers as Record<string, string>) },
+  });
+
+const keep = (response: Response): void => {
+  const pairs = response.headers.getSetCookie().map((c) => c.split(";")[0] ?? "");
+  cookie = pairs.filter((pair) => !pair.endsWith("=")).join("; ");
+};
+
+type Modes = { repositories: { repository: string; mode: string }[] };
+const PORTS = "/api/accounts/acme/ports";
+const MODES = "/api/accounts/acme/repositories";
+const write = (path: string, body: unknown): Promise<Response> =>
+  ask(path, {
+    method: "PUT",
+    headers: { "x-factory-console": "1", "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+const modeOf = async (repository: string): Promise<string | undefined> => {
+  const { repositories } = (await (await ask(MODES)).json()) as Modes;
+  return repositories.find((r) => r.repository === repository)?.mode;
+};
+
+describe("見本の管理画面", () => {
+  it("ログインの道を通ってから、見本のリポジトリが見え、切り替えが残る", async () => {
+    assert.equal((await ask("/api/me")).status, 401, "ログインの前は入れない");
+    const start = await ask("/auth/login");
+    keep(start);
+    const approved = await ask(start.headers.get("location") ?? "");
+    const done = await ask(approved.headers.get("location") ?? "");
+    keep(done);
+    assert.equal(done.headers.get("location"), "/");
+    assert.deepEqual(await (await ask("/api/me")).json(), {
+      login: "demo-user",
+      accounts: ["acme"],
+    });
+
+    assert.equal(await modeOf("acme/app"), "live");
+    const changed = await write(MODES, { repository: "acme/app", mode: "paused" });
+    assert.equal(changed.status, 200, await changed.text());
+    assert.equal(await modeOf("acme/app"), "paused");
+  });
+
+  it("登録した起動先は、見本の鍵で開けるものとして並ぶ", async () => {
+    const given = { repository: "acme/website", kind: "", slot: 0, token: "demo-token-EF56" };
+    const url = "https://api.anthropic.com/v1/claude_code/routines/demo/fire";
+    const saved = await write(PORTS, { ...given, url });
+    assert.equal(saved.status, 200, await saved.text());
+    const { ports } = (await (await ask(PORTS)).json()) as {
+      ports: { repository: string; token_tail: string; current: boolean }[];
+    };
+    const mine = ports.find((port) => port.repository === "acme/website");
+    assert.equal(mine?.token_tail, "EF56");
+    assert.ok(ports.length === 3 && ports.every((port) => port.current));
+  });
+
+  it("画面と、そのスクリプトを返す", async () => {
+    const html = await (await ask("/")).text();
+    const script = /\/assets\/[\w.-]+\.js/u.exec(html)?.[0] ?? "";
+    const served = await ask(script);
+    assert.equal(served.status, 200);
+    assert.ok((await served.text()).length > 0);
+  });
+
+  it("見本に無い相手には、つながない", (t) => {
+    t.mock.method(console, "error", () => undefined);
+    const outside = demoOutside({});
+    for (const url of ["https://api.github.com/repos/acme/app", "https://example.com/"]) {
+      assert.equal(outside(new URL(url)).status, 502, url);
+    }
+  });
+});
