@@ -326,10 +326,10 @@ function fromReview(p: GithubEvent, time: number, loose: Loosen = {}): IssueTurn
   const issue = ownPullIssue(p, loose);
   if (issue === null || p.action !== "submitted") return null;
   const review = p.review;
-  if (review.state !== "changes_requested") return null;
-  if (!loose.anyReviewer && !countedReviewer(review, loose.naming)) return null;
   const commit = review.commit_id;
-  if (commit === null || commit !== p.pull_request.head.sha) return null;
+  const changes =
+    review.state === "changes_requested" && commit !== null && commit === p.pull_request.head.sha;
+  if (!changes || !(loose.anyReviewer || countedReviewer(review, loose.naming))) return null;
   return { issue, event: { type: "review-changes", at: time } };
 }
 
