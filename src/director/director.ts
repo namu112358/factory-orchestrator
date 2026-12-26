@@ -596,6 +596,11 @@ export class Director extends DurableObject<Env> {
     return promiseOf(() => this.planner.sessionRun(sessionId));
   }
 
+  /** AI がこの Issue を進めているか（`POST /pull` が、Issue のブランチから人の PR を作る前。読むだけ） */
+  heldByAi(issue: number): Promise<boolean> {
+    return promiseOf(() => this.planner.heldByAi(issue));
+  }
+
   /**
    * Axiom へ流した数に足す（受け口は 1 回の受け取りにつき 1 回、受け手は 1 つの batch につき 1 回呼ぶ）。
    * 足す分が全部 0 なら書かない。負・整数でない値は 0 として扱う（core の axiomDelta）
