@@ -465,12 +465,13 @@ describe("queries/session-costs.sql（人と進めるセッションの、PR ご
       spent("talk", 1, 3),
       spent("talk2", 0.5, 4),
       spent("routine", 9, 5),
+      spent("refused", 7, 6),
       pull("a", 1),
       pull("b", 1),
       pull("b", 2),
       env.DB.prepare(
         `INSERT INTO routine_claims (id, issue, run, job, claimed, session_id, received_at)
-         VALUES ('c1', 1, 1, 'implement', 1, 'routine', 0)`,
+         VALUES ('c1', 1, 1, 'implement', 1, 'routine', 0), ('c2', 1, 1, 'implement', 0, 'refused', 0)`,
       ),
     ]);
     const found = await run(sessionCosts);

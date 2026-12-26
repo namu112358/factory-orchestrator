@@ -10,7 +10,7 @@
 --
 -- 前提:
 --   1. 1 つのセッションが PR を n 個作ったら、費用もトークンも n 等分する（合計が元の記録とそろうように）。requests は等分しない。
---   2. /claim で回を取ったセッションは除く。
+--   2. /claim を呼んだセッション（回を取れなかったものも）は除く。
 --   3. OTel の値を置いた環境のセッションだけ（docs/runbooks/setup.md の「人と進めるセッションを、自動の回とそろえる」）。
 SELECT repository, pr, title, sessions, requests, cost_usd, input_tokens, output_tokens, first_at, last_at
 FROM session_pull_costs

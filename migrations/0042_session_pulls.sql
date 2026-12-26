@@ -13,7 +13,8 @@ CREATE TABLE session_pulls (
 -- 1 行 = 人と進めるセッションの PR（pr が NULL の行は、PR に結べなかったセッションの合計）。読み方と前提は queries/session-costs.sql
 CREATE VIEW session_pull_costs AS
 WITH
-claimed AS (SELECT DISTINCT session_id FROM routine_claims WHERE claimed = 1 AND session_id IS NOT NULL),
+-- 取れなかった起動（claimed = 0）も自動の回なので、/claim を呼んだセッションはすべて除く
+routine AS (SELECT DISTINCT session_id FROM routine_claims WHERE session_id IS NOT NULL),
 spent AS (
   SELECT
     repository,
@@ -27,7 +28,7 @@ spent AS (
   FROM otel_events
   WHERE name = 'claude_code.api_request'
     AND session_id IS NOT NULL
-    AND session_id NOT IN (SELECT session_id FROM claimed)
+    AND session_id NOT IN (SELECT session_id FROM routine)
   GROUP BY repository, session_id
 ),
 linked AS (
