@@ -21,9 +21,10 @@ import {
   waiting,
 } from "./core/plan-ledger.ts";
 import { gateState, gateWork, type Ledger, type Plan, type PlanAction } from "./core/plan.ts";
+import { noteGates } from "./plan-gates.ts";
 import type { PlanHost, PlanReviewRecord } from "./plan-host.ts";
 import { dropSettled, labelChange } from "./plan-labels.ts";
-import { type IssueRow, noteGates } from "./plan-store.ts";
+import type { IssueRow } from "./plan-store.ts";
 import { noteTouch, overlapHold, type OverlapHold } from "./plan-touch.ts";
 import { gateInputs, occupies } from "./plan-views.ts";
 
