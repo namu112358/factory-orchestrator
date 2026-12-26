@@ -12,6 +12,10 @@ import { PHASES, WAIT_REASONS } from "./types.ts";
 const phase = v.fallback(v.nullable(v.picklist(PHASES)), null);
 const wait = v.fallback(v.nullable(v.picklist(WAIT_REASONS)), null);
 
+/** 門のチェックの動かし直し（director/core/requeue.ts） */
+const retrySchema = v.object({ tries: v.number(), nextAt: v.number() });
+export type GateRetry = v.InferOutput<typeof retrySchema>;
+
 const issueSchema = v.object({
   issue: v.number(),
   title: v.string(),
@@ -27,6 +31,8 @@ const issueSchema = v.object({
   overlapWith: v.array(v.number()),
   linkedHold: v.nullable(v.number()),
   autoSkip: v.nullable(v.string()),
+  /** 動かし直していなければ null（前の版の控えには無い） */
+  retry: v.optional(v.nullable(retrySchema), null),
 });
 export type SnapshotIssue = v.InferOutput<typeof issueSchema>;
 
@@ -42,6 +48,19 @@ export type Reviewed = v.InferOutput<typeof reviewSchema>;
 
 export const parseReviewed = (row: { phase: unknown; wait: unknown }): Reviewed =>
   v.parse(reviewSchema, row);
+
+const actionSchema = v.variant("type", [
+  v.object({ type: v.literal("gates-settled") }),
+  v.object({ type: v.literal("update-branch"), retry: v.optional(retrySchema) }),
+]);
+
+/** 見直しの記録の動き（update-branch か gates-settled）から、動かし直しの変わったところを読む。undefined は変わらない */
+export function parseRetry(action: string | null): GateRetry | null | undefined {
+  if (action === null) return undefined;
+  const read = v.safeParse(v.pipe(v.string(), v.parseJson(), actionSchema), action);
+  if (!read.success) return undefined;
+  return read.output.type === "gates-settled" ? null : read.output.retry;
+}
 
 export function parseSnapshot(text: string | null): IssueSnapshot | null {
   if (text === null) return null;

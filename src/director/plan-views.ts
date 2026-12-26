@@ -8,6 +8,7 @@ import { type QueueStats, queueStats } from "../slack/core/slack.ts";
 import { initialState } from "./core/gate.ts";
 import { awaitingFire, lastRun, ownerOfRun, waiting } from "./core/plan-ledger.ts";
 import { gateWork } from "./core/plan.ts";
+import { gateRetryMs, parseRequested } from "./core/requeue.ts";
 import { gateRows, issueRow, type IssueRow, loadLedger, parseList } from "./plan-store.ts";
 
 /** 読むだけの口（src/director/plan.ts の PlanEngine が呼ぶ）。オーケストレーターの数える包みを受ける */
@@ -50,6 +51,8 @@ export type PlanView = {
   linkedHold: number | null;
   /** 実装しない種類（flow.json の triage の exclude）なので着手を止めた */
   excluded: boolean;
+  /** 門のチェックが付かず、今の PR を動かし直した回数と、次に動かし直す時刻（core/requeue.ts。していなければ null） */
+  gateRetry: { tries: number; nextAt: number } | null;
 };
 
 export const occupies = (turn: Turn, passed: boolean) =>
@@ -209,6 +212,15 @@ export function approvalsOf(sql: PlanSql): { issue: number; pr: number | null; s
     .toArray();
 }
 
+function gateRetryOf(sql: PlanSql, row: IssueRow): PlanView["gateRetry"] {
+  const last = parseRequested(row.update_key);
+  if (last === null || last.tries === 0) return null;
+  const pr = sql
+    .exec<{ pr: number | null }>("SELECT MAX(pr) AS pr FROM plan_heads WHERE issue = ?", row.issue)
+    .one().pr;
+  return pr === last.pr ? { tries: last.tries, nextAt: last.at + gateRetryMs(last.tries) } : null;
+}
+
 /**
  * 番号の小さい順。済んでいない Issue は全部、済んだ Issue は見直した新しい順に VIEW_DONE_LIMIT 件まで（読みの行を、
  * 済んだ Issue の数に比例させない）
@@ -254,6 +266,7 @@ export function viewsOf(sql: PlanSql): PlanView[] {
       autoSkip: r.auto_skip ?? null,
       linkedHold: r.linked_hold ?? null,
       excluded: r.excluded === 1,
+      gateRetry: gateRetryOf(sql, r),
     };
   });
 }

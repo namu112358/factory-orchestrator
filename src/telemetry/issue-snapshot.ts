@@ -21,7 +21,7 @@ type Listed = Pick<SnapshotIssue, "issue" | "title" | "people" | "labels">;
 function ledgerOf(view: View | undefined): Omit<SnapshotIssue, keyof Listed> {
   if (view === undefined) {
     const none = { phase: null, wait: null, since: null, linkedHold: null, autoSkip: null };
-    return { ...none, blockedBy: 0, overlapWith: [] };
+    return { ...none, retry: null, blockedBy: 0, overlapWith: [] };
   }
   return {
     ...parseReviewed(view),
@@ -30,6 +30,7 @@ function ledgerOf(view: View | undefined): Omit<SnapshotIssue, keyof Listed> {
     overlapWith: view.overlapWith ?? [],
     linkedHold: view.linkedHold,
     autoSkip: view.autoSkip,
+    retry: view.gateRetry,
   };
 }
 
