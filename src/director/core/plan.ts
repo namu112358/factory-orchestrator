@@ -47,7 +47,7 @@ import {
   type WaitReason,
   type Work,
 } from "../../flow/core/types.ts";
-import type { Check, Observed, ObservedPull } from "../../github/core/observe.ts";
+import type { Observed, ObservedPull } from "../../github/core/observe.ts";
 import { waitOfEnd } from "./end-wait.ts";
 import { initialState, selectToStart } from "./gate.ts";
 import { handover } from "./handover.ts";
@@ -61,8 +61,9 @@ import {
   writesOf,
 } from "./label-of.ts";
 import { autoPick, blockedStart, excludedStart, linkedPlan, nextWork } from "./next-work.ts";
+import { failed, halted, headChanged, passed, noLongerPassing } from "./pull-state.ts";
 import { fixNext, makesPull } from "./reassess.ts";
-import { type Requested, requeueStep } from "./requeue.ts";
+import { type Requested, requeueStep, type RequeueWrite } from "./requeue.ts";
 
 /**
  * 台帳の回の行（時刻はどれも Worker の時計）。firedAt: `/fire` が受けた時刻。pr・sha: 頼んだときの PR と頭の commit（直しの回数を
@@ -107,7 +108,7 @@ export type HeadRow = { pr: number; sha: string; firstSeenAt: number };
 
 /**
  * 台帳（GitHub が知らないことだけ。通った commit・期限・PR とラベルの写しは持たない）。closedAt: オーケストレーターが Issue が閉じたのを見た
- * 最後の時刻（仕事のまとまりの区切り）。updateRequested: オーケストレーターが最後に土台の取り込みを頼んだ PR（requeue.ts。1 つの PR に 1 回）
+ * 最後の時刻（仕事のまとまりの区切り）。updateRequested: オーケストレーターが最後に土台の取り込みを頼んだ PR（requeue.ts）
  */
 export type Ledger = {
   issue: number;
@@ -124,28 +125,7 @@ const WAIT_KIND = Object.fromEntries(WAIT_REASONS.map((r) => [r, WAIT_DEF[r].kin
 
 type Now = { pull: ObservedPull | null; flags: LabelFlags };
 
-const passed = (pull: ObservedPull | null): boolean =>
-  pull !== null &&
-  pull.ci.state === "success" &&
-  pull.review.state === "success" &&
-  pull.changesRequestedAt === null &&
-  !pull.conflict &&
-  !pull.queueFailed;
-const headChanged = (row: { sha: string | null }, pull: ObservedPull | null): boolean =>
-  row.sha !== null && pull !== null && pull.headSha !== row.sha;
 const signalled = (f: LabelFlags): boolean => f.refine || f.implement;
-const halted = (c: Check): boolean => c.state === "cancelled" || c.state === "action_required";
-/** 衝突は、チェックが通ったか CI のチェックが無いときだけ読む */
-const failed = (pull: ObservedPull): boolean =>
-  pull.ci.state === "failure" ||
-  pull.review.state === "failure" ||
-  pull.changesRequestedAt !== null ||
-  pull.conflict ||
-  pull.queueFailed;
-
-/** 合格のまま止まっていた PR が、同じ頭で止まってはいなくなった */
-const moved = (row: { sha: string | null }, pull: ObservedPull | null): boolean =>
-  pull === null || headChanged(row, pull) || failed(pull) || halted(pull.ci) || halted(pull.review);
 
 /**
  * 原因が今の姿から消えたか（flow.json の waits の unlock を述語にしたもの。時刻は使わない）。null は自動では解かない（人がラベルを
@@ -164,9 +144,10 @@ const UNLOCKS: Readonly<Record<WaitReason, ((row: WaitRow, now: Now) => boolean)
   // 頭の commit が替わった（Mergify が列に入れ直す）・PR が開いていない・直しが要る（failed）・チェックが止まった（halted）。
   // pending では解かない: 開き直すと CI が同じ頭で走り直すので、pending で解くと、通った後に同じ頭では出し直されず、
   // 黙って Approve 待ちで止まる
-  reopened: (row, n) => moved(row, n.pull),
-  "gate-missing": (row, n) =>
-    moved(row, n.pull) || (passed(n.pull) && (n.pull?.gateMissing?.length ?? 0) === 0),
+  reopened: (row, n) => headChanged(row, n.pull) || noLongerPassing(n.pull),
+  // 頭が替わっただけでは解かない: 動かし直し（requeue.ts）が頭を替え続けるので、替わるたびに解くと、知らせを繰り返す
+  "gate-missing": (_, n) =>
+    noLongerPassing(n.pull) || (passed(n.pull) && (n.pull?.gateMissing?.length ?? 0) === 0),
   // 受入条件を満たしたかは自動では分からないので、自動では解かない
   "pr-merged": null,
   answer: null,
@@ -210,7 +191,7 @@ export type PlanAction =
   | { type: "see-head"; issue: number; pr: number; sha: string }
   | { type: "close"; issue: number }
   | { type: "ready"; issue: number; pr: number; sha: string; review: boolean }
-  | { type: "update-branch"; issue: number; pr: number; sha: string }
+  | RequeueWrite
   | { type: "tell"; issue: number; missing: string[] }
   | Write;
 
@@ -643,11 +624,16 @@ function missingOf(f: LabelFlags): string[] {
   return f.implement ? [] : [LABELS.implement];
 }
 
-/** 列から外れた・門のチェックが欠けた AI が作った PR（requeue.ts）は、取り込みを頼む・頭が替わるのを待つ・人待ちにする */
+/** 列から外れた・門のチェックが欠けた AI が作った PR（requeue.ts）は、頭を替える・替わるのを待つ・人待ちにする */
 function requeued(d: Derived, ledger: Ledger, obs: Observed, now: number): Derived {
-  const step = requeueStep({ ...ledger, phase: d.phase, actions: d.ledger }, obs.pull, now);
+  const step = requeueStep(
+    { ...ledger, phase: d.phase, wait: d.wait, actions: d.ledger },
+    obs.pull,
+    now,
+  );
   if (step === null) return d;
   if ("wakeAt" in step) return { ...d, nextAt: Math.min(d.nextAt ?? step.wakeAt, step.wakeAt) };
+  if ("settled" in step) return { ...d, ledger: [...d.ledger, step.settled] };
   return { ...d, ...step, job: null, reissue: null, ledger: [...d.ledger, ...step.ledger] };
 }
 

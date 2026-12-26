@@ -4,9 +4,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { standingOf, withReviews } from "../../src/console/core/standing.ts";
+import { gateRetryOf, standingOf, withReviews } from "../../src/console/core/standing.ts";
 import { WAIT_DEF } from "../../src/flow/core/flow.ts";
-import { parseSnapshot, type SnapshotIssue } from "../../src/flow/core/issue-snapshot.ts";
+import {
+  parseRetry,
+  parseSnapshot,
+  type SnapshotIssue,
+} from "../../src/flow/core/issue-snapshot.ts";
 import { PHASES, WAIT_REASONS } from "../../src/flow/core/types.ts";
 
 const LIVE = { mode: "live", autoRefine: true };
@@ -23,6 +27,7 @@ const issueOf = (over: Partial<SnapshotIssue> = {}): SnapshotIssue => ({
   overlapWith: [],
   linkedHold: null,
   autoSkip: null,
+  retry: null,
   ...over,
 });
 
@@ -150,6 +155,71 @@ describe("台帳に載った Issue", () => {
   });
 });
 
+describe("必須の検査の動かし直し", () => {
+  const retry = { tries: 2, nextAt: 99 };
+
+  it("Approve 待ちに見えても、人の番にせず、動かし直した回数を出す", () => {
+    const s = standingOf(issueOf({ phase: "approve-wait", retry }), LIVE);
+    assert.equal(s.place, "running");
+    assert.equal(s.todo, null);
+    assert.match(s.reasons[0]!, /2 回動かし直した/u);
+  });
+
+  it("人待ちと、人のレビューが要る PR は人の番のままで、続けていることを足す", () => {
+    for (const over of [
+      { phase: "human-wait", wait: "gate-missing" },
+      { phase: "approve-wait", labels: ["risk:severe"] },
+    ] as const) {
+      const s = standingOf(issueOf({ ...over, labels: [...(over.labels ?? [])], retry }), LIVE);
+      assert.equal(s.place, "person");
+      assert.match(s.reasons[1]!, /2 回動かし直した/u);
+    }
+  });
+
+  it("動かしていないリポジトリと、直しの間は、次の時刻を出さない", () => {
+    const waiting = issueOf({ phase: "approve-wait", retry });
+    assert.deepEqual(gateRetryOf(waiting, LIVE), retry);
+    assert.equal(gateRetryOf(waiting, { mode: "paused", autoRefine: true }), null);
+    assert.equal(gateRetryOf(issueOf({ phase: "fixing", retry }), LIVE), null);
+  });
+
+  it("控えの後の見直しで、始まり・次の回・終わりを重ねる", () => {
+    const waiting = issueOf({ phase: "approve-wait" });
+    const same = { phase: "approve-wait", wait: null } as const;
+    const next = { tries: 3, nextAt: 200 };
+    assert.deepEqual(withReviews(waiting, [{ ...same, at: 20, retry }])?.retry, retry);
+    const moved = [
+      { phase: "review-wait", wait: null, at: 20, retry },
+      { ...same, at: 30, retry: undefined },
+      { ...same, at: 40, retry: next },
+    ] as const;
+    assert.deepEqual(withReviews(waiting, moved)?.retry, next);
+    assert.equal(
+      withReviews({ ...waiting, retry }, [{ ...same, at: 20, retry: null }])?.retry,
+      null,
+    );
+    const fixed = [
+      { phase: "fixing", wait: null, at: 20 },
+      { ...same, at: 30 },
+    ] as const;
+    assert.deepEqual(withReviews({ ...waiting, retry }, fixed)?.retry, retry);
+    const gone = [
+      { phase: "implementing", wait: null, at: 20 },
+      { ...same, at: 30 },
+    ] as const;
+    assert.equal(withReviews({ ...waiting, retry }, gone)?.retry, null);
+  });
+
+  it("見直しの記録の動きから読む", () => {
+    const action = { type: "update-branch", issue: 1, pr: 2, sha: "a", retry };
+    assert.deepEqual(parseRetry(JSON.stringify(action)), retry);
+    assert.equal(parseRetry('{"type":"gates-settled","issue":1}'), null);
+    assert.equal(parseRetry('{"type":"update-branch"}'), undefined, "列から外れた PR の取り込み");
+    assert.equal(parseRetry(null), undefined);
+    assert.equal(parseRetry("{"), undefined);
+  });
+});
+
 describe("控えの後の見直し", () => {
   const listed = issueOf({ phase: "implement-wait", blockedBy: 1 });
 
@@ -184,6 +254,12 @@ describe("控えの後の見直し", () => {
 });
 
 describe("控えの読み取り", () => {
+  it("前の版の控え（動かし直しが無い）も読む", () => {
+    const { retry: _, ...old } = listedJson();
+    const text = JSON.stringify({ autoRefine: true, issues: [old] });
+    assert.equal(parseSnapshot(text)?.issues[0]?.retry, null);
+  });
+
   it("壊れた控えは無いものとし、知らない状態の名前だけなら、ほかを残す", () => {
     assert.equal(parseSnapshot("{"), null);
     assert.equal(parseSnapshot('{"issues":1}'), null);

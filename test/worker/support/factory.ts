@@ -31,7 +31,10 @@ import {
   type StatusRequest,
   type CommentRequest,
 } from "../../../src/dispatch/core/dispatch.ts";
-import type { UpdateBranchRequest } from "../../../src/dispatch/core/update-branch.ts";
+import {
+  type UpdateBranchRequest,
+  updateBranchRequestOf,
+} from "../../../src/dispatch/core/update-branch.ts";
 import { FIRE_QUEUE_NAME, GITHUB_SYNC_QUEUE_NAME } from "../../../src/dispatch/dispatch.ts";
 import { handleFireBatch } from "../../../src/dispatch/fire.ts";
 import { handleGithubSyncBatch } from "../../../src/dispatch/github-sync.ts";
@@ -279,7 +282,7 @@ export class Factory {
             else if (a.type === "update-branch")
               this.statusQueue.push({
                 ...common,
-                body: { kind: "update-branch", issue: a.issue, pr: a.pr, sha: a.sha },
+                body: updateBranchRequestOf(a),
               });
             else if (a.type === "comment")
               this.statusQueue.push({

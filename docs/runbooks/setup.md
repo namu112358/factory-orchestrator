@@ -121,7 +121,7 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 
 名前・要るか・使いみちは `src/repository/core/env-names.ts` の `ENV_NAMES` にあります（`GET /state` の `missingEnv` が、足りない名前を出します）。Routine の側にも同じ値を置くもの（`SIGNAL_KEY`・`ROUTINE_CLAIM_KEY` など）は [docs/runbooks/live.md](live.md) の「値の対応」にあります。
 
-- `GITHUB_WRITE_TOKEN` は、Issues と Pull requests の書き込みの権限が要ります。PR のブランチに土台を取り込む（`update-branch`）のも、GitHub の文書の上ではこの権限で足ります（GitHub App のトークンなら Contents の書き込みも要ります。実地では確かめていないので、`update-branch` が 403 になったら Contents の書き込みを足します）。書き込みの権限が要るのはこれだけで、読むだけの `GITHUB_READ_TOKEN` とは分けます。
+- `GITHUB_WRITE_TOKEN` は、Issues と Pull requests の書き込みの権限が要ります。門のチェックが付かない PR に空の commit を積む（[director.md](../design/director.md) の Issue #878 の節）には、Contents の書き込みも要ります。PR のブランチに土台を取り込む（`update-branch`）のも、GitHub の文書の上ではこの権限で足ります（GitHub App のトークンなら Contents の書き込みも要ります。実地では確かめていないので、`update-branch` が 403 になったら Contents の書き込みを足します）。書き込みの権限が要るのはこれだけで、読むだけの `GITHUB_READ_TOKEN` とは分けます。
 - GitHub を読むのは、GitHub App（`GITHUB_APP_ID`・`GITHUB_APP_PRIVATE_KEY` の 2 つで 1 組）か `GITHUB_READ_TOKEN` です。App があれば App を先に使います。
   - **非公開のリポジトリは App にします。** PR のチェックの結果（check-runs）は、公開のリポジトリなら権限なしで読めますが、非公開では Checks の read が要り、fine-grained の個人のトークンにはその権限がありません（classic のトークンの `repo` なら読めるが、書き込みまで持つ）。読めないと、開いた PR のある Issue の見直しが 403 で失敗し続けます。
   - App は、Repository permissions を Checks・Contents の Read-only、Issues・Pull requests の Read and write にし（App があれば、オーケストレーターは GitHub への書き込みと AI の PR を作るのも App でします。下の 2 つ。Contents は、土台とブランチを比べる読みに要る。Webhooks の Read-only も足すと、下の「落とした Webhook の配達を数える」が App のトークンでも働く）、Webhook は Active を外して作り（台帳で指すなら、[app-webhook.md](app-webhook.md) の手順で向けてから Active を入れる）、見るリポジトリにだけ入れます。App ID を `GITHUB_APP_ID`（変数）、生成した秘密鍵（`.pem` の中身をそのまま）を `GITHUB_APP_PRIVATE_KEY`（秘密の値）に置きます。インストールの ID は置きません（対象のリポジトリから引く）。

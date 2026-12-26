@@ -10,6 +10,8 @@
  * - `POST /repos/{owner}/{repo}/issues`（`{ title, body, labels }`）: 次の番号で Issue を作り、`created` に積んで 201。
  * - `PUT /repos/{owner}/{repo}/pulls/{n}/update-branch`（`{ expected_head_sha }`）: 本物と同じに、頭が expected_head_sha と違う・
  *   土台より遅れていない（`behindBy` が 0）なら 422。取り込めたら、頭の commit を `mergedSha` にし、遅れを 0 にして 202。
+ * - `GET /git/commits/{sha}`・`POST /git/commits`・`PATCH /git/refs/heads/{branch}`: 頭に空の commit を積む。頭が親でなければ
+ *   （早送りにならない）422。頭は `emptySha` になる
  * - `POST /repos/{owner}/{repo}/issues/{n}/assignees`（`{ assignees }`）: PR の担当者に足して 201（本物と同じに、`unassignable` の人は
  *   黙って外す）。
  * - `POST /repos/{owner}/{repo}/pulls/{n}/requested_reviewers`（`{ reviewers }`）: レビューを頼んで 201。PR の作者（`author`。
@@ -87,6 +89,8 @@ export type FakePull = {
   body?: string;
   /** update-branch で取り込んだ後の頭の commit（無ければ取り込めない。422 を返す） */
   mergedSha?: string;
+  /** 空の commit を積んだ後の頭の commit */
+  emptySha?: string;
 };
 
 export const FAKE_REPOSITORY = "owner/repo";
@@ -193,6 +197,9 @@ export class FakeGithub {
   failNext: { count: number; status: number } = { count: 0, status: 502 };
   hangNext = 0;
 
+  /** 作った空の commit と、その親 */
+  private readonly emptyParents = new Map<string, string>();
+
   /** `PUT /pulls/{n}/update-branch` が受けた頼み（断ったものも） */
   readonly branchUpdates: { pr: number; expectedHeadSha: string | undefined }[] = [];
   /** 担当者に足せない人（小文字のログイン名） */
@@ -272,12 +279,11 @@ export class FakeGithub {
       this.failNext.count--;
       return new Response(null, { status: this.failNext.status });
     }
+    const moved = this.moveHead(pathname, request);
+    if (moved) return moved;
     if (request.method === "GET") return this.read(pathname, url.searchParams, url);
     if (request.method === "POST" && pathname === "/graphql") return this.graphql(request);
     if (request.method === "POST" && pathname === ACCESS_TOKENS_PATH) return installationToken();
-    const updating = /^\/repos\/[^/]+\/[^/]+\/pulls\/(\d+)\/update-branch$/u.exec(pathname);
-    if (request.method === "PUT" && updating)
-      return this.updateBranch(Number(updating[1]), request);
     const assigning = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/assignees$/u.exec(pathname);
     if (request.method === "POST" && assigning) return this.assign(Number(assigning[1]), request);
     const reviewing = /^\/repos\/[^/]+\/[^/]+\/pulls\/(\d+)\/requested_reviewers$/u.exec(pathname);
@@ -389,6 +395,39 @@ export class FakeGithub {
     return Response.json({
       data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } },
     });
+  }
+
+  /** PR の頭を替える口。ほかの口なら null */
+  private moveHead(pathname: string, request: Request): Promise<Response> | null {
+    if (pathname.includes("/git/")) return this.git(pathname, request);
+    const updating = /^\/repos\/[^/]+\/[^/]+\/pulls\/(\d+)\/update-branch$/u.exec(pathname);
+    return updating && request.method === "PUT"
+      ? this.updateBranch(Number(updating[1]), request)
+      : null;
+  }
+
+  private async git(pathname: string, request: Request): Promise<Response> {
+    if (request.method === "GET") {
+      const sha = pathname.split("/").at(-1) ?? "";
+      return Response.json({ sha, tree: { sha: `tree-${sha}` } });
+    }
+    if (request.method === "POST") {
+      const made = await request.json<{ tree: string; parents: string[] }>();
+      const pull = this.pulls.find((p) => p.sha === made.parents[0]);
+      if (!pull?.emptySha || made.tree !== `tree-${pull.sha}`) {
+        return Response.json({ message: "Validation Failed" }, { status: 422 });
+      }
+      this.emptyParents.set(pull.emptySha, pull.sha);
+      return Response.json({ sha: pull.emptySha }, { status: 201 });
+    }
+    const branch = decodeURIComponent(pathname).split("/git/refs/heads/")[1];
+    const { sha, force } = await request.json<{ sha: string; force: boolean }>();
+    const pull = this.pulls.find((p) => p.ref === branch);
+    if (!pull || force || this.emptyParents.get(sha) !== pull.sha) {
+      return Response.json({ message: "Update is not a fast forward" }, { status: 422 });
+    }
+    pull.sha = sha;
+    return Response.json({ object: { sha } });
   }
 
   private async updateBranch(number: number, request: Request): Promise<Response> {

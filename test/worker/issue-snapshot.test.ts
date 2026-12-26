@@ -141,6 +141,26 @@ describe("今の状況の API", () => {
     return (await response.json()) as Body;
   };
 
+  it("控えの後に始まった動かし直しと、次の時刻を出す", async () => {
+    await seed();
+    await live();
+    await put(REPOSITORY, [listed(1, { phase: "approve-wait" }), listed(2)]);
+    const retry = { tries: 1, nextAt: NOW + 60_000, empty: false };
+    const update = { type: "update-branch", issue: 1, pr: 9, sha: "a", retry };
+    await review(REPOSITORY, 1, NOW + 5, {
+      phase: "review-wait",
+      wait: null,
+      actions: JSON.stringify([{ type: "status", name: "x" }, update]),
+    });
+    await review(REPOSITORY, 1, NOW + 9, { phase: "approve-wait", wait: null, actions: "[]" });
+    const { repositories } = await read("code-a");
+    const shown = repositories.find((r) => r.repository === REPOSITORY);
+    expect(shown?.issues).toMatchObject([
+      { issue: 1, place: "running", retry_at: retry.nextAt },
+      { issue: 2, retry_at: null },
+    ]);
+  });
+
   it("控えより後の見直しだけを重ね、閉じた Issue を除く", async () => {
     await seed();
     await live();
