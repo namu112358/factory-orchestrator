@@ -8,13 +8,12 @@ import * as v from "valibot";
 import {
   CI_CHECK_NAMES,
   GATE_CHECKS,
-  MERGE_QUEUE_CHECK,
-  MERGE_QUEUE_FAILED_TITLES,
   PULLFROG_APP_SLUG,
   PULLFROG_CHECK_NAME,
   ROUTINE_PR_AUTHOR,
 } from "../../flow/core/rules.ts";
 import { envValue } from "../../flow/core/schema.ts";
+import { type MergeQueue, mergeQueueOf, MERGIFY } from "./merge-queue.ts";
 
 /** レビューの合否のチェックの名前と、それを付ける App。レビューを書くのは、その App の bot（`<slug>[bot]`）とみなす */
 type ReviewCheck = { name: string; appSlug: string };
@@ -30,10 +29,8 @@ export type Naming = {
   ciChecks: readonly string[];
   /** レビューの合否のチェック。null はレビュー役を使わない（CI だけで合格とし、合否を待たない） */
   reviewCheck: ReviewCheck | null;
-  /** マージの列のチェックの名前。頭の commit にこのチェックが無ければ、列では何もしない */
-  queueCheck: string;
-  /** 列のチェックの題（`output.title`）がこれらのどれかで始まれば、「列のテストで落ちて外れた」と読む */
-  queueFailedTitles: readonly string[];
+  /** null はマージの列を使わない */
+  mergeQueue: MergeQueue | null;
 };
 
 /** どれも秘密でない。空・無しなら既定 */
@@ -56,8 +53,7 @@ export const DEFAULT_NAMING: Naming = {
   baseBranch: DEFAULT_BASE_BRANCH,
   ciChecks: CI_CHECK_NAMES,
   reviewCheck: { name: PULLFROG_CHECK_NAME, appSlug: PULLFROG_APP_SLUG },
-  queueCheck: MERGE_QUEUE_CHECK,
-  queueFailedTitles: MERGE_QUEUE_FAILED_TITLES,
+  mergeQueue: MERGIFY,
 };
 
 /** remake は作り直しの末尾 `-r<n>` の n */
@@ -151,8 +147,6 @@ export function parseNaming(vars: NamingVars): { naming: Naming; problems: strin
   if (base === null) problems.push("BASE_BRANCH が合いません");
   const checks = list(vars.CI_CHECK_NAMES).filter((c) => v.is(checkValue, c));
   const reviewCheck = reviewCheckOf(vars.REVIEW_CHECK, problems);
-  const queue = envValue(v.string(), vars.MERGE_QUEUE_CHECK);
-  const titles = list(vars.MERGE_QUEUE_FAILED_TITLES);
   return {
     naming: {
       branches:
@@ -165,8 +159,7 @@ export function parseNaming(vars: NamingVars): { naming: Naming; problems: strin
       baseBranch: base ?? DEFAULT_NAMING.baseBranch,
       ciChecks: checks.length > 0 ? checks : DEFAULT_NAMING.ciChecks,
       reviewCheck,
-      queueCheck: queue ?? DEFAULT_NAMING.queueCheck,
-      queueFailedTitles: titles.length > 0 ? titles : DEFAULT_NAMING.queueFailedTitles,
+      mergeQueue: mergeQueueOf(vars.MERGE_QUEUE_CHECK, list(vars.MERGE_QUEUE_FAILED_TITLES)),
     },
     problems,
   };
@@ -260,14 +253,4 @@ export function isReviewCheck(
 export function isReviewBot(login: string | null, naming: Naming = DEFAULT_NAMING): boolean {
   const review = naming.reviewCheck;
   return review !== null && login?.toLowerCase() === `${review.appSlug}[bot]`;
-}
-
-export function isQueueCheck(name: unknown, naming: Naming = DEFAULT_NAMING): boolean {
-  return typeof name === "string" && name === naming.queueCheck;
-}
-
-export function isQueueFailedTitle(title: unknown, naming: Naming = DEFAULT_NAMING): boolean {
-  return (
-    typeof title === "string" && naming.queueFailedTitles.some((t) => title.trim().startsWith(t))
-  );
 }

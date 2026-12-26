@@ -46,6 +46,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `src/repository/registry.ts`・`migrations/0033_repositories.sql`                      | 対象のリポジトリの台帳（D1。行の無いリポジトリは環境変数で動く。`docs/design/repositories.md`）                                                           |
 | `src/ingest/installation.ts`                                                          | GitHub App のインストールの出来事で、台帳にリポジトリを足す・止める（`docs/design/repositories.md`）                                                      |
 | `src/ingest/findings.ts`・`migrations/0038_local_findings.sql`                        | push の前に手元で突き返された記録（PR のコメント）を D1 に写す（数え方は `queries/local-findings.sql`）                                                   |
+| `src/ingest/outcomes.ts`・`migrations/0043_pull_outcomes.sql`                         | マージした PR が、後で戻された・直しを生んだことを、本文の参照から D1 に残す（割合は `queries/pull-outcomes.sql`）                                        |
 | `src/repository/scope.ts`・`src/director/scope.ts`                                    | 台帳の行を重ねた、リポジトリ用の環境変数（オーケストレーターの引き方・キューの依頼に載せるリポジトリ。`docs/design/repositories.md`）                     |
 | `src/<モジュール>/`                                                                   | モジュールの殻（`flow`・`repository`・`github`・`d1` は共有の部品、ほかは機能。向きは Epic #379 の構成 C）                                                |
 | `src/<モジュール>/core/`                                                              | 判定の関数                                                                                                                                                |
@@ -77,8 +78,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 - 応答と文書は日本語で書く。
 - PR の題は `<種類>(<scope>): <題>`（題は日本語）。種類は `release-please-config.json` の `changelog-sections` から、scope は `release-scopes.json` から選ぶ。変更履歴に出ない種類（`hidden`）は scope を省いてよい（CI の `check` が確かめる。版と変更履歴と Release の本文の括りは題から作る）。
 - Issue には、これからやることを書く（すぐに着手しない・自動の実装に回す・複数の PR にまたがる・マージの後に残る作業）。PR には、やったこととその理由を書く。1 つの PR で終わる作業は、PR の本文だけで足りるので、記録のための Issue を作らない。次の作業でも前提になる決定は、`docs/design/` に置く。
-- PR の本文は `.github/pull_request_template.md` の見出しで書く（API で作る PR には自動で入らないので、読んで写す）。証拠の選び方は `docs/jobs/implement.md` の「証拠を付ける」にある。
-- 人と進めるセッションの PR では、画像や長い出力の証拠を、PR の Artifacts のタブに置く（要点は本文にも書く。タブは GitHub の公開プレビューで、有効にしていない人には見えない）。1 つの HTML にまとめ、画像は `data:` の URL で埋め込み、`gh api -X PUT "repos/{owner}/{repo}/pulls/<番号>/artifacts/evidence" -f type=embedded_html -F body=@evidence.html` で送る。確かめた commit は HTML の中に書き、`commit_oid` は付けない（付けると、次の push の後に既定の一覧から外れる）。秘密の値・本物の ID・ホスト名が写っていないことを確かめる。
+- PR の本文は `.github/pull_request_template.md` の見出しで書く（API で作る PR には自動で入らないので、読んで写す）。証拠の選び方と、画像や長い出力を PR の Artifacts のタブに置く手順は、`docs/jobs/implement.md` の「証拠を付ける」にある（人と進めるセッションでは、`/done` を読み飛ばし、自分で置く）。
 - 秘密の値はファイルに書かない（公開リポジトリ）。Worker の値（秘密の値・変数）は、Worker ごとの GitHub の環境に置き、配りが入れる（`docs/runbooks/deploy.md`）。
 - Cloudflare へ配るのは Deploy のワークフローだけ（持ち主が版の PR に `@mergifyio queue` とコメントし、マージされて版（Release）ができたときに、`release.yml` から呼ばれる。マイグレーションは人が承認して当てる）。エージェントは Deploy を起動せず、`wrangler deploy`・`wrangler d1 migrations apply` も流さない。止めるときに持ち主が Cloudflare の画面で `DIRECTOR_MODE` を `paused` にするのは例外（エージェントはしない。`docs/runbooks/live.md` の「止め方」）。
 - 判定は `src/<モジュール>/core/` の関数に置く。`core/` は GitHub も Cloudflare も `core/` の外の殻も読まず、時刻は引数で受ける（ほかのモジュールの `core/` は読んでよい）。
@@ -93,5 +93,5 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 - PreToolUse の `.claude/hooks/owner-guard.mjs` は、外へ送るコマンド（`git push`・PR を作る・変える `gh`）の前に本体の Worker の `POST /owner` に聞き、古い回（`stale`）なら断る（Issue #65）。`FACTORY_WORKER_URL` が無い・`/tmp/claim.json` の回ごとの札も `FACTORY_CLAIM_KEY` も無い・本体の Worker に届かない・答えが遅いときは通す。このリポジトリを開発するセッションで断られたら、回り込まず、フックの誤りとして直す。
 - PreToolUse の `.claude/hooks/push-check.mjs` は、commit を送るコマンド（`git push`・`gh stack` の `push`・`submit`・`sync`）の前に、「コマンド」の `typecheck`・`format:check`・`lint` を流し、落ちたら断る（テストは CI に任せる）。断られたら、直して commit してから送り直す。回り込まない。`node_modules` が無いときも断るので、`pnpm install` を流してから送り直す。
 - レビュー役（`.claude/agents/prereview.md`）の合格が無い commit は、git の `pre-push` フック（`.claude/git-hooks/pre-push`）が断る（Claude Code のセッションだけ。AI の回は、差し戻された commit だけ）。clone ごとに 1 回 `git config core.hooksPath .claude/git-hooks` を流して入れる。断られたら、サブエージェントに見せてから送り直す。`--no-verify` で回り込まない。
-- プロジェクトのクラウドのスレッドは、`.claude/settings.json` のフックを動かさない。レビュー役の合格だけは、持ち主の claude.ai に入れたプラグイン（`.claude/hooks/prereview-bridge/`）が記録する（`docs/runbooks/setup.md`）。`push-check.mjs` は動かないので、送る前に「コマンド」の `typecheck`・`format:check`・`lint` を自分で流す。
+- プロジェクトのクラウドのスレッドは、`.claude/settings.json` のフックを動かさない。持ち主の claude.ai に入れたプラグイン（`.claude/hooks/prereview-bridge/`）が、同じ `settings.json` を読んで代わりに動かす（`docs/runbooks/setup.md`）。スレッドで `git push` が検査を流さずに通ったら、プラグインが古いか入っていないので、「コマンド」の `typecheck`・`format:check`・`lint` を自分で流し、持ち主に知らせる。
 - 手元で突き返されたもの（検査とレビュー）は、`.git/push-check/` に貯まり、PostToolUse と Stop の `.claude/hooks/push-report.mjs` が、PR のコメント（clone ごとに 1 つ）に回数と中身を残す。公開されるので、秘密の値（環境変数と AI の回の合言葉）とホームのパスは伏せる。

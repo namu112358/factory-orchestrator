@@ -1,12 +1,8 @@
 import * as v from "valibot";
 
 import { PULLFROG_REVIEWER } from "../../flow/core/rules.ts";
-import {
-  DEFAULT_NAMING,
-  isQueueCheck,
-  matchBranch,
-  type Naming,
-} from "../../repository/core/naming.ts";
+import { isQueueCheck } from "../../repository/core/merge-queue.ts";
+import { DEFAULT_NAMING, matchBranch, type Naming } from "../../repository/core/naming.ts";
 /**
  * PR・PR の版（頭の commit）・チェック・レビューの事実を、GitHub の出来事から取り出す。
  * 本文・コメントの文・タイトルは持たない（Pullfrog のレビューの本文は、指摘の件数を数えるのに読むだけで、残さない）。
@@ -44,7 +40,7 @@ export type PullFact = {
 };
 
 /**
- * check_run の completed だけ。title は、マージの列のチェック（naming.ts の queueCheck）の題（`output.title`）だけ残す
+ * check_run の completed だけ。title は、マージの列のチェック（repository/core/merge-queue.ts）の題（`output.title`）だけ残す
  * （見直すかを決めるのに使う）
  */
 export type CheckFact = {
@@ -203,7 +199,7 @@ function checkFact(p: GithubEvent, naming: Naming): CheckFact | null {
   const name = run?.name ?? null;
   if (run === null || checkId === null || name === null) return null;
   const first = run.pull_requests[0] ?? null;
-  const title = isQueueCheck(name, naming) ? run.output.title : null;
+  const title = isQueueCheck(name, naming.mergeQueue) ? run.output.title : null;
   return {
     kind: "check",
     id: checkId,

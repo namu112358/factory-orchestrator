@@ -10,10 +10,10 @@ Worker が外に見せる口（道）と、オーケストレーターから外�
 
 オーケストレーターへ渡す番の出来事の時刻（`at`）は、GitHub で起きた時刻（本文の `updated_at`・`closed_at`・`created_at`・`merged_at`・`completed_at`・`submitted_at`。`src/github/core/github.ts` の `githubEventTime`）です。読めなければ受けた時刻を使います。送り直し・届く順の入れ替わりでも前後が変わらないようにするためです（下の「古い出来事」）。`github_events` などの `received_at` は、受けた時刻のままです。
 
-| 道             | 確かめること                                                                                          | 残す先                                                                                       |
-| -------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `POST /github` | `X-Hub-Signature-256`（`GITHUB_WEBHOOK_SECRET` の HMAC-SHA256）。合わなければ 401                     | `github_events`・`tasks`（Issue の出来事だけ）・`local_findings`（手元の記録のコメントだけ） |
-| `POST /signal` | `X-Factory-Signal-Key: <鍵>`（`SIGNAL_KEY`。無ければ `Authorization: Bearer <鍵>`）。合わなければ 401 | `session_signals`                                                                            |
+| 道             | 確かめること                                                                                          | 残す先                                                                                                                                                            |
+| -------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /github` | `X-Hub-Signature-256`（`GITHUB_WEBHOOK_SECRET` の HMAC-SHA256）。合わなければ 401                     | `github_events`・`tasks`（Issue の出来事だけ）・`local_findings`（手元の記録のコメントだけ）・`pull_outcomes`（マージした PR のその後。[records.md](records.md)） |
+| `POST /signal` | `X-Factory-Signal-Key: <鍵>`（`SIGNAL_KEY`。無ければ `Authorization: Bearer <鍵>`）。合わなければ 401 | `session_signals`                                                                                                                                                 |
 
 - `POST /github` は、`X-GitHub-Delivery`（配送の ID）と `X-GitHub-Event`（出来事の種類）を読みます。同じ配送の ID が 2 回届いたら、2 回めは入れずに 200（`{"stored":false,"duplicate":true}`）を返します。本文は JSON（`application/json`）と form（`payload=`）のどちらも受けます。
 - 番の出来事にも PR・チェック・レビューの事実にもならず、Issue の出来事でもなく、捨てた理由も無い出来事（コメント・チェックの `created`・`in_progress`・`check_suite` など）は、`github_events` に残さず `{ "stored": false, "skipped": true }` を返します（手元の記録のコメントは `local_findings` に写したうえで、同じ答えを返す。D1 の 1 日の書き込みの上限のため。Issue #271。[docs/design/d1-writes.md](d1-writes.md)）。土台のブランチへの `push`（土台が進んだ合図。Issue #270）も残しませんが、オーケストレーターへは渡します。
@@ -152,7 +152,7 @@ Issue が作られると、受け口がラベル付けのキュー（`routines-m
 
 `/done` の `outcome` は、`src/flow/core/flow.json` の `ends` のうち `by` が `routine` のもので、回を取ったときの仕事が受けるもの（`jobs`）です。答えは 200 の `{ "done": true, "issue": 7, "run": 2, "outcome": "..." }` で、同じ `/done` を 2 回受けても答えも台帳も同じです。合言葉が合わなければ 401、回が古い（期限切れで出し直した後など）か前に違う終わり方を受けていれば 409、本文の形が合わなければ 400 です。
 
-`pr-created` の `/done` は、任意の `pull_request`（`{ "head": "<ブランチ>", "title": "<題>", "body": "<本文>" }`）を受けます。受けたら Worker が、ブランチが設定の形でその Issue に戻るか（違えば 400）と、合言葉と回（何も書かずに。オーケストレーターの `checkDone`）を確かめてから、PR を作る App のトークン（Pull requests の書き込みとこのリポジトリだけに絞る）で draft の PR を作り、終わりを受けます。答えには作った PR の番号（`pull_request`）が足されます。同じブランチの PR がもう開いていれば、その PR を作ったものとします。作れなければ 502（`reason` が `pr-create-failed`）で、終わりは受けません。前に受けた終わりの呼び直しは、PR を作らずに通します。Routine が自分で PR を作ると、クラウドの中継が GitHub への資格を持ち主のものに差し替えるので、作者が持ち主になります（持ち主は Code Owner として Approve できない）。
+`pr-created` の `/done` は、任意の `pull_request`（`{ "head": "<ブランチ>", "title": "<題>", "body": "<本文>", "evidence": "<任意。証拠の HTML>" }`）を受けます。受けたら Worker が、ブランチが設定の形でその Issue に戻るか（違えば 400）と、合言葉と回（何も書かずに。オーケストレーターの `checkDone`）を確かめてから、PR を作る App のトークン（Pull requests の書き込みとこのリポジトリだけに絞る）で draft の PR を作り、終わりを受けます。答えには作った PR の番号（`pull_request`）が足されます。同じブランチの PR がもう開いていれば、その PR を作ったものとします。作れなければ 502（`reason` が `pr-create-failed`）で、終わりは受けません。`evidence` があれば、PR を作った後に、同じ App で PR の Artifacts に置きます。Worker が置くのは、PR ができるのが `/done` の中で、`/done` の後の Routine の書き込みはフックに断られるためです。長すぎる `evidence` は、縮めて送り直せるように、PR を作る前に 400（`reason` が `evidence-too-long`）で断ります。GitHub に置けなかったときは終わりを受け、結果（`placed`・`failed`）を答えの `evidence` に入れます。commit には結びません（結ぶと、次の push の後に GitHub の既定の一覧から外れる）。前に受けた終わりの呼び直しは、PR を作らずに通します。Routine が自分で PR を作ると、クラウドの中継が GitHub への資格を持ち主のものに差し替えるので、作者が持ち主になります（持ち主は Code Owner として Approve できない）。
 
 ## `POST /owner`（古い回のセッションが降りる。Issue #65）
 

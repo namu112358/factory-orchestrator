@@ -35,6 +35,7 @@ import { parseSignal, signalToTurnEvent, type Signal } from "./core/signal.ts";
 import { keepFindings } from "./findings.ts";
 import { handOver, type InboxInput, prepareRecord } from "./forward.ts";
 import { handleInstallation } from "./installation.ts";
+import { keepOutcomes } from "./outcomes.ts";
 import { rejectJson } from "./rejection.ts";
 
 /** フックの知らせの鍵を受けるヘッダ（無ければ `Authorization: Bearer` を見る） */
@@ -306,6 +307,7 @@ export async function handleGithub(
   await keepFindings(env, { event, payload, delivery, receivedAt }, (login) =>
     askWriter(env, login, fetcher, permissionTimeoutMs),
   );
+  await keepOutcomes(env, { event, payload, delivery, receivedAt });
 
   if (input) {
     const handed = await handOver(env, delivery, input, receivedAt);

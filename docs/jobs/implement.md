@@ -10,10 +10,11 @@
    - PR の題は `<種類>(<scope>): <題>`（例 `fix(director): 期限の数え違いを直す`）にします。種類は `release-please-config.json` の `changelog-sections` から、scope は、変えたファイルが `release-scopes.json` の `paths` で入る機能から選びます。いくつもの機能にまたがるときは、変えた行がいちばん多い機能にします。変更履歴に出る種類（`hidden` でないもの）は scope が要り、出ない種類は `<種類>: <題>` と省いてよい（形が違うと CI の `check` が落ちる。squash の commit の題になり、版と変更履歴と、Release の本文の機能ごとの括りに使われる）。
    - PR の本文は、「変更前と変更後」「証拠」「なぜ」「採用しなかった案」「スコープと影響範囲」の順の見出しで書きます。リポジトリに PR のひな形（`.github/pull_request_template.md` など）があれば、そちらの見出しに従います。読むのは、経緯を知らない人です。「変更前と変更後」は、使う人から見た振る舞いの違いにします。証拠は、下の「証拠を付ける」のとおりにします。
    - PR の本文の終わりで、Issue に結びます（Issue #239）。PR で Issue の終わりの条件（受入条件）を**すべて**満たしたときは、`Closes #<issue>` と書きます（マージで GitHub が Issue を閉じる）。**一部だけ**のときは、`Refs #<issue>` と書き、残り（満たしていない条件）を本文に書きます。迷ったら `Refs` にします（閉じる側に倒さない）。
+   - 前にマージした PR が生んだ不具合の直しで、その PR が Issue・履歴（`git log`・`git blame`）から分かるときは、本文に `原因: #<PR の番号>` を 1 行で書きます（マージした PR のその後を数えるため）。推測では書きません。その PR を戻すときは、`Reverts #<PR の番号>` を 1 行で書きます。
    - commit の後、push の前に、差分をサブエージェントに見せます（[prereview.md](prereview.md)）。合格（または呼べずに飛ばした）なら push して PR を作ります。3 回続けて差し戻されたら、push も PR の作成もせずに、Issue にコメントしてから `blocked` で終えます。
    - draft のまま終えます。Ready for Review にしません（PR の頭の commit で CI と Pullfrog の合否が通ったら、オーケストレーターが Ready にします）。マージもしません（Ready になった PR を Mergify がマージします）。
    - 指摘や落ちた検査は、オーケストレーターが別の回（仕事 `fix`、[fix.md](fix.md)）として直させます。
-   - **PR を作ったら、ほかの何より先に `/done`（`pr-created`）を呼びます。** PR の購読などは、その後にします。`/done` の後は、この PR に push しません（オーケストレーターが持ち主になり、push はフックに断られます）。`/done` が来ないと、オーケストレーターは PR を見てから 5 分で回を引き取ります。
+   - **PR を作ったら、ほかの何より先に `/done`（`pr-created`）を呼びます。** 先にしてよいのは、証拠を置くこと（下の「証拠を付ける」）だけです。PR の購読などは、その後にします。`/done` の後は、この PR に push しません（オーケストレーターが持ち主になり、push はフックに断られます）。`/done` が来ないと、オーケストレーターは PR を見てから 5 分で回を引き取ります。
    - **`/claim` の答えの `pr_creator` が `app` のときは、PR を自分で作りません。** push した後、`/done`（`pr-created`）の本文に `pull_request` を足して呼ぶと、オーケストレーターが draft の PR を作ります（作者を bot にするため）。`pull_request` は `{ "head": "<push したブランチ>", "title": "<PR の題>", "body": "<PR の本文>" }` で、題と本文は上の決まりのとおりに書きます。答えの `pull_request` が作った PR の番号です。
      - 前に受けられた `/done` を呼び直したときは、PR を作らずに 200 を返し、答えに `pull_request` はありません（最初の答えの番号を使う）。
      - 答えが 502（`reason` が `pr-create-failed`）なら、PR はできていません。同じ本文で 2 回まで呼び直し、それでも 502 なら `failed` で終えます。自分で PR を作りません（作者が持ち主になり、Code Owner の Approve を待てない）。
@@ -33,8 +34,29 @@
 | 設定・CI       | 動いた実行へのリンク。マージの後にしか動かないなら、そう書く |
 | 文書・決まり   | 前と後の文。どこから読まれて効くか                           |
 
-- 自動の回では、証拠を PR の本文に書きます。PR の Artifacts のタブには置きません（PR ができるのが `/done` のときのことがあり、`/done` の後の書き込みはフックに断られる）。画像が要る変更では、画像を付けていないことと、人が見る画面・手順を書きます。
-- 長い出力は、違いの分かる所だけを抜きます。秘密の値・本物の ID・ホスト名が入っていないことを確かめます（公開のリポジトリでは誰でも読める）。
+- 本文には、証拠の要点を必ず書きます。画像と、本文に収まらない長い出力は、PR の Artifacts のタブに `evidence` の名前で置き、「Artifacts のタブの `evidence`」と本文から指します（タブは GitHub の公開プレビューで、有効にしていない人には見えない）。どちらも無ければ、本文だけで足ります。
+- タブに置くものは、1 つの HTML（`/tmp/evidence.html`）にまとめます。画像は `data:` の URL で埋め込み、全体を 90 万字までにします（画像は縮めるか JPEG にする）。確かめた commit の SHA を中に書きます。
+- `pr_creator` が `app` のときは、`/done` の `pull_request` に `evidence`（HTML の文字列）を足すと、オーケストレーターが PR に置きます。長いので、本文はファイルに作って送ります。
+
+  ```bash
+  # /tmp/done.json は、evidence の無い /done の本文（issue・run・outcome・prereview・pull_request）
+  jq --rawfile html /tmp/evidence.html '.pull_request.evidence = $html' /tmp/done.json > /tmp/done-evidence.json
+  curl -sS -X POST "$DONE_URL" -H "X-Factory-Done-Token: $TOKEN" -H "Content-Type: application/json" \
+    --data-binary @/tmp/done-evidence.json
+  ```
+
+  答えの `evidence` が `placed` なら置けています。`failed` でも PR はできていて、終わりも受けられています。やり直さずに終えます。400 で `reason` が `evidence-too-long` なら、PR はまだできていません。画像を縮めて呼び直し、それでも断られたら `evidence` を外して、本文の案内も直して呼びます。
+
+- PR がもうある回（`fix`、`reassess` で直しを続ける回、自分で PR を作った回）は、`/done` の前に自分で置きます（`/done` の後の書き込みは、フックに断られる）。前の `evidence` があれば、その番号の中身を替えます。置けなくても、やり直さずに `/done` へ進みます。
+
+  ```bash
+  ARTIFACTS="repos/{owner}/{repo}/pulls/<PR の番号>/artifacts"
+  N=$(gh api "$ARTIFACTS?commit_oid=all&per_page=100" --jq '[.[] | select(.name == "evidence" and .type == "embedded_html")][0].number // empty')
+  if [[ "$N" =~ ^[0-9]+$ ]]; then gh api -X PATCH "$ARTIFACTS/$N" -F body=@/tmp/evidence.html --silent
+  else gh api -X PUT "$ARTIFACTS/evidence" -f type=embedded_html -F body=@/tmp/evidence.html --silent; fi
+  ```
+
+- 本文に載せる出力は、違いの分かる所だけを抜きます。画像にも出力にも、秘密の値・本物の ID・ホスト名が入っていないことを確かめます（公開のリポジトリでは誰でも読める）。
 
 ## 終わり方
 

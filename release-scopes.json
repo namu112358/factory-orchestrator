@@ -83,6 +83,7 @@
         "src/repository/*.ts",
         "src/repository/core/naming.ts",
         "src/repository/core/installation.ts",
+        "src/repository/core/merge-queue.ts",
         "src/repository/core/provision.ts",
         "src/repository/core/queues.ts",
         "src/repository/core/registry.ts",

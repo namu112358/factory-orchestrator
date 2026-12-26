@@ -6,15 +6,15 @@ PR のブランチから Issue を引く形・Routine が PR を作るアカウ�
 
 ## 設定の一覧
 
-| 環境変数                    | 既定                                                                                  | 意味                                                                                                                                                 |
-| --------------------------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ISSUE_BRANCH`              | `claude/issue-{issue}`                                                                | PR のブランチの形。`{issue}`（Issue の番号）で終わり、任意で `{login}`（ログイン名）を 1 つ含む。「,」で区切って複数書ける（先に書いた形から当てる） |
-| `ROUTINE_PR_AUTHOR`         | `src/flow/core/rules.ts` の `ROUTINE_PR_AUTHOR`                                       | Routine が PR を作る GitHub のアカウントの login（`[bot]` で終わってもよい）。Routine に渡すブランチの名前には使わない（Issue #125）                 |
-| `BASE_BRANCH`               | `main`                                                                                | PR の向き先（元のブランチ）。`/claim` の答えの `base` で Routine に渡す                                                                              |
-| `CI_CHECK_NAMES`            | `check,pr-title`（`src/flow/core/rules.ts` の `CI_CHECK_NAMES`）                      | CI のチェックの名前（「,」で区切って複数）。これらが失敗したときだけ、外の番から AI の番に戻す。毎時の突き合わせも、この名前のチェックの結論を読む   |
-| `REVIEW_CHECK`              | `pullfrog/pullfrog-approval`                                                          | レビューの合否のチェック。`<付ける App の slug>/<チェックの名前>` か、レビュー役を使わない `none`（下の「レビュー役を替える・使わない」）            |
-| `MERGE_QUEUE_CHECK`         | `Mergify Merge Queue`（`src/flow/core/rules.ts` の `MERGE_QUEUE_CHECK`）              | マージの列のチェックの名前（Issue #270）。頭の commit にこの名前のチェックが無ければ、列では何もしない                                               |
-| `MERGE_QUEUE_FAILED_TITLES` | `Dequeued — checks failed`（`src/flow/core/rules.ts` の `MERGE_QUEUE_FAILED_TITLES`） | 列のチェックの題（`output.title`）のうち、「列のテストで落ちて外れた」と読む頭（「,」で区切って複数）。題がどれかで始まれば、直しの回を起動する      |
+| 環境変数                    | 既定                                                                       | 意味                                                                                                                                                                     |
+| --------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ISSUE_BRANCH`              | `claude/issue-{issue}`                                                     | PR のブランチの形。`{issue}`（Issue の番号）で終わり、任意で `{login}`（ログイン名）を 1 つ含む。「,」で区切って複数書ける（先に書いた形から当てる）                     |
+| `ROUTINE_PR_AUTHOR`         | `src/flow/core/rules.ts` の `ROUTINE_PR_AUTHOR`                            | Routine が PR を作る GitHub のアカウントの login（`[bot]` で終わってもよい）。Routine に渡すブランチの名前には使わない（Issue #125）                                     |
+| `BASE_BRANCH`               | `main`                                                                     | PR の向き先（元のブランチ）。`/claim` の答えの `base` で Routine に渡す                                                                                                  |
+| `CI_CHECK_NAMES`            | `check,pr-title`（`src/flow/core/rules.ts` の `CI_CHECK_NAMES`）           | CI のチェックの名前（「,」で区切って複数）。これらが失敗したときだけ、外の番から AI の番に戻す。毎時の突き合わせも、この名前のチェックの結論を読む                       |
+| `REVIEW_CHECK`              | `pullfrog/pullfrog-approval`                                               | レビューの合否のチェック。`<付ける App の slug>/<チェックの名前>` か、レビュー役を使わない `none`（下の「レビュー役を替える・使わない」）                                |
+| `MERGE_QUEUE_CHECK`         | `Mergify Merge Queue`（`src/repository/core/merge-queue.ts` の `MERGIFY`） | マージの列のチェックの名前（Issue #270）か、列を使わない `none`（下の「マージの列を使わない」）。頭の commit にこの名前のチェックが無ければ、落ちた・外れたとは読まない  |
+| `MERGE_QUEUE_FAILED_TITLES` | `Dequeued — checks failed`（同じ `MERGIFY`）                               | 列のチェックの題（`output.title`）のうち、「列のテストで落ちて外れた」と読む頭（「,」で区切って複数）。題がどれかで始まれば、直しの回を起動する。`none` のときは使わない |
 
 - `{login}` を含む形だけを書いたときは、既定の形（`claude/issue-{issue}`）を後ろに足して読みます（回の持ち主が分からない Issue に渡すブランチを、設定の形でその Issue に戻せるように。Issue #125）。
 - 合わない値（`{issue}` で終わらない形・知らない `{…}`・ブランチの名前に使えない字（形には `.` も使えない。Issue #125）・`{login}{issue}` のように区切りの無い形など）は使わずに既定にし、Worker の記録（`console.error`）に出します。形を複数書いて一部だけ合わないときは、合う形だけを使います。
@@ -37,6 +37,13 @@ PR のブランチから Issue を引く形・Routine が PR を作るアカウ�
 - **「変更を求める」を権限に依らず数える書き手は、その App の bot（`<slug>[bot]`）です。** `github-actions/<ジョブの名前>` も書けますが、そのときは、そのリポジトリのどのワークフローが付けたレビューも数えます。
 - マージの条件（このリポジトリなら `.mergify.yml` の `check-success=`）は別に持つので、手で合わせます。
 - 指摘の件数の集計（D1 の `reviews` の件数・ビュー `review_rounds` の合否）は、Pullfrog の書式と名前だけを読みます。ほかのレビュー役では空です。
+
+## マージの列を使わない
+
+Mergify は、閉じて開き直した PR を列に戻さないので、オーケストレーターはその PR を人待ち `reopened` にします（[director.md](director.md) の Issue #225）。列の無いリポジトリでは戻る先が無く、人待ちにしても人がすることがありません。`MERGE_QUEUE_CHECK` を `none` にすると、列の落ちた・外れたも、開き直した時刻も読まず、チェックが通れば Approve 待ちにします。
+
+- **チェックが無いことからは推しはかりません。** 列のチェックが付いていないのは、列が無いのか、Mergify がまだ動いていない・止まっているのかを見分けられません。取り違えると、止まった PR にだれも気づかないので、設定で決めます。
+- `none` にする前に出た人待ち `reopened` は残ります。`state:needs-help` を外すと解けます。
 
 ## PR の事実に残すもの
 

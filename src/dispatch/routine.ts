@@ -8,11 +8,11 @@ import { claimBranch } from "../repository/core/naming.ts";
 import { namingOf } from "../repository/naming.ts";
 import { directorOf } from "../repository/scope.ts";
 import { sha256, type ClaimResult } from "./claim-store.ts";
-import { headFitsIssue, prCreator } from "./core/open-pull.ts";
+import { evidenceFits, type EvidenceResult, headFitsIssue, prCreator } from "./core/open-pull.ts";
 import { type OwnerAnswer, parseOwnerInput } from "./core/owner.ts";
 import { type DoneInput, parseClaimInput, parseDoneInput } from "./core/run.ts";
 import { defaultDeps, type Deps } from "./deps.ts";
-import { openPull, type OpenPullEnv } from "./open-pull.ts";
+import { openPull, type OpenedPull, type OpenPullEnv } from "./open-pull.ts";
 import { recordAssignment } from "./pull-people.ts";
 import { proposeSplit } from "./split-propose.ts";
 
@@ -113,6 +113,9 @@ function refused(reason: "unauthorized" | "stale" | "conflict" | "mismatch"): Re
   return rejectJson("前に違う終わり方を受けています", 409, "conflict");
 }
 
+/** 作った PR について、`/done` の答えに足す項目（evidence は、渡されなければ undefined で、JSON には出ない） */
+type Opened = { pull_request: number; evidence: EvidenceResult | undefined };
+
 /** PR を作る前に断る答え。作ってよければ null */
 function pullUnfit(
   input: DoneInput & { pullRequest: NonNullable<DoneInput["pullRequest"]> },
@@ -125,12 +128,19 @@ function pullUnfit(
   if (!headFitsIssue(input.pullRequest.head, input.issue, naming)) {
     return rejectJson("ブランチが、この Issue のものではありません", 400, "bad-head");
   }
+  // 受けてからでは縮めて送り直せないので、PR を作る前に断る
+  if (!evidenceFits(input.pullRequest.evidence)) {
+    return json(
+      { error: "証拠が長すぎます。縮めて呼び直してください", reason: "evidence-too-long" },
+      400,
+    );
+  }
   return null;
 }
 
 /**
  * pull_request の付いた `/done` で、オーケストレーターの App が PR を作る。合言葉と回を先に確かめ（受けられない `/done` で PR を作らない）、
- * ブランチがその Issue のものかを確かめる。作れなければ 502（Routine は呼び直すか、failed で終える）。作れたら PR の番号。
+ * ブランチがその Issue のものかを確かめる。作れなければ 502（Routine は呼び直すか、failed で終える）。作れたら PR の番号と、証拠を置いた結果。
  * 前に受けた終わりの呼び直しなら作らずに null（その間に PR が閉じていても、finish の duplicate と同じに通す）。
  * 止め札（paused）では作らずに 503（終わりも受けない。受けると、PR の無いまま pr-created に進むため）。shadow では作る
  * （アカウントを移す・ラベルの名前を替える手順は、影の間も動いているセッションが最後まで PR を作れる前提）
@@ -140,33 +150,41 @@ async function openPullForDone(
   token: string,
   env: Env,
   deps: Deps,
-): Promise<{ pull: number } | Response | null> {
+): Promise<Opened | Response | null> {
   const naming = namingOf(env);
   const unfit = pullUnfit(input, env, naming);
   if (unfit) return unfit;
   const director = directorOf(env);
-  const checked = await director.checkDone({ ...input, token });
+  const { pullRequest, ...done } = input;
+  const checked = await director.checkDone({ ...done, token });
   if (!checked.ok) return refused(checked.reason);
   if (checked.repeated) return null;
   // 影では PR は作るが（上の説明）、担当者は、ほかの書き込みと同じく足さない
   const assignee = isShadow(env.DIRECTOR_MODE) ? null : checked.owner;
-  const opened = await openPull(env as Env & OpenPullEnv, deps, input.pullRequest, {
+  const opened = await openPull(env as Env & OpenPullEnv, deps, pullRequest, {
     base: naming.baseBranch,
     assignee,
   });
-  if (opened.ok) {
-    if (assignee !== null && opened.assignment !== undefined) {
-      await recordAssignment(
-        env,
-        deps,
-        { issue: input.issue, pr: opened.number, assignee },
-        opened.assignment,
-      );
-    }
-    return { pull: opened.number };
-  }
-  console.error("AI の PR を作れませんでした", { issue: input.issue, reason: opened.reason });
+  return opened.ok
+    ? recordOpened(opened, { issue: input.issue, assignee }, env, deps)
+    : pullFailed(input.issue, opened.reason);
+}
+
+function pullFailed(issue: number, reason: string): Response {
+  console.error("AI の PR を作れませんでした", { issue, reason });
   return json({ error: "PR を作れませんでした", reason: "pr-create-failed" }, 502);
+}
+
+async function recordOpened(
+  { number: pr, assignment, evidence }: OpenedPull,
+  { issue, assignee }: { issue: number; assignee: string | null },
+  env: Env,
+  deps: Deps,
+): Promise<Opened> {
+  if (assignee !== null && assignment !== undefined) {
+    await recordAssignment(env, deps, { issue, pr, assignee }, assignment);
+  }
+  return { pull_request: pr, evidence };
 }
 
 /**
@@ -205,7 +223,7 @@ async function recordSplit(
  * 任意の `comment_id`（問いを書いたコメントの番号）は、オーケストレーターが答え待ちの入りに持ち、人の番の DM に文を出すのに使う（形が合わなければ捨てる）。
  * `risk`・`effort`・`priority`（リファインメントの見立て）は、`refined`・`refined-interactive` では 3 つとも要り、無い・一覧に無い値なら
  * 400（回は終わらないので、足して呼び直せる）。確定した後に届いた見立ては、受けて捨てる。ほかの終わり方では読まない。
- * 任意の `pull_request`（`{ head, title, body }`。pr-created だけ）があれば、受ける前にオーケストレーターの App が PR を作る（openPullForDone）。
+ * 任意の `pull_request`（`{ head, title, body, evidence? }`。pr-created だけ）があれば、受ける前にオーケストレーターの App が PR を作る（openPullForDone）。
  * 任意の `split`（リファインメントの blocked だけ）は、大きい Issue を分ける案（splitForDone）。
  * 同じ `/done` を 2 回受けても、答えは同じ。
  */
@@ -234,7 +252,7 @@ export async function handleDone(
 /** opened・commentId: 終わりを受ける前に作った PR と、書いた分割の案のコメント */
 async function finishDone(
   input: Omit<DoneInput, "pullRequest" | "split">,
-  given: { token: string; opened: { pull: number } | null; commentId: number | null },
+  given: { token: string; opened: Opened | null; commentId: number | null },
   env: Env,
 ): Promise<Response> {
   const { token, opened, commentId } = given;
@@ -249,7 +267,7 @@ async function finishDone(
     issue: input.issue,
     run: input.run,
     outcome: result.outcome,
-    ...(opened === null ? {} : { pull_request: opened.pull }),
+    ...opened,
   });
 }
 
