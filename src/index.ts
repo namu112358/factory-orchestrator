@@ -6,6 +6,7 @@ import { handleClaim, handleDone, handleOwner } from "./dispatch/routine.ts";
 import { handleSessionPull } from "./dispatch/session-pull.ts";
 import { recheckStoredApp, withStoredApp } from "./dispatch/stored-app.ts";
 import { publishToConsole } from "./dispatch/stored-ports.ts";
+import { otherAccountCheck } from "./github/other-account.ts";
 import { forwardPendingSafely } from "./ingest/forward.ts";
 import { handleGithub, handleSignal } from "./ingest/ingest.ts";
 import { recordRejection, reject, rejectJson } from "./ingest/rejection.ts";
@@ -227,6 +228,7 @@ export default withCoverage({
         console.error("毎時の仕事が落ちました", repository, error);
         reportCaughtError(error, "scheduled");
       },
+      otherAccountCheck(env),
     );
   },
 
