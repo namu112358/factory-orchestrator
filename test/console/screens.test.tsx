@@ -89,7 +89,8 @@ describe("入り口", () => {
       );
     const router = await openAt("/?account=stranger");
     expect(await screen.findByRole("heading", { name: "Acme/app" })).toBeTruthy();
-    await userEvent.selectOptions(screen.getByLabelText("アカウント"), "other");
+    await userEvent.click(screen.getByRole("button", { name: "アカウント: acme" }));
+    await userEvent.click(await screen.findByRole("menuitemradio", { name: "other" }));
     expect(await screen.findByRole("heading", { name: "Other/site" })).toBeTruthy();
     expect(router.state.location.search).toEqual({ account: "other" });
   });
@@ -115,6 +116,31 @@ describe("メニュー", () => {
     expect(link.closest("[inert]")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "メニュー" }));
     expect(link.closest("[inert]")).not.toBeNull();
+  });
+});
+
+describe("アカウントの切り替え", () => {
+  it("狭い画面では、メニューの一番上で替えると閉じ、今のアカウントを上の帯に残す", async () => {
+    adminApi()
+      .on("GET /api/accounts/other/ports", portsAnswer({ repositories: [], ports: [] }))
+      .on("GET /api/accounts/other/repositories", modesAnswer({ repositories: [] }));
+    await openAt("/", { narrow: true });
+    const bar = within(await screen.findByRole("banner"));
+    expect(bar.getByText("acme")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "メニュー" }));
+    await userEvent.click(await screen.findByRole("button", { name: "アカウント: acme" }));
+    await userEvent.click(await screen.findByRole("menuitemradio", { name: "other" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(bar.getByText("other")).toBeTruthy();
+  });
+
+  it("広い画面では、メニューを畳んだときだけ、上の帯に今のアカウントを出す", async () => {
+    adminApi();
+    await openAt("/");
+    const bar = within(await screen.findByRole("banner"));
+    expect(bar.queryByText("acme")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "メニュー" }));
+    expect(bar.getByText("acme")).toBeTruthy();
   });
 });
 
