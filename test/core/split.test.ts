@@ -117,6 +117,13 @@ describe("案のコメントと本文", () => {
     assert.equal(restBody(id, { goal, tasks, acceptance }, next ?? ""), null);
   });
 
+  it("元の本文を足すと上限を超えるなら、残りの仕事だけを書く", () => {
+    const { goal, tasks, acceptance } = child("rest");
+    const next = restBody(id, { goal, tasks, acceptance }, "あ".repeat(65_500)) ?? "";
+    assert.ok(next.length < 65_536);
+    assert.match(next, /テストが通る[\s\S]*編集の履歴/u);
+  });
+
   it("子の本文に、照らすための印と元の Issue を書く", () => {
     const [first] = parsedPlan(plan()).children;
     assert.match(childBody(7, id, first!), /^<!-- routines-metrics:split-child issue=7 .*key=api/u);

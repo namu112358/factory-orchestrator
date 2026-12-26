@@ -203,16 +203,23 @@ export const childBody = (issue: number, id: string, child: SplitChild): string 
 
 const restMarker = (id: string): string => `<!-- routines-metrics:split-rest plan=${id} -->`;
 
-/** 残りの仕事に狭めた元の Issue の本文。書いた後の呼び直しでは、元の本文を重ねて包まない */
+/** GitHub の Issue の本文の上限 */
+const MAX_BODY = 65_536;
+
+/**
+ * 残りの仕事に狭めた元の Issue の本文。書いた後の呼び直しでは、元の本文を重ねて包まない。
+ * 上限を超えるなら元の本文を載せない（書くのは子を作った後なので、断られると先へ進めなくなる）
+ */
 export function restBody(
   id: string,
   rest: NonNullable<SplitPlan["rest"]>,
   before: string,
 ): string | null {
   if (before.startsWith(restMarker(id))) return null;
-  return [restMarker(id), ...workLines(rest), "", ...details("分ける前の本文", [before])].join(
-    "\n",
-  );
+  const kept = (text: string) =>
+    [restMarker(id), ...workLines(rest), "", ...details("分ける前の本文", [text])].join("\n");
+  const full = kept(before);
+  return full.length > MAX_BODY ? kept("長いので載せていません。編集の履歴にあります。") : full;
 }
 
 const SplitRequestSchema = record({
