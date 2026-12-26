@@ -1,5 +1,5 @@
 /**
- * リファインメントと実装で、起動の口を分ける。受け口から指揮・起動の受け手・/claim・/done まで流す。
+ * リファインメントと実装で、起動の口を分ける。受け口からオーケストレーター・起動の受け手・/claim・/done まで流す。
  * 外は偽の /fire（口ごとに分ける）と偽の GitHub だけ。ログイン名・URL・トークンはすべて作り物。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -70,9 +70,9 @@ const pullfrogFailed = (issue: number, pr: number, at: number) => ({
   },
 });
 
-/** 整えの後に、係が next:implement を写し、同じ見直しで実装（run 2）へ進んだ（人の門は無い） */
+/** 整えの後に、自動で next:implement を写し、同じ見直しで実装（run 2）へ進んだ（人の門は無い） */
 async function readied(f: Factory, issue: number): Promise<void> {
-  expect(f.github.labelsOf(issue), "係が next:implement を写した").toEqual(
+  expect(f.github.labelsOf(issue), "自動で next:implement を写した").toEqual(
     expect.arrayContaining(["next:implement"]),
   );
   expect(await f.planOf(issue)).toMatchObject({ turn: "ai", run: 2 });
@@ -109,7 +109,7 @@ describe("種類ごとの口", () => {
     expect(await f.done(12901, 1, "refined", refining.token!)).toBe(200);
     await f.settle();
 
-    // 整えの後、係が合図を写して実装（run 2）
+    // 整えの後、オーケストレーターが合図を写して実装（run 2）
     await readied(f, 12901);
     const implementing = await f.claim(12901, 2);
     expect(implementing).toMatchObject({ claimed: true, job: "implement" });

@@ -2,7 +2,7 @@ import { publicPortKey, sealApp } from "../dispatch/port-crypto.ts";
 
 /**
  * 管理画面から作った GitHub App を D1（github_apps）に置く・読む（docs/design/console.md の「GitHub App を作る」）。
- * 秘密鍵と Webhook の秘密の値は、係の Worker の公開鍵で暗号にする（管理画面は、書いた後は読めない）。
+ * 秘密鍵と Webhook の秘密の値は、本体の Worker の公開鍵で暗号にする（管理画面は、書いた後は読めない）。
  * Client secret は、人のログインで管理画面が使うので、管理画面の鍵（CONSOLE_SESSION_KEY から作る）で暗号にする
  */
 type AppStoreEnv = { DB: D1Database };
@@ -50,7 +50,7 @@ export async function storedSlug(env: AppStoreEnv, account: string): Promise<str
 
 type Place = { account: string; by: string; now: number; sessionKey: string };
 
-/** 係の Worker の公開鍵が無ければ false（置かない） */
+/** 本体の Worker の公開鍵が無ければ false（置かない） */
 export async function storeApp(env: AppStoreEnv, at: Place, app: CreatedApp): Promise<boolean> {
   const to = await workerKeyOf(env, at.account);
   if (to === null) return false;

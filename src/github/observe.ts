@@ -1,5 +1,5 @@
 /**
- * 指揮の見直しが、1 つの Issue の今の姿を、読み取りのトークン（GITHUB_READ_TOKEN）で GitHub から読む（読むだけ。docs/design/director.md の
+ * オーケストレーターの見直しが、1 つの Issue の今の姿を、読み取りのトークン（GITHUB_READ_TOKEN）で GitHub から読む（読むだけ。docs/design/director.md の
  * 「読む回数」）。判定は src/github/core/observe.ts（読んだ答えを今の姿に直す）と src/director/core/plan.ts（決める）。
  */
 import { RequestError } from "@octokit/request-error";
@@ -203,7 +203,7 @@ function authorWriter(
 
 /**
  * 枝の形に合わない人の PR が、閉じる言葉でこの Issue を指しているかを読むための、開いた PR の一覧（1 回。100 件まで。
- * 新しい順なので、溢れるのは古い PR）。wantLinked（指揮の linkedWant。係の実装の回があれば無い）があり、core の needsLinkedRead
+ * 新しい順なので、溢れるのは古い PR）。wantLinked（オーケストレーターの linkedWant。AI の実装の回があれば無い）があり、core の needsLinkedRead
  * のときだけ
  */
 async function readLinked(
@@ -230,7 +230,7 @@ async function readLinked(
  * 1 回）と、開いた PR があれば頭の commit のチェック（1 回）とレビュー（1 回）。チェックが通った・CI のチェックが無いときは、
  * 土台と衝突しているかを PR 1 つの答えで読む（1 回。一覧の答えには無い。needsConflictRead）。列から外れた・門のチェックが欠けた PR が通っていれば、
  * 土台より遅れているかを比べる答えで読む（1 回。needsBehindRead）。`{login}` を含む形は、回の持ち主（from.logins）と
- * 担当者で作る。係が知っている PR のブランチ（from.knownRefs）も読む。
+ * 担当者で作る。台帳が知っている PR のブランチ（from.knownRefs）も読む。
  * 門のチェックの欠けは、from.knownGates（このリポジトリの PR に最近付いたもの）だけで読む。
  * from.isWriter があれば、頭の commit にレビューした人のうち author_association で数えない人（Pullfrog を除く）の書き込みの権限を
  * 人ごとに聞き、権限がある人のレビューも数える（聞けない・権限が無い人は数えない）。GitHub に実際に聞いた回数は calls に足す。
@@ -238,7 +238,7 @@ async function readLinked(
  * from.wantFiles が真で、開いた PR の頭が from.touchSha（前に変更ファイルを読んだ頭）と違えば、変更ファイルも読む（1 回）
  * askAuthor（自動のリファインメントで拾う設定）なら、PR の無い、自動で拾いうる Issue を書いた人のうち、内の人にも bot にも
  * 見えない人の権限も isWriter で聞く（core の authorToAsk。答えは Observed.authorTrust）
- * wantLinked（係の実装の回がまだ無い）なら、閉じる言葉でこの Issue を指す人の PR を、開いた PR の一覧で読む（readLinked。
+ * wantLinked（AI の実装の回がまだ無い）なら、閉じる言葉でこの Issue を指す人の PR を、開いた PR の一覧で読む（readLinked。
  * 答えは Observed.linkedPull）
  */
 export async function readObserved(

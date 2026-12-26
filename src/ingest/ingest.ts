@@ -112,7 +112,7 @@ function parsePayload(raw: ArrayBuffer, contentType: string | null): unknown {
 }
 
 /**
- * 出来事のリポジトリの環境変数（src/repository/scope.ts）。係が見ていないリポジトリの出来事は、受け取って何もしない
+ * 出来事のリポジトリの環境変数（src/repository/scope.ts）。対象でないリポジトリの出来事は、受け取って何もしない
  * （GitHub の側の配送を失敗にしない。App を入れただけで台帳に無いリポジトリからも届く）。
  * 本文にリポジトリが無い出来事は、今までどおり環境変数のリポジトリのものとして受ける
  */
@@ -122,14 +122,14 @@ async function scopeOfEvent(env: Env, delivery: string, payload: unknown): Promi
   const found = await lookupScope(env, repository);
   if (found.env !== null) return found.env;
   // リポジトリの名前を置かず、台帳も空の配り（手元の試し）は、届いた出来事をどれも自分のものとして受けてきた。
-  // 台帳に行がある・台帳を読めないときは、行の無いリポジトリの出来事を、名前の無い指揮に入れない
+  // 台帳に行がある・台帳を読めないときは、行の無いリポジトリの出来事を、名前の無いオーケストレーターに入れない
   if (env.GITHUB_REPOSITORY.trim() === "" && found.empty && !found.unavailable) return env;
   if (found.unavailable) {
     // 台帳を読めないと、見ているリポジトリかを決められない。毎時の突き合わせが拾う
     console.error("台帳を読めないので、出来事を受けられません", delivery, repository);
     return json({ error: "リポジトリの台帳を読めませんでした" }, 503);
   }
-  console.warn("係が見ていないリポジトリの出来事です", delivery, repository);
+  console.warn("対象でないリポジトリの出来事です", delivery, repository);
   return json({ stored: false, unwatched: true });
 }
 
@@ -168,21 +168,21 @@ function storedAnswer(done: { duplicate: boolean; keep: boolean; deferred: boole
 /**
  * POST /github: 署名が合えば、出来事の残す項目だけを D1 に入れる。
  * 署名が合わなければ 401 で、何も入れない。同じ配送の ID は、2 回めは入れずに 200 を返す。
- * 番の出来事に直せるもの・PR の事実は、指揮へ直に渡す（重複は指揮が配送の ID で捨てる）。見直しが読まないチェックは渡さず、
+ * 番の出来事に直せるもの・PR の事実は、オーケストレーターへ直に渡す（重複はオーケストレーターが配送の ID で捨てる）。見直しが読まないチェックは渡さず、
  * その記録（check_results）も github_events と同じ batch で書く（core/checks.ts）。
- * 送り手（sender）では捨てない（人も係も同じアカウントで動く。出来事は指揮の見直しの合図にするだけ）。
+ * 送り手（sender）では捨てない（人もオーケストレーターも同じアカウントで動く。出来事はオーケストレーターの見直しの合図にするだけ）。
  * 受け口で決まる捨てる理由（src/github/core/github.ts の ignoredReason）は、
  * `ignored` に残す（`own` は残さない。NULL）。
  * author_association で数えなかった「変更を求める」レビューと、答え待ちの Issue への答えのコメントは、書き手の書き込みの権限を
  * 確かめる（askWriter）。権限があれば番の出来事にし、無い・聞けなければ no-permission のまま残す（結果は `permission_check` に
- * 書く）。答えのコメントの書き手を聞けなければ、聞き直す人を付けた answered を指揮へ渡す（指揮が見直しで聞き直す）。
- * D1 に書けなければ、記録は指揮の送り待ちに積み（D1 が戻ったら書く）、出来事はそのまま指揮へ渡す（`deferred: true` を返す）。
- * 指揮に届かなければ受け箱（`director_inbox`）に入れ、毎時の Cron が渡し直す。番の出来事を指揮へ渡せなければ 500。
+ * 書く）。答えのコメントの書き手を聞けなければ、聞き直す人を付けた answered をオーケストレーターへ渡す（オーケストレーターが見直しで聞き直す）。
+ * D1 に書けなければ、記録はオーケストレーターの送り待ちに積み（D1 が戻ったら書く）、出来事はそのままオーケストレーターへ渡す（`deferred: true` を返す）。
+ * オーケストレーターに届かなければ受け箱（`director_inbox`）に入れ、毎時の Cron が渡し直す。番の出来事をオーケストレーターへ渡せなければ 500。
  * 事実だけの出来事（PR・チェック・レビューの事実。番は動かさない）は、受け箱に入れられれば 200 を返す。
- * 記録を D1 にも指揮にも残せなければ 500。
+ * 記録を D1 にもオーケストレーターにも残せなければ 500。
  * 番の出来事にも事実にもならず、Issue の出来事でもなく、捨てた理由も無い出来事（コメント・チェックの途中経過など）は、
  * github_events に書かず `{ stored: false, skipped: true }` を返す（D1 の 1 日の書き込みの上限のため）。手元の記録のコメントは
- * local_findings に写す（keepFindings）。指揮へ渡す出来事（土台が進んだ合図）は、書かなくても渡す。
+ * local_findings に写す（keepFindings）。オーケストレーターへ渡す出来事（土台が進んだ合図）は、書かなくても渡す。
  */
 export async function handleGithub(
   request: Request,
@@ -260,15 +260,15 @@ export async function handleGithub(
     { writer: writer === true, unverified: check === "unverified" },
     naming,
   );
-  // 見直しが読まないチェックは指揮へ渡さず、記録をここで書く（core/checks.ts）
+  // 見直しが読まないチェックはオーケストレーターへ渡さず、記録をここで書く（core/checks.ts）
   const direct = turn === null && writesCheckDirectly(fact, naming, forwardsAllChecks(env));
   if (direct) records.push(checkResultStatement(repositoryOf(env), fact));
   const input = deliveryInput(
     turn,
-    // 指揮が回の持ち主を決める材料（送り手・担当者・作った人。src/flow/core/person.ts）
+    // オーケストレーターが回の持ち主を決める材料（送り手・担当者・作った人。src/flow/core/person.ts）
     turn ? peopleOf(event, payload) : null,
     direct ? null : fact,
-    // 土台のブランチが進んだ（土台へ向けた PR のマージ・土台への送り）。指揮が、開いた PR のある Issue を見直す
+    // 土台のブランチが進んだ（土台へ向けた PR のマージ・土台への送り）。オーケストレーターが、開いた PR のある Issue を見直す
     baseAdvanced(event, payload, naming),
   );
 
@@ -280,7 +280,7 @@ export async function handleGithub(
     ignored: ignored !== null,
   });
 
-  // 書けなければ指揮の送り待ちに積む。書かない出来事でも、指揮へ渡すもの（土台が進んだ合図）は渡す
+  // 書けなければオーケストレーターの送り待ちに積む。書かない出来事でも、オーケストレーターへ渡すもの（土台が進んだ合図）は渡す
   let duplicate = false;
   let deferred = false;
   if (keep) {
@@ -289,13 +289,13 @@ export async function handleGithub(
       duplicate = inserted.meta.changes === 0;
       if (check !== null && !duplicate) await writePermissionCheck(env, delivery, check);
     } catch (error) {
-      console.error("出来事の記録を D1 に書けないので、指揮の送り待ちに積みます", delivery, error);
+      console.error("出来事の記録を D1 に書けないので、送り待ちに積みます", delivery, error);
       deferred = true;
       if (check !== null) records.push(permissionRecord(delivery, check));
       try {
         await directorOf(env).defer(records);
       } catch (deferError) {
-        console.error("出来事の記録を D1 にも指揮にも残せませんでした", delivery, deferError);
+        console.error("出来事の記録を D1 にも送り待ちにも残せませんでした", delivery, deferError);
         return json({ error: "記録を残せませんでした" }, 500);
       }
     }
@@ -312,7 +312,7 @@ export async function handleGithub(
     if (handed === "duplicate") duplicate = true;
     // 事実だけの出来事は、受け箱に入れられれば 200 を返す（番は動かさない。毎時の Cron が渡し直す）
     if (handed === "failed" || (handed === "inbox" && turn)) {
-      return json({ error: "指揮へ渡せませんでした" }, 500);
+      return json({ error: "オーケストレーターへ渡せませんでした" }, 500);
     }
   }
   return json(storedAnswer({ duplicate, keep, deferred }));
@@ -359,7 +359,7 @@ async function askLabels(
 }
 
 /**
- * 指揮へ渡すもの。PR・チェック・レビューの事実は、番の出来事と同じ道（指揮 → 指揮の記録）で D1 の表に書く。
+ * オーケストレーターへ渡すもの。PR・チェック・レビューの事実は、番の出来事と同じ道（オーケストレーターの Durable Object → その記録）で D1 の表に書く。
  * 番の出来事にならない出来事（PR に commit を積んだなど）も、事実だけを渡す（Issue を引けなければ 0）
  */
 function deliveryInput(
@@ -388,8 +388,8 @@ export const PERMISSION_TIMEOUT_MS = 5_000;
 
 /**
  * レビュー・答えのコメントの書き手に、このリポジトリへの書き込みの権限があるか。true・false、聞けなければ null。
- * まず指揮が覚えている答え（人ごとに PERMISSION_CACHE_MS の間）を使い、無ければ GitHub に聞いて、聞けた答えを指揮に覚えさせる。
- * 指揮に届かなくても、GitHub には聞く（覚えられないだけ）。
+ * まずオーケストレーターが覚えている答え（人ごとに PERMISSION_CACHE_MS の間）を使い、無ければ GitHub に聞いて、聞けた答えをオーケストレーターに覚えさせる。
+ * オーケストレーターに届かなくても、GitHub には聞く（覚えられないだけ）。
  */
 async function askWriter(
   env: Env,
@@ -402,14 +402,14 @@ async function askWriter(
     const cached = await director.reviewerPermission(login);
     if (cached !== null) return cached;
   } catch (error) {
-    console.error("覚えている書き手の権限を指揮に聞けませんでした", error);
+    console.error("覚えている書き手の権限をオーケストレーターに聞けませんでした", error);
   }
   const writer = await fetchWriter(env, login, fetcher, timeoutMs);
   if (writer === null) return null;
   try {
     await director.rememberPermission(login, writer);
   } catch (error) {
-    console.error("書き手の権限を指揮に覚えさせられませんでした", error);
+    console.error("書き手の権限をオーケストレーターに覚えさせられませんでした", error);
   }
   return writer;
 }
@@ -441,8 +441,8 @@ function permissionRecord(delivery: string, check: PermissionCheck): RecordState
 }
 
 /**
- * 生存の知らせに Issue と回が無いとき（Routine では起動ごとに付けられない）、セッションの ID から、指揮が知っている回の
- * heartbeat にする（`/claim` で名乗ったセッションが、今その回を取っているときだけ）。指揮に聞けなければ heartbeat にしない。
+ * 生存の知らせに Issue と回が無いとき（Routine では起動ごとに付けられない）、セッションの ID から、オーケストレーターが知っている回の
+ * heartbeat にする（`/claim` で名乗ったセッションが、今その回を取っているときだけ）。オーケストレーターに聞けなければ heartbeat にしない。
  */
 async function sessionTurn(
   env: Env,
@@ -458,16 +458,16 @@ async function sessionTurn(
       event: { type: "heartbeat", run: found.run, at: receivedAt },
     };
   } catch (error) {
-    console.error("セッションの回を指揮に聞けませんでした", error);
+    console.error("セッションの回をオーケストレーターに聞けませんでした", error);
     return null;
   }
 }
 
 /**
  * POST /signal: 鍵（`X-Factory-Signal-Key`。無ければ `Authorization: Bearer <鍵>`）が合えば、知らせを D1 に入れる（本文の round は列 run へ）。合わなければ 401。
- * Issue と回のある生存の知らせは、指揮へ直に渡す（AI の番の期限を延ばす。配送の ID は `signal:<乱数>`）。
- * 指揮に届かなければ受け箱に入れ（毎時の Cron が渡し直す）、500 を返す。
- * D1 に書けなければ、知らせの記録は指揮の送り待ちに積む。D1 にも指揮にも残せなければ 500。
+ * Issue と回のある生存の知らせは、オーケストレーターへ直に渡す（AI の番の期限を延ばす。配送の ID は `signal:<乱数>`）。
+ * オーケストレーターに届かなければ受け箱に入れ（毎時の Cron が渡し直す）、500 を返す。
+ * D1 に書けなければ、知らせの記録はオーケストレーターの送り待ちに積む。D1 にもオーケストレーターにも残せなければ 500。
  */
 export async function handleSignal(request: Request, env: Env): Promise<Response> {
   const keyFailure = await checkKey(env.SIGNAL_KEY, credential(request, SIGNAL_KEY_HEADER));
@@ -484,7 +484,7 @@ export async function handleSignal(request: Request, env: Env): Promise<Response
 
   const receivedAt = Date.now();
   // 知らせの round（外から届く名前。指示文と環境変数を替えないため変えない）は、回の列 run に入れる。
-  // 指揮の送り待ちから 2 回書いても 1 行になるよう、同じセッション・時刻・受けた時刻・種類・フック・道具の行があれば入れない
+  // オーケストレーターの送り待ちから 2 回書いても 1 行になるよう、同じセッション・時刻・受けた時刻・種類・フック・道具の行があれば入れない
   // （索引 session_signals_session で引く）
   const signalRecord = (column: "run" | "round"): RecordStatement => ({
     sql: `INSERT INTO session_signals
@@ -515,11 +515,11 @@ export async function handleSignal(request: Request, env: Env): Promise<Response
         .run();
     });
   } catch (error) {
-    console.error("知らせを D1 に書けないので、指揮の送り待ちに積みます", error);
+    console.error("知らせを D1 に書けないので、送り待ちに積みます", error);
     try {
       await directorOf(env).defer([signalRecord("run")]);
     } catch (deferError) {
-      console.error("知らせを D1 にも指揮にも残せませんでした", deferError);
+      console.error("知らせを D1 にも送り待ちにも残せませんでした", deferError);
       return json({ error: "記録を残せませんでした" }, 500);
     }
   }
@@ -528,7 +528,7 @@ export async function handleSignal(request: Request, env: Env): Promise<Response
   if (turn) {
     const handed = await handOver(env, `signal:${crypto.randomUUID()}`, turn, receivedAt);
     if (handed !== "delivered" && handed !== "duplicate") {
-      return json({ error: "指揮へ渡せませんでした" }, 500);
+      return json({ error: "オーケストレーターへ渡せませんでした" }, 500);
     }
   }
   return json({ stored: true });

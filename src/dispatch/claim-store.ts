@@ -20,7 +20,7 @@ export type ClaimResult =
       claimed: true;
       job: Job;
       token: string;
-      /** どちらで通したか（起動の札で名乗ったのに無ければ、札を見ない前の版の指揮が答えた） */
+      /** どちらで通したか（起動の札で名乗ったのに無ければ、札を見ない前の版のオーケストレーターが答えた） */
       auth?: ClaimAuth;
       /** 回の持ち主のログイン名（分からなければ null） */
       owner?: string | null;
@@ -38,7 +38,7 @@ export type FinishResult =
 
 /** repeated: 前に同じ終わり方を受けた（呼び直し） */
 export type CheckResult =
-  /** owner: 回の持ち主（係の PR の担当者に足す。分からなければ null） */
+  /** owner: 回の持ち主（AI が作った PR の担当者に足す。分からなければ null） */
   | { ok: true; outcome: DoneOutcome; repeated: boolean; owner: string | null; job: Job | null }
   | { ok: false; reason: "unauthorized" | "stale" | "conflict" | "mismatch" };
 
@@ -82,9 +82,9 @@ type ClaimRow = {
   session_id: string | null;
 };
 
-/** 指揮が渡すもの。差し替えの口を引けるよう、enqueue などは呼ぶたびに指揮から引く */
+/** オーケストレーターが渡すもの。差し替えの口を引けるよう、enqueue などは呼ぶたびにオーケストレーターから引く */
 export type ClaimStoreHost = {
-  /** 指揮の数える包み */
+  /** オーケストレーターの数える包み */
   sql: SqlExec;
   enqueue(record: ClaimRecord | DoneRecord): void;
   /** 台帳でその回を取る。取れたら仕事の種類（取れなければ null） */
@@ -173,7 +173,7 @@ function newToken(): string {
     .toBase64({ alphabet: "base64url", omitPadding: true });
 }
 
-/** 合言葉・札と、指揮が持つ SHA-256（16 進） */
+/** 合言葉・札と、オーケストレーターが持つ SHA-256（16 進） */
 export async function newSecret(): Promise<{ token: string; hash: string }> {
   const token = newToken();
   return { token, hash: toHex(await sha256(token)) };
@@ -210,7 +210,7 @@ export function issueLaunch(
 
 /**
  * 回を取る・終える（表 claims）。
- * トランザクションは張らない（呼ぶ側の指揮の RPC の口が張る）
+ * トランザクションは張らない（呼ぶ側のオーケストレーターの RPC の口が張る）
  */
 export class ClaimStore {
   private readonly host: ClaimStoreHost;
@@ -350,7 +350,7 @@ export class ClaimStore {
   }
 
   /**
-   * 終わりを受けられるかだけを答える（記録も番も書かない）。`/done` が係の PR を作る前に、合言葉と回を確かめる
+   * 終わりを受けられるかだけを答える（記録も番も書かない）。`/done` が AI が作った PR を作る前に、合言葉と回を確かめる
    * （受けられない `/done` で PR を作らない）
    */
   check(input: DoneInput & { token: string }, given: ArrayBuffer): CheckResult {

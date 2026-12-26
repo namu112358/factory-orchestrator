@@ -7,7 +7,7 @@ import { SessionIdSchema } from "./run.ts";
  * `POST /owner` の答え。セッションが、回の持ち主として、まだ外へ送ってよいか。
  * - current: そのセッションが取った回が、今の回のまま（終わりをまだ受けていない）
  * - stale: そのセッションは前に回を取ったが、その回はもう終わった（出し直した・終わりを受けた・人が止めた）
- * - unknown: そのセッションは回を取ったことが無い（係の仕事ではないセッション）
+ * - unknown: そのセッションは回を取ったことが無い（自動で起動したものでないセッション）
  */
 export type OwnerAnswer = "current" | "stale" | "unknown";
 

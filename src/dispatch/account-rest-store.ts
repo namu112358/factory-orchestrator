@@ -37,9 +37,9 @@ export type RestNoticeRecord = {
   at: number;
 };
 
-/** 指揮が渡すもの。差し替えの口を引けるよう、env・enqueue などは呼ぶたびに指揮から引く */
+/** オーケストレーターが渡すもの。差し替えの口を引けるよう、env・enqueue などは呼ぶたびにオーケストレーターから引く */
 export type AccountRestHost = {
-  /** 指揮の数える包み */
+  /** オーケストレーターの数える包み */
   sql: SqlExec;
   env(): Env;
   enqueue(record: RestNoticeRecord): void;
@@ -95,7 +95,7 @@ type ResolvedRun = {
 
 /**
  * アカウントの休み（表 run_ports・account_rests と、rest_notices を書く側）。
- * トランザクションは張らない（呼ぶ側の指揮の RPC の口が張る）
+ * トランザクションは張らない（呼ぶ側のオーケストレーターの RPC の口が張る）
  */
 export class AccountRestStore {
   private readonly host: AccountRestHost;

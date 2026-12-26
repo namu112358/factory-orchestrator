@@ -14,14 +14,14 @@
   // wrangler の利用の記録を Cloudflare へ送らない
   "send_metrics": false,
   // Worker のログ（console と呼び出しの記録）とトレースを Cloudflare に残す。Axiom に送れたか諦めたかなど、
-  // 数だけでは見分けられないことを後から引くため。指揮・キューの受け手・Cron もこの Worker の中で動くので、ここで全部に効く。
+  // 数だけでは見分けられないことを後から引くため。オーケストレーター・キューの受け手・Cron もこの Worker の中で動くので、ここで全部に効く。
   // D1 とキューの数（分析）は設定なしで見られる。配りは設定のファイルで上書きするので、ダッシュボードで有効にしても消える
   "observability": {
     "logs": { "enabled": true, "invocation_logs": true, "head_sampling_rate": 1 },
     "traces": { "enabled": true, "head_sampling_rate": 1 },
   },
 
-  // 指揮の Durable Object（Issue ごとの番と期限を SQLite に持つ）
+  // オーケストレーターの Durable Object（Issue ごとの番と期限を SQLite に持つ）
   "durable_objects": {
     "bindings": [{ "name": "DIRECTOR", "class_name": "Director" }],
   },
@@ -63,7 +63,7 @@
     },
   ],
 
-  // 設定の値。DIRECTOR_MODE が "live" のときだけ、指揮が決めた「すること」を送る口（src/dispatch/dispatch.ts）に渡す。
+  // 設定の値。DIRECTOR_MODE が "live" のときだけ、オーケストレーターが決めた「すること」を送る口（src/dispatch/dispatch.ts）に渡す。
   // ほかの値（既定の "shadow"）のときは影で、するはずだったことを D1 の director_actions に残すだけ
   "vars": {
     "DIRECTOR_MODE": "shadow",
@@ -84,11 +84,11 @@
   // 名前の設定（ISSUE_BRANCH・ROUTINE_PR_AUTHOR・BASE_BRANCH・CI_CHECK_NAMES）は任意で、ここには書かない（無ければ今の値）。
   // 一覧と入れ方は docs/design/naming.md（Issue #121）
   // 枠の設定（WIP_LIMIT_PER_OWNER・WIP_LIMIT_REFINE_PER_OWNER・WIP_LIMIT_TOTAL）も任意で、ここには書かない（無ければ人ごとに 3・全体は上限無し。docs/design/routines.md）
-  // 指揮の決め方（今の姿を読んで決める形）の設定（PLAN_COALESCE_MS・PLAN_READS_PER_HOUR・PLAN_WRITE_STATUS）も任意で、
+  // オーケストレーターの決め方（今の姿を読んで決める形）の設定（PLAN_COALESCE_MS・PLAN_READS_PER_HOUR・PLAN_WRITE_STATUS）も任意で、
   // ここには書かない（無ければ既定の値。docs/design/director.md）
-  // 指揮が D1 に書く行の 1 時間の上限（D1_WRITE_ROWS_PER_HOUR。書き戻しのペース。Issue #284）も任意で、ここには書かない
+  // オーケストレーターが D1 に書く行の 1 時間の上限（D1_WRITE_ROWS_PER_HOUR。書き戻しのペース。Issue #284）も任意で、ここには書かない
   // （無ければ 5,000。docs/design/director.md）
-  // 指揮の溜め置きの行の上限（DIRECTOR_OUTBOX_LIMIT）と、書く量を絞るしきい値（DIRECTOR_THROTTLE_RATIO）も任意で、ここには書かない
+  // オーケストレーターの溜め置きの行の上限（DIRECTOR_OUTBOX_LIMIT）と、書く量を絞るしきい値（DIRECTOR_THROTTLE_RATIO）も任意で、ここには書かない
   // （無ければ 1 日の書き込みの上限の 10% と 0.9。Issue #321。docs/design/director.md）
   // 配った commit の 40 桁の SHA（GIT_SHA。GET /health の version と、実行時カバレッジの commit に出る）も任意で、ここには書かない。
   // 配りのワークフローが `wrangler deploy --var GIT_SHA:<SHA>` で渡す（無ければ "unknown"。Issue #189。docs/runbooks/deploy.md）。
@@ -99,7 +99,7 @@
   // 秘密の値の名前だけを書く（値は Worker の GitHub の環境に WORKER_SECRET_<名前> で置く。docs/runbooks/deploy.md）。
   // 書き込みの GITHUB_WRITE_TOKEN も、ここには書かない（GitHub App の値とどちらかがあればよい。配りの前の検査
   // scripts/check-worker-values.ts が、どちらも無ければ止める）。
-  // 読み取りの GITHUB_READ_TOKEN は、ここには書かない（無ければ指揮が GitHub を読めず、何も決めない。毎時の突き合わせも飛ばして
+  // 読み取りの GITHUB_READ_TOKEN は、ここには書かない（無ければオーケストレーターが GitHub を読めず、何も決めない。毎時の突き合わせも飛ばして
   // 記録に残す。docs/design/director.md）。
   // 人の番の Slack の知らせ（Issue #71。docs/runbooks/slack.md）の SLACK_BOT_TOKEN・SLACK_USERS（ログイン名 → 利用者の ID の JSON）・
   // SLACK_DIGEST_CHANNEL（まとめのチャンネルの ID）も任意なので、ここには書かない。人ごとの起動の口の ROUTINE_FIRE_PORTS_<ログイン名>
@@ -111,7 +111,7 @@
     "required": ["GITHUB_WEBHOOK_SECRET", "SIGNAL_KEY", "STATE_READ_KEY", "ROUTINE_CLAIM_KEY"],
   },
 
-  // 毎時、まだ指揮に渡せていない出来事を渡し直し、GitHub の今の姿と指揮の番を突き合わせる
+  // 毎時、まだオーケストレーターに渡せていない出来事を渡し直し、GitHub の今の姿と台帳の番を突き合わせる
   "triggers": {
     "crons": ["0 * * * *"],
   },

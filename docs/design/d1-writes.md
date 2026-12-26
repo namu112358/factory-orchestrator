@@ -4,7 +4,7 @@ D1 に書く行を減らし、1 日の上限に対する割合を見えるよう
 
 ## 上限と数え方
 
-- D1 の無料の枠は、1 日（UTC の 0 時から）に **10 万行** まで書けます。上限に当たると、その日の 0 時（UTC）まで書けません（受け口は、記録を指揮の送り待ちに積んで出来事を渡し続けます。Issue #249）。
+- D1 の無料の枠は、1 日（UTC の 0 時から）に **10 万行** まで書けます。上限に当たると、その日の 0 時（UTC）まで書けません（受け口は、記録をオーケストレーターの送り待ちに積んで出来事を渡し続けます。Issue #249）。
 - D1 は、**表の行に加えて、索引に書いた行も数えます**。主キーが `TEXT` の表（`otel_events` の `id` など）には、主キーの索引（`sqlite_autoindex_*`）がもう 1 つあります。1 行入れると、書いた行は「1 + その表の索引の数」です。
 - 行を書き換える（`UPDATE`・`ON CONFLICT DO UPDATE`）と、書き換えた行と、値が変わった列を含む索引の行を数えます。
 
@@ -27,8 +27,8 @@ Issue #271 の数（表の行）: `otel_events` 約 1 万・`github_events` 約 
   - `otel_events` の約 45% が、フックの始まり・終わりの印（`claude_code.hook_execution_start`・`claude_code.hook_execution_complete`。本物の `otel_events` の名前ごとの数から）。
   - 残りの約 55% のうち約 3 分の 1（全体の約 18%）が、断っていない許可の判定（`claude_code.tool_decision`）。道具を使うたびに、許可の判定と道具の結果（`tool_result`）が 1 つずつ届き、API の呼び出し（`api_request`）もほぼ同じ数届くため。残すのは全体の約 37%（3,700 行）です。
   - `github_events` の約 3 割が、番にも事実にもならない出来事（チェックの `created`・`in_progress`・`check_suite`・コメント）。
-- `director_inbox`: 受け口は出来事を指揮へ直に渡し、受け箱に入れるのは指揮に届かなかったときだけです（Issue #249。2026-12-16 の途中で入った）。`src/ingest/forward.ts` の `handOver` は、指揮の `receive` が投げたときだけ `inboxStatement` を流します（`test/worker/ingest.test.ts` の「番の出来事を指揮へ直に渡す（受け箱には入れない）」）。ふだんの日は 0 行に近いとみなしました。
-- 表にない書き込み（`sessions` の書き直し・`runs` などの指揮の記録・`tasks`）は、前も後も変えていません。
+- `director_inbox`: 受け口は出来事をオーケストレーターへ直に渡し、受け箱に入れるのは届かなかったときだけです（Issue #249。2026-12-16 の途中で入った）。`src/ingest/forward.ts` の `handOver` は、オーケストレーターの `receive` が投げたときだけ `inboxStatement` を流します（`test/worker/ingest.test.ts` の「番の出来事をオーケストレーターへ直に渡す（受け箱には入れない）」）。ふだんの日は 0 行に近いとみなしました。
+- 表にない書き込み（`sessions` の書き直し・`runs` などのオーケストレーターの記録・`tasks`）は、前も後も変えていません。
 
 ## 減らしたもの
 
@@ -81,7 +81,7 @@ Issue #271 の数（表の行）: `otel_events` 約 1 万・`github_events` 約 
 - 毎時の突き合わせ（Cron）が、始めに表ごとの `rowid` の最大を読み、`reconcile_runs.d1_rowids` に残します（目印）。`GET /state` は、今日の 0 時（UTC）以前の最後の目印（無ければ今日の最初の目印）と今の `rowid` の差を、今日入れた行とみなし、「1 + 索引の数」を掛けて足します（`src/d1/d1-usage.ts`・`src/d1/core/d1-writes.ts`）。
 - 読むのは `sqlite_master`・表ごとに 1 行・目印の数行だけで、行の多い表を数え直しません。
 - `rowid` の差で数えられない表は `uncounted` に出し、`rows`・`writes` に入れません。`id INTEGER PRIMARY KEY`（`AUTOINCREMENT` なし）の表は `rowid` がその列の値になり、`check_results`・`reviews` は GitHub の ID（10^10 くらい）を入れるので、1 行で差が数百万になるためです（`src/d1/core/d1-writes.ts` の `ROWID_UNCOUNTED_TABLES`。全部のマイグレーションを当てたスキーマで、この形の表がこの 2 つだけであることを `test/worker/d1-writes.test.ts` が確かめる）。この 2 つの日ごとの数は `queries/d1-writes-by-day.sql` が時刻の列で数えます。
-- `GET /state` の `d1.writtenThisHour` も D1 の書き込みの数ですが、範囲と単位が違います（指揮が送り待ちからこの時間帯に流した文の数。`src/telemetry/state.ts` の説明）。
+- `GET /state` の `d1.writtenThisHour` も D1 の書き込みの数ですが、範囲と単位が違います（オーケストレーターが送り待ちからこの時間帯に流した文の数。`src/telemetry/state.ts` の説明）。
 - `ratio` は `writes ÷ limit`（1 で上限）。上限は設定 `D1_DAILY_WRITE_LIMIT`（任意。無ければ 100000。有料の枠なら、その日の分に替える）。
 - **少なめに出るもの**: 行の書き換え（`runs`・`pull_requests`・`sessions` の書き直し・受け箱の渡せた印など）と、マイグレーションの埋め直し（`UPDATE`）。**多めに出るもの**: 条件付きの索引（全部の行に書いたとみなす）。本当の数は Cloudflare のダッシュボードの D1 の Metrics（Rows written）で見ます。
 - 目印がまだ無い（0029 を当てた直後で、毎時の突き合わせがまだ動いていない）間は、`since` が `null`・`ratio` が `null` です。0029 を当てる前に Worker を配った間は、毎時の突き合わせが `d1_rowids` の列を除いて記録を書くので（記録は落ちない）、目印が無いままです。

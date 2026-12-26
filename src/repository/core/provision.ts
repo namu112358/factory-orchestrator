@@ -1,5 +1,5 @@
 /**
- * 新しいリポジトリに係を入れるときの一式（キュー・ラベル・Webhook）の、あるべき形と、今あるものとの差分。外の API は読まない
+ * 新しいリポジトリにオーケストレーターを入れるときの一式（キュー・ラベル・Webhook）の、あるべき形と、今あるものとの差分。外の API は読まない
  * （読み書きするのは scripts/provision-repository.ts）。手順は docs/runbooks/add-repository.md。
  * キューの名前の頭は QUEUE_PREFIX と同じ意味。Webhook は `docs/runbooks/setup.md` の「GitHub の Webhook を置く」と同じ形にし、今ある Webhook は
  * 送り先の URL で見分ける。秘密の値は、この形に入れない（作るときに道具が別に渡す）。

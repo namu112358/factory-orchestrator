@@ -5,7 +5,7 @@
  * 自動のリファインメントは、優先度のラベルがある Issue だけを拾う（人が一度見て優先度を付けたことを、拾ってよい印にする）。
  * 拾う上限より重い危険度・手間（未決の点を AI が決めない）・実装しない種類（exclude）・人待ち・人が進める Issue は拾わない。
  * 中身の判定は、リファインメントの手順（docs/jobs/refine.md）が質問（blocked）か人の番（refined-interactive）に倒す。
- * 書いた人を信頼できない Issue も拾わない（ラベルでは分からないので、指揮が書いた人を確かめる。director/core/next-work.ts の autoSkipOf）。
+ * 書いた人を信頼できない Issue も拾わない（ラベルでは分からないので、オーケストレーターが書いた人を確かめる。director/core/next-work.ts の autoSkipOf）。
  */
 import { FLOW, type ScopeLine } from "./flow.ts";
 import { humanHeld, LABELS, labelFlags } from "./labels.ts";
@@ -30,7 +30,7 @@ const rankOf = (kind: TriageKind, names: readonly string[]): number | null => {
 export const excluded = (names: readonly string[]): boolean =>
   FLOW.triage.some((t) => t.kind === "exclude" && names.includes(t.name));
 
-/** 係の PR に人のレビューを頼むか（危険度が flow.json の review の線以上）。危険度の見立てが無ければ頼まない */
+/** AI が作った PR に人のレビューを頼むか（危険度が flow.json の review の線以上）。危険度の見立てが無ければ頼まない */
 export function needsReview(names: readonly string[]): boolean {
   const line = FLOW.triage.find((t) => t.name === FLOW.review.risk)!.rank!;
   return (rankOf("risk", names) ?? -1) >= line;

@@ -9,7 +9,7 @@ const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 /** 口の値の `account` と同じ形（src/dispatch/core/port-shapes.ts）。空は「付けない」 */
 const LABEL = /^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,31})?$/u;
 const KIND = v.picklist(["", "refine", "implement"]);
-/** 係が使うのは FIRE_PORTS_PER_OWNER（既定 3）まで。上限を上げた配りのために、少し広く受ける */
+/** 本体の Worker が使うのは FIRE_PORTS_PER_OWNER（既定 3）まで。上限を上げた配りのために、少し広く受ける */
 const SLOT = v.pipe(v.number(), v.safeInteger(), v.minValue(0), v.maxValue(9));
 
 const placeEntries = {
@@ -42,7 +42,7 @@ export function fireHosts(raw: string | undefined): string[] {
 }
 
 /**
- * 起動の URL は、https で、許したホストだけ。係は、この URL に回の札（claim_token）を送るので、
+ * 起動の URL は、https で、許したホストだけ。本体の Worker は、この URL に回の札（claim_token）を送るので、
  * 人が好きな送り先を登録できると、札を外へ持ち出せる
  */
 function isFireUrl(url: string, hosts: readonly string[]): boolean {
@@ -55,7 +55,7 @@ export function parseRegister(
   hosts: readonly string[],
 ): RegisterInput | { problem: string } {
   const read = v.safeParse(registerSchema, body);
-  if (!read.success) return { problem: "口の中身の形が合いません" };
+  if (!read.success) return { problem: "起動先の中身の形が合いません" };
   if (!isFireUrl(read.output.url, hosts)) {
     return { problem: "起動の URL は、https で、許したホストのものだけです" };
   }
@@ -64,7 +64,7 @@ export function parseRegister(
 
 export function parseRemove(body: unknown): RemoveInput | { problem: string } {
   const read = v.safeParse(removeSchema, body);
-  return read.success ? read.output : { problem: "口の場所の形が合いません" };
+  return read.success ? read.output : { problem: "起動先の場所の形が合いません" };
 }
 
 /** 管理する人（コンマ区切りのログイン名）。小文字で比べる */

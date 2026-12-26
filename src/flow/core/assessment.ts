@@ -1,5 +1,5 @@
 /**
- * リファインメントの回が `/done` で返す見立て（危険度・手間・優先度）。指揮が 1 度だけラベルに書いて確定し、その後は変えない。
+ * リファインメントの回が `/done` で返す見立て（危険度・手間・優先度）。オーケストレーターが 1 度だけラベルに書いて確定し、その後は変えない。
  * 値はラベルの名前そのもので、一覧は flow.json の triage から引く。
  */
 import { FLOW } from "./flow.ts";
@@ -23,7 +23,7 @@ export const ASSESSABLE: Readonly<Record<AssessedKind, readonly AssessLabel[]>> 
   priority: namesOf("priority").filter((name) => name !== HUMAN_PRIORITY),
 };
 
-/** 指揮が付ける・外すことのある見立てのラベル。`priority:p0` は入れない（付けも外しもしない） */
+/** オーケストレーターが付ける・外すことのある見立てのラベル。`priority:p0` は入れない（付けも外しもしない） */
 export const ASSESS_LABELS: readonly AssessLabel[] = ASSESSED_KINDS.flatMap(
   (kind) => ASSESSABLE[kind],
 );
@@ -35,7 +35,7 @@ const isAssessLabel = (name: string): name is AssessLabel =>
 export const needsAssessment = (outcome: DoneOutcome): boolean =>
   outcome === "refined" || outcome === "refined-interactive";
 
-/** 控え（指揮の SQLite の plan_issues.assess_labels） */
+/** 控え（オーケストレーターの SQLite の plan_issues.assess_labels） */
 export const encodeAssessment = (a: Assessment): string =>
   ASSESSED_KINDS.map((kind) => a[kind]).join(",");
 

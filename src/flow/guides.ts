@@ -10,8 +10,8 @@ import rereview from "../../docs/jobs/rereview.md";
 import start from "../../docs/jobs/start.md";
 
 /**
- * 手順の文を Worker に束ねる。仕事をするリポジトリに docs/jobs/ が無くても、係が `/claim` の答えと相談の文で渡せるようにするため
- * （手順と、それを読む Worker のコードを同じ版で配る。対象のリポジトリに書ける人に、係の手順を変えさせない）
+ * 手順の文を Worker に束ねる。仕事をするリポジトリに docs/jobs/ が無くても、オーケストレーターが `/claim` の答えと相談の文で渡せるようにするため
+ * （手順と、それを読む Worker のコードを同じ版で配る。対象のリポジトリに書ける人に、オーケストレーターの手順を変えさせない）
  */
 export const JOB_GUIDES: Readonly<Record<string, string>> = {
   "assess.md": assess,

@@ -25,7 +25,7 @@ import { type ActionButton, actionButtons, type DmInput } from "./slack-action.t
 
 /**
  * 文面には、Issue の番号・題・人の番の理由・Issue と PR の URL だけを入れる（本文・コードは入れない）。DM の URL はリンクのボタンに置く。
- * 例外は、答え待ちの人の番の DM と再通知に出す問いの文（送るときに GitHub から読み、D1・指揮には残さない）。
+ * 例外は、答え待ちの人の番の DM と再通知に出す問いの文（送るときに GitHub から読み、D1・オーケストレーターには残さない）。
  */
 
 const fromFlow = (pick: (r: HumanReason) => string): Record<HumanReason, string> =>
@@ -452,7 +452,7 @@ const GROUPED = new Intl.NumberFormat("en-US");
 /** 85000 → `85,000` */
 const grouped = (n: number): string => GROUPED.format(Math.round(n));
 
-/** 例 `指揮の SQLite: 今日の書きの行が上限の 85%（85,000 / 100,000）`。しきい値を超えていなければ null */
+/** 例 `オーケストレーターの SQLite: 今日の書きの行が上限の 85%（85,000 / 100,000）`。しきい値を超えていなければ null */
 export function sqlUsageLine(u: SqlUsage): string | null {
   const alerts = usageAlerts(u, u.alertRatio);
   if (alerts.length === 0) return null;
@@ -461,7 +461,7 @@ export function sqlUsageLine(u: SqlUsage): string | null {
       `${a.kind === "read" ? "読み" : "書き"}の行が上限の ${Math.floor(a.ratio * 100)}%` +
       `（${grouped(a.rows)} / ${grouped(a.limit)}）`,
   );
-  return `指揮の SQLite: 今日の${parts.join("・")}`;
+  return `オーケストレーターの SQLite: 今日の${parts.join("・")}`;
 }
 
 type Entry = { issue: number; since: number };
@@ -605,7 +605,7 @@ const SlackNoticeSchema = v.union([DmNoticeSchema, DigestNoticeSchema, RestNotic
 
 /**
  * Slack の知らせのキュー（routines-metrics-slack）の中身。
- * dm: id は指揮が入りごとに付ける（配り直しでも同じ）。Approve 待ちが APPROVAL_REMIND_MS 動かないときの知らせも dm
+ * dm: id はオーケストレーターが入りごとに付ける（配り直しでも同じ）。Approve 待ちが APPROVAL_REMIND_MS 動かないときの知らせも dm
  *   （reason は approval。id は Approve 待ちの入りごと）。remind: 人待ちが HUMAN_REMIND_MS 続いたときの再通知
  *   （id は入りの id に `:remind` を付けたもの）。
  * digest: id は時間帯で決まる。

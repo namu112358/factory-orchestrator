@@ -29,7 +29,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** 合図から実装の回 1 を起動する（まだ取られていない）。指揮は試験ごとの指揮 */
+/** 合図から実装の回 1 を起動する（まだ取られていない）。オーケストレーターは試験ごとに別のもの */
 async function seed(issue: number, mode: Mode = "live", f?: Factory): Promise<Factory> {
   const factory = f ?? (await Factory.create(mode));
   await label(factory, issue, GO);
@@ -38,7 +38,7 @@ async function seed(issue: number, mode: Mode = "live", f?: Factory): Promise<Fa
   return factory;
 }
 
-/** Worker の入り口を、試験の指揮に向けた env で呼ぶ */
+/** Worker の入り口を、試験のオーケストレーターに向けた env で呼ぶ */
 async function call(f: Factory, path: string, body: unknown, headers: Record<string, string>) {
   const ctx = createExecutionContext();
   const response = await worker.fetch(
@@ -262,7 +262,7 @@ describe("POST /claim の呼び直し", () => {
 });
 
 describe("POST /done", () => {
-  it("合言葉が合えば終わり方を指揮に渡す。同じ /done を 2 回受けても、答えも状態も同じ", async () => {
+  it("合言葉が合えば終わり方をオーケストレーターに渡す。同じ /done を 2 回受けても、答えも状態も同じ", async () => {
     const f = await seed(4101);
     const token = await claimToken(f, 4101, 1);
     openPull(f, 4101, SHA(4101));
@@ -606,7 +606,7 @@ describe("起動の札（起動の文の claim_token で /claim を名乗る）"
     });
   });
 
-  it("札を見ない前の版の指揮（配った直後）が取らせた答えは、札で名乗った /claim では受けない", async () => {
+  it("札を見ない前の版のオーケストレーター（配った直後）が取らせた答えは、札で名乗った /claim では受けない", async () => {
     const oldDirector = {
       ...env,
       DIRECTOR: {

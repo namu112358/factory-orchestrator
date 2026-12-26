@@ -83,7 +83,7 @@ describe("手元の指摘を D1 に写す", () => {
     expect(await stored()).toEqual([lintRow]);
   });
 
-  it("D1 に書けなければ指揮の送り待ちに積み、戻ったら書く", async () => {
+  it("D1 に書けなければオーケストレーターの送り待ちに積み、戻ったら書く", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const f = await Factory.create("live");
     f.workerDbDown = true;

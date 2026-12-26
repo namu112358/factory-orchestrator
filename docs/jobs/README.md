@@ -1,6 +1,6 @@
 # Routine の仕事ごとの手順
 
-指揮（Worker）は、Routine を起動すると、`/claim` の答えの `job` で「この回の仕事」を渡します。Routine に貼る指示文（`docs/routine/prompt.md` の「指示文」の節）は、仕事の中身を持ちません。回の進め方（[start.md](start.md)）を読み、そこから `job` に合う手順（このディレクトリの `<job>.md`）を読んで、それに従います。手順の文は、Worker に束ねて `/claim` の答え（`guides`）で渡します（`src/flow/guides.ts`）。Routine は、仕事をするリポジトリの `docs/jobs/` を読みません。ここを直しても、配るまで Routine には届きません。仕事を足すときは、指示文を貼り替えずに、ここにファイルを足します。
+オーケストレーター（Worker）は、Routine を起動すると、`/claim` の答えの `job` で「この回の仕事」を渡します。Routine に貼る指示文（`docs/routine/prompt.md` の「指示文」の節）は、仕事の中身を持ちません。回の進め方（[start.md](start.md)）を読み、そこから `job` に合う手順（このディレクトリの `<job>.md`）を読んで、それに従います。手順の文は、Worker に束ねて `/claim` の答え（`guides`）で渡します（`src/flow/guides.ts`）。Routine は、仕事をするリポジトリの `docs/jobs/` を読みません。ここを直しても、配るまで Routine には届きません。仕事を足すときは、指示文を貼り替えずに、ここにファイルを足します。
 
 ## 仕事の一覧
 
@@ -8,21 +8,21 @@
 
 仕事に合わない終わり方（例: `refine` の回の `pr-created`）は、Worker が 409 で受けません。そのときは、同じ合言葉で `failed` を送り直せます。
 
-`implement` と `fix` は、commit の後・push の前に、差分を別の文脈のサブエージェントに見せます（[prereview.md](prereview.md)。Issue #68）。3 回続けて差し戻されたら、push せずに `blocked` で終えます。回数と結果は `/done` の任意の項目 `prereview` で知らせ、係は D1 の `routine_dones` の `prereview_*` の列に残します（項目が無い `/done` も、今までどおり受けます）。
+`implement` と `fix` は、commit の後・push の前に、差分を別の文脈のサブエージェントに見せます（[prereview.md](prereview.md)。Issue #68）。3 回続けて差し戻されたら、push せずに `blocked` で終えます。回数と結果は `/done` の任意の項目 `prereview` で知らせ、オーケストレーターは D1 の `routine_dones` の `prereview_*` の列に残します（項目が無い `/done` も、今までどおり受けます）。
 
-人が Slack の DM から自分のセッションで相談するときの手順は [consult.md](consult.md) です（係の回ではありません）。係が貼る文にそのまま入れるので、コードの囲み（` ``` `）を使いません。
+人が Slack の DM から自分のセッションで相談するときの手順は [consult.md](consult.md) です（AI の回ではありません）。オーケストレーターが貼る文にそのまま入れるので、コードの囲み（` ``` `）を使いません。
 
 見立て（危険度・手間・優先度）の基準は [assess.md](assess.md) です（仕事ではなく、`refine` の回と、Issue が作られたときの Claude API でのラベル付けが読みます）。
 
-人に確かめることがあって `blocked` で終えるときは、確認事項のコメントを決まった形で書き、その番号を `/done` の任意の項目 `comment_id` で知らせます（[questions.md](questions.md)）。係は、その文を人の番の Slack の DM に出します。
+人に確かめることがあって `blocked` で終えるときは、確認事項のコメントを決まった形で書き、その番号を `/done` の任意の項目 `comment_id` で知らせます（[questions.md](questions.md)）。オーケストレーターは、その文を人の番の Slack の DM に出します。
 
 ## 整える仕事の流れ（Issue #50）
 
 1. 人が、ラベル `next:refine` を付けて Issue を作る（後から付けてもよい）。
-2. 指揮は、その Issue を待ちの番にし、次の仕事を `refine` にする。枠は、実装と同じ人ごとの 3 つを分け合う（待ち始めた順に通す。[../routines.md](../design/routines.md)）。
-3. 関門を通ると、指揮が Routine を起動する。`/claim` の答えの `job` は `refine`。
-4. Routine は Issue の本文を整える（[refine.md](refine.md)）。回を取ると、指揮は `next:refine` を外す（`state:working` だけにする）。決められない点が残れば、質問をコメントして `blocked` で終える。指揮は人の番にし、`state:needs-answer` を写す。人が答えて `state:needs-answer` を外すと、整えの待ちに戻す（`next:refine` は付け直さない。台帳で、整えの回が整い終えていないと分かるため）。
-5. 整え終えたら、AI の実装を勧めるときは `refined` で終える。指揮は `next:implement` を写し、待ちの番・次の仕事を `implement` にする。後は今までの流れ（関門 → 実装 → `pr-created`）。仕組みのファイルに触るときなどは、理由と次の手を Issue にコメントで書いてから `refined-interactive` で終える（コメントの雛形は [refine.md](refine.md)。書き忘れに備え、係が決まった文を 1 回書く）。指揮は `next:human` を写し、人の番にする（起動しない）。線の引き方は [refine.md](refine.md) の「実装の進め方を決める」。
+2. オーケストレーターは、その Issue を待ちの番にし、次の仕事を `refine` にする。枠は、実装と同じ人ごとの 3 つを分け合う（待ち始めた順に通す。[../routines.md](../design/routines.md)）。
+3. 関門を通ると、オーケストレーターが Routine を起動する。`/claim` の答えの `job` は `refine`。
+4. Routine は Issue の本文を整える（[refine.md](refine.md)）。回を取ると、オーケストレーターは `next:refine` を外す（`state:working` だけにする）。決められない点が残れば、質問をコメントして `blocked` で終える。オーケストレーターは人の番にし、`state:needs-answer` を写す。人が答えて `state:needs-answer` を外すと、整えの待ちに戻す（`next:refine` は付け直さない。台帳で、整えの回が整い終えていないと分かるため）。
+5. 整え終えたら、AI の実装を勧めるときは `refined` で終える。オーケストレーターは `next:implement` を写し、待ちの番・次の仕事を `implement` にする。後は今までの流れ（関門 → 実装 → `pr-created`）。仕組みのファイルに触るときなどは、理由と次の手を Issue にコメントで書いてから `refined-interactive` で終える（コメントの雛形は [refine.md](refine.md)。書き忘れに備え、オーケストレーターが決まった文を 1 回書く）。オーケストレーターは `next:human` を写し、人の番にする（起動しない）。線の引き方は [refine.md](refine.md) の「実装の進め方を決める」。
 
 回の番号・着手の合言葉・期限・古い回を受け流す決まりは、実装と同じに働きます。整えの期限は、実装と同じ値（着手まで 15 分・取った後は 20 分で、生存の知らせで延びる。#48）です。整えは実装より短く終わる見込みですが、値を分ける根拠がまだ無いので、同じにしています（測ってから変えます）。
 
@@ -38,18 +38,18 @@
 - 着手の合図は、`next:implement` があり、`next:human`・`state:needs-answer`・`state:needs-help` が無いことです（`src/flow/core/labels.ts` の `startSignal`）。人が合図を直にそろえた Issue（`next:refine` が無い）は、実装へ進みます。合図と `next:refine` が両方あれば、合図が勝ちます（実装へ進む）。
 - 整えが `blocked` で止まった後（人の番）に、質問に答えて先へ進めるには、`state:needs-answer` を外す（もう一度整える）か、`state:needs-answer` を外して合図をそろえる（実装へ進む）。
 - 整えの AI の番の間に、PR やレビューの出来事が来ても、番を動かしません（整えは PR を作らない）。
-- 指揮が写した `next:implement` の Webhook が戻ってきても、実装の待ち・実装の AI の番は動きません。
-- 毎時の突き合わせは、Webhook を落としたときのために、`next:refine` を見ます。まだ着手していない人の番の Issue に `next:refine` があれば整えの待ちへ、整えの待ちで `next:refine` が無ければ人の番へ、合図がそろっていれば実装の待ちへ直します。指揮が写した `next:implement`・`next:refine` を GitHub にまだ書いていない間（影の間・キューの遅れ）は、無くても人の番に戻さず、記録（`ready-unwritten`・`refine-unwritten`）だけにします。
+- オーケストレーターが写した `next:implement` の Webhook が戻ってきても、実装の待ち・実装の AI の番は動きません。
+- 毎時の突き合わせは、Webhook を落としたときのために、`next:refine` を見ます。まだ着手していない人の番の Issue に `next:refine` があれば整えの待ちへ、整えの待ちで `next:refine` が無ければ人の番へ、合図がそろっていれば実装の待ちへ直します。オーケストレーターが写した `next:implement`・`next:refine` を GitHub にまだ書いていない間（影の間・キューの遅れ）は、無くても人の番に戻さず、記録（`ready-unwritten`・`refine-unwritten`）だけにします。
 
 ## 直す仕事の流れ（Issue #51）
 
-1. 実装の Routine が、draft の PR を作り、`/done` を `pr-created` で呼ぶ（PR を開いた出来事が先なら、それで）。指揮は外の番にする（期限 4 時間。`OUTSIDE_DEADLINE_MS`。切れたらレビューを起こし直す `rereview`。Pullfrog の合否がもう通っていて CI だけを待っているときは、起こし直しても無駄なので起動せず、人の番にする）。
+1. 実装の Routine が、draft の PR を作り、`/done` を `pr-created` で呼ぶ（PR を開いた出来事が先なら、それで）。オーケストレーターは外の番にする（期限 4 時間。`OUTSIDE_DEADLINE_MS`。切れたらレビューを起こし直す `rereview`。Pullfrog の合否がもう通っていて CI だけを待っているときは、起こし直しても無駄なので起動せず、人の番にする）。
 2. draft のまま、Pullfrog がレビューしてチェック `pullfrog-approval` を付け、CI のチェック `check` も流れる。
-3. どちらかが失敗する（変更を求めるレビューが付いたときも。両方が通っていても、PR が土台と衝突したときも。Issue #237）と、指揮は AI の番にし、仕事を `fix` にして、回を 1 つ上げて Routine を起動する（関門は通さない。外の番も AI の番も同じ枠を使う）。
-4. Routine（[fix.md](fix.md)）は、PR のブランチを取り、土台と衝突していれば土台を merge で取り込んで解き、指摘と落ちた検査を直して（draft のまま）ブランチに送り、指摘のスレッドに返事を書いて、`/done` を `fixed` で呼ぶ。指揮は外の番に戻す（期限 4 時間。直す前に通った commit は忘れる）。
-5. 2〜4 をくり返す。直しが 3 回（`MAX_FIXES`）続いた後に、また失敗したら、指揮は人の番の前に見直し（`reassess`。[reassess.md](reassess.md)）を起動する。見直しの回は、直しを続ける（`fixed`）・PR を閉じて作り直す（`pr-created`。ブランチの末尾 `-r<n>`）・人に渡す（`blocked`）のどれかを決め、理由を Issue に残す。見直しは Issue ごとに 1 回（`MAX_REASSESS`。決めて終えた回だけを数える）で、続けても作り直しても、その後にまた上限で失敗したら、指揮は人の番にし、`state:needs-help` を写す。
-6. PR の頭の commit で、`check`・`pr-title`・App のチェック（SonarQube Cloud・Socket。`src/flow/core/rules.ts` の `GATE_CHECKS`）と `pullfrog-approval` がどれも成功したら、指揮が PR を Ready for Review にする（Routine は起動しない）。GraphQL の `markPullRequestReadyForReview` を、GitHub への写しのキュー（github-sync）の受け手が呼ぶ。受け手は、呼ぶ前に PR を読み、まだ開いていて、頭がその commit で、draft のときだけ呼ぶ。影のときは呼ばない。指揮は外の番のまま、人の Approve を待つ（Approve 待ち。Issue #122。期限は持たず、`state:needs-help` にしない。Ready から 24 時間（`APPROVAL_REMIND_MS`）動かなければ、担当者に Slack の DM を 1 回送る。毎時のまとめにも「Approve を待っている PR」として出す。Approve 待ちは関門の枠を使わない）。
-7. Mergify（`.mergify.yml`）は draft を入れない（`-draft`）。Ready になった PR を、Mergify が自分で列に入れ（`merge_protections_settings` の `auto_merge_conditions`。Issue #76）、`queue_rules` の条件（`check`・`pr-title`（PR の題の形）・App のチェック・`pullfrog-approval` の成功・変更を求めるレビューが 0。列の試しの PR でも確かめるマージの条件と規則の成功の条件には `pr-title`・`pullfrog-approval`・App のチェックを置かない。列の試しの PR では付かないことがある・流れるかを確かめていないため）が通ったら squash でマージする。`auto_merge_conditions` は `merge_protections` の規則が無いと効かないので、列に入れる PR に当たる規則を 1 つ置く（成功の条件は `check`）。チェックは付けた App まで縛る（`@github-actions/check`・`@github-actions/pr-title`・`@pullfrog/pullfrog-approval`）。列に入れるのは、このリポジトリのブランチから係の Routine のアカウントが出した PR で、ブランチの名前は問わない（人の PR も、Ready にすれば門が通ったところでマージされる。版の PR は外す。アカウントの設定を替えたら、`.mergify.yml` も合わせる。[../naming.md](../design/naming.md)）。bot 向けのコマンドで列に入れることはしない。マージされると、指揮は「終わり」にする。
+3. どちらかが失敗する（変更を求めるレビューが付いたときも。両方が通っていても、PR が土台と衝突したときも。Issue #237）と、オーケストレーターは AI の番にし、仕事を `fix` にして、回を 1 つ上げて Routine を起動する（関門は通さない。外の番も AI の番も同じ枠を使う）。
+4. Routine（[fix.md](fix.md)）は、PR のブランチを取り、土台と衝突していれば土台を merge で取り込んで解き、指摘と落ちた検査を直して（draft のまま）ブランチに送り、指摘のスレッドに返事を書いて、`/done` を `fixed` で呼ぶ。オーケストレーターは外の番に戻す（期限 4 時間。直す前に通った commit は忘れる）。
+5. 2〜4 をくり返す。直しが 3 回（`MAX_FIXES`）続いた後に、また失敗したら、オーケストレーターは人の番の前に見直し（`reassess`。[reassess.md](reassess.md)）を起動する。見直しの回は、直しを続ける（`fixed`）・PR を閉じて作り直す（`pr-created`。ブランチの末尾 `-r<n>`）・人に渡す（`blocked`）のどれかを決め、理由を Issue に残す。見直しは Issue ごとに 1 回（`MAX_REASSESS`。決めて終えた回だけを数える）で、続けても作り直しても、その後にまた上限で失敗したら、オーケストレーターは人の番にし、`state:needs-help` を写す。
+6. PR の頭の commit で、`check`・`pr-title`・App のチェック（SonarQube Cloud・Socket。`src/flow/core/rules.ts` の `GATE_CHECKS`）と `pullfrog-approval` がどれも成功したら、オーケストレーターが PR を Ready for Review にする（Routine は起動しない）。GraphQL の `markPullRequestReadyForReview` を、GitHub への写しのキュー（github-sync）の受け手が呼ぶ。受け手は、呼ぶ前に PR を読み、まだ開いていて、頭がその commit で、draft のときだけ呼ぶ。影のときは呼ばない。オーケストレーターは外の番のまま、人の Approve を待つ（Approve 待ち。Issue #122。期限は持たず、`state:needs-help` にしない。Ready から 24 時間（`APPROVAL_REMIND_MS`）動かなければ、担当者に Slack の DM を 1 回送る。毎時のまとめにも「Approve を待っている PR」として出す。Approve 待ちは関門の枠を使わない）。
+7. Mergify（`.mergify.yml`）は draft を入れない（`-draft`）。Ready になった PR を、Mergify が自分で列に入れ（`merge_protections_settings` の `auto_merge_conditions`。Issue #76）、`queue_rules` の条件（`check`・`pr-title`（PR の題の形）・App のチェック・`pullfrog-approval` の成功・変更を求めるレビューが 0。列の試しの PR でも確かめるマージの条件と規則の成功の条件には `pr-title`・`pullfrog-approval`・App のチェックを置かない。列の試しの PR では付かないことがある・流れるかを確かめていないため）が通ったら squash でマージする。`auto_merge_conditions` は `merge_protections` の規則が無いと効かないので、列に入れる PR に当たる規則を 1 つ置く（成功の条件は `check`）。チェックは付けた App まで縛る（`@github-actions/check`・`@github-actions/pr-title`・`@pullfrog/pullfrog-approval`）。列に入れるのは、このリポジトリのブランチからRoutine のアカウントが出した PR で、ブランチの名前は問わない（人の PR も、Ready にすれば門が通ったところでマージされる。版の PR は外す。アカウントの設定を替えたら、`.mergify.yml` も合わせる。[../naming.md](../design/naming.md)）。bot 向けのコマンドで列に入れることはしない。マージされると、オーケストレーターは「終わり」にする。
 8. Ready の後に push があり、チェックが失敗に変わったら、直す仕事を起動する（draft には戻さない）。
 
 決めたこと:
@@ -60,23 +60,23 @@
 - 古い回の `fixed`（期限切れで出し直した後に届いた）は、回の番号が合わないので受け流す。
 - 直しの AI の番の間に届いた、もう 1 つの失敗・PR の出来事は受け流す（その回の直しが読む・自分の `fixed` で外の番に戻す）。
 - 直しの期限は、実装と同じ値（着手まで 15 分・取った後は 20 分で、生存の知らせで延びる。黙ったら出し直し、2 回で人の番）。
-- 古い commit の結果は数えない。チェックの `head_sha` が、出来事の `pull_requests[].head.sha`（その時の PR の頭）と違えば、成功も失敗も番の出来事にしない。成功は、どの commit で通ったか（`head_sha`）が分からなければ数えない。指揮は、`check` と `pullfrog-approval` が通った commit を台帳（`ciSha`・`reviewSha`）に持ち、同じ commit になったときだけ Ready を頼む。
+- 古い commit の結果は数えない。チェックの `head_sha` が、出来事の `pull_requests[].head.sha`（その時の PR の頭）と違えば、成功も失敗も番の出来事にしない。成功は、どの commit で通ったか（`head_sha`）が分からなければ数えない。オーケストレーターは、`check` と `pullfrog-approval` が通った commit を台帳（`ciSha`・`reviewSha`）に持ち、同じ commit になったときだけ Ready を頼む。
 
 直しが止まった後（人の番。`blocked`・`failed`・上限・期限切れ）の続け方:
 
-- 係が期限切れで人の番にした（`state:needs-help` を写した）後に、PR の頭の commit で `check` と `pullfrog-approval` がどちらも通ったら、人がラベルを外さなくても、係が `state:needs-help` を外して（`state:working` に戻す）、PR を Ready にし、Approve 待ちに進める（Issue #122）。人が自分で付けた `state:needs-*`・人が AI に任せないと決めた後（`next:human` を付けた・`next:implement` を外した）・Routine が `blocked` で止めた人の番・直しの上限などの人の番は戻さない（台帳の `expiredHuman` で見分ける。この印を足す前から人の番にいる行は戻さない）。
+- オーケストレーターが期限切れで人の番にした（`state:needs-help` を写した）後に、PR の頭の commit で `check` と `pullfrog-approval` がどちらも通ったら、人がラベルを外さなくても、オーケストレーターが `state:needs-help` を外して（`state:working` に戻す）、PR を Ready にし、Approve 待ちに進める（Issue #122）。人が自分で付けた `state:needs-*`・人が AI に任せないと決めた後（`next:human` を付けた・`next:implement` を外した）・Routine が `blocked` で止めた人の番・直しの上限などの人の番は戻さない（台帳の `expiredHuman` で見分ける。この印を足す前から人の番にいる行は戻さない）。
 
-- AI に直しを続けさせるときは、`state:needs-answer`・`state:needs-help` を外す（Issue #66）。指揮は、新しい PR を作らず、今ある PR の直し（`fix`）として起動する（`next:implement` が無い・`next:human` があるときは起動しない）。PR が閉じて人の番になったときだけ、実装（`implement`）からやり直す。
-- 人が PR のブランチを直す。draft なら人が Ready にすると、Mergify が `check` と `pullfrog-approval` の成功でマージし、指揮は `merged` で終わりにする。
+- AI に直しを続けさせるときは、`state:needs-answer`・`state:needs-help` を外す（Issue #66）。オーケストレーターは、新しい PR を作らず、今ある PR の直し（`fix`）として起動する（`next:implement` が無い・`next:human` があるときは起動しない）。PR が閉じて人の番になったときだけ、実装（`implement`）からやり直す。
+- 人が PR のブランチを直す。draft なら人が Ready にすると、Mergify が `check` と `pullfrog-approval` の成功でマージし、オーケストレーターは `merged` で終わりにする。
 
 分かっていないこと: Pullfrog が止める指摘を出したときに、`pullfrog-approval` が `failure` になるか、レビューの種類が `CHANGES_REQUESTED` になるか（両方を受ける形にしてある）。通しの試しで確かめてから絞る。
 
 ## 古い回のセッションが降りる（Issue #65）
 
-期限切れで出し直すと、前の回のセッションが動き続けることがあります（#61）。係は前の回の `/done` を 409 で断りますが、push と PR は止められません。そこで、セッションの中のフック（`.claude/hooks/owner-guard.mjs`。PreToolUse の Bash）が、外へ送るコマンドの前に係の `POST /owner` に聞き、古い回なら、そのコマンドを断ります。
+期限切れで出し直すと、前の回のセッションが動き続けることがあります（#61）。オーケストレーターは前の回の `/done` を 409 で断りますが、push と PR は止められません。そこで、セッションの中のフック（`.claude/hooks/owner-guard.mjs`。PreToolUse の Bash）が、外へ送るコマンドの前に本体の Worker の `POST /owner` に聞き、古い回なら、そのコマンドを断ります。
 
-- 外へ送るコマンド: `git push`、PR を作る・変える `gh pr`（`create`・`edit`・`merge`・`ready`・`close`・`reopen`・`comment`・`review`）、書き込みの `gh api`（`-X` が `GET` 以外・`-X` 無しで `-f`/`-F`/`--input` がある・`graphql`）。ほかのコマンド（`ls`・`git status`・`gh pr view` など）は、係に聞かずに通します。
-- 断ると、道具の結果に「この回は古い（係が回を進めた）。何も送らずに終える。push・PR の作成と変更・/done をしない。」が返ります。
+- 外へ送るコマンド: `git push`、PR を作る・変える `gh pr`（`create`・`edit`・`merge`・`ready`・`close`・`reopen`・`comment`・`review`）、書き込みの `gh api`（`-X` が `GET` 以外・`-X` 無しで `-f`/`-F`/`--input` がある・`graphql`）。ほかのコマンド（`ls`・`git status`・`gh pr view` など）は、本体の Worker に聞かずに通します。
+- 断ると、道具の結果に「この回は古い（新しい回に進んだ）。何も送らずに終える。push・PR の作成と変更・/done をしない。」が返ります。
 
 断られたときの終わり方:
 
@@ -86,7 +86,7 @@
 
 フックが聞く先は、`/tmp/claim.json` の `done_url` の隣の `/owner` です（回を取ったリポジトリの受け口）。使うのは、`done_url` が `$FACTORY_WORKER_URL` の直下か、その下の `/r/<owner>/<repo>/` のときだけで、ほかは `$FACTORY_WORKER_URL/owner` に聞きます（札と合言葉を、知らない送り先に送らない）。
 
-フックが通すとき: 答えが `current`（今の回を取っている）・`unknown`（回を取ったことが無い）のとき、`FACTORY_WORKER_URL` が無い・`/tmp/claim.json` の回ごとの札も `FACTORY_CLAIM_KEY` も無いとき、係に届かない・答えが遅い（2 秒）とき。係の仕事ではないセッション（このリポジトリを開発するセッション）を止めないためです。
+フックが通すとき: 答えが `current`（今の回を取っている）・`unknown`（回を取ったことが無い）のとき、`FACTORY_WORKER_URL` が無い・`/tmp/claim.json` の回ごとの札も `FACTORY_CLAIM_KEY` も無いとき、本体の Worker に届かない・答えが遅い（2 秒）とき。自動で起動したものでないセッション（このリポジトリを開発するセッション）を止めないためです。
 
 ## 仕事を足すとき
 

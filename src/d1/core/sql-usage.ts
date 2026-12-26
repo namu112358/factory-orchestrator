@@ -1,7 +1,7 @@
 import { envValue, positiveNumberText } from "../../flow/core/schema.ts";
 
 /**
- * 1 日の読み書きの行の数え。対象（指揮の SQLite か D1 か）に依らない形にして、D1 の見える化でも使い回す。
+ * 1 日の読み書きの行の数え。対象（オーケストレーターの SQLite か D1 か）に依らない形にして、D1 の見える化でも使い回す。
  */
 
 /** alertRatio: 毎時のまとめに 1 行足すしきい値（上限に対する割合） */
@@ -15,7 +15,7 @@ export type UsageLimitVars = {
 };
 
 /**
- * 指揮の SQLite の既定の上限。Durable Objects の SQLite の Workers Free の 1 日の上限（読み 5,000,000 行・書き 100,000 行）。
+ * オーケストレーターの SQLite の既定の上限。Durable Objects の SQLite の Workers Free の 1 日の上限（読み 5,000,000 行・書き 100,000 行）。
  * 出どころ: https://developers.cloudflare.com/durable-objects/platform/pricing/ と
  * https://developers.cloudflare.com/durable-objects/platform/limits/ （docs/design/director.md）
  */
@@ -115,12 +115,12 @@ export function parseUsageLimits(
 }
 
 /**
- * 指揮の読み書きの行を分ける動き。
+ * オーケストレーターの読み書きの行を分ける動き。
  * - `review`: アラームの中の時刻の来た見直しも入る
  * - `outbox`: アラームの中の D1 への書き込みと、すること の送り
  * - `alarm`: アラームのうち、見直しと書き戻しの外（次のアラームを掛けるなど）
  * - `meter`: 数えそのもの（sql_usage_ops への書き込み）
- * - `schema`: 指揮を作ったときのスキーマ作成（作り直すたび。次の合図で数える）
+ * - `schema`: オーケストレーターを作ったときのスキーマ作成（作り直すたび。次の合図で数える）
  */
 export const DIRECTOR_OPS = [
   "signal",

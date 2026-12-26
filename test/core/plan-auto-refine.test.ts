@@ -12,7 +12,7 @@ import { HOUR, ISSUE, T0, fires, ledger, observed, pull, run } from "./support/p
 const NOW = T0 + HOUR;
 
 describe("自動のリファインメント（next:refine の札なしに、優先度のラベルで拾う）", () => {
-  it("優先度のラベルがあり、係がまだ回を起こしていなければ、リファインメントの待ちにして起動する", () => {
+  it("優先度のラベルがあり、オーケストレーターがまだ回を起こしていなければ、リファインメントの待ちにして起動する", () => {
     const p = plan(ledger(), observed({ labels: ["priority:p1"] }), NOW, {
       room: true,
       autoRefine: true,
@@ -41,7 +41,7 @@ describe("自動のリファインメント（next:refine の札なしに、優�
     }
   });
 
-  it("係のリファインメントの後で人が合図を外した Issue は、拾い直さない", () => {
+  it("オーケストレーターのリファインメントの後で人が合図を外した Issue は、拾い直さない", () => {
     const refined = run({ run: 1, job: "refine", end: "refined", endedAt: T0 + 20 * 60_000 });
     const p = plan(ledger([refined]), observed({ labels: ["priority:p0"] }), NOW, {
       room: true,
@@ -105,7 +105,7 @@ describe("関門の並びの順（rank）", () => {
 
 describe("自動で拾う Issue を書いた人（Issue #783）", () => {
   const opts = { room: true, autoRefine: true };
-  // 指揮は planOne で、plan の結果に拾わなかった理由（autoSkipOf）を足して書く
+  // オーケストレーターは planOne で、plan の結果に拾わなかった理由（autoSkipOf）を足して書く
   const decide = (l: Ledger, o: Observed, now: number, options: PlanOptions = opts) => {
     const p = plan(l, o, now, options);
     return { ...p, autoSkip: autoSkipOf(p, o, l, options) };

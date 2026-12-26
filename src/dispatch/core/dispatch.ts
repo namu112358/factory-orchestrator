@@ -29,7 +29,7 @@ const LabelSyncSchema = record({
 
 /**
  * GitHub への写し（キューの中身）。付けるのが先、外すのが後（外した瞬間に人の番のラベルが無くなると、外した後の今の姿を、
- * 見直しが人の操作と読み違えないため）。seq は、指揮が Issue ごとに付けた写しの番号。受け手は、書く前に指揮に聞き、いちばん
+ * 見直しが人の操作と読み違えないため）。seq は、オーケストレーターが Issue ごとに付けた写しの番号。受け手は、書く前にオーケストレーターに聞き、いちばん
  * 新しい写しだけを書く。
  */
 export type LabelSync = v.InferOutput<typeof LabelSyncSchema>;
@@ -51,7 +51,7 @@ const ReadyRequestSchema = record({
  */
 export type ReadyRequest = v.InferOutput<typeof ReadyRequestSchema>;
 
-/** 指揮の「すること」から、キューに積む頼みを作る */
+/** オーケストレーターの「すること」から、キューに積む頼みを作る */
 export function readyRequestOf(a: Extract<Action, { type: "ready" }>): ReadyRequest {
   return {
     kind: "ready",
@@ -108,7 +108,7 @@ export const MAX_BACKOFF_SECONDS = 15 * 60;
 /** 空の文字列も null にする */
 const filled = orNull(nonEmptyText());
 
-/** 指揮と D1 で、同じ依頼を 1 行にまとめる鍵 */
+/** オーケストレーターと D1 で、同じ依頼を 1 行にまとめる鍵 */
 export function fireKey(r: FireRequest): string {
   return `${r.issue}:${r.run}:${r.job}`;
 }

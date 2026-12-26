@@ -28,7 +28,7 @@ type Row = {
 };
 
 /**
- * 係の PR に回の持ち主を担当者として足し、危険度の高い Issue ならレビューを頼む（core/pull-people.ts の peopleStep）。
+ * AI が作った PR に回の持ち主を担当者として足し、危険度の高い Issue ならレビューを頼む（core/pull-people.ts の peopleStep）。
  * pull は、さっき読んだ PR の答え。結果は D1 の pull_people_writes に残す。一時的な失敗があれば、受け直す遅れ（秒）を返す
  * （受け直しても、もう付いている担当者・頼んであるレビューは頼み直さない）
  */
@@ -83,7 +83,7 @@ async function requestReview(
   step: ReviewStep,
 ): Promise<{ row: Row; verdict: GithubVerdict | null }> {
   if (step.kind === "skip") {
-    console.warn("係の PR にレビューを頼めません", { pr: target.pr, reason: step.reason });
+    console.warn("AI が作った PR にレビューを頼めません", { pr: target.pr, reason: step.reason });
     const login = null;
     return {
       row: { kind: "reviewer", login, result: "skipped", reason: step.reason, httpStatus: null },
@@ -114,7 +114,7 @@ async function requestReview(
   };
 }
 
-/** `/done` で係の PR を作ったときに担当者を足した結果を残す（作るのは 1 回なので、受け直さない） */
+/** `/done` で AI が作った PR を作ったときに担当者を足した結果を残す（作るのは 1 回なので、受け直さない） */
 export async function recordAssignment(
   env: Env,
   d: Pick<Deps, "now">,
@@ -123,7 +123,7 @@ export async function recordAssignment(
 ): Promise<void> {
   const ok = assignment.status >= 200 && assignment.status < 300;
   if (!assignment.assigned)
-    console.warn("係の PR に担当者を足せませんでした", pull, assignment.status);
+    console.warn("AI が作った PR に担当者を足せませんでした", pull, assignment.status);
   const row: Row = {
     kind: "assignee",
     login: pull.assignee,

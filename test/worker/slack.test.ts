@@ -1,5 +1,5 @@
 /**
- * 人の番を Slack で知らせる。指揮 → 知らせのキュー → 受け手 → 偽の Slack・偽の GitHub。本物の Slack は呼ばない。
+ * 人の番を Slack で知らせる。オーケストレーター → 知らせのキュー → 受け手 → 偽の Slack・偽の GitHub。本物の Slack は呼ばない。
  * Slack の ID・ログイン名・トークンは、すべて作り物。
  */
 import {
@@ -70,7 +70,7 @@ const slackEnv = (extra: { [K in keyof SlackEnv]?: SlackEnv[K] | undefined } = {
   }) as SlackEnv;
 
 /**
- * 試験の指揮を作り、DM の知らせを送る口を差し替える（知らせを箱に入れる。notify は失敗させられる）。
+ * 試験のオーケストレーターを作り、DM の知らせを送る口を差し替える（知らせを箱に入れる。notify は失敗させられる）。
  * 起動・ラベルの写しは試験の台の箱と偽の GitHub に流れる
  */
 async function director(mode: Mode = "live") {
@@ -87,7 +87,7 @@ async function director(mode: Mode = "live") {
   return { f, box };
 }
 
-/** 実装の回が PR を作ってレビュー待ちにし、チェックが取り消されて、係が人待ちにする（理由は「助けが要る」） */
+/** 実装の回が PR を作ってレビュー待ちにし、チェックが取り消されて、オーケストレーターが人待ちにする（理由は「助けが要る」） */
 async function toHelpWait(f: Factory, issue: number) {
   await implemented(f, issue);
   checks(f, SHA(issue), "cancelled", "pending");
@@ -108,7 +108,7 @@ async function leaveHelpWait(f: Factory, issue: number) {
   expect(await f.planOf(issue)).toMatchObject({ phase: "review-wait", wait: null });
 }
 
-/** 受け手が聞く指揮の代わり（その入りはいつも今の人の番。受け手だけを確かめるとき） */
+/** 受け手が聞くオーケストレーターの代わり（その入りはいつも今の人の番。受け手だけを確かめるとき） */
 const alwaysCurrent = { isHumanEntry: () => Promise.resolve(true) };
 
 /** 偽の Slack と偽の GitHub。Slack への POST と GitHub の読みを数え、決めた答えを返す */
@@ -314,7 +314,7 @@ describe("人の番に入ったときの DM", () => {
     await toHelpWait(f, 103);
     await deliver(fake, box.notices, slackEnv(), 1, f.stub);
     await leaveHelpWait(f, 103);
-    // レビュー待ちの間に PR がマージされずに閉じた: 係がまた人待ちにする
+    // レビュー待ちの間に PR がマージされずに閉じた: オーケストレーターがまた人待ちにする
     const pull = pullOf(f, 103);
     if (pull) pull.state = "closed";
     await poke(f, 103);
@@ -364,11 +364,11 @@ describe("人の番に入ったときの DM", () => {
     ]);
   });
 
-  it("指揮・D1 に届かないまま受け直しの上限になったら、受け取って終える（キューに積み続けない）", async () => {
+  it("オーケストレーター・D1 に届かないまま受け直しの上限になったら、受け取って終える（キューに積み続けない）", async () => {
     const fake = new FakeSlack();
     const notice: DmNotice = { kind: "dm", id: "n-117", issue: 117, reason: "help", pr: null };
     const broken = {
-      isHumanEntry: () => Promise.reject(new Error("指揮に届かない（試験）")),
+      isHumanEntry: () => Promise.reject(new Error("オーケストレーターに届かない（試験）")),
     };
     const early = await deliver(fake, [notice], slackEnv(), 1, broken);
     expect(early.retryMessages).toHaveLength(1);
@@ -466,7 +466,7 @@ describe("人の番に入ったときの DM", () => {
     ]);
   });
 
-  it("影の指揮は知らせを送らず、送るはずだった中身を D1 に残す", async () => {
+  it("影のオーケストレーターは知らせを送らず、送るはずだった中身を D1 に残す", async () => {
     const { f, box } = await director("shadow");
     const token = await start(f, 110);
     expect(await f.done(110, 1, "failed", token)).toBe(200);
@@ -495,7 +495,7 @@ describe("人の番に入ったときの DM", () => {
     expect(box.notices).toEqual([expect.objectContaining({ issue: 111, reason: "help" })]);
   });
 
-  it("Slack が落ちていても、受け手は受け直すだけで、指揮には触れない", async () => {
+  it("Slack が落ちていても、受け手は受け直すだけで、オーケストレーターには触れない", async () => {
     const fake = new FakeSlack();
     fake.issue(113, { assignees: ["alice"] });
     fake.answers = [() => new Response("", { status: 503 })];
@@ -794,7 +794,7 @@ describe("人待ちの再通知（Issue #197）", () => {
     const { f, box } = await director();
     await toHelpWait(f, 156);
     await f.advance(HOUR);
-    // 人が state:needs-help を外し、チェックも通って、係が先へ進める
+    // 人が state:needs-help を外し、チェックも通って、オーケストレーターが先へ進める
     f.github.removeLabel(156, "state:needs-help");
     checks(f, SHA(156), "success", "success");
     await poke(f, 156);
@@ -825,7 +825,7 @@ describe("人待ちの再通知（Issue #197）", () => {
     expect(reminders(box.notices)).toEqual([]);
   });
 
-  it("影の指揮は再通知を送らず、送らないと決めた記録を D1 に残す", async () => {
+  it("影のオーケストレーターは再通知を送らず、送らないと決めた記録を D1 に残す", async () => {
     const { f, box } = await director("shadow");
     const token = await start(f, 155);
     expect(await f.done(155, 1, "failed", token)).toBe(200);
@@ -861,7 +861,7 @@ describe("答え待ちの DM に問いの文を出す（Issue #403）", () => {
     return question.length > 0 ? question.map((b) => b.text?.text ?? "").join("\n") : null;
   };
 
-  /** 指揮の表のどこにも、文が入っていない */
+  /** オーケストレーターの表のどこにも、文が入っていない */
   async function directorHasNoText(f: Factory) {
     await runInDurableObject(f.stub, (_: Director, state: DurableObjectState) => {
       const tables = state.storage.sql
@@ -876,7 +876,7 @@ describe("答え待ちの DM に問いの文を出す（Issue #403）", () => {
     });
   }
 
-  it("comment_id 付きの blocked の後の DM と再通知に、コメントの文が入る。D1 と指揮の表には入らない", async () => {
+  it("comment_id 付きの blocked の後の DM と再通知に、コメントの文が入る。D1 とオーケストレーターの表には入らない", async () => {
     const { f, box } = await director();
     await toAnswerWait(f, 161, { comment_id: 9001 });
     expect(box.notices).toEqual([

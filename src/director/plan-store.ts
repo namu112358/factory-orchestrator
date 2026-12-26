@@ -2,7 +2,7 @@ import type { Job, RunEnd, Turn, WaitReason } from "../flow/core/types.ts";
 import type { Ledger, RunRow, WaitRow } from "./core/plan.ts";
 import { encodeRequested, parseRequested } from "./core/requeue.ts";
 
-/** 台帳の表（src/director/plan.ts の PlanEngine が持つ）。指揮の数える包みを受ける */
+/** 台帳の表（src/director/plan.ts の PlanEngine が持つ）。オーケストレーターの数える包みを受ける */
 export type PlanSql = Pick<SqlStorage, "exec">;
 
 export type IssueRow = {
@@ -145,7 +145,7 @@ const PLAN_COLUMNS: readonly (readonly [name: string, type: string])[] = [
   // 続けて読み直した回数
   ["conflict_sha", "TEXT"],
   ["conflict_rechecks", "INTEGER NOT NULL DEFAULT 0"],
-  // update_key: 係が最後に土台の取り込みを頼んだ PR・頭の commit・時刻（core/requeue.ts。消さない）
+  // update_key: オーケストレーターが最後に土台の取り込みを頼んだ PR・頭の commit・時刻（core/requeue.ts。消さない）
   ["update_key", "TEXT"],
   // note_run: refined-interactive を受けた回（決まった文のコメントを 1 回書くまで残す）
   ["note_run", "INTEGER"],

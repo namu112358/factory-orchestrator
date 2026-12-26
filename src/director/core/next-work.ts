@@ -5,7 +5,7 @@ import type { AuthorTrust } from "../../github/core/observe.ts";
 
 export type NextWork = { phase: Phase; job?: Job; auto?: boolean };
 
-/** 最後に閉じた後（今の仕事のまとまり）に、係の回が無い。自動で拾えるのは、この Issue だけ（autoSkipOf と、指揮が書いた人を聞くかの両方が使う） */
+/** 最後に閉じた後（今の仕事のまとまり）に、AI の回が無い。自動で拾えるのは、この Issue だけ（autoSkipOf と、オーケストレーターが書いた人を聞くかの両方が使う） */
 export function noRunsYet(ledger: {
   closedAt: number | null;
   runs: readonly { requestedAt: number }[];
@@ -14,7 +14,7 @@ export function noRunsYet(ledger: {
   return !ledger.runs.some((r) => r.requestedAt > opened);
 }
 
-/** 最後に閉じた後（今の仕事のまとまり）に、係の実装の回がある（plan.ts の derive の mine と同じ数え方） */
+/** 最後に閉じた後（今の仕事のまとまり）に、AI の実装の回がある（plan.ts の derive の mine と同じ数え方） */
 function implementedYet(ledger: {
   closedAt: number | null;
   runs: readonly { requestedAt: number; job: Job }[];
@@ -24,8 +24,8 @@ function implementedYet(ledger: {
 }
 
 /**
- * 閉じる言葉でこの Issue を指す人の PR を読むか（github/core/linked.ts の needsLinkedRead の want）。係の実装の回があれば、人の
- * PR があっても止めないので読まない（null）。このまとまりに係の回があれば、合図のラベルを問わず読む（any）
+ * 閉じる言葉でこの Issue を指す人の PR を読むか（github/core/linked.ts の needsLinkedRead の want）。AI の実装の回があれば、人の
+ * PR があっても止めないので読まない（null）。このまとまりに AI の回があれば、合図のラベルを問わず読む（any）
  */
 export function linkedWant(ledger: Parameters<typeof implementedYet>[0]): "signal" | "any" | null {
   if (implementedYet(ledger)) return null;
@@ -50,7 +50,7 @@ function linkedHolding(
 /**
  * 枝の形に合わない人の PR が閉じる言葉でこの Issue を指すなら、新しい着手（整え・実装）の job を持たせない（blockedStart・
  * excludedStart と同じく、待ちの状態のままにする。毎時の突き合わせが見直すので、PR が閉じれば起動する。書き込みは linkedPlan が human-driven と同じにする）。
- * 係の実装の回があるまとまり・枝の形の開いた PR があるとき・出し直し（reissue）は変えない
+ * AI の実装の回があるまとまり・枝の形の開いた PR があるとき・出し直し（reissue）は変えない
  */
 export function linkedStart<D extends { job: Job | null; reissue: Job | null }>(
   d: D,
@@ -107,7 +107,7 @@ export const autoPick = (options: { autoRefine?: boolean }, issue: { authorTrust
   options.autoRefine === true && (issue.authorTrust ?? "unverified") === "trusted";
 
 /**
- * 自動で拾える新しい Issue（係の回も PR も無い、開いた autoRefinable の Issue）を、書いた人を信頼できずに拾わなかった理由。
+ * 自動で拾える新しい Issue（AI の回も PR も無い、開いた autoRefinable の Issue）を、書いた人を信頼できずに拾わなかった理由。
  * d は書いた人を信頼しないで決めた結果で、何もせず人の番にいるときだけ答える（人が next:refine を付けたものは仕事になる）。
  * 拾った・拾わない理由が無ければ null
  */
@@ -124,8 +124,8 @@ export function autoSkipOf(
 }
 
 /**
- * plan の 8 段め（次の仕事）のうち、合図と最後の回から決まるもの。自動で拾う（flow/core/triage.ts）のは、このまとまりで係が
- * まだ一度も回を起こしておらず、PR も無い Issue だけ（fresh。係の後で人が合図を外したもの・マージの後も開いたままの Issue を
+ * plan の 8 段め（次の仕事）のうち、合図と最後の回から決まるもの。自動で拾う（flow/core/triage.ts）のは、このまとまりでオーケストレーターが
+ * まだ一度も回を起こしておらず、PR も無い Issue だけ（fresh。着手の後で人が合図を外したもの・マージの後も開いたままの Issue を
  * 拾い直さない）。null なら、呼んだ側が足りないものの人待ちを決める
  */
 export function nextWork(

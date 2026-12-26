@@ -1,5 +1,5 @@
 /**
- * 係の PR を指揮の App が作るときの決め方（作るか・ブランチ・本文・答えの読み方）。
+ * AI が作った PR をオーケストレーターの App が作るときの決め方（作るか・ブランチ・本文・答えの読み方）。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";

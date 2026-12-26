@@ -1,7 +1,7 @@
 -- pull_requests を github_events から作り直す（Issue #79。1 行 = PR（リポジトリと PR の番号。Issue #135））
 --
 -- 何が分かるか:
---   指揮が書いた pull_requests と同じ形の行。指揮の記録の書き込みが止まっていた・表を作り直したいときに、
+--   オーケストレーターが書いた pull_requests と同じ形の行。オーケストレーターの記録の書き込みが止まっていた・表を作り直したいときに、
 --   `INSERT OR REPLACE INTO pull_requests SELECT * FROM (この問い合わせ)` の形で使う。
 --
 -- 前提:

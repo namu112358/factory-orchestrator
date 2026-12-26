@@ -13,9 +13,9 @@ type LabelRow = {
   lease_until: number | null;
 };
 
-/** 指揮が渡すもの */
+/** オーケストレーターが渡すもの */
 export type LabelStoreHost = {
-  /** 指揮の数える包み */
+  /** オーケストレーターの数える包み */
   sql: SqlExec;
   /** 人待ちの理由のラベルを書き終えた・外し終えた時刻を台帳に書く */
   labelWritten(sync: LabelSync, now: number): void;
@@ -44,7 +44,7 @@ export function addLabelColumns(
 
 /**
  * ラベルの写し（表 labels）。
- * トランザクションは張らない（呼ぶ側の指揮の RPC の口が張る）
+ * トランザクションは張らない（呼ぶ側のオーケストレーターの RPC の口が張る）
  */
 export class LabelStore {
   private readonly host: LabelStoreHost;

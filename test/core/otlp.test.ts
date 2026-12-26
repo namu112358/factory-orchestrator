@@ -481,7 +481,7 @@ describe("heartbeatsFrom（tool_result・api_request を生存に直す）", () 
     );
   });
 
-  it("Issue か回が無い tool_result は、セッションの ID（session.id、次に ccr.session.id）を、指揮に聞く並びにする", () => {
+  it("Issue か回が無い tool_result は、セッションの ID（session.id、次に ccr.session.id）を、オーケストレーターに聞く並びにする", () => {
     const events = parse(
       [
         record("tool_result", []),

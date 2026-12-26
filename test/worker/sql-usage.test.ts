@@ -1,5 +1,5 @@
 /**
- * 指揮の SQLite の 1 日の読み書きの行の数え。1 回の合図の数えの書き込みが 1 回の文まで・
+ * オーケストレーターの SQLite の 1 日の読み書きの行の数え。1 回の合図の数えの書き込みが 1 回の文まで・
  * 日をまたぐと新しい日の行が 0 から作られる・GET /state の sqlUsage（動きごとの数え byOp）・設定で上限を変える・
  * 毎時のまとめの 1 行・何も無い 1 時間の読み書き・GET /state の読みが済んだ Issue と送り待ちの数に比例しない。
  */
@@ -25,7 +25,7 @@ afterEach(() => {
 
 type UsageRow = { day: string; rows_read: number; rows_written: number };
 /**
- * 指揮の sql_usage_ops の、日ごとの合計（数えそのものの書き込み meter_written も足す）。
+ * オーケストレーターの sql_usage_ops の、日ごとの合計（数えそのものの書き込み meter_written も足す）。
  * テストの読みは数えに入らない（本物の SQLite を直に読む）
  */
 const usageRows = (f: Factory) =>
@@ -39,7 +39,7 @@ const usageRows = (f: Factory) =>
   );
 
 type OpRow = { op: string; rows_read: number; rows_written: number; meter_written: number };
-/** 指揮の sql_usage_ops の、今日の動きごとの行 */
+/** オーケストレーターの sql_usage_ops の、今日の動きごとの行 */
 const opRows = async (f: Factory): Promise<Map<string, OpRow>> =>
   new Map(
     (
@@ -69,7 +69,7 @@ async function opDuring(
   };
 }
 
-/** fn の間に、指揮が使った読み・書きの行の合計（数えそのものの書き込みを含む。書き出し済みの分） */
+/** fn の間に、オーケストレーターが使った読み・書きの行の合計（数えそのものの書き込みを含む。書き出し済みの分） */
 async function totalDuring(
   f: Factory,
   fn: () => Promise<unknown>,
@@ -118,7 +118,7 @@ const getState = (f: Factory) =>
     f.workerEnv(),
   );
 
-/** 指揮の数えの書き込み（private の SqlMeter.write）を数える */
+/** オーケストレーターの数えの書き込み（private の SqlMeter.write）を数える */
 type OpWrite = { op: string; rowsRead: number; rowsWritten: number };
 type Spyable = { meter: { write: (day: string, ops: OpWrite[], meter: number) => void } };
 const sumOf = (ops: OpWrite[]) => ({
@@ -130,7 +130,7 @@ const spyWrites = (f: Factory) =>
     vi.spyOn((instance as unknown as Spyable).meter, "write"),
   );
 
-describe("指揮の読み書きの行の数え", () => {
+describe("オーケストレーターの読み書きの行の数え", () => {
   it("1 回の合図で、数えの書き込みは sql_usage_ops の日付の行へ 1 回の文だけ", async () => {
     const f = await Factory.create("live");
     const writes = await spyWrites(f);
@@ -149,7 +149,7 @@ describe("指揮の読み書きの行の数え", () => {
     expect(writes.mock.calls[0][0]).toBe("2031-01-06");
     expect(
       writes.mock.calls[0][1].map((r) => r.op),
-      "合図の受け取り（と、指揮を作ったときのスキーマ作成）",
+      "合図の受け取り（と、オーケストレーターを作ったときのスキーマ作成）",
     ).toContain("signal");
     const rows = await usageRows(f);
     expect(rows.map((r) => r.day)).toEqual(["2031-01-06"]);
@@ -411,7 +411,7 @@ describe("毎時のまとめ", () => {
     total: null,
   };
 
-  it("指揮の数えを載せ、しきい値を超えたときだけ 1 行足す（超えただけではまとめを出さない）", async () => {
+  it("オーケストレーターの数えを載せ、しきい値を超えたときだけ 1 行足す（超えただけではまとめを出さない）", async () => {
     const f = await Factory.create("live");
     await f.stub.d1Status();
     const lineOf = async () => {
@@ -439,9 +439,11 @@ describe("毎時のまとめ", () => {
 
     const underText = digestText(under, new Map(), "owner/repo", T0);
     const overText = digestText(over, new Map(), "owner/repo", T0);
-    expect(underText).not.toContain("指揮の SQLite");
+    expect(underText).not.toContain("オーケストレーターの SQLite");
     expect(
-      overText.split("\n").filter((l) => l.startsWith("指揮の SQLite: 今日の書きの行が上限の")),
+      overText
+        .split("\n")
+        .filter((l) => l.startsWith("オーケストレーターの SQLite: 今日の書きの行が上限の")),
     ).toHaveLength(1);
 
     // 人の番も待ちの列も 0 件なら、超えていても出さない
@@ -456,7 +458,7 @@ describe("毎時のまとめ", () => {
     expect(sent).toEqual([]);
   });
 
-  it("指揮の数えを読めなくても、まとめは出す（行を足さない）", async () => {
+  it("オーケストレーターの数えを読めなくても、まとめは出す（行を足さない）", async () => {
     const { sent, env: cronEnv } = capture();
     const run = await runDigest(cronEnv, T0, [], {
       humanEntries: () => Promise.resolve([]),

@@ -165,7 +165,7 @@ describe("GitHub でのログイン", () => {
 });
 
 describe("口の API", () => {
-  it("登録した口は、D1 に暗号で入り、秘密鍵を持つ係の Worker が開けて使う。応答・D1・記録にトークンが出ない", async () => {
+  it("登録した口は、D1 に暗号で入り、秘密鍵を持つ本体の Worker が開けて使う。応答・D1・記録にトークンが出ない", async () => {
     const logs = ["log", "warn", "error", "info"].map((level) =>
       vi.spyOn(console, level as "log").mockImplementation(() => undefined),
     );
@@ -304,7 +304,7 @@ describe("口の API", () => {
     expect(await put(port())).toBe(200);
   });
 
-  it("係が鍵を置いていないアカウントには登録できない（理由を返す）", async () => {
+  it("本体の Worker が鍵を置いていないアカウントには登録できない（理由を返す）", async () => {
     await seed();
     await env.DB.exec("DELETE FROM fire_port_keys");
     const a = await signIn("code-a");
@@ -454,7 +454,7 @@ describe("リポジトリの動かし方（mode）", () => {
     expect(first.status).toBe(409);
     const { warnings } = (await first.json()) as { warnings: string[] };
     expect(warnings.join("\n")).toMatch(/OTLP/u);
-    expect(warnings.join("\n")).toMatch(/口がありません/u);
+    expect(warnings.join("\n")).toMatch(/起動先がありません/u);
     expect(await modeOf(), "まだ切り替えない").toBe("shadow");
 
     const second = await put(boss, { repository: "acme/app", mode: "live", confirmed: true });
@@ -474,7 +474,7 @@ describe("リポジトリの動かし方（mode）", () => {
     ]);
   });
 
-  it("気がかりが無ければ、そのまま live にする（口を登録してあり、係の様子が新しい）", async () => {
+  it("気がかりが無ければ、そのまま live にする（口を登録してあり、本体の Worker の様子が新しい）", async () => {
     await seed();
     await status(READY);
     const a = await signIn("code-a");
@@ -484,7 +484,7 @@ describe("リポジトリの動かし方（mode）", () => {
     expect(await modeOf()).toBe("live");
   });
 
-  it("係の様子が古い・まだ無いことも、気がかりに出す", async () => {
+  it("本体の Worker の様子が古い・まだ無いことも、気がかりに出す", async () => {
     await seed();
     const boss = await signIn("code-admin");
     const none = await warningsOf(await put(boss, { repository: "acme/app", mode: "live" }));
@@ -521,20 +521,20 @@ describe("live にする前の気がかりと、切り替えの行き違い", ()
     expect(await modeOf()).toBe("shadow");
   });
 
-  it("口の気がかり: 係が口を開ける鍵を持たない・登録が無く環境の値にも無い・環境の値にはある", async () => {
+  it("口の気がかり: 本体の Worker が口を開ける鍵を持たない・登録が無く環境の値にも無い・環境の値にはある", async () => {
     await seed();
     const boss = await signIn("code-admin");
     const live = () => put(boss, { repository: "acme/app", mode: "live" });
 
     await status(READY);
     expect((await warningsOf(await live()))[0]).toMatch(
-      /環境の値にも口が無いので、起動できません/u,
+      /環境の値にも起動先が無いので、起動できません/u,
     );
     for (const name of ["env_ports", "default_ports", "default_port"]) {
       await status({ ...READY, [name]: true });
       const inEnv = await warningsOf(await live());
       expect(inEnv, name).toHaveLength(1);
-      expect(inEnv[0], name).toMatch(/環境の値に口はありますが.*画面からは分かりません/u);
+      expect(inEnv[0], name).toMatch(/環境の値に起動先はありますが.*画面からは分かりません/u);
     }
 
     const a = await signIn("code-a");
@@ -644,7 +644,7 @@ describe("GitHub App を作る前の確かめ", () => {
     expect((await begin(boss)).status).toBe(200);
   });
 
-  it("もう App があるアカウント（画面から作った・係が環境の値の App で動いている）は、確かめてから作る", async () => {
+  it("もう App があるアカウント（画面から作った・本体の Worker が環境の値の App で動いている）は、確かめてから作る", async () => {
     await ready();
     const boss = await signIn("code-admin");
     const again = { account: "acme", confirmed: true };
@@ -683,7 +683,7 @@ describe("GitHub App を作る（App Manifest）", () => {
     expect(await (await call("/api/apps", a)).json()).toEqual({ admin: false, apps: [] });
   });
 
-  it("作成の画面へ送る中身は、係の Worker の URL・権限・出来事を持つ、非公開の App の manifest", async () => {
+  it("作成の画面へ送る中身は、本体の Worker の URL・権限・出来事を持つ、非公開の App の manifest", async () => {
     await ready();
     const boss = await signIn("code-admin");
     const started = await begin(boss);
@@ -709,7 +709,7 @@ describe("GitHub App を作る（App Manifest）", () => {
     );
   });
 
-  it("係の Worker が公開鍵と URL を置いていないアカウント・形の合わない名前・https でない URL は断る", async () => {
+  it("本体の Worker が公開鍵と URL を置いていないアカウント・形の合わない名前・https でない URL は断る", async () => {
     const boss = await signIn("code-admin");
     expect((await begin(boss)).status, "様子も公開鍵も無い").toBe(409);
     await ready("http://factory-acme.example.workers.dev");
@@ -751,7 +751,7 @@ describe("GitHub App を作る（App Manifest）", () => {
       expect(seen).not.toContain(secret);
     }
 
-    // 係の Worker（秘密鍵を持つ）は、開けて使える
+    // 本体の Worker（秘密鍵を持つ）は、開けて使える
     const worker = {
       ...env,
       GITHUB_ACCOUNT: "acme",

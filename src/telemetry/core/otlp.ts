@@ -166,7 +166,7 @@ const NAME_IN_BODY = /^claude_code\.[a-z0-9_.]{1,100}$/u;
 export const UNKNOWN_EVENT = "(unknown)";
 
 /**
- * 指揮への生存（heartbeat）にする記録の名前。API の呼び出しでも期限を延ばすのは、道具を使わずに長く考えている間に
+ * オーケストレーターへの生存（heartbeat）にする記録の名前。API の呼び出しでも期限を延ばすのは、道具を使わずに長く考えている間に
  * 期限が切れないようにするため。スパン（otel_spans）は数えない（ログの記録だけで足りるかを先に測る）
  */
 export const HEARTBEAT_EVENTS: ReadonlySet<string> = new Set([TOOL_RESULT, API_REQUEST]);
@@ -659,7 +659,7 @@ export function heartbeatDeliveryId(issue: number, run: number, receivedAt: numb
 }
 
 /**
- * 生存にする記録（HEARTBEAT_EVENTS）のうち、Issue と回が無く、セッションの ID があるもの（受け口が指揮に聞いて回に結ぶ）。
+ * 生存にする記録（HEARTBEAT_EVENTS）のうち、Issue と回が無く、セッションの ID があるもの（受け口がオーケストレーターに聞いて回に結ぶ）。
  * 1 つの記録につき、聞く ID の並び（session.id、次に ccr.session.id）を返す。同じ並びは 1 つにまとめる。
  */
 export function sessionsToResolve(events: readonly OtelEvent[]): string[][] {
@@ -672,7 +672,7 @@ export function sessionsToResolve(events: readonly OtelEvent[]): string[][] {
   return [...seen.values()];
 }
 
-/** 指揮へ heartbeat を渡すのは、Issue と回ごとに 1 分に 1 回まで */
+/** オーケストレーターへ heartbeat を渡すのは、Issue と回ごとに 1 分に 1 回まで */
 const HEARTBEAT_INTERVAL_MS = 60_000;
 
 /**

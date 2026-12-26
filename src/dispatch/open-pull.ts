@@ -1,5 +1,5 @@
 /**
- * `/done` の pull_request から、PR を作る App（core/open-pull.ts の prAppId・prAppKey）で係の draft の PR を作る。
+ * `/done` の pull_request から、PR を作る App（core/open-pull.ts の prAppId・prAppKey）でdraft の PR を作る。
  * トークンは呼ぶたびに、Pull requests の書き込みだけに絞って作る（PR を作るのは 1 回の実装で 1 回なので、控えない）。
  */
 import type { GithubClient } from "../github/client.ts";

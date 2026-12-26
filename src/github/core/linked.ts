@@ -7,7 +7,7 @@ import { ownPull } from "./github.ts";
 import { pullShape, rows, text } from "./schema.ts";
 
 /**
- * 枝の形に合わない PR のうち、本文の閉じる言葉で Issue を指すもの（Issue #868）。係はその PR を引き取らず、Issue の回を
+ * 枝の形に合わない PR のうち、本文の閉じる言葉で Issue を指すもの（Issue #868）。オーケストレーターはその PR を引き取らず、Issue の回を
  * 起動しないだけにする。本文を読むのはここだけで、閉じる言葉と番号のほかは読まない。
  */
 
@@ -48,11 +48,11 @@ export function pickLinkedPull(json: unknown, issue: number): number | null {
 }
 
 /**
- * 開いた PR の一覧を読むか。読んだ答えで変わるのは「係がまだ実装していない Issue に、新しく整え・実装を起動するか」だけなので、
+ * 開いた PR の一覧を読むか。読んだ答えで変わるのは「オーケストレーターがまだ実装していない Issue に、新しく整え・実装を起動するか」だけなので、
  * 開いた Issue に枝の形の開いた PR が無く（あれば、もう起動しない）、next:human が無いときで、次のどれかのときだけ読む。
- * - want が any: このまとまりに係の回がもうある（整えの後の実装・答えの後の整えの出し直しは、合図のラベルが GitHub に無くても
+ * - want が any: このまとまりに AI の回がもうある（整えの後の実装・答えの後の整えの出し直しは、合図のラベルが GitHub に無くても
  *   起動するため）
- * - 人待ちのラベルが無く、着手の合図か next:refine があるか、自動で拾いうる（autoPick: 自動で拾う設定で、まだ係の回が無い）
+ * - 人待ちのラベルが無く、着手の合図か next:refine があるか、自動で拾いうる（autoPick: 自動で拾う設定で、まだ AI の回が無い）
  */
 export function needsLinkedRead(
   issue: { open: boolean; labels: readonly string[] } | null,
@@ -62,7 +62,7 @@ export function needsLinkedRead(
 ): boolean {
   if (issue === null || !issue.open || pull?.state === "open") return false;
   if (labelFlags(issue.labels).human) return false;
-  // 答えのコメントで人待ちが解ける見直しは、state:needs-* が付いたまま起動するので、係の回があれば人待ちのラベルでも読む
+  // 答えのコメントで人待ちが解ける見直しは、state:needs-* が付いたまま起動するので、AI の回があれば人待ちのラベルでも読む
   return want === "any" || signalled(issue.labels, autoPick);
 }
 

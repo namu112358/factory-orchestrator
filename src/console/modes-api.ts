@@ -27,7 +27,7 @@ async function readinessOf(env: PortsEnv, account: string): Promise<Omit<Readine
   return { facts: parseFacts(row?.facts), checkedAt: row?.checked_at ?? null };
 }
 
-/** その人が見られる、そのアカウントのリポジトリと、登録した口（係が置いた今の公開鍵で暗号にしたもの）の数 */
+/** その人が見られる、そのアカウントのリポジトリと、登録した口（本体の Worker が置いた今の公開鍵で暗号にしたもの）の数 */
 async function rowsOf(env: PortsEnv, who: Session, account: string): Promise<Row[]> {
   const found = await env.DB.prepare(
     `SELECT r.repository, r.mode, r.updated_at,
@@ -124,7 +124,9 @@ export async function changeMode(
   if (change === null || row === undefined) {
     return bad(
       400,
-      change === null ? "切り替えの中身の形が合いません" : "係が見ていないリポジトリです",
+      change === null
+        ? "切り替えの中身の形が合いません"
+        : "本体の Worker が見ていないリポジトリです",
     );
   }
   if (row.mode === change.mode) return { status: 200, body: { changed: false, mode: row.mode } };

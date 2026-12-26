@@ -118,14 +118,14 @@ export type EndDef = Narrow<
   Row<"EndRow">,
   { id: RunEnd; jobs: readonly Job[]; wait: WaitReason | null; adds: readonly StatusLabel[] }
 >;
-/** unlock: 係が自分で解く条件（null なら、人がラベルを外すまで待つ）・humanRelease: 人がラベルを外して解けるか */
+/** unlock: 自動で解く条件（null なら、人がラベルを外すまで待つ）・humanRelease: 人がラベルを外して解けるか */
 export type WaitDef = Narrow<
   Row<"WaitRow">,
   { id: WaitReason; kind: WaitKind | null; slack: HumanReason | null }
 >;
 export type SlackDef = Narrow<Row<"SlackRow">, { id: HumanReason }>;
 /**
- * 自動のリファインメントの拾い方を決めるラベル（係は書かない）。優先度は人が付ける（拾ってよい印にするため）。危険度と難しさは、
+ * 自動のリファインメントの拾い方を決めるラベル（オーケストレーターは書かない）。優先度は人が付ける（拾ってよい印にするため）。危険度と難しさは、
  * 人か見立てが付ける。rank は小さいほど先（exclude は null）
  */
 type TriageDef = Narrow<Row<"TriageRow">, { kind: TriageKind }>;
@@ -135,7 +135,7 @@ type TriageDef = Narrow<Row<"TriageRow">, { kind: TriageKind }>;
  */
 export type ScopeLine = "auto" | "refine";
 type ScopeDef = Readonly<Record<ScopeLine, Readonly<Record<ScopedKind, string>>>>;
-/** 係の PR に人のレビューを頼む危険度の線（triage のラベルの名前。その rank 以上が要る） */
+/** AI が作った PR に人のレビューを頼む危険度の線（triage のラベルの名前。その rank 以上が要る） */
 type ReviewDef = Readonly<{ risk: string }>;
 
 export type Flow = {
@@ -162,7 +162,7 @@ export const SLACK_DEF = byId<HumanReason, SlackDef>(FLOW.slack);
 /** flowErrors が JSON と突き合わせる */
 export type CodeLists = {
   labels: readonly string[];
-  /** 係が書き足すラベル（番のラベル。終わり方の adds は JSON から足す） */
+  /** 自動で書き足すラベル（番のラベル。終わり方の adds は JSON から足す） */
   ownLabels: readonly string[];
   jobs: readonly string[];
   phases: readonly string[];
@@ -171,7 +171,7 @@ export type CodeLists = {
   waits: readonly string[];
   waitKinds: readonly string[];
   slack: readonly string[];
-  /** 係が自分で解く理由（UNLOCKS に述語があるもの） */
+  /** 自動で解く理由（UNLOCKS に述語があるもの） */
   selfUnlocks: readonly string[];
   triageKinds: readonly string[];
 };
@@ -227,7 +227,7 @@ export function flowErrors(raw: unknown, code: CodeLists): string[] {
       ...within(`labels ${l.name} の addedBy`, l.addedBy, ["human", "director"]),
       ...(l.addedBy.includes("director") === directorAdds.has(l.name)
         ? []
-        : [`labels ${l.name} の addedBy の director が、係が書くかと合わない`]),
+        : [`labels ${l.name} の addedBy の director が、オーケストレーターが書くかと合わない`]),
     ]),
     ...sameSet(
       "jobs",
@@ -255,7 +255,7 @@ export function flowErrors(raw: unknown, code: CodeLists): string[] {
       ...within(`ends ${e.id} の adds`, e.adds, code.labels),
       ...(e.by === "routine" && e.jobs.length === 0 ? [`ends ${e.id} を受ける仕事が無い`] : []),
       ...(e.by === "director" && e.jobs.length > 0
-        ? [`ends ${e.id} は係の終わり方なので仕事を持たない`]
+        ? [`ends ${e.id} はオーケストレーターの終わり方なので仕事を持たない`]
         : []),
     ]),
     ...sameSet(
@@ -268,8 +268,8 @@ export function flowErrors(raw: unknown, code: CodeLists): string[] {
       ...within(`waits ${w.id} の slack`, [w.slack], code.slack),
       ...((w.unlock !== null) === code.selfUnlocks.includes(w.id)
         ? []
-        : [`waits ${w.id} の unlock が、係が自分で解くか（UNLOCKS）と合わない`]),
-      ...(w.humanRelease || w.unlock !== null ? [] : [`waits ${w.id} は人も係も解けない`]),
+        : [`waits ${w.id} の unlock が、自動で解くか（UNLOCKS）と合わない`]),
+      ...(w.humanRelease || w.unlock !== null ? [] : [`waits ${w.id} は人も自動でも解けない`]),
     ]),
     ...sameSet(
       "slack",

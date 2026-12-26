@@ -353,7 +353,7 @@ async function readQuestion(github: SlackGithub, notice: DmNotice): Promise<stri
   }
 }
 
-/** テストで、別の名前の指揮に差し替える */
+/** テストで、別の名前のオーケストレーターに差し替える */
 export type NoticeDirector = { isHumanEntry(issue: number, id: string): Promise<boolean> };
 
 /** DM を送れる設定か。送れなければ、送らずに残す理由 */
@@ -370,7 +370,7 @@ function dmSetting(env: SlackEnv): { token: string } | { skip: string } {
 
 /**
  * 影・トークンが無いときは、Slack も GitHub も呼ばず、送るはずだった中身（宛先の種類・Issue・理由）だけを残す。
- * 送る前に指揮に聞き、その入りがもう今の人の番でない（人の番から出た・入り直した）なら送らない。
+ * 送る前にオーケストレーターに聞き、その入りがもう今の人の番でない（人の番から出た・入り直した）なら送らない。
  * 宛先ごとに 1 通・1 行。行の id（知らせの ID と宛先）で、配り直しでも 2 通にしない。
  */
 async function handleDm(
@@ -489,7 +489,7 @@ async function handleRest(
 }
 
 /**
- * Slack に書けなくても、番の移り・起動・ラベルの写しには関わらない（別のキュー。指揮は知らせを渡すだけ）。
+ * Slack に書けなくても、番の移り・起動・ラベルの写しには関わらない（別のキュー。オーケストレーターは知らせを渡すだけ）。
  * D1 に書けない（印を取れない）ときは、後で受け直す。
  */
 export async function handleSlackBatch(
@@ -511,11 +511,11 @@ export async function handleSlackBatch(
       else if (notice.kind === "rest") await handleRest(message, notice, env, d);
       else await handleDigest(message, notice, env, d);
     } catch (error) {
-      // D1・指揮に届かない。受け直しの上限なら、キューが黙って捨てる前に、何を捨てたかをログに残して受け取る
+      // D1・オーケストレーターに届かない。受け直しの上限なら、キューが黙って捨てる前に、何を捨てたかをログに残して受け取る
       // （D1 に書けないので、記録はログだけになる。配るときはマイグレーションを先に当てる）
       if (message.attempts >= SLACK_MAX_ATTEMPTS) {
         console.error(
-          "知らせをあきらめました（D1・指揮に届かない）",
+          "知らせをあきらめました（D1・オーケストレーターに届かない）",
           JSON.stringify({
             kind: notice.kind,
             id: notice.id,
@@ -533,7 +533,7 @@ export async function handleSlackBatch(
   }
 }
 
-/** テストで、別の名前の指揮に差し替える */
+/** テストで、別の名前のオーケストレーターに差し替える */
 export type DigestDirector = {
   humanEntries(): Promise<HumanEntry[]>;
   approvalEntries(): Promise<ApprovalEntry[]>;
@@ -550,7 +550,7 @@ async function sqlUsageOf(director: DigestDirector): Promise<SqlUsage | undefine
   try {
     return await director.sqlUsage?.();
   } catch (error) {
-    console.error("指揮の読み書きの行を読めませんでした", error);
+    console.error("オーケストレーターの読み書きの行を読めませんでした", error);
     return undefined;
   }
 }
