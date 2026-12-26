@@ -40,12 +40,15 @@ export function ConsoleHeader({
           </NativeSelect>
         )}
       </div>
-      <nav aria-label="画面" className="flex rounded-lg bg-muted p-1 sm:w-fit">
+      <nav aria-label="画面" className="flex flex-wrap rounded-lg bg-muted p-1 sm:w-fit">
         <Link to="/" search={true} className={tab}>
           リポジトリ
         </Link>
         <Link to="/history" search={true} className={tab}>
           切り替えの記録
+        </Link>
+        <Link to="/labels" search={true} className={tab}>
+          ラベル付け
         </Link>
         {admin && (
           <Link to="/apps" search={true} className={tab}>

@@ -18,7 +18,7 @@
  * - WORKER_NAME: name（Worker の名前）。無ければ、GitHub の環境の名前（ワークフローが DEPLOY_ENVIRONMENT で渡す）
  * - D1_DATABASE_NAME・D1_DATABASE_ID: d1_databases の DB。名前が無ければ factory-records。ID が無ければ、Cloudflare の API から
  *   名前の完全一致で引く（scripts/deploy-lookups.ts）
- * - QUEUE_PREFIX: キューの名前の頭。無ければ、Worker の名前（終わりの `-fire`・`-github-sync`・`-slack` は wrangler.jsonc のまま）
+ * - QUEUE_PREFIX: キューの名前の頭。無ければ、Worker の名前（終わりの `-fire`・`-github-sync`・`-issue-label`・`-slack` は wrangler.jsonc のまま）
  * - WORKER_VAR_ROUTINE_FIRE_URL・WORKER_SECRET_ROUTINE_FIRE_TOKEN: 既定の口。2 つで 1 組で、どちらも無ければ既定の口は無い
  * - WORKER_VAR_<名前>: Worker の変数。WORKER_SECRET_<名前>: Worker の秘密の値（Secrets だけ）。
  *   どちらも src/repository/core/env-names.ts の表にある名前だけ（GitHub の名前は GITHUB_ で始められないため、頭を付ける）。
@@ -138,7 +138,7 @@ const DERIVED_VARS: Readonly<Record<string, keyof Derived>> = {
 };
 
 /** キューの名前の終わり。受け手は名前の終わりで見分ける（src/repository/core/queues.ts）ので変えない */
-export const QUEUE_SUFFIXES = ["-github-sync", "-fire", "-slack"] as const;
+export const QUEUE_SUFFIXES = ["-github-sync", "-fire", "-issue-label", "-slack"] as const;
 
 const D1_BINDING = "DB";
 

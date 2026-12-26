@@ -175,6 +175,7 @@ Worker ごとに GitHub の環境（Environment）を 1 つ作り、そこに値
 ```bash
 npx wrangler queues create factory-second-owner-fire
 npx wrangler queues create factory-second-owner-github-sync
+npx wrangler queues create factory-second-owner-issue-label
 npx wrangler queues create factory-second-owner-slack
 ```
 

@@ -14,7 +14,7 @@
 
 ## 手順
 
-1. **新しいアカウントに作る。** Cloudflare の画面で Workers & Pages を開き、workers.dev のサブドメインを決めます（無いと、Worker の URL が決まらない）。D1 を 1 つ作り（名前は [deploy.md](deploy.md) の「名前の決め方」）、配りの API トークンを作ります（権限は [deploy.md](deploy.md) の「配りの値」）。キュー 3 つも、3 で配る前にここで作ります（無いと配りが止まる）。新しいアカウントに `wrangler login` してから、[add-repository.md](add-repository.md) のスクリプトに `--account-id <新しい ID>` と新しい Worker の URL を渡して作ります（Webhook は 4 で作る）。
+1. **新しいアカウントに作る。** Cloudflare の画面で Workers & Pages を開き、workers.dev のサブドメインを決めます（無いと、Worker の URL が決まらない）。D1 を 1 つ作り（名前は [deploy.md](deploy.md) の「名前の決め方」）、配りの API トークンを作ります（権限は [deploy.md](deploy.md) の「配りの値」）。キュー 4 つも、3 で配る前にここで作ります（無いと配りが止まる）。新しいアカウントに `wrangler login` してから、[add-repository.md](add-repository.md) のスクリプトに `--account-id <新しい ID>` と新しい Worker の URL を渡して作ります（Webhook は 4 で作る）。
 2. **Worker の環境を作る。** [deploy.md](deploy.md) の「初めて入れる」の 3 に従い、終わりに `-next` を付けた名前の環境（例: `factory-example-owner-next`。[deploy.md](deploy.md) の「名前の決め方」）を作ります。
    - 配りの値のうち `CLOUDFLARE_API_TOKEN`・`CLOUDFLARE_ACCOUNT_ID` は新しいアカウントのものにします。D1 の ID と Worker の URL は、置かなければ配りが新しいアカウントから引きます（[deploy.md](deploy.md) の「配りの値」「名前の決め方」）。前の環境に `D1_DATABASE_ID`・`WORKER_VAR_WORKER_PUBLIC_URL` を置いていても、新しい環境には写しません（写すなら新しいアカウントの値にする）。
    - `WORKER_VAR_DIRECTOR_MODE` は `shadow` にします。

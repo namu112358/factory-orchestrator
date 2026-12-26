@@ -72,6 +72,38 @@ const appsSchema = v.object({
   ),
 });
 
+const labelRunSchema = v.object({
+  repository: v.string(),
+  issue: v.number(),
+  result: v.string(),
+  /** 選んだもの */
+  labels: v.string(),
+  /** そのうち、GitHub に付けたもの */
+  added: v.string(),
+  model: v.nullable(v.string()),
+  input_tokens: v.number(),
+  output_tokens: v.number(),
+  http_status: v.nullable(v.number()),
+  updated_at: v.number(),
+});
+export type LabelRun = v.InferOutput<typeof labelRunSchema>;
+
+const claudeSchema = v.object({
+  admin: v.boolean(),
+  /** 本体の Worker が、キーに封をする公開鍵を置いたか */
+  ready: v.boolean(),
+  key: v.nullable(
+    v.object({
+      key_tail: v.string(),
+      updated_at: v.number(),
+      updated_by: v.string(),
+      current: v.boolean(),
+    }),
+  ),
+  runs: v.array(labelRunSchema),
+});
+export type Claude = v.InferOutput<typeof claudeSchema>;
+
 const manifestSchema = v.object({ action: v.string(), manifest: v.string() });
 const errorSchema = v.object({ error: v.string(), warnings: v.optional(v.array(v.string())) });
 
@@ -128,6 +160,12 @@ export const modesQuery = (account: string) =>
     queryFn: async () => v.parse(modesSchema, await request(accountPath(account, "repositories"))),
   });
 
+export const claudeQuery = (account: string) =>
+  queryOptions({
+    queryKey: ["account", account, "claude"],
+    queryFn: async () => v.parse(claudeSchema, await request(accountPath(account, "claude"))),
+  });
+
 export const appsQuery = queryOptions({
   queryKey: ["apps"],
   queryFn: async () => v.parse(appsSchema, await request("/api/apps")),
@@ -157,6 +195,12 @@ type ModeRequest = { repository: string; mode: Mode; confirmed: boolean };
 
 export const saveMode = (account: string, body: ModeRequest): Promise<unknown> =>
   request(accountPath(account, "repositories"), { method: "PUT", body });
+
+export const saveClaudeKey = (account: string, key: string): Promise<unknown> =>
+  request(accountPath(account, "claude"), { method: "PUT", body: { key } });
+
+export const removeClaudeKey = (account: string): Promise<unknown> =>
+  request(accountPath(account, "claude"), { method: "DELETE", body: {} });
 
 export type AppRequest = { account: string; personal: boolean; confirmed: boolean };
 

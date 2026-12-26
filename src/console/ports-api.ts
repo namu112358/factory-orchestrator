@@ -87,11 +87,11 @@ const fireKey = (row: { login: string; repository: string; kind: string; slot: n
   `${row.repository.toLowerCase()} ${formatPort({ owner: row.login, kind: kindOf(row.kind), index: row.slot })}`;
 
 export type ApiAnswer = { status: number; body: Record<string, unknown> };
-const refuse = (status: number, error: string): ApiAnswer => ({ status, body: { error } });
+export const refuse = (status: number, error: string): ApiAnswer => ({ status, body: { error } });
 
 const TAIL = 4;
 
-async function keyOf(env: PortsEnv, account: string) {
+export async function keyOf(env: PortsEnv, account: string) {
   const row = await env.DB.prepare("SELECT public_jwk FROM fire_port_keys WHERE account = ?")
     .bind(account)
     .first<{ public_jwk: string }>();

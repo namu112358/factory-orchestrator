@@ -19,5 +19,21 @@ export const KIND_WORDS: Record<string, string> = {
   implement: "実装",
 };
 
+/** ラベル付けの結果（src/dispatch/core/issue-label.ts の LabelRunResult） */
+export const LABEL_RESULT_WORDS: Record<string, string> = {
+  calling: "途中",
+  chosen: "途中",
+  retry: "受け直し中",
+  written: "付けた",
+  recorded: "記録だけ",
+  unchanged: "付けるものなし",
+  "over-limit": "24 時間の上限",
+  "bad-key": "キーを断られた",
+  billing: "支払いの問題",
+  rejected: "要求を断られた",
+  unusable: "使えない答え",
+  "gave-up": "あきらめた",
+};
+
 export const formatTime = (ms: number): string =>
   new Date(ms).toLocaleString("ja-JP", { dateStyle: "medium", timeStyle: "short" });

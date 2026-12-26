@@ -209,6 +209,29 @@ export const ENV_NAMES: readonly EnvName[] = [
   { name: "GITHUB_API_URL", kind: "var", need: "optional", use: "GitHub の API の URL" },
   { name: "GIT_SHA", kind: "var", need: "optional", use: "配った commit の SHA" },
   { name: "BUNDLED_PACKAGES", kind: "var", need: "optional", use: "束ねた npm パッケージ" },
+  // Issue のラベル付け（src/dispatch/issue-label.ts）
+  {
+    name: "ISSUE_LABEL_WRITE",
+    kind: "var",
+    need: "optional",
+    use: "Claude API が選んだ見立てのラベルを GitHub に付けるか（無ければ、選んだものを記録するだけ）",
+    flag: true,
+    perRepository: true,
+  },
+  {
+    name: "ISSUE_LABEL_MODEL",
+    kind: "var",
+    need: "optional",
+    use: "見立てのラベルを選ぶ Claude のモデル",
+    perRepository: true,
+  },
+  {
+    name: "ISSUE_LABEL_DAILY_LIMIT",
+    kind: "var",
+    need: "optional",
+    use: "見立てのラベルのために Claude API を呼ぶ、24 時間の回数の上限（0 なら呼ばない）",
+    perRepository: true,
+  },
   // 名前の設定（src/repository/naming.ts。docs/design/naming.md）
   {
     name: "ISSUE_BRANCH",

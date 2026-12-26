@@ -1,5 +1,5 @@
 /**
- * 新しいリポジトリに係を入れるときの一式（キュー 3 つ・ラベル 7 つ・Webhook 1 つ）を作る道具。
+ * 新しいリポジトリに係を入れるときの一式（キュー 4 つ・ラベル 7 つ・Webhook 1 つ）を作る道具。
  * 手順は docs/runbooks/add-repository.md。
  *
  *   node --experimental-strip-types scripts/provision-repository.ts \

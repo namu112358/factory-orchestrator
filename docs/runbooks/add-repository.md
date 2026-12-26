@@ -8,7 +8,7 @@
 
 | だれが                                                          | 何を                                                                                |
 | --------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| スクリプト（`scripts/provision-repository.ts`。人が手元で流す） | キュー 3 つ・見るリポジトリのラベル 7 つ・見るリポジトリの Webhook 1 つ             |
+| スクリプト（`scripts/provision-repository.ts`。人が手元で流す） | キュー 4 つ・見るリポジトリのラベル 7 つ・見るリポジトリの Webhook 1 つ             |
 | 人の手                                                          | GitHub App を入れる・GitHub の環境と値・配る・Routine・クラウドの環境・Slack・Axiom |
 
 D1 は作りません（同じアカウントの Worker は 1 つを共有する。[repositories.md](../design/repositories.md)）。別の Cloudflare アカウントに置くときだけ、そのアカウントに D1 を作ります（[deploy.md](deploy.md) の「別の Cloudflare アカウントに配る」）。
@@ -90,7 +90,7 @@ node --experimental-strip-types scripts/provision-repository.ts \
 
 - 値は、引数の代わりに環境変数 `PROVISION_REPOSITORY`・`QUEUE_PREFIX`・`WORKER_PUBLIC_URL`・`CLOUDFLARE_ACCOUNT_ID` でも渡せます。欠けたら、何も読まずに止まります。
 - 作るもの:
-  - キュー: `<頭>-github-sync`・`<頭>-fire`・`<頭>-slack`（名前の終わりは `src/repository/core/queues.ts` から取る）。
+  - キュー: `<頭>-github-sync`・`<頭>-fire`・`<頭>-issue-label`・`<頭>-slack`（名前の終わりは `src/repository/core/queues.ts` から取る）。
   - ラベル: `src/flow/core/labels.ts` の `LABEL_SPECS`（色と説明は `src/flow/core/flow.json` の `labels`）。
   - Webhook: 送り先 `<Worker の URL>/github`・Content type `json`・出来事は Issues・Pull requests・Pull request reviews・Issue comments・Check runs・Check suites・Sub issues（[setup.md](setup.md) の「GitHub の Webhook を置く」と同じ）。今ある Webhook は送り先の URL で見分けます。
 - 何度流しても同じ結果になります。あるものは作り直しません。ラベルの色・説明がずれていれば、dry-run で出し、`--apply` で直します（`PATCH`）。

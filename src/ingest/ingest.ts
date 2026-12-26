@@ -14,6 +14,7 @@ import {
   taskLabels,
   toTurnEvent,
 } from "../github/core/github.ts";
+import { issueLabelRequestOf } from "../github/core/issue-label-request.ts";
 import { parentIssueRequestOf, parentReopenRequestOf } from "../github/core/parent-issue.ts";
 import {
   checkResultStatement,
@@ -301,6 +302,7 @@ export async function handleGithub(
   }
 
   await askIssueWrites(env, event, payload, delivery);
+  await askLabels(env, event, payload, delivery);
   await keepFindings(env, { event, payload, delivery, receivedAt }, (login) =>
     askWriter(env, login, fetcher, permissionTimeoutMs),
   );
@@ -337,6 +339,22 @@ async function askIssueWrites(
     await env.GITHUB_SYNC_QUEUE.sendBatch([{ body: request }]);
   } catch (error) {
     console.error("親の Issue の確かめ・分割の頼みを積めませんでした", delivery, request, error);
+  }
+}
+
+/** 積めなくても受け口は落とさない（ラベルの無い Issue が残るだけで、人もリファインメントの回も付けられる） */
+async function askLabels(
+  env: Env,
+  event: string,
+  payload: unknown,
+  delivery: string,
+): Promise<void> {
+  const request = issueLabelRequestOf(event, payload);
+  if (request === null) return;
+  try {
+    await env.ISSUE_LABEL_QUEUE.send(request);
+  } catch (error) {
+    console.error("Issue のラベル付けを積めませんでした", delivery, request, error);
   }
 }
 
