@@ -49,15 +49,15 @@ const signedOut = (error: Error | null): boolean =>
 
 function Console() {
   const me = useQuery(meQuery);
+  // 通信が一時切れただけなら、読めている中身を残す（「止める」を押せなくしない）
+  const shown = signedOut(me.error) ? undefined : me.data;
   return (
     // 部品が <style> を差し込むと CSP（style-src 'self'）に止められるので、差し込ませない
     <CSPProvider disableStyleElements>
       {me.isPending && <p className="p-6 text-muted-foreground">読み込んでいます…</p>}
-      {me.isError && (me.data === undefined || signedOut(me.error)) && (
-        <SignedOut error={me.error} />
-      )}
-      {me.data !== undefined && !signedOut(me.error) && (
-        <ConsoleFrame login={me.data.login} accounts={me.data.accounts}>
+      {me.isError && shown === undefined && <SignedOut error={me.error} />}
+      {shown !== undefined && (
+        <ConsoleFrame login={shown.login} accounts={shown.accounts}>
           <ErrorNote error={me.error} />
           <Outlet />
         </ConsoleFrame>

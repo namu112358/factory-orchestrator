@@ -17,25 +17,27 @@ import { Button } from "@/components/ui/button";
 import { needsCare, type Port, removePort } from "../lib/api.ts";
 import { FIRE_RESULT_WORDS, formatTime, KIND_WORDS } from "../lib/words.ts";
 
-type Fire = { text: string; tone: string; Icon: LucideIcon };
+type Look = { tone: string; Icon: LucideIcon };
 
-function lastFire(port: Port): Fire {
-  const { current, last } = port;
-  const bad = { tone: "font-medium text-destructive", Icon: CircleAlertIcon };
-  if (!current) return { text: "鍵が替わったので、登録し直してください", ...bad };
-  if (last === null) {
-    return { text: "登録してから、まだ起動していません", tone: "", Icon: CircleDashedIcon };
-  }
+const BAD: Look = { tone: "font-medium text-destructive", Icon: CircleAlertIcon };
+const QUIET: Look = { tone: "", Icon: CircleDashedIcon };
+const GOOD: Look = { tone: "[&>svg]:text-success-text", Icon: CircleCheckIcon };
+const WAITING: Look = { tone: "text-warning-text", Icon: CircleAlertIcon };
+
+function lookOf(port: Port): Look {
+  if (needsCare(port)) return BAD;
+  const result = port.last?.result ?? null;
+  if (result === null) return QUIET;
+  return result === "fired" ? GOOD : WAITING;
+}
+
+function fireText({ current, last }: Port): string {
+  if (!current) return "鍵が替わったので、登録し直してください";
+  if (last === null) return "登録してから、まだ起動していません";
   const status = last.http_status === null ? "" : `（${last.http_status}）`;
   const result =
     last.result === null ? "結果なし" : (FIRE_RESULT_WORDS[last.result] ?? last.result);
-  const text = `最後の起動: ${formatTime(last.called_at)}　${result}${status}`;
-  if (needsCare(port)) return { text, ...bad };
-  if (last.result === null) return { text, tone: "", Icon: CircleDashedIcon };
-  if (last.result === "fired") {
-    return { text, tone: "[&>svg]:text-success-text", Icon: CircleCheckIcon };
-  }
-  return { text, tone: "text-warning-text", Icon: CircleAlertIcon };
+  return `最後の起動: ${formatTime(last.called_at)}　${result}${status}`;
 }
 
 export function PortRow({ account, port }: Readonly<{ account: string; port: Port }>) {
@@ -48,7 +50,7 @@ export function PortRow({ account, port }: Readonly<{ account: string; port: Por
       await queryClient.invalidateQueries({ queryKey: ["account", account] });
     },
   });
-  const fire = lastFire(port);
+  const look = lookOf(port);
   const kind = KIND_WORDS[port.kind] ?? port.kind;
   return (
     <li className="grid gap-2 border-t px-(--card-spacing) py-3">
@@ -64,9 +66,9 @@ export function PortRow({ account, port }: Readonly<{ account: string; port: Por
             <span>トークン …{port.token_tail}</span>
             <span>更新 {formatTime(port.updated_at)}</span>
           </p>
-          <p className={cn("flex gap-1.5 text-xs text-muted-foreground", fire.tone)}>
-            <fire.Icon className="mt-px size-3.5 shrink-0" />
-            {fire.text}
+          <p className={cn("flex gap-1.5 text-xs text-muted-foreground", look.tone)}>
+            <look.Icon className="mt-px size-3.5 shrink-0" />
+            {fireText(port)}
           </p>
         </div>
         <Button
