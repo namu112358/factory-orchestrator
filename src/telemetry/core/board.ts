@@ -4,7 +4,8 @@ import type { SlotKind } from "../../dispatch/core/slot.ts";
  * 外のスクリプト・フォント・画像は読み込まない（埋め込みの CSS だけ）。鍵・合言葉・起動の口の値は受け取らない。
  */
 import { loginKey } from "../../flow/core/person.ts";
-import type { Job, Turn } from "../../flow/core/types.ts";
+import { PHASE_NAME } from "../../flow/core/phase-words.ts";
+import type { Job, Phase, Turn } from "../../flow/core/types.ts";
 
 /** plan の見直しの答えの控えに、持ち主を足したもの */
 export type BoardRow = {
@@ -47,20 +48,6 @@ const TURN_NAME: Readonly<Record<Turn, string>> = {
   waiting: "待ち",
   outside: "外の番",
   human: "人待ち",
-  done: "終わり",
-};
-
-const PHASE_NAME: Readonly<Record<string, string>> = {
-  "refine-wait": "リファインメントの待ち",
-  refining: "リファインメント中",
-  "implement-wait": "実装の待ち",
-  implementing: "実装中",
-  "review-wait": "レビュー待ち",
-  "approve-wait": "Approve 待ち",
-  "fix-wait": "直しの待ち",
-  fixing: "直し中",
-  "human-wait": "人待ち",
-  "human-driven": "人が進める",
   done: "終わり",
 };
 
@@ -169,7 +156,7 @@ const cell = (value: string | number | null): string =>
   `<td>${value === null ? "" : escapeHtml(String(value))}</td>`;
 
 function stateText(r: BoardRow): string {
-  const phase = r.phase === null ? TURN_NAME[r.turn] : (PHASE_NAME[r.phase] ?? r.phase);
+  const phase = r.phase === null ? TURN_NAME[r.turn] : (PHASE_NAME[r.phase as Phase] ?? r.phase);
   if (r.wait !== null) return `${phase}（${r.wait}）`;
   const blockedBy = r.blockedBy ?? 0;
   if (blockedBy > 0) return `${phase}（前提の Issue が ${blockedBy} 本開いている）`;

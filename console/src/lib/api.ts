@@ -107,6 +107,34 @@ const claudeSchema = v.object({
 });
 export type Claude = v.InferOutput<typeof claudeSchema>;
 
+const standingSchema = v.object({
+  issue: v.number(),
+  title: v.string(),
+  since: v.nullable(v.number()),
+  place: v.picklist(["person", "waiting", "running", "manual"]),
+  state: v.string(),
+  /** 先頭が、いちばん先に片付けるもの */
+  reasons: v.array(v.string()),
+  /** 自動で進むなら null */
+  todo: v.nullable(v.string()),
+  people: v.array(v.string()),
+});
+export type Standing = v.InferOutput<typeof standingSchema>;
+
+const statusSchema = v.object({
+  repositories: v.array(
+    v.object({
+      repository: v.string(),
+      mode,
+      /** 本体の Worker がまだ控えを置いていなければ null */
+      read_at: v.nullable(v.number()),
+      last_fired_at: v.nullable(v.number()),
+      issues: v.array(standingSchema),
+    }),
+  ),
+});
+export type RepositoryStatus = v.InferOutput<typeof statusSchema>["repositories"][number];
+
 const manifestSchema = v.object({ action: v.string(), manifest: v.string() });
 const errorSchema = v.object({ error: v.string(), warnings: v.optional(v.array(v.string())) });
 
@@ -161,6 +189,12 @@ export const modesQuery = (account: string) =>
   queryOptions({
     queryKey: ["account", account, "modes"],
     queryFn: async () => v.parse(modesSchema, await request(accountPath(account, "repositories"))),
+  });
+
+export const statusQuery = (account: string) =>
+  queryOptions({
+    queryKey: ["account", account, "status"],
+    queryFn: async () => v.parse(statusSchema, await request(accountPath(account, "status"))),
   });
 
 export const claudeQuery = (account: string) =>

@@ -18,6 +18,7 @@ import {
   SESSION_MAX_AGE_SECONDS,
   setCookie,
 } from "./session.ts";
+import { showStatus } from "./status-api.ts";
 import { saveView } from "./view.ts";
 
 /**
@@ -204,6 +205,11 @@ const RESOURCES: Record<string, Handlers> = {
     list: (env, at, now) => listModes(env, at.who, at.account, now),
     write: (_request, env, at, given) => changeMode(env, at.who, at.account, given),
     methods: ["PUT"],
+  },
+  status: {
+    list: (env, at) => showStatus(env, at.who, at.account),
+    write: () => Promise.resolve({ status: 405, body: { error: "使えないメソッドです" } }),
+    methods: [],
   },
   claude: {
     list: (env, at) => showClaudeKey(env, at.who, at.account),
