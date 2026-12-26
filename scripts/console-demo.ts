@@ -52,20 +52,12 @@ type Database = {
   prepare: (sql: string) => { bind: (...values: unknown[]) => { run: () => Promise<unknown> } };
 };
 
-const missingTable = (error: unknown): boolean =>
-  error instanceof Error && /no such table|has no column/u.test(error.message);
-
-/** older: 前の版の D1 に、今の見本を入れる（evidence の「変更前」）。まだ無い表の行は飛ばす */
-async function fill(db: Database, rows: readonly Row[], older: boolean): Promise<void> {
+async function fill(db: Database, rows: readonly Row[]): Promise<void> {
   for (const [sql, ...values] of rows) {
-    try {
-      await db
-        .prepare(sql)
-        .bind(...values)
-        .run();
-    } catch (error) {
-      if (!older || !missingTable(error)) throw error;
-    }
+    await db
+      .prepare(sql)
+      .bind(...values)
+      .run();
   }
 }
 
@@ -101,16 +93,11 @@ async function pass(
   response.end(Buffer.from(await answer.arrayBuffer()));
 }
 
-/** startedAt: 見本を入れた時刻。これより後の時刻は、操作で書いたもの */
-export type Demo = { url: string; startedAt: number; close: () => Promise<void> };
+export type Demo = { url: string; close: () => Promise<void> };
 
-/** root: 組み立てた管理画面のある作業木。Worker の fetch はこのプロセスの fetch を通るので、閉じるまで差し替える */
-export async function startDemo(
-  options: { root?: string; port?: number; older?: boolean } = {},
-): Promise<Demo> {
-  const { root = ROOT, port = 0, older = false } = options;
+/** Worker の fetch はこのプロセスの fetch を通るので、閉じるまで差し替える */
+export async function startDemo({ port = 0 }: { port?: number } = {}): Promise<Demo> {
   const [gate, key] = await Promise.all([accessGate(), portKey()]);
-  const startedAt = Date.now();
   const front = createServer();
   await new Promise<void>((done, fail) => {
     front.once("error", fail).listen(port, "127.0.0.1", done);
@@ -125,7 +112,7 @@ export async function startDemo(
     GITHUB_APP_CLIENT_SECRET: "demo",
     GITHUB_WEB_URL: `${origin}${DEMO_GITHUB}`,
   };
-  const configPath = join(root, "console", "dist", "server", "wrangler.json");
+  const configPath = join(ROOT, "console", "dist", "server", "wrangler.json");
   const server = createTestHarness({ workers: [{ configPath, secrets }] });
   const realFetch = globalThis.fetch;
   const close = async (): Promise<void> => {
@@ -142,7 +129,7 @@ export async function startDemo(
     const worker = server.getWorker();
     await worker.applyD1Migrations("DB");
     const { DB: db } = (await worker.getEnv()) as { DB: Database };
-    await fill(db, demoRows(key, startedAt), older);
+    await fill(db, demoRows(key, Date.now()));
   } catch (error) {
     await close();
     throw error;
@@ -161,7 +148,7 @@ export async function startDemo(
         response.writeHead(500).end();
       });
   });
-  return { url: origin, startedAt, close };
+  return { url: origin, close };
 }
 
 if (import.meta.main) {

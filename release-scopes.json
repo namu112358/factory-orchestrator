@@ -163,8 +163,7 @@
         "wrangler.console.jsonc",
         ".github/workflows/deploy-console.yml",
         "scripts/render-console-config.ts",
-        "scripts/console-*.ts",
-        "scripts/evidence-page.ts"
+        "scripts/console-*.ts"
       ]
     }
   ]
