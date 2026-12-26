@@ -25,6 +25,7 @@ const SECRET = "Acme/secret";
 const clean = async () => {
   await env.DB.exec("DELETE FROM issue_snapshots");
   await env.DB.exec("DELETE FROM plan_shadow");
+  await env.DB.exec("DELETE FROM runs");
   await env.DB.prepare("DELETE FROM repositories WHERE repository = ?").bind(SECRET).run();
 };
 
@@ -164,6 +165,31 @@ describe("今の状況の API", () => {
       },
     ]);
     expect(repositories[0]?.issues).toHaveLength(2);
+  });
+
+  it("台帳の行と記録で大文字と小文字が違っても、新しいほうの控え・見直し・最後の起動を見つける", async () => {
+    await seed();
+    await live();
+    const recorded = REPOSITORY.toUpperCase();
+    expect(recorded).not.toBe(REPOSITORY);
+    await put(recorded, [listed(1)]);
+    await env.DB.prepare("INSERT INTO issue_snapshots VALUES (?, ?, ?)")
+      .bind(REPOSITORY.toLowerCase(), JSON.stringify({ autoRefine: true, issues: [] }), NOW - 1)
+      .run();
+    await review(recorded, 1, NOW + 5);
+    await env.DB.prepare(
+      "INSERT INTO runs (repository, issue, run, requested_at, fired_at) VALUES (?, 1, 1, 1, 2)",
+    )
+      .bind(recorded)
+      .run();
+    expect((await read("code-a")).repositories).toMatchObject([
+      {
+        repository: REPOSITORY,
+        read_at: NOW,
+        last_fired_at: 2,
+        issues: [{ issue: 1, place: "person" }],
+      },
+    ]);
   });
 
   it("見られないリポジトリは、名前も題も出さない", async () => {
