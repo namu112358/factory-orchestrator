@@ -143,6 +143,10 @@ const failed = (pull: ObservedPull): boolean =>
   pull.conflict ||
   pull.queueFailed;
 
+/** 合格のまま止まっていた PR が、同じ頭で止まってはいなくなった */
+const moved = (row: { sha: string | null }, pull: ObservedPull | null): boolean =>
+  pull === null || headChanged(row, pull) || failed(pull) || halted(pull.ci) || halted(pull.review);
+
 /**
  * 原因が今の姿から消えたか（flow.json の waits の unlock を述語にしたもの。時刻は使わない）。null は係が解かない（人がラベルを
  * 外すまで待つ）
@@ -160,12 +164,9 @@ const UNLOCKS: Readonly<Record<WaitReason, ((row: WaitRow, now: Now) => boolean)
   // 頭の commit が替わった（Mergify が列に入れ直す）・PR が開いていない・直しが要る（failed）・チェックが止まった（halted）。
   // pending では解かない: 開き直すと CI が同じ頭で走り直すので、pending で解くと、通った後に同じ頭では出し直されず、
   // 黙って Approve 待ちで止まる
-  reopened: (row, n) =>
-    n.pull === null ||
-    headChanged(row, n.pull) ||
-    failed(n.pull) ||
-    halted(n.pull.ci) ||
-    halted(n.pull.review),
+  reopened: (row, n) => moved(row, n.pull),
+  "gate-missing": (row, n) =>
+    moved(row, n.pull) || (passed(n.pull) && (n.pull?.gateMissing?.length ?? 0) === 0),
   // 受入条件を満たしたかは係には分からないので、係は解かない
   "pr-merged": null,
   answer: null,
@@ -642,11 +643,11 @@ function missingOf(f: LabelFlags): string[] {
   return f.implement ? [] : [LABELS.implement];
 }
 
-/** 列から外れた係の PR（requeue.ts）は、取り込みを頼む・頭が替わるのを待つ・人待ちにする。直しも起こし直しもしない */
+/** 列から外れた・門のチェックが欠けた係の PR（requeue.ts）は、取り込みを頼む・頭が替わるのを待つ・人待ちにする */
 function requeued(d: Derived, ledger: Ledger, obs: Observed, now: number): Derived {
-  const input = { ...ledger, phase: d.phase, actions: d.ledger };
-  const step = requeueStep(input, obs.pull, now);
+  const step = requeueStep({ ...ledger, phase: d.phase, actions: d.ledger }, obs.pull, now);
   if (step === null) return d;
+  if ("wakeAt" in step) return { ...d, nextAt: Math.min(d.nextAt ?? step.wakeAt, step.wakeAt) };
   return { ...d, ...step, job: null, reissue: null, ledger: [...d.ledger, ...step.ledger] };
 }
 

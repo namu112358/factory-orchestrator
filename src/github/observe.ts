@@ -109,8 +109,8 @@ type Reader = { client: GithubClient; repo: { owner: string; repo: string } };
 /**
  * 決め手になりうるときだけ、もう少し読む。土台との衝突は、PR 1 つの答えにしか無い。衝突が決め手になりうるとき（チェックが通った・
  * CI のチェックが無い）だけ読む。開き直した時刻は、PR が通った（Approve 待ちになりうる）ときだけ読む。出来事は古い順に並ぶので、
- * 2 ページ以上あれば、いちばん後ろのページも読み、新しいほうの reopened を使う。土台より遅れているかは、列から外れた PR が
- * 通っているときだけ読む（1 回）
+ * 2 ページ以上あれば、いちばん後ろのページも読み、新しいほうの reopened を使う。土台より遅れているかは、列から外れた・門の
+ * チェックが欠けた PR が通っているときだけ読む（1 回）
  */
 async function readMore(
   reads: Reads,
@@ -228,9 +228,10 @@ async function readLinked(
 /**
  * 1 つの Issue の今の姿を読む。Issue（1 回）・その Issue のブランチの PR（`head=` で絞って、ブランチの名前ごとに 1 回。既定の形なら
  * 1 回）と、開いた PR があれば頭の commit のチェック（1 回）とレビュー（1 回）。チェックが通った・CI のチェックが無いときは、
- * 土台と衝突しているかを PR 1 つの答えで読む（1 回。一覧の答えには無い。needsConflictRead）。列から外れた PR が通っていれば、
+ * 土台と衝突しているかを PR 1 つの答えで読む（1 回。一覧の答えには無い。needsConflictRead）。列から外れた・門のチェックが欠けた PR が通っていれば、
  * 土台より遅れているかを比べる答えで読む（1 回。needsBehindRead）。`{login}` を含む形は、回の持ち主（from.logins）と
  * 担当者で作る。係が知っている PR のブランチ（from.knownRefs）も読む。
+ * 門のチェックの欠けは、from.knownGates（このリポジトリの PR に最近付いたもの）だけで読む。
  * from.isWriter があれば、頭の commit にレビューした人のうち author_association で数えない人（Pullfrog を除く）の書き込みの権限を
  * 人ごとに聞き、権限がある人のレビューも数える（聞けない・権限が無い人は数えない）。GitHub に実際に聞いた回数は calls に足す。
  * isWriter が無ければ聞かない（author_association で数える人と Pullfrog だけ）。
@@ -248,6 +249,7 @@ export async function readObserved(
   from: {
     logins?: readonly string[];
     knownRefs?: readonly string[];
+    knownGates?: readonly string[];
     isWriter?: (login: string) => Promise<WriterAnswer>;
     wantFiles?: boolean;
     touchSha?: string | null;
@@ -304,6 +306,7 @@ export async function readObserved(
     const row = pickPull(pulls, issue, naming);
     const detail = needsPullDetail(row)
       ? {
+          knownGates: from.knownGates,
           checks: (
             await client.request("GET /repos/{owner}/{repo}/commits/{ref}/check-runs", {
               ...repo,

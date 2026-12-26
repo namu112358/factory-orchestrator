@@ -3,7 +3,7 @@ import type { Ledger, RunRow, WaitRow } from "./core/plan.ts";
 import { encodeRequested, parseRequested } from "./core/requeue.ts";
 
 /** 台帳の表（src/director/plan.ts の PlanEngine が持つ）。指揮の数える包みを受ける */
-type PlanSql = Pick<SqlStorage, "exec">;
+export type PlanSql = Pick<SqlStorage, "exec">;
 
 export type IssueRow = {
   issue: number;
@@ -130,6 +130,8 @@ function createPlanTables(sql: PlanSql): void {
       issue INTEGER NOT NULL, comment_id INTEGER NOT NULL, login TEXT NOT NULL, at INTEGER NOT NULL,
       PRIMARY KEY (issue, comment_id)
     );
+    -- このリポジトリの PR に付いた門のチェック（GATE_CHECKS の名前）と、最後に見た時刻（GATE_KNOWN_MS）
+    CREATE TABLE IF NOT EXISTS plan_gates (name TEXT PRIMARY KEY, seen_at INTEGER NOT NULL);
   `);
 }
 
