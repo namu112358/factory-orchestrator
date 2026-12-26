@@ -1,0 +1,313 @@
+/**
+ * 作られた Issue に見立てのラベルを付ける受け手（src/dispatch/issue-label.ts）。GitHub も Claude API も偽物で、キーは作り物
+ */
+import { env } from "cloudflare:workers";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { handleIssueLabelBatch } from "../../src/dispatch/issue-label.ts";
+import { publicPortKey, sealClaudeKey } from "../../src/dispatch/port-crypto.ts";
+import { clearRecords, Factory } from "./support/factory.ts";
+import { newKey } from "./support/stored-port.ts";
+
+const REPO = "Acme/app";
+const API_KEY = "sk-ant-test-not-a-real-key-QX77";
+const NOW = 1_800_000_000_000;
+const BODY = "本文-SECRET-MARK";
+const CHOSEN = { risk: "risk:moderate", effort: "effort:medium", priority: "priority:p2" };
+const LABELS = Object.values(CHOSEN);
+
+type Call = { url: string; method: string; headers: Headers; body: any };
+
+type World = {
+  /** Issue を読むたびの、付いているラベル（最後のものを使い続ける） */
+  labels?: string[][];
+  claude?: () => Response;
+  /** ラベルを付ける呼び出しの答え（順に） */
+  writes?: number[];
+  issue?: Record<string, unknown>;
+};
+
+const answered = (over: Record<string, unknown> = {}): Response =>
+  Response.json({
+    id: "msg_test",
+    type: "message",
+    role: "assistant",
+    model: "claude-opus-5-6",
+    content: [{ type: "text", text: JSON.stringify(CHOSEN) }],
+    stop_reason: "end_turn",
+    usage: { input_tokens: 1200, output_tokens: 80 },
+    ...over,
+  });
+
+const failed =
+  (status: number, headers: Record<string, string> = {}) =>
+  (): Response =>
+    Response.json(
+      { type: "error", error: { type: "x", message: `echo ${BODY}` } },
+      { status, headers },
+    );
+
+function world(w: World = {}) {
+  const calls: Call[] = [];
+  const reads = [...(w.labels ?? [[]])];
+  const writes = [...(w.writes ?? [])];
+  const answer = (call: Call): Response => {
+    if (call.url.startsWith("https://api.anthropic.com/")) return (w.claude ?? answered)();
+    if (call.method === "POST") return Response.json([], { status: writes.shift() ?? 200 });
+    const labels = (reads.length > 1 ? reads.shift() : reads[0]) ?? [];
+    return Response.json({
+      state: "open",
+      title: "題",
+      body: BODY,
+      labels: labels.map((name) => ({ name })),
+      ...w.issue,
+    });
+  };
+  const fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const request = new Request(input, init);
+    const text = await request.text();
+    const call = {
+      url: request.url,
+      method: request.method,
+      headers: request.headers,
+      body: text === "" ? null : JSON.parse(text),
+    };
+    calls.push(call);
+    return answer(call);
+  };
+  return {
+    fetch: fetch as typeof globalThis.fetch,
+    asked: () => calls.filter((c) => c.url.startsWith("https://api.anthropic.com/")),
+    added: () => calls.filter((c) => c.url.endsWith("/labels")).map((c) => c.body.labels),
+    calls,
+  };
+}
+
+let privateJwk = "";
+
+const LIVE = { DIRECTOR_MODE: "live", ISSUE_LABEL_WRITE: "true" };
+
+async function run(
+  w: ReturnType<typeof world>,
+  over: Record<string, string> = LIVE,
+  { issue = 7, attempts = 1, now = NOW } = {},
+) {
+  const state = { acked: false, retried: null as number | null };
+  const message = {
+    id: "m1",
+    attempts,
+    body: { kind: "issue-label", issue },
+    ack: () => {
+      state.acked = true;
+    },
+    retry: (o?: { delaySeconds?: number }) => {
+      state.retried = o?.delaySeconds ?? 0;
+    },
+  };
+  const scoped = {
+    ...env,
+    GITHUB_REPOSITORY: REPO,
+    FIRE_PORTS_PRIVATE_KEY: privateJwk,
+    ...over,
+  } as unknown as Env;
+  await handleIssueLabelBatch({ messages: [message] } as unknown as MessageBatch<unknown>, scoped, {
+    fetch: w.fetch,
+    now: () => now,
+  });
+  return state;
+}
+
+const row = (issue = 7) =>
+  env.DB.prepare("SELECT * FROM issue_label_runs WHERE issue = ?").bind(issue).first();
+
+const DONE = { acked: true, retried: null };
+
+beforeEach(async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  await clearRecords();
+  const key = await newKey();
+  privateJwk = key.privateJwk;
+  const sealed = await sealClaudeKey((await publicPortKey(key.publicJwk))!, "acme", API_KEY);
+  await env.DB.prepare(
+    `INSERT OR REPLACE INTO claude_api_keys (account, key_id, wrapped_key, iv, ciphertext, key_tail,
+       updated_at, updated_by) VALUES ('acme', ?, ?, ?, ?, 'QX77', 0, 'boss')`,
+  )
+    .bind(sealed.keyId, sealed.wrappedKey, sealed.iv, sealed.ciphertext)
+    .run();
+});
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await env.DB.exec("DELETE FROM claude_api_keys");
+});
+
+describe("Issue のラベル付け", () => {
+  it("題と本文を Claude API に送り、選んだ 3 つを付ける。記録に本文とキーを残さない", async () => {
+    const w = world();
+    expect(await run(w)).toEqual(DONE);
+    const [asked] = w.asked();
+    expect(asked?.headers.get("authorization")).toBe(`Bearer ${API_KEY}`);
+    expect(asked?.body).toMatchObject({ model: "claude-opus-5-6", fallbacks: "default" });
+    expect(asked?.body.tools, "道具は渡さない").toBeUndefined();
+    expect(asked?.body.system).toContain("risk:critical");
+    expect(JSON.parse(asked?.body.messages[0].content)).toMatchObject({ title: "題", body: BODY });
+    expect(w.added()).toEqual([LABELS]);
+    const saved = await row();
+    expect(saved).toMatchObject({
+      repository: REPO,
+      result: "written",
+      labels: LABELS.join(","),
+      added: LABELS.join(","),
+      model: "claude-opus-5-6",
+      calls: 1,
+      input_tokens: 1200,
+      output_tokens: 80,
+      http_status: null,
+    });
+    expect(JSON.stringify(saved)).not.toContain(BODY);
+    expect(JSON.stringify(saved)).not.toContain(API_KEY);
+  });
+
+  it("聞いている間に人が付けた種類は変えず、無い種類だけに付ける", async () => {
+    const w = world({ labels: [[], ["priority:p0", "risk:critical"]] });
+    await run(w);
+    expect(w.added()).toEqual([["effort:medium"]]);
+    expect(await row()).toMatchObject({ result: "written", added: "effort:medium" });
+    const all = world({ labels: [[], ["priority:p1", "risk:minor", "effort:low"]] });
+    await run(all, LIVE, { issue: 8 });
+    expect(all.added()).toEqual([]);
+    expect(await row(8)).toMatchObject({ result: "unchanged" });
+  });
+
+  it("もうそろっている・閉じた・PR なら、Claude API を呼ばない", async () => {
+    for (const w of [
+      world({ labels: [["priority:p1", "risk:minor", "effort:low"]] }),
+      world({ issue: { state: "closed" } }),
+      world({ issue: { pull_request: {} } }),
+    ]) {
+      expect(await run(w)).toEqual(DONE);
+      expect(w.asked()).toEqual([]);
+    }
+  });
+
+  it("影のとき・書く設定が無いときは、選んだものを記録するだけ", async () => {
+    for (const [issue, over] of [
+      [7, { ...LIVE, DIRECTOR_MODE: "shadow" }],
+      [8, { DIRECTOR_MODE: "live" }],
+    ] as const) {
+      const w = world();
+      expect(await run(w, over, { issue })).toEqual(DONE);
+      expect(w.added()).toEqual([]);
+      expect(await row(issue)).toMatchObject({ result: "recorded", labels: LABELS.join(",") });
+    }
+  });
+
+  it("止め札・キーの無いアカウント・開けないキーでは、外へ何も出さない", async () => {
+    const paused = world();
+    expect(await run(paused, { ...LIVE, DIRECTOR_MODE: "paused" })).toEqual(DONE);
+    const other = world();
+    expect(await run(other, { ...LIVE, GITHUB_REPOSITORY: "else/app" })).toEqual(DONE);
+    const locked = world();
+    expect(await run(locked, { ...LIVE, FIRE_PORTS_PRIVATE_KEY: "" })).toEqual(DONE);
+    expect([...paused.calls, ...other.calls, ...locked.calls]).toEqual([]);
+    expect(await row()).toBeNull();
+  });
+
+  it("同じ Issue の頼みが 2 回届いても、1 回しか聞かない", async () => {
+    await run(world());
+    const again = world();
+    expect(await run(again)).toEqual(DONE);
+    expect(again.calls).toEqual([]);
+  });
+
+  it("GitHub に書けずに受け直しても、もう一度は聞かず、前に選んだものを付ける", async () => {
+    const down = world({ writes: [502] });
+    const first = await run(down);
+    expect(first.acked).toBe(false);
+    expect(first.retried).toBeGreaterThan(0);
+    const back = world();
+    expect(await run(back, LIVE, { attempts: 2 })).toEqual(DONE);
+    expect(back.asked()).toEqual([]);
+    expect(back.added()).toEqual([LABELS]);
+    expect(await row()).toMatchObject({ result: "written", calls: 1 });
+  });
+
+  it("Claude API の上限は Retry-After を待って受け直し、続けばあきらめる", async () => {
+    const limited = world({ claude: failed(429, { "retry-after": "600" }) });
+    expect(await run(limited)).toEqual({ acked: false, retried: 600 });
+    expect(limited.asked(), "SDK の中でやり直さない").toHaveLength(1);
+    expect(await row()).toMatchObject({ result: "retry", http_status: 429 });
+    expect(await run(limited, LIVE, { attempts: 10 })).toEqual(DONE);
+    expect(await row()).toMatchObject({ result: "gave-up", http_status: 429, calls: 2 });
+  });
+
+  it("断られたキー・要求は受け直さず、番号を残す。誤りの文（本文を含みうる）は記録に出さない", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    for (const [issue, status, result] of [
+      [7, 401, "bad-key"],
+      [8, 402, "billing"],
+      [9, 400, "rejected"],
+    ] as const) {
+      const w = world({ claude: failed(status) });
+      expect(await run(w, LIVE, { issue })).toEqual(DONE);
+      expect(w.added()).toEqual([]);
+      expect(await row(issue)).toMatchObject({ result, http_status: status });
+    }
+    const logged = JSON.stringify(errors.mock.calls);
+    expect(logged).not.toContain(BODY);
+    expect(logged).not.toContain(API_KEY);
+  });
+
+  it("断り・途中で切れた答え・一覧の外の値は使わない。形が合わなかっただけなら聞き直す", async () => {
+    const wrong = [{ type: "text", text: JSON.stringify({ ...CHOSEN, priority: "priority:p0" }) }];
+    for (const [issue, over] of [
+      [7, { stop_reason: "refusal", content: [] }],
+      [8, { stop_reason: "max_tokens" }],
+      [9, { content: wrong }],
+    ] as const) {
+      const w = world({ claude: () => answered(over) });
+      expect(await run(w, LIVE, { issue })).toEqual(DONE);
+      expect(w.added()).toEqual([]);
+      expect(await row(issue)).toMatchObject({ result: "unusable", input_tokens: 1200 });
+    }
+    const again = world({
+      claude: () => answered({ stop_reason: "schema_enforcement_failed", content: [] }),
+    });
+    expect((await run(again, LIVE, { issue: 10 })).retried).toBeGreaterThan(0);
+  });
+
+  it("24 時間の上限に達したら聞かない。過ぎれば、また聞く。ほかのリポジトリの分は数えない", async () => {
+    const over = { ...LIVE, ISSUE_LABEL_DAILY_LIMIT: "1" };
+    await run(world(), over, { issue: 1 });
+    const second = world();
+    expect(await run(second, over, { issue: 2 })).toEqual(DONE);
+    expect(second.asked()).toEqual([]);
+    expect(await row(2)).toMatchObject({ result: "over-limit", calls: 0 });
+    const elsewhere = world();
+    await run(elsewhere, { ...over, GITHUB_REPOSITORY: "acme/two" }, { issue: 3 });
+    expect(elsewhere.asked()).toHaveLength(1);
+    const nextDay = world();
+    await run(nextDay, over, { issue: 4, now: NOW + 25 * 60 * 60 * 1000 });
+    expect(nextDay.asked()).toHaveLength(1);
+  });
+
+  it("設定したモデルで聞く。Haiku には、別のモデルに回す指定を付けない", async () => {
+    const w = world();
+    await run(w, { ...LIVE, ISSUE_LABEL_MODEL: "claude-haiku-5-5" });
+    const [asked] = w.asked();
+    expect(asked?.body.model).toBe("claude-haiku-5-5");
+    expect(asked?.body.fallbacks).toBeUndefined();
+  });
+});
+
+describe("受け口", () => {
+  it("Issue が作られたら、番号だけを積む（ほかの出来事では積まない）", async () => {
+    const f = await Factory.create("live");
+    const issue = { number: 7, title: "題", body: BODY, state: "open", labels: [] };
+    const payload = { action: "opened", issue, sender: { login: "someone" } };
+    expect((await f.webhook({ event: "issues", payload })).status).toBe(200);
+    await f.webhook({ event: "issues", payload: { ...payload, action: "edited" } });
+    expect(f.labelRequests).toEqual([{ kind: "issue-label", issue: 7 }]);
+  });
+});

@@ -52,7 +52,7 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 | `WORKER_NAME`           | Worker の名前。無ければ、環境の名前（下の「名前の決め方」）                                                                                                                                           |
 | `D1_DATABASE_NAME`      | D1 の名前。無ければ、`factory-records`（下の「名前の決め方」）                                                                                                                                        |
 | `D1_DATABASE_ID`        | D1 の ID（UUID）。無ければ、配りが Cloudflare の API から、上の名前と完全に同じ名前の D1 の ID を引く（無い・2 つ以上あるときは止まる）                                                               |
-| `QUEUE_PREFIX`          | キューの名前の頭。無ければ、Worker の名前。キューは `<頭>-fire`・`<頭>-github-sync`・`<頭>-slack`（終わりは変えない。受け手は終わりで見分ける）                                                       |
+| `QUEUE_PREFIX`          | キューの名前の頭。無ければ、Worker の名前。キューは `<頭>-fire`・`<頭>-github-sync`・`<頭>-issue-label`・`<頭>-slack`（終わりは変えない。受け手は終わりで見分ける）                                   |
 
 ### 名前の決め方
 
@@ -110,7 +110,7 @@ Worker を足すときは、3 と 4 だけを行います（[add-repository.md](
 
 アカウントと API トークンは Worker の環境ごとの値なので、環境を分ければ、アカウントの違う Worker を 1 回の Deploy で並べて配れます。今の Worker を別のアカウントへ引っ越す手順は [move-account.md](move-account.md) です。
 
-- D1 とキューは、アカウントをまたいで束ねられません。アカウントごとに D1 を 1 つとキュー 3 つを作り（キューは `scripts/provision-repository.ts` に `--account-id` を渡す）、API トークンもそのアカウントで作ります。D1 の ID と Worker の URL は、環境の `CLOUDFLARE_ACCOUNT_ID` のアカウントから引くので、アカウントごとに置き分けなくて済みます。
+- D1 とキューは、アカウントをまたいで束ねられません。アカウントごとに D1 を 1 つとキュー 4 つを作り（キューは `scripts/provision-repository.ts` に `--account-id` を渡す）、API トークンもそのアカウントで作ります。D1 の ID と Worker の URL は、環境の `CLOUDFLARE_ACCOUNT_ID` のアカウントから引くので、アカウントごとに置き分けなくて済みます。
 - 記録は D1 ごとに分かれます。問い合わせ（`queries/`）とダッシュボードは 1 つの D1 しか読まないので、アカウントをまたいだ分析はできません。D1 の 1 日の書き込みの上限も、アカウントごとに効きます。
 - 空の D1 への初めての配りは、`estimate` が最初のマイグレーションから全部を出し、承認の後に当ててから Worker を配ります。表がまだ無いので、行数は読まず 0 行と数えます。下の「マイグレーションの順」の、人が当てるファイルの決まりは、動いている Worker と行のある D1 のためのもので、空の D1 では承認して構いません。
 

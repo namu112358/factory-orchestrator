@@ -10,7 +10,7 @@ GitHub のアカウント（係の Worker）ごとに 1 回。鍵は画面に出
 node scripts/generate-fire-ports-key.ts | gh secret set WORKER_SECRET_FIRE_PORTS_PRIVATE_KEY --env <係の Worker の環境の名前>
 ```
 
-配った後、毎時の仕事が、公開鍵を D1 に置きます（1 時間以内）。置かれるまで、画面は「まだ鍵を置いていません」と出して、登録を断ります。鍵を作り直すと、前の鍵で登録した口は使えなくなり、画面に「登録し直してください」と出ます。画面から作った GitHub App（8）も開けなくなります（8 の「鍵を替えるとき」）。
+配った後、毎時の仕事が、公開鍵を D1 に置きます（1 時間以内）。置かれるまで、画面は「まだ鍵を置いていません」と出して、登録を断ります。鍵を作り直すと、前の鍵で登録した口は使えなくなり、画面に「登録し直してください」と出ます。画面から作った GitHub App（8）も開けなくなります（下の「鍵を替えるとき」）。
 
 ## 2. GitHub の環境を作る
 
@@ -71,7 +71,20 @@ D1 に登録のある人は、環境の値の口（`ROUTINE_FIRE_PORTS_BY_LOGIN`
 - **入れたリポジトリが台帳に出ないとき**: 係の Worker は、署名の合わない出来事が届くと App の値を読み直しますが、読み直すのは 5 秒に 1 回までです。3 の「作成」から数秒のうちに届いた出来事は、401 で断られることがあります。GitHub は送り直さないので、App の設定の Advanced → Recent Deliveries で `installation` を Redeliver します（[app-webhook.md](app-webhook.md) の「寄せた後のリポジトリの足し方」）。
 - **もう App があるアカウント**: 画面から作った App がもうある・係の Worker が環境の値の App で動いているときは、3 のボタンが理由を出して確かめます。作り直すと、前の App の鍵は読めなくなります（前の App は GitHub に残るので、要らなければ GitHub で消す）。環境の値の App で動く係は、`GITHUB_APP_ID` と鍵を外して配り直すまで、作った App を使いません。
 
-### 鍵を替えるとき
+## 9. Claude API のキーを登録する
 
-- **`FIRE_PORTS_PRIVATE_KEY` を作り直す**と、係の Worker は、D1 に置いた App の秘密鍵と Webhook の秘密の値を開けなくなります（前の公開鍵で暗号にしてあり、置き直す元の値はどこにも無い）。係は App の無い姿に戻り、GitHub を読み書きできず、Webhook は 401 になります。新しい公開鍵が D1 に置かれた後（配ってから 1 時間以内）に、3 から App を作り直し、前の App は GitHub で消します。登録した口も登録し直します（1）。
-- **`CONSOLE_SESSION_KEY` を替える**と、管理画面は、D1 に置いた App の Client secret を開けなくなります。「このアカウントでログイン」は、断らずに、環境の値の App（`CONSOLE_SECRET_GITHUB_APP_CLIENT_ID`）でのログインに移るので、そのアカウントが「入れるアカウント」に出なくなります。係の Worker（秘密鍵と Webhook）には響きません。戻すには、3 から App を作り直します（係も新しい App に切り替わる）。
+登録すると、そのアカウントのリポジトリに作られた Issue の題と本文を Claude API に送り、見立てのラベルを選びます（[worker.md](../design/worker.md) の「Issue のラベル付け」）。登録しなければ、何も送りません。
+
+1. **先に、キューを作り、マイグレーションを当てます**。この版より前から動いている本体の Worker には、キューが 1 つ足りません。配る前に `npx wrangler queues create <頭>-issue-label` で作ります（無いと配りが失敗する）。表は `claude_api_keys` と `issue_label_runs` です。
+2. [Claude Console](https://platform.claude.com/) で、この用途だけの workspace を作り、月の利用の上限を付けてから、その workspace のキーを作ります（漏れても・Issue を大量に作られても、上限で止まる）。既定のモデル（Claude Opus 5.6）は、データを 30 日保持する設定の組織でしか使えません。
+3. 管理する人が、画面の「Issue のラベル付け（Claude API）」にキーを貼って登録します。
+4. Issue を 1 つ作り、画面の一覧に「記録だけ」と、選んだラベルが出るのを見ます。この段では GitHub には付きません。
+5. 見立てに納得したら、台帳のそのリポジトリの設定（[add-repository.md](add-repository.md)）に `"ISSUE_LABEL_WRITE": "true"` を足します。環境の値で指すリポジトリなら、変数 `WORKER_VAR_ISSUE_LABEL_WRITE` を置いて配ります。Pullfrog を使っていれば、Pullfrog の画面の「Label issues」を切ります。
+
+止めるときは、画面でキーを消します。
+
+## 鍵を替えるとき
+
+- **`FIRE_PORTS_PRIVATE_KEY` を作り直す**と、係の Worker は、D1 に置いた App の秘密鍵と Webhook の秘密の値を開けなくなります（前の公開鍵で暗号にしてあり、置き直す元の値はどこにも無い）。係は App の無い姿に戻り、GitHub を読み書きできず、Webhook は 401 になります。新しい公開鍵が D1 に置かれた後（配ってから 1 時間以内）に、8 の 3 から App を作り直し、前の App は GitHub で消します。登録した口も登録し直します（1）。
+- 登録した Claude API のキーも開けなくなるので、登録し直します（9）。
+- **`CONSOLE_SESSION_KEY` を替える**と、管理画面は、D1 に置いた App の Client secret を開けなくなります。「このアカウントでログイン」は、断らずに、環境の値の App（`CONSOLE_SECRET_GITHUB_APP_CLIENT_ID`）でのログインに移るので、そのアカウントが「入れるアカウント」に出なくなります。係の Worker（秘密鍵と Webhook）には響きません。戻すには、8 の 3 から App を作り直します（係も新しい App に切り替わる）。

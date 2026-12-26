@@ -35,6 +35,8 @@
       { "binding": "FIRE_QUEUE", "queue": "routines-metrics-fire" },
       // GitHub への写し（ラベル・コメント）
       { "binding": "GITHUB_SYNC_QUEUE", "queue": "routines-metrics-github-sync" },
+      // 作られた Issue のラベル付け。Claude API が遅くても、GitHub への写しを待たせないように分ける
+      { "binding": "ISSUE_LABEL_QUEUE", "queue": "routines-metrics-issue-label" },
       // 人の番の Slack の知らせ（DM と毎時のまとめ。Issue #71）
       { "binding": "SLACK_QUEUE", "queue": "routines-metrics-slack" },
     ],
@@ -43,6 +45,8 @@
       { "queue": "routines-metrics-fire", "max_retries": 100 },
       // 写しをあきらめても、毎時の突き合わせが直す
       { "queue": "routines-metrics-github-sync", "max_retries": 10 },
+      // あきらめても、ラベルの無い Issue が残るだけ（流れは止まらない）。1 件に分の単位でかかりうるので、1 件ずつ受ける
+      { "queue": "routines-metrics-issue-label", "max_retries": 10, "max_batch_size": 1 },
       // 429 は Retry-After を待って受け直す。上限で、あきらめたとして D1 に残す（番の移りには関わらない）
       { "queue": "routines-metrics-slack", "max_retries": 20 },
     ],

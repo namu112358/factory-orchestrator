@@ -67,14 +67,22 @@ describe("scopeFor（台帳のリポジトリの環境変数）", () => {
     const sent: Sent[] = [];
     const queue = recordingQueue(sent);
     const scoped = await scopeFor(
-      { ...own, FIRE_QUEUE: queue, GITHUB_SYNC_QUEUE: queue, SLACK_QUEUE: queue },
+      {
+        ...own,
+        FIRE_QUEUE: queue,
+        GITHUB_SYNC_QUEUE: queue,
+        ISSUE_LABEL_QUEUE: queue,
+        SLACK_QUEUE: queue,
+      },
       "owner/two",
     );
     const body = { issue: 1, run: 1, job: "implement" };
     await scoped?.FIRE_QUEUE.sendBatch([{ body }]);
     await scoped?.GITHUB_SYNC_QUEUE.sendBatch([{ body: { kind: "status", issue: 2, name: "x" } }]);
     await scoped?.SLACK_QUEUE.send({ kind: "digest", id: "d" });
+    await scoped?.ISSUE_LABEL_QUEUE.send({ kind: "issue-label", issue: 3 });
     expect(sent.map((s) => repositoryOfMessage(s.body))).toEqual([
+      "owner/two",
       "owner/two",
       "owner/two",
       "owner/two",

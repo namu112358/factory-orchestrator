@@ -138,7 +138,7 @@ const DERIVED_VARS: Readonly<Record<string, keyof Derived>> = {
 };
 
 /** キューの名前の終わり。受け手は名前の終わりで見分ける（src/repository/core/queues.ts）ので変えない */
-export const QUEUE_SUFFIXES = ["-github-sync", "-fire", "-slack"] as const;
+export const QUEUE_SUFFIXES = ["-github-sync", "-fire", "-issue-label", "-slack"] as const;
 
 const D1_BINDING = "DB";
 

@@ -2,6 +2,7 @@ import { byCodeUnit } from "../flow/core/order.ts";
 import { verifyAccess } from "./access.ts";
 import { APP_STATE_COOKIE, finishApp, listCreated, startApp } from "./app-api.ts";
 import { clientOf } from "./app-store.ts";
+import { registerClaudeKey, removeClaudeKey, showClaudeKey } from "./claude-key-api.ts";
 import { accessConfig } from "./core/access.ts";
 import { accountName } from "./core/manifest.ts";
 import { authorizeUrl, type LoginEnv, whoIs } from "./github-login.ts";
@@ -166,7 +167,7 @@ type Handlers = {
     request: Request,
     env: ConsoleEnv,
     at: At,
-    given: { body: unknown; now: number },
+    given: { body: unknown; now: number; fetch: typeof fetch },
   ) => Promise<ApiAnswer>;
   methods: readonly string[];
 };
@@ -185,6 +186,14 @@ const RESOURCES: Record<string, Handlers> = {
     list: (env, at, now) => listModes(env, at.who, at.account, now),
     write: (_request, env, at, given) => changeMode(env, at.who, at.account, given),
     methods: ["PUT"],
+  },
+  claude: {
+    list: (env, at) => showClaudeKey(env, at.who, at.account),
+    write: (request, env, at, given) =>
+      request.method === "PUT"
+        ? registerClaudeKey(env, at.who, at.account, given)
+        : removeClaudeKey(env, at.who, at.account),
+    methods: ["PUT", "DELETE"],
   },
 };
 
@@ -205,7 +214,11 @@ async function resource(
       : { status: 403, body: { error: "画面から呼んでください" } }
     : { status: 405, body: { error: "使えないメソッドです" } };
   if (refused !== null) return refused;
-  return handlers.write(request, env, at, { body: await readBody(request), now: d.now() });
+  return handlers.write(request, env, at, {
+    body: await readBody(request),
+    now: d.now(),
+    fetch: d.fetch,
+  });
 }
 
 /** 作った App の一覧と、作成の画面へ送る中身（アカウントは、まだ入れないので、道に入れずに中身で受ける） */

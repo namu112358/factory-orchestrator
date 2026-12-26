@@ -217,6 +217,8 @@ export class Factory {
   workerDbDown = false;
   /** D1 に書けないときの誤りの文（既定は、1 日の書き込みの上限） */
   d1Error = D1_WRITE_LIMIT_ERROR;
+  /** 積んだ、Issue のラベル付けの頼み */
+  readonly labelRequests: unknown[] = [];
   /** 受け口・Cron が指揮に渡した出来事（指揮に届いたものだけ） */
   readonly received: Delivery[] = [];
   /** 起動の受け手が、/fire を呼んだ後、結果を指揮に渡す前に落ちる回数 */
@@ -351,6 +353,12 @@ export class Factory {
       DIRECTOR_MODE: this.mode,
       DIRECTOR: director,
       GITHUB_SYNC_QUEUE: syncQueue,
+      ISSUE_LABEL_QUEUE: {
+        send: (body: unknown) => {
+          this.labelRequests.push(body);
+          return Promise.resolve();
+        },
+      } as unknown as Env["ISSUE_LABEL_QUEUE"],
       DB: this.workerDbDown ? writeFailingD1(env.DB, this.d1Error) : env.DB,
       GITHUB_READ_TOKEN: "test-read-token",
       ...this.engineVars(),
@@ -734,6 +742,7 @@ export async function clearRecords(): Promise<void> {
       "comment_writes",
       "pull_people_writes",
       "local_findings",
+      "issue_label_runs",
     ].map((table) => env.DB.prepare(`DELETE FROM ${table}`)),
   );
 }

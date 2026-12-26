@@ -88,6 +88,7 @@ describe("renameQueue", () => {
   it("終わりを残して頭を替える", () => {
     assert.equal(renameQueue("routines-metrics-fire", "w2"), "w2-fire");
     assert.equal(renameQueue("routines-metrics-github-sync", "w2"), "w2-github-sync");
+    assert.equal(renameQueue("routines-metrics-issue-label", "w2"), "w2-issue-label");
     assert.equal(renameQueue("routines-metrics-slack", "w2"), "w2-slack");
   });
 
@@ -113,6 +114,7 @@ describe("renderConfig", () => {
       [
         ["FIRE_QUEUE", "example-worker-fire"],
         ["GITHUB_SYNC_QUEUE", "example-worker-github-sync"],
+        ["ISSUE_LABEL_QUEUE", "example-worker-issue-label"],
         ["SLACK_QUEUE", "example-worker-slack"],
       ],
     );
@@ -121,6 +123,7 @@ describe("renderConfig", () => {
       [
         ["example-worker-fire", 100],
         ["example-worker-github-sync", 10],
+        ["example-worker-issue-label", 10],
         ["example-worker-slack", 20],
       ],
     );
@@ -469,7 +472,12 @@ describe("renderConfig（名前の既定）", () => {
     assert.ok(r.ok);
     assert.deepEqual(
       r.config.queues.producers.map((q) => q.queue),
-      ["factory-example-app-fire", "factory-example-app-github-sync", "factory-example-app-slack"],
+      [
+        "factory-example-app-fire",
+        "factory-example-app-github-sync",
+        "factory-example-app-issue-label",
+        "factory-example-app-slack",
+      ],
     );
     assert.ok(r.given.includes("QUEUE_PREFIX（Worker の名前）"));
   });

@@ -37,7 +37,7 @@ type Row = {
 /** 置いた値ごとに 1 回だけ読む。読めない値は、値が替わるまで 1 回だけ記録に出す */
 const keys = new Map<string, Promise<PortKey | null>>();
 
-function ownKey(env: StoredEnv): Promise<PortKey | null> {
+export function ownKey(env: Pick<StoredEnv, "FIRE_PORTS_PRIVATE_KEY">): Promise<PortKey | null> {
   const text = env.FIRE_PORTS_PRIVATE_KEY?.trim() ?? "";
   if (text === "") return Promise.resolve(null);
   const known = keys.get(text);

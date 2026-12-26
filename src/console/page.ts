@@ -113,10 +113,60 @@ async function loadModes() {
   if (ok) showModes(answer);
 }
 
+const LABEL_RESULTS = {
+  calling: "途中", retry: "受け直し中", chosen: "途中", written: "付けた", recorded: "記録だけ", unchanged: "もう付いていた",
+  "over-limit": "24 時間の上限", "bad-key": "キーを断られた", billing: "支払いの問題", rejected: "要求を断られた",
+  unusable: "使えない答え", "gave-up": "あきらめた",
+};
+
+function showClaude(list) {
+  const key = list.key;
+  $("claude-key").textContent = key
+    ? "…" + key.key_tail + "（" + when(key.updated_at) + "　" + key.updated_by + "）" + (key.current ? "" : "　鍵が替わったので、登録し直してください")
+    : "まだ登録していません";
+  $("claude-form").hidden = !(list.admin && list.ready);
+  $("claude-remove").hidden = !(list.admin && key);
+  const body = $("claude-runs");
+  body.replaceChildren();
+  for (const r of list.runs) {
+    const row = body.insertRow();
+    cell(row, r.repository + "#" + r.issue);
+    cell(row, (LABEL_RESULTS[r.result] || r.result) + (r.http_status ? "（" + r.http_status + "）" : ""));
+    cell(row, r.labels.split(",").join(" "));
+    cell(row, r.model || "");
+    cell(row, r.input_tokens + " / " + r.output_tokens);
+    cell(row, when(r.updated_at));
+  }
+}
+
+async function loadClaude() {
+  const { ok, answer } = await call("/api/accounts/" + account + "/claude");
+  $("claude-section").hidden = !ok;
+  if (ok) showClaude(answer);
+}
+
+async function registerClaude(event) {
+  event.preventDefault();
+  const field = $("claude-input");
+  const key = field.value.trim();
+  field.value = "";
+  const { ok, answer } = await call("/api/accounts/" + account + "/claude", "PUT", { key });
+  say(ok ? "Claude API のキーを登録しました" : answer.error || "登録できませんでした");
+  await loadClaude();
+}
+
+async function removeClaude() {
+  if (!confirm(account + " の Claude API のキーを消しますか？（Issue のラベル付けが止まります）")) return;
+  const { ok, answer } = await call("/api/accounts/" + account + "/claude", "DELETE", {});
+  say(ok ? "Claude API のキーを消しました" : answer.error || "消せませんでした");
+  await loadClaude();
+}
+
 async function load() {
   const { ok, answer } = await call("/api/accounts/" + account + "/ports");
   if (ok) show(answer); else say(answer.error || "読めませんでした");
   await loadModes();
+  await loadClaude();
 }
 
 async function remove(p) {
@@ -196,6 +246,8 @@ async function start() {
   $("account").addEventListener("change", () => { account = $("account").value; guard(load)(); });
   $("form").addEventListener("submit", guard(register));
   $("app-form").addEventListener("submit", guard(createApp));
+  $("claude-form").addEventListener("submit", guard(registerClaude));
+  $("claude-remove").addEventListener("click", guard(removeClaude));
   await loadApps();
   if (account) await load();
 }
@@ -249,6 +301,19 @@ const BODY = `
   </table>
   <p class="note">切り替えられるのは、管理する人だけです。係に効くまで、30 秒ほどかかります。</p>
   <ul id="changes" class="note"></ul>
+  <section id="claude-section" hidden>
+  <h2>Issue のラベル付け（Claude API）</h2>
+  <p>キー: <span id="claude-key"></span> <button id="claude-remove" type="button" hidden>消す</button></p>
+  <form id="claude-form" autocomplete="off" hidden>
+    <label for="claude-input">Claude API のキー</label><input id="claude-input" type="password" required autocomplete="off">
+    <span></span><button type="submit">登録する</button>
+  </form>
+  <p class="note">登録すると、このアカウントのリポジトリに作られた Issue の題と本文を Claude API に送り、危険度・手間・優先度のラベルを選びます。登録・差し替え・削除は、管理する人だけです。登録したキーは、画面には末尾 4 文字しか出ません。</p>
+  <table>
+    <thead><tr><th>Issue</th><th>結果</th><th>選んだラベル</th><th>モデル</th><th>トークン（入力 / 出力）</th><th>時刻</th></tr></thead>
+    <tbody id="claude-runs"></tbody>
+  </table>
+  </section>
 </main>
 `;
 

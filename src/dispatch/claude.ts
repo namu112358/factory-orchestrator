@@ -1,0 +1,30 @@
+import Anthropic, { APIError } from "@anthropic-ai/sdk";
+
+/**
+ * Claude API の口。送り先は固定で、環境の値でも画面からでも変えられない（登録したキーを、よそへ送らせない）。
+ * やり直しは呼ぶ側（キュー）が数えるので、SDK にはさせない。SDK のログは、要求の中身を出しうるので切る
+ */
+export const claudeClient = (apiKey: string, fetcher: typeof fetch, timeoutMs: number): Anthropic =>
+  new Anthropic({
+    apiKey,
+    authToken: null,
+    baseURL: "https://api.anthropic.com",
+    fetch: (input, init) => fetcher(input, init),
+    fetchOptions: { redirect: "manual" },
+    maxRetries: 0,
+    timeout: timeoutMs,
+    logLevel: "off",
+  });
+
+/** 失敗の HTTP の番号。届かなかったら null。Claude API の外の誤り（こちらのコードの誤り）は投げ直す */
+export function claudeStatus(error: unknown): number | null {
+  if (error instanceof APIError) return error.status ?? null;
+  throw error;
+}
+
+/** 答えの Retry-After（秒）。無い・数でなければ null */
+export function claudeRetryAfter(error: unknown): number | null {
+  if (!(error instanceof APIError)) return null;
+  const seconds = Number(error.headers?.get("retry-after") ?? Number.NaN);
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+}
