@@ -1,5 +1,5 @@
 {
   "name": "prereview-bridge",
-  "version": "0.2.0",
-  "description": "factory-orchestrator のレビュー役の返事を、リポジトリの記録のフックに渡す（プロジェクトのクラウドのスレッドは、リポジトリの settings.json のフックを動かさないため）"
+  "version": "0.3.0",
+  "description": "factory-orchestrator の .claude/settings.json のフックを、プロジェクトのクラウドのスレッドで代わりに動かす（スレッドは、リポジトリの settings.json のフックを動かさないため）"
 }
