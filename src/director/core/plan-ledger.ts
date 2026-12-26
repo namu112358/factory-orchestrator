@@ -281,6 +281,32 @@ export function answered(
   };
 }
 
+const waitLabel = (w: WaitRow): string | null => {
+  if (w.reason === "human" || w.reason === "missing") return null;
+  return w.reason === "answer" ? LABELS.answer : LABELS.help;
+};
+
+function waitWritten(w: WaitRow, label: string, sync: LabelNames, now: number): WaitRow {
+  const wrote = w.labelWrittenAt === null && sync.add.includes(label);
+  if (w.releasedAt === null) return wrote ? { ...w, labelWrittenAt: now } : w;
+  // 理由のラベルを書く写しが、人待ちを解いた後に流れた（書く前に原因が消えた）: 付いたラベルは消し残しとして、
+  // 外し終えていないことにする（次の見直しが外す。人が止めたと読まない）
+  if (wrote) return { ...w, labelWrittenAt: now, labelClearedAt: null };
+  const cleared = w.labelClearedAt === null && sync.remove.includes(label);
+  return cleared ? { ...w, labelClearedAt: now } : w;
+}
+
+type LabelNames = { add: readonly string[]; remove: readonly string[] };
+
+/** 人待ちの理由のラベルを書き終えた・外し終えた時刻を、今のまとまりの行に書く */
+export function waitsWritten(ledger: Ledger, sync: LabelNames, now: number): WaitRow[] {
+  const opened = ledger.closedAt ?? Number.NEGATIVE_INFINITY;
+  return ledger.waits.map((w) => {
+    const label = waitLabel(w);
+    return label === null || w.since <= opened ? w : waitWritten(w, label, sync, now);
+  });
+}
+
 /**
  *  next:implement を外し終えた（ラベルの写しを書き終えた）。前の見直し（phase）が「人が進めている」で、このまとまりに
  * AI の回があるなら、AI の回の PR がマージされて Issue が開いたままの、仕事のまとまりの終わり（plan が next:implement を外すのは、

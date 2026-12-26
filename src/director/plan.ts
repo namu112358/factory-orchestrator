@@ -8,7 +8,6 @@
 import type { FireRequest, LabelSync, ReadyRequest } from "../dispatch/core/dispatch.ts";
 import type { OwnerAnswer } from "../dispatch/core/owner.ts";
 import type { DoneInput } from "../dispatch/core/run.ts";
-import { LABELS } from "../flow/core/labels.ts";
 import { AI_DEADLINE_MS, START_DEADLINE_MS } from "../flow/core/rules.ts";
 import type { Job, TurnEvent } from "../flow/core/types.ts";
 import type { CurrentRun } from "../github/core/pulls.ts";
@@ -31,12 +30,13 @@ import {
   type PlanSettings,
   type PlanVars,
   waiting,
+  waitsWritten,
 } from "./core/plan-ledger.ts";
-import type { Ledger, WaitRow } from "./core/plan.ts";
+import type { Ledger } from "./core/plan.ts";
 import { PlanDecide, planLimits } from "./plan-decide.ts";
 import { knownGates } from "./plan-gates.ts";
 import type { PlanHost } from "./plan-host.ts";
-import { assessmentWritten, settleAssessment } from "./plan-labels.ts";
+import { assessmentWritten, handBack, handedWritten, settleAssessment } from "./plan-labels.ts";
 import { initPlanTables, issueRow, type IssueRow, loadLedger, saveLedger } from "./plan-store.ts";
 import { dropTouch } from "./plan-touch.ts";
 import {
@@ -508,9 +508,7 @@ export class PlanEngine {
       this.sql.exec("UPDATE plan_issues SET mode_add = ? WHERE issue = ?", adding, issue);
     }
     settleAssessment(this.sql, issue, assessment, now);
-    if (outcome === "refined-interactive") {
-      this.sql.exec("UPDATE plan_issues SET note_run = ? WHERE issue = ?", run, issue);
-    }
+    handBack(this.sql, issue, run, outcome);
     this.signal(issue, `done:${outcome}`, true, now);
     return true;
   }
@@ -562,38 +560,7 @@ export class PlanEngine {
   labelWritten(sync: LabelSync, now: number): void {
     if (!this.issueRow(sync.issue)) return;
     const ledger = this.load(sync.issue);
-    const kinds = (labels: readonly string[]) =>
-      new Set(
-        labels.flatMap((l) =>
-          l === LABELS.answer ? ["answer"] : l === LABELS.help ? ["help"] : [],
-        ),
-      );
-    const added = kinds(sync.add);
-    const removed = kinds(sync.remove);
-    const kindOf = (w: WaitRow) =>
-      w.reason === "answer"
-        ? "answer"
-        : w.reason === "human" || w.reason === "missing"
-          ? null
-          : "help";
-    const opened = ledger.closedAt ?? Number.NEGATIVE_INFINITY;
-    const waits = ledger.waits.map((w) => {
-      if (w.since <= opened) return w;
-      const k = kindOf(w);
-      if (k === null) return w;
-      if (w.releasedAt === null && w.labelWrittenAt === null && added.has(k)) {
-        return { ...w, labelWrittenAt: now };
-      }
-      // 理由のラベルを書く写しが、人待ちを解いた後に流れた（書く前に原因が消えた）: 付いたラベルは消し残しとして、
-      // 外し終えていないことにする（次の見直しが外す。人が止めたと読まない）
-      if (w.releasedAt !== null && w.labelWrittenAt === null && added.has(k)) {
-        return { ...w, labelWrittenAt: now, labelClearedAt: null };
-      }
-      if (w.releasedAt !== null && w.labelClearedAt === null && removed.has(k)) {
-        return { ...w, labelClearedAt: now };
-      }
-      return w;
-    });
+    const waits = waitsWritten(ledger, sync, now);
     // マージの後に next:implement を外し終えたら、ここで仕事のまとまりを閉じる（後で人が付け直したものは、新しい合図）
     const phase = this.issueRow(sync.issue)?.phase ?? null;
     this.save(readyCleared({ ...ledger, waits }, sync.remove, phase, now));
@@ -608,6 +575,7 @@ export class PlanEngine {
       );
     }
     assessmentWritten(this.sql, sync);
+    handedWritten(this.sql, sync);
     this.signal(sync.issue, "label-written", true, now);
   }
 

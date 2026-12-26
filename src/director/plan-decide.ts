@@ -24,7 +24,13 @@ import { gateState, gateWork, type Ledger, type Plan, type PlanAction } from "./
 import { pushesEmpty } from "./core/requeue.ts";
 import { noteGates } from "./plan-gates.ts";
 import type { PlanHost, PlanReviewRecord } from "./plan-host.ts";
-import { dropSettled, labelChange, reopenAssessment } from "./plan-labels.ts";
+import {
+  dropSettled,
+  labelChange,
+  noteHanded,
+  removesHuman,
+  reopenAssessment,
+} from "./plan-labels.ts";
 import type { IssueRow } from "./plan-store.ts";
 import { noteTouch, overlapHold, type OverlapHold } from "./plan-touch.ts";
 import { gateInputs, occupies } from "./plan-views.ts";
@@ -256,7 +262,8 @@ export class PlanDecide {
 
     const reason = `plan:${p.phase}`;
     const send = this.sender(reason, now);
-    const change = labelChange(p, { pending, assess }, observed.labels);
+    const handed = noteHanded(this.sql, head, observed.labels, pending);
+    const change = labelChange(p, { pending, assess, handed }, observed.labels);
     const c: SendContext = { issue, head, ledger, owner, now, send };
     const { readyKey, statusKey } = this.sendActions(p, c);
     const labels = this.sendLabels(c, change);
@@ -372,10 +379,9 @@ export class PlanDecide {
 
   private sendLabels(
     c: SendContext,
-    change: { add: WrittenLabel[]; remove: WrittenLabel[] },
+    { add, remove }: { add: WrittenLabel[]; remove: WrittenLabel[] },
   ): { labelsKey: string | null; labelsSeq: number | null } {
     const { issue, head, now, send } = c;
-    const { add, remove } = change;
     let labelsKey: string | null = null;
     let labelsSeq = head.labels_seq;
     if (add.length > 0 || remove.length > 0) {
@@ -388,6 +394,9 @@ export class PlanDecide {
         send({ type: "label", issue, add, remove, seq: labelsSeq });
         this.sql.exec("UPDATE plan_issues SET labels_at = ? WHERE issue = ?", now, issue);
       }
+    } else if (removesHuman(head.labels_key)) {
+      // 受け直しを待っている写しを、番号を進めて古くする（遅れて届くと、この後に人が付けた next:human を外す）
+      this.host.nextLabelSeq(issue);
     }
     return { labelsKey, labelsSeq };
   }
