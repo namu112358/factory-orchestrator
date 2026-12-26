@@ -1,6 +1,6 @@
 {
   "name": "factory-orchestrator",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "private": true,
   "description": "Issue の番と期限を Cloudflare（Worker・Durable Object・Queues・D1）に持たせる基盤",
   "type": "module",
