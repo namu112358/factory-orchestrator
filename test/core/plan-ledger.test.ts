@@ -15,6 +15,7 @@ import {
   finished,
   fireGaveUp,
   fired,
+  heldByAi,
   liftRuns,
   ownerOfRun,
   planOne,
@@ -311,4 +312,45 @@ describe("planOne（関門を含めて 1 つの Issue を決める）", () => {
     });
     assert.ok(!total.actions.some((a) => a.type === "fire"));
   });
+});
+
+describe("AI がその Issue を進めているか（heldByAi）", () => {
+  const made = runRow({ run: 1, job: "implement", end: "pr-created" });
+  const cases: [string, RunRow[], number | null, string | null, boolean][] = [
+    ["回が無い", [], null, "implement-wait", false],
+    [
+      "整えの回が動いている",
+      [runRow({ run: 1, job: "refine", end: null })],
+      null,
+      "refining",
+      true,
+    ],
+    [
+      "整えだけ終わった",
+      [runRow({ run: 1, job: "refine", end: "refined" })],
+      null,
+      "implement-wait",
+      false,
+    ],
+    ["実装が終わって PR を待つ", [made], null, "review-wait", true],
+    ["実装の後の人待ち", [made], null, "human-wait", true],
+    ["人が引き取った", [made], null, "human-driven", false],
+    [
+      "引き取った後に、落ちた rereview の行が開いたまま残る",
+      [
+        made,
+        runRow({ run: 2, job: "rereview", end: null }),
+        runRow({ run: 3, job: "fix", end: "fixed" }),
+      ],
+      null,
+      "human-driven",
+      false,
+    ],
+    ["閉じて開き直した前のまとまりの回は数えない", [made], T0 + MIN, "implement-wait", false],
+  ];
+  for (const [name, runs, closedAt, phase, held] of cases) {
+    it(name, () => {
+      assert.equal(heldByAi({ ...emptyLedger(ISSUE), runs, closedAt }, phase), held);
+    });
+  }
 });
