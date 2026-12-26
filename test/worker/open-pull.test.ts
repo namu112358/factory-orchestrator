@@ -1,5 +1,5 @@
 /**
- * AI が作った PR を、オーケストレーターの App が作る（`/claim` の pr_creator・`/done` の pull_request）。鍵と値はすべて作り物。
+ * AI の PR を、オーケストレーターの App が作る（`/claim` の pr_creator・`/done` の pull_request）。鍵と値はすべて作り物。
  */
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";

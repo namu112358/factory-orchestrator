@@ -165,7 +165,7 @@ async function openPullForDone(
     }
     return { pull: opened.number };
   }
-  console.error("AI が作った PR を作れませんでした", { issue: input.issue, reason: opened.reason });
+  console.error("AI の PR を作れませんでした", { issue: input.issue, reason: opened.reason });
   return json({ error: "PR を作れませんでした", reason: "pr-create-failed" }, 502);
 }
 

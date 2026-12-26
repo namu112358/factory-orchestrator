@@ -114,7 +114,7 @@ async function requestReview(
   };
 }
 
-/** `/done` で AI が作った PR を作ったときに担当者を足した結果を残す（作るのは 1 回なので、受け直さない） */
+/** `/done` で AI の PR を作ったときに担当者を足した結果を残す（作るのは 1 回なので、受け直さない） */
 export async function recordAssignment(
   env: Env,
   d: Pick<Deps, "now">,

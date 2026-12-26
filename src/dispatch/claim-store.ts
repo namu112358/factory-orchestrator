@@ -350,7 +350,7 @@ export class ClaimStore {
   }
 
   /**
-   * 終わりを受けられるかだけを答える（記録も番も書かない）。`/done` が AI が作った PR を作る前に、合言葉と回を確かめる
+   * 終わりを受けられるかだけを答える（記録も番も書かない）。`/done` が AI の PR を作る前に、合言葉と回を確かめる
    * （受けられない `/done` で PR を作らない）
    */
   check(input: DoneInput & { token: string }, given: ArrayBuffer): CheckResult {

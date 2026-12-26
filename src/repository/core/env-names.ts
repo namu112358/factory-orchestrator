@@ -91,13 +91,13 @@ export const ENV_NAMES: readonly EnvName[] = [
     name: "GITHUB_PR_APP_ID",
     kind: "var",
     need: "optional",
-    use: "AI が作った PR を作る GitHub App の ID",
+    use: "AI の PR を作る GitHub App の ID",
   },
   {
     name: "GITHUB_PR_APP_PRIVATE_KEY",
     kind: "secret",
     need: "optional",
-    use: "AI が作った PR を作る GitHub App の秘密鍵（PEM）",
+    use: "AI の PR を作る GitHub App の秘密鍵（PEM）",
   },
   { name: "OTLP_KEY", kind: "secret", need: "optional", use: "OpenTelemetry の受け口の鍵" },
   // 5 つそろったときだけ Axiom へ流す（docs/runbooks/axiom.md）。秘密はトークンだけ

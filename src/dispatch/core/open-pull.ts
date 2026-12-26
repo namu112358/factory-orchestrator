@@ -1,5 +1,5 @@
 /**
- * AI が作った PR を、オーケストレーターの GitHub App が作る（AI が作った PR の作者を、持ち主でなく bot にする）。クラウドのセッションは GitHub への呼び出しの
+ * AI の PR を、オーケストレーターの GitHub App が作る（AI が作った PR の作者を、持ち主でなく bot にする）。クラウドのセッションは GitHub への呼び出しの
  * 資格を持ち主のものに差し替えるので、Routine が自分で PR を作ると作者が持ち主になり、持ち主が Code Owner として Approve できない。
  * Routine は push して、`/done`（pr-created）の pull_request でブランチ・題・本文を渡す。
  */
@@ -67,7 +67,7 @@ export const prCreator = (env: PrAppEnv): "app" | "routine" =>
 export const headFitsIssue = (head: string, issue: number, naming: Naming): boolean =>
   matchBranch(head, naming)?.issue === issue;
 
-/** `POST /repos/{owner}/{repo}/pulls` の本文。AI が作った PR は draft で作る（Ready にするのはオーケストレーター） */
+/** `POST /repos/{owner}/{repo}/pulls` の本文。AI の PR は draft で作る（Ready にするのはオーケストレーター） */
 export const openPullBody = (input: PullRequestInput, base: string) => ({
   title: input.title,
   head: input.head,

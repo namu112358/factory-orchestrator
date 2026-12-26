@@ -657,7 +657,7 @@ export class Director extends DurableObject<Env> {
     return this.written((now) => this.claims.finish(input, given, now));
   }
 
-  /** 終わりを受けられるかだけを答える（`POST /done` が AI が作った PR を作る前。何も書かない） */
+  /** 終わりを受けられるかだけを答える（`POST /done` が AI の PR を作る前。何も書かない） */
   async checkDone(input: DoneInput & { token: string }): Promise<CheckResult> {
     return this.claims.check(input, await sha256(input.token));
   }

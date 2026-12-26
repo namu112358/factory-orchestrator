@@ -33,12 +33,12 @@ Queues は、`npx wrangler queues create <名前>` で先に作ります。名�
 
 - 次の値は**置きません**。
 
-  | 置かない値                                                            | 置かない理由                                               |
-  | --------------------------------------------------------------------- | ---------------------------------------------------------- |
-  | `WORKER_VAR_GITHUB_REPOSITORY`                                        | 置くと、そのリポジトリは台帳に足されず、環境の値で動く     |
-  | `WORKER_VAR_GITHUB_PR_APP_ID`                                         | AI が作った PR も同じ App が作る（下の「秘密の値を置く」） |
-  | `WORKER_VAR_ROUTINE_PR_AUTHOR`                                        | PR の作者は上の App の bot に決まり、この値では変わらない  |
-  | `WORKER_SECRET_GITHUB_READ_TOKEN`・`WORKER_SECRET_GITHUB_WRITE_TOKEN` | 個人のトークン。App で読み書きする                         |
+  | 置かない値                                                            | 置かない理由                                              |
+  | --------------------------------------------------------------------- | --------------------------------------------------------- |
+  | `WORKER_VAR_GITHUB_REPOSITORY`                                        | 置くと、そのリポジトリは台帳に足されず、環境の値で動く    |
+  | `WORKER_VAR_GITHUB_PR_APP_ID`                                         | AI の PR も同じ App が作る（下の「秘密の値を置く」）      |
+  | `WORKER_VAR_ROUTINE_PR_AUTHOR`                                        | PR の作者は上の App の bot に決まり、この値では変わらない |
+  | `WORKER_SECRET_GITHUB_READ_TOKEN`・`WORKER_SECRET_GITHUB_WRITE_TOKEN` | 個人のトークン。App で読み書きする                        |
 
 - 起動の口は、口の 1 組ごとに `repository` を書きます。書いていない口と `WORKER_VAR_ROUTINE_FIRE_URL` は台帳のリポジトリには使われず、Issue は起動されずに人の番になります。形は [routines.md](../design/routines.md) の「リポジトリごとの口」にあります。
 
@@ -83,7 +83,7 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 - `GITHUB_WRITE_TOKEN` は、Issues と Pull requests の書き込みの権限が要ります。PR のブランチに土台を取り込む（`update-branch`）のも、GitHub の文書の上ではこの権限で足ります（GitHub App のトークンなら Contents の書き込みも要ります。実地では確かめていないので、`update-branch` が 403 になったら Contents の書き込みを足します）。書き込みの権限が要るのはこれだけで、読むだけの `GITHUB_READ_TOKEN` とは分けます。
 - GitHub を読むのは、GitHub App（`GITHUB_APP_ID`・`GITHUB_APP_PRIVATE_KEY` の 2 つで 1 組）か `GITHUB_READ_TOKEN` です。App があれば App を先に使います。
   - **非公開のリポジトリは App にします。** PR のチェックの結果（check-runs）は、公開のリポジトリなら権限なしで読めますが、非公開では Checks の read が要り、fine-grained の個人のトークンにはその権限がありません（classic のトークンの `repo` なら読めるが、書き込みまで持つ）。読めないと、開いた PR のある Issue の見直しが 403 で失敗し続けます。
-  - App は、Repository permissions を Checks・Contents の Read-only、Issues・Pull requests の Read and write にし（App があれば、オーケストレーターは GitHub への書き込みと AI が作った PR を作るのも App でします。下の 2 つ。Contents は、土台とブランチを比べる読みに要る。Webhooks の Read-only も足すと、下の「落とした Webhook の配達を数える」が App のトークンでも働く）、Webhook は Active を外して作り（台帳で指すなら、[app-webhook.md](app-webhook.md) の手順で向けてから Active を入れる）、見るリポジトリにだけ入れます。App ID を `GITHUB_APP_ID`（変数）、生成した秘密鍵（`.pem` の中身をそのまま）を `GITHUB_APP_PRIVATE_KEY`（秘密の値）に置きます。インストールの ID は置きません（対象のリポジトリから引く）。
+  - App は、Repository permissions を Checks・Contents の Read-only、Issues・Pull requests の Read and write にし（App があれば、オーケストレーターは GitHub への書き込みと AI の PR を作るのも App でします。下の 2 つ。Contents は、土台とブランチを比べる読みに要る。Webhooks の Read-only も足すと、下の「落とした Webhook の配達を数える」が App のトークンでも働く）、Webhook は Active を外して作り（台帳で指すなら、[app-webhook.md](app-webhook.md) の手順で向けてから Active を入れる）、見るリポジトリにだけ入れます。App ID を `GITHUB_APP_ID`（変数）、生成した秘密鍵（`.pem` の中身をそのまま）を `GITHUB_APP_PRIVATE_KEY`（秘密の値）に置きます。インストールの ID は置きません（対象のリポジトリから引く）。
   - App のトークンを作れないとき（鍵が読めない・App が入っていない）は、理由を Worker のログに出して `GITHUB_READ_TOKEN` に倒します。
   - 読むトークンは、App に入っている権限のうち読むもの（Checks・Contents・Issues・Metadata・Pull requests・Webhooks）だけを、read で頼んで作ります。下の書き込みの権限を App に足しても、読むトークンは読むだけです。
 - GitHub に書くのも、同じ App です。App の Repository permissions の Issues と Pull requests が Read and write なら、オーケストレーターは書くたびに、使い道の権限だけに絞ったインストールのトークンを作って書きます（`src/dispatch/core/write-permissions.ts`）。書き手は `<App の slug>[bot]` になります。
@@ -92,7 +92,7 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
   - GitHub に書く資格は、App の 2 つか `GITHUB_WRITE_TOKEN` のどちらかがあれば配れます（どちらも無ければ、配りが止まり、`GET /state` の `missingEnv` の `required` に App の名前が出ます）。配りが見るのは値があるかだけで、App に書き込みの権限があるかは見ません。`GITHUB_WRITE_TOKEN` を外すのは、App の名前で書かれたのを Issue で確かめてからにします（外した後に App で書けないと、書き込みは再試行の末に捨てられます）。外すと、`update-branch` も App で書くので、Contents の書き込みが要ります。
   - 権限を足したら、App を入れたアカウントで、増えた権限を承認します（承認するまで、インストールの権限は前のまま）。
   - Issue のステータスとフィールドを App のトークンで書けるかは、実地では確かめていません。書けなければ（403・404）、D1 の `status_writes` に残ります。
-- 読み書きの App があれば、AI が作った PR もその App が作ります（App には Pull requests の Read and write が要ります）。`GITHUB_PR_APP_ID` は置きません。秘密鍵は `GITHUB_APP_PRIVATE_KEY` を使います。
+- 読み書きの App があれば、AI の PR もその App が作ります（App には Pull requests の Read and write が要ります）。`GITHUB_PR_APP_ID` は置きません。秘密鍵は `GITHUB_APP_PRIVATE_KEY` を使います。
   - **Pull requests を Read-only にした App を置いている Worker は、配る前に Read and write に上げ、増えた権限を承認します。** `GITHUB_APP_ID` と秘密鍵があれば、オーケストレーターは `/claim` で PR を App に任せると答えます。権限が無いと `/done` が 502 になり、Routine は自分で PR を作らないので、実装の回が失敗で終わります（`GITHUB_WRITE_TOKEN` には倒れません）。
   - PR の作者は `<App の slug>[bot]` になります。見るリポジトリの `.mergify.yml` の `author=` は、この名前に合わせます。Mergify が自動でマージするのは bot の PR と持ち主の PR だけです（持ち主の PR は `.mergify.yml` の `owner` の列に入ります）。
   - bot の PR が `.github/CODEOWNERS` のパスに当たると、Mergify は持ち主の Approve の後にだけ列に入れます（`.mergify.yml` の `default`）。Approve の後に積んだ commit で Approve を消すのは GitHub の側なので、持ち主が main の ruleset（Settings → Rules → Rulesets）に「Require a pull request before merging」を足し、必要な Approve を 0 にして「Dismiss stale pull request approvals when new commits are pushed」だけを有効にします（0 にするのは、持ち主の PR を止めないため。Mergify は bypass の exempt なので、どちらにしてもこの規則でマージを止められません）。
