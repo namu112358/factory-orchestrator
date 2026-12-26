@@ -4,7 +4,7 @@ Pullfrog が Issue にラベルを付けるときの指示です。Pullfrog の�
 
 段の決め方の土台は `docs/jobs/assess.md` です（リファインメントの回と、Claude API でのラベル付けも同じ文を読む）。下の表は、それをこのリポジトリのファイルに当てはめたものです。食い違うときは `docs/jobs/assess.md` に合わせ、下を直します。
 
-付けるのは、見立ての 3 種類（`priority:`・`risk:`・`effort:`）だけです。オーケストレーター（Cloudflare の Worker）は、この見立てでリファインメントの列を分け、リファインメントの回が見直して確定します。確定した後は、オーケストレーターも Pullfrog も替えません。
+付けるのは、見立ての 3 種類（`priority:`・`risk:`・`effort:`）だけです。オーケストレーター（Cloudflare の Worker）は、この見立てでリファインメントの列を分け、リファインメントの回が見直して確定します。確定した後は、人が `next:refine` で整え直しを頼むまで、オーケストレーターも Pullfrog も替えません。
 
 ラベルの名前と意味は `git show origin/main:src/flow/core/flow.json` の `triage` で読みます。ここに写しません（2 か所に書くと、片方を直したときに食い違うため）。付けてよいのは、`triage` にある `priority:`・`risk:`・`effort:` のラベルだけです。
 
