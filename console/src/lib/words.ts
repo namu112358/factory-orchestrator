@@ -46,5 +46,8 @@ export const LABEL_RESULT_WORDS: Record<string, string> = {
 /** 見立てのラベルを GitHub に付けるか */
 export const LABEL_WRITE_WORDS = { false: "記録だけ", true: "GitHub に付ける" } as const;
 
+/** Claude Code の見積もり（米ドル） */
+export const formatCost = (usd: number): string => `$${usd.toFixed(2)}`;
+
 export const formatTime = (ms: number): string =>
   new Date(ms).toLocaleString("ja-JP", { dateStyle: "medium", timeStyle: "short" });
