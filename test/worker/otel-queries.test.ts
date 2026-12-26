@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import costByJob from "../../queries/cost-by-job.sql?raw";
 import costByIssue from "../../queries/otel-cost-by-issue.sql?raw";
 import stopReasons from "../../queries/otel-stop-reasons.sql?raw";
+import sessionCosts from "../../queries/session-costs.sql?raw";
 
 // 問い合わせは queries/*.sql をそのまま流す（ここには書き写さない）。期待の値は、下の見本の行から手で計算したもの。
 const run = async <T = Record<string, unknown>>(sql: string): Promise<T[]> =>
@@ -440,5 +441,47 @@ describe("queries/cost-by-job.sql（仕事ごとの費用とトークン・そ�
 
   it("記録も回も無ければ行も無い", async () => {
     expect(await run(costByJob)).toEqual([]);
+  });
+});
+
+describe("queries/session-costs.sql（人と進めるセッションの、PR ごとの費用）", () => {
+  beforeEach(async () => {
+    await env.DB.batch(
+      ["session_pulls", "routine_claims"].map((table) => env.DB.prepare(`DELETE FROM ${table}`)),
+    );
+  });
+
+  const spent = (session: string, cost: number, at: number) =>
+    event({ name: "claude_code.api_request", at, session, cost, input: 100, output: 10 });
+  const pull = (session: string, pr: number) =>
+    env.DB.prepare(
+      "INSERT INTO session_pulls (repository, session_id, pr, title, at) VALUES ('o/r', ?, ?, ?, 0)",
+    ).bind(session, pr, `題 ${pr}`);
+
+  it("PR に結び、いくつもの PR は等分し、結べない分は 1 行にまとめ、自動の回は除く", async () => {
+    await env.DB.batch([
+      spent("a", 3, 1),
+      spent("b", 4, 2), // PR 1 を続けた別のセッション。PR 2 も作った
+      spent("talk", 1, 3),
+      spent("talk2", 0.5, 4),
+      spent("routine", 9, 5),
+      spent("refused", 7, 6),
+      pull("a", 1),
+      pull("b", 1),
+      pull("b", 2),
+      env.DB.prepare(
+        `INSERT INTO routine_claims (id, issue, run, job, claimed, session_id, received_at)
+         VALUES ('c1', 1, 1, 'implement', 1, 'routine', 0), ('c2', 1, 1, 'implement', 0, 'refused', 0)`,
+      ),
+    ]);
+    const found = await run(sessionCosts);
+    expect(
+      found.map((r) => [r["repository"], r["pr"], r["title"], r["sessions"], r["cost_usd"]]),
+    ).toEqual([
+      ["o/r", 1, "題 1", 2, 5],
+      ["o/r", 2, "題 2", 1, 2],
+      ["", null, null, 2, 1.5],
+    ]);
+    expect(found[0]?.["input_tokens"]).toBe(150);
   });
 });

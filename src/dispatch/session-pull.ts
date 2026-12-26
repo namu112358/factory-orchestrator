@@ -1,0 +1,80 @@
+/**
+ * POST /pull: 人と進めるセッションの PR を、オーケストレーターの App が作る。AI の回（`/done`）と作者をそろえ、番人のパス
+ * （.github/CODEOWNERS）に触る PR が、どちらでも持ち主の Approve を待つようにするため（持ち主の名前の PR は、本人が Approve できない）。
+ */
+import { isPaused } from "../director/contract.ts";
+import { checkKey } from "../ingest/ingest.ts";
+import { rejectJson } from "../ingest/rejection.ts";
+import { namingOf } from "../repository/naming.ts";
+import { repositoryOf } from "../repository/repository.ts";
+import { isIssueBranch, parseSessionPull, prCreator, type SessionPull } from "./core/open-pull.ts";
+import { defaultDeps, type Deps } from "./deps.ts";
+import { openPull, type OpenPullEnv } from "./open-pull.ts";
+
+/** 任意の秘密の値なので、生成した Env の型には無い（無ければすべて断る） */
+type SessionPullEnv = Env & OpenPullEnv & { SESSION_PULL_KEY?: string };
+
+/** `Authorization` は見ない（同じホストへの `Authorization` には、プロキシが OTLP の鍵を差し込む） */
+const PULL_KEY_HEADER = "x-factory-pull-key";
+
+const unavailable = (error: string, reason: string) =>
+  Response.json({ error, reason }, { status: 503 });
+
+/** 作れない設定・渡せないブランチの答え。作ってよければ null */
+function unfit(env: SessionPullEnv, input: SessionPull): Response | null {
+  if (isPaused(env.DIRECTOR_MODE))
+    return unavailable("止めている間なので、PR を作りません", "not-live");
+  if (prCreator(env) !== "app") return unavailable("PR を作る App がありません", "no-app");
+  if (isIssueBranch(input.pull.head, namingOf(env))) {
+    return rejectJson("Issue のブランチの PR は、AI の回の /done で作ります", 400, "bad-head");
+  }
+  return null;
+}
+
+/** 費用を PR に結ぶ記録。書けなくても、作った PR は返す（同じブランチで呼び直せば書ける） */
+async function recordSession(
+  env: SessionPullEnv,
+  row: { pr: number; title: string; sessionId: string; at: number },
+): Promise<boolean> {
+  try {
+    await env.DB.prepare(
+      `INSERT INTO session_pulls (repository, session_id, pr, title, at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT DO NOTHING`,
+    )
+      .bind(repositoryOf(env), row.sessionId, row.pr, row.title, row.at)
+      .run();
+    return true;
+  } catch (error) {
+    console.error("セッションと PR の結びを D1 に書けませんでした", { pr: row.pr }, error);
+    return false;
+  }
+}
+
+/** 同じブランチの PR がもう開いていれば、その番号を返し、呼んだセッションを結ぶ（別のセッションが PR を続けるとき） */
+async function create(env: SessionPullEnv, input: SessionPull, deps: Deps): Promise<Response> {
+  const base = input.base ?? namingOf(env).baseBranch;
+  // 向き先を渡さずに続けるとき、積んだ PR を、既定のブランチに向けて作り直さない
+  const opened = await openPull(env, deps, input.pull, { base, reuse: input.base === undefined });
+  if (!opened.ok) {
+    console.error("人と進めるセッションの PR を作れませんでした", { reason: opened.reason });
+    const body = { error: "PR を作れませんでした", reason: "pr-create-failed" };
+    return Response.json(body, { status: 502 });
+  }
+  const { number: pr } = opened;
+  const { sessionId, pull } = input;
+  const recorded = await recordSession(env, { pr, title: pull.title, sessionId, at: deps.now() });
+  return Response.json({ pull_request: pr, recorded });
+}
+
+export async function handleSessionPull(
+  request: Request,
+  given: Env,
+  deps: Deps = defaultDeps(),
+): Promise<Response> {
+  const env: SessionPullEnv = given;
+  const keyFailure = await checkKey(env.SESSION_PULL_KEY, request.headers.get(PULL_KEY_HEADER));
+  if (keyFailure) return rejectJson("認められません", 401, keyFailure);
+  const input = parseSessionPull(await request.json().catch(() => null));
+  if (input === null) return rejectJson("本文の形が合いません", 400, "bad-shape");
+  return unfit(env, input) ?? (await create(env, input, deps));
+}
