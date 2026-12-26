@@ -10,7 +10,7 @@ import { forwardPendingSafely } from "./ingest/forward.ts";
 import { handleGithub, handleSignal } from "./ingest/ingest.ts";
 import { recordRejection, reject, rejectJson } from "./ingest/rejection.ts";
 import { watchDeploy } from "./reconcile/deploy-watch.ts";
-import { recordReconcile, runReconcile } from "./reconcile/reconcile.ts";
+import { recordReconcile, type ReconcileResult, runReconcile } from "./reconcile/reconcile.ts";
 import { queueKind } from "./repository/core/queues.ts";
 import { scopedRoute } from "./repository/core/registry.ts";
 import { eachWatched, lookupScope, repositoryOfMessage } from "./repository/scope.ts";
@@ -161,7 +161,23 @@ async function runHourly(
   const startedAt = Date.now();
   // 渡し直しが落ちても（受け箱を読めないなど）、突き合わせは続ける
   const forward = await forwardPendingSafely(env);
-  const result = await runReconcile(env);
+  const record = async (result: ReconcileResult): Promise<void> => {
+    try {
+      await recordReconcile(env, scheduledTime, startedAt, result, forward, rowids);
+    } catch (error) {
+      // D1 に書けなくても、突き合わせ（見直しに積む）は済んでいる。記録は落とす
+      console.error("突き合わせの記録を D1 に書けませんでした", error);
+      reportCaughtError(error, "scheduled");
+    }
+  };
+  let result: ReconcileResult;
+  try {
+    result = await runReconcile(env);
+  } catch (error) {
+    // 行を残さないと、配った後の見張りが、落ち続けていることに気付けない
+    await record({ status: "failed", detail: "例外で落ちた", apiCalls: 0, issues: null });
+    throw error;
+  }
   if (result.status !== "ok")
     console.error("突き合わせをしませんでした", result.status, result.detail);
   try {
@@ -180,13 +196,7 @@ async function runHourly(
     console.error("人待ちのまとめを出せませんでした", error);
     reportCaughtError(error, "scheduled");
   }
-  try {
-    await recordReconcile(env, scheduledTime, startedAt, result, forward, rowids);
-  } catch (error) {
-    // D1 に書けなくても、突き合わせ（見直しに積む）は済んでいる。記録は落とす
-    console.error("突き合わせの記録を D1 に書けませんでした", error);
-    reportCaughtError(error, "scheduled");
-  }
+  await record(result);
 }
 
 export default withCoverage({
