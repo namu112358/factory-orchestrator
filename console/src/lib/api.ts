@@ -76,7 +76,10 @@ const labelRunSchema = v.object({
   repository: v.string(),
   issue: v.number(),
   result: v.string(),
+  /** 選んだもの */
   labels: v.string(),
+  /** そのうち、GitHub に付けたもの */
+  added: v.string(),
   model: v.nullable(v.string()),
   input_tokens: v.number(),
   output_tokens: v.number(),

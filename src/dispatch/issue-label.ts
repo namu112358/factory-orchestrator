@@ -188,10 +188,13 @@ async function apply(run: Run, chosen: Assessment): Promise<Stop> {
   return labels.length === 0 ? finish(run, "unchanged") : addLabels(run, labels);
 }
 
-async function decide(run: Run, apiKey: string): Promise<Step<Assessment>> {
+/** 受け直しの間に付ける要が無くなったら、前の「受け直し中」の記録（started）を終わりに書き換える */
+async function decide(run: Run, apiKey: string, started: boolean): Promise<Step<Assessment>> {
   const issue = await readIssue(run);
   if ("stop" in issue) return issue;
-  if (issue.value === null || hasEveryKind(issue.value.labels)) return { stop: END };
+  if (issue.value === null || hasEveryKind(issue.value.labels)) {
+    return { stop: started ? await finish(run, "unchanged") : END };
+  }
   return choose(run, apiKey, issue.value);
 }
 
@@ -203,7 +206,7 @@ async function labelIssue(run: Run): Promise<Stop> {
   const apiKey = await claudeKeyOf(run.env, accountOf(run.env));
   if (apiKey === null) return END;
   const kept = storedAnswer(before?.labels ?? "");
-  const chosen = kept === null ? await decide(run, apiKey) : { value: kept };
+  const chosen = kept === null ? await decide(run, apiKey, before !== null) : { value: kept };
   return "stop" in chosen ? chosen.stop : apply(run, chosen.value);
 }
 

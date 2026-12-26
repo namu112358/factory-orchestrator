@@ -81,12 +81,14 @@ function CurrentKey({ account, claude: { admin, key } }: Props) {
 
 function KeyForm({ account }: Readonly<{ account: string }>) {
   const queryClient = useQueryClient();
+  const [problem, setProblem] = useState<Error | null>(null);
   const save = useMutation({
     mutationFn: (key: string) => saveClaudeKey(account, key),
-    // 送ったキーを、画面の控え（mutation の variables）に残さない
     gcTime: 0,
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["account", account] });
+    onError: setProblem,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["account", account] }),
+    // 送ったキーを、画面の控え（mutation の variables）に残さない。誤りも一緒に消えるので、別に持つ
+    onSettled: () => {
       save.reset();
     },
   });
@@ -95,6 +97,7 @@ function KeyForm({ account }: Readonly<{ account: string }>) {
     const form = event.currentTarget;
     const key = new FormData(form).get("key");
     form.reset();
+    setProblem(null);
     if (typeof key === "string") save.mutate(key.trim());
   };
   return (
@@ -112,7 +115,7 @@ function KeyForm({ account }: Readonly<{ account: string }>) {
           />
           <FieldDescription>登録した後は、末尾 4 文字しか出ません。</FieldDescription>
         </Field>
-        <ErrorNote error={save.error} />
+        <ErrorNote error={problem} />
         <Button type="submit" className="h-10 sm:h-8 sm:w-fit" disabled={save.isPending}>
           {save.isPending ? "確かめています…" : "登録する"}
         </Button>

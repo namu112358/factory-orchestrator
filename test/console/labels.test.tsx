@@ -70,6 +70,7 @@ describe("ラベル付け", () => {
       issue: 7,
       result: "recorded",
       labels: "risk:low,effort:s",
+      added: "",
       model: "claude-opus-5-6",
       input_tokens: 1200,
       output_tokens: 80,
@@ -84,12 +85,24 @@ describe("ラベル付け", () => {
       model: null,
       http_status: 401,
     };
-    adminApi().on(`GET ${CLAUDE}`, claude({ admin: false, key: KEY, runs: [run, failed] }));
+    const written = {
+      ...run,
+      issue: 9,
+      result: "written",
+      labels: "effort:m,priority:p2",
+      added: "effort:m",
+    };
+    adminApi().on(
+      `GET ${CLAUDE}`,
+      claude({ admin: false, key: KEY, runs: [run, failed, written] }),
+    );
     await openAt("/labels");
     expect(await screen.findByText("Acme/app#7")).toBeTruthy();
     expect(screen.getByText("記録だけ")).toBeTruthy();
     expect(screen.getByText("risk:low")).toBeTruthy();
     expect(screen.getByText("キーを断られた（401）")).toBeTruthy();
+    expect(screen.getByText("effort:m"), "付けたもの").toBeTruthy();
+    expect(screen.queryByText("priority:p2"), "選んだが、付けなかったもの").toBeNull();
     expect(screen.queryByLabelText("新しいキー")).toBeNull();
     expect(screen.queryByRole("button", { name: "消す" })).toBeNull();
   });

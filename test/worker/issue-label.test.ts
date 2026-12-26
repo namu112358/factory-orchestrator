@@ -267,6 +267,15 @@ describe("Claude API の答えと誤り", () => {
     expect(await row()).toMatchObject({ result: "gave-up", http_status: 429, calls: 2 });
   });
 
+  it("受け直しの間に人がラベルをそろえたら、聞き直さず、記録を終わりにする", async () => {
+    await run(world({ claude: failed(529) }), LIVE, { issue: 13 });
+    expect(await row(13)).toMatchObject({ result: "retry" });
+    const w = world({ labels: [["risk:low", "effort:s", "priority:p2"]] });
+    expect(await run(w, LIVE, { issue: 13 })).toEqual(DONE);
+    expect(w.asked()).toEqual([]);
+    expect(await row(13)).toMatchObject({ result: "unchanged" });
+  });
+
   it("断られたキー・要求は受け直さず、番号を残す。誤りの文（本文を含みうる）は記録に出さない", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     for (const [issue, status, result] of [

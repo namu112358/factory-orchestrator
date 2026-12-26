@@ -26,7 +26,7 @@ export const LABEL_RESULT_WORDS: Record<string, string> = {
   retry: "受け直し中",
   written: "付けた",
   recorded: "記録だけ",
-  unchanged: "もう付いていた",
+  unchanged: "付けるものなし",
   "over-limit": "24 時間の上限",
   "bad-key": "キーを断られた",
   billing: "支払いの問題",
