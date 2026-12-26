@@ -659,6 +659,10 @@ describe("deploy.yml（管理画面の Worker）", () => {
     assert.ok(
       commands.some((l) => l.includes('--secrets-file "$RUNNER_TEMP/console-secrets.json"')),
     );
+    assert.ok(
+      called.indexOf("run: pnpm run build:console") < called.indexOf("wrangler deploy -c console/"),
+      "値を差し込んだ設定で組み立ててから配る",
+    );
     assert.match(called, /if: always\(\)\n {8}run: rm -f "\$RUNNER_TEMP\/console-secrets\.json"/u);
     assert.deepEqual(
       [...called.matchAll(/^ {2}([\w-]+):$/gmu)].map((m) => m[1]).filter((n) => n !== "run"),

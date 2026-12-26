@@ -1,0 +1,246 @@
+/**
+ * 管理画面の画面（console/src/）。偽の API を相手に、人の操作で何が見え、何が送られるか
+ */
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  adminApi,
+  FakeApi,
+  MODES,
+  modesAnswer,
+  openAt,
+  portOf,
+  PORTS,
+  portsAnswer,
+  repository,
+} from "./support.tsx";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("入り口", () => {
+  it("ログインしていなければ、GitHub でのログインだけを出す", async () => {
+    new FakeApi().on("GET /api/me", { error: "ログインしてください" }, 401).install();
+    await openAt("/");
+    const link = await screen.findByRole("link", { name: "GitHub でログイン" });
+    expect(link.getAttribute("href")).toBe("/auth/login");
+    expect(screen.queryByRole("navigation")).toBeNull();
+  });
+
+  it("通信が切れたときは、読み込み直すよう伝える", async () => {
+    new FakeApi().install();
+    await openAt("/");
+    expect(await screen.findByText("通信できませんでした。読み込み直してください")).toBeTruthy();
+  });
+
+  it("入れるアカウントが無い人には、使える人の条件を出す", async () => {
+    adminApi().on("GET /api/me", { login: "dev-a", accounts: [] });
+    await openAt("/");
+    expect(await screen.findByText("入れるアカウントがありません")).toBeTruthy();
+  });
+
+  it("アカウントを替えると URL に残り、そのアカウントを読む。入れない名前の URL は、最初のアカウントになる", async () => {
+    adminApi()
+      .on("GET /api/accounts/other/ports", portsAnswer({ repositories: ["Other/site"], ports: [] }))
+      .on(
+        "GET /api/accounts/other/repositories",
+        modesAnswer({ repositories: [repository({ repository: "Other/site" })] }),
+      );
+    const router = await openAt("/?account=stranger");
+    expect(await screen.findByRole("heading", { name: "Acme/app" })).toBeTruthy();
+    await userEvent.selectOptions(screen.getByLabelText("アカウント"), "other");
+    expect(await screen.findByRole("heading", { name: "Other/site" })).toBeTruthy();
+    expect(router.state.location.search).toEqual({ account: "other" });
+  });
+});
+
+describe("リポジトリ", () => {
+  it("動かす前の確かめに答えるまで、確かめ済みの要求を送らない", async () => {
+    const api = adminApi().on(
+      `PUT ${MODES}`,
+      { error: "確かめて", warnings: ["鍵がありません"] },
+      409,
+    );
+    await openAt("/");
+    await userEvent.click(await screen.findByRole("button", { name: "動かす" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText("鍵がありません")).toBeTruthy();
+    expect(api.sent.map((s) => s.body)).toEqual([
+      { repository: "Acme/app", mode: "live", confirmed: false },
+    ]);
+    expect(api.sent[0]?.headers.get("x-factory-console")).toBe("1");
+
+    api.on(`PUT ${MODES}`, { ok: true });
+    api.on(`GET ${MODES}`, modesAnswer({ repositories: [repository({ mode: "live" })] }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "このまま動かす" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "動かす" }).getAttribute("aria-pressed")).toBe(
+        "true",
+      ),
+    );
+    expect(api.sent.at(-1)?.body).toEqual({
+      repository: "Acme/app",
+      mode: "live",
+      confirmed: true,
+    });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("止めるのは、確かめなしで送る。断られたら理由を出す", async () => {
+    const api = adminApi().on(`PUT ${MODES}`, { error: "ほかの人が先に切り替えました" }, 409);
+    await openAt("/");
+    await userEvent.click(await screen.findByRole("button", { name: "止める" }));
+    expect(await screen.findByText("ほかの人が先に切り替えました")).toBeTruthy();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(api.sent.at(-1)?.body).toEqual({
+      repository: "Acme/app",
+      mode: "paused",
+      confirmed: false,
+    });
+  });
+
+  it("管理する人でなければ、今の動かし方を見せるだけで、切り替えも GitHub App も出さない", async () => {
+    adminApi()
+      .on("GET /api/apps", { admin: false, apps: [] })
+      .on(
+        `GET ${MODES}`,
+        modesAnswer({ admin: false, repositories: [repository({ mode: "live" })] }),
+      );
+    await openAt("/");
+    expect(await screen.findByText("動いています")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "動かす" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "GitHub App" })).toBeNull();
+  });
+
+  it("起動先が足りない・鍵がまだ無いことを出す。鍵が無い間は、登録のボタンを出さない", async () => {
+    adminApi().on(
+      `GET ${PORTS}`,
+      portsAnswer({ ready: false, registered: false, without: ["Acme/app"], ports: [] }),
+    );
+    await openAt("/");
+    expect(await screen.findByText(/まだ鍵を置いていません/u)).toBeTruthy();
+    expect(screen.getByText(/起動先を登録していません/u)).toBeTruthy();
+    expect(screen.getByText(/あなたの起動先がありません/u)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "起動先を登録" })).toBeNull();
+  });
+
+  it("起動先ごとに、最後の起動の結果を出す。見ていないリポジトリの分も、消せるように残す", async () => {
+    const last = { result: "failed", http_status: 401, called_at: 1_800_000_000_000 };
+    const ports = [
+      portOf({ slot: 0 }),
+      portOf({ slot: 1, last }),
+      portOf({ slot: 2, current: false }),
+      portOf({
+        repository: "acme/gone",
+        label: "",
+        login: "dev-b",
+        last: { ...last, result: null, http_status: null },
+      }),
+    ];
+    adminApi().on(`GET ${PORTS}`, portsAnswer({ ports }));
+    await openAt("/");
+    expect(await screen.findByText(/まだ起動していません/u)).toBeTruthy();
+    expect(screen.getByText(/failed（401）/u)).toBeTruthy();
+    expect(screen.getByText(/登録し直してください/u)).toBeTruthy();
+    expect(screen.getByText(/結果なし/u)).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "見ていないリポジトリの起動先" })).toBeTruthy();
+  });
+
+  it("起動先を登録する。送った後は閉じ、断られたら理由を出して開いたままにする", async () => {
+    const api = adminApi().on(`PUT ${PORTS}`, { error: "許していない URL です" }, 400);
+    await openAt("/");
+    await userEvent.click(await screen.findByRole("button", { name: "起動先を登録" }));
+    await userEvent.selectOptions(screen.getByLabelText("仕事"), "refine");
+    await userEvent.clear(screen.getByLabelText("順（1 が先）"));
+    await userEvent.type(screen.getByLabelText("順（1 が先）"), "2");
+    await userEvent.type(screen.getByLabelText("起動の URL"), "https://fire.example/x");
+    await userEvent.type(screen.getByLabelText("トークン"), "test-token-1");
+    await userEvent.click(screen.getByRole("button", { name: "登録する" }));
+    expect(await screen.findByText("許していない URL です")).toBeTruthy();
+
+    api.on(`PUT ${PORTS}`, { ok: true });
+    await userEvent.click(screen.getByRole("button", { name: "登録する" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.sent.at(-1)?.body).toEqual({
+      repository: "Acme/app",
+      kind: "refine",
+      slot: 1,
+      label: "",
+      url: "https://fire.example/x",
+      token: "test-token-1",
+    });
+  });
+
+  it("起動先は、確かめてから消す", async () => {
+    const api = adminApi().on(`DELETE ${PORTS}`, { ok: true });
+    await openAt("/");
+    await userEvent.click(await screen.findByRole("button", { name: /dev-a の起動先.*を消す/u }));
+    expect(api.sent).toEqual([]);
+    await userEvent.click(await screen.findByRole("button", { name: "消す" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(api.sent.map((s) => s.body)).toEqual([
+      { login: "dev-a", repository: "acme/app", kind: "implement", slot: 0 },
+    ]);
+  });
+});
+
+describe("切り替えの記録と GitHub App", () => {
+  it("だれが、何から何へ切り替えたかを出す。無ければ、無いと出す", async () => {
+    const api = adminApi();
+    await openAt("/history");
+    expect(await screen.findByText("まだ切り替えていません。")).toBeTruthy();
+    cleanup();
+    const change = {
+      repository: "Acme/app",
+      from_mode: "shadow",
+      to_mode: "live",
+      changed_by: "boss",
+      changed_at: 1_800_000_000_000,
+    };
+    api.on(`GET ${MODES}`, modesAnswer({ changes: [change] }));
+    await openAt("/history");
+    expect(await screen.findByText(/boss/u)).toBeTruthy();
+    expect(screen.getByText("見るだけ")).toBeTruthy();
+    expect(screen.getByText("動かす")).toBeTruthy();
+  });
+
+  it("管理する人でなければ、URL を直に開いても App を作れない", async () => {
+    adminApi().on("GET /api/apps", { admin: false, apps: [] });
+    await openAt("/apps");
+    expect(await screen.findByText(/扱えるのは、管理する人だけです/u)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "GitHub App を作る" })).toBeNull();
+  });
+
+  it("確かめに答えると、GitHub へ manifest をフォームで送る", async () => {
+    const submit = vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(() => {});
+    const app = { account: "acme", slug: "factory-acme", updated_at: 0, updated_by: "boss" };
+    const api = adminApi()
+      .on("GET /api/apps", { admin: true, apps: [app] })
+      .on("PUT /api/apps", { error: "確かめて", warnings: ["もう App があります"] }, 409);
+    await openAt("/apps");
+    expect(
+      (await screen.findByRole("link", { name: "このアカウントでログイン" })).getAttribute("href"),
+    ).toBe("/auth/login?account=acme");
+    await userEvent.type(screen.getByLabelText("アカウントの名前"), "newacct");
+    await userEvent.click(screen.getByRole("checkbox", { name: "個人のアカウント" }));
+    await userEvent.click(screen.getByRole("button", { name: "GitHub App を作る" }));
+    expect(await screen.findByText("もう App があります")).toBeTruthy();
+
+    const action = "https://github.com/settings/apps/new?state=s";
+    api.on("PUT /api/apps", { action, manifest: "{}" });
+    await userEvent.click(screen.getByRole("button", { name: "このまま作る" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(api.sent.at(-1)?.body).toEqual({ account: "newacct", personal: true, confirmed: true });
+    const form = submit.mock.contexts[0] as HTMLFormElement;
+    expect([form.action, form.method, new FormData(form).get("manifest")]).toEqual([
+      action,
+      "post",
+      "{}",
+    ]);
+    submit.mockRestore();
+  });
+});

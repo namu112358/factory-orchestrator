@@ -6,7 +6,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { forgetAccessKeys } from "../../src/console/access.ts";
 import { MANIFEST_PERMISSIONS } from "../../src/console/core/manifest.ts";
-import consoleWorker, { type ConsoleEnv, handleConsole } from "../../src/console/worker.ts";
+import { type ConsoleEnv, handleConsole } from "../../src/console/worker.ts";
 import { candidatePorts, portOf } from "../../src/dispatch/core/ports.ts";
 import { privatePortKey } from "../../src/dispatch/port-crypto.ts";
 import { portBookOf } from "../../src/dispatch/ports.ts";
@@ -26,6 +26,11 @@ const RS256 = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" } as const;
 
 const b64 = (value: unknown): string =>
   new TextEncoder().encode(JSON.stringify(value)).toBase64(B64);
+
+/** 画面（console/src/server.ts）の代わり。どの道で呼ばれたかを返す */
+const screen = vi.fn((request: Request) =>
+  Promise.resolve(new Response(new URL(request.url).pathname)),
+);
 
 type Signer = { kid: string; key: CryptoKey; jwk: JsonWebKey };
 async function signer(kid: string): Promise<Signer> {
@@ -198,7 +203,11 @@ async function call(path: string, c: Call = {}): Promise<Response> {
     headers,
     ...(c.body === undefined ? {} : { body: JSON.stringify(c.body) }),
   });
-  return handleConsole(request, c.env ?? consoleEnv(), { fetch: outside, now: () => c.now ?? NOW });
+  return handleConsole(request, c.env ?? consoleEnv(), {
+    fetch: outside,
+    now: () => c.now ?? NOW,
+    screen,
+  });
 }
 
 const cookiePair = (response: Response, name: string): string => {
@@ -299,7 +308,7 @@ describe("Cloudflare Access の印", () => {
       expect((await call("/api/me", { env: consoleEnv(over) })).status).toBe(503);
     }
     expect(asked, "外へ聞かない").toEqual([]);
-    const bare = await consoleWorker.fetch(new Request(`${HOST}/api/me`), { DB: env.DB });
+    const bare = await handleConsole(new Request(`${HOST}/api/me`), { DB: env.DB }, { screen });
     expect(bare.status, "何も置いていない配り").toBe(503);
   });
 
@@ -543,22 +552,15 @@ describe("口の API", () => {
 });
 
 describe("画面", () => {
-  it("Access を通った人に、1 枚の画面を返す（外のスクリプトを動かさない。登録済みのトークンは入らない）", async () => {
-    await seed();
-    const a = await signIn("code-a");
-    await call("/api/accounts/acme/ports", { ...a, method: "PUT", body: port() });
-    const page = await call("/", a);
-    expect(page.status).toBe(200);
-    expect(page.headers.get("content-type")).toContain("text/html");
-    const csp = page.headers.get("content-security-policy") ?? "";
-    expect(csp).toContain("default-src 'none'");
-    expect(csp).toContain("frame-ancestors 'none'");
-    expect(csp).not.toContain("unsafe-inline");
-    const nonce = /script-src 'nonce-([^']+)'/u.exec(csp)?.[1];
-    const html = await page.text();
-    expect(html).toContain(`<script nonce="${nonce}">`);
-    expect(html).not.toContain(TOKEN);
-    expect((await call("/", { token: null })).status, "Access の印が無い").toBe(401);
+  it("画面とそのファイルは、Access の印を確かめた後にだけ返す。書き込みの要求には返さない", async () => {
+    screen.mockClear();
+    for (const path of ["/", "/history", "/assets/index.js"]) {
+      expect((await call(path, { token: null })).status, path).toBe(401);
+    }
+    expect(screen).not.toHaveBeenCalled();
+    expect(await (await call("/assets/index.js")).text()).toBe("/assets/index.js");
+    expect((await call("/", { method: "PUT" })).status).toBe(404);
+    expect(screen).toHaveBeenCalledTimes(1);
   });
 
   it("口を登録した人には、自分の口が無いリポジトリを出す。結果の無い起動は、無いまま返す", async () => {

@@ -1,0 +1,55 @@
+import type { ReactNode } from "react";
+
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+
+type Props = {
+  title: string;
+  description: ReactNode;
+  warnings?: readonly string[];
+  action: string;
+  destructive?: boolean;
+  pending: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+};
+
+/** 開いている間だけ描く（開け閉めの状態は、呼ぶ側の「何を確かめているか」が持つ） */
+export function ConfirmDialog({ warnings = [], ...props }: Props) {
+  return (
+    <AlertDialog open onOpenChange={(open) => !open && props.onClose()}>
+      <AlertDialogContent className="max-h-[90dvh] overflow-y-auto data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-md">
+        <AlertDialogHeader className="place-items-start text-left">
+          <AlertDialogTitle className="wrap-anywhere">{props.title}</AlertDialogTitle>
+          <AlertDialogDescription>{props.description}</AlertDialogDescription>
+        </AlertDialogHeader>
+        {warnings.length > 0 && (
+          <ul className="grid list-disc gap-2 pl-5 text-sm wrap-anywhere">
+            {warnings.map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
+        )}
+        <AlertDialogFooter>
+          <AlertDialogCancel className="h-10 sm:h-8">やめる</AlertDialogCancel>
+          <Button
+            className="h-10 sm:h-8"
+            variant={props.destructive === true ? "destructive" : "default"}
+            disabled={props.pending}
+            onClick={props.onConfirm}
+          >
+            {props.action}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}

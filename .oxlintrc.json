@@ -1,5 +1,7 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
+  // TanStack Router が組み立てのたびに書く
+  "ignorePatterns": ["console/src/routeTree.gen.ts"],
   "plugins": ["typescript", "unicorn", "oxc", "import"],
   "jsPlugins": ["eslint-plugin-regexp"],
   "categories": { "correctness": "error", "suspicious": "error", "perf": "error" },

@@ -1,0 +1,160 @@
+import { queryOptions } from "@tanstack/react-query";
+import * as v from "valibot";
+
+const MODES = ["shadow", "live", "paused"] as const;
+export type Mode = (typeof MODES)[number];
+const mode = v.picklist(MODES);
+
+const meSchema = v.object({ login: v.string(), accounts: v.array(v.string()) });
+
+const lastSchema = v.object({
+  result: v.nullable(v.string()),
+  http_status: v.nullable(v.number()),
+  called_at: v.number(),
+});
+
+const portSchema = v.object({
+  login: v.string(),
+  repository: v.string(),
+  kind: v.string(),
+  slot: v.number(),
+  label: v.string(),
+  token_tail: v.string(),
+  updated_at: v.number(),
+  current: v.boolean(),
+  last: v.nullable(lastSchema),
+});
+export type Port = v.InferOutput<typeof portSchema>;
+
+const portsSchema = v.object({
+  login: v.string(),
+  ready: v.boolean(),
+  registered: v.boolean(),
+  repositories: v.array(v.string()),
+  without: v.array(v.string()),
+  ports: v.array(portSchema),
+});
+
+const repositorySchema = v.object({
+  repository: v.string(),
+  mode,
+  warnings: v.array(v.string()),
+});
+export type Repository = v.InferOutput<typeof repositorySchema>;
+
+const modesSchema = v.object({
+  admin: v.boolean(),
+  repositories: v.array(repositorySchema),
+  changes: v.array(
+    v.object({
+      repository: v.string(),
+      from_mode: v.string(),
+      to_mode: v.string(),
+      changed_by: v.string(),
+      changed_at: v.number(),
+    }),
+  ),
+});
+
+const appsSchema = v.object({
+  admin: v.boolean(),
+  apps: v.array(
+    v.object({
+      account: v.string(),
+      slug: v.string(),
+      updated_at: v.number(),
+      updated_by: v.string(),
+    }),
+  ),
+});
+
+const manifestSchema = v.object({ action: v.string(), manifest: v.string() });
+const errorSchema = v.object({ error: v.string(), warnings: v.optional(v.array(v.string())) });
+
+/** API が断った答え。warnings があれば、読んだうえでの要求（confirmed）で通る */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly warnings: readonly string[];
+  constructor(status: number, message: string, warnings: readonly string[] = []) {
+    super(message);
+    this.status = status;
+    this.warnings = warnings;
+  }
+}
+
+type Send = { method: "PUT" | "DELETE"; body: unknown };
+
+async function request(path: string, send?: Send): Promise<unknown> {
+  const init: RequestInit =
+    send === undefined
+      ? {}
+      : {
+          method: send.method,
+          headers: { "content-type": "application/json", "x-factory-console": "1" },
+          body: JSON.stringify(send.body),
+        };
+  // Access の期限が切れると別のドメインへ飛ばされ、通信そのものが失敗する。読み込み直せば Access が通し直す
+  const response = await fetch(path, init).catch(() => {
+    throw new ApiError(0, "通信できませんでした。読み込み直してください");
+  });
+  const answer: unknown = await response.json().catch(() => null);
+  if (response.ok) return answer;
+  const refused = v.safeParse(errorSchema, answer);
+  if (!refused.success) throw new ApiError(response.status, "読めない答えが返りました");
+  throw new ApiError(response.status, refused.output.error, refused.output.warnings);
+}
+
+const accountPath = (account: string, name: string): string =>
+  `/api/accounts/${encodeURIComponent(account)}/${name}`;
+
+export const meQuery = queryOptions({
+  queryKey: ["me"],
+  queryFn: async () => v.parse(meSchema, await request("/api/me")),
+});
+
+export const portsQuery = (account: string) =>
+  queryOptions({
+    queryKey: ["account", account, "ports"],
+    queryFn: async () => v.parse(portsSchema, await request(accountPath(account, "ports"))),
+  });
+
+export const modesQuery = (account: string) =>
+  queryOptions({
+    queryKey: ["account", account, "modes"],
+    queryFn: async () => v.parse(modesSchema, await request(accountPath(account, "repositories"))),
+  });
+
+export const appsQuery = queryOptions({
+  queryKey: ["apps"],
+  queryFn: async () => v.parse(appsSchema, await request("/api/apps")),
+});
+
+export type NewPort = {
+  repository: string;
+  kind: string;
+  slot: number;
+  label: string;
+  url: string;
+  token: string;
+};
+
+export const savePort = (account: string, body: NewPort): Promise<unknown> =>
+  request(accountPath(account, "ports"), { method: "PUT", body });
+
+export const removePort = (account: string, port: Port): Promise<unknown> => {
+  const { login, repository, kind, slot } = port;
+  return request(accountPath(account, "ports"), {
+    method: "DELETE",
+    body: { login, repository, kind, slot },
+  });
+};
+
+type ModeRequest = { repository: string; mode: Mode; confirmed: boolean };
+
+export const saveMode = (account: string, body: ModeRequest): Promise<unknown> =>
+  request(accountPath(account, "repositories"), { method: "PUT", body });
+
+export type AppRequest = { account: string; personal: boolean; confirmed: boolean };
+
+export const prepareApp = async (body: AppRequest) =>
+  v.parse(manifestSchema, await request("/api/apps", { method: "PUT", body }));
