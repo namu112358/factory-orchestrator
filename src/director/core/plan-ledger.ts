@@ -21,6 +21,7 @@ import {
   type RunRow,
   type WaitRow,
 } from "./plan.ts";
+import { isRequeueWrite, requestedAfter, type RequeueWrite } from "./requeue.ts";
 
 export function emptyLedger(issue: number): Ledger {
   return { issue, runs: [], waits: [], heads: [], closedAt: null };
@@ -55,14 +56,22 @@ export function applyPlan(
     closedAt: ledger.closedAt,
     ...(ledger.updateRequested === undefined ? {} : { updateRequested: ledger.updateRequested }),
   };
-  for (const a of actions) applyAction(next, a, now, owner);
+  for (const a of actions) {
+    if (isRequeueWrite(a)) next.updateRequested = requestedAfter(next.updateRequested, a, now);
+    else applyAction(next, a, now, owner);
+  }
   return next;
 }
 
 /** applyPlan が写した台帳。写しだけを書き換える */
 type Draft = Ledger & { runs: RunRow[]; waits: WaitRow[]; heads: HeadRow[] };
 
-function applyAction(next: Draft, a: PlanAction, now: number, owner: string | null): void {
+function applyAction(
+  next: Draft,
+  a: Exclude<PlanAction, RequeueWrite>,
+  now: number,
+  owner: string | null,
+): void {
   switch (a.type) {
     case "fire": {
       next.runs.push({
@@ -101,10 +110,6 @@ function applyAction(next: Draft, a: PlanAction, now: number, owner: string | nu
     }
     case "close": {
       next.closedAt = now;
-      break;
-    }
-    case "update-branch": {
-      next.updateRequested = { pr: a.pr, sha: a.sha, at: now };
       break;
     }
     case "field":

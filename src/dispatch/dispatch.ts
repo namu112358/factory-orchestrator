@@ -7,7 +7,7 @@ import {
   readyRequestOf,
   type StatusRequest,
 } from "./core/dispatch.ts";
-import type { UpdateBranchRequest } from "./core/update-branch.ts";
+import { type UpdateBranchRequest, updateBranchRequestOf } from "./core/update-branch.ts";
 
 /** 起動の依頼のキューの名前（wrangler.jsonc の queues。1 つめのリポジトリの名前。受け手は名前の終わりで見分ける: src/repository/core/queues.ts） */
 export const FIRE_QUEUE_NAME = "routines-metrics-fire";
@@ -35,7 +35,7 @@ export async function sendActions(env: Env, actions: readonly Action[]): Promise
     } else if (a.type === "comment") {
       labels.push({ body: { kind: "comment", issue: a.issue, run: a.run, body: a.body } });
     } else if (a.type === "update-branch") {
-      labels.push({ body: { kind: "update-branch", issue: a.issue, pr: a.pr, sha: a.sha } });
+      labels.push({ body: updateBranchRequestOf(a) });
     } else if (a.seq === undefined) console.error("番号の無いラベルの写しは送りません", a);
     else labels.push({ body: { issue: a.issue, add: a.add, remove: a.remove, seq: a.seq } });
   }

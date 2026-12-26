@@ -123,6 +123,11 @@ function Next({ issue }: Readonly<{ issue: Standing }>) {
       <p className="wrap-anywhere">
         {issue.todo === null ? "次: 自動で進みます" : `次${who}: ${issue.todo}`}
       </p>
+      {issue.retry_at !== null && (
+        <p className="wrap-anywhere">
+          次の動かし直し: {formatTime(issue.retry_at)} ごろ（検査が付けば、しません）
+        </p>
+      )}
       {issue.since !== null && (
         <p className="text-xs text-muted-foreground">{formatTime(issue.since)} から</p>
       )}

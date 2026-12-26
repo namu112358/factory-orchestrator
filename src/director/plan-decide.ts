@@ -21,6 +21,7 @@ import {
   waiting,
 } from "./core/plan-ledger.ts";
 import { gateState, gateWork, type Ledger, type Plan, type PlanAction } from "./core/plan.ts";
+import { pushesEmpty } from "./core/requeue.ts";
 import { noteGates } from "./plan-gates.ts";
 import type { PlanHost, PlanReviewRecord } from "./plan-host.ts";
 import { dropSettled, labelChange, reopenAssessment } from "./plan-labels.ts";
@@ -91,6 +92,7 @@ type QuietType =
   | "bind-pr"
   | "close"
   | "field"
+  | "gates-settled"
   | "label-cleared"
   | "labels"
   | "see-head"
@@ -101,6 +103,7 @@ const QUIET: ReadonlySet<PlanAction["type"]> = new Set<QuietType>([
   "bind-pr",
   "close",
   "field",
+  "gates-settled",
   "label-cleared",
   "labels",
   "see-head",
@@ -189,9 +192,9 @@ export class PlanDecide {
           }
           break;
         }
-        // 台帳（update_key）に書いたので、plan は同じ PR に 2 度出さない
+        // 台帳（update_key）に書いたので、plan は次の時刻まで出さない
         case "update-branch": {
-          send({ type: "update-branch", issue, pr: a.pr, sha: a.sha });
+          send({ type: "update-branch", issue, pr: a.pr, sha: a.sha, empty: pushesEmpty(a) });
           break;
         }
         case "status": {

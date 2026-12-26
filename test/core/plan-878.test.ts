@@ -1,12 +1,12 @@
 /**
  * Issue #878: CI とレビューが通った AI が作った PR に、門のチェック（GATE_CHECKS）のどれかが付かないまま GATE_MISSING_MS が過ぎたら、
- * 土台の取り込み（update-branch）を 1 回だけ頼む。遅れていない・取り込んでも付かないときは人待ち（gate-missing）。
+ * 付くまで、間隔を延ばしながら頭を替え続ける。何度か続けて付かなければ、人にも 1 回知らせる（gate-missing）。
  * 値はすべて作り物。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { emptyLedger } from "../../src/director/core/plan-ledger.ts";
+import { applyPlan, emptyLedger } from "../../src/director/core/plan-ledger.ts";
 import {
   plan,
   type Ledger,
@@ -14,9 +14,14 @@ import {
   type PlanAction,
   type RunRow,
 } from "../../src/director/core/plan.ts";
-import { gateMissingDue, type Requested } from "../../src/director/core/requeue.ts";
+import { gateMissingDue, gateRetryMs, type Requested } from "../../src/director/core/requeue.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
-import { GATE_CHECKS, GATE_MISSING_MS, REQUEUE_HOLD_MS } from "../../src/flow/core/rules.ts";
+import {
+  GATE_CHECKS,
+  GATE_MISSING_MS,
+  GATE_RETRY_TELL,
+  REQUEUE_HOLD_MS,
+} from "../../src/flow/core/rules.ts";
 import {
   needsBehindRead,
   observe,
@@ -99,6 +104,7 @@ const requested = (o: Partial<Requested> = {}): Requested => ({
   pr: 20,
   sha: SHA_A,
   at: DUE,
+  tries: 1,
   ...o,
 });
 
@@ -130,45 +136,118 @@ describe("門のチェックが付かないまま待つ間", () => {
   });
 });
 
+/** 頭を替えたあとの、CI とレビューが at に通った姿（門は付いていない） */
+const freshAt = (at: number, headSha = SHA_B): Partial<ObservedPull> => ({
+  headSha,
+  ci: { state: "success", completedAt: at },
+  review: { state: "success", completedAt: at },
+});
+
 describe("過ぎても付かない", () => {
-  it("遅れていれば、取り込みを 1 つ頼み、レビュー待ちで頭が替わるのを待つ", () => {
+  it("遅れていれば取り込みを頼み、レビュー待ちで頭が替わるのを待つ", () => {
     const p = plan(ledger(), observed(), DUE);
-    assert.deepEqual(updates(p), [{ type: "update-branch", issue: ISSUE, pr: 20, sha: SHA_A }]);
+    const retry = { tries: 1, nextAt: DUE + 2 * GATE_MISSING_MS, empty: false };
+    assert.deepEqual(updates(p), [
+      { type: "update-branch", issue: ISSUE, pr: 20, sha: SHA_A, retry },
+    ]);
     assert.equal(p.phase, "review-wait");
     assert.equal(p.nextAt, DUE + REQUEUE_HOLD_MS);
     assert.ok(!p.actions.some((a) => a.type === "fire"));
+    assert.deepEqual(applyPlan(ledger(), p.actions, DUE).updateRequested, requested());
   });
 
-  it("遅れていなければ、取り込んでも頭が替わらないので人待ち（gate-missing）", () => {
+  it("遅れていなければ、空の commit で頭を替えるよう頼む", () => {
     const p = plan(ledger(), observed({ behind: false }), DUE);
-    assert.deepEqual(updates(p), []);
-    assert.equal(p.phase, "human-wait");
-    assert.equal(p.wait, "gate-missing");
-    assert.ok(p.actions.some((a) => a.type === "labels" && a.add.includes(LABELS.help)));
+    assert.equal(updates(p)[0]?.retry?.empty, true);
+    assert.equal(p.wait, null);
   });
 
-  it("頼んだ後、同じ頭のまま: 待つ間はレビュー待ち、過ぎたら人待ち", () => {
+  it("間隔は、付かないたびに倍に延び、上限で止まる", () => {
+    const hours = Array.from({ length: 9 }, (_, i) => gateRetryMs(i) / HOUR);
+    assert.deepEqual(hours, [0.25, 0.5, 1, 2, 4, 8, 16, 24, 24]);
+  });
+
+  it("同じ頭のまま（取り込みを断られた）なら、次の時刻まで待って、空の commit で頼み直す", () => {
     const done = ledger({ updateRequested: requested() });
     const holding = plan(done, observed(), DUE + MIN);
     assert.deepEqual(updates(holding), []);
     assert.equal(holding.phase, "review-wait");
-    const late = plan(done, observed(), DUE + REQUEUE_HOLD_MS);
-    assert.equal(late.wait, "gate-missing");
+    const next = DUE + gateRetryMs(1);
+    const waiting = plan(done, observed(), DUE + REQUEUE_HOLD_MS);
+    assert.equal(waiting.phase, "approve-wait", "枠を占めない");
+    assert.equal(waiting.nextAt, next);
+    const again = updates(plan(done, observed(), next))[0]?.retry;
+    assert.deepEqual([again?.tries, again?.empty], [2, true]);
   });
 
-  it("取り込んで頭が替わった後も、新しい頭で付かないまま過ぎたら、2 度目は頼まず人待ち", () => {
+  it("新しい頭では、CI が通ってから GATE_MISSING_MS も待つ", () => {
     const done = ledger({ updateRequested: requested() });
-    const later = PASSED_AT + 2 * HOUR;
-    const fresh = {
-      headSha: SHA_B,
-      ci: { state: "success", completedAt: later },
-      review: { state: "success", completedAt: later },
-    } as const;
-    const waiting = plan(done, observed(fresh), later + MIN);
-    assert.equal(waiting.phase, "approve-wait");
-    const p = plan(done, observed(fresh), later + GATE_MISSING_MS);
-    assert.deepEqual(updates(p), []);
+    const passedAt = DUE + gateRetryMs(1);
+    assert.deepEqual(updates(plan(done, observed(freshAt(passedAt)), passedAt)), []);
+    const p = plan(done, observed(freshAt(passedAt)), passedAt + GATE_MISSING_MS);
+    assert.equal(updates(p)[0]?.sha, SHA_B);
+  });
+
+  it("打ち切らずに続ける。人待ちは GATE_RETRY_TELL 回の後に 1 回だけ立て、人待ちの間も続ける", () => {
+    let now = DUE;
+    let current = ledger();
+    let labels: Observed["labels"] = WORKING;
+    const told: number[] = [];
+    for (let n = 1; n <= 12; n++) {
+      const seen = observed(
+        n === 1 ? {} : freshAt(now - GATE_MISSING_MS, `${n}`.repeat(40)),
+        labels,
+      );
+      const p = plan(current, seen, now);
+      assert.equal(updates(p)[0]?.retry?.tries, n);
+      if (p.actions.some((a) => a.type === "wait")) told.push(n);
+      current = applyPlan(current, p.actions, now);
+      if (p.phase === "human-wait") labels = [...WORKING, LABELS.help];
+      now += gateRetryMs(n);
+    }
+    assert.deepEqual(told, [GATE_RETRY_TELL + 1]);
+  });
+
+  it("門がそろったら数え直す（次に欠けたときは、最初の間隔から）", () => {
+    const done = ledger({ updateRequested: requested({ tries: 5 }) });
+    const p = plan(done, observed({ gateMissing: [] }), DUE + MIN);
+    assert.equal(p.phase, "approve-wait");
+    const settled = applyPlan(done, p.actions, DUE + MIN);
+    assert.equal(settled.updateRequested?.tries, 0);
+    const again = plan(settled, observed(freshAt(DUE)), DUE + GATE_MISSING_MS);
+    assert.equal(updates(again)[0]?.retry?.tries, 1);
+  });
+
+  it("知らせる回が、ほかの人待ちを解いた見直しと重なっても、次の見直しで知らせる", () => {
+    const at = DUE + gateRetryMs(GATE_RETRY_TELL);
+    const held = ledger({
+      updateRequested: requested({ tries: GATE_RETRY_TELL }),
+      waits: [
+        {
+          reason: "human",
+          since: DUE,
+          labelWrittenAt: DUE,
+          releasedAt: null,
+          labelClearedAt: null,
+          run: null,
+          sha: SHA_A,
+          toldAt: null,
+        },
+      ],
+    });
+    const freed = plan(held, observed(), at);
+    assert.ok(freed.actions.some((a) => a.type === "unwait"));
+    assert.deepEqual(updates(freed), []);
+    const next = freed.nextAt ?? 0;
+    assert.ok(next > at);
+    const p = plan(applyPlan(held, freed.actions, at), observed(), next);
     assert.equal(p.wait, "gate-missing");
+    assert.equal(updates(p)[0]?.retry?.tries, GATE_RETRY_TELL + 1);
+  });
+
+  it("ほかの PR の回数は引き継がない", () => {
+    const done = ledger({ updateRequested: requested({ pr: 19, tries: 5 }) });
+    assert.equal(updates(plan(done, observed(), DUE))[0]?.retry?.tries, 1);
   });
 });
 
@@ -206,14 +285,26 @@ describe("人待ち（gate-missing）の解け方", () => {
     assert.equal(plan(waiting(), observed(red, HELP), WAITED).phase, "fix-wait");
   });
 
-  it("頭が替わったら解く", () => {
+  it("頭が替わっただけでは解かない（動かし直すたびに知らせを繰り返さない）", () => {
     const p = plan(waiting(), observed({ headSha: SHA_B }, HELP), DUE - MIN);
-    assert.equal(p.phase, "approve-wait");
+    assert.equal(p.wait, "gate-missing");
+    assert.ok(!p.actions.some((a) => a.type === "wait"));
   });
 
-  it("人が解いた後は、同じ頭では出し直さない", () => {
-    const p = plan(waiting("gate-missing", WAITED), observed({ behind: false }), WAITED + MIN);
-    assert.equal(p.phase, "approve-wait");
+  it("前の版が止めた PR（回数なし）も、動かし直しを始める", () => {
+    const p = plan(waiting(), observed({ behind: false }, HELP), WAITED);
+    assert.equal(updates(p)[0]?.retry?.tries, 1);
+    assert.equal(p.wait, "gate-missing");
+  });
+
+  it("人が解いた後は、人待ちを出し直さず、動かし直しは続ける", () => {
+    const released = {
+      ...waiting("gate-missing", WAITED),
+      updateRequested: requested({ tries: GATE_RETRY_TELL + 1 }),
+    };
+    const p = plan(released, observed({ behind: false }), DUE + gateRetryMs(GATE_RETRY_TELL + 1));
+    assert.equal(p.wait, null);
+    assert.equal(updates(p).length, 1);
   });
 
   it("開き直しの人待ち（reopened）は、門のチェックがそろっていても解かない", () => {
