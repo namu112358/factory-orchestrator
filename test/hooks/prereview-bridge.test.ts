@@ -1,0 +1,109 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+
+// @ts-expect-error: フックは依存を持たない .mjs（型の宣言は無い）
+import { forward, headOf, repositoryAt } from "../../.claude/hooks/prereview-bridge/bridge.mjs";
+
+const HOOKS = fileURLToPath(new URL("../../.claude/hooks", import.meta.url));
+const OURS = "https://github.com/namu112358/factory-orchestrator.git";
+
+const git = (dir: string, ...args: string[]) =>
+  execFileSync("/usr/bin/git", args, { cwd: dir, encoding: "utf8" }).trim();
+
+/** スレッドの形（clone の 1 つ上で始まる）。記録のフックは本物を置く */
+function thread(origin = OURS) {
+  const start = realpathSync(mkdtempSync(join(tmpdir(), "bridge-test-")));
+  const repo = join(start, "repo");
+  mkdirSync(repo);
+  git(repo, "init", "-q", "-b", "work");
+  git(repo, "remote", "add", "origin", origin);
+  cpSync(HOOKS, join(repo, ".claude/hooks"), { recursive: true });
+  const who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+  git(repo, ...who, "commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "x");
+  return { start, repo, head: git(repo, "rev-parse", "HEAD") };
+}
+
+const reply = (verdict: string, head: string) => `合格\nprereview: verdict=${verdict} head=${head}`;
+const handback = (cwd: string, message: string, agent = "prereview") => ({
+  hook_event_name: "PostToolUse",
+  tool_name: "SubagentHandback",
+  agent_type: agent,
+  tool_input: { message },
+  cwd,
+});
+
+const envOf = (project: string, inThread: string) => ({
+  ...process.env,
+  CLAUDE_PROJECT_DIR: project,
+  CLAUDE_CODE_PROJECTS_SESSION: inThread,
+});
+
+const send = (input: { cwd: string }, project: string, inThread = "1") => {
+  forward(JSON.stringify(input), envOf(project, inThread));
+};
+
+function verdictAt(repo: string, head: string) {
+  const file = join(repo, ".git/push-check/reviews", head);
+  return existsSync(file) ? readFileSync(file, "utf8").trim() : null;
+}
+
+describe("レビュー役の返事を渡すプラグイン（prereview-bridge）", () => {
+  it("clone の 1 つ上で始まったスレッドでも、合否を commit に残す", () => {
+    for (const verdict of ["pass", "stop"]) {
+      const { start, repo, head } = thread();
+      send(handback(start, reply(verdict, head)), start);
+      assert.equal(verdictAt(repo, head), verdict);
+    }
+  });
+
+  it("hooks.json のとおりにプロセスとして動かしても残す", () => {
+    const { start, repo, head } = thread();
+    const result = spawnSync(process.execPath, [join(HOOKS, "prereview-bridge/bridge.mjs")], {
+      encoding: "utf8",
+      env: envOf(start, "1"),
+      input: JSON.stringify(handback(start, reply("pass", head))),
+    });
+    assert.deepEqual([result.status, result.stderr], [0, ""]);
+    assert.equal(verdictAt(repo, head), "pass");
+  });
+
+  it("SubagentStop の返事も渡す", () => {
+    const { start, repo, head } = thread();
+    const input = {
+      hook_event_name: "SubagentStop",
+      agent_type: "prereview",
+      last_assistant_message: reply("pass", head),
+      cwd: repo,
+    };
+    send(input, start);
+    assert.equal(verdictAt(repo, head), "pass");
+  });
+
+  it("ほかの役・形の違う返事・知らない commit では残さない", () => {
+    const { start, repo, head } = thread();
+    send(handback(start, reply("pass", head), "general-purpose"), start);
+    send(handback(start, "合格"), start);
+    send(handback(start, reply("pass", "1".repeat(40))), start);
+    assert.equal(verdictAt(repo, head), null);
+    assert.equal(existsSync(join(repo, ".git/push-check")), false);
+    assert.equal(headOf(handback(start, "合格")), null);
+  });
+
+  it("ほかのリポジトリの、同じ名前のファイルは動かさない", () => {
+    const { start, repo, head } = thread("https://github.com/o/factory-orchestrator.git");
+    send(handback(start, reply("pass", head)), start);
+    assert.equal(repositoryAt(repo, head), null);
+    assert.equal(verdictAt(repo, head), null);
+  });
+
+  it("リポジトリのフックも動くセッションでは、渡さない", () => {
+    const { repo, head } = thread();
+    send(handback(repo, reply("pass", head)), repo, "");
+    assert.equal(verdictAt(repo, head), null);
+  });
+});
