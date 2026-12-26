@@ -17,12 +17,12 @@ const MEASURES: readonly { label: string; of: (summary: ResultSummary) => ReactN
 ];
 
 export function ResultsCard({ results }: Readonly<{ results: RepositoryResults }>) {
-  const { repository, mode, summary, pulls } = results;
+  const { repository, summary, pulls } = results;
   const troubled = pulls.filter((pull) => pull.reverted || pull.caused_fix);
   return (
     <Card className="gap-0 pb-0">
       <CardContent className="grid gap-4 pb-4">
-        <RepositoryHeading name={repository} mode={mode} />
+        <RepositoryHeading name={repository} mode={undefined} />
         {pulls.length === 0 ? (
           <p className="text-muted-foreground">この期間にマージした PR はありません。</p>
         ) : (

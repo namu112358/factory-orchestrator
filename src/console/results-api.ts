@@ -21,9 +21,9 @@ export async function showResults(
   const mine = `lower(r.repository) LIKE ?2 AND ${visible("r.repository", { id: "?3", account: "?1" })}`;
   const bound = [account, `${account}/%`, who.view] as const;
   const [listed, ledger] = await Promise.all([
-    env.DB.prepare(`SELECT r.repository, r.mode FROM repositories r WHERE ${mine} ORDER BY 1`)
+    env.DB.prepare(`SELECT r.repository FROM repositories r WHERE ${mine} ORDER BY 1`)
       .bind(...bound)
-      .all<{ repository: string; mode: string }>(),
+      .all<{ repository: string }>(),
     env.DB.prepare(
       `SELECT l.repository, l.pr, l.issue, unixepoch(l.merged_at_utc) * 1000 AS merged_at, l.driver,
          l.job, l.risk, l.effort, l.cost_usd, l.missing_runs, l.fix_runs, l.reverted, l.caused_fix, l.settled
@@ -37,7 +37,7 @@ export async function showResults(
   ]);
   // 手で足した台帳の行と記録とで、大文字と小文字が違うことがある
   const rows = Map.groupBy(ledger.results, (row) => row.repository.toLowerCase());
-  const repositories = listed.results.map(({ repository, mode }) => {
+  const repositories = listed.results.map(({ repository }) => {
     const pulls = (rows.get(repository.toLowerCase()) ?? []).map(
       ({ reverted, caused_fix, settled, ...row }): LedgerPull => ({
         ...row,
@@ -47,7 +47,7 @@ export async function showResults(
       }),
     );
     const summary = { auto: summaryOf(pulls, "auto"), other: summaryOf(pulls, "other") };
-    return { repository, mode, summary, pulls };
+    return { repository, summary, pulls };
   });
   return { status: 200, body: { days: DAYS, repositories } };
 }

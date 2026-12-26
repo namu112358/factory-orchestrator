@@ -39,7 +39,6 @@ const answer = (over: Record<string, unknown> = {}) => ({
   repositories: [
     {
       repository: "Acme/app",
-      mode: "live",
       summary: { auto: summary(), other: summary({ fix_runs: null }) },
       pulls: [],
       ...over,

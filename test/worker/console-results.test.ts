@@ -35,7 +35,6 @@ it("この 30 日にマージした PR だけを、台帳と大文字小文字�
     repositories: [
       {
         repository: "Acme/app",
-        mode: "shadow",
         summary: { auto: { merged: 0 }, other: { merged: 2, costed: 0, average_usd: null } },
         pulls: [
           { pr: 12, merged_at: NOW - DAY, driver: "other", cost_usd: null, reverted: false },

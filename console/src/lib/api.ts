@@ -209,7 +209,6 @@ const resultsSchema = v.object({
   repositories: v.array(
     v.object({
       repository: v.string(),
-      mode,
       summary: v.object({ auto: summarySchema, other: summarySchema }),
       pulls: v.array(resultSchema),
     }),

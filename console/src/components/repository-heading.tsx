@@ -7,7 +7,7 @@ import { MODE_NOW } from "../lib/words.ts";
 
 type Props = {
   name: string;
-  /** まだ読めていなければ undefined */
+  /** まだ読めていないか、動かし方に関わらない画面なら undefined */
   mode: Mode | undefined;
 };
 
