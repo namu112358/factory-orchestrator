@@ -502,22 +502,23 @@ describe("/done の pull_request の evidence", () => {
   });
 });
 
+const PULL_KEY = "test-session-pull-key";
+const input = { ...pull(1, "someone/feature"), session_id: "session-a" };
+const sessionEnv = async (over: Record<string, string> = {}): Promise<Env> =>
+  ({ ...(await appEnv(await Factory.create("live"))), SESSION_PULL_KEY: PULL_KEY, ...over }) as Env;
+const ask = (workerEnv: Env, fake: Fake, body: unknown, headers: Record<string, string>) =>
+  handleSessionPull(
+    new Request("https://worker.example/pull", {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    }),
+    workerEnv,
+    { fetch: fake.fetcher, now: () => Date.now() },
+  );
+const withKey = { "x-factory-pull-key": PULL_KEY };
+
 describe("POST /pull（人と進めるセッションの PR）", () => {
-  const KEY = "test-session-pull-key";
-  const input = { ...pull(1, "someone/feature"), session_id: "session-a" };
-  const sessionEnv = async (over: Record<string, string> = {}): Promise<Env> =>
-    ({ ...(await appEnv(await Factory.create("live"))), SESSION_PULL_KEY: KEY, ...over }) as Env;
-  const ask = (workerEnv: Env, fake: Fake, body: unknown, headers: Record<string, string>) =>
-    handleSessionPull(
-      new Request("https://worker.example/pull", {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body),
-      }),
-      workerEnv,
-      { fetch: fake.fetcher, now: () => Date.now() },
-    );
-  const withKey = { "x-factory-pull-key": KEY };
   const linked = () =>
     rows<{ session_id: string; pr: number; title: string }>(
       "SELECT session_id, pr, title FROM session_pulls ORDER BY session_id",
@@ -561,61 +562,13 @@ describe("POST /pull（人と進めるセッションの PR）", () => {
     const tries: [Env, Record<string, string>][] = [
       [workerEnv, {}],
       [workerEnv, { "x-factory-pull-key": "wrong" }],
-      [workerEnv, { authorization: `Bearer ${KEY}` }],
+      [workerEnv, { authorization: `Bearer ${PULL_KEY}` }],
       [await sessionEnv({ SESSION_PULL_KEY: "" }), withKey],
     ];
     for (const [given, headers] of tries) {
       expect((await ask(given, fake, input, headers)).status).toBe(401);
     }
     expect(fake.asked).toEqual([]);
-  });
-
-  describe("Issue のブランチ", () => {
-    const on = async (f: Factory, head: string) => {
-      const fake = fakeGithub();
-      const workerEnv = { ...(await appEnv(f)), SESSION_PULL_KEY: KEY } as Env;
-      const answer = await ask(workerEnv, fake, { ...input, head }, withKey);
-      return { status: answer.status, body: await answer.json(), asked: fake.asked };
-    };
-
-    it("AI が手を付けていない Issue なら作る", async () => {
-      const f = await Factory.create("live");
-      expect(await on(f, "claude/issue-4741-x")).toMatchObject({ status: 200 });
-    });
-
-    it("AI の回が動いている間は、ブランチの書き方によらず断る。ほかの Issue は作る", async () => {
-      const f = await Factory.create("live");
-      await claimed(f, 4742);
-      for (const prefix of ["", "heads/", "refs/heads/"]) {
-        expect(await on(f, `${prefix}claude/issue-4742-x`)).toMatchObject({
-          status: 409,
-          body: { reason: "held-by-ai" },
-          asked: [],
-        });
-      }
-      expect(await on(f, "claude/issue-4743-x")).toMatchObject({ status: 200 });
-    });
-
-    it("AI が PR を作り終えた後も断り、人が引き取れば作る", async () => {
-      const f = await Factory.create("live");
-      const token = await claimed(f, 4744);
-      const made = { issue: 4744, run: 1, outcome: "pr-created", pull_request: pull(4744) };
-      expect((await done(await appEnv(f), fakeGithub(), made, token)).status).toBe(200);
-      await f.settle();
-      expect(await on(f, "claude/issue-4744-x")).toMatchObject({ status: 409 });
-      await label(f, 4744, ["next:human"]);
-      await f.settle();
-      expect(await on(f, "claude/issue-4744-x")).toMatchObject({ status: 200 });
-    });
-
-    it("人が作った後は、着手の合図が付いても AI は始めない", async () => {
-      const f = await Factory.create("live");
-      openPull(f, 4745, SHA(1));
-      await label(f, 4745, GO);
-      await f.settle();
-      expect(await f.planOf(4745)).toMatchObject({ phase: "human-driven", run: null });
-      expect(await on(f, "claude/issue-4745")).toMatchObject({ status: 200 });
-    });
   });
 
   it("合わない形・止め札・App が無いときは、作らない", async () => {
@@ -655,5 +608,69 @@ describe("POST /pull（人と進めるセッションの PR）", () => {
     const answer = await ask(await sessionEnv(), fakeGithub({ pulls: 403 }), input, withKey);
     expect(answer.status).toBe(502);
     expect(await linked()).toEqual([]);
+  });
+});
+
+describe("POST /pull の Issue のブランチ", () => {
+  const on = async (f: Factory, head: string) => {
+    const fake = fakeGithub();
+    const workerEnv = { ...(await appEnv(f)), SESSION_PULL_KEY: PULL_KEY } as Env;
+    const answer = await ask(workerEnv, fake, { ...input, head }, withKey);
+    return { status: answer.status, body: await answer.json(), asked: fake.asked };
+  };
+
+  it("AI が手を付けていない Issue なら作る", async () => {
+    const f = await Factory.create("live");
+    expect(await on(f, "claude/issue-4741-x")).toMatchObject({ status: 200 });
+  });
+
+  it("AI の回が動いている間は、ブランチの書き方によらず断る。ほかの Issue は作る", async () => {
+    const f = await Factory.create("live");
+    await claimed(f, 4742);
+    for (const prefix of ["", "heads/", "refs/heads/"]) {
+      expect(await on(f, `${prefix}claude/issue-4742-x`)).toMatchObject({
+        status: 409,
+        body: { reason: "held-by-ai" },
+        asked: [],
+      });
+    }
+    expect(await on(f, "claude/issue-4743-x")).toMatchObject({ status: 200 });
+  });
+
+  it("AI が PR を作り終えた後も断り、人が引き取れば作る", async () => {
+    const f = await Factory.create("live");
+    const token = await claimed(f, 4744);
+    const made = { issue: 4744, run: 1, outcome: "pr-created", pull_request: pull(4744) };
+    expect((await done(await appEnv(f), fakeGithub(), made, token)).status).toBe(200);
+    await f.settle();
+    expect(await on(f, "claude/issue-4744-x")).toMatchObject({ status: 409 });
+    await label(f, 4744, ["next:human"]);
+    await f.settle();
+    expect(await on(f, "claude/issue-4744-x")).toMatchObject({ status: 200 });
+  });
+
+  it("オーケストレーターに聞けなければ、作らずに 502", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const fake = fakeGithub();
+    const DIRECTOR = {
+      getByName: () => ({ heldByAi: () => Promise.reject(new Error("DO")) }),
+    };
+    const workerEnv = { ...(await sessionEnv()), DIRECTOR } as unknown as Env;
+    const body = { ...input, head: "claude/issue-4747-x" };
+    const answer = await ask(workerEnv, fake, body, withKey);
+    expect([answer.status, await answer.json()]).toMatchObject([
+      502,
+      { reason: "director-unavailable" },
+    ]);
+    expect(fake.asked).toEqual([]);
+  });
+
+  it("人が作った後は、着手の合図が付いても AI は始めない", async () => {
+    const f = await Factory.create("live");
+    openPull(f, 4745, SHA(1));
+    await label(f, 4745, GO);
+    await f.settle();
+    expect(await f.planOf(4745)).toMatchObject({ phase: "human-driven", run: null });
+    expect(await on(f, "claude/issue-4745")).toMatchObject({ status: 200 });
   });
 });

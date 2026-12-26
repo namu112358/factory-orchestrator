@@ -296,13 +296,15 @@ export function readyCleared(
 
 /**
  * AI がこの Issue を進めているか（人の PR を同じブランチから作らせない）。回が終わった後も、実装の回のあるまとまりは、
- * 人が引き取る（human-driven）まで、AI が PR の直しと人待ちの続きを受け持つ
+ * 人が引き取る（human-driven）まで、AI が PR の直しと人待ちの続きを受け持つ。引き取った後は、終わりを知らせずに落ちた
+ * rereview の回の行が開いたまま残っていても、数えない（この行は期限でも引き取りでも閉じない）
  */
 export function heldByAi(ledger: Ledger, phase: string | null): boolean {
   const opened = ledger.closedAt ?? Number.NEGATIVE_INFINITY;
-  const runs = ledger.runs.filter((r) => r.requestedAt > opened);
-  if (runs.some((r) => r.end === null)) return true;
-  return phase !== "human-driven" && runs.some((r) => r.job === "implement");
+  if (phase === "human-driven") return false;
+  return ledger.runs.some(
+    (r) => r.requestedAt > opened && (r.end === null || r.job === "implement"),
+  );
 }
 
 /** `/owner` の答え。人が止めた回は stale になり、セッションは外へ送る前に降りる */

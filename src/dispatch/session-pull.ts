@@ -22,17 +22,29 @@ const PULL_KEY_HEADER = "x-factory-pull-key";
 const unavailable = (error: string, reason: string) =>
   Response.json({ error, reason }, { status: 503 });
 
-/**
- * 作れない設定・AI が進めている Issue のブランチの答え。作ってよければ null。
- * AI が進めている間は、`/done` の回の確かめを回り込ませず、同じ Issue に 2 つめの PR も作らない
- */
-async function unfit(env: SessionPullEnv, input: SessionPull): Promise<Response | null> {
+/** 作れない設定の答え。作ってよければ null */
+function unfit(env: SessionPullEnv): Response | null {
   if (isPaused(env.DIRECTOR_MODE))
     return unavailable("止めている間なので、PR を作りません", "not-live");
   if (prCreator(env) !== "app") return unavailable("PR を作る App がありません", "no-app");
-  const issue = issueOfBranch(input.pull.head, namingOf(env));
-  if (issue === null || !(await directorOf(env).heldByAi(issue))) return null;
-  const error = `Issue #${issue} は AI が進めているので、PR を作りません。人が引き取るなら、Issue に ${LABELS.human} を付けてから流し直します`;
+  return null;
+}
+
+/**
+ * AI が進めている Issue のブランチの答え。作ってよければ null。
+ * `/done` の回の確かめを回り込ませず、同じ Issue に 2 つめの PR も作らない
+ */
+async function heldAnswer(env: SessionPullEnv, head: string): Promise<Response | null> {
+  const issue = issueOfBranch(head, namingOf(env));
+  if (issue === null) return null;
+  try {
+    if (!(await directorOf(env).heldByAi(issue))) return null;
+  } catch (error) {
+    console.error("AI が進めているかをオーケストレーターに聞けませんでした", { issue }, error);
+    const body = { error: "AI が進めているかを確かめられません", reason: "director-unavailable" };
+    return Response.json(body, { status: 502 });
+  }
+  const error = `Issue #${issue} は AI が進めているので、PR を作りません。人が引き取るなら、Issue に ${LABELS.human} を付け、1 分ほど待ってから流し直します`;
   return reject(Response.json({ error, reason: "held-by-ai" }, { status: 409 }), "held-by-ai");
 }
 
@@ -81,5 +93,5 @@ export async function handleSessionPull(
   if (keyFailure) return rejectJson("認められません", 401, keyFailure);
   const input = parseSessionPull(await request.json().catch(() => null));
   if (input === null) return rejectJson("本文の形が合いません", 400, "bad-shape");
-  return (await unfit(env, input)) ?? (await create(env, input, deps));
+  return unfit(env) ?? (await heldAnswer(env, input.pull.head)) ?? (await create(env, input, deps));
 }
