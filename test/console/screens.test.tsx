@@ -44,6 +44,17 @@ describe("入り口", () => {
     expect(screen.queryByRole("button", { name: "止める" })).toBeNull();
   });
 
+  it("操作で期限切れが分かったときも、ログインの案内に替える", async () => {
+    const expired = { error: "GitHub でログインしてください" };
+    const api = adminApi().on(`PUT ${MODES}`, expired, 401);
+    await openAt("/");
+    const stop = await screen.findByRole("button", { name: "止める" });
+    api.on("GET /api/me", expired, 401);
+    await userEvent.click(stop);
+    expect(await screen.findByRole("link", { name: "GitHub でログイン" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "止める" })).toBeNull();
+  });
+
   it("通信が切れたときは、読み込み直すよう伝える", async () => {
     new FakeApi().install();
     await openAt("/");

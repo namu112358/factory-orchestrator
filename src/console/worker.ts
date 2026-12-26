@@ -4,11 +4,12 @@ import { APP_STATE_COOKIE, finishApp, listCreated, startApp } from "./app-api.ts
 import { clientOf } from "./app-store.ts";
 import { accessConfig } from "./core/access.ts";
 import { accountName } from "./core/manifest.ts";
-import { authorizeUrl, type LoginEnv, whoIs } from "./github-login.ts";
+import { authorizeUrl, type LoginEnv, type Person, whoIs } from "./github-login.ts";
 import { changeMode, listModes } from "./modes-api.ts";
 import { type ApiAnswer, listPorts, type PortsEnv, registerPort, removePort } from "./ports-api.ts";
 import {
   cookieOf,
+  expiryOf,
   openSession,
   sealSession,
   type Session,
@@ -16,6 +17,7 @@ import {
   SESSION_MAX_AGE_SECONDS,
   setCookie,
 } from "./session.ts";
+import { saveView } from "./view.ts";
 
 /**
  * 管理画面の Worker の、門と API（入り口は console/src/server.ts。docs/design/console.md）。
@@ -80,19 +82,41 @@ async function startLogin(request: Request, env: ConsoleEnv, signed: Checked): P
  * 持ち越したアカウントは GitHub に確かめ直していないので、控えの期限は前の控えのままにする
  * （ログインし直し続けて、外されたアカウントに入り続けられないようにする）
  */
-async function accountsWith(
+async function sessionFor(
   request: Request,
-  signed: Checked,
-  who: { login: string; accounts: string[] },
-  now: number,
-): Promise<{ accounts: string[]; until: number | undefined }> {
+  env: ConsoleEnv,
+  at: { signed: Checked; who: Person; now: number },
+): Promise<Session> {
+  const { signed, who, now } = at;
   const before = await openSession(signed.key, cookieOf(request, SESSION_COOKIE), signed.sub, now);
   const same = before?.login.toLowerCase() === who.login.toLowerCase();
-  const carried = same ? before.accounts.filter((name) => !who.accounts.includes(name)) : [];
-  return {
-    accounts: [...new Set([...carried, ...who.accounts])].toSorted(byCodeUnit),
-    until: carried.length > 0 ? before?.exp : undefined,
-  };
+  const kept = same ? before.accounts.filter((name) => !who.repositories.has(name)) : [];
+  const carried = same && kept.length > 0 ? { from: before.view, accounts: kept } : null;
+  const exp = expiryOf(now, carried === null ? undefined : before?.exp);
+  const view = await saveView(env, { repositories: who.repositories, carried, now, exp });
+  const accounts = [...kept, ...who.repositories.keys()].toSorted(byCodeUnit);
+  return { login: who.login, accounts, view, sub: signed.sub, exp };
+}
+
+/** 控えを置いて、画面へ送る。置けなければ、ログインを成り立たせない */
+async function openConsole(
+  request: Request,
+  env: ConsoleEnv,
+  at: { signed: Checked; who: Person; now: number },
+): Promise<Response> {
+  const session = await sessionFor(request, env, at).catch((error: unknown) => {
+    console.error("見られるリポジトリの控えを置けませんでした", error);
+    return null;
+  });
+  if (session === null) {
+    return json(503, {
+      error: "ログインの控えを置けませんでした。マイグレーションを確かめてください",
+    });
+  }
+  return redirect("/", [
+    setCookie(SESSION_COOKIE, await sealSession(at.signed.key, session), SESSION_MAX_AGE_SECONDS),
+    setCookie(STATE_COOKIE, "", 0),
+  ]);
 }
 
 async function finishLogin(
@@ -111,17 +135,7 @@ async function finishLogin(
   const using = await loginEnv(env, signed.key, accountName(state.split(".")[1]));
   const who = await whoIs(using, code, callbackUrl(request), d.fetch);
   if (who === null) return json(502, { error: "GitHub でのログインを確かめられませんでした" });
-  const { accounts, until } = await accountsWith(request, signed, who, d.now());
-  const session = await sealSession(
-    signed.key,
-    { ...who, accounts, sub: signed.sub },
-    d.now(),
-    until,
-  );
-  return redirect("/", [
-    setCookie(SESSION_COOKIE, session, SESSION_MAX_AGE_SECONDS),
-    setCookie(STATE_COOKIE, "", 0),
-  ]);
+  return openConsole(request, env, { signed, who, now: d.now() });
 }
 
 /** GitHub の作成の画面から戻る道。App の値を置いたら、入れる画面へ送る */
