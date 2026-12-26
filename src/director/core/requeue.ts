@@ -3,7 +3,8 @@
  * （Issue #460）。外れた PR は、頭の commit が替わるまで Mergify が列に入れ直さない。直しの回は直すものが無いと push しない
  * ので、係が 1 つの PR に 1 回だけ取り込みを頼む。取り込めない・取り込んでも戻らないときは、人待ち（reopened）にする。
  * 列のテストで落ちた（queueFailed）ときは、取り込みの後は今の直しの流れ（直しの回・上限・人待ち）に任せる。
- * 門のチェックが付かないまま GATE_MISSING_MS が過ぎた PR（列に入る前に止まる）も、同じ 1 回の取り込みで頭を替える（Issue #878）。
+ * 門のチェックが付かないまま GATE_MISSING_MS が過ぎた PR（列に入る前に止まる）も、同じ 1 回の取り込みで頭を替える
+ * （Issue #878）。こちらの人待ちは gate-missing（チェックが遅れて付いたら解けるように、理由を分ける）。
  */
 import { GATE_MISSING_MS, REQUEUE_HOLD_MS } from "../../flow/core/rules.ts";
 import type { Phase } from "../../flow/core/types.ts";
@@ -12,13 +13,15 @@ import type { ObservedPull } from "../../github/core/observe.ts";
 /** 係が取り込みを頼んだ PR と、そのときの頭の commit と時刻（係の時計） */
 export type Requested = { pr: number; sha: string; at: number };
 
+type StuckReason = "reopened" | "gate-missing";
+
 /** 台帳に書くこと（plan.ts の PlanAction の一部と同じ形） */
 type RequeueAction =
   | { type: "update-branch"; issue: number; pr: number; sha: string }
   | {
       type: "wait";
       issue: number;
-      reason: "reopened";
+      reason: StuckReason;
       labelWritten: false;
       run: null;
       sha: string;
@@ -31,7 +34,7 @@ type RequeueAction =
 export type RequeueStep =
   | {
       phase: "review-wait" | "human-wait";
-      wait: "reopened" | null;
+      wait: StuckReason | null;
       nextAt: number | null;
       ledger: RequeueAction[];
     }
@@ -75,20 +78,21 @@ function ownPull(input: RequeueInput, pull: ObservedPull): boolean {
 /** 戻す手が無い。落ちた題なら今の直しの流れに任せ、ほかは人待ち（同じ頭で人が解いたものは出し直さない） */
 function stuck(input: RequeueInput, pull: ObservedPull): RequeueStep | null {
   if (pull.queueFailed || input.actions.some((a) => a.type === "unwait")) return null;
+  const reason: StuckReason = pull.queueLeft ? "reopened" : "gate-missing";
   const opened = input.closedAt ?? Number.NEGATIVE_INFINITY;
   const told = input.waits.some(
-    (w) => w.since > opened && w.reason === "reopened" && w.run === null && w.sha === pull.headSha,
+    (w) => w.since > opened && w.reason === reason && w.run === null && w.sha === pull.headSha,
   );
   if (told) return null;
   const wait: RequeueAction = {
     type: "wait",
     issue: input.issue,
-    reason: "reopened",
+    reason,
     labelWritten: false,
     run: null,
     sha: pull.headSha,
   };
-  return { phase: "human-wait", wait: "reopened", nextAt: null, ledger: [wait] };
+  return { phase: "human-wait", wait: reason, nextAt: null, ledger: [wait] };
 }
 
 /**

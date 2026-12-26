@@ -241,8 +241,17 @@
       "slack": "reopened",
       "humanRelease": true,
       "unlock": "頭の commit が替わった・PR が開いていない・直しが要る・チェックが止まった、のどれか（開き直しで CI が走り直す pending では解かない）",
-      "cause": "係の PR が、チェックは通っているのに Mergify の列に戻っていない。人が閉じて開き直した後に頭の commit が替わっていない（Mergify は新しい commit が積まれるまで列に入れ直さない）か、列から外れた・門のチェック（App のチェック）が付かないまま止まった後に、係の土台の取り込み（1 つの PR に 1 回）でも戻らない・取り込むものが無い",
+      "cause": "係の PR が、チェックは通っているのに Mergify の列に戻っていない。人が閉じて開き直した後に頭の commit が替わっていない（Mergify は新しい commit が積まれるまで列に入れ直さない）か、列から外れた後に、係の土台の取り込み（1 つの PR に 1 回）でも戻らない・取り込むものが無い",
       "todo": "PR のブランチに土台の最新を取り込むか、空でない commit を積む。マージしないなら、PR を閉じるか進め方を Issue に書いて state:needs-help を外す"
+    },
+    {
+      "id": "gate-missing",
+      "kind": "help",
+      "slack": "gate-missing",
+      "humanRelease": true,
+      "unlock": "欠けていた門のチェックが付いて全部通った・頭の commit が替わった・PR が開いていない・直しが要る・チェックが止まった、のどれか",
+      "cause": "係の PR が CI とレビューに通っているのに、門のチェック（rules.ts の GATE_CHECKS）のどれかが付かず、Mergify の列に入れない。係の土台の取り込み（1 つの PR に 1 回）でも付かないか、取り込むものが無い",
+      "todo": "付いていないチェックの App とワークフローの状態を確かめて流し直すか、PR のブランチに土台の最新を取り込む（空でない commit でもよい）。マージしないなら、PR を閉じるか進め方を Issue に書いて state:needs-help を外す"
     },
     {
       "id": "pr-merged",
@@ -302,8 +311,13 @@
     },
     {
       "id": "reopened",
-      "text": "係の PR が Mergify の列に戻っていない（開き直した・列から外れた・門のチェックが付かない）",
+      "text": "係の PR が Mergify の列に戻っていない（開き直した・列から外れた）",
       "action": "PR のブランチに土台の最新を取り込むか、空でない commit を積む"
+    },
+    {
+      "id": "gate-missing",
+      "text": "係の PR に、必須の App のチェック（SonarQube Cloud・Socket）が付かない",
+      "action": "PR の Checks で付いていないチェックの App とワークフローの状態を確かめて流し直すか、PR のブランチに土台の最新を取り込む"
     },
     {
       "id": "pr-merged",

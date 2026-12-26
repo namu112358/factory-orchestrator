@@ -1,6 +1,6 @@
 /**
  * Issue #878: CI とレビューが通った係の PR に、門のチェック（GATE_CHECKS）のどれかが付かないまま GATE_MISSING_MS が過ぎたら、
- * 土台の取り込み（update-branch）を 1 回だけ頼む。遅れていない・取り込んでも付かないときは人待ち（reopened）。
+ * 土台の取り込み（update-branch）を 1 回だけ頼む。遅れていない・取り込んでも付かないときは人待ち（gate-missing）。
  * 値はすべて作り物。
  */
 import assert from "node:assert/strict";
@@ -56,7 +56,10 @@ const pull = (o: Partial<ObservedPull> = {}): ObservedPull => ({
   ...o,
 });
 
-const observed = (o: Partial<ObservedPull> = {}, labels = WORKING): Observed => ({
+const observed = (
+  o: Partial<ObservedPull> = {},
+  labels: Observed["labels"] = WORKING,
+): Observed => ({
   issue: ISSUE,
   open: true,
   closedAt: null,
@@ -136,11 +139,11 @@ describe("過ぎても付かない", () => {
     assert.ok(!p.actions.some((a) => a.type === "fire"));
   });
 
-  it("遅れていなければ、取り込んでも頭が替わらないので人待ち（reopened）", () => {
+  it("遅れていなければ、取り込んでも頭が替わらないので人待ち（gate-missing）", () => {
     const p = plan(ledger(), observed({ behind: false }), DUE);
     assert.deepEqual(updates(p), []);
     assert.equal(p.phase, "human-wait");
-    assert.equal(p.wait, "reopened");
+    assert.equal(p.wait, "gate-missing");
     assert.ok(p.actions.some((a) => a.type === "labels" && a.add.includes(LABELS.help)));
   });
 
@@ -150,7 +153,7 @@ describe("過ぎても付かない", () => {
     assert.deepEqual(updates(holding), []);
     assert.equal(holding.phase, "review-wait");
     const late = plan(done, observed(), DUE + REQUEUE_HOLD_MS);
-    assert.equal(late.wait, "reopened");
+    assert.equal(late.wait, "gate-missing");
   });
 
   it("取り込んで頭が替わった後も、新しい頭で付かないまま過ぎたら、2 度目は頼まず人待ち", () => {
@@ -165,6 +168,56 @@ describe("過ぎても付かない", () => {
     assert.equal(waiting.phase, "approve-wait");
     const p = plan(done, observed(fresh), later + GATE_MISSING_MS);
     assert.deepEqual(updates(p), []);
+    assert.equal(p.wait, "gate-missing");
+  });
+});
+
+describe("人待ち（gate-missing）の解け方", () => {
+  const WAITED = DUE + HOUR;
+  const HELP = [...WORKING, LABELS.help];
+  const waiting = (reason: "gate-missing" | "reopened" = "gate-missing", releasedAt?: number) =>
+    ledger({
+      waits: [
+        {
+          reason,
+          since: DUE,
+          labelWrittenAt: DUE,
+          releasedAt: releasedAt ?? null,
+          labelClearedAt: releasedAt ?? null,
+          run: null,
+          sha: SHA_A,
+          toldAt: null,
+        },
+      ],
+    });
+
+  it("同じ頭に遅れて付いて全部通れば、係が解いて Approve 待ちに戻す", () => {
+    const p = plan(waiting(), observed({ gateMissing: [] }, HELP), WAITED);
+    assert.equal(p.phase, "approve-wait");
+    assert.ok(p.actions.some((a) => a.type === "unwait"));
+    assert.ok(p.actions.some((a) => a.type === "labels" && a.remove.includes(LABELS.help)));
+  });
+
+  it("欠けたまま・付いたが流れている間は解かない。付いて落ちたら解いて直しへ", () => {
+    assert.equal(plan(waiting(), observed({}, HELP), WAITED).wait, "gate-missing");
+    const running = { gateMissing: [], ci: { state: "pending", completedAt: null } } as const;
+    assert.equal(plan(waiting(), observed(running, HELP), WAITED).wait, "gate-missing");
+    const red = { gateMissing: [], ci: { state: "failure", completedAt: WAITED } } as const;
+    assert.equal(plan(waiting(), observed(red, HELP), WAITED).phase, "fix-wait");
+  });
+
+  it("頭が替わったら解く", () => {
+    const p = plan(waiting(), observed({ headSha: SHA_B }, HELP), DUE - MIN);
+    assert.equal(p.phase, "approve-wait");
+  });
+
+  it("人が解いた後は、同じ頭では出し直さない", () => {
+    const p = plan(waiting("gate-missing", WAITED), observed({ behind: false }), WAITED + MIN);
+    assert.equal(p.phase, "approve-wait");
+  });
+
+  it("開き直しの人待ち（reopened）は、門のチェックがそろっていても解かない", () => {
+    const p = plan(waiting("reopened"), observed({ gateMissing: [] }, HELP), WAITED);
     assert.equal(p.wait, "reopened");
   });
 });
@@ -182,7 +235,7 @@ describe("頼まないとき", () => {
     it(name, () => {
       const p = plan(ledger(), observed(o), DUE + HOUR);
       assert.deepEqual(updates(p), [], name);
-      assert.notEqual(p.wait, "reopened", name);
+      assert.notEqual(p.wait, "gate-missing", name);
     });
   }
 

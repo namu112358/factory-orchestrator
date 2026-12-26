@@ -364,9 +364,8 @@ describe("DM の問いの文", () => {
     }
   });
 
-  it("列に戻っていない PR の理由（reopened）の文が、DM と毎時のまとめに出る。すること は DM に出る（Issue #225・#353・#460・#878）", () => {
-    const line =
-      "係の PR が Mergify の列に戻っていない（開き直した・列から外れた・門のチェックが付かない）";
+  it("列に戻っていない PR の理由（reopened）の文が、DM と毎時のまとめに出る。すること は DM に出る（Issue #225・#353・#460）", () => {
+    const line = "係の PR が Mergify の列に戻っていない（開き直した・列から外れた）";
     assert.equal(REASON_TEXT.reopened, line);
     const dm = dmText({ repository: REPO, issue: 12, title: "直す", reason: "reopened", pr: 34 });
     assert.equal(dm.split("\n")[1], `人の番です（${line}）`);

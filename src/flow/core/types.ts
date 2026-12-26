@@ -92,6 +92,7 @@ export const WAIT_REASONS = [
   "missing",
   "pr-missing",
   "reopened",
+  "gate-missing",
   "pr-merged",
 ] as const;
 
@@ -109,6 +110,7 @@ export const HUMAN_REASONS = [
   "interactive",
   "missing",
   "reopened",
+  "gate-missing",
   "pr-merged",
   "other",
 ] as const;
