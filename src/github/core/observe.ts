@@ -593,6 +593,19 @@ function linkedOf(linked: unknown, issue: number): number | null {
   return linked === undefined ? null : pickLinkedPull(linked, issue);
 }
 
+function checksOf(reads: Reads, naming: Naming): ReturnType<typeof readChecks> {
+  if (reads.checks !== undefined) return readChecks(reads.checks, naming, reads.knownGates);
+  const none: Check = { state: "none", completedAt: null };
+  return {
+    ci: none,
+    review: none,
+    queueFailed: false,
+    queueLeft: false,
+    gateSeen: [],
+    gateMissing: [],
+  };
+}
+
 /**
  * 読まなかった答えの値は none・null・false にする。閉じた・マージされた PR のチェックとレビューは読まない（決めるのに使わない）
  */
@@ -606,18 +619,7 @@ export function observe(reads: Reads, naming: Naming = DEFAULT_NAMING): Observed
   };
   const row = pickPull(reads.pulls, issue.issue, naming);
   if (row === null) return { ...issue, pull: null };
-  const none: Check = { state: "none", completedAt: null };
-  const checks =
-    reads.checks === undefined
-      ? {
-          ci: none,
-          review: none,
-          queueFailed: false,
-          queueLeft: false,
-          gateSeen: [],
-          gateMissing: [],
-        }
-      : readChecks(reads.checks, naming, reads.knownGates);
+  const checks = checksOf(reads, naming);
   const changesRequestedAt =
     reads.reviews === undefined
       ? null
