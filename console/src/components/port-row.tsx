@@ -1,5 +1,12 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Trash2Icon } from "lucide-react";
+import { cn } from "cn";
+import {
+  CircleAlertIcon,
+  CircleCheckIcon,
+  CircleDashedIcon,
+  type LucideIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { useState } from "react";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -7,17 +14,22 @@ import { ErrorNote } from "@/components/error-note";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
-import { type Port, removePort } from "../lib/api.ts";
+import { needsCare, type Port, removePort } from "../lib/api.ts";
 import { formatTime, KIND_WORDS } from "../lib/words.ts";
 
-function lastFire({ current, last }: Port): { text: string; bad: boolean } {
-  if (!current) return { text: "鍵が替わったので、登録し直してください", bad: true };
-  if (last === null) return { text: "登録してから、まだ起動していません", bad: false };
+type Fire = { text: string; tone: string; Icon: LucideIcon };
+
+function lastFire(port: Port): Fire {
+  const { current, last } = port;
+  const bad = { tone: "font-medium text-destructive", Icon: CircleAlertIcon };
+  if (!current) return { text: "鍵が替わったので、登録し直してください", ...bad };
+  if (last === null) {
+    return { text: "登録してから、まだ起動していません", tone: "", Icon: CircleDashedIcon };
+  }
   const status = last.http_status === null ? "" : `（${last.http_status}）`;
-  return {
-    text: `最後の起動: ${formatTime(last.called_at)}　${last.result ?? "結果なし"}${status}`,
-    bad: last.http_status !== null && last.http_status >= 400,
-  };
+  const text = `最後の起動: ${formatTime(last.called_at)}　${last.result ?? "結果なし"}${status}`;
+  if (needsCare(port)) return { text, ...bad };
+  return { text, tone: "[&>svg]:text-success-text", Icon: CircleCheckIcon };
 }
 
 export function PortRow({ account, port }: Readonly<{ account: string; port: Port }>) {
@@ -33,7 +45,7 @@ export function PortRow({ account, port }: Readonly<{ account: string; port: Por
   const fire = lastFire(port);
   const kind = KIND_WORDS[port.kind] ?? port.kind;
   return (
-    <li className="grid gap-2 border-t px-4 py-3">
+    <li className="grid gap-2 border-t px-(--card-spacing) py-3">
       <div className="flex items-start gap-3">
         <div className="grid min-w-0 flex-1 gap-1">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -41,10 +53,13 @@ export function PortRow({ account, port }: Readonly<{ account: string; port: Por
             <Badge variant="outline">{kind}</Badge>
             <Badge variant="outline">{port.slot + 1} 番め</Badge>
           </div>
-          <p className="text-xs text-muted-foreground">
-            {port.login}　トークン …{port.token_tail}　更新 {formatTime(port.updated_at)}
+          <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+            <span>{port.login}</span>
+            <span>トークン …{port.token_tail}</span>
+            <span>更新 {formatTime(port.updated_at)}</span>
           </p>
-          <p className={fire.bad ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
+          <p className={cn("flex gap-1.5 text-xs text-muted-foreground", fire.tone)}>
+            <fire.Icon className="mt-px size-3.5 shrink-0" />
             {fire.text}
           </p>
         </div>

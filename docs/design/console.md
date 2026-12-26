@@ -42,6 +42,9 @@
 - **画面の中身はサーバーで作りません**（`defaultSsr: false`）。サーバーが返すのは、だれにも同じ外枠だけです。人ごとの中身は、ブラウザが API から読みます。登録済みの値が HTML に混ざる道を作らないためです。
 - **CSP を緩めません**。埋め込みの書式は許さず、埋め込みのスクリプトは、要求ごとの nonce を持つ TanStack Start のものだけを許します。書式を差し込む部品（Sonner など）は足しません。
 - **shadcn/ui の部品**（`console/src/components/ui/`）は、使う分だけを残します。足すときは `console/` で `shadcn add` を流します。
+- **見た目の基は、shadcn/ui の公式の dashboard-01**（左のメニューと件数のカード）です。スタイルは Vega、地の色は zinc、主の色は indigo で、2026-12-26 に 3 案を実際の画面で比べて決めました（ほかは、Luma スタイルのカードと、Lyra スタイルの一覧表）。画面が増えても、メニューに 1 行足すだけで収まるためです。
+  - 動かし方の色（動かす・見るだけ・止める）は `console/src/lib/mode.ts` に 1 つだけ置きます。色だけで伝えず、いつも印と言葉を添えます。
+  - 英数字の書体（Geist）は自分の Worker から配り、CSP の `font-src` は `'self'` だけにします。日本語は、ファイルが大きいので端末の書体を使います。
 - **`@cloudflare/vite-plugin` は 1.x** です。2.x は `wrangler.console.jsonc` を読みません。
 - **Void は選びませんでした**（2026-12-26 に公式文書で比べた。作って試してはいない）。強みがこのアプリの形に合わないためです。
   - ログイン: Void は、[Access の検証と GitHub などのログインを併用しないよう案内している](https://void.cloud/guide/auth#cloudflare-access)。アカウントごとに別の GitHub App でログインする形も、固定の設定を前提とする標準から外れる。

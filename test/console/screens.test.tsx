@@ -82,6 +82,58 @@ describe("入り口", () => {
   });
 });
 
+describe("メニュー", () => {
+  it("狭い画面では、ボタンで開き、画面を選ぶと閉じる", async () => {
+    adminApi();
+    const router = await openAt("/", { narrow: true });
+    const open = await screen.findByRole("button", { name: "メニュー" });
+    expect(screen.queryByRole("link", { name: "切り替えの記録" })).toBeNull();
+    await userEvent.click(open);
+    await userEvent.click(await screen.findByRole("link", { name: "切り替えの記録" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(router.state.location.pathname).toBe("/history");
+    expect(screen.getByRole("heading", { name: "切り替えの記録" })).toBeTruthy();
+  });
+
+  it("広い画面では、置いたままにし、ボタンで隠せる。隠した間は、キーボードでも入れない", async () => {
+    adminApi();
+    await openAt("/");
+    const link = await screen.findByRole("link", { name: "切り替えの記録" });
+    expect(link.closest("[inert]")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "メニュー" }));
+    expect(link.closest("[inert]")).not.toBeNull();
+  });
+});
+
+describe("件数", () => {
+  it("動かし方ごとの件数と、直すまで起動できない起動先の数を出す。読めていない数は 0 にしない", async () => {
+    const last = { result: "failed", http_status: 401, called_at: 1_800_000_000_000 };
+    const repositories = ["live", "live", "shadow"].map((mode, i) =>
+      repository({ repository: `Acme/app-${i}`, mode }),
+    );
+    const api = adminApi()
+      .on(`GET ${MODES}`, modesAnswer({ repositories }))
+      .on(
+        `GET ${PORTS}`,
+        portsAnswer({ ports: [portOf({ last }), portOf({ slot: 1, current: false })] }),
+      );
+    const counts = async () => {
+      const cards = await screen.findByRole("region", { name: "件数" });
+      return cards.textContent.replaceAll(/リポジトリ|起動先/gu, " ").trim();
+    };
+    await openAt("/");
+    await waitFor(async () =>
+      expect(await counts()).toBe("動いています2 見るだけ1 止めています0 要確認2"),
+    );
+    cleanup();
+
+    api.on(`GET ${PORTS}`, { error: "起動先を読めません" }, 500);
+    await openAt("/");
+    await screen.findByText("起動先を読めません");
+    await waitFor(async () => expect(await counts()).toMatch(/要確認—$/u));
+  });
+});
+
 describe("リポジトリ", () => {
   it("動かす前の確かめに答えるまで、確かめ済みの要求を送らない", async () => {
     const api = adminApi().on(
@@ -162,8 +214,9 @@ describe("リポジトリ", () => {
         modesAnswer({ admin: false, repositories: [repository({ mode: "live" })] }),
       );
     await openAt("/");
-    expect(await screen.findByText("動いています")).toBeTruthy();
-    expect(screen.getByText("登録した起動先（全員）: 1 件")).toBeTruthy();
+    expect(await screen.findByText("登録した起動先（全員）: 1 件")).toBeTruthy();
+    // 件数のカードの見出しと、リポジトリの印
+    expect(screen.getAllByText("動いています")).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "動かす" })).toBeNull();
     expect(screen.queryByRole("link", { name: "GitHub App" })).toBeNull();
   });
