@@ -560,6 +560,18 @@ describe("G. 実装の PR が Issue に結ぶ形（docs/jobs/implement.md・fix.
   });
 });
 
+describe("PR の本文の見出し（.github/pull_request_template.md・docs/jobs/implement.md）", () => {
+  it("手順に書いた見出しと順が、ひな形と同じ（手順は、ひな形の無いリポジトリの回にも渡る）", () => {
+    const headings = [...read(".github/pull_request_template.md").matchAll(/^## (.+)$/gmu)].map(
+      (match) => `「${match[1]}」`,
+    );
+    assert.ok(headings.length > 0);
+    assert.ok(
+      read("docs/jobs/implement.md").includes(`PR の本文は、${headings.join("")}の順の見出し`),
+    );
+  });
+});
+
 describe("D. 書き込みの結果を残す（core）", () => {
   it("GraphQL の誤り: 最初の誤りの type と、message の先頭 200 文字", () => {
     assert.equal(graphqlError({ data: { x: 1 } }), null);
