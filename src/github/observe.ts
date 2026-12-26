@@ -225,6 +225,18 @@ async function readLinked(
   return page.data;
 }
 
+/** 要求ごとに onRequest を呼び、失敗は ReadError にそろえる */
+function watchRequests(client: ReturnType<typeof githubClient>, onRequest: () => void): void {
+  client.hook.wrap("request", async (request, options) => {
+    onRequest();
+    try {
+      return await request(options);
+    } catch (error) {
+      throw readErrorOf(error, options.url);
+    }
+  });
+}
+
 /**
  * 1 つの Issue の今の姿を読む。Issue（1 回）・その Issue のブランチの PR（`head=` で絞って、ブランチの名前ごとに 1 回。既定の形なら
  * 1 回）と、開いた PR があれば頭の commit のチェック（1 回）とレビュー（1 回）。チェックが通った・CI のチェックが無いときは、
@@ -277,13 +289,8 @@ export async function readObserved(
     timeoutMs: READ_TIMEOUT_MS,
   });
   let calls = 0;
-  client.hook.wrap("request", async (request, options) => {
+  watchRequests(client, () => {
     calls++;
-    try {
-      return await request(options);
-    } catch (error) {
-      throw readErrorOf(error, options.url);
-    }
   });
   try {
     const issueJson = (
