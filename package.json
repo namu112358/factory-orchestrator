@@ -19,7 +19,7 @@
     "test:worker": "vitest run",
     "test:built": "node --run build:console && node --experimental-strip-types --no-warnings --test \"test/built/*.test.ts\"",
     "test:console": "vitest run -c console/vitest.config.ts",
-    "test:coverage": "vitest run --coverage && vitest run -c console/vitest.config.ts --coverage && node --experimental-strip-types --no-warnings --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-coverage-include=\"scripts/**\" --test-coverage-include=\".claude/hooks/**\" --test-reporter=dot --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/node.lcov \"test/core/*.test.ts\" \"test/hooks/*.test.ts\" \"test/scripts/*.test.ts\" && node --run test:rules && node --run test:built",
+    "test:coverage": "vitest run --coverage && vitest run -c console/vitest.config.ts --coverage && node --run build:console && node --experimental-strip-types --no-warnings --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-coverage-include=\"scripts/**\" --test-coverage-include=\".claude/hooks/**\" --test-reporter=dot --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/node.lcov \"test/core/*.test.ts\" \"test/hooks/*.test.ts\" \"test/scripts/*.test.ts\" \"test/built/*.test.ts\" && node --run test:rules",
     "console:demo": "node --experimental-strip-types --no-warnings scripts/console-demo.ts",
     "console:evidence": "node --experimental-strip-types --no-warnings scripts/console-evidence.ts",
     "debt": "node --experimental-strip-types --no-warnings scripts/debt-gate.ts"

@@ -7,7 +7,7 @@ export type Take = { shots: readonly Shot[]; failed?: string };
 export type Pair = { name: string; before: Take; after: Take };
 
 /** 置けると確かめてある長さ（docs/jobs/implement.md の「証拠を付ける」） */
-export const MAX_EVIDENCE_CHARS = 900_000;
+const MAX_EVIDENCE_CHARS = 900_000;
 
 const ENTITIES: Readonly<Record<string, string>> = {
   "&": "&amp;",
@@ -32,10 +32,10 @@ figure{margin:0}figcaption{font-weight:600}h3{margin:20px 0 4px}`;
 function side(title: string, take: Take, step: number): string {
   const shot = take.shots[step];
   const reached = step === take.shots.length && take.failed !== undefined;
-  const missing = `<p>${reached ? `ここでできなくなりました: ${escape(take.failed ?? "")}` : "画像はありません"}</p>`;
+  const reason = reached ? `ここでできなくなりました: ${take.failed}` : "画像はありません";
   const image =
     shot === undefined
-      ? missing
+      ? `<p>${escape(reason)}</p>`
       : `<img alt="${title}: ${escape(shot.label)}" src="data:image/webp;base64,${shot.webp}">`;
   return `<figure><figcaption>${title}</figcaption>${image}</figure>`;
 }
@@ -58,10 +58,9 @@ function section({ name, before, after }: Pair): string {
   return `<h2>${escape(name)}</h2>\n${steps.join("\n")}`;
 }
 
-export function evidencePage(
-  pairs: readonly Pair[],
-  commits: { before: string; after: string },
-): string {
+type Commits = { before: string; after: string };
+
+export function evidencePage(pairs: readonly Pair[], commits: Commits): string {
   const changed = pairs.filter((pair) => !same(pair));
   const kept = pairs.filter(same).map((pair) => escape(pair.name));
   return `<!doctype html>
@@ -73,4 +72,38 @@ ${changed.length === 0 ? "<p>見た目の変わった場面はありません。
 ${kept.length === 0 ? "" : `<h2>変わらなかった場面</h2><p>${kept.join("、")}</p>`}
 </body></html>
 `;
+}
+
+export type Encode = (image: string, scale: number) => Promise<string>;
+
+const SCALES = [0.7, 0.5, 0.35];
+
+/** PR に置ける長さに収まるまで、画像を縮める。それでも長ければ投げる */
+export async function fittingPage(
+  pairs: readonly Pair[],
+  commits: Commits,
+  encode: Encode,
+): Promise<string> {
+  const full = evidencePage(pairs, commits);
+  if (full.length <= MAX_EVIDENCE_CHARS) return full;
+  for (const scale of SCALES) {
+    const shrink = async (taken: Take): Promise<Take> => ({
+      ...taken,
+      shots: await Promise.all(
+        taken.shots.map(async (shot) => ({ ...shot, webp: await encode(shot.webp, scale) })),
+      ),
+    });
+    const smaller = await Promise.all(
+      pairs.map(async ({ name, before, after }) => ({
+        name,
+        before: await shrink(before),
+        after: await shrink(after),
+      })),
+    );
+    const html = evidencePage(smaller, commits);
+    if (html.length <= MAX_EVIDENCE_CHARS) return html;
+  }
+  throw new Error(
+    `長すぎて PR に置けません（${MAX_EVIDENCE_CHARS} 文字まで）。--only で場面を絞る`,
+  );
 }

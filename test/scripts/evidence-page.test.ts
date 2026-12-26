@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { evidencePage, type Take } from "../../scripts/evidence-page.ts";
+import { evidencePage, fittingPage, type Take } from "../../scripts/evidence-page.ts";
 
 const commits = { before: "aaa", after: "bbb" };
 const take = (...webps: string[]): Take => ({
@@ -64,5 +64,18 @@ describe("変更前と変更後の証拠", () => {
   it("どの場面も変わらなければ、そう書く", () => {
     const html = evidencePage([{ name: "同じ", before: take("A"), after: take("A") }], commits);
     assert.match(html, /見た目の変わった場面はありません/u);
+  });
+
+  it("長すぎるときは、置ける長さに収まるまで画像を縮め、収まらなければ投げる", async () => {
+    const pairs = [
+      { name: "大きい", before: take("A".repeat(600_000)), after: take("B".repeat(600_000)) },
+    ];
+    const shrink = (image: string, scale: number): Promise<string> =>
+      Promise.resolve(image.slice(0, Math.round(image.length * scale * scale)));
+    const html = await fittingPage(pairs, commits, shrink);
+    assert.ok(html.length > 500_000 && html.length <= 900_000, String(html.length));
+    assert.equal(await fittingPage([], commits, shrink), evidencePage([], commits));
+    const stuck = (image: string): Promise<string> => Promise.resolve(image);
+    await assert.rejects(fittingPage(pairs, commits, stuck), /長すぎて/u);
   });
 });
