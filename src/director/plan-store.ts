@@ -36,6 +36,7 @@ export type IssueRow = {
   overlap_with: string | null;
   blocked_by: number | null;
   auto_skip: string | null;
+  linked_hold: number | null;
   excluded: number | null;
 };
 
@@ -130,36 +131,49 @@ function createPlanTables(sql: PlanSql): void {
   `);
 }
 
-function addPlanColumns(sql: PlanSql): void {
+/** plan_issues に後から足した 1 列ずつの列（前の版の DO の SQLite にも足す）。並びは足した順 */
+const PLAN_COLUMNS: readonly (readonly [name: string, type: string])[] = [
   // approval_id: Approve 待ちの入りの ID（D1 の approval_waits の行。入るたびに作り、出たら消す）
-  const columns = sql.exec("SELECT * FROM plan_issues LIMIT 0").columnNames;
-  if (!columns.includes("approval_id")) {
-    sql.exec("ALTER TABLE plan_issues ADD COLUMN approval_id TEXT");
-  }
+  ["approval_id", "TEXT"],
   // labels_at: ラベルの書き込みを送った時刻（書き終えないまま LABEL_RESEND_MS を過ぎたら、送り直す）
-  if (!columns.includes("labels_at")) {
-    sql.exec("ALTER TABLE plan_issues ADD COLUMN labels_at INTEGER");
-  }
+  ["labels_at", "INTEGER"],
   // conflict_sha: 前の見直しで土台との衝突を読んだ頭の commit（衝突していないと読んだら NULL）・conflict_rechecks: 衝突が計算中で
   // 続けて読み直した回数
-  if (!columns.includes("conflict_sha")) {
-    sql.exec("ALTER TABLE plan_issues ADD COLUMN conflict_sha TEXT");
-  }
-  if (!columns.includes("conflict_rechecks")) {
-    sql.exec("ALTER TABLE plan_issues ADD COLUMN conflict_rechecks INTEGER NOT NULL DEFAULT 0");
-  }
+  ["conflict_sha", "TEXT"],
+  ["conflict_rechecks", "INTEGER NOT NULL DEFAULT 0"],
   // update_key: 係が最後に土台の取り込みを頼んだ PR・頭の commit・時刻（core/requeue.ts。消さない）
-  if (!columns.includes("update_key")) {
-    sql.exec("ALTER TABLE plan_issues ADD COLUMN update_key TEXT");
-  }
+  ["update_key", "TEXT"],
   // note_run: refined-interactive を受けた回（決まった文のコメントを 1 回書くまで残す）
-  if (!columns.includes("note_run")) {
-    sql.exec("ALTER TABLE plan_issues ADD COLUMN note_run INTEGER");
-  }
+  ["note_run", "INTEGER"],
   // queue_rank: 関門の待ちの並びの順（core/plan.ts の Plan.rank）。前の版の行は NULL（core/gate.ts の UNRANKED として数える）
-  if (!columns.includes("queue_rank")) {
-    sql.exec("ALTER TABLE plan_issues ADD COLUMN queue_rank INTEGER");
+  ["queue_rank", "INTEGER"],
+];
+
+/** touch の組の後に足した列 */
+const HOLD_COLUMNS: readonly (readonly [name: string, type: string])[] = [
+  // blocked_by: 前提の Issue が開いていて着手を止めたときの、開いている前提の数（core/plan.ts の Plan.blockedBy）
+  ["blocked_by", "INTEGER"],
+  // auto_skip: 自動で拾える新しい Issue を、書いた人で拾わなかった理由（core/plan-ledger.ts の Planned。GET /state に出す）
+  ["auto_skip", "TEXT"],
+  // linked_hold: 閉じる言葉でこの Issue を指す人の PR があるので起動しなかったときの、その PR の番号（core/plan-ledger.ts の Planned）
+  ["linked_hold", "INTEGER"],
+  // excluded: 実装しない種類なので着手を止めた（core/plan.ts の Plan.excluded）
+  ["excluded", "INTEGER"],
+];
+
+function addColumns(
+  sql: PlanSql,
+  have: readonly string[],
+  columns: readonly (readonly [string, string])[],
+): void {
+  for (const [name, type] of columns) {
+    if (!have.includes(name)) sql.exec(`ALTER TABLE plan_issues ADD COLUMN ${name} ${type}`);
   }
+}
+
+function addPlanColumns(sql: PlanSql): void {
+  const columns = sql.exec("SELECT * FROM plan_issues LIMIT 0").columnNames;
+  addColumns(sql, columns, PLAN_COLUMNS);
   // touch: 触るファイル（JSON の配列。分からなければ NULL）・touch_sha: PR の変更ファイルを読んだ頭の commit（見積もりなら NULL）・
   // touch_live: 動いている（開いた PR がある・実装の回が動いている）・overlap_with: 重なりで着手を止めている Issue（JSON の配列）。
   // core/overlap.ts
@@ -169,18 +183,7 @@ function addPlanColumns(sql: PlanSql): void {
       ALTER TABLE plan_issues ADD COLUMN touch_live INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE plan_issues ADD COLUMN overlap_with TEXT`);
   }
-  // blocked_by: 前提の Issue が開いていて着手を止めたときの、開いている前提の数（core/plan.ts の Plan.blockedBy）
-  if (!columns.includes("blocked_by")) {
-    sql.exec("ALTER TABLE plan_issues ADD COLUMN blocked_by INTEGER");
-  }
-  // auto_skip: 自動で拾える新しい Issue を、書いた人で拾わなかった理由（core/plan-ledger.ts の Planned。GET /state に出す）
-  if (!columns.includes("auto_skip")) {
-    sql.exec("ALTER TABLE plan_issues ADD COLUMN auto_skip TEXT");
-  }
-  // excluded: 実装しない種類なので着手を止めた（core/plan.ts の Plan.excluded）
-  if (!columns.includes("excluded")) {
-    sql.exec("ALTER TABLE plan_issues ADD COLUMN excluded INTEGER");
-  }
+  addColumns(sql, columns, HOLD_COLUMNS);
   // answered_at: 答え待ちに、問いより後の人の答えのコメントが届いた時刻（core/plan.ts の WaitRow.answeredAt）
   const waits = sql.exec("SELECT * FROM plan_waits LIMIT 0").columnNames;
   if (!waits.includes("answered_at")) {

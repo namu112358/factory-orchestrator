@@ -10,7 +10,7 @@
 - D1 のマイグレーション（`0006_pre_live.sql`）は、Issue #13 の版の Worker を（影でも）デプロイする**前**に当てます。後だと、新しい列に書けず、指揮の記録が溜まります。
 - 同じ値を 2 か所に置く鍵が 4 つあります（下の「値の対応」）。値そのものは、この文書にもファイルにも書きません。
 - 試しの Issue を 1 つ流し、`GET /state` と D1 の 6 つの表で、起動・着手・終わり・OpenTelemetry の記録がそろうことを確かめます。
-- 止めるときは、`DIRECTOR_MODE` を `shadow` に戻してデプロイします。キューに残った依頼と写しは、外へ出ません。急ぐときは、配り直さずに `paused` にします（[6. 止め方](#6-止め方) の 4）。
+- 止めるときは、`DIRECTOR_MODE` を `shadow` に戻してデプロイします。キューに残った依頼と写しは、外へ出ません。急ぐときは、配り直さずに `paused` にします（[6. 止め方](#6-止め方) の 5）。
 
 ## 1. 前提
 
@@ -42,13 +42,13 @@
 誤りやすい所:
 
 - URL は、どれも `https://` から書きます。
-- 台帳のリポジトリでは、URL に `/r/<owner>/<repo>` の頭まで入れます。値の表と綴りの決まりは [add-repository.md](add-repository.md) の「台帳に足す」の 4 にあります。
+- URL にリポジトリの頭（`/r/<owner>/<repo>`）は入れません。環境は Worker ごとに 1 つで、同じ Worker が見るリポジトリの Routine で使い回します（[add-repository.md](add-repository.md) の「台帳に足す」の 4）。
 - Worker を替えたら、環境変数だけでなく、1 の許可するホストと 2 の秘密の値のホストも、新しい Worker のものに替えます。
 - `FACTORY_SIGNAL_URL`・`FACTORY_SIGNAL_KEY` は、フックの知らせを足すまで要りません。
 
 | 名前                                  | 値                                                       | 読むもの                                |
 | ------------------------------------- | -------------------------------------------------------- | --------------------------------------- |
-| `FACTORY_WORKER_URL`                  | Worker の URL（`https://` から、末尾の `/` なし）        | 指示文（`/claim`・`/done` の送り先）    |
+| `FACTORY_WORKER_URL`                  | Worker の URL（`https://` から、末尾の `/` なし）        | 指示文（`claim_url` の確かめ）・フック  |
 | `FACTORY_CLAIM_KEY`                   | `/claim` の鍵（下の「値の対応」。札に移す間だけ）        | 前の指示文と、札の無いときのフック      |
 | `FACTORY_SIGNAL_URL`                  | Worker の URL（フックを有効にするときだけ）              | フック（`.claude/hooks/notify.mjs`）    |
 | `FACTORY_SIGNAL_KEY`                  | フックの知らせの鍵（フックを有効にするときだけ）         | フック（`X-Factory-Signal-Key` で送る） |
@@ -60,7 +60,7 @@
 | `OTEL_EXPORTER_OTLP_PROTOCOL`         | `http/json`                                              | 同上                                    |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`         | `<Worker の URL>/otlp`（送り手が `/v1/logs` などを足す） | 同上                                    |
 
-- 指示文が読む送り先の名前は `FACTORY_WORKER_URL` です（`/claim` の URL は、指示文が `$FACTORY_WORKER_URL/claim` と組み立て、`/fire` の本文の `claim_url` と同じかを確かめる）。
+- 指示文が読む送り先の名前は `FACTORY_WORKER_URL` です（`/fire` の本文の `claim_url` が、この URL の直下か、その下の `/r/<repository>/` にあるかを確かめる）。
 - フックの知らせは、環境に `FACTORY_SIGNAL_URL`・`FACTORY_SIGNAL_KEY` を置くまで送られません（[setup.md](setup.md) の「フックの知らせを有効にする」）。
 
 ### 値の対応（同じ値を 2 か所に置くもの）
@@ -194,11 +194,12 @@ ORDER BY c.issue, c.run, e.name;
    - キューに残っていた起動の依頼は、`/fire` を呼ばずに捨てます（`routine_fire_attempts` に `dropped-shadow` で残る）。ラベルの写しも、GitHub に書かずに捨てます。
    - もう起動したセッションは止まりません。そのセッションの `/claim`・`/done` は、今までどおり受けます（`/done` の `pull_request` で、指揮の App が PR も作ります）。止めるときは、Routine の画面でセッションを止めます。
 3. 急ぐときは、Routine のトリガーを無効にします。人ごとの口に控えがあると（Issue #128）、1 つのトリガーが 4xx を返しても、指揮は次の口で起動します。止めるときは、その人の口のトリガーをすべて無効にし、登録の無い人の Issue も止めるなら既定の口のトリガー（`ROUTINE_FIRE_URL` と `ROUTINE_FIRE_PORTS_DEFAULT` の控え）もすべて無効にします。どの口も 4xx を返せば、指揮はすぐに起動をあきらめて人の番にします（5xx なら、口ごとに 5 回やり直した後か、起動を待つ上限の 1 時間の後）。秘密の値 `ROUTINE_FIRE_PORTS_<ログイン名>` を消しても止まりません（その人は登録の無い人になり、既定の口で起動する）。口の移り方は `docs/design/routines.md` の「次の口に移るとき」。
-4. 配り直さずに、動いているセッションごと急いで止めるときは、止め札（`DIRECTOR_MODE` を `paused`）を使います。
+4. 台帳のリポジトリ（[repositories.md](../design/repositories.md)）を 1 つだけ止める・影に戻すときは、管理画面（[console.md](console.md)）の「リポジトリの動かし方」で `paused`・`shadow` にします。配り直しは要らず、30 秒ほどで効きます。台帳のリポジトリは、行の `mode` が Worker の `DIRECTOR_MODE` より先に立つので、次の止め札では止まりません（`GET /health` は `paused` と答えるのに、行が `live` のリポジトリは起動と書き込みを続ける）。全部を止めるときは、止め札に加えて、台帳のリポジトリを 1 つずつ `paused` にします。
+5. 配り直さずに、動いているセッションごと急いで止めるときは、止め札（`DIRECTOR_MODE` を `paused`）を使います。
    1. Cloudflare の画面で、配った Worker ごとに `DIRECTOR_MODE` を `paused` に書き換えて保存します。保存で同じコードの新しい版が出て、数秒で効きます。
    2. 同じ Worker の GitHub の環境の Variables の `WORKER_VAR_DIRECTOR_MODE` も `paused` にします。配りは GitHub の環境の値で上書きするので、忘れると次の版で動き出します。
    3. Mergify の画面で、マージの列を凍結します（係はマージを止めません）。
-   4. `GET /health` の `mode` が `paused` になったことを確かめます。
+   4. `GET /health` の `mode` が `paused` になったことを確かめます。台帳のリポジトリは、管理画面の「リポジトリの動かし方」で、どれも `paused` になったことを確かめます（4 のとおり、止め札だけでは止まらない）。
    5. 効くこと: 2 の影の止め方に加えて、`/owner` はどのセッションにも `stale` と答え（owner-guard のフックが、動いているセッションの push と PR の操作を断る）、`/claim` は取らせず、`/done` の `pull_request` では PR を作らずに 503（`not-live`）で断ります。フックは係に届かない・答えが遅いと通すので、動いているセッションを確実に止めるには、Routine の画面でセッションを止めます。
    6. 戻すときは、画面ではなく、GitHub の環境の `WORKER_VAR_DIRECTOR_MODE` を `live`（か `shadow`）にして Deploy で配ります。画面でシークレットを保存したら `DIRECTOR_MODE` が `live` から `shadow` に戻ったことがある（[cloudflare-factory-poc.md](../results/cloudflare-factory-poc.md)。原因は未確認）ので、画面は止める向きだけに使います。
 

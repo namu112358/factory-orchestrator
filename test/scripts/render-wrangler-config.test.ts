@@ -45,7 +45,7 @@ const errorsOf = (env: Env): string[] => {
 
 const missing = (name: string): string =>
   name === "WORKER_VAR_GITHUB_REPOSITORY"
-    ? `${name} が無い（WORKER_VAR_GITHUB_APP_ID を置けば、無くてよい）`
+    ? `${name} が無い（WORKER_VAR_GITHUB_APP_ID か WORKER_VAR_GITHUB_ACCOUNT を置けば、無くてよい）`
     : `${name} が無い`;
 
 describe("parseJsonc", () => {
@@ -589,6 +589,25 @@ describe("valuesOf（ワークフローが渡す環境の Secrets・Variables）
     assert.ok(r.ok);
     assert.equal(r.config.vars["GITHUB_REPOSITORY"], "");
     assert.deepEqual(r.names.requiredVars, []);
+  });
+
+  it("管理画面から App を作る Worker は、アカウントの名前と口の秘密鍵だけで配れる（リポジトリも App の ID も置かない）", () => {
+    const bare = without(FULL, "WORKER_VAR_GITHUB_REPOSITORY");
+    const r = renderConfig(base(), {
+      ...bare,
+      WORKER_VAR_GITHUB_ACCOUNT: "example-owner",
+      WORKER_SECRET_FIRE_PORTS_PRIVATE_KEY: "example-not-a-real-key",
+    });
+    assert.ok(r.ok);
+    assert.equal(r.config.vars["GITHUB_REPOSITORY"], "");
+    assert.equal(r.config.vars["GITHUB_ACCOUNT"], "example-owner");
+    assert.ok(!("GITHUB_APP_ID" in r.config.vars));
+    assert.deepEqual(r.names.requiredVars, []);
+    // 口の秘密鍵だけでは、何を見る Worker かが決まらない
+    assert.deepEqual(
+      errorsOf({ ...bare, WORKER_SECRET_FIRE_PORTS_PRIVATE_KEY: "example-not-a-real-key" }),
+      [missing("WORKER_VAR_GITHUB_REPOSITORY")],
+    );
   });
 
   it("値の誤りで止まるときも、名前（置き場の一覧に使う）は返す", () => {

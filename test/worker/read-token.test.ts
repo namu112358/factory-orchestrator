@@ -6,9 +6,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { syncLabels } from "../../src/dispatch/labels.ts";
 import {
+  appFrom,
   appJwt,
   appOwner,
   forgetReadTokens,
+  mintAppToken,
   readToken,
   writeToken,
   type WriteTokenEnv,
@@ -33,7 +35,8 @@ const fake = (
     const url = String(input instanceof Request ? input.url : input);
     const headers = new Headers(input instanceof Request ? input.headers : init?.headers);
     const authorization = String(headers.get("authorization"));
-    if (!authorization.startsWith("Bearer ey")) {
+    // Octokit は JWT（3 つに区切られたトークン）を bearer で送る
+    if (!/^bearer ey/iu.test(authorization)) {
       wrote.push(authorization);
       return Promise.resolve(Response.json([]));
     }
@@ -233,5 +236,27 @@ describe("写しの受け手", () => {
     expect(api.asked).toEqual([]);
     const { GITHUB_WRITE_TOKEN } = workerVars as Env & WriteTokenEnv;
     expect(api.wrote).toEqual([`token ${GITHUB_WRITE_TOKEN}`]);
+  });
+});
+
+describe("mintAppToken が GitHub に届かないとき", () => {
+  it.each([
+    ["届かない", new TypeError("network down")],
+    ["時間切れ", new DOMException("timed out", "AbortError")],
+  ])("%s ときは、インストールを HTTP 0 で読めなかったとする", async (_name, error) => {
+    const target = appFrom({
+      idName: "GITHUB_APP_ID",
+      keyName: "GITHUB_APP_PRIVATE_KEY",
+      appId: "12345",
+      pem: await pem(),
+      repository: "example-owner/example-app",
+      api: undefined,
+    });
+    expect(target).not.toBeNull();
+    if (target === null) return;
+    const fetcher = (() => Promise.reject(error)) as typeof fetch;
+    expect(await mintAppToken(target, fetcher, NOW)).toBe(
+      "見るリポジトリに App が入っているかを読めません（HTTP 0）",
+    );
   });
 });

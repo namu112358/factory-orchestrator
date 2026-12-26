@@ -75,7 +75,7 @@ export const PLAN_COALESCE_MS = 2_000;
 const encoder = new TextEncoder();
 let seq = 0;
 
-async function sign(secret: string, body: string): Promise<string> {
+export async function sign(secret: string, body: string): Promise<string> {
   const key = await crypto.subtle.importKey(
     "raw",
     encoder.encode(secret),
@@ -720,6 +720,7 @@ export async function clearRecords(): Promise<void> {
       "plan_shadow",
       "comment_writes",
       "pull_people_writes",
+      "local_findings",
     ].map((table) => env.DB.prepare(`DELETE FROM ${table}`)),
   );
 }

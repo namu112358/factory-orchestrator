@@ -11,6 +11,7 @@ import {
   readTokenRequest,
   appOwnerOf,
   installationIdOf,
+  installationPermissionsOf,
   jwtOf,
   jwtSigningInput,
   pkcs8Of,
@@ -90,6 +91,17 @@ describe("答えの読み方", () => {
     assert.equal(appOwnerOf({ owner: { login: "" } }), null);
     assert.equal(appOwnerOf({ owner: null }), null);
     assert.equal(appOwnerOf(undefined), null);
+  });
+
+  it("そのアカウントのインストールの権限（大文字小文字は見ない。入っていない・形が違えば null）", () => {
+    const list = [
+      { account: { login: "elsewhere" }, permissions: { issues: "read" } },
+      { account: { login: "Example-Org" }, permissions: { issues: "write" } },
+    ];
+    assert.deepEqual(installationPermissionsOf(list, "example-org"), { issues: "write" });
+    assert.equal(installationPermissionsOf(list, "nobody"), null);
+    assert.equal(installationPermissionsOf([{ account: { login: "nobody" } }], "nobody"), null);
+    assert.equal(installationPermissionsOf({ message: "Bad credentials" }, "example-org"), null);
   });
 
   it("トークンと期限", () => {

@@ -21,9 +21,10 @@ import {
 } from "../../repository/core/naming.ts";
 /**
  * GitHub の今の姿を、REST の答えの JSON から読む。出来事は使わない（出来事は「この Issue を見直せ」という合図だけにする）。
- * 本文・題・コメントの文は読まない。
+ * 本文・題・コメントの文は読まない（PR の本文の閉じる言葉だけは linked.ts が読む）。
  */
 import { ownPull } from "./github.ts";
+import { pickLinkedPull } from "./linked.ts";
 import {
   type CheckRun,
   checkRunShape,
@@ -102,6 +103,8 @@ export type AuthorTrust = "trusted" | "outside" | "unverified";
  * pull: Issue のブランチの PR のうち、いちばん新しい開いた PR。開いた PR が無ければ、いちばん新しい PR。
  * blockedBy: 開いている前提の Issue（GitHub の Issue の依存の blocked by）の数。無ければ 0 と読む
  * authorTrust: 書いた人の信頼（自動のリファインメントで拾うかだけに使う）。observe は必ず入れる。無ければ unverified として扱う（拾わない）
+ * linkedPull: 枝の形に合わない、同じリポジトリの枝の開いた PR のうち、本文の閉じる言葉でこの Issue を指す、いちばん新しいもの
+ * （linked.ts。needsLinkedRead のときだけ読む。読まなかった・無ければ null か無い）
  */
 export type Observed = {
   issue: number;
@@ -114,6 +117,7 @@ export type Observed = {
   blockedBy?: number;
   pull: ObservedPull | null;
   authorTrust?: AuthorTrust;
+  linkedPull?: number | null;
 };
 
 const STATUS_CATEGORIES = [
@@ -566,7 +570,14 @@ export type Reads = {
   writers?: ReadonlySet<string>;
   /** Issue を書いた人（authorToAsk）の書き込みの権限。聞かなかった・聞けなければ無いか null */
   authorWriter?: boolean | null;
+  /** `GET /pulls?state=open` の答え（linked.ts の needsLinkedRead のときだけ読む） */
+  linked?: unknown;
 };
+
+/** 開いた PR の一覧を読まなかった見直しでは、人の PR は無いとする */
+function linkedOf(linked: unknown, issue: number): number | null {
+  return linked === undefined ? null : pickLinkedPull(linked, issue);
+}
 
 /**
  * 読まなかった答えの値は none・null・false にする。閉じた・マージされた PR のチェックとレビューは読まない（決めるのに使わない）
@@ -574,7 +585,11 @@ export type Reads = {
 export function observe(reads: Reads, naming: Naming = DEFAULT_NAMING): Observed | null {
   const base = readIssue(reads.issue);
   if (base === null) return null;
-  const issue = { ...base, authorTrust: authorTrustOf(reads.issue, reads.authorWriter) };
+  const issue = {
+    ...base,
+    authorTrust: authorTrustOf(reads.issue, reads.authorWriter),
+    linkedPull: linkedOf(reads.linked, base.issue),
+  };
   const row = pickPull(reads.pulls, issue.issue, naming);
   if (row === null) return { ...issue, pull: null };
   const none: Check = { state: "none", completedAt: null };

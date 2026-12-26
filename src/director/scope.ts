@@ -1,3 +1,4 @@
+import { carryStoredPorts, withStoredApp } from "../dispatch/ports.ts";
 import { namesRepository, OWN_DIRECTOR } from "../repository/core/registry.ts";
 import { lookupScope } from "../repository/scope.ts";
 import { RunFloors } from "./run-floors.ts";
@@ -64,14 +65,18 @@ export class DirectorScope {
 
   private async rescope(name: string, repository: string, now: number): Promise<void> {
     if (this.scopedAt !== 0 && now - this.scopedAt < RESCOPE_MS) return;
-    const base = this.base();
+    const raw = this.base();
+    // 管理画面から作った App で動く Worker は、App の鍵も D1 から重ねる
+    const base = await withStoredApp(raw, now);
     const found = await lookupScope(base, repository);
     this.scopedAt = now;
     if (found.unavailable && (this.scoped !== null || name === OWN_DIRECTOR)) return;
     if (found.env === null)
       console.error("台帳にリポジトリの行が無いので、止め札として動きます", name);
     const paused = { ...base, GITHUB_REPOSITORY: repository, DIRECTOR_MODE: "paused" };
+    // 口の帳面は、関門と起動のたびに待たずに読むので、D1 に登録した口は、ここで読んで重ねておく
+    const env = await carryStoredPorts(found.env ?? (paused as unknown as Env), this.scoped);
     // 行の無い環境変数のリポジトリは、控えずに Worker の環境変数を毎回読む
-    this.scoped = found.env === base ? null : (found.env ?? (paused as unknown as Env));
+    this.scoped = env === raw ? null : env;
   }
 }

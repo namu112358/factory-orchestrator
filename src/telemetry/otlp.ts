@@ -4,8 +4,9 @@ import type { IssueTurnEvent } from "../github/core/github.ts";
 import { handOver } from "../ingest/forward.ts";
 import { checkKey } from "../ingest/ingest.ts";
 import { rejectJson } from "../ingest/rejection.ts";
+import { scopedRoute } from "../repository/core/registry.ts";
 import { repositoryOf } from "../repository/repository.ts";
-import { directorOf } from "../repository/scope.ts";
+import { directorOf, scopeOfSession } from "../repository/scope.ts";
 import { type AxiomEnv, type SessionLookup, sendAxiom } from "./axiom.ts";
 import type { SessionRun } from "./core/axiom.ts";
 import {
@@ -43,6 +44,25 @@ const json = (body: unknown, status = 200) => Response.json(body, { status });
 async function sha256Hex(text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return new Uint8Array(digest).toHex();
+}
+
+type Sessioned = { sessionId: string | null; ccrSessionId?: string | null };
+
+/**
+ * 頭（`/r/<owner>/<name>`）の無い受け口に届いた記録を、そのセッションが回を取ったリポジトリのものにする（Routine の環境の
+ * 送り先を、Worker ごとに 1 つで済ませる）。1 回の送信は 1 つのセッションのものなので、まとめて 1 つのリポジトリに決める。
+ * 引けなければ（`/claim` の前・係の仕事でないセッション）、今までどおり環境変数のリポジトリのものとして受ける
+ */
+async function claimedScope(
+  request: Request,
+  env: OtlpEnv,
+  records: readonly Sessioned[],
+): Promise<OtlpEnv> {
+  if (scopedRoute(new URL(request.url).pathname).repository !== null) return env;
+  const ids = records
+    .flatMap((r) => [r.sessionId, r.ccrSessionId ?? null])
+    .filter((id): id is string => id !== null);
+  return (await scopeOfSession(env, [...new Set(ids)])) ?? env;
 }
 
 async function readOtlp(
@@ -234,15 +254,16 @@ async function metricStatement(
  */
 export async function handleOtlpLogs(
   request: Request,
-  env: OtlpEnv,
+  base: OtlpEnv,
   later?: Later,
 ): Promise<Response> {
-  const read = await readOtlp(request, env);
+  const read = await readOtlp(request, base);
   if ("response" in read) return read.response;
   const receivedAt = Date.now();
   const events = parseLogs(read.input, receivedAt);
   if (events === null) return rejectJson("OTLP の logs の形が合いません", 400, "bad-shape");
   if (events === TOO_MANY) return rejectJson("記録が多すぎます", 413, "too-many");
+  const env = await claimedScope(request, base, events);
 
   const lookup = sessionLookup(env);
   const heartbeats = heartbeatsFrom(events, receivedAt);
@@ -319,15 +340,16 @@ async function sessionHeartbeats(
 
 export async function handleOtlpMetrics(
   request: Request,
-  env: OtlpEnv,
+  base: OtlpEnv,
   later?: Later,
 ): Promise<Response> {
-  const read = await readOtlp(request, env);
+  const read = await readOtlp(request, base);
   if ("response" in read) return read.response;
   const receivedAt = Date.now();
   const points = parseMetrics(read.input, receivedAt);
   if (points === null) return rejectJson("OTLP の metrics の形が合いません", 400, "bad-shape");
   if (points === TOO_MANY) return rejectJson("点が多すぎます", 413, "too-many");
+  const env = await claimedScope(request, base, points);
   const dropped = await writeOrDrop("メトリクスの点", points.length, async (column) =>
     runInBatches(
       env,
@@ -387,15 +409,16 @@ async function spanStatement(
 /** スパンから指揮へは何も渡さない（生存は logs から渡す） */
 export async function handleOtlpTraces(
   request: Request,
-  env: OtlpEnv,
+  base: OtlpEnv,
   later?: Later,
 ): Promise<Response> {
-  const read = await readOtlp(request, env);
+  const read = await readOtlp(request, base);
   if ("response" in read) return read.response;
   const receivedAt = Date.now();
   const spans = parseTraces(read.input, receivedAt);
   if (spans === null) return rejectJson("OTLP の traces の形が合いません", 400, "bad-shape");
   if (spans === TOO_MANY) return rejectJson("スパンが多すぎます", 413, "too-many");
+  const env = await claimedScope(request, base, spans);
   const dropped = await writeOrDrop("スパン", spans.length, async (column) =>
     runInBatches(
       env,

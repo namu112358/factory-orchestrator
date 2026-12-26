@@ -76,6 +76,12 @@ export const ENV_NAMES: readonly EnvName[] = [
     use: "GitHub を読み書きする GitHub App の ID",
   },
   {
+    name: "GITHUB_ACCOUNT",
+    kind: "var",
+    need: "optional",
+    use: "係が見る GitHub のアカウント（GITHUB_APP_ID を置かず、管理画面から作った App で動く Worker に置く）",
+  },
+  {
     name: "GITHUB_APP_PRIVATE_KEY",
     kind: "secret",
     need: "optional",
@@ -164,6 +170,12 @@ export const ENV_NAMES: readonly EnvName[] = [
     need: "optional",
     use: "人ごとの起動の口の並び（ROUTINE_FIRE_PORTS_<ログイン名>）",
     prefix: true,
+  },
+  {
+    name: "FIRE_PORTS_PRIVATE_KEY",
+    kind: "secret",
+    need: "optional",
+    use: "D1 に登録した起動の口を開ける秘密鍵（RSA の JWK）",
   },
   // 変数（wrangler.jsonc の vars。既定の値がある）
   {
@@ -376,7 +388,12 @@ export function isKnownEnvName(name: string): boolean {
  */
 const EITHER: readonly (readonly (readonly string[])[])[] = [
   // GitHub に書く資格（src/github/read-token.ts の writeToken）
-  [["GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY"], ["GITHUB_WRITE_TOKEN"]],
+  [
+    ["GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY"],
+    ["GITHUB_WRITE_TOKEN"],
+    // 管理画面から作った App（D1 の github_apps。src/dispatch/stored-app.ts）
+    ["GITHUB_ACCOUNT", "FIRE_PORTS_PRIVATE_KEY"],
+  ],
 ];
 
 const lackingEither = (present: ReadonlySet<string>): (readonly (readonly string[])[])[] =>

@@ -1,0 +1,27 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "factory-console",
+  "main": "src/console/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "account_id": "00000000000000000000000000000000",
+  "send_metrics": false,
+  "observability": {
+    "logs": { "enabled": true, "invocation_logs": true, "head_sampling_rate": 1 },
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "factory-records",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+    },
+  ],
+  "secrets": {
+    "required": [
+      "ACCESS_TEAM_DOMAIN",
+      "ACCESS_AUD",
+      "CONSOLE_SESSION_KEY",
+      "GITHUB_APP_CLIENT_ID",
+      "GITHUB_APP_CLIENT_SECRET",
+    ],
+  },
+}
