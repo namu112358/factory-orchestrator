@@ -107,6 +107,22 @@ const claudeSchema = v.object({
 });
 export type Claude = v.InferOutput<typeof claudeSchema>;
 
+const labelWriteSchema = v.object({
+  repository: v.string(),
+  mode,
+  /** 台帳に設定が無ければ null（本体の Worker の環境の値で決まる） */
+  write: v.nullable(v.boolean()),
+  changed_by: v.nullable(v.string()),
+  changed_at: v.nullable(v.number()),
+});
+export type LabelWrite = v.InferOutput<typeof labelWriteSchema>;
+
+const labelWritesSchema = v.object({
+  admin: v.boolean(),
+  repositories: v.array(labelWriteSchema),
+});
+export type LabelWrites = v.InferOutput<typeof labelWritesSchema>;
+
 const standingSchema = v.object({
   issue: v.number(),
   title: v.string(),
@@ -203,6 +219,12 @@ export const claudeQuery = (account: string) =>
     queryFn: async () => v.parse(claudeSchema, await request(accountPath(account, "claude"))),
   });
 
+export const labelWritesQuery = (account: string) =>
+  queryOptions({
+    queryKey: ["account", account, "labels"],
+    queryFn: async () => v.parse(labelWritesSchema, await request(accountPath(account, "labels"))),
+  });
+
 export const appsQuery = queryOptions({
   queryKey: ["apps"],
   queryFn: async () => v.parse(appsSchema, await request("/api/apps")),
@@ -238,6 +260,11 @@ export const saveClaudeKey = (account: string, key: string): Promise<unknown> =>
 
 export const removeClaudeKey = (account: string): Promise<unknown> =>
   request(accountPath(account, "claude"), { method: "DELETE", body: {} });
+
+export const saveLabelWrite = (
+  account: string,
+  body: { repository: string; write: boolean },
+): Promise<unknown> => request(accountPath(account, "labels"), { method: "PUT", body });
 
 export type AppRequest = { account: string; personal: boolean; confirmed: boolean };
 
