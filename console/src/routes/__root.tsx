@@ -58,7 +58,7 @@ function Console() {
       {me.isPending && <p className="p-6 text-muted-foreground">読み込んでいます…</p>}
       {me.isError && shown === undefined && <SignedOut error={me.error} />}
       {shown !== undefined && (
-        <ConsoleFrame login={shown.login} accounts={shown.accounts}>
+        <ConsoleFrame login={shown.login} accounts={shown.accounts} others={shown.others}>
           <ErrorNote error={me.error} />
           <Outlet />
         </ConsoleFrame>

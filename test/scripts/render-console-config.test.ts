@@ -48,6 +48,20 @@ describe("管理画面の配りの設定", () => {
     assert.ok(!placeholder.ok, "仮の ID のままでは作らない");
   });
 
+  it("ほかのアカウントの App の値は、形が違えば作らない（値は出さない）", () => {
+    const placed = (value: string) =>
+      renderConsoleConfig(base, { ...env, CONSOLE_SECRET_GITHUB_APP_CLIENTS: value }, D1);
+    const good = placed("Acme:Iv1.a:secret-a\nother:Iv1.b:secret-b\n");
+    assert.ok(good.ok);
+    assert.doesNotMatch(JSON.stringify(good.config), /secret-a/u);
+    for (const value of ["acme:Iv1.a", "acme:Iv1.a:secret-a:x", "a:b:c,a:d:e", "{}"]) {
+      const bad = placed(value);
+      assert.ok(!bad.ok, value);
+      assert.equal(bad.errors.length, 1);
+      assert.doesNotMatch(bad.errors.join("\n"), /secret-a|Iv1/u);
+    }
+  });
+
   it("要る値の一覧は、wrangler.console.jsonc の secrets.required と同じ", () => {
     const required = (base as { secrets: { required: string[] } }).secrets.required;
     assert.deepEqual(required, [...CONSOLE_VALUES.required]);

@@ -75,7 +75,7 @@ describe("入り口", () => {
   });
 
   it("入れるアカウントが無い人には、使える人の条件を出す", async () => {
-    adminApi().on("GET /api/me", { login: "dev-a", accounts: [] });
+    adminApi().on("GET /api/me", { login: "dev-a", accounts: [], others: [] });
     await openAt("/");
     expect(await screen.findByText("入れるアカウントがありません")).toBeTruthy();
   });
@@ -132,6 +132,21 @@ describe("アカウントの切り替え", () => {
     await userEvent.click(await screen.findByRole("menuitemradio", { name: "other" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(bar.getByText("other")).toBeTruthy();
+  });
+
+  it("まだ入っていないアカウントは、そのアカウントの App でのログインへ送る", async () => {
+    adminApi().on("GET /api/me", { login: "dev-a", accounts: ["acme"], others: ["third"] });
+    await openAt("/");
+    await userEvent.click(await screen.findByRole("button", { name: "アカウント: acme" }));
+    const link = await screen.findByRole("menuitem", { name: "third にログイン" });
+    expect(link.getAttribute("href")).toBe("/auth/login?account=third");
+  });
+
+  it("入れるアカウントが 1 つも無くても、ログインすれば入れるアカウントを選べる", async () => {
+    adminApi().on("GET /api/me", { login: "dev-a", accounts: [], others: ["third"] });
+    await openAt("/");
+    await userEvent.click(await screen.findByRole("button", { name: "アカウントを選ぶ" }));
+    expect(await screen.findByRole("menuitem", { name: "third にログイン" })).toBeTruthy();
   });
 
   it("広い画面では、メニューを畳んだときだけ、上の帯に今のアカウントを出す", async () => {

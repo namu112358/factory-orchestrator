@@ -5,7 +5,12 @@ const MODES = ["shadow", "live", "paused"] as const;
 export type Mode = (typeof MODES)[number];
 const mode = v.picklist(MODES);
 
-const meSchema = v.object({ login: v.string(), accounts: v.array(v.string()) });
+const meSchema = v.object({
+  login: v.string(),
+  accounts: v.array(v.string()),
+  /** まだ入っていない、そのアカウントの GitHub App でログインすれば入れるアカウント */
+  others: v.array(v.string()),
+});
 
 const lastSchema = v.object({
   result: v.nullable(v.string()),

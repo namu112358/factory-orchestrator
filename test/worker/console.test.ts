@@ -95,7 +95,7 @@ describe("GitHub でのログイン", () => {
     const a = await signIn("code-a");
     expect(a.status).toBe(302);
     const me = await call("/api/me", a);
-    expect(await me.json()).toEqual({ login: "Dev-A", accounts: ["acme"] });
+    expect(await me.json()).toEqual({ login: "Dev-A", accounts: ["acme"], others: [] });
     expect(a.cookie, "控えに GitHub のトークンを入れない").not.toContain("gh-code-a");
   });
 
@@ -105,6 +105,7 @@ describe("GitHub でのログイン", () => {
     expect(await (await call("/api/me", helper)).json()).toEqual({
       login: "helper",
       accounts: ["helper"],
+      others: [],
     });
     expect((await call(PORTS, helper)).status, "一覧").toBe(403);
     expect((await call(PORTS, { ...helper, method: "PUT", body: port() })).status, "登録").toBe(
@@ -799,12 +800,76 @@ describe("GitHub App を作る（App Manifest）", () => {
     expect(await (await call("/api/me", { ...second })).json()).toEqual({
       login: "Dev-A",
       accounts: ["acme"],
+      others: [],
     });
     const third = await signIn("code-admin", "access-y", { account: "acme" });
     const again = await signIn("code-admin", "access-y", { cookie: third.cookie });
     expect(
       ((await (await call("/api/me", again)).json()) as { accounts: string[] }).accounts,
     ).toEqual(["acme", "other"]);
+  });
+});
+
+describe("環境の値に置いた、ほかのアカウントの App でのログイン", () => {
+  const two = () => consoleEnv({ GITHUB_APP_CLIENTS: "Acme:Iv1.acme-env:env-secret, broken" });
+  const me = async (who: Call) => (await call("/api/me", { ...who, env: two() })).json();
+
+  it("まだ入っていないアカウントとして名前だけを返し、名指しのログインで、その App を使って足す", async () => {
+    const first = await signIn("code-outsider", "access-z", { env: two() });
+    const listed = await call("/api/me", { ...first, env: two() });
+    const body = await listed.text();
+    expect(JSON.parse(body)).toEqual({
+      login: "outsider",
+      accounts: ["elsewhere"],
+      others: ["acme"],
+    });
+    expect(body).not.toMatch(/Iv1|secret/u);
+
+    exchanges.length = 0;
+    const added = await signIn("code-outsider-acme", "access-z", {
+      account: "acme",
+      cookie: first.cookie,
+      env: two(),
+    });
+    expect(exchanges).toEqual([{ client_id: "Iv1.acme-env", client_secret: "env-secret" }]);
+    expect(added.location, "足したアカウントを選んだ姿で開く").toBe("/?account=acme");
+    expect(await me(added)).toEqual({
+      login: "outsider",
+      accounts: ["acme", "elsewhere"],
+      others: [],
+    });
+  });
+
+  it("名指しした App で入れるアカウントに無ければ、選ばずに開く", async () => {
+    const done = await signIn("code-outsider", "access-z", { account: "acme", env: two() });
+    expect(done.location).toBe("/");
+    expect(await me(done)).toEqual({
+      login: "outsider",
+      accounts: ["elsewhere"],
+      others: ["acme"],
+    });
+  });
+
+  it("画面から作った App があるアカウントは、環境の値より、作った App で確かめる", async () => {
+    await env.DB.prepare(
+      `INSERT INTO worker_status (account, facts, checked_at) VALUES ('acme', '{"url":"https://worker.example"}', ?)`,
+    )
+      .bind(NOW)
+      .run();
+    await seed();
+    const boss = await signIn("code-admin");
+    const started = await call("/api/apps", { ...boss, method: "PUT", body: { account: "acme" } });
+    const cookie = cookiePair(started, "__Host-factory-console-app");
+    const state = cookie.slice(cookie.indexOf("=") + 1);
+    await call(`/app/created?code=mcode-acme&state=${state}`, {
+      ...boss,
+      cookie: `${boss.cookie}; ${cookie}`,
+    });
+    exchanges.length = 0;
+    await signIn("code-a", "access-z", { account: "acme", env: two() });
+    expect(exchanges).toEqual([
+      { client_id: "Iv1.acme", client_secret: "test-acme-client-secret" },
+    ]);
   });
 });
 
