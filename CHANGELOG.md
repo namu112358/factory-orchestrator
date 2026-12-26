@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.21.0](https://github.com/namu112358/factory-orchestrator/compare/v0.20.0...v0.21.0) (2026-12-26)
+
+
+### 足したこと
+
+* **console:** PR ごとの費用と、マージの後の結果を見る画面を足す ([#1004](https://github.com/namu112358/factory-orchestrator/issues/1004)) ([957c9cd](https://github.com/namu112358/factory-orchestrator/commit/957c9cd109563f72e648033feff34346abc4b76e))
+* **console:** 推奨するツールが動いているかを、リポジトリごとに出す ([#987](https://github.com/namu112358/factory-orchestrator/issues/987)) ([9731870](https://github.com/namu112358/factory-orchestrator/commit/97318703a08de7da9ff2cb77504902cd88ede17a))
+* **dispatch:** 画面の動きがある変更に、動く証拠を付ける ([#988](https://github.com/namu112358/factory-orchestrator/issues/988)) ([b5ca50c](https://github.com/namu112358/factory-orchestrator/commit/b5ca50c7b41980c17033851a1b8c9c0d9b76d890))
+
+
+### 直したこと
+
+* **console:** 動かし方を切り替えてすぐほかの画面に戻っても、切り替えた後の姿を出す ([#997](https://github.com/namu112358/factory-orchestrator/issues/997)) ([f3c0060](https://github.com/namu112358/factory-orchestrator/commit/f3c006073b41db16f742e04ab487ebdc122c6db7))
+* **director:** 整えの回が付けた next:human が残っていても、next:refine だけで整え直す ([#999](https://github.com/namu112358/factory-orchestrator/issues/999)) ([9ca8dbc](https://github.com/namu112358/factory-orchestrator/commit/9ca8dbcc313cb441fe3706d5eb2064cac1b0ba8c))
+* **dispatch:** 人の PR を Issue のブランチから作れるようにし、AI が進めている間だけ断る ([#973](https://github.com/namu112358/factory-orchestrator/issues/973)) ([803ecb3](https://github.com/namu112358/factory-orchestrator/commit/803ecb38a7a455f414a859584b4dd7394e72b998))
+* **reconcile:** 毎時の仕事で、別の Worker が受け持つリポジトリを回さない ([#1008](https://github.com/namu112358/factory-orchestrator/issues/1008)) ([6ba4408](https://github.com/namu112358/factory-orchestrator/commit/6ba440861b8d411dc1b3bf8d4d039eab185bb11f))
+
 ## [0.20.0](https://github.com/namu112358/factory-orchestrator/compare/v0.19.0...v0.20.0) (2026-12-26)
 
 
