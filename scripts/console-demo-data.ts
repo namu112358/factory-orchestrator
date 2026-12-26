@@ -10,6 +10,8 @@ export const DEMO_TEAM = "https://demo.cloudflareaccess.com";
 /** Worker は `<ここ>/login/oauth/…` を GitHub として使う。人のブラウザは、見本のサーバーがそのまま送り返す */
 export const DEMO_GITHUB = "/demo-github";
 const REPOSITORIES = ["acme/app", "acme/website", "acme/legacy"];
+/** 左上の切り替えから、もう 1 つの App でログインして足すアカウント */
+export const DEMO_SECOND = "demo-second";
 
 export type Row = readonly [sql: string, ...values: (string | number | null)[]];
 
@@ -63,6 +65,11 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
     key.publicJwk,
     AT,
   ],
+  [
+    "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, 'shadow', '{}', ?)",
+    `${DEMO_SECOND}/shop`,
+    AT,
+  ],
   facts(now),
   port("acme/app", "refine", "AB12", key.keyId),
   port("acme/app", "implement", "CD34", key.keyId),
@@ -75,16 +82,22 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
 
 const GITHUB_API = "https://api.github.com";
 
-/** Worker の fetch の相手。GitHub の Web だけは見本のサーバーの下に置くので、送り元の違う道で引く */
-export function demoOutside(accessKey: object): (url: URL) => Response {
+const installation = (id: number, login: string) => ({
+  installations: [{ id, suspended_at: null, account: { login, type: "Organization" } }],
+});
+
+/**
+ * Worker の fetch の相手。GitHub の Web だけは見本のサーバーの下に置くので、送り元の違う道で引く。
+ * `sent` は、要求の中身と認可のヘッダ。どちらの App でログインしたかは、もう 1 つの App の名前があるかで分ける
+ */
+export function demoOutside(accessKey: object): (url: URL, sent?: string) => Response {
   const answers: Readonly<Record<string, unknown>> = {
     [`${DEMO_TEAM}/cdn-cgi/access/certs`]: { keys: [{ ...accessKey, kid: "demo" }] },
     [`${DEMO_GITHUB}/login/oauth/access_token`]: { access_token: "demo" },
     [`${GITHUB_API}/user`]: { login: "demo-user" },
-    [`${GITHUB_API}/user/installations`]: {
-      installations: [
-        { id: 1, suspended_at: null, account: { login: "acme", type: "Organization" } },
-      ],
+    [`${GITHUB_API}/user/installations`]: installation(1, "acme"),
+    [`${GITHUB_API}/user/installations/2/repositories`]: {
+      repositories: [{ full_name: `${DEMO_SECOND}/shop` }],
     },
     [`${GITHUB_API}/user/installations/1/repositories`]: {
       repositories: REPOSITORIES.map((name) => ({ full_name: name })),
@@ -96,9 +109,14 @@ export function demoOutside(accessKey: object): (url: URL) => Response {
       last_id: null,
     },
   };
-  return (url) => {
+  const second: typeof answers = {
+    [`${DEMO_GITHUB}/login/oauth/access_token`]: { access_token: DEMO_SECOND },
+    [`${GITHUB_API}/user/installations`]: installation(2, DEMO_SECOND),
+  };
+  return (url, sent = "") => {
     const place = url.pathname.startsWith(DEMO_GITHUB) ? "" : url.origin;
-    const answer = answers[`${place}${url.pathname}`];
+    const path = `${place}${url.pathname}`;
+    const answer = (sent.includes(DEMO_SECOND) ? second[path] : undefined) ?? answers[path];
     if (answer !== undefined) return Response.json(answer);
     console.error(`見本の管理画面は、外へつなぎません: ${url.origin}${url.pathname}`);
     return Response.json({ error: "見本では使えません" }, { status: 502 });

@@ -55,6 +55,7 @@ describe("見本の管理画面", () => {
     assert.deepEqual(await (await ask("/api/me")).json(), {
       login: "demo-user",
       accounts: ["acme"],
+      others: ["demo-second"],
     });
 
     assert.equal(await modeOf("acme/app"), "live");
@@ -74,6 +75,22 @@ describe("見本の管理画面", () => {
     const mine = ports.find((port) => port.repository === "acme/website");
     assert.equal(mine?.token_tail, "EF56");
     assert.ok(ports.length === 3 && ports.every((port) => port.current));
+  });
+
+  it("もう 1 つの App でログインすると、前のアカウントを残したまま、足したアカウントで開く", async () => {
+    const signedIn = cookie;
+    const start = await ask("/auth/login?account=demo-second");
+    const state = start.headers.getSetCookie()[0]?.split(";")[0] ?? "";
+    const approved = await ask(start.headers.get("location") ?? "");
+    cookie = `${signedIn}; ${state}`;
+    const done = await ask(approved.headers.get("location") ?? "");
+    keep(done);
+    assert.equal(done.headers.get("location"), "/?account=demo-second");
+    assert.deepEqual(await (await ask("/api/me")).json(), {
+      login: "demo-user",
+      accounts: ["acme", "demo-second"],
+      others: [],
+    });
   });
 
   it("画面と、そのスクリプトを返す", async () => {

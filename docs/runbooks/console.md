@@ -24,6 +24,7 @@ node scripts/generate-fire-ports-key.ts | gh secret set WORKER_SECRET_FIRE_PORTS
 | `CONSOLE_SECRET_CONSOLE_SESSION_KEY`      | ログインの控えに署名する鍵。32 文字以上の乱数（`openssl rand -base64 48`）              |
 | `CONSOLE_SECRET_GITHUB_APP_CLIENT_ID`     | GitHub App の Client ID（App の設定の General）                                         |
 | `CONSOLE_SECRET_GITHUB_APP_CLIENT_SECRET` | GitHub App の Client secret（同じ画面の Generate a new client secret）                  |
+| `CONSOLE_SECRET_GITHUB_APP_CLIENTS`       | 任意。2 つめからのアカウントの、手で作った GitHub App の値（5）                         |
 | `CONSOLE_SECRET_ACCESS_TEAM_DOMAIN`       | `https://<チームの名前>.cloudflareaccess.com`（4 で分かる）                             |
 | `CONSOLE_SECRET_ACCESS_AUD`               | Access のアプリケーションの AUD（4 で分かる）                                           |
 | `CONSOLE_SECRET_CONSOLE_ADMINS`           | 任意。全員の口を見て消せる人の、GitHub のログイン名（コンマ区切り）                     |
@@ -46,6 +47,8 @@ Access の値（4）は、Worker の URL が決まってから分かります。
 ## 5. GitHub App に、帰り先を足す
 
 GitHub App の設定の General → Callback URL に、`https://<管理画面の Worker の URL>/auth/callback` を足します。「Request user authorization (OAuth) during installation」は入れません。
+
+手で作った App を持つアカウントがほかにもあれば、その App にも同じ Callback URL を足し、Client ID と Client secret を、管理画面の環境の `CONSOLE_SECRET_GITHUB_APP_CLIENTS` に `<アカウント>:<Client ID>:<Client secret>` の形で置きます（2 つ以上なら、改行かコンマで並べる）。配ると、左上の切り替えに、そのアカウントが「ログイン」と付いて出ます。画面から作った App（8）には要りません。
 
 ## 6. 確かめる
 

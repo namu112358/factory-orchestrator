@@ -15,7 +15,14 @@ import { buffer } from "node:stream/consumers";
 import { createTestHarness } from "wrangler";
 
 import { readArgs } from "./args.ts";
-import { DEMO_GITHUB, DEMO_TEAM, demoOutside, demoRows, type Row } from "./console-demo-data.ts";
+import {
+  DEMO_GITHUB,
+  DEMO_SECOND,
+  DEMO_TEAM,
+  demoOutside,
+  demoRows,
+  type Row,
+} from "./console-demo-data.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const AUD = "demo-aud";
@@ -110,6 +117,7 @@ export async function startDemo({ port = 0 }: { port?: number } = {}): Promise<D
     CONSOLE_ADMINS: "demo-user",
     GITHUB_APP_CLIENT_ID: "demo",
     GITHUB_APP_CLIENT_SECRET: "demo",
+    GITHUB_APP_CLIENTS: `${DEMO_SECOND}:${DEMO_SECOND}:demo`,
     GITHUB_WEB_URL: `${origin}${DEMO_GITHUB}`,
   };
   const configPath = join(ROOT, "console", "dist", "server", "wrangler.json");
@@ -124,8 +132,11 @@ export async function startDemo({ port = 0 }: { port?: number } = {}): Promise<D
   try {
     await server.listen();
     const outside = demoOutside(gate.publicKey);
-    globalThis.fetch = (input, init) =>
-      Promise.resolve(outside(new URL(new Request(input, init).url)));
+    globalThis.fetch = async (input, init) => {
+      const asked = new Request(input, init);
+      const sent = `${asked.headers.get("authorization") ?? ""} ${await asked.text()}`;
+      return outside(new URL(asked.url), sent);
+    };
     const worker = server.getWorker();
     await worker.applyD1Migrations("DB");
     const { DB: db } = (await worker.getEnv()) as { DB: Database };
