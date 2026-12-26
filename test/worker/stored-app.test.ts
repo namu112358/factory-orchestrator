@@ -185,7 +185,7 @@ describe("D1 に登録した GitHub App", () => {
 });
 
 describe("App を作った・作り直した直後の Webhook", () => {
-  /** 係の Worker の受け口へ、その秘密の値で署名して送る */
+  /** 本体の Worker の受け口へ、その秘密の値で署名して送る */
   const deliver = async (to: Env, secret: string, event = "ping", payload: object = {}) => {
     const body = JSON.stringify(payload);
     const request = new Request("https://worker.example/github", {

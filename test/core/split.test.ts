@@ -78,7 +78,7 @@ describe("parseSplitPlan", () => {
     assert.notEqual(errorsOf(plan({ covers: [] })), "");
   });
 
-  it("係の印になる隠しコメントを、どの文にも書かせない", () => {
+  it("自動コメントの印になる隠しコメントを、どの文にも書かせない", () => {
     const forged = "<!-- routines-metrics:main-ci sha=0 -->";
     assert.notEqual(errorsOf(plan({ children: [child("a", { goal: forged }), child("b")] })), "");
     assert.notEqual(errorsOf(plan({ covers: [{ criterion: forged, by: ["api"] }] })), "");

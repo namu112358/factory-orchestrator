@@ -1,6 +1,6 @@
 /**
- * 番に関係のないラベルの付け外し（touch）を、見直しの合図にする。受け口から指揮・キュー・偽の GitHub まで通す。
- * 「人が進めている」Issue でも、関係のないラベルで見直す（まとめで 1 回）。係の書き込みのこだまで回り続けない。
+ * 番に関係のないラベルの付け外し（touch）を、見直しの合図にする。受け口からオーケストレーター・キュー・偽の GitHub まで通す。
+ * 「人が進めている」Issue でも、関係のないラベルで見直す（まとめで 1 回）。自動の書き込みのこだまで回り続けない。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -33,7 +33,7 @@ async function human(
   expect(sent.status).toBe(200);
 }
 
-/** 係の書き込みで変わったラベル（まだ届けていないこだま）を取り出す */
+/** 自動の書き込みで変わったラベル（まだ届けていないこだま）を取り出す */
 function takeEchoes(f: Factory, issue: number): FakeLabelChange[] {
   const taken = f.github.echoes.filter((e) => e.issue === issue);
   for (const e of taken) f.github.echoes.splice(f.github.echoes.indexOf(e), 1);
@@ -55,8 +55,8 @@ const reviews = (issue: number) =>
 const labelWrites = (f: Factory, issue: number) =>
   f.github.writes.filter((w) => w.path.includes(`/issues/${issue}/labels`)).length;
 
-describe("plan の指揮: 番に関係のないラベルで見直す（Issue #188）", () => {
-  /** 係の回が無いのに Issue のブランチに PR が開いている → 人が進めている */
+describe("plan のオーケストレーター: 番に関係のないラベルで見直す（Issue #188）", () => {
+  /** AI の回が無いのに Issue のブランチに PR が開いている → 人が進めている */
   async function humanDriven(f: Factory, issue: number): Promise<void> {
     f.github.pulls.push({
       number: 100 + (issue % 100),
@@ -104,7 +104,7 @@ describe("plan の指揮: 番に関係のないラベルで見直す（Issue #18
     expect(f.fire.fired).toBe(0);
   });
 
-  it("係が書いたラベルのこだまと書き終えの知らせが届いても、見直しと書き込みが増え続けない", async () => {
+  it("書いたラベルのこだまと書き終えの知らせが届いても、見直しと書き込みが増え続けない", async () => {
     const f = await Factory.create("live");
     f.github.labels.set(9883, new Set(GO));
     await f.webhook(issueLabel(9883, "next:implement", f.now));
@@ -113,7 +113,7 @@ describe("plan の指揮: 番に関係のないラベルで見直す（Issue #18
     expect(won).toMatchObject({ claimed: true, job: "implement" });
     await f.settle();
 
-    // 係の書き込み（state:working など）のこだまを届け、収まるまで流す
+    // 自動の書き込み（state:working など）のこだまを届け、収まるまで流す
     const delivered: FakeLabelChange[] = [];
     for (let i = 0; i < 5; i++) {
       const echoes = takeEchoes(f, 9883);
@@ -126,7 +126,7 @@ describe("plan の指揮: 番に関係のないラベルで見直す（Issue #18
       delivered.map((e) => `${e.action}:${e.label}`),
       "番に関係のないラベル（state:working）のこだまを届けた",
     ).toContain("labeled:state:working");
-    expect(takeEchoes(f, 9883), "こだまを届けても、係はもう書かない").toEqual([]);
+    expect(takeEchoes(f, 9883), "こだまを届けても、オーケストレーターはもう書かない").toEqual([]);
 
     const settled = { reviews: await reviews(9883), writes: labelWrites(f, 9883) };
     for (let i = 0; i < 3; i++) {
@@ -134,7 +134,7 @@ describe("plan の指揮: 番に関係のないラベルで見直す（Issue #18
       await f.settle();
     }
     expect(await reviews(9883), "見直しが回り続けない").toBe(settled.reviews);
-    expect(labelWrites(f, 9883), "係の書き込みが増え続けない").toBe(settled.writes);
+    expect(labelWrites(f, 9883), "自動の書き込みが増え続けない").toBe(settled.writes);
     expect(f.fire.fired).toBe(1);
   });
 });

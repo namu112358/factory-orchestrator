@@ -33,7 +33,7 @@ const bash = (command: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
-/** 偽の係。session_id ごとに答えを決める。slow: 答えるまで待つミリ秒 */
+/** 偽の Worker。session_id ごとに答えを決める。slow: 答えるまで待つミリ秒 */
 type Seen = {
   path: string;
   key: string | undefined;
@@ -161,7 +161,7 @@ describe("外へ送るコマンドの見分け（isOutward）", () => {
     }
   });
 
-  it("語を引数や文字列の中に含むだけのコマンド・読むだけのコマンドは、外へ送らない（係に聞かない）", () => {
+  it("語を引数や文字列の中に含むだけのコマンド・読むだけのコマンドは、外へ送らない（Worker に聞かない）", () => {
     for (const c of [
       "ls",
       "",
@@ -194,7 +194,7 @@ describe("外へ送るコマンドの見分け（isOutward）", () => {
   });
 });
 
-describe("係に聞く ID（ownerBody）", () => {
+describe("Worker に聞く ID（ownerBody）", () => {
   it("フックの入力の session_id と、環境変数 CLAUDE_CODE_SESSION_ID を送る。同じなら 1 つ", () => {
     assert.deepEqual(ownerBody({ session_id: "a" }, {}), { session_id: "a" });
     assert.deepEqual(ownerBody({ session_id: "a" }, { CLAUDE_CODE_SESSION_ID: "a" }), {
@@ -219,7 +219,7 @@ const answering = (owner: string) => {
   return { calls, send };
 };
 
-describe("係に聞く先（/claim の答えの done_url の隣）", () => {
+describe("Worker に聞く先（/claim の答えの done_url の隣）", () => {
   const env = { FACTORY_WORKER_URL: "http://factory.invalid/", FACTORY_CLAIM_KEY: KEY };
 
   it("環境の URL に頭が無く、done_url が頭付きなら、頭付きの /owner に聞く（stale なら断る）", async () => {
@@ -297,7 +297,7 @@ describe("係に聞く先（/claim の答えの done_url の隣）", () => {
   });
 });
 
-describe("フックの判定（偽の係を関数で渡す）", () => {
+describe("フックの判定（偽の Worker を関数で渡す）", () => {
   const env = { FACTORY_WORKER_URL: "http://factory.invalid/", FACTORY_CLAIM_KEY: KEY };
   it("stale なら断る。current・unknown なら通す。鍵は口のヘッダで送る", async () => {
     for (const [owner, decision] of [
@@ -316,7 +316,7 @@ describe("フックの判定（偽の係を関数で渡す）", () => {
     }
   });
 
-  it("外へ送らないコマンド・Bash でない道具は、係に聞かずに通す", async () => {
+  it("外へ送らないコマンド・Bash でない道具は、Worker に聞かずに通す", async () => {
     for (const input of [
       bash("ls -la"),
       bash('echo "git push"'),
@@ -332,7 +332,7 @@ describe("フックの判定（偽の係を関数で渡す）", () => {
     }
   });
 
-  it("環境変数が片方でも無ければ、係に聞かずに通す", async () => {
+  it("環境変数が片方でも無ければ、Worker に聞かずに通す", async () => {
     for (const e of [{}, { FACTORY_WORKER_URL: "http://x" }, { FACTORY_CLAIM_KEY: KEY }]) {
       const { calls, send } = answering("stale");
       assert.deepEqual(await decide(bash("git push"), { env: e, send, claim: noClaim }), {
@@ -376,7 +376,7 @@ describe("フックの判定（偽の係を関数で渡す）", () => {
     }
   });
 
-  it("係が落ちている・4xx/5xx・答えの形が違うときは通し、その旨を note に残す（鍵は出さない）", async () => {
+  it("Worker が落ちている・4xx/5xx・答えの形が違うときは通し、その旨を note に残す（鍵は出さない）", async () => {
     const sends = [
       () => Promise.reject(new TypeError("fetch failed")),
       () => Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve({}) }),
@@ -393,7 +393,7 @@ describe("フックの判定（偽の係を関数で渡す）", () => {
   });
 });
 
-describe("フックをプロセスとして動かす（偽の係を HTTP で立てる）", () => {
+describe("フックをプロセスとして動かす（偽の Worker を HTTP で立てる）", () => {
   const factory = fakeFactory({ "old-session": "stale", "live-session": "current" });
   let url = "";
   before(async () => {
@@ -491,7 +491,7 @@ describe("フックをプロセスとして動かす（偽の係を HTTP で立�
     assert.equal(r.code, 2);
   });
 
-  it("ls などは、係に聞かずに 0 で通す（stale のセッションでも）", async () => {
+  it("ls などは、Worker に聞かずに 0 で通す（stale のセッションでも）", async () => {
     const seenBefore = factory.seen.length;
     const r = await runHook(bash("ls -la", { session_id: "old-session" }), {
       FACTORY_WORKER_URL: url,
@@ -508,7 +508,7 @@ describe("フックをプロセスとして動かす（偽の係を HTTP で立�
     assert.equal(factory.seen.length, seenBefore);
   });
 
-  it("係が落ちている・4xx を返すときは、標準エラーに 1 行出して 0 で通す", async () => {
+  it("Worker が落ちている・4xx を返すときは、標準エラーに 1 行出して 0 で通す", async () => {
     const down = await runHook(bash("git push", { session_id: "old-session" }), {
       FACTORY_WORKER_URL: "http://127.0.0.1:9",
       FACTORY_CLAIM_KEY: KEY,

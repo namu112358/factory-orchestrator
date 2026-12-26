@@ -12,17 +12,17 @@
 --   turned_away      取れた回に、後から /claim して取れずに帰した呼び出しの数（2 つめのセッションが起動していた跡）
 --   double_fired     同じ依頼（Issue・回・仕事）で、/fire が 2 回以上セッションを起動したかもしれない数
 --                    （routine_fire_attempts の fired と、結果の分からない NULL を起動に数える）
---   double_requests  同じ Issue・同じ回で、指揮が起動を 2 回以上頼んだ組の数（director_actions の fire。影の間も数えられる）
+--   double_requests  同じ Issue・同じ回で、オーケストレーターが起動を 2 回以上頼んだ組の数（director_actions の fire。影の間も数えられる）
 --   どの Issue・どの回かを見るときは、下の最後の SELECT を `SELECT issue, run, won, lost FROM claims` に替えて流す。
 --
 -- 前提:
---   1. 取れるのは回ごとに 1 つ（指揮が回ごとに 1 行だけ持つ）なので、double_runs は 0 のはず。0 でなければ指揮の誤り。
---   2. /fire の後、結果を指揮に渡す前に受け手が落ちた起動は、結果の分からない行（result が NULL）として残る。
+--   1. 取れるのは回ごとに 1 つ（オーケストレーターが回ごとに 1 行だけ持つ）なので、double_runs は 0 のはず。0 でなければオーケストレーターの誤り。
+--   2. /fire の後、結果をオーケストレーターに渡す前に受け手が落ちた起動は、結果の分からない行（result が NULL）として残る。
 --      double_fired はそれも起動に数える（落ちる前に起動していたかは分からないので、多めに出る）。
 --      実際に 2 つめのセッションが /claim した跡は turned_away で見る。
 --   3. 仕事（job）は分けない。出し直し（implement）も起こし直し（rereview）も同じ数え方。
---   4. 指揮は id で重複を捨てて書くので、D1 に書き直しただけでは増えない。
---   5. 取ったのと同じ session_id の呼び直しは、指揮が取れたものとして答える（src/dispatch/claim-store.ts の reclaim）。
+--   4. オーケストレーターは id で重複を捨てて書くので、D1 に書き直しただけでは増えない。
+--   5. 取ったのと同じ session_id の呼び直しは、オーケストレーターが取れたものとして答える（src/dispatch/claim-store.ts の reclaim）。
 --      session_id の無い呼び出しは、1 つずつ別のセッションに数える。
 WITH
 -- 1 つのリポジトリだけを見るときは、scope の '*' を 'owner/name' に替える（'*' は全部。Issue #135。docs/design/repositories.md）

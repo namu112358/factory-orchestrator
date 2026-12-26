@@ -18,7 +18,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** 合図から実装の回 1 を起動する（まだ取られていない）。指揮は試験ごとの指揮 */
+/** 合図から実装の回 1 を起動する（まだ取られていない）。オーケストレーターは試験ごとに別のもの */
 async function seed(issue: number): Promise<Factory> {
   const f = await Factory.create("live");
   await label(f, issue, GO);
@@ -34,7 +34,7 @@ async function reissue(f: Factory, issue: number): Promise<void> {
   expect(await f.planOf(issue)).toMatchObject({ turn: "ai", run: 2 });
 }
 
-/** Worker の入り口を呼び、waitUntil（断った記録の書き込み）が終わるまで待つ。f を渡すと試験の指揮に向ける */
+/** Worker の入り口を呼び、waitUntil（断った記録の書き込み）が終わるまで待つ。f を渡すと試験のオーケストレーターに向ける */
 async function call(
   path: string,
   body: unknown,

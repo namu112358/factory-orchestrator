@@ -54,8 +54,8 @@ export function handleParentIssue(
 }
 
 /**
- * 閉じた親に開いた子ができたときに、係が閉じた親を開け直す頼みの受け手（積むのは受け口と毎時の突き合わせ）。
- * 親を `GET /issues/{子}/parent` で読み、ほかの条件に当たるときだけ、係が閉じたかを親のコメントで確かめる。
+ * 閉じた親に開いた子ができたときに、自動で閉じた親を開け直す頼みの受け手（積むのは受け口と毎時の突き合わせ）。
+ * 親を `GET /issues/{子}/parent` で読み、ほかの条件に当たるときだけ、自動で閉じたかを親のコメントで確かめる。
  * 親が開いていれば書かないので、同じ頼みを 2 回受けても結果は同じ。影・失敗・ログの扱いは閉じる頼みと同じ
  */
 export function handleParentReopen(
@@ -193,7 +193,7 @@ async function planReopen(call: Call, request: ParentReopenRequest): Promise<Pla
 }
 
 /**
- * 係が閉じたかを確かめる親のコメント（閉じた時刻の少し前から）。ほかの条件に当たらない親では読まず、そのときの結果を返す
+ * 自動で閉じたかを確かめる親のコメント（閉じた時刻の少し前から）。ほかの条件に当たらない親では読まず、そのときの結果を返す
  */
 async function readComments(
   { github: { client, repo }, attempts, d }: Call,

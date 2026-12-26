@@ -13,7 +13,7 @@ import {
 } from "./fire-store.ts";
 import { portBookOf } from "./ports.ts";
 
-/** 指揮が渡すもの。差し替えの口を引けるよう、env・enqueue などは呼ぶたびに指揮から引く */
+/** オーケストレーターが渡すもの。差し替えの口を引けるよう、env・enqueue などは呼ぶたびにオーケストレーターから引く */
 export type FireFlowHost = {
   env(): Env;
   enqueue(record: FireAttemptRecord): void;
@@ -24,13 +24,13 @@ export type FireFlowHost = {
   awaitingFire(request: FireRequest): boolean;
   /** 台帳の回に起動できた時刻を書く */
   fired(request: FireRequest, now: number): void;
-  /** 指揮の数える包み（起動の札を置く） */
+  /** オーケストレーターの数える包み（起動の札を置く） */
   sql: SqlExec;
 };
 
 /**
- * 起動を始めてよいかの決め方と、`/fire` を呼んだ結果の受け方（指揮の beginFire・fireResult のトランザクションの中身）。
- * トランザクションは張らない（呼ぶ側の指揮の RPC の口が張る）
+ * 起動を始めてよいかの決め方と、`/fire` を呼んだ結果の受け方（オーケストレーターの beginFire・fireResult のトランザクションの中身）。
+ * トランザクションは張らない（呼ぶ側のオーケストレーターの RPC の口が張る）
  */
 export class FireFlow {
   private readonly host: FireFlowHost;

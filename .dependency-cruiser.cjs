@@ -17,7 +17,7 @@ const ALLOWED = {
   slack: [...SHARED, "dispatch"],
   reconcile: [...SHARED, "slack"],
   telemetry: [...SHARED, "ingest", "dispatch"],
-  // 管理画面の Worker（係の Worker とは別に配る）。係と同じ暗号で口を書くので、dispatch の暗号だけを読む
+  // 管理画面の Worker（本体の Worker とは別に配る）。オーケストレーターと同じ暗号で口を書くので、dispatch の暗号だけを読む
   console: [...SHARED, "dispatch"],
 };
 

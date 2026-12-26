@@ -1,7 +1,7 @@
 import * as v from "valibot";
 
 /**
- * GitHub App のインストールの出来事（`installation`・`installation_repositories`）から、係が見るリポジトリの足し外しを読む。
+ * GitHub App のインストールの出来事（`installation`・`installation_repositories`）から、対象のリポジトリの足し外しを読む。
  * App を入れたリポジトリを台帳に足し、外したリポジトリを止める（docs/design/repositories.md の「App のインストール」）
  */
 export type InstallationChange = {

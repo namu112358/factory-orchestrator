@@ -71,7 +71,7 @@ type TurnMarks = {
 };
 
 /** 止めた回は、人の操作で先へ進んだ回として superseded */
-/** 係が引き取った実装の回（pr-created）は、/done を受けていないので superseded として残す */
+/** 自動で引き取った実装の回（pr-created）は、/done を受けていないので superseded として残す */
 const END_KIND: Readonly<Record<"expired" | "fire-failed" | "stopped" | "pr-created", RunEndKind>> =
   {
     expired: "expired",

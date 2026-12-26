@@ -1,8 +1,8 @@
-# Mergify の設定（Issue #51・#76）。main に向けた係の PR を、門（CI・Pullfrog の合否・App のチェック）が通ったら squash でマージする。
+# Mergify の設定（Issue #51・#76）。AI が main に向けて作った PR を、門（CI・Pullfrog の合否・App のチェック）が通ったら squash でマージする。
 # 持ち主の PR も、門が通ったら owner の列でマージする（ruleset の更新の制限を bypass せずに入れるため）。ほかの人が出す PR は
 # 自動でマージしない（門は下の main の必須チェックで縛る）。Mergify は draft を入れないので、
-# Ready for Review にすることが「門が通ったらマージしてよい」の合図になる。指揮が draft の PR を作り、頭の commit で門が通ったら係が Ready にする。
-# 指揮は、マージされた出来事（pull_request の closed・merged）を受けて Issue を終わりにする。
+# Ready for Review にすることが「門が通ったらマージしてよい」の合図になる。オーケストレーターが draft の PR を作り、頭の commit で門が通ったら Ready にする。
+# オーケストレーターは、マージされた出来事（pull_request の closed・merged）を受けて Issue を終わりにする。
 # 版の PR（release-please）は自分では入れない。持ち主が `@mergifyio queue` とコメントしたときだけ、release の列でマージする。
 # そのコメントが「この版を配る」判断（docs/runbooks/deploy.md）。ruleset の更新の制限を迂回せずに版を出すため、マージは Mergify がする。
 #
@@ -13,7 +13,7 @@
 # 列に入れる PR に当たる規則を 1 つ置き、CI の check の成功を求める。
 #
 # 門を縛る（Issue #62 の A）。列に入れるのは、このリポジトリのブランチから出た PR（fork を除く）で、
-# 係の bot（指揮が PR を作る GitHub App。src/flow/core/rules.ts の ROUTINE_PR_AUTHOR）と持ち主が作ったものだけ。
+# PR を作る bot（オーケストレーターが PR を作る GitHub App。src/flow/core/rules.ts の ROUTINE_PR_AUTHOR）と持ち主が作ったものだけ。
 # Mergify の設定は変数を読めないので、作者は rules.ts と両方に書く（test/core/harden.test.ts が確かめる）。
 # チェックは、付けた App まで縛る（`@<App の slug>/<チェックの名前>`）。同じ名前のチェックを別の App が付けても数えない。
 # チェックの名前と Pullfrog の slug は src/flow/core/rules.ts の CI_CHECK_NAMES・PULLFROG_CHECK_NAME・PULLFROG_APP_SLUG に合わせる
@@ -75,12 +75,12 @@ merge_protections:
       - check-success=@github-actions/check
       - check-success=@sonarqubecloud/SonarCloud Code Analysis
       - "check-success=@socket-security/Socket Security: Pull Request Alerts"
-  # 係の PR が .github/CODEOWNERS のパス（番人）に当たれば、持ち主の Approve を待つ（Issue #618）。門の本体は default の列の
+  # AI が作った PR が .github/CODEOWNERS のパス（番人）に当たれば、持ち主の Approve を待つ（Issue #618）。門の本体は default の列の
   # queue_conditions で、この規則は待ちを PR のチェックに見せ、人が手で押すマージも止める。GitHub の ruleset の
   # 「Require review from Code Owners」にしないのは、ruleset で Mergify を exempt にしているので Mergify のマージに当たらず、
   # 作者で分けられないので持ち主の PR（持ち主は自分の PR を Approve できない）を止めるため。列にいる間は当てない（Approve は
   # 列の試しの PR に引き継がれない。上の規則と同じ）。パスの正規表現は CODEOWNERS と一致させる（test/core/harden.test.ts）
-  - name: CODEOWNERS に当たる係の PR は持ち主の Approve を待つ
+  - name: CODEOWNERS に当たる AI が作った PR は持ち主の Approve を待つ
     if:
       - base=main
       - head-repo-full-name=namu112358/factory-orchestrator
@@ -98,7 +98,7 @@ merge_protections_settings:
     - -head~=^release-please--
     # このリポジトリのブランチから出た PR だけ（fork から同じ名前のブランチで出した PR を入れない）
     - head-repo-full-name=namu112358/factory-orchestrator
-    # 係の bot が作った PR と、持ち主が出した PR だけ（持ち主の PR は owner の列に入る）
+    # AI が作った PR と、持ち主が出した PR だけ（持ち主の PR は owner の列に入る）
     - or:
         - author=n-factory-orchestrator[bot]
         - author=namu112358
@@ -149,8 +149,8 @@ queue_rules:
     merge_conditions:
       - head-repo-full-name=namu112358/factory-orchestrator
       - author=github-actions[bot]
-  # 持ち主が出す PR。Ready で門が通ったら、Mergify が自分で入れる（default は係の bot の PR だけなので、こちら）。
-  # 係の PR と同じ門を求める。持ち主は自分の PR を Approve できないので、人の Approve は求めない
+  # 持ち主が出す PR。Ready で門が通ったら、Mergify が自分で入れる（default は AI が作った PR だけなので、こちら）。
+  # AI が作った PR と同じ門を求める。持ち主は自分の PR を Approve できないので、人の Approve は求めない
   - name: owner
     merge_method: squash
     queue_conditions:

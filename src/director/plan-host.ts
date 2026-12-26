@@ -83,7 +83,7 @@ type PlanOutbox =
     };
 
 export type PlanHost = {
-  /** 指揮の数える包み（読み書きの行を数える） */
+  /** オーケストレーターの数える包み（読み書きの行を数える） */
   sql: Pick<SqlStorage, "exec">;
   env(): Env;
   now(): number;

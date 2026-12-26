@@ -13,7 +13,7 @@
  * - `POST /repos/{owner}/{repo}/issues/{n}/assignees`（`{ assignees }`）: PR の担当者に足して 201（本物と同じに、`unassignable` の人は
  *   黙って外す）。
  * - `POST /repos/{owner}/{repo}/pulls/{n}/requested_reviewers`（`{ reviewers }`）: レビューを頼んで 201。PR の作者（`author`。
- *   無ければ係の bot）その人なら、本物と同じに 422。
+ *   無ければPR を作る bot）その人なら、本物と同じに 422。
  * - `POST /repos/{owner}/{repo}/issues/{n}/sub_issues`・`.../dependencies/blocked_by`（番号でなく Issue の id を渡す）: 親（`parents`）・
  *   前提（`dependencies`）を結んで 201。もう結んであれば 422。GET で一覧
  *
@@ -75,7 +75,7 @@ export type FakePull = {
    */
   mergeable?: boolean | null;
   mergeableState?: string;
-  /** PR の作者（無ければ係の bot） */
+  /** PR の作者（無ければPR を作る bot） */
   author?: string;
   /** 担当者（POST /issues/{n}/assignees で足す） */
   assignees?: string[];
@@ -93,7 +93,7 @@ export const FAKE_REPOSITORY = "owner/repo";
 
 export const FAKE_INSTALLATION_ID = 77;
 
-/** 係の App のアカウント（コメントと Issue を書く） */
+/** 本体の Worker の App のアカウント（コメントと Issue を書く） */
 const FAKE_BOT = "n-factory-orchestrator[bot]";
 
 /** Issue の id は、番号と取り違えたら分かるようにずらす */
@@ -167,7 +167,7 @@ export class FakeGithub {
   readonly permissionFailures = new Map<string, number>();
   /**
    * 小文字のログイン名。権限を聞くと、呼んだ側の時間切れ（AbortSignal.timeout が切れた）と同じ誤りで、待たずに落とす
-   * （指揮の読む時間切れは 10 秒で、hangNext では試験が長くなるため）
+   * （オーケストレーターの読む時間切れは 10 秒で、hangNext では試験が長くなるため）
    */
   readonly permissionTimeouts = new Set<string>();
   readonly hooks: { id: number; config: { url: string } }[] = [];

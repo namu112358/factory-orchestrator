@@ -3,8 +3,8 @@
 // 入力（session_id・tool_name・tool_input.command）と、断り方（hookSpecificOutput.permissionDecision の "deny" と終了コード 2）は
 // https://code.claude.com/docs/en/hooks.md による。終了コード 2 なら、JSON が読めなくても標準エラーを理由にして断られる。
 //
-// 外へ送るコマンド（git push・PR を作る・変える gh・書き込みの gh api・送りとマージの gh stack）のときだけ、係の `POST /owner` に聞く。
-// stale なら断る。current・unknown・環境変数が無い・係に届かない・答えが遅い（2 秒）なら通す（係の仕事ではないセッションを止めない）。
+// 外へ送るコマンド（git push・PR を作る・変える gh・書き込みの gh api・送りとマージの gh stack）のときだけ、Worker の `POST /owner` に聞く。
+// stale なら断る。current・unknown・環境変数が無い・Worker に届かない・答えが遅い（2 秒）なら通す（自動で起動していないセッションを止めない）。
 // 聞くときは、`/claim` の答え（/tmp/claim.json）の回ごとの札と Issue・回を送る。無ければ、共有の合言葉（FACTORY_CLAIM_KEY。移す間だけ）。
 
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
@@ -19,7 +19,7 @@ const SESSION_ID = /^[A-Za-z0-9_.:-]{1,200}$/;
 const MAX_DEPTH = 3;
 
 export const DENY_REASON =
-  "この回は古い（係が回を進めた）。何も送らずに終える。push・PR の作成と変更・/done をしない。";
+  "この回は古い（新しい回に進んだ）。何も送らずに終える。push・PR の作成と変更・/done をしない。";
 
 /** PR を作る・変える `gh pr` の動作 */
 const PR_WRITES = new Set(["create", "edit", "merge", "ready", "close", "reopen", "comment", "review"]);
@@ -46,7 +46,7 @@ const GH_API_BODY = /^(-f|-F|--field|--raw-field|--input)(=|$)|^-[fF]./;
 
 /**
  * シェルのコマンドを、単純なコマンドの語の並びに分ける。ヒアドキュメントの中身も、行ごとのコマンドとして見る
- * （多めに見つけても、係に 1 回聞くだけで、断るのは stale のときだけ。見落とすほうを避ける）。引用符（' と "）・\ の逃がしを解く。
+ * （多めに見つけても、Worker に 1 回聞くだけで、断るのは stale のときだけ。見落とすほうを避ける）。引用符（' と "）・\ の逃がしを解く。
  * ; & | 改行 ( ) と、"…" の中でも動く $( と ` は区切りにする（置き換えの中のコマンドも 1 つのコマンドとして見る）。
  * '…' の中は区切らない（シェルは動かさない）。シェルの完全な読み手ではない（外へ送る語を見つけるための目安）。
  * @param {string} text
@@ -310,7 +310,7 @@ export function sendsCommits(command) {
 export const isCommitPush = (words) => matchesCommand(words, COMMITS_BY_NAME, 0);
 
 /**
- * 係に聞くセッションの ID（フックの入力の session_id と、環境変数 CLAUDE_CODE_SESSION_ID）。形が合わないものは使わない
+ * Worker に聞くセッションの ID（フックの入力の session_id と、環境変数 CLAUDE_CODE_SESSION_ID）。形が合わないものは使わない
  * @param {any} input
  * @param {Record<string, string | undefined>} env
  */
@@ -391,7 +391,7 @@ export function originRepository(dir = process.cwd()) {
 }
 
 /**
- * 係の受け口の土台の URL。環境変数の URL（base）がリポジトリの頭（`/r/<owner>/<repo>`）を持たない環境では、作業中の
+ * Worker の受け口の土台の URL。環境変数の URL（base）がリポジトリの頭（`/r/<owner>/<repo>`）を持たない環境では、作業中の
  * リポジトリの頭を足す（環境を Worker ごとに 1 つにしても、回を取ったリポジトリの受け口に聞く）。
  * 頭を足すのは、`/claim` の答えの `done_url` が、その頭の `/done` と一致するときだけ（環境変数のリポジトリの回は、
  * 頭の無い受け口のまま）。送り先は base と `origin` から組み立て、`/claim` の答えのファイル（札が入っている）の中身を
@@ -429,14 +429,14 @@ async function ask(send, url, auth, body) {
       signal: AbortSignal.timeout(TIMEOUT_MS),
       redirect: "error",
     });
-    if (!res?.ok) return { error: `係が ${res?.status ?? "?"} で答えました` };
+    if (!res?.ok) return { error: `Worker が ${res?.status ?? "?"} で答えました` };
     const owner = (await res.json())?.owner;
     return ["current", "stale", "unknown"].includes(owner)
       ? { owner }
-      : { error: "係の答えの形が合いません" };
+      : { error: "Worker の答えの形が合いません" };
   } catch (error) {
     const timedOut = error?.name === "TimeoutError" || error?.name === "AbortError";
-    return { error: timedOut ? "係の答えが遅いです" : "係に届きません" };
+    return { error: timedOut ? "Worker の答えが遅いです" : "Worker に届きません" };
   }
 }
 
@@ -447,7 +447,7 @@ function claimedAnswer(env, deps) {
 }
 
 /**
- * フックの判定。外へ送らないコマンド・送り先が無い・札も合言葉も無いときは、係に聞かない。
+ * フックの判定。外へ送らないコマンド・送り先が無い・札も合言葉も無いときは、Worker に聞かない。
  * @param {any} input フックの標準入力の JSON
  * @param {{ env?: Record<string, string | undefined>, send?: (url: string, init: any) => Promise<any>, claim?: () => any, origin?: () => string | null }} deps
  * @returns {Promise<{ decision: "pass" | "deny", asked: boolean, note?: string }>}
@@ -464,7 +464,7 @@ export async function decide(input, deps = {}) {
   if (!base || (!run && !key)) return { decision: "pass", asked: false };
   const url = scopedBase(base, claim, deps.origin);
   const body = ownerBody(input, env);
-  if (!body) return { decision: "pass", asked: false, note: "セッションの ID が無いので、係に聞かずに通します" };
+  if (!body) return { decision: "pass", asked: false, note: "セッションの ID が無いので、Worker に聞かずに通します" };
   const answer = run
     ? await ask(send, url, { token: run.token, key }, { ...body, issue: run.issue, run: run.run })
     : await ask(send, url, { key }, body);

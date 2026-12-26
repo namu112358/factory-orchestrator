@@ -101,7 +101,7 @@ describe("止める指摘の場面（レビューで見つかったもの）", (
     }
   });
 
-  it("係が一度も見ないうちに閉じた PR（開いた出来事が落ちた）→ この回が作った PR として、PR が閉じた人待ちにする", () => {
+  it("オーケストレーターが一度も見ないうちに閉じた PR（開いた出来事が落ちた）→ この回が作った PR として、PR が閉じた人待ちにする", () => {
     const l = ledger([implemented()], [], { heads: [] });
     const p = plan(
       l,
@@ -142,8 +142,8 @@ describe("止める指摘の場面（レビューで見つかったもの）", (
 });
 
 describe("止める指摘の場面（レビューで見つかったもの）", () => {
-  it("指摘 3: 係の時計が GitHub より遅れていても、Ready の失敗の人待ちは解けない（時刻を比べない）", () => {
-    // 人待ちに入った時刻（係の時計）より、チェックの完了（GitHub の時刻）が 3 秒後に見える
+  it("指摘 3: Worker の時計が GitHub より遅れていても、Ready の失敗の人待ちは解けない（時刻を比べない）", () => {
+    // 人待ちに入った時刻（Worker の時計）より、チェックの完了（GitHub の時刻）が 3 秒後に見える
     const since = T0 + HOUR;
     const l = ledger([implemented()], [waitRow({ reason: "ready-failed", since, sha: "a1" })]);
     const o = observed({
@@ -326,7 +326,7 @@ describe("親のレビューの止める指摘・止めない指摘（cebd40f �
 });
 
 describe("親のレビューの止める指摘・止めない指摘（cebd40f の後）", () => {
-  it("解いた人待ちのラベルを係が外し終えるまでは、残ったラベルを「人が止めた」と読まない", () => {
+  it("解いた人待ちのラベルを外し終えるまでは、残ったラベルを「人が止めた」と読まない", () => {
     const released = waitRow({
       reason: "check-halted",
       since: T0 + HOUR,

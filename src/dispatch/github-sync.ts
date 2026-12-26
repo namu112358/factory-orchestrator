@@ -57,13 +57,13 @@ async function handleIssueKind(message: Message<unknown>, env: Env, d: Deps): Pr
 
 /**
  * GitHub への写しの受け手（GitHub の REST API）。
- * 書く前に指揮に聞き（beginLabel）、もっと新しい写しがある・もう書いた写しは捨てる。同じ Issue の別の写しを書いている間は後で受け直す。
- * 書き終えたら（書けなくても）指揮に知らせる（endLabel）。いちばん新しい写しだけを書くので、
+ * 書く前にオーケストレーターに聞き（beginLabel）、もっと新しい写しがある・もう書いた写しは捨てる。同じ Issue の別の写しを書いている間は後で受け直す。
+ * 書き終えたら（書けなくても）オーケストレーターに知らせる（endLabel）。いちばん新しい写しだけを書くので、
  * 5xx で遅れた古い写しが、新しい写しの後に GitHub を上書きすることはない。
  * 影のときは、live の間に積まれて遅れて届いた写しでも GitHub に書かず、捨てたことを記録（ログ）に残して受け取る。
  * 外すときの 404（もう付いていない）は成功に数え、付けるのは付いていても同じ結果なので、同じ写しを 2 回受けても結果は同じ。
  * 上限と 5xx は遅らせて受け直す。ほかの失敗はやり直しても無駄なので、記録して受け取る。
- * あきらめた写しは、指揮に知らせて `GET /state` に出す（人待ちにはしない。人待ちの写しも、同じ理由で書けないことが多いため）。
+ * あきらめた写しは、オーケストレーターに知らせて `GET /state` に出す（人待ちにはしない。人待ちの写しも、同じ理由で書けないことが多いため）。
  * 書き終えないまま時間が過ぎた写しは、次の見直しで送り直す。
  * 結果は、受け取るたびに D1 の github_writes に残す（後回しにした受け取りは残さない）。
  * 同じキューに積まれる Slack の押しは、dispatch が slack を読めない（モジュールの向き）ので、呼ぶ側が `slackPress` で渡す
@@ -107,7 +107,7 @@ async function syncOne(
   try {
     begin = await director.beginLabel(sync);
   } catch (error) {
-    console.error("指揮に写してよいかを聞けませんでした", message.id, error);
+    console.error("オーケストレーターに写してよいかを聞けませんでした", message.id, error);
     message.retry({ delaySeconds: DEFAULT_RETRY_AFTER_SECONDS });
     return;
   }
@@ -139,7 +139,7 @@ async function syncOne(
     await director.endLabel(sync, result === "written", result === "gave-up");
   } catch (error) {
     // 書く手の印は LABEL_LEASE_MS で切れる。書けた印が残らないだけなので、写しは受け取ってよい
-    console.error("書き終えたことを指揮に知らせられませんでした", message.id, error);
+    console.error("書き終えたことをオーケストレーターに知らせられませんでした", message.id, error);
   }
   await recordWrite(env, {
     ...record,

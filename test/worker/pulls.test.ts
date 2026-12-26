@@ -1,5 +1,5 @@
 /**
- * PR・PR の版・チェック・レビューの表を、受け口から指揮・D1 まで、端から端まで流す。
+ * PR・PR の版・チェック・レビューの表を、受け口からオーケストレーター・D1 まで、端から端まで流す。
  * 外は偽の /fire と偽の GitHub だけ（test/worker/support/factory.ts）。Pullfrog の本文は短い作り物。
  */
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
@@ -364,7 +364,7 @@ describe("起票 → 実装 → PR → チェックが落ちる → 直し → �
       changed_files: 6,
     });
 
-    // 4 つの表は、github_events から作り直せる（作り直しの問い合わせの答えが、指揮が書いた行と同じ）
+    // 4 つの表は、github_events から作り直せる（作り直しの問い合わせの答えが、オーケストレーターが書いた行と同じ）
     expect((await env.DB.prepare(rebuildPulls).all()).results).toEqual(
       await tableRows("pull_requests", "pr"),
     );
@@ -491,7 +491,7 @@ describe("見直しが読まないチェック", () => {
         state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM deliveries").one().n,
     );
 
-  it("受け口が check_results に書き、指揮へは渡さない（同じチェックの ID は 1 行）", async () => {
+  it("受け口が check_results に書き、オーケストレーターへは渡さない（同じチェックの ID は 1 行）", async () => {
     const f = await Factory.create("live");
     const issue = 7960;
     const pr = 7970;
@@ -501,8 +501,8 @@ describe("見直しが読まないチェック", () => {
 
     expect(first.body).toEqual({ stored: true });
     expect(again.body).toEqual({ stored: true });
-    expect(f.received, "指揮へ渡さない").toEqual([]);
-    expect(await deliveries(f), "指揮の配送の表に書かない").toBe(0);
+    expect(f.received, "オーケストレーターへ渡さない").toEqual([]);
+    expect(await deliveries(f), "オーケストレーターの配送の表に書かない").toBe(0);
     expect(await rows("SELECT pr, sha, name, app_slug, conclusion FROM check_results")).toEqual([
       {
         pr,
@@ -515,7 +515,7 @@ describe("見直しが読まないチェック", () => {
     expect(await rows("SELECT COUNT(*) AS n FROM github_events")).toEqual([{ n: 2 }]);
   });
 
-  it("INGEST_FORWARD_ALL_CHECKS が true なら、前のとおり指揮へ渡し、指揮が記録を書く", async () => {
+  it("INGEST_FORWARD_ALL_CHECKS が true なら、前のとおりオーケストレーターへ渡し、そこで記録を書く", async () => {
     const f = await Factory.create("live");
     f.extraVars = { INGEST_FORWARD_ALL_CHECKS: "true" };
     await f.webhook(unread(7961, 7971, f.now));
@@ -528,14 +528,14 @@ describe("見直しが読まないチェック", () => {
     ]);
   });
 
-  it("受け口が D1 に書けなければ、記録を指揮の送り待ちに積み、指揮が書く", async () => {
+  it("受け口が D1 に書けなければ、記録をオーケストレーターの送り待ちに積み、後で書く", async () => {
     const f = await Factory.create("live");
     f.workerDbDown = true;
     const response = await f.webhook(unread(7962, 7972, f.now));
     await f.advance(RETRY_MS);
 
     expect(response.body).toEqual({ stored: true, deferred: true });
-    expect(f.received, "出来事は指揮へ渡さない").toEqual([]);
+    expect(f.received, "出来事はオーケストレーターへ渡さない").toEqual([]);
     expect(await rows("SELECT pr, conclusion FROM check_results")).toEqual([
       { pr: 7972, conclusion: "success" },
     ]);
@@ -574,7 +574,7 @@ describe("D1 への書き込みが失敗しても", () => {
     const pr = 7917;
     await reviewWait(f, issue, pr);
 
-    // 読まないチェックも指揮へ渡す切り替え（既定は、受け口が D1 に直に書き、送り待ちに積まない）
+    // 読まないチェックもオーケストレーターへ渡す切り替え（既定は、受け口が D1 に直に書き、送り待ちに積まない）
     f.extraVars = { INGEST_FORWARD_ALL_CHECKS: "true" };
     f.directorDbDown = true;
     // 数えないチェック（plan が読まない名前）の完了が 60 件届く。どれも事実の記録を送り待ちに積む

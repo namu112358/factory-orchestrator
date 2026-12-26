@@ -122,7 +122,7 @@ describe("待ちの並びの順（queueRank）", () => {
   });
 });
 
-describe("係の PR に人のレビューを頼むか（needsReview）", () => {
+describe("AI が作った PR に人のレビューを頼むか（needsReview）", () => {
   it("危険度が flow.json の review の線（risk:severe）以上なら頼む", () => {
     assert.equal(needsReview(["risk:severe"]), true);
     assert.equal(needsReview(["risk:critical", "priority:p2"]), true);

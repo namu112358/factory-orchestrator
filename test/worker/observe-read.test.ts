@@ -1,5 +1,5 @@
 /**
- * 指揮の見直しの読み（readObserved）と書き手の権限（fetchWriter）が、GitHub に届かない・誤りを返すときに何を返すか。
+ * オーケストレーターの見直しの読み（readObserved）と書き手の権限（fetchWriter）が、GitHub に届かない・誤りを返すときに何を返すか。
  * Issue・PR・トークンはどれも作り物。
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -64,7 +64,7 @@ const answering =
 
 const isIssue = (path: string) => path.endsWith(`/issues/${ISSUE}`);
 
-describe("指揮の見直しの読み（readObserved）", () => {
+describe("オーケストレーターの見直しの読み（readObserved）", () => {
   it("通った・列から外れた PR は、7 回読んで今の姿を返す", async () => {
     const g = passedPull();
     const read = await readObserved(ENV, ISSUE, DEFAULT_NAMING, g.fetch);
@@ -103,7 +103,7 @@ describe("指揮の見直しの読み（readObserved）", () => {
   });
 });
 
-describe("指揮の見直しの読みの誤りの種類", () => {
+describe("オーケストレーターの見直しの読みの誤りの種類", () => {
   it.each([
     [404, {}, "not-found"],
     [429, {}, "rate-limited"],

@@ -1,5 +1,5 @@
 /**
- * 毎時のまとめの、待ちの列と枠の数字。指揮の queueStats() が、置いた Issue の状態と合うか、runDigest が待ちの列だけのときに出し、何も無いときに出さないかを確かめる。
+ * 毎時のまとめの、待ちの列と枠の数字。オーケストレーターの queueStats() が、置いた Issue の状態と合うか、runDigest が待ちの列だけのときに出し、何も無いときに出さないかを確かめる。
  * Slack は呼ばない（知らせのキューに渡した中身を見る）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

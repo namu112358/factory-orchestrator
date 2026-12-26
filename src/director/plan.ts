@@ -1,6 +1,6 @@
 /**
- * 指揮の決め方（今の姿を読んで決める形。docs/design/director.md）。指揮（src/director/director.ts）の中で動き、台帳（plan の Ledger を
- * そのまま表にしたもの）を指揮の SQLite に持つ。
+ * オーケストレーターの決め方（今の姿を読んで決める形。docs/design/director.md）。オーケストレーター（src/director/director.ts）の中で動き、台帳（plan の Ledger を
+ * そのまま表にしたもの）をオーケストレーターの SQLite に持つ。
  *
  * 合図を Issue ごとにまとめ（plan_pending）、アラームで 1 回ずつ、今の姿を読み・決め・台帳を書き、差分を送る口に渡す。
  * 決めることと台帳の書き込みは、1 つのトランザクションの中で済ませる。
@@ -69,7 +69,7 @@ const REVIEWS_PER_ALARM = 20;
  * それより増える）と、GitHub App のトークンを作る 2 回を残して切り上げる（残りは次のアラーム）
  */
 export const READS_PER_ALARM = 30;
-/** 見直しが終わらないまま（指揮が落ちた）、もう一度見直すまでの間 */
+/** 見直しが終わらないまま（オーケストレーターが落ちた）、もう一度見直すまでの間 */
 export const TAKEN_LEASE_MS = 5 * 60_000;
 /**
  * GitHub は、土台が進んだ後の衝突（`mergeable`）を裏で計算し直すので、すぐに読むと計算中（衝突していないものとして読む）に
@@ -90,7 +90,7 @@ export class PlanEngine {
     return this.host.sql;
   }
 
-  /** 指揮を作るたびに呼ぶ。今ある表は変えない */
+  /** オーケストレーターを作るたびに呼ぶ。今ある表は変えない */
   init(): void {
     initPlanTables(this.sql);
   }
@@ -152,7 +152,7 @@ export class PlanEngine {
   }
 
   /**
-   * 毎時の突き合わせ: 台帳に終わっていない回・解いていない人待ちがある Issue、前の見直しで係が進めている状態（終わり・人が
+   * 毎時の突き合わせ: 台帳に終わっていない回・解いていない人待ちがある Issue、前の見直しでオーケストレーターが進めている状態（終わり・人が
    * 進めている、のほか。マージ・閉じたの Webhook が落ちても拾う）だった Issue、触るファイルの重なりで動いている側に数えている
    * Issue（人が進めている PR も。落ちた合図で待ちを止めたままにしない）と、渡された Issue を、急がない見直しに積む
    */
@@ -475,7 +475,7 @@ export class PlanEngine {
     return true;
   }
 
-  /** `/claim`。取った記録は指揮が claims に書く */
+  /** `/claim`。取った記録はオーケストレーターが claims に書く */
   claim(issue: number, run: number, now: number): Job | null {
     this.ensure(issue);
     const got = claimed(this.load(issue), run, now);
@@ -583,7 +583,7 @@ export class PlanEngine {
       if (w.releasedAt === null && w.labelWrittenAt === null && added.has(k)) {
         return { ...w, labelWrittenAt: now };
       }
-      // 理由のラベルを書く写しが、人待ちを解いた後に流れた（書く前に原因が消えた）: 付いたラベルは係の消し残しとして、
+      // 理由のラベルを書く写しが、人待ちを解いた後に流れた（書く前に原因が消えた）: 付いたラベルは消し残しとして、
       // 外し終えていないことにする（次の見直しが外す。人が止めたと読まない）
       if (w.releasedAt !== null && w.labelWrittenAt === null && added.has(k)) {
         return { ...w, labelWrittenAt: now, labelClearedAt: null };

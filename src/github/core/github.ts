@@ -79,8 +79,8 @@ export type PermissionCheck = "write" | "denied" | "unverified";
 /**
  * writer: 変更を求めるレビューか答えのコメントの書き手に、書き込みの権限があると GitHub に聞いて確かめた
  * （author_association に依らず数える）。
- * unverified: 答えのコメントの書き手の権限を聞けなかった。答えとは数えず、聞き直す人（verify）を付けた answered を指揮へ渡す
- * （指揮が見直しで聞き直す。レビューは見直しが毎回読み直すので付けない）
+ * unverified: 答えのコメントの書き手の権限を聞けなかった。答えとは数えず、聞き直す人（verify）を付けた answered をオーケストレーターへ渡す
+ * （オーケストレーターが見直しで聞き直す。レビューは見直しが毎回読み直すので付けない）
  */
 export type Verified = { writer?: boolean; unverified?: boolean };
 
@@ -181,7 +181,7 @@ function fromIssues(p: GithubEvent, time: number): IssueTurnEvent | null {
   if (issue === null) return null;
   const action = p.action;
   const raw = p.label.name;
-  // 送り手（sender）では捨てない。人も係も同じアカウントで動く（出来事は見直しの合図にするだけで、中身で番を変えない）
+  // 送り手（sender）では捨てない。人もオーケストレーターも同じアカウントで動く（出来事は見直しの合図にするだけで、中身で番を変えない）
   if (action === "closed") return { issue, event: { type: "closed", at: time } };
   const flags = labelFlags(issueLabelNames(p));
   const label = raw;
@@ -342,7 +342,7 @@ function fromReview(p: GithubEvent, time: number, loose: Loosen = {}): IssueTurn
 
 /**
  * time は出来事の時刻（UNIX 時刻のミリ秒。受け口は githubEventTime、読めなければ受けた時刻を渡す）。
- * 送り手（sender）では捨てない（出来事は見直しの合図にするだけ。係の書き込みも、見直しが今の姿を読み直すだけ）。
+ * 送り手（sender）では捨てない（出来事は見直しの合図にするだけ。自動の書き込みも、見直しが今の姿を読み直すだけ）。
  * Pullfrog の合否の success は、人が確かめる PR ではない、として読む。承認・コメントだけのレビューは直さない（合否はチェックで読む）。
  * fork から出た PR は、どの出来事も直さない（他人が、名前の合うブランチで番を動かせないように）。
  */

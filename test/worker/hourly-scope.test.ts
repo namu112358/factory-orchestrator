@@ -1,5 +1,5 @@
 /**
- * 毎時の仕事を、係が見るリポジトリごとに回す（src/index.ts の scheduled・src/repository/scope.ts の watchedScopes）
+ * 毎時の仕事を、対象のリポジトリごとに回す（src/index.ts の scheduled・src/repository/scope.ts の watchedScopes）
  */
 import { createScheduledController } from "cloudflare:test";
 import { env } from "cloudflare:workers";
@@ -70,7 +70,7 @@ describe("eachWatched", () => {
 });
 
 describe("毎時の仕事", () => {
-  it("係が見るリポジトリごとに 1 回ずつ回し、記録をリポジトリごとに残す", async () => {
+  it("対象のリポジトリごとに 1 回ずつ回し、記録をリポジトリごとに残す", async () => {
     await insert("another/repo", "shadow");
     const controller = createScheduledController({ scheduledTime: new Date(), cron: "0 * * * *" });
     await worker.scheduled(controller, env);
@@ -91,7 +91,7 @@ describe("毎時の仕事", () => {
         "SELECT repository, status FROM reconcile_runs ORDER BY repository",
       ).all<{ repository: string; status: string }>()
     ).results;
-  /** 何を聞かれても決まった答えを返す指揮。humanEntries だけは落ちる */
+  /** 何を聞かれても決まった答えを返すオーケストレーター。humanEntries だけは落ちる */
   const director = (humanEntries: () => Promise<unknown>) =>
     ({
       getByName: () =>
@@ -107,7 +107,7 @@ describe("毎時の仕事", () => {
     const failing = {
       ...env,
       GITHUB_READ_TOKEN: "test-github-read-token",
-      DIRECTOR: director(() => Promise.reject(new Error("指揮に届かない"))),
+      DIRECTOR: director(() => Promise.reject(new Error("オーケストレーターに届かない"))),
     } as unknown as Env;
     await worker.scheduled(controller(), failing);
     expect(errors).toHaveBeenCalledWith("人待ちのまとめを出せませんでした", expect.any(Error));
@@ -153,7 +153,7 @@ describe("毎時の仕事", () => {
       GITHUB_READ_TOKEN: "test-github-read-token",
       DIRECTOR: {
         getByName: () => {
-          throw new Error("指揮を引けない");
+          throw new Error("オーケストレーターを引けない");
         },
       },
     } as unknown as Env;

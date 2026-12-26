@@ -8,23 +8,23 @@ import type { Owners } from "../../dispatch/core/slot.ts";
  * 1. Issue が閉じている → 終わり。台帳は、最後に閉じた後のものだけを読む。
  * 2. 進行中の回の期限が切れていれば、その回を終える。
  * 3. next:human がある → 人が進めている（動いている回は、次の生存の知らせで降ろす）。
- * 4. 人待ち: 原因が今の姿から消えたか（時刻は使わない）、人がラベルを外した（係が書き終えた後）か、答え待ちに人が答えたなら解く。台帳が人待ちでないのに
+ * 4. 人待ち: 原因が今の姿から消えたか（時刻は使わない）、人がラベルを外した（書き終えた後）か、答え待ちに人が答えたなら解く。台帳が人待ちでないのに
  *    state:needs-* があれば、人が止めたとして人待ちにする。ただし、最後に終わった回の終わり方が求める人待ちのラベル（Routine が自分で
  *    付けて止まった）なら、その理由の人待ちにする。
  * 5. 進行中の回があれば、その仕事の「中」（実装の回は、PR が開いていれば PR の事実に任せる）。
- * 6. 最後に終わった回の終わり方から、係が出す人待ち。期限切れが 1 回目なら出し直す。
+ * 6. 最後に終わった回の終わり方から、オーケストレーターが出す人待ち。期限切れが 1 回目なら出し直す。
  * 7. PR の事実（PR を開いた実装の回が、まだ終わりを知らせず生きている間は、その回に任せてレビュー待ち）。マージされて Issue が
  *    開いたまま → 仕事のまとまりを終える（Issue は閉じない）。作ったと終えた PR がまだ見えない → 外の番の期限まで待ち、過ぎたら
- *    人待ち。係の回が無いのに開いた PR → 人が進めている。
- * 8. 次の仕事: 合図（今の姿のラベルだけ）と、最後に終わった回の仕事と終わり方。係がまだ回を起こしていず、優先度のラベルが
- *    あって拾ってよい Issue（flow/core/triage.ts）は、リファインメントの待ちにする。係が着手した後で合図が足りなければ人待ち
+ *    人待ち。AI の回が無いのに開いた PR → 人が進めている。
+ * 8. 次の仕事: 合図（今の姿のラベルだけ）と、最後に終わった回の仕事と終わり方。オーケストレーターがまだ回を起こしていず、優先度のラベルが
+ *    あって拾ってよい Issue（flow/core/triage.ts）は、リファインメントの待ちにする。オーケストレーターが着手した後で合図が足りなければ人待ち
  *    （足りないものを 1 回だけ知らせる）。どれも無ければ人が進めている。
  *
- * 整えの回が終わった直後は、係が 1 度だけ書くラベル（options.adding）を、今の姿に付いたものとして決める（書き終える前の見直しでも、
+ * 整えの回が終わった直後は、自動で 1 度だけ付けるラベル（options.adding）を、今の姿に付いたものとして決める（書き終える前の見直しでも、
  * 整えの後の待ちに進む）。
  *
- * 係が出す人待ちは、同じ理由・回・頭の commit で人が解いたものを、出し直さない。原因がもう今の姿に無ければ出さない。
- * 同じ頭の commit に、直しを 2 度頼まない。GitHub の時刻と係の時計は比べない（例外は、開き直した PR の見分け。pullPhase）。
+ * オーケストレーターが出す人待ちは、同じ理由・回・頭の commit で人が解いたものを、出し直さない。原因がもう今の姿に無ければ出さない。
+ * 同じ頭の commit に、直しを 2 度頼まない。GitHub の時刻と Worker の時計は比べない（例外は、開き直した PR の見分け。pullPhase）。
  */
 import { JOB_DEF, WAIT_DEF } from "../../flow/core/flow.ts";
 import { LABELS, type LabelFlags, labelFlags } from "../../flow/core/labels.ts";
@@ -65,9 +65,9 @@ import { fixNext, makesPull } from "./reassess.ts";
 import { type Requested, requeueStep } from "./requeue.ts";
 
 /**
- * 台帳の回の行（時刻はどれも係の時計）。firedAt: `/fire` が受けた時刻。pr・sha: 頼んだときの PR と頭の commit（直しの回数を
+ * 台帳の回の行（時刻はどれも Worker の時計）。firedAt: `/fire` が受けた時刻。pr・sha: 頼んだときの PR と頭の commit（直しの回数を
  * 今の PR について数え、同じ頭に直しを 2 度頼まないため）。madePr: PR を作って終えた実装の回が作った PR（/done が渡さなければ、
- * 係がその後に最初に見た開いた PR を結ぶ）。「今の PR」は、これで決める
+ * その後に最初に見た開いた PR を結ぶ）。「今の PR」は、これで決める
  */
 export type RunRow = {
   run: number;
@@ -85,8 +85,8 @@ export type RunRow = {
 };
 
 /**
- * 台帳の人待ちの行（時刻はどれも係の時計）。labelWrittenAt: 人が止めた・足りないもののときは入った時刻。releasedAt: 解いた行も
- * 残す。labelClearedAt: 解いた後に係が理由のラベルを外し終えた時刻（外し終えるまでは、残ったラベルを係のものとして読む）。
+ * 台帳の人待ちの行（時刻はどれも Worker の時計）。labelWrittenAt: 人が止めた・足りないもののときは入った時刻。releasedAt: 解いた行も
+ * 残す。labelClearedAt: 解いた後に理由のラベルを外し終えた時刻（外し終えるまでは、残ったラベルを自動で付けたものとして読む）。
  * run・sha: 入ったときの回と PR の頭の commit（同じ原因で出し直さない・頭が替わったら解くため）。answeredAt: 答え待ちに、
  * 問いより後の人の答えのコメントが届いた時刻（plan-ledger.ts の answered。届けば、ラベルを外したのと同じに解く）
  */
@@ -102,12 +102,12 @@ export type WaitRow = {
   answeredAt?: number | null;
 };
 
-/** firstSeenAt は係の時計 */
+/** firstSeenAt は Worker の時計 */
 export type HeadRow = { pr: number; sha: string; firstSeenAt: number };
 
 /**
- * 台帳（GitHub が知らないことだけ。通った commit・期限・PR とラベルの写しは持たない）。closedAt: 係が Issue が閉じたのを見た
- * 最後の時刻（仕事のまとまりの区切り）。updateRequested: 係が最後に土台の取り込みを頼んだ PR（requeue.ts。1 つの PR に 1 回）
+ * 台帳（GitHub が知らないことだけ。通った commit・期限・PR とラベルの写しは持たない）。closedAt: オーケストレーターが Issue が閉じたのを見た
+ * 最後の時刻（仕事のまとまりの区切り）。updateRequested: オーケストレーターが最後に土台の取り込みを頼んだ PR（requeue.ts。1 つの PR に 1 回）
  */
 export type Ledger = {
   issue: number;
@@ -148,7 +148,7 @@ const moved = (row: { sha: string | null }, pull: ObservedPull | null): boolean 
   pull === null || headChanged(row, pull) || failed(pull) || halted(pull.ci) || halted(pull.review);
 
 /**
- * 原因が今の姿から消えたか（flow.json の waits の unlock を述語にしたもの。時刻は使わない）。null は係が解かない（人がラベルを
+ * 原因が今の姿から消えたか（flow.json の waits の unlock を述語にしたもの。時刻は使わない）。null は自動では解かない（人がラベルを
  * 外すまで待つ）
  */
 const UNLOCKS: Readonly<Record<WaitReason, ((row: WaitRow, now: Now) => boolean) | null>> = {
@@ -167,7 +167,7 @@ const UNLOCKS: Readonly<Record<WaitReason, ((row: WaitRow, now: Now) => boolean)
   reopened: (row, n) => moved(row, n.pull),
   "gate-missing": (row, n) =>
     moved(row, n.pull) || (passed(n.pull) && (n.pull?.gateMissing?.length ?? 0) === 0),
-  // 受入条件を満たしたかは係には分からないので、係は解かない
+  // 受入条件を満たしたかは自動では分からないので、自動では解かない
   "pr-merged": null,
   answer: null,
   "answer-loop": null,
@@ -176,13 +176,13 @@ const UNLOCKS: Readonly<Record<WaitReason, ((row: WaitRow, now: Now) => boolean)
 
 export const selfUnlocks = (reason: WaitReason): boolean => UNLOCKS[reason] !== null;
 
-/** null は係がラベルを書かない理由 */
+/** null はオーケストレーターがラベルを書かない理由 */
 export const waitKindOf = (reason: WaitReason): WaitKind | null => WAIT_KIND[reason];
 
 const humanReleasable = (reason: WaitReason): boolean => WAIT_DEF[reason].humanRelease;
 
 /**
- * 係がすること（台帳に書くものと、GitHub に書くもの）。stop-run: 動いている回を、次の生存の知らせの返事で降ろす。
+ * オーケストレーターがすること（台帳に書くものと、GitHub に書くもの）。stop-run: 動いている回を、次の生存の知らせの返事で降ろす。
  * bind-pr: /done が PR の番号を渡さなかったときに結ぶ。unwait の labelCleared: 理由のラベルがもう無い。label-cleared の since:
  * 解いた人待ちの入った時刻。Write は GitHub に書く差分（label-of.ts）
  */
@@ -231,7 +231,7 @@ export type Plan = {
 };
 
 /**
- * room: 関門に空きがあるか（待ちなら起動する）。adding: 係がこの見直しで書き足すラベル（整えの回の終わりの進め方。
+ * room: 関門に空きがあるか（待ちなら起動する）。adding: この見直しで書き足すラベル（整えの回の終わりの進め方。
  * next:implement か next:human）。付いたものとして決める
  */
 export type PlanOptions = {
@@ -251,7 +251,7 @@ type Derived = {
   reissue: Job | null;
   ledger: PlanAction[];
   nextAt: number | null;
-  /** 係の回が作業中に書いた state:working を外すか（labelOf） */
+  /** AI の回が作業中に書いた state:working を外すか（labelOf） */
   stake: Stake;
   /** 人の札なしに、優先度のラベルで拾ったリファインメント（flow/core/triage.ts） */
   auto?: boolean;
@@ -287,7 +287,7 @@ const phaseOfJob = (job: Job): Phase => JOB_DEF[job].phase;
 /** その種類の人待ちの理由のラベルが付いている */
 const labelled = (kind: WaitKind | null, f: LabelFlags): boolean =>
   kind !== null && (kind === "answer" ? f.answer : f.help);
-/** 係が書き終えた理由のラベルを人が外した */
+/** 書き終えた理由のラベルを人が外した */
 const labelRemoved = (row: WaitRow, f: LabelFlags): boolean =>
   !f.answer && !f.help && row.labelWrittenAt !== null;
 /** 人が解いた: 理由のラベルを外したか、答え待ちに答えた */
@@ -321,7 +321,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   const f = labelFlags(obs.labels);
   const mine = runs.some((r) => r.job === "implement");
 
-  // PR を作った回が無くても、係の実装の回があれば、開いた PR を今の PR とする（回が PR を作って、まだ終わりを知らせていない）
+  // PR を作った回が無くても、AI の実装の回があれば、開いた PR を今の PR とする（回が PR を作って、まだ終わりを知らせていない）
   const made = runs.filter((r) => makesPull(r) && r.end === "pr-created");
   const lastMade = made.at(-1) ?? null;
   let pull: ObservedPull | null = null;
@@ -399,8 +399,8 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   // 3. 人が引き取った
   if (f.human) return result({ phase: "human-driven", ledger: stop() });
 
-  // 4. 人待ち。解いた後に係がまだ外し終えていない理由のラベルは、係のものとして読む（人が止めたと読まない）。
-  // 今の姿にもう無ければ、外し終えたとして記録する（係の写しが捨てられても、後で人が付けたラベルを係のものと読まない）
+  // 4. 人待ち。解いた後にまだ外し終えていない理由のラベルは、自動で付けたものとして読む（人が止めたと読まない）。
+  // 今の姿にもう無ければ、外し終えたとして記録する（写しが捨てられても、後で人が付けたラベルを自動で付けたものと読まない）
   const present = (kind: WaitKind | null) => labelled(kind, f);
   const clearing = new Set<WaitKind | null>();
   for (const w of waits) {
@@ -424,7 +424,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
         ...(current.reason === "pr-merged" ? { stake: "merged" as const } : {}),
       });
     }
-    // 理由のラベルがもう無ければ、外し終えたとして記録する（あれば、係が外し終えた時刻を後で書く）
+    // 理由のラベルがもう無ければ、外し終えたとして記録する（あれば、外し終えた時刻を後で書く）
     const kind = WAIT_KIND[current.reason];
     const labelCleared = kind === null || !(kind === "answer" ? f.answer : f.help);
     acts.push({ type: "unwait", issue, labelCleared });
@@ -432,7 +432,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   } else if (held) {
     // 理由のラベルが、最後に終わった回の終わり方が求める人待ちのもの（Routine が自分で付けて止まった）なら、その理由の人待ち
     // として記録する（ラベルは書き終えたもの。人が外したら答えたと読んで解く）。同じ理由・回・頭で解いたものは、人が止めたと読む。
-    // answer-loop は、Routine が付けた答え待ちのラベルを係が助けのラベルに書き替える（書き終えていないものとする）
+    // answer-loop は、Routine が付けた答え待ちのラベルをオーケストレーターが助けのラベルに書き替える（書き終えていないものとする）
     const ended = runs.at(-1) ?? null;
     const endReason = ended?.end ? waitOfEnd(runs, ended.end) : undefined;
     const looped = endReason === "answer-loop" && f.answer;
@@ -492,7 +492,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
       phase: "human-wait",
       wait: reason,
       nextAt: runNextAt,
-      // 理由のラベルがもう付いていれば（Routine が先に付けた）、書き終えたものとする（係は書かないので、書き終えた時刻が来ない）
+      // 理由のラベルがもう付いていれば（Routine が先に付けた）、書き終えたものとする（オーケストレーターは書かないので、書き終えた時刻が来ない）
       ledger: [
         {
           type: "wait",
@@ -528,7 +528,7 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   if (last !== null && last.end !== null) {
     if (last.end === "expired") {
       if (expiredTail(runs) < MAX_EXPIRED) {
-        // 係の PR がもう閉じていれば、閉じた PR に向けて出し直さない。人が解いた後は「7.」へ進む
+        // AI が作った PR がもう閉じていれば、閉じた PR に向けて出し直さない。人が解いた後は「7.」へ進む
         if (pull?.state === "closed") {
           const closed = closedPullWait();
           if (closed) return result(closed);
@@ -556,9 +556,9 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   if (openPull !== null && holding) return result({ phase: "review-wait", nextAt: holdingDue });
   if (openPull !== null) return result(pullPhase(runs, waits, openPull, headSeenAt, now, raise));
   if (pull !== null) {
-    // 係の回が作った PR がマージされ、Issue が開いたまま（PR の本文が Refs など）: 起動せず、仕事のまとまりを終える。
+    // AI の回が作った PR がマージされ、Issue が開いたまま（PR の本文が Refs など）: 起動せず、仕事のまとまりを終える。
     // next:implement が今の姿から外れたのを見てから台帳のまとまりを閉じる（外れる前に閉じると、残った合図を新しいまとまりの
-    // 着手の合図と読んでしまう）。係が外し終えたときは、写しを書き終えたところで閉じる（plan-ledger.ts の readyCleared）。
+    // 着手の合図と読んでしまう）。外し終えたときは、写しを書き終えたところで閉じる（plan-ledger.ts の readyCleared）。
     // 先に人待ち pr-merged に入れて人に知らせる。人が解いた後は、同じ回・頭では出し直さず、下の終わり方へ進む
     if (pull.state === "merged") {
       const waited = raise("pr-merged", lastMade?.run ?? null, pull.headSha);
@@ -612,7 +612,7 @@ function pullPhase(
       })
     : null;
   // 人が閉じて開き直した PR は、新しい commit が積まれるまで Mergify の列に戻らない。開き直した後に頭の commit が替わって
-  // いなければ、Approve 待ちにせず人待ちにする。headSeenAt は係の時計、reopenedAt は GitHub の時刻なので、
+  // いなければ、Approve 待ちにせず人待ちにする。headSeenAt は Worker の時計、reopenedAt は GitHub の時刻なので、
   // ここだけは 2 つの時計を比べる（ずれは秒の単位。開き直しの前後に頭を替えた直後だけ、見分けを誤りうる）
   const reopened = pull.reopenedAt !== null && headSeenAt <= pull.reopenedAt;
   const settled = passed(pull)
@@ -643,7 +643,7 @@ function missingOf(f: LabelFlags): string[] {
   return f.implement ? [] : [LABELS.implement];
 }
 
-/** 列から外れた・門のチェックが欠けた係の PR（requeue.ts）は、取り込みを頼む・頭が替わるのを待つ・人待ちにする */
+/** 列から外れた・門のチェックが欠けた AI が作った PR（requeue.ts）は、取り込みを頼む・頭が替わるのを待つ・人待ちにする */
 function requeued(d: Derived, ledger: Ledger, obs: Observed, now: number): Derived {
   const step = requeueStep({ ...ledger, phase: d.phase, actions: d.ledger }, obs.pull, now);
   if (step === null) return d;
@@ -657,7 +657,7 @@ const PULL_JOBS: ReadonlySet<Job> = new Set<Job>(["fix", "rereview", "reassess"]
 /** 1 つの Issue を決める。関門をまたいで数えるのは planAll。書くことは、今の姿との差分だけ（label-of.ts） */
 export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOptions = {}): Plan {
   const sink = options.sink ?? LABEL_SINK;
-  // 係がこの見直しで書き足すラベルは、付いたものとして決める（書くことの差分は、本当の今の姿 obs と比べる）
+  // この見直しで書き足すラベルは、付いたものとして決める（書くことの差分は、本当の今の姿 obs と比べる）
   const adding = (options.adding ?? []).filter((l) => !obs.labels.includes(l));
   const seen: Observed = adding.length === 0 ? obs : { ...obs, labels: [...obs.labels, ...adding] };
   const all = requeued(derive(ledger, seen, now, autoPick(options, obs)), ledger, obs, now);
@@ -688,7 +688,7 @@ export function plan(ledger: Ledger, obs: Observed, now: number, options: PlanOp
   }
   // 足りないものは、人待ちに入るときに 1 回だけ知らせる
   if (actions.some((a) => a.type === "wait" && a.reason === "missing")) {
-    // 係がこの見直しで書き足すラベルは、足りないものに数えない
+    // この見直しで書き足すラベルは、足りないものに数えない
     actions.push({ type: "tell", issue: obs.issue, missing: missingOf(labelFlags(seen.labels)) });
   }
   const wait = d.wait === null ? null : WAIT_KIND[d.wait];

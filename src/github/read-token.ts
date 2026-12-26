@@ -3,7 +3,7 @@
  * インストールのトークンを、使い道ごとの権限に絞って作る。無ければ個人のトークン（GITHUB_READ_TOKEN・GITHUB_WRITE_TOKEN）を使う。
  * 非公開のリポジトリのチェックの結果は、fine-grained の個人のトークンでは読めず、App の Checks の read が要る
  * （docs/runbooks/setup.md）。
- * 係の PR を作る App のトークン（src/dispatch/open-pull.ts）も、同じ作り方（mintAppToken）で作る。
+ * AI の PR を作る App のトークン（src/dispatch/open-pull.ts）も、同じ作り方（mintAppToken）で作る。
  */
 import { RequestError } from "@octokit/request-error";
 

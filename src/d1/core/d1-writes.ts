@@ -48,7 +48,7 @@ export function keepOtelEvent(e: { name: string; decision: string | null }): boo
  * - task: Issue の出来事（tasks の行が github_events を参照する）
  * - ignored: 捨てた理由がある（queries/ignored-events.sql が数える）
  * どれでもない出来事（コメント・チェックの途中経過（created・in_progress）・check_suite・土台への push など）は書かない。
- * 書かない出来事でも、指揮へ渡すもの（土台が進んだ合図）は、受け口が渡す。
+ * 書かない出来事でも、オーケストレーターへ渡すもの（土台が進んだ合図）は、受け口が渡す。
  */
 export function keepGithubEvent(r: {
   turn: boolean;

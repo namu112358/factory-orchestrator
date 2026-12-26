@@ -1,6 +1,6 @@
 /**
  * 頭（`/r/<owner>/<name>`）の無い OTLP の受け口が、記録を、セッションが回を取ったリポジトリに結ぶ（src/repository/scope.ts の
- * scopeOfSession）。回の取りは、指揮の表に直に書く（台帳のリポジトリの指揮を、起動から流す台が無いため）
+ * scopeOfSession）。回の取りは、オーケストレーターの表に直に書く（台帳のリポジトリのオーケストレーターを、起動から流す台が無いため）
  */
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
@@ -22,7 +22,7 @@ const insert = (repository: string, mode: string) =>
     .bind(repository, mode)
     .run();
 
-/** そのリポジトリの指揮で、セッションが回を取ったことにする（outcome があれば、終わりを受けた後） */
+/** そのリポジトリのオーケストレーターで、セッションが回を取ったことにする（outcome があれば、終わりを受けた後） */
 const claimed = (director: string, session: string, issue: number, outcome: string | null = null) =>
   runInDurableObject(env.DIRECTOR.getByName(director), (_: Director, state) => {
     state.storage.sql.exec(
@@ -132,7 +132,7 @@ afterEach(async () => {
 });
 
 describe("頭の無い OTLP の受け口", () => {
-  it("台帳の 2 つのリポジトリで回を取ったセッションの記録は、それぞれのリポジトリの行になり、生存の印がそれぞれの指揮に届く", async () => {
+  it("台帳の 2 つのリポジトリで回を取ったセッションの記録は、それぞれのリポジトリの行になり、生存の印がそれぞれのオーケストレーターに届く", async () => {
     const [a, b] = [`owner/${fresh()}`, `owner/${fresh()}`];
     await insert(a, "live");
     await insert(b, "shadow");

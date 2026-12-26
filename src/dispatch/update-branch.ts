@@ -1,5 +1,5 @@
 /**
- * 列から外れた係の PR に土台を取り込む頼みの受け手（GitHub への写しのキュー。判定は src/director/core/requeue.ts）。
+ * 列から外れた AI が作った PR に土台を取り込む頼みの受け手（GitHub への写しのキュー。判定は src/director/core/requeue.ts）。
  */
 import { isShadow } from "../director/contract.ts";
 import { namingOf } from "../repository/naming.ts";
@@ -22,7 +22,7 @@ type Deps = {
  * 影のときは書かずに捨てる。PR を読み、まだ Issue のブランチで開いていて、draft でなく、頭の commit が頼みの sha のときだけ、
  * `PUT /pulls/{n}/update-branch` を expected_head_sha 付きで呼ぶ（merge commit を積む。rebase・force push はしない）。
  * 422（頭が替わった・もう追いついている・衝突）と、確かめで外れた頼みは、古い頼みとして捨てる。上限と 5xx は遅らせて受け直し、
- * ほかの失敗はあきらめる。取り込めなかったときは、指揮が頭の替わらないのを見て人待ちにする（REQUEUE_HOLD_MS）ので、ここでは
+ * ほかの失敗はあきらめる。取り込めなかったときは、オーケストレーターが頭の替わらないのを見て人待ちにする（REQUEUE_HOLD_MS）ので、ここでは
  * 知らせない。結果はログに残す（D1 の github_writes の kind は CHECK で label・ready に限られる。見直しの記録の actions に残る）
  */
 export async function handleUpdateBranch(

@@ -10,7 +10,7 @@ export const slotKindOf = (state: IssueState): SlotKind =>
   state.work === "refine" ? "refine" : "implement";
 
 /**
- * 作業中の Issue は、その回を起動したときの持ち主、待ちの番の Issue は、今の持ち主（指揮の台帳。core/person.ts）。
+ * 作業中の Issue は、その回を起動したときの持ち主、待ちの番の Issue は、今の持ち主（オーケストレーターの台帳。core/person.ts）。
  * 持ち主の分からない Issue（null か無し）は、まとめて 1 人として数える
  */
 export type Owners = ReadonlyMap<number, string | null>;

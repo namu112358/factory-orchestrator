@@ -1,5 +1,5 @@
 /**
- * Issue #541: PR を開いた実装の回が /done を送らないとき、PR を係が初めて見てから HANDOVER_GRACE_MS だけ任せ、過ぎたら係が
+ * Issue #541: PR を開いた実装の回が /done を送らないとき、PR を初めて見てから HANDOVER_GRACE_MS だけ任せ、過ぎたらオーケストレーターが
  * 引き取る（回を pr-created で終えて PR を結び、PR の事実で決める）。値はすべて作り物。
  */
 import assert from "node:assert/strict";
@@ -27,7 +27,7 @@ const T0 = Date.UTC(2026, 11, 18, 0, 0, 0);
 const MIN = 60_000;
 const ISSUE = 7;
 const WORKING = [LABELS.implement, LABELS.working];
-/** 回が PR を作って、係が初めてその PR を見た時刻 */
+/** 回が PR を作って、初めてその PR を見た時刻 */
 const SEEN = T0 + 2 * MIN;
 const DUE = SEEN + HANDOVER_GRACE_MS;
 
@@ -122,7 +122,7 @@ describe("PR を開いた実装の回が /done を送らない: 猶予の中は�
   });
 });
 
-describe("猶予が切れたら、係が引き取る", () => {
+describe("猶予が切れたら、自動で引き取る", () => {
   it("回を pr-created で終えて PR を結び、CI の失敗なら直しを起動する。実装は出し直さない", () => {
     const p = plan(ledger(), observed({ pull: pull() }), DUE);
     assert.deepEqual(ofType(p, "end-run"), [

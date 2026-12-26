@@ -1,6 +1,6 @@
 /**
  * 毎時の突き合わせ（src/reconcile/reconcile.ts）と、受け箱の渡し直し（src/ingest/forward.ts）。
- * 突き合わせは開いている Issue の一覧だけを読み、合図か係のラベルがある Issue と台帳の Issue を、指揮の見直しに積む。
+ * 突き合わせは開いている Issue の一覧だけを読み、合図か自動で付けるラベルがある Issue と台帳の Issue を、オーケストレーターの見直しに積む。
  * 見直しの中身（今の姿を読んで決める）は test/worker/plan-engine.test.ts で確かめる。
  */
 import { createScheduledController } from "cloudflare:test";
@@ -71,11 +71,11 @@ async function ledgerIssue(f: Factory, issue: number): Promise<void> {
   f.github.labels.set(issue, new Set());
 }
 
-/** 指揮の見直しの答えに出てくる Issue の番号 */
+/** オーケストレーターの見直しの答えに出てくる Issue の番号 */
 const planned = async (f: Factory) => (await f.stub.planSnapshot()).map((v) => v.issue);
 
 describe("見直しに積む Issue（sweepIssues）", () => {
-  it("合図のラベル（next:refine・next:implement）か係のラベル（state:working・state:needs-*）がある Issue と、PLAN_AUTO_REFINE が true なら自動のリファインメントで拾う Issue だけ", () => {
+  it("合図のラベル（next:refine・next:implement）か自動で付けるラベル（state:working・state:needs-*）がある Issue と、PLAN_AUTO_REFINE が true なら自動のリファインメントで拾う Issue だけ", () => {
     expect(
       sweepIssues([
         { issue: 1, labels: ["next:refine"] },
@@ -233,7 +233,7 @@ describe("毎時の突き合わせ", () => {
     expect(result.detail).toContain("一覧ではありません");
   });
 
-  it("秘密の値かリポジトリの名前が無いときは、GitHub も指揮も読まずに飛ばす", async () => {
+  it("秘密の値かリポジトリの名前が無いときは、GitHub もオーケストレーターも読まずに飛ばす", async () => {
     const f = await Factory.create("live");
     const github = pagedGithub(() => Response.json([issueRow(2061, GO)]));
     const base = f.workerEnv();
@@ -308,7 +308,7 @@ async function reviewRow(
     .run();
 }
 
-/** 突き合わせの env。指揮の planSweep に渡った Issue を控える（見直しはしない） */
+/** 突き合わせの env。オーケストレーターの planSweep に渡った Issue を控える（見直しはしない） */
 function sweepSpy(f: Factory) {
   const swept: number[][] = [];
   const director = {
@@ -329,7 +329,7 @@ describe("毎時の突き合わせの網（Issue #202）", () => {
   it("直近 1 時間に出来事があり、その後の見直しの記録が無い Issue は、ラベルで拾われなくても planSweep に渡る", async () => {
     const f = await Factory.create("live");
     const now = Date.now();
-    // 拾う: 係のラベルが無い（人が進めている）Issue の、見直されていない出来事
+    // 拾う: 自動で付けるラベルが無い（人が進めている）Issue の、見直されていない出来事
     await eventRow(4001, now - 10 * 60_000);
     // 拾う: 見直しの記録はあるが、その後にまた出来事がある
     await reviewRow(4002, now - 30 * 60_000);
@@ -390,7 +390,7 @@ describe("毎時の突き合わせの網（Issue #202）", () => {
 
   it("受け口に届いたのに見直されなかった Issue を、毎時の突き合わせで見直す（端から端まで）", async () => {
     const f = await Factory.create("live");
-    // 人が自動に戻した（next:implement を付けた）出来事は届いて D1 に残ったが、指揮に届かなかった
+    // 人が自動に戻した（next:implement を付けた）出来事は届いて D1 に残ったが、オーケストレーターに届かなかった
     f.directorDown = true;
     await label(f, 4201, GO);
     f.directorDown = false;
@@ -415,7 +415,7 @@ describe("土台のブランチの CI の落ちを Issue にする（Issue #617�
     started_at: new Date(Date.now()).toISOString(),
     details_url: "https://ci.test/runs/1",
   });
-  /** 係の書き込み（Issue を作る・閉じる） */
+  /** 自動の書き込み（Issue を作る・閉じる） */
   const issueWrites = (f: Factory) =>
     f.github.writes.filter((w) => /\/issues(?:\/\d+)?$/u.test(w.path));
 
@@ -434,7 +434,7 @@ describe("土台のブランチの CI の落ちを Issue にする（Issue #617�
     expect(markedSha(made?.body ?? null)).toBe(SHA);
     expect(made?.body).toContain("https://ci.test/runs/1");
 
-    // 人が本文に印を写した Issue（ラベルは無い）は、係の Issue として数えない
+    // 人が本文に印を写した Issue（ラベルは無い）は、自動で作った Issue として数えない
     f.github.labels.set(8001, new Set());
     f.github.bodies.set(8001, mainCiMarker(SHA));
     f.github.checks.set("main", [ciRun("success")]);
@@ -525,7 +525,7 @@ describe("土台のブランチの CI の落ちを Issue にする（Issue #617�
 });
 
 describe("閉じた親に開いた子があれば、親を開け直す確かめを積む（Issue #778）", () => {
-  it("親を持つ開いた子から親ごとに 1 つ積み、係が閉じた親を開け直す", async () => {
+  it("親を持つ開いた子から親ごとに 1 つ積み、自動で閉じた親を開け直す", async () => {
     const f = await Factory.create("live");
     const parent = 8100;
     f.github.labels.set(parent, new Set());
@@ -691,15 +691,15 @@ const inboxOf = (deliveryId: string) =>
     }>();
 
 describe("古い出来事と渡し直し", () => {
-  it("ready の合図を指揮へ渡せず、人が next:implement を外した後で渡し直しても、今の姿で決めるので起動しない", async () => {
+  it("ready の合図をオーケストレーターへ渡せず、人が next:implement を外した後で渡し直しても、今の姿で決めるので起動しない", async () => {
     const f = await Factory.create("live");
     f.github.labels.set(2101, new Set(GO));
     f.directorDown = true;
     const ready = await f.webhook(issueLabel(2101, "next:implement", f.now));
-    expect(ready.status, "指揮へ渡せず 500").toBe(500);
+    expect(ready.status, "オーケストレーターへ渡せず 500").toBe(500);
     f.directorDown = false;
 
-    // 人が next:implement を外した（その Webhook は先に指揮へ届く）
+    // 人が next:implement を外した（その Webhook は先にオーケストレーターへ届く）
     await label(f, 2101, []);
     await f.settle();
 

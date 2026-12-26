@@ -110,7 +110,7 @@ function strings(v: Yaml | undefined, what: string): string[] {
 
 export type MergifyConfig = {
   top: string[];
-  /** merge_protections の規則のうち、係の PR に当たるもの */
+  /** merge_protections の規則のうち、AI が作った PR に当たるもの */
   protection: { if: string[]; success: string[] };
   protectionCount: number;
   /** merge_protections の 2 つ目からの規則（main の必須チェック） */

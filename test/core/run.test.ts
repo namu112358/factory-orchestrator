@@ -44,7 +44,7 @@ describe("問いのコメントの番号（comment_id）", () => {
   });
 });
 
-describe("指揮に作らせる PR（pull_request）", () => {
+describe("オーケストレーターに作らせる PR（pull_request）", () => {
   const done = { issue: 7, run: 2, outcome: "pr-created" } as const;
   const pull = { head: "claude/issue-7", title: "fix(director): 直す", body: "Closes #7" };
 
@@ -59,7 +59,7 @@ describe("指揮に作らせる PR（pull_request）", () => {
     );
   });
 
-  it("形が合わない・pr-created でないときは /done ごと受けない（捨てると、指揮が来ない PR を待つ）", () => {
+  it("形が合わない・pr-created でないときは /done ごと受けない（捨てると、オーケストレーターが来ない PR を待つ）", () => {
     const bad = [
       { ...pull, title: " " },
       { ...pull, title: "x".repeat(257) },

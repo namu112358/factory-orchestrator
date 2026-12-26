@@ -16,7 +16,7 @@ permissions:
 jobs:
   # Trunk Dynamic CI に、この変更で流すジョブを聞く。Trunk のリポジトリの設定が Learning のモードの間は、答えを記録するだけで
   # 何も飛ばさない。鍵（TRUNK_API_TOKEN）が無い・Trunk に届かない・答えが無いときは、出力が空になり全部流れる（fork の PR も）。
-  # Enforced にする前に、check と sonar の skipped を門（main の必須チェック）と係が通ったと読むようにする。
+  # Enforced にする前に、check と sonar の skipped を門（main の必須チェック）とオーケストレーターが通ったと読むようにする。
   # 今のままだと、check を飛ばした PR は門の check の success を待ち続ける。
   # trunk-merge/ は Trunk Merge Queue の列の試し（Trunk は列の試しでは、そのジョブの設定を変えるまで飛ばさない）
   dynamic-ci:

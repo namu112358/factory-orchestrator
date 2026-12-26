@@ -5,7 +5,7 @@ import { MANIFEST_PERMISSIONS } from "../../src/console/core/manifest.ts";
 import { APP_PERMISSIONS, missingAppPermissions } from "../../src/dispatch/core/app-permissions.ts";
 import { WRITE_PERMISSIONS } from "../../src/dispatch/core/write-permissions.ts";
 
-describe("係の App に要る権限", () => {
+describe("本体の Worker の App に要る権限", () => {
   it("要る段より上の権限は足りている。無い・下の段・読めない値は、足りない", () => {
     const enough = { checks: "write", contents: "read", issues: "admin", pull_requests: "write" };
     assert.deepEqual(missingAppPermissions(enough), []);
