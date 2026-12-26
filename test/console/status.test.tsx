@@ -1,7 +1,7 @@
 /**
  * 管理画面の「今の状況」（console/src/routes/status.tsx）
  */
-import { cleanup, screen, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -94,6 +94,18 @@ describe("今の状況", () => {
     api.on(STATUS, answer({ mode: "paused", read_at: null, issues: [] }));
     await openAt("/status");
     expect(await screen.findByText(/止めているので、読み取りません/u)).toBeTruthy();
+  });
+
+  it("止めたリポジトリから、切り替える画面へ 1 回で移れる", async () => {
+    const api = adminApi().on(STATUS, answer());
+    await openAt("/status");
+    await screen.findByText(/最後の自動の起動/u);
+    expect(screen.queryByRole("link", { name: /切り替える/u })).toBeNull();
+    cleanup();
+    api.on(STATUS, answer({ mode: "paused" }));
+    const router = await openAt("/status");
+    await userEvent.click(await screen.findByRole("link", { name: /切り替える/u }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/"));
   });
 
   it("読めなければ理由を出す", async () => {

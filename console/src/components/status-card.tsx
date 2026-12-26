@@ -1,4 +1,6 @@
+import { Link } from "@tanstack/react-router";
 import {
+  ArrowRightIcon,
   CircleAlertIcon,
   CirclePauseIcon,
   ClockIcon,
@@ -9,6 +11,7 @@ import {
 
 import { RepositoryHeading } from "@/components/repository-heading";
 import { Badge } from "@/components/ui/badge";
+import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 
 import type { RepositoryStatus, Standing } from "../lib/api.ts";
@@ -34,6 +37,7 @@ export function StatusCard({ status }: Readonly<{ status: RepositoryStatus }>) {
       <CardContent className="grid gap-2 pb-4">
         <RepositoryHeading name={repository} mode={status.mode} />
         <Freshness status={status} />
+        {status.mode === "paused" && <SwitchLink />}
       </CardContent>
       {PLACES.map(({ place, ...look }) => (
         <Section key={place} {...look} repository={repository} issues={on(place)} />
@@ -74,6 +78,23 @@ function Freshness({ status }: Readonly<{ status: RepositoryStatus }>) {
         {status.last_fired_at === null ? "なし" : formatTime(status.last_fired_at)}
       </p>
     </>
+  );
+}
+
+function SwitchLink() {
+  return (
+    <Link
+      to="/"
+      search={true}
+      className={buttonVariants({
+        variant: "outline",
+        size: "sm",
+        className: "justify-self-start",
+      })}
+    >
+      「リポジトリ」の画面で切り替える
+      <ArrowRightIcon />
+    </Link>
   );
 }
 
