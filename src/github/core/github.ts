@@ -9,14 +9,7 @@ import {
   startSignal,
 } from "../../flow/core/labels.ts";
 import { byCodeUnit } from "../../flow/core/order.ts";
-import {
-  PULLFROG_APP_SLUG,
-  PULLFROG_CHECK_NAME,
-  PERMISSION_CACHE_MS,
-  PULLFROG_REVIEWER,
-  REVIEW_WRITERS,
-  WRITE_ROLES,
-} from "../../flow/core/rules.ts";
+import { PERMISSION_CACHE_MS, REVIEW_WRITERS, WRITE_ROLES } from "../../flow/core/rules.ts";
 import { record } from "../../flow/core/schema.ts";
 import { autoRefinable } from "../../flow/core/triage.ts";
 import type { TurnEvent } from "../../flow/core/types.ts";
@@ -24,6 +17,8 @@ import {
   DEFAULT_NAMING,
   isCiCheck,
   isGateCheck,
+  isReviewBot,
+  isReviewCheck,
   matchBranch,
   type Naming,
 } from "../../repository/core/naming.ts";
@@ -268,8 +263,9 @@ function checkPull(
   return null;
 }
 
-function isPullfrogApproval(run: CheckRun | null): boolean {
-  return run?.name === PULLFROG_CHECK_NAME && run.app.slug === PULLFROG_APP_SLUG;
+function isVerdict(run: CheckRun | null, naming: Naming, anyApp = false): boolean {
+  const slug = anyApp ? naming.reviewCheck?.appSlug : run?.app.slug;
+  return isReviewCheck(run?.name, slug, naming);
 }
 
 /**
@@ -285,16 +281,15 @@ function checkEvent(
   const conclusion = run?.conclusion ?? "";
   const sha = run?.head_sha ?? null;
   if (sha !== null && pull.headSha !== null && sha !== pull.headSha) return null;
-  const ci =
-    isCiCheck(run?.name, loose.naming ?? DEFAULT_NAMING) || isGateCheck(run?.name, run?.app.slug);
-  const approval = loose.anyApp ? run?.name === PULLFROG_CHECK_NAME : isPullfrogApproval(run);
-  if (!ci && !approval) return null;
+  const naming = loose.naming ?? DEFAULT_NAMING;
+  const ci = isCiCheck(run?.name, naming) || isGateCheck(run?.name, run?.app.slug);
+  if (!ci && !isVerdict(run, naming, loose.anyApp)) return null;
   if (HALTED_CONCLUSIONS.has(conclusion)) return { type: "check-halted", at: time };
   const head = sha !== null && pull.pr !== null ? { pr: pull.pr, sha } : null;
   return verdictEvent(ci, conclusion, head, time);
 }
 
-/** CI（App のチェックを含む）か Pullfrog の合否の結論。通ったことは、どの PR のどの commit かが分かるときだけ数える */
+/** CI（App のチェックを含む）かレビューの合否の結論。通ったことは、どの PR のどの commit かが分かるときだけ数える */
 function verdictEvent(
   ci: boolean,
   conclusion: string,
@@ -317,12 +312,10 @@ function fromCheckRun(p: GithubEvent, time: number, loose: Loosen = {}): IssueTu
   return pull === null || event === null ? null : { issue: pull.issue, event };
 }
 
-/** login は大文字と小文字を区別しないので、そろえて比べる */
-function countedReviewer(review: Review): boolean {
+function countedReviewer(review: Review, naming: Naming = DEFAULT_NAMING): boolean {
   const association = review.author_association;
   if (association !== null && REVIEW_WRITERS.includes(association)) return true;
-  const login = review.user.login;
-  return login !== null && login.toLowerCase() === PULLFROG_REVIEWER;
+  return isReviewBot(review.user.login, naming);
 }
 
 /**
@@ -333,17 +326,17 @@ function fromReview(p: GithubEvent, time: number, loose: Loosen = {}): IssueTurn
   const issue = ownPullIssue(p, loose);
   if (issue === null || p.action !== "submitted") return null;
   const review = p.review;
-  if (review.state !== "changes_requested") return null;
-  if (!loose.anyReviewer && !countedReviewer(review)) return null;
   const commit = review.commit_id;
-  if (commit === null || commit !== p.pull_request.head.sha) return null;
+  const changes =
+    review.state === "changes_requested" && commit !== null && commit === p.pull_request.head.sha;
+  if (!changes || !(loose.anyReviewer || countedReviewer(review, loose.naming))) return null;
   return { issue, event: { type: "review-changes", at: time } };
 }
 
 /**
  * time は出来事の時刻（UNIX 時刻のミリ秒。受け口は githubEventTime、読めなければ受けた時刻を渡す）。
  * 送り手（sender）では捨てない（出来事は見直しの合図にするだけ。自動の書き込みも、見直しが今の姿を読み直すだけ）。
- * Pullfrog の合否の success は、人が確かめる PR ではない、として読む。承認・コメントだけのレビューは直さない（合否はチェックで読む）。
+ * レビューの合否の success は、人が確かめる PR ではない、として読む。承認・コメントだけのレビューは直さない（合否はチェックで読む）。
  * fork から出た PR は、どの出来事も直さない（他人が、名前の合うブランチで番を動かせないように）。
  */
 export function toTurnEvent(
