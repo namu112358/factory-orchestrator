@@ -5,7 +5,7 @@ import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { adminApi, openAt } from "./support.tsx";
+import { adminApi, MODES, modesAnswer, openAt, repository } from "./support.tsx";
 
 const CLAUDE = "/api/accounts/acme/claude";
 const API_KEY = "sk-ant-test-not-a-real-key-QX77";
@@ -63,6 +63,26 @@ describe("ラベル付け", () => {
     await userEvent.click(screen.getByRole("button", { name: "登録する" }));
     expect(await screen.findByText("Claude API に断られました")).toBeTruthy();
     expect(field.value).toBe("");
+  });
+
+  it("動かし方を切り替えてすぐ戻っても、切り替えた後の姿を出す", async () => {
+    const apiIn = (mode: "paused" | "shadow") =>
+      adminApi()
+        .on(`GET ${LABELS}`, writes({ mode }))
+        .on(`GET ${CLAUDE}`, claude())
+        .on(`GET ${MODES}`, modesAnswer({ repositories: [repository({ mode })] }))
+        .on(`PUT ${MODES}`, { ok: true });
+    apiIn("paused");
+    await openAt("/labels");
+    expect(await screen.findByText("止めています")).toBeTruthy();
+    await userEvent.click(screen.getByRole("link", { name: "リポジトリ" }));
+    const shadow = await screen.findByRole("button", { name: "見るだけ" });
+    apiIn("shadow");
+    await userEvent.click(shadow);
+    await waitFor(() => expect(shadow.getAttribute("aria-pressed")).toBe("true"));
+    await userEvent.click(screen.getByRole("link", { name: "ラベル付け" }));
+    expect(await screen.findByText("見るだけ")).toBeTruthy();
+    expect(screen.queryByText("止めています")).toBeNull();
   });
 
   it("消す前に確かめる", async () => {

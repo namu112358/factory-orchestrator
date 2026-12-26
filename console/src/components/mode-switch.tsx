@@ -6,11 +6,13 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 import {
   ApiError,
+  labelWritesQuery,
   type Mode,
   type Modes,
   modesQuery,
   type Repository,
   saveMode,
+  statusQuery,
 } from "../lib/api.ts";
 import { MODE_LOOK } from "../lib/mode.ts";
 import { MODE_WORDS } from "../lib/words.ts";
@@ -40,6 +42,10 @@ export function ModeSwitch({
     // 待たない。読み直しが遅い間も、次の切り替え（止める）を押せるようにする
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: modesQuery(account).queryKey });
+      // ほかの画面も動かし方を出す。読み直すだけでは、読み終わるまで切り替える前の姿が残るので、控えごと捨てる
+      for (const { queryKey } of [statusQuery(account), labelWritesQuery(account)]) {
+        void queryClient.resetQueries({ queryKey });
+      }
     },
   });
   const warnings = warningsOf(save.error);
