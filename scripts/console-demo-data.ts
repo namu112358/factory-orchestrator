@@ -52,9 +52,10 @@ const facts = (now: number): Row => [
 
 export const demoRows = (key: { keyId: string; publicJwk: string }, now: number): Row[] => [
   ...REPOSITORIES.map((repository, i): Row => [
-    "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, ?, '{}', ?)",
+    "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, ?, ?, ?)",
     repository,
     ["live", "shadow", "paused"][i] ?? "shadow",
+    i === 0 ? '{"ISSUE_LABEL_WRITE":"false"}' : "{}",
     AT,
   ]),
   [

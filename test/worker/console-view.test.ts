@@ -50,7 +50,7 @@ afterEach(async () => {
 
 const texts = async (who: { token: string; cookie: string }): Promise<string> => {
   const answers = [];
-  for (const path of ["/", "/api/me", "/api/apps", PORTS, MODES]) {
+  for (const path of ["/", "/api/me", "/api/apps", PORTS, MODES, "/api/accounts/acme/labels"]) {
     const response = await call(path, who);
     expect(response.status, path).toBe(200);
     answers.push(await response.text());

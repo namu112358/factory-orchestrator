@@ -4,6 +4,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { AccountOnly } from "@/components/account-only";
 import { ClaudeKeyCard } from "@/components/claude-key-card";
 import { ErrorNote } from "@/components/error-note";
+import { LabelWriteCard } from "@/components/label-write-card";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 
@@ -14,13 +15,18 @@ export const Route = createFileRoute("/labels")({
   component: () => <AccountOnly>{(account) => <Labels account={account} />}</AccountOnly>,
 });
 
+/** キーと切り替えは別々に読む。片方が読めないときも、もう片方は使えるようにする（止めるのを待たせない） */
 function Labels({ account }: Readonly<{ account: string }>) {
   const { data, error } = useQuery(claudeQuery(account));
-  if (data === undefined) return <ErrorNote error={error} />;
   return (
     <>
-      <ClaudeKeyCard account={account} claude={data} />
-      <Runs runs={data.runs} />
+      {data === undefined ? (
+        <ErrorNote error={error} />
+      ) : (
+        <ClaudeKeyCard account={account} claude={data} />
+      )}
+      <LabelWriteCard account={account} />
+      {data !== undefined && <Runs runs={data.runs} />}
     </>
   );
 }
