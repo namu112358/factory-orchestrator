@@ -112,15 +112,15 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 2. 環境のネットワークを絞っているときは、受け口のホストを許可に足します。
 3. 次に始まったセッションから知らせが届きます。D1 の `session_signals` に、そのセッションの `alive`・`stop`・`end` の行が入るのを確かめます。
 
-## レビュー役の合格を、プロジェクトのスレッドでも記録する（持ち主の作業）
+## プロジェクトのスレッドでも、フックを動かす（持ち主の作業）
 
-プロジェクトのクラウドのスレッドは、リポジトリの `.claude/settings.json` のフックを動かしません（[公式の表](https://code.claude.com/docs/en/claude-projects#what-threads-pick-up-from-your-repositories)）。git の `pre-push` は動くので、合格の記録が無いまま push が断られます。claude.ai のアカウントに入れたプラグインのフックは動くので、`.claude/hooks/prereview-bridge/` が返事を記録のフックに渡します。
+プロジェクトのクラウドのスレッドは、リポジトリの `.claude/settings.json` のフックを動かしません（[公式の表](https://code.claude.com/docs/en/claude-projects#what-threads-pick-up-from-your-repositories)）。そのままだと、push の前の検査が流れず、レビュー役の合格も記録されません。claude.ai のアカウントに入れたプラグインのフックは動くので、`.claude/hooks/prereview-bridge/` が、clone の `settings.json` を読んで同じフックを動かします。手元の端末と、リポジトリが 1 つのクラウドのセッションでは何もしません（2 回流さないため）。
 
 1. リポジトリの一番上で `(cd .claude/hooks/prereview-bridge && zip -r /tmp/prereview-bridge.zip .)` を流します。
 2. [Customize > Plugins](https://claude.ai/customize/plugins) の「Add > Upload plugin」で zip を上げ、有効にします。前の版があれば外します。
-3. 新しいスレッドでレビュー役を呼び、`.git/push-check/reviews/<commit>` ができるのを確かめます。
+3. 新しいスレッドで、`pnpm install` の前に `git push --dry-run` を流し、「依存（node_modules）が無い」と断られるのを確かめます。
 
-プラグインはリポジトリと一緒には更新されません。`.claude/hooks/prereview-bridge/` を変えたら、もう一度上げます。
+上げ直すのは、`.claude/hooks/prereview-bridge/` を変えたとき（`settings.json` に新しい種類の出来事を足したときを含む）だけです。フックの中身や `settings.json` の変更は、clone から読むのでそのまま効きます。
 
 ## OTLP の受け口を使う（持ち主の作業）
 
