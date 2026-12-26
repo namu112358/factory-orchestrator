@@ -20,19 +20,29 @@ const CAUSE = /^原因[:：]\s*#(\d{1,9})$/u;
 const REVERTS = /^Reverts (?:([\w.-]+\/[\w.-]+))?#(\d{1,9})$/u;
 /** `git revert` が書く形。マージの commit を戻すと、後ろに「, reversing changes made to …」が続く */
 const REVERTS_COMMIT = /^This reverts commit ([0-9a-f]{40})\b/u;
-/** 1 行で閉じる「```x```」は囲みの始まりにしない */
-const FENCE = /^ {0,3}(`{3,}(?!.*`)|~{3,})/u;
+/** 1 行で閉じる「```x```」は囲みの始まりにしない。箇条書きの行から始まる囲み（「- ```sh」）も読む */
+const FENCE = /^([ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(`{3,}(?!.*`)|~{3,})/u;
+/** 文中のコード。中の「<!--」を隠しコメントの始まりと読まない */
+const CODE_SPAN = /(?<!`)`[^`\n]+`(?!`)/gu;
 
 /** 例として書いた参照を拾わないよう、隠しコメントとコードの囲みを除く（引用・字下げは、行の頭の形が合わないので残らない） */
 function proseLines(body: string): string[] {
   const prose: string[] = [];
-  let fence: string | null = null;
-  for (const line of body.replaceAll(/<!--[\s\S]*?(?:-->|$)/gu, "").split(/\r?\n/u)) {
-    const mark = FENCE.exec(line)?.[1];
+  let fence: { mark: string; indent: number } | null = null;
+  for (const line of body
+    .replaceAll(CODE_SPAN, "`")
+    .replaceAll(/<!--[\s\S]*?(?:-->|$)/gu, "")
+    .split(/\r?\n/u)) {
+    const [, { length: indent } = "", mark] = FENCE.exec(line) ?? [];
     if (fence === null) {
       if (mark === undefined) prose.push(line.trimEnd());
-      else fence = mark;
-    } else if (mark?.startsWith(fence) === true && line.trim() === mark) {
+      else fence = { mark, indent };
+    } else if (
+      mark?.startsWith(fence.mark) === true &&
+      line.trim() === mark &&
+      // それより深い字下げの「```」は、GitHub では囲みの中身
+      indent <= fence.indent + 3
+    ) {
       fence = null;
     }
   }
