@@ -8,7 +8,12 @@ import { watchedRepositoriesOf } from "./registry.ts";
 
 type ScopeEnv = { DB: D1Database; GITHUB_REPOSITORY?: string; DIRECTOR_MODE?: string };
 
-type Queues = { FIRE_QUEUE?: Queue; GITHUB_SYNC_QUEUE?: Queue; SLACK_QUEUE?: Queue };
+type Queues = {
+  FIRE_QUEUE?: Queue;
+  GITHUB_SYNC_QUEUE?: Queue;
+  ISSUE_LABEL_QUEUE?: Queue;
+  SLACK_QUEUE?: Queue;
+};
 
 type DirectorEnv = { DIRECTOR: Env["DIRECTOR"]; directorName?: string };
 
@@ -43,6 +48,7 @@ function withTaggedQueues<E extends Queues>(env: E, repository: string): E {
   const queues: Queues = {};
   if (env.FIRE_QUEUE) queues.FIRE_QUEUE = tagged(env.FIRE_QUEUE, repository);
   if (env.GITHUB_SYNC_QUEUE) queues.GITHUB_SYNC_QUEUE = tagged(env.GITHUB_SYNC_QUEUE, repository);
+  if (env.ISSUE_LABEL_QUEUE) queues.ISSUE_LABEL_QUEUE = tagged(env.ISSUE_LABEL_QUEUE, repository);
   if (env.SLACK_QUEUE) queues.SLACK_QUEUE = tagged(env.SLACK_QUEUE, repository);
   return { ...env, ...queues };
 }

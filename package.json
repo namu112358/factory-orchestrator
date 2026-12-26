@@ -23,6 +23,7 @@
     "debt": "node --experimental-strip-types --no-warnings scripts/debt-gate.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.25.0",
     "@base-ui/react": "1.10.0",
     "@fallow-cli/beacon": "0.15.0",
     "@octokit/core": "7.0.8",

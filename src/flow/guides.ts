@@ -1,3 +1,4 @@
+import assess from "../../docs/jobs/assess.md";
 import consult from "../../docs/jobs/consult.md";
 import fix from "../../docs/jobs/fix.md";
 import implement from "../../docs/jobs/implement.md";
@@ -13,6 +14,7 @@ import start from "../../docs/jobs/start.md";
  * （手順と、それを読む Worker のコードを同じ版で配る。対象のリポジトリに書ける人に、係の手順を変えさせない）
  */
 export const JOB_GUIDES: Readonly<Record<string, string>> = {
+  "assess.md": assess,
   "fix.md": fix,
   "implement.md": implement,
   "prereview.md": prereview,
@@ -24,3 +26,6 @@ export const JOB_GUIDES: Readonly<Record<string, string>> = {
 };
 
 export const CONSULT_GUIDE: string = consult;
+
+/** 見立ての基準。Claude API でラベルを選ぶときにも、同じ文を渡す */
+export const ASSESS_GUIDE: string = assess;

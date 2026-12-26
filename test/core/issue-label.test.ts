@@ -1,0 +1,147 @@
+/**
+ * 作られた Issue の見立てのラベルを Claude API に選ばせるときの、問いと答えの読み方（src/dispatch/core/issue-label.ts）
+ */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { describe, it } from "node:test";
+
+import {
+  claudeFailure,
+  hasEveryKind,
+  isFinished,
+  ISSUE_LABEL_MAX_ATTEMPTS,
+  LABEL_ANSWER_SCHEMA,
+  labelAnswer,
+  labelList,
+  labelQuestion,
+  labelRetryDelay,
+  labelSettings,
+  labelsToAdd,
+  openIssueOf,
+  storedAnswer,
+} from "../../src/dispatch/core/issue-label.ts";
+import { ASSESSABLE } from "../../src/flow/core/assessment.ts";
+import { issueLabelRequestOf } from "../../src/github/core/issue-label-request.ts";
+
+const read = (path: string): string =>
+  readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+
+const CHOSEN = { risk: "risk:minor", effort: "effort:low", priority: "priority:p2" } as const;
+
+describe("issueLabelRequestOf（受け口が積む頼み）", () => {
+  it("Issue が作られたときだけ、番号を積む", () => {
+    const payload = { action: "opened", issue: { number: 7, title: "題" } };
+    assert.deepEqual(issueLabelRequestOf("issues", payload), { kind: "issue-label", issue: 7 });
+    assert.equal(issueLabelRequestOf("issues", { ...payload, action: "edited" }), null);
+    assert.equal(issueLabelRequestOf("pull_request", payload), null);
+    assert.equal(issueLabelRequestOf("issues", { action: "opened" }), null);
+  });
+});
+
+describe("labelSettings（設定の読み方）", () => {
+  it("何も置いていなければ、付けずに記録だけ・既定のモデル・50 回", () => {
+    assert.deepEqual(labelSettings({}), {
+      write: false,
+      model: "claude-opus-5-6",
+      dailyLimit: 50,
+    });
+  });
+
+  it("置いた値を読む。読めない上限は 0（呼ばない）、読めないモデルは既定に倒す", () => {
+    const set = { ISSUE_LABEL_WRITE: "true", ISSUE_LABEL_MODEL: "claude-haiku-5-5" };
+    assert.deepEqual(labelSettings({ ...set, ISSUE_LABEL_DAILY_LIMIT: "5" }), {
+      write: true,
+      model: "claude-haiku-5-5",
+      dailyLimit: 5,
+    });
+    const broken = { ISSUE_LABEL_MODEL: "https://x", ISSUE_LABEL_DAILY_LIMIT: "5 回" };
+    assert.deepEqual(labelSettings(broken), {
+      write: false,
+      model: "claude-opus-5-6",
+      dailyLimit: 0,
+    });
+  });
+});
+
+describe("openIssueOf（GitHub の Issue の答え）", () => {
+  const issue = { state: "open", title: "題", body: null, labels: [{ name: "type:epic" }] };
+  it("開いている Issue だけを読む（閉じた Issue・PR・形の違う答えは null）", () => {
+    assert.deepEqual(openIssueOf(issue), { title: "題", body: "", labels: ["type:epic"] });
+    assert.equal(openIssueOf({ ...issue, state: "closed" }), null);
+    assert.equal(openIssueOf({ ...issue, pull_request: { url: "x" } }), null);
+    assert.equal(openIssueOf(null), null);
+  });
+});
+
+describe("labelsToAdd（付けるもの）", () => {
+  it("その種類のラベルが 1 つでもあれば、違う値でも変えない（人だけが付ける p0 も）", () => {
+    assert.deepEqual(labelsToAdd(CHOSEN, []), ["risk:minor", "effort:low", "priority:p2"]);
+    assert.deepEqual(labelsToAdd(CHOSEN, ["priority:p0", "risk:critical"]), ["effort:low"]);
+    assert.equal(hasEveryKind(["priority:p0", "risk:critical"]), false);
+    assert.equal(hasEveryKind(["priority:p0", "risk:critical", "effort:huge"]), true);
+  });
+});
+
+describe("問いと答え", () => {
+  it("答えの形は、一覧の値だけを許し、人だけが付ける p0 を選ばせない", () => {
+    const text = JSON.stringify(LABEL_ANSWER_SCHEMA);
+    for (const names of Object.values(ASSESSABLE)) {
+      for (const name of names) assert.ok(text.includes(name), name);
+    }
+    assert.ok(!text.includes("priority:p0"));
+  });
+
+  it("一覧の外の値・欠けた値・JSON でない答えは使わない", () => {
+    assert.deepEqual(labelAnswer(JSON.stringify(CHOSEN)), CHOSEN);
+    assert.equal(labelAnswer(JSON.stringify({ ...CHOSEN, priority: "priority:p0" })), null);
+    assert.equal(labelAnswer(JSON.stringify({ risk: "risk:minor" })), null);
+    assert.equal(labelAnswer("危険度は低いです"), null);
+  });
+
+  it("記録に残した形から読み戻せる", () => {
+    assert.deepEqual(storedAnswer(labelList(CHOSEN)), CHOSEN);
+    assert.equal(storedAnswer(""), null);
+  });
+
+  it("長い本文は切り、切ったことを伝える", () => {
+    const long = JSON.parse(labelQuestion({ title: "題", body: "あ".repeat(50_000), labels: [] }));
+    assert.equal(long.body.length, 40_000);
+    assert.equal(long.truncated, true);
+    assert.equal(
+      JSON.parse(labelQuestion({ title: "", body: "短い", labels: [] })).truncated,
+      false,
+    );
+  });
+});
+
+describe("失敗の扱い", () => {
+  it("届かない・上限・サーバーの誤りは受け直し、ほかは終える", () => {
+    for (const status of [null, 408, 409, 429, 500, 529]) {
+      assert.equal(claudeFailure(status), "retry", String(status));
+    }
+    assert.equal(claudeFailure(401), "bad-key");
+    assert.equal(claudeFailure(403), "bad-key");
+    assert.equal(claudeFailure(402), "billing");
+    assert.equal(claudeFailure(400), "rejected");
+    assert.deepEqual(["calling", "retry", "chosen", "written", "gave-up"].map(isFinished), [
+      false,
+      false,
+      false,
+      true,
+      true,
+    ]);
+  });
+
+  it("間は回数で延び、Retry-After が長ければ合わせる。キューの上限（24 時間）は超えない", () => {
+    assert.equal(labelRetryDelay(2), 120);
+    assert.equal(labelRetryDelay(1, 900), 900);
+    assert.equal(labelRetryDelay(1, 10 ** 9), 86_400);
+  });
+
+  it("受け直しの上限は、wrangler.jsonc のキューの max_retries と同じ", () => {
+    const match = /"queue": "routines-metrics-issue-label", "max_retries": (\d+)/u.exec(
+      read("wrangler.jsonc"),
+    );
+    assert.equal(Number(match?.[1]), ISSUE_LABEL_MAX_ATTEMPTS);
+  });
+});

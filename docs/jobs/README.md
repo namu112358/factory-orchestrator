@@ -12,6 +12,8 @@
 
 人が Slack の DM から自分のセッションで相談するときの手順は [consult.md](consult.md) です（係の回ではありません）。係が貼る文にそのまま入れるので、コードの囲み（` ``` `）を使いません。
 
+見立て（危険度・手間・優先度）の基準は [assess.md](assess.md) です（仕事ではなく、`refine` の回と、Issue が作られたときの Claude API でのラベル付けが読みます）。
+
 人に確かめることがあって `blocked` で終えるときは、確認事項のコメントを決まった形で書き、その番号を `/done` の任意の項目 `comment_id` で知らせます（[questions.md](questions.md)）。係は、その文を人の番の Slack の DM に出します。
 
 ## 整える仕事の流れ（Issue #50）

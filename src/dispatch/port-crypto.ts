@@ -178,3 +178,23 @@ export async function openApp(
     ? { pem, webhookSecret }
     : null;
 }
+
+const claudeKeyBytes = (account: string): Uint8Array<ArrayBuffer> =>
+  utf8(JSON.stringify(["claude-api-key", account]));
+
+export function sealClaudeKey(
+  to: Omit<PortKey, "publicJwk">,
+  account: string,
+  apiKey: string,
+): Promise<Sealed> {
+  return seal(to, claudeKeyBytes(account), JSON.stringify({ apiKey }));
+}
+
+export async function openClaudeKey(
+  own: PortKey,
+  account: string,
+  sealed: Omit<Sealed, "keyId">,
+): Promise<string | null> {
+  const apiKey = (await open(own, claudeKeyBytes(account), sealed))?.["apiKey"];
+  return typeof apiKey === "string" ? apiKey : null;
+}

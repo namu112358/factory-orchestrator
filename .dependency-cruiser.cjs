@@ -43,6 +43,7 @@ const EXPOSED = {
   dispatch: [
     "account-rest-store.ts",
     "claim-store.ts",
+    "claude.ts",
     "dispatch.ts",
     "fire-flow.ts",
     "fire-store.ts",

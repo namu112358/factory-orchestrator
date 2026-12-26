@@ -1,6 +1,7 @@
 import { readRowids } from "./d1/d1-usage.ts";
 import { handleFireBatch } from "./dispatch/fire.ts";
 import { handleGithubSyncBatch } from "./dispatch/github-sync.ts";
+import { handleIssueLabelBatch } from "./dispatch/issue-label.ts";
 import { handleClaim, handleDone, handleOwner } from "./dispatch/routine.ts";
 import { recheckStoredApp, withStoredApp } from "./dispatch/stored-app.ts";
 import { publishToConsole } from "./dispatch/stored-ports.ts";
@@ -137,6 +138,7 @@ async function handleBatch(batch: MessageBatch<unknown>, env: Env): Promise<void
       slackPress: (message) => Promise.resolve(handleSlackPress(message)),
     });
   }
+  if (kind === "issue-label") return await handleIssueLabelBatch(batch, env);
   if (kind === "slack") return await handleSlackBatch(batch, env);
   throw new Error(`知らないキューです: ${batch.queue}`);
 }
