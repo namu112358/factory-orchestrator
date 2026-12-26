@@ -81,7 +81,7 @@ describe("flow.json", () => {
       ],
       [(f) => (at("jobs", "fix")(f).phase = "repairing"), /phase の repairing/u],
       [(f) => (at("ends", "fixed")(f).jobs = []), /fixed を受ける仕事が無い/u],
-      [(f) => (at("ends", "stopped")(f).jobs = ["fix"]), /stopped は係の終わり方/u],
+      [(f) => (at("ends", "stopped")(f).jobs = ["fix"]), /stopped はオーケストレーターの終わり方/u],
       [(f) => (at("ends", "blocked")(f).wait = "asking"), /blocked の wait の asking/u],
       [(f) => (at("ends", "refined")(f).adds = ["status:done"]), /refined の adds の status:done/u],
       [(f) => (at("ends", "expired")(f).by = "routine"), /ends（routine） の expired/u],
@@ -111,7 +111,7 @@ describe("flow.json", () => {
         (f) => {
           at("waits", "answer")(f).humanRelease = false;
         },
-        /answer は人も係も解けない/u,
+        /answer は人も自動でも解けない/u,
       ],
     ];
     for (const [change, want] of cases) assert.match(errorsOf(change).join("\n"), want);
@@ -135,7 +135,7 @@ describe("flow.json", () => {
     }
   });
 
-  it("係が解かない理由は answer・answer-loop・human・pr-merged で、人がラベルを外して解けないのは missing だけ", () => {
+  it("自動では解かない理由は answer・answer-loop・human・pr-merged で、人がラベルを外して解けないのは missing だけ", () => {
     assert.deepEqual(WAIT_REASONS.filter((r) => !selfUnlocks(r)).toSorted(byCodeUnit), [
       "answer",
       "answer-loop",

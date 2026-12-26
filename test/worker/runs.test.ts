@@ -1,6 +1,6 @@
 /**
  * 回とセッションの表（runs・sessions）とビュー（run_costs・turn_intervals）。
- * 受け口から指揮・キュー・/claim・/done まで端から端まで流し、指揮が書いた runs と、記録から作り直した行を比べる。
+ * 受け口からオーケストレーター・キュー・/claim・/done まで端から端まで流し、書かれた runs と、記録から作り直した行を比べる。
  * 外は偽の /fire と偽の GitHub だけ（test/worker/support/factory.ts）。値はすべて作り物。
  */
 import { env } from "cloudflare:workers";
@@ -105,7 +105,7 @@ const checkRun = (
 });
 
 describe("runs（回の表）", () => {
-  it("起票 → 整える → 係が着手の合図を写す → 実装 → PR → チェックが落ちる → 直し → 通る → マージ で、回が 3 行になり、時刻と終わり方が出来事と合う", async () => {
+  it("起票 → 整える → オーケストレーターが着手の合図を写す → 実装 → PR → チェックが落ちる → 直し → 通る → マージ で、回が 3 行になり、時刻と終わり方が出来事と合う", async () => {
     const f = await Factory.create("live");
     const issue = 9601;
     const pr = 961;
@@ -128,7 +128,7 @@ describe("runs（回の表）", () => {
     const done1 = f.now;
     expect(await f.done(issue, 1, "refined", refine.token as string)).toBe(200);
 
-    // 係は next:implement を写し、同じ見直しで実装の回 2 を頼む（人の門は無い）
+    // 自動で next:implement を写し、同じ見直しで実装の回 2 を頼む（人の門は無い）
     await f.advance(PLAN_COALESCE_MS);
     const requested2 = done1 + PLAN_COALESCE_MS;
     expect(await f.planOf(issue)).toMatchObject({ turn: "ai", run: 2, job: "implement" });
@@ -344,7 +344,7 @@ describe("runs（回の表）", () => {
     await expectRebuildMatches();
   });
 
-  it("受け手が /fire を呼んだ時刻が、指揮が始めてよいと決めた時刻より後でも、fired_at は作り直しと同じ（呼んだ時刻）", async () => {
+  it("受け手が /fire を呼んだ時刻が、オーケストレーターが始めてよいと決めた時刻より後でも、fired_at は作り直しと同じ（呼んだ時刻）", async () => {
     const f = await Factory.create("live");
     await label(f, 9606, GO);
     await f.advance(PLAN_COALESCE_MS);
@@ -353,7 +353,7 @@ describe("runs（回の表）", () => {
     const begin = await f.stub.beginFire(request);
     expect(begin).toMatchObject({ go: true });
     const begunAt = f.now;
-    // 受け手が /fire を呼ぶのは、始めてよいと答えを受けた少し後（本物では Worker と指揮の時計も違う）
+    // 受け手が /fire を呼ぶのは、始めてよいと答えを受けた少し後（本物では Worker とオーケストレーターの時計も違う）
     vi.setSystemTime(begunAt + 1000);
     const calledAt = begunAt + 700;
     await f.stub.fireResult(request, {

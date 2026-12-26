@@ -105,9 +105,9 @@ export type FireLimits = {
   accountRests: AccountRestView[];
 };
 
-/** 指揮が渡すもの。差し替えの口を引けるよう、env・enqueue などは呼ぶたびに指揮から引く */
+/** オーケストレーターが渡すもの。差し替えの口を引けるよう、env・enqueue などは呼ぶたびにオーケストレーターから引く */
 export type FireStoreHost = {
-  /** 指揮の数える包み */
+  /** オーケストレーターの数える包み */
   sql: SqlExec;
   env(): Env;
   enqueue(record: FireRecord | FireAttemptRecord): void;
@@ -178,7 +178,7 @@ export function initFirePortTables(sql: SqlExec): void {
 
 /**
  * 起動の枠（表 fires・fire_ports・fire_port_tries・fire_calls）。
- * トランザクションは張らない（呼ぶ側の指揮の RPC の口が張る）
+ * トランザクションは張らない（呼ぶ側のオーケストレーターの RPC の口が張る）
  */
 export class FireStore {
   private readonly host: FireStoreHost;

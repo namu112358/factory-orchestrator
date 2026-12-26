@@ -2,7 +2,7 @@ name: Deploy the console
 
 # 管理画面の Worker（入り口は console/src/server.ts）を配る。呼ぶのは deploy.yml だけ（手順は docs/runbooks/console.md）。
 # 値は、管理画面の GitHub の環境の Secrets だけから読み、ファイルにもログにも出さない。マイグレーションは当てない
-# （D1 は係の Worker と同じもので、係の配りが当てる）。
+# （D1 は本体の Worker と同じもので、本体の Worker の配りが当てる）。
 on:
   workflow_call:
     inputs:
@@ -42,7 +42,7 @@ jobs:
 
       - name: 配りの設定のファイルを作る
         # 秘密の値は、作業の木の外（RUNNER_TEMP）の JSON に書き、配った後に消す。
-        # 係の配りと違って名前が決まっているので、Secrets をまるごと（toJSON）渡さず、使う名前だけを渡す
+        # 本体の Worker の配りと違って名前が決まっているので、Secrets をまるごと（toJSON）渡さず、使う名前だけを渡す
         # （一覧は scripts/render-console-config.ts の CONSOLE_VALUES。一致は test/core/deploy-workflow.test.ts）
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

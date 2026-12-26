@@ -27,13 +27,13 @@ type Listed = {
   token_tail: string;
   updated_at: number;
   updated_by: string;
-  /** 係の今の鍵で開けるか（鍵を替えた後の、前の鍵の口は false。登録し直す） */
+  /** 本体の Worker の今の鍵で開けるか（鍵を替えた後の、前の鍵の口は false。登録し直す） */
   current: boolean;
   /** その口の最後の起動（この 30 日。無ければ null） */
   last: LastFire | null;
 };
 
-/** result が null なのは、起動の途中か、結果が届かなかった起動（係は呼ぶ前に行を書く） */
+/** result が null なのは、起動の途中か、結果が届かなかった起動（本体の Worker は呼ぶ前に行を書く） */
 type LastFire = { result: string | null; http_status: number | null; called_at: number };
 const LAST_FIRE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -56,7 +56,7 @@ async function lastFires(env: PortsEnv, account: string, now: number) {
 const sinceRegistered = (last: LastFire | undefined, registeredAt: number): LastFire | null =>
   last !== undefined && last.called_at >= registeredAt ? last : null;
 
-/** 見られなくなったリポジトリの口も数える（係は、その口があるだけで、環境の値の口を使わない） */
+/** 見られなくなったリポジトリの口も数える（本体の Worker は、その口があるだけで、環境の値の口を使わない） */
 async function hasPort(env: PortsEnv, account: string, login: string): Promise<boolean> {
   const row = await env.DB.prepare(
     "SELECT 1 FROM fire_ports WHERE account = ? AND login = ? LIMIT 1",
@@ -169,7 +169,7 @@ async function store(
   if (key === null) {
     return refuse(
       409,
-      "このアカウントの係が、まだ鍵を置いていません（FIRE_PORTS_PRIVATE_KEY を置いて配る）",
+      "このアカウントの本体の Worker が、まだ鍵を置いていません（FIRE_PORTS_PRIVATE_KEY を置いて配る）",
     );
   }
   const { kind, slot, url, token, label } = input;
@@ -211,7 +211,7 @@ export async function registerPort(
   const input = parseRegister(given.body, fireHosts(env.FIRE_URL_HOSTS));
   if ("problem" in input) return refuse(400, input.problem);
   const repository = await watchedName(env, who, account, input.repository);
-  if (repository === null) return refuse(400, "係が見ていないリポジトリです");
+  if (repository === null) return refuse(400, "本体の Worker が見ていないリポジトリです");
   return store(env, { account, login: who.login.toLowerCase(), repository }, input, given.now);
 }
 
@@ -226,7 +226,7 @@ export async function removePort(
   const me = who.login.toLowerCase();
   const target = (input.login ?? me).toLowerCase();
   if (target !== me && !isAdmin(env.CONSOLE_ADMINS, me)) {
-    return refuse(403, "ほかの人の口は消せません");
+    return refuse(403, "ほかの人の起動先は消せません");
   }
   // 自分の口は、見られなくなったリポジトリのものでも消せる（自分のトークンを片付けられるようにする）
   const done = await env.DB.prepare(

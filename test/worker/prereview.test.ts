@@ -17,7 +17,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** 合図から実装の回 1 を起動する（まだ取られていない）。指揮は試験ごとの指揮 */
+/** 合図から実装の回 1 を起動する（まだ取られていない）。オーケストレーターは試験ごとに別のもの */
 async function seed(issue: number): Promise<Factory> {
   const f = await Factory.create("live");
   await label(f, issue, GO);
@@ -26,7 +26,7 @@ async function seed(issue: number): Promise<Factory> {
   return f;
 }
 
-/** Worker の入り口を、試験の指揮に向けた env で呼ぶ */
+/** Worker の入り口を、試験のオーケストレーターに向けた env で呼ぶ */
 async function post(f: Factory, path: string, body: unknown, header: Record<string, string>) {
   const ctx = createExecutionContext();
   const response = await worker.fetch(

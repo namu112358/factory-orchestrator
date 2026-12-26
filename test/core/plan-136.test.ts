@@ -1,5 +1,5 @@
 /**
- * plan を指揮で動かして見つかった場面。src/director/core/plan.ts の決まりを 1 つずつ足して通す
+ * plan をオーケストレーターで動かして見つかった場面。src/director/core/plan.ts の決まりを 1 つずつ足して通す
  * （場面ごとの枝は足さない）。台帳は applyPlan（src/director/core/plan-ledger.ts）で書き換え、plan を順に呼ぶ。
  */
 import assert from "node:assert/strict";
@@ -96,13 +96,13 @@ describe("Routine が自分で state:needs-answer を付けて、/done blocked �
     assert.ok(answered.actions.some((a) => a.type === "fire"));
   });
 
-  it("ラベルがまだ無い（/done が先）: 係が書く。後で Routine が付けても、書き終えたものとして 1 回外せば進む", () => {
+  it("ラベルがまだ無い（/done が先）: オーケストレーターが書く。後で Routine が付けても、書き終えたものとして 1 回外せば進む", () => {
     const l = withRuns(blockedRun);
     const p = plan(l, observed(), T0 + 11 * MIN);
     assert.equal(p.wait, "answer");
     const labels = p.actions.find((a) => a.type === "labels");
     assert.deepEqual(labels?.type === "labels" ? labels.add : null, [LABELS.answer]);
-    // 係の写しを書き終えた（指揮の endLabel が台帳に書く）
+    // 写しを書き終えた（オーケストレーターの endLabel が台帳に書く）
     const l2 = step(l, p, T0 + 11 * MIN);
     const written: Ledger = {
       ...l2,
@@ -131,7 +131,7 @@ describe("Routine が自分で state:needs-answer を付けて、/done blocked �
   });
 });
 
-describe("解いた人待ちのラベルを、係が外し終える前に人が外した", () => {
+describe("解いた人待ちのラベルを、外し終える前に人が外した", () => {
   it("今の姿に無ければ外し終えたとして記録し、後で人が付けた state:needs-help を人が止めたと読む", () => {
     const released: WaitRow = {
       reason: "check-halted",
@@ -161,7 +161,7 @@ describe("解いた人待ちのラベルを、係が外し終える前に人が�
     assert.equal(waiting(step(l2, held, T0 + HOUR_LATER)), true);
   });
 
-  it("まだ付いていれば、係の消し残しとして読む（人が止めたと読まない）", () => {
+  it("まだ付いていれば、消し残しとして読む（人が止めたと読まない）", () => {
     const released: WaitRow = {
       reason: "check-halted",
       since: T0,
@@ -206,7 +206,7 @@ describe("PR を開いた実装の回が、まだ /done を知らせていない
     assert.ok(!types(passing).includes("ready"));
   });
 
-  it("猶予が過ぎたら、係が回を引き取り（pr-created で終える）、PR の事実で決める（直しを起動する）", () => {
+  it("猶予が過ぎたら、オーケストレーターが回を引き取り（pr-created で終える）、PR の事実で決める（直しを起動する）", () => {
     const p = plan(seen, observed({ pull: pull() }), T0 + 5 * MIN + HANDOVER_GRACE_MS);
     assert.equal(p.phase, "fix-wait");
     assert.ok(p.actions.some((a) => a.type === "end-run" && a.end === "pr-created"));

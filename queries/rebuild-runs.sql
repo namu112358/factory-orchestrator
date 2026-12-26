@@ -1,13 +1,13 @@
 -- runs を記録から作り直す（Issue #96。1 行 = 回（リポジトリと Issue と回の番号））
 --
 -- 何が分かるか:
---   指揮が書いた runs と同じ形の行（owner を除く）。回はリポジトリ（repository。Issue #135）ごとに分ける。
+--   オーケストレーターが書いた runs と同じ形の行（owner を除く）。回はリポジトリ（repository。Issue #135）ごとに分ける。
 --   `INSERT OR REPLACE INTO runs (repository, issue, run, job, requested_at, fired_at, claimed_at, ended_at, end_kind,
 --   outcome, fire_failures, session_id) SELECT * FROM (この問い合わせ)` の形で使い、続けて rebuild-run-owners.sql を流す。
 --   migrations/0019_runs.sql は、リポジトリの列を足す前のこの問い合わせ（WITH から最後まで）で、今ある記録から runs を埋めた。
 --   1 つのリポジトリ分を見るときは、`SELECT * FROM (この問い合わせ) WHERE repository = 'owner/name'` で絞る。
 --
--- 前提（指揮の決め方は src/director/statements.ts の recordStatements と src/d1/core/runs.ts の runEnd）:
+-- 前提（オーケストレーターの決め方は src/director/statements.ts の recordStatements と src/d1/core/runs.ts の runEnd）:
 --   1. 回の行は、次のどれかがある回: 起動の依頼（director_actions の fire。影の間のものも）・起動した試み
 --      （routine_fire_attempts の fired）・取れた /claim（routine_claims の claimed = 1）・受けた /done（routine_dones の accepted）・
 --      回の終わりになる番の移り（下の 5）・plan の終わり（下の 8）。
@@ -16,8 +16,8 @@
 --      いちばん先に起動した試みの /fire を呼んだ時刻とセッション。claimed_at は、いちばん先に取れた /claim の時刻。
 --   4. fire_failures は、起動した回・起動をあきらめた回だけ、その回の試みのうち 5xx・通信の失敗・やり直しても無駄な応答
 --      （error・fatal）の数。ほかは NULL（まだ起動を待っている）。
---      起動の依頼が終わりの形になった後に届いた失敗の結果（受け手が 2 つ重なったとき）は、指揮は数えないが、ここでは数える（まれ）。
---      起動をあきらめたが、番がもう先へ進んでいた回（終わりが fire-failed にならない）は、指揮も書かない（NULL）。
+--      起動の依頼が終わりの形になった後に届いた失敗の結果（受け手が 2 つ重なったとき）は、オーケストレーターは数えないが、ここでは数える（まれ）。
+--      起動をあきらめたが、番がもう先へ進んでいた回（終わりが fire-failed にならない）は、オーケストレーターも書かない（NULL）。
 --   5. 終わりは、次のうち、いちばん先のもの（同じ時刻なら /done が先）:
 --      a. /done を受けた（accepted）: done。outcome はその終わり方。ended_at は受けた時刻。
 --      b. 番の移り（turn_transitions を書いた順（rowid）に並べ、1 つ前の行の run を移る前の回とする。最初の行は 0）のうち、
@@ -25,16 +25,16 @@
 --         reason が expire なら expired・fire-failed か fire-timeout なら fire-failed・ほかは superseded。
 --         reason が done: で始まる移り（/done を受けた移り）は数えない。ended_at は移りを処理した時刻（processed_at。無ければ at）。
 --      reason が plan: で始まる移り（今の決め方 plan の番の移り）からは、終わりを作らない（plan の終わりは下の 8 で作る）。
---   6. 終わりの起動をあきらめたのに番が動かなかった回（もう番が先へ進んでいた）は、指揮も終わりを書き直さない（先の終わりのまま）。
+--   6. 終わりの起動をあきらめたのに番が動かなかった回（もう番が先へ進んでいた）は、オーケストレーターも終わりを書き直さない（先の終わりのまま）。
 --   7. 時刻は UNIX 時刻のミリ秒。
---   8. plan の終わり（Issue #217。指揮は run-end を runs に直に書くだけで、D1 の記録の表には残さない。docs/design/director.md の
+--   8. plan の終わり（Issue #217。オーケストレーターは run-end を runs に直に書くだけで、D1 の記録の表には残さない。docs/design/director.md の
 --      「回の記録を作り直す」）。5 の a・b と並べ、いちばん先のものを終わりにする:
 --      c. 見直しの記録（plan_shadow の engine = plan）の actions（JSON の配列）の end-run（src/director/core/plan.ts）:
 --         end が expired なら expired・fire-failed なら fire-failed・stopped なら superseded。ended_at は end-run の at。
 --      d. 起動をあきらめた回（src/director/plan.ts の fireGaveUp。end-run を通らないので actions に出ない）: 見直しの記録で
 --         wait = 'fire-failed' になった回（run）のうち、起動した試み（routine_fire_attempts の fired）が無く、c の終わりも
 --         無いもの: fire-failed。ended_at は、その回の最後の試みの /fire を呼んだ時刻（試みが無ければ、その回の最初の
---         wait = 'fire-failed' の見直しの時刻）。指揮の書く時刻（あきらめた時刻）とは違うことがある。
+--         wait = 'fire-failed' の見直しの時刻）。オーケストレーターの書く時刻（あきらめた時刻）とは違うことがある。
 WITH
 actions AS (
   SELECT repository, issue, run, job, COALESCE(processed_at, at) AS at,

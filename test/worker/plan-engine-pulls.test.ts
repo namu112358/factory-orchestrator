@@ -1,5 +1,5 @@
 /**
- * 指揮の決め方の流れ（係の PR の状態と、本物で見つかった残り）。
+ * オーケストレーターの決め方の流れ（AI が作った PR の状態と、本物で見つかった残り）。
  */
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -32,8 +32,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("係の回の後の state:working（Issue #147）を plan で流す", () => {
-  it("係の PR がマージされ、Issue が開いたまま → 人待ち pr-merged で next:implement と state:working を 1 度だけ外し、起動しない。人が解いて合図を付け直したら新しいまとまり", async () => {
+describe("AI の回の後の state:working（Issue #147）を plan で流す", () => {
+  it("AI が作った PR がマージされ、Issue が開いたまま → 人待ち pr-merged で next:implement と state:working を 1 度だけ外し、起動しない。人が解いて合図を付け直したら新しいまとまり", async () => {
     const f = await Factory.create("live");
     await approvable(f, 9501);
     expect(f.github.labelsOf(9501)).toContain("state:working");
@@ -82,7 +82,7 @@ describe("係の回の後の state:working（Issue #147）を plan で流す", (
   });
 });
 
-describe("土台と衝突した係の PR（Issue #237）を plan で流す", () => {
+describe("土台と衝突した AI が作った PR（Issue #237）を plan で流す", () => {
   /** 見直しで GitHub を読んだ回数（見直しの記録 plan_shadow の api_calls の和） */
   const reads = (issue: number) =>
     count(
@@ -174,7 +174,7 @@ describe("土台と衝突した係の PR（Issue #237）を plan で流す", () 
     expect(fires(f, 9702)).toHaveLength(2);
   });
 
-  it("人が進めている PR（係の回が無い）が衝突しても、起動しない・人待ちにしない", async () => {
+  it("人が進めている PR（AI の回が無い）が衝突しても、起動しない・人待ちにしない", async () => {
     const f = await Factory.create("live");
     f.github.labels.set(9703, new Set(["next:human"]));
     openPull(f, 9703, SHA(9703), false);
@@ -221,7 +221,7 @@ describe("土台と衝突した係の PR（Issue #237）を plan で流す", () 
   });
 });
 
-describe("閉じて開き直した係の PR（Issue #225）を plan で流す", () => {
+describe("閉じて開き直した AI が作った PR（Issue #225）を plan で流す", () => {
   /** 見直しで GitHub を読んだ回数（見直しの記録 plan_shadow の api_calls の和） */
   const reads = (issue: number) =>
     count(
@@ -231,7 +231,7 @@ describe("閉じて開き直した係の PR（Issue #225）を plan で流す", 
   const eventReads = (f: Factory, pr: number) =>
     f.github.calls.filter((c) => c.method === "GET" && c.path.endsWith(`/issues/${pr}/events`));
 
-  /** 試験の指揮を作り、DM の知らせを箱に入れる */
+  /** 試験のオーケストレーターを作り、DM の知らせを箱に入れる */
   async function director() {
     const f = await Factory.create("live");
     const box = { notices: [] as DmNotice[] };
@@ -244,7 +244,7 @@ describe("閉じて開き直した係の PR（Issue #225）を plan で流す", 
     return { f, box };
   }
 
-  /** PR を閉じて（係は人待ち pr-closed）、開き直す（出来事に reopened を積む） */
+  /** PR を閉じて（オーケストレーターは人待ち pr-closed）、開き直す（出来事に reopened を積む） */
   async function closeAndReopen(f: Factory, issue: number): Promise<void> {
     const pull = pullOf(f, issue);
     if (pull) pull.state = "closed";
@@ -290,7 +290,7 @@ describe("閉じて開き直した係の PR（Issue #225）を plan で流す", 
     expect(f.github.labelsOf(9801)).toContain("state:needs-help");
     expect(box.notices).toHaveLength(2);
 
-    // 人が土台を取り込んだ（新しい頭の commit）→ 係が解く。新しい頭で通れば Approve 待ち
+    // 人が土台を取り込んだ（新しい頭の commit）→ 自動で解く。新しい頭で通れば Approve 待ち
     const pull = pullOf(f, 9801);
     if (pull) pull.sha = SHA(98012);
     checks(f, SHA(98012), "success");

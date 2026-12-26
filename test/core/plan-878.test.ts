@@ -1,5 +1,5 @@
 /**
- * Issue #878: CI とレビューが通った係の PR に、門のチェック（GATE_CHECKS）のどれかが付かないまま GATE_MISSING_MS が過ぎたら、
+ * Issue #878: CI とレビューが通った AI が作った PR に、門のチェック（GATE_CHECKS）のどれかが付かないまま GATE_MISSING_MS が過ぎたら、
  * 土台の取り込み（update-branch）を 1 回だけ頼む。遅れていない・取り込んでも付かないときは人待ち（gate-missing）。
  * 値はすべて作り物。
  */
@@ -36,7 +36,7 @@ const SHA_B = "b".repeat(40);
 const WORKING = [LABELS.implement, LABELS.working];
 const MISSING = GATE_CHECKS[0]!;
 
-/** Ready・CI とレビューは合格・門のチェックが 1 つ付いていない・土台より遅れている係の PR */
+/** Ready・CI とレビューは合格・門のチェックが 1 つ付いていない・土台より遅れている AI が作った PR */
 const pull = (o: Partial<ObservedPull> = {}): ObservedPull => ({
   number: 20,
   state: "open",
@@ -191,7 +191,7 @@ describe("人待ち（gate-missing）の解け方", () => {
       ],
     });
 
-  it("同じ頭に遅れて付いて全部通れば、係が解いて Approve 待ちに戻す", () => {
+  it("同じ頭に遅れて付いて全部通れば、自動で解いて Approve 待ちに戻す", () => {
     const p = plan(waiting(), observed({ gateMissing: [] }, HELP), WAITED);
     assert.equal(p.phase, "approve-wait");
     assert.ok(p.actions.some((a) => a.type === "unwait"));
@@ -239,7 +239,7 @@ describe("頼まないとき", () => {
     });
   }
 
-  it("係の PR でない（係の回が無い）→ 何もしない", () => {
+  it("AI が作った PR でない（AI の回が無い）→ 何もしない", () => {
     const p = plan(emptyLedger(ISSUE), observed({}, [LABELS.implement]), DUE + HOUR);
     assert.equal(p.phase, "human-driven");
     assert.deepEqual(updates(p), []);

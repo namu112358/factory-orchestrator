@@ -1,8 +1,8 @@
 /**
- * 閉じて開き直した係の PR。
+ * 閉じて開き直した AI が作った PR。
  * - 人が閉じて開き直した PR は、新しい commit が積まれるまで Mergify の列に戻らない。チェックが通っていて、開き直した後に
  *   頭の commit が替わっていなければ、Approve 待ちにせず人待ち（reopened・state:needs-help）にする
- * - 頭が替わる・PR が閉じる・直しが要る・チェックが止まると係が解く（同じ頭で CI が走り直す pending では解かない）。人が state:needs-help を外しても解け、同じ頭では出し直さない
+ * - 頭が替わる・PR が閉じる・直しが要る・チェックが止まると自動で解く（同じ頭で CI が走り直す pending では解かない）。人が state:needs-help を外しても解け、同じ頭では出し直さない
  * - 開き直した PR は関門に通さない（枠を 1 つ超えたままにする。超えている間は新しく起動しない）
  */
 import assert from "node:assert/strict";
@@ -34,7 +34,7 @@ const PASS = { state: "success", completedAt: T0 + HOUR } as const;
 const PENDING = { state: "pending", completedAt: null } as const;
 const FAIL = { state: "failure", completedAt: T0 + HOUR } as const;
 const CANCELLED = { state: "cancelled", completedAt: T0 + HOUR } as const;
-/** 係が頭の commit a1 を最初に見た時刻 */
+/** 頭の commit a1 を最初に見た時刻 */
 const SEEN = T0 + 30 * MIN;
 const REOPENED = T0 + 2 * HOUR;
 const NOW = T0 + 3 * HOUR;
@@ -83,7 +83,7 @@ const run = (o: Partial<RunRow> & Pick<RunRow, "run" | "job">): RunRow => ({
   ...o,
 });
 
-/** 係の実装の回が PR 20 を作って終え、頭の commit a1 を SEEN に見た台帳 */
+/** AI の実装の回が PR 20 を作って終え、頭の commit a1 を SEEN に見た台帳 */
 const ledger = (waits: WaitRow[] = [], issue = ISSUE): Ledger => ({
   ...emptyLedger(issue),
   runs: [run({ run: 1, job: "implement", end: "pr-created", endedAt: SEEN, madePr: 20 })],
@@ -91,7 +91,7 @@ const ledger = (waits: WaitRow[] = [], issue = ISSUE): Ledger => ({
   heads: [{ pr: 20, sha: "a1", firstSeenAt: SEEN }],
 });
 
-/** 係が入れた人待ち reopened（ラベルは書き終えた） */
+/** オーケストレーターが入れた人待ち reopened（ラベルは書き終えた） */
 const reopenedWait = (o: Partial<WaitRow> = {}): WaitRow => ({
   reason: "reopened",
   since: NOW,
@@ -109,7 +109,7 @@ const firstOf = <K extends PlanAction["type"]>(p: Plan, type: K) =>
   p.actions.find((a): a is Extract<PlanAction, { type: K }> => a.type === type);
 const fires = (p: Plan) => p.actions.filter((a) => a.type === "fire");
 
-describe("開き直した後に頭の commit が替わっていない係の PR", () => {
+describe("開き直した後に頭の commit が替わっていない AI が作った PR", () => {
   it("チェックが通っていれば human-wait・wait: reopened。state:needs-help を書き、Ready は頼まない", () => {
     const p = plan(ledger(), observed({ pull: pull({ reopenedAt: REOPENED, draft: true }) }), NOW);
     assert.equal(p.phase, "human-wait");
@@ -139,7 +139,7 @@ describe("開き直した後に頭の commit が替わっていない係の PR",
     const never = plan(ledger(), observed({ pull: pull({ draft: true }) }), NOW);
     assert.equal(never.phase, "approve-wait");
     assert.ok(types(never).includes("ready"));
-    // 頭を初めて見た見直し（係が見た時刻は今）も、開き直しの後に替わったものとする
+    // 頭を初めて見た見直し（オーケストレーターが見た時刻は今）も、開き直しの後に替わったものとする
     const fresh = plan(
       ledger(),
       observed({ pull: pull({ headSha: "b2", reopenedAt: REOPENED }) }),
@@ -177,7 +177,7 @@ describe("人待ち reopened の解け方", () => {
     assert.ok(!types(p).includes("unwait"));
   });
 
-  it("頭の commit が替わると係が解き、state:needs-help を外して Approve 待ちにする", () => {
+  it("頭の commit が替わると自動で解き、state:needs-help を外して Approve 待ちにする", () => {
     const p = plan(
       ledger([reopenedWait()]),
       { ...holding, pull: pull({ headSha: "b2", reopenedAt: REOPENED }) },
@@ -188,7 +188,7 @@ describe("人待ち reopened の解け方", () => {
     assert.deepEqual(firstOf(p, "labels")?.remove, [LABELS.help]);
   });
 
-  it("PR が閉じると係が解く（閉じた PR の人待ちに移る）", () => {
+  it("PR が閉じると自動で解く（閉じた PR の人待ちに移る）", () => {
     const p = plan(
       ledger([reopenedWait()]),
       { ...holding, pull: pull({ state: "closed", closedAt: NOW, reopenedAt: REOPENED }) },
@@ -198,7 +198,7 @@ describe("人待ち reopened の解け方", () => {
     assert.equal(p.wait, "pr-closed");
   });
 
-  it("直しが要るようになると係が解く（チェックが落ちた）", () => {
+  it("直しが要るようになると自動で解く（チェックが落ちた）", () => {
     const p = plan(
       ledger([reopenedWait()]),
       { ...holding, pull: pull({ reopenedAt: REOPENED, ci: FAIL }) },
@@ -208,7 +208,7 @@ describe("人待ち reopened の解け方", () => {
     assert.equal(p.phase, "fix-wait");
   });
 
-  it("チェックが止まると係が解く（cancelled）", () => {
+  it("チェックが止まると自動で解く（cancelled）", () => {
     const p = plan(
       ledger([reopenedWait()]),
       { ...holding, pull: pull({ reopenedAt: REOPENED, ci: CANCELLED }) },
@@ -271,7 +271,7 @@ describe("閉じて開き直す流れ（台帳を当てながら）", () => {
     assert.equal(reopened.wait, "reopened");
     l = applyPlan(l, reopened.actions, at);
 
-    // 人が空でない commit を積んだ: 新しい頭を係が見る → 解いて Approve 待ち
+    // 人が空でない commit を積んだ: 新しい頭をオーケストレーターが見る → 解いて Approve 待ち
     const pushed = plan(
       l,
       observed({ labels, pull: pull({ headSha: "b2", reopenedAt: NOW + 30 * MIN }) }),

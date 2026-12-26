@@ -54,8 +54,8 @@ function withTaggedQueues<E extends Queues>(env: E, repository: string): E {
 }
 
 /**
- * env: 係が見ていないリポジトリは null・unavailable: 台帳を読めなかった（env は環境変数だけで決めたもの）・
- * empty: 係が見るリポジトリが 1 つも無い
+ * env: 対象でないリポジトリは null・unavailable: 台帳を読めなかった（env は環境変数だけで決めたもの）・
+ * empty: 対象のリポジトリが 1 つも無い
  */
 type ScopeLookup<E> = { env: Scoped<E> | null; unavailable: boolean; empty: boolean };
 
@@ -79,7 +79,7 @@ export async function lookupScope<E extends ScopeEnv & Queues>(
 }
 
 /**
- * 係が見るリポジトリごとの環境変数（毎時の仕事を、リポジトリごとに回すのに使う）。環境変数のリポジトリも台帳の行も無ければ、
+ * 対象のリポジトリごとの環境変数（毎時の仕事を、リポジトリごとに回すのに使う）。環境変数のリポジトリも台帳の行も無ければ、
  * 渡した env だけ（リポジトリの名前を置いていない配りも、今までどおり 1 回は回す）。台帳を読めなければ、環境変数のリポジトリだけ。
  * 台帳の行で止めたリポジトリ（paused）は入れない。行の無い環境変数のリポジトリは、止め札でも今までどおり入れる
  */
@@ -128,9 +128,9 @@ function remember(sessionIds: readonly string[], repository: string): void {
 
 /**
  * セッションが `/claim` で回を取ったリポジトリの環境変数。パスの頭でリポジトリを名乗れない呼び出し（Routine の環境に 1 つだけ置く
- * OTLP の送り先）を、リポジトリに結ぶ。係が見るリポジトリの指揮に順に聞く（止めたリポジトリも。終わり際の記録が届く）。
- * 指揮の `sessionRun` は `/done` の後に null になるので、取ったことがあるかを答える `owner` で引く。
- * どのリポジトリでも回を取っていない・指揮に聞けない・台帳を読めないなら null
+ * OTLP の送り先）を、リポジトリに結ぶ。対象のリポジトリのオーケストレーターに順に聞く（止めたリポジトリも。終わり際の記録が届く）。
+ * オーケストレーターの `sessionRun` は `/done` の後に null になるので、取ったことがあるかを答える `owner` で引く。
+ * どのリポジトリでも回を取っていない・オーケストレーターに聞けない・台帳を読めないなら null
  */
 export async function scopeOfSession<E extends ScopeEnv & Queues & DirectorEnv>(
   env: E,
@@ -163,7 +163,7 @@ async function hasClaimed(
     const answer = await directorOf(env).owner(sessionIds);
     return answer === "current" || answer === "stale";
   } catch (error) {
-    console.error("セッションの持ち主を指揮に聞けませんでした", repository, error);
+    console.error("セッションの持ち主をオーケストレーターに聞けませんでした", repository, error);
     return false;
   }
 }

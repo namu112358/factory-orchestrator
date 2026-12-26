@@ -62,7 +62,7 @@ export type CheckFact = {
 };
 
 /**
- * チェックの記録を D1 の check_results に書く文（同じチェックの ID は 1 行）。見直しが読むチェックは指揮が、読まないチェックは
+ * チェックの記録を D1 の check_results に書く文（同じチェックの ID は 1 行）。見直しが読むチェックはオーケストレーターが、読まないチェックは
  * 受け口が書くので、文を 1 つにする
  */
 export function checkResultStatement(
@@ -307,7 +307,7 @@ export type CurrentRun = { run: number; claimedAt: number | null; open: boolean;
  *    レビューの起こし直しの回の間に積まれた commit は、人が積んだものとして、どの回にもしない）。
  * 2. そうでなくても、いちばん新しい回が `pr-created`・`fixed` で終わり、その `/done` から REVISION_GRACE_MS の内なら、その回
  *    （Routine が送った commit の Webhook が `/done` の後に届いた。次の回が始まっていれば数えない）。
- * それ以外は null（Issue を引けない・指揮の知らない Issue・取られる前・人が後から積んだ commit）
+ * それ以外は null（Issue を引けない・オーケストレーターの知らない Issue・取られる前・人が後から積んだ commit）
  */
 export function revisionRun(
   current: CurrentRun | null,

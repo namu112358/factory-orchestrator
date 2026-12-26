@@ -110,7 +110,7 @@ describe("閉じる言葉で Issue を指す人の PR（Issue #868）", () => {
     expect((await view(f, ISSUE))?.linkedHold).toBe(900);
     expect(
       f.github.labelsOf(ISSUE).toSorted(byCodeUnit),
-      "整えが決めた進め方と見立ては書き、係の印は外す",
+      "整えが決めた進め方と見立ては書き、自動で付けたラベルは外す",
     ).toEqual(["next:implement", ...Object.values(ASSESSED)].toSorted(byCodeUnit));
   });
 
@@ -148,7 +148,7 @@ describe("閉じる言葉で Issue を指す人の PR（Issue #868）", () => {
     expect(f.fire.fired, "整えを出し直さない").toBe(1);
     expect(await f.planOf(ISSUE)).toMatchObject({ phase: "refine-wait", job: null });
     expect((await view(f, ISSUE))?.linkedHold).toBe(900);
-    // 止めている間は human-driven と同じくラベルを書かない（係の印は、起動し直すときに外す）
+    // 止めている間は human-driven と同じくラベルを書かない（自動で付けたラベルは、起動し直すときに外す）
     expect(f.github.labelsOf(ISSUE)).toContain("state:needs-answer");
     // 人の PR がマージされずに閉じた: 合図のラベルが無くても、毎時の突き合わせが見直して起動する
     pull.state = "closed";

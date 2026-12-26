@@ -24,22 +24,22 @@ async function repositoriesView(env: AxiomEnv, unavailable: string[]) {
 }
 
 /**
- * GET /state: 読むだけの鍵（`Authorization: Bearer <鍵>`。`STATE_READ_KEY`）が合えば、指揮の今を JSON で返す。合わなければ 401。
- * 時刻は UNIX 時刻のミリ秒。読むだけで、指揮には書き込まない（読んだこと自体は、指揮の SQLite の今日の数えに入る）。
+ * GET /state: 読むだけの鍵（`Authorization: Bearer <鍵>`。`STATE_READ_KEY`）が合えば、オーケストレーターの今を JSON で返す。合わなければ 401。
+ * 時刻は UNIX 時刻のミリ秒。読むだけで、オーケストレーターには書き込まない（読んだこと自体は、オーケストレーターの SQLite の今日の数えに入る）。
  * 口の URL・起動の ID・トークンは出さない。
  * plan の各行の fireWait: 上限で起動を待っている間だけ入る（ほかは null）。
  * accountRests の resting: false は、休みの終わりを過ぎて試しているところ。
  * labelGaveUp: GitHub のラベルが、見直しで決めたものと食い違っているかもしれない印（書き込みの結果は D1 の github_writes にもある）。
- * D1 の書き込みの数は d1 と d1Writes で範囲と単位が違う: d1.writtenThisHour は、指揮が送り待ちからこの時間帯に D1 へ流した
+ * D1 の書き込みの数は d1 と d1Writes で範囲と単位が違う: d1.writtenThisHour は、オーケストレーターが送り待ちからこの時間帯に D1 へ流した
  * 文（statement）の数で、1 時間の上限（rowsPerHour）と比べるためのもの（索引の行は数えない。受け口・Cron の書き込みは入らない）。
  * d1Writes.writes は、1 日の上限と比べる、D1 全体（D1 を共有するほかのリポジトリの Worker の分も入る）の「表の行 + 索引の行」の
  * 見積もり（行を入れた分だけで、書き換えた分は入らない。docs/design/d1-writes.md）。
  * claimAuth: 取った回を、共有の合言葉（key）と起動の札（token）のどちらで通したかの数と、いちばん新しい時刻（数え始める前の回は入らない）。
  * missingEnv: 名前だけを返し、値・値の長さ・値の一部は返さない。人ごとの ROUTINE_FIRE_PORTS_<ログイン名> は判定に入れない。
- * 指揮には聞かない（Worker の env だけで決める）。
- * repositories: 係が見るリポジトリ（D1 の台帳と環境変数から。docs/design/repositories.md）。設定は名前だけを返す。
+ * オーケストレーターには聞かない（Worker の env だけで決める）。
+ * repositories: 対象のリポジトリ（D1 の台帳と環境変数から。docs/design/repositories.md）。設定は名前だけを返す。
  * 台帳を読めなければ、環境変数のリポジトリだけを返し、unavailable に repositories を足す。
- * unavailable: 配り直しの直後で、指揮が前の版のまま動き、呼んだ関数が無かった項目の名前。その項目は答えから抜く
+ * unavailable: 配り直しの直後で、オーケストレーターが前の版のまま動き、呼んだ関数が無かった項目の名前。その項目は答えから抜く
  * （fireLimits が無ければ ports を抜き、plan の各行の fireWait は null）。「関数が無い」以外の誤りは、そのまま落とす（500）。
  */
 export async function handleState(request: Request, env: AxiomEnv): Promise<Response> {
@@ -55,7 +55,7 @@ export async function handleState(request: Request, env: AxiomEnv): Promise<Resp
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (!isMissingMethodError(message)) throw error;
-      console.warn("指揮に関数が無いので、項目を抜きます", name);
+      console.warn("オーケストレーターに関数が無いので、項目を抜きます", name);
       unavailable.push(name);
       return undefined;
     }

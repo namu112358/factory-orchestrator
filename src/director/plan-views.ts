@@ -10,7 +10,7 @@ import { awaitingFire, lastRun, ownerOfRun, waiting } from "./core/plan-ledger.t
 import { gateWork } from "./core/plan.ts";
 import { gateRows, issueRow, type IssueRow, loadLedger, parseList } from "./plan-store.ts";
 
-/** 読むだけの口（src/director/plan.ts の PlanEngine が呼ぶ）。指揮の数える包みを受ける */
+/** 読むだけの口（src/director/plan.ts の PlanEngine が呼ぶ）。オーケストレーターの数える包みを受ける */
 type PlanSql = Pick<SqlStorage, "exec">;
 
 /** 関門の入力の持ち主と、起動を待たせるか（src/director/plan-host.ts の PlanHost の一部） */

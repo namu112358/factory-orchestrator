@@ -7,7 +7,7 @@
  * 値は環境変数から読む。ワークフローは、環境の Secrets のうち、下の名前だけを渡す（.github/workflows/deploy-console.yml）。
  * - CLOUDFLARE_ACCOUNT_ID: account_id
  * - CONSOLE_NAME: Worker の名前。無ければ、GitHub の環境の名前（DEPLOY_ENVIRONMENT）
- * - D1_DATABASE_NAME・D1_DATABASE_ID: 係の Worker と同じ D1。名前が無ければ factory-records。ID が無ければ Cloudflare から引く
+ * - D1_DATABASE_NAME・D1_DATABASE_ID: 本体の Worker と同じ D1。名前が無ければ factory-records。ID が無ければ Cloudflare から引く
  * - CONSOLE_SECRET_<名前>: 管理画面の Worker の秘密の値（名前は CONSOLE_VALUES。docs/design/console.md）。
  *   秘密でない値（Access のチームのドメインなど）も、公開のログに出さないよう、秘密の値として入れる
  */

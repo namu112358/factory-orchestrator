@@ -53,7 +53,7 @@ export function ownKey(env: Pick<StoredEnv, "FIRE_PORTS_PRIVATE_KEY">): Promise<
 }
 
 /**
- * 開けた口を、行ごとに覚える（指揮は 30 秒ごとに読み直すので、毎回 RSA で開けない）。開けなかった行は覚えない。
+ * 開けた口を、行ごとに覚える（オーケストレーターは 30 秒ごとに読み直すので、毎回 RSA で開けない）。開けなかった行は覚えない。
  * 覚えの鍵には、行の置き場も入れる（暗号文を別の人の行に写したものを、置き場の確かめを通さずに返さない）
  */
 const opened = new Map<string, { url: string; token: string }>();
@@ -91,7 +91,7 @@ const isMissingTable = (error: unknown): boolean =>
   error instanceof Error && error.message.includes("no such table");
 
 /**
- * 自分のアカウントの行。アカウントは、リポジトリの持ち主（係の Worker は GitHub のアカウントごとに 1 つで、
+ * 自分のアカウントの行。アカウントは、リポジトリの持ち主（本体の Worker は GitHub のアカウントごとに 1 つで、
  * 口を書く側も、リポジトリの持ち主とアカウントが同じ行だけを書く）
  */
 async function rowsOf(env: StoredEnv, account: string): Promise<Row[]> {
@@ -153,7 +153,7 @@ export async function withStoredPorts<E extends StoredEnv>(env: E): Promise<E> {
 }
 
 /**
- * 指揮が、リポジトリ用の環境変数を作り直すときに使う。D1 が答えないときは、前に読めた口のまま動く
+ * オーケストレーターが、リポジトリ用の環境変数を作り直すときに使う。D1 が答えないときは、前に読めた口のまま動く
  * （一時の失敗で、登録のある人を既定の口に移さない）
  */
 export async function carryStoredPorts<E extends StoredEnv>(
@@ -191,7 +191,7 @@ async function publishKey(env: KeyEnv, account: string, now: number): Promise<vo
 type Facts = Record<string, boolean | string | string[] | null>;
 
 /**
- * 係の Worker の様子（管理画面が、リポジトリを live にする前の確かめに出す。src/console/core/modes.ts が読む）。
+ * 本体の Worker の様子（管理画面が、リポジトリを live にする前の確かめに出す。src/console/core/modes.ts が読む）。
  * 秘密の値は入れず、置いてあるかどうかと、App に足りない権限の名前だけ（口の中身のリポジトリの名前も入れない）
  */
 function workerFacts(env: object, read: { portKey: boolean; appMissing: string[] | null }): Facts {

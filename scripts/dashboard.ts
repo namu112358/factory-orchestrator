@@ -21,7 +21,7 @@ export type ReadRow = { at: number; api_calls: number };
 export type FireRow = {
   issue: number;
   job: string;
-  /** NULL は結果が分からない（指揮が /fire を呼ぶ前に書き、結果を渡す前に落ちた行） */
+  /** NULL は結果が分からない（オーケストレーターが /fire を呼ぶ前に書き、結果を渡す前に落ちた行） */
   result: string | null;
   http_status: number | null;
   called_at: number;

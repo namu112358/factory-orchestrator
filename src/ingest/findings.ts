@@ -48,14 +48,18 @@ export async function keepFindings(
     await prepareRecord(env.DB, statement).run();
   } catch (error) {
     console.error(
-      "手元の指摘を D1 に書けないので、指揮の送り待ちに積みます",
+      "手元の指摘を D1 に書けないので、オーケストレーターの送り待ちに積みます",
       delivered.delivery,
       error,
     );
     try {
       await directorOf(env).defer([statement]);
     } catch (deferError) {
-      console.error("手元の指摘を D1 にも指揮にも残せませんでした", delivered.delivery, deferError);
+      console.error(
+        "手元の指摘を D1 にもオーケストレーターにも残せませんでした",
+        delivered.delivery,
+        deferError,
+      );
     }
   }
 }

@@ -20,7 +20,7 @@ import {
   tellPresser,
 } from "./slack-edge.ts";
 
-/** 人の番を出た後の押しは left。指揮に聞けなければ、貼る文を出さない側に倒す */
+/** 人の番を出た後の押しは left。オーケストレーターに聞けなければ、貼る文を出さない側に倒す */
 async function staleness(
   press: ConsultPress,
   env: SlackActionEnv,
@@ -30,7 +30,11 @@ async function staleness(
     const director = d.director ?? directorOf(env);
     return (await director.isHumanEntry(press.value.issue, press.value.entry)) ? null : "left";
   } catch (error) {
-    console.warn("相談の押しで、指揮に人の番を聞けませんでした", press.value.issue, error);
+    console.warn(
+      "相談の押しで、オーケストレーターに人の番を聞けませんでした",
+      press.value.issue,
+      error,
+    );
     return "unverified";
   }
 }

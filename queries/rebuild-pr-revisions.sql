@@ -1,15 +1,15 @@
 -- pr_revisions を github_events から作り直す（Issue #79。1 行 = PR の版（リポジトリと PR と頭の commit。Issue #135））
 --
 -- 何が分かるか:
---   指揮が書いた pr_revisions と同じ形の行。`INSERT OR REPLACE INTO pr_revisions SELECT * FROM (この問い合わせ)` の形で使う。
+--   オーケストレーターが書いた pr_revisions と同じ形の行。`INSERT OR REPLACE INTO pr_revisions SELECT * FROM (この問い合わせ)` の形で使う。
 --
 -- 前提:
 --   1. 読むのは github_events の fact（migrations/0016_pr_entities.sql で足した列）の入った行だけ。PR の版は、
 --      pull_request は PR の頭（headSha）、チェックとレビューは、その commit（sha）。列を足す前の行からは作れない。
 --   2. first_seen_at は、その版の出来事を最初に受けた時刻。seq は、PR ごとに first_seen_at の順（同じなら配送の ID の順）。
---      指揮は受け口が受けた時刻で決めるので、同じ値になる（受け口が受けた順と、指揮が処理した順が違うときだけ、seq がずれうる）。
+--      オーケストレーターは受け口が受けた時刻で決めるので、同じ値になる（受け口が受けた順と、オーケストレーターが処理した順が違うときだけ、seq がずれうる）。
 --   3. 差分の大きさは、その版の pull_request の出来事のうち、受けた時刻がいちばん後のもの。
---   4. run（版を積んだ回）は、指揮の台帳が無いので記録から近い値を出す（指揮の決め方は src/github/core/pulls.ts の revisionRun）:
+--   4. run（版を積んだ回）は、オーケストレーターの台帳が無いので記録から近い値を出す（オーケストレーターの決め方は src/github/core/pulls.ts の revisionRun）:
 --      a. その Issue で、最初に見た時刻までに取られた（routine_claims の claimed = 1）いちばん新しい回で、その時刻より前に、
 --         その回の AI の番を出た移り（turn_transitions の from_turn = 'ai'。processed_at で比べる）が無いもの。
 --      b. a が無ければ、最初に見た時刻の前 10 分（REVISION_GRACE_MS）の内に pr-created・fixed で受けた /done

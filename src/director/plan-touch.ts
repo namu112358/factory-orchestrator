@@ -1,5 +1,5 @@
 /**
- * 触るファイルの重なり（core/overlap.ts）を、指揮の台帳（plan_issues の touch・touch_sha・touch_live・overlap_with）につなぐ
+ * 触るファイルの重なり（core/overlap.ts）を、オーケストレーターの台帳（plan_issues の touch・touch_sha・touch_live・overlap_with）につなぐ
  */
 import type { Job, Phase, Turn } from "../flow/core/types.ts";
 import type { ObservedTouch } from "../github/observe.ts";

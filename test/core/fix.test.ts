@@ -1,6 +1,6 @@
 /**
  * 直す仕事: 外の番で Pullfrog の合否か CI が失敗 → 直し（fix）の回 → fixed → 外の番 → 通ったらマージ待ち → merged で終わり。
- * あわせて、指揮が写したラベルの出来事・next:refine の付け直しを確かめる。
+ * あわせて、オーケストレーターが写したラベルの出来事・next:refine の付け直しを確かめる。
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -280,7 +280,7 @@ describe("送り手（sender）では、出来事を捨てない（#70。#53 の
     sender: { login },
   });
 
-  it("同じラベルの出来事は、送り手がだれでも同じ番の出来事になる（人も係も同じアカウントで動く）", () => {
+  it("同じラベルの出来事は、送り手がだれでも同じ番の出来事になる（人もオーケストレーターも同じアカウントで動く）", () => {
     for (const label of ["state:needs-answer", LABELS.refine]) {
       for (const action of ["labeled", "unlabeled"]) {
         const byHuman = toTurnEvent("issues", labeled(label, "someone", action), T);

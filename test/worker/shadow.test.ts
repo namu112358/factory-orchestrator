@@ -126,7 +126,7 @@ describe("影の経路（Issue #286）", () => {
     const { f, box } = await shadowFactory();
     await runShadowFlow(f);
 
-    // 指揮: 送る口（キュー）にも、DM の知らせの口にも渡さない
+    // オーケストレーター: 送る口（キュー）にも、DM の知らせの口にも渡さない
     expect(f.dispatchSizes, "送る口に渡さない").toEqual([]);
     expect(f.fireQueue, "起動の依頼を出さない").toEqual([]);
     expect(f.syncQueue, "ラベルの写しを出さない").toEqual([]);

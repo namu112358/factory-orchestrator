@@ -7,9 +7,9 @@ import {
   type People,
 } from "../flow/core/person.ts";
 
-/** 指揮が渡すもの */
+/** オーケストレーターが渡すもの */
 export type OwnerStoreHost = {
-  /** 指揮の数える包み */
+  /** オーケストレーターの数える包み */
   sql: SqlExec;
 };
 
@@ -31,7 +31,7 @@ export function initOwnerTables(sql: SqlExec): void {
     `);
 }
 
-/** 回の持ち主（表 issue_owners）。トランザクションは張らない（呼ぶ側の指揮の RPC の口が張る） */
+/** 回の持ち主（表 issue_owners）。トランザクションは張らない（呼ぶ側のオーケストレーターの RPC の口が張る） */
 export class OwnerStore {
   private readonly host: OwnerStoreHost;
 

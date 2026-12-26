@@ -1,5 +1,5 @@
 /**
- * POST /github が、出来事のリポジトリで指揮を選ぶ（src/ingest/ingest.ts の scopeOfEvent）
+ * POST /github が、出来事のリポジトリでオーケストレーターを選ぶ（src/ingest/ingest.ts の scopeOfEvent）
  */
 import { runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
@@ -70,7 +70,7 @@ afterEach(async () => {
 });
 
 describe("POST /github のリポジトリの決め方", () => {
-  it("係が見ていないリポジトリの出来事は、受け取るだけで、D1 にも指揮にも触らない", async () => {
+  it("対象でないリポジトリの出来事は、受け取るだけで、D1 にもオーケストレーターにも触らない", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const delivery = fresh();
     const response = await post(delivery, "other/unwatched", 7);
@@ -82,7 +82,7 @@ describe("POST /github のリポジトリの決め方", () => {
     expect(warn).toHaveBeenCalled();
   });
 
-  it("台帳のリポジトリの出来事は、そのリポジトリの指揮に渡し、記録のリポジトリの列もそのリポジトリにする", async () => {
+  it("台帳のリポジトリの出来事は、そのリポジトリのオーケストレーターに渡し、記録のリポジトリの列もそのリポジトリにする", async () => {
     const repository = `owner/${fresh()}`;
     await insert(repository, "shadow");
     const delivery = fresh();
@@ -90,10 +90,13 @@ describe("POST /github のリポジトリの決め方", () => {
     expect(await response.json()).toEqual({ stored: true });
     expect((await stored(delivery))?.repository).toBe(repository);
     expect(await received(repository, delivery)).toBe(1);
-    expect(await received("main", delivery), "環境変数のリポジトリの指揮には渡さない").toBe(0);
+    expect(
+      await received("main", delivery),
+      "環境変数のリポジトリのオーケストレーターには渡さない",
+    ).toBe(0);
   });
 
-  it("2 つのリポジトリの同じ番号の Issue は、別の指揮に渡る", async () => {
+  it("2 つのリポジトリの同じ番号の Issue は、別のオーケストレーターに渡る", async () => {
     const repository = `owner/${fresh()}`;
     await insert(repository, "shadow");
     const [mine, theirs] = [fresh(), fresh()];
@@ -101,7 +104,10 @@ describe("POST /github のリポジトリの決め方", () => {
     await post(theirs, repository.toUpperCase(), 9);
     expect(await received("main", mine)).toBe(1);
     expect(await received("main", theirs)).toBe(0);
-    expect(await received(repository, theirs), "綴りの大文字・小文字が違っても同じ指揮").toBe(1);
+    expect(
+      await received(repository, theirs),
+      "綴りの大文字・小文字が違っても同じオーケストレーター",
+    ).toBe(1);
     expect(await received(repository, mine)).toBe(0);
     expect((await stored(mine))?.repository).toBe(env.GITHUB_REPOSITORY);
   });
@@ -172,7 +178,9 @@ describe("POST /github のリポジトリの決め方", () => {
       ...broken,
       GITHUB_REPOSITORY: "",
     } as unknown as Env);
-    expect(unnamed.status, "名前を置かない配りも、名前の無い指揮に入れない").toBe(503);
+    expect(unnamed.status, "名前を置かない配りも、名前の無いオーケストレーターに入れない").toBe(
+      503,
+    );
     const mine = await handleGithub(
       await request(fresh(), env.GITHUB_REPOSITORY),
       broken as unknown as Env,

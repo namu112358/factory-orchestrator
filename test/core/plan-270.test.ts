@@ -1,5 +1,5 @@
 /**
- * Approve 待ちで止まった係の PR。
+ * Approve 待ちで止まった AI が作った PR。
  * - マージの列のチェック（既定は Mergify の `Mergify Merge Queue`）の題が「列のテストで落ちて外れた」を示していたら、直しの回を
  *   起動する。列のチェックは、今あるチェックの答え（頭の commit の check-runs）から読む（読む回数を増やさない）
  * - 待っているだけ・人が外した・条件が外れた・列のチェックが無いときは起動しない
@@ -278,7 +278,7 @@ describe("Approve 待ちの PR が、マージの列のテストで落ちて外�
     assert.ok(p.actions.some((a) => a.type === "labels" && a.add.includes(LABELS.help)));
   });
 
-  it("人が進めている PR（係の回が無い）では起動しない", () => {
+  it("人が進めている PR（AI の回が無い）では起動しない", () => {
     const p = plan(
       emptyLedger(ISSUE),
       observed({ labels: [LABELS.implement], pull: pull({ queueFailed: true }) }),

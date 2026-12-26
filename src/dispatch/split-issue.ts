@@ -70,7 +70,7 @@ async function tellGaveUp(request: SplitRequest, env: Env, d: Deps): Promise<voi
   }
 }
 
-/** 係の印を付け、人の答えと数えないようにする */
+/** 自動コメントの印を付け、人の答えと数えないようにする */
 const notice = (text: string): string => `<!-- routines-metrics:split-notice -->\n${text}`;
 
 const GAVE_UP = (id: string): string =>
@@ -156,7 +156,7 @@ async function build(w: Work, body: string): Promise<void> {
   await (w.plan.rest === undefined
     ? w.github.addLabels(w.issue, ["type:epic"])
     : narrow(w, w.plan.rest, made, body));
-  // 止めていたラベルは最後に外す。先に外すと、Epic の印・前提が付く前に、係が次の回を起こす
+  // 止めていたラベルは最後に外す。先に外すと、Epic の印・前提が付く前に、オーケストレーターが次の回を起こす
   const held = [LABELS.refine, LABELS.implement, LABELS.human, LABELS.answer, LABELS.help];
   for (const name of held.filter((l) => w.labels.includes(l)))
     await w.github.removeLabel(w.issue, name);
@@ -184,7 +184,7 @@ async function create(w: Work, child: SplitChild): Promise<SplitChildRow> {
   return { key: child.key, child: made.number, child_id: made.id, linked_at: null };
 }
 
-/** 優先度は最後に付ける（付くと係が拾えるので、前提を結ぶ前に着手させない） */
+/** 優先度は最後に付ける（付くと自動で拾えるので、前提を結ぶ前に着手させない） */
 async function link(
   w: Work,
   child: SplitChild,

@@ -41,7 +41,7 @@ const badInput = (raw: unknown, error = "本文の形が合いません") =>
 /** 起動の札で名乗った /claim を断る理由（断らなければ null） */
 function claimRefusal(byToken: boolean, result: ClaimResult): RejectReason | null {
   if ("denied" in result) return result.denied === "unauthorized" ? "bad-key" : result.denied;
-  // 札を見ない前の版の指揮（配った直後）が取らせた答えは受けない（札が確かめられていない）
+  // 札を見ない前の版のオーケストレーター（配った直後）が取らせた答えは受けない（札が確かめられていない）
   return byToken && result.claimed && result.auth !== "token" ? "bad-key" : null;
 }
 
@@ -63,7 +63,7 @@ async function claimUnlessPaused(
  * 取れなくても 200（「何もせずに終える」を返す）。
  * 取れたら、手順の文（`guides`。docs/jobs/ のファイル名 → 中身）も返す。Routine は、リポジトリの docs/jobs/ ではなく、これを読む。
  * 仕事の手順は互いを参照するので、仕事ごとに絞らず全部を返す（Routine は答えをファイルに置き、要る手順だけを取り出して読む）。
- * pr_creator: app なら、係は PR を作らず、`/done` の pull_request で渡す（指揮の App が作る。src/dispatch/core/open-pull.ts）。
+ * pr_creator: app なら、Routine は PR を作らず、`/done` の pull_request で渡す（オーケストレーターの App が作る。src/dispatch/core/open-pull.ts）。
  */
 export async function handleClaim(request: Request, env: Env): Promise<Response> {
   const claimToken = request.headers.get(CLAIM_TOKEN_HEADER);
@@ -120,7 +120,7 @@ function pullUnfit(
   naming: ReturnType<typeof namingOf>,
 ): Response | null {
   if (isPaused(env.DIRECTOR_MODE)) {
-    return json({ error: "係を止めているので、PR を作りません", reason: "not-live" }, 503);
+    return json({ error: "止めている間なので、PR を作りません", reason: "not-live" }, 503);
   }
   if (!headFitsIssue(input.pullRequest.head, input.issue, naming)) {
     return rejectJson("ブランチが、この Issue のものではありません", 400, "bad-head");
@@ -129,7 +129,7 @@ function pullUnfit(
 }
 
 /**
- * pull_request の付いた `/done` で、指揮の App が係の PR を作る。合言葉と回を先に確かめ（受けられない `/done` で PR を作らない）、
+ * pull_request の付いた `/done` で、オーケストレーターの App が PR を作る。合言葉と回を先に確かめ（受けられない `/done` で PR を作らない）、
  * ブランチがその Issue のものかを確かめる。作れなければ 502（Routine は呼び直すか、failed で終える）。作れたら PR の番号。
  * 前に受けた終わりの呼び直しなら作らずに null（その間に PR が閉じていても、finish の duplicate と同じに通す）。
  * 止め札（paused）では作らずに 503（終わりも受けない。受けると、PR の無いまま pr-created に進むため）。shadow では作る
@@ -165,7 +165,7 @@ async function openPullForDone(
     }
     return { pull: opened.number };
   }
-  console.error("係の PR を作れませんでした", { issue: input.issue, reason: opened.reason });
+  console.error("AI の PR を作れませんでした", { issue: input.issue, reason: opened.reason });
   return json({ error: "PR を作れませんでした", reason: "pr-create-failed" }, 502);
 }
 
@@ -183,7 +183,7 @@ function splitForDone(
   if (!parsed.ok)
     return rejectJson(`split の形が合いません: ${parsed.errors.join(" / ")}`, 400, "bad-shape");
   if (isPaused(env.DIRECTOR_MODE))
-    return json({ error: "係を止めているので、分割の案を受けません", reason: "not-live" }, 503);
+    return json({ error: "止めている間なので、分割の案を受けません", reason: "not-live" }, 503);
   return recordSplit({ ...input, token }, parsed.plan, env, deps);
 }
 
@@ -202,10 +202,10 @@ async function recordSplit(
 /**
  * POST /done: 合言葉（`/claim` が返した token）は `X-Factory-Done-Token` で受ける（無ければ `Authorization: Bearer`）。
  * 任意の `prereview`（push の前のレビューの結果）は、形の合う項目だけを D1 に残し、合わない値は捨てて `/done` そのものは受ける。
- * 任意の `comment_id`（問いを書いたコメントの番号）は、指揮が答え待ちの入りに持ち、人の番の DM に文を出すのに使う（形が合わなければ捨てる）。
+ * 任意の `comment_id`（問いを書いたコメントの番号）は、オーケストレーターが答え待ちの入りに持ち、人の番の DM に文を出すのに使う（形が合わなければ捨てる）。
  * `risk`・`effort`・`priority`（リファインメントの見立て）は、`refined`・`refined-interactive` では 3 つとも要り、無い・一覧に無い値なら
  * 400（回は終わらないので、足して呼び直せる）。確定した後に届いた見立ては、受けて捨てる。ほかの終わり方では読まない。
- * 任意の `pull_request`（`{ head, title, body }`。pr-created だけ）があれば、受ける前に指揮の App が係の PR を作る（openPullForDone）。
+ * 任意の `pull_request`（`{ head, title, body }`。pr-created だけ）があれば、受ける前にオーケストレーターの App が PR を作る（openPullForDone）。
  * 任意の `split`（リファインメントの blocked だけ）は、大きい Issue を分ける案（splitForDone）。
  * 同じ `/done` を 2 回受けても、答えは同じ。
  */

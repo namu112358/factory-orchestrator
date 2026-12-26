@@ -1,5 +1,5 @@
 /**
- * Issue #460: マージの列から外れたが頭の commit は合格の係の PR を、受け口から指揮・写しの受け手・偽の GitHub まで通して確かめる。
+ * Issue #460: マージの列から外れたが頭の commit は合格の AI が作った PR を、受け口からオーケストレーター・写しの受け手・偽の GitHub まで通して確かめる。
  * - 列のチェックの題が時間切れで外れ、土台より遅れていれば、`PUT /pulls/{n}/update-branch` が expected_head_sha 付きで 1 回届く
  * - 取り込んだ後にまた外れても、2 度目は呼ばず人待ち（reopened）にする
  * - 影のときは呼ばない
@@ -88,7 +88,7 @@ const updateCalls = (f: Factory | FakeGithub, pr: number) =>
     (w) => w.method === "PUT" && w.path.endsWith(`/pulls/${pr}/update-branch`),
   );
 
-describe("列から外れた係の PR に、土台を取り込む（Issue #460）", () => {
+describe("列から外れた AI が作った PR に、土台を取り込む（Issue #460）", () => {
   it("時間切れで外れ、土台より遅れている → update-branch が expected_head_sha 付きで 1 回届き、頭が替わると Approve 待ちに戻る", async () => {
     const f = await Factory.create("live");
     await approvable(f, 9861);

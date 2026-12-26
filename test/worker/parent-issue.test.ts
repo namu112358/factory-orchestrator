@@ -165,7 +165,7 @@ describe("子の Issue が閉じたときの親", () => {
 
 const NEW_CHILD = 9705;
 
-/** 係が completed で閉じた親（子 9701・9702 は閉じている）に、開いた子 NEW_CHILD を足す（Webhook は送らない） */
+/** 自動で completed で閉じた親（子 9701・9702 は閉じている）に、開いた子 NEW_CHILD を足す（Webhook は送らない） */
 function closedByFactory(
   f: Factory,
   o: { reason?: string; labels?: string[]; comment?: boolean } = {},
@@ -209,7 +209,7 @@ const reopenedChild = (child: number) => ({
 });
 
 describe("閉じた親に開いた子ができたとき", () => {
-  it("sub_issues の sub_issue_added で頼みを積み、係が閉じた親にコメントしてから開け直す", async () => {
+  it("sub_issues の sub_issue_added で頼みを積み、自動で閉じた親にコメントしてから開け直す", async () => {
     const f = await Factory.create();
     closedByFactory(f);
     const response = await f.webhook(subIssueAdded());
@@ -268,7 +268,7 @@ describe("閉じた親に開いた子ができたとき", () => {
     }
   });
 
-  it("親のコメントは、係が閉じたかを確かめるときだけ、閉じた時刻の 10 分前から読む", async () => {
+  it("親のコメントは、自動で閉じたかを確かめるときだけ、閉じた時刻の 10 分前から読む", async () => {
     const f = await Factory.create();
     closedByFactory(f, { labels: ["next:human"] });
     await f.webhook(subIssueAdded());
