@@ -152,6 +152,24 @@ describe("settings.json のフックを代わりに動かすプラグイン（pr
     assert.equal(send(bash(other.repo, "git push"), other.start), 0);
   });
 
+  it("リポジトリのフックも動くセッションの worktree でも、2 回流さない", () => {
+    const { start, repo } = thread();
+    const tree = join(start, "tree");
+    git(repo, "worktree", "add", "-q", tree);
+    assert.equal(send(bash(tree, "git push"), repo, ""), 0);
+    assert.equal(send(bash(tree, "git push"), start), 2);
+  });
+
+  it("隣にこのリポジトリがあっても、ほかのリポジトリの push は断らない", () => {
+    const { start, repo } = thread();
+    const other = join(start, "other");
+    mkdirSync(other);
+    git(other, "init", "-q");
+    assert.equal(send(bash(other, "git push"), start), 0);
+    assert.equal(send(bash(start, `cd ${other} && git push`), start), 0);
+    assert.equal(send(bash(start, `cd ${other} && git push; cd ${repo} && git push`), start), 2);
+  });
+
   it("settings.json に足したフックが、プラグインを上げ直さずに動く", () => {
     const { start, repo } = thread();
     const command = 'cat > "$CLAUDE_PROJECT_DIR/seen"';

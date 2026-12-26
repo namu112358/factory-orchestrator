@@ -62,22 +62,37 @@ function move(from, to) {
 const gitDirOf = (words) => (words.includes("-C") ? words[words.indexOf("-C") + 1] : undefined);
 
 /**
- * commit を送る場所。前に付いた cd と git -C をたどる（worktree から送ると、フックの今の場所とずれる）。
- * シェルの完全な読み手ではないので、変数などで書いた場所は今の場所のままにする
+ * commit を送る場所の並びと、読み終えたときの場所
  * @param {string} command
  * @param {string} cwd
  */
-export function pushDir(command, cwd) {
+function pushPlaces(command, cwd) {
   let dir = cwd;
   let previous = cwd;
+  /** @type {string[]} */
+  const places = [];
   for (const words of splitCommands(command)) {
-    if (isCommitPush(words)) return move(dir, gitDirOf(words));
+    if (isCommitPush(words)) places.push(move(dir, gitDirOf(words)));
     if (words[0] !== "cd") continue;
     const next = words[1] === "-" ? previous : move(dir, words[1]);
     previous = dir;
     dir = next;
   }
-  return dir;
+  return { places, last: dir };
+}
+
+/**
+ * commit を送る場所。前に付いた cd と git -C をたどる（worktree から送ると、フックの今の場所とずれる）。
+ * シェルの完全な読み手ではないので、変数などで書いた場所は今の場所のままにする
+ * @param {string} command
+ * @param {string} cwd
+ * @param {(dir: string) => boolean} skip 見ない場所
+ * @returns {string | null} 初めに送る場所。送る場所がどれも見ない場所なら null
+ */
+export function pushDir(command, cwd, skip = () => false) {
+  const { places, last } = pushPlaces(command, cwd);
+  if (places.length === 0) return last;
+  return places.find((place) => !skip(place)) ?? null;
 }
 
 export const HOOKS_PATH = ".claude/git-hooks";
@@ -115,7 +130,7 @@ function gitHookRefusal(root, command, exists) {
 }
 
 /**
- * 送る場所が、このプロジェクトの worktree か。ほかのリポジトリの push に、このプロジェクトのレビューを求めない
+ * 送る場所が、このプロジェクトの worktree か
  * @param {string} dir
  * @param {string} root
  */
@@ -123,6 +138,14 @@ const sameRepository = (dir, root) => {
   const store = storeDir(dir);
   return store !== null && store === storeDir(root);
 };
+
+/**
+ * 送る場所が、ほかのリポジトリか。ほかのリポジトリの push に、このプロジェクトの検査とレビューを求めない。
+ * git の外は、送る場所を読み違えたかもしれないので、ほかのリポジトリとは見ない
+ * @param {string} dir
+ * @param {string} root
+ */
+const otherRepository = (dir, root) => storeDir(dir) !== null && !sameRepository(dir, root);
 
 /**
  * @param {{ ours: boolean, root: string }} place
@@ -175,7 +198,8 @@ const pushCommand = (input) => {
  * @param {string} project
  */
 function placeOf(command, cwd, project) {
-  const dir = pushDir(command, cwd);
+  const dir = pushDir(command, cwd, (place) => otherRepository(place, project));
+  if (dir === null) return null;
   const ours = sameRepository(dir, project);
   const top = ours ? git(dir, ["rev-parse", "--show-toplevel"]) : null;
   return { dir, ours, root: top ?? project };
@@ -204,6 +228,7 @@ export function decide(input, { root, run = runScript, exists = existsSync } = {
   if (command === null) return { decision: "pass" };
   const project = root || process.env.CLAUDE_PROJECT_DIR || process.cwd();
   const place = placeOf(command, input.cwd ?? project, project);
+  if (place === null) return { decision: "pass" };
   const reason =
     setupRefusal(place, command, exists) ?? checkRefusal(place, run);
   return reason === null ? { decision: "pass" } : { decision: "deny", reason };

@@ -4,7 +4,7 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const SETTINGS = ".claude/settings.json";
@@ -66,15 +66,20 @@ export function headOf(input) {
   return HEAD.exec(String(text))?.[1] ?? null;
 }
 
+/** @param {string} dir */
+function cloneOf(dir) {
+  const common = existsSync(dir) ? git(dir, ["rev-parse", "--git-common-dir"]) : null;
+  return common === null ? null : realpathSync(resolve(dir, common));
+}
+
 /**
- * リポジトリのフックも動くセッションか（手元の端末や、リポジトリが 1 つのクラウドのセッション）
+ * リポジトリのフックも動くセッションか（手元の端末や、リポジトリが 1 つのクラウドのセッション）。
+ * 作業の場所が worktree でも、始めた clone のフックが動く
  * @param {string} root
  * @param {Record<string, string | undefined>} env
  */
 const runsRepositoryHooks = (root, env) =>
-  env.CLAUDE_CODE_PROJECTS_SESSION !== "1" &&
-  existsSync(env.CLAUDE_PROJECT_DIR ?? "") &&
-  realpathSync(env.CLAUDE_PROJECT_DIR ?? "") === realpathSync(root);
+  env.CLAUDE_CODE_PROJECTS_SESSION !== "1" && cloneOf(env.CLAUDE_PROJECT_DIR ?? "") === cloneOf(root);
 
 /**
  * @param {string | undefined} matcher
@@ -99,25 +104,35 @@ function hooksFor(root, input) {
 }
 
 /**
+ * @param {{ command: string, timeout: number }} hook
+ * @param {string} raw
+ * @param {{ cwd: string, env: Record<string, string | undefined> }} place
+ * @returns {boolean} 断ったか
+ */
+function denies({ command, timeout }, raw, { cwd, env }) {
+  const { status, error } = spawnSync("/bin/sh", ["-c", command], {
+    cwd,
+    env,
+    input: raw,
+    stdio: ["pipe", "inherit", "inherit"],
+    timeout: timeout * 1000,
+  });
+  if (status === null) process.stderr.write(`prereview-bridge: ${command} が終わらなかった（${error}）\n`);
+  return status === DENY;
+}
+
+/**
  * @param {string} raw フックの標準入力
  * @param {Record<string, string | undefined>} env
  * @returns {number} 終了コード（断るフックがあれば、残りを動かさずに断る）
  */
 export function forward(raw, env = process.env) {
   const input = JSON.parse(raw);
-  const root = findRepository([input.cwd ?? "", env.CLAUDE_PROJECT_DIR ?? ""], headOf(input));
+  const cwd = input.cwd ?? "";
+  const root = findRepository([cwd, env.CLAUDE_PROJECT_DIR ?? ""], headOf(input));
   if (root === null || runsRepositoryHooks(root, env)) return 0;
-  for (const { command, timeout } of hooksFor(root, input)) {
-    const { status } = spawnSync("/bin/sh", ["-c", command], {
-      cwd: existsSync(input.cwd ?? "") ? input.cwd : root,
-      input: raw,
-      stdio: ["pipe", "inherit", "inherit"],
-      env: { ...env, CLAUDE_PROJECT_DIR: root },
-      timeout: timeout * 1000,
-    });
-    if (status === DENY) return DENY;
-  }
-  return 0;
+  const place = { cwd: existsSync(cwd) ? cwd : root, env: { ...env, CLAUDE_PROJECT_DIR: root } };
+  return hooksFor(root, input).some((hook) => denies(hook, raw, place)) ? DENY : 0;
 }
 
 async function main() {
