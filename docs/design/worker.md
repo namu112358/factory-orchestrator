@@ -164,6 +164,16 @@ Issue が作られると、受け口がラベル付けのキュー（`routines-m
 
 フックは `stale` のときだけ、そのコマンドを断ります（標準出力に PreToolUse の `permissionDecision: "deny"` の JSON、終了コード 2）。`FACTORY_WORKER_URL` が無い・合言葉も鍵（`FACTORY_CLAIM_KEY`）も無い・本体の Worker に届かない・答えが遅い（2 秒）ときは通し、届かなかったことを標準エラーに 1 行出します。断られたセッションの終わり方は `docs/jobs/README.md` にあります。断った要求（401・400）は、口 `owner` として `rejected_requests` に残します（`migrations/0013_rejections_owner.sql`）。
 
+## `POST /pull`（人と進めるセッションの PR を、App が作る）
+
+人と進めるセッションが gh で PR を作ると、作者が持ち主になります。持ち主は自分の PR を Approve できないので、`.github/CODEOWNERS` のパスに触っても、だれの Approve も待たずに列へ入ります。自動の回と同じ App に作らせて、確認の厳しさをそろえます。
+
+- 鍵は `X-Factory-Pull-Key`（`SESSION_PULL_KEY`）だけで受けます。置いていなければすべて断ります。`/claim` の札は回ごとのものなので使えず、`ROUTINE_CLAIM_KEY` を使い回すと、PR を作るだけの鍵で回まで取れてしまいます。
+- Issue のブランチの形の PR は断ります（400）。今の回かを確かめる `/done` を、回り込ませないためです。
+- 作れるのは draft だけです。鍵が漏れても、push 済みのブランチの draft の PR が増えるだけで、マージには今までの門と Ready が要ります。
+- 本文の `session_id` を `session_pulls` に残し、OTel の費用を PR に結びます（`queries/session-costs.sql`）。同じブランチの PR が開いていれば、その PR に結びます。書けなくても PR は返し、答えの `recorded` が `false` になります。
+- gh で作った PR を止める検査は、まだありません。持ち主が手で作る PR と見分けられないためです。
+
 ## `GET /state`
 
 `Authorization: Bearer <鍵>`（`STATE_READ_KEY`）が合えば、Issue ごとの見直しの答え（`src/director/plan.ts` の `PlanView`）を返します。合わなければ 401 です。時刻は UNIX 時刻のミリ秒です。

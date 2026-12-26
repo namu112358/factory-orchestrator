@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Director } from "../../src/director/director.ts";
 import { prCreator } from "../../src/dispatch/core/open-pull.ts";
 import { handleClaim, handleDone } from "../../src/dispatch/routine.ts";
+import { handleSessionPull } from "../../src/dispatch/session-pull.ts";
 import { testAppPem } from "./support/app-key.ts";
 import { clearRecords, Factory, rows } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
@@ -52,11 +53,18 @@ const isPrToken = (init: RequestInit): boolean =>
 
 /**
  * 偽の GitHub。pulls: POST /pulls の status（201 なら number 77 の PR を作る）・open: 同じブランチの開いた PR の番号・
+ * unreadable: 開いた PR の一覧を読めない（500）・
  * unassignable: 担当者に足せない（本物と同じに、201 で、足せない人を外した担当者を返す）・
  * artifact: PUT /pulls/{n}/artifacts/{name} の status
  */
 function fakeGithub(
-  opts: { pulls?: number; open?: number[]; unassignable?: boolean; artifact?: number } = {},
+  opts: {
+    pulls?: number;
+    open?: number[];
+    unreadable?: boolean;
+    unassignable?: boolean;
+    artifact?: number;
+  } = {},
 ): Fake {
   const asked: string[] = [];
   const sent: unknown[] = [];
@@ -90,6 +98,7 @@ function fakeGithub(
     if (added !== null) return added;
     if (!authorized || url.pathname !== `/repos/${REPO}/pulls`)
       return new Response("{}", { status: 401 });
+    if (method === "GET" && opts.unreadable) return new Response("{}", { status: 500 });
     if (method === "GET") return Response.json((opts.open ?? []).map((number) => ({ number })));
     sent.push(body);
     const status = opts.pulls ?? 201;
@@ -473,5 +482,105 @@ describe("/done の pull_request の evidence", () => {
     expect(fake.asked).toEqual([]);
     const again = await send(evidence);
     expect(await again.json()).toMatchObject({ pull_request: 77, evidence: "placed" });
+  });
+});
+
+describe("POST /pull（人と進めるセッションの PR）", () => {
+  const KEY = "test-session-pull-key";
+  const input = { ...pull(1, "someone/feature"), session_id: "session-a" };
+  const sessionEnv = async (over: Record<string, string> = {}): Promise<Env> =>
+    ({ ...(await appEnv(await Factory.create("live"))), SESSION_PULL_KEY: KEY, ...over }) as Env;
+  const ask = (workerEnv: Env, fake: Fake, body: unknown, headers: Record<string, string>) =>
+    handleSessionPull(
+      new Request("https://worker.example/pull", {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+      }),
+      workerEnv,
+      { fetch: fake.fetcher, now: () => Date.now() },
+    );
+  const withKey = { "x-factory-pull-key": KEY };
+  const linked = () =>
+    rows<{ session_id: string; pr: number; title: string }>(
+      "SELECT session_id, pr, title FROM session_pulls ORDER BY session_id",
+    );
+
+  it("App が draft の PR を作り、セッションを PR に結ぶ", async () => {
+    const fake = fakeGithub();
+    const answer = await ask(await sessionEnv(), fake, input, withKey);
+    expect([answer.status, await answer.json()]).toEqual([
+      200,
+      { pull_request: 77, recorded: true },
+    ]);
+    const { session_id: sessionId, ...given } = input;
+    expect(fake.sent).toEqual([{ ...given, base: "main", draft: true }]);
+    expect(await linked()).toEqual([{ session_id: sessionId, pr: 77, title: input.title }]);
+  });
+
+  it("積む PR は、渡した base に向ける", async () => {
+    const fake = fakeGithub();
+    await ask(await sessionEnv(), fake, { ...input, base: "someone/lower" }, withKey);
+    expect(fake.sent).toMatchObject([{ base: "someone/lower" }]);
+  });
+
+  it("もう開いた PR があれば、その番号を返し、続けたセッションも結ぶ（呼び直しても重ねない）", async () => {
+    const workerEnv = await sessionEnv();
+    await ask(workerEnv, fakeGithub(), input, withKey);
+    // 向き先を渡さなければ、積んだ PR（向き先が既定のブランチでない）でも、2 つめを作らない
+    const continued = { ...input, session_id: "session-b" };
+    for (const body of [continued, { ...continued, base: "someone/lower" }]) {
+      const fake = fakeGithub({ pulls: 422, open: [77] });
+      const answer = await ask(workerEnv, fake, body, withKey);
+      expect(await answer.json()).toEqual({ pull_request: 77, recorded: true });
+      expect(fake.sent).toHaveLength("base" in body ? 1 : 0);
+    }
+    expect((await linked()).map((r) => r.session_id)).toEqual(["session-a", "session-b"]);
+  });
+
+  it("鍵が無い・違う・Authorization だけ・Worker に鍵が無いなら、GitHub を呼ばずに断る", async () => {
+    const fake = fakeGithub();
+    const workerEnv = await sessionEnv();
+    const tries: [Env, Record<string, string>][] = [
+      [workerEnv, {}],
+      [workerEnv, { "x-factory-pull-key": "wrong" }],
+      [workerEnv, { authorization: `Bearer ${KEY}` }],
+      [await sessionEnv({ SESSION_PULL_KEY: "" }), withKey],
+    ];
+    for (const [given, headers] of tries) {
+      expect((await ask(given, fake, input, headers)).status).toBe(401);
+    }
+    expect(fake.asked).toEqual([]);
+  });
+
+  it("Issue のブランチ・合わない形・止め札・App が無いときは、作らない", async () => {
+    const fake = fakeGithub();
+    const tries: [Env, unknown, number][] = [
+      [await sessionEnv(), { ...input, head: "claude/issue-7-x" }, 400],
+      [await sessionEnv(), { ...input, head: "refs/heads/claude/issue-7-x" }, 400],
+      [await sessionEnv(), { ...input, session_id: "" }, 400],
+      [await sessionEnv(), { ...input, evidence: "<p>前と後</p>" }, 400],
+      [await sessionEnv(), null, 400],
+      [await sessionEnv({ DIRECTOR_MODE: "paused" }), input, 503],
+      [await sessionEnv({ GITHUB_PR_APP_ID: "", GITHUB_APP_ID: "" }), input, 503],
+    ];
+    for (const [given, body, status] of tries) {
+      expect((await ask(given, fake, body, withKey)).status).toBe(status);
+    }
+    expect(fake.asked).toEqual([]);
+  });
+
+  it("開いた PR を読めなければ、2 つめを作るおそれがあるので、作らずに 502", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const fake = fakeGithub({ unreadable: true });
+    expect((await ask(await sessionEnv(), fake, input, withKey)).status).toBe(502);
+    expect(fake.sent).toEqual([]);
+  });
+
+  it("GitHub が作らなければ 502 で、結びも残さない", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const answer = await ask(await sessionEnv(), fakeGithub({ pulls: 403 }), input, withKey);
+    expect(answer.status).toBe(502);
+    expect(await linked()).toEqual([]);
   });
 });

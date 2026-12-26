@@ -3,6 +3,7 @@ import { handleFireBatch } from "./dispatch/fire.ts";
 import { handleGithubSyncBatch } from "./dispatch/github-sync.ts";
 import { handleIssueLabelBatch } from "./dispatch/issue-label.ts";
 import { handleClaim, handleDone, handleOwner } from "./dispatch/routine.ts";
+import { handleSessionPull } from "./dispatch/session-pull.ts";
 import { recheckStoredApp, withStoredApp } from "./dispatch/stored-app.ts";
 import { publishToConsole } from "./dispatch/stored-ports.ts";
 import { forwardPendingSafely } from "./ingest/forward.ts";
@@ -55,6 +56,7 @@ const ROUTES: Record<string, Route> = {
   "/claim": { method: "POST", handle: handleClaim },
   "/done": { method: "POST", handle: (request, env) => handleDone(request, env) },
   "/owner": { method: "POST", handle: handleOwner },
+  "/pull": { method: "POST", handle: (request, env) => handleSessionPull(request, env) },
   "/slack": {
     method: "POST",
     handle: (request, env) => handleSlackRequest(request, env, { reject: rejectJson }),
