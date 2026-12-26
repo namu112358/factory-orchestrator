@@ -434,6 +434,22 @@ function isQueueLeftTitle(title: string | null, naming: Naming): boolean {
   );
 }
 
+/** 頭の commit への判断（変更を求める・Approve）。counted は、書き込みの権限を聞かなくても数える書き手（レビュー役の bot を含む） */
+type HeadVerdict = { login: string; state: string; at: number | null; counted: boolean };
+
+function headVerdicts(json: unknown, headSha: string, naming: Naming): HeadVerdict[] {
+  return v
+    .parse(rows(reviewShape), json)
+    .filter(present)
+    .filter((r) => r.commit_id === headSha)
+    .flatMap(({ user: { login }, state, submitted_at: at, author_association: association }) => {
+      if (login === null || login === "") return [];
+      if (state !== "CHANGES_REQUESTED" && state !== "APPROVED") return [];
+      const counted = isReviewBot(login, naming) || countedAssociation(association);
+      return [{ login, state, at, counted }];
+    });
+}
+
 /**
  * `GET /repos/{owner}/{repo}/pulls/{n}/reviews` の答えから読む。author_association が REVIEW_WRITERS でない書き手は、権限が
  * あると分かった人を writers で渡す。同じ人が後で同じ commit に Approve したら、その人の「変更を求める」は数えない
@@ -445,17 +461,8 @@ export function readChangesRequested(
   naming: Naming = DEFAULT_NAMING,
 ): number | null {
   const last = new Map<string, { state: string; at: number }>();
-  for (const r of v.parse(rows(reviewShape), json).filter(present)) {
-    const login = r.user.login;
-    const state = r.state;
-    const at = r.submitted_at;
-    if (login === null || state === null || at === null) continue;
-    if (r.commit_id !== headSha) continue;
-    const writer =
-      isReviewBot(login, naming) ||
-      countedAssociation(r.author_association) ||
-      writers.has(login.toLowerCase());
-    if (!writer || (state !== "CHANGES_REQUESTED" && state !== "APPROVED")) continue;
+  for (const { login, state, at, counted } of headVerdicts(json, headSha, naming)) {
+    if (at === null || !(counted || writers.has(login.toLowerCase()))) continue;
     const prev = last.get(login);
     if (!prev || prev.at <= at) last.set(login, { state, at });
   }
@@ -472,16 +479,8 @@ export function reviewersToAsk(
   headSha: string,
   naming: Naming = DEFAULT_NAMING,
 ): string[] {
-  const logins = new Set<string>();
-  for (const r of v.parse(rows(reviewShape), json).filter(present)) {
-    const login = r.user.login;
-    const state = r.state;
-    if (login === null || login === "" || r.commit_id !== headSha) continue;
-    if (state !== "CHANGES_REQUESTED" && state !== "APPROVED") continue;
-    if (isReviewBot(login, naming) || countedAssociation(r.author_association)) continue;
-    logins.add(login.toLowerCase());
-  }
-  return [...logins];
+  const asked = headVerdicts(json, headSha, naming).filter((r) => !r.counted);
+  return [...new Set(asked.map((r) => r.login.toLowerCase()))];
 }
 
 /** `GET /repos/{owner}/{repo}/pulls/{n}` の答えから読む。計算中も衝突していないものとする（次の見直しで読み直す） */
