@@ -8,11 +8,13 @@ import {
   type RegisterInput,
 } from "./core/ports-input.ts";
 import type { Session } from "./session.ts";
+import { visible } from "./view.ts";
 
 /**
  * 口を登録する API（docs/design/console.md）。書き込み専用で、登録済みの URL とトークンは返さない（開ける鍵を持たない）。
  * 人は、自分が入れるアカウントの、自分の口だけを見て・書いて・消せる。管理する人（CONSOLE_ADMINS）は、
- * 自分が入れるアカウントの全員の口を見て・消せる（ほかの人の口は書けない。口は、その人のアカウントで動くため）
+ * 自分が入れるアカウントの全員の口を見て・消せる（ほかの人の口は書けない。口は、その人のアカウントで動くため）。
+ * だれにも、本人が GitHub で見られないリポジトリの名前は出さない（view.ts）
  */
 export type PortsEnv = { DB: D1Database; CONSOLE_ADMINS?: string; FIRE_URL_HOSTS?: string };
 
@@ -54,6 +56,16 @@ async function lastFires(env: PortsEnv, account: string, now: number) {
 const sinceRegistered = (last: LastFire | undefined, registeredAt: number): LastFire | null =>
   last !== undefined && last.called_at >= registeredAt ? last : null;
 
+/** 見られなくなったリポジトリの口も数える（係は、その口があるだけで、環境の値の口を使わない） */
+async function hasPort(env: PortsEnv, account: string, login: string): Promise<boolean> {
+  const row = await env.DB.prepare(
+    "SELECT 1 FROM fire_ports WHERE account = ? AND login = ? LIMIT 1",
+  )
+    .bind(account, login)
+    .first();
+  return row !== null;
+}
+
 /**
  * registered は、このアカウントに自分の口が 1 つでもあるか。登録のある人は、環境の値の口・既定の口を使わない
  * （docs/design/routines.md の「登録した口」）ので、口の無いリポジトリ（without）では起動されず、人の番になる。
@@ -62,9 +74,10 @@ const sinceRegistered = (last: LastFire | undefined, registeredAt: number): Last
 const ownPorts = (
   watched: readonly string[],
   mine: readonly string[],
+  registered: boolean,
 ): { registered: boolean; without: string[] } => ({
-  registered: mine.length > 0,
-  without: mine.length > 0 ? watched.filter((name) => !mine.includes(name.toLowerCase())) : [],
+  registered,
+  without: registered ? watched.filter((name) => !mine.includes(name.toLowerCase())) : [],
 });
 
 const kindOf = (kind: string): PortKind | null =>
@@ -97,9 +110,10 @@ export async function listPorts(
   const found = await env.DB.prepare(
     `SELECT login, repository, kind, slot, label, token_tail, updated_at, updated_by, key_id
      FROM fire_ports WHERE account = ?1 AND (?2 = 1 OR login = ?3)
+       AND ${visible("repository", { id: "?4", account: "?1" })}
      ORDER BY login, repository, kind, slot`,
   )
-    .bind(account, admin ? 1 : 0, me)
+    .bind(account, admin ? 1 : 0, me, who.view)
     .all<Omit<Listed, "current" | "last"> & { key_id: string }>();
   const fires = await lastFires(env, account, now);
   const ports: Listed[] = found.results.map(({ key_id: keyId, ...row }) => ({
@@ -108,9 +122,11 @@ export async function listPorts(
     last: sinceRegistered(fires.get(fireKey(row)), row.updated_at),
   }));
   const watched = await env.DB.prepare(
-    "SELECT repository FROM repositories WHERE lower(repository) LIKE ?1 ORDER BY repository",
+    `SELECT repository FROM repositories
+     WHERE lower(repository) LIKE ?1 AND ${visible("repository", { id: "?2", account: "?3" })}
+     ORDER BY repository`,
   )
-    .bind(`${account}/%`)
+    .bind(`${account}/%`, who.view, account)
     .all<{ repository: string }>();
   return {
     status: 200,
@@ -123,19 +139,21 @@ export async function listPorts(
       ...ownPorts(
         watched.results.map((r) => r.repository),
         ports.filter((p) => p.login === me).map((p) => p.repository),
+        await hasPort(env, account, me),
       ),
       ports,
     },
   };
 }
 
-/** 台帳にある、そのアカウントのリポジトリの、台帳の書き方（大文字と小文字）。無ければ null */
-async function watchedName(env: PortsEnv, account: string, repository: string) {
+/** 台帳にあって、その人が見られるリポジトリの名前。無いことと見られないことは、答えで分けない */
+async function watchedName(env: PortsEnv, who: Session, account: string, repository: string) {
   if (repository.toLowerCase().split("/")[0] !== account) return null;
   const row = await env.DB.prepare(
-    "SELECT repository FROM repositories WHERE lower(repository) = lower(?)",
+    `SELECT repository FROM repositories
+     WHERE lower(repository) = lower(?1) AND ${visible("repository", { id: "?2", account: "?3" })}`,
   )
-    .bind(repository)
+    .bind(repository, who.view, account)
     .first<{ repository: string }>();
   // fire_ports の行は、リポジトリの名前を小文字で持つ（書き方の違う同じリポジトリの行を並ばせない）
   return row?.repository.toLowerCase() ?? null;
@@ -192,7 +210,7 @@ export async function registerPort(
 ): Promise<ApiAnswer> {
   const input = parseRegister(given.body, fireHosts(env.FIRE_URL_HOSTS));
   if ("problem" in input) return refuse(400, input.problem);
-  const repository = await watchedName(env, account, input.repository);
+  const repository = await watchedName(env, who, account, input.repository);
   if (repository === null) return refuse(400, "係が見ていないリポジトリです");
   return store(env, { account, login: who.login.toLowerCase(), repository }, input, given.now);
 }
@@ -210,11 +228,13 @@ export async function removePort(
   if (target !== me && !isAdmin(env.CONSOLE_ADMINS, me)) {
     return refuse(403, "ほかの人の口は消せません");
   }
+  // 自分の口は、見られなくなったリポジトリのものでも消せる（自分のトークンを片付けられるようにする）
   const done = await env.DB.prepare(
-    `DELETE FROM fire_ports WHERE account = ? AND login = ? AND lower(repository) = lower(?)
-       AND kind = ? AND slot = ?`,
+    `DELETE FROM fire_ports WHERE account = ?1 AND login = ?2 AND lower(repository) = lower(?3)
+       AND kind = ?4 AND slot = ?5
+       AND (login = ?6 OR ${visible("repository", { id: "?7", account: "?1" })})`,
   )
-    .bind(account, target, input.repository, input.kind, input.slot)
+    .bind(account, target, input.repository, input.kind, input.slot, me, who.view)
     .run();
   return { status: 200, body: { removed: done.meta.changes } };
 }

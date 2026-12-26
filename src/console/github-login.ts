@@ -1,4 +1,3 @@
-import { byCodeUnit } from "../flow/core/order.ts";
 import { login } from "../flow/core/person.ts";
 import { GITHUB_API_VERSION } from "../github/api.ts";
 
@@ -20,6 +19,8 @@ const apiUrl = (env: LoginEnv): string =>
 
 /** 1 人が入れるインストール先は多くないので、読むのは 3 ページ（300 件）まで */
 const MAX_PAGES = 3;
+/** 1 つのインストール先で読むのは 1,000 件まで。越えた分は、見られないものとして扱う */
+const MAX_REPOSITORY_PAGES = 10;
 const TIMEOUT_MS = 10_000;
 
 export function authorizeUrl(env: LoginEnv, state: string, redirectUri: string): string | null {
@@ -86,18 +87,49 @@ const accountOf = (installation: unknown, self: string): string | null => {
   return name === self.toLowerCase() ? name : null;
 };
 
-/** 読めなかったときは投げる。空の並びで返すと、入れるアカウントの無い控えが期限まで残る */
-async function installationsOn(
+type Listing = { path: string; key: "installations" | "repositories"; maxPages: number };
+
+/** 読めなかったときは投げる。空の並びで返すと、入れるアカウント・見られるリポジトリの欠けた控えが期限まで残る */
+async function listAll(
   env: LoginEnv,
   token: string,
-  page: number,
+  { path, key, maxPages }: Listing,
   fetcher: typeof fetch,
 ): Promise<unknown[]> {
-  const url = `${apiUrl(env)}/user/installations?per_page=100&page=${page}`;
-  const body = await json(await fetcher(url, asUser(token)));
-  const list: unknown = body?.["installations"];
-  if (!Array.isArray(list)) throw new Error("インストール先を読めませんでした");
-  return list;
+  const found: unknown[] = [];
+  for (let page = 1; page <= maxPages; page += 1) {
+    const url = `${apiUrl(env)}${path}?per_page=100&page=${page}`;
+    const body = await json(await fetcher(url, asUser(token)));
+    const list: unknown = body?.[key];
+    if (!Array.isArray(list)) throw new Error(`GitHub の ${key} を読めませんでした`);
+    found.push(...(list as unknown[]));
+    if (list.length < 100) break;
+  }
+  return found;
+}
+
+const nameOf = (repository: unknown): string | null => {
+  const name = isRecord(repository) ? repository["full_name"] : null;
+  return typeof name === "string" ? name.toLowerCase() : null;
+};
+
+/** その人が、そのインストール先で見られるリポジトリ（小文字）。止めてあるインストール先は、GitHub が中を答えない */
+async function repositoriesOf(
+  env: LoginEnv,
+  token: string,
+  installation: unknown,
+  fetcher: typeof fetch,
+): Promise<string[]> {
+  const { id, suspended_at: suspended } = isRecord(installation) ? installation : {};
+  if (typeof suspended === "string") return [];
+  if (typeof id !== "number") throw new Error("インストール先の ID がありません");
+  const listing: Listing = {
+    path: `/user/installations/${id}/repositories`,
+    key: "repositories",
+    maxPages: MAX_REPOSITORY_PAGES,
+  };
+  const list = await listAll(env, token, listing, fetcher);
+  return list.map(nameOf).filter((name) => name !== null);
 }
 
 async function accountsOf(
@@ -105,31 +137,38 @@ async function accountsOf(
   token: string,
   self: string,
   fetcher: typeof fetch,
-): Promise<string[]> {
-  const found: (string | null)[] = [];
-  for (let page = 1; page <= MAX_PAGES; page += 1) {
-    const list = await installationsOn(env, token, page, fetcher);
-    found.push(...list.map((installation) => accountOf(installation, self)));
-    if (list.length < 100) break;
+): Promise<Map<string, string[]>> {
+  const listing: Listing = {
+    path: "/user/installations",
+    key: "installations",
+    maxPages: MAX_PAGES,
+  };
+  const found = new Map<string, string[]>();
+  for (const installation of await listAll(env, token, listing, fetcher)) {
+    const account = accountOf(installation, self);
+    if (account === null) continue;
+    found.set(account, await repositoriesOf(env, token, installation, fetcher));
   }
-  const names = found.filter((account) => account !== null);
-  return [...new Set(names)].toSorted(byCodeUnit);
+  return found;
 }
 
-/** code を名前とアカウントに替える。読めなければ null（トークンは、ここの外へ出さない） */
+/** `repositories` は、入れるアカウントごとの、その人が見られるリポジトリ */
+export type Person = { login: string; repositories: Map<string, string[]> };
+
+/** code を、名前・アカウント・見られるリポジトリに替える。読めなければ null（トークンは、ここの外へ出さない） */
 export async function whoIs(
   env: LoginEnv,
   code: string,
   redirectUri: string,
   fetcher: typeof fetch,
-): Promise<{ login: string; accounts: string[] } | null> {
+): Promise<Person | null> {
   try {
     const token = await exchange(env, code, redirectUri, fetcher);
     if (token === null) return null;
     const user = await json(await fetcher(`${apiUrl(env)}/user`, asUser(token)));
     const name = login(user?.["login"]);
     if (name === null) return null;
-    return { login: name, accounts: await accountsOf(env, token, name, fetcher) };
+    return { login: name, repositories: await accountsOf(env, token, name, fetcher) };
   } catch (error) {
     console.error("GitHub でのログインを確かめられませんでした", error);
     return null;

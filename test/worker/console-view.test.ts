@@ -1,0 +1,212 @@
+/**
+ * 管理画面で、本人が GitHub で見られないリポジトリの名前を出さないこと（src/console/view.ts）
+ */
+import { env } from "cloudflare:workers";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+
+import {
+  NOW,
+  PORTS,
+  call,
+  port,
+  seed,
+  signIn,
+  cleanConsole,
+  prepareConsole,
+} from "./support/console.ts";
+
+beforeAll(prepareConsole);
+afterEach(cleanConsole);
+
+const MODES = "/api/accounts/acme/repositories";
+const SECRET = "Acme/secret";
+
+/** 台帳に 2 つ（app・secret）。secret には、dev-a の口と、切り替えの記録がある */
+async function seedSecret(): Promise<void> {
+  await seed();
+  await env.DB.prepare(
+    "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, 'shadow', '{}', 0)",
+  )
+    .bind(SECRET)
+    .run();
+  const a = await signIn("code-a");
+  const saved = await call(PORTS, {
+    ...a,
+    method: "PUT",
+    body: port({ repository: "acme/secret" }),
+  });
+  expect(saved.status).toBe(200);
+  await env.DB.prepare(
+    `INSERT INTO repository_mode_changes (repository, from_mode, to_mode, changed_by, changed_at)
+     VALUES (?, 'live', 'shadow', 'boss', 1)`,
+  )
+    .bind(SECRET)
+    .run();
+}
+
+afterEach(async () => {
+  await env.DB.prepare("DELETE FROM repositories WHERE repository = ?").bind(SECRET).run();
+});
+
+const texts = async (who: { token: string; cookie: string }): Promise<string> => {
+  const answers = [];
+  for (const path of ["/", "/api/me", "/api/apps", PORTS, MODES]) {
+    const response = await call(path, who);
+    expect(response.status, path).toBe(200);
+    answers.push(await response.text());
+  }
+  return answers.join("\n").toLowerCase();
+};
+
+describe("見られるリポジトリ", () => {
+  it.each(["code-external", "code-admin-external"])(
+    "見られないリポジトリの名前は、どの応答にも出ない（%s）",
+    async (code) => {
+      await seedSecret();
+      const who = await signIn(code);
+      const seen = await texts(who);
+      expect(seen).toContain("acme/app");
+      expect(seen).not.toContain("secret");
+    },
+  );
+
+  it("組織のメンバーと、個人のアカウントの本人には、今までどおり全部出る", async () => {
+    await seedSecret();
+    for (const code of ["code-a", "code-owner"]) {
+      const who = await signIn(code);
+      const ports = (await (await call(PORTS, who)).json()) as { repositories: string[] };
+      expect(ports.repositories, code).toEqual(["Acme/app", SECRET]);
+      const modes = (await (await call(MODES, who)).json()) as {
+        repositories: { repository: string }[];
+        changes: { repository: string }[];
+      };
+      expect(
+        modes.repositories.map((r) => r.repository),
+        code,
+      ).toEqual(["Acme/app", SECRET]);
+      expect(
+        modes.changes.map((c) => c.repository),
+        code,
+      ).toEqual([SECRET]);
+    }
+  });
+
+  it("登録と切り替えは、見られるリポジトリだけ。見られないことと、台帳に無いことを、答えで分けない", async () => {
+    await seedSecret();
+    const external = await signIn("code-external");
+    const boss = await signIn("code-admin-external");
+    const put = async (repository: string) => {
+      const response = await call(PORTS, {
+        ...external,
+        method: "PUT",
+        body: port({ repository }),
+      });
+      return { status: response.status, body: await response.json() };
+    };
+    const change = async (repository: string) => {
+      const body = { repository, mode: "paused" };
+      const response = await call(MODES, { ...boss, method: "PUT", body });
+      return { status: response.status, body: await response.json() };
+    };
+    expect((await put("acme/app")).status).toBe(200);
+    expect((await put("acme/secret")).status).toBe(400);
+    expect(await put("acme/secret")).toEqual(await put("acme/unknown"));
+    expect((await change("acme/app")).status).toBe(200);
+    expect((await change("acme/secret")).status).toBe(400);
+    expect(await change("acme/secret")).toEqual(await change("acme/unknown"));
+    const mode = await env.DB.prepare("SELECT mode FROM repositories WHERE repository = ?")
+      .bind(SECRET)
+      .first();
+    expect(mode).toEqual({ mode: "shadow" });
+  });
+
+  it("見られないリポジトリの口は、管理する人でも消せない。自分の口は、見られなくなっても消せる", async () => {
+    await seedSecret();
+    const place = { repository: "acme/secret", kind: "", slot: 0 };
+    const boss = await signIn("code-admin-external");
+    const others = await call(PORTS, {
+      ...boss,
+      method: "DELETE",
+      body: { ...place, login: "dev-a" },
+    });
+    expect(await others.json()).toEqual({ removed: 0 });
+
+    await env.DB.exec("UPDATE fire_ports SET login = 'ext'");
+    const external = await signIn("code-external");
+    const listed = (await (await call(PORTS, external)).json()) as Record<string, unknown>;
+    expect(
+      listed,
+      "口があることは分かる（環境の値の口を使わないので、app は起動されない）",
+    ).toMatchObject({
+      registered: true,
+      ports: [],
+      without: ["Acme/app"],
+    });
+    const own = await call(PORTS, { ...external, method: "DELETE", body: place });
+    expect(await own.json()).toEqual({ removed: 1 });
+  });
+});
+
+describe("見られるリポジトリの控え", () => {
+  it("2 ページめのリポジトリも読む", async () => {
+    await seedSecret();
+    const many = (await (await call(PORTS, await signIn("code-many"))).json()) as {
+      repositories: string[];
+    };
+    expect(many.repositories).toEqual(["Acme/app"]);
+  });
+
+  it("見られるリポジトリを読めなければログインは成り立たない。止めてあるインストール先は、空として扱う", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const unlisted = await signIn("code-unlisted");
+    expect([unlisted.status, unlisted.cookie]).toEqual([502, ""]);
+    await seedSecret();
+    const suspended = await signIn("code-suspended");
+    expect(suspended.status).toBe(302);
+    const other = await call("/api/accounts/other/ports", suspended);
+    expect(await other.json()).toMatchObject({ repositories: [], ports: [] });
+  });
+
+  it("ログインし直して持ち越したアカウントは、前に確かめた範囲のまま。もう 1 度聞いたアカウントは、新しい範囲になる", async () => {
+    await seedSecret();
+    const names = async (who: { token: string; cookie: string }) =>
+      ((await (await call(PORTS, who)).json()) as { repositories: string[] }).repositories;
+    const wide = await signIn("code-admin", "access-y");
+    expect(await names(wide)).toEqual(["Acme/app", SECRET]);
+    const narrow = await signIn("code-admin-external", "access-y", { cookie: wide.cookie });
+    expect(await names(narrow), "聞き直した acme").toEqual(["Acme/app"]);
+    const kept = await env.DB.prepare(
+      "SELECT account, repositories FROM console_views ORDER BY rowid DESC LIMIT 2",
+    ).all<{ account: string; repositories: string }>();
+    expect(
+      kept.results.map((r) => [r.account, JSON.parse(r.repositories) as unknown]),
+      "持ち越した other",
+    ).toEqual([
+      ["other", ["other/tool"]],
+      ["acme", ["acme/app"]],
+    ]);
+  });
+
+  it("期限の切れた控えは、次のログインで D1 から消える。控えの行が無ければ、何も見せない", async () => {
+    await seedSecret();
+    await signIn("code-external");
+    const later = NOW + 60 * 60 * 1000;
+    const next = await signIn("code-a", "access-code-a", { now: later });
+    const left = await env.DB.prepare("SELECT COUNT(*) AS n FROM console_views").first();
+    expect(left).toEqual({ n: 1 });
+    await env.DB.exec("DELETE FROM console_views");
+    const empty = await call(PORTS, { ...next, now: later });
+    expect(await empty.json()).toMatchObject({ repositories: [], ports: [] });
+  });
+
+  it("控えの表がまだ無い D1 では、ログインを断る", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await env.DB.exec("ALTER TABLE console_views RENAME TO console_views_away");
+    try {
+      const a = await signIn("code-a");
+      expect([a.status, a.cookie]).toEqual([503, ""]);
+    } finally {
+      await env.DB.exec("ALTER TABLE console_views_away RENAME TO console_views");
+    }
+  });
+});

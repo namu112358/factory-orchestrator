@@ -8,10 +8,11 @@ import {
 import { isAdmin } from "./core/ports-input.ts";
 import type { ApiAnswer, PortsEnv } from "./ports-api.ts";
 import type { Session } from "./session.ts";
+import { visible } from "./view.ts";
 
 /**
  * 見るリポジトリの動かし方（台帳の mode）を、管理画面から切り替える（docs/design/console.md）。
- * 見るのは、そのアカウントに入れる人。切り替えられるのは、管理する人（CONSOLE_ADMINS）だけ。
+ * 見るのは、そのアカウントに入れる人（リポジトリは、本人が GitHub で見られるものだけ。view.ts）。切り替えられるのは、管理する人（CONSOLE_ADMINS）だけ。
  * live にするときは、気がかり（鍵・口の抜け）があれば、いったん 409 で返し、読んだうえでの要求（confirmed）だけを通す。
  * shadow・paused へは、すぐ切り替える（止めるのを待たせない）
  */
@@ -26,16 +27,18 @@ async function readinessOf(env: PortsEnv, account: string): Promise<Omit<Readine
   return { facts: parseFacts(row?.facts), checkedAt: row?.checked_at ?? null };
 }
 
-/** そのアカウントのリポジトリと、登録した口（係が置いた今の公開鍵で暗号にしたもの）の数 */
-async function rowsOf(env: PortsEnv, account: string): Promise<Row[]> {
+/** その人が見られる、そのアカウントのリポジトリと、登録した口（係が置いた今の公開鍵で暗号にしたもの）の数 */
+async function rowsOf(env: PortsEnv, who: Session, account: string): Promise<Row[]> {
   const found = await env.DB.prepare(
     `SELECT r.repository, r.mode, r.updated_at,
        (SELECT COUNT(*) FROM fire_ports p
           JOIN fire_port_keys k ON k.account = p.account AND k.key_id = p.key_id
          WHERE p.account = ?1 AND lower(p.repository) = lower(r.repository)) AS ports
-     FROM repositories r WHERE lower(r.repository) LIKE ?2 ORDER BY r.repository`,
+     FROM repositories r
+     WHERE lower(r.repository) LIKE ?2 AND ${visible("r.repository", { id: "?3", account: "?1" })}
+     ORDER BY r.repository`,
   )
-    .bind(account, `${account}/%`)
+    .bind(account, `${account}/%`, who.view)
     .all<Row>();
   return found.results;
 }
@@ -47,12 +50,13 @@ export async function listModes(
   now: number,
 ): Promise<ApiAnswer> {
   const ready = await readinessOf(env, account);
-  const rows = await rowsOf(env, account);
+  const rows = await rowsOf(env, who, account);
   const changes = await env.DB.prepare(
     `SELECT repository, from_mode, to_mode, changed_by, changed_at FROM repository_mode_changes
-     WHERE lower(repository) LIKE ?1 ORDER BY changed_at DESC, id DESC LIMIT ?2`,
+     WHERE lower(repository) LIKE ?1 AND ${visible("repository", { id: "?3", account: "?4" })}
+     ORDER BY changed_at DESC, id DESC LIMIT ?2`,
   )
-    .bind(`${account}/%`, HISTORY)
+    .bind(`${account}/%`, HISTORY, who.view, account)
     .all();
   return {
     status: 200,
@@ -115,7 +119,7 @@ export async function changeMode(
     return bad(403, "動かし方を切り替えられるのは、管理する人だけです");
   }
   const change = parseModeChange(given.body);
-  const rows = change === null ? [] : await rowsOf(env, account);
+  const rows = change === null ? [] : await rowsOf(env, who, account);
   const row = rows.find((r) => r.repository.toLowerCase() === change?.repository.toLowerCase());
   if (change === null || row === undefined) {
     return bad(
