@@ -88,11 +88,11 @@ export const headFitsIssue = (head: string, issue: number, naming: Naming): bool
   matchBranch(head, naming)?.issue === issue;
 
 /**
- * Issue のブランチか。AI の回の PR は、回を確かめる `/done` だけが作る。
- * `refs/heads/` を付けた名前も GitHub が同じブランチと読むかもしれないので、外して見る
+ * Issue のブランチなら、その Issue の番号（ほかのブランチは null）。
+ * `refs/heads/`・`heads/` を付けた名前も GitHub が同じブランチと読むかもしれないので、外して見る
  */
-export const isIssueBranch = (head: string, naming: Naming): boolean =>
-  matchBranch(head.replace(/^refs\/heads\//u, ""), naming) !== null;
+export const issueOfBranch = (head: string, naming: Naming): number | null =>
+  matchBranch(head.replace(/^(?:refs\/)?heads\//u, ""), naming)?.issue ?? null;
 
 /** `POST /repos/{owner}/{repo}/pulls` の本文。AI の PR は draft で作る（Ready にするのはオーケストレーター） */
 export const openPullBody = (input: PullRequestInput, base: string) => ({

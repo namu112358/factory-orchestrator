@@ -44,6 +44,7 @@ import {
   awaitingFireOf,
   canFinishOf,
   currentRunOf,
+  heldByAiOf,
   HOUR_MS,
   jobOfRun,
   ownerOf,
@@ -625,6 +626,11 @@ export class PlanEngine {
   /** Slack の知らせの受け手が、送る前に聞く */
   waitingNow(issue: number): boolean {
     return waitingNowOf(this.sql, issue);
+  }
+
+  /** 人の PR を Issue のブランチから作る前に、`POST /pull` が聞く */
+  heldByAi(issue: number): boolean {
+    return heldByAiOf(this.sql, issue);
   }
 
   approvals(): { issue: number; pr: number | null; since: number }[] {
