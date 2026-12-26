@@ -260,6 +260,7 @@ describe("管理画面に渡す公開鍵と様子を D1 に置く", () => {
       OTLP_KEY: "test-otlp-key-not-real",
       ROUTINE_FIRE_URL: "",
       ROUTINE_FIRE_PORTS_DEV_A: "[]",
+      REVIEW_CHECK: "none",
     } as unknown as Env;
     await publishToConsole(worker, owner("Acme"), 100);
     await publishToConsole(worker, owner("Acme"), 200);
@@ -279,6 +280,7 @@ describe("管理画面に渡す公開鍵と様子を D1 に置く", () => {
       default_port: false,
       default_ports: false,
       env_ports: true,
+      tools: { REVIEW_CHECK: "none" },
       url: env.WORKER_PUBLIC_URL,
     });
     expect(row!.facts).not.toContain("test-otlp-key-not-real");
