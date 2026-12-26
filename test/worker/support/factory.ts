@@ -38,6 +38,7 @@ import { handleGithubSyncBatch } from "../../../src/dispatch/github-sync.ts";
 import { handleClaim, handleDone } from "../../../src/dispatch/routine.ts";
 import { promiseOf } from "../../../src/flow/core/promise.ts";
 import { AI_DEADLINE_MS } from "../../../src/flow/core/rules.ts";
+import type { SplitRequest } from "../../../src/flow/core/split.ts";
 import type { Action } from "../../../src/flow/core/types.ts";
 import type { MainCiRequest } from "../../../src/github/core/main-ci-request.ts";
 import type {
@@ -202,6 +203,7 @@ export class Factory {
     | MainCiRequest
     | ParentIssueRequest
     | ParentReopenRequest
+    | SplitRequest
   >[] = [];
   /** 本物では syncQueue と同じキュー（受け手も同じ handleGithubSyncBatch） */
   readonly readyQueue: Queued<ReadyRequest>[] = [];
@@ -331,7 +333,9 @@ export class Factory {
     const syncQueue = {
       sendBatch: (
         messages: Iterable<
-          MessageSendRequest<MainCiRequest | ParentIssueRequest | ParentReopenRequest>
+          MessageSendRequest<
+            MainCiRequest | ParentIssueRequest | ParentReopenRequest | SplitRequest
+          >
         >,
       ) =>
         promiseOf(() => {
@@ -533,7 +537,8 @@ export class Factory {
         ...extra,
       }),
     });
-    return (await handleDone(request, this.workerEnv())).status;
+    const deps = { fetch: this.github.fetch, now: () => Date.now() };
+    return (await handleDone(request, this.workerEnv(), deps)).status;
   }
 
   /** src/index.ts の scheduled と同じ順: 渡し直し → 突き合わせ → 記録 */
@@ -734,6 +739,8 @@ export async function clearRecords(): Promise<void> {
       "comment_writes",
       "pull_people_writes",
       "local_findings",
+      "issue_splits",
+      "issue_split_children",
     ].map((table) => env.DB.prepare(`DELETE FROM ${table}`)),
   );
 }

@@ -39,7 +39,7 @@ export type FinishResult =
 /** repeated: 前に同じ終わり方を受けた（呼び直し） */
 export type CheckResult =
   /** owner: 回の持ち主（係の PR の担当者に足す。分からなければ null） */
-  | { ok: true; outcome: DoneOutcome; repeated: boolean; owner: string | null }
+  | { ok: true; outcome: DoneOutcome; repeated: boolean; owner: string | null; job: Job | null }
   | { ok: false; reason: "unauthorized" | "stale" | "conflict" | "mismatch" };
 
 type Verdict = "unauthorized" | "fresh" | "duplicate" | "conflict" | "stale" | "mismatch";
@@ -357,7 +357,12 @@ export class ClaimStore {
     const verdict = this.judge(input, given);
     const result = resultOf(verdict, input.outcome);
     if (!result.ok) return result;
-    return { ...result, repeated: verdict === "duplicate", owner: this.host.runOwner(input.issue) };
+    return {
+      ...result,
+      repeated: verdict === "duplicate",
+      owner: this.host.runOwner(input.issue),
+      job: this.loadClaim(input.issue, input.run)?.job ?? null,
+    };
   }
 
   /** fresh: まだ終わりを受けていない回に、仕事に合う終わり方が届いた */
