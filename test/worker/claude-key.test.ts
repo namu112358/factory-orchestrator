@@ -61,10 +61,16 @@ const outside = ((input: RequestInfo | URL, init?: RequestInit) => {
 type Call = { login?: string; accounts?: string[]; body?: unknown; own?: boolean };
 
 async function call(method: string, c: Call = {}): Promise<Response> {
-  const who = { login: c.login ?? "Boss", accounts: c.accounts ?? ["acme"], sub: "access-user" };
+  const who = {
+    login: c.login ?? "Boss",
+    accounts: c.accounts ?? ["acme"],
+    view: "view-of-test",
+    sub: "access-user",
+    exp: NOW + 600_000,
+  };
   const headers = new Headers({
     "cf-access-jwt-assertion": accessToken,
-    cookie: `${SESSION_COOKIE}=${await sealSession(SESSION_KEY, who, NOW)}`,
+    cookie: `${SESSION_COOKIE}=${await sealSession(SESSION_KEY, who)}`,
   });
   if (c.own !== false) headers.set("x-factory-console", "1");
   const consoleEnv: ConsoleEnv = {
@@ -90,6 +96,9 @@ beforeEach(async () => {
   )
     .bind(portKey.keyId, portKey.publicJwk)
     .run();
+  await env.DB.exec(
+    `INSERT INTO console_views (id, account, repositories, expires_at) VALUES ('view-of-test', 'acme', '["acme/app"]', ${NOW + 600_000})`,
+  );
 });
 
 afterEach(async () => {
@@ -99,6 +108,7 @@ afterEach(async () => {
   await env.DB.exec("DELETE FROM claude_api_keys");
   await env.DB.exec("DELETE FROM issue_label_runs");
   await env.DB.exec("DELETE FROM fire_port_keys");
+  await env.DB.exec("DELETE FROM console_views");
 });
 
 describe("Claude API のキーの登録", () => {
@@ -174,8 +184,8 @@ describe("Claude API のキーの登録", () => {
     expect(await (await call("GET")).json()).toMatchObject({ key: null });
   });
 
-  it("最近のラベル付けは、そのアカウントのリポジトリの分だけを出す", async () => {
-    for (const repository of ["Acme/app", "other/app"]) {
+  it("最近のラベル付けは、そのアカウントの、本人が GitHub で見られるリポジトリの分だけを出す", async () => {
+    for (const repository of ["Acme/app", "Acme/secret", "other/app"]) {
       await env.DB.prepare(
         "INSERT INTO issue_label_runs (repository, issue, result, updated_at) VALUES (?, 7, 'bad-key', 1)",
       )

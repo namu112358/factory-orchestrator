@@ -4,6 +4,7 @@ import { parseClaudeKey } from "./core/claude-key-input.ts";
 import { isAdmin } from "./core/ports-input.ts";
 import { type ApiAnswer, keyOf, type PortsEnv, refuse } from "./ports-api.ts";
 import type { Session } from "./session.ts";
+import { visible } from "./view.ts";
 
 /**
  * Claude API のキーを登録する API（docs/design/console.md の「Claude API のキー」）。
@@ -31,13 +32,15 @@ async function storedKey(env: PortsEnv, account: string, current: string | undef
   return { ...shown, current: keyId === current };
 }
 
-async function recentRuns(env: PortsEnv, account: string): Promise<unknown[]> {
+async function recentRuns(env: PortsEnv, who: Session, account: string): Promise<unknown[]> {
   const found = await env.DB.prepare(
     `SELECT repository, issue, result, labels, added, model, input_tokens, output_tokens,
        http_status, updated_at
-     FROM issue_label_runs WHERE lower(repository) LIKE ?1 ORDER BY updated_at DESC LIMIT ?2`,
+     FROM issue_label_runs
+     WHERE lower(repository) LIKE ?1 AND ${visible("repository", { id: "?3", account: "?4" })}
+     ORDER BY updated_at DESC LIMIT ?2`,
   )
-    .bind(`${account}/%`, RECENT_RUNS)
+    .bind(`${account}/%`, RECENT_RUNS, who.view, account)
     .all();
   return found.results;
 }
@@ -50,7 +53,7 @@ export async function showClaudeKey(
   const own = await keyOf(env, account);
   try {
     const key = await storedKey(env, account, own?.keyId);
-    const runs = await recentRuns(env, account);
+    const runs = await recentRuns(env, who, account);
     const admin = isAdmin(env.CONSOLE_ADMINS, who.login);
     return { status: 200, body: { admin, ready: own !== null, key, runs } };
   } catch (error) {
