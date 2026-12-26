@@ -9,6 +9,8 @@ import { visible } from "./view.ts";
  */
 type Row = {
   repository: string;
+  /** 記録の綴り。手で足した台帳の行とは、大文字と小文字が違うことがある（watchedRepositories） */
+  recorded: string | null;
   mode: string;
   snapshot: string | null;
   read_at: number | null;
@@ -40,11 +42,13 @@ async function reviewsSince(
   return reviews;
 }
 
-async function statusOf(env: PortsEnv, { snapshot: text, ...row }: Row) {
+async function statusOf(env: PortsEnv, { snapshot: text, recorded, ...row }: Row) {
   const snapshot = parseSnapshot(text);
-  if (snapshot === null || row.read_at === null) return { ...row, read_at: null, issues: [] };
+  if (snapshot === null || recorded === null || row.read_at === null) {
+    return { ...row, read_at: null, issues: [] };
+  }
   const numbers = snapshot.issues.map((i) => i.issue);
-  const reviews = await reviewsSince(env, row.repository, numbers, row.read_at);
+  const reviews = await reviewsSince(env, recorded, numbers, row.read_at);
   const setting = { mode: row.mode, autoRefine: snapshot.autoRefine };
   const issues = snapshot.issues.flatMap((listed) => {
     const issue = withReviews(listed, reviews.get(listed.issue) ?? []);
@@ -57,9 +61,11 @@ async function statusOf(env: PortsEnv, { snapshot: text, ...row }: Row) {
 
 export async function showStatus(env: PortsEnv, who: Session, account: string): Promise<ApiAnswer> {
   const found = await env.DB.prepare(
-    `SELECT r.repository, r.mode, s.snapshot, s.read_at,
-       (SELECT MAX(fired_at) FROM runs WHERE repository = r.repository) AS last_fired_at
-     FROM repositories r LEFT JOIN issue_snapshots s ON s.repository = r.repository
+    `SELECT r.repository, r.mode, s.repository AS recorded, s.snapshot, s.read_at,
+       (SELECT MAX(fired_at) FROM runs WHERE repository = s.repository) AS last_fired_at
+     FROM repositories r LEFT JOIN issue_snapshots s ON s.repository =
+       (SELECT repository FROM issue_snapshots WHERE lower(repository) = lower(r.repository)
+        ORDER BY read_at DESC LIMIT 1)
      WHERE lower(r.repository) LIKE ?2 AND ${visible("r.repository", { id: "?3", account: "?1" })}
      ORDER BY r.repository`,
   )
