@@ -23,7 +23,9 @@ describe("CI のテスト（pnpm run test:coverage）は、pnpm test と同じ�
   it("pnpm test が流すのは、test:coverage が受け持つものだけ", () => {
     assert.deepEqual(
       runsOf(scripts.test).toSorted(byCodeUnit),
-      [...NODE_TESTS, "test:rules", "test:worker"].toSorted(byCodeUnit),
+      [...NODE_TESTS, "test:rules", "test:console", "test:built", "test:worker"].toSorted(
+        byCodeUnit,
+      ),
     );
   });
 
@@ -36,9 +38,13 @@ describe("CI のテスト（pnpm run test:coverage）は、pnpm test と同じ�
     );
   });
 
-  it("Vitest と ast-grep の規則のテストも流す", () => {
+  it("Vitest と ast-grep の規則のテスト・組み立てた管理画面のテストも流す", () => {
     assert.equal(scripts["test:worker"], "vitest run");
-    assert.match(scripts["test:coverage"], /^vitest run --coverage && /u);
-    assert.deepEqual(runsOf(scripts["test:coverage"]), ["test:rules"]);
+    assert.ok(
+      scripts["test:coverage"].startsWith(
+        `vitest run --coverage && ${scripts["test:console"]} --coverage && `,
+      ),
+    );
+    assert.deepEqual(runsOf(scripts["test:coverage"]), ["test:rules", "test:built"]);
   });
 });

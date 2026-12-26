@@ -158,6 +158,7 @@
       "description": "起動の口を人が登録する画面の Worker",
       "paths": [
         "src/console/**",
+        "console/**",
         "wrangler.console.jsonc",
         ".github/workflows/deploy-console.yml",
         "scripts/render-console-config.ts"

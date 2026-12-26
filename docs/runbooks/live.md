@@ -194,12 +194,12 @@ ORDER BY c.issue, c.run, e.name;
    - キューに残っていた起動の依頼は、`/fire` を呼ばずに捨てます（`routine_fire_attempts` に `dropped-shadow` で残る）。ラベルの写しも、GitHub に書かずに捨てます。
    - もう起動したセッションは止まりません。そのセッションの `/claim`・`/done` は、今までどおり受けます（`/done` の `pull_request` で、指揮の App が PR も作ります）。止めるときは、Routine の画面でセッションを止めます。
 3. 急ぐときは、Routine のトリガーを無効にします。人ごとの口に控えがあると（Issue #128）、1 つのトリガーが 4xx を返しても、指揮は次の口で起動します。止めるときは、その人の口のトリガーをすべて無効にし、登録の無い人の Issue も止めるなら既定の口のトリガー（`ROUTINE_FIRE_URL` と `ROUTINE_FIRE_PORTS_DEFAULT` の控え）もすべて無効にします。どの口も 4xx を返せば、指揮はすぐに起動をあきらめて人の番にします（5xx なら、口ごとに 5 回やり直した後か、起動を待つ上限の 1 時間の後）。秘密の値 `ROUTINE_FIRE_PORTS_<ログイン名>` を消しても止まりません（その人は登録の無い人になり、既定の口で起動する）。口の移り方は `docs/design/routines.md` の「次の口に移るとき」。
-4. 台帳のリポジトリ（[repositories.md](../design/repositories.md)）を 1 つだけ止める・影に戻すときは、管理画面（[console.md](console.md)）の「リポジトリの動かし方」で `paused`・`shadow` にします。配り直しは要らず、30 秒ほどで効きます。台帳のリポジトリは、行の `mode` が Worker の `DIRECTOR_MODE` より先に立つので、次の止め札では止まりません（`GET /health` は `paused` と答えるのに、行が `live` のリポジトリは起動と書き込みを続ける）。全部を止めるときは、止め札に加えて、台帳のリポジトリを 1 つずつ `paused` にします。
+4. 台帳のリポジトリ（[repositories.md](../design/repositories.md)）を 1 つだけ止める・影に戻すときは、管理画面（[console.md](console.md)）の「リポジトリ」で「止める」（`paused`）・「見るだけ」（`shadow`）にします。配り直しは要らず、30 秒ほどで効きます。台帳のリポジトリは、行の `mode` が Worker の `DIRECTOR_MODE` より先に立つので、次の止め札では止まりません（`GET /health` は `paused` と答えるのに、行が `live` のリポジトリは起動と書き込みを続ける）。全部を止めるときは、止め札に加えて、台帳のリポジトリを 1 つずつ `paused` にします。
 5. 配り直さずに、動いているセッションごと急いで止めるときは、止め札（`DIRECTOR_MODE` を `paused`）を使います。
    1. Cloudflare の画面で、配った Worker ごとに `DIRECTOR_MODE` を `paused` に書き換えて保存します。保存で同じコードの新しい版が出て、数秒で効きます。
    2. 同じ Worker の GitHub の環境の Variables の `WORKER_VAR_DIRECTOR_MODE` も `paused` にします。配りは GitHub の環境の値で上書きするので、忘れると次の版で動き出します。
    3. Mergify の画面で、マージの列を凍結します（係はマージを止めません）。
-   4. `GET /health` の `mode` が `paused` になったことを確かめます。台帳のリポジトリは、管理画面の「リポジトリの動かし方」で、どれも `paused` になったことを確かめます（4 のとおり、止め札だけでは止まらない）。
+   4. `GET /health` の `mode` が `paused` になったことを確かめます。台帳のリポジトリは、管理画面の「リポジトリ」で、どれも「止める」（`paused`）になったことを確かめます（4 のとおり、止め札だけでは止まらない）。
    5. 効くこと: 2 の影の止め方に加えて、`/owner` はどのセッションにも `stale` と答え（owner-guard のフックが、動いているセッションの push と PR の操作を断る）、`/claim` は取らせず、`/done` の `pull_request` では PR を作らずに 503（`not-live`）で断ります。フックは係に届かない・答えが遅いと通すので、動いているセッションを確実に止めるには、Routine の画面でセッションを止めます。
    6. 戻すときは、画面ではなく、GitHub の環境の `WORKER_VAR_DIRECTOR_MODE` を `live`（か `shadow`）にして Deploy で配ります。画面でシークレットを保存したら `DIRECTOR_MODE` が `live` から `shadow` に戻ったことがある（[cloudflare-factory-poc.md](../results/cloudflare-factory-poc.md)。原因は未確認）ので、画面は止める向きだけに使います。
 
