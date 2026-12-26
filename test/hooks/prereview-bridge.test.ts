@@ -166,7 +166,8 @@ describe("settings.json のフックを代わりに動かすプラグイン（pr
     mkdirSync(other);
     git(other, "init", "-q");
     git(other, "remote", "add", "origin", "https://github.com/o/other.git");
-    assert.equal(send(bash(other, "git push"), start), 0);
+    assert.equal(send(bash(other, "git push -u origin work"), start), 0);
+    assert.equal(send(bash(start, `git -C ${other} push`), start), 0);
     assert.equal(send(bash(start, `cd ${other} && git push`), start), 0);
     assert.equal(send(bash(start, `cd ${other} && git push; cd ${repo} && git push`), start), 2);
   });
@@ -185,6 +186,14 @@ describe("settings.json のフックを代わりに動かすプラグイン（pr
       [other, `bash -c 'cd ${repo} && git push'`],
       [other, `pushd ${repo} && git push`],
       [other, `git --git-dir=${repo}/.git push`],
+      [other, "cd ../rep* && git push"],
+      [other, `cd -- ${repo} && git push`],
+      [other, `cd -P ${repo} && git push`],
+      [other, `if cd ${repo}; then git push; fi`],
+      [other, `command cd ${repo} && git push`],
+      [other, `git -C . -C ${repo} push`],
+      [other, `git -C ${repo} worktree add ../wt && cd ../wt && git push`],
+      [other, "cd ../rep* && git push --no-verify"],
       [start, `cd ${second} && git push`],
       [start, `git -C ${second} push --no-verify`],
     ] as const) {

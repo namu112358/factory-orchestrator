@@ -138,7 +138,11 @@ export function forward(raw, env = process.env) {
   }
   if (root === null || runsRepositoryHooks(root, env)) return 0;
   const place = { cwd: existsSync(cwd) ? cwd : root, env: { ...env, CLAUDE_PROJECT_DIR: root } };
-  return hooksFor(root, input).some((hook) => denies(hook, raw, place)) ? DENY : 0;
+  if (!hooksFor(root, input).some((hook) => denies(hook, raw, place))) return 0;
+  process.stderr.write(
+    `（断ったのは ${root} のフック。ほかのリポジトリの push なら、\`cd <場所> && git push\` だけを 1 つのコマンドで流す）\n`,
+  );
+  return DENY;
 }
 
 async function main() {

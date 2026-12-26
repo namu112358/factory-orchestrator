@@ -63,37 +63,22 @@ function move(from, to) {
 const gitDirOf = (words) => (words.includes("-C") ? words[words.indexOf("-C") + 1] : undefined);
 
 /**
- * commit を送る場所の並びと、読み終えたときの場所
+ * commit を送る場所。前に付いた cd と git -C をたどる（worktree から送ると、フックの今の場所とずれる）。
+ * シェルの完全な読み手ではないので、変数などで書いた場所は今の場所のままにする
  * @param {string} command
  * @param {string} cwd
  */
-function pushPlaces(command, cwd) {
+export function pushDir(command, cwd) {
   let dir = cwd;
   let previous = cwd;
-  /** @type {string[]} */
-  const places = [];
   for (const words of splitCommands(command)) {
-    if (isCommitPush(words)) places.push(move(dir, gitDirOf(words)));
+    if (isCommitPush(words)) return move(dir, gitDirOf(words));
     if (words[0] !== "cd") continue;
     const next = words[1] === "-" ? previous : move(dir, words[1]);
     previous = dir;
     dir = next;
   }
-  return { places, last: dir };
-}
-
-/**
- * commit を送る場所。前に付いた cd と git -C をたどる（worktree から送ると、フックの今の場所とずれる）。
- * シェルの完全な読み手ではないので、変数などで書いた場所は今の場所のままにする
- * @param {string} command
- * @param {string} cwd
- * @param {(dir: string) => boolean} skip 見ない場所
- * @returns {string | null} 初めに送る場所。送る場所がどれも見ない場所なら null
- */
-export function pushDir(command, cwd, skip = () => false) {
-  const { places, last } = pushPlaces(command, cwd);
-  if (places.length === 0) return last;
-  return places.find((place) => !skip(place)) ?? null;
+  return dir;
 }
 
 export const HOOKS_PATH = ".claude/git-hooks";
@@ -131,7 +116,7 @@ function gitHookRefusal(root, command, exists) {
 }
 
 /**
- * 送る場所が、このプロジェクトの worktree か
+ * 送る場所が、このプロジェクトの worktree か。ほかのリポジトリの push に、このプロジェクトのレビューを求めない
  * @param {string} dir
  * @param {string} root
  */
@@ -140,17 +125,24 @@ const sameRepository = (dir, root) => {
   return store !== null && store === storeDir(root);
 };
 
-/** cd と git -C をたどるだけでは、送る場所を決められない書き方（置き換え・subshell・別のシェル・場所の指定） */
-const UNREADABLE = /[$`(){}<\\]|\b(?:pushd|popd|eval|source|bash|sh|zsh|dash|env|sudo)\b|--git-dir|--work-tree|GIT_/u;
+/** 送る場所を確かに読める、ただの push（前に付くのは cd が 1 つまで） */
+const PLAIN_PUSH =
+  /^\s*(?:cd (?<cd>[\w./][\w./-]*) && )?git (?:-C (?<at>[\w./][\w./-]*) )?push(?: [\w./:+=-]+)*\s*$/u;
 
 /**
- * 送る場所が、確かにほかのリポジトリか。ほかのリポジトリの push に、このプロジェクトの検査を求めない。
- * origin で比べるのは、このリポジトリの 2 つめの clone を見送らないため。読めなければ、見送らない
- * @param {string} dir
- * @param {string} root
+ * 確かに、ほかのリポジトリの push か。ほかのリポジトリの push に、このプロジェクトの検査を求めない。
+ * 決まった形だけを受けるのは、シェルを読み違えて、このリポジトリの push を検査なしで通さないため。
+ * origin で比べるのは、このリポジトリの 2 つめの clone を見送らないため
+ * @param {string} command
+ * @param {string} cwd
+ * @param {string} project
  */
-function otherRepository(dir, root) {
-  const [there, here] = [dir, root].map((place) => repositoryAt(place)?.path.toLowerCase());
+function isForeignPush(command, cwd, project) {
+  const plain = PLAIN_PUSH.exec(command)?.groups;
+  if (plain === undefined) return false;
+  const dir = resolve(cwd, plain.cd ?? ".", plain.at ?? ".");
+  if (!existsSync(dir)) return false;
+  const [there, here] = [dir, project].map((place) => repositoryAt(place)?.path.toLowerCase());
   return there !== undefined && here !== undefined && there !== here;
 }
 
@@ -205,12 +197,7 @@ const pushCommand = (input) => {
  * @param {string} project
  */
 function placeOf(command, cwd, project) {
-  const dir = pushDir(
-    command,
-    cwd,
-    (place) => !UNREADABLE.test(command) && otherRepository(place, project),
-  );
-  if (dir === null) return null;
+  const dir = pushDir(command, cwd);
   const ours = sameRepository(dir, project);
   const top = ours ? git(dir, ["rev-parse", "--show-toplevel"]) : null;
   return { dir, ours, root: top ?? project };
@@ -238,8 +225,9 @@ export function decide(input, { root, run = runScript, exists = existsSync } = {
   const command = pushCommand(input);
   if (command === null) return { decision: "pass" };
   const project = root || process.env.CLAUDE_PROJECT_DIR || process.cwd();
-  const place = placeOf(command, input.cwd ?? project, project);
-  if (place === null) return { decision: "pass" };
+  const cwd = input.cwd ?? project;
+  if (isForeignPush(command, cwd, project)) return { decision: "pass" };
+  const place = placeOf(command, cwd, project);
   const reason =
     setupRefusal(place, command, exists) ?? checkRefusal(place, run);
   return reason === null ? { decision: "pass" } : { decision: "deny", reason };
