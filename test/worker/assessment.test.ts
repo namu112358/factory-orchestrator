@@ -19,6 +19,7 @@ afterEach(() => {
 });
 
 const SEEN = { risk: "risk:moderate", effort: "effort:medium", priority: "priority:p2" };
+const OTHER = { risk: "risk:minor", effort: "effort:low", priority: "priority:p3" };
 
 async function claimRefine(f: Factory, issue: number, run: number, labels: string[]) {
   await label(f, issue, [...labels, "next:refine"]);
@@ -78,35 +79,63 @@ describe("リファインメントの見立ての確定（Issue #611）", () => 
     );
   });
 
-  it("確定の後に人が替えたラベルは戻さず、新しい回の別の見立ても 200 で受けて捨てる", async () => {
+  it("確定の後に人が替えたラベルは戻さず、自動で拾った整えの別の見立ても 200 で受けて捨てる", async () => {
     const f = await Factory.create("live");
+    f.extraVars = { PLAN_AUTO_REFINE: "true" };
     const token = await claimRefine(f, 61104, 1, []);
     expect(await f.done(61104, 1, "refined-interactive", token, SEEN)).toBe(200);
     await f.settle();
     const { assessed_at: assessedAt } = await ledgerOf(f, 61104);
-    f.github.removeLabel(61104, SEEN.risk);
-    f.github.addLabel(61104, "risk:severe");
+    f.github.removeLabel(61104, SEEN.effort);
+    f.github.addLabel(61104, "effort:low");
     await poke(f, 61104);
     await f.settle();
-    const kept = ["effort:medium", "priority:p2", "risk:severe"];
+    const kept = ["effort:low", "priority:p2", "risk:moderate"];
     expect(labelsOf(f, 61104)).toEqual([
-      "effort:medium",
+      "effort:low",
       "next:human",
       "priority:p2",
-      "risk:severe",
+      "risk:moderate",
     ]);
 
-    const again = await claimRefine(f, 61104, 2, kept);
-    const other = { risk: "risk:minor", effort: "effort:low", priority: "priority:p3" };
-    expect(await f.done(61104, 2, "refined-interactive", again, other)).toBe(200);
+    // 閉じて開き直した Issue を、人の札なしで係が拾う
+    f.github.closed.add(61104);
+    await poke(f, 61104);
+    await f.settle();
+    f.github.closed.delete(61104);
+    await label(f, 61104, kept);
+    await f.settle();
+    const claim = await f.claim(61104, 2, "session-61104-2");
+    expect(claim).toMatchObject({ claimed: true, job: "refine" });
+    await f.settle();
+    expect(await f.done(61104, 2, "refined-interactive", claim.token as string, OTHER)).toBe(200);
     await f.settle();
     expect(labelsOf(f, 61104)).toEqual([
-      "effort:medium",
+      "effort:low",
       "next:human",
       "priority:p2",
-      "risk:severe",
+      "risk:moderate",
     ]);
     expect(await ledgerOf(f, 61104)).toEqual({ assessed_at: assessedAt, assess_labels: null });
+  });
+
+  it("人が next:refine を付けて整え直したら、確定を解き、新しい見立てで確定し直す", async () => {
+    const f = await Factory.create("live");
+    const token = await claimRefine(f, 61108, 1, []);
+    expect(await f.done(61108, 1, "refined-interactive", token, SEEN)).toBe(200);
+    await f.settle();
+
+    const again = await claimRefine(f, 61108, 2, Object.values(SEEN));
+    expect(await ledgerOf(f, 61108)).toEqual({ assessed_at: null, assess_labels: null });
+    expect(await f.done(61108, 2, "refined-interactive", again, OTHER)).toBe(200);
+    await f.settle();
+    expect(labelsOf(f, 61108)).toEqual(
+      ["next:human", ...Object.values(OTHER)].toSorted(byCodeUnit),
+    );
+    expect(await ledgerOf(f, 61108)).toEqual({
+      assessed_at: expect.any(Number),
+      assess_labels: null,
+    });
   });
 
   it("書き終える前に Issue が閉じたら確定を取り消し、開き直して整え直した見立てを書く", async () => {

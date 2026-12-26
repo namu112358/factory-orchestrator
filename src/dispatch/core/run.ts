@@ -46,15 +46,18 @@ type DoneExtras = {
   prereview?: PreReview | undefined;
   comment_id?: number | undefined;
   pull_request?: PullRequestInput | undefined;
+  split?: unknown;
 };
 const optionalOf = ({
   prereview,
   comment_id: commentId,
   pull_request: pullRequest,
+  split,
 }: DoneExtras) => ({
   ...(prereview ? { prereview } : {}),
   ...(commentId === undefined ? {} : { commentId }),
   ...(pullRequest === undefined ? {} : { pullRequest }),
+  ...(split === undefined ? {} : { split }),
 });
 
 /** 見立ての要らない終わり方では読まずに捨てる */
@@ -68,6 +71,7 @@ function assessmentOf(outcome: DoneOutcome, given: unknown): { assessment?: Asse
  * commentId: 問いを書いた Issue のコメントの番号（人の番の DM に文を出すのに使う。文は持たない）。
  * pullRequest: 指揮の App に作らせる PR（pr-created だけ。src/dispatch/core/open-pull.ts）。形が合わなければ `/done` ごと断る
  * （捨てると、指揮が来ない PR を待つ）。
+ * split: 大きい Issue を分ける案（blocked だけ。中身は flow/core/split.ts で読み、合わないところを答えに書く）。
  * assessment: リファインメントの見立て。整え終えた終わり方では 3 つとも要る（捨てて受けると、見立ての無いまま実装へ進む）
  */
 const DoneInputSchema = v.pipe(
@@ -78,6 +82,7 @@ const DoneInputSchema = v.pipe(
     prereview: v.fallback(v.optional(PreReviewSchema), undefined),
     comment_id: v.fallback(v.optional(positiveInt), undefined),
     pull_request: v.optional(PullRequestInputSchema),
+    split: v.optional(v.unknown()),
     risk: v.optional(v.unknown()),
     effort: v.optional(v.unknown()),
     priority: v.optional(v.unknown()),
@@ -85,6 +90,10 @@ const DoneInputSchema = v.pipe(
   v.check(
     ({ outcome, pull_request: pull }) => pull === undefined || outcome === "pr-created",
     "pull_request は pr-created だけに付ける",
+  ),
+  v.check(
+    ({ outcome, split }) => split === undefined || outcome === "blocked",
+    "split は blocked だけに付ける",
   ),
   v.transform(({ issue, run, outcome, ...rest }) => ({
     issue,
