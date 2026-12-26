@@ -1,0 +1,5 @@
+{
+  "name": "prereview-bridge",
+  "version": "0.2.0",
+  "description": "factory-orchestrator のレビュー役の返事を、リポジトリの記録のフックに渡す（プロジェクトのクラウドのスレッドは、リポジトリの settings.json のフックを動かさないため）"
+}

@@ -112,6 +112,16 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 2. 環境のネットワークを絞っているときは、受け口のホストを許可に足します。
 3. 次に始まったセッションから知らせが届きます。D1 の `session_signals` に、そのセッションの `alive`・`stop`・`end` の行が入るのを確かめます。
 
+## レビュー役の合格を、プロジェクトのスレッドでも記録する（持ち主の作業）
+
+プロジェクトのクラウドのスレッドは、リポジトリの `.claude/settings.json` のフックを動かしません（[公式の表](https://code.claude.com/docs/en/claude-projects#what-threads-pick-up-from-your-repositories)）。git の `pre-push` は動くので、合格の記録が無いまま push が断られます。claude.ai のアカウントに入れたプラグインのフックは動くので、`.claude/hooks/prereview-bridge/` が返事を記録のフックに渡します。
+
+1. リポジトリの一番上で `(cd .claude/hooks/prereview-bridge && zip -r /tmp/prereview-bridge.zip .)` を流します。
+2. [Customize > Plugins](https://claude.ai/customize/plugins) の「Add > Upload plugin」で zip を上げ、有効にします。前の版があれば外します。
+3. 新しいスレッドでレビュー役を呼び、`.git/push-check/reviews/<commit>` ができるのを確かめます。
+
+プラグインはリポジトリと一緒には更新されません。`.claude/hooks/prereview-bridge/` を変えたら、もう一度上げます。
+
 ## OTLP の受け口を使う（持ち主の作業）
 
 1. Worker の GitHub の環境の Secrets に `WORKER_SECRET_OTLP_KEY` で鍵を置き、配ります（影なら無くても配れるので `secrets.required` には書かない。置かなければ受け口はすべて断る）。**`live` にするなら要ります。** 動いている回の生存の知らせは、OTLP の記録か上のフックの知らせから取ります。フックの知らせを足していなければ、ほかに取る所が無く、動いている回が期限切れになって出し直されます。
