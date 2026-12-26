@@ -7,15 +7,16 @@ import { ErrorNote } from "@/components/error-note";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 
-import { modesQuery } from "../lib/api.ts";
+import { type Mode, modesQuery } from "../lib/api.ts";
+import { MODE_LOOK } from "../lib/mode.ts";
 import { formatTime, MODE_WORDS } from "../lib/words.ts";
 
 export const Route = createFileRoute("/history")({
   component: () => <AccountOnly>{(account) => <History account={account} />}</AccountOnly>,
 });
 
-const modeWord = (mode: string): string =>
-  Object.hasOwn(MODE_WORDS, mode) ? MODE_WORDS[mode as keyof typeof MODE_WORDS] : mode;
+const isMode = (mode: string): mode is Mode => Object.hasOwn(MODE_WORDS, mode);
+const modeWord = (mode: string): string => (isMode(mode) ? MODE_WORDS[mode] : mode);
 
 function History({ account }: Readonly<{ account: string }>) {
   const { data, error } = useQuery(modesQuery(account));
@@ -40,7 +41,11 @@ function History({ account }: Readonly<{ account: string }>) {
             <p className="flex items-center gap-1.5">
               <Badge variant="outline">{modeWord(change.from_mode)}</Badge>
               <ArrowRightIcon className="size-3.5" aria-label="から" />
-              <Badge variant="secondary">{modeWord(change.to_mode)}</Badge>
+              <Badge
+                variant={isMode(change.to_mode) ? MODE_LOOK[change.to_mode].tone : "secondary"}
+              >
+                {modeWord(change.to_mode)}
+              </Badge>
             </p>
           </li>
         ))}

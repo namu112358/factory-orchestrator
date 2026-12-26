@@ -79,7 +79,7 @@ D1 に登録のある人は、環境の値の口（`ROUTINE_FIRE_PORTS_BY_LOGIN`
 
 1. **先に、キューを作り、マイグレーションを当てます**。この版より前から動いている本体の Worker には、キューが 1 つ足りません。配る前に `npx wrangler queues create <頭>-issue-label` で作ります（無いと配りが失敗する）。表は `claude_api_keys` と `issue_label_runs` です。
 2. [Claude Console](https://platform.claude.com/) で、この用途だけの workspace を作り、月の利用の上限を付けてから、その workspace のキーを作ります（漏れても・Issue を大量に作られても、上限で止まる）。既定のモデル（Claude Opus 5.6）は、データを 30 日保持する設定の組織でしか使えません。
-3. 管理する人が、画面の「ラベル付け」のタブにキーを貼って登録します。
+3. 管理する人が、メニューの「ラベル付け」の画面でキーを貼って登録します。
 4. Issue を 1 つ作り、画面の一覧に「記録だけ」と、選んだラベルが出るのを見ます。この段では GitHub には付きません。
 5. 見立てに納得したら、台帳のそのリポジトリの設定（[add-repository.md](add-repository.md)）に `"ISSUE_LABEL_WRITE": "true"` を足します。環境の値で指すリポジトリなら、変数 `WORKER_VAR_ISSUE_LABEL_WRITE` を置いて配ります。Pullfrog を使っていれば、Pullfrog の画面の「Label issues」を切ります。
 

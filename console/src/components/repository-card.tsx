@@ -2,12 +2,12 @@ import { PlusIcon, TriangleAlertIcon } from "lucide-react";
 
 import { ModeSwitch } from "@/components/mode-switch";
 import { PortRow } from "@/components/port-row";
+import { RepositoryHeading } from "@/components/repository-heading";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 
 import type { Port, Repository } from "../lib/api.ts";
-import { MODE_NOW } from "../lib/words.ts";
 
 type Props = {
   account: string;
@@ -27,9 +27,7 @@ export function RepositoryCard({ account, name, repository, ports, ...props }: R
   return (
     <Card className="gap-0 pb-0">
       <CardContent className="grid gap-3 pb-4">
-        <CardTitle className="wrap-anywhere">
-          <h2>{name}</h2>
-        </CardTitle>
+        <RepositoryHeading name={name} mode={repository?.mode} />
         {repository !== undefined && (
           <ModeSection account={account} repository={repository} canSwitch={props.canSwitch} />
         )}
@@ -65,11 +63,7 @@ type ModeProps = { account: string; repository: Repository; canSwitch: boolean }
 function ModeSection({ account, repository, canSwitch }: Readonly<ModeProps>) {
   return (
     <>
-      {canSwitch ? (
-        <ModeSwitch account={account} repository={repository} />
-      ) : (
-        <p>{MODE_NOW[repository.mode]}</p>
-      )}
+      {canSwitch && <ModeSwitch account={account} repository={repository} />}
       <p className="text-xs text-muted-foreground">登録した起動先（全員）: {repository.ports} 件</p>
       {repository.mode !== "live" && repository.warnings.length > 0 && (
         <Alert>

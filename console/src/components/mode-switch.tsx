@@ -1,5 +1,4 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { EyeIcon, type LucideIcon, PauseIcon, PlayIcon } from "lucide-react";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ErrorNote } from "@/components/error-note";
@@ -13,13 +12,10 @@ import {
   type Repository,
   saveMode,
 } from "../lib/api.ts";
+import { MODE_LOOK } from "../lib/mode.ts";
 import { MODE_WORDS } from "../lib/words.ts";
 
-const CHOICES: readonly { mode: Mode; Icon: LucideIcon }[] = [
-  { mode: "shadow", Icon: EyeIcon },
-  { mode: "live", Icon: PlayIcon },
-  { mode: "paused", Icon: PauseIcon },
-];
+const CHOICES: readonly Mode[] = ["shadow", "live", "paused"];
 
 const warningsOf = (error: Error | null): readonly string[] =>
   error instanceof ApiError ? error.warnings : [];
@@ -51,23 +47,26 @@ export function ModeSwitch({
     <>
       <ToggleGroup
         aria-label={`${repository.repository} の動かし方`}
-        className="grid w-full grid-cols-3 rounded-lg bg-muted p-1 sm:w-80"
+        className="grid w-full grid-cols-3 rounded-lg bg-muted p-1"
         disabled={save.isPending}
         value={[repository.mode]}
         onValueChange={([mode]) => {
           if (mode !== undefined) save.mutate({ mode: mode as Mode, confirmed: false });
         }}
       >
-        {CHOICES.map(({ mode, Icon }) => (
-          <ToggleGroupItem
-            key={mode}
-            value={mode}
-            className="h-10 text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm sm:h-8 dark:aria-pressed:bg-input/50"
-          >
-            <Icon />
-            {MODE_WORDS[mode]}
-          </ToggleGroupItem>
-        ))}
+        {CHOICES.map((mode) => {
+          const { Icon, pressed } = MODE_LOOK[mode];
+          return (
+            <ToggleGroupItem
+              key={mode}
+              value={mode}
+              className={`h-10 text-muted-foreground aria-pressed:shadow-sm sm:h-8 ${pressed}`}
+            >
+              <Icon />
+              {MODE_WORDS[mode]}
+            </ToggleGroupItem>
+          );
+        })}
       </ToggleGroup>
       {warnings.length === 0 && <ErrorNote error={save.error} />}
       {warnings.length > 0 && (

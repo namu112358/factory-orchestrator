@@ -4,10 +4,10 @@ import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-r
 import type { ReactNode } from "react";
 import * as v from "valibot";
 
-import { ConsoleHeader } from "@/components/console-header";
+import { Brand, ConsoleFrame } from "@/components/console-frame";
 import { ErrorNote } from "@/components/error-note";
 import { buttonVariants } from "@/components/ui/button";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
 import { ApiError, meQuery } from "../lib/api.ts";
 
@@ -49,38 +49,49 @@ const signedOut = (error: Error | null): boolean =>
 
 function Console() {
   const me = useQuery(meQuery);
+  // 通信が一時切れただけなら、読めている中身を残す（「止める」を押せなくしない）
+  const shown = signedOut(me.error) ? undefined : me.data;
   return (
     // 部品が <style> を差し込むと CSP（style-src 'self'）に止められるので、差し込ませない
     <CSPProvider disableStyleElements>
-      <div className="mx-auto grid max-w-3xl gap-5 px-4 py-5 sm:py-8">
-        {me.isPending && <p className="text-muted-foreground">読み込んでいます…</p>}
-        {me.isError && <SignedOut error={me.error} />}
-        {me.data !== undefined && !signedOut(me.error) && (
-          <>
-            <ConsoleHeader login={me.data.login} accounts={me.data.accounts} />
-            <main className="grid gap-4">
-              <Outlet />
-            </main>
-          </>
-        )}
-      </div>
+      {me.isPending && <p className="p-6 text-muted-foreground">読み込んでいます…</p>}
+      {me.isError && shown === undefined && <SignedOut error={me.error} />}
+      {shown !== undefined && (
+        <ConsoleFrame login={shown.login} accounts={shown.accounts}>
+          <ErrorNote error={me.error} />
+          <Outlet />
+        </ConsoleFrame>
+      )}
     </CSPProvider>
   );
 }
 
+/** ログインの前の画面。shadcn/ui の login-03 の置き方に倣う */
 function SignedOut({ error }: Readonly<{ error: Error }>) {
-  if (!signedOut(error)) return <ErrorNote error={error} />;
   return (
-    <Empty className="min-h-[70dvh]">
-      <EmptyHeader>
-        <EmptyTitle>
-          <h1>管理画面</h1>
-        </EmptyTitle>
-        <EmptyDescription>GitHub のアカウントで、入れるリポジトリを確かめます。</EmptyDescription>
-      </EmptyHeader>
-      <a href="/auth/login" className={buttonVariants({ size: "lg" })}>
-        GitHub でログイン
-      </a>
-    </Empty>
+    <main className="flex min-h-svh flex-col items-center justify-center gap-4 bg-muted p-6 dark:bg-background">
+      <Brand />
+      <div className="w-full max-w-sm">
+        {signedOut(error) ? <LoginCard /> : <ErrorNote error={error} />}
+      </div>
+    </main>
+  );
+}
+
+function LoginCard() {
+  return (
+    <Card>
+      <CardHeader className="text-center">
+        <CardTitle>
+          <h1>ログイン</h1>
+        </CardTitle>
+        <CardDescription>GitHub のアカウントで、入れるリポジトリを確かめます。</CardDescription>
+      </CardHeader>
+      <CardContent className="grid">
+        <a href="/auth/login" className={buttonVariants({ size: "lg" })}>
+          GitHub でログイン
+        </a>
+      </CardContent>
+    </Card>
   );
 }
