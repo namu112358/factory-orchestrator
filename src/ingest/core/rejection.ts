@@ -36,6 +36,7 @@ export type RejectReason =
   | "mismatch" //         終わり方が、回を取ったときの仕事に合わない
   | "already-split" //    もう分けた Issue を、また分けようとした
   | "bad-head" //         PR を作るブランチが、その Issue のものでない
+  | "held-by-ai" //       AI が進めている Issue のブランチから、人の PR を作ろうとした
   | "not-found" //        知らないパス
   | "bad-method" //       口に合わないメソッド
   | "unknown"; //         断ったが、理由の印が無い（受け口の書き漏れ）
