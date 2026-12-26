@@ -49,7 +49,7 @@ let restMemo: { key: string | undefined; restMs: number } | null = null;
 let orderMemo: { key: string | undefined; order: FirePortOrder } | null = null;
 const accountsMemo = new WeakMap<PortBook, PortAccounts>();
 
-/** 指揮が、リポジトリ用の環境変数を作るときに重ねる（src/director/scope.ts） */
+/** オーケストレーターが、リポジトリ用の環境変数を作るときに重ねる（src/director/scope.ts） */
 export { withStoredApp } from "./stored-app.ts";
 export { carryStoredPorts } from "./stored-ports.ts";
 
@@ -126,7 +126,7 @@ export function limitsOf(env: object): Limits {
 }
 
 /**
- * 人ごとのリファインメントの枠の上限（無ければ 3）。plan の指揮だけが使う（limitsOf と合わせて関門に渡すと、リファインメントと
+ * 人ごとのリファインメントの枠の上限（無ければ 3）。plan のオーケストレーターだけが使う（limitsOf と合わせて関門に渡すと、リファインメントと
  * 実装の枠を分けて数える）
  */
 export function refineLimitOf(env: object): number {
@@ -160,7 +160,7 @@ export function fireBudgetOf(env: object): FireBudget {
 }
 
 /**
- * 指揮の SQLite の 1 日の読み書きの行の上限と、毎時のまとめに 1 行足すしきい値（無ければ Workers Free の上限と 0.8。
+ * オーケストレーターの SQLite の 1 日の読み書きの行の上限と、毎時のまとめに 1 行足すしきい値（無ければ Workers Free の上限と 0.8。
  * docs/design/director.md）
  */
 export function directorUsageLimitsOf(env: object): UsageLimits {
@@ -183,7 +183,7 @@ export function directorUsageLimitsOf(env: object): UsageLimits {
 }
 
 /**
- * 指揮の溜め置き（outbox）の行の数の上限と、書く量を絞るしきい値（無ければ、1 日の書き込みの上限の 10% と 0.9。
+ * オーケストレーターの溜め置き（outbox）の行の数の上限と、書く量を絞るしきい値（無ければ、1 日の書き込みの上限の 10% と 0.9。
  * src/d1/core/throttle.ts・docs/design/director.md）
  */
 export function directorThrottleOf(env: object): ThrottleLimits {

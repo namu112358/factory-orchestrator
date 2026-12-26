@@ -69,8 +69,8 @@ function assessmentOf(outcome: DoneOutcome, given: unknown): { assessment?: Asse
 /**
  * 合言葉はヘッダで受ける。prereview は、合う項目が 1 つも無ければキーごと持たない。
  * commentId: 問いを書いた Issue のコメントの番号（人の番の DM に文を出すのに使う。文は持たない）。
- * pullRequest: 指揮の App に作らせる PR（pr-created だけ。src/dispatch/core/open-pull.ts）。形が合わなければ `/done` ごと断る
- * （捨てると、指揮が来ない PR を待つ）。
+ * pullRequest: オーケストレーターの App に作らせる PR（pr-created だけ。src/dispatch/core/open-pull.ts）。形が合わなければ `/done` ごと断る
+ * （捨てると、オーケストレーターが来ない PR を待つ）。
  * split: 大きい Issue を分ける案（blocked だけ。中身は flow/core/split.ts で読み、合わないところを答えに書く）。
  * assessment: リファインメントの見立て。整え終えた終わり方では 3 つとも要る（捨てて受けると、見立ての無いまま実装へ進む）
  */

@@ -93,10 +93,10 @@ const review = (
 /** CI のチェック（check）を付ける App（GitHub Actions）の slug */
 const CI_APP_SLUG = "github-actions";
 
-/** 係の PR の規則にある、このリポジトリのブランチの条件（head-repo-full-name=…） */
+/** AI が作った PR の規則にある、このリポジトリのブランチの条件（head-repo-full-name=…） */
 function repoCondition(c: MergifyConfig): string {
   const found = c.protection.if.find((x) => x.startsWith("head-repo-full-name="));
-  assert.ok(found, "係の PR の規則に、このリポジトリのブランチの条件がある");
+  assert.ok(found, "AI が作った PR の規則に、このリポジトリのブランチの条件がある");
   return found;
 }
 
@@ -137,9 +137,9 @@ function checkGates(c: MergifyConfig): void {
   assert.equal(
     c.protectionCount,
     5,
-    "merge_protections の規則は、係の PR と main の必須チェック（版の PR・それ以外・fork の PR）と、CODEOWNERS の Approve",
+    "merge_protections の規則は、AI が作った PR と main の必須チェック（版の PR・それ以外・fork の PR）と、CODEOWNERS の Approve",
   );
-  assert.equal(c.queueCount, 3, "列は係の PR・版の PR・持ち主の PR の 3 つ");
+  assert.equal(c.queueCount, 3, "列は AI が作った PR・版の PR・持ち主の PR の 3 つ");
   assert.equal(c.queue.mergeMethod, "squash");
   // 作った人と、このリポジトリのブランチ（fork を除く）は、どの区画にも 1 つずつ（自分で列に入れる区画の作った人は or の中。checkOwnerQueue）
   for (const [name, conditions] of Object.entries(sections)) {
@@ -165,7 +165,7 @@ function checkGates(c: MergifyConfig): void {
   }
   for (const name of ["auto", "queue"] as const) assert.ok(sections[name].includes("-draft"), name);
   assert.ok(c.queue.queue.includes("#changes-requested-reviews-by=0"), "変更を求めるレビューが 0");
-  // CODEOWNERS のパスに当たる係の PR は、持ち主の Approve の後にだけ列に入る（持ち主の列・版の列には置かない）
+  // CODEOWNERS のパスに当たる AI が作った PR は、持ち主の Approve の後にだけ列に入る（持ち主の列・版の列には置かない）
   const guarded = `files~=${codeOwnersPattern(read(".github/CODEOWNERS"), ownerOf(c))}`;
   const approved = `approved-reviews-by=${ownerOf(c)}`;
   assert.deepEqual(c.queue.queueAny, [`-${guarded}`, approved], "CODEOWNERS の Approve");
@@ -221,7 +221,7 @@ function checkGates(c: MergifyConfig): void {
         if: [`-${repoCondition(c)}`, "base=main"],
         success: [`check-success=@${CI_APP_SLUG}/check`, ...gates].toSorted(byCodeUnit),
       },
-      // CODEOWNERS の Approve の待ちを、列に入る前の係の PR のチェックに見せる
+      // CODEOWNERS の Approve の待ちを、列に入る前の AI が作った PR のチェックに見せる
       {
         if: [
           `author=${ROUTINE_PR_AUTHOR}`,
@@ -276,7 +276,7 @@ function checkReleaseQueue(c: MergifyConfig, releaseGates: readonly string[]): v
   assert.deepEqual(c.queueCommand, [`sender=${ownerOf(c)}`], "列に入れるコメントの送り手");
 }
 
-/** 持ち主の PR の列: 係の PR と同じく、Ready で門が通ったら Mergify が自分で入れ、係の PR と同じ門を求める */
+/** 持ち主の PR の列: AI が作った PR と同じく、Ready で門が通ったら Mergify が自分で入れ、AI が作った PR と同じ門を求める */
 function checkOwnerQueue(
   c: MergifyConfig,
   all: readonly string[],
@@ -287,7 +287,7 @@ function checkOwnerQueue(
   assert.deepEqual(
     c.autoMergeAny.toSorted(byCodeUnit),
     [`author=${ROUTINE_PR_AUTHOR}`, `author=${owner}`].toSorted(byCodeUnit),
-    "自分で列に入れる PR の作った人（係の bot と持ち主）",
+    "自分で列に入れる PR の作った人（PR を作る bot と持ち主）",
   );
   const ownerQueue = c.ownerQueue;
   assert.equal(ownerQueue.mergeMethod, "squash");

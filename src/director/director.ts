@@ -79,7 +79,7 @@ export const RETRY_MS = 60_000;
 /**
  * deliveryId で重複を捨てる。出来事は「この Issue を見直せ」という合図としてだけ使う（docs/design/director.md）。
  * event が null のときは、事実だけを書く（番の出来事にならない出来事。issue は、引けなければ 0）。
- * receivedAt: PR の版を最初に見た時刻に使う（無ければ指揮の時刻）
+ * receivedAt: PR の版を最初に見た時刻に使う（無ければオーケストレーターの時刻）
  */
 export type Delivery = {
   deliveryId: string;
@@ -121,7 +121,7 @@ export const DRAIN_MS = 1_000;
 export type ReceiveResult = { duplicate: boolean; accepted: boolean };
 
 /**
- * 指揮。決め方は、今の姿を読んで決める形（src/director/plan.ts。判定は src/director/core/plan.ts・plan-ledger.ts。docs/design/director.md）。
+ * オーケストレーター。決め方は、今の姿を読んで決める形（src/director/plan.ts。判定は src/director/core/plan.ts・plan-ledger.ts。docs/design/director.md）。
  * 出来事・`/claim`・`/done`・起動の結果・ラベルを書き終えたことを、Issue ごとの見直しの合図にし、アラームで見直す。
  * 取った記録・起動の依頼・PR の版・回の持ち主・送る口は、ここに持つ。
  * 台帳と「書くはずの記録」は 1 つのトランザクションで SQLite に入れ、その後で D1 に書く。
@@ -266,7 +266,7 @@ export class Director extends DurableObject<Env> {
     });
   }
 
-  // 数えの書き出しの関門の中から呼ぶので、口から指揮の prototype のメソッド（now のほか）を呼ばない
+  // 数えの書き出しの関門の中から呼ぶので、口からオーケストレーターの prototype のメソッド（now のほか）を呼ばない
   private static throttleOf(self: Director): ThrottleGate {
     return new ThrottleGate({
       real: self.ctx.storage.sql,
@@ -324,7 +324,7 @@ export class Director extends DurableObject<Env> {
     });
   }
 
-  /** 今の時刻。指揮が時計を読むのはここだけ（テストで差し替える） */
+  /** 今の時刻。オーケストレーターが時計を読むのはここだけ（テストで差し替える） */
   protected now(): number {
     return Date.now();
   }
@@ -439,7 +439,7 @@ export class Director extends DurableObject<Env> {
       else await this.planner.runDue();
     } catch (error) {
       failed = true;
-      console.error("指揮のアラームの見直しが失敗しました", error);
+      console.error("オーケストレーターのアラームの見直しが失敗しました", error);
       reportCaughtError(error, "alarm");
     }
     this.meter.label("outbox");
@@ -458,7 +458,7 @@ export class Director extends DurableObject<Env> {
     } finally {
       this.meter.label("alarm");
       await this.scheduleAlarm(this.now(), failed);
-      // 出来事などの合図はアラームで見直すので、指揮の中で動いた分は、ここでまとめて数える
+      // 出来事などの合図はアラームで見直すので、オーケストレーターの中で動いた分は、ここでまとめて数える
       recordCoverage(this.scope.env, this.ctx);
     }
   }
@@ -522,7 +522,7 @@ export class Director extends DurableObject<Env> {
    */
   async beginFire(request: FireRequest): Promise<BeginFire> {
     const now = this.now();
-    // 起動の札は、呼ぶたびに作り直す（起動し直しで、前の札を効かなくする）。指揮が持つのは SHA-256 だけ
+    // 起動の札は、呼ぶたびに作り直す（起動し直しで、前の札を効かなくする）。オーケストレーターが持つのは SHA-256 だけ
     const launch = await newSecret();
     const begin = this.ctx.storage.transactionSync((): BeginFire =>
       this.fireFlow.begin(request, now, launch),
@@ -617,7 +617,7 @@ export class Director extends DurableObject<Env> {
     return promiseOf(() => this.permissions.get(login, this.now()));
   }
 
-  /** GitHub に聞けた書き手の書き込みの権限を覚える（聞いた時刻は指揮の時計） */
+  /** GitHub に聞けた書き手の書き込みの権限を覚える（聞いた時刻はオーケストレーターの時計） */
   rememberPermission(login: string, writer: boolean): Promise<void> {
     return promiseOf(() => this.permissions.remember(login, writer, this.now()));
   }
@@ -635,7 +635,7 @@ export class Director extends DurableObject<Env> {
 
   /**
    * 回を取る（`POST /claim`）。取れるのは、その回の先の 1 つだけ（台帳の回の行と、回ごとに 1 行の記録で決める）。
-   * 取れたら、その回だけに効く合言葉を返す。指揮には、比べるための形（SHA-256）だけを持つ。
+   * 取れたら、その回だけに効く合言葉を返す。オーケストレーターには、比べるための形（SHA-256）だけを持つ。
    * launch: 起動の札で名乗ったときの、札の SHA-256（無ければ共有の合言葉で通した）
    */
   async claim(input: ClaimInput & { launch?: ArrayBuffer }): Promise<ClaimResult> {
@@ -657,7 +657,7 @@ export class Director extends DurableObject<Env> {
     return this.written((now) => this.claims.finish(input, given, now));
   }
 
-  /** 終わりを受けられるかだけを答える（`POST /done` が係の PR を作る前。何も書かない） */
+  /** 終わりを受けられるかだけを答える（`POST /done` が AI の PR を作る前。何も書かない） */
   async checkDone(input: DoneInput & { token: string }): Promise<CheckResult> {
     return this.claims.check(input, await sha256(input.token));
   }
@@ -781,7 +781,7 @@ export class Director extends DurableObject<Env> {
   }
 
   /**
-   * 台帳に書いた後の続き。先にアラームを張り（D1 に書く間に指揮が作り直されても、見直しの待ちが残ったまま眠らない）、
+   * 台帳に書いた後の続き。先にアラームを張り（D1 に書く間にオーケストレーターが作り直されても、見直しの待ちが残ったまま眠らない）、
    * 記録を D1 に書いてから、いちばん近い期限に掛け直す
    */
   private async afterWrite(now: number): Promise<void> {
@@ -792,7 +792,7 @@ export class Director extends DurableObject<Env> {
 
   /**
    * 見直しの待ち（plan_pending）があるのに、アラームが無いか、いちばん近い待ちより遅ければ、その時刻に掛け直す（早めるだけで、
-   * 外さない・遅らせない）。期限が過ぎた待ちは、すぐ鳴る。指揮を作ったときと、台帳に書いた直後（D1 に書く前）に呼ぶ
+   * 外さない・遅らせない）。期限が過ぎた待ちは、すぐ鳴る。オーケストレーターを作ったときと、台帳に書いた直後（D1 に書く前）に呼ぶ
    */
   private async ensureAlarm(): Promise<void> {
     // 追いつき待ちの印が残っていれば（印を立てた後に作り直された）、すぐ鳴らす
@@ -810,7 +810,8 @@ export class Director extends DurableObject<Env> {
     try {
       await this.flush(o);
     } catch (error) {
-      if (!(error instanceof D1WriteError)) console.error("指揮の記録を送れませんでした", error);
+      if (!(error instanceof D1WriteError))
+        console.error("オーケストレーターの記録を送れませんでした", error);
     }
   }
 

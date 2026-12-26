@@ -146,7 +146,7 @@ describe("D1 に登録した起動の口", () => {
     expect(portOf("login:dev-b", book)?.url).toBe(URL_A);
   });
 
-  it("D1 が答えないときは、登録が無いのとは分ける（指揮は、前に読めた口のまま動く）", async () => {
+  it("D1 が答えないときは、登録が無いのとは分ける（オーケストレーターは、前に読めた口のまま動く）", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const key = await newKey();
     await register(key.publicJwk, place());

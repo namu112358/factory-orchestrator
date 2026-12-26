@@ -45,9 +45,9 @@ const dmNotice = (r: HumanEntryRow, id: string): DmNotice => ({
   ...(r.comment_id === null ? {} : { commentId: r.comment_id }),
 });
 
-/** 指揮が渡すもの。差し替えの口を引けるよう、env・enqueue・notify などは呼ぶたびに指揮から引く */
+/** オーケストレーターが渡すもの。差し替えの口を引けるよう、env・enqueue・notify などは呼ぶたびにオーケストレーターから引く */
 export type HumanEntriesHost = {
-  /** 指揮の数える包み */
+  /** オーケストレーターの数える包み */
   sql: SqlExec;
   now(): number;
   shadow(): boolean;
@@ -63,7 +63,7 @@ export type HumanEntriesHost = {
 
 // 人待ちの入り（Issue #71）。人待ちにいる Issue ごとに 1 行。入るたびに作り直す。
 // id: 入りごとの ID（DM の知らせの ID。配り直しでも同じ）・reason: 知らせる理由（core/slack.ts。NULL は知らせない）・
-// since: 入った時刻（指揮の時計）・pr: 入った時の Issue の PR（無ければ NULL）・
+// since: 入った時刻（オーケストレーターの時計）・pr: 入った時の Issue の PR（無ければ NULL）・
 // queued: DM の知らせをキューに渡したか（1: 渡した・送らないと決めた。0: まだ。渡せなければ次の書き込みで渡し直す）
 // remind_at・reminded は後から足した列（下の addColumn。Issue #197）
 export function initHumanEntriesTable(sql: SqlExec): void {
@@ -97,7 +97,7 @@ export function addHumanEntryCommentColumn(
 
 /**
  * 人待ちの入り（表 human_entries）と、DM の知らせ（人待ち・再通知・休み）を送る側。
- * トランザクションは張らない（呼ぶ側の指揮の RPC の口が張る）
+ * トランザクションは張らない（呼ぶ側のオーケストレーターの RPC の口が張る）
  */
 export class HumanEntryStore {
   private readonly host: HumanEntriesHost;
@@ -275,7 +275,7 @@ export class HumanEntryStore {
 
   /**
    * まだ来ていない人待ちの再通知の、いちばん近い時刻（無ければ null）。時刻の来た再通知は hasUnsent が見て、
-   * 渡せなければ指揮が RETRY_MS 後に渡し直す（過ぎた時刻でアラームを詰めて回さない）
+   * 渡せなければオーケストレーターが RETRY_MS 後に渡し直す（過ぎた時刻でアラームを詰めて回さない）
    */
   nextReminder(now: number): number | null {
     return this.sql

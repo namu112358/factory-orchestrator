@@ -1,7 +1,7 @@
 import { appJwt } from "../github/read-token.ts";
 import { GithubApiError, GithubReader } from "../github/reader.ts";
 /**
- * 落とした Webhook を数える。指揮が書けない状態から戻ったときに、受け口へ送る Webhook の配達の一覧を読み、書けなくなった時刻以降の
+ * 落とした Webhook を数える。オーケストレーターが書けない状態から戻ったときに、受け口へ送る Webhook の配達の一覧を読み、書けなくなった時刻以降の
  * 失敗した配達を数える。読むのは、リポジトリの Webhook（`docs/runbooks/setup.md` の「GitHub の Webhook を置く」で置くもの）が
  * 1 つあればその配達、無い（または一覧の権限が無い）ときは、受け口を指す GitHub App の Webhook の配達（このリポジトリの分だけ）。
  * リポジトリの一覧は GITHUB_READ_TOKEN か App のインストールのトークン（Webhooks の read が要る）で、App の配達は App の JWT で読む。

@@ -1,10 +1,10 @@
 # factory-orchestrator
 
-GitHub の Issue を、リファインメント・実装・直し・レビューの順に AI のエージェント（Claude Code の Routine）へ流す、進行役の係です。Issue ごとに「今だれの番か」と期限を Cloudflare（Worker・Durable Object・Queues・D1）に持ち、次の仕事を起こします。係はコードを書きません。書くのは Routine、検査するのは CI と Pullfrog、マージするのは Mergify です。
+GitHub の Issue を、リファインメント・実装・直し・レビューの順に AI のエージェント（Claude Code の Routine）へ流すオーケストレーターです。Issue ごとに「今だれの番か」と期限を Cloudflare（Worker・Durable Object・Queues・D1）に持ち、次の仕事を起こします。自分ではコードを書きません。書くのは Routine、検査するのは CI と Pullfrog、マージするのは Mergify です。
 
 エージェント向けの決まりとファイルの置き場は [AGENTS.md](AGENTS.md) にあります。
 
-## 係がすること
+## できること
 
 - **起こす**: Issue のラベル（`next:refine`・`next:implement`）を合図に、仕事（リファインメント・実装・直し・レビューの起こし直し）の Routine を起動します。同じ回を 2 つのセッションが取ることはありません。
 - **見張る**: 起動した回が着手しない・途中で止まったら出し直し、やり直しても進まなければ人の番にします（`state:needs-help`・`state:needs-answer`）。人の番は Slack に知らせます。
@@ -22,7 +22,7 @@ flowchart LR
   RT[Routine] -- "/claim・/done・/signal・/otlp" --> IN
   CRON[毎時の Cron] --> REC[突き合わせ]
   subgraph Worker
-    IN --> DIR["指揮（Durable Object）"]
+    IN --> DIR["オーケストレーター（Durable Object）"]
     REC --> DIR
     DIR --> Q[Queues]
   end
@@ -32,7 +32,7 @@ flowchart LR
   Q -- 人の番の知らせ --> SL[Slack]
 ```
 
-- 出来事は「この Issue を見直せ」という合図としてだけ使います。指揮は、見直すたびに GitHub の今の姿を読んで決め、台帳との差分だけを書きます（[docs/design/director.md](docs/design/director.md)）。
+- 出来事は「この Issue を見直せ」という合図としてだけ使います。オーケストレーターは、見直すたびに GitHub の今の姿を読んで決め、台帳との差分だけを書きます（[docs/design/director.md](docs/design/director.md)）。
 - 見るリポジトリごとに Worker を 1 つ配ります。同じ Cloudflare アカウントの Worker は D1 を 1 つ共有します（[docs/design/repositories.md](docs/design/repositories.md)）。
 - `DIRECTOR_MODE` が `live` のときだけ、起動と GitHub・Slack への書き込みをします。ほかの値は影で、するはずだったことを D1 に残すだけです。新しいリポジトリには、まず影で入れます。
 
@@ -40,7 +40,7 @@ flowchart LR
 
 | 知りたいこと                                              | 文書                                                                                                                                                         |
 | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 指揮の決め方・台帳・D1 に書けないときの動き               | [docs/design/director.md](docs/design/director.md)                                                                                                           |
+| オーケストレーターの決め方・台帳・D1 に書けないときの動き | [docs/design/director.md](docs/design/director.md)                                                                                                           |
 | Worker の口（道）の約束・起動・GitHub への写し            | [docs/design/worker.md](docs/design/worker.md)                                                                                                               |
 | D1 の記録の表・集計の問い合わせ                           | [docs/design/records.md](docs/design/records.md)・[docs/design/d1-writes.md](docs/design/d1-writes.md)                                                       |
 | 人ごとの起動の口と枠・ブランチや PR の名前の設定          | [docs/design/routines.md](docs/design/routines.md)・[docs/design/naming.md](docs/design/naming.md)                                                           |

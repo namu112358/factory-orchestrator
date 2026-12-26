@@ -1,7 +1,7 @@
 import type { BeginFire, BeginLabel, FireOutcome, FireResult } from "../director/contract.ts";
 import type { FireRequest, LabelSync, ReadyRequest } from "./core/dispatch.ts";
 
-/** 起動の受け手が指揮に聞く口（テストで、別の名前の指揮に差し替える） */
+/** 起動の受け手がオーケストレーターに聞く口（テストで、別の名前のオーケストレーターに差し替える） */
 export type FireDirector = {
   beginFire(request: FireRequest): Promise<BeginFire>;
   dropFire(request: FireRequest): Promise<void>;
@@ -9,7 +9,7 @@ export type FireDirector = {
 };
 
 /**
- * 写しの受け手が指揮に聞く口（テストで、別の名前の指揮に差し替える）。
+ * 写しの受け手がオーケストレーターに聞く口（テストで、別の名前のオーケストレーターに差し替える）。
  * endLabel の gaveUp: 写しをあきらめた（`GET /state` に出す）。
  * readyFailed: PR を Ready にするのをあきらめた（人待ちにする）
  */

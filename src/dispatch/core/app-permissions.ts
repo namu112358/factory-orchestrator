@@ -1,7 +1,7 @@
 import { WRITE_PERMISSIONS } from "./write-permissions.ts";
 
 /**
- * 係が live で動くのに、App のインストールに要る権限（docs/runbooks/setup.md の「App は、Repository permissions を…」）。
+ * オーケストレーターが live で動くのに、App のインストールに要る権限（docs/runbooks/setup.md の「App は、Repository permissions を…」）。
  * 無くても倒す先のあるもの（Contents の書き込み・Webhooks の読み）は入れない
  */
 export const APP_PERMISSIONS: Readonly<Record<string, "read" | "write">> = {

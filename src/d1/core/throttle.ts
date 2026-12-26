@@ -1,5 +1,5 @@
 /**
- * 指揮が 1 日の書き込みの上限に当たって止まらないための判定。
+ * オーケストレーターが 1 日の書き込みの上限に当たって止まらないための判定。
  * - 溜め置き（outbox）の行の数の上限: 上限に達したら、細かい記録（受け口が D1 に書けなかった記録 `kind: "d1"`）から先に溜めるのを止める。
  * - 絞り: 今日の書き込みの割合がしきい値を超えたら、UTC の日が替わるまで、溜め置きの細かい記録と数え（sql_usage_ops）を書かない。
  */
@@ -8,7 +8,7 @@ import * as v from "valibot";
 import { envValue, positiveNumberText } from "../../flow/core/schema.ts";
 import { usageDay, usageRatio } from "./sql-usage.ts";
 
-/** 溜め置きの上限の既定は、指揮の 1 日の書き込みの上限に対するこの割合 */
+/** 溜め置きの上限の既定は、オーケストレーターの 1 日の書き込みの上限に対するこの割合 */
 const OUTBOX_LIMIT_RATIO = 0.1;
 
 /** 今日の書き込みの、上限に対する割合。毎時のまとめの alertRatio 0.8 より上にする */
@@ -31,7 +31,7 @@ export type ThrottleVars = {
 
 export type ThrottleLimits = { outboxLimit: number; throttleRatio: number };
 
-/** writtenLimit: 指揮の 1 日の書き込みの上限（溜め置きの上限の既定はその OUTBOX_LIMIT_RATIO。最低 1 行） */
+/** writtenLimit: オーケストレーターの 1 日の書き込みの上限（溜め置きの上限の既定はその OUTBOX_LIMIT_RATIO。最低 1 行） */
 export function parseThrottle(
   vars: ThrottleVars,
   writtenLimit: number,

@@ -20,7 +20,7 @@ export const FLUSH_MAX_BATCHES = 20;
 /** 送り待ちの「すること」を送る 1 区切りの行の数（キューの sendBatch は 1 回に 100 件まで） */
 const DISPATCH_CHUNK = 50;
 
-/** flush が D1 に書けなかった印（指揮の flushSafely は、ログを D1Health.note に任せる） */
+/** flush が D1 に書けなかった印（オーケストレーターの flushSafely は、ログを D1Health.note に任せる） */
 export class D1WriteError extends Error {}
 
 type OutboxRow = {
@@ -33,13 +33,13 @@ type OutboxRow = {
 /** 今日（UTC）溜めずに捨てた細かい記録の数（理由ごと） */
 export type OutboxDrops = { day: string; overLimit: number; throttled: number };
 
-/** 指揮が渡すもの。差し替えの口を引けるよう、env・dispatch などは呼ぶたびに指揮から引く */
+/** オーケストレーターが渡すもの。差し替えの口を引けるよう、env・dispatch などは呼ぶたびにオーケストレーターから引く */
 export type OutboxHost = {
-  /** 指揮の数える包み */
+  /** オーケストレーターの数える包み */
   sql: SqlExec;
   env(): Env;
   now(): number;
-  /** 指揮の SQLite のトランザクション */
+  /** オーケストレーターの SQLite のトランザクション */
   transaction<T>(fn: () => T): T;
   /** D1 の記録の表のリポジトリの列に入れる値 */
   repository(): string;
@@ -96,7 +96,7 @@ export function initOutboxSideTables(sql: SqlExec): void {
 export class Outbox {
   private readonly host: OutboxHost;
   private flushing = false;
-  /** 直前の flush が、1 回に書く batch の上限で止めた（残りを指揮の DRAIN_MS 後に書く） */
+  /** 直前の flush が、1 回に書く batch の上限で止めた（残りをオーケストレーターの DRAIN_MS 後に書く） */
   private drainingNow = false;
   /** 直前の flush が、1 時間に書く行の上限で止めた。次に書ける時刻（次の時間帯の始まり） */
   private pacedAt: number | null = null;
@@ -248,7 +248,7 @@ export class Outbox {
    *    送ったものに dispatched = 1、ほかに 0 を付ける。D1 より先に、送り待ちの量に依らず送る
    *    （D1 に書けない間に記録が溜まっても、起動・ラベルの写し・Ready が待たされない）。
    * 2. 決めた記録を古い順に 50 件ずつ D1 に書き、書けた分だけ消す（影の印は dispatched が 1 でないもの）。
-   *    1 回に書く batch は FLUSH_MAX_BATCHES まで。残りは指揮の DRAIN_MS 後のアラームで続ける。
+   *    1 回に書く batch は FLUSH_MAX_BATCHES まで。残りはオーケストレーターの DRAIN_MS 後のアラームで続ける。
    *    1 時間（時刻の時間帯）に書く行（文）の数は D1_WRITE_ROWS_PER_HOUR まで。超えるなら書かずに止め、次の時間帯の始まりに
    *    続ける（D1 が戻った後に、溜めた記録で戻った日の上限を使い切らない）。1 段めは止めない。
    * 送った「すること」は、D1 に書けなくても送り直さない（送る口に渡せたので）。送る口に渡せなければ例外を投げ、次に送り直す

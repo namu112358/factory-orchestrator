@@ -63,7 +63,7 @@ describe("答えと見なすコメント（isAnswer）", () => {
     }
   });
 
-  it("Bot・係の印・権限の無い人・edited・PR へのコメントは答えでない", () => {
+  it("Bot・自動コメントの印・権限の無い人・edited・PR へのコメントは答えでない", () => {
     assert.equal(answers({ type: "Bot", association: "OWNER" }), false, "Bot");
     assert.equal(
       answers({ body: "<!-- routines-metrics:questions run=2 -->\n問い", association: "OWNER" }),
@@ -73,7 +73,7 @@ describe("答えと見なすコメント（isAnswer）", () => {
     assert.equal(
       answers({ body: "前置き\n<!-- routines-metrics:interactive-note run=3 -->" }),
       false,
-      "係の人の番のコメントの印",
+      "オーケストレーターの人の番のコメントの印",
     );
     for (const association of ["NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR"]) {
       assert.equal(answers({ login: "stranger", association }), false, association);
@@ -124,7 +124,7 @@ describe("書き込みの権限で確かめる答えの書き手（Issue #782）
     }
   });
 
-  it("作成者・内の人・Bot・係の印・答え待ちでない Issue・login の無い書き手には聞かない", () => {
+  it("作成者・内の人・Bot・自動コメントの印・答え待ちでない Issue・login の無い書き手には聞かない", () => {
     const cases: [string, unknown][] = [
       ["作成者", comment({ login: "author" })],
       ["MEMBER", comment({ login: "other", association: "MEMBER" })],

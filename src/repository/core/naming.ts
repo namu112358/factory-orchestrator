@@ -17,7 +17,7 @@ import { envValue } from "../../flow/core/schema.ts";
 export type Naming = {
   /** ブランチの形（`{issue}` で終わり、任意で `{login}` を 1 つ含む）。先に書いたものから当てる。先頭が Routine に渡す形 */
   branches: readonly string[];
-  /** 係の Routine が PR を作るアカウント（Routine に渡すブランチには使わない） */
+  /** Routine が PR を作るアカウント（Routine に渡すブランチには使わない） */
   prAuthor: string;
   /** PR の向き先 */
   baseBranch: string;

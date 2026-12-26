@@ -1,5 +1,5 @@
 /**
- * リファインメントの見立ての確定。`/claim`・`/done` から指揮・キュー・偽の GitHub まで通す。
+ * リファインメントの見立ての確定。`/claim`・`/done` からオーケストレーター・キュー・偽の GitHub まで通す。
  */
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -98,7 +98,7 @@ describe("リファインメントの見立ての確定（Issue #611）", () => 
       "risk:moderate",
     ]);
 
-    // 閉じて開き直した Issue を、人の札なしで係が拾う
+    // 閉じて開き直した Issue を、人の札なしでオーケストレーターが拾う
     f.github.closed.add(61104);
     await poke(f, 61104);
     await f.settle();

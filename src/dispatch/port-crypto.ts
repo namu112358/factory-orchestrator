@@ -2,7 +2,7 @@
  * 登録した起動の口（D1 の fire_ports）の暗号（docs/design/routines.md の「登録した口」）。
  * 口ごとに使い捨ての共通鍵（AES-GCM）で URL とトークンを暗号にし、その共通鍵を、アカウントの公開鍵（RSA-OAEP）で包む。
  * 公開鍵で直に包まないのは、RSA-OAEP で包める長さ（2048 bit で 190 バイト）に URL とトークンが収まらないことがあるため。
- * 暗号にするのは公開鍵だけでできる（管理画面の Worker）。開けるのは、秘密鍵を持つ係の Worker だけ
+ * 暗号にするのは公開鍵だけでできる（管理画面の Worker）。開けるのは、秘密鍵を持つ本体の Worker だけ
  */
 
 const RSA = { name: "RSA-OAEP", hash: "SHA-256" } as const;
@@ -150,7 +150,7 @@ export async function openPort(
   return typeof url === "string" && typeof token === "string" ? { url, token } : null;
 }
 
-/** 管理画面から作った GitHub App の、係の Worker だけが読む値（docs/design/console.md の「GitHub App を作る」） */
+/** 管理画面から作った GitHub App の、本体の Worker だけが読む値（docs/design/console.md の「GitHub App を作る」） */
 type AppSecret = { pem: string; webhookSecret: string };
 
 /** 口の暗号文と取り違えないよう、置き場の頭に種類を入れる */

@@ -643,7 +643,7 @@ describe("deploy.yml（管理画面の Worker）", () => {
   const consoleJob = jobs(caller).get("console") ?? "";
   const called = read(".github/workflows/deploy-console.yml");
 
-  it("係の Worker の後に、環境の名前を置いたときだけ配る。係の配りが止まった・1 つに絞った起動では配らない", () => {
+  it("本体の Worker の後に、環境の名前を置いたときだけ配る。本体の Worker の配りが止まった・1 つに絞った起動では配らない", () => {
     assert.match(consoleJob, /\n {4}needs: deploy\n/u);
     assert.equal(
       ifOf(consoleJob),

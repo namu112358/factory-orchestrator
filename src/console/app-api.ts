@@ -21,7 +21,7 @@ const webUrl = (env: AppEnv): string => (env.GITHUB_WEB_URL ?? "").trim() || "ht
 const apiUrl = (env: AppEnv): string =>
   (env.GITHUB_API_URL ?? "").trim() || "https://api.github.com";
 
-/** https の、パスの無い URL だけ（Webhook と戻り先を、係と管理画面の Worker の外へ向けさせない） */
+/** https の、パスの無い URL だけ（Webhook と戻り先を、オーケストレーターと管理画面の Worker の外へ向けさせない） */
 function originOf(raw: string): string | null {
   try {
     const url = new URL(raw);
@@ -35,7 +35,7 @@ function originOf(raw: string): string | null {
 
 const refuse = (status: number, error: string): ApiAnswer => ({ status, body: { error } });
 
-/** 係の Worker が置いた様子から、Webhook の送り先（係の Worker の URL）と、App を持って動いているかを読む */
+/** 本体の Worker が置いた様子から、Webhook の送り先（本体の Worker の URL）と、App を持って動いているかを読む */
 async function workerOf(
   env: AppEnv,
   account: string,
@@ -70,7 +70,7 @@ async function placeOf(
 ): Promise<ApiAnswer | { workerUrl: string }> {
   const { url: workerUrl, app: workerApp } = await workerOf(env, account);
   if (workerUrl === null || (await workerKeyOf(env, account)) === null) {
-    return refuse(409, "そのアカウントの係の Worker が、まだ公開鍵と URL を置いていません");
+    return refuse(409, "そのアカウントの本体の Worker が、まだ公開鍵と URL を置いていません");
   }
   try {
     return (await unconfirmed(env, { account, workerApp, confirmed })) ?? { workerUrl };
@@ -201,5 +201,5 @@ export async function finishApp(
   const place = { account: asked.account, by, now: d.now, sessionKey: d.sessionKey };
   return (await storeApp(env, place, app))
     ? { install: `${webUrl(env)}/apps/${app.slug}/installations/new` }
-    : { status: 409, error: "係の Worker の公開鍵が無いので、App の値を置けませんでした" };
+    : { status: 409, error: "本体の Worker の公開鍵が無いので、App の値を置けませんでした" };
 }

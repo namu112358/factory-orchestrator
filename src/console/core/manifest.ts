@@ -2,8 +2,8 @@ import { WEBHOOK_EVENTS } from "../../repository/core/provision.ts";
 
 /**
  * GitHub App を App Manifest で作るときの中身（docs/design/console.md の「GitHub App を作る」）。
- * 権限は、係が頼むもの（docs/runbooks/setup.md の「GitHub App」。読む: Checks・Metadata、書く: Contents・Issues・
- * Pull requests）。出来事は、係が Webhook で受けるもの
+ * 権限は、本体の Worker が頼むもの（docs/runbooks/setup.md の「GitHub App」。読む: Checks・Metadata、書く: Contents・Issues・
+ * Pull requests）。出来事は、本体の Worker が Webhook で受けるもの
  */
 export const MANIFEST_PERMISSIONS: Readonly<Record<string, "read" | "write">> = {
   checks: "read",
@@ -49,18 +49,18 @@ export function createUrl(
 
 /**
  * App を作る前の気がかり（空なら無い）。`stored` は、画面から作ってもう置いてある App の名前（無ければ null）、
- * `workerApp` は、係の Worker が App を持って動いているか（様子の `app`）。止めずに確かめるのは、様子が毎時で、
+ * `workerApp` は、本体の Worker が App を持って動いているか（様子の `app`）。止めずに確かめるのは、様子が毎時で、
  * 環境の値から App を外して配り直した直後は古いままだから
  */
 export function createWarnings(found: { stored: string | null; workerApp: boolean }): string[] {
   if (found.stored !== null) {
     return [
-      `このアカウントには、画面から作った App（${found.stored}）がもうあります。作り直すと、係の Worker は新しい App に切り替わり、前の App の鍵は読めなくなります（前の App は GitHub に残るので、要らなければ GitHub で消します）`,
+      `このアカウントには、画面から作った App（${found.stored}）がもうあります。作り直すと、本体の Worker は新しい App に切り替わり、前の App の鍵は読めなくなります（前の App は GitHub に残るので、要らなければ GitHub で消します）`,
     ];
   }
   return found.workerApp
     ? [
-        "このアカウントの係の Worker は、環境の値の GitHub App で動いています。画面から作った App は、環境の値から App の ID と鍵を外して配り直すまで使われません",
+        "このアカウントの本体の Worker は、環境の値の GitHub App で動いています。画面から作った App は、環境の値から App の ID と鍵を外して配り直すまで使われません",
       ]
     : [];
 }

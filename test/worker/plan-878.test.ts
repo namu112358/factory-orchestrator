@@ -1,5 +1,5 @@
 /**
- * Issue #878: 指揮が、このリポジトリの PR に付いた門のチェックを覚え、付くはずの門だけを欠けたと読むのを、受け口から通して確かめる。
+ * Issue #878: オーケストレーターが、このリポジトリの PR に付いた門のチェックを覚え、付くはずの門だけを欠けたと読むのを、受け口から通して確かめる。
  * 値はすべて作り物。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -56,7 +56,7 @@ async function later(f: Factory, issue: number, ms: number): Promise<void> {
 
 const updates = (f: Factory) => f.github.writes.filter((w) => w.path.endsWith("/update-branch"));
 
-describe("門のチェックが付かない係の PR（Issue #878）", () => {
+describe("門のチェックが付かない AI が作った PR（Issue #878）", () => {
   it("前の PR に付いた門が付かない → 取り込みを 1 回頼む。遅れて付けば Approve 待ちに戻る", async () => {
     const f = await Factory.create("live");
     await approvable(f, 9871);

@@ -39,7 +39,7 @@ export type InboxInput = {
 };
 
 /**
- * 受け箱（`director_inbox`）に、指揮へ渡す出来事を入れる文。受け口が指揮へ直に渡せなかったときだけ入れる
+ * 受け箱（`director_inbox`）に、オーケストレーターへ渡す出来事を入れる文。受け口がオーケストレーターへ直に渡せなかったときだけ入れる
  * （毎時の Cron が渡し直す）
  */
 export function inboxStatement(
@@ -68,7 +68,7 @@ export function prepareRecord(db: D1Database, s: RecordStatement): D1PreparedSta
 }
 
 /**
- * duplicate: 指揮が前に受けていた（同じ配送の ID）・inbox: 指揮に届かず、D1 の受け箱に入れた（毎時の Cron が渡し直す）・
+ * duplicate: オーケストレーターが前に受けていた（同じ配送の ID）・inbox: オーケストレーターに届かず、D1 の受け箱に入れた（毎時の Cron が渡し直す）・
  * failed: どちらもできなかった
  */
 export type Handover = "delivered" | "duplicate" | "inbox" | "failed";
@@ -79,10 +79,10 @@ export type Sleep = (ms: number) => Promise<void>;
 const sleep: Sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * 出来事を指揮へ直に渡す（D1 に書けなくても渡る）。重複は、指揮が配送の ID で捨てる。
- * 指揮が「関数が無い」で落ちたら（配り直しの直後に、指揮が前の版のまま動いている）、決まった回数
+ * 出来事をオーケストレーターへ直に渡す（D1 に書けなくても渡る）。重複は、オーケストレーターが配送の ID で捨てる。
+ * オーケストレーターが「関数が無い」で落ちたら（配り直しの直後に、オーケストレーターが前の版のまま動いている）、決まった回数
  * （src/d1/core/retry.ts の MISSING_METHOD_RETRIES）だけ少し待ってやり直す。ほかの誤りは、やり直さない。
- * 指揮に届かなければ、D1 の受け箱に入れ、毎時の Cron が渡し直す（D1 にも書けなければ failed）。
+ * オーケストレーターに届かなければ、D1 の受け箱に入れ、毎時の Cron が渡し直す（D1 にも書けなければ failed）。
  * o.sleep: テストで実時間を待たないために差し替える
  */
 export async function handOver(
@@ -108,11 +108,15 @@ export async function handOver(
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (isMissingMethodError(message) && attempt < MISSING_METHOD_RETRIES) {
-        console.warn("指揮に関数が無いので、待ってやり直します", deliveryId, attempt + 1);
+        console.warn(
+          "オーケストレーターに関数が無いので、待ってやり直します",
+          deliveryId,
+          attempt + 1,
+        );
         await wait(MISSING_METHOD_RETRY_WAIT_MS);
         continue;
       }
-      console.error("指揮へ渡せませんでした", deliveryId, error);
+      console.error("オーケストレーターへ渡せませんでした", deliveryId, error);
       break;
     }
   }
@@ -120,12 +124,12 @@ export async function handOver(
     await inboxStatement(env, deliveryId, input, receivedAt).run();
     return "inbox";
   } catch (error) {
-    console.error("指揮へ渡せず、受け箱にも入れられませんでした", deliveryId, error);
+    console.error("オーケストレーターへ渡せず、受け箱にも入れられませんでした", deliveryId, error);
     return "failed";
   }
 }
 
-/** 渡せた印を付ける。D1 に書けなくても渡せたことにする（印が無ければ次の Cron が渡し直し、指揮が重複として捨てる） */
+/** 渡せた印を付ける。D1 に書けなくても渡せたことにする（印が無ければ次の Cron が渡し直し、オーケストレーターが重複として捨てる） */
 async function markForwarded(env: Env, deliveryId: string): Promise<void> {
   try {
     await env.DB.prepare(
@@ -183,9 +187,9 @@ async function noteFailure(env: Env, row: PendingRow, error: unknown): Promise<b
 }
 
 /**
- * まだ指揮に渡していない出来事を、受けた順に渡す（毎時の Cron から呼ぶ）。D1 を別のリポジトリの Worker と共有するので、
+ * まだオーケストレーターに渡していない出来事を、受けた順に渡す（毎時の Cron から呼ぶ）。D1 を別のリポジトリの Worker と共有するので、
  * 自分のリポジトリ（GITHUB_REPOSITORY）の行だけを渡す。
- * 1 つ渡せなくても止めずに次へ進む（指揮は古い出来事を捨てるので、順が入れ替わっても番は巻き戻らない）。
+ * 1 つ渡せなくても止めずに次へ進む（オーケストレーターは古い出来事を捨てるので、順が入れ替わっても番は巻き戻らない）。
  * 失敗した出来事は失敗の回数を数え、決まった回数（MAX_FORWARD_ATTEMPTS）に達したら飛ばして記録に残す（skipped_at・last_error）。
  * ページ（pageSize 行）ずつ読み進め、1 回に試すのは maxRows 行まで。残りは次の回に渡す。
  */
@@ -225,7 +229,7 @@ export async function forwardPending(
         await forwardRow(env, row);
         result.forwarded++;
       } catch (error) {
-        console.error("指揮へ渡し直せませんでした", row.delivery_id, error);
+        console.error("オーケストレーターへ渡し直せませんでした", row.delivery_id, error);
         if (await noteFailure(env, row, error)) result.skipped++;
         else result.failed++;
       }

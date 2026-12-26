@@ -117,13 +117,13 @@ export const reviewShape = record({
 export type Review = v.InferOutput<typeof reviewShape>;
 
 /**
- * 係が書くコメントの印（`docs/jobs/questions.md`・`src/flow/core/interactive-note.ts` が付ける隠しコメント）。
- * PoC では持ち主と Routine が同じアカウントなので、書き手でなく印で係のコメントを見分ける
+ * オーケストレーターが書くコメントの印（`docs/jobs/questions.md`・`src/flow/core/interactive-note.ts` が付ける隠しコメント）。
+ * PoC では持ち主と Routine が同じアカウントなので、書き手でなく印で自動コメントを見分ける
  */
 const MARK = /<!--\s*routines-metrics:/u;
 
 /**
- * issue_comment のコメント。本文は、係の印があるか・分割の案を認めるものか（marked）の真偽にして読み、文そのものは持たない（本文が読めなければ null）
+ * issue_comment のコメント。本文は、自動コメントの印があるか・分割の案を認めるものか（marked）の真偽にして読み、文そのものは持たない（本文が読めなければ null）
  */
 const commentShape = orEmpty(
   v.pipe(

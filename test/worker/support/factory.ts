@@ -2,12 +2,12 @@
  * 壊す試験の台（部品をまたいで、端から端まで流す）。外へは出ない。
  *
  * - 受け口（`handleGithub`・`handleSignal`）・`/claim`・`/done`・毎時の Cron（渡し直しと突き合わせ）を、本物の関数のまま呼ぶ。
- * - 指揮は、試験ごとに別の名前の Durable Object にし、受け口などが使う `DIRECTOR` をその指揮に向ける。
- * - 指揮が「すること」を送る口（`dispatch`）を差し替え、本物のキューの代わりに、ここの箱（fireQueue・syncQueue）に入れる。
+ * - オーケストレーターは、試験ごとに別の名前の Durable Object にし、受け口などが使う `DIRECTOR` をそこに向ける。
+ * - オーケストレーターが「すること」を送る口（`dispatch`）を差し替え、本物のキューの代わりに、ここの箱（fireQueue・syncQueue）に入れる。
  *   箱の中身は、`pump()` で本物の受け手（`handleFireBatch`・`handleGithubSyncBatch`）に渡す。受け直し（retry）は、
  *   遅らせる秒数の後に、もう一度渡す。
  * - 外は、偽の `/fire`（FakeFire）と偽の GitHub（FakeGithub）だけ。
- * - 時刻は、Vitest の偽の時計（`vi.setSystemTime`）を進める。Worker の `Date.now()` も指揮の `now()` も同じ時計を読む。
+ * - 時刻は、Vitest の偽の時計（`vi.setSystemTime`）を進める。Worker の `Date.now()` もオーケストレーターの `now()` も同じ時計を読む。
  *   アラームは、`advance()` が、掛かっている時刻が来た順に `runDurableObjectAlarm` で鳴らす。本物の待ちは入れない。
  *   偽の時計は、手元の workerd が自分でアラームを鳴らさないよう、遠い先の時刻にする（T0）。
  */
@@ -209,11 +209,11 @@ export class Factory {
   readonly readyQueue: Queued<ReadyRequest>[] = [];
   /** 送れたものだけ */
   readonly dispatchSizes: number[] = [];
-  /** 指揮から D1 に書けない（batch が例外を投げる） */
+  /** オーケストレーターから D1 に書けない（batch が例外を投げる） */
   directorDbDown = false;
-  /** 指揮からキューに送れない（送る口が例外を投げる） */
+  /** オーケストレーターからキューに送れない（送る口が例外を投げる） */
   queueDown = false;
-  /** 受け口・Cron から指揮に届かない（指揮の呼び出しが例外を投げる） */
+  /** 受け口・Cron からオーケストレーターに届かない（オーケストレーターの呼び出しが例外を投げる） */
   directorDown = false;
   /** 受け口・Cron から D1 に書けない（書く文が例外を投げる。読むのは通る） */
   workerDbDown = false;
@@ -221,12 +221,12 @@ export class Factory {
   d1Error = D1_WRITE_LIMIT_ERROR;
   /** 積んだ、Issue のラベル付けの頼み */
   readonly labelRequests: unknown[] = [];
-  /** 受け口・Cron が指揮に渡した出来事（指揮に届いたものだけ） */
+  /** 受け口・Cron がオーケストレーターに渡した出来事（オーケストレーターに届いたものだけ） */
   readonly received: Delivery[] = [];
-  /** 起動の受け手が、/fire を呼んだ後、結果を指揮に渡す前に落ちる回数 */
+  /** 起動の受け手が、/fire を呼んだ後、結果をオーケストレーターに渡す前に落ちる回数 */
   crashAfterFire = 0;
   /**
-   * 受け口・受け手・突き合わせ・指揮の env に足す値。無くした設定 GITHUB_WRITE_LOGIN を、人と同じアカウントの login にして置いても、
+   * 受け口・受け手・突き合わせ・オーケストレーターの env に足す値。無くした設定 GITHUB_WRITE_LOGIN を、人と同じアカウントの login にして置いても、
    * 結果が変わらないことを確かめる
    */
   extraVars: Record<string, string> = {};
@@ -249,7 +249,7 @@ export class Factory {
     return f;
   }
 
-  /** 指揮を作り直した後も、これで当て直す */
+  /** オーケストレーターを作り直した後も、これで当て直す */
   async attach(): Promise<void> {
     await runInDurableObject(this.stub, (instance: Director) => {
       const target = instance as unknown as Patchable;
@@ -307,12 +307,12 @@ export class Factory {
     await this.attach();
   }
 
-  /** DIRECTOR はこの試験の指揮に向ける */
+  /** DIRECTOR はこの試験のオーケストレーターに向ける */
   workerEnv(): Env & { GITHUB_READ_TOKEN: string } {
     const down = new Proxy(
       {},
       {
-        get: () => () => Promise.reject(new Error("指揮に届かない（試験）")),
+        get: () => () => Promise.reject(new Error("オーケストレーターに届かない（試験）")),
       },
     );
     // 渡せたものだけ控える

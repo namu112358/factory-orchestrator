@@ -1,5 +1,5 @@
 /**
- * 試しの前の手当てを、受け口から指揮・キュー・受け手まで、端から端まで流す。指揮は今の姿を読んで決める（plan）ので、
+ * 試しの前の手当てを、受け口からオーケストレーター・キュー・受け手まで、端から端まで流す。オーケストレーターは今の姿を読んで決める（plan）ので、
  * 偽の GitHub の今の姿を変えてから、Webhook（見直しの合図）を届ける。
  * B: fork の PR・外の人のレビュー・古い commit へのレビューで、直しを起動しない。
  * D: GitHub への書き込みの結果が D1（github_writes）と `GET /state` に残り、Ready をあきらめたら人待ちになる。
@@ -82,7 +82,7 @@ const checkRun = (
 });
 
 /**
- * 偽の GitHub のレビュー（指揮が読む今の姿）に足し、同じレビューの Webhook を返す。commit はレビューの対象、head はその時の
+ * 偽の GitHub のレビュー（オーケストレーターが読む今の姿）に足し、同じレビューの Webhook を返す。commit はレビューの対象、head はその時の
  * PR の頭
  */
 const changesRequested = (
@@ -210,7 +210,7 @@ describe("B. 他人が番を動かせない", () => {
   it("レビュー待ちで、fork の PR のチェックの失敗・外の人のレビュー・古い commit へのレビューでは、直す仕事を起動しない", async () => {
     const f = await Factory.create("live");
     await opened(f, 6202);
-    // 指揮に渡した、この Issue の出来事（受け口が渡したもの）
+    // オーケストレーターに渡した、この Issue の出来事（受け口が渡したもの）
     const inbox = () =>
       f.received.filter((d) => d.issue === 6202 && d.deliveryId.startsWith("delivery-")).length;
     const before = inbox();

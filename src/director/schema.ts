@@ -53,7 +53,7 @@ export function initDirectorSchema(sql: SqlExec): void {
   initAxiomCountsTable(sql);
 }
 
-// 前からある指揮の表に、列を足す（行は壊さない）
+// 前からあるオーケストレーターの表に、列を足す（行は壊さない）
 function addColumns(sql: SqlExec): void {
   const add = (table: string, column: string, type: string) => addColumn(sql, table, column, type);
   addFireColumns(add);

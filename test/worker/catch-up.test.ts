@@ -1,7 +1,7 @@
 /**
  * 書けない状態から戻ったときの追いつき。D1 に書けない状態・書く量の絞りから戻った最初の回で、
  * 開いている Issue を全部見直しに積み（2 回め以降は積まない）、書けなくなった時刻以降に失敗した Webhook の配達を数えて
- * `GET /state` の `catchUp` に出す。印は指揮の作り直しをまたいで残り、1 回だけ使われる。配達の一覧を読めなくても見直しは進む。
+ * `GET /state` の `catchUp` に出す。印はオーケストレーターの作り直しをまたいで残り、1 回だけ使われる。配達の一覧を読めなくても見直しは進む。
  * リポジトリの受け口の Webhook が無ければ、受け口を指す GitHub App の Webhook の配達を、このリポジトリの分だけ数える。
  */
 import { runInDurableObject } from "cloudflare:test";
@@ -169,7 +169,7 @@ describe("書く量の絞りからの戻り（Issue #327）", () => {
     expect(openListReads(f), "2 回め以降は読み直さない").toBe(1);
   });
 
-  it("印は指揮の作り直しをまたいで残り、作り直した後に 1 回だけ使われる", async () => {
+  it("印はオーケストレーターの作り直しをまたいで残り、作り直した後に 1 回だけ使われる", async () => {
     const f = await Factory.create("live");
     f.github.labels.set(3277, new Set(GO));
     await throttleOn(f);

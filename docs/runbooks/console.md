@@ -1,13 +1,13 @@
 # 管理画面を立てる
 
-起動の口を人がブラウザで登録する画面（決めた理由は [design/console.md](../design/console.md)）を、Cloudflare のアカウントに 1 つ立てる手順です。係の Worker（[deploy.md](deploy.md)）を配った後に行います。
+起動の口を人がブラウザで登録する画面（決めた理由は [design/console.md](../design/console.md)）を、Cloudflare のアカウントに 1 つ立てる手順です。本体の Worker（[deploy.md](deploy.md)）を配った後に行います。
 
-## 1. 係の Worker に、口を開ける鍵を置く
+## 1. 本体の Worker に、口を開ける鍵を置く
 
-GitHub のアカウント（係の Worker）ごとに 1 回。鍵は画面に出さずに、その Worker の GitHub の環境の Secrets へ流し込みます。
+GitHub のアカウント（本体の Worker）ごとに 1 回。鍵は画面に出さずに、その Worker の GitHub の環境の Secrets へ流し込みます。
 
 ```bash
-node scripts/generate-fire-ports-key.ts | gh secret set WORKER_SECRET_FIRE_PORTS_PRIVATE_KEY --env <係の Worker の環境の名前>
+node scripts/generate-fire-ports-key.ts | gh secret set WORKER_SECRET_FIRE_PORTS_PRIVATE_KEY --env <本体の Worker の環境の名前>
 ```
 
 配った後、毎時の仕事が、公開鍵を D1 に置きます（1 時間以内）。置かれるまで、画面は「まだ鍵を置いていません」と出して、登録を断ります。鍵を作り直すと、前の鍵で登録した口は使えなくなり、画面に「登録し直してください」と出ます。画面から作った GitHub App（8）も開けなくなります（下の「鍵を替えるとき」）。
@@ -16,19 +16,19 @@ node scripts/generate-fire-ports-key.ts | gh secret set WORKER_SECRET_FIRE_PORTS
 
 リポジトリの Settings → Environments に、管理画面の環境を作ります（名前が Worker の名前になる。例 `factory-console`）。Secrets に置くもの:
 
-| 名前                                      | 中身                                                                                  |
-| ----------------------------------------- | ------------------------------------------------------------------------------------- |
-| `CLOUDFLARE_API_TOKEN`                    | 係の Worker と同じ権限のトークン（Workers の編集。D1 の ID を引くなら D1 の読み取り） |
-| `CLOUDFLARE_ACCOUNT_ID`                   | Cloudflare のアカウントの ID                                                          |
-| `D1_DATABASE_ID`                          | 任意。無ければ、名前（`D1_DATABASE_NAME`。既定 `factory-records`）から引く            |
-| `CONSOLE_SECRET_CONSOLE_SESSION_KEY`      | ログインの控えに署名する鍵。32 文字以上の乱数（`openssl rand -base64 48`）            |
-| `CONSOLE_SECRET_GITHUB_APP_CLIENT_ID`     | GitHub App の Client ID（App の設定の General）                                       |
-| `CONSOLE_SECRET_GITHUB_APP_CLIENT_SECRET` | GitHub App の Client secret（同じ画面の Generate a new client secret）                |
-| `CONSOLE_SECRET_ACCESS_TEAM_DOMAIN`       | `https://<チームの名前>.cloudflareaccess.com`（4 で分かる）                           |
-| `CONSOLE_SECRET_ACCESS_AUD`               | Access のアプリケーションの AUD（4 で分かる）                                         |
-| `CONSOLE_SECRET_CONSOLE_ADMINS`           | 任意。全員の口を見て消せる人の、GitHub のログイン名（コンマ区切り）                   |
+| 名前                                      | 中身                                                                                    |
+| ----------------------------------------- | --------------------------------------------------------------------------------------- |
+| `CLOUDFLARE_API_TOKEN`                    | 本体の Worker と同じ権限のトークン（Workers の編集。D1 の ID を引くなら D1 の読み取り） |
+| `CLOUDFLARE_ACCOUNT_ID`                   | Cloudflare のアカウントの ID                                                            |
+| `D1_DATABASE_ID`                          | 任意。無ければ、名前（`D1_DATABASE_NAME`。既定 `factory-records`）から引く              |
+| `CONSOLE_SECRET_CONSOLE_SESSION_KEY`      | ログインの控えに署名する鍵。32 文字以上の乱数（`openssl rand -base64 48`）              |
+| `CONSOLE_SECRET_GITHUB_APP_CLIENT_ID`     | GitHub App の Client ID（App の設定の General）                                         |
+| `CONSOLE_SECRET_GITHUB_APP_CLIENT_SECRET` | GitHub App の Client secret（同じ画面の Generate a new client secret）                  |
+| `CONSOLE_SECRET_ACCESS_TEAM_DOMAIN`       | `https://<チームの名前>.cloudflareaccess.com`（4 で分かる）                             |
+| `CONSOLE_SECRET_ACCESS_AUD`               | Access のアプリケーションの AUD（4 で分かる）                                           |
+| `CONSOLE_SECRET_CONSOLE_ADMINS`           | 任意。全員の口を見て消せる人の、GitHub のログイン名（コンマ区切り）                     |
 
-リポジトリの Variables の `CONSOLE_ENVIRONMENT` に、この環境の名前を置きます。置くと、次の配り（Deploy）から、係の Worker の後に管理画面も配ります。
+リポジトリの Variables の `CONSOLE_ENVIRONMENT` に、この環境の名前を置きます。置くと、次の配り（Deploy）から、本体の Worker の後に管理画面も配ります。
 
 ## 3. 1 回めを配る
 
@@ -51,7 +51,7 @@ GitHub App の設定の General → Callback URL に、`https://<管理画面の
 
 1. 管理画面の URL を開く → Access のログイン → 「GitHub でログイン」→ 自分の名前と、App を入れたアカウントが出る。リポジトリは、自分が GitHub で見られるものだけが出る。
 2. 口を登録する（Routine の API のトリガーの URL とトークン。作り方は [live.md](live.md) の 2-1）。
-3. そのリポジトリの Issue を AI の番にし、起動先の「最後の起動」が `fired` になるのを見る。指揮が登録を読み直すのは 30 秒ごとです。「最後の起動」に出るのは、登録（上書き）より後の起動だけです（登録した直後は「まだ起動していません」）。
+3. そのリポジトリの Issue を AI の番にし、起動先の「最後の起動」が `fired` になるのを見る。オーケストレーターが登録を読み直すのは 30 秒ごとです。「最後の起動」に出るのは、登録（上書き）より後の起動だけです（登録した直後は「まだ起動していません」）。
 
 D1 に登録のある人は、環境の値の口（`ROUTINE_FIRE_PORTS_BY_LOGIN`）を使いません。画面に移した人の分は、環境の値から消して構いません。
 
@@ -59,19 +59,19 @@ D1 に登録のある人は、環境の値の口（`ROUTINE_FIRE_PORTS_BY_LOGIN`
 
 ## 7. リポジトリを動かす・止める
 
-`CONSOLE_SECRET_CONSOLE_ADMINS` に入れた人は、画面の「リポジトリ」で、見るリポジトリを「見るだけ」（`shadow`）・「動かす」（`live`）・「止める」（`paused`）に切り替えられます。`live` にする前の気がかりは、係の Worker が毎時置く様子から出ます（係の Worker を配ってから 1 時間以内に出る。App の権限を足して承認した後も、次の毎時の仕事まで前のまま）。係の Worker に GitHub App も `GITHUB_ACCOUNT` も置いていないアカウントは、様子が置かれません。
+`CONSOLE_SECRET_CONSOLE_ADMINS` に入れた人は、画面の「リポジトリ」で、見るリポジトリを「見るだけ」（`shadow`）・「動かす」（`live`）・「止める」（`paused`）に切り替えられます。`live` にする前の気がかりは、本体の Worker が毎時置く様子から出ます（本体の Worker を配ってから 1 時間以内に出る。App の権限を足して承認した後も、次の毎時の仕事まで前のまま）。本体の Worker に GitHub App も `GITHUB_ACCOUNT` も置いていないアカウントは、様子が置かれません。
 
 ## 8. 新しいアカウントの GitHub App を作る
 
-1. そのアカウントの係の Worker を、App を置かずに配ります。変数 `GITHUB_ACCOUNT`（アカウントの名前）と、秘密の値 `FIRE_PORTS_PRIVATE_KEY` を置きます。`GITHUB_WEBHOOK_SECRET` は配りが必ず求めるので、でたらめな長い値を置きます（App を作った後は使いません）。
-2. 配ってから 1 時間以内に、係の Worker が公開鍵と自分の URL を D1 に置きます。
+1. そのアカウントの本体の Worker を、App を置かずに配ります。変数 `GITHUB_ACCOUNT`（アカウントの名前）と、秘密の値 `FIRE_PORTS_PRIVATE_KEY` を置きます。`GITHUB_WEBHOOK_SECRET` は配りが必ず求めるので、でたらめな長い値を置きます（App を作った後は使いません）。
+2. 配ってから 1 時間以内に、本体の Worker が公開鍵と自分の URL を D1 に置きます。
 3. 管理する人が、画面の「GitHub App」にアカウントの名前を入れて「GitHub App を作る」を押し、GitHub の画面で「作成」を押します（個人のアカウントに作るときは、チェックを入れる）。
 4. 続けて出る画面で、App を入れるリポジトリを選びます。入れたリポジトリは、台帳に `shadow`（影）で足されます。
 5. 画面の「このアカウントでログイン」から入り直すと、そのアカウントの口と動かし方を扱えます。
 
 - **先に、マイグレーションを当てます**（`github_apps` の表。[deploy.md](deploy.md)）。表が無い間は、3 のボタンが断ります。
-- **入れたリポジトリが台帳に出ないとき**: 係の Worker は、署名の合わない出来事が届くと App の値を読み直しますが、読み直すのは 5 秒に 1 回までです。3 の「作成」から数秒のうちに届いた出来事は、401 で断られることがあります。GitHub は送り直さないので、App の設定の Advanced → Recent Deliveries で `installation` を Redeliver します（[app-webhook.md](app-webhook.md) の「寄せた後のリポジトリの足し方」）。
-- **もう App があるアカウント**: 画面から作った App がもうある・係の Worker が環境の値の App で動いているときは、3 のボタンが理由を出して確かめます。作り直すと、前の App の鍵は読めなくなります（前の App は GitHub に残るので、要らなければ GitHub で消す）。環境の値の App で動く係は、`GITHUB_APP_ID` と鍵を外して配り直すまで、作った App を使いません。
+- **入れたリポジトリが台帳に出ないとき**: 本体の Worker は、署名の合わない出来事が届くと App の値を読み直しますが、読み直すのは 5 秒に 1 回までです。3 の「作成」から数秒のうちに届いた出来事は、401 で断られることがあります。GitHub は送り直さないので、App の設定の Advanced → Recent Deliveries で `installation` を Redeliver します（[app-webhook.md](app-webhook.md) の「寄せた後のリポジトリの足し方」）。
+- **もう App があるアカウント**: 画面から作った App がもうある・本体の Worker が環境の値の App で動いているときは、3 のボタンが理由を出して確かめます。作り直すと、前の App の鍵は読めなくなります（前の App は GitHub に残るので、要らなければ GitHub で消す）。環境の値の App で動く本体の Worker は、`GITHUB_APP_ID` と鍵を外して配り直すまで、作った App を使いません。
 
 ## 9. Claude API のキーを登録する
 
@@ -87,6 +87,6 @@ D1 に登録のある人は、環境の値の口（`ROUTINE_FIRE_PORTS_BY_LOGIN`
 
 ## 鍵を替えるとき
 
-- **`FIRE_PORTS_PRIVATE_KEY` を作り直す**と、係の Worker は、D1 に置いた App の秘密鍵と Webhook の秘密の値を開けなくなります（前の公開鍵で暗号にしてあり、置き直す元の値はどこにも無い）。係は App の無い姿に戻り、GitHub を読み書きできず、Webhook は 401 になります。新しい公開鍵が D1 に置かれた後（配ってから 1 時間以内）に、8 の 3 から App を作り直し、前の App は GitHub で消します。登録した口も登録し直します（1）。
+- **`FIRE_PORTS_PRIVATE_KEY` を作り直す**と、本体の Worker は、D1 に置いた App の秘密鍵と Webhook の秘密の値を開けなくなります（前の公開鍵で暗号にしてあり、置き直す元の値はどこにも無い）。本体の Worker は App の無い姿に戻り、GitHub を読み書きできず、Webhook は 401 になります。新しい公開鍵が D1 に置かれた後（配ってから 1 時間以内）に、8 の 3 から App を作り直し、前の App は GitHub で消します。登録した口も登録し直します（1）。
 - 登録した Claude API のキーも開けなくなるので、登録し直します（9）。
-- **`CONSOLE_SESSION_KEY` を替える**と、管理画面は、D1 に置いた App の Client secret を開けなくなります。「このアカウントでログイン」は、断らずに、環境の値の App（`CONSOLE_SECRET_GITHUB_APP_CLIENT_ID`）でのログインに移るので、そのアカウントが「入れるアカウント」に出なくなります。係の Worker（秘密鍵と Webhook）には響きません。戻すには、8 の 3 から App を作り直します（係も新しい App に切り替わる）。
+- **`CONSOLE_SESSION_KEY` を替える**と、管理画面は、D1 に置いた App の Client secret を開けなくなります。「このアカウントでログイン」は、断らずに、環境の値の App（`CONSOLE_SECRET_GITHUB_APP_CLIENT_ID`）でのログインに移るので、そのアカウントが「入れるアカウント」に出なくなります。本体の Worker（秘密鍵と Webhook）には響きません。戻すには、8 の 3 から App を作り直します（本体の Worker も新しい App に切り替わる）。

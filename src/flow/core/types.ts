@@ -16,7 +16,7 @@ export type ScopedKind = (typeof SCOPED_KINDS)[number];
 /** AI の番で台帳に持つ「次に起動する仕事」（レビューの起こし直し・見直しは直しの枠に数える） */
 export type Work = Exclude<Job, "rereview" | "reassess">;
 
-/** next:* は人の指示（整えの回の終わりにだけ係が 1 度書く）、state:* は係の表示（人待ちは人も付け外しする） */
+/** next:* は人の指示（整えの回の終わりにだけオーケストレーターが 1 度書く）、state:* は自動の表示（人待ちは人も付け外しする） */
 export type StatusLabel =
   | "next:refine"
   | "next:implement"
@@ -25,13 +25,13 @@ export type StatusLabel =
   | "state:needs-answer"
   | "state:needs-help";
 
-/** リファインメントの見立てのラベル（一覧は flow.json の triage。係が書くのは確定のときの 1 度だけ） */
+/** リファインメントの見立てのラベル（一覧は flow.json の triage。オーケストレーターが書くのは確定のときの 1 度だけ） */
 export type AssessLabel = `${"risk" | "effort" | "priority"}:${string}`;
 
-/** 係が GitHub に書くラベル */
+/** オーケストレーターが GitHub に書くラベル */
 export type WrittenLabel = StatusLabel | AssessLabel;
 
-/** 保存しない（台帳と今の姿から毎回導く）。human-driven は人が進めている（係は何もしない） */
+/** 保存しない（台帳と今の姿から毎回導く）。human-driven は人が進めている（オーケストレーターは何もしない） */
 export type Phase =
   | "refine-wait"
   | "refining"
@@ -153,13 +153,13 @@ export type IssueState = {
 type PrHead = { pr: number; sha: string };
 
 /**
- * 指揮が受ける出来事（受け口が GitHub の出来事・知らせから作る。core/github.ts の toTurnEvent）。指揮は、出来事を「この Issue を
+ * オーケストレーターが受ける出来事（受け口が GitHub の出来事・知らせから作る。core/github.ts の toTurnEvent）。オーケストレーターは、出来事を「この Issue を
  * 見直せ」という合図としてだけ使い（type は見直しの記録の cause に残る）、中身で番を変えない。生存の知らせ（heartbeat）の run だけは
  * 回の行に書く。at は出来事の時刻（UNIX 時刻のミリ秒）。
  * ready-failed の sha は、Ready にするよう頼んだ PR の頭の commit。
  * resume の auto・ready は、外した後のラベルで読む。
- * answered は、答え待ちを解く人のコメント（github/core/answer.ts。文は持たない）。指揮は、答え待ちで問いより後のものだけを使う。
- * verify があれば、受け口が書き手（小文字のログイン名）の書き込みの権限を聞けなかった答えの候補。指揮が見直しで聞き直し、
+ * answered は、答え待ちを解く人のコメント（github/core/answer.ts。文は持たない）。オーケストレーターは、答え待ちで問いより後のものだけを使う。
+ * verify があれば、受け口が書き手（小文字のログイン名）の書き込みの権限を聞けなかった答えの候補。オーケストレーターが見直しで聞き直し、
  * 権限があると分かってから答えとして数える。
  */
 export type TurnEvent =
@@ -189,7 +189,7 @@ export type TurnEvent =
 /**
  * すること。fire: Routine の起動を頼む・label: GitHub のラベルを写す（付けるのが先、外すのが後）・
  * ready: draft の PR を Ready for Review にする（PR の頭が sha のときだけ。受け手が確かめる）。
- * label の seq は、指揮が Issue ごとに付ける写しの番号（判定の関数は付けない）。受け手は、いちばん新しい写しだけを書く。
+ * label の seq は、オーケストレーターが Issue ごとに付ける写しの番号（判定の関数は付けない）。受け手は、いちばん新しい写しだけを書く。
  */
 export type Action =
   | { type: "fire"; issue: number; run: number; job: Job }
@@ -205,7 +205,7 @@ export type Action =
       owner?: string | null;
       review?: boolean;
     }
-  /** 列から外れた・門のチェックが欠けた係の PR に土台を取り込む（PR の頭が sha のときだけ。受け手が確かめる。src/director/core/requeue.ts） */
+  /** 列から外れた・門のチェックが欠けた AI が作った PR に土台を取り込む（PR の頭が sha のときだけ。受け手が確かめる。src/director/core/requeue.ts） */
   | { type: "update-branch"; issue: number; pr: number; sha: string }
   /** PLAN_WRITE_STATUS が "true" のときだけ */
   | { type: "status"; issue: number; name: string }

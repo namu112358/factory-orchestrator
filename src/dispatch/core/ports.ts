@@ -14,7 +14,7 @@ import type { Job } from "../../flow/core/types.ts";
  * 口の 1 組ごとの任意の `repository`（owner/name）は、その口を使うリポジトリ。Routine はリポジトリを付けた環境で動くので、
  * 1 つの Worker が複数のリポジトリを受けるときは、リポジトリごとに口を分ける。書いていない口は、環境変数のリポジトリだけで使う。
  *
- * core は環境変数を読まない。Worker（src/dispatch/ports.ts）が文字列を渡し、できた値を指揮と起動の受け手に渡す。
+ * core は環境変数を読まない。Worker（src/dispatch/ports.ts）が文字列を渡し、できた値をオーケストレーターと起動の受け手に渡す。
  */
 import { backoffSeconds, MAX_FIRE_FAILURES } from "./dispatch.ts";
 import {
@@ -103,7 +103,7 @@ const repositorySchema = v.union([
 ]);
 
 /**
- * 帳面を作る相手のリポジトリ。registry: 台帳のリポジトリ（リポジトリの名前の指揮）か。
+ * 帳面を作る相手のリポジトリ。registry: 台帳のリポジトリ（リポジトリの名前のオーケストレーター）か。
  * 環境変数のリポジトリは、`repository` を書いていない口と、自分の名前を書いた口を使う
  */
 type PortScope = { repository?: string | undefined; registry?: boolean | undefined };
