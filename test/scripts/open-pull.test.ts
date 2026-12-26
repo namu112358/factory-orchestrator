@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, describe, it } from "node:test";
 
-import { callOf } from "../../scripts/open-pull.ts";
+import { callOf, openPull } from "../../scripts/open-pull.ts";
 
 const input = {
   title: "fix(hooks): 直す",
@@ -37,5 +40,68 @@ describe("人と進めるセッションの PR を頼む（scripts/open-pull.ts�
     for (const name of Object.keys(env)) {
       assert.match(String(callOf(input, { ...env, [name]: "" })), /bot の名前で作れません/u);
     }
+  });
+});
+
+describe("流す", () => {
+  let dir = "";
+  let file = "";
+  before(() => {
+    dir = mkdtempSync(join(tmpdir(), "open-pull-"));
+    file = join(dir, "body.md");
+    writeFileSync(file, "本文");
+  });
+  after(() => {
+    rmSync(dir, { recursive: true });
+  });
+
+  /** 偽の git と Worker。pushed: ブランチが origin にある・status: Worker の答え */
+  const ports = ({ pushed = true, status = 200 } = {}) => {
+    const asked: { url: string; body: unknown }[] = [];
+    const answers: Record<string, string> = {
+      "symbolic-ref": input.head,
+      "ls-remote": pushed ? "abc\trefs/heads/someone/feature" : "",
+      remote: input.remote,
+    };
+    return {
+      asked,
+      git: (command = "") => answers[command] ?? "",
+      fetch: ((url: string, init: RequestInit) => {
+        asked.push({ url, body: JSON.parse(String(init.body)) });
+        return Promise.resolve(new Response("answer", { status }));
+      }) as typeof fetch,
+    };
+  };
+  const args = (body = file) => ["--title", input.title, "--body-file", body];
+
+  it("本文のファイルと今のブランチを送り、答えを返す", async () => {
+    const p = ports();
+    const sent = await openPull([...args(), "--base", "someone/lower"], env, p);
+    assert.deepEqual(sent, { ok: true, answer: "answer" });
+    assert.deepEqual(p.asked, [
+      {
+        url: "https://worker.example/r/o/r/pull",
+        body: {
+          title: input.title,
+          body: "本文",
+          head: input.head,
+          base: "someone/lower",
+          session_id: "s-1",
+        },
+      },
+    ]);
+    const refused = await openPull(args(), env, ports({ status: 502 }));
+    assert.deepEqual(refused, { ok: false, answer: "HTTP 502: answer" });
+  });
+
+  it("push していない・一時のディレクトリの外の本文・足りない引数・値が無いときは、送らない", async () => {
+    const p = ports();
+    const outside = import.meta.filename;
+    const unpushed = ports({ pushed: false });
+    await assert.rejects(openPull(args(), env, unpushed), /push してから/u);
+    await assert.rejects(openPull(args(outside), env, p), /ディレクトリ.*の外/u);
+    await assert.rejects(openPull(["--title", "題"], env, p), /--body-file/u);
+    await assert.rejects(openPull(args(), {}, p), /bot の名前で作れません/u);
+    assert.deepEqual([...p.asked, ...unpushed.asked], []);
   });
 });

@@ -577,6 +577,16 @@ describe("POST /pull（人と進めるセッションの PR）", () => {
     expect(fake.sent).toEqual([]);
   });
 
+  it("結びを D1 に書けなくても、作った PR の番号を返す", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const DB = {
+      prepare: () => ({ bind: () => ({ run: () => Promise.reject(new Error("D1")) }) }),
+    };
+    const workerEnv = { ...(await sessionEnv()), DB } as unknown as Env;
+    const answer = await ask(workerEnv, fakeGithub(), input, withKey);
+    expect(await answer.json()).toEqual({ pull_request: 77, recorded: false });
+  });
+
   it("GitHub が作らなければ 502 で、結びも残さない", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const answer = await ask(await sessionEnv(), fakeGithub({ pulls: 403 }), input, withKey);
