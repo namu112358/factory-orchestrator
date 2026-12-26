@@ -189,9 +189,14 @@ export function splitComment(o: { issue: number; id: string; plan: SplitPlan }):
   ].join("\n");
 }
 
+const CHILD_MARK = "<!-- routines-metrics:split-child ";
+
+/** 分割で作った子の Issue の本文か */
+export const isSplitChild = (body: string): boolean => body.startsWith(CHILD_MARK);
+
 /** 子の本文の 1 行め。作った後に答えを失ったとき、同じ子を 2 つ作らないために照らす */
 export const childMarker = (issue: number, id: string, childKey: string): string =>
-  `<!-- routines-metrics:split-child issue=${issue} plan=${id} key=${childKey} -->`;
+  `${CHILD_MARK}issue=${issue} plan=${id} key=${childKey} -->`;
 
 export const childBody = (issue: number, id: string, child: SplitChild): string =>
   [
