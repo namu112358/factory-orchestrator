@@ -1,6 +1,6 @@
 /**
  * 大きい Issue を子の Issue に分ける案。リファインメントの回が `/done`（blocked）の split で渡し、人が Issue のコメントで認めたら、
- * 係が子の Issue を作る。案は係が D1 に持ち、GitHub の本文からは読まない（起票者が直せる本文を、認めた案として読まないため）。
+ * オーケストレーターが子の Issue を作る。案はオーケストレーターが D1 に持ち、GitHub の本文からは読まない（起票者が直せる本文を、認めた案として読まないため）。
  */
 import * as v from "valibot";
 
@@ -13,7 +13,7 @@ const MAX_CHILDREN = 8;
 /** GitHub のコメントの上限（65,536 字）より小さくする */
 const MAX_COMMENT = 60_000;
 
-/** 係の印（隠しコメント）を本文に紛れ込ませない */
+/** 自動コメントの印（隠しコメント）を本文に紛れ込ませない */
 const safe = v.check((text: string) => !text.includes("<!--"), "隠しコメント（<!--）は書けない");
 const line = (max: number) =>
   v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(max), v.regex(/^[^\r\n]*$/u), safe);

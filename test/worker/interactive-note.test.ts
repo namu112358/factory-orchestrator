@@ -1,6 +1,6 @@
 /**
- * refined-interactive を受けたときの、係が決まった文のコメントを Issue に 1 回だけ書く扱い。
- * 受け口から指揮・キュー・/claim・/done・偽の GitHub まで通す。影では書かず、書くはずだった中身を見直しの記録に残す。
+ * refined-interactive を受けたときの、オーケストレーターが決まった文のコメントを Issue に 1 回だけ書く扱い。
+ * 受け口からオーケストレーター・キュー・/claim・/done・偽の GitHub まで通す。影では書かず、書くはずだった中身を見直しの記録に残す。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 

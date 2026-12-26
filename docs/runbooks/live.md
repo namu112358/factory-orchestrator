@@ -1,26 +1,26 @@
 # 影から live に替える手順
 
-指揮（Director）を影（`DIRECTOR_MODE` が `shadow`）から live に替え、本物の Routine を起動するまでの手順です。人が行います。エージェントは、デプロイも、画面の操作もしません。
+オーケストレーター（Director）を影（`DIRECTOR_MODE` が `shadow`）から live に替え、本物の Routine を起動するまでの手順です。人が行います。エージェントは、デプロイも、画面の操作もしません。
 
 別のリポジトリに、まず影で並べて入れるときの手順（Webhook・秘密の値の名前・確かめ方・書き込みありに替える条件）は、[shadow.md](shadow.md) にあります。
 
 ## 先に結論
 
 - 替えるのは、Cloudflare の 1 つの値（`DIRECTOR_MODE` を `live`）です。その前に、Routine・Routine 用の環境・Cloudflare の秘密の値をそろえます。
-- D1 のマイグレーション（`0006_pre_live.sql`）は、Issue #13 の版の Worker を（影でも）デプロイする**前**に当てます。後だと、新しい列に書けず、指揮の記録が溜まります。
+- D1 のマイグレーション（`0006_pre_live.sql`）は、Issue #13 の版の Worker を（影でも）デプロイする**前**に当てます。後だと、新しい列に書けず、オーケストレーターの記録が溜まります。
 - 同じ値を 2 か所に置く鍵が 4 つあります（下の「値の対応」）。値そのものは、この文書にもファイルにも書きません。
 - 試しの Issue を 1 つ流し、`GET /state` と D1 の 6 つの表で、起動・着手・終わり・OpenTelemetry の記録がそろうことを確かめます。
 - 止めるときは、`DIRECTOR_MODE` を `shadow` に戻してデプロイします。キューに残った依頼と写しは、外へ出ません。急ぐときは、配り直さずに `paused` にします（[6. 止め方](#6-止め方) の 5）。
 
 ## 1. 前提
 
-| 確かめること                             | どう確かめるか                                                                                                                                                                                            |
-| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Issue #13 の直しが入っている             | `main` に `migrations/0006_pre_live.sql` がある                                                                                                                                                           |
-| マイグレーションを、デプロイの前に当てた | `npx wrangler d1 migrations list routines-metrics --remote` で `0006_pre_live.sql` が当たっている（当ててから、Issue #13 の版を影でデプロイする）                                                         |
-| 影でデプロイ済みで、Webhook を受けている | D1 の `github_events` に、本物の Webhook の行がある                                                                                                                                                       |
-| 試しで作った記録を消してある             | D1 の `routine_*`・`director_actions`・`turn_transitions` に、作り物の行が無い                                                                                                                            |
-| 指揮の SQLite に新しい表と列がある       | 影のまま、Issue #13 の版をデプロイした後に、何か 1 つ出来事を受けている（指揮は作られるときに `labels` の表と、`fires.started_at`・`issues.stalled`・`claims.session_id` の列を足す。今ある行は壊さない） |
+| 確かめること                                     | どう確かめるか                                                                                                                                                                                                          |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Issue #13 の直しが入っている                     | `main` に `migrations/0006_pre_live.sql` がある                                                                                                                                                                         |
+| マイグレーションを、デプロイの前に当てた         | `npx wrangler d1 migrations list routines-metrics --remote` で `0006_pre_live.sql` が当たっている（当ててから、Issue #13 の版を影でデプロイする）                                                                       |
+| 影でデプロイ済みで、Webhook を受けている         | D1 の `github_events` に、本物の Webhook の行がある                                                                                                                                                                     |
+| 試しで作った記録を消してある                     | D1 の `routine_*`・`director_actions`・`turn_transitions` に、作り物の行が無い                                                                                                                                          |
+| オーケストレーターの SQLite に新しい表と列がある | 影のまま、Issue #13 の版をデプロイした後に、何か 1 つ出来事を受けている（オーケストレーターは作られるときに `labels` の表と、`fires.started_at`・`issues.stalled`・`claims.session_id` の列を足す。今ある行は壊さない） |
 
 ## 2. 持ち主が画面ですること
 
@@ -97,7 +97,7 @@ ORDER BY c.issue, c.run, e.name;
 
 ## 3. Cloudflare の側ですること
 
-1. D1 のマイグレーションが当たっていることを確かめます（前提の表。まだなら、Worker をデプロイする前に当てる。今ある行は壊さない）。ただし `0019_runs.sql`（Issue #96）だけは逆で、**Worker を先にデプロイし、その後で当てます**（先に当てると、前の Worker の `/signal` と OTLP の logs が、回の列の名前が替わって落ち、生存の知らせが指揮に届かない。ファイルの頭と [records.md](../design/records.md) の「回とセッション」を参照）。
+1. D1 のマイグレーションが当たっていることを確かめます（前提の表。まだなら、Worker をデプロイする前に当てる。今ある行は壊さない）。ただし `0019_runs.sql`（Issue #96）だけは逆で、**Worker を先にデプロイし、その後で当てます**（先に当てると、前の Worker の `/signal` と OTLP の logs が、回の列の名前が替わって落ち、生存の知らせがオーケストレーターに届かない。ファイルの頭と [records.md](../design/records.md) の「回とセッション」を参照）。
 
    当てる前に、書く行数を見積もり、1 日の残りと比べます（Issue #299。D1 の無料枠は 1 日 100,000 行で、索引の行も数える。今日の書き込みは Cloudflare のダッシュボードの D1 で見る）。超えるなら、ファイルを分けて、日をまたいで当てます。手順と道具（`scripts/estimate-d1-writes.ts`・`queries/table-row-counts.sql`）は [setup.md](setup.md) の「D1 の表を作る」にあります。
 
@@ -122,8 +122,8 @@ ORDER BY c.issue, c.run, e.name;
 3. live に替える前に、次を確かめます。
 
    - **待っている Issue に `next:implement` を付ける（Issue #66）。** 着手の合図は `next:implement` なので、それが無いまま待ち・AI の番に入っている Issue は、デプロイ後の毎時の突き合わせで人の番に戻ります（待ち・まだ取られていない回）。動かし続けたい Issue には、デプロイの前に `next:implement` を付けておきます。AI の番・外の番にいる Issue も、後で人の番（`state:needs-*`）になったときに、人が `state:needs-*` を外して AI に続けさせるには `next:implement` が要るので、同じく付けておきます。
-   - **ラベルを作る。** 係が付けるラベル（`next:refine`・`next:implement`・`next:human`・`state:needs-answer`・`state:needs-help`・`state:working`）を、新しいリポジトリの一式を作るスクリプト（[add-repository.md](add-repository.md)）で作っておきます（無いと、GitHub が既定の色で作ってしまう）。
-   - **ラベルで起動する古い Routine を止める。** `status:ready` のラベルで起動する Routine（前の PoC の形）が残っていると、指揮の起動と重なって、同じ Issue に 2 つのセッションが着手します。トリガーを無効にします。
+   - **ラベルを作る。** オーケストレーターが付けるラベル（`next:refine`・`next:implement`・`next:human`・`state:needs-answer`・`state:needs-help`・`state:working`）を、新しいリポジトリの一式を作るスクリプト（[add-repository.md](add-repository.md)）で作っておきます（無いと、GitHub が既定の色で作ってしまう）。
+   - **ラベルで起動する古い Routine を止める。** `status:ready` のラベルで起動する Routine（前の PoC の形）が残っていると、オーケストレーターの起動と重なって、同じ Issue に 2 つのセッションが着手します。トリガーを無効にします。
    - **`GET /state` で、待ち・AI の番・外の番の Issue を確かめる。** 影の間に AI の番・外の番になっている Issue は、live に替えた後、次の期限切れ（着手までの 15 分・外の番の 30 分）で出し直すときに、本物の Routine を起動します。待ちの Issue は、枠が空いたときに起動します。動かしたくない Issue は、先に `next:implement` を外しておきます。
 
 4. 配る対象の GitHub の環境の Secrets・Variables を置き換えます（`wrangler.jsonc` には書かない。名前は `WORKER_VAR_<名前>`。どちらに置くかは [deploy.md](deploy.md) の「置き場」の規則）。
@@ -153,7 +153,7 @@ ORDER BY c.issue, c.run, e.name;
 | 4   | 作業中の記録が届く         | D1 の `otel_events`（上の問い合わせで Issue と回に結べる）・`otel_spans`（トレースを出す設定のとき。`queries/otel-spans-by-issue.sql`）。フックを有効にしていれば `session_signals` |
 | 5   | Routine が終わりを知らせる | D1 の `routine_dones`（`result` が `accepted`）。`GET /state` の `turn` が `outside`（PR を作った）か `human`                                                                       |
 
-- 起動から着手まで 15 分を過ぎても `routine_claims` に行が無ければ、指揮は回 2 で出し直します（`runs` の回 1 の `end_kind` が `expired`）。2 回続くと人待ち（期限切れ）になり、`state:needs-help` を書きます。
+- 起動から着手まで 15 分を過ぎても `routine_claims` に行が無ければ、オーケストレーターは回 2 で出し直します（`runs` の回 1 の `end_kind` が `expired`）。2 回続くと人待ち（期限切れ）になり、`state:needs-help` を書きます。
 - `routine_fire_attempts` の `http_status` が 401 なら、口のトークンの誤りです。
 - `result` が `fired` なのに `routine_claims` に行が無ければ、口の URL が別の Routine を指しているか、Routine の環境の `FACTORY_WORKER_URL` が起動の文の `claim_url` と合っていません（合わないと、Routine は `/claim` を呼ばずに終わる）。どちらも合っていれば、D1 の `rejected_requests` に `port` が `claim` の行が無いか（鍵の誤り）と、ネットワークの許可を見ます。
 - 集計は `queries/` の SQL で見ます（[records.md](../design/records.md) の「集計の問い合わせ」）。
@@ -182,7 +182,7 @@ ORDER BY c.issue, c.run, e.name;
 
 ## 5. 気を付けること
 
-- **生存の知らせは、セッションの ID で回に結びます。** Routine では、起動ごとの Issue と回を、OpenTelemetry の属性（`factory.issue`・`factory.round`）にもフックの環境変数（`FACTORY_ISSUE`・`FACTORY_ROUND`）にも置けません。そこで受け口は、道具の結果と API の呼び出しの記録（`claude_code.tool_result`・`claude_code.api_request`。#48）とフックの `alive` について、セッションの ID から「今その回を取っているセッションか」を指揮に聞き、その回の生存にします（`/claim` で `session_id` を名乗ったセッションだけ）。
+- **生存の知らせは、セッションの ID で回に結びます。** Routine では、起動ごとの Issue と回を、OpenTelemetry の属性（`factory.issue`・`factory.round`）にもフックの環境変数（`FACTORY_ISSUE`・`FACTORY_ROUND`）にも置けません。そこで受け口は、道具の結果と API の呼び出しの記録（`claude_code.tool_result`・`claude_code.api_request`。#48）とフックの `alive` について、セッションの ID から「今その回を取っているセッションか」をオーケストレーターに聞き、その回の生存にします（`/claim` で `session_id` を名乗ったセッションだけ）。
 - **`/claim` で `session_id` を名乗れないと、生存が届きません。** その場合、作業中でも、回を取ってから 20 分（`AI_DEADLINE_MS`）で期限切れになり、回を上げて出し直します（前の回のセッションは動き続けるので、2 つが並ぶことがある。前の回の `/done` は 409 で断る）。着手した後に黙った期限切れが 2 回続くと、人の番になります。試しの Issue で、`routine_claims.session_id` に値が入り、作業中に `GET /state` の期限が延びることを確かめます。
 - **起動を待つのは 1 時間までです。** `/fire` が 429・5xx を返し続けると、最初の試みから 1 時間で起動をあきらめ、人の番にします（`state:needs-help`）。
 
@@ -190,22 +190,22 @@ ORDER BY c.issue, c.run, e.name;
 
 1. 配る対象の GitHub の環境の Variables の `WORKER_VAR_DIRECTOR_MODE` を `shadow` に戻し、Deploy を起動して配り直します（[deploy.md](deploy.md)）。
 2. 戻した後に起きること:
-   - 指揮は、新しく決めた「すること」をキューに送りません（`director_actions` に `shadow = 1` で残すだけ）。
+   - オーケストレーターは、新しく決めた「すること」をキューに送りません（`director_actions` に `shadow = 1` で残すだけ）。
    - キューに残っていた起動の依頼は、`/fire` を呼ばずに捨てます（`routine_fire_attempts` に `dropped-shadow` で残る）。ラベルの写しも、GitHub に書かずに捨てます。
-   - もう起動したセッションは止まりません。そのセッションの `/claim`・`/done` は、今までどおり受けます（`/done` の `pull_request` で、指揮の App が PR も作ります）。止めるときは、Routine の画面でセッションを止めます。
-3. 急ぐときは、Routine のトリガーを無効にします。人ごとの口に控えがあると（Issue #128）、1 つのトリガーが 4xx を返しても、指揮は次の口で起動します。止めるときは、その人の口のトリガーをすべて無効にし、登録の無い人の Issue も止めるなら既定の口のトリガー（`ROUTINE_FIRE_URL` と `ROUTINE_FIRE_PORTS_DEFAULT` の控え）もすべて無効にします。どの口も 4xx を返せば、指揮はすぐに起動をあきらめて人の番にします（5xx なら、口ごとに 5 回やり直した後か、起動を待つ上限の 1 時間の後）。秘密の値 `ROUTINE_FIRE_PORTS_<ログイン名>` を消しても止まりません（その人は登録の無い人になり、既定の口で起動する）。口の移り方は `docs/design/routines.md` の「次の口に移るとき」。
+   - もう起動したセッションは止まりません。そのセッションの `/claim`・`/done` は、今までどおり受けます（`/done` の `pull_request` で、オーケストレーターの App が PR も作ります）。止めるときは、Routine の画面でセッションを止めます。
+3. 急ぐときは、Routine のトリガーを無効にします。人ごとの口に控えがあると（Issue #128）、1 つのトリガーが 4xx を返しても、オーケストレーターは次の口で起動します。止めるときは、その人の口のトリガーをすべて無効にし、登録の無い人の Issue も止めるなら既定の口のトリガー（`ROUTINE_FIRE_URL` と `ROUTINE_FIRE_PORTS_DEFAULT` の控え）もすべて無効にします。どの口も 4xx を返せば、オーケストレーターはすぐに起動をあきらめて人の番にします（5xx なら、口ごとに 5 回やり直した後か、起動を待つ上限の 1 時間の後）。秘密の値 `ROUTINE_FIRE_PORTS_<ログイン名>` を消しても止まりません（その人は登録の無い人になり、既定の口で起動する）。口の移り方は `docs/design/routines.md` の「次の口に移るとき」。
 4. 台帳のリポジトリ（[repositories.md](../design/repositories.md)）を 1 つだけ止める・影に戻すときは、管理画面（[console.md](console.md)）の「リポジトリ」で「止める」（`paused`）・「見るだけ」（`shadow`）にします。配り直しは要らず、30 秒ほどで効きます。台帳のリポジトリは、行の `mode` が Worker の `DIRECTOR_MODE` より先に立つので、次の止め札では止まりません（`GET /health` は `paused` と答えるのに、行が `live` のリポジトリは起動と書き込みを続ける）。全部を止めるときは、止め札に加えて、台帳のリポジトリを 1 つずつ `paused` にします。
 5. 配り直さずに、動いているセッションごと急いで止めるときは、止め札（`DIRECTOR_MODE` を `paused`）を使います。
    1. Cloudflare の画面で、配った Worker ごとに `DIRECTOR_MODE` を `paused` に書き換えて保存します。保存で同じコードの新しい版が出て、数秒で効きます。
    2. 同じ Worker の GitHub の環境の Variables の `WORKER_VAR_DIRECTOR_MODE` も `paused` にします。配りは GitHub の環境の値で上書きするので、忘れると次の版で動き出します。
-   3. Mergify の画面で、マージの列を凍結します（係はマージを止めません）。
+   3. Mergify の画面で、マージの列を凍結します（オーケストレーターはマージを止めません）。
    4. `GET /health` の `mode` が `paused` になったことを確かめます。台帳のリポジトリは、管理画面の「リポジトリ」で、どれも「止める」（`paused`）になったことを確かめます（4 のとおり、止め札だけでは止まらない）。
-   5. 効くこと: 2 の影の止め方に加えて、`/owner` はどのセッションにも `stale` と答え（owner-guard のフックが、動いているセッションの push と PR の操作を断る）、`/claim` は取らせず、`/done` の `pull_request` では PR を作らずに 503（`not-live`）で断ります。フックは係に届かない・答えが遅いと通すので、動いているセッションを確実に止めるには、Routine の画面でセッションを止めます。
+   5. 効くこと: 2 の影の止め方に加えて、`/owner` はどのセッションにも `stale` と答え（owner-guard のフックが、動いているセッションの push と PR の操作を断る）、`/claim` は取らせず、`/done` の `pull_request` では PR を作らずに 503（`not-live`）で断ります。フックは本体の Worker に届かない・答えが遅いと通すので、動いているセッションを確実に止めるには、Routine の画面でセッションを止めます。
    6. 戻すときは、画面ではなく、GitHub の環境の `WORKER_VAR_DIRECTOR_MODE` を `live`（か `shadow`）にして Deploy で配ります。画面でシークレットを保存したら `DIRECTOR_MODE` が `live` から `shadow` に戻ったことがある（[cloudflare-factory-poc.md](../results/cloudflare-factory-poc.md)。原因は未確認）ので、画面は止める向きだけに使います。
 
 ## 7. 流れのラベルの名前を替える版を配る
 
-流れのラベルを `next:*`・`state:*` に替えた版は、前の名前のラベルを読みません。配った後に前の名前のまま残っていると、係が書き終えた `needs:*` が今の姿から消えたように見え、「人がラベルを外した」と読んで人待ちを解き、直しや実装を起動しえます。配る前に付け替えても、前の版の指揮が同じように解きます。そのため、影の間に配って付け替えます。
+流れのラベルを `next:*`・`state:*` に替えた版は、前の名前のラベルを読みません。配った後に前の名前のまま残っていると、書き終えた `needs:*` が今の姿から消えたように見え、「人がラベルを外した」と読んで人待ちを解き、直しや実装を起動しえます。配る前に付け替えても、前の版のオーケストレーターが同じように解きます。そのため、影の間に配って付け替えます。
 
 1. [6. 止め方](#6-止め方) の 1 と同じに、`WORKER_VAR_DIRECTOR_MODE` を `shadow` にして配り直します。
 2. 新しい版を、影のまま配ります（版の PR をマージして Deploy が流れる）。

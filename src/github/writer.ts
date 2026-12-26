@@ -1,6 +1,6 @@
 /**
  * レビューの書き手に、このリポジトリへの書き込みの権限があるかを GitHub に聞く。
- * 受け口（src/ingest/ingest.ts の askWriter）と指揮の見直し（src/director/director.ts の isWriter）が使う。答えの読み方は core の writerFromPermission
+ * 受け口（src/ingest/ingest.ts の askWriter）とオーケストレーターの見直し（src/director/director.ts の isWriter）が使う。答えの読み方は core の writerFromPermission
  */
 import { githubClient, shownError } from "./client.ts";
 import { writerFromPermission } from "./core/github.ts";

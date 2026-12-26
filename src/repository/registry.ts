@@ -9,7 +9,7 @@ type Watched = {
 };
 
 /**
- * 係が見るリポジトリを、D1 の台帳と環境変数から決める。台帳を読めなくても落とさない
+ * 対象のリポジトリを、D1 の台帳と環境変数から決める。台帳を読めなくても落とさない
  * （マイグレーションを当てる前の D1 でも、リポジトリごとに配る今までの形で動かすため）。
  */
 export async function watchedRepositoriesOf(env: RegistryEnv): Promise<Watched> {

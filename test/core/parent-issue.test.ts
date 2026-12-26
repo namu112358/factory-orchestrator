@@ -134,14 +134,14 @@ const closedParent = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-/** 係が閉じる直前に書いたコメント */
+/** オーケストレーターが閉じる直前に書いたコメント */
 const factoryComment = (before = 1000, body = parentCloseComment(744)) => ({
   body,
   created_at: iso(CLOSED_AT - before),
 });
 
 describe("reopenVerdict", () => {
-  it("係が completed で閉じ、流れのラベルが無く、開いた子がある親は開け直す", () => {
+  it("自動で completed で閉じ、流れのラベルが無く、開いた子がある親は開け直す", () => {
     assert.deepEqual(reopenVerdict(closedParent(), [factoryComment()]), {
       reopen: true,
       parent: 745,
@@ -172,10 +172,10 @@ describe("reopenVerdict", () => {
   }
 
   const byHand: [string, unknown][] = [
-    ["係のコメントが無い（人が手で閉じた）", []],
+    ["自動コメントが無い（人が手で閉じた）", []],
     ["コメントの文が違う", [factoryComment(1000, "閉じます")]],
-    ["係のコメントが閉じた時刻より後", [factoryComment(-1000)]],
-    ["係のコメントが閉じた時刻の 10 分より前", [factoryComment(CLOSE_COMMENT_WINDOW_MS + 1)]],
+    ["自動コメントが閉じた時刻より後", [factoryComment(-1000)]],
+    ["自動コメントが閉じた時刻の 10 分より前", [factoryComment(CLOSE_COMMENT_WINDOW_MS + 1)]],
     ["コメントの時刻が無い", [{ body: parentCloseComment(744) }]],
     ["コメントの一覧が読めない", null],
   ];
@@ -188,13 +188,13 @@ describe("reopenVerdict", () => {
     });
   }
 
-  it("係のコメントがちょうど 10 分前・閉じた時刻と同じなら、係が閉じたと見る", () => {
+  it("自動コメントがちょうど 10 分前・閉じた時刻と同じなら、自動で閉じたと見る", () => {
     for (const before of [CLOSE_COMMENT_WINDOW_MS, 0]) {
       assert.equal(reopenVerdict(closedParent(), [factoryComment(before)]).reopen, true);
     }
   });
 
-  it("閉じた時刻が無ければ、係が閉じたと見ない", () => {
+  it("閉じた時刻が無ければ、自動で閉じたと見ない", () => {
     assert.deepEqual(reopenVerdict(closedParent({ closed_at: null }), [factoryComment()]), {
       reopen: false,
       reason: "closed-by-hand",

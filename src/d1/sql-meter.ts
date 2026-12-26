@@ -4,7 +4,7 @@ import { directorOpOf, opsView, usageDay, type OpRows } from "./core/sql-usage.t
 export type SqlExec = Pick<SqlStorage, "exec">;
 
 /**
- * 数えの表（指揮のスキーマ作成で作る。docs/design/director.md）。
+ * 数えの表（オーケストレーターのスキーマ作成で作る。docs/design/director.md）。
  * sql_usage: 1 日 1 行の合計（今は書かず、前の版が書いた分を読むだけ）。
  * sql_usage_ops: 日と動きごとの行（合計は、この表の日の行と sql_usage の日の行を足したもの）。
  * meter_written: 数えそのものの書き込みの行（動き `meter`）。別の行にすると 1 合図の書き込みが 2 行になるので、
@@ -36,7 +36,7 @@ type Tracked = { cursor: SqlStorageCursor<Record<string, SqlStorageValue>>; op: 
 export type OpWrite = { op: string } & OpRows;
 
 /**
- * 指揮の SQLite の読み書きの行を、UTC の日と動きごとに数える薄い包み。
+ * オーケストレーターの SQLite の読み書きの行を、UTC の日と動きごとに数える薄い包み。
  * `exec` が返したカーソルを、そのときの動きと一緒に覚えておき、合図の終わり（enter と leave が釣り合ったとき）に、
  * 覚えたカーソルの `rowsRead`・`rowsWritten`（カーソルを読み進めた後に確定する）を動きごとに合計して、
  * sql_usage_ops の日と動きの行へ 1 回の文で足す。この書き込み自体の行も、次の書き出しで動き `meter` として数えに含める
@@ -113,13 +113,13 @@ export class SqlMeter {
     }
   }
 
-  /** 指揮が絞っているかを決める */
+  /** オーケストレーターが絞っているかを決める */
   setGate(gate: (written: number) => boolean): void {
     this.gate = gate;
   }
 
   /**
-   * 覚えたカーソルの行を動きごとに合計して、日と動きの行へ足す（足す量が 0 なら書かない）。数えの失敗で指揮を止めない。
+   * 覚えたカーソルの行を動きごとに合計して、日と動きの行へ足す（足す量が 0 なら書かない）。数えの失敗でオーケストレーターを止めない。
    * 関門が書かないと答えたら、書かずに捨てる（持ち越しも捨てる。絞っている間の数えは残さない）
    */
   flush(): void {
@@ -143,7 +143,7 @@ export class SqlMeter {
       this.write(day, ops, meter);
       if (this.recorded?.day === day) this.recorded.written += adding;
     } catch (error) {
-      console.error("指揮の読み書きの行を書けませんでした", error);
+      console.error("オーケストレーターの読み書きの行を書けませんでした", error);
     }
   }
 
@@ -241,7 +241,7 @@ export class SqlMeter {
 }
 
 /**
- * クラスの prototype のメソッドを、合図の始めと終わりで包む（指揮の RPC の 1 回の呼び出し・`alarm()` の 1 回が合図）。
+ * クラスの prototype のメソッドを、合図の始めと終わりで包む（オーケストレーターの RPC の 1 回の呼び出し・`alarm()` の 1 回が合図）。
  * 中から呼ぶメソッドも包まれるが、enter と leave が入れ子で数えるので、書き出しは外側の終わりの 1 回だけ。
  * 合図の動きは、外側のメソッドの名前で決める（SqlMeter.enter）。
  * Promise を返すメソッドは、Promise が終わったときに終える。meterOf が無い（作りかけ）ときは包まずに呼ぶ。

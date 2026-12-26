@@ -1,5 +1,5 @@
 /**
- * 係が見るリポジトリの台帳（D1 の repositories）と、GET /state の repositories
+ * 対象のリポジトリの台帳（D1 の repositories）と、GET /state の repositories
  */
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it } from "vitest";

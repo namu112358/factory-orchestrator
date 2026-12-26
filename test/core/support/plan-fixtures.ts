@@ -102,7 +102,7 @@ export const ledger = (
   closedAt: o.closedAt ?? null,
 });
 
-/** 係の PR */
+/** AI が作った PR */
 export const implemented = (at = T0): RunRow =>
   run({
     run: 1,
@@ -131,7 +131,7 @@ export function afterWrites(o: Observed, p: Plan): Observed {
   return { ...o, labels, status, pull: ready && o.pull ? { ...o.pull, draft: false } : o.pull };
 }
 
-/** 係がラベルを書き終えた時刻も、now にする */
+/** ラベルを書き終えた時刻も、now にする */
 export function afterLedger(l: Ledger, p: Plan, now: number): Ledger {
   let runs = [...l.runs];
   let waits = [...l.waits];
@@ -155,7 +155,7 @@ export function afterLedger(l: Ledger, p: Plan, now: number): Ledger {
       runs = runs.map((r) => (r.run === a.run ? { ...r, end: a.end, endedAt: a.at } : r));
     if (a.type === "bind-pr")
       runs = runs.map((r) => (r.run === a.run ? { ...r, madePr: a.pr } : r));
-    // 人待ちを解き、係が理由のラベルを外し終えた（書き込みを当てた）
+    // 人待ちを解き、理由のラベルを外し終えた（書き込みを当てた）
     if (a.type === "unwait")
       waits = waits.map((w) =>
         w.releasedAt === null ? { ...w, releasedAt: now, labelClearedAt: now } : w,

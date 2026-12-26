@@ -1,4 +1,4 @@
-# 番人（変えると気付けなくなる・マージの後すぐ効く）のパス。係の bot の PR がここに当たると、Mergify は持ち主の Approve を待つ
+# 番人（変えると気付けなくなる・マージの後すぐ効く）のパス。AI が作った PR がここに当たると、Mergify は持ち主の Approve を待つ
 # （.mergify.yml。パスの正規表現との一致は test/core/harden.test.ts が確かめる）。持ち主の PR は止めない（作者は自分の PR を
 # Approve できない）。migrations/ は配りで人が承認するので、pnpm-lock.yaml は Socket が見るので入れない
 
@@ -28,7 +28,7 @@
 /CLAUDE.md @namu112358
 /docs/jobs/ @namu112358
 
-# 係の決まり（作者・チェックの名前・期限・自動の範囲）
+# 自動化の決まり（作者・チェックの名前・期限・自動の範囲）
 /src/flow/core/rules.ts @namu112358
 /src/flow/core/flow.json @namu112358
 

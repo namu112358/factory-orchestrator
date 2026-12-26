@@ -2,16 +2,16 @@
   "scopes": [
     {
       "scope": "director",
-      "heading": "指揮",
+      "heading": "オーケストレーター",
       "emoji": "🧭",
-      "description": "指揮の Durable Object と見直しの判定",
+      "description": "オーケストレーターの Durable Object と見直しの判定",
       "paths": ["src/director/**"]
     },
     {
       "scope": "ingest",
       "heading": "受け口",
       "emoji": "📥",
-      "description": "Worker の入り口・POST /github・POST /signal・指揮へ渡す",
+      "description": "Worker の入り口・POST /github・POST /signal・オーケストレーターへ渡す",
       "paths": ["src/index.ts", "src/ingest/**"]
     },
     {

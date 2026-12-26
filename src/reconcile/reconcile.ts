@@ -28,12 +28,12 @@ export type ReconcileResult = {
 
 /**
  * 毎時の突き合わせ。開いている Issue の一覧を読み、見直しに積む（docs/design/director.md の「毎時の突き合わせ」）。
- * 積むのは、開いていて合図のラベルか係が書くラベルがある Issue（sweepIssues）と、直近 1 時間に出来事があったのに見直しの記録が
- * 無い Issue（網。readNetIssues）と、指揮の台帳に終わっていない回・解いていない
- * 人待ちがある Issue・前の見直しで係が進めている状態だった Issue（指揮の planSweep）。落ちた Webhook は、ここで拾う。
+ * 積むのは、開いていて合図のラベルか自動で付けるラベルがある Issue（sweepIssues）と、直近 1 時間に出来事があったのに見直しの記録が
+ * 無い Issue（網。readNetIssues）と、オーケストレーターの台帳に終わっていない回・解いていない
+ * 人待ちがある Issue・前の見直しでオーケストレーターが進めている状態だった Issue（オーケストレーターの planSweep）。落ちた Webhook は、ここで拾う。
  * - 秘密の値（GITHUB_READ_TOKEN）かリポジトリの名前（GITHUB_REPOSITORY）が無ければ、GitHub を読まずに飛ばす。
  * - 一覧を読めなかった・上限に当たったときも、台帳の Issue と網の Issue は見直しに積む（見直しは 1 本ずつ読む）。
- * - 一覧を読めた回だけ、土台のブランチの CI の落ちを Issue にする・通ったら閉じる（checkMainCi。係が作った Issue が分からない
+ * - 一覧を読めた回だけ、土台のブランチの CI の落ちを Issue にする・通ったら閉じる（checkMainCi。自動で作った Issue が分からない
  *   回に作ると、重ねて作るため）。親を持つ開いた子から、閉じた親を開け直してよいかの確かめも積む（askParentReopen）。
  */
 export async function runReconcile(

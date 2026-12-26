@@ -1,5 +1,5 @@
 /**
- * レビュー役の設定（REVIEW_CHECK）を、受け口から指揮の見直しまで通して確かめる。値はすべて作り物。
+ * レビュー役の設定（REVIEW_CHECK）を、受け口からオーケストレーターの見直しまで通して確かめる。値はすべて作り物。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 

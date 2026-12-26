@@ -22,7 +22,7 @@ export function parseModeChange(body: unknown): ModeChange | null {
 }
 
 /**
- * 係の Worker が毎時置く様子（src/dispatch/stored-ports.ts の workerFacts）。読めない値は false。
+ * 本体の Worker が毎時置く様子（src/dispatch/stored-ports.ts の workerFacts）。読めない値は false。
  * app_missing: App のインストールに足りない権限（`名前:段`）。読めなかったときは null
  */
 const factsSchema = v.object({
@@ -55,7 +55,7 @@ const STALE_MS = 2 * 60 * 60 * 1000 + 10 * 60 * 1000;
 export type Readiness = {
   facts: WorkerFacts | null;
   checkedAt: number | null;
-  /** そのリポジトリに登録した口（係が置いた今の公開鍵で暗号にしたもの）の数 */
+  /** そのリポジトリに登録した口（本体の Worker が置いた今の公開鍵で暗号にしたもの）の数 */
   ports: number;
 };
 
@@ -83,15 +83,15 @@ function portWarnings(facts: WorkerFacts, ports: number): Warning[] {
   return [
     [
       ports > 0 && !facts.port_key,
-      "係の Worker に、登録した口を開ける鍵（FIRE_PORTS_PRIVATE_KEY）がありません（登録した口では起動できません）",
+      "本体の Worker に、登録した起動先を開ける鍵（FIRE_PORTS_PRIVATE_KEY）がありません（登録した起動先では起動できません）",
     ],
     [
       ports === 0 && !inEnv,
-      "このリポジトリに登録した口がありません（係の Worker の環境の値にも口が無いので、起動できません）",
+      "このリポジトリに登録した起動先がありません（本体の Worker の環境の値にも起動先が無いので、起動できません）",
     ],
     [
       ports === 0 && inEnv,
-      "このリポジトリに登録した口がありません。係の Worker の環境の値に口はありますが、このリポジトリで使えるかは、画面からは分かりません（台帳のリポジトリは、自分の名前を書いた口だけを使い、ROUTINE_FIRE_URL は使いません）",
+      "このリポジトリに登録した起動先がありません。本体の Worker の環境の値に起動先はありますが、このリポジトリで使えるかは、画面からは分かりません（台帳のリポジトリは、自分の名前を書いた起動先だけを使い、ROUTINE_FIRE_URL は使いません）",
     ],
   ];
 }
@@ -104,13 +104,13 @@ export function liveWarnings(ready: Readiness, now: number): string[] {
   const { facts, checkedAt, ports } = ready;
   if (facts === null || checkedAt === null) {
     return [
-      "係の Worker の様子がありません。係は、自分のアカウント（GitHub App の持ち主。App を置いていなければ GITHUB_ACCOUNT）が分かるときだけ、毎時、様子を置きます（App の鍵が違う・App も GITHUB_ACCOUNT も置いていない・配ってから 1 時間たっていない・マイグレーションを当てていない、のどれかです）",
+      "本体の Worker の様子がありません。本体の Worker は、自分のアカウント（GitHub App の持ち主。App を置いていなければ GITHUB_ACCOUNT）が分かるときだけ、毎時、様子を置きます（App の鍵が違う・App も GITHUB_ACCOUNT も置いていない・配ってから 1 時間たっていない・マイグレーションを当てていない、のどれかです）",
     ];
   }
   const warnings: Warning[] = [
     [
       now - checkedAt > STALE_MS,
-      "係の Worker の様子が古い（毎時の仕事が動いていないか、GitHub App の持ち主を読めなくなっています。下の気がかりは、古い様子からのものです）",
+      "本体の Worker の様子が古い（毎時の仕事が動いていないか、GitHub App の持ち主を読めなくなっています。下の気がかりは、古い様子からのものです）",
     ],
     ...appWarnings(facts),
     [!facts.claim_key, "/claim の鍵が置かれていません"],

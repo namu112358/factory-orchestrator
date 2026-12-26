@@ -1,12 +1,12 @@
 import { isThrottled, nextThrottle, type ThrottleState } from "./core/throttle.ts";
 import type { SqlExec } from "./sql-meter.ts";
 
-/** 指揮が書く量を絞っているか（`GET /state` の `sqlUsage.throttle`） */
+/** オーケストレーターが書く量を絞っているか（`GET /state` の `sqlUsage.throttle`） */
 export type ThrottleView = { active: boolean; since: number | null; ratio: number };
 
 /**
- * 指揮が渡すもの。設定の値（src/dispatch/ports.ts が読む）は、呼ぶたびに数で受ける（d1 は dispatch を読まない）。
- * 数えの書き出しの関門の中から呼ぶので、口は指揮の prototype のメソッド（meterMethods が包む）を呼ばない
+ * オーケストレーターが渡すもの。設定の値（src/dispatch/ports.ts が読む）は、呼ぶたびに数で受ける（d1 は dispatch を読まない）。
+ * 数えの書き出しの関門の中から呼ぶので、口はオーケストレーターの prototype のメソッド（meterMethods が包む）を呼ばない
  */
 export type ThrottleGateHost = {
   /** 数えに入れない本物の SQLite */
@@ -14,7 +14,7 @@ export type ThrottleGateHost = {
   now(): number;
   writtenLimit(): number;
   throttleRatio(): number;
-  /** 日が替わって絞りから戻った（印を書き換えた後に呼ぶ。追いつきの印は指揮が立てる） */
+  /** 日が替わって絞りから戻った（印を書き換えた後に呼ぶ。追いつきの印はオーケストレーターが立てる） */
   released(previous: ThrottleState | null, now: number): void;
 };
 

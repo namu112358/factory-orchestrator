@@ -13,7 +13,7 @@ const UpdateBranchRequestSchema = record({
 });
 
 /**
- * 列から外れた係の PR に土台を取り込む頼み（GitHub への写しのキューの中身。src/director/core/requeue.ts）。受け手は、PR がまだ
+ * 列から外れた AI が作った PR に土台を取り込む頼み（GitHub への写しのキューの中身。src/director/core/requeue.ts）。受け手は、PR がまだ
  * Issue のブランチで開いていて、draft でなく、頭の commit が sha のときだけ取り込む
  */
 export type UpdateBranchRequest = v.InferOutput<typeof UpdateBranchRequestSchema>;

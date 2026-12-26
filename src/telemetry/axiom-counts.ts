@@ -18,7 +18,7 @@ export function initAxiomCountsTable(sql: SqlExec): void {
 
 /** Axiom へ流した数（表 axiom_counts） */
 export class AxiomCountStore {
-  /** 指揮の数える包み */
+  /** オーケストレーターの数える包み */
   private readonly sql: SqlExec;
 
   constructor(sql: SqlExec) {

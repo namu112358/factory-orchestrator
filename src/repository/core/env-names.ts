@@ -66,7 +66,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     name: "GITHUB_READ_TOKEN",
     kind: "secret",
     need: "optional",
-    use: "指揮の見直し・毎時の突き合わせで GitHub を読むトークン",
+    use: "オーケストレーターの見直し・毎時の突き合わせで GitHub を読むトークン",
   },
   // 2 つで 1 組。あれば個人のトークンより先に使う（非公開のリポジトリのチェックの結果は、App でしか読めない）
   {
@@ -79,7 +79,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     name: "GITHUB_ACCOUNT",
     kind: "var",
     need: "optional",
-    use: "係が見る GitHub のアカウント（GITHUB_APP_ID を置かず、管理画面から作った App で動く Worker に置く）",
+    use: "対象の GitHub のアカウント（GITHUB_APP_ID を置かず、管理画面から作った App で動く Worker に置く）",
   },
   {
     name: "GITHUB_APP_PRIVATE_KEY",
@@ -91,13 +91,13 @@ export const ENV_NAMES: readonly EnvName[] = [
     name: "GITHUB_PR_APP_ID",
     kind: "var",
     need: "optional",
-    use: "係の PR を作る GitHub App の ID",
+    use: "AI の PR を作る GitHub App の ID",
   },
   {
     name: "GITHUB_PR_APP_PRIVATE_KEY",
     kind: "secret",
     need: "optional",
-    use: "係の PR を作る GitHub App の秘密鍵（PEM）",
+    use: "AI の PR を作る GitHub App の秘密鍵（PEM）",
   },
   { name: "OTLP_KEY", kind: "secret", need: "optional", use: "OpenTelemetry の受け口の鍵" },
   // 5 つそろったときだけ Axiom へ流す（docs/runbooks/axiom.md）。秘密はトークンだけ
@@ -204,7 +204,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     name: "GITHUB_REPOSITORY",
     kind: "var",
     need: "optional",
-    use: "指揮が読むリポジトリ（owner/name）",
+    use: "オーケストレーターが読むリポジトリ（owner/name）",
   },
   { name: "GITHUB_API_URL", kind: "var", need: "optional", use: "GitHub の API の URL" },
   { name: "GIT_SHA", kind: "var", need: "optional", use: "配った commit の SHA" },
@@ -308,7 +308,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     use: "アカウントごとの起動の回数の上限",
   },
   { name: "ACCOUNT_REST_MINUTES", kind: "var", need: "optional", use: "アカウントの休みの長さ" },
-  // 指揮の設定（docs/design/director.md）
+  // オーケストレーターの設定（docs/design/director.md）
   { name: "PLAN_COALESCE_MS", kind: "var", need: "optional", use: "合図をまとめる時間" },
   {
     name: "PLAN_READS_PER_HOUR",
@@ -363,13 +363,13 @@ export const ENV_NAMES: readonly EnvName[] = [
     name: "DIRECTOR_ROWS_READ_LIMIT",
     kind: "var",
     need: "optional",
-    use: "指揮の 1 日の読みの行の上限",
+    use: "オーケストレーターの 1 日の読みの行の上限",
   },
   {
     name: "DIRECTOR_ROWS_WRITTEN_LIMIT",
     kind: "var",
     need: "optional",
-    use: "指揮の 1 日の書きの行の上限",
+    use: "オーケストレーターの 1 日の書きの行の上限",
   },
   {
     name: "DIRECTOR_ROWS_ALERT_RATIO",
@@ -388,7 +388,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     name: "INGEST_FORWARD_ALL_CHECKS",
     kind: "var",
     need: "optional",
-    use: "見直しが読まないチェックも指揮へ渡すか",
+    use: "見直しが読まないチェックもオーケストレーターへ渡すか",
     flag: true,
   },
 ];

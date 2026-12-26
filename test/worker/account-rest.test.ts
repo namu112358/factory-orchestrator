@@ -1,6 +1,6 @@
 /**
  * 使用量の上限で休んだアカウントを見分け、同じ人のもう 1 つのアカウントの口に移る。
- * 受け口から指揮・起動の受け手・/claim まで流す。外は偽の /fire（口ごとに分ける）と偽の GitHub だけ。
+ * 受け口からオーケストレーター・起動の受け手・/claim まで流す。外は偽の /fire（口ごとに分ける）と偽の GitHub だけ。
  * ログイン名・URL・トークン・アカウントの名前はすべて作り物。
  */
 import { runInDurableObject } from "cloudflare:test";
@@ -209,7 +209,7 @@ describe("使用量の上限で休んだアカウントの口を飛ばす", () =
     });
     expect(f.github.labelsOf(30833)).not.toContain("state:needs-help");
 
-    // いちばん早く解ける a1 の休みの終わりに、係が自分で 1 つめのアカウントの口で起動する
+    // いちばん早く解ける a1 の休みの終わりに、オーケストレーターが自分で 1 つめのアカウントの口で起動する
     await f.advanceTo(earliest);
     await f.settle();
     expect(await firedPorts(30833)).toEqual(["login:dev-a"]);
@@ -234,7 +234,7 @@ describe("account を書かない人は今と同じ", () => {
   });
 });
 
-/** 指揮が知らせのキューに渡す口を差し替え、渡した休みの知らせを箱に入れる（人待ちの DM は数えない） */
+/** オーケストレーターが知らせのキューに渡す口を差し替え、渡した休みの知らせを箱に入れる（人待ちの DM は数えない） */
 async function restBox(f: Factory) {
   const box = { notices: [] as RestNotice[], restCalls: 0 };
   await runInDurableObject(f.stub, (instance: Director) => {
@@ -248,7 +248,7 @@ async function restBox(f: Factory) {
   return box;
 }
 
-/** 指揮の全部休みの行 */
+/** オーケストレーターの全部休みの行 */
 const restSpells = (f: Factory) =>
   runInDurableObject(f.stub, (_instance: Director, ds) =>
     ds.storage.sql

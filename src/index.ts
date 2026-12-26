@@ -144,7 +144,7 @@ async function handleBatch(batch: MessageBatch<unknown>, env: Env): Promise<void
 }
 
 /**
- * 1 つのリポジトリの毎時の仕事: まだ指揮に渡せていない出来事を渡し直し、開いている Issue と台帳の Issue を見直しに積む
+ * 1 つのリポジトリの毎時の仕事: まだオーケストレーターに渡せていない出来事を渡し直し、開いている Issue と台帳の Issue を見直しに積む
  * （src/reconcile/reconcile.ts）。続けて、人待ちの Issue を人ごとにまとめて Slack に出す（src/slack/slack.ts。失敗しても
  * 突き合わせの記録は残す）
  */
@@ -194,7 +194,7 @@ export default withCoverage({
   },
 
   /**
-   * 毎時: 表ごとの rowid の最大を読み（1 日の書き込みの見積もりの目印。src/d1/d1-usage.ts）、係が見るリポジトリごとに、
+   * 毎時: 表ごとの rowid の最大を読み（1 日の書き込みの見積もりの目印。src/d1/d1-usage.ts）、対象のリポジトリごとに、
    * 渡し直し・突き合わせ・人待ちのまとめを回す（runHourly）。1 つのリポジトリで落ちても、ほかのリポジトリは続ける
    */
   async scheduled(controller, given): Promise<void> {
@@ -222,7 +222,7 @@ export default withCoverage({
 
   /**
    * キューの受け手: 起動の依頼は `/fire` を呼び、GitHub への写しはラベルを付け外しし、人待ちの知らせは Slack に送る。
-   * 台帳のリポジトリの依頼は、依頼に載ったリポジトリの環境変数（動かし方・設定・指揮）で受ける（src/repository/scope.ts）
+   * 台帳のリポジトリの依頼は、依頼に載ったリポジトリの環境変数（動かし方・設定・オーケストレーター）で受ける（src/repository/scope.ts）
    */
   async queue(batch, given): Promise<void> {
     const env = await withStoredApp(given);

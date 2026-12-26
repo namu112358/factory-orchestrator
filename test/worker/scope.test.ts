@@ -1,5 +1,5 @@
 /**
- * 台帳のリポジトリの仕事で使う環境変数（src/repository/scope.ts）と、リポジトリの名前の指揮・リポジトリを載せた依頼
+ * 台帳のリポジトリの仕事で使う環境変数（src/repository/scope.ts）と、リポジトリの名前のオーケストレーター・リポジトリを載せた依頼
  */
 import { createMessageBatch, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
@@ -40,7 +40,7 @@ afterEach(async () => {
 });
 
 describe("scopeFor（台帳のリポジトリの環境変数）", () => {
-  it("行があれば、動かし方・設定・リポジトリを重ね、指揮の名前をリポジトリの名前にする", async () => {
+  it("行があれば、動かし方・設定・リポジトリを重ね、オーケストレーターの名前をリポジトリの名前にする", async () => {
     await insert("owner/two", "shadow", JSON.stringify({ BASE_BRANCH: "develop" }));
     const scoped = (await scopeFor(own, "Owner/Two")) as unknown as Record<string, unknown>;
     expect(scoped.GITHUB_REPOSITORY).toBe("owner/two");
@@ -55,7 +55,7 @@ describe("scopeFor（台帳のリポジトリの環境変数）", () => {
     expect(await scopeFor(own, "Owner/One")).toBe(own);
   });
 
-  it("環境変数のリポジトリに行があれば、行を重ね、指揮の名前は main のまま", async () => {
+  it("環境変数のリポジトリに行があれば、行を重ね、オーケストレーターの名前は main のまま", async () => {
     await insert("owner/one", "paused");
     const scoped = (await scopeFor(own, "owner/one")) as unknown as Record<string, unknown>;
     expect(scoped.DIRECTOR_MODE).toBe("paused");
@@ -102,8 +102,8 @@ describe("repositoryOfMessage（依頼に載ったリポジトリ）", () => {
   });
 });
 
-describe("directorOf（指揮を引く口）", () => {
-  it("重ねていない環境変数は main、重ねた環境変数はリポジトリの名前の指揮を引く", async () => {
+describe("directorOf（オーケストレーターを引く口）", () => {
+  it("重ねていない環境変数は main、重ねた環境変数はリポジトリの名前のオーケストレーターを引く", async () => {
     const names: string[] = [];
     const DIRECTOR = {
       getByName: (name: string) => {
@@ -130,7 +130,7 @@ const scopeOf = (name: string, now = Date.now()): Promise<Scope> =>
     return { ...scope.env };
   });
 
-describe("リポジトリの名前の指揮", () => {
+describe("リポジトリの名前のオーケストレーター", () => {
   it("台帳の行の動かし方・設定で動く", async () => {
     const name = `owner/scope-${crypto.randomUUID()}`;
     await insert(name, "live", JSON.stringify({ BASE_BRANCH: "develop" }));
@@ -184,7 +184,7 @@ describe("リポジトリの名前の指揮", () => {
     expect(scope.DIRECTOR_MODE).toBe("paused");
   });
 
-  it("指揮 main は、環境変数のリポジトリの行があれば、その動かし方で動く（行を消すと環境変数に戻る）", async () => {
+  it("オーケストレーター main は、環境変数のリポジトリの行があれば、その動かし方で動く（行を消すと環境変数に戻る）", async () => {
     await insert(env.GITHUB_REPOSITORY.toUpperCase(), "paused");
     const scope = await scopeOf("main");
     expect(scope.GITHUB_REPOSITORY).toBe(env.GITHUB_REPOSITORY);
@@ -194,7 +194,7 @@ describe("リポジトリの名前の指揮", () => {
     expect(held.DIRECTOR_MODE).toBe(env.DIRECTOR_MODE);
   });
 
-  it("リポジトリの名前の形でない名前の指揮は、Worker の環境変数のまま（台帳を読まない）", async () => {
+  it("リポジトリの名前の形でない名前のオーケストレーターは、Worker の環境変数のまま（台帳を読まない）", async () => {
     await insert("owner/two", "paused");
     const scope = await scopeOf(`plain-${crypto.randomUUID()}`);
     expect(scope.GITHUB_REPOSITORY).toBe(env.GITHUB_REPOSITORY);

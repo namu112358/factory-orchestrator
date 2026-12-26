@@ -56,7 +56,7 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 
 ### 名前の決め方
 
-係の物は `factory-` で始め、Cloudflare の画面と GitHub の環境の並びで、係の物と、どのアカウントの物かを見分けられるようにします。Worker は GitHub のアカウント（個人・組織）ごとに 1 つです（[repositories.md](../design/repositories.md) の「決めたこと」）。`<アカウント>` は、そのアカウントの名前を小文字にしたもの（例: `Example-Owner` なら `example-owner`）です。
+この仕組みの物は `factory-` で始め、Cloudflare の画面と GitHub の環境の並びで、この仕組みの物と、どのアカウントの物かを見分けられるようにします。Worker は GitHub のアカウント（個人・組織）ごとに 1 つです（[repositories.md](../design/repositories.md) の「決めたこと」）。`<アカウント>` は、そのアカウントの名前を小文字にしたもの（例: `Example-Owner` なら `example-owner`）です。
 
 | 物                           | 名前                                                                                                                                   | 範囲                                                                      |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
@@ -67,7 +67,7 @@ Worker の値は、**Worker ごとの GitHub の環境（Environment）1 つ**�
 | Cloudflare のタグ            | `managed-by` は `factory-orchestrator`、`target-repository` は環境の値で指すリポジトリ（`owner/repo`。台帳で指す Worker には付かない） | `managed-by` は Worker・キュー・D1、`target-repository` は Worker・キュー |
 
 - 環境の名前を `factory-<アカウント>`、D1 の名前を `factory-records` にすれば、`WORKER_NAME`・`QUEUE_PREFIX`・`D1_DATABASE_NAME`・`D1_DATABASE_ID`・`WORKER_VAR_WORKER_PUBLIC_URL` は置かなくて済みます（置いた値が先）。Worker の名前に使えない環境の名前（大文字・空白など）は、直さずに配る前に止まります。
-- 前の決め方（見るリポジトリごとの名前）で配った Worker は、名前を替えずに使います。環境の名前を替えると、別の Worker が新しくでき、前の Worker は残ります（指揮の台帳も別）。環境の名前だけを替えるときは `WORKER_NAME` と `QUEUE_PREFIX` に前の名前を置きます。配りのまとめは、Worker の名前が環境の名前のときにそう出します。
+- 前の決め方（見るリポジトリごとの名前）で配った Worker は、名前を替えずに使います。環境の名前を替えると、別の Worker が新しくでき、前の Worker は残ります（オーケストレーターの台帳も別）。環境の名前だけを替えるときは `WORKER_NAME` と `QUEUE_PREFIX` に前の名前を置きます。配りのまとめは、Worker の名前が環境の名前のときにそう出します。
 - `factory-records`・`factory-shared` は、Worker の名前に使いません（共有の物の名前と重なる）。アカウントの名前がこれに当たるときは、別の短い名前にします。
 - Worker の名前は URL（`https://factory-<アカウント>.<サブドメイン>.workers.dev`）に入り、Webhook と Routine の向け先になります。配った後は替えません。
 - `WORKER_VAR_WORKER_PUBLIC_URL` が無ければ、配りがアカウントの workers.dev のサブドメインを Cloudflare の API から読み、上の形の URL を Worker に渡します（`/health` の確かめも同じ URL を読む）。独自ドメインで受けるときは、その URL を置きます。サブドメインは、Cloudflare の画面で Workers & Pages を初めて開いたときに決まります。まだ無いアカウントでは、当て推量で配らずに止まります。

@@ -1,7 +1,7 @@
 /**
- * マージの列（Mergify）から外れたが、頭の commit は合格の係の PR を、土台の取り込み（update-branch）で列に戻すかを決める
+ * マージの列（Mergify）から外れたが、頭の commit は合格の AI が作った PR を、土台の取り込み（update-branch）で列に戻すかを決める
  * （Issue #460）。外れた PR は、頭の commit が替わるまで Mergify が列に入れ直さない。直しの回は直すものが無いと push しない
- * ので、係が 1 つの PR に 1 回だけ取り込みを頼む。取り込めない・取り込んでも戻らないときは、人待ち（reopened）にする。
+ * ので、オーケストレーターが 1 つの PR に 1 回だけ取り込みを頼む。取り込めない・取り込んでも戻らないときは、人待ち（reopened）にする。
  * 列のテストで落ちた（queueFailed）ときは、取り込みの後は今の直しの流れ（直しの回・上限・人待ち）に任せる。
  * 門のチェックが付かないまま GATE_MISSING_MS が過ぎた PR（列に入る前に止まる）も、同じ 1 回の取り込みで頭を替える
  * （Issue #878）。こちらの人待ちは gate-missing（チェックが遅れて付いたら解けるように、理由を分ける）。
@@ -10,7 +10,7 @@ import { GATE_MISSING_MS, REQUEUE_HOLD_MS } from "../../flow/core/rules.ts";
 import type { Phase } from "../../flow/core/types.ts";
 import type { ObservedPull } from "../../github/core/observe.ts";
 
-/** 係が取り込みを頼んだ PR と、そのときの頭の commit と時刻（係の時計） */
+/** オーケストレーターが取り込みを頼んだ PR と、そのときの頭の commit と時刻（Worker の時計） */
 export type Requested = { pr: number; sha: string; at: number };
 
 type StuckReason = "reopened" | "gate-missing";
@@ -53,7 +53,7 @@ export type RequeueInput = {
   updateRequested?: Requested | null;
 };
 
-/** PR の事実で決まる、係の回が動いていない状態 */
+/** PR の事実で決まる、AI の回が動いていない状態 */
 const PULL_PHASES: ReadonlySet<Phase> = new Set(["approve-wait", "fix-wait", "review-wait"]);
 
 const passing = (pull: ObservedPull): boolean =>
@@ -63,7 +63,7 @@ const passing = (pull: ObservedPull): boolean =>
   !pull.conflict &&
   !pull.conflictPending;
 
-/** 係の回が作った PR か（最後に PR を作った回が、別の PR に結ばれていない） */
+/** AI の回が作った PR か（最後に PR を作った回が、別の PR に結ばれていない） */
 function ownPull(input: RequeueInput, pull: ObservedPull): boolean {
   const opened = input.closedAt ?? Number.NEGATIVE_INFINITY;
   const runs = input.runs.filter((r) => r.requestedAt > opened);
@@ -137,7 +137,7 @@ function requeue(input: RequeueInput, pull: ObservedPull, now: number): RequeueS
   return { phase: "review-wait", wait: null, nextAt: now + REQUEUE_HOLD_MS, ledger: [update] };
 }
 
-/** 指揮の表に持つ形（`pr:sha:at`） */
+/** オーケストレーターの表に持つ形（`pr:sha:at`） */
 export function encodeRequested(r: Requested | null | undefined): string | null {
   return r ? `${r.pr}:${r.sha}:${r.at}` : null;
 }

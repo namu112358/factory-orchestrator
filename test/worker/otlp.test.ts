@@ -19,7 +19,7 @@ const URL_BASE = "https://worker.example";
 /** テストだけの鍵（本物ではない） */
 const OTLP_KEY = "test-otlp-key";
 const otlpEnv: OtlpEnv = { ...env, OTLP_KEY };
-/** 受け口が指揮へ渡した出来事を控える env（指揮には届けない） */
+/** 受け口がオーケストレーターへ渡した出来事を控える env（オーケストレーターには届けない） */
 const handed: Delivery[] = [];
 const capturingEnv: OtlpEnv = {
   ...otlpEnv,
@@ -366,7 +366,10 @@ describe("POST /otlp/v1/logs の残し方", () => {
     for (const word of ["PERSON", "x@example.com", "user.", "organization.", SECRET]) {
       expect(text, `${word} が残らない`).not.toContain(word);
     }
-    expect(handedLike("otlp:1320:1:"), "接頭辞の無い tool_result でも指揮へ渡す").toHaveLength(1);
+    expect(
+      handedLike("otlp:1320:1:"),
+      "接頭辞の無い tool_result でもオーケストレーターへ渡す",
+    ).toHaveLength(1);
   });
 
   it("文字列の anthropic.custom_base_url は、行のどこにも残らない", async () => {
@@ -466,7 +469,7 @@ describe("POST /otlp/v1/logs の残し方", () => {
   });
 
   /**
-   * 指揮（試験の台の指揮）に、回 1 を取った実装中の Issue を置き、時計を分の頭から 10 秒の所に止める
+   * オーケストレーター（試験の台のオーケストレーター）に、回 1 を取った実装中の Issue を置き、時計を分の頭から 10 秒の所に止める
    * （1 分に 1 回の間引きを、分の境に左右されずに確かめる）
    */
   async function workingIssue(issue: number) {
@@ -478,7 +481,7 @@ describe("POST /otlp/v1/logs の残し方", () => {
     const e: OtlpEnv = { ...f.workerEnv(), OTLP_KEY };
     return { f, now, env: e };
   }
-  /** 回の生存の時刻（指揮は、AI の番の期限をここから数える） */
+  /** 回の生存の時刻（オーケストレーターは、AI の番の期限をここから数える） */
   const aliveAt = (f: Factory, issue: number) =>
     runInDurableObject(
       f.stub,
@@ -491,7 +494,7 @@ describe("POST /otlp/v1/logs の残し方", () => {
           .one().alive_at,
     );
 
-  it("tool_result が指揮の期限を延ばす（回の生存の時刻を書く）。同じ分の 2 回めは同じ配送の ID で渡す（指揮が重複として捨てる）", async () => {
+  it("tool_result がオーケストレーターの期限を延ばす（回の生存の時刻を書く）。同じ分の 2 回めは同じ配送の ID で渡す（オーケストレーターが重複として捨てる）", async () => {
     const issue = 1301;
     const { f, now, env: e } = await workingIssue(issue);
     expect(await aliveAt(f, issue), "まだ今の時刻ではない").not.toBe(now);
@@ -522,7 +525,7 @@ describe("POST /otlp/v1/logs の残し方", () => {
     expect(await eventsOf(session)).toHaveLength(2);
   });
 
-  it("api_request（API の呼び出し）も、指揮の期限を延ばす（#48）", async () => {
+  it("api_request（API の呼び出し）も、オーケストレーターの期限を延ばす（#48）", async () => {
     const issue = 1351;
     const { f, now, env: e } = await workingIssue(issue);
     const session = newSession();
@@ -538,7 +541,7 @@ describe("POST /otlp/v1/logs の残し方", () => {
     expect(await aliveAt(f, issue), "生存の時刻が受けた時刻になった").toBe(now);
   });
 
-  it("Issue と回の無い tool_result・生存にしないイベントは、指揮へ渡さない", async () => {
+  it("Issue と回の無い tool_result・生存にしないイベントは、オーケストレーターへ渡さない", async () => {
     const issue = 1302;
     const session = newSession();
     await postLogs(
@@ -561,14 +564,14 @@ describe("POST /otlp/v1/logs の残し方", () => {
     expect(handedLike(`otlp:${issue}:`)).toHaveLength(0);
   });
 
-  it("指揮へ渡せなければ受け箱に入れて 503。記録は残り、送り直しと毎時の渡し直しで渡す", async () => {
+  it("オーケストレーターへ渡せなければ受け箱に入れて 503。記録は残り、送り直しと毎時の渡し直しで渡す", async () => {
     const issue = 1303;
     freezeNow();
     const brokenEnv: OtlpEnv = {
       ...otlpEnv,
       DIRECTOR: {
         getByName: () => ({
-          receive: () => Promise.reject(new Error("指揮に届かない")),
+          receive: () => Promise.reject(new Error("オーケストレーターに届かない")),
         }),
       } as unknown as Env["DIRECTOR"],
     };
@@ -586,9 +589,9 @@ describe("POST /otlp/v1/logs の残し方", () => {
       .first<{ delivery_id: string; forwarded_at: number | null }>();
     expect(pending?.forwarded_at, "まだ渡せていない").toBeNull();
 
-    expect((await postLogs(payload)).status, "送り直しで指揮へ渡せた").toBe(200);
+    expect((await postLogs(payload)).status, "送り直しでオーケストレーターへ渡せた").toBe(200);
     expect(await eventsOf(session), "記録は増えない").toHaveLength(1);
-    // 受け箱の行は、毎時の渡し直しが渡し（指揮は重複として捨てる）、渡せた印を付ける
+    // 受け箱の行は、毎時の渡し直しが渡し（オーケストレーターは重複として捨てる）、渡せた印を付ける
     await forwardPending(otlpEnv);
     const after = await env.DB.prepare(
       "SELECT forwarded_at FROM director_inbox WHERE delivery_id = ?",

@@ -360,7 +360,7 @@ describe("CI のほかの App のチェック（GATE_CHECKS）", () => {
 });
 
 describe("状態の名前から書くもの（labelOf・statusOf）", () => {
-  it("係のラベル（state:working・state:needs-*）は 1 つにする。人の入力には触らない（next:refine は受け取ったら、合図は閉じたら外す）", () => {
+  it("自動で付けるラベル（state:working・state:needs-*）は 1 つにする。人の入力には触らない（next:refine は受け取ったら、合図は閉じたら外す）", () => {
     const set = (label: string | null, also: string[] = []) => ({ kind: "set", label, also });
     assert.deepEqual(labelOf("implement-wait", null), set(null));
     assert.deepEqual(labelOf("refine-wait", null), set(null));

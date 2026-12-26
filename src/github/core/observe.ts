@@ -61,13 +61,13 @@ export type FieldValues = Readonly<Record<string, string | number | null>>;
  * 時刻（後の Approve で消えたものは数えない）。
  * conflict: `mergeable` が false か `mergeable_state` が dirty。GitHub が計算中・読まなかったときは false（次の見直しで読み直す）。
  * reopenedAt: needsReopenRead のときだけ読む（読まなければ null）。
- * conflictPending: 衝突を読んだが、GitHub が計算中だった（土台が進んだ直後に多い）。指揮は少し後に読み直し（plan-ledger.ts の
+ * conflictPending: 衝突を読んだが、GitHub が計算中だった（土台が進んだ直後に多い）。オーケストレーターは少し後に読み直し（plan-ledger.ts の
  * conflictRecheck）、前の見直しで同じ頭に衝突を読んでいれば、衝突のままとする（carryConflict）。
  * queueFailed: マージの列のチェックの題が queueFailedTitles のどれかで始まる。列のチェックが無い・待っている・ほかの理由で
  * 外れたときは false。
  * queueLeft: 列から外れた（queueFailed か、題が MERGE_QUEUE_LEFT_TITLES のどれかで始まる）。
  * behind: 土台より遅れている（needsBehindRead のときだけ読む。読まなければ false）。
- * gateSeen: 頭の commit に付いている門のチェック（GATE_CHECKS の名前）。指揮が、そのリポジトリで付くものとして覚える。
+ * gateSeen: 頭の commit に付いている門のチェック（GATE_CHECKS の名前）。オーケストレーターが、そのリポジトリで付くものとして覚える。
  * gateMissing: そのリポジトリで付くはず（Reads.knownGates）なのに、頭の commit に付いていない門のチェック。付いていないものは
  * ci のまとめに入らない（まだと読まない）ので、別に持つ。どちらも無ければ空と読む
  */
@@ -91,7 +91,7 @@ export type ObservedPull = {
 };
 
 /**
- * Issue を書いた人を、係が自動で拾ってよいか。trusted: 内の人（author_association が REVIEW_WRITERS）か GitHub App の bot に
+ * Issue を書いた人を、自動で拾ってよいか。trusted: 内の人（author_association が REVIEW_WRITERS）か GitHub App の bot に
  * 見える・書き込みの権限があると GitHub に聞いた。outside: 権限が無いと聞いた。unverified: 聞けなかった・聞かなかった
  */
 export type AuthorTrust = "trusted" | "outside" | "unverified";
@@ -171,7 +171,7 @@ type IssueJson = v.InferOutput<typeof issueShape>;
 
 /**
  * GitHub に聞かずに信頼する書いた人。bot の書いた Issue は、このリポジトリに入れた GitHub App のもの（入れるのは管理者。
- * 係の Issue もこれ）。bot の権限は collaborators の道で聞けない
+ * 自動で作った Issue もこれ）。bot の権限は collaborators の道で聞けない
  */
 const trustedByLook = (r: IssueJson): boolean =>
   r.user.type === "Bot" ||
@@ -550,7 +550,7 @@ export function needsReopenRead(pull: ObservedPull | null): pull is ObservedPull
 }
 
 /**
- * 土台より遅れているかを読むか。列から外れた・門のチェックが付かない係の PR を、土台の取り込みで動かすか決めるのにだけ使う
+ * 土台より遅れているかを読むか。列から外れた・門のチェックが付かない AI が作った PR を、土台の取り込みで動かすか決めるのにだけ使う
  * （director/core/requeue.ts）ので、開いた draft でない PR が列から外れた・門のチェックが欠け、チェックが通り、衝突していない
  * （計算中でもない）ときだけ読む。
  * `GET /pulls/{n}` の `mergeable_state` は、土台に追いつくことを求める保護の規則が無いリポジトリでは、遅れていても `clean` を
@@ -589,7 +589,7 @@ export type Reads = {
   events?: unknown;
   /** `GET /compare/{土台}...{頭}` の答え（needsBehindRead のときだけ読む） */
   compare?: unknown;
-  /** このリポジトリの PR に最近付いた門のチェックの名前（指揮が覚えたもの。無ければ欠けを読まない） */
+  /** このリポジトリの PR に最近付いた門のチェックの名前（オーケストレーターが覚えたもの。無ければ欠けを読まない） */
   knownGates?: readonly string[] | undefined;
   /** author_association では数えなかった書き手のうち、書き込みの権限があると分かった人（小文字） */
   writers?: ReadonlySet<string>;
@@ -655,7 +655,7 @@ export function needsPullDetail(row: PullRow | null): row is PullRow {
 }
 
 /**
- * PR を `head=` で絞って読むブランチの名前。`{login}` を含む形は、渡された人（回の持ち主・担当者）ごとに作る。known は、係が
+ * PR を `head=` で絞って読むブランチの名前。`{login}` を含む形は、渡された人（回の持ち主・担当者）ごとに作る。known は、オーケストレーターが
  * もう知っているその Issue の PR のブランチ（作り直しの `-r<n>` など、形から作れないもの）
  */
 export function candidateRefs(

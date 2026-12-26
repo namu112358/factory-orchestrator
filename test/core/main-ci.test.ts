@@ -102,7 +102,7 @@ describe("土台のブランチの CI を読む（readBranchCi）", () => {
   });
 });
 
-describe("係が作った開いている Issue（mainCiIssues）", () => {
+describe("自動で作った開いている Issue（mainCiIssues）", () => {
   const row = (number: number, body: string | null, labels: string[], extra = {}) => ({
     number,
     body,
@@ -168,7 +168,7 @@ describe("係が作った開いている Issue（mainCiIssues）", () => {
 });
 
 describe("土台のブランチの CI の判定（decideMainCi）", () => {
-  it("落ちていて、係が作った開いている Issue が無ければ作る。題・本文に SHA・落ちたチェック・実行の URL・印を書く", () => {
+  it("落ちていて、自動で作った開いている Issue が無ければ作る。題・本文に SHA・落ちたチェック・実行の URL・印を書く", () => {
     const decision = decideMainCi(
       input({
         failed: [
@@ -190,11 +190,11 @@ describe("土台のブランチの CI の判定（decideMainCi）", () => {
     assert.ok(isMainCiRequest({ ...decision, kind: "main-ci-issue", action: "create" }));
   });
 
-  it("落ちていても、係が作った開いている Issue がもうあれば何もしない（頭の commit が変わっても 1 つにまとめる）", () => {
+  it("落ちていても、自動で作った開いている Issue がもうあれば何もしない（頭の commit が変わっても 1 つにまとめる）", () => {
     assert.deepEqual(decideMainCi(input({ open: [41], sha: OTHER }), NOW), { kind: "none" });
   });
 
-  it("通ったら、係が作った開いている Issue をすべて閉じる。無ければ何もしない", () => {
+  it("通ったら、自動で作った開いている Issue をすべて閉じる。無ければ何もしない", () => {
     assert.deepEqual(decideMainCi(input({ state: "success", failed: [], open: [41, 52] }), NOW), {
       kind: "close",
       issues: [41, 52],

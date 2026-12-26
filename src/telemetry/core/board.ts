@@ -15,7 +15,7 @@ export type BoardRow = {
   run: number | null;
   turn: Turn;
   slot: SlotKind | null;
-  /** 動いている回は回の持ち主・待ちは今の持ち主（指揮の枠の数えと同じ選び方）。無ければ null */
+  /** 動いている回は回の持ち主・待ちは今の持ち主（オーケストレーターの枠の数えと同じ選び方）。無ければ null */
   owner: string | null;
   nextAt: number | null;
   reviewedAt: number | null;
@@ -215,5 +215,5 @@ export function renderBoard(snapshot: BoardSnapshot, now: number): string {
         ].join("\n"),
     `<p class="note">終わりは直近の ${DONE_ROWS} 件だけ出します。時刻は UTC です。</p>`,
   ].join("\n");
-  return page("係の盤面", body, now);
+  return page("盤面", body, now);
 }

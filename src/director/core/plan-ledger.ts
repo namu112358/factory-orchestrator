@@ -5,7 +5,7 @@ import { LABELS } from "../../flow/core/labels.ts";
 import type { DoneOutcome, IssueState, Job } from "../../flow/core/types.ts";
 import type { Observed } from "../../github/core/observe.ts";
 /**
- * plan の台帳を、指揮の中で書き換える純関数。plan の「台帳に書くこと」を当てる applyPlan と、GitHub からは読めないこと
+ * plan の台帳を、オーケストレーターの中で書き換える純関数。plan の「台帳に書くこと」を当てる applyPlan と、GitHub からは読めないこと
  * （起動した・取った・生存・終わり）を回の行に書く関数。
  */
 import { selectToStart } from "./gate.ts";
@@ -175,7 +175,7 @@ function applyWaitAction(
 
 /**
  * 起動する回の番号を、床（台帳を作った時に、その Issue で前に使っていた回の番号）より上にする。D1 の回の行（runs）と、
- * 指揮の取った記録（claims）で、前の回と重ならないため
+ * オーケストレーターの取った記録（claims）で、前の回と重ならないため
  */
 export function liftRuns<P extends Plan>(p: P, floor: number): P {
   if (floor <= 0) return p;
@@ -277,8 +277,8 @@ export function answered(
 }
 
 /**
- * 係が next:implement を外し終えた（ラベルの写しを書き終えた）。前の見直し（phase）が「人が進めている」で、このまとまりに
- * 係の回があるなら、係の回の PR がマージされて Issue が開いたままの、仕事のまとまりの終わり（plan が next:implement を外すのは、
+ *  next:implement を外し終えた（ラベルの写しを書き終えた）。前の見直し（phase）が「人が進めている」で、このまとまりに
+ * AI の回があるなら、AI の回の PR がマージされて Issue が開いたままの、仕事のまとまりの終わり（plan が next:implement を外すのは、
  * ほかに閉じたときだけ）なので、ここで台帳のまとまりを閉じる。外し終えた後に人が付け直した next:implement は、次の見直しで
  * 新しいまとまりの合図として読む（もう一度外さない）
  */
@@ -307,7 +307,7 @@ export function ownerOfRun(
 }
 
 /**
- * 1 つの Issue を、関門を含めて決める（planAll と同じ数え方）。ほかの Issue は、指揮が前に導いた状態（others）で数える。
+ * 1 つの Issue を、関門を含めて決める（planAll と同じ数え方）。ほかの Issue は、オーケストレーターが前に導いた状態（others）で数える。
  * held が真の仕事（起動の口の残りが少ない。core/fire-budget.ts）は、枠が空いていても起動せず、待ちのままにする
  */
 export function planOne(

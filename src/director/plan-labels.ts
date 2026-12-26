@@ -68,7 +68,7 @@ const clearAssessment = (sql: Sql, issue: number): void => {
 
 /**
  * 人が next:refine を付けて頼んだ整えを起動するときは、確定を解く（本文が変われば、前の見立ては合わない）。
- * 係が自動で拾った整えでは解かない（人が頼まないのに、確定した見立てが動くため）
+ * 自動で拾った整えでは解かない（人が頼まないのに、確定した見立てが動くため）
  */
 export function reopenAssessment(
   sql: Sql,

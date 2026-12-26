@@ -114,7 +114,7 @@ const stringTags = (v: unknown): Tags | undefined => {
   return out;
 };
 
-/** PUT はその物のタグを全部置き替えるので、今のタグを読んで、係の鍵だけを足して書き戻す。うまくいけば undefined */
+/** PUT はその物のタグを全部置き替えるので、今のタグを読んで、この仕組みのタグだけを足して書き戻す。うまくいけば undefined */
 const tagOne = async (
   account: string,
   target: { type: ResourceType; id: string; tags: Tags; drop?: string[] },
