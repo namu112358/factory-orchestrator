@@ -44,11 +44,22 @@ const portsSchema = v.object({
 });
 export type Ports = v.InferOutput<typeof portsSchema>;
 
+const toolSchema = v.object({
+  name: v.string(),
+  /** unused は、使わない設定 */
+  state: v.picklist(["running", "missing", "unused"]),
+  /** チェックが最後に届いた時刻 */
+  at: v.nullable(v.number()),
+  note: v.nullable(v.string()),
+});
+export type Tool = v.InferOutput<typeof toolSchema>;
+
 const repositorySchema = v.object({
   repository: v.string(),
   mode,
   /** 全員が登録した、今の鍵で開ける起動先の数（自分のほかの人の分は、管理する人にしか中身が見えない） */
   ports: v.number(),
+  tools: v.array(toolSchema),
   warnings: v.array(v.string()),
 });
 export type Repository = v.InferOutput<typeof repositorySchema>;

@@ -1,5 +1,6 @@
 import { login } from "../flow/core/person.ts";
 import { appInstallationPermissions, appOwner } from "../github/read-token.ts";
+import { TOOL_SETTINGS } from "../repository/core/naming.ts";
 import { missingAppPermissions } from "./core/app-permissions.ts";
 import {
   DEFAULT_PORTS_NAME,
@@ -188,15 +189,16 @@ async function publishKey(env: KeyEnv, account: string, now: number): Promise<vo
     .run();
 }
 
-type Facts = Record<string, boolean | string | string[] | null>;
+type Facts = Record<string, boolean | string | string[] | Record<string, string> | null>;
 
 /**
  * 本体の Worker の様子（管理画面が、リポジトリを live にする前の確かめに出す。src/console/core/modes.ts が読む）。
- * 秘密の値は入れず、置いてあるかどうかと、App に足りない権限の名前だけ（口の中身のリポジトリの名前も入れない）
+ * 秘密の値は入れず、置いてあるかどうか・App に足りない権限の名前・待つチェックの名前だけ（口の中身のリポジトリの名前も入れない）
  */
 function workerFacts(env: object, read: { portKey: boolean; appMissing: string[] | null }): Facts {
+  const values = env as Record<string, unknown>;
   const has = (name: string): boolean => {
-    const value = (env as Record<string, unknown>)[name];
+    const value = values[name];
     return typeof value === "string" && value.trim() !== "";
   };
   const people = Object.keys(env).some(
@@ -213,9 +215,11 @@ function workerFacts(env: object, read: { portKey: boolean; appMissing: string[]
     default_ports: has(DEFAULT_PORTS_NAME),
     env_ports: people,
     // 管理画面が、GitHub App の Webhook の送り先を作るのに読む（秘密の値ではない）
-    url: has("WORKER_PUBLIC_URL")
-      ? String((env as Record<string, unknown>)["WORKER_PUBLIC_URL"]).trim()
-      : "",
+    url: has("WORKER_PUBLIC_URL") ? String(values["WORKER_PUBLIC_URL"]).trim() : "",
+    // 管理画面が、推奨するツールの動きを読むのに使う（チェックの名前。秘密の値ではない）
+    tools: Object.fromEntries(
+      TOOL_SETTINGS.filter(has).map((name) => [name, String(values[name])]),
+    ),
   };
 }
 
