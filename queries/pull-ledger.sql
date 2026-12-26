@@ -10,7 +10,7 @@
 --   risk・effort マージの時点の Issue のラベル（Issue をブランチの名前から引けない PR・ラベルの無い Issue は NULL）
 --   cost_usd     Claude Code が見積もった費用（米ドル）。請求の額とは限らない。記録が無ければ 0 でなく NULL
 --   cost_from    費用の出どころ。runs: 自動の回・sessions: 人と進めたセッション・both: 両方・
---                no-otel: 自動の回はあるが、OTel の記録が無い・unlinked: 回にもセッションにも結べない（OTel の値を置いていない環境、
+--                no-otel: 自動の回が積んだ PR だが、OTel の記録が無い・unlinked: 回にもセッションにも結べない（OTel の値を置いていない環境、
 --                POST /pull を通さずに作った PR、記録を始める前の PR）
 --   fix_runs     その PR に commit を積んだ、直しの回（fix）の数
 --   reverted・caused_fix
