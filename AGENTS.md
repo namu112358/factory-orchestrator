@@ -19,7 +19,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 ## 動かし方
 
 - 管理画面: `pnpm run build:console && pnpm run console:demo` で、作り物のデータの入った画面が `http://localhost:8788` に開きます（「GitHub でログイン」を押すと、偽の相手で通る。秘密の値は要らない）。変更前と変更後を並べるときは、`--port` で分けます。
-- 本体の Worker: 起動の文・GitHub・Slack を偽にしたテスト（`test/worker/`）で動かします。1 つの場面だけなら `pnpm exec vitest run <ファイル> -t "<題>"` です。
+- 本体の Worker: 起動の文・GitHub・Slack を偽にしたテストの台（`test/worker/support/`）に同じ入力を流し、応答と D1 の行を見ます。1 つの場面だけなら `pnpm exec vitest run <ファイル> -t "<題>"` です。
 
 ## 置き場
 
