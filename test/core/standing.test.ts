@@ -97,11 +97,14 @@ describe("台帳に載った Issue", () => {
     assert.match(wait({}).reasons[0]!, /順番/u);
   });
 
-  it("Approve 待ちは、人のレビューが要る危険度だけを人の番にする", () => {
+  it("Approve 待ちは人の番。レビューが要る危険度でなければ、Mergify が進めることもあると出す", () => {
     const approve = (labels: string[]) =>
       standingOf(issueOf({ phase: "approve-wait", labels }), LIVE);
     assert.equal(approve(["risk:severe"]).place, "person");
-    assert.equal(approve(["risk:minor"]).place, "running");
+    assert.match(approve(["risk:severe"]).reasons[0]!, /人のレビューが要る/u);
+    assert.equal(approve(["risk:minor"]).place, "person");
+    assert.match(approve(["risk:minor"]).reasons[0]!, /Mergify がマージするか/u);
+    assert.match(approve(["risk:minor"]).todo!, /PR を開いて/u);
   });
 
   it("動かしていないリポジトリでは、進行中と起動の失敗を、動かし方のせいと出す。答え待ちは人の番のまま", () => {
@@ -130,12 +133,9 @@ describe("台帳に載った Issue", () => {
     assert.equal(standingOf(epic, { mode: "shadow", autoRefine: true }).place, "manual");
   });
 
-  it("人のレビューを待つ PR は、動かしていないリポジトリでも人の番", () => {
-    const severe = issueOf({ phase: "approve-wait", labels: ["risk:severe"] });
-    const place = (issue: typeof severe) =>
-      standingOf(issue, { mode: "shadow", autoRefine: true }).place;
-    assert.equal(place(severe), "person");
-    assert.equal(place(issueOf({ phase: "approve-wait" })), "waiting");
+  it("Approve 待ちの PR は、動かしていないリポジトリでも人の番", () => {
+    const waiting = issueOf({ phase: "approve-wait" });
+    assert.equal(standingOf(waiting, { mode: "shadow", autoRefine: true }).place, "person");
   });
 
   it("合図が付いているのに人が進めている Issue には、合図が無いと言わない", () => {
@@ -172,6 +172,13 @@ describe("控えの後の見直し", () => {
     });
     const again = withReviews(issueOf(), [{ phase: "implement-wait", wait: null, at: 20 }]);
     assert.match(standingOf(again!, LIVE).reasons[0]!, /次の毎時の一覧で分かる/u);
+    const human = withReviews(issueOf({ phase: "implementing", labels: ["next:implement"] }), [
+      { phase: "human-driven", wait: null, at: 20 },
+    ]);
+    assert.equal(standingOf(human!, LIVE).place, "manual");
+    assert.deepEqual(standingOf(human!, LIVE).reasons, [
+      "一覧の後に、人が進める側へ変わった（理由は、次の毎時の一覧で分かる）",
+    ]);
     assert.equal(withReviews(listed, [{ phase: "done", wait: null, at: 20 }]), null);
   });
 });

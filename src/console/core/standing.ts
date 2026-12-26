@@ -131,6 +131,12 @@ const SIGNALLED: Why = {
   todo: "PR をマージするか閉じる。Issue に残りがあれば、書いてから合図を付け直す",
 };
 
+/** ラベルも、拾わなかった理由も、状態が変わる前のもの */
+const CHANGED: Why = {
+  reason: "一覧の後に、人が進める側へ変わった（理由は、次の毎時の一覧で分かる）",
+  todo: "急ぐなら、Issue のラベルとコメントを見る",
+};
+
 const signalled = (labels: readonly string[]): boolean => {
   const flags = labelFlags(labels);
   return flags.refine || flags.implement;
@@ -166,23 +172,24 @@ function humanWait(issue: SnapshotIssue): Standing {
   };
 }
 
-/** Approve が要らない PR は、Mergify の列が進める */
+/**
+ * 控えには PR の中身が無いので、Mergify が進めるか、人の Approve（CODEOWNERS のパス）かマージ（Mergify を使わない
+ * リポジトリ）が要るかを見分けられない。見落とすと止まったままなので、人の番に寄せる
+ */
 function approveWait(issue: SnapshotIssue): Standing {
-  if (needsReview(issue.labels)) {
-    return {
-      place: "person",
-      state: PHASE_NAME["approve-wait"],
-      reasons: ["危険度が高いので、AI の PR に人のレビューが要る"],
-      todo: SLACK_DEF.approve.action,
-      people: issue.people,
-    };
-  }
+  const severe = needsReview(issue.labels);
   return {
-    place: "running",
-    state: "マージ待ち",
-    reasons: ["チェックは通った。Mergify がマージするのを待っている"],
-    todo: null,
-    people: [],
+    place: "person",
+    state: PHASE_NAME["approve-wait"],
+    reasons: [
+      severe
+        ? "危険度が高いので、AI の PR に人のレビューが要る"
+        : "PR のチェックは通った。Mergify がマージするか、人の Approve かマージを待っている",
+    ],
+    todo: severe
+      ? SLACK_DEF.approve.action
+      : "すぐにマージされなければ、PR を開いて、Approve かマージが要るか確かめる",
+    people: issue.people,
   };
 }
 
@@ -214,7 +221,8 @@ function startWait(issue: Listed, setting: Setting, phase: Phase): Standing {
   return { place: "waiting", state, reasons: [reason], todo: null, people: [] };
 }
 
-function undriven(issue: SnapshotIssue, setting: Setting): Standing {
+function undriven(issue: Listed, setting: Setting): Standing {
+  if (issue.changed === true) return manual(issue, [CHANGED]);
   // 台帳に載る前（次の見直しで状態が決まる）
   const startable = signalled(issue.labels) || autoRefinable(issue.labels);
   const whys = manualWhys(issue, setting);
@@ -247,9 +255,8 @@ const READ: Readonly<Partial<Record<Phase, Read>>> = {
 function automatic(phase: Phase, issue: SnapshotIssue): boolean {
   if (phase === "human-wait") return NOT_STARTED.has(issue.wait);
   if (READ[phase] === startWait) return !excluded(issue.labels);
-  // 人のレビューは、動かしていなくても人の番
-  if (phase === "approve-wait") return !needsReview(issue.labels);
-  return READ[phase] !== undriven;
+  // PR の Approve とマージは、動かしていなくても人の番
+  return phase !== "approve-wait" && READ[phase] !== undriven;
 }
 
 export function standingOf(issue: Listed, setting: Setting): Standing {
