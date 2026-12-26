@@ -10,6 +10,7 @@
    - PR の題は `<種類>(<scope>): <題>`（例 `fix(director): 期限の数え違いを直す`）にします。種類は `release-please-config.json` の `changelog-sections` から、scope は、変えたファイルが `release-scopes.json` の `paths` で入る機能から選びます。いくつもの機能にまたがるときは、変えた行がいちばん多い機能にします。変更履歴に出る種類（`hidden` でないもの）は scope が要り、出ない種類は `<種類>: <題>` と省いてよい（形が違うと CI の `check` が落ちる。squash の commit の題になり、版と変更履歴と、Release の本文の機能ごとの括りに使われる）。
    - PR の本文は、「変更前と変更後」「証拠」「なぜ」「採用しなかった案」「スコープと影響範囲」の順の見出しで書きます。リポジトリに PR のひな形（`.github/pull_request_template.md` など）があれば、そちらの見出しに従います。読むのは、経緯を知らない人です。「変更前と変更後」は、使う人から見た振る舞いの違いにします。証拠は、下の「証拠を付ける」のとおりにします。
    - PR の本文の終わりで、Issue に結びます（Issue #239）。PR で Issue の終わりの条件（受入条件）を**すべて**満たしたときは、`Closes #<issue>` と書きます（マージで GitHub が Issue を閉じる）。**一部だけ**のときは、`Refs #<issue>` と書き、残り（満たしていない条件）を本文に書きます。迷ったら `Refs` にします（閉じる側に倒さない）。
+   - 前にマージした PR が生んだ不具合の直しで、その PR が Issue・履歴（`git log`・`git blame`）から分かるときは、本文に `原因: #<PR の番号>` を 1 行で書きます（マージした PR のその後を数えるため）。推測では書きません。その PR を戻すときは、`Reverts #<PR の番号>` を 1 行で書きます。
    - commit の後、push の前に、差分をサブエージェントに見せます（[prereview.md](prereview.md)）。合格（または呼べずに飛ばした）なら push して PR を作ります。3 回続けて差し戻されたら、push も PR の作成もせずに、Issue にコメントしてから `blocked` で終えます。
    - draft のまま終えます。Ready for Review にしません（PR の頭の commit で CI と Pullfrog の合否が通ったら、オーケストレーターが Ready にします）。マージもしません（Ready になった PR を Mergify がマージします）。
    - 指摘や落ちた検査は、オーケストレーターが別の回（仕事 `fix`、[fix.md](fix.md)）として直させます。

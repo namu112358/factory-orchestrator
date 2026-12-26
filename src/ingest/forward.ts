@@ -68,6 +68,28 @@ export function prepareRecord(db: D1Database, s: RecordStatement): D1PreparedSta
 }
 
 /**
+ * 番に関わらない記録を D1 に書く。書けなければオーケストレーターの送り待ちに積む（D1 が戻ったら書く）。どちらもできなくても、
+ * 受け口は落とさない（what はログに出す名前）
+ */
+export async function keepAside(
+  env: Env,
+  statement: RecordStatement,
+  what: string,
+  delivery: string,
+): Promise<void> {
+  try {
+    await prepareRecord(env.DB, statement).run();
+  } catch (error) {
+    console.error(`${what}を D1 に書けないので、送り待ちに積みます`, delivery, error);
+    try {
+      await directorOf(env).defer([statement]);
+    } catch (deferError) {
+      console.error(`${what}を D1 にも送り待ちにも残せませんでした`, delivery, deferError);
+    }
+  }
+}
+
+/**
  * duplicate: オーケストレーターが前に受けていた（同じ配送の ID）・inbox: オーケストレーターに届かず、D1 の受け箱に入れた（毎時の Cron が渡し直す）・
  * failed: どちらもできなかった
  */

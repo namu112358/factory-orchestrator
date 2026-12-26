@@ -1,8 +1,7 @@
 import type { RecordStatement } from "../director/contract.ts";
 import { repositoryOf } from "../repository/repository.ts";
-import { directorOf } from "../repository/scope.ts";
 import { findingsComment, type FindingsComment } from "./core/findings.ts";
-import { prepareRecord } from "./forward.ts";
+import { keepAside } from "./forward.ts";
 
 /**
  * コメントは前の記録も載せて書き直されるので、もうある行は入れない。1 文にまとめるのは、指摘の数だけ文を流さないため
@@ -44,22 +43,5 @@ export async function keepFindings(
     return;
   }
   const statement = findingsRecord(env, comment, delivered.receivedAt);
-  try {
-    await prepareRecord(env.DB, statement).run();
-  } catch (error) {
-    console.error(
-      "手元の指摘を D1 に書けないので、オーケストレーターの送り待ちに積みます",
-      delivered.delivery,
-      error,
-    );
-    try {
-      await directorOf(env).defer([statement]);
-    } catch (deferError) {
-      console.error(
-        "手元の指摘を D1 にもオーケストレーターにも残せませんでした",
-        delivered.delivery,
-        deferError,
-      );
-    }
-  }
+  await keepAside(env, statement, "手元の指摘", delivered.delivery);
 }
