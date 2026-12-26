@@ -300,6 +300,20 @@ describe("途中の失敗", () => {
     expect(f.github.created).toHaveLength(2);
   });
 
+  it("親の答えを読めなければ、作らずに知らせる", async () => {
+    const f = await live();
+    const id = await propose(f, 9823);
+    const real = f.github.fetch;
+    f.github.fetch = (input, init) =>
+      new Request(input, init).url.endsWith("/issues/9823/parent")
+        ? Promise.resolve(Response.json({}))
+        : real(input, init);
+    await comment(f, 9823, `/split ${id}`);
+    await f.settle();
+    expect(f.github.created).toEqual([]);
+    expect(f.github.comments.get(9823)?.at(-1)).toContain("途中で失敗しました");
+  });
+
   it("あきらめたら知らせ、同じコメントで続きから作る", async () => {
     const f = await live();
     const id = await propose(f, 9822);

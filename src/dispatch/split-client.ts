@@ -88,7 +88,9 @@ export class SplitClient {
     if (answer.status === 404) return null;
     const parent = splitIssueOf(answer.body);
     if (parent === null) {
-      throw new SplitStopped(`親の Issue を読めません（HTTP ${answer.status}）`, answer.verdict);
+      // 受けた答えなのに読めないとき、ok のままだと、作れたと数えて知らせずに終わる
+      const verdict = answer.verdict.kind === "ok" ? ({ kind: "fatal" } as const) : answer.verdict;
+      throw new SplitStopped(`親の Issue を読めません（HTTP ${answer.status}）`, verdict);
     }
     const { owner, repo } = this.github.repo;
     return isElsewhere(parent.repository_url, `${owner}/${repo}`) ? "elsewhere" : parent.number;

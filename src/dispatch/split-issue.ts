@@ -43,7 +43,9 @@ export async function handleSplit(
   let reason: string;
   let verdict: SplitStopped["verdict"] = { kind: "ok" };
   try {
-    reason = await approve(request, env, d, message.attempts);
+    reason = isShadow(env.DIRECTOR_MODE)
+      ? "shadow"
+      : await approve(request, env, d, message.attempts);
   } catch (error) {
     console.error("分割の案から子の Issue を作れませんでした", request.issue, error);
     verdict = error instanceof SplitStopped ? error.verdict : retry;
@@ -83,7 +85,6 @@ async function approve(
   d: Deps,
   attempts: number,
 ): Promise<string> {
-  if (isShadow(env.DIRECTOR_MODE)) return "shadow";
   const store = new SplitStore(env, request.issue);
   const row = await store.latest();
   if (row === null) return "no-plan";
