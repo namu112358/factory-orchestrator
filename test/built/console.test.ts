@@ -72,12 +72,12 @@ describe("組み立てた管理画面", () => {
     assert.equal(page.headers.get("cache-control"), "no-store");
     const nonce = /'nonce-([^']+)'/u.exec(csp)?.[1] ?? "";
     const html = await page.text();
-    const inline = [...html.matchAll(/<script\b([^>]*)>/gu)]
+    const inline = [...html.matchAll(/<script\b([^>]*)>/giu)]
       .map((m) => m[1] ?? "")
-      .filter((attributes) => !/\bsrc=/u.test(attributes));
+      .filter((attributes) => !/\bsrc=/iu.test(attributes));
     assert.ok(inline.length > 0, "埋め込みのスクリプトを拾えている");
     assert.ok(nonce !== "" && inline.every((a) => a.includes(`nonce="${nonce}"`)), html);
-    assert.doesNotMatch(html, /<style|\sstyle=/u, "CSP が止める、埋め込みの書式が無い");
+    assert.doesNotMatch(html, /<style|\sstyle=/iu, "CSP が止める、埋め込みの書式が無い");
     assert.ok(!(await get("/")).headers.get("content-security-policy")?.includes(nonce));
   });
 
