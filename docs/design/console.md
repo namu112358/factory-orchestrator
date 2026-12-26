@@ -53,7 +53,7 @@
 - `pnpm run console:evidence` は、変更前（`origin/main` との merge-base）と変更後で同じ操作をして、違いの出た場面だけを `/tmp/evidence.html` に並べます。PR への置き方は [implement.md](../jobs/implement.md) の「証拠を付ける」です。
 - 画面か操作を足す PR は、撮る場面（`scripts/console-scenes.ts`）と、要れば見本のデータ（`scripts/console-demo-data.ts`）も足します。変更前に無い画面・操作は「できなくなりました」と出ます。
 
-CI では撮りません。PR に書ける権限を持つジョブで PR のコードを動かすことになるのと、証拠の置き場は、PR を作る側が置く 1 つ（`evidence`）にそろえるためです。
+CI は、場面が最後まで撮れることだけを確かめ（`test/built/console-camera.test.ts`）、前後の証拠は作りません。PR に書ける権限を持つジョブで PR のコードを動かすことになるのと、証拠の置き場は、PR を作る側が置く 1 つ（`evidence`）にそろえるためです。
 
 ## 登録できる口
 

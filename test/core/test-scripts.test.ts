@@ -10,7 +10,7 @@ const { scripts } = JSON.parse(
   readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
 ) as { scripts: Record<string, string> };
 
-const NODE_TESTS = ["test:core", "test:hooks", "test:scripts"];
+const NODE_TESTS = ["test:core", "test:hooks", "test:scripts", "test:built"];
 
 /** node --test に渡すテストの場所（"…" で囲んだ glob） */
 const globsOf = (command: string): string[] =>
@@ -23,9 +23,7 @@ describe("CI のテスト（pnpm run test:coverage）は、pnpm test と同じ�
   it("pnpm test が流すのは、test:coverage が受け持つものだけ", () => {
     assert.deepEqual(
       runsOf(scripts.test).toSorted(byCodeUnit),
-      [...NODE_TESTS, "test:rules", "test:console", "test:built", "test:worker"].toSorted(
-        byCodeUnit,
-      ),
+      [...NODE_TESTS, "test:rules", "test:console", "test:worker"].toSorted(byCodeUnit),
     );
   });
 
@@ -38,13 +36,20 @@ describe("CI のテスト（pnpm run test:coverage）は、pnpm test と同じ�
     );
   });
 
-  it("Vitest と ast-grep の規則のテスト・組み立てた管理画面のテストも流す", () => {
+  it("Vitest と ast-grep の規則のテストも流す", () => {
     assert.equal(scripts["test:worker"], "vitest run");
     assert.ok(
       scripts["test:coverage"].startsWith(
         `vitest run --coverage && ${scripts["test:console"]} --coverage && `,
       ),
     );
-    assert.deepEqual(runsOf(scripts["test:coverage"]), ["test:rules", "test:built"]);
+    assert.deepEqual(runsOf(scripts["test:coverage"]), ["build:console", "test:rules"]);
+  });
+
+  it("管理画面を組み立ててから、組み立てた管理画面のテストを流す", () => {
+    for (const name of ["test:built", "test:coverage"]) {
+      const built = scripts[name].indexOf("node --run build:console && ");
+      assert.ok(built !== -1 && built < scripts[name].indexOf("test/built/"), name);
+    }
   });
 });
