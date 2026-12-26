@@ -7,6 +7,7 @@ import { ErrorNote } from "@/components/error-note";
 import { PortRow } from "@/components/port-row";
 import { RegisterDialog } from "@/components/register-dialog";
 import { RepositoryCard } from "@/components/repository-card";
+import { SummaryCards } from "@/components/summary-cards";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Card, CardContent, CardTitle } from "@/components/ui/card";
 
@@ -40,6 +41,7 @@ function Repositories({ account }: Readonly<{ account: string }>) {
       {ports.data !== undefined && (
         <Notices ready={ports.data.ready} registered={ports.data.registered} />
       )}
+      <SummaryCards ports={ports.data} modes={modes.data} />
       <Cards account={account} ports={ports.data} modes={modes.data} />
       {ports.data !== undefined && (
         <StrayPorts
@@ -61,7 +63,7 @@ function Cards({ account, ports, modes }: Readonly<CardsProps>) {
   const names = modes?.repositories.map((r) => r.repository) ?? ports?.repositories;
   if (names?.length === 0) return <Notice>見ているリポジトリがありません。</Notice>;
   return (
-    <>
+    <div className="*:mb-4 *:break-inside-avoid empty:hidden gap-4 @3xl/main:columns-2">
       {names?.map((name) => (
         <RepositoryCard
           key={name}
@@ -81,7 +83,7 @@ function Cards({ account, ports, modes }: Readonly<CardsProps>) {
           onClose={() => setRegistering(null)}
         />
       )}
-    </>
+    </div>
   );
 }
 

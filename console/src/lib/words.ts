@@ -6,7 +6,7 @@ export const MODE_WORDS: Record<Mode, string> = {
   paused: "止める",
 };
 
-/** 切り替えられない人に見せる、今の動かし方 */
+/** 今の動かし方 */
 export const MODE_NOW: Record<Mode, string> = {
   shadow: "見るだけ",
   live: "動いています",
@@ -17,6 +17,14 @@ export const KIND_WORDS: Record<string, string> = {
   "": "すべての仕事",
   refine: "設計",
   implement: "実装",
+};
+
+/** 起動の結果（src/dispatch/fire-flow.ts の recordAttempt が残す値） */
+export const FIRE_RESULT_WORDS: Record<string, string> = {
+  fired: "起動した",
+  "rate-limited": "起動の上限",
+  error: "一時の失敗",
+  fatal: "起動できなかった",
 };
 
 /** ラベル付けの結果（src/dispatch/core/issue-label.ts の LabelRunResult） */
