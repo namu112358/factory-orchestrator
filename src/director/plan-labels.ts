@@ -9,8 +9,9 @@ import {
   encodeAssessment,
   wroteAssessment,
 } from "../flow/core/assessment.ts";
+import { LABELS } from "../flow/core/labels.ts";
 import { WRITTEN_LABELS } from "../flow/core/rules.ts";
-import type { Phase, StatusLabel, WrittenLabel } from "../flow/core/types.ts";
+import type { Job, Phase, StatusLabel, WrittenLabel } from "../flow/core/types.ts";
 import type { Observed } from "../github/core/observe.ts";
 import { addingNow } from "./core/label-of.ts";
 import type { Plan } from "./core/plan.ts";
@@ -58,6 +59,27 @@ export function settleAssessment(
   );
 }
 
+const clearAssessment = (sql: Sql, issue: number): void => {
+  sql.exec(
+    "UPDATE plan_issues SET assessed_at = NULL, assess_labels = NULL WHERE issue = ?",
+    issue,
+  );
+};
+
+/**
+ * 人が next:refine を付けて頼んだ整えを起動するときは、確定を解く（本文が変われば、前の見立ては合わない）。
+ * 係が自動で拾った整えでは解かない（人が頼まないのに、確定した見立てが動くため）
+ */
+export function reopenAssessment(
+  sql: Sql,
+  head: IssueRow,
+  fired: Job | undefined,
+  labels: Observed["labels"],
+): void {
+  if (head.assessed_at === null || fired !== "refine" || !labels.includes(LABELS.refine)) return;
+  clearAssessment(sql, head.issue);
+}
+
 const dropPending = (sql: Sql, issue: number): void => {
   sql.exec("UPDATE plan_issues SET assess_labels = NULL WHERE issue = ?", issue);
 };
@@ -76,9 +98,6 @@ export function dropSettled(sql: Sql, head: IssueRow, phase: Phase, diff: Assess
   if (diff.add.length + diff.remove.length === 0) {
     dropPending(sql, head.issue);
   } else if (phase === "done") {
-    sql.exec(
-      "UPDATE plan_issues SET assessed_at = NULL, assess_labels = NULL WHERE issue = ?",
-      head.issue,
-    );
+    clearAssessment(sql, head.issue);
   }
 }

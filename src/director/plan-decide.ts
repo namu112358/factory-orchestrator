@@ -22,7 +22,7 @@ import {
 } from "./core/plan-ledger.ts";
 import { gateState, gateWork, type Ledger, type Plan, type PlanAction } from "./core/plan.ts";
 import type { PlanHost, PlanReviewRecord } from "./plan-host.ts";
-import { dropSettled, labelChange } from "./plan-labels.ts";
+import { dropSettled, labelChange, reopenAssessment } from "./plan-labels.ts";
 import type { IssueRow } from "./plan-store.ts";
 import { noteTouch, overlapHold, type OverlapHold } from "./plan-touch.ts";
 import { gateInputs, occupies } from "./plan-views.ts";
@@ -256,6 +256,7 @@ export class PlanDecide {
     const { readyKey, statusKey } = this.sendActions(p, c);
     const labels = this.sendLabels(c, change);
     dropSettled(this.sql, head, p.phase, assess);
+    reopenAssessment(this.sql, head, fire?.job, observed.labels);
     const noteAction = this.sendNote(c);
     if (!waiting(next)) this.sql.exec("DELETE FROM human_entries WHERE issue = ?", issue);
 
