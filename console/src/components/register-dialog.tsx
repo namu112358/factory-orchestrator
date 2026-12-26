@@ -40,7 +40,7 @@ function readPort(form: HTMLFormElement, repository: string): NewPort {
 
 type Props = { account: string; repository: string; onClose: () => void };
 
-export function RegisterDialog({ account, repository, onClose }: Props) {
+export function RegisterDialog({ account, repository, onClose }: Readonly<Props>) {
   const queryClient = useQueryClient();
   const save = useMutation({
     mutationFn: (port: NewPort) => savePort(account, port),

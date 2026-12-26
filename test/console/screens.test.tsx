@@ -20,6 +20,7 @@ import {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("入り口", () => {
@@ -41,7 +42,6 @@ describe("入り口", () => {
     window.dispatchEvent(new Event("visibilitychange"));
     expect(await screen.findByRole("link", { name: "GitHub でログイン" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "止める" })).toBeNull();
-    vi.restoreAllMocks();
   });
 
   it("通信が切れたときは、読み込み直すよう伝える", async () => {
@@ -282,6 +282,5 @@ describe("切り替えの記録と GitHub App", () => {
       "post",
       "{}",
     ]);
-    submit.mockRestore();
   });
 });

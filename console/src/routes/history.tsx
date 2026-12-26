@@ -17,7 +17,7 @@ export const Route = createFileRoute("/history")({
 const modeWord = (mode: string): string =>
   Object.hasOwn(MODE_WORDS, mode) ? MODE_WORDS[mode as keyof typeof MODE_WORDS] : mode;
 
-function History({ account }: { account: string }) {
+function History({ account }: Readonly<{ account: string }>) {
   const { data, error } = useQuery(modesQuery(account));
   if (data === undefined) return <ErrorNote error={error} />;
   if (data.changes.length === 0) {

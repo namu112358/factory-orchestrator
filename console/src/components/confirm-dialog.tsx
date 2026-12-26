@@ -23,7 +23,7 @@ type Props = {
 };
 
 /** 開いている間だけ描く（開け閉めの状態は、呼ぶ側の「何を確かめているか」が持つ） */
-export function ConfirmDialog({ warnings = [], ...props }: Props) {
+export function ConfirmDialog({ warnings = [], ...props }: Readonly<Props>) {
   return (
     <AlertDialog open onOpenChange={(open) => !open && props.onClose()}>
       <AlertDialogContent className="max-h-[90dvh] overflow-y-auto data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-md">

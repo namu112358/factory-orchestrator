@@ -30,7 +30,7 @@ export const Route = createRootRoute({
   notFoundComponent: () => <p className="text-muted-foreground">この URL の画面はありません。</p>,
 });
 
-function Shell({ children }: { children: ReactNode }) {
+function Shell({ children }: Readonly<{ children: ReactNode }>) {
   return (
     <html lang="ja">
       <head>
@@ -68,7 +68,7 @@ function Console() {
   );
 }
 
-function SignedOut({ error }: { error: Error }) {
+function SignedOut({ error }: Readonly<{ error: Error }>) {
   if (!signedOut(error)) return <ErrorNote error={error} />;
   return (
     <Empty className="min-h-[70dvh]">

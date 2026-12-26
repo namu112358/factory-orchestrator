@@ -9,7 +9,10 @@ import { useAccount } from "../lib/use-account.ts";
 const tab =
   "flex h-9 flex-1 items-center justify-center rounded-md px-3 text-sm font-medium whitespace-nowrap text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50 aria-[current=page]:bg-background aria-[current=page]:text-foreground aria-[current=page]:shadow-sm sm:h-7 sm:flex-none dark:aria-[current=page]:bg-input/50";
 
-export function ConsoleHeader({ login, accounts }: { login: string; accounts: string[] }) {
+export function ConsoleHeader({
+  login,
+  accounts,
+}: Readonly<{ login: string; accounts: string[] }>) {
   const account = useAccount();
   const navigate = useNavigate();
   const admin = useQuery(appsQuery).data?.admin === true;

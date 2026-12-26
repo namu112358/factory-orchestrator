@@ -27,7 +27,7 @@ const strayPorts = (ports: readonly Port[], repositories: readonly string[]): Po
 };
 
 /** 起動先と動かし方は別々に読む。片方が読めない・遅いときも、もう片方は使えるようにする（止めるのを待たせない） */
-function Repositories({ account }: { account: string }) {
+function Repositories({ account }: Readonly<{ account: string }>) {
   const ports = useQuery(portsQuery(account));
   const modes = useQuery(modesQuery(account));
   return (
@@ -56,7 +56,7 @@ function Repositories({ account }: { account: string }) {
 
 type CardsProps = { account: string; ports: Ports | undefined; modes: Modes | undefined };
 
-function Cards({ account, ports, modes }: CardsProps) {
+function Cards({ account, ports, modes }: Readonly<CardsProps>) {
   const [registering, setRegistering] = useState<string | null>(null);
   const names = modes?.repositories.map((r) => r.repository) ?? ports?.repositories;
   if (names?.length === 0) return <Notice>見ているリポジトリがありません。</Notice>;
@@ -85,7 +85,7 @@ function Cards({ account, ports, modes }: CardsProps) {
   );
 }
 
-function Notices({ ready, registered }: { ready: boolean; registered: boolean }) {
+function Notices({ ready, registered }: Readonly<{ ready: boolean; registered: boolean }>) {
   return (
     <>
       {!ready && (
@@ -103,7 +103,7 @@ function Notices({ ready, registered }: { ready: boolean; registered: boolean })
   );
 }
 
-function Notice({ children }: { children: ReactNode }) {
+function Notice({ children }: Readonly<{ children: ReactNode }>) {
   return (
     <Alert>
       <AlertDescription>{children}</AlertDescription>
@@ -111,7 +111,7 @@ function Notice({ children }: { children: ReactNode }) {
   );
 }
 
-function StrayPorts({ account, ports }: { account: string; ports: readonly Port[] }) {
+function StrayPorts({ account, ports }: Readonly<{ account: string; ports: readonly Port[] }>) {
   if (ports.length === 0) return null;
   return (
     <Card className="gap-0 pb-0">

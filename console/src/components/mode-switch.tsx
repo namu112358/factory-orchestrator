@@ -29,7 +29,10 @@ const withMode = (modes: Modes, repository: string, mode: Mode): Modes => ({
   repositories: modes.repositories.map((r) => (r.repository === repository ? { ...r, mode } : r)),
 });
 
-export function ModeSwitch({ account, repository }: { account: string; repository: Repository }) {
+export function ModeSwitch({
+  account,
+  repository,
+}: Readonly<{ account: string; repository: Repository }>) {
   const queryClient = useQueryClient();
   const save = useMutation({
     mutationFn: (asked: { mode: Mode; confirmed: boolean }) =>

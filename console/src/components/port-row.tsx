@@ -20,7 +20,7 @@ function lastFire({ current, last }: Port): { text: string; bad: boolean } {
   };
 }
 
-export function PortRow({ account, port }: { account: string; port: Port }) {
+export function PortRow({ account, port }: Readonly<{ account: string; port: Port }>) {
   const queryClient = useQueryClient();
   const [asking, setAsking] = useState(false);
   const remove = useMutation({

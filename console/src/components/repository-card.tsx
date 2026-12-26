@@ -23,7 +23,7 @@ type Props = {
 
 const portKey = (port: Port): string => `${port.login} ${port.kind} ${port.slot}`;
 
-export function RepositoryCard({ account, name, repository, ports, ...props }: Props) {
+export function RepositoryCard({ account, name, repository, ports, ...props }: Readonly<Props>) {
   return (
     <Card className="gap-0 pb-0">
       <CardContent className="grid gap-3 pb-4">
@@ -62,7 +62,7 @@ export function RepositoryCard({ account, name, repository, ports, ...props }: P
 
 type ModeProps = { account: string; repository: Repository; canSwitch: boolean };
 
-function ModeSection({ account, repository, canSwitch }: ModeProps) {
+function ModeSection({ account, repository, canSwitch }: Readonly<ModeProps>) {
   return (
     <>
       {canSwitch ? (

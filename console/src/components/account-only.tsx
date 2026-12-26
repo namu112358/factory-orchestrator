@@ -5,7 +5,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/u
 import { useAccount } from "../lib/use-account.ts";
 
 /** 選んでいるアカウントの画面。アカウントを替えたら、開いていた入力を持ち越さない */
-export function AccountOnly({ children }: { children: (account: string) => ReactNode }) {
+export function AccountOnly({ children }: Readonly<{ children: (account: string) => ReactNode }>) {
   const account = useAccount();
   if (account !== null) {
     return (
