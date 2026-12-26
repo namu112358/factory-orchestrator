@@ -218,6 +218,33 @@ describe("過ぎても付かない", () => {
     assert.equal(updates(again)[0]?.retry?.tries, 1);
   });
 
+  it("知らせる回が、ほかの人待ちを解いた見直しと重なっても、次の見直しで知らせる", () => {
+    const at = DUE + gateRetryMs(GATE_RETRY_TELL);
+    const held = ledger({
+      updateRequested: requested({ tries: GATE_RETRY_TELL }),
+      waits: [
+        {
+          reason: "human",
+          since: DUE,
+          labelWrittenAt: DUE,
+          releasedAt: null,
+          labelClearedAt: null,
+          run: null,
+          sha: SHA_A,
+          toldAt: null,
+        },
+      ],
+    });
+    const freed = plan(held, observed(), at);
+    assert.ok(freed.actions.some((a) => a.type === "unwait"));
+    assert.deepEqual(updates(freed), []);
+    const next = freed.nextAt ?? 0;
+    assert.ok(next > at);
+    const p = plan(applyPlan(held, freed.actions, at), observed(), next);
+    assert.equal(p.wait, "gate-missing");
+    assert.equal(updates(p)[0]?.retry?.tries, GATE_RETRY_TELL + 1);
+  });
+
   it("ほかの PR の回数は引き継がない", () => {
     const done = ledger({ updateRequested: requested({ pr: 19, tries: 5 }) });
     assert.equal(updates(plan(done, observed(), DUE))[0]?.retry?.tries, 1);

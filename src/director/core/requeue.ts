@@ -190,6 +190,8 @@ function replacing(input: RequeueInput, pull: ObservedPull, now: number): Requeu
   return now < nextAt ? { phase: "review-wait", wait: null, nextAt, ledger: [] } : null;
 }
 
+const UNWAIT_GAP_MS = 60_000;
+
 /** GATE_RETRY_TELL 回で付かなければ、その次の動かし直しと一緒に、人にも 1 回知らせる */
 function retryNow(
   input: RequeueInput,
@@ -208,8 +210,9 @@ function retryNow(
   if (gateWaiting(input)) {
     return { phase: "human-wait", wait: "gate-missing", nextAt, ledger: [update] };
   }
-  // 人が解いた見直しで、同じ人待ちに戻さない
-  if (tries === GATE_RETRY_TELL + 1 && !input.actions.some((a) => a.type === "unwait")) {
+  if (tries === GATE_RETRY_TELL + 1) {
+    // 人待ちを解いた見直しでは立て直せない。知らせは 1 回きりなので、飛ばさずに次の見直しへ回す
+    if (input.actions.some((a) => a.type === "unwait")) return { wakeAt: now + UNWAIT_GAP_MS };
     const ledger = [update, waitAction(input, pull, "gate-missing")];
     return { phase: "human-wait", wait: "gate-missing", nextAt, ledger };
   }

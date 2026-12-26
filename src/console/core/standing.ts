@@ -270,6 +270,7 @@ export function standingOf(issue: Listed, setting: Setting): Standing {
 }
 
 const RETRY_PHASES: ReadonlySet<Phase | null> = new Set(["approve-wait", "review-wait"]);
+const FIX_PHASES: ReadonlySet<Phase | null> = new Set(["fix-wait", "fixing"]);
 const retriable = (x: Reviewed): boolean => RETRY_PHASES.has(x.phase) || x.wait === "gate-missing";
 
 /** 動かしていないリポジトリでは、動かし直しも止まる */
@@ -294,11 +295,11 @@ function retrying(issue: Listed, standing: Standing, { tries }: GateRetry): Stan
 /** retry: この見直しで変わった動かし直し（変わらなければ undefined） */
 export type Review = Reviewed & { at: number; retry?: GateRetry | null | undefined };
 
-/** 直しや実装のやり直しに移ったら、動かし直しは終わり */
+/** 直しの間も、台帳の回数は残る（gateRetryOf が隠す）。ほかの状態に移ったら終わり */
 function retryAfter(before: GateRetry | null, reviews: readonly Review[]): GateRetry | null {
   let retry = before;
   for (const review of reviews) {
-    if (!retriable(review)) retry = null;
+    if (!retriable(review) && !FIX_PHASES.has(review.phase)) retry = null;
     else if (review.retry !== undefined) ({ retry } = review);
   }
   return retry;

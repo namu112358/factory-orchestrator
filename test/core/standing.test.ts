@@ -198,6 +198,11 @@ describe("必須の検査の動かし直し", () => {
       withReviews({ ...waiting, retry }, [{ ...same, at: 20, retry: null }])?.retry,
       null,
     );
+    const fixed = [
+      { phase: "fixing", wait: null, at: 20 },
+      { ...same, at: 30 },
+    ] as const;
+    assert.deepEqual(withReviews({ ...waiting, retry }, fixed)?.retry, retry);
     const gone = [
       { phase: "implementing", wait: null, at: 20 },
       { ...same, at: 30 },
