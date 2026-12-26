@@ -165,9 +165,31 @@ describe("settings.json のフックを代わりに動かすプラグイン（pr
     const other = join(start, "other");
     mkdirSync(other);
     git(other, "init", "-q");
+    git(other, "remote", "add", "origin", "https://github.com/o/other.git");
     assert.equal(send(bash(other, "git push"), start), 0);
     assert.equal(send(bash(start, `cd ${other} && git push`), start), 0);
     assert.equal(send(bash(start, `cd ${other} && git push; cd ${repo} && git push`), start), 2);
+  });
+
+  it("送る場所を確かに読めないとき・2 つめの clone から送るときは、検査を流す", () => {
+    const { start, repo } = thread();
+    const other = join(start, "other");
+    const second = join(start, "second");
+    git(start, "init", "-q", other);
+    git(other, "remote", "add", "origin", "https://github.com/o/other.git");
+    git(start, "clone", "-q", repo, second);
+    git(second, "remote", "set-url", "origin", OURS);
+    for (const [cwd, command] of [
+      [repo, `(cd ${other} && git status); git push`],
+      [other, `R=${repo}; cd $R && git push`],
+      [other, `bash -c 'cd ${repo} && git push'`],
+      [other, `pushd ${repo} && git push`],
+      [other, `git --git-dir=${repo}/.git push`],
+      [start, `cd ${second} && git push`],
+      [start, `git -C ${second} push --no-verify`],
+    ] as const) {
+      assert.equal(send(bash(cwd, command), start), 2, command);
+    }
   });
 
   it("settings.json に足したフックが、プラグインを上げ直さずに動く", () => {

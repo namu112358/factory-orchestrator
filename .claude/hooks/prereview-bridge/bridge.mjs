@@ -13,6 +13,8 @@ const REPOSITORY = /[/:]namu112358\/factory-orchestrator(?:\.git)?$/u;
 const HEAD = /head=([0-9a-f]{40})\s*$/u;
 /** フックが道具の使用を断る終了コード（https://code.claude.com/docs/en/hooks-reference） */
 const DENY = 2;
+/** settings.json に期限が無いときの、Claude Code の既定（秒） */
+const DEFAULT_TIMEOUT = 600;
 
 /**
  * @param {string} dir
@@ -94,7 +96,7 @@ function matches(matcher, input) {
 /**
  * @param {string} root
  * @param {any} input
- * @returns {{ command: string, timeout: number }[]}
+ * @returns {{ command: string, timeout?: number }[]}
  */
 function hooksFor(root, input) {
   const { hooks } = JSON.parse(readFileSync(join(root, SETTINGS), "utf8"));
@@ -104,12 +106,12 @@ function hooksFor(root, input) {
 }
 
 /**
- * @param {{ command: string, timeout: number }} hook
+ * @param {{ command: string, timeout?: number }} hook
  * @param {string} raw
  * @param {{ cwd: string, env: Record<string, string | undefined> }} place
  * @returns {boolean} 断ったか
  */
-function denies({ command, timeout }, raw, { cwd, env }) {
+function denies({ command, timeout = DEFAULT_TIMEOUT }, raw, { cwd, env }) {
   const { status, error } = spawnSync("/bin/sh", ["-c", command], {
     cwd,
     env,
@@ -129,7 +131,11 @@ function denies({ command, timeout }, raw, { cwd, env }) {
 export function forward(raw, env = process.env) {
   const input = JSON.parse(raw);
   const cwd = input.cwd ?? "";
-  const root = findRepository([cwd, env.CLAUDE_PROJECT_DIR ?? ""], headOf(input));
+  const head = headOf(input);
+  const root = findRepository([cwd, env.CLAUDE_PROJECT_DIR ?? ""], head);
+  if (root === null && head !== null) {
+    process.stderr.write(`prereview-bridge: ${head.slice(0, 7)} を持つ clone が見つからない\n`);
+  }
   if (root === null || runsRepositoryHooks(root, env)) return 0;
   const place = { cwd: existsSync(cwd) ? cwd : root, env: { ...env, CLAUDE_PROJECT_DIR: root } };
   return hooksFor(root, input).some((hook) => denies(hook, raw, place)) ? DENY : 0;

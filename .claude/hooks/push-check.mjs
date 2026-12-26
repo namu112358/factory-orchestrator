@@ -12,6 +12,7 @@ import { join, resolve } from "node:path";
 
 import { currentBranch, git, record, storeDir } from "./findings.mjs";
 import { isCommitPush, isMain, readInput, sendsCommits, splitCommands } from "./owner-guard.mjs";
+import { repositoryAt } from "./push-report.mjs";
 
 /** 流す順。lint は typecheck が書く型のファイル（wrangler types の worker-configuration.d.ts）が無いと落ちる */
 export const CHECKS = ["typecheck", "format:check", "lint"];
@@ -139,13 +140,19 @@ const sameRepository = (dir, root) => {
   return store !== null && store === storeDir(root);
 };
 
+/** cd と git -C をたどるだけでは、送る場所を決められない書き方（置き換え・subshell・別のシェル・場所の指定） */
+const UNREADABLE = /[$`(){}<\\]|\b(?:pushd|popd|eval|source|bash|sh|zsh|dash|env|sudo)\b|--git-dir|--work-tree|GIT_/u;
+
 /**
- * 送る場所が、ほかのリポジトリか。ほかのリポジトリの push に、このプロジェクトの検査とレビューを求めない。
- * git の外は、送る場所を読み違えたかもしれないので、ほかのリポジトリとは見ない
+ * 送る場所が、確かにほかのリポジトリか。ほかのリポジトリの push に、このプロジェクトの検査を求めない。
+ * origin で比べるのは、このリポジトリの 2 つめの clone を見送らないため。読めなければ、見送らない
  * @param {string} dir
  * @param {string} root
  */
-const otherRepository = (dir, root) => storeDir(dir) !== null && !sameRepository(dir, root);
+function otherRepository(dir, root) {
+  const [there, here] = [dir, root].map((place) => repositoryAt(place)?.path.toLowerCase());
+  return there !== undefined && here !== undefined && there !== here;
+}
 
 /**
  * @param {{ ours: boolean, root: string }} place
@@ -198,7 +205,11 @@ const pushCommand = (input) => {
  * @param {string} project
  */
 function placeOf(command, cwd, project) {
-  const dir = pushDir(command, cwd, (place) => otherRepository(place, project));
+  const dir = pushDir(
+    command,
+    cwd,
+    (place) => !UNREADABLE.test(command) && otherRepository(place, project),
+  );
   if (dir === null) return null;
   const ours = sameRepository(dir, project);
   const top = ours ? git(dir, ["rev-parse", "--show-toplevel"]) : null;
