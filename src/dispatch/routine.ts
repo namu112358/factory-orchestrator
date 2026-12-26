@@ -1,4 +1,5 @@
 import { isPaused, isShadow } from "../director/contract.ts";
+import { parseSplitPlan, type SplitPlan } from "../flow/core/split.ts";
 import { JOB_GUIDES } from "../flow/guides.ts";
 import type { RejectReason } from "../ingest/core/rejection.ts";
 import { checkKey, credential } from "../ingest/ingest.ts";
@@ -13,6 +14,7 @@ import { type DoneInput, parseClaimInput, parseDoneInput } from "./core/run.ts";
 import { defaultDeps, type Deps } from "./deps.ts";
 import { openPull, type OpenPullEnv } from "./open-pull.ts";
 import { recordAssignment } from "./pull-people.ts";
+import { proposeSplit } from "./split-propose.ts";
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 
@@ -168,12 +170,43 @@ async function openPullForDone(
 }
 
 /**
+ * split の付いた `/done` で、分割の案を残して認めてもらうコメントを書く。合言葉と回と仕事を先に確かめる。書いたコメントの番号を返す
+ * （前に受けた終わりの呼び直し・影なら null）
+ */
+function splitForDone(
+  input: DoneInput,
+  token: string,
+  env: Env,
+  deps: Deps,
+): Response | Promise<number | Response | null> {
+  const parsed = parseSplitPlan(input.split);
+  if (!parsed.ok)
+    return rejectJson(`split の形が合いません: ${parsed.errors.join(" / ")}`, 400, "bad-shape");
+  if (isPaused(env.DIRECTOR_MODE))
+    return json({ error: "係を止めているので、分割の案を受けません", reason: "not-live" }, 503);
+  return recordSplit({ ...input, token }, parsed.plan, env, deps);
+}
+
+async function recordSplit(
+  { issue, run, outcome, token }: DoneInput & { token: string },
+  plan: SplitPlan,
+  env: Env,
+  deps: Deps,
+): Promise<number | Response | null> {
+  const checked = await directorOf(env).checkDone({ issue, run, outcome, token });
+  if (!checked.ok) return refused(checked.reason);
+  if (checked.job !== "refine") return refused("mismatch");
+  return checked.repeated ? null : proposeSplit({ issue, run, plan }, env, deps);
+}
+
+/**
  * POST /done: 合言葉（`/claim` が返した token）は `X-Factory-Done-Token` で受ける（無ければ `Authorization: Bearer`）。
  * 任意の `prereview`（push の前のレビューの結果）は、形の合う項目だけを D1 に残し、合わない値は捨てて `/done` そのものは受ける。
  * 任意の `comment_id`（問いを書いたコメントの番号）は、指揮が答え待ちの入りに持ち、人の番の DM に文を出すのに使う（形が合わなければ捨てる）。
  * `risk`・`effort`・`priority`（リファインメントの見立て）は、`refined`・`refined-interactive` では 3 つとも要り、無い・一覧に無い値なら
  * 400（回は終わらないので、足して呼び直せる）。確定した後に届いた見立ては、受けて捨てる。ほかの終わり方では読まない。
  * 任意の `pull_request`（`{ head, title, body }`。pr-created だけ）があれば、受ける前に指揮の App が係の PR を作る（openPullForDone）。
+ * 任意の `split`（リファインメントの blocked だけ）は、大きい Issue を分ける案（splitForDone）。
  * 同じ `/done` を 2 回受けても、答えは同じ。
  */
 export async function handleDone(
@@ -186,13 +219,30 @@ export async function handleDone(
   const raw = await readJson(request);
   const parsed = parseDoneInput(raw);
   if (!parsed) return badInput(raw, BAD_DONE);
-  const { pullRequest, ...input } = parsed;
+  const { pullRequest, split, ...input } = parsed;
   const opened =
     pullRequest === undefined
       ? null
       : await openPullForDone({ ...input, pullRequest }, token, env, deps);
   if (opened instanceof Response) return opened;
-  const result = await directorOf(env).finish({ ...input, token });
+  const proposed = split === undefined ? null : await splitForDone(parsed, token, env, deps);
+  return proposed instanceof Response
+    ? proposed
+    : finishDone(input, { token, opened, commentId: proposed }, env);
+}
+
+/** opened・commentId: 終わりを受ける前に作った PR と、書いた分割の案のコメント */
+async function finishDone(
+  input: Omit<DoneInput, "pullRequest" | "split">,
+  given: { token: string; opened: { pull: number } | null; commentId: number | null },
+  env: Env,
+): Promise<Response> {
+  const { token, opened, commentId } = given;
+  const result = await directorOf(env).finish({
+    ...input,
+    ...(commentId === null ? {} : { commentId }),
+    token,
+  });
   if (!result.ok) return refused(result.reason);
   return json({
     done: true,

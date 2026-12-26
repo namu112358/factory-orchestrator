@@ -72,6 +72,14 @@ describe("子の Issue が閉じたときの親", () => {
     expect(f.github.closed.has(PARENT)).toBe(true);
   });
 
+  it("分割で作っていない子が見送りで閉じても、今までどおり親を閉じる", async () => {
+    const f = await Factory.create();
+    f.github.closeInfo.set(9701, { reason: "not_planned", at: f.now });
+    await closeLastChild(f);
+    await f.pump();
+    expect(f.github.closed.has(PARENT)).toBe(true);
+  });
+
   it("同じ頼みを 2 回受けても、2 回めは親が閉じているので書かない", async () => {
     const f = await Factory.create();
     await closeLastChild(f);
