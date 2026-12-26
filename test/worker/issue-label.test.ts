@@ -277,6 +277,22 @@ describe("Issue のラベル付け", () => {
     expect((await run(again, LIVE, { issue: 10 })).retried).toBeGreaterThan(0);
   });
 
+  it("断ったモデルの書きかけが前に残っていても、代わりのモデルの答えを読む", async () => {
+    const content = [
+      { type: "text", text: '{"risk":' },
+      {
+        type: "fallback",
+        from: { model: "claude-opus-5-6" },
+        to: { model: "claude-opus-4-8" },
+        trigger: { type: "refusal" },
+      },
+      { type: "text", text: JSON.stringify(CHOSEN) },
+    ];
+    const w = world({ claude: () => answered({ content, model: "claude-opus-4-8" }) });
+    expect(await run(w, LIVE, { issue: 11 })).toEqual(DONE);
+    expect(w.added()).not.toEqual([]);
+  });
+
   it("24 時間の上限に達したら聞かない。過ぎれば、また聞く。ほかのリポジトリの分は数えない", async () => {
     const over = { ...LIVE, ISSUE_LABEL_DAILY_LIMIT: "1" };
     await run(world(), over, { issue: 1 });

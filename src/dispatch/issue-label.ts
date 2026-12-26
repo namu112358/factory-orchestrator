@@ -107,14 +107,19 @@ const ask = (client: Anthropic, model: string, issue: OpenIssue) =>
 
 type Answer = Awaited<ReturnType<typeof ask>>;
 
+/** 断ったモデルが途中まで書いた文字は、`fallback` の前に残りうる。読むのは、最後に答えたモデルの分だけ */
+function finalText(content: Answer["content"]): string {
+  const last = content.slice(content.findLastIndex((block) => block.type === "fallback") + 1);
+  return last.map((block) => (block.type === "text" ? block.text : "")).join("");
+}
+
 /** 使える答えなら、選んだものを残してから返す（GitHub に書けずに受け直しても、もう一度は聞かない） */
 async function keepAnswer(run: Run, answer: Answer): Promise<Step<Assessment>> {
   const used = {
     model: answer.model,
     usage: { input: answer.usage.input_tokens, output: answer.usage.output_tokens },
   };
-  const text = answer.content.map((block) => (block.type === "text" ? block.text : "")).join("");
-  const chosen = answer.stop_reason === "end_turn" ? labelAnswer(text) : null;
+  const chosen = answer.stop_reason === "end_turn" ? labelAnswer(finalText(answer.content)) : null;
   if (chosen !== null) {
     await note(run, { result: "chosen", labels: labelList(chosen), ...used });
     return { value: chosen };
