@@ -30,6 +30,7 @@ import { directorOf, lookupScope } from "../repository/scope.ts";
 import { writesCheckDirectly } from "./core/checks.ts";
 import { keyReason, type RejectReason } from "./core/rejection.ts";
 import { parseSignal, signalToTurnEvent, type Signal } from "./core/signal.ts";
+import { keepFindings } from "./findings.ts";
 import { handOver, type InboxInput, prepareRecord } from "./forward.ts";
 import { handleInstallation } from "./installation.ts";
 import { rejectJson } from "./rejection.ts";
@@ -178,8 +179,8 @@ function storedAnswer(done: { duplicate: boolean; keep: boolean; deferred: boole
  * 事実だけの出来事（PR・チェック・レビューの事実。番は動かさない）は、受け箱に入れられれば 200 を返す。
  * 記録を D1 にも指揮にも残せなければ 500。
  * 番の出来事にも事実にもならず、Issue の出来事でもなく、捨てた理由も無い出来事（コメント・チェックの途中経過など）は、
- * D1 に書かず `{ stored: false, skipped: true }` を返す（D1 の 1 日の書き込みの上限のため）。指揮へ渡す出来事
- * （土台が進んだ合図）は、書かなくても渡す。
+ * github_events に書かず `{ stored: false, skipped: true }` を返す（D1 の 1 日の書き込みの上限のため）。手元の記録のコメントは
+ * local_findings に写す（keepFindings）。指揮へ渡す出来事（土台が進んだ合図）は、書かなくても渡す。
  */
 export async function handleGithub(
   request: Request,
@@ -299,6 +300,9 @@ export async function handleGithub(
   }
 
   await askParent(env, event, payload, delivery);
+  await keepFindings(env, { event, payload, delivery, receivedAt }, (login) =>
+    askWriter(env, login, fetcher, permissionTimeoutMs),
+  );
 
   if (input) {
     const handed = await handOver(env, delivery, input, receivedAt);

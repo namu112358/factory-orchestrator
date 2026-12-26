@@ -77,6 +77,9 @@ counts(doc) AS (
     'routine_dones', (SELECT json_group_object(day, n) FROM (
       SELECT date(received_at / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM routine_dones, since
       WHERE received_at >= since.t GROUP BY day)),
+    'local_findings', (SELECT json_group_object(day, n) FROM (
+      SELECT date(received_at / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM local_findings, since
+      WHERE received_at >= since.t GROUP BY day)),
     'github_writes', (SELECT json_group_object(day, n) FROM (
       SELECT date(at / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM github_writes, since
       WHERE at >= since.t GROUP BY day)),
