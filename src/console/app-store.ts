@@ -1,4 +1,5 @@
 import { publicPortKey, sealApp } from "../dispatch/port-crypto.ts";
+import type { AppClient } from "./core/app-clients.ts";
 
 /**
  * 管理画面から作った GitHub App を D1（github_apps）に置く・読む（docs/design/console.md の「GitHub App を作る」）。
@@ -101,7 +102,7 @@ export async function clientOf(
   env: AppStoreEnv,
   account: string,
   sessionKey: string,
-): Promise<{ GITHUB_APP_CLIENT_ID: string; GITHUB_APP_CLIENT_SECRET: string } | null> {
+): Promise<AppClient | null> {
   try {
     const row = await env.DB.prepare(
       "SELECT client_id, client_secret_iv, client_secret_ciphertext FROM github_apps WHERE account = ?",
@@ -128,12 +129,20 @@ export async function clientOf(
   }
 }
 
+type ListedApp = {
+  account: string;
+  app_id: number;
+  slug: string;
+  updated_at: number;
+  updated_by: string;
+};
+
 /** 画面に出す、作った App の一覧（秘密の値は入れない） */
-export async function listApps(env: AppStoreEnv): Promise<unknown[]> {
+export async function listApps(env: AppStoreEnv): Promise<ListedApp[]> {
   try {
     const found = await env.DB.prepare(
       "SELECT account, app_id, slug, updated_at, updated_by FROM github_apps ORDER BY account",
-    ).all();
+    ).all<ListedApp>();
     return found.results;
   } catch {
     return [];

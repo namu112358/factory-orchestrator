@@ -47,10 +47,15 @@ const SCREENS: readonly Screen[] = [
   { to: "/apps", label: "GitHub App", Icon: BlocksIcon, adminOnly: true },
 ];
 
-type Props = { login: string; accounts: readonly string[]; children: ReactNode };
+type Props = {
+  login: string;
+  accounts: readonly string[];
+  others: readonly string[];
+  children: ReactNode;
+};
 
 /** shadcn/ui の dashboard-01 の外枠 */
-export function ConsoleFrame({ login, accounts, children }: Readonly<Props>) {
+export function ConsoleFrame({ login, accounts, others, children }: Readonly<Props>) {
   const path = useRouterState({ select: (state) => state.location.pathname });
   const title = SCREENS.find((screen) => screen.to === path)?.label ?? "管理画面";
   return (
@@ -58,7 +63,7 @@ export function ConsoleFrame({ login, accounts, children }: Readonly<Props>) {
       <Sidebar>
         {/* 狭い画面では、右上の「閉じる」と重ねない */}
         <SidebarHeader className="pr-12 md:pr-2">
-          <AccountSwitcher accounts={accounts} />
+          <AccountSwitcher accounts={accounts} others={others} />
         </SidebarHeader>
         <SidebarContent>
           <Screens path={path} />

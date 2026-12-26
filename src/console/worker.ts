@@ -1,9 +1,10 @@
 import { byCodeUnit } from "../flow/core/order.ts";
 import { verifyAccess } from "./access.ts";
 import { APP_STATE_COOKIE, finishApp, listCreated, startApp } from "./app-api.ts";
-import { clientOf } from "./app-store.ts";
+import { clientOf, listApps } from "./app-store.ts";
 import { registerClaudeKey, removeClaudeKey, showClaudeKey } from "./claude-key-api.ts";
 import { accessConfig } from "./core/access.ts";
+import { readAppClients } from "./core/app-clients.ts";
 import { accountName } from "./core/manifest.ts";
 import { authorizeUrl, type LoginEnv, type Person, whoIs } from "./github-login.ts";
 import { changeLabelWrite, listLabelWrites } from "./label-write-api.ts";
@@ -31,6 +32,8 @@ export type ConsoleEnv = PortsEnv &
     ACCESS_TEAM_DOMAIN?: string;
     ACCESS_AUD?: string;
     CONSOLE_SESSION_KEY?: string;
+    /** ほかのアカウントの App のログインの値（core/app-clients.ts） */
+    GITHUB_APP_CLIENTS?: string;
   };
 
 type Deps = {
@@ -59,12 +62,24 @@ const callbackUrl = (request: Request): string => new URL("/auth/callback", requ
 type Checked = { key: string; sub: string };
 
 /**
- * ログインに使う App。アカウントを名指ししたら、そのアカウントの App（管理画面から作ったもの）で確かめる。
+ * ログインに使う App。アカウントを名指ししたら、そのアカウントの App（管理画面から作ったもの・環境の値に置いたもの）で確かめる。
  * 非公開の App は持ち主のアカウントにしか入らないので、アカウントごとに、その App でログインする
  */
 async function loginEnv(env: ConsoleEnv, key: string, account: string | null): Promise<ConsoleEnv> {
-  const client = account === null ? null : await clientOf(env, account, key);
-  return client === null ? env : { ...env, ...client };
+  if (account === null) return env;
+  const client =
+    (await clientOf(env, account, key)) ??
+    readAppClients(env.GITHUB_APP_CLIENTS).clients.get(account);
+  return { ...env, ...client };
+}
+
+/** その人がまだ入っていない、名指しでログインできるアカウント */
+async function othersOf(env: ConsoleEnv, who: Session): Promise<string[]> {
+  const created = (await listApps(env)).map((app) => app.account);
+  const placed = readAppClients(env.GITHUB_APP_CLIENTS).clients.keys();
+  return [...new Set([...created, ...placed])]
+    .filter((account) => !who.accounts.includes(account))
+    .toSorted(byCodeUnit);
 }
 
 async function startLogin(request: Request, env: ConsoleEnv, signed: Checked): Promise<Response> {
@@ -105,7 +120,7 @@ async function sessionFor(
 async function openConsole(
   request: Request,
   env: ConsoleEnv,
-  at: { signed: Checked; who: Person; now: number },
+  at: { signed: Checked; who: Person; now: number; account: string | null },
 ): Promise<Response> {
   const session = await sessionFor(request, env, at).catch((error: unknown) => {
     console.error("見られるリポジトリの控えを置けませんでした", error);
@@ -116,7 +131,9 @@ async function openConsole(
       error: "ログインの控えを置けませんでした。マイグレーションを確かめてください",
     });
   }
-  return redirect("/", [
+  // 名指しでログインしたアカウントを、選んだ姿で開く
+  const chosen = session.accounts.find((name) => name === at.account);
+  return redirect(chosen === undefined ? "/" : `/?account=${chosen}`, [
     setCookie(SESSION_COOKIE, await sealSession(at.signed.key, session), SESSION_MAX_AGE_SECONDS),
     setCookie(STATE_COOKIE, "", 0),
   ]);
@@ -135,10 +152,11 @@ async function finishLogin(
   if (state === "" || code === "" || state !== cookieOf(request, STATE_COOKIE)) {
     return json(400, { error: "ログインをやり直してください" });
   }
-  const using = await loginEnv(env, signed.key, accountName(state.split(".")[1]));
+  const account = accountName(state.split(".")[1]);
+  const using = await loginEnv(env, signed.key, account);
   const who = await whoIs(using, code, callbackUrl(request), d.fetch);
   if (who === null) return json(502, { error: "GitHub でのログインを確かめられませんでした" });
-  return openConsole(request, env, { signed, who, now: d.now() });
+  return openConsole(request, env, { signed, who, now: d.now(), account });
 }
 
 /** GitHub の作成の画面から戻る道。App の値を置いたら、入れる画面へ送る */
@@ -268,7 +286,11 @@ async function apps(request: Request, env: ConsoleEnv, who: Session): Promise<Re
 async function api(request: Request, env: ConsoleEnv, who: Session, d: Deps): Promise<Response> {
   const { pathname } = new URL(request.url);
   if (pathname === "/api/me" && request.method === "GET") {
-    return json(200, { login: who.login, accounts: who.accounts });
+    return json(200, {
+      login: who.login,
+      accounts: who.accounts,
+      others: await othersOf(env, who),
+    });
   }
   if (pathname === "/api/apps") return apps(request, env, who);
   const m = /^\/api\/accounts\/([a-z0-9-]+)\/([a-z]+)$/u.exec(pathname);
