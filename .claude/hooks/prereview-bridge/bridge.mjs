@@ -25,12 +25,15 @@ function git(dir, args) {
   return result.status === 0 ? result.stdout.trim() : null;
 }
 
-/** @param {string} dir */
+/**
+ * dir と、すぐ下の clone。道具を使うたびに走るので、clone でないディレクトリでは git を起こさない
+ * @param {string} dir
+ */
 const withChildren = (dir) => [
   dir,
-  ...readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
-    entry.isDirectory() ? [join(dir, entry.name)] : [],
-  ),
+  ...readdirSync(dir)
+    .map((name) => join(dir, name))
+    .filter((child) => existsSync(join(child, ".git"))),
 ];
 
 /**
@@ -83,13 +86,20 @@ function cloneOf(dir) {
 const runsRepositoryHooks = (root, env) =>
   env.CLAUDE_CODE_PROJECTS_SESSION !== "1" && cloneOf(env.CLAUDE_PROJECT_DIR ?? "") === cloneOf(root);
 
+/** 道具のほかの出来事で、matcher が比べる入力の項目 */
+const SUBJECTS = new Map([
+  ["SubagentStop", "agent_type"],
+  ["Notification", "notification_type"],
+  ["SessionEnd", "reason"],
+]);
+
 /**
  * @param {string | undefined} matcher
  * @param {any} input
  */
 function matches(matcher, input) {
   if (matcher === undefined || matcher === "" || matcher === "*") return true;
-  const subject = input.hook_event_name === "SubagentStop" ? input.agent_type : input.tool_name;
+  const subject = input[SUBJECTS.get(input.hook_event_name) ?? "tool_name"];
   return new RegExp(`^(?:${matcher})$`, "u").test(String(subject));
 }
 

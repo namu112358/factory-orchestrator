@@ -204,10 +204,20 @@ describe("settings.json のフックを代わりに動かすプラグイン（pr
   it("settings.json に足したフックが、プラグインを上げ直さずに動く", () => {
     const { start, repo } = thread();
     const command = 'cat > "$CLAUDE_PROJECT_DIR/seen"';
-    const hooks = { Stop: [{ hooks: [{ type: "command", command, timeout: 5 }] }] };
+    const on = [{ type: "command", command, timeout: 5 }];
+    const hooks = {
+      Stop: [{ hooks: on }],
+      Notification: [{ matcher: "idle_prompt", hooks: on }],
+    };
     writeFileSync(join(repo, ".claude/settings.json"), JSON.stringify({ hooks }));
     send({ hook_event_name: "Stop", cwd: start } as { cwd: string }, start);
-    assert.equal(JSON.parse(readFileSync(join(repo, "seen"), "utf8")).hook_event_name, "Stop");
+    const seen = () => JSON.parse(readFileSync(join(repo, "seen"), "utf8"));
+    assert.equal(seen().hook_event_name, "Stop");
+    for (const type of ["idle_prompt", "auth_success"]) {
+      const input = { hook_event_name: "Notification", notification_type: type, cwd: start };
+      send(input as { cwd: string }, start);
+      assert.equal(seen().notification_type, "idle_prompt");
+    }
   });
 
   it("settings.json のどの出来事も受け、フックの期限より先に切れない", () => {
