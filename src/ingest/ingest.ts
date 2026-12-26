@@ -23,6 +23,7 @@ import {
   type PrFact,
   prFact,
 } from "../github/core/pulls.ts";
+import { splitRequestOf } from "../github/core/split-approval.ts";
 import { fetchWriter } from "../github/writer.ts";
 import { isInstallationEvent } from "../repository/core/installation.ts";
 import { namingOf } from "../repository/naming.ts";
@@ -300,7 +301,7 @@ export async function handleGithub(
     }
   }
 
-  await askParent(env, event, payload, delivery);
+  await askIssueWrites(env, event, payload, delivery);
   await askLabels(env, event, payload, delivery);
   await keepFindings(env, { event, payload, delivery, receivedAt }, (login) =>
     askWriter(env, login, fetcher, permissionTimeoutMs),
@@ -320,20 +321,24 @@ export async function handleGithub(
 /**
  * 子の Issue が閉じたら親を閉じてよいかの確かめを、閉じた親に開いた子ができたら親を開け直してよいかの確かめを、写しのキューに
  * 積む（受け手は src/dispatch/parent-issue.ts）。積めなくても受け口は落とさない（番の出来事の扱いを止めない。親は人が閉じ・
- * 開けられる。開け直しは毎時の突き合わせも拾う）
+ * 開けられる。開け直しは毎時の突き合わせも拾う）。分割の案を認めるコメントも、ここで積む（受け手は split-issue.ts。積めなければ、
+ * 人がもう一度コメントする）
  */
-async function askParent(
+async function askIssueWrites(
   env: Env,
   event: string,
   payload: unknown,
   delivery: string,
 ): Promise<void> {
-  const request = parentIssueRequestOf(event, payload) ?? parentReopenRequestOf(event, payload);
+  const request =
+    parentIssueRequestOf(event, payload) ??
+    parentReopenRequestOf(event, payload) ??
+    splitRequestOf(event, payload);
   if (request === null) return;
   try {
     await env.GITHUB_SYNC_QUEUE.sendBatch([{ body: request }]);
   } catch (error) {
-    console.error("親の Issue の確かめを積めませんでした", delivery, request, error);
+    console.error("親の Issue の確かめ・分割の頼みを積めませんでした", delivery, request, error);
   }
 }
 
