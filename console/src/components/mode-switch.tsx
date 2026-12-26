@@ -5,7 +5,14 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ErrorNote } from "@/components/error-note";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
-import { ApiError, type Mode, type Repository, saveMode } from "../lib/api.ts";
+import {
+  ApiError,
+  type Mode,
+  type Modes,
+  modesQuery,
+  type Repository,
+  saveMode,
+} from "../lib/api.ts";
 import { MODE_WORDS } from "../lib/words.ts";
 
 const CHOICES: readonly { mode: Mode; Icon: LucideIcon }[] = [
@@ -17,12 +24,24 @@ const CHOICES: readonly { mode: Mode; Icon: LucideIcon }[] = [
 const warningsOf = (error: Error | null): readonly string[] =>
   error instanceof ApiError ? error.warnings : [];
 
+const withMode = (modes: Modes, repository: string, mode: Mode): Modes => ({
+  ...modes,
+  repositories: modes.repositories.map((r) => (r.repository === repository ? { ...r, mode } : r)),
+});
+
 export function ModeSwitch({ account, repository }: { account: string; repository: Repository }) {
   const queryClient = useQueryClient();
   const save = useMutation({
     mutationFn: (asked: { mode: Mode; confirmed: boolean }) =>
       saveMode(account, { repository: repository.repository, ...asked }),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["account", account] }),
+    onSuccess: (_, { mode }) =>
+      queryClient.setQueryData(modesQuery(account).queryKey, (before) =>
+        before === undefined ? before : withMode(before, repository.repository, mode),
+      ),
+    // 待たない。読み直しが遅い間も、次の切り替え（止める）を押せるようにする
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: modesQuery(account).queryKey });
+    },
   });
   const warnings = warningsOf(save.error);
   return (

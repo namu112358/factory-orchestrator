@@ -11,7 +11,9 @@ import { MODE_NOW } from "../lib/words.ts";
 
 type Props = {
   account: string;
-  repository: Repository;
+  name: string;
+  /** 動かし方。まだ読めていなければ undefined */
+  repository: Repository | undefined;
   ports: readonly Port[];
   /** 自分の起動先が無いので、自分の Issue が起動されない */
   without: boolean;
@@ -21,34 +23,21 @@ type Props = {
 
 const portKey = (port: Port): string => `${port.login} ${port.kind} ${port.slot}`;
 
-export function RepositoryCard({ account, repository, ports, ...props }: Props) {
-  const showWarnings = repository.mode !== "live" && repository.warnings.length > 0;
+export function RepositoryCard({ account, name, repository, ports, ...props }: Props) {
   return (
     <Card className="gap-0 pb-0">
       <CardContent className="grid gap-3 pb-4">
-        <div className="grid items-center gap-3 sm:flex sm:justify-between">
-          <CardTitle className="min-w-0 wrap-anywhere">
-            <h2>{repository.repository}</h2>
-          </CardTitle>
-          {!props.canSwitch && <p className="text-muted-foreground">{MODE_NOW[repository.mode]}</p>}
-        </div>
-        {props.canSwitch && <ModeSwitch account={account} repository={repository} />}
-        {showWarnings && (
-          <Alert>
-            <TriangleAlertIcon />
-            <AlertTitle>動かす前に確かめること</AlertTitle>
-            <AlertDescription>
-              <ul className="grid gap-1 wrap-anywhere">
-                {repository.warnings.map((warning) => (
-                  <li key={warning}>{warning}</li>
-                ))}
-              </ul>
-            </AlertDescription>
-          </Alert>
+        <CardTitle className="wrap-anywhere">
+          <h2>{name}</h2>
+        </CardTitle>
+        {repository !== undefined && (
+          <ModeSection account={account} repository={repository} canSwitch={props.canSwitch} />
         )}
         {props.without && (
           <p className="text-muted-foreground">
-            あなたの起動先がありません。ここでは、あなたの Issue は起動されず、人の番になります。
+            あなたの起動先がありません。1
+            つでも登録した人は、環境の値の起動先を使わないので、ここでは、あなたの Issue
+            は起動されず、人の番になります。
           </p>
         )}
       </CardContent>
@@ -68,5 +57,33 @@ export function RepositoryCard({ account, repository, ports, ...props }: Props) 
         </div>
       )}
     </Card>
+  );
+}
+
+type ModeProps = { account: string; repository: Repository; canSwitch: boolean };
+
+function ModeSection({ account, repository, canSwitch }: ModeProps) {
+  return (
+    <>
+      {canSwitch ? (
+        <ModeSwitch account={account} repository={repository} />
+      ) : (
+        <p>{MODE_NOW[repository.mode]}</p>
+      )}
+      <p className="text-xs text-muted-foreground">登録した起動先（全員）: {repository.ports} 件</p>
+      {repository.mode !== "live" && repository.warnings.length > 0 && (
+        <Alert>
+          <TriangleAlertIcon />
+          <AlertTitle>動かす前に確かめること</AlertTitle>
+          <AlertDescription>
+            <ul className="grid gap-1 wrap-anywhere">
+              {repository.warnings.map((warning) => (
+                <li key={warning}>{warning}</li>
+              ))}
+            </ul>
+          </AlertDescription>
+        </Alert>
+      )}
+    </>
   );
 }

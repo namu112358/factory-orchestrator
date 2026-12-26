@@ -17,11 +17,18 @@ type Sent = { path: string; method: string; headers: Headers; body: unknown };
 /** 偽の API（src/console/ の答えの形）。`<method> <道>` ごとの答えを、テストが足す・替える */
 export class FakeApi {
   readonly answers = new Map<string, () => Answer>();
+  private readonly hanging = new Set<string>();
   /** 書き込みの要求 */
   readonly sent: Sent[] = [];
 
   on(asked: string, body: unknown, status = 200): this {
     this.answers.set(asked, () => ({ status, body }));
+    return this;
+  }
+
+  /** 答えを返さないままにする */
+  hang(asked: string): this {
+    this.hanging.add(asked);
     return this;
   }
 
@@ -32,6 +39,7 @@ export class FakeApi {
         const body: unknown = JSON.parse(String(init.body));
         this.sent.push({ path, method, headers: new Headers(init.headers), body });
       }
+      if (this.hanging.has(`${method} ${path}`)) return new Promise(() => {});
       const answer = this.answers.get(`${method} ${path}`);
       if (answer === undefined) return Promise.reject(new TypeError(`答えの無い要求: ${path}`));
       const { status = 200, body } = answer();
@@ -57,6 +65,7 @@ export const portOf = (over: Partial<Port> = {}): Port => ({
 export const repository = (over: Record<string, unknown> = {}) => ({
   repository: "Acme/app",
   mode: "shadow",
+  ports: 1,
   warnings: [],
   ...over,
 });

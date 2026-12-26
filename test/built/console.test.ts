@@ -87,7 +87,9 @@ describe("組み立てた管理画面", () => {
     assert.ok(files.some((f) => f.endsWith(".js")) && files.some((f) => f.endsWith(".css")));
     for (const file of files) {
       assert.ok(existsSync(join(dist, "client", file)), file);
-      assert.equal(await (await get(file)).text(), `asset ${file}`);
+      const served = await get(file);
+      assert.equal(await served.text(), `asset ${file}`);
+      assert.equal(served.headers.get("x-content-type-options"), "nosniff");
       assert.equal((await get(file, false)).status, 401);
     }
     assert.equal((await get("/", false)).status, 401);

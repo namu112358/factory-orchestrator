@@ -34,10 +34,13 @@ const portsSchema = v.object({
   without: v.array(v.string()),
   ports: v.array(portSchema),
 });
+export type Ports = v.InferOutput<typeof portsSchema>;
 
 const repositorySchema = v.object({
   repository: v.string(),
   mode,
+  /** 全員が登録した、今の鍵で開ける起動先の数（自分のほかの人の分は、管理する人にしか中身が見えない） */
+  ports: v.number(),
   warnings: v.array(v.string()),
 });
 export type Repository = v.InferOutput<typeof repositorySchema>;
@@ -55,6 +58,7 @@ const modesSchema = v.object({
     }),
   ),
 });
+export type Modes = v.InferOutput<typeof modesSchema>;
 
 const appsSchema = v.object({
   admin: v.boolean(),

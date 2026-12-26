@@ -15,6 +15,13 @@ const policy = (nonce: string): string =>
     "frame-ancestors 'none'",
   ].join("; ");
 
+async function asset(request: Request, env: Env): Promise<Response> {
+  const found = await env.ASSETS.fetch(request);
+  const response = new Response(found.body, found);
+  response.headers.set("x-content-type-options", "nosniff");
+  return response;
+}
+
 async function screen(request: Request): Promise<Response> {
   const nonce = crypto.getRandomValues(new Uint8Array(16)).toBase64();
   const made = await handler.fetch(request, { context: { nonce } });
@@ -35,6 +42,6 @@ const isAsset = (request: Request): boolean => new URL(request.url).pathname.sta
 export default {
   fetch: (request, env) =>
     handleConsole(request, env, {
-      screen: (asked) => (isAsset(asked) ? env.ASSETS.fetch(asked) : screen(asked)),
+      screen: (asked) => (isAsset(asked) ? asset(asked, env) : screen(asked)),
     }),
 } satisfies ExportedHandler<Env>;

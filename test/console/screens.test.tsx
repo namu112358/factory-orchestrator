@@ -103,6 +103,33 @@ describe("リポジトリ", () => {
     });
   });
 
+  it("起動先を読めない・返らないときも、止められる。読み直しに失敗しても、切り替えた後の姿になる", async () => {
+    const api = adminApi().on(`GET ${PORTS}`, { error: "起動先を読めません" }, 500);
+    api.on(`PUT ${MODES}`, { ok: true });
+    await openAt("/");
+    expect(await screen.findByText("起動先を読めません")).toBeTruthy();
+    const stop = await screen.findByRole("button", { name: "止める" });
+    api.on(`GET ${MODES}`, { error: "動かし方を読めません" }, 500);
+    await userEvent.click(stop);
+    expect(await screen.findByText("動かし方を読めません")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "止める" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    cleanup();
+
+    adminApi().hang(`GET ${PORTS}`);
+    await openAt("/");
+    expect(await screen.findByRole("button", { name: "止める" })).toBeTruthy();
+  });
+
+  it("動かし方を読めないときも、起動先は見て、登録できる", async () => {
+    adminApi().on(`GET ${MODES}`, { error: "動かし方を読めません" }, 500);
+    await openAt("/");
+    expect(await screen.findByText("動かし方を読めません")).toBeTruthy();
+    expect(await screen.findByText("work")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "起動先を登録" })).toBeTruthy();
+  });
+
   it("管理する人でなければ、今の動かし方を見せるだけで、切り替えも GitHub App も出さない", async () => {
     adminApi()
       .on("GET /api/apps", { admin: false, apps: [] })
@@ -112,6 +139,7 @@ describe("リポジトリ", () => {
       );
     await openAt("/");
     expect(await screen.findByText("動いています")).toBeTruthy();
+    expect(screen.getByText("登録した起動先（全員）: 1 件")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "動かす" })).toBeNull();
     expect(screen.queryByRole("link", { name: "GitHub App" })).toBeNull();
   });

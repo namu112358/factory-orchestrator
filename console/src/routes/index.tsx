@@ -10,7 +10,7 @@ import { RepositoryCard } from "@/components/repository-card";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Card, CardContent, CardTitle } from "@/components/ui/card";
 
-import { modesQuery, type Port, portsQuery } from "../lib/api.ts";
+import { type Modes, modesQuery, type Port, type Ports, portsQuery } from "../lib/api.ts";
 
 export const Route = createFileRoute("/")({
   component: () => <AccountOnly>{(account) => <Repositories account={account} />}</AccountOnly>,
@@ -26,36 +26,54 @@ const strayPorts = (ports: readonly Port[], repositories: readonly string[]): Po
   return ports.filter((port) => !known.has(port.repository.toLowerCase()));
 };
 
+/** 起動先と動かし方は別々に読む。片方が読めない・遅いときも、もう片方は使えるようにする（止めるのを待たせない） */
 function Repositories({ account }: { account: string }) {
   const ports = useQuery(portsQuery(account));
   const modes = useQuery(modesQuery(account));
-  const [registering, setRegistering] = useState<string | null>(null);
-  if (ports.isPending || modes.isPending) {
-    return <p className="text-muted-foreground">読み込んでいます…</p>;
-  }
-  if (ports.data === undefined || modes.data === undefined) {
-    return <ErrorNote error={ports.error ?? modes.error} />;
-  }
-  const { ready, registered, repositories, without } = ports.data;
   return (
     <>
-      <Notices ready={ready} registered={registered} />
-      {modes.data.repositories.map((repository) => (
-        <RepositoryCard
-          key={repository.repository}
+      <ErrorNote error={modes.error} />
+      <ErrorNote error={ports.error} />
+      {(ports.isPending || modes.isPending) && (
+        <p className="text-muted-foreground">読み込んでいます…</p>
+      )}
+      {ports.data !== undefined && (
+        <Notices ready={ports.data.ready} registered={ports.data.registered} />
+      )}
+      <Cards account={account} ports={ports.data} modes={modes.data} />
+      {ports.data !== undefined && (
+        <StrayPorts
           account={account}
-          repository={repository}
-          ports={portsOf(ports.data.ports, repository.repository)}
-          without={without.includes(repository.repository)}
-          canSwitch={modes.data.admin}
-          onRegister={ready ? () => setRegistering(repository.repository) : null}
+          ports={strayPorts(ports.data.ports, ports.data.repositories)}
         />
-      ))}
-      {modes.data.repositories.length === 0 && <Notice>見ているリポジトリがありません。</Notice>}
-      <StrayPorts account={account} ports={strayPorts(ports.data.ports, repositories)} />
+      )}
       <p className="text-xs text-muted-foreground">
         動かし方を切り替えられるのは、管理する人だけです。反映まで 30 秒ほどかかります。
       </p>
+    </>
+  );
+}
+
+type CardsProps = { account: string; ports: Ports | undefined; modes: Modes | undefined };
+
+function Cards({ account, ports, modes }: CardsProps) {
+  const [registering, setRegistering] = useState<string | null>(null);
+  const names = modes?.repositories.map((r) => r.repository) ?? ports?.repositories;
+  if (names?.length === 0) return <Notice>見ているリポジトリがありません。</Notice>;
+  return (
+    <>
+      {names?.map((name) => (
+        <RepositoryCard
+          key={name}
+          account={account}
+          name={name}
+          repository={modes?.repositories.find((r) => r.repository === name)}
+          ports={portsOf(ports?.ports ?? [], name)}
+          without={ports?.without.includes(name) === true}
+          canSwitch={modes?.admin === true}
+          onRegister={ports?.ready === true ? () => setRegistering(name) : null}
+        />
+      ))}
       {registering !== null && (
         <RegisterDialog
           account={account}
