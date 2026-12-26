@@ -6,6 +6,53 @@ Worker を初めて配るまでに、人が用意するものです。配りそ�
 
 配るのは GitHub Actions の Deploy（`.github/workflows/deploy.yml`）です。Worker の値（下の表の値・秘密の値・任意の設定）は、どれも Worker ごとの GitHub の環境に置きます。手順と名前は [docs/runbooks/deploy.md](deploy.md) にあります。下の表の値は `wrangler.jsonc` では置き換えず、環境に置きます（ワークフローが差し込んだ設定のファイルを作る）。
 
+## 必須と任意
+
+必須がそろえば、Issue の整理・実装・直しが回り、PR が Ready になるところまで進みます。任意のものは、後から 1 つずつ足せます。
+
+### 必須
+
+| 用意するもの                                                         | いつまでに      | 無いとどうなるか                                   | 手順                                                                                                      |
+| -------------------------------------------------------------------- | --------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Cloudflare のアカウント・API トークン・D1・キュー 4 つ               | 配る前          | 配れない                                           | [deploy.md](deploy.md) の「置き場」・下の「Worker の環境に置く値」「D1 の表を作る」                       |
+| 秘密の値 4 つ（`wrangler.jsonc` の `secrets.required`）              | 配る前          | 配りが止まる                                       | 下の「秘密の値を置く」                                                                                    |
+| GitHub を読み書きする GitHub App（使えないときだけ、個人のトークン） | 配る前          | 書く資格が無ければ、配りが止まる                   | 下の「見るリポジトリの指し方」「秘密の値を置く」                                                          |
+| GitHub の Webhook                                                    | 影で確かめる前  | 毎時の突き合わせでしか進まない                     | App で受けるなら [app-webhook.md](app-webhook.md)、リポジトリで受けるなら下の「GitHub の Webhook を置く」 |
+| CI のチェックの名前（`CI_CHECK_NAMES`）                              | 影で確かめる前  | 既定の名前のチェックを待ち、期限切れで人の番になる | 下の「入れていないツールを切る」                                                                          |
+| Claude Code の Routine と、起動の口                                  | `live` にする前 | AI が起動せず、Issue は人の番になる                | [live.md](live.md) の 2・[routines.md](../design/routines.md) の「口を登録する手順」                      |
+| 動いている回の生存の知らせ（OpenTelemetry かフックのどちらか）       | `live` にする前 | 動いている回が期限切れになり、出し直される         | 下の「OTLP の受け口を使う」か「フックの知らせを有効にする」                                               |
+
+### 入れていないツールを切る
+
+レビュー役とマージの列は無くても動きますが、**既定は Pullfrog と Mergify を入れている前提**です。入れていないなら、`none` を置いて切ります。
+
+| 入れていないもの       | 置く値                        | 置かないとどうなるか                     | 置くとどうなるか                                                    |
+| ---------------------- | ----------------------------- | ---------------------------------------- | ------------------------------------------------------------------- |
+| Pullfrog（レビュー役） | `REVIEW_CHECK` を `none`      | 来ない合否を待ち、期限切れで人の番になる | CI がすべて通れば Ready にする。別の App を使うなら、その名前を置く |
+| Mergify（マージの列）  | `MERGE_QUEUE_CHECK` を `none` | 閉じて開き直した PR が、人の番になる     | Ready の後は、開き直した PR も人のマージを待つだけになる            |
+
+`CI_CHECK_NAMES` は、ツールの有無に関わらず、そのリポジトリの PR に必ず付くチェックの名前に合わせます。付かない名前が 1 つでもあると、`REVIEW_CHECK` が `none` のときは Ready になりません。
+
+台帳で指すリポジトリは、行の `settings` に書きます（[add-repository.md](add-repository.md) の「台帳に足す」の 2）。環境の値で指すなら `WORKER_VAR_<名前>` に置きます。値の形と、`none` にする前に読む注意は [naming.md](../design/naming.md) にあります。
+
+SonarQube Cloud・Socket は、切る値がありません。そのリポジトリの PR に実際に付いたものだけを待つので、入れていなければ何もしなくて済みます。
+
+### 任意
+
+置かなければ、その機能だけが動きません。
+
+| 足すもの                              | 置かないとどうなるか                                   | 手順                                 |
+| ------------------------------------- | ------------------------------------------------------ | ------------------------------------ |
+| Slack の知らせ                        | 送るはずだった中身を D1 の `slack_notices` に残すだけ  | [slack.md](slack.md)                 |
+| 管理画面                              | 起動の口を GitHub の環境の Secrets で登録する          | [console.md](console.md)             |
+| Issue のラベル付け（Claude API）      | 優先度・危険度・手間のラベルを、人か Pullfrog が付ける | [console.md](console.md) の 9        |
+| Axiom                                 | OpenTelemetry の記録を D1 にだけ残す                   | [axiom.md](axiom.md)                 |
+| Fallow Cloud（実行時カバレッジ）      | 送らない                                               | [fallow.md](fallow.md)               |
+| ブランチの形・元のブランチ・PR の作者 | 既定の値で動く                                         | [naming.md](../design/naming.md)     |
+| 並行の上限・人ごとの起動の口の数      | 既定の値で動く                                         | [routines.md](../design/routines.md) |
+
+名前の全部と使いみちは `src/repository/core/env-names.ts` の `ENV_NAMES` にあります。
+
 ## Worker の環境に置く値（`wrangler.jsonc` の仮の値）
 
 | 項目                          | 今の値                | 置き換える値                                                                                                                         |
@@ -17,13 +64,7 @@ Worker を初めて配るまでに、人が用意するものです。配りそ�
 
 `vars.ROUTINE_FIRE_BETA`（`/fire` に付ける beta のヘッダ。空にすると付けない）と `vars.GITHUB_API_URL` は、そのままで使えます。`vars.DIRECTOR_MODE`（`shadow`）と `vars.ROUTINE_FIRE_URL`（空。既定の口は無い）も、置かなければそのまま配ります（[deploy.md](deploy.md) の「置き場」）。
 
-PR のブランチの形・PR を作るアカウント・元のブランチ・CI のチェックの名前・レビューの合否のチェック・マージの列（`ISSUE_BRANCH`・`ROUTINE_PR_AUTHOR`・`BASE_BRANCH`・`CI_CHECK_NAMES`・`REVIEW_CHECK`・`MERGE_QUEUE_CHECK`。Pullfrog を入れないなら `REVIEW_CHECK` は `none` にし、`CI_CHECK_NAMES` もそのリポジトリの CI に合わせる。Mergify を入れないなら `MERGE_QUEUE_CHECK` は `none`）は、任意の設定の値です。無ければ今の値で動きます。一覧と入れ方は `docs/design/naming.md` にあります（Issue #121）。
-
-並行の上限（人ごとの作業中の上限 `WIP_LIMIT_PER_OWNER`。既定 3・人ごとのリファインメントの上限 `WIP_LIMIT_REFINE_PER_OWNER`。既定 3（Issue #204）・全体の上限 `WIP_LIMIT_TOTAL`。既定は無し）も、任意の設定の値です。人ごとの起動の口（人ごとの秘密の値 `ROUTINE_FIRE_PORTS_<ログイン名>`・1 人の口の数の上限 `FIRE_PORTS_PER_OWNER`。どれも任意）の登録の手順と、回の持ち主の決め方は `docs/design/routines.md` にあります（Issue #125・#128）。
-
 Queues は、`npx wrangler queues create <名前>` で先に作ります。名前は `routines-metrics-fire`（起動の依頼）と `routines-metrics-github-sync`（GitHub への写し）と `routines-metrics-issue-label`（作られた Issue のラベル付け）と `routines-metrics-slack`（人待ちの Slack の知らせ）です。
-
-人待ちの Slack の知らせ（DM と毎時のまとめ。Issue #71）の App の作り方・`SLACK_BOT_TOKEN`（秘密の値）・`SLACK_USERS`・`SLACK_DIGEST_CHANNEL`（変数）の入れ方は、`docs/runbooks/slack.md` にあります。トークンが無い間は Slack を呼ばず、送るはずだった中身を D1 の `slack_notices` に残します。
 
 ### 見るリポジトリの指し方
 
