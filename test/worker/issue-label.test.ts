@@ -302,6 +302,16 @@ describe("Claude API の答えと誤り", () => {
     expect((await run(again, LIVE, { issue: 10 })).retried).toBeGreaterThan(0);
   });
 
+  it("200 でも JSON でない答えは受け直し、答えの断片をログに出さない", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const headers = { "content-type": "application/json" };
+    const w = world({ claude: () => new Response(BODY, { headers }) });
+    expect((await run(w, LIVE, { issue: 12 })).retried).toBeGreaterThan(0);
+    expect(errors.mock.calls.map((call) => call.map(String).join(" ")).join("\n")).not.toContain(
+      BODY.slice(0, 8),
+    );
+  });
+
   it("断ったモデルの書きかけが前に残っていても、代わりのモデルの答えを読む", async () => {
     const content = [
       { type: "text", text: '{"risk":' },

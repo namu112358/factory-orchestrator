@@ -148,8 +148,13 @@ export async function removeClaudeKey(
   if (!isAdmin(env.CONSOLE_ADMINS, who.login)) {
     return refuse(403, "Claude API のキーを消せるのは、管理する人だけです");
   }
-  const done = await env.DB.prepare("DELETE FROM claude_api_keys WHERE account = ?")
-    .bind(account)
-    .run();
-  return { status: 200, body: { removed: done.meta.changes } };
+  try {
+    const done = await env.DB.prepare("DELETE FROM claude_api_keys WHERE account = ?")
+      .bind(account)
+      .run();
+    return { status: 200, body: { removed: done.meta.changes } };
+  } catch (error) {
+    if (missingTable(error)) return refuse(503, NOT_READY);
+    throw error;
+  }
 }

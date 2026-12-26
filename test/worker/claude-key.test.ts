@@ -191,6 +191,7 @@ describe("Claude API のキーの登録", () => {
     try {
       expect((await call("GET")).status).toBe(503);
       expect((await register(API_KEY)).status).toBe(503);
+      expect((await call("DELETE")).status).toBe(503);
     } finally {
       await env.DB.exec("ALTER TABLE claude_api_keys_later RENAME TO claude_api_keys");
     }
