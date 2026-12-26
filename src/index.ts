@@ -9,6 +9,7 @@ import { publishToConsole } from "./dispatch/stored-ports.ts";
 import { forwardPendingSafely } from "./ingest/forward.ts";
 import { handleGithub, handleSignal } from "./ingest/ingest.ts";
 import { recordRejection, reject, rejectJson } from "./ingest/rejection.ts";
+import { watchDeploy } from "./reconcile/deploy-watch.ts";
 import { recordReconcile, runReconcile } from "./reconcile/reconcile.ts";
 import { queueKind } from "./repository/core/queues.ts";
 import { scopedRoute } from "./repository/core/registry.ts";
@@ -205,7 +206,8 @@ export default withCoverage({
 
   /**
    * 毎時: 表ごとの rowid の最大を読み（1 日の書き込みの見積もりの目印。src/d1/d1-usage.ts）、対象のリポジトリごとに、
-   * 渡し直し・突き合わせ・人待ちのまとめを回す（runHourly）。1 つのリポジトリで落ちても、ほかのリポジトリは続ける
+   * 渡し直し・突き合わせ・人待ちのまとめを回す（runHourly）。1 つのリポジトリで落ちても、ほかのリポジトリは続ける。終わりに、配った後に
+   * 失敗が増えていないかを見る（src/reconcile/deploy-watch.ts）
    */
   async scheduled(controller, given): Promise<void> {
     const env = await withStoredApp(given, controller.scheduledTime);
@@ -228,6 +230,11 @@ export default withCoverage({
         reportCaughtError(error, "scheduled");
       },
     );
+    // この回の突き合わせの記録も比べるので、最後に見る
+    await watchDeploy(env, Date.now()).catch((error: unknown) => {
+      console.error("配った後の見張りができませんでした", error);
+      reportCaughtError(error, "scheduled");
+    });
   },
 
   /**

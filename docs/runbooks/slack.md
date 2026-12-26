@@ -35,6 +35,7 @@ Issue が人の番に入ったら、対応する人に DM を送ります。1 �
   - 割合は切り捨ての百分率です。数え方・上限の既定と出どころは [director.md](../design/director.md) の「オーケストレーターの読み書きの行の数え」にあります。
   - この行だけでは、まとめを出しません（下の「送る・送らない」は変えない）。オーケストレーターの数えを読めなかったときは、行を足さずにまとめを出します。
 
+- **配った後に失敗が増えた知らせ**: まとめと同じチャンネルに、配布ごとに 1 度だけ出します（[worker.md](../design/worker.md) の「配った後の見張り」）。チャンネルとトークンの設定はまとめと同じで、足す設定はありません。`slack_notices` には `kind` が `digest`、`reason` が `deploy` の行で残します（`kind` を足すには、CHECK のために表の作り直しが要るため）。
 - **送る・送らない**: 人の番・Approve 待ち・待ちの列の**どれか**が 1 件以上なら送ります。3 つとも 0 件なら送りません（`runDigest` の答えは `empty`）。作業中の本数だけがあるときも送りません。
 - **どのアカウントも休みになった知らせ**（Issue #326）: ある人（持ち主）の口のアカウントが、どれも使用量の上限で休みになったとき（[routines.md](../design/routines.md) の「使用量の上限で休んだアカウントの口を飛ばす」）、その人に DM を 1 回だけ送ります（文は「起動の口のアカウントが、どれも使用量の上限で休みになりました」と、いちばん早く休みが解ける時刻。時刻は Slack の日時の書き方で、読む人の時間帯で出る）。
   - **いつ**: オーケストレーターがアカウントを休ませた直後に、その持ち主の口の帳面のアカウントが、どれも休みの行（`account_rests`）を持つかを見ます（`src/dispatch/core/account-rest.ts` の `allAccountsResting`）。休みの終わりを過ぎて試している最中のアカウントも、行が消える（試した回で取れて休みが解ける）までは休みとして数えます。`account` を書いていない口が 1 つでもある人は、全部休みになりません。
@@ -93,21 +94,21 @@ DM は、次の形のコメントから問いと選択肢を読んで並べま�
 
 1 通を 1 行に残します。文面・題・トークンは残しません。
 
-| 列            | 中身                                                                                                                                                  |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `kind`        | `dm`・`digest`・`rest`（どのアカウントも休みになった知らせ。Issue #326）                                                                              |
-| `issue`       | DM の Issue の番号（`digest`・`rest` は NULL）                                                                                                        |
-| `count`       | まとめの件数（人の番と Approve 待ちの合計）                                                                                                           |
-| `slack_id`    | 宛先の Slack の ID（DM は利用者・まとめはチャンネル。送らなかったときは NULL）                                                                        |
-| `reason`      | DM の理由（`answer`・`help`・`expired`・`fire`・`pr-closed`・`reopened`・`gate-missing`・`pr-merged`・`approve`・`interactive`・`other`・`approval`） |
-| `result`      | `sent`・`skipped`・`retry`・`gave-up`（NULL は送っている途中）                                                                                        |
-| `detail`      | `skipped` の理由（`not-live`・`no-token`・`left`・`bad-slack-users`・`no-slack-user`・`no-channel`・`closed`・`github`）                              |
-| `http_status` | 最後に受けた Slack の応答の状態                                                                                                                       |
-| `slack_error` | Slack の答えの `error` の語                                                                                                                           |
-| `channel`     | 送った人の番の DM の会話の ID（後から DM を書き換えるため。`digest`・`rest`・答えに無いときは NULL）                                                  |
-| `ts`          | 送った人の番の DM の時刻の印（`channel` と同じ）                                                                                                      |
-| `attempts`    | Slack を呼んだ回数                                                                                                                                    |
-| `at`          | 結果が決まった時刻                                                                                                                                    |
+| 列            | 中身                                                                                                                                                                                           |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kind`        | `dm`・`digest`・`rest`（どのアカウントも休みになった知らせ。Issue #326）                                                                                                                       |
+| `issue`       | DM の Issue の番号（`digest`・`rest` は NULL）                                                                                                                                                 |
+| `count`       | まとめの件数（人の番と Approve 待ちの合計）                                                                                                                                                    |
+| `slack_id`    | 宛先の Slack の ID（DM は利用者・まとめはチャンネル。送らなかったときは NULL）                                                                                                                 |
+| `reason`      | DM の理由（`answer`・`help`・`expired`・`fire`・`pr-closed`・`reopened`・`gate-missing`・`pr-merged`・`approve`・`interactive`・`other`・`approval`）。配った後に失敗が増えた知らせは `deploy` |
+| `result`      | `sent`・`skipped`・`retry`・`gave-up`（NULL は送っている途中）                                                                                                                                 |
+| `detail`      | `skipped` の理由（`not-live`・`no-token`・`left`・`bad-slack-users`・`no-slack-user`・`no-channel`・`closed`・`github`）                                                                       |
+| `http_status` | 最後に受けた Slack の応答の状態                                                                                                                                                                |
+| `slack_error` | Slack の答えの `error` の語                                                                                                                                                                    |
+| `channel`     | 送った人の番の DM の会話の ID（後から DM を書き換えるため。`digest`・`rest`・答えに無いときは NULL）                                                                                           |
+| `ts`          | 送った人の番の DM の時刻の印（`channel` と同じ）                                                                                                                                               |
+| `attempts`    | Slack を呼んだ回数                                                                                                                                                                             |
+| `at`          | 結果が決まった時刻                                                                                                                                                                             |
 
 ## 持ち主がすること
 

@@ -7,6 +7,7 @@ import { readToken, type WriteTokenEnv } from "../github/read-token.ts";
 import { routePrefix } from "../repository/core/registry.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import { directorOf } from "../repository/scope.ts";
+import { type DeployNotice, deployText } from "./core/deploy-notice.ts";
 import { reconcileWindow } from "./core/reconcile-window.ts";
 import {
   classifySlack,
@@ -423,14 +424,15 @@ async function handleDm(
   else message.retry({ delaySeconds: delay });
 }
 
-/** 影・トークンかチャンネルが無いときは、送らずに件数だけを残す */
-async function handleDigest(
+/** まとめのチャンネルに送る。影・トークンかチャンネルが無いときは、送らずに件数だけを残す */
+async function sendToChannel(
   message: Message<unknown>,
-  notice: DigestNotice,
+  row: Pick<NoticeRow, "id" | "count" | "reason">,
+  text: () => string,
   env: SlackEnv,
   d: SlackDeps,
 ): Promise<void> {
-  const base = { id: notice.id, kind: "digest" as const, count: digestCount(notice) };
+  const base = { ...row, kind: "digest" as const };
   const skip = async (detail: string) => {
     await recordSkipped(env, base, detail, d.now());
     message.ack();
@@ -440,22 +442,38 @@ async function handleDigest(
   if (!token) return skip("no-token");
   const channel = digestChannel(env.SLACK_DIGEST_CHANNEL);
   if (!channel) return skip("no-channel");
-  const text = digestText(
-    notice,
-    parseSlackUsers(env.SLACK_USERS),
-    env.GITHUB_REPOSITORY ?? "",
-    notice.at,
-  );
   const sent = await sendOne(
     env,
     token,
     { ...base, slackId: channel },
-    { text },
+    { text: text() },
     message.attempts,
     d,
   );
   if (sent.kind === "retry") message.retry({ delaySeconds: sent.delaySeconds });
   else message.ack();
+}
+
+function handleDigest(
+  message: Message<unknown>,
+  notice: DigestNotice,
+  env: SlackEnv,
+  d: SlackDeps,
+): Promise<void> {
+  const text = () =>
+    digestText(notice, parseSlackUsers(env.SLACK_USERS), env.GITHUB_REPOSITORY ?? "", notice.at);
+  return sendToChannel(message, { id: notice.id, count: digestCount(notice) }, text, env, d);
+}
+
+/** slack_notices の kind は CHECK で限られ、足すには表の作り直しが要るので、digest の行に理由を付けて見分ける */
+function handleDeploy(
+  message: Message<unknown>,
+  notice: DeployNotice,
+  env: SlackEnv,
+  d: SlackDeps,
+): Promise<void> {
+  const row = { id: notice.id, count: notice.worsened.length, reason: "deploy" };
+  return sendToChannel(message, row, () => deployText(notice), env, d);
 }
 
 /** 行の id は知らせの ID（休みのひと続きごと）なので、配り直しでも 2 通にしない */
@@ -509,6 +527,7 @@ export async function handleSlackBatch(
     try {
       if (notice.kind === "dm") await handleDm(message, notice, env, d, director);
       else if (notice.kind === "rest") await handleRest(message, notice, env, d);
+      else if (notice.kind === "deploy") await handleDeploy(message, notice, env, d);
       else await handleDigest(message, notice, env, d);
     } catch (error) {
       // D1・オーケストレーターに届かない。受け直しの上限なら、キューが黙って捨てる前に、何を捨てたかをログに残して受け取る
