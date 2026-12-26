@@ -95,14 +95,20 @@ export async function watchedScopes<E extends ScopeEnv & Queues>(env: E): Promis
     );
 }
 
-/** リポジトリごとに順に回す。1 つのリポジトリで落ちても、ほかのリポジトリは続ける */
+/**
+ * リポジトリごとに順に回す。1 つのリポジトリで落ちても、ほかのリポジトリは続ける。
+ * skip: 別の Worker が受け持つリポジトリか（src/github/other-account.ts）。環境変数のリポジトリには聞かない
+ */
 export async function eachWatched<E extends ScopeEnv & Queues>(
   env: E,
   run: (scoped: Scoped<E>) => Promise<void>,
   failed: (repository: string, error: unknown) => void,
+  skip: (repository: string) => Promise<boolean> = () => Promise.resolve(false),
 ): Promise<void> {
   for (const scoped of await watchedScopes(env)) {
+    const own = (scoped.directorName ?? OWN_DIRECTOR) === OWN_DIRECTOR;
     try {
+      if (!own && (await skip(scoped.GITHUB_REPOSITORY ?? ""))) continue;
       await run(scoped);
     } catch (error) {
       failed(scoped.GITHUB_REPOSITORY ?? "", error);
