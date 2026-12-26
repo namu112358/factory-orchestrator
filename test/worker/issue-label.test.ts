@@ -233,6 +233,31 @@ describe("Issue のラベル付け", () => {
     expect(await row()).toMatchObject({ result: "written", calls: 1 });
   });
 
+  it("24 時間の上限に達したら聞かない。過ぎれば、また聞く。ほかのリポジトリの分は数えない", async () => {
+    const over = { ...LIVE, ISSUE_LABEL_DAILY_LIMIT: "1" };
+    await run(world(), over, { issue: 1 });
+    const second = world();
+    expect(await run(second, over, { issue: 2 })).toEqual(DONE);
+    expect(second.asked()).toEqual([]);
+    expect(await row(2)).toMatchObject({ result: "over-limit", calls: 0 });
+    const elsewhere = world();
+    await run(elsewhere, { ...over, GITHUB_REPOSITORY: "acme/two" }, { issue: 3 });
+    expect(elsewhere.asked()).toHaveLength(1);
+    const nextDay = world();
+    await run(nextDay, over, { issue: 4, now: NOW + 25 * 60 * 60 * 1000 });
+    expect(nextDay.asked()).toHaveLength(1);
+  });
+
+  it("設定したモデルで聞く。Haiku には、別のモデルに回す指定を付けない", async () => {
+    const w = world();
+    await run(w, { ...LIVE, ISSUE_LABEL_MODEL: "claude-haiku-5-5" });
+    const [asked] = w.asked();
+    expect(asked?.body.model).toBe("claude-haiku-5-5");
+    expect(asked?.body.fallbacks).toBeUndefined();
+  });
+});
+
+describe("Claude API の答えと誤り", () => {
   it("Claude API の上限は Retry-After を待って受け直し、続けばあきらめる", async () => {
     const limited = world({ claude: failed(429, { "retry-after": "600" }) });
     expect(await run(limited)).toEqual({ acked: false, retried: 600 });
@@ -291,29 +316,6 @@ describe("Issue のラベル付け", () => {
     const w = world({ claude: () => answered({ content, model: "claude-opus-4-8" }) });
     expect(await run(w, LIVE, { issue: 11 })).toEqual(DONE);
     expect(w.added()).not.toEqual([]);
-  });
-
-  it("24 時間の上限に達したら聞かない。過ぎれば、また聞く。ほかのリポジトリの分は数えない", async () => {
-    const over = { ...LIVE, ISSUE_LABEL_DAILY_LIMIT: "1" };
-    await run(world(), over, { issue: 1 });
-    const second = world();
-    expect(await run(second, over, { issue: 2 })).toEqual(DONE);
-    expect(second.asked()).toEqual([]);
-    expect(await row(2)).toMatchObject({ result: "over-limit", calls: 0 });
-    const elsewhere = world();
-    await run(elsewhere, { ...over, GITHUB_REPOSITORY: "acme/two" }, { issue: 3 });
-    expect(elsewhere.asked()).toHaveLength(1);
-    const nextDay = world();
-    await run(nextDay, over, { issue: 4, now: NOW + 25 * 60 * 60 * 1000 });
-    expect(nextDay.asked()).toHaveLength(1);
-  });
-
-  it("設定したモデルで聞く。Haiku には、別のモデルに回す指定を付けない", async () => {
-    const w = world();
-    await run(w, { ...LIVE, ISSUE_LABEL_MODEL: "claude-haiku-5-5" });
-    const [asked] = w.asked();
-    expect(asked?.body.model).toBe("claude-haiku-5-5");
-    expect(asked?.body.fallbacks).toBeUndefined();
   });
 });
 
