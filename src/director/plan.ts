@@ -7,9 +7,10 @@
  */
 import type { FireRequest, LabelSync, ReadyRequest } from "../dispatch/core/dispatch.ts";
 import type { OwnerAnswer } from "../dispatch/core/owner.ts";
+import type { DoneInput } from "../dispatch/core/run.ts";
 import { LABELS } from "../flow/core/labels.ts";
 import { AI_DEADLINE_MS, START_DEADLINE_MS } from "../flow/core/rules.ts";
-import type { DoneOutcome, Job, TurnEvent } from "../flow/core/types.ts";
+import type { Job, TurnEvent } from "../flow/core/types.ts";
 import type { CurrentRun } from "../github/core/pulls.ts";
 import { readObserved, type ObservedRead, type ReadEnv } from "../github/observe.ts";
 import type { QueueStats } from "../slack/core/slack.ts";
@@ -34,6 +35,7 @@ import {
 import type { Ledger, WaitRow } from "./core/plan.ts";
 import { PlanDecide, planLimits } from "./plan-decide.ts";
 import type { PlanHost } from "./plan-host.ts";
+import { assessmentWritten, settleAssessment } from "./plan-labels.ts";
 import { initPlanTables, issueRow, type IssueRow, loadLedger, saveLedger } from "./plan-store.ts";
 import { dropTouch } from "./plan-touch.ts";
 import {
@@ -483,9 +485,17 @@ export class PlanEngine {
 
   /**
    * `/done`。stale: 回が無い・もう終わった・新しい回がある。整えの回の終わりなら、そのラベル（refinedLabels）を 1 度だけ書く
-   * （次の見直しのラベルの書き込みに足す）
+   * （次の見直しのラベルの書き込みに足す）。見立ては、まだ確定していなければ確定する
    */
-  finish(issue: number, run: number, outcome: DoneOutcome, now: number): boolean {
+  finish(
+    {
+      issue,
+      run,
+      outcome,
+      assessment,
+    }: Pick<DoneInput, "issue" | "run" | "outcome" | "assessment">,
+    now: number,
+  ): boolean {
     this.ensure(issue);
     const got = finished(this.load(issue), run, outcome, now);
     if (got.stale) return false;
@@ -494,6 +504,7 @@ export class PlanEngine {
     if (adding !== null) {
       this.sql.exec("UPDATE plan_issues SET mode_add = ? WHERE issue = ?", adding, issue);
     }
+    settleAssessment(this.sql, issue, assessment, now);
     if (outcome === "refined-interactive") {
       this.sql.exec("UPDATE plan_issues SET note_run = ? WHERE issue = ?", run, issue);
     }
@@ -593,6 +604,7 @@ export class PlanEngine {
         sync.issue,
       );
     }
+    assessmentWritten(this.sql, sync);
     this.signal(sync.issue, "label-written", true, now);
   }
 
