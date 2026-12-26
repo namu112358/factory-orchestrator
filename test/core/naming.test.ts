@@ -268,7 +268,7 @@ describe("claimTools（手順書に渡すツールの名前）", () => {
 
   it("使わない役は null", () => {
     assert.deepEqual(toolsOf({ REVIEW_CHECK: "none", MERGE_QUEUE_CHECK: "none" }), {
-      ci: ["check"],
+      ci: ["check", "pr-title"],
       review: null,
       queue: null,
     });
