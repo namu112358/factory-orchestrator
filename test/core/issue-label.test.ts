@@ -21,6 +21,7 @@ import {
   storedAnswer,
 } from "../../src/dispatch/core/issue-label.ts";
 import { ASSESSABLE } from "../../src/flow/core/assessment.ts";
+import { childMarker } from "../../src/flow/core/split.ts";
 import { issueLabelRequestOf } from "../../src/github/core/issue-label-request.ts";
 
 const read = (path: string): string =>
@@ -35,6 +36,16 @@ describe("issueLabelRequestOf（受け口が積む頼み）", () => {
     assert.equal(issueLabelRequestOf("issues", { ...payload, action: "edited" }), null);
     assert.equal(issueLabelRequestOf("pull_request", payload), null);
     assert.equal(issueLabelRequestOf("issues", { action: "opened" }), null);
+  });
+
+  it("分割で作った子は積まない。印を途中で引いただけの Issue は積む", () => {
+    const opened = (body: string | null) =>
+      issueLabelRequestOf("issues", { action: "opened", issue: { number: 7, body } });
+    const mark = childMarker(3, "plan-1", "a");
+    assert.equal(opened(`${mark}\n#3 を分けた Issue です。`), null);
+    for (const body of [`> ${mark}`, "", null]) {
+      assert.deepEqual(opened(body), { kind: "issue-label", issue: 7 });
+    }
   });
 });
 
