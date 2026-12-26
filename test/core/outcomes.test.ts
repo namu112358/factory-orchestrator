@@ -81,7 +81,9 @@ describe("マージした PR のその後を、本文の参照から読む", () 
   });
 
   it("コードの囲みの後の行は読む", () => {
-    assert.deepEqual(ofPull("```\nx\n```\n原因: #10")?.targets, [{ kind: "caused-fix", pr: 10 }]);
+    for (const code of ["```\nx\n```", "```x```"]) {
+      assert.deepEqual(ofPull(`${code}\n原因: #10`)?.targets, [{ kind: "caused-fix", pr: 10 }]);
+    }
   });
 
   it("マージされずに閉じた・土台でないブランチに入った・fork の PR と、閉じる前の PR は読まない", () => {

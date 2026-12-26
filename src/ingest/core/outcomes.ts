@@ -20,7 +20,8 @@ const CAUSE = /^原因[:：]\s*#(\d{1,9})$/u;
 const REVERTS = /^Reverts (?:([\w.-]+\/[\w.-]+))?#(\d{1,9})$/u;
 /** `git revert` が書く形。マージの commit を戻すと、後ろに「, reversing changes made to …」が続く */
 const REVERTS_COMMIT = /^This reverts commit ([0-9a-f]{40})\b/u;
-const FENCE = /^ {0,3}(`{3,}|~{3,})/u;
+/** 1 行で閉じる「```x```」は囲みの始まりにしない */
+const FENCE = /^ {0,3}(`{3,}(?!.*`)|~{3,})/u;
 
 /** 例として書いた参照を拾わないよう、隠しコメントとコードの囲みを除く（引用・字下げは、行の頭の形が合わないので残らない） */
 function proseLines(body: string): string[] {
