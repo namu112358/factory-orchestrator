@@ -1,16 +1,18 @@
-// レビュー役の返事を、factory-orchestrator の .claude/hooks/prereview-record.mjs にそのまま渡すプラグイン。
-// プロジェクトのクラウドのスレッドは、リポジトリの settings.json のフックを動かさない（https://code.claude.com/docs/en/claude-projects）。
-// 合否の読み取りと記録はリポジトリ側だけが持つ。リポジトリの外（claude.ai のアカウント）に置かれるので、ここから import しない。
+// リポジトリの .claude/settings.json のフックを、プロジェクトのクラウドのスレッドで代わりに動かすプラグイン。
+// スレッドは、リポジトリの settings.json のフックを動かさない（https://code.claude.com/docs/en/claude-projects）。
+// どのフックを動かすかは settings.json だけが持つ。リポジトリの外（claude.ai のアカウント）に置かれるので、ここから import しない。
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const RECORDER = ".claude/hooks/prereview-record.mjs";
-/** ほかのリポジトリに同じ名前のファイルがあっても、動かさない */
+const SETTINGS = ".claude/settings.json";
+/** ほかのリポジトリの設定は動かさない */
 const REPOSITORY = /[/:]namu112358\/factory-orchestrator(?:\.git)?$/u;
 const HEAD = /head=([0-9a-f]{40})\s*$/u;
+/** フックが道具の使用を断る終了コード（https://code.claude.com/docs/en/hooks-reference） */
+const DENY = 2;
 
 /**
  * @param {string} dir
@@ -31,20 +33,20 @@ const withChildren = (dir) => [
 
 /**
  * @param {string} dir
- * @param {string} head
- * @returns {string | null} dir が、見せた commit を持つ clone の中なら、その一番上
+ * @param {string | null} head
+ * @returns {string | null} dir がこのリポジトリの clone の中（head があれば、その commit も持つ）なら、その一番上
  */
 export function repositoryAt(dir, head) {
   const top = git(dir, ["rev-parse", "--show-toplevel"]);
-  if (top === null || !existsSync(join(top, RECORDER))) return null;
+  if (top === null || !existsSync(join(top, SETTINGS))) return null;
   if (!REPOSITORY.test(git(top, ["remote", "get-url", "origin"]) ?? "")) return null;
-  return git(top, ["cat-file", "-e", `${head}^{commit}`]) === null ? null : top;
+  return head === null || git(top, ["cat-file", "-e", `${head}^{commit}`]) !== null ? top : null;
 }
 
 /**
  * スレッドは clone の 1 つ上で始まるので、すぐ下も探す
  * @param {string[]} starts
- * @param {string} head
+ * @param {string | null} head
  */
 function findRepository(starts, head) {
   for (const dir of starts.filter((start) => existsSync(start)).flatMap(withChildren)) {
@@ -54,7 +56,10 @@ function findRepository(starts, head) {
   return null;
 }
 
-/** @param {any} input */
+/**
+ * レビュー役が見た commit。同じリポジトリの clone がいくつもあるとき、見せた clone に記録するため
+ * @param {any} input
+ */
 export function headOf(input) {
   if (input.agent_type !== "prereview") return null;
   const text = input.last_assistant_message ?? input.tool_input?.message;
@@ -72,31 +77,53 @@ const runsRepositoryHooks = (root, env) =>
   realpathSync(env.CLAUDE_PROJECT_DIR ?? "") === realpathSync(root);
 
 /**
+ * @param {string | undefined} matcher
+ * @param {any} input
+ */
+function matches(matcher, input) {
+  if (matcher === undefined || matcher === "" || matcher === "*") return true;
+  const subject = input.hook_event_name === "SubagentStop" ? input.agent_type : input.tool_name;
+  return new RegExp(`^(?:${matcher})$`, "u").test(String(subject));
+}
+
+/**
+ * @param {string} root
+ * @param {any} input
+ * @returns {{ command: string, timeout: number }[]}
+ */
+function hooksFor(root, input) {
+  const { hooks } = JSON.parse(readFileSync(join(root, SETTINGS), "utf8"));
+  return (hooks?.[input.hook_event_name] ?? []).flatMap((/** @type {any} */ group) =>
+    matches(group.matcher, input) ? group.hooks : [],
+  );
+}
+
+/**
  * @param {string} raw フックの標準入力
  * @param {Record<string, string | undefined>} env
+ * @returns {number} 終了コード（断るフックがあれば、残りを動かさずに断る）
  */
 export function forward(raw, env = process.env) {
   const input = JSON.parse(raw);
-  const head = headOf(input);
-  if (head === null) return;
-  const root = findRepository([input.cwd ?? "", env.CLAUDE_PROJECT_DIR ?? ""], head);
-  if (root === null) {
-    process.stderr.write(`prereview-bridge: ${head.slice(0, 7)} を持つ clone が見つからない\n`);
-    return;
+  const root = findRepository([input.cwd ?? "", env.CLAUDE_PROJECT_DIR ?? ""], headOf(input));
+  if (root === null || runsRepositoryHooks(root, env)) return 0;
+  for (const { command, timeout } of hooksFor(root, input)) {
+    const { status } = spawnSync("/bin/sh", ["-c", command], {
+      cwd: existsSync(input.cwd ?? "") ? input.cwd : root,
+      input: raw,
+      stdio: ["pipe", "inherit", "inherit"],
+      env: { ...env, CLAUDE_PROJECT_DIR: root },
+      timeout: timeout * 1000,
+    });
+    if (status === DENY) return DENY;
   }
-  if (runsRepositoryHooks(root, env)) return;
-  spawnSync(process.execPath, [join(root, RECORDER)], {
-    cwd: root,
-    input: raw,
-    stdio: ["pipe", "ignore", "inherit"],
-    env: { ...env, CLAUDE_PROJECT_DIR: root },
-  });
+  return 0;
 }
 
 async function main() {
   let raw = "";
   for await (const chunk of process.stdin) raw += chunk;
-  forward(raw);
+  process.exitCode = forward(raw);
 }
 
 if (import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
