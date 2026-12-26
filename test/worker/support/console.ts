@@ -293,6 +293,29 @@ export async function seed(): Promise<void> {
   )
     .bind(portKey.keyId, portKey.publicJwk)
     .run();
+  await arrive(["check", "github-actions"], ["pullfrog-approval", "pullfrog"], [QUEUE, "mergify"]);
+}
+
+export const QUEUE = "Mergify Merge Queue";
+
+/** PR に届いたチェック（名前と App）を、書いたものだけにする */
+export async function arrive(...checks: (readonly [name: string, app: string])[]): Promise<void> {
+  await clearPulls();
+  const row = [REPOSITORY, 1] as const;
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO pull_requests (repository, pr) VALUES (?, ?)").bind(...row),
+    ...checks.map(([name, app]) =>
+      env.DB.prepare(
+        "INSERT INTO check_results (repository, pr, name, app_slug, completed_at) VALUES (?, ?, ?, ?, ?)",
+      ).bind(...row, name, app, NOW),
+    ),
+  ]);
+}
+
+export async function clearPulls(): Promise<void> {
+  await env.DB.exec("DELETE FROM pull_requests");
+  await env.DB.exec("DELETE FROM check_results");
+  await env.DB.exec("DELETE FROM reviews");
 }
 
 export async function cleanConsole(): Promise<void> {
@@ -305,6 +328,7 @@ export async function cleanConsole(): Promise<void> {
   await env.DB.exec("DELETE FROM fire_ports");
   await env.DB.exec("DELETE FROM fire_port_keys");
   await env.DB.exec("DELETE FROM worker_status");
+  await clearPulls();
   await env.DB.exec("DELETE FROM repository_mode_changes");
   await env.DB.prepare("DELETE FROM repositories WHERE repository = ?").bind(REPOSITORY).run();
 }

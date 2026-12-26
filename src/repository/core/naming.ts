@@ -44,6 +44,13 @@ export type NamingVars = {
   MERGE_QUEUE_FAILED_TITLES?: string | undefined;
 };
 
+/** 管理画面が、推奨するツールの動きを読むのに使う設定。本体の Worker が、環境の値を毎時の様子に入れる */
+export const TOOL_SETTINGS = [
+  "CI_CHECK_NAMES",
+  "REVIEW_CHECK",
+  "MERGE_QUEUE_CHECK",
+] as const satisfies readonly (keyof NamingVars)[];
+
 const DEFAULT_BRANCH = "claude/issue-{issue}";
 const DEFAULT_BASE_BRANCH = "main";
 

@@ -36,6 +36,8 @@ const factsSchema = v.object({
   default_ports: v.optional(v.boolean(), false),
   env_ports: v.optional(v.boolean(), false),
   url: v.optional(v.string(), ""),
+  /** ツールの名前の設定（TOOL_SETTINGS）のうち、環境の値に置いたもの */
+  tools: v.optional(v.fallback(v.record(v.string(), v.string()), {}), {}),
 });
 
 type WorkerFacts = v.InferOutput<typeof factsSchema>;
