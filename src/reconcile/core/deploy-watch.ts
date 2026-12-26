@@ -53,32 +53,39 @@ export type Tally = {
   badSubjects: number;
 };
 
+/** 失敗が、たまたまと見分けられるだけあるか */
+const isClear = (after: Tally): boolean =>
+  after.bad >= MIN_BAD && after.badHours >= MIN_BAD_HOURS && after.badSubjects >= MIN_BAD_SUBJECTS;
+
+type Side = Worsened["before"];
+
+const rateRose = (before: Side, after: Side): boolean =>
+  before.total >= MIN_BEFORE &&
+  after.bad / after.total - before.bad / before.total >= MIN_RATE_RISE;
+
+const paceRose = (before: Side, after: Side, hoursAfter: number): boolean =>
+  after.bad / hoursAfter >= (MIN_PACE_RISE * before.bad * HOUR_MS) / BASELINE_MS;
+
 /** 配った後に、はっきり悪くなったものだけを返す。記録が足りず比べられないものは入れない */
 export function worsenedChecks(
   tallies: readonly Tally[],
   watch: Pick<DeployWatch, "deployedAt">,
   now: number,
 ): Worsened[] {
-  const side = (check: DeployCheck, after: boolean) =>
-    tallies.find((t) => t.check === check && t.after === after);
+  const beforeOf = (check: DeployCheck): Side => {
+    const found = tallies.find((t) => t.check === check && !t.after);
+    return { total: found?.total ?? 0, bad: found?.bad ?? 0 };
+  };
   const hoursAfter = Math.max(1, (now - watch.deployedAt) / HOUR_MS);
   // 渡せなかった出来事だけでは、配る前に動いていたかが分からない。毎時の突き合わせの記録で確かめる
-  const ranBefore = (side("reconcile", false)?.total ?? 0) >= MIN_BEFORE;
+  const ranBefore = beforeOf("reconcile").total >= MIN_BEFORE;
 
-  return tallies.flatMap((after) => {
-    if (!after.after) return [];
-    if (after.bad < MIN_BAD) return [];
-    if (after.badHours < MIN_BAD_HOURS || after.badSubjects < MIN_BAD_SUBJECTS) return [];
-    const found = side(after.check, false);
-    const before = { total: found?.total ?? 0, bad: found?.bad ?? 0 };
-    const worse =
-      after.check === "inbox"
-        ? ranBefore &&
-          after.bad / hoursAfter >= (MIN_PACE_RISE * before.bad * HOUR_MS) / BASELINE_MS
-        : before.total >= MIN_BEFORE &&
-          after.bad / after.total - before.bad / before.total >= MIN_RATE_RISE;
-    return worse
-      ? [{ check: after.check, before, after: { total: after.total, bad: after.bad } }]
-      : [];
-  });
+  return tallies
+    .filter((tally) => tally.after && isClear(tally))
+    .map(({ check, total, bad }) => ({ check, before: beforeOf(check), after: { total, bad } }))
+    .filter(({ check, before, after }) =>
+      check === "inbox"
+        ? ranBefore && paceRose(before, after, hoursAfter)
+        : rateRose(before, after),
+    );
 }
