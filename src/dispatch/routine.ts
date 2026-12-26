@@ -12,7 +12,7 @@ import { type EvidenceResult, headFitsIssue, prCreator } from "./core/open-pull.
 import { type OwnerAnswer, parseOwnerInput } from "./core/owner.ts";
 import { type DoneInput, parseClaimInput, parseDoneInput } from "./core/run.ts";
 import { defaultDeps, type Deps } from "./deps.ts";
-import { openPull, type OpenPullEnv } from "./open-pull.ts";
+import { openPull, type OpenedPull, type OpenPullEnv } from "./open-pull.ts";
 import { recordAssignment } from "./pull-people.ts";
 import { proposeSplit } from "./split-propose.ts";
 
@@ -158,19 +158,26 @@ async function openPullForDone(
     base: naming.baseBranch,
     assignee,
   });
-  if (opened.ok) {
-    if (assignee !== null && opened.assignment !== undefined) {
-      await recordAssignment(
-        env,
-        deps,
-        { issue: input.issue, pr: opened.number, assignee },
-        opened.assignment,
-      );
-    }
-    return { pull_request: opened.number, evidence: opened.evidence };
-  }
-  console.error("AI の PR を作れませんでした", { issue: input.issue, reason: opened.reason });
+  return opened.ok
+    ? recordOpened(opened, { issue: input.issue, assignee }, env, deps)
+    : pullFailed(input.issue, opened.reason);
+}
+
+function pullFailed(issue: number, reason: string): Response {
+  console.error("AI の PR を作れませんでした", { issue, reason });
   return json({ error: "PR を作れませんでした", reason: "pr-create-failed" }, 502);
+}
+
+async function recordOpened(
+  { number: pr, assignment, evidence }: OpenedPull,
+  { issue, assignee }: { issue: number; assignee: string | null },
+  env: Env,
+  deps: Deps,
+): Promise<Opened> {
+  if (assignee !== null && assignment !== undefined) {
+    await recordAssignment(env, deps, { issue, pr, assignee }, assignment);
+  }
+  return { pull_request: pr, evidence };
 }
 
 /**

@@ -27,7 +27,7 @@ export type OpenPullEnv = PrAppEnv & { GITHUB_API_URL?: string };
  * assignment: 担当者を足した結果（足す人を渡したときだけ）。status は GitHub の答え（届かなければ 0）
  * evidence: 証拠を PR の Artifacts に置いた結果（渡されたときだけ）
  */
-type OpenedPull = {
+export type OpenedPull = {
   ok: true;
   number: number;
   assignment?: { status: number; assigned: boolean };
