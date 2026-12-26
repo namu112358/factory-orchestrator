@@ -12,6 +12,8 @@
 --   cost_from    費用の出どころ。runs: 自動の回・sessions: 人と進めたセッション・both: 両方・
 --                no-otel: 自動の回が積んだ PR だが、OTel の記録が無い・unlinked: 回にもセッションにも結べない（OTel の値を置いていない環境、
 --                POST /pull を通さずに作った PR、記録を始める前の PR）
+--   missing_runs その Issue で取られた回のうち、OTel の記録が無いものの数。1 以上なら、cost_usd は実際より安い（人のセッションの分は、
+--                欠けていても分からない）
 --   fix_runs     その PR に commit を積んだ、直しの回（fix）の数
 --   reverted・caused_fix
 --                マージから 14 日の内に、戻された・直しの原因と指された（1）。書き漏れは入らない（docs/design/records.md）
@@ -22,6 +24,8 @@
 --      n 等分する。まだどの PR もマージしていない Issue の費用は、どの行にも出ない。
 --   2. 人と進めたセッションの費用も、作った PR の数で等分してある（queries/session-costs.sql）。
 --   3. 版の PR（release-please）は除く。
+--   4. 戻された・直しを生んだの記録を始める（0043 を当てる）前にマージした PR は、指したものが残っていないことがある。その行の
+--      reverted・caused_fix の 0 は「何も起きなかった」とは読めない。
 WITH
 span(ms) AS (VALUES (14 * 86400000)),
 merged AS (
@@ -55,13 +59,16 @@ labels AS (
     ON t.repository = m.repository AND t.issue = m.issue AND t.received_at <= m.merged_at
 ),
 issue_costs AS (
-  SELECT repository, issue, SUM(cost_usd) AS cost_usd
+  SELECT
+    repository,
+    issue,
+    SUM(CASE WHEN api_requests > 0 THEN cost_usd END) AS cost_usd,
+    SUM(claimed_at IS NOT NULL AND api_requests = 0) AS missing_runs
   FROM run_costs
-  WHERE api_requests > 0
   GROUP BY repository, issue
 ),
 auto_costs AS (
-  SELECT m.repository, m.pr,
+  SELECT m.repository, m.pr, c.missing_runs,
     c.cost_usd / COUNT(*) OVER (PARTITION BY m.repository, m.issue) AS cost_usd
   FROM merged AS m
   JOIN issue_costs AS c ON c.repository = m.repository AND c.issue = m.issue
@@ -86,16 +93,17 @@ SELECT
   l.risk AS risk,
   REPLACE(l.difficulty, 'effort:', '') AS effort,
   CASE
-    WHEN a.pr IS NULL AND s.pr IS NULL THEN NULL
+    WHEN a.cost_usd IS NULL AND s.pr IS NULL THEN NULL
     ELSE ROUND(COALESCE(a.cost_usd, 0) + COALESCE(s.cost_usd, 0), 6)
   END AS cost_usd,
   CASE
-    WHEN a.pr IS NOT NULL AND s.pr IS NOT NULL THEN 'both'
-    WHEN a.pr IS NOT NULL THEN 'runs'
+    WHEN a.cost_usd IS NOT NULL AND s.pr IS NOT NULL THEN 'both'
+    WHEN a.cost_usd IS NOT NULL THEN 'runs'
     WHEN s.pr IS NOT NULL THEN 'sessions'
     WHEN d.pr IS NOT NULL THEN 'no-otel'
     ELSE 'unlinked'
   END AS cost_from,
+  COALESCE(a.missing_runs, 0) AS missing_runs,
   COALESCE(d.fix_runs, 0) AS fix_runs,
   COALESCE(o.reverted, 0) AS reverted,
   COALESCE(o.caused_fix, 0) AS caused_fix,
