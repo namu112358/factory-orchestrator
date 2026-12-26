@@ -51,6 +51,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `src/<モジュール>/core/`                                                              | 判定の関数                                                                                                                                                |
 | `src/flow/core/flow.json`                                                             | 流れの定義（ラベル・仕事・終わり方・人待ちの理由・Slack の理由）。コードとの一致は `test/core/flow.test.ts` が確かめる                                    |
 | `sonar-project.properties`                                                            | SonarQube Cloud の解析の範囲（本体とテストの分け方）とカバレッジ（CI の `sonar` のジョブが送る。自動解析は使わない）                                      |
+| `scripts/console-demo.ts`・`scripts/console-evidence.ts`・`scripts/console-scenes.ts` | 見本のデータで動く管理画面と、変更前後の画像を 1 つの HTML にまとめる道具（場面は `console-scenes.ts`。`docs/design/console.md`）                         |
 | `socket.yml`                                                                          | Socket for GitHub の設定（必須チェックの PR Alerts をダッシュボードで切らせない。どれで落とすかはダッシュボードの Policies）                              |
 | `sgconfig.yml`・`ast-grep/`                                                           | AGENTS.md の決まりを構文木で確かめる規則（`rules/`）と、その見本（`rule-tests/`）                                                                         |
 | `scripts/debt-gate.ts`・`scripts/qlty-smells.ts`・`.qlty/qlty.toml`・`.fallowrc.json` | 変更が持ち込んだ負債だけで落とす検査（Fallow の audit・Qlty の smells。今ある負債は土台との比べで数えない）                                               |
