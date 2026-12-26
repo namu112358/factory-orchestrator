@@ -68,6 +68,7 @@ describe("組み立てた管理画面", () => {
     for (const rule of [
       "default-src 'none'",
       "font-src 'self'",
+      "img-src https://avatars.githubusercontent.com;",
       "frame-ancestors 'none'",
       "base-uri 'none'",
     ]) {

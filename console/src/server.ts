@@ -10,6 +10,7 @@ const policy = (nonce: string): string =>
     `script-src 'self' 'nonce-${nonce}'`,
     "style-src 'self'",
     "font-src 'self'",
+    "img-src https://avatars.githubusercontent.com",
     "connect-src 'self'",
     "base-uri 'none'",
     "form-action https://github.com",

@@ -4,7 +4,8 @@ import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-r
 import type { ReactNode } from "react";
 import * as v from "valibot";
 
-import { Brand, ConsoleFrame } from "@/components/console-frame";
+import { Brand } from "@/components/brand";
+import { ConsoleFrame } from "@/components/console-frame";
 import { ErrorNote } from "@/components/error-note";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
