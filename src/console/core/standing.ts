@@ -247,6 +247,8 @@ const READ: Readonly<Partial<Record<Phase, Read>>> = {
 function automatic(phase: Phase, issue: SnapshotIssue): boolean {
   if (phase === "human-wait") return NOT_STARTED.has(issue.wait);
   if (READ[phase] === startWait) return !excluded(issue.labels);
+  // 人のレビューは、動かしていなくても人の番
+  if (phase === "approve-wait") return !needsReview(issue.labels);
   return READ[phase] !== undriven;
 }
 

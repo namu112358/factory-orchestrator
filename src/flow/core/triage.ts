@@ -54,20 +54,18 @@ export const overRefineLine = (names: readonly string[]): string[] =>
     .filter((t) => SCOPED_KINDS.some((k) => k === t.kind && t.rank! > lineRank("refine", k)))
     .map((t) => t.name);
 
-export function autoRefinable(names: readonly string[]): boolean {
+/** 人が持っているか、もう流れに乗っている（next:refine・next:implement は、自動で拾う前に付いた合図） */
+function taken(names: readonly string[]): boolean {
   const f = labelFlags(names);
-  return (
-    prioritized(names) &&
-    !excluded(names) &&
-    // 見立ての無い種類は上限の判定を通す（見立ては拾った後でもよい）
-    overRefineLine(names).length === 0 &&
-    !humanHeld(f) &&
-    !f.human &&
-    // next:refine・next:implement があれば、自動で拾う前から流れに乗っている
-    !f.refine &&
-    !f.implement &&
-    !names.includes(LABELS.working)
+  return [humanHeld(f), f.human, f.refine, f.implement, names.includes(LABELS.working)].some(
+    Boolean,
   );
+}
+
+export function autoRefinable(names: readonly string[]): boolean {
+  if (!prioritized(names) || excluded(names)) return false;
+  // 見立ての無い種類は上限の判定を通す（見立ては拾った後でもよい）
+  return overRefineLine(names).length === 0 && !taken(names);
 }
 
 /**

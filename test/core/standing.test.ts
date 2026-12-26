@@ -130,6 +130,14 @@ describe("台帳に載った Issue", () => {
     assert.equal(standingOf(epic, { mode: "shadow", autoRefine: true }).place, "manual");
   });
 
+  it("人のレビューを待つ PR は、動かしていないリポジトリでも人の番", () => {
+    const severe = issueOf({ phase: "approve-wait", labels: ["risk:severe"] });
+    const place = (issue: typeof severe) =>
+      standingOf(issue, { mode: "shadow", autoRefine: true }).place;
+    assert.equal(place(severe), "person");
+    assert.equal(place(issueOf({ phase: "approve-wait" })), "waiting");
+  });
+
   it("合図が付いているのに人が進めている Issue には、合図が無いと言わない", () => {
     const s = standingOf(issueOf({ phase: "human-driven", labels: ["next:implement"] }), LIVE);
     assert.match(s.reasons[0]!, /合図は付いている/u);
