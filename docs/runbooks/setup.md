@@ -17,7 +17,7 @@ Worker を初めて配るまでに、人が用意するものです。配りそ�
 
 `vars.ROUTINE_FIRE_BETA`（`/fire` に付ける beta のヘッダ。空にすると付けない）と `vars.GITHUB_API_URL` は、そのままで使えます。`vars.DIRECTOR_MODE`（`shadow`）と `vars.ROUTINE_FIRE_URL`（空。既定の口は無い）も、置かなければそのまま配ります（[deploy.md](deploy.md) の「置き場」）。
 
-PR のブランチの形・PR を作るアカウント・元のブランチ・CI のチェックの名前・レビューの合否のチェック（`ISSUE_BRANCH`・`ROUTINE_PR_AUTHOR`・`BASE_BRANCH`・`CI_CHECK_NAMES`・`REVIEW_CHECK`。Pullfrog を入れないなら `REVIEW_CHECK` は `none` にし、`CI_CHECK_NAMES` もそのリポジトリの CI に合わせる）は、任意の設定の値です。無ければ今の値で動きます。一覧と入れ方は `docs/design/naming.md` にあります（Issue #121）。
+PR のブランチの形・PR を作るアカウント・元のブランチ・CI のチェックの名前・レビューの合否のチェック・マージの列（`ISSUE_BRANCH`・`ROUTINE_PR_AUTHOR`・`BASE_BRANCH`・`CI_CHECK_NAMES`・`REVIEW_CHECK`・`MERGE_QUEUE_CHECK`。Pullfrog を入れないなら `REVIEW_CHECK` は `none` にし、`CI_CHECK_NAMES` もそのリポジトリの CI に合わせる。Mergify を入れないなら `MERGE_QUEUE_CHECK` は `none`）は、任意の設定の値です。無ければ今の値で動きます。一覧と入れ方は `docs/design/naming.md` にあります（Issue #121）。
 
 並行の上限（人ごとの作業中の上限 `WIP_LIMIT_PER_OWNER`。既定 3・人ごとのリファインメントの上限 `WIP_LIMIT_REFINE_PER_OWNER`。既定 3（Issue #204）・全体の上限 `WIP_LIMIT_TOTAL`。既定は無し）も、任意の設定の値です。人ごとの起動の口（人ごとの秘密の値 `ROUTINE_FIRE_PORTS_<ログイン名>`・1 人の口の数の上限 `FIRE_PORTS_PER_OWNER`。どれも任意）の登録の手順と、回の持ち主の決め方は `docs/design/routines.md` にあります（Issue #125・#128）。
 

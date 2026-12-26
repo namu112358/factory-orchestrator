@@ -1,14 +1,13 @@
 import * as v from "valibot";
 
-import { GATE_CHECKS, MERGE_QUEUE_LEFT_TITLES, REVIEW_WRITERS } from "../../flow/core/rules.ts";
+import { GATE_CHECKS, REVIEW_WRITERS } from "../../flow/core/rules.ts";
 import { intAtLeast, record } from "../../flow/core/schema.ts";
 import { autoRefinable } from "../../flow/core/triage.ts";
+import { isQueueCheck, queueExit } from "../../repository/core/merge-queue.ts";
 import {
   DEFAULT_NAMING,
   isCiCheck,
   isGateCheck,
-  isQueueCheck,
-  isQueueFailedTitle,
   isReviewBot,
   isReviewCheck,
   matchBranch,
@@ -63,9 +62,8 @@ export type FieldValues = Readonly<Record<string, string | number | null>>;
  * reopenedAt: needsReopenRead のときだけ読む（読まなければ null）。
  * conflictPending: 衝突を読んだが、GitHub が計算中だった（土台が進んだ直後に多い）。オーケストレーターは少し後に読み直し（plan-ledger.ts の
  * conflictRecheck）、前の見直しで同じ頭に衝突を読んでいれば、衝突のままとする（carryConflict）。
- * queueFailed: マージの列のチェックの題が queueFailedTitles のどれかで始まる。列のチェックが無い・待っている・ほかの理由で
- * 外れたときは false。
- * queueLeft: 列から外れた（queueFailed か、題が MERGE_QUEUE_LEFT_TITLES のどれかで始まる）。
+ * queueFailed: マージの列のテストで落ちて外れた。queueLeft: 列から外れた（queueFailed を含む。読み方は
+ * repository/core/merge-queue.ts）。
  * behind: 土台より遅れている（needsBehindRead のときだけ読む。読まなければ false）。
  * gateSeen: 頭の commit に付いている門のチェック（GATE_CHECKS の名前）。オーケストレーターが、そのリポジトリで付くものとして覚える。
  * gateMissing: そのリポジトリで付くはず（Reads.knownGates）なのに、頭の commit に付いていない門のチェック。付いていないものは
@@ -344,8 +342,8 @@ export function readsCheck(
   check: { name: string; appSlug: string | null; title?: string | null },
   naming: Naming = DEFAULT_NAMING,
 ): boolean {
-  if (isQueueCheck(check.name, naming)) {
-    return check.title === undefined || isQueueLeftTitle(check.title, naming);
+  if (isQueueCheck(check.name, naming.mergeQueue)) {
+    return check.title === undefined || queueExit(check.title, naming.mergeQueue) !== null;
   }
   return (
     isCiCheck(check.name, naming) ||
@@ -377,15 +375,13 @@ export function readChecks(
   const gateMissing = GATE_CHECKS.map((g) => g.name).filter(
     (name) => knownGates.includes(name) && !gateSeen.includes(name),
   );
-  const queue = latest(runs.filter((r) => isQueueCheck(r.name, naming)))[0];
-  const title = queue?.output.title ?? null;
-  const queueFailed = isQueueFailedTitle(title, naming);
-  const queueLeft = isQueueLeftTitle(title, naming);
+  const queue = latest(runs.filter((r) => isQueueCheck(r.name, naming.mergeQueue)))[0];
+  const exit = queueExit(queue?.output.title, naming.mergeQueue);
   return {
     ci: ciOf(runs, naming),
     review: reviewOf(runs, naming),
-    queueFailed,
-    queueLeft,
+    queueFailed: exit === "failed",
+    queueLeft: exit !== null,
     gateSeen,
     gateMissing,
   };
@@ -425,13 +421,6 @@ export function readBranchCi(
     .toSorted((a, b) => a.name.localeCompare(b.name));
   const sha = ci.map((r) => r.head_sha).find((s) => s !== null) ?? null;
   return { sha, state: combine(ci).state, failed };
-}
-
-function isQueueLeftTitle(title: string | null, naming: Naming): boolean {
-  return (
-    isQueueFailedTitle(title, naming) ||
-    (title !== null && MERGE_QUEUE_LEFT_TITLES.some((t) => title.trim().startsWith(t)))
-  );
 }
 
 /** 頭の commit への判断（変更を求める・Approve）。counted は、書き込みの権限を聞かなくても数える書き手（レビュー役の bot を含む） */
@@ -534,19 +523,15 @@ export function readReopenedAt(json: unknown): number | null {
 }
 
 /**
- * 開き直した時刻は、Approve 待ちで止まっているか（Mergify の列に戻っていないか）を見分けるのにだけ使うので、開いた PR が通った
- * （plan.ts の passed と同じ条件）ときだけ読む
+ * 開き直した時刻は、Approve 待ちで止まっているか（マージの列に戻っていないか）を見分けるのにだけ使うので、開いた PR が通った
+ * （plan.ts の passed と同じ条件）ときだけ読む。列を使わないリポジトリでは、開き直しても止まらないので読まない
  */
-export function needsReopenRead(pull: ObservedPull | null): pull is ObservedPull {
-  return (
-    pull !== null &&
-    pull.state === "open" &&
-    pull.ci.state === "success" &&
-    pull.review.state === "success" &&
-    pull.changesRequestedAt === null &&
-    !pull.conflict &&
-    !pull.queueFailed
-  );
+export function needsReopenRead(
+  pull: ObservedPull | null,
+  naming: Naming = DEFAULT_NAMING,
+): pull is ObservedPull {
+  if (naming.mergeQueue === null || pull === null || pull.state !== "open") return false;
+  return checksPassed(pull) && !pull.conflict && !pull.queueFailed;
 }
 
 /**

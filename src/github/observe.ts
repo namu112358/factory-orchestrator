@@ -128,7 +128,7 @@ async function readMore(
   ).data;
   observed = observe({ ...reads, pull }, naming);
   let events: unknown[] | undefined;
-  if (needsReopenRead(observed?.pull ?? null)) {
+  if (needsReopenRead(observed?.pull ?? null, naming)) {
     const route = "GET /repos/{owner}/{repo}/issues/{issue_number}/events";
     const params = { ...repo, issue_number: row.number, per_page: 100 };
     const first = await client.request(route, params);

@@ -266,7 +266,7 @@ export const ENV_NAMES: readonly EnvName[] = [
     name: "MERGE_QUEUE_CHECK",
     kind: "var",
     need: "optional",
-    use: "マージキューのチェックの名前",
+    use: "マージキューのチェックの名前（none なら使わない）",
     perRepository: true,
   },
   {

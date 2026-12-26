@@ -25,7 +25,7 @@ import {
   updateBranchStale,
 } from "../../src/dispatch/core/update-branch.ts";
 import { LABELS } from "../../src/flow/core/labels.ts";
-import { MERGE_QUEUE_CHECK, REQUEUE_HOLD_MS } from "../../src/flow/core/rules.ts";
+import { REQUEUE_HOLD_MS } from "../../src/flow/core/rules.ts";
 import {
   needsBehindRead,
   needsConflictRead,
@@ -35,6 +35,7 @@ import {
   type Observed,
   type ObservedPull,
 } from "../../src/github/core/observe.ts";
+import { MERGIFY } from "../../src/repository/core/merge-queue.ts";
 
 const T0 = Date.UTC(2026, 11, 18, 0, 0, 0);
 const MIN = 60_000;
@@ -257,7 +258,7 @@ const checkRuns = (title: string) => ({
       app: { slug: "pullfrog" },
     },
     {
-      name: MERGE_QUEUE_CHECK,
+      name: MERGIFY.check,
       status: "completed",
       conclusion: "neutral",
       app: { slug: "mergify" },
@@ -283,7 +284,7 @@ describe("列から外れたこと・土台より遅れていることの読み"
     ]) {
       assert.equal(readChecks(checkRuns(title)).queueLeft, false, title);
     }
-    const check = { name: MERGE_QUEUE_CHECK, appSlug: "mergify" };
+    const check = { name: MERGIFY.check, appSlug: "mergify" };
     assert.equal(readsCheck({ ...check, title: TIMEOUT }), true);
     assert.equal(readsCheck({ ...check, title: "Waiting for queue conditions to match" }), false);
   });
