@@ -169,6 +169,53 @@ const statusSchema = v.object({
 });
 export type RepositoryStatus = v.InferOutput<typeof statusSchema>["repositories"][number];
 
+const resultSchema = v.object({
+  pr: v.number(),
+  issue: v.nullable(v.number()),
+  merged_at: v.number(),
+  /** auto は、自動の回が commit を積んだ PR */
+  driver: v.picklist(["auto", "other"]),
+  job: v.nullable(v.string()),
+  risk: v.nullable(v.string()),
+  effort: v.nullable(v.string()),
+  /** 記録が無ければ null（0 ドルではない） */
+  cost_usd: v.nullable(v.number()),
+  /** 1 以上なら、cost_usd は実際より安い */
+  missing_runs: v.number(),
+  fix_runs: v.number(),
+  reverted: v.boolean(),
+  caused_fix: v.boolean(),
+  settled: v.boolean(),
+});
+export type PullResult = v.InferOutput<typeof resultSchema>;
+
+const summarySchema = v.object({
+  merged: v.number(),
+  /** 費用の記録がある PR の数。average_usd の分母 */
+  costed: v.number(),
+  partial: v.number(),
+  average_usd: v.nullable(v.number()),
+  /** 人と進めた PR では数えられないので null */
+  fix_runs: v.nullable(v.number()),
+  reverted: v.number(),
+  caused_fix: v.number(),
+  /** マージから 14 日たっていない PR の数 */
+  unsettled: v.number(),
+});
+export type ResultSummary = v.InferOutput<typeof summarySchema>;
+
+const resultsSchema = v.object({
+  days: v.number(),
+  repositories: v.array(
+    v.object({
+      repository: v.string(),
+      summary: v.object({ auto: summarySchema, other: summarySchema }),
+      pulls: v.array(resultSchema),
+    }),
+  ),
+});
+export type RepositoryResults = v.InferOutput<typeof resultsSchema>["repositories"][number];
+
 const manifestSchema = v.object({ action: v.string(), manifest: v.string() });
 const errorSchema = v.object({ error: v.string(), warnings: v.optional(v.array(v.string())) });
 
@@ -229,6 +276,14 @@ export const statusQuery = (account: string) =>
   queryOptions({
     queryKey: ["account", account, "status"],
     queryFn: async () => v.parse(statusSchema, await request(accountPath(account, "status"))),
+  });
+
+export const resultsQuery = (account: string) =>
+  queryOptions({
+    queryKey: ["account", account, "results"],
+    queryFn: async () => v.parse(resultsSchema, await request(accountPath(account, "results"))),
+    // 数え直しは、たまった費用の記録を全部読む。画面に戻るたびには流さない（D1 の読み取りの上限）
+    staleTime: 5 * 60_000,
   });
 
 export const claudeQuery = (account: string) =>

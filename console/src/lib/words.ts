@@ -19,6 +19,15 @@ export const KIND_WORDS: Record<string, string> = {
   implement: "実装",
 };
 
+/** 自動の回の仕事（src/flow/core/flow.json） */
+export const JOB_WORDS: Record<string, string> = {
+  refine: "設計",
+  implement: "実装",
+  fix: "直し",
+  rereview: "レビューのやり直し",
+  reassess: "見直し",
+};
+
 /** 起動の結果（src/dispatch/fire-flow.ts の recordAttempt が残す値） */
 export const FIRE_RESULT_WORDS: Record<string, string> = {
   fired: "起動した",
@@ -45,6 +54,9 @@ export const LABEL_RESULT_WORDS: Record<string, string> = {
 
 /** 見立てのラベルを GitHub に付けるか */
 export const LABEL_WRITE_WORDS = { false: "記録だけ", true: "GitHub に付ける" } as const;
+
+/** Claude Code の見積もり（米ドル） */
+export const formatCost = (usd: number): string => `$${usd.toFixed(2)}`;
 
 export const formatTime = (ms: number): string =>
   new Date(ms).toLocaleString("ja-JP", { dateStyle: "medium", timeStyle: "short" });
