@@ -118,9 +118,9 @@ const waitAction = (
 function stuck(input: RequeueInput, pull: ObservedPull): RequeueStep | null {
   if (pull.queueFailed || input.actions.some((a) => a.type === "unwait")) return null;
   const opened = input.closedAt ?? Number.NEGATIVE_INFINITY;
-  const told = input.waits.some(
-    (w) => w.since > opened && w.reason === "reopened" && w.run === null && w.sha === pull.headSha,
-  );
+  const told = input.waits
+    .filter((w) => w.since > opened && w.reason === "reopened")
+    .some((w) => w.run === null && w.sha === pull.headSha);
   if (told) return null;
   const ledger = [waitAction(input, pull, "reopened")];
   return { phase: "human-wait", wait: "reopened", nextAt: null, ledger };

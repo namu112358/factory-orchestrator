@@ -83,9 +83,19 @@ async function updateBranch(
     return { verdict: { kind: "ok" }, detail: "stale" };
   }
   const call: GitCall = (send) => githubCall(d, () => send(client), attempts);
+  return moveHead(call, pull, request, branchOf(read.body));
+}
+
+async function moveHead(
+  call: GitCall,
+  pull: { owner: string; repo: string; pull_number: number },
+  request: UpdateBranchRequest,
+  branch: string,
+): Promise<{ verdict: GithubVerdict; detail: "written" | "stale" }> {
+  const { owner, repo } = pull;
   const write =
     request.empty === true
-      ? await pushEmptyCommit(call, repo, request.sha, branchOf(read.body))
+      ? await pushEmptyCommit(call, { owner, repo }, request.sha, branch)
       : await call((c) =>
           c.request("PUT /repos/{owner}/{repo}/pulls/{pull_number}/update-branch", {
             ...pull,
@@ -93,7 +103,7 @@ async function updateBranch(
           }),
         );
   if (updateBranchStale(write.status)) {
-    console.warn("GitHub が取り込みを断りました（頭が替わった・追いついている・衝突）", request);
+    console.warn("GitHub が断りました（頭が替わった・追いついている・衝突）", request);
     return { verdict: { kind: "ok" }, detail: "stale" };
   }
   return { verdict: write.verdict, detail: "written" };
