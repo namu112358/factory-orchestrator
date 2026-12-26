@@ -1,0 +1,56 @@
+/**
+ * レビュー役の設定（REVIEW_CHECK）を、受け口から指揮の見直しまで通して確かめる。値はすべて作り物。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { clearRecords, Factory } from "./support/factory.ts";
+import { implemented, poke, pullOf, SHA } from "./support/plan-flow.ts";
+
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  await clearRecords();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const done = (name: string, slug?: string) => ({
+  name,
+  status: "completed",
+  conclusion: "success",
+  ...(slug === undefined ? {} : { app: { slug } }),
+});
+
+async function reviewed(issue: number, setting: string | null, runs: unknown[]): Promise<Factory> {
+  const f = await Factory.create("live");
+  if (setting !== null) f.extraVars = { REVIEW_CHECK: setting };
+  await implemented(f, issue);
+  f.github.checks.set(SHA(issue), runs as never);
+  await poke(f, issue);
+  await f.settle();
+  return f;
+}
+
+describe("REVIEW_CHECK", () => {
+  it("none なら、CI だけで Ready にする", async () => {
+    const f = await reviewed(9901, "none", [done("check"), done("pr-title")]);
+    expect(await f.planOf(9901)).toMatchObject({ phase: "approve-wait" });
+    expect(pullOf(f, 9901)?.draft).toBe(false);
+  });
+
+  it("別の App を書けば、その App の合否で Ready にする", async () => {
+    const f = await reviewed(9902, "review-app/verdict", [
+      done("check"),
+      done("verdict", "review-app"),
+    ]);
+    expect(await f.planOf(9902)).toMatchObject({ phase: "approve-wait" });
+    expect(pullOf(f, 9902)?.draft).toBe(false);
+  });
+
+  it("設定が無ければ、Pullfrog の合否を待つ", async () => {
+    const f = await reviewed(9903, null, [done("check")]);
+    expect(await f.planOf(9903)).toMatchObject({ phase: "review-wait" });
+    expect(pullOf(f, 9903)?.draft).toBe(true);
+  });
+});

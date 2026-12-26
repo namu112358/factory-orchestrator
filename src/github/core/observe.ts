@@ -1,13 +1,6 @@
 import * as v from "valibot";
 
-import {
-  GATE_CHECKS,
-  MERGE_QUEUE_LEFT_TITLES,
-  PULLFROG_CHECK_NAME,
-  PULLFROG_APP_SLUG,
-  PULLFROG_REVIEWER,
-  REVIEW_WRITERS,
-} from "../../flow/core/rules.ts";
+import { GATE_CHECKS, MERGE_QUEUE_LEFT_TITLES, REVIEW_WRITERS } from "../../flow/core/rules.ts";
 import { intAtLeast, record } from "../../flow/core/schema.ts";
 import { autoRefinable } from "../../flow/core/triage.ts";
 import {
@@ -16,6 +9,8 @@ import {
   isGateCheck,
   isQueueCheck,
   isQueueFailedTitle,
+  isReviewBot,
+  isReviewCheck,
   matchBranch,
   type Naming,
 } from "../../repository/core/naming.ts";
@@ -40,7 +35,7 @@ import {
   text,
 } from "./schema.ts";
 
-/** 頭の commit の、CI のまとめか Pullfrog の合否。failure は failure・timed_out。none はチェックが無い */
+/** 頭の commit の、CI のまとめかレビューの合否。failure は failure・timed_out。none はチェックが無い */
 export type CheckState =
   | "success"
   | "failure"
@@ -62,7 +57,7 @@ export type IssueStatus = { name: string; category: StatusCategory };
 export type FieldValues = Readonly<Record<string, string | number | null>>;
 
 /**
- * changesRequestedAt: 頭の commit に対する、書き込みの権限のある人（と Pullfrog）の「変更を求める」レビューの、いちばん新しい
+ * changesRequestedAt: 頭の commit に対する、書き込みの権限のある人（とレビュー役の bot）の「変更を求める」レビューの、いちばん新しい
  * 時刻（後の Approve で消えたものは数えない）。
  * conflict: `mergeable` が false か `mergeable_state` が dirty。GitHub が計算中・読まなかったときは false（次の見直しで読み直す）。
  * reopenedAt: needsReopenRead のときだけ読む（読まなければ null）。
@@ -321,8 +316,24 @@ function combine(runs: CheckRun[]): Check {
   return { state, completedAt: done.length === 0 ? null : Math.max(...done) };
 }
 
-const isReviewCheck = (name: unknown, appSlug: string | null): boolean =>
-  name === PULLFROG_CHECK_NAME && appSlug === PULLFROG_APP_SLUG;
+/** レビュー役を使わないリポジトリでは、合否を通ったものとして扱う（待たず、起こし直さない） */
+function reviewOf(runs: CheckRun[], naming: Naming): Check {
+  if (naming.reviewCheck === null) return { state: "success", completedAt: null };
+  return combine(latest(runs.filter((r) => isReviewCheck(r.name, r.app.slug, naming))));
+}
+
+/**
+ * レビュー役を使わないと、CI だけが Ready の門になる。後から付くチェック（`needs` のあるジョブなど）を待たずに通さないよう、
+ * 設定の名前がそろうまでは、通ったものだけでも none と読む
+ */
+function ciOf(runs: CheckRun[], naming: Naming): Check {
+  const ci = combine(
+    latest(runs.filter((r) => isCiCheck(r.name, naming) || isGateCheck(r.name, r.app.slug))),
+  );
+  if (naming.reviewCheck !== null || ci.state !== "success") return ci;
+  const whole = naming.ciChecks.every((name) => runs.some((r) => r.name === name));
+  return whole ? ci : { state: "none", completedAt: null };
+}
 
 /**
  * 終わったチェックの出来事が、見直しの答えを変えうるか。readChecks が読むチェックだけが変えうるので、ほかは届いても見直さない
@@ -339,7 +350,7 @@ export function readsCheck(
   return (
     isCiCheck(check.name, naming) ||
     isGateCheck(check.name, check.appSlug) ||
-    isReviewCheck(check.name, check.appSlug)
+    isReviewCheck(check.name, check.appSlug, naming)
   );
 }
 
@@ -360,23 +371,19 @@ export function readChecks(
   gateMissing: string[];
 } {
   const runs = checkRunsOf(json);
-  const ci = latest(
-    runs.filter((r) => isCiCheck(r.name, naming) || isGateCheck(r.name, r.app.slug)),
-  );
   const gateSeen = GATE_CHECKS.filter((g) =>
     runs.some((r) => r.name === g.name && r.app.slug === g.appSlug),
   ).map((g) => g.name);
   const gateMissing = GATE_CHECKS.map((g) => g.name).filter(
     (name) => knownGates.includes(name) && !gateSeen.includes(name),
   );
-  const review = latest(runs.filter((r) => isReviewCheck(r.name, r.app.slug)));
   const queue = latest(runs.filter((r) => isQueueCheck(r.name, naming)))[0];
   const title = queue?.output.title ?? null;
   const queueFailed = isQueueFailedTitle(title, naming);
   const queueLeft = isQueueLeftTitle(title, naming);
   return {
-    ci: combine(ci),
-    review: combine(review),
+    ci: ciOf(runs, naming),
+    review: reviewOf(runs, naming),
     queueFailed,
     queueLeft,
     gateSeen,
@@ -435,6 +442,7 @@ export function readChangesRequested(
   json: unknown,
   headSha: string,
   writers: ReadonlySet<string> = new Set(),
+  naming: Naming = DEFAULT_NAMING,
 ): number | null {
   const last = new Map<string, { state: string; at: number }>();
   for (const r of v.parse(rows(reviewShape), json).filter(present)) {
@@ -444,7 +452,7 @@ export function readChangesRequested(
     if (login === null || state === null || at === null) continue;
     if (r.commit_id !== headSha) continue;
     const writer =
-      login === PULLFROG_REVIEWER ||
+      isReviewBot(login, naming) ||
       countedAssociation(r.author_association) ||
       writers.has(login.toLowerCase());
     if (!writer || (state !== "CHANGES_REQUESTED" && state !== "APPROVED")) continue;
@@ -459,14 +467,18 @@ export function readChangesRequested(
  * 書き込みの権限を聞く人（小文字のログイン名）を集める。聞いて権限があると分かった人を Reads.writers で渡すと、
  * readChangesRequested が数える
  */
-export function reviewersToAsk(json: unknown, headSha: string): string[] {
+export function reviewersToAsk(
+  json: unknown,
+  headSha: string,
+  naming: Naming = DEFAULT_NAMING,
+): string[] {
   const logins = new Set<string>();
   for (const r of v.parse(rows(reviewShape), json).filter(present)) {
     const login = r.user.login;
     const state = r.state;
     if (login === null || login === "" || r.commit_id !== headSha) continue;
     if (state !== "CHANGES_REQUESTED" && state !== "APPROVED") continue;
-    if (login === PULLFROG_REVIEWER || countedAssociation(r.author_association)) continue;
+    if (isReviewBot(login, naming) || countedAssociation(r.author_association)) continue;
     logins.add(login.toLowerCase());
   }
   return [...logins];
@@ -501,7 +513,7 @@ export function carryConflict(observed: Observed, knownConflictSha: string | nul
 /**
  * 土台と衝突しているかを読むか。PR の一覧の答え（`pull-request-simple`）には `mergeable` が無く、1 つの PR の答え
  * （`GET /pulls/{n}`）にしか無いので、衝突が決め手になりうるときだけ読む。開いた PR で、変更を求めるレビューが無く、次のどちらか:
- * - CI と Pullfrog の合否が通った（読まなければ Approve 待ち）
+ * - CI とレビューの合否が通った（読まなければ Approve 待ち）
  * - 頭の commit に CI のチェックが 1 つも無い（土台と衝突した PR では GitHub Actions が CI を起動しないので、読まなければ
  *   レビュー待ちのまま止まる）
  * チェックが落ちたと分かっているときと、CI が流れている途中のときは読まない（読む回数を増やさない。CI が流れていれば、その頭では
@@ -623,7 +635,7 @@ export function observe(reads: Reads, naming: Naming = DEFAULT_NAMING): Observed
   const changesRequestedAt =
     reads.reviews === undefined
       ? null
-      : readChangesRequested(reads.reviews, row.headSha, reads.writers);
+      : readChangesRequested(reads.reviews, row.headSha, reads.writers, naming);
   const mergeable =
     reads.pull === undefined || row.state !== "open"
       ? "clean"

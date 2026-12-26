@@ -81,7 +81,7 @@
 
   // 下の任意の設定は、ここには書かず、Worker の GitHub の環境に WORKER_VAR_<名前>（秘密の値は WORKER_SECRET_<名前>）で置く
   // （名前は src/repository/core/env-names.ts。docs/runbooks/deploy.md）。
-  // 名前の設定（ISSUE_BRANCH・ROUTINE_PR_AUTHOR・BASE_BRANCH・CI_CHECK_NAMES）は任意で、ここには書かない（無ければ今の値）。
+  // 名前の設定（ISSUE_BRANCH・ROUTINE_PR_AUTHOR・BASE_BRANCH・CI_CHECK_NAMES・REVIEW_CHECK）は任意で、ここには書かない（無ければ今の値）。
   // 一覧と入れ方は docs/design/naming.md（Issue #121）
   // 枠の設定（WIP_LIMIT_PER_OWNER・WIP_LIMIT_REFINE_PER_OWNER・WIP_LIMIT_TOTAL）も任意で、ここには書かない（無ければ人ごとに 3・全体は上限無し。docs/design/routines.md）
   // 指揮の決め方（今の姿を読んで決める形）の設定（PLAN_COALESCE_MS・PLAN_READS_PER_HOUR・PLAN_WRITE_STATUS）も任意で、

@@ -109,7 +109,8 @@ export const CI_CHECK_NAMES: readonly string[] = ["check", TITLE_CHECK_NAME];
 /**
  * この名前のチェックでも、この App が付けたものでなければ数えない。同じ App の実行そのもののチェック（`pullfrog`）は数えない。
  * `.mergify.yml` の条件のチェックの名前も、これに合わせる（test/core/fix.test.ts が確かめる）。Pullfrog は列の試しの PR を
- * 見ないことがあるので、`.mergify.yml` では元の PR で確かめる列に入れる条件にだけ置く（PR #622）
+ * 見ないことがあるので、`.mergify.yml` では元の PR で確かめる列に入れる条件にだけ置く（PR #622）。
+ * リポジトリごとの設定 REVIEW_CHECK で替えられる既定（repository/core/naming.ts）
  */
 export const PULLFROG_CHECK_NAME = "pullfrog-approval";
 export const PULLFROG_APP_SLUG = "pullfrog";
@@ -169,7 +170,7 @@ export const GATE_MISSING_MS = 15 * MINUTE_MS;
  */
 export const GATE_KNOWN_MS = 7 * 24 * 60 * MINUTE_MS;
 
-/** この書き手の「変更を求める」レビューは、書き込みの権限の有無にかかわらず数える */
+/** Pullfrog のレビューの本文から指摘の件数を数えるときの書き手（github/core/pulls.ts） */
 export const PULLFROG_REVIEWER = "pullfrog[bot]";
 
 /**

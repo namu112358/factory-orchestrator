@@ -232,9 +232,9 @@ async function readLinked(
  * 土台より遅れているかを比べる答えで読む（1 回。needsBehindRead）。`{login}` を含む形は、回の持ち主（from.logins）と
  * 担当者で作る。係が知っている PR のブランチ（from.knownRefs）も読む。
  * 門のチェックの欠けは、from.knownGates（このリポジトリの PR に最近付いたもの）だけで読む。
- * from.isWriter があれば、頭の commit にレビューした人のうち author_association で数えない人（Pullfrog を除く）の書き込みの権限を
+ * from.isWriter があれば、頭の commit にレビューした人のうち author_association で数えない人（レビュー役の bot を除く）の書き込みの権限を
  * 人ごとに聞き、権限がある人のレビューも数える（聞けない・権限が無い人は数えない）。GitHub に実際に聞いた回数は calls に足す。
- * isWriter が無ければ聞かない（author_association で数える人と Pullfrog だけ）。
+ * isWriter が無ければ聞かない（author_association で数える人とレビュー役の bot だけ）。
  * from.wantFiles が真で、開いた PR の頭が from.touchSha（前に変更ファイルを読んだ頭）と違えば、変更ファイルも読む（1 回）
  * askAuthor（自動のリファインメントで拾う設定）なら、PR の無い、自動で拾いうる Issue を書いた人のうち、内の人にも bot にも
  * 見えない人の権限も isWriter で聞く（core の authorToAsk。答えは Observed.authorTrust）
@@ -325,7 +325,7 @@ export async function readObserved(
       : {};
     const writers = new Set<string>();
     if (from.isWriter && row !== null && detail.reviews !== undefined) {
-      for (const login of reviewersToAsk(detail.reviews, row.headSha)) {
+      for (const login of reviewersToAsk(detail.reviews, row.headSha, naming)) {
         const answer = await from.isWriter(login);
         if (answer.asked) calls++;
         if (answer.writer === true) writers.add(login);

@@ -256,6 +256,13 @@ export const ENV_NAMES: readonly EnvName[] = [
     perRepository: true,
   },
   {
+    name: "REVIEW_CHECK",
+    kind: "var",
+    need: "optional",
+    use: "レビューの合否のチェック（<App の slug>/<チェックの名前>。none なら使わない）",
+    perRepository: true,
+  },
+  {
     name: "MERGE_QUEUE_CHECK",
     kind: "var",
     need: "optional",
