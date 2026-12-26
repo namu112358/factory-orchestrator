@@ -32,6 +32,8 @@ type Standing = {
   people: string[];
 };
 
+/** changed: 控えの後に状態が変わった（着手を止めた理由は、次の控えまで分からない） */
+type Listed = SnapshotIssue & { changed?: boolean };
 type Setting = { mode: string; autoRefine: boolean };
 type Why = { reason: string; todo: string };
 
@@ -112,12 +114,10 @@ function unpickedWhys({ labels, autoSkip }: SnapshotIssue, autoRefine: boolean):
 
 /** 自動に回らない理由の全部（片付ける順） */
 function manualWhys(issue: SnapshotIssue, { autoRefine }: Setting): Why[] {
-  const flags = labelFlags(issue.labels);
-  const signalled = flags.refine || flags.implement;
   return [
     ...(excluded(issue.labels) ? [EXCLUDED] : []),
-    ...(flags.human ? [HUMAN] : []),
-    ...(signalled ? [] : unpickedWhys(issue, autoRefine)),
+    ...(labelFlags(issue.labels).human ? [HUMAN] : []),
+    ...(signalled(issue.labels) ? [] : unpickedWhys(issue, autoRefine)),
   ];
 }
 
@@ -126,8 +126,18 @@ const NO_SIGNAL: Why = {
   todo: `AI に続けさせるなら ${LABELS.refine} か ${LABELS.implement} を付け直す`,
 };
 
+const SIGNALLED: Why = {
+  reason: "合図は付いているが、人の PR が開いているか、AI の PR がマージされた後なので、始まらない",
+  todo: "PR をマージするか閉じる。Issue に残りがあれば、書いてから合図を付け直す",
+};
+
+const signalled = (labels: readonly string[]): boolean => {
+  const flags = labelFlags(labels);
+  return flags.refine || flags.implement;
+};
+
 const manual = (issue: SnapshotIssue, whys: readonly Why[]): Standing => {
-  const [first = NO_SIGNAL, ...rest] = whys;
+  const [first = signalled(issue.labels) ? SIGNALLED : NO_SIGNAL, ...rest] = whys;
   return {
     place: "manual",
     state: PHASE_NAME["human-driven"],
@@ -189,7 +199,7 @@ const running: Read = (_issue, _setting, phase) => ({
   people: [],
 });
 
-function startWait(issue: SnapshotIssue, setting: Setting, phase: Phase): Standing {
+function startWait(issue: Listed, setting: Setting, phase: Phase): Standing {
   // 実装しない種類は、合図があっても始まらない
   if (excluded(issue.labels)) return manual(issue, manualWhys(issue, setting));
   const state = PHASE_NAME[phase];
@@ -198,16 +208,18 @@ function startWait(issue: SnapshotIssue, setting: Setting, phase: Phase): Standi
   const reason =
     issue.overlapWith.length > 0
       ? `同じファイルに触る ${numbers(issue.overlapWith)} が終わるのを待っている`
-      : "起動の順番を待っている（同時に動かす数か、起動の回数の上限）";
+      : issue.changed === true
+        ? "着手を待っている（順番か、前提か、触るファイルの重なり。次の毎時の一覧で分かる）"
+        : "起動の順番を待っている（同時に動かす数か、起動の回数の上限）";
   return { place: "waiting", state, reasons: [reason], todo: null, people: [] };
 }
 
 function undriven(issue: SnapshotIssue, setting: Setting): Standing {
-  const flags = labelFlags(issue.labels);
   // 台帳に載る前（次の見直しで状態が決まる）
-  const signalled = flags.refine || flags.implement || autoRefinable(issue.labels);
+  const startable = signalled(issue.labels) || autoRefinable(issue.labels);
   const whys = manualWhys(issue, setting);
-  if (issue.phase === null && whys.length === 0 && signalled) {
+  if (issue.phase === null && whys.length === 0 && startable) {
+    if (setting.mode === "paused") return held("見直しの待ち", PAUSED_WHY);
     return {
       place: "waiting",
       state: "見直しの待ち",
@@ -219,7 +231,7 @@ function undriven(issue: SnapshotIssue, setting: Setting): Standing {
   return manual(issue, whys);
 }
 
-type Read = (issue: SnapshotIssue, setting: Setting, phase: Phase) => Standing;
+type Read = (issue: Listed, setting: Setting, phase: Phase) => Standing;
 
 /** 状態ごとの読み方。無い状態は、AI のセッションか PR のチェックが進めている */
 const READ: Readonly<Partial<Record<Phase, Read>>> = {
@@ -231,11 +243,14 @@ const READ: Readonly<Partial<Record<Phase, Read>>> = {
   "implement-wait": startWait,
 };
 
-/** 自動の側が動かすはずのもの（動かしていないリポジトリでは進まない） */
-const automatic = (phase: Phase, issue: SnapshotIssue): boolean =>
-  phase === "human-wait" ? NOT_STARTED.has(issue.wait) : READ[phase] !== undriven;
+/** 自動の側が動かすはずのもの（動かしていないリポジトリでは進まない）。実装しない種類は、動かしても始まらない */
+function automatic(phase: Phase, issue: SnapshotIssue): boolean {
+  if (phase === "human-wait") return NOT_STARTED.has(issue.wait);
+  if (READ[phase] === startWait) return !excluded(issue.labels);
+  return READ[phase] !== undriven;
+}
 
-export function standingOf(issue: SnapshotIssue, setting: Setting): Standing {
+export function standingOf(issue: Listed, setting: Setting): Standing {
   const phase = issue.phase ?? "human-driven";
   if (setting.mode !== "live" && automatic(phase, issue)) {
     return held(PHASE_NAME[phase], setting.mode === "paused" ? PAUSED_WHY : SHADOW_WHY);
@@ -250,12 +265,13 @@ export function standingOf(issue: SnapshotIssue, setting: Setting): Standing {
 export function withReviews(
   issue: SnapshotIssue,
   reviews: readonly (Reviewed & { at: number })[],
-): SnapshotIssue | null {
+): Listed | null {
   let last: Reviewed & { since: number | null } = issue;
   for (const { phase, wait, at } of reviews) {
     if (phase !== last.phase || wait !== last.wait) last = { phase, wait, since: at };
   }
   if (last === issue) return issue;
   if (last.phase === "done") return null;
-  return { ...issue, ...last, blockedBy: 0, overlapWith: [], linkedHold: null, autoSkip: null };
+  const unknown = { blockedBy: 0, overlapWith: [], linkedHold: null, autoSkip: null };
+  return { ...issue, ...last, ...unknown, changed: true };
 }

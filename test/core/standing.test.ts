@@ -120,6 +120,21 @@ describe("台帳に載った Issue", () => {
     }
   });
 
+  it("止めたリポジトリの、まだ見直していない Issue は、進むと言わない", () => {
+    const s = standingOf(issueOf({ labels: READY }), { mode: "paused", autoRefine: true });
+    assert.match(s.todo!, /「動かす」/u);
+  });
+
+  it("動かしても始まらない Issue には、動かすよう案内しない", () => {
+    const epic = issueOf({ phase: "implement-wait", labels: ["type:epic", "next:implement"] });
+    assert.equal(standingOf(epic, { mode: "shadow", autoRefine: true }).place, "manual");
+  });
+
+  it("合図が付いているのに人が進めている Issue には、合図が無いと言わない", () => {
+    const s = standingOf(issueOf({ phase: "human-driven", labels: ["next:implement"] }), LIVE);
+    assert.match(s.reasons[0]!, /合図は付いている/u);
+  });
+
   it("どの状態でも、理由が 1 つ以上ある", () => {
     for (const phase of PHASES) {
       assert.ok(standingOf(issueOf({ phase }), LIVE).reasons.length > 0, phase);
@@ -145,7 +160,10 @@ describe("控えの後の見直し", () => {
       phase: "implementing",
       since: 20,
       blockedBy: 0,
+      changed: true,
     });
+    const again = withReviews(issueOf(), [{ phase: "implement-wait", wait: null, at: 20 }]);
+    assert.match(standingOf(again!, LIVE).reasons[0]!, /次の毎時の一覧で分かる/u);
     assert.equal(withReviews(listed, [{ phase: "done", wait: null, at: 20 }]), null);
   });
 });

@@ -41,17 +41,25 @@ export function StatusCard({ status }: Readonly<{ status: RepositoryStatus }>) {
 }
 
 function Freshness({ status }: Readonly<{ status: RepositoryStatus }>) {
+  const paused = status.mode === "paused";
   if (status.read_at === null) {
     return (
       <p className="text-muted-foreground">
-        まだ読み取っていません。本体の Worker が毎時読み取ります。
+        {paused
+          ? "止めているので、読み取りません。見るには「リポジトリ」の画面で「見るだけ」か「動かす」にします。"
+          : "まだ読み取っていません。本体の Worker が毎時読み取ります。"}
       </p>
     );
   }
   const stale = Date.now() - status.read_at > STALE_MS;
   return (
     <>
-      {stale && (
+      {paused && (
+        <p className="text-muted-foreground">
+          止めているので、一覧は止める前のものです。続けるには「リポジトリ」の画面で「動かす」にします。
+        </p>
+      )}
+      {stale && !paused && (
         <p className="text-destructive">
           毎時の読み取りが止まっています。下の一覧は古い可能性があります。
         </p>

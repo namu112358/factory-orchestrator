@@ -84,6 +84,18 @@ describe("今の状況", () => {
     expect(await screen.findByText(/まだ読み取っていません/u)).toBeTruthy();
   });
 
+  it("わざと止めたリポジトリは、読み取りの故障と見せない", async () => {
+    const old = Date.now() - 3 * 60 * 60 * 1000;
+    const api = adminApi().on(STATUS, answer({ mode: "paused", read_at: old }));
+    await openAt("/status");
+    expect(await screen.findByText(/止める前のものです/u)).toBeTruthy();
+    expect(screen.queryByText(/毎時の読み取りが止まっています/u)).toBeNull();
+    cleanup();
+    api.on(STATUS, answer({ mode: "paused", read_at: null, issues: [] }));
+    await openAt("/status");
+    expect(await screen.findByText(/止めているので、読み取りません/u)).toBeTruthy();
+  });
+
   it("読めなければ理由を出す", async () => {
     adminApi().on(STATUS, { error: "読めません" }, 500);
     await openAt("/status");
