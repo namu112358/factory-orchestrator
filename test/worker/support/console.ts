@@ -97,6 +97,7 @@ const PEOPLE: Record<string, GitHubPerson> = {
   "code-admin": { login: "boss", accounts: ["Acme", "other"] },
   "code-admin-narrow": { login: "boss", accounts: ["Acme"] },
   "code-outsider": { login: "outsider", accounts: ["elsewhere"] },
+  "code-outsider-acme": { login: "outsider", accounts: ["Acme"] },
 };
 
 /** App Manifest の code と、GitHub が返す App の値（作り物） */
@@ -247,20 +248,27 @@ export const cookiePair = (response: Response, name: string): string => {
 export async function signIn(
   code: string,
   sub = `access-${code}`,
-  again: { account?: string; cookie?: string; now?: number } = {},
+  again: { account?: string; cookie?: string; now?: number; env?: ConsoleEnv } = {},
 ) {
   const now = again.now ?? NOW;
+  const using = again.env ?? consoleEnv();
   const token = await accessToken(team, { sub, exp: now / 1000 + 600 });
   const query = again.account === undefined ? "" : `?account=${again.account}`;
-  const start = await call(`/auth/login${query}`, { token, now });
+  const start = await call(`/auth/login${query}`, { token, now, env: using });
   const state = new URL(start.headers.get("location") ?? "").searchParams.get("state") ?? "";
   const cookies = [cookiePair(start, "__Host-factory-console-state"), again.cookie ?? ""];
   const done = await call(`/auth/callback?code=${code}&state=${state}`, {
     token,
     now,
+    env: using,
     cookie: cookies.filter(Boolean).join("; "),
   });
-  return { token, cookie: cookiePair(done, "__Host-factory-console"), status: done.status };
+  return {
+    token,
+    cookie: cookiePair(done, "__Host-factory-console"),
+    status: done.status,
+    location: done.headers.get("location"),
+  };
 }
 
 export const PORTS = "/api/accounts/acme/ports";

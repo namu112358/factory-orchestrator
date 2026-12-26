@@ -93,7 +93,7 @@ export const MODES = "/api/accounts/acme/repositories";
 /** 管理する人が、アカウント acme に入ったときの答え */
 export const adminApi = (): FakeApi =>
   new FakeApi()
-    .on("GET /api/me", { login: "dev-a", accounts: ["acme", "other"] })
+    .on("GET /api/me", { login: "dev-a", accounts: ["acme", "other"], others: [] })
     .on("GET /api/apps", { admin: true, apps: [] })
     .on(`GET ${PORTS}`, portsAnswer())
     .on(`GET ${MODES}`, modesAnswer())

@@ -11,6 +11,7 @@
  * - CONSOLE_SECRET_<名前>: 管理画面の Worker の秘密の値（名前は CONSOLE_VALUES。docs/design/console.md）。
  *   秘密でない値（Access のチームのドメインなど）も、公開のログに出さないよう、秘密の値として入れる
  */
+import { readAppClients } from "../src/console/core/app-clients.ts";
 import { DEFAULT_D1_NAME, derive } from "./deploy-lookups.ts";
 import { readInside } from "./paths.ts";
 import {
@@ -33,7 +34,13 @@ export const CONSOLE_VALUES = {
     "GITHUB_APP_CLIENT_ID",
     "GITHUB_APP_CLIENT_SECRET",
   ],
-  optional: ["CONSOLE_ADMINS", "FIRE_URL_HOSTS", "GITHUB_API_URL", "GITHUB_WEB_URL"],
+  optional: [
+    "GITHUB_APP_CLIENTS",
+    "CONSOLE_ADMINS",
+    "FIRE_URL_HOSTS",
+    "GITHUB_API_URL",
+    "GITHUB_WEB_URL",
+  ],
 } as const;
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -52,6 +59,11 @@ function secretsOf(env: Env, errors: string[]): Record<string, string> {
   }
   for (const name of CONSOLE_VALUES.required) {
     if (secrets[name] === undefined) errors.push(`${SECRET_PREFIX}${name} が無い`);
+  }
+  if (readAppClients(secrets["GITHUB_APP_CLIENTS"]).broken > 0) {
+    errors.push(
+      `${SECRET_PREFIX}GITHUB_APP_CLIENTS の形が違う（<アカウント>:<Client ID>:<Client secret>）`,
+    );
   }
   return secrets;
 }
