@@ -82,7 +82,11 @@ async function call(method: string, c: Call = {}): Promise<Response> {
   };
   const body = method === "GET" ? {} : { body: JSON.stringify(c.body ?? {}) };
   const request = new Request(PATH, { method, headers, ...body });
-  return handleConsole(request, consoleEnv, { fetch: outside, now: () => NOW });
+  return handleConsole(request, consoleEnv, {
+    fetch: outside,
+    now: () => NOW,
+    screen: () => Promise.resolve(new Response("screen")),
+  });
 }
 
 const register = (key: string, c: Call = {}) => call("PUT", { ...c, body: { key } });

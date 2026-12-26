@@ -7,7 +7,7 @@ Issue の番と期限を Cloudflare（Worker・Durable Object・Queues・D1）�
 ```bash
 pnpm install
 pnpm run typecheck     # wrangler types で Workers の型を作ってから tsc
-pnpm test              # test/core（node:test）→ test/worker（Vitest。Worker の実行環境）
+pnpm test              # test/core（node:test）→ test/console（画面）→ test/built（組み立てた管理画面）→ test/worker（Vitest。Worker の実行環境）
 pnpm run format:check  # Oxfmt（直すときは pnpm run format）
 pnpm run lint          # Oxlint（警告も落とす）・knip・dependency-cruiser（モジュールの向き）・ast-grep（決まり）・負債の増え（Fallow・Qlty）
 ```
@@ -38,7 +38,8 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `src/dispatch/issue-label.ts`・`src/dispatch/claude.ts`                               | 作られた Issue の見立てのラベルを Claude API で選んで付ける（キーは管理画面で登録。`docs/design/worker.md` の「Issue のラベル付け」）                     |
 | `src/github/observe.ts`                                                               | 1 つの Issue の今の姿を GitHub から読む                                                                                                                   |
 | `src/flow/core/split.ts`・`src/dispatch/split-propose.ts`・`split-issue.ts`           | 大きい Issue を分ける案と、認めた後に子の Issue を作るところ（`docs/design/director.md` の「大きい Issue の分割」）                                       |
-| `src/console/worker.ts`・`wrangler.console.jsonc`・`scripts/render-console-config.ts` | 管理画面の Worker（起動の口を人が登録する。係の Worker とは別に配る。`docs/design/console.md`・`docs/runbooks/console.md`）                               |
+| `console/src/`・`console/vite.config.ts`                                              | 管理画面の画面（TanStack Start と shadcn/ui。`docs/design/console.md`）と、Worker の入り口（`server.ts`）                                                 |
+| `src/console/worker.ts`・`wrangler.console.jsonc`・`scripts/render-console-config.ts` | 管理画面の Worker の門と API（起動の口を人が登録する。係の Worker とは別に配る。`docs/design/console.md`・`docs/runbooks/console.md`）                    |
 | `src/telemetry/coverage.ts`・`scripts/instrument-coverage.ts`                         | 実行時カバレッジ（配る前に src に計数を付け、beacon が Fallow Cloud に送る。`docs/runbooks/fallow.md`）                                                   |
 | `src/repository/naming.ts`・`src/dispatch/ports.ts`・`src/repository/repository.ts`   | 環境変数の設定を読む（`docs/design/naming.md`・`docs/design/routines.md`・`docs/design/repositories.md`）                                                 |
 | `src/repository/registry.ts`・`migrations/0033_repositories.sql`                      | 係が見るリポジトリの台帳（D1。行の無いリポジトリは環境変数で動く。`docs/design/repositories.md`）                                                         |
@@ -53,6 +54,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `sgconfig.yml`・`ast-grep/`                                                           | AGENTS.md の決まりを構文木で確かめる規則（`rules/`）と、その見本（`rule-tests/`）                                                                         |
 | `scripts/debt-gate.ts`・`scripts/qlty-smells.ts`・`.qlty/qlty.toml`・`.fallowrc.json` | 変更が持ち込んだ負債だけで落とす検査（Fallow の audit・Qlty の smells。今ある負債は土台との比べで数えない）                                               |
 | `test/core/`・`test/hooks/`・`test/scripts/`                                          | `node:test` のテスト                                                                                                                                      |
+| `test/console/`・`test/built/`                                                        | 管理画面の画面のテスト（jsdom）と、組み立てた Worker のテスト（CSP・静的なファイル）                                                                      |
 | `test/worker/`                                                                        | Worker のテスト（Vitest。`support/` は偽の `/fire`・偽の GitHub・壊す試験の台）                                                                           |
 | `docs/design/`                                                                        | 決めた理由                                                                                                                                                |
 | `docs/runbooks/`                                                                      | 人の手順（配り・live と影・リポジトリを足す・Worker を寄せる・Webhook を App に寄せる・アカウントを移す・Slack・Axiom・Fallow・ダッシュボード・管理画面） |

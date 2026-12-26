@@ -7,6 +7,7 @@
 /.github/ @namu112358
 /wrangler.jsonc @namu112358
 /wrangler.console.jsonc @namu112358
+/console/vite.config.ts @namu112358
 /release-please-config.json @namu112358
 /release-scopes.json @namu112358
 /scripts/check-pr-title.ts @namu112358

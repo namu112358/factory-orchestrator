@@ -17,6 +17,6 @@
     "exactOptionalPropertyTypes": true,
     "types": ["./worker-configuration.d.ts", "@cloudflare/vitest-plugin/types"]
   },
-  "include": ["src/**/*.ts", "test/worker/**/*.ts"],
+  "include": ["src/**/*.ts", "test/worker/**/*.ts", "console/src/server.ts"],
   "exclude": ["src/flow/core/web-globals.d.ts"]
 }

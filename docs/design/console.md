@@ -1,6 +1,6 @@
 # 管理画面の Worker
 
-起動の口（Routine の API の URL とトークン）を、人がブラウザで登録するための Worker です（Epic #859）。入り口は `src/console/worker.ts`。口の持ち方と暗号は [routines.md](routines.md) の「登録した口」。
+起動の口（Routine の API の URL とトークン）を、人がブラウザで登録するための Worker です（Epic #859）。入り口は `console/src/server.ts`、門と API は `src/console/worker.ts`。口の持ち方と暗号は [routines.md](routines.md) の「登録した口」。
 
 ## 係の Worker と分ける
 
@@ -33,6 +33,17 @@
 - 管理する人（`CONSOLE_ADMINS`。コンマ区切りのログイン名）は、自分が入れるアカウントの全員の口を見て・消せます。ほかの人の口は書けません（口は、その人のアカウントで動く）。
 - 登録済みの URL とトークンは、だれにも返しません（末尾 4 文字だけ）。
 - 書き換える要求は、画面のスクリプトが付けるヘッダ（`X-Factory-Console`）と、同じ送り元（`Origin`）を求めます。
+
+## 画面の作り
+
+画面は、TanStack Start・TanStack Query・shadcn/ui で作ります（`console/`）。前は、HTML とスクリプトを 1 本の文字列で手書きしていました。型も部品も効かず、確かめのダイアログ・読み込み中・エラーの出し方を画面ごとに作ることになるので、広く使われている物に替えました。
+
+- **門は 1 つ**: 画面もスクリプトも、`handleConsole` が Access の印を確かめた後にだけ返します。Cloudflare の静的なファイルは、何もしないと Worker より先に返るので、`run_worker_first` を入れています。
+- **画面の中身はサーバーで作りません**（`defaultSsr: false`）。サーバーが返すのは、だれにも同じ外枠だけです。人ごとの中身は、ブラウザが API から読みます。登録済みの値が HTML に混ざる道を作らないためです。
+- **CSP を緩めません**。埋め込みの書式は許さず、埋め込みのスクリプトは、要求ごとの nonce を持つ TanStack Start のものだけを許します。書式を差し込む部品（Sonner など）は足しません。
+- **shadcn/ui の部品**（`console/src/components/ui/`）は、使う分だけを残します。足すときは `console/` で `shadcn add` を流します。
+- **`@cloudflare/vite-plugin` は 1.x** です。2.x は `wrangler.console.jsonc` を読みません。
+- 画面では、口を「起動先」、`shadow`・`live`・`paused` を「見るだけ」「動かす」「止める」と書きます。
 
 ## 登録できる口
 

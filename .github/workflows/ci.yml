@@ -102,6 +102,7 @@ jobs:
           name: coverage
           path: |
             coverage/lcov.info
+            coverage/console/lcov.info
             coverage/node.lcov
           retention-days: 1
 

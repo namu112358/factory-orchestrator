@@ -51,7 +51,7 @@ GitHub App の設定の General → Callback URL に、`https://<管理画面の
 
 1. 管理画面の URL を開く → Access のログイン → 「GitHub でログイン」→ 自分の名前と、App を入れたアカウントが出る。リポジトリは、自分が GitHub で見られるものだけが出る。
 2. 口を登録する（Routine の API のトリガーの URL とトークン。作り方は [live.md](live.md) の 2-1）。
-3. そのリポジトリの Issue を AI の番にし、一覧の「最後の起動」が `fired` になるのを見る。指揮が登録を読み直すのは 30 秒ごとです。「最後の起動」に出るのは、登録（上書き）より後の起動だけです（登録した直後は「まだ無い」）。
+3. そのリポジトリの Issue を AI の番にし、起動先の「最後の起動」が `fired` になるのを見る。指揮が登録を読み直すのは 30 秒ごとです。「最後の起動」に出るのは、登録（上書き）より後の起動だけです（登録した直後は「まだ起動していません」）。
 
 D1 に登録のある人は、環境の値の口（`ROUTINE_FIRE_PORTS_BY_LOGIN`）を使いません。画面に移した人の分は、環境の値から消して構いません。
 
@@ -59,7 +59,7 @@ D1 に登録のある人は、環境の値の口（`ROUTINE_FIRE_PORTS_BY_LOGIN`
 
 ## 7. リポジトリを動かす・止める
 
-`CONSOLE_SECRET_CONSOLE_ADMINS` に入れた人は、画面の「リポジトリの動かし方」で、見るリポジトリを `shadow`・`live`・`paused` に切り替えられます。`live` にする前の気がかりは、係の Worker が毎時置く様子から出ます（係の Worker を配ってから 1 時間以内に出る。App の権限を足して承認した後も、次の毎時の仕事まで前のまま）。係の Worker に GitHub App も `GITHUB_ACCOUNT` も置いていないアカウントは、様子が置かれません。
+`CONSOLE_SECRET_CONSOLE_ADMINS` に入れた人は、画面の「リポジトリ」で、見るリポジトリを「見るだけ」（`shadow`）・「動かす」（`live`）・「止める」（`paused`）に切り替えられます。`live` にする前の気がかりは、係の Worker が毎時置く様子から出ます（係の Worker を配ってから 1 時間以内に出る。App の権限を足して承認した後も、次の毎時の仕事まで前のまま）。係の Worker に GitHub App も `GITHUB_ACCOUNT` も置いていないアカウントは、様子が置かれません。
 
 ## 8. 新しいアカウントの GitHub App を作る
 
@@ -79,7 +79,7 @@ D1 に登録のある人は、環境の値の口（`ROUTINE_FIRE_PORTS_BY_LOGIN`
 
 1. **先に、キューを作り、マイグレーションを当てます**。この版より前から動いている本体の Worker には、キューが 1 つ足りません。配る前に `npx wrangler queues create <頭>-issue-label` で作ります（無いと配りが失敗する）。表は `claude_api_keys` と `issue_label_runs` です。
 2. [Claude Console](https://platform.claude.com/) で、この用途だけの workspace を作り、月の利用の上限を付けてから、その workspace のキーを作ります（漏れても・Issue を大量に作られても、上限で止まる）。既定のモデル（Claude Opus 5.6）は、データを 30 日保持する設定の組織でしか使えません。
-3. 管理する人が、画面の「Issue のラベル付け（Claude API）」にキーを貼って登録します。
+3. 管理する人が、画面の「ラベル付け」のタブにキーを貼って登録します。
 4. Issue を 1 つ作り、画面の一覧に「記録だけ」と、選んだラベルが出るのを見ます。この段では GitHub には付きません。
 5. 見立てに納得したら、台帳のそのリポジトリの設定（[add-repository.md](add-repository.md)）に `"ISSUE_LABEL_WRITE": "true"` を足します。環境の値で指すリポジトリなら、変数 `WORKER_VAR_ISSUE_LABEL_WRITE` を置いて配ります。Pullfrog を使っていれば、Pullfrog の画面の「Label issues」を切ります。
 

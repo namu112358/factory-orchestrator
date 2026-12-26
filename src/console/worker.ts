@@ -7,7 +7,6 @@ import { accessConfig } from "./core/access.ts";
 import { accountName } from "./core/manifest.ts";
 import { authorizeUrl, type LoginEnv, type Person, whoIs } from "./github-login.ts";
 import { changeMode, listModes } from "./modes-api.ts";
-import { consolePage } from "./page.ts";
 import { type ApiAnswer, listPorts, type PortsEnv, registerPort, removePort } from "./ports-api.ts";
 import {
   cookieOf,
@@ -22,7 +21,7 @@ import {
 import { saveView } from "./view.ts";
 
 /**
- * 管理画面の Worker の入り口（係の Worker とは別に配る。docs/design/console.md）。
+ * 管理画面の Worker の、門と API（入り口は console/src/server.ts。docs/design/console.md）。
  * どの道も、まず Cloudflare Access の印を確かめる。その後、GitHub でログインした人だけが API を呼べる
  */
 export type ConsoleEnv = PortsEnv &
@@ -32,7 +31,12 @@ export type ConsoleEnv = PortsEnv &
     CONSOLE_SESSION_KEY?: string;
   };
 
-type Deps = { fetch: typeof fetch; now: () => number };
+type Deps = {
+  fetch: typeof fetch;
+  now: () => number;
+  /** API とログインの道のほか（画面とそのファイル）。Access の印を確かめた後にだけ呼ぶ */
+  screen: (request: Request) => Promise<Response>;
+};
 
 const STATE_COOKIE = "__Host-factory-console-state";
 const STATE_MAX_AGE_SECONDS = 600;
@@ -266,20 +270,18 @@ async function api(request: Request, env: ConsoleEnv, who: Session, d: Deps): Pr
 
 type Page = (request: Request, env: ConsoleEnv, signed: Checked, d: Deps) => Promise<Response>;
 
-/** API の外の道（画面と、ログイン・App の作成の行きと帰り） */
+/** ログイン・App の作成の、行きと帰り */
 const PAGES: Record<string, Page> = {
-  "/": () => Promise.resolve(consolePage()),
   "/auth/login": startLogin,
   "/auth/callback": finishLogin,
   "/app/created": appCreated,
 };
 
 function page(request: Request, env: ConsoleEnv, signed: Checked, d: Deps): Promise<Response> {
+  if (request.method !== "GET") return Promise.resolve(json(404, { error: "道がありません" }));
   const { pathname } = new URL(request.url);
-  const found = request.method === "GET" && Object.hasOwn(PAGES, pathname) ? PAGES[pathname] : null;
-  return (
-    found?.(request, env, signed, d) ?? Promise.resolve(json(404, { error: "道がありません" }))
-  );
+  const found = Object.hasOwn(PAGES, pathname) ? PAGES[pathname] : undefined;
+  return found === undefined ? d.screen(request) : found(request, env, signed, d);
 }
 
 async function route(
@@ -300,7 +302,7 @@ async function route(
 export async function handleConsole(
   request: Request,
   env: ConsoleEnv,
-  deps: Partial<Deps> = {},
+  deps: Pick<Deps, "screen"> & Partial<Deps>,
 ): Promise<Response> {
   const d: Deps = { fetch: fetch, now: Date.now, ...deps };
   const config = accessConfig(env.ACCESS_TEAM_DOMAIN, env.ACCESS_AUD);
@@ -313,7 +315,3 @@ export async function handleConsole(
   if (access === null) return json(401, { error: "Cloudflare Access を通ってください" });
   return route(request, env, { key, sub: access.sub }, d);
 }
-
-export default {
-  fetch: (request: Request, env: ConsoleEnv): Promise<Response> => handleConsole(request, env),
-} satisfies ExportedHandler<ConsoleEnv>;

@@ -5,7 +5,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { MANIFEST_PERMISSIONS } from "../../src/console/core/manifest.ts";
-import consoleWorker from "../../src/console/worker.ts";
+import { handleConsole } from "../../src/console/worker.ts";
 import { candidatePorts, portOf } from "../../src/dispatch/core/ports.ts";
 import { portBookOf } from "../../src/dispatch/ports.ts";
 import { forgetStoredApps, withStoredApp } from "../../src/dispatch/stored-app.ts";
@@ -31,6 +31,7 @@ import {
   exchanges,
   port,
   portKey,
+  screen,
   seed,
   signIn,
   stranger,
@@ -78,7 +79,7 @@ describe("Cloudflare Access の印", () => {
       expect((await call("/api/me", { env: consoleEnv(over) })).status).toBe(503);
     }
     expect(asked, "外へ聞かない").toEqual([]);
-    const bare = await consoleWorker.fetch(new Request(`${HOST}/api/me`), { DB: env.DB });
+    const bare = await handleConsole(new Request(`${HOST}/api/me`), { DB: env.DB }, { screen });
     expect(bare.status, "何も置いていない配り").toBe(503);
   });
 
@@ -322,22 +323,15 @@ describe("口の API", () => {
 });
 
 describe("画面", () => {
-  it("Access を通った人に、1 枚の画面を返す（外のスクリプトを動かさない。登録済みのトークンは入らない）", async () => {
-    await seed();
-    const a = await signIn("code-a");
-    await call("/api/accounts/acme/ports", { ...a, method: "PUT", body: port() });
-    const page = await call("/", a);
-    expect(page.status).toBe(200);
-    expect(page.headers.get("content-type")).toContain("text/html");
-    const csp = page.headers.get("content-security-policy") ?? "";
-    expect(csp).toContain("default-src 'none'");
-    expect(csp).toContain("frame-ancestors 'none'");
-    expect(csp).not.toContain("unsafe-inline");
-    const nonce = /script-src 'nonce-([^']+)'/u.exec(csp)?.[1];
-    const html = await page.text();
-    expect(html).toContain(`<script nonce="${nonce}">`);
-    expect(html).not.toContain(TOKEN);
-    expect((await call("/", { token: null })).status, "Access の印が無い").toBe(401);
+  it("画面とそのファイルは、Access の印を確かめた後にだけ返す。書き込みの要求には返さない", async () => {
+    screen.mockClear();
+    for (const path of ["/", "/history", "/assets/index.js"]) {
+      expect((await call(path, { token: null })).status, path).toBe(401);
+    }
+    expect(screen).not.toHaveBeenCalled();
+    expect(await (await call("/assets/index.js")).text()).toBe("/assets/index.js");
+    expect((await call("/", { method: "PUT" })).status).toBe(404);
+    expect(screen).toHaveBeenCalledTimes(1);
   });
 
   it("口を登録した人には、自分の口が無いリポジトリを出す。結果の無い起動は、無いまま返す", async () => {

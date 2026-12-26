@@ -1,0 +1,39 @@
+import type { Mode } from "./api.ts";
+
+export const MODE_WORDS: Record<Mode, string> = {
+  shadow: "見るだけ",
+  live: "動かす",
+  paused: "止める",
+};
+
+/** 切り替えられない人に見せる、今の動かし方 */
+export const MODE_NOW: Record<Mode, string> = {
+  shadow: "見るだけ",
+  live: "動いています",
+  paused: "止めています",
+};
+
+export const KIND_WORDS: Record<string, string> = {
+  "": "すべての仕事",
+  refine: "設計",
+  implement: "実装",
+};
+
+/** ラベル付けの結果（src/dispatch/core/issue-label.ts の LabelRunResult） */
+export const LABEL_RESULT_WORDS: Record<string, string> = {
+  calling: "途中",
+  chosen: "途中",
+  retry: "受け直し中",
+  written: "付けた",
+  recorded: "記録だけ",
+  unchanged: "もう付いていた",
+  "over-limit": "24 時間の上限",
+  "bad-key": "キーを断られた",
+  billing: "支払いの問題",
+  rejected: "要求を断られた",
+  unusable: "使えない答え",
+  "gave-up": "あきらめた",
+};
+
+export const formatTime = (ms: number): string =>
+  new Date(ms).toLocaleString("ja-JP", { dateStyle: "medium", timeStyle: "short" });

@@ -6,6 +6,10 @@ allowBuilds:
 permissions:
   fallow:
     skills: false
+  "@tanstack/react-router":
+    skills: false
+  "@tanstack/react-start":
+    skills: false
 # eslint-plugin-regexp は Oxlint の jsPlugins で動かす。プラグインとその依存の eslint-utils は eslint 本体を実行時に読まない
 # （型だけ）ので、peer を任意にして eslint を入れない
 packageExtensions:
