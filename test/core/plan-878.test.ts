@@ -264,24 +264,32 @@ describe("付いていない門のチェックの読み", () => {
   });
   const all = GATE_CHECKS.map((g) => gate(g.name, g.appSlug));
 
-  it("GATE_CHECKS のうち、決めた App が付けたものが無い名前を返す（ci のまとめは付いたものだけ）。1 つも無ければ門の無いリポジトリとして空", () => {
-    assert.deepEqual(readChecks({ check_runs: [...passed, ...all] }).gateMissing, []);
-    const withoutOne = all.filter((r) => r.name !== MISSING.name);
-    const read = readChecks({ check_runs: [...passed, ...withoutOne] });
-    assert.deepEqual(read.gateMissing, [MISSING.name]);
-    assert.equal(read.ci.state, "success");
-    const wrongApp = [...withoutOne, gate(MISSING.name, "someone-else")];
-    assert.deepEqual(readChecks({ check_runs: [...passed, ...wrongApp] }).gateMissing, [
+  const known = GATE_CHECKS.map((g) => g.name);
+  const missingOf = (runs: object[], gates?: readonly string[]) =>
+    readChecks({ check_runs: [...passed, ...runs] }, undefined, gates).gateMissing;
+  const withoutOne = all.filter((r) => r.name !== MISSING.name);
+
+  it("付くはずの門のうち、決めた App が付けたものが無い名前を返す（ci のまとめは付いたものだけ）", () => {
+    assert.deepEqual(missingOf(all, known), []);
+    assert.deepEqual(missingOf(withoutOne, known), [MISSING.name]);
+    assert.equal(readChecks({ check_runs: [...passed, ...withoutOne] }).ci.state, "success");
+    assert.deepEqual(missingOf([...withoutOne, gate(MISSING.name, "someone-else")], known), [
       MISSING.name,
     ]);
-    assert.deepEqual(readChecks({ check_runs: [] }).gateMissing, []);
-    assert.deepEqual(readChecks({ check_runs: passed }).gateMissing, []);
+    assert.deepEqual(missingOf([], known), known, "全部付かないときも拾う");
+  });
+
+  it("このリポジトリで付いたことの無い門は、欠けたと読まない（App を一部だけ入れた・入れていない）", () => {
+    const partial = withoutOne.map((r) => r.name);
+    assert.deepEqual(missingOf(withoutOne, partial), []);
+    assert.deepEqual(missingOf(withoutOne), []);
+    assert.deepEqual(missingOf([]), []);
+    assert.deepEqual(readChecks({ check_runs: [...passed, ...withoutOne] }).gateSeen, partial);
   });
 
   it("付いているが流れている途中・neutral は、欠けたとは読まない（ci のまとめで pending）", () => {
     const running = { ...gate(MISSING.name, MISSING.appSlug), status: "in_progress" };
-    const rest = all.filter((r) => r.name !== MISSING.name);
-    const read = readChecks({ check_runs: [...passed, ...rest, running] });
+    const read = readChecks({ check_runs: [...passed, ...withoutOne, running] }, undefined, known);
     assert.deepEqual(read.gateMissing, []);
     assert.equal(read.ci.state, "pending");
   });
@@ -297,10 +305,11 @@ describe("付いていない門のチェックの読み", () => {
         base: { repo: { full_name: "o/r" } },
       },
     ];
-    assert.deepEqual(observe({ issue, pulls })?.pull?.gateMissing, []);
-    const checks = { check_runs: [...passed, ...all.filter((r) => r.name !== MISSING.name)] };
+    assert.deepEqual(observe({ issue, pulls, knownGates: known })?.pull?.gateMissing, []);
+    const checks = { check_runs: [...passed, ...withoutOne] };
     const detail = { head: { sha: SHA_A }, mergeable: true, mergeable_state: "clean" };
-    const o = observe({ issue, pulls, checks, reviews: [], pull: detail })?.pull ?? null;
+    const o =
+      observe({ issue, pulls, checks, reviews: [], pull: detail, knownGates: known })?.pull ?? null;
     assert.deepEqual(o?.gateMissing, [MISSING.name]);
     assert.equal(needsBehindRead(o), true);
     assert.equal(needsBehindRead(pull({ gateMissing: [] })), false);

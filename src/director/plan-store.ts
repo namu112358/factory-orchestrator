@@ -1,3 +1,4 @@
+import { GATE_KNOWN_MS } from "../flow/core/rules.ts";
 import type { Job, RunEnd, Turn, WaitReason } from "../flow/core/types.ts";
 import type { Ledger, RunRow, WaitRow } from "./core/plan.ts";
 import { encodeRequested, parseRequested } from "./core/requeue.ts";
@@ -128,6 +129,8 @@ function createPlanTables(sql: PlanSql): void {
       issue INTEGER NOT NULL, comment_id INTEGER NOT NULL, login TEXT NOT NULL, at INTEGER NOT NULL,
       PRIMARY KEY (issue, comment_id)
     );
+    -- このリポジトリの PR に付いた門のチェック（GATE_CHECKS の名前）と、最後に見た時刻（GATE_KNOWN_MS）
+    CREATE TABLE IF NOT EXISTS plan_gates (name TEXT PRIMARY KEY, seen_at INTEGER NOT NULL);
   `);
 }
 
@@ -195,6 +198,28 @@ function addPlanColumns(sql: PlanSql): void {
   if (!pending.includes("taken")) {
     sql.exec("ALTER TABLE plan_pending ADD COLUMN taken INTEGER NOT NULL DEFAULT 0");
   }
+}
+
+/** 見直しのたびに書かないよう、前に書いてからこの長さが過ぎたときだけ時刻を進める */
+const GATE_NOTE_MS = 60 * 60_000;
+
+export function noteGates(sql: PlanSql, seen: readonly string[], now: number): void {
+  for (const name of seen) {
+    sql.exec(
+      `INSERT INTO plan_gates (name, seen_at) VALUES (?, ?)
+       ON CONFLICT (name) DO UPDATE SET seen_at = excluded.seen_at WHERE seen_at <= excluded.seen_at - ?`,
+      name,
+      now,
+      GATE_NOTE_MS,
+    );
+  }
+}
+
+export function knownGates(sql: PlanSql, now: number): string[] {
+  return sql
+    .exec<{ name: string }>("SELECT name FROM plan_gates WHERE seen_at > ?", now - GATE_KNOWN_MS)
+    .toArray()
+    .map((r) => r.name);
 }
 
 export function issueRow(sql: PlanSql, issue: number): IssueRow | null {

@@ -72,8 +72,9 @@ export type FieldValues = Readonly<Record<string, string | number | null>>;
  * 外れたときは false。
  * queueLeft: 列から外れた（queueFailed か、題が MERGE_QUEUE_LEFT_TITLES のどれかで始まる）。
  * behind: 土台より遅れている（needsBehindRead のときだけ読む。読まなければ false）。
- * gateMissing: 頭の commit に付いていない門のチェック（GATE_CHECKS の名前）。付いていないものは ci のまとめに入らない
- * （まだと読まない）ので、別に持つ。門のチェックが 1 つも付いていなければ空（門の App を入れていないリポジトリ）。無ければ空と読む
+ * gateSeen: 頭の commit に付いている門のチェック（GATE_CHECKS の名前）。指揮が、そのリポジトリで付くものとして覚える。
+ * gateMissing: そのリポジトリで付くはず（Reads.knownGates）なのに、頭の commit に付いていない門のチェック。付いていないものは
+ * ci のまとめに入らない（まだと読まない）ので、別に持つ。どちらも無ければ空と読む
  */
 export type ObservedPull = {
   number: number;
@@ -90,6 +91,7 @@ export type ObservedPull = {
   queueFailed: boolean;
   queueLeft: boolean;
   behind: boolean;
+  gateSeen?: readonly string[];
   gateMissing?: readonly string[];
 };
 
@@ -240,6 +242,7 @@ export type PullRow = Omit<
   | "queueFailed"
   | "queueLeft"
   | "behind"
+  | "gateSeen"
   | "gateMissing"
 >;
 
@@ -347,29 +350,38 @@ export function readsCheck(
 export function readChecks(
   json: unknown,
   naming: Naming = DEFAULT_NAMING,
+  knownGates: readonly string[] = [],
 ): {
   ci: Check;
   review: Check;
   queueFailed: boolean;
   queueLeft: boolean;
+  gateSeen: string[];
   gateMissing: string[];
 } {
   const runs = checkRunsOf(json);
   const ci = latest(
     runs.filter((r) => isCiCheck(r.name, naming) || isGateCheck(r.name, r.app.slug)),
   );
-  const attached = (g: (typeof GATE_CHECKS)[number]) =>
-    runs.some((r) => r.name === g.name && r.app.slug === g.appSlug);
-  // 門のチェックが 1 つも無い頭は、門の App を入れていないリポジトリと読む（欠けたとして取り込みを頼まない）
-  const gateMissing = GATE_CHECKS.some(attached)
-    ? GATE_CHECKS.filter((g) => !attached(g)).map((g) => g.name)
-    : [];
+  const gateSeen = GATE_CHECKS.filter((g) =>
+    runs.some((r) => r.name === g.name && r.app.slug === g.appSlug),
+  ).map((g) => g.name);
+  const gateMissing = GATE_CHECKS.map((g) => g.name).filter(
+    (name) => knownGates.includes(name) && !gateSeen.includes(name),
+  );
   const review = latest(runs.filter((r) => isReviewCheck(r.name, r.app.slug)));
   const queue = latest(runs.filter((r) => isQueueCheck(r.name, naming)))[0];
   const title = queue?.output.title ?? null;
   const queueFailed = isQueueFailedTitle(title, naming);
   const queueLeft = isQueueLeftTitle(title, naming);
-  return { ci: combine(ci), review: combine(review), queueFailed, queueLeft, gateMissing };
+  return {
+    ci: combine(ci),
+    review: combine(review),
+    queueFailed,
+    queueLeft,
+    gateSeen,
+    gateMissing,
+  };
 }
 
 const checkRunsOf = (json: unknown): CheckRun[] =>
@@ -566,6 +578,8 @@ export type Reads = {
   events?: unknown;
   /** `GET /compare/{土台}...{頭}` の答え（needsBehindRead のときだけ読む） */
   compare?: unknown;
+  /** このリポジトリの PR に最近付いた門のチェックの名前（指揮が覚えたもの。無ければ欠けを読まない） */
+  knownGates?: readonly string[] | undefined;
   /** author_association では数えなかった書き手のうち、書き込みの権限があると分かった人（小文字） */
   writers?: ReadonlySet<string>;
   /** Issue を書いた人（authorToAsk）の書き込みの権限。聞かなかった・聞けなければ無いか null */
@@ -595,8 +609,15 @@ export function observe(reads: Reads, naming: Naming = DEFAULT_NAMING): Observed
   const none: Check = { state: "none", completedAt: null };
   const checks =
     reads.checks === undefined
-      ? { ci: none, review: none, queueFailed: false, queueLeft: false, gateMissing: [] }
-      : readChecks(reads.checks, naming);
+      ? {
+          ci: none,
+          review: none,
+          queueFailed: false,
+          queueLeft: false,
+          gateSeen: [],
+          gateMissing: [],
+        }
+      : readChecks(reads.checks, naming, reads.knownGates);
   const changesRequestedAt =
     reads.reviews === undefined
       ? null

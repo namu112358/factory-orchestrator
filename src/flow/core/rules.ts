@@ -163,6 +163,12 @@ export const REQUEUE_HOLD_MS = 10 * MINUTE_MS;
  */
 export const GATE_MISSING_MS = 15 * MINUTE_MS;
 
+/**
+ * 門のチェック（GATE_CHECKS）を、そのリポジトリの PR に最後に付いてからこの長さの間だけ、付くはずのものと数える。GATE_CHECKS は
+ * 全リポジトリ共通なので、入れていない App のチェックを欠けたと読まないため。App を外したリポジトリは、過ぎれば数えなくなる
+ */
+export const GATE_KNOWN_MS = 7 * 24 * 60 * MINUTE_MS;
+
 /** この書き手の「変更を求める」レビューは、書き込みの権限の有無にかかわらず数える */
 export const PULLFROG_REVIEWER = "pullfrog[bot]";
 
