@@ -61,10 +61,13 @@ const cellsOf = async (name: string) => {
 describe("PR の結果", () => {
   it("自動と人の数を並べ、記録の無い費用を 0 と見せない", async () => {
     const auto = summary({ merged: 3, costed: 2, partial: 1, average_usd: 3.456, fix_runs: 2 });
-    const other = summary({ merged: 4, fix_runs: null });
+    const other = summary({ merged: 4, unsettled: 2, fix_runs: null });
     adminApi().on(RESULTS, answer({ summary: { auto, other }, pulls: [pull()] }));
     await openAt("/results");
-    expect(await cellsOf("マージした PR")).toEqual(["3 件", "4 件"]);
+    expect(await cellsOf("マージした PR")).toEqual([
+      "3 件",
+      "4 件うち 2 件は 14 日たっておらず、結果はまだ変わりうる",
+    ]);
     expect(await cellsOf("1 件あたりの費用")).toEqual([
       "$3.46 以上記録のある 2 / 3 件の平均",
       "記録なし",

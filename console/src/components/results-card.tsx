@@ -5,15 +5,14 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 
 import type { PullResult, RepositoryResults, ResultSummary } from "../lib/api.ts";
-import { formatCost, formatTime, KIND_WORDS } from "../lib/words.ts";
+import { formatCost, formatTime, JOB_WORDS } from "../lib/words.ts";
 
 const MEASURES: readonly { label: string; of: (summary: ResultSummary) => ReactNode }[] = [
-  { label: "マージした PR", of: (s) => `${s.merged} 件` },
+  { label: "マージした PR", of: (s) => <Merged summary={s} /> },
   { label: "1 件あたりの費用", of: (s) => <AverageCost summary={s} /> },
   { label: "直しの回", of: (s) => (s.fix_runs === null ? "—" : `${s.fix_runs} 回`) },
   { label: "戻された", of: (s) => `${s.reverted} 件` },
   { label: "直しを生んだ", of: (s) => `${s.caused_fix} 件` },
-  { label: "うち 14 日たっていない（まだ増えうる）", of: (s) => `${s.unsettled} 件` },
 ];
 
 export function ResultsCard({ results }: Readonly<{ results: RepositoryResults }>) {
@@ -79,6 +78,19 @@ function Comparison({ summary }: Readonly<{ summary: RepositoryResults["summary"
   );
 }
 
+function Merged({ summary: { merged, unsettled } }: Readonly<{ summary: ResultSummary }>) {
+  return (
+    <>
+      {merged} 件
+      {unsettled > 0 && (
+        <span className="block text-xs font-normal text-muted-foreground">
+          うち {unsettled} 件は 14 日たっておらず、結果はまだ変わりうる
+        </span>
+      )}
+    </>
+  );
+}
+
 function AverageCost({ summary }: Readonly<{ summary: ResultSummary }>) {
   const { average_usd, costed, merged, partial } = summary;
   if (merged === 0) return "—";
@@ -121,7 +133,7 @@ function Details({ repository, pull }: Readonly<{ repository: string; pull: Pull
   const { job, risk, effort, fix_runs, issue } = pull;
   const facts = [
     formatTime(pull.merged_at),
-    job === null ? null : (KIND_WORDS[job] ?? job),
+    job === null ? null : (JOB_WORDS[job] ?? job),
     risk === null ? null : `risk:${risk}`,
     effort === null ? null : `effort:${effort}`,
     fix_runs === 0 ? null : `直しの回 ${fix_runs} 回`,

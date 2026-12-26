@@ -8,7 +8,11 @@ import { call, cleanConsole, NOW, prepareConsole, seed, signIn } from "./support
 
 beforeAll(prepareConsole);
 beforeEach(seed);
-afterEach(cleanConsole);
+afterEach(async () => {
+  await cleanConsole();
+  const tables = ["runs", "pr_revisions", "sessions", "otel_events", "pull_outcomes"];
+  await env.DB.batch(tables.map((table) => env.DB.prepare(`DELETE FROM ${table}`)));
+});
 
 const RESULTS = "/api/accounts/acme/results";
 const DAY = 24 * 60 * 60 * 1000;
@@ -43,6 +47,67 @@ it("この 30 日にマージした PR だけを、台帳と大文字小文字�
       },
     ],
   });
+});
+
+it("自動の回の PR の、費用・直しの回・その後を渡す", async () => {
+  const at = NOW - 20 * DAY;
+  const add = (sql: string, ...values: (string | number)[]) => env.DB.prepare(sql).bind(...values);
+  await env.DB.batch([
+    add(
+      "INSERT INTO pull_requests (repository, pr, issue, merged_at) VALUES ('Acme/app', 21, 5, ?)",
+      at,
+    ),
+    ...["implement", "fix"].flatMap((job, i) => [
+      add(
+        "INSERT INTO runs (repository, issue, run, job, claimed_at) VALUES ('Acme/app', 5, ?, ?, 1)",
+        i + 1,
+        job,
+      ),
+      add(
+        `INSERT INTO pr_revisions (repository, pr, sha, seq, issue, run, first_seen_at)
+         VALUES ('Acme/app', 21, ?, ?, 5, ?, 1)`,
+        `s${i}`,
+        i + 1,
+        i + 1,
+      ),
+    ]),
+    add(
+      "INSERT INTO sessions (repository, session_id, issue, run) VALUES ('Acme/app', 'results', 5, 1)",
+    ),
+    add(
+      `INSERT INTO otel_events (repository, id, name, at, session_id, cost_usd, attributes,
+         attribute_keys, resource, resource_keys, received_at)
+       VALUES ('Acme/app', 'results', 'claude_code.api_request', 1, 'results', 2.5, '{}', '[]', '{}', '[]', 1)`,
+    ),
+    ...["reverted", "caused-fix"].map((kind) =>
+      add(
+        `INSERT INTO pull_outcomes (repository, pr, kind, source_kind, source, at, received_at)
+         VALUES ('Acme/app', 21, ?, 'pull', 22, ?, ?)`,
+        kind,
+        at,
+        at,
+      ),
+    ),
+  ]);
+  const { repositories } = (await (await call(RESULTS, await signIn("code-external"))).json()) as {
+    repositories: unknown[];
+  };
+  expect(repositories).toMatchObject([
+    {
+      summary: { auto: { merged: 1, partial: 1, average_usd: 2.5, reverted: 1, caused_fix: 1 } },
+      pulls: [
+        {
+          driver: "auto",
+          job: "implement",
+          cost_usd: 2.5,
+          missing_runs: 1,
+          fix_runs: 1,
+          reverted: true,
+          caused_fix: true,
+        },
+      ],
+    },
+  ]);
 });
 
 it("書き込みは受けない", async () => {
