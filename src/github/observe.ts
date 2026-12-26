@@ -306,6 +306,7 @@ export async function readObserved(
     const row = pickPull(pulls, issue, naming);
     const detail = needsPullDetail(row)
       ? {
+          knownGates: from.knownGates,
           checks: (
             await client.request("GET /repos/{owner}/{repo}/commits/{ref}/check-runs", {
               ...repo,
@@ -332,14 +333,7 @@ export async function readObserved(
     }
     const author = await authorWriter(issueJson, row, from);
     if (author.asked) calls++;
-    const base = {
-      issue: issueJson,
-      pulls,
-      ...detail,
-      writers,
-      authorWriter: author.writer,
-      knownGates: from.knownGates,
-    };
+    const base = { issue: issueJson, pulls, ...detail, writers, authorWriter: author.writer };
     const reads = { ...base, linked: await readLinked(issueJson, row, from, { client, repo }) };
     const observed =
       row === null ? observe(reads, naming) : await readMore(reads, row, naming, { client, repo });

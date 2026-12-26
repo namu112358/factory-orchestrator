@@ -152,11 +152,9 @@ describe("整える仕事の終わり方（/done の refined・refined-interacti
     for (const job of ["implement", "fix", "rereview"] as const) {
       assert.equal(outcomeFits(job, "refined-interactive"), false, job);
     }
-    assert.deepEqual(parseDoneInput({ issue: 7, run: 1, outcome: "refined-interactive" }), {
-      issue: 7,
-      run: 1,
-      outcome: "refined-interactive",
-    });
+    const assessment = { risk: "risk:minor", effort: "effort:low", priority: "priority:p2" };
+    const done = { issue: 7, run: 1, outcome: "refined-interactive" };
+    assert.deepEqual(parseDoneInput({ ...done, ...assessment }), { ...done, assessment });
   });
 });
 

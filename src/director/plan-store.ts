@@ -24,6 +24,8 @@ export type IssueRow = {
   status_key: string | null;
   ready_key: string | null;
   mode_add: string | null;
+  assessed_at: number | null;
+  assess_labels: string | null;
   note_run: number | null;
   approval_id: string | null;
   labels_at: number | null;
@@ -162,6 +164,10 @@ const HOLD_COLUMNS: readonly (readonly [name: string, type: string])[] = [
   ["linked_hold", "INTEGER"],
   // excluded: 実装しない種類なので着手を止めた（core/plan.ts の Plan.excluded）
   ["excluded", "INTEGER"],
+  // assessed_at: リファインメントの見立てを確定した時刻（あれば、後から届いた見立ては捨てる）
+  ["assessed_at", "INTEGER"],
+  // assess_labels: 確定した見立てのうち、まだ書き終えていないもの（カンマでつなぐ。書き終えるか、今の姿がそろえば消す）
+  ["assess_labels", "TEXT"],
 ];
 
 function addColumns(

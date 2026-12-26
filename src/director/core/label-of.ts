@@ -1,6 +1,6 @@
 /**
  * 状態の名前から、係が書くもの（ラベル・Issue のステータス・人待ちの理由・進め方）を決める。書くのは、今の姿との差分だけ。
- * 人が付けるラベルと合図は読むだけにする。例外は、整えの回が終わったときに 1 度だけ書くもの（refinedLabels）。
+ * 人が付けるラベルと合図は読むだけにする。例外は、整えの回が終わったときに 1 度だけ書くもの（refinedLabels と、見立ての確定。flow/core/assessment.ts）。
  */
 import { END_DEF, FLOW } from "../../flow/core/flow.ts";
 import { LABELS } from "../../flow/core/labels.ts";

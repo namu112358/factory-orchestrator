@@ -20,6 +20,10 @@ const CLAIM_KEY_HEADER = "x-factory-claim-key";
 const CLAIM_TOKEN_HEADER = "x-factory-claim-token";
 const DONE_TOKEN_HEADER = "x-factory-done-token";
 
+// 見立てを求める前の手順書で動いている回も、答えを読んで足せるようにする
+const BAD_DONE =
+  "本文の形が合いません（refined・refined-interactive には risk・effort・priority のラベルの名前が要ります。priority は p1〜p3）";
+
 const BAD_BODY = Symbol("bad-body");
 async function readJson(request: Request): Promise<unknown> {
   try {
@@ -29,8 +33,8 @@ async function readJson(request: Request): Promise<unknown> {
   }
 }
 
-const badInput = (raw: unknown) =>
-  rejectJson("本文の形が合いません", 400, raw === BAD_BODY ? "bad-body" : "bad-shape");
+const badInput = (raw: unknown, error = "本文の形が合いません") =>
+  rejectJson(error, 400, raw === BAD_BODY ? "bad-body" : "bad-shape");
 
 /** 起動の札で名乗った /claim を断る理由（断らなければ null） */
 function claimRefusal(byToken: boolean, result: ClaimResult): RejectReason | null {
@@ -167,6 +171,8 @@ async function openPullForDone(
  * POST /done: 合言葉（`/claim` が返した token）は `X-Factory-Done-Token` で受ける（無ければ `Authorization: Bearer`）。
  * 任意の `prereview`（push の前のレビューの結果）は、形の合う項目だけを D1 に残し、合わない値は捨てて `/done` そのものは受ける。
  * 任意の `comment_id`（問いを書いたコメントの番号）は、指揮が答え待ちの入りに持ち、人の番の DM に文を出すのに使う（形が合わなければ捨てる）。
+ * `risk`・`effort`・`priority`（リファインメントの見立て）は、`refined`・`refined-interactive` では 3 つとも要り、無い・一覧に無い値なら
+ * 400（回は終わらないので、足して呼び直せる）。確定した後に届いた見立ては、受けて捨てる。ほかの終わり方では読まない。
  * 任意の `pull_request`（`{ head, title, body }`。pr-created だけ）があれば、受ける前に指揮の App が係の PR を作る（openPullForDone）。
  * 同じ `/done` を 2 回受けても、答えは同じ。
  */
@@ -179,7 +185,7 @@ export async function handleDone(
   if (!token) return rejectJson("認められません", 401, "no-key");
   const raw = await readJson(request);
   const parsed = parseDoneInput(raw);
-  if (!parsed) return badInput(raw);
+  if (!parsed) return badInput(raw, BAD_DONE);
   const { pullRequest, ...input } = parsed;
   const opened =
     pullRequest === undefined

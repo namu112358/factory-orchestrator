@@ -1,14 +1,15 @@
 import type { RunEndKind } from "../d1/core/runs.ts";
 import type { Limits } from "../dispatch/core/ports.ts";
 import { refineLimitOf } from "../dispatch/ports.ts";
+import { assessDiff, assessedLabels } from "../flow/core/assessment.ts";
 import { WAIT_DEF } from "../flow/core/flow.ts";
 import { interactiveNote } from "../flow/core/interactive-note.ts";
 import { byCodeUnit } from "../flow/core/order.ts";
-import { MAX_FIRE_WAIT_MS, WRITTEN_LABELS } from "../flow/core/rules.ts";
-import type { Action, Job, StatusLabel, Turn, Work } from "../flow/core/types.ts";
+import { MAX_FIRE_WAIT_MS } from "../flow/core/rules.ts";
+import type { Action, Job, StatusLabel, Turn, Work, WrittenLabel } from "../flow/core/types.ts";
 import { carryConflict, type Observed } from "../github/core/observe.ts";
 import type { ObservedRead } from "../github/observe.ts";
-import { addingLeft, addingNow, encodeAdding, parseAdding } from "./core/label-of.ts";
+import { addingLeft, encodeAdding, parseAdding } from "./core/label-of.ts";
 import {
   applyPlan,
   conflictRecheck,
@@ -21,6 +22,7 @@ import {
 } from "./core/plan-ledger.ts";
 import { gateState, gateWork, type Ledger, type Plan, type PlanAction } from "./core/plan.ts";
 import type { PlanHost, PlanReviewRecord } from "./plan-host.ts";
+import { dropSettled, labelChange } from "./plan-labels.ts";
 import { type IssueRow, noteGates } from "./plan-store.ts";
 import { noteTouch, overlapHold, type OverlapHold } from "./plan-touch.ts";
 import { gateInputs, occupies } from "./plan-views.ts";
@@ -106,26 +108,6 @@ const QUIET: ReadonlySet<PlanAction["type"]> = new Set<QuietType>([
   "unwait",
 ]);
 const sends = (a: PlanAction): a is Exclude<PlanAction, { type: QuietType }> => !QUIET.has(a.type);
-
-/** plan のラベルの書き込みに、整えの回の終わりで書くラベルを足す */
-function labelChange(
-  p: Plan,
-  pending: StatusLabel[],
-  labels: Observed["labels"],
-): { add: StatusLabel[]; remove: StatusLabel[]; adding: StatusLabel[] } {
-  const labelWrite = p.actions.find((a) => a.type === "labels");
-  const add: StatusLabel[] = labelWrite?.type === "labels" ? [...labelWrite.add] : [];
-  const remove: StatusLabel[] =
-    labelWrite?.type === "labels"
-      ? (labelWrite.remove.filter((l) =>
-          WRITTEN_LABELS.includes(l as StatusLabel),
-        ) as StatusLabel[])
-      : [];
-  // 閉じた Issue には書かない（控えも捨てる）
-  const adding = addingNow(p.phase, pending, labels);
-  for (const label of adding) if (!add.includes(label)) add.push(label);
-  return { add, remove, adding };
-}
 
 function planDetail(plan: ReviewPlan | null) {
   if (plan === null) {
@@ -257,9 +239,10 @@ export class PlanDecide {
     // 触るファイルが重なる仕事が動いていれば、実装を起動せず待たせる（動いている側が動かなくなったら、合図で見直す）
     const estimate = this.engine.settings().overlapGate ? (read.touch?.estimate ?? null) : null;
     const overlap = overlapHold(this.sql, issue, estimate);
+    const assess = assessDiff(head.assess_labels, observed.labels);
     const { ledger, p, waitingSince, pending } = this.planIssue(
       { issue, now, overlap },
-      observed,
+      { ...observed, labels: assessedLabels(observed.labels, assess) },
       head,
     );
     const fire = p.actions.find((a) => a.type === "fire");
@@ -269,10 +252,11 @@ export class PlanDecide {
 
     const reason = `plan:${p.phase}`;
     const send = this.sender(reason, now);
-    const change = labelChange(p, pending, observed.labels);
+    const change = labelChange(p, { pending, assess }, observed.labels);
     const c: SendContext = { issue, head, ledger, owner, now, send };
     const { readyKey, statusKey } = this.sendActions(p, c);
     const labels = this.sendLabels(c, change);
+    dropSettled(this.sql, head, p.phase, assess);
     const noteAction = this.sendNote(c);
     if (!waiting(next)) this.sql.exec("DELETE FROM human_entries WHERE issue = ?", issue);
 
@@ -383,7 +367,7 @@ export class PlanDecide {
 
   private sendLabels(
     c: SendContext,
-    change: { add: StatusLabel[]; remove: StatusLabel[] },
+    change: { add: WrittenLabel[]; remove: WrittenLabel[] },
   ): { labelsKey: string | null; labelsSeq: number | null } {
     const { issue, head, now, send } = c;
     const { add, remove } = change;
