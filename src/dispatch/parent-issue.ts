@@ -14,11 +14,12 @@ import {
 import { DEFAULT_RETRY_AFTER_SECONDS, type GithubVerdict, writeResult } from "./core/dispatch.ts";
 import type { Deps } from "./deps.ts";
 import { githubCall, writeClient, writeTokenFor } from "./github-call.ts";
+import { SplitStore } from "./split-store.ts";
 import { REPOSITORY } from "./write.ts";
 
 type Outcome = { verdict: GithubVerdict; detail: "written" | "unchanged"; reason: string };
 
-type Call = { github: ReturnType<typeof writeClient>; attempts: number; d: Deps };
+type Call = { env: Env; github: ReturnType<typeof writeClient>; attempts: number; d: Deps };
 
 type Context = { env: Env; d: Deps };
 
@@ -37,8 +38,8 @@ const REOPEN: Step<ParentReopenRequest> = { name: "親の Issue を開け直す"
 
 /**
  * 子の Issue が閉じたときに、子がすべて閉じた親を閉じる頼みの受け手（積むのは受け口。src/ingest/ingest.ts）。
- * 親は `GET /issues/{子}/parent` で読み（子の数・本文・ラベル・状態が入る）、閉じてよければ、見送りで閉じた子が無いかを子の一覧で
- * 確かめる（あれば閉じずにコメントで聞く。同じ頼みが 2 回届くと、聞くコメントは 2 つになりうる）。影のときは書かずに、
+ * 親は `GET /issues/{子}/parent` で読み（子の数・本文・ラベル・状態が入る）、分割で作った子があれば、見送りで閉じたものが無いかを子の
+ * 一覧で確かめる（あれば閉じずにコメントで聞く。同じ頼みが 2 回届くと、聞くコメントは 2 つになりうる）。影のときは書かずに、
  * 書くはずだった中身をログに残して捨てる。親が閉じていれば書かないので、同じ頼みを 2 回受けても結果は同じ。
  * 上限と 5xx は遅らせて受け直し、ほかの失敗はあきらめる。結果はログに残す
  * （D1 の github_writes の kind は CHECK で label・ready に限られる）
@@ -109,7 +110,7 @@ async function run<R>(
     console.error("GitHub の書き込みのトークンかリポジトリの名前が置かれていません");
     return { verdict: { kind: "fatal" }, detail: "written", reason: "not-configured" };
   }
-  const call: Call = { github: writeClient(env, token, d), attempts, d };
+  const call: Call = { env, github: writeClient(env, token, d), attempts, d };
   const plan = await step.plan(call, request);
   if (!("parent" in plan)) return plan;
   if (isShadow(env.DIRECTOR_MODE)) {
@@ -159,8 +160,10 @@ async function planClose(call: Call, request: ParentIssueRequest): Promise<Plan>
   );
 }
 
-/** 見送りで閉じた子があれば、閉じずに聞く。無ければ null（閉じてよい） */
+/** 分割で作った子に見送りで閉じたものがあれば、閉じずに聞く。無ければ null（閉じてよい） */
 async function planAsk(call: Call, parent: number): Promise<Plan | null> {
+  const split = await new SplitStore(call.env, parent).childrenUnder();
+  if (split.size === 0) return null;
   const { client, repo } = call.github;
   const children = await githubCall(
     call.d,
@@ -174,7 +177,7 @@ async function planAsk(call: Call, parent: number): Promise<Plan | null> {
   );
   if (children.verdict.kind !== "ok")
     return { verdict: children.verdict, detail: "written", reason: "read-failed" };
-  const dropped = droppedChildren(children.body);
+  const dropped = droppedChildren(children.body).filter((n) => split.has(n));
   return dropped.length === 0 ? null : { parent, body: parentAskComment(dropped), state: null };
 }
 

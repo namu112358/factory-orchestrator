@@ -334,3 +334,35 @@ describe("途中の失敗", () => {
     );
   });
 });
+
+describe("分割で作った子が見送りで閉じたとき", () => {
+  it.each([
+    { name: "元の Issue を Epic にした", issue: 9841, epic: 9841, plan: PLAN },
+    { name: "もとからの Epic に兄弟を足した", issue: 9843, epic: 9842, plan: REST_PLAN },
+  ])("$name なら、親を閉じずに、どの子かを挙げて聞く", async ({ issue, epic, plan }) => {
+    const f = await live();
+    if (epic !== issue) {
+      f.github.labels.set(epic, new Set(["type:epic"]));
+      f.github.parents.set(issue, epic);
+    }
+    const id = await propose(f, issue, plan);
+    await comment(f, issue, `/split ${id}`);
+    await f.settle();
+    const store = numbers(f).get("store") ?? 0;
+    f.github.bodies.set(epic, "本文");
+    f.github.closeInfo.set(store, { reason: "not_planned", at: f.now });
+    const children = [...f.github.parents].filter(([, p]) => p === epic).map(([c]) => c);
+    for (const n of children) f.github.close(n);
+    await f.webhook({
+      event: "issues",
+      payload: {
+        action: "closed",
+        issue: { number: store, state: "closed", labels: [] },
+        sender: { login: "boss" },
+      },
+    });
+    await f.settle();
+    expect(f.github.comments.get(epic)?.at(-1)).toContain(`#${store} は見送り`);
+    expect(f.github.closed.has(epic)).toBe(false);
+  });
+});

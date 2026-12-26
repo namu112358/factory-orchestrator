@@ -75,7 +75,7 @@ const GAVE_UP = (id: string): string =>
   `分割の途中で失敗しました。できた分は残っています。もう一度 \`/split ${id}\` とコメントすると、続きから作ります。`;
 
 const STALE =
-  "その案では分けられません（新しい案があるか、この Issue がもう答え待ちでないか、親の Issue が変わりました）。何も作っていません。";
+  "その案では分けられません（新しい案があるか、この Issue がもう答え待ちでないか、親の Issue が変わりました）。このコメントでは何も作っていません。";
 
 async function approve(
   request: SplitRequest,

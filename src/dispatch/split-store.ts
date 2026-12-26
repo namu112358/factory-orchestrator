@@ -142,6 +142,19 @@ export class SplitStore {
     return new Map(results.map((row) => [row.key, row]));
   }
 
+  /** この Issue の下に、分割で作った子（この Issue を分けたものと、この Epic の子を分けたもの） */
+  async childrenUnder(): Promise<Set<number>> {
+    const { results } = await this.db
+      .prepare(
+        `SELECT c.child FROM issue_split_children c
+         JOIN issue_splits s USING (repository, issue, plan_id)
+         WHERE s.repository = ?1 AND coalesce(s.parent, s.issue) = ?2`,
+      )
+      .bind(this.repository, this.issue)
+      .all<{ child: number }>();
+    return new Set(results.map((row) => row.child));
+  }
+
   async addChild(id: string, key: string, made: { number: number; id: number }): Promise<void> {
     await this.run(
       `INSERT INTO issue_split_children (repository, issue, plan_id, key, child, child_id)
