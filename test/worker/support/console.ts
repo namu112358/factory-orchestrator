@@ -18,6 +18,11 @@ export const REPOSITORY = "Acme/app";
 const B64 = { alphabet: "base64url", omitPadding: true } as const;
 const RS256 = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" } as const;
 
+/** 画面（console/src/server.ts）の代わり。どの道で呼ばれたかを返す */
+export const screen = vi.fn((request: Request) =>
+  Promise.resolve(new Response(new URL(request.url).pathname)),
+);
+
 export const b64 = (value: unknown): string =>
   new TextEncoder().encode(JSON.stringify(value)).toBase64(B64);
 
@@ -226,7 +231,11 @@ export async function call(path: string, c: Call = {}): Promise<Response> {
     headers,
     ...(c.body === undefined ? {} : { body: JSON.stringify(c.body) }),
   });
-  return handleConsole(request, c.env ?? consoleEnv(), { fetch: outside, now: () => c.now ?? NOW });
+  return handleConsole(request, c.env ?? consoleEnv(), {
+    fetch: outside,
+    now: () => c.now ?? NOW,
+    screen,
+  });
 }
 
 export const cookiePair = (response: Response, name: string): string => {

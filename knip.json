@@ -1,13 +1,18 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": [
-    "src/console/worker.ts",
+    // TanStack Start が、決まった名前のファイルを読む（server.ts は wrangler.console.jsonc の main）
+    "console/src/{server,start}.ts",
+    "console/src/router.tsx",
     "scripts/*.ts",
     ".claude/hooks/*.mjs",
     "test/**/*.test.ts",
     "test/worker/support/**"
   ],
-  "project": ["src/**", "scripts/**", ".claude/hooks/*.mjs", "test/**"],
+  "vite": { "config": ["console/vite.config.ts"] },
+  // TanStack Router が組み立てのたびに書く
+  "ignoreIssues": { "console/src/routeTree.gen.ts": ["types"] },
+  "project": ["src/**", "console/src/**", "scripts/**", ".claude/hooks/*.mjs", "test/**"],
   // @swc/core は dependency-cruiser が parser: "swc" で読み込む（.dependency-cruiser.cjs）。fallow は scripts/debt-gate.ts が
   // node_modules/.bin から起こす。どちらも import されないので knip からは見えない
   "ignoreDependencies": ["@swc/core", "fallow"]

@@ -27,7 +27,12 @@ describe("管理画面の配りの設定", () => {
     assert.deepEqual(r.config.d1_databases, [
       { binding: "DB", database_name: "factory-records", database_id: D1 },
     ]);
-    assert.equal((r.config as { main?: string }).main, "src/console/worker.ts");
+    assert.equal((r.config as { main?: string }).main, "console/src/server.ts");
+    assert.deepEqual(
+      (r.config as { assets?: unknown }).assets,
+      { binding: "ASSETS", run_worker_first: true },
+      "静的なファイルも、Worker が Access の印を確かめてから返す",
+    );
     assert.deepEqual(
       new Set(Object.keys(r.secrets)),
       new Set([...CONSOLE_VALUES.required, "CONSOLE_ADMINS"]),
