@@ -8,6 +8,7 @@ import reassess from "../../docs/jobs/reassess.md";
 import refine from "../../docs/jobs/refine.md";
 import rereview from "../../docs/jobs/rereview.md";
 import start from "../../docs/jobs/start.md";
+import verify from "../../docs/jobs/verify.md";
 
 /**
  * 手順の文を Worker に束ねる。仕事をするリポジトリに docs/jobs/ が無くても、オーケストレーターが `/claim` の答えと相談の文で渡せるようにするため
@@ -23,6 +24,7 @@ export const JOB_GUIDES: Readonly<Record<string, string>> = {
   "refine.md": refine,
   "rereview.md": rereview,
   "start.md": start,
+  "verify.md": verify,
 };
 
 export const CONSULT_GUIDE: string = consult;

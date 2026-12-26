@@ -16,6 +16,11 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 
 `pnpm run lint` の負債の検査（`scripts/debt-gate.ts`）は、`origin/main` との merge-base を土台にして、変更が足した負債（Fallow の audit・Qlty の smells）だけで落とします。`origin/main` が古いと関係ない差分まで見るので、先に `git fetch origin main` をします。Qlty CLI は初回に `qlty-releases.s3.amazonaws.com` から取ります（版と hash は `scripts/qlty-smells.ts`）。
 
+## 動かし方
+
+- 管理画面: `pnpm run build:console && pnpm run console:demo` で、作り物のデータの入った画面が `http://localhost:8788` に開きます（「GitHub でログイン」を押すと、偽の相手で通る。秘密の値は要らない）。変更前と変更後を並べるときは、`--port` で分けます。
+- 本体の Worker: 起動の文・GitHub・Slack を偽にしたテストの台（`test/worker/support/`）に同じ入力を流し、応答と D1 の行を見ます。1 つの場面だけなら `pnpm exec vitest run <ファイル> -t "<題>"` です。
+
 ## 置き場
 
 | 場所                                                                                  | 置くもの                                                                                                                                                  |

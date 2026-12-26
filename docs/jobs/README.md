@@ -10,6 +10,8 @@
 
 `implement` と `fix` は、commit の後・push の前に、差分を別の文脈のサブエージェントに見せます（[prereview.md](prereview.md)。Issue #68）。3 回続けて差し戻されたら、push せずに `blocked` で終えます。回数と結果は `/done` の任意の項目 `prereview` で知らせ、オーケストレーターは D1 の `routine_dones` の `prereview_*` の列に残します（項目が無い `/done` も、今までどおり受けます）。
 
+レビューに合格した後、動くものを変えた回は、別のサブエージェントに変更前と変更後を動かして確かめさせます（[verify.md](verify.md)）。結果は PR に見せるだけで、番も Ready も動かしません。
+
 人が Slack の DM から自分のセッションで相談するときの手順は [consult.md](consult.md) です（AI の回ではありません）。オーケストレーターが貼る文にそのまま入れるので、コードの囲み（` ``` `）を使いません。
 
 見立て（危険度・手間・優先度）の基準は [assess.md](assess.md) です（仕事ではなく、`refine` の回と、Issue が作られたときの Claude API でのラベル付けが読みます）。
