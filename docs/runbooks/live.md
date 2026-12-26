@@ -36,14 +36,13 @@
 環境は持ち主だけが使う形（個人の環境）にします。環境変数は平文で保存されるためです。
 
 1. **ネットワーク**: Worker のホスト（`<Worker の URL>` のホスト名）を、許可するホストに足します。
-2. **ネットワークの秘密の値**: Worker のホストに、`Authorization: Bearer <OTLP の鍵>` を置きます。OpenTelemetry の送り手は、鍵を環境変数に持ちません（プロキシが送るときに付ける）。
-3. **環境変数**: 下の表の名前を置きます。
+2. **環境変数**: 下の表の名前を置きます。OpenTelemetry の鍵も環境変数です（ネットワークの秘密の値では届かない。理由は [setup.md](setup.md) の「OTLP の受け口を使う」の 3）。
 
 誤りやすい所:
 
 - URL は、どれも `https://` から書きます。
 - URL にリポジトリの頭（`/r/<owner>/<repo>`）は入れません。環境は Worker ごとに 1 つで、同じ Worker が見るリポジトリの Routine で使い回します（[add-repository.md](add-repository.md) の「台帳に足す」の 4）。
-- Worker を替えたら、環境変数だけでなく、1 の許可するホストと 2 の秘密の値のホストも、新しい Worker のものに替えます。
+- Worker を替えたら、環境変数だけでなく、1 の許可するホストも、新しい Worker のものに替えます。
 - `FACTORY_SIGNAL_URL`・`FACTORY_SIGNAL_KEY` は、フックの知らせを足すまで要りません。
 
 | 名前                                  | 値                                                       | 読むもの                                |
@@ -59,6 +58,7 @@
 | `OTEL_TRACES_EXPORTER`                | `otlp`（トレースを `/v1/traces` へ送る）                 | 同上                                    |
 | `OTEL_EXPORTER_OTLP_PROTOCOL`         | `http/json`                                              | 同上                                    |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`         | `<Worker の URL>/otlp`（送り手が `/v1/logs` などを足す） | 同上                                    |
+| `OTEL_EXPORTER_OTLP_HEADERS`          | `Authorization=Bearer <OTLP の鍵>`                       | 同上                                    |
 
 - 指示文が読む送り先の名前は `FACTORY_WORKER_URL` です（`/fire` の本文の `claim_url` が、この URL の直下か、その下の `/r/<repository>/` にあるかを確かめる）。
 - フックの知らせは、環境に `FACTORY_SIGNAL_URL`・`FACTORY_SIGNAL_KEY` を置くまで送られません（[setup.md](setup.md) の「フックの知らせを有効にする」）。
@@ -69,7 +69,7 @@
 | -------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | `/claim` の鍵              | `WORKER_SECRET_ROUTINE_CLAIM_KEY`  | 環境変数 `FACTORY_CLAIM_KEY`                                                                           |
 | フックの知らせの鍵         | `WORKER_SECRET_SIGNAL_KEY`         | 環境変数 `FACTORY_SIGNAL_KEY`                                                                          |
-| OpenTelemetry の鍵         | `WORKER_SECRET_OTLP_KEY`           | ネットワークの秘密の値（Worker のホストの `Authorization`）                                            |
+| OpenTelemetry の鍵         | `WORKER_SECRET_OTLP_KEY`           | 環境変数 `OTEL_EXPORTER_OTLP_HEADERS`（`Authorization=Bearer <鍵>`）                                   |
 | Routine を起動するトークン | `WORKER_SECRET_ROUTINE_FIRE_TOKEN` | Routine の API のトリガー（2-1 で控えたもの）                                                          |
 | Routine のトリガーの URL   | `WORKER_VAR_ROUTINE_FIRE_URL`      | Routine の API のトリガー                                                                              |
 | Worker の URL              | `WORKER_VAR_WORKER_PUBLIC_URL`     | 環境変数 `FACTORY_WORKER_URL`・`FACTORY_SIGNAL_URL`・`OTEL_EXPORTER_OTLP_ENDPOINT`、ネットワークの許可 |
@@ -117,7 +117,7 @@ ORDER BY c.issue, c.run, e.name;
    | `ROUTINE_FIRE_TOKEN` | 2-1 で控えた Routine のトリガーのトークン（環境の値で指すリポジトリで、既定の口を使うときだけ。下の 4 の `ROUTINE_FIRE_URL` と 2 つとも置く）                                                                                                                                                                                                                                                                                                |
    | `GITHUB_WRITE_TOKEN` | GitHub App で書かないときだけ置く（[setup.md](setup.md)）。Issue のラベルを書け、PR を Ready にし、PR のブランチに土台を取り込める（`update-branch`）トークン（対象のリポジトリだけ。Issues と Pull requests の書き込み。GitHub App のトークンなら Contents の書き込みも要る。門のチェックが付かない PR に空の commit を積むには、どのトークンでも Contents の書き込みが要る。実地で `update-branch` が 403 なら Contents の書き込みを足す） |
    | `ROUTINE_CLAIM_KEY`  | `/claim` の鍵（Routine の環境の `FACTORY_CLAIM_KEY` と同じ）                                                                                                                                                                                                                                                                                                                                                                                 |
-   | `OTLP_KEY`           | OpenTelemetry の鍵（ネットワークの秘密の値と同じ）。フックの知らせを足していなければ、`live` にするのに要る（理由は [setup.md](setup.md) の「OTLP の受け口を使う」）                                                                                                                                                                                                                                                                         |
+   | `OTLP_KEY`           | OpenTelemetry の鍵（Routine の環境の `OTEL_EXPORTER_OTLP_HEADERS` と同じ）。フックの知らせを足していなければ、`live` にするのに要る（理由は [setup.md](setup.md) の「OTLP の受け口を使う」）                                                                                                                                                                                                                                                 |
 
 3. live に替える前に、次を確かめます。
 
