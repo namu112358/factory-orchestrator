@@ -4,7 +4,7 @@ import { JOB_GUIDES } from "../flow/guides.ts";
 import type { RejectReason } from "../ingest/core/rejection.ts";
 import { checkKey, credential } from "../ingest/ingest.ts";
 import { reject, rejectJson } from "../ingest/rejection.ts";
-import { claimBranch } from "../repository/core/naming.ts";
+import { claimBranch, claimTools } from "../repository/core/naming.ts";
 import { namingOf } from "../repository/naming.ts";
 import { directorOf } from "../repository/scope.ts";
 import { sha256, type ClaimResult } from "./claim-store.ts";
@@ -97,6 +97,7 @@ export async function handleClaim(request: Request, env: Env): Promise<Response>
     // 呼ばれた `/claim` の隣（リポジトリの頭 `/r/<owner>/<name>` を保つ）
     done_url: new URL("done", request.url).href,
     pr_creator: prCreator(env as Env & OpenPullEnv),
+    tools: claimTools(naming),
     guides: JOB_GUIDES,
   });
 }

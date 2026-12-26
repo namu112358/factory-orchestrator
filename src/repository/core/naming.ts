@@ -252,5 +252,20 @@ export function isReviewCheck(
 /** レビュー役の bot か。login は大文字と小文字を区別しない */
 export function isReviewBot(login: string | null, naming: Naming = DEFAULT_NAMING): boolean {
   const review = naming.reviewCheck;
-  return review !== null && login?.toLowerCase() === `${review.appSlug}[bot]`;
+  return review !== null && login?.toLowerCase() === botOf(review);
+}
+
+const botOf = (review: ReviewCheck): string => `${review.appSlug}[bot]`;
+
+/** 手順書（docs/jobs/）が `/claim` の答えの `tools` で読む、ツールの名前。null はその役を使わない */
+type ClaimTools = {
+  review: { check: string; bot: string } | null;
+  queue: { check: string; failed_titles: readonly string[] } | null;
+};
+
+export function claimTools({ reviewCheck, mergeQueue }: Naming): ClaimTools {
+  return {
+    review: reviewCheck && { check: reviewCheck.name, bot: botOf(reviewCheck) },
+    queue: mergeQueue && { check: mergeQueue.check, failed_titles: mergeQueue.failedTitles },
+  };
 }
