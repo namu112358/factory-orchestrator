@@ -30,6 +30,8 @@ export type PlanView = {
   issue: number;
   phase: string | null;
   wait: string | null;
+  /** 今の状態に入った時刻 */
+  phaseSince: number | null;
   job: Job | null;
   /** 終わっていない回 */
   run: number | null;
@@ -235,6 +237,7 @@ export function viewsOf(sql: PlanSql): PlanView[] {
       issue: r.issue,
       phase: r.phase,
       wait: r.wait,
+      phaseSince: r.phase_since,
       job: r.job,
       run: active,
       turn: r.turn,

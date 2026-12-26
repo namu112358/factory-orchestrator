@@ -1,0 +1,197 @@
+/**
+ * 管理画面の「今の状況」: 本体の Worker が置く控え（src/telemetry/issue-snapshot.ts）と、管理画面の API（src/console/status-api.ts）。
+ * リポジトリ・ログイン名・題はすべて作り物
+ */
+import { env } from "cloudflare:workers";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { planReviewStatement } from "../../src/director/records.ts";
+import { parseSnapshot } from "../../src/flow/core/issue-snapshot.ts";
+import { publishIssues } from "../../src/telemetry/issue-snapshot.ts";
+import {
+  call,
+  cleanConsole,
+  NOW,
+  prepareConsole,
+  REPOSITORY,
+  seed,
+  signIn,
+} from "./support/console.ts";
+import { clearRecords, Factory, issueLabel } from "./support/factory.ts";
+
+const STATUS = "/api/accounts/acme/status";
+const SECRET = "Acme/secret";
+
+const clean = async () => {
+  await env.DB.exec("DELETE FROM issue_snapshots");
+  await env.DB.exec("DELETE FROM plan_shadow");
+  await env.DB.prepare("DELETE FROM repositories WHERE repository = ?").bind(SECRET).run();
+};
+
+describe("控えを置く", () => {
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    await clearRecords();
+  });
+  afterEach(async () => {
+    vi.useRealTimers();
+    await clean();
+  });
+
+  const stored = () =>
+    env.DB.prepare("SELECT repository, snapshot, read_at FROM issue_snapshots").all<{
+      repository: string;
+      snapshot: string;
+      read_at: number;
+    }>();
+
+  it("一覧に台帳の状態を重ね、流れに関係の無いラベルは入れず、次の回は同じ行を書き直す", async () => {
+    const f = await Factory.create("live");
+    f.github.labels.set(9731, new Set(["next:implement"]));
+    await f.webhook(issueLabel(9731, "next:implement", f.now));
+    await f.settle();
+    const open = {
+      issueMeta: [
+        { issue: 9731, title: "動いている", people: ["dev-a"] },
+        { issue: 9732, title: "台帳に無い", people: [] },
+      ],
+      issueLabels: [
+        { issue: 9731, labels: ["next:implement", "customer-x"] },
+        { issue: 9732, labels: [] },
+      ],
+    };
+    await publishIssues(f.workerEnv(), open);
+    await publishIssues(f.workerEnv(), open);
+    const { results } = await stored();
+    expect(results).toHaveLength(1);
+    expect(results[0]?.snapshot).not.toContain("customer-x");
+    const plan = await f.planOf(9731);
+    expect(parseSnapshot(results[0]?.snapshot ?? null)?.issues).toMatchObject([
+      { issue: 9731, title: "動いている", labels: ["next:implement"], phase: plan?.phase },
+      { issue: 9732, phase: null, since: null },
+    ]);
+    expect(parseSnapshot(results[0]?.snapshot ?? null)?.issues[0]?.since).toBeGreaterThan(0);
+  });
+
+  it("GitHub を読めなかった回は、前の控えを残す", async () => {
+    const f = await Factory.create("live");
+    await publishIssues(f.workerEnv(), { issueMeta: [], issueLabels: [] });
+    const before = (await stored()).results;
+    await publishIssues(f.workerEnv(), {});
+    expect((await stored()).results).toEqual(before);
+  });
+});
+
+describe("今の状況の API", () => {
+  beforeAll(prepareConsole);
+  afterEach(async () => {
+    await cleanConsole();
+    await clean();
+  });
+
+  const listed = (issue: number, over: Record<string, unknown> = {}) => ({
+    issue,
+    title: `題 ${issue}`,
+    people: ["dev-a"],
+    labels: [],
+    phase: "implementing",
+    wait: null,
+    since: 1,
+    blockedBy: 0,
+    overlapWith: [],
+    linkedHold: null,
+    autoSkip: null,
+    ...over,
+  });
+  const put = (repository: string, issues: unknown[]) =>
+    env.DB.prepare("INSERT INTO issue_snapshots VALUES (?, ?, ?)")
+      .bind(repository, JSON.stringify({ autoRefine: true, issues }), NOW)
+      .run();
+  const review = (repository: string, issue: number, at: number, over: object = {}) =>
+    planReviewStatement(env.DB, repository, {
+      kind: "plan-review",
+      id: crypto.randomUUID(),
+      issue,
+      at,
+      cause: "touch",
+      outcome: "ok",
+      detail: null,
+      calls: 1,
+      phase: "human-wait",
+      wait: "answer",
+      job: null,
+      actions: null,
+      nextAt: null,
+      run: null,
+      statusName: null,
+      statusCategory: null,
+      wantCategory: null,
+      statusDiffers: null,
+      readMs: 1,
+      totalMs: 1,
+      ...over,
+    }).run();
+  const live = () => env.DB.prepare("UPDATE repositories SET mode = 'live'").run();
+
+  type Body = { repositories: { repository: string; read_at: number; issues: unknown[] }[] };
+  const read = async (code: string) => {
+    const response = await call(STATUS, await signIn(code));
+    expect(response.status).toBe(200);
+    return (await response.json()) as Body;
+  };
+
+  it("控えより後の見直しだけを重ね、閉じた Issue を除く", async () => {
+    await seed();
+    await live();
+    await put(REPOSITORY, [listed(1), listed(2), listed(3)]);
+    await review(REPOSITORY, 1, NOW - 1);
+    await review(REPOSITORY, 2, NOW + 5);
+    await review(REPOSITORY, 3, NOW + 5, { phase: "done", wait: null });
+    // ほかのリポジトリの同じ番号・読めなかった見直しは重ねない
+    await review("other/tool", 1, NOW + 5);
+    await review(REPOSITORY, 1, NOW + 5, { outcome: "failed", phase: null, wait: null });
+    const { repositories } = await read("code-a");
+    expect(repositories).toMatchObject([
+      {
+        repository: REPOSITORY,
+        mode: "live",
+        read_at: NOW,
+        last_fired_at: null,
+        issues: [
+          { issue: 1, title: "題 1", place: "running", since: 1 },
+          { issue: 2, place: "person", since: NOW + 5, people: ["dev-a"] },
+        ],
+      },
+    ]);
+    expect(repositories[0]?.issues).toHaveLength(2);
+  });
+
+  it("見られないリポジトリは、名前も題も出さない", async () => {
+    await seed();
+    await env.DB.prepare(
+      "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, 'live', '{}', 0)",
+    )
+      .bind(SECRET)
+      .run();
+    await put(SECRET, [listed(1, { title: "秘密の題" })]);
+    expect(JSON.stringify(await read("code-a"))).toContain("秘密の題");
+    for (const code of ["code-external", "code-admin-external"]) {
+      const text = JSON.stringify(await read(code));
+      expect(text).toContain(REPOSITORY);
+      expect(text).not.toContain("秘密の題");
+      expect(text).not.toContain("secret");
+    }
+    expect((await call(STATUS, await signIn("code-outsider"))).status).toBe(403);
+  });
+
+  it("控えがまだ無い・読めないリポジトリは、読んだ時刻を空で返す。書き込みは受けない", async () => {
+    await seed();
+    expect((await read("code-a")).repositories).toMatchObject([{ read_at: null, issues: [] }]);
+    await env.DB.prepare("INSERT INTO issue_snapshots VALUES (?, '{}', ?)")
+      .bind(REPOSITORY, NOW)
+      .run();
+    expect((await read("code-a")).repositories).toMatchObject([{ read_at: null, issues: [] }]);
+    const who = await signIn("code-a");
+    expect((await call(STATUS, { ...who, method: "PUT", body: {} })).status).toBe(405);
+  });
+});
