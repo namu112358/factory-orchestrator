@@ -4,7 +4,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { clearRecords, Factory, HOUR } from "./support/factory.ts";
+import { byCodeUnit } from "../../src/flow/core/order.ts";
+import { ASSESSED, clearRecords, Factory, HOUR } from "./support/factory.ts";
 import { GO, label, poke } from "./support/plan-flow.ts";
 
 beforeEach(async () => {
@@ -107,9 +108,10 @@ describe("閉じる言葉で Issue を指す人の PR（Issue #868）", () => {
     expect(f.fire.fired, "実装の回を起動しない").toBe(1);
     expect(await f.planOf(ISSUE)).toMatchObject({ phase: "implement-wait", job: null });
     expect((await view(f, ISSUE))?.linkedHold).toBe(900);
-    expect(f.github.labelsOf(ISSUE), "整えが決めた進め方は書き、係の印は外す").toEqual([
-      "next:implement",
-    ]);
+    expect(
+      f.github.labelsOf(ISSUE).toSorted(byCodeUnit),
+      "整えが決めた進め方と見立ては書き、係の印は外す",
+    ).toEqual(["next:implement", ...Object.values(ASSESSED)].toSorted(byCodeUnit));
   });
 
   it("答えの後の整えの出し直しも止める", async () => {

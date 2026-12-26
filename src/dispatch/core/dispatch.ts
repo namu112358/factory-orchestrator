@@ -1,9 +1,10 @@
 import * as v from "valibot";
 
+import { ASSESS_LABELS } from "../../flow/core/assessment.ts";
 import { MAX_NOTE_LENGTH } from "../../flow/core/interactive-note.ts";
 import { WRITTEN_LABELS } from "../../flow/core/rules.ts";
 import { nonEmptyText, positiveInt, record } from "../../flow/core/schema.ts";
-import { type Action, JOBS } from "../../flow/core/types.ts";
+import { type Action, JOBS, type WrittenLabel } from "../../flow/core/types.ts";
 import { issueOfBranch, ownPull } from "../../github/core/github.ts";
 import { nested, orNull, pullShape, read as readShape, rows } from "../../github/core/schema.ts";
 import { DEFAULT_NAMING, type Naming } from "../../repository/core/naming.ts";
@@ -16,12 +17,13 @@ const FireRequestSchema = record({ issue: positiveInt, run: positiveInt, job: v.
 /** Issue・回・仕事の 3 つで一意 */
 export type FireRequest = v.InferOutput<typeof FireRequestSchema>;
 
-const statusLabels = v.array(v.picklist(WRITTEN_LABELS));
+const SYNC_LABELS: readonly WrittenLabel[] = [...WRITTEN_LABELS, ...ASSESS_LABELS];
+const syncLabels = v.array(v.picklist(SYNC_LABELS));
 
 const LabelSyncSchema = record({
   issue: positiveInt,
-  add: statusLabels,
-  remove: statusLabels,
+  add: syncLabels,
+  remove: syncLabels,
   seq: positiveInt,
 });
 

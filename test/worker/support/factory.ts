@@ -176,6 +176,13 @@ export function writeFailingD1(db: D1Database, message = D1_WRITE_LIMIT_ERROR): 
   } as unknown as D1Database;
 }
 
+/** リファインメントの回が返す見立て（作り物）。無い `/done` は受けられないので、整え終えた終わり方の `done` が足す */
+export const ASSESSED = {
+  risk: "risk:minor",
+  effort: "effort:low",
+  priority: "priority:p2",
+} as const;
+
 export class Factory {
   mode: Mode;
   readonly fire = new FakeFire("ok");
@@ -518,7 +525,13 @@ export class Factory {
     const request = new Request("https://worker.example/done", {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-      body: JSON.stringify({ issue, run, outcome, ...extra }),
+      body: JSON.stringify({
+        issue,
+        run,
+        outcome,
+        ...(outcome.startsWith("refined") ? ASSESSED : {}),
+        ...extra,
+      }),
     });
     return (await handleDone(request, this.workerEnv())).status;
   }
