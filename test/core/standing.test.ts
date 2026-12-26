@@ -45,8 +45,8 @@ describe("自動に回らない理由", () => {
   it("印を外しても残る理由（危険度・手間・優先度）も並べる", () => {
     const { reasons } = whys({ labels: ["next:human", "risk:severe", "effort:huge"] });
     assert.equal(reasons.length, 4);
-    assert.match(reasons[1]!, /risk:severe/u);
-    assert.match(reasons[2]!, /effort:huge/u);
+    assert.match(reasons[1]!, /危険度が高い（risk:severe）/u);
+    assert.match(reasons[2]!, /手間が大きい（effort:huge）/u);
     assert.match(reasons[3]!, /優先度/u);
   });
 
@@ -102,6 +102,24 @@ describe("台帳に載った Issue", () => {
     assert.match(wait({}).reasons[0]!, /順番/u);
   });
 
+  it("整えの待ちも、実装の待ちと同じに、着手を止めているものを出す", () => {
+    const s = standingOf(issueOf({ phase: "refine-wait", blockedBy: 1 }), LIVE);
+    assert.equal(s.place, "waiting");
+    assert.match(s.reasons[0]!, /前提の Issue が 1 件/u);
+  });
+
+  it("PR の結果待ちと直しの待ちは、AI の作業中と言わない", () => {
+    const reasonOf = (phase: "review-wait" | "fix-wait") =>
+      standingOf(issueOf({ phase }), LIVE).reasons[0]!;
+    assert.match(reasonOf("review-wait"), /CI とレビューの結果を待っている/u);
+    assert.match(reasonOf("fix-wait"), /直しを起動するのを待っている/u);
+  });
+
+  it("終わった後も開いている Issue は、人が進める側に出す", () => {
+    const s = standingOf(issueOf({ phase: "done" }), LIVE);
+    assert.equal(s.place, "manual");
+  });
+
   it("Approve 待ちは人の番。レビューが要る危険度でなければ、Mergify が進めることもあると出す", () => {
     const approve = (labels: string[]) =>
       standingOf(issueOf({ phase: "approve-wait", labels }), LIVE);
@@ -113,7 +131,10 @@ describe("台帳に載った Issue", () => {
   });
 
   it("動かしていないリポジトリでは、進行中と起動の失敗を、動かし方のせいと出す。答え待ちは人の番のまま", () => {
-    for (const mode of ["shadow", "paused"]) {
+    for (const [mode, why] of [
+      ["shadow", /「見るだけ」/u],
+      ["paused", /止めている/u],
+    ] as const) {
       const setting = { mode, autoRefine: true };
       for (const over of [
         { phase: "implementing" },
@@ -121,6 +142,7 @@ describe("台帳に載った Issue", () => {
       ] as const) {
         const s = standingOf(issueOf(over), setting);
         assert.equal(s.place, "waiting");
+        assert.match(s.reasons[0]!, why);
         assert.match(s.todo!, /「動かす」/u);
       }
       const answer = standingOf(issueOf({ phase: "human-wait", wait: "answer" }), setting);
@@ -131,6 +153,12 @@ describe("台帳に載った Issue", () => {
   it("止めたリポジトリの、まだ見直していない Issue は、進むと言わない", () => {
     const s = standingOf(issueOf({ labels: READY }), { mode: "paused", autoRefine: true });
     assert.match(s.todo!, /「動かす」/u);
+  });
+
+  it("「見るだけ」のリポジトリでも見直しはするので、まだ見直していない Issue は、見直しを待つと出す", () => {
+    const s = standingOf(issueOf({ labels: READY }), { mode: "shadow", autoRefine: true });
+    assert.match(s.reasons[0]!, /まだ見直していない/u);
+    assert.equal(s.todo, null);
   });
 
   it("動かしても始まらない Issue には、動かすよう案内しない", () => {
@@ -221,7 +249,8 @@ describe("必須の検査の動かし直し", () => {
 });
 
 describe("控えの後の見直し", () => {
-  const listed = issueOf({ phase: "implement-wait", blockedBy: 1 });
+  const holds = { blockedBy: 1, overlapWith: [3], linkedHold: 7, autoSkip: "outside" };
+  const listed = issueOf({ phase: "implement-wait", ...holds });
 
   it("同じ状態なら、止めた理由と入った時刻を残す", () => {
     const same = [{ phase: "implement-wait", wait: null, at: 20 }] as const;
@@ -238,6 +267,9 @@ describe("控えの後の見直し", () => {
       phase: "implementing",
       since: 20,
       blockedBy: 0,
+      overlapWith: [],
+      linkedHold: null,
+      autoSkip: null,
       changed: true,
     });
     const again = withReviews(issueOf(), [{ phase: "implement-wait", wait: null, at: 20 }]);
