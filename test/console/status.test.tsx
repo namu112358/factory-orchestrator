@@ -1,11 +1,11 @@
 /**
  * 管理画面の「今の状況」（console/src/routes/status.tsx）
  */
-import { cleanup, screen, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { adminApi, openAt } from "./support.tsx";
+import { adminApi, MODES, modesAnswer, openAt, repository } from "./support.tsx";
 
 const STATUS = "GET /api/accounts/acme/status";
 const issue = (over: Record<string, unknown> = {}) => ({
@@ -106,6 +106,39 @@ describe("今の状況", () => {
     api.on(STATUS, answer({ mode: "paused", read_at: null, issues: [] }));
     await openAt("/status");
     expect(await screen.findByText(/止めているので、読み取りません/u)).toBeTruthy();
+  });
+
+  describe("動かし方を切り替えて、すぐ戻る", () => {
+    const apiIn = (mode: "paused" | "shadow") =>
+      adminApi()
+        .on(STATUS, answer({ mode }))
+        .on(`GET ${MODES}`, modesAnswer({ repositories: [repository({ mode })] }))
+        .on(`PUT ${MODES}`, { ok: true });
+    /** 「リポジトリ」で「見るだけ」にして、「今の状況」に戻る。戻った後の答えは after が返す */
+    const switchAndReturn = async (after: () => void) => {
+      await userEvent.click(await screen.findByRole("link", { name: "リポジトリ" }));
+      const shadow = await screen.findByRole("button", { name: "見るだけ" });
+      after();
+      await userEvent.click(shadow);
+      await waitFor(() => expect(shadow.getAttribute("aria-pressed")).toBe("true"));
+      await userEvent.click(screen.getByRole("link", { name: "今の状況" }));
+    };
+
+    it("読み直しが遅くても、切り替える前の姿を出さない", async () => {
+      apiIn("paused");
+      await openAt("/status");
+      expect(await screen.findByText("止めています")).toBeTruthy();
+      await switchAndReturn(() => apiIn("shadow").hang(STATUS));
+      expect(await screen.findByText("読み込んでいます…")).toBeTruthy();
+      expect(screen.queryByText("止めています")).toBeNull();
+    });
+
+    it("最初の読み込みが終わる前に切り替えても、読み直して切り替えた後の姿を出す", async () => {
+      apiIn("paused").hang(STATUS);
+      await openAt("/status");
+      await switchAndReturn(() => apiIn("shadow"));
+      expect(await screen.findByText("見るだけ")).toBeTruthy();
+    });
   });
 
   it("読めなければ理由を出す", async () => {
