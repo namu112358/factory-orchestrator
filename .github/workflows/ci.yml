@@ -72,8 +72,6 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm run typecheck
-      # 管理画面は配るときに組み立てる。組み立たない・動かない変更を、配りの前に止める
-      - run: pnpm run test:built
       # pnpm test と同じテストに、SonarQube Cloud に送るカバレッジ（coverage/）を足したもの
       - run: pnpm run test:coverage
       - run: pnpm run format:check

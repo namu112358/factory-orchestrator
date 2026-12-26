@@ -133,7 +133,7 @@
       }
     },
     {
-      "files": ["test/**/*.ts"],
+      "files": ["test/**/*.{ts,tsx}"],
       "rules": {
         "max-lines": ["error", { "max": 1000, "skipBlankLines": true, "skipComments": true }],
         "max-lines-per-function": [
