@@ -206,6 +206,25 @@ describe("最後の起動の印", () => {
   });
 });
 
+describe("推奨するツール", () => {
+  it("推奨するツールの状態を、届いた時刻と理由を添えて出す", async () => {
+    const tools = [
+      { name: "CI", state: "running", at: 1_800_000_000_000, note: null },
+      { name: "Pullfrog", state: "missing", at: null, note: "合否のチェックが届いていません" },
+      { name: "Mergify", state: "unused", at: null, note: null },
+    ];
+    adminApi().on(`GET ${MODES}`, modesAnswer({ repositories: [repository({ tools })] }));
+    await openAt("/");
+    const list = await screen.findByRole("region", { name: "推奨するツール" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows.map((row) => row.textContent)).toEqual([
+      expect.stringMatching(/^CI動作中（最後に届いた .+）$/u),
+      "Pullfrog届いていない合否のチェックが届いていません",
+      "Mergify使わない設定",
+    ]);
+  });
+});
+
 describe("リポジトリ", () => {
   it("動かす前の確かめに答えるまで、確かめ済みの要求を送らない", async () => {
     const api = adminApi().on(

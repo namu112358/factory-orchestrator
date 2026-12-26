@@ -45,6 +45,34 @@ const modeChange = (from: string, to: string, day: number): Row => [
   AT + day * DAY,
 ];
 
+const pull = (repository: string, pr: number): Row => [
+  "INSERT INTO pull_requests (repository, pr, author, opened_at) VALUES (?, ?, 'demo-user', ?)",
+  repository,
+  pr,
+  AT,
+];
+
+const CHECKS = [
+  ["check", "github-actions"],
+  ["pr-title", "github-actions"],
+  ["Mergify Merge Queue", "mergify"],
+  ["pullfrog-approval", "pullfrog"],
+] as const;
+
+/** 頭から count 件のチェックだけが届いた PR */
+const checked = (repository: string, pr: number, count: number): Row[] => [
+  pull(repository, pr),
+  ...CHECKS.slice(0, count).map(([name, app], i): Row => [
+    `INSERT INTO check_results (repository, pr, sha, name, app_slug, conclusion, completed_at)
+     VALUES (?, ?, 'demo', ?, ?, 'success', ?)`,
+    repository,
+    pr,
+    name,
+    app,
+    AT + i * 60_000,
+  ]),
+];
+
 /** 本体の Worker が毎時置く様子。古いと気がかりが増えるので、置いた時刻だけは今にする */
 const facts = (now: number): Row => [
   "INSERT INTO worker_status (account, facts, checked_at) VALUES ('acme', ?, ?)",
@@ -108,6 +136,14 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
   facts(now),
   port("acme/app", "refine", "AB12", key.keyId),
   port("acme/app", "implement", "CD34", key.keyId),
+  ...checked("acme/app", 30, 4),
+  // 合否のチェックだけが届かない（レビューは届く）
+  ...checked("acme/website", 8, 3),
+  [
+    `INSERT INTO reviews (repository, pr, reviewer, reviewer_kind, state, submitted_at)
+     VALUES ('acme/website', 8, 'pullfrog[bot]', 'pullfrog', 'commented', ?)`,
+    AT,
+  ],
   modeChange("shadow", "live", 0),
   modeChange("live", "paused", 1),
   modeChange("paused", "live", 2),

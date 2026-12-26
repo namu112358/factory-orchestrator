@@ -6,8 +6,10 @@ import {
   type Readiness,
 } from "./core/modes.ts";
 import { isAdmin } from "./core/ports-input.ts";
+import { toolStatuses, toolWarnings } from "./core/tools.ts";
 import type { ApiAnswer, PortsEnv } from "./ports-api.ts";
 import type { Session } from "./session.ts";
+import { type Tooling, toolingOf } from "./tools.ts";
 import { visible } from "./view.ts";
 
 /**
@@ -18,7 +20,15 @@ import { visible } from "./view.ts";
  */
 const HISTORY = 20;
 
-type Row = { repository: string; mode: string; updated_at: number; ports: number };
+type Row = {
+  repository: string;
+  mode: string;
+  updated_at: number;
+  ports: number;
+  settings: string;
+  /** 記録の綴り。手で足した台帳の行とは、大文字と小文字が違うことがある（watchedRepositories） */
+  recorded: string;
+};
 
 async function readinessOf(env: PortsEnv, account: string): Promise<Omit<Readiness, "ports">> {
   const row = await env.DB.prepare("SELECT facts, checked_at FROM worker_status WHERE account = ?")
@@ -30,7 +40,9 @@ async function readinessOf(env: PortsEnv, account: string): Promise<Omit<Readine
 /** その人が見られる、そのアカウントのリポジトリと、登録した口（本体の Worker が置いた今の公開鍵で暗号にしたもの）の数 */
 async function rowsOf(env: PortsEnv, who: Session, account: string): Promise<Row[]> {
   const found = await env.DB.prepare(
-    `SELECT r.repository, r.mode, r.updated_at,
+    `SELECT r.repository, r.mode, r.updated_at, r.settings,
+       COALESCE((SELECT s.repository FROM issue_snapshots s WHERE lower(s.repository) = lower(r.repository)
+         ORDER BY s.read_at DESC LIMIT 1), r.repository) AS recorded,
        (SELECT COUNT(*) FROM fire_ports p
           JOIN fire_port_keys k ON k.account = p.account AND k.key_id = p.key_id
          WHERE p.account = ?1 AND lower(p.repository) = lower(r.repository)) AS ports
@@ -43,14 +55,42 @@ async function rowsOf(env: PortsEnv, who: Session, account: string): Promise<Row
   return found.results;
 }
 
+type Checked = { ready: Omit<Readiness, "ports">; tooling: ReadonlyMap<string, Tooling> };
+
+async function check(env: PortsEnv, account: string, rows: readonly Row[]): Promise<Checked> {
+  const ready = await readinessOf(env, account);
+  return { ready, tooling: await toolingOf(env, rows, ready.facts?.tools ?? {}) };
+}
+
+function warningsOf(row: Row, { ready, tooling }: Checked, now: number): string[] {
+  const tools = tooling.get(row.recorded);
+  return [
+    ...liveWarnings({ ...ready, ports: row.ports }, now),
+    ...(tools === undefined ? [] : toolWarnings(tools.naming, tools.seen)),
+  ];
+}
+
+function shown(row: Row, checked: Checked, now: number) {
+  const { repository, mode, updated_at, ports } = row;
+  const tools = checked.tooling.get(row.recorded);
+  return {
+    repository,
+    mode,
+    updated_at,
+    ports,
+    tools: tools === undefined ? [] : toolStatuses(tools.naming, tools.seen),
+    warnings: warningsOf(row, checked, now),
+  };
+}
+
 export async function listModes(
   env: PortsEnv,
   who: Session,
   account: string,
   now: number,
 ): Promise<ApiAnswer> {
-  const ready = await readinessOf(env, account);
   const rows = await rowsOf(env, who, account);
+  const checked = await check(env, account, rows);
   const changes = await env.DB.prepare(
     `SELECT repository, from_mode, to_mode, changed_by, changed_at FROM repository_mode_changes
      WHERE lower(repository) LIKE ?1 AND ${visible("repository", { id: "?3", account: "?4" })}
@@ -62,11 +102,8 @@ export async function listModes(
     status: 200,
     body: {
       admin: isAdmin(env.CONSOLE_ADMINS, who.login),
-      checked_at: ready.checkedAt,
-      repositories: rows.map((row) => ({
-        ...row,
-        warnings: liveWarnings({ ...ready, ports: row.ports }, now),
-      })),
+      checked_at: checked.ready.checkedAt,
+      repositories: rows.map((row) => shown(row, checked, now)),
       changes: changes.results,
     },
   };
@@ -80,8 +117,7 @@ async function refusal(
 ): Promise<ApiAnswer | null> {
   const { change, row, now } = given;
   if (change.mode !== "live" || change.confirmed) return null;
-  const ready = await readinessOf(env, account);
-  const warnings = liveWarnings({ ...ready, ports: row.ports }, now);
+  const warnings = warningsOf(row, await check(env, account, [row]), now);
   if (warnings.length === 0) return null;
   return { status: 409, body: { error: "live にする前に確かめてください", warnings } };
 }

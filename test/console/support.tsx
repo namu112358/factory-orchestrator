@@ -66,6 +66,7 @@ export const repository = (over: Record<string, unknown> = {}) => ({
   repository: "Acme/app",
   mode: "shadow",
   ports: 1,
+  tools: [],
   warnings: [],
   ...over,
 });

@@ -3,6 +3,7 @@ import { PlusIcon, TriangleAlertIcon } from "lucide-react";
 import { ModeSwitch } from "@/components/mode-switch";
 import { PortRow } from "@/components/port-row";
 import { RepositoryHeading } from "@/components/repository-heading";
+import { ToolList } from "@/components/tool-list";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -65,6 +66,7 @@ function ModeSection({ account, repository, canSwitch }: Readonly<ModeProps>) {
     <>
       {canSwitch && <ModeSwitch account={account} repository={repository} />}
       <p className="text-xs text-muted-foreground">登録した起動先（全員）: {repository.ports} 件</p>
+      <ToolList tools={repository.tools} />
       {repository.mode !== "live" && repository.warnings.length > 0 && (
         <Alert>
           <TriangleAlertIcon />
