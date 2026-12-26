@@ -36,7 +36,7 @@ import type { Ledger, WaitRow } from "./core/plan.ts";
 import { PlanDecide, planLimits } from "./plan-decide.ts";
 import { knownGates } from "./plan-gates.ts";
 import type { PlanHost } from "./plan-host.ts";
-import { assessmentWritten, settleAssessment } from "./plan-labels.ts";
+import { assessmentWritten, handBack, handedWritten, settleAssessment } from "./plan-labels.ts";
 import { initPlanTables, issueRow, type IssueRow, loadLedger, saveLedger } from "./plan-store.ts";
 import { dropTouch } from "./plan-touch.ts";
 import {
@@ -508,9 +508,7 @@ export class PlanEngine {
       this.sql.exec("UPDATE plan_issues SET mode_add = ? WHERE issue = ?", adding, issue);
     }
     settleAssessment(this.sql, issue, assessment, now);
-    if (outcome === "refined-interactive") {
-      this.sql.exec("UPDATE plan_issues SET note_run = ? WHERE issue = ?", run, issue);
-    }
+    handBack(this.sql, issue, run, outcome);
     this.signal(issue, `done:${outcome}`, true, now);
     return true;
   }
@@ -608,6 +606,7 @@ export class PlanEngine {
       );
     }
     assessmentWritten(this.sql, sync);
+    handedWritten(this.sql, sync);
     this.signal(sync.issue, "label-written", true, now);
   }
 
