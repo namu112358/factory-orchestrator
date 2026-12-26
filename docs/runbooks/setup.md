@@ -131,3 +131,12 @@ Sub issues は、閉じた親の Issue に開いた子が足されたときに�
 3. 鍵は環境変数（`OTEL_EXPORTER_OTLP_HEADERS` など）に書きません。環境のネットワークの秘密の値として、Worker の URL のホストに `Authorization: Bearer <OTLP_KEY>` を置きます（ネットワークの代理が送るときに付ける）。Worker のホストをネットワークの許可にも足します。
 
 `OTEL_EXPORTER_OTLP_ENDPOINT` にリポジトリの頭（`/r/<owner>/<repo>`）は入れません。頭の無い受け口は、記録を、セッションが回を取ったリポジトリに結びます。頭を入れると、同じ環境を使うほかのリポジトリの記録と生存の印まで、頭のリポジトリに届きます（[add-repository.md](add-repository.md) の「台帳に足す」の 4）。
+
+## CodeQL を高度な設定にする（持ち主の作業）
+
+CodeQL は `.github/workflows/codeql.yml`（高度な設定）で流します。CodeQL はマージの門ではありません（#877）が、既定の設定が入っている間は、このワークフローの結果は拒まれ、`Analyze (<言語>)` が落ち、`CodeQL` のチェックは `neutral`（Error when processing the SARIF file）で付きます（PR #884 で確かめた）。そのため、既定の設定を先に切ります。
+
+1. Settings → Code security → Code scanning の「CodeQL analysis」の `…` から、既定の設定を切ります（Disable CodeQL）。ここから 2 までの間に開いた・push した PR は、CodeQL の解析がありません（マージは止まらない）。
+2. `codeql.yml` を入れる PR の CodeQL の実行を、Actions で流し直し（Re-run failed jobs）、`CodeQL` が success になったら main に入れます。
+3. main への push の CodeQL の実行が通ったことを確かめます（落ちていれば流し直す）。
+4. PR の `CodeQL` が `1 configuration not found`（`Default setup`）の `neutral` になるときは、Security → Code scanning の Tool status で、`Default setup` の構成を削除します。
