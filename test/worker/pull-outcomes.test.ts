@@ -114,13 +114,10 @@ const revision = (pr: number, issue: number, seq: number, run: number | null) =>
     `INSERT INTO pr_revisions (repository, pr, sha, seq, issue, run, first_seen_at)
      VALUES (?, ?, ?, ?, ?, ?, 1)`,
   ).bind(REPO, pr, `s${seq}`, seq, issue, run);
-const run = (issue: number, n: number, job: string) =>
-  env.DB.prepare("INSERT INTO runs (repository, issue, run, job) VALUES (?, ?, ?, ?)").bind(
-    REPO,
-    issue,
-    n,
-    job,
-  );
+const run = (issue: number, n: number, job: string, claimedAt: number | null = 1) =>
+  env.DB.prepare(
+    "INSERT INTO runs (repository, issue, run, job, claimed_at) VALUES (?, ?, ?, ?, ?)",
+  ).bind(REPO, issue, n, job, claimedAt);
 const labels = (id: string, issue: number, risk: string, at: number) => [
   env.DB.prepare(
     "INSERT INTO github_events (delivery_id, event, received_at, repository) VALUES (?, 'issues', ?, ?)",
@@ -209,10 +206,11 @@ describe("マージした PR の問い合わせ", () => {
         "INSERT INTO session_pulls (repository, session_id, pr, title, at) VALUES (?, ?, ?, '題', 1)",
       ).bind(REPO, id, pr);
     await env.DB.batch([
-      // Issue 1: 見立ての回（PR に積まない）も費用に足す。直しの回は 2 つの版を積んでも 1 回
+      // Issue 1: 見立ての回（PR に積まない）も費用に足す。直しの回は 2 つの版を積んでも 1 回。
+      // 見直しの回は、取られたのに記録が無い
       merged(1, 1, old),
       ...labels("l1", 1, "minor", old - 1),
-      ...["refine", "implement", "fix"].map((job, i) => run(1, i + 1, job)),
+      ...["refine", "implement", "fix", "rereview"].map((job, i) => run(1, i + 1, job)),
       revision(1, 1, 1, 2),
       revision(1, 1, 2, 3),
       revision(1, 1, 3, 3),
@@ -222,6 +220,7 @@ describe("マージした PR の問い合わせ", () => {
       merged(2, 2, old - 1),
       merged(3, 2, old - 2),
       run(2, 1, "implement"),
+      run(2, 2, "fix", null), // 取られなかった回は、記録が無くて当たり前
       revision(2, 2, 1, 1),
       revision(3, 2, 1, 1),
       session("r4", 2, 1),
@@ -241,7 +240,14 @@ describe("マージした PR の問い合わせ", () => {
       env.DB.prepare("INSERT INTO pull_requests (repository, pr) VALUES (?, 8)").bind(REPO),
     ]);
     const { results } = await env.DB.prepare(pullLedger).all();
-    const row = { job: "implement", driver: "auto", risk: null, effort: null, fix_runs: 0 };
+    const row = {
+      job: "implement",
+      driver: "auto",
+      risk: null,
+      effort: null,
+      fix_runs: 0,
+      missing_runs: 0,
+    };
     const quiet = { reverted: 0, caused_fix: 0, settled: 1 };
     const other = { ...row, ...quiet, driver: "other", job: null };
     expect(results).toMatchObject([
@@ -255,11 +261,12 @@ describe("マージした PR の問い合わせ", () => {
         risk: "minor",
         effort: "low",
         fix_runs: 1,
+        missing_runs: 1,
         reverted: 1,
       },
       { pr: 2, ...row, ...quiet, cost_usd: 3, cost_from: "runs" },
       { pr: 3, ...row, ...quiet, cost_usd: 13, cost_from: "both" },
-      { pr: 5, ...row, ...quiet, cost_usd: null, cost_from: "no-otel" },
+      { pr: 5, ...row, ...quiet, cost_usd: null, cost_from: "no-otel", missing_runs: 1 },
       { pr: 6, ...other, cost_usd: null, cost_from: "unlinked" },
     ]);
   });
