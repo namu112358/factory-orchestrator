@@ -44,6 +44,19 @@ describe("入り口", () => {
     expect(screen.queryByRole("button", { name: "止める" })).toBeNull();
   });
 
+  it("開いたまま通信が切れても、画面を残して知らせる", async () => {
+    const api = adminApi();
+    await openAt("/");
+    expect(await screen.findByRole("button", { name: "止める" })).toBeTruthy();
+    api.on("GET /api/me", { error: "今は読めません" }, 503);
+    const later = Date.now() + 60_000;
+    vi.spyOn(Date, "now").mockReturnValue(later);
+    window.dispatchEvent(new Event("visibilitychange"));
+    expect(await screen.findByText("今は読めません")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "止める" })).toBeTruthy();
+    expect(screen.getAllByRole("main")).toHaveLength(1);
+  });
+
   it("操作で期限切れが分かったときも、ログインの案内に替える", async () => {
     const expired = { error: "GitHub でログインしてください" };
     const api = adminApi().on(`PUT ${MODES}`, expired, 401);
@@ -107,7 +120,7 @@ describe("メニュー", () => {
 
 describe("件数", () => {
   it("動かし方ごとの件数と、直すまで起動できない起動先の数を出す。読めていない数は 0 にしない", async () => {
-    const last = { result: "failed", http_status: 401, called_at: 1_800_000_000_000 };
+    const last = { result: "fatal", http_status: 401, called_at: 1_800_000_000_000 };
     const repositories = ["live", "live", "shadow"].map((mode, i) =>
       repository({ repository: `Acme/app-${i}`, mode }),
     );
@@ -131,6 +144,24 @@ describe("件数", () => {
     await openAt("/");
     await screen.findByText("起動先を読めません");
     await waitFor(async () => expect(await counts()).toMatch(/要確認—$/u));
+  });
+});
+
+describe("最後の起動の印", () => {
+  it.each([
+    ["fired", 200, "起動した（200）", "circle-check", 0],
+    ["error", null, "一時の失敗", "circle-alert", 0],
+    ["rate-limited", 429, "起動の上限（429）", "circle-alert", 0],
+    ["fatal", null, "起動できなかった", "circle-alert", 1],
+    [null, null, "結果なし", "circle-dashed", 0],
+  ])("%s（%s）は「%s」", async (result, http_status, ...[words, mark, care]) => {
+    const last = { result, http_status, called_at: 1_800_000_000_000 };
+    adminApi().on(`GET ${PORTS}`, portsAnswer({ ports: [portOf({ last })] }));
+    await openAt("/");
+    const line = await screen.findByText((text) => text.endsWith(` ${words}`));
+    expect(line.querySelector("svg")?.classList).toContain(`lucide-${mark}`);
+    const cards = screen.getByRole("region", { name: "件数" });
+    expect(cards.textContent).toContain(`要確認${care}`);
   });
 });
 
@@ -234,7 +265,7 @@ describe("リポジトリ", () => {
   });
 
   it("起動先ごとに、最後の起動の結果を出す。見ていないリポジトリの分も、消せるように残す", async () => {
-    const last = { result: "failed", http_status: 401, called_at: 1_800_000_000_000 };
+    const last = { result: "fatal", http_status: 401, called_at: 1_800_000_000_000 };
     const ports = [
       portOf({ slot: 0 }),
       portOf({ slot: 1, last }),
@@ -249,7 +280,7 @@ describe("リポジトリ", () => {
     adminApi().on(`GET ${PORTS}`, portsAnswer({ ports }));
     await openAt("/");
     expect(await screen.findByText(/まだ起動していません/u)).toBeTruthy();
-    expect(screen.getByText(/failed（401）/u)).toBeTruthy();
+    expect(screen.getByText(/起動できなかった（401）/u)).toBeTruthy();
     expect(screen.getByText(/登録し直してください/u)).toBeTruthy();
     expect(screen.getByText(/結果なし/u)).toBeTruthy();
     expect(screen.getByRole("heading", { name: "見ていないリポジトリの起動先" })).toBeTruthy();

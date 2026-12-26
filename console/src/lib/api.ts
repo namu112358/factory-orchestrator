@@ -26,9 +26,8 @@ const portSchema = v.object({
 });
 export type Port = v.InferOutput<typeof portSchema>;
 
-/** 人が直すまで起動できない起動先 */
-export const needsCare = ({ current, last }: Port): boolean =>
-  !current || (last?.http_status ?? 0) >= 400;
+/** 人が直すまで起動できない起動先。起動の上限と一時の失敗は、本体の Worker がやり直すので入れない */
+export const needsCare = ({ current, last }: Port): boolean => !current || last?.result === "fatal";
 
 const portsSchema = v.object({
   login: v.string(),

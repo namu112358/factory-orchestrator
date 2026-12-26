@@ -15,7 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
 import { needsCare, type Port, removePort } from "../lib/api.ts";
-import { formatTime, KIND_WORDS } from "../lib/words.ts";
+import { FIRE_RESULT_WORDS, formatTime, KIND_WORDS } from "../lib/words.ts";
 
 type Fire = { text: string; tone: string; Icon: LucideIcon };
 
@@ -27,9 +27,15 @@ function lastFire(port: Port): Fire {
     return { text: "登録してから、まだ起動していません", tone: "", Icon: CircleDashedIcon };
   }
   const status = last.http_status === null ? "" : `（${last.http_status}）`;
-  const text = `最後の起動: ${formatTime(last.called_at)}　${last.result ?? "結果なし"}${status}`;
+  const result =
+    last.result === null ? "結果なし" : (FIRE_RESULT_WORDS[last.result] ?? last.result);
+  const text = `最後の起動: ${formatTime(last.called_at)}　${result}${status}`;
   if (needsCare(port)) return { text, ...bad };
-  return { text, tone: "[&>svg]:text-success-text", Icon: CircleCheckIcon };
+  if (last.result === null) return { text, tone: "", Icon: CircleDashedIcon };
+  if (last.result === "fired") {
+    return { text, tone: "[&>svg]:text-success-text", Icon: CircleCheckIcon };
+  }
+  return { text, tone: "text-warning-text", Icon: CircleAlertIcon };
 }
 
 export function PortRow({ account, port }: Readonly<{ account: string; port: Port }>) {

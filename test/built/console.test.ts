@@ -3,7 +3,7 @@
  * 埋め込むのは TanStack Start なので、組み立てた後の答えでしか確かめられない
  */
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
@@ -65,7 +65,12 @@ describe("組み立てた管理画面", () => {
     const page = await get("/");
     assert.equal(page.status, 200);
     const csp = page.headers.get("content-security-policy") ?? "";
-    for (const rule of ["default-src 'none'", "frame-ancestors 'none'", "base-uri 'none'"]) {
+    for (const rule of [
+      "default-src 'none'",
+      "font-src 'self'",
+      "frame-ancestors 'none'",
+      "base-uri 'none'",
+    ]) {
       assert.ok(csp.includes(rule), rule);
     }
     assert.ok(!csp.includes("unsafe-"), csp);
@@ -85,6 +90,12 @@ describe("組み立てた管理画面", () => {
     const html = await (await get("/")).text();
     const files = [...new Set(html.match(/\/assets\/[\w.-]+/gu))];
     assert.ok(files.some((f) => f.endsWith(".js")) && files.some((f) => f.endsWith(".css")));
+    const css = files.filter((f) => f.endsWith(".css"));
+    for (const file of css) {
+      const text = readFileSync(join(dist, "client", file), "utf8");
+      assert.match(text, /url\(\/assets\/[^)]+\.woff2\)/u);
+      assert.doesNotMatch(text, /url\(["']?data:font/u, "CSP が止める、埋め込みの書体が無い");
+    }
     for (const file of files) {
       assert.ok(existsSync(join(dist, "client", file)), file);
       const served = await get(file);

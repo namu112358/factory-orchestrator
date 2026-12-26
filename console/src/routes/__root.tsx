@@ -53,9 +53,12 @@ function Console() {
     // 部品が <style> を差し込むと CSP（style-src 'self'）に止められるので、差し込ませない
     <CSPProvider disableStyleElements>
       {me.isPending && <p className="p-6 text-muted-foreground">読み込んでいます…</p>}
-      {me.isError && <SignedOut error={me.error} />}
+      {me.isError && (me.data === undefined || signedOut(me.error)) && (
+        <SignedOut error={me.error} />
+      )}
       {me.data !== undefined && !signedOut(me.error) && (
         <ConsoleFrame login={me.data.login} accounts={me.data.accounts}>
+          <ErrorNote error={me.error} />
           <Outlet />
         </ConsoleFrame>
       )}
