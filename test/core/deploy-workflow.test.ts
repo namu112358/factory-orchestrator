@@ -659,8 +659,10 @@ describe("deploy.yml（管理画面の Worker）", () => {
     assert.ok(
       commands.some((l) => l.includes('--secrets-file "$RUNNER_TEMP/console-secrets.json"')),
     );
+    const built = called.indexOf("run: pnpm run build:console");
+    assert.ok(built !== -1, "組み立ての段がある");
     assert.ok(
-      called.indexOf("run: pnpm run build:console") < called.indexOf("wrangler deploy -c console/"),
+      built < called.indexOf("wrangler deploy -c console/"),
       "値を差し込んだ設定で組み立ててから配る",
     );
     assert.match(called, /if: always\(\)\n {8}run: rm -f "\$RUNNER_TEMP\/console-secrets\.json"/u);

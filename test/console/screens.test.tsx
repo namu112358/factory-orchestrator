@@ -31,6 +31,19 @@ describe("入り口", () => {
     expect(screen.queryByRole("navigation")).toBeNull();
   });
 
+  it("開いたままログインの期限が切れたら、前の画面を残さず、ログインだけを出す", async () => {
+    const api = adminApi();
+    await openAt("/");
+    expect(await screen.findByRole("button", { name: "止める" })).toBeTruthy();
+    api.on("GET /api/me", { error: "ログインしてください" }, 401);
+    const later = Date.now() + 60_000;
+    vi.spyOn(Date, "now").mockReturnValue(later);
+    window.dispatchEvent(new Event("visibilitychange"));
+    expect(await screen.findByRole("link", { name: "GitHub でログイン" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "止める" })).toBeNull();
+    vi.restoreAllMocks();
+  });
+
   it("通信が切れたときは、読み込み直すよう伝える", async () => {
     new FakeApi().install();
     await openAt("/");

@@ -44,6 +44,9 @@ function Shell({ children }: { children: ReactNode }) {
   );
 }
 
+const signedOut = (error: Error | null): boolean =>
+  error instanceof ApiError && error.status === 401;
+
 function Console() {
   const me = useQuery(meQuery);
   return (
@@ -52,7 +55,7 @@ function Console() {
       <div className="mx-auto grid max-w-3xl gap-5 px-4 py-5 sm:py-8">
         {me.isPending && <p className="text-muted-foreground">読み込んでいます…</p>}
         {me.isError && <SignedOut error={me.error} />}
-        {me.data !== undefined && (
+        {me.data !== undefined && !signedOut(me.error) && (
           <>
             <ConsoleHeader login={me.data.login} accounts={me.data.accounts} />
             <main className="grid gap-4">
@@ -66,7 +69,7 @@ function Console() {
 }
 
 function SignedOut({ error }: { error: Error }) {
-  if (!(error instanceof ApiError) || error.status !== 401) return <ErrorNote error={error} />;
+  if (!signedOut(error)) return <ErrorNote error={error} />;
   return (
     <Empty className="min-h-[70dvh]">
       <EmptyHeader>
