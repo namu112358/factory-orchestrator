@@ -83,6 +83,15 @@ describe("手順の文（/claim の guides）", () => {
       }
     }
   });
+
+  it("ツールの名前を書かない（どのリポジトリにも同じ手順を渡すので、名前は答えの tools で渡す）", () => {
+    // 仕組みのファイルの一覧のパス（refine.md の `.mergify.yml`）は、ツールの読み方ではない
+    for (const [name, text] of Object.entries(JOB_GUIDES)) {
+      expect(text.replaceAll("`.mergify.yml`", ""), name).not.toMatch(
+        /pullfrog|mergify|sonar|socket|dequeued/iu,
+      );
+    }
+  });
 });
 
 describe("POST /claim", () => {
@@ -105,6 +114,11 @@ describe("POST /claim", () => {
     });
     expect(won[0].token).toMatch(/^[A-Za-z0-9_-]{43}$/u);
     expect(won[0].guides).toEqual(JOB_GUIDES);
+    expect(won[0].tools).toEqual({
+      ci: ["check", "pr-title"],
+      review: { check: "pullfrog-approval", bot: "pullfrog[bot]" },
+      queue: { check: "Mergify Merge Queue", failed_titles: ["Dequeued — checks failed"] },
+    });
     await f.settle();
     const view = await f.planOf(4001);
     expect(view).toMatchObject({ phase: "implementing", turn: "ai", run: 1 });

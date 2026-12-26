@@ -12,6 +12,7 @@ import { prFact } from "../../src/github/core/pulls.ts";
 import {
   branchFor,
   claimBranch,
+  claimTools,
   DEFAULT_NAMING,
   matchBranch,
   parseNaming,
@@ -243,6 +244,34 @@ describe("branchFor・claimBranch（Routine に渡すブランチの名前。Iss
         pullRef,
       );
     }
+  });
+});
+
+describe("claimTools（手順書に渡すツールの名前）", () => {
+  const toolsOf = (vars: Parameters<typeof parseNaming>[0]) => claimTools(parseNaming(vars).naming);
+
+  it("CI・レビュー役・列を替えると、手順書に渡る名前も替わる", () => {
+    assert.deepEqual(
+      toolsOf({
+        CI_CHECK_NAMES: "build,test",
+        REVIEW_CHECK: "other-review/verdict",
+        MERGE_QUEUE_CHECK: "Other Queue",
+        MERGE_QUEUE_FAILED_TITLES: "Failed,Removed",
+      }),
+      {
+        ci: ["build", "test"],
+        review: { check: "verdict", bot: "other-review[bot]" },
+        queue: { check: "Other Queue", failed_titles: ["Failed", "Removed"] },
+      },
+    );
+  });
+
+  it("使わない役は null", () => {
+    assert.deepEqual(toolsOf({ REVIEW_CHECK: "none", MERGE_QUEUE_CHECK: "none" }), {
+      ci: ["check", "pr-title"],
+      review: null,
+      queue: null,
+    });
   });
 });
 

@@ -241,7 +241,7 @@
       "slack": "reopened",
       "humanRelease": true,
       "unlock": "頭の commit が替わった・PR が開いていない・直しが要る・チェックが止まった、のどれか（開き直しで CI が走り直す pending では解かない）",
-      "cause": "AI が作った PR が、チェックは通っているのに Mergify の列に戻っていない。人が閉じて開き直した後に頭の commit が替わっていない（Mergify は新しい commit が積まれるまで列に入れ直さない）か、列から外れた後に、自動の土台の取り込み（1 つの PR に 1 回）でも戻らない・取り込むものが無い",
+      "cause": "AI が作った PR が、チェックは通っているのにマージの列に戻っていない。人が閉じて開き直した後に頭の commit が替わっていない（新しい commit が積まれるまで列に入れ直されない）か、列から外れた後に、自動の土台の取り込み（1 つの PR に 1 回）でも戻らない・取り込むものが無い",
       "todo": "PR のブランチに土台の最新を取り込むか、空でない commit を積む。マージしないなら、PR を閉じるか進め方を Issue に書いて state:needs-help を外す"
     },
     {
@@ -250,7 +250,7 @@
       "slack": "gate-missing",
       "humanRelease": true,
       "unlock": "欠けていた門のチェックが付いて全部通った・頭の commit が替わった・PR が開いていない・直しが要る・チェックが止まった、のどれか",
-      "cause": "AI が作った PR が CI とレビューに通っているのに、門のチェック（rules.ts の GATE_CHECKS）のどれかが付かず、Mergify の列に入れない。自動の土台の取り込み（1 つの PR に 1 回）でも付かないか、取り込むものが無い",
+      "cause": "AI が作った PR が CI とレビューに通っているのに、門のチェック（rules.ts の GATE_CHECKS）のどれかが付かず、マージの列に入れない。自動の土台の取り込み（1 つの PR に 1 回）でも付かないか、取り込むものが無い",
       "todo": "付いていないチェックの App とワークフローの状態を確かめて流し直すか、PR のブランチに土台の最新を取り込む（空でない commit でもよい）。マージしないなら、PR を閉じるか進め方を Issue に書いて state:needs-help を外す"
     },
     {
@@ -267,7 +267,7 @@
     {
       "id": "approval",
       "text": "Approve を待っている",
-      "action": "PR のチェック（check・pullfrog-approval）と Mergify の状態を確かめる。止まっていれば流し直す"
+      "action": "PR のチェック（CI とレビューの合否）とマージの列の状態を確かめる。止まっていれば流し直す"
     },
     {
       "id": "answer",
@@ -311,12 +311,12 @@
     },
     {
       "id": "reopened",
-      "text": "AI が作った PR が Mergify の列に戻っていない（開き直した・列から外れた）",
+      "text": "AI が作った PR がマージの列に戻っていない（開き直した・列から外れた）",
       "action": "PR のブランチに土台の最新を取り込むか、空でない commit を積む"
     },
     {
       "id": "gate-missing",
-      "text": "AI が作った PR に、必須の App のチェック（SonarQube Cloud・Socket）が付かない",
+      "text": "AI が作った PR に、必須の App のチェックが付かない",
       "action": "PR の Checks で付いていないチェックの App とワークフローの状態を確かめて流し直すか、PR のブランチに土台の最新を取り込む"
     },
     {

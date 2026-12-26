@@ -4,13 +4,13 @@ import { JOB_GUIDES } from "../flow/guides.ts";
 import type { RejectReason } from "../ingest/core/rejection.ts";
 import { checkKey, credential } from "../ingest/ingest.ts";
 import { reject, rejectJson } from "../ingest/rejection.ts";
-import { claimBranch } from "../repository/core/naming.ts";
+import { claimBranch, claimTools } from "../repository/core/naming.ts";
 import { namingOf } from "../repository/naming.ts";
 import { directorOf } from "../repository/scope.ts";
 import { sha256, type ClaimResult } from "./claim-store.ts";
 import { evidenceFits, type EvidenceResult, headFitsIssue, prCreator } from "./core/open-pull.ts";
 import { type OwnerAnswer, parseOwnerInput } from "./core/owner.ts";
-import { type DoneInput, parseClaimInput, parseDoneInput } from "./core/run.ts";
+import { type ClaimInput, type DoneInput, parseClaimInput, parseDoneInput } from "./core/run.ts";
 import { defaultDeps, type Deps } from "./deps.ts";
 import { openPull, type OpenedPull, type OpenPullEnv } from "./open-pull.ts";
 import { recordAssignment } from "./pull-people.ts";
@@ -83,9 +83,19 @@ export async function handleClaim(request: Request, env: Env): Promise<Response>
     run: input.run,
     auth: claimToken ? "token" : "key",
   });
-  if (!result.claimed) return json({ claimed: false, action: "exit" });
+  const exit = { claimed: false, action: "exit" };
+  return json(result.claimed ? workOf(input, result, request.url, env) : exit);
+}
+
+/** 取れた回に返す、仕事の中身 */
+function workOf(
+  input: ClaimInput,
+  result: Extract<ClaimResult, { claimed: true }>,
+  url: string,
+  env: Env,
+): Record<string, unknown> {
   const naming = namingOf(env);
-  return json({
+  return {
     claimed: true,
     action: "work",
     issue: input.issue,
@@ -95,10 +105,11 @@ export async function handleClaim(request: Request, env: Env): Promise<Response>
     base: naming.baseBranch,
     token: result.token,
     // 呼ばれた `/claim` の隣（リポジトリの頭 `/r/<owner>/<name>` を保つ）
-    done_url: new URL("done", request.url).href,
+    done_url: new URL("done", url).href,
     pr_creator: prCreator(env as Env & OpenPullEnv),
+    tools: claimTools(naming),
     guides: JOB_GUIDES,
-  });
+  };
 }
 
 /** 受けられない `/done` の答え（finish と checkDone で同じ） */

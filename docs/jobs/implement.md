@@ -12,7 +12,7 @@
    - PR の本文の終わりで、Issue に結びます（Issue #239）。PR で Issue の終わりの条件（受入条件）を**すべて**満たしたときは、`Closes #<issue>` と書きます（マージで GitHub が Issue を閉じる）。**一部だけ**のときは、`Refs #<issue>` と書き、残り（満たしていない条件）を本文に書きます。迷ったら `Refs` にします（閉じる側に倒さない）。
    - 前にマージした PR が生んだ不具合の直しで、その PR が Issue・履歴（`git log`・`git blame`）から分かるときは、本文に `原因: #<PR の番号>` を 1 行で書きます（マージした PR のその後を数えるため）。推測では書きません。その PR を戻すときは、`Reverts #<PR の番号>` を 1 行で書きます。
    - commit の後、push の前に、差分をサブエージェントに見せます（[prereview.md](prereview.md)）。合格（または呼べずに飛ばした）なら push して PR を作ります。3 回続けて差し戻されたら、push も PR の作成もせずに、Issue にコメントしてから `blocked` で終えます。
-   - draft のまま終えます。Ready for Review にしません（PR の頭の commit で CI と Pullfrog の合否が通ったら、オーケストレーターが Ready にします）。マージもしません（Ready になった PR を Mergify がマージします）。
+   - draft のまま終えます。Ready for Review にしません（PR の頭の commit で CI とレビューの合否が通ったら、オーケストレーターが Ready にします）。マージもしません（Ready になった PR のマージは、そのリポジトリのマージの列か人がします）。
    - 指摘や落ちた検査は、オーケストレーターが別の回（仕事 `fix`、[fix.md](fix.md)）として直させます。
    - **PR を作ったら、ほかの何より先に `/done`（`pr-created`）を呼びます。** 先にしてよいのは、証拠を置くこと（下の「証拠を付ける」）だけです。PR の購読などは、その後にします。`/done` の後は、この PR に push しません（オーケストレーターが持ち主になり、push はフックに断られます）。`/done` が来ないと、オーケストレーターは PR を見てから 5 分で回を引き取ります。
    - **`/claim` の答えの `pr_creator` が `app` のときは、PR を自分で作りません。** push した後、`/done`（`pr-created`）の本文に `pull_request` を足して呼ぶと、オーケストレーターが draft の PR を作ります（作者を bot にするため）。`pull_request` は `{ "head": "<push したブランチ>", "title": "<PR の題>", "body": "<PR の本文>" }` で、題と本文は上の決まりのとおりに書きます。答えの `pull_request` が作った PR の番号です。
