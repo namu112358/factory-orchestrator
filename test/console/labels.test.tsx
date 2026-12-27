@@ -46,6 +46,7 @@ const claude = (over: Record<string, unknown> = {}) => ({
   ready: true,
   key: null,
   runs: [],
+  opinions: [],
   ...over,
 });
 
@@ -338,6 +339,33 @@ describe("ラベルを付けるかの切り替え", () => {
     await openAt("/labels");
     expect(await screen.findByText("GitHub に付ける")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "GitHub に付ける" })).toBeNull();
+  });
+});
+
+describe("リファインメントの後の見立て", () => {
+  it("両方の見立てと採ったものを並べ、2 つめが無ければその理由を出す", async () => {
+    const raised = {
+      repository: "Acme/app",
+      issue: 7,
+      run: 1,
+      result: "raised",
+      refined: "risk:minor,effort:low,priority:p2",
+      opinion: "risk:severe,effort:low,priority:p1",
+      adopted: "risk:severe,effort:low,priority:p2",
+      model: "claude-sonnet-5-6",
+      http_status: null,
+      updated_at: 1_800_000_000_000,
+    };
+    const missing = { ...raised, issue: 8, result: "billing", opinion: "", http_status: 402 };
+    labelsApi().on(`GET ${CLAUDE}`, claude({ opinions: [raised, missing] }));
+    await openAt("/labels");
+    const list = await screen.findByRole("list", { name: "最近のリファインメントの後の見立て" });
+    const [first, second] = within(list).getAllByRole("listitem");
+    expect(first?.textContent).toMatch(
+      /重いほうを採った.*リファインメントrisk:minor.*ラベル付けの AIrisk:severe.*採ったものrisk:severe/u,
+    );
+    expect(second?.textContent).toContain("2 つめなし（支払いの問題）（402）");
+    expect(second?.textContent).not.toContain("ラベル付けの AI");
   });
 });
 

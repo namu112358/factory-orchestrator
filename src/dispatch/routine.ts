@@ -20,6 +20,7 @@ import { type ClaimInput, type DoneInput, parseClaimInput, parseDoneInput } from
 import { defaultDeps, type Deps } from "./deps.ts";
 import { openPull, type OpenedPull, type OpenPullEnv } from "./open-pull.ts";
 import { recordAssignment } from "./pull-people.ts";
+import { withSecondOpinion } from "./second-opinion.ts";
 import { proposeSplit } from "./split-propose.ts";
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
@@ -281,7 +282,7 @@ export async function handleDone(
   const proposed = split === undefined ? null : await splitForDone(parsed, token, env, deps);
   return proposed instanceof Response
     ? proposed
-    : finishDone(input, { token, opened, commentId: proposed, leftovers }, env);
+    : finishDone(input, { token, opened, commentId: proposed, leftovers }, env, deps);
 }
 
 /**
@@ -309,6 +310,22 @@ async function announceLeftovers(
   }
 }
 
+/**
+ * リファインメントの見立てに、2 つめの見立てを合わせたもの（聞かなければ空）。終わりを受ける（見立てを確定し、next:implement を付ける）前に決める。
+ * 受けない終わり・もう受けた終わり・もう確定した Issue では、Claude API を呼ばない
+ */
+async function reviewed(
+  { issue, run, outcome, assessment }: DoneInput,
+  token: string,
+  env: Env,
+  deps: Deps,
+): Promise<Pick<DoneInput, "assessment">> {
+  if (assessment === undefined) return {};
+  const checked = await directorOf(env).checkDone({ issue, run, outcome, token });
+  if (!checked.ok || checked.repeated || checked.assessed) return {};
+  return { assessment: await withSecondOpinion(env, deps, { issue, run }, assessment) };
+}
+
 /** opened・commentId: 終わりを受ける前に作った PR と、書いた分割の案のコメント */
 async function finishDone(
   input: Omit<DoneInput, "pullRequest" | "split" | "leftovers">,
@@ -319,10 +336,13 @@ async function finishDone(
     leftovers: string[] | undefined;
   },
   env: Env,
+  deps: Deps,
 ): Promise<Response> {
   const { token, opened, commentId, leftovers } = given;
+  const settled = await reviewed(input, token, env, deps);
   const result = await directorOf(env).finish({
     ...input,
+    ...settled,
     ...(commentId === null ? {} : { commentId }),
     token,
   });
