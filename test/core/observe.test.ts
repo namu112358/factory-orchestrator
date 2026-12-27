@@ -470,4 +470,11 @@ describe("Issue を書いた人の信頼（Issue #783）", () => {
     assert.equal(read(issue({ login: "x", type: "User" }, "MEMBER")), "trusted");
     assert.equal(read(issue({ login: "x[bot]", type: "Bot" }, "NONE")), "trusted");
   });
+
+  it("内の人か bot が書いた Issue は、聞いた答えが false でも trusted", () => {
+    const read = (json: unknown) =>
+      observe({ issue: json, pulls: [], authorWriter: false })?.authorTrust;
+    assert.equal(read(issue({ login: "x", type: "User" }, "MEMBER")), "trusted");
+    assert.equal(read(issue({ login: "x[bot]", type: "Bot" }, "NONE")), "trusted");
+  });
 });
