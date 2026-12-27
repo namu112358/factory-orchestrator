@@ -119,6 +119,13 @@ describe("配布の前後", () => {
     expect(screen.getByRole("heading", { name: "1/9 の配布の前後" })).toBeTruthy();
   });
 
+  it("前の配布と commit が同じなら、比較ではなく commit へのリンクにする", async () => {
+    adminApi().on(DEPLOYS, answer({ days: [day(AT, { before_sha: SHA })] }));
+    await openAt("/deploys");
+    const link = await screen.findByRole("link", { name: "commit aaaaaaa" });
+    expect(link.getAttribute("href")).toContain(`/commit/${SHA}`);
+  });
+
   it("グラフの中身を、文でも伝える", async () => {
     adminApi().on(
       DEPLOYS,

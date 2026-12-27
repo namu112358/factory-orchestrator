@@ -117,25 +117,31 @@ function Side({ value, of }: Readonly<Shown>) {
   );
 }
 
-function Commits({ day }: Readonly<{ day: DeployDay }>) {
+/** 前の版に戻した配布では差分の向きが逆で、値だけを変えた配布では commit が同じで、比較の画面に何も出ない */
+function sourceOf(day: DeployDay): { href: string; text: string } | null {
   const last = day.deploys.at(-1)?.sha ?? null;
-  const times = day.deploys.map(({ at }) => formatClock(at)).join("・");
-  // 前の版に戻した配布では、差分の向きが逆で、値だけを変えた配布では commit が同じで、何も出ない
-  const compared =
-    day.before_sha !== null && last !== null && day.before_sha !== last && !day.returned;
+  if (last === null) return null;
+  const { before_sha, returned } = day;
+  return before_sha === null || before_sha === last || returned
+    ? { href: `${SOURCE}/commit/${last}`, text: `commit ${last.slice(0, 7)}` }
+    : { href: `${SOURCE}/compare/${before_sha}...${last}`, text: "入った PR と差分" };
+}
+
+function Commits({ day }: Readonly<{ day: DeployDay }>) {
+  const source = sourceOf(day);
   return (
     <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
-      <span className="tabular-nums">{times}</span>
-      {last !== null && (
+      <span className="tabular-nums">
+        {day.deploys.map(({ at }) => formatClock(at)).join("・")}
+      </span>
+      {source !== null && (
         <a
-          href={
-            compared ? `${SOURCE}/compare/${day.before_sha}...${last}` : `${SOURCE}/commit/${last}`
-          }
+          href={source.href}
           target="_blank"
           rel="noreferrer"
           className="font-medium text-foreground underline underline-offset-4"
         >
-          {compared ? "入った PR と差分" : `commit ${last.slice(0, 7)}`}
+          {source.text}
         </a>
       )}
     </p>
