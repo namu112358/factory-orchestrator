@@ -5,9 +5,9 @@
  * GitHub は PR の作者その人にはレビューを頼ませない（422）ので、作者と同じなら頼まない。
  */
 import { approvalReason, type MergeMode } from "../../flow/core/change-class.ts";
-import { listed } from "../../flow/core/person.ts";
+import { listed, login as personLogin } from "../../flow/core/person.ts";
 import { record } from "../../flow/core/schema.ts";
-import { nested, read as readShape, rows, text } from "../../github/core/schema.ts";
+import { nested, present, read as readShape, rows, text } from "../../github/core/schema.ts";
 
 /** PR の答え（`GET /repos/{owner}/{repo}/pulls/{n}`）のうち、人の欄 */
 export type PullPeople = {
@@ -88,4 +88,20 @@ const assigneesAnswer = record({ assignees: rows(person) });
 export function assigned(body: unknown, login: string): boolean {
   const r = readShape(assigneesAnswer, body);
   return r !== null && listed(logins(r.assignees), login);
+}
+
+const activityRows = rows(record({ activity_type: text, actor: person }));
+
+const PUSHES: ReadonlySet<string | null> = new Set(["push", "force_push", "branch_creation"]);
+
+/**
+ * `GET /repos/{owner}/{repo}/activity`（新しい順）の答えから、最後に push した人のログイン名。bot は飛ばす
+ * （Mergify が、積んだ PR のブランチを rebase して push するため）。無ければ null
+ */
+export function lastPusher(body: unknown): string | null {
+  for (const row of readShape(activityRows, body)?.filter(present) ?? []) {
+    const name = PUSHES.has(row.activity_type) ? personLogin(row.actor.login) : null;
+    if (name !== null) return name;
+  }
+  return null;
 }

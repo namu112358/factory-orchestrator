@@ -47,6 +47,12 @@ function tokenAnswer(path: string, body: unknown, minted: unknown[]): Response |
   return Response.json({ token: "pr-token", expires_at: expires }, { status: 201 });
 }
 
+/** ブランチの記録（GET /activity）。push した人を置いていなければ null */
+const activityAnswer = (path: string, pushers?: string[]): Response | null =>
+  path === `/repos/${REPO}/activity` && pushers
+    ? Response.json(pushers.map((login) => ({ activity_type: "push", actor: { login } })))
+    : null;
+
 /** Octokit は JWT でないトークンを token の形で送る（GitHub は Bearer と同じに受ける） */
 const isPrToken = (init: RequestInit): boolean =>
   /^(?:bearer|token) pr-token$/iu.test(new Headers(init.headers).get("authorization") ?? "");
@@ -55,7 +61,7 @@ const isPrToken = (init: RequestInit): boolean =>
  * 偽の GitHub。pulls: POST /pulls の status（201 なら number 77 の PR を作る）・open: 同じブランチの開いた PR の番号・
  * unreadable: 開いた PR の一覧を読めない（500）・
  * unassignable: 担当者に足せない（本物と同じに、201 で、足せない人を外した担当者を返す）・
- * artifact: PUT /pulls/{n}/artifacts/{name} の status
+ * artifact: PUT /pulls/{n}/artifacts/{name} の status・pushers: ブランチに push した人（新しい順。無ければ、読めない）
  */
 function fakeGithub(
   opts: {
@@ -64,6 +70,7 @@ function fakeGithub(
     unreadable?: boolean;
     unassignable?: boolean;
     artifact?: number;
+    pushers?: string[];
   } = {},
 ): Fake {
   const asked: string[] = [];
@@ -87,12 +94,15 @@ function fakeGithub(
     placed.push({ path, body });
     return Response.json({}, { status: opts.artifact ?? 201 });
   };
+  /** PR を作る前に呼ぶ口（トークンとブランチの記録）。ほかは null */
+  const readAnswer = (path: string, body: unknown): Response | null =>
+    tokenAnswer(path, body, minted) ?? activityAnswer(path, opts.pushers);
   const answer = (url: URL, init: RequestInit = {}): Response => {
     const method = init.method ?? "GET";
     asked.push(`${method} ${url.pathname}${url.search}`);
     const body: unknown = init.body ? JSON.parse(String(init.body)) : undefined;
-    const token = tokenAnswer(url.pathname, body, minted);
-    if (token !== null) return token;
+    const ready = readAnswer(url.pathname, body);
+    if (ready !== null) return ready;
     const authorized = isPrToken(init);
     const added = authorized ? addAnswer(`${method} ${url.pathname}`, body) : null;
     if (added !== null) return added;
@@ -534,6 +544,62 @@ describe("POST /pull（人と進めるセッションの PR）", () => {
     const { session_id: sessionId, ...given } = input;
     expect(fake.sent).toEqual([{ ...given, base: "main", draft: true }]);
     expect(await linked()).toEqual([{ session_id: sessionId, pr: 77, title: input.title }]);
+  });
+
+  it("担当者に、ブランチへ最後に push した人を足す。もう開いた PR を続けたときも足す", async () => {
+    const workerEnv = await sessionEnv();
+    for (const { open, pr } of [
+      { open: [], pr: 77 },
+      { open: [66], pr: 66 },
+    ]) {
+      const fake = fakeGithub({ open, pushers: ["mergify[bot]", "someone", "other"] });
+      const answer = await ask(workerEnv, fake, input, withKey);
+      expect(await answer.json()).toEqual({ pull_request: pr, recorded: true });
+      expect(fake.asked).toContain(
+        `GET /repos/${REPO}/activity?ref=refs%2Fheads%2Fsomeone%2Ffeature&per_page=30`,
+      );
+      expect(fake.assigned).toEqual([{ pr, body: { assignees: ["someone"] } }]);
+    }
+  });
+
+  it("push した人が分からない・担当者にできないときも、ログに出して PR は作る", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const workerEnv = await sessionEnv();
+    const noToken = await sessionEnv({ GITHUB_READ_TOKEN: "" });
+    const tries: [Env, Parameters<typeof fakeGithub>[0], number][] = [
+      [workerEnv, {}, 0],
+      [workerEnv, { pushers: [] }, 0],
+      [noToken, { pushers: ["someone"] }, 0],
+      [workerEnv, { pushers: ["someone"], unassignable: true }, 1],
+    ];
+    for (const [given, opts, assigning] of tries) {
+      logged.mockClear();
+      const fake = fakeGithub(opts);
+      const answer = await ask(given, fake, input, withKey);
+      expect(await answer.json()).toEqual({ pull_request: 77, recorded: true });
+      expect(fake.assigned).toHaveLength(assigning);
+      expect(logged).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("ブランチの記録が返らなくても、待つのをやめて PR を作る", { timeout: 15_000 }, async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const fake = fakeGithub();
+    const hung = ((url: RequestInfo | URL, init?: RequestInit) =>
+      String(url).includes("/activity")
+        ? new Promise<Response>(() => undefined)
+        : fake.fetcher(url, init)) as typeof fetch;
+    const answer = await ask(await sessionEnv(), { ...fake, fetcher: hung }, input, withKey);
+    expect(await answer.json()).toEqual({ pull_request: 77, recorded: true });
+    expect(fake.assigned).toEqual([]);
+  });
+
+  it("影では PR を作るが、push した人を調べず、担当者も足さない", async () => {
+    const fake = fakeGithub({ pushers: ["someone"] });
+    await ask(await sessionEnv({ DIRECTOR_MODE: "shadow" }), fake, input, withKey);
+    expect(fake.sent).toHaveLength(1);
+    expect(fake.asked.filter((a) => a.includes("/activity"))).toEqual([]);
+    expect(fake.assigned).toEqual([]);
   });
 
   it("積む PR は、渡した base に向ける", async () => {

@@ -3,8 +3,9 @@
  * 関わる PR（.github/CODEOWNERS のパス・人を待つ区分）を、どちらでも持ち主が Approve で進められるようにするため（持ち主の
  * 名前の PR は、本人が Approve できない）。
  */
-import { isPaused } from "../director/contract.ts";
+import { isPaused, isShadow } from "../director/contract.ts";
 import { LABELS } from "../flow/core/labels.ts";
+import type { ReadTokenEnv } from "../github/read-token.ts";
 import { checkKey } from "../ingest/ingest.ts";
 import { reject, rejectJson } from "../ingest/rejection.ts";
 import { namingOf } from "../repository/naming.ts";
@@ -13,10 +14,11 @@ import { directorOf } from "../repository/scope.ts";
 import { issueOfBranch, parseSessionPull, prCreator, type SessionPull } from "./core/open-pull.ts";
 import { defaultDeps, type Deps } from "./deps.ts";
 import { openPull, type OpenPullEnv } from "./open-pull.ts";
+import { pusherOf } from "./pusher.ts";
 
 /** 任意の秘密の値なので、生成した Env の型には無い（無ければすべて断る） */
 export type SessionKeyEnv = { SESSION_PULL_KEY?: string };
-type SessionPullEnv = Env & OpenPullEnv & SessionKeyEnv;
+type SessionPullEnv = Env & OpenPullEnv & ReadTokenEnv & SessionKeyEnv;
 
 /** `Authorization` は見ない（同じホストへの `Authorization` には、プロキシが OTLP の鍵を差し込む） */
 export const PULL_KEY_HEADER = "x-factory-pull-key";
@@ -73,13 +75,18 @@ async function recordSession(
 async function create(env: SessionPullEnv, input: SessionPull, deps: Deps): Promise<Response> {
   const base = input.base ?? namingOf(env).baseBranch;
   // 向き先を渡さずに続けるとき、積んだ PR を、既定のブランチに向けて作り直さない
-  const opened = await openPull(env, deps, input.pull, { base, reuse: input.base === undefined });
+  const reuse = input.base === undefined;
+  // 影では、ほかの書き込みと同じく担当者を足さない（routine.ts の openPullForDone と同じ）
+  const assignee = isShadow(env.DIRECTOR_MODE) ? null : await pusherOf(env, deps, input.pull.head);
+  const opened = await openPull(env, deps, input.pull, { base, reuse, assignee });
   if (!opened.ok) {
     console.error("人と進めるセッションの PR を作れませんでした", { reason: opened.reason });
     const body = { error: "PR を作れませんでした", reason: "pr-create-failed" };
     return Response.json(body, { status: 502 });
   }
-  const { number: pr } = opened;
+  const { number: pr, assignment } = opened;
+  if (assignment?.assigned === false)
+    console.error("PR の担当者に足せませんでした", { pr, status: assignment.status });
   const { sessionId, pull } = input;
   const recorded = await recordSession(env, { pr, title: pull.title, sessionId, at: deps.now() });
   return Response.json({ pull_request: pr, recorded });
