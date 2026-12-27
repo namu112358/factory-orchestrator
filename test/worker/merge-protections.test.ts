@@ -64,6 +64,9 @@ class ProtectionsGithub {
   /** この口は、置いた status で失敗する */
   readonly broken = new Map<string, number>();
   onWrite = (): void => undefined;
+  /** コメントの一覧を読まれたとき */
+  onComments = (): void => undefined;
+  head = HEAD;
   comments: { body: string; performed_via_github_app: { id: number } | null }[] = [];
 
   async answer(path: string, request: Request): Promise<Response | null> {
@@ -75,6 +78,7 @@ class ProtectionsGithub {
       this.comments.push({ body, performed_via_github_app: { id: APP_ID } });
       return Response.json({}, { status: 201 });
     }
+    if (path === "/issues/41/comments") this.onComments();
     if (path.startsWith("/contents/"))
       return path === "/contents/.mergify.yml" && this.config !== null
         ? Response.json({ content: base64(this.config) })
@@ -101,7 +105,7 @@ class ProtectionsGithub {
       changed_files: 1,
       user: { login: "someone" },
       labels: this.labels.map((name) => ({ name })),
-      head: { ref: "topic", sha: HEAD, repo },
+      head: { ref: "topic", sha: this.head, repo },
       base: { ref: "main", repo },
     };
     const answers: Record<string, unknown> = {
@@ -344,6 +348,15 @@ describe("Trunk Auto Merge", () => {
     ];
     await receive(f);
     expect(github.comments).toHaveLength(3);
+  });
+
+  it("書く直前に頭の commit が替わっていれば、頼まない", async () => {
+    const { f, github } = await setUpAuto();
+    github.onComments = () => {
+      github.head = "b2".repeat(20);
+    };
+    await receive(f);
+    expect(github.comments).toEqual([]);
   });
 
   it("条件に合わない・Mergify の列・設定が切・影では、入れない", async () => {
