@@ -55,7 +55,7 @@ function withTaggedQueues<E extends Queues>(env: E, repository: string): E {
 
 /**
  * 対象のリポジトリの環境変数。行の無いリポジトリは、渡した env そのもの。台帳を読めない間は、行で慎重型を選んでいるかも
- * しれないので、Worker の値によらず慎重型にする
+ * しれないので、Worker の値によらず慎重型にし、自分で列にも入れない
  */
 function scopedEnv<E extends ScopeEnv & Queues>(
   env: E,
@@ -64,7 +64,7 @@ function scopedEnv<E extends ScopeEnv & Queues>(
 ): Scoped<E> {
   if (watched.source === "registry")
     return withTaggedQueues(repositoryEnv(env, watched), watched.repository);
-  return unavailable ? { ...env, MERGE_MODE: "hitl" } : env;
+  return unavailable ? { ...env, MERGE_MODE: "hitl", TRUNK_AUTO_MERGE: undefined } : env;
 }
 
 /**
@@ -105,7 +105,7 @@ export async function scopeOfPrefix<E extends ScopeEnv & Queues>(
 
 /**
  * リポジトリの載っていない依頼（環境変数のリポジトリのもの）の環境変数。台帳を読めない間に積んだ依頼も載っていないので、
- * 行があれば、チェックを書く設定（Merge Mode・Trunk Merge Protection・Trunk Auto Merge）だけは行の値にする
+ * 行があれば、マージに関わる設定（Merge Mode・Trunk の 2 つと、それが読む MERGE_QUEUE_CHECK）だけは行の値にする
  */
 export async function withOwnSettings<E extends ScopeEnv & Queues>(env: E): Promise<E> {
   const scoped = await scopeOfPrefix(env, null);

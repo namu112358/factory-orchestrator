@@ -128,7 +128,7 @@ describe("Merge Mode（行の値と Worker の値）", () => {
     expect(await withOwnSettings(own)).toMatchObject(settings);
   });
 
-  it("台帳を読めない間は、Worker の値が自律型でも慎重型にする", async () => {
+  it("台帳を読めない間は、Worker の値が自律型でも慎重型にし、Trunk の列にも入れない", async () => {
     await insert("owner/one", "live", JSON.stringify({ MERGE_MODE: "hitl" }));
     const DB = {
       prepare: () => {
@@ -136,6 +136,8 @@ describe("Merge Mode（行の値と Worker の値）", () => {
       },
     } as unknown as D1Database;
     expect(await modesOf({ ...autonomous, DB })).toEqual(["hitl", "hitl", "hitl", "hitl"]);
+    const trunk = { ...autonomous, DB, TRUNK_AUTO_MERGE: "true" };
+    expect(await withOwnSettings(trunk)).toMatchObject({ TRUNK_AUTO_MERGE: undefined });
   });
 });
 

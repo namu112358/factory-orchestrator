@@ -22,7 +22,7 @@ export const chosenMergeMode = (env: object): MergeMode | undefined => {
 export const usesTrunkMergeProtection = (env: object): boolean =>
   (env as { TRUNK_MERGE_PROTECTION?: string }).TRUNK_MERGE_PROTECTION === "true";
 
-/** Trunk Auto Merge を入れたか。合否のチェックで列を止められないまま入れないように、Trunk Merge Protection も要る */
+/** Trunk Auto Merge を入れたか。合否のチェックの無いまま列に入れないように、Trunk Merge Protection も要る */
 export const usesTrunkAutoMerge = (env: object): boolean => {
   const { TRUNK_AUTO_MERGE, MERGE_QUEUE_CHECK } = env as Record<string, string | undefined>;
   return (
