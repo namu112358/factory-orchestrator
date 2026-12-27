@@ -125,7 +125,7 @@ describe("台帳に載った Issue", () => {
 
   it("動かしていないリポジトリでは、進行中と起動の失敗を、動かし方のせいと出す。答え待ちは人の番のまま", () => {
     for (const [mode, why] of [
-      ["shadow", /「見るだけ」/u],
+      ["shadow", /「shadow モード」/u],
       ["paused", /止めている/u],
     ] as const) {
       const setting = { mode, autoRefine: true };
@@ -149,7 +149,7 @@ describe("台帳に載った Issue", () => {
     assert.match(s.todo!, /「動かす」/u);
   });
 
-  it("「見るだけ」のリポジトリでも見直しはするので、まだ見直していない Issue は、見直しを待つと出す", () => {
+  it("「shadow モード」のリポジトリでも見直しはするので、まだ見直していない Issue は、見直しを待つと出す", () => {
     const s = standingOf(issueOf({ labels: READY }), { mode: "shadow", autoRefine: true });
     assert.match(s.reasons[0]!, /まだ見直していない/u);
     assert.equal(s.todo, null);

@@ -76,12 +76,12 @@ describe("ラベル付け", () => {
     await openAt("/labels");
     expect(await screen.findByText("止めています")).toBeTruthy();
     await userEvent.click(screen.getByRole("link", { name: "リポジトリ" }));
-    const shadow = await screen.findByRole("button", { name: "見るだけ" });
+    const shadow = await screen.findByRole("button", { name: "shadow モード" });
     apiIn("shadow");
     await userEvent.click(shadow);
     await waitFor(() => expect(shadow.getAttribute("aria-pressed")).toBe("true"));
     await userEvent.click(screen.getByRole("link", { name: "ラベル付け" }));
-    expect(await screen.findByText("見るだけ")).toBeTruthy();
+    expect(await screen.findByText("shadow モード")).toBeTruthy();
     expect(screen.queryByText("止めています")).toBeNull();
   });
 

@@ -95,10 +95,10 @@ export function ModeSwitch({
   const save = useSaveMode(account, repository);
   const warnings = warningsOf(save.error);
   return (
-    <>
+    <div className="grid gap-2">
       <ToggleGroup
         aria-label={`${repository.repository} の動かし方`}
-        className="grid w-full grid-cols-3 rounded-lg bg-muted p-1"
+        className="grid w-full grid-cols-[auto_1fr_1fr] rounded-lg bg-muted p-1"
         disabled={save.isPending}
         value={[repository.mode]}
         onValueChange={([mode]) => {
@@ -111,7 +111,7 @@ export function ModeSwitch({
             <ToggleGroupItem
               key={mode}
               value={mode}
-              className={`h-10 text-muted-foreground aria-pressed:shadow-sm sm:h-8 ${pressed}`}
+              className={`h-10 px-1.5 text-muted-foreground aria-pressed:shadow-sm sm:h-8 ${pressed}`}
             >
               <Icon />
               {MODE_WORDS[mode]}
@@ -119,6 +119,10 @@ export function ModeSwitch({
           );
         })}
       </ToggleGroup>
+      <p className="text-xs text-muted-foreground">
+        shadow モードは、することを記録するだけで、新しい AI の起動も GitHub
+        への書き込みもしません。もう動いている AI は、そのまま続きます。
+      </p>
       {warnings.length === 0 && <ErrorNote error={save.error} />}
       {warnings.length > 0 && (
         <ConfirmDialog
@@ -131,6 +135,6 @@ export function ModeSwitch({
           onClose={() => save.forget()}
         />
       )}
-    </>
+    </div>
   );
 }

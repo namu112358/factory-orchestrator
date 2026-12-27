@@ -120,7 +120,7 @@ describe("同時に進める Issue の数", () => {
     expect((await screen.findByRole("alertdialog")).textContent).toContain("今の数は不明");
   });
 
-  it("管理しない人には、今の件数と上限だけを出す。数を読めなくても、起動先と動かし方は使える", async () => {
+  it("管理しない人には、今の件数と上限だけを出す。数を読めなくても、起動用 API と動かし方は使える", async () => {
     const fake = api().on(`GET ${LIMITS}`, limitsAnswer({ admin: false }));
     await openAt("/");
     expect(await screen.findByText("上限 3 件")).toBeTruthy();

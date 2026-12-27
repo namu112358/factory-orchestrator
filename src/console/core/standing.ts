@@ -43,7 +43,7 @@ const PAUSED_WHY: Why = {
   todo: "続けるなら「リポジトリ」の画面で「動かす」にする",
 };
 const SHADOW_WHY: Why = {
-  reason: "リポジトリが「見るだけ」なので、起動も GitHub への書き込みもしない",
+  reason: "リポジトリが「shadow モード」なので、起動も GitHub への書き込みもしない",
   todo: "自動で進めるなら「リポジトリ」の画面で「動かす」にする",
 };
 

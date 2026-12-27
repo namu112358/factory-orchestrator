@@ -87,15 +87,15 @@ function portWarnings(facts: WorkerFacts, ports: number): Warning[] {
   return [
     [
       ports > 0 && !facts.port_key,
-      "本体の Worker に、登録した起動先を開ける鍵（FIRE_PORTS_PRIVATE_KEY）がありません（登録した起動先では起動できません）",
+      "本体の Worker に、登録した起動用 API を開ける鍵（FIRE_PORTS_PRIVATE_KEY）がありません（登録した起動用 API では起動できません）",
     ],
     [
       ports === 0 && !inEnv,
-      "このリポジトリに登録した起動先がありません（本体の Worker の環境の値にも起動先が無いので、起動できません）",
+      "このリポジトリに登録した起動用 API がありません（本体の Worker の環境の値にも起動用 API が無いので、起動できません）",
     ],
     [
       ports === 0 && inEnv,
-      "このリポジトリに登録した起動先がありません。本体の Worker の環境の値に起動先はありますが、このリポジトリで使えるかは、画面からは分かりません（台帳のリポジトリは、自分の名前を書いた起動先だけを使い、ROUTINE_FIRE_URL は使いません）",
+      "このリポジトリに登録した起動用 API がありません。本体の Worker の環境の値に起動用 API はありますが、このリポジトリで使えるかは、画面からは分かりません（台帳のリポジトリは、自分の名前を書いた起動用 API だけを使い、ROUTINE_FIRE_URL は使いません）",
     ],
   ];
 }
