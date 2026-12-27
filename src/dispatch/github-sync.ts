@@ -3,6 +3,7 @@ import { isSplitRequest } from "../flow/core/split.ts";
 import { isEvidenceCheckRequest } from "../github/core/evidence-check.ts";
 import { isMainCiRequest } from "../github/core/main-ci-request.ts";
 import { isParentIssueRequest, isParentReopenRequest } from "../github/core/parent-issue.ts";
+import { isStaleSessionRequest } from "../github/core/stale-session.ts";
 import { isLabelSetupRequest } from "../repository/core/installation.ts";
 import { directorOf } from "../repository/scope.ts";
 import { handleAssign } from "./assign.ts";
@@ -27,6 +28,7 @@ import { handleMainCiIssue } from "./main-ci-issue.ts";
 import { handleParentIssue, handleParentReopen } from "./parent-issue.ts";
 import { handleReady } from "./ready.ts";
 import { handleSplit } from "./split-issue.ts";
+import { handleStaleSession } from "./stale-session.ts";
 import { handleStatus } from "./status.ts";
 import { handleUpdateBranch } from "./update-branch.ts";
 import { failedCall, recordWrite, type WriteOutcome } from "./write.ts";
@@ -46,16 +48,23 @@ async function handleOtherKind(
   else if (isLabelSetupRequest(body)) await handleLabelSetup(message, env, d);
   else if (isAssignRequest(body)) await handleAssign(message, body, env, d);
   else if (isEvidenceCheckRequest(body)) await handleEvidenceCheck(message, body, env, d);
-  else return handleIssueKind(message, env, d);
+  else return handleIssueKind(message, env, director, d);
   return true;
 }
 
-/** Issue そのものを作る・閉じる・開ける件を受けたら true */
-async function handleIssueKind(message: Message<unknown>, env: Env, d: Deps): Promise<boolean> {
+/** Issue そのものを作る・閉じる・開ける件と、止まった会話の印を外す件を受けたら true */
+async function handleIssueKind(
+  message: Message<unknown>,
+  env: Env,
+  director: LabelDirector,
+  d: Deps,
+): Promise<boolean> {
   const body = message.body;
   if (isMainCiRequest(body)) await handleMainCiIssue(message, body, env, d);
   else if (isParentIssueRequest(body)) await handleParentIssue(message, body, env, d);
   else if (isParentReopenRequest(body)) await handleParentReopen(message, body, env, d);
+  else if (isStaleSessionRequest(body))
+    await handleStaleSession(message, body, { env, director, d });
   else if (isSplitRequest(body)) await handleSplit(message, body, env, d);
   else return false;
   return true;

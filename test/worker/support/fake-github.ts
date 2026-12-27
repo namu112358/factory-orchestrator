@@ -28,6 +28,7 @@
  * - `GET /repos/{owner}/{repo}/issues/{n}/parent`: 親の Issue（`parents` に置いたもの。無ければ 404）。`sub_issues_summary` は、
  *   `parents` で同じ親を持つ子の数と、そのうち閉じた数。Issue の答えには、閉じた Issue の `state_reason`・`closed_at`
  *   （`closeInfo` に置いたもの）と、親を持つ Issue の `parent_issue_url` も入る
+ * - `GET /repos/{owner}/{repo}/issues/{n}/timeline`: 本文に番号のある PR からの参照（ほかの出来事は返さない）
  * - `GET /repos/{owner}/{repo}/issues/{n}/comments?since=`: コメント（`comments` と、その書いた時刻）。since より前は返さない
  * - `GET /repos/{owner}/{repo}/issues/comments/{id}`: 1 つのコメント（`issueComments` に置いたもの。知らない番号は 404。
  *   `issue_url` は、置いた `repository`（無ければ呼ばれたリポジトリ）のその Issue）
@@ -163,6 +164,8 @@ export class FakeGithub {
   readonly files = new Map<number, unknown[]>();
   /** 番号 → `GET /issues/{n}/events` の答え。古い順 */
   readonly events = new Map<number, unknown[]>();
+  /** 置いた Issue だけ、Issue の答えに updated_at が入る（UNIX 時刻のミリ秒） */
+  readonly updatedAt = new Map<number, number>();
   /** Issue を書いた人。置かない Issue は、持ち主（OWNER）が書いたものとして答える */
   readonly authors = new Map<number, { login: string; association: string; type?: string }>();
   /** 書き手の login（小文字）→ role_name（admin・maintain・write・triage・read）。無い人は read */
@@ -551,6 +554,7 @@ export class FakeGithub {
       assignees: this.assigneesJson(issue),
       ...(this.bodies.has(issue) ? { body: this.bodies.get(issue) } : {}),
       ...(this.statuses.has(issue) ? { status: this.statuses.get(issue) } : {}),
+      ...this.updatedJson(issue),
       ...this.closedJson(issue),
       ...(this.parents.has(issue)
         ? {
@@ -570,6 +574,11 @@ export class FakeGithub {
     this.closeInfo.set(issue, { reason: body.state_reason ?? "completed", at: Date.now() });
   }
 
+  private updatedJson(issue: number) {
+    const at = this.updatedAt.get(issue);
+    return at === undefined ? {} : { updated_at: new Date(at).toISOString() };
+  }
+
   private closedJson(issue: number) {
     const info = this.closeInfo.get(issue);
     if (!this.closed.has(issue) || info === undefined) return {};
@@ -578,6 +587,7 @@ export class FakeGithub {
 
   private belowIssue(issue: number, kind: string | undefined, query: URLSearchParams): Response {
     if (kind === "parent") return this.parentJson(issue);
+    if (kind === "timeline") return this.timelineJson(issue);
     if (kind === "sub_issues" || kind === "dependencies/blocked_by") {
       const found =
         kind === "sub_issues"
@@ -597,6 +607,21 @@ export class FakeGithub {
           ? []
           : [{ id: i + 1, body, created_at: new Date(at[i] ?? 0).toISOString() }],
       ),
+    );
+  }
+
+  /** 本文に番号のある PR からの参照だけを返す */
+  private timelineJson(issue: number): Response {
+    const mention = new RegExp(`#${issue}\\b`, "u");
+    return Response.json(
+      this.pulls
+        .filter((p) => mention.test(p.body ?? ""))
+        .map((p) => ({
+          event: "cross-referenced",
+          source: {
+            issue: { number: p.number, state: p.state, closed_at: p.mergedAt, pull_request: {} },
+          },
+        })),
     );
   }
 
@@ -655,9 +680,10 @@ export class FakeGithub {
       const issue = Number(issueLabels[1]);
       return Response.json(this.labelsOf(issue).map((name) => ({ name })));
     }
-    const below = /^\/issues\/(\d+)\/(parent|comments|sub_issues|dependencies\/blocked_by)$/u.exec(
-      path,
-    );
+    const below =
+      /^\/issues\/(\d+)\/(parent|comments|timeline|sub_issues|dependencies\/blocked_by)$/u.exec(
+        path,
+      );
     if (below) return this.belowIssue(Number(below[1]), below[2], query);
     const one = /^\/issues\/(\d+)$/u.exec(path);
     if (one) {
