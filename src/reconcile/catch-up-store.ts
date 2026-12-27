@@ -188,7 +188,7 @@ export class CatchUpStore {
         return n;
       });
       const current = this.pending;
-      if (current !== undefined && current !== null && current.at === mark.at) {
+      if (current?.at === mark.at) {
         this.pending = null;
       }
       console.log("書けない状態から戻った後の読み直しを終えました", {
