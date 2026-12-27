@@ -1,3 +1,4 @@
+import { byCodeUnit } from "../../flow/core/order.ts";
 import { envValue, positiveNumberText } from "../../flow/core/schema.ts";
 
 /**
@@ -194,7 +195,7 @@ export function opsView(rows: readonly ({ op: string } & OpRows)[]): Record<stri
   }
   const sorted = [...sum].sort(
     ([a, x], [b, y]) =>
-      y.rowsRead - x.rowsRead || y.rowsWritten - x.rowsWritten || (a < b ? -1 : a > b ? 1 : 0),
+      y.rowsRead - x.rowsRead || y.rowsWritten - x.rowsWritten || byCodeUnit(a, b),
   );
   return Object.fromEntries(sorted);
 }
