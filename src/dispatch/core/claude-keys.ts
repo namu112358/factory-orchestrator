@@ -11,7 +11,7 @@ const HOUR_MS = 60 * 60 * 1000;
 const SHORT_REST_MS = 60 * 1000;
 
 const TIER_LIMIT = "enforced_spend_limit_reached";
-/** こちらで付けた名前（Claude API の符号ではない） */
+/** Claude API の符号ではなく、文から見分けたときに使う値 */
 const OWN_LIMIT = "own_spend_limit";
 const OWN_LIMIT_MESSAGE = /^You have reached your specified (?:workspace )?API usage limits/u;
 

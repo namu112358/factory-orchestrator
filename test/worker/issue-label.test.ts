@@ -38,6 +38,9 @@ const answered = (over: Record<string, unknown> = {}): Response =>
     ...over,
   });
 
+const OWN_LIMIT =
+  "You have reached your specified API usage limits. You will regain access on 2027-01-01.";
+
 const failed =
   (status: number, headers: Record<string, string> = {}) =>
   (): Response =>
@@ -303,7 +306,7 @@ describe("Claude API の答えと誤り", () => {
   });
 
   it.each([
-    "You have reached your specified API usage limits. You will regain access on 2027-01-01.",
+    OWN_LIMIT,
     "You have reached your specified workspace API usage limits. You will regain access on 2027-01-01.",
   ])("キーに付けた月の上限の 400 は、受け直さず、月の上限と残す: %s", async (message) => {
     const error = { type: "invalid_request_error", message };
@@ -401,6 +404,11 @@ describe("Claude API のキーを順に使う", () => {
       { status: 429 },
     );
 
+  const ownLimit = (): Response =>
+    Response.json(
+      { type: "error", error: { type: "invalid_request_error", message: OWN_LIMIT } },
+      { status: 400 },
+    );
   beforeEach(() => storeClaudeKeys(publicJwk, "acme", SECOND));
 
   it("1 番めが通れば、2 番めは使わない", async () => {
@@ -418,6 +426,7 @@ describe("Claude API のキーを順に使う", () => {
     ["無効", failed(401), "bad-key", HOUR],
     ["残高不足", failed(402), "billing", HOUR],
     ["組織の上限", spent, "spend-limit", HOUR],
+    ["自分で決めた月の上限", ownLimit, "spend-limit", HOUR],
     ["回数の上限", failed(429, { "retry-after": "90" }), "rate-limited", 90_000],
     ["ほかの断り", failed(400), "refused", HOUR],
   ])(
