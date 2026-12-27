@@ -75,7 +75,7 @@
    - `docs/jobs/` の下
    - `docs/routine/prompt.md`
 3. それ以外で、危険度が `risk:moderate` 以下の**小さい変更**なら `refined` で終えます（`next:implement` を勧める）。小さい変更の目安は、1 つの PR で収まり、触るファイルの見積もりが 10 個くらいまでで、決めることが本文に書き切れていることです。
-4. 危険度が `risk:severe` 以上（下の「見立てる」）なら、小さい変更でも `refined` にしません。オーケストレーターは、優先度や危険度によらず開いた Issue を拾うので、自動の範囲の外のものも、人が頼まないまま来ます。次のどれかで終えます。
+4. 危険度が `risk:severe` 以上（下の「見立てる」）か、手間が自動で進める上限（`/claim` の答えの `auto_scope`）より重ければ、小さい変更でも `refined` にしません（人だけが付ける `priority:p0` の付いた Issue には、この線を当てず、3 と同じに決めます）。オーケストレーターは、優先度や危険度によらず開いた Issue を拾うので、自動の範囲の外のものも、人が頼まないまま来ます。次のどれかで終えます。
    - 決められない点があれば、質問を書いて `blocked`。
    - 大きければ、分ける案を付けて `blocked`（下の「大きい Issue を分ける」。子の Issue は、人が認めてから作られる）。
    - どちらでもなければ、本文を整えて `refined-interactive`（人へ引き継ぐ）。
@@ -208,4 +208,4 @@ curl -sS -X POST "$DONE_URL" \
 
 ### オーケストレーターがすること
 
-`refined` を受けると、オーケストレーターは `next:implement` を写し、Issue を実装の待ちに入れます（着手の合図がそろう）。`refined-interactive` を受けると、`next:human` を写し、人の番にします（オーケストレーターは起動しない）。`blocked` を受けると、人の番にして `state:needs-answer` を写します。人が質問に答えて `state:needs-answer` を外すと、もう一度リファインメントの待ちに入ります。
+`refined` を受けると、オーケストレーターは `next:implement` を写し、Issue を実装の待ちに入れます（着手の合図がそろう）。見立てが自動で進める上限より重ければ、`refined-interactive` と同じに扱います（`priority:p0` の付いた Issue を除く）。`refined-interactive` を受けると、`next:human` を写し、人の番にします（オーケストレーターは起動しない）。`blocked` を受けると、人の番にして `state:needs-answer` を写します。人が質問に答えて `state:needs-answer` を外すと、もう一度リファインメントの待ちに入ります。
