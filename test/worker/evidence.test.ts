@@ -17,6 +17,7 @@ afterEach(() => {
 });
 
 const PR = 41;
+const BASE = "c3".repeat(20);
 const OLD = "a1".repeat(20);
 const HEAD = "b2".repeat(20);
 const HTML = `<!doctype html><html><body><p>確かめた commit: ${OLD}</p></body></html>`;
@@ -28,6 +29,9 @@ class EvidenceGithub {
   body = HTML;
   state = "open";
   head = HEAD;
+  commits = [OLD, HEAD];
+  /** commit ごとの、木の中のファイルの中身。無い commit は、足した変更をそのまま中身とみなす */
+  readonly trees: Record<string, Changes> = {};
   /** commit ごとの、土台に足した変更（ファイル → 差分の行） */
   readonly changes: Record<string, Changes> = {
     [OLD]: { "src/a.ts": "+1" },
@@ -47,7 +51,7 @@ class EvidenceGithub {
         base: { ref: "main" },
       });
     if (path === `/pulls/${PR}/commits`)
-      return Response.json([OLD, this.head].map((sha) => ({ sha })));
+      return Response.json(this.commits.map((sha) => ({ sha, parents: [{}] })));
     if (path === `/pulls/${PR}/artifacts`)
       return Response.json([
         { number: 3, name: "evidence", type: "embedded_html", body: this.body },
@@ -59,7 +63,15 @@ class EvidenceGithub {
       this.body = body;
       return Response.json({});
     }
-    const compared = /^\/compare\/main\.\.\.([0-9a-f]{40})$/u.exec(path);
+    const tree = /^\/git\/trees\/([0-9a-f]{40})$/u.exec(path);
+    if (tree) {
+      const files = Object.entries(this.trees[tree[1]] ?? this.changes[tree[1]] ?? {});
+      return Response.json({
+        truncated: false,
+        tree: files.map(([name, sha]) => ({ path: name, sha })),
+      });
+    }
+    const compared = /^\/compare\/main\.\.\.([0-9a-f]+)$/u.exec(path);
     return compared ? this.compare(compared[1]) : null;
   }
 
@@ -68,9 +80,10 @@ class EvidenceGithub {
       this.failCompare--;
       return new Response(null, { status: 502 });
     }
+    if (this.changes[sha] === undefined) return new Response(null, { status: 404 });
     if (this.replaceWhileComparing !== null) this.body = this.replaceWhileComparing;
     return Response.json({
-      files: Object.entries(this.changes[sha] ?? {}).map(([filename, patch]) => ({
+      files: Object.entries(this.changes[sha]).map(([filename, patch]) => ({
         filename,
         status: "modified",
         patch,
@@ -140,6 +153,28 @@ describe("証拠を置いた後に commit が足されたとき", () => {
   it("文書とテストだけの変更では、証拠を書き替えない", async () => {
     const { f, github } = await setUp();
     github.changes[HEAD] = { "src/a.ts": "+1", "docs/a.md": "+x", "test/a.test.ts": "+x" };
+    await pushAndCheck(f);
+    expect(github.patches).toEqual([]);
+  });
+
+  it("rebase で証拠の commit が PR から外れても、中身が同じなら印を出さず、変わっていれば古いと出す", async () => {
+    const { f, github } = await setUp();
+    github.commits = [HEAD];
+    github.body = `<p>変更前 ${BASE}・変更後 ${OLD}・関係ない数字 12345678</p>`;
+    github.changes[BASE] = {};
+    await pushAndCheck(f);
+    expect(github.patches).toEqual([]);
+
+    github.changes[HEAD] = { "src/a.ts": "+2" };
+    await pushAndCheck(f);
+    expect(github.body).toContain("今のコードのものではありません");
+    expect(github.body).toContain(`<code>${OLD.slice(0, 7)}</code>`);
+  });
+
+  it("積む PR の下の層がマージされて土台に移っただけなら、印を出さない", async () => {
+    const { f, github } = await setUp();
+    github.changes[OLD] = { "src/a.ts": "+1", "src/lower.ts": "+下の層" };
+    github.trees[HEAD] = { "src/a.ts": "+1", "src/lower.ts": "+下の層" };
     await pushAndCheck(f);
     expect(github.patches).toEqual([]);
   });

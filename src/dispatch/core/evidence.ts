@@ -6,7 +6,7 @@ import * as v from "valibot";
 
 import { byCodeUnit } from "../../flow/core/order.ts";
 import { positiveInt, record } from "../../flow/core/schema.ts";
-import { nested, pageRows, present, read, rows, text } from "../../github/core/schema.ts";
+import { nested, present, read, rows, text } from "../../github/core/schema.ts";
 import { EVIDENCE_NAME } from "./open-pull.ts";
 
 const artifactRows = rows(
@@ -47,20 +47,43 @@ function withMark(html: string, mark: string): string {
   return html.slice(0, at) + MARK_START + mark + MARK_END + html.slice(at);
 }
 
-const commitRows = rows(nested({ sha: text }));
+const commitRows = rows(nested({ sha: text, parents: rows(record({})) }));
 
-/** `GET /pulls/{n}/commits` の答えの SHA（古い順） */
-export const commitShas = (json: unknown): string[] =>
-  v.parse(commitRows, json).flatMap((c) => c?.sha ?? []);
+/** merge: 親が 2 つ以上（土台などの取り込み） */
+export type PullCommit = { sha: string; merge: boolean };
+
+/** `GET /pulls/{n}/commits` の答え（古い順） */
+export const pullCommits = (json: unknown): PullCommit[] =>
+  v
+    .parse(commitRows, json)
+    .flatMap((c) => (c?.sha ? [{ sha: c.sha, merge: c.parents.length > 1 }] : []));
 
 /** 画像の中身には、SHA に見える並びがいくらでもある */
 const DATA_URL = /data:[^"')\s>]+/gu;
 const SHA = /\b[0-9a-f]{7,40}\b/gu;
 
-/** 証拠に書かれた SHA のうち、この PR のいちばん新しい commit。書かれていなければ null */
-export function evidenceCommit(html: string, commits: readonly string[]): string | null {
-  const written = new Set(withoutMark(html).replaceAll(DATA_URL, "").match(SHA));
-  return commits.findLast((sha) => [...written].some((w) => sha.startsWith(w))) ?? null;
+/** 証拠に書かれた、SHA に見えるもの（書かれた順） */
+const writtenShas = (html: string): string[] => [
+  ...new Set(withoutMark(html).replaceAll(DATA_URL, "").match(SHA)),
+];
+
+const MAX_CANDIDATES = 5;
+
+/**
+ * 証拠の commit かもしれないもの。書かれた SHA が PR にあれば、そのいちばん新しい 1 つ。無ければ、rebase で PR から外れた commit の
+ * ことがあるので、書かれた SHA の後ろの数個（どれが証拠の commit かは、GitHub に聞いて絞る）。
+ * mergedOnly: 証拠の後に足されたのが、取り込みの commit だけ
+ */
+export function evidenceCommits(
+  html: string,
+  commits: readonly PullCommit[],
+): { candidates: string[]; mergedOnly: boolean } {
+  const written = writtenShas(html);
+  const at = commits.findLastIndex(({ sha }) => written.some((w) => sha.startsWith(w)));
+  const found = commits[at];
+  return found === undefined
+    ? { candidates: written.slice(-MAX_CANDIDATES), mergedOnly: false }
+    : { candidates: [found.sha], mergedOnly: commits.slice(at + 1).every((c) => c.merge) };
 }
 
 const fileShape = record({
@@ -75,26 +98,32 @@ const compareShape = record({ files: v.array(v.unknown()) });
 /** `GET /compare` が返すファイルの上限。ここまで来たら、残りがあるかを答えから見分けられない */
 const MAX_COMPARED = 300;
 
-/** 差分の行だけ。@@ の行番号と前後の行は、土台を取り込むだけで変わる */
-const changedLines = (patch: string): string =>
-  patch
-    .split("\n")
-    .filter((line) => /^[-+]/u.test(line))
-    .join("\n");
+type Changes = ReadonlyMap<string, { kind: string; patch: string | null }>;
+
+/** @@ の行番号は、土台を取り込むだけで変わる */
+const hunks = (patch: string): string => patch.replaceAll(/^@@.*$/gmu, "@@");
 
 /** `GET /compare/{土台}...{commit}` の答えの、ファイルごとの変更の中身。読めない・上限に当たったら null */
-function changesOf(json: unknown): Map<string, string> | null {
+export function changesOf(json: unknown): Changes | null {
   const files = read(compareShape, json)?.files;
   if (files === undefined || files.length >= MAX_COMPARED) return null;
-  const changes = new Map<string, string>();
-  for (const row of pageRows(files)) {
+  const changes = new Map<string, { kind: string; patch: string | null }>();
+  for (const row of files) {
     const f = read(fileShape, row);
     if (f === null) return null;
-    const body = f.patch === null ? f.sha : changedLines(f.patch);
-    changes.set(f.filename, JSON.stringify([f.status, f.previous_filename, body]));
+    // 大きいファイルとバイナリには patch が無いので、中身の SHA で比べる
+    const kind = JSON.stringify([f.status, f.previous_filename, f.patch === null ? f.sha : null]);
+    changes.set(f.filename, { kind, patch: f.patch === null ? null : hunks(f.patch) });
   }
   return changes;
 }
+
+/** 足した行・消した行だけ */
+const changedLines = (patch: string | null | undefined): string | undefined =>
+  patch
+    ?.split("\n")
+    .filter((line) => /^[-+]/u.test(line))
+    .join("\n");
 
 /** 動きを変えないファイル（文書とテスト）。どのリポジトリでも使う形だけにし、迷うものは動きを変えるほうに数える */
 const QUIET = [
@@ -108,15 +137,41 @@ const QUIET = [
 const changesBehavior = (path: string): boolean => !QUIET.some((q) => q.test(path));
 
 /**
- * 証拠の commit から頭までに、PR の変更の中身が変わったファイルのうち、動きに関わるもの。比べられなければ null。
- * 2 つの commit を直に比べず、それぞれが土台に足した変更どうしを比べる（土台の取り込みを、PR の変更と数えないため）
+ * 証拠の commit から頭までに、PR の変更の中身が変わったファイルのうち、動きに関わるもの。
+ * 2 つの commit を直に比べず、それぞれが土台に足した変更どうしを比べる（土台の取り込みを、PR の変更と数えないため）。
+ * 前後の行も比べるのは、同じ行を別の所へ動かした変更を見落とさないため。取り込みの commit だけ（mergedOnly）なら動かしていないので、
+ * 土台が近くを変えただけのファイルを数えないように、前後の行は見ない
  */
-export function changedSince(atEvidence: unknown, atHead: unknown): string[] | null {
-  const [before, after] = [changesOf(atEvidence), changesOf(atHead)];
-  if (before === null || after === null) return null;
-  return [...new Set([...before.keys(), ...after.keys()])]
-    .filter((path) => before.get(path) !== after.get(path) && changesBehavior(path))
+export function changedSince(atEvidence: Changes, atHead: Changes, mergedOnly: boolean): string[] {
+  const same = (path: string): boolean => {
+    const [before, after] = [atEvidence.get(path), atHead.get(path)];
+    if (before?.kind !== after?.kind) return false;
+    return mergedOnly
+      ? changedLines(before?.patch) === changedLines(after?.patch)
+      : before?.patch === after?.patch;
+  };
+  return [...new Set([...atEvidence.keys(), ...atHead.keys()])]
+    .filter((path) => changesBehavior(path) && !same(path))
     .toSorted(byCodeUnit);
+}
+
+const treeShape = record({
+  truncated: v.literal(false),
+  tree: rows(record({ path: v.string(), sha: v.string() })),
+});
+
+/**
+ * 2 つの commit で中身が違うファイルだけを残す。積む PR の下の層がマージされると、下の層の変更は土台の側に移り、変更どうしの比べでは
+ * 消えたように見えるため。`GET /git/trees/{commit}?recursive=1` の答えを読めない（大きすぎて途中で切れた）なら、絞らない
+ */
+export function differing(files: readonly string[], trees: readonly [unknown, unknown]): string[] {
+  const [before, after] = trees.map((json) => {
+    const tree = read(treeShape, json)?.tree.filter(present);
+    return tree && new Map(tree.map(({ path, sha }) => [path, sha]));
+  });
+  return before && after
+    ? files.filter((path) => before.get(path) !== after.get(path))
+    : [...files];
 }
 
 type Doubt =
@@ -152,7 +207,7 @@ function markText(doubt: Doubt): [title: string, detail: string] {
     ];
   return [
     "この証拠が、どの commit のものか分かりません",
-    "この PR の commit の SHA が、証拠に書かれていません。",
+    "この PR の commit の SHA が、証拠に書かれていないか、GitHub から読めません。",
   ];
 }
 

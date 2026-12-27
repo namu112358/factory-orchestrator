@@ -4,15 +4,19 @@ import { describe, it } from "node:test";
 
 import {
   changedSince,
-  evidenceCommit,
+  changesOf,
+  differing,
+  evidenceCommits,
   evidencesOf,
   markedEvidence,
+  pullCommits,
   withoutMark,
 } from "../../src/dispatch/core/evidence.ts";
 import { evidenceCheckRequestOf } from "../../src/github/core/evidence-check.ts";
 
 const A = "a1".repeat(20);
 const B = "b2".repeat(20);
+const C = "c3".repeat(20);
 
 const file = (filename: string, patch: string | null, extra: Record<string, unknown> = {}) => ({
   filename,
@@ -21,7 +25,11 @@ const file = (filename: string, patch: string | null, extra: Record<string, unkn
   ...(patch === null ? {} : { patch }),
   ...extra,
 });
-const compared = (...files: unknown[]) => ({ files });
+const changes = (...files: unknown[]) => {
+  const read = changesOf({ files });
+  assert.ok(read);
+  return read;
+};
 
 describe("証拠を確かめる頼み", () => {
   const payload = (action: string) => ({ action, pull_request: { number: 12 } });
@@ -42,78 +50,109 @@ describe("証拠を確かめる頼み", () => {
 });
 
 describe("証拠の commit", () => {
+  const commits = [
+    { sha: A, merge: false },
+    { sha: B, merge: true },
+  ];
+
   it("証拠に書かれた SHA のうち、PR のいちばん新しい commit。短い SHA も読む", () => {
-    assert.equal(evidenceCommit(`<p>${A} と ${B.slice(0, 7)}</p>`, [A, B]), B);
-    assert.equal(evidenceCommit(`<p>変更後 ${A}</p>`, [A, B]), A);
+    assert.deepEqual(evidenceCommits(`<p>${A} と ${B.slice(0, 7)}</p>`, commits).candidates, [B]);
+    assert.deepEqual(evidenceCommits(`<p>1234567 と ${A}</p>`, commits).candidates, [A]);
+  });
+
+  it("後に足されたのが取り込みの commit だけかを返す", () => {
+    assert.equal(evidenceCommits(A, commits).mergedOnly, true);
+    assert.equal(evidenceCommits(A, [...commits, { sha: C, merge: false }]).mergedOnly, false);
   });
 
   it("画像の中身と、前に付けた印の SHA は読まない", () => {
-    assert.equal(evidenceCommit(`<img src="data:image/png;base64,x/${A}/y">`, [A]), null);
+    const none = { candidates: [], mergedOnly: false };
+    assert.deepEqual(evidenceCommits(`<img src="data:image/png;base64,x/${A}/y">`, commits), none);
     const marked = markedEvidence("<p>証拠</p>", { kind: "unclear", commit: A });
     assert.match(marked, new RegExp(A.slice(0, 7), "u"));
-    assert.equal(evidenceCommit(marked, [A]), null);
+    assert.deepEqual(evidenceCommits(marked, commits), none);
   });
 
-  it("PR に無い SHA だけなら、分からない", () => {
-    assert.equal(evidenceCommit("<p>1234567</p>", [A]), null);
+  it("PR に無い SHA だけなら、後ろの 5 つを候補にする", () => {
+    const written = Array.from({ length: 7 }, (_, i) => `${i}`.repeat(8));
+    assert.deepEqual(evidenceCommits(written.join(" "), commits).candidates, written.slice(-5));
+  });
+
+  it("親が 2 つある commit を、取り込みと読む", () => {
+    assert.deepEqual(
+      pullCommits([{ sha: A, parents: [{}] }, { sha: B, parents: [{}, {}] }, {}]),
+      commits,
+    );
   });
 });
 
 describe("証拠の後に変わったファイル", () => {
   it("文書とテストだけなら、動きは変わっていない", () => {
-    const before = compared(file("src/a.ts", "@@ -1 +1 @@\n-1\n+2"));
-    const after = compared(
-      file("src/a.ts", "@@ -1 +1 @@\n-1\n+2"),
-      ...[
-        "README.md",
-        "docs/a.md",
-        "test/a.ts",
-        "src/a.test.tsx",
-        "pkg/a_test.go",
-        "app/test_a.py",
-        "src/ATest.java",
-      ].map((path) => file(path, "+x")),
-    );
-    assert.deepEqual(changedSince(before, after), []);
+    const a = file("src/a.ts", "@@ -1 +1 @@\n-1\n+2");
+    const quiet = [
+      "README.md",
+      "docs/a.md",
+      "test/a.ts",
+      "src/a.test.tsx",
+      "pkg/a_test.go",
+      "app/test_a.py",
+      "src/ATest.java",
+    ].map((path) => file(path, "+x"));
+    assert.deepEqual(changedSince(changes(a), changes(a, ...quiet), false), []);
   });
 
   it("テストに名前が似ただけのファイル・依存・設定は、動きを変えるものに数える", () => {
     const paths = ["requirements.txt", "src/contest.ts", "src/latest/a.ts", "wrangler.jsonc"];
-    assert.deepEqual(
-      changedSince(compared(), compared(...paths.map((path) => file(path, "+x")))),
-      paths,
-    );
+    const after = changes(...paths.map((path) => file(path, "+x")));
+    assert.deepEqual(changedSince(new Map(), after, false), paths);
   });
 
-  it("土台の取り込みで行番号と前後の行だけが変わったファイルは、変わっていない", () => {
-    assert.deepEqual(
-      changedSince(
-        compared(file("src/a.ts", "@@ -1,2 +1,2 @@\n 前\n-1\n+2")),
-        compared(file("src/a.ts", "@@ -9,2 +9,2 @@\n 別の行\n-1\n+2")),
-      ),
-      [],
-    );
+  it("行番号だけが変わったファイルは、変わっていない", () => {
+    const before = changes(file("src/a.ts", "@@ -1,2 +1,2 @@ f\n 前\n-1\n+2"));
+    const after = changes(file("src/a.ts", "@@ -9,2 +9,2 @@ g\n 前\n-1\n+2"));
+    assert.deepEqual(changedSince(before, after, false), []);
+  });
+
+  it("前後の行だけが変わったら、行を動かしたかもしれないので数える。取り込みだけなら数えない", () => {
+    const before = changes(file("src/a.ts", "@@ -1 +1,2 @@\n b()\n+guard()"));
+    const after = changes(file("src/a.ts", "@@ -2 +2,2 @@\n c()\n+guard()"));
+    assert.deepEqual(changedSince(before, after, false), ["src/a.ts"]);
+    assert.deepEqual(changedSince(before, after, true), []);
   });
 
   it("中身が変わった・変更をやめた・差分の出ないファイルの中身が変わったものを返す", () => {
-    assert.deepEqual(
-      changedSince(
-        compared(
-          file("src/a.ts", "+1"),
-          file("src/gone.ts", "+1"),
-          file("logo.png", null, { sha: "1" }),
-        ),
-        compared(file("src/a.ts", "+2"), file("logo.png", null, { sha: "2" })),
-      ),
-      ["logo.png", "src/a.ts", "src/gone.ts"],
+    const before = changes(
+      file("src/a.ts", "+1"),
+      file("src/gone.ts", "+1"),
+      file("logo.png", null, { sha: "1" }),
     );
+    const after = changes(file("src/a.ts", "+2"), file("logo.png", null, { sha: "2" }));
+    for (const mergedOnly of [true, false])
+      assert.deepEqual(changedSince(before, after, mergedOnly), [
+        "logo.png",
+        "src/a.ts",
+        "src/gone.ts",
+      ]);
   });
 
   it("読めない答えと、ファイルが上限まで来た答えは、比べられない", () => {
-    const many = compared(...Array.from({ length: 300 }, (_, i) => file(`src/${i}.ts`, "+1")));
-    assert.equal(changedSince(compared(), many), null);
-    assert.equal(changedSince(compared(), {}), null);
-    assert.equal(changedSince(compared({ status: "added" }), compared()), null);
+    const many = Array.from({ length: 300 }, (_, i) => file(`src/${i}.ts`, "+1"));
+    assert.equal(changesOf({ files: many }), null);
+    assert.equal(changesOf({}), null);
+    assert.equal(changesOf({ files: [{ status: "added" }] }), null);
+  });
+
+  it("中身が同じファイルは外す。木を読めなければ外さない", () => {
+    const tree = (sha: string) => ({
+      truncated: false,
+      tree: [
+        { path: "lower.ts", sha: "1" },
+        { path: "a.ts", sha },
+      ],
+    });
+    const files = ["a.ts", "gone.ts", "lower.ts"];
+    assert.deepEqual(differing(files, [tree("1"), tree("2")]), ["a.ts"]);
+    assert.deepEqual(differing(files, [tree("1"), { ...tree("1"), truncated: true }]), files);
   });
 });
 

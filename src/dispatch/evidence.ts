@@ -8,12 +8,15 @@ import { type Pull, pullShape, read } from "../github/core/schema.ts";
 import { DEFAULT_RETRY_AFTER_SECONDS, type GithubVerdict, writeResult } from "./core/dispatch.ts";
 import {
   changedSince,
-  commitShas,
+  changesOf,
+  differing,
   type Evidence,
-  evidenceCommit,
+  evidenceCommits,
   evidencesOf,
   type Freshness,
   markedEvidence,
+  type PullCommit,
+  pullCommits,
 } from "./core/evidence.ts";
 import type { Deps } from "./deps.ts";
 import { githubCall, writeClient, writeTokenFor } from "./github-call.ts";
@@ -22,9 +25,11 @@ import { notConfigured, REPOSITORY } from "./write.ts";
 /** GitHub に聞けなかった（やり直すかは verdict が決める） */
 class Unanswered extends Error {
   readonly verdict: GithubVerdict;
-  constructor(verdict: GithubVerdict) {
+  readonly status: number | null;
+  constructor(verdict: GithubVerdict, status: number | null) {
     super("GitHub に聞けませんでした");
     this.verdict = verdict;
+    this.status = status;
   }
 }
 
@@ -73,12 +78,12 @@ async function attempt(env: Env, pr: number, attempts: number, d: Deps): Promise
 async function askerOf(env: Env, pr: number, attempts: number, d: Deps): Promise<Ask> {
   const token = await writeTokenFor(env, d, "evidence");
   if (!token || !REPOSITORY.test(env.GITHUB_REPOSITORY ?? ""))
-    throw new Unanswered(notConfigured().verdict);
+    throw new Unanswered(notConfigured().verdict, null);
   const { client, repo } = writeClient(env, token, d);
   return async (route, params) => {
     const call = () => client.request(route, { ...repo, pull_number: pr, ...params });
-    const { verdict, body } = await githubCall(d, call, attempts);
-    if (verdict.kind !== "ok") throw new Unanswered(verdict);
+    const { verdict, body, status } = await githubCall(d, call, attempts);
+    if (verdict.kind !== "ok") throw new Unanswered(verdict, status);
     return body;
   };
 }
@@ -94,7 +99,7 @@ async function markEvidences(ask: Ask): Promise<number> {
   if (evidences.length === 0) return 0;
   const pull = read(pullShape, await ask("GET /repos/{owner}/{repo}/pulls/{pull_number}"));
   if (pull?.state !== "open") return 0;
-  const commits = await readCommits(ask);
+  const commits = await readCommits(ask, pull);
   let marked = 0;
   for (const evidence of evidences) {
     const body = markedEvidence(evidence.body, await freshnessOf(ask, evidence, pull, commits));
@@ -111,33 +116,73 @@ async function markEvidences(ask: Ask): Promise<number> {
 /** GitHub が返す PR の commit は 250 個まで */
 const COMMIT_PAGES = [1, 2, 3];
 
-async function readCommits(ask: Ask): Promise<string[]> {
-  const commits: string[] = [];
+async function readCommits(ask: Ask, pull: Pull): Promise<PullCommit[]> {
+  const commits: PullCommit[] = [];
   for (const page of COMMIT_PAGES) {
-    const found = commitShas(
+    const found = pullCommits(
       await ask("GET /repos/{owner}/{repo}/pulls/{pull_number}/commits", { per_page: 100, page }),
     );
     commits.push(...found);
     if (found.length < 100) break;
   }
-  return commits;
+  const head = pull.head.sha;
+  const listed = head === null || commits.some(({ sha }) => sha === head);
+  return listed ? commits : [...commits, { sha: head, merge: false }];
 }
 
 async function freshnessOf(
   ask: Ask,
   evidence: Evidence,
   pull: Pull,
-  commits: readonly string[],
+  commits: readonly PullCommit[],
 ): Promise<Freshness> {
-  const commit = evidenceCommit(evidence.body, commits);
-  if (commit === null) return { kind: "unknown" };
   const head = pull.head.sha ?? "";
-  if (commit === head) return { kind: "current" };
-  const added = (sha: string) =>
-    ask("GET /repos/{owner}/{repo}/compare/{basehead}", {
-      basehead: `${pull.base.ref ?? ""}...${sha}`,
-    });
-  const files = changedSince(await added(commit), await added(head));
-  if (files === null) return { kind: "unclear", commit };
+  const { candidates, mergedOnly } = evidenceCommits(evidence.body, commits);
+  if (candidates.includes(head)) return { kind: "current" };
+  let freshness: Freshness = { kind: "unknown" };
+  for (const commit of candidates) {
+    const added = await addedBy(ask, pull, commit);
+    if (added === "none") continue;
+    freshness = await compared(ask, { commit, added, mergedOnly }, pull);
+    if (freshness.kind === "current") break;
+  }
+  return freshness;
+}
+
+/** 土台に足した変更。commit でない・土台に入っている（変更前の commit など）なら none、比べられなければ null */
+async function addedBy(ask: Ask, pull: Pull, commit: string) {
+  try {
+    const changes = changesOf(
+      await ask("GET /repos/{owner}/{repo}/compare/{basehead}", {
+        basehead: `${pull.base.ref ?? ""}...${commit}`,
+      }),
+    );
+    return changes?.size === 0 ? "none" : changes;
+  } catch (error) {
+    if (error instanceof Unanswered && (error.status === 404 || error.status === 422))
+      return "none";
+    throw error;
+  }
+}
+
+type AtEvidence = {
+  commit: string;
+  added: ReturnType<typeof changesOf>;
+  mergedOnly: boolean;
+};
+
+async function compared(
+  ask: Ask,
+  { commit, added, mergedOnly }: AtEvidence,
+  pull: Pull,
+): Promise<Freshness> {
+  const head = pull.head.sha ?? "";
+  const atHead = await addedBy(ask, pull, head);
+  if (added === null || atHead === null) return { kind: "unclear", commit };
+  const changed = changedSince(added, atHead === "none" ? new Map() : atHead, mergedOnly);
+  if (changed.length === 0) return { kind: "current" };
+  const tree = (sha: string) =>
+    ask("GET /repos/{owner}/{repo}/git/trees/{tree_sha}", { tree_sha: sha, recursive: "1" });
+  const files = differing(changed, [await tree(commit), await tree(head)]);
   return files.length === 0 ? { kind: "current" } : { kind: "stale", commit, files };
 }
