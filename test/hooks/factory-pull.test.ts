@@ -1,21 +1,32 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
+// @ts-expect-error: 同上
+import { findPull } from "../../.claude/hooks/factory-pull/scripts/command.mjs";
 // @ts-expect-error: プラグインは依存を持たない .mjs（型の宣言は無い）
 import * as guard from "../../.claude/hooks/factory-pull/scripts/guard.mjs";
 // @ts-expect-error: 同上
 import { openPull } from "../../.claude/hooks/factory-pull/scripts/open-pull.mjs";
 
-const { createsPull, refusal, USE_GH_MARK } = guard;
+const { refusal, USE_GH_MARK } = guard;
 const GUARD = fileURLToPath(
   new URL("../../.claude/hooks/factory-pull/scripts/guard.mjs", import.meta.url),
 );
 const bash = (command: string) => ({ tool_name: "Bash", tool_input: { command } });
+/** 作る先。名指しは owner/name、場所はパス、読めなければ "?"、作らなければ null */
+function pullAt(command: string): string | null {
+  const found = findPull(command, "/work", USE_GH_MARK);
+  return found === null ? null : (found.name ?? found.dir ?? "?");
+}
+const createsPull = (command: string) => pullAt(command) !== null;
 const scratch = () => mkdtempSync(join(tmpdir(), "factory-pull-test-"));
 const env = { FACTORY_WORKER_URL: "https://worker.example/", CLAUDE_CODE_SESSION_ID: "s-1" };
 
@@ -28,7 +39,7 @@ describe("PR を作るコマンドの見分け", () => {
       "gh api -X POST 'repos/o/r/pulls' --input body.json",
       "gh api \\\n  --method POST /repos/o/r/pulls",
     ])
-      assert.equal(createsPull(bash(command)), true, command);
+      assert.equal(createsPull(command), true, command);
   });
 
   it("読むだけ・PR を直すだけ・文に出てくるだけのものは見つけない", () => {
@@ -41,44 +52,145 @@ describe("PR を作るコマンドの見分け", () => {
       'git commit -m "gh pr create を止める"',
       "cat > /tmp/b.md <<'EOF'\ngh pr create\nEOF\nls",
     ])
-      assert.equal(createsPull(bash(command)), false, command);
-    assert.equal(createsPull(bash("cat <<EOF\nx\nEOF\ngh pr create")), true);
-    assert.equal(createsPull(bash("cat <<< foo\ngh pr create")), true);
+      assert.equal(createsPull(command), false, command);
+    assert.equal(createsPull("cat <<EOF\nx\nEOF\ngh pr create"), true);
+    assert.equal(createsPull("cat <<< foo\ngh pr create"), true);
+  });
+});
+
+describe("PR を作る先", () => {
+  const check = (cases: readonly (readonly [string, string | null])[]) => {
+    for (const [command, at] of cases) assert.equal(pullAt(command), at, command);
+  };
+
+  it("名指しを読む", () => {
+    check([
+      ["cd app && gh pr create -R x/y", "x/y"],
+      ["(gh pr create --repo=github.com/x/y)", "x/y"],
+      ["gh pr -R x/y create", "x/y"],
+      ["gh pr create -R https://github.com/x/y.git", "x/y"],
+      ["GH_REPO=x/y gh pr create", "x/y"],
+      ["gh pr create -dR x/y", "x/y"],
+      ["gh api -X POST 'repos/x/y/pulls' --input b.json", "x/y"],
+      ['gh pr create --title "a; b & c" --repo x/y', "x/y"],
+      ['gh pr create --body "1\n2" --repo x/y', "x/y"],
+      ['gh pr create --body "$(cat <<\'EOF\'\nit\'s "x" -R a/b\nEOF\n)" --repo x/y && ls', "x/y"],
+    ]);
+  });
+
+  it("名指しが無ければ、その前に cd した先を読む", () => {
+    check([
+      ["gh pr create --fill", "/work"],
+      ["case $x in\r\na) gh pr create ;;\nesac", "/work"],
+      ["gh pr list -R x/y; gh pr create", "/work"],
+      ['gh pr create --title "-R x/y の直し"', "/work"],
+      ["gh api repos/{owner}/{repo}/pulls -f head=y", "/work"],
+      ["cd app && git push && gh pr create", "/work/app"],
+      ['cd "/other dir" && url=$(gh pr create)', "/other dir"],
+      ["cd app; gh pr create; cd ..", "/work/app"],
+      ["pushd app && gh pr create", "/work/app"],
+      ["pushd app; popd; gh pr create", "?"],
+      ["gh pr create --body 'x\ncd app\n' && cd /b", "/work"],
+      ["(cd app && ls); gh pr create", "/work"],
+      ["# it's\ngh pr create", "/work"],
+      ['echo "$(cd app && gh pr create)"', "/work/app"],
+    ]);
+  });
+
+  it("変数で渡した先は、今の場所と取り違えず、読めないと答える", () => {
+    check([
+      ['gh pr create -R "$R"', "?"],
+      ['cd "$DIR" && gh pr create', "?"],
+      ["cd $(pwd) && gh pr create", "?"],
+      ["gh api repos/$R/pulls -f head=y", null],
+      ["gh api repos/$O/$R/pulls -f head=y", "?"],
+    ]);
   });
 });
 
 describe("案内", () => {
-  const asked = (over: object = {}) =>
-    refusal(bash("gh pr create"), { env, claimed: false, ...over });
+  /** answer: 台帳を聞いた答え */
+  const asked = async (over: object = {}, answer = new Response('{"installed":true}')) => {
+    const urls: string[] = [];
+    const reason = await refusal(bash("gh pr create -R o/r"), {
+      env,
+      claimed: false,
+      fetch: (url: string) => {
+        urls.push(url);
+        return Promise.resolve(answer);
+      },
+      ...over,
+    });
+    return { reason, urls };
+  };
 
-  it("Worker のある環境では、スクリプトの場所を添えて止める", () => {
-    assert.match(asked(), /scripts\/open-pull\.mjs/u);
+  it("オーケストレーターの入っているリポジトリでは、スクリプトの場所を添えて止める", async () => {
+    const { reason, urls } = await asked();
+    assert.match(reason, /scripts\/open-pull\.mjs/u);
+    assert.deepEqual(urls, ["https://worker.example/r/o/r/installed"]);
   });
 
-  it("Worker の無い環境と、AI の回では止めない", () => {
-    assert.equal(asked({ env: {} }), null);
-    assert.equal(asked({ claimed: true }), null);
+  it("入っていないリポジトリ（台帳に無い・App を外した）では止めない", async () => {
+    assert.equal((await asked({}, new Response("{}", { status: 404 }))).reason, null);
+    assert.equal((await asked({}, new Response('{"installed":false}'))).reason, null);
   });
 
-  const run = (command: string, claim = join(scratch(), "none.json")) =>
-    spawnSync(process.execPath, [GUARD], {
-      input: JSON.stringify(bash(command)),
-      encoding: "utf8",
-      env: { ...process.env, ...env, FACTORY_CLAIM_FILE: claim },
-    }).status;
-
-  it("コマンドとして流すと、終了コード 2 で断る", () => {
-    assert.equal(run("gh pr create"), 2);
-    assert.equal(run("git status"), 0);
+  it("名指しが無ければ origin のリポジトリを聞き、作る先を読めなければ聞かずに通す", async () => {
+    const at = (command: string, origin: string) =>
+      refusal(bash(command), {
+        env,
+        claimed: false,
+        originOf: () => origin,
+        fetch: (url: string) =>
+          Promise.resolve(Response.json({ installed: url.includes("/r/o/here/") })),
+      });
+    assert.match(await at("gh pr create", "git@github.com:o/here.git\n"), /o\/here の clone/u);
+    assert.equal(await at("gh pr create", ""), null);
+    assert.equal(await at('gh pr create -R "$R"', "git@github.com:o/here.git"), null);
   });
 
-  it("自分が置いた /claim の答えがあれば通し、シンボリックリンクなら断る", () => {
+  it("Worker の無い環境と、AI の回では、聞きもしない", async () => {
+    assert.deepEqual(await asked({ env: {} }), { reason: null, urls: [] });
+    assert.deepEqual(await asked({ claimed: true }), { reason: null, urls: [] });
+  });
+});
+
+describe("フックとして流す", () => {
+  let server: Server;
+  let worker = "";
+  before(async () => {
+    server = createServer((request, response) => {
+      response.statusCode = request.url === "/r/o/broken/installed" ? 503 : 200;
+      response.end('{"installed":true}');
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    worker = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  after(() => server.close());
+
+  const run = async (command: string, claim = join(scratch(), "none.json")) => {
+    const child = spawn(process.execPath, [GUARD], {
+      env: { ...process.env, FACTORY_WORKER_URL: worker, FACTORY_CLAIM_FILE: claim },
+      stdio: ["pipe", "ignore", "ignore"],
+    });
+    child.stdin.end(JSON.stringify(bash(command)));
+    const [code] = await once(child, "exit");
+    return code as number;
+  };
+
+  it("終了コード 2 で断り、確かめられなければ通す", async () => {
+    assert.equal(await run("gh pr create -R o/r"), 2);
+    assert.equal(await run("gh pr create -R o/broken"), 0);
+    assert.equal(await run("git status"), 0);
+  });
+
+  it("自分が置いた /claim の答えがあれば通し、シンボリックリンクなら断る", async () => {
     const claim = join(scratch(), "claim.json");
     writeFileSync(claim, "{}");
-    assert.equal(run("gh pr create", claim), 0);
+    assert.equal(await run("gh pr create -R o/r", claim), 0);
     const link = join(scratch(), "claim.json");
     symlinkSync(claim, link);
-    assert.equal(run("gh pr create", link), 2);
+    assert.equal(await run("gh pr create -R o/r", link), 2);
   });
 });
 
@@ -134,9 +246,10 @@ describe("PR を頼む", () => {
       [409, "held-by-ai", 1],
       [502, "director-unavailable", 1],
       [401, "", 3],
-      [404, "", 3],
+      [404, "", 4],
       [502, "pr-create-failed", 3],
-      [503, "not-live", 3],
+      [503, "not-live", 4],
+      [503, "no-app", 3],
     ] as const)
       assert.equal((await ask([[status, text]])).code, code, `${status} ${text}`);
     assert.equal((await ask([], { env: {} })).code, 3);
@@ -157,7 +270,7 @@ describe("PR を頼む", () => {
     assert.equal(later.code, 1);
     // origin に push できない、台帳に無いリポジトリでは gh で作れる
     const unknown = await ask([[404, ""]], { pushed: false });
-    assert.equal(unknown.code, 3);
+    assert.equal(unknown.code, 4);
   });
 
   it("clone を読めなければ、gh で作れるようにする", async () => {
@@ -165,10 +278,10 @@ describe("PR を頼む", () => {
   });
 
   it("gh で作ってよいときは、フックを通る形を答える", async () => {
-    const { text } = await ask([[404, ""]]);
+    const { text } = await ask([[401, ""]]);
     assert.ok(text.includes(`${USE_GH_MARK} gh pr create`));
-    assert.equal(createsPull(bash(`cd app && ${USE_GH_MARK} gh pr create --fill`)), false);
-    assert.equal(createsPull(bash(`${USE_GH_MARK} gh api repos/o/r/pulls -f title=x`)), false);
+    assert.equal(createsPull(`cd app && ${USE_GH_MARK} gh pr create --fill`), false);
+    assert.equal(createsPull(`${USE_GH_MARK} gh api repos/o/r/pulls -f title=x`), false);
     assert.equal((await ask([[409, "held-by-ai"]])).text.includes(USE_GH_MARK), false);
   });
 
