@@ -1,0 +1,5 @@
+{
+  "name": "factory-pull",
+  "version": "0.1.0",
+  "description": "人と進めるセッションの PR を、どのリポジトリでも、オーケストレーターの bot の名前で作る（FACTORY_WORKER_URL の無い環境では何もしない）"
+}
