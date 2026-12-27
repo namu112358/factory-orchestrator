@@ -29,7 +29,15 @@ import {
   removesHuman,
   reopenAssessment,
 } from "./plan-labels.ts";
-import { autoPickHold, laneKept, noteAutoPick, planLimits, refineSlot } from "./plan-refine.ts";
+import {
+  autoPickHold,
+  laneKept,
+  noteAutoPick,
+  planLimits,
+  refineSlot,
+  refineSuccessors,
+  waitersToWake,
+} from "./plan-refine.ts";
 import type { IssueRow } from "./plan-store.ts";
 import { noteTouch, overlapHold, type OverlapHold } from "./plan-touch.ts";
 import { gateInputs, occupies } from "./plan-views.ts";
@@ -491,18 +499,14 @@ export class PlanDecide {
     // 同じ見直しで実装を起動した）ときも、リファインメントの枠が空くので見直す
     const wasOccupying = occupies(head.turn, head.passed === 1);
     const isOccupying = occupies(turn, passed);
-    if (
+    const freed =
       wasOccupying &&
-      (!isOccupying || refineSlot(head) !== refineSlot({ phase: p.phase, job: fire?.job ?? p.job }))
-    ) {
-      const waitingIssues = this.sql
-        .exec<{ issue: number }>(
-          "SELECT issue FROM plan_issues WHERE turn = 'waiting' AND issue != ? ORDER BY waiting_since, issue",
-          issue,
-        )
-        .toArray();
-      for (const w of waitingIssues) this.engine.signal(w.issue, "gate", true, now);
-    }
+      (!isOccupying ||
+        refineSlot(head) !== refineSlot({ phase: p.phase, job: fire?.job ?? p.job }));
+    for (const w of freed
+      ? waitersToWake(this.sql, this.host, issue, now)
+      : refineSuccessors(this.sql, this.host, { head, turn }, now))
+      this.engine.signal(w, "gate", true, now);
   }
 
   /**

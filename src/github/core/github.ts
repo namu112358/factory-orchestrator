@@ -11,7 +11,7 @@ import {
 import { byCodeUnit } from "../../flow/core/order.ts";
 import { PERMISSION_CACHE_MS, REVIEW_WRITERS, WRITE_ROLES } from "../../flow/core/rules.ts";
 import { record } from "../../flow/core/schema.ts";
-import { autoRefinable, prioritized } from "../../flow/core/triage.ts";
+import { assessed, autoRefinable } from "../../flow/core/triage.ts";
 import type { TurnEvent } from "../../flow/core/types.ts";
 import {
   DEFAULT_NAMING,
@@ -168,13 +168,15 @@ function issueLabelNames(p: GithubEvent): string[] {
 }
 
 /**
- * 優先度の無いまま開いた Issue は、すぐには見直さない（見立てのラベルが付けばその出来事で、付かなければ毎時の突き合わせで見直す。
- * すぐに拾うと、見立てが付く前に、範囲の外として数えてしまう）
+ * 見立ての無い Issue は、開いただけ・ほかのラベルが付いただけでは見直さない（見立てのラベルが付けばその出来事で、付かなければ
+ * 毎時の突き合わせで見直す。すぐに拾うと、見立てが付く前に、範囲の外として数えてしまう）
  */
-const touched = (action: string | null, labels: readonly string[]): boolean =>
-  action === "opened"
-    ? prioritized(labels) && autoRefinable(labels)
-    : action === "labeled" || action === "unlabeled";
+function touched(action: string | null, labels: readonly string[]): boolean {
+  const fresh = autoRefinable(labels);
+  if (action === "opened") return fresh && assessed(labels);
+  if (action === "labeled") return !fresh || assessed(labels);
+  return action === "unlabeled";
+}
 
 /** issue.labels は、ラベルを付けた・外した後のラベルの一覧 */
 function fromIssues(p: GithubEvent, time: number): IssueTurnEvent | null {
@@ -210,7 +212,7 @@ function fromIssues(p: GithubEvent, time: number): IssueTurnEvent | null {
   if ((action === "labeled" || action === "unlabeled") && raw !== null && isSignalLabel(raw)) {
     return { issue, event: { type: startSignal(flags) ? "ready" : "unready", at: time } };
   }
-  // ほかのラベルの付け外しと、優先度のラベルを付けて開いたもの（自動のリファインメントで拾う。flow/core/triage.ts）は、
+  // ほかのラベルの付け外しと、見立てのラベルを付けて開いたもの（自動のリファインメントで拾う。flow/core/triage.ts）は、
   // 番を動かさない見直しの合図にする
   if (touched(action, issueLabelNames(p))) {
     return { issue, event: { type: "touch", at: time } };

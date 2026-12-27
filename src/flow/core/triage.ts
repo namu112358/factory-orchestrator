@@ -47,8 +47,9 @@ export function inAutoScope(names: readonly string[]): boolean {
 export const refineLaneOf = (names: readonly string[]): RefineLane =>
   inAutoScope(names) ? "scope" : "priority";
 
-export const prioritized = (names: readonly string[]): boolean =>
-  rankOf("priority", names) !== null;
+/** 見立て（優先度・危険度・手間）が 1 つでも付いたか */
+export const assessed = (names: readonly string[]): boolean =>
+  (["priority", ...SCOPED_KINDS] as const).some((kind) => rankOf(kind, names) !== null);
 
 /** 人が持っているか、もう流れに乗っている（next:refine・next:implement は、自動で拾う前に付いた合図） */
 function taken(names: readonly string[]): boolean {

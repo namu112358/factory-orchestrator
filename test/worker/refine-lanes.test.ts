@@ -1,6 +1,7 @@
 /**
  * リファインメントの 2 つの列（優先度・自動の範囲）と、自動で拾う 1 日の上限を、受け口から起動まで流す。値はすべて作り物
  */
+import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { nextAutoPickDayAt } from "../../src/director/core/auto-pick.ts";
@@ -41,7 +42,7 @@ describe("リファインメントの 2 つの列", () => {
     expect(fired(f, [61301, 61302, 61303])).toEqual([61301, 61302]);
     expect(await f.planOf(61303)).toMatchObject({ turn: "waiting", slot: "refine-scope" });
     await put(f, [61304], ["priority:p1", "risk:severe"]);
-    await put(f, [61305], ["type:feat"]);
+    await put(f, [61305], ["priority:p3"]);
     expect(fired(f, [61304, 61305])).toEqual([61304]);
     expect(await f.planOf(61305)).toMatchObject({ turn: "waiting", slot: "refine-priority" });
   });
@@ -54,12 +55,36 @@ describe("リファインメントの 2 つの列", () => {
 
   it("動いている回は、途中で見立てが変わっても、起動したときの列で数える", async () => {
     const f = await factory({ WIP_LIMIT_REFINE_SCOPE_PER_OWNER: "1" });
-    await put(f, [61321], ["type:feat"]);
+    await put(f, [61321], ["priority:p3"]);
     await put(f, [61321], SCOPE);
     expect(await f.planOf(61321)).toMatchObject({ turn: "ai", slot: "refine-priority" });
     await put(f, [61322], SCOPE);
-    await put(f, [61323], ["type:feat"]);
+    await put(f, [61323], ["priority:p3"]);
     expect(fired(f, [61322, 61323])).toEqual([61322]);
+  });
+});
+
+describe("枠が空いたときに見直す待ち", () => {
+  const reviews = async (issue: number) =>
+    (
+      await env.DB.prepare("SELECT COUNT(*) AS n FROM plan_shadow WHERE issue = ?")
+        .bind(issue)
+        .first<{ n: number }>()
+    )?.n;
+
+  it("空きに入るリファインメントだけを見直し、それが起動しなければ次を見直す", async () => {
+    const f = await factory({ WIP_LIMIT_REFINE_SCOPE_PER_OWNER: "1" });
+    const [running, next, second, third] = [61351, 61352, 61353, 61354] as const;
+    await put(f, [running, next, second, third], SCOPE);
+    expect(fired(f, [running, next, second, third])).toEqual([running]);
+    const before = await reviews(third);
+
+    // 次に入るはずの Issue は、もう人が持っている（その知らせは届いていない）
+    f.github.labels.set(next, new Set([...SCOPE, "next:human"]));
+    await put(f, [running], [...SCOPE, "next:human"]);
+
+    expect(fired(f, [next, second, third])).toEqual([second]);
+    expect(await reviews(third), "空きに入らない待ちは見直さない").toBe(before);
   });
 });
 
