@@ -18,6 +18,8 @@ const issue = (over: Record<string, unknown> = {}) => ({
   todo: "コメントで答える",
   people: ["dev-a"],
   retry_at: null,
+  slot: null,
+  owner: null,
   ...over,
 });
 const answer = (over: Record<string, unknown> = {}) => ({
