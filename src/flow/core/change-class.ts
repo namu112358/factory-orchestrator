@@ -1,15 +1,7 @@
 /**
  * PR の本文の `区分:` の行（docs/jobs/classify.md）の読み手と、人の承認を待たせるかの判定。
  * 本文は PR を書いた AI も書き換えられるので、読めないもの・前に承認を待つ区分を書いたものは、承認を待つ側に倒す。
- * scripts/check-change-class.ts が PR 側の版のまま、チェックを書く権限で読むので、番人のパスの外のファイルも依存も読まない
- * （test/core/harden.test.ts が確かめる）。
  */
-
-/**
- * scripts/check-change-class.ts が GitHub Actions の名前で書くチェック。success でなければ、`.mergify.yml` が持ち主の Approve を待つ。
- * 失敗ではなく承認の待ちなので、AI に直させるチェック（rules.ts の CI_CHECK_NAMES）には入れない
- */
-export const CLASS_CHECK_NAME = "change-class";
 
 /** 重い順。docs/jobs/classify.md の表と同じ（一致は test/core/change-class.test.ts が確かめる） */
 export const KINDS = ["守りを弱める", "リスクが高い", "大きい", "小さい", "変わらない"] as const;

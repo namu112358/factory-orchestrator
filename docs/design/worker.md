@@ -134,15 +134,15 @@ Worker が外に見せる口（道）と、オーケストレーターから外�
 
 ### 承認の要否のチェック
 
-PR が持ち主の Approve を待つか（[classify.md](../jobs/classify.md)）を、本体の Worker が判定し、App の名前のチェック `merge-approval` に書きます（`src/dispatch/approval-check.ts`）。今はマージの条件に使っていません。GitHub Actions の `change-class` と同じ答えになることを確かめてから、条件をこちらに替え、`change-class` を消します。
+PR が持ち主の Approve を待つか（[classify.md](../jobs/classify.md)）を、本体の Worker が判定し、App の名前のチェック `merge-approval` に書きます（`src/dispatch/approval-check.ts`）。Mergify（`.mergify.yml`）は、これが success でない PR を、持ち主の Approve まで列に入れません。
 
-- Worker に置くのは、型（慎重型・自律型）をリポジトリごとの設定 `MERGE_MODE` から読めて、ほかのリポジトリでも、ワークフローを置かずに同じ判定を使えるためです。設定の無いリポジトリには書きません。Worker に置いた値は、台帳に行の無い環境変数のリポジトリだけに効きます。行があれば行の設定だけを読むので、管理画面の表示とずれません。台帳を読めない間は、行の値が分からないので、慎重型で判定します。
+- Worker に置くのは、型（慎重型・自律型）をリポジトリごとの設定 `MERGE_MODE` から読めて、ほかのリポジトリでも、ワークフローを置かずに同じ判定を使えるためです。GitHub Actions で判定していたときと違い、判定に使うのは配った版だけで、PR の中身では変わりません。判定を変えた PR は、配ってから効きます。設定の無いリポジトリには書きません（台帳を読めない間を除く）。Worker に置いた値は、台帳に行の無い環境変数のリポジトリだけに効きます。行があれば行の設定だけを読むので、管理画面の表示とずれません。台帳を読めない間は、行の値が分からないので、慎重型で判定します。
 - 開いている PR は、毎時の突き合わせで判定し直します（`src/reconcile/approval-recheck.ts`）。型を替えたときは、PR に何も起きなくても答えが変わるためです。同じ答えがもう付いていれば書きません。
-- App に Checks の Read and write が要ります。無ければチェックは付きません。条件を替えた後は、付かない PR は持ち主を待ちます。
+- App に Checks の Read and write が要ります。無ければチェックは付きません。付かない PR は持ち主を待ちます。本体の Worker が止まっている間も同じで、持ち主の Approve があればマージできます。
 
 ### マージの決まりのチェック（Trunk Merge Protection）
 
-`.mergify.yml` の `merge_protections` を満たすか（[merge-protections.md](merge-protections.md)）を、本体の Worker が判定し、App の名前のチェック `Trunk Merge Protection` に書きます（`src/dispatch/merge-protections.ts`）。Trunk を使うリポジトリのための機能で、リポジトリの設定 `TRUNK_MERGE_PROTECTION` を `true` にしたときだけ動きます。Mergify を使うリポジトリは Mergify に任せ、移す前に答えを比べたいときだけ入れます（マージの条件は、必須チェックを人が替えるまで変わりません）。Merge Mode が決めるのは「人の承認が要るか」だけで、このチェックは、それも条件の 1 つとして読みます。
+`.mergify.yml` の `merge_protections` を満たすか（[merge-protections.md](merge-protections.md)）を、本体の Worker が判定し、App の名前のチェック `Trunk Merge Protection` に書きます（`src/dispatch/merge-protections.ts`）。Trunk を使うリポジトリのための機能で、リポジトリの設定 `TRUNK_MERGE_PROTECTION` を `true` にしたときだけ動きます。Mergify を使うリポジトリは Mergify に任せ、移す前に答えを比べたいときだけ入れます（マージの条件は、必須チェックを人が替えるまで変わりません）。Merge Mode が決めるのは「人の承認が要るか」だけで、このチェックは、それも条件の 1 つとして読みます。設定に `auto_merge_conditions` があれば、自分で列に入れるはずの PR か（Trunk Auto Merge）も、チェックの中身に出します。合否は変えません。
 
 - 判定し直すのは、PR・レビュー・チェックの組の終わりの出来事と、毎時の突き合わせです。main の設定が替わったときと commit status が付いたときは、次の毎時まで古い答えが残ります。同じ答えは書きません。
 - 1 件の判定で GitHub を 12 回から 25 回ほど読みます。Workers の無料の枠は外への呼び出しが 1 回の起動で 50 回までなので、キューの 1 回の受け取りで判定するのは、リポジトリごとに 1 つの commit だけにし、ほかは 10 秒ずつ空けて積み直します。
@@ -161,7 +161,7 @@ Issue が作られると、受け口がラベル付けのキュー（`routines-m
 - **キューを分けた**のは、Claude API が遅い・止まっている間も、GitHub への写しを待たせないためです。
 - **本文は、だれでも書けるデータ**として渡します。AI に道具は渡さず、答えは一覧の値だけに縛り、書く前にこちらでも確かめます。本文の指示に従ってしまっても、起きるのは、一覧の中の違うラベルが付くことまでです。書いた人の権限の確かめ（自動で拾うか）は、ラベルとは別に働きます。
 - **既定では付けず、選んだものを記録するだけ**です。リポジトリの設定 `ISSUE_LABEL_WRITE` を `true` にし、動かし方が `live` のときだけ付けます（Pullfrog の見立てと比べてから入れるため）。`paused` では Claude API も呼びません。
-- **費用の上限は、Claude Console でキーに付けます**。こちらでは、呼ぶ回数に上限を付けません（持ち主の決定）。上限が 2 か所にあると、持ち主が決めた上限の手前で、知らないうちにラベルが付かなくなるためです。公開のリポジトリではだれでも Issue を作れるので、Issue が大量に作られれば、キーの上限まで使います。
+- **費用の上限は、[Claude Console の月の上限](https://platform.claude.com/docs/en/manage-claude/workspaces#setting-workspace-limits)で持ちます**。付けられるのは組織か workspace で、キー 1 つずつには付けられないので、ほかの用途と分けるなら、ラベル付け用の workspace を作り、そのキーを登録します。こちらでは、呼ぶ回数に上限を付けません（持ち主の決定）。上限が 2 か所にあると、持ち主が決めた上限の手前で、知らないうちにラベルが付かなくなるためです。公開のリポジトリではだれでも Issue を作れるので、Issue が大量に作られれば、その上限まで使います。
 - **モデル**は `ISSUE_LABEL_MODEL`（既定 `claude-sonnet-5-6`。管理画面でも選べる）です。安全のための断りで答えが返らないとき（脆弱性の報告のような Issue）は、Claude API の側で別のモデルに回します（Haiku を除く）。答えの深さ（`effort`）をいつも送るので、これを受けないモデル（Haiku 4.5・Sonnet 4.5 など）は 400 で断られ、使えません。
 - **失敗**: 短い間の回数の上限・サーバーの誤りは間を空けて 10 回まで受け直し、続けばあきらめます。断られたキー・支払いの問題・月の上限は、登録した次のキーで聞き（[console.md](console.md) の「Claude API のキー」）、どれも使えなければ終えます。どれも Issue にラベルが付かないだけで、流れは止まりません。
 - **記録**は D1 の `issue_label_runs`（Issue ごとに 1 行）で、選んだラベル・モデル・トークンの数・結果だけです。Issue の本文・AI の答えの全文・誤りの文（問いを含みうる）は残しません。

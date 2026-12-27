@@ -141,6 +141,21 @@ function applyRunAction(
   }
 }
 
+function releaseCurrentWait(next: Draft, labelCleared: boolean, now: number): void {
+  const w = next.waits[currentWait(next)];
+  if (w === undefined) return;
+  w.releasedAt = now;
+  if (labelCleared) w.labelClearedAt = now;
+}
+
+function markLabelCleared(next: Draft, since: number, now: number): void {
+  for (const w of next.waits) {
+    if (w.since === since && w.releasedAt !== null && w.labelClearedAt === null) {
+      w.labelClearedAt = now;
+    }
+  }
+}
+
 function applyWaitAction(
   next: Draft,
   a: Extract<PlanAction, { type: "wait" | "unwait" | "label-cleared" | "tell" }>,
@@ -161,19 +176,11 @@ function applyWaitAction(
       break;
     }
     case "unwait": {
-      const w = next.waits[currentWait(next)];
-      if (w) {
-        w.releasedAt = now;
-        if (a.labelCleared) w.labelClearedAt = now;
-      }
+      releaseCurrentWait(next, a.labelCleared, now);
       break;
     }
     case "label-cleared": {
-      for (const w of next.waits) {
-        if (w.since === a.since && w.releasedAt !== null && w.labelClearedAt === null) {
-          w.labelClearedAt = now;
-        }
-      }
+      markLabelCleared(next, a.since, now);
       break;
     }
     case "tell": {
@@ -209,9 +216,7 @@ function patchRun(ledger: Ledger, run: number, patch: (r: RunRow) => RunRow | nu
 
 export function awaitingFire(ledger: Ledger, run: number, job: Job): boolean {
   const r = ledger.runs.find((x) => x.run === run);
-  return (
-    r !== undefined && r.job === job && r.end === null && r.firedAt === null && r.claimedAt === null
-  );
+  return r?.job === job && r.end === null && r.firedAt === null && r.claimedAt === null;
 }
 
 export function fired(ledger: Ledger, run: number, job: Job, at: number): Ledger {
@@ -265,7 +270,7 @@ export function finished(
   at: number,
 ): { ledger: Ledger; stale: boolean } {
   const r = ledger.runs.find((x) => x.run === run);
-  if (!r || r.end !== null || run !== lastRun(ledger)) return { ledger, stale: true };
+  if (r?.end !== null || run !== lastRun(ledger)) return { ledger, stale: true };
   return {
     ledger: patchRun(ledger, run, (x) => ({ ...x, end: outcome, endedAt: at })),
     stale: false,
@@ -288,7 +293,7 @@ export function answered(
 ): Ledger {
   const i = currentWait(ledger);
   const w = ledger.waits[i];
-  if (w === undefined || w.reason !== "answer" || (w.answeredAt ?? null) !== null) return ledger;
+  if (w?.reason !== "answer" || (w.answeredAt ?? null) !== null) return ledger;
   const question = w.run === null ? null : questionOf(w.run);
   const asked = question?.commentId ?? null;
   const after =
@@ -365,7 +370,7 @@ export function ownerOfRun(
   if (!claim) return "unknown";
   if (claim.outcome !== null || ledger === null) return "stale";
   const r = ledger.runs.find((x) => x.run === claim.run);
-  if (!r || r.end !== null || claim.run !== lastRun(ledger)) return "stale";
+  if (r?.end !== null || claim.run !== lastRun(ledger)) return "stale";
   return "current";
 }
 

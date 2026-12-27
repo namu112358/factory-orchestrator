@@ -5,7 +5,7 @@ import { interactiveNote } from "../flow/core/interactive-note.ts";
 import { byCodeUnit } from "../flow/core/order.ts";
 import { MAX_FIRE_WAIT_MS } from "../flow/core/rules.ts";
 import type { Action, Job, StatusLabel, Turn, Work, WrittenLabel } from "../flow/core/types.ts";
-import { carryConflict, type Observed } from "../github/core/observe.ts";
+import { carryConflict, nextConflictSha, type Observed } from "../github/core/observe.ts";
 import type { ObservedRead } from "../github/observe.ts";
 import { addingLeft, encodeAdding, parseAdding } from "./core/label-of.ts";
 import {
@@ -293,17 +293,9 @@ export class PlanDecide {
       now,
       this.engine.settings().conflictRecheckMs,
     );
-    const conflictSha =
-      pull === null
-        ? null
-        : pull.conflictPending
-          ? head.conflict_sha
-          : pull.conflict
-            ? pull.headSha
-            : null;
     this.sql.exec(
       "UPDATE plan_issues SET conflict_sha = ?, conflict_rechecks = ? WHERE issue = ?",
-      conflictSha,
+      nextConflictSha(pull, head.conflict_sha),
       recheck.count,
       issue,
     );

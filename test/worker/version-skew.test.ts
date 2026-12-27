@@ -33,6 +33,23 @@ function flakyDirector(failures: number, message: string) {
   return { workerEnv, calls: () => calls };
 }
 
+/** 受けた中身をそのまま控え、duplicate を返す偽のオーケストレーター */
+function recordingDirector(duplicate: boolean) {
+  const received: unknown[] = [];
+  const workerEnv = {
+    ...env,
+    DIRECTOR: {
+      getByName: () => ({
+        receive: (delivery: unknown) => {
+          received.push(delivery);
+          return Promise.resolve({ duplicate });
+        },
+      }),
+    } as unknown as Env["DIRECTOR"],
+  };
+  return { workerEnv, received };
+}
+
 /** 待った時間を数え、実時間は待たない */
 function recordingSleep() {
   const waits: number[] = [];
@@ -91,6 +108,64 @@ describe("受け口の渡しが「関数が無い」に耐える（Issue #272）
     expect(director.calls(), "やり直さない").toBe(1);
     expect(waits).toEqual([]);
     expect(await inboxRows(delivery)).toBe(1);
+  });
+
+  it("オーケストレーターが前に受けていた配送なら duplicate。受け箱に行は残らない", async () => {
+    const director = recordingDirector(true);
+    const delivery = newDelivery();
+
+    expect(await handOver(director.workerEnv, delivery, input, 1)).toBe("duplicate");
+    expect(director.received).toHaveLength(1);
+    expect(await inboxRows(delivery), "受け箱に入れない").toBe(0);
+  });
+
+  it("オーケストレーターにも受け箱にも届かなければ、例外を投げずに failed", async () => {
+    const director = flakyDirector(1, "オーケストレーターに届かない（テストで起こす）");
+    const workerEnv = {
+      ...director.workerEnv,
+      DB: {
+        prepare: () => {
+          throw new Error("D1 に書けない（テストで起こす）");
+        },
+      } as unknown as D1Database,
+    };
+    const delivery = newDelivery();
+
+    expect(await handOver(workerEnv, delivery, input, 1)).toBe("failed");
+    expect(await inboxRows(delivery)).toBe(0);
+  });
+
+  it("people・pull・baseMoved は、あるときだけキーを付けて渡す", async () => {
+    const director = recordingDirector(false);
+    const people = { sender: "alice", assignee: null, author: "bob", mark: false };
+    const pull = {
+      kind: "check" as const,
+      id: 1,
+      pr: 2,
+      issue: 2721,
+      sha: "abc123",
+      name: "check",
+      appSlug: "github-actions",
+      conclusion: "success",
+      startedAt: 1,
+      completedAt: 2,
+    };
+    const bare = newDelivery();
+    const full = newDelivery();
+
+    await handOver(director.workerEnv, bare, input, 1);
+    await handOver(
+      director.workerEnv,
+      full,
+      { issue: 0, event: null, people, pull, baseMoved: true },
+      3,
+    );
+
+    // toEqual は undefined のキーを見逃すので、toStrictEqual で比べる
+    expect(director.received).toStrictEqual([
+      { deliveryId: bare, issue: input.issue, event: input.event, receivedAt: 1 },
+      { deliveryId: full, issue: 0, event: null, people, pull, baseMoved: true, receivedAt: 3 },
+    ]);
   });
 });
 

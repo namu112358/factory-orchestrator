@@ -236,9 +236,12 @@ describe("マージの決まりのチェック", () => {
 
   it("読めない設定は通さず、自分の書いたチェックの出来事が届いても、書き足さない", async () => {
     const { f, github } = await setUp();
-    github.config = "merge_protections: 1";
-    await receive(f);
-    await receive(f, "check_suite", "completed");
+    const unreadable = "merge_protections_settings: { auto_merge_conditions: false }";
+    for (const config of ["merge_protections: 1", unreadable]) {
+      github.config = config;
+      await receive(f);
+      await receive(f, "check_suite", "completed");
+    }
     expect(github.answers).toEqual(["failure"]);
   });
 
@@ -256,6 +259,19 @@ describe("マージの決まりのチェック", () => {
     delete f.extraVars["TRUNK_MERGE_PROTECTION"];
     await recheck();
     expect(github.answers).toEqual(["success", "failure"]);
+  });
+
+  it("自分で列に入れる条件に合うかを、チェックの中身に出す。合否は変えない", async () => {
+    const { f, github } = await setUp();
+    github.config = `${CONFIG}merge_protections_settings:\n  auto_merge_conditions:\n    - base=main\n`;
+    await receive(f);
+    github.config = github.config.replace("- base=main", "- base=other");
+    await receive(f);
+    expect(github.answers).toEqual(["success", "success"]);
+    expect(github.written.map((run) => run.output.summary.split("### ").at(-1))).toEqual([
+      "Trunk Auto Merge #41: 列に入れる（条件は満たした）",
+      "Trunk Auto Merge #41: まだ入れない（条件は満たしていない）\n- `base=other`",
+    ]);
   });
 
   it("設定を消したら、前の failure を残さない", async () => {
