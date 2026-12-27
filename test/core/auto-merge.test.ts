@@ -3,13 +3,15 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
-  autoMergeOf,
+  configFrom,
   entering,
   judgeAutoMerge,
   summaryOf,
   type Verdict,
 } from "../../src/github/core/merge-protections.ts";
 import type { Fact } from "../../src/github/core/mergify-condition.ts";
+
+const autoMergeOf = (source: string) => configFrom(source).autoMerge;
 
 const settings = (conditions: string) =>
   `merge_protections_settings:\n  auto_merge_conditions: ${conditions}\n`;
@@ -22,11 +24,14 @@ const judged = (conditions: string, over: [string, Fact][] = []) =>
 
 describe("Trunk Auto Merge の条件", () => {
   it("書いていなければ自分では入れず、true と空の並びは条件なし、ほかの値は断る", () => {
-    for (const source of ["", "merge_protections: []", settings("null")])
+    for (const source of ["merge_protections: []", settings("null"), "merge_protections_settings:"])
       assert.equal(autoMergeOf(source), null, source);
     for (const conditions of ["true", "[]"])
       assert.deepEqual(autoMergeOf(settings(conditions)), [], conditions);
-    assert.throws(() => autoMergeOf(settings("false")));
+    for (const conditions of ["false", "base=main", "[{ xor: [draft] }]"])
+      assert.throws(() => autoMergeOf(settings(conditions)), conditions);
+    for (const body of ["[]", "{ auto_merge_condition: true }"])
+      assert.throws(() => autoMergeOf(`merge_protections_settings: ${body}`), body);
   });
 
   it("合わない条件と、読めない条件を残す。draft は、設定に書いていなくても入れない", () => {

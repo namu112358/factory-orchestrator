@@ -1,6 +1,6 @@
 /**
  * `.mergify.yml` の merge_protections を読み、PR が決まりを満たすかを決める（https://docs.mergify.com/merge-protections/）。
- * 列（queue_rules・auto_merge_conditions）は読まない。
+ * 自分で列に入れる条件（auto_merge_conditions）も読む。列そのもの（queue_rules）は読まない。
  */
 import { parse } from "yaml";
 
@@ -60,6 +60,8 @@ const KNOWN_KEYS = new Set([
   "shared",
 ]);
 
+const SETTING_KEYS = new Set(["auto_merge_conditions", "post_comment", "reporting_method"]);
+
 const RULE_KEYS = new Set(["name", "description", "if", "success_conditions"]);
 
 function refuseUnknown(record: Record<string, unknown>, known: ReadonlySet<string>): void {
@@ -67,13 +69,25 @@ function refuseUnknown(record: Record<string, unknown>, known: ReadonlySet<strin
   if (strange.length > 0) throw new Error(`知らない鍵 ${strange.join("・")}`);
 }
 
+export type Config = {
+  protections: readonly Protection[];
+  /** 自分で列に入れる条件（https://docs.mergify.com/merge-protections/auto-merge/）。null なら、自分では入れない */
+  autoMerge: readonly Condition[] | null;
+};
+
 /** 形が違う・ほかの設定を取り込む（extends）・知らない鍵があるなら投げる。決まりの一部だけを読んで通さないため */
-export function protectionsOf(source: string): Protection[] {
+export function configFrom(source: string): Config {
   const root: unknown = parse(source);
   if (!isRecord(root)) throw new Error("設定の一番上が対応でない");
   // 書き損じた鍵を読み飛ばすと、決まりが無いとみなして通してしまう
   refuseUnknown(root, KNOWN_KEYS);
-  const rules = "merge_protections" in root ? root.merge_protections : [];
+  return {
+    protections: protectionsOf("merge_protections" in root ? root.merge_protections : []),
+    autoMerge: autoMergeOf(root.merge_protections_settings ?? {}),
+  };
+}
+
+function protectionsOf(rules: unknown): Protection[] {
   if (!Array.isArray(rules)) throw new Error("merge_protections が並びでない");
   return rules.map((rule: unknown) => {
     if (!isRecord(rule) || typeof rule.name !== "string") throw new Error("規則に name が無い");
@@ -86,12 +100,11 @@ export function protectionsOf(source: string): Protection[] {
   });
 }
 
-/** 自分で列に入れる条件（https://docs.mergify.com/merge-protections/auto-merge/）。書いていなければ null で、自分では入れない */
-export function autoMergeOf(source: string): readonly Condition[] | null {
-  const root: unknown = parse(source);
-  const settings = isRecord(root) ? root.merge_protections_settings : undefined;
-  const conditions = isRecord(settings) ? settings.auto_merge_conditions : undefined;
-  return conditions === undefined || conditions === null ? null : conditionsOf(conditions);
+function autoMergeOf(settings: unknown): Config["autoMerge"] {
+  if (!isRecord(settings)) throw new Error("merge_protections_settings が対応でない");
+  refuseUnknown(settings, SETTING_KEYS);
+  const conditions = settings.auto_merge_conditions ?? null;
+  return conditions === null ? null : conditionsOf(conditions);
 }
 
 /** 人が読む 1 行 */

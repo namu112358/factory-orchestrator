@@ -236,9 +236,12 @@ describe("マージの決まりのチェック", () => {
 
   it("読めない設定は通さず、自分の書いたチェックの出来事が届いても、書き足さない", async () => {
     const { f, github } = await setUp();
-    github.config = "merge_protections: 1";
-    await receive(f);
-    await receive(f, "check_suite", "completed");
+    const unreadable = "merge_protections_settings: { auto_merge_conditions: false }";
+    for (const config of ["merge_protections: 1", unreadable]) {
+      github.config = config;
+      await receive(f);
+      await receive(f, "check_suite", "completed");
+    }
     expect(github.answers).toEqual(["failure"]);
   });
 
