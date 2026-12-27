@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
+import { MARKER } from "../../scripts/deploy-failure.ts";
 import { CONSOLE_VALUES } from "../../scripts/render-console-config.ts";
 import { renderFile, type WranglerConfig } from "../../scripts/render-wrangler-config.ts";
 import { byCodeUnit } from "../../src/flow/core/order.ts";
@@ -683,6 +684,39 @@ describe("deploy.yml（管理画面の Worker）", () => {
   });
 });
 
+describe("配りが落ちたとき（deploy.yml の report と deploy-fixed.yml）", () => {
+  const fixed = read(".github/workflows/deploy-fixed.yml");
+
+  it("どのジョブが落ちても Issue を作り、Issue を書けるのはそのジョブだけ。環境の値は読まない", () => {
+    const report = jobs(caller).get("report") ?? "";
+    assert.equal(ifOf(report), "failure()");
+    const others = [...jobs(caller).keys()].filter((name) => name !== "report");
+    assert.ok(report.includes(`\n    needs: [${others.join(", ")}]\n`));
+    assert.ok(!report.includes("environment:"));
+    assert.equal([caller, worker].join("\n").match(/issues: write/gu)?.length, 1);
+  });
+
+  it("直って閉じた、配りの Issue だけに、持ち主への頼みを 1 つ書く", () => {
+    assert.ok(fixed.includes("github.event.issue.state_reason == 'completed'"));
+    assert.ok(fixed.includes("github.event.issue.user.login == 'github-actions[bot]'"));
+    assert.ok(fixed.includes(`contains(github.event.issue.body, '${MARKER}')`));
+    const dir = mkdtempSync(join(tmpdir(), "deploy-fixed-"));
+    writeFileSync(join(dir, "gh"), '#!/bin/sh\nprintf "%s\\n" "$@"\n');
+    chmodSync(join(dir, "gh"), 0o755);
+    const ask = runBash(runOf(steps(jobs(fixed).get("ask") ?? "")[0] ?? ""), {
+      PATH: `${dir}:${process.env.PATH ?? ""}`,
+      GITHUB_SERVER_URL: "https://github.com",
+      GITHUB_REPOSITORY: "o/r",
+      ISSUE: "7",
+      OWNER: "o",
+    });
+    assert.equal(ask.code, 0);
+    assert.match(ask.stdout, /\nrepos\/o\/r\/issues\/7\/comments\n/u);
+    assert.match(ask.stdout, /\nbody=@o この Issue が閉じました/u);
+    assert.ok(ask.stdout.includes("`@mergifyio queue`"));
+  });
+});
+
 describe("release.yml（版を作ったときに配る）", () => {
   const j = jobs(release);
 
@@ -706,7 +740,11 @@ describe("release.yml（版を作ったときに配る）", () => {
     assert.match(deploy, /\n {4}uses: \.\/\.github\/workflows\/deploy\.yml\n/u);
     // 渡さないと、Worker の環境の Secrets が deploy-worker.yml に届かない
     assert.match(deploy, /\n {4}secrets: inherit\n/u);
-    assert.match(deploy, /\n {4}permissions:\n {6}contents: read\n/u);
+    // 足りないと、落ちた配りの Issue を作れないだけでなく、deploy.yml の呼び出しごと始まらない
+    assert.match(
+      deploy,
+      /\n {4}permissions:\n {6}actions: read\n {6}contents: read\n {6}issues: write\n {4}uses:/u,
+    );
     // 呼ぶのはこのジョブだけ
     assert.equal(release.match(/workflows\/deploy\.yml/gu)?.length, 1);
   });
