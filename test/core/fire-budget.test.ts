@@ -18,6 +18,7 @@ import {
   type FireCalls,
 } from "../../src/dispatch/core/fire-budget.ts";
 import { isFallbackPort } from "../../src/dispatch/core/ports.ts";
+import { queueRank } from "../../src/flow/core/triage.ts";
 
 const MIN = 60_000;
 const T0 = Date.UTC(2031, 0, 6, 9, 0);
@@ -117,6 +118,11 @@ describe("仕事の重さの順に絞る", () => {
     assert.equal(hasRoom(8, { job: "implement" }, SMALL), false);
     assert.equal(hasRoom(8, { job: "fix" }, SMALL), true);
     assert.equal(hasRoom(9, { job: "rereview" }, SMALL), true);
+    // 人が急がせた Issue は、残りが 1 回でもあれば待たせない
+    for (const job of ["refine", "implement"] as const) {
+      assert.equal(hasRoom(9, { job, rank: queueRank(["priority:p0"], false) }, SMALL), true);
+      assert.equal(hasRoom(9, { job, rank: queueRank(["priority:p1"], false) }, SMALL), false);
+    }
     // 上限に達したら、直しも後ろに回す（待たせはしない。429 の今の動きに任せる）
     assert.equal(hasRoom(10, { job: "fix" }, SMALL), false);
   });
@@ -169,6 +175,19 @@ describe("待たせるか・いつ空くか", () => {
     assert.equal(
       fireHoldUntil(["default"], { job: "refine" }, T0 + 60 * MIN, { calls, budget: SMALL }),
       null,
+    );
+  });
+
+  it("人が急がせた Issue は、呼べる口が 1 つも無いときだけ、空く時刻まで待たせる", () => {
+    const ports = ["login:dev-a", "login:dev-a#2"];
+    const work = { job: "implement", rank: queueRank(["priority:p0"], false) } as const;
+    const calls = new Map([["login:dev-a#2", times(9)]]);
+    const one = new Map([["login:dev-a", T0 + 90 * MIN]]);
+    assert.equal(fireHoldUntil(ports, work, T0, { calls, budget: SMALL, limited: one }), null);
+    const all = new Map([...one, ["login:dev-a#2", T0 + 70 * MIN]]);
+    assert.equal(
+      fireHoldUntil(ports, work, T0, { calls, budget: SMALL, limited: all }),
+      T0 + 70 * MIN,
     );
   });
 

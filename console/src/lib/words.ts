@@ -1,14 +1,14 @@
 import type { Mode } from "./api.ts";
 
 export const MODE_WORDS: Record<Mode, string> = {
-  shadow: "見るだけ",
+  shadow: "shadow モード",
   live: "動かす",
   paused: "止める",
 };
 
 /** 今の動かし方 */
 export const MODE_NOW: Record<Mode, string> = {
-  shadow: "見るだけ",
+  shadow: "shadow モード",
   live: "動いています",
   paused: "止めています",
 };
@@ -57,6 +57,18 @@ export const LABEL_WRITE_WORDS = { false: "記録だけ", true: "GitHub に付�
 
 /** Claude Code の見積もり（米ドル） */
 export const formatCost = (usd: number): string => `$${usd.toFixed(2)}`;
+
+/** 並べて出す日時。今年のものは年を省く（一覧で同じ年が続くと、読む所が埋もれる） */
+export const formatShortTime = (ms: number, now = Date.now()): string => {
+  const date = new Date(ms);
+  if (date.getFullYear() !== new Date(now).getFullYear()) return formatTime(ms);
+  return date.toLocaleString("ja-JP", {
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+};
 
 export const formatTime = (ms: number): string =>
   new Date(ms).toLocaleString("ja-JP", { dateStyle: "medium", timeStyle: "short" });

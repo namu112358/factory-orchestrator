@@ -47,7 +47,10 @@ describe("今の状況", () => {
     const mine = within(await screen.findByRole("region", { name: "人の番" }));
     const link = mine.getByRole("link", { name: "#7 書き出しを直す" });
     expect(link.getAttribute("href")).toBe("https://github.com/Acme/app/issues/7");
-    expect(mine.getByText("確かめることがあって止まった")).toBeTruthy();
+    const reason = mine.getByText("確かめることがあって止まった").closest("details");
+    expect(reason?.open).toBe(false);
+    await userEvent.click(mine.getByText("理由"));
+    expect(reason?.open).toBe(true);
     expect(mine.getByText("次（dev-a）: コメントで答える")).toBeTruthy();
     expect(screen.queryByRole("region", { name: "自動で進行中" })).toBeNull();
     expect(screen.queryByText(/古い可能性/u)).toBeNull();
@@ -62,6 +65,20 @@ describe("今の状況", () => {
     await openAt("/status");
     const running = within(await screen.findByRole("region", { name: "自動で進行中" }));
     expect(running.getByText(/次の動かし直し: .*ごろ/u)).toBeTruthy();
+    // 人がすることが無ければ、理由を畳まずに出す
+    expect(running.getByText("確かめることがあって止まった").closest("details")).toBeNull();
+  });
+
+  it("日時は、今年のものだけ年を省く", async () => {
+    const year = new Date().getFullYear();
+    const at = (y: number) => new Date(y, 0, 2, 3, 4).getTime();
+    adminApi().on(
+      STATUS,
+      answer({ issues: [issue({ since: at(year) }), issue({ issue: 8, since: at(year - 1) })] }),
+    );
+    await openAt("/status");
+    expect(await screen.findByText("1/2 3:04 から")).toBeTruthy();
+    expect(screen.getByText(`${year - 1}/01/02 3:04 から`)).toBeTruthy();
   });
 
   it("自動に回っていない Issue は、先に片付ける理由ごとに、多い順でまとめる", async () => {
@@ -116,10 +133,10 @@ describe("今の状況", () => {
         .on(STATUS, answer({ mode }))
         .on(`GET ${MODES}`, modesAnswer({ repositories: [repository({ mode })] }))
         .on(`PUT ${MODES}`, { ok: true });
-    /** 「リポジトリ」で「見るだけ」にして、「今の状況」に戻る。戻った後の答えは after が返す */
+    /** 「リポジトリ」で「shadow モード」にして、「今の状況」に戻る。戻った後の答えは after が返す */
     const switchAndReturn = async (after: () => void) => {
       await userEvent.click(await screen.findByRole("link", { name: "リポジトリ" }));
-      const shadow = await screen.findByRole("button", { name: "見るだけ" });
+      const shadow = await screen.findByRole("button", { name: "shadow モード" });
       after();
       await userEvent.click(shadow);
       await waitFor(() => expect(shadow.getAttribute("aria-pressed")).toBe("true"));
@@ -140,7 +157,7 @@ describe("今の状況", () => {
       await openAt("/status");
       expect(await screen.findByText("止めています")).toBeTruthy();
       await userEvent.click(screen.getByRole("link", { name: "リポジトリ" }));
-      const shadow = await screen.findByRole("button", { name: "見るだけ" });
+      const shadow = await screen.findByRole("button", { name: "shadow モード" });
       api.expireAccess();
       await userEvent.click(shadow);
       await screen.findByText(/に読み込んだ内容です/u);
@@ -153,7 +170,7 @@ describe("今の状況", () => {
       apiIn("paused").hang(STATUS);
       await openAt("/status");
       await switchAndReturn(() => apiIn("shadow"));
-      expect(await screen.findByText("見るだけ")).toBeTruthy();
+      expect(await screen.findByText("shadow モード")).toBeTruthy();
     });
   });
 

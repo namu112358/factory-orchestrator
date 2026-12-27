@@ -5,11 +5,11 @@ export type RepositoryView = {
   /** 動かし方。まだ読めていなければ undefined */
   repository: Repository | undefined;
   ports: readonly Port[];
-  /** 自分の起動先が無いので、自分の Issue が起動されない */
+  /** 自分の起動用 API が無いので、自分の Issue が起動されない */
   without: boolean;
 };
 
-/** 起動先は小文字で、台帳は書いたままの名前で持つ */
+/** 起動用 API は小文字で、台帳は書いたままの名前で持つ */
 const portsOf = (ports: readonly Port[], repository: string): Port[] =>
   ports.filter((port) => port.repository.toLowerCase() === repository.toLowerCase());
 

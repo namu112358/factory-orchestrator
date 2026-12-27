@@ -458,6 +458,25 @@ describe("GitHub App の Webhook の配達を数える（Issue #835）", () => {
     },
   );
 
+  it.each([
+    { name: "一覧が 403", hooksStatus: 403, reason: "forbidden" },
+    { name: "受け口の Webhook が無い", hooksStatus: null, reason: "not-found" },
+  ])(
+    "App に Webhook が無い（設定が 404。$name）なら、配達を読まずにリポジトリの Webhook の理由を出す",
+    async (c) => {
+      const f = await appFactory();
+      f.github.appHookUrl = null;
+      f.github.hooksStatus = c.hooksStatus;
+      await d1GoesDown(f);
+      await d1ComesBack(f);
+      expect(appCalls(f).map((call) => call.path)).toEqual(["/app/hook/config"]);
+      expect((await stateOf(f)).catchUp.last).toMatchObject({
+        dropped: null,
+        unreadable: c.reason,
+      });
+    },
+  );
+
   it("App の配達の一覧が 500 なら api-error を出し、見直しは進み、印は下りる", async () => {
     const f = await appFactory();
     f.github.appDeliveriesStatus = 500;

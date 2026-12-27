@@ -22,13 +22,13 @@ export const Route = createFileRoute("/")({
   component: () => <AccountOnly>{(account) => <Repositories account={account} />}</AccountOnly>,
 });
 
-/** 台帳から外れたリポジトリの起動先（消せるように、別に出す） */
+/** 台帳から外れたリポジトリの起動用 API（消せるように、別に出す） */
 const strayPorts = (ports: readonly Port[], repositories: readonly string[]): Port[] => {
   const known = new Set(repositories.map((name) => name.toLowerCase()));
   return ports.filter((port) => !known.has(port.repository.toLowerCase()));
 };
 
-/** 起動先と動かし方は別々に読む。片方が読めない・遅いときも、もう片方は使えるようにする（止めるのを待たせない） */
+/** 起動用 API と動かし方は別々に読む。片方が読めない・遅いときも、もう片方は使えるようにする（止めるのを待たせない） */
 function Repositories({ account }: Readonly<{ account: string }>) {
   const ports = useQuery(portsQuery(account));
   const modes = useQuery(modesQuery(account));
@@ -109,13 +109,13 @@ function Notices({ ready, registered }: Readonly<{ ready: boolean; registered: b
     <>
       {!ready && (
         <Notice>
-          本体の Worker が、まだ鍵を置いていません。置くまで、起動先は登録できません。
+          本体の Worker が、まだ鍵を置いていません。置くまで、起動用 API は登録できません。
         </Notice>
       )}
       {!registered && (
         <Notice>
-          あなたは、このアカウントに起動先を登録していません。本体の Worker
-          の環境の値に起動先があれば、それで起動されます。
+          あなたは、このアカウントに起動用 API を登録していません。本体の Worker の環境の値に起動用
+          API があれば、それで起動されます。
         </Notice>
       )}
     </>
@@ -136,7 +136,7 @@ function StrayPorts({ account, ports }: Readonly<{ account: string; ports: reado
     <Card className="gap-0 pb-0">
       <CardContent className="pb-4">
         <CardTitle>
-          <h2>見ていないリポジトリの起動先</h2>
+          <h2>見ていないリポジトリの起動用 API</h2>
         </CardTitle>
       </CardContent>
       <ul>
@@ -145,6 +145,7 @@ function StrayPorts({ account, ports }: Readonly<{ account: string; ports: reado
             key={`${port.repository} ${port.login} ${port.kind} ${port.slot}`}
             account={account}
             port={port}
+            ports={ports}
           />
         ))}
       </ul>

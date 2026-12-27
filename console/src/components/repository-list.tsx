@@ -101,8 +101,8 @@ function Signs({ view: { repository, ports, without } }: Readonly<{ view: Reposi
   const running = tools.some((tool) => tool.state === "running");
   return (
     <span className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
-      {care > 0 && <Alarm className="text-destructive">起動先 {care} 件が要確認</Alarm>}
-      {without && <Alarm className="text-warning-text">あなたの起動先なし</Alarm>}
+      {care > 0 && <Alarm className="text-destructive">起動用 API {care} 件が要確認</Alarm>}
+      {without && <Alarm className="text-warning-text">あなたの起動用 API なし</Alarm>}
       {missing > 0 && <Alarm className="text-warning-text">ツール {missing} つが未着</Alarm>}
       {missing === 0 && running && (
         <span className="flex items-center gap-1 text-muted-foreground">

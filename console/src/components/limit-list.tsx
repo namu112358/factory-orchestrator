@@ -15,7 +15,7 @@ import {
   type Slot,
   statusQuery,
 } from "../lib/api.ts";
-import { formatTime } from "../lib/words.ts";
+import { formatShortTime } from "../lib/words.ts";
 
 const WORKS = [
   {
@@ -64,7 +64,10 @@ export function LimitList({ account, repository }: Props) {
   if (data !== undefined && row === undefined) return null;
   return (
     <section className="grid gap-2" aria-label="同時に進める Issue の数">
-      <h3 className="text-xs text-muted-foreground">同時に進める Issue の数（1 人あたり）</h3>
+      <h3 className="text-sm font-medium">
+        同時に進める Issue の数
+        <span className="ml-2 text-xs font-normal text-muted-foreground">1 人あたり</span>
+      </h3>
       <QueryErrorNote error={error} />
       {data !== undefined && row !== undefined && (
         <Works
@@ -129,7 +132,9 @@ function Works({ account, row, canChange, total, status }: WorksProps) {
               <p className="text-xs text-muted-foreground">{work.note}</p>
             </div>
             <div className="flex items-center gap-3">
-              <p className="text-sm tabular-nums">{runningWords(status, work.kind)}</p>
+              <p className="text-sm text-muted-foreground tabular-nums">
+                {runningWords(status, work.kind)}
+              </p>
               <Limit
                 title={work.title}
                 limit={limits[work.kind]}
@@ -161,15 +166,16 @@ function Notes({ row, canChange, total }: Pick<WorksProps, "row" | "canChange" |
   return (
     <>
       <p className="text-xs text-muted-foreground">
-        増やすほど、Claude
-        の使用量と費用が早く増えます。減らしても、動いている分は止めず、終わってから減ります。
+        増やすと、Claude
+        の使用量と費用も早く増えます。減らしても、動いている分は最後まで進みます。人が priority:p0
+        を付けた Issue は、1 人につき 1 件だけ、この数を超えて進みます。
         {total !== null &&
           `このほかに、全部の仕事と全員を合わせて ${total} 件までの上限があります。`}
         {!canChange && "変えられるのは、管理する人だけです。"}
       </p>
       {at !== null && (
         <p className="text-xs text-muted-foreground">
-          最後に変えた: {formatTime(at)}　{by}
+          最後に変えた: {formatShortTime(at)}　{by}
         </p>
       )}
     </>
