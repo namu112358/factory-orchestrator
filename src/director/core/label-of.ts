@@ -1,12 +1,11 @@
 /**
- * 状態の名前から、オーケストレーターが書くもの（ラベル・Issue のステータス・人待ちの理由・進め方）を決める。書くのは、今の姿との差分だけ。
+ * 状態の名前から、オーケストレーターが書くもの（ラベル・人待ちの理由・進め方）を決める。書くのは、今の姿との差分だけ。
  * 人が付けるラベルと合図は読むだけにする。例外は、整えの回が終わったときに 1 度だけ書くもの（refinedLabels と、見立ての確定。flow/core/assessment.ts）と、
  * 整え直しの頼みで外す next:human（askedAgain）。
  */
 import { END_DEF, FLOW } from "../../flow/core/flow.ts";
 import { LABELS } from "../../flow/core/labels.ts";
 import type { DoneOutcome, Phase, StatusLabel, WaitKind } from "../../flow/core/types.ts";
-import type { IssueStatus, StatusCategory } from "../../github/core/observe.ts";
 
 /** 進め方。human は人と対話するセッションで進める */
 type Mode = "auto" | "human";
@@ -173,62 +172,13 @@ export function labelOf(
   }
 }
 
-/** null は書かない */
-export type StatusWant = { category: StatusCategory; name: string } | null;
-
-/** PATCH の status に渡す名前。In progress と In review は同じ started なので、分類と名前の両方で比べる */
-export type StatusNames = Readonly<{
-  backlog: string;
-  planned: string;
-  started: string;
-  review: string;
-}>;
-
-/** GitHub の既定の名前 */
-export const DEFAULT_STATUS_NAMES: StatusNames = {
-  backlog: "Backlog",
-  planned: "Todo",
-  started: "In progress",
-  review: "In review",
-};
-
-/** 終わり（閉じたときに GitHub が付ける）・人が進めている（人が動かす）・人待ち（動かさない）は書かない */
-export function statusOf(phase: Phase, names: StatusNames = DEFAULT_STATUS_NAMES): StatusWant {
-  switch (phase) {
-    case "refine-wait":
-    case "refining": {
-      return { category: "backlog", name: names.backlog };
-    }
-    case "implement-wait": {
-      return { category: "planned", name: names.planned };
-    }
-    case "implementing":
-    case "fix-wait":
-    case "fixing": {
-      return { category: "started", name: names.started };
-    }
-    case "review-wait":
-    case "approve-wait": {
-      // In review の分類は started（In progress と同じ）。名前でも比べるので、In progress から In review へ動かす
-      return { category: "started", name: names.review };
-    }
-    case "human-wait":
-    case "human-driven":
-    case "done": {
-      return null;
-    }
-  }
-}
-
 export type Write =
   | { type: "labels"; issue: number; add: StatusLabel[]; remove: string[] }
-  | { type: "status"; issue: number; name: string; category: StatusCategory }
   | { type: "field"; issue: number; field: string; value: string | null };
 
 export type Current = {
   issue: number;
   labels: readonly string[];
-  status: IssueStatus | null;
   fields: Readonly<Record<string, string | number | null>>;
 };
 
@@ -256,13 +206,8 @@ export function labelDiff(
   return { add, remove };
 }
 
-/** 望むものと今の姿の差分を、書くことにする。ステータスは、人が手で動かしても戻す */
-export function writesOf(
-  want: Want,
-  current: Current,
-  sink: Sink = LABEL_SINK,
-  names: StatusNames = DEFAULT_STATUS_NAMES,
-): Write[] {
+/** 望むものと今の姿の差分を、書くことにする */
+export function writesOf(want: Want, current: Current, sink: Sink = LABEL_SINK): Write[] {
   const writes: Write[] = [];
   const diff = labelDiff(labelOf(want.phase, want.wait, sink, want.stake), current.labels);
   if (sink.kind === "labels" && want.mode !== null) {
@@ -271,13 +216,6 @@ export function writesOf(
   }
   if (diff.add.length > 0 || diff.remove.length > 0) {
     writes.push({ type: "labels", issue: current.issue, ...diff });
-  }
-  const status = statusOf(want.phase, names);
-  if (
-    status !== null &&
-    (current.status?.category !== status.category || current.status.name !== status.name)
-  ) {
-    writes.push({ type: "status", issue: current.issue, ...status });
   }
   if (sink.kind === "field") {
     // 人待ちの理由は、人待ちの間は理由を書き、出たら消す（人が進めている・人待ちで理由が無いときは触らない）

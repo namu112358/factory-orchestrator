@@ -8,7 +8,6 @@ const DEPLOY_CHECKS = [
   "inbox",
   "label",
   "ready",
-  "status",
   "comment",
   "people",
 ] as const;
@@ -21,7 +20,6 @@ const CHECK_TEXT: Record<DeployCheck, string> = {
   inbox: "オーケストレーターにすぐ渡せなかった出来事",
   label: "GitHub への書き込み（ラベル）",
   ready: "GitHub への書き込み（PR を Ready にする）",
-  status: "GitHub への書き込み（ステータス）",
   comment: "GitHub への書き込み（コメント）",
   people: "GitHub への書き込み（担当者とレビューの依頼）",
 };

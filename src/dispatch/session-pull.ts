@@ -3,8 +3,9 @@
  * 関わる PR（.github/CODEOWNERS のパス・人を待つ区分）を、どちらでも持ち主が Approve で進められるようにするため（持ち主の
  * 名前の PR は、本人が Approve できない）。
  */
-import { isPaused } from "../director/contract.ts";
+import { isPaused, isShadow } from "../director/contract.ts";
 import { LABELS } from "../flow/core/labels.ts";
+import type { ReadTokenEnv } from "../github/read-token.ts";
 import { checkKey } from "../ingest/ingest.ts";
 import { reject, rejectJson } from "../ingest/rejection.ts";
 import { namingOf } from "../repository/naming.ts";
@@ -13,10 +14,11 @@ import { directorOf } from "../repository/scope.ts";
 import { issueOfBranch, parseSessionPull, prCreator, type SessionPull } from "./core/open-pull.ts";
 import { defaultDeps, type Deps } from "./deps.ts";
 import { openPull, type OpenPullEnv } from "./open-pull.ts";
+import { pullPersonOf } from "./pull-person.ts";
 
 /** 任意の秘密の値なので、生成した Env の型には無い（無ければすべて断る） */
 export type SessionKeyEnv = { SESSION_PULL_KEY?: string };
-type SessionPullEnv = Env & OpenPullEnv & SessionKeyEnv;
+type SessionPullEnv = Env & OpenPullEnv & ReadTokenEnv & SessionKeyEnv;
 
 /** `Authorization` は見ない（同じホストへの `Authorization` には、プロキシが OTLP の鍵を差し込む） */
 export const PULL_KEY_HEADER = "x-factory-pull-key";
@@ -69,20 +71,35 @@ async function recordSession(
   }
 }
 
+/**
+ * 担当者を足せなかった答え。PR はもうできているので断らず、呼んだセッションに足させる（だれの PR か分からないまま残さない）。
+ * セッションの gh は、頼んだ人の資格で動く
+ */
+function unassigned(env: SessionPullEnv, pr: number, status: number | undefined) {
+  console.error("PR の担当者を足せませんでした", { pr, status });
+  const url = `repos/${repositoryOf(env)}/issues/${pr}/assignees`;
+  const todo = `PR の担当者を足せませんでした。空なら、頼んだ人を足してから進めます: gh api -X POST ${url} -f "assignees[]=$(gh api user --jq .login)"`;
+  return { assignee: null, todo };
+}
+
 /** 同じブランチの PR がもう開いていれば、その番号を返し、呼んだセッションを結ぶ（別のセッションが PR を続けるとき） */
 async function create(env: SessionPullEnv, input: SessionPull, deps: Deps): Promise<Response> {
   const base = input.base ?? namingOf(env).baseBranch;
   // 向き先を渡さずに続けるとき、積んだ PR を、既定のブランチに向けて作り直さない
-  const opened = await openPull(env, deps, input.pull, { base, reuse: input.base === undefined });
+  const reuse = input.base === undefined;
+  // 影では、ほかの書き込みと同じく担当者を足さない（routine.ts の openPullForDone と同じ）
+  const assignee = isShadow(env.DIRECTOR_MODE) ? null : await pullPersonOf(env, deps, input.pull);
+  const opened = await openPull(env, deps, input.pull, { base, reuse, assignee });
   if (!opened.ok) {
     console.error("人と進めるセッションの PR を作れませんでした", { reason: opened.reason });
     const body = { error: "PR を作れませんでした", reason: "pr-create-failed" };
     return Response.json(body, { status: 502 });
   }
-  const { number: pr } = opened;
+  const { number: pr, assignment } = opened;
   const { sessionId, pull } = input;
   const recorded = await recordSession(env, { pr, title: pull.title, sessionId, at: deps.now() });
-  return Response.json({ pull_request: pr, recorded });
+  const people = assignment?.assigned ? { assignee } : unassigned(env, pr, assignment?.status);
+  return Response.json({ pull_request: pr, recorded, ...people });
 }
 
 export async function handleSessionPull(

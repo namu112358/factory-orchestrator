@@ -12,7 +12,7 @@ pnpm run format:check  # Oxfmt（直すときは pnpm run format）
 pnpm run lint          # Oxlint（警告も落とす）・knip・dependency-cruiser（モジュールの向き）・ast-grep（決まり）・負債の増え（Fallow・Qlty）
 ```
 
-CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを流します（`pnpm test` の代わりに、同じテストにカバレッジを足した `pnpm run test:coverage`）。CI は検査を 1 つずつ段に分け、落ちても最後まで流し、落ちた検査の名前と場所を PR の注釈と実行のまとめに出します。
+CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを流します（`pnpm test` の代わりに、同じテストにカバレッジを足した `pnpm run test:coverage`）。CI は検査をジョブ（`check-*`）に分けて並べ、`check` に結果をまとめます。ジョブの中は 1 つずつ段に分け、落ちても最後まで流し、落ちた検査の名前と場所を PR の注釈と実行のまとめに出します。
 
 `pnpm run lint` の負債の検査（`scripts/debt-gate.ts`）は、`origin/main` との merge-base を土台にして、変更が足した負債（Fallow の audit・Qlty の smells）だけで落とします。`origin/main` が古いと関係ない差分まで見るので、先に `git fetch origin main` をします。Qlty CLI は初回に `qlty-releases.s3.amazonaws.com` から取ります（版と hash は `scripts/qlty-smells.ts`）。
 
@@ -32,6 +32,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `scripts/release-review.ts`                                                               | 版を配る前に人がまとめて見る一覧を、版の PR のコメントに書く（PR の本文の区分の行を読む）                                                                 |
 | `.github/workflows/change-class.yml`・`scripts/check-change-class.ts`                     | PR の区分を読み、人の承認を待たずにマージしてよいかをチェック `change-class` に書く（判定は `src/flow/core/change-class.ts`）                             |
 | `.github/workflows/deploy.yml`・`deploy-worker.yml`                                       | 配りのワークフロー（版を出したときと手の起動で全 Worker に配る。マイグレーションは人の承認の後に当てる。`docs/runbooks/deploy.md`）                       |
+| `scripts/deploy-failure.ts`・`.github/workflows/deploy-fixed.yml`                         | 落ちた配りの Issue を作る・直って閉じたら配り直しを持ち主に頼む（`docs/runbooks/deploy.md` の「落ちたとき」）                                             |
 | `scripts/render-wrangler-config.ts`・`scripts/deploy-lookups.ts`                          | 配りの設定のファイル（commit しない）を、`wrangler.jsonc` と環境変数から作る。置いていない値は Cloudflare から引く                                        |
 | `scripts/tag-resources.ts`                                                                | 配った物（Worker・キュー・D1）に Cloudflare のタグを付ける（付けられなくても配りは止めない）                                                              |
 | `src/index.ts`                                                                            | Worker の入り口                                                                                                                                           |
@@ -51,6 +52,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `src/dispatch/routine.ts`                                                                 | `POST /claim`・`POST /done`                                                                                                                               |
 | `src/dispatch/issue-label.ts`・`src/dispatch/claude.ts`                                   | 作られた Issue の見立てのラベルを Claude API で選んで付ける（キーは管理画面で登録。`docs/design/worker.md` の「Issue のラベル付け」）                     |
 | `src/dispatch/stale-session.ts`                                                           | 止まった会話の印（`state:working`）を外す（判定は `src/github/core/stale-session.ts`。`docs/design/director.md` の「毎時の突き合わせ」）                  |
+| `src/dispatch/working-assignee.ts`                                                        | 作業中（`state:working`）なのに担当者が空の Issue に、担当者を入れる（決まりは `docs/design/routines.md` の「回の持ち主の決め方」）                       |
 | `src/github/observe.ts`                                                                   | 1 つの Issue の今の姿を GitHub から読む                                                                                                                   |
 | `src/flow/core/split.ts`・`src/dispatch/split-propose.ts`・`split-issue.ts`               | 大きい Issue を分ける案と、認めた後に子の Issue を作るところ（`docs/design/director.md` の「大きい Issue の分割」）                                       |
 | `console/src/`・`console/vite.config.ts`                                                  | 管理画面の画面（TanStack Start と shadcn/ui。`docs/design/console.md`）と、Worker の入り口（`server.ts`）                                                 |
@@ -71,6 +73,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `scripts/console-demo.ts`・`scripts/console-demo-data.ts`                                 | 見本のデータで動く管理画面（`docs/design/console.md`）                                                                                                    |
 | `scripts/annotations.ts`・`scripts/node-test-annotations.ts`                              | CI で落ちた場所を PR に出す注釈（Fallow・Qlty・node:test。整形・dependency-cruiser・gitleaks は検査の名前だけ）                                           |
 | `scripts/compare-guides.ts`・`scripts/guide-trial/`                                       | 手順書の 2 つの版を、過去の Issue の見本で流して比べる（人が頼んだときだけ流す。`docs/results/compare-guides.md`）                                        |
+| `scripts/merge-protections.ts`・`src/github/core/merge-protections.ts`                    | 既定のブランチの `.mergify.yml` の決まりを PR に当て、commit status に書く（Mergify の無いリポジトリでも使う。`docs/design/merge-protections.md`）        |
 | `socket.yml`                                                                              | Socket for GitHub の設定（必須チェックの PR Alerts をダッシュボードで切らせない。どれで落とすかはダッシュボードの Policies）                              |
 | `sgconfig.yml`・`ast-grep/`                                                               | AGENTS.md の決まりを構文木で確かめる規則（`rules/`）と、その見本（`rule-tests/`）                                                                         |
 | `scripts/changed-workflows.ts`                                                            | `.github/` を変えたときだけ、CI と同じ zizmor を push の前に流す                                                                                          |
@@ -80,7 +83,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `test/console/`・`test/built/`                                                            | 管理画面の画面のテスト（jsdom）と、組み立てた Worker のテスト（CSP・静的なファイル）                                                                      |
 | `test/worker/`                                                                            | Worker のテスト（Vitest。`support/` は偽の `/fire`・偽の GitHub・壊す試験の台）                                                                           |
 | `docs/design/`                                                                            | 決めた理由                                                                                                                                                |
-| `docs/runbooks/`                                                                          | 人の手順（配り・live と影・リポジトリを足す・Worker を寄せる・Webhook を App に寄せる・アカウントを移す・Slack・Axiom・Fallow・ダッシュボード・管理画面） |
+| `docs/runbooks/`                                                                          | 人の手順（配り・live と影・リポジトリを足す・Worker を寄せる・Webhook を App に寄せる・アカウントを移す・Slack・Axiom・Fallow・Issue との結び・管理画面） |
 | `docs/results/`                                                                           | 試しの記録                                                                                                                                                |
 | `docs/routine/prompt.md`                                                                  | Routine に貼る指示文                                                                                                                                      |
 | `docs/jobs/`                                                                              | Routine の仕事ごとの手順（指示文がこのパスを読むので動かさない。仕事を足すときはここ）                                                                    |
@@ -91,6 +94,7 @@ CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを�
 | `.pullfrog/review.md`                                                                     | Pullfrog のレビューの基準                                                                                                                                 |
 | `.claude/agents/`                                                                         | push の前のレビュー役の定義（基準は `.pullfrog/review.md`）                                                                                               |
 | `.claude/skills/`                                                                         | エージェントの skill（`gh skill install` で入れたもの。手で直さず、`gh skill update` で上げる）                                                           |
+| `.claude-plugin/marketplace.json`・`.claude/hooks/factory-pull/`                          | どのリポジトリでも bot の名前で PR を作るプラグインと、その配布元の定義（`docs/runbooks/setup.md`）                                                       |
 | `.dependency-cruiser.cjs`                                                                 | モジュールの向きの規則（向きの表・外へ見せる殻・core の純粋さ・director は contract.ts だけ・循環・孤立）と、型だけの名指しの例外                         |
 
 ## 決まり

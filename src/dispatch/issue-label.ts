@@ -1,23 +1,13 @@
-import type Anthropic from "@anthropic-ai/sdk";
-
 import { isPaused, isShadow } from "../director/contract.ts";
-import { withInstructions } from "../flow/core/assess-guide.ts";
 import type { Assessment } from "../flow/core/assessment.ts";
-import { ASSESS_GUIDE } from "../flow/guides.ts";
 import { isIssueLabelRequest } from "../github/core/issue-label-request.ts";
-import { readToken } from "../github/read-token.ts";
-import { labelInstructionsOf } from "../repository/label-instructions.ts";
 import { claudeClient, claudeRetryAfter, claudeStatus } from "./claude.ts";
 import {
   claudeFailure,
   hasEveryKind,
   isFinished,
   ISSUE_LABEL_MAX_ATTEMPTS,
-  LABEL_ANSWER_SCHEMA,
-  labelAnswer,
-  labelInstructions,
   labelList,
-  labelQuestion,
   labelRetryDelay,
   type LabelRunResult,
   type LabelSettings,
@@ -30,12 +20,19 @@ import {
 import { defaultDeps, type Deps } from "./deps.ts";
 import { githubCall, writeClient, writeTokenFor } from "./github-call.ts";
 import { noteLabelRun, readLabelRun, takeCall } from "./issue-label-store.ts";
+import {
+  accountOf,
+  askLabels,
+  assessmentIn,
+  fetchIssue,
+  labelGuideOf,
+  type LabelReply,
+  usedBy,
+} from "./label-ask.ts";
 import { claudeKeyOf } from "./stored-claude-key.ts";
 import { REPOSITORY } from "./write.ts";
 
 const CLAUDE_TIMEOUT_MS = 120_000;
-/** 考えた分もここに入るので、答え（3 つのラベル）の長さより大きく取る */
-const MAX_TOKENS = 16_000;
 
 type Run = { env: Env; d: Deps; issue: number; attempts: number; settings: LabelSettings };
 
@@ -66,62 +63,16 @@ async function githubStop(
   return await finish(run, "gave-up", status);
 }
 
-/** 影では書くトークンを置いていないことがあるので、読むトークンで読む */
 async function readIssue(run: Run): Promise<Step<OpenIssue | null>> {
-  const { env, d } = run;
-  const token = (await readToken(env, d.fetch, d.now())) ?? (await writeTokenFor(env, d, "issue"));
-  if (token === undefined) throw new Error("GitHub を読むトークンがありません");
-  const { client, repo } = writeClient(env, token, d);
-  const call = await githubCall(
-    d,
-    () =>
-      client.request("GET /repos/{owner}/{repo}/issues/{issue_number}", {
-        ...repo,
-        issue_number: run.issue,
-      }),
-    run.attempts,
-  );
+  const call = await fetchIssue(run.env, run.d, run.issue, run.attempts);
   const stop = await githubStop(run, call);
   return stop === null ? { value: openIssueOf(call.body) } : { stop };
 }
 
-/**
- * 断られた問いは、API の側で別のモデルに回す（脆弱性の報告のような Issue で断られることがある）。
- * Haiku はこれを受けない
- */
-const fallbacksFor = (model: string) =>
-  model.startsWith("claude-haiku-")
-    ? {}
-    : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const };
-
-const ask = (client: Anthropic, model: string, guide: string, issue: OpenIssue) =>
-  client.beta.messages.create({
-    model,
-    max_tokens: MAX_TOKENS,
-    ...fallbacksFor(model),
-    output_config: {
-      effort: "medium",
-      format: { type: "json_schema", schema: LABEL_ANSWER_SCHEMA },
-    },
-    system: labelInstructions(guide),
-    messages: [{ role: "user", content: labelQuestion(issue) }],
-  });
-
-type Answer = Awaited<ReturnType<typeof ask>>;
-
-/** 断ったモデルが途中まで書いた文字は、`fallback` の前に残りうる。読むのは、最後に答えたモデルの分だけ */
-function finalText(content: Answer["content"]): string {
-  const last = content.slice(content.findLastIndex((block) => block.type === "fallback") + 1);
-  return last.map((block) => (block.type === "text" ? block.text : "")).join("");
-}
-
 /** 使える答えなら、選んだものを残してから返す（GitHub に書けずに受け直しても、もう一度は聞かない） */
-async function keepAnswer(run: Run, answer: Answer): Promise<Step<Assessment>> {
-  const used = {
-    model: answer.model,
-    usage: { input: answer.usage.input_tokens, output: answer.usage.output_tokens },
-  };
-  const chosen = answer.stop_reason === "end_turn" ? labelAnswer(finalText(answer.content)) : null;
+async function keepAnswer(run: Run, answer: LabelReply): Promise<Step<Assessment>> {
+  const used = usedBy(answer);
+  const chosen = assessmentIn(answer);
   if (chosen !== null) {
     await note(run, { result: "chosen", labels: labelList(chosen), ...used });
     return { value: chosen };
@@ -140,19 +91,18 @@ async function keepAnswer(run: Run, answer: Answer): Promise<Step<Assessment>> {
 async function choose(run: Run, apiKey: string, issue: OpenIssue): Promise<Step<Assessment>> {
   const { env, d, settings } = run;
   // 読めなかった回を、呼んだ回数に数えない
-  const guide = withInstructions(ASSESS_GUIDE, await labelInstructionsOf(env));
+  const guide = await labelGuideOf(env);
   if (!(await takeCall(env, { issue: run.issue, now: d.now() }, settings))) {
     console.warn("Issue のラベル付けの、24 時間の上限に達しました", run.issue);
     return { stop: await finish(run, "over-limit") };
   }
-  let answer: Answer;
+  let answer: LabelReply;
   try {
-    answer = await ask(
-      claudeClient(apiKey, d.fetch, CLAUDE_TIMEOUT_MS),
-      settings.model,
+    answer = await askLabels(claudeClient(apiKey, d.fetch, CLAUDE_TIMEOUT_MS), {
+      model: settings.model,
       guide,
       issue,
-    );
+    });
   } catch (error) {
     const status = claudeStatus(error);
     const result = claudeFailure(status);
@@ -206,8 +156,6 @@ async function decide(run: Run, apiKey: string, started: boolean): Promise<Step<
   }
   return choose(run, apiKey, issue.value);
 }
-
-const accountOf = (env: Env): string => (env.GITHUB_REPOSITORY.split("/")[0] ?? "").toLowerCase();
 
 async function labelIssue(run: Run): Promise<Stop> {
   const before = await readLabelRun(run.env, run.issue);

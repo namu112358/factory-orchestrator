@@ -32,6 +32,22 @@ export const ASSESS_LABELS: readonly AssessLabel[] = ASSESSED_KINDS.flatMap(
 const isAssessLabel = (name: string): name is AssessLabel =>
   (ASSESS_LABELS as readonly string[]).includes(name);
 
+const heavier = (kind: "risk" | "effort", a: AssessLabel, b: AssessLabel): AssessLabel => {
+  const rank = (name: AssessLabel): number =>
+    FLOW.triage.find((t) => t.kind === kind && t.name === name)?.rank ?? -1;
+  return rank(b) > rank(a) ? b : a;
+};
+
+/** 危険度と手間は重いほう。優先度は重さでなく順番なので、リファインメントのまま */
+export const heavierOf = (refined: Assessment, opinion: Assessment): Assessment => ({
+  risk: heavier("risk", refined.risk, opinion.risk),
+  effort: heavier("effort", refined.effort, opinion.effort),
+  priority: refined.priority,
+});
+
+export const sameAssessment = (a: Assessment, b: Assessment): boolean =>
+  encodeAssessment(a) === encodeAssessment(b);
+
 /** 見立てが要る終わり方か */
 export const needsAssessment = (outcome: DoneOutcome): boolean =>
   outcome === "refined" || outcome === "refined-interactive";

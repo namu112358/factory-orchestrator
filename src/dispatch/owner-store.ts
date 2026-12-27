@@ -21,6 +21,9 @@ type AssignRecord = {
   shadow: false;
 };
 
+/** marker: 着手の札を最後に付けた人。runOwner: 今の回の持ち主（OwnerStore の runOwner） */
+export type IssueOwners = { marker: string | null; runOwner: string | null };
+
 /** オーケストレーターが渡すもの */
 export type OwnerStoreHost = {
   /** オーケストレーターの数える包み */
@@ -124,8 +127,8 @@ export class OwnerStore {
     });
   }
 
-  lastMarker(issue: number): string | null {
-    return this.loadOwner(issue)?.markedBy ?? null;
+  of(issue: number): IssueOwners {
+    return { marker: this.loadOwner(issue)?.markedBy ?? null, runOwner: this.runOwner(issue) };
   }
 
   /** 今の持ち主（札を付けた人 → 担当者 → 作った人。分からなければ null） */

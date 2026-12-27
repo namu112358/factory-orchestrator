@@ -118,17 +118,15 @@ export const fires = (p: Plan) => p.actions.filter((a) => a.type === "fire");
 export const firstOf = <K extends PlanAction["type"]>(p: Plan, type: K) =>
   p.actions.find((a): a is Extract<PlanAction, { type: K }> => a.type === type);
 
-/** plan のすることのうち、GitHub への書き込みを当てた後の姿（ラベル・ステータス・Ready） */
+/** plan のすることのうち、GitHub への書き込みを当てた後の姿（ラベル・Ready） */
 export function afterWrites(o: Observed, p: Plan): Observed {
   let labels = [...o.labels];
-  let status = o.status;
   let ready = false;
   for (const a of p.actions) {
     if (a.type === "labels") labels = [...labels.filter((l) => !a.remove.includes(l)), ...a.add];
-    if (a.type === "status") status = { name: a.name, category: a.category };
     if (a.type === "ready") ready = true;
   }
-  return { ...o, labels, status, pull: ready && o.pull ? { ...o.pull, draft: false } : o.pull };
+  return { ...o, labels, pull: ready && o.pull ? { ...o.pull, draft: false } : o.pull };
 }
 
 /** ラベルを書き終えた時刻も、now にする */

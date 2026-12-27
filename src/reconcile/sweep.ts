@@ -3,6 +3,10 @@ import { autoRefinable } from "../flow/core/triage.ts";
 import { mainCiIssues } from "../github/core/main-ci-request.ts";
 import type { ParentReopenRequest } from "../github/core/parent-issue.ts";
 import { staleSessionRequests, type StaleSessionRequest } from "../github/core/stale-session.ts";
+import {
+  workingAssigneeRequests,
+  type WorkingAssigneeRequest,
+} from "../github/core/working-assignee.ts";
 import { readToken } from "../github/read-token.ts";
 import { GithubApiError, GithubReader, type RunStatus } from "../github/reader.ts";
 import { repositoryOf } from "../repository/repository.ts";
@@ -145,6 +149,8 @@ export async function githubConfig(
   return { token, repository };
 }
 
+export type IssueFix = ParentReopenRequest | StaleSessionRequest | WorkingAssigneeRequest;
+
 /** sweep に台帳の Issue は入らない（積む側のオーケストレーターの planSweep が足す） */
 export type SweepRead = {
   status: RunStatus;
@@ -158,8 +164,8 @@ export type SweepRead = {
   issueLabels?: IssueView[];
   /** GitHub を読めた回だけ。土台の CI の落ちで自動で作った、開いている Issue */
   mainCiIssues?: number[];
-  /** GitHub を読めた回だけ。親を開け直してよいかの確かめ（親ごとに 1 つ）と、止まった会話の印を外す頼み */
-  issueFixes?: (ParentReopenRequest | StaleSessionRequest)[];
+  /** GitHub を読めた回だけ。親を開け直してよいかの確かめ（親ごとに 1 つ）・止まった会話の印を外す頼み・作業中の Issue に担当者を入れる頼み */
+  issueFixes?: IssueFix[];
 };
 
 const joined = (a: string, b: string | null) => (b === null ? a : `${a}。${b}`);
@@ -208,6 +214,11 @@ export async function readSweep(
     issueMeta: extras.metas,
     issueLabels: issues,
     mainCiIssues: extras.mainCi,
-    issueFixes: [...parentReopenRequests(extras.rows), ...staleSessionRequests(extras.rows, now)],
+    // 担当者を入れると Issue の動いた時刻が進み、止まった会話に見えなくなるので、印を外す頼みを先に積む
+    issueFixes: [
+      ...parentReopenRequests(extras.rows),
+      ...staleSessionRequests(extras.rows, now),
+      ...workingAssigneeRequests(extras.rows),
+    ],
   };
 }

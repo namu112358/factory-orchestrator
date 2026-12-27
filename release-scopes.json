@@ -44,14 +44,8 @@
       "scope": "telemetry",
       "heading": "観測",
       "emoji": "📈",
-      "description": "Axiom・/state・/health・盤面・ダッシュボード・実行時カバレッジ",
-      "paths": [
-        "src/telemetry/**",
-        "scripts/dashboard.ts",
-        "scripts/collect-dashboard.ts",
-        "scripts/instrument-coverage.ts",
-        "scripts/bundled-packages.ts"
-      ]
+      "description": "Axiom・/state・/health・盤面・実行時カバレッジ",
+      "paths": ["src/telemetry/**", "scripts/instrument-coverage.ts", "scripts/bundled-packages.ts"]
     },
     {
       "scope": "d1",
@@ -77,7 +71,7 @@
       "heading": "GitHub の読み書き",
       "emoji": "🐙",
       "description": "GitHub の今の姿を読む・GitHub へ書く",
-      "paths": ["src/github/**"]
+      "paths": ["src/github/**", "scripts/merge-protections.ts"]
     },
     {
       "scope": "repository",
@@ -104,8 +98,10 @@
         "wrangler.jsonc",
         ".github/workflows/deploy.yml",
         ".github/workflows/deploy-worker.yml",
+        ".github/workflows/deploy-fixed.yml",
         "src/repository/core/env-names.ts",
         "scripts/deploy-lookups.ts",
+        "scripts/deploy-failure.ts",
         "scripts/tag-resources.ts",
         "scripts/render-wrangler-config.ts",
         "scripts/check-worker-values.ts",
