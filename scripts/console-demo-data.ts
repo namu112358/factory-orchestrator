@@ -13,6 +13,8 @@ const REPOSITORIES = ["acme/app", "acme/website", "acme/legacy"];
 /** 左上の切り替えから、もう 1 つの App でログインして足すアカウント */
 export const DEMO_SECOND = "demo-second";
 
+const DEMO_WORKER = "https://demo.example";
+
 export type Row = readonly [sql: string, ...values: (string | number | null)[]];
 
 const port = (repository: string, kind: string, tail: string, keyId: string): Row => [
@@ -82,6 +84,7 @@ const facts = (now: number): Row => [
     claim_key: true,
     otlp_key: true,
     port_key: true,
+    url: DEMO_WORKER,
     limits: {},
   }),
   now,
@@ -201,6 +204,73 @@ const results = (now: number): Row[] => [
   ...merged(45, now - 2 * DAY),
 ];
 
+const deployed = (at: number, version: string): Row => [
+  "INSERT INTO deploys (worker, deployed_at, version, sha, guides) VALUES (?, ?, ?, ?, '1')",
+  DEMO_WORKER,
+  at,
+  version,
+  version.repeat(40),
+];
+
+/** ダッシュボードの PR。後の PR ほど、AI だけで作ったものが増え、突き返しが減る */
+const fact = (n: number, now: number): Row[] => {
+  const wobble = (n * 7) % 11;
+  const at = now - (55 - n * 0.6) * DAY;
+  const pr = 1000 + n;
+  const alone = wobble < n / 12;
+  const [review, sonar] = [wobble % 3 === 0 && n < 70 ? 1 : 0, wobble === 5 ? 1 : 0];
+  return [
+    [
+      `INSERT INTO pull_facts (repository, pr, merged_at, by_person, first_commit_at, review_failed,
+         sonar_failed, returned) VALUES ('acme/website', ?, ?, ?, ?, ?, ?, ?)`,
+      pr,
+      at,
+      !alone && n % 4 === 0 ? 1 : 0,
+      at - (40 + wobble * 25) * 60_000,
+      review,
+      sonar,
+      Math.max(review, sonar),
+    ],
+    [
+      `INSERT INTO pull_requests (repository, pr, issue, author, opened_at, merged_at)
+       VALUES ('acme/website', ?1, ?1, 'demo-user', ?2, ?2)`,
+      pr,
+      at,
+    ],
+    ...(alone
+      ? ([
+          [
+            `INSERT INTO runs (repository, issue, run, job, claimed_at)
+             VALUES ('acme/website', ?, 1, 'implement', ?)`,
+            pr,
+            at - (30 + wobble * 10) * 60_000,
+          ],
+          [
+            `INSERT INTO pr_revisions (repository, pr, sha, seq, issue, run, first_seen_at)
+             VALUES ('acme/website', ?1, 'demo', 1, ?1, 1, ?2)`,
+            pr,
+            at,
+          ],
+        ] satisfies Row[])
+      : []),
+  ];
+};
+
+const dashboard = (now: number): Row[] => [
+  deployed(now - 40 * DAY, "a"),
+  deployed(now - 10 * DAY, "b"),
+  deployed(now - 3 * DAY, "c"),
+  deployed(now - 3 * DAY + 3_600_000, "d"),
+  ...Array.from({ length: 91 }, (_, n) => fact(n, now)).flat(),
+  ...[43, 44, 45].map((pr, i): Row => [
+    `INSERT INTO pull_facts (repository, pr, merged_at, by_person, first_commit_at, review_failed,
+       sonar_failed, returned) VALUES ('acme/app', ?, ?, 0, ?, 0, 0, 0)`,
+    pr,
+    now - [17, 3, 2][i]! * DAY,
+    now - [17, 3, 2][i]! * DAY - 3_600_000,
+  ]),
+];
+
 export const demoRows = (key: { keyId: string; publicJwk: string }, now: number): Row[] => [
   ...REPOSITORIES.map((repository, i): Row => [
     "INSERT INTO repositories (repository, mode, settings, updated_at) VALUES (?, ?, ?, ?)",
@@ -236,6 +306,7 @@ export const demoRows = (key: { keyId: string; publicJwk: string }, now: number)
   modeChange("paused", "live", 2),
   snapshot(now),
   ...results(now),
+  ...dashboard(now),
   [
     `INSERT INTO github_events (delivery_id, event, action, issue, label, sender, received_at, repository)
      VALUES ('demo-label', 'issues', 'labeled', 21, 'risk:low', 'pullfrog[bot]', ?, 'acme/app')`,
