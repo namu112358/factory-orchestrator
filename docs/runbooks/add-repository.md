@@ -61,7 +61,7 @@ Webhook を GitHub App で受けている Worker（[app-webhook.md](app-webhook.
    3. 各 Routine の指示文を、[prompt.md](../routine/prompt.md) の今の版に貼り替える。
    4. Routine の環境を、頭の無い 1 つにまとめる。
 
-5. **確かめる**: `GET /state`・`GET /board` に頭（`/r/example-owner/example-repo`）を付けると、そのリポジトリのオーケストレーターを読みます。影の確かめ方は [shadow.md](shadow.md) の「配って確かめる」です。
+5. **確かめる**: `GET /state` に頭（`/r/example-owner/example-repo`）を付けると、そのリポジトリのオーケストレーターを読みます。影の確かめ方は [shadow.md](shadow.md) の「配って確かめる」です。
 
 6. **動かし方を書く（人。勧める）**: そのリポジトリの `AGENTS.md` に「動かし方」の節を置くと、AI が PR ごとに変更前と変更後を動かして証拠を付けやすくなります。書くことは [verify.md](../jobs/verify.md) の「動かし方をリポジトリに書いておく」です。無くても動きますが、画面の証拠が「確かめられなかった」になりやすくなります。PR の Artifacts のタブは、見る人が GitHub の Feature preview で有効にします。
 
