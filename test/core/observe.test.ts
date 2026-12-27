@@ -459,7 +459,7 @@ describe("Issue を書いた人の信頼（Issue #783）", () => {
     }
     assert.equal(authorToAsk(issue({ login: "app[bot]", type: "Bot" }, "NONE")), null, "bot");
     assert.equal(
-      authorToAsk(issue({ login: "x", type: "User" }, "NONE", ["type:feat"])),
+      authorToAsk(issue({ login: "x", type: "User" }, "NONE", ["type:epic"])),
       null,
       "拾わない Issue",
     );

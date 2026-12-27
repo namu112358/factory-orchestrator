@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { autoPickDay, nextAutoPickDayAt } from "../../src/director/core/auto-pick.ts";
 import { initialState, selectToStart } from "../../src/director/core/gate.ts";
 import { autoSkipOf } from "../../src/director/core/next-work.ts";
 import { planSettings } from "../../src/director/core/plan-ledger.ts";
@@ -11,8 +12,8 @@ import { HOUR, ISSUE, T0, fires, ledger, observed, pull, run } from "./support/p
 
 const NOW = T0 + HOUR;
 
-describe("自動のリファインメント（next:refine の札なしに、優先度のラベルで拾う）", () => {
-  it("優先度のラベルがあり、オーケストレーターがまだ回を起こしていなければ、リファインメントの待ちにして起動する", () => {
+describe("自動のリファインメント（next:refine の札なしに拾う）", () => {
+  it("オーケストレーターがまだ回を起こしていなければ、リファインメントの待ちにして起動する", () => {
     const p = plan(ledger(), observed({ labels: ["priority:p1"] }), NOW, {
       room: true,
       autoRefine: true,
@@ -33,12 +34,16 @@ describe("自動のリファインメント（next:refine の札なしに、優�
     assert.equal(planSettings({ PLAN_AUTO_REFINE: "true" }).autoRefine, true);
   });
 
-  it("優先度のラベルが無い・拾わない危険度・人が進める Issue は拾わない", () => {
-    for (const labels of [[], ["priority:p1", "risk:critical"], ["priority:p1", LABELS.human]]) {
-      const p = plan(ledger(), observed({ labels }), NOW, { room: true, autoRefine: true });
-      assert.equal(p.job, null, labels.join(","));
-      assert.equal(fires(p).length, 0, labels.join(","));
+  it("見立ての無い Issue・範囲の外の Issue も、優先度の列で拾う。人が進める Issue は拾わない", () => {
+    const decide = (labels: string[]) =>
+      plan(ledger(), observed({ labels }), NOW, { room: true, autoRefine: true });
+    for (const labels of [[], ["priority:p1", "risk:critical"]]) {
+      const p = decide(labels);
+      assert.equal(fires(p).length, 1, labels.join(","));
+      assert.deepEqual([p.lane, p.auto], ["priority", true]);
     }
+    assert.equal(decide(["risk:minor", "effort:low"]).lane, "scope");
+    assert.equal(fires(decide(["priority:p1", LABELS.human])).length, 0);
   });
 
   it("オーケストレーターのリファインメントの後で人が合図を外した Issue は、拾い直さない", () => {
@@ -150,7 +155,22 @@ describe("自動で拾う Issue を書いた人（Issue #783）", () => {
       decide(ledger(), observed({ labels, authorTrust: "outside" }), NOW, options);
     assert.equal(outside(["priority:p1", LABELS.refine]).job, "refine");
     assert.equal(outside(["priority:p1", LABELS.refine]).autoSkip, null);
-    assert.equal(outside(["type:feat"]).autoSkip, null);
+    assert.equal(outside(["type:epic"]).autoSkip, null);
     assert.equal(outside(["priority:p1"], { room: true, autoRefine: false }).autoSkip, null);
+  });
+});
+
+describe("自動で拾う 1 日の件数", () => {
+  it("1 日は日本時間の 0 時で替わる", () => {
+    const midnight = Date.parse("2026-12-27T00:00:00+09:00");
+    assert.equal(autoPickDay(midnight), autoPickDay(midnight - 1) + 1);
+    assert.equal(nextAutoPickDayAt(midnight - 1), midnight);
+    assert.equal(nextAutoPickDayAt(midnight), midnight + 24 * HOUR);
+  });
+
+  it("上限は、置かなければ・読めなければ無し", () => {
+    assert.equal(planSettings({}).autoPickPerDay, null);
+    assert.equal(planSettings({ PLAN_AUTO_PICK_PER_DAY: "x" }).autoPickPerDay, null);
+    assert.equal(planSettings({ PLAN_AUTO_PICK_PER_DAY: "5" }).autoPickPerDay, 5);
   });
 });

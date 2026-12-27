@@ -24,7 +24,7 @@ const SMALL = {
   FIRE_HOLD_REFINE_AT: "3",
   FIRE_HOLD_IMPLEMENT_AT: "1",
   WIP_LIMIT_PER_OWNER: "9",
-  WIP_LIMIT_REFINE_PER_OWNER: "9",
+  WIP_LIMIT_REFINE_PRIORITY_PER_OWNER: "9",
 };
 
 /**
@@ -80,7 +80,12 @@ describe("起動の回数を数えて絞る", () => {
     expect(fires(f, 23806)).toHaveLength(0);
 
     expect(await f.stub.firePorts()).toEqual([
-      { port: "default", calls: 5, remaining: 1, holding: ["refine", "implement"] },
+      {
+        port: "default",
+        calls: 5,
+        remaining: 1,
+        holding: ["refine-priority", "refine-scope", "implement"],
+      },
     ]);
 
     // 1 時間たつと、呼んだ回数が幅の外へ出て、待たせた起動が出る（作業中の回は生存を知らせ続ける）
@@ -106,7 +111,7 @@ describe("起動の回数を数えて絞る", () => {
       FIRE_HOLD_REFINE_AT: "2",
       FIRE_HOLD_IMPLEMENT_AT: "1",
       WIP_LIMIT_PER_OWNER: "2",
-      WIP_LIMIT_REFINE_PER_OWNER: "9",
+      WIP_LIMIT_REFINE_PRIORITY_PER_OWNER: "9",
     };
     // 1 回め: 実装（レビュー待ちで枠を 1 つ取る）。2 回め: リファインメント。3 回め: 実装（作業中で枠を 1 つ取る。残り 1）
     await implemented(f, 23811);
