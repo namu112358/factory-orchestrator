@@ -10,6 +10,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import ignoredEvents from "../../queries/ignored-events.sql?raw";
+import { RETRY_MS } from "../../src/director/director.ts";
 import { PERMISSION_CACHE_MS } from "../../src/flow/core/rules.ts";
 import { PERMISSION_TIMEOUT_MS } from "../../src/ingest/ingest.ts";
 import { clearRecords, Factory, MIN, rows } from "./support/factory.ts";
@@ -234,6 +235,25 @@ describe("author_association で数えなかったレビューの書き手に、
     });
     expect(asked(f, "hidden-member")).toBe(1);
     await expectNoFix(f, 8110);
+  });
+
+  it("D1 に書けないときは、権限を聞いた結果も送り待ちに積み、D1 が戻ると行に入る", async () => {
+    const f = await Factory.create("live");
+    await opened(f, 8111);
+    f.github.permissions.set("hidden-member", "write");
+
+    f.workerDbDown = true;
+    f.directorDbDown = true;
+    const sent = await f.webhook(review(f, 8111, "hidden-member", "NONE", f.now + 2 * MIN));
+
+    expect(sent.status).toBe(200);
+    expect(sent.body).toEqual({ stored: true, deferred: true });
+    expect(await recorded(sent.delivery), "まだ書けていない").toBeUndefined();
+
+    f.workerDbDown = false;
+    f.directorDbDown = false;
+    await f.advance(RETRY_MS);
+    expect(await recorded(sent.delivery)).toEqual({ ignored: null, permission_check: "write" });
   });
 
   it("受け口の既定の待ち時間は、GitHub の Webhook が切れる 10 秒より短い", () => {
