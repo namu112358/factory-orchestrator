@@ -154,6 +154,7 @@ ORDER BY c.issue, c.run, e.name;
 | 5   | Routine が終わりを知らせる | D1 の `routine_dones`（`result` が `accepted`）。`GET /state` の `turn` が `outside`（PR を作った）か `human`                                                                       |
 
 - 起動から着手まで 15 分を過ぎても `routine_claims` に行が無ければ、オーケストレーターは回 2 で出し直します（`runs` の回 1 の `end_kind` が `expired`）。2 回続くと人待ち（期限切れ）になり、`state:needs-help` を書きます。
+- 宛先が合わなければ、起動したセッションの知らせで、15 分を待たずに人待ち（`fire-mismatch`）になります。口の Routine に付けたリポジトリと、環境の `FACTORY_WORKER_URL` を直してから `state:needs-help` を外します。
 - `routine_fire_attempts` の `http_status` が 401 なら、口のトークンの誤りです。
 - `result` が `fired` なのに `routine_claims` に行が無ければ、口の URL が別の Routine を指しているか、Routine の環境の `FACTORY_WORKER_URL` が起動の文の `claim_url` と合っていません（合わないと、Routine は `/claim` を呼ばずに終わる）。どちらも合っていれば、D1 の `rejected_requests` に `port` が `claim` の行が無いか（鍵の誤り）と、ネットワークの許可を見ます。
 - 集計は `queries/` の SQL で見ます（[records.md](../design/records.md) の「集計の問い合わせ」）。

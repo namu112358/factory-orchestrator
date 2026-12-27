@@ -23,6 +23,7 @@ import { vi } from "vitest";
 
 import type { FireOutcome, FireResult } from "../../../src/director/contract.ts";
 import type { Delivery, Director } from "../../../src/director/director.ts";
+import { type AssignRequest, assignRequestOf } from "../../../src/dispatch/core/assign.ts";
 import {
   type FireRequest,
   type LabelSync,
@@ -203,6 +204,7 @@ export class Factory {
     | StatusRequest
     | CommentRequest
     | UpdateBranchRequest
+    | AssignRequest
     | MainCiRequest
     | ParentIssueRequest
     | ParentReopenRequest
@@ -284,6 +286,8 @@ export class Factory {
                 ...common,
                 body: updateBranchRequestOf(a),
               });
+            else if (a.type === "assign")
+              this.statusQueue.push({ ...common, body: assignRequestOf(a) });
             else if (a.type === "comment")
               this.statusQueue.push({
                 ...common,

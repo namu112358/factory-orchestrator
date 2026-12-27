@@ -135,6 +135,7 @@ const signalled = (f: LabelFlags): boolean => f.refine || f.implement;
 const UNLOCKS: Readonly<Record<WaitReason, ((row: WaitRow, now: Now) => boolean) | null>> = {
   expired: (_, n) => passed(n.pull),
   "fire-failed": (_, n) => passed(n.pull),
+  "fire-mismatch": (_, n) => passed(n.pull),
   "routine-failed": (_, n) => passed(n.pull),
   "check-halted": (_, n) => passed(n.pull),
   "fix-limit": (row, n) => passed(n.pull) || headChanged(row, n.pull),
@@ -578,6 +579,10 @@ function derive(ledger: Ledger, obs: Observed, now: number, autoRefine: boolean)
   return result({ phase: "human-driven" });
 }
 
+/** 起こし直した回数。宛先違いで断られた回は、着手していないので数えない（人が解いてからも動かなければ、もう一度起こす） */
+const rereviewed = (onHead: readonly RunRow[]): number =>
+  onHead.filter((r) => r.job === "rereview" && r.end !== "fire-mismatch").length;
+
 function pullPhase(
   runs: readonly RunRow[],
   waits: readonly WaitRow[],
@@ -616,8 +621,7 @@ function pullPhase(
     ) ?? now;
   const due = lastMove + OUTSIDE_DEADLINE_MS;
   if (now < due) return { phase: "review-wait", nextAt: due };
-  const rereviews = onHead.filter((r) => r.job === "rereview").length;
-  if (rereviews + 1 >= MAX_EXPIRED || pull.review.state === "success") {
+  if (rereviewed(onHead) + 1 >= MAX_EXPIRED || pull.review.state === "success") {
     return raise("expired", null, head) ?? { phase: "review-wait" };
   }
   return { phase: "review-wait", reissue: "rereview", nextAt: now + OUTSIDE_DEADLINE_MS };

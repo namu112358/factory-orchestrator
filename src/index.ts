@@ -2,6 +2,7 @@ import { readRowids } from "./d1/d1-usage.ts";
 import { handleFireBatch } from "./dispatch/fire.ts";
 import { handleGithubSyncBatch } from "./dispatch/github-sync.ts";
 import { handleIssueLabelBatch } from "./dispatch/issue-label.ts";
+import { handleRefuse } from "./dispatch/refuse.ts";
 import { handleClaim, handleDone, handleOwner } from "./dispatch/routine.ts";
 import { handleSessionPull } from "./dispatch/session-pull.ts";
 import { recheckStoredApp, withStoredApp } from "./dispatch/stored-app.ts";
@@ -9,11 +10,16 @@ import { publishToConsole } from "./dispatch/stored-ports.ts";
 import { otherAccountCheck } from "./github/other-account.ts";
 import { forwardPendingSafely } from "./ingest/forward.ts";
 import { handleGithub, handleSignal } from "./ingest/ingest.ts";
-import { recordRejection, reject, rejectJson } from "./ingest/rejection.ts";
+import { recordRejection, registryUnavailable, reject, rejectJson } from "./ingest/rejection.ts";
 import { recordReconcile, runReconcile } from "./reconcile/reconcile.ts";
 import { queueKind } from "./repository/core/queues.ts";
 import { scopedRoute } from "./repository/core/registry.ts";
-import { eachWatched, lookupScope, repositoryOfMessage } from "./repository/scope.ts";
+import {
+  eachWatched,
+  lookupScope,
+  repositoryOfMessage,
+  scopeOfPrefix,
+} from "./repository/scope.ts";
 import { handleSlackPress, handleSlackRequest } from "./slack/slack-action.ts";
 import { handleSlackBatch, runDigest } from "./slack/slack.ts";
 import { handleBoard } from "./telemetry/board.ts";
@@ -57,6 +63,8 @@ const ROUTES: Record<string, Route> = {
   "/board": { method: "GET", handle: handleBoard },
   "/claim": { method: "POST", handle: handleClaim },
   "/done": { method: "POST", handle: (request, env) => handleDone(request, env) },
+  // どのリポジトリの回かは、本文の claim_url で決める（送るのは、宛先の合わない環境のセッション）
+  "/refuse": { method: "POST", handle: handleRefuse, unscoped: true },
   "/owner": { method: "POST", handle: handleOwner },
   "/pull": { method: "POST", handle: (request, env) => handleSessionPull(request, env) },
   "/slack": {
@@ -71,18 +79,11 @@ const ROUTES: Record<string, Route> = {
 
 const notFound = () => rejectJson("見つかりません", 404, "not-found");
 
-/**
- * その呼び出しのリポジトリの環境変数。パスの頭（`/r/<owner>/<name>`）のリポジトリが台帳に無ければ、知らないパスと同じに断る。
- * 頭の無い呼び出しは環境変数のリポジトリのもので、台帳を読めなくても Worker の環境変数で受ける
- */
+/** パスの頭（`/r/<owner>/<name>`）のリポジトリが台帳に無ければ、知らないパスと同じに断る */
 async function scopeOfRoute(env: Env, repository: string | null): Promise<Env | Response> {
-  const own = env.GITHUB_REPOSITORY.trim();
-  if (repository === null && own === "") return env;
-  const found = await lookupScope(env, repository ?? own);
-  if (found.env !== null) return found.env;
-  if (repository === null) return env;
-  if (!found.unavailable) return notFound();
-  return Response.json({ error: "リポジトリの台帳を読めませんでした" }, { status: 503 });
+  const scoped = await scopeOfPrefix(env, repository);
+  if (scoped === "unknown") return notFound();
+  return scoped === "unavailable" ? registryUnavailable() : scoped;
 }
 
 type Answer = { response: Response; env: Env; path: string };

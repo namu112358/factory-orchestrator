@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 
 import {
   EMPTY_OWNER,
+  handoffOf,
   login,
   noteOwner,
   ownerOf,
@@ -49,7 +50,11 @@ describe("peopleOf（Issue の出来事の人）", () => {
   it("next:implement・next:refine を付けた出来事は、札を付けたもの", () => {
     for (const label of ["next:implement", "next:refine"]) {
       const p = peopleOf("issues", issuePayload("labeled", { label, author: "dev-c" }));
-      assert.deepEqual(p, { sender: "dev-a", assignee: null, author: "dev-c", mark: true }, label);
+      assert.deepEqual(
+        p,
+        { sender: "dev-a", assignee: null, author: "dev-c", mark: true, assignees: [] },
+        label,
+      );
     }
   });
 
@@ -76,11 +81,17 @@ describe("peopleOf（Issue の出来事の人）", () => {
       issuePayload("labeled", {
         label: "next:implement",
         sender: "helper[bot]",
-        assignees: ["dev-d", "dev-e"],
+        assignees: ["dev-d", "helper[bot]"],
         author: "-bad-",
       }),
     );
-    assert.deepEqual(p, { sender: null, assignee: "dev-d", author: null, mark: true });
+    assert.deepEqual(p, {
+      sender: null,
+      assignee: "dev-d",
+      author: null,
+      mark: true,
+      assignees: ["dev-d", "helper[bot]"],
+    });
     assert.equal(peopleOf("pull_request", issuePayload("opened")), null);
     assert.equal(login("someone[bot]"), null);
     assert.equal(login("Dev-A"), "Dev-A");
@@ -121,5 +132,45 @@ describe("ownerOf・noteOwner（持ち主の決め方）", () => {
     assert.equal(r.author, "dev-c");
     assert.equal(r.assignee, null);
     assert.deepEqual(ownerOf(r), { login: "dev-c", source: "author" });
+  });
+});
+
+describe("handoffOf（着手の札を付けた人に担当者を替える）", () => {
+  const marked = (o: Partial<People> = {}) =>
+    people({ sender: "dev-a", mark: true, assignees: ["dev-d"], ...o });
+
+  it("担当者でない人が付けたら、その人に替える。担当者がいなくても、その人にする", () => {
+    assert.deepEqual(handoffOf(EMPTY_OWNER, marked(), T, null), {
+      login: "dev-a",
+      from: ["dev-d"],
+    });
+    assert.deepEqual(handoffOf(EMPTY_OWNER, marked({ assignees: [] }), T, null), {
+      login: "dev-a",
+      from: [],
+    });
+  });
+
+  it("もう担当者の人・bot・札でない出来事・担当者の載っていない出来事では替えない", () => {
+    const still: [string, People][] = [
+      ["担当者（大文字と小文字は区別しない）", marked({ assignees: ["dev-d", "Dev-A"] })],
+      ["bot", marked({ sender: null })],
+      ["札でない", marked({ mark: false })],
+      ["前の版の出来事", people({ sender: "dev-a", mark: true })],
+    ];
+    for (const [name, p] of still) assert.equal(handoffOf(EMPTY_OWNER, p, T, null), null, name);
+  });
+
+  it("オーケストレーターが着手の札を書いた時刻に近い札では替えない。離れていれば替える", () => {
+    for (const near of [T - 3 * MIN, T, T + 3 * MIN])
+      assert.equal(handoffOf(EMPTY_OWNER, marked(), T, near), null);
+    for (const far of [T - 3 * MIN - 1, T + 3 * MIN + 1])
+      assert.equal(handoffOf(EMPTY_OWNER, marked(), T, far)?.login, "dev-a");
+  });
+
+  it("前に札を付けた人も外してよい。遅れて届いた古い札では替えない", () => {
+    const record = { ...EMPTY_OWNER, markedBy: "dev-b", markedAt: T };
+    assert.deepEqual(handoffOf(record, marked(), T, null)?.from, ["dev-d", "dev-b"]);
+    assert.deepEqual(handoffOf(record, marked({ assignees: ["DEV-B"] }), T, null)?.from, ["DEV-B"]);
+    assert.equal(handoffOf(record, marked(), T - 1, null), null);
   });
 });

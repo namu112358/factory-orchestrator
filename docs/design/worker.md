@@ -126,6 +126,7 @@ Issue が作られると、受け口がラベル付けのキュー（`routines-m
 | `POST /claim` | `X-Factory-Claim-Token: <札>`（起動の文の `claim_token`）。移す間は、札が無ければ `X-Factory-Claim-Key: <鍵>`（`ROUTINE_CLAIM_KEY`） | `{ "issue": 7, "run": 2, "session_id": "<任意>" }` |
 | `POST /done`  | `X-Factory-Done-Token: <合言葉>`（`/claim` が返した `token`）                                                                        | `{ "issue": 7, "run": 2, "outcome": "..." }`       |
 
+- `POST /refuse` は、宛先が合わずに回を取らなかったセッションが知らせる口です（鍵は受けない。[routines.md](routines.md) の「起動の口の宛先が合わないとき」）。
 - 3 つの口（`/claim`・`/done`・`/signal`）は、口ごとのヘッダがあれば、それだけで通す・断るを決めます。無いときだけ `Authorization: Bearer` を見ます。クラウドの環境では、ネットワークの秘密の値を置いたホストへの `Authorization` を、プロキシが OTLP の鍵で上書きするので、Routine のセッションとフックは口ごとのヘッダで送ります（`Authorization` に別の口の鍵が入っていても、口のヘッダだけで決まる）。
 - `/claim` の `session_id` は任意です（Routine のセッションの ID。英数字と `_`・`-`・`.`・`:` の 200 文字まで。形が合わなければ 400）。`routine_claims.session_id` に残し、OpenTelemetry の記録（`otel_events.session_id`）を Issue と回に結ぶのに使います。
 

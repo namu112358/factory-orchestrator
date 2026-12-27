@@ -6,6 +6,7 @@ import { type SlotKind, slotKindOf } from "../dispatch/core/slot.ts";
 import type { IssueState, Job, RefineLane, Turn } from "../flow/core/types.ts";
 import type { CurrentRun } from "../github/core/pulls.ts";
 import { type QueueStats, queueStats } from "../slack/core/slack.ts";
+import type { BoardSnapshot } from "../telemetry/core/board.ts";
 import { initialState } from "./core/gate.ts";
 import { awaitingFire, heldByAi, lastRun, ownerOfRun, waiting } from "./core/plan-ledger.ts";
 import { gateWork } from "./core/plan.ts";
@@ -116,6 +117,23 @@ export function gateInputs(
     [issue, host.currentOwner(issue)],
   ]);
   return { others, owners };
+}
+
+/** `GET /board` に要る値。持ち主は、待ちは今の持ち主・ほかは回の持ち主（枠の数えと同じ選び方） */
+export function boardOf(
+  planner: { views(): PlanView[]; readsInHour(now: number): BoardSnapshot["reads"] },
+  owners: Pick<GateHost, "currentOwner" | "runOwner">,
+  limits: BoardSnapshot["limits"],
+  now: number,
+): BoardSnapshot {
+  return {
+    rows: planner.views().map((v) => ({
+      ...v,
+      owner: v.turn === "waiting" ? owners.currentOwner(v.issue) : owners.runOwner(v.issue),
+    })),
+    reads: planner.readsInHour(now),
+    limits,
+  };
 }
 
 /**

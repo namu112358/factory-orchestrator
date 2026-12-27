@@ -32,7 +32,11 @@ type Setting = { mode: string; autoRefine: boolean };
 type Why = { reason: string; todo: string };
 
 /** 起動しないリポジトリでは、起動できなかった・期限が切れたという人待ちも、起動していないだけのもの */
-const NOT_STARTED: ReadonlySet<string | null> = new Set(["fire-failed", "expired"]);
+const NOT_STARTED: ReadonlySet<string | null> = new Set([
+  "fire-failed",
+  "fire-mismatch",
+  "expired",
+]);
 
 const PAUSED_WHY: Why = {
   reason: "リポジトリを止めている",

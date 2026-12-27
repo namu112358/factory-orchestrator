@@ -132,6 +132,7 @@ describe("台帳に載った Issue", () => {
       for (const over of [
         { phase: "implementing" },
         { phase: "human-wait", wait: "fire-failed" },
+        { phase: "human-wait", wait: "fire-mismatch" },
       ] as const) {
         const s = standingOf(issueOf(over), setting);
         assert.equal(s.place, "waiting");

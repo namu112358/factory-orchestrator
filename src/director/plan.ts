@@ -27,6 +27,7 @@ import {
   lastRun,
   planSettings,
   readyCleared,
+  refused,
   type PlanSettings,
   type PlanVars,
   waiting,
@@ -474,6 +475,16 @@ export class PlanEngine {
     this.save(fireGaveUp(before, r.run, r.job, now));
     this.host.enqueue({ kind: "run-end", issue: r.issue, run: r.run, end: "fire-failed", at: now });
     this.signal(r.issue, "fire-failed", true, now);
+    return true;
+  }
+
+  /** 回を宛先違いで終え、見直す（plan が人待ちを決める）。D1 の終わりは、着手しなかった起動の失敗に入れる */
+  refuse(issue: number, run: number, now: number): boolean {
+    const after = this.issueRow(issue) ? refused(this.load(issue), run, now) : null;
+    if (after === null) return false;
+    this.save(after);
+    this.host.enqueue({ kind: "run-end", issue, run, end: "fire-failed", at: now });
+    this.signal(issue, "fire-mismatch", true, now);
     return true;
   }
 

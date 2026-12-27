@@ -210,6 +210,26 @@ describe("止める指摘の場面（レビューで見つかったもの）", (
     );
     assert.equal(p.phase, "fix-wait");
   });
+
+  it("宛先違いで断られた直しの回は、直しの回数に入れず、人が解いたら同じ頭でも頼み直す", () => {
+    const at = (n: number) => T0 + n * HOUR;
+    const fixes = [
+      run({ run: 2, job: "fix", pr: 20, sha: "f2", end: "fixed", endedAt: at(2) }),
+      run({ run: 3, job: "fix", pr: 20, sha: "f3", end: "fixed", endedAt: at(3) }),
+      run({ run: 4, job: "fix", pr: 20, sha: "f4", end: "fire-mismatch", endedAt: at(4) }),
+    ];
+    const failing = pull({ headSha: "f4", ci: FAIL(T0) });
+    const refused = ledger([implemented(), ...fixes]);
+    const waiting = step(refused, observed({ labels: WORKING, pull: failing }), at(4));
+    assert.equal(waiting.p.wait, "fire-mismatch");
+    const written = {
+      ...waiting.ledger,
+      waits: waiting.ledger.waits.map((w) => ({ ...w, labelWrittenAt: at(4) })),
+    };
+    const released = plan(written, observed({ labels: WORKING, pull: failing }), at(5));
+    assert.equal(released.phase, "fix-wait");
+    assert.equal(released.job, "fix");
+  });
 });
 
 describe("親のレビューの止める指摘・止めない指摘（cebd40f の後）", () => {
@@ -389,5 +409,66 @@ describe("親のレビューの止める指摘・止めない指摘（cebd40f �
     assert.deepEqual(plan(s.ledger, s.observed, T0 + 2 * HOUR + 3 * MIN).actions, []);
     const back = plan(s.ledger, { ...s.observed, labels: GO }, T0 + 2 * HOUR + 3 * MIN);
     assert.equal(back.phase, "implement-wait");
+  });
+});
+
+describe("宛先違いで断られた起こし直し", () => {
+  const unmoved = () => {
+    const at = T0 + 5 * HOUR;
+    const rereview = run({
+      run: 2,
+      job: "rereview",
+      pr: 20,
+      sha: "a1",
+      requestedAt: at,
+    });
+    return plan(
+      ledger([implemented(), rereview]),
+      observed({ labels: WORKING, pull: pull() }),
+      at + OUTSIDE_DEADLINE_MS,
+    );
+  };
+  const released = () => {
+    const reason = "fire-mismatch";
+    const at = T0 + 5 * HOUR;
+    const l = ledger(
+      [
+        implemented(),
+        run({
+          run: 2,
+          job: "rereview",
+          pr: 20,
+          sha: "a1",
+          requestedAt: at,
+          end: reason,
+          endedAt: at,
+        }),
+      ],
+      [
+        waitRow({
+          reason,
+          run: 2,
+          since: at,
+          sha: "a1",
+          labelWrittenAt: at,
+          releasedAt: at + HOUR,
+          labelClearedAt: at + HOUR,
+        }),
+      ],
+    );
+    const now = at + HOUR + OUTSIDE_DEADLINE_MS;
+    return plan(l, observed({ labels: WORKING, pull: pull() }), now);
+  };
+
+  it("回数に数えず、人が解いた後も動かなければ、もう一度起こす", () => {
+    assert.deepEqual(
+      fires(released()).map((a) => a.job),
+      ["rereview"],
+    );
+  });
+
+  it("断られていない起こし直しは、今までどおり数え、動かなければ人待ちにする", () => {
+    assert.deepEqual(fires(unmoved()), []);
+    assert.equal(unmoved().wait, "expired");
   });
 });
