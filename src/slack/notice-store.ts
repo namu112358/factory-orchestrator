@@ -1,3 +1,4 @@
+import { AUTO_APPROVER } from "../flow/core/split.ts";
 import { repositoryOf } from "../repository/repository.ts";
 import type { NoticeResult, SlackMessageRef, SlackVerdict } from "./core/slack.ts";
 
@@ -121,4 +122,18 @@ export async function finishRow(
   } catch (error_) {
     console.error("知らせの結果を D1 に残せませんでした", id, result, error_);
   }
+}
+
+/** そのコメントの案は、人の承認を待たずに分けるものか（分割の台帳の持ち主は src/dispatch/split-store.ts） */
+export async function isAutoSplit(
+  env: StoreEnv,
+  issue: number,
+  commentId: number,
+): Promise<boolean> {
+  const found = await env.DB.prepare(
+    "SELECT 1 FROM issue_splits WHERE repository = ? AND issue = ? AND comment_id = ? AND approved_by = ?",
+  )
+    .bind(repositoryOf(env), issue, commentId, AUTO_APPROVER)
+    .first();
+  return found !== null;
 }

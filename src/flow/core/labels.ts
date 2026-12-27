@@ -47,6 +47,11 @@ export function humanHeld(f: LabelFlags): boolean {
   return f.answer || f.help;
 }
 
+/** 答えだけを待っていて、人が止める・進め方を決めるラベルを足していない */
+export function onlyAnswer(f: LabelFlags): boolean {
+  return f.answer && ![f.help, f.human, f.implement, f.refine].some(Boolean);
+}
+
 export function autoImplement(f: LabelFlags): boolean {
   return f.implement && !f.human;
 }

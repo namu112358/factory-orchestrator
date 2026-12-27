@@ -606,6 +606,11 @@ export class Director extends DurableObject<Env> {
     return promiseOf(() => this.planner.heldByAi(issue));
   }
 
+  /** 人待ちを起こした回（承認を待たずに分ける受け手が、案を出した回のままかを確かめる。読むだけ）。人待ちでなければ null */
+  waitingRun(issue: number): Promise<number | null> {
+    return promiseOf(() => this.planner.waitingRun(issue));
+  }
+
   /**
    * Axiom へ流した数に足す（受け口は 1 回の受け取りにつき 1 回、受け手は 1 つの batch につき 1 回呼ぶ）。
    * 足す分が全部 0 なら書かない。負・整数でない値は 0 として扱う（core の axiomDelta）
