@@ -20,7 +20,10 @@ import { type ClaudeKey, claudeKeysOf, withClaudeKeys } from "./stored-claude-ke
 const ISSUES = 5;
 /** ラベルのそろった Issue を探す範囲（PR も混ざる） */
 const SEARCHED = 100;
-const CLAUDE_TIMEOUT_MS = 60_000;
+/** Worker が応答を待てる接続の数。超えて送った分は、始まらないまま期限だけが進む */
+const AT_ONCE = 6;
+/** 何件を何本のキーで試しても、管理画面が待つ 90 秒に、Issue を読む分と結果を書く分を残して終える */
+const CLAUDE_TIMEOUT_MS = 75_000;
 
 const requestSchema = record({ id: v.pipe(v.string(), v.uuid()) });
 
@@ -41,10 +44,10 @@ async function takeTrial(env: Env, id: string, now: number): Promise<Trial | nul
     : { id, instructions: row.instructions, models: row.models.split(",") };
 }
 
-type Asking = { env: Env; d: Deps; keys: ClaudeKey[]; guide: string };
+type Asking = { env: Env; d: Deps; keys: ClaudeKey[]; guide: string; deadline: number };
 
 async function choose(
-  { env, d, keys, guide }: Asking,
+  { env, d, keys, guide, deadline }: Asking,
   model: string,
   issue: LabeledIssue,
 ): Promise<string | null> {
@@ -52,7 +55,11 @@ async function choose(
     // 前に付いたラベルを渡さず、作られたときと同じに見立てさせる
     const given = { ...issue, labels: [] };
     const { reply } = await withClaudeKeys({ env, now: d.now() }, keys, (apiKey) =>
-      askLabels(claudeClient(apiKey, d.fetch, CLAUDE_TIMEOUT_MS), { model, guide, issue: given }),
+      askLabels(claudeClient(apiKey, d.fetch, Math.max(deadline - d.now(), 1)), {
+        model,
+        guide,
+        issue: given,
+      }),
     );
     const chosen = assessmentIn(reply);
     return chosen === null ? null : labelList(chosen);
@@ -63,19 +70,34 @@ async function choose(
   }
 }
 
-async function compare(asking: Asking, models: readonly string[]): Promise<Outcome> {
+async function inTurn<T>(jobs: readonly (() => Promise<T>)[]): Promise<T[]> {
+  const results: T[] = [];
+  const waiting = jobs.entries();
+  const lane = async () => {
+    for (const [index, job] of waiting) results[index] = await job();
+  };
+  await Promise.all(Array.from({ length: AT_ONCE }, lane));
+  return results;
+}
+
+async function compare(
+  asking: Omit<Asking, "deadline">,
+  models: readonly string[],
+): Promise<Outcome> {
   const { body, status } = await fetchRecentIssues(asking.env, asking.d, SEARCHED);
   if (status !== 200) return { result: "unreachable" };
   const issues = labeledIssues(body).slice(0, ISSUES);
   if (issues.length === 0) return { result: "no-issues" };
-  const answers = await Promise.all(
-    issues.map(async (issue) => ({
-      issue: issue.number,
-      title: issue.title,
-      current: assessedOf(issue.labels),
-      chosen: await Promise.all(models.map((model) => choose(asking, model, issue))),
-    })),
+  const timed = { ...asking, deadline: asking.d.now() + CLAUDE_TIMEOUT_MS };
+  const chosen = await inTurn(
+    issues.flatMap((issue) => models.map((model) => () => choose(timed, model, issue))),
   );
+  const answers = issues.map((issue, index) => ({
+    issue: issue.number,
+    title: issue.title,
+    current: assessedOf(issue.labels),
+    chosen: chosen.slice(index * models.length, (index + 1) * models.length),
+  }));
   return { result: "done", answers };
 }
 
