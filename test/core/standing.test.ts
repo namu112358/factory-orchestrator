@@ -75,6 +75,22 @@ describe("自動に回らない理由", () => {
   });
 });
 
+describe("会話の AI が進めている Issue", () => {
+  const session = (labels: string[]) =>
+    standingOf(issueOf({ phase: "human-driven", labels: [...READY, ...labels] }), LIVE);
+
+  it("印（state:working）があれば、合図が無いとは出さず、作業中と出す", () => {
+    const s = session(["state:working"]);
+    assert.equal(s.place, "running");
+    assert.equal(s.todo, null);
+    assert.match(s.reasons[0]!, /state:working/u);
+  });
+
+  it("next:human も付いていれば、人が進めるほうを出す", () => {
+    assert.equal(session(["state:working", "next:human"]).place, "manual");
+  });
+});
+
 describe("台帳に載った Issue", () => {
   it("どの人待ちの理由でも、原因とすることを flow.json の文で出す", () => {
     for (const wait of WAIT_REASONS) {

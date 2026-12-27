@@ -124,6 +124,7 @@ const alwaysWrite: LabelDirector = {
   beginLabel: () => Promise.resolve({ go: true }),
   endLabel: async () => {},
   readyFailed: async () => {},
+  heldByAi: () => Promise.resolve(false),
 };
 const labelBatch = (
   fake: FakeGithub,

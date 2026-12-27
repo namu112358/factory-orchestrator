@@ -2,6 +2,7 @@ import { LABELS, labelFlags } from "../flow/core/labels.ts";
 import { autoRefinable } from "../flow/core/triage.ts";
 import { mainCiIssues } from "../github/core/main-ci-request.ts";
 import type { ParentReopenRequest } from "../github/core/parent-issue.ts";
+import { staleSessionRequests, type StaleSessionRequest } from "../github/core/stale-session.ts";
 import { readToken } from "../github/read-token.ts";
 import { GithubApiError, GithubReader, type RunStatus } from "../github/reader.ts";
 import { repositoryOf } from "../repository/repository.ts";
@@ -108,7 +109,11 @@ async function openIssuesPage(reader: GithubReader, page: number): Promise<unkno
 }
 
 /** 一覧から issues のほかに読むもの（読んだ回だけ埋める） */
-type Extras = { metas: IssueMeta[]; mainCi: number[]; rows: unknown[] };
+type Extras = {
+  metas: IssueMeta[];
+  mainCi: number[];
+  rows: unknown[];
+};
 
 /**
  * 読めない・上限に当たったら例外（読んだ分は使わない）。人待ちのまとめに使う題・担当者・作った人と、土台の CI の落ちでオーケストレーターが
@@ -153,8 +158,8 @@ export type SweepRead = {
   issueLabels?: IssueView[];
   /** GitHub を読めた回だけ。土台の CI の落ちで自動で作った、開いている Issue */
   mainCiIssues?: number[];
-  /** GitHub を読めた回だけ。親を持つ開いた子から作った、親を開け直してよいかの確かめ（親ごとに 1 つ） */
-  parentReopens?: ParentReopenRequest[];
+  /** GitHub を読めた回だけ。親を開け直してよいかの確かめ（親ごとに 1 つ）と、止まった会話の印を外す頼み */
+  issueFixes?: (ParentReopenRequest | StaleSessionRequest)[];
 };
 
 const joined = (a: string, b: string | null) => (b === null ? a : `${a}。${b}`);
@@ -203,6 +208,6 @@ export async function readSweep(
     issueMeta: extras.metas,
     issueLabels: issues,
     mainCiIssues: extras.mainCi,
-    parentReopens: parentReopenRequests(extras.rows),
+    issueFixes: [...parentReopenRequests(extras.rows), ...staleSessionRequests(extras.rows, now)],
   };
 }

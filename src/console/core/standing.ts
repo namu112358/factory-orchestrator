@@ -202,7 +202,19 @@ function startWait(issue: Listed, setting: Setting, phase: Phase): Standing {
   return { place: "waiting", state, reasons: [reason], todo: null, people: [] };
 }
 
-function undriven(issue: Listed, setting: Setting): Standing {
+/** 会話の AI が付けた印（docs/jobs/record.md）。人が進める印も付いていれば、そちらを見せる */
+const inSession = ({ labels }: SnapshotIssue): boolean =>
+  labels.includes(LABELS.working) && !labelFlags(labels).human;
+
+const SESSION: Standing = {
+  place: "running",
+  state: "会話の AI が作業中",
+  reasons: [`会話で進めている印（${LABELS.working}）が付いている`],
+  todo: null,
+  people: [],
+};
+
+function unpicked(issue: Listed, setting: Setting): Standing {
   if (issue.changed === true) return manual(issue, [CHANGED]);
   // 台帳に載る前（次の見直しで状態が決まる）
   const startable = signalled(issue.labels) || autoRefinable(issue.labels);
@@ -219,6 +231,9 @@ function undriven(issue: Listed, setting: Setting): Standing {
   }
   return manual(issue, whys);
 }
+
+const undriven: Read = (issue, setting) =>
+  issue.changed !== true && inSession(issue) ? SESSION : unpicked(issue, setting);
 
 type Read = (issue: Listed, setting: Setting, phase: Phase) => Standing;
 
