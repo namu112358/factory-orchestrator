@@ -12,7 +12,7 @@ GitHub の Issue を、リファインメント・実装・直し・レビュー
 - **取りこぼしから戻る**: Webhook が落ちても、毎時の突き合わせが GitHub の今の姿を読んで番を合わせます。
 - **残す**: 起動・着手・終わり・PR・レビュー・費用（OpenTelemetry）を D1 に残し、`queries/` の SQL で集計します。Issue や PR の本文は残しません。
 
-仕事・ラベル・終わり方・人待ちの理由の定義は `src/flow/core/flow.json` にあります。ラベルをだれが付けるかは [docs/design/director.md](docs/design/director.md) の「状態の名前とラベル・ステータス」にあります。自動で拾うリポジトリで人が付けるのは、ふだんは急ぎの `priority:p0` だけです。
+仕事・ラベル・終わり方・人待ちの理由の定義は `src/flow/core/flow.json` にあります。ラベルをだれが付けるかは [docs/design/director.md](docs/design/director.md) の「状態の名前とラベル」にあります。自動で拾うリポジトリで人が付けるのは、ふだんは急ぎの `priority:p0` だけです。
 
 ## 仕組み
 

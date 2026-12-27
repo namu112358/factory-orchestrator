@@ -10,7 +10,6 @@ import {
 
 /** director_actions に入れない「すること」（type の CHECK に無い） */
 const UNRECORDED_ACTIONS: ReadonlySet<Action["type"]> = new Set([
-  "status",
   "comment",
   "update-branch",
   "assign",
@@ -249,7 +248,7 @@ function actionStatement(
   record: RecordOf<"action">,
   shadow: boolean,
 ): D1PreparedStatement | null {
-  // ステータス・コメント・土台の取り込みの書き込みは director_actions に入れない（type の CHECK に無い。見直しの記録の
+  // コメント・土台の取り込みの書き込みは director_actions に入れない（type の CHECK に無い。見直しの記録の
   // actions に残る）。担当者の付け替えも入れない（見直しで決めないので、残るのは受け手のログだけ）
   if (UNRECORDED_ACTIONS.has(record.action.type)) return null;
   const a = record.action;

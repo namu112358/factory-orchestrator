@@ -6,7 +6,6 @@ import {
   type LabelSync,
   type ReadyRequest,
   readyRequestOf,
-  type StatusRequest,
 } from "./core/dispatch.ts";
 import { type UpdateBranchRequest, updateBranchRequestOf } from "./core/update-branch.ts";
 
@@ -15,13 +14,7 @@ export const FIRE_QUEUE_NAME = "routines-metrics-fire";
 /** GitHub への写しのキューの名前（wrangler.jsonc の queues。1 つめのリポジトリの名前。受け手は名前の終わりで見分ける: src/repository/core/queues.ts） */
 export const GITHUB_SYNC_QUEUE_NAME = "routines-metrics-github-sync";
 
-type SyncMessage =
-  | LabelSync
-  | ReadyRequest
-  | StatusRequest
-  | CommentRequest
-  | UpdateBranchRequest
-  | AssignRequest;
+type SyncMessage = LabelSync | ReadyRequest | CommentRequest | UpdateBranchRequest | AssignRequest;
 
 type SyncAction = Exclude<Action, { type: "fire" }>;
 
@@ -30,7 +23,6 @@ const SYNC_MESSAGES: {
   [T in SyncAction["type"]]: (a: Extract<SyncAction, { type: T }>) => SyncMessage | null;
 } = {
   ready: readyRequestOf,
-  status: (a) => ({ kind: "status", issue: a.issue, name: a.name }),
   comment: (a) => ({ kind: "comment", issue: a.issue, run: a.run, body: a.body }),
   "update-branch": updateBranchRequestOf,
   assign: assignRequestOf,

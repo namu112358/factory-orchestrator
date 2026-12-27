@@ -63,20 +63,6 @@ export function readyRequestOf(a: Extract<Action, { type: "ready" }>): ReadyRequ
   };
 }
 
-const MAX_STATUS_NAME = 100;
-
-const StatusRequestSchema = record({
-  kind: v.literal("status"),
-  issue: positiveInt,
-  name: nonEmptyText(MAX_STATUS_NAME),
-});
-
-/**
- * PLAN_WRITE_STATUS が "true" のときだけ送る。受け手は Issue の PATCH の status に name を渡す。書けなくても記録するだけで、
- * ほかの処理を止めない
- */
-export type StatusRequest = v.InferOutput<typeof StatusRequestSchema>;
-
 const CommentRequestSchema = record({
   kind: v.literal("comment"),
   issue: positiveInt,
@@ -94,10 +80,6 @@ export type CommentRequest = v.InferOutput<typeof CommentRequestSchema>;
 
 export function isCommentRequest(x: unknown): x is CommentRequest {
   return v.is(CommentRequestSchema, x);
-}
-
-export function isStatusRequest(x: unknown): x is StatusRequest {
-  return v.is(StatusRequestSchema, x);
 }
 
 /** Queues で遅らせられるのは 24 時間まで */
