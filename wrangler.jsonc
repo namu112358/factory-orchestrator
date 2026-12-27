@@ -63,6 +63,10 @@
     },
   ],
 
+  // 今動いている版の ID と作った時刻。配った後の見張り（src/reconcile/deploy-watch.ts）が、版が変わったことを知るのに使う。
+  // commit（GIT_SHA）では、値だけを変えた配りに気付けない
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
+
   // 設定の値。DIRECTOR_MODE が "live" のときだけ、オーケストレーターが決めた「すること」を送る口（src/dispatch/dispatch.ts）に渡す。
   // ほかの値（既定の "shadow"）のときは影で、するはずだったことを D1 の director_actions に残すだけ
   "vars": {
