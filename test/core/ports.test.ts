@@ -548,7 +548,7 @@ describe("口の種類（refine・implement。Issue #129）", () => {
     ]);
   });
 
-  it("既定の口も種類で分けられる。書いた種類はその並び、書いていない種類は ROUTINE_FIRE_URL", () => {
+  it("既定の口も種類で分けられる。書いた種類はその並びの後に、書いていない種類は初めから、ROUTINE_FIRE_URL", () => {
     const { book: b } = book({
       defaultUrl: URL_A,
       defaultToken: "tok-1",
@@ -559,7 +559,11 @@ describe("口の種類（refine・implement。Issue #129）", () => {
         ],
       }),
     });
-    assert.deepEqual(candidatePorts(null, "refine", b), ["default/refine", "default/refine#2"]);
+    assert.deepEqual(candidatePorts(null, "refine", b), [
+      "default/refine",
+      "default/refine#2",
+      "default",
+    ]);
     assert.deepEqual(candidatePorts("dev-b", "implement", b), ["default"]);
     assert.deepEqual(portOf("default/refine#2", b), port(URL_C, "tok-r2"));
     assert.deepEqual(portOf("default", b), port(URL_A, "tok-1"));

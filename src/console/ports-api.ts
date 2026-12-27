@@ -34,13 +34,18 @@ type Listed = {
 };
 
 /** result が null なのは、起動の途中か、結果が届かなかった起動（本体の Worker は呼ぶ前に行を書く） */
-type LastFire = { result: string | null; http_status: number | null; called_at: number };
+type LastFire = {
+  result: string | null;
+  http_status: number | null;
+  called_at: number;
+  job: string;
+};
 const LAST_FIRE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** 口の名前（リポジトリと `login:dev-a/refine#2` の形）ごとの、最後の起動。SQLite は、MAX と並べた列を、その行から取る */
 async function lastFires(env: PortsEnv, account: string, now: number) {
   const found = await env.DB.prepare(
-    `SELECT lower(repository) AS repository, port, result, http_status, MAX(called_at) AS called_at
+    `SELECT lower(repository) AS repository, port, result, http_status, job, MAX(called_at) AS called_at
      FROM routine_fire_attempts
      WHERE called_at > ?1 AND lower(repository) LIKE ?2 AND port LIKE 'login:%'
      GROUP BY lower(repository), port`,
