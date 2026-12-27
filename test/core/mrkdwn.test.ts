@@ -48,6 +48,31 @@ describe("toMrkdwn", () => {
     assert.equal(toMrkdwn("**問い**（Issue のコメント）"), "*問い* （Issue のコメント）");
     assert.equal(toMrkdwn("前**中**後"), "前 *中* 後");
     assert.equal(toMrkdwn("**全体**"), "*全体*");
+    assert.equal(toMrkdwn("前 **中** 後"), "前 *中* 後");
+    assert.equal(toMrkdwn("**a****b**"), "*a* *b*");
+  });
+
+  it("__太字__ も太字にし、入れ子の太字は外す", () => {
+    assert.equal(toMrkdwn("__太字__"), "*太字*");
+    assert.equal(toMrkdwn("前__中__後"), "前 *中* 後");
+    assert.equal(toMrkdwn("**a __b__ c**"), "*a b c*");
+  });
+
+  it("リンクの文の中の太字は外し、コードは残す", () => {
+    assert.equal(toMrkdwn("[**a**](https://e.com)"), "<https://e.com|a>");
+    assert.equal(toMrkdwn("[`a` **b**](https://e.com)"), "<https://e.com|`a` b>");
+  });
+
+  it("閉じない太字・内側に空白のある太字・http でないか空白を含む URL は、そのまま残す", () => {
+    for (const text of [
+      "**閉じない",
+      "** x**",
+      "**x **",
+      "[a](ftp://e.com)",
+      "[a](https://e.com/x y)",
+    ]) {
+      assert.equal(toMrkdwn(text), text);
+    }
   });
 
   it("コードの囲みと `…` の中は変えず、逃がしだけする", () => {
