@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ErrorNote, QueryErrorNote } from "@/components/error-note";
+import { LabelWriteDialog } from "@/components/label-write-dialog";
+import { PullfrogNote } from "@/components/pullfrog-note";
 import { RepositoryHeading } from "@/components/repository-heading";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -10,9 +11,12 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { type LabelWrite, type LabelWrites, labelWritesQuery, saveLabelWrite } from "../lib/api.ts";
 import { formatTime, LABEL_WRITE_WORDS } from "../lib/words.ts";
 
+/** 切り替えた時刻は読み直すまで分からない。前の時刻を残すと、Pullfrog の注意（pullfrog-note.tsx）を誤って出す */
 const withWrite = (all: LabelWrites, repository: string, write: boolean): LabelWrites => ({
   ...all,
-  repositories: all.repositories.map((r) => (r.repository === repository ? { ...r, write } : r)),
+  repositories: all.repositories.map((r) =>
+    r.repository === repository ? { ...r, write, changed_by: null, changed_at: null } : r,
+  ),
 });
 
 type RowProps = Readonly<{ account: string; repository: LabelWrite; canSwitch: boolean }>;
@@ -27,7 +31,8 @@ export function LabelWriteCard({ account }: Readonly<{ account: string }>) {
           <h2>GitHub にラベルを付けるか</h2>
         </CardTitle>
         <CardDescription>
-          「記録だけ」では、選んだラベルを下の一覧に残すだけで、GitHub
+          「GitHub
+          に付ける」を推奨します。「記録だけ」では、選んだラベルを下の一覧に残すだけで、GitHub
           には付けません。切り替えられるのは、管理する人だけです。次に作られる Issue から効きます。
         </CardDescription>
       </CardHeader>
@@ -51,6 +56,7 @@ function Repository({ account, repository, canSwitch }: RowProps) {
   return (
     <>
       <RepositoryHeading name={repository.repository} mode={mode} />
+      <PullfrogNote repository={repository} />
       {canSwitch ? (
         <Switch account={account} repository={repository} />
       ) : (
@@ -113,10 +119,8 @@ function Switch({ account, repository }: Omit<RowProps, "canSwitch">) {
       </ToggleGroup>
       <ErrorNote error={save.error} />
       {asking && (
-        <ConfirmDialog
-          title={`${repository.repository} の Issue にラベルを付けますか？`}
-          description="Claude API が選んだ危険度・手間・優先度のうち、まだ付いていない種類を GitHub に付けます。Pullfrog なども Issue にラベルを付けているなら、先にそちらを切ってください（同じ種類が 2 つ付くことがあります）。"
-          action="付ける"
+        <LabelWriteDialog
+          repository={repository}
           pending={save.isPending}
           onConfirm={() => save.mutate(true)}
           onClose={() => setAsking(false)}

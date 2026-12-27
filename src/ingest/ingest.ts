@@ -3,6 +3,10 @@ import { withRunColumn } from "../d1/run-column.ts";
 import { type RecordStatement } from "../director/contract.ts";
 import { type People, peopleOf } from "../flow/core/person.ts";
 import {
+  EVIDENCE_CHECK_DELAY_SECONDS,
+  evidenceCheckRequestOf,
+} from "../github/core/evidence-check.ts";
+import {
   baseAdvanced,
   githubEventTime,
   githubRecord,
@@ -304,6 +308,7 @@ export async function handleGithub(
 
   await askIssueWrites(env, event, payload, delivery);
   await askLabels(env, event, payload, delivery);
+  await askEvidenceCheck(env, event, payload, delivery);
   await keepFindings(env, { event, payload, delivery, receivedAt }, (login) =>
     askWriter(env, login, fetcher, permissionTimeoutMs),
   );
@@ -357,6 +362,24 @@ async function askLabels(
     await env.ISSUE_LABEL_QUEUE.send(request);
   } catch (error) {
     console.error("Issue のラベル付けを積めませんでした", delivery, request, error);
+  }
+}
+
+/** 積めなくても受け口は落とさない（証拠に印が付かないだけで、次の push か Ready でまた積む） */
+async function askEvidenceCheck(
+  env: Env,
+  event: string,
+  payload: unknown,
+  delivery: string,
+): Promise<void> {
+  const request = evidenceCheckRequestOf(event, payload);
+  if (request === null) return;
+  try {
+    await env.GITHUB_SYNC_QUEUE.sendBatch([
+      { body: request, delaySeconds: EVIDENCE_CHECK_DELAY_SECONDS },
+    ]);
+  } catch (error) {
+    console.error("証拠の印の確かめを積めませんでした", delivery, request, error);
   }
 }
 

@@ -230,7 +230,12 @@ describe("リポジトリの一覧", () => {
     Array.from({ length: count }, (_, i) => repository({ repository: `Acme/app-${i}` }));
 
   it("リポジトリごとに、動かし方と、気がかりの数を出す。読めていない起動先は、要確認とも無事とも書かない", async () => {
-    const last = { result: "fatal", http_status: 401, called_at: 1_800_000_000_000 };
+    const last = {
+      result: "fatal",
+      http_status: 401,
+      called_at: 1_800_000_000_000,
+      job: "implement",
+    };
     const tool = { name: "CI", state: "missing", at: null, note: null };
     const running = { ...tool, state: "running", at: 1_800_000_000_000 };
     const repositories = [
@@ -375,7 +380,7 @@ describe("最後の起動の印", () => {
     ["fatal", null, "起動できなかった", "circle-alert", true],
     [null, null, "結果なし", "circle-dashed", false],
   ])("%s（%s）は「%s」", async (result, http_status, ...[words, mark, care]) => {
-    const last = { result, http_status, called_at: 1_800_000_000_000 };
+    const last = { result, http_status, called_at: 1_800_000_000_000, job: "implement" };
     adminApi().on(`GET ${PORTS}`, portsAnswer({ ports: [portOf({ last })] }));
     await openAt("/");
     const line = await screen.findByText((text) => text.endsWith(` ${words}`));
@@ -503,7 +508,12 @@ describe("リポジトリ", () => {
   });
 
   it("起動先ごとに、最後の起動の結果を出す。見ていないリポジトリの分も、消せるように残す", async () => {
-    const last = { result: "fatal", http_status: 401, called_at: 1_800_000_000_000 };
+    const last = {
+      result: "fatal",
+      http_status: 401,
+      called_at: 1_800_000_000_000,
+      job: "implement",
+    };
     const ports = [
       portOf({ slot: 0 }),
       portOf({ slot: 1, last }),
@@ -571,6 +581,27 @@ describe("起動先の登録と削除", () => {
     await userEvent.click(screen.getByRole("button", { name: "登録する" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(api.sent.at(-1)?.body).toMatchObject({ label: "me@example.com" });
+  });
+
+  it("仕事ごとに、どの起動先から使うかを出す。フォールバックは最後", async () => {
+    const ports = [
+      portOf({
+        kind: "",
+        label: "spare",
+        last: { result: "fired", http_status: 200, called_at: 1_800_000_100_000, job: "fix" },
+      }),
+      portOf({ kind: "refine", label: "main" }),
+      portOf({ kind: "implement", label: "sub", slot: 1 }),
+      portOf({ kind: "implement", label: "main" }),
+    ];
+    adminApi().on(`GET ${PORTS}`, portsAnswer({ ports }));
+    await openAt("/");
+    const order = await screen.findByRole("region", { name: "dev-a の起動先を使う順" });
+    expect([...order.querySelectorAll("dd")].map((dd) => dd.textContent)).toEqual([
+      "main（リファインメント・1 番め） → spare（フォールバック・1 番め）",
+      "main（実装・1 番め） → sub（実装・2 番め） → spare（フォールバック・1 番め）",
+    ]);
+    expect(screen.getByText(/最後の起動: .* 直し 起動した（200）/u)).toBeTruthy();
   });
 
   it("起動先は、確かめてから消す", async () => {
