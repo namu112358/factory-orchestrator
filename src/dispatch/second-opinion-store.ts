@@ -5,8 +5,6 @@ import type { OpinionResult } from "./core/second-opinion.ts";
 
 /** リファインメントの後の 2 つめの見立ての記録（D1 の label_reviews）。Issue の本文と AI の答えの全文は残さない */
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 export type OpinionAt = { issue: number; run: number; now: number };
 
 /** 聞いている途中の記録は、これを過ぎたら、答えを待たない（Claude API を待つ上限の 60 秒に、書く分を足す） */
@@ -30,34 +28,20 @@ export async function opinionBefore(
   };
 }
 
-/**
- * Claude API を呼ぶ前に、呼ぶ回数を 1 つ取る。24 時間の上限に達していれば false。作られたときのラベル付けとは別に数える
- * （だれでも作れる Issue で上限を使い切らせて、2 つめの見立てを止めさせない）。同じ回でもう決めた・まだ聞いているときも false
- */
+/** Claude API を呼ぶ前に、聞く番を取る。重なった同じ `/done` が、もう決めた・まだ聞いているなら false */
 export async function takeOpinionCall(
   env: Env,
   at: OpinionAt,
-  { refined, dailyLimit }: { refined: Assessment; dailyLimit: number },
+  refined: Assessment,
 ): Promise<boolean> {
   const done = await env.DB.prepare(
     `INSERT INTO label_reviews (repository, issue, run, result, refined, adopted, calls, updated_at)
-     SELECT ?1, ?2, ?3, 'calling', ?4, ?4, 1, ?5
-     WHERE (SELECT COALESCE(SUM(calls), 0) FROM label_reviews
-             WHERE repository = ?1 AND updated_at > ?6) < ?7
+     VALUES (?1, ?2, ?3, 'calling', ?4, ?4, 1, ?5)
      ON CONFLICT (repository, issue, run) DO UPDATE SET result = excluded.result,
        calls = calls + 1, updated_at = excluded.updated_at
-       WHERE label_reviews.result = 'calling' AND label_reviews.updated_at <= ?8`,
+       WHERE label_reviews.result = 'calling' AND label_reviews.updated_at <= ?6`,
   )
-    .bind(
-      repositoryOf(env),
-      at.issue,
-      at.run,
-      labelList(refined),
-      at.now,
-      at.now - DAY_MS,
-      dailyLimit,
-      at.now - CALLING_MS,
-    )
+    .bind(repositoryOf(env), at.issue, at.run, labelList(refined), at.now, at.now - CALLING_MS)
     .run();
   return done.meta.changes > 0;
 }
@@ -73,7 +57,7 @@ export type Opinion = {
   httpStatus?: number | null;
 };
 
-/** 書けたか。呼ぶ回数を取っていなければ（taken が false）、重なった `/done` の記録は、途中で落ちたもののほか上書きしない */
+/** 書けたか。聞く番を取っていなければ（taken が false）、重なった `/done` の記録は、途中で落ちたもののほか上書きしない */
 export async function noteOpinion(
   env: Env,
   at: OpinionAt,

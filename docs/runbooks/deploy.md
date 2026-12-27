@@ -137,7 +137,7 @@ Worker を足すときは、3 と 4 だけを行います（[add-repository.md](
 ワークフローは、いつも **先に当て、その後で Worker を配り**ます。
 
 - マイグレーションのファイルの頭に「Worker を先に配り、その後で当てる」と書いてあるもの（`0019_runs.sql` など。[setup.md](setup.md) の「D1 の表を作る」）は、このワークフローでは当てません。`estimate` のまとめにそのファイルが出たら Reject し、ファイルの頭の手順に従って人が当てます。
-- 当てる前後に人が流す問い合わせがあるもの（`0025_repository.sql` の確かめと埋め直し。[repositories.md](../design/repositories.md)）も、そのファイルの手順に従います。
+- 当てる前後に人が流す問い合わせがあるものも、そのファイルの手順に従います。
 
 ## 落ちたとき
 
@@ -164,7 +164,7 @@ Worker を足すときは、3 と 4 だけを行います（[add-repository.md](
 | 版の PR ができない                 | Release の `release-please` のログを読む。PR を作れないと言われたら、上の「初めて入れる」の 1 を行う                                                                                                                                                                                                                                            |
 | `approve` が承認を待ったまま       | 承認の環境の Required reviewers の人が、Actions の画面で承認する。承認されないまま 30 日たつと、ジョブは取り消される                                                                                                                                                                                                                            |
 | `approve` が印で止まった           | 承認の環境 `deploy-approval` が無い（GitHub が保護なしで作った）か、印が無い。上の「初めて入れる」の 2 を行う                                                                                                                                                                                                                                   |
-| マイグレーションを当てる           | 途中で止まったときは、そのファイルの頭と [repositories.md](../design/repositories.md) の「0025 が途中で止まったとき」の考え方で、`d1_migrations` の表と表の形を見る。Worker はまだ配っていない                                                                                                                                                  |
+| マイグレーションを当てる           | 途中で止まったときは、そのファイルの頭の順を読み、`d1_migrations` の表と表の形を見る。Worker はまだ配っていない                                                                                                                                                                                                                                 |
 | 配る                               | wrangler の誤りを読む。キューが無い（`npx wrangler queues create <頭>-fire` などで先に作る）・トークンの権限が足りない                                                                                                                                                                                                                          |
 | `/health` の `version` が合わない  | 6 回読んでも合わなかった。置いた `WORKER_VAR_WORKER_PUBLIC_URL` がこの Worker の URL か・別の Worker に向いていないかを見る。手元で `curl <URL>/health` を読み、`version` が古いままなら、Cloudflare のダッシュボードで Worker の配りの履歴を見る。配りは済んでいるので、起動し直してよい                                                       |
 

@@ -136,14 +136,12 @@ module.exports = {
       name: "no-orphans",
       comment: "どこからも読まれず、入り口でもないファイルを禁じる",
       severity: "error",
-      // migrations.ts は test/core/migrations.test.ts だけが読む（migrations/ の実際の一覧を検査する。depcruise は src だけを見る）
       from: {
         orphan: true,
         pathNot: [
           String.raw`^src/index\.ts$`,
           String.raw`^src/console/worker\.ts$`,
           String.raw`\.d\.ts$`,
-          String.raw`^src/d1/core/migrations\.ts$`,
         ],
       },
       to: {},

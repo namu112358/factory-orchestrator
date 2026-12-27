@@ -1,8 +1,11 @@
 /**
  * 止まった会話の印（state:working）を、毎時の突き合わせから写しのキュー・受け手・偽の GitHub まで通して外す。値はすべて作り物。
  */
+import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { LabelDirector } from "../../src/dispatch/deps.ts";
+import { handleStaleSession } from "../../src/dispatch/stale-session.ts";
 import { clearRecords, Factory } from "./support/factory.ts";
 import type { FakePull } from "./support/fake-github.ts";
 import { SHA, start } from "./support/plan-flow.ts";
@@ -76,6 +79,24 @@ describe("止まった会話の印", () => {
     await f.cron();
     await f.pump();
     expect(writesTo(f, ISSUE)).toEqual([]);
+  });
+
+  it("影では、AI の回が持っているかをオーケストレーターに聞かない", async () => {
+    const heldByAi = vi.fn(() => Promise.resolve(false));
+    const ack = vi.fn();
+    const fetch = vi.fn();
+    await handleStaleSession(
+      { attempts: 1, ack } as unknown as Message<unknown>,
+      { kind: "stale-session", issue: ISSUE },
+      {
+        env: { ...env, DIRECTOR_MODE: "shadow" } as unknown as Env,
+        director: { heldByAi } as unknown as LabelDirector,
+        d: { fetch, now: Date.now },
+      },
+    );
+    expect(ack).toHaveBeenCalledOnce();
+    expect(heldByAi).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("外すのが 5xx なら受け直し、次に外す", async () => {

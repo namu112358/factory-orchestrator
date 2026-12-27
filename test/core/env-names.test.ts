@@ -140,6 +140,14 @@ describe("checkPlacement（Worker の今の名前と、GitHub の環境から配
     assert.deepEqual(r.secretsBlockingVars, ["AXIOM_DOMAIN"]);
   });
 
+  it("変数の配りを妨げる秘密の値が 2 件以上あれば、名前の順に並べる", () => {
+    const r = checkPlacement(secretsOf(["WIP_LIMIT_TOTAL", "AXIOM_DOMAIN"]), {
+      vars: ["WIP_LIMIT_TOTAL", "AXIOM_DOMAIN"],
+      secrets: [],
+    });
+    assert.deepEqual(r.secretsBlockingVars, ["AXIOM_DOMAIN", "WIP_LIMIT_TOTAL"]);
+  });
+
   it("全部 GitHub から配れば、何も出ない（Cloudflare にある名前は上書きされる）", () => {
     const r = checkPlacement([...secretsOf(secretEnough), ...varsOf(["DIRECTOR_MODE"])], {
       vars: ["DIRECTOR_MODE", "GIT_SHA"],
@@ -229,6 +237,20 @@ describe("checkPlacement（Worker の今の名前と、GitHub の環境から配
     assert.deepEqual(r.unknownVars, ["OLD_SETTING"]);
     assert.deepEqual(r.unknownSecrets, ["OLD_KEY"]);
     assert.deepEqual(r.cloudflareOnlySecrets, ["ROUTINE_FIRE_PORTS_example-user"]);
+  });
+
+  it("JSON の変数（type が json）も、変数として扱う", () => {
+    const r = checkPlacement(
+      [
+        { name: "WIP_LIMIT_TOTAL", type: "json" },
+        { name: "OLD_SETTING", type: "json" },
+      ],
+      none,
+    );
+    assert.deepEqual(r.cloudflareOnlyVars, ["WIP_LIMIT_TOTAL"]);
+    assert.deepEqual(r.unknownVars, ["OLD_SETTING"]);
+    assert.deepEqual(r.cloudflareOnlySecrets, []);
+    assert.deepEqual(r.unknownSecrets, []);
   });
 
   it("変数と秘密の値でないバインディング（D1・キューなど）は見ない", () => {

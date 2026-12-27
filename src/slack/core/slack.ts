@@ -9,6 +9,7 @@ import {
 import type { Limits } from "../../dispatch/core/ports.ts";
 import { occupiesSlot, type Owners, slotKindOf } from "../../dispatch/core/slot.ts";
 import { SLACK_DEF } from "../../flow/core/flow.ts";
+import { byCodeUnit } from "../../flow/core/order.ts";
 import { loginKey } from "../../flow/core/person.ts";
 import { APPROVAL_REMIND_MS, HUMAN_REMIND_MS } from "../../flow/core/rules.ts";
 import {
@@ -29,6 +30,7 @@ import {
   toMrkdwn,
 } from "./mrkdwn.ts";
 import {
+  byOwnerKey,
   emptySlots,
   type OwnerSlots,
   OwnerSlotsSchema,
@@ -103,6 +105,11 @@ const MAX_TITLE = 100;
 /** people: 担当者（いなければ作った人）のログイン名。本文は読まない。 */
 export type IssueMeta = { issue: number; title: string; people: string[]; open: boolean };
 
+function peopleOf(assignees: readonly string[], author: string | null): string[] {
+  if (assignees.length > 0) return [...new Set(assignees)];
+  return author === null ? [] : [author];
+}
+
 /** `GET /repos/{owner}/{repo}/issues/{n}` の答え・一覧の 1 行を読む。PR・形の合わない行は null */
 export function issueMeta(json: unknown): IssueMeta | null {
   const r = obj(json);
@@ -115,8 +122,7 @@ export function issueMeta(json: unknown): IssueMeta | null {
   const assignees = Array.isArray(r["assignees"])
     ? r["assignees"].flatMap((a) => login(a) ?? [])
     : [];
-  const author = login(r["user"]);
-  const people = assignees.length > 0 ? [...new Set(assignees)] : author ? [author] : [];
+  const people = peopleOf(assignees, login(r["user"]));
   const title = typeof r["title"] === "string" ? r["title"] : "";
   return { issue, title, people, open: r["state"] !== "closed" };
 }
@@ -142,12 +148,11 @@ const humanRemindLine = (reason: HumanReason): string =>
 
 const actionLine = (reason: HumanReason): string => `すること: ${ACTION_TEXT[reason]}`;
 
-const reasonLine = (input: DmInput): string =>
-  input.reason === "approval"
-    ? APPROVAL_DM_LINE
-    : input.remind
-      ? humanRemindLine(input.reason)
-      : `人の番です（${REASON_TEXT[input.reason]}）`;
+function reasonLine(input: DmInput): string {
+  if (input.reason === "approval") return APPROVAL_DM_LINE;
+  if (input.remind) return humanRemindLine(input.reason);
+  return `人の番です（${REASON_TEXT[input.reason]}）`;
+}
 
 /** 通知と、ブロックを出せない所に出る文。URL はブロックのボタンに置く */
 export function dmText(input: DmInput): string {
@@ -376,7 +381,7 @@ export function queueStats(
     waiting: waits.length,
     oldestWaitingSince: since.length > 0 ? Math.min(...since) : null,
     owners: [...byOwner.entries()]
-      .toSorted(([a], [b]) => (a === "" ? 1 : b === "" ? -1 : a < b ? -1 : a > b ? 1 : 0))
+      .toSorted(([a], [b]) => byOwnerKey(a, b))
       .map(([, slots]) => slots),
     total: limits.total,
   };
@@ -486,9 +491,7 @@ function byPeople<E extends Entry, T extends Entry>(
   const older = (a: T, b: T) => a.since - b.since || a.issue - b.issue;
   const list = [...groups.values()];
   for (const g of list) g.items.sort(older);
-  list.sort(
-    (a, b) => older(a.items[0], b.items[0]) || (a.login < b.login ? -1 : a.login > b.login ? 1 : 0),
-  );
+  list.sort((a, b) => older(a.items[0], b.items[0]) || byCodeUnit(a.login, b.login));
   return {
     count: issues.size,
     groups: list.map((g) => ({

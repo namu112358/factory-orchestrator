@@ -398,7 +398,8 @@ function slotOf(port: string, book: PortBook): PortSlot | null {
   const ref = parsePort(port);
   if (ref === null) return null;
   const set = ref.owner === null ? book.fallback : book.people.get(ref.owner);
-  const list = set === undefined ? undefined : ref.kind === null ? set.shared : set.kinds[ref.kind];
+  if (set === undefined) return null;
+  const list = ref.kind === null ? set.shared : set.kinds[ref.kind];
   return list?.find((slot) => slot.index === ref.index) ?? null;
 }
 
