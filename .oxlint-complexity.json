@@ -1,0 +1,158 @@
+{
+  "overrides": [
+    {
+      "files": [".claude/hooks/owner-guard.mjs"],
+      "rules": {
+        "complexity": [
+          "error",
+          {
+            "max": 25
+          }
+        ]
+      }
+    },
+    {
+      "files": ["scripts/d1-writes.ts"],
+      "rules": {
+        "complexity": [
+          "error",
+          {
+            "max": 33
+          }
+        ]
+      }
+    },
+    {
+      "files": ["scripts/release-notes.ts"],
+      "rules": {
+        "complexity": [
+          "error",
+          {
+            "max": 21
+          }
+        ]
+      }
+    },
+    {
+      "files": ["scripts/render-wrangler-config.ts"],
+      "rules": {
+        "complexity": [
+          "error",
+          {
+            "max": 22
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/director/core/label-of.ts"],
+      "rules": {
+        "complexity": [
+          "error",
+          {
+            "max": 22
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/director/core/plan-ledger.ts"],
+      "rules": {
+        "complexity": [
+          "error",
+          {
+            "max": 16
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/director/core/plan.ts"],
+      "rules": {
+        "complexity": [
+          "error",
+          {
+            "max": 104
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/github/core/github.ts"],
+      "rules": {
+        "complexity": [
+          "error",
+          {
+            "max": 19
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/github/observe.ts"],
+      "rules": {
+        "complexity": [
+          "error",
+          {
+            "max": 23
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/ingest/forward.ts"],
+      "rules": {
+        "complexity": [
+          "error",
+          {
+            "max": 18
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/ingest/ingest.ts"],
+      "rules": {
+        "complexity": [
+          "error",
+          {
+            "max": 28
+          }
+        ]
+      }
+    },
+    {
+      "files": ["test/core/mergify.ts"],
+      "rules": {
+        "complexity": [
+          "error",
+          {
+            "max": 18
+          }
+        ]
+      }
+    },
+    {
+      "files": ["test/worker/otel-queries.test.ts"],
+      "rules": {
+        "complexity": [
+          "error",
+          {
+            "max": 17
+          }
+        ]
+      }
+    },
+    {
+      "files": ["test/worker/support/fake-github.ts"],
+      "rules": {
+        "complexity": [
+          "error",
+          {
+            "max": 35
+          }
+        ]
+      }
+    }
+  ]
+}
