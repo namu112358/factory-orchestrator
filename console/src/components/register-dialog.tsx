@@ -58,9 +58,10 @@ export function RegisterDialog({ account, repository, onClose }: Readonly<Props>
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>起動先を登録</DialogTitle>
+          <DialogTitle>起動用 API を登録</DialogTitle>
           <DialogDescription className="wrap-anywhere">
-            {repository}　同じ仕事と順の起動先があれば、上書きします。
+            {repository}　Claude の Routine の画面に出る URL とトークンを入れます。Claude の API
+            キーではありません。同じ仕事と順の起動用 API があれば、上書きします。
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} autoComplete="off">
@@ -105,7 +106,8 @@ function PlaceFields() {
         />
       </Field>
       <FieldDescription className="col-span-2">
-        同じ仕事の起動先を、順に試します。フォールバックは、仕事を指定した起動先が無いか、上限や失敗でどれも使えないときに使います。
+        同じ仕事の起動用 API を、順に試します。フォールバックは、仕事を指定した起動用 API
+        が無いか、上限や失敗でどれも使えないときに使います。
       </FieldDescription>
     </div>
   );
@@ -115,11 +117,11 @@ function SecretFields() {
   return (
     <>
       <Field>
-        <FieldLabel htmlFor="url">起動の URL</FieldLabel>
+        <FieldLabel htmlFor="url">起動の URL（Fire URL）</FieldLabel>
         <Input className={control} id="url" name="url" type="url" required />
       </Field>
       <Field>
-        <FieldLabel htmlFor="token">トークン</FieldLabel>
+        <FieldLabel htmlFor="token">トークン（Token）</FieldLabel>
         <Input
           className={control}
           id="token"
@@ -165,8 +167,9 @@ function LabelField() {
       <FieldDescription id="label-help">
         Claude
         のメールアドレスか、自分で決めた短い名前を入れます。管理する人の画面にも出ます。Claude
-        のアカウントが 1 つで、起動先が 3
-        つまでなら、空のままで構いません。それより多いときは、同じアカウントの起動先に同じものを入れます。
+        のアカウントが 1 つで、起動用 API が 3
+        つまでなら、空のままで構いません。それより多いときは、同じアカウントの起動用 API
+        に同じものを入れます。
       </FieldDescription>
     </Field>
   );

@@ -457,7 +457,7 @@ describe("リポジトリの動かし方（mode）", () => {
     expect(first.status).toBe(409);
     const { warnings } = (await first.json()) as { warnings: string[] };
     expect(warnings.join("\n")).toMatch(/OTLP/u);
-    expect(warnings.join("\n")).toMatch(/起動先がありません/u);
+    expect(warnings.join("\n")).toMatch(/起動用 API がありません/u);
     expect(await modeOf(), "まだ切り替えない").toBe("shadow");
 
     const second = await put(boss, { repository: "acme/app", mode: "live", confirmed: true });
@@ -531,13 +531,13 @@ describe("live にする前の気がかりと、切り替えの行き違い", ()
 
     await status(READY);
     expect((await warningsOf(await live()))[0]).toMatch(
-      /環境の値にも起動先が無いので、起動できません/u,
+      /環境の値にも起動用 API が無いので、起動できません/u,
     );
     for (const name of ["env_ports", "default_ports", "default_port"]) {
       await status({ ...READY, [name]: true });
       const inEnv = await warningsOf(await live());
       expect(inEnv, name).toHaveLength(1);
-      expect(inEnv[0], name).toMatch(/環境の値に起動先はありますが.*画面からは分かりません/u);
+      expect(inEnv[0], name).toMatch(/環境の値に起動用 API はありますが.*画面からは分かりません/u);
     }
 
     const a = await signIn("code-a");
