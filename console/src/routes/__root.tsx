@@ -51,7 +51,7 @@ const signedOut = (error: Error | null): boolean =>
 
 function Console() {
   const me = useQuery(meQuery);
-  // 通信が一時切れただけなら、読めている中身を残す（「止める」を押せなくしない）
+  // 通信が一時切れただけなら、読めている中身を残す（「stop」を押せなくしない）
   const shown = signedOut(me.error) ? undefined : me.data;
   return (
     // 部品が <style> を差し込むと CSP（style-src 'self'）に止められるので、差し込ませない
