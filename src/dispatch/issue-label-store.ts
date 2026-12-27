@@ -3,8 +3,6 @@ import type { LabelRunResult } from "./core/issue-label.ts";
 
 /** Issue のラベル付けの記録（D1 の issue_label_runs）。Issue の本文と AI の答えの全文は残さない */
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 type LabelRun = { result: string; labels: string };
 
 export const readLabelRun = (env: Env, issue: number): Promise<LabelRun | null> =>
@@ -12,27 +10,21 @@ export const readLabelRun = (env: Env, issue: number): Promise<LabelRun | null> 
     .bind(repositoryOf(env), issue)
     .first<LabelRun>();
 
-/**
- * Claude API を呼ぶ前に、呼ぶ回数を 1 つ取る。24 時間の上限に達していれば false。
- * 数えることと足すことを 1 つの文にして、並んで動く受け手が上限を超えないようにする
- */
-export async function takeCall(
+/** 呼ぶ前に残す（呼んでいる途中で落ちても、回数に入る） */
+export async function noteCall(
   env: Env,
   at: { issue: number; now: number },
-  { model, dailyLimit }: { model: string; dailyLimit: number },
-): Promise<boolean> {
-  const done = await env.DB.prepare(
+  model: string,
+): Promise<void> {
+  await env.DB.prepare(
     `INSERT INTO issue_label_runs (repository, issue, result, model, calls, called_at, updated_at)
-     SELECT ?1, ?2, 'calling', ?3, 1, ?4, ?4
-     WHERE (SELECT COALESCE(SUM(calls), 0) FROM issue_label_runs
-             WHERE repository = ?1 AND called_at > ?5) < ?6
+     VALUES (?1, ?2, 'calling', ?3, 1, ?4, ?4)
      ON CONFLICT (repository, issue) DO UPDATE SET result = excluded.result,
        model = excluded.model, calls = calls + 1, called_at = excluded.called_at,
        updated_at = excluded.updated_at`,
   )
-    .bind(repositoryOf(env), at.issue, model, at.now, at.now - DAY_MS, dailyLimit)
+    .bind(repositoryOf(env), at.issue, model, at.now)
     .run();
-  return done.meta.changes > 0;
 }
 
 type Note = {
