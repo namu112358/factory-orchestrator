@@ -12,17 +12,6 @@
       }
     },
     {
-      "files": ["src/director/core/label-of.ts"],
-      "rules": {
-        "complexity": [
-          "error",
-          {
-            "max": 17
-          }
-        ]
-      }
-    },
-    {
       "files": ["src/director/core/plan.ts"],
       "rules": {
         "complexity": [
