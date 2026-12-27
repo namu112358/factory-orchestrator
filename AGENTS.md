@@ -12,7 +12,7 @@ pnpm run format:check  # Oxfmt（直すときは pnpm run format）
 pnpm run lint          # Oxlint（警告も落とす）・knip・dependency-cruiser（モジュールの向き）・ast-grep（決まり）・負債の増え（Fallow・Qlty）
 ```
 
-CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを流します（`pnpm test` の代わりに、同じテストにカバレッジを足した `pnpm run test:coverage`）。CI は検査を 1 つずつ段に分け、落ちても最後まで流し、落ちた検査の名前と場所を PR の注釈と実行のまとめに出します。
+CI（`.github/workflows/ci.yml` の `check`）が、PR ごとに同じ 4 つを流します（`pnpm test` の代わりに、同じテストにカバレッジを足した `pnpm run test:coverage`）。CI は検査をジョブ（`check-*`）に分けて並べ、`check` に結果をまとめます。ジョブの中は 1 つずつ段に分け、落ちても最後まで流し、落ちた検査の名前と場所を PR の注釈と実行のまとめに出します。
 
 `pnpm run lint` の負債の検査（`scripts/debt-gate.ts`）は、`origin/main` との merge-base を土台にして、変更が足した負債（Fallow の audit・Qlty の smells）だけで落とします。`origin/main` が古いと関係ない差分まで見るので、先に `git fetch origin main` をします。Qlty CLI は初回に `qlty-releases.s3.amazonaws.com` から取ります（版と hash は `scripts/qlty-smells.ts`）。
 

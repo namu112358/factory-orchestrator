@@ -16,8 +16,8 @@ permissions:
 jobs:
   # Trunk Dynamic CI に、この変更で流すジョブを聞く。Trunk のリポジトリの設定が Learning のモードの間は、答えを記録するだけで
   # 何も飛ばさない。鍵（TRUNK_API_TOKEN）が無い・Trunk に届かない・答えが無いときは、出力が空になり全部流れる（fork の PR も）。
-  # Enforced にする前に、check と sonar の skipped を門（main の必須チェック）とオーケストレーターが通ったと読むようにする。
-  # 今のままだと、check を飛ばした PR は門の check の success を待ち続ける。
+  # Enforced にする前に、Trunk が飛ばしたジョブを check が通ったと読み、sonar の飛ばしを門（main の必須チェック）が通ったと読むようにする。
+  # 今のままだと、飛ばしたジョブのある PR は check が落ちる。
   # trunk-merge/ は Trunk Merge Queue の列の試し（Trunk は列の試しでは、そのジョブの設定を変えるまで飛ばさない）
   dynamic-ci:
     name: Dynamic CI
@@ -31,7 +31,9 @@ jobs:
       # 変更したファイルを、checkout に土台と頭の両方が無いときに API で読むため
       pull-requests: read
     outputs:
-      check: ${{ steps.dynamic-ci.outputs.check }}
+      check-static: ${{ steps.dynamic-ci.outputs.check-static }}
+      check-node: ${{ steps.dynamic-ci.outputs.check-node }}
+      check-worker: ${{ steps.dynamic-ci.outputs.check-worker }}
       sonar: ${{ steps.dynamic-ci.outputs.sonar }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,21 +46,23 @@ jobs:
         with:
           token: ${{ secrets.TRUNK_API_TOKEN }}
 
+  # 検査は、待ち時間を縮めるために 3 つのジョブに分けて並べ、結果を check にまとめる。用意（checkout と install）が重なるので、
+  # いちばん長いジョブが短くなるときだけ分ける。ジョブの id は check- で始める（CI の時間の集計 queries/pull-stages.sql が名前で拾う）。
   # 飛ばすのは出力が 'false' のときだけ（空は答えが無いので流す）。!cancelled() が無いと、dynamic-ci が飛んだ（main への push）・
   # 落ちたときに、GitHub がこのジョブも飛ばす
-  check:
-    name: check
+  check-static:
+    name: check-static
     needs: [dynamic-ci]
     if: >-
       !cancelled() &&
-      needs.dynamic-ci.outputs.check != 'false'
+      needs.dynamic-ci.outputs.check-static != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      # wrangler の利用の記録を Cloudflare へ送らない
+    env: &env # wrangler の利用の記録を Cloudflare へ送らない
       WRANGLER_SEND_METRICS: "false"
     steps:
-      - id: checkout
+      - &checkout
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -66,16 +70,19 @@ jobs:
           fetch-depth: 2
       # Node 26 は corepack を同梱しないので、pnpm は package.json の packageManager の版を pnpm/action-setup で入れる。
       # setup-node の cache: pnpm が pnpm を使うので、setup-node より先に置く
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - &pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
           cache: pnpm
-      - id: install
+      - &install
+        id: install
         run: pnpm install --frozen-lockfile
-      # ここから下の検査は、前が落ちても最後まで流し、落ちたものを一度に全部見せる。1 つでも落ちれば check は失敗になる
+      # ここから下の検査は、前が落ちても最後まで流し、落ちたものを一度に全部見せる。1 つでも落ちればジョブも check も失敗になる
       # （continue-on-error を付けると、落ちても通るので使わない）。id は「落ちた検査をまとめる」に出る名前。
-      # typecheck は、後の検査が読む型のファイル（wrangler types）も作るので先に置く。時間のかかるテストは最後に置く
+      # typecheck は、後の検査が読む型のファイル（wrangler types）も作るので先に置く
       - id: typecheck
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm run typecheck
@@ -131,21 +138,9 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             $gitleaks git . --no-banner --redact --log-opts="-m --first-parent -1"
           fi
-      # 下の 4 つで pnpm run test:coverage と同じ（pnpm test のテストに、SonarQube Cloud に送るカバレッジ（coverage/）を足したもの）
-      - id: test-worker
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: pnpm run coverage:worker
-      - id: test-console
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: pnpm run coverage:console
-      - id: test-node
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: pnpm run coverage:node
-      - id: test-rules
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: pnpm run test:rules
       # 注釈の題は、後から数えるときに検査を見分ける名前にもなる（1 つの検査に 1 つ）
-      - name: 落ちた検査をまとめる
+      - &summary
+        name: 落ちた検査をまとめる
         if: failure()
         env:
           STEPS: ${{ toJSON(steps) }}
@@ -162,25 +157,103 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
           names failure | sed 's/.*/::error title=落ちた検査: &::検査「&」が落ちました。場所は、ほかの注釈かログにあります。/'
+
+  # check-node と check-worker の 4 つのコマンドで pnpm run test:coverage と同じ（pnpm test のテストに、SonarQube Cloud に送る
+  # カバレッジ（coverage/）を足したもの）
+  check-node:
+    name: check-node
+    needs: [dynamic-ci]
+    if: >-
+      !cancelled() &&
+      needs.dynamic-ci.outputs.check-node != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: *env
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - *install
+      - id: test-console
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm run coverage:console
+      - id: test-node
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm run coverage:node
+      - id: test-rules
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm run test:rules
+      - *summary
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: coverage
+          name: coverage-node
           path: |
-            coverage/lcov.info
             coverage/console/lcov.info
             coverage/node.lcov
           retention-days: 1
 
+  # いちばん長い Worker のテストを、ファイルで分けて並べる。数を変えるときは、sonar-project.properties の場所も合わせる
+  check-worker:
+    name: check-worker-${{ matrix.shard }}
+    needs: [dynamic-ci]
+    if: >-
+      !cancelled() &&
+      needs.dynamic-ci.outputs.check-worker != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      # 1 つが落ちても、ほかの落ちたテストも一度に見せる
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env: *env
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - *install
+      - id: test-worker
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm run coverage:worker --shard="$SHARD"
+        env:
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+      - *summary
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-worker-${{ matrix.shard }}
+          path: coverage/lcov.info
+          retention-days: 1
+
+  # 門（.mergify.yml・オーケストレーター）が見る名前。上のジョブが全部 success のときだけ通す（失敗・取り消し・飛ばしは落とす）。
+  # always() にするのは、飛ばされた（skipped）ジョブを GitHub が通ったものとして扱うため。
+  # 注釈に題を付けないのは、落ちた検査を元のジョブの注釈と二重に数えないため（src/reconcile/core/finding.ts）
+  check:
+    name: check
+    needs: [check-static, check-node, check-worker]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 分けたジョブの結果をまとめる
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | select(.value.result != "success") | "::error::\(.key) が \(.value.result) で終わりました。落ちた検査は、そのジョブの注釈にあります。"' <<< "$NEEDS"
+          jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$NEEDS"
+
   # SonarQube Cloud に解析とカバレッジを送る（Quality Gate の合否は、SonarQube Cloud の App がチェックに付ける）。
   # check と分けるのは、SonarQube Cloud に届かないときに check を落とさないため。SONAR_TOKEN が無ければ送らない。
-  # check のカバレッジを読むので、check が通ったときだけ流す（!cancelled() が needs の既定の「すべて success」を外すため）
+  # 分けたジョブのカバレッジを読むので、全部が通ったときだけ流す（!cancelled() が needs の既定の「すべて success」を外すため）。
+  # まとめの check を待たないのは、その起動の待ち（約 10 秒）を足さないため
   sonar:
     name: sonar
-    needs: [check, dynamic-ci]
+    needs: [check-static, check-node, check-worker, dynamic-ci]
     if: >-
       !cancelled() &&
       needs.dynamic-ci.outputs.sonar != 'false' &&
-      needs.check.result == 'success'
+      needs.check-static.result == 'success' &&
+      needs.check-node.result == 'success' &&
+      needs.check-worker.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -193,7 +266,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: coverage
+          pattern: coverage-*
           path: coverage
       # main の新しいコードを「前の版から」数えるための版（SonarQube Cloud のプロジェクトの New Code が Previous version のときに効く）。
       # 版を送らないと版が変わらず、最初の解析からの全部が新しいコードのまま増え続ける。版の PR が main に入った後の最初の解析で数え直す。
