@@ -1,25 +1,26 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
+import * as v from "valibot";
 
 import { AccountOnly } from "@/components/account-only";
 import { QueryErrorNote } from "@/components/error-note";
 import { PortRow } from "@/components/port-row";
 import { RegisterDialog } from "@/components/register-dialog";
-import { RepositoryCard } from "@/components/repository-card";
-import { SummaryCards } from "@/components/summary-cards";
+import { RepositoryDetail } from "@/components/repository-detail";
+import { RepositoryList } from "@/components/repository-list";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Card, CardContent, CardTitle } from "@/components/ui/card";
 
 import { type Modes, modesQuery, type Port, type Ports, portsQuery } from "../lib/api.ts";
+import { viewsOf } from "../lib/repository-view.ts";
+
+const searchSchema = v.object({ repository: v.optional(v.fallback(v.string(), "")) });
 
 export const Route = createFileRoute("/")({
+  validateSearch: searchSchema,
   component: () => <AccountOnly>{(account) => <Repositories account={account} />}</AccountOnly>,
 });
-
-/** 起動先は小文字で、台帳は書いたままの名前で持つ */
-const portsOf = (ports: readonly Port[], repository: string): Port[] =>
-  ports.filter((port) => port.repository.toLowerCase() === repository.toLowerCase());
 
 /** 台帳から外れたリポジトリの起動先（消せるように、別に出す） */
 const strayPorts = (ports: readonly Port[], repositories: readonly string[]): Port[] => {
@@ -41,8 +42,7 @@ function Repositories({ account }: Readonly<{ account: string }>) {
       {ports.data !== undefined && (
         <Notices ready={ports.data.ready} registered={ports.data.registered} />
       )}
-      <SummaryCards ports={ports.data} modes={modes.data} />
-      <Cards account={account} ports={ports.data} modes={modes.data} />
+      <Panes account={account} ports={ports.data} modes={modes.data} />
       {ports.data !== undefined && (
         <StrayPorts
           account={account}
@@ -56,31 +56,37 @@ function Repositories({ account }: Readonly<{ account: string }>) {
   );
 }
 
-type CardsProps = { account: string; ports: Ports | undefined; modes: Modes | undefined };
+type PanesProps = { account: string; ports: Ports | undefined; modes: Modes | undefined };
 
-function Cards({ account, ports, modes }: Readonly<CardsProps>) {
-  const [registering, setRegistering] = useState<string | null>(null);
-  const names = modes?.repositories.map((r) => r.repository) ?? ports?.repositories;
-  if (names?.length === 0) return <Notice>見ているリポジトリがありません。</Notice>;
+/** 左の一覧と、右の 1 つの詳細。狭い画面では、選ぶまで一覧だけ、選んだら詳細だけを出す */
+function Panes({ account, ports, modes }: Readonly<PanesProps>) {
+  const { repository: asked } = Route.useSearch();
+  const [registering, setRegistering] = useState(false);
+  const views = viewsOf(ports, modes);
+  if (views === undefined) return null;
+  const chosen = views.find((view) => view.name === asked);
+  const view = chosen ?? views[0];
+  if (view === undefined) return <Notice>見ているリポジトリがありません。</Notice>;
   return (
-    <div className="*:mb-4 *:break-inside-avoid empty:hidden gap-4 @3xl/main:columns-2">
-      {names?.map((name) => (
-        <RepositoryCard
-          key={name}
-          account={account}
-          name={name}
-          repository={modes?.repositories.find((r) => r.repository === name)}
-          ports={portsOf(ports?.ports ?? [], name)}
-          without={ports?.without.includes(name) === true}
-          canSwitch={modes?.admin === true}
-          onRegister={ports?.ready === true ? () => setRegistering(name) : null}
-        />
-      ))}
-      {registering !== null && (
+    <div className="grid items-start gap-4 @3xl/main:grid-cols-[19rem_minmax(0,1fr)]">
+      <RepositoryList
+        views={views}
+        shown={view.name}
+        className={chosen === undefined ? "grid" : "hidden @3xl/main:grid"}
+      />
+      <RepositoryDetail
+        key={view.name}
+        account={account}
+        view={view}
+        canSwitch={modes?.admin === true}
+        onRegister={ports?.ready === true ? () => setRegistering(true) : null}
+        className={chosen === undefined ? "hidden @3xl/main:grid" : "grid"}
+      />
+      {registering && (
         <RegisterDialog
           account={account}
-          repository={registering}
-          onClose={() => setRegistering(null)}
+          repository={view.name}
+          onClose={() => setRegistering(false)}
         />
       )}
     </div>

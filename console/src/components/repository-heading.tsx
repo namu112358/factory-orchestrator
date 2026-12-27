@@ -26,10 +26,10 @@ export function RepositoryHeading({ name, mode }: Readonly<Props>) {
   );
 }
 
-function ModeBadge({ mode }: Readonly<{ mode: Mode }>) {
+export function ModeBadge({ mode }: Readonly<{ mode: Mode }>) {
   const { Icon, tone } = MODE_LOOK[mode];
   return (
-    <Badge variant={tone}>
+    <Badge variant={tone} className="shrink-0">
       <Icon />
       {MODE_NOW[mode]}
     </Badge>
