@@ -19,9 +19,10 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** 会話の AI が印を付けた Issue（AI の回は無い） */
+/** 会話の AI が印を付けた、担当者のいる Issue（AI の回は無い） */
 function session(f: Factory, issue: number, days: number): void {
   f.github.labels.set(issue, new Set(["state:working"]));
+  f.github.issueAssignees.set(issue, ["dev-a"]);
   f.github.updatedAt.set(issue, Date.now() - days * DAY);
 }
 
@@ -58,6 +59,7 @@ describe("止まった会話の印", () => {
     const f = await Factory.create("live");
     await start(f, ISSUE);
     f.github.labels.set(ISSUE, new Set(["next:implement", "state:working"]));
+    f.github.issueAssignees.set(ISSUE, ["dev-a"]);
     f.github.updatedAt.set(ISSUE, Date.now() - 4 * DAY);
     const before = f.github.writes.length;
     await f.cron();

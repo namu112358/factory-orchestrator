@@ -25,7 +25,7 @@ import { sendActions } from "../dispatch/dispatch.ts";
 import { FireFlow } from "../dispatch/fire-flow.ts";
 import { FireStore, type FireLimits } from "../dispatch/fire-store.ts";
 import { LabelStore } from "../dispatch/label-store.ts";
-import { OwnerStore } from "../dispatch/owner-store.ts";
+import { type IssueOwners, OwnerStore } from "../dispatch/owner-store.ts";
 import {
   directorThrottleOf,
   directorUsageLimitsOf,
@@ -579,9 +579,9 @@ export class Director extends DurableObject<Env> {
     await this.scheduleAlarm(now, false);
   }
 
-  /** 着手の札を最後に付けた人（担当者を替える受け手が、書く前に聞く） */
-  lastMarker(issue: number): Promise<string | null> {
-    return promiseOf(() => this.owners.lastMarker(issue));
+  /** 着手の札を最後に付けた人と、回の持ち主（担当者を書く受け手が、書く前に聞く） */
+  issueOwners(issue: number): Promise<IssueOwners> {
+    return promiseOf(() => this.owners.of(issue));
   }
 
   /**
