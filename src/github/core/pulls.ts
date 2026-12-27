@@ -155,6 +155,11 @@ export function eventDiffSize(
   return { additions: pull.additions, deletions: pull.deletions, changedFiles: pull.changed_files };
 }
 
+function readyAtOf(action: string | null, pull: Pull): number | null {
+  if (action === "ready_for_review") return pull.updated_at;
+  return action === "opened" && pull.draft === false ? pull.created_at : null;
+}
+
 function pullFact(p: GithubEvent, naming: Naming): PullFact | null {
   const pull = p.pull_request;
   const pr = pull.number;
@@ -163,12 +168,6 @@ function pullFact(p: GithubEvent, naming: Naming): PullFact | null {
   const merged = pull.merged === true;
   const createdAt = pull.created_at;
   const updatedAt = pull.updated_at;
-  const readyAt =
-    action === "ready_for_review"
-      ? updatedAt
-      : action === "opened" && pull.draft === false
-        ? createdAt
-        : null;
   const branch = pullBranch(pull, naming);
   return {
     kind: "pull",
@@ -181,7 +180,7 @@ function pullFact(p: GithubEvent, naming: Naming): PullFact | null {
     author: pull.user.login,
     open: pull.state === undefined ? action !== "closed" : pull.state === "open",
     openedAt: createdAt,
-    readyAt,
+    readyAt: readyAtOf(action, pull),
     mergedAt: merged ? pull.merged_at : null,
     closedAt: pull.closed_at,
     mergeSha: merged ? pull.merge_commit_sha : null,
