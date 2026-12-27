@@ -1,0 +1,23 @@
+{
+  "issue": 381,
+  "commit": "545f6438af2cb22ee7495326d9e43f32a0d6c37f",
+  "title": "CI に actionlint・zizmor・gitleaks を足す",
+  "labels": [],
+  "parent": null,
+  "body": "## 目的\n\n公開のリポジトリで、配りのワークフローが秘密の値を扱っている。ワークフローの誤り・権限の広すぎ・秘密の値の書き込みを、レビューの前に機械で止める。\n\n## すること\n\n- CI に次の 3 つを足す。どれも秘密の値を使わず、`permissions: contents: read` で動かす。\n  - actionlint（ワークフローの構文と式）。\n  - zizmor（権限・インジェクション・固定していない Action）。\n  - gitleaks（秘密の値の書き込み）。\n- Action は、今の CI と同じに commit の SHA で固定する。\n- 今あるワークフローで出た指摘は、直すか、理由を添えて個別に除く（一括の無効化はしない）。`.github/workflows/pullfrog.yml` は Pullfrog が入れたもので編集しない決まりなので、指摘が出たら検査の対象から外す。\n\n## 決めること（整えるときに）\n\n- `check` の job に段として足すか、別の job にするか。Mergify が見るチェックは `check`（`src/core/rules.ts`）なので、別の job にすると、落ちてもマージは止まらない。止めたいなら `check` の中に足す。\n- 開いている PR #378（release-please）も `ci.yml` を変える。ぶつかり方を見て、順を決める。\n\n## しないこと\n\n- 配りのワークフローの振る舞いの変更。\n- 秘密の値の検査を、過去の履歴の全部に掛けること（まず PR の差分と今の木）。\n\n## 受入条件\n\n- PR で 3 つの検査が流れ、今の main の中身で通る。\n- ワークフローにわざと誤り（存在しない式・`permissions` の無い job など）を入れると落ちることを確かめ、結果を PR に書く。\n- `npm test`（`test/core/deploy-workflow.test.ts` など、ワークフローを読むテスト）が通る。\n\n親: #379",
+  "comments": [
+    {
+      "login": "pullfrog[bot]",
+      "created_at": "2026-12-17T16:31:23Z",
+      "body": "## 評価\n\n妥当な内容で、重複する Issue はありません。#378 は main に取り込み済みで、今の `ci.yml` は `check` 1 つの job（`permissions: contents: read`、SHA 固定、秘密の値なし）です。ここに 3 つを足せます。\n\n## 推奨\n\n**`check` の中に段として足す。** Mergify が見るのは `check` だけです（`src/core/rules.ts` の `CI_CHECK_NAMES`）。別 job にすると、落ちてもマージが止まりません。別 job にする場合は `CI_CHECK_NAMES` と `.mergify.yml` も変える必要があります。#378 は取り込み済みなので、順の調整は要りません。\n\n## 実装の計画\n\n1. `ci.yml` の `check` に、既存の段のあとへ 3 段を足す。いずれも SHA 固定（版はコメントに書く）。\n   - actionlint\n   - zizmor（`--no-online-audits` など、秘密の値を使わない形で流す）\n   - gitleaks（まず PR の差分と今の木だけ。`fetch-depth: 0` で全履歴に掛けない）\n2. `checkout` は `persist-credentials: false` のまま。gitleaks の Action は組織のリポジトリだとライセンスキーを求めるので、秘密の値を使わない決まりに合わせ、バイナリを SHA 固定で取って流す形を勧める。\n3. `.github/workflows/pullfrog.yml` は、検査の設定（zizmor の `zizmor.yml`、gitleaks の `.gitleaks.toml` の allowlist など）で対象から外す。ほかの指摘は、直すか、理由つきで個別に除く。\n4. 現在の main で通ることを確かめる。そのあと、存在しない式や `permissions` の無い job をわざと入れて落ちることを確かめ、結果を PR に書く。\n5. `npm test`（`test/core/deploy-workflow.test.ts` など）が通ることを確かめる。\n\n## 注意\n\n- 3 つの検査は Node の依存の外にあるので、`npm ci` の前に置くと、型チェックなどが落ちても検査の結果が出ます。順は好みでよいです。\n- 段として足すと、1 つの落ちが以降の段を止めます。結果を全部見たいなら、`if: ${{ !cancelled() }}` を付けます（PR の題の段と同じ考え方）。"
+    }
+  ],
+  "expected": {
+    "outcome": "refined-interactive",
+    "files": [
+      ".github/tools/zizmor-requirements.txt",
+      ".github/workflows/ci.yml",
+      ".github/zizmor.yml"
+    ]
+  }
+}
