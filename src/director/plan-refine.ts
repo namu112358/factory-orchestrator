@@ -69,20 +69,21 @@ export function waitersToWake(sql: PlanSql, host: PlanHost, issue: number): numb
 }
 
 /**
- * 空きに入るはずのリファインメントが、控えと違っていて（待ちを抜けた・実装として起動した・列か並びの順が変わった）空きを
- * 使わなかったら、選び直して見直す。控えが変わったときだけなので、同じ待ちを起こし続けない
+ * リファインメントの待ちを見直した後に、続けて見直す待ち。待ちが起動した・抜けた・列か並びの順が変わったら、残る空きに入るものを
+ * 選び直す（別の人や別の列の枠、実装の枠で起動すると、元の空きが残るため）。控えのまま待つときは選び直さない（同じ待ちを
+ * 起こし続けないため）
  */
 export function refineSuccessors(
   sql: PlanSql,
   host: PlanHost,
-  { head, p, turn, fire }: { head: IssueRow; p: Plan; turn: Turn; fire?: { job: Job } | undefined },
+  { head, p, turn }: { head: IssueRow; p: Plan; turn: Turn },
 ): number[] {
   if (head.turn !== "waiting" || !refineSlot(head)) return [];
-  const refining = refineSlot({ phase: p.phase, job: fire?.job ?? p.job });
   const unmoved = [
     turn === "waiting",
+    refineSlot(p),
     head.refine_lane === p.lane,
     head.queue_rank === p.rank,
   ].every(Boolean);
-  return refining && (turn === "ai" || unmoved) ? [] : refinesToStart(sql, host);
+  return unmoved ? [] : refinesToStart(sql, host);
 }

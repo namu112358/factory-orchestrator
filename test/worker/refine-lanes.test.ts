@@ -101,6 +101,14 @@ describe("枠が空いたときに見直す待ち", () => {
     expect(fired(f, [61364])).toEqual([61364]);
   });
 
+  it("空きに入るはずの待ちが、もう一方の列の枠で起動しても、次を見直して起動する", async () => {
+    const f = await factory({ WIP_LIMIT_REFINE_SCOPE_PER_OWNER: "1" });
+    await put(f, [61381, 61382, 61383], SCOPE);
+    f.github.labels.set(61382, new Set(["priority:p2", "risk:severe", "effort:low"]));
+    await put(f, [61381], [...SCOPE, "next:human"]);
+    expect(fired(f, [61382, 61383])).toEqual([61382, 61383]);
+  });
+
   it("起動の口の残りが少ない間に枠が空いても、口が空いた時刻に起動する", async () => {
     const f = await factory({
       FIRE_LIMIT: "4",
