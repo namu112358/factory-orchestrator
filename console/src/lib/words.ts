@@ -14,7 +14,7 @@ export const MODE_NOW: Record<Mode, string> = {
 };
 
 export const KIND_WORDS: Record<string, string> = {
-  "": "すべての仕事",
+  "": "フォールバック",
   refine: "リファインメント",
   implement: "実装",
 };

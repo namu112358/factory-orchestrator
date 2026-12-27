@@ -15,7 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
 import { needsCare, type Port, removePort } from "../lib/api.ts";
-import { FIRE_RESULT_WORDS, formatTime, KIND_WORDS } from "../lib/words.ts";
+import { FIRE_RESULT_WORDS, formatTime, JOB_WORDS, KIND_WORDS } from "../lib/words.ts";
 
 type Look = { tone: string; Icon: LucideIcon };
 
@@ -37,7 +37,8 @@ function fireText({ current, last }: Port): string {
   const status = last.http_status === null ? "" : `（${last.http_status}）`;
   const result =
     last.result === null ? "結果なし" : (FIRE_RESULT_WORDS[last.result] ?? last.result);
-  return `最後の起動: ${formatTime(last.called_at)}　${result}${status}`;
+  const job = JOB_WORDS[last.job] ?? last.job;
+  return `最後の起動: ${formatTime(last.called_at)}　${job}　${result}${status}`;
 }
 
 export function PortRow({ account, port }: Readonly<{ account: string; port: Port }>) {
