@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { isCommentRequest } from "../../src/dispatch/core/dispatch.ts";
 import { parseClaimInput, parseDoneInput } from "../../src/dispatch/core/run.ts";
+import { leftoversNote } from "../../src/flow/core/leftovers.ts";
 
 describe("本文の確かめ", () => {
   it("/claim は Issue と回が 1 以上の整数のときだけ受ける", () => {
@@ -41,6 +43,37 @@ describe("問いのコメントの番号（comment_id）", () => {
         prereview: { rounds: 1, rejections: 0, result: "passed", blocking: 0 },
       },
     );
+  });
+});
+
+describe("範囲の外にした仕事（leftovers）", () => {
+  const done = { issue: 7, run: 2, outcome: "pr-created" } as const;
+  const parsed = (leftovers: unknown) => parseDoneInput({ ...done, leftovers });
+
+  it("文だけを 1 行にして持ち、形が合わない・空なら捨てて /done は受ける", () => {
+    assert.deepEqual(parsed(["手順 3 が\n  古い", 3, " ", null]), {
+      ...done,
+      leftovers: ["手順 3 が 古い"],
+    });
+    for (const bad of [undefined, null, "文", {}, [], ["", 1]]) {
+      assert.deepEqual(parsed(bad), done, JSON.stringify(bad));
+    }
+  });
+
+  it("多すぎれば、入らない件数を最後の 1 行で伝える", () => {
+    const items = Array.from({ length: 12 }, (_, i) => `仕事 ${i + 1}`);
+    assert.deepEqual(parsed(items.slice(0, 10))?.leftovers, items.slice(0, 10));
+    const kept = parsed(items)?.leftovers ?? [];
+    assert.equal(kept.length, 10);
+    assert.equal(kept[8], "仕事 9");
+    assert.match(kept[9] ?? "", /^ほか 3 件/u);
+  });
+
+  it("どんなに長くても、コメントの頼みの上限に収まる。隠しコメントは書けない", () => {
+    const long = parsed(Array.from({ length: 30 }, () => "<!--".repeat(500)))?.leftovers ?? [];
+    const body = leftoversNote(2, long);
+    assert.equal(body.match(/<!--/gu)?.length, 1);
+    assert.ok(isCommentRequest({ kind: "comment", note: "leftovers", issue: 7, run: 2, body }));
   });
 });
 

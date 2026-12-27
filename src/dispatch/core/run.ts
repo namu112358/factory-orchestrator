@@ -2,6 +2,7 @@ import * as v from "valibot";
 
 import { ASSESSABLE, type Assessment, needsAssessment } from "../../flow/core/assessment.ts";
 import { END_DEF } from "../../flow/core/flow.ts";
+import { LeftoversSchema } from "../../flow/core/leftovers.ts";
 import { MAX_FIRE_WAIT_MS } from "../../flow/core/rules.ts";
 import { positiveInt, record } from "../../flow/core/schema.ts";
 import { DONE_OUTCOMES, type DoneOutcome, type Job } from "../../flow/core/types.ts";
@@ -44,17 +45,20 @@ type DoneExtras = {
   comment_id?: number | undefined;
   pull_request?: PullRequestInput | undefined;
   split?: unknown;
+  leftovers?: string[] | undefined;
 };
 const optionalOf = ({
   prereview,
   comment_id: commentId,
   pull_request: pullRequest,
   split,
+  leftovers,
 }: DoneExtras) => ({
   ...(prereview ? { prereview } : {}),
   ...(commentId === undefined ? {} : { commentId }),
   ...(pullRequest === undefined ? {} : { pullRequest }),
   ...(split === undefined ? {} : { split }),
+  ...(leftovers?.length ? { leftovers } : {}),
 });
 
 /** 見立ての要らない終わり方では読まずに捨てる */
@@ -69,6 +73,7 @@ function assessmentOf(outcome: DoneOutcome, given: unknown): { assessment?: Asse
  * pullRequest: オーケストレーターの App に作らせる PR（pr-created だけ。src/dispatch/core/open-pull.ts）。形が合わなければ `/done` ごと断る
  * （捨てると、オーケストレーターが来ない PR を待つ）。
  * split: 大きい Issue を分ける案（blocked だけ。中身は flow/core/split.ts で読み、合わないところを答えに書く）。
+ * leftovers: 範囲の外にした仕事のうち、扱う Issue の無いもの（Issue のコメントで人に知らせる。flow/core/leftovers.ts）。
  * assessment: リファインメントの見立て。整え終えた終わり方では 3 つとも要る（捨てて受けると、見立ての無いまま実装へ進む）
  */
 const DoneInputSchema = v.pipe(
@@ -80,6 +85,7 @@ const DoneInputSchema = v.pipe(
     comment_id: v.fallback(v.optional(positiveInt), undefined),
     pull_request: v.optional(PullRequestInputSchema),
     split: v.optional(v.unknown()),
+    leftovers: v.fallback(v.optional(LeftoversSchema), undefined),
     risk: v.optional(v.unknown()),
     effort: v.optional(v.unknown()),
     priority: v.optional(v.unknown()),
@@ -112,7 +118,7 @@ export function parseClaimInput(input: unknown): ClaimInput | null {
   return parsed.success ? parsed.output : null;
 }
 
-/** prereview・comment_id の形が合わなくても `/done` は断らない（合う項目だけを拾う） */
+/** prereview・comment_id・leftovers の形が合わなくても `/done` は断らない（合う項目だけを拾う） */
 export function parseDoneInput(input: unknown): DoneInput | null {
   const parsed = v.safeParse(DoneInputSchema, input);
   return parsed.success ? parsed.output : null;
