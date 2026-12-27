@@ -33,11 +33,15 @@ const runsShape = record({
   ),
 });
 
-/** `GET /check-runs` の答え（App ごとに最新の 1 件）の、この App の答えが同じか。読めなければ、違うとみなして書き直す */
-export function sameAnswer(json: unknown, appId: string | undefined, verdict: Verdict): boolean {
-  const mine = read(runsShape, json)?.check_runs.find(
+type Answer = v.InferOutput<typeof runsShape>["check_runs"][number];
+
+/** `GET /check-runs` の答え（App ごとに最新の 1 件）の、この App の答え。無ければ undefined */
+export const answerIn = (json: unknown, appId: string | undefined): Answer | undefined =>
+  read(runsShape, json)?.check_runs.find(
     (run) => run.name === CHECK_NAME && String(run.app.id) === appId,
   );
+
+export function sameAnswer(mine: Answer | undefined, verdict: Verdict): boolean {
   const now = protectionsCheckRun("", verdict);
   return (
     mine?.status === now.status &&

@@ -204,6 +204,14 @@ export async function verdictOf(
   return worst(await Promise.all([...new Set(pulls)].map(one)));
 }
 
+/** PR が設定のファイルを変えたか */
+export async function changesConfig(read: Read, number: number): Promise<boolean> {
+  const files = await allPages<PullFacts["files"][number]>((q) => read(`pulls/${number}/files`, q));
+  return files.some((f) =>
+    CONFIG_PATHS.some((path) => path === f.filename || path === f.previous_filename),
+  );
+}
+
 /** 判定し直す commit（開いている PR の頭） */
 export const headsToJudge = async (read: Read): Promise<string[]> => [
   ...new Set((await openPulls(read)).map((p) => p.head.sha)),

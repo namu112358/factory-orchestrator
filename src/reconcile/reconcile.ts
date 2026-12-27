@@ -32,7 +32,7 @@ export type ReconcileResult = {
 };
 
 /**
- * マージの決まりを判定し直す頼み。main の設定が替わったとき・commit status（Webhook を受けていない）が付いたとき・出来事を
+ * マージの決まりを判定し直す頼み。PR を通さずに main の設定が替わったとき・commit status（Webhook を受けていない）が付いたとき・出来事を
  * 受けられなかったときも、答えが変わるため。積めなくても突き合わせは止めない（次の回にまた積む）
  */
 async function recheckProtections(env: ReconcileEnv): Promise<void> {
