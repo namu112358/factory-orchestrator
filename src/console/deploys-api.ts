@@ -26,7 +26,7 @@ type RunRow = Omit<RunPoint, "stopped"> & { stopped: number };
 
 /**
  * 終わった自動の回。渡した手順書が分かるように、終わった時刻ではなく、受け取った時刻に置く。
- * 起動を試していない回（「見るだけ」のリポジトリ）と、新しい依頼に替わった回は、止まったとも済んだとも数えない
+ * 起動を試していない回（「見るだけ」のリポジトリ）と superseded（人が止めた・終わりの知らせが届かなかった）の回は、数えない
  */
 async function readRuns(
   env: PortsEnv,
