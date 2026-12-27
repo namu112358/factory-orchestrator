@@ -334,10 +334,19 @@ function isVerdict(run: CheckRun | null, naming: Naming, anyApp = false): boolea
   return isReviewCheck(run?.name, slug, naming);
 }
 
-/**
- * チェックの commit（head_sha）と、その時の PR の頭（pull_requests の head.sha）が両方あって違えば、古い commit の結果なので null。
- * 成功は、どの commit で通ったかが要るので、チェックの commit と PR の番号が無ければ null。
- */
+/** どちらかの sha が無ければ、古いとは言えないので false */
+function isStaleCheck(sha: string | null, pullHeadSha: string | null): boolean {
+  return sha !== null && pullHeadSha !== null && sha !== pullHeadSha;
+}
+
+/** 番を動かすチェックの種類（ci は App のチェックを含む）。どちらでもなければ null */
+function checkKind(run: CheckRun | null, loose: Loosen): "ci" | "review" | null {
+  const naming = loose.naming ?? DEFAULT_NAMING;
+  if (isCiCheck(run?.name, naming) || isGateCheck(run?.name, run?.app.slug)) return "ci";
+  return isVerdict(run, naming, loose.anyApp) ? "review" : null;
+}
+
+/** 成功は、どの commit で通ったかが要るので、チェックの commit と PR の番号が無ければ null */
 function checkEvent(
   run: CheckRun | null,
   pull: { pr: number | null; headSha: string | null },
@@ -346,13 +355,12 @@ function checkEvent(
 ): TurnEvent | null {
   const conclusion = run?.conclusion ?? "";
   const sha = run?.head_sha ?? null;
-  if (sha !== null && pull.headSha !== null && sha !== pull.headSha) return null;
-  const naming = loose.naming ?? DEFAULT_NAMING;
-  const ci = isCiCheck(run?.name, naming) || isGateCheck(run?.name, run?.app.slug);
-  if (!ci && !isVerdict(run, naming, loose.anyApp)) return null;
+  if (isStaleCheck(sha, pull.headSha)) return null;
+  const kind = checkKind(run, loose);
+  if (kind === null) return null;
   if (HALTED_CONCLUSIONS.has(conclusion)) return { type: "check-halted", at: time };
   const head = sha !== null && pull.pr !== null ? { pr: pull.pr, sha } : null;
-  return verdictEvent(ci, conclusion, head, time);
+  return verdictEvent(kind === "ci", conclusion, head, time);
 }
 
 /** CI（App のチェックを含む）かレビューの合否の結論。通ったことは、どの PR のどの commit かが分かるときだけ数える */
@@ -513,18 +521,13 @@ export function permissionFresh(askedAt: number, now: number): boolean {
   return askedAt <= now && now - askedAt < PERMISSION_CACHE_MS;
 }
 
-/** opened は作った時刻、closed はマージかクローズの時刻、ほかは更新の時刻 */
+/** 選んだ時刻が無ければ、更新の時刻 */
 function pullEventTime(p: GithubEvent): number | null {
   const pull = p.pull_request;
-  const key =
-    p.action === "opened"
-      ? "created_at"
-      : p.action === "closed"
-        ? pull.merged === true
-          ? "merged_at"
-          : "closed_at"
-        : "updated_at";
-  return pull[key] ?? pull.updated_at;
+  if (p.action === "opened") return pull.created_at ?? pull.updated_at;
+  if (p.action !== "closed") return pull.updated_at;
+  const closedAt = pull.merged === true ? pull.merged_at : pull.closed_at;
+  return closedAt ?? pull.updated_at;
 }
 
 const EVENT_TIMES: ReadonlyMap<string, (p: GithubEvent) => number | null> = new Map([
