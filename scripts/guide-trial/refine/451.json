@@ -1,0 +1,32 @@
+{
+  "issue": 451,
+  "commit": "2442707098fb97ab5a72d91a37156ea24a40291b",
+  "title": "E-2: モジュールの向きを dependency-cruiser で確かめる（構成 C の骨子）",
+  "labels": [],
+  "parent": null,
+  "body": "親: #379(波 4 の E-2。E-1 は #448 / PR #449 でマージ済み)\n\n## 目的\n\n構成 C(#379 のコメント「決めた形:C」)のモジュールの向きを、dependency-cruiser で機械的に確かめる。E-1 でディレクトリは分かれたが、向きを守らせる検査がまだ無い。\n\n## すること\n\n1. `dependency-cruiser` を devDependency に足し、設定(`.dependency-cruiser.cjs` など)を置く。TypeScript の道の解決は `tsconfig.json` を使い、型だけの import も見えるようにする(`tsPreCompilationDeps`)。\n2. `npm run lint` に足す(例: `oxlint … && knip && depcruise src`)。**`.github/workflows/` は変えない**(CI は `npm run lint` を流すので、それで足りる)。\n3. 規則(構成 C の骨子):\n   1. 循環を禁じる。型だけの import は、この Issue では除く(E-3 で外す)。\n   2. core は純粋: `^src/[^/]+/core/` から、`core/` の外・`cloudflare:`・Node の組み込みを読まない(Oxlint の `no-restricted-imports` と同じ縛りを、グラフの側でも)。\n   3. director は口だけを見せる: `^src/director/` と `src/index.ts` のほかは、`src/director/contract.ts` 以外の `^src/director/` を読まない。\n   5. 向きの表を、モジュールごとの禁止として書く。\n\n      | モジュール | 読んでよい先 |\n      | --- | --- |\n      | `flow` | なし |\n      | `repository` | `flow` |\n      | `github`・`d1` | `flow`・`repository` |\n      | `ingest` | 上の 4 つ |\n      | `dispatch` | 上の 4 つ・`ingest` |\n      | `slack` | 上の 4 つ・`dispatch` |\n      | `reconcile` | 上の 4 つ・`slack` |\n      | `telemetry` | 上の 4 つ・`ingest`・`dispatch` |\n      | `director` | すべて |\n      | 機能から `director` | `director/contract.ts` だけ |\n\n   6. `src/index.ts` を読むファイルを禁じる。孤立したファイル(どこからも読まれず、入り口でもない)を禁じる。\n4. 向きに逆らう**値の import** を直す。PR #449 が挙げた残りは 1 か所:\n   - `src/dispatch/dispatch.ts` → `src/slack/core/slack-action.ts`(`isSlackContinue`)・`src/slack/core/slack-answer.ts`(`isSlackAnswer`)・`src/slack/slack-action.ts`(`handleSlackContinue`)・`src/slack/slack-answer.ts`(`handleSlackAnswer`)\n   - キューのメッセージの種類ごとの振り分けを、向きに沿う所(たとえば `src/index.ts` の queue の振り分け、または slack の側が dispatch の受け手を包む形)へ動かす。振る舞いは変えない。ほかに値の逆向きが見つかったら、同じ考え方で直す。\n5. 向きに逆らう**型だけの import** は、この Issue では直さない。設定の中に、いまある分だけを名指しした例外として書き(道の組で。広い glob にしない)、E-3 で消す、と分かるコメントを付ける。PR #449 が挙げた分: `dispatch/dispatch.ts → slack/slack.ts`(`NoticeDirector`)、`flow/core/flow.ts → director/core/label-of.ts`・`director/core/plan.ts`・`slack/core/slack.ts`、`slack/core/slack-action.ts → director/core/label-of.ts`。測って増減があれば、実際の一覧に合わせる。\n\n## しないこと\n\n- 骨子 4(殻はモジュールの `index.ts` だけを外に見せる)は入れない。E-1 でモジュールの `index.ts` を足していないため。入れるかどうかは別の Issue で決める。PR の本文に、いま殻を直に読んでいるモジュール間の import の本数だけ書く。\n- 型の逆向きの直し(E-3)。`director.ts` の分割。\n- ファイルの移動・名前の変更(上の 4 の直しに要る最小のものを除く)。\n- 規則を通すための広い例外・`severity: warn` への格下げ・検査の対象からの除外。\n\n## 一緒に直すもの\n\n- `knip.json`(設定のファイルと新しい依存が未使用と出ないように)。\n- `release-scopes.json`(新しいファイルを足したら、ちょうど 1 つの機能に入れる。テストが見張っている)。\n- `AGENTS.md` の「コマンド」「置き場」に、向きの検査と設定のファイルを 1 行ずつ。向きの表は markdown に写さず、設定のファイルを指す。\n\n## 受入条件\n\n- `npm run typecheck`・`npm test`・`npm run format:check`・`npm run lint` が通る。`npm run lint` が dependency-cruiser を流し、違反 0。\n- 規則 1・2・3・5・6 が設定にあり、それぞれ、仮の違反の import を足すと落ちることを手元で確かめ、PR の本文に書く(仮のファイルは commit しない)。\n- 値の import に、向きの例外が無い。型だけの例外は、名指しの一覧だけ。\n- 題は `AGENTS.md` の決まりの形(例: `ci: モジュールの向きを dependency-cruiser で確かめる`。種類は `release-please-config.json` にあるものから選ぶ)。",
+  "comments": [
+    {
+      "login": "pullfrog[bot]",
+      "created_at": "2026-12-17T22:12:14Z",
+      "body": "## 評価\n\n重複はありません。#379（Epic）の E-2 にあたり、#449 で手当てが済んだ範囲と矛盾しない、実行できる粒度の Issue です。\n\n## 推奨\n\n値の逆向き import（骨子 4）の直し方は、**slack 側が dispatch の受け手を包む形ではなく、`src/index.ts` で振り分ける形**を勧めます。\n\n- いまの逆向きは `src/dispatch/dispatch.ts` の 13〜16 行（`isSlackContinue`・`isSlackAnswer`・`handleSlackContinue`・`handleSlackAnswer`）と、294〜299 行の分岐です。この分岐は、dispatch が持つ `Deps`（`fetch`・`now`・`noticeDirector`）を slack の handler にそのまま渡しています。\n- 向きの表では `dispatch` が読めるのは `ingest` までで、`slack` は `dispatch` の上です。したがって `src/index.ts` で振り分けるのが、表を変えない最短の直しです。\n- `index.ts` の `queue()` はすでに `queueKind` で `fire`・`github-sync`・`slack`・`axiom` を振り分けています。`fire` と `github-sync` の中にある Slack メッセージ（`handleBatch` 系の分岐）だけを先に抜く形になります。\n- 抜く分岐は、dispatch の関数の戻り値（`false` なら未処理）を使えば、振る舞いを変えずに済みます。dispatch が `Deps` を作る箇所を `index.ts` から再利用できるかは、実装時に確かめてください。\n\n## 実装計画\n\n1. **道具を足す**\n   - `dependency-cruiser` を devDependency に足します。\n   - `.dependency-cruiser.cjs` を置き、`tsConfig` に `tsconfig.json`、`tsPreCompilationDeps: true` を指定します。\n   - `package.json` の `lint` を `oxlint … && knip && depcruise src` にします。\n   - `knip.json` に設定ファイルと新しい依存が未使用と出ないよう足します。\n2. **規則を書く**\n   - 規則 1: 循環の禁止。型だけの import は `viaOnly` や `dependencyTypesNot: [\"type-only\"]` で除きます。\n   - 規則 2: `core/` の純粋さ。\n   - 規則 3: director の口は `contract.ts` だけ。\n   - 規則 5: 向きの表を、モジュールごとの `forbidden` として書きます。\n   - 規則 6: `src/index.ts` を読むファイルの禁止と、`no-orphans`。\n3. **値の逆向きを直す**\n   - 上記のとおり、`dispatch.ts` から slack の 4 つの import と分岐を外し、`src/index.ts` 側へ移します。\n   - 直したあとで `depcruise src` を流し、ほかの値の逆向きがないか測ります。\n4. **型だけの例外を書く**\n   - #449 が挙げた分を、道の組で名指しします。`dispatch.ts → slack/slack.ts`、`flow/core/flow.ts → director/core/{label-of,plan}.ts`・`slack/core/slack.ts`、`slack/core/slack-action.ts → director/core/label-of.ts` です。\n   - 各例外に「E-3 で消す」とコメントを付けます。測って増減があれば、実際の一覧に合わせます。\n5. **付随の更新**\n   - `AGENTS.md` の「コマンド」「置き場」に 1 行ずつ足します。\n   - `release-scopes.json` に新しいファイルを入れます（`.dependency-cruiser.cjs` が対象になるかは、テストの見張りを見て決めてください）。\n   - PR の本文に、殻を直に読んでいる import の本数と、規則 1・2・3・5・6 を仮の違反で確かめた結果を書きます。\n   - 題は例: `ci: モジュールの向きを dependency-cruiser で確かめる`。\n\n## 注意点\n\n- 規則 3 は、`src/director/` を読めるのが `src/index.ts` と `src/director/` 自身だけです。いまの `src/director/` は `contract.ts`・`director.ts`・`plan.ts`・`core/` の構成なので、`plan.ts` を読む側がいないか先に測ってください。\n- 表の「機能から `director`」は `contract.ts` だけです。ここで `flow` と `repository` が `director` を値で読んでいないかも、あわせて確かめてください。"
+    }
+  ],
+  "expected": {
+    "outcome": "refined-interactive",
+    "files": [
+      ".dependency-cruiser.cjs",
+      "AGENTS.md",
+      "knip.json",
+      "package-lock.json",
+      "package.json",
+      "release-scopes.json",
+      "src/dispatch/dispatch.ts",
+      "src/index.ts",
+      "src/slack/slack-action.ts",
+      "src/slack/slack-answer.ts",
+      "test/worker/slack-action.test.ts",
+      "test/worker/slack-answer.test.ts"
+    ]
+  }
+}

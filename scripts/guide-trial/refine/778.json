@@ -1,0 +1,19 @@
+{
+  "issue": 778,
+  "commit": "8f739c46ccea6602e0921cfefc127993a4309649",
+  "title": "閉じた親の Issue に開いた子ができたら、親を開け直す",
+  "labels": ["enhancement"],
+  "parent": null,
+  "body": "## 背景\n\nIssue #771 は 2 つに分けることにし、先の分（子がすべて閉じたら親を閉じる）は PR #775 でマージされました。この Issue は後の分です。\n\n## やること\n\n閉じた親の Issue に、開いた子（sub-issue）ができたら、親を開け直す。\n\n- 子が足されたとき・閉じた子が開け直されたときの両方で拾う。\n- 拾い方は 2 つとも入れる（持ち主の答え）: `sub_issues` の Webhook を主にし、毎時の突き合わせ（`src/reconcile/`）で取りこぼしを拾う。\n- 親が係の流れのラベル（`next:*`・`state:*`）を持っているときは、親に触らない。\n- 影のときは書かずにログに残す（PR #775 と同じ）。\n\n## 分かっていること\n\n- Webhook の購読（`src/repository/core/provision.ts` の `WEBHOOK_EVENTS`）に `sub_issues` は今ない。App と Webhook の購読に足すのは持ち主の作業（`docs/runbooks/setup.md`）。\n- 閉じた子の開け直しは、今ある `issues` の `reopened` で受けられる。\n- 親は `GET /repos/{owner}/{repo}/issues/{n}/parent` で引ける。判定の関数と頼みの形は `src/github/core/parent-issue.ts`、受け手は `src/dispatch/parent-issue.ts` にある。\n\n## 決めること\n\n- 親を開け直さない場合があるか（例: 親が `not_planned` で閉じられているとき、人が手で閉じたとき）。\n- `sub_issues` の Webhook の中身（親と子の番号の入り方）は、実物で確かめる。",
+  "comments": [
+    {
+      "login": "pullfrog[bot]",
+      "created_at": "2026-12-21T17:38:59Z",
+      "body": "## 評価\n\n#775 の仕組み（受け口 `askParent` → `GITHUB_SYNC_QUEUE` → `src/dispatch/parent-issue.ts` が `GET /issues/{子}/parent` を 1 回読んで判定）がそのまま使えます。後の分は同じ道を逆向きにするだけで、新しい部品は少なくて済みます。重複する Issue はありません（#771 の後半にあたります）。\n\n## 推奨\n\n**親を開け直さない場合**\n- 親が `not_planned` で閉じられているとき、親を開け直さない。人が「やらない」と決めた印なので。`GET /issues/{n}/parent` の答えの `state_reason` で見分けられます。\n- 「人が手で閉じた」と「#775 の係が閉じた」は区別がつきにくい。係が閉じた親には、#775 のコメント（`parentCloseComment`）が残るので、開け直すのはそれが最後の係のコメントのときだけにする案が確実です（人が閉じた親は開け直さない）。取りこぼしの突き合わせでも同じ条件を使えます。\n- 開け直す条件は、親が閉じている・`next:*`／`state:*` を持たない・開いた子が 1 つ以上ある（`total > completed`）、の 3 つ。`parentVerdict` の `keepReason` と対になる判定を `src/github/core/parent-issue.ts` に足します。\n\n**拾い方**\n- 主: `issues` の `reopened`（今の購読で受かる）と、`sub_issues` の Webhook（子が足されたとき）。後者は `WEBHOOK_EVENTS`（`src/repository/core/provision.ts`）に `sub_issues` を足し、App 側の購読も持ち主が変える作業です（`docs/runbooks/setup.md`）。\n- 従: 毎時の `src/reconcile/` で、閉じた Issue のうち開いた子を持つものを拾う。Webhook の中身は実物で見るまで分からないので、まず `sub_issues` の配りの形を 1 回記録してから、親・子の番号の取り方を決めるのが安全です。\n- 影のときは `isShadow` で書かずにログへ（#775 と同じ）。\n\n## 実装の筋書き\n1. `src/github/core/parent-issue.ts`: 開け直しの判定（`reopenVerdict`）と頼みの形を足す。`issues.reopened` と `sub_issues` の payload から頼みを作る関数も足す（`core/` は純粋に保つ）。\n2. `src/ingest/ingest.ts`: `askParent` で、`closed` のほかに `reopened` と `sub_issues` も積む。\n3. `src/dispatch/parent-issue.ts`: 頼みの種類で、閉じる・開け直すに分ける。開け直しのコメントには子の番号を入れる。\n4. `src/reconcile/`: 毎時の拾いを足す。\n5. `WEBHOOK_EVENTS` と `docs/runbooks/setup.md` に `sub_issues` を足す。先に持ち主が App の権限と購読を変えること。\n6. テストは `test/core/` に判定、`test/worker/` に受け口と受け手。\n\n## 回避策\n手で開け直してください。子が開いている間は親に `next:*` か `state:*` を付けておけば、#775 の側で閉じられません。"
+    }
+  ],
+  "expected": {
+    "outcome": "blocked",
+    "files": null
+  }
+}

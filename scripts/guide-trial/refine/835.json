@@ -1,0 +1,28 @@
+{
+  "issue": 835,
+  "commit": "b3a73bce3bdf08ec51a19591d205ea3be17fc155",
+  "title": "Webhook を GitHub App で受けている Worker でも、落とした配達を数える",
+  "labels": ["priority:p2", "risk:minor", "effort:medium"],
+  "parent": 746,
+  "body": "## 困っていること\n\n指揮が書けない状態から戻ったとき、落とした Webhook の配達を数えて `GET /state` の `catchUp.last` に出している（`src/reconcile/deliveries.ts`）。数えるのは、リポジトリの Webhook の配達（`GET /repos/{owner}/{repo}/hooks/{id}/deliveries`）だけで、GitHub App の Webhook の配達は読まない。Webhook を App に寄せる（`docs/runbooks/app-webhook.md`）と、落とした配達を数えられなくなる（開いている Issue の見直し直しは、今までどおり行う）。\n\n## してほしいこと\n\nWebhook を App で受けている Worker でも、落とした配達を数える。\n\n## 決めること\n\n- 読み方。App の Webhook の配達は `GET /app/hook/deliveries` で、インストールのトークンではなく App の JWT で読む。配達はアカウントの全部のリポジトリの分が混ざるので、リポジトリごとに分けて数えるか、Worker で 1 つの数にするか。\n- リポジトリの Webhook と App の Webhook の、どちらを読むかの決め方。\n\n## 確かめること\n\n- App の Webhook の失敗した配達が、書けなくなった時刻以降の分だけ数えられること。\n\n## しないこと\n\n- 落とした配達を送り直させること（今も数えるだけ）。",
+  "comments": [
+    {
+      "login": "pullfrog[bot]",
+      "created_at": "2026-12-21T23:00:17Z",
+      "body": "done"
+    }
+  ],
+  "expected": {
+    "outcome": "refined",
+    "files": [
+      "docs/design/director.md",
+      "docs/runbooks/setup.md",
+      "src/github/read-token.ts",
+      "src/reconcile/core/catch-up.ts",
+      "src/reconcile/deliveries.ts",
+      "test/core/catch-up.test.ts",
+      "test/worker/catch-up.test.ts",
+      "test/worker/support/fake-github.ts"
+    ]
+  }
+}
