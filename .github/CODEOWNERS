@@ -13,6 +13,7 @@
 /scripts/check-pr-title.ts @namu112358
 /scripts/release-config.ts @namu112358
 /scripts/release-notes.ts @namu112358
+/scripts/release-review.ts @namu112358
 /scripts/render-wrangler-config.ts @namu112358
 /scripts/render-console-config.ts @namu112358
 /scripts/deploy-lookups.ts @namu112358
