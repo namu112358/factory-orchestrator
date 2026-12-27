@@ -340,9 +340,15 @@ describe("CI のほかの App のチェック（GATE_CHECKS）", () => {
   it("Aikido は、チェックが付かないことがあるので、合否に数えない", () => {
     const aikido = "Aikido Security: check code";
     assert.equal(readsCheck({ name: aikido, appSlug: "aikido-pr-checks" }), false);
-    const passed = checkRun("check", "completed", "success");
-    const failed = checkRun(aikido, "completed", "failure", { app: { slug: "aikido-pr-checks" } });
-    assert.equal(readBranchCi({ check_runs: [passed, failed] }).state, "success");
+    const app = (name: string, conclusion: string, slug: string) =>
+      checkRun(name, "completed", conclusion, { app: { slug } });
+    const runs = [
+      checkRun("check", "completed", "success"),
+      app("SonarCloud Code Analysis", "success", "sonarqubecloud"),
+      app("Socket Security: Pull Request Alerts", "success", "socket-security"),
+      app(aikido, "failure", "aikido-pr-checks"),
+    ];
+    assert.equal(readChecks({ check_runs: runs }).ci.state, "success");
   });
 
   it("App のチェックは、飛ばした（skipped）ものを通ったと読まない", () => {
