@@ -44,6 +44,7 @@ import { promiseOf } from "../../../src/flow/core/promise.ts";
 import { AI_DEADLINE_MS } from "../../../src/flow/core/rules.ts";
 import type { SplitRequest } from "../../../src/flow/core/split.ts";
 import type { Action } from "../../../src/flow/core/types.ts";
+import type { EvidenceCheckRequest } from "../../../src/github/core/evidence-check.ts";
 import type { MainCiRequest } from "../../../src/github/core/main-ci-request.ts";
 import type {
   ParentIssueRequest,
@@ -209,6 +210,7 @@ export class Factory {
     | ParentIssueRequest
     | ParentReopenRequest
     | SplitRequest
+    | EvidenceCheckRequest
   >[] = [];
   /** 本物では syncQueue と同じキュー（受け手も同じ handleGithubSyncBatch） */
   readonly readyQueue: Queued<ReadyRequest>[] = [];
@@ -343,7 +345,11 @@ export class Factory {
       sendBatch: (
         messages: Iterable<
           MessageSendRequest<
-            MainCiRequest | ParentIssueRequest | ParentReopenRequest | SplitRequest
+            | MainCiRequest
+            | ParentIssueRequest
+            | ParentReopenRequest
+            | SplitRequest
+            | EvidenceCheckRequest
           >
         >,
       ) =>
@@ -352,7 +358,7 @@ export class Factory {
           for (const m of messages) {
             this.statusQueue.push({
               id: `msg-${++seq}`,
-              notBefore: Date.now(),
+              notBefore: Date.now() + (m.delaySeconds ?? 0) * 1000,
               attempts: 1,
               body: m.body,
             });
