@@ -6,6 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { scopeFor } from "../../src/repository/scope.ts";
 import {
+  arrive,
   call,
   type Call,
   cleanConsole,
@@ -44,6 +45,66 @@ beforeEach(seed);
 afterEach(async () => {
   await cleanConsole();
   await env.DB.exec("DELETE FROM label_write_changes");
+  await env.DB.exec("DELETE FROM github_events");
+  await env.DB.exec("DELETE FROM issue_snapshots");
+});
+
+describe("Pullfrog が入っているか", () => {
+  const pullfrog = async () => {
+    const { repositories } = (await shown(await signIn("code-admin"))) as {
+      repositories: { pullfrog: unknown }[];
+    };
+    return repositories[0]?.pullfrog;
+  };
+  const NONE = { found: false, labeled_at: null };
+  const FOUND = { found: true, labeled_at: null };
+  let deliveries = 0;
+  const labeled = (issue: number, sender: string, at: number, repository = REPOSITORY) =>
+    env.DB.prepare(
+      `INSERT INTO github_events (delivery_id, event, action, issue, label, sender, received_at, repository)
+       VALUES (?, 'issues', 'labeled', ?, 'risk:low', ?, ?, ?)`,
+    )
+      .bind(`d${(deliveries += 1)}`, issue, sender, at, repository)
+      .run();
+
+  it("合否のチェックが無くても、レビューかほかのチェックが届いていれば、入っていると読む", async () => {
+    await arrive(["check", "github-actions"]);
+    expect(await pullfrog()).toEqual(NONE);
+    await env.DB.prepare(
+      "INSERT INTO reviews (repository, pr, reviewer, reviewer_kind) VALUES (?, 1, 'pullfrog[bot]', 'pullfrog')",
+    )
+      .bind(REPOSITORY)
+      .run();
+    expect(await pullfrog()).toEqual(FOUND);
+    await arrive(["Pullfrog", "pullfrog"]);
+    expect(await pullfrog()).toEqual(FOUND);
+  });
+
+  it("合否のチェックを使わない設定でも、跡があれば入っていると読む", async () => {
+    await settle('{"REVIEW_CHECK":"none"}');
+    expect(await pullfrog()).toEqual(FOUND);
+  });
+
+  it("Issue に付けたラベルは、直近の Issue のものだけを読み、最後の時刻を出す", async () => {
+    await arrive();
+    await labeled(1, "pullfrog[bot]", 10);
+    await labeled(2, "someone", 99);
+    await labeled(3, "pullfrog[bot]", 98, "Acme/other");
+    expect(await pullfrog()).toEqual({ found: true, labeled_at: 10 });
+    await labeled(5, "pullfrog[bot]", 20);
+    expect(await pullfrog()).toEqual({ found: true, labeled_at: 20 });
+    for (let issue = 6; issue < 26; issue += 1) await labeled(issue, "someone", 50);
+    expect(await pullfrog(), "外した後の昔の記録").toEqual(NONE);
+  });
+
+  it("台帳と記録で大文字と小文字が違っても読む", async () => {
+    await arrive();
+    await env.DB.exec(
+      "INSERT INTO issue_snapshots (repository, snapshot, read_at) VALUES ('acme/App', '{}', 1)",
+    );
+    await labeled(1, "pullfrog[bot]", 10, "acme/App");
+    expect(await pullfrog()).toEqual({ found: true, labeled_at: 10 });
+  });
 });
 
 describe("ラベルを付けるかの切り替え", () => {
@@ -57,6 +118,7 @@ describe("ラベルを付けるかの切り替え", () => {
           repository: REPOSITORY,
           mode: "shadow",
           write: null,
+          pullfrog: { found: true, labeled_at: null },
           changed_by: null,
           changed_at: null,
         },

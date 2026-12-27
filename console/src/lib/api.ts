@@ -129,6 +129,12 @@ const labelWriteSchema = v.object({
   mode,
   /** 台帳に設定が無ければ null（本体の Worker の環境の値で決まる） */
   write: v.nullable(v.boolean()),
+  pullfrog: v.object({
+    /** false は「入っていない」でなく、分からない */
+    found: v.boolean(),
+    /** 直近の Issue に、最後にラベルを付けた時刻 */
+    labeled_at: v.nullable(v.number()),
+  }),
   changed_by: v.nullable(v.string()),
   changed_at: v.nullable(v.number()),
 });

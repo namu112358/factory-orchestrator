@@ -9,7 +9,7 @@ import { isAdmin } from "./core/ports-input.ts";
 import { toolStatuses, toolWarnings } from "./core/tools.ts";
 import type { ApiAnswer, PortsEnv } from "./ports-api.ts";
 import type { Session } from "./session.ts";
-import { type Tooling, toolingOf } from "./tools.ts";
+import { RECORDED, type Tooling, toolingOf } from "./tools.ts";
 import { visible } from "./view.ts";
 
 /**
@@ -26,7 +26,6 @@ type Row = {
   updated_at: number;
   ports: number;
   settings: string;
-  /** 記録の綴り。手で足した台帳の行とは、大文字と小文字が違うことがある（watchedRepositories） */
   recorded: string;
 };
 
@@ -41,8 +40,7 @@ async function readinessOf(env: PortsEnv, account: string): Promise<Omit<Readine
 async function rowsOf(env: PortsEnv, who: Session, account: string): Promise<Row[]> {
   const found = await env.DB.prepare(
     `SELECT r.repository, r.mode, r.updated_at, r.settings,
-       COALESCE((SELECT s.repository FROM issue_snapshots s WHERE lower(s.repository) = lower(r.repository)
-         ORDER BY s.read_at DESC LIMIT 1), r.repository) AS recorded,
+       ${RECORDED},
        (SELECT COUNT(*) FROM fire_ports p
           JOIN fire_port_keys k ON k.account = p.account AND k.key_id = p.key_id
          WHERE p.account = ?1 AND lower(p.repository) = lower(r.repository)) AS ports

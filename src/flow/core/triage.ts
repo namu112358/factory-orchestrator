@@ -67,11 +67,16 @@ function taken(names: readonly string[]): boolean {
 export const autoRefinable = (names: readonly string[]): boolean =>
   !excluded(names) && !taken(names);
 
+/** 同じ優先度の中で、危険度と手間の見込みが取る値の数 */
+const rankSpan = (): number =>
+  lineRank("refine", "risk") + 1 + (lineRank("refine", "effort") + 1) + 1;
+
 /**
  * 待ちの並びの順（小さいほど先）。人が頼んだもの・合図のそろったもの（自動のリファインメントを終えて実装に回ったものも）を、
  * 自動で拾ったリファインメントより先にする。その中は、優先度 → 自動の実装に回りそうな順（危険度と手間の見込みが低い順）。
  * 上限（flow.json の scope.refine）より重い危険度・手間は、上限より 1 つ重い値にまとめる（その先の重さで並びを分けない）。見込みのラベルが無ければ、
  * 真ん中の値として数える。
+ * 人だけが付ける priority:p0 は、自動で拾ったものでも、人が頼んだものの先頭に入れる。
  */
 export function queueRank(names: readonly string[], autoPicked: boolean): number {
   const priorities = maxRank("priority") + 1;
@@ -80,7 +85,9 @@ export function queueRank(names: readonly string[], autoPicked: boolean): number
     const top = lineRank("refine", kind);
     return Math.min(rankOf(kind, names) ?? Math.ceil(top / 2), top + 1);
   };
-  const likely = weight("risk") + weight("effort");
-  const span = lineRank("refine", "risk") + 1 + (lineRank("refine", "effort") + 1) + 1;
-  return ((autoPicked ? 1 : 0) * (priorities + 1) + priority) * span + likely;
+  const behind = autoPicked && priority > 0 ? priorities + 1 : 0;
+  return (behind + priority) * rankSpan() + weight("risk") + weight("effort");
 }
+
+/** 並びの順から分かる、人が急がせた Issue（priority:p0。flow.json の rank 0）か */
+export const urgentRank = (rank: number): boolean => rank < rankSpan();

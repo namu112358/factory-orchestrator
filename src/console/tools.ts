@@ -8,10 +8,14 @@ import { type Arrivals, expectedChecks } from "./core/tools.ts";
  */
 const RECENT_PULLS = 20;
 
-const RECENT = `WITH recent AS (
+export const RECENT_CTE = `WITH recent AS (
   SELECT asked.value AS repository, p.pr FROM json_each(?1) asked
   CROSS JOIN pull_requests p ON p.repository = asked.value AND p.pr IN (
     SELECT pr FROM pull_requests WHERE repository = asked.value ORDER BY pr DESC LIMIT ${RECENT_PULLS}))`;
+
+/** 記録の綴り。手で足した台帳の行（別名 r）とは、大文字と小文字が違うことがある（watchedRepositories） */
+export const RECORDED = `COALESCE((SELECT s.repository FROM issue_snapshots s WHERE lower(s.repository) = lower(r.repository)
+  ORDER BY s.read_at DESC LIMIT 1), r.repository) AS recorded`;
 
 type Env = { DB: D1Database };
 type Asked = { recorded: string; settings: string };
@@ -19,7 +23,7 @@ export type Tooling = { naming: Naming; seen: Arrivals };
 
 const rowsOf = async <T>(env: Env, query: string, ...values: string[]): Promise<T[]> =>
   (
-    await env.DB.prepare(`${RECENT} ${query}`)
+    await env.DB.prepare(`${RECENT_CTE} ${query}`)
       .bind(...values)
       .all<T>()
   ).results;
