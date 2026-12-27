@@ -82,7 +82,7 @@ Webhook を取りこぼしても、毎時の突き合わせ（Cron）が開い�
 | 5   | GitHub に書いていない・起動していない | 入れる先のリポジトリの Issue の履歴（ラベル・ステータスの変化）に、このオーケストレーターのトークンのアカウントの操作が無い。D1 の `github_writes`・`status_writes` に、このリポジトリの行が無い。`routine_fire_attempts` に `fired` の行が無い（キューに残っていた依頼は `dropped-shadow`） |
 
 ```bash
-npx wrangler d1 execute routines-metrics --remote --file=queries/shadow-writes.sql
+npx wrangler d1 execute routines-metrics --remote --command="$(cat queries/shadow-writes.sql)"
 ```
 
 - 1 つのリポジトリだけを見るときは、`queries/shadow-writes.sql` の頭の `scope` の `'*'` を `'owner/name'` に替えます。時間帯で絞るときは `span` の `since`・`until`（UNIX 時刻のミリ秒）を替えます。

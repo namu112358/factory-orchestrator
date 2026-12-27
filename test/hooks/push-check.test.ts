@@ -101,7 +101,7 @@ describe("push の前の検査の判定（decide）", () => {
     assert.equal(calls.length, 0);
   });
 
-  it("送るときは、typecheck・format:check・lint の順に、プロジェクトの根で流し、全部通れば通す", () => {
+  it("送るときは、typecheck・format:check・lint・速いテスト・ワークフローの検査の順に、プロジェクトの根で流し、全部通れば通す", () => {
     const { calls, run } = fakeRun();
     const seen: string[] = [];
     const exists = (path: string) => {
@@ -111,7 +111,13 @@ describe("push の前の検査の判定（decide）", () => {
     assert.deepEqual(decide(bash("git push -u origin a"), { root: "/repo", run, exists }), {
       decision: "pass",
     });
-    assert.deepEqual(CHECKS, ["typecheck", "format:check", "lint"]);
+    assert.deepEqual(CHECKS, [
+      "typecheck",
+      "format:check",
+      "lint",
+      "test:scripts",
+      "lint:workflows",
+    ]);
     assert.deepEqual(
       calls,
       CHECKS.map((script: string) => ({ script, root: "/repo" })),
@@ -168,7 +174,12 @@ describe("スクリプトの実行（runScript）", () => {
 });
 
 describe("フックとして動かす", () => {
-  const scripts = { typecheck: "exit 0", "format:check": "exit 0" };
+  const scripts = {
+    typecheck: "exit 0",
+    "format:check": "exit 0",
+    "test:scripts": "exit 0",
+    "lint:workflows": "exit 0",
+  };
 
   it("検査が落ちたら、終了コード 2 と、標準エラーの理由で断る", async () => {
     const dir = fakeProject({ ...scripts, lint: "echo lint broke >&2; exit 1" });
