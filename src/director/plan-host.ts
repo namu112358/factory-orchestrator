@@ -28,8 +28,6 @@ export type PlanReviewRecord = {
   run: number | null;
   statusName: string | null;
   statusCategory: string | null;
-  wantCategory: string | null;
-  statusDiffers: number | null;
   /** GitHub を読み始めてから読み終えるまで（ミリ秒。読めなかったときも測る） */
   readMs: number;
   /** GitHub を読み始めてから、この記録を作るまで（ミリ秒。D1 への書き込みは入らない） */

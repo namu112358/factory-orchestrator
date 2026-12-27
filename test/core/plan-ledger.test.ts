@@ -64,7 +64,6 @@ describe("設定", () => {
     assert.deepEqual(planSettings({}), {
       coalesceMs: DEFAULT_COALESCE_MS,
       readsPerHour: DEFAULT_READS_PER_HOUR,
-      writeStatus: false,
       conflictRecheckMs: DEFAULT_CONFLICT_RECHECK_MS,
       autoRefine: false,
       autoPickPerDay: null,
@@ -74,20 +73,19 @@ describe("設定", () => {
       planSettings({
         PLAN_COALESCE_MS: "500",
         PLAN_READS_PER_HOUR: "10",
-        PLAN_WRITE_STATUS: "true",
+        PLAN_AUTO_REFINE: "true",
       }),
       {
         coalesceMs: 500,
         readsPerHour: 10,
-        writeStatus: true,
         conflictRecheckMs: DEFAULT_CONFLICT_RECHECK_MS,
-        autoRefine: false,
+        autoRefine: true,
         autoPickPerDay: null,
         overlapGate: true,
       },
     );
     // 入・切は true だけが入（前の書き方の 1 は切。配りの段で止まる）
-    assert.equal(planSettings({ PLAN_WRITE_STATUS: "1" }).writeStatus, false);
+    assert.equal(planSettings({ PLAN_AUTO_REFINE: "1" }).autoRefine, false);
     assert.equal(planSettings({ PLAN_COALESCE_MS: "-1" }).coalesceMs, DEFAULT_COALESCE_MS);
     assert.equal(planSettings({ PLAN_READS_PER_HOUR: "0" }).readsPerHour, 1);
     // 重なりの関門は既定で入。false だけが切
@@ -176,7 +174,6 @@ describe("applyPlan（plan の台帳に書くことを、そのまま当てる�
       { type: "labels", issue: ISSUE, add: [LABELS.working], remove: [LABELS.implement] },
       { type: "ready", issue: ISSUE, pr: 1, sha: "a", review: false },
       { type: "field", issue: ISSUE, field: "Priority", value: "P1" },
-      { type: "status", issue: ISSUE, name: "In Progress", category: "started" },
       { type: "stop-run", issue: ISSUE, run: 1 },
     ];
     for (const action of cases) {

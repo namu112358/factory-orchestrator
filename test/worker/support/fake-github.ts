@@ -5,8 +5,7 @@
  * - `DELETE /repos/{owner}/{repo}/issues/{n}/labels/{name}`: 付いていれば外して 200、無ければ 404（本物と同じ）。
  * - `POST /repos/{owner}/{repo}/issues/{n}/labels`（`{ labels: [...] }`）: 足して 200。付いていても同じ。
  * - `POST /graphql`（`markPullRequestReadyForReview`。変数 id は PR の node_id `PR_<番号>`）: その PR の draft を外す。
- * - `PATCH /repos/{owner}/{repo}/issues/{n}`（`{ status: 名前 }`）: Issue のステータスを、その名前にする（分類は既定の名前から。
- *   知らない番号は 404）。`{ state: "closed" }` なら閉じ（`state_reason` と閉じた時刻を残す）、`{ state: "open" }` なら開ける。
+ * - `PATCH /repos/{owner}/{repo}/issues/{n}`（知らない番号は 404）: `{ state: "closed" }` なら閉じ（`state_reason` と閉じた時刻を残す）、`{ state: "open" }` なら開ける。
  * - `POST /repos/{owner}/{repo}/issues`（`{ title, body, labels }`）: 次の番号で Issue を作り、`created` に積んで 201。
  * - `PUT /repos/{owner}/{repo}/pulls/{n}/update-branch`（`{ expected_head_sha }`）: 本物と同じに、頭が expected_head_sha と違う・
  *   土台より遅れていない（`behindBy` が 0）なら 422。取り込めたら、頭の commit を `mergedSha` にし、遅れを 0 にして 202。
@@ -156,8 +155,6 @@ export class FakeGithub {
   readonly created: { number: number; title: string; body: string; labels: string[] }[] = [];
   /** 置いた Issue だけ、Issue の答えに issue_dependencies_summary が入る（値は開いている前提の数） */
   readonly blockedBy = new Map<number, number>();
-  /** 置いた Issue だけ、Issue の答えに status が入る */
-  readonly statuses = new Map<number, { id: number; name: string; category: string }>();
   /** PR の番号 → `GET /pulls/{n}/reviews` の答え */
   readonly reviews = new Map<number, unknown[]>();
   /** PR の番号 → `GET /pulls/{n}/files` の答え */
@@ -317,26 +314,12 @@ export class FakeGithub {
       const issue = Number(patched[1]);
       if (!this.labels.has(issue)) return Response.json({ message: "Not Found" }, { status: 404 });
       const body = await request.json<{
-        status?: string;
         state?: string;
         state_reason?: string;
         body?: string;
       }>();
       this.patchState(issue, body);
       if (body.body !== undefined) this.bodies.set(issue, body.body);
-      const category: Record<string, string> = {
-        Backlog: "backlog",
-        Todo: "planned",
-        "In progress": "started",
-        "In review": "started",
-      };
-      if (typeof body.status === "string") {
-        this.statuses.set(issue, {
-          id: 0,
-          name: body.status,
-          category: category[body.status] ?? "started",
-        });
-      }
       return Response.json(this.issueJson(issue));
     }
     const match = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/labels(?:\/(.+))?$/u.exec(pathname);
@@ -554,7 +537,6 @@ export class FakeGithub {
       author_association: this.authors.get(issue)?.association ?? "OWNER",
       assignees: this.assigneesJson(issue),
       ...(this.bodies.has(issue) ? { body: this.bodies.get(issue) } : {}),
-      ...(this.statuses.has(issue) ? { status: this.statuses.get(issue) } : {}),
       ...this.updatedJson(issue),
       ...this.closedJson(issue),
       ...(this.parents.has(issue)

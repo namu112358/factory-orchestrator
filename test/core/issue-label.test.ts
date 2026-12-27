@@ -128,12 +128,17 @@ describe("問いと答え", () => {
 describe("失敗の扱い", () => {
   it("届かない・上限・サーバーの誤りは受け直し、ほかは終える", () => {
     for (const status of [null, 408, 409, 429, 500, 529]) {
-      assert.equal(claudeFailure(status), "retry", String(status));
+      assert.equal(claudeFailure({ status, code: null }), "retry", String(status));
     }
-    assert.equal(claudeFailure(401), "bad-key");
-    assert.equal(claudeFailure(403), "bad-key");
-    assert.equal(claudeFailure(402), "billing");
-    assert.equal(claudeFailure(400), "rejected");
+    assert.equal(claudeFailure({ status: 401, code: null }), "bad-key");
+    assert.equal(claudeFailure({ status: 403, code: null }), "bad-key");
+    assert.equal(claudeFailure({ status: 402, code: null }), "billing");
+    assert.equal(claudeFailure({ status: 400, code: null }), "rejected");
+    assert.equal(
+      claudeFailure({ status: 429, code: "enforced_spend_limit_reached" }),
+      "spend-limit",
+      "月の上限は、待っても通らない",
+    );
     assert.deepEqual(["calling", "retry", "chosen", "written", "gave-up"].map(isFinished), [
       false,
       false,

@@ -266,29 +266,26 @@ describe("人の PR が閉じる言葉で指す Issue は起動しない", () =>
     assert.equal(p.linkedHold, null);
   });
 
-  it("ステータスもラベルも書かない（人が動かした In progress と state:working を保つ）", () => {
-    const status = { category: "started", name: "In progress" } as const;
+  it("ラベルを書かない（人が付けた state:working を保つ）", () => {
     const labels = [...GO, LABELS.working];
-    const p = plan1(ledger(), observed({ labels, status, linkedPull: 50 }));
+    const p = plan1(ledger(), observed({ labels, linkedPull: 50 }));
     assert.equal(p.phase, "implement-wait", "再開のための待ちの状態は保つ");
     assert.deepEqual(
-      p.actions.filter((a) => a.type === "status" || a.type === "labels"),
+      p.actions.filter((a) => a.type === "labels"),
       [],
     );
-    const free = plan1(ledger(), observed({ labels, status, linkedPull: null }));
+    const free = plan1(ledger(), observed({ labels, linkedPull: null }));
     assert.ok(
-      free.actions.some((a) => a.type === "status" || a.type === "labels"),
+      free.actions.some((a) => a.type === "labels"),
       "比べ: 人の PR が無ければ書く",
     );
   });
 
-  it("整えの回の後に止めても、ステータスを Todo に戻さない", () => {
-    const status = { category: "started", name: "In progress" } as const;
-    const o = observed({ labels: GO, status, linkedPull: 50 });
+  it("整えの回の後でも止める", () => {
+    const o = observed({ labels: GO, linkedPull: 50 });
     const p = plan1(ledger([run({ run: 1, job: "refine", end: "refined", endedAt: T0 })]), o);
     assert.equal(p.phase, "implement-wait");
     assert.equal(p.linkedHold, 50);
-    assert.ok(!p.actions.some((a) => a.type === "status"));
   });
 
   it("AI の実装の回があれば、人の PR が指していても今までどおり AI が作った PR を進める", () => {

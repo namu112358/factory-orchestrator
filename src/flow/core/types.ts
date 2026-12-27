@@ -218,7 +218,5 @@ export type Action =
   | { type: "update-branch"; issue: number; pr: number; sha: string; empty: boolean }
   /** 着手の札を付けた人を、Issue の担当者にする（src/flow/core/person.ts の handoffOf） */
   | { type: "assign"; issue: number; login: string; from: string[] }
-  /** PLAN_WRITE_STATUS が "true" のときだけ */
-  | { type: "status"; issue: number; name: string }
   /** 整えの回が refined-interactive で終えたとき、1 回だけ書く */
   | { type: "comment"; issue: number; run: number; body: string };
