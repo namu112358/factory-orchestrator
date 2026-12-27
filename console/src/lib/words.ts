@@ -1,16 +1,17 @@
 import type { Mode } from "./api.ts";
 
 export const MODE_WORDS: Record<Mode, string> = {
-  shadow: "shadow モード",
-  live: "動かす",
-  paused: "止める",
+  shadow: "shadow",
+  live: "running",
+  paused: "stop",
 };
 
-/** 今の動かし方 */
-export const MODE_NOW: Record<Mode, string> = {
-  shadow: "shadow モード",
-  live: "動いています",
-  paused: "止めています",
+export const MODE_NOTES: Record<Mode, string> = {
+  shadow:
+    "することを記録するだけで、新しい AI の起動も GitHub への書き込みもしません。もう動いている AI は続き、PR も作ります。",
+  live: "AI を起動し、GitHub に書き込みます。",
+  paused:
+    "新しい AI の起動も GitHub への書き込みもしません。もう動いている AI の push と PR の操作も断ります。確実に止めるには、Claude の画面でセッションも止めます。",
 };
 
 export const KIND_WORDS: Record<string, string> = {

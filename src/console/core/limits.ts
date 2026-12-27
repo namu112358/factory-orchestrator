@@ -28,7 +28,7 @@ const MAX_LIMIT = 10;
 const changeSchema = record({
   repository: v.string(),
   kind: v.picklist(["implement", "refine-scope", "refine-priority"]),
-  // 0 は受けない。人が頼んだ Issue まで、理由の見えないまま待ち続ける（止めるのは動かし方の「止める」）
+  // 0 は受けない。人が頼んだ Issue まで、理由の見えないまま待ち続ける（止めるのは動かし方の「stop」）
   limit: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(MAX_LIMIT)),
   /** 画面に出ていた今の数。違っていたら、増えるのか減るのかを人が見誤っているので、書かない */
   shown: v.nullable(v.number()),
