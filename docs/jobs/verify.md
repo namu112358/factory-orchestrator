@@ -61,7 +61,7 @@
    .cmp>input:focus-visible+label{outline:3px solid #54aeff}
    .cmp>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px;align-items:start}
    .cmp figure{margin:0}
-   .cmp img{display:block;width:100%;height:auto}
+   .cmp img{display:block;max-width:100%;height:auto}
    .cmp>.b:checked~div,.cmp>.a:checked~div{grid-template-columns:1fr}
    .cmp>.b:checked~div>figure,.cmp>.a:checked~div>figure{grid-area:1/1}
    .cmp>.b:checked~div>.after,.cmp>.a:checked~div>.before{visibility:hidden}
