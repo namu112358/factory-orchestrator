@@ -10,7 +10,6 @@ export type Port =
   | "claim"
   | "done"
   | "owner"
-  | "trial"
   | "state"
   | "otlp-logs"
   | "otlp-metrics"
@@ -56,7 +55,6 @@ const PORTS: Record<string, Port> = {
   "/claim": "claim",
   "/done": "done",
   "/owner": "owner",
-  "/trial": "trial",
   "/state": "state",
   "/otlp/v1/logs": "otlp-logs",
   "/otlp/v1/metrics": "otlp-metrics",

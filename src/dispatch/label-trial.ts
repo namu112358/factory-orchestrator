@@ -51,6 +51,7 @@ async function choose(
   model: string,
   issue: LabeledIssue,
 ): Promise<string | null> {
+  if (d.now() >= deadline) return null;
   try {
     // 前に付いたラベルを渡さず、作られたときと同じに見立てさせる
     const given = { ...issue, labels: [] };
