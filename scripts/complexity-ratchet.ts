@@ -1,6 +1,6 @@
 /**
  * 複雑度（oxlint の complexity）の上限を超えてよいファイルの一覧（.oxlint-complexity.json）を、今のコードの値に合わせる。
- * main より増えたかは scripts/check-change-class.ts が見る（取り消しと急ぎの直しは、持ち主の Approve で通すため）。
+ * main より増えたかは src/dispatch/approval-check.ts が見る（取り消しと急ぎの直しは、持ち主の Approve で通すため）。
  *
  * .oxlintrc.json が一覧を設定として読むので、複雑度の例外のほかに何か書けると、どの規則でも外せてしまう。
  */
