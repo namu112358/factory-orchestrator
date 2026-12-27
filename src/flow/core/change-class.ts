@@ -135,6 +135,14 @@ export const approvalReason = (
   bodyReason(body, mode) ??
   history.map((past) => pastReason(past, mode)).find((reason) => reason !== undefined);
 
+/** 判定のチェックの題と要約。題は、このチェックが知っていること（区分での要否）だけを言う（番人のパスは別の規則が待たせる） */
+export const approvalOutput = (reason: string | undefined): { title: string; summary: string } => ({
+  title: reason === undefined ? "この区分では、人の承認を求めない" : "持ち主の答えを待つ",
+  summary:
+    reason ??
+    "人を待たせる区分ではない（番人のパス（CODEOWNERS）に触っていれば、別の規則で Approve を待つ）",
+});
+
 /** ファイルごとの上限。1 件に 1 ファイルと 1 つの数でなければ投げる（ほかの形は test/scripts/complexity-ratchet.test.ts が断る） */
 const maxima = (text: string): Map<string, number> => {
   const { overrides } = JSON.parse(text) as {

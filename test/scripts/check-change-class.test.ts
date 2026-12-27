@@ -19,7 +19,12 @@ const WEAKER = "区分: 守りを弱める — 検査を外す";
 
 /** GraphQL には answer を返し、作ったチェックを貯める */
 const github = (answer: unknown, status = 200) => {
-  const runs: { name: string; head_sha: string; conclusion: string }[] = [];
+  const runs: {
+    name: string;
+    head_sha: string;
+    conclusion: string;
+    output: { title: string };
+  }[] = [];
   const fetcher = ((url: string, init: { body: string }) => {
     if (url === "https://api.github.com/graphql") {
       return Promise.resolve(Response.json(answer, { status }));
@@ -84,6 +89,17 @@ describe("checkChangeClass", () => {
       );
     });
   }
+
+  it("題は、区分で分かることだけを言う（番人のパスは別の規則が待たせるので、マージできるとは言い切らない）", async () => {
+    const { fetcher, runs } = github(pull(SMALL, []));
+    await checkChangeClass(target, fetcher, () => undefined);
+    const waiting = github(pull(WEAKER, []));
+    await checkChangeClass(target, waiting.fetcher, () => undefined);
+    assert.deepEqual(
+      [...runs, ...waiting.runs].map((r) => r.output.title),
+      ["この区分では、人の承認を求めない", "持ち主の答えを待つ"],
+    );
+  });
 
   it("慎重型では、見える変更も待たせる", async () => {
     const { fetcher, runs } = github(pull(SMALL, []));

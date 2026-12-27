@@ -11,6 +11,7 @@ import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 
 import {
+  approvalOutput,
   approvalReason,
   CLASS_CHECK_NAME,
   exceptionReason,
@@ -159,12 +160,7 @@ const report = (call: Api, sha: string, reason: string | undefined): Promise<unk
         head_sha: sha,
         status: "completed",
         conclusion: reason === undefined ? "success" : "neutral",
-        output: {
-          title: reason === undefined ? "承認を待たずにマージできる" : "持ち主の Approve を待つ",
-          summary:
-            reason ??
-            "人を待たせる区分ではない（番人のパス（CODEOWNERS）に触っていれば、別の規則で Approve を待つ）",
-        },
+        output: approvalOutput(reason),
       },
     },
   );
@@ -207,7 +203,7 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.fi
     const reason = await checkChangeClass(target, fetch, () =>
       listReason(resolve(import.meta.dirname, ".."), env("BASE_REF")),
     );
-    console.log(oneLine(reason ?? "承認を待たずにマージできる"));
+    console.log(oneLine(reason ?? approvalOutput(undefined).title));
   } catch (error) {
     console.error(oneLine(String(error)));
     process.exitCode = 1;
