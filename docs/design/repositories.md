@@ -35,53 +35,9 @@
 - 前の決まりだけが書いていた表（`routine_fires`・`reconcile_fixes`・`director_stale_events` など）は、列を足すだけにしました。Issue #154 で前の決まりを消したので、今のオーケストレーターはこれらの表に書きません。
 - OpenTelemetry の記録（`otel_*`・`sessions`）のリポジトリは、受け口の頭・回を取ったリポジトリ・作業フォルダのリポジトリの順に決めます（下の「受け口のリポジトリの決め方」）。Routine の環境は、リポジトリごとに分けなくてかまいません。
 
-### 今ある行の扱い
+### リポジトリの分からない行
 
-足した列の既定の値は空文字（`''`）です。実物のリポジトリの名前をマイグレーションに書かないため、マイグレーションでは埋めません。`queries/backfill-repository.sql` を、配る Worker の `GITHUB_REPOSITORY` の値に置き換えて、当てた直後と配った直後の 2 度流します（下の「当てる順」）。
-
-- 埋めるのは `''` の行だけです。何度流しても同じです。
-- `otel_*` と `sessions` の `''` は、台帳に無いリポジトリの記録でもあります（Issue #1155）。その記録を受け始めた後は、この 4 つの表を埋めません。
-- 埋める前でも、行は読めます（列が `''` なだけ）。ただし、新しい Worker は自分のリポジトリの値で受け箱を絞るので、埋める前に残っていた渡し待ちの出来事は、埋めるまでオーケストレーターに渡りません。
-- 2 つめのリポジトリの Worker を配る前に、必ず埋めます（後だと、どちらの行か見分けられない）。
-
-### 移る間の一意の索引（0025 の終わり）と 0031
-
-前の版の Worker は、作り直した 6 つの表に、前の鍵の `ON CONFLICT`（`delivery_id`・`(issue, run)`・`pr`・`(pr, sha)`・`id`・分と口の 6 つの列）で書きます。SQLite は、`ON CONFLICT` の鍵に合う一意の制約が無いと文ごと落とすので、主キーを変えただけだと、当ててから配り直すまでの間、受け箱と同じ batch の Webhook（`github_events`・`tasks` も一緒に消えて 500。GitHub は送り直さない）・`/signal`・OTLP の記録・突き合わせ・Slack の知らせ・断ったリクエスト・オーケストレーターの記録の書き込みが落ちます。
-
-そこで 0025 の終わりに、前の鍵の一意の索引（`*_single`）を足しました。1 つのリポジトリの間は、前の版と新しい版のどちらの Worker も書けます（テストで、前の版の文が通ることと、前の版の `src/` を 0025 の D1 で流して `ON CONFLICT` の誤りが 0 件になることを確かめました）。
-
-この索引は、別のリポジトリの同じ番号を断るので、2 つめのリポジトリと両立しません。消すのが `migrations/0031_repository_split.sql` で、2 つめのリポジトリを配る前に当てます。0025 と一緒に当たらないよう、前の版の Worker が無くなってから `migrations/` に入れました。
-
-0031 を当てるまでの間、前の版の Worker が配った後に `''` で作った行と同じ鍵の行を、新しい版の Worker が書くと、一意の索引で断られます（`''` と自分のリポジトリは別の主キーなので）。配った直後に埋める問い合わせをもう 1 度流すのは、これを短くするためでもあります。
-
-### 当てる順
-
-1. **当てる前の確かめ**: `queries/repository-precheck.sql` を流し、どの列も 0 なのを確かめます。0025 で受け箱の `delivery_id` と Slack の知らせの `id` が NOT NULL の主キーになるので、NULL の行・重なる行があると写しで落ちます。0 でなければ当てずに、その行を調べます。
-   ```bash
-   npx wrangler d1 execute routines-metrics --remote --command="$(cat queries/repository-precheck.sql)"
-   ```
-2. **埋める値の確かめ**: 埋める値を、配る設定のファイルの `GITHUB_REPOSITORY` から写します（手で打たない）。1 字でも違うと、新しい Worker の行と別のリポジトリになります。
-   ```bash
-   grep '"GITHUB_REPOSITORY"' wrangler.jsonc
-   sed 's#__REPOSITORY__#owner/name#g' queries/backfill-repository.sql > /tmp/backfill.sql
-   grep -c "__REPOSITORY__" /tmp/backfill.sql   # 0 であること
-   ```
-3. `npx wrangler d1 migrations apply routines-metrics --remote` で `0025_repository.sql` を当てます。
-4. 続けて、`npx wrangler d1 execute routines-metrics --remote --file /tmp/backfill.sql` で埋めます。
-5. その後すぐに、新しい版の Worker を配ります。
-6. 配った直後に、`/tmp/backfill.sql` をもう 1 度流します。3 から 5 の間に前の版の Worker が書いた行（列を足しただけの表の `otel_*`・`sessions`・`session_signals`・`github_events`・`tasks` などと、作り直した表）は `''` のままなので、それを埋めます。
-7. `queries/repository-values.sql` を流し、どの表も値が 1 つだけ（`''` が無く、新しい Worker の行と同じ値。Issue #1155 の後の `otel_events` と `sessions` の `''` は残っていてよい）なのを確かめます。値が 2 つ並んでいたら、埋めた値が違っていたので、そのファイルの頭の手順で直します。
-8. 落ち着いたら（2 つめのリポジトリを配る前に）、`0031_repository_split.sql` を当てます。
-
-新しい版の Worker を、当てる前の D1 に配ると、リポジトリの列が無いので、記録の書き込みと受け口が落ちます。必ず 3 の後に 5 です。
-
-### 0025 が途中で止まったとき
-
-D1 の `d1_migrations` の表に `0025_repository.sql` が無いのに、表の形が変わっているときは、途中で止まっています。
-
-- ビュー・索引・作り直しの途中の表（`*_next`）は `IF EXISTS`・`IF NOT EXISTS` で書いてあるので、止まった所より前は、流し直しても通ります。作り直しは、もう作り直した表から写し直しても列が合うので通ります（リポジトリの列は `''` に戻るので、後で埋めます）。
-- 列を足す文（5 節の `ALTER TABLE ... ADD COLUMN`）だけは、もうある列だと落ちます。この節は作り直しの後に置いてあります。ここで止まったら、`PRAGMA table_info(<表>)` で `repository` の列がもうある表を確かめ、その表の文を除いて、5 節から終わりまでを `wrangler d1 execute --command`（または、その部分だけのファイル）で流し、最後に `INSERT INTO d1_migrations (name) VALUES ('0025_repository.sql')` で当てた印を付けます。
-- 戻すときは、前の版の Worker のまま、作り直した表を前の形へ写し戻すより、上の手順で 0025 を終わりまで進めるほうを選びます（前の版の Worker は、移る間の一意の索引があれば、0025 の後の形でも書けるため）。
+足した列の既定の値は空文字（`''`）です。`''` の行は、リポジトリの分からない記録（断ったリクエスト・台帳に無いリポジトリの OpenTelemetry の記録など。Issue #1155）なので、後から埋めません（埋めると、その記録が別のリポジトリに混ざる）。列を足す前の行を埋める問い合わせと当てる順の手順は、どの D1 も `0031_repository_split.sql` まで当て終えたので消しました（Issue #1209。初めて置く D1 は空なので、`migrations/` を順に当てるだけで済む）。
 
 ### マイグレーションを流す責任
 

@@ -5,17 +5,11 @@ export type SqlExec = Pick<SqlStorage, "exec">;
 
 /**
  * 数えの表（オーケストレーターのスキーマ作成で作る。docs/design/director.md）。
- * sql_usage: 1 日 1 行の合計（今は書かず、前の版が書いた分を読むだけ）。
- * sql_usage_ops: 日と動きごとの行（合計は、この表の日の行と sql_usage の日の行を足したもの）。
+ * sql_usage_ops: 日と動きごとの行（合計は、この表の日の行を足したもの）。
  * meter_written: 数えそのものの書き込みの行（動き `meter`）。別の行にすると 1 合図の書き込みが 2 行になるので、
  * その合図の動きの行に足して持つ
  */
 export const SQL_USAGE_TABLE = `
-  CREATE TABLE IF NOT EXISTS sql_usage (
-    day TEXT PRIMARY KEY,
-    rows_read INTEGER NOT NULL,
-    rows_written INTEGER NOT NULL
-  );
   CREATE TABLE IF NOT EXISTS sql_usage_ops (
     day TEXT NOT NULL,
     op TEXT NOT NULL,
@@ -150,30 +144,20 @@ export class SqlMeter {
   /** 控えが無い・別の日なら、表から読み直す（読みは数えに入れない） */
   private writtenOf(day: string): number {
     if (this.recorded?.day === day) return this.recorded.written;
-    const legacy =
-      this.real
-        .exec<{ n: number }>("SELECT rows_written AS n FROM sql_usage WHERE day = ?", day)
-        .toArray()[0]?.n ?? 0;
-    const ops =
+    const written =
       this.real
         .exec<{ n: number | null }>(
           "SELECT SUM(rows_written + meter_written) AS n FROM sql_usage_ops WHERE day = ?",
           day,
         )
         .toArray()[0]?.n ?? 0;
-    this.recorded = { day, written: legacy + ops };
+    this.recorded = { day, written };
     return this.recorded.written;
   }
 
   /** 書いた行と、まだ書いていない分の合計 */
   today(): { day: string; rowsRead: number; rowsWritten: number; ops: Record<string, OpRows> } {
     const day = usageDay(this.now());
-    const legacy = this.real
-      .exec<{ rows_read: number; rows_written: number }>(
-        "SELECT rows_read, rows_written FROM sql_usage WHERE day = ?",
-        day,
-      )
-      .toArray()[0];
     const written = this.real
       .exec<{ op: string; rows_read: number; rows_written: number; meter_written: number }>(
         "SELECT op, rows_read, rows_written, meter_written FROM sql_usage_ops WHERE day = ?",
@@ -189,8 +173,8 @@ export class SqlMeter {
       ...this.pending(),
       { op: METER_OP, rowsRead: 0, rowsWritten: this.carry },
     ]);
-    let rowsRead = legacy?.rows_read ?? 0;
-    let rowsWritten = legacy?.rows_written ?? 0;
+    let rowsRead = 0;
+    let rowsWritten = 0;
     for (const r of Object.values(ops)) {
       rowsRead += r.rowsRead;
       rowsWritten += r.rowsWritten;

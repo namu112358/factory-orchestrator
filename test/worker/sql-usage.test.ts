@@ -312,19 +312,6 @@ describe("動きごとの数え（Issue #309）", () => {
     expect(after.get("digest")!.meter_written, "d1Status の書き出しの 1 行").toBe(1);
   });
 
-  it("配る前の版が sql_usage に書いた今日の数えも、合計に足す", async () => {
-    const f = await Factory.create("live");
-    await runInDurableObject(f.stub, (_instance, state) => {
-      state.storage.sql.exec(
-        "INSERT INTO sql_usage (day, rows_read, rows_written) VALUES ('2031-01-06', 1000, 100)",
-      );
-    });
-    const usage = await f.stub.sqlUsage();
-    const ops = Object.values(usage.byOp);
-    expect(usage.rowsRead).toBe(1000 + ops.reduce((n, r) => n + r.rowsRead, 0));
-    expect(usage.rowsWritten).toBe(100 + ops.reduce((n, r) => n + r.rowsWritten, 0));
-  });
-
   /**
    * 何も起きていない 1 時間の目安（docs/design/director.md）。1 日の上限の 10%（読み 500,000 行・書き 10,000 行）を 24 で割った値。
    * 済んだ Issue 200 件で、読み 約 400 行（毎時の突き合わせが台帳を読む分）・書き 数行
