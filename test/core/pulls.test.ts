@@ -117,6 +117,29 @@ describe("countFindings（Pullfrog の本文から指摘を数える）", () => 
     assert.deepEqual(countFindings("> [!IMPORTANT]"), unreadable, "要約の無い印は読めない");
   });
 
+  it("印が画像の書式: alt の印で、止める指摘の有る無しを分ける", () => {
+    const badge = (alt: string): string =>
+      `<picture><source srcset="x.svg"><img height="16.5" alt="${alt}" src="x.png"></picture>`;
+    const linked = (alt: string): string => `<a href="https://pullfrog.com/docs">${badge(alt)}</a>`;
+    const rest = "\n\n### Non-blocking\n\n- **1 つめ。**\n";
+    assert.deepEqual(countFindings(`> ${badge("✅")} No new issues.`), {
+      blocking: 0,
+      nonblocking: 0,
+      parsed: 1,
+    });
+    assert.deepEqual(countFindings(`> ${linked("P2")} 止める指摘はありません。${rest}`), {
+      blocking: 0,
+      nonblocking: 1,
+      parsed: 1,
+    });
+    assert.deepEqual(countFindings(`> ${linked("P1")} 手順が動きません。${rest}`), {
+      blocking: 1,
+      nonblocking: 1,
+      parsed: 1,
+    });
+    assert.equal(countFindings(`> ${linked("P9")} 知らない印`).parsed, 0);
+  });
+
   it("### Blocking の見出しがあれば、その下の項目の数を止める指摘にする・改行が CRLF でも読む", () => {
     const body = [
       "> [!IMPORTANT]",
