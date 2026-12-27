@@ -118,6 +118,14 @@
       "meaning": "起動を待つ上限を過ぎた"
     },
     {
+      "id": "fire-mismatch",
+      "by": "director",
+      "jobs": [],
+      "wait": "fire-mismatch",
+      "adds": [],
+      "meaning": "起動したセッションが、宛先（Worker の URL かリポジトリ）が合わないので回を取らないと知らせた"
+    },
+    {
       "id": "stopped",
       "by": "director",
       "jobs": [],
@@ -171,6 +179,15 @@
       "unlock": "今の PR が通った",
       "cause": "Routine の起動（/fire）が受け付けられないまま、起動を待つ上限を過ぎた",
       "todo": "起動の口の設定（docs/design/routines.md）と Routine の状態を確かめて直し、state:needs-help を外す"
+    },
+    {
+      "id": "fire-mismatch",
+      "kind": "help",
+      "slack": "fire-mismatch",
+      "humanRelease": true,
+      "unlock": "今の PR が通った",
+      "cause": "起動の口が、別のリポジトリか別の Worker の Routine を指している（起動したセッションが、宛先が合わないので回を取らなかった）",
+      "todo": "口の Routine に付けたリポジトリと、その Routine の環境の FACTORY_WORKER_URL を、起動するリポジトリと Worker に合わせ、state:needs-help を外す"
     },
     {
       "id": "check-halted",
@@ -288,6 +305,11 @@
       "id": "fire",
       "text": "起動できなかった",
       "action": "起動の口の設定と Routine の状態を確かめて直し、state:needs-help を外す"
+    },
+    {
+      "id": "fire-mismatch",
+      "text": "起動の口の宛先が合わない",
+      "action": "口の Routine に付けたリポジトリと、その環境の FACTORY_WORKER_URL を直し、state:needs-help を外す"
     },
     {
       "id": "pr-closed",

@@ -49,3 +49,6 @@ export async function recordRejection(
     console.error("断ったリクエストを記録できませんでした", error);
   }
 }
+
+export const registryUnavailable = (): Response =>
+  Response.json({ error: "リポジトリの台帳を読めませんでした" }, { status: 503 });

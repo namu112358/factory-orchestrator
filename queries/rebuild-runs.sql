@@ -33,7 +33,7 @@
 --         end が expired なら expired・fire-failed なら fire-failed・stopped なら superseded。ended_at は end-run の at。
 --      d. 起動をあきらめた回（src/director/plan.ts の fireGaveUp。end-run を通らないので actions に出ない）: 見直しの記録で
 --         wait = 'fire-failed' になった回（run）のうち、起動した試み（routine_fire_attempts の fired）が無く、c の終わりも
---         無いもの: fire-failed。ended_at は、その回の最後の試みの /fire を呼んだ時刻（試みが無ければ、その回の最初の
+--         無いもの: fire-failed。宛先違いで断られた回（refuse。wait = 'fire-mismatch'）も同じ（起動した試みはある）。ended_at は、その回の最後の試みの /fire を呼んだ時刻（試みが無ければ、その回の最初の
 --         wait = 'fire-failed' の見直しの時刻）。オーケストレーターの書く時刻（あきらめた時刻）とは違うことがある。
 WITH
 actions AS (
@@ -76,12 +76,12 @@ plan_gave_up AS (
   SELECT p.repository, p.issue, p.run, MIN(p.at) AS reviewed_at, MIN(p.rowid) AS ord
   FROM plan_shadow AS p
   WHERE p.engine = 'plan'
-    AND p.wait = 'fire-failed'
+    AND p.wait IN ('fire-failed', 'fire-mismatch')
     AND p.run IS NOT NULL
-    AND NOT EXISTS (
+    AND (p.wait = 'fire-mismatch' OR NOT EXISTS (
       SELECT 1 FROM routine_fire_attempts AS t
       WHERE t.repository = p.repository AND t.issue = p.issue AND t.run = p.run AND t.result = 'fired'
-    )
+    ))
     AND NOT EXISTS (
       SELECT 1 FROM plan_end_runs AS r
       WHERE r.repository = p.repository AND r.issue = p.issue AND r.run = p.run

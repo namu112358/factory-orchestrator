@@ -134,6 +134,7 @@ const signalled = (f: LabelFlags): boolean => f.refine || f.implement;
 const UNLOCKS: Readonly<Record<WaitReason, ((row: WaitRow, now: Now) => boolean) | null>> = {
   expired: (_, n) => passed(n.pull),
   "fire-failed": (_, n) => passed(n.pull),
+  "fire-mismatch": (_, n) => passed(n.pull),
   "routine-failed": (_, n) => passed(n.pull),
   "check-halted": (_, n) => passed(n.pull),
   "fix-limit": (row, n) => passed(n.pull) || headChanged(row, n.pull),
