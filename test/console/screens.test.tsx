@@ -98,6 +98,32 @@ describe("入り口", () => {
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 
+  it("一度も読めていない読み込みがあっても、残っている中身の時刻を出す", async () => {
+    const api = adminApi().on(`GET ${PORTS}`, { error: "今は読めません" }, 503);
+    await openAt("/");
+    expect(await screen.findByRole("button", { name: "止める" })).toBeTruthy();
+    const read = formatTime(Date.now());
+    api.expireAccess();
+    focusLater();
+    expect(await screen.findByText(new RegExp(`${read} に読み込んだ内容です`, "u"))).toBeTruthy();
+  });
+
+  it("端末がオフラインの間も、読み直せなかったことと、切り替えを送れなかったことを伝える", async () => {
+    const api = adminApi();
+    await openAt("/");
+    const stop = await screen.findByRole("button", { name: "止める" });
+    api.answers.clear();
+    window.dispatchEvent(new Event("offline"));
+    try {
+      await userEvent.click(stop);
+      expect(await screen.findByText(/に読み込んだ内容です/u)).toBeTruthy();
+      // 画面の上の知らせと、押した切り替えの下
+      expect(screen.getAllByText("通信できませんでした")).toHaveLength(2);
+    } finally {
+      window.dispatchEvent(new Event("online"));
+    }
+  });
+
   it("Access の期限が切れたら、ログインし直すよう伝える", async () => {
     const api = adminApi();
     await openAt("/");

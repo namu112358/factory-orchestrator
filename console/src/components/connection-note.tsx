@@ -13,37 +13,38 @@ import { Button } from "@/components/ui/button";
 import { AccessExpired, isUnreachable } from "../lib/api.ts";
 import { formatTime } from "../lib/words.ts";
 
-/** 今の画面が使っていて、サーバーに届かなかった読み込みのうち、中身がいちばん古いもの */
-const oldestUnreached = (cache: QueryCache) =>
-  cache
-    .getAll()
-    .filter((query) => query.isActive() && isUnreachable(query.state.error))
-    .map((query) => query.state)
-    .toSorted((a, b) => a.dataUpdatedAt - b.dataUpdatedAt)[0];
+/** 今の画面が使っていて、サーバーに届かなかった読み込み */
+const unreached = (cache: QueryCache) =>
+  cache.getAll().filter((query) => query.isActive() && isUnreachable(query.state.error));
 
-function useUnreached() {
+/** いちばん古い中身の時刻。一度も読めていない読み込みは、見せている中身が無いので数えない */
+const oldestRead = (cache: QueryCache): number | undefined =>
+  unreached(cache)
+    .map((query) => query.state.dataUpdatedAt)
+    .filter((at) => at > 0)
+    .toSorted((a, b) => a - b)[0];
+
+function useCache<T>(read: (cache: QueryCache) => T): T | undefined {
   const cache = useQueryClient().getQueryCache();
   return useSyncExternalStore(
     (changed) => cache.subscribe(notifyManager.batchCalls(changed)),
-    () => oldestUnreached(cache),
+    () => read(cache),
     () => undefined,
   );
 }
 
 /** サーバーに届かないことを、画面に 1 つだけ出す（読み込みごとに出すと、同じ文が並ぶ） */
 export function ConnectionNote() {
-  const unreached = useUnreached();
-  if (!unreached?.error) return null;
-  const { error, dataUpdatedAt } = unreached;
+  const error = useCache((cache) => unreached(cache)[0]?.state.error);
+  const readAt = useCache(oldestRead);
+  if (!error) return null;
   return (
     <Alert variant="destructive">
       <CircleAlertIcon />
       <AlertTitle>{error.message}</AlertTitle>
       <AlertDescription className="grid justify-items-start gap-2">
-        {dataUpdatedAt > 0 && (
-          <span>
-            今の状態とは違うことがあります（{formatTime(dataUpdatedAt)} に読み込んだ内容です）。
-          </span>
+        {readAt !== undefined && (
+          <span>今の状態とは違うことがあります（{formatTime(readAt)} に読み込んだ内容です）。</span>
         )}
         {error instanceof AccessExpired ? <Reopen /> : <Retry />}
       </AlertDescription>
