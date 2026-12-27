@@ -175,12 +175,13 @@ export type CodeLists = {
   triageKinds: readonly string[];
 };
 
+function joinKey(at: string, key: unknown): string {
+  if (typeof key === "number") return `${at}[${key}]`;
+  return at === "" ? String(key) : `${at}.${String(key)}`;
+}
+
 const where = (path: readonly { key: unknown }[]): string =>
-  path.reduce<string>(
-    (at, { key }) =>
-      typeof key === "number" ? `${at}[${key}]` : at === "" ? String(key) : `${at}.${String(key)}`,
-    "",
-  ) || "flow.json";
+  path.reduce<string>((at, { key }) => joinKey(at, key), "") || "flow.json";
 
 /** 知らない項目・無い項目は、strictObject の 1 つの種類の誤りなので、入力から見分ける */
 function shapeError(issue: v.InferIssue<Schemas["flow"]>): string {

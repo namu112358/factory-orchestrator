@@ -113,4 +113,9 @@ describe("マージした PR のその後を、本文の参照から読む", () 
     assert.equal(ofIssue(body, { author_association: "NONE" }), null);
     assert.equal(ofIssue(body, {}, "opened"), null);
   });
+
+  it("PR と Issue のほかの出来事は読まない", () => {
+    const payload = { ...pull("原因: #10"), ...issue("原因: #10") };
+    assert.equal(outcomesOf("discussion", payload, DEFAULT_NAMING), null);
+  });
 });
