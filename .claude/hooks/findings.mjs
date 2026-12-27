@@ -146,7 +146,7 @@ export function loggedBranches(dir) {
 /**
  * @param {string} dir
  * @param {string | null} branch
- * @param {Omit<Finding, "at">} finding
+ * @param {Omit<Finding, "at"> & { at?: string }} finding at は、後からまとめて残すときだけ渡す（無ければ今）
  */
 export function record(dir, branch, finding) {
   const file = branch === null ? null : logFile(dir, branch);
@@ -160,7 +160,7 @@ export function record(dir, branch, finding) {
     f.kind === "review" && f.head === finding.head && f.output === output;
   if (finding.kind === "review" && findings(dir, branch).some(same)) return;
   mkdirSync(dirname(file), { recursive: true });
-  appendFileSync(file, `${JSON.stringify({ ...finding, at: new Date().toISOString(), output })}\n`);
+  appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), ...finding, output })}\n`);
 }
 
 /**

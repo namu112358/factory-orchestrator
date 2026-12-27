@@ -165,10 +165,10 @@ function saveRuns(dir, runs) {
   const head = git(dir, ["rev-parse", "HEAD"]) ?? "";
   const branch = currentBranch(dir);
   try {
-    for (const { script, passed, output, ms } of runs) {
+    for (const { script, passed, output, ms, at } of runs) {
       const verdict = passed ? "pass" : "stop";
       if (!passed) record(dir, branch, { kind: "check", name: script, verdict, head, output });
-      record(dir, branch, { kind: "time", name: script, verdict, head, output: "", ms });
+      record(dir, branch, { kind: "time", name: script, verdict, head, output: "", ms, at });
     }
   } catch (error) {
     // 記録できなくても、検査の答えは変えない（ここで投げると、main が検査を流せなかったと見て通す）
@@ -176,7 +176,7 @@ function saveRuns(dir, runs) {
   }
 }
 
-/** @typedef {{ script: string, passed: boolean, output: string, ms: number }} CheckRun */
+/** @typedef {{ script: string, passed: boolean, output: string, ms: number, at: string }} CheckRun at は終わった時刻 */
 
 /**
  * @param {string} root
@@ -189,7 +189,8 @@ function runChecks(root, run) {
     const from = performance.now();
     const { status, output } = run(script, root);
     const passed = status === 0;
-    runs.push({ script, passed, output, ms: Math.round(performance.now() - from) });
+    const ms = Math.round(performance.now() - from);
+    runs.push({ script, passed, output, ms, at: new Date().toISOString() });
     if (!passed) break;
   }
   return runs;

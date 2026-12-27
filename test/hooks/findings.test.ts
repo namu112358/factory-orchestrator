@@ -284,6 +284,19 @@ describe("push-check が見る場所", () => {
     ]);
   });
 
+  it("時間の記録の時刻は、まとめて残した時刻でなく、その検査が終わった時刻にする", () => {
+    const { dir } = fakeRepo();
+    git(dir, "config", "core.hooksPath", pushCheck.HOOKS_PATH);
+    const run = () => {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+      return { status: 0, output: "" };
+    };
+    pushCheck.decide(push("git push", dir), { root: dir, exists: () => true, run });
+    const ends = findings(dir, "work").map((f: { at: string }) => Date.parse(f.at));
+    assert.equal(ends.length, 3);
+    assert.ok(ends[1] - ends[0] >= 190 && ends[2] - ends[1] >= 190, String(ends));
+  });
+
   it("worktree から送るときは、その worktree で検査を流し、そのブランチに記録する", () => {
     const { dir } = fakeRepo();
     git(dir, "config", "core.hooksPath", pushCheck.HOOKS_PATH);
