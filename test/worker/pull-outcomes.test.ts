@@ -288,7 +288,7 @@ describe("マージした PR の問い合わせ", () => {
         missing_runs: 1,
       },
       { pr: 6, ...other, cost_usd: null, tokens: null, cost_from: "unlinked" },
-      { pr: 9, ...other, cost_usd: null, tokens: 10, cached_tokens: null },
+      { pr: 9, ...other, cost_usd: null, tokens: 10, cached_tokens: null, cost_from: "sessions" },
       { pr: 10, ...other, cost_usd: 2, tokens: null, cached_tokens: null },
     ]);
   });
