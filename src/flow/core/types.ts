@@ -79,7 +79,7 @@ export const DONE_OUTCOMES: readonly DoneOutcome[] = [
   "failed",
 ];
 
-export const DIRECTOR_ENDS = ["expired", "fire-failed", "stopped"] as const;
+export const DIRECTOR_ENDS = ["expired", "fire-failed", "fire-mismatch", "stopped"] as const;
 
 export type RunEnd = DoneOutcome | (typeof DIRECTOR_ENDS)[number];
 
@@ -90,6 +90,7 @@ export const WAIT_REASONS = [
   "routine-failed",
   "expired",
   "fire-failed",
+  "fire-mismatch",
   "check-halted",
   "fix-limit",
   "ready-failed",
@@ -111,6 +112,7 @@ export const HUMAN_REASONS = [
   "help",
   "expired",
   "fire",
+  "fire-mismatch",
   "pr-closed",
   "approve",
   "interactive",

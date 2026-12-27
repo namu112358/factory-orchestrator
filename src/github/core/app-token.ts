@@ -107,6 +107,20 @@ export const installationPermissionsOf = (
   return isObject(permissions) ? permissions : null;
 };
 
+/** `GET /app/installations` の 1 ページの件数（この数だけ返ったら、続きがあるかもしれない） */
+export const INSTALLATIONS_PER_PAGE = 100;
+
+/**
+ * `GET /app/installations` の答えから、App の入っているアカウント（小文字）を読む。
+ * 1 つでも読めない・続きがあるかもしれないときは null（「入っていない」と言い切れない）
+ */
+export function installedAccountsOf(json: unknown): Set<string> | null {
+  if (!Array.isArray(json) || json.length >= INSTALLATIONS_PER_PAGE) return null;
+  const logins = json.map((item) => field(field(item, "account"), "login"));
+  if (!logins.every((login) => typeof login === "string")) return null;
+  return new Set(logins.map((login) => login.toLowerCase()));
+}
+
 /** App のトークンを作る先のリポジトリの名前（owner/name）として読めるか */
 export const isRepositoryName = (value: string | undefined): value is string =>
   /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(value ?? "");
