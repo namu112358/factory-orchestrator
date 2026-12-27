@@ -133,11 +133,13 @@ Issue が作られると、受け口がラベル付けのキュー（`routines-m
 `/claim` は、その回を取れたのが先の 1 つなら、仕事の中身（`job`・ブランチの名前 `branch`・PR の向き先 `base`。`docs/design/naming.md`）と、その回だけに効く合言葉を返します（オーケストレーターのトランザクションの中で、core の `claim` と、回ごとに 1 行の記録で決める）。取れなければ「何もせずに終える」を返します。どちらも 200 です。鍵が合わない・空なら 401、本文の形が合わなければ 400 です。
 
 ```json
-{ "claimed": true, "action": "work", "issue": 7, "run": 2, "job": "implement", "token": "<43 文字>", "done_url": "https://<Worker の URL>/done", "pr_creator": "routine" }
+{ "claimed": true, "action": "work", "issue": 7, "run": 2, "job": "implement", "token": "<43 文字>", "done_url": "https://<Worker の URL>/done", "pr_creator": "routine", "auto_scope": { "risk": "<上限のラベル>", "effort": "<上限のラベル>" } }
 { "claimed": false, "action": "exit" }
 ```
 
 `pr_creator` は、PR を作る App（`GITHUB_PR_APP_ID`。無ければ読み書きの App の `GITHUB_APP_ID`）と秘密鍵（読み書きの App と同じ App なら `GITHUB_APP_PRIVATE_KEY`、別の App なら `GITHUB_PR_APP_PRIVATE_KEY`）がそろい、`GITHUB_REPOSITORY` が読めれば `app`、ほかは `routine` です。`app` のとき、Routine は PR を作らず、`/done` の `pull_request` で渡します（下）。
+
+`auto_scope` は、自動で進める危険度と手間の上限（`src/flow/core/flow.json` の `scope.auto`）です。実装の回は、コードを読んで見立て直したときに、付いているラベルより重く、この上限も超えていれば、PR を作らずに `blocked` で止まります（Issue #614）。手順の文に値を写さず、答えで渡します（対象のリポジトリには `flow.json` が無いため）。
 
 - 取れるのは、台帳のいちばん新しい回で、まだ終わらず取られていないときだけです。取った後は、生存の知らせで最後の生存の時刻を進めます（取ってから・最後の生存から 20 分で、見直しが期限切れとして出し直す）。
 - 合言葉は 32 バイトの乱数（base64url）です。オーケストレーターは SHA-256 だけを持ちます。

@@ -114,6 +114,10 @@ describe("POST /claim", () => {
     });
     expect(won[0].token).toMatch(/^[A-Za-z0-9_-]{43}$/u);
     expect(won[0].guides).toEqual(JOB_GUIDES);
+    expect(won[0].auto_scope, "実装の回が、見立てより重いと分かったときに止まる線").toEqual({
+      risk: "risk:moderate",
+      effort: "effort:medium",
+    });
     expect(won[0].tools).toEqual({
       ci: ["check", "pr-title"],
       review: { check: "pullfrog-approval", bot: "pullfrog[bot]" },

@@ -1,4 +1,5 @@
 import { isPaused, isShadow } from "../director/contract.ts";
+import { FLOW } from "../flow/core/flow.ts";
 import { parseSplitPlan, type SplitPlan } from "../flow/core/split.ts";
 import { JOB_GUIDES } from "../flow/guides.ts";
 import type { RejectReason } from "../ingest/core/rejection.ts";
@@ -63,6 +64,7 @@ async function claimUnlessPaused(
  * 取れなくても 200（「何もせずに終える」を返す）。
  * 取れたら、手順の文（`guides`。docs/jobs/ のファイル名 → 中身）も返す。Routine は、リポジトリの docs/jobs/ ではなく、これを読む。
  * 仕事の手順は互いを参照するので、仕事ごとに絞らず全部を返す（Routine は答えをファイルに置き、要る手順だけを取り出して読む）。
+ * auto_scope: 自動で進める危険度・手間の上限。実装の回が、見立てより重いと分かったときに止まる線にする（docs/jobs/implement.md）。
  * pr_creator: app なら、Routine は PR を作らず、`/done` の pull_request で渡す（オーケストレーターの App が作る。src/dispatch/core/open-pull.ts）。
  */
 export async function handleClaim(request: Request, env: Env): Promise<Response> {
@@ -108,6 +110,7 @@ function workOf(
     done_url: new URL("done", url).href,
     pr_creator: prCreator(env as Env & OpenPullEnv),
     tools: claimTools(naming),
+    auto_scope: FLOW.scope.auto,
     guides: JOB_GUIDES,
   };
 }
