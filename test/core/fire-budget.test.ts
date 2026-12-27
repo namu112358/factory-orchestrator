@@ -127,11 +127,17 @@ describe("待たせるか・いつ空くか", () => {
       ["login:dev-a#2", times(1)],
     ]);
     assert.equal(
-      fireHoldUntil(["login:dev-a", "login:dev-a#2"], calls, { job: "refine" }, SMALL, T0),
+      fireHoldUntil(["login:dev-a", "login:dev-a#2"], { job: "refine" }, T0, {
+        calls,
+        budget: SMALL,
+      }),
       null,
     );
     assert.deepEqual(
-      orderByRoom(["login:dev-a", "login:dev-a#2"], calls, { job: "refine" }, SMALL, T0),
+      orderByRoom(["login:dev-a", "login:dev-a#2"], { job: "refine" }, T0, {
+        calls,
+        budget: SMALL,
+      }),
       ["login:dev-a#2", "login:dev-a"],
     );
   });
@@ -140,22 +146,28 @@ describe("待たせるか・いつ空くか", () => {
     // 6 回呼んだ（残り 4）。リファインメントは 5 回まで減れば呼べる: いちばん古い 1 回が幅の外へ出る時刻
     const calls = new Map([["default", times(6)]]);
     assert.equal(
-      fireHoldUntil(["default"], calls, { job: "refine" }, SMALL, T0),
+      fireHoldUntil(["default"], { job: "refine" }, T0, { calls, budget: SMALL }),
       T0 - 6 * MIN + 60 * MIN,
     );
-    assert.equal(fireHoldUntil(["default"], calls, { job: "implement" }, SMALL, T0), null);
-    assert.equal(fireHoldUntil(["default"], calls, { job: "fix" }, SMALL, T0), null);
+    assert.equal(
+      fireHoldUntil(["default"], { job: "implement" }, T0, { calls, budget: SMALL }),
+      null,
+    );
+    assert.equal(fireHoldUntil(["default"], { job: "fix" }, T0, { calls, budget: SMALL }), null);
     // 9 回呼んだ（残り 1）。実装は 7 回まで減れば呼べる: 古い 2 回が出る時刻
     const nine = new Map([["default", times(9)]]);
     assert.equal(
-      fireHoldUntil(["default"], nine, { job: "implement" }, SMALL, T0),
+      fireHoldUntil(["default"], { job: "implement" }, T0, { calls: nine, budget: SMALL }),
       T0 - 8 * MIN + 60 * MIN,
     );
   });
 
   it("幅の外の呼び出しは数えない（1 時間たてば待たせない）", () => {
     const calls = new Map([["default", times(10)]]);
-    assert.equal(fireHoldUntil(["default"], calls, { job: "refine" }, SMALL, T0 + 60 * MIN), null);
+    assert.equal(
+      fireHoldUntil(["default"], { job: "refine" }, T0 + 60 * MIN, { calls, budget: SMALL }),
+      null,
+    );
   });
 
   it("429 の待ちの中の口は、数えが少なくても残りが無いと扱う。空くのは 429 の待ちの終わりと数えで空く時刻の遅いほう", () => {
@@ -163,37 +175,44 @@ describe("待たせるか・いつ空くか", () => {
     // 1 つめは 429 の待ちの中（数えは 0）・2 つめは残りが少ない: 控えの口を使わず待たせ、早く空くほう（1 つめの待ちの終わり）で見直す
     const calls = new Map([["login:dev-a#2", times(6)]]);
     const limited = new Map([["login:dev-a", T0 + 30 * MIN]]);
-    assert.equal(fireHoldUntil(ports, calls, { job: "refine" }, SMALL, T0, limited), T0 + 30 * MIN);
+    assert.equal(
+      fireHoldUntil(ports, { job: "refine" }, T0, { calls, budget: SMALL, limited }),
+      T0 + 30 * MIN,
+    );
     // 1 つめの待ちが長ければ、2 つめが数えで空く時刻
     const longer = new Map([["login:dev-a", T0 + 90 * MIN]]);
     assert.equal(
-      fireHoldUntil(ports, calls, { job: "refine" }, SMALL, T0, longer),
+      fireHoldUntil(ports, { job: "refine" }, T0, { calls, budget: SMALL, limited: longer }),
       T0 - 6 * MIN + 60 * MIN,
     );
     // 429 の待ちの中で数えも多い口は、遅いほう（数えで空く時刻）
     const both = new Map([["login:dev-a", times(6)]]);
     const shortLimit = new Map([["login:dev-a", T0 + 5 * MIN]]);
     assert.equal(
-      fireHoldUntil(["login:dev-a"], both, { job: "refine" }, SMALL, T0, shortLimit),
+      fireHoldUntil(["login:dev-a"], { job: "refine" }, T0, {
+        calls: both,
+        budget: SMALL,
+        limited: shortLimit,
+      }),
       T0 - 6 * MIN + 60 * MIN,
     );
     // 直しは待たせない（429 の待ちは起動の受け手に任せる）。待ちが過ぎた覚えは見ない
-    assert.equal(fireHoldUntil(ports, calls, { job: "fix" }, SMALL, T0, limited), null);
+    assert.equal(fireHoldUntil(ports, { job: "fix" }, T0, { calls, budget: SMALL, limited }), null);
     assert.equal(
-      fireHoldUntil(
-        ["login:dev-a"],
-        new Map(),
-        { job: "refine" },
-        SMALL,
-        T0,
-        new Map([["login:dev-a", T0]]),
-      ),
+      fireHoldUntil(["login:dev-a"], { job: "refine" }, T0, {
+        calls: new Map(),
+        budget: SMALL,
+        limited: new Map([["login:dev-a", T0]]),
+      }),
       null,
     );
   });
 
   it("口が無ければ待たせない（起動の受け手が人の番にする）", () => {
-    assert.equal(fireHoldUntil([], new Map(), { job: "refine" }, SMALL, T0), null);
+    assert.equal(
+      fireHoldUntil([], { job: "refine" }, T0, { calls: new Map(), budget: SMALL }),
+      null,
+    );
   });
 });
 
@@ -263,26 +282,26 @@ describe("アカウントの段（Issue #306）", () => {
       assert.equal(hasRoom(25, { job: "implement" }, budget), true);
       assert.equal(hasRoom(25, { job: "implement" }, budget, 100), false);
       assert.notEqual(
-        fireHoldUntil([port], calls, { job: "implement" }, budget, T0, new Map(), accounts),
+        fireHoldUntil([port], { job: "implement" }, T0, { calls, budget, accounts }),
         null,
       );
     }
     // 全部の口を候補にしても待たせる。空くのは、アカウントの回数が 95 まで減る時刻（口の側はもう空いている）
-    const until = fireHoldUntil(FOUR, calls, { job: "implement" }, budget, T0, new Map(), accounts);
+    const until = fireHoldUntil(FOUR, { job: "implement" }, T0, { calls, budget, accounts });
     const all = [...calls.values()].flat().toSorted((a, b) => a - b);
     assert.equal(until, (all[4] ?? 0) + budget.windowMs);
     // リファインメントは、口の側（残り 5 ≤ 10）もアカウントの側も待つ。空くのは遅いほう: アカウントの側は 89 回まで
     // （古い 11 回。3 つめの時刻）、口の側は 19 回まで（古い 6 回。7 つめの時刻）減る時刻なので、口の側
-    const refine = fireHoldUntil(FOUR, calls, { job: "refine" }, budget, T0, new Map(), accounts);
+    const refine = fireHoldUntil(FOUR, { job: "refine" }, T0, { calls, budget, accounts });
     assert.equal(refine, Math.max(all[10] ?? 0, times(25)[5] ?? 0) + budget.windowMs);
     assert.equal(refine, (times(25)[5] ?? 0) + budget.windowMs);
     // 口の側が先に空き、アカウントの側が遅いとき（アカウントの上限を小さくした）は、アカウントの側で空く
     const small = { ...budget, accountLimit: 60 };
-    const late = fireHoldUntil(FOUR, calls, { job: "refine" }, small, T0, new Map(), accounts);
+    const late = fireHoldUntil(FOUR, { job: "refine" }, T0, { calls, budget: small, accounts });
     // 60 - 10 - 1 = 49 回まで: 古い 51 回が出る（13 番めの時刻）
     assert.equal(late, (all[50] ?? 0) + budget.windowMs);
     // 直し・レビューの起こし直しは待たせない
-    assert.equal(fireHoldUntil(FOUR, calls, { job: "fix" }, budget, T0, new Map(), accounts), null);
+    assert.equal(fireHoldUntil(FOUR, { job: "fix" }, T0, { calls, budget, accounts }), null);
     // /state のアカウントの様子
     assert.deepEqual(fireAccountViews(calls, budget, T0, accounts), [
       {
@@ -306,7 +325,7 @@ describe("アカウントの段（Issue #306）", () => {
     ]);
     for (const port of FOUR) {
       assert.equal(
-        fireHoldUntil([port], calls, { job: "implement" }, budget, T0, new Map(), accounts),
+        fireHoldUntil([port], { job: "implement" }, T0, { calls, budget, accounts }),
         null,
       );
     }
@@ -322,16 +341,16 @@ describe("アカウントの段（Issue #306）", () => {
     const none = new Map<string, string>();
     // 名前が無ければ、4 つ × 25 回でも口ごとの 30 回だけで見る（実装は呼べる・リファインメントは待つ）
     assert.equal(
-      fireHoldUntil(FOUR, calls, { job: "implement" }, budget, T0, new Map(), none),
+      fireHoldUntil(FOUR, { job: "implement" }, T0, { calls, budget, accounts: none }),
       null,
     );
     assert.equal(
-      fireHoldUntil(FOUR, calls, { job: "refine" }, budget, T0, new Map(), none),
-      fireHoldUntil(FOUR, calls, { job: "refine" }, budget, T0),
+      fireHoldUntil(FOUR, { job: "refine" }, T0, { calls, budget, accounts: none }),
+      fireHoldUntil(FOUR, { job: "refine" }, T0, { calls, budget }),
     );
     assert.deepEqual(
-      orderByRoom(FOUR, calls, { job: "refine" }, budget, T0, none),
-      orderByRoom(FOUR, calls, { job: "refine" }, budget, T0),
+      orderByRoom(FOUR, { job: "refine" }, T0, { calls, budget, accounts: none }),
+      orderByRoom(FOUR, { job: "refine" }, T0, { calls, budget }),
     );
     assert.deepEqual(fireAccountViews(calls, budget, T0, none), []);
     assert.deepEqual(firePortViews(calls, budget, T0, none), firePortViews(calls, budget, T0));
@@ -340,8 +359,8 @@ describe("アカウントの段（Issue #306）", () => {
     const single = new Map([["login:dev-a", times(25)]]);
     for (const job of ["refine", "implement", "fix"] as const) {
       assert.equal(
-        fireHoldUntil(["login:dev-a"], single, { job }, budget, T0, new Map(), one),
-        fireHoldUntil(["login:dev-a"], single, { job }, budget, T0),
+        fireHoldUntil(["login:dev-a"], { job }, T0, { calls: single, budget, accounts: one }),
+        fireHoldUntil(["login:dev-a"], { job }, T0, { calls: single, budget }),
       );
     }
   });
@@ -358,11 +377,11 @@ describe("口の選び方（Issue #306）", () => {
 
   it("first は登録の順（呼べる口が先）。most-room は残りがいちばん多い口（同じなら登録の順）", () => {
     assert.deepEqual(
-      orderByRoom(PORTS, calls, { job: "refine" }, SMALL, T0, new Map(), "first"),
+      orderByRoom(PORTS, { job: "refine" }, T0, { calls, budget: SMALL, order: "first" }),
       PORTS,
     );
     assert.deepEqual(
-      orderByRoom(PORTS, calls, { job: "refine" }, SMALL, T0, new Map(), "most-room"),
+      orderByRoom(PORTS, { job: "refine" }, T0, { calls, budget: SMALL, order: "most-room" }),
       ["login:dev-a#2", "login:dev-a#3", "login:dev-a"],
     );
   });
@@ -370,12 +389,22 @@ describe("口の選び方（Issue #306）", () => {
   it("most-room は 429 で待っている口を選ばない（後ろに回す）。待ちが過ぎた口は待っていないと扱う", () => {
     const limited = new Map([["login:dev-a#2", T0 + 10 * MIN]]);
     assert.deepEqual(
-      orderByRoom(PORTS, calls, { job: "refine" }, SMALL, T0, new Map(), "most-room", limited),
+      orderByRoom(PORTS, { job: "refine" }, T0, {
+        calls,
+        budget: SMALL,
+        order: "most-room",
+        limited,
+      }),
       ["login:dev-a#3", "login:dev-a", "login:dev-a#2"],
     );
     const past = new Map([["login:dev-a#2", T0]]);
     assert.deepEqual(
-      orderByRoom(PORTS, calls, { job: "refine" }, SMALL, T0, new Map(), "most-room", past)[0],
+      orderByRoom(PORTS, { job: "refine" }, T0, {
+        calls,
+        budget: SMALL,
+        order: "most-room",
+        limited: past,
+      })[0],
       "login:dev-a#2",
     );
   });
@@ -389,12 +418,22 @@ describe("口の選び方（Issue #306）", () => {
     const more = new Map([...calls, ["default#2", times(8)]]);
     const withA1 = new Map([...accounts, ["default#2", "a1"]]);
     assert.deepEqual(
-      orderByRoom(PORTS, more, { job: "implement" }, SMALL, T0, withA1, "most-room"),
+      orderByRoom(PORTS, { job: "implement" }, T0, {
+        calls: more,
+        budget: SMALL,
+        accounts: withA1,
+        order: "most-room",
+      }),
       ["login:dev-a#3", "login:dev-a", "login:dev-a#2"],
     );
     // first は、呼べる口が先（どれも呼べるので登録の順のまま）
     assert.deepEqual(
-      orderByRoom(PORTS, more, { job: "implement" }, SMALL, T0, withA1, "first"),
+      orderByRoom(PORTS, { job: "implement" }, T0, {
+        calls: more,
+        budget: SMALL,
+        accounts: withA1,
+        order: "first",
+      }),
       PORTS,
     );
   });

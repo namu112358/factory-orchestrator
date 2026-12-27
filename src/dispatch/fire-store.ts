@@ -310,16 +310,13 @@ export class FireStore {
    * 残りはアカウントの残りも含める）
    */
   byRoom(candidates: readonly string[], job: Job, now: number): string[] {
-    return orderByRoom(
-      candidates,
-      this.fireCalls(now),
-      { job },
-      fireBudgetOf(this.host.env()),
-      now,
-      portAccountsOf(this.host.env()),
-      firePortOrderOf(this.host.env()),
-      this.limitedPorts(now),
-    );
+    return orderByRoom(candidates, { job }, now, {
+      calls: this.fireCalls(now),
+      budget: fireBudgetOf(this.host.env()),
+      accounts: portAccountsOf(this.host.env()),
+      order: firePortOrderOf(this.host.env()),
+      limited: this.limitedPorts(now),
+    });
   }
 
   /**
@@ -338,15 +335,12 @@ export class FireStore {
     const blocked = new Map(this.limitedPorts(now));
     for (const [port, until] of resting) blocked.set(port, Math.max(blocked.get(port) ?? 0, until));
     return (
-      fireHoldUntil(
-        candidates,
-        this.fireCalls(now),
-        work,
-        fireBudgetOf(this.host.env()),
-        now,
-        blocked,
-        portAccountsOf(this.host.env()),
-      ) ?? allRestingUntil(candidates, resting)
+      fireHoldUntil(candidates, work, now, {
+        calls: this.fireCalls(now),
+        budget: fireBudgetOf(this.host.env()),
+        limited: blocked,
+        accounts: portAccountsOf(this.host.env()),
+      }) ?? allRestingUntil(candidates, resting)
     );
   }
 

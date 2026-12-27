@@ -190,6 +190,14 @@ const freeAt = (
   return (times[times.length - keep - 1] ?? now) + budget.windowMs;
 };
 
+/** 口の使われ方。limited: 起動の上限（429）で待っている口と、待つ終わりの時刻 */
+type PortUse = {
+  calls: FireCalls;
+  budget: FireBudget;
+  limited?: ReadonlyMap<string, number>;
+  accounts?: PortAccounts;
+};
+
 /**
  * 起動を待たせるなら、候補の口のどれかが空くいちばん早い時刻（Worker の時計のミリ秒。口ごとに、429 の待ちの終わりと、
  * 口の側・アカウントの側の数えで空く時刻のうち遅いほう）。待たせないなら null。
@@ -200,12 +208,9 @@ const freeAt = (
  */
 export function fireHoldUntil(
   candidates: readonly string[],
-  calls: FireCalls,
   work: FireWork,
-  budget: FireBudget,
   now: number,
-  limited: ReadonlyMap<string, number> = new Map(),
-  accounts: PortAccounts = new Map(),
+  { calls, budget, limited = new Map(), accounts = new Map() }: PortUse,
 ): number | null {
   const holdAt = holdAtOf(work, budget);
   if (holdAt === null || candidates.length === 0) return null;
@@ -264,16 +269,17 @@ export function parseFirePortOrder(raw: string | undefined): {
   };
 }
 
-/** limited: 起動の上限（429）で待っている口と、待つ終わりの時刻 */
 export function orderByRoom(
   candidates: readonly string[],
-  calls: FireCalls,
   work: FireWork,
-  budget: FireBudget,
   now: number,
-  accounts: PortAccounts = new Map(),
-  order: FirePortOrder = DEFAULT_FIRE_PORT_ORDER,
-  limited: ReadonlyMap<string, number> = new Map(),
+  {
+    calls,
+    budget,
+    limited = new Map(),
+    accounts = new Map(),
+    order = DEFAULT_FIRE_PORT_ORDER,
+  }: PortUse & { order?: FirePortOrder },
 ): string[] {
   const rooms = candidates.map((port): PortRoom => {
     const count = countOf(port, calls, accounts, budget, now);
