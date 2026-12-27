@@ -10,7 +10,7 @@
 
 ## 流れ
 
-1. 前の回の残り（`/tmp/before` の作業木・起動したもの・`/tmp/evidence.html`）があれば消し、下の「頼み方」で、サブエージェントに確かめさせます。頼みの文の終わりに、[classify.md](classify.md) の「頼み方」の文を足し、変更の区分も答えさせます。
+1. 前の回の残り（`/tmp/before` の作業木・起動したもの・`/tmp/evidence.html`）があれば消し、下の「頼み方」で、サブエージェントに確かめさせます。頼みの文の終わりに、[classify.md](classify.md) の「頼み方」の文を足し、変更の区分も答えさせます。人の承認を待つ PR なら、[approve.md](approve.md) の「頼み方」の文も足します。
 2. **合っている** だけなら、証拠の置き方（[implement.md](implement.md) の「証拠を付ける」）に進みます。
 3. **違う** があれば、直して、`AGENTS.md` の「コマンド」が通ることを確かめて commit し、レビューを受け直してから、新しいサブエージェントにもう一度確かめさせます。確かめるのは全部で 2 回までです。2 回めも違えば、または直さないほうがよい（主張のほうが誤り）なら、そのまま証拠に載せ、本文の「証拠」の先頭に「違う」ものと理由を書いて push します。直した後に、レビューで 3 回続けて差し戻されたときは、[prereview.md](prereview.md) の決まりが先です。
 4. **確かめられなかった** ものは、通ったことにしません。理由と、足りなかったもの（起動の手順・見本のデータ・環境変数の名前など）を本文に書いて push します。
@@ -53,6 +53,26 @@
    - 違う: 動かして、主張と違うものを見た
    - 確かめられなかった: 動かせなかった。理由と、足りなかったものを書く
 5. /tmp/evidence.html に、1 つの HTML でまとめる。上から、主な主張と結果、そのすぐ下に変更前と変更後を左右に並べた証拠、ほかの主張（違うもの・確かめられなかったものを先に）、見つけた別の問題、確かめた 2 つの commit の SHA、動かし方と、代わりのもので済ませた相手（偽の API・見本のデータなど）。
+   画面の見た目が変わったときは、変更前と変更後の画像を、次の形で置く（押すと同じ場所で入れ替わる。スクリプトは使えないので CSS だけで動かす）。2 枚は、同じ画面・同じ幅・同じ位置で撮る。組ごとに、name と id の c1 を c2・c3 に替え、上に「何が変わったか」を 1 文で書く。画像以外の証拠と、録ったものには使わない。
+   <style>
+   .cmp>input{position:absolute;opacity:0}
+   .cmp>label{display:inline-block;padding:6px 14px;margin:0 6px 10px 0;border:1px solid #d1d9e0;border-radius:6px;cursor:pointer}
+   .cmp>input:checked+label{background:#0969da;color:#fff}
+   .cmp>input:focus-visible+label{outline:3px solid #54aeff}
+   .cmp>div{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}
+   .cmp figure{margin:0}
+   .cmp img{display:block;width:100%;height:auto}
+   .cmp>.b:checked~div,.cmp>.a:checked~div{grid-template-columns:1fr}
+   .cmp>.b:checked~div>figure,.cmp>.a:checked~div>figure{grid-area:1/1}
+   .cmp>.b:checked~div>.after,.cmp>.a:checked~div>.before{visibility:hidden}
+   </style>
+   <div class="cmp">
+   <input type="radio" name="c1" id="c1-s" checked><label for="c1-s">並べる</label>
+   <input type="radio" name="c1" id="c1-b" class="b"><label for="c1-b">変更前</label>
+   <input type="radio" name="c1" id="c1-a" class="a"><label for="c1-a">変更後</label>
+   <div><figure class="before"><figcaption>変更前</figcaption><img src="data:..." alt="変更前の画面"></figure>
+   <figure class="after"><figcaption>変更後</figcaption><img src="data:..." alt="変更後の画面"></figure></div>
+   </div>
    画像は data: の URL で埋め込み、全体を 90 万字までにする（縮めるか JPEG・WebP にする）。外のファイルやスクリプトは読み込まない。
    録ったもの（Playwright の recordVideo など）は、動く WebP にして `<img>` で埋め込む（例: `ffmpeg -i in.webm -vf "fps=10,scale='min(960,iw)':-1" -c:v libwebp_anim -q:v 60 -loop 0 out.webp`）。`<video>` と mp4 は使わない。変換できない・収まらないときは、操作の順に並べた画像にし、そう書く。
    秘密の値・本物の ID・ホスト名・個人の情報が、文にも画像にも入っていないことを、出来上がりを開いて確かめる。
