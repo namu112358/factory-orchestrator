@@ -59,6 +59,8 @@ describe("着手の札を付けた人に担当者を替える", () => {
     await f.pump();
     expect(assigneesOf(f)).toEqual(["dev-a"]);
     expect(assignWrites(f), "付けてから外す").toEqual(["POST", "DELETE"]);
+    // 頼みは D1 に残す文を持たないので、D1 に書けなかったことにしない
+    expect(await f.stub.d1Status()).toMatchObject({ failing: false, pending: 0 });
 
     await f.webhook(event(f, "assigned", "dev-token"));
     await f.webhook(event(f, "unassigned", "dev-token"));
