@@ -142,6 +142,7 @@
         ".pullfrog/**",
         "scripts/check-change-class.ts",
         "scripts/check-pr-title.ts",
+        "scripts/complexity-ratchet.ts",
         "scripts/debt-gate.ts",
         "scripts/qlty-smells.ts",
         "scripts/release-config.ts",
