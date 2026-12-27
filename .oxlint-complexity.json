@@ -89,17 +89,6 @@
       }
     },
     {
-      "files": ["src/ingest/forward.ts"],
-      "rules": {
-        "complexity": [
-          "error",
-          {
-            "max": 18
-          }
-        ]
-      }
-    },
-    {
       "files": ["src/ingest/ingest.ts"],
       "rules": {
         "complexity": [
