@@ -146,7 +146,6 @@ const DIRECTOR_OP_OF: Readonly<Record<string, DirectorOp>> = {
   planSweep: "review",
   alarm: "alarm",
   planSnapshot: "state",
-  boardSnapshot: "state",
   d1Status: "state",
   firePorts: "state",
   fireLimits: "state",

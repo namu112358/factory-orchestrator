@@ -26,12 +26,7 @@ import { FireFlow } from "../dispatch/fire-flow.ts";
 import { FireStore, type FireLimits } from "../dispatch/fire-store.ts";
 import { LabelStore } from "../dispatch/label-store.ts";
 import { OwnerStore } from "../dispatch/owner-store.ts";
-import {
-  directorThrottleOf,
-  directorUsageLimitsOf,
-  limitsOf,
-  refineLimitsOf,
-} from "../dispatch/ports.ts";
+import { directorThrottleOf, directorUsageLimitsOf, limitsOf } from "../dispatch/ports.ts";
 import type { People } from "../flow/core/person.ts";
 import { promiseOf } from "../flow/core/promise.ts";
 import type { Action, TurnEvent } from "../flow/core/types.ts";
@@ -56,7 +51,6 @@ import { HumanEntryStore } from "../slack/human-entries.ts";
 import { sendNotices } from "../slack/slack.ts";
 import { AxiomCountStore } from "../telemetry/axiom-counts.ts";
 import type { AxiomCounts } from "../telemetry/core/axiom.ts";
-import type { BoardSnapshot } from "../telemetry/core/board.ts";
 import { prepareTelemetry, recordCoverage, reportCaughtError } from "../telemetry/coverage.ts";
 import {
   isShadow,
@@ -68,7 +62,7 @@ import {
 } from "./contract.ts";
 import { nextAlarmAt } from "./core/alarm.ts";
 import { D1WriteError, Outbox } from "./outbox.ts";
-import { boardOf, claimOwnerOf } from "./plan-views.ts";
+import { claimOwnerOf } from "./plan-views.ts";
 import { PlanEngine, type PlanView } from "./plan.ts";
 import type { OutboxRecord } from "./records.ts";
 import { initDirectorSchema } from "./schema.ts";
@@ -485,18 +479,6 @@ export class Director extends DurableObject<Env> {
     return promiseOf(() => {
       const gaveUp = this.labels.gaveUp();
       return this.planner.views().map((v) => ({ ...v, labelGaveUp: gaveUp.get(v.issue) ?? null }));
-    });
-  }
-
-  /** `GET /board` に要る値 */
-  boardSnapshot(): Promise<BoardSnapshot> {
-    return promiseOf(() => {
-      const { env } = this.scope;
-      const limits = { ...limitsOf(env), refinePerOwner: refineLimitsOf(env) };
-      const now = this.now();
-      return this.ctx.storage.transactionSync(() =>
-        boardOf(this.planner, this.owners, limits, now),
-      );
     });
   }
 
