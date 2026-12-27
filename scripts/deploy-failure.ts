@@ -96,12 +96,8 @@ export const reportFailure = async (
 
   // 担当者は、どの起動の口で AI を動かすか・問いをだれに知らせるかを決める（作者が bot なので、無いと決まらない）
   const assignees = [run.repository.split("/")[0]];
-  const made = await call<{ number: number }>(
-    "issues",
-    {},
-    { method: "POST", body: { ...issueOf(failures), assignees } },
-  );
-  return `#${made.number} を作った`;
+  await call("issues", {}, { method: "POST", body: { ...issueOf(failures), assignees } });
+  return "落ちた配りの Issue を作った";
 };
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {

@@ -38,7 +38,7 @@ const github = (jobs: readonly Job[], open: readonly { number: number; body: str
 describe("落ちた配りの Issue", () => {
   it("同じ段で落ちた Worker を 1 つにまとめ、Worker の名前を出さない", async () => {
     const { made, asked, report } = github(broken, [{ number: 1, body: null }]);
-    assert.equal(await report(), "#9 を作った");
+    assert.equal(await report(), "落ちた配りの Issue を作った");
     assert.match(asked[0]!, /\/actions\/runs\/5\/attempts\/2\/jobs\?/u);
     assert.equal(made.length, 1);
     const [{ title, body, assignees }] = made as [(typeof made)[0]];
