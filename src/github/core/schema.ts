@@ -117,7 +117,7 @@ export const reviewShape = record({
 export type Review = v.InferOutput<typeof reviewShape>;
 
 /**
- * オーケストレーターが書くコメントの印（`docs/jobs/questions.md`・`src/flow/core/interactive-note.ts` が付ける隠しコメント）。
+ * オーケストレーターが書くコメントの印（`docs/jobs/questions.md`・`src/flow/core/interactive-note.ts`・`leftovers.ts` が付ける隠しコメント）。
  * PoC では持ち主と Routine が同じアカウントなので、書き手でなく印で自動コメントを見分ける
  */
 const MARK = /<!--\s*routines-metrics:/u;
