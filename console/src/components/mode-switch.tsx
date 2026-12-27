@@ -1,4 +1,9 @@
-import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryClient,
+  useMutation,
+  useMutationState,
+  useQueryClient,
+} from "@tanstack/react-query";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ErrorNote } from "@/components/error-note";
@@ -40,6 +45,18 @@ function useLastSave(account: string, repository: string) {
 export const useUnsaved = (account: string, repository: string): boolean =>
   useLastSave(account, repository)?.status === "error";
 
+/** 待たない。読み直しが遅い間も、次の切り替え（止める）を押せるようにする */
+function reread(queryClient: QueryClient, account: string, error: Error | null): void {
+  void queryClient.invalidateQueries({ queryKey: modesQuery(account).queryKey });
+  // ほかの画面も動かし方を出す。読み直すだけでは、読み終わるまで切り替える前の姿が残るので、控えごと捨てる
+  for (const { queryKey } of [statusQuery(account), labelWritesQuery(account)]) {
+    // 届かなかったときに捨てると、読み直しも届かず、読めていた中身まで消える
+    void (isUnreachable(error)
+      ? queryClient.invalidateQueries({ queryKey })
+      : queryClient.resetQueries({ queryKey }));
+  }
+}
+
 function useSaveMode(account: string, repository: string) {
   const queryClient = useQueryClient();
   const last = useLastSave(account, repository);
@@ -54,17 +71,7 @@ function useSaveMode(account: string, repository: string) {
       queryClient.setQueryData(modesQuery(account).queryKey, (before) =>
         before === undefined ? before : withMode(before, repository, mode),
       ),
-    // 待たない。読み直しが遅い間も、次の切り替え（止める）を押せるようにする
-    onSettled: (_, error) => {
-      void queryClient.invalidateQueries({ queryKey: modesQuery(account).queryKey });
-      // ほかの画面も動かし方を出す。読み直すだけでは、読み終わるまで切り替える前の姿が残るので、控えごと捨てる
-      for (const { queryKey } of [statusQuery(account), labelWritesQuery(account)]) {
-        // 届かなかったときに捨てると、読み直しも届かず、読めていた中身まで消える
-        void (isUnreachable(error)
-          ? queryClient.invalidateQueries({ queryKey })
-          : queryClient.resetQueries({ queryKey }));
-      }
-    },
+    onSettled: (_, error) => reread(queryClient, account, error),
   });
   const forget = () => {
     const cache = queryClient.getMutationCache();
