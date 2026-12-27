@@ -112,17 +112,13 @@ function readErrorOf(error: unknown, path: string): ReadError {
 
 type Reader = { client: GithubClient; repo: { owner: string; repo: string } };
 
-/** その Issue のブランチ（core の candidateRefs）の PR の一覧。ブランチの名前ごとに 1 回 */
+/** ブランチ（core の candidateRefs）の PR の一覧。名前ごとに 1 回 */
 async function readBranchPulls(
-  issue: number,
-  issueJson: unknown,
-  naming: Naming,
-  from: { logins?: readonly string[]; knownRefs?: readonly string[] },
+  refs: readonly string[],
   { client, repo }: Reader,
 ): Promise<unknown[]> {
-  const logins = [...(from.logins ?? []), ...(readIssue(issueJson)?.assignees ?? [])];
   const pulls: unknown[] = [];
-  for (const ref of candidateRefs(issue, naming, logins, from.knownRefs)) {
+  for (const ref of refs) {
     const page = await client.request("GET /repos/{owner}/{repo}/pulls", {
       ...repo,
       state: "all",
@@ -366,7 +362,9 @@ export async function readObserved(
         issue_number: issue,
       })
     ).data;
-    const pulls = await readBranchPulls(issue, issueJson, naming, from, reader);
+    const logins = [...(from.logins ?? []), ...(readIssue(issueJson)?.assignees ?? [])];
+    const refs = candidateRefs(issue, naming, logins, from.knownRefs);
+    const pulls = await readBranchPulls(refs, reader);
     const row = pickPull(pulls, issue, naming);
     const detail = await readPullDetail(row, from.knownGates, reader);
     const { writers, asked } = await askReviewWriters(detail.reviews, row, naming, from.isWriter);
