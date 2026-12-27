@@ -104,6 +104,9 @@ function PlaceFields() {
           required
         />
       </Field>
+      <FieldDescription className="col-span-2">
+        同じ仕事の起動先を、順に試します。フォールバックは、仕事を指定した起動先が無いか、上限や失敗でどれも使えないときに使います。
+      </FieldDescription>
     </div>
   );
 }

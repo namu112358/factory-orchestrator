@@ -16,6 +16,7 @@ const lastSchema = v.object({
   result: v.nullable(v.string()),
   http_status: v.nullable(v.number()),
   called_at: v.number(),
+  job: v.string(),
 });
 
 const portSchema = v.object({
