@@ -29,9 +29,9 @@ export function RepositoryList({ account, views, shown, className }: Readonly<Pr
   const found = views.filter(({ name }) => shortName(name).toLowerCase().includes(word));
   return (
     <section aria-labelledby="repositories" className={cn("content-start gap-3", className)}>
-      <h2 id="repositories" className="text-lg font-semibold">
-        見ているリポジトリ
-        <span className="ml-2 text-sm font-normal text-muted-foreground">{views.length} 件</span>
+      <h2 id="repositories" className="flex flex-wrap items-baseline gap-x-2 text-lg font-semibold">
+        見ているリポジトリ{" "}
+        <span className="text-sm font-normal text-muted-foreground">{views.length} 件</span>
       </h2>
       {views.length > FEW && (
         <Input
