@@ -370,6 +370,38 @@ describe("toTurnEvent（GitHub の出来事 → 番の出来事）", () => {
   });
 });
 
+describe("toTurnEvent（ラベルが重なった Issue の出来事）", () => {
+  it("next:refine・人の番のラベル・着手の合図が重なったときの、判定の順", () => {
+    const cases: [string, string | undefined, string[], unknown][] = [
+      ["opened", undefined, ["next:refine", "state:needs-answer"], null],
+      ["opened", undefined, ["next:refine", "state:needs-help"], null],
+      ["unlabeled", "next:refine", ["state:needs-answer"], { type: "unrefine", at: T }],
+      ["unlabeled", "next:refine", ["state:needs-help"], { type: "unrefine", at: T }],
+      ["unlabeled", "next:refine", ["next:refine", "state:needs-answer"], null],
+      ["unlabeled", "state:needs-answer", ["next:refine", "state:needs-help"], null],
+      [
+        "unlabeled",
+        "state:needs-answer",
+        ["next:refine", "next:implement"],
+        { type: "refine", at: T },
+      ],
+      [
+        "labeled",
+        "next:implement",
+        ["next:implement", "state:needs-answer"],
+        { type: "unready", at: T },
+      ],
+    ];
+    for (const [action, label, labels, event] of cases) {
+      assert.deepEqual(
+        toTurnEvent("issues", issuePayload(action, label, labels), T),
+        event === null ? null : { issue: 7, event },
+        `${action} ${label} ${labels.join(",")}`,
+      );
+    }
+  });
+});
+
 describe("書き込みの権限を GitHub に聞く書き手（Issue #118）", () => {
   const outsider = (association: string, login: unknown = "Hidden-Member") =>
     reviewPayload("changes_requested", "claude/issue-7-x", {
