@@ -287,7 +287,7 @@ describe("人ごとの起動の口", () => {
     portA.mode = "ok";
     await f.advance(10 * 60_000);
     await f.settle();
-    expect(portA.calls.length).toBe(3);
+    expect(portA.calls).toHaveLength(3);
     expect((await f.planOf(12571))?.run).toBe(1);
     expect((await f.planOf(12572))?.run).toBe(1);
     expect(

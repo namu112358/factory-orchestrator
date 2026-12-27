@@ -210,7 +210,7 @@ describe("queries/human-waits.sql（人待ちの理由ごとの回数と時間�
       max_repository: REPO,
       max_issue: 7,
     });
-    expect((await run(humanWaitsByDay)).length).toBe(1);
+    expect(await run(humanWaitsByDay)).toHaveLength(1);
   });
 
   it("中央値は、件数が奇数なら真ん中、偶数なら真ん中の 2 つの平均", async () => {
