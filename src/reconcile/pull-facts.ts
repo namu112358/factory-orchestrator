@@ -151,7 +151,8 @@ async function fill(env: ReconcileEnv, now: number, fetcher: typeof fetch): Prom
 }
 
 /** 1 回の起動で外へ呼べる回数（Workers の無料の枠は 50 回。有料は既定で 10,000 回）を使い切った */
-const outOfCalls = (error: unknown): boolean => String(error).includes("Too many subrequests");
+export const outOfCalls = (error: unknown): boolean =>
+  String(error).includes("Too many subrequests");
 
 /** 外への呼び出しを使い切ったら、誤りにせずに終え、残りは次の回に足す（起動の最後に流すので、ほかの仕事は落ちない） */
 export async function keepPullFacts(
