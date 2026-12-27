@@ -185,6 +185,17 @@ describe("AI が作った PR がマージされ、Issue が開いたまま（Iss
     assert.equal(fires(again).length, 1);
   });
 
+  it("人が解いたときに next:implement が付け直されていれば、外すだけでまとまりを閉じず、起動もしない", () => {
+    const first = step(implemented, o, now);
+    const second = step(first.ledger, { ...first.observed, labels: GO }, now + HOUR);
+    assert.equal(second.p.phase, "human-driven");
+    assert.equal(second.p.wait, null);
+    assert.deepEqual(second.p.actions, [
+      { type: "unwait", issue: ISSUE, labelCleared: true },
+      { type: "labels", issue: ISSUE, add: [], remove: [LABELS.implement] },
+    ]);
+  });
+
   it("人が Issue を閉じたら済みになる（人待ちの間でも）", () => {
     const first = step(implemented, o, now);
     const done = plan(first.ledger, { ...first.observed, open: false }, now + HOUR);
