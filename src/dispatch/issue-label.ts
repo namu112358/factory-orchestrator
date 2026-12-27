@@ -1,10 +1,12 @@
 import type Anthropic from "@anthropic-ai/sdk";
 
 import { isPaused, isShadow } from "../director/contract.ts";
+import { withInstructions } from "../flow/core/assess-guide.ts";
 import type { Assessment } from "../flow/core/assessment.ts";
 import { ASSESS_GUIDE } from "../flow/guides.ts";
 import { isIssueLabelRequest } from "../github/core/issue-label-request.ts";
 import { readToken } from "../github/read-token.ts";
+import { labelInstructionsOf } from "../repository/label-instructions.ts";
 import { claudeClient, claudeRetryAfter, claudeStatus } from "./claude.ts";
 import {
   claudeFailure,
@@ -92,7 +94,7 @@ const fallbacksFor = (model: string) =>
     ? {}
     : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const };
 
-const ask = (client: Anthropic, model: string, issue: OpenIssue) =>
+const ask = (client: Anthropic, model: string, guide: string, issue: OpenIssue) =>
   client.beta.messages.create({
     model,
     max_tokens: MAX_TOKENS,
@@ -101,7 +103,7 @@ const ask = (client: Anthropic, model: string, issue: OpenIssue) =>
       effort: "medium",
       format: { type: "json_schema", schema: LABEL_ANSWER_SCHEMA },
     },
-    system: labelInstructions(ASSESS_GUIDE),
+    system: labelInstructions(guide),
     messages: [{ role: "user", content: labelQuestion(issue) }],
   });
 
@@ -137,13 +139,20 @@ async function keepAnswer(run: Run, answer: Answer): Promise<Step<Assessment>> {
 
 async function choose(run: Run, apiKey: string, issue: OpenIssue): Promise<Step<Assessment>> {
   const { env, d, settings } = run;
+  // 読めなかった回を、呼んだ回数に数えない
+  const guide = withInstructions(ASSESS_GUIDE, await labelInstructionsOf(env));
   if (!(await takeCall(env, { issue: run.issue, now: d.now() }, settings))) {
     console.warn("Issue のラベル付けの、24 時間の上限に達しました", run.issue);
     return { stop: await finish(run, "over-limit") };
   }
   let answer: Answer;
   try {
-    answer = await ask(claudeClient(apiKey, d.fetch, CLAUDE_TIMEOUT_MS), settings.model, issue);
+    answer = await ask(
+      claudeClient(apiKey, d.fetch, CLAUDE_TIMEOUT_MS),
+      settings.model,
+      guide,
+      issue,
+    );
   } catch (error) {
     const status = claudeStatus(error);
     const result = claudeFailure(status);

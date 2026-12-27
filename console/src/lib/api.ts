@@ -129,6 +129,8 @@ const labelWriteSchema = v.object({
   mode,
   /** 台帳に設定が無ければ null（本体の Worker の環境の値で決まる） */
   write: v.nullable(v.boolean()),
+  /** 台帳に設定が無ければ null（同じ） */
+  model: v.nullable(v.string()),
   pullfrog: v.object({
     /** false は「入っていない」でなく、分からない */
     found: v.boolean(),
@@ -167,6 +169,25 @@ const limitsSchema = v.object({
 });
 export type Limits = v.InferOutput<typeof limitsSchema>;
 export type RepositoryLimits = Limits["repositories"][number];
+
+const instructionsVersionSchema = v.object({
+  id: v.number(),
+  instructions: v.string(),
+  changed_by: v.string(),
+  changed_at: v.number(),
+});
+export type InstructionsVersion = v.InferOutput<typeof instructionsVersionSchema>;
+
+const labelInstructionsSchema = v.object({
+  admin: v.boolean(),
+  repositories: v.array(
+    v.object({
+      repository: v.string(),
+      /** 新しい順。先頭が、今使っているもの */
+      versions: v.array(instructionsVersionSchema),
+    }),
+  ),
+});
 
 const standingSchema = v.object({
   issue: v.number(),
@@ -355,6 +376,13 @@ export const limitsQuery = (account: string) =>
     queryFn: async () => v.parse(limitsSchema, await request(accountPath(account, "limits"))),
   });
 
+export const labelInstructionsQuery = (account: string) =>
+  queryOptions({
+    queryKey: ["account", account, "instructions"],
+    queryFn: async () =>
+      v.parse(labelInstructionsSchema, await request(accountPath(account, "instructions"))),
+  });
+
 export const appsQuery = queryOptions({
   queryKey: ["apps"],
   queryFn: async () => v.parse(appsSchema, await request("/api/apps")),
@@ -396,6 +424,11 @@ export const saveLabelWrite = (
   body: { repository: string; write: boolean },
 ): Promise<unknown> => request(accountPath(account, "labels"), { method: "PUT", body });
 
+export const saveLabelModel = (
+  account: string,
+  body: { repository: string; model: string },
+): Promise<unknown> => request(accountPath(account, "labels"), { method: "PUT", body });
+
 /** shown: 選んだときに画面に出ていた、今の数 */
 export type LimitRequest = {
   repository: string;
@@ -406,6 +439,13 @@ export type LimitRequest = {
 
 export const saveLimit = (account: string, body: LimitRequest): Promise<unknown> =>
   request(accountPath(account, "limits"), { method: "PUT", body });
+
+type InstructionsRequest = { repository: string; base: number; instructions: string };
+
+export const saveLabelInstructions = (
+  account: string,
+  body: InstructionsRequest,
+): Promise<unknown> => request(accountPath(account, "instructions"), { method: "PUT", body });
 
 export type AppRequest = { account: string; personal: boolean; confirmed: boolean };
 

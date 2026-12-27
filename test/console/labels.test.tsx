@@ -5,6 +5,8 @@ import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { LABEL_MODEL_WORDS } from "../../console/src/lib/words.ts";
+import { LABEL_MODELS } from "../../src/dispatch/core/issue-label.ts";
 import { adminApi, MODES, modesAnswer, openAt, repository } from "./support.tsx";
 
 const CLAUDE = "/api/accounts/acme/claude";
@@ -18,6 +20,7 @@ const writes = (over: Record<string, unknown> = {}, admin = true) => ({
       repository: "Acme/app",
       mode: "live",
       write: null,
+      model: null,
       pullfrog: { found: false, labeled_at: null },
       changed_by: null,
       changed_at: null,
@@ -25,7 +28,19 @@ const writes = (over: Record<string, unknown> = {}, admin = true) => ({
     },
   ],
 });
-const labelsApi = () => adminApi().on(`GET ${LABELS}`, writes());
+const INSTRUCTIONS = "/api/accounts/acme/instructions";
+const version = (id: number, instructions: string) => ({
+  id,
+  instructions,
+  changed_by: "boss",
+  changed_at: 1_800_000_000_000 + id * 60_000,
+});
+const instructions = (versions: readonly unknown[] = [], admin = true) => ({
+  admin,
+  repositories: [{ repository: "Acme/app", versions }],
+});
+const labelsApi = () =>
+  adminApi().on(`GET ${LABELS}`, writes()).on(`GET ${INSTRUCTIONS}`, instructions());
 const claude = (over: Record<string, unknown> = {}) => ({
   admin: true,
   ready: true,
@@ -143,6 +158,57 @@ describe("ラベル付け", () => {
     expect(screen.queryByText("priority:p2"), "選んだが、付けなかったもの").toBeNull();
     expect(screen.queryByLabelText("新しいキー")).toBeNull();
     expect(screen.queryByRole("button", { name: "消す" })).toBeNull();
+  });
+});
+
+describe("ラベル付けの指示", () => {
+  const edit = async () =>
+    userEvent.click(await screen.findByRole("button", { name: "Acme/app の指示を直す" }));
+
+  it("前の指示を入れて直し、読んだ版を添えて送る", async () => {
+    const api = labelsApi()
+      .on(`GET ${CLAUDE}`, claude())
+      .on(`GET ${INSTRUCTIONS}`, instructions([version(9, "今の指示"), version(4, "前の指示")]))
+      .on(`PUT ${INSTRUCTIONS}`, { saved: true });
+    await openAt("/labels");
+    expect(await screen.findByText("今の指示")).toBeTruthy();
+    expect(screen.getByText(/# 見立ての基準/u), "共通の基準").toBeTruthy();
+    await edit();
+    const field = await screen.findByLabelText<HTMLTextAreaElement>("足す指示");
+    expect(field.value).toBe("今の指示");
+    await userEvent.click(screen.getByRole("button", { name: /の指示を入れる$/u }));
+    expect(field.value).toBe("前の指示");
+    await userEvent.type(field, "に足す");
+    api.on(`GET ${INSTRUCTIONS}`, instructions([version(10, "前の指示に足す")]));
+    await userEvent.click(screen.getByRole("button", { name: "保存する" }));
+    expect(await screen.findByText("前の指示に足す")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api.sent.map(({ path, body }) => [path, body])).toEqual([
+      [INSTRUCTIONS, { repository: "Acme/app", base: 9, instructions: "前の指示に足す" }],
+    ]);
+  });
+
+  it("断られたら理由を出し、書いた文を残す", async () => {
+    labelsApi()
+      .on(`GET ${CLAUDE}`, claude())
+      .on(`PUT ${INSTRUCTIONS}`, { error: "ほかの人が指示を直しました" }, 409);
+    await openAt("/labels");
+    expect(await screen.findByText(/足した指示はありません/u)).toBeTruthy();
+    await edit();
+    const field = await screen.findByLabelText<HTMLTextAreaElement>("足す指示");
+    await userEvent.type(field, "書いた文");
+    await userEvent.click(screen.getByRole("button", { name: "保存する" }));
+    expect(await screen.findByText("ほかの人が指示を直しました")).toBeTruthy();
+    expect(field.value).toBe("書いた文");
+  });
+
+  it("管理しない人には、直すボタンを出さない", async () => {
+    labelsApi()
+      .on(`GET ${CLAUDE}`, claude({ admin: false }))
+      .on(`GET ${INSTRUCTIONS}`, instructions([version(1, "今の指示")], false));
+    await openAt("/labels");
+    expect(await screen.findByText("今の指示")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /の指示を直す/u })).toBeNull();
   });
 });
 
@@ -272,5 +338,50 @@ describe("ラベルを付けるかの切り替え", () => {
     await openAt("/labels");
     expect(await screen.findByText("GitHub に付ける")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "GitHub に付ける" })).toBeNull();
+  });
+});
+
+describe("ラベル付けのモデル", () => {
+  const select = () => screen.findByLabelText<HTMLSelectElement>("Acme/app のラベル付けのモデル");
+
+  it("画面で選べるモデルは、API が受けるモデルと同じ", () => {
+    expect(Object.keys(LABEL_MODEL_WORDS)).toEqual([...LABEL_MODELS]);
+  });
+
+  it("選ぶとすぐ送り、選んだモデルを出す", async () => {
+    const api = labelsApi().on(`GET ${CLAUDE}`, claude()).on(`PUT ${LABELS}`, { changed: true });
+    await openAt("/labels");
+    expect((await select()).selectedOptions[0]?.textContent).toContain("未選択");
+    api.on(`GET ${LABELS}`, writes({ model: "claude-opus-5-6" }));
+    await userEvent.selectOptions(await select(), "claude-opus-5-6");
+    await waitFor(async () => expect((await select()).disabled).toBe(false));
+    expect((await select()).value).toBe("claude-opus-5-6");
+    expect(api.sent).toMatchObject([
+      { path: LABELS, method: "PUT", body: { repository: "Acme/app", model: "claude-opus-5-6" } },
+    ]);
+  });
+
+  it("断られたら理由を出し、前のモデルに戻す", async () => {
+    labelsApi()
+      .on(`GET ${CLAUDE}`, claude())
+      .on(`GET ${LABELS}`, writes({ model: "claude-sonnet-5-6" }))
+      .on(`PUT ${LABELS}`, { error: "ほかの人が設定を変えました" }, 409);
+    await openAt("/labels");
+    await userEvent.selectOptions(await select(), "claude-opus-5-6");
+    expect(await screen.findByText("ほかの人が設定を変えました")).toBeTruthy();
+    expect((await select()).value).toBe("claude-sonnet-5-6");
+  });
+
+  it("画面で選べないモデルが台帳にあれば、そのまま今の値として出す。管理しない人には選ばせない", async () => {
+    const api = labelsApi()
+      .on(`GET ${CLAUDE}`, claude())
+      .on(`GET ${LABELS}`, writes({ model: "claude-opus-5-5" }));
+    await openAt("/labels");
+    expect((await select()).value).toBe("claude-opus-5-5");
+    cleanup();
+    api.on(`GET ${LABELS}`, writes({ model: "claude-opus-5-5" }, false));
+    await openAt("/labels");
+    expect(await screen.findByText("モデル: claude-opus-5-5")).toBeTruthy();
+    expect(screen.queryByLabelText(/のラベル付けのモデル$/u)).toBeNull();
   });
 });

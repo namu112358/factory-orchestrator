@@ -52,6 +52,13 @@ export const LABEL_RESULT_WORDS: Record<string, string> = {
   "gave-up": "あきらめた",
 };
 
+/** ラベル付けで選べるモデル（src/dispatch/core/issue-label.ts の LABEL_MODELS と同じ） */
+export const LABEL_MODEL_WORDS: Readonly<Record<string, string>> = {
+  "claude-sonnet-5-6": "Sonnet 5.6（既定）",
+  "claude-opus-5-6": "Opus 5.6（Sonnet の 2 倍の料金）",
+  "claude-haiku-5-5": "Haiku 5.5（いちばん安い）",
+};
+
 /** 見立てのラベルを GitHub に付けるか */
 export const LABEL_WRITE_WORDS = { false: "記録だけ", true: "GitHub に付ける" } as const;
 

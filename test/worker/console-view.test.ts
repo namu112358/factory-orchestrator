@@ -50,7 +50,7 @@ afterEach(async () => {
 
 const texts = async (who: { token: string; cookie: string }): Promise<string> => {
   const answers = [];
-  const more = ["labels", "results"].map((name) => `/api/accounts/acme/${name}`);
+  const more = ["labels", "instructions", "results"].map((name) => `/api/accounts/acme/${name}`);
   for (const path of ["/", "/api/me", "/api/apps", PORTS, MODES, ...more]) {
     const response = await call(path, who);
     expect(response.status, path).toBe(200);
