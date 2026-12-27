@@ -269,17 +269,48 @@ describe("同じ /done が重なったとき", () => {
     expect(await recorded()).toMatchObject({ result: "raised", adopted: RAISED.join(",") });
   });
 
+  /** 期限まで 1 秒の「途中」の記録を置き、0.5 秒後に期限を過ぎさせる */
+  const dyingCall = (issue: number) => async () => {
+    await env.DB.prepare(
+      `INSERT INTO label_reviews (repository, issue, run, result, refined, adopted, calls, updated_at)
+       VALUES (?2, ?4, 1, 'calling', ?1, ?1, 1, ?3)`,
+    )
+      .bind(list(SEEN), FAKE_REPOSITORY, Date.now() - 69_000, issue)
+      .run();
+    setTimeout(() => vi.setSystemTime(Date.now() + 2_000), 500);
+  };
+
+  it("落ちたと見て書く直前に、もう片方が決めていたら、上書きせずにそれを使う", async () => {
+    const real = env.DB;
+    const decide = () =>
+      real
+        .prepare("UPDATE label_reviews SET result = 'raised', adopted = ? WHERE issue = 71016")
+        .bind(RAISED.join(","))
+        .run();
+    const racing = {
+      prepare: (sql: string) => {
+        const statement = real.prepare(sql);
+        if (!sql.includes("INSERT INTO label_reviews")) return statement;
+        return {
+          bind: (...values: unknown[]) => ({
+            run: () => decide().then(() => statement.bind(...values).run()),
+          }),
+        };
+      },
+      batch: (statements: D1PreparedStatement[]) => real.batch(statements),
+    };
+    const { asked, labels } = await refine(71016, answered(HEAVY), {
+      before: dyingCall(71016),
+      over: { ...WRITES, DB: racing as unknown as string },
+    });
+    expect(asked).toEqual([]);
+    expect(labels).toEqual(sorted("next:human", ...RAISED));
+    expect(await recorded()).toMatchObject({ result: "raised", adopted: RAISED.join(",") });
+  });
+
   it("聞いていたほうが途中で落ちていたら、待った後に、聞き直さず理由を残して進める", async () => {
     const { asked, labels } = await refine(71014, answered(HEAVY), {
-      before: async () => {
-        await env.DB.prepare(
-          `INSERT INTO label_reviews (repository, issue, run, result, refined, adopted, calls, updated_at)
-           VALUES (?2, 71014, 1, 'calling', ?1, ?1, 1, ?3)`,
-        )
-          .bind(list(SEEN), FAKE_REPOSITORY, Date.now() - 69_000)
-          .run();
-        setTimeout(() => vi.setSystemTime(Date.now() + 2_000), 500);
-      },
+      before: dyingCall(71014),
     });
     expect(asked).toEqual([]);
     expect(labels).toContain("next:implement");

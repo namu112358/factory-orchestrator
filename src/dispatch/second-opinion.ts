@@ -71,8 +71,10 @@ async function decidedBefore({ env, d, at, refined }: Asking): Promise<Assessmen
   }
   if (before.adopted !== null) return before.adopted;
   // 聞いていたほうが途中で落ちた。ここから聞き直すと、待っているセッションの期限を過ぎる
-  await noteOpinion(env, at, { refined, adopted: refined }, { result: "unreachable", taken: true });
-  return refined;
+  const now = { ...at, now: d.now() };
+  const given = { result: "unreachable", taken: false } as const;
+  await noteOpinion(env, now, { refined, adopted: refined }, given);
+  return (await opinionBefore(env, now)).adopted ?? refined;
 }
 
 async function ask(asking: Asking): Promise<Opinion> {
