@@ -613,6 +613,20 @@ describe("起動用 API の登録と削除", () => {
     expect(within(list).queryByText(/使う順|番め/u)).toBeNull();
   });
 
+  it("使えない起動用 API の代わりにフォールバックを使うときは、1 つに決まっていても順を出す", async () => {
+    const ports = [
+      portOf({ kind: "implement", label: "old", current: false }),
+      portOf({ kind: "", label: "spare" }),
+    ];
+    adminApi().on(`GET ${PORTS}`, portsAnswer({ ports }));
+    await openAt("/");
+    const order = await screen.findByRole("region", { name: "dev-a の起動用 API を使う順" });
+    expect([...order.querySelectorAll("dd")].map((dd) => dd.textContent)).toEqual([
+      "spare（フォールバック）",
+      "spare（フォールバック）",
+    ]);
+  });
+
   it("起動用 API は、確かめてから消す", async () => {
     const api = adminApi().on(`DELETE ${PORTS}`, { ok: true });
     await openAt("/");

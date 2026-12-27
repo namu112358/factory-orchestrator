@@ -18,9 +18,12 @@ function orderText(ports: readonly Port[], all: readonly Port[]): string {
   return ports.map((port) => nameOf(port, all)).join(" → ");
 }
 
-/** どの仕事も使うものが 1 つに決まっていれば、上の一覧で分かるので、順を出さない */
+/** どの仕事も、その仕事に登録した 1 つだけを使うなら、一覧で分かるので順を出さない */
 const isPlain = (own: readonly Port[]): boolean =>
-  ROWS.every(([kind]) => portsFor(own, kind).length === 1);
+  ROWS.every(([kind]) => {
+    const [first, ...rest] = portsFor(own, kind);
+    return first?.kind === kind && rest.length === 0;
+  });
 
 /** 仕事ごとに、どの起動用 API から使うか。1 つしか無い人は、迷わないので出さない */
 export function PortOrder({ ports }: Readonly<{ ports: readonly Port[] }>) {
