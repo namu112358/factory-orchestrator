@@ -159,8 +159,7 @@ describe("チェックの読み方", () => {
       [[job(1, "failure", "ci"), run("test", "success", { id: 9 })], "unmet"],
       [[job(1, "success", "ci"), job(2, "success", "other")], "met"],
       [[job(1, "failure", "ci"), job(2, "success", "ci")], "met"],
-      [[job(1, "success", "ci"), job(2, "failure", "ci", "workflow_dispatch")], "met"],
-      [[job(2, "failure", "ci", "workflow_dispatch")], "unmet"],
+      [[job(1, "success", "ci"), job(2, "failure", "ci", "workflow_dispatch")], "unmet"],
     ];
     for (const [runs, expected] of cases) assert.equal(outcome(TEST, input({ runs })), expected);
   });

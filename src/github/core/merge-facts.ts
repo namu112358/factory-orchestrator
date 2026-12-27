@@ -68,23 +68,18 @@ const later = (a: CheckRun, b: CheckRun): boolean =>
   a.conclusion === null ||
   (b.conclusion !== null && (a.completed_at ?? "") > (b.completed_at ?? ""));
 
-/** 人が手で・時刻で動かした実行。ほかの出来事の実行もあれば、GitHub はマージの判断に数えない */
-const ASIDE = new Set(["schedule", "workflow_dispatch", "repository_dispatch"]);
-
 /** 後ろのものほど通しにくい。並びに無い結果は、いちばん通しにくい失敗とみなす */
 const LENIENT = ["success", "skipped", "neutral", null];
 
 /**
  * 同じ App の同じ名前のチェックのうち、答えにするもの。ワークフローごとに最新のものを取り、いちばん通しにくいものを選ぶ。
- * 別のワークフローに同じ名前のジョブを足しても、元のジョブの失敗を隠せないようにするため（GitHub の必須チェックと同じ読み方）
+ * 別のワークフローに同じ名前のジョブを足しても、元のジョブの失敗を隠せないようにするため
  */
 function strictest(runs: readonly CheckRun[]): CheckRun[] {
-  const groups = [...pick(runs, ({ workflow: w }) => (w ? `${w.path} ${w.event}` : ""), newer)];
-  const main = groups.filter(([, run]) => !ASIDE.has(run.workflow?.event ?? ""));
+  const groups = pick(runs, ({ workflow: w }) => (w ? `${w.path} ${w.event}` : ""), newer);
   const rank = (run: CheckRun) => LENIENT.indexOf(run.conclusion);
   const order = (run: CheckRun) => (rank(run) === -1 ? LENIENT.length : rank(run));
-  const all = (main.length > 0 ? main : groups).map(([, run]) => run);
-  return all.toSorted((a, b) => order(b) - order(a)).slice(0, 1);
+  return [...groups.values()].toSorted((a, b) => order(b) - order(a)).slice(0, 1);
 }
 
 /** 鍵ごとに、wins が勝つと言うものを残す */
