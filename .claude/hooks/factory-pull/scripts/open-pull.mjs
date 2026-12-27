@@ -94,12 +94,13 @@ const directorDown = ({ status, text }) => status === 502 && text.includes("dire
  */
 async function sendWithRetry(send, wait, checkPushed) {
   let answer = await send();
-  if (answer.status === 502 && !directorDown(answer)) checkPushed();
   for (const ms of RETRY_WAITS_MS) {
-    if (answer.status !== 502) break;
+    if (answer.status !== 502) return answer;
+    if (!directorDown(answer)) checkPushed();
     await wait(ms);
     answer = await send();
   }
+  if (answer.status === 502 && !directorDown(answer)) checkPushed();
   return answer;
 }
 
