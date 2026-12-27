@@ -6,13 +6,12 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { publicPortKey, sealClaudeKey } from "../../src/dispatch/port-crypto.ts";
 import { handleDone } from "../../src/dispatch/routine.ts";
 import { byCodeUnit } from "../../src/flow/core/order.ts";
 import { clearRecords, Factory } from "./support/factory.ts";
 import { FAKE_REPOSITORY } from "./support/fake-github.ts";
 import { label } from "./support/plan-flow.ts";
-import { newKey } from "./support/stored-port.ts";
+import { newKey, storeClaudeKeys } from "./support/stored-port.ts";
 
 const SEEN = { risk: "risk:minor", effort: "effort:medium", priority: "priority:p2" };
 const HEAVY = { risk: "risk:severe", effort: "effort:low", priority: "priority:p1" };
@@ -35,33 +34,27 @@ const failed = (status: number) => () =>
   Response.json({ type: "error", error: { type: "x", message: "x" } }, { status });
 
 let privateJwk = "";
+let publicJwk = "";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   await clearRecords();
   await env.DB.exec("DELETE FROM label_reviews");
-  const key = await newKey();
-  privateJwk = key.privateJwk;
-  const sealed = await sealClaudeKey((await publicPortKey(key.publicJwk))!, ACCOUNT, API_KEY);
-  await env.DB.prepare(
-    `INSERT OR REPLACE INTO claude_api_keys (account, key_id, wrapped_key, iv, ciphertext, key_tail,
-       updated_at, updated_by) VALUES (?, ?, ?, ?, ?, 'QX77', 0, 'boss')`,
-  )
-    .bind(ACCOUNT, sealed.keyId, sealed.wrappedKey, sealed.iv, sealed.ciphertext)
-    .run();
+  ({ privateJwk, publicJwk } = await newKey());
+  await storeClaudeKeys(publicJwk, ACCOUNT, API_KEY);
 });
 
 afterEach(async () => {
   vi.restoreAllMocks();
   vi.useRealTimers();
-  await env.DB.exec("DELETE FROM claude_api_keys");
+  await env.DB.exec("DELETE FROM claude_keys");
 });
 
 /** 整えの回を取り、終わりを知らせる。claude は Claude API の答え */
 async function refine(
   issue: number,
-  claude: () => Response | Promise<Response>,
+  claude: (signal: AbortSignal) => Response | Promise<Response>,
   {
     over = WRITES as Record<string, string>,
     labels = [] as string[],
@@ -83,7 +76,7 @@ async function refine(
     if (!request.url.startsWith("https://api.anthropic.com/")) return f.github.fetch(request);
     expect(f.github.labelsOf(issue), "答えの前に実装へ進めない").not.toContain("next:implement");
     asked.push(await request.json());
-    return claude();
+    return claude(init?.signal ?? request.signal);
   };
   const done = () =>
     handleDone(
@@ -269,17 +262,48 @@ describe("同じ /done が重なったとき", () => {
     expect(await recorded()).toMatchObject({ result: "raised", adopted: RAISED.join(",") });
   });
 
+  /** 期限まで 1 秒の「途中」の記録を置き、0.5 秒後に期限を過ぎさせる */
+  const dyingCall = (issue: number) => async () => {
+    await env.DB.prepare(
+      `INSERT INTO label_reviews (repository, issue, run, result, refined, adopted, calls, updated_at)
+       VALUES (?2, ?4, 1, 'calling', ?1, ?1, 1, ?3)`,
+    )
+      .bind(list(SEEN), FAKE_REPOSITORY, Date.now() - 69_000, issue)
+      .run();
+    setTimeout(() => vi.setSystemTime(Date.now() + 2_000), 500);
+  };
+
+  it("落ちたと見て書く直前に、もう片方が決めていたら、上書きせずにそれを使う", async () => {
+    const real = env.DB;
+    const decide = () =>
+      real
+        .prepare("UPDATE label_reviews SET result = 'raised', adopted = ? WHERE issue = 71016")
+        .bind(RAISED.join(","))
+        .run();
+    const racing = {
+      prepare: (sql: string) => {
+        const statement = real.prepare(sql);
+        if (!sql.includes("INSERT INTO label_reviews")) return statement;
+        return {
+          bind: (...values: unknown[]) => ({
+            run: () => decide().then(() => statement.bind(...values).run()),
+          }),
+        };
+      },
+      batch: (statements: D1PreparedStatement[]) => real.batch(statements),
+    };
+    const { asked, labels } = await refine(71016, answered(HEAVY), {
+      before: dyingCall(71016),
+      over: { ...WRITES, DB: racing as unknown as string },
+    });
+    expect(asked).toEqual([]);
+    expect(labels).toEqual(sorted("next:human", ...RAISED));
+    expect(await recorded()).toMatchObject({ result: "raised", adopted: RAISED.join(",") });
+  });
+
   it("聞いていたほうが途中で落ちていたら、待った後に、聞き直さず理由を残して進める", async () => {
     const { asked, labels } = await refine(71014, answered(HEAVY), {
-      before: async () => {
-        await env.DB.prepare(
-          `INSERT INTO label_reviews (repository, issue, run, result, refined, adopted, calls, updated_at)
-           VALUES (?2, 71014, 1, 'calling', ?1, ?1, 1, ?3)`,
-        )
-          .bind(list(SEEN), FAKE_REPOSITORY, Date.now() - 69_000)
-          .run();
-        setTimeout(() => vi.setSystemTime(Date.now() + 2_000), 500);
-      },
+      before: dyingCall(71014),
     });
     expect(asked).toEqual([]);
     expect(labels).toContain("next:implement");
@@ -320,4 +344,34 @@ describe("同じ /done が重なったとき", () => {
       expect(await recorded()).toMatchObject({ ...recordedAs, adopted: list(SEEN) });
     },
   );
+});
+
+describe("キーを複数登録したとき", () => {
+  beforeEach(() => storeClaudeKeys(publicJwk, ACCOUNT, "sk-ant-test-not-a-real-key-ZW88"));
+  const keyTail = () => env.DB.prepare("SELECT key_tail FROM label_reviews").first("key_tail");
+
+  it("1 番めが使えなければ、次のキーの答えで重いほうを採り、答えたキーを残す", async () => {
+    const queue = [failed(402), answered(HEAVY)];
+    const { asked, labels } = await refine(71017, () => (queue.shift() ?? failed(500))());
+    expect(asked).toHaveLength(2);
+    expect(labels).toEqual(sorted("next:human", ...RAISED));
+    expect(await recorded()).toMatchObject({ result: "raised", calls: 1 });
+    expect(await keyTail()).toBe("ZW88");
+  });
+
+  it("次のキーは、1 番めが使った残りの時間しか待たない", { timeout: 10_000 }, async () => {
+    const queue = [
+      () => {
+        vi.setSystemTime(Date.now() + 59_500);
+        return failed(402)();
+      },
+      (signal: AbortSignal) =>
+        new Promise<Response>((_, reject) => {
+          signal.addEventListener("abort", () => reject(new Error("期限")));
+        }),
+    ];
+    const { asked } = await refine(71018, (signal) => (queue.shift() ?? failed(500))(signal));
+    expect(asked).toHaveLength(2);
+    expect(await recorded()).toMatchObject({ result: "unreachable", adopted: list(SEEN) });
+  });
 });

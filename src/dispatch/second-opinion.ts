@@ -1,6 +1,6 @@
 import { isPaused, isShadow } from "../director/contract.ts";
 import { type Assessment, heavierOf, sameAssessment } from "../flow/core/assessment.ts";
-import { claudeClient, claudeStatus } from "./claude.ts";
+import { claudeClient, claudeErrorOf } from "./claude.ts";
 import {
   claudeFailure,
   type LabelSettings,
@@ -25,7 +25,7 @@ import {
   opinionBefore,
   takeOpinionCall,
 } from "./second-opinion-store.ts";
-import { claudeKeyOf } from "./stored-claude-key.ts";
+import { claudeKeysOf, withClaudeKeys } from "./stored-claude-key.ts";
 
 /** `/done` を呼んだセッションが待つ間に終える（Claude Code の Bash の既定の期限 120 秒に、GitHub を読む分を残す） */
 const CLAUDE_TIMEOUT_MS = 60_000;
@@ -43,21 +43,27 @@ type Asking = {
   taken: boolean;
 };
 
-function opinionIn(reply: LabelReply): Opinion {
+function opinionIn({ reply, keyTail }: { reply: LabelReply; keyTail: string }): Opinion {
+  const used = { ...usedBy(reply), keyTail };
   const opinion = assessmentIn(reply);
   return opinion === null
-    ? { result: "unusable", ...usedBy(reply) }
-    : { result: "agreed", opinion, ...usedBy(reply) };
+    ? { result: "unusable", ...used }
+    : { result: "agreed", opinion, ...used };
 }
 
 /** 待っているセッションがあるので、受け直さない */
 function failed(error: unknown): Opinion {
-  const httpStatus = claudeStatus(error);
-  const result = claudeFailure(httpStatus);
-  const known: readonly string[] = ["bad-key", "billing", "rejected"] satisfies OpinionResult[];
+  const failure = claudeErrorOf(error);
+  const result = claudeFailure(failure);
+  const known: readonly string[] = [
+    "bad-key",
+    "billing",
+    "spend-limit",
+    "rejected",
+  ] satisfies OpinionResult[];
   return {
     result: known.includes(result) ? (result as OpinionResult) : "unreachable",
-    httpStatus,
+    httpStatus: failure.status,
   };
 }
 
@@ -71,14 +77,16 @@ async function decidedBefore({ env, d, at, refined }: Asking): Promise<Assessmen
   }
   if (before.adopted !== null) return before.adopted;
   // 聞いていたほうが途中で落ちた。ここから聞き直すと、待っているセッションの期限を過ぎる
-  await noteOpinion(env, at, { refined, adopted: refined }, { result: "unreachable", taken: true });
-  return refined;
+  const now = { ...at, now: d.now() };
+  const given = { result: "unreachable", taken: false } as const;
+  await noteOpinion(env, now, { refined, adopted: refined }, given);
+  return (await opinionBefore(env, now)).adopted ?? refined;
 }
 
 async function ask(asking: Asking): Promise<Opinion> {
   const { env, d, at, refined, settings } = asking;
-  const apiKey = await claudeKeyOf(env, accountOf(env));
-  if (apiKey === null) return { result: "no-key" };
+  const keys = await claudeKeysOf(env, accountOf(env), at.now);
+  if (keys.length === 0) return { result: "no-key" };
   const { body, status } = await fetchIssue(env, d, at.issue, 1);
   const issue = openIssueOf(body);
   if (issue === null)
@@ -87,8 +95,15 @@ async function ask(asking: Asking): Promise<Opinion> {
   const { model, dailyLimit } = settings;
   asking.taken = await takeOpinionCall(env, { ...at, now: d.now() }, { refined, dailyLimit });
   if (asking.taken) {
-    const client = claudeClient(apiKey, d.fetch, CLAUDE_TIMEOUT_MS);
-    return askLabels(client, { model, guide, issue }).then(opinionIn, failed);
+    // 何本のキーを試しても、合わせて 60 秒で終える
+    const deadline = d.now() + CLAUDE_TIMEOUT_MS;
+    return withClaudeKeys({ env, now: at.now }, keys, (apiKey) =>
+      askLabels(claudeClient(apiKey, d.fetch, Math.max(deadline - d.now(), 1)), {
+        model,
+        guide,
+        issue,
+      }),
+    ).then(opinionIn, failed);
   }
   const other = await opinionBefore(env, at);
   return { result: other.asking || other.adopted !== null ? "calling" : "over-limit" };

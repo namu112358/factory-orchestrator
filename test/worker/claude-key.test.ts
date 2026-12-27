@@ -7,7 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { forgetAccessKeys } from "../../src/console/access.ts";
 import { sealSession, SESSION_COOKIE } from "../../src/console/session.ts";
 import { type ConsoleEnv, handleConsole } from "../../src/console/worker.ts";
-import { claudeKeyOf } from "../../src/dispatch/stored-claude-key.ts";
+import { claudeKeysOf } from "../../src/dispatch/stored-claude-key.ts";
 import { newKey } from "./support/stored-port.ts";
 
 const TEAM = "https://example-team.cloudflareaccess.com";
@@ -16,6 +16,7 @@ const NOW = 1_800_000_000_000;
 const SESSION_KEY = "k".repeat(48);
 const PATH = "https://console.example/api/accounts/acme/claude";
 const API_KEY = "sk-ant-test-not-a-real-key-QX77";
+const SECOND = "sk-ant-test-not-a-real-key-ZW88";
 const B64 = { alphabet: "base64url", omitPadding: true } as const;
 const RS256 = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" } as const;
 
@@ -45,7 +46,8 @@ const checked: string[] = [];
 function claudeModels(request: Request): Response {
   const given = (request.headers.get("authorization") ?? "").replace("Bearer ", "");
   checked.push(given);
-  if (given === API_KEY) return Response.json({ data: [], has_more: false });
+  if (given.startsWith("sk-ant-test-not-a-real-key"))
+    return Response.json({ data: [], has_more: false });
   const status = given.includes("down") ? 503 : 401;
   return Response.json({ type: "error", error: { type: "x", message: given } }, { status });
 }
@@ -91,8 +93,14 @@ async function call(method: string, c: Call = {}): Promise<Response> {
 
 const register = (key: string, c: Call = {}) => call("PUT", { ...c, body: { key } });
 
+type Shown = { id: number; current: boolean };
+const keys = async () => (await (await call("GET")).json<{ keys: Shown[] }>()).keys;
+const remove = (id: number | undefined) => call("DELETE", { body: { id } });
+
 const opened = (account = "acme", privateJwk = portKey.privateJwk) =>
-  claudeKeyOf({ DB: env.DB, FIRE_PORTS_PRIVATE_KEY: privateJwk }, account);
+  claudeKeysOf({ DB: env.DB, FIRE_PORTS_PRIVATE_KEY: privateJwk }, account, NOW).then((stored) =>
+    stored.map(({ apiKey }) => apiKey),
+  );
 
 beforeEach(async () => {
   await env.DB.prepare(
@@ -109,6 +117,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   forgetAccessKeys();
   checked.length = 0;
+  await env.DB.exec("DELETE FROM claude_keys");
   await env.DB.exec("DELETE FROM claude_api_keys");
   await env.DB.exec("DELETE FROM issue_label_runs");
   await env.DB.exec("DELETE FROM label_reviews");
@@ -127,28 +136,41 @@ describe("Claude API のキーの登録", () => {
     const seen = [
       await saved.text(),
       await shown.clone().text(),
-      JSON.stringify(await env.DB.prepare("SELECT * FROM claude_api_keys").first()),
+      JSON.stringify(await env.DB.prepare("SELECT * FROM claude_keys").first()),
       JSON.stringify(logs.map((log) => log.mock.calls)),
     ].join("");
     expect(seen).not.toContain(API_KEY);
     expect(await shown.json()).toEqual({
       admin: true,
       ready: true,
-      key: { key_tail: "QX77", updated_at: NOW, updated_by: "boss", current: true },
+      keys: [
+        {
+          id: expect.any(Number),
+          key_tail: "QX77",
+          updated_at: NOW,
+          updated_by: "boss",
+          current: true,
+          used_at: null,
+          failure: null,
+          failed_status: null,
+          failed_at: null,
+          rest_until: null,
+        },
+      ],
       runs: [],
       opinions: [],
     });
-    expect(await opened()).toBe(API_KEY);
+    expect(await opened()).toEqual([API_KEY]);
   });
 
   it("別のアカウントの行に写した暗号文・別の鍵では開かない", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     await register(API_KEY);
-    expect(await opened("acme", (await newKey()).privateJwk), "別の鍵").toBeNull();
-    expect(await opened("acme", ""), "鍵を置いていない").toBeNull();
-    await env.DB.exec("UPDATE claude_api_keys SET account = 'other'");
-    expect(await opened("other"), "写した行").toBeNull();
-    expect(await opened(), "行が無い").toBeNull();
+    expect(await opened("acme", (await newKey()).privateJwk), "別の鍵").toEqual([]);
+    expect(await opened("acme", ""), "鍵を置いていない").toEqual([]);
+    await env.DB.exec("UPDATE claude_keys SET account = 'other'");
+    expect(await opened("other"), "写した行").toEqual([]);
+    expect(await opened(), "行が無い").toEqual([]);
   });
 
   it("管理しない人は見るだけ。入れないアカウント・画面の外からの要求は断る", async () => {
@@ -161,7 +183,7 @@ describe("Claude API のキーの登録", () => {
     expect((await call("GET", { accounts: ["elsewhere"] })).status).toBe(403);
     expect((await register(API_KEY, { own: false })).status).toBe(403);
     expect(checked, "断る要求では、Claude API に聞かない").toEqual([]);
-    expect(await opened()).toBe(API_KEY);
+    expect(await opened()).toEqual([API_KEY]);
   });
 
   it("形の合わない・断られた・確かめられないキーは置かず、前のキーを残す", async () => {
@@ -173,7 +195,7 @@ describe("Claude API のキーの登録", () => {
     expect(refused.status, "断られた").toBe(400);
     expect(await refused.text()).not.toContain("sk-ant");
     expect((await register("sk-ant-test-down-0000000000")).status, "確かめられない").toBe(502);
-    expect(await opened()).toBe(API_KEY);
+    expect(await opened()).toEqual([API_KEY]);
   });
 
   it("本体の Worker が公開鍵を置いていないアカウントには、Claude API に聞かずに断る", async () => {
@@ -182,12 +204,46 @@ describe("Claude API のキーの登録", () => {
     expect(checked).toEqual([]);
   });
 
-  it("消せる。鍵が替わったキーは current が false になる", async () => {
+  it("複数登録すると後ろに並び、1 番めを替えられ、選んだものだけ消せる", async () => {
     await register(API_KEY);
-    await env.DB.exec("UPDATE claude_api_keys SET key_id = 'old'");
-    expect(await (await call("GET")).json()).toMatchObject({ key: { current: false } });
-    expect(await (await call("DELETE")).json()).toEqual({ removed: 1 });
-    expect(await (await call("GET")).json()).toMatchObject({ key: null });
+    await register(SECOND);
+    expect(await opened()).toEqual([API_KEY, SECOND]);
+    const [, second] = await keys();
+    expect((await call("PUT", { body: { first: second?.id } })).status).toBe(200);
+    expect(await opened()).toEqual([SECOND, API_KEY]);
+    expect(await (await remove(second?.id)).json()).toEqual({ removed: 1 });
+    expect(await opened()).toEqual([API_KEY]);
+    expect((await remove(undefined)).status, "どれを消すか無い").toBe(400);
+    const member = { login: "dev-a", body: { first: 1 } };
+    expect((await call("PUT", member)).status).toBe(403);
+  });
+
+  it("別のアカウントのキーは、番号を知っていても消せず、並べ替えられない", async () => {
+    await register(API_KEY);
+    await env.DB.exec("UPDATE claude_keys SET account = 'other'");
+    const id = (await env.DB.prepare("SELECT id FROM claude_keys").first<{ id: number }>())?.id;
+    expect(await (await remove(id)).json()).toEqual({ removed: 0 });
+    expect(await (await call("PUT", { body: { first: id } })).json()).toEqual({ changed: 0 });
+  });
+
+  it("同じキーは 2 つ置かない。鍵が替わって開けないものは、順を変えずに入れ直せる", async () => {
+    await register(API_KEY);
+    await register(SECOND);
+    expect((await register(API_KEY)).status).toBe(409);
+    await env.DB.exec("UPDATE claude_keys SET key_id = 'old' WHERE key_tail = 'QX77'");
+    expect(await keys()).toMatchObject([{ current: false }, { current: true }]);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(await opened(), "開けるものだけで続ける").toEqual([SECOND]);
+    expect((await register(API_KEY)).status).toBe(200);
+    expect(await opened()).toEqual([API_KEY, SECOND]);
+  });
+
+  it("5 つまで。いっぱいなら断る", async () => {
+    for (const n of [1, 2, 3, 4, 5]) {
+      expect((await register(`${API_KEY}-000${n}`)).status).toBe(200);
+    }
+    expect((await register(`${API_KEY}-0006`)).status).toBe(409);
+    expect(await keys()).toHaveLength(5);
   });
 
   it("最近のラベル付けは、そのアカウントの、本人が GitHub で見られるリポジトリの分だけを出す", async () => {
@@ -209,13 +265,38 @@ describe("Claude API のキーの登録", () => {
   });
 
   it("表がまだ無い D1 では、理由を出して閉じる", async () => {
-    await env.DB.exec("ALTER TABLE claude_api_keys RENAME TO claude_api_keys_later");
+    await env.DB.exec("ALTER TABLE claude_keys RENAME TO claude_keys_later");
     try {
       expect((await call("GET")).status).toBe(503);
       expect((await register(API_KEY)).status).toBe(503);
-      expect((await call("DELETE")).status).toBe(503);
+      expect((await remove(1)).status).toBe(503);
     } finally {
-      await env.DB.exec("ALTER TABLE claude_api_keys_later RENAME TO claude_api_keys");
+      await env.DB.exec("ALTER TABLE claude_keys_later RENAME TO claude_keys");
     }
+  });
+});
+
+describe("1 つだけ置けたころの表（claude_api_keys）", () => {
+  const COLUMNS = "account, key_id, wrapped_key, iv, ciphertext, key_tail, updated_at, updated_by";
+  const registerOld = async () => {
+    await register(API_KEY);
+    await env.DB.exec(
+      `INSERT INTO claude_api_keys (${COLUMNS}) SELECT ${COLUMNS} FROM claude_keys`,
+    );
+  };
+
+  it("登録し直さなくても、マイグレーションの後は 1 番めとして使える", async () => {
+    await registerOld();
+    await env.DB.exec("DELETE FROM claude_keys");
+    const { queries } = env.TEST_MIGRATIONS.find(({ name }) => name.endsWith("_claude_keys.sql"))!;
+    await env.DB.prepare(queries.find((sql) => sql.includes("FROM claude_api_keys"))!).run();
+    await register(SECOND);
+    expect(await opened()).toEqual([API_KEY, SECOND]);
+  });
+
+  it("消したキーの暗号文を残さない", async () => {
+    await registerOld();
+    await remove((await keys())[0]?.id);
+    expect(await env.DB.prepare("SELECT * FROM claude_api_keys").first()).toBeNull();
   });
 });

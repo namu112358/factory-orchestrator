@@ -3,6 +3,7 @@ import * as v from "valibot";
 import { ASSESSABLE, type Assessment } from "../../flow/core/assessment.ts";
 import { decimalInt, envValue, record } from "../../flow/core/schema.ts";
 import { nested, present, read, rows, text } from "../../github/core/schema.ts";
+import type { ClaudeError } from "./claude-keys.ts";
 import { DEFAULT_RETRY_AFTER_SECONDS, MAX_DELAY_SECONDS } from "./dispatch.ts";
 
 /** 作られた Issue の見立てのラベルを Claude API に選ばせるときの、問いの作り方と答えの読み方 */
@@ -21,6 +22,7 @@ export type LabelRunResult =
   | "over-limit"
   | "bad-key"
   | "billing"
+  | "spend-limit"
   | "rejected"
   | "unusable"
   | "gave-up";
@@ -158,8 +160,15 @@ const FINAL: Readonly<Record<number, LabelRunResult>> = {
 
 const RETRIED: ReadonlySet<number> = new Set([408, 409, 429]);
 
-/** Claude API の失敗の扱い。届かなかった（null）・上限・サーバーの誤りは受け直し、ほかは受け直しても同じなので終える */
-export function claudeFailure(status: number | null): LabelRunResult {
+/**
+ * Claude API の失敗の扱い。届かなかった（null）・回数の上限・サーバーの誤りは受け直し、ほかは受け直しても同じなので終える。
+ * 月の上限も 429 だが、月が替わるまで続く
+ */
+export function claudeFailure({
+  status,
+  code,
+}: Pick<ClaudeError, "status" | "code">): LabelRunResult {
+  if (code === "enforced_spend_limit_reached") return "spend-limit";
   if (status === null || status >= 500 || RETRIED.has(status)) return "retry";
   return FINAL[status] ?? "rejected";
 }

@@ -2,7 +2,7 @@ import { byCodeUnit } from "../flow/core/order.ts";
 import { verifyAccess } from "./access.ts";
 import { APP_STATE_COOKIE, finishApp, listCreated, startApp } from "./app-api.ts";
 import { clientOf, listApps } from "./app-store.ts";
-import { registerClaudeKey, removeClaudeKey, showClaudeKey } from "./claude-key-api.ts";
+import { changeClaudeKeys, removeClaudeKey, showClaudeKey } from "./claude-key-api.ts";
 import { accessConfig } from "./core/access.ts";
 import { readAppClients } from "./core/app-clients.ts";
 import { accountName } from "./core/manifest.ts";
@@ -236,8 +236,8 @@ const RESOURCES: Record<string, Handlers> = {
     list: (env, at) => showClaudeKey(env, at.who, at.account),
     write: (request, env, at, given) =>
       request.method === "PUT"
-        ? registerClaudeKey(env, at.who, at.account, given)
-        : removeClaudeKey(env, at.who, at.account),
+        ? changeClaudeKeys(env, at.who, at.account, given)
+        : removeClaudeKey(env, at.who, at.account, given.body),
     methods: ["PUT", "DELETE"],
   },
   limits: {
