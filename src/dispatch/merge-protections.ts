@@ -4,10 +4,11 @@
 import { isShadow } from "../director/contract.ts";
 import { UNREADABLE, type Verdict } from "../github/core/merge-protections.ts";
 import type { ProtectionsCheckRequest } from "../github/core/protections-check.ts";
-import { headsToJudge, NotFound, type Read, verdictOf } from "../github/pull-verdict.ts";
+import { headsToJudge, NotFound, numbersAt, type Read, verdictOf } from "../github/pull-verdict.ts";
+import { usesMergeProtection } from "../repository/repository.ts";
 import { appGithub, RETRY, Unanswered } from "./app-github.ts";
 import { type GithubVerdict, writeResult } from "./core/dispatch.ts";
-import { protectionsCheckRun, sameAnswer } from "./core/protections.ts";
+import { protectionsCheckRun, sameAnswer, splitChecks } from "./core/protections.ts";
 import type { Deps } from "./deps.ts";
 
 /** 書いた後に読み直して、答えが替わっていれば書き直す回数。これでも替わり続ければ、後で受け直す */
@@ -53,13 +54,15 @@ async function writeUntilSame({ read, has, write }: Github, sha: string): Promis
 
 /**
  * 確かめ終えずに抜けるときは、前に書いた success を残さないように「判定できない」を書く。もう書いてあれば書かない
- * （書くとチェックの組の終わりの出来事が届き、読めない設定のままだと、書き続ける）
+ * （書くとチェックの組の終わりの出来事が届き、読めない設定のままだと、書き続ける）。PR の無い commit（main など）にも書かない
  */
 async function settle(github: Github, sha: string): Promise<void> {
   try {
     await writeUntilSame(github, sha);
   } catch (error) {
-    if (await github.has(sha, UNREADABLE).catch(() => false)) throw error;
+    const pulls = await numbersAt(github.read, sha).catch(() => null);
+    const needless = pulls?.length === 0 || (await github.has(sha, UNREADABLE).catch(() => false));
+    if (needless) throw error;
     const written = await github.write(sha, UNREADABLE);
     throw written.kind === "retry" ? new Unanswered(written) : error;
   }
@@ -67,30 +70,49 @@ async function settle(github: Github, sha: string): Promise<void> {
 
 /** キューに 1 度に積める数の上限 */
 const BATCH = 100;
+/** 1 件の判定で GitHub を 12 回から 25 回ほど読む。Workers の無料の枠は、外への呼び出しが 1 回の起動で 50 回までなので、間を空けて分ける */
+const APART_SECONDS = 10;
 
-async function askEach(env: Env, { read }: Github): Promise<void> {
-  const requests = (await headsToJudge(read)).map((sha) => ({
+async function askApart(env: Env, shas: readonly string[], first: number): Promise<void> {
+  const requests = shas.map((sha, i) => ({
     body: { kind: "protections-check", sha } satisfies ProtectionsCheckRequest,
+    delaySeconds: (first + i) * APART_SECONDS,
   }));
   for (let i = 0; i < requests.length; i += BATCH)
     await env.GITHUB_SYNC_QUEUE.sendBatch(requests.slice(i, i + BATCH));
 }
 
-/** 影では書かない。上限と 5xx は遅らせて受け直し、ほかの失敗はあきらめる */
+/** 1 回の起動で判定する commit を 1 つにし、ほかは積み直す。積み直せなければ、受けた頼みを全部そのまま返す */
+export async function oneProtectionsCheck<M extends { body: unknown; ack: () => void }>(
+  messages: readonly M[],
+  env: Env,
+): Promise<readonly M[]> {
+  const { now, dropped, later } = splitChecks(messages);
+  try {
+    await askApart(env, later, 1);
+  } catch (error) {
+    console.error("マージの決まりの判定を積み直せませんでした", error);
+    return messages;
+  }
+  for (const message of dropped) message.ack();
+  return now;
+}
+
+/** 設定を入れていないリポジトリと影では書かない。上限と 5xx は遅らせて受け直し、ほかの失敗はあきらめる */
 export async function handleProtectionsCheck(
   message: Message<unknown>,
   { sha }: ProtectionsCheckRequest,
   env: Env,
   d: Deps,
 ): Promise<void> {
-  if (isShadow(env.DIRECTOR_MODE)) {
+  if (!usesMergeProtection(env) || isShadow(env.DIRECTOR_MODE)) {
     message.ack();
     return;
   }
   let verdict: GithubVerdict = { kind: "ok" };
   try {
     const github = await githubFor(env, message.attempts, d);
-    await (sha === null ? askEach(env, github) : settle(github, sha));
+    await (sha === null ? askApart(env, await headsToJudge(github.read), 0) : settle(github, sha));
   } catch (error) {
     console.error("マージの決まりを判定できませんでした", sha, error);
     verdict = error instanceof Unanswered ? error.verdict : RETRY;

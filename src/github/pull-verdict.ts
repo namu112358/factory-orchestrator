@@ -167,22 +167,23 @@ async function verdictOn(
 }
 
 /** その commit を頭に持つ、開いている PR */
-const numbersAt = async (read: Read, sha: string): Promise<number[]> =>
+export const numbersAt = async (read: Read, sha: string): Promise<number[]> =>
   (await openPulls(read)).filter((p) => p.head.sha === sha).map((p) => p.number);
 
 /**
  * 答えは commit に付くので、同じ頭の commit の開いている PR を全部見て、いちばん厳しいものを返す。also は、閉じていても見る PR。
- * 設定か PR が無ければ null
+ * PR が無ければ null
  */
 export async function verdictOf(
   read: Read,
   sha: string,
   also: readonly number[] = [],
 ): Promise<Verdict | null> {
-  const source = await configOf(read);
-  const pulls = source === null ? [] : [...also, ...(await numbersAt(read, sha))];
-  if (source === null || pulls.length === 0) return null;
-  const protections = protectionsOf(source);
+  const [source, open] = await Promise.all([configOf(read), numbersAt(read, sha)]);
+  const pulls = [...also, ...open];
+  if (pulls.length === 0) return null;
+  // 設定が無くても、組み込みの決まり（Depends-On・下の層・変えた後の設定を読めるか）は当てる
+  const protections = source === null ? [] : protectionsOf(source);
   const one = async (number: number): Promise<Verdict> => {
     // 一覧の答えには、変えたファイルの数が無い
     const pull = await read<Pull>(`pulls/${number}`);
@@ -192,11 +193,10 @@ export async function verdictOf(
   return worst(await Promise.all([...new Set(pulls)].map(one)));
 }
 
-/** 判定し直す commit（開いている PR の頭）。設定の無いリポジトリでは空 */
-export async function headsToJudge(read: Read): Promise<string[]> {
-  if ((await configOf(read)) === null) return [];
-  return [...new Set((await openPulls(read)).map((p) => p.head.sha))];
-}
+/** 判定し直す commit（開いている PR の頭） */
+export const headsToJudge = async (read: Read): Promise<string[]> => [
+  ...new Set((await openPulls(read)).map((p) => p.head.sha)),
+];
 
 export const openPulls = (read: Read): Promise<Pull[]> =>
   allPages<Pull>((q) => read("pulls", { ...q, state: "open" }));

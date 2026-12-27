@@ -29,7 +29,7 @@ import { handleEvidenceCheck } from "./evidence.ts";
 import { handleLabelSetup } from "./label-setup.ts";
 import { syncLabels } from "./labels.ts";
 import { handleMainCiIssue } from "./main-ci-issue.ts";
-import { handleProtectionsCheck } from "./merge-protections.ts";
+import { handleProtectionsCheck, oneProtectionsCheck } from "./merge-protections.ts";
 import { handleParentIssue, handleParentReopen } from "./parent-issue.ts";
 import { handleReady } from "./ready.ts";
 import { handleSplit } from "./split-issue.ts";
@@ -110,7 +110,7 @@ export async function handleGithubSyncBatch(
 ): Promise<void> {
   const d = { ...defaultDeps(), ...deps };
   const director = deps.director ?? directorOf(env);
-  for (const message of batch.messages) {
+  for (const message of await oneProtectionsCheck(batch.messages, env)) {
     if (deps.slackPress && (await deps.slackPress(message))) continue;
     if (await handleOtherKind(message, env, director, d)) continue;
     if (!isLabelSync(message.body)) {

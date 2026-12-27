@@ -2,6 +2,7 @@ import * as v from "valibot";
 
 import { record } from "../../flow/core/schema.ts";
 import { CHECK_NAME, summaryOf, TITLE, type Verdict } from "../../github/core/merge-protections.ts";
+import { isProtectionsCheckRequest } from "../../github/core/protections-check.ts";
 import { read, text } from "../../github/core/schema.ts";
 
 /** 満たしていないときの出し分けは Mergify と同じ。判定できないときは通さない */
@@ -43,4 +44,22 @@ export function sameAnswer(json: unknown, appId: string | undefined, verdict: Ve
     mine.conclusion === (now.conclusion ?? null) &&
     mine.output.summary === now.output.summary
   );
+}
+
+const shaOf = ({ body }: { body: unknown }): string | null =>
+  isProtectionsCheckRequest(body) ? body.sha : null;
+
+/**
+ * まとめて受けた頼みを分ける。now: 今受けるもの（commit の判定は最初の 1 つだけを、ほかの種類の後に）・dropped: 受け取って捨てるもの・
+ * later: 積み直す commit
+ */
+export function splitChecks<M extends { body: unknown }>(messages: readonly M[]) {
+  const asked = messages.filter((m) => shaOf(m) !== null);
+  const first = asked.slice(0, 1);
+  const shas = new Set(asked.flatMap((m) => shaOf(m) ?? []));
+  return {
+    now: [...messages.filter((m) => shaOf(m) === null), ...first],
+    dropped: asked.slice(1),
+    later: [...shas].slice(1),
+  };
 }

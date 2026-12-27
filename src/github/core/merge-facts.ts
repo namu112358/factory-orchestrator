@@ -71,7 +71,7 @@ const later = (a: CheckRun, b: CheckRun): boolean =>
 /** 人が手で・時刻で動かした実行。ほかの出来事の実行もあれば、GitHub はマージの判断に数えない */
 const ASIDE = new Set(["schedule", "workflow_dispatch", "repository_dispatch"]);
 
-/** 並べた前のものほど通しにくい。知らない結果は失敗とみなす */
+/** 後ろのものほど通しにくい。並びに無い結果は、いちばん通しにくい失敗とみなす */
 const LENIENT = ["success", "skipped", "neutral", null];
 
 /**

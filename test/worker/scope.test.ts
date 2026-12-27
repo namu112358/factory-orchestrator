@@ -15,7 +15,7 @@ import {
   scopeFor,
   scopeOfPrefix,
   watchedScopes,
-  withOwnMergeMode,
+  withOwnSettings,
 } from "../../src/repository/scope.ts";
 import { newKey, register, STORED_URL } from "./support/stored-port.ts";
 
@@ -105,7 +105,7 @@ describe("Merge Mode（行の値と Worker の値）", () => {
     const scopes = await Promise.all([
       scopeOfPrefix(given, null),
       scopeFor(given, "owner/one"),
-      withOwnMergeMode(given),
+      withOwnSettings(given),
     ]);
     return [...scopes, ...(await watchedScopes(given))].map(
       (scoped) => (scoped as { MERGE_MODE?: string }).MERGE_MODE,
@@ -116,6 +116,11 @@ describe("Merge Mode（行の値と Worker の値）", () => {
     expect(await modesOf(autonomous)).toEqual(["hotl", "hotl", "hotl", "hotl"]);
     await insert("owner/one", "live", JSON.stringify({ MERGE_MODE: "hitl" }));
     expect(await modesOf(autonomous)).toEqual(["hitl", "hitl", "hitl", "hitl"]);
+  });
+
+  it("Merge Protection も、リポジトリの載っていない依頼では行の値にする", async () => {
+    await insert("owner/one", "live", JSON.stringify({ MERGE_PROTECTION: "true" }));
+    expect(await withOwnSettings(own)).toMatchObject({ MERGE_PROTECTION: "true" });
   });
 
   it("台帳を読めない間は、Worker の値が自律型でも慎重型にする", async () => {

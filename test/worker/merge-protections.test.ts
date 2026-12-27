@@ -54,6 +54,8 @@ const base64 = (text: string): string => {
 
 class ProtectionsGithub {
   config: string | null = CONFIG;
+  /** PR が開いているか */
+  open = true;
   labels = ["ok"];
   ci: Run = ci("success");
   extra: Run[] = [];
@@ -96,7 +98,7 @@ class ProtectionsGithub {
       base: { ref: "main", repo },
     };
     const answers: Record<string, unknown> = {
-      "/pulls": [pull],
+      "/pulls": this.open ? [pull] : [],
       "/pulls/41": pull,
       "/pulls/41/files": [{ filename: "a.ts" }],
       "/pulls/41/reviews": [],
@@ -175,14 +177,16 @@ describe("マージの決まりのチェック", () => {
     expect(github.answers).toEqual(["success"]);
   });
 
-  it("影・設定の無いリポジトリ・閉じた PR・途中の組では書かない", async () => {
+  it("影・閉じた PR・途中の組・PR の無い commit では書かない", async () => {
     const shadow = await setUp("shadow");
     await receive(shadow.f);
     const { f, github } = await setUp();
     await receive(f, "pull_request", "closed");
     await receive(f, "check_suite", "requested");
-    github.config = null;
-    await receive(f);
+    github.open = false;
+    await receive(f, "check_suite", "completed");
+    github.broken.set("/contents/.mergify.yml", 502);
+    await receive(f, "check_suite", "completed");
     expect([...shadow.github.written, ...github.written]).toEqual([]);
   });
 
@@ -243,6 +247,28 @@ describe("マージの決まりのチェック", () => {
       .GITHUB_SYNC_QUEUE.sendBatch([{ body: { kind: "protections-check", sha: null } }]);
     await f.pump();
     expect(github.answers).toEqual(["success"]);
+  });
+
+  it("設定を消したら、前の failure を残さない", async () => {
+    const { f, github } = await setUp();
+    github.labels = [];
+    await receive(f);
+    github.config = null;
+    await receive(f);
+    expect(github.answers).toEqual(["failure", "neutral"]);
+  });
+
+  it("まとめて受けた頼みは、1 回に 1 つの commit だけ判定し、同じ commit は 1 つにまとめ、ほかは間を空けて積み直す", async () => {
+    const { f, github } = await setUp();
+    const ask = (sha: string) => ({ body: { kind: "protections-check" as const, sha } });
+    const other = "b2".repeat(20);
+    await f.workerEnv().GITHUB_SYNC_QUEUE.sendBatch([ask(HEAD), ask(other), ask(HEAD), ask(other)]);
+    await f.pump();
+    expect(github.answers).toEqual(["success"]);
+    expect(f.statusQueue.map((m) => m.body)).toEqual([ask(other).body]);
+    await f.advance(10_000);
+    await f.pump();
+    expect(f.statusQueue).toEqual([]);
   });
 
   it("同じ名前のジョブを別のワークフローに足しても、元のジョブの失敗を隠せない", async () => {
