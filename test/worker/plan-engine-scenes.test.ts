@@ -286,7 +286,7 @@ describe("場面の表（Issue #133）を plan で流す", () => {
     });
     await f.settle();
     expect(await f.planOf(9121)).toMatchObject({ phase: "approve-wait" });
-    expect(f.github.writes.length).toBe(writes);
+    expect(f.github.writes).toHaveLength(writes);
     expect(f.fire.fired).toBe(1);
   });
 
