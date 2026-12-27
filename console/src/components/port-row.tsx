@@ -11,6 +11,7 @@ import { useState } from "react";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ErrorNote } from "@/components/error-note";
+import { RenamePort } from "@/components/rename-port";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
@@ -42,14 +43,26 @@ function fireText({ current, last }: Port): string {
   return `最後の起動: ${formatShortTime(last.called_at)}　${job}　${result}${status}`;
 }
 
+function LastFire({ port }: Readonly<{ port: Port }>) {
+  const { tone, Icon } = lookOf(port);
+  return (
+    <p className={cn("flex gap-1.5 text-xs text-muted-foreground", tone)}>
+      <Icon className="mt-px size-3.5 shrink-0" />
+      {fireText(port)}
+    </p>
+  );
+}
+
 type Props = {
   account: string;
   port: Port;
   /** 並べて出す起動用 API の全部 */
   ports: readonly Port[];
+  /** 名前を変えられるか。登録と同じく、本人の、今見ているリポジトリのものだけ */
+  renamable?: boolean;
 };
 
-export function PortRow({ account, port, ports }: Readonly<Props>) {
+export function PortRow({ account, port, ports, renamable = false }: Readonly<Props>) {
   const queryClient = useQueryClient();
   const [asking, setAsking] = useState(false);
   const remove = useMutation({
@@ -59,8 +72,8 @@ export function PortRow({ account, port, ports }: Readonly<Props>) {
       await queryClient.invalidateQueries({ queryKey: ["account", account] });
     },
   });
-  const look = lookOf(port);
   const kind = KIND_WORDS[port.kind] ?? port.kind;
+  const place = `${kind}・${port.slot + 1} 番め`;
   return (
     <li className="grid gap-2 border-t px-(--card-spacing) py-3">
       <div className="flex items-center gap-3">
@@ -78,16 +91,14 @@ export function PortRow({ account, port, ports }: Readonly<Props>) {
               <span>トークン …{port.token_tail}</span>
             </p>
           </div>
-          <p className={cn("flex gap-1.5 text-xs text-muted-foreground", look.tone)}>
-            <look.Icon className="mt-px size-3.5 shrink-0" />
-            {fireText(port)}
-          </p>
+          <LastFire port={port} />
         </div>
+        {renamable && <RenamePort account={account} port={port} place={place} />}
         <Button
           variant="ghost"
           size="icon"
           className="size-10 text-muted-foreground sm:size-8"
-          aria-label={`${port.login} の起動用 API（${kind}・${port.slot + 1} 番め）を消す`}
+          aria-label={`${port.login} の起動用 API（${place}）を消す`}
           onClick={() => setAsking(true)}
         >
           <Trash2Icon />
@@ -97,7 +108,7 @@ export function PortRow({ account, port, ports }: Readonly<Props>) {
       {asking && (
         <ConfirmDialog
           title="起動用 API を消しますか？"
-          description={`${port.repository} の、${port.login} の起動用 API（${kind}・${port.slot + 1} 番め）を消します。戻すには、URL とトークンの登録がもう一度要ります。`}
+          description={`${port.repository} の、${port.login} の起動用 API（${place}）を消します。戻すには、URL とトークンの登録がもう一度要ります。`}
           action="消す"
           destructive
           pending={remove.isPending}
